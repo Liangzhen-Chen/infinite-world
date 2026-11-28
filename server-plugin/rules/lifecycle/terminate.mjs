@@ -31,6 +31,8 @@ const CLEANUP_FIELD = 'terminationCleanup';
 const TRIGGER_FIELD = 'terminationTrigger';
 // 建档实例化的登记字段（S1-3c 草案 §5：systems.<名>.instantiate {kinds, handler}）。
 const INSTANTIATE_FIELD = 'instantiate';
+// 落位通知的登记字段（S2-A1 接口稿 §3.2：systems.<名>.placed {kinds, handler}）。
+const PLACED_FIELD = 'placed';
 // 终止事件的动词条目（卷二 :557：verb 族条目，由内核登记；state-owners kernel.emits 已列）。
 const VERB_TERMINATED = 'verb_entity_terminated';
 // cause 所属的词表族（卷二 :552「cause 是 verb 族句柄」）。
@@ -237,6 +239,23 @@ export function instantiateEntity(state, entityId, tx) {
   /** @type {LifeEngine} */
   const engine = Object(tx).engine;
   for (const fn of systemRoutes(engine, INSTANTIATE_FIELD, Object(engine).instantiators, kindOfEntity(engine, state, entityId))) fn(engine, state, entityId, tx);
+}
+
+/**
+ * 落位通知函数的登记项（S2-A1 接口稿 §3.2 systems.<名>.placed；与建档实例化同形）：由声明它的模块导出、装配层收进 engine.placedHandlers，签名 handler(engine, state, subjectId, tx)。
+ * @param {string} handlerRef @param {Function} handler @returns {Readonly<{handlerRef: string, handler: Function}>}
+ */
+export function registerPlacedHandler(handlerRef, handler) {
+  return handlerEntry(handlerRef, handler);
+}
+
+/**
+ * 落位通知（S2-A1 接口稿 §3.2；rules/travel/position.mjs#placeSubject 写完位置后在同一事务里调）：不按 kind 名分支，按 systems.*.placed 登记路由，
+ * 同建档实例化按 sortKey 再按系统名依次调；该种类没有登记即不做事。走登记而不直接 import，是让 travel 域不认识模拟与物化（免 position → 物化 → 居民 → position 成环）。
+ * @param {{docData: unknown, placedHandlers?: unknown} & Parameters<typeof kindOfEntity>[0]} engine @param {unknown} state @param {string} subjectId @param {unknown} tx
+ */
+export function notifyPlaced(engine, state, subjectId, tx) {
+  for (const fn of systemRoutes(Object(engine), PLACED_FIELD, Object(engine).placedHandlers, kindOfEntity(engine, state, subjectId))) fn(engine, state, subjectId, tx);
 }
 
 /**

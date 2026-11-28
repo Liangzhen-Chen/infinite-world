@@ -21,8 +21,14 @@ test('7a. 扫描：规则层动作目录 catalog.mjs 不出现 comp_ 或 species
   assert.doesNotMatch(text, /species_/, 'catalog.mjs 不应出现 species_ 字面量');
 });
 
+// 来历行判据：origin 为字符串且 culture 为字符串（与 origin-open.test.mjs 的来历行口径相同）。
+// 不用「没有 species」定义来历行（居民作者行也无 species 之外的来历字段，否则恒真）。
+// 条数 54 取设计册 docs/世界设计/14-历史传说与玩家来历.md:290（§6.5：18 文化 × 3 背景 = 54 条），不从仓库当前计数抄。
+const TEMPLATE_ROWS_DESIGN = 54;
 test('7b. 扫描：来历行无 species 字段（种族由开局菜单所选，不再挂在来历行上）', () => {
-  const withSpecies = Object.keys(PERSON_ROWS).filter((id) => Object.hasOwn(PERSON_ROWS[id], 'species'));
+  const templates = Object.keys(PERSON_ROWS).filter((id) => typeof PERSON_ROWS[id].origin === 'string' && typeof PERSON_ROWS[id].culture === 'string');
+  assert.equal(templates.length, TEMPLATE_ROWS_DESIGN, `来历行条数应等于设计册 14:290 的 ${TEMPLATE_ROWS_DESIGN} 条，实为 ${templates.length}`);
+  const withSpecies = templates.filter((id) => Object.hasOwn(PERSON_ROWS[id], 'species'));
   assert.deepEqual(withSpecies, [], `person 表来历行不应带 species 字段，实为 ${JSON.stringify(withSpecies)}`);
 });
 

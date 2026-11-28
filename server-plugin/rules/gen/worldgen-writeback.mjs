@@ -3,7 +3,8 @@
 // runOpening：开局一步（R10-12.7 :974）写 openingMinute，并对每个地点求开放范围 gen.open：作者已给的不覆盖；
 //   其余地点由 rules.gen.opening.openRX 求，该规则键尚未登记定值（卷十 :194；world/geo/gen-open.json 自注列缺口），故一律记 gap、不写偏离行（S1-2a 派卡「主会话已定」第 3 条）。
 // runOpeningPolity：开局政体阶段，依次开统治边（卷八 R8-18.9 ③）→ 组织开局公库（卷六 §4.22 规则 3）→ 开局法阵（S2-TP1；与 runOpening 同在第 0 日开局这一笔事务里，Q9 甲）。
-// openingOf：读 state.genesis（卷十 :285）。地点遍历只经烘焙层 engine.bake.placeTree.byLevel，不按地点 id 或名字分支。
+// openingOf：读 state.genesis（卷十 :285）。
+// genDoneOf、markGenDone：state.genDone[placeId] 的读与写（卷十 :222，写者即本文件；记录类 rcls_gen_done，卷十 :226；S2-A1）。地点遍历只经烘焙层 engine.bake.placeTree.byLevel，不按地点 id 或名字分支。
 
 import { readPath, writePath } from '../../kernel/storage.mjs';
 import { dim } from '../../kernel/dimensions.mjs';
@@ -92,6 +93,27 @@ function authored(engine, state, kind, id) {
 export function openPlacesOf(engine, state) {
   const { kind, byLevel } = engine.bake.placeTree;
   return byLevel.filter((id) => authored(engine, state, kind, id) && dim(engine, state, kind, id, OPEN_DIM).value === true);
+}
+
+/**
+ * 已做过的物化阶段（卷十 :222 state.genDone[placeId]，set<ref vocab gstage>，按代号升序存）：没有即空表，冻结。只读。
+ * @param {OpeningEngine} engine @param {object} state @param {string} placeId @returns {readonly string[]}
+ */
+export function genDoneOf(engine, state, placeId) {
+  const { P } = engine;
+  const cur = readPath(state, P.genDone(placeId));
+  return Object.freeze(Array.isArray(cur) ? [...cur] : []);
+}
+
+/**
+ * markGenDone（卷十 :222 genDone 的写者，只增不减）：把 stage 加入 state.genDone[placeId]；已在集合里即不写。集合按代号升序存（同输入同字节）。
+ * @param {OpeningEngine} engine @param {object} state @param {string} placeId @param {string} stage @param {unknown} tx
+ */
+export function markGenDone(engine, state, placeId, stage, tx) {
+  const cur = genDoneOf(engine, state, placeId);
+  if (cur.includes(stage)) return;
+  const { P } = engine;
+  writePath(state, P.genDone(placeId), [...cur, stage].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), tx);
 }
 
 /**
