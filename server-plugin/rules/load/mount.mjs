@@ -41,7 +41,7 @@ import { bakeResidents, residentsDigest, residentsView, residentGapsOf } from '.
 import { checkSkillTable, skillValue } from '../skill/skill.mjs';
 
 // 各域装配登记按 domains.mjs 的次序收齐（S2-SH 草案 §3）：一个字段名收一张冻结表。
-const collect = (/** @type {'terminationCleanups' | 'terminationTriggers' | 'instantiators' | 'advanceHooks' | 'cadenceHooks' | 'primitiveWriters' | 'placedHandlers' | 'materializers'} */ field) => Object.freeze(DOMAINS.flatMap((d) => d[field] || []));
+const collect = (/** @type {'terminationCleanups' | 'terminationTriggers' | 'instantiators' | 'advanceHooks' | 'cadenceHooks' | 'primitiveWriters' | 'placedHandlers' | 'materializers' | 'successionOrders'} */ field) => Object.freeze(DOMAINS.flatMap((d) => d[field] || []));
 // 终止清理函数的登记项（卷二 :561；各系统模块经 registerTerminationCleanup 产出、在其域 manifest 收齐）。
 const TERMINATION_CLEANUPS = collect('terminationCleanups');
 // 终止发起方的登记项（草案 §4.1；各系统模块经 registerTerminationTrigger 产出，destroy 原语按 systems.*.terminationTrigger 路由）。
@@ -59,6 +59,8 @@ const PRIMITIVE_WRITERS = collect('primitiveWriters');
 // 落位通知与物化阶段函数的登记项（S2-A1；placeSubject 按 systems.*.placed 路由、requireMaterialized 按 gstage 行 generator 认函数）。
 const PLACED_HANDLERS = collect('placedHandlers');
 const MATERIALIZERS = collect('materializers');
+// 候补顺序提供入口的登记项（S2-N1；卷十八 R18-1.8 :524，各系统模块经 registerSuccessionOrder 产出，处置 ho_succeed 按种类行 succeedBy 认来源）。
+const SUCCESSION_ORDERS = collect('successionOrders');
 // 协议入口注入（kernel/transaction.mjs HANDLERS.destroy、HANDLERS.create 调 engine.lifecycle.*；内核不 import 规则层，与 engine.advance 同一做法）。
 const LIFECYCLE = Object.freeze({ destroy: destroyEntity, instantiate: instantiateEntity });
 
@@ -237,7 +239,7 @@ export function mountKernel(raw, caps, resume) {
   const engine = Object.freeze({
     registry, structs, modifierSources: Object.freeze([...modifierSources]), unitOfPath, inputs: closeInputs(INPUT_DECLS),
     stateKeys, P, host, saveLayout, primitives, primitiveWriters, bake, vocab: vocabDoc, actions, weather, needs,
-    advanceHooks: ADVANCE_HOOKS, cadenceHooks, terminationCleanups: TERMINATION_CLEANUPS, terminationTriggers: TERMINATION_TRIGGERS, instantiators: INSTANTIATORS, placedHandlers: PLACED_HANDLERS, materializers: MATERIALIZERS, lifecycle: LIFECYCLE, openStates: new WeakSet(),
+    advanceHooks: ADVANCE_HOOKS, cadenceHooks, terminationCleanups: TERMINATION_CLEANUPS, terminationTriggers: TERMINATION_TRIGGERS, instantiators: INSTANTIATORS, placedHandlers: PLACED_HANDLERS, materializers: MATERIALIZERS, successionOrders: SUCCESSION_ORDERS, lifecycle: LIFECYCLE, openStates: new WeakSet(),
     advance: (/** @type {object} */ st, /** @type {import('../../kernel/save.mjs').LogBook} */ book, /** @type {number} */ m) => advance(engine, st, book, m),
     // 意图收窄由本层注入（transaction 不 import 规则层；同 advance 注入），开局与复演同一函数（S1-3a）。
     resolveIntent: (/** @type {object} */ st, /** @type {unknown} */ intent) => resolveIntent(engine, st, intent),
