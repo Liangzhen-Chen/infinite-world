@@ -1,6 +1,6 @@
 // 建筑足迹烘焙与加载核对（卷五 §4.1 规则 2、3、11；卷十九 §4.5 规则 7 原点与旋转约定；S2-P 草案 §3 第 1、2 行，主会话 Q3、Q5 甲）。
 // 本阶段只做建筑足迹：足迹 = 蓝图外包矩形 planCells 宽 × 深 × storeys 层（卷十九 blueprintOf 未建，蓝图卡落地后改读它，zoneAt 签名不变）。
-// 区域、房间、体积足迹未建（Q3 甲）：zoneAt 对不在任何建筑里的格给 null。
+// 区域足迹由离线烘焙产物给（rules/place/region-bake.mjs，S2-G4a）；房间、体积足迹未建。
 // bakeFootprints 是世界数据的纯函数，结果挂 engine.bake.footprints，不进 state、不进 doc_*；读档后从空重建，verifyBake 时比两次构建的摘要（同 place-tree）。
 // 足迹种类按组件类判（卷五规则 2），组件类代号经 rules.gen.roleFacility 读；常数读 rules.grid；不认任何地点、形制或组件类 id。
 
