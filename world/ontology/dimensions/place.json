@@ -328107,13 +328107,14 @@
    "terrain": "terrain_hill"
   },
   "loc_world": {
-   "basis": "世界根：旧 mapHierarchy 最上一级\"已知大陆片区\"；卷五 §4.14.1 要世界根一行，无别的旧值；挂 comp_layer_root 开主世界格空间（卷五 §4.1.1 :428）",
+   "basis": "世界根：旧 mapHierarchy 最上一级\"已知大陆片区\"；卷五 §4.14.1 要世界根一行，无别的旧值；挂 comp_layer_root 开主世界格空间（卷五 §4.1.1 :428）；terrain 取 terrain_plain：design_spec 暂定·待亮圳定（卷五 :106 区域行 terrain 必填；卷五与 docs/世界设计 都没写世界根或各地点之间荒野的地形；根名下自有区格是各省郡之间、外包框内未划给任何省郡的陆地缝隙，取平原作中性荒野，起伏最小、步进系数为基准 1，不预设山林水；S2-G4b1 审卡必须改 1 主会话定甲）",
    "classes": [
     "comp_layer_root",
     "comp_region"
    ],
    "parent": null,
-   "regionLevel": "juris_world"
+   "regionLevel": "juris_world",
+   "terrain": "terrain_plain"
   },
   "loc_wt_bank": {
    "basis": "旧 world/geo/locations.json（旧 id loc_wt_bank）；terrain 取旧文本\"平地\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；targetAreaM2 取 biomes.json 的 areaKm2（平方千米折平方米）；子站点按坐标改挂 loc_county_xichui_longqu（原属站点 loc_bs_weiting，种子到原父站点足迹 40 米；李白 11-23 事件 47df4cc8 选甲，world/geo/subsite-reparent.json）",

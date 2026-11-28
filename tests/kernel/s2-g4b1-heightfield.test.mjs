@@ -273,3 +273,25 @@ test('7 菜单「此刻」：now.cellClass、now.elevationM 等于本人所在�
   assert.ok(typeof now.cellClass === 'string' && typeof now.elevationM === 'number');
   assert.ok(!now.gaps.includes('surface_unknown') && !now.gaps.includes('cellclass_unknown'));
 });
+
+test('8 区域行 terrain 必填（卷五:106）：任一区域行去掉 terrain、或改指没有 reliefM 的条目，加载即拒 E-DIM-STRUCT-FIELD，不留海拔与地形类未知的口子；世界根名下的区格也有地表高与地形类', () => {
+  const { regions } = BASE.engine.bake;
+  for (const id of [ROOT, ONE_CELL]) {
+    const raw = clone(RAW);
+    delete placeDoc(raw).rows[id].terrain;
+    if (placeDoc(raw).generated[id]) delete placeDoc(raw).generated[id].terrain;
+    assert.throws(() => mountKernel(raw, caps(`s2g4b1-noterrain-${id}-`)), code('E-DIM-STRUCT-FIELD'), id);
+  }
+  const t = rowOf(RAW, ONE_CELL).terrain;
+  const bad = clone(RAW);
+  delete terrainEntries(bad)[t].reliefM;
+  assert.throws(() => mountKernel(bad, caps('s2g4b1-norelief-')), code('E-DIM-STRUCT-FIELD'));
+  // 世界根自己占的区格（由产物游程找：归属为根的第一段）：地表高与地形类都可求。
+  const doc = bakeGrid();
+  const run = doc.runs.find((r) => doc.rows[r[3]] === ROOT);
+  assert.ok(run, '前提：世界根应有自有区格');
+  const pos = colOf(run[1], run[0]);
+  assert.equal(regions.ownerAt(pos), ROOT);
+  assert.equal(typeof surfaceAt(BASE.engine, BASE.state, pos).heightM, 'number');
+  assert.equal(cellClassAt(BASE.engine, BASE.state, pos) !== null, true);
+});
