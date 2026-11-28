@@ -206,7 +206,6 @@
  ],
  "kinds": [
   {"kind": "knowledge", "prefix": "lore_", "volume": "卷二十二《知识信息与传播》知识表（卷二 §1.9 实体前缀 lore_，原 know_）；物品 teaches 引用", "card": "pre_first_reader_card"},
-  {"kind": "skill", "prefix": "skill_", "volume": "卷十四《职业技能与学艺》技能表（实体前缀 skill_）；个体 skills 引用", "card": "pre_first_reader_card"},
   {"kind": "profession", "prefix": "profession_", "volume": "卷十四职业表（实体前缀 profession_）；个体 primaryProfession 引用", "card": "pre_first_reader_card"},
   {"kind": "faith", "prefix": "faith_", "volume": "卷七《信仰与文化》信仰表；个体 faith 引用", "card": "pre_first_reader_card"},
   {"kind": "culture", "prefix": "culture_", "volume": "卷七《信仰与文化》文化表（卷二 §1.9 实体前缀 culture_）；物种 sxCulture 引用", "card": "pre_first_reader_card"}
@@ -249,6 +248,8 @@
   {"family": "aesthetic", "prefix": "aesthetic_", "volume": "卷二十六 审美族；个体 prefOffset、preference 引用；前缀卷二 §1.9 aesthetic→aesthetic_", "card": "pre_first_reader_card"},
   {"family": "lifestyle", "prefix": "lstyle_", "volume": "卷十四 §4.9 生活方式族（lstyle_，卷十四 :203）；个体 focus 引用", "card": "pre_first_reader_card"},
   {"family": "perk", "prefix": "perk_", "volume": "卷十四 §4.9 专长族；个体 perks 引用", "card": "pre_first_reader_card"},
+  {"family": "cert", "prefix": "cert_", "volume": "卷十四 §2.4 :202 凭证族（cert_）；技能行 prereqs 人需求块 certs 选择器的键（S2-K1a 表头照登，选择器未实现，加载即 E-PREQ-SELECTOR）", "card": "pre_first_reader_card"},
+  {"family": "deed", "prefix": "deed_", "volume": "卷十四 §2.4 :203 事迹族（deed_）；技能行 prereqs 人需求块 deeds 选择器的键（S2-K1a 表头照登，选择器未实现，加载即 E-PREQ-SELECTOR）", "card": "pre_first_reader_card"},
   {"family": "service", "prefix": "service_", "volume": "卷六 服务族；个体 workPriority 引用；前缀待卷核", "card": "pre_first_reader_card"},
   {"family": "marriage_regime", "prefix": "mreg_", "volume": "卷十八 §2.1 婚制族；个体 marriageRegime 引用；前缀待卷核", "card": "pre_first_reader_card"},
   {"family": "inheritance_regime", "prefix": "ireg_", "volume": "卷十八 §2.1 继承制族；个体 inheritanceRegime 引用；前缀待卷核", "card": "pre_first_reader_card"},

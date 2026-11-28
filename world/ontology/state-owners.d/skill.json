@@ -1,0 +1,24 @@
+{
+ "stateKeys": {
+  "skills": {
+   "writers": {"*.*": {"create": ["rules/skill/skill.mjs"], "rewrite": "rules/skill/skill.mjs", "rewriteRows": "all", "viaRelocate": false}},
+   "subjectRecords": {"skills.*.*": {"recordClass": "rcls_skill_record", "subjectSegments": [1]}}
+  }
+ },
+ "pathTypes": {
+  "skills.*.*": "struct:skillRecord"
+ },
+ "keyKinds": {
+  "skills.*.*": [["person"], ["skill"]]
+ },
+ "kernelApi": {
+  "exports": [
+   {"export": "rules/skill/skill.mjs#skillValue", "callers": ["rules"], "acceptsState": true},
+   {"export": "rules/skill/skill.mjs#skillsOf", "callers": ["rules"], "acceptsState": true},
+   {"export": "rules/skill/skill.mjs#skillBand", "callers": ["rules"], "acceptsState": true},
+   {"export": "rules/skill/skill.mjs#seedSkills", "callerFiles": ["rules/body/person.mjs"], "acceptsState": true},
+   {"export": "rules/body/work.mjs#workInputs", "callers": ["rules"], "acceptsState": true},
+   {"export": "rules/body/body.mjs#lifeStageOf", "callers": ["rules"], "acceptsState": true}
+  ]
+ }
+}

@@ -36,6 +36,7 @@ import { resolveIntent } from '../act/resolve.mjs';
 import { compileWeather } from '../time_env/env.mjs';
 import { checkSimTiers } from '../sim/sim-tiers.mjs';
 import { bakeResidents, residentsDigest, residentsView, residentGapsOf } from '../gen/residents.mjs';
+import { checkSkillTable, skillValue } from '../skill/skill.mjs';
 
 // 各域装配登记按 domains.mjs 的次序收齐（S2-SH 草案 §3）：一个字段名收一张冻结表。
 const collect = (/** @type {'terminationCleanups' | 'terminationTriggers' | 'instantiators' | 'advanceHooks' | 'primitiveWriters' | 'placedHandlers' | 'materializers'} */ field) => Object.freeze(DOMAINS.flatMap((d) => d[field] || []));
@@ -224,6 +225,8 @@ export function mountKernel(raw, caps, resume) {
   checkOutfitTables(engine);
   // 装配期核建筑足迹（卷五 §4.1 规则 3；S2-P）：同父兄弟不相交、有足迹的父包住子。
   checkFootprints(engine);
+  // 装配期核技能表（卷十四 §2.7；S2-K1a）：权重、来源、同类折算键、类别成员、前置选择器与依赖图无环；坏数据开局即拒。
+  checkSkillTable(engine);
   // 装配期核建筑与区域足迹（卷五 §4.1 规则 3、11；S2-G4a）：建筑须在父区域行足迹内、不与同父区域兄弟相交。
   checkBuildingRegions(engine);
   // 装配期核模拟分层表（S2-A1；卷二十七 §2.2 加载失败栏）。
@@ -265,6 +268,8 @@ export function mountKernel(raw, caps, resume) {
       residentsOf: (/** @type {string} */ siteId) => residentsView(engine, built, siteId),
       // 已物化站点里没有位置的常住居民（落位走未建数据门的，S2-A1 问2）。
       residentGapsOf: (/** @type {string} */ siteId) => residentGapsOf(engine, built, siteId),
+      // 个体一项技能的有效读数与读数链（卷十四 :480 skillValue、SK-5 :740–:748；主会话 11-28 定只读口）。
+      skillValueOf: (/** @type {string} */ personId, /** @type {string} */ skillRef) => skillValue(engine, built, personId, skillRef),
     }),
     ...(saveDigest === undefined ? {} : { saveDigest }),
   };
