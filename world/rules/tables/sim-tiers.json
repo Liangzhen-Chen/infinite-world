@@ -4,6 +4,26 @@
    "key": "bubbleRadiusRegionCells",
    "value": 1,
    "basis": "卷二十七 §2.2 :153（拍板第 2 条：3 × 3 区格；首值 1，暂定·待试玩标定，按性能门 R27-6.9 实测改，定值人李白；取值域 1–4，上限依据同条）"
+  },
+  {
+   "key": "unitAdminLevel",
+   "value": "juris_county",
+   "basis": "卷二十七 §2.2 :141（模拟单元取哪一级政区；现行取值 advance-layers.mjs:15 为郡）；九省 31 郡每郡一行 regionLevel juris_county；读者 rules/sim/sim-tiers.mjs#simUnitOf（S2-A1）"
+  },
+  {
+   "key": "individualMaxHops",
+   "value": 0,
+   "basis": "卷二十七 §2.2 :142（个体层半径，卷文取值域 0–16，旧值 1）；单元邻接 placeView().neighbors 未建（R27-1.1 :278），暂只收 0：只有观察锚所在单元是个体层（勘误 C4，主会话 S2-A1 Q2 甲）；暂定·待邻接建成后按 R27-6.9 标定"
+  },
+  {
+   "key": "ruleMaxHops",
+   "value": 0,
+   "basis": "卷二十七 §2.2 :143（规则层半径，卷文取值域 0–64，旧值 2）；同 individualMaxHops，邻接未建暂只收 0（勘误 C4）；暂定·待邻接建成后按 R27-6.9 标定"
+  },
+  {
+   "key": "ruleSharedAncestorLevel",
+   "value": null,
+   "basis": "卷二十七 §2.2 :144（与观察锚同属这一级祖先的单元至少算规则层；空 = 不启用，卷文明写）；旧 advance-layers.mjs:34 有同省判定，本卡先不启用：启用即把同省其余郡定为规则层，规则层的运行矩阵未建（A3），暂定·待 A3 定"
   }
  ]
 }

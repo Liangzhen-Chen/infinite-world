@@ -1,0 +1,9 @@
+{
+ "kernelApi": {
+  "exports": [
+   {"export": "rules/sim/sim-tiers.mjs#simUnitOf", "callers": ["rules"], "acceptsState": true},
+   {"export": "rules/sim/sim-tiers.mjs#simTierOf", "callers": ["rules"], "acceptsState": true},
+   {"export": "rules/sim/sim-tiers.mjs#individualUnits", "callers": ["rules"], "acceptsState": true}
+  ]
+ }
+}
