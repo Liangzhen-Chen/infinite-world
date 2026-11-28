@@ -14,7 +14,7 @@ import { readSlot } from './kernel/load/save.mjs';
 import { createRouterCaps } from './rules/transport/router-caps.mjs';
 import { mountMenuEntry } from './rules/transport/menu-entry.mjs';
 import { mountClient } from './rules/transport/client-route.mjs';
-import { statusStageModifiers } from './rules/status/stage-mods.mjs';
+import { DOMAINS } from './rules/load/domains.mjs';
 
 const REPO = new URL('../', import.meta.url);
 const WORLD_ONTOLOGY = new URL('world/ontology/', REPO);
@@ -133,11 +133,11 @@ function readBakes() {
 
 /**
  * 装配层注入 kernel 的能力：摘要能力、存档根目录（可覆盖，路径字串或 file: URL）、源码清单、修正来源、烘焙产物（caps.bakes.grid，S2-G4a）。
- * 修正来源：状态档修正（S2-N1，卷二十一 R21-1.3；卷二 :1386 的其余数据来源接入时由修正规则模块产出后并入）；不交 unitOfPath（S1 分片全为整片，卷二十七 :553）。
+ * 修正来源：各域 manifest 的 modifierSources 按 DOMAINS 次序收齐（S2-N1 状态档修正，卷二十一 R21-1.3；卷二 :1386 的其余来源由其域登记，不在装配层手列）；不交 unitOfPath（S1 分片全为整片，卷二十七 :553）。
  * @param {{saveRoot?: string | URL}} opts
  */
 function capsOf(opts) {
-  return { digestCap: createDigestCap(), saveRoot: saveRootOf(opts.saveRoot), sources: readSources(), modifierSources: Object.freeze([statusStageModifiers]), bakes: readBakes() };
+  return { digestCap: createDigestCap(), saveRoot: saveRootOf(opts.saveRoot), sources: readSources(), modifierSources: Object.freeze(DOMAINS.flatMap((d) => d.modifierSources || [])), bakes: readBakes() };
 }
 
 /**

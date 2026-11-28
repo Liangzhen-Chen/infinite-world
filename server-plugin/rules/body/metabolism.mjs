@@ -5,12 +5,11 @@
 // 换代谢实现只改本文件。
 import { dim, modified, modifiedWith, lookupCurve } from '../../kernel/dimensions.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
-import { KernelError } from '../../kernel/errors.mjs';
 import { fixedUnits, fixedMultiply, fixedAdd, fixedToNumber, fixedScale } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { SPECIES_KIND, DIM, tableOf } from './body-plan.mjs';
 import { UNKNOWN } from './species.mjs';
-import { bodyOf, bodyView, relativeAgesOf } from './body.mjs';
+import { bodyOf, bodyView, lifeStageRowOf } from './body.mjs';
 
 /** @typedef {import('./body-plan.mjs').BodyEngine} BodyEngine */
 
@@ -18,31 +17,13 @@ import { bodyOf, bodyView, relativeAgesOf } from './body.mjs';
 export const RATE_DIMS = Object.freeze({ food: 'dailyFoodNeed', water: 'dailyWaterNeed', sleep: 'dailySleepNeed' });
 const FAT_KG = 'fatKg';
 const MASS_KG = 'massKg';
-// 卷四 §2.1 物种维度、§2.5 rules.body.metabolism 与 rules.life.stages 的键、阶段行字段（卷四 :306、L-1 :639）、tissue 族条目字段 reserve（卷四 :285）。
+// 卷四 §2.1 物种维度、§2.5 rules.body.metabolism 的键、阶段行的两个因子字段（卷四 :306；阶段行由 body.mjs#lifeStageRowOf 判定，L-1 :639）、tissue 族条目字段 reserve（卷四 :285）。
 const SPECIES_DIM = Object.freeze({ metabolismMult: 'metabolismMult', sleepHoursPerDay: 'sleepHoursPerDay' });
 const METABOLISM = Object.freeze({ table: 'body', key: 'metabolism', energyCurve: 'energyCurve', waterCurve: 'waterCurve' });
-const LIFE = Object.freeze({ table: 'life', stages: 'stages', relMaturityMin: 'relMaturityMin', relAgeMin: 'relAgeMin', foodFactor: 'foodFactor', sleepFactor: 'sleepFactor' });
+const LIFE = Object.freeze({ foodFactor: 'foodFactor', sleepFactor: 'sleepFactor' });
 const RESERVE_FIELD = 'reserve';
 
 const fx = (/** @type {unknown} */ v) => fixedUnits(Number(v));
-
-/**
- * 阶段行（卷四 L-1）：rules.life.stages 中 relMaturity ≥ relMaturityMin 且 relAge ≥ relAgeMin 的最后一行；一行都不满足即 E-DIM-UNKNOWN-READ（阶段表校验 E-LIFE-STAGES 保证首行下界为 0）。
- * @param {BodyEngine} engine @param {unknown} state @param {string} subjectId @returns {Record<string, unknown>}
- */
-function lifeStageRow(engine, state, subjectId) {
-  const { relMaturity, relAge } = relativeAgesOf(engine, state, subjectId);
-  const table = ruleValue(engine.docData, LIFE.table, LIFE.stages);
-  const rows = Array.isArray(table) ? table : [];
-  /** @type {Record<string, unknown> | undefined} */
-  let hit;
-  for (const r of rows) {
-    const row = Object(r);
-    if (relMaturity >= fx(row[LIFE.relMaturityMin]) && relAge >= fx(row[LIFE.relAgeMin])) hit = row;
-  }
-  if (hit === undefined) throw new KernelError('E-DIM-UNKNOWN-READ', {}, `${JSON.stringify(subjectId)}: no rules.life.stages row reached`);
-  return hit;
-}
 
 /**
  * 储备组织质量（卷四 §2.3 :233）：massKg × Σ 有效身体图 tissueFractions[t]（t 取 tissue 族条目 reserve 为真者）；身体图没有这类组织时为 0。massKg 未知即未知。
@@ -74,7 +55,7 @@ export function metabolismOf(engine, state, subjectId) {
   const kind = kindOfEntity(engine, state, subjectId);
   const speciesId = bodyOf(engine, state, subjectId).speciesId;
   const mult = fx(dim(engine, state, SPECIES_KIND, speciesId, SPECIES_DIM.metabolismMult).value);
-  const stage = lifeStageRow(engine, state, subjectId);
+  const stage = lifeStageRowOf(engine, state, subjectId);
   const curves = Object(ruleValue(engine.docData, METABOLISM.table, METABOLISM.key));
   const m = fx(mass.value);
   // T-6：代谢为零的物种三率恒 0（对率为 0 的主体需要容器不累积，卷二十一 R21-4.1）。

@@ -88,21 +88,25 @@ function ageRatio(engine, state, kind, birth, denKind, denDim, denValue) {
 }
 
 /**
- * 生活阶段读口（卷四 §2.3 :218、§4.4 L-1）：rules.life.stages 中 relMaturity 与 relAge 两个下界都已达到的最后一行的 stage 代号。
- * relMaturity = 年龄 ÷ 物种 maturityYears；relAge = 年龄 ÷ 个体 lifespanYears（修正后的值，表头 modifiable）。没有一行达到即 E-DIM-UNKNOWN-READ。
+ * 阶段行（卷四 §2.3 :218、§4.4 L-1）：rules.life.stages 中 relMaturity ≥ relMaturityMin 且 relAge ≥ relAgeMin（两个下界闭）的最后一行。
+ * 相对年龄取 relativeAgesOf（同一 ageRatio 式子）。没有一行达到即 E-DIM-UNKNOWN-READ。全书判阶段只此一处：lifeStageOf 取它的 stage，代谢推算（rules/body/metabolism.mjs）取它的因子。
+ * @param {BodyEngine} engine @param {unknown} state @param {string} personId @returns {Readonly<Record<string, unknown>>}
+ */
+export function lifeStageRowOf(engine, state, personId) {
+  const { relMaturity, relAge } = relativeAgesOf(engine, state, personId);
+  const stages = ruleValue(engine.docData, LIFE_TABLE, STAGES);
+  const reached = (Array.isArray(stages) ? stages : []).filter((s) => fixedUnits(Number(Object(s)[STAGE_MIN.maturity])) <= relMaturity && fixedUnits(Number(Object(s)[STAGE_MIN.age])) <= relAge);
+  if (reached.length === 0) throw new KernelError('E-DIM-UNKNOWN-READ', {}, `${personId}: no rules.${LIFE_TABLE}.${STAGES} row reached`);
+  return Object(reached[reached.length - 1]);
+}
+
+/**
+ * 生活阶段读口（卷四 §2.3 :218、§4.4 L-1）：lifeStageRowOf 所得阶段行的 stage 代号。
  * 读者：卷十四人需求块 stage 选择器（rules/skill/prereq.mjs）。
  * @param {BodyEngine} engine @param {unknown} state @param {string} personId @returns {string}
  */
 export function lifeStageOf(engine, state, personId) {
-  const kind = kindOfEntity(engine, state, personId);
-  const birth = Number(dim(engine, state, kind, personId, PERSON_DIM.birthMinute).value);
-  const speciesId = dim(engine, state, kind, personId, PERSON_DIM.species).value;
-  const relMaturity = ageRatio(engine, state, kind, birth, SPECIES_KIND, MATURITY_DIM, dim(engine, state, SPECIES_KIND, speciesId, MATURITY_DIM).value);
-  const relAge = ageRatio(engine, state, kind, birth, kind, LIFESPAN_DIM, modified(engine, state, kind, personId, LIFESPAN_DIM).value);
-  const stages = ruleValue(engine.docData, LIFE_TABLE, STAGES);
-  const reached = (Array.isArray(stages) ? stages : []).filter((s) => fixedUnits(Number(Object(s)[STAGE_MIN.maturity])) <= relMaturity && fixedUnits(Number(Object(s)[STAGE_MIN.age])) <= relAge);
-  if (reached.length === 0) throw new KernelError('E-DIM-UNKNOWN-READ', {}, `${personId}: no rules.${LIFE_TABLE}.${STAGES} row reached`);
-  return String(Object(reached[reached.length - 1])[STAGE_MIN.stage]);
+  return String(lifeStageRowOf(engine, state, personId)[STAGE_MIN.stage]);
 }
 
 /**

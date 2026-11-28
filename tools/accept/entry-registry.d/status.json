@@ -14,6 +14,7 @@
   {"name": "needSubjects", "file": "rules/status/need.mjs", "vol": null, "sec": null, "kind": "read", "needs": ["stateMemo", "inputsOf", "scanNeedSubjects"], "rules": []},
   {"name": "scanNeedSubjects", "file": "rules/status/need.mjs", "vol": null, "sec": null, "kind": "read", "needs": ["matchPaths"], "rules": []},
   {"name": "needTick", "file": "rules/status/need.mjs", "vol": null, "sec": null, "kind": "write", "needs": ["needSubjects", "terminated", "metabolismOf", "subjectFactOf", "evaluateRX", "rxChildren", "statusView", "addStatus", "setSeverity", "severityOf", "removeStatus", "stageOf", "die", "txEmit", "ruleValue", "minutesPerDay", "KernelError", "fixedUnits8", "fixedMultiply8", "fixedDivide8", "fixedToNumber8", "registerCadenceHook"], "rules": []},
-  {"name": "statusStageModifiers", "file": "rules/status/stage-mods.mjs", "vol": null, "sec": null, "kind": "part", "needs": ["statusView", "severityOf", "stageRowOf", "ruleValue", "fixedUnits", "fixedAdd", "fixedMultiply", "fixedToNumber", "fixedScale", "KernelError"], "rules": []}
+  {"name": "statusStageModifiers", "file": "rules/status/stage-mods.mjs", "vol": null, "sec": null, "kind": "part", "needs": ["statusView", "severityOf", "stageRowOf", "ruleValue", "fixedUnits", "fixedAdd", "fixedMultiply", "fixedToNumber", "fixedScale", "KernelError"], "rules": []},
+  {"name": "STATUS_MANIFEST", "file": "rules/status/manifest.mjs", "vol": null, "sec": null, "kind": "part", "needs": ["statusStageModifiers", "needTick"], "rules": []}
  ]
 }
