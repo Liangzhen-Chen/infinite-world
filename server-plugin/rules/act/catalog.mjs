@@ -18,6 +18,7 @@ import { placeChainOf } from '../place/zone.mjs';
 import { nowOf } from '../time_env/env.mjs';
 import { accountsOf } from '../economy/ledger.mjs';
 import { holdingsOf } from '../social/holdings.mjs';
+import { skillsOf, skillBand } from '../skill/skill.mjs';
 
 // 卷九 §2.2 动作行全部字段 → S1 处置：use 本阶段实现；empty 本阶段未实现，行上必须写空（null、[] 或 {}），非空即 E-ACT-ROW（草案 §1 第 20 行）。
 const ROW_FIELDS = Object.freeze({
@@ -511,7 +512,7 @@ export function menuOf(engine, state, subjectId) {
 }
 
 /**
- * 身上（S1-4 主会话 Q2 甲）：化身名下的账户（ledger.mjs#accountsOf，去掉账户串与批次键）与持有边（holdings.mjs#holdingsOf 全列，不按种类筛），只给代号、id 与数。
+ * 身上（S1-4 主会话 Q2 甲；S2-K1a 加 skills）：化身名下的账户（ledger.mjs#accountsOf，去掉账户串与批次键）与持有边（holdings.mjs#holdingsOf 全列，不按种类筛），只给代号、id 与数。
  * 没有化身为 null。template 是被持实体的模板行 id：本卡无公共读入口（kernel/dimensions.mjs 的 rowId 私有），一律 null，待开公共 templateOf 后补（主会话 Q2 补问甲）。
  * @param {string | null} subject
  */
@@ -519,5 +520,7 @@ function selfOf(engine, state, subject) {
   if (subject === null) return null;
   const accounts = accountsOf(engine, state, subject).map((a) => Object.freeze({ resource: a.resource, purpose: a.purpose, balance: a.balance }));
   const holdings = holdingsOf(engine, state, subject).map((e) => Object.freeze({ kind: e.kind, subject: e.subject, template: null }));
-  return Object.freeze({ subject, accounts: Object.freeze(accounts), holdings: Object.freeze(holdings) });
+  // 技能（卷十四 :480 skillsOf 的列表，按代号升序；band 是 skillBand 的显示档，SK-7 只供显示）。
+  const skills = skillsOf(engine, state, subject).map((x) => Object.freeze({ skill: x.skill, base: x.base, value: x.value, band: skillBand(engine, state, subject, x.skill) }));
+  return Object.freeze({ subject, accounts: Object.freeze(accounts), holdings: Object.freeze(holdings), skills: Object.freeze(skills) });
 }

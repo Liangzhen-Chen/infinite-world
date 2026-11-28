@@ -36,6 +36,7 @@ import { resolveIntent } from '../act/resolve.mjs';
 import { compileWeather } from '../time_env/env.mjs';
 import { compileNeeds, NEED_SUBJECTS_DECL } from '../status/need.mjs';
 import { metabolismOf } from '../body/metabolism.mjs';
+import { checkSkillTable, skillValue } from '../skill/skill.mjs';
 
 // 各域装配登记按 domains.mjs 的次序收齐（S2-SH 草案 §3）：一个字段名收一张冻结表。
 const collect = (/** @type {'terminationCleanups' | 'terminationTriggers' | 'instantiators' | 'advanceHooks' | 'cadenceHooks' | 'primitiveWriters'} */ field) => Object.freeze(DOMAINS.flatMap((d) => d[field] || []));
@@ -245,6 +246,8 @@ export function mountKernel(raw, caps, resume) {
   // 装配期核持有种类表与来历起始物（S2-H）：种类行字段与处置格、端类型映射、原语写入口、起始物资源与放处；坏数据开局即拒。
   checkHoldingKinds(engine);
   checkOutfitTables(engine);
+  // 装配期核技能表（卷十四 §2.7；S2-K1a）：权重、来源、同类折算键、类别成员、前置选择器与依赖图无环；坏数据开局即拒。
+  checkSkillTable(engine);
   // 装配期核建筑与区域足迹（卷五 §4.1 规则 3、11；S2-G4a）：建筑须在父区域行足迹内、不与同父区域兄弟相交。
   checkBuildingRegions(engine);
   // 开局：世界创建事务（genesisMinute 与时钟）→ 开局一步事务（openingMinute 与开放范围），都在 0 号快照之前、不进日志输入（卷十 R10-11.4、卷二十七 :742）；
@@ -282,6 +285,8 @@ export function mountKernel(raw, caps, resume) {
       balance: (/** @type {string} */ accountKey) => balance(engine, built, accountKey),
       // 该实体是否由玩家控制（卷九 R9-3.9 有在世的玩家席位边；S2-H 只读）。
       controlledByPlayer: (/** @type {string} */ id) => controlledByPlayer(engine, built, id),
+      // 个体一项技能的有效读数与读数链（卷十四 :480 skillValue、SK-5 :740–:748；主会话 11-28 定只读口）。
+      skillValueOf: (/** @type {string} */ personId, /** @type {string} */ skillRef) => skillValue(engine, built, personId, skillRef),
     }),
     ...(saveDigest === undefined ? {} : { saveDigest }),
   };

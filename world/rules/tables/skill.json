@@ -1,0 +1,24 @@
+{
+ "rows": [
+  {
+   "key": "rustCurve",
+   "value": [[0, 1], [0.5, 0.6], [1, 0.35], [2, 0.1], [4, 0]],
+   "file": "server-plugin/rules/skill/skill.mjs",
+   "grade": "designed",
+   "basisKind": "design_spec",
+   "specRef": "docs/统一底层设计/卷十四-职业技能与学艺.md",
+   "source": "卷十四 docs/统一底层设计/卷十四-职业技能与学艺.md:221（rules.skill.rustCurve：闲置量→保留比例，不增）、:739 SK-4、:767 数据实例",
+   "basis": "卷十四:767 数据实例原值（闲置量 = 超出宽限的天数 × rustPerDay；:769 铁匠例闲置 0.74 → 保留 0.48）。读者 rules/skill/skill.mjs 读数链 ② 生锈"
+  },
+  {
+   "key": "bodyFloor",
+   "value": 0.25,
+   "file": "server-plugin/rules/skill/skill.mjs",
+   "grade": "designed",
+   "basisKind": "design_spec",
+   "specRef": "docs/统一底层设计/卷十四-职业技能与学艺.md",
+   "source": "卷十四 docs/统一底层设计/卷十四-职业技能与学艺.md:223（rules.skill.bodyFloor：身体折算的下限，对卷四 workInputs 的 capabilityFactor 取下限）、:745 SK-5 ⑤",
+   "basis": "暂定·待试玩标定：卷十四与设计册未给值。取 0.25 = 伤病再重，技能读数也只折到四分之一（本事还在、只是使不出），不致归零；读者 rules/skill/skill.mjs 读数链 ⑤"
+  }
+ ]
+}
