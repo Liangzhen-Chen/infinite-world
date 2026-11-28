@@ -156,6 +156,10 @@ test('9b. 最高档（隔离副本夹具）：副本里把渴行 lethal 置 null
   const r = await tickUntil(world, avatar, stop, [thirst]);
   assert.equal(r.died, false, '应在致死前达到最高档');
   assert.ok(topSeen, '最高档取证应完成');
-  assert.ok(S.eventsWith(world, 'verb_status_stage', reserve).some((e) => JSON.stringify(e).includes(top.id)),
-    `${reserve} 进入最高档 ${top.id} 应写 verb_status_stage`);
+  // 卷二十一:1375 只定载荷 {subject, status, stage, prevStage, at}，未定 stage 的类型；实现口径（主会话裁定）：
+  // stage、prevStage 为档在该状态行 stages 中的序号，0 表示未入档，第一档为 1。
+  const topIdx = stages.indexOf(top) + 1;
+  const stageEv = world.logBook.entries.filter((e) => e.verb === 'verb_status_stage' && e.payload?.status === reserve);
+  assert.ok(stageEv.some((e) => e.payload.stage === topIdx && stages[e.payload.stage - 1].id === top.id && e.payload.prevStage === topIdx - 1),
+    `${reserve} 进入最高档应写 verb_status_stage：stage 为序号 ${topIdx}（${top.id}），prevStage 为 ${topIdx - 1}`);
 }));

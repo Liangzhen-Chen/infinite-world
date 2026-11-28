@@ -17,6 +17,12 @@ test('10. 复演一致（卷二十七 :740）：开局→等 2 天→存槽→�
 
   const B = await S.startAt();
   await S.advanceBy(B.world, 3 * MPD);
-  assert.equal(S.stateJson(replayed.state), S.stateJson(B.world.state), '分两段（中间存读）与一次推进的 state 应逐位相同');
-  assert.equal(replayed.save(0).saveDigest, B.world.save(0).saveDigest, '两路 saveDigest 应相同');
+  // 按规范存法比较（键排序的 canonical 形式，与 saveDigest 同口径）：复演重建的对象键序可能不同，内容逐位相同。
+  assert.equal(S.canon(replayed.state), S.canon(B.world.state), '分两段（中间存读）与一次推进的 state 应逐位相同（canonical）');
+  // saveDigest 含日志簿，两路推进输入条数不同（主会话 11-28 裁定，同第 3 条）：此处比日志，排除推进记录后领域事件按序逐条相同（不比 seq）。
+  const isAdvanceRecord = (/** @type {any} */ e) => e.kind === 'advance' || (e.kind === 'event' && 'advanceMinutes' in e);
+  const domain = (/** @type {any} */ w) => w.logBook.entries
+    .filter((/** @type {any} */ e) => !isAdvanceRecord(e))
+    .map((/** @type {any} */ { seq, ...rest }) => rest);
+  assert.equal(S.canon(domain(replayed)), S.canon(domain(B.world)), '排除推进记录、去掉 seq 后，两路领域事件应按序逐条相同');
 });

@@ -52,7 +52,7 @@ test('3. 分段无关（卷二十一:429 R21-1.8）：一次等到 3 天后，�
   await S.advanceBy(B.world, total - cut1 - 10);
 
   assert.equal(S.clockOf(B.world), S.clockOf(A.world), '前提：两局时钟相同');
-  assert.equal(S.stateJson(B.world.state), S.stateJson(A.world.state), '分段与一次推进的 state 应逐字节相同');
+  assert.equal(S.canon(B.world.state), S.canon(A.world.state), '分段与一次推进的 state 应逐位相同（canonical，键序不计）');
   // saveDigest 含日志簿（kernel/load/save.mjs:155；S2-0b 11b 先例）：分段多出的推进输入条目使 digest 不同，属设计如此。
   // 故改比日志：排除两类推进记录——推进输入条目（kind === 'advance'）与每段一条的推进结果记录（kind === 'event' 且带 advanceMinutes）；
   // 其余领域事件按出现顺序逐条比，比对时去掉 seq（日志序号随输入条数变化，S2-0b 11b 同口径）。
