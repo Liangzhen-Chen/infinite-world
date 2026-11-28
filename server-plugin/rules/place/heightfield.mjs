@@ -44,7 +44,7 @@ const byCodePoint = (/** @type {string} */ a, /** @type {string} */ b) => (a < b
 /** @typedef {{w: number, x: number, y: number, z?: number}} Column */
 /** @typedef {{id: string, x: bigint, y: bigint, elev: bigint | null}} ControlPoint */
 /** @typedef {{terrains: readonly string[], waterAny: readonly string[], slope: readonly bigint[] | null, priority: number}} CellClassRule */
-/** @typedef {Readonly<{w: number, root: string, cellF: bigint, sideF: bigint, storeyF: bigint, ctrlK: number, octaves: number, minF: bigint, maxF: bigint, controlPoints: readonly ControlPoint[], terrainOf: (id: string) => string | null, reliefOf: (terrain: string) => {amp: bigint, rough: bigint} | null, waterRowOf: (id: string) => string | null, waterKindOf: (id: string) => string | null, upstreamsOf: (id: string) => readonly string[], orderedOf: (id: string) => {xs: Int32Array, ys: Int32Array} | null, cellClasses: readonly (readonly [string, CellClassRule])[]}>} Heightfield */
+/** @typedef {Readonly<{w: number, root: string, cellF: bigint, sideF: bigint, storeyF: bigint, ctrlK: number, octaves: number, minF: bigint, maxF: bigint, controlPoints: readonly ControlPoint[], terrainOf: (id: string) => string, reliefOf: (terrain: string) => {amp: bigint, rough: bigint}, waterRowOf: (id: string) => string | null, waterKindOf: (id: string) => string | null, upstreamsOf: (id: string) => readonly string[], orderedOf: (id: string) => {xs: Int32Array, ys: Int32Array} | null, cellClasses: readonly (readonly [string, CellClassRule])[]}>} Heightfield */
 /** @typedef {{bake: {heightfield: Heightfield, regions: import('./region-bake.mjs').Regions, placeTree: {ancestorsOf: (id: string) => readonly string[]}}, docData: Parameters<typeof ruleValue>[0], digestCap: {sha256Hex: (data: string, encoding: 'utf8') => string}, P: Readonly<Record<string, Function>>}} HeightEngine */
 
 /** 规则表里的正整数常数，否则 E-RULES-UNREGISTERED。 @returns {number} */
@@ -105,10 +105,30 @@ export function bakeHeightfield(registry, docData, placeTree, regions) {
     const wr = waterRowOf(id);
     return wr === null || typeof rowOf(wr)[DIM.waterKind] !== 'string' ? null : String(rowOf(wr)[DIM.waterKind]);
   };
-  const terrainOf = (/** @type {string} */ id) => (typeof rowOf(id)[DIM.terrain] === 'string' ? String(rowOf(id)[DIM.terrain]) : null);
+  // terrain 对区域足迹行必填（卷五:106 可空为否）：每个区域行须写 terrain，且所指 terrain 条目带 reliefM、reliefRough 两个数；缺即 E-DIM-STRUCT-FIELD，加载即拒，不留未知口子。
+  /** @type {Map<string, string>} */
+  const terrainById = new Map();
+  /** @type {Map<string, {amp: bigint, rough: bigint}>} */
+  const reliefByTerrain = new Map();
+  for (const id of [...regions.rows].sort(byCodePoint)) {
+    const t = rowOf(id)[DIM.terrain];
+    const e = Object(terrainEntries[String(t)]);
+    if (typeof t !== 'string' || !isNum(e[TERRAIN.relief]) || !isNum(e[TERRAIN.rough])) {
+      throw new KernelError('E-DIM-STRUCT-FIELD', {}, `heightfield: region row ${id} needs ${DIM.terrain} naming an entry with ${TERRAIN.relief} and ${TERRAIN.rough}`);
+    }
+    terrainById.set(id, t);
+    reliefByTerrain.set(t, { amp: fixedUnits(e[TERRAIN.relief]), rough: fixedUnits(e[TERRAIN.rough]) });
+  }
+  const unreachable = (/** @type {string} */ what) => new KernelError('E-DIM-STRUCT-FIELD', {}, `heightfield: ${what} was not checked at load`);
+  const terrainOf = (/** @type {string} */ id) => {
+    const t = terrainById.get(id);
+    if (t === undefined) throw unreachable(`region row ${id}`);
+    return t;
+  };
   const reliefOf = (/** @type {string} */ t) => {
-    const e = Object(terrainEntries[t]);
-    return isNum(e[TERRAIN.relief]) && isNum(e[TERRAIN.rough]) ? { amp: fixedUnits(e[TERRAIN.relief]), rough: fixedUnits(e[TERRAIN.rough]) } : null;
+    const r = reliefByTerrain.get(t);
+    if (r === undefined) throw unreachable(`terrain ${t}`);
+    return r;
   };
   const cellClasses = cellClassRules(entriesOf(CELLCLASS_FAMILY));
   const hf = Object.freeze({
@@ -119,10 +139,10 @@ export function bakeHeightfield(registry, docData, placeTree, regions) {
     controlPoints: Object.freeze(controlPoints), terrainOf, reliefOf, waterRowOf, waterKindOf,
     upstreamsOf: (/** @type {string} */ id) => upstream.get(id) || [], orderedOf: (/** @type {string} */ id) => ordered.get(id) || null, cellClasses,
   });
-  // 规则 9 兜底核对：每个有区格、有地形的区域行，按它的地形与所在水体的 waterKind，成立条目的坡度区间之并须盖住 [0, 1]。
+  // 规则 9 兜底核对：每个有区格的区域行，按它的地形与所在水体的 waterKind，成立条目的坡度区间之并须盖住 [0, 1]。
   for (const id of regions.rows) {
     const t = terrainOf(id);
-    if (t === null || regions.geometryOf(id) === null) continue;
+    if (regions.geometryOf(id) === null) continue;
     const ranges = cellClasses.filter(([, r]) => classMatches(r, t, waterKindOf(id))).map(([, r]) => r.slope || [0n, fixedScale()]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
     let reach = 0n;
     for (const [lo, hi] of ranges) if (lo <= reach && hi > reach) reach = hi;
@@ -276,15 +296,14 @@ export function regionCellCenter(engine, rx, ry) {
 }
 
 /**
- * 一列未修正的地表高 h₀（定点米）：控制面 + 起伏（振幅取该列所属最深区域行的 terrain 条目），截到取值域。不在格空间、所属行没有地形或地形条目缺振幅、控制面未知为 null。
+ * 一列未修正的地表高 h₀（定点米）：控制面 + 起伏（振幅取该列所属最深区域行的 terrain 条目），截到取值域。不在格空间（卷五:499 外包框外为未知）、控制面未知为 null；区域行的地形与振幅加载期已核必有。
  * @param {Ctx} ctx @param {number} x @param {number} y @returns {bigint | null}
  */
 function h0Column(ctx, x, y) {
   const { regions, heightfield: hf } = ctx.engine.bake;
   const owner = regions.ownerAt({ w: hf.w, x, y });
-  const terrain = owner === null ? null : hf.terrainOf(owner);
-  const relief = terrain === null ? null : hf.reliefOf(terrain);
-  if (relief === null) return null;
+  if (owner === null) return null;
+  const relief = hf.reliefOf(hf.terrainOf(owner));
   const qx = BigInt(x) * hf.cellF;
   const qy = BigInt(y) * hf.cellF;
   const surface = controlSurface(hf, qx, qy);
@@ -408,7 +427,7 @@ function slopeOf(ctx, rx, ry) {
 
 /**
  * cellClassAt（卷五 §4.3 规则 9）：位置所在区格的地形类代号 = 对它成立且 priority 最大的 cellclass 条目（并列取代号码点序最小）。
- * 地形取所属最深区域行的 terrain，水体取所在水体足迹行的 waterKind；坡度只在候选条目有 slopeRange 时才求。所属行没有地形、或要的坡度未知为 null；
+ * 地形取所属最深区域行的 terrain，水体取所在水体足迹行的 waterKind；坡度只在候选条目有 slopeRange 时才求。位置在格空间外、或要的坡度未知为 null（区域行地形加载期已核必有）；
  * 没有条目成立即 E-GRID-CELL-NO-TERRAIN（加载期 bakeHeightfield 已核兜底，走到这里即数据或核对有缺口）。
  * @param {HeightEngine} engine @param {object} state @param {unknown} pos @returns {string | null}
  */
@@ -417,8 +436,8 @@ export function cellClassAt(engine, state, pos) {
   const p = Object(pos);
   if (!isObj(pos) || p.w !== hf.w || !Number.isSafeInteger(p.x) || !Number.isSafeInteger(p.y)) return null;
   const owner = regions.ownerAt(p);
-  const terrain = owner === null ? null : hf.terrainOf(owner);
-  if (owner === null || terrain === null) return null;
+  if (owner === null) return null;
+  const terrain = hf.terrainOf(owner);
   const water = hf.waterKindOf(owner);
   const cands = hf.cellClasses.filter(([, r]) => classMatches(r, terrain, water));
   /** @type {bigint | null | undefined} */
