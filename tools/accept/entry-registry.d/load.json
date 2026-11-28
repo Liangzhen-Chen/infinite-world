@@ -99,6 +99,7 @@
    "kind": "part",
    "needs": [],
    "rules": []
-  }
+  },
+  {"name": "rulesViewOf", "file": "rules/load/rx-compile.mjs", "vol": null, "sec": null, "kind": "read", "needs": ["ruleValue"], "rules": []}
  ]
 }

@@ -132,8 +132,8 @@ function readBakes() {
 }
 
 /**
- * 装配层注入 kernel 的能力：摘要能力、存档根目录（可覆盖，路径字串或 file: URL）、源码清单、修正来源（状态档修正，S2-N1，卷二十一 R21-1.3）、烘焙产物（caps.bakes.grid，S2-G4a）。
- * 修正来源：状态档修正（S2-N1）；卷二 :1386 的其余数据来源接入时由修正规则模块产出后并入；不交 unitOfPath（S1 分片全为整片，卷二十七 :553）。
+ * 装配层注入 kernel 的能力：摘要能力、存档根目录（可覆盖，路径字串或 file: URL）、源码清单、修正来源、烘焙产物（caps.bakes.grid，S2-G4a）。
+ * 修正来源：状态档修正（S2-N1，卷二十一 R21-1.3；卷二 :1386 的其余数据来源接入时由修正规则模块产出后并入）；不交 unitOfPath（S1 分片全为整片，卷二十七 :553）。
  * @param {{saveRoot?: string | URL}} opts
  */
 function capsOf(opts) {

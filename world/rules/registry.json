@@ -263,7 +263,6 @@
    "structure": "keys",
    "type": {
     "integrity": {"type": "struct", "required": ["lostBelow"], "fields": {"lostBelow": {"type": "number", "unit": "fraction", "domain": [0, 1], "precision": 4}}},
-    "metabolism": {"type": "struct", "required": ["energyCurve", "waterCurve"], "fields": {"energyCurve": {"type": "curve", "x": "kg", "y": "satiety_per_day"}, "waterCurve": {"type": "curve", "x": "kg", "y": "L_per_day"}}},
     "carry": {"type": "struct", "required": ["allometry", "attr", "attrCurve", "cap", "speedCurve", "staminaCurve", "capacitySource"], "fields": {
      "allometry": {"type": "curve", "x": "kg", "y": "kg"},
      "attr": {"type": "ref", "vocab": "attr"},
@@ -273,12 +272,13 @@
      "staminaCurve": {"type": "curve", "x": "dimensionless", "y": "dimensionless"},
      "capacitySource": {"type": "list", "of": {"type": "struct", "required": ["class", "dim"], "fields": {"class": {"type": "ref", "vocab": "component"}, "dim": {"type": "string"}}}}
     }},
+    "metabolism": {"type": "struct", "required": ["energyCurve", "waterCurve"], "fields": {"energyCurve": {"type": "curve", "x": "kg", "y": "satiety_per_day"}, "waterCurve": {"type": "curve", "x": "kg", "y": "L_per_day"}}},
     "unbuilt": {"type": "set", "of": {"type": "string"}}
    },
-   "domain": {"integrity": {}, "metabolism": {}, "carry": {}, "unbuilt": {}},
+   "domain": {"integrity": {}, "carry": {}, "metabolism": {}, "unbuilt": {}},
    "volume": "卷四 §2.5 :304（rules.body.integrity.lostBelow：number fraction，部位视为丧失的完好度阈值；值取李白 11-19 15:5x 裁定②，待试玩调）；unbuilt 体例同 rules.calendar.unbuilt，登在此处的键 bodyView 读到按未知；carry 照卷四 §2.5 :313 键表（S2-R1a，唯一读者 rules/body/load.mjs）",
    "multiSourceMerge": "own_key_only",
-   "packOverridable": {"integrity": false, "metabolism": false, "carry": false, "unbuilt": false}
+   "packOverridable": {"integrity": false, "carry": false, "metabolism": false, "unbuilt": false}
   },
   {
    "code": "health",
