@@ -105,6 +105,8 @@ test('2 选来历触发物化：化身所在单元为个体层、其余为统计
   const mine = authoredIn(raw, unit);
   assert.ok(mine.length > 0, 'test world needs authored residents in the avatar unit');
   const resides = rule(raw, 'gen', 'residesKind');
+  // S2-G4b1 区域落格建成后（rules/place/zone.mjs#landCell 落建筑足迹与区域足迹），可落位 = 住处有建筑足迹或是区域行（前提随之改，原为「有建筑足迹」）。
+  const landable = (/** @type {string} */ home) => engine.bake.footprints.cellsOf(home).length > 0 || engine.bake.regions.geometryOf(home) !== null;
   const head = rule(raw, 'gen', 'householdHeadKind');
   const member = rule(raw, 'gen', 'householdMemberKind');
   for (const id of mine) {
@@ -112,8 +114,7 @@ test('2 选来历触发物化：化身所在单元为个体层、其余为统计
     const edges = holdingsOf(engine, state, id, resides);
     assert.deepEqual(edges.map((e) => e.subject), [row.homePlace], `${id} resides`);
     assert.equal(g.engine.registry.tables.get('person').rows[id].birthMinute, row.birthMinute);
-    const hasCells = engine.bake.footprints.cellsOf(row.homePlace).length > 0;
-    assert.equal(state.created[id].props.pos !== undefined, hasCells, `${id}: pos written iff the home has a building footprint`);
+    assert.equal(state.created[id].props.pos !== undefined, landable(row.homePlace), `${id}: pos written iff the home is landable (building or region footprint)`);
   }
   // 户主：成员按 birthMinute 再按 id 的第一位（卷十八 R18-2.9），手算自测试副本。
   const houses = new Map();
@@ -136,7 +137,7 @@ test('2 选来历触发物化：化身所在单元为个体层、其余为统计
   const site = siteOf(engine, state, persons(raw)[mine[0]].homePlace);
   const expect = mine.filter((id) => siteOf(engine, state, persons(raw)[id].homePlace) === site);
   assert.deepEqual([...g.views.residentsOf(site)], expect);
-  assert.deepEqual([...g.views.residentGapsOf(site)], expect.filter((id) => engine.bake.footprints.cellsOf(persons(raw)[id].homePlace).length === 0));
+  assert.deepEqual([...g.views.residentGapsOf(site)], expect.filter((id) => !landable(persons(raw)[id].homePlace)));
 
   // 幂等：再请求一次居民安置、化身再落位一次，状态逐字节不变（genDone、持有边都不变）。
   const snap = canonical(state);
