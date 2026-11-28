@@ -16,6 +16,9 @@ using System; using System.Runtime.InteropServices;
 public static class IdleProbe {
   [StructLayout(LayoutKind.Sequential)] struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
   [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUTINFO p);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  public static uint ForegroundPid() { uint pid; GetWindowThreadProcessId(GetForegroundWindow(), out pid); return pid; }
   public static double IdleSeconds() {
     var i = new LASTINPUTINFO(); i.cbSize = (uint)Marshal.SizeOf(i);
     if (!GetLastInputInfo(ref i)) return -1;
@@ -27,13 +30,22 @@ public static class IdleProbe {
 $os = Get-CimInstance Win32_OperatingSystem
 $freeGB = [math]::Round($os.FreePhysicalMemory / 1MB, 1)
 $tests = @(Get-CimInstance Win32_Process -Filter "name='node.exe'" | Where-Object { $_.CommandLine -match $TestCmdPattern -and $_.CommandLine -notmatch 'use-largepages' })
-$games = @(Get-Process | Where-Object { $_.Path -and $_.Path -match $GamePathPattern })
+# Steam 等平台客户端常开不算；游戏目录下的进程只有「窗口在最前」或「2 秒内占用超过 10% 单核」才算真在玩（常驻小工具不拦）。
+$GameCpuShare = 0.10
+$candidates = @(Get-Process | Where-Object { $_.Path -and $_.Path -match $GamePathPattern })
+$fg = [IdleProbe]::ForegroundPid()
+$cpu0 = @{}; foreach ($c in $candidates) { $cpu0[$c.Id] = $c.TotalProcessorTime.TotalSeconds }
+if ($candidates.Count -gt 0) { Start-Sleep -Seconds 2 }
+$games = @($candidates | Where-Object {
+  $_.Refresh(); $busy = ($_.TotalProcessorTime.TotalSeconds - $cpu0[$_.Id]) / 2 -gt $GameCpuShare
+  ($_.Id -eq $fg) -or $busy
+})
 $idle = [IdleProbe]::IdleSeconds()
 $userActive = ($idle -ge 0 -and $idle -lt $IdleMinutes * 60)
 
 "free=${freeGB}GB running=$($tests.Count) games=$($games.Count) idleSec=$([math]::Round($idle)) kind=$Kind cost=${CostGB}GB"
 foreach ($t in $tests) { "  run pid=$($t.ProcessId) since=$($t.CreationDate) $($t.CommandLine.Substring(0, [Math]::Min(90, $t.CommandLine.Length)))" }
-foreach ($g in $games) { "  game $($g.ProcessName) pid=$($g.Id)" }
+foreach ($c in $candidates) { "  gamedir $($c.ProcessName) pid=$($c.Id) playing=$($games.Id -contains $c.Id)" }
 
 if ($freeGB -lt $StopBelowGB -and $tests.Count -gt 0) {
   $newest = $tests | Sort-Object CreationDate -Descending | Select-Object -First 1
