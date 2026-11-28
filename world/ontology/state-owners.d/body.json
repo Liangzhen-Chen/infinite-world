@@ -1,6 +1,36 @@
 {
+ "stateKeys": {
+  "statuses": {"writers": {
+   "*.*.severity": {"create": ["rules/status/status.mjs"], "rewrite": "rules/status/status.mjs", "rewriteRows": "all", "viaRelocate": false},
+   "*.*.peak": {"create": ["rules/status/status.mjs"], "rewrite": "rules/status/status.mjs", "rewriteRows": "all", "viaRelocate": false},
+   "*.*.onset": {"create": ["rules/status/status.mjs"], "rewrite": null, "viaRelocate": false}
+  }}
+ },
+ "pathTypes": {
+  "statuses.*.*.severity": "number:fraction",
+  "statuses.*.*.peak": "number:fraction",
+  "statuses.*.*.onset": "integer:minute"
+ },
+ "keyKinds": {
+  "statuses.*.*.severity": [["org", "person", "place"], "event"],
+  "statuses.*.*.peak": [["org", "person", "place"], "event"],
+  "statuses.*.*.onset": [["org", "person", "place"], "event"]
+ },
+ "systems": {
+  "healthNeed": {"cadenceHook": {"handler": "rules/status/need.mjs#needTick", "cadenceTable": "health", "cadenceKey": "tickMinutes", "phaseOffset": 0, "phase": "body", "sortKey": 0}}
+ },
+ "rxNamespaces": [
+  {"ns": "need0", "type": "number", "entry": "被求值的身体需要条目对该主体的基准日需量 D0（条目 needDim 所指个体维度的基值 × needRatio；rules/status/need.mjs 求值 reserveDaysRX 时交入）", "shape": "该需要的日需量单位", "volume": "卷二十一 §2.6、R21-4.2 :665（reserveDaysRX 只许读身体维度、need0、rules.health.<键> 与数值常数）、§4.4.5 :706"},
+  {"ns": "subject", "type": "field", "entry": "被求值主体的卷四身体维度（massKg、fatKg 为派生值，经 rules/body/metabolism.mjs#subjectFactOf 读；其余经 modified）；只供 body_need 条目 reserveDaysRX", "shape": "<维度键>", "volume": "卷二十一 R21-4.2 :665、R21-4.6 :691、§4.4.5 :706（subject.fatKg）"}
+ ],
  "kernelApi": {
   "exports": [
+   {"export": "kernel/det-math.mjs#fixedUnits8", "callerFiles": ["rules/status/need.mjs", "rules/status/status.mjs"], "acceptsState": false},
+   {"export": "kernel/det-math.mjs#fixedMultiply8", "callerFiles": ["rules/status/need.mjs"], "acceptsState": false},
+   {"export": "kernel/det-math.mjs#fixedDivide8", "callerFiles": ["rules/status/need.mjs"], "acceptsState": false},
+   {"export": "kernel/det-math.mjs#fixedToNumber8", "callerFiles": ["rules/status/need.mjs", "rules/status/status.mjs"], "acceptsState": false},
+   {"export": "kernel/rx.mjs#rxChildren", "callerFiles": ["rules/status/need.mjs"], "acceptsState": false},
+   {"export": "kernel/scheduler.mjs#registerCadenceHook", "callerFiles": ["rules/status/need.mjs"], "acceptsState": false},
    {"export": "rules/body/load.mjs#loadOf", "callers": ["rules"], "acceptsState": true}
   ]
  }

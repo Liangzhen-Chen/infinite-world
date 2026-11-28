@@ -152,10 +152,14 @@ export function instantiatePerson(engine, state, id, tx) {
   }
   if (!has(DIM.birthMinute)) {
     const { age, unit } = startAge(engine, state, kind, id, speciesKind, species);
-    // 年数折分钟：两单位 si 之比经公共入口 unitSi（有理数），向零截断（卷二十:504 单位换算取单位表）。
+    // 年数折分钟：两单位 si 之比经公共入口 unitSi（有理数，卷二十:504 单位换算取单位表），取不早于开局年龄的整数分钟（余数非 0 即进一）：
+    // 一年 365.2425 日折分钟除不尽，向零截断会让出生晚不到 1 分钟、开局 relMaturity 略小于成年下界而落进未成年阶段（S2-N1 发现，卷四:639 L-1 下界闭）。
+    // det-math 无导出向上取整；门禁闭包文件不动，待下一张内核数值卡把 ceilDiv 收进 det-math 后改调。
     const [an, ad] = unitSi(engine.docData, unit);
     const [bn, bd] = unitSi(engine.docData, headerOf(engine, kind, DIM.birthMinute).unit);
-    const minutes = (age * an * bd) / (ad * bn * fixedScale());
+    const num = age * an * bd;
+    const den = ad * bn * fixedScale();
+    const minutes = num / den + (num % den === 0n ? 0n : 1n);
     setEntityProp(state, id, DIM.birthMinute, minute - Number(minutes), tx);
   }
 }

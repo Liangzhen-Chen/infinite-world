@@ -4,6 +4,7 @@
 import { KernelError } from './errors.mjs';
 import { readPath, writePath } from './storage.mjs';
 import { processInput, runTransaction } from './transaction.mjs';
+import { appendEntry, nextRequestSeq } from './save.mjs';
 
 /** 时钟分钟（卷二 :1014）。 @param {any} engine @param {any} state @returns {number} */
 export function clockMinute(engine, state) {
@@ -30,23 +31,58 @@ function checkAdvance(engine, minutes) {
   return stepMax;
 }
 
+// 节拍钩子登记项的函数引用写法 "<文件>#<函数>"（与 state-owners systems.*.cadenceHook.handler 对得上）。
+const HANDLER_REF_SEP = '#';
+
 /**
- * 纯推进 minutes 分钟，不记输入（提交后推进调它；外来推进请求走 advanceRequest）：按 engine.host.heartbeatStepMinutes 分步（最后一步取余数）。
- * 某步被拒则该步整步作废，时钟停在上一步，返回 {ok:false, code, advancedMinutes}。
- * @param {any} engine @param {any} state @param {import('./save.mjs').LogBook} book 日志簿（纯推进不写它，签名与 advanceRequest 一致） @param {number} minutes
+ * 节拍钩子登记项（S2-N1；卷二十 :505–:506）：由声明钩子的规则模块导出、经各域 manifest 的 cadenceHooks 交装配层，
+ * 装配层按 systems.*.cadenceHook 认函数并读节拍，装成 engine.cadenceHooks 交 advance。handlerRef 须是 "<文件>#<函数>"、handler 须是函数，否则 E-DIM-STRUCT-FIELD。
+ * @param {string} handlerRef @param {(engine: any, state: any, tx: any, boundaryMinute: number) => void} handler @returns {Readonly<{handlerRef: string, handler: Function}>}
+ */
+export function registerCadenceHook(handlerRef, handler) {
+  const at = typeof handlerRef === 'string' ? handlerRef.indexOf(HANDLER_REF_SEP) : -1;
+  if (!(at > 0 && at === handlerRef.lastIndexOf(HANDLER_REF_SEP) && at < handlerRef.length - 1) || typeof handler !== 'function') {
+    throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'cadence hook entry: needs "<file>#<function>" and a function');
+  }
+  return Object.freeze({ handlerRef, handler });
+}
+
+/**
+ * 节拍钩子距下一个节拍边界的分钟数（卷二十 :505–:506 规则 2、3）：钩子 h 在满足 (minute − phaseOffset) mod cadence = 0 的刻运行；返回 1..cadence。
+ * @param {{cadence: number, phaseOffset: number}} h @param {number} minute @returns {number}
+ */
+function toNextBeat(h, minute) {
+  const r = (((minute - h.phaseOffset) % h.cadence) + h.cadence) % h.cadence;
+  return h.cadence - r;
+}
+
+/**
+ * 纯推进 minutes 分钟，不记输入（提交后推进调它；外来推进请求走 advanceRequest）：每步取 min(heartbeatStepMinutes, 余下分钟, 各节拍钩子到下一个节拍的分钟数)（卷二十 :505 规则 2 的钩子节拍一半；到期堆一半归 S2-D）。
+ * 每步一个事务：先调逐步钩子 engine.advanceHooks，写时钟，新时钟恰是某节拍钩子的边界即按 engine.cadenceHooks 的次序（装配层已排好）在同一事务里调它 fn(engine, state, tx, 边界分钟)。
+ * 该步事务发出的事件按发出次序记进日志簿，请求编号取本次请求（簿上最后一条条目的编号）。某步被拒则该步整步作废，时钟停在上一步，返回 {ok:false, code, advancedMinutes}。
+ * @param {any} engine @param {any} state @param {import('./save.mjs').LogBook} book 日志簿（只记本推进事务发出的事件） @param {number} minutes
  * @returns {{ok: boolean, advancedMinutes: number, code?: any}}
  */
 export function advance(engine, state, book, minutes) {
   const stepMax = checkAdvance(engine, minutes);
   const { P } = engine;
+  /** @type {ReadonlyArray<{fn: Function, cadence: number, phaseOffset: number}>} */
+  const beats = Array.isArray(engine.cadenceHooks) ? engine.cadenceHooks : [];
   let done = 0;
   while (done < minutes) {
-    const step = Math.min(stepMax, minutes - done);
+    const now = readPath(state, P.clock_minute());
+    const step = beats.reduce((m, h) => Math.min(m, toNextBeat(h, now)), Math.min(stepMax, minutes - done));
+    const at = now + step;
     const r = runTransaction(engine, state, (tx) => {
       for (const hook of engine.advanceHooks) hook(engine, state, tx, step);
-      writePath(state, P.clock_minute(), readPath(state, P.clock_minute()) + step, tx);
+      writePath(state, P.clock_minute(), at, tx);
+      for (const h of beats) if (toNextBeat(h, at) === h.cadence) h.fn(engine, state, tx, at);
     });
     if (!r.ok) return { ok: false, code: r.code, advancedMinutes: done };
+    if (r.events && r.events.length > 0) {
+      const seq = nextRequestSeq(book) - 1;
+      for (const ev of r.events) appendEntry(book, { seq, kind: 'event', ok: true, verb: ev.verb, payload: ev.payload, targets: ev.targets });
+    }
     done += step;
   }
   return { ok: true, advancedMinutes: done };

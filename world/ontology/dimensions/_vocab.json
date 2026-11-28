@@ -249,6 +249,16 @@
    },
    "prefix": "attr_"
   },
+  "body_need": {
+   "closed": false,
+   "entries": {
+    "bneed_reserve": {"status": "status_starving", "needDim": "dailyFoodNeed", "needRatio": 1, "reserveDaysRX": "subject.fatKg * rules.health.fatSatietyPerKg / need0", "overflowTo": null, "storeEfficiency": 1, "excess": null, "basis": "卷二十一 §4.4.5 :706 原行照抄（R21-4.6 储备由脂肪量算，分母用基准日需量）；excess 原写 status_obese，过量行与转存归 N2，本卡未建该行，填 null 待转存卡补"},
+    "bneed_satiety": {"status": "status_hungry", "needDim": "dailyFoodNeed", "needRatio": 1, "reserveDaysRX": "1", "overflowTo": "bneed_reserve", "storeEfficiency": 0.7, "excess": null, "basis": "卷二十一 §4.4.5 :705 原行照抄：短期饱腹，一天的量，溢出到体内储备（R21-4.4）"},
+    "bneed_sleep": {"status": "status_sleepy", "needDim": "dailySleepNeed", "needRatio": 1, "reserveDaysRX": "3", "overflowTo": null, "storeEfficiency": 0, "excess": null, "basis": "卷二十一 §4.4.5 :708 原行照抄：睡眠债，储备 3 天，只靠回补率回落（:714）；『乏』即本行（主会话 Q6 甲）"},
+    "bneed_water": {"status": "status_thirsty", "needDim": "dailyWaterNeed", "needRatio": 1, "reserveDaysRX": "subject.massKg * 0.2 / need0", "overflowTo": null, "storeEfficiency": 0, "excess": null, "basis": "【literature·暂定·待试玩标定】卷二十一 :1415 只列代号，数据行未找到（主会话 Q6 甲：按文献补）。储备 = 致死缺水量 ÷ 基准日需水量：Adolph EF 等 1947《Physiology of Man in the Desert》（Interscience）缺水达体重 10% 失能、20% 可致死，经 Proc Nutr Soc 1954《Emergency rations》转述（https://www.cambridge.org/core/services/aop-cambridge-core/content/view/C602003420A935870A3158265A9D7999/S0029665154000146a.pdf/emergency-rations.pdf ，2026-11-28 检索摘要，原书未读）；水按 1 L ≈ 1 kg 折算，故致死缺水量 = massKg × 0.2（升），同 R21-4.6 由身体算储备的写法"}
+   },
+   "prefix": "bneed_"
+  },
   "body_part": {
    "closed": false,
    "entries": {
@@ -2846,6 +2856,7 @@
   "status_family": {
    "closed": false,
    "entries": {
+    "sfam_need": {"terminal": false, "incapacitating": false, "suppressesAwake": false, "basis": "卷二十一 §4.4 身体需要的亏空行（饥、饿、渴、困）所属族；R21-4.2 亏空行按『被身体需要条目指为 status』认，不按族认，本族只供谓词读三个布尔字段（R21-1.9），三者皆假"},
     "sfam_dead": {"terminal": true, "incapacitating": false, "suppressesAwake": false, "basis": "卷二 §1.11 :352 首批赋值 sfam_dead{terminal}，其余二字段 false"},
     "sfam_sleep": {"terminal": false, "incapacitating": false, "suppressesAwake": true, "basis": "卷二 §1.11 :352 首批赋值 sfam_sleep{suppressesAwake}，其余二字段 false"},
     "sfam_unconscious": {"terminal": false, "incapacitating": true, "suppressesAwake": true, "basis": "卷二 §1.11 :352 首批赋值 sfam_unconscious{incapacitating, suppressesAwake}，terminal false"}
@@ -3110,6 +3121,51 @@
      "kindOnly": true,
      "parent": null,
      "payloadShape": {},
+     "perceivable": false,
+     "scandal": false,
+     "senses": [],
+     "sigBase": 0,
+     "tallies": [],
+     "visibilityAllowed": ["private", "public", "witnessed"],
+     "worthSlots": {"destroyed": [], "moved": [], "stake": []}
+    },
+    "verb_status_onset": {
+     "calendarBound": false,
+     "headSlot": null,
+     "kindFrom": null,
+     "kindOnly": false,
+     "parent": null,
+     "payloadShape": {"at": "integer minute", "prevStage": "integer nullable", "stage": "integer", "status": "ref kind status", "subject": "EntityId"},
+     "perceivable": false,
+     "scandal": false,
+     "senses": [],
+     "sigBase": 0,
+     "tallies": [],
+     "visibilityAllowed": ["private", "public", "witnessed"],
+     "worthSlots": {"destroyed": [], "moved": [], "stake": []}
+    },
+    "verb_status_removed": {
+     "calendarBound": false,
+     "headSlot": null,
+     "kindFrom": null,
+     "kindOnly": false,
+     "parent": null,
+     "payloadShape": {"at": "integer minute", "instance": "EventId", "prevStage": "integer nullable", "stage": "integer", "status": "ref kind status", "subject": "EntityId"},
+     "perceivable": false,
+     "scandal": false,
+     "senses": [],
+     "sigBase": 0,
+     "tallies": [],
+     "visibilityAllowed": ["private", "public", "witnessed"],
+     "worthSlots": {"destroyed": [], "moved": [], "stake": []}
+    },
+    "verb_status_stage": {
+     "calendarBound": false,
+     "headSlot": null,
+     "kindFrom": null,
+     "kindOnly": false,
+     "parent": null,
+     "payloadShape": {"at": "integer minute", "instance": "EventId", "prevStage": "integer nullable", "stage": "integer", "status": "ref kind status", "subject": "EntityId"},
      "perceivable": false,
      "scandal": false,
      "senses": [],

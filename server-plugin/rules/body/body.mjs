@@ -23,7 +23,7 @@ import { ruleValue, unitSi } from '../load/registry.mjs';
  */
 
 // 卷四 §2.3 个体维度名（个体 → 物种、个体级身体图与组织偏离）与 §2.2 实例维度名。
-const PERSON_DIM = Object.freeze({ species: 'species', bodyPlanOverride: 'bodyPlanOverride', tissueDelta: 'tissueDelta', massKg: 'massKg', adultMassKg: 'adultMassKg', birthMinute: 'birthMinute' });
+const PERSON_DIM = Object.freeze({ species: 'species', bodyPlanOverride: 'bodyPlanOverride', tissueDelta: 'tissueDelta', massKg: 'massKg', adultMassKg: 'adultMassKg', birthMinute: 'birthMinute', lifespanYears: 'lifespanYears' });
 // 卷四 §2.1 物种维度（成熟年龄）与 §2.5 rules.life 的成长曲线键（L-2）。
 const MATURITY_DIM = 'maturityYears';
 const LIFE_TABLE = 'life';
@@ -67,30 +67,51 @@ export function bodyOf(engine, state, subjectId) {
 }
 
 /**
- * 个体质量（卷四 §2.3 :220、§4.4 L-2）：massKg = adultMassKg × lookup(rules.life.growthCurve, relMaturity)，
- * relMaturity = (clock − birthMinute) ÷ 物种 maturityYears（卷四 §2.3 :212–:213），两边各按表头单位换成 si 后相除（有理数，最后一次整除截断）。
+ * 年龄对一段年数的比值（卷四 §2.3 :212–:213 relMaturity、relAge）：(clock − birthMinute) ÷ years，两边各按表头单位换成 si 后相除（有理数，最后一次整除截断），返回定点。
+ * birthMinute 读不到即 E-DIM-UNKNOWN-READ（由调用方按未知处置）；years ≤ 0 即 E-DIM-DOMAIN-RANGE。
+ * @param {BodyEngine} engine @param {unknown} state @param {Body} body @param {string} subjectId @param {unknown} years 年数（维度原值） @param {unknown} yearsUnit 该维度表头单位
+ * @returns {bigint}
+ */
+function ageOver(engine, state, body, subjectId, years, yearsUnit) {
+  const birth = dim(engine, state, body.kind, subjectId, PERSON_DIM.birthMinute).value;
+  const [an, ad] = unitSi(engine.docData, headerOf(engine, body.kind, PERSON_DIM.birthMinute).unit);
+  const [mn, md] = unitSi(engine.docData, yearsUnit);
+  const one = fixedScale();
+  const age = BigInt(clockMinute(engine, state) - Number(birth));
+  const span = fixedUnits(Number(years));
+  if (span <= fixedZero()) throw new KernelError('E-DIM-DOMAIN-RANGE', {}, `${JSON.stringify(subjectId)}: age reference span must be > 0`);
+  // 比值（定点）= age·an/ad ÷ (span/one · mn/md) × one。
+  return (age * an * md * one * one) / (ad * span * mn);
+}
+
+/**
+ * 个体的相对年龄（卷四 §2.3 :212–:213；L-1 阶段判定、L-2 成长共用）：relMaturity = 年龄 ÷ 物种 maturityYears，relAge = 年龄 ÷ 个体 lifespanYears，定点。
+ * 任一输入读出未知即 E-DIM-UNKNOWN-READ 照抛。
+ * @param {BodyEngine} engine @param {unknown} state @param {string} subjectId @returns {{relMaturity: bigint, relAge: bigint}}
+ */
+export function relativeAgesOf(engine, state, subjectId) {
+  const body = bodyOf(engine, state, subjectId);
+  return {
+    relMaturity: ageOver(engine, state, body, subjectId, dim(engine, state, SPECIES_KIND, body.speciesId, MATURITY_DIM).value, headerOf(engine, SPECIES_KIND, MATURITY_DIM).unit),
+    relAge: ageOver(engine, state, body, subjectId, dim(engine, state, body.kind, subjectId, PERSON_DIM.lifespanYears).value, headerOf(engine, body.kind, PERSON_DIM.lifespanYears).unit),
+  };
+}
+
+/**
+ * 个体质量（卷四 §2.3 :220、§4.4 L-2）：massKg = adultMassKg × lookup(rules.life.growthCurve, relMaturity)，relMaturity 经 ageOver 求。
  * 再过登记修正来源（massKg 表头 modifiable）。主体表头没有声明 massKg（物种实体）或任一输入读出未知（E-DIM-UNKNOWN-READ）即未知。
  * @param {BodyEngine} engine @param {unknown} state @param {Body} body @param {string} subjectId
  */
 function individualMassKg(engine, state, body, subjectId) {
   if (Object.keys(headerOf(engine, body.kind, PERSON_DIM.massKg)).length === 0 || body.speciesId === subjectId) return UNKNOWN;
-  let adult; let birth; let maturity;
+  let adult; let rel;
   try {
     adult = dim(engine, state, body.kind, subjectId, PERSON_DIM.adultMassKg).value;
-    birth = dim(engine, state, body.kind, subjectId, PERSON_DIM.birthMinute).value;
-    maturity = dim(engine, state, SPECIES_KIND, body.speciesId, MATURITY_DIM).value;
+    rel = ageOver(engine, state, body, subjectId, dim(engine, state, SPECIES_KIND, body.speciesId, MATURITY_DIM).value, headerOf(engine, SPECIES_KIND, MATURITY_DIM).unit);
   } catch (e) {
     if (Object(e).code === 'E-DIM-UNKNOWN-READ') return UNKNOWN;
     throw e;
   }
-  const [an, ad] = unitSi(engine.docData, headerOf(engine, body.kind, PERSON_DIM.birthMinute).unit);
-  const [mn, md] = unitSi(engine.docData, headerOf(engine, SPECIES_KIND, MATURITY_DIM).unit);
-  const one = fixedScale();
-  const age = BigInt(clockMinute(engine, state) - Number(birth));
-  const mat = fixedUnits(Number(maturity));
-  if (mat <= fixedZero()) throw new KernelError('E-DIM-DOMAIN-RANGE', {}, `species ${JSON.stringify(body.speciesId)}: ${MATURITY_DIM} must be > 0`);
-  // relMaturity（定点）= age·an/ad ÷ (mat/one · mn/md) × one。
-  const rel = (age * an * md * one * one) / (ad * mat * mn);
   const y = lookupCurve(ruleValue(engine.docData, LIFE_TABLE, GROWTH_CURVE), rel);
   const base = fixedToNumber(fixedMultiply(fixedUnits(Number(adult)), y));
   return modifiedWith(engine, state, body.kind, subjectId, PERSON_DIM.massKg, base, []);

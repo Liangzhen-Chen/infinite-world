@@ -1,0 +1,8 @@
+{
+ "rows": [
+  {"key": "tickMinutes", "value": 360, "file": "server-plugin/rules/status/need.mjs", "grade": "designed", "source": "卷二十一 §2.5 :177 rules.health.tickMinutes；:293 healthTick 按绝对时间整拍推进", "basis": "卷二十一 §2.5 :195『全部为占位标定值』，照抄 360（每 6 小时一拍）"},
+  {"key": "fatSatietyPerKg", "value": 3.2, "file": "server-plugin/rules/status/need.mjs", "grade": "designed", "source": "卷二十一 §2.5 :189 rules.health.fatSatietyPerKg；R21-4.6 :691", "basis": "卷二十一 §2.5 :195 占位标定值照抄（每千克脂肪折 3.2 个人日饱腹当量）"},
+  {"key": "statusDeathCause", "value": "verb_death_status", "file": "server-plugin/rules/status/need.mjs", "grade": "designed", "source": "卷二十一 §2.5 :193 rules.health.statusDeathCause；R21-1.7 :428", "basis": "卷文原值；verb_death_status 已在 _vocab verb 族登记"},
+  {"key": "statusVerbs", "value": {"onset": "verb_status_onset", "stage": "verb_status_stage", "removed": "verb_status_removed"}, "file": "server-plugin/rules/status/need.mjs", "grade": "designed", "source": "卷二十一 §2.9 :262、附 术语与代号表 :1375（实例出现、换档、移除三个动词的固定代号）", "basis": "规则代码不写动词代号字面量（派活卡头二.10），三个代号经本键取；卷文把代号定在代号表、未给规则表键，本键是 S2-N1 新增（记开发.md 偏离）"}
+ ]
+}

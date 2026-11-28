@@ -144,7 +144,10 @@ test('5 真实入口选来历：化身补齐 species、adultMassKg、birthMinute
   const units = Object.fromEntries(raw.unitsDoc.units.map((u) => [u.id, u]));
   const yd = ruleOf(raw, 'astro', 'yearDays');
   const ageFixed = (BigInt(Math.round(stage.relMaturityMin * 1e4)) * BigInt(Math.round(sp.maturityYears * 1e4))) / 10000n;
-  const minutes = (ageFixed * BigInt(yd.num) * BigInt(units.day.si)) / (BigInt(yd.den) * BigInt(units.minute.si) * 10000n);
+  // 开局年龄折分钟取不早于成年下界的整数分钟（余数非 0 进一；S2-N1 修，截断会让开局 relMaturity 略小于成年下界）。
+  const num = ageFixed * BigInt(yd.num) * BigInt(units.day.si);
+  const den = BigInt(yd.den) * BigInt(units.minute.si) * 10000n;
+  const minutes = num / den + (num % den === 0n ? 0n : 1n);
   assert.equal(read('birthMinute'), t0 - Number(minutes));
   assert.equal(g.views.bodyView(id).massKg.known, true);
 });
