@@ -298,7 +298,9 @@
     "openHolding",
     "outfitRule",
     "outfitPlan",
-    "resourceOfItem"
+    "resourceOfItem",
+    "priceFor",
+    "fixedUnits"
    ],
    "rules": []
   }

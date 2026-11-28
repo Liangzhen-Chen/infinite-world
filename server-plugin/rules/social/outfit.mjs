@@ -9,6 +9,8 @@ import { ruleValue } from '../load/registry.mjs';
 import { headerOf } from '../body/body-plan.mjs';
 import { registerInstantiator, idStem } from '../lifecycle/terminate.mjs';
 import { LEDGER, openAccount, post } from '../economy/ledger.mjs';
+import { priceFor } from '../economy/price.mjs';
+import { fixedUnits, fixedScale } from '../../kernel/det-math.mjs';
 import { SOCIAL, openHolding } from './holdings.mjs';
 
 // rules.social 的起始物键、rules.items 的逐件组件类键、rules.economyLedger 的账户键（registry.json 登记）。
@@ -125,9 +127,21 @@ function originEntry(engine, state, personId) {
 }
 
 /**
+ * 开局批次的批次属性（卷六 §4.2 规则 5 :421「开局以 src_genesis 入账的批次写入"估值角色的值 × 数量"」）：经 priceFor(outfit.costPurpose, {item, qty: n}) 取整批值，
+ * 向下取到价值单位的最小记账单位写 costBasis；估不出即不写 costBasis（成本未知，主会话 Q8 甲：照常入账、不拒选来历，不当作零）。
+ * @param {import('./holdings.mjs').SocialEngine} engine @param {object} state @param {string} costPurpose @param {string} item 物品实例或模板 id @param {number} n
+ * @returns {{attrs: Record<string, number>}}
+ */
+function genesisLot(engine, state, costPurpose, item, n) {
+  const f = priceFor(engine, state, costPurpose, { item, qty: n }, { scope: null });
+  if (!f.known || f.value === null) return { attrs: {} };
+  return { attrs: { costBasis: Number(fixedUnits(f.value) / fixedScale()) } };
+}
+
+/**
  * 出身起始物（systems.outfit.instantiate 的处理函数；签名同建档实例化 handler(engine, state, entityId, tx)）：
  * 逐件物：建实例（id = 物品表首前缀 + outfit.idInfix + 个体 id 去前缀 + _ + 序号，模板取物品行）→ 开 (个体, purpose, 资源, instanceLotPrefix + 实例 id) 账户 → post 1 件；
- * 全部建完后按放置开持有边（holder self 即个体、否则容器实例）；散货：开新批次账户 → post n 件。post 的 refs 带出身条目、个体与实例。
+ * 入账腿带批次属性 costBasis（genesisLot）；全部建完后按放置开持有边（holder self 即个体、否则容器实例）；散货：开新批次账户 → post n 件。post 的 refs 带出身条目、个体与实例。
  * @param {import('./holdings.mjs').SocialEngine} engine @param {object} state @param {string} personId @param {unknown} tx
  */
 export function outfitFromOrigin(engine, state, personId, tx) {
@@ -140,9 +154,9 @@ export function outfitFromOrigin(engine, state, personId, tx) {
   const lotPrefix = String(Object(ruleValue(engine.docData, LEDGER, ACCOUNT))[INSTANCE_LOT]);
   const stem = idStem(engine, kindOfEntity(engine, state, personId), personId);
   const refs = { origin: found.origin, holder: personId };
-  const give = (/** @type {string} */ resource, /** @type {string | undefined} */ key, /** @type {number} */ n, /** @type {Record<string, string>} */ more) => {
+  const give = (/** @type {string} */ resource, /** @type {string | undefined} */ key, /** @type {string} */ item, /** @type {number} */ n, /** @type {Record<string, string>} */ more) => {
     const account = openAccount(engine, state, personId, key === undefined ? { kind: resource } : { kind: resource, key }, String(o.purpose), tx);
-    post(engine, state, { legs: [{ source: o.source, resource, qty: n }, { account, delta: n }], reason: String(o.reason), refs: { ...refs, ...more } }, tx);
+    post(engine, state, { legs: [{ source: o.source, resource, qty: n }, { account, delta: n, lot: genesisLot(engine, state, String(o.costPurpose), item, n) }], reason: String(o.reason), refs: { ...refs, ...more } }, tx);
   };
   /** @type {Map<number, string>} */
   const ids = new Map();
@@ -154,13 +168,13 @@ export function outfitFromOrigin(engine, state, personId, tx) {
     const id = `${prefix}${String(o.idInfix)}${stem}_${x.seq}`;
     createEntity(state, id, kind, {}, tx, x.item);
     ids.set(x.seq, id);
-    give(resourceOfItem(engine, x.item), `${lotPrefix}${id}`, 1, { instance: id });
+    give(resourceOfItem(engine, x.item), `${lotPrefix}${id}`, id, 1, { instance: id });
   }
   for (const p of plan.placements) {
     const holder = p.holder === SELF ? personId : String(ids.get(p.holder));
     openHolding(engine, state, { kind: p.holdingKind, holder, subject: String(ids.get(p.seq)), terms: {} }, tx);
   }
-  for (const b of plan.bulk) give(resourceOfItem(engine, b.item), undefined, b.n, {});
+  for (const b of plan.bulk) give(resourceOfItem(engine, b.item), undefined, b.item, b.n, {});
 }
 
 /** 起始物的登记项（systems.outfit.instantiate；social 域 manifest 收齐）。 */
