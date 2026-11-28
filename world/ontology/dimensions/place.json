@@ -469,6 +469,20 @@
    "source": "卷十九 §2.1 :106（用途意图：建成或改用时由持有者登记，不是分类结果；建筑实际算哪种设施只读 facilityView().type，定义处在卷十九，卷五 §2.1 :162 与卷二 §5.6 只补一行指回）；取值是设施类型表 facility_type 的行（world/ontology/dimensions/facility_type.json，行 id fac_*；李白 11-23 事件 b41e0801 P10-2：照卷十九 §2.2 原文是维度表，不是词表族）",
    "type": "ref"
   },
+  "latitudeDeg": {
+   "domain": [
+    -90,
+    90
+   ],
+   "modifiable": false,
+   "onUnknown": "gap",
+   "owner": "卷二十 §2.7",
+   "precision": 4,
+   "required": "byClass:comp_weather_cell",
+   "source": "卷二十 §2.7 :334（latitudeDeg，degree，[−90, 90]）、§4.4.3 :692 第 4 条（日照由纬度与赤纬按球面公式算出）；S2-R1a 主会话 Q3 甲：纬度做天气单元行数据（:334 原写由形心 centroid 派生，形心要区域足迹，未建，记勘误），日照按地点所在天气单元读本值；S2-T1b 删的是按纬度分半球，与日照读纬度不冲突",
+   "type": "number",
+   "unit": "degree"
+  },
   "ledgerHolder": {
    "modifiable": false,
    "onUnknown": "error",
@@ -20449,6 +20463,7 @@
    },
    "diurnalAmpC": 6.3983,
    "forestCover": 0.15,
+   "latitudeDeg": 37.783,
    "parent": "loc_prov_xichui",
    "perennialSnowMm": 0,
    "phaseOffset": {
