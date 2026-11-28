@@ -1,0 +1,219 @@
+{
+ "entries": [
+  {
+   "name": "genDoneOf",
+   "file": "rules/gen/worldgen-writeback.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "read",
+   "needs": [
+    "readPath"
+   ],
+   "rules": []
+  },
+  {
+   "name": "markGenDone",
+   "file": "rules/gen/worldgen-writeback.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "write",
+   "needs": [
+    "genDoneOf",
+    "writePath"
+   ],
+   "rules": []
+  },
+  {
+   "name": "registerPlacedHandler",
+   "file": "rules/lifecycle/terminate.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "part",
+   "needs": [
+    "handlerEntry"
+   ],
+   "rules": []
+  },
+  {
+   "name": "notifyPlaced",
+   "file": "rules/lifecycle/terminate.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "write",
+   "needs": [],
+   "rules": []
+  },
+  {
+   "name": "registerMaterializer",
+   "file": "rules/gen/materialize.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "part",
+   "needs": [
+    "handlerEntry"
+   ],
+   "rules": []
+  },
+  {
+   "name": "materialized",
+   "file": "rules/gen/materialize.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "read",
+   "needs": [
+    "genDoneOf"
+   ],
+   "rules": []
+  },
+  {
+   "name": "requireMaterialized",
+   "file": "rules/gen/materialize.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "write",
+   "needs": [
+    "KernelError",
+    "vocabEntry",
+    "materialized",
+    "markGenDone"
+   ],
+   "rules": []
+  },
+  {
+   "name": "siteOf",
+   "file": "rules/gen/materialize.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "read",
+   "needs": [
+    "governorOf",
+    "dim",
+    "unitOfPlace"
+   ],
+   "rules": []
+  },
+  {
+   "name": "sitesOf",
+   "file": "rules/gen/materialize.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "read",
+   "needs": [
+    "settlementOrgsOf",
+    "dim",
+    "unitOfPlace",
+    "siteOf"
+   ],
+   "rules": []
+  },
+  {
+   "name": "onPlaced",
+   "file": "rules/gen/materialize.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "write",
+   "needs": [
+    "controlledByPlayer",
+    "individualUnits",
+    "sitesOf",
+    "requireMaterialized",
+    "registerPlacedHandler"
+   ],
+   "rules": []
+  },
+  {
+   "name": "bakeResidents",
+   "file": "rules/gen/residents.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "part",
+   "needs": [
+    "staticUnitOf"
+   ],
+   "rules": []
+  },
+  {
+   "name": "residentsDigest",
+   "file": "rules/gen/residents.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "part",
+   "needs": [
+    "canonical"
+   ],
+   "rules": []
+  },
+  {
+   "name": "householdOrder",
+   "file": "rules/gen/residents.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "read",
+   "needs": [
+    "dim"
+   ],
+   "rules": []
+  },
+  {
+   "name": "residentsStage",
+   "file": "rules/gen/residents.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "write",
+   "needs": [
+    "KernelError",
+    "dim",
+    "ruleValue",
+    "unitOfPlace",
+    "siteOf",
+    "instantiateEntity",
+    "placeSubject",
+    "openHolding",
+    "householdOrder",
+    "registerMaterializer"
+   ],
+   "rules": []
+  },
+  {
+   "name": "residentsOf",
+   "file": "rules/gen/residents.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "write",
+   "needs": [
+    "ruleValue",
+    "requireMaterialized",
+    "holdingsOfKind",
+    "siteOf"
+   ],
+   "rules": []
+  },
+  {
+   "name": "residentsView",
+   "file": "rules/gen/residents.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "read",
+   "needs": [
+    "KernelError",
+    "ruleValue",
+    "materialized",
+    "holdingsOfKind",
+    "siteOf"
+   ],
+   "rules": []
+  },
+  {
+   "name": "residentGapsOf",
+   "file": "rules/gen/residents.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "read",
+   "needs": [
+    "residentsView",
+    "dim"
+   ],
+   "rules": []
+  }
+ ]
+}

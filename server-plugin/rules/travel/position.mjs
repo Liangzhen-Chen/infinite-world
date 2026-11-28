@@ -11,6 +11,7 @@ import { ruleValue } from '../load/registry.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { seedKeyHex } from '../gen/sample.mjs';
 import { zoneAt, landCell, bearingView } from '../place/zone.mjs';
+import { notifyPlaced } from '../lifecycle/terminate.mjs';
 
 // 人物的两个位置维度（卷五 §4.1 规则 14；person.json pos、facing）；建筑行的朝向维度同名（卷五 §2.1 :100）。
 const DIM = Object.freeze({ pos: 'pos', facing: 'facing' });
@@ -26,7 +27,7 @@ const UNKNOWN_READ = 'E-DIM-UNKNOWN-READ';
 const UNBUILT_SETTLE = '卷二十七现场泡卡（就地核立足、坠落与挤出只在泡内做，卷十七 :300、卷五 §4.5 规则 6）';
 
 /** @typedef {import('../place/zone.mjs').Pos} Pos */
-/** 本模块读的 engine 字段：zone.mjs 要的烘焙层与摘要能力、路径句柄 P、包含树的父节点表。 @typedef {import('../place/zone.mjs').ZoneEngine & {P: Readonly<Record<string, Function>>, bake: {placeTree: {parentOf: ReadonlyMap<string, string | null>}}} & Parameters<typeof kindOfEntity>[0]} PositionEngine */
+/** 本模块读的 engine 字段：zone.mjs 要的烘焙层与摘要能力、路径句柄 P、包含树的父节点表。 @typedef {import('../place/zone.mjs').ZoneEngine & {P: Readonly<Record<string, Function>>, bake: {placeTree: {parentOf: ReadonlyMap<string, string | null>}}, vocab: unknown} & Parameters<typeof kindOfEntity>[0]} PositionEngine */
 
 /** 维度值，读不到即 undefined（初次落位没有旧位置）。 @param {PositionEngine} engine @param {object} state @param {string} kind @param {string} id @param {string} key @returns {unknown} */
 function tryDim(engine, state, kind, id, key) {
@@ -86,6 +87,7 @@ function nextFacing(engine, state, facing, oldPos, newPos) {
 /**
  * kernelApi placeSubject（卷十七 §3.3 :288 位置写入单点定义）：先定目标格，再定精度（本阶段一律泡外 coarse，Q4 甲），最后在同一事务里写 pos 与 facing（:305）。
  * 个体不存在即 E-DIM-REF-MISSING（kindOfEntity）；已终止即 E-TERM-RESIDUE（writePath 拒写）；地点不是建筑走未建数据门（landCell）。都整笔回滚。
+ * 写完位置即发落位通知（lifecycle/terminate.mjs#notifyPlaced，S2-A1），同一事务。
  * cause 是安置原因代号（卷十七 :288）；跨存量单元事件 verb_subject_tract_changed 未建（动词未登记、存量单元未建，草案 §3 第 11 行），本卡不读它。
  * @param {PositionEngine} engine @param {object} state @param {string} subjectId @param {{pos?: Pos, place?: string, seedKey?: string, settle?: boolean}} target
  * @param {number | null} facing @param {string | null} cause @param {unknown} tx
@@ -97,6 +99,8 @@ export function placeSubject(engine, state, subjectId, target, facing, cause, tx
   const f = nextFacing(engine, state, facing, oldPos, newPos);
   setEntityProp(state, subjectId, DIM.pos, newPos, tx);
   if (f !== undefined) setEntityProp(state, subjectId, DIM.facing, f, tx);
+  // 落位通知（S2-A1）：同一事务里按 systems.*.placed 登记路由（模拟换层时的站点物化，卷二十七 R27-2.6 :418）。
+  notifyPlaced(engine, state, subjectId, tx);
 }
 
 /**

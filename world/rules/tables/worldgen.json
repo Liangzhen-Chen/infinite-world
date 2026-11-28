@@ -125,6 +125,22 @@
    "basis": "句柄：同 householdMemberKind；读者是 opening-people.mjs"
   },
   {
+   "key": "residesKind",
+   "value": "hk_resides",
+   "file": "server-plugin/rules/gen/residents.mjs",
+   "grade": "referenced",
+   "source": "卷十八 §4.1 hk_resides（常住边：agent → place，domicile 为真）、卷十 R10-4.10 :558（居民安置阶段写住处边）",
+   "basis": "句柄：居民安置阶段只经本键认常住边的种类，不写 hk_ 字面量（同 householdMemberKind 先例）；读者是 rules/gen/residents.mjs#residentsStage（S2-A1）"
+  },
+  {
+   "key": "residentsStage",
+   "value": "gstage_residents",
+   "file": "server-plugin/rules/gen/residents.mjs",
+   "grade": "referenced",
+   "source": "卷十 R10-3.6 :493（首批四个物化阶段之一：居民安置）、R10-3.7 :494 ②（要拿站点之下某一行的规则先请求它所需的阶段）",
+   "basis": "句柄：居民读入口 residentsOf 请求物化时只经本键认居民安置阶段，不写 gstage_ 字面量（同 residesKind 先例）；读者是 rules/gen/residents.mjs#residentsOf（S2-A1）"
+  },
+  {
    "key": "createSteps",
    "value": [
     {"step": "fill", "reads": ["world", "geo", "genViews"], "writes": ["fill.plan", "fill.calls", "fill.assets", "fill.assetGaps", "fill.generated", "fill.created", "fill.pending", "fill.deferred", "fill.report"]},
