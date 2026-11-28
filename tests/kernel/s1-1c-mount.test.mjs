@@ -16,6 +16,8 @@ import { closeInputs, inputsOf } from '../../server-plugin/kernel/memo.mjs';
 import { dim, modified } from '../../server-plugin/kernel/dimensions.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { createDigestCap } from '../../server-plugin/textcore/digest.mjs';
+// 区域足迹烘焙产物（S2-G4a：mountKernel 的 caps.bakes 必填，同 index.mjs#capsOf 读 world/bake/grid-w0.json）。
+const BAKES = Object.freeze({ grid: JSON.parse(readFileSync(new URL('../../world/bake/grid-w0.json', import.meta.url), 'utf8')) });
 
 const code = (c) => (e) => /** @type {any} */ (e).code === c;
 
@@ -52,7 +54,7 @@ function rawWorld() {
 }
 
 const rootUrl = (dir) => pathToFileURL(join(dir, '/'));
-const goodCaps = (dir) => ({ digestCap: createDigestCap(), saveRoot: rootUrl(dir), sources: [{ path: 'x.mjs', text: '' }], modifierSources: Object.freeze([]) });
+const goodCaps = (dir) => ({ digestCap: createDigestCap(), saveRoot: rootUrl(dir), sources: [{ path: 'x.mjs', text: '' }], modifierSources: Object.freeze([]), bakes: BAKES });
 
 test('caps 五项：缺失或错形各抛 E-DIM-STRUCT-FIELD，消息带字段名，抛出前不写任何存档文件', () => {
   const dir = testTempRoot('s1c-caps-');

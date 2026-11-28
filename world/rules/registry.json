@@ -234,12 +234,14 @@
     "phaseEpochMinute": {"type": "integer", "unit": "minute"},
     "minutesPerMeterEast": {"type": "number", "unit": "minute", "precision": 0},
     "thermalLagPhase": {"type": "struct", "fields": {"num": {"type": "integer", "unit": "count", "domain": [0, null]}, "den": {"type": "integer", "unit": "count", "domain": [1, null]}}, "required": ["num", "den"]},
+    "axialTiltDeg": {"type": "number", "unit": "degree", "precision": 4},
+    "polarLatitudeCapDeg": {"type": "number", "unit": "degree", "precision": 4},
     "unbuilt": {"type": "set", "of": {"type": "string"}}
    },
-   "domain": {"yearDays": {}, "phaseEpochMinute": [null, null], "minutesPerMeterEast": [0, null], "thermalLagPhase": {}, "unbuilt": {}},
-   "volume": "卷二十 §2.2 :207–:220（rules.astro）；yearDays、phaseEpochMinute 取旧数据、minutesPerMeterEast 与 thermalLagPhase 取卷文明文值；卷文写“标定”或无数值的键、以及只被日照公式读的 axialTiltDeg 登在 unbuilt（李白 11-19 12:4x 丙6、丙7：非核心读数按未知传播并机读登记缺口，不写缺省）；thermalLagPhase 的 num 小于 den 核对在 kernel/calendar.mjs checkCalendarClimateTables（卷文域 [0, 1/4) 的上界 1/4 未核，见回报）；读者只有 kernel/calendar.mjs 的 astroView 与 kernel/climate.mjs",
+   "domain": {"yearDays": {}, "phaseEpochMinute": [null, null], "minutesPerMeterEast": [0, null], "thermalLagPhase": {}, "axialTiltDeg": [0, 90], "polarLatitudeCapDeg": [0, 90], "unbuilt": {}},
+   "volume": "卷二十 §2.2 :207–:220（rules.astro）；yearDays、phaseEpochMinute 取旧数据、minutesPerMeterEast 与 thermalLagPhase 取卷文明文值；卷文写“标定”或无数值的键 登在 unbuilt；axialTiltDeg、polarLatitudeCapDeg 随日照公式 rules/time_env/season.mjs#daylightAt 登为正式行（S2-R1a）（李白 11-19 12:4x 丙6、丙7：非核心读数按未知传播并机读登记缺口，不写缺省）；thermalLagPhase 的 num 小于 den 核对在 kernel/calendar.mjs checkCalendarClimateTables（卷文域 [0, 1/4) 的上界 1/4 未核，见回报）；读者只有 kernel/calendar.mjs 的 astroView 与 kernel/climate.mjs",
    "multiSourceMerge": "own_key_only",
-   "packOverridable": {"yearDays": false, "phaseEpochMinute": false, "minutesPerMeterEast": false, "thermalLagPhase": false, "unbuilt": false}
+   "packOverridable": {"yearDays": false, "phaseEpochMinute": false, "minutesPerMeterEast": false, "thermalLagPhase": false, "axialTiltDeg": false, "polarLatitudeCapDeg": false, "unbuilt": false}
   },
   {
    "code": "climate",
@@ -261,13 +263,22 @@
    "structure": "keys",
    "type": {
     "integrity": {"type": "struct", "required": ["lostBelow"], "fields": {"lostBelow": {"type": "number", "unit": "fraction", "domain": [0, 1], "precision": 4}}},
+    "carry": {"type": "struct", "required": ["allometry", "attr", "attrCurve", "cap", "speedCurve", "staminaCurve", "capacitySource"], "fields": {
+     "allometry": {"type": "curve", "x": "kg", "y": "kg"},
+     "attr": {"type": "ref", "vocab": "attr"},
+     "attrCurve": {"type": "curve", "x": "score", "y": "dimensionless"},
+     "cap": {"type": "ref", "vocab": "capability"},
+     "speedCurve": {"type": "curve", "x": "dimensionless", "y": "fraction"},
+     "staminaCurve": {"type": "curve", "x": "dimensionless", "y": "dimensionless"},
+     "capacitySource": {"type": "list", "of": {"type": "struct", "required": ["class", "dim"], "fields": {"class": {"type": "ref", "vocab": "component"}, "dim": {"type": "string"}}}}
+    }},
     "metabolism": {"type": "struct", "required": ["energyCurve", "waterCurve"], "fields": {"energyCurve": {"type": "curve", "x": "kg", "y": "satiety_per_day"}, "waterCurve": {"type": "curve", "x": "kg", "y": "L_per_day"}}},
     "unbuilt": {"type": "set", "of": {"type": "string"}}
    },
-   "domain": {"integrity": {}, "metabolism": {}, "unbuilt": {}},
-   "volume": "卷四 §2.5 :304（rules.body.integrity.lostBelow：number fraction，部位视为丧失的完好度阈值；值取李白 11-19 15:5x 裁定②，待试玩调）；unbuilt 体例同 rules.calendar.unbuilt，登在此处的键 bodyView 读到按未知",
+   "domain": {"integrity": {}, "carry": {}, "metabolism": {}, "unbuilt": {}},
+   "volume": "卷四 §2.5 :304（rules.body.integrity.lostBelow：number fraction，部位视为丧失的完好度阈值；值取李白 11-19 15:5x 裁定②，待试玩调）；unbuilt 体例同 rules.calendar.unbuilt，登在此处的键 bodyView 读到按未知；carry 照卷四 §2.5 :313 键表（S2-R1a，唯一读者 rules/body/load.mjs）",
    "multiSourceMerge": "own_key_only",
-   "packOverridable": {"integrity": false, "metabolism": false, "unbuilt": false}
+   "packOverridable": {"integrity": false, "carry": false, "metabolism": false, "unbuilt": false}
   },
   {
    "code": "health",
@@ -644,6 +655,8 @@
     "roleTract": {"type": "ref", "vocab": "component"},
     "roleWaterbody": {"type": "ref", "vocab": "component"},
     "roleFacility": {"type": "ref", "vocab": "component"},
+    "roleZone": {"type": "ref", "vocab": "component"},
+    "roleVolume": {"type": "ref", "vocab": "component"},
     "layoutCoverage": {"type": "number", "unit": "fraction", "domain": [0, 1], "precision": 4},
     "layoutGapCells": {"type": "integer", "unit": "count", "domain": [1, null]},
     "underMaxAreaM2": {"type": "number", "unit": "m2", "domain": [1, null], "precision": 4},
@@ -661,10 +674,10 @@
     "historyYears": {"type": "integer", "unit": "count"},
     "worldSeed": {"type": "integer", "unit": "dimensionless"}
    },
-   "domain": {"waterRows": {}, "waterFillRows": {}, "bldfillRows": {}, "roleTract": {}, "roleWaterbody": {}, "roleFacility": {}, "layoutCoverage": [0, 1], "layoutGapCells": [1, null], "underMaxAreaM2": [1, null], "openingCondition": [0, 1], "dwellingIntendedType": {}, "tenureModes": {}, "householdMemberKind": {}, "householdHeadKind": {}, "createSteps": {}, "genesisMinute": [0, null], "historyYears": [0, 0], "worldSeed": [null, null]},
+   "domain": {"waterRows": {}, "waterFillRows": {}, "bldfillRows": {}, "roleTract": {}, "roleWaterbody": {}, "roleFacility": {}, "roleZone": {}, "roleVolume": {}, "layoutCoverage": [0, 1], "layoutGapCells": [1, null], "underMaxAreaM2": [1, null], "openingCondition": [0, 1], "dwellingIntendedType": {}, "tenureModes": {}, "householdMemberKind": {}, "householdHeadKind": {}, "createSteps": {}, "genesisMinute": [0, null], "historyYears": [0, 0], "worldSeed": [null, null]},
    "volume": "卷十 §2.3 :165（rules.gen.water.rows：命中的水体取哪一类、多深；本卡只落 priority、waterKind、depthM，whenRX 与 liquidRX 随存量单元行与 rx 读邻格聚合落地后补）、:166（rules.gen.water.fill.rows，键名取驼峰 waterFillRows：作者手写水体行缺足迹输入时的补法，R10-2.17）、:186（rules.gen.bldfill.rows，键名取驼峰 bldfillRows：手写建筑行缺面积与层数时的取值范围，R10-7.12）、R10-2.12 :427（句柄 rules.gen.roles.tract、rules.gen.roles.waterbody，键名取驼峰 roleTract、roleWaterbody）；读者是 kernel/gen/worldgen.mjs、kernel/gen/water.mjs、kernel/gen/waterfoot.mjs、kernel/gen/siteform.mjs；S1-2a 加世界模板参数 genesisMinute（卷十 :224 第 0 日时刻，取值域 ≥0）、historyYears（卷十 R10-11.4 :852 预跑年数，预跑未建取值域只收 0），世界模板参数暂落本表见卷十封卷后勘误 1126k1，读者是 rules/gen/worldgen-writeback.mjs",
    "multiSourceMerge": "own_key_only",
-   "packOverridable": {"waterRows": false, "waterFillRows": false, "bldfillRows": false, "roleTract": false, "roleWaterbody": false, "roleFacility": false, "layoutCoverage": false, "layoutGapCells": false, "underMaxAreaM2": false, "openingCondition": false, "dwellingIntendedType": false, "tenureModes": false, "householdMemberKind": false, "householdHeadKind": false, "createSteps": false, "genesisMinute": false, "historyYears": false, "worldSeed": false}
+   "packOverridable": {"waterRows": false, "waterFillRows": false, "bldfillRows": false, "roleTract": false, "roleWaterbody": false, "roleFacility": false, "roleZone": false, "roleVolume": false, "layoutCoverage": false, "layoutGapCells": false, "underMaxAreaM2": false, "openingCondition": false, "dwellingIntendedType": false, "tenureModes": false, "householdMemberKind": false, "householdHeadKind": false, "createSteps": false, "genesisMinute": false, "historyYears": false, "worldSeed": false}
   },
   {
    "code": "simTiers",

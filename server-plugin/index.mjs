@@ -48,8 +48,11 @@ function readOwners() {
   return mergeOwners({ file: rel(main), doc: JSON.parse(readFileSync(main, 'utf8')) }, shards).doc;
 }
 
-/** 世界数据原文（即存档的 doc_data 副本，卷二十七 :543、:547）：规则表按 registry.json 每行的 file 逐个读（不点名表），按登记 code 收进 tableDocs；组装与核对在 rules/load/registry.mjs#loadWorld。 */
-function readWorld() {
+/**
+ * 世界数据原文（即存档的 doc_data 副本，卷二十七 :543、:547）：规则表按 registry.json 每行的 file 逐个读（不点名表），按登记 code 收进 tableDocs；组装与核对在 rules/load/registry.mjs#loadWorld。
+ * 离线烘焙工具 tools/bake/build-grid.mjs 也经它读同一份世界数据（S2-G4a），不另抄读法。
+ */
+export function readWorld() {
   const json = (/** @type {string} */ f) => JSON.parse(readFileSync(new URL(f, WORLD_ONTOLOGY), 'utf8'));
   const rulesDir = new URL('../rules/', WORLD_ONTOLOGY);
   const registryRows = JSON.parse(readFileSync(new URL('registry.json', rulesDir), 'utf8')).rows;
@@ -120,13 +123,21 @@ function saveRootOf(root) {
   return url.href.endsWith('/') ? url : new URL(`${url.href}/`);
 }
 
+// 区域足迹烘焙产物（S2-G4a，主会话 Q1 甲：离线烘成随仓库提交，不进 doc_data；由 tools/bake/build-grid.mjs 重建）。
+const BAKE_GRID = new URL('world/bake/grid-w0.json', REPO);
+
+/** 烘焙产物（caps.bakes）：文件不在即不给该项，由 mountKernel 的启动断言拒开局（E-DIM-STRUCT-FIELD），提示重建。 @returns {{grid?: unknown}} */
+function readBakes() {
+  return existsSync(BAKE_GRID) ? { grid: JSON.parse(readFileSync(BAKE_GRID, 'utf8')) } : {};
+}
+
 /**
- * 装配层注入 kernel 的能力：摘要能力、存档根目录（可覆盖，路径字串或 file: URL）、源码清单、修正来源。
+ * 装配层注入 kernel 的能力：摘要能力、存档根目录（可覆盖，路径字串或 file: URL）、源码清单、修正来源、烘焙产物（caps.bakes.grid，S2-G4a）。
  * 修正来源：状态档修正（S2-N1，卷二十一 R21-1.3；卷二 :1386 的其余数据来源接入时由修正规则模块产出后并入）；不交 unitOfPath（S1 分片全为整片，卷二十七 :553）。
  * @param {{saveRoot?: string | URL}} opts
  */
 function capsOf(opts) {
-  return { digestCap: createDigestCap(), saveRoot: saveRootOf(opts.saveRoot), sources: readSources(), modifierSources: Object.freeze([statusStageModifiers]) };
+  return { digestCap: createDigestCap(), saveRoot: saveRootOf(opts.saveRoot), sources: readSources(), modifierSources: Object.freeze([statusStageModifiers]), bakes: readBakes() };
 }
 
 /**

@@ -37,7 +37,7 @@ const HANDLER_REF_SEP = '#';
 /**
  * 节拍钩子登记项（S2-N1；卷二十 :505–:506）：由声明钩子的规则模块导出、经各域 manifest 的 cadenceHooks 交装配层，
  * 装配层按 systems.*.cadenceHook 认函数并读节拍，装成 engine.cadenceHooks 交 advance。handlerRef 须是 "<文件>#<函数>"、handler 须是函数，否则 E-DIM-STRUCT-FIELD。
- * @param {string} handlerRef @param {(engine: any, state: any, tx: any, boundaryMinute: number) => void} handler @returns {Readonly<{handlerRef: string, handler: Function}>}
+ * @param {string} handlerRef @param {(engine: unknown, state: unknown, tx: unknown, boundaryMinute: number) => void} handler @returns {Readonly<{handlerRef: string, handler: Function}>}
  */
 export function registerCadenceHook(handlerRef, handler) {
   const at = typeof handlerRef === 'string' ? handlerRef.indexOf(HANDLER_REF_SEP) : -1;

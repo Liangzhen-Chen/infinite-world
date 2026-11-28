@@ -16,6 +16,8 @@ import { canonical } from '../../server-plugin/kernel/storage.mjs';
 import { systemTimeView, calendarFrom, calendarDayIndex, calendarView, dayPartOf, astroView } from '../../server-plugin/rules/time_env/calendar.mjs';
 import { localPhase, seasonAt, solarTermAt, cellOf } from '../../server-plugin/rules/time_env/season.mjs';
 import { envAt, nowOf } from '../../server-plugin/rules/time_env/env.mjs';
+// 区域足迹烘焙产物（S2-G4a：mountKernel 的 caps.bakes 必填，同 index.mjs#capsOf 读 world/bake/grid-w0.json）。
+const BAKES = Object.freeze({ grid: JSON.parse(readFileSync(new URL('../../world/bake/grid-w0.json', import.meta.url), 'utf8')) });
 
 const W = new URL('../../world/', import.meta.url);
 const json = (rel) => JSON.parse(readFileSync(new URL(rel, W), 'utf8'));
@@ -47,7 +49,7 @@ function rawWorld() {
     actionDocs: readdirSync(acts).filter((f) => f.endsWith('.json')).sort().map((f) => JSON.parse(readFileSync(new URL(f, acts), 'utf8'))),
   };
 }
-const caps = (tag) => ({ digestCap: createDigestCap(), saveRoot: pathToFileURL(join(testTempRoot(tag), '/')), sources: [{ path: 'x.mjs', text: '' }], modifierSources: Object.freeze([]) });
+const caps = (tag) => ({ digestCap: createDigestCap(), saveRoot: pathToFileURL(join(testTempRoot(tag), '/')), sources: [{ path: 'x.mjs', text: '' }], modifierSources: Object.freeze([]), bakes: BAKES });
 const choose = (g) => {
   const r = g.act({ act: 'act_choose_origin', slots: { species: 0, origin: 0, place: 0, lodge: 0 } });
   assert.equal(r.ok, true, JSON.stringify(r));
@@ -286,10 +288,10 @@ test('7 无足迹区域地点与不兜底：单元内的区域地点（单元本
 
 test('8 nowOf 形状：键集合与类型；无化身只给系统时间；minute 取时钟；season 与 envAt 的 env.season 同值', () => {
   const g = mountKernel(clone(RAW), caps('s2t1-shape-'));
-  const keys = ['calendar', 'day', 'dayPart', 'gaps', 'minute', 'minuteOfDay', 'season', 'solarTerm', 'weather'];
+  const keys = ['calendar', 'day', 'dayPart', 'daylightMinutes', 'gaps', 'loadRatio', 'minute', 'minuteOfDay', 'season', 'solarTerm', 'speedFactor', 'weather'];
   const n0 = nowOf(g.engine, g.state, null);
   assert.deepEqual(Object.keys(n0).sort(), keys);
-  assert.deepEqual([n0.calendar, n0.dayPart, n0.season, n0.solarTerm, n0.weather], [null, null, null, null, null]);
+  assert.deepEqual([n0.calendar, n0.dayPart, n0.season, n0.solarTerm, n0.weather, n0.daylightMinutes, n0.loadRatio, n0.speedFactor], [null, null, null, null, null, null, null, null]);
   assert.ok(n0.gaps.includes('no_subject'));
   const me = choose(g);
   wait(g, 700);

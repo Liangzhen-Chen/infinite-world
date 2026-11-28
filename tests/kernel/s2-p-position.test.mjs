@@ -17,6 +17,8 @@ import { zoneAt, landCell } from '../../server-plugin/rules/place/zone.mjs';
 import { placeSubject } from '../../server-plugin/rules/travel/position.mjs';
 import { controlledEntities } from '../../server-plugin/rules/social/control.mjs';
 import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
+// 区域足迹烘焙产物（S2-G4a：mountKernel 的 caps.bakes 必填，同 index.mjs#capsOf 读 world/bake/grid-w0.json）。
+const BAKES = Object.freeze({ grid: JSON.parse(readFileSync(new URL('../../world/bake/grid-w0.json', import.meta.url), 'utf8')) });
 
 const W = new URL('../../world/', import.meta.url);
 const json = (rel) => JSON.parse(readFileSync(new URL(rel, W), 'utf8'));
@@ -48,7 +50,7 @@ function rawWorld() {
     actionDocs: readdirSync(acts).filter((f) => f.endsWith('.json')).sort().map((f) => JSON.parse(readFileSync(new URL(f, acts), 'utf8'))),
   };
 }
-const caps = (tag, extra = {}) => ({ digestCap: createDigestCap(), saveRoot: pathToFileURL(join(testTempRoot(tag), '/')), sources: [{ path: 'x.mjs', text: '' }], modifierSources: Object.freeze([]), ...extra });
+const caps = (tag, extra = {}) => ({ digestCap: createDigestCap(), saveRoot: pathToFileURL(join(testTempRoot(tag), '/')), sources: [{ path: 'x.mjs', text: '' }], modifierSources: Object.freeze([]), bakes: BAKES, ...extra });
 const code = (c) => (e) => e.code === c;
 const placeDoc = (raw) => raw.dimensionDocs.find((d) => d.kind === 'place');
 // 一行的有效值（生成节叠在实体行上，卷二 :169）。
@@ -96,27 +98,35 @@ test('2 建筑足迹 = 外包盒按卷十九规则 7 旋转：世界数据里每
     const r = rowOf(raw, id);
     assert.deepEqual(keys(g.engine.bake.footprints.cellsOf(id)), expectCells(r.anchor, r.facing, r.planCells.widthCells, r.planCells.depthCells, r.storeys, forms[r.form].storeyBase), id);
   }
-  // 夹具：挪一栋到远处（不与任何兄弟相交），朝向 3（奇数，取 2 即东）、2 层、宽 3 深 2。
+  // 夹具：把一栋挪到它原锚点所在区格的中心列、高出原锚点 1000 层（仍在父村区域足迹内、不与任何兄弟相交；所占区格不变，区域产物照用），
+  // 朝向 3（奇数，取 2 即东）、2 层、宽 3 深 2。S2-G4a 前提失效改：原夹具挪到 (100000, 200000)，区域足迹建成后越出父行（卷五:462 规则 3、:496），加载即拒。
   const id = buildings[0];
   const fx = clone(raw);
   const gen = placeDoc(fx).generated[id];
-  Object.assign(gen, { anchor: { w: 0, x: 100000, y: 200000, z: 10, coarse: false }, facing: 3, storeys: 2, planCells: { widthCells: 3, depthCells: 2 } });
+  const per = ruleOf(raw, 'grid', 'regionCellM') / ruleOf(raw, 'grid', 'cellM');
+  const a0 = rowOf(raw, id).anchor;
+  const ax = Math.floor(a0.x / per) * per + per / 2;
+  const ay = Math.floor(a0.y / per) * per + per / 2;
+  const az = a0.z + 1000;
+  Object.assign(gen, { anchor: { w: 0, x: ax, y: ay, z: az, coarse: false }, facing: 3, storeys: 2, planCells: { widthCells: 3, depthCells: 2 } });
   const g2 = mountKernel(fx, caps('s2p-fp2-'));
   const base = forms[rowOf(fx, id).form].storeyBase;
   // 手算：facing 3 → 转 1 次，(u, −v) → (−v, −u)。
   const want = [];
-  for (const [dx, dy] of [[0, 0], [0, -1], [0, -2], [-1, 0], [-1, -1], [-1, -2]]) for (const l of [0, 1]) want.push(`0,${100000 + dx},${200000 + dy},${10 + 1 + base + l}`);
+  for (const [dx, dy] of [[0, 0], [0, -1], [0, -2], [-1, 0], [-1, -1], [-1, -2]]) for (const l of [0, 1]) want.push(`0,${ax + dx},${ay + dy},${az + 1 + base + l}`);
   assert.deepEqual(keys(g2.engine.bake.footprints.cellsOf(id)), want.sort());
 });
 
-test('3 zoneAt：建筑足迹内的格给该建筑；格不在任何建筑里、不是格、别的格空间给 null（区域足迹未建，Q3 甲）', () => {
+test('3 zoneAt：建筑足迹内的格给该建筑；同一列建筑外的格给该区格归属的区域行（S2-G4a 区域足迹已建，前提失效改）；不是格、别的格空间给 null', () => {
   const raw = rawWorld();
   const g = mountKernel(clone(raw), caps('s2p-zone-'));
   const id = Object.keys(placeDoc(raw).rows).find((x) => isBuilding(raw, x));
   const c = g.engine.bake.footprints.cellsOf(id)[0];
   assert.equal(zoneAt(g.engine, g.state, c), id);
   assert.equal(zoneAt(g.engine, g.state, { ...c, coarse: true }), id);
-  assert.equal(zoneAt(g.engine, g.state, { ...c, z: c.z + 1000 }), null);
+  const region = g.engine.bake.regions.ownerAt(c);
+  assert.notEqual(region, null);
+  assert.equal(zoneAt(g.engine, g.state, { ...c, z: c.z + 1000 }), region);
   assert.equal(zoneAt(g.engine, g.state, { ...c, w: c.w + 1 }), null);
   assert.equal(zoneAt(g.engine, g.state, null), null);
   assert.equal(zoneAt(g.engine, g.state, { w: 0, x: 0.5, y: 0, z: 0 }), null);
