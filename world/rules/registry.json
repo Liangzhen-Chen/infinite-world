@@ -744,13 +744,14 @@
      "change": {"type": "struct", "required": ["established", "ended", "transferred"], "fields": {"established": {"type": "string"}, "ended": {"type": "string"}, "transferred": {"type": "string"}}}
     }},
     "primitiveOps": {"type": "map", "key": {"type": "string"}, "value": {"type": "string"}},
-    "outfit": {"type": "struct", "required": ["originDimension", "itemsField", "resourceItemField", "purpose", "source", "reason", "idInfix", "containerClass", "placement"], "fields": {
+    "outfit": {"type": "struct", "required": ["originDimension", "itemsField", "resourceItemField", "purpose", "source", "reason", "costPurpose", "idInfix", "containerClass", "placement"], "fields": {
      "originDimension": {"type": "string"},
      "itemsField": {"type": "string"},
      "resourceItemField": {"type": "string"},
      "purpose": {"type": "ref", "vocab": "purpose"},
      "source": {"type": "ref", "vocab": "src"},
      "reason": {"type": "ref", "vocab": "verb"},
+     "costPurpose": {"type": "ref", "vocab": "puse"},
      "idInfix": {"type": "string"},
      "containerClass": {"type": "ref", "vocab": "component"},
      "placement": {"type": "list", "of": {"type": "struct", "required": ["whenClass", "holdingKind", "holder"], "fields": {
