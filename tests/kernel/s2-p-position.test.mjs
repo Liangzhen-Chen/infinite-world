@@ -14,6 +14,7 @@ import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { canonical } from '../../server-plugin/kernel/storage.mjs';
 import { createDigestCap } from '../../server-plugin/textcore/digest.mjs';
 import { zoneAt, landCell } from '../../server-plugin/rules/place/zone.mjs';
+import { surfaceAt, groundStoreyAt } from '../../server-plugin/rules/place/heightfield.mjs';
 import { placeSubject } from '../../server-plugin/rules/travel/position.mjs';
 import { controlledEntities } from '../../server-plugin/rules/social/control.mjs';
 import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
@@ -112,8 +113,11 @@ test('2 建筑足迹 = 外包盒按卷十九规则 7 旋转：世界数据里每
   const g2 = mountKernel(fx, caps('s2p-fp2-'));
   const base = forms[rowOf(fx, id).form].storeyBase;
   // 手算：facing 3 → 转 1 次，(u, −v) → (−v, −u)。
+  // S2-G4b1 修改轮二：落位层号派生 = 锚点所在列地表层号 + groundOffsetStoreys（卷五:496），anchor.z 不再读；夹具里抬高的 az 不影响落层，期望按派生式算。
+  const ground = Number(groundStoreyAt(g2.engine, gen.anchor)) + gen.groundOffsetStoreys;
+  assert.notEqual(ground, az);
   const want = [];
-  for (const [dx, dy] of [[0, 0], [0, -1], [0, -2], [-1, 0], [-1, -1], [-1, -2]]) for (const l of [0, 1]) want.push(`0,${ax + dx},${ay + dy},${az + 1 + base + l}`);
+  for (const [dx, dy] of [[0, 0], [0, -1], [0, -2], [-1, 0], [-1, -1], [-1, -2]]) for (const l of [0, 1]) want.push(`0,${ax + dx},${ay + dy},${ground + 1 + base + l}`);
   assert.deepEqual(keys(g2.engine.bake.footprints.cellsOf(id)), want.sort());
 });
 
@@ -132,7 +136,7 @@ test('3 zoneAt：建筑足迹内的格给该建筑；同一列建筑外的格给
   assert.equal(zoneAt(g.engine, g.state, { w: 0, x: 0.5, y: 0, z: 0 }), null);
 });
 
-test('4 landCell：建筑落代表格（coarse 真、在足迹内、同键同格）；区域地点与 coarse 假走未建数据门 E-ACT-WRITER-NOT-READY', () => {
+test('4 landCell：建筑落代表格（coarse 真、在足迹内、同键同格）；区域地点落区格代表格（S2-G4b1 高度场已建，前提失效改：zoneAt 等于该区域、层号为该区格地表层）；coarse 假走未建数据门 E-ACT-WRITER-NOT-READY', () => {
   const raw = rawWorld();
   const g = mountKernel(clone(raw), caps('s2p-land-'));
   const id = Object.keys(placeDoc(raw).rows).find((x) => isBuilding(raw, x));
@@ -141,7 +145,11 @@ test('4 landCell：建筑落代表格（coarse 真、在足迹内、同键同格
   assert.equal(zoneAt(g.engine, g.state, a), id);
   assert.deepEqual(landCell(g.engine, g.state, { place: id, kind: 'person', seedKey: 'k1', coarse: true }), a);
   const region = Object.keys(placeDoc(raw).rows).find((x) => !isBuilding(raw, x));
-  assert.throws(() => landCell(g.engine, g.state, { place: region, kind: 'person', seedKey: 'k1', coarse: true }), code('E-ACT-WRITER-NOT-READY'));
+  const r = landCell(g.engine, g.state, { place: region, kind: 'person', seedKey: 'k1', coarse: true });
+  assert.equal(r.coarse, true);
+  assert.equal(zoneAt(g.engine, g.state, r), region);
+  assert.equal(r.z, surfaceAt(g.engine, g.state, r).storey);
+  assert.throws(() => landCell(g.engine, g.state, { place: region, kind: 'person', seedKey: 'k1', coarse: false }), code('E-ACT-WRITER-NOT-READY'));
   assert.throws(() => landCell(g.engine, g.state, { place: id, kind: 'person', seedKey: 'k1', coarse: false }), code('E-ACT-WRITER-NOT-READY'));
 });
 
@@ -236,19 +244,17 @@ test('9 move：换屋后 here 随之变；朝向 = 旧→新方位角折成的�
   assert.equal(g.state.created[av].props.facing, 5);
 });
 
-test('10 move 拒收（state 逐位不变）：缺 subject E-EFF-PARAM；to 不是地点 E-DIM-REF-MISSING；to 是区域 E-ACT-WRITER-NOT-READY；facing 越界 E-EFF-PARAM；已终止 E-TERM-RESIDUE', () => {
+test('10 move 拒收（state 逐位不变）：缺 subject E-EFF-PARAM；to 不是地点 E-DIM-REF-MISSING；facing 越界 E-EFF-PARAM；已终止 E-TERM-RESIDUE（to 是区域已可落位，S2-G4b1 前提失效移出，正例见 s2-g4b1 单测）', () => {
   const raw = rawWorld();
   const g = mountKernel(clone(raw), caps('s2p-reject-'));
   const av = choose(g, 0);
   const to = lodgeCandidates(mountKernel(clone(raw), caps('s2p-reject-c-')))[1];
-  const region = g.state.created[av].props.birthplace;
   const n = ruleOf(raw, 'grid', 'facingDirections');
   const snap = () => canonical(g.state.created);
   /** @type {Array<[Record<string, unknown>, string]>} */
   const cases = [
     [{ op: 'move', to }, 'E-EFF-PARAM'],
     [{ op: 'move', subject: av, to: av }, 'E-DIM-REF-MISSING'],
-    [{ op: 'move', subject: av, to: region }, 'E-ACT-WRITER-NOT-READY'],
     [{ op: 'move', subject: av, to, facing: n }, 'E-EFF-PARAM'],
   ];
   for (const [effect, want] of cases) {

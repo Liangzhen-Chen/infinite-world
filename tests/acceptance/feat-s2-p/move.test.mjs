@@ -49,13 +49,20 @@ test('4a. 拒收：move 缺 subject，报 E-EFF-PARAM，state 逐位不变（Q6 
   S.assertRejected(world, before, r, 'E-EFF-PARAM');
 });
 
-test('4b. 拒收：目标是非建筑地点（区域，如出生地）报 E-ACT-WRITER-NOT-READY，state 逐位不变（Q3 甲）', async () => {
+// 李白 11-28 19:55 裁定：G4b1 合入后区域落格已可用，原「区域地点拒收」改为按真实意图核——move 到村成功、zoneAt 为该村、层号为区格地表层（卷五:501、:505）。
+test('4b. move 到区域地点（村）成功落位：zoneAt 等于该村，落点层号等于区格地表层（卷五:501、:505；李白 11-28 19:55 裁定改正向）', async () => {
   const { world, avatar } = await twoLodges();
-  const region = Object.keys(S.PLACE_ROWS).find((k) => !S.isBuilding(k));
-  assert.ok(region, '前提：数据中应有非建筑地点');
-  const before = S.snap(world);
-  const r = await S.moveTo(world, avatar, region);
-  S.assertRejected(world, before, r, 'E-ACT-WRITER-NOT-READY');
+  const village = [...new Set(S.BUILDING_IDS.map((b) => S.PLACE_ROWS[b].parent))]
+    .filter((p) => p && !S.isBuilding(p) && S.PLACE_ROWS[p]?.coord !== undefined)
+    .sort()[0];
+  assert.ok(village, '前提：数据中应有挂建筑的区域（村）');
+  const r = await S.moveTo(world, avatar, village);
+  assert.equal(S.isOk(r), true, `move 到村 ${village} 应成功：${JSON.stringify(r)}`);
+  assert.equal(S.hereOf(world, avatar)?.place, village, 'zoneAt（here.place）应为该村');
+  const elev = world.menu(avatar).now.elevationM;
+  assert.ok(Number.isFinite(elev), `此刻应带有限海拔：${elev}`);
+  const storeyM = S.ruleValue('grid.json', 'storeyM');
+  assert.equal(S.posOf(world, avatar).z, Math.floor(elev / storeyM), '落点层号应等于区格地表层 floor(海拔 ÷ storeyM)');
 });
 
 test('4c. 拒收：目标不是地点（不存在的 id）报 E-DIM-REF-MISSING 或 E-EFF-PARAM，state 逐位不变', async () => {

@@ -446,6 +446,19 @@
    "source": "卷十 §2.2 :150（维度 gen.open：开局时这处地点是否对玩家开放，出生地菜单、地图显隐；R10-12.6、R10-12.7；缺失处置 gap，读者取 rules.gen.opening.runtimeOpen）。键名取驼峰平铺 genOpen：表头维度键须 lowerCamel（types.mjs KEY_RE），带点的 gen.open 过不了加载（E-DIM-ID-FORMAT），封卷后勘误 1123k51（卷十 §2.2 键名一句）；同 rules.gen.layout.coverage 取驼峰平铺 layoutCoverage 的先例。作者手写：试玩地区出生地行（world/geo/gen-open.json）；其余行开局一步由 rules.gen.opening.openRX 求（规则键未定，列缺口，见 docs/问题.md）",
    "type": "boolean"
   },
+  "groundOffsetStoreys": {
+   "domain": [
+    -2,
+    2
+   ],
+   "modifiable": false,
+   "onUnknown": "error",
+   "owner": "卷五 §2.1",
+   "required": "byFootprint:building",
+   "source": "卷五 §4.1 规则 11 :496（建筑绝对层偏移 o 的一层落在锚点所在列地表层号 + 1 + o）；S2-G4b1 修改轮二主会话定（李白 11-28 20:33 明显缺陷直接修）：建筑落位高度派生 = 锚点所在列地表层号 + 本维度，anchor.z 不再作权威高度读（卷五、卷十九 anchor.z 语义待勘误）。design_spec 暂定·待试玩标定：取值域 [−2, 2]——首层地坪相对锚点列地表可下沉或抬起至多 2 层（6 m，坡地上的台基或半地下），再多即明显埋地或悬空；现 345 栋取值是按缺省种子新高度场贴地后保持原落位所需的层差（232 栋为 0，其余 ±1、±2）",
+   "type": "integer",
+   "unit": "count"
+  },
   "hiddenness": {
    "domain": [
     0,
@@ -1641,7 +1654,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_carter": {
    "anchor": {
@@ -1686,7 +1700,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_cloth": {
    "anchor": {
@@ -1731,7 +1746,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 1
   },
   "bld_bs_dock": {
    "anchor": {
@@ -1772,7 +1788,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_guild": {
    "anchor": {
@@ -1813,7 +1830,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_hall": {
    "anchor": {
@@ -1858,7 +1876,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_001": {
    "anchor": {
@@ -1903,7 +1922,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_002": {
    "anchor": {
@@ -1944,7 +1964,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_003": {
    "anchor": {
@@ -1985,7 +2006,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_004": {
    "anchor": {
@@ -2026,7 +2048,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_005": {
    "anchor": {
@@ -2067,7 +2090,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_006": {
    "anchor": {
@@ -2112,7 +2136,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_007": {
    "anchor": {
@@ -2157,7 +2182,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_008": {
    "anchor": {
@@ -2198,7 +2224,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_009": {
    "anchor": {
@@ -2243,7 +2270,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_010": {
    "anchor": {
@@ -2284,7 +2312,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_011": {
    "anchor": {
@@ -2325,7 +2354,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_012": {
    "anchor": {
@@ -2366,7 +2396,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_013": {
    "anchor": {
@@ -2407,7 +2438,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_014": {
    "anchor": {
@@ -2448,7 +2480,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_015": {
    "anchor": {
@@ -2493,7 +2526,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_016": {
    "anchor": {
@@ -2538,7 +2572,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_017": {
    "anchor": {
@@ -2583,7 +2618,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_018": {
    "anchor": {
@@ -2624,7 +2660,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_019": {
    "anchor": {
@@ -2665,7 +2702,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_020": {
    "anchor": {
@@ -2706,7 +2744,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_021": {
    "anchor": {
@@ -2747,7 +2786,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_022": {
    "anchor": {
@@ -2792,7 +2832,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_bs_home_023": {
    "anchor": {
@@ -2837,7 +2878,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_024": {
    "anchor": {
@@ -2878,7 +2920,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_025": {
    "anchor": {
@@ -2923,7 +2966,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_026": {
    "anchor": {
@@ -2968,7 +3012,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_027": {
    "anchor": {
@@ -3013,7 +3058,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_028": {
    "anchor": {
@@ -3054,7 +3100,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_029": {
    "anchor": {
@@ -3099,7 +3146,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_030": {
    "anchor": {
@@ -3144,7 +3192,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_031": {
    "anchor": {
@@ -3185,7 +3234,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_032": {
    "anchor": {
@@ -3230,7 +3280,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_033": {
    "anchor": {
@@ -3271,7 +3322,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_034": {
    "anchor": {
@@ -3316,7 +3368,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_035": {
    "anchor": {
@@ -3357,7 +3410,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_036": {
    "anchor": {
@@ -3402,7 +3456,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_037": {
    "anchor": {
@@ -3443,7 +3498,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_038": {
    "anchor": {
@@ -3488,7 +3544,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 1
   },
   "bld_bs_home_039": {
    "anchor": {
@@ -3533,7 +3590,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_040": {
    "anchor": {
@@ -3574,7 +3632,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_041": {
    "anchor": {
@@ -3615,7 +3674,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_042": {
    "anchor": {
@@ -3660,7 +3720,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_043": {
    "anchor": {
@@ -3701,7 +3762,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_044": {
    "anchor": {
@@ -3746,7 +3808,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_045": {
    "anchor": {
@@ -3791,7 +3854,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_046": {
    "anchor": {
@@ -3832,7 +3896,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_047": {
    "anchor": {
@@ -3877,7 +3942,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 1
   },
   "bld_bs_home_048": {
    "anchor": {
@@ -3922,7 +3988,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_049": {
    "anchor": {
@@ -3963,7 +4030,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_050": {
    "anchor": {
@@ -4008,7 +4076,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_051": {
    "anchor": {
@@ -4053,7 +4122,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_052": {
    "anchor": {
@@ -4098,7 +4168,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_053": {
    "anchor": {
@@ -4139,7 +4210,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_054": {
    "anchor": {
@@ -4184,7 +4256,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_055": {
    "anchor": {
@@ -4225,7 +4298,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 1
   },
   "bld_bs_home_056": {
    "anchor": {
@@ -4266,7 +4340,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 1
   },
   "bld_bs_home_057": {
    "anchor": {
@@ -4311,7 +4386,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_058": {
    "anchor": {
@@ -4356,7 +4432,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_059": {
    "anchor": {
@@ -4397,7 +4474,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_060": {
    "anchor": {
@@ -4438,7 +4516,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_061": {
    "anchor": {
@@ -4483,7 +4562,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 1
   },
   "bld_bs_home_062": {
    "anchor": {
@@ -4528,7 +4608,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_063": {
    "anchor": {
@@ -4573,7 +4654,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_064": {
    "anchor": {
@@ -4618,7 +4700,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_065": {
    "anchor": {
@@ -4659,7 +4742,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_066": {
    "anchor": {
@@ -4704,7 +4788,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_067": {
    "anchor": {
@@ -4749,7 +4834,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_068": {
    "anchor": {
@@ -4790,7 +4876,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_069": {
    "anchor": {
@@ -4835,7 +4922,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 1
   },
   "bld_bs_home_070": {
    "anchor": {
@@ -4876,7 +4964,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 1
   },
   "bld_bs_home_071": {
    "anchor": {
@@ -4917,7 +5006,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_072": {
    "anchor": {
@@ -4962,7 +5052,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_073": {
    "anchor": {
@@ -5007,7 +5098,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_074": {
    "anchor": {
@@ -5048,7 +5140,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_075": {
    "anchor": {
@@ -5093,7 +5186,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_076": {
    "anchor": {
@@ -5138,7 +5232,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_077": {
    "anchor": {
@@ -5179,7 +5274,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_078": {
    "anchor": {
@@ -5224,7 +5320,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_079": {
    "anchor": {
@@ -5269,7 +5366,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_080": {
    "anchor": {
@@ -5314,7 +5412,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_081": {
    "anchor": {
@@ -5359,7 +5458,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_082": {
    "anchor": {
@@ -5400,7 +5500,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_083": {
    "anchor": {
@@ -5441,7 +5542,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_084": {
    "anchor": {
@@ -5482,7 +5584,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_085": {
    "anchor": {
@@ -5523,7 +5626,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_086": {
    "anchor": {
@@ -5564,7 +5668,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_087": {
    "anchor": {
@@ -5609,7 +5714,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_088": {
    "anchor": {
@@ -5650,7 +5756,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_089": {
    "anchor": {
@@ -5691,7 +5798,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_home_090": {
    "anchor": {
@@ -5736,7 +5844,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_inn": {
    "anchor": {
@@ -5777,7 +5886,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_market": {
    "anchor": {
@@ -5818,7 +5928,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_measured_hall": {
    "anchor": {
@@ -5863,7 +5974,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_office": {
    "anchor": {
@@ -5908,7 +6020,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_oven": {
    "anchor": {
@@ -5949,7 +6062,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_potter": {
    "anchor": {
@@ -5990,7 +6104,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_reed_dao": {
    "anchor": {
@@ -6035,7 +6150,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_school": {
    "anchor": {
@@ -6076,7 +6192,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_shrine": {
    "anchor": {
@@ -6117,7 +6234,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_smith": {
    "anchor": {
@@ -6162,7 +6280,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_still_temple": {
    "anchor": {
@@ -6207,7 +6326,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_store": {
    "anchor": {
@@ -6248,7 +6368,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_temple": {
    "anchor": {
@@ -6289,7 +6410,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_watch": {
    "anchor": {
@@ -6330,7 +6452,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_bs_weigh": {
    "anchor": {
@@ -6371,7 +6494,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_hc_citywall": {
    "anchor": {
@@ -6399,7 +6523,8 @@
     "laidKg": {},
     "lostKg": {},
     "takenKg": {}
-   }
+   },
+   "groundOffsetStoreys": -2
   },
   "bld_hc_stone_gate": {
    "anchor": {
@@ -6427,7 +6552,8 @@
     "laidKg": {},
     "lostKg": {},
     "takenKg": {}
-   }
+   },
+   "groundOffsetStoreys": -2
   },
   "bld_hw_altar": {
    "anchor": {
@@ -6467,7 +6593,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_hw_council": {
    "anchor": {
@@ -6507,7 +6634,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_hw_forge": {
    "anchor": {
@@ -6551,7 +6679,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_hw_grain_annex": {
    "anchor": {
@@ -6592,7 +6721,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_hw_herbs": {
    "anchor": {
@@ -6636,7 +6766,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_hw_home_15": {
    "anchor": {
@@ -6680,7 +6811,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_hw_home_16": {
    "anchor": {
@@ -6724,7 +6856,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_hw_home_17": {
    "anchor": {
@@ -6764,7 +6897,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_hw_home_18": {
    "anchor": {
@@ -6804,7 +6938,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_hw_home_19": {
    "anchor": {
@@ -6848,7 +6983,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_hw_home_20": {
    "anchor": {
@@ -6888,7 +7024,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_hw_home_21": {
    "anchor": {
@@ -6928,7 +7065,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_hw_home_22": {
    "anchor": {
@@ -6972,7 +7110,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_hw_mill": {
    "anchor": {
@@ -7012,7 +7151,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_hw_post": {
    "anchor": {
@@ -7056,7 +7196,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_hw_qingdeng": {
    "anchor": {
@@ -7096,7 +7237,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_hw_riverhome": {
    "anchor": {
@@ -7136,7 +7278,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_hw_school": {
    "anchor": {
@@ -7176,7 +7319,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_hw_weaving": {
    "anchor": {
@@ -7216,7 +7360,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_lq_hall": {
    "anchor": {
@@ -7261,7 +7406,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_lq_home_01": {
    "anchor": {
@@ -7269,7 +7415,7 @@
     "w": 0,
     "x": 34017,
     "y": 10002,
-    "z": 278
+    "z": 281
    },
    "condition": 1,
    "facing": 4,
@@ -7302,7 +7448,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_lq_home_02": {
    "anchor": {
@@ -7310,7 +7457,7 @@
     "w": 0,
     "x": 34027,
     "y": 10002,
-    "z": 279
+    "z": 282
    },
    "condition": 1,
    "facing": 4,
@@ -7343,7 +7490,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_lq_home_03": {
    "anchor": {
@@ -7351,7 +7499,7 @@
     "w": 0,
     "x": 34036,
     "y": 10002,
-    "z": 279
+    "z": 282
    },
    "condition": 1,
    "facing": 4,
@@ -7388,7 +7536,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_lq_home_04": {
    "anchor": {
@@ -7396,7 +7545,7 @@
     "w": 0,
     "x": 34047,
     "y": 10002,
-    "z": 279
+    "z": 283
    },
    "condition": 1,
    "facing": 4,
@@ -7429,7 +7578,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_lq_home_05": {
    "anchor": {
@@ -7437,7 +7587,7 @@
     "w": 0,
     "x": 34055,
     "y": 10002,
-    "z": 279
+    "z": 282
    },
    "condition": 1,
    "facing": 4,
@@ -7474,7 +7624,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_lq_home_06": {
    "anchor": {
@@ -7482,7 +7633,7 @@
     "w": 0,
     "x": 34064,
     "y": 10002,
-    "z": 279
+    "z": 282
    },
    "condition": 1,
    "facing": 4,
@@ -7519,7 +7670,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_lq_home_07": {
    "anchor": {
@@ -7560,7 +7712,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -2
   },
   "bld_lq_home_08": {
    "anchor": {
@@ -7601,7 +7754,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_lq_home_09": {
    "anchor": {
@@ -7642,7 +7796,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_lq_home_10": {
    "anchor": {
@@ -7683,7 +7838,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_lq_home_11": {
    "anchor": {
@@ -7728,7 +7884,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -2
   },
   "bld_lq_home_12": {
    "anchor": {
@@ -7769,7 +7926,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -2
   },
   "bld_lq_home_13": {
    "anchor": {
@@ -7777,7 +7935,7 @@
     "w": 0,
     "x": 34041,
     "y": 10012,
-    "z": 281
+    "z": 284
    },
    "condition": 1,
    "facing": 4,
@@ -7814,7 +7972,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_lq_home_14": {
    "anchor": {
@@ -7822,7 +7981,7 @@
     "w": 0,
     "x": 34051,
     "y": 10012,
-    "z": 281
+    "z": 284
    },
    "condition": 1,
    "facing": 4,
@@ -7859,7 +8018,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_lq_home_15": {
    "anchor": {
@@ -7900,7 +8060,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -2
   },
   "bld_lq_home_16": {
    "anchor": {
@@ -7945,7 +8106,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -2
   },
   "bld_lq_home_17": {
    "anchor": {
@@ -7986,7 +8148,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -2
   },
   "bld_lq_home_18": {
    "anchor": {
@@ -8031,7 +8194,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_lq_home_19": {
    "anchor": {
@@ -8072,7 +8236,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_lq_home_20": {
    "anchor": {
@@ -8113,7 +8278,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_lq_home_21": {
    "anchor": {
@@ -8154,7 +8320,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_lq_home_22": {
    "anchor": {
@@ -8195,7 +8362,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -2
   },
   "bld_lq_home_23": {
    "anchor": {
@@ -8240,7 +8408,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -2
   },
   "bld_lq_home_24": {
    "anchor": {
@@ -8285,7 +8454,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -2
   },
   "bld_lq_home_25": {
    "anchor": {
@@ -8330,7 +8500,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -2
   },
   "bld_lq_home_26": {
    "anchor": {
@@ -8371,7 +8542,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_lq_home_27": {
    "anchor": {
@@ -8416,7 +8588,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_lq_home_28": {
    "anchor": {
@@ -8457,7 +8630,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -2
   },
   "bld_lq_home_29": {
    "anchor": {
@@ -8502,7 +8676,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_lq_home_30": {
    "anchor": {
@@ -8543,7 +8718,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -2
   },
   "bld_lq_kitchen": {
    "anchor": {
@@ -8584,7 +8760,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_lq_workroom": {
    "anchor": {
@@ -8625,7 +8802,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -2
   },
   "bld_lq_yard": {
    "anchor": {
@@ -8666,7 +8844,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_ms_gs_01": {
    "anchor": {
@@ -8711,7 +8890,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_ms_gs_02": {
    "anchor": {
@@ -8752,7 +8932,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_ms_gs_03": {
    "anchor": {
@@ -8797,7 +8978,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_ms_hx_01": {
    "anchor": {
@@ -8842,7 +9024,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_ms_hx_02": {
    "anchor": {
@@ -8887,7 +9070,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_ms_hx_03": {
    "anchor": {
@@ -8932,7 +9116,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_ms_hx_04": {
    "anchor": {
@@ -8977,7 +9162,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_ms_ll_home_01": {
    "anchor": {
@@ -9022,7 +9208,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_ms_ll_home_02": {
    "anchor": {
@@ -9067,7 +9254,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_ms_ll_home_03": {
    "anchor": {
@@ -9108,7 +9296,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_ms_td_home_01": {
    "anchor": {
@@ -9149,7 +9338,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_ms_td_home_02": {
    "anchor": {
@@ -9190,7 +9380,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_ms_td_home_03": {
    "anchor": {
@@ -9231,7 +9422,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_ms_tj_home_01": {
    "anchor": {
@@ -9276,7 +9468,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 2
   },
   "bld_ms_tj_home_02": {
    "anchor": {
@@ -9317,7 +9510,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 1
   },
   "bld_ms_tj_home_03": {
    "anchor": {
@@ -9358,7 +9552,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_ms_yg_home_01": {
    "anchor": {
@@ -9403,7 +9598,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -2
   },
   "bld_ms_yg_home_02": {
    "anchor": {
@@ -9448,7 +9644,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -2
   },
   "bld_ms_yg_home_03": {
    "anchor": {
@@ -9493,7 +9690,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_sb_hall": {
    "anchor": {
@@ -9534,7 +9732,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_sb_home_01": {
    "anchor": {
@@ -9579,7 +9778,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_sb_home_02": {
    "anchor": {
@@ -9620,7 +9820,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_sb_home_03": {
    "anchor": {
@@ -9661,7 +9862,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_sb_home_04": {
    "anchor": {
@@ -9706,7 +9908,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_sb_home_05": {
    "anchor": {
@@ -9751,7 +9954,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_sb_home_06": {
    "anchor": {
@@ -9792,7 +9996,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_sb_home_07": {
    "anchor": {
@@ -9833,7 +10038,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_sb_home_08": {
    "anchor": {
@@ -9878,7 +10084,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_sb_home_09": {
    "anchor": {
@@ -9919,7 +10126,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -2
   },
   "bld_sb_home_10": {
    "anchor": {
@@ -9964,7 +10172,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_sb_home_11": {
    "anchor": {
@@ -10005,7 +10214,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_sb_home_12": {
    "anchor": {
@@ -10050,7 +10260,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_sb_home_13": {
    "anchor": {
@@ -10095,7 +10306,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_sb_home_14": {
    "anchor": {
@@ -10140,7 +10352,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_sb_home_15": {
    "anchor": {
@@ -10185,7 +10398,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_sb_home_16": {
    "anchor": {
@@ -10230,7 +10444,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_sb_home_17": {
    "anchor": {
@@ -10271,7 +10486,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_sb_home_18": {
    "anchor": {
@@ -10316,7 +10532,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_sb_home_19": {
    "anchor": {
@@ -10361,7 +10578,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_sb_home_20": {
    "anchor": {
@@ -10402,7 +10620,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 1
   },
   "bld_sb_home_21": {
    "anchor": {
@@ -10447,7 +10666,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 1
   },
   "bld_sb_home_22": {
    "anchor": {
@@ -10492,7 +10712,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 1
   },
   "bld_sb_home_23": {
    "anchor": {
@@ -10537,7 +10758,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_sb_home_24": {
    "anchor": {
@@ -10582,7 +10804,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_sb_home_25": {
    "anchor": {
@@ -10627,7 +10850,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_sb_home_26": {
    "anchor": {
@@ -10668,7 +10892,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_sb_home_27": {
    "anchor": {
@@ -10709,7 +10934,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_sb_home_28": {
    "anchor": {
@@ -10750,7 +10976,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_sb_home_29": {
    "anchor": {
@@ -10795,7 +11022,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_sb_home_30": {
    "anchor": {
@@ -10840,7 +11068,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 1
   },
   "bld_sb_kitchen": {
    "anchor": {
@@ -10885,7 +11114,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 1
   },
   "bld_sb_workroom": {
    "anchor": {
@@ -10930,7 +11160,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 1
   },
   "bld_sb_yard": {
    "anchor": {
@@ -10975,7 +11206,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 1
   },
   "bld_wt_hall": {
    "anchor": {
@@ -11016,7 +11248,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_wt_home_01": {
    "anchor": {
@@ -11057,7 +11290,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_wt_home_02": {
    "anchor": {
@@ -11098,7 +11332,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_wt_home_03": {
    "anchor": {
@@ -11143,7 +11378,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 1
   },
   "bld_wt_home_04": {
    "anchor": {
@@ -11188,7 +11424,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_wt_home_05": {
    "anchor": {
@@ -11229,7 +11466,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 1
   },
   "bld_wt_home_06": {
    "anchor": {
@@ -11274,7 +11512,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_wt_home_07": {
    "anchor": {
@@ -11315,7 +11554,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_wt_home_08": {
    "anchor": {
@@ -11360,7 +11600,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_wt_home_09": {
    "anchor": {
@@ -11405,7 +11646,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_wt_home_10": {
    "anchor": {
@@ -11450,7 +11692,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_wt_home_11": {
    "anchor": {
@@ -11495,7 +11738,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_wt_home_12": {
    "anchor": {
@@ -11536,7 +11780,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_wt_home_13": {
    "anchor": {
@@ -11577,7 +11822,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_wt_home_14": {
    "anchor": {
@@ -11622,7 +11868,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_wt_home_15": {
    "anchor": {
@@ -11663,7 +11910,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_wt_home_16": {
    "anchor": {
@@ -11704,7 +11952,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_wt_home_17": {
    "anchor": {
@@ -11749,7 +11998,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 1
   },
   "bld_wt_home_18": {
    "anchor": {
@@ -11790,7 +12040,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_wt_home_19": {
    "anchor": {
@@ -11831,7 +12082,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_wt_home_20": {
    "anchor": {
@@ -11876,7 +12128,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_wt_home_21": {
    "anchor": {
@@ -11921,7 +12174,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_wt_home_22": {
    "anchor": {
@@ -11966,7 +12220,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_wt_home_23": {
    "anchor": {
@@ -12011,7 +12266,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_wt_home_24": {
    "anchor": {
@@ -12056,7 +12312,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_wt_home_25": {
    "anchor": {
@@ -12101,7 +12358,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_wt_home_26": {
    "anchor": {
@@ -12146,7 +12404,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_wt_home_27": {
    "anchor": {
@@ -12187,7 +12446,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_wt_home_28": {
    "anchor": {
@@ -12228,7 +12488,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_wt_home_29": {
    "anchor": {
@@ -12269,7 +12530,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_wt_home_30": {
    "anchor": {
@@ -12314,7 +12576,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_wt_kitchen": {
    "anchor": {
@@ -12355,7 +12618,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_wt_workroom": {
    "anchor": {
@@ -12396,7 +12660,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_wt_yard": {
    "anchor": {
@@ -12441,7 +12706,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_yp_hall": {
    "anchor": {
@@ -12486,7 +12752,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 1
   },
   "bld_yp_home_01": {
    "anchor": {
@@ -12531,7 +12798,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 1
   },
   "bld_yp_home_02": {
    "anchor": {
@@ -12576,7 +12844,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_yp_home_03": {
    "anchor": {
@@ -12617,7 +12886,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_yp_home_04": {
    "anchor": {
@@ -12662,7 +12932,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_yp_home_05": {
    "anchor": {
@@ -12707,7 +12978,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_yp_home_06": {
    "anchor": {
@@ -12748,7 +13020,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_yp_home_07": {
    "anchor": {
@@ -12789,7 +13062,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_yp_home_08": {
    "anchor": {
@@ -12834,7 +13108,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_yp_home_09": {
    "anchor": {
@@ -12875,7 +13150,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_yp_home_10": {
    "anchor": {
@@ -12916,7 +13192,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 1
   },
   "bld_yp_home_11": {
    "anchor": {
@@ -12961,7 +13238,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 1
   },
   "bld_yp_home_12": {
    "anchor": {
@@ -13002,7 +13280,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_yp_home_13": {
    "anchor": {
@@ -13047,7 +13326,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 1
   },
   "bld_yp_home_14": {
    "anchor": {
@@ -13092,7 +13372,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_yp_home_15": {
    "anchor": {
@@ -13133,7 +13414,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_yp_home_16": {
    "anchor": {
@@ -13178,7 +13460,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_yp_home_17": {
    "anchor": {
@@ -13223,7 +13506,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_yp_home_18": {
    "anchor": {
@@ -13264,7 +13548,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_yp_home_19": {
    "anchor": {
@@ -13309,7 +13594,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_yp_home_20": {
    "anchor": {
@@ -13350,7 +13636,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 2
   },
   "bld_yp_home_21": {
    "anchor": {
@@ -13395,7 +13682,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 2
   },
   "bld_yp_home_22": {
    "anchor": {
@@ -13440,7 +13728,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 1
   },
   "bld_yp_home_23": {
    "anchor": {
@@ -13485,7 +13774,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 1
   },
   "bld_yp_home_24": {
    "anchor": {
@@ -13526,7 +13816,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 1
   },
   "bld_yp_home_25": {
    "anchor": {
@@ -13571,7 +13862,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_yp_home_26": {
    "anchor": {
@@ -13612,7 +13904,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_yp_home_27": {
    "anchor": {
@@ -13653,7 +13946,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_yp_home_28": {
    "anchor": {
@@ -13694,7 +13988,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "bld_yp_home_29": {
    "anchor": {
@@ -13735,7 +14030,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "bld_yp_home_30": {
    "anchor": {
@@ -13780,7 +14076,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 2
   },
   "bld_yp_kitchen": {
    "anchor": {
@@ -13821,7 +14118,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 2
   },
   "bld_yp_workroom": {
    "anchor": {
@@ -13866,7 +14164,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 2
   },
   "bld_yp_yard": {
    "anchor": {
@@ -13907,7 +14206,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 2
   },
   "loc_bs": {
    "anchorElevationM": 776.06,
@@ -14467,7 +14767,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "loc_site_ms_gs_council": {
    "anchor": {
@@ -14512,7 +14813,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "loc_site_ms_gs_gate": {
    "anchor": {
@@ -14557,7 +14859,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "loc_site_ms_gs_kitchen": {
    "anchor": {
@@ -14598,7 +14901,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "loc_site_ms_gs_repair": {
    "anchor": {
@@ -14639,7 +14943,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "loc_site_ms_gs_return": {
    "anchor": {
@@ -14667,7 +14972,8 @@
     "laidKg": {},
     "lostKg": {},
     "takenKg": {}
-   }
+   },
+   "groundOffsetStoreys": 0
   },
   "loc_site_ms_gs_scale": {
    "anchor": {
@@ -14712,7 +15018,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "loc_site_ms_gs_store": {
    "anchor": {
@@ -14757,7 +15064,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "loc_site_ms_gs_tents": {
    "anchor": {
@@ -14798,7 +15106,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "loc_site_ms_hx_council": {
    "anchor": {
@@ -14839,7 +15148,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "loc_site_ms_hx_dew": {
    "anchor": {
@@ -14867,7 +15177,8 @@
     "laidKg": {},
     "lostKg": {},
     "takenKg": {}
-   }
+   },
+   "groundOffsetStoreys": 0
   },
   "loc_site_ms_hx_land": {
    "anchor": {
@@ -14908,7 +15219,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "loc_site_ms_hx_landing": {
    "anchor": {
@@ -14936,7 +15248,8 @@
     "laidKg": {},
     "lostKg": {},
     "takenKg": {}
-   }
+   },
+   "groundOffsetStoreys": 0
   },
   "loc_site_ms_hx_listen": {
    "anchor": {
@@ -14964,7 +15277,8 @@
     "laidKg": {},
     "lostKg": {},
     "takenKg": {}
-   }
+   },
+   "groundOffsetStoreys": 0
   },
   "loc_site_ms_hx_reed": {
    "anchor": {
@@ -15009,7 +15323,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "loc_site_ms_hx_return": {
    "anchor": {
@@ -15037,7 +15352,8 @@
     "laidKg": {},
     "lostKg": {},
     "takenKg": {}
-   }
+   },
+   "groundOffsetStoreys": 0
   },
   "loc_site_ms_hx_store": {
    "anchor": {
@@ -15078,7 +15394,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "loc_site_ms_hx_water": {
    "anchor": {
@@ -15119,7 +15436,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "loc_site_ms_ll_adit": {
    "anchor": {
@@ -15147,7 +15465,8 @@
     "laidKg": {},
     "lostKg": {},
     "takenKg": {}
-   }
+   },
+   "groundOffsetStoreys": 0
   },
   "loc_site_ms_ll_council": {
    "anchor": {
@@ -15192,7 +15511,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "loc_site_ms_ll_forge": {
    "anchor": {
@@ -15233,7 +15553,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 1
   },
   "loc_site_ms_ll_gate": {
    "anchor": {
@@ -15278,7 +15599,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 2
   },
   "loc_site_ms_ll_huts": {
    "anchor": {
@@ -15323,7 +15645,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 1
   },
   "loc_site_ms_ll_rocks": {
    "anchor": {
@@ -15368,7 +15691,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 1
   },
   "loc_site_ms_ll_shop": {
    "anchor": {
@@ -15409,7 +15733,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 1
   },
   "loc_site_ms_ll_store": {
    "anchor": {
@@ -15454,7 +15779,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 2
   },
   "loc_site_ms_ll_tents": {
    "anchor": {
@@ -15499,7 +15825,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -2
   },
   "loc_site_ms_ll_yard": {
    "anchor": {
@@ -15527,7 +15854,8 @@
     "laidKg": {},
     "lostKg": {},
     "takenKg": {}
-   }
+   },
+   "groundOffsetStoreys": -1
   },
   "loc_site_ms_td_commons": {
    "anchor": {
@@ -15555,7 +15883,8 @@
     "laidKg": {},
     "lostKg": {},
     "takenKg": {}
-   }
+   },
+   "groundOffsetStoreys": 0
   },
   "loc_site_ms_td_council": {
    "anchor": {
@@ -15600,7 +15929,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "loc_site_ms_td_garden": {
    "anchor": {
@@ -15628,7 +15958,8 @@
     "laidKg": {},
     "lostKg": {},
     "takenKg": {}
-   }
+   },
+   "groundOffsetStoreys": 0
   },
   "loc_site_ms_td_lampground": {
    "anchor": {
@@ -15656,7 +15987,8 @@
     "laidKg": {},
     "lostKg": {},
     "takenKg": {}
-   }
+   },
+   "groundOffsetStoreys": 0
   },
   "loc_site_ms_td_li": {
    "anchor": {
@@ -15701,7 +16033,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "loc_site_ms_td_qing": {
    "anchor": {
@@ -15742,7 +16075,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "loc_site_ms_td_ropes": {
    "anchor": {
@@ -15770,7 +16104,8 @@
     "laidKg": {},
     "lostKg": {},
     "takenKg": {}
-   }
+   },
+   "groundOffsetStoreys": 0
   },
   "loc_site_ms_td_saltstone": {
    "anchor": {
@@ -15811,7 +16146,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "loc_site_ms_td_tai": {
    "anchor": {
@@ -15852,7 +16188,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "loc_site_ms_td_trapcache": {
    "anchor": {
@@ -15893,7 +16230,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "loc_site_ms_tj_council": {
    "anchor": {
@@ -15934,7 +16272,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "loc_site_ms_tj_ding": {
    "anchor": {
@@ -15979,7 +16318,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -2
   },
   "loc_site_ms_tj_forge": {
    "anchor": {
@@ -15987,7 +16327,7 @@
     "w": 0,
     "x": 20254,
     "y": 1202,
-    "z": 256
+    "z": 259
    },
    "condition": 1,
    "facing": 4,
@@ -16020,7 +16360,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "loc_site_ms_tj_fungus": {
    "anchor": {
@@ -16028,7 +16369,7 @@
     "w": 0,
     "x": 20264,
     "y": 1202,
-    "z": 255
+    "z": 260
    },
    "condition": 1,
    "facing": 4,
@@ -16048,7 +16389,8 @@
     "laidKg": {},
     "lostKg": {},
     "takenKg": {}
-   }
+   },
+   "groundOffsetStoreys": 0
   },
   "loc_site_ms_tj_hearth": {
    "anchor": {
@@ -16056,7 +16398,7 @@
     "w": 0,
     "x": 20272,
     "y": 1202,
-    "z": 255
+    "z": 260
    },
    "condition": 1,
    "facing": 4,
@@ -16089,7 +16431,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "loc_site_ms_tj_li": {
    "anchor": {
@@ -16097,7 +16440,7 @@
     "w": 0,
     "x": 20279,
     "y": 1202,
-    "z": 255
+    "z": 260
    },
    "condition": 1,
    "facing": 4,
@@ -16130,7 +16473,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "loc_site_ms_tj_shaft": {
    "anchor": {
@@ -16138,7 +16482,7 @@
     "w": 0,
     "x": 20287,
     "y": 1202,
-    "z": 255
+    "z": 260
    },
    "condition": 1,
    "facing": 4,
@@ -16158,7 +16502,8 @@
     "laidKg": {},
     "lostKg": {},
     "takenKg": {}
-   }
+   },
+   "groundOffsetStoreys": 0
   },
   "loc_site_ms_tj_stair": {
    "anchor": {
@@ -16166,7 +16511,7 @@
     "w": 0,
     "x": 20297,
     "y": 1202,
-    "z": 255
+    "z": 260
    },
    "condition": 1,
    "facing": 4,
@@ -16203,7 +16548,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "loc_site_ms_tj_store": {
    "anchor": {
@@ -16211,7 +16557,7 @@
     "w": 0,
     "x": 20207,
     "y": 1211,
-    "z": 255
+    "z": 252
    },
    "condition": 1,
    "facing": 4,
@@ -16248,7 +16594,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "loc_site_ms_tj_yan": {
    "anchor": {
@@ -16289,7 +16636,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 1
   },
   "loc_site_ms_yg_council": {
    "anchor": {
@@ -16334,7 +16682,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "loc_site_ms_yg_crown": {
    "anchor": {
@@ -16379,7 +16728,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 1
   },
   "loc_site_ms_yg_ditch": {
    "anchor": {
@@ -16407,7 +16757,8 @@
     "laidKg": {},
     "lostKg": {},
     "takenKg": {}
-   }
+   },
+   "groundOffsetStoreys": 2
   },
   "loc_site_ms_yg_gate": {
    "anchor": {
@@ -16448,7 +16799,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 2
   },
   "loc_site_ms_yg_nursery": {
    "anchor": {
@@ -16456,7 +16808,7 @@
     "w": 0,
     "x": 18783,
     "y": 12902,
-    "z": 273
+    "z": 270
    },
    "condition": 1,
    "facing": 4,
@@ -16476,7 +16828,8 @@
     "laidKg": {},
     "lostKg": {},
     "takenKg": {}
-   }
+   },
+   "groundOffsetStoreys": 0
   },
   "loc_site_ms_yg_rootslope": {
    "anchor": {
@@ -16484,7 +16837,7 @@
     "w": 0,
     "x": 18793,
     "y": 12902,
-    "z": 272
+    "z": 269
    },
    "condition": 1,
    "facing": 4,
@@ -16504,7 +16857,8 @@
     "laidKg": {},
     "lostKg": {},
     "takenKg": {}
-   }
+   },
+   "groundOffsetStoreys": 0
   },
   "loc_site_ms_yg_sett": {
    "anchor": {
@@ -16512,7 +16866,7 @@
     "w": 0,
     "x": 18709,
     "y": 12911,
-    "z": 273
+    "z": 276
    },
    "condition": 1,
    "facing": 4,
@@ -16545,7 +16899,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "loc_site_ms_yg_shed": {
    "anchor": {
@@ -16586,7 +16941,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "loc_site_ms_yg_stone": {
    "anchor": {
@@ -16627,7 +16983,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": -1
   },
   "loc_site_ms_yg_store": {
    "anchor": {
@@ -16668,7 +17025,8 @@
      "mat_straw": 0
     }
    },
-   "wallThicknessM": 0.4
+   "wallThicknessM": 0.4,
+   "groundOffsetStoreys": 0
   },
   "loc_site_peat_islets": {
    "anchorElevationM": 334.088,
@@ -18600,7 +18958,7 @@
   },
   "bld_lq_home_01": {
    "accessClass": "access_private",
-   "basis": "旧 world/geo/locations.json（旧 id bld_lq_home_01）；挂 comp_facility：依据 settlements.json buildingIds；旧坐标不进行（建筑足迹没有种子，锚点由 layoutOf 定）",
+   "basis": "旧 world/geo/locations.json（旧 id bld_lq_home_01）；挂 comp_facility：依据 settlements.json buildingIds；旧坐标不进行（建筑足迹没有种子，锚点由 layoutOf 定）；anchor.z 由 278 改 281：随 S2-G4b1 新高度场贴地，李白 11-28 20:33",
    "classes": [
     "comp_facility"
    ],
@@ -18609,7 +18967,7 @@
   },
   "bld_lq_home_02": {
    "accessClass": "access_private",
-   "basis": "旧 world/geo/locations.json（旧 id bld_lq_home_02）；挂 comp_facility：依据 settlements.json buildingIds；旧坐标不进行（建筑足迹没有种子，锚点由 layoutOf 定）",
+   "basis": "旧 world/geo/locations.json（旧 id bld_lq_home_02）；挂 comp_facility：依据 settlements.json buildingIds；旧坐标不进行（建筑足迹没有种子，锚点由 layoutOf 定）；anchor.z 由 279 改 282：随 S2-G4b1 新高度场贴地，李白 11-28 20:33",
    "classes": [
     "comp_facility"
    ],
@@ -18618,7 +18976,7 @@
   },
   "bld_lq_home_03": {
    "accessClass": "access_private",
-   "basis": "旧 world/geo/locations.json（旧 id bld_lq_home_03）；挂 comp_facility：依据 settlements.json buildingIds；旧坐标不进行（建筑足迹没有种子，锚点由 layoutOf 定）",
+   "basis": "旧 world/geo/locations.json（旧 id bld_lq_home_03）；挂 comp_facility：依据 settlements.json buildingIds；旧坐标不进行（建筑足迹没有种子，锚点由 layoutOf 定）；anchor.z 由 279 改 282：随 S2-G4b1 新高度场贴地，李白 11-28 20:33",
    "classes": [
     "comp_facility"
    ],
@@ -18627,7 +18985,7 @@
   },
   "bld_lq_home_04": {
    "accessClass": "access_private",
-   "basis": "旧 world/geo/locations.json（旧 id bld_lq_home_04）；挂 comp_facility：依据 settlements.json buildingIds；旧坐标不进行（建筑足迹没有种子，锚点由 layoutOf 定）",
+   "basis": "旧 world/geo/locations.json（旧 id bld_lq_home_04）；挂 comp_facility：依据 settlements.json buildingIds；旧坐标不进行（建筑足迹没有种子，锚点由 layoutOf 定）；anchor.z 由 279 改 283：随 S2-G4b1 新高度场贴地，李白 11-28 20:33",
    "classes": [
     "comp_facility"
    ],
@@ -18636,7 +18994,7 @@
   },
   "bld_lq_home_05": {
    "accessClass": "access_private",
-   "basis": "旧 world/geo/locations.json（旧 id bld_lq_home_05）；挂 comp_facility：依据 settlements.json buildingIds；旧坐标不进行（建筑足迹没有种子，锚点由 layoutOf 定）",
+   "basis": "旧 world/geo/locations.json（旧 id bld_lq_home_05）；挂 comp_facility：依据 settlements.json buildingIds；旧坐标不进行（建筑足迹没有种子，锚点由 layoutOf 定）；anchor.z 由 279 改 282：随 S2-G4b1 新高度场贴地，李白 11-28 20:33",
    "classes": [
     "comp_facility"
    ],
@@ -18645,7 +19003,7 @@
   },
   "bld_lq_home_06": {
    "accessClass": "access_private",
-   "basis": "旧 world/geo/locations.json（旧 id bld_lq_home_06）；挂 comp_facility：依据 settlements.json buildingIds；旧坐标不进行（建筑足迹没有种子，锚点由 layoutOf 定）",
+   "basis": "旧 world/geo/locations.json（旧 id bld_lq_home_06）；挂 comp_facility：依据 settlements.json buildingIds；旧坐标不进行（建筑足迹没有种子，锚点由 layoutOf 定）；anchor.z 由 279 改 282：随 S2-G4b1 新高度场贴地，李白 11-28 20:33",
    "classes": [
     "comp_facility"
    ],
@@ -18708,7 +19066,7 @@
   },
   "bld_lq_home_13": {
    "accessClass": "access_private",
-   "basis": "旧 world/geo/locations.json（旧 id bld_lq_home_13）；挂 comp_facility：依据 settlements.json buildingIds；旧坐标不进行（建筑足迹没有种子，锚点由 layoutOf 定）",
+   "basis": "旧 world/geo/locations.json（旧 id bld_lq_home_13）；挂 comp_facility：依据 settlements.json buildingIds；旧坐标不进行（建筑足迹没有种子，锚点由 layoutOf 定）；anchor.z 由 281 改 284：随 S2-G4b1 新高度场贴地，李白 11-28 20:33",
    "classes": [
     "comp_facility"
    ],
@@ -18717,7 +19075,7 @@
   },
   "bld_lq_home_14": {
    "accessClass": "access_private",
-   "basis": "旧 world/geo/locations.json（旧 id bld_lq_home_14）；挂 comp_facility：依据 settlements.json buildingIds；旧坐标不进行（建筑足迹没有种子，锚点由 layoutOf 定）",
+   "basis": "旧 world/geo/locations.json（旧 id bld_lq_home_14）；挂 comp_facility：依据 settlements.json buildingIds；旧坐标不进行（建筑足迹没有种子，锚点由 layoutOf 定）；anchor.z 由 281 改 284：随 S2-G4b1 新高度场贴地，李白 11-28 20:33",
    "classes": [
     "comp_facility"
    ],
@@ -25977,7 +26335,7 @@
   },
   "loc_site_ms_tj_forge": {
    "accessClass": "access_public",
-   "basis": "旧 world/geo/locations.json（旧 id site_ms_tj_forge）；挂 comp_facility：依据 settlements.json buildingIds；旧坐标不进行（建筑足迹没有种子，锚点由 layoutOf 定）",
+   "basis": "旧 world/geo/locations.json（旧 id site_ms_tj_forge）；挂 comp_facility：依据 settlements.json buildingIds；旧坐标不进行（建筑足迹没有种子，锚点由 layoutOf 定）；anchor.z 由 256 改 259：随 S2-G4b1 新高度场贴地，李白 11-28 20:33",
    "classes": [
     "comp_facility"
    ],
@@ -25986,7 +26344,7 @@
   },
   "loc_site_ms_tj_fungus": {
    "accessClass": "access_public",
-   "basis": "旧 world/geo/locations.json（旧 id site_ms_tj_fungus）；挂 comp_facility：依据 settlements.json buildingIds；旧坐标不进行（建筑足迹没有种子，锚点由 layoutOf 定）",
+   "basis": "旧 world/geo/locations.json（旧 id site_ms_tj_fungus）；挂 comp_facility：依据 settlements.json buildingIds；旧坐标不进行（建筑足迹没有种子，锚点由 layoutOf 定）；anchor.z 由 255 改 260：随 S2-G4b1 新高度场贴地，李白 11-28 20:33",
    "classes": [
     "comp_facility"
    ],
@@ -25995,7 +26353,7 @@
   },
   "loc_site_ms_tj_hearth": {
    "accessClass": "access_public",
-   "basis": "旧 world/geo/locations.json（旧 id site_ms_tj_hearth）；挂 comp_facility：依据 settlements.json buildingIds；旧坐标不进行（建筑足迹没有种子，锚点由 layoutOf 定）",
+   "basis": "旧 world/geo/locations.json（旧 id site_ms_tj_hearth）；挂 comp_facility：依据 settlements.json buildingIds；旧坐标不进行（建筑足迹没有种子，锚点由 layoutOf 定）；anchor.z 由 255 改 260：随 S2-G4b1 新高度场贴地，李白 11-28 20:33",
    "classes": [
     "comp_facility"
    ],
@@ -26004,7 +26362,7 @@
   },
   "loc_site_ms_tj_li": {
    "accessClass": "access_public",
-   "basis": "旧 world/geo/locations.json（旧 id site_ms_tj_li）；挂 comp_facility：依据 settlements.json buildingIds；旧坐标不进行（建筑足迹没有种子，锚点由 layoutOf 定）",
+   "basis": "旧 world/geo/locations.json（旧 id site_ms_tj_li）；挂 comp_facility：依据 settlements.json buildingIds；旧坐标不进行（建筑足迹没有种子，锚点由 layoutOf 定）；anchor.z 由 255 改 260：随 S2-G4b1 新高度场贴地，李白 11-28 20:33",
    "classes": [
     "comp_facility"
    ],
@@ -26013,7 +26371,7 @@
   },
   "loc_site_ms_tj_shaft": {
    "accessClass": "access_public",
-   "basis": "旧 world/geo/locations.json（旧 id site_ms_tj_shaft）；挂 comp_facility：依据 settlements.json buildingIds；旧坐标不进行（建筑足迹没有种子，锚点由 layoutOf 定）",
+   "basis": "旧 world/geo/locations.json（旧 id site_ms_tj_shaft）；挂 comp_facility：依据 settlements.json buildingIds；旧坐标不进行（建筑足迹没有种子，锚点由 layoutOf 定）；anchor.z 由 255 改 260：随 S2-G4b1 新高度场贴地，李白 11-28 20:33",
    "classes": [
     "comp_facility"
    ],
@@ -26022,7 +26380,7 @@
   },
   "loc_site_ms_tj_stair": {
    "accessClass": "access_public",
-   "basis": "旧 world/geo/locations.json（旧 id site_ms_tj_stair）；挂 comp_facility：依据 settlements.json buildingIds；旧坐标不进行（建筑足迹没有种子，锚点由 layoutOf 定）",
+   "basis": "旧 world/geo/locations.json（旧 id site_ms_tj_stair）；挂 comp_facility：依据 settlements.json buildingIds；旧坐标不进行（建筑足迹没有种子，锚点由 layoutOf 定）；anchor.z 由 255 改 260：随 S2-G4b1 新高度场贴地，李白 11-28 20:33",
    "classes": [
     "comp_facility"
    ],
@@ -26030,7 +26388,7 @@
    "parent": "loc_ms_tanjie"
   },
   "loc_site_ms_tj_store": {
-   "basis": "旧 world/geo/locations.json（旧 id site_ms_tj_store）；挂 comp_facility：依据 settlements.json buildingIds；旧坐标不进行（建筑足迹没有种子，锚点由 layoutOf 定）",
+   "basis": "旧 world/geo/locations.json（旧 id site_ms_tj_store）；挂 comp_facility：依据 settlements.json buildingIds；旧坐标不进行（建筑足迹没有种子，锚点由 layoutOf 定）；anchor.z 由 255 改 252：随 S2-G4b1 新高度场贴地，李白 11-28 20:33",
    "classes": [
     "comp_facility"
    ],
@@ -26084,7 +26442,7 @@
   },
   "loc_site_ms_yg_nursery": {
    "accessClass": "access_public",
-   "basis": "旧 world/geo/locations.json（旧 id site_ms_yg_nursery）；挂 comp_facility：依据 settlements.json buildingIds；旧坐标不进行（建筑足迹没有种子，锚点由 layoutOf 定）",
+   "basis": "旧 world/geo/locations.json（旧 id site_ms_yg_nursery）；挂 comp_facility：依据 settlements.json buildingIds；旧坐标不进行（建筑足迹没有种子，锚点由 layoutOf 定）；anchor.z 由 273 改 270：随 S2-G4b1 新高度场贴地，李白 11-28 20:33",
    "classes": [
     "comp_facility"
    ],
@@ -26093,7 +26451,7 @@
   },
   "loc_site_ms_yg_rootslope": {
    "accessClass": "access_public",
-   "basis": "旧 world/geo/locations.json（旧 id site_ms_yg_rootslope）；挂 comp_facility：依据 settlements.json buildingIds；旧坐标不进行（建筑足迹没有种子，锚点由 layoutOf 定）",
+   "basis": "旧 world/geo/locations.json（旧 id site_ms_yg_rootslope）；挂 comp_facility：依据 settlements.json buildingIds；旧坐标不进行（建筑足迹没有种子，锚点由 layoutOf 定）；anchor.z 由 272 改 269：随 S2-G4b1 新高度场贴地，李白 11-28 20:33",
    "classes": [
     "comp_facility"
    ],
@@ -26102,7 +26460,7 @@
   },
   "loc_site_ms_yg_sett": {
    "accessClass": "access_public",
-   "basis": "旧 world/geo/locations.json（旧 id site_ms_yg_sett）；挂 comp_facility：依据 settlements.json buildingIds；旧坐标不进行（建筑足迹没有种子，锚点由 layoutOf 定）",
+   "basis": "旧 world/geo/locations.json（旧 id site_ms_yg_sett）；挂 comp_facility：依据 settlements.json buildingIds；旧坐标不进行（建筑足迹没有种子，锚点由 layoutOf 定）；anchor.z 由 273 改 276：随 S2-G4b1 新高度场贴地，李白 11-28 20:33",
    "classes": [
     "comp_facility"
    ],
@@ -328107,13 +328465,14 @@
    "terrain": "terrain_hill"
   },
   "loc_world": {
-   "basis": "世界根：旧 mapHierarchy 最上一级\"已知大陆片区\"；卷五 §4.14.1 要世界根一行，无别的旧值；挂 comp_layer_root 开主世界格空间（卷五 §4.1.1 :428）",
+   "basis": "世界根：旧 mapHierarchy 最上一级\"已知大陆片区\"；卷五 §4.14.1 要世界根一行，无别的旧值；挂 comp_layer_root 开主世界格空间（卷五 §4.1.1 :428）；terrain 取 terrain_plain：design_spec 暂定·待亮圳定（卷五 :106 区域行 terrain 必填；卷五与 docs/世界设计 都没写世界根或各地点之间荒野的地形；根名下自有区格是各省郡之间、外包框内未划给任何省郡的陆地缝隙，取平原作中性荒野，起伏最小、步进系数为基准 1，不预设山林水；S2-G4b1 审卡必须改 1 主会话定甲）",
    "classes": [
     "comp_layer_root",
     "comp_region"
    ],
    "parent": null,
-   "regionLevel": "juris_world"
+   "regionLevel": "juris_world",
+   "terrain": "terrain_plain"
   },
   "loc_wt_bank": {
    "basis": "旧 world/geo/locations.json（旧 id loc_wt_bank）；terrain 取旧文本\"平地\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；targetAreaM2 取 biomes.json 的 areaKm2（平方千米折平方米）；子站点按坐标改挂 loc_county_xichui_longqu（原属站点 loc_bs_weiting，种子到原父站点足迹 40 米；李白 11-23 事件 47df4cc8 选甲，world/geo/subsite-reparent.json）",

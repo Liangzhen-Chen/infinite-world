@@ -29,7 +29,7 @@ function build() {
   const { registry, rules } = loadWorld(raw);
   installFixedConstants(fixedConstantsOf(rules.kernelConstants));
   const placeTree = bakePlaceTree(registry);
-  const input = regionInputOf(registry, raw, placeTree, bakeFootprints(registry, raw, placeTree));
+  const input = regionInputOf(registry, raw, placeTree, bakeFootprints(registry, raw, placeTree, null)); // 划分只用所占区格，落层不读地表（S2-G4b1 修改轮二）
   const { spaces, errors } = planRegions(input);
   if (errors.length > 0) {
     for (const e of errors) console.error(`${e.code} ${e.id}: ${e.detail}`);
