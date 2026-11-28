@@ -46,6 +46,18 @@
    "rules": []
   },
   {
+   "name": "checkBuildingRegions",
+   "file": "rules/place/footprint.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "part",
+   "needs": [
+    "KernelError",
+    "cellKey"
+   ],
+   "rules": []
+  },
+  {
    "name": "zoneAt",
    "file": "rules/place/zone.mjs",
    "vol": null,
@@ -99,6 +111,145 @@
    "sec": null,
    "kind": "read",
    "needs": [],
+   "rules": []
+  },
+  {
+   "name": "NEIGHBORS_4",
+   "file": "rules/place/grid-geom.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "part",
+   "needs": [],
+   "rules": []
+  },
+  {
+   "name": "FOOTPRINT_KIND",
+   "file": "rules/place/footprint-kind.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "part",
+   "needs": [],
+   "rules": []
+  },
+  {
+   "name": "footprintKindOf",
+   "file": "rules/place/footprint-kind.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "part",
+   "needs": [
+    "FOOTPRINT_KIND"
+   ],
+   "rules": []
+  },
+  {
+   "name": "isRegionFootprint",
+   "file": "rules/place/footprint-kind.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "part",
+   "needs": [
+    "footprintKindOf",
+    "FOOTPRINT_KIND"
+   ],
+   "rules": []
+  },
+  {
+   "name": "REGION_PLAN_VERSION",
+   "file": "rules/place/region-plan.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "part",
+   "needs": [],
+   "rules": []
+  },
+  {
+   "name": "regionInputOf",
+   "file": "rules/place/region-plan.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "part",
+   "needs": [
+    "ruleValue",
+    "isRegionFootprint",
+    "REGION_PLAN_VERSION",
+    "regionCellOf"
+   ],
+   "rules": []
+  },
+  {
+   "name": "regionInputDigest",
+   "file": "rules/place/region-plan.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "part",
+   "needs": [
+    "canonical"
+   ],
+   "rules": []
+  },
+  {
+   "name": "regionCellOf",
+   "file": "rules/place/region-plan.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "part",
+   "needs": [],
+   "rules": []
+  },
+  {
+   "name": "planRegions",
+   "file": "rules/place/region-plan.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "part",
+   "needs": [
+    "fixedUnits",
+    "fixedMultiply",
+    "NEIGHBORS_4"
+   ],
+   "rules": []
+  },
+  {
+   "name": "regionGeometry",
+   "file": "rules/place/region-bake.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "part",
+   "needs": [
+    "fixedUnits",
+    "fixedMultiply",
+    "fixedToNumber"
+   ],
+   "rules": []
+  },
+  {
+   "name": "bakeRegions",
+   "file": "rules/place/region-bake.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "part",
+   "needs": [
+    "KernelError",
+    "canonical",
+    "fixedUnits",
+    "ruleValue",
+    "regionInputOf",
+    "regionInputDigest",
+    "regionGeometry",
+    "regionCellOf"
+   ],
+   "rules": []
+  },
+  {
+   "name": "regionsDigest",
+   "file": "rules/place/region-bake.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "part",
+   "needs": [
+    "canonical"
+   ],
    "rules": []
   }
  ]
