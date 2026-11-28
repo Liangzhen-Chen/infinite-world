@@ -28,7 +28,7 @@ const notReady = (/** @type {string} */ what, /** @type {string} */ card) => new
 
 /**
  * zoneAt（卷五 §4.1 规则 12）：包含该格的足迹中在包含树上最深的一行。候选 = 占该格的建筑足迹各行，加该格所在区格归属的最深区域行（区域足迹占整列，S2-G4a）；
- * 同深并列只可能是同父兄弟重叠，已由加载核对拒（checkFootprints、离线划分），取码点序最小者。不是格、格空间不是烘焙所记的、或在外包框外且不在任何建筑里为 null。
+ * 同深并列只可能是同父兄弟重叠，已由加载核对拒（checkFootprints、checkBuildingRegions、离线划分）；仍出现即抛 E-GRID-SIBLING-OVERLAP，不按 id 取胜。不是格、格空间不是烘焙所记的、或在外包框外且不在任何建筑里为 null。
  * coarse 位置照样按所存格求。
  * @param {ZoneEngine} engine @param {object} state @param {unknown} pos @returns {string | null}
  */
@@ -40,7 +40,9 @@ export function zoneAt(engine, state, pos) {
   let depth = -1;
   for (const id of hits) {
     const d = placeTree.ancestorsOf(id).length;
-    if (d > depth || (d === depth && best !== null && id < best)) { best = id; depth = d; }
+    // 同深并列 = 同父兄弟足迹相交，卷五 :462 规则 3 由加载核对（checkFootprints、checkBuildingRegions、离线划分）挡在开局之前；仍出现即数据或核对有缺口，抛错，不按 id 定输赢。
+    if (d === depth) throw new KernelError('E-GRID-SIBLING-OVERLAP', {}, `zoneAt: ${String(best)} and ${id} both hold cell ${String(cellKey(pos))} at the same depth`);
+    if (d > depth) { best = id; depth = d; }
   }
   return best;
 }

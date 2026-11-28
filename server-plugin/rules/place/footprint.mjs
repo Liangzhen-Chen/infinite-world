@@ -131,7 +131,7 @@ export function footprintsDigest(engine, fp) {
 /**
  * 加载核对（卷五 §4.1 规则 3；contracts.json ctr_settlement_subzone：同一父下的建筑在细格上两两不相交）：
  * 一格被同父的两栋建筑占即 E-GRID-SIBLING-OVERLAP；父行自己有足迹（建筑套建筑）时子足迹须在父足迹之内，否则 E-GRID-FOOTPRINT-OUTSIDE-PARENT。
- * 区域父足迹未建（主会话 Q3 甲），子 ⊆ 父只对有足迹的父判。
+ * 父行是区域行的建筑另由 checkBuildingRegions 核（区域索引建成之后）。
  * @param {{bake: {footprints: Footprints, placeTree: {parentOf: ReadonlyMap<string, string | null>}}}} engine
  */
 export function checkFootprints(engine) {
@@ -144,6 +144,27 @@ export function checkFootprints(engine) {
       const twin = fp.claimantsAt(c).find((o) => o !== id && (placeTree.parentOf.get(o) ?? null) === parent);
       if (twin !== undefined) throw new KernelError('E-GRID-SIBLING-OVERLAP', {}, `${fp.kind} ${id} and ${twin} (both under ${String(parent)}) share cell ${cellKey(c)}`);
       if (parentCells.length > 0 && !inParent.has(cellKey(c))) throw new KernelError('E-GRID-FOOTPRINT-OUTSIDE-PARENT', {}, `${fp.kind} ${id}: cell ${cellKey(c)} is outside its parent ${String(parent)}`);
+    }
+  }
+}
+
+/**
+ * 建筑与区域足迹的加载核对（卷五 §4.1 规则 3 :462 子 ⊆ 父、同父兄弟不相交；规则 11 :496 锚点须落在父行区域足迹里；S2-G4a 审卡必须改 1）：
+ * 父行是区域行（在区域索引里）的建筑，每格所在区格的最深区域归属须恰是父行——不在父行足迹（含其后代）里即 E-GRID-FOOTPRINT-OUTSIDE-PARENT，
+ * 落在父行的某个区域子行（建筑的同父兄弟）或其后代上即 E-GRID-SIBLING-OVERLAP（区域足迹占整列）。父行是建筑的由 checkFootprints 核。
+ * @param {{bake: {footprints: Footprints, regions: import('./region-bake.mjs').Regions, placeTree: {parentOf: ReadonlyMap<string, string | null>, ancestorsOf: (id: string) => readonly string[]}}}} engine
+ */
+export function checkBuildingRegions(engine) {
+  const { footprints: fp, regions, placeTree } = engine.bake;
+  for (const id of fp.ids) {
+    const parent = placeTree.parentOf.get(id) ?? null;
+    if (parent === null || regions.geometryOf(parent) === null) continue;
+    for (const c of fp.cellsOf(id)) {
+      const owner = regions.ownerAt(c);
+      if (owner === parent) continue;
+      const inside = owner !== null && placeTree.ancestorsOf(owner).includes(parent);
+      if (!inside) throw new KernelError('E-GRID-FOOTPRINT-OUTSIDE-PARENT', {}, `${fp.kind} ${id}: cell ${cellKey(c)} is outside its parent region ${parent}`);
+      throw new KernelError('E-GRID-SIBLING-OVERLAP', {}, `${fp.kind} ${id} shares cell ${cellKey(c)} with region ${owner} under the same parent ${parent}`);
     }
   }
 }

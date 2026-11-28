@@ -4,7 +4,7 @@
 // 返回 {engine, state, logBook, submitProposal, advance, save, opening, views}（S1-1 卡 B2、卡 C；opening 为 openingOf 的薄闭包，S1-2a；act、menu 为动作入口与菜单投影的薄闭包，S1-3a；views 为 S1-2b 的物种、身体、尸体只读入口）。给了 resume（readSlot 的结果）即由 replayApply 复演得 state 与日志簿，另带 saveDigest。
 // 本文件不读盘（rules 层不许引 node:fs，world 数据由装配层 index.mjs 读入后传入），状态只经登记写者的初始化函数在一笔事务里建，或经复演重建。
 import { loadWorld, ruleValue } from './registry.mjs';
-import { bakeFootprints, footprintsDigest, checkFootprints } from '../place/footprint.mjs';
+import { bakeFootprints, footprintsDigest, checkFootprints, checkBuildingRegions } from '../place/footprint.mjs';
 import { bakeRegions, regionsDigest } from '../place/region-bake.mjs';
 import { makePathHandles } from '../../kernel/handles.mjs';
 import { installNamedStructs } from '../../kernel/named-structs.mjs';
@@ -172,14 +172,17 @@ export function mountKernel(raw, caps, resume) {
   const placeTree = bakePlaceTree(registry);
   // 建筑足迹（卷五 §4.1 规则 11；S2-P）：同 place-tree 挂烘焙层，verifyBake 时比两次构建的摘要。
   // 区域足迹（卷五 §4.1 规则 10、12、13；S2-G4a）：读离线产物、核输入摘要（不符即拒开局 E-REPLAY-DIVERGE {bake: 'grid'}），建只读索引；产物全量重算比对在 build-grid.mjs --check。
-  const bake = Object.freeze({ placeTree, footprints: bakeFootprints(registry, docData, placeTree), regions: bakeRegions(registry, docData, placeTree, digestCap, Object(bakes).grid) });
+  const footprints = bakeFootprints(registry, docData, placeTree);
+  // 建筑之间的兄弟相交（卷五 §4.1 规则 3）先于区域烘焙核：建筑所占区格是区域划分输入的一部分，建筑数据坏时先报足迹码，不先报产物失配。
+  checkFootprints({ bake: { footprints, placeTree } });
+  const bake = Object.freeze({ placeTree, footprints, regions: bakeRegions(registry, docData, placeTree, digestCap, Object(bakes).grid, footprints) });
   if (verifyBake === true && placeTreeDigest({ digestCap }, bakePlaceTree(registry)) !== placeTreeDigest({ digestCap }, bake.placeTree)) {
     throw new KernelError('E-REPLAY-DIVERGE', { bake: 'place_tree' }, 'baked place tree differs between two builds of the same doc_data');
   }
   if (verifyBake === true && footprintsDigest({ digestCap }, bakeFootprints(registry, docData, placeTree)) !== footprintsDigest({ digestCap }, bake.footprints)) {
     throw new KernelError('E-REPLAY-DIVERGE', { bake: 'footprints' }, 'baked footprints differ between two builds of the same doc_data');
   }
-  if (verifyBake === true && regionsDigest({ digestCap }, bakeRegions(registry, docData, placeTree, digestCap, Object(bakes).grid)) !== regionsDigest({ digestCap }, bake.regions)) {
+  if (verifyBake === true && regionsDigest({ digestCap }, bakeRegions(registry, docData, placeTree, digestCap, Object(bakes).grid, footprints)) !== regionsDigest({ digestCap }, bake.regions)) {
     throw new KernelError('E-REPLAY-DIVERGE', { bake: 'grid' }, 'baked regions differ between two builds of the same doc_data');
   }
   // 动作目录（卷九 §2.2；S1-3a）：加载期编成冻结目录挂 engine.actions；世界数据未带动作目录（actionDocs 缺）即为空，act/menu 调用即拒 E-ACT-UNKNOWN。
@@ -210,8 +213,8 @@ export function mountKernel(raw, caps, resume) {
   // 装配期核持有种类表与来历起始物（S2-H）：种类行字段与处置格、端类型映射、原语写入口、起始物资源与放处；坏数据开局即拒。
   checkHoldingKinds(engine);
   checkOutfitTables(engine);
-  // 装配期核建筑足迹（卷五 §4.1 规则 3；S2-P）：同父兄弟不相交、有足迹的父包住子。
-  checkFootprints(engine);
+  // 装配期核建筑与区域足迹（卷五 §4.1 规则 3、11；S2-G4a）：建筑须在父区域行足迹内、不与同父区域兄弟相交。
+  checkBuildingRegions(engine);
   // 开局：世界创建事务（genesisMinute 与时钟）→ 开局一步事务（openingMinute 与开放范围），都在 0 号快照之前、不进日志输入（卷十 R10-11.4、卷二十七 :742）；
   // 读档：同一 engine 上复演（不按种类分支，只看有无 resume）。
   /** @type {{state: ReturnType<typeof buildState>, logBook: import('../../kernel/save.mjs').LogBook, saveDigest?: string}} */
