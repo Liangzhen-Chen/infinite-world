@@ -1,7 +1,7 @@
 {
   "card": "feat-s2-g4b1",
-  "phase": "dispatched",
-  "updatedAt": "2026-11-28T13:00:00.000Z",
+  "phase": "review_r2",
+  "updatedAt": "2026-11-28T22:40:00.000Z",
   "branches": {
     "code": "feat/s2-g4b1",
     "test": "test/s2-g4b1",
@@ -16,7 +16,13 @@
       "orca": {
         "worktree": "F:/dnd-worktrees/dnd/g4b1",
         "session": "ctx_a2560fe6a978",
-        "commits": []
+        "commits": [
+          "e966ce57c",
+          "0bfac000a",
+          "04674cede",
+          "9bfa2a09d",
+          "b346ad6db"
+        ]
       },
       "costUsd": null
     },
@@ -27,17 +33,41 @@
       "orca": {
         "worktree": "F:/dnd-worktrees/dnd/ts-g4b1",
         "session": "ctx_d9b16c4302e9",
-        "commits": []
+        "commits": [
+          "be19608de",
+          "5f15cc2b5",
+          "7be2d9051",
+          "2c10e4de5",
+          "e51a053fc",
+          "7b94f8c24",
+          "ae1623911",
+          "5b040be6d",
+          "d11ab74ae"
+        ]
       },
       "costUsd": null
     },
-    "review": []
+    "review": [
+      {
+        "family": "claude-opus",
+        "model": "claude-opus-5-5",
+        "receipt": null,
+        "orca": {
+          "worktree": "F:/dnd-worktrees/dnd/ts-g4b1",
+          "session": "ctx_395c7b845f2e",
+          "commits": [
+            "9ae48d97c"
+          ]
+        },
+        "costUsd": null
+      }
+    ]
   },
   "ci": {
     "status": null,
     "runUrl": null
   },
-  "failCount": 0,
+  "failCount": 1,
   "blocker": null,
-  "nextAction": "写码 feat/s2-g4b1 与出题 test/s2-g4b1 并行；写码交卷后推 ci-run/s2-g4b1-1 云上全量，再派 Opus 审卡"
+  "nextAction": "推 ci-run/s2-g4b1-3 云上全量；派第二轮 API 干净复核（dispatch.mjs --archive docs/卡档案/feat-s2-g4b1 --role 审卡）；可合后推 feat/s2-g4b1 开 PR，CI main 绿即合（合入说明 卡分支：feat/s2-g4b1）"
 }
