@@ -4,13 +4,14 @@
    "key": "records",
    "value": {
     "rcls_deviation_row": {"atTerminate": "keep"},
+    "rcls_gen_done": {"atTerminate": "keep"},
     "rcls_name_history": {"atTerminate": "keep"},
     "rcls_outflow_history": {"atTerminate": "keep"},
     "rcls_revival_cooldown": {"atTerminate": "hold", "atRevive": "keep"},
     "rcls_revive_points": {"atTerminate": "hold", "atRevive": "clear"},
     "rcls_skill_record": {"atTerminate": "hold", "atRevive": "keep"}
    },
-   "source": "卷二 §2.6 :529（去留表取值 rules.terminate.records.<rcls_ 代号>）；卷四 §2.6 去留表 :350–:356（revivals 两行）；李白 11-19 11:1x ④（丙4 去留四项）",
+   "source": "卷二 §2.6 :529（去留表取值 rules.terminate.records.<rcls_ 代号>）；卷四 §2.6 去留表 :350–:356（revivals 两行）；李白 11-19 11:1x ④（丙4 去留四项）；卷十 :226（rcls_gen_done：地点终止 keep、复生 keep，毁掉的地方不会再物化一遍；atRevive 只在 atTerminate 为 hold 时写，keep 即复生也留，S2-A1）",
    "grade": "designed",
    "basis": "rcls_revival_cooldown（revivals.<person>.lastMinute）hold/keep、rcls_revive_points（revivals.<person>.points）hold/clear：卷四 §2.6 去留表原值。丙4 四项照李白 11-19 11:1x ④：created.*.props.*、created.*.props.basis、created.*.classes（建行写的偏离行，后果可追溯）→ rcls_deviation_row keep；outflowTotals.*（卷六 A6-1.2 只增不减）→ rcls_outflow_history keep；displayNames.*.seq（名字历史）→ rcls_name_history keep；stockLots.* 跟账户余额同一笔走，不单独删，按协议自处置的键（与账户同，卷二 §2.6 勘误 1119k11）。rcls_skill_record（skills.<person>.<skill>，卷十四 §2.6 :269）hold/keep：卷十四未写去留，S2-K1a 取与 rcls_revival_cooldown 同口径（复生窗口内保留、窗口为 0 即清），待主会话确认。其余卷的记录类随该卷建状态键的卡加行（presenting、conceptions、renewables、life、identities 的键卷四未建）"
   },

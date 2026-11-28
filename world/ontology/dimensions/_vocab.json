@@ -813,6 +813,17 @@
      "writesFamilies": [],
      "writesKinds": ["org", "office"]
     },
+    "gstage_residents": {
+     "after": [],
+     "before": [],
+     "basis": "卷十 R10-3.6 :493 首批四个物化阶段之一（居民安置）、R10-4.10 :558 居民安置阶段（状态类）；手写居民是 person 表作者行（R10-1.7 :383、R10-9.3 :775），本阶段只写它们的状态部分（采样维度、pos、常住边与家户边），不建行，所以 writesKinds 为空；after 留空：分片、建筑与房间阶段的条目随各自的卡登记时再加先后（S2-A1 接口稿 §2.1）",
+     "generator": "gen/residents.mjs",
+     "phase": "expand",
+     "scope": "site",
+     "whenRX": null,
+     "writesFamilies": [],
+     "writesKinds": []
+    },
     "gstage_siteform": {
      "after": ["gstage_fields", "gstage_order", "gstage_water"],
      "before": [],
@@ -1089,6 +1100,7 @@
    "closed": false,
    "entries": {
     "rcls_deviation_row": {},
+    "rcls_gen_done": {},
     "rcls_name_history": {},
     "rcls_outflow_history": {},
     "rcls_revival_cooldown": {},
@@ -2657,6 +2669,16 @@
     "sex_none": {}
    },
    "prefix": "sex_"
+  },
+  "simtier": {
+   "closed": true,
+   "entries": {
+    "simtier_individual": {"rank": 0, "basis": "卷二十七 :118 simtier 有序族，序值 0（最细：个体层）"},
+    "simtier_rule": {"rank": 1, "basis": "卷二十七 :118 simtier 有序族，序值 1（规则层）"},
+    "simtier_stat": {"rank": 2, "basis": "卷二十七 :118 simtier 有序族，序值 2（最粗：统计层）"}
+   },
+   "ordered": true,
+   "prefix": "simtier_"
   },
   "sink": {
    "closed": false,

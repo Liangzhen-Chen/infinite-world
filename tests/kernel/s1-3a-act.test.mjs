@@ -126,9 +126,11 @@ test('1 开局菜单 menu(null)：只有无需化身的建档动作；候选 = �
   }
   assert.deepEqual([...m.visible], openPlaces(raw));
   // 设计册 §6.5：18 文化 × 3 背景；每个文化恰 3 条模板行（文化数从 cultures.json 读）。
+  // S2-A1：person 表另有手写居民作者行（origin 显式为空、带 homePlace），模板行 = origin 为出身代号的行（卷四 :226，显式空 = 没有出身类别）。
   const person = raw.dimensionDocs.find((d) => d.kind === 'person').rows;
+  const templates = Object.values(person).filter((r) => typeof r.origin === 'string');
   const cultures = json('lore/cultures.json').map((c) => c.id);
-  for (const c of cultures) assert.equal(Object.values(person).filter((r) => r.culture === c).length, 3, c);
+  for (const c of cultures) assert.equal(templates.filter((r) => r.culture === c).length, 3, c);
 });
 
 test('2 选来历：经 submitProposal 建化身（template 为所选模板行、birthplace 写所选地点 ref、culture 随模板）；日志多一条输入；不推进时钟', async () => {
