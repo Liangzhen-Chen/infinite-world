@@ -15,6 +15,8 @@ import { createDigestCap } from '../../server-plugin/textcore/digest.mjs';
 import { canonical } from '../../server-plugin/kernel/storage.mjs';
 import { statusStageModifiers } from '../../server-plugin/rules/status/stage-mods.mjs';
 import { needSubjects, scanNeedSubjects } from '../../server-plugin/rules/status/need.mjs';
+import { relativeAgesOf } from '../../server-plugin/rules/body/body.mjs';
+import { fixedUnits } from '../../server-plugin/kernel/det-math.mjs';
 
 const ONT = new URL('../../world/ontology/', import.meta.url);
 const json = (f) => JSON.parse(readFileSync(new URL(f, ONT), 'utf8'));
@@ -79,6 +81,19 @@ test('三率手算（卷四 T-1、T-3）：base 按曲线 × 代谢倍率 × 阶
   const tissue = json('dimensions/_vocab.json').families.tissue.entries;
   const share = Object.entries(plan).filter(([t, w]) => w !== null && tissue[t].reserve === true).reduce((a, [, w]) => a + w, 0);
   assert.ok(Math.abs(r.fatKg.value - m * share) < 2e-3, JSON.stringify(r.fatKg));
+});
+
+test('开局化身落在成年阶段（卷四 L-1 下界闭、S1-3c 开局年龄取成年下界）：relMaturity ≥ 首个成年行下界，三率按该行的 foodFactor、sleepFactor', async () => {
+  const { g, av } = await opened('n1-adult-');
+  const lifeStages = json('dimensions/_vocab.json').families.life_stage.entries;
+  const adult = STAGES.find((s) => lifeStages[s.stage].adult === true);
+  const { relMaturity } = relativeAgesOf(g.engine, g.state, av);
+  assert.ok(relMaturity >= fixedUnits(adult.relMaturityMin), String(relMaturity));
+  const sp = SPECIES[g.state.created[av].props.species];
+  const r = g.views.metabolismOf(av);
+  assert.ok(Math.abs(r.sleep.base - sp.sleepHoursPerDay * adult.sleepFactor) < 2e-3, JSON.stringify(r.sleep));
+  const m = g.views.bodyView(av).massKg.value;
+  assert.ok(Math.abs(r.food.base - lerp(METAB.energyCurve, m) * sp.metabolismMult * adult.foodFactor) < 2e-3, JSON.stringify(r.food));
 });
 
 test('整拍对齐（R21-1.8、卷二十 :505）：边界前 1 分钟没有实例与需要动词；越过边界一级条目各新建一个实例、onset 恰各一条', async () => {
