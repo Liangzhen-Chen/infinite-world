@@ -1,6 +1,6 @@
 // 建筑足迹烘焙与加载核对（卷五 §4.1 规则 2、3、11；卷十九 §4.5 规则 7 原点与旋转约定；S2-P 草案 §3 第 1、2 行，主会话 Q3、Q5 甲）。
 // 本阶段只做建筑足迹：足迹 = 蓝图外包矩形 planCells 宽 × 深 × storeys 层（卷十九 blueprintOf 未建，蓝图卡落地后改读它，zoneAt 签名不变）。
-// 区域、房间、体积足迹未建（Q3 甲）：zoneAt 对不在任何建筑里的格给 null。
+// 区域足迹由离线烘焙产物给（rules/place/region-bake.mjs，S2-G4a）；房间、体积足迹未建。
 // bakeFootprints 是世界数据的纯函数，结果挂 engine.bake.footprints，不进 state、不进 doc_*；读档后从空重建，verifyBake 时比两次构建的摘要（同 place-tree）。
 // 足迹种类按组件类判（卷五规则 2），组件类代号经 rules.gen.roleFacility 读；常数读 rules.grid；不认任何地点、形制或组件类 id。
 
@@ -131,7 +131,7 @@ export function footprintsDigest(engine, fp) {
 /**
  * 加载核对（卷五 §4.1 规则 3；contracts.json ctr_settlement_subzone：同一父下的建筑在细格上两两不相交）：
  * 一格被同父的两栋建筑占即 E-GRID-SIBLING-OVERLAP；父行自己有足迹（建筑套建筑）时子足迹须在父足迹之内，否则 E-GRID-FOOTPRINT-OUTSIDE-PARENT。
- * 区域父足迹未建（主会话 Q3 甲），子 ⊆ 父只对有足迹的父判。
+ * 父行是区域行的建筑另由 checkBuildingRegions 核（区域索引建成之后）。
  * @param {{bake: {footprints: Footprints, placeTree: {parentOf: ReadonlyMap<string, string | null>}}}} engine
  */
 export function checkFootprints(engine) {
@@ -144,6 +144,27 @@ export function checkFootprints(engine) {
       const twin = fp.claimantsAt(c).find((o) => o !== id && (placeTree.parentOf.get(o) ?? null) === parent);
       if (twin !== undefined) throw new KernelError('E-GRID-SIBLING-OVERLAP', {}, `${fp.kind} ${id} and ${twin} (both under ${String(parent)}) share cell ${cellKey(c)}`);
       if (parentCells.length > 0 && !inParent.has(cellKey(c))) throw new KernelError('E-GRID-FOOTPRINT-OUTSIDE-PARENT', {}, `${fp.kind} ${id}: cell ${cellKey(c)} is outside its parent ${String(parent)}`);
+    }
+  }
+}
+
+/**
+ * 建筑与区域足迹的加载核对（卷五 §4.1 规则 3 :462 子 ⊆ 父、同父兄弟不相交；规则 11 :496 锚点须落在父行区域足迹里；S2-G4a 审卡必须改 1）：
+ * 父行是区域行（在区域索引里）的建筑，每格所在区格的最深区域归属须恰是父行——不在父行足迹（含其后代）里即 E-GRID-FOOTPRINT-OUTSIDE-PARENT，
+ * 落在父行的某个区域子行（建筑的同父兄弟）或其后代上即 E-GRID-SIBLING-OVERLAP（区域足迹占整列）。父行是建筑的由 checkFootprints 核。
+ * @param {{bake: {footprints: Footprints, regions: import('./region-bake.mjs').Regions, placeTree: {parentOf: ReadonlyMap<string, string | null>, ancestorsOf: (id: string) => readonly string[]}}}} engine
+ */
+export function checkBuildingRegions(engine) {
+  const { footprints: fp, regions, placeTree } = engine.bake;
+  for (const id of fp.ids) {
+    const parent = placeTree.parentOf.get(id) ?? null;
+    if (parent === null || regions.geometryOf(parent) === null) continue;
+    for (const c of fp.cellsOf(id)) {
+      const owner = regions.ownerAt(c);
+      if (owner === parent) continue;
+      const inside = owner !== null && placeTree.ancestorsOf(owner).includes(parent);
+      if (!inside) throw new KernelError('E-GRID-FOOTPRINT-OUTSIDE-PARENT', {}, `${fp.kind} ${id}: cell ${cellKey(c)} is outside its parent region ${parent}`);
+      throw new KernelError('E-GRID-SIBLING-OVERLAP', {}, `${fp.kind} ${id} shares cell ${cellKey(c)} with region ${owner} under the same parent ${parent}`);
     }
   }
 }

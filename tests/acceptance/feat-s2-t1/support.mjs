@@ -4,11 +4,12 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { express } from '../../support/express.mjs';
+import { copyRepo } from '../../support/wire-host.mjs';
 import { init } from '../../../server-plugin/index.mjs';
-import { testTempRoot, removeTempRoot } from '../../accept/temp-root.mjs';
+import { testTempRoot, removeTempRoot, writeUnderTempRoot } from '../../accept/temp-root.mjs';
 
 export const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const WORLD = join(ROOT, 'world');
@@ -93,10 +94,41 @@ const ROOTS = [];
 export function cleanup() {
   for (const r of ROOTS.splice(0)) removeTempRoot(r);
 }
+// —— 零代谢副本（卷四:792 T-6，裁定：长推进题只读副本）——
+// 只在副本里把化身物种的 metabolismMult 置 0（正式数据一行不改）：代谢为 0 的物种三率恒为 0、需要实例不建，化身不因渴、饿致死。
+// 化身物种从副本未改时的开局菜单读出（数据决定次序，不写死 id）。
+let ZCOPY = null;
+async function zeroCopy() {
+  if (ZCOPY) return ZCOPY;
+  const c = copyRepo();
+  ROOTS.push(c.root);
+  const probeRoot = testTempRoot('s2t1-save-');
+  ROOTS.push(probeRoot);
+  const plain = await (await import(pathToFileURL(join(c.repo, 'server-plugin', 'index.mjs')).href))
+    .init(express.Router(), { saveRoot: probeRoot });
+  const a = plain.menu(null).affordances.find((x) => (x.act ?? x.id) === 'act_choose_origin');
+  assert.ok(a && Array.isArray(a.slots?.species) && a.slots.species.length > 0, '副本开局菜单应给出 species 候选');
+  const species = a.slots.species[0];
+  const rel = 'repo/world/ontology/dimensions/species.json';
+  const doc = JSON.parse(readFileSync(join(c.root, rel), 'utf8'));
+  assert.ok(doc.rows[species], `副本的 species.json 应有化身物种行 ${species}`);
+  doc.rows[species].metabolismMult = 0;
+  writeUnderTempRoot(c.root, rel, JSON.stringify(doc, null, 1));
+  ZCOPY = c;
+  return c;
+}
+// 零代谢副本的装配模块的 loadSlot、replay_apply（存档由副本装配，读档须经同一副本，否则规则指纹不符）。
+export async function zeroLoader() {
+  const z = await zeroCopy();
+  const m = await import(pathToFileURL(join(z.repo, 'server-plugin', 'index.mjs')).href);
+  return { loadSlot: m.loadSlot, replay_apply: m.replay_apply };
+}
 export async function freshWorld() {
+  const z = await zeroCopy();
+  const mod = await import(pathToFileURL(join(z.repo, 'server-plugin', 'index.mjs')).href);
   const root = testTempRoot('s2t1-save-');
   ROOTS.push(root);
-  const world = await init(express.Router(), { saveRoot: root });
+  const world = await mod.init(express.Router(), { saveRoot: root });
   return { world, saveRoot: root };
 }
 

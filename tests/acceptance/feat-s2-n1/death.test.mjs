@@ -163,3 +163,19 @@ test('9b. 最高档（隔离副本夹具）：副本里把渴行 lethal 置 null
   assert.ok(stageEv.some((e) => e.payload.stage === topIdx && stages[e.payload.stage - 1].id === top.id && e.payload.prevStage === topIdx - 1),
     `${reserve} 进入最高档应写 verb_status_stage：stage 为序号 ${topIdx}（${top.id}），prevStage 为 ${topIdx - 1}`);
 }));
+
+test('6c. 正常代谢不吃不喝（真实数据，裁定 4）：化身按期渴死，致死源为渴行；死后 menu(avatar) 被拒（E-DISPLAY-SUBJECT，席位已结束）', async () => {
+  const { world, avatar } = await S.startAt();
+  const thirst = S.needRow('bneed_water').status;
+  let died = null;
+  for (let guard = 0; guard < 400 && !died; guard += 1) {
+    const n0 = S.logLen(world);
+    await S.advanceTo(world, S.boundaryAfter(S.clockOf(world)));
+    if (S.eventsWith(world, 'verb_entity_terminated', avatar, n0).length > 0) died = { n0 };
+  }
+  assert.ok(died, '400 拍内化身应渴死');
+  assert.ok(S.eventsWith(world, S.deathCause(), thirst, died.n0).length >= 1,
+    `死因应为 ${S.deathCause()}，source 为渴行 ${thirst}`);
+  assert.throws(() => world.menu(avatar), (/** @type {any} */ e) => e.code === 'E-DISPLAY-SUBJECT',
+    '死后 menu(avatar) 应被拒（E-DISPLAY-SUBJECT）');
+});

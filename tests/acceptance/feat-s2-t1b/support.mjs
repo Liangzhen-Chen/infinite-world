@@ -116,9 +116,45 @@ const newRoot = (prefix) => {
 export function cleanup() {
   for (const r of ROOTS.splice(0)) removeTempRoot(r);
 }
+// —— 零代谢副本（卷四:792 T-6，裁定：长推进题只读副本）——
+// 只在副本里把化身物种的 metabolismMult 置 0（正式数据一行不改）：代谢为 0 的物种三率恒为 0、需要实例不建，化身不因渴、饿致死。
+// 化身物种从副本未改时的开局菜单读出（数据决定次序，不写死 id）。
+async function zeroify(repo, root) {
+  if (zeroedRepos.has(repo)) return;
+  const plain = await (await import(pathToFileURL(join(repo, 'server-plugin', 'index.mjs')).href))
+    .init(express.Router(), { saveRoot: newRoot('s2t1b-save-') });
+  const a = plain.menu(null).affordances.find((x) => (x.act ?? x.id) === 'act_choose_origin');
+  assert.ok(a && Array.isArray(a.slots?.species) && a.slots.species.length > 0, '副本开局菜单应给出 species 候选');
+  const species = a.slots.species[0];
+  const rel = relative(root, join(repo, 'world/ontology/dimensions/species.json')).split(sep).join('/');
+  const doc = loadJson(join(root, rel));
+  assert.ok(doc.rows[species], `副本的 species.json 应有化身物种行 ${species}`);
+  doc.rows[species].metabolismMult = 0;
+  writeUnderTempRoot(root, rel, JSON.stringify(doc, null, 1));
+  zeroedRepos.add(repo);
+}
+const zeroedRepos = new Set();
+let ZCOPY = null;
+async function zeroCopy() {
+  if (!ZCOPY) {
+    const c = copyRepo();
+    ROOTS.push(c.root);
+    await zeroify(c.repo, c.root);
+    ZCOPY = c;
+  }
+  return ZCOPY;
+}
+// 零代谢副本的装配模块的 loadSlot、replay_apply（存档由副本装配，读档须经同一副本，否则规则指纹不符）。
+export async function zeroLoader() {
+  const z = await zeroCopy();
+  const m = await import(pathToFileURL(join(z.repo, 'server-plugin', 'index.mjs')).href);
+  return { loadSlot: m.loadSlot, replay_apply: m.replay_apply };
+}
 export async function freshWorld() {
+  const z = await zeroCopy();
+  const mod = await import(pathToFileURL(join(z.repo, 'server-plugin', 'index.mjs')).href);
   const saveRoot = newRoot('s2t1b-save-');
-  const world = await init(express.Router(), { saveRoot });
+  const world = await mod.init(express.Router(), { saveRoot });
   return { world, saveRoot };
 }
 export function copyFixture() {
@@ -135,6 +171,7 @@ export function editJson(fx, rel, mutate) {
 }
 // 副本里起一局：经副本自己的 server-plugin/index.mjs#init（与真仓库不共享装配）。
 export async function bootFixture(fx) {
+  await zeroify(fx.repo, fx.root);
   const mod = await import(pathToFileURL(join(fx.repo, 'server-plugin', 'index.mjs')).href);
   const saveRoot = newRoot('s2t1b-save-');
   const world = await mod.init(express.Router(), { saveRoot });

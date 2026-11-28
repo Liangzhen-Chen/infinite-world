@@ -4,8 +4,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import { basename, dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { withIsolatedRepo } from '../../support/isolated-repo.mjs';
+import { writeUnderTempRoot } from '../../accept/temp-root.mjs';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const SRC = join(ROOT, 'server-plugin');
@@ -21,25 +23,54 @@ function walk(/** @type {string} */ dir) {
   return out.sort();
 }
 
-// 每个文件的代码行（去掉以 // 或 * 或 /* 开头的注释行，并去掉行尾 // 之后的注释）。
-const FILES = walk(SRC).map((p) => ({
-  rel: relative(SRC, p).split(sep).join('/'),
+// 每个文件的代码行（去掉以 // 或 * 或 /* 开头的注释行，并去掉行尾 // 之后的注释）。可对任一 server-plugin 根（如隔离副本）取。
+const filesOf = (/** @type {string} */ src) => walk(src).map((p) => ({
+  rel: relative(src, p).split(sep).join('/'),
   lines: readFileSync(p, 'utf8')
     .split('\n')
     .map((l) => l.trim())
     .filter((l) => l.length > 0 && !/^(\/\/|\*|\/\*)/.test(l))
     .map((l) => l.replace(/\/\/.*$/, '')),
 }));
+const FILES = filesOf(SRC);
+
+/**
+ * 终止类状态的写调用点（按状态类别判，卷二十一 / 卷四 §4.8：终止类实例只经 die 写入）：
+ * 调用 addStatus（定义处 status.mjs 除外）且代码里引用终止类状态的规则键 terminalStatus 的文件。
+ * 这一类写入只许出现在死亡流程（rules/body/death.mjs）；需要类等其他状态的 addStatus 调用不计入。
+ */
+function terminalWriters(/** @type {{rel: string, lines: string[]}[]} */ files) {
+  return files
+    .filter((f) => f.rel !== 'rules/status/status.mjs')
+    .filter((f) => f.lines.some((l) => /\baddStatus\s*\(/.test(l)) && f.lines.some((l) => /terminalStatus/.test(l)))
+    .map((f) => f.rel);
+}
 
 /** 含某正则代码行的文件（相对 server-plugin，/ 分隔），按名排序。 */
 function filesWith(/** @type {RegExp} */ re, /** @type {(rel: string) => boolean} */ skip = () => false) {
   return FILES.filter((f) => !skip(f.rel) && f.lines.some((l) => re.test(l))).map((f) => f.rel);
 }
 
-test('12a. 写 terminal 状态实例（addStatus）的调用点只有 rules/body/death.mjs 的 die', () => {
-  const hits = filesWith(/\baddStatus\s*\(/, (rel) => rel === 'rules/status/status.mjs');
+test('12a. 写终止类状态实例（addStatus 写 rules.death.terminalStatus 所指行）的调用点只在死亡流程 rules/body/death.mjs 的 die', () => {
+  const hits = terminalWriters(FILES);
   assert.deepEqual(hits, ['rules/body/death.mjs']);
 });
+
+test('12f. 反例（隔离副本）：在死亡流程外的文件里写终止类状态，12a 的扫描必须红', () => withIsolatedRepo(async (copy) => {
+  // 副本里在需要类的写入文件（rules/status/need.mjs）末尾追加一处对终止类状态行的 addStatus 写入。
+  const target = join(copy, 'server-plugin/rules/status/need.mjs');
+  const injected = [
+    '',
+    '// 反例注入（隔离副本）：死亡流程外写终止类状态。',
+    "import { ruleValue as __rv } from '../load/registry.mjs';",
+    "const __terminal = __rv(engine.docData, 'death', 'terminalStatus');",
+    'addStatus(engine, state, subjectId, __terminal, __terminal, tx);',
+    '',
+  ].join('\n');
+  writeUnderTempRoot(dirname(copy), `repo/server-plugin/rules/status/${basename(target)}`, readFileSync(target, 'utf8') + injected);
+  const hits = terminalWriters(filesOf(join(copy, 'server-plugin')));
+  assert.ok(hits.some((f) => f !== 'rules/body/death.mjs'), `扫描应判出死亡流程外的终止类写入，实得 ${JSON.stringify(hits)}`);
+}));
 
 test('12b. 以个体为对象调 terminate 的只有 rules/body/death.mjs', () => {
   const hits = filesWith(/\bterminate\s*\(/, (rel) => rel === 'rules/lifecycle/terminate.mjs');

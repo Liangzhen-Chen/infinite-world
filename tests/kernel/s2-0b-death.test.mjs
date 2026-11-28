@@ -18,6 +18,8 @@ import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { terminated } from '../../server-plugin/rules/body/action-capacity.mjs';
 import { die } from '../../server-plugin/rules/body/death.mjs';
 import { ruleValue, unitSi } from '../../server-plugin/rules/load/registry.mjs';
+// 区域足迹烘焙产物（S2-G4a：mountKernel 的 caps.bakes 必填，同 index.mjs#capsOf 读 world/bake/grid-w0.json）。
+const BAKES = Object.freeze({ grid: JSON.parse(readFileSync(new URL('../../world/bake/grid-w0.json', import.meta.url), 'utf8')) });
 
 const ONT = new URL('../../world/ontology/', import.meta.url);
 const json = (f) => JSON.parse(readFileSync(new URL(f, ONT), 'utf8'));
@@ -69,7 +71,7 @@ function worldWithTemplates() {
 function mount(raw, resume) {
   const dir = testTempRoot('s2-0b');
   dirs.push(dir);
-  return mountKernel(raw, { digestCap: createDigestCap(), saveRoot: pathToFileURL(join(dir, '/')), sources: [{ path: 'x.mjs', text: '' }], modifierSources: Object.freeze([]) }, resume);
+  return mountKernel(raw, { digestCap: createDigestCap(), saveRoot: pathToFileURL(join(dir, '/')), sources: [{ path: 'x.mjs', text: '' }], modifierSources: Object.freeze([]), bakes: BAKES }, resume);
 }
 
 // 世界数据现算的量：每年分钟数（单位表 year 的 si 取 rules.astro.yearDays × day 的 si，÷ minute 的 si）、成长曲线、rules.death。

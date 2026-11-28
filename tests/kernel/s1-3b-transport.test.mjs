@@ -16,6 +16,8 @@ import { canonical } from '../../server-plugin/kernel/storage.mjs';
 import { createDigestCap } from '../../server-plugin/textcore/digest.mjs';
 import { T } from '../../server-plugin/kernel/handles.mjs';
 import { KernelError } from '../../server-plugin/kernel/errors.mjs';
+// 区域足迹烘焙产物（S2-G4a：mountKernel 的 caps.bakes 必填，同 index.mjs#capsOf 读 world/bake/grid-w0.json）。
+const BAKES = Object.freeze({ grid: JSON.parse(readFileSync(new URL('../../world/bake/grid-w0.json', import.meta.url), 'utf8')) });
 
 const R = T.code_enum.reply_result;
 const BODY = T.code_enum.wire_body;
@@ -176,7 +178,7 @@ function rawWorldWithHost(key, value) {
 
 test('save_import 请求体超过 rules.host.saveImportMaxBytes 即 E-SAVE-IMPORT-SIZE（上限在测试副本里改小，先造前提）', async () => {
   const limit = 64;
-  const caps = { digestCap: createDigestCap(), saveRoot: pathToFileURL(`${testTempRoot('s13b-size')}/`), sources: [{ path: 'x.mjs', text: '' }], modifierSources: Object.freeze([]) };
+  const caps = { digestCap: createDigestCap(), saveRoot: pathToFileURL(`${testTempRoot('s13b-size')}/`), sources: [{ path: 'x.mjs', text: '' }], modifierSources: Object.freeze([]), bakes: BAKES };
   const h = await host((router) => {
     const world = mountKernel(rawWorldWithHost('saveImportMaxBytes', limit), caps);
     const { requestCap, replyCap } = createRouterCaps(router);

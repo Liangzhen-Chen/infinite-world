@@ -17,6 +17,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { express } from '../../support/express.mjs';
 import { init } from '../../../server-plugin/index.mjs';
 import { withIsolatedRepo } from '../../support/isolated-repo.mjs';
+import { copyRepo } from '../../support/wire-host.mjs';
 import { testTempRoot, removeTempRoot, writeUnderTempRoot } from '../../accept/temp-root.mjs';
 
 export const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
@@ -83,14 +84,51 @@ const newSaveRoot = (prefix) => {
   ROOTS.push(r);
   return r;
 };
-// 原始仓库开一局（不改数据）。
+// —— 零代谢副本（卷四:792 T-6，裁定：长推进题只读副本）——
+// 只在副本里把化身物种的 metabolismMult 置 0（正式数据一行不改）：代谢为 0 的物种三率恒为 0、需要实例不建，化身不因渴、饿致死。
+// 化身物种从副本未改时的开局菜单读出（数据决定次序，不写死 id）。
+const zeroedRepos = new Set();
+async function zeroify(repo, root) {
+  if (zeroedRepos.has(repo)) return;
+  const probe = newSaveRoot('r1a-save-');
+  const plain = await (await import(pathToFileURL(join(repo, 'server-plugin', 'index.mjs')).href))
+    .init(express.Router(), { saveRoot: probe });
+  const a = plain.menu(null).affordances.find((x) => (x.act ?? x.id) === 'act_choose_origin');
+  assert.ok(a && Array.isArray(a.slots?.species) && a.slots.species.length > 0, '副本开局菜单应给出 species 候选');
+  const species = a.slots.species[0];
+  const rel = relative(root, join(repo, 'world/ontology/dimensions/species.json')).split(sep).join('/');
+  const doc = JSON.parse(readFileSync(join(root, rel), 'utf8'));
+  assert.ok(doc.rows[species], `副本的 species.json 应有化身物种行 ${species}`);
+  doc.rows[species].metabolismMult = 0;
+  writeUnderTempRoot(root, rel, JSON.stringify(doc, null, 1));
+  zeroedRepos.add(repo);
+}
+let ZCOPY = null;
+async function zeroCopy() {
+  if (!ZCOPY) {
+    const c = copyRepo();
+    ROOTS.push(c.root);
+    await zeroify(c.repo, c.root);
+    ZCOPY = c;
+  }
+  return ZCOPY;
+}
+// 零代谢副本的装配模块的 loadSlot、replay_apply（存档由副本装配，读档须经同一副本，否则规则指纹不符）。
+export async function zeroLoader() {
+  const z = await zeroCopy();
+  const m = await import(pathToFileURL(join(z.repo, 'server-plugin', 'index.mjs')).href);
+  return { loadSlot: m.loadSlot, replay_apply: m.replay_apply };
+}
 export async function freshWorld() {
+  const z = await zeroCopy();
+  const mod = await import(pathToFileURL(join(z.repo, 'server-plugin', 'index.mjs')).href);
   const saveRoot = newSaveRoot('r1a-save-');
-  const world = await init(express.Router(), { saveRoot });
+  const world = await mod.init(express.Router(), { saveRoot });
   return { world, saveRoot };
 }
-// 用隔离副本里的 server-plugin 装配一局（副本的数据即副本里被改过的数据）。
+// 用隔离副本里的 server-plugin 装配一局（副本的数据即副本里被改过的数据；先在副本里置零代谢）。
 export async function bootIn(copy) {
+  await zeroify(copy, dirname(copy));
   const mod = await import(pathToFileURL(join(copy, 'server-plugin', 'index.mjs')).href);
   const saveRoot = newSaveRoot('r1a-save-');
   return { world: await mod.init(express.Router(), { saveRoot }), saveRoot, mod };

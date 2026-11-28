@@ -3,12 +3,12 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import * as S from './support.mjs';
-import { loadSlot, replay_apply } from '../../../server-plugin/index.mjs';
 
 after(S.cleanup);
 
 test('4. 开局 → 推进到夏至附近 → 存槽 0 → 读档复演：saveDigest 逐字节相同；复演后 now.daylightMinutes、now.loadRatio、now.speedFactor 与复演前相同', async () => {
   const { world, saveRoot } = await S.freshWorld();
+  const Z = await S.zeroLoader(); // 存档由零代谢副本装配（裁定：长推进题只读副本），读档也经同一副本
   const { avatar } = await S.startIn(world, 0);
   await S.advanceTo(world, S.dayStartOfPhase(S.SOLSTICE_PHASE.summer, world.state.clock.minute));
   const before = S.readNow(world, avatar);
@@ -16,7 +16,7 @@ test('4. 开局 → 推进到夏至附近 → 存槽 0 → 读档复演：saveDi
   assert.equal(typeof before.loadRatio, 'number', `前提：复演前 now.loadRatio 应为数，实得 ${before.loadRatio}`);
   assert.equal(typeof before.speedFactor, 'number', `前提：复演前 now.speedFactor 应为数，实得 ${before.speedFactor}`);
   const saved = world.save(0);
-  const back = replay_apply(loadSlot({ slot: 0 }, { saveRoot }));
+  const back = Z.replay_apply(Z.loadSlot({ slot: 0 }, { saveRoot }));
   assert.equal(back.saveDigest, saved.saveDigest, '复演后 saveDigest 应与存前相同（逐字节）');
   const after = S.readNow(back, avatar);
   assert.deepEqual(after, before, '复演后「此刻」的日照与负重比应与复演前相同');

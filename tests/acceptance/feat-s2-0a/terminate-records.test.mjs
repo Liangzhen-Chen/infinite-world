@@ -96,6 +96,7 @@ function mountRaw(raw) {
     saveRoot: new URL(href.endsWith('/') ? href : `${href}/`),
     sources: SOURCES,
     modifierSources: Object.freeze([]),
+    bakes: { grid: JSON.parse(readFileSync(join(ROOT, 'world/bake/grid-w0.json'), 'utf8')) },
   });
 }
 

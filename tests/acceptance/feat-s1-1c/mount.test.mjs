@@ -18,6 +18,7 @@ import { mountKernel } from '../../../server-plugin/rules/load/mount.mjs';
 import { mergeOwners, shardDirOf } from '../../../server-plugin/rules/load/registry-shards.mjs';
 import { inputsOf, closeInputs } from '../../../server-plugin/kernel/memo.mjs';
 import { modified, dim } from '../../../server-plugin/kernel/dimensions.mjs';
+import { statusStageModifiers } from '../../../server-plugin/rules/status/stage-mods.mjs';
 import { createDigestCap } from '../../../server-plugin/textcore/digest.mjs';
 import { testTempRoot, writeUnderTempRoot } from '../../accept/temp-root.mjs';
 
@@ -125,6 +126,7 @@ function goodCaps(root) {
     saveRoot: new URL(pathToFileURL(root).href.replace(/\/?$/, '/')),
     sources: readSources(),
     modifierSources: [],
+    bakes: { grid: JSON.parse(readFileSync(join(ROOT, 'world/bake/grid-w0.json'), 'utf8')) },
   };
 }
 
@@ -230,7 +232,7 @@ test('④不给 unitOfPath、数据现状 → 启动成功；raw 副本里某分
   await expectCode(() => mountKernel(raw, goodCaps(root)), 'E-SAVE-SHARD-UNCOVERED');
 });
 
-test('⑤modifierSources 被去掉的 engine 调 modified → E-DIM-STRUCT-FIELD；modifierSources 为空数组时 modified.value === dim.value', async () => {
+test('⑤modifierSources 被去掉的 engine 调 modified → E-DIM-STRUCT-FIELD；列出的修正来源都已登记、来自已知域；无状态实例时 modified.value === dim.value', async () => {
   const root = testTempRoot('mount-s1c-');
   const env = await init(express.Router(), { saveRoot: root });
   const id = await createOne(env, WRITE_TABLE.kind, firstRowId(WRITE_TABLE));
@@ -240,7 +242,17 @@ test('⑤modifierSources 被去掉的 engine 调 modified → E-DIM-STRUCT-FIELD
   delete bare.modifierSources;
   await expectCode(() => modified(bare, env.state, WRITE_TABLE.kind, id, WRITE_DIM.name), 'E-DIM-STRUCT-FIELD');
 
-  assert.deepEqual([...env.engine.modifierSources], [], '基线 modifierSources 为空数组');
+  // 修正来源不再断言为空（S2-N1 登记了状态档修正，卷二十一 R21-1.3）：改为核每个列出的来源都已登记、来自已知域。
+  // 已知域 = 装配层登记的修正来源函数（当前仅状态域 statusStageModifiers）；来源须是函数，且数量与登记一致。
+  /** @type {Function[]} */
+  const KNOWN_MODIFIER_SOURCES = [statusStageModifiers];
+  const listed = [...env.engine.modifierSources];
+  assert.ok(listed.length > 0, '基线应至少登记一个修正来源（状态域）');
+  for (const src of listed) {
+    assert.equal(typeof src, 'function', '修正来源应为函数');
+    assert.ok(KNOWN_MODIFIER_SOURCES.includes(src), '每个列出的修正来源都应来自已知域（已登记）');
+  }
+  assert.equal(listed.length, KNOWN_MODIFIER_SOURCES.length, '登记的修正来源应与已知域一致');
   const base = dim(env.engine, env.state, WRITE_TABLE.kind, id, WRITE_DIM.name);
   const mod = modified(env.engine, env.state, WRITE_TABLE.kind, id, WRITE_DIM.name);
   assert.equal(mod.value, base.value, '空修正来源时 modified.value 应等于 dim.value');

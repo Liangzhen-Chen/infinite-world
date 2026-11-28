@@ -3,16 +3,16 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import * as S from './support.mjs';
-import { loadSlot, replay_apply } from '../../../server-plugin/index.mjs';
 
 after(S.cleanup);
 
 test('7. 存读档复演：复演后 saveDigest 相同，同一分钟的 now 与复演前逐字节相同', async () => {
   const { world, saveRoot, avatar } = await S.startAt(0);
+  const Z = await S.zeroLoader(); // 存档由零代谢副本装配（裁定：长推进题只读副本），读档也经同一副本
   await S.waitMinutes(world, avatar, 90);
   const nowBefore = S.canon(S.nowOf(world, avatar));
   const manifest = world.save(0);
-  const back = replay_apply(loadSlot({ slot: 0 }, { saveRoot }));
+  const back = Z.replay_apply(Z.loadSlot({ slot: 0 }, { saveRoot }));
   assert.equal(back.saveDigest, manifest.saveDigest, '复演后 saveDigest 应与存前相同');
   assert.equal(S.canon(S.nowOf(back, avatar)), nowBefore, '复演后 now 应逐字节相同');
 });
