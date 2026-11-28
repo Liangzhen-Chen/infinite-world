@@ -150,15 +150,17 @@ export function checkFootprints(engine) {
 
 /**
  * 建筑与区域足迹的加载核对（卷五 §4.1 规则 3 :462 子 ⊆ 父、同父兄弟不相交；规则 11 :496 锚点须落在父行区域足迹里；S2-G4a 审卡必须改 1）：
- * 父行是区域行（在区域索引里）的建筑，每格所在区格的最深区域归属须恰是父行——不在父行足迹（含其后代）里即 E-GRID-FOOTPRINT-OUTSIDE-PARENT，
+ * 父行是区域行（在区域行表 regions.rows 里，足迹为空也算）的建筑，每格所在区格的最深区域归属须恰是父行——不在父行足迹（含其后代）里即 E-GRID-FOOTPRINT-OUTSIDE-PARENT，
  * 落在父行的某个区域子行（建筑的同父兄弟）或其后代上即 E-GRID-SIBLING-OVERLAP（区域足迹占整列）。父行是建筑的由 checkFootprints 核。
  * @param {{bake: {footprints: Footprints, regions: import('./region-bake.mjs').Regions, placeTree: {parentOf: ReadonlyMap<string, string | null>, ancestorsOf: (id: string) => readonly string[]}}}} engine
  */
 export function checkBuildingRegions(engine) {
   const { footprints: fp, regions, placeTree } = engine.bake;
+  // 父行是不是区域行按区域行表判，不按它有没有区格判：父行足迹为空（区格全被兄弟、后代占了）时建筑同样落在父足迹外（S2-G4b1，卷五:496）。
+  const regionRows = new Set(regions.rows);
   for (const id of fp.ids) {
     const parent = placeTree.parentOf.get(id) ?? null;
-    if (parent === null || regions.geometryOf(parent) === null) continue;
+    if (parent === null || !regionRows.has(parent)) continue;
     for (const c of fp.cellsOf(id)) {
       const owner = regions.ownerAt(c);
       if (owner === parent) continue;

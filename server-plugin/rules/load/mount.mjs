@@ -6,6 +6,7 @@
 import { loadWorld, ruleValue } from './registry.mjs';
 import { bakeFootprints, footprintsDigest, checkFootprints, checkBuildingRegions } from '../place/footprint.mjs';
 import { bakeRegions, regionsDigest } from '../place/region-bake.mjs';
+import { bakeHeightfield, heightfieldDigest } from '../place/heightfield.mjs';
 import { makePathHandles } from '../../kernel/handles.mjs';
 import { installNamedStructs } from '../../kernel/named-structs.mjs';
 import { buildState, submitProposal, submitIntent, runTransaction } from '../../kernel/transaction.mjs';
@@ -175,7 +176,9 @@ export function mountKernel(raw, caps, resume) {
   const footprints = bakeFootprints(registry, docData, placeTree);
   // 建筑之间的兄弟相交（卷五 §4.1 规则 3）先于区域烘焙核：建筑所占区格是区域划分输入的一部分，建筑数据坏时先报足迹码，不先报产物失配。
   checkFootprints({ bake: { footprints, placeTree } });
-  const bake = Object.freeze({ placeTree, footprints, regions: bakeRegions(registry, docData, placeTree, digestCap, Object(bakes).grid, footprints) });
+  const regions = bakeRegions(registry, docData, placeTree, digestCap, Object(bakes).grid, footprints);
+  // 高度场与区格地形类（卷五 §4.3 规则 8、9；S2-G4b1）：控制点、行信息与地形类判据挂烘焙层，加载期核 cellclass 兜底；与世界种子有关的部分按需求值、备忘挂在它上面。
+  const bake = Object.freeze({ placeTree, footprints, regions, heightfield: bakeHeightfield(registry, docData, placeTree, regions) });
   if (verifyBake === true && placeTreeDigest({ digestCap }, bakePlaceTree(registry)) !== placeTreeDigest({ digestCap }, bake.placeTree)) {
     throw new KernelError('E-REPLAY-DIVERGE', { bake: 'place_tree' }, 'baked place tree differs between two builds of the same doc_data');
   }
@@ -184,6 +187,9 @@ export function mountKernel(raw, caps, resume) {
   }
   if (verifyBake === true && regionsDigest({ digestCap }, bakeRegions(registry, docData, placeTree, digestCap, Object(bakes).grid, footprints)) !== regionsDigest({ digestCap }, bake.regions)) {
     throw new KernelError('E-REPLAY-DIVERGE', { bake: 'grid' }, 'baked regions differ between two builds of the same doc_data');
+  }
+  if (verifyBake === true && heightfieldDigest({ digestCap }, bakeHeightfield(registry, docData, placeTree, regions)) !== heightfieldDigest({ digestCap }, bake.heightfield)) {
+    throw new KernelError('E-REPLAY-DIVERGE', { bake: 'heightfield' }, 'baked heightfield differs between two builds of the same doc_data');
   }
   // 动作目录（卷九 §2.2；S1-3a）：加载期编成冻结目录挂 engine.actions；世界数据未带动作目录（actionDocs 缺）即为空，act/menu 调用即拒 E-ACT-UNKNOWN。
   // 规则层原语写者（S2-L R0）：内核 resolve 在内置处理函数表查不到时回落查它；动作目录加载期核可达原语时一并认它。

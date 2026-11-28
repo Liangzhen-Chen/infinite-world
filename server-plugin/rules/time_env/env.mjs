@@ -9,6 +9,7 @@ import { dim } from '../../kernel/dimensions.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { zoneAt } from '../place/zone.mjs';
+import { surfaceAt, cellClassAt } from '../place/heightfield.mjs';
 import { systemTimeView, calendarFrom, calendarDayIndex, calendarView, dayPartOf } from './calendar.mjs';
 import { localPhase, seasonAt, solarTermAt, cellOf, daylightAt } from './season.mjs';
 import { loadOf } from '../body/load.mjs';
@@ -30,7 +31,7 @@ const WEATHER_QTY = Object.freeze([
 ]);
 const POS_DIM = 'pos';
 const UNKNOWN_READ = 'E-DIM-UNKNOWN-READ';
-const GAP = Object.freeze({ place: 'zone_unknown', cell: 'weather_cell', subject: 'no_subject', calendar: 'calendar_from', dayStart: 'day_start', dayParts: 'day_parts' });
+const GAP = Object.freeze({ place: 'zone_unknown', cell: 'weather_cell', subject: 'no_subject', calendar: 'calendar_from', dayStart: 'day_start', dayParts: 'day_parts', elevation: 'surface_unknown', cellClass: 'cellclass_unknown' });
 
 /** @template T @typedef {import('./season.mjs').Fact<T>} Fact */
 /** @typedef {import('./weather.mjs').WeatherEngine} EnvEngine */
@@ -90,7 +91,7 @@ function posOf(engine, state, subject) {
 /**
  * nowOf（菜单「此刻」，产品原则 一.5、B38；草案 §4 Now 形状）：
  * {minute, day, minuteOfDay, calendar: {id, year, month, day, leap, weekOfMonth} | null, dayPart, season: {id, growth, wetness, warmth} | null, solarTerm, weather,
- *  daylightMinutes, loadRatio, speedFactor, gaps}。daylightMinutes 取 envAt 的 env.daylightMinutes（卷二十 :340）；loadRatio、speedFactor 取本人 loadOf 的负重比与速度系数（卷四 §4.6 M-3；S2-R1a 主会话 Q8 甲）。
+ *  daylightMinutes, loadRatio, speedFactor, cellClass, elevationM, gaps}。cellClass、elevationM 是本人所在区格的地形类代号与代表地表高（米），只经 heightfield.mjs 求（卷五 §4.3 规则 8、9；S2-G4b1 主会话定字段名）。daylightMinutes 取 envAt 的 env.daylightMinutes（卷二十 :340）；loadRatio、speedFactor 取本人 loadOf 的负重比与速度系数（卷四 §4.6 M-3；S2-R1a 主会话 Q8 甲）。
  * 只给数与代号，显示名交显示层。读不到的项为 null、原因代号进 gaps，不给缺省值。主体为 null（尚无化身）只给系统时间。
  * @param {EnvEngine & LoadEngine} engine @param {TimeState} state @param {string | null} subjectId
  */
@@ -111,6 +112,10 @@ export function nowOf(engine, state, subjectId) {
   let loadRatio = null;
   /** @type {number | null} */
   let speedFactor = null;
+  /** @type {string | null} */
+  let cellClass = null;
+  /** @type {number | null} */
+  let elevationM = null;
   if (subjectId === null) gaps.push(GAP.subject);
   else {
     const load = loadOf(engine, state, subjectId);
@@ -131,6 +136,10 @@ export function nowOf(engine, state, subjectId) {
     }
     const pos = posOf(engine, state, subjectId);
     const place = pos === null ? null : zoneAt(engine, state, pos);
+    const surface = pos === null ? null : surfaceAt(engine, state, pos);
+    if (surface === null) gaps.push(GAP.elevation); else elevationM = surface.heightM;
+    cellClass = pos === null ? null : cellClassAt(engine, state, pos);
+    if (cellClass === null) gaps.push(GAP.cellClass);
     if (place === null) gaps.push(GAP.place);
     else {
       const env = envAt(engine, state, place, minute);
@@ -152,7 +161,7 @@ export function nowOf(engine, state, subjectId) {
     }
   }
   return Object.freeze({
-    minute, day: sys.day, minuteOfDay: sys.minuteOfDay, calendar, dayPart, season, solarTerm, weather, daylightMinutes, loadRatio, speedFactor,
+    minute, day: sys.day, minuteOfDay: sys.minuteOfDay, calendar, dayPart, season, solarTerm, weather, daylightMinutes, loadRatio, speedFactor, cellClass, elevationM,
     gaps: Object.freeze([...new Set(gaps)].sort()),
   });
 }

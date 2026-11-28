@@ -87,7 +87,10 @@
     "KernelError",
     "cellKey",
     "zoneAt",
-    "keyedHex"
+    "keyedHex",
+    "canonical",
+    "regionCellRep",
+    "regionCellCenter"
    ],
    "rules": []
   },
@@ -194,7 +197,9 @@
    "vol": null,
    "sec": null,
    "kind": "part",
-   "needs": [],
+   "needs": [
+    "floorDiv"
+   ],
    "rules": []
   },
   {
@@ -249,6 +254,129 @@
    "kind": "part",
    "needs": [
     "canonical"
+   ],
+   "rules": []
+  },
+  {
+   "name": "floorDiv",
+   "file": "rules/place/region-plan.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "part",
+   "needs": [],
+   "rules": []
+  },
+  {
+   "name": "keyedUniform",
+   "file": "rules/gen/sample.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "read",
+   "needs": [
+    "ruleValue",
+    "keyedHex"
+   ],
+   "rules": []
+  },
+  {
+   "name": "createWaterBeds",
+   "file": "rules/place/water-bed.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "part",
+   "needs": [
+    "KernelError"
+   ],
+   "rules": []
+  },
+  {
+   "name": "bakeHeightfield",
+   "file": "rules/place/heightfield.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "part",
+   "needs": [
+    "KernelError",
+    "fixedUnits",
+    "fixedScale",
+    "ruleValue"
+   ],
+   "rules": []
+  },
+  {
+   "name": "heightfieldDigest",
+   "file": "rules/place/heightfield.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "part",
+   "needs": [
+    "canonical"
+   ],
+   "rules": []
+  },
+  {
+   "name": "regionCellCenter",
+   "file": "rules/place/heightfield.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "read",
+   "needs": [
+    "floorDiv"
+   ],
+   "rules": []
+  },
+  {
+   "name": "surfaceAt",
+   "file": "rules/place/heightfield.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "read",
+   "needs": [
+    "regionCellOf",
+    "regionCellCenter",
+    "readPath",
+    "seedKeyHex",
+    "keyedUniform",
+    "canonical",
+    "fixedScale",
+    "fixedToNumber",
+    "floorDiv",
+    "stateMemo",
+    "createWaterBeds"
+   ],
+   "rules": []
+  },
+  {
+   "name": "regionCellRep",
+   "file": "rules/place/heightfield.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "read",
+   "needs": [
+    "surfaceAt",
+    "regionCellOf",
+    "regionCellCenter"
+   ],
+   "rules": []
+  },
+  {
+   "name": "cellClassAt",
+   "file": "rules/place/heightfield.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "read",
+   "needs": [
+    "KernelError",
+    "canonical",
+    "regionCellOf",
+    "readPath",
+    "seedKeyHex",
+    "keyedUniform",
+    "fixedScale",
+    "floorDiv",
+    "stateMemo",
+    "createWaterBeds",
+    "NEIGHBORS_4"
    ],
    "rules": []
   }

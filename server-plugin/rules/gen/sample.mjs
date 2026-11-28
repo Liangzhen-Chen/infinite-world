@@ -45,13 +45,22 @@ function diceKeyText(engine, worldSeed, stream, subject, worldTime, site) {
 }
 
 /**
- * 第 0 个均匀数（卷二 :330：h_0 = sha256(键 | 0)，键是五段文本的 sha256，取前 prngHexDigits 位十六进制）与它的取值上界（全 f 加一，即 2^(4×位数)）。
+ * 第 0 个均匀数（卷二 :330：h_0 = sha256(键 | 0)，键是五段文本的 sha256，取前 prngHexDigits 位十六进制）与它的取值上界（全 f 加一，即 2^(4×位数)）；取法只在 keyedUniform。
  * @param {SampleEngine} engine @param {string} key @returns {{u: bigint, range: bigint}}
  */
 function uniformOf(engine, key) {
+  return keyedUniform(engine)(key, String(0));
+}
+
+/**
+ * 种子键下一项的均匀数读法（卷二 :330 取法：h = sha256(键 | 项)，取前 prngHexDigits 位十六进制）与取值上界（全 f 加一）。第 0 个均匀数即项取 0；
+ * 卷五 §4.3 规则 8 起伏的格点噪声 hash(世界种子, w, 格点, k) 以格点为项取（rules/place/heightfield.mjs）。位数读一次，返回的函数可在一次求值里反复调。
+ * @param {SampleEngine} engine @returns {(key: string, part: string) => {u: bigint, range: bigint}}
+ */
+export function keyedUniform(engine) {
   const digits = Number(ruleValue(engine.docData, KC, HEX_DIGITS));
-  const h = engine.digestCap.sha256Hex([key, String(0)].join(GRAMMAR_TOKENS.joinSep), UTF8);
-  return { u: BigInt(HEX_PREFIX + h.slice(0, digits)), range: BigInt(HEX_PREFIX + HEX_MAX_DIGIT.repeat(digits)) + 1n };
+  const range = BigInt(HEX_PREFIX + HEX_MAX_DIGIT.repeat(digits)) + 1n;
+  return (key, part) => ({ u: BigInt(HEX_PREFIX + keyedHex(engine, key, part).slice(0, digits)), range });
 }
 
 /**
