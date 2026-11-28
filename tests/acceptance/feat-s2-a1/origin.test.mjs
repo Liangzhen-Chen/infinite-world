@@ -2,15 +2,25 @@
 // 依据 卷十:494 R10-3.7 ①、卷十:558 R10-4.10、卷十八:712 R18-2.9、卷二十七:418 R27-2.6。出题方：Claude Haiku 5.5，标识 haiku-orca-test-a1。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   STAGE, FOCUS, OTHER, FOCUS_COUNTY, HOUSEHOLDS, membersOf, headOf, homeOf, siteOf, posOf, materialized,
   freshWorld, chooseFocusOrigin, hasFootprint, canon, siteOfHome, cleanup, edgesOf, edgesFrom, governorOfState, RESIDES_KIND, HEAD_KIND, MEMBER_KIND,
-  ownerOfPlace, ORGS, isOk, ROOT,
+  ownerOfPlace, ORGS, isOk, ROOT, PLACES,
 } from './support.mjs';
 
 after(cleanup);
 
-test('2. 陇渠每个站点：residentsOf = 住处有建筑足迹且 pos 可读者 ∪ residentGapsOf，两者不相交；gaps 集合 = 数据推出的 homePlace 无建筑足迹的居民', async () => {
+// 落位函数（landCell）现行支持的地点种类，从数据推出（李白 22:05 裁甲，不写死空集）：
+// 建筑（挂 comp_facility）须有生成锚点 anchor（卷五:496 足迹由锚点定）；区域须有生成的 targetAreaM2（卷五:501 区域足迹按面积目标生长）。
+// 其余种类 landCell 不支持，住在那里的居民落不了位，应进缺口清单。
+const PLACE_GENERATED = JSON.parse(readFileSync(join(ROOT, 'world/ontology/dimensions/place.json'), 'utf8')).generated;
+const landableHome = (placeId) => (hasFootprint(placeId)
+  ? typeof PLACE_GENERATED[placeId]?.anchor === 'object'
+  : typeof (PLACES[placeId]?.targetAreaM2 ?? PLACE_GENERATED[placeId]?.targetAreaM2) === 'number');
+
+test('2. 陇渠每个站点：residentsOf = 住处可落位且 pos 可读者 ∪ residentGapsOf，两者不相交；gaps 集合 = 数据推出的、落位函数现行不能落位的居民', async () => {
   assert.ok(FOCUS.length > 0 && OTHER.length > 0, '数据应同时含落脚郡与其他郡的居民');
   const { world } = await freshWorld();
   const { r } = await chooseFocusOrigin(world);
@@ -20,11 +30,11 @@ test('2. 陇渠每个站点：residentsOf = 住处有建筑足迹且 pos 可读�
   for (const site of sites) {
     const all = [...world.views.residentsOf(site)];
     const gaps = [...world.views.residentGapsOf(site)];
-    const wantGaps = FOCUS.filter((id) => siteOf(id) === site && !hasFootprint(homeOf(id))).sort();
-    assert.deepEqual(gaps, wantGaps, 'gaps 应恰为数据推出的住处无建筑足迹的居民（升序）');
+    const wantGaps = FOCUS.filter((id) => siteOf(id) === site && !landableHome(homeOf(id))).sort();
+    assert.deepEqual(gaps, wantGaps, 'gaps 应恰为数据推出的、落位函数现行不能落位的居民（升序）');
     const built = all.filter((id) => !gaps.includes(id));
     for (const id of built) {
-      assert.ok(hasFootprint(homeOf(id)), '不在 gaps 的居民住处应有建筑足迹');
+      assert.ok(landableHome(homeOf(id)), '不在 gaps 的居民住处应是落位函数现行能落位的地点种类');
       assert.notEqual(posOf(world, id), undefined, '有足迹的居民 pos 应可读');
     }
     for (const id of gaps) assert.equal(posOf(world, id), undefined, 'gaps 里的居民 pos 应读不到');
