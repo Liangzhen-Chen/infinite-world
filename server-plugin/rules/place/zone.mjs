@@ -1,14 +1,16 @@
 // 格与地点的读法（卷五 §4.1 规则 12 zoneAt、规则 14 landCell，§4.2 规则 12 bearingView，§4.1.2 :444 包含树；S2-P 草案 §3 第 3–5、12 行）。
 // 全书「一格属于哪个地点」「两位置的方位角」只经本文件（卷五 S5-10）；几何来自烘焙层 engine.bake.footprints（建筑足迹，rules/place/footprint.mjs）、
 // engine.bake.regions（区域足迹，rules/place/region-bake.mjs，S2-G4a）与包含树 engine.bake.placeTree。房间、体积足迹未建。
-// landCell 本阶段只落建筑：区域落格要取区格中心列的地表层号（卷五 :505），依赖高度场（S2-G4b），遇非建筑或要细格（coarse 假）走未建数据门 E-ACT-WRITER-NOT-READY。
+// landCell 落建筑与区域（区域取区格中心列地表层那一格，卷五 :501、:505，地表层号只经 rules/place/heightfield.mjs，S2-G4b1）；房间、体积足迹与细格（coarse 假）走未建数据门 E-ACT-WRITER-NOT-READY。
 // 不写状态，同输入同结果；不认任何地点、组件类或形制 id。
 
 import { KernelError } from '../../kernel/errors.mjs';
 import { atan } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { keyedHex } from '../gen/sample.mjs';
+import { canonical } from '../../kernel/storage.mjs';
 import { cellKey } from './footprint.mjs';
+import { regionCellRep, regionCellCenter } from './heightfield.mjs';
 
 // atan 查表所在规则表（rules.detNumeric.fnTables.atan，卷二十七 §2.2 :171）：取输入标度。
 const DET = 'detNumeric';
@@ -18,13 +20,13 @@ const GRID = 'grid';
 const FULL_TURN_DEG = 'fullTurnDeg';
 // 未建的足迹与精度去处（未建数据门：拒收并写明等哪张卡）。
 const UNBUILT = Object.freeze({
-  footprint: '卷五区域落格要的高度场卡 S2-G4b（规则 14 区格中心列地表层）与房间、体积足迹卡（规则 11）',
+  footprint: '卷五房间、体积足迹卡（规则 11）',
   fine: '卷二十七现场泡卡（coarse 为假的可立足细格，卷五 §4.5 规则 5）',
 });
 const notReady = (/** @type {string} */ what, /** @type {string} */ card) => new KernelError('E-ACT-WRITER-NOT-READY', {}, `${what}: not built yet, wait for ${card}`);
 
 /** @typedef {{w: number, x: number, y: number, z: number, coarse?: boolean}} Pos */
-/** @typedef {{bake: {footprints: import('./footprint.mjs').Footprints, regions: import('./region-bake.mjs').Regions, placeTree: {kind: string, ancestorsOf: (id: string) => readonly string[]}}, docData: Parameters<typeof ruleValue>[0], digestCap: {sha256Hex: (data: string, encoding: 'utf8') => string}}} ZoneEngine */
+/** @typedef {import('./heightfield.mjs').HeightEngine & {bake: {footprints: import('./footprint.mjs').Footprints, regions: import('./region-bake.mjs').Regions, placeTree: {kind: string, ancestorsOf: (id: string) => readonly string[]}}}} ZoneEngine */
 
 /**
  * zoneAt（卷五 §4.1 规则 12）：包含该格的足迹中在包含树上最深的一行。候选 = 占该格的建筑足迹各行，加该格所在区格归属的最深区域行（区域足迹占整列，S2-G4a）；
@@ -57,9 +59,10 @@ export function placeChainOf(engine, state, pos) {
 }
 
 /**
- * landCell（卷五 §4.1 规则 14 落格）：只在 place 的足迹里、且 zoneAt 恰为 place 的格中取；coarse 为真时按 hash(seedKey, 格序号) 取最小者，返回 coarse 为真的位置。
- * hash 经 rules/gen/sample.mjs#keyedHex（种子键下一项的 sha256，与骰值键同一取法）。place 不是建筑（区域、房间、体积未建）或 coarse 不为真即未建数据门；
- * place 的足迹里没有一格归它自己（全被更深的后代占了）即 E-GRID-LAND-UNKNOWN。kind 本阶段只收不判（物的承面要求随批次写者卡）。
+ * landCell（卷五 §4.1 规则 14 落格 :501）：只在 place 的足迹里、且 zoneAt 恰为 place 的格中取；coarse 为真时：建筑足迹按 hash(seedKey, 格序号) 取最小者；
+ * 区域足迹按 hash(seedKey, 区格序号) 依次看各区格（区格序号 = [w, 区格 x, 区格 y]），取该区格中心列地表层那一格（heightfield.mjs#regionCellRep），第一个 zoneAt 恰为 place 的即是。
+ * hash 经 rules/gen/sample.mjs#keyedHex（种子键下一项的 sha256，与骰值键同一取法）。place 是房间、体积（未建）或 coarse 不为真即未建数据门；
+ * 没有一格可落（足迹全被更深后代占了、或各区格高度未知）即 E-GRID-LAND-UNKNOWN。kind 本阶段只收不判（物的承面要求随批次写者卡）。
  * @param {ZoneEngine} engine @param {object} state @param {{place: string, kind: string, seedKey: string, coarse: boolean}} arg @returns {Pos}
  */
 export function landCell(engine, state, arg) {
@@ -67,7 +70,13 @@ export function landCell(engine, state, arg) {
   if (coarse !== true) throw notReady(`landCell ${String(place)} coarse ${String(coarse)}`, UNBUILT.fine);
   if (typeof seedKey !== 'string' || seedKey === '') throw new KernelError('E-EFF-PARAM', {}, 'landCell: seedKey must be a non-empty string');
   const cells = engine.bake.footprints.cellsOf(String(place));
-  if (cells.length === 0) throw notReady(`landCell ${String(place)}: not a building footprint`, UNBUILT.footprint);
+  const best = cells.length > 0 ? landBuilding(engine, state, String(place), seedKey, cells) : landRegion(engine, state, String(place), seedKey);
+  if (best === null) throw new KernelError('E-GRID-LAND-UNKNOWN', {}, `landCell ${String(place)}: no cell of its footprint resolves to it`);
+  return Object.freeze({ w: best.w, x: best.x, y: best.y, z: best.z, coarse: true });
+}
+
+/** 建筑足迹：zoneAt 恰为 place 的细格中 hash(seedKey, 格序号) 最小者。 @param {ZoneEngine} engine @param {object} state @param {string} place @param {string} seedKey @param {readonly Pos[]} cells @returns {Pos | null} */
+function landBuilding(engine, state, place, seedKey, cells) {
   let best = null;
   let bestHash = '';
   for (const c of cells) {
@@ -75,8 +84,32 @@ export function landCell(engine, state, arg) {
     const h = keyedHex(engine, seedKey, String(cellKey(c)));
     if (best === null || h < bestHash) { best = c; bestHash = h; }
   }
-  if (best === null) throw new KernelError('E-GRID-LAND-UNKNOWN', {}, `landCell ${String(place)}: no cell of its footprint resolves to it`);
-  return Object.freeze({ w: best.w, x: best.x, y: best.y, z: best.z, coarse: true });
+  return best;
+}
+
+/**
+ * 区域足迹：外包矩形内归属最深行恰为 place 的区格，按 hash(seedKey, 区格序号) 升序依次取代表格，第一个 zoneAt 恰为 place 的即是（代表格落进建筑足迹的跳过）。
+ * place 不是区域行即未建数据门（房间、体积）。
+ * @param {ZoneEngine} engine @param {object} state @param {string} place @param {string} seedKey @returns {Pos | null}
+ */
+function landRegion(engine, state, place, seedKey) {
+  const { regions } = engine.bake;
+  const geo = regions.geometryOf(place);
+  if (geo === null) throw notReady(`landCell ${place}: not a building or region footprint`, UNBUILT.footprint);
+  const [x0, y0, x1, y1] = geo.bbox;
+  /** @type {{h: string, pos: {w: number, x: number, y: number}}[]} */
+  const order = [];
+  for (let ry = y0; ry < y1; ry += 1) for (let rx = x0; rx < x1; rx += 1) {
+    const inCell = regionCellCenter(engine, rx, ry);
+    if (regions.ownerAt(inCell) !== place) continue;
+    order.push({ h: keyedHex(engine, seedKey, canonical([regions.w, rx, ry])), pos: inCell });
+  }
+  order.sort((a, b) => (a.h < b.h ? -1 : a.h > b.h ? 1 : 0));
+  for (const { pos } of order) {
+    const rep = regionCellRep(engine, state, pos);
+    if (rep !== null && zoneAt(engine, state, rep) === place) return rep;
+  }
+  return null;
 }
 
 /**

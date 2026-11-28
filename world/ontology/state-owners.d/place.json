@@ -15,7 +15,16 @@
    {"export": "rules/place/footprint.mjs#checkFootprints", "callerFiles": ["rules/load/mount.mjs"]},
    {"export": "rules/place/footprint.mjs#checkBuildingRegions", "callerFiles": ["rules/load/mount.mjs"]},
    {"export": "rules/place/region-bake.mjs#bakeRegions", "callerFiles": ["rules/load/mount.mjs"]},
-   {"export": "rules/place/region-bake.mjs#regionsDigest", "callerFiles": ["rules/load/mount.mjs"]}
+   {"export": "rules/place/region-bake.mjs#regionsDigest", "callerFiles": ["rules/load/mount.mjs"]},
+   {"export": "rules/place/heightfield.mjs#bakeHeightfield", "callerFiles": ["rules/load/mount.mjs"]},
+   {"export": "rules/place/heightfield.mjs#heightfieldDigest", "callerFiles": ["rules/load/mount.mjs"]},
+   {"export": "rules/place/heightfield.mjs#surfaceAt", "callers": ["rules"], "acceptsState": true},
+   {"export": "rules/place/heightfield.mjs#cellClassAt", "callers": ["rules"], "acceptsState": true},
+   {"export": "rules/place/heightfield.mjs#regionCellRep", "callerFiles": ["rules/place/zone.mjs"], "acceptsState": true},
+   {"export": "rules/place/heightfield.mjs#regionCellCenter", "callerFiles": ["rules/place/zone.mjs"], "acceptsState": false},
+   {"export": "rules/place/water-bed.mjs#createWaterBeds", "callerFiles": ["rules/place/heightfield.mjs"], "acceptsState": false},
+   {"export": "rules/place/region-plan.mjs#floorDiv", "callerFiles": ["rules/place/heightfield.mjs"], "acceptsState": false},
+   {"export": "rules/gen/sample.mjs#keyedUniform", "callerFiles": ["rules/place/heightfield.mjs"], "acceptsState": false}
   ]
  }
 }

@@ -99,8 +99,8 @@ export const regionInputDigest = (digestCap, input) => digestCap.sha256Hex(canon
 
 // ---------- 整数小工具与 boundary 写法 ----------
 
-// 向下取整的整数除法（b > 0）；BigInt 的 / 向零截断，负数要修正。
-function floorDiv(/** @type {bigint} */ a, /** @type {bigint} */ b) {
+// 向下取整的整数除法（b > 0）；BigInt 的 / 向零截断，负数要修正。全书区格与格点换算的取整只经这里（heightfield.mjs 同调）。
+export function floorDiv(/** @type {bigint} */ a, /** @type {bigint} */ b) {
   const q = a / b;
   return a % b !== 0n && a < 0n ? q - 1n : q;
 }
