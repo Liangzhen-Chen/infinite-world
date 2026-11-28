@@ -175,3 +175,53 @@ test('5 摘要失配拒开局：改一行 coord 不重建 → E-REPLAY-DIVERGE {
   assert.throws(() => mountKernel(clone(raw), caps('s2g4a-mm4-', { bakes: {} })), code('E-DIM-STRUCT-FIELD'));
   assert.ok(mountKernel(clone(raw), caps('s2g4a-vb-', { verifyBake: true })).engine.bake.regions);
 });
+
+test('6 划分避让同父建筑：父行建筑所占区格记为已占——派生兄弟生长不取、平分剩余不计它们、种子或作者 boundary 落进去即 E-GRID-SIBLING-OVERLAP、所占格出父足迹即 E-GRID-FOOTPRINT-OUTSIDE-PARENT（卷五:462、:490、:493、:496）', () => {
+  const blockedCells = [[0, 2, 1], [0, 3, 1]]; // [w, x, y]：紧挨 a 种子 (1,1) 东侧两格
+  const withRoot = (rows, occupied = blockedCells) => ({ ...fixture(rows), rows: [row('r', null, { occupied }), ...rows] });
+  const plan = planRegions(withRoot([row('a', 'r', { coord: at(1, 1), targetAreaM2: 5 * CELL * CELL }), row('c', 'r', { coord: at(8, 6) })]));
+  assert.deepEqual(plan.errors, []);
+  const fp = footprints(plan);
+  assert.deepEqual([...fp.get('r')].sort(), ['2,1', '3,1'], '建筑所占格留给父行');
+  assert.equal(fp.get('a').size, 5);
+  assert.ok(!fp.get('a').has('2,1') && !fp.get('c').has('2,1') && !fp.get('c').has('3,1'));
+  // c 无目标：平分「父格数 − a 的目标 − 建筑所占 2 格」，正好取完其余各格。
+  assert.equal(fp.get('c').size, BOX.cellsX * BOX.cellsY - 5 - blockedCells.length);
+  const errs = (rows, occupied) => planRegions(withRoot(rows, occupied)).errors.map((e) => `${e.code}:${e.id}`);
+  assert.ok(errs([row('e', 'r', { coord: at(2, 1) })]).includes('E-GRID-SIBLING-OVERLAP:e'));
+  assert.ok(errs([row('e', 'r', { boundary: [{ x0: 2, x1: 4, y0: 0, y1: 1 }, { x0: 3, x1: 4, y0: 1, y1: 2 }] })]).includes('E-GRID-SIBLING-OVERLAP:e'));
+  assert.ok(errs([], [[0, 40, 40]]).includes('E-GRID-FOOTPRINT-OUTSIDE-PARENT:r'));
+});
+
+test('7 加载核对：建筑格落在同父区域兄弟上即 E-GRID-SIBLING-OVERLAP、落出父区域足迹即 E-GRID-FOOTPRINT-OUTSIDE-PARENT（产物摘要与几何自洽，只改归属，卷五:462 规则 3）', () => {
+  const raw = rawWorld();
+  const g = mountKernel(clone(raw), caps('s2g4a-sib0-'));
+  const { regions, placeTree, footprints: fp } = g.engine.bake;
+  const inRegions = new Set(regions.rows);
+  // 由数据找一栋父行有区域子行的建筑（不写地点名）。
+  const b = fp.ids.find((id) => (placeTree.childrenOf.get(placeTree.parentOf.get(id)) || []).some((c) => inRegions.has(c)));
+  assert.ok(b, '数据里应有与区域兄弟同父的建筑');
+  const parent = placeTree.parentOf.get(b);
+  const sibling = placeTree.childrenOf.get(parent).find((c) => inRegions.has(c));
+  const rc = ruleOf(raw, 'grid', 'regionCellM') / ruleOf(raw, 'grid', 'cellM');
+  const c0 = fp.cellsOf(b)[0];
+  const rx = Math.floor(c0.x / rc);
+  const ry = Math.floor(c0.y / rc);
+  const reassign = (ownerId) => {
+    const doc = bakeGrid();
+    const idx = doc.rows.indexOf(ownerId);
+    const runs = [];
+    for (const [y, x, len, i] of doc.runs) {
+      if (y !== ry || rx < x || rx >= x + len) { runs.push([y, x, len, i]); continue; }
+      if (rx > x) runs.push([y, x, rx - x, i]);
+      runs.push([y, rx, 1, idx]);
+      if (rx + 1 < x + len) runs.push([y, rx + 1, x + len - rx - 1, i]);
+    }
+    doc.runs = runs;
+    doc.regions = regionGeometry(doc.header.regionCellM, doc.rows, runs, (id) => placeTree.parentOf.get(id));
+    return doc;
+  };
+  assert.throws(() => mountKernel(clone(raw), caps('s2g4a-sib1-', { bakes: { grid: reassign(sibling) } })), code('E-GRID-SIBLING-OVERLAP'));
+  const outside = regions.rows.find((id) => id !== parent && !placeTree.ancestorsOf(id).includes(parent));
+  assert.throws(() => mountKernel(clone(raw), caps('s2g4a-sib2-', { bakes: { grid: reassign(outside) } })), code('E-GRID-FOOTPRINT-OUTSIDE-PARENT'));
+});

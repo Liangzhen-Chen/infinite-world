@@ -13,6 +13,7 @@ import { loadWorld } from '../../server-plugin/rules/load/registry.mjs';
 import { fixedConstantsOf } from '../../server-plugin/rules/load/mount.mjs';
 import { installFixedConstants } from '../../server-plugin/kernel/det-math.mjs';
 import { bakePlaceTree } from '../../server-plugin/rules/bake/place-tree.mjs';
+import { bakeFootprints } from '../../server-plugin/rules/place/footprint.mjs';
 import { regionInputOf, regionInputDigest, planRegions } from '../../server-plugin/rules/place/region-plan.mjs';
 import { regionGeometry } from '../../server-plugin/rules/place/region-bake.mjs';
 import { createDigestCap } from '../../server-plugin/textcore/digest.mjs';
@@ -28,7 +29,7 @@ function build() {
   const { registry, rules } = loadWorld(raw);
   installFixedConstants(fixedConstantsOf(rules.kernelConstants));
   const placeTree = bakePlaceTree(registry);
-  const input = regionInputOf(registry, raw, placeTree);
+  const input = regionInputOf(registry, raw, placeTree, bakeFootprints(registry, raw, placeTree));
   const { spaces, errors } = planRegions(input);
   if (errors.length > 0) {
     for (const e of errors) console.error(`${e.code} ${e.id}: ${e.detail}`);

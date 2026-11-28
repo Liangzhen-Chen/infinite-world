@@ -9,7 +9,7 @@ import { KernelError } from '../../kernel/errors.mjs';
 import { canonical } from '../../kernel/storage.mjs';
 import { fixedUnits, fixedMultiply, fixedToNumber } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
-import { regionInputOf, regionInputDigest } from './region-plan.mjs';
+import { regionInputOf, regionInputDigest, regionCellOf } from './region-plan.mjs';
 
 // 规则表代号与键（world/rules/tables/grid.json cellM，卷五 §2.3 :271；区格序号 = floor(x × cellM ÷ regionCellM)，卷五 §4.1.1 :434）。
 const GRID = 'grid';
@@ -24,12 +24,6 @@ const diverge = (/** @type {string} */ why) => new KernelError('E-REPLAY-DIVERGE
 
 /** @typedef {{cells: number, bbox: readonly [number, number, number, number], centroid: readonly [number, number], areaM2: number}} RegionGeometry 区格数、外包矩形 [x0, y0, x1, y1]（区格序号，左闭右开）、形心（米）、面积（平方米） */
 /** @typedef {Readonly<{w: number, rows: readonly string[], ownerAt: (pos: unknown) => string | null, geometryOf: (id: string) => RegionGeometry | null}>} Regions */
-
-// 向下取整的整数除法（b > 0）。
-function floorDiv(/** @type {bigint} */ a, /** @type {bigint} */ b) {
-  const q = a / b;
-  return a % b !== 0n && a < 0n ? q - 1n : q;
-}
 
 /** @typedef {{n: bigint, sx: bigint, sy: bigint, x0: number, y0: number, x1: number, y1: number}} Acc 格数、各格中心以区格边长计的坐标之和的两倍（Σ(2x + 1)，即各格左右两边序号之和）、外包矩形 */
 /** 把矩形 [x0, x1) × [y0, y1) 并进累加器的外包矩形（累加器还没有格时直接取它）。 @param {Acc} a @param {number} x0 @param {number} y0 @param {number} x1 @param {number} y1 */
@@ -95,10 +89,11 @@ export function regionGeometry(regionCellM, rows, runs, parentOf) {
  * ownerAt(pos)：位置（细格序号）所在区格归属的最深区域行；格空间不是产物所记的、位置不是格、或在外包框外为 null。
  * @param {{tables: Map<string, unknown>}} registry @param {Parameters<typeof regionInputOf>[1]} docData @param {Parameters<typeof regionInputOf>[2] & {parentOf: ReadonlyMap<string, string | null>}} placeTree
  * @param {{sha256Hex: (data: string, encoding: 'utf8') => string}} digestCap @param {unknown} bakeDoc caps.bakes.grid
+ * @param {Parameters<typeof regionInputOf>[3]} footprints 建筑足迹（所占区格是划分输入的一部分）
  * @returns {Regions}
  */
-export function bakeRegions(registry, docData, placeTree, digestCap, bakeDoc) {
-  const input = regionInputOf(registry, docData, placeTree);
+export function bakeRegions(registry, docData, placeTree, digestCap, bakeDoc, footprints) {
+  const input = regionInputOf(registry, docData, placeTree, footprints);
   const doc = Object(bakeDoc);
   const header = Object(doc.header);
   const space = Object(header.space);
@@ -146,8 +141,7 @@ export function bakeRegions(registry, docData, placeTree, digestCap, bakeDoc) {
     ownerAt: (/** @type {unknown} */ pos) => {
       const p = Object(pos);
       if (!isObj(pos) || p.w !== sp.w || !isInt(p.x) || !isInt(p.y)) return null;
-      const rx = Number(floorDiv(BigInt(p.x) * cellF, sideF));
-      const ry = Number(floorDiv(BigInt(p.y) * cellF, sideF));
+      const { x: rx, y: ry } = regionCellOf(cellF, sideF, p);
       if (rx < x0 || rx >= x0 + cellsX || ry < y0 || ry >= y0 + cellsY) return null;
       // 该行游程里 xStart ≤ rx 的最后一段（二分）。
       let lo = rowStart[ry - y0];

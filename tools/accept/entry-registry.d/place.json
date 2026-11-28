@@ -46,6 +46,18 @@
    "rules": []
   },
   {
+   "name": "checkBuildingRegions",
+   "file": "rules/place/footprint.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "part",
+   "needs": [
+    "KernelError",
+    "cellKey"
+   ],
+   "rules": []
+  },
+  {
    "name": "zoneAt",
    "file": "rules/place/zone.mjs",
    "vol": null,
@@ -160,7 +172,8 @@
    "needs": [
     "ruleValue",
     "isRegionFootprint",
-    "REGION_PLAN_VERSION"
+    "REGION_PLAN_VERSION",
+    "regionCellOf"
    ],
    "rules": []
   },
@@ -173,6 +186,15 @@
    "needs": [
     "canonical"
    ],
+   "rules": []
+  },
+  {
+   "name": "regionCellOf",
+   "file": "rules/place/region-plan.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "part",
+   "needs": [],
    "rules": []
   },
   {
@@ -214,7 +236,8 @@
     "ruleValue",
     "regionInputOf",
     "regionInputDigest",
-    "regionGeometry"
+    "regionGeometry",
+    "regionCellOf"
    ],
    "rules": []
   },
