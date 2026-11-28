@@ -1,7 +1,7 @@
 {
   "card": "feat-s2-g4a",
-  "phase": "review_r2",
-  "updatedAt": "2026-11-28T17:00:00.000Z",
+  "phase": "pr",
+  "updatedAt": "2026-11-28T17:20:00.000Z",
   "branches": {
     "code": "feat/s2-g4a",
     "test": "test/s2-g4a",
@@ -53,14 +53,21 @@
           ]
         },
         "costUsd": null
+      },
+      {
+        "family": "claude-opus",
+        "model": "claude-opus-5-5",
+        "receipt": "docs/卡档案/feat-s2-g4a/收据/审卡-001.json",
+        "orca": null,
+        "costUsd": 0.6515222
       }
     ]
   },
   "ci": {
-    "status": null,
-    "runUrl": null
+    "status": "success",
+    "runUrl": "https://github.com/Liangzhen-Chen/infinite-world/actions/runs/46159264804"
   },
   "failCount": 1,
   "blocker": null,
-  "nextAction": "第二轮 API 干净复核（dispatch.mjs，--archive --role 审卡）；可合后收尾开 PR"
+  "nextAction": "出题方同步 origin/master 后推 feat/s2-g4a 开 PR，CI main 绿即合（合入说明 卡分支：feat/s2-g4a）；合后删 g4a、ts-g4a 工作树目录并报李白；接着派 G4b"
 }
