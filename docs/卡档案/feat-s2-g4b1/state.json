@@ -1,7 +1,7 @@
 {
   "card": "feat-s2-g4b1",
   "phase": "pr",
-  "updatedAt": "2026-11-28T23:00:00.000Z",
+  "updatedAt": "2026-11-28T23:30:00.000Z",
   "branches": {
     "code": "feat/s2-g4b1",
     "test": "test/s2-g4b1",
@@ -78,10 +78,10 @@
     ]
   },
   "ci": {
-    "status": null,
-    "runUrl": null
+    "status": "success",
+    "runUrl": "https://github.com/Liangzhen-Chen/infinite-world/actions/runs/46195892289"
   },
   "failCount": 1,
   "blocker": null,
-  "nextAction": "云上全量 ci-run/s2-g4b1-3（运行 46195892289）绿后推 feat/s2-g4b1 开 PR，CI main 绿即合（合入说明 卡分支：feat/s2-g4b1）；合后删 g4b1、ts-g4b1 工作树目录并报李白；接着派 G4b2"
+  "nextAction": "PR feat/s2-g4b1→master 走 CI，main 绿即合（合入说明 卡分支：feat/s2-g4b1）；合后删 g4b1、ts-g4b1 工作树目录（不删分支）并报李白；接着派 G4b2"
 }
