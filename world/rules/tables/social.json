@@ -78,6 +78,7 @@
     "purpose": "purpose_general",
     "source": "src_genesis",
     "reason": "verb_grant",
+    "costPurpose": "puse_genesis_cost",
     "idInfix": "kit_",
     "containerClass": "comp_container",
     "placement": [
@@ -95,7 +96,7 @@
    },
    "source": "卷四 G-5（出身给予经账本与持有写者）；卷三乙 I-2 :917（挂 rules.items.instancedComponents 所列组件类的物品逐件建实例，其余为散货）；卷六 :104（实例批次键）；卷十八 R18-1.1 hk_wearing、hk_containing 种类行",
    "grade": "designed",
-   "basis": "S2-H 草案 §4：新个体出身维度所指出身条目的 itemsField 逐条起始物；逐件物建实例（id = 物品表首前缀 + idInfix + 个体 id 去前缀 + _ + 序号）、按实例批次入账 1 件、按 placement 有序表开放置边：holder self 即本人，worn_container 即本人已经开边持有、物品行挂 containerClass 的第一件实例（按实例 id 序）；散货按新批次入账 n 件。资源行按 resource 族条目的 resourceItemField 反查。来源、用途、事由同开局随身钱（rules.economyLedger.endowment）。idInfix 取 kit_，设计值"
+   "basis": "S2-H 草案 §4：新个体出身维度所指出身条目的 itemsField 逐条起始物；逐件物建实例（id = 物品表首前缀 + idInfix + 个体 id 去前缀 + _ + 序号）、按实例批次入账 1 件、按 placement 有序表开放置边：holder self 即本人，worn_container 即本人已经开边持有、物品行挂 containerClass 的第一件实例（按实例 id 序）；散货按新批次入账 n 件。资源行按 resource 族条目的 resourceItemField 反查。来源、用途、事由同开局随身钱（rules.economyLedger.endowment）。costPurpose 是开局批次成本的价格用途（卷六 §4.2 规则 5 :421 估值角色的值 × 数量，S2-M1a），入账腿的批次属性 costBasis 经 priceFor 取值，估不出不写。idInfix 取 kit_，设计值"
   }
  ]
 }
