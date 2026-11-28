@@ -6,7 +6,7 @@
 import { loadWorld, ruleValue } from './registry.mjs';
 import { bakeFootprints, footprintsDigest, checkFootprints, checkBuildingRegions } from '../place/footprint.mjs';
 import { bakeRegions, regionsDigest } from '../place/region-bake.mjs';
-import { bakeHeightfield, heightfieldDigest } from '../place/heightfield.mjs';
+import { bakeHeightfield, heightfieldDigest, groundStoreyAt, checkWorldSeed } from '../place/heightfield.mjs';
 import { makePathHandles } from '../../kernel/handles.mjs';
 import { installNamedStructs } from '../../kernel/named-structs.mjs';
 import { buildState, submitProposal, submitIntent, runTransaction } from '../../kernel/transaction.mjs';
@@ -173,19 +173,25 @@ export function mountKernel(raw, caps, resume) {
   const placeTree = bakePlaceTree(registry);
   // 建筑足迹（卷五 §4.1 规则 11；S2-P）：同 place-tree 挂烘焙层，verifyBake 时比两次构建的摘要。
   // 区域足迹（卷五 §4.1 规则 10、12、13；S2-G4a）：读离线产物、核输入摘要（不符即拒开局 E-REPLAY-DIVERGE {bake: 'grid'}），建只读索引；产物全量重算比对在 build-grid.mjs --check。
-  const footprints = bakeFootprints(registry, docData, placeTree);
+  // 两段：先出划分用足迹（落层不读地表，只供区域划分的所占区格与兄弟相交核对），区域与高度场建好后再按锚点列地表层号落层（S2-G4b1 修改轮二，卷五 :496）。
+  const planFootprints = bakeFootprints(registry, docData, placeTree, null);
   // 建筑之间的兄弟相交（卷五 §4.1 规则 3）先于区域烘焙核：建筑所占区格是区域划分输入的一部分，建筑数据坏时先报足迹码，不先报产物失配。
-  checkFootprints({ bake: { footprints, placeTree } });
-  const regions = bakeRegions(registry, docData, placeTree, digestCap, Object(bakes).grid, footprints);
+  checkFootprints({ bake: { footprints: planFootprints, placeTree } });
+  const regions = bakeRegions(registry, docData, placeTree, digestCap, Object(bakes).grid, planFootprints);
   // 高度场与区格地形类（卷五 §4.3 规则 8、9；S2-G4b1）：控制点、行信息与地形类判据挂烘焙层，加载期核 cellclass 兜底；与世界种子有关的部分按需求值、备忘挂在它上面。
-  const bake = Object.freeze({ placeTree, footprints, regions, heightfield: bakeHeightfield(registry, docData, placeTree, regions) });
+  const heightfield = bakeHeightfield(registry, docData, placeTree, regions);
+  const ground = { docData, digestCap, bake: { placeTree, regions, heightfield } };
+  const groundOf = (/** @type {import('../place/footprint.mjs').Cell} */ a) => groundStoreyAt(ground, a);
+  const footprints = bakeFootprints(registry, docData, placeTree, groundOf);
+  checkFootprints({ bake: { footprints, placeTree } });
+  const bake = Object.freeze({ placeTree, footprints, regions, heightfield });
   if (verifyBake === true && placeTreeDigest({ digestCap }, bakePlaceTree(registry)) !== placeTreeDigest({ digestCap }, bake.placeTree)) {
     throw new KernelError('E-REPLAY-DIVERGE', { bake: 'place_tree' }, 'baked place tree differs between two builds of the same doc_data');
   }
-  if (verifyBake === true && footprintsDigest({ digestCap }, bakeFootprints(registry, docData, placeTree)) !== footprintsDigest({ digestCap }, bake.footprints)) {
+  if (verifyBake === true && footprintsDigest({ digestCap }, bakeFootprints(registry, docData, placeTree, groundOf)) !== footprintsDigest({ digestCap }, bake.footprints)) {
     throw new KernelError('E-REPLAY-DIVERGE', { bake: 'footprints' }, 'baked footprints differ between two builds of the same doc_data');
   }
-  if (verifyBake === true && regionsDigest({ digestCap }, bakeRegions(registry, docData, placeTree, digestCap, Object(bakes).grid, footprints)) !== regionsDigest({ digestCap }, bake.regions)) {
+  if (verifyBake === true && regionsDigest({ digestCap }, bakeRegions(registry, docData, placeTree, digestCap, Object(bakes).grid, planFootprints)) !== regionsDigest({ digestCap }, bake.regions)) {
     throw new KernelError('E-REPLAY-DIVERGE', { bake: 'grid' }, 'baked regions differ between two builds of the same doc_data');
   }
   if (verifyBake === true && heightfieldDigest({ digestCap }, bakeHeightfield(registry, docData, placeTree, regions)) !== heightfieldDigest({ digestCap }, bake.heightfield)) {
@@ -226,6 +232,8 @@ export function mountKernel(raw, caps, resume) {
   /** @type {{state: ReturnType<typeof buildState>, logBook: import('../../kernel/save.mjs').LogBook, saveDigest?: string}} */
   const start = resume === undefined ? { state: openWorld(engine), logBook: createLogBook() } : replayApply(engine, resume);
   const { state: built, logBook, saveDigest } = start;
+  // 世界种子一致（S2-G4b1 修改轮二）：高度场与建筑足迹按 rules.gen.worldSeed 烘焙，开局与读档复演后核 state 里的种子等于它，不等即拒。
+  checkWorldSeed(engine, built);
   // 守恒核对（卷六 §4.1 规则 4、A6-1.2；草案 §4 第 7 行）：开局与读档复演后各核一次，有违例即拒（E-LEDGER-UNBALANCED，违例带进消息）。
   const broken = conservationCheck(engine, built);
   if (broken.length > 0) throw new KernelError('E-LEDGER-UNBALANCED', {}, `ledger conservation broken: ${JSON.stringify(broken)}`);

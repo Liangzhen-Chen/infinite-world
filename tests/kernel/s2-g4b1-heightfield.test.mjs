@@ -12,7 +12,7 @@ import { mergeOwners } from '../../server-plugin/rules/load/registry-shards.mjs'
 import { createDigestCap } from '../../server-plugin/textcore/digest.mjs';
 import { fixedUnits, fixedToNumber } from '../../server-plugin/kernel/det-math.mjs';
 import { zoneAt, landCell } from '../../server-plugin/rules/place/zone.mjs';
-import { surfaceAt, cellClassAt, regionCellRep } from '../../server-plugin/rules/place/heightfield.mjs';
+import { surfaceAt, cellClassAt, regionCellRep, groundStoreyAt, checkWorldSeed } from '../../server-plugin/rules/place/heightfield.mjs';
 import { createWaterBeds } from '../../server-plugin/rules/place/water-bed.mjs';
 import { regionGeometry } from '../../server-plugin/rules/place/region-bake.mjs';
 import { controlledEntities } from '../../server-plugin/rules/social/control.mjs';
@@ -294,4 +294,32 @@ test('8 区域行 terrain 必填（卷五:106）：任一区域行去掉 terrain
   assert.equal(regions.ownerAt(pos), ROOT);
   assert.equal(typeof surfaceAt(BASE.engine, BASE.state, pos).heightM, 'number');
   assert.equal(cellClassAt(BASE.engine, BASE.state, pos) !== null, true);
+});
+
+test('9 建筑落位高度派生（卷五 :496 各层落在锚点所在列地表层号 + 1 + o；S2-G4b1 修改轮二）：任意世界种子开局，每栋足迹最低层 = 锚点列地表层号 + groundOffsetStoreys + 1 + storeyBase；groundOffsetStoreys 越出表头声明的域即加载拒；state 里的世界种子与烘焙种子不等即 E-REPLAY-DIVERGE', () => {
+  const forms = RAW.vocabDoc.families[placeDoc(RAW).dimensions.form.vocab].entries;
+  const seed0 = ruleOf(RAW, 'gen', 'worldSeed');
+  for (const seed of [seed0, seed0 + 7, seed0 + 1234567]) {
+    const raw = clone(RAW);
+    ruleRow(raw, 'gen', 'worldSeed').value = seed;
+    const g = seed === seed0 ? BASE : mountKernel(raw, caps(`s2g4b1-ground-${seed}-`));
+    for (const id of g.engine.bake.footprints.ids) {
+      const r = rowOf(RAW, id);
+      const zMin = Math.min(...g.engine.bake.footprints.cellsOf(id).map((c) => c.z));
+      assert.equal(zMin, groundStoreyAt(g.engine, r.anchor) + r.groundOffsetStoreys + 1 + forms[r.form].storeyBase, `${id} 种子 ${seed}`);
+    }
+  }
+  const [lo, hi] = placeDoc(RAW).dimensions.groundOffsetStoreys.domain;
+  const b = BASE.engine.bake.footprints.ids[0];
+  for (const v of [lo - 1, hi + 1]) {
+    const raw = clone(RAW);
+    placeDoc(raw).generated[b].groundOffsetStoreys = v;
+    assert.throws(() => mountKernel(raw, caps(`s2g4b1-off-${v}-`)), (e) => typeof Object(e).code === 'string' && String(Object(e).code).startsWith('E-DIM-'), String(v));
+  }
+  const missing = clone(RAW);
+  delete placeDoc(missing).generated[b].groundOffsetStoreys;
+  assert.throws(() => mountKernel(missing, caps('s2g4b1-off-missing-')), (e) => String(Object(e).code).startsWith('E-DIM-'));
+  const other = structuredClone(BASE.state);
+  other.genesis.worldSeed = seed0 + 1;
+  assert.throws(() => checkWorldSeed(BASE.engine, other), code('E-REPLAY-DIVERGE'));
 });

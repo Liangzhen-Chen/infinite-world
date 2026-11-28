@@ -2,7 +2,8 @@
 // 「某区格多高、什么地形」全书只经本文件的读入口（surfaceAt、regionCellRep、regionCellCenter、cellClassAt）。坡度（slopeOf）现只由 cellClassAt 在条目要求坡度时求，无对外读者不导出。
 // 地表高 h(x, y) = 控制面 + 起伏，截到 [surfaceElevationMinM, surfaceElevationMaxM]；水体足迹的区格再减河床修正量 δ（water-bed.mjs）。全程整数定点，除法向零截断（格点取整向下）。
 // 起伏的格点噪声 hash(世界种子, w, 格点, k) 按卷二十七 R27-8.5 五段种子键取：seedKeyHex(grid, grid_relief, 世界种子, 格空间根地点, 时刻 0) 之下以 [w, 格点 x, 格点 y, k] 为项取均匀数。
-// 世界种子读 state（genesis.worldSeed），所以读入口都带 state；烘焙对象 engine.bake.heightfield 只存与种子无关的控制点、行信息与词表条目，
+// 世界种子只读一处：rules.gen.worldSeed（开局写进 state.genesis.worldSeed 的唯一来源；建筑足迹在开局前烘焙要用它，S2-G4b1 修改轮二主会话定），
+// 开局与读档后由 checkWorldSeed 核 state 里的种子等于它；读入口保留 state 参数以固定接口；烘焙对象 engine.bake.heightfield 只存与种子无关的控制点、行信息与词表条目，
 // 与种子有关的河床求值器按（世界种子）挂在烘焙对象的备忘上（kernel/memo.mjs#stateMemo，以烘焙对象为键），不在模块顶层，不进 state 与 saveDigest。
 // 旧高度场零件（来历见卡档案开发.md）的控制面、起伏、地形类算法照搬，顶层 WeakMap 与非五段种子键重写（6 闸见卡档案开发.md）。
 // 常数只读 rules.grid；词表族经地点表维度登记取（terrain、waterKind），区格地形类族名 cellclass 是卷五 §2.2 的族代号；不认任何地点、地形或地形类 id。
@@ -22,6 +23,7 @@ const GRID = 'grid';
 const KEY = Object.freeze({ cellM: 'cellM', regionCellM: 'regionCellM', storeyM: 'storeyM', ctrlK: 'heightCtrlK', octaves: 'reliefOctaves', min: 'surfaceElevationMinM', max: 'surfaceElevationMaxM' });
 const GEN = 'gen';
 const ROLE_WATERBODY = 'roleWaterbody';
+const WORLD_SEED = 'worldSeed';
 // 地点表上读的节与维度（卷五 §4.1.1 :422 gridSpaces；§2.1 classes、terrain、anchorElevationM、waterKind、downstream、boundary）与词表条目字段（卷五 §2.2 terrain reliefM、reliefRough；water flowing；cellclass 各条件）。
 const GRID_SPACES = 'gridSpaces';
 const DIM = Object.freeze({ classes: 'classes', terrain: 'terrain', anchor: 'anchorElevationM', waterKind: 'waterKind', downstream: 'downstream', boundary: 'boundary' });
@@ -45,7 +47,7 @@ const byCodePoint = (/** @type {string} */ a, /** @type {string} */ b) => (a < b
 /** @typedef {{id: string, x: bigint, y: bigint, elev: bigint | null}} ControlPoint */
 /** @typedef {{terrains: readonly string[], waterAny: readonly string[], slope: readonly bigint[] | null, priority: number}} CellClassRule */
 /** @typedef {Readonly<{w: number, root: string, cellF: bigint, sideF: bigint, storeyF: bigint, ctrlK: number, octaves: number, minF: bigint, maxF: bigint, controlPoints: readonly ControlPoint[], terrainOf: (id: string) => string, reliefOf: (terrain: string) => {amp: bigint, rough: bigint}, waterRowOf: (id: string) => string | null, waterKindOf: (id: string) => string | null, upstreamsOf: (id: string) => readonly string[], orderedOf: (id: string) => {xs: Int32Array, ys: Int32Array} | null, cellClasses: readonly (readonly [string, CellClassRule])[]}>} Heightfield */
-/** @typedef {{bake: {heightfield: Heightfield, regions: import('./region-bake.mjs').Regions, placeTree: {ancestorsOf: (id: string) => readonly string[]}}, docData: Parameters<typeof ruleValue>[0], digestCap: {sha256Hex: (data: string, encoding: 'utf8') => string}, P: Readonly<Record<string, Function>>}} HeightEngine */
+/** @typedef {{bake: {heightfield: Heightfield, regions: import('./region-bake.mjs').Regions, placeTree: {ancestorsOf: (id: string) => readonly string[]}}, docData: Parameters<typeof ruleValue>[0], digestCap: {sha256Hex: (data: string, encoding: 'utf8') => string}}} HeightEngine */
 
 /** 规则表里的正整数常数，否则 E-RULES-UNREGISTERED。 @returns {number} */
 function positiveInt(/** @type {Parameters<typeof ruleValue>[0]} */ docData, /** @type {string} */ key) {
@@ -200,13 +202,13 @@ export function heightfieldDigest(engine, hf) {
 
 // ---------- 地表高（卷五 §4.3 规则 8） ----------
 
-/** 本次求值的世界种子与起伏键底（按世界种子各一份；格点噪声只在一次求值内共用一个局部 Map，有无它结果相同）。 @typedef {{engine: HeightEngine, state: object, seed: number, base: string, uniform: ReturnType<typeof keyedUniform>, corners: Map<string, bigint>}} Ctx */
+/** 本次求值的世界种子与起伏键底（按世界种子各一份；格点噪声只在一次求值内共用一个局部 Map，有无它结果相同）。 @typedef {{engine: HeightEngine, seed: number, base: string, uniform: ReturnType<typeof keyedUniform>, corners: Map<string, bigint>}} Ctx */
 
-/** @param {HeightEngine} engine @param {object} state @returns {Ctx} */
-function ctxOf(engine, state) {
-  const seed = Number(readPath(state, engine.P.genesis_worldSeed()));
+/** @param {HeightEngine} engine @returns {Ctx} */
+function ctxOf(engine) {
+  const seed = Number(ruleValue(engine.docData, GEN, WORLD_SEED));
   const base = seedKeyHex('grid', 'grid_relief', engine, seed, engine.bake.heightfield.root, RELIEF_TIME);
-  return { engine, state, seed, base, uniform: keyedUniform(engine), corners: new Map() };
+  return { engine, seed, base, uniform: keyedUniform(engine), corners: new Map() };
 }
 
 /** 第 k 级格点 (gi, gj) 的定点噪声值，映射到 [−1, 1]。 @param {Ctx} ctx @param {bigint} gi @param {bigint} gj @param {number} k @returns {bigint} */
@@ -341,7 +343,7 @@ function bedsOf(ctx) {
   const { engine } = ctx;
   const hf = engine.bake.heightfield;
   return stateMemo(hf, engine, ['waterBeds', ctx.seed], () => {
-    const own = ctxOf(engine, ctx.state);
+    const own = ctxOf(engine);
     return createWaterBeds({
       upstreamsOf: hf.upstreamsOf,
       orderedOf: hf.orderedOf,
@@ -376,8 +378,29 @@ function columnSurface(engine, state, pos) {
   const p = Object(pos);
   const hf = engine.bake.heightfield;
   if (!isObj(pos) || p.w !== hf.w || !Number.isSafeInteger(p.x) || !Number.isSafeInteger(p.y)) return null;
-  const h = heightColumn(ctxOf(engine, state), p.x, p.y);
+  const h = heightColumn(ctxOf(engine), p.x, p.y);
   return h === null ? null : Object.freeze({ heightM: fixedToNumber(h), storey: Number(floorDiv(h, hf.storeyF)) });
+}
+
+/**
+ * groundStoreyAt（卷五 §4.1 规则 11 :496「绝对层偏移 o 的一层落在锚点所在列地表层号 + 1 + o」）：位置那一列的地表层号；建筑足迹烘焙（footprint.mjs）经它落层，
+ * 不再读 anchor.z（S2-G4b1 修改轮二主会话定：落位高度派生）。位置不在格空间里或高度未知为 null。只读烘焙层与世界数据，开局前可调。
+ * @param {HeightEngine} engine @param {unknown} pos @returns {number | null}
+ */
+export function groundStoreyAt(engine, pos) {
+  const s = columnSurface(engine, null, pos);
+  return s === null ? null : s.storey;
+}
+
+/**
+ * 世界种子一致核对：高度场与建筑足迹按 rules.gen.worldSeed 烘焙，开局与读档复演后 state.genesis.worldSeed 须等于它，不等即 E-REPLAY-DIVERGE {bake: 'footprints'}
+ * （菜单选种子的卡把足迹烘焙改为按种子重建之前，种子只此一个来源）。
+ * @param {HeightEngine & {P: Readonly<Record<string, Function>>}} engine @param {object} state
+ */
+export function checkWorldSeed(engine, state) {
+  const inState = readPath(state, engine.P.genesis_worldSeed());
+  const baked = ruleValue(engine.docData, GEN, WORLD_SEED);
+  if (inState !== baked) throw new KernelError('E-REPLAY-DIVERGE', { bake: 'footprints' }, `genesis.worldSeed ${JSON.stringify(inState)} differs from rules.${GEN}.${WORLD_SEED} ${JSON.stringify(baked)} the heightfield and footprints were baked with`);
 }
 
 /**
@@ -444,7 +467,7 @@ export function cellClassAt(engine, state, pos) {
   let slope;
   if (cands.some(([, r]) => r.slope !== null)) {
     const rc = regionCellOf(hf.cellF, hf.sideF, p);
-    slope = slopeOf(ctxOf(engine, state), rc.x, rc.y);
+    slope = slopeOf(ctxOf(engine), rc.x, rc.y);
     if (slope === null) return null;
   }
   let best = null;
