@@ -1,4 +1,4 @@
-// 手写居民转换器（S2-A1，取代 tools/convert-people-hw.mjs；旧文件与 world/people/opening-roster-hw.json 不删，删除走审批闸门）。
+// 手写居民转换器（S2-A1，取代 tools/convert-people-hw.mjs；旧文件与 world/people/opening-roster-hw.json 已删（亮圳 11-28 14:22 批准））。
 // 把旧人物作者数据（world/people/baseline.json、residents.json、households.json）转成三处世界数据，只含代号与数值：
 //   ① person 表作者行（world/ontology/dimensions/person.json rows）：species、sex、culture、birthplace、birthMinute、origin、household、homePlace；
 //   ② org 表家户行（world/ontology/dimensions/org.json rows）：户籍索引里有成员被转、而 org 表还没有作者行的户，照 H-1 格式补；
