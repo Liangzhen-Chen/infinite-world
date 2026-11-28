@@ -1,7 +1,7 @@
 {
   "card": "feat-s2-n1",
-  "phase": "dispatched",
-  "updatedAt": "2026-11-28T13:00:00.000Z",
+  "phase": "pr",
+  "updatedAt": "2026-11-28T18:10:00.000Z",
   "branches": {
     "code": "feat/s2-n1",
     "test": "test/s2-n1",
@@ -16,7 +16,10 @@
       "orca": {
         "worktree": "F:/dnd-worktrees/dnd/n1",
         "session": "ctx_3118b1f58047",
-        "commits": []
+        "commits": [
+          "38bc9ad07",
+          "7386eef2c"
+        ]
       },
       "costUsd": null
     },
@@ -27,17 +30,36 @@
       "orca": {
         "worktree": "F:/dnd-worktrees/dnd/ts-n1",
         "session": "ctx_61411fcaf45b",
-        "commits": []
+        "commits": [
+          "f4fa657c5",
+          "ac8006432",
+          "b89d9b2ef",
+          "d3637dfec"
+        ]
       },
       "costUsd": null
     },
-    "review": []
+    "review": [
+      {
+        "family": "claude-opus",
+        "model": "claude-opus-5-5",
+        "receipt": null,
+        "orca": {
+          "worktree": "F:/dnd-worktrees/dnd/ts-n1",
+          "session": "ctx_8334c170b1c3",
+          "commits": [
+            "27f26ea64"
+          ]
+        },
+        "costUsd": null
+      }
+    ]
   },
   "ci": {
-    "status": null,
-    "runUrl": null
+    "status": "success",
+    "runUrl": "https://github.com/Liangzhen-Chen/infinite-world/actions/runs/46162618488"
   },
   "failCount": 0,
   "blocker": null,
-  "nextAction": "写码 feat/s2-n1 与出题 test/s2-n1 并行；写码交卷后推 ci-run/s2-n1-1 云上全量，再派 Opus 审卡"
+  "nextAction": "PR feat/s2-n1→master 走 CI，main 绿即合（合入说明 卡分支：feat/s2-n1）；须与 S2-N2 相邻合入（亮圳 11-28 13:15）；合后删 n1、ts-n1 工作树目录并报李白"
 }
