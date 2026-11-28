@@ -1,0 +1,63 @@
+{
+  "card": "feat-s2-r1a",
+  "phase": "pr",
+  "updatedAt": "2026-11-28T15:00:00.000Z",
+  "branches": {
+    "code": "feat/s2-r1a",
+    "test": "test/s2-r1a",
+    "pr": "feat/s2-r1a"
+  },
+  "pr": null,
+  "parties": {
+    "code": {
+      "family": "claude-sonnet",
+      "model": "claude-sonnet-5-5",
+      "receipt": null,
+      "orca": {
+        "worktree": "F:/dnd-worktrees/dnd/r1a",
+        "session": "ctx_9e5c70a57629",
+        "commits": [
+          "70db515cb"
+        ]
+      },
+      "costUsd": null
+    },
+    "test": {
+      "family": "claude-haiku",
+      "model": "claude-haiku-5-5",
+      "receipt": null,
+      "orca": {
+        "worktree": "F:/dnd-worktrees/dnd/ts-r1a",
+        "session": "ctx_4c677d8a7551",
+        "commits": [
+          "6b6fbcc13",
+          "375cc4e52"
+        ]
+      },
+      "costUsd": null
+    },
+    "review": [
+      {
+        "family": "claude-opus",
+        "model": "claude-opus-5-5",
+        "receipt": null,
+        "orca": {
+          "worktree": "F:/dnd-worktrees/dnd/ts-r1a",
+          "session": "ctx_7469ce7466d7",
+          "commits": [
+            "1bd7d3a85",
+            "097e64c54"
+          ]
+        },
+        "costUsd": null
+      }
+    ]
+  },
+  "ci": {
+    "status": "success",
+    "runUrl": "https://github.com/Liangzhen-Chen/infinite-world/actions/runs/46153106034"
+  },
+  "failCount": 0,
+  "blocker": null,
+  "nextAction": "PR feat/s2-r1a→master 走 CI，main 绿即合（合入说明 卡分支：feat/s2-r1a）；合后删 r1a、ts-r1a 工作树目录（不删分支）并报李白提交号"
+}
