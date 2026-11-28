@@ -17,6 +17,8 @@ import { zoneAt, landCell } from '../../server-plugin/rules/place/zone.mjs';
 import { placeSubject } from '../../server-plugin/rules/travel/position.mjs';
 import { controlledEntities } from '../../server-plugin/rules/social/control.mjs';
 import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
+// 区域足迹烘焙产物（S2-G4a：mountKernel 的 caps.bakes 必填，同 index.mjs#capsOf 读 world/bake/grid-w0.json）。
+const BAKES = Object.freeze({ grid: JSON.parse(readFileSync(new URL('../../world/bake/grid-w0.json', import.meta.url), 'utf8')) });
 
 const W = new URL('../../world/', import.meta.url);
 const json = (rel) => JSON.parse(readFileSync(new URL(rel, W), 'utf8'));
@@ -48,7 +50,7 @@ function rawWorld() {
     actionDocs: readdirSync(acts).filter((f) => f.endsWith('.json')).sort().map((f) => JSON.parse(readFileSync(new URL(f, acts), 'utf8'))),
   };
 }
-const caps = (tag, extra = {}) => ({ digestCap: createDigestCap(), saveRoot: pathToFileURL(join(testTempRoot(tag), '/')), sources: [{ path: 'x.mjs', text: '' }], modifierSources: Object.freeze([]), ...extra });
+const caps = (tag, extra = {}) => ({ digestCap: createDigestCap(), saveRoot: pathToFileURL(join(testTempRoot(tag), '/')), sources: [{ path: 'x.mjs', text: '' }], modifierSources: Object.freeze([]), bakes: BAKES, ...extra });
 const code = (c) => (e) => e.code === c;
 const placeDoc = (raw) => raw.dimensionDocs.find((d) => d.kind === 'place');
 // 一行的有效值（生成节叠在实体行上，卷二 :169）。
@@ -109,14 +111,16 @@ test('2 建筑足迹 = 外包盒按卷十九规则 7 旋转：世界数据里每
   assert.deepEqual(keys(g2.engine.bake.footprints.cellsOf(id)), want.sort());
 });
 
-test('3 zoneAt：建筑足迹内的格给该建筑；格不在任何建筑里、不是格、别的格空间给 null（区域足迹未建，Q3 甲）', () => {
+test('3 zoneAt：建筑足迹内的格给该建筑；同一列建筑外的格给该区格归属的区域行（S2-G4a 区域足迹已建，前提失效改）；不是格、别的格空间给 null', () => {
   const raw = rawWorld();
   const g = mountKernel(clone(raw), caps('s2p-zone-'));
   const id = Object.keys(placeDoc(raw).rows).find((x) => isBuilding(raw, x));
   const c = g.engine.bake.footprints.cellsOf(id)[0];
   assert.equal(zoneAt(g.engine, g.state, c), id);
   assert.equal(zoneAt(g.engine, g.state, { ...c, coarse: true }), id);
-  assert.equal(zoneAt(g.engine, g.state, { ...c, z: c.z + 1000 }), null);
+  const region = g.engine.bake.regions.ownerAt(c);
+  assert.notEqual(region, null);
+  assert.equal(zoneAt(g.engine, g.state, { ...c, z: c.z + 1000 }), region);
   assert.equal(zoneAt(g.engine, g.state, { ...c, w: c.w + 1 }), null);
   assert.equal(zoneAt(g.engine, g.state, null), null);
   assert.equal(zoneAt(g.engine, g.state, { w: 0, x: 0.5, y: 0, z: 0 }), null);

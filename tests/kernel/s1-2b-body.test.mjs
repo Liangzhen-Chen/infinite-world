@@ -13,6 +13,8 @@ import { mountKernel } from '../../server-plugin/rules/load/mount.mjs';
 import { mergeOwners, shardDirOf } from '../../server-plugin/rules/load/registry-shards.mjs';
 import { presentEntries, modifiedWith } from '../../server-plugin/kernel/dimensions.mjs';
 import { createDigestCap } from '../../server-plugin/textcore/digest.mjs';
+// 区域足迹烘焙产物（S2-G4a：mountKernel 的 caps.bakes 必填，同 index.mjs#capsOf 读 world/bake/grid-w0.json）。
+const BAKES = Object.freeze({ grid: JSON.parse(readFileSync(new URL('../../world/bake/grid-w0.json', import.meta.url), 'utf8')) });
 
 const code = (c) => (e) => /** @type {any} */ (e).code === c;
 const ONT = new URL('../../world/ontology/', import.meta.url);
@@ -47,7 +49,7 @@ function rawWorld() {
     unitsDoc: json('dimensions/_units.json'),
   };
 }
-const caps = (dir) => ({ digestCap: createDigestCap(), saveRoot: pathToFileURL(join(dir, '/')), sources: [{ path: 'x.mjs', text: '' }], modifierSources: Object.freeze([]) });
+const caps = (dir) => ({ digestCap: createDigestCap(), saveRoot: pathToFileURL(join(dir, '/')), sources: [{ path: 'x.mjs', text: '' }], modifierSources: Object.freeze([]), bakes: BAKES });
 const mount = (raw) => mountKernel(raw, caps(testTempRoot('s1-2b')));
 const docOf = (raw, kind) => raw.dimensionDocs.find((d) => d.kind === kind);
 

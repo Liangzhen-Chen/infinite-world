@@ -1,0 +1,379 @@
+// 区域足迹的离线划分（卷五 §4.1 规则 10 :490–:494；S2-G4a 草案 §2.3、§4.1，主会话 Q1 甲）。
+// 重写自旧零件 legacy-server 的 kernel/footprint.mjs 区域划分段（划分逻辑照搬：作者 boundary 先占格、coord 种子多源同步生长、剩余归父行）；
+// 旧实现把全图归属常驻在一个按区格下标的 Int32Array 里、开局现划（约 7 s、745 MB），本文件只在离线工具（tools/bake/build-grid.mjs）里跑，
+// 划完即按行游程编码（[y, xStart, len, rowIdx]）交工具写成随仓库提交的产物；运行期只读产物（region-bake.mjs），不调 planRegions。
+// regionInputOf 与 regionInputDigest 是运行期与工具共用的「划分输入」及其摘要：产物头记的 inputDigest 由它们算，开局只核它（同一判断一处）。
+// 全程整数（区格序号整数，米经 det-math 定点 BigInt，除法向下取整）；常数只来自规则表 rules.grid 与格空间表 gridSpaces；不认任何地点 id。
+
+import { canonical } from '../../kernel/storage.mjs';
+import { fixedUnits, fixedMultiply } from '../../kernel/det-math.mjs';
+import { ruleValue } from '../load/registry.mjs';
+import { NEIGHBORS_4 } from './grid-geom.mjs';
+import { isRegionFootprint } from './footprint-kind.mjs';
+
+// 划分算法版本号（产物头 algoVersion）：改划分算法或输入形状即加一，旧产物随之失配、须重烘。
+export const REGION_PLAN_VERSION = 1;
+
+// 规则表代号与键（world/rules/tables/grid.json regionCellM；worldgen.json 三种非区域足迹的组件类句柄，卷五 §4.1 规则 2）。
+const GRID = 'grid';
+const REGION_CELL_M = 'regionCellM';
+const GEN = 'gen';
+const ROLES = Object.freeze({ facility: 'roleFacility', zone: 'roleZone', volume: 'roleVolume' });
+// 地点表上读的节与维度（卷五 §4.1.1 :422 gridSpaces；§2.1 :96–:98 coord、targetAreaM2、boundary；:143 waterKind；词表 water 条目 flowing，§4.1 规则 10 流水水体）。
+const GRID_SPACES = 'gridSpaces';
+const DIM = Object.freeze({ classes: 'classes', coord: 'coord', targetAreaM2: 'targetAreaM2', boundary: 'boundary', waterKind: 'waterKind' });
+const FLOWING = 'flowing';
+const NONE = -1; // 归属数组里「没有行」的值
+
+const byCodePoint = (/** @type {string} */ a, /** @type {string} */ b) => (a < b ? -1 : a > b ? 1 : 0);
+const isObj = (/** @type {unknown} */ v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const isInt = (/** @type {unknown} */ v) => Number.isSafeInteger(v);
+
+/** @typedef {{x0: number, y0: number, cellsX: number, cellsY: number}} Box 外包框（区格序号，左下角与边长） */
+/** @typedef {{w: number, root: string, box: Box}} SpaceInput */
+/** @typedef {{id: string, parent: string | null, coord: unknown, targetAreaM2: unknown, boundary: unknown, flowing: boolean}} RowInput */
+/** @typedef {{algoVersion: number, regionCellM: number, spaces: SpaceInput[], rows: RowInput[]}} RegionInput */
+/** @typedef {{w: number, box: Box, rows: string[], runs: number[][]}} SpacePlan 一格空间的划分结果：rows 为行序号 → id，runs 为 [y, xStart, len, rowIdx]（按 y、xStart 升序） */
+
+/**
+ * 划分输入（运行期与工具共用；摘要即产物头的 inputDigest）：格空间表各行，与从各格空间根沿包含树向下、足迹种类为区域的各行（层根自开格空间的行不算子行）；
+ * 每行只取划分读的量（parent、coord、targetAreaM2、boundary、所指水体类是否流水）。行按「根先、再按 id 码点序逐层向下」排，与容器次序无关。
+ * @param {{tables: Map<string, unknown>}} registry @param {Parameters<typeof ruleValue>[0] & {vocabDoc?: unknown}} docData
+ * @param {{kind: string, childrenOf: ReadonlyMap<string, readonly string[]>, ancestorsOf: (id: string) => readonly string[]}} placeTree
+ * @returns {RegionInput}
+ */
+export function regionInputOf(registry, docData, placeTree) {
+  const doc = Object(registry.tables.get(placeTree.kind));
+  const rows = isObj(doc.rows) ? doc.rows : {};
+  const spacesRaw = Array.isArray(doc[GRID_SPACES]) ? doc[GRID_SPACES] : [];
+  const roles = { facility: String(ruleValue(docData, GEN, ROLES.facility)), zone: String(ruleValue(docData, GEN, ROLES.zone)), volume: String(ruleValue(docData, GEN, ROLES.volume)) };
+  const waterVocab = Object(Object(doc.dimensions)[DIM.waterKind]).vocab;
+  const waterEntries = Object(Object(Object(Object(docData.vocabDoc).families)[waterVocab]).entries);
+  const classesOf = (/** @type {string} */ id) => new Set(Array.isArray(Object(rows[id])[DIM.classes]) ? rows[id][DIM.classes].map(String) : []);
+  const spaces = spacesRaw.map((s) => { const o = Object(s); const b = Object(o.box); return { w: o.w, root: o.root, box: { x0: b.x0, y0: b.y0, cellsX: b.cellsX, cellsY: b.cellsY } }; })
+    .sort((a, b) => Number(a.w) - Number(b.w));
+  const roots = new Set(spaces.map((s) => s.root));
+  /** @type {RowInput[]} */
+  const out = [];
+  const field = (/** @type {Record<string, unknown>} */ row, /** @type {string} */ k) => (Object.hasOwn(row, k) && row[k] !== undefined ? row[k] : null);
+  const visit = (/** @type {string} */ id, /** @type {string | null} */ parent) => {
+    const row = Object(rows[id]);
+    const kindRow = waterEntries[String(row[DIM.waterKind])];
+    out.push({ id, parent, coord: field(row, DIM.coord), targetAreaM2: field(row, DIM.targetAreaM2), boundary: field(row, DIM.boundary), flowing: Object(kindRow)[FLOWING] === true });
+    for (const c of placeTree.childrenOf.get(id) || []) {
+      if (roots.has(c)) continue;
+      if (!isRegionFootprint(classesOf(c), placeTree.ancestorsOf(c).map(classesOf), roles)) continue;
+      visit(c, id);
+    }
+  };
+  for (const s of spaces) if (typeof s.root === 'string' && Object.hasOwn(rows, s.root)) visit(s.root, null);
+  return { algoVersion: REGION_PLAN_VERSION, regionCellM: Number(ruleValue(docData, GRID, REGION_CELL_M)), spaces, rows: out };
+}
+
+/**
+ * 划分输入的摘要（产物头 inputDigest；kernel/storage.mjs#canonical 规范序列化后交装配层注入的摘要能力）。
+ * @param {{sha256Hex: (data: string, encoding: 'utf8') => string}} digestCap @param {RegionInput} input @returns {string}
+ */
+export const regionInputDigest = (digestCap, input) => digestCap.sha256Hex(canonical(input), 'utf8');
+
+// ---------- 整数小工具与 boundary 写法 ----------
+
+// 向下取整的整数除法（b > 0）；BigInt 的 / 向零截断，负数要修正。
+function floorDiv(/** @type {bigint} */ a, /** @type {bigint} */ b) {
+  const q = a / b;
+  return a % b !== 0n && a < 0n ? q - 1n : q;
+}
+const ceilDiv = (/** @type {bigint} */ a, /** @type {bigint} */ b) => (a + b - 1n) / b; // a、b 皆正
+
+/** boundary 矩形写法的一项：{x0, x1, y0, y1} 全是整数，左闭右开且非空。 @param {unknown} v @returns {boolean} */
+const isRectEntry = (v) => { const r = Object(v); return isObj(v) && isInt(r.x0) && isInt(r.x1) && isInt(r.y0) && isInt(r.y1) && r.x0 < r.x1 && r.y0 < r.y1 && !('x' in r) && !('y' in r); };
+/** boundary 逐格写法的一项：{x, y} 全是整数。 @param {unknown} v @returns {boolean} */
+const isCellEntry = (v) => { const c = Object(v); return isObj(v) && isInt(c.x) && isInt(c.y) && !('x0' in c) && !('x1' in c) && !('y0' in c) && !('y1' in c); };
+const BOUNDARY_ENTRY_DETAIL = 'boundary entries are all cells {x, y} or all rects {x0, x1, y0, y1} of integers (x0 < x1, y0 < y1)';
+
+/** 矩形之并是否四邻连通（卷五 :491）：两个矩形相交或有一段公共边即相连。 @param {{x0: number, x1: number, y0: number, y1: number}[]} rs @returns {boolean} */
+function rectsConnected(rs) {
+  const parent = rs.map((_, i) => i);
+  const find = (/** @type {number} */ i) => { let r = i; while (parent[r] !== r) r = parent[r]; return r; };
+  const touch = (/** @type {typeof rs[0]} */ a, /** @type {typeof rs[0]} */ b) => (a.x0 < b.x1 && b.x0 < a.x1 && a.y0 <= b.y1 && b.y0 <= a.y1)
+    || (a.y0 < b.y1 && b.y0 < a.y1 && a.x0 <= b.x1 && b.x0 <= a.x1);
+  for (let i = 0; i < rs.length; i += 1) for (let j = i + 1; j < rs.length; j += 1) if (touch(rs[i], rs[j])) parent[find(i)] = find(j);
+  return rs.every((_, i) => find(i) === find(0));
+}
+
+// 二叉最小堆（类型化数组）：元素是打包整数 d2 × 区格数 + 次序号（次序号 = (x − x0) × cellsY + (y − y0)，即按 (x, y) 字典序的区格序），
+// 按整数大小小者先出，等价于按 (到种子距离平方, x, y) 字典序；打包值须落在 2⁵³ 内（planRegions 入口核外包框，超限拒收）。空堆 pop 得 −1。
+class PackedHeap {
+  constructor() { this.a = new Float64Array(1); this.n = 0; }
+  /** @param {number} v */
+  push(v) {
+    let a = this.a;
+    if (this.n === a.length) { const b = new Float64Array(a.length + a.length); b.set(a); this.a = b; a = b; }
+    let i = this.n;
+    this.n += 1;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (a[p] <= v) break;
+      a[i] = a[p];
+      i = p;
+    }
+    a[i] = v;
+  }
+  /** @returns {number} */
+  pop() {
+    if (this.n === 0) return NONE;
+    const a = this.a;
+    const top = a[0];
+    this.n -= 1;
+    const n = this.n;
+    if (n > 0) {
+      const v = a[n];
+      let i = 0;
+      for (;;) {
+        let c = i + i + 1;
+        if (c >= n) break;
+        if (c + 1 < n && a[c + 1] < a[c]) c += 1;
+        if (a[c] >= v) break;
+        a[i] = a[c];
+        i = c;
+      }
+      a[i] = v;
+    }
+    return top;
+  }
+}
+
+// ---------- 区域足迹划分（卷五 §4.1 规则 10） ----------
+
+/**
+ * 区域足迹划分（离线；卷五 §4.1 规则 10）。每个格空间：根行占外包框全部区格；每个行的足迹定后，在它的区格里为它的区域足迹子行划格：
+ * 作者 boundary 非空者先占格（逐格或矩形之并，须在父足迹内、与兄弟不相交、四邻连通；流水水体只许逐格且表序前缀连通）；
+ * 其余子行以 coord 所在区格为种子，目标格数 = ceil(targetAreaM2 ÷ regionCellM²)，没有 targetAreaM2 的平分「父格数 − 覆盖格数 − 有目标者目标之和」（非正时各取 1 格）；
+ * 多源同步生长：每一轮按子行 id 码点序，每个未达目标的子行从自己当前足迹的四邻里取一个尚未被占的父足迹区格（离种子直线最近，并列取区格序号 (x, y) 字典序最小），
+ * 直到全部达标或无格可取；剩下的区格归父行自己。违规不抛，记进 errors（该行及后代不划格）；有 errors 的结果工具拒写产物。
+ * 一格的归属是它所在足迹里最深的一行；结果按行游程编码（未归任何行的格不出现）。须先装好定点常数（det-math installFixedConstants）。
+ * @param {RegionInput} input regionInputOf 的结果 @returns {{spaces: SpacePlan[], errors: {code: string, id: string, detail: string}[]}}
+ */
+export function planRegions(input) {
+  /** @type {{code: string, id: string, detail: string}[]} */
+  const errors = [];
+  const err = (/** @type {string} */ code, /** @type {string} */ id, /** @type {string} */ detail) => { errors.push({ code, id, detail }); };
+  const sideF = fixedUnits(input.regionCellM);
+  const cellAreaF = fixedMultiply(sideF, sideF);
+  const rowOf = new Map(input.rows.map((r) => [r.id, r]));
+  /** @type {Map<string, string[]>} */
+  const kids = new Map();
+  for (const r of input.rows) {
+    if (r.parent === null) continue;
+    const list = kids.get(r.parent);
+    if (list === undefined) kids.set(r.parent, [r.id]); else list.push(r.id);
+  }
+  for (const list of kids.values()) list.sort(byCodePoint);
+  /** @type {SpacePlan[]} */
+  const spaces = [];
+  for (const sp of input.spaces) {
+    const box = sp.box;
+    if (!rowOf.has(sp.root)) { err('E-DIM-REF-MISSING', String(sp.root), `grid space ${sp.w} root is not a region-footprint row`); continue; }
+    const okBox = [box.x0, box.y0, box.cellsX, box.cellsY].every(isInt) && box.cellsX >= 1 && box.cellsY >= 1;
+    const total = okBox ? box.cellsX * box.cellsY : 0;
+    const maxD2 = (box.cellsX - 1) * (box.cellsX - 1) + (box.cellsY - 1) * (box.cellsY - 1);
+    // 生长堆的打包键 = 到种子的距离平方 × 区格数 + 次序号，须是安全整数；外包框大到装不下即拒收（不降级、不静默放过）。
+    if (!okBox || !isInt(total) || !isInt((maxD2 + 1) * total)) { err('E-DIM-DOMAIN-RANGE', sp.root, `grid space ${sp.w} box must be integers and small enough for the partition heap keys (squared distance x cell count within 2^53)`); continue; }
+    /** @type {string[]} */
+    const ids = [sp.root];
+    const plan = { box, total, ids, owner: new Int32Array(total) };
+    plan.owner.fill(0);
+    settle(plan, sp.root, 0, total);
+    spaces.push({ w: sp.w, box: { ...box }, rows: plan.ids, runs: encodeRuns(plan) });
+  }
+  return { spaces, errors };
+
+  /**
+   * 一行的足迹已定（它的格在 owner 里已盖成它），给它的区域足迹子行划格，再逐个递归。
+   * @param {{box: Box, total: number, ids: string[], owner: Int32Array}} plan @param {string} id @param {number} me @param {number} size
+   */
+  function settle(plan, id, me, size) {
+    const children = kids.get(id) || [];
+    if (children.length === 0) return;
+    const sizes = partition(plan, id, me, size, children);
+    for (const [c, idx] of sizes.idx) if (Number(sizes.count.get(c)) > 0) settle(plan, c, idx, Number(sizes.count.get(c)));
+  }
+
+  /**
+   * 给父行（下标 parentIndex）的子行划格；owner 立即盖章（父足迹成员 ⇔ owner 仍是父行）。返回各子行的下标与格数。
+   * @param {{box: Box, total: number, ids: string[], owner: Int32Array}} plan @param {string} parentId @param {number} parentIndex @param {number} parentSize @param {string[]} children
+   */
+  function partition(plan, parentId, parentIndex, parentSize, children) {
+    const { box, owner, total } = plan;
+    const { x0, y0, cellsX, cellsY } = box;
+    const inBox = (/** @type {number} */ x, /** @type {number} */ y) => x >= x0 && x < x0 + cellsX && y >= y0 && y < y0 + cellsY;
+    const keyOf = (/** @type {number} */ x, /** @type {number} */ y) => (y - y0) * cellsX + (x - x0);
+    /** @type {Map<string, number>} */
+    const idx = new Map();
+    /** @type {Map<string, number>} */
+    const count = new Map();
+    for (const c of children) { idx.set(c, plan.ids.length); plan.ids.push(c); count.set(c, 0); }
+    const childIdx = new Set(idx.values());
+    const boundaryOf = (/** @type {string} */ c) => Object(rowOf.get(c)).boundary;
+    const bounded = children.filter((c) => Array.isArray(boundaryOf(c)) && boundaryOf(c).length > 0);
+    const boundedIdx = new Set(bounded.map((c) => idx.get(c)));
+    const derived = children.filter((c) => !bounded.includes(c));
+    let coverCount = 0;
+    // 作者覆盖（卷五 :491）：须在父足迹内、与兄弟不相交、四邻连通；先于派生划分占格。
+    for (const id of bounded) {
+      const me = Number(idx.get(id));
+      const entries = boundaryOf(id);
+      const rectMode = entries.every(isRectEntry);
+      if (!rectMode && !entries.every(isCellEntry)) { err('E-DIM-STRUCT-FIELD', id, BOUNDARY_ENTRY_DETAIL); continue; }
+      if (rectMode && Object(rowOf.get(id)).flowing === true) { err('E-DIM-STRUCT-FIELD', id, 'a flowing water body writes boundary as cells in flow order, never as rects'); continue; }
+      /** @type {number[]} */
+      const order = []; // 逐格写法的表序（流水水体的流向序）
+      const claim = (/** @type {number} */ x, /** @type {number} */ y) => {
+        const k = inBox(x, y) ? keyOf(x, y) : NONE;
+        const o = k === NONE ? NONE : owner[k];
+        if (k === NONE || (o !== parentIndex && !boundedIdx.has(o))) { err('E-GRID-FOOTPRINT-OUTSIDE-PARENT', id, `boundary cell (${x},${y}) is outside parent ${parentId}`); return false; }
+        if (o === me && rectMode) return true; // 矩形之并里几个矩形盖到同一格：同一集合，不算相交
+        if (o !== parentIndex) { err('E-GRID-SIBLING-OVERLAP', id, `boundary cell (${x},${y}) overlaps a sibling boundary`); return false; }
+        owner[k] = me;
+        order.push(k);
+        coverCount += 1;
+        count.set(id, Number(count.get(id)) + 1);
+        return true;
+      };
+      let bad = false;
+      if (rectMode) {
+        for (const r of entries) for (let y = r.y0; y < r.y1 && !bad; y += 1) for (let x = r.x0; x < r.x1; x += 1) if (!claim(x, y)) { bad = true; break; }
+        if (!bad && !rectsConnected(entries)) err('E-DIM-DOMAIN-RANGE', id, 'boundary rects are not 4-connected');
+      } else {
+        for (const c of entries) if (!claim(c.x, c.y)) bad = true;
+        if (!bad && !connected(order, box)) err('E-DIM-DOMAIN-RANGE', id, 'boundary cells are not 4-connected');
+        // 流水水体（卷五 :494，按 flowing 判，不按 id 或水体类代号）：首格之外每格都与表序里排在它前面的某一格四邻相接（前缀连通）。
+        if (!bad && Object(rowOf.get(id)).flowing === true) {
+          const seen = new Set();
+          for (let i = 0; i < order.length; i += 1) {
+            const x = x0 + (order[i] % cellsX);
+            const y = y0 + (order[i] - (order[i] % cellsX)) / cellsX;
+            if (i > 0 && !NEIGHBORS_4.some(([dx, dy]) => inBox(x + dx, y + dy) && seen.has(keyOf(x + dx, y + dy)))) { err('E-GRID-WATER-BAND', id, `boundary cell (${x},${y}) at table order ${i} touches none of the cells before it`); break; }
+            seen.add(order[i]);
+          }
+        }
+      }
+    }
+    // 种子：coord 所在区格（卷五 :493 校验：在父足迹内、不在覆盖区内、同父两个种子不同格）。
+    /** @type {Map<string, {x: number, y: number}>} */
+    const seedOf = new Map();
+    for (const id of derived) {
+      const c = Object(rowOf.get(id)).coord;
+      if (!isObj(c) || typeof c.x !== 'number' || typeof c.y !== 'number') { err('E-DIM-REQUIRED-MISSING', id, 'region footprint row needs coord (seed point)'); continue; }
+      const sx = Number(floorDiv(fixedUnits(c.x), sideF));
+      const sy = Number(floorDiv(fixedUnits(c.y), sideF));
+      const k = inBox(sx, sy) ? keyOf(sx, sy) : NONE;
+      const o = k === NONE ? NONE : owner[k];
+      if (k === NONE || (o !== parentIndex && !childIdx.has(o))) { err('E-GRID-FOOTPRINT-OUTSIDE-PARENT', id, `seed cell (${sx},${sy}) is outside parent ${parentId}`); continue; }
+      if (boundedIdx.has(o)) { err('E-GRID-SIBLING-OVERLAP', id, `seed cell (${sx},${sy}) lies in a sibling boundary`); continue; }
+      if (o !== parentIndex) { err('E-GRID-SEED-SAME-CELL', id, `seed cell (${sx},${sy}) is also the seed of ${plan.ids[o]}`); continue; }
+      owner[k] = Number(idx.get(id));
+      count.set(id, 1);
+      seedOf.set(id, { x: sx, y: sy });
+    }
+    // 目标格数。
+    /** @type {Map<string, bigint>} */
+    const targets = new Map();
+    const noTarget = derived.filter((id) => typeof Object(rowOf.get(id)).targetAreaM2 !== 'number');
+    let targetSum = 0n;
+    for (const id of derived) {
+      const t = Object(rowOf.get(id)).targetAreaM2;
+      if (typeof t !== 'number') continue;
+      const n = ceilDiv(fixedUnits(t), cellAreaF);
+      targets.set(id, n > 0n ? n : 1n);
+      targetSum += n > 0n ? n : 1n;
+    }
+    const remaining = BigInt(parentSize) - BigInt(coverCount) - targetSum;
+    for (const id of noTarget) {
+      const share = remaining > 0n ? remaining / BigInt(noTarget.length) : 1n;
+      targets.set(id, share > 0n ? share : 1n);
+    }
+    // 多源同步生长。堆里同一格可能被同一生长者从不同邻格各推一次（键相同），出堆时已被占的一律跳过，结果与只推一次相同。
+    /** @type {{id: string, sx: number, sy: number, me: number, heap: PackedHeap, target: bigint}[]} */
+    const growers = [];
+    for (const id of derived) {
+      const s = seedOf.get(id);
+      const target = targets.get(id);
+      if (s !== undefined && target !== undefined) growers.push({ id, sx: s.x, sy: s.y, me: Number(idx.get(id)), heap: new PackedHeap(), target });
+    }
+    const queueNeighbors = (/** @type {typeof growers[0]} */ g, /** @type {number} */ x, /** @type {number} */ y) => {
+      for (const [dx, dy] of NEIGHBORS_4) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (!inBox(nx, ny) || owner[keyOf(nx, ny)] !== parentIndex) continue;
+        g.heap.push(((nx - g.sx) * (nx - g.sx) + (ny - g.sy) * (ny - g.sy)) * total + (nx - x0) * cellsY + (ny - y0));
+      }
+    };
+    for (const g of growers) queueNeighbors(g, g.sx, g.sy);
+    for (let moved = true; moved;) {
+      moved = false;
+      for (const g of growers) {
+        if (BigInt(Number(count.get(g.id))) >= g.target) continue;
+        for (let top = g.heap.pop(); top !== NONE; top = g.heap.pop()) {
+          const m = top % total;
+          const x = x0 + (m - (m % cellsY)) / cellsY;
+          const y = y0 + (m % cellsY);
+          const k = keyOf(x, y);
+          if (owner[k] !== parentIndex) continue;
+          owner[k] = g.me;
+          count.set(g.id, Number(count.get(g.id)) + 1);
+          queueNeighbors(g, x, y);
+          moved = true;
+          break;
+        }
+      }
+    }
+    return { idx, count };
+  }
+}
+
+/**
+ * 一组区格下标是否四邻连通（作者逐格 boundary 的校验）。
+ * @param {number[]} keys @param {Box} box @returns {boolean}
+ */
+function connected(keys, box) {
+  if (keys.length === 0) return true;
+  const set = new Set(keys);
+  const seen = new Set([keys[0]]);
+  const stack = [keys[0]];
+  while (stack.length > 0) {
+    const k = Number(stack.pop());
+    const x = k % box.cellsX;
+    const y = (k - x) / box.cellsX;
+    for (const [dx, dy] of NEIGHBORS_4) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (nx < 0 || nx >= box.cellsX || ny < 0 || ny >= box.cellsY) continue;
+      const nk = ny * box.cellsX + nx;
+      if (set.has(nk) && !seen.has(nk)) { seen.add(nk); stack.push(nk); }
+    }
+  }
+  return seen.size === set.size;
+}
+
+/**
+ * 归属数组 → 行游程 [y, xStart, len, rowIdx]（按 y、xStart 升序；x、y 为区格序号；未归任何行的格不出现）。
+ * @param {{box: Box, owner: Int32Array}} plan @returns {number[][]}
+ */
+function encodeRuns(plan) {
+  const { box, owner } = plan;
+  /** @type {number[][]} */
+  const runs = [];
+  for (let j = 0; j < box.cellsY; j += 1) {
+    const base = j * box.cellsX;
+    let i = 0;
+    while (i < box.cellsX) {
+      const o = owner[base + i];
+      let e = i + 1;
+      while (e < box.cellsX && owner[base + e] === o) e += 1;
+      if (o !== NONE) runs.push([box.y0 + j, box.x0 + i, e - i, o]);
+      i = e;
+    }
+  }
+  return runs;
+}

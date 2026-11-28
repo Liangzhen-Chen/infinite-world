@@ -327933,6 +327933,7 @@
    "downstream": null,
    "liquid": "mat_seawater",
    "parent": "loc_world",
+   "terrain": "terrain_sea",
    "waterKind": "water_sea"
   },
   "loc_water_sea_south": {
@@ -327963,6 +327964,7 @@
    "downstream": null,
    "liquid": "mat_seawater",
    "parent": "loc_world",
+   "terrain": "terrain_sea",
    "waterKind": "water_sea"
   },
   "loc_water_sea_west": {
@@ -328017,6 +328019,7 @@
    "downstream": null,
    "liquid": "mat_seawater",
    "parent": "loc_world",
+   "terrain": "terrain_sea",
    "waterKind": "water_sea"
   },
   "loc_wild_beiling": {
