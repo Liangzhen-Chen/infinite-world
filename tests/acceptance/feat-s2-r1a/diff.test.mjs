@@ -1,17 +1,14 @@
 // S2-R1a 一次性对比（与旧提交比）：旧数据逐项不变，只许新增字段或新增行。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-r1a。
-// 「旧」固定为基线提交 BASE_COMMIT（origin/master c4ce35c4c）；「改后」固定为写码合入后的提交，由环境变量 S2R1A_AFTER_COMMIT 传入（读 git 提交，不读工作区）。
-// 未设置该变量时本文件红，并说明缺什么（写码合入后回填提交号再跑）。
+// 「旧」固定为基线提交 BASE_COMMIT（origin/master c4ce35c4c）；「改后」固定为写码提交 70db515cb（写死在本文件，读 git 提交，不读工作区）。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import * as S from './support.mjs';
 
 after(S.cleanup);
 
-const AFTER = process.env.S2R1A_AFTER_COMMIT;
-const need = () => {
-  assert.ok(AFTER && /^[0-9a-f]{7,40}$/.test(AFTER), '一次性对比需要环境变量 S2R1A_AFTER_COMMIT（写码合入后的固定提交号）；未设置即无改后可读');
-  return AFTER;
-};
+// 改后固定提交：写码合入 feat/s2-r1a 的提交（写死，不读环境变量；先例 e5cb05269）。
+const AFTER = '70db515cb';
+const need = () => AFTER;
 const oldDoc = (rel) => JSON.parse(S.gitShow(S.BASE_COMMIT, rel));
 const newDoc = (rel) => JSON.parse(S.gitShow(need(), rel));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
