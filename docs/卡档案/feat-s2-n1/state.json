@@ -1,7 +1,7 @@
 {
   "card": "feat-s2-n1",
-  "phase": "pr",
-  "updatedAt": "2026-11-28T22:20:00.000Z",
+  "phase": "review_r3",
+  "updatedAt": "2026-11-28T23:10:00.000Z",
   "branches": {
     "code": "feat/s2-n1",
     "test": "test/s2-n1",
@@ -21,7 +21,8 @@
           "7386eef2c",
           "3d63a3836",
           "f3dd69537",
-          "2d00cd129"
+          "2d00cd129",
+          "3ca531f37"
         ]
       },
       "costUsd": null
@@ -74,6 +75,6 @@
     "runUrl": "https://github.com/Liangzhen-Chen/infinite-world/actions/runs/46162618488"
   },
   "failCount": 1,
-  "blocker": "李白 11-28 22:05 裁甲：N1 不合，先插 S2-HH（家户日耗结算、名册钱物落家户、户主终止最小转交），N1、S2-HH、N2 相邻合入；death 6c 红因户主渴死时 hk_household_head ho_succeed 处置未建",
-  "nextAction": "等 S2-HH 合入后再同步 master（含 A1 651a7984a、M1a bfa17d0b0）、重跑 death 6c，推 feat/s2-n1 走 PR #59"
+  "blocker": null,
+  "nextAction": "推 ci-run/s2-n1-<n> 云上全量；派第三轮 API 干净复核（户主转交修改轮三 3ca531f37）；可合后同步 origin/master 推 feat/s2-n1 更新 PR #59，CI main 绿即合（合入说明 卡分支：feat/s2-n1）；之后 HH1/HH2 相邻合"
 }
