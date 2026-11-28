@@ -58,8 +58,13 @@ test('N-3 domains.mjs 存在且只用静态 import（无 import( 动态导入）
   // 裁定丁（主会话 11-27）：装配期核对是固定断言、按名直调，lifecycle 域没有登记项，不要求它出现在清单里。
   // 收紧的断言：清单里每个域都至少交一项登记；body 必须在列。
   assert.ok(DOMAINS.some((d) => d.domain === 'body'), '域清单应含 body 域');
+  // 登记字段从登记（Manifest）的定义读出（不写死）：domains.mjs 里 Manifest 的 typedef 列出全部可交字段。
+  const typedef = /@typedef \{\{domain: string, ([^}]*)\}\} Manifest/.exec(readFileSync(new URL('server-plugin/rules/load/domains.mjs', REPO), 'utf8'));
+  assert.ok(typedef, 'domains.mjs 应有 Manifest 的 typedef（登记字段的定义处）');
+  const fields = [...typedef[1].matchAll(/(\w+)\?:/g)].map((m) => m[1]);
+  // 原 5 个字段仍须被认作登记字段（回归守卫）。
+  for (const k of ['terminationCleanups', 'terminationTriggers', 'instantiators', 'advanceHooks', 'primitiveWriters']) assert.ok(fields.includes(k), `登记字段应含 ${k}`);
   for (const d of DOMAINS) {
-    const fields = ['terminationCleanups', 'terminationTriggers', 'instantiators', 'advanceHooks', 'primitiveWriters'];
     const n = fields.filter((k) => /** @type {any} */ (d)[k] && /** @type {any} */ (d)[k].length > 0).length;
     assert.ok(n > 0, `域 ${d.domain} 没有交任何登记项（四个字段都为空）`);
   }

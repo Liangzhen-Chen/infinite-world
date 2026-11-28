@@ -148,6 +148,14 @@ test('零 mock 端到端烟测：宿主路由 6 步闭环（存读档经 menu �
     assert.ok(Object.hasOwn(dd.vocabDoc.families.weather.entries, now.weather?.state), 'now.weather.state 应是词表族 weather 的条目');
     assert.ok(['precipMm', 'windMps', 'windDirDeg', 'cloud', 'humidity'].every((k) => typeof now.weather[k] === 'number' || (now.weather[k] === null && now.gaps.length > 0)), 'now.weather 数值项应为数，或为 null 且 gaps 非空');
     ctx.now1 = now;
+    // S2-A1（接口稿 §5 第 10 条）：选来历同一提案里化身落位触发站点物化——genDone 里至少一处地点做过居民安置（阶段代号取 rules.gen.residentsStage）；
+    // 该处有常住居民：一条常住边（rules.gen.residesKind）的持有者是 person 表作者行（带 homePlace）、标的就是它的 homePlace，且该居民已有位置。期望值取导出包 doc_data。
+    const stage = rowOf('gen', 'residentsStage');
+    assert.ok(Object.values(st.genDone ?? {}).some((done) => done.includes(stage)), '选来历后应至少一处站点做过居民安置');
+    const personRows = dd.dimensionDocs.find((d) => d.kind === 'person').rows;
+    const resides = Object.values(st.holdings ?? {}).flatMap((book) => Object.values(book)).filter((e) => e.kind === rowOf('gen', 'residesKind'));
+    const placed = resides.filter((e) => personRows[e.holder]?.homePlace === e.subject && st.created?.[e.holder]?.props?.pos !== undefined);
+    assert.ok(placed.length > 0, '应至少一名手写居民有常住边指向其 homePlace 且已有位置');
     ctx.d1 = pkg.manifest.saveDigest;
     ctx.bytes1 = e1.buf;
     assert.equal(typeof ctx.d1, 'string', '存档清单缺 saveDigest');

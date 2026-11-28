@@ -92,7 +92,8 @@ function tableValue(rows, spec, key, env = {}) {
   if (decl === undefined) throw fail('no registry declaration');
   const row = Array.isArray(rows) ? rows.find((r) => r.key === key) : undefined;
   if (!row || !Object.hasOwn(row, 'value')) throw fail('row missing');
-  const def = { ...(typeof decl === 'string' ? { type: decl } : Object(decl)), nullable: false, domain: spec.domain ? spec.domain[key] : undefined };
+  // 可空只认登记声明里明写的 nullable: true（卷二十七 :144 ruleSharedAncestorLevel「空 = 不启用」，S2-A1）；没写即不可空。
+  const def = { ...(typeof decl === 'string' ? { type: decl } : Object(decl)), nullable: Object(decl).nullable === true, domain: spec.domain ? spec.domain[key] : undefined };
   /** @type {unknown[]} */
   const bad = [];
   checkValue(def, row.value, env, {}, (e) => { bad.push(e); });
@@ -113,16 +114,19 @@ function tableValues(code, rows, spec) {
  * 词表引用的核对环境（S2-0a）：按世界数据副本的 vocabDoc.families 建 {index: 条目代号 → {family}, families}，交 checkValue 核 ref vocab / enum vocab 键。
  * 副本没带词表时两者为空（引用词表的键照样核出不合，不放行）。
  * 另带 kindOf（rowKindOf，S2-0b）供 ref kind 键。
- * @param {unknown} raw @returns {{vocab: {index: Map<string, {family: string}>, families: Set<string>}, kindOf: (id: unknown) => string | undefined}}
+ * 条目与行按需逐族、逐表查（S2-A1：ruleValue 每次调用都建环境，整份预建索引是 O(全部条目 + 全部行)，手写居民入表后成了热点；查法与预建同义：同一代号出现在多处取最后一处）。
+ * @param {unknown} raw @returns {{vocab: {index: {get: (id: string) => {family: string} | undefined}, families: Set<string>}, kindOf: (id: unknown) => string | undefined}}
  */
 function vocabEnvOf(raw) {
   const fams = Object(Object(Object(raw).vocabDoc).families);
-  /** @type {Map<string, {family: string}>} */
-  const index = new Map();
-  for (const [family, doc] of Object.entries(fams)) {
-    const entries = Object(Object(doc).entries);
-    for (const id of Object.keys(entries)) index.set(id, { family });
-  }
+  const index = {
+    get: (/** @type {string} */ id) => {
+      /** @type {{family: string} | undefined} */
+      let hit;
+      for (const [family, doc] of Object.entries(fams)) if (Object.hasOwn(Object(Object(doc).entries), id)) hit = { family };
+      return hit;
+    },
+  };
   return { vocab: { index, families: new Set(Object.keys(fams)) }, kindOf: rowKindOf(raw) };
 }
 
@@ -133,12 +137,13 @@ function vocabEnvOf(raw) {
  */
 function rowKindOf(raw) {
   const docs = Object(raw).dimensionDocs;
-  /** @type {Map<unknown, string>} */
-  const index = new Map();
-  for (const doc of Array.isArray(docs) ? docs : []) {
-    for (const id of Object.keys(Object(Object(doc).rows))) index.set(id, String(Object(doc).kind));
-  }
-  return (id) => index.get(id);
+  const list = Array.isArray(docs) ? docs : [];
+  return (id) => {
+    /** @type {string | undefined} */
+    let hit;
+    for (const doc of list) if (typeof id === 'string' && Object.hasOwn(Object(Object(doc).rows), id)) hit = String(Object(doc).kind);
+    return hit;
+  };
 }
 
 /**
