@@ -1,0 +1,28 @@
+{
+ "entries": [
+  {
+   "name": "loadOf",
+   "file": "rules/body/load.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "read",
+   "needs": [
+    "KernelError",
+    "dim",
+    "modifiedWith",
+    "lookupCurve",
+    "fixedUnits",
+    "fixedAdd",
+    "fixedMultiply",
+    "fixedDivide",
+    "fixedScale",
+    "fixedToNumber",
+    "ruleValue",
+    "accountsOf",
+    "outfitRule",
+    "bodyView"
+   ],
+   "rules": []
+  }
+ ]
+}

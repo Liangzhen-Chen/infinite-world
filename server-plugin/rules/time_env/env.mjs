@@ -1,5 +1,5 @@
 // 环境读入口 envAt 与菜单读数「此刻」nowOf（卷二十 §2.7、§3.1 :439「本卷唯一的环境读入口」；S2-T1 草案 §4、§5）。
-// 季节与天气模型只由本文件 import（门禁 pp_envat_import）。envAt 给 env.solarPhase、env.season 与天气六键 env.weather、env.precipMm、env.windMps、env.windDirDeg、env.cloud、env.humidity（S2-T2，卷二十 §4.3.1）：
+// 季节与天气模型只由本文件 import（门禁 pp_envat_import）。envAt 给 env.solarPhase、env.season、env.daylightMinutes（卷二十 :692，S2-R1a）与天气六键 env.weather、env.precipMm、env.windMps、env.windDirDeg、env.cloud、env.humidity（S2-T2，卷二十 §4.3.1）：
 // 天气按地点所在天气单元、该时刻的世界日序求（weather.mjs#weatherAt）；某量读不到即该键未知带缺口。
 // at 是地点 id 或位置 struct:pos；位置一律按 zoneAt(pos) 的地点层求（泡内按格求未建），zoneAt 为 null 整组未知。
 // 全部是种子 + 时间 + 数据的纯派生，不落状态、不进 saveDigest（卷二十 :462），不缓存（主会话 Q10 甲）。
@@ -10,14 +10,15 @@ import { kindOfEntity } from '../../kernel/storage.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { zoneAt } from '../place/zone.mjs';
 import { systemTimeView, calendarFrom, calendarDayIndex, calendarView, dayPartOf } from './calendar.mjs';
-import { localPhase, seasonAt, solarTermAt, cellOf } from './season.mjs';
+import { localPhase, seasonAt, solarTermAt, cellOf, daylightAt } from './season.mjs';
+import { loadOf } from '../body/load.mjs';
 import { weatherAt } from './weather.mjs';
 
 // 天气权重式的装配期编译经本文件转出给 rules/load/mount.mjs（季节与天气模型只由本文件 import，门禁 pp_envat_import；S2-T2 修改轮一）。
 export { compileWeather } from './weather.mjs';
 
 // env 键（卷二十 §2.7）。
-const KEY = Object.freeze({ solarPhase: 'env.solarPhase', season: 'env.season', weather: 'env.weather' });
+const KEY = Object.freeze({ solarPhase: 'env.solarPhase', season: 'env.season', weather: 'env.weather', daylightMinutes: 'env.daylightMinutes' });
 // 天气当日量：env 键 → 当日天气值上的字段（卷二十 §2.7、§4.3.1；字段同 weather.mjs#weatherAt 的 WeatherDay，缺口代号只在 weather.mjs）。
 /** @type {ReadonlyArray<Readonly<{key: string, field: 'precipMm' | 'windMps' | 'windDirDeg' | 'cloud' | 'humidity'}>>} */
 const WEATHER_QTY = Object.freeze([
@@ -33,6 +34,7 @@ const GAP = Object.freeze({ place: 'zone_unknown', cell: 'weather_cell', subject
 
 /** @template T @typedef {import('./season.mjs').Fact<T>} Fact */
 /** @typedef {import('./weather.mjs').WeatherEngine} EnvEngine */
+/** @typedef {import('../body/load.mjs').LoadEngine} LoadEngine */
 /** @typedef {import('./calendar.mjs').TimeState} TimeState */
 /** @param {readonly string[]} gaps @returns {Fact<null>} */
 const unknown = (gaps) => Object.freeze({ known: false, value: null, gaps: Object.freeze([...gaps]) });
@@ -65,10 +67,11 @@ const unknownWeather = (gaps) => Object.fromEntries([KEY.weather, ...WEATHER_QTY
  */
 export function envAt(engine, state, at, minute) {
   const place = typeof at === 'string' ? at : zoneAt(engine, state, at);
-  if (place === null) return Object.freeze({ [KEY.solarPhase]: unknown([GAP.place]), [KEY.season]: unknown([GAP.place]), ...unknownWeather([GAP.place]) });
+  if (place === null) return Object.freeze({ [KEY.solarPhase]: unknown([GAP.place]), [KEY.season]: unknown([GAP.place]), [KEY.daylightMinutes]: unknown([GAP.place]), ...unknownWeather([GAP.place]) });
   return Object.freeze({
     [KEY.solarPhase]: localPhase(engine, state, place, minute),
     [KEY.season]: seasonAt(engine, state, place, minute),
+    [KEY.daylightMinutes]: daylightAt(engine, state, place, minute),
     ...weatherKeys(engine, state, place, minute),
   });
 }
@@ -86,9 +89,10 @@ function posOf(engine, state, subject) {
 
 /**
  * nowOf（菜单「此刻」，产品原则 一.5、B38；草案 §4 Now 形状）：
- * {minute, day, minuteOfDay, calendar: {id, year, month, day, leap, weekOfMonth} | null, dayPart, season: {id, growth, wetness, warmth} | null, solarTerm, weather, gaps}。
+ * {minute, day, minuteOfDay, calendar: {id, year, month, day, leap, weekOfMonth} | null, dayPart, season: {id, growth, wetness, warmth} | null, solarTerm, weather,
+ *  daylightMinutes, loadRatio, speedFactor, gaps}。daylightMinutes 取 envAt 的 env.daylightMinutes（卷二十 :340）；loadRatio、speedFactor 取本人 loadOf 的负重比与速度系数（卷四 §4.6 M-3；S2-R1a 主会话 Q8 甲）。
  * 只给数与代号，显示名交显示层。读不到的项为 null、原因代号进 gaps，不给缺省值。主体为 null（尚无化身）只给系统时间。
- * @param {EnvEngine} engine @param {TimeState} state @param {string | null} subjectId
+ * @param {EnvEngine & LoadEngine} engine @param {TimeState} state @param {string | null} subjectId
  */
 export function nowOf(engine, state, subjectId) {
   const minute = clockMinute(engine, state);
@@ -101,8 +105,19 @@ export function nowOf(engine, state, subjectId) {
   let solarTerm = null;
   /** @type {Readonly<Record<string, unknown>> | null} */
   let weather = null;
+  /** @type {number | null} */
+  let daylightMinutes = null;
+  /** @type {number | null} */
+  let loadRatio = null;
+  /** @type {number | null} */
+  let speedFactor = null;
   if (subjectId === null) gaps.push(GAP.subject);
   else {
+    const load = loadOf(engine, state, subjectId);
+    if (load.ratio.known) loadRatio = load.ratio.value;
+    else gaps.push(...load.ratio.gaps);
+    if (load.speedFactor.known) speedFactor = load.speedFactor.value;
+    else gaps.push(...load.speedFactor.gaps);
     const calId = calendarFrom(engine, state, subjectId);
     if (calId === null) gaps.push(GAP.calendar);
     else {
@@ -131,10 +146,13 @@ export function nowOf(engine, state, subjectId) {
         weather = Object.freeze({ state: w.value, ...Object.fromEntries(WEATHER_QTY.map((q) => [q.field, env[q.key].value])) });
         for (const q of WEATHER_QTY) gaps.push(...env[q.key].gaps);
       } else gaps.push(...w.gaps);
+      const d = env[KEY.daylightMinutes];
+      if (d.known) daylightMinutes = Number(d.value);
+      else gaps.push(...d.gaps);
     }
   }
   return Object.freeze({
-    minute, day: sys.day, minuteOfDay: sys.minuteOfDay, calendar, dayPart, season, solarTerm, weather,
+    minute, day: sys.day, minuteOfDay: sys.minuteOfDay, calendar, dayPart, season, solarTerm, weather, daylightMinutes, loadRatio, speedFactor,
     gaps: Object.freeze([...new Set(gaps)].sort()),
   });
 }
