@@ -261,12 +261,28 @@
    "structure": "keys",
    "type": {
     "integrity": {"type": "struct", "required": ["lostBelow"], "fields": {"lostBelow": {"type": "number", "unit": "fraction", "domain": [0, 1], "precision": 4}}},
+    "metabolism": {"type": "struct", "required": ["energyCurve", "waterCurve"], "fields": {"energyCurve": {"type": "curve", "x": "kg", "y": "satiety_per_day"}, "waterCurve": {"type": "curve", "x": "kg", "y": "L_per_day"}}},
     "unbuilt": {"type": "set", "of": {"type": "string"}}
    },
-   "domain": {"integrity": {}, "unbuilt": {}},
+   "domain": {"integrity": {}, "metabolism": {}, "unbuilt": {}},
    "volume": "卷四 §2.5 :304（rules.body.integrity.lostBelow：number fraction，部位视为丧失的完好度阈值；值取李白 11-19 15:5x 裁定②，待试玩调）；unbuilt 体例同 rules.calendar.unbuilt，登在此处的键 bodyView 读到按未知",
    "multiSourceMerge": "own_key_only",
-   "packOverridable": {"integrity": false, "unbuilt": false}
+   "packOverridable": {"integrity": false, "metabolism": false, "unbuilt": false}
+  },
+  {
+   "code": "health",
+   "file": "tables/health.json",
+   "structure": "keys",
+   "type": {
+    "tickMinutes": {"type": "integer", "unit": "minute"},
+    "fatSatietyPerKg": {"type": "number", "unit": "dimensionless", "precision": 4},
+    "statusDeathCause": {"type": "ref", "vocab": "verb"},
+    "statusVerbs": {"type": "struct", "required": ["onset", "removed", "stage"], "fields": {"onset": {"type": "ref", "vocab": "verb"}, "stage": {"type": "ref", "vocab": "verb"}, "removed": {"type": "ref", "vocab": "verb"}}}
+   },
+   "domain": {"tickMinutes": [1, null], "fatSatietyPerKg": [0, null], "statusDeathCause": {}, "statusVerbs": {}},
+   "volume": "卷二十一 §2.5 :172–:195 rules.health（S2-N1 只登本卡读的四键：tickMinutes 整拍分钟数 ≥1、fatSatietyPerKg 每千克脂肪折合的饱腹人日当量、statusDeathCause 状态致死的死因动词（三键卷二十一 §2.5 原有）；statusVerbs 实例出现、换档、移除三个动词代号（卷二十一 :262、:1375，代码不写动词字面量，本卡新增）；其余键随各自读者卡加，不预登）；单位：fatSatietyPerKg 卷文只写数值，以人日当量计，登 dimensionless",
+   "multiSourceMerge": "own_key_only",
+   "packOverridable": {"tickMinutes": false, "fatSatietyPerKg": false, "statusDeathCause": false, "statusVerbs": false}
   },
   {
    "code": "attr",

@@ -14,6 +14,7 @@ import { readSlot } from './kernel/load/save.mjs';
 import { createRouterCaps } from './rules/transport/router-caps.mjs';
 import { mountMenuEntry } from './rules/transport/menu-entry.mjs';
 import { mountClient } from './rules/transport/client-route.mjs';
+import { statusStageModifiers } from './rules/status/stage-mods.mjs';
 
 const REPO = new URL('../', import.meta.url);
 const WORLD_ONTOLOGY = new URL('world/ontology/', REPO);
@@ -121,11 +122,11 @@ function saveRootOf(root) {
 
 /**
  * 装配层注入 kernel 的能力：摘要能力、存档根目录（可覆盖，路径字串或 file: URL）、源码清单、修正来源。
- * 修正来源显式交空数组（S1 无修正项数据；卷二 :1386 的数据来源接入时由修正规则模块产出）；不交 unitOfPath（S1 分片全为整片，卷二十七 :553）。
+ * 修正来源：状态档修正（S2-N1，卷二十一 R21-1.3；卷二 :1386 的其余数据来源接入时由修正规则模块产出后并入）；不交 unitOfPath（S1 分片全为整片，卷二十七 :553）。
  * @param {{saveRoot?: string | URL}} opts
  */
 function capsOf(opts) {
-  return { digestCap: createDigestCap(), saveRoot: saveRootOf(opts.saveRoot), sources: readSources(), modifierSources: Object.freeze([]) };
+  return { digestCap: createDigestCap(), saveRoot: saveRootOf(opts.saveRoot), sources: readSources(), modifierSources: Object.freeze([statusStageModifiers]) };
 }
 
 /**
