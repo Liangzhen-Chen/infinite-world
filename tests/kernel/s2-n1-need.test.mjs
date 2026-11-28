@@ -206,7 +206,9 @@ function rawWorld() {
     vocabDoc: json('dimensions/_vocab.json'), unitsDoc: json('dimensions/_units.json'), distributionsDoc: json('dimensions/_distributions.json'),
   };
 }
-const mount = (raw) => mountKernel(raw, { digestCap: createDigestCap(), saveRoot: pathToFileURL(join(tmp('n1-raw-'), '/')), sources: [{ path: 'x.mjs', text: '' }], modifierSources: Object.freeze([statusStageModifiers]) });
+// 区域足迹烘焙产物（S2-G4a：mountKernel 的 caps.bakes 必填，同 index.mjs#capsOf 读 world/bake/grid-w0.json）。
+const BAKES = Object.freeze({ grid: JSON.parse(readFileSync(new URL('../../world/bake/grid-w0.json', import.meta.url), 'utf8')) });
+const mount = (raw) => mountKernel(raw, { digestCap: createDigestCap(), saveRoot: pathToFileURL(join(tmp('n1-raw-'), '/')), sources: [{ path: 'x.mjs', text: '' }], modifierSources: Object.freeze([statusStageModifiers]), bakes: BAKES });
 const docOf = (raw, kind) => raw.dimensionDocs.find((d) => d.kind === kind);
 const statusOfNeed = (raw, pick) => docOf(raw, 'status').rows[raw.vocabDoc.families.body_need.entries[pick].status];
 
