@@ -11,6 +11,8 @@ import { runTransaction, submitProposal } from '../../server-plugin/kernel/trans
 import { readPath, writePath } from '../../server-plugin/kernel/storage.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
 import { createDigestCap } from '../../server-plugin/textcore/digest.mjs';
+// 区域足迹烘焙产物（S2-G4a：mountKernel 的 caps.bakes 必填，同 index.mjs#capsOf 读 world/bake/grid-w0.json）。
+const BAKES = Object.freeze({ grid: JSON.parse(readFileSync(new URL('../../world/bake/grid-w0.json', import.meta.url), 'utf8')) });
 
 const logOf = (g) => g.logBook.entries;
 
@@ -151,7 +153,7 @@ const loadWorld = (hostRows) => {
   };
 };
 // 装配层注入的能力（B2 起 mountKernel 收 caps；卡 C 起须带修正来源、源码清单非空）；本组只测装配期核对，不存档。
-const caps = () => ({ digestCap: createDigestCap(), saveRoot: new URL('../../saves/', import.meta.url), sources: [{ path: 'test', text: '' }], modifierSources: Object.freeze([]) });
+const caps = () => ({ digestCap: createDigestCap(), saveRoot: new URL('../../saves/', import.meta.url), sources: [{ path: 'test', text: '' }], modifierSources: Object.freeze([]), bakes: BAKES });
 const realHostRows = () => JSON.parse(readFileSync(new URL('../../world/rules/tables/host.json', import.meta.url), 'utf8')).rows;
 const withStep = (patch) => realHostRows().map((r) => (r.key === 'heartbeatStepMinutes' ? { ...r, ...patch } : r));
 

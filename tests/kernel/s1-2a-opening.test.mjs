@@ -18,6 +18,8 @@ import { docOf } from '../../server-plugin/kernel/save.mjs';
 import { runGenesis, runOpening, openingOf } from '../../server-plugin/rules/gen/worldgen-writeback.mjs';
 import { bakePlaceTree, placeTreeDigest } from '../../server-plugin/rules/bake/place-tree.mjs';
 import { createDigestCap } from '../../server-plugin/textcore/digest.mjs';
+// 区域足迹烘焙产物（S2-G4a：mountKernel 的 caps.bakes 必填，同 index.mjs#capsOf 读 world/bake/grid-w0.json）。
+const BAKES = Object.freeze({ grid: JSON.parse(readFileSync(new URL('../../world/bake/grid-w0.json', import.meta.url), 'utf8')) });
 
 const code = (c) => (e) => /** @type {any} */ (e).code === c;
 
@@ -53,7 +55,7 @@ function rawWorld() {
   };
 }
 
-const caps = (dir, extra = {}) => ({ digestCap: createDigestCap(), saveRoot: pathToFileURL(join(dir, '/')), sources: [{ path: 'x.mjs', text: '' }], modifierSources: Object.freeze([]), ...extra });
+const caps = (dir, extra = {}) => ({ digestCap: createDigestCap(), saveRoot: pathToFileURL(join(dir, '/')), sources: [{ path: 'x.mjs', text: '' }], modifierSources: Object.freeze([]), bakes: BAKES, ...extra });
 const genCode = (raw) => raw.registryRows.find((r) => r.file === 'tables/worldgen.json').code;
 const genValue = (raw, key) => raw.tableDocs[genCode(raw)].rows.find((r) => r.key === key).value;
 /** 规则表副本：改 worldgen 某键的值（undefined 即删该行）。 */

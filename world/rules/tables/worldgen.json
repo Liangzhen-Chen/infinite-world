@@ -61,6 +61,22 @@
    "basis": "组件类代号，由 _vocab.json component 族登记；生成器只经本键认建筑行"
   },
   {
+   "key": "roleZone",
+   "value": "comp_zone",
+   "file": "server-plugin/rules/place/footprint-kind.mjs",
+   "grade": "referenced",
+   "source": "卷五 §4.1 规则 2 :461（挂 comp_zone 且有挂 comp_facility 的祖先的行是房间足迹）；卷五 §4.1.1 :438 组件类 comp_zone（房间）",
+   "basis": "组件类代号，由 _vocab.json component 族登记；足迹种类判据只经本键认房间组件类（S2-G4a，区域划分排除房间足迹）"
+  },
+  {
+   "key": "roleVolume",
+   "value": "comp_volume",
+   "file": "server-plugin/rules/place/footprint-kind.mjs",
+   "grade": "referenced",
+   "source": "卷五 §4.1 规则 2 :461（挂 comp_volume 的行是体积足迹）；卷五 §4.1.1 :438 组件类 comp_volume（体积足迹）",
+   "basis": "组件类代号，由 _vocab.json component 族登记；足迹种类判据只经本键认体积组件类（S2-G4a，区域划分排除体积足迹）"
+  },
+  {
    "key": "layoutCoverage",
    "value": 0.4,
    "file": "server-plugin/kernel/gen/siteform.mjs",

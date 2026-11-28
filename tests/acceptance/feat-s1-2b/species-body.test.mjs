@@ -113,6 +113,7 @@ function goodCaps(root) {
     saveRoot: new URL(pathToFileURL(root).href.replace(/\/?$/, '/')),
     sources: readSources(),
     modifierSources: [],
+    bakes: { grid: JSON.parse(readFileSync(join(ROOT, 'world/bake/grid-w0.json'), 'utf8')) },
   };
 }
 // 镜像 index.mjs#readWorld 的 raw 形状（只读，取一次后每个用例深拷贝）。
