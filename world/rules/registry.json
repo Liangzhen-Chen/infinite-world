@@ -234,12 +234,14 @@
     "phaseEpochMinute": {"type": "integer", "unit": "minute"},
     "minutesPerMeterEast": {"type": "number", "unit": "minute", "precision": 0},
     "thermalLagPhase": {"type": "struct", "fields": {"num": {"type": "integer", "unit": "count", "domain": [0, null]}, "den": {"type": "integer", "unit": "count", "domain": [1, null]}}, "required": ["num", "den"]},
+    "axialTiltDeg": {"type": "number", "unit": "degree", "precision": 4},
+    "polarLatitudeCapDeg": {"type": "number", "unit": "degree", "precision": 4},
     "unbuilt": {"type": "set", "of": {"type": "string"}}
    },
-   "domain": {"yearDays": {}, "phaseEpochMinute": [null, null], "minutesPerMeterEast": [0, null], "thermalLagPhase": {}, "unbuilt": {}},
-   "volume": "卷二十 §2.2 :207–:220（rules.astro）；yearDays、phaseEpochMinute 取旧数据、minutesPerMeterEast 与 thermalLagPhase 取卷文明文值；卷文写“标定”或无数值的键、以及只被日照公式读的 axialTiltDeg 登在 unbuilt（李白 11-19 12:4x 丙6、丙7：非核心读数按未知传播并机读登记缺口，不写缺省）；thermalLagPhase 的 num 小于 den 核对在 kernel/calendar.mjs checkCalendarClimateTables（卷文域 [0, 1/4) 的上界 1/4 未核，见回报）；读者只有 kernel/calendar.mjs 的 astroView 与 kernel/climate.mjs",
+   "domain": {"yearDays": {}, "phaseEpochMinute": [null, null], "minutesPerMeterEast": [0, null], "thermalLagPhase": {}, "axialTiltDeg": [0, 90], "polarLatitudeCapDeg": [0, 90], "unbuilt": {}},
+   "volume": "卷二十 §2.2 :207–:220（rules.astro）；yearDays、phaseEpochMinute 取旧数据、minutesPerMeterEast 与 thermalLagPhase 取卷文明文值；卷文写“标定”或无数值的键 登在 unbuilt；axialTiltDeg、polarLatitudeCapDeg 随日照公式 rules/time_env/season.mjs#daylightAt 登为正式行（S2-R1a）（李白 11-19 12:4x 丙6、丙7：非核心读数按未知传播并机读登记缺口，不写缺省）；thermalLagPhase 的 num 小于 den 核对在 kernel/calendar.mjs checkCalendarClimateTables（卷文域 [0, 1/4) 的上界 1/4 未核，见回报）；读者只有 kernel/calendar.mjs 的 astroView 与 kernel/climate.mjs",
    "multiSourceMerge": "own_key_only",
-   "packOverridable": {"yearDays": false, "phaseEpochMinute": false, "minutesPerMeterEast": false, "thermalLagPhase": false, "unbuilt": false}
+   "packOverridable": {"yearDays": false, "phaseEpochMinute": false, "minutesPerMeterEast": false, "thermalLagPhase": false, "axialTiltDeg": false, "polarLatitudeCapDeg": false, "unbuilt": false}
   },
   {
    "code": "climate",
@@ -262,12 +264,21 @@
    "type": {
     "integrity": {"type": "struct", "required": ["lostBelow"], "fields": {"lostBelow": {"type": "number", "unit": "fraction", "domain": [0, 1], "precision": 4}}},
     "metabolism": {"type": "struct", "required": ["energyCurve", "waterCurve"], "fields": {"energyCurve": {"type": "curve", "x": "kg", "y": "satiety_per_day"}, "waterCurve": {"type": "curve", "x": "kg", "y": "L_per_day"}}},
+    "carry": {"type": "struct", "required": ["allometry", "attr", "attrCurve", "cap", "speedCurve", "staminaCurve", "capacitySource"], "fields": {
+     "allometry": {"type": "curve", "x": "kg", "y": "kg"},
+     "attr": {"type": "ref", "vocab": "attr"},
+     "attrCurve": {"type": "curve", "x": "score", "y": "dimensionless"},
+     "cap": {"type": "ref", "vocab": "capability"},
+     "speedCurve": {"type": "curve", "x": "dimensionless", "y": "fraction"},
+     "staminaCurve": {"type": "curve", "x": "dimensionless", "y": "dimensionless"},
+     "capacitySource": {"type": "list", "of": {"type": "struct", "required": ["class", "dim"], "fields": {"class": {"type": "ref", "vocab": "component"}, "dim": {"type": "string"}}}}
+    }},
     "unbuilt": {"type": "set", "of": {"type": "string"}}
    },
-   "domain": {"integrity": {}, "metabolism": {}, "unbuilt": {}},
-   "volume": "卷四 §2.5 :304（rules.body.integrity.lostBelow：number fraction，部位视为丧失的完好度阈值；值取李白 11-19 15:5x 裁定②，待试玩调）；unbuilt 体例同 rules.calendar.unbuilt，登在此处的键 bodyView 读到按未知",
+   "domain": {"integrity": {}, "metabolism": {}, "carry": {}, "unbuilt": {}},
+   "volume": "卷四 §2.5 :304（rules.body.integrity.lostBelow：number fraction，部位视为丧失的完好度阈值；值取李白 11-19 15:5x 裁定②，待试玩调）；unbuilt 体例同 rules.calendar.unbuilt，登在此处的键 bodyView 读到按未知；carry 照卷四 §2.5 :313 键表（S2-R1a，唯一读者 rules/body/load.mjs）",
    "multiSourceMerge": "own_key_only",
-   "packOverridable": {"integrity": false, "metabolism": false, "unbuilt": false}
+   "packOverridable": {"integrity": false, "metabolism": false, "carry": false, "unbuilt": false}
   },
   {
    "code": "health",

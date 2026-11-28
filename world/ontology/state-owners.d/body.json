@@ -30,7 +30,8 @@
    {"export": "kernel/det-math.mjs#fixedDivide8", "callerFiles": ["rules/status/need.mjs"], "acceptsState": false},
    {"export": "kernel/det-math.mjs#fixedToNumber8", "callerFiles": ["rules/status/need.mjs", "rules/status/status.mjs"], "acceptsState": false},
    {"export": "kernel/rx.mjs#rxChildren", "callerFiles": ["rules/status/need.mjs"], "acceptsState": false},
-   {"export": "kernel/scheduler.mjs#registerCadenceHook", "callerFiles": ["rules/status/need.mjs"], "acceptsState": false}
+   {"export": "kernel/scheduler.mjs#registerCadenceHook", "callerFiles": ["rules/status/need.mjs"], "acceptsState": false},
+   {"export": "rules/body/load.mjs#loadOf", "callers": ["rules"], "acceptsState": true}
   ]
  }
 }

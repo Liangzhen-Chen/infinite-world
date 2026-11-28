@@ -538,6 +538,7 @@
       "annualPrecipMm",
       "climateProto",
       "diurnalAmpC",
+      "latitudeDeg",
       "perennialSnowMm",
       "phaseOffset",
       "precipLiquid",
