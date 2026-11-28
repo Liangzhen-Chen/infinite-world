@@ -1,7 +1,7 @@
 {
   "card": "feat-s2-n1",
   "phase": "pr",
-  "updatedAt": "2026-11-28T22:00:00.000Z",
+  "updatedAt": "2026-11-28T22:20:00.000Z",
   "branches": {
     "code": "feat/s2-n1",
     "test": "test/s2-n1",
@@ -74,6 +74,6 @@
     "runUrl": "https://github.com/Liangzhen-Chen/infinite-world/actions/runs/46162618488"
   },
   "failCount": 1,
-  "blocker": null,
-  "nextAction": "出题方同步 origin/master（A1 已合）后推 feat/s2-n1 走 PR #59 CI，main 绿即合；须与 S2-N2 相邻合入；合后删 n1、ts-n1 工作树目录并报李白"
+  "blocker": "李白 11-28 22:05 裁甲：N1 不合，先插 S2-HH（家户日耗结算、名册钱物落家户、户主终止最小转交），N1、S2-HH、N2 相邻合入；death 6c 红因户主渴死时 hk_household_head ho_succeed 处置未建",
+  "nextAction": "等 S2-HH 合入后再同步 master（含 A1 651a7984a、M1a bfa17d0b0）、重跑 death 6c，推 feat/s2-n1 走 PR #59"
 }
