@@ -24,16 +24,23 @@ test('2a. 未越过整拍：开局后等 30 分钟（未越过整拍时），没
   assert.deepEqual(needVerbs, [], '未越拍时日志里不得有需要类动词');
 });
 
-test('2b. 越过第一个整拍：饱腹、渴、乏各新建一个实例，onset 动词恰各一条（卷二十一:429 ①，驱动行 :430）', async () => {
+test('2b. 越过第一个整拍：每个在世且对应三率非零的个体各建一条该需要实例，onset 动词条数等于其数（数据推出，不写死）；化身那一条须存在（卷二十一:429 ①，驱动行 :430）', async () => {
   const { world, avatar } = await S.startAt();
   const boundary = S.boundaryAfter(S.clockOf(world));
   const n0 = S.logLen(world);
   await S.advanceTo(world, boundary);
+  // 个体与在世见下；在世：未出现 verb_entity_terminated（payload.id）的个体；三率非零由公开 view 的 metabolismOf 读出。
+  const dead = new Set(S.eventsWith(world, 'verb_entity_terminated').map((e) => e.payload?.id));
+  // 个体 = 公开 view 能读出三率的主体（居民与化身都经 metabolismOf 读数；物品等读不出则不计）；在世 = 未出现在终止事件里。
+  const readRate = (/** @type {string} */ x, /** @type {string} */ key) => { try { return S.ratesOf(world, x)[key].value; } catch { return null; } };
+  const RATE_OF = { bneed_satiety: 'food', bneed_water: 'water', bneed_sleep: 'sleep' };
   for (const id of ONSET_NEEDS) {
     const status = S.needRow(id).status;
-    assert.equal(S.instancesOfStatus(world, avatar, status).length, 1, `越过整拍后 ${id}（${status}）应恰有一个实例`);
+    const expected = Object.keys(world.state.created).filter((x) => !dead.has(x)).map((x) => readRate(x, RATE_OF[id])).filter((v) => v !== null && v > 0).length;
     const onsets = S.eventsWith(world, 'verb_status_onset', status, n0);
-    assert.equal(onsets.length, 1, `${status} 的 verb_status_onset 应恰一条`);
+    assert.equal(onsets.length, expected, `${status} 的 verb_status_onset 应等于在世且三率非零的个体数`);
+    assert.ok(onsets.some((e) => JSON.stringify(e).includes(avatar)), `化身的 ${status} onset 应存在`);
+    assert.equal(S.instancesOfStatus(world, avatar, status).length, 1, `越过整拍后化身应恰有一个 ${status} 实例`);
   }
 });
 
