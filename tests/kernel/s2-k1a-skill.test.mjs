@@ -45,7 +45,9 @@ function rawWorld() {
     actionDocs: readdirSync(acts).filter((f) => f.endsWith('.json')).sort().map((f) => JSON.parse(readFileSync(new URL(f, acts), 'utf8'))),
   };
 }
-const caps = (tag) => ({ digestCap: createDigestCap(), saveRoot: pathToFileURL(join(testTempRoot(tag), '/')), sources: [{ path: 'x.mjs', text: '' }], modifierSources: Object.freeze([]) });
+// 区域足迹烘焙产物（S2-G4a：mountKernel 的 caps.bakes 必填，同 index.mjs#capsOf 读 world/bake/grid-w0.json）。
+const BAKES = Object.freeze({ grid: JSON.parse(readFileSync(new URL('../../world/bake/grid-w0.json', import.meta.url), 'utf8')) });
+const caps = (tag) => ({ digestCap: createDigestCap(), saveRoot: pathToFileURL(join(testTempRoot(tag), '/')), sources: [{ path: 'x.mjs', text: '' }], modifierSources: Object.freeze([]), bakes: BAKES });
 const mount = (raw, tag) => mountKernel(raw, caps(tag));
 const skillDoc = (raw) => raw.dimensionDocs.find((d) => d.kind === 'skill');
 const ruleOf = (raw, code, key) => raw.tableDocs[code].rows.find((r) => r.key === key).value;
@@ -196,7 +198,7 @@ test('8 seedSkills 只在 instantiatePerson 内调用：生产代码唯一调用
   const calls = files.flatMap((f) => readFileSync(new URL(f.replace(/\\/g, '/'), root), 'utf8').split('\n').map((line, i) => ({ f: f.replace(/\\/g, '/'), i, line })))
     .filter((x) => /\bseedSkills\(/.test(x.line) && !/function seedSkills\(/.test(x.line) && !/^\s*(\/\/|\*|\/\*)/.test(x.line));
   assert.deepEqual(calls.map((x) => x.f), ['rules/body/person.mjs']);
-  const text = readFileSync(new URL('rules/body/person.mjs', root), 'utf8');
+  const text = readFileSync(new URL('rules/body/person.mjs', root), 'utf8').replace(/\r\n/g, '\n'); // 检出可能是 CRLF（core.autocrlf），按行尾归一后找函数体
   const fnStart = text.indexOf('export function instantiatePerson(');
   const fnEnd = text.indexOf('\n}\n', fnStart);
   const at = text.indexOf('seedSkills(', fnStart);
