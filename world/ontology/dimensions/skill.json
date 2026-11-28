@@ -1,0 +1,51 @@
+{
+ "$schema": "../../schemas/dimensions.schema.json",
+ "behaviors": [
+  "gain",
+  "gate",
+  "rust",
+  "transfer"
+ ],
+ "classes": {},
+ "dimensions": {
+  "capWithoutPrereq": {"type": "number", "unit": "score", "domain": [0, 2700], "precision": 0, "nullable": true, "required": "always", "onUnknown": "error", "modifiable": false, "source": "卷十四 §2.2 :147（score nullable；prereqs 为 null 时写 null，非 null 时非 null）", "owner": "卷十四 §4.4 DG-2（读数链 ④ 前置封顶）"},
+  "capabilityWeights": {"type": "map", "key": {"type": "ref", "vocab": "capability"}, "value": {"type": "number", "unit": "fraction", "domain": [0, 1], "precision": 4}, "required": "always", "onUnknown": "error", "modifiable": false, "source": "卷十四 §2.2 :156；形状以卷四 §4.11 C-7 为准（各值 > 0、非空时和为 1，E-SKILL-WEIGHTS；空映射即不靠身体）", "owner": "卷十四 §4.3 SK-5 ⑤（经卷四 workInputs 的 capabilityFactor）"},
+  "prereqs": {"type": "union", "nullable": true, "anyOf": [
+   {"type": "ref", "vocab": "requirement"},
+   {"type": "struct", "required": ["groups"], "fields": {
+    "groups": {"type": "list", "domain": {}, "of": {"type": "list", "domain": {}, "of": {"type": "struct", "required": [], "fields": {
+     "skills": {"type": "map", "key": {"type": "ref", "kind": "skill"}, "value": {"type": "number", "unit": "score", "domain": [0, 2700], "precision": 0}},
+     "knows": {"type": "set", "of": {"type": "ref", "kind": "knowledge"}, "domain": {}},
+     "certs": {"type": "map", "key": {"type": "ref", "vocab": "cert"}, "value": {"type": "number", "unit": "fraction", "domain": [0, 1], "precision": 4}},
+     "attrs": {"type": "map", "key": {"type": "ref", "vocab": "attr"}, "value": {"type": "number", "unit": "score", "domain": [0, null], "precision": 4}},
+     "perks": {"type": "set", "of": {"type": "ref", "vocab": "perk"}, "domain": {}},
+     "deeds": {"type": "map", "key": {"type": "ref", "vocab": "deed"}, "value": {"type": "number", "unit": "count", "domain": [0, null], "precision": 4}},
+     "tenure": {"type": "struct", "required": ["holding", "side", "days"], "fields": {"holding": {"type": "ref", "vocab": "holding_kind"}, "side": {"type": "enum", "vocab": "hook_role"}, "days": {"type": "integer", "unit": "day", "domain": [0, null]}}},
+     "stage": {"type": "set", "of": {"type": "enum", "vocab": "life_stage"}, "domain": {}}
+    }}}}
+   }}
+  ], "required": "always", "onUnknown": "error", "modifiable": false, "source": "卷十四 §2.2 :146（人需求块，选择器八种见 §2.6 :293–:301）；本卡只实现 skills、attrs、stage、tenure（主会话 Q4 甲），其余四种加载即 E-PREQ-SELECTOR；skills 的键也可写技能类（本表 classes 节，卷十四 DG-1）", "owner": "卷十四 §4.4（依赖图、qualifies）"},
+  "rustFloor": {"type": "number", "unit": "fraction", "domain": [0, 1], "precision": 4, "nullable": true, "required": "always", "onUnknown": "error", "modifiable": false, "source": "卷十四 §2.2 :153（衰退下限占峰值的比例；rustPerDay 为 null 时写 null）", "owner": "卷十四 §4.3 SK-4"},
+  "rustGraceDays": {"type": "integer", "unit": "day", "domain": [0, null], "nullable": true, "required": "always", "onUnknown": "error", "modifiable": false, "source": "卷十四 §2.2 :152（rustPerDay 为 null 时写 null）", "owner": "卷十四 §4.3 SK-4"},
+  "rustPerDay": {"type": "number", "unit": "fraction", "domain": [0, 1], "precision": 4, "nullable": true, "required": "always", "onUnknown": "error", "modifiable": false, "source": "卷十四 §2.2 :151（per_day；null 即这项技能不衰退）", "owner": "卷十四 §4.3 SK-4"},
+  "sources": {"type": "set", "of": {"type": "ref", "vocab": "learn_source"}, "domain": {}, "required": "always", "onUnknown": "error", "modifiable": false, "source": "卷十四 §2.2 :154（非空，E-SKILL-SOURCE-NONE）", "owner": "卷十四 §4.5 LS-1"},
+  "transfer": {"type": "map", "key": {"type": "string"}, "value": {"type": "number", "unit": "fraction", "domain": [0, 1], "precision": 4}, "required": "always", "onUnknown": "error", "modifiable": false, "source": "卷十四 §2.2 :155（键是本行所属技能类——本表 classes 节的类别行，卷十四:170，不在 class 词表族，故键按代号串声明、闭合由装配期 checkSkillTable 核 E-SKILL-TRANSFER-CLASS；空映射即不从别项技能折算）", "owner": "卷十四 §4.6、SK-5 ③"}
+ },
+ "entity": {
+  "classPrefix": "class_",
+  "idPrefix": [
+   "skill_"
+  ],
+  "instanceTable": null,
+  "singletonIds": []
+ },
+ "generated": {},
+ "kind": "skill",
+ "namespace": "core",
+ "rows": {
+  "skill_life_0_core": {"capabilityWeights": {"cap_manipulation": 0.5, "cap_moving": 0.5}, "prereqs": null, "capWithoutPrereq": null, "rustPerDay": 0.002, "rustGraceDays": 30, "rustFloor": 0.5, "sources": ["lsrc_practice"], "transfer": {}, "basis": "农事主生活技能（代号沿用世界数据：设计册 docs/世界设计/02-粮食与饮食.md:270 磨粉、:285 段木接种的技能列，world/people/baseline.json 垄渠农户 proficiencies）；白石镇本地来历「本业子弟」的技能小初值（设计册 14:37、:290 模板三型：主要生活技能）。rustPerDay/rustGraceDays/rustFloor 取卷十四:764 数据实例同值，capabilityWeights 暂定·待试玩标定（操作、行走各半：田间劳作）"},
+  "skill_life_3_core": {"capabilityWeights": {"cap_manipulation": 0.7, "cap_smell": 0.3}, "prereqs": null, "capWithoutPrereq": null, "rustPerDay": 0.002, "rustGraceDays": 30, "rustFloor": 0.5, "sources": ["lsrc_practice"], "transfer": {}, "basis": "炊事生活技能（代号沿用：设计册 docs/世界设计/02-粮食与饮食.md:271 煮粥族的技能列；设计册 14:115 坊市学徒 skills 同此代号）；白石镇本地来历「外出学徒」的技能小初值（设计册 14:290 模板三型）。rust 三列取卷十四:764 数据实例同值，capabilityWeights 暂定·待试玩标定（操作为主、嗅觉辨火候）"},
+  "skill_swordsman_combat_01": {"capabilityWeights": {"cap_manipulation": 0.6, "cap_moving": 0.4}, "prereqs": null, "capWithoutPrereq": null, "rustPerDay": 0.002, "rustGraceDays": 30, "rustFloor": 0.5, "sources": ["lsrc_practice"], "transfer": {}, "basis": "剑术入门技能（代号沿用：设计册 docs/世界设计/14-历史传说与玩家来历.md:116 行路人 skills）；白石镇本地来历「行路人」的技能小初值（设计册 14:290 模板三型：combat.schools 首个 archetype 的入门技能）。rust 三列取卷十四:764 数据实例同值，capabilityWeights 暂定·待试玩标定（操作、行走）"}
+ },
+ "version": 1
+}

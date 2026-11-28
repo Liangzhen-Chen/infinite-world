@@ -159,20 +159,21 @@ test('5f. 门槛 holderMax 超限（夹具：只改数据）：同一持有者�
   const kind = kindsWhere((k) => k.holderMax != null && k.exclusive === false && k.holderMax === 1)[0];
   assert.ok(kind, '前提：数据中应有 holderMax 为 1、非互斥的种类');
   const fx = S.copyFixture();
+  // 测试专用种类：照被取种类的字段复制、换新代号，真实种类行不动，只在本副本里存在。
+  const testKind = 'holding_kind_s2_h_test_holdermax';
   S.editJson(fx, 'world/ontology/dimensions/_vocab.json', (v) => {
-    const row = v.families.holding_kind.entries[kind];
-    row.to = ['agent'];
-    row.incompatible = [];
+    const src = v.families.holding_kind.entries[kind];
+    v.families.holding_kind.entries[testKind] = { ...src, id: testKind, to: ['agent'], incompatible: [] };
   });
   const world = await S.bootFixture(fx);
   const { avatar, other, rowId, species } = await S.setupTwo(world);
-  assert.equal(S.isOk(await S.openHolding(world, kind, avatar, other)), true, '第一条应成功');
+  assert.equal(S.isOk(await S.openHolding(world, testKind, avatar, other)), true, '第一条应成功');
   const b = S.snap(world);
   const c = await S.createPerson(world, rowId, species);
   assert.equal(S.isOk(c), true, '另建一个 person 作第二个标的');
   const [third] = S.newPersons(world, b);
   const before = S.snap(world);
-  const r = await S.openHolding(world, kind, avatar, third);
+  const r = await S.openHolding(world, testKind, avatar, third);
   S.assertRejected(world, before, r, 'E-HK-HOLDER-MAX');
 });
 

@@ -4,11 +4,12 @@
 import { KernelError } from '../../kernel/errors.mjs';
 import { BODY_MANIFEST } from '../body/manifest.mjs';
 import { ECONOMY_MANIFEST } from '../economy/manifest.mjs';
+import { GEN_MANIFEST } from '../gen/manifest.mjs';
 import { SOCIAL_MANIFEST } from '../social/manifest.mjs';
 import { TRAVEL_MANIFEST } from '../travel/manifest.mjs';
 
-// 一个域的装配登记（字段全部可省）：终止清理、终止发起方、建档实例化登记项，推进钩子，原语写者（S2-L R0）。装配期核对是固定断言，不在这里，由 mount.mjs 按名直调。
-/** @typedef {{domain: string, terminationCleanups?: ReadonlyArray<unknown>, terminationTriggers?: ReadonlyArray<unknown>, instantiators?: ReadonlyArray<unknown>, advanceHooks?: ReadonlyArray<unknown>, primitiveWriters?: ReadonlyArray<unknown>}} Manifest */
+// 一个域的装配登记（字段全部可省）：终止清理、终止发起方、建档实例化登记项，推进钩子，原语写者（S2-L R0），落位通知与物化阶段函数（S2-A1）。装配期核对是固定断言，不在这里，由 mount.mjs 按名直调。
+/** @typedef {{domain: string, terminationCleanups?: ReadonlyArray<unknown>, terminationTriggers?: ReadonlyArray<unknown>, instantiators?: ReadonlyArray<unknown>, advanceHooks?: ReadonlyArray<unknown>, primitiveWriters?: ReadonlyArray<unknown>, placedHandlers?: ReadonlyArray<unknown>, materializers?: ReadonlyArray<unknown>}} Manifest */
 
 /**
  * 清单核对（加载时一次）：domain 须严格升序（即有序且不重名），不合即 E-DIM-DUPLICATE-KEY。
@@ -21,4 +22,4 @@ function orderedDomains(list) {
   return Object.freeze(list);
 }
 
-export const DOMAINS = orderedDomains([BODY_MANIFEST, ECONOMY_MANIFEST, SOCIAL_MANIFEST, TRAVEL_MANIFEST]);
+export const DOMAINS = orderedDomains([BODY_MANIFEST, ECONOMY_MANIFEST, GEN_MANIFEST, SOCIAL_MANIFEST, TRAVEL_MANIFEST]);

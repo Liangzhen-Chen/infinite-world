@@ -41,13 +41,16 @@ test('4b. 按种类行处置：死者为持有者、gone 为 ho_succeed 的边�
   const succ = Object.keys(S.HK).find((k) => S.HK[k].gone === 'ho_succeed');
   assert.ok(succ, '前提：持有种类族应有 gone 为 ho_succeed 的行（数据）');
   const fx = S.copyFixture();
+  // 测试专用种类：照被取种类的字段复制、换新代号，真实种类行不动，只在本副本里存在。
+  const testKind = 'holding_kind_s2_0c1_test_succeed';
   S.editJson(fx, 'world/ontology/dimensions/_vocab.json', (v) => {
-    v.families.holding_kind.entries[succ].to = ['agent'];
+    const src = v.families.holding_kind.entries[succ];
+    v.families.holding_kind.entries[testKind] = { ...src, id: testKind, to: ['agent'] };
   });
   const world = await S.bootFixture(fx);
   const npc = await S.setupNpc(world);
   const other = S.createNpc(world, npc.rowId);
-  const o = world.submitProposal({ effects: [{ op: 'holding.open', holdingKind: succ, holder: npc.id, subject: other }] });
+  const o = world.submitProposal({ effects: [{ op: 'holding.open', holdingKind: testKind, holder: npc.id, subject: other }] });
   assert.equal(S.isOk(o), true, `前提：开一条 ${succ} 边应成功：${JSON.stringify(o)}`);
   const before = S.snapshot(world);
   const r = S.destroy(world, npc.id);

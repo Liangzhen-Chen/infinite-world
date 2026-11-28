@@ -24,7 +24,8 @@
   {"block": "uitok_blk_here", "kind": "chain", "path": "here.chain"},
   {"block": "uitok_blk_self", "kind": "table", "tables": [
    {"token": "uitok_fld_accounts", "path": "self.accounts", "key": ["resource"], "cols": [{"paths": ["resource"], "kind": "code"}, {"paths": ["balance"], "kind": "int"}]},
-   {"token": "uitok_fld_holdings", "path": "self.holdings", "key": ["kind"], "cols": [{"paths": ["kind"], "kind": "code"}, {"paths": ["template", "subject"], "kind": "code"}]}
+   {"token": "uitok_fld_holdings", "path": "self.holdings", "key": ["kind"], "cols": [{"paths": ["kind"], "kind": "code"}, {"paths": ["template", "subject"], "kind": "code"}]},
+   {"token": "uitok_fld_skills", "path": "self.skills", "key": ["skill"], "cols": [{"paths": ["skill"], "kind": "code"}, {"paths": ["value"], "kind": "int"}, {"paths": ["band"], "kind": "code"}]}
   ]},
   {"block": "uitok_blk_menu", "kind": "menu", "path": "menu", "submit": "uitok_btn_submit"},
   {"block": "uitok_blk_save", "kind": "save", "slotToken": "uitok_fld_slot", "slots": [1, 2, 3],

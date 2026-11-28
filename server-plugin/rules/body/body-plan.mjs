@@ -41,7 +41,7 @@ export function planKindOf(engine) {
 }
 
 /** 能力族名：身体图表头 parts.contributes 的键声明（卷四 §2.2）。 @param {BodyEngine} engine @returns {string} */
-function capabilityFamilyOf(engine) {
+export function capabilityFamilyOf(engine) {
   const fam = Object(Object(Object(Object(headerOf(engine, planKindOf(engine), DIM.parts).of).fields).contributes).key).vocab;
   if (typeof fam !== 'string') throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${DIM.parts}.contributes: header must declare a vocab key`);
   return fam;

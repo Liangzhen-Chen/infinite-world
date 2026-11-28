@@ -1,0 +1,27 @@
+{
+ "stateKeys": {
+  "genDone": {
+   "writers": {"*": {"create": ["rules/gen/worldgen-writeback.mjs"], "rewrite": "rules/gen/worldgen-writeback.mjs", "rewriteRows": "all", "viaRelocate": false}},
+   "subjectRecords": {"genDone.*": {"recordClass": "rcls_gen_done", "subjectSegments": [1]}}
+  }
+ },
+ "systems": {
+  "materialize": {"placed": {"kinds": ["person"], "handler": "rules/gen/materialize.mjs#onPlaced"}}
+ },
+ "pathTypes": {
+  "genDone.*": "list<enum:gstage>"
+ },
+ "keyKinds": {
+  "genDone.*": [["place"]]
+ },
+ "kernelApi": {
+  "exports": [
+   {"export": "rules/gen/materialize.mjs#requireMaterialized", "callers": ["rules"], "acceptsState": true},
+   {"export": "rules/gen/materialize.mjs#materialized", "callers": ["rules"], "acceptsState": true},
+   {"export": "rules/gen/materialize.mjs#siteOf", "callers": ["rules"], "acceptsState": true},
+   {"export": "rules/gen/residents.mjs#residentsOf", "callers": ["rules"], "acceptsState": true},
+   {"export": "rules/gen/worldgen-writeback.mjs#markGenDone", "callers": ["rules"], "acceptsState": true},
+   {"export": "rules/lifecycle/terminate.mjs#notifyPlaced", "callers": ["rules"], "acceptsState": true}
+  ]
+ }
+}

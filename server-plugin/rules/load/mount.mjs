@@ -35,9 +35,12 @@ import { controlledByPlayer } from '../social/control.mjs';
 import { loadActions, menuOf } from '../act/catalog.mjs';
 import { resolveIntent } from '../act/resolve.mjs';
 import { compileWeather } from '../time_env/env.mjs';
+import { checkSimTiers } from '../sim/sim-tiers.mjs';
+import { bakeResidents, residentsDigest, residentsView, residentGapsOf } from '../gen/residents.mjs';
+import { checkSkillTable, skillValue } from '../skill/skill.mjs';
 
 // 各域装配登记按 domains.mjs 的次序收齐（S2-SH 草案 §3）：一个字段名收一张冻结表。
-const collect = (/** @type {'terminationCleanups' | 'terminationTriggers' | 'instantiators' | 'advanceHooks' | 'primitiveWriters'} */ field) => Object.freeze(DOMAINS.flatMap((d) => d[field] || []));
+const collect = (/** @type {'terminationCleanups' | 'terminationTriggers' | 'instantiators' | 'advanceHooks' | 'primitiveWriters' | 'placedHandlers' | 'materializers'} */ field) => Object.freeze(DOMAINS.flatMap((d) => d[field] || []));
 // 终止清理函数的登记项（卷二 :561；各系统模块经 registerTerminationCleanup 产出、在其域 manifest 收齐）。
 const TERMINATION_CLEANUPS = collect('terminationCleanups');
 // 终止发起方的登记项（草案 §4.1；各系统模块经 registerTerminationTrigger 产出，destroy 原语按 systems.*.terminationTrigger 路由）。
@@ -48,6 +51,9 @@ const INSTANTIATORS = collect('instantiators');
 const ADVANCE_HOOKS = collect('advanceHooks');
 // 原语写者的登记项（S2-L 草案 §3 R0；各系统模块经 registerPrimitiveWriter 产出，装配期按 systems.*.primitiveWriter 装成 op → 函数 表挂 engine.primitiveWriters）。
 const PRIMITIVE_WRITERS = collect('primitiveWriters');
+// 落位通知与物化阶段函数的登记项（S2-A1；placeSubject 按 systems.*.placed 路由、requireMaterialized 按 gstage 行 generator 认函数）。
+const PLACED_HANDLERS = collect('placedHandlers');
+const MATERIALIZERS = collect('materializers');
 // 协议入口注入（kernel/transaction.mjs HANDLERS.destroy、HANDLERS.create 调 engine.lifecycle.*；内核不 import 规则层，与 engine.advance 同一做法）。
 const LIFECYCLE = Object.freeze({ destroy: destroyEntity, instantiate: instantiateEntity });
 
@@ -172,6 +178,7 @@ export function mountKernel(raw, caps, resume) {
   installDetTables(ruleValue(docData, DET_NUMERIC, FN_TABLES));
   const placeTree = bakePlaceTree(registry);
   // 建筑足迹（卷五 §4.1 规则 11；S2-P）：同 place-tree 挂烘焙层，verifyBake 时比两次构建的摘要。
+  // 单元 → 手写居民索引（S2-A1）：同挂烘焙层，verifyBake 时比两次构建的摘要。
   // 区域足迹（卷五 §4.1 规则 10、12、13；S2-G4a）：读离线产物、核输入摘要（不符即拒开局 E-REPLAY-DIVERGE {bake: 'grid'}），建只读索引；产物全量重算比对在 build-grid.mjs --check。
   // 两段：先出划分用足迹（落层不读地表，只供区域划分的所占区格与兄弟相交核对），区域与高度场建好后再按锚点列地表层号落层（S2-G4b1 修改轮二，卷五 :496）。
   const planFootprints = bakeFootprints(registry, docData, placeTree, null);
@@ -184,12 +191,15 @@ export function mountKernel(raw, caps, resume) {
   const groundOf = (/** @type {import('../place/footprint.mjs').Cell} */ a) => groundStoreyAt(ground, a);
   const footprints = bakeFootprints(registry, docData, placeTree, groundOf);
   checkFootprints({ bake: { footprints, placeTree } });
-  const bake = Object.freeze({ placeTree, footprints, regions, heightfield });
+  const bake = Object.freeze({ placeTree, footprints, regions, heightfield, residents: bakeResidents(registry, docData, placeTree) });
   if (verifyBake === true && placeTreeDigest({ digestCap }, bakePlaceTree(registry)) !== placeTreeDigest({ digestCap }, bake.placeTree)) {
     throw new KernelError('E-REPLAY-DIVERGE', { bake: 'place_tree' }, 'baked place tree differs between two builds of the same doc_data');
   }
   if (verifyBake === true && footprintsDigest({ digestCap }, bakeFootprints(registry, docData, placeTree, groundOf)) !== footprintsDigest({ digestCap }, bake.footprints)) {
     throw new KernelError('E-REPLAY-DIVERGE', { bake: 'footprints' }, 'baked footprints differ between two builds of the same doc_data');
+  }
+  if (verifyBake === true && residentsDigest({ digestCap }, bakeResidents(registry, docData, placeTree)) !== residentsDigest({ digestCap }, bake.residents)) {
+    throw new KernelError('E-REPLAY-DIVERGE', { bake: 'residents' }, 'baked residents index differs between two builds of the same doc_data');
   }
   if (verifyBake === true && regionsDigest({ digestCap }, bakeRegions(registry, docData, placeTree, digestCap, Object(bakes).grid, planFootprints)) !== regionsDigest({ digestCap }, bake.regions)) {
     throw new KernelError('E-REPLAY-DIVERGE', { bake: 'grid' }, 'baked regions differ between two builds of the same doc_data');
@@ -207,7 +217,7 @@ export function mountKernel(raw, caps, resume) {
   const engine = Object.freeze({
     registry, structs, modifierSources: Object.freeze([...modifierSources]), unitOfPath, inputs: closeInputs(INPUT_DECLS),
     stateKeys, P, host, saveLayout, primitives, primitiveWriters, bake, vocab: vocabDoc, actions, weather,
-    advanceHooks: ADVANCE_HOOKS, terminationCleanups: TERMINATION_CLEANUPS, terminationTriggers: TERMINATION_TRIGGERS, instantiators: INSTANTIATORS, lifecycle: LIFECYCLE, openStates: new WeakSet(),
+    advanceHooks: ADVANCE_HOOKS, terminationCleanups: TERMINATION_CLEANUPS, terminationTriggers: TERMINATION_TRIGGERS, instantiators: INSTANTIATORS, placedHandlers: PLACED_HANDLERS, materializers: MATERIALIZERS, lifecycle: LIFECYCLE, openStates: new WeakSet(),
     advance: (/** @type {object} */ st, /** @type {import('../../kernel/save.mjs').LogBook} */ book, /** @type {number} */ m) => advance(engine, st, book, m),
     // 意图收窄由本层注入（transaction 不 import 规则层；同 advance 注入），开局与复演同一函数（S1-3a）。
     resolveIntent: (/** @type {object} */ st, /** @type {unknown} */ intent) => resolveIntent(engine, st, intent),
@@ -225,8 +235,14 @@ export function mountKernel(raw, caps, resume) {
   // 装配期核持有种类表与来历起始物（S2-H）：种类行字段与处置格、端类型映射、原语写入口、起始物资源与放处；坏数据开局即拒。
   checkHoldingKinds(engine);
   checkOutfitTables(engine);
+  // 装配期核建筑足迹（卷五 §4.1 规则 3；S2-P）：同父兄弟不相交、有足迹的父包住子。
+  checkFootprints(engine);
+  // 装配期核技能表（卷十四 §2.7；S2-K1a）：权重、来源、同类折算键、类别成员、前置选择器与依赖图无环；坏数据开局即拒。
+  checkSkillTable(engine);
   // 装配期核建筑与区域足迹（卷五 §4.1 规则 3、11；S2-G4a）：建筑须在父区域行足迹内、不与同父区域兄弟相交。
   checkBuildingRegions(engine);
+  // 装配期核模拟分层表（S2-A1；卷二十七 §2.2 加载失败栏）。
+  checkSimTiers(engine);
   // 开局：世界创建事务（genesisMinute 与时钟）→ 开局一步事务（openingMinute 与开放范围），都在 0 号快照之前、不进日志输入（卷十 R10-11.4、卷二十七 :742）；
   // 读档：同一 engine 上复演（不按种类分支，只看有无 resume）。
   /** @type {{state: ReturnType<typeof buildState>, logBook: import('../../kernel/save.mjs').LogBook, saveDigest?: string}} */
@@ -262,6 +278,12 @@ export function mountKernel(raw, caps, resume) {
       balance: (/** @type {string} */ accountKey) => balance(engine, built, accountKey),
       // 该实体是否由玩家控制（卷九 R9-3.9 有在世的玩家席位边；S2-H 只读）。
       controlledByPlayer: (/** @type {string} */ id) => controlledByPlayer(engine, built, id),
+      // 站点的常住居民（S2-A1，主会话问1：只读；站点未做居民安置即 E-GEN-NOT-MATERIALIZED，不写状态）。
+      residentsOf: (/** @type {string} */ siteId) => residentsView(engine, built, siteId),
+      // 已物化站点里没有位置的常住居民（落位走未建数据门的，S2-A1 问2）。
+      residentGapsOf: (/** @type {string} */ siteId) => residentGapsOf(engine, built, siteId),
+      // 个体一项技能的有效读数与读数链（卷十四 :480 skillValue、SK-5 :740–:748；主会话 11-28 定只读口）。
+      skillValueOf: (/** @type {string} */ personId, /** @type {string} */ skillRef) => skillValue(engine, built, personId, skillRef),
     }),
     ...(saveDigest === undefined ? {} : { saveDigest }),
   };

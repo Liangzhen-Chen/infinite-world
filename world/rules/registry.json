@@ -649,6 +649,8 @@
     "tenureModes": {"type": "struct", "required": ["common", "household", "superior"], "fields": {"common": {"type": "ref", "vocab": "tenuremode"}, "household": {"type": "ref", "vocab": "tenuremode"}, "superior": {"type": "ref", "vocab": "tenuremode"}}},
     "householdMemberKind": {"type": "ref", "vocab": "holding_kind"},
     "householdHeadKind": {"type": "ref", "vocab": "holding_kind"},
+    "residesKind": {"type": "ref", "vocab": "holding_kind"},
+    "residentsStage": {"type": "ref", "vocab": "gstage"},
     "createSteps": {"type": "list", "of": {"type": "struct", "required": ["step", "reads", "writes"], "fields": {
      "step": {"type": "string"},
      "reads": {"type": "list", "of": {"type": "string"}},
@@ -658,22 +660,26 @@
     "historyYears": {"type": "integer", "unit": "count"},
     "worldSeed": {"type": "integer", "unit": "dimensionless"}
    },
-   "domain": {"waterRows": {}, "waterFillRows": {}, "bldfillRows": {}, "roleTract": {}, "roleWaterbody": {}, "roleFacility": {}, "roleZone": {}, "roleVolume": {}, "layoutCoverage": [0, 1], "layoutGapCells": [1, null], "underMaxAreaM2": [1, null], "openingCondition": [0, 1], "dwellingIntendedType": {}, "tenureModes": {}, "householdMemberKind": {}, "householdHeadKind": {}, "createSteps": {}, "genesisMinute": [0, null], "historyYears": [0, 0], "worldSeed": [null, null]},
+   "domain": {"waterRows": {}, "waterFillRows": {}, "bldfillRows": {}, "roleTract": {}, "roleWaterbody": {}, "roleFacility": {}, "roleZone": {}, "roleVolume": {}, "layoutCoverage": [0, 1], "layoutGapCells": [1, null], "underMaxAreaM2": [1, null], "openingCondition": [0, 1], "dwellingIntendedType": {}, "tenureModes": {}, "householdMemberKind": {}, "householdHeadKind": {}, "residesKind": {}, "residentsStage": {}, "createSteps": {}, "genesisMinute": [0, null], "historyYears": [0, 0], "worldSeed": [null, null]},
    "volume": "卷十 §2.3 :165（rules.gen.water.rows：命中的水体取哪一类、多深；本卡只落 priority、waterKind、depthM，whenRX 与 liquidRX 随存量单元行与 rx 读邻格聚合落地后补）、:166（rules.gen.water.fill.rows，键名取驼峰 waterFillRows：作者手写水体行缺足迹输入时的补法，R10-2.17）、:186（rules.gen.bldfill.rows，键名取驼峰 bldfillRows：手写建筑行缺面积与层数时的取值范围，R10-7.12）、R10-2.12 :427（句柄 rules.gen.roles.tract、rules.gen.roles.waterbody，键名取驼峰 roleTract、roleWaterbody）；读者是 kernel/gen/worldgen.mjs、kernel/gen/water.mjs、kernel/gen/waterfoot.mjs、kernel/gen/siteform.mjs；S1-2a 加世界模板参数 genesisMinute（卷十 :224 第 0 日时刻，取值域 ≥0）、historyYears（卷十 R10-11.4 :852 预跑年数，预跑未建取值域只收 0），世界模板参数暂落本表见卷十封卷后勘误 1126k1，读者是 rules/gen/worldgen-writeback.mjs",
    "multiSourceMerge": "own_key_only",
-   "packOverridable": {"waterRows": false, "waterFillRows": false, "bldfillRows": false, "roleTract": false, "roleWaterbody": false, "roleFacility": false, "roleZone": false, "roleVolume": false, "layoutCoverage": false, "layoutGapCells": false, "underMaxAreaM2": false, "openingCondition": false, "dwellingIntendedType": false, "tenureModes": false, "householdMemberKind": false, "householdHeadKind": false, "createSteps": false, "genesisMinute": false, "historyYears": false, "worldSeed": false}
+   "packOverridable": {"waterRows": false, "waterFillRows": false, "bldfillRows": false, "roleTract": false, "roleWaterbody": false, "roleFacility": false, "roleZone": false, "roleVolume": false, "layoutCoverage": false, "layoutGapCells": false, "underMaxAreaM2": false, "openingCondition": false, "dwellingIntendedType": false, "tenureModes": false, "householdMemberKind": false, "householdHeadKind": false, "residesKind": false, "residentsStage": false, "createSteps": false, "genesisMinute": false, "historyYears": false, "worldSeed": false}
   },
   {
    "code": "simTiers",
    "file": "tables/sim-tiers.json",
    "structure": "keys",
    "type": {
-    "bubbleRadiusRegionCells": {"type": "integer", "unit": "count", "domain": [1, 4]}
+    "bubbleRadiusRegionCells": {"type": "integer", "unit": "count", "domain": [1, 4]},
+    "unitAdminLevel": {"type": "ref", "vocab": "juris"},
+    "individualMaxHops": {"type": "integer", "unit": "count", "domain": [0, 0]},
+    "ruleMaxHops": {"type": "integer", "unit": "count", "domain": [0, 0]},
+    "ruleSharedAncestorLevel": {"type": "ref", "vocab": "juris", "nullable": true}
    },
-   "domain": {"bubbleRadiusRegionCells": [1, 4]},
-   "volume": "卷二十七 §2.2 :153（sim-tiers 表 bubbleRadiusRegionCells：现场泡半径，整数 1–4 区格，没有\"不限\"值；R27-1.12 :310；只登有运行期消费者的键，其余 sim-tiers 键随各自消费者卡登；读点只在 sim-tiers.mjs，S27-11 :260）",
+   "domain": {"bubbleRadiusRegionCells": [1, 4], "unitAdminLevel": {}, "individualMaxHops": [0, 0], "ruleMaxHops": [0, 0], "ruleSharedAncestorLevel": {}},
+   "volume": "卷二十七 §2.2 :153（sim-tiers 表 bubbleRadiusRegionCells：现场泡半径，整数 1–4 区格，没有\"不限\"值；R27-1.12 :310；只登有运行期消费者的键，其余 sim-tiers 键随各自消费者卡登；读点只在 sim-tiers.mjs，S27-11 :260）；S2-A1 加 unitAdminLevel、individualMaxHops、ruleMaxHops、ruleSharedAncestorLevel（卷二十七 §2.2 :141–:144，读者 rules/sim/sim-tiers.mjs#simUnitOf、simTierOf）：单元邻接 placeView().neighbors（卷五 §4.14 规则 2，R27-1.1 :278）未建，两个跳数的取值域暂只收 0（同 rules.gen.historyYears 只收 0 的做法，勘误 C4），邻接建成后恢复 0–16、0–64",
    "multiSourceMerge": "own_key_only",
-   "packOverridable": {"bubbleRadiusRegionCells": false}
+   "packOverridable": {"bubbleRadiusRegionCells": false, "unitAdminLevel": false, "individualMaxHops": false, "ruleMaxHops": false, "ruleSharedAncestorLevel": false}
   },
   {
    "code": "control",
@@ -828,6 +834,7 @@
   },
   {"code":"act","file":"tables/act.json","structure":"keys","type":{"advanceMaxMinutes":{"type":"map","key":{"type":"string"},"value":{"type":"integer","unit":"minute","domain":[1,null]}}},"domain":{"advanceMaxMinutes":{}},"volume":"卷九 §2.5 :324（rules.act.advanceMaxMinutes）；读者是 rules/act/catalog.mjs（动作行数值槽上限的 RX 经 rules.act.* 读；键覆盖 act_class 在加载期核）","multiSourceMerge":"own_key_only","packOverridable":{"advanceMaxMinutes":false}},
   {"code":"playerOrigins","file":"tables/player-origins.json","structure":"keys","type":{"allowBeastkin":{"type":"boolean"},"allowMonsterSocieties":{"type":"boolean"}},"domain":{"allowBeastkin":{},"allowMonsterSocieties":{}},"volume":"设计册 docs/世界设计/14-历史传说与玩家来历.md §3.6 :94（rules.playerOrigins 新节）、§4.7 :215–:241；本卡只登两个开关（出身条目各自以 gate 指名受哪个开关管；条目在 _vocab.json origin 族，规则表不放实体 id，卷六 S6-2），defaultCulture、startingSecondLanguage 等派生项随语言、熟人、传闻系统登记（S1-3a 派卡）；读者是 rules/act/catalog.mjs","multiSourceMerge":"own_key_only","packOverridable":{"allowBeastkin":false,"allowMonsterSocieties":false}},
-  {"code":"chargen","file":"tables/chargen.json","structure":"keys","type":{"playableClass":{"type":"ref","vocab":"component"}},"domain":{"playableClass":{}},"volume":"卷四 docs/统一底层设计/卷四-生物身体与人物.md §2.5 :320（rules.chargen）、:323（代号从键取）、G-2 :1085；本卡只登 playableClass（S1-3d），freePoints、perAttr、nativeProficiency、placeSets 随 G-3/G-4 卡登记；读者是 rules/act/catalog.mjs 命名空间读数 species.playable","multiSourceMerge":"own_key_only","packOverridable":{"playableClass":false}}
+  {"code":"chargen","file":"tables/chargen.json","structure":"keys","type":{"playableClass":{"type":"ref","vocab":"component"}},"domain":{"playableClass":{}},"volume":"卷四 docs/统一底层设计/卷四-生物身体与人物.md §2.5 :320（rules.chargen）、:323（代号从键取）、G-2 :1085；本卡只登 playableClass（S1-3d），freePoints、perAttr、nativeProficiency、placeSets 随 G-3/G-4 卡登记；读者是 rules/act/catalog.mjs 命名空间读数 species.playable","multiSourceMerge":"own_key_only","packOverridable":{"playableClass":false}},
+  {"code":"skill","file":"tables/skill.json","structure":"keys","type":{"rustCurve":{"type":"curve","x":"dimensionless","y":"fraction","monotone":true},"bodyFloor":{"type":"number","unit":"fraction","precision":4}},"domain":{"rustCurve":{},"bodyFloor":[0,1]},"volume":"卷十四 docs/统一底层设计/卷十四-职业技能与学艺.md §2.5 :221（rules.skill.rustCurve）、:223（rules.skill.bodyFloor）；S2-K1a 只登读数链读的这两键，relearnMult、upkeepGain、fusion 与 rules.learning.*、rules.growth.* 随 K1b 练习成长卡登记（无读者不先登）。读者 rules/skill/skill.mjs","multiSourceMerge":"own_key_only","packOverridable":{"rustCurve":false,"bodyFloor":false}}
  ]
 }
