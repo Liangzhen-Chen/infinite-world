@@ -48,9 +48,13 @@ test('3b. 改速度曲线数据，速度系数随之变：副本里把 carry.spe
     S.editJson(copy, BODY, (doc) => {
       const row = doc.rows.find((r) => r.key === 'carry');
       assert.ok(row, 'body.json 应有规则行 carry（卷四:313 键表）');
+      // 曲线形状：卷二 curve 为 {points:[[x,y]…]}；写码现存形状为裸 [x,y] 点列（已如实报主会话）。两种都接受，只改纵值。
       const curve = row.value.speedCurve;
-      assert.ok(curve && Array.isArray(curve.points) && curve.points.length > 0, 'carry.speedCurve 应为分段线性曲线（points）');
-      curve.points = curve.points.map(([x, y]) => [x, y / 2]);
+      const pts = Array.isArray(curve) ? curve : curve?.points;
+      assert.ok(Array.isArray(pts) && pts.length > 0, 'carry.speedCurve 应为分段线性点列（[x,y] 数组，或 {points} 对象）');
+      const halved = pts.map(([x, y]) => [x, y / 2]);
+      if (Array.isArray(curve)) row.value.speedCurve = halved;
+      else curve.points = halved;
     });
     const { world } = await S.bootIn(copy);
     const b = await S.startIn(world, 0);

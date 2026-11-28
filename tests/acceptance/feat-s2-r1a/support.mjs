@@ -62,9 +62,10 @@ export const DAYLIGHT_TOL_MIN = 2;
 // 某相位的一个日起始分钟（不早于 afterMinute）。日界按一日 = MIN_PER_DAY 对齐（相位零点为 0，见 astro.json）。
 export function dayStartOfPhase(p, afterMinute) {
   const k = Math.floor((afterMinute - PHASE_EPOCH) / YEAR_MINUTES);
-  let m = Math.round(PHASE_EPOCH + (k + p) * YEAR_MINUTES);
+  let m = PHASE_EPOCH + (k + p) * YEAR_MINUTES;
+  while (m < afterMinute) m += YEAR_MINUTES; // 按整年前推，保持相位
   let d = Math.floor(m / MIN_PER_DAY) * MIN_PER_DAY;
-  while (d < afterMinute) d += MIN_PER_DAY;
+  if (d < afterMinute) d += MIN_PER_DAY;
   return d;
 }
 
