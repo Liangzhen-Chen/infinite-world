@@ -1,0 +1,7 @@
+{
+ "kernelApi": {
+  "exports": [
+   {"export": "rules/body/load.mjs#loadOf", "callers": ["rules"], "acceptsState": true}
+  ]
+ }
+}
