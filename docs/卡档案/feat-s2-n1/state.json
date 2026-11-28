@@ -1,7 +1,7 @@
 {
   "card": "feat-s2-n1",
-  "phase": "pr",
-  "updatedAt": "2026-11-28T18:10:00.000Z",
+  "phase": "review_r2",
+  "updatedAt": "2026-11-28T21:30:00.000Z",
   "branches": {
     "code": "feat/s2-n1",
     "test": "test/s2-n1",
@@ -18,7 +18,10 @@
         "session": "ctx_3118b1f58047",
         "commits": [
           "38bc9ad07",
-          "7386eef2c"
+          "7386eef2c",
+          "3d63a3836",
+          "f3dd69537",
+          "2d00cd129"
         ]
       },
       "costUsd": null
@@ -33,7 +36,11 @@
         "commits": [
           "f4fa657c5",
           "ac8006432",
-          "b89d9b2ef"
+          "b89d9b2ef",
+          "5710663b3",
+          "c7e7470c5",
+          "a7e784b09",
+          "4e55f0de4"
         ]
       },
       "costUsd": null
@@ -47,7 +54,8 @@
           "worktree": "F:/dnd-worktrees/dnd/ts-n1",
           "session": "ctx_8334c170b1c3",
           "commits": [
-            "27f26ea64"
+            "27f26ea64",
+            "debc6fafc"
           ]
         },
         "costUsd": null
@@ -58,7 +66,7 @@
     "status": "success",
     "runUrl": "https://github.com/Liangzhen-Chen/infinite-world/actions/runs/46162618488"
   },
-  "failCount": 0,
+  "failCount": 1,
   "blocker": null,
-  "nextAction": "PR feat/s2-n1→master 走 CI，main 绿即合（合入说明 卡分支：feat/s2-n1）；须与 S2-N2 相邻合入（亮圳 11-28 13:15）；合后删 n1、ts-n1 工作树目录并报李白"
+  "nextAction": "第二轮 API 干净复核（M1、M2 修正与合 master、旧验收修订）；可合后推 feat/s2-n1 走 PR #59 CI"
 }
