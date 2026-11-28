@@ -34,6 +34,10 @@ test('1b. 隔离副本：把全部区域的锚点海拔整体抬高 1000 m 并�
     for (const [id, row] of Object.entries(doc.rows)) {
       if (!S.isBuilding(id) && row.coord !== undefined && typeof row.anchorElevationM === 'number') row.anchorElevationM += 1000;
     }
+    // 多数区域的锚点海拔由 generated 节回填（gstage_fields），同样要抬高，否则控制点不变。
+    for (const [id, gen] of Object.entries(doc.generated)) {
+      if (!S.isBuilding(id) && S.PLACE_ROWS[id]?.coord !== undefined && typeof gen.anchorElevationM === 'number') gen.anchorElevationM += 1000;
+    }
   });
   assert.equal(S.runBuild(copy).status, 0, '改数据后重建应成功（数据摘要随之变）');
   const w1 = (await S.bootAt(copy)).world;
