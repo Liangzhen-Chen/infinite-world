@@ -12,6 +12,8 @@ import { mergeOwners } from '../../server-plugin/rules/load/registry-shards.mjs'
 import { createDigestCap } from '../../server-plugin/textcore/digest.mjs';
 import { localPhase } from '../../server-plugin/rules/time_env/season.mjs';
 import { weatherAt } from '../../server-plugin/rules/time_env/weather.mjs';
+// 区域足迹烘焙产物（S2-G4a：mountKernel 的 caps.bakes 必填，同 index.mjs#capsOf 读 world/bake/grid-w0.json）。
+const BAKES = Object.freeze({ grid: JSON.parse(readFileSync(new URL('../../world/bake/grid-w0.json', import.meta.url), 'utf8')) });
 
 const W = new URL('../../world/', import.meta.url);
 const SRC = new URL('../../server-plugin/', import.meta.url);
@@ -44,7 +46,7 @@ function rawWorld() {
     actionDocs: readdirSync(acts).filter((f) => f.endsWith('.json')).sort().map((f) => JSON.parse(readFileSync(new URL(f, acts), 'utf8'))),
   };
 }
-const caps = (tag) => ({ digestCap: createDigestCap(), saveRoot: pathToFileURL(join(testTempRoot(tag), '/')), sources: [{ path: 'x.mjs', text: '' }], modifierSources: Object.freeze([]) });
+const caps = (tag) => ({ digestCap: createDigestCap(), saveRoot: pathToFileURL(join(testTempRoot(tag), '/')), sources: [{ path: 'x.mjs', text: '' }], modifierSources: Object.freeze([]), bakes: BAKES });
 
 const RAW = rawWorld();
 const placeRows = (raw) => raw.dimensionDocs.find((d) => d.kind === 'place').rows;

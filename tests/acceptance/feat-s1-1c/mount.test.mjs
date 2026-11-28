@@ -125,6 +125,7 @@ function goodCaps(root) {
     saveRoot: new URL(pathToFileURL(root).href.replace(/\/?$/, '/')),
     sources: readSources(),
     modifierSources: [],
+    bakes: { grid: JSON.parse(readFileSync(join(ROOT, 'world/bake/grid-w0.json'), 'utf8')) },
   };
 }
 

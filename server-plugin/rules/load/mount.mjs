@@ -4,7 +4,8 @@
 // 返回 {engine, state, logBook, submitProposal, advance, save, opening, views}（S1-1 卡 B2、卡 C；opening 为 openingOf 的薄闭包，S1-2a；act、menu 为动作入口与菜单投影的薄闭包，S1-3a；views 为 S1-2b 的物种、身体、尸体只读入口）。给了 resume（readSlot 的结果）即由 replayApply 复演得 state 与日志簿，另带 saveDigest。
 // 本文件不读盘（rules 层不许引 node:fs，world 数据由装配层 index.mjs 读入后传入），状态只经登记写者的初始化函数在一笔事务里建，或经复演重建。
 import { loadWorld, ruleValue } from './registry.mjs';
-import { bakeFootprints, footprintsDigest, checkFootprints } from '../place/footprint.mjs';
+import { bakeFootprints, footprintsDigest, checkFootprints, checkBuildingRegions } from '../place/footprint.mjs';
+import { bakeRegions, regionsDigest } from '../place/region-bake.mjs';
 import { makePathHandles } from '../../kernel/handles.mjs';
 import { installNamedStructs } from '../../kernel/named-structs.mjs';
 import { buildState, submitProposal, submitIntent, runTransaction } from '../../kernel/transaction.mjs';
@@ -60,6 +61,8 @@ const CAPS_SHAPE = Object.freeze([
   ['modifierSources', 'an array of functions', (v) => Array.isArray(v) && v.every((x) => typeof x === 'function')],
   ['unitOfPath', 'undefined or a function', (v) => v === undefined || typeof v === 'function'],
   ['verifyBake', 'undefined or a boolean', (v) => v === undefined || typeof v === 'boolean'],
+  // 烘焙产物（S2-G4a 主会话 Q1 甲、李白裁甲：必填）：区域足迹 world/bake/grid-w0.json，由 node tools/bake/build-grid.mjs 重建；内容由 rules/place/region-bake.mjs 核。
+  ['bakes', 'an object whose grid is the region bake object (world/bake/grid-w0.json; rebuild with node tools/bake/build-grid.mjs)', (v) => v !== null && typeof v === 'object' && 'grid' in v && v.grid !== null && typeof v.grid === 'object'],
 ]);
 
 /** 启动断言（唯一一处，建 engine 之前）：caps 逐字段按 CAPS_SHAPE 判，不合即 E-DIM-STRUCT-FIELD，消息带字段名。 @param {unknown} caps */
@@ -81,7 +84,7 @@ const SUPPORTED_PARTITION = 'part_single';
  * 取值与缺值由 installFixedConstants 自己核（非正整数即抛），这里只按其参数形状转交，不给缺省。
  * @param {Readonly<Record<string, unknown>>} kc
  */
-function fixedConstantsOf(kc) {
+export function fixedConstantsOf(kc) {
   const opt = (/** @type {string} */ k) => (kc[k] === undefined ? undefined : Number(kc[k]));
   return {
     BASE: Number(kc.BASE), SCALE: Number(kc.SCALE), PERMILLE: Number(kc.PERMILLE), BPS: Number(kc.BPS),
@@ -139,8 +142,8 @@ function openWorld(engine) {
  * @template {WorldDoc} D 调用方给的世界数据形状（装配层带 wire 等本文件不读的文档，原样随 engine.docData 带出）
  * @param {D} raw 装配层读入的世界数据原文（形状见 registry.mjs#loadWorld）；整份即存档的世界数据副本 doc_data（卷二十七 :543、:547）
  * @param {{digestCap: {sha256Hex: (data: string, encoding: 'utf8' | 'base64') => string}, saveRoot: URL, sources: Array<{path: string, text: string}>,
- *   modifierSources: ReadonlyArray<Function>, unitOfPath?: Function, verifyBake?: boolean}} caps
- *   装配层注入：摘要能力（卷二 :1060）、存档根目录、源码清单（engineRulesDigest 用）、修正来源（可为空数组）、路径→模拟单元映射（可缺省）、烘焙层两次构建核对开关（可缺省）
+ *   modifierSources: ReadonlyArray<Function>, unitOfPath?: Function, verifyBake?: boolean, bakes?: {grid?: unknown}}} caps
+ *   装配层注入：摘要能力（卷二 :1060）、存档根目录、源码清单（engineRulesDigest 用）、修正来源（可为空数组）、路径→模拟单元映射（可缺省）、烘焙层两次构建核对开关（可缺省）、烘焙产物（S2-G4a：运行期必填，缺即由 assertCaps 拒；类型上写可缺省，是为让未带它的旧调用方在 tsc 下仍可编译、在运行期被拒）
  * @param {Parameters<typeof replayApply>[1]} [resume] readSlot 的结果：给了即复演（卷二十七 :740）代替开局建 state
  */
 export function mountKernel(raw, caps, resume) {
@@ -160,7 +163,7 @@ export function mountKernel(raw, caps, resume) {
   // 规则表 host（推进步长 :190、槽位数 :191 等）与 saveLayout（快照间隔、保留数、封段条数、分片表、布局名）已由 loadWorld 按登记声明逐键核。
   const { host, saveLayout } = rules;
   const primitives = new Map(primitivesDoc.primitives.map((p) => [p.op, p]));
-  const { digestCap, saveRoot, sources, modifierSources, unitOfPath, verifyBake } = caps;
+  const { digestCap, saveRoot, sources, modifierSources, unitOfPath, verifyBake, bakes } = caps;
   // 采样表（卷二 §1.10 :331–:332）：世界数据带了 _distributions.json 即核分位数表摘要、装入 exp 表；没带时采样（rules/gen/sample.mjs）用到即报错。
   if (docData.distributionsDoc !== undefined) installDistributions(digestCap, docData.distributionsDoc);
   // 烘焙层（卷二十七 R27-4.13、R27-5.9）：由 doc_data 纯函数建出，挂 engine.bake，不进 state 与 doc_*；开局与读档复演同样从空重建。
@@ -168,12 +171,19 @@ export function mountKernel(raw, caps, resume) {
   installDetTables(ruleValue(docData, DET_NUMERIC, FN_TABLES));
   const placeTree = bakePlaceTree(registry);
   // 建筑足迹（卷五 §4.1 规则 11；S2-P）：同 place-tree 挂烘焙层，verifyBake 时比两次构建的摘要。
-  const bake = Object.freeze({ placeTree, footprints: bakeFootprints(registry, docData, placeTree) });
+  // 区域足迹（卷五 §4.1 规则 10、12、13；S2-G4a）：读离线产物、核输入摘要（不符即拒开局 E-REPLAY-DIVERGE {bake: 'grid'}），建只读索引；产物全量重算比对在 build-grid.mjs --check。
+  const footprints = bakeFootprints(registry, docData, placeTree);
+  // 建筑之间的兄弟相交（卷五 §4.1 规则 3）先于区域烘焙核：建筑所占区格是区域划分输入的一部分，建筑数据坏时先报足迹码，不先报产物失配。
+  checkFootprints({ bake: { footprints, placeTree } });
+  const bake = Object.freeze({ placeTree, footprints, regions: bakeRegions(registry, docData, placeTree, digestCap, Object(bakes).grid, footprints) });
   if (verifyBake === true && placeTreeDigest({ digestCap }, bakePlaceTree(registry)) !== placeTreeDigest({ digestCap }, bake.placeTree)) {
     throw new KernelError('E-REPLAY-DIVERGE', { bake: 'place_tree' }, 'baked place tree differs between two builds of the same doc_data');
   }
   if (verifyBake === true && footprintsDigest({ digestCap }, bakeFootprints(registry, docData, placeTree)) !== footprintsDigest({ digestCap }, bake.footprints)) {
     throw new KernelError('E-REPLAY-DIVERGE', { bake: 'footprints' }, 'baked footprints differ between two builds of the same doc_data');
+  }
+  if (verifyBake === true && regionsDigest({ digestCap }, bakeRegions(registry, docData, placeTree, digestCap, Object(bakes).grid, footprints)) !== regionsDigest({ digestCap }, bake.regions)) {
+    throw new KernelError('E-REPLAY-DIVERGE', { bake: 'grid' }, 'baked regions differ between two builds of the same doc_data');
   }
   // 动作目录（卷九 §2.2；S1-3a）：加载期编成冻结目录挂 engine.actions；世界数据未带动作目录（actionDocs 缺）即为空，act/menu 调用即拒 E-ACT-UNKNOWN。
   // 规则层原语写者（S2-L R0）：内核 resolve 在内置处理函数表查不到时回落查它；动作目录加载期核可达原语时一并认它。
@@ -203,8 +213,8 @@ export function mountKernel(raw, caps, resume) {
   // 装配期核持有种类表与来历起始物（S2-H）：种类行字段与处置格、端类型映射、原语写入口、起始物资源与放处；坏数据开局即拒。
   checkHoldingKinds(engine);
   checkOutfitTables(engine);
-  // 装配期核建筑足迹（卷五 §4.1 规则 3；S2-P）：同父兄弟不相交、有足迹的父包住子。
-  checkFootprints(engine);
+  // 装配期核建筑与区域足迹（卷五 §4.1 规则 3、11；S2-G4a）：建筑须在父区域行足迹内、不与同父区域兄弟相交。
+  checkBuildingRegions(engine);
   // 开局：世界创建事务（genesisMinute 与时钟）→ 开局一步事务（openingMinute 与开放范围），都在 0 号快照之前、不进日志输入（卷十 R10-11.4、卷二十七 :742）；
   // 读档：同一 engine 上复演（不按种类分支，只看有无 resume）。
   /** @type {{state: ReturnType<typeof buildState>, logBook: import('../../kernel/save.mjs').LogBook, saveDigest?: string}} */
