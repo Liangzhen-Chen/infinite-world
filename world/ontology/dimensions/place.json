@@ -14240,7 +14240,7 @@
     "by": "gstage_fields",
     "seedKey": "c1e313b66c7bb1e1b46c719193ab441cd857ef1b4154685ca6b1d49d760a0c20"
    },
-   "targetAreaM2": 10000
+   "targetAreaM2": 20000
   },
   "loc_ms_yugen": {
    "anchorElevationM": 835.808,
@@ -14249,7 +14249,7 @@
     "by": "gstage_fields",
     "seedKey": "f1d33a589e4c0a93022e7a1cc1f0a7e6614d5e3eff3b6b5cb992c556d7e4180c"
    },
-   "targetAreaM2": 10000
+   "targetAreaM2": 20000
   },
   "loc_prov_feicui": {
    "anchorElevationM": 362.083,
@@ -20960,7 +20960,7 @@
    "terrain": "terrain_plain"
   },
   "loc_ms_tanjie": {
-   "basis": "旧 world/geo/locations.json（旧 id loc_ms_tanjie）；terrain 取旧文本\"平地\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；子站点按坐标改挂 loc_county_xichui_longqu（原属站点 loc_bs，种子到原父站点足迹 3908 米；李白 11-23 事件 47df4cc8 选甲，world/geo/subsite-reparent.json）",
+   "basis": "旧 world/geo/locations.json（旧 id loc_ms_tanjie）；terrain 取旧文本\"平地\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；子站点按坐标改挂 loc_county_xichui_longqu（原属站点 loc_bs，种子到原父站点足迹 3908 米；李白 11-23 事件 47df4cc8 选甲，world/geo/subsite-reparent.json）；S2-G4a design_spec（主会话裁定 msg_ea729685b3ef）：站点 loc_site_w5_tj_old_draft 的种子原与村 loc_ms_tanjie 的种子同在区格 (202,12)，村只 1 格、13 栋建筑全占该格，区域足迹建成后站点与同父建筑相交，违卷五:462 规则 3（同父兄弟不相交）；村 targetAreaM2（generated 节）由 10000 改 20000（2 格，容下站点）",
    "coord": {
     "x": 20250,
     "y": 1200
@@ -20970,7 +20970,7 @@
    "terrain": "terrain_plain"
   },
   "loc_ms_yugen": {
-   "basis": "旧 world/geo/locations.json（旧 id loc_ms_yugen）；terrain 取旧文本\"丘陵\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；子站点按坐标改挂 loc_county_xichui_longqu（原属站点 loc_bs，种子到原父站点足迹 13835 米；李白 11-23 事件 47df4cc8 选甲，world/geo/subsite-reparent.json）",
+   "basis": "旧 world/geo/locations.json（旧 id loc_ms_yugen）；terrain 取旧文本\"丘陵\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；子站点按坐标改挂 loc_county_xichui_longqu（原属站点 loc_bs，种子到原父站点足迹 13835 米；李白 11-23 事件 47df4cc8 选甲，world/geo/subsite-reparent.json）；S2-G4a design_spec（主会话裁定 msg_ea729685b3ef）：站点 loc_site_w5_yg_hollow_elm 的种子原与村 loc_ms_yugen 的种子同在区格 (187,129)，村只 1 格、13 栋建筑全占该格，区域足迹建成后站点与同父建筑相交，违卷五:462 规则 3（同父兄弟不相交）；村 targetAreaM2（generated 节）由 10000 改 20000（2 格，容下站点）",
    "coord": {
     "x": 18750,
     "y": 12900
@@ -26516,10 +26516,10 @@
   },
   "loc_site_w5_tj_old_draft": {
    "accessClass": "access_public",
-   "basis": "旧 world/geo/locations.json（旧 id site_w5_tj_old_draft）；terrain 取旧文本\"地下砾土窑道\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）",
+   "basis": "旧 world/geo/locations.json（旧 id site_w5_tj_old_draft）；terrain 取旧文本\"地下砾土窑道\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；S2-G4a design_spec（主会话裁定 msg_ea729685b3ef）：站点 loc_site_w5_tj_old_draft 的种子原与村 loc_ms_tanjie 的种子同在区格 (202,12)，村只 1 格、13 栋建筑全占该格，区域足迹建成后站点与同父建筑相交，违卷五:462 规则 3（同父兄弟不相交）；coord 由 (20272,1214) 移到村种子格的四邻区格 (201,12) 中心 (20150,1250)",
    "coord": {
-    "x": 20272,
-    "y": 1214
+    "x": 20150,
+    "y": 1250
    },
    "parent": "loc_ms_tanjie",
    "terrain": "terrain_cave"
@@ -26587,9 +26587,9 @@
   },
   "loc_site_w5_yg_hollow_elm": {
    "accessClass": "access_public",
-   "basis": "旧 world/geo/locations.json（旧 id site_w5_yg_hollow_elm）；terrain 取旧文本\"林下丘陵\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）",
+   "basis": "旧 world/geo/locations.json（旧 id site_w5_yg_hollow_elm）；terrain 取旧文本\"林下丘陵\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；S2-G4a design_spec（主会话裁定 msg_ea729685b3ef）：站点 loc_site_w5_yg_hollow_elm 的种子原与村 loc_ms_yugen 的种子同在区格 (187,129)，村只 1 格、13 栋建筑全占该格，区域足迹建成后站点与同父建筑相交，违卷五:462 规则 3（同父兄弟不相交）；coord 由 (18700,12950) 移到村种子格的四邻区格 (186,129) 中心 (18650,12950)",
    "coord": {
-    "x": 18700,
+    "x": 18650,
     "y": 12950
    },
    "parent": "loc_ms_yugen",
@@ -327948,6 +327948,7 @@
    "downstream": null,
    "liquid": "mat_seawater",
    "parent": "loc_world",
+   "terrain": "terrain_sea",
    "waterKind": "water_sea"
   },
   "loc_water_sea_south": {
@@ -327978,6 +327979,7 @@
    "downstream": null,
    "liquid": "mat_seawater",
    "parent": "loc_world",
+   "terrain": "terrain_sea",
    "waterKind": "water_sea"
   },
   "loc_water_sea_west": {
@@ -328032,6 +328034,7 @@
    "downstream": null,
    "liquid": "mat_seawater",
    "parent": "loc_world",
+   "terrain": "terrain_sea",
    "waterKind": "water_sea"
   },
   "loc_wild_beiling": {

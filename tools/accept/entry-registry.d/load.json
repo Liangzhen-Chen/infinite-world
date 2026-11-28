@@ -81,6 +81,24 @@
     "checkValue"
    ],
    "rules": []
+  },
+  {
+   "name": "readWorld",
+   "file": "index.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "part",
+   "needs": [],
+   "rules": []
+  },
+  {
+   "name": "fixedConstantsOf",
+   "file": "rules/load/mount.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "part",
+   "needs": [],
+   "rules": []
   }
  ]
 }

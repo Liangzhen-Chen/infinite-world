@@ -19,6 +19,8 @@ import { accountsOf } from '../../server-plugin/rules/economy/ledger.mjs';
 import { governorOf, setGovernor } from '../../server-plugin/rules/polity/govern.mjs';
 import { endowOrgs } from '../../server-plugin/rules/economy/org-endow.mjs';
 import { circleRuleOf, circlesOf, siteView } from '../../server-plugin/rules/travel/circle.mjs';
+// 区域足迹烘焙产物（S2-G4a：mountKernel 的 caps.bakes 必填，同 index.mjs#capsOf 读 world/bake/grid-w0.json）。
+const BAKES = Object.freeze({ grid: JSON.parse(readFileSync(new URL('../../world/bake/grid-w0.json', import.meta.url), 'utf8')) });
 
 const W = new URL('../../world/', import.meta.url);
 const json = (rel) => JSON.parse(readFileSync(new URL(rel, W), 'utf8'));
@@ -50,7 +52,7 @@ function rawWorld() {
     actionDocs: readdirSync(acts).filter((f) => f.endsWith('.json')).sort().map((f) => JSON.parse(readFileSync(new URL(f, acts), 'utf8'))),
   };
 }
-const caps = (tag) => ({ digestCap: createDigestCap(), saveRoot: pathToFileURL(join(testTempRoot(tag), '/')), sources: [{ path: 'x.mjs', text: '' }], modifierSources: Object.freeze([]) });
+const caps = (tag) => ({ digestCap: createDigestCap(), saveRoot: pathToFileURL(join(testTempRoot(tag), '/')), sources: [{ path: 'x.mjs', text: '' }], modifierSources: Object.freeze([]), bakes: BAKES });
 
 // 测试副本里的数据读法（只读副本，期望值由它推算）。
 const docOf = (raw, kind) => raw.dimensionDocs.find((d) => d.kind === kind);

@@ -1,6 +1,7 @@
 // 格与地点的读法（卷五 §4.1 规则 12 zoneAt、规则 14 landCell，§4.2 规则 12 bearingView，§4.1.2 :444 包含树；S2-P 草案 §3 第 3–5、12 行）。
-// 全书「一格属于哪个地点」「两位置的方位角」只经本文件（卷五 S5-10）；几何来自烘焙层 engine.bake.footprints（rules/place/footprint.mjs）与包含树 engine.bake.placeTree。
-// 本阶段只认建筑足迹（主会话 Q3 甲）：格不在任何建筑里 zoneAt 给 null（如实未知）；landCell 遇非建筑或要细格（coarse 假）走未建数据门 E-ACT-WRITER-NOT-READY。
+// 全书「一格属于哪个地点」「两位置的方位角」只经本文件（卷五 S5-10）；几何来自烘焙层 engine.bake.footprints（建筑足迹，rules/place/footprint.mjs）、
+// engine.bake.regions（区域足迹，rules/place/region-bake.mjs，S2-G4a）与包含树 engine.bake.placeTree。房间、体积足迹未建。
+// landCell 本阶段只落建筑：区域落格要取区格中心列的地表层号（卷五 :505），依赖高度场（S2-G4b），遇非建筑或要细格（coarse 假）走未建数据门 E-ACT-WRITER-NOT-READY。
 // 不写状态，同输入同结果；不认任何地点、组件类或形制 id。
 
 import { KernelError } from '../../kernel/errors.mjs';
@@ -17,26 +18,30 @@ const GRID = 'grid';
 const FULL_TURN_DEG = 'fullTurnDeg';
 // 未建的足迹与精度去处（未建数据门：拒收并写明等哪张卡）。
 const UNBUILT = Object.freeze({
-  footprint: '卷五区域、房间、体积足迹卡（规则 10、11 房间与体积；S2-P 主会话 Q3 甲只做建筑足迹）',
+  footprint: '卷五区域落格要的高度场卡 S2-G4b（规则 14 区格中心列地表层）与房间、体积足迹卡（规则 11）',
   fine: '卷二十七现场泡卡（coarse 为假的可立足细格，卷五 §4.5 规则 5）',
 });
 const notReady = (/** @type {string} */ what, /** @type {string} */ card) => new KernelError('E-ACT-WRITER-NOT-READY', {}, `${what}: not built yet, wait for ${card}`);
 
 /** @typedef {{w: number, x: number, y: number, z: number, coarse?: boolean}} Pos */
-/** @typedef {{bake: {footprints: import('./footprint.mjs').Footprints, placeTree: {kind: string, ancestorsOf: (id: string) => readonly string[]}}, docData: Parameters<typeof ruleValue>[0], digestCap: {sha256Hex: (data: string, encoding: 'utf8') => string}}} ZoneEngine */
+/** @typedef {{bake: {footprints: import('./footprint.mjs').Footprints, regions: import('./region-bake.mjs').Regions, placeTree: {kind: string, ancestorsOf: (id: string) => readonly string[]}}, docData: Parameters<typeof ruleValue>[0], digestCap: {sha256Hex: (data: string, encoding: 'utf8') => string}}} ZoneEngine */
 
 /**
- * zoneAt（卷五 §4.1 规则 12）：包含该格的足迹中在包含树上最深的一行；同深并列只可能是同父兄弟重叠，已由加载核对拒（checkFootprints），取码点序最小者。
- * 格不在任何建筑足迹里、或不是格为 null（区域足迹未建，如实未知；Q3 甲）。coarse 位置照样按所存格求。
+ * zoneAt（卷五 §4.1 规则 12）：包含该格的足迹中在包含树上最深的一行。候选 = 占该格的建筑足迹各行，加该格所在区格归属的最深区域行（区域足迹占整列，S2-G4a）；
+ * 同深并列只可能是同父兄弟重叠，已由加载核对拒（checkFootprints、checkBuildingRegions、离线划分）；仍出现即抛 E-GRID-SIBLING-OVERLAP，不按 id 取胜。不是格、格空间不是烘焙所记的、或在外包框外且不在任何建筑里为 null。
+ * coarse 位置照样按所存格求。
  * @param {ZoneEngine} engine @param {object} state @param {unknown} pos @returns {string | null}
  */
 export function zoneAt(engine, state, pos) {
-  const { footprints, placeTree } = engine.bake;
-  const hits = footprints.claimantsAt(pos);
+  const { footprints, regions, placeTree } = engine.bake;
+  const region = cellKey(pos) === null ? null : regions.ownerAt(pos);
+  const hits = region === null ? footprints.claimantsAt(pos) : [...footprints.claimantsAt(pos), region];
   let best = null;
   let depth = -1;
   for (const id of hits) {
     const d = placeTree.ancestorsOf(id).length;
+    // 同深并列 = 同父兄弟足迹相交，卷五 :462 规则 3 由加载核对（checkFootprints、checkBuildingRegions、离线划分）挡在开局之前；仍出现即数据或核对有缺口，抛错，不按 id 定输赢。
+    if (d === depth) throw new KernelError('E-GRID-SIBLING-OVERLAP', {}, `zoneAt: ${String(best)} and ${id} both hold cell ${String(cellKey(pos))} at the same depth`);
     if (d > depth) { best = id; depth = d; }
   }
   return best;
