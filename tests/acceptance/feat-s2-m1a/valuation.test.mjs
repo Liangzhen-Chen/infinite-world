@@ -26,7 +26,7 @@ async function openFixture(edits) {
 function assertCostEquals(fx, unit) {
   assert.ok(fx.recs.length > 0, '夹具开局后，起始物应有 costBasis 记录');
   for (const rec of fx.recs) assert.equal(rec.known, true, `可算值的批次应有 costBasis 键：${JSON.stringify(rec)}`);
-  assert.equal(S.sumNums(S.numbersOf(fx.recs)), fx.n * unit, `起始物 ${fx.n} 件，单件应为 ${unit}`);
+  assert.equal(S.sumNums(S.knownValues(fx.recs)), fx.n * unit, `起始物 ${fx.n} 件，单件应为 ${unit}`);
 }
 
 test('1. 开局：起始物在数据里没有材料时，选来历照常成功，批次 costBasis 为未知（不写 0，也不写别件的价）', async () => {
@@ -44,11 +44,12 @@ test('1. 开局：起始物在数据里没有材料时，选来历照常成功�
     if (mats.length === 0) {
       // 前提（数据）：该物没有材料，估值未知，批次上不写 costBasis 键（known:false），不得是数字（含 0）。
       for (const rec of recs) assert.equal(rec.known, false, `${item} 无材料时批次应为未知，实得 ${JSON.stringify(rec)}`);
+      assert.ok(recs.length > 0, `前提：${item} 的开局批次账户应存在（读不到即失败）`);
       assert.equal(S.numbersOf(recs).length, 0, `${item} 无材料时不应有数字型 costBasis`);
     } else {
       // 数据补了材料后的分支：每件等于手算的单件估值（卷三乙 V-2，全新实例）。
       const unit = S.handInstanceValue(S.ITEM_ROWS[item].massKg, mats);
-      assert.equal(S.sumNums(S.numbersOf(recs)), S.grantOf(row, item) * unit, `${item} 的开局批次应等于手算估值`);
+      assert.equal(S.sumNums(S.knownValues(recs)), S.grantOf(row, item) * unit, `${item} 的开局批次应等于手算估值`);
     }
   }
 });
@@ -65,10 +66,12 @@ test('2b. 夹具：同一物换成麻类材料（valueMult 1）后，开局批�
   assertCostEquals(fx, unit);
 });
 
-test('2c. 夹具：青铜材料下把成色曲线改为 [[0,0],[1,0.5]] 后，开局批次 costBasis 随之减半（卷三乙 V-3 成色项）', async () => {
+// 成色项不适用（卷三乙 V-3）：durability 的 required 为 byClass:comp_durable（item.json instanceDimensions），item_clothes 不带该组件类，
+// 读 durability 为 na，成色项不乘。所以改成色曲线不改变结果，仍按默认曲线手算（不乘成色）。
+test('2c. 夹具：durability 不适用（item_clothes 不带 comp_durable）时，把成色曲线改为 [[0,0],[1,0.5]]，开局批次估值不变', async () => {
   const curve = [[0, 0], [1, 0.5]];
   const fx = await openFixture([S.materialEdit('mat_bronze'), S.condCurveEdit(curve)]);
-  const unit = S.handInstanceValue(S.ITEM_ROWS[S.FX_ITEM].massKg, S.fixtureMaterials('mat_bronze'), curve);
+  const unit = S.handInstanceValue(S.ITEM_ROWS[S.FX_ITEM].massKg, S.fixtureMaterials('mat_bronze'));
   assertCostEquals(fx, unit);
 });
 

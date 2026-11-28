@@ -16,7 +16,8 @@ const addedFiles = () => git(['diff', '--name-only', '--diff-filter=A', BASE, 'H
 
 test('5. 扫描：rules/economy、rules/item 新增文件无物品、材料、用途代号字面量，无价格常量', () => {
   const ids = [...Object.keys(S.ITEM_ROWS), ...Object.keys(S.MATERIAL_ROWS)];
-  const puseLit = /['"`]puse_[a-z0-9_]+['"`]/;
+  // 用途行代号形如 puse_*；与词表族名相同的字符串（_vocab 的 puse_frame、puse_basis 等字段族）不算代号。
+  const FAMILY = new Set(Object.keys(S.VOCAB));
   const priceConst = /\b\w*(price|Price|PRICE)\w*\s*=\s*[0-9]/;
   const violations = [];
   for (const file of addedFiles()) {
@@ -24,7 +25,9 @@ test('5. 扫描：rules/economy、rules/item 新增文件无物品、材料、�
     for (const id of ids) {
       if (src.includes(`'${id}'`) || src.includes(`"${id}"`) || src.includes(`\`${id}\``)) violations.push(`${file}：含物品/材料字面量 ${id}`);
     }
-    if (puseLit.test(src)) violations.push(`${file}：含用途代号字面量（puse_*）`);
+    for (const m of src.matchAll(/['"`](puse_[a-z0-9_]+)['"`]/g)) {
+      if (!FAMILY.has(m[1])) violations.push(`${file}：含用途代号字面量 ${m[1]}`);
+    }
     if (priceConst.test(src)) violations.push(`${file}：含价格常量赋值`);
   }
   assert.deepEqual(violations, [], '新增规则文件里不许出现物品、材料、用途代号字面量与价格常量');

@@ -46,6 +46,6 @@ test('4b. 复演（补材料夹具）：起始物有可算估值时，存读档�
     assert.equal(S.canon(S.lotsOfItem(back.state, S.FX_ITEM, new Set())), costBefore, '夹具复演后 costBasis 记录应与存前逐位相同');
     const lots = S.lotsOfItem(back.state, S.FX_ITEM, fresh).filter((x) => x.holder === avatar);
     assert.ok(lots.length > 0, '夹具复演后起始物的 costBasis 应仍在');
-    assert.equal(S.sumNums(S.numbersOf(lots)), S.grantOf(row, S.FX_ITEM) * unit, '夹具复演后起始物的 costBasis 应仍等于手算');
+    assert.equal(S.sumNums(S.knownValues(lots)),S.grantOf(row, S.FX_ITEM) * unit, '夹具复演后起始物的 costBasis 应仍等于手算');
   });
 });

@@ -181,6 +181,12 @@ export function lotsOfItem(state, item, freshKeys) {
 }
 // 已知批次的 costBasis 数值。
 export const numbersOf = (recs) => recs.filter((r) => r.known).map((r) => r.value);
+// 前提断言：要求的批次必须存在且每一条都读得到 costBasis；读不到即失败，不许把空列表求和成 0。
+export function knownValues(recs) {
+  assert.ok(recs.length > 0, '前提：应有起始物的批次账户（读不到批次即失败）');
+  for (const rec of recs) assert.equal(rec.known, true, `批次 ${rec.key} 应有 costBasis，实得 ${JSON.stringify(rec)}`);
+  return recs.map((r) => r.value);
+}
 export const sumNums = (xs) => xs.reduce((s, x) => s + x, 0);
 
 // —— 守恒与账户（卷六 :365 守恒式）——
@@ -191,7 +197,7 @@ export function accountEntries(state) {
       for (const [res, byKey] of Object.entries(byRes ?? {})) {
         for (const [key, v] of Object.entries(byKey ?? {})) {
           assert.equal(typeof v, 'number', '账户余额应为 integer（struct:holderAccounts）');
-          out.push({ str: [holder, purpose, res, key].join(ACCOUNT_SEP), amount: v, holder, res, key });
+          out.push({ str: [holder, purpose, res, key].join(ACCOUNT_SEP), amount: v, holder, purpose, res, key });
         }
       }
     }
