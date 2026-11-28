@@ -3,7 +3,7 @@
   {
    "key": "baselineTier",
    "value": "quality_normal",
-   "file": "server-plugin/kernel/valuation.mjs",
+   "file": "server-plugin/rules/economy/valuation.mjs",
    "grade": "designed",
    "source": "卷三乙 §4.5.1 :1070、Q-2、Q-6 :1090（baselineTier 所指那一档各列乘子为 0）；七档次序 :304（李白 11-19 20:3x ⑥）",
    "basis": "暂定·待试玩标定。卷文没指明哪一档是基准；取七档正中的 quality_normal（rank 3，“常”），没有出处；试玩中改此处一处"
@@ -19,7 +19,7 @@
     {"tier": "quality_masterwork", "key": "item.valueBase", "value": 0.75},
     {"tier": "quality_legendary", "key": "item.valueBase", "value": 1}
    ],
-   "file": "server-plugin/kernel/valuation.mjs",
+   "file": "server-plugin/rules/economy/valuation.mjs",
    "grade": "designed",
    "source": "卷三乙 §4.5.1 :1071（rules.quality.tiers[档][修正键] 每档对各修正键的乘子）、Q-1 :1086（品质 = 修正项来源，每个键一条 stage:mul 的 unpenalized 修正）、Q-6 :1090（沿档位序 better 为 higher 的列乘子单调不降；baselineTier 档各列为 0）；V-2 :1715（品质对价值的影响是 item.valueBase 上的修正项，品质表里有这一列）；统一暂定规则同 docs/审查/P-3-推导规则.md 第二节口径（统一规则算出、一处、标暂定）",
    "basis": "暂定·待试玩标定。卷文没给乘子；统一规则：乘子 =（档的 rank − baselineTier 档的 rank）× 0.25，即劣 −0.5、次 −0.25、常 0、良 0.25、优 0.5、精 0.75、绝 1（单调不降、基准档为 0，并使价值不为负：最低档 1 + (−0.5) = 0.5）；0.25 取旧市场表 market.json qualityStep 1.25 的每档一成二五加价，那是旧数据、没有出处，仅作参照。本卡表里只有读者要用的一列 item.valueBase（读者 kernel/valuation.mjs）；别的列（wearPerUse、sharpness、beauty 等）由读它的卡按 Q-6 增列。表项写成 {tier, key, value} 行（一行一个档一个键）"

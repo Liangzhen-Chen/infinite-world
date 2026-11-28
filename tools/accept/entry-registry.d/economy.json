@@ -136,7 +136,8 @@
     "readPath",
     "writePath",
     "txEmit",
-    "clone"
+    "clone",
+    "readPathIn"
    ],
    "rules": []
   },
@@ -283,6 +284,93 @@
     "orgIdsOf",
     "openAccount",
     "post"
+   ],
+   "rules": []
+  },
+  {
+   "name": "readApplicable",
+   "file": "rules/item/aggregate.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "read",
+   "needs": [
+    "KernelError",
+    "dim"
+   ],
+   "rules": []
+  },
+  {
+   "name": "aggregateMaterial",
+   "file": "rules/item/aggregate.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "read",
+   "needs": [
+    "KernelError",
+    "ruleValue",
+    "fixedUnits",
+    "fixedMultiply",
+    "readApplicable"
+   ],
+   "rules": []
+  },
+  {
+   "name": "registerValuer",
+   "file": "rules/economy/valuation.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "part",
+   "needs": [
+    "KernelError"
+   ],
+   "rules": []
+  },
+  {
+   "name": "valuation",
+   "file": "rules/economy/valuation.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "read",
+   "needs": [
+    "KernelError",
+    "dim",
+    "modifiedWith",
+    "lookupCurve",
+    "classRowsOf",
+    "ruleValue",
+    "fixedUnits",
+    "fixedMultiply",
+    "aggregateMaterial",
+    "readApplicable",
+    "registerValuer"
+   ],
+   "rules": []
+  },
+  {
+   "name": "priceFor",
+   "file": "rules/economy/price.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "read",
+   "needs": [
+    "KernelError",
+    "fixedUnits",
+    "fixedMultiply",
+    "vocabEntry",
+    "valuation"
+   ],
+   "rules": []
+  },
+  {
+   "name": "lotCostBasis",
+   "file": "rules/economy/ledger.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "read",
+   "needs": [
+    "KernelError",
+    "parseAccount",
+    "readPathIn"
    ],
    "rules": []
   }
