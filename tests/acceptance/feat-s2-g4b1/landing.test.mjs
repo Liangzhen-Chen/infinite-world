@@ -22,11 +22,14 @@ test('4b. 落到村后「此刻」的季节与天气不缺归属（zone_unknown 
   assert.equal(S.nowOf(world, avatar).gaps.includes(S.ZONE_GAP), false, '落到村的区格后，「此刻」的 gaps 不应含 zone_unknown');
 });
 
-test('5a. 「此刻」带出所在区格的地形类与海拔：地形类是 cellclass 词表代号，海拔是整数且在地表高取值域内（卷五:670、:659 规则 8）', async () => {
+test('5a. 「此刻」带出所在区格的地形类与海拔：地形类是 cellclass 词表代号；海拔是有限米制数，在地表高取值域内，且与再次读取的公开读数一致（卷五:670、:659 规则 8）', async () => {
   const { world } = await S.bootAt(S.ROOT);
   const { avatar, village } = await S.startInVillage(world);
   const landed = await S.landAndRead(world, avatar, village);
   assert.ok(Object.keys(S.CELLCLASS).includes(landed.cls), `此刻的地形类应是 cellclass 代号之一，实际 ${landed.cls}`);
-  assert.ok(Number.isInteger(landed.elev), `此刻的海拔应为整数（定点米），实际 ${landed.elev}`);
+  assert.ok(Number.isFinite(landed.elev), `此刻的海拔应为有限数（米），实际 ${landed.elev}`);
   assert.ok(landed.elev >= S.ruleValue('surfaceElevationMinM') && landed.elev <= S.ruleValue('surfaceElevationMaxM'), `此刻的海拔应在地表高取值域 [${S.ruleValue('surfaceElevationMinM')}, ${S.ruleValue('surfaceElevationMaxM')}] 内，实际 ${landed.elev}`);
+  // 精度：卷文与规则表未声明海拔的小数位数（定点换算的精度），这里不断言截断位数，只要求再次读取的公开读数逐位一致。
+  const again = S.elevationOf(S.nowOf(world, avatar));
+  assert.equal(again, landed.elev, `再次读取「此刻」的海拔应与落地时一致：${again} ≠ ${landed.elev}`);
 });
