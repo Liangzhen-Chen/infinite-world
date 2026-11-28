@@ -7,7 +7,8 @@
 import { KernelError } from '../../kernel/errors.mjs';
 import { dim } from '../../kernel/dimensions.mjs';
 import { ruleValue } from '../load/registry.mjs';
-import { astroView, systemTimeView } from './calendar.mjs';
+import { sinTurns, cosTurns, atan, sqrt, fixedUnits } from '../../kernel/det-math.mjs';
+import { astroView, systemTimeView, minutesPerDay } from './calendar.mjs';
 
 const SEASON = 'season';
 const CELL_CLASS = 'cellClass';
@@ -19,7 +20,16 @@ const TERM_FAMILY = 'solar_term';
 // 季节行跨方案通用的三个数值维度（卷二十 §2.6 :301–:303、:693）。
 const SEASON_DIMS = Object.freeze(['growth', 'wetness', 'warmth']);
 const UNKNOWN_READ = 'E-DIM-UNKNOWN-READ';
-const GAP = Object.freeze({ cell: 'weather_cell', offset: 'phase_offset', scheme: 'season_scheme', termScheme: 'term_scheme', seasonRow: 'season_row', termRow: 'solar_term_row' });
+// 日照（卷二十 :692）：单元纬度维度、rules.astro 的倾角与极区纬度上限、rules.grid 的整圈度数、rules.detNumeric 的三角与开方表标度（卷二十七 §2.2 :171）。
+const LATITUDE_DIM = 'latitudeDeg';
+const ASTRO = 'astro';
+const TILT = 'axialTiltDeg';
+const POLAR_CAP = 'polarLatitudeCapDeg';
+const GRID = 'grid';
+const FULL_TURN_DEG = 'fullTurnDeg';
+const DET = 'detNumeric';
+const FN_TABLES = 'fnTables';
+const GAP = Object.freeze({ latitude: 'latitude', cell: 'weather_cell', offset: 'phase_offset', scheme: 'season_scheme', termScheme: 'term_scheme', seasonRow: 'season_row', termRow: 'solar_term_row' });
 
 const isObj = (/** @type {unknown} */ v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 /** 读数：known 假时 value 为 null、gaps 列缺口代号。 @template T @typedef {Readonly<{known: boolean, value: T | null, gaps: readonly string[]}>} Fact */
@@ -132,4 +142,44 @@ export function solarTermAt(engine, state, placeId, minute) {
   if (!phase.known || phase.value === null) return unknown(phase.gaps);
   const id = rowAt(engine, TERM_FAMILY, phase.value, (e) => e.scheme === scheme.value);
   return id === null ? unknown([GAP.termRow]) : known(id);
+}
+
+/**
+ * daylightAt（卷二十 §4.4.3 :692 第 4 条；env.daylightMinutes 为 integer minute [0, 一日分钟]、day 粒度，:340）：地点所在天气单元的纬度 φ、当日起始分钟的世界太阳相位 p，
+ * 赤纬 δ = axialTiltDeg × sin(2π p)（:689，相位 0 为北半球春分；南半球纬度为负，公式自然给出相反季节，故读世界相位而非单元本地相位）；
+ * 日出时角 H0 = arccos(−tan φ · tan δ)，日照 = 一日分钟 × H0 ÷ π；arccos(−x) = π/2 + arctan(x ÷ √(1 − x²))，x ≥ 1 极昼（一日分钟）、x ≤ −1 极夜（0）。
+ * |φ| 超过 polarLatitudeCapDeg 按上限算（:692）。三角、反正切、开方一律经 det-math 定点表（卷二十七 §4.5），度数换圈数用 rules.grid.fullTurnDeg，π 由 atan(1) 翻倍得出，不写常数。
+ * 单元或纬度读不到即未知带缺口（latitude），不借别的单元。
+ * @param {SeasonEngine} engine @param {TimeState} state @param {string} placeId @param {number} minute @returns {Fact<number>}
+ */
+export function daylightAt(engine, state, placeId, minute) {
+  const cell = cellOf(engine, placeId);
+  if (cell === null) return unknown([GAP.cell]);
+  const lat = cellDim(engine, state, cell, LATITUDE_DIM, GAP.latitude);
+  if (!lat.known) return unknown(lat.gaps);
+  const capDeg = fixedUnits(Number(ruleValue(engine.docData, ASTRO, POLAR_CAP)));
+  const full = fixedUnits(Number(ruleValue(engine.docData, GRID, FULL_TURN_DEG)));
+  const rawLat = fixedUnits(Number(lat.value));
+  const phi = rawLat > capDeg ? capDeg : rawLat < -capDeg ? -capDeg : rawLat;
+  const tables = Object(ruleValue(engine.docData, DET, FN_TABLES));
+  const one = BigInt(Object(tables.sin).outScale);
+  const atanIn = BigInt(Object(tables.atan).inScale);
+  const sqrtIn = BigInt(Object(tables.sqrt).inScale);
+  const sqrtOut = BigInt(Object(tables.sqrt).outScale);
+  const p = astroView(engine).solarPhase(minute - systemTimeView(engine, minute).minuteOfDay);
+  // 赤纬（定点度）= 倾角 × sin(2π p)。
+  const delta = (fixedUnits(Number(ruleValue(engine.docData, ASTRO, TILT))) * sinTurns(p.num, p.den)) / one;
+  // x = tan φ · tan δ（三角表输出标度 one）。
+  const x = (sinTurns(phi, full) * sinTurns(delta, full) * one) / (cosTurns(phi, full) * cosTurns(delta, full));
+  const perDay = BigInt(minutesPerDay(engine));
+  if (x >= one) return known(Number(perDay));
+  if (x <= -one) return known(0);
+  // √(1 − x²)：开方表入标度 sqrtIn、出标度 sqrtOut。
+  const root = sqrt(((one - (x * x) / one) * sqrtIn) / one);
+  // 定点截断使 √ 得 0（|x| 与 1 只差末位）即已在极昼、极夜边上。
+  if (root === 0n) return known(x > 0n ? Number(perDay) : 0);
+  const quarterPi = atan(atanIn);
+  const halfPi = quarterPi + quarterPi;
+  const minutes = (perDay * (halfPi + atan((x * atanIn * sqrtOut) / (one * root)))) / (halfPi + halfPi);
+  return known(Number(minutes));
 }
