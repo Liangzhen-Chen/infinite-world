@@ -5,7 +5,7 @@
 // 划分有加载校验错（种子出父足迹、兄弟重叠、边界不连通等）即列出并退出码 1，不写产物。产物格式（主会话定的公开格式）：
 //   header {inputDigest, algoVersion, space {w, x0, y0, cellsX, cellsY}, regionCellM}；rows [id…]；runs [[y, xStart, len, rowIdx]…]；regions {id: {cells, bbox, centroid, areaM2}}。
 
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { repoRoot, safeSegment } from '../path-segment.mjs';
 import { readWorld } from '../../server-plugin/index.mjs';
@@ -60,6 +60,8 @@ for (const o of outs) {
     if (!same) { bad += 1; console.error(`grid bake w${o.w} differs from ${file}; rebuild with: node tools/bake/build-grid.mjs`); }
     else console.log(`grid bake w${o.w} ok (${bytes} bytes, ${o.runs} runs, ${ms} ms)`);
   } else {
+    // 一键重建须能从空开始（world/bake 整个删掉也可重烘）：目录照同一离线写路径设施建出。
+    mkdirSync(join(repoRoot(), 'world', 'bake'), { recursive: true });
     writeFileSync(join(repoRoot(), 'world', 'bake', safeSegment(OUT_NAME)), o.text, 'utf8');
     console.log(`grid bake w${o.w} written (${bytes} bytes, ${o.runs} runs, ${ms} ms)`);
   }
