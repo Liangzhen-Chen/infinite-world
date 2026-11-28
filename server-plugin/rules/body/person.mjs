@@ -14,8 +14,9 @@ import { drawByKey } from '../gen/sample.mjs';
 import { ruleValue, unitSi } from '../load/registry.mjs';
 import { registerInstantiator } from '../lifecycle/terminate.mjs';
 import { headerOf } from './body-plan.mjs';
+import { seedSkills } from '../skill/skill.mjs';
 
-/** @typedef {import('./body-plan.mjs').BodyEngine & import('../gen/sample.mjs').SampleEngine & {P: Readonly<Record<string, Function>>}} PersonEngine */
+/** @typedef {import('./body-plan.mjs').BodyEngine & import('../gen/sample.mjs').SampleEngine & import('../social/holdings.mjs').SocialEngine} PersonEngine */
 
 // rules.person 的键（world/rules/tables/person.json）与 rules.life 的阶段表（卷四 §4.4 L-1）。
 const PERSON = 'person';
@@ -33,6 +34,9 @@ const REL_MATURITY_MIN = 'relMaturityMin';
 // categorical 的分布种类代号（卷二 §1.10）：物种的整数权重映射（如 sexes，卷四 :209）按它抽。
 const CATEGORICAL = 'categorical';
 const UNKNOWN_READ = 'E-DIM-UNKNOWN-READ';
+// 出身维度（卷四 §2.3 :226）与出身条目的技能小初值字段（设计册 docs/世界设计/14-历史传说与玩家来历.md:37；主会话 Q1 甲，亮圳 11-28 拍板；卷四勘误见卡档案 feat-s2-k1a 开发.md）。
+const ORIGIN_DIM = 'origin';
+const STARTING_SKILLS = 'startingSkills';
 
 const isObj = (/** @type {unknown} */ v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
@@ -158,6 +162,12 @@ export function instantiatePerson(engine, state, id, tx) {
     const minutes = (age * an * bd) / (ad * bn * fixedScale());
     setEntityProp(state, id, DIM.birthMinute, minute - Number(minutes), tx);
   }
+  // 技能初值（卷十四 :502：seedSkills 只在本函数的同一事务内调）：出身条目写了 startingSkills 才建档；
+  // 出身为空或条目没写该字段即未知，不写记录（卷十四 §2.3 skills onUnknown gap；其余来历由 S2-O 补数据）。
+  const origin = tryDim(engine, state, kind, id, ORIGIN_DIM);
+  const originEntries = Object(Object(Object(Object(engine.vocab).families)[String(headerOf(engine, kind, ORIGIN_DIM).vocab)]).entries);
+  const entry = typeof origin === 'string' && Object.hasOwn(originEntries, origin) ? Object(originEntries[origin]) : {};
+  if (Object.hasOwn(entry, STARTING_SKILLS)) seedSkills(engine, state, id, { skills: entry[STARTING_SKILLS] }, tx);
 }
 
 /** 建档补全的登记项（systems.person.instantiate；装配层收进 engine.instantiators）。 */
