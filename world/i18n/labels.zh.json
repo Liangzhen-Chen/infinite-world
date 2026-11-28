@@ -4946,6 +4946,24 @@
  "save_op.save": {
   "label": "存档"
  },
+ "sband_expert": {
+  "label": "行家"
+ },
+ "sband_legend": {
+  "label": "宗师"
+ },
+ "sband_master": {
+  "label": "名手"
+ },
+ "sband_novice": {
+  "label": "生手"
+ },
+ "sband_skilled": {
+  "label": "熟手"
+ },
+ "sband_trained": {
+  "label": "入门"
+ },
  "sea_four_autumn": {
   "label": "秋"
  },
@@ -4999,6 +5017,15 @@
  },
  "size_tiny": {
   "label": "微件"
+ },
+ "skill_life_0_core": {
+  "label": "农事"
+ },
+ "skill_life_3_core": {
+  "label": "炊事"
+ },
+ "skill_swordsman_combat_01": {
+  "label": "剑术"
  },
  "species": {
   "label": "种族"
@@ -5164,6 +5191,9 @@
  },
  "uitok_fld_season": {
   "label": "季节"
+ },
+ "uitok_fld_skills": {
+  "label": "技能"
  },
  "uitok_fld_slot": {
   "label": "槽位"
