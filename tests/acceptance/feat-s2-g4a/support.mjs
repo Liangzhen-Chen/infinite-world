@@ -125,7 +125,12 @@ export const nowOf = (world, avatar) => world.menu(avatar).now;
 export const ZONE_GAP = 'zone_unknown';
 
 // 存读档复演用的世界快照字节（canon 键序不计）。
-export const canon = (v) => JSON.stringify(v, (_k, x) => (typeof x === 'bigint' ? `${x}n` : x));
+// 键序规范化（递归按键名排序，bigint 记 n 后缀），比较两份状态时键序不计。
+export const canon = (v) => JSON.stringify(v, (_k, x) => {
+  if (typeof x === 'bigint') return `${x}n`;
+  if (x && typeof x === 'object' && !Array.isArray(x)) return Object.fromEntries(Object.keys(x).sort().map((k) => [k, x[k]]));
+  return x;
+});
 
 // —— 公开产物格式（主会话定，world/bake/grid-w0.json）——
 // header: {inputDigest, algoVersion, space: {w, x0, y0, cellsX, cellsY}, regionCellM}；rows: [id…]（行序号→id）；
