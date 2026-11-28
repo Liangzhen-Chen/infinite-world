@@ -14,7 +14,7 @@ import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { canonical } from '../../server-plugin/kernel/storage.mjs';
 import { createDigestCap } from '../../server-plugin/textcore/digest.mjs';
 import { zoneAt, landCell } from '../../server-plugin/rules/place/zone.mjs';
-import { surfaceAt } from '../../server-plugin/rules/place/heightfield.mjs';
+import { surfaceAt, groundStoreyAt } from '../../server-plugin/rules/place/heightfield.mjs';
 import { placeSubject } from '../../server-plugin/rules/travel/position.mjs';
 import { controlledEntities } from '../../server-plugin/rules/social/control.mjs';
 import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
@@ -113,8 +113,11 @@ test('2 建筑足迹 = 外包盒按卷十九规则 7 旋转：世界数据里每
   const g2 = mountKernel(fx, caps('s2p-fp2-'));
   const base = forms[rowOf(fx, id).form].storeyBase;
   // 手算：facing 3 → 转 1 次，(u, −v) → (−v, −u)。
+  // S2-G4b1 修改轮二：落位层号派生 = 锚点所在列地表层号 + groundOffsetStoreys（卷五:496），anchor.z 不再读；夹具里抬高的 az 不影响落层，期望按派生式算。
+  const ground = Number(groundStoreyAt(g2.engine, gen.anchor)) + gen.groundOffsetStoreys;
+  assert.notEqual(ground, az);
   const want = [];
-  for (const [dx, dy] of [[0, 0], [0, -1], [0, -2], [-1, 0], [-1, -1], [-1, -2]]) for (const l of [0, 1]) want.push(`0,${ax + dx},${ay + dy},${az + 1 + base + l}`);
+  for (const [dx, dy] of [[0, 0], [0, -1], [0, -2], [-1, 0], [-1, -1], [-1, -2]]) for (const l of [0, 1]) want.push(`0,${ax + dx},${ay + dy},${ground + 1 + base + l}`);
   assert.deepEqual(keys(g2.engine.bake.footprints.cellsOf(id)), want.sort());
 });
 

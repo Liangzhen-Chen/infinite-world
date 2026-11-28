@@ -379,6 +379,39 @@
     "NEIGHBORS_4"
    ],
    "rules": []
+  },
+  {
+   "name": "groundStoreyAt",
+   "file": "rules/place/heightfield.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "read",
+   "needs": [
+    "regionCellOf",
+    "seedKeyHex",
+    "keyedUniform",
+    "canonical",
+    "fixedScale",
+    "fixedToNumber",
+    "floorDiv",
+    "stateMemo",
+    "createWaterBeds",
+    "ruleValue"
+   ],
+   "rules": []
+  },
+  {
+   "name": "checkWorldSeed",
+   "file": "rules/place/heightfield.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "part",
+   "needs": [
+    "KernelError",
+    "readPath",
+    "ruleValue"
+   ],
+   "rules": []
   }
  ]
 }

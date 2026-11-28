@@ -18,6 +18,8 @@
    {"export": "rules/place/region-bake.mjs#regionsDigest", "callerFiles": ["rules/load/mount.mjs"]},
    {"export": "rules/place/heightfield.mjs#bakeHeightfield", "callerFiles": ["rules/load/mount.mjs"]},
    {"export": "rules/place/heightfield.mjs#heightfieldDigest", "callerFiles": ["rules/load/mount.mjs"]},
+   {"export": "rules/place/heightfield.mjs#groundStoreyAt", "callerFiles": ["rules/load/mount.mjs"], "acceptsState": false},
+   {"export": "rules/place/heightfield.mjs#checkWorldSeed", "callerFiles": ["rules/load/mount.mjs"], "acceptsState": true},
    {"export": "rules/place/heightfield.mjs#surfaceAt", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/place/heightfield.mjs#cellClassAt", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/place/heightfield.mjs#regionCellRep", "callerFiles": ["rules/place/zone.mjs"], "acceptsState": true},
