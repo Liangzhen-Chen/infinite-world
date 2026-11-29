@@ -15,6 +15,7 @@ import { holdingsOfKind, KIND_FAMILY } from '../../server-plugin/rules/social/ho
 // 三次读数全打印。原因：全量并行下墙钟受其他测试进程抢占，偶发尖峰会把单次读数顶过线（master CI 46229067839 单次实测 3014 ms，
 // 单独跑约 1.9 s）；取多次最小值是基准测试常规做法，抵消抢占尖峰而不放宽验收线。不用 CPU 时间：process.cpuUsage 含 GC 等后台线程，
 // 本机就比墙钟高（1546 ms 对 1292 ms），云上 runner 更慢，会贴线。
+// 取三次最小值偏向热开局（第 2、3 次有模块/JIT 预热）；第一次即冷开局读数只打印不断言。
 const BUDGET_MS = 2500;
 const RUNS = 3;
 const round = (o) => JSON.stringify(Object.fromEntries(Object.entries(o).map(([k, ms]) => [k, Math.round(ms)])));
