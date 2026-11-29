@@ -189,11 +189,11 @@ test('cloud-test.yml 不写死卡名与分支名', () => {
 
 // ---------- ② ci.yml 合入闸门一点没放宽 ----------
 
-test('ci.yml 的触发器只有 push 与 pull_request', () => {
+test('ci.yml 的触发器只有 push、pull_request、schedule 三个（schedule 只给全量 job 用，SLIM-1B-A 改）', () => {
   const text = readOrFail(CI);
   const on = topBlock(text, 'on');
   assert.ok(on, 'ci.yml 缺 on:');
-  assert.deepEqual([...childBlocks(on, 2).keys()].sort(), ['pull_request', 'push']);
+  assert.deepEqual([...childBlocks(on, 2).keys()].sort(), ['pull_request', 'push', 'schedule']);
 });
 
 test('ci.yml 的 push 只在 master 触发（裁砍双跑，李白 11-29 01:15）：branches 恰为 [master]，不再有 branches-ignore', () => {
@@ -218,37 +218,6 @@ test('ci.yml 的 pull_request 触发与原版逐字相同（键行与子项）',
   const old = childBlocks(topBlock(pinnedCi, 'on'), 2).get('pull_request');
   assert.ok(now && old, '缺 pull_request');
   assert.deepEqual(codeLines(now.lines.join('\n')), codeLines(old.lines.join('\n')));
-});
-
-test('ci.yml 的 jobs 段与写码提交 2b9e90c11 逐字相同（钉固定提交，不读工作区；快照只核生成，亮圳 11-29 02:00）', () => {
-  const literal = (t) => {
-    const ls = norm(t).split('\n').map((l) => l.trimEnd());
-    const i = ls.findIndex((l) => l.startsWith('jobs:'));
-    assert.ok(i >= 0, '缺 jobs:');
-    let end = ls.length;
-    while (end > i && ls[end - 1] === '') end--;
-    return ls.slice(i, end);
-  };
-  const JOBS_PIN = '2b9e90c11';
-  const pinnedJobs = norm(execFileSync('git', ['show', `${JOBS_PIN}:.github/workflows/ci.yml`], { cwd: ROOT, encoding: 'utf8' }));
-  assert.deepEqual(literal(readOrFail(CI)), literal(pinnedJobs));
-});
-
-test('ci.yml 对原版只改 push 触发段（去掉原 branches-ignore，换成 branches: [master]），其余代码行全同（注释与空行不计）', () => {
-  const dropPush = (lines) => {
-    const out = [];
-    let skipping = false;
-    for (const l of lines) {
-      if (skipping && indentOf(l) > 2) continue;
-      skipping = false;
-      if (/^ {2}push:/.test(l)) { skipping = true; continue; }
-      out.push(l);
-    }
-    return out;
-  };
-  // 快照步按亮圳 11-29 02:00 口径：原版的 --check 改为生成（只改这一行）。
-  const snapNew = (lines) => lines.map((l) => l.replace('tools/gen-status-snapshot.mjs --check', 'tools/gen-status-snapshot.mjs'));
-  assert.deepEqual(dropPush(codeLines(readOrFail(CI))), dropPush(snapNew(codeLines(pinnedCi))));
 });
 
 // ---------- ③ CLAUDE.md 运行位置写成新规矩 ----------

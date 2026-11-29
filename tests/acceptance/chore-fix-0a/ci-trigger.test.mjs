@@ -11,9 +11,9 @@ import { parseYamlLite, one, listValues, globMatch } from './workflow-lite.mjs';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const onBlock = () => one(parseYamlLite(readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8')), 'on');
 
-test('ci.yml 的 on: 段只有 push 与 pull_request 两个触发器', () => {
+test('ci.yml 的 on: 段只有 push、pull_request、schedule 三个触发器（schedule 只给全量 job 用，SLIM-1B-A 改）', () => {
   const keys = onBlock().children.map((c) => c.key).sort();
-  assert.deepEqual(keys, ['pull_request', 'push']);
+  assert.deepEqual(keys, ['pull_request', 'push', 'schedule']);
 });
 
 test('ci.yml 的 push 只在 master 触发：branches 恰为 [master]，且不再使用 branches-ignore', () => {
