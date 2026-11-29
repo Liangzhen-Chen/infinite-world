@@ -20,6 +20,11 @@ jobs:
       SLOW_TESTS: |
         tests/accept/isolated-repo.test.mjs
         tests/kernel/s2-h-holdings.test.mjs
+        tests/acceptance/chore-s2-gov2/escape-hatch.test.mjs
+      # 断言耗时上限的计时测试：单独一步串行跑，不与其他测试抢 CPU（PR #66 run 46268263321 并发跑误红）。
+      TIMING_TESTS: |
+        tests/kernel/fix-0c-opening-perf.test.mjs
+        tests/kernel/s1-2a-opening.test.mjs
       BASE_SHA: ${{ github.event.pull_request.base.sha }}
     steps:
       - uses: actions/checkout@v4
@@ -35,13 +40,18 @@ jobs:
       - run: node tools/accept/run.mjs pre_commit
       - run: npm run test:e2e
       - run: node tools/accept/e2e-wire-cut.mjs
-      - name: 快测（tests/accept、tests/kernel 去慢测，加本 PR 改到的 tests/acceptance/<卡>/）
+      - name: 计时测试（串行，不与其他测试并发）
         run: |
-          printf '%s\n' "$SLOW_TESTS" | sed '/^$/d' > "$RUNNER_TEMP/slow.txt"
-          ls tests/accept/*.test.mjs tests/kernel/*.test.mjs | grep -v -x -F -f "$RUNNER_TEMP/slow.txt" > "$RUNNER_TEMP/fast.txt"
+          printf '%s\n' "$TIMING_TESTS" | sed '/^$/d' > "$RUNNER_TEMP/timing.txt"
+          xargs -a "$RUNNER_TEMP/timing.txt" -d '\n' node --test --test-concurrency=1
+      - name: 快测（tests/accept、tests/kernel 加本 PR 改到的 tests/acceptance/<卡>/，去慢测与计时测试）
+        run: |
+          printf '%s\n' "$SLOW_TESTS" "$TIMING_TESTS" | sed '/^$/d' > "$RUNNER_TEMP/skip.txt"
+          ls tests/accept/*.test.mjs tests/kernel/*.test.mjs > "$RUNNER_TEMP/all.txt"
           for d in $(git diff --name-only "$BASE_SHA" HEAD -- tests/acceptance/ | cut -d/ -f1-3 | sort -u); do
-            if [ -d "$d" ]; then find "$d" -name '*.test.mjs' >> "$RUNNER_TEMP/fast.txt"; fi
+            if [ -d "$d" ]; then find "$d" -name '*.test.mjs' >> "$RUNNER_TEMP/all.txt"; fi
           done
+          grep -v -x -F -f "$RUNNER_TEMP/skip.txt" "$RUNNER_TEMP/all.txt" > "$RUNNER_TEMP/fast.txt"
           xargs -a "$RUNNER_TEMP/fast.txt" -d '\n' node --test
 
   full:
