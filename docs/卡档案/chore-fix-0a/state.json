@@ -1,7 +1,7 @@
 {
   "card": "chore-fix-0a",
-  "phase": "review_r3",
-  "updatedAt": "2026-11-29T03:40:00.000Z",
+  "phase": "pr",
+  "updatedAt": "2026-11-29T04:00:00.000Z",
   "branches": {
     "code": "chore/fix-0a",
     "test": "test/fix-0a",
@@ -20,7 +20,8 @@
           "7022e8ad7",
           "cbc4c2697",
           "f0b0f1aa9",
-          "2b9e90c11"
+          "2b9e90c11",
+          "164cacbc5"
         ]
       },
       "costUsd": null
@@ -37,7 +38,8 @@
           "b8a1cc23f",
           "e23e2a1cc",
           "e0f8350cb",
-          "f788e9c17"
+          "f788e9c17",
+          "b2920132f"
         ]
       },
       "costUsd": null
@@ -62,6 +64,13 @@
         "receipt": "docs/卡档案/chore-fix-0a/收据/审卡-001.json",
         "orca": null,
         "costUsd": 0.336286
+      },
+      {
+        "family": "claude-opus",
+        "model": "claude-opus-5-5",
+        "receipt": "docs/卡档案/chore-fix-0a/收据/审卡-002.json",
+        "orca": null,
+        "costUsd": 0.6530286
       }
     ]
   },
@@ -71,5 +80,5 @@
   },
   "failCount": 2,
   "blocker": null,
-  "nextAction": "第三轮 API 复核（写码 2b9e90c11 删 ci.yml 注释、出题 f788e9c17 同步旧验收）；云上 ci-run/fix-0a-test-4（46219390272）全绿后由 test/fix-0a 开 PR，CI main 绿即合"
+  "nextAction": "云上 ci-run/fix-0a-test-4（46219390272）全绿后由 test/fix-0a 开 PR，CI main 绿即合（合入说明三行 卡分支/角色：合并/标识）；按李白顺序 0B、0C 先合则先同步 master"
 }
