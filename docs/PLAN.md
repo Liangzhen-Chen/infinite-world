@@ -129,6 +129,7 @@
   - [x] FIX-0C 开局性能：合入 ff64d1769（PR #62），开局云上 6847ms→1945ms；不阻合：世界数据未深冻结，记忆缓存靠约定只读；catalog passes 缺读数仍靠 evaluateRX 抛错
   - [x] FIX-0B 内核写守卫/推进事件/维度继承：PR #63；F1：modifiable 暂兼作 fact.set 可写判据（李白未回按甲），随后改用 state-owners 写者锁锁身份维度；底层 writePath 直写仍未拦（Gemini 实测），并入瘦身卡；已合 PR #63
   - [x] FIX-0A CI 双跑、cloud-test 假绿、写码树隔离判据、快照移出库（亮圳 02:00 批）；合入说明三行防漏靠手写自查（02:32 禁新增脚本，merge-pr.mjs 已删）；已合 PR #64
+  - [x] SLIM-1A 内核写口收口与宿主、测试残留（只删和修）：writePath 一处拦派生维度偏离值（卷二:349）与写者表 rewrite:null 身份维度（有效值已在即拒，判据同 dimOrNull），删 transaction.mjs 的 modifiable 判据（F1 还债）；删 systems.mjs、registerSystems 死登记；docData 深冻结；client 防连点；测试临时根退出清理；本机放行只看内存。跳过：中文正则（卷二:1256 五列封闭，待卷二勘误）、宿主串行（实测不崩）。Sonnet 写、Haiku 出题、Opus 审必须改 2（首写绕过、三条无据锁）→ API 第二轮可合（0.44 美元）。待办：create props 与 deleteMatch 不过写锁；origin 经 setEntityProp 写合法码报 E-DIM-REF-MISSING；write-guard 验收 frozen 未断言非空
 - 亮圳 11-29 拍板待落卡（止血后）：R1a 日照弃地球球面纬度，改与 K1127-REGION 一致的地区自定义方案；HH2 coverDays、G1a 取水工时按文献暂定附出处；阶段 2 工期接受 12-12~12-16 不砍范围；改门禁/加豁免/涨基线/降断言只许亮圳本人批（写进规矩并机械可查）
 - 亮圳 11-29 02:06 世界设定：长生力量挂卷十五一条律作物种/个体轴存量（不写专项规则，李白 02:07）；常规身死传送最近复活点（优先神祇地点）重塑；转世只留记忆、物种默认随机；可玩出身默认长生；人口 750 手写+约 5.9 万程序生成须显宏大；世界尺寸中大档之间步行横穿约 100 天（MVP 后）；六处怪物自治组织保留
 - N1 冻结（李白 11-29 01:15）：PR #59 不合，等 simTierOf 分层与 HH1/HH2/G1a 30 天闸门；N1 旧写码提交在出题树内，解冻须迁到不含验收目录分支；N2 必补验收 5 条见 ts-n1 出题.md（未提交）；HH1 的 RX 逐步截断改为根治 kernel/rx.mjs 精度
