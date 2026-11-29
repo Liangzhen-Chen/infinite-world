@@ -1,15 +1,26 @@
 // 状态实例的最小写者（S2-0a；卷二 :586 statuses 的写者 status.mjs、卷二十一 :233 `statuses.<主体>.<实例>` 带实例 id；勘误 1126s20 落 rules/status/）。
-// 只做三件：写一条实例、整体清除一个主体的实例（终止协议第 5 步，卷二 :557）、读视图（谓词与残留核对用）。
-// 严重度推进、档效果等归卷二十一的卡。路径一律经句柄 P 与内核登记模式，不按任何主体、状态行或族 id 分支。
+// 写一条实例、整体清除一个主体的实例（终止协议第 5 步，卷二 :557）、读视图（谓词与残留核对用）；S2-N1 加严重度写入（连同 peak）、移除一条实例、
+// 读严重度与所在档（卷二十一 :233 实例字段 severity、peak、onset 的唯一写者；R21-1.3 档）。推进规则（病程律、亏空）在调用方，本文件只写不算。
+// 路径一律经句柄 P 与内核登记模式，不按任何主体、状态行或族 id 分支。
 
 import { KernelError } from '../../kernel/errors.mjs';
-import { writePath, matchPaths, deleteMatch, kindOfEntity } from '../../kernel/storage.mjs';
+import { writePath, matchPaths, deleteMatch, kindOfEntity, readPath } from '../../kernel/storage.mjs';
 import { dim } from '../../kernel/dimensions.mjs';
+import { fixedUnits8, fixedToNumber8 } from '../../kernel/det-math.mjs';
 
 /** @typedef {import('../lifecycle/records.mjs').LifeEngine} LifeEngine */
 
-// 状态表的族维度键（卷二 §1.11、status.json dimensions.family）。
+// 状态表的族维度键（卷二 §1.11、status.json dimensions.family）与档维度键（卷二 :370 stages、卷二十一 R21-1.3）、档行的下界字段。
 const STATUS_FAMILY_DIM = 'family';
+const STAGES_DIM = 'stages';
+const MIN_SEVERITY = 'minSeverity';
+
+// 一条实例的各字段路径（卷二十一 :233；pathTypes statuses.*.*.<字段>，句柄成员名由内核按模式派生）：清除与移除一条实例时逐字段整条删。
+/** @param {LifeEngine} engine @param {string} subjectId @param {string} instanceId */
+const fieldPaths = (engine, subjectId, instanceId) => {
+  const { P } = engine;
+  return [P.statuses_status(subjectId, instanceId), P.statuses_severity(subjectId, instanceId), P.statuses_peak(subjectId, instanceId), P.statuses_onset(subjectId, instanceId)];
+};
 
 // 实例路径的登记模式取自句柄 P 发出的路径（不手写模式串）；实参只用来让 P 发出一条合法路径。
 /** @param {LifeEngine} engine @param {string} subjectId @returns {string} */
@@ -33,9 +44,10 @@ export function statusFamilyOf(engine, state, statusRef) {
 /**
  * 写一条状态实例 `statuses.<主体>.<实例>.status = 状态行`（卷二十一 :233）。statusRef 须是带族维度的登记行，
  * 实例 id 由调用方给（卷二十一 :233 onset 即实例 id）；同一实例已存在即 E-DIM-ID-DUPLICATE。经 writePath 写，已终止主体照内核拒写。
- * @param {LifeEngine} engine @param {unknown} state @param {string} subjectId @param {string} instanceId @param {string} statusRef @param {unknown} tx
+ * 给了 onset（出现分钟，S2-N1）即一并写实例的 onset 字段，此后不改。
+ * @param {LifeEngine} engine @param {unknown} state @param {string} subjectId @param {string} instanceId @param {string} statusRef @param {unknown} tx @param {number} [onset]
  */
-export function addStatus(engine, state, subjectId, instanceId, statusRef, tx) {
+export function addStatus(engine, state, subjectId, instanceId, statusRef, tx, onset) {
   const { P } = engine;
   if (engine.registry.kindOfLoaded(statusRef) === undefined) throw new KernelError('E-DIM-REF-MISSING', {}, `status ${JSON.stringify(statusRef)}: not a loaded row`);
   statusFamilyOf(engine, state, statusRef);
@@ -43,6 +55,7 @@ export function addStatus(engine, state, subjectId, instanceId, statusRef, tx) {
     throw new KernelError('E-DIM-ID-DUPLICATE', {}, `status instance ${JSON.stringify(instanceId)} of ${JSON.stringify(subjectId)} already exists`);
   }
   writePath(state, P.statuses_status(subjectId, instanceId), statusRef, tx);
+  if (onset !== undefined) writePath(state, P.statuses_onset(subjectId, instanceId), onset, tx);
 }
 
 /**
@@ -59,10 +72,68 @@ export function statusView(engine, state, subjectId) {
 }
 
 /**
- * 整体清除一个主体的全部状态实例（终止协议第 5 步，卷二 :557）：按登记模式逐条整条删除（内核 deleteMatch）。
+ * 整体清除一个主体的全部状态实例（终止协议第 5 步，卷二 :557）：按登记模式逐条、逐字段整条删除（内核 deleteMatch）。
  * @param {LifeEngine} engine @param {unknown} state @param {string} subjectId @param {unknown} tx
  */
 export function clearStatusesOf(engine, state, subjectId, tx) {
-  const pattern = instancePattern(engine, subjectId);
-  for (const { segs } of matchPaths(engine, state, pattern, { 0: subjectId })) deleteMatch(engine, state, pattern, segs, tx);
+  for (const { keys } of matchPaths(engine, state, instancePattern(engine, subjectId), { 0: subjectId })) removeStatus(engine, state, subjectId, keys[keys.length - 1], tx);
+}
+
+/**
+ * 移除一条实例（卷二十一 R21-1.5 结案；S2-N1）：该实例的 status、severity、peak、onset 各字段整条删除（没有的字段跳过）。
+ * @param {LifeEngine} engine @param {unknown} state @param {string} subjectId @param {string} instanceId @param {unknown} tx
+ */
+export function removeStatus(engine, state, subjectId, instanceId, tx) {
+  for (const path of fieldPaths(engine, subjectId, instanceId)) deleteMatch(engine, state, path.pattern, path.segs, tx);
+}
+
+/**
+ * 实例的严重度（10⁸ 标度定点；卷二十一 R21-1.2 存法 stockMode extScale、precision 8）：没写过即 0（新建实例的起点由调用方写入）。
+ * @param {LifeEngine} engine @param {unknown} state @param {string} subjectId @param {string} instanceId @returns {bigint}
+ */
+export function severityOf(engine, state, subjectId, instanceId) {
+  const v = readPath(state, engine.P.statuses_severity(subjectId, instanceId));
+  return v === undefined ? 0n : fixedUnits8(v);
+}
+
+/**
+ * 写实例的严重度（10⁸ 标度定点，卷二十一 :233 严重度唯一写者）；peak 随写取存续期间的最大值（卷二十一 R21-1.6、§5.3 回填）。实例不存在即 E-DIM-REF-MISSING。
+ * @param {LifeEngine} engine @param {unknown} state @param {string} subjectId @param {string} instanceId @param {bigint} severity8 @param {unknown} tx
+ */
+export function setSeverity(engine, state, subjectId, instanceId, severity8, tx) {
+  const { P } = engine;
+  if (readPath(state, P.statuses_status(subjectId, instanceId)) === undefined) throw new KernelError('E-DIM-REF-MISSING', {}, `status instance ${JSON.stringify(instanceId)} of ${JSON.stringify(subjectId)} does not exist`);
+  const old = readPath(state, P.statuses_peak(subjectId, instanceId));
+  writePath(state, P.statuses_severity(subjectId, instanceId), fixedToNumber8(severity8), tx);
+  if (old === undefined || fixedUnits8(old) < severity8) writePath(state, P.statuses_peak(subjectId, instanceId), fixedToNumber8(severity8), tx);
+}
+
+/**
+ * 实例所在的档（卷二十一 R21-1.3）：状态行 stages 里 minSeverity ≤ s 的最后一档的下标（从 0 起）；s = 0 或没有一档满足即 null。行没写 stages 即 null。
+ * @param {LifeEngine} engine @param {unknown} state @param {string} statusRef @param {bigint} severity8 @returns {number | null}
+ */
+export function stageOf(engine, state, statusRef, severity8) {
+  if (severity8 <= 0n) return null;
+  let stages;
+  try {
+    stages = dim(engine, state, kindOfEntity(engine, state, statusRef), statusRef, STAGES_DIM).value;
+  } catch (e) {
+    if (Object(e).code === 'E-DIM-UNKNOWN-READ') return null;
+    throw e;
+  }
+  const list = Array.isArray(stages) ? stages : [];
+  let at = null;
+  list.forEach((st, i) => { if (fixedUnits8(Number(Object(st)[MIN_SEVERITY])) <= severity8) at = i; });
+  return at;
+}
+
+/**
+ * 档行（R21-1.3）：stageOf 所得下标那一档的整行，没有即 null。
+ * @param {LifeEngine} engine @param {unknown} state @param {string} statusRef @param {bigint} severity8 @returns {Readonly<Record<string, unknown>> | null}
+ */
+export function stageRowOf(engine, state, statusRef, severity8) {
+  const at = stageOf(engine, state, statusRef, severity8);
+  if (at === null) return null;
+  const stages = dim(engine, state, kindOfEntity(engine, state, statusRef), statusRef, STAGES_DIM).value;
+  return Object(stages)[at];
 }

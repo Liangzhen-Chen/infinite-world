@@ -23,6 +23,10 @@
     "bodyView"
    ],
    "rules": []
-  }
+  },
+  {"name": "relativeAgesOf", "file": "rules/body/body.mjs", "vol": null, "sec": null, "kind": "read", "needs": ["dim", "modifiedWith", "unitSi", "fixedUnits", "fixedScale", "KernelError"], "rules": []},
+  {"name": "metabolismOf", "file": "rules/body/metabolism.mjs", "vol": null, "sec": null, "kind": "read", "needs": ["bodyView", "lifeStageRowOf", "dim", "modifiedWith", "lookupCurve", "ruleValue", "fixedUnits", "fixedMultiply", "fixedAdd", "fixedToNumber", "fixedScale", "KernelError"], "rules": []},
+  {"name": "subjectFactOf", "file": "rules/body/metabolism.mjs", "vol": null, "sec": null, "kind": "read", "needs": ["bodyView"], "rules": []},
+  {"name": "lifeStageRowOf", "file": "rules/body/body.mjs", "vol": null, "sec": null, "kind": "read", "needs": ["relativeAgesOf", "ruleValue", "fixedUnits", "KernelError"], "rules": []}
  ]
 }

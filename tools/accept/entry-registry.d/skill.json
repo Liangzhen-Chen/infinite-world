@@ -14,7 +14,7 @@
   {"name": "seedSkills", "file": "rules/skill/skill.mjs", "vol": null, "sec": null, "kind": "write", "needs": ["KernelError", "presentEntries", "matchPaths", "writePath", "minutesPerDay", "isSkill"], "rules": []},
   {"name": "checkSkillTable", "file": "rules/skill/skill.mjs", "vol": null, "sec": null, "kind": "part", "needs": ["KernelError", "dim", "presentEntries", "skillTable", "skillClassesOf", "membersOf", "checkRequirement", "prereqGraph"], "rules": []},
   {"name": "workInputs", "file": "rules/body/work.mjs", "vol": null, "sec": null, "kind": "read", "needs": ["KernelError", "presentEntries", "capabilityFamilyOf", "bodyView"], "rules": []},
-  {"name": "lifeStageOf", "file": "rules/body/body.mjs", "vol": null, "sec": null, "kind": "read", "needs": ["KernelError", "dim", "ruleValue", "unitSi"], "rules": []},
+  {"name": "lifeStageOf", "file": "rules/body/body.mjs", "vol": null, "sec": null, "kind": "read", "needs": ["lifeStageRowOf"], "rules": []},
   {"name": "capabilityFamilyOf", "file": "rules/body/body-plan.mjs", "vol": null, "sec": null, "kind": "part", "needs": ["KernelError"], "rules": []}
  ]
 }
