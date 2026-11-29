@@ -23,7 +23,7 @@
 | 10 | **The Pragmatic Programmer** (David Thomas & Andrew Hunt) | `F:/dnd-tmp/books/The Pragmatic Programmer.pdf` | **2019 年 20 周年第 2 版**（完整版） | 497 页 / Prefaces + Ch.1–9 (Topics 1–53) + Postface + Answers（591,359 字符） | **完整可读**（仅 2 空/图页，正文提取完整）。 | `The-Pragmatic-Programmer.md` | ⏳ 待读 (0/14 单元) |
 | 11 | **Game Engine Architecture** (Jason Gregory) | `F:/dnd-tmp/books/Game_Engine_Architecture-en.pdf` | **A K Peters 2009 年第 1 版**（完整版） | 853 页 / Preface + Parts I–III, Ch.1–15 + References（1,731,697 字符） | **完整可读**（23 空白排版页、2 纯图页，全部 15 章 173 万字符高清完整）。**版本注明**：为 2009 第 1 版（非 2014 第 2 版 / 2018 第 3 版）。 | `Game-Engine-Architecture.md` | ⏳ 待读 (0/37 单元) |
 | 12 | **Software Engineering at Google** (Titus Winters, Tom Manshreck, Hyrum Wright) | `https://abseil.io/resources/swe-book/html/toc.html`（官方免费开源全书） | O'Reilly 2020 官方在线完整版 | 28 篇：Foreword + Preface + Ch.1–25 + Afterword（~141 万字符） | **完整抓取可读**（全部 28 个 HTML 页面成功抓取并去噪转文本）。 | `Software-Engineering-at-Google.md` | ⏳ 待读 (0/30 单元) |
-| 13 | **Claude Code Best Practices** (Anthropic 官方文档) | `code.claude.com/docs/en/best-practices`（含 `memory`、`common-workflows`、`how-claude-code-works`） | Anthropic 2026 官方最新在线文档 | 4 份核心官方文档（~14.6 万字符；注：`anthropic.com/engineering/claude-code-best-practices` 已官方 301 重定向至 `code.claude.com/docs/en/best-practices`） | **完整抓取可读**（原始 `.md` 全文）。 | `Claude-Code-Best-Practices.md` | ⏳ 待读 (0/3 单元) |
+| 13 | **Claude Code Best Practices** (Anthropic 官方文档) | `code.claude.com/docs/en/best-practices`（含 `memory`、`common-workflows`、`how-claude-code-works`） | Anthropic 2026 官方最新在线文档 | 4 份核心官方文档（~14.6 万字符；注：`anthropic.com/engineering/claude-code-best-practices` 已官方 301 重定向至 `code.claude.com/docs/en/best-practices`） | **完整抓取可读**（原始 `.md` 全文）。 | `Claude-Code-Best-Practices.md` | ✅ 已读完 (3/3 单元) |
 
 ---
 
@@ -41,3 +41,4 @@
 *(每完成一书自动追加完成时间、页数/章数核对、提交号与抄送 libai 回执)*
 - **[2026-11-29 12:58 UTC] 完成《Spec-Driven Development: From Specs to Code with AI Agents》**：全部 6/6 单元逐页精读落盘 → `docs/gemini/books/Spec-Driven-Development.md`（222.5 KB），同步至 `F:/dnd-tmp/gemini-inbox/2026-11-29/books/Spec-Driven-Development.md`。
 - **[2026-11-29 13:00 UTC] 完成《The Mythical Man-Month: Essays on Software Engineering (1975 1st Edition)》**：全部 7/7 单元逐页精读落盘 → `docs/gemini/books/The-Mythical-Man-Month.md`（306.8 KB），同步至 `F:/dnd-tmp/gemini-inbox/2026-11-29/books/The-Mythical-Man-Month.md`。
+- **[2026-11-29 13:01 UTC] 完成《Anthropic Official Claude Code Best Practices & Architecture Docs》**：全部 3/3 单元逐页精读落盘 → `docs/gemini/books/Claude-Code-Best-Practices.md`（173.6 KB），同步至 `F:/dnd-tmp/gemini-inbox/2026-11-29/books/Claude-Code-Best-Practices.md`。
