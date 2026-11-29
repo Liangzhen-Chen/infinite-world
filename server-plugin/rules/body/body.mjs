@@ -6,7 +6,8 @@
 // 部位质量 = 主体 massKg × sizeFraction（B-9）。主体质量按卷四 L-2 派生（individualMassKg，S2-0b）：adultMassKg × lookup(rules.life.growthCurve, relMaturity)，
 // relMaturity = 年龄 ÷ 物种 maturityYears，年龄 = 时钟 − birthMinute，单位换算经公共入口 registry.mjs#unitSi（单位表 si / siFromRule），不写单位代号；物种实体自身没有个体质量，读出未知。组织材料按 B-9 优先级：主体 tissueDelta → 部位 tissueOverride → 物种 tissues。
 // 遍历映射一律经 presentEntries（null 键不进）；不认任何具体物种、身体图、部位、组织或能力代号，也不按 kind 分支（只看表头声明）。
-import { dim, dimOrNull, modified, modifiedWith, presentEntries, lookupCurve } from '../../kernel/dimensions.mjs';
+import { dim, dimOrNull, modified, modifiedWith, presentEntries, lookupCurve, DIM_DECL } from '../../kernel/dimensions.mjs';
+import { stateMemo, inputsOf } from '../../kernel/memo.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
 import { KernelError } from '../../kernel/errors.mjs';
@@ -51,6 +52,16 @@ function optional(engine, state, kind, id, dimension) {
  * @param {BodyEngine} engine @param {unknown} state @param {string} subjectId @returns {Body}
  */
 export function bodyOf(engine, state, subjectId) {
+  return stateMemo(state, engine, [MEMO.body, subjectId], () => Object.freeze(buildBody(engine, state, subjectId)), dimInputs(engine));
+}
+
+// 派生缓存（ALIVE-1B 提速；stateMemo，不进 state 与 saveDigest，随 created 写入作废、可从空重建）：bodyOf 只由维度读数推出，依赖与 dim 相同；
+// ageRatio 的两个单位比只由表头单位与单位表推出（世界数据加载后深冻结，不随 state 变），挂同一依赖只为满足 stateMemo 的非空依赖，created 一写即重算，过度作废无害。
+const MEMO = Object.freeze({ body: 'rules/body/body.mjs#bodyOf', units: 'rules/body/body.mjs#ageUnits' });
+const dimInputs = (/** @type {BodyEngine} */ engine) => inputsOf(engine, DIM_DECL.node);
+
+/** bodyOf 的取值（不缓存）。 @param {BodyEngine} engine @param {unknown} state @param {string} subjectId @returns {Body} */
+function buildBody(engine, state, subjectId) {
   const kind = kindOfEntity(engine, state, subjectId);
   const ownPlan = Object.keys(headerOf(engine, kind, DIM.bodyPlan)).length > 0;
   const speciesId = ownPlan ? subjectId : dim(engine, state, kind, subjectId, PERSON_DIM.species).value;
@@ -73,8 +84,10 @@ export function bodyOf(engine, state, subjectId) {
  * @returns {bigint}
  */
 function ageRatio(engine, state, kind, birth, denKind, denDim, denValue) {
-  const [an, ad] = unitSi(engine.docData, headerOf(engine, kind, PERSON_DIM.birthMinute).unit);
-  const [mn, md] = unitSi(engine.docData, headerOf(engine, denKind, denDim).unit);
+  const [an, ad, mn, md] = stateMemo(state, engine, [MEMO.units, kind, denKind, denDim], () => Object.freeze([
+    ...unitSi(engine.docData, headerOf(engine, kind, PERSON_DIM.birthMinute).unit),
+    ...unitSi(engine.docData, headerOf(engine, denKind, denDim).unit),
+  ]), dimInputs(engine));
   const one = fixedScale();
   const age = BigInt(clockMinute(engine, state) - birth);
   const den = fixedUnits(Number(denValue));

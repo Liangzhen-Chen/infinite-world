@@ -8,7 +8,7 @@
   {"name": "severityOf", "file": "rules/status/status.mjs", "vol": null, "sec": null, "kind": "read", "needs": ["readPath", "fixedUnits8"], "rules": []},
   {"name": "setSeverity", "file": "rules/status/status.mjs", "vol": null, "sec": null, "kind": "write", "needs": ["readPath", "writePath", "KernelError", "fixedUnits8", "fixedToNumber8"], "rules": []},
   {"name": "removeStatus", "file": "rules/status/status.mjs", "vol": null, "sec": null, "kind": "write", "needs": ["deleteMatch"], "rules": []},
-  {"name": "stageOf", "file": "rules/status/status.mjs", "vol": null, "sec": null, "kind": "read", "needs": ["dim", "fixedUnits8"], "rules": []},
+  {"name": "stageOf", "file": "rules/status/status.mjs", "vol": null, "sec": null, "kind": "read", "needs": ["dimOrNull", "fixedUnits8", "stateMemo", "inputsOf"], "rules": []},
   {"name": "stageRowOf", "file": "rules/status/status.mjs", "vol": null, "sec": null, "kind": "read", "needs": ["stageOf", "dim"], "rules": []},
   {"name": "compileNeeds", "file": "rules/status/need.mjs", "vol": null, "sec": null, "kind": "part", "needs": ["rxScopeOf", "rulesViewOf", "compileRuleRX", "rxChildren", "KernelError", "fixedUnits8"], "rules": []},
   {"name": "needSubjects", "file": "rules/status/need.mjs", "vol": null, "sec": null, "kind": "read", "needs": ["stateMemo", "inputsOf", "scanNeedSubjects"], "rules": []},

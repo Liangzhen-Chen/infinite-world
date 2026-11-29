@@ -5,7 +5,8 @@
 
 import { KernelError } from '../../kernel/errors.mjs';
 import { writePath, matchPaths, deleteMatch, kindOfEntity, readPath } from '../../kernel/storage.mjs';
-import { dim } from '../../kernel/dimensions.mjs';
+import { dim, dimOrNull, DIM_DECL } from '../../kernel/dimensions.mjs';
+import { stateMemo, inputsOf } from '../../kernel/memo.mjs';
 import { fixedUnits8, fixedToNumber8 } from '../../kernel/det-math.mjs';
 
 /** @typedef {import('../lifecycle/records.mjs').LifeEngine} LifeEngine */
@@ -114,18 +115,24 @@ export function setSeverity(engine, state, subjectId, instanceId, severity8, tx)
  */
 export function stageOf(engine, state, statusRef, severity8) {
   if (severity8 <= 0n) return null;
-  let stages;
-  try {
-    stages = dim(engine, state, kindOfEntity(engine, state, statusRef), statusRef, STAGES_DIM).value;
-  } catch (e) {
-    if (Object(e).code === 'E-DIM-UNKNOWN-READ') return null;
-    throw e;
-  }
-  const list = Array.isArray(stages) ? stages : [];
   let at = null;
-  list.forEach((st, i) => { if (fixedUnits8(Number(Object(st)[MIN_SEVERITY])) <= severity8) at = i; });
+  stageMinsOf(engine, state, statusRef).forEach((min, i) => { if (min <= severity8) at = i; });
   return at;
 }
+
+/**
+ * 状态行各档的下界（10⁸ 定点），按档次序；行没写 stages 即空表（读不到即没有档，dimOrNull 判定不抛）。只由状态行的 stages 维度推出，
+ * 经 stateMemo 按 dim 同一依赖缓存（ALIVE-1B 提速：每拍每条实例都判档，免逐次重解下界；派生层，不进 saveDigest）。
+ * @param {LifeEngine} engine @param {unknown} state @param {string} statusRef @returns {ReadonlyArray<bigint>}
+ */
+function stageMinsOf(engine, state, statusRef) {
+  return stateMemo(state, engine, [STAGE_MINS_MEMO, statusRef], () => {
+    const fact = dimOrNull(engine, state, kindOfEntity(engine, state, statusRef), statusRef, STAGES_DIM);
+    const list = fact !== null && Array.isArray(fact.value) ? fact.value : [];
+    return Object.freeze(list.map((st) => fixedUnits8(Number(Object(st)[MIN_SEVERITY]))));
+  }, inputsOf(engine, DIM_DECL.node));
+}
+const STAGE_MINS_MEMO = 'rules/status/status.mjs#stageMinsOf';
 
 /**
  * 档行（R21-1.3）：stageOf 所得下标那一档的整行，没有即 null。
