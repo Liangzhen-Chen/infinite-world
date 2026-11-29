@@ -1,0 +1,43 @@
+{
+  "card": "chore-fix-0c",
+  "phase": "dispatched",
+  "updatedAt": "2026-11-29T02:45:00.000Z",
+  "branches": {
+    "code": "chore/fix-0c",
+    "test": "test/fix-0c",
+    "pr": "test/fix-0c"
+  },
+  "pr": null,
+  "parties": {
+    "code": {
+      "family": "claude-sonnet",
+      "model": "claude-sonnet-5-5",
+      "receipt": null,
+      "orca": {
+        "worktree": "F:/dnd-worktrees/dnd/fix0c",
+        "session": "ctx_db38dd863a0a",
+        "commits": []
+      },
+      "costUsd": null
+    },
+    "test": {
+      "family": "claude-haiku",
+      "model": "claude-haiku-5-5",
+      "receipt": null,
+      "orca": {
+        "worktree": "F:/dnd-worktrees/dnd/ts-fix0c",
+        "session": "ctx_732c9d1c58d5",
+        "commits": []
+      },
+      "costUsd": null
+    },
+    "review": []
+  },
+  "ci": {
+    "status": null,
+    "runUrl": null
+  },
+  "failCount": 0,
+  "blocker": null,
+  "nextAction": "写码与出题并行，测试全走云上；写码交卷后出题方合入，云上全量后派 Opus 审卡；PR 由 test/fix-0c 发起"
+}
