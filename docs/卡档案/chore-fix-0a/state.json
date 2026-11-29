@@ -1,0 +1,43 @@
+{
+  "card": "chore-fix-0a",
+  "phase": "dispatched",
+  "updatedAt": "2026-11-29T01:30:00.000Z",
+  "branches": {
+    "code": "chore/fix-0a",
+    "test": "test/fix-0a",
+    "pr": "test/fix-0a"
+  },
+  "pr": null,
+  "parties": {
+    "code": {
+      "family": "claude-sonnet",
+      "model": "claude-sonnet-5-5",
+      "receipt": null,
+      "orca": {
+        "worktree": "F:/dnd-worktrees/dnd/fix0a",
+        "session": "ctx_54943d501080",
+        "commits": []
+      },
+      "costUsd": null
+    },
+    "test": {
+      "family": "claude-haiku",
+      "model": "claude-haiku-5-5",
+      "receipt": null,
+      "orca": {
+        "worktree": "F:/dnd-worktrees/dnd/ts-fix0a",
+        "session": "ctx_73ef12788b49",
+        "commits": []
+      },
+      "costUsd": null
+    },
+    "review": []
+  },
+  "ci": {
+    "status": null,
+    "runUrl": null
+  },
+  "failCount": 0,
+  "blocker": null,
+  "nextAction": "写码 chore/fix-0a 与出题 test/fix-0a 并行；写码交卷后出题方合入，推 ci-run/fix-0a-1 云上全量，再派 Opus 审卡"
+}

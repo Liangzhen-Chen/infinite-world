@@ -2,9 +2,11 @@
 # L-18 零 mock 端到端烟测与拔线门禁（S1-3b 转绿后升格）：都在主 job 必过，原 e2e-observe 红灯观测 job 已删。
 name: CI
 
+# 触发（FIX-0A，李白 11-29 01:15 裁定砍双跑）：push 只留 master（合入后复核），PR 分支只靠 pull_request 跑一趟；ci-run/** 不触发（走 cloud-test）。
+# 主 job 名 main 不变（master 分支保护所需检查名）。
 on:
   push:
-    branches-ignore: ['ci-run/**']
+    branches: ['master']
   pull_request:
 
 jobs:
@@ -22,7 +24,8 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: node tools/accept/run.mjs pre_commit
-      - run: node tools/gen-status-snapshot.mjs --check
+      # 状态快照不入库（FIX-0A，亮圳 11-29 02:00 拍板）：CI 只核能生成成功，不再与入库文件比对。
+      - run: node tools/gen-status-snapshot.mjs
       # 卡档案检查（L-05/L-06）：对本次推送/PR 相对 origin/master 的新提交，复用合并门禁 pre-push（含三方模型族与角色标记），
       # 不另写检查器。新旧头相同（没有新增提交）时整步跳过。
       - name: 卡档案检查（推送/PR 相对 origin/master 的新提交）

@@ -17,15 +17,18 @@ export function gitOut(root, args) {
 }
 export const gitOk = (root, args) => { try { gitOut(root, args); return true; } catch { return false; } };
 
-// 查「该提交的树」的入口，供引用核实用：treeish 为 null 读暂存区，否则读该提交。read 读不到返回 null；list 返回目录下文件名。
+// 查「该提交的树」的入口，供引用核实、档案目录定位与写码树隔离用：treeish 为 null 读暂存区，否则读该提交。read 读不到返回 null；list 返回目录下直接子项名。
 export function gitRepo(root, treeish) {
   const base = (p) => p.split('/').pop();
   return {
     read: (p) => { try { return gitOut(root, ['show', `${treeish || ''}:${p}`]); } catch { return null; } },
     list: (dir) => {
       try {
-        const out = treeish ? gitOut(root, ['ls-tree', '--name-only', '-z', treeish, '--', dir]) : gitOut(root, ['ls-files', '-z', '--', dir]);
-        return out.split('\0').filter(Boolean).map(base);
+        if (treeish) return gitOut(root, ['ls-tree', '--name-only', '-z', treeish, '--', dir]).split('\0').filter(Boolean).map(base);
+        // 暂存区按路径截到 dir 的下一级（与 ls-tree 同口径：返回直接子项名，含子目录名）。
+        const pre = dir.endsWith('/') ? dir : `${dir}/`;
+        const names = gitOut(root, ['ls-files', '-z', '--', dir]).split('\0').filter(Boolean).map((f) => (f.startsWith(pre) ? f.slice(pre.length).split('/')[0] : base(f)));
+        return [...new Set(names)];
       } catch { return []; }
     },
   };
@@ -67,6 +70,7 @@ export function cardArchiveCheck(root, message = null) {
     ownFiles,
     stage: '提交',
     repo: gitRepo(root, null),
+    tree: gitRepo(root, null),
     readFile: (dir, f) => { try { return gitOut(root, ['show', `:${dir}${f}`]); } catch { return null; } },
   });
   return { ok: reasons.length === 0, code: reasons.length ? CARD_ARCHIVE_CODE : null, reasons };
