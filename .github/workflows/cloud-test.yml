@@ -2,7 +2,8 @@
 # 来由：亮圳 11-27 23:28 原话「立刻掐掉，让主会话以后全量都去云上跑」（李白转）——本机并发跑全量打爆电脑，
 # 全量测试与 pre_commit 全套一律上云。卡进行中 ci.yml 会因卡档案缺出题/审查在中途停下跑不到全量，
 # 故推卡头到 ci-run/<卡>-<n> 后手动触发本工作流。合入闸门仍是 .github/workflows/ci.yml，本工作流不放宽它。
-# 测试步红不让整个运行变红（只写进摘要）；checkout 或 npm ci 失败照常红。不跑卡档案检查（卡进行中必缺）。
+# 各测试步 continue-on-error 只为让后面的步骤照跑、报告表照出；末步「报告」按各步结果退出，任一步失败即非 0，
+# 运行结论如实为 failure（FIX-0A：不许假绿，卷十二:108 门禁是拦不是报）。checkout 或 npm ci 失败照常红。不跑卡档案检查（卡进行中必缺）。
 name: cloud-test
 
 on:
@@ -42,7 +43,8 @@ jobs:
         run: node tools/accept/run.mjs pre_commit
       - id: snapshot
         continue-on-error: true
-        run: node tools/gen-status-snapshot.mjs --check
+        # 状态快照不入库（FIX-0A）：只核能生成成功。
+        run: node tools/gen-status-snapshot.mjs
       - id: test_all
         continue-on-error: true
         run: npm run test:all
@@ -77,3 +79,10 @@ jobs:
             echo "| wire_cut | $WIRE_CUT |"
           } >> "$GITHUB_STEP_SUMMARY"
           echo "CLOUD-TEST $REF $sha tsc=$TSC pre_commit=$PRE_COMMIT snapshot=$SNAPSHOT test_all=$TEST_ALL e2e=$E2E wire_cut=$WIRE_CUT"
+          # 任一步不是 success（failure、cancelled、skipped）即判本次运行失败。
+          for o in "$TSC" "$PRE_COMMIT" "$SNAPSHOT" "$TEST_ALL" "$E2E" "$WIRE_CUT"; do
+            if [ "$o" != "success" ]; then
+              echo "CLOUD-TEST 有步骤未通过，运行判为 failure"
+              exit 1
+            fi
+          done

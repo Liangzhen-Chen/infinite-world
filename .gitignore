@@ -32,3 +32,5 @@ tools/notify/config.local.json
 tools/notify/outbox/
 tools/notify/sent/
 saves/
+# 状态快照不入库（FIX-0A，亮圳 11-29 02:00 拍板）：启动时 node tools/gen-status-snapshot.mjs 本地生成，免得每张 PR 都在它上面冲突。
+docs/状态快照.generated.md

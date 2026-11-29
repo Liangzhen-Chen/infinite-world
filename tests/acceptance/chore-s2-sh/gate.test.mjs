@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { withIsolatedRepo, runGate } from '../../support/isolated-repo.mjs';
 import { writeTempRepoFile } from '../../../tools/accept/lib/temp-repo-write.mjs';
 
@@ -18,16 +19,20 @@ const failPairs = (report) => {
   return new Set(report.items.failed.flatMap((f) => (f.codes ?? []).map((c) => `${f.itemKey}|${c}`)));
 };
 
-test('G-1 干净 HEAD 副本内生成快照退出 0；恢复已提交快照后 --check 退出 0（不依赖刚生成的文件）', { timeout: TIMEOUT }, async () => {
+test('G-1 干净 HEAD 副本内生成快照退出 0；同一 HEAD 连续生成两次逐字节相同（快照只核生成，不入库）', { timeout: TIMEOUT }, async () => {
   // 生成模式把 HEAD 本身当基准，检查模式只取 HEAD 的各父提交（S2-GOV Q3 裁定，生成器是对的）。
   // 同一 HEAD 上「先生成再检查」在合并提交（带「角色：合并」）处必不一致，所以生成后先把副本里的快照恢复成已提交版本，再检查。
   // 运行号 46079982717：master CI 红在本例，根因即此。
   await withIsolatedRepo(async (copyRoot) => {
     const gen = spawnSync(process.execPath, [join(copyRoot, 'tools/gen-status-snapshot.mjs')], { cwd: copyRoot, encoding: 'utf8', timeout: TIMEOUT });
     assert.equal(gen.status, 0, `生成快照未过：${String(gen.stderr).slice(-300)}`);
-    execFileSync('git', ['checkout', '--', 'docs/状态快照.generated.md'], { cwd: copyRoot, stdio: 'ignore' });
-    const chk = spawnSync(process.execPath, [join(copyRoot, 'tools/gen-status-snapshot.mjs'), '--check'], { cwd: copyRoot, encoding: 'utf8', timeout: TIMEOUT });
-    assert.equal(chk.status, 0, `已提交快照 --check 未过：${String(chk.stdout).slice(-500)}${String(chk.stderr).slice(-300)}`);
+    // 快照已移出库（亮圳 11-29 02:00 拍板）：副本里它不被 git 跟踪，已无「恢复已提交版本」这一步。
+    assert.equal(execFileSync('git', ['ls-files', '--', 'docs/状态快照.generated.md'], { cwd: copyRoot, encoding: 'utf8' }).trim(), '', '快照不得被 git 跟踪');
+    const snap = join(copyRoot, 'docs/状态快照.generated.md');
+    const first = readFileSync(snap);
+    const again = spawnSync(process.execPath, [join(copyRoot, 'tools/gen-status-snapshot.mjs')], { cwd: copyRoot, encoding: 'utf8', timeout: TIMEOUT });
+    assert.equal(again.status, 0, `第二次生成未过：${String(again.stderr).slice(-300)}`);
+    assert.ok(readFileSync(snap).equals(first), '同一 HEAD 连续生成两次快照须逐字节相同');
   });
 });
 

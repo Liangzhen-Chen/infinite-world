@@ -125,6 +125,15 @@
 - [x] S2-GOV 规矩一致性清理（非玩法卡）：卡头规矩压到 45 行、第五节原样迁 tools/accept/card-rules.md（readRulesAt 先新后旧、远端优先）；合并提交不免查；产品原则三.6 改指针句；裁定表删 2 加 6；PLAN 拆行；快照 git 派生已合卡（生成含 HEAD、--check 取父提交）；isolated-repo 进程被杀后残留清理。Sonnet 写、Haiku 出题、Opus 审必须改 1（反思不属实）→ API 第二轮可合 → 测试一次性对比钉到 e5cb05269 → API 第三轮可合（两轮共 1.22 美元）。
 - [x] S1-3d 开局选种族（亮圳 11-27 01:16「玩家自己挑种族」）：选来历菜单加步 0 种族槽，候选为挂 rules.chargen.playableClass（comp_playable）的物种行，槽值写 create.facts.species；删来历行 species 列与 origin.ready，54 条来历全开；旧验收 9 文件前提改写。Sonnet 写一轮、Haiku 出题、Opus 审第一轮可合（旧验收逐条核只改前提）。不阻合：person.mjs:54 注释残留 origin.ready、origin-avatar 第 1 条标题过期。PR 头 feat/s1-3d。
 
+- [ ] 第 0 阶段止血（亮圳 11-29 01:59 拍板：新业务卡全停，先打完 FIX-0A/0B/0C 与后续瘦身卡再恢复；亮圳 02:32「止血只许删和修，不许新增流程/门禁脚本，凡加必等量删」；02:33/02:34 测试全上云，本机只看空闲内存 ≥10GB）
+  - [x] FIX-0C 开局性能：合入 ff64d1769（PR #62），开局云上 6847ms→1945ms；不阻合：世界数据未深冻结，记忆缓存靠约定只读；catalog passes 缺读数仍靠 evaluateRX 抛错
+  - [ ] FIX-0B 内核写守卫/推进事件/维度继承：PR #63；F1：modifiable 暂兼作 fact.set 可写判据（李白未回按甲），随后改用 state-owners 写者锁锁身份维度；底层 writePath 直写仍未拦（Gemini 实测），并入瘦身卡
+  - [ ] FIX-0A CI 双跑、cloud-test 假绿、写码树隔离判据、快照移出库（亮圳 02:00 批）；合入说明三行防漏靠手写自查（02:32 禁新增脚本，merge-pr.mjs 已删）
+- 亮圳 11-29 拍板待落卡（止血后）：R1a 日照弃地球球面纬度，改与 K1127-REGION 一致的地区自定义方案；HH2 coverDays、G1a 取水工时按文献暂定附出处；阶段 2 工期接受 12-12~12-16 不砍范围；改门禁/加豁免/涨基线/降断言只许亮圳本人批（写进规矩并机械可查）
+- 亮圳 11-29 02:06 世界设定：长生力量挂卷十五一条律作物种/个体轴存量（不写专项规则，李白 02:07）；常规身死传送最近复活点（优先神祇地点）重塑；转世只留记忆、物种默认随机；可玩出身默认长生；人口 750 手写+约 5.9 万程序生成须显宏大；世界尺寸中大档之间步行横穿约 100 天（MVP 后）；六处怪物自治组织保留
+- N1 冻结（李白 11-29 01:15）：PR #59 不合，等 simTierOf 分层与 HH1/HH2/G1a 30 天闸门；N1 旧写码提交在出题树内，解冻须迁到不含验收目录分支；N2 必补验收 5 条见 ts-n1 出题.md（未提交）；HH1 的 RX 逐步截断改为根治 kernel/rx.mjs 精度
+- 勘误：e306d5d61（合入 PR #61）合入说明漏「角色：合并/标识」，master CI 46202735298 红；ff64d1769 起合入说明带全三行
+
 ### 待办登记（11-27 主会话5 并入，不阻当前卡）
 - S2-GOV 不阻合：同步 master 的合并提交生成快照时只算第一父，合并后要多补一次快照提交（生成应含 MERGE_HEAD）；isolated-repo 两套重试参数（RM 与 REMOVE_RETRY）、退出钩子吞错；已合卡记账分支上回列在途；卷十二:544 引用旧第五节待勘误；产品原则 :28 tests/overfit-guard 已不存在、:31「更正」所指不清（待报亮圳）；K1126 出处只落在本卡开发.md。
 - [x] chore/cloud-test 全量测试上云（非玩法卡；亮圳 11-27 23:28「立刻掐掉，让主会话以后全量都去云上跑」）：新 .github/workflows/cloud-test.yml 只手动触发、只读、只报告（推卡头到 ci-run/<卡>-<n> 后 gh workflow run cloud-test.yml -f ref=…），ci.yml 推送忽略 ci-run/**、PR 闸门不动；CLAUDE.md §5 运行位置改写；顺带修 master G-1 红（运行 46079982717：同一 HEAD 先生成后检查在真合并提交处必不同，G-1 改为恢复已提交快照再检查，生成器不改）。Sonnet 写、Haiku 出题、Opus 审一轮可合。不阻合：出题未断言 inputs.ref 不进 run 块、未反向断言 npm ci 不带 continue-on-error、cloud-test.test.mjs:3 注释称无 YAML 库与 package.json:28 不符；提交钩子 pre_commit 是否上云待亮圳拍板（李白 11-28 报）。

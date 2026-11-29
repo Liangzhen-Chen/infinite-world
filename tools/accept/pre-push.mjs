@@ -75,6 +75,8 @@ export async function prePush(root, stdinText, { runGate = preCommitGate, headBr
         headBranch: headBranch || undefined,
         history,
         repo: gitRepo(root, localSha),
+        // 写码树隔离（FIX-0A）读该提交自己的树，不是推送头。
+        tree: gitRepo(root, sha),
         // 档案读本次推送的最新版（卡常分多次提交，审查、出题晚到）：每个触发提交都要对得上推送后的档案。
         readFile: (dir, f) => { try { return gitOut(root, ['show', `${localSha}:${dir}${f}`]); } catch { return null; } },
       });

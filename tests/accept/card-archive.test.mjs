@@ -32,15 +32,17 @@ const FILES = {
   'tools/accept/run.mjs': fakeText(100),
   'tools/accept/lib/card-archive.mjs': fakeText(100),
   'tools/accept/commit-hook.mjs': fakeText(100),
-  'tests/acceptance/ds-x/a.test.mjs': fakeText(100),
   'docs/统一底层设计/卷十二-验收与自动扫描.md': fakeText(400),
   'docs/统一底层设计/卷四-生物身体与人物.md': fakeText(400),
   'docs/统一底层设计/卷二-维度表规范.md': fakeText(400),
   'docs/统一底层设计/卷二十-时间日历.md': fakeText(50),
 };
+// 本卡验收文件（FIX-0A 写码树隔离）：只由出题提交带进来，不放进 git 夹具的基线提交（基线带它等于写码分支树里含本卡验收目录）；内存版仓库照样有它。
+const ACC_FILE = 'tests/acceptance/ds-x/a.test.mjs';
+const MEM_FILES = { ...FILES, [ACC_FILE]: fakeText(100) };
 const MEM = {
-  read: (p) => (p in FILES ? FILES[p] : null),
-  list: (dir) => Object.keys(FILES).filter((k) => k.startsWith(dir)).map((k) => k.slice(dir.length)),
+  read: (p) => (p in MEM_FILES ? MEM_FILES[p] : null),
+  list: (dir) => Object.keys(MEM_FILES).filter((k) => k.startsWith(dir)).map((k) => k.slice(dir.length)),
 };
 
 // 三方各一份收据（门禁封口卡 A）：收据的 model 照派卡.md 三方标识里的模型写，模型族才对得上。
@@ -302,7 +304,9 @@ const WRITER = roleMsg('写码', 'agent-w1');
 test('pre-push：合格的卡提交放行（并重跑 pre_commit 替身）', async () => {
   const dir = repo();
   try {
-    const sha = commit(dir, { 'server-plugin/a.mjs': 'export const a = 1;\n', ...archFiles(archive()) }, WRITER);
+    commit(dir, { 'server-plugin/a.mjs': 'export const a = 1;\n', ...archFiles(archive()) }, WRITER);
+    // 新流程（FIX-0A）：验收文件由出题提交在写码提交之后带入，写码提交的树不含本卡验收目录。
+    const sha = commit(dir, { [ACC_FILE]: fakeText(100) }, roleMsg('出题', 'agent-t1'));
     assert.deepEqual(await push(dir, sha), { ok: true, reasons: [] });
   } finally { removeTempRoot(dir); }
 });
@@ -525,9 +529,12 @@ test('回归 7：真钩子走提交——主会话真合并带三行放行；缺
 
 // S2-GOV Q1：机读规矩原样迁到 tools/accept/card-rules.md，解析结果与迁移前（6413e8a47 的 docs/派活卡头规矩.md 第五节）逐字相等。
 const rulesJson = (r) => JSON.stringify(r, (_k, v) => (v instanceof Set ? [...v] : v));
+// 一次性对比钉提交（FIX-0A）：比的是迁移那一刻（bbc0ecc78 原样迁入的新文件），不是现行文件——现行规矩此后照常增键。
+const MIGRATED = 'bbc0ecc78';
+const migratedDoc = () => execFileSync('git', ['show', `${MIGRATED}:${CARD_RULES_DOC}`], { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 28 });
 test('规矩迁移等价：新文件解析结果与 6413e8a47 旧文件第五节逐字相等', () => {
   const before = execFileSync('git', ['show', '6413e8a47:docs/派活卡头规矩.md'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 28 });
-  const after = readFileSync(join(ROOT, CARD_RULES_DOC), 'utf8');
+  const after = migratedDoc();
   const a = archiveRules(before);
   const b = archiveRules(after);
   assert.equal(a.error, undefined, a.error);
@@ -549,5 +556,5 @@ test('readRulesAt：ref 上有新文件读新文件，没有退回旧人读文�
   // 真实规矩：旧路径上放迁移前全文，经退路读出的规则与新文件相同。
   const before = execFileSync('git', ['show', '6413e8a47:docs/派活卡头规矩.md'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 28 });
   const viaLegacy = readRulesAt('R', store({ 'R:docs/派活卡头规矩.md': before }));
-  assert.equal(rulesJson(viaLegacy.rules), rulesJson(loadRules(readFileSync(join(ROOT, CARD_RULES_DOC), 'utf8')).rules));
+  assert.equal(rulesJson(viaLegacy.rules), rulesJson(loadRules(migratedDoc()).rules));
 });

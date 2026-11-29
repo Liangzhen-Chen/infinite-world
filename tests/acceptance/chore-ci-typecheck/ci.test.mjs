@@ -212,10 +212,10 @@ test('npm run typecheck 退出码为 0', { timeout: 360000 }, () => {
   assert.equal(r.status, 0, `npm run typecheck 退出码 ${r.status}，末段输出：\n${tail}`);
 });
 
-test('.github/workflows/ci.yml 存在，文本里按顺序出现 npm ci → typecheck → tools/accept/run.mjs pre_commit → gen-status-snapshot.mjs --check → test:all', () => {
+test('.github/workflows/ci.yml 存在，文本里按顺序出现 npm ci → typecheck → tools/accept/run.mjs pre_commit → gen-status-snapshot.mjs → test:all', () => {
   assert.ok(exists('.github/workflows/ci.yml'), '缺 .github/workflows/ci.yml');
   const text = read('.github/workflows/ci.yml');
-  const markers = ['npm ci', 'typecheck', 'tools/accept/run.mjs pre_commit', 'gen-status-snapshot.mjs --check', 'test:all'];
+  const markers = ['npm ci', 'typecheck', 'tools/accept/run.mjs pre_commit', 'gen-status-snapshot.mjs', 'test:all'];
   let pos = 0;
   for (const m of markers) {
     const idx = text.indexOf(m, pos);

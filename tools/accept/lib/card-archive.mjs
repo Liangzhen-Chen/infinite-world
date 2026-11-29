@@ -110,6 +110,10 @@ export function archiveRules(docText) {
     }
   }
   for (const k of Object.keys(examples)) if (!kinds[k]) return { error: `「证据示例 ${k}」没有对应的证据种类` };
+  // 写码树隔离（FIX-0A）：角色与提示成对出现；缺键（远端旧规矩）时不核，只写一半即规矩自相矛盾。
+  const treeBanRole = one('树级禁验收目录角色');
+  const treeBanHint = one('树级禁验收目录提示');
+  if ((treeBanRole === undefined) !== (treeBanHint === undefined)) return { error: '规矩文件第五节「树级禁验收目录角色」与「树级禁验收目录提示」须成对出现' };
   const tableLines = [];
   for (const l of sec) { if (l.trim().startsWith('|')) tableLines.push(l); }
   const t = firstTable(tableLines.join('\n'));
@@ -159,12 +163,43 @@ export function archiveRules(docText) {
       mergeRole: one('合并角色'), roleLine: one('提交说明角色行前缀'), idLine: one('提交说明标识行前缀'),
       // 主会话记账角色（门禁封口卡 A，Q1）：缺键（远端旧规矩）时不认该角色。
       mainRole: one('主会话角色') || null, mainId: one('主会话标识') || null, mainFiles: list(one('主会话可改') || ''),
+      // 写码树隔离（FIX-0A）：该角色提交的树里含「验收目录 + 本卡档案目录名/」即拒。
+      treeBanRole: treeBanRole || null, treeBanHint: treeBanHint || null,
     },
   };
 }
 
 export function archiveDirOf(rules, branch) {
   return `${rules.archiveDir}${branch.split('/').join('-')}/`;
+}
+
+// 按分支定位档案目录（FIX-0A）：先按分支名换算（archiveDirOf）；那里读不到交接文件也读不到三方小节文件时，
+// 在档案目录下找交接文件 branches 含该分支的卡，恰一张才认（PR 头分支是出题分支 test/<卡>、说明写「卡分支：test/<卡>」时用）。
+// readFile(目录, 文件名) 同 judgeCommit；listDir(目录) 返回目录下直接子项名，不给时只按分支名换算。
+export function resolveArchiveDir(rules, name, readFile, listDir) {
+  const own = archiveDirOf(rules, name);
+  if (!rules.handoff || typeof listDir !== 'function') return own;
+  const [partyFile] = rules.party.section.split('/');
+  if ([rules.handoff.file, partyFile].some((f) => { const t = readFile(own, f); return t !== null && t !== undefined; })) return own;
+  const hits = [];
+  for (const d of listDir(rules.archiveDir) || []) {
+    const dir = `${rules.archiveDir}${d}/`;
+    const { obj } = readHandoff(rules, (f) => readFile(dir, f));
+    const b = obj && obj.branches;
+    const vals = Array.isArray(b) ? b : b && typeof b === 'object' ? Object.values(b) : [];
+    if (vals.includes(name)) hits.push(dir);
+  }
+  return hits.length === 1 ? hits[0] : own;
+}
+
+// 写码树隔离（FIX-0A，卷十二:108 门禁是拦不是报）：提交说明角色为「树级禁验收目录角色」的提交，其树里「验收目录 + 本卡档案目录名/」非空即拒。
+// tree.list(目录) 读该提交自己的树（提交阶段读暂存区）；dir 为本卡档案目录。规矩缺键或没给树时不核。
+export function treeBanReasons(rules, { message, dir, tree }) {
+  const p = rules.party;
+  if (!p.treeBanRole || !dir || !tree || messageLine(message, p.roleLine) !== p.treeBanRole) return [];
+  const acc = `${p.acceptDir}${dir.slice(rules.archiveDir.length)}`;
+  const hit = tree.list(acc) || [];
+  return hit.length ? [`「${p.roleLine}${p.treeBanRole}」的提交树里含本卡验收目录 ${acc}（${hit.length} 项）：${p.treeBanHint}`] : [];
 }
 
 // 本次改动要不要查档案：触发目录下、且不在例外前缀下的文件。
@@ -522,17 +557,19 @@ export function checkParties(rules, readFile, stage) {
 // history { reachable(sha), message(sha) } 推送头的提交历史（核 orca 凭证）。
 // ownFiles（审卡第 1 轮必须改 1）：合并提交自身引入的改动（解冲突或夹带，git diff-tree --cc）；角色与验收目录按它核，
 // 要不要档案仍按 files（对第一父的差集）判。非合并提交不给，等于 files；合并提交不给即抛错。
+// tree（FIX-0A）：该提交自己的树（{ list(目录) }，提交阶段为暂存区），核写码树隔离；不给不核。
 // 返回 reasons（空数组为放行）。
-export function judgeCommit(rules, { files, branch, message, readFile, isMerge, repo, stage = '推送', rangeFiles = null, headBranch = null, history = null, ownFiles = null }) {
+export function judgeCommit(rules, { files, branch, message, readFile, isMerge, repo, stage = '推送', rangeFiles = null, headBranch = null, history = null, ownFiles = null, tree = null }) {
   if (isMerge && rules.mergeExempt) return [];
   const bypass = Object.entries(rules.markers).find(([, mk]) => mk && messageLine(message, mk) !== null);
   const name = messageLine(message, rules.branchPrefix) || branch;
+  const cardDir = name ? resolveArchiveDir(rules, name, readFile, repo && repo.list) : null;
   // 合并提交必须由调用方给出自身改动（第 3 轮）：不给是编程错误，不回退成全部改动也不当空。
   if (isMerge && !Array.isArray(ownFiles)) throw new Error('judgeCommit：合并提交须给 ownFiles（合并自身引入的改动，git diff-tree --cc）');
   const own = isMerge ? ownFiles : files;
   const touchesAccept = own.some((f) => f.startsWith(rules.party.acceptDir));
   const triggered = needsArchive(rules, files);
-  const reasons = [];
+  const reasons = treeBanReasons(rules, { message, dir: cardDir, tree });
   const p = rules.party;
   const role = messageLine(message, p.roleLine);
   const id = messageLine(message, p.idLine);
@@ -559,7 +596,7 @@ export function judgeCommit(rules, { files, branch, message, readFile, isMerge, 
       if (touchesAccept && role !== p.acceptRole) reasons.push(`${role}的提交改动了验收目录 ${p.acceptDir}，只许「${p.acceptRole}」角色改`);
       if (!name) reasons.push(`提交说明缺「${rules.branchPrefix}<分支名>」行，找不到三方标识`);
       else {
-        const dir = archiveDirOf(rules, name);
+        const dir = cardDir;
         const { map } = checkParties(rules, (f) => readFile(dir, f), stage);
         if (!map) reasons.push(`读不到 ${dir}${p.section}，无法核对角色标识`);
         else if (!(map[role] || []).includes(normId(id))) reasons.push(`提交说明的${p.idLine}「${id}」与三方标识里「${role}」的「${(map[role] || ['无']).join('、')}」不一致`);
@@ -568,12 +605,12 @@ export function judgeCommit(rules, { files, branch, message, readFile, isMerge, 
   }
   if (bypass) {
     if (!name) return [...reasons, `提交说明带「${rules.markers[bypass[0]]}」但没有「${rules.branchPrefix}<分支名>」行，找不到${bypass[0]}记录`];
-    const dir = archiveDirOf(rules, name);
+    const dir = cardDir;
     return [...reasons, ...checkArchive(rules, (f) => readFile(dir, f), bypass[0], stage, repo).map((r) => `${bypass[0]}登记不合格：${r}`)];
   }
   if (!triggered) return reasons;
   if (!name) return [...reasons, `提交说明缺「${rules.branchPrefix}<分支名>」行，找不到卡档案目录`];
-  const dir = archiveDirOf(rules, name);
+  const dir = cardDir;
   const borrowed = stage === '推送' ? borrowReasons(rules, dir, name, readFile, rangeFiles, headBranch) : [];
   return [...reasons, ...[...borrowed, ...checkArchive(rules, (f) => readFile(dir, f), null, stage, repo, { dir, history })].map((r) => `${dir}：${r}`)];
 }

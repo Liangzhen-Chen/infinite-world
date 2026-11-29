@@ -136,7 +136,7 @@ test('cloud-test.yml 按序依次跑七个命令，且各占一步', () => {
     'npm ci',
     'npm run typecheck',
     'tools/accept/run.mjs pre_commit',
-    'tools/gen-status-snapshot.mjs --check',
+    'tools/gen-status-snapshot.mjs',
     'npm run test:all',
     'npm run test:e2e',
     'tools/accept/e2e-wire-cut.mjs',
@@ -196,19 +196,19 @@ test('ci.yml 的触发器只有 push 与 pull_request', () => {
   assert.deepEqual([...childBlocks(on, 2).keys()].sort(), ['pull_request', 'push']);
 });
 
-test('ci.yml 的 push 只多忽略 ci-run/**（除此之外不加任何过滤）', () => {
+test('ci.yml 的 push 只在 master 触发（裁砍双跑，李白 11-29 01:15）：branches 恰为 [master]，不再有 branches-ignore', () => {
   const text = readOrFail(CI);
   const push = childBlocks(topBlock(text, 'on'), 2).get('push');
   assert.ok(push, 'ci.yml 缺 push');
   const kids = childBlocks(push.lines, 4);
-  assert.deepEqual([...kids.keys()], ['branches-ignore'], 'push 下只许有 branches-ignore');
-  const bi = kids.get('branches-ignore');
-  const vals = [bi.head, ...bi.lines].join(' ')
+  assert.deepEqual([...kids.keys()], ['branches'], 'push 下只许有 branches');
+  const br = kids.get('branches');
+  const vals = [br.head, ...br.lines].join(' ')
     .replace(/[[\]]/g, ' ')
     .split(/\s+/)
     .map((t) => t.replace(/^-$/, '').replace(/^['"]|['"],?$/g, '').replace(/,$/, ''))
     .filter(Boolean);
-  assert.deepEqual(vals, ['ci-run/**']);
+  assert.deepEqual(vals, ['master']);
 });
 
 test('ci.yml 的 pull_request 触发与原版逐字相同（键行与子项）', () => {
@@ -220,7 +220,7 @@ test('ci.yml 的 pull_request 触发与原版逐字相同（键行与子项）',
   assert.deepEqual(codeLines(now.lines.join('\n')), codeLines(old.lines.join('\n')));
 });
 
-test('ci.yml 的 jobs 段与原版（4d56bfab4）逐字相同', () => {
+test('ci.yml 的 jobs 段与写码提交 2b9e90c11 逐字相同（钉固定提交，不读工作区；快照只核生成，亮圳 11-29 02:00）', () => {
   const literal = (t) => {
     const ls = norm(t).split('\n').map((l) => l.trimEnd());
     const i = ls.findIndex((l) => l.startsWith('jobs:'));
@@ -229,23 +229,26 @@ test('ci.yml 的 jobs 段与原版（4d56bfab4）逐字相同', () => {
     while (end > i && ls[end - 1] === '') end--;
     return ls.slice(i, end);
   };
-  assert.deepEqual(literal(readOrFail(CI)), literal(pinnedCi));
+  const JOBS_PIN = '2b9e90c11';
+  const pinnedJobs = norm(execFileSync('git', ['show', `${JOBS_PIN}:.github/workflows/ci.yml`], { cwd: ROOT, encoding: 'utf8' }));
+  assert.deepEqual(literal(readOrFail(CI)), literal(pinnedJobs));
 });
 
-test('ci.yml 对原版只多 push.branches-ignore 的 ci-run/** 一处（其余代码行全同，注释与空行不计）', () => {
-  const cur = codeLines(readOrFail(CI));
-  const stripped = [];
-  let skipping = false;
-  for (const l of cur) {
-    if (skipping && indentOf(l) > 4) continue;
-    skipping = false;
-    if (/^ {4}branches-ignore:/.test(l)) {
-      skipping = true;
-      continue;
+test('ci.yml 对原版只改 push 触发段（去掉原 branches-ignore，换成 branches: [master]），其余代码行全同（注释与空行不计）', () => {
+  const dropPush = (lines) => {
+    const out = [];
+    let skipping = false;
+    for (const l of lines) {
+      if (skipping && indentOf(l) > 2) continue;
+      skipping = false;
+      if (/^ {2}push:/.test(l)) { skipping = true; continue; }
+      out.push(l);
     }
-    stripped.push(l);
-  }
-  assert.deepEqual(stripped, codeLines(pinnedCi));
+    return out;
+  };
+  // 快照步按亮圳 11-29 02:00 口径：原版的 --check 改为生成（只改这一行）。
+  const snapNew = (lines) => lines.map((l) => l.replace('tools/gen-status-snapshot.mjs --check', 'tools/gen-status-snapshot.mjs'));
+  assert.deepEqual(dropPush(codeLines(readOrFail(CI))), dropPush(snapNew(codeLines(pinnedCi))));
 });
 
 // ---------- ③ CLAUDE.md 运行位置写成新规矩 ----------
