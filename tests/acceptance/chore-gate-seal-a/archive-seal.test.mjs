@@ -164,8 +164,8 @@ test('规则2 正例：合并提交的合并角色可改验收目录，放行', 
 });
 
 // ---- 规则 3：主会话角色只许改四类文件，标识须为登记的主会话标识 ----
-test('规则3 正例：主会话只改 state.json、派卡.md、PLAN.md、状态快照，放行', () => {
-  const files = [`${dirOf(CARD)}state.json`, `${dirOf(CARD)}派卡.md`, 'docs/PLAN.md', 'docs/状态快照.generated.md'];
+test('规则3 正例：主会话只改 state.json、派卡.md、PLAN.md，放行（状态快照已移出库，不再入提交）', () => {
+  const files = [`${dirOf(CARD)}state.json`, `${dirOf(CARD)}派卡.md`, 'docs/PLAN.md'];
   assert.deepEqual(judge(files, MAIN_MSG), []);
 });
 
