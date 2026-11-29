@@ -7,6 +7,7 @@
 
 import { KernelError } from '../../kernel/errors.mjs';
 import { checkValue } from '../../kernel/validate/types.mjs';
+import { stateMemo } from '../../kernel/memo.mjs';
 import { fixedUnits, fixedScale } from '../../kernel/det-math.mjs';
 
 /** @typedef {{kind?: unknown, entity?: {idPrefix?: unknown, singletonIds?: unknown}, rows?: unknown, dimensions?: unknown}} DimensionDoc */
@@ -155,7 +156,26 @@ function rowKindOf(raw) {
 export function ruleValue(raw, code, key) {
   const spec = raw.registryRows.find((r) => r.code === code);
   if (!spec) throw new KernelError('E-DIM-DOMAIN-RANGE', {}, `rules.${code}: no registry declaration`);
-  return tableValue(Object.hasOwn(raw.tableDocs, code) ? raw.tableDocs[code].rows : undefined, spec, key, vocabEnvOf(raw));
+  const rows = Object.hasOwn(raw.tableDocs, code) ? raw.tableDocs[code].rows : undefined;
+  return checkedOnce(raw, RULE_VALUE_MEMO, code, key, rows, () => tableValue(rows, spec, key, vocabEnvOf(raw)));
+}
+
+// 核过的键值缓存（FIX-0C 开局性能）：ruleValue / ruleRow 每次调用都按登记声明全量核一遍（含建词表环境），开局物化里同一键被调上万次。
+// 世界数据副本加载后只读，核对结果只取决于该行与它的值：按 (副本, 代号, 键) 经 stateMemo 记住核过的行与值，命中时行对象与值都未换才直接返回，
+// 否则照旧现核（不合照旧抛，抛出的不缓存）。缓存挂在副本对象上（kernel/memo.mjs），副本不经内核写，依赖键的代号恒定。
+const RULE_VALUE_MEMO = 'rules/load/registry.mjs#ruleValue';
+const RULE_ROW_MEMO = 'rules/load/registry.mjs#ruleRow';
+const RULE_MEMO_INPUTS = Object.freeze([Object.freeze(['tableDocs'])]);
+
+/**
+ * 核过一次即记住（见上）。check 是现核函数（不合即抛）。
+ * @param {object} raw @param {string} memo @param {string} code @param {string} key @param {KeyRow[] | undefined} rows @param {() => unknown} check @returns {unknown}
+ */
+function checkedOnce(raw, memo, code, key, rows, check) {
+  const row = Array.isArray(rows) ? rows.find((r) => r.key === key) : undefined;
+  if (!row || !Object.hasOwn(row, 'value')) return check();
+  const hit = stateMemo(raw, undefined, [memo, code, key], () => ({ row, value: check() }), RULE_MEMO_INPUTS);
+  return hit.row === row && hit.value === row.value ? hit.value : check();
 }
 
 /**
@@ -169,6 +189,11 @@ export function ruleRow(raw, code, key) {
     throw new KernelError('E-DIM-DOMAIN-RANGE', {}, `rules.${code}: no row-table registry declaration`);
   }
   const rows = Object.hasOwn(raw.tableDocs, code) ? raw.tableDocs[code].rows : undefined;
+  return checkedOnce(raw, RULE_ROW_MEMO, code, key, rows, () => rowValue(raw, code, key, spec, rows));
+}
+
+/** ruleRow 的现核本体（行与值按登记行 type 核）。 @param {Parameters<typeof vocabEnvOf>[0]} raw @param {string} code @param {string} key @param {RegistryRow} spec @param {KeyRow[] | undefined} rows @returns {unknown} */
+function rowValue(raw, code, key, spec, rows) {
   const row = Array.isArray(rows) ? rows.find((r) => r.key === key) : undefined;
   if (!row || !Object.hasOwn(row, 'value')) throw new KernelError('E-DIM-REF-MISSING', {}, `rules.${code}: no row ${JSON.stringify(key)}`);
   /** @type {unknown[]} */
