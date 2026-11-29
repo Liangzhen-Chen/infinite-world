@@ -83,12 +83,6 @@ export function kindRow(engine, kind) {
 /** 顶层键 holdings 的名字（取自路径句柄，不写字面）。 @param {SocialEngine} engine @returns {string} */
 const topKey = (engine) => engine.P.holdings(GRAMMAR_TOKENS.wildcard).segs[0];
 
-/**
- * 派生索引（stateMemo，依赖顶层键 holdings）：边 id → 边、标的 → 边、种类 → 边、持有者 → 边，各表内按边 id 排序，冻结。
- * 声明表没登记 holdings（engine.P 无该成员）即无边可写，返回空索引。
- * @param {SocialEngine} engine @param {SocialState} state
- * @returns {{byId: ReadonlyMap<string, Edge>, byHolder: ReadonlyMap<string, readonly Edge[]>, bySubject: ReadonlyMap<string, readonly Edge[]>, byKind: ReadonlyMap<string, readonly Edge[]>}}
- */
 // 索引的缓存键与依赖（edgeIndex 与 patchIndex 共用）。
 const INDEX_KEY = Object.freeze(['rules/social/holdings.mjs#edgeIndex']);
 const indexInputs = (/** @type {SocialEngine} */ engine) => [[topKey(engine)]];
@@ -99,6 +93,12 @@ function edgeFrom(id, raw) {
   return Object.freeze({ id, kind: String(v.kind), holder: String(v.holder), subject: String(v.subject), terms: Object.freeze({ ...Object(v.terms) }), grantedBy: v.grantedBy === undefined ? null : v.grantedBy });
 }
 
+/**
+ * 派生索引（stateMemo，依赖顶层键 holdings）：边 id → 边、标的 → 边、种类 → 边、持有者 → 边，各表内按边 id 排序；外壳冻结，表只由本文件 patchIndex 改（读者经 pick、get 拿副本或冻结边）。
+ * 声明表没登记 holdings（engine.P 无该成员）即无边可写，返回空索引。
+ * @param {SocialEngine} engine @param {SocialState} state
+ * @returns {Readonly<{byId: Map<string, Edge>, byHolder: Map<string, Edge[]>, bySubject: Map<string, Edge[]>, byKind: Map<string, Edge[]>}>}
+ */
 function edgeIndex(engine, state) {
   const build = () => {
     /** @type {Map<string, Edge>} */
@@ -145,11 +145,10 @@ function patchList(m, k, e, add) {
  * @param {SocialEngine} engine @param {SocialState} state @param {ReturnType<typeof edgeIndex>} idx @param {Edge} e @param {boolean} add
  */
 function patchIndex(engine, state, idx, e, add) {
-  const byId = /** @type {Map<string, Edge>} */ (idx.byId);
-  if (add) byId.set(e.id, e); else byId.delete(e.id);
-  patchList(/** @type {Map<string, Edge[]>} */ (idx.byHolder), e.holder, e, add);
-  patchList(/** @type {Map<string, Edge[]>} */ (idx.bySubject), e.subject, e, add);
-  patchList(/** @type {Map<string, Edge[]>} */ (idx.byKind), e.kind, e, add);
+  if (add) idx.byId.set(e.id, e); else idx.byId.delete(e.id);
+  patchList(idx.byHolder, e.holder, e, add);
+  patchList(idx.bySubject, e.subject, e, add);
+  patchList(idx.byKind, e.kind, e, add);
   stateMemo(state, engine, INDEX_KEY, () => idx, indexInputs(engine));
 }
 

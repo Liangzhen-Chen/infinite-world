@@ -85,8 +85,8 @@ export function dim(engine, state, kind, id, dimension) {
 /**
  * dim 的不抛版（FIX-0C 开局性能：「读不到就抛再捕」改为判定）：取值顺序与 dim 相同；四级都没有返回 null，别的错误（如 kind 无表）照抛。
  * 与 dim 共用同一缓存格（stateMemo），读不到的结果也缓存，随 state.created 写入失效。
- * @param {any} engine @param {any} state @param {string} kind @param {string} id @param {string} dimension
- * @returns {{known: true, applicable: true, value: any, source: string, current: true} | null}
+ * @param {Parameters<typeof dim>[0]} engine @param {Parameters<typeof dim>[1]} state @param {string} kind @param {string} id @param {string} dimension
+ * @returns {ReturnType<typeof dim> | null}
  */
 export function dimOrNull(engine, state, kind, id, dimension) {
   const key = [DIM_MEMO, kind, id, dimension];
