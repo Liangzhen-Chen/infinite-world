@@ -1,7 +1,7 @@
 {
   "card": "chore-fix-0a",
   "phase": "pr",
-  "updatedAt": "2026-11-29T04:00:00.000Z",
+  "updatedAt": "2026-11-29T06:50:00.000Z",
   "branches": {
     "code": "chore/fix-0a",
     "test": "test/fix-0a",
@@ -21,7 +21,10 @@
           "cbc4c2697",
           "f0b0f1aa9",
           "2b9e90c11",
-          "164cacbc5"
+          "164cacbc5",
+          "5ef6f7e01",
+          "9f2a37986",
+          "bd937b177"
         ]
       },
       "costUsd": null
@@ -39,7 +42,9 @@
           "e23e2a1cc",
           "e0f8350cb",
           "f788e9c17",
-          "b2920132f"
+          "b2920132f",
+          "daafe2c7f",
+          "5e462bcb1"
         ]
       },
       "costUsd": null
@@ -75,10 +80,10 @@
     ]
   },
   "ci": {
-    "status": null,
-    "runUrl": null
+    "status": "success",
+    "runUrl": "https://github.com/Liangzhen-Chen/infinite-world/actions/runs/46227139969"
   },
   "failCount": 2,
   "blocker": null,
-  "nextAction": "云上 ci-run/fix-0a-test-4（46219390272）全绿后由 test/fix-0a 开 PR，CI main 绿即合（合入说明三行 卡分支/角色：合并/标识）；按李白顺序 0B、0C 先合则先同步 master"
+  "nextAction": "PR test/fix-0a→master，CI main 绿即合（合入说明三行 卡分支：test/fix-0a、角色：合并、标识：main-session-opus55）；合后核 master CI 转绿并报李白 CI 编号与开局三次读数"
 }
