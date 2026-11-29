@@ -4,7 +4,7 @@
 // V-4 批次 = 件数 × 单件、V-5 稀缺度（ctx.supply ÷（ctx.demandPerDay × scarcityHorizonDays），单独返回不乘进 value）、V-6 表象（未识破即用 purports 所指模板）、V-8 估不出如实未知不回退。
 // 本文件不含任何价格角色常数（角色分派只在 price.mjs），不认任何物品、材料、用途或地点代号。换估值实现只改本文件。
 import { KernelError } from '../../kernel/errors.mjs';
-import { dim, modifiedWith, lookupCurve, classRowsOf } from '../../kernel/dimensions.mjs';
+import { dimOrNull, modifiedWith, lookupCurve, classRowsOf } from '../../kernel/dimensions.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
 import { fixedUnits, fixedMultiply, fixedDivide, fixedToNumber } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
@@ -32,7 +32,6 @@ const BATCH_FIELDS = Object.freeze(['item', 'qty']);
 const GAP = Object.freeze({
   recipe: 'pricing_recipe_unbuilt', valuer: 'valuer_unregistered', supply: 'supply', demand: 'demandPerDay', decoration: 'decoration_unbuilt',
 });
-const UNKNOWN_READ = 'E-DIM-UNKNOWN-READ';
 
 /** 装配层 engine（账本用到的那部分，估值同用）。 @typedef {import('./ledger.mjs').LedgerEngine} Engine */
 /** 读数：known 假时 value 为 null，gaps 列缺口代号（卷三乙 V-8；不当作零）。 @typedef {Readonly<{known: boolean, value: number | null, gaps: readonly string[]}>} Fact */
@@ -85,13 +84,9 @@ function hasPricingRecipe(engine, template) {
 
 /** V-6 表象（卷六 §4.21 规则 6）：实体有 purports（读得到且非空）即以它所指模板代入（识破判据未建，一律按未识破）；否则用自身。 @param {Engine} engine @param {object} state @param {string} kind @param {string} id @returns {string} */
 function presentedAs(engine, state, kind, id) {
-  let v;
-  try {
-    v = dim(engine, state, kind, id, DIM.purports).value;
-  } catch (e) {
-    if (e instanceof KernelError && e.code === UNKNOWN_READ) return id;
-    throw e;
-  }
+  const fact = dimOrNull(engine, state, kind, id, DIM.purports);
+  if (fact === null) return id;
+  const v = fact.value;
   const item = Object(v)[DIM.purportsItem];
   return isObj(v) && typeof item === 'string' ? item : id;
 }
