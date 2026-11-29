@@ -11,6 +11,7 @@ import { KernelError } from './errors.mjs';
 import { CODE_RE, T, GRAMMAR_TOKENS } from './handles.mjs';
 import { requireScope, txSet, txDelete, txTouch } from './transaction.mjs';
 import { checkValue } from './validate/types.mjs';
+import { dimOrNull } from './dimensions.mjs';
 
 // 路径写入时不得作为段的名字（JS 原型链键，不是状态数据）。
 const UNSAFE_KEYS = Object.freeze(['__proto__', 'prototype', 'constructor']);
@@ -309,14 +310,22 @@ export function rewriteOf(engine, top, rest) {
 
 // created.<id>.props.<维度> 的两道写锁（SLIM-1A；只读表头与写者表，不认维度名，所有写路径同在 writePath 一处拦）：
 // ① 表头带 derived 且未声明 allowExplicit 的派生维度不收偏离值（卷二:349、:108，E-DIM-DERIVED-WRITTEN）；
-// ② 写者表为该维度登了具体键且 rewrite:null 的（出生、物种、出身等一次定下的量），已有值再写即拒，首写放行（E-EFF-PARAM，沿用 FIX-0B 码）。
-/** @param {{stateKeys?: unknown}} engine @param {unknown} state @param {string} pattern @param {readonly string[]} segs @param {{derived?: unknown, allowExplicit?: unknown}} def */
+// ② 写者表为该维度登了具体键且 rewrite:null 的（出生、物种、出身等一次定下的量）：只在该实体该维度此刻读不出任何有效值时放行首写
+//    （偏离行、实体行或模板行、类别行、表默认都没有；判据即 kernel/dimensions.mjs#dimOrNull，与建档补全 rules/body/person.mjs 的「读不出才写」同一函数），
+//    已有值（含加载期实体行、模板实例行上的值）再写即拒（E-EFF-PARAM，沿用 FIX-0B 码）。本事务内先前的写由偏离行直接看出（读入口缓存到提交才作废）。
+/**
+ * @param {Parameters<typeof kindOfEntity>[0] & {stateKeys?: unknown}} engine @param {unknown} state @param {string} pattern @param {readonly string[]} segs
+ * @param {{derived?: unknown, allowExplicit?: unknown}} def
+ */
 function rejectLockedProp(engine, state, pattern, segs, def) {
   const where = segs.join(GRAMMAR_TOKENS.pathSep);
   if (def.derived !== undefined && def.allowExplicit !== true) throw new KernelError('E-DIM-DERIVED-WRITTEN', {}, `${where}: derived dimension takes no deviation value`);
   const [top, ...rest] = pattern.split(GRAMMAR_TOKENS.pathSep);
-  if (getAt(state, segs) !== undefined && rewriteOf(engine, top, [...rest.slice(0, -1), segs[segs.length - 1]]) === null) {
-    throw new KernelError('E-EFF-PARAM', {}, `${where}: no rewrite writer registered (rewrite:null), fixed once written`);
+  const dimension = segs[segs.length - 1];
+  if (rewriteOf(engine, top, [...rest.slice(0, -1), dimension]) !== null) return;
+  const id = segs[1];
+  if (getAt(state, segs) !== undefined || dimOrNull(engine, state, kindOfEntity(engine, state, id), id, dimension) !== null) {
+    throw new KernelError('E-EFF-PARAM', {}, `${where}: no rewrite writer registered (rewrite:null), fixed once it has a value`);
   }
 }
 
