@@ -9,6 +9,7 @@ import { chromium } from 'playwright-core';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 
 const REPO = fileURLToPath(new URL('../../', import.meta.url));
+/** @type {Record<string, string | undefined>} */
 const env = { ...process.env, PORT: '0' };
 delete env.NODE_TEST_CONTEXT;
 const root = testTempRoot('slim1a-client');
@@ -37,7 +38,7 @@ test('动作卡连点两次只发一个 act 请求（前端 send 一次只放一
     await form.waitFor();
     const viewsBefore = payloads.length;
     // 连点：同一同步任务里提交两次，第一次的请求尚未回。
-    await form.evaluate((f) => { f.requestSubmit(); f.requestSubmit(); });
+    await form.evaluate((f) => { const el = /** @type {HTMLFormElement} */ (f); el.requestSubmit(); el.requestSubmit(); });
     // 第一次提交回来后前端重画发 view；等到它，两次提交的请求都早已发出（若会发）。
     for (const t0 = Date.now(); payloads.slice(viewsBefore).filter((p) => p !== 'act').length < 1;) {
       assert.ok(Date.now() - t0 < 120000, '超时：提交后应有重画用的 view 请求');

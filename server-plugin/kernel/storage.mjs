@@ -298,7 +298,7 @@ export function writePath(state, path, value, tx) {
 /**
  * 写者表（state-owners stateKeys.<top>.writers，卷二 §2.7 :815、:828）里与 rest 逐段全等的那条登记的改写写者：没有这条登记即 undefined，
  * rewrite:null 即无改写写者（只许建行首写）。只读登记，不认维度名；fact.set 的专属写者判据（transaction.mjs#rejectDedicated）与写锁同用这一处。
- * @param {any} engine @param {string} top @param {readonly string[]} rest @returns {string | null | undefined}
+ * @param {{stateKeys?: unknown}} engine @param {string} top @param {readonly string[]} rest @returns {string | null | undefined}
  */
 export function rewriteOf(engine, top, rest) {
   const writers = Object(Object(Object(engine.stateKeys)[top]).writers);
@@ -310,7 +310,7 @@ export function rewriteOf(engine, top, rest) {
 // created.<id>.props.<维度> 的两道写锁（SLIM-1A；只读表头与写者表，不认维度名，所有写路径同在 writePath 一处拦）：
 // ① 表头带 derived 且未声明 allowExplicit 的派生维度不收偏离值（卷二:349、:108，E-DIM-DERIVED-WRITTEN）；
 // ② 写者表为该维度登了具体键且 rewrite:null 的（出生、物种、出身等一次定下的量），已有值再写即拒，首写放行（E-EFF-PARAM，沿用 FIX-0B 码）。
-/** @param {any} engine @param {any} state @param {string} pattern @param {string[]} segs @param {any} def */
+/** @param {{stateKeys?: unknown}} engine @param {unknown} state @param {string} pattern @param {readonly string[]} segs @param {{derived?: unknown, allowExplicit?: unknown}} def */
 function rejectLockedProp(engine, state, pattern, segs, def) {
   const where = segs.join(GRAMMAR_TOKENS.pathSep);
   if (def.derived !== undefined && def.allowExplicit !== true) throw new KernelError('E-DIM-DERIVED-WRITTEN', {}, `${where}: derived dimension takes no deviation value`);

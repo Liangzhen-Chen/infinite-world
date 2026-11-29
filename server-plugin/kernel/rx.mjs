@@ -5,7 +5,6 @@
 // 与或非另收卷文数据行的单词写法 and、or、not（卷四 §4.7.5 diet `eats`）；`集 has 项` 是 member(项, 集) 的中缀写法（同处）。
 
 import { fixedUnits, fixedAdd, fixedSub, fixedMultiply, fixedDivide, fixedToNumber, FixedError } from './det-math.mjs';
-import { deepFreeze } from './bytes.mjs';
 import { rxTokenAt, shapeArgCount, setFieldNames, T, GRAMMAR_TOKENS } from './handles.mjs';
 
 // 本文件内部的记号表（卷二没写文本语法，见文件头；只在 rx.mjs 用的单一定义，成员引用取代裸字面量比较）。
@@ -317,6 +316,10 @@ function depthOf(n) {
   return 1 + rxChildren(n).reduce((m, k) => Math.max(m, depthOf(k)), 0);
 }
 
+function deepFreeze(v) {
+  if (v && typeof v === 'object') { Object.values(v).forEach(deepFreeze); Object.freeze(v); }
+  return v;
+}
 
 // 对外接口（卷二 :1222"compileRX(text, profile) 的公开签名不变"；kernelApi :609 只开给 output-gate/display-load.mjs 的显示档）。
 // 两档编译都要调用方给的闭集（数据档：维度、词表、命名空间登记与深度上限；显示档：绑定名闭集，:1166），两参拿不到，

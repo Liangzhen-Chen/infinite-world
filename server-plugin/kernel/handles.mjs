@@ -163,6 +163,9 @@ export const EFFECT_OUTPUT_SHAPE = Object.freeze({
 // RX 编译失败时保留原码的登记码（未登记命名空间，:1479）。
 export const EFFECT_RX_KEEP_CODES = Object.freeze(['E-RX-NS-UNKNOWN']);
 
+// 作为写者模块路径的内核模块（卷二 §2.6 :247：账本写者 `kernel/ledger.mjs`）。
+export const KERNEL_MODULES = Object.freeze({ ledger: 'kernel/ledger.mjs' });
+
 // 加载期编译进求值器的词表行 RX 字段（{族, 字段}）：卷二十 §2.5 :277 `weather.weightRX`（rx 型，kernel/weather.mjs 在加载入口编）。
 // 定义源只此一份：编译它的内核文件按族取字段，A12-4.5 检测器（tools/accept/detectors/decl_cmp.mjs paramConsumed）读同一张认数据侧消费者。
 export const VOCAB_RX_FIELDS = Object.freeze([Object.freeze({ family: 'weather', field: 'weightRX' })]);

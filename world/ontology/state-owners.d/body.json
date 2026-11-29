@@ -14,7 +14,7 @@
  },
  "kernelApi": {
   "exports": [
-   {"export": "kernel/bytes.mjs#deepFreeze", "callerFiles": ["kernel/rx.mjs", "rules/load/mount.mjs"], "acceptsState": false},
+   {"export": "kernel/bytes.mjs#deepFreeze", "callerFiles": ["rules/load/mount.mjs"], "acceptsState": false},
    {"export": "rules/body/load.mjs#loadOf", "callers": ["rules"], "acceptsState": true}
   ]
  }

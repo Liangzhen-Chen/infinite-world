@@ -127,7 +127,8 @@ export function clone(value) {
 }
 
 /**
- * 深冻结（就地 Object.freeze 递归到每层，返回原值）：编译后的 RX 树与装配后的世界数据 docData（SLIM-1A）同用这一处。
+ * 深冻结（就地 Object.freeze 递归到每层，返回原值）：装配后的世界数据 docData（SLIM-1A）用。kernel/rx.mjs 另有一份私有同名函数未并过来：
+ * rx.mjs 在门禁检测器的导入闭包里，改它会动全部相关判据指纹（S12-13），待判据升版时再并。
  * @template T
  * @param {T} v
  * @returns {T}
