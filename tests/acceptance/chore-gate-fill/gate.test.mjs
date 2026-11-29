@@ -224,3 +224,17 @@ test('真实数据：dispatch-config.json 的 clearDeepseek 含 CLAUDE_CODE_OAUT
   assert.ok(Array.isArray(cfg.clearDeepseek));
   assert.ok(cfg.clearDeepseek.includes('CLAUDE_CODE_OAUTH_TOKEN'));
 });
+
+test('真实数据：派活卡头规矩第五节含交接文件必填键，列出九个键', () => {
+  const doc = read('tools/accept/card-rules.md');
+  const sec = doc.slice(doc.indexOf('## 五、'));
+  const line = sec.split('\n').find((l) => l.includes('交接文件必填键：'));
+  assert.ok(line, '第五节应有「交接文件必填键：」行');
+  for (const k of ['card', 'phase', 'updatedAt', 'branches', 'parties', 'ci', 'failCount', 'blocker', 'nextAction']) {
+    assert.ok(line.includes(k), `「交接文件必填键」行缺 ${k}`);
+  }
+});
+
+test('真实数据：派活卡头规矩不再含「门禁暂只核标识互异」', () => {
+  assert.ok(!read('tools/accept/card-rules.md').includes('门禁暂只核标识互异'));
+});
