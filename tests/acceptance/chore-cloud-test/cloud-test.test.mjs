@@ -136,7 +136,7 @@ test('cloud-test.yml 按序依次跑七个命令，且各占一步', () => {
     'npm ci',
     'npm run typecheck',
     'tools/accept/run.mjs pre_commit',
-    'tools/gen-status-snapshot.mjs --check',
+    'tools/gen-status-snapshot.mjs',
     'npm run test:all',
     'npm run test:e2e',
     'tools/accept/e2e-wire-cut.mjs',
@@ -229,7 +229,13 @@ test('ci.yml 的 jobs 段与原版（4d56bfab4）逐字相同', () => {
     while (end > i && ls[end - 1] === '') end--;
     return ls.slice(i, end);
   };
-  assert.deepEqual(literal(readOrFail(CI)), literal(pinnedCi));
+  // 快照只核生成（亮圳 11-29 02:00 拍板，快照移出库，启动/CI 本地生成）：原版那一行 --check 改为生成，其余逐字相同，且只改这一行。
+  const SNAP_OLD = 'tools/gen-status-snapshot.mjs --check';
+  const SNAP_NEW = 'tools/gen-status-snapshot.mjs';
+  const pinnedLines = literal(pinnedCi);
+  const expected = pinnedLines.map((l) => (l.includes(SNAP_OLD) ? l.replace(SNAP_OLD, SNAP_NEW) : l));
+  assert.equal(expected.filter((l, i) => l !== pinnedLines[i]).length, 1, '原版应恰有一行快照 --check 被改为生成');
+  assert.deepEqual(literal(readOrFail(CI)), expected);
 });
 
 test('ci.yml 对原版只改 push 触发段（去掉原 branches-ignore，换成 branches: [master]），其余代码行全同（注释与空行不计）', () => {
@@ -244,7 +250,9 @@ test('ci.yml 对原版只改 push 触发段（去掉原 branches-ignore，换成
     }
     return out;
   };
-  assert.deepEqual(dropPush(codeLines(readOrFail(CI))), dropPush(codeLines(pinnedCi)));
+  // 快照步按亮圳 11-29 02:00 口径：原版的 --check 改为生成（只改这一行）。
+  const snapNew = (lines) => lines.map((l) => l.replace('tools/gen-status-snapshot.mjs --check', 'tools/gen-status-snapshot.mjs'));
+  assert.deepEqual(dropPush(codeLines(readOrFail(CI))), dropPush(snapNew(codeLines(pinnedCi))));
 });
 
 // ---------- ③ CLAUDE.md 运行位置写成新规矩 ----------

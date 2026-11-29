@@ -39,8 +39,11 @@ function judge(root, sha) {
   assert.equal(parsed.error, undefined, `规矩读取失败：${parsed.error}`);
   const files = git(root, ['diff-tree', '--no-commit-id', '--name-only', '-r', '--root', sha]).split('\n').filter(Boolean);
   const message = git(root, ['log', '-1', '--format=%B', sha]);
-  const readFile = (dir, f) => { try { return show(`${sha}:${dir}/${f}`); } catch { return null; } };
-  return judgeCommit(parsed.rules, { files, branch: BRANCH, message, readFile, isMerge: false, repo: root, stage: '提交' });
+  const bare = (d) => d.replace(/\/+$/, '');
+  const readFile = (dir, f) => { try { return show(`${sha}:${bare(dir)}/${f}`); } catch { return null; } };
+  // 该提交自己的树（写码树隔离的判据读它，不读工作区）：list(目录) 返回目录下直接子项。
+  const tree = { list: (d) => git(root, ['ls-tree', '--name-only', sha, '--', `${bare(d)}/`]).split('\n').filter(Boolean) };
+  return judgeCommit(parsed.rules, { files, branch: BRANCH, message, readFile, isMerge: false, repo: root, stage: '提交', tree });
 }
 
 const ARCHIVE_TEXT = Object.fromEntries(ARCHIVE.map((p) => [p, readFileSync(join(ROOT, p), 'utf8')]));
@@ -56,6 +59,9 @@ test('写码提交的树含本卡验收目录即拒，拒绝理由提到验收�
     const reasons = judge(root, writeSha);
     assert.ok(reasons.length > 0, '树含验收目录的写码提交应被拒');
     assert.ok(reasons.some((r) => /验收目录/.test(r)), `拒绝理由应提到验收目录，实际：${reasons.join(' | ')}`);
+    const HINT = /^- 树级禁验收目录提示：(.+)$/m.exec(readFileSync(join(ROOT, 'tools/accept/card-rules.md'), 'utf8'))?.[1].trim();
+    assert.ok(HINT, 'card-rules.md 缺「树级禁验收目录提示」键');
+    assert.ok(reasons.some((r) => r.includes(HINT)), `拒绝理由应含 card-rules 原值「${HINT}」，实际：${reasons.join(' | ')}`);
   });
 });
 
