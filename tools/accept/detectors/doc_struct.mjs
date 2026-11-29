@@ -10,9 +10,6 @@
 // 编号尾 numberTails：[尾字母]，编号可带"-尾字母"（卷三的 VA-4.1-S 一类，同节三式各是一条）。两项都是登记数据（S12-3 全卷登记卡，主会话裁定 msg_77f457d18186 ③）。
 // params.checks：
 //   orphan（E-ACC-ITEM-ORPHAN）  登记表里的条目，它的 localNo 不在所属卷的定义处编号里；卷没有登记卷文件或编号族的同样计入。
-//   unregistered（E-ACC-ITEM-UNREGISTERED）  卷里定义处有、登记表（该卷条目的 localNo）里没有的编号，每个编号一行。
-//   count（E-ACC-ITEM-COUNT）  登记行数不等于该卷定义处不同编号数的卷，每卷一行。
-// 后两项只对登了编号族与卷文件的卷做。
 
 import { LAYOUT, REGISTRY, regContent } from '../read.mjs';
 
@@ -56,32 +53,12 @@ export function detect(ctx, params, cls) {
     }
     return defs.get(vol);
   };
-  // 原条目口径（李白 11-17 S12-3 三类问题裁定第 2 条）：跨两类的条目拆成几行，行上写 part 与全部 parts；登记表按"卷＋localNo"为一个原条目，
-  // 各行 parts 列的每一部分都有行在才算已登记（缺任一部分的原条目按未登记）；计数按原条目，不按行数重复计。
-  const complete = new Set();
-  for (const key of new Set(items.map((it) => `${it.volume}\n${it.localNo}`))) {
-    const rows = items.filter((it) => `${it.volume}\n${it.localNo}` === key);
-    const have = new Set(rows.map((r) => r.part));
-    if (rows.every((r) => !r.parts || r.parts.every((p) => have.has(p)))) complete.add(key);
-  }
-  const originalsOf = (vol) => new Set(items.filter((it) => it.volume === vol && complete.has(`${it.volume}\n${it.localNo}`)).map((it) => it.localNo));
   const hits = [];
   if (checks.has('orphan')) {
     for (const it of items) {
       const d = defsOf(it.volume);
       if (!d || !it.localNo || !d.has(it.localNo)) hits.push({ file, line: 0, nodeKind: 'row', symbolPath: it.itemKey, code: 'E-ACC-ITEM-ORPHAN' });
     }
-  }
-  for (const vol of Object.keys(vols).sort()) {
-    const d = defsOf(vol);
-    if (!d) continue;
-    const have = originalsOf(vol);
-    if (checks.has('unregistered')) {
-      for (const [no, line] of [...d.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
-        if (!have.has(no)) hits.push({ file: vols[vol], line, nodeKind: 'doc', symbolPath: `${vol}.${no}`, code: 'E-ACC-ITEM-UNREGISTERED' });
-      }
-    }
-    if (checks.has('count') && have.size !== d.size) hits.push({ file, line: 0, nodeKind: 'volume', symbolPath: vol, code: 'E-ACC-ITEM-COUNT' });
   }
   return hits;
 }

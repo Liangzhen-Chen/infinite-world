@@ -267,15 +267,6 @@ export function rxTokenAt(text, at) {
   return { groups: [numTok, nameTok, opTok], end: RX_TOKEN.lastIndex };
 }
 
-// 返回形状里每个 `<…>` 占位是一段 arg。
-const SHAPE_ARG = /<[^<>]+>/g;
-/** @param {string} shape @returns {number} */
-export const shapeArgCount = (shape) => (shape.match(SHAPE_ARG) || []).length;
-
-// 返回形状里写明"（set，只作 member 的 set）"的字段名：`<字段>（set，只作 member 的 set）`。
-const SET_FIELD = /([A-Za-z_][\w]*)（set，只作 member 的 set）/g;
-/** @param {string} shape @returns {string[]} */
-export const setFieldNames = (shape) => [...String(shape).matchAll(SET_FIELD)].map((m) => m[1]);
 // 词表代号与错误码的构造函数（卷二 §2.9 第 2 条强转豁免文件表 `kernel/handles/vocab-handle.mjs` 行：
 // string → Handle<F>、ErrorCode，强转前"按代号正则校验并在词表或错误码登记表内"）。
 // 只按登记数据判，不认任何具体族、代号或错误码。
