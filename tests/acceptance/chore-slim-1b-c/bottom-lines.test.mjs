@@ -27,7 +27,7 @@ const LINES = [
   { name: '花费记账', groups: [['记账']] },
   { name: '安全与原创（secrets.json、《再生勇士》、未成年）', groups: [['secrets.json'], ['再生勇士'], ['未成年']] },
   { name: '亮圳三个担心（静态检查、E2E、护栏）', groups: [['静态检查'], ['搬文件'], ['E2E', '端到端'], ['调数值'], ['护栏']] },
-  { name: '启动只读（产品原则、CLAUDE.md、状态快照）', groups: [['docs/产品原则.md'], ['CLAUDE.md'], ['状态快照']] },
+  { name: '启动只读（产品原则、CLAUDE.md、状态快照）', groups: [['docs/产品原则.md'], ['CLAUDE.md', '本文件'], ['状态快照']] },
   { name: '六份单一真相源的指针（裁定表、契约与入口登记、现行设计目录）', groups: [['现行有效裁定', '裁定'], ['contracts', '契约'], ['entry-registry', '入口登记'], ['统一底层设计', '世界设计']] },
   { name: 'archive/ 物理隔离', groups: [['archive/']] },
   { name: '找李白的方式与三类报告（合入、卡住、花费或审批闸门）', groups: [['李白'], ['合入'], ['卡住'], ['花费', '审批']] },
