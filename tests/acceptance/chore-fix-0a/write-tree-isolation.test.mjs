@@ -1,0 +1,76 @@
+// chore/fix-0a 出题（FIX-0A 第 3 条）黑盒验收，写码方不得看。依据：卷十二:163（提交关口）、卷十二:108（门禁是拦，不是报）。
+// 目标：写码角色的提交，只要它的树里含本卡验收目录（卡档案目录名取分支名，前缀 tests/acceptance/ 从 card-rules 机读），即拒；
+// 树里不含则放行；出题角色的提交含验收目录照常放行。
+// 测法：在隔离仓库副本（tests/support/isolated-repo.mjs）里用真实 git 造提交（分离头指针，不建分支），
+// 经公开入口 judgeCommit 判（规则从各提交自己的 tools/accept/card-rules.md 经 readRulesAt 读），文件列表与内容取自 git。
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { dirname, join } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { withIsolatedRepo } from '../../support/isolated-repo.mjs';
+import { writeUnderTempRoot } from '../../accept/temp-root.mjs';
+import { readRulesAt, judgeCommit } from '../../../tools/accept/lib/card-archive.mjs';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+const BRANCH = 'chore/fix-0a';
+const CARD_DIR = 'chore-fix-0a';
+const WRITE_ID = 'sonnet-orca-write-fix0a';
+const TEST_ID = 'haiku-orca-test-fix0a';
+const ARCHIVE = ['派卡.md', 'state.json'].map((f) => `docs/卡档案/${CARD_DIR}/${f}`);
+const git = (root, args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+const msg = (role, id, subject) => `${subject}\n\n卡分支：${BRANCH}\n角色：${role}\n标识：${id}`;
+
+// 在副本里写文件（经临时根的登记写入口）并提交，只 add 本次列出的路径；返回提交号。
+function commit(root, paths, subject, role, id) {
+  const tmp = dirname(root);
+  writeUnderTempRoot(tmp, 'hooks/.keep', '');
+  for (const [rel, text] of Object.entries(paths)) writeUnderTempRoot(tmp, `repo/${rel}`, text);
+  git(root, ['add', '--', ...Object.keys(paths)]);
+  git(root, ['-c', `core.hooksPath=${join(tmp, 'hooks')}`, '-c', 'user.name=fix0a-test', '-c', 'user.email=fix0a-test@example.invalid', 'commit', '-q', '-m', role ? msg(role, id, subject) : subject]);
+  return git(root, ['rev-parse', 'HEAD']).trim();
+}
+
+// 按门禁口径判一个提交（stage「提交」，即 commit-msg 阶段；档案与规矩都从该提交的树里读）。
+function judge(root, sha) {
+  const show = (spec) => git(root, ['show', spec]);
+  const parsed = readRulesAt(sha, show);
+  assert.equal(parsed.error, undefined, `规矩读取失败：${parsed.error}`);
+  const files = git(root, ['diff-tree', '--no-commit-id', '--name-only', '-r', '--root', sha]).split('\n').filter(Boolean);
+  const message = git(root, ['log', '-1', '--format=%B', sha]);
+  const readFile = (dir, f) => { try { return show(`${sha}:${dir}/${f}`); } catch { return null; } };
+  return judgeCommit(parsed.rules, { files, branch: BRANCH, message, readFile, isMerge: false, repo: root, stage: '提交' });
+}
+
+const ARCHIVE_TEXT = Object.fromEntries(ARCHIVE.map((p) => [p, readFileSync(join(ROOT, p), 'utf8')]));
+const ACCEPT_FILE = `tests/acceptance/${CARD_DIR}/probe.test.mjs`;
+const TEXT = "import { test } from 'node:test';\n";
+
+test('写码提交的树含本卡验收目录即拒，拒绝理由提到验收目录', async () => {
+  await withIsolatedRepo(async (root) => {
+    const base = commit(root, ARCHIVE_TEXT, '档案', null, null);
+    commit(root, { [ACCEPT_FILE]: TEXT }, '出题提交', '出题', TEST_ID);
+    const writeSha = commit(root, { 'tools/accept/fix0a-probe-a.mjs': '// probe a\n' }, '写码提交（树里已有验收目录）', '写码', WRITE_ID);
+    assert.notEqual(writeSha, base);
+    const reasons = judge(root, writeSha);
+    assert.ok(reasons.length > 0, '树含验收目录的写码提交应被拒');
+    assert.ok(reasons.some((r) => /验收目录/.test(r)), `拒绝理由应提到验收目录，实际：${reasons.join(' | ')}`);
+  });
+});
+
+test('写码提交的树不含本卡验收目录则放行（同一分支基线，不含出题提交）', async () => {
+  await withIsolatedRepo(async (root) => {
+    commit(root, ARCHIVE_TEXT, '档案', null, null);
+    const writeSha = commit(root, { 'tools/accept/fix0a-probe-b.mjs': '// probe b\n' }, '写码提交（树不含验收目录）', '写码', WRITE_ID);
+    assert.deepEqual(judge(root, writeSha), []);
+  });
+});
+
+test('出题角色的提交含本卡验收目录照常放行', async () => {
+  await withIsolatedRepo(async (root) => {
+    commit(root, ARCHIVE_TEXT, '档案', null, null);
+    const testSha = commit(root, { [ACCEPT_FILE]: TEXT }, '出题提交', '出题', TEST_ID);
+    assert.deepEqual(judge(root, testSha), []);
+  });
+});
