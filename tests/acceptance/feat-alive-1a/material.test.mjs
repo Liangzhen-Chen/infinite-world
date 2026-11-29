@@ -42,7 +42,7 @@ const portionSumOk = (list) => {
 // 基线提交：派卡时 origin/master 的提交号（派卡.md 依赖核查）。新增材料行 = 当前 material.json 相对基线多出的 id。
 // 对比须读固定提交（不读工作区，避免随写码分支变动）。
 const BASE = 'b324b8c5b';
-const baseMaterials = JSON.parse(execFileSync('git', ['show', `${BASE}:world/ontology/dimensions/material.json`], { cwd: ROOT, encoding: 'utf8' })).rows;
+const baseMaterials = JSON.parse(execFileSync('git', ['show', `${BASE}:world/ontology/dimensions/material.json`], { cwd: ROOT, encoding: 'utf8', maxBuffer: 1024 * 1024 * 1024 })).rows;
 const NEW_MATERIALS = Object.keys(MATERIALS).filter((id) => !Object.hasOwn(baseMaterials, id));
 
 // 营养字段（卷三甲 §2.1 与卷三乙 :546）：新增行的这些字段须带出处，且出处分档不得是设计档。

@@ -37,7 +37,7 @@ const PREC = 4;
 const SCALE = 10n ** BigInt(PREC);
 const fixedOf = (x) => BigInt(Math.floor(Number((x * 10 ** PREC).toPrecision(15))));
 
-test('2a. 食饮五件经公共读口读出的水分或能量为正（卷三乙 §4.1 mean/sum 口径，派卡依据）', async () => {
+test('2a. 食饮四件经公共读口读出的水分或能量为正（卷三乙 §4.1 mean/sum 口径，派卡依据）', async () => {
   const world = await freshWorld();
   for (const id of FOODS) {
     const moist = aggregateMaterial(world.engine, world.state, 'item', id, 'moisture');
