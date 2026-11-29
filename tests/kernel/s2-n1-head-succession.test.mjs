@@ -55,7 +55,7 @@ const rule = (raw, code, key) => raw.tableDocs[code].rows.find((r) => r.key === 
 const holderOf = (g, house, kind) => holdersOf(g.engine, g.state, house, kind).map((e) => e.holder);
 const destroy = (g, id) => g.submitProposal({ effects: [{ op: 'destroy', entity: id }] });
 
-test('户主终止：户主边转给 householdOrder 首位在世成员（其成员边同笔让出）；再无成员时只关户主边，家户行保留', () => {
+test('户主终止：户主边转给 householdOrder 首位在世成员（其成员边同笔让出）；再无成员时家户按清算式终止（卷十八 R18-2.8 :711）', () => {
   const raw = rawWorld();
   const g = mountKernel(clone(raw), caps('n1-succession'));
   assert.equal(g.act({ act: 'act_choose_origin', slots: { species: 0, origin: 0, place: 0, lodge: 0 } }).ok, true);
@@ -77,7 +77,8 @@ test('户主终止：户主边转给 householdOrder 首位在世成员（其成�
   assert.equal(holdingsOf(g.engine, g.state, heir, member).length, 0, '承接者原有的成员边同笔让出');
   assert.deepEqual(holderOf(g, house, member).sort(), members.filter((m) => m !== heir).sort(), '其余成员边不动');
 
-  // 依次终止到只剩户主一人，再终止户主：没有候补，户主边关闭，家户行保留。
+  // 依次终止到只剩户主一人，再终止户主：没有候补，户主边关闭，家户经 destroy 原语终止（卷十八:711『无合格成员则家户终止（清算式）』，
+  // ALIVE-1B 主会话13 11-29 更正；原 N1 期望「家户行保留」与卷文相反），原因代号取 rules.polity.rolesVerbs.dissolve（卷八 :557）。
   for (;;) {
     const [h] = holderOf(g, house, head);
     const rest = holderOf(g, house, member);
@@ -87,5 +88,7 @@ test('户主终止：户主边转给 householdOrder 首位在世成员（其成�
   }
   assert.deepEqual(holderOf(g, house, head), [], '无在世成员：户主边关闭');
   assert.deepEqual(holderOf(g, house, member), []);
-  assert.equal(readPath(g.state, g.engine.P.terminated(house)), undefined, '家户行保留（未终止）');
+  const mark = readPath(g.state, g.engine.P.terminated(house));
+  assert.notEqual(mark, undefined, '无合格成员：家户终止');
+  assert.equal(Object(mark).cause, rule(raw, 'polity', 'rolesVerbs').dissolve, '终止原因取 rules.polity.rolesVerbs.dissolve');
 });

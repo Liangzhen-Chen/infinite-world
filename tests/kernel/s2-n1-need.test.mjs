@@ -60,6 +60,8 @@ async function opened(tag) {
 const clock = (g) => g.state.clock.minute;
 const sevOf = (g, av, status) => g.state.statuses?.[av]?.[status]?.severity;
 const verbs = (g, verb) => g.logBook.entries.filter((e) => e.verb === verb);
+// 只看某一主体的需要动词（开局物化后居民也有需要实例，S2-A1 合入后前提变了：不能再按全簿计数）。
+const verbsOf = (g, verb, subject) => verbs(g, verb).filter((e) => e.payload?.subject === subject);
 /** 推进到下一个整拍边界之前 1 分钟（边界由 tickMinutes 从纪元起算，卷二十一 R21-1.8）。 */
 const toBeforeBoundary = (g) => { const c = clock(g); const left = HEALTH.tick - (((c % HEALTH.tick) + HEALTH.tick) % HEALTH.tick); if (left > 1) assert.equal(g.advance(left - 1).ok, true); };
 
@@ -105,8 +107,8 @@ test('整拍对齐（R21-1.8、卷二十 :505）：边界前 1 分钟没有实�
   assert.equal(clock(g) % HEALTH.tick, 0);
   const primaries = Object.entries(NEEDS).filter(([id]) => !pointed.has(id)).map(([, e]) => e.status).sort();
   assert.deepEqual(Object.keys(g.state.statuses[av]).sort(), primaries);
-  assert.deepEqual(verbs(g, HEALTH.verbs.onset).map((e) => e.payload.status).sort(), primaries);
-  for (const e of verbs(g, HEALTH.verbs.onset)) assert.deepEqual([e.payload.subject, e.payload.at, e.payload.prevStage], [av, clock(g), null]);
+  assert.deepEqual(verbsOf(g, HEALTH.verbs.onset, av).map((e) => e.payload.status).sort(), primaries);
+  for (const e of verbsOf(g, HEALTH.verbs.onset, av)) assert.deepEqual([e.payload.subject, e.payload.at, e.payload.prevStage], [av, clock(g), null]);
 });
 
 test('分段无关（R21-1.8）：同一局一次推进 3 天与分 10、7、余下若干段推进到同一分钟，state 逐位相同', async () => {
@@ -140,7 +142,7 @@ test('饱腹涨满后溢出到储备、渴与困按日需与储备涨（R21-4.1�
   // reserveDaysRX = subject.massKg × 0.2 ÷ need0 → R = 0.2 × massKg（数值从条目原文取系数）。
   const coef = Number(/\*\s*([0-9.]+)\s*\//.exec(water.reserveDaysRX)[1]);
   assert.ok(Math.abs(sevOf(g, av, water.status) - (2 * r.water.base) / (coef * m)) < 1e-4);
-  assert.equal(verbs(g, HEALTH.verbs.onset).filter((e) => e.payload.status === reserve.status).length, 1);
+  assert.equal(verbsOf(g, HEALTH.verbs.onset, av).filter((e) => e.payload.status === reserve.status).length, 1);
 });
 
 test('照实致死（R21-1.7）与死者不再写入（卷二十一 :300）：最先到 lethal 的一行调 die，cause 取 statusDeathCause、source 取该状态行', async () => {
