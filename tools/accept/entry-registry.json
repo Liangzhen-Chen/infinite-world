@@ -796,15 +796,6 @@
    "rules": []
   },
   {
-   "name": "registerSystems",
-   "file": "systems.mjs",
-   "vol": null,
-   "sec": null,
-   "kind": "kernel",
-   "needs": [],
-   "rules": []
-  },
-  {
    "name": "replayApply",
    "file": "kernel/load/save.mjs",
    "vol": null,

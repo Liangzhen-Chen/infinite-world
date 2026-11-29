@@ -1,6 +1,17 @@
 {
+ "stateKeys": {
+  "created": {"writers": {
+   "*.props.adultMassKg": {"create": ["kernel/storage.mjs"], "rewrite": null, "viaRelocate": false},
+   "*.props.birthMinute": {"create": ["kernel/storage.mjs"], "rewrite": null, "viaRelocate": false},
+   "*.props.origin": {"create": ["kernel/storage.mjs"], "rewrite": null, "viaRelocate": false},
+   "*.props.sex": {"create": ["kernel/storage.mjs"], "rewrite": null, "viaRelocate": false},
+   "*.props.species": {"create": ["kernel/storage.mjs"], "rewrite": null, "viaRelocate": false},
+   "*.props.startAgeYears": {"create": ["kernel/storage.mjs"], "rewrite": null, "viaRelocate": false}
+  }}
+ },
  "kernelApi": {
   "exports": [
+   {"export": "kernel/bytes.mjs#deepFreeze", "callerFiles": ["rules/load/mount.mjs"], "acceptsState": false},
    {"export": "rules/body/load.mjs#loadOf", "callers": ["rules"], "acceptsState": true}
   ]
  }

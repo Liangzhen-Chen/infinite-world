@@ -303,7 +303,6 @@
   {"export": "output-gate/mount.mjs#mountOutput", "callerFiles": ["index.mjs"]},
   {"export": "textcore/digest.mjs#digestHex", "callerFiles": ["output-gate/envelope-exit.mjs"]},
   {"export": "textcore/digest.mjs#createDigestCap", "callerFiles": ["index.mjs"]},
-  {"export": "systems.mjs#registerSystems", "callerFiles": ["index.mjs"]},
   {"export": "rules/load/mount.mjs#mountKernel", "callerFiles": ["index.mjs", "rules/transport/menu-entry.mjs"]},
   {"export": "rules/transport/router-caps.mjs#createRouterCaps", "callerFiles": ["index.mjs"]},
   {"export": "rules/transport/menu-entry.mjs#mountMenuEntry", "callerFiles": ["index.mjs"]},

@@ -1,6 +1,15 @@
 {
  "entries": [
   {
+   "name": "deepFreeze",
+   "file": "kernel/bytes.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "kernel",
+   "needs": [],
+   "rules": []
+  },
+  {
    "name": "shardDirOf",
    "file": "rules/load/registry-shards.mjs",
    "vol": null,

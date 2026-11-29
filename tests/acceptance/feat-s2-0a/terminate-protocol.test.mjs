@@ -32,13 +32,12 @@ const SPECIES_ID = Object.keys(SPECIES_DOC.rows).sort()[0];
 // org：类别行带 termination 的一张表；能终止的正例行 = 其 extends 指向带 termination 的类别行的第一行。
 const ORG_DOC = DIM_DOCS.find((d) => d.kind === 'org');
 const ORG_ROW = Object.entries(ORG_DOC.rows).find(([, v]) => ORG_DOC.classes[v.extends]?.termination)[0];
-// 可写的数值维度（表头 modifiable:true；卷二:111 只许修正键可写，modifiable:false 的维度不得被 fact.set 写入）。
-// 主会话 11-29 裁定：原取「第一个 number 维度」= forceMorale，它 modifiable:false，写入会被拒。org 表里 number 类无可写维度，故放宽到 integer（domainLimit）。
-const ORG_FIELD = Object.keys(ORG_DOC.dimensions).find((k) => ['number', 'integer'].includes(ORG_DOC.dimensions[k].type) && ORG_DOC.dimensions[k].modifiable === true);
-// 写入值从该维度 domain 推出：VAL_A 取下界（无下界取 0），VAL_B 取其后一个合法值（越上界则取其前一个）。
-const [ORG_LO, ORG_HI] = ORG_DOC.dimensions[ORG_FIELD].domain;
-const VAL_A = Number.isFinite(ORG_LO) ? ORG_LO : 0;
-const VAL_B = Number.isFinite(ORG_HI) && VAL_A + 1 > ORG_HI ? VAL_A - 1 : VAL_A + 1;
+// 探针维度：org 表头里第一个数值维度（按表头类型 number/integer，不写死名字）。它派生，fact.set 直写它在终止前应被拒（码不是 E-TERM-RESIDUE）。
+const ORG_FIELD = Object.keys(ORG_DOC.dimensions).find((k) => ['number', 'integer'].includes(ORG_DOC.dimensions[k].type));
+assert.ok(ORG_FIELD, '前提：org 表头应有一个数值维度作终止探针');
+// 记录去留：created.*.props.* 登记的记录类（state-owners subjectRecords）在去留表里的 atTerminate。
+const PROPS_CLASS = loadJson(join(WORLD, 'ontology/state-owners.json')).stateKeys.created.subjectRecords['created.*.props.*'].recordClass;
+const TERM_RECORDS = loadJson(join(WORLD, 'rules/tables/terminate.json')).rows.find((r) => r.key === 'records').value;
 const TERMINAL_STATUS = loadJson(join(WORLD, 'rules/tables/death.json')).rows.find((r) => r.key === 'terminalStatus').value;
 const CAUSE = 'verb_death_event'; // 卡文第 1 条的死因行
 
@@ -57,9 +56,9 @@ async function bootWorld() {
 }
 
 // 以模板行 create 一个实体，返回新实体 id（kind 取该表的 kind，模板取该表的行）。
-function createFrom(env, doc, rowId) {
+function createFrom(env, doc, rowId, facts = {}) {
   const before = new Set(Object.keys(env.state.created ?? {}));
-  const r = env.submitProposal({ effects: [{ op: 'create', kind: doc.kind, template: rowId, facts: {} }] });
+  const r = env.submitProposal({ effects: [{ op: 'create', kind: doc.kind, template: rowId, facts }] });
   assert.equal(r.ok, true, `create 应成功：${JSON.stringify(r)}`);
   const added = Object.keys(env.state.created ?? {}).filter((id) => !before.has(id));
   assert.equal(added.length, 1, 'create 应恰好新增一个实体');
@@ -74,21 +73,25 @@ async function terminateIn(env, id) {
   return runTransaction(env.engine, env.state, (tx) => terminate(env.state, id, CAUSE, null, tx));
 }
 
+// 终止探针：world.submitProposal 的 fact.set 写 ORG_FIELD（取一个有限数值）。
+const probe = (env, id) => env.submitProposal({ effects: [{ op: 'fact.set', entity: id, field: ORG_FIELD, value: 1 }] });
+
 // ---------- 用例 ----------
 
 test('5a. 拒写：org 实体终止后，对 created.<它>.props.* 的 fact.set 整笔被拒，码为 E-TERM-RESIDUE，state 逐位不变', async () => {
   const env = await bootWorld();
   const id = createOrg(env);
 
-  // 对照组：终止前同一形状的提案应成功，证明被拒的是终止这一因素。
-  const live = env.submitProposal({ effects: [{ op: 'fact.set', entity: id, field: ORG_FIELD, value: VAL_A }] });
-  assert.equal(live.ok, true, `终止前 fact.set 应成功：${JSON.stringify(live)}`);
+  // 对照组：终止前同一 fact.set 被拒，但码不是 E-TERM-RESIDUE（派生维度的拒写码，从实际返回读），证明终止后的码来自终止。
+  const live = probe(env, id);
+  assert.equal(live.ok, false, `终止前 fact.set 派生维度应被拒：${JSON.stringify(live)}`);
+  assert.notEqual(live.code, 'E-TERM-RESIDUE', `终止前的拒写码不应是 E-TERM-RESIDUE：${JSON.stringify(live)}`);
 
   const t = await terminateIn(env, id);
   assert.equal(t.ok, true, `terminate 应成功：${JSON.stringify(t)}`);
 
   const before = canonical(env.state);
-  const r = env.submitProposal({ effects: [{ op: 'fact.set', entity: id, field: ORG_FIELD, value: VAL_B }] });
+  const r = probe(env, id);
   assert.equal(r.ok, false, '终止后的 fact.set 应被拒');
   assert.equal(r.code, 'E-TERM-RESIDUE', `拒写码应为 E-TERM-RESIDUE，实为 ${r.code}`);
   assert.equal(canonical(env.state), before, '整笔回滚：state 逐位不变');
@@ -125,13 +128,17 @@ test('6. 同事务：org 实体终止后名下状态实例全部清空，终止�
 
 test('7a. 去留：keep 的记录终止后原样保留（created.<它>.props.<已声明维度>）', async () => {
   const env = await bootWorld();
-  const id = createOrg(env);
+  // 非派生布尔维度（表头取，不写死名字）：经真实 create 提案的 facts 写入，作为 keep 的记录值。
+  const LOCKED = new Set(Object.entries(loadJson(join(WORLD, 'ontology/state-owners.json')).stateKeys.created.writers)
+    .filter(([pat, spec]) => spec.rewrite === null && /^\*\.props\.[^*.]+$/.test(pat)).map(([pat]) => pat.slice('*.props.'.length)));
+  const KEPT = Object.keys(ORG_DOC.dimensions).find((k) => ORG_DOC.dimensions[k].type === 'boolean' && !ORG_DOC.dimensions[k].derived && !LOCKED.has(k));
+  assert.ok(KEPT, '前提：org 表头应有非派生布尔维度');
+  const id = createFrom(env, ORG_DOC, ORG_ROW, { [KEPT]: true });
+  assert.equal(env.state.created[id].props[KEPT], true, '前提：create 的 facts 应落到 props');
 
-  const put = env.submitProposal({ effects: [{ op: 'fact.set', entity: id, field: ORG_FIELD, value: VAL_B }] });
-  assert.equal(put.ok, true, `终止前写入应成功：${JSON.stringify(put)}`);
-
+  assert.equal(TERM_RECORDS[PROPS_CLASS]?.atTerminate, 'keep', '前提：created.*.props.* 的记录类去留应为 keep');
   const t = await terminateIn(env, id);
   assert.equal(t.ok, true, `terminate 应成功：${JSON.stringify(t)}`);
 
-  assert.equal(env.state.created[id].props[ORG_FIELD], VAL_B, 'keep 的记录终止后应原样保留');
+  assert.equal(env.state.created[id].props[KEPT], true, 'keep 的记录终止后应原样保留');
 });

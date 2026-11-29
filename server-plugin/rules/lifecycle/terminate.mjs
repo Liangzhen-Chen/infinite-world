@@ -282,6 +282,7 @@ function createWreck(engine, state, kind, id, minute, tx) {
   const wreckId = `${prefix}${T.code_enum.successor_mode.wreck}_${idStem(engine, kind, id)}_${minute}`;
   createEntity(state, wreckId, wk, {}, tx);
   setEntityProp(state, wreckId, String(Object(ruleValue(Object(engine.docData), HOLDER_FLAG.table, HOLDER_FLAG.key))[HOLDER_FLAG.field]), true, tx);
+  instantiateEntity(state, wreckId, tx); // 同 create 原语：建行、写事实、再按 systems.*.instantiate 登记建档（该种类未登记即不做事）
   return wreckId;
 }
 

@@ -142,8 +142,9 @@ test('去留表：keep 的偏离行留着；clear 与（窗口为 0 时的）hol
   const w = mount(raw);
   const id = createOrg(w);
   const other = createOrg(w);
+  // SLIM-1A 前提变更：supplyDays 是派生维度，不收偏离值（卷二:349，writePath 写锁）；keep 的偏离行改用 org 表头可存的 covert。
   const r = tx(w, (t) => {
-    setEntityProp(w.state, id, 'supplyDays', 3, t);
+    setEntityProp(w.state, id, 'covert', true, t);
     for (const who of [id, other]) {
       writePath(w.state, w.engine.P.probe_a(who), 1, t);
       writePath(w.state, w.engine.P.probe_b(who), 2, t);
@@ -151,7 +152,7 @@ test('去留表：keep 的偏离行留着；clear 与（窗口为 0 时的）hol
     terminate(w.state, id, CAUSE, null, t);
   });
   assert.equal(r.ok, true, `rejected: ${r.code}`);
-  assert.equal(w.state.created[id].props.supplyDays, 3);
+  assert.equal(w.state.created[id].props.covert, true);
   assert.equal(Object.hasOwn(w.state.probe, id), false);
   assert.deepEqual(w.state.probe[other], { a: 1, b: 2 });
 });
@@ -242,7 +243,7 @@ test('cause 不是 verb 族条目即拒；source 只收句柄串或 null', () =>
 test('终止后删除同样拒写：deleteMatch、deleteRecords、clearStatusesOf 对已终止实体名下路径一律 E-TERM-RESIDUE，state 不变', () => {
   const w = mount(rawWorld());
   const id = createOrg(w);
-  assert.equal(tx(w, (t) => { setEntityProp(w.state, id, 'supplyDays', 3, t); terminate(w.state, id, CAUSE, null, t); }).ok, true);
+  assert.equal(tx(w, (t) => { setEntityProp(w.state, id, 'covert', true, t); terminate(w.state, id, CAUSE, null, t); }).ok, true); // SLIM-1A：supplyDays 派生不收偏离值，改 covert
   const before = canonical(w.state);
   const keep = Object.keys(w.state.created[id].props).map((f) => ['created', id, 'props', f]);
   assert.ok(keep.length > 0);
