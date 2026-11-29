@@ -11,7 +11,7 @@ import { stateMemo, inputsOf } from '../../kernel/memo.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
 import { KernelError } from '../../kernel/errors.mjs';
-import { fixedUnits, fixedSub, fixedMultiply, fixedAdd, fixedScale, fixedToNumber } from '../../kernel/det-math.mjs';
+import { fixedUnits, fixedSub, fixedMultiply, fixedAdd, fixedScale, fixedToNumber, fixedCurveAt } from '../../kernel/det-math.mjs';
 import { SPECIES_KIND, DIM, tableOf, headerOf, planKindOf, structuralBase, fixedZero } from './body-plan.mjs';
 import { UNKNOWN } from './species.mjs';
 import { ruleValue, unitSi } from '../load/registry.mjs';
@@ -105,13 +105,46 @@ export function lifeStageRowOf(engine, state, personId) {
   return stageRowFrom(engine, personId, relativeAgesOf(engine, state, personId));
 }
 
-/** 相对年龄 → 阶段行（lifeStageRowOf 与 metabolism.mjs 已取得相对年龄时共用的唯一判阶段式子）。 @param {BodyEngine} engine @param {string} personId @param {{relMaturity: bigint, relAge: bigint}} ages @returns {Readonly<Record<string, unknown>>} */
+/** 相对年龄 → 阶段行（lifeStageRowOf 与 metabolism.mjs 已取得相对年龄时共用的唯一判阶段式子）。阶段行下界取装配期编好的 engine.life.stages。 @param {BodyEngine} engine @param {string} personId @param {{relMaturity: bigint, relAge: bigint}} ages @returns {Readonly<Record<string, unknown>>} */
 export function stageRowFrom(engine, personId, ages) {
   const { relMaturity, relAge } = ages;
-  const stages = ruleValue(engine.docData, LIFE_TABLE, STAGES);
-  const reached = (Array.isArray(stages) ? stages : []).filter((s) => fixedUnits(Number(Object(s)[STAGE_MIN.maturity])) <= relMaturity && fixedUnits(Number(Object(s)[STAGE_MIN.age])) <= relAge);
+  const reached = lifeOf(engine).stages.filter((s) => s.maturity <= relMaturity && s.age <= relAge);
   if (reached.length === 0) throw new KernelError('E-DIM-UNKNOWN-READ', {}, `${personId}: no rules.${LIFE_TABLE}.${STAGES} row reached`);
-  return Object(reached[reached.length - 1]);
+  return reached[reached.length - 1].row;
+}
+
+/**
+ * 装配期编 rules.life 的两件（ALIVE-1B 提速乙，同 engine.needs 做法，规则层，世界数据加载后深冻结、开局即编一次）：成长曲线折成定点点列（校验交 kernel lookupCurve 调一次，
+ * 点列折定点与 lookupCurve 同式 fixedUnits），阶段表各行两个下界折定点。装配层（rules/load/mount.mjs）挂 engine.life；坏数据开局即拒。
+ * @param {{docData: Parameters<typeof ruleValue>[0]}} world @returns {Readonly<{growth: [bigint, bigint][], stages: ReadonlyArray<Readonly<{row: Readonly<Record<string, unknown>>, maturity: bigint, age: bigint}>>}>}
+ */
+export function compileLife(world) {
+  const curve = ruleValue(world.docData, LIFE_TABLE, GROWTH_CURVE);
+  const growth = curvePoints(curve);
+  const raw = ruleValue(world.docData, LIFE_TABLE, STAGES);
+  const stages = Object.freeze((Array.isArray(raw) ? raw : []).map((s) => Object.freeze({ row: Object(s), maturity: fixedUnits(Number(Object(s)[STAGE_MIN.maturity])), age: fixedUnits(Number(Object(s)[STAGE_MIN.age])) })));
+  return Object.freeze({ growth, stages });
+}
+
+/**
+ * 曲线值折成定点点列（装配期用）：先交 kernel lookupCurve 校验一次（非空、[x, y] 数、x 严格递增，不合即 E-DIM-STRUCT-FIELD），点列折定点与 lookupCurve 同式 fixedUnits；
+ * 结果冻结，交 det-math#fixedCurveAt 插值（与 lookupCurve 同一插值）。metabolism.mjs 编代谢曲线同用本函数。
+ * @param {unknown} curve @returns {[bigint, bigint][]}
+ */
+export function curvePoints(curve) {
+  lookupCurve(curve, fixedZero());
+  /** @type {[bigint, bigint][]} */
+  const pts = (Array.isArray(curve) ? curve : []).map((p) => [fixedUnits(Number(p[0])), fixedUnits(Number(p[1]))]);
+  for (const p of pts) Object.freeze(p);
+  Object.freeze(pts);
+  return pts;
+}
+
+/** 装配层挂上的 engine.life；没有即 E-DIM-STRUCT-FIELD（engine 须经 mountKernel 装配，不兜底现算）。 @param {BodyEngine} engine @returns {ReturnType<typeof compileLife>} */
+function lifeOf(engine) {
+  const life = Object(engine).life;
+  if (life === undefined) throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'engine.life must be compiled by the mount layer (rules/body/body.mjs#compileLife)');
+  return life;
 }
 
 /**
@@ -160,7 +193,7 @@ export function individualMassKg(engine, state, body, subjectId, relOf) {
     throw e;
   }
   const rel = relOf !== undefined ? relOf() : ageRatio(engine, state, body.kind, Number(birth), SPECIES_KIND, MATURITY_DIM, maturity);
-  const y = lookupCurve(ruleValue(engine.docData, LIFE_TABLE, GROWTH_CURVE), rel);
+  const y = fixedCurveAt(lifeOf(engine).growth, rel);
   const base = fixedToNumber(fixedMultiply(fixedUnits(Number(adult)), y));
   return modifiedWith(engine, state, body.kind, subjectId, PERSON_DIM.massKg, base, []);
 }

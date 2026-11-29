@@ -3,13 +3,14 @@
 // 公式与参数全在数据：曲线 rules.body.metabolism、物种 metabolismMult 与 sleepHoursPerDay、阶段行 foodFactor 与 sleepFactor（rules.life.stages，L-1 判阶段）、
 // 储备组织取 tissue 族条目 reserve 为真者（卷四 :233、:285）。不认任何物种、阶段、组织代号；零代谢物种（metabolismMult = 0）三率恒 0 由 T-6 一条规则给出，不按物种分支。
 // 换代谢实现只改本文件。
-import { dim, modified, modifiedWith, lookupCurve } from '../../kernel/dimensions.mjs';
+import { KernelError } from '../../kernel/errors.mjs';
+import { dim, modified, modifiedWith } from '../../kernel/dimensions.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
-import { fixedUnits, fixedMultiply, fixedAdd, fixedToNumber, fixedScale } from '../../kernel/det-math.mjs';
+import { fixedUnits, fixedMultiply, fixedAdd, fixedToNumber, fixedScale, fixedCurveAt } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { SPECIES_KIND, DIM, tableOf } from './body-plan.mjs';
 import { UNKNOWN } from './species.mjs';
-import { bodyOf, individualMassKg, relativeAgesFrom, stageRowFrom } from './body.mjs';
+import { bodyOf, individualMassKg, relativeAgesFrom, stageRowFrom, curvePoints } from './body.mjs';
 
 /** @typedef {import('./body-plan.mjs').BodyEngine} BodyEngine */
 /** @typedef {ReturnType<typeof bodyOf>} Body */
@@ -69,12 +70,12 @@ export function ratesOf(engine, state, subjectId) {
   const { kind, speciesId } = body;
   const mult = fx(dim(engine, state, SPECIES_KIND, speciesId, SPECIES_DIM.metabolismMult).value);
   const stage = stageRowFrom(engine, subjectId, agesOf());
-  const curves = Object(ruleValue(engine.docData, METABOLISM.table, METABOLISM.key));
+  const curves = metabolismCurvesOf(engine);
   const m = fx(mass.value);
   // T-6：代谢为零的物种三率恒 0（对率为 0 的主体需要容器不累积，卷二十一 R21-4.1）。
   const active = mult > fixedUnits(0) ? fixedScale() : fixedUnits(0);
-  const food = fixedMultiply(fixedMultiply(lookupCurve(curves[METABOLISM.energyCurve], m), mult), fx(stage[LIFE.foodFactor]));
-  const water = fixedMultiply(lookupCurve(curves[METABOLISM.waterCurve], m), mult);
+  const food = fixedMultiply(fixedMultiply(fixedCurveAt(curves.energy, m), mult), fx(stage[LIFE.foodFactor]));
+  const water = fixedMultiply(fixedCurveAt(curves.water, m), mult);
   const sleep = fixedMultiply(fixedMultiply(fx(dim(engine, state, SPECIES_KIND, speciesId, SPECIES_DIM.sleepHoursPerDay).value), fx(stage[LIFE.sleepFactor])), active);
   const rate = (/** @type {string} */ key, /** @type {bigint} */ v) => modifiedWith(engine, state, kind, subjectId, key, fixedToNumber(v), []);
   return Object.freeze({
@@ -84,6 +85,22 @@ export function ratesOf(engine, state, subjectId) {
     fatKg: fatKgFrom(engine, state, body, subjectId, mass),
     massKg: mass,
   });
+}
+
+/**
+ * 装配期编 rules.body.metabolism 的两条曲线（ALIVE-1B 提速乙，同 engine.needs 做法）：校验交 kernel lookupCurve 调一次，点列折定点与 lookupCurve 同式；装配层挂 engine.metabolism。
+ * @param {{docData: Parameters<typeof ruleValue>[0]}} world @returns {Readonly<{energy: [bigint, bigint][], water: [bigint, bigint][]}>}
+ */
+export function compileMetabolism(world) {
+  const curves = Object(ruleValue(world.docData, METABOLISM.table, METABOLISM.key));
+  return Object.freeze({ energy: curvePoints(curves[METABOLISM.energyCurve]), water: curvePoints(curves[METABOLISM.waterCurve]) });
+}
+
+/** 装配层挂上的 engine.metabolism；没有即 E-DIM-STRUCT-FIELD（不兜底现算）。 @param {BodyEngine} engine @returns {ReturnType<typeof compileMetabolism>} */
+function metabolismCurvesOf(engine) {
+  const m = Object(engine).metabolism;
+  if (m === undefined) throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'engine.metabolism must be compiled by the mount layer (rules/body/metabolism.mjs#compileMetabolism)');
+  return m;
 }
 
 // 派生身体维度的读法（维度键 → 取值；卷四 §2.3 massKg 由 body.mjs#individualMassKg 派生（bodyView 同出此式）、fatKg 由本文件派生，两者都取同一主体此刻 ratesOf 已算好的 Fact）：不在表内的维度经 modified 读。

@@ -20,7 +20,7 @@ import { KernelError } from '../../kernel/errors.mjs';
 import { installFixedConstants, installExpTable, installDetTables } from '../../kernel/det-math.mjs';
 import { checkBodyPlans } from '../body/body-plan.mjs';
 import { speciesView } from '../body/species.mjs';
-import { bodyView } from '../body/body.mjs';
+import { bodyView, compileLife } from '../body/body.mjs';
 import { carcassOf } from '../body/carcass.mjs';
 import { runGenesis, runOpening, runOpeningPolity, openingOf } from '../gen/worldgen-writeback.mjs';
 import { bakePlaceTree, placeTreeDigest } from '../bake/place-tree.mjs';
@@ -36,7 +36,7 @@ import { loadActions, menuOf } from '../act/catalog.mjs';
 import { resolveIntent } from '../act/resolve.mjs';
 import { compileWeather } from '../time_env/env.mjs';
 import { compileNeeds, NEED_SUBJECTS_DECL } from '../status/need.mjs';
-import { metabolismOf } from '../body/metabolism.mjs';
+import { metabolismOf, compileMetabolism } from '../body/metabolism.mjs';
 import { checkSimTiers } from '../sim/sim-tiers.mjs';
 import { bakeResidents, residentsDigest, residentsView, residentGapsOf } from '../gen/residents.mjs';
 import { checkSkillTable, skillValue } from '../skill/skill.mjs';
@@ -247,11 +247,14 @@ export function mountKernel(raw, caps, resume) {
   const weather = compileWeather({ registry, docData, vocab: vocabDoc, bake });
   // 身体需要条目（卷二十一 §4.4；S2-N1）：装配期编一次挂 engine.needs（白名单、溢出链、reserveDaysRX 读集校验，坏数据开局即拒）；节拍钩子装成 engine.cadenceHooks。
   const needs = compileNeeds({ registry, docData, vocab: vocabDoc });
+  // 成长曲线、阶段表下界与代谢曲线装配期折成定点挂 engine.life、engine.metabolism（ALIVE-1B 提速乙；坏数据开局即拒）。
+  const life = compileLife({ docData });
+  const metabolism = compileMetabolism({ docData });
   const cadenceHooks = assembleCadenceHooks(owners, docData, CADENCE_HOOKS);
   // 提交后推进由本层注入 engine.advance（transaction 不 import scheduler，免成环）；openStates 记「事务已开」的 state（不嵌套）。
   const engine = Object.freeze({
     registry, structs, modifierSources: Object.freeze([...modifierSources]), unitOfPath, inputs: closeInputs(INPUT_DECLS),
-    stateKeys, P, host, saveLayout, primitives, primitiveWriters, bake, vocab: vocabDoc, actions, weather, needs,
+    stateKeys, P, host, saveLayout, primitives, primitiveWriters, bake, vocab: vocabDoc, actions, weather, needs, life, metabolism,
     advanceHooks: ADVANCE_HOOKS, cadenceHooks, terminationCleanups: TERMINATION_CLEANUPS, terminationTriggers: TERMINATION_TRIGGERS, instantiators: INSTANTIATORS, placedHandlers: PLACED_HANDLERS, materializers: MATERIALIZERS, successionOrders: SUCCESSION_ORDERS, lifecycle: LIFECYCLE, openStates: new WeakSet(),
     advance: (/** @type {object} */ st, /** @type {import('../../kernel/save.mjs').LogBook} */ book, /** @type {number} */ m) => advance(engine, st, book, m),
     // 意图收窄由本层注入（transaction 不 import 规则层；同 advance 注入），开局与复演同一函数（S1-3a）。
