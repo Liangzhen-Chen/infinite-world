@@ -4,7 +4,7 @@
 //   所以两个跳数的登记取值域暂只收 0（勘误 C4）；现场泡（R27-1.12）、档位 simDegrade（R27-3.4，A3）未建：锚只取玩家控制实体所在单元，档位按 0 级（状态里没有它的写者）。
 // 不认任何地点、政区或层的代号：层级取 place 表 regionLevel 所指词表的 rank，层取 simtier 有序族的 rank（卷二十七 :118 序值 0、1、2）。换分层判定只改本文件。
 import { KernelError } from '../../kernel/errors.mjs';
-import { dim } from '../../kernel/dimensions.mjs';
+import { dimOrNull } from '../../kernel/dimensions.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { controlledEntities } from '../social/control.mjs';
@@ -19,7 +19,6 @@ const DIM = Object.freeze({ level: 'regionLevel', pos: 'pos' });
 const RANK = 'rank';
 // 模拟层族（卷二十七 :118 有序族：序值依次为个体、规则、统计，越小越细）；层按 rank 升序排，取首、次、末三位，不写序值。
 const TIER_FAMILY = 'simtier';
-const UNKNOWN_READ = 'E-DIM-UNKNOWN-READ';
 
 const cmp = (/** @type {string} */ a, /** @type {string} */ b) => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -27,10 +26,7 @@ const cmp = (/** @type {string} */ a, /** @type {string} */ b) => (a < b ? -1 : 
 
 /** 维度值，读不到即 undefined。 @param {SimEngine} engine @param {object} state @param {string} kind @param {string} id @param {string} key @returns {unknown} */
 function tryDim(engine, state, kind, id, key) {
-  try { return dim(engine, state, kind, id, key).value; } catch (e) {
-    if (e instanceof KernelError && e.code === UNKNOWN_READ) return undefined;
-    throw e;
-  }
+  return dimOrNull(engine, state, kind, id, key)?.value;
 }
 
 /**

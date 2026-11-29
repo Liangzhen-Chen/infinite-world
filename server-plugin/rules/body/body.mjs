@@ -6,7 +6,7 @@
 // 部位质量 = 主体 massKg × sizeFraction（B-9）。主体质量按卷四 L-2 派生（individualMassKg，S2-0b）：adultMassKg × lookup(rules.life.growthCurve, relMaturity)，
 // relMaturity = 年龄 ÷ 物种 maturityYears，年龄 = 时钟 − birthMinute，单位换算经公共入口 registry.mjs#unitSi（单位表 si / siFromRule），不写单位代号；物种实体自身没有个体质量，读出未知。组织材料按 B-9 优先级：主体 tissueDelta → 部位 tissueOverride → 物种 tissues。
 // 遍历映射一律经 presentEntries（null 键不进）；不认任何具体物种、身体图、部位、组织或能力代号，也不按 kind 分支（只看表头声明）。
-import { dim, modified, modifiedWith, presentEntries, lookupCurve } from '../../kernel/dimensions.mjs';
+import { dim, dimOrNull, modified, modifiedWith, presentEntries, lookupCurve } from '../../kernel/dimensions.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
 import { KernelError } from '../../kernel/errors.mjs';
@@ -42,12 +42,8 @@ const ON_UNKNOWN_SKIP = 'skip';
  */
 function optional(engine, state, kind, id, dimension) {
   if (headerOf(engine, kind, dimension).onUnknown !== ON_UNKNOWN_SKIP) return null;
-  try {
-    return dim(engine, state, kind, id, dimension).value;
-  } catch (e) {
-    if (Object(e).code === 'E-DIM-UNKNOWN-READ') return null;
-    throw e;
-  }
+  const fact = dimOrNull(engine, state, kind, id, dimension);
+  return fact === null ? null : fact.value;
 }
 
 /**

@@ -43,6 +43,7 @@
  "retired": ["server-plugin/legacy/**", "server-plugin/compat/**", "server-plugin/migrations/**"],
  "kernelApi": {"exports": [
   {"export": "kernel/dimensions.mjs#dim", "callers": ["rules"], "acceptsState": true},
+  {"export": "kernel/dimensions.mjs#dimOrNull", "callers": ["rules"], "acceptsState": true},
   {"export": "kernel/dimensions.mjs#modified", "callers": ["rules"], "acceptsState": true},
   {"export": "kernel/dimensions.mjs#DIM_DECL", "callerFiles": ["rules/load/mount.mjs"], "acceptsState": false},
   {"export": "kernel/dimensions.mjs#explain", "callers": ["rules"], "acceptsState": true},
@@ -315,6 +316,7 @@
   {"export": "rules/load/registry.mjs#ruleValue", "callerFiles": ["rules/gen/worldgen-writeback.mjs", "rules/act/catalog.mjs"]},
   {"export": "rules/load/registry.mjs#unitSi", "callerFiles": ["rules/body/body.mjs", "rules/lifecycle/terminate.mjs"]},
   {"export": "rules/gen/worldgen-writeback.mjs#openPlacesOf", "callerFiles": ["rules/act/catalog.mjs"]},
+  {"export": "rules/gen/worldgen-writeback.mjs#placeOpen", "callerFiles": ["rules/act/catalog.mjs"]},
   {"export": "rules/act/catalog.mjs#loadActions", "callerFiles": ["rules/load/mount.mjs"]},
   {"export": "rules/act/catalog.mjs#menuOf", "callerFiles": ["rules/load/mount.mjs"]},
   {"export": "rules/act/catalog.mjs#shapeOf", "callerFiles": ["rules/act/resolve.mjs"]},

@@ -6,7 +6,7 @@
 import { KernelError } from '../../kernel/errors.mjs';
 import { readPath, setEntityProp, kindOfEntity } from '../../kernel/storage.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
-import { dim } from '../../kernel/dimensions.mjs';
+import { dimOrNull } from '../../kernel/dimensions.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { seedKeyHex } from '../gen/sample.mjs';
@@ -23,7 +23,6 @@ const INITIAL_FACING = 'initialFacing';
 // placeSubject 的三种目标（卷十七 :297–:300）与 move 原语参数名（world/ontology/primitives.json move）。
 const TARGET = Object.freeze({ pos: 'pos', place: 'place', settle: 'settle', seedKey: 'seedKey' });
 const PARAM = Object.freeze({ subject: 'subject', to: 'to', facing: 'facing' });
-const UNKNOWN_READ = 'E-DIM-UNKNOWN-READ';
 const UNBUILT_SETTLE = '卷二十七现场泡卡（就地核立足、坠落与挤出只在泡内做，卷十七 :300、卷五 §4.5 规则 6）';
 
 /** @typedef {import('../place/zone.mjs').Pos} Pos */
@@ -31,10 +30,7 @@ const UNBUILT_SETTLE = '卷二十七现场泡卡（就地核立足、坠落与�
 
 /** 维度值，读不到即 undefined（初次落位没有旧位置）。 @param {PositionEngine} engine @param {object} state @param {string} kind @param {string} id @param {string} key @returns {unknown} */
 function tryDim(engine, state, kind, id, key) {
-  try { return dim(engine, state, kind, id, key).value; } catch (e) {
-    if (e instanceof KernelError && e.code === UNKNOWN_READ) return undefined;
-    throw e;
-  }
+  return dimOrNull(engine, state, kind, id, key)?.value;
 }
 
 /** 朝向须是 [0, facingDirections) 的整数，否则 E-EFF-PARAM。 @param {PositionEngine} engine @param {unknown} f @param {string} what @returns {number} */
