@@ -1,4 +1,4 @@
-# 无限原野规矩（全仓唯一一份，<=60 行；派卡时整份原样放在卡文最前；改规矩直接替换旧行，不叠层）
+# 无限原野规矩（全仓唯一一份，<=60 行；派卡时整份原样放在卡文最前；改规矩直接替换旧行，不叠层；引用亮圳的规矩须能指出原话出处）
 
 ## 一、你在做什么与北极星
 - 你在写《无限原野》：世界上最自由的文字 RPG，九省 31 郡全规模、真实运转的中西合璧修仙世界；当前方向见 `docs/PLAN.md` 当前阶段段。判断任何改动先问：它让游戏离能玩更近了吗？能玩是方向，北极星是底线。
@@ -14,18 +14,18 @@
 - 测试测行为：期望值按卷文公式手算，或在测试里先造好前提再断言，不抄仓库此刻的计数；不为测试造东西；不为数字好看改代码，不把字面量改名成假常量骗检查器。
 - 不改测试来过关、不降门槛；测试本身错了停下说明，由主会话定。改门禁、加豁免、涨基线、降断言只许亮圳本人批。
 - 只动卡文列出的文件（扩公共部件除外）；顺手整理、格式化、"以后用"的抽象一律不做；修改轮只改审卡指出的问题。
-- 过程纪律：不用 `--no-verify`、不 force-push、不改写历史；勘误不复制整卷快照（只记前一个 commit SHA）；同一步失败两次就停下报原因与判断。
+- 过程纪律：不用 `--no-verify`，例外：本机空闲内存不足跑不了提交钩子时可用，提交说明写『本机检查上云：亮圳 11-29 02:33』，闸门以云上为准；不 force-push、不改写历史；勘误不复制整卷快照（只记前一个 commit SHA）；同一步失败两次先亲读证据查根因（文件:行），再停下报原因与判断。仓库只在 F 盘，不碰 C 盘与全局设置、PATH、钩子；不用 Fable。
 - 亮圳 11:32 三个担心（11-29）：静态检查不许靠搬文件过关；E2E 不许靠调数值假绿；出问题不许再加护栏。亮圳 02:32：只删和修，不新增流程、门禁脚本、审查环节、豁免，凡加必等量删。
 
 ## 三、角色与模型（亮圳原话：『能不能日常用sonnet。我有claude ultra，额度够用，deepseek会额外花钱』，出处 2026-11-25 18:19，李白核 msg_210a029f02f4）
 - **主会话**只调度不写码：按完整可验证结果拆卡（约 150–800 行、3–10 个同域文件，不拆碎卡）、派卡、解冲突、亲读 diff 对照原则审、开 PR 合入。
-- **靠实时额度选档**（选档依据写进派卡.md）：常态档 Sonnet 写、Haiku 出题、Opus（medium）审，均为 Orca 可见会话；规格写死的成批机械部分可交 DeepSeek。降级档 DeepSeek（只许 `deepseek-flash`，严禁 `v4-pro`）经 `tools/dispatch/dispatch.mjs` 写，Haiku 出题，Sonnet 或 Gemini 审。Gemini 每天一次全库审核优先。
+- **靠实时额度选档**（选档依据写进派卡.md）：常态档 Sonnet 写、Haiku 出题、Opus（medium）审，均为 Orca 可见会话；规格写死的成批机械部分可交 DeepSeek。降级档 DeepSeek（只许 `deepseek-flash`，严禁 `v4-pro`）经 `tools/dispatch/dispatch.mjs` 写，Haiku 出题，Sonnet 或 Gemini 审。Gemini 每天一次全库审核优先。日预算用完不停工，周额度真用完才停，停前先报亮圳；DeepSeek 采样温度只在 `tools/dispatch/sampling.json` 登记。
 - 走 Claude API 读 `ANTHROPIC_API_KEY`（缺时 `CLAUDE_API_KEY`），单次强制 `--max-budget-usd 0.65`；DeepSeek 不加，花费按控制台记账。
 - **三方分离**：写码、出题、审卡三方归一化模型族互异，`dispatch.mjs` 派前按 `tools/accept/card-rules.md` 的三方键核；出题方照卷文出，写码方不看不改验收目录。
 - **无免复核逃生门**：凡审卡判「必须改」，修改轮须经干净无历史上下文的 API 复核加 CI 绿。
 
 ## 四、一张卡怎么走（方案甲，李白 11-29 11:55 认可）
-- 派卡：主会话写 `docs/卡档案/<卡>/派卡.md`（谁派、模型、三方标识、依据卷:行、依赖核查、拆分理由）与 `state.json`（取值见 card-rules.md），每次推进覆盖写 phase、blocker、nextAction。派前查前提：依赖的数据行、组件、规则表在 master 上已存在；对 `tools/accept/entry-registry.json` 与 `entry-registry.d/` 核 needs 闭包，每个入口已建且生产代码有真实调用者，或明写由本卡建；前置合入提交须是写码分支基线的祖先（`git merge-base --is-ancestor`），以 origin/master 为底建树。
+- 派卡：主会话写 `docs/卡档案/<卡>/派卡.md`（谁派、模型、三方标识、依据卷:行、依赖核查、拆分理由）与 `state.json`（取值见 card-rules.md），每次推进覆盖写 phase、blocker、nextAction。派前查前提：依赖的数据行、组件、规则表在 master 上已存在；对 `tools/accept/entry-registry.json` 与 `entry-registry.d/` 核 needs 闭包，每个入口已建且生产代码有真实调用者，或明写由本卡建；前置合入提交须是写码分支基线的祖先（`git merge-base --is-ancestor`），以 origin/master 为底建树；排期注明卷、节、行，共用文件同一时段一路独占，冲突即串行。
 - 卡文顺序：本规矩全文 → 目标 2–3 句大白话 → 模块化四句（接口、数据键、替换点、唯一判据位置）→ 卷文原句（卷:行）→ 必要文件片段 → 验收命令（写 node 等价形式）。给 DeepSeek 的卡写清卷:行摘句、要改的文件:行、必须调用的公共部件、验收命令与期望。
 - 写码：在写码分支实现，交 `开发.md` 与 `反思.md`；新登记只写本域分片（`world/ontology/state-owners.d/`、`tools/accept/entry-registry.d/`），不改主文件。
 - 出题：不写码的模型在同分支或出题分支单独提交 `tests/acceptance/<卡>/`，写 `出题.md`。
@@ -33,19 +33,19 @@
 - 合入：开 PR，合入说明末三行 `卡分支：<本 PR 头分支>`、`角色：合并`、`标识：<合入者>`。
 
 ## 五、合入闸门与测试
-- **合入闸门**：GitHub `master` 分支保护，唯一闸门 `.github/workflows/ci.yml`：PR job `main` 快测（干净容器 `npm ci`、tsc、pre_commit 含导出级 import_edge、L0 白名单、baseline 违例零净增、e2e 零 mock 冒烟、拔线、快测集）；job `full` 在合后与每日定时跑全量，**full 红按 master 红当天修，不许跳过或调数值过关**（李白 11-29 11:55）。
+- **合入闸门**：GitHub `master` 分支保护（PR 必经、管理员不豁免、禁强推禁删），唯一闸门 `.github/workflows/ci.yml`：PR job `main` 快测（干净容器 `npm ci`、tsc、pre_commit 含导出级 import_edge、L0 白名单、baseline 违例零净增、e2e 零 mock 冒烟、拔线、快测集）；job `full` 在合后与每日定时跑全量，**full 红按 master 红当天修，不许跳过或调数值过关**（李白 11-29 11:55）。检查代码按语法树判（别名、拼接、计算属性、解构、间接调用），不认字面文字，动态下标即报待人审；acorn 只许 tools/accept 用。
 - **必须接真实玩家入口**：新导出入口在 `server-plugin/index.mjs` 可达依赖图内至少有 1 处非测试调用者；`tests/e2e/vertical-slice-smoke.test.mjs` 从真实 `index.mjs#init` 走通开局到存读档 `saveDigest` 逐字节一致，严禁 mock 顶替。
 - 旧零件从 `legacy-server` 历史仓搬回须一次全过：分层归属、tsc 零错、零私有缓存、基线违例 0、真实生产消费者可达、干净容器单测绿，否则重写。
-- **运行位置**（亮圳原话：『立刻掐掉，让主会话以后全量都去云上跑』，出处 李白转 2026-11-27 23:28）：本机只许跑单个测试文件或小范围针对性测试，看空闲内存放行（放行前跑 `本机放行检查.ps1`，须留 ≥10GB 空闲，低于 6GB 停最新那个）；全量一律上云，卡进行中推 `ci-run/<卡>-<n>` 手动触发 `cloud-test` 只出报告，合入闸门仍是 `.github/workflows/ci.yml`；推进世界长测与九省性能基准走腾讯云 `dnd-runner`（经 `tools/cloud/`）。
+- **运行位置**（亮圳原话：『立刻掐掉，让主会话以后全量都去云上跑』，出处 李白转 2026-11-27 23:28）：本机只许跑单个测试文件或小范围针对性测试，看空闲内存放行（放行前跑 `本机放行检查.ps1`，须留 ≥10GB 空闲，低于 6GB 停最新那个）；全量一律上云，卡进行中推 `ci-run/<卡>-<n>` 手动触发 `cloud-test` 只出报告，合入闸门仍是 `.github/workflows/ci.yml`；推进世界长测与九省性能基准走腾讯云 `dnd-runner`（经 `tools/cloud/`，开关机找李白、不找亮圳）。
 
 ## 六、审批、花费、安全与联系
-- **审批闸门**：删文件/云资源、充值、拓权、放宽硬规则须先报亮圳同意（例外 K1126-WTDEL：合入 master 后的临时工作树核净可删，只删目录不删分支，删后报李白；其他删除仍须亮圳点头）；常规操作与技术决策李白自定，交李白裁定须写清理由、备选、代价，涉及交付范围、玩法、世界方向的标「产品拍板」转亮圳。
+- **审批闸门**：删文件/云资源、充值、拓权、放宽硬规则须先报亮圳同意（例外 K1126-WTDEL，亮圳 11-26：合入 master 后的临时工作树核净可删，只删目录不删分支，删后报李白；其他删除仍须亮圳点头）；常规操作与技术决策李白自定，交李白裁定须写清理由、备选、代价，涉及交付范围、玩法、世界方向的标「产品拍板」转亮圳；挡不住能玩的小默认值不问亮圳，主会话定后一句话告诉他。
 - **花费**不设单项停线，按省钱原则做并如实记账（亮圳 11-25 12:31，msg_81259953138a）。
 - **安全与原创**：不打印、不提交任何密钥与 webhook 地址，不读 `SillyTavern/data/*/secrets.json`；不复制《再生勇士》正文/人名/地名/组织名/情节（`world/i18n/blocklist.zh.json` 拦截）；未成年 NPC 不进恋爱或亲密情节。
 - **找李白**：写在自己回复里，或用 `orca orchestration send/reply`；只报三类：合入（含 PR/CI 链接）、卡住（冲突文件:行 + 两种备选与代价）、花费/云机/审批闸门。
 
 ## 七、启动、交接与单一真相源
 - 启动、压缩或换班后只读：`docs/产品原则.md`、本文件、`docs/状态快照.generated.md`（`node tools/gen-status-snapshot.mjs` 本地生成，不入库），再看 `orca worktree ps` 与在途卡 `state.json`。
-- **主会话换班**（亮圳原话：『换班是我定的，照做』，出处 李白转 msg_d0e590ac17f8）：每合 3–5 张卡、或每天一次、或自动压缩两次以上，在空档换新主会话；不留未落盘状态；总台邮箱用 Orca 持久 run（`orca orchestration run-create` 建，`run-use --id <run>` 接管）。
+- **主会话换班**（亮圳原话：『换班是我定的，照做』，出处 李白转 msg_d0e590ac17f8）：每合 3–5 张卡、或每天一次、或自动压缩两次以上，在空档换新主会话；不留未落盘状态；总台邮箱用 Orca 持久 run（`orca orchestration run-create` 建，`run-use --id <run>` 接管）；会话标签「主会话N｜起止时间｜在岗/已交班」；兜底巡查两小时一次。
 - 单一真相源：北极星 `docs/产品原则.md`；规矩本文件（机读键只在 `tools/accept/card-rules.md`）；生效裁定 `docs/审查/现行有效裁定.json`（只收领域/产品裁定，废止即删）；契约与入口 `world/ontology/contracts.json`、`tools/accept/entry-registry.json`（与 `world/ontology/state-owners.json`、`state-owners.d/`、`entry-registry.d/` 合并读）；现行设计 `docs/统一底层设计/`、`docs/世界设计/`。
 - `archive/` 为物理隔离历史仓：严禁生产代码与现行文档引用，严禁往其中旧回报、旧状态、版本快照、草稿目录回写文件。

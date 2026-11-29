@@ -28,48 +28,6 @@
       "supersedes": []
     },
     {
-      "id": "修改轮不加新设计",
-      "summary": "修改轮只改审卡指出的问题，不加新设计。（只保留旧条这半句；「每卷最多审两轮」「两轮后主会话亲读免复核」已由现行 CLAUDE.md 第 3 节「无免复核逃生门」作废）",
-      "source": "原出处已归档（见提交 065d20d5d 的 CLAUDE.md:58）",
-      "status": "active",
-      "decidedBy": "李白",
-      "supersedes": ["每卷最多审两轮"]
-    },
-    {
-      "id": "失败两次查根因",
-      "summary": "同一步失败两次，先亲读证据查根因（文件:行），再定方向。",
-      "source": "原出处已归档（见提交 065d20d5d 的 CLAUDE.md:59）",
-      "status": "active",
-      "decidedBy": "李白",
-      "supersedes": []
-    },
-    {
-      "id": "普通测试优先",
-      "summary": "能用普通测试守的写进卡自己的测试并测试先行；只有跨文件静态才做门禁条目；不为测试造东西。",
-      "source": "原出处已归档（见提交 065d20d5d 的 CLAUDE.md:37）",
-      "status": "active",
-      "decidedBy": "李白",
-      "supersedes": []
-    },
-    {
-      "id": "排期注明卷节行",
-      "summary": "排期注明卷、节、行；共用文件同一时段一路独占，冲突即串行。",
-      "source": "原出处已归档（见提交 065d20d5d 的 CLAUDE.md:38）",
-      "status": "active",
-      "decidedBy": "李白",
-      "supersedes": []
-    },
-    {
-      "id": "环境-F盘不用Fable",
-      "summary": "仓库只在 F 盘；不碰 C 盘与全局设置、PATH、钩子；不用 Fable。",
-      "source": "原出处已归档（见提交 065d20d5d 的 CLAUDE.md:45）",
-      "status": "active",
-      "decidedBy": "亮圳",
-      "quote": "额度花不起",
-      "quoteSource": "原出处已归档（见提交 09d8ae57c 的 docs/审查/李白裁定-1117.md:1427）（亮圳 11-19 22:0x 伦敦，李白转）",
-      "supersedes": []
-    },
-    {
       "id": "Q-6",
       "summary": "ln 只留卷二 :1380 一份，卷二十七 :620 改成引用卷二；两处精度或定义域要求不一致时取更严的写进卷二。",
       "source": "原出处已归档（见提交 09d8ae57c 的 docs/审查/李白裁定-1117.md:1729）",
@@ -100,38 +58,6 @@
       "status": "active",
       "decidedBy": "李白",
       "supersedes": []
-    },
-    {
-      "id": "Q-13",
-      "summary": "Claude 每日预算用完不是停工理由；只有周额度真用完才停，停前先报亮圳；引用亮圳的规矩必须能指出原话出处。",
-      "source": "原出处已归档（见提交 09d8ae57c 的 docs/审查/李白裁定-1117.md:1735）",
-      "status": "active",
-      "decidedBy": "李白",
-      "supersedes": ["周额度80%封顶旧口径"]
-    },
-    {
-      "id": "Q-19",
-      "summary": "DeepSeek 写码、写测试、审查类调用 temperature 0.0；温度做成按用途分档的可配置参数。",
-      "source": "原出处已归档（见提交 09d8ae57c 的 docs/审查/李白裁定-1117.md:1741）",
-      "status": "active",
-      "decidedBy": "李白/主会话自定",
-      "supersedes": []
-    },
-    {
-      "id": "Z-4",
-      "summary": "任何检查代码不许靠认字面文字来判，按语法树判别名、拼接字符串、计算属性名、解构、间接调用；运行期才知道的动态下标出现即报、待人审；acorn 只许 tools/accept 用。",
-      "source": "原出处已归档（见提交 09d8ae57c 的 docs/审查/李白裁定-1117.md:1780）",
-      "status": "active",
-      "decidedBy": "李白",
-      "supersedes": ["Z-3"]
-    },
-    {
-      "id": "Z-6",
-      "summary": "腾讯云 dnd-runner 开机由李白负责、不找亮圳；主会话先做完本机部分，按闸门规矩让两名非实现者审同一哈希并批准后发通知「可开机」附哈希；跑完取回结果、填好验收后再通知关机。",
-      "source": "原出处已归档（见提交 09d8ae57c 的 docs/审查/李白裁定-1117.md:1784）",
-      "status": "active",
-      "decidedBy": "李白",
-      "supersedes": ["云机开机-1123-2123", "云机开机-1123-2125"]
     },
     {
       "id": "M-5",
@@ -633,60 +559,6 @@
       "decidedBy": "亮圳",
       "quote": "P3 交付口径：同意 Gemini 建议，11-30 交最小可玩版（新 L0 极简骨架 + CI 保护 + 零 mock 最小闭环 + 浏览器能点开试玩），其余放 12 月。5 处卷文行分级按 Gemini 建议落地。",
       "quoteSource": "李白转亮圳 Orca 消息 msg_c0a2336a0923（2026-11-25 01:59 伦敦，「P3亮圳已拍板」）",
-      "supersedes": []
-    },
-    {
-      "id": "K1125-PUBLIC",
-      "summary": "历史改写抹掉云机 IP 与个人邮箱后仓库公开，并开 master 分支保护（PR + ci.yml 主 job 绿、管理员不豁免、禁强推禁删）；接受旧提交仍可按旧 SHA 取到的风险。",
-      "source": "docs/PLAN.md:26",
-      "status": "active",
-      "decidedBy": "亮圳",
-      "quote": "ok",
-      "quoteSource": "李白转亮圳 Orca 消息 msg_458d5ee802f3（2026-11-25 15:22 伦敦，回应「现在公开问题不大，你点头我就让主会话公开、装保护」）；改写历史授权见 msg_ea74cc733c66（13:58）",
-      "supersedes": []
-    },
-    {
-      "id": "K1126-WTDEL",
-      "summary": "合入 master 后的临时工作树核净可删，只删目录不删分支；其他删除仍须亮圳点头。",
-      "source": "docs/卡档案/chore-s2-gov/开发.md:6",
-      "status": "active",
-      "decidedBy": "亮圳",
-      "quote": "",
-      "quoteKind": "转述",
-      "quoteSource": "亮圳 2026-11-26 12:13 伦敦，消息号 t1017s4613（李白 11-27 18:45 回复转述，主会话转 msg_13c5c67e7be8；仓库内无原话）",
-      "supersedes": []
-    },
-    {
-      "id": "K1126-DEFAULTS",
-      "summary": "挡不住「能玩」的小默认值不问亮圳，按主会话建议定，事后一句话告诉他。",
-      "source": "docs/卡档案/chore-s2-gov/开发.md:7",
-      "status": "active",
-      "decidedBy": "亮圳",
-      "quote": "",
-      "quoteKind": "转述",
-      "quoteSource": "亮圳 2026-11-26 19:24 伦敦，消息号 t1029u（李白 11-27 18:45 回复转述，主会话转 msg_13c5c67e7be8；仓库内无原话）",
-      "supersedes": []
-    },
-    {
-      "id": "K1126-PATROL",
-      "summary": "同意兜底巡查两小时一次。",
-      "source": "docs/卡档案/chore-s2-gov/开发.md:8",
-      "status": "active",
-      "decidedBy": "亮圳",
-      "quote": "",
-      "quoteKind": "转述",
-      "quoteSource": "亮圳 2026-11-26 21:25 伦敦，无消息号（李白 11-27 18:45 回复转述，主会话转 msg_13c5c67e7be8；仓库内无原话）",
-      "supersedes": []
-    },
-    {
-      "id": "K1126-LABEL",
-      "summary": "Orca 会话标签按「主会话N｜起止时间｜在岗/已交班」命名。",
-      "source": "docs/卡档案/chore-s2-gov/开发.md:9",
-      "status": "active",
-      "decidedBy": "亮圳",
-      "quote": "",
-      "quoteKind": "转述",
-      "quoteSource": "亮圳 2026-11-26，无消息号、无时刻（李白 11-27 18:45 回复转述，主会话转 msg_13c5c67e7be8；仓库内无原话）",
       "supersedes": []
     },
     {
