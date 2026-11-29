@@ -103,7 +103,7 @@ function dispatchRules() {
 // 族表与「三方标识」解析都复用 lib/model-family.mjs（不另写一份）。
 export function checkRoleModel(archiveText, role, model) {
   const rules = dispatchRules();
-  if (rules.error) return [`派活卡头规矩解析失败：${rules.error}`];
+  if (rules.error) return [`card-rules.md 三方键解析失败：${rules.error}`];
   if (!rules.party.roles.includes(role)) return [`--role「${role}」不在规矩登记的三方角色里（${rules.party.roles.join('/')}）`];
   const [file] = rules.party.section.split('/');
   const parsed = partyModelFamilies(rules, (f) => (f === file ? archiveText : null));
@@ -251,9 +251,9 @@ export function main(argv) {
   }
   let header;
   try {
-    header = gitOut(opts.wd, ['show', 'origin/master:docs/派活卡头规矩.md']);
+    header = gitOut(opts.wd, ['show', 'origin/master:CLAUDE.md']);
   } catch {
-    process.stderr.write('派活卡头规矩取不到（origin/master:docs/派活卡头规矩.md）\n');
+    process.stderr.write('规矩取不到（origin/master:CLAUDE.md）\n');
     return 2;
   }
   let card;

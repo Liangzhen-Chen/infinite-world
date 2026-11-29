@@ -1,0 +1,43 @@
+{
+  "card": "chore-slim-1b-c",
+  "phase": "dispatched",
+  "updatedAt": "2026-11-29T14:13:25.466Z",
+  "branches": {
+    "code": "chore/slim-1b-c",
+    "test": "test/slim-1b-c",
+    "pr": "test/slim-1b-c"
+  },
+  "pr": null,
+  "parties": {
+    "code": {
+      "family": "claude-sonnet",
+      "model": "claude-sonnet-5-5",
+      "receipt": null,
+      "orca": {
+        "worktree": "F:/dnd-worktrees/dnd/sl1bc",
+        "session": null,
+        "commits": []
+      },
+      "costUsd": null
+    },
+    "test": {
+      "family": "claude-haiku",
+      "model": "claude-haiku-5-5",
+      "receipt": null,
+      "orca": {
+        "worktree": "F:/dnd-worktrees/dnd/ts-sl1bc",
+        "session": null,
+        "commits": []
+      },
+      "costUsd": null
+    },
+    "review": []
+  },
+  "ci": {
+    "status": null,
+    "runUrl": null
+  },
+  "failCount": 0,
+  "blocker": null,
+  "nextAction": "写码与出题并行；写码交卷后主会话读 diff，通知出题合入，再派 Opus 审卡"
+}

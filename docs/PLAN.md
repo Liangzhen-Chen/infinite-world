@@ -121,7 +121,7 @@
   - A1 不阻合：onPlaced→sitesOf 每次落位遍历全世界聚落组织（宜按单元分组并对已物化单元早退）；6 名住处非建筑居民无 pos 待 G4b；门②无生产调用者；转换器丢未成年标记——亲密类卡须从 birthMinute 派生年龄（红线）；出题幂等两条未真正再请求物化、扩展条只比 props、layers 7b 不核码与 2b 恒真；选来历一笔 3.0→4.4 s；P-A1-1 九省其余人口（S2-A0p）待亮圳答。
 - [x] S2-K1a 技能表、读数链与依赖图（K1 拆出）：rules/skill/{skill,prereq,table}.mjs，skillValue 唯一读法（卷十四:740 六步：生锈、同类折算、前置封顶、身体折算），seedSkills 只在 instantiatePerson 内（卷十四:502），开局按出身 startingSkills 建档（亮圳 11-28 13:15：先填白石镇本地 3 来历，取 culture_river 三条各 60），菜单 self.skills 与只读 views.skillValueOf；rules/body/work.mjs 卷四 C-7。技能记录去留 rcls_skill_record {hold, keep}。Sonnet 写、Haiku 出题、Opus 审第一轮可合，云上全量 46161351298 绿。
   - K1a 不阻合：技能行缺 attrWeights 等 always 列，K1b 卡文须补（审卡判卷文 :144 必填属分卡未建）；qualifies、skillView 无生产读者未导出随 K1b；seedSkills 空 seed 再调不报错；bodyFloor 验收无用例；forge 文化来历不在开局候选待查；bodyFloor 0.25、capabilityWeights、sband 下界暂定；出题合并为线性单父。
-- 派卡须知：卡文写「提交前跑 check-push-archive.mjs 自验通过」；派卡前核基线含全部依赖卡；建树与对比一律以 origin/master 为底。
+- 派卡须知：见 CLAUDE.md 第四节（一张卡怎么走）。
 - [x] S2-GOV 规矩一致性清理（非玩法卡）：卡头规矩压到 45 行、第五节原样迁 tools/accept/card-rules.md（readRulesAt 先新后旧、远端优先）；合并提交不免查；产品原则三.6 改指针句；裁定表删 2 加 6；PLAN 拆行；快照 git 派生已合卡（生成含 HEAD、--check 取父提交）；isolated-repo 进程被杀后残留清理。Sonnet 写、Haiku 出题、Opus 审必须改 1（反思不属实）→ API 第二轮可合 → 测试一次性对比钉到 e5cb05269 → API 第三轮可合（两轮共 1.22 美元）。
 - [x] S1-3d 开局选种族（亮圳 11-27 01:16「玩家自己挑种族」）：选来历菜单加步 0 种族槽，候选为挂 rules.chargen.playableClass（comp_playable）的物种行，槽值写 create.facts.species；删来历行 species 列与 origin.ready，54 条来历全开；旧验收 9 文件前提改写。Sonnet 写一轮、Haiku 出题、Opus 审第一轮可合（旧验收逐条核只改前提）。不阻合：person.mjs:54 注释残留 origin.ready、origin-avatar 第 1 条标题过期。PR 头 feat/s1-3d。
 
@@ -141,7 +141,6 @@
 - [x] chore/cloud-test 全量测试上云（非玩法卡；亮圳 11-27 23:28「立刻掐掉，让主会话以后全量都去云上跑」）：新 .github/workflows/cloud-test.yml 只手动触发、只读、只报告（推卡头到 ci-run/<卡>-<n> 后 gh workflow run cloud-test.yml -f ref=…），ci.yml 推送忽略 ci-run/**、PR 闸门不动；CLAUDE.md §5 运行位置改写；顺带修 master G-1 红（运行 46079982717：同一 HEAD 先生成后检查在真合并提交处必不同，G-1 改为恢复已提交快照再检查，生成器不改）。Sonnet 写、Haiku 出题、Opus 审一轮可合。不阻合：出题未断言 inputs.ref 不进 run 块、未反向断言 npm ci 不带 continue-on-error、cloud-test.test.mjs:3 注释称无 YAML 库与 package.json:28 不符；提交钩子 pre_commit 是否上云待亮圳拍板（李白 11-28 报）。
 - 长生种设想（亮圳 11-26 12:27）改动稿与独立审查已出（主会话临时目录 longevity-*.md），待 Gemini 审与亮圳拍板 P1–P7。
 - docs/问题.md 11-24 起停更，仍有效两条挪此：world/meta 未归档，见 docs/问题.md:4；卷文出处待判 5 处，见 docs/问题.md:25–:30。
-- 规矩读取过渡退路，S2-GOV Q9：card-archive.mjs readRulesAt 在 ref 上读不到 tools/accept/card-rules.md 时退回 docs/派活卡头规矩.md 第五节，留到 S2-SW 删。
 - S1-4 不阻合：holdings 模板 id 无公共读入口（kernel/dimensions.mjs rowId 私有），待开公共 templateOf 后补 self.holdings.template 与显示名；client/ CJK 字面量门禁 S29-1 未落（item_ledger 未登卷二十九），卷二十九转录卡启用；bootstrap 唯一碰宿主全局仅审卡人工核；self.accounts 去批次键后同资源多行无法区分；envelopeDropped/stale 两条提示未用；数字框非整数由服务端拒收；卷二十九 停报项记 :225 过渡。
 - 兽裔开关（李白 11-27 认可 S1-3d Q3）：allowBeastkin 与 9 条兽裔/远族来历 gate 未挪；第一个兽裔物种行入表的卡同时做「9 条 gate 置空 + 种族侧组件词条 gate 由 catalog 通用读」。
 - S1-3d 审卡核旧验收 9 个文件「只改前提、不降门槛」，逐条写明（李白 11-27）。

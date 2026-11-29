@@ -4,22 +4,6 @@
   "note": "只收至今仍生效、未被后文推翻的裁定；推翻即从本文件删除，不追加流水。K1–K4 文化尊重见世界设计与架构设计原文，不在本案卷流水内，故未收。按【重写令1124】与 rewrite-guide-1124.md 第四章 4.2 作废的旧条未收。亮圳原话更正1124 作废①②③",
   "rulings": [
     {
-      "id": "写死红线",
-      "summary": "写死是绝对红线：除世界设定外，任何系统的数值、规则、种类都放数据表、可单独替换；已有公共部件必须调用，不许另算；审卡必查，检查脚本拦新增写死。",
-      "source": "原出处已归档（见提交 065d20d5d 的 CLAUDE.md:52）",
-      "status": "active",
-      "decidedBy": "李白/主会话自定",
-      "supersedes": []
-    },
-    {
-      "id": "派生优先",
-      "summary": "派生优先，不写死；不按单个 id、文件名、卷名特判；修复落在规则层或原语层。",
-      "source": "原出处已归档（见提交 065d20d5d 的 CLAUDE.md:51）",
-      "status": "active",
-      "decidedBy": "李白",
-      "supersedes": []
-    },
-    {
       "id": "程序只读数值代号",
       "summary": "程序不读自然语言判逻辑，只读数值维度与固定代号。",
       "source": "原出处已归档（见提交 065d20d5d 的 CLAUDE.md:53）",
@@ -31,25 +15,6 @@
       "id": "账本唯一出处",
       "summary": "账本是数量唯一出处；能由账本推算的数在出报时派生，不另存。",
       "source": "原出处已归档（见提交 065d20d5d 的 CLAUDE.md:54）",
-      "status": "active",
-      "decidedBy": "李白",
-      "supersedes": []
-    },
-    {
-      "id": "不为旧存档兼容",
-      "summary": "规则只一版，只保同版确定性；不为旧存档做兼容，也不以存档兼容为由改规则。",
-      "source": "原出处已归档（见提交 065d20d5d 的 CLAUDE.md:55）",
-      "status": "active",
-      "decidedBy": "亮圳",
-      "quote": "",
-      "quoteKind": "转述",
-      "quoteSource": "原出处已归档（见提交 09d8ae57c 的 docs/审查/李白裁定-1117.md:111）（亮圳 11-17 13:38 答复，李白转述）",
-      "supersedes": ["M-6误述-改规则不强迫迁旧存档"]
-    },
-    {
-      "id": "测试期望手算",
-      "summary": "测试期望值按卷文公式手算成字面量；不改测试过关、不降门槛。",
-      "source": "原出处已归档（见提交 065d20d5d 的 CLAUDE.md:56）",
       "status": "active",
       "decidedBy": "李白",
       "supersedes": []
@@ -79,38 +44,6 @@
       "supersedes": []
     },
     {
-      "id": "技术问题自定",
-      "summary": "技术问题自己定并写「已定：…理由」；花钱、删数据、扩权限、放宽亮圳硬规则要停下报。",
-      "source": "原出处已归档（见提交 065d20d5d 的 CLAUDE.md:60）",
-      "status": "active",
-      "decidedBy": "李白",
-      "supersedes": []
-    },
-    {
-      "id": "花费如实记账",
-      "summary": "花费以控制台为准，如实记账；出错先认错、说清原因与改正。",
-      "source": "原出处已归档（见提交 065d20d5d 的 CLAUDE.md:61）",
-      "status": "active",
-      "decidedBy": "李白",
-      "supersedes": []
-    },
-    {
-      "id": "合并前亲读diff",
-      "summary": "合并前主会话亲读 diff；合入或基线变动后跑全量测试并贴命令与末行。",
-      "source": "原出处已归档（见提交 065d20d5d 的 CLAUDE.md:32）",
-      "status": "active",
-      "decidedBy": "李白",
-      "supersedes": []
-    },
-    {
-      "id": "每块先做门禁",
-      "summary": "每块开写代码前，先把本块设计规矩做成门禁自动检查并合入，在 PLAN 列「规矩→检查」对照表报李白核过才开写。",
-      "source": "原出处已归档（见提交 065d20d5d 的 CLAUDE.md:36）",
-      "status": "active",
-      "decidedBy": "李白",
-      "supersedes": []
-    },
-    {
       "id": "普通测试优先",
       "summary": "能用普通测试守的写进卡自己的测试并测试先行；只有跨文件静态才做门禁条目；不为测试造东西。",
       "source": "原出处已归档（见提交 065d20d5d 的 CLAUDE.md:37）",
@@ -135,22 +68,6 @@
       "quote": "额度花不起",
       "quoteSource": "原出处已归档（见提交 09d8ae57c 的 docs/审查/李白裁定-1117.md:1427）（亮圳 11-19 22:0x 伦敦，李白转）",
       "supersedes": []
-    },
-    {
-      "id": "提交钩子红线",
-      "summary": "提交钩子已挂，不许 --no-verify；不许 force-push、不改写历史。",
-      "source": "原出处已归档（见提交 065d20d5d 的 CLAUDE.md:46）",
-      "status": "active",
-      "decidedBy": "李白",
-      "supersedes": []
-    },
-    {
-      "id": "长测上腾讯云",
-      "summary": "推进世界的测试、块验收与守恒长测上腾讯云测试台，攒到块验收一次跑；不推进世界、几秒内的纯函数与校验器测试可本机跑。",
-      "source": "原出处已归档（见提交 065d20d5d 的 CLAUDE.md:48）",
-      "status": "active",
-      "decidedBy": "李白",
-      "supersedes": ["长测交李白Linux机开issue"]
     },
     {
       "id": "Q-6",
@@ -193,56 +110,6 @@
       "supersedes": ["周额度80%封顶旧口径"]
     },
     {
-      "id": "Q-14",
-      "summary": "每卡档案留派卡、开发、审查记录，写者写自我反思（是否合理完成、偏离逐项与理由），门禁挂提交检查，审查人抽查。9 项文字自查表已删（亮圳 11-25 20:01「自查表删掉」，李白转 msg_447993d707dd），反思.md 两小节保留（tools/accept/card-rules.md 五.3）。",
-      "source": "docs/卡档案/chore-drop-selfcheck/派卡.md:2",
-      "status": "active",
-      "decidedBy": "亮圳",
-      "quote": "接下来所有开发都要细化留档，细节到每张卡，派活、开发、审查的记录，到每一个具体的开发细节，全部留档，并要求模型写selfreflection详细注明是否合理完成，有无偏离，偏离项是否有justify。需要脚本扫描，self reflection完成才能过关。不允许自查表随便勾勾。",
-      "quoteSource": "原出处已归档（见提交 09d8ae57c 的 docs/审查/李白裁定-1117.md:1736）",
-      "supersedes": []
-    },
-    {
-      "id": "Q-15",
-      "summary": "四层门禁：派卡门禁查依赖与出处，提交门禁拦新写死、绕公共部件、重复实现，合并门禁查档案反思与审查，定时全库扫描；每层做故意违规用例证明会拦。现行四层见 tools/accept/card-rules.md 五.1；其中 9 项自查表随 Q-14 删除（亮圳 11-25 20:01「自查表删掉」，李白转 msg_447993d707dd），档案反思层保留。",
-      "source": "docs/卡档案/chore-drop-selfcheck/派卡.md:2",
-      "status": "active",
-      "decidedBy": "亮圳",
-      "quote": "多层harness强制保障",
-      "quoteSource": "原出处已归档（见提交 09d8ae57c 的 docs/审查/李白裁定-1117.md:1737）",
-      "supersedes": []
-    },
-    {
-      "id": "卡测试换人1122",
-      "summary": "写码、出测试、审卡三方分离：测试与审卡都要换成独立的第三方，不许写者自己出题自己过（细化见 Q-16、Q-17）。",
-      "source": "原出处已归档（见提交 065d20d5d 的 CLAUDE.md:33）",
-      "status": "active",
-      "decidedBy": "亮圳",
-      "quote": "他来写你来测，或者他来写找一个独立的测",
-      "quoteSource": "原出处已归档（见提交 065d20d5d 的 CLAUDE.md:33）（亮圳 11-22 19:40，李白转）",
-      "supersedes": []
-    },
-    {
-      "id": "Q-16",
-      "summary": "门禁脚本由写者写，验收测试不许写者自己出、自己跑来证明通过；每个门禁脚本交付说明入库；由与写脚本无关的独立模型另出违规样例测试，漏的改到拦住为止。",
-      "source": "原出处已归档（见提交 09d8ae57c 的 docs/审查/李白裁定-1117.md:1738）",
-      "status": "active",
-      "decidedBy": "亮圳",
-      "quote": "他来写你来测，或者他来写找一个独立的测，我发现你们这种就喜欢写一个表面测试然后自己用答案通过测试来应付我。具体到脚本测的是什么 如何测都要向我汇报。",
-      "quoteSource": "原出处已归档（见提交 09d8ae57c 的 docs/审查/李白裁定-1117.md:1738）",
-      "supersedes": []
-    },
-    {
-      "id": "Q-17",
-      "summary": "验收测试由不写码的另一个模型照设计原文（卷:行）单独出，写码方不许看、不许改；审卡方未参与写码与出题，逐项对北极星、写死、公共部件并抽查反思。",
-      "source": "原出处已归档（见提交 09d8ae57c 的 docs/审查/李白裁定-1117.md:1739）",
-      "status": "active",
-      "decidedBy": "亮圳",
-      "quote": "现在开发一张卡，测试是谁写的？谁审核的！",
-      "quoteSource": "原出处已归档（见提交 09d8ae57c 的 docs/审查/李白裁定-1117.md:1739）",
-      "supersedes": []
-    },
-    {
       "id": "Q-19",
       "summary": "DeepSeek 写码、写测试、审查类调用 temperature 0.0；温度做成按用途分档的可配置参数。",
       "source": "原出处已归档（见提交 09d8ae57c 的 docs/审查/李白裁定-1117.md:1741）",
@@ -259,45 +126,12 @@
       "supersedes": ["Z-3"]
     },
     {
-      "id": "Z-5",
-      "summary": "每张卡写码、出题、审卡须三个不同模型，不只是不同会话；出题与审卡各用与写码不同的模型。",
-      "source": "原出处已归档（见提交 09d8ae57c 的 docs/审查/李白裁定-1117.md:1782）",
-      "status": "active",
-      "decidedBy": "李白",
-      "basedOn": "卡测试换人1122",
-      "supersedes": ["Q-17-模型族口径"]
-    },
-    {
       "id": "Z-6",
       "summary": "腾讯云 dnd-runner 开机由李白负责、不找亮圳；主会话先做完本机部分，按闸门规矩让两名非实现者审同一哈希并批准后发通知「可开机」附哈希；跑完取回结果、填好验收后再通知关机。",
       "source": "原出处已归档（见提交 09d8ae57c 的 docs/审查/李白裁定-1117.md:1784）",
       "status": "active",
       "decidedBy": "李白",
       "supersedes": ["云机开机-1123-2123", "云机开机-1123-2125"]
-    },
-    {
-      "id": "M-1",
-      "summary": "所有系统与决定逻辑都不写死，做成一个模块接一个模块；以后改设计只改需要动的模块，不大批迁移。",
-      "source": "原出处已归档（见提交 09d8ae57c 的 docs/审查/李白裁定-1117.md:1794）",
-      "status": "active",
-      "decidedBy": "李白/主会话自定",
-      "supersedes": []
-    },
-    {
-      "id": "M-2",
-      "summary": "经验估计或调研后才定的做法、数值先只做一种，留好以后加种类、改做法的位置，同材料表加一行。",
-      "source": "原出处已归档（见提交 09d8ae57c 的 docs/审查/李白裁定-1117.md:1795）",
-      "status": "active",
-      "decidedBy": "李白/主会话自定",
-      "supersedes": []
-    },
-    {
-      "id": "M-4",
-      "summary": "新开的卡都照写：模块之间接口固定；规则和参数放数据里；一个模块可单独替换。",
-      "source": "原出处已归档（见提交 09d8ae57c 的 docs/审查/李白裁定-1117.md:1798）",
-      "status": "active",
-      "decidedBy": "李白/主会话自定",
-      "supersedes": []
     },
     {
       "id": "M-5",
@@ -792,34 +626,6 @@
       "supersedes": []
     },
     {
-      "id": "P-31",
-      "summary": "查前置不只查函数在不在，还要查生产代码里有没有真实调用者。",
-      "source": "原出处已归档（见提交 09d8ae57c 的 docs/审查/李白裁定-1117.md:1717）",
-      "status": "active",
-      "decidedBy": "李白",
-      "supersedes": []
-    },
-    {
-      "id": "K1125-P1",
-      "summary": "master 开分支保护：要求 PR、要求 .github/workflows/ci.yml 全绿、禁直推与 force-push；先建好 ci.yml 并跑绿再开。",
-      "source": "docs/gemini/kickoff-1125.md:448",
-      "status": "active",
-      "decidedBy": "李白",
-      "quote": "P1 批准：master 开分支保护（要求 PR、要求 ci.yml 全绿、禁直推和 force-push）。先建好 ci.yml 并跑绿再开",
-      "quoteSource": "李白 Orca 消息 msg_d7b6d1b1b01b（2026-11-25 01:58 伦敦，「P1-P5裁定，继续落地」）",
-      "supersedes": []
-    },
-    {
-      "id": "K1125-P2",
-      "summary": "Orca 项目 dnd 的 setup 钩子改为 npm ci --prefer-offline，试建测试树验收后删测试树。",
-      "source": "docs/gemini/kickoff-1125.md:449",
-      "status": "active",
-      "decidedBy": "李白",
-      "quote": "P2 批准：Orca dnd 的 setup 改为 npm ci --prefer-offline，按 L-03 试建测试树验收后删测试树。",
-      "quoteSource": "李白 Orca 消息 msg_d7b6d1b1b01b（2026-11-25 01:58 伦敦）",
-      "supersedes": []
-    },
-    {
       "id": "K1125-P3",
       "summary": "5 处待判卷文行按 literature/design_spec 分级落地。部分取代：交付口径半句（11-30 交最小可玩版）已被亮圳 11-26 19:33「MVP 改为阶段2收尾」、11-27 19:15「一个镇子下面几个村子」原话取代（见 K1126-MVP、K1127-MVPTOWN），分级半句仍有效。",
       "source": "docs/gemini/kickoff-1125.md:450",
@@ -830,57 +636,6 @@
       "supersedes": []
     },
     {
-      "id": "K1125-P5",
-      "summary": "确认 deepseek 分支没有 master 以外的提交后，删 deepseek 工作树与本地分支（实查时二者已不存在）。",
-      "source": "docs/gemini/kickoff-1125.md:452",
-      "status": "active",
-      "decidedBy": "李白",
-      "quote": "P5 批准：先确认 deepseek 分支没有 master 以外的提交，再删 deepseek 工作树和本地分支。",
-      "quoteSource": "李白 Orca 消息 msg_d7b6d1b1b01b（2026-11-25 01:58 伦敦）",
-      "supersedes": []
-    },
-    {
-      "id": "K1125-ESC",
-      "summary": "交李白裁定的事须先写清理由、备选、代价；李白只裁纯技术问题，凡涉及交付范围、玩法、世界方向的标「产品拍板」由李白转亮圳。",
-      "source": "docs/gemini/kickoff-1125.md:437",
-      "status": "active",
-      "decidedBy": "亮圳",
-      "quote": "以后交给李白裁定的事，必须先写清理由（为什么这么做、备选是什么、代价），李白只裁纯技术问题；凡涉及交付范围、玩法、世界方向的，直接标「产品拍板」由李白转亮圳。",
-      "quoteSource": "李白转亮圳 Orca 消息 msg_f710e4cde55e（2026-11-25 01:58 伦敦，「撤回P3，裁定规矩」）",
-      "supersedes": []
-    },
-    {
-      "id": "K1125-HANDOVER",
-      "summary": "主会话换班：每合 3–5 张卡、或每天一次、或自动压缩两次以上，在空档换新主会话接班；新会话只读 3 份薄文件加在途卡 state.json；每张在途卡强制落盘 state.json；Orca 持久 run 作总台邮箱（run-create / run-use / --to run:<id>）。",
-      "source": "CLAUDE.md:7",
-      "status": "active",
-      "decidedBy": "亮圳",
-      "quote": "换班是我定的，照做",
-      "quoteSource": "亮圳 2026-11-25 20:24 伦敦在李白问题卡上确认，李白转 msg_d0e590ac17f8；细则 docs/gemini/collab-eval-1125.md 4.5 节（origin/antigravity 204ea98ec）",
-      "supersedes": []
-    },
-    {
-      "id": "K1125-NONOTIFY",
-      "summary": "主会话不再用 notify.py 给李白发信（其发往的旧提醒入口已停用，由 Orca 插件状态通知代替）；找李白写在会话回复里或用 orca orchestration 发；failed/ 旧消息不重发。",
-      "source": "CLAUDE.md:36",
-      "status": "active",
-      "decidedBy": "李白",
-      "quote": "以后主会话不要再用 notify.py 给李白发信。要找李白，就把话写在你自己的会话回复里（李白会读你的原话），或者用 Orca orchestration 发。",
-      "quoteSource": "李白技术裁定 Orca 消息 msg_d0e590ac17f8（2026-11-25 20:2x 伦敦）",
-      "supersedes": []
-    },
-    {
-      "id": "K1125-QUOTA",
-      "summary": "靠实时可用额度派活：会员额度充足时 Sonnet 写、Haiku 出题、Opus（medium）审，Gemini 每日全库审核并可选分审 1–2 张关键卡；额度不足时 DeepSeek 作写码主力，DeepSeek 卡由 Sonnet/Gemini 审。取代 15:48 版审卡口径。",
-      "source": "CLAUDE.md:19",
-      "status": "active",
-      "decidedBy": "亮圳",
-      "quote": "没问题，并且现在就改，要告诉主会话靠额度派活，额度不够就ds主力。",
-      "quoteSource": "亮圳 2026-11-25 18:19 伦敦，antigravity 会话 58aa8e3f 原话，李白核（msg_210a029f02f4）；方案 docs/gemini/collab-eval-1125.md",
-      "supersedes": ["裁定1124b（已删，原文可从 git 6413e8a47 追回：会员额度只给主会话调度，写卡、审卡、测试分析一律走 claude -p 与 DeepSeek API，单项超 5 元先停报）"],
-      "supersedesBasis": "亮圳 11-25 12:31 伦敦否定超5元先问；11-25 13:31、15:26 重申用会员额度（李白 msg 转述）"
-    },
-    {
       "id": "K1125-PUBLIC",
       "summary": "历史改写抹掉云机 IP 与个人邮箱后仓库公开，并开 master 分支保护（PR + ci.yml 主 job 绿、管理员不豁免、禁强推禁删）；接受旧提交仍可按旧 SHA 取到的风险。",
       "source": "docs/PLAN.md:26",
@@ -889,27 +644,6 @@
       "quote": "ok",
       "quoteSource": "李白转亮圳 Orca 消息 msg_458d5ee802f3（2026-11-25 15:22 伦敦，回应「现在公开问题不大，你点头我就让主会话公开、装保护」）；改写历史授权见 msg_ea74cc733c66（13:58）",
       "supersedes": []
-    },
-    {
-      "id": "K1125-EVID",
-      "summary": "出题.md「依据」的合格出处除卷文行外，也认已入 master 的 docs/gemini 设计文件行（派活卡头规矩第五节「证据 设计文件行」）。",
-      "source": "tools/accept/card-rules.md:60",
-      "status": "active",
-      "decidedBy": "亮圳",
-      "quote": "我同意。第二个也没问题。",
-      "quoteSource": "李白转亮圳 Orca 消息 msg_81259953138a（2026-11-25 12:31 伦敦，「亮圳拍板：两件放行」）",
-      "supersedes": []
-    },
-    {
-      "id": "K1125-COST",
-      "summary": "花费不设单项 5 元停线（亮圳说从没定过「单项超5元必须问他」），按省钱原则做并记账；新骨架卡第二轮花费放行。",
-      "source": "CLAUDE.md:34",
-      "status": "active",
-      "decidedBy": "亮圳",
-      "quote": "我同意。第二个也没问题。",
-      "quoteSource": "李白转亮圳 Orca 消息 msg_81259953138a（2026-11-25 12:31 伦敦）",
-      "supersedes": ["裁定1124b（已删，原文可从 git 6413e8a47 追回：会员额度只给主会话调度，写卡、审卡、测试分析一律走 claude -p 与 DeepSeek API，单项超 5 元先停报）", "审批闸门5元-1109（已删，原文可从 git 6413e8a47 追回：单项花费超 5 元先停下报亮圳同意，5 元以内由李白自定）"],
-      "supersedesBasis": "亮圳 11-25 12:31 伦敦否定超5元先问；11-25 13:31、15:26 重申用会员额度（李白 msg 转述）"
     },
     {
       "id": "K1126-WTDEL",
@@ -1091,16 +825,6 @@
       "decidedBy": "李白",
       "quote": "收费由持有者定价、法律管上限、TP2 排在 S2-R1 之后，这几条技术安排也同意。照计划推进：S2-GOV 合入后开 TP1，在途不超过两张。",
       "quoteSource": "李白 2026-11-27 19:48 伦敦回主会话（F:/dnd-tmp/libai-reply-1948.txt，不入库）",
-      "supersedes": []
-    },
-    {
-      "id": "K1127-CLOUD",
-      "summary": "全量测试与 pre_commit 全套一律上云；本机只跑单个测试文件，同一时刻只一个 node 测试进程。",
-      "source": "CLAUDE.md:33",
-      "status": "active",
-      "decidedBy": "亮圳",
-      "quote": "立刻掐掉，让主会话以后全量都去云上跑",
-      "quoteSource": "亮圳 2026-11-27 23:28，李白转（CLAUDE.md §5 运行位置条）",
       "supersedes": []
     }
   ]
