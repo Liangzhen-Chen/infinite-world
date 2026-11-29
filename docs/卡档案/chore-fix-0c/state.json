@@ -1,11 +1,11 @@
 {
   "card": "chore-fix-0c",
   "phase": "pr",
-  "updatedAt": "2026-11-29T04:00:00.000Z",
+  "updatedAt": "2026-11-29T05:05:00.000Z",
   "branches": {
     "code": "chore/fix-0c",
     "test": "test/fix-0c",
-    "pr": "test/fix-0c"
+    "pr": "chore/fix-0c"
   },
   "pr": null,
   "parties": {
@@ -36,7 +36,11 @@
         "session": "ctx_732c9d1c58d5",
         "commits": [
           "d3e8c0d4a",
-          "38e42a700"
+          "38e42a700",
+          "b91f5a433",
+          "47e0d2dc1",
+          "87d86f888",
+          "81267bee2"
         ]
       },
       "costUsd": null
@@ -58,10 +62,10 @@
     ]
   },
   "ci": {
-    "status": "pending",
-    "runUrl": "https://github.com/Liangzhen-Chen/infinite-world/actions/runs/46217184073"
+    "status": "success",
+    "runUrl": "https://github.com/Liangzhen-Chen/infinite-world/actions/runs/46222001838"
   },
   "failCount": 0,
   "blocker": null,
-  "nextAction": "云上合并终验全绿后由 test/fix-0c 开 PR（开前重生成并提交状态快照：0A 未合时 master 仍核 --check），CI main 绿即合（合入说明三行 卡分支：test/fix-0c、角色：合并、标识：main-session-opus55）"
+  "nextAction": "PR chore/fix-0c→master（头分支推的是 test/fix-0c 内容；0A 未合，旧 CI 按头分支名找档案）CI main 绿即合，合入说明三行 卡分支：chore/fix-0c、角色：合并、标识：main-session-opus55"
 }
