@@ -1,7 +1,7 @@
 {
   "card": "chore-slim-1b-a",
-  "phase": "dispatched",
-  "updatedAt": "2026-11-29T12:05:17.096Z",
+  "phase": "pr",
+  "updatedAt": "2026-11-29T13:15:57.337Z",
   "branches": {
     "code": "chore/slim-1b-a",
     "test": "test/slim-1b-a",
@@ -15,8 +15,10 @@
       "receipt": null,
       "orca": {
         "worktree": "F:/dnd-worktrees/dnd/sl1ba",
-        "session": null,
-        "commits": []
+        "session": "ctx_60d670440bf9",
+        "commits": [
+          "9fc46c42b"
+        ]
       },
       "costUsd": null
     },
@@ -26,18 +28,42 @@
       "receipt": null,
       "orca": {
         "worktree": "F:/dnd-worktrees/dnd/ts-sl1ba",
-        "session": null,
-        "commits": []
+        "session": "ctx_f1d4bb63bac3",
+        "commits": [
+          "3eafdfa80",
+          "0b17d8b4c"
+        ]
       },
       "costUsd": null
     },
-    "review": []
+    "review": [
+      {
+        "family": "claude-opus",
+        "model": "claude-opus-5-5",
+        "receipt": null,
+        "orca": {
+          "worktree": "F:/dnd-worktrees/dnd/ts-sl1ba",
+          "session": "ctx_df5da7c42acc",
+          "commits": [
+            "f426adbf4"
+          ]
+        },
+        "costUsd": null
+      },
+      {
+        "family": "claude-opus",
+        "model": "claude-opus-5-5",
+        "receipt": "docs/卡档案/chore-slim-1b-a/收据/审卡-001.json",
+        "orca": null,
+        "costUsd": 0.4167884
+      }
+    ]
   },
   "ci": {
-    "status": null,
-    "runUrl": null
+    "status": "pending",
+    "runUrl": "https://github.com/Liangzhen-Chen/infinite-world/actions/runs/46266376887"
   },
-  "failCount": 0,
+  "failCount": 1,
   "blocker": null,
-  "nextAction": "写码与出题并行；写码交卷后主会话读 diff 并看云上，通知出题合入，再派 Opus 审卡"
+  "nextAction": "云上 46266376887 绿后写码树 ff 到 test/slim-1b-a，推送开 PR；合入说明三行；合后派 SLIM-1B-C"
 }
