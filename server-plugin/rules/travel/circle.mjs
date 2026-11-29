@@ -5,7 +5,7 @@
 // 不合法视为不存在、回退上一级（Q7 甲）。有无法阵的判据只在 runOpeningCircles 读规矩 buildRX。
 // 规则层不写规矩、组织、地点、建筑、设施代号；没有「已解锁、可传送」一类状态字段（卷十五 A15-15.1 :1086），法阵只是一条持有边。
 import { KernelError } from '../../kernel/errors.mjs';
-import { dim } from '../../kernel/dimensions.mjs';
+import { dim, dimOrNull } from '../../kernel/dimensions.mjs';
 import { evaluateRX } from '../../kernel/rx.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { rxScopeOf, compileRuleRX } from '../load/rx-compile.mjs';
@@ -33,7 +33,6 @@ const TERMS_TIER = 'circleTier';
 // buildRX 的命名空间（world/ontology/state-owners.d/travel.json rxNamespaces）：户数、公库、档行字段、规矩行字段。
 const NS = Object.freeze({ houses: 'site.houses', funds: 'org.funds', tier: 'tier', rule: 'rule' });
 const NS_SEP = '.';
-const UNKNOWN_READ = 'E-DIM-UNKNOWN-READ';
 
 /** rules.circle 的一个键。 @param {CircleEngine} engine @param {string} key */
 const circleRule = (engine, key) => ruleValue(engine.docData, CIRCLE, key);
@@ -77,10 +76,8 @@ export function circleRuleOf(engine, state, orgId) {
 
 /** 地点的用途（intendedType）；没写为 null。 @param {CircleEngine} engine @param {object} state @param {string} id @returns {unknown} */
 function intendedTypeOf(engine, state, id) {
-  try { return dim(engine, state, engine.bake.placeTree.kind, id, DIM.intendedType).value; } catch (e) {
-    if (e instanceof KernelError && e.code === UNKNOWN_READ) return null;
-    throw e;
-  }
+  const fact = dimOrNull(engine, state, engine.bake.placeTree.kind, id, DIM.intendedType);
+  return fact === null ? null : fact.value;
 }
 
 /** 组织公库缺省分区里该资源的余额合计（账本 accountsOf）。 @param {CircleEngine} engine @param {object} state @param {string} orgId @param {unknown} resource @returns {number} */

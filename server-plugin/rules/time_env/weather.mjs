@@ -5,7 +5,7 @@
 // 降水相态、气温、积雪、现象、干预、地点一级覆盖不在本卡（主会话 Q7）。
 
 import { KernelError } from '../../kernel/errors.mjs';
-import { dim, presentEntries, lookupCurve } from '../../kernel/dimensions.mjs';
+import { dimOrNull, presentEntries, lookupCurve } from '../../kernel/dimensions.mjs';
 import { readPath } from '../../kernel/storage.mjs';
 import { evaluateRX } from '../../kernel/rx.mjs';
 import { GRAMMAR_TOKENS } from '../../kernel/handles.mjs';
@@ -30,7 +30,6 @@ const SEASON_CURVE = 'seasonCurve';
 const RULE = Object.freeze({ anchorDays: 'anchorDays', weightScale: 'weightScale', persistBase: 'persistBase' });
 // weightRX 的两个命名空间读数（state-owners rxNamespaces；卷二十 §2.5 :276）。
 const NS = Object.freeze({ phase: 'env.solarPhase', curve: 'env.seasonCurve' });
-const UNKNOWN_READ = 'E-DIM-UNKNOWN-READ';
 const REF_MISSING = 'E-DIM-REF-MISSING';
 const GAP = Object.freeze({
   commonality: 'weather_commonality', proto: 'weather_climate_proto', weightRX: 'weather_weight_rx', zero: 'weather_weights_zero',
@@ -81,10 +80,7 @@ export function compileWeather(world) {
 
 /** 单元行上的维度值；读不到（onUnknown gap）为 undefined。 @param {WeatherEngine} engine @param {TimeState} state @param {string} cell @param {string} name */
 function cellDim(engine, state, cell, name) {
-  try { return dim(engine, state, engine.bake.placeTree.kind, cell, name).value; } catch (e) {
-    if (e instanceof KernelError && e.code === UNKNOWN_READ) return undefined;
-    throw e;
-  }
+  return dimOrNull(engine, state, engine.bake.placeTree.kind, cell, name)?.value;
 }
 
 /** 单元所引气候原型的季节曲线（天气行 → 曲线）；没引或原型未建为 null。 @param {WeatherEngine} engine @param {TimeState} state @param {string} cell */

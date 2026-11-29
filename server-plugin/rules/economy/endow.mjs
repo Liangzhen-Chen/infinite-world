@@ -4,14 +4,13 @@
 // 参数全在 rules.economyLedger.endowment（来源、用途、事由、所读字段名）；不按来历 id 分支，凡带非零起始钱的出身条目同一路。
 import { KernelError } from '../../kernel/errors.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
-import { dim } from '../../kernel/dimensions.mjs';
+import { dimOrNull } from '../../kernel/dimensions.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { headerOf } from '../body/body-plan.mjs';
 import { registerInstantiator } from '../lifecycle/terminate.mjs';
 import { LEDGER, openAccount, post } from './ledger.mjs';
 
 const ENDOWMENT = 'endowment';
-const UNKNOWN_READ = 'E-DIM-UNKNOWN-READ';
 const CAPPED_DIRECT = 'E-LEDGER-CAPPED-DIRECT';
 // 窗口外的去处（主会话 Q10 甲：第 0 日后出生的个体，起始钱改由亲属 transfer，等家户与出生卡）。
 const UNBUILT_LATER_BIRTH = '卷十八家户卡与出生卡（第 0 日之后出生的个体起始钱由亲属 transfer）';
@@ -28,13 +27,9 @@ export function endowFromOrigin(engine, state, personId, tx) {
   const kind = kindOfEntity(engine, state, personId);
   const family = headerOf(engine, kind, e.originDimension).vocab;
   if (typeof family !== 'string') throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${kind}.${e.originDimension}: header must declare a ref vocab family`);
-  let origin;
-  try {
-    origin = dim(engine, state, kind, personId, e.originDimension).value;
-  } catch (err) {
-    if (err instanceof KernelError && err.code === UNKNOWN_READ) return;
-    throw err;
-  }
+  const fact = dimOrNull(engine, state, kind, personId, e.originDimension);
+  if (fact === null) return;
+  const origin = fact.value;
   if (origin === null) return;
   const entries = Object(Object(Object(Object(engine.vocab).families)[family]).entries);
   const ent = Object(Object.hasOwn(entries, origin) ? entries[origin] : undefined);

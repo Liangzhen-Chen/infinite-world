@@ -9,6 +9,7 @@ import { atan } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { keyedHex } from '../gen/sample.mjs';
 import { canonical } from '../../kernel/storage.mjs';
+import { stateMemo } from '../../kernel/memo.mjs';
 import { cellKey } from './footprint.mjs';
 import { regionCellRep, regionCellCenter } from './heightfield.mjs';
 
@@ -79,12 +80,21 @@ export function landCell(engine, state, arg) {
 function landBuilding(engine, state, place, seedKey, cells) {
   let best = null;
   let bestHash = '';
-  for (const c of cells) {
-    if (zoneAt(engine, state, c) !== place) continue;
+  for (const c of ownCells(engine, state, place, cells)) {
     const h = keyedHex(engine, seedKey, String(cellKey(c)));
     if (best === null || h < bestHash) { best = c; bestHash = h; }
   }
   return best;
+}
+
+// 建筑足迹里 zoneAt 恰为该建筑的细格（FIX-0C 开局性能）：zoneAt 只读烘焙层（足迹、区域、包含树），与状态无关，同一建筑每落一人都重算全部格即开局热点；
+// 按建筑经 stateMemo 挂在烘焙层对象上记一次（烘焙层只读、不经内核写，依赖键代号恒定；可丢弃重建，不进 saveDigest），格序照足迹原序。
+const OWN_CELLS_MEMO = 'rules/place/zone.mjs#ownCells';
+const OWN_CELLS_INPUTS = Object.freeze([Object.freeze(['footprints'])]);
+
+/** @param {ZoneEngine} engine @param {object} state @param {string} place @param {readonly Pos[]} cells @returns {readonly Pos[]} */
+function ownCells(engine, state, place, cells) {
+  return stateMemo(engine.bake, undefined, [OWN_CELLS_MEMO, place], () => Object.freeze(cells.filter((c) => zoneAt(engine, state, c) === place)), OWN_CELLS_INPUTS);
 }
 
 /**
