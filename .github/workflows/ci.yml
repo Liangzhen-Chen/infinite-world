@@ -1,6 +1,6 @@
 # 远端 CI（docs/gemini/kickoff-1125.md:476 L-05）：干净 Linux 容器跑类型检查、门禁与单测。
 # 分层（SLIM-1B-A）：PR 上只跑 job main（快测，合入闸门，分支保护必需检查名，不改名）；
-# 合入 master 后与每日定时跑 job full（全量 test:all，只出结论，不是 PR 必需检查）。
+# 合入 master 后与每日定时跑 job full（全量 test:all 同范围，计时测试先串行，只出结论，不是 PR 必需检查）。
 # L-18 零 mock 端到端烟测与拔线门禁在两个 job 里都必过。
 name: CI
 
@@ -10,6 +10,15 @@ on:
   pull_request:
   schedule:
     - cron: '0 18 * * *'
+
+# 断言耗时上限的计时测试（main 与 full 共用这一份）：单独一步串行跑，不与其他测试抢 CPU（PR #66 run 46268263321、本卡 run 46279634484 并发跑误红；李白裁甲：线不动，只串行）。
+env:
+  TIMING_TESTS: |
+    tests/kernel/fix-0c-opening-perf.test.mjs
+    tests/kernel/s1-2a-opening.test.mjs
+    tests/acceptance/chore-fix-0c/timing.test.mjs
+    tests/acceptance/feat-s1-2a/opening-bake.test.mjs
+    tests/acceptance/feat-s1-4/host-route.test.mjs
 
 jobs:
   main:
@@ -29,10 +38,6 @@ jobs:
         tests/acceptance/chore-new-skeleton/skeleton.test.mjs
         tests/acceptance/chore-hygiene-fixes/hygiene.test.mjs
         tests/acceptance/chore-gate-seal-c/seal-c.test.mjs
-      # 断言耗时上限的计时测试：单独一步串行跑，不与其他测试抢 CPU（PR #66 run 46268263321 并发跑误红）。
-      TIMING_TESTS: |
-        tests/kernel/fix-0c-opening-perf.test.mjs
-        tests/kernel/s1-2a-opening.test.mjs
       BASE_SHA: ${{ github.event.pull_request.base.sha }}
     steps:
       - uses: actions/checkout@v4
@@ -78,7 +83,15 @@ jobs:
       - run: npm run typecheck
       - run: node tools/accept/run.mjs pre_commit
       - run: node tools/gen-status-snapshot.mjs
-      - run: npm run test:all
+      - name: 计时测试（串行，不与其他测试并发）
+        run: |
+          printf '%s\n' "$TIMING_TESTS" | sed '/^$/d' > "$RUNNER_TEMP/timing.txt"
+          xargs -a "$RUNNER_TEMP/timing.txt" -d '\n' node --test --test-concurrency=1
+      - name: 全量（test:all 同范围，去掉上一步已串行跑过的计时测试）
+        run: |
+          { find tests/accept tests/kernel -maxdepth 1 -name '*.test.mjs'; find tests/acceptance -name '*.test.mjs'; } | sort > "$RUNNER_TEMP/all.txt"
+          grep -v -x -F -f "$RUNNER_TEMP/timing.txt" "$RUNNER_TEMP/all.txt" > "$RUNNER_TEMP/rest.txt"
+          xargs -a "$RUNNER_TEMP/rest.txt" -d '\n' node --test
       # L-18 烟测：从真实宿主路由走完六步（S1-3b），必过。
       - run: npm run test:e2e
       # 拔线门禁（tests/e2e/wire-cuts.json 逐行删一处接线，烟测须红且停在登记步），必过。
