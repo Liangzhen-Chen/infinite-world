@@ -176,7 +176,7 @@ test('CLI：--out 写到指定路径，--check 也认该路径', (t) => {
   assert.equal(run(root, ['--check', '--out', outPath]).status, 0);
 });
 
-// S2-GOV Q3：已合判据只读 HEAD 历史——state.json 现版本随说明含整行「角色：合并」的真合并进了 HEAD 某父提交的历史（不含 HEAD 自己）。
+// 已合判据只读 HEAD 历史——state.json 现版本随标题以「合入 PR #<号>」开头的真合并进了 HEAD 某父提交的历史（不含 HEAD 自己；SLIM-1B-A 改）。
 function gitIn(cwd, args) {
   return execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=', ...args], {
     cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
@@ -185,7 +185,7 @@ function gitIn(cwd, args) {
 }
 const mergedNow = (repoDir) => readMergedCards(repoDir, [{ dir: 'x-card', state: card('x-card', 'pr', 0, '合') }, { dir: 'y-card', state: card('y-card', 'pr', 0, '合') }]);
 
-test('已合派生：卡分支改 state.json → 在途；「角色：合并」真合并本身 → 在途；其后再一次提交 → merged；「角色：写码」同步合并不算', (t) => {
+test('已合派生：卡分支改 state.json → 在途；「合入 PR #」真合并本身 → 在途；其后再一次提交 → merged；卡分支同步主线的合并不算', (t) => {
   const root = testTempRoot('snapshot-merged-');
   t.after(() => removeTempRoot(root));
   gitIn(root, ['init', '-q', '-b', 'master']);
@@ -200,7 +200,7 @@ test('已合派生：卡分支改 state.json → 在途；「角色：合并」�
   assert.deepEqual(mergedNow(root), [], '第一步：卡分支上改 state.json，在途');
 
   gitIn(root, ['checkout', '-q', 'master']);
-  gitIn(root, ['merge', '-q', '--no-ff', 'card/x', '-m', '合入 x', '-m', '卡分支：card/x\n角色：合并\n标识：main-test']);
+  gitIn(root, ['merge', '-q', '--no-ff', 'card/x', '-m', '合入 PR #1：x']);
   assert.deepEqual(mergedNow(root), [], '第二步：HEAD 就是合并提交，不算自己，在途');
 
   writeUnderTempRoot(root, 'after.txt', 'after\n');
@@ -208,16 +208,16 @@ test('已合派生：卡分支改 state.json → 在途；「角色：合并」�
   gitIn(root, ['commit', '-q', '-m', 'after']);
   assert.deepEqual(mergedNow(root), ['x-card'], '第三步：合并提交进了父提交历史，merged');
 
-  // 「角色：写码」的同步合并（卡分支合主线）不是合入。
+  // 卡分支同步主线的合并（标题不是「合入 PR #」）不是合入。
   gitIn(root, ['checkout', '-q', '-b', 'card/y', 'master~1']);
   writeUnderTempRoot(root, 'docs/卡档案/y-card/state.json', JSON.stringify(card('y-card', 'pr', 0, '合')));
   gitIn(root, ['add', '-A']);
   gitIn(root, ['commit', '-q', '-m', 'y state']);
-  gitIn(root, ['merge', '-q', '--no-ff', 'master', '-m', '同步主线', '-m', '卡分支：card/y\n角色：写码\n标识：w']);
+  gitIn(root, ['merge', '-q', '--no-ff', 'master', '-m', 'card/y：同步主线']);
   writeUnderTempRoot(root, 'y-more.txt', 'more\n');
   gitIn(root, ['add', '-A']);
   gitIn(root, ['commit', '-q', '-m', 'y more']);
-  assert.deepEqual(mergedNow(root), ['x-card'], '同步合并写「角色：写码」，y-card 仍在途');
+  assert.deepEqual(mergedNow(root), ['x-card'], '同步主线的合并不是合入，y-card 仍在途');
 
   // 同一 HEAD 生成两次逐字节相同。
   writeUnderTempRoot(root, 'tools/accept/entry-registry.json', JSON.stringify({ version: 1, entries: [] }));
@@ -250,7 +250,7 @@ test('已合派生：浅克隆写（缺：完整历史），不静默判定', (t
 });
 
 // 主会话 11-27 裁定：生成取 HEAD 本身（含 HEAD），--check 取被检提交的各父提交；提交前生成的结果 = 提交后在新提交上 --check 的结果。
-test('已合派生：从「角色：合并」合并提交开新分支，提交前生成 → 提交 → 新提交上 --check 通过，不需要再重生成', (t) => {
+test('已合派生：从「合入 PR #」合并提交开新分支，提交前生成 → 提交 → 新提交上 --check 通过，不需要再重生成', (t) => {
   const repoDir = testTempRoot('snapshot-pending-');
   t.after(() => removeTempRoot(repoDir));
   gitIn(repoDir, ['init', '-q', '-b', 'master']);
@@ -262,7 +262,7 @@ test('已合派生：从「角色：合并」合并提交开新分支，提交�
   gitIn(repoDir, ['add', '-A']);
   gitIn(repoDir, ['commit', '-q', '-m', 'a state']);
   gitIn(repoDir, ['checkout', '-q', 'master']);
-  gitIn(repoDir, ['merge', '-q', '--no-ff', 'card/a', '-m', '合入 a', '-m', '卡分支：card/a\n角色：合并\n标识：main-test']);
+  gitIn(repoDir, ['merge', '-q', '--no-ff', 'card/a', '-m', '合入 PR #1：card/a']);
 
   // 从合并提交开新卡分支：提交前生成，生成时 HEAD 就是合并提交本身，a-card 已合。
   gitIn(repoDir, ['checkout', '-q', '-b', 'card/b']);

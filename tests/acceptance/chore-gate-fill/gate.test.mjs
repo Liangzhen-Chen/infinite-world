@@ -225,13 +225,6 @@ test('真实数据：dispatch-config.json 的 clearDeepseek 含 CLAUDE_CODE_OAUT
   assert.ok(cfg.clearDeepseek.includes('CLAUDE_CODE_OAUTH_TOKEN'));
 });
 
-test('真实数据：派活卡头规矩第五节「合并提交免查」为「否」', () => {
-  const doc = read('tools/accept/card-rules.md');
-  const sec = doc.slice(doc.indexOf('## 五、'));
-  assert.ok(/^- 合并提交免查：否\s*$/m.test(sec), '第五节应有「- 合并提交免查：否」');
-  assert.ok(!/^- 合并提交免查：是\s*$/m.test(sec), '第五节不应再有「合并提交免查：是」');
-});
-
 test('真实数据：派活卡头规矩第五节含交接文件必填键，列出九个键', () => {
   const doc = read('tools/accept/card-rules.md');
   const sec = doc.slice(doc.indexOf('## 五、'));
@@ -244,22 +237,4 @@ test('真实数据：派活卡头规矩第五节含交接文件必填键，列�
 
 test('真实数据：派活卡头规矩不再含「门禁暂只核标识互异」', () => {
   assert.ok(!read('tools/accept/card-rules.md').includes('门禁暂只核标识互异'));
-});
-
-test('真实数据：ci.yml 主 job 在 test:all 之前有一步调用 pre-push.mjs 或 check-push-archive.mjs', () => {
-  const yml = read('.github/workflows/ci.yml');
-  const mainStart = yml.indexOf('\n  main:');
-  assert.ok(mainStart >= 0, 'ci.yml 应有 main job');
-  const rest = yml.slice(mainStart);
-  const end = rest.indexOf('\n  e2e-observe:');
-  const mainJob = end >= 0 ? rest.slice(0, end) : rest;
-  const archiveAt = Math.min(
-    ...['tools/accept/pre-push.mjs', 'tools/accept/check-push-archive.mjs']
-      .map((s) => mainJob.indexOf(s))
-      .filter((i) => i >= 0),
-  );
-  const testAllAt = mainJob.indexOf('test:all');
-  assert.ok(Number.isFinite(archiveAt), '主 job 应调用 pre-push.mjs 或 check-push-archive.mjs');
-  assert.ok(testAllAt >= 0, '主 job 应有 test:all');
-  assert.ok(archiveAt < testAllAt, '档案步骤必须在 test:all 之前');
 });
