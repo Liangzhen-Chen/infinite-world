@@ -129,7 +129,9 @@ test('cloud-test.yml 权限只有 contents: read（且全文没有 write 授权�
   assert.equal(codeLines(text).filter((l) => /^\s*permissions:/.test(l)).length, 1, 'permissions 只许出现一次（不许 job 级再开权限）');
 });
 
-test('cloud-test.yml 按序依次跑七个命令，且各占一步', () => {
+// SLIM 计时名单拆步（李白对 PR #66 裁甲）：原 test:all 一项拆为「串行跑计时名单」与「test:all 同范围减名单」两步。
+// 两个需求词各只在一步里出现，故以它们作为这两步的判据。
+test('cloud-test.yml 按序依次跑七个命令（test:all 拆为计时名单串行与同范围减名单两步），且各占一步', () => {
   const text = readOrFail(CLOUD);
   const steps = parseSteps(text);
   const SEQ = [
@@ -137,7 +139,8 @@ test('cloud-test.yml 按序依次跑七个命令，且各占一步', () => {
     'npm run typecheck',
     'tools/accept/run.mjs pre_commit',
     'tools/gen-status-snapshot.mjs',
-    'npm run test:all',
+    'test-concurrency=1',
+    'grep -v -x -F -f',
     'npm run test:e2e',
     'tools/accept/e2e-wire-cut.mjs',
   ];
@@ -149,6 +152,16 @@ test('cloud-test.yml 按序依次跑七个命令，且各占一步', () => {
   for (let i = 1; i < at.length; i++) {
     assert.ok(at[i] > at[i - 1], `「${SEQ[i]}」应排在「${SEQ[i - 1]}」之后`);
   }
+});
+
+test('计时名单 tests/timing-tests.txt 存在，且每个非注释路径都是仓库内真实文件；cloud-test.yml 与 ci.yml 都读它', () => {
+  const list = readOrFail(join(ROOT, 'tests/timing-tests.txt'));
+  const paths = list.split('\n').map((l) => l.trim()).filter((l) => l !== '' && !l.startsWith('#'));
+  assert.ok(paths.length > 0, '计时名单没有任何路径');
+  const missing = paths.filter((p) => !existsSync(join(ROOT, p)));
+  assert.deepEqual(missing, [], `计时名单里有不存在的路径：${missing.join('、')}`);
+  assert.ok(readOrFail(CLOUD).includes('tests/timing-tests.txt'), 'cloud-test.yml 未读计时名单');
+  assert.ok(readOrFail(CI).includes('tests/timing-tests.txt'), 'ci.yml 未读计时名单');
 });
 
 test('cloud-test.yml 的测试步（npm ci 之后、汇总步之前）全部 continue-on-error: true，测试失败不让运行变红', () => {
