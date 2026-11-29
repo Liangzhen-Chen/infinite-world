@@ -1,5 +1,5 @@
 // 验收：卡 chore/slim-1b-b（rx 结构化后行为不变，黑盒验收）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-slim-1b-b；未参与写码与审卡，未看写码分支 chore/slim-1b-b。
-// 依据：卷二:1256、卷二:1261（set 型字段只作 member 的 set，参数段数由登记行决定）、卷十二:108。
+// 依据：卷二:1251（set 型字段只许作 member 的 set）、卷二:1256（参数段数由登记行 args 决定）、卷二:3429（勘误 1129b1）。
 // 黑盒：真实 init（不 mock）+ 宿主真实提案 act_choose_origin（经 wire-host 的 menu 路由）。
 // 取 setFields 非空的登记行（从真实装配的 owners 读，不写死命名空间名）；对每个 set 字段编 member(<词表代号>, <ns>.<字段>)，
 // 编译须通过，求值时集合含该代号为真、不含为假；再编一条段数多一段的同类 RX，须被拒，错误码取实际返回，必须是已有的 RX 错误码。

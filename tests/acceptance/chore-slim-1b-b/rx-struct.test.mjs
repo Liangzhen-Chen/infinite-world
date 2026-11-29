@@ -1,5 +1,5 @@
 // 验收：卡 chore/slim-1b-b（rx 命名空间结构化：参数段数与 set 字段进数据列，黑盒验收）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-slim-1b-b；未参与写码与审卡，未看写码分支 chore/slim-1b-b。
-// 依据：卷二:1256（登记行五列封闭改七列封闭，args 与 setFields 为新增两列）、卷二:1261（set 字段登 setFields 列，形状列只作说明）、卷十二:108。
+// 依据：卷二:1256（登记行五列封闭改七列封闭，args 与 setFields 为新增两列）、卷二:3429（勘误 1129b1：set 字段登 setFields 列，形状列只作说明）。
 // 黑盒：直接读登记数据文件（主文件 world/ontology/state-owners.json 与分片目录 state-owners.d/ 下每个 .json），逐行核两列的类型。
 // 不写死行数或命名空间名：遍历全部文件与全部 rxNamespaces 行；另断言至少有一行，防止空跑。
 import { test } from 'node:test';

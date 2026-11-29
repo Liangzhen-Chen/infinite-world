@@ -1,5 +1,5 @@
 // 验收：卡 chore/slim-1b-b（SLIM-1B-B 登记清理与 rx 命名空间结构化，黑盒验收）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-slim-1b-b；未参与写码与审卡，未看写码分支 chore/slim-1b-b。
-// 依据：卷十二:108（登记表只记真在跑的条目；空壳与旧条目不留）；卷二:1256、卷二:1261（登记口径，本卡勘误对象）。
+// 依据：1a 卷十二:1114（封卷后勘误 1129b2：登记表只收有实现的条目，合入主干的登记表里不留 registered 行）；1b 卷十二:1583（勘误 1129b2 作废 S12-3；原判据见卷十二:601），卷二:3429（勘误 1129b1）。
 // 黑盒：只读 tools/accept/items.json 与磁盘文件，不跑门禁、不跑子进程。不写死条目数或计数：只断言性质（无空壳、无 vol12.S12-3）。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
