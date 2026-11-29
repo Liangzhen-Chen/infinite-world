@@ -23,7 +23,7 @@ if (!wt || !branch || (stage !== '提交' && stage !== '推送') || (only && !on
   process.exit(2);
 }
 const git = (args) => execFileSync('git', ['-C', wt, ...args], { encoding: 'utf8', maxBuffer: 1 << 28 });
-const { readRulesAt, judgeCommit, checkArchive, archiveDirOf } = await import(pathToFileURL(join(wt, 'tools/accept/lib/card-archive.mjs')).href);
+const { readRulesAt, judgeCommit, checkArchive, resolveArchiveDir, treeBanReasons, messageLine } = await import(pathToFileURL(join(wt, 'tools/accept/lib/card-archive.mjs')).href);
 const { gitRepo, fsRepo } = await import(pathToFileURL(join(wt, 'tools/accept/commit-hook.mjs')).href);
 const loaded = readRulesAt('origin/master', (spec) => execFileSync('git', ['-C', wt, 'show', spec], { encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'] }));
 if (loaded.error) { console.error(loaded.error); process.exit(1); }
@@ -31,8 +31,9 @@ const rules = loaded.rules;
 
 let reasons;
 if (only) {
-  const dir = archiveDirOf(rules, branch);
   const repo = fsRepo(wt);
+  // 头分支可以是出题分支 test/<卡>（FIX-0A）：按交接文件 branches 定位档案目录。
+  const dir = resolveArchiveDir(rules, branch, (d, f) => repo.read(`${d}${f}`), repo.list);
   reasons = checkArchive(rules, (f) => repo.read(`${dir}${f}`), null, stage, repo, { only, dir }).map((r) => `${dir}：${r}`);
 } else {
   const head = git(['rev-parse', 'HEAD']).trim();
@@ -49,6 +50,15 @@ if (only) {
     repo: gitRepo(wt, head),
     readFile: (dir, f) => { try { return git(['show', `${head}:${dir}${f}`]); } catch { return null; } },
   });
+  // 写码树隔离（FIX-0A）：本分支相对 origin/master 的每个提交，按各自说明的卡分支行定位档案目录、读各自的树核（同推送阶段口径）。
+  const headRepo = gitRepo(wt, head);
+  const readAt = (d, f) => { try { return git(['show', `${head}:${d}${f}`]); } catch { return null; } };
+  for (const sha of git(['rev-list', '--reverse', 'origin/master..HEAD']).split(/\r?\n/).filter(Boolean)) {
+    const msg = git(['log', '-1', '--format=%B', sha]);
+    const name = messageLine(msg, rules.branchPrefix) || branch;
+    const dir = resolveArchiveDir(rules, name, readAt, headRepo.list);
+    for (const r of treeBanReasons(rules, { message: msg, dir, tree: gitRepo(wt, sha) })) reasons.push(`${sha.slice(0, 9)} ${r}`);
+  }
 }
 if (reasons.length) { for (const r of reasons) console.log(r); console.log(`archive_${stage === '推送' ? 'push' : 'commit'} rejected (${reasons.length})`); process.exit(1); }
 console.log(`archive_${stage === '推送' ? 'push' : 'commit'} pass`);

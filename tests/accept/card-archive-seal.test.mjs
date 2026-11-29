@@ -119,7 +119,7 @@ test('非合并提交写「角色：合并」拒，碰验收目录同样拒；�
 
 test('主会话角色：只改登记路径且标识对放行；标识不对拒；改了登记外文件拒', () => {
   const id = RULES.party.mainId;
-  const ok = ['docs/卡档案/ds-x/state.json', 'docs/卡档案/ds-x/派卡.md', 'docs/PLAN.md', 'docs/状态快照.generated.md'];
+  const ok = ['docs/卡档案/ds-x/state.json', 'docs/卡档案/ds-x/派卡.md', 'docs/PLAN.md'];
   assert.deepEqual(judgePush({ files: ok, message: msg(RULES.party.mainRole, id) }), []);
   assert.ok(has(judgePush({ files: ['docs/PLAN.md'], message: msg(RULES.party.mainRole, 'someone-else') }), '主会话标识'));
   for (const f of ['tools/x.mjs', `${RULES.party.acceptDir}ds-x/a.test.mjs`, 'docs/卡档案/ds-x/开发.md', 'docs/其它.md']) {
