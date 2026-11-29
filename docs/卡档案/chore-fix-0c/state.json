@@ -1,7 +1,7 @@
 {
   "card": "chore-fix-0c",
   "phase": "dispatched",
-  "updatedAt": "2026-11-29T02:45:00.000Z",
+  "updatedAt": "2026-11-29T03:00:00.000Z",
   "branches": {
     "code": "chore/fix-0c",
     "test": "test/fix-0c",
@@ -16,7 +16,9 @@
       "orca": {
         "worktree": "F:/dnd-worktrees/dnd/fix0c",
         "session": "ctx_db38dd863a0a",
-        "commits": []
+        "commits": [
+          "d9fe347a5"
+        ]
       },
       "costUsd": null
     },
@@ -34,10 +36,10 @@
     "review": []
   },
   "ci": {
-    "status": null,
-    "runUrl": null
+    "status": "pending",
+    "runUrl": "https://github.com/Liangzhen-Chen/infinite-world/actions/runs/46217184073"
   },
   "failCount": 0,
   "blocker": null,
-  "nextAction": "写码与出题并行，测试全走云上；写码交卷后出题方合入，云上全量后派 Opus 审卡；PR 由 test/fix-0c 发起"
+  "nextAction": "写码已交卷（d9fe347a5 + 留档提交）；主会话看云上 46217136929（修前）、46217184073（修后）的 test_all 计时诊断行与 tsc/pre_commit 结果，补记开发.md；出题方合入后云上全量再派 Opus 审卡"
 }
