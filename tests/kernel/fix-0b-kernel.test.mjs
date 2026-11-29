@@ -10,9 +10,9 @@ import { init, saveSlot } from '../../server-plugin/index.mjs';
 import { express } from '../support/express.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { runTransaction, txEmit, processInput } from '../../server-plugin/kernel/transaction.mjs';
-import { canonical, setEntityProp } from '../../server-plugin/kernel/storage.mjs';
+import { canonical, setEntityProp, createEntity } from '../../server-plugin/kernel/storage.mjs';
 import { advance } from '../../server-plugin/kernel/scheduler.mjs';
-import { dim, classRowsOf } from '../../server-plugin/kernel/dimensions.mjs';
+import { dim, dimOrNull, classRowsOf } from '../../server-plugin/kernel/dimensions.mjs';
 import { createLogBook, docOf, saveDigest } from '../../server-plugin/kernel/save.mjs';
 import { replayApply } from '../../server-plugin/kernel/load/save.mjs';
 import { clone } from '../../server-plugin/kernel/bytes.mjs';
@@ -105,6 +105,32 @@ test('写守卫 ③（SLIM-1A）：写锁在 writePath 一处——规则层直�
   // 有改写写者登记的维度（pos）不受写锁影响：同值改写成功。
   assert.equal(txCode(g, (tx) => setEntityProp(g.state, av, 'pos', props.pos, tx)), undefined);
   assert.doesNotThrow(() => saveSlot(g, 3));
+});
+
+test('写守卫 ④（SLIM-1A 审卡必须改 1）：身份维度只在读不出有效值时放行首写——加载期人物、模板实例已有 species/origin 时直写被拒；开局选来历照常成功；pos 照常可改', async () => {
+  const g = await boot();
+  const av = avatarOf(g); // 开局 act_choose_origin 成功（建档首写 species、birthMinute 等）
+  // species 取化身已建档的值（合法 ref）。origin：任何出身代号经 setEntityProp 写入都先被 ref 值核对拒（E-DIM-REF-MISSING，本卡前即如此，与写锁无关，已报主会话），
+  // 写锁对 origin 的覆盖只能断言「被拒、state 不变」；写锁码由 species 一项钉住。
+  const { pos, species } = g.state.created[av].props;
+  const origin = dimOrNull(g.engine, g.state, 'person', av, 'origin').value;
+  const known = (id, d) => dimOrNull(g.engine, g.state, 'person', id, d) !== null;
+  // 加载期人物：person 表登记、偏离行为空，species、origin 由实体行读得出。
+  const rows = g.engine.registry.tables.get('person').rows;
+  const loaded = Object.keys(rows).find((id) => !Object.hasOwn(g.state.created, id) && known(id, 'species') && known(id, 'origin'));
+  assert.ok(loaded, '前提：世界数据里有实体行写了 species、origin 的加载期人物');
+  const before = canonical(g.state);
+  assert.equal(txCode(g, (tx) => setEntityProp(g.state, loaded, 'species', species, tx)), 'E-EFF-PARAM');
+  assert.notEqual(txCode(g, (tx) => setEntityProp(g.state, loaded, 'origin', origin, tx)), undefined);
+  assert.equal(canonical(g.state), before);
+  // 模板实例：以该加载期人物为模板新建，模板行给出 species、origin，同事务直写即拒，整笔回滚。
+  const fresh = `${g.engine.registry.kindIds.get('person').idPrefix[0]}slim1a_probe`;
+  assert.equal(txCode(g, (tx) => { createEntity(g.state, fresh, 'person', {}, tx, loaded); setEntityProp(g.state, fresh, 'species', species, tx); }), 'E-EFF-PARAM');
+  assert.notEqual(txCode(g, (tx) => { createEntity(g.state, fresh, 'person', {}, tx, loaded); setEntityProp(g.state, fresh, 'origin', origin, tx); }), undefined);
+  assert.equal(Object.hasOwn(g.state.created, fresh), false);
+  assert.equal(canonical(g.state), before);
+  // 有改写写者登记的维度（pos）不受写锁影响。
+  assert.equal(txCode(g, (tx) => setEntityProp(g.state, av, 'pos', pos, tx)), undefined);
 });
 
 test('世界数据深冻结（SLIM-1A）：真实开局装配后 engine.docData 每层只读，改表行抛 TypeError，表行不变', async () => {

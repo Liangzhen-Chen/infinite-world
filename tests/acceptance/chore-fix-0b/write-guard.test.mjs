@@ -4,7 +4,7 @@
 // 临时根用 tests/accept/temp-root.mjs#testTempRoot，清理只用 removeTempRoot。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -15,6 +15,10 @@ import { testTempRoot, removeTempRoot } from '../../accept/temp-root.mjs';
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const PERSON_DIMS = JSON.parse(readFileSync(join(ROOT, 'world/ontology/dimensions/person.json'), 'utf8')).dimensions;
 const NUMERIC = new Set(['number', 'integer']);
+// 写者表锁定集合：state-owners 主文件与分片 created 段里 *.props.<维度> 且 rewrite:null 的维度（一次性读，不写死维度名）。
+const OWNER_FILES = ['world/ontology/state-owners.json', ...readdirSync(join(ROOT, 'world/ontology/state-owners.d')).filter((f) => f.endsWith('.json')).map((f) => `world/ontology/state-owners.d/${f}`)];
+const LOCKED = new Set(OWNER_FILES.flatMap((rel) => Object.entries(JSON.parse(readFileSync(join(ROOT, rel), 'utf8')).stateKeys?.created?.writers ?? {})
+  .filter(([pat, spec]) => spec?.rewrite === null && /^\*\.props\.[^*.]+$/.test(pat)).map(([pat]) => pat.slice('*.props.'.length))));
 
 const ROOTS = [];
 const newRoot = (prefix) => {
@@ -55,7 +59,8 @@ function saveReplayDigests(env, root) {
 test('1a. 表头 modifiable:false 的数值维度拒写：fact.set 被拒，化身该维度值不变', async () => {
   const root = newRoot('fix0b-guard-frozen-');
   const { env, avatar } = await bootAvatar(root);
-  const frozen = Object.keys(PERSON_DIMS).filter((k) => PERSON_DIMS[k].modifiable === false && NUMERIC.has(PERSON_DIMS[k].type));
+  // 受测集合：表头 modifiable:false 的数值维度中，写者表锁定（rewrite:null）的那些。modifiable:false 不再等于锁定（如 focusSince 已解锁可写）。
+  const frozen = Object.keys(PERSON_DIMS).filter((k) => PERSON_DIMS[k].modifiable === false && NUMERIC.has(PERSON_DIMS[k].type) && LOCKED.has(k));
   assert.ok(frozen.includes('birthMinute') && frozen.includes('adultMassKg'), '前提：表头应把 birthMinute、adultMassKg 标为 modifiable:false');
   const failed = [];
   for (const dim of frozen) {
@@ -64,7 +69,7 @@ test('1a. 表头 modifiable:false 的数值维度拒写：fact.set 被拒，化�
     if (r.ok !== false) failed.push(`${dim}（返回 ${JSON.stringify(r)}）`);
     assert.deepEqual(propsOf(env, avatar)[dim], before, `被拒的写入不应改动 ${dim}`);
   }
-  assert.deepEqual(failed, [], '以下 modifiable:false 维度的 fact.set 未被拒');
+  assert.deepEqual(failed, [], '以下写者表锁定的维度的 fact.set 未被拒');
 });
 
 test('1b. 表头 modifiable:false 的维度，取值为负或越界也拒写（birthMinute=-999999、adultMassKg=-500 为复现用例）', async () => {
