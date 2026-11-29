@@ -1,0 +1,13 @@
+{
+  "role": "审卡",
+  "model": "claude-opus-5-5",
+  "family": "claude-opus",
+  "endpoint": "anthropic",
+  "startedAt": "2026-11-29T14:04:37.097Z",
+  "endedAt": "2026-11-29T14:05:24.923Z",
+  "exitCode": 0,
+  "totalCostUsd": 0.3666176000000001,
+  "promptSha256": "dcce9925fe9c8ab874c16259afe41d710cc7eee22bd01585b88312ebb6acf112",
+  "headBefore": "b00b3d7dc5efba331e863694d6471a922bb5b2f3",
+  "headAfter": "3a9d5802617710e2cd7e6afe8ffae09d3579ba62"
+}
