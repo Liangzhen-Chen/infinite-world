@@ -136,10 +136,12 @@
 - [ ] ALIVE-1 世界活过 30 天（Gemini 计划第 2 步，亮圳 11-29 11:32 放行；摸底见主会话临时目录 survey-alive-1.md，主会话13）。验收：真实 init→选来历→推进 30 天，0 崩溃、无成批非正常渴死饿死、30 天推进 ≤6 s、存读档 saveDigest 一致。HH 问答沿用李白 11-28 22:10/22:12 裁定（Q1 取水另立 G1a、Q2/Q4–Q10 甲、coverDays 文献定数）；tickMinutes 不改，提速走闭式多拍结算且与逐拍逐位一致（主会话13 定）
   - [ ] A 食饮材料构成与通用表头校验：卷三乙:158 material 为 always/error，现 486 件缺 421；本卡只交数据：29 条食物材料行（USDA SR Legacy fdcId）与 82 件食饮构成；通用值校验移 A2（预演冒出 person.culture 808 行指向未建表违卷二:415、表头缺份额和/去重键须先勘误卷二 §1.2）；用度类随 D；Sonnet 写，与 B 并行（主会话13 收窄，原因：数据远超 800 行、校验落点未建）
   - [ ] A2 非食物品材料与加载期值校验：剩余约 320 件（含非人食 11 件、未找到 3 件 animal_milk/ration/wild_food）与 30–40 条新非食材料；先出卷二 §1.2 勘误（份额和、去重表头键），再建通用值校验与卷二:410 always 核对；person.culture 指向未建 culture 表（卷二:415）须先定处置；不借 _unbuilt-derived columns 放行
+  - [ ] G1 内核写守卫补漏（Gemini 11-29 日审 P0，已实跑复现）：transaction.mjs:320 被拒提案的 NaN 先进不回滚 logBook 致 saveSlot 崩；storage.mjs:345 createEntity props 零校验；storage.mjs:77-92、:283-287 writePath enum 只判 string、嵌套 NaN 与非 created 路径放行；并 SLIM-1A 待办 deleteMatch 不过写锁；出题补 5 条必拒反例；与 B 不撞文件可并行
+  - [ ] G2 规矩与死豁免清理（只删）：CLAUDE.md 第三节删 API 复核条款改会员会话复核、dispatch.mjs 删 Anthropic API 路径、baseline.json:36 僵尸槽、scanclasses.json handles.mjs 整文件豁免与 16 个死 castFiles；附带修 serve.mjs 请求串行、loadSlot 双重 mountKernel。写码树物理隔离 CI 检查是否恢复待李白/亮圳定（属加门禁）
   - [ ] 规矩待改：亮圳 11-29 20:09 定任何地方不许用 Claude API（李白转），CLAUDE.md 第三节「走 Claude API」与「无免复核逃生门」须改为干净无历史的会员会话复核；随下一张改规矩的卡替换旧行
   - [ ] B 需要推进与户主继承：从 master 重起移植 N1（need、metabolism、stage-mods、scheduler 节拍、succession），加闭式多拍结算，云上单日 ≤200 ms；PR #59 作废不合
   - [ ] C 存档体积与 ruleValue：李白 11-29 20:21 裁甲，数据副本按片跨存档槽共享、单槽只计独有字节（不违 R27-4.2，补卷二十七勘误，不加流程层）；ruleValue 直查；A 合入后派（避与 B 撞登记文件）。rx 中间态 10⁸ 李白裁乙暂缓，30 天验收后再议。李白条件：任一槽单独读档/导出能拿到完整副本；删槽只减引用、无人引用才回收；测两槽共享片后各自读档与独立副本逐位一致；卷二十七改为「每个世界钉住自己那份数据的内容哈希」
-  - [ ] D 摄入与家户日耗：移植 HH1 摄入律，加 HH2 settleHouseholds 与开局存粮；依赖 A、B
+  - [ ] D 摄入与家户日耗：移植 HH1 摄入律，加 HH2 settleHouseholds 与开局存粮；依赖 A、B；HH1 edible.mjs 的 diet.eats 判据须复用 A 卡 rules/item/aggregate.mjs 的 digestible（卷三甲:165），同一判断只一处
   - [ ] E 取水与 30 天闸门：G1a 水体 take 与家户取水，tests/e2e 30 天测试；依赖 D
   - [ ] F 化身复活：亮圳 11-29 02:06 定身死传送最近复活点重塑；terminate.mjs:115 复活窗口抛错改为走复活点；化身死后 catalog.mjs:494 E-DISPLAY-SUBJECT 与 act_wait E-ACT-PRECONDITION 一并修；依赖 B，可与 D 并行，B 绿后不许搁置（李白 11-29）。B 长推进旧题用测试临时副本代谢倍率置 0（卷四 T-6，N1 先例），只限测试副本，产品代码与数据不加「化身不死」；4 条前提已变旧题在 PR 描述逐条写依据（李白 11-29 同意）
 - 亮圳 11-29 拍板待落卡（止血后）：R1a 日照弃地球球面纬度，改与 K1127-REGION 一致的地区自定义方案；HH2 coverDays、G1a 取水工时按文献暂定附出处；阶段 2 工期接受 12-12~12-16 不砍范围；改门禁/加豁免/涨基线/降断言只许亮圳本人批（写进规矩并机械可查）
