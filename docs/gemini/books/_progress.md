@@ -1,0 +1,42 @@
+# 全书精读进度与 PDF 完整性核查（_progress.md）
+
+> **任务来源**：亮圳（2026-11-29 12:42 伦敦时间，李白转达 `F:/dnd-tmp/libai-msg-gemini-books-full.txt`）
+> **工作分支**：`antigravity`（不触碰、不干预在跑 `SLIM-1B`）
+> **同步镜像目录**：`F:/dnd-tmp/gemini-inbox/2026-11-29/books/`
+> **铁律**：逐页通读，每章笔记即时落盘，绝不跳读、绝不重读、绝不装作读过残缺章节；PDF 残缺/扫描/版本差异如实标注。
+
+---
+
+## 一、13 份材料完整性与版本核查总表（实测提取）
+
+| # | 书名 / 材料 | 文件 / 来源 | 实际版本 | 页数 / 章节 | 文本完整性与异常实测（如实披露） | 输出文件 | 当前状态 |
+|---|---|---|---|---|---|---|---|
+| 1 | **The Design of Design** (Frederick P. Brooks, Jr.) | `F:/dnd-tmp/books/the design of design.pdf` | Addison-Wesley 2010（ISBN 0-321-70204-2）**Rakuten Kobo 试读样章** | **仅 45 页**（61,001 字符） | **【严重残缺 — 如实披露】** 原书共 421+ 页、6 篇 28 章。此 PDF 仅为 Kobo 试读版，只含目录、序言（Book pp. ix–xvi）、第 1 章全（pp. 3–11）、第 2 章全（pp. 13–19）、以及**第 3 章前 8 页**（pp. 21–28，在 3 章中途截断）。第 3 章后半及第 4–28 章（含著名的第 19 章 *Great Designers*）**全部缺失**，绝不装作读过。 | `The-Design-of-Design.md` | ⏳ 待读 (0/2 单元) |
+| 2 | **Spec-Driven Development** (Simon Martinelli) | `F:/dnd-tmp/books/Spec-Driven Development...pdf` | Apress Pocket Guide（完整版） | 167 页 / Intro + Ch.1–10（208,263 字符） | **完整可读**（0 空页，文本清晰，目录完整）。 | `Spec-Driven-Development.md` | ✅ 已读完 (6/6 单元) |
+| 3 | **A Philosophy of Software Design** (John Ousterhout) | `F:/dnd-tmp/books/2018-John Ousterhout-A Philosophy of Software Design.pdf` | **2018 年第 1 版**（完整版） | 188 页 / Preface + Ch.1–21 + Summary（358,441 字符） | **完整可读**（仅封面 1 页纯图）。**版本差异披露**：本 PDF 为 2018 第 1 版（共 21 章，Ch.21 为 *Conclusion*），不含 2021 第 2 版新增的 Ch.21 *Decide What Matters*（今早 `se-books-plan.md` 曾读过作者公开的 2nd ed 节选）。 | `A-Philosophy-of-Software-Design.md` | ⏳ 待读 (0/11 单元) |
+| 4 | **The Mythical Man-Month** (Frederick P. Brooks, Jr.) | `F:/dnd-tmp/books/mythical-man-month.pdf` | **1975 年第 1 版**（Internet Archive 2013 扫描 OCR 版） | 212 页 / Preface + Ch.1–15 + Epilogue + Notes/Index（249,317 字符） | **1975 第 1 版完整，但存在版本与 OCR 披露**：① 21 页无文字为空白页/章首插图页，正文页均有 OCR 文本，偶见轻微 OCR 错字（如 `Unear`→`linear`、`Ward`→`Word`、`Hfe`→`life`），不影响理解但引用原话时已核对上下文；② **不含 1995 年 20 周年纪念版新增的第 16–19 章**（含 *No Silver Bullet*、*No Silver Bullet Refired*、*20 Years Later*），绝不装作在本 PDF 中读过。 | `The-Mythical-Man-Month.md` | ⏳ 待读 (0/7 单元) |
+| 5 | **Beyond Vibe Coding** (Addy Osmani) | `F:/dnd-tmp/books/Beyond Vibe Coding...pdf` | O'Reilly 2025 第 1 版（完整版） | 255 页 / Preface + Parts I–III, Ch.1–11 + Index（573,058 字符） | **完整可读**（9 页为空白排版页，文本高清无损）。 | `Beyond-Vibe-Coding.md` | ⏳ 待读 (0/15 单元) |
+| 6 | **Procedural Generation in Game Design** (Tanya X. Short & Tarn Adams 编) | `F:/dnd-tmp/books/379214601-Procedural-Generation-in-Game-Design-1.pdf` | CRC Press 2017 第 1 版（完整版） | 339 页 / Preface + Parts 1–4, Ch.1–27 + Index（609,869 字符） | **完整可读**（23 页纯图/空白页为封面、篇页与插图页，正文提取高清完整）。 | `Procedural-Generation-in-Game-Design.md` | ⏳ 待读 (0/18 单元) |
+| 7 | **Vibe Coding** (Gene Kim & Steve Yegge) | `F:/dnd-tmp/books/Vibe Coding...pdf` | IT Revolution 2025 第 1 版（完整版） | 381 页 / Foreword (Dario Amodei) + Intro + Ch.1–19 + Conclusion + Appendix（673,193 字符） | **完整可读**（9 页纯图/篇页，正文提取完整）。 | `Vibe-Coding.md` | ⏳ 待读 (0/17 单元) |
+| 8 | **Designing Games** (Tynan Sylvester) | `F:/dnd-tmp/books/designing games.pdf` | O'Reilly 2013 第 1 版（完整版） | 415 页 / Preface + Parts 1–3, Ch.1–17 + Endgame（853,150 字符） | **完整可读**（0 空页，正文提取高清完整）。 | `Designing-Games.md` | ⏳ 待读 (0/21 单元) |
+| 9 | **Domain-Driven Design** (Eric Evans) | `F:/dnd-tmp/books/Eric Evans 2003 - Domain-Driven Design...pdf` | Addison-Wesley 2003 第 1 版（完整版） | 446 页 / Preface + Parts I–IV, Ch.1–17 + Conclusion + Glossary（879,389 字符） | **完整可读**（0 空页，完整 2003 原著蓝皮书文本）。 | `Domain-Driven-Design.md` | ⏳ 待读 (0/22 单元) |
+| 10 | **The Pragmatic Programmer** (David Thomas & Andrew Hunt) | `F:/dnd-tmp/books/The Pragmatic Programmer.pdf` | **2019 年 20 周年第 2 版**（完整版） | 497 页 / Prefaces + Ch.1–9 (Topics 1–53) + Postface + Answers（591,359 字符） | **完整可读**（仅 2 空/图页，正文提取完整）。 | `The-Pragmatic-Programmer.md` | ⏳ 待读 (0/14 单元) |
+| 11 | **Game Engine Architecture** (Jason Gregory) | `F:/dnd-tmp/books/Game_Engine_Architecture-en.pdf` | **A K Peters 2009 年第 1 版**（完整版） | 853 页 / Preface + Parts I–III, Ch.1–15 + References（1,731,697 字符） | **完整可读**（23 空白排版页、2 纯图页，全部 15 章 173 万字符高清完整）。**版本注明**：为 2009 第 1 版（非 2014 第 2 版 / 2018 第 3 版）。 | `Game-Engine-Architecture.md` | ⏳ 待读 (0/37 单元) |
+| 12 | **Software Engineering at Google** (Titus Winters, Tom Manshreck, Hyrum Wright) | `https://abseil.io/resources/swe-book/html/toc.html`（官方免费开源全书） | O'Reilly 2020 官方在线完整版 | 28 篇：Foreword + Preface + Ch.1–25 + Afterword（~141 万字符） | **完整抓取可读**（全部 28 个 HTML 页面成功抓取并去噪转文本）。 | `Software-Engineering-at-Google.md` | ⏳ 待读 (0/30 单元) |
+| 13 | **Claude Code Best Practices** (Anthropic 官方文档) | `code.claude.com/docs/en/best-practices`（含 `memory`、`common-workflows`、`how-claude-code-works`） | Anthropic 2026 官方最新在线文档 | 4 份核心官方文档（~14.6 万字符；注：`anthropic.com/engineering/claude-code-best-practices` 已官方 301 重定向至 `code.claude.com/docs/en/best-practices`） | **完整抓取可读**（原始 `.md` 全文）。 | `Claude-Code-Best-Practices.md` | ⏳ 待读 (0/3 单元) |
+
+---
+
+## 二、总报告与追问交付状态
+
+| 交付物 | 路径 | 状态 |
+|---|---|---|
+| 跨书总报告与本项目借鉴（含 5 大板块） | `docs/gemini/books/00-总结与本项目借鉴.md` | ⏳ 待写（全部 13 份读完后撰写） |
+| 亮圳 11:32 追问证据报告（同步落盘） | `docs/gemini/daily/2026-11-29-why-last-week-failed.md` | ⏳ 待写（结合全书精读 + 11-21~11-28 Git 历史实查） |
+
+---
+
+## 三、分书阅读进度日志（逐章落盘记录）
+
+*(每完成一书自动追加完成时间、页数/章数核对、提交号与抄送 libai 回执)*
+- **[2026-11-29 12:58 UTC] 完成《Spec-Driven Development: From Specs to Code with AI Agents》**：全部 6/6 单元逐页精读落盘 → `docs/gemini/books/Spec-Driven-Development.md`（222.5 KB），同步至 `F:/dnd-tmp/gemini-inbox/2026-11-29/books/Spec-Driven-Development.md`。
