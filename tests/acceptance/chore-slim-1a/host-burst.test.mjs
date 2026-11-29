@@ -16,6 +16,7 @@ const READY_LIMIT_MS = 10000;
 const RESULTS = new Set(['ok', 'rejected']);
 
 function startHost(saveRoot) {
+  /** @type {Record<string, string | undefined>} */
   const env = { ...process.env, PORT: '0', IF_SAVE_ROOT: saveRoot };
   delete env.NODE_TEST_CONTEXT; // 否则子进程按父子协议跑（见 tests/acceptance/feat-s1-4/host-route.test.mjs）。
   const child = spawn(process.execPath, ['tools/host/serve.mjs'], { cwd: REPO, env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -66,6 +67,7 @@ test('3. 宿主连发 20 个提案不崩、每个都有回应；存档、读档�
     assert.equal(origin.json?.result, 'ok', `前提：act_choose_origin 应 ok：${JSON.stringify(origin.json)}`);
 
     // 并发 20 个提案。每个都必须拿到 HTTP 响应与可解析的 JSON，result 为 ok 或世界内拒绝 rejected。
+    /** @type {any[]} 成功为 {status, json}，失败为 {error}；两种形状都只用 error 与 json 读。 */
     const replies = await Promise.all(Array.from({ length: BURST }, () =>
       postJson(menu, { payload: 'act', act: 'act_wait', slots: {}, numbers: { minutes: 30 } }).catch((e) => ({ error: String(e) }))));
     const bad = replies.map((r, i) => ({ i, r })).filter(({ r }) => r.error || !RESULTS.has(r.json?.result));
