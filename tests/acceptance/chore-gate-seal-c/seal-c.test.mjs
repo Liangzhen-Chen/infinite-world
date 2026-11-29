@@ -1,10 +1,10 @@
 // 验收：卡 chore/gate-seal-c 子卡 C（门禁封口：黑盒验收 + 老验收迁移的写入口）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-gsc；未参与写码与审卡。
 // 依据：卷十二:600（S12-2 登记器与执行器之外写 §2.11 文件的位置为 0）；卷十二:601（S12-3 卷文正文有、登记表没有的条目编号数为 0，及计数口径）。
 // 测什么：
-//   S1 pre_commit 黑盒：vol12.S12-2 在 items.json 为 in_core、vol12.S12-3 仍为 implemented（正，S12-3 孤儿另立卡）；pre_commit 输出的 items.failed 不含 vol12.S12-2（反）。
+//   S1 pre_commit 黑盒：vol12.S12-2 在 items.json 为 in_core（正）；pre_commit 输出的 items.failed 不含 vol12.S12-2（反）。
 //   S2 临时仓库夹具写入：新登记的写入口（从 tools/accept/gatefacs.json 新增行的 assertedWriters / paths 读出，不写死导出名）
 //      目标在仓库外的临时根里 → 写入成功（正）；目标落在真仓库内 → 抛错且不写（反）。
-//   S3 doc_struct（tools/accept/detectors/doc_struct.mjs）的 unregistered 检查：卷文定义了编号、items 未登记 → E-ACC-ITEM-UNREGISTERED（反）；登记后不报（正）。
+// SLIM-1B-B 迁移（出题方 haiku-orca-test-slim-1b-b，2026-11-29）：删 S12-3 相关断言（条目已删，前提失效）；删 S3 整段（doc_struct 的 unregistered 检查已删）。逐条理由见 docs/卡档案/chore-slim-1b-b/出题.md 说明。
 // 临时根只用 testTempRoot，删除只用 removeTempRoot。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -14,7 +14,6 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ROOT, testTempRoot, removeTempRoot } from '../../accept/temp-root.mjs';
 import { LAYOUT, REGISTRY } from '../../../tools/accept/read.mjs';
-import { detect } from '../../../tools/accept/detectors/doc_struct.mjs';
 
 const MUST = ['vol12.S12-2'];
 const ITEMS = join(ROOT, LAYOUT.accDir, REGISTRY.items.file);
@@ -22,14 +21,11 @@ const itemRows = () => JSON.parse(readFileSync(ITEMS, 'utf8')).rows;
 
 // ---------- S1：pre_commit 黑盒 ----------
 
-// 按主会话裁定（S12-3 孤儿另立卡）：S12-3 本卡不升，仍为 implemented；S12-2 升 in_core。
-test('S1 正：vol12.S12-2 为 in_core（必过），vol12.S12-3 仍为 implemented（本卡不升）', () => {
+// 按主会话裁定：S12-2 升 in_core。（原 vol12.S12-3 仍为 implemented 的半句随 SLIM-1B-B 删除条目而失效，已删。）
+test('S1 正：vol12.S12-2 为 in_core（必过）', () => {
   const s2 = itemRows().find((r) => r.itemKey === 'vol12.S12-2');
   assert.ok(s2, '缺登记行：vol12.S12-2');
   assert.equal(s2.state, 'in_core', 'vol12.S12-2 的 state 应为 in_core');
-  const s3 = itemRows().find((r) => r.itemKey === 'vol12.S12-3');
-  assert.ok(s3, '缺登记行：vol12.S12-3');
-  assert.equal(s3.state, 'implemented', 'vol12.S12-3 本卡不升，应仍为 implemented');
 });
 
 test('S1 反：pre_commit 输出的 items.failed 不含 vol12.S12-2', { timeout: 600000 }, () => {
@@ -95,33 +91,4 @@ test('S2 反：目标落在真仓库内，登记断言抛错，不写入', async
   // 断言只做判定、不写文件，所以这里不需要清理。
   assert.throws(() => assertPath(ROOT, 'tests/acceptance/chore-gate-seal-c/.fixture-probe.txt'));
   assert.equal(existsSync(target), existed, '仓库内目标不应被写入');
-});
-
-// ---------- S3：doc_struct 卷文条目对账（S12-3） ----------
-
-const DOC = 'docs/synthetic/vol12-sample.md';
-const CLS = { docVolumes: { vol12: DOC }, docFamilies: { vol12: ['S12-'] }, formNames: {} };
-// 样本卷文：定义了 S12-1 与 S12-99（表格首列为定义处）。
-const DOC_TEXT = '# 卷十二样本\n\n| 编号 | 内容 |\n|---|---|\n| S12-1 | 甲 |\n| S12-99 | 乙 |\n';
-
-// 内存里的最小仓库：只放 items.json 与样本卷文，检测器经 ctx.read / ctx.files 取数。
-function sampleCtx(rows) {
-  const files = new Map([
-    [`${LAYOUT.accDir}/${REGISTRY.items.file}`, JSON.stringify({ rows })],
-    [DOC, DOC_TEXT],
-  ]);
-  return { files: [...files.keys()], read: (p) => files.get(p) };
-}
-const row = (localNo) => ({ itemKey: `vol12.${localNo}`, volume: 'vol12', localNo });
-
-test('S3 反：卷文定义了 S12-99 而 items.json 未登记 → 报 E-ACC-ITEM-UNREGISTERED', () => {
-  const hits = detect(sampleCtx([row('S12-1')]), { checks: ['orphan', 'unregistered', 'count'] }, CLS);
-  const miss = hits.filter((h) => h.code === 'E-ACC-ITEM-UNREGISTERED');
-  assert.deepEqual(miss.map((h) => h.symbolPath), ['vol12.S12-99']);
-});
-
-test('S3 正：登记 S12-99 后不再报 E-ACC-ITEM-UNREGISTERED，整体也无命中', () => {
-  const hits = detect(sampleCtx([row('S12-1'), row('S12-99')]), { checks: ['orphan', 'unregistered', 'count'] }, CLS);
-  assert.equal(hits.filter((h) => h.code === 'E-ACC-ITEM-UNREGISTERED').length, 0);
-  assert.equal(hits.length, 0, `不应有命中：${JSON.stringify(hits)}`);
 });

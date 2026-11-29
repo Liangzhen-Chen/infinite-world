@@ -1,7 +1,7 @@
 // RX 数据档单项（卷二 §2.9 第 4 条）：编译成冻结 rxTree、两档变体限制、类型规则、命名空间登记，求值走定点算术。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { compileRX, compileRXInScope, evaluateRX, nsArgCount } from '../../server-plugin/kernel/rx.mjs';
+import { compileRX, compileRXInScope, evaluateRX, nsArgCount, nsSetFields } from '../../server-plugin/kernel/rx.mjs';
 import { installFixedConstants } from '../../server-plugin/kernel/det-math.mjs';
 
 // 求值走定点算术，常数照 world/rules/tables/kernel-constants.json 在测试里安装（卷二 S10；不经 loadWorld）。
@@ -23,7 +23,7 @@ const vocabIndex = new Map([
   ['agx_exists', { family: 'aggregate', prefix: 'agx_' }],
   ['rel_part', { family: 'relation', prefix: 'rel_' }],
 ]);
-const ns = [{ ns: 'story', shape: '<字段>', type: 'number' }, { ns: 'pop.total', shape: 'count', type: 'number' }, { ns: 'ev', shape: '<字段>，另有 tags（set，只作 member 的 set）', type: 'field' }];
+const ns = [{ ns: 'story', args: 1, setFields: [], type: 'number' }, { ns: 'pop.total', args: 0, setFields: [], type: 'number' }, { ns: 'ev', args: 1, setFields: ['tags'], type: 'field' }];
 const SCOPE = { dims, vocabIndex, ns, maxDepth: 16 };
 const c = (text, scope = SCOPE) => compileRXInScope(text, 'data', scope);
 const code = (fn) => { try { fn(); return 'ok'; } catch (e) { return e.code || e.message; } };
@@ -107,12 +107,20 @@ test('卷文数据行写法（卷四 §4.7.5 eats）：and/or/not 单词、`集 
   assert.throws(() => evaluateRX(c('ev.kind == grd_a').tree, {}, {}), (e) => /** @type {any} */ (e).code === 'E-MOD-RX' && /** @type {any} */ (e).key === 'ev.kind');
 });
 
-test('命名空间 arg 段数由返回形状推出（五列封闭，无 argCount 列）：每个 <…> 占位一段，单值形状不带 arg', () => {
-  assert.equal(nsArgCount({ shape: 'fraction' }), 0);
-  assert.equal(nsArgCount({ shape: '<维度键>，另有 classes' }), 1);
-  assert.equal(nsArgCount({ shape: '<字段>.<句柄>' }), 2);
+// SLIM-1B-B：段数与 set 字段改读登记行的 args、setFields 两列（卷二 §2.9 第 4 条第 1 点七列封闭），原"由返回形状推出"的前提已不成立，随之改写。
+test('命名空间 arg 段数读登记行 args 列（七列封闭）：单值读数为 0，缺列或类型不对即 E-RX-NS-UNKNOWN', () => {
+  assert.equal(nsArgCount({ args: 0 }), 0);
+  assert.equal(nsArgCount({ args: 1 }), 1);
+  assert.equal(nsArgCount({ args: 2 }), 2);
   assert.equal(code(() => nsArgCount({})), 'E-RX-NS-UNKNOWN');
-  const scope = { ns: [{ ns: 'lot.x', shape: 'fraction', type: 'number' }, { ns: 'mat', shape: '<维度键>', type: 'field' }], dims: new Map(), vocabIndex: new Map(), maxDepth: 16 };
+  assert.equal(code(() => nsArgCount({ shape: '<字段>' })), 'E-RX-NS-UNKNOWN');
+  assert.equal(code(() => nsArgCount({ args: '1' })), 'E-RX-NS-UNKNOWN');
+  assert.equal(code(() => nsArgCount({ args: -1 })), 'E-RX-NS-UNKNOWN');
+  assert.deepEqual([...nsSetFields({ setFields: ['classes'] })], ['classes']);
+  assert.deepEqual([...nsSetFields({ setFields: [] })], []);
+  assert.equal(code(() => nsSetFields({ args: 1 })), 'E-RX-NS-UNKNOWN');
+  assert.equal(code(() => nsSetFields({ setFields: [1] })), 'E-RX-NS-UNKNOWN');
+  const scope = { ns: [{ ns: 'lot.x', args: 0, setFields: [], type: 'number' }, { ns: 'mat', args: 1, setFields: [], type: 'field' }], dims: new Map(), vocabIndex: new Map(), maxDepth: 16 };
   assert.equal(compileRXInScope('lot.x <= 0.3', 'data', scope).tree.left.op, 'ns');
   assert.equal(compileRXInScope('mat.fiber > 0', 'data', scope).tree.left.arg[0], 'fiber');
   assert.throws(() => compileRXInScope('lot.x.y <= 0.3', 'data', scope), { code: 'E-MOD-RX' });
