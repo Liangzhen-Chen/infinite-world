@@ -1,7 +1,7 @@
 {
   "card": "chore-fix-0c",
-  "phase": "dispatched",
-  "updatedAt": "2026-11-29T03:00:00.000Z",
+  "phase": "pr",
+  "updatedAt": "2026-11-29T04:00:00.000Z",
   "branches": {
     "code": "chore/fix-0c",
     "test": "test/fix-0c",
@@ -17,7 +17,12 @@
         "worktree": "F:/dnd-worktrees/dnd/fix0c",
         "session": "ctx_db38dd863a0a",
         "commits": [
-          "d9fe347a5"
+          "d9fe347a5",
+          "c31245cc1",
+          "5c7c7f224",
+          "3ddf61d06",
+          "f39dff3d0",
+          "3ae2b2877"
         ]
       },
       "costUsd": null
@@ -29,11 +34,28 @@
       "orca": {
         "worktree": "F:/dnd-worktrees/dnd/ts-fix0c",
         "session": "ctx_732c9d1c58d5",
-        "commits": []
+        "commits": [
+          "d3e8c0d4a",
+          "38e42a700"
+        ]
       },
       "costUsd": null
     },
-    "review": []
+    "review": [
+      {
+        "family": "claude-opus",
+        "model": "claude-opus-5-5",
+        "receipt": null,
+        "orca": {
+          "worktree": "F:/dnd-worktrees/dnd/ts-fix0c",
+          "session": "ctx_0608b8492645",
+          "commits": [
+            "eed97d4b2"
+          ]
+        },
+        "costUsd": null
+      }
+    ]
   },
   "ci": {
     "status": "pending",
@@ -41,5 +63,5 @@
   },
   "failCount": 0,
   "blocker": null,
-  "nextAction": "写码已交卷（d9fe347a5 + 留档提交）；主会话看云上 46217136929（修前）、46217184073（修后）的 test_all 计时诊断行与 tsc/pre_commit 结果，补记开发.md；出题方合入后云上全量再派 Opus 审卡"
+  "nextAction": "云上合并终验全绿后由 test/fix-0c 开 PR（开前重生成并提交状态快照：0A 未合时 master 仍核 --check），CI main 绿即合（合入说明三行 卡分支：test/fix-0c、角色：合并、标识：main-session-opus55）"
 }
