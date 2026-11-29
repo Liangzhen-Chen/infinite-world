@@ -45,9 +45,24 @@ jobs:
         continue-on-error: true
         # 状态快照不入库（FIX-0A）：只核能生成成功。
         run: node tools/gen-status-snapshot.mjs
+      # 计时测试（名单 tests/timing-tests.txt，与 ci.yml 共读）先串行跑，不与其他测试抢 CPU（李白对 PR #66 裁甲）。
+      - id: test_timing
+        continue-on-error: true
+        run: |
+          grep -v '^#' tests/timing-tests.txt | sed '/^$/d' > "$RUNNER_TEMP/timing.txt"
+          xargs -a "$RUNNER_TEMP/timing.txt" -d '\n' node --test --test-concurrency=1
+      # 其余为 test:all 同范围减计时名单；上一步结果并进本步，报告的 test_all 两步都算，任一失败即 failure。
       - id: test_all
         continue-on-error: true
-        run: npm run test:all
+        env:
+          TIMING_OUTCOME: ${{ steps.test_timing.outcome }}
+        run: |
+          { find tests/accept tests/kernel -maxdepth 1 -name '*.test.mjs'; find tests/acceptance -name '*.test.mjs'; } | sort > "$RUNNER_TEMP/all.txt"
+          grep -v -x -F -f "$RUNNER_TEMP/timing.txt" "$RUNNER_TEMP/all.txt" > "$RUNNER_TEMP/rest.txt"
+          rc=0
+          xargs -a "$RUNNER_TEMP/rest.txt" -d '\n' node --test || rc=$?
+          if [ "$TIMING_OUTCOME" != "success" ]; then echo "计时测试步结果 $TIMING_OUTCOME，test_all 判失败"; exit 1; fi
+          exit $rc
       - id: e2e
         continue-on-error: true
         run: npm run test:e2e

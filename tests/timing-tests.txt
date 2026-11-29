@@ -1,0 +1,6 @@
+# 断言耗时上限的计时测试名单（一行一路径，# 开头为注释）：CI 与 cloud-test 都先 --test-concurrency=1 串行跑这些，再跑其余，不与其他测试抢 CPU；李白对 PR #66 裁甲：时限线不动、不放宽，只串行（并发误红见 run 46268263321、46279634484）。读者：.github/workflows/ci.yml（main、full）、.github/workflows/cloud-test.yml。
+tests/kernel/fix-0c-opening-perf.test.mjs
+tests/kernel/s1-2a-opening.test.mjs
+tests/acceptance/chore-fix-0c/timing.test.mjs
+tests/acceptance/feat-s1-2a/opening-bake.test.mjs
+tests/acceptance/feat-s1-4/host-route.test.mjs

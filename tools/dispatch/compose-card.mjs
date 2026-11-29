@@ -1,5 +1,5 @@
 // 派活卡拼接（李白 11-18 19:08）：规矩全文＋===== 以下为本卡卡文 =====＋卡文，一处成型，派卡脚本只管调用。
-// 规矩取自 docs/派活卡头规矩.md（命令行从 origin/master 读）；卡文若自带卡头，必须与现行全文逐字相同，否则拒派。
+// 规矩取自整份 CLAUDE.md（命令行从 origin/master 读；SLIM-1B-C 起规矩只此一份）；卡文若自带卡头，必须与现行全文逐字相同，否则拒派。
 // 不再附「卡尾」：旧回报目录与自查表「每项填是」已被 CLAUDE.md 第 1 节废止（Step 1 防回潮工具）。
 
 import { readFileSync } from 'node:fs';
@@ -19,19 +19,19 @@ function titleMarker(header) {
 }
 
 /**
- * @param {string} header 派活卡头规矩全文
+ * @param {string} header 规矩全文（整份 CLAUDE.md）
  * @param {string} card 卡文
  */
 export function composeCard(header, card) {
   const head = trimEndNewlines(header);
-  if (!head.trim()) throw new Error('派活卡头规矩为空，拒派');
+  if (!head.trim()) throw new Error('规矩为空，拒派');
   const body = trimEndNewlines(card);
 
   const marker = titleMarker(head);
   let filled;
   if (marker && body.includes(marker)) {
     // 卡文自己带了卡头：只有与现行规矩全文逐字相同才放行，且不再拼第二份。
-    if (!body.startsWith(head)) throw new Error('卡文自带的卡头与 docs/派活卡头规矩.md 不一致，拒派');
+    if (!body.startsWith(head)) throw new Error('卡文自带的卡头与 CLAUDE.md 不一致，拒派');
     filled = body;
   } else {
     filled = `${head}\n\n${CARD_DELIMITER}\n\n${body}`;
@@ -57,9 +57,9 @@ function main(argv) {
   }
   let header;
   try {
-    header = gitOut(wd, ['show', 'origin/master:docs/派活卡头规矩.md']);
+    header = gitOut(wd, ['show', 'origin/master:CLAUDE.md']);
   } catch {
-    process.stderr.write('派活卡头规矩取不到（origin/master:docs/派活卡头规矩.md）\n');
+    process.stderr.write('规矩取不到（origin/master:CLAUDE.md）\n');
     process.exit(2);
   }
   let card;

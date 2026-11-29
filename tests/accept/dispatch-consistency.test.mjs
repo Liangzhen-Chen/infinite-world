@@ -30,8 +30,8 @@ test('CLAUDE.md 写的 --max-budget-usd 与 budget-check.mjs 的唯一上限相�
   assert.equal(Number(m[1]), MAX_BUDGET_USD);
 });
 
-test('CLAUDE.md 不超过 80 行（规矩 <=80 行）', () => {
-  assert.ok(CLAUDE_LINES.length <= 80, `CLAUDE.md 有 ${CLAUDE_LINES.length} 行`);
+test('CLAUDE.md 不超过 60 行（规矩 <=60 行）', () => {
+  assert.ok(CLAUDE_LINES.length <= 60, `CLAUDE.md 有 ${CLAUDE_LINES.length} 行`);
 });
 
 test('CLAUDE.md 不含叠层过时标记', () => {

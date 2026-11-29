@@ -225,11 +225,11 @@ test('真实数据：dispatch-config.json 的 clearDeepseek 含 CLAUDE_CODE_OAUT
   assert.ok(cfg.clearDeepseek.includes('CLAUDE_CODE_OAUTH_TOKEN'));
 });
 
-test('真实数据：派活卡头规矩第五节含交接文件必填键，列出九个键', () => {
+// SLIM-1B-C：原读「派活卡头规矩第五节」，该卡头已删；键值改由 tools/accept/card-rules.md 机读键行提供（出题.md 说明）。断言的九个键不变。
+test('真实数据：tools/accept/card-rules.md 的交接文件必填键行列出九个键', () => {
   const doc = read('tools/accept/card-rules.md');
-  const sec = doc.slice(doc.indexOf('## 五、'));
-  const line = sec.split('\n').find((l) => l.includes('交接文件必填键：'));
-  assert.ok(line, '第五节应有「交接文件必填键：」行');
+  const line = doc.split('\n').find((l) => l.includes('交接文件必填键：'));
+  assert.ok(line, 'card-rules.md 应有「交接文件必填键：」行');
   for (const k of ['card', 'phase', 'updatedAt', 'branches', 'parties', 'ci', 'failCount', 'blocker', 'nextAction']) {
     assert.ok(line.includes(k), `「交接文件必填键」行缺 ${k}`);
   }

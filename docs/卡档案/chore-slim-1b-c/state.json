@@ -1,0 +1,77 @@
+{
+  "card": "chore-slim-1b-c",
+  "phase": "pr",
+  "updatedAt": "2026-11-29T16:19:30.851Z",
+  "branches": {
+    "code": "chore/slim-1b-c",
+    "test": "test/slim-1b-c",
+    "pr": "test/slim-1b-c"
+  },
+  "pr": null,
+  "parties": {
+    "code": {
+      "family": "claude-sonnet",
+      "model": "claude-sonnet-5-5",
+      "receipt": null,
+      "orca": {
+        "worktree": "F:/dnd-worktrees/dnd/sl1bc",
+        "session": "ctx_7bb4566edff9",
+        "commits": [
+          "a26c8d120",
+          "969cec977",
+          "c60aaad61",
+          "272f6dde7",
+          "d41575757",
+          "270f99864",
+          "347119d2f",
+          "13eb050c1"
+        ]
+      },
+      "costUsd": null
+    },
+    "test": {
+      "family": "claude-haiku",
+      "model": "claude-haiku-5-5",
+      "receipt": null,
+      "orca": {
+        "worktree": "F:/dnd-worktrees/dnd/ts-sl1bc",
+        "session": "ctx_a34b2912a0ee",
+        "commits": [
+          "026aa7b6d",
+          "9b7d445c6",
+          "a4922569c"
+        ]
+      },
+      "costUsd": null
+    },
+    "review": [
+      {
+        "family": "claude-opus",
+        "model": "claude-opus-5-5",
+        "receipt": null,
+        "orca": {
+          "worktree": "F:/dnd-worktrees/dnd/ts-sl1bc",
+          "session": "ctx_7cf3cb656d78",
+          "commits": [
+            "d6dd57f7c"
+          ]
+        },
+        "costUsd": null
+      },
+      {
+        "family": "claude-opus",
+        "model": "claude-opus-5-5",
+        "receipt": "docs/卡档案/chore-slim-1b-c/收据/审卡-001.json",
+        "orca": null,
+        "costUsd": 0.3715706
+      }
+    ]
+  },
+  "ci": {
+    "status": "pending",
+    "runUrl": "https://github.com/Liangzhen-Chen/infinite-world/actions/runs/46283191417"
+  },
+  "failCount": 0,
+  "blocker": null,
+  "nextAction": "云上 46279634484 绿后写码树 ff 到 test/slim-1b-c，推送开 PR；CI main 绿即合，合入说明三行"
+}
