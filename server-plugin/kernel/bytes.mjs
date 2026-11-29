@@ -125,3 +125,14 @@ export function utf8Length(s) {
 export function clone(value) {
   return structuredClone(value);
 }
+
+/**
+ * 深冻结（就地 Object.freeze 递归到每层，返回原值）：编译后的 RX 树与装配后的世界数据 docData（SLIM-1A）同用这一处。
+ * @template T
+ * @param {T} v
+ * @returns {T}
+ */
+export function deepFreeze(v) {
+  if (v && typeof v === 'object') { Object.values(v).forEach(deepFreeze); Object.freeze(v); }
+  return v;
+}

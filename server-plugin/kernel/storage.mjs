@@ -50,7 +50,7 @@ function topKeyRegistered(engine, key) {
 
 // `created.<id>.props.<维度>` 的维度定义；不是该形状返回 undefined，形状对但维度未定义即抛。
 // 段名取 handles.mjs 的 STATE_RECORD_SEGS（T.state_record，定义源一处），顶层键还须在 engine.stateKeys 里登记。
-// transaction.mjs 的 fact.set 解析期经它取维度表头核 modifiable（FIX-0B），表头查法只此一处。
+// 表头查法只此一处；writePath 经它取表头核值与写锁（rejectLockedProp）。
 export function createdPropsDef(engine, state, segs) {
   const [top, id, field, dimension, ...rest] = segs;
   if (rest.length !== 0 || id === undefined || field === undefined || dimension === undefined) return undefined;
@@ -282,7 +282,7 @@ export function writePath(state, path, value, tx) {
   if (typeof value === 'number' && !Number.isFinite(value)) throw new KernelError('E-DET-NONFINITE', {}, `${segs.join(GRAMMAR_TOKENS.pathSep)}: non-finite number`);
   rejectTerminated(engine, state, path);
   const def = createdPropsDef(engine, state, segs);
-  if (def !== undefined) checkPropValue(engine, state, def, value, segs);
+  if (def !== undefined) { checkPropValue(engine, state, def, value, segs); rejectLockedProp(engine, state, path.pattern, segs, def); }
   else if (!topKeyRegistered(engine, segs[0])) throw new KernelError('E-PATH-UNDECLARED', {}, `top-level state key ${JSON.stringify(segs[0])}: not registered in stateKeys`);
   let cur = state;
   for (let i = 0; i < segs.length - 1; i++) {
@@ -293,6 +293,31 @@ export function writePath(state, path, value, tx) {
   }
   txSet(tx, cur, segs[segs.length - 1], value);
   txTouch(tx, segs[0]);
+}
+
+/**
+ * 写者表（state-owners stateKeys.<top>.writers，卷二 §2.7 :815、:828）里与 rest 逐段全等的那条登记的改写写者：没有这条登记即 undefined，
+ * rewrite:null 即无改写写者（只许建行首写）。只读登记，不认维度名；fact.set 的专属写者判据（transaction.mjs#rejectDedicated）与写锁同用这一处。
+ * @param {any} engine @param {string} top @param {readonly string[]} rest @returns {string | null | undefined}
+ */
+export function rewriteOf(engine, top, rest) {
+  const writers = Object(Object(Object(engine.stateKeys)[top]).writers);
+  const k = Object.keys(writers).find((key) => { const p = key.split(GRAMMAR_TOKENS.pathSep); return p.length === rest.length && p.every((x, i) => x === rest[i]); });
+  const w = k === undefined ? undefined : writers[k];
+  return k === undefined ? undefined : typeof w === 'string' ? w : Object(w).rewrite;
+}
+
+// created.<id>.props.<维度> 的两道写锁（SLIM-1A；只读表头与写者表，不认维度名，所有写路径同在 writePath 一处拦）：
+// ① 表头带 derived 且未声明 allowExplicit 的派生维度不收偏离值（卷二:349、:108，E-DIM-DERIVED-WRITTEN）；
+// ② 写者表为该维度登了具体键且 rewrite:null 的（出生、物种、出身等一次定下的量），已有值再写即拒，首写放行（E-EFF-PARAM，沿用 FIX-0B 码）。
+/** @param {any} engine @param {any} state @param {string} pattern @param {string[]} segs @param {any} def */
+function rejectLockedProp(engine, state, pattern, segs, def) {
+  const where = segs.join(GRAMMAR_TOKENS.pathSep);
+  if (def.derived !== undefined && def.allowExplicit !== true) throw new KernelError('E-DIM-DERIVED-WRITTEN', {}, `${where}: derived dimension takes no deviation value`);
+  const [top, ...rest] = pattern.split(GRAMMAR_TOKENS.pathSep);
+  if (getAt(state, segs) !== undefined && rewriteOf(engine, top, [...rest.slice(0, -1), segs[segs.length - 1]]) === null) {
+    throw new KernelError('E-EFF-PARAM', {}, `${where}: no rewrite writer registered (rewrite:null), fixed once written`);
+  }
 }
 
 /**

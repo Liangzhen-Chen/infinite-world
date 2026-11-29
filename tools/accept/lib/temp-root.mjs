@@ -12,12 +12,17 @@ export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '.
 
 const inside = (parent, child) => { const r = relative(parent, child); return r === '' || (!r.startsWith('..') && !isAbsolute(r)); };
 
+// 本进程建的临时根（SLIM-1A）：调用方没删的，进程退出时经 removeTempRoot 一并删，测试不再往系统临时目录漏目录；删不掉的（子进程仍占用等）跳过，不改退出码。
+const opened = new Set();
+process.once('exit', () => { for (const dir of [...opened]) { try { removeTempRoot(dir); } catch { opened.delete(dir); } } });
+
 export function testTempRoot(prefix = 'test-') {
   const repo = realpathSync(ROOT);
   const base = realpathSync(tmpdir());
   if (inside(repo, base)) throw new Error(`temp root must be outside the repository: ${base}`);
   const dir = mkdtempSync(join(base, prefix));
   if (inside(repo, realpathSync(dir))) throw new Error(`temp root must be outside the repository: ${dir}`);
+  opened.add(dir);
   return dir;
 }
 
@@ -77,6 +82,7 @@ export function writeUnderTempRoot(root, rel, data) {
 export function removeTempRoot(root) {
   const dir = assertTempRoot(root);
   rmSync(dir, { recursive: true, force: true });
+  opened.delete(String(root));
 }
 
 // 删临时根下的一个文件或子目录（篡改用例"删片"一类）：断言同写入口，再删。

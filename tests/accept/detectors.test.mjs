@@ -6,6 +6,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, rmSync, existsSync, realpathSync, symlinkSync, readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import { ROOT, testTempRoot, assertRelUnderTempRoot, writeUnderTempRoot, removeTempRoot, removeUnderTempRoot } from './temp-root.mjs';
 import { tokenize } from '../../tools/accept/lib/js-scan.mjs';
@@ -63,6 +65,15 @@ test('removeTempRoot（删临时根）：仓库内路径、系统临时目录本
   writeUnderTempRoot(dir, 'a/b.json', 'x');
   removeTempRoot(dir);
   assert.ok(!existsSync(dir));
+});
+
+test('testTempRoot 退出清理（SLIM-1A）：子进程建临时根并写入、不调 removeTempRoot 即退出，退出后该目录已不在', () => {
+  const child = join(ROOT, 'tests/accept/temp-root.mjs');
+  const src = `import { testTempRoot, writeUnderTempRoot } from ${JSON.stringify(pathToFileURL(child).href)}; const d = testTempRoot('exit-clean-'); writeUnderTempRoot(d, 'a/b.json', 'x'); process.stdout.write(d);`;
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', src], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.stdout.length > 0, '前提：子进程报出所建临时根');
+  assert.ok(!existsSync(r.stdout), `进程退出后临时根应已删除：${r.stdout}`);
 });
 
 test('removeUnderTempRoot（删片）：`..` 越界、绝对路径、命中 §2.11 受保护模式时抛错且不删；临时根下的文件删除成功', () => {

@@ -41,13 +41,14 @@ test('写守卫 ①：表头 modifiable:false 的维度 fact.set 整笔拒（E-E
   const av = avatarOf(g);
   const header = headerOf(g, av);
   // 卡文复现的几项：出生、成年体重、物种、出身一次定下；fatKg 是派生量。前提：表头都是 modifiable:false。
-  /** @type {Array<[string, {value?: number, delta?: number}]>} */
-  const cases = [['birthMinute', { value: -999999 }], ['adultMassKg', { value: -500 }], ['species', { value: 1 }], ['origin', { value: 1 }], ['fatKg', { delta: 1 }]];
-  for (const [field, arg] of cases) {
+  // SLIM-1A：fatKg 是派生量，未建派生无基值，delta 在取基值处即拒（E-DIM-UNKNOWN-READ）；派生维度写值另由写锁 ③ 拦。
+  /** @type {Array<[string, {value?: number, delta?: number}, string]>} */
+  const cases = [['birthMinute', { value: -999999 }, 'E-EFF-PARAM'], ['adultMassKg', { value: -500 }, 'E-EFF-PARAM'], ['species', { value: 1 }, 'E-EFF-PARAM'], ['origin', { value: 1 }, 'E-EFF-PARAM'], ['fatKg', { delta: 1 }, 'E-DIM-UNKNOWN-READ']];
+  for (const [field, arg, code] of cases) {
     assert.equal(header[field]?.modifiable, false, `前提：${field} 表头 modifiable:false`);
     const before = canonical(g.state);
     const r = g.submitProposal({ effects: [{ op: 'fact.set', entity: av, field, ...arg }] });
-    assert.deepEqual([r.ok, r.code], [false, 'E-EFF-PARAM'], field);
+    assert.deepEqual([r.ok, r.code], [false, code], field);
     assert.equal(canonical(g.state), before, field);
   }
   assert.doesNotThrow(() => saveSlot(g, 1));
@@ -85,6 +86,35 @@ test('写守卫 ②：可改维度按表头值域核；delta 基值取 dim 有�
   assert.equal(txCode(g, (tx) => setEntityProp(g.state, av, structDim, 5, tx)), 'E-DIM-DOMAIN-RANGE');
   assert.equal(canonical(g.state), before);
   assert.doesNotThrow(() => saveSlot(g, 2));
+});
+
+test('写守卫 ③（SLIM-1A）：写锁在 writePath 一处——规则层直写已有的出生时刻、物种被拒（E-EFF-PARAM），派生维度写值被拒（E-DIM-DERIVED-WRITTEN），位置照常可改', async () => {
+  const g = await boot();
+  const av = avatarOf(g);
+  const header = headerOf(g, av);
+  const props = g.state.created[av].props;
+  // 前提：开局建档已首写出生时刻与物种（首写放行）。
+  assert.ok(Object.hasOwn(props, 'birthMinute') && Object.hasOwn(props, 'species'), '前提：化身已有 birthMinute、species');
+  const derived = Object.keys(header).find((k) => header[k].derived !== undefined && header[k].allowExplicit !== true && (header[k].type === 'number' || header[k].type === 'integer'));
+  assert.ok(derived, '前提：化身表头有未声明 allowExplicit 的数值派生维度');
+  const before = canonical(g.state);
+  assert.equal(txCode(g, (tx) => setEntityProp(g.state, av, 'birthMinute', props.birthMinute - 1, tx)), 'E-EFF-PARAM');
+  assert.equal(txCode(g, (tx) => setEntityProp(g.state, av, 'species', props.species, tx)), 'E-EFF-PARAM');
+  assert.equal(txCode(g, (tx) => setEntityProp(g.state, av, derived, 1, tx)), 'E-DIM-DERIVED-WRITTEN');
+  assert.equal(canonical(g.state), before);
+  // 有改写写者登记的维度（pos）不受写锁影响：同值改写成功。
+  assert.equal(txCode(g, (tx) => setEntityProp(g.state, av, 'pos', props.pos, tx)), undefined);
+  assert.doesNotThrow(() => saveSlot(g, 3));
+});
+
+test('世界数据深冻结（SLIM-1A）：真实开局装配后 engine.docData 每层只读，改表行抛 TypeError，表行不变', async () => {
+  const g = await boot();
+  const doc = Object.values(g.engine.docData.tableDocs).find((d) => Array.isArray(d.rows) && d.rows.length > 0);
+  assert.ok(doc, '前提：世界数据里有带行的规则表');
+  const before = JSON.stringify(doc.rows);
+  assert.throws(() => { doc.rows.push({}); }, TypeError);
+  assert.throws(() => { doc.rows[0].value = null; }, TypeError);
+  assert.equal(JSON.stringify(doc.rows), before);
 });
 
 test('推进事件：advance 各步钩子经 txEmit 发出的事件随该步提交落进日志簿（与提案同一写法），复演逐条一致', async () => {

@@ -15,7 +15,7 @@ import { createLogBook, tickEnd, docOf, writeSlot, dataPacksDigestOf, engineRule
 import { replayApply } from '../../kernel/load/save.mjs';
 import { closeInputs } from '../../kernel/memo.mjs';
 import { DIM_DECL } from '../../kernel/dimensions.mjs';
-import { clone, installByteConstants } from '../../kernel/bytes.mjs';
+import { clone, deepFreeze, installByteConstants } from '../../kernel/bytes.mjs';
 import { KernelError } from '../../kernel/errors.mjs';
 import { installFixedConstants, installExpTable, installDetTables } from '../../kernel/det-math.mjs';
 import { checkBodyPlans } from '../body/body-plan.mjs';
@@ -157,6 +157,7 @@ export function mountKernel(raw, caps, resume) {
   assertCaps(caps);
   const docData = clone(raw);
   const { registry, rules } = loadWorld(docData);
+  deepFreeze(docData); // 加载完即深冻结（SLIM-1A），世界数据只读由运行期保证，不靠约定；要改须先拷贝
   // 定点常数（rules.kernelConstants）装入 det-math，规则层的定点运算由此取标度（S1-2b）。
   installFixedConstants(fixedConstantsOf(rules.kernelConstants));
   // 字节常数（base64、UTF-8 编解码与导入长度计量用，卷二 :1047）同表装入 kernel/bytes.mjs（S1-3b 导入存档用）。
