@@ -31,7 +31,7 @@ async function bootAvatar(root) {
   const env = await init(express.Router(), { saveRoot: root });
   const before = new Set(Object.keys(env.state.created ?? {}));
   const r = await env.act({ act: 'act_choose_origin', slots: { species: 0, origin: 0, place: 0, lodge: 0 } });
-  assert.ok(r?.ok === true || r?.result === 'ok', `前提：开局选来历应成功：${JSON.stringify(r)}`);
+  assert.equal(r.ok, true, `前提：开局选来历应成功：${JSON.stringify(r)}`);
   const added = Object.keys(env.state.created ?? {}).filter((id) => !before.has(id) && env.state.created[id].kind === 'person');
   assert.equal(added.length, 1, '前提：开局应新建恰一个化身');
   return { env, avatar: added[0] };
