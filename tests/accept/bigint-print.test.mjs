@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { codePrint, classPrint, loadContext } from '../../tools/accept/read.mjs';
+import { codePrint, loadContext } from '../../tools/accept/read.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const vctx = (map) => ({ read: (p) => map.get(p) });
@@ -20,9 +20,9 @@ test('codePrint 不含 BigInt 的输入与改前 master 的指纹逐字相同', 
   // S2-L 改 js-state（declPaths 认空串键整键写者，主会话裁定【1】甲），第二条随之重算。
   assert.equal(codePrint(ctx, ['tools/accept/lib/js-scan.mjs', 'tools/accept/lib/js-state.mjs']), '059a2e7546c2f7ba062c73cc414a7dd8beb26ca23b2306fac025c30ab185f875');
   assert.equal(codePrint(ctx, ['tools/accept/detectors/import_edge.mjs', 'tools/accept/detectors/typed_pos.mjs']), '4bf284b8c26d3b6a987f83c926b43e4e97e82215bfaefcf810aba6f3eae17ae6');
-  // 判据闭包为空的类别（登记了检测器代号但仓库里没有该模块）：指纹是空序列的 sha256，改前改后一样。
-  assert.equal(classPrint(ctx, 'flow_taint'), 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
-  assert.equal(classPrint(ctx, 'legacy_symbol'), 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
+  // 判据闭包为空时指纹是空序列的 sha256，改前改后一样。原取 flow_taint、legacy_symbol 两个类别的 classPrint，
+  // SLIM-1B-B 删了这两个死类别后 classPrint 对不存在的类别同样取空序列，断言恒真；现存类别的闭包都不空，改为直接测空文件集合。
+  assert.equal(codePrint(ctx, []), 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
 });
 
 test('codePrint 遇 BigInt 不崩、同值同指纹、与数值和普通字串不撞', () => {

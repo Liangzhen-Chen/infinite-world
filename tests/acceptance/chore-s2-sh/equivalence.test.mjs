@@ -28,7 +28,9 @@ const MERGED_OWNERS = mergeOwners(
     .map((f) => ({ file: f, doc: JSON.parse(readFileSync(new URL(f, SHARD_DIR), 'utf8')) })),
 ).doc;
 // 探针分片：只含一条 rxNamespaces（只增内容、不被任何规则引用）。
-const PROBE_SHARD = JSON.stringify({ rxNamespaces: [{ ns: 'zz.probe', type: 'number', entry: '探针', shape: '无', volume: '卷二:57' }] });
+// SLIM-1B-B 前提改（出题方 haiku-orca-test-slim-1b-b，2026-11-29）：登记行新增 args（整数段数）与 setFields（字符串数组）两列，加载期必有；
+// 探针形状「无」不含 <…> 占位，段数为 0，无 set 字段。
+const PROBE_SHARD = JSON.stringify({ rxNamespaces: [{ ns: 'zz.probe', type: 'number', entry: '探针', shape: '无', args: 0, setFields: [], volume: '卷二:57' }] });
 const SHARD_REL = 'world/ontology/state-owners.d/body.json';
 
 const importPlugin = (dir) => import(pathToFileURL(join(dir, 'server-plugin', 'index.mjs')).href);
