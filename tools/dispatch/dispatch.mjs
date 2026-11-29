@@ -13,9 +13,8 @@ import { dirname, join } from 'node:path';
 import { composeCard } from './compose-card.mjs';
 import { budgetValue, MAX_BUDGET_USD } from './budget-check.mjs';
 import { samplingBody } from './sampling-body.mjs';
-import { CARD_RULES_DOC, loadRules, modelFamilies, modelFamilyReasons, partyModelFamilies, checkArchive } from '../accept/lib/card-archive.mjs';
+import { CARD_RULES_DOC, loadPartyRules, modelFamilies, modelFamilyReasons, partyModelFamilies } from '../accept/lib/model-family.mjs';
 import { buildReceipt } from '../accept/lib/receipt.mjs';
-import { fsRepo } from '../accept/commit-hook.mjs';
 import { ENTRY_REGISTRY_FILE, readEntryRegistry } from '../accept/lib/registry-files.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -94,18 +93,17 @@ export function checkNeeds(registry, keys) {
 let cachedRules;
 function dispatchRules() {
   if (!cachedRules) {
-    try { cachedRules = loadRules(readFileSync(join(HERE, '..', '..', CARD_RULES_DOC), 'utf8')); } catch (e) { cachedRules = { error: e.message }; }
+    try { cachedRules = loadPartyRules(readFileSync(join(HERE, '..', '..', CARD_RULES_DOC), 'utf8')); } catch (e) { cachedRules = { error: e.message }; }
   }
   return cachedRules;
 }
 
 // 派前核三方模型族（L-06 ⑤）：① 规矩判据（写码∩出题非空、审卡落在二者并集）有违规即拒；
 // ② 本次 --model 的模型族须在派卡.md 里该角色登记的模型族内。返回违规原因数组（空数组放行）。
-// 族表与「三方标识」解析都复用 card-archive（不另写一份）。
+// 族表与「三方标识」解析都复用 lib/model-family.mjs（不另写一份）。
 export function checkRoleModel(archiveText, role, model) {
-  const loaded = dispatchRules();
-  if (loaded.error) return [`派活卡头规矩解析失败：${loaded.error}`];
-  const rules = loaded.rules;
+  const rules = dispatchRules();
+  if (rules.error) return [`派活卡头规矩解析失败：${rules.error}`];
   if (!rules.party.roles.includes(role)) return [`--role「${role}」不在规矩登记的三方角色里（${rules.party.roles.join('/')}）`];
   const [file] = rules.party.section.split('/');
   const parsed = partyModelFamilies(rules, (f) => (f === file ? archiveText : null));
@@ -241,12 +239,6 @@ export function main(argv) {
       return 2;
     }
     const reasons = checkRoleModel(archiveText, opts.role, opts.model);
-    // 派前自检（门禁封口卡 A）：派卡.md 按提交阶段口径核小节、证据与引用，与 check-push-archive.mjs --only 同一个函数。
-    const loaded = dispatchRules();
-    if (!loaded.error) {
-      const [file] = loaded.rules.party.section.split('/');
-      reasons.push(...checkArchive(loaded.rules, (f) => (f === file ? archiveText : null), null, '提交', fsRepo(opts.wd), { only: [file] }));
-    }
     if (reasons.length) {
       for (const r of reasons) process.stderr.write(`${r}\n`);
       return 2;
