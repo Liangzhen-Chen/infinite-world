@@ -193,7 +193,8 @@ function tickSubject(engine, state, tx, id, at, dt8) {
     if (seen !== undefined) return seen;
     const had = present.has(row.status);
     if (!had) { addStatus(engine, state, id, row.status, row.status, tx, at); setSeverity(engine, state, id, row.status, ZERO8, tx); }
-    const cell = { s0: had ? severityOf(engine, state, id, row.status) : null, s: had ? severityOf(engine, state, id, row.status) : ZERO8, row };
+    const s0 = had ? severityOf(engine, state, id, row.status) : null;
+    const cell = { s0, s: s0 === null ? ZERO8 : s0, row };
     touched.set(row.id, cell);
     return cell;
   };

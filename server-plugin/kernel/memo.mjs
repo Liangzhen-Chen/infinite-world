@@ -26,7 +26,17 @@ function topKeysOf(inputs) {
 
 // 缓存键：调用方给的 cache 名 + 依赖路径（同一 cache 名配不同依赖不串格）。
 // key 是非空数组（缓存名 + 参数，卷二:509），整体 JSON 序列化，['a,b'] 与 ['a','b'] 不撞键。
-const cellKeyOf = (key, inputs) => JSON.stringify([key, inputs]);
+// 依赖路径部分的序列化按 inputs 对象记一次（只记冻结数组：inputsOf 发出的闭包与模块常量，内容不会再变；其余每次现算）。
+// 两段以 NUL 相接：JSON 文本里 NUL 只会以转义形式出现，不会撞键（ALIVE-1B 提速：dim 等高频读每次整串序列化依赖路径）。
+/** @type {WeakMap<object, string>} */
+const inputsText = new WeakMap();
+function inputsKeyOf(inputs) {
+  if (!Object.isFrozen(inputs)) return JSON.stringify(inputs);
+  let t = inputsText.get(inputs);
+  if (t === undefined) { t = JSON.stringify(inputs); inputsText.set(inputs, t); }
+  return t;
+}
+const cellKeyOf = (key, inputs) => `${JSON.stringify(key)}\u0000${inputsKeyOf(inputs)}`;
 
 function requireKey(key) {
   if (!Array.isArray(key) || key.length === 0) throw new Error('kernel/memo.mjs: stateMemo key must be a non-empty array');
