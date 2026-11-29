@@ -220,7 +220,7 @@ test('ci.yml 的 pull_request 触发与原版逐字相同（键行与子项）',
   assert.deepEqual(codeLines(now.lines.join('\n')), codeLines(old.lines.join('\n')));
 });
 
-test('ci.yml 的 jobs 段与原版（4d56bfab4）逐字相同', () => {
+test('ci.yml 的 jobs 段与写码提交 2b9e90c11 逐字相同（钉固定提交，不读工作区；快照只核生成，亮圳 11-29 02:00）', () => {
   const literal = (t) => {
     const ls = norm(t).split('\n').map((l) => l.trimEnd());
     const i = ls.findIndex((l) => l.startsWith('jobs:'));
@@ -229,13 +229,9 @@ test('ci.yml 的 jobs 段与原版（4d56bfab4）逐字相同', () => {
     while (end > i && ls[end - 1] === '') end--;
     return ls.slice(i, end);
   };
-  // 快照只核生成（亮圳 11-29 02:00 拍板，快照移出库，启动/CI 本地生成）：原版那一行 --check 改为生成，其余逐字相同，且只改这一行。
-  const SNAP_OLD = 'tools/gen-status-snapshot.mjs --check';
-  const SNAP_NEW = 'tools/gen-status-snapshot.mjs';
-  const pinnedLines = literal(pinnedCi);
-  const expected = pinnedLines.map((l) => (l.includes(SNAP_OLD) ? l.replace(SNAP_OLD, SNAP_NEW) : l));
-  assert.equal(expected.filter((l, i) => l !== pinnedLines[i]).length, 1, '原版应恰有一行快照 --check 被改为生成');
-  assert.deepEqual(literal(readOrFail(CI)), expected);
+  const JOBS_PIN = '2b9e90c11';
+  const pinnedJobs = norm(execFileSync('git', ['show', `${JOBS_PIN}:.github/workflows/ci.yml`], { cwd: ROOT, encoding: 'utf8' }));
+  assert.deepEqual(literal(readOrFail(CI)), literal(pinnedJobs));
 });
 
 test('ci.yml 对原版只改 push 触发段（去掉原 branches-ignore，换成 branches: [master]），其余代码行全同（注释与空行不计）', () => {

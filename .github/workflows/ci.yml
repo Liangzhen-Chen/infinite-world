@@ -24,7 +24,6 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: node tools/accept/run.mjs pre_commit
-      # 状态快照不入库（FIX-0A，亮圳 11-29 02:00 拍板）：CI 只核能生成成功，不再与入库文件比对。
       - run: node tools/gen-status-snapshot.mjs
       # 卡档案检查（L-05/L-06）：对本次推送/PR 相对 origin/master 的新提交，复用合并门禁 pre-push（含三方模型族与角色标记），
       # 不另写检查器。新旧头相同（没有新增提交）时整步跳过。
