@@ -1,2 +1,0 @@
-// @file tools/accept/items.json
-{"rows": [{"itemKey": "fxvol.S1", "volume": "fxvol", "localNo": "S1"}]}

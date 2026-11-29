@@ -8,23 +8,21 @@ import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { ROOT } from '../../accept/temp-root.mjs';
 
-const HEADER = readFileSync(join(ROOT, 'docs/派活卡头规矩.md'), 'utf8');
 const CLAUDE = readFileSync(join(ROOT, 'CLAUDE.md'), 'utf8');
 const lines = (text) => text.split(/\r?\n/);
 
-test('卡头不超过 50 行（卷十二:163 提交关口；派活卡头规矩 <=50 行）', () => {
-  assert.ok(lines(HEADER.replace(/\n$/, '')).length <= 50, `派活卡头规矩.md 行数超过 50`);
+// SLIM-1B-C：卡头已并入 CLAUDE.md，原 50 行上限改为 CLAUDE.md ≤60（SLIM-1B-C 卡文「必须保留的底线」与 出题.md 说明）。
+test('规矩正文不超过 60 行（卡头已并入 CLAUDE.md，SLIM-1B-C；卷十二:163 提交关口）', () => {
+  assert.ok(lines(CLAUDE.replace(/\n$/, '')).length <= 60, 'CLAUDE.md 行数超过 60');
 });
 
 test('CLAUDE.md 不超过 80 行（CLAUDE.md 标题写明 <=80 行）', () => {
   assert.ok(lines(CLAUDE.replace(/\n$/, '')).length <= 80, 'CLAUDE.md 行数超过 80');
 });
 
-test('CLAUDE.md 与卡头都写了登记分片目录 state-owners.d/ 与 entry-registry.d/（卷十二:108）', () => {
-  for (const [name, text] of [['CLAUDE.md', CLAUDE], ['派活卡头规矩.md', HEADER]]) {
-    assert.ok(text.includes('state-owners.d/'), `${name} 缺 state-owners.d/`);
-    assert.ok(text.includes('entry-registry.d/'), `${name} 缺 entry-registry.d/`);
-  }
+test('CLAUDE.md 写了登记分片目录 state-owners.d/ 与 entry-registry.d/（卷十二:108；卡头已并入 CLAUDE.md，SLIM-1B-C）', () => {
+  assert.ok(CLAUDE.includes('state-owners.d/'), 'CLAUDE.md 缺 state-owners.d/');
+  assert.ok(CLAUDE.includes('entry-registry.d/'), 'CLAUDE.md 缺 entry-registry.d/');
 });
 
 test('CLAUDE.md 删文件闸门与 K1126-WTDEL 一致：提到已合卡工作树目录可删并引裁定号（卷十二:108）', () => {

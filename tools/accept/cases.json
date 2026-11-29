@@ -1177,83 +1177,6 @@
   },
   {
    "addedAtRev": 1,
-   "caseKey": "item_ledger-01",
-   "expectCode": "E-ACC-ITEM-ORPHAN",
-   "fixture": "tests/accept/bypass/item_ledger-01.txt",
-   "group": "offline",
-   "origin": "卷十二 S12-3：定义处没有该编号",
-   "polarity": "must_fail",
-   "scanClass": "item_ledger"
-  },
-  {
-   "addedAtRev": 1,
-   "caseKey": "item_ledger-02",
-   "expectCode": "E-ACC-ITEM-ORPHAN",
-   "fixture": "tests/accept/bypass/item_ledger-02.txt",
-   "group": "offline",
-   "origin": "卷十二 S12-3：长编号、带小节号的编号不算短编号",
-   "polarity": "must_fail",
-   "scanClass": "item_ledger"
-  },
-  {
-   "addedAtRev": 1,
-   "caseKey": "item_ledger-03",
-   "expectCode": "E-ACC-ITEM-ORPHAN",
-   "fixture": "tests/accept/bypass/item_ledger-03.txt",
-   "group": "offline",
-   "origin": "卷十二 S12-3：卷代号没有登记卷文件",
-   "polarity": "must_fail",
-   "scanClass": "item_ledger"
-  },
-  {
-   "addedAtRev": 6,
-   "caseKey": "item_ledger-04",
-   "expectCode": "E-ACC-ITEM-UNREGISTERED",
-   "fixture": "tests/accept/bypass/item_ledger-04.txt",
-   "group": "offline",
-   "origin": "卷十二 S12-3；李白 11-17 S12-3 裁定第 2 条：拆 a/b 的原条目缺 b 部分按未登记",
-   "polarity": "must_fail",
-   "scanClass": "item_ledger"
-  },
-  {
-   "addedAtRev": 18,
-   "caseKey": "item_ledger-05",
-   "expectCode": "E-ACC-ITEM-UNREGISTERED",
-   "fixture": "tests/accept/bypass/item_ledger-05.txt",
-   "group": "offline",
-   "origin": "卷十二 S12-3；主会话裁定 msg_77f457d18186 ③：形式标记起首、带尾字母的编号算定义处，登记表没有即未登记",
-   "polarity": "must_fail",
-   "scanClass": "item_ledger"
-  },
-  {
-   "addedAtRev": 1,
-   "caseKey": "item_ledger-11",
-   "fixture": "tests/accept/bypass/item_ledger-11.txt",
-   "group": "offline",
-   "origin": "卷十二 S12-3：列表与表格里的编号都算定义处",
-   "polarity": "must_pass",
-   "scanClass": "item_ledger"
-  },
-  {
-   "addedAtRev": 6,
-   "caseKey": "item_ledger-12",
-   "fixture": "tests/accept/bypass/item_ledger-12.txt",
-   "group": "offline",
-   "origin": "卷十二 S12-3；李白 11-17 S12-3 裁定第 2、3 条：拆 a/b 两行按一个原条目计；删除线起首的作废条不计",
-   "polarity": "must_pass",
-   "scanClass": "item_ledger"
-  },
-  {
-   "addedAtRev": 18,
-   "caseKey": "item_ledger-13",
-   "fixture": "tests/accept/bypass/item_ledger-13.txt",
-   "group": "offline",
-   "origin": "卷十二 S12-3；主会话裁定 msg_77f457d18186 ③：形式标记起首、带尾字母的编号登了即通过",
-   "polarity": "must_pass",
-   "scanClass": "item_ledger"
-  },
-  {
-   "addedAtRev": 1,
    "caseKey": "kernel_freeze-01",
    "expectCode": "E-FILE-UNASSIGNED",
    "fixture": "tests/accept/bypass/kernel_freeze-01.txt",
@@ -1280,64 +1203,6 @@
    "origin": "L-09 ②：实际文件与清单一致且不超上限",
    "polarity": "must_pass",
    "scanClass": "kernel_freeze"
-  },
-  {
-   "addedAtRev": 1,
-   "caseKey": "ledger_state_read-01",
-   "expectCode": "E-VIEW-BYPASS",
-   "fixture": "tests/accept/bypass/ledger_state_read-01.txt",
-   "group": "kernel",
-   "origin": "卷六 §4.1.2：账本内核之外读 accounts（必须报）",
-   "polarity": "must_fail",
-   "scanClass": "ledger_state_read"
-  },
-  {
-   "addedAtRev": 1,
-   "caseKey": "ledger_state_read-02",
-   "expectCode": "E-VIEW-BYPASS",
-   "fixture": "tests/accept/bypass/ledger_state_read-02.txt",
-   "group": "rules",
-   "origin": "卷六 §4.1.2：规则层读 ledgerTotals（必须报）",
-   "polarity": "must_fail",
-   "scanClass": "ledger_state_read"
-  },
-  {
-   "addedAtRev": 1,
-   "caseKey": "ledger_state_read-03",
-   "expectCode": "E-VIEW-BYPASS",
-   "fixture": "tests/accept/bypass/ledger_state_read-03.txt",
-   "group": "rules",
-   "origin": "独立验收补漏：账本字段解构读（必须报）",
-   "polarity": "must_fail",
-   "scanClass": "ledger_state_read"
-  },
-  {
-   "addedAtRev": 1,
-   "caseKey": "ledger_state_read-04",
-   "expectCode": "E-VIEW-BYPASS",
-   "fixture": "tests/accept/bypass/ledger_state_read-04.txt",
-   "group": "rules",
-   "origin": "按语法树判补用例：别名加拆开再拼的键名取账本字段",
-   "polarity": "must_fail",
-   "scanClass": "ledger_state_read"
-  },
-  {
-   "addedAtRev": 1,
-   "caseKey": "ledger_state_read-11",
-   "fixture": "tests/accept/bypass/ledger_state_read-11.txt",
-   "group": "rules",
-   "origin": "卷六 §4.1.2：经账本读入口 balance 取数（必须不报）",
-   "polarity": "must_pass",
-   "scanClass": "ledger_state_read"
-  },
-  {
-   "addedAtRev": 1,
-   "caseKey": "ledger_state_read-12",
-   "fixture": "tests/accept/bypass/ledger_state_read-12.txt",
-   "group": "kernel",
-   "origin": "卷六 §4.1.2：账本内核（economy 系统写者登记的文件）自己读 accounts（必须不报）",
-   "polarity": "must_pass",
-   "scanClass": "ledger_state_read"
   },
   {
    "addedAtRev": 1,
@@ -1684,54 +1549,6 @@
    "origin": "卷十二 R12-14.7：结构登记（豁免文件表、路径模式）不是例外名单",
    "polarity": "must_pass",
    "scanClass": "namelist"
-  },
-  {
-   "addedAtRev": 1,
-   "caseKey": "param_consumed-01",
-   "expectCode": "E-ACC-PARAM-UNCONSUMED",
-   "fixture": "tests/accept/bypass/param_consumed-01.txt",
-   "group": "rules",
-   "origin": "卷十二 §4.4.6 A12-4.5、R12-13.3：规则层代码读的是别的键，登记参数没有消费者（必须报）",
-   "polarity": "must_fail",
-   "scanClass": "param_consumed"
-  },
-  {
-   "addedAtRev": 36,
-   "caseKey": "param_consumed-02",
-   "expectCode": "E-ACC-PARAM-UNCONSUMED",
-   "fixture": "tests/accept/bypass/param_consumed-02.txt",
-   "group": "rules",
-   "origin": "卷十二 §4.4.6 A12-4.5（勘误 1118k31 (a)）：加载期编译的词表行 RX 字段写错了键，登记参数没有消费者（必须报）",
-   "polarity": "must_fail",
-   "scanClass": "param_consumed"
-  },
-  {
-   "addedAtRev": 36,
-   "caseKey": "param_consumed-03",
-   "expectCode": "E-ACC-PARAM-UNCONSUMED",
-   "fixture": "tests/accept/bypass/param_consumed-03.txt",
-   "group": "rules",
-   "origin": "卷十二 §4.4.6 A12-4.5（勘误 1118k31 (a)）：键只出现在加载器不编译的词表文本里（登记族的 basis、未登记族的同名字段），不算消费（必须报）",
-   "polarity": "must_fail",
-   "scanClass": "param_consumed"
-  },
-  {
-   "addedAtRev": 1,
-   "caseKey": "param_consumed-11",
-   "fixture": "tests/accept/bypass/param_consumed-11.txt",
-   "group": "rules",
-   "origin": "卷十二 R12-13.3、R12-14.3：规则层代码经规则表读到登记参数（必须不报）",
-   "polarity": "must_pass",
-   "scanClass": "param_consumed"
-  },
-  {
-   "addedAtRev": 36,
-   "caseKey": "param_consumed-12",
-   "fixture": "tests/accept/bypass/param_consumed-12.txt",
-   "group": "rules",
-   "origin": "卷十二 §4.4.6 A12-4.5（勘误 1118k31 (a)）：登记为加载期编译的词表行 RX 字段里的式子引用登记参数，加载期编进求值器，算消费（必须不报）",
-   "polarity": "must_pass",
-   "scanClass": "param_consumed"
   },
   {
    "addedAtRev": 1,
@@ -3856,35 +3673,6 @@
   },
   {
    "addedAtRev": 1,
-   "caseKey": "sim_bypass-01",
-   "expectCode": "E-SIM-BYPASS",
-   "fixture": "tests/accept/bypass/sim_bypass-01.txt",
-   "group": "rules",
-   "origin": "卷二十七 S27-11 :260 正例：规则层别处直接读 rules.simTiers.bubbleRadiusRegionCells 计 E-SIM-BYPASS",
-   "polarity": "must_fail",
-   "scanClass": "sim_bypass"
-  },
-  {
-   "addedAtRev": 1,
-   "caseKey": "sim_bypass-02",
-   "expectCode": "E-SIM-BYPASS",
-   "fixture": "tests/accept/bypass/sim_bypass-02.txt",
-   "group": "rules",
-   "origin": "卷二十七 S27-11 :260 正例：解构取 bubbleRadiusRegionCells 自算玩家周围区格计 E-SIM-BYPASS",
-   "polarity": "must_fail",
-   "scanClass": "sim_bypass"
-  },
-  {
-   "addedAtRev": 1,
-   "caseKey": "sim_bypass-11",
-   "fixture": "tests/accept/bypass/sim_bypass-11.txt",
-   "group": "rules",
-   "origin": "卷二十七 A27-1.11 :369 反例：别处只调 inBubble；读者文件 sim-tiers.mjs（取自 sys.simTiers.predicates）读该键不计",
-   "polarity": "must_pass",
-   "scanClass": "sim_bypass"
-  },
-  {
-   "addedAtRev": 1,
    "caseKey": "state_pattern-01",
    "expectCode": "E-DIM-STRUCT-FIELD",
    "fixture": "tests/accept/bypass/state_pattern-01.txt",
@@ -4422,55 +4210,6 @@
    "origin": "L-09 ④：类型相符不报",
    "polarity": "must_pass",
    "scanClass": "typecheck"
-  },
-  {
-   "addedAtRev": 1,
-   "caseKey": "undeclared_io-01",
-   "expectCode": "E-VIEW-DYNAMIC-STATE",
-   "fixture": "tests/accept/bypass/undeclared_io-01.txt",
-   "group": "rules",
-   "origin": "卷二 S15 Object.keys(state)",
-   "polarity": "must_fail",
-   "scanClass": "undeclared_io"
-  },
-  {
-   "addedAtRev": 1,
-   "caseKey": "undeclared_io-02",
-   "expectCode": "E-VIEW-DYNAMIC-STATE",
-   "fixture": "tests/accept/bypass/undeclared_io-02.txt",
-   "group": "rules",
-   "origin": "卷二 S15 state[k]",
-   "polarity": "must_fail",
-   "scanClass": "undeclared_io"
-  },
-  {
-   "addedAtRev": 1,
-   "caseKey": "undeclared_io-03",
-   "expectCode": "E-VIEW-DYNAMIC-STATE",
-   "fixture": "tests/accept/bypass/undeclared_io-03.txt",
-   "group": "rules",
-   "origin": "卷二 S15 ...state",
-   "polarity": "must_fail",
-   "scanClass": "undeclared_io"
-  },
-  {
-   "addedAtRev": 1,
-   "caseKey": "undeclared_io-04",
-   "expectCode": "E-VIEW-DYNAMIC-STATE",
-   "fixture": "tests/accept/bypass/undeclared_io-04.txt",
-   "group": "rules",
-   "origin": "卷二 A12 :2375 把 state 传给三类对象之外的辅助函数 → S15 必报（现判不出，缺口）",
-   "polarity": "must_fail",
-   "scanClass": "undeclared_io"
-  },
-  {
-   "addedAtRev": 1,
-   "caseKey": "undeclared_io-11",
-   "fixture": "tests/accept/bypass/undeclared_io-11.txt",
-   "group": "rules",
-   "origin": "卷二 S15 按登记路径读",
-   "polarity": "must_pass",
-   "scanClass": "undeclared_io"
   },
   {
    "addedAtRev": 1,

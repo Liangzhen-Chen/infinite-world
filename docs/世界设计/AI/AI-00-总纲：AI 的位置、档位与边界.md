@@ -163,7 +163,7 @@ K1–K4 都能"接住"；K5 也能接住——以拒绝的形式，但拒绝必�
 | RL-5 | AI 不绕经济：transfer 源汇守恒；价格只由 market.mjs 报价；AI 文字里的价格必须等于回执 quote | ledger 守恒；consistency-review fact 类检查（AI-02 §6.3 加"数字出处"确定性项） |
 | RL-6 | AI 不替 NPC 决定：决定由 npcDecision 出，先于对白（AI-02 §7） | dialogue 决定卡；consistency-review agency 类 |
 | RL-7 | AI 不写规则可读字段：润色只进 prose/flavor/voice 等叙述字段（AI-04 §4 白名单） | population.mjs PROFILE_FIELDS；content-pipeline L1 |
-| RL-8 | 代码里不出现意图词、实体 id、文化 id 的分支（AGENTS.md:17–22；命名方案 N8） | grep 验收（每张 AI 卡） |
+| RL-8 | 代码里不出现意图词、实体 id、文化 id 的分支（CLAUDE.md 第一节不准硬编码红线；命名方案 N8） | grep 验收（每张 AI 卡） |
 | RL-9 | 密钥玩家自带，只读环境变量/设置；仓库与发行物不含密钥；无密钥即本地路径（用户 11-04） | 客户端设置；服务端只转发玩家配置 |
 | RL-10 | 任何 AI 失败不中断整场、不丢已结算行动（待确认:74 处置；盘点 §3 事故） | finishContractTurn 降级链；AI-05 §5 |
 

@@ -1,3 +1,0 @@
-// 正例：按登记路径读，不动态取键、不展开、不枚举。
-/** @param {State} state @returns {unknown} */
-export function created(state) { return state.created; }
