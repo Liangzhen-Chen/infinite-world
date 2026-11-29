@@ -31,8 +31,8 @@
 
 | 交付物 | 路径 | 状态 |
 |---|---|---|
-| 跨书总报告与本项目借鉴（含 5 大板块） | `docs/gemini/books/00-总结与本项目借鉴.md` | ⏳ 待写（全部 13 份读完后撰写） |
-| 亮圳 11:32 追问证据报告（同步落盘） | `docs/gemini/daily/2026-11-29-why-last-week-failed.md` | ⏳ 待写（结合全书精读 + 11-21~11-28 Git 历史实查） |
+| 跨书总报告与本项目借鉴（含 5 大板块） | `docs/gemini/books/00-总结与本项目借鉴.md` | ✅ 已写（Claude Fable 5.2 API 撰写，待 Gemini 下周四复核） |
+| 亮圳 11:32 追问证据报告（同步落盘） | `docs/gemini/daily/2026-11-29-why-last-week-failed.md` | ✅ 已写入总报告第 4 条（同次 Claude Fable 撰写，待 Gemini 复核） |
 
 ---
 
@@ -50,3 +50,6 @@
 - **[2026-11-29 17:01 UTC] 完成《Designing Games: A Guide to Engineering Experiences》**：全部 13/13 单元逐页精读落盘 → `docs/gemini/books/Designing-Games.md`（528.5 KB），同步至 `F:/dnd-tmp/gemini-inbox/2026-11-29/books/Designing-Games.md`。
 - **[2026-11-29 17:03 UTC] 完成《The Pragmatic Programmer: Your Journey to Mastery (20th Anniversary Edition, 2nd Ed.)》**：全部 6/6 单元逐页精读落盘 → `docs/gemini/books/The-Pragmatic-Programmer.md`（286.5 KB），同步至 `F:/dnd-tmp/gemini-inbox/2026-11-29/books/The-Pragmatic-Programmer.md`。
 - **[2026-11-29 17:05 UTC] 完成《Domain-Driven Design: Tackling Complexity in the Heart of Software》**：全部 11/11 单元逐页精读落盘 → `docs/gemini/books/Domain-Driven-Design.md`（526.5 KB），同步至 `F:/dnd-tmp/gemini-inbox/2026-11-29/books/Domain-Driven-Design.md`。
+- **[2026-11-29 19:28 UTC] 完成《Game Engine Architecture (2009 1st Edition)》**：全部 26/26 单元逐页精读落盘 → docs/gemini/books/Game-Engine-Architecture.md。u00–u17 由 Gemini 在周额度用尽前写成；u18–u25 由 DeepSeek 续写（Gemini 周额度用完）。
+- **[2026-11-29 19:28 UTC] 完成《Software Engineering at Google》**：全部 16/16 单元逐页精读落盘 → docs/gemini/books/Software-Engineering-at-Google.md。u00–u13 由 Gemini 写成；u14–u15 由 DeepSeek 续写（Gemini 周额度用完）。
+- **[2026-11-29 late Europe/London] 跨书总报告**：docs/gemini/books/00-总结与本项目借鉴.md 由 Claude Fable 5.2 官方 API 撰写（非会员会话），待 Gemini 下周四复核。
