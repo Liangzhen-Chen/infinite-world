@@ -341,6 +341,8 @@ export function compileRX(text, profile) {
  */
 export function compileRXInScope(text, profile, scope) {
   if (!PROFILE_OPS[profile]) fail(`profile ${profile} not available (P-2 builds the data profile only)`);
+  // 加载期核作用域里每个命名空间行的 args、setFields 两列（卷二 §2.9 第 4 条第 1、3 点），不只核本式引用到的行。
+  for (const row of scope.ns || []) { nsArgCount(row); nsSetFields(row); }
   let tree;
   try { tree = parse(text, profile, scope); } catch (e) {
     if (e instanceof FixedError) fail(e.message);

@@ -4,7 +4,6 @@
 // 换编译环境只改本文件。
 import { KernelError } from '../../kernel/errors.mjs';
 import { checkValue } from '../../kernel/validate/types.mjs';
-import { nsArgCount, nsSetFields } from '../../kernel/rx.mjs';
 import { ruleValue } from './registry.mjs';
 
 const RX_TYPE = Object.freeze({ type: 'rx' });
@@ -25,10 +24,7 @@ export function rxScopeOf(world) {
     for (const code of Object.keys(Object(Object(rec).entries))) vocabIndex.set(code, { family, prefix: Object(rec).prefix });
   }
   const declared = Object(world.docData.owners).rxNamespaces;
-  const ns = Array.isArray(declared) ? declared : [];
-  // 加载期核每行的 args、setFields 两列（卷二 §2.9 第 4 条第 1 点）：缺或类型不对由 kernel/rx.mjs 的读列入口抛 E-RX-NS-UNKNOWN。
-  for (const row of ns) { nsArgCount(row); nsSetFields(row); }
-  return Object.freeze({ vocabIndex, ns, maxDepth: Number(ruleValue(world.docData, KC, RX_MAX_DEPTH)), rules: world.rules });
+  return Object.freeze({ vocabIndex, ns: Array.isArray(declared) ? declared : [], maxDepth: Number(ruleValue(world.docData, KC, RX_MAX_DEPTH)), rules: world.rules });
 }
 
 /**

@@ -730,10 +730,14 @@
     {
      "ref": "SLIM-1B-B（chore/slim-1b-b）：server-plugin/kernel/handles.mjs 删 shapeArgCount、setFieldNames 两条中文正则，server-plugin/kernel/rx.mjs 的 nsArgCount、nsSetFields 改读 rxNamespaces 行的 args、setFields 列（卷二 §2.9 第 4 条第 1 点七列封闭）；文件在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
      "rev": 111
+    },
+    {
+     "ref": "SLIM-1B-B 修改轮（云上 46263247747 L-09.export_guard E-VIEW-INPUT-IMPORT）：命名空间行 args、setFields 两列的加载期核对从规则层 rules/load/rx-compile.mjs 移进 server-plugin/kernel/rx.mjs#compileRXInScope（作用域内每行调 nsArgCount、nsSetFields），不再新开 rules→kernel/rx.mjs 的导入边；rx.mjs 在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
+     "rev": 112
     }
    ],
-   "print": "2dbc30634a59c615b4eaf7ebae1773a351ddce45b4eaacbe197068ddf12dc286",
-   "rev": 111,
+   "print": "f61a76b1b53fbb099a31bafc69ba5d03d14cbefff4a1292dc3c407fae27a26b8",
+   "rev": 112,
    "scanClass": "const_literal",
    "terms": {
     "vol2.S10": {
@@ -2433,10 +2437,14 @@
     {
      "ref": "SLIM-1B-B（chore/slim-1b-b）：server-plugin/kernel/handles.mjs 删 shapeArgCount、setFieldNames 两条中文正则，server-plugin/kernel/rx.mjs 的 nsArgCount、nsSetFields 改读 rxNamespaces 行的 args、setFields 列（卷二 §2.9 第 4 条第 1 点七列封闭）；文件在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
      "rev": 128
+    },
+    {
+     "ref": "SLIM-1B-B 修改轮（云上 46263247747 L-09.export_guard E-VIEW-INPUT-IMPORT）：命名空间行 args、setFields 两列的加载期核对从规则层 rules/load/rx-compile.mjs 移进 server-plugin/kernel/rx.mjs#compileRXInScope（作用域内每行调 nsArgCount、nsSetFields），不再新开 rules→kernel/rx.mjs 的导入边；rx.mjs 在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
+     "rev": 129
     }
    ],
-   "print": "1d4e381da5976be1c784516fa8c18ebfa1082459dd088932ed8afd49c5440e3d",
-   "rev": 128,
+   "print": "73546444d375e53123fbf73037a267d334f4ebe397af29083ff9d9fd5649d266",
+   "rev": 129,
    "scanClass": "instance_name",
    "terms": {
     "vol2.S1": {
@@ -3037,10 +3045,14 @@
     {
      "ref": "SLIM-1B-B（chore/slim-1b-b）：server-plugin/kernel/handles.mjs 删 shapeArgCount、setFieldNames 两条中文正则，server-plugin/kernel/rx.mjs 的 nsArgCount、nsSetFields 改读 rxNamespaces 行的 args、setFields 列（卷二 §2.9 第 4 条第 1 点七列封闭）；文件在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
      "rev": 96
+    },
+    {
+     "ref": "SLIM-1B-B 修改轮（云上 46263247747 L-09.export_guard E-VIEW-INPUT-IMPORT）：命名空间行 args、setFields 两列的加载期核对从规则层 rules/load/rx-compile.mjs 移进 server-plugin/kernel/rx.mjs#compileRXInScope（作用域内每行调 nsArgCount、nsSetFields），不再新开 rules→kernel/rx.mjs 的导入边；rx.mjs 在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
+     "rev": 97
     }
    ],
-   "print": "9a6a5a23719ed87ba63b33eeabafaeadae7dd2dabfb2c0ad71b4e6e38badb4a4",
-   "rev": 96,
+   "print": "8dfdb56e846978786e3e48c50574deb276aadd4d369894880b1ebb81d2ba7265",
+   "rev": 97,
    "scanClass": "item_form",
    "terms": {
     "vol12.S12-4": {
@@ -3863,10 +3875,14 @@
     {
      "ref": "SLIM-1B-B（chore/slim-1b-b）：server-plugin/kernel/handles.mjs 删 shapeArgCount、setFieldNames 两条中文正则，server-plugin/kernel/rx.mjs 的 nsArgCount、nsSetFields 改读 rxNamespaces 行的 args、setFields 列（卷二 §2.9 第 4 条第 1 点七列封闭）；文件在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
      "rev": 96
+    },
+    {
+     "ref": "SLIM-1B-B 修改轮（云上 46263247747 L-09.export_guard E-VIEW-INPUT-IMPORT）：命名空间行 args、setFields 两列的加载期核对从规则层 rules/load/rx-compile.mjs 移进 server-plugin/kernel/rx.mjs#compileRXInScope（作用域内每行调 nsArgCount、nsSetFields），不再新开 rules→kernel/rx.mjs 的导入边；rx.mjs 在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
+     "rev": 97
     }
    ],
-   "print": "9a6a5a23719ed87ba63b33eeabafaeadae7dd2dabfb2c0ad71b4e6e38badb4a4",
-   "rev": 96,
+   "print": "8dfdb56e846978786e3e48c50574deb276aadd4d369894880b1ebb81d2ba7265",
+   "rev": 97,
    "scanClass": "namelist",
    "terms": {
     "vol12.S12-6": {
@@ -4029,10 +4045,14 @@
     {
      "ref": "SLIM-1B-B（chore/slim-1b-b）：server-plugin/kernel/handles.mjs 删 shapeArgCount、setFieldNames 两条中文正则，server-plugin/kernel/rx.mjs 的 nsArgCount、nsSetFields 改读 rxNamespaces 行的 args、setFields 列（卷二 §2.9 第 4 条第 1 点七列封闭）；文件在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
      "rev": 37
+    },
+    {
+     "ref": "SLIM-1B-B 修改轮（云上 46263247747 L-09.export_guard E-VIEW-INPUT-IMPORT）：命名空间行 args、setFields 两列的加载期核对从规则层 rules/load/rx-compile.mjs 移进 server-plugin/kernel/rx.mjs#compileRXInScope（作用域内每行调 nsArgCount、nsSetFields），不再新开 rules→kernel/rx.mjs 的导入边；rx.mjs 在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
+     "rev": 38
     }
    ],
-   "print": "2dbc30634a59c615b4eaf7ebae1773a351ddce45b4eaacbe197068ddf12dc286",
-   "rev": 37,
+   "print": "f61a76b1b53fbb099a31bafc69ba5d03d14cbefff4a1292dc3c407fae27a26b8",
+   "rev": 38,
    "scanClass": "pp_canonical_def",
    "source": "公共部件审查乙 11；卷二十七 :542；例外 kernel/storage.mjs",
    "terms": {
@@ -4140,10 +4160,14 @@
     {
      "ref": "SLIM-1B-B（chore/slim-1b-b）：server-plugin/kernel/handles.mjs 删 shapeArgCount、setFieldNames 两条中文正则，server-plugin/kernel/rx.mjs 的 nsArgCount、nsSetFields 改读 rxNamespaces 行的 args、setFields 列（卷二 §2.9 第 4 条第 1 点七列封闭）；文件在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
      "rev": 23
+    },
+    {
+     "ref": "SLIM-1B-B 修改轮（云上 46263247747 L-09.export_guard E-VIEW-INPUT-IMPORT）：命名空间行 args、setFields 两列的加载期核对从规则层 rules/load/rx-compile.mjs 移进 server-plugin/kernel/rx.mjs#compileRXInScope（作用域内每行调 nsArgCount、nsSetFields），不再新开 rules→kernel/rx.mjs 的导入边；rx.mjs 在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
+     "rev": 24
     }
    ],
-   "print": "2dbc30634a59c615b4eaf7ebae1773a351ddce45b4eaacbe197068ddf12dc286",
-   "rev": 23,
+   "print": "f61a76b1b53fbb099a31bafc69ba5d03d14cbefff4a1292dc3c407fae27a26b8",
+   "rev": 24,
    "scanClass": "pp_canonical_review",
    "source": "主会话 11-23 定：规范序列化按定义判，拿不准的待人审",
    "terms": {
@@ -4307,10 +4331,14 @@
     {
      "ref": "SLIM-1B-B（chore/slim-1b-b）：server-plugin/kernel/handles.mjs 删 shapeArgCount、setFieldNames 两条中文正则，server-plugin/kernel/rx.mjs 的 nsArgCount、nsSetFields 改读 rxNamespaces 行的 args、setFields 列（卷二 §2.9 第 4 条第 1 点七列封闭）；文件在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
      "rev": 37
+    },
+    {
+     "ref": "SLIM-1B-B 修改轮（云上 46263247747 L-09.export_guard E-VIEW-INPUT-IMPORT）：命名空间行 args、setFields 两列的加载期核对从规则层 rules/load/rx-compile.mjs 移进 server-plugin/kernel/rx.mjs#compileRXInScope（作用域内每行调 nsArgCount、nsSetFields），不再新开 rules→kernel/rx.mjs 的导入边；rx.mjs 在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
+     "rev": 38
     }
    ],
-   "print": "2dbc30634a59c615b4eaf7ebae1773a351ddce45b4eaacbe197068ddf12dc286",
-   "rev": 37,
+   "print": "f61a76b1b53fbb099a31bafc69ba5d03d14cbefff4a1292dc3c407fae27a26b8",
+   "rev": 38,
    "scanClass": "pp_deep_clone",
    "source": "公共部件审查乙 10；卷二 :897；kernel/clone.mjs（kernelApi clone）",
    "terms": {
@@ -4478,10 +4506,14 @@
     {
      "ref": "SLIM-1B-B（chore/slim-1b-b）：server-plugin/kernel/handles.mjs 删 shapeArgCount、setFieldNames 两条中文正则，server-plugin/kernel/rx.mjs 的 nsArgCount、nsSetFields 改读 rxNamespaces 行的 args、setFields 列（卷二 §2.9 第 4 条第 1 点七列封闭）；文件在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
      "rev": 38
+    },
+    {
+     "ref": "SLIM-1B-B 修改轮（云上 46263247747 L-09.export_guard E-VIEW-INPUT-IMPORT）：命名空间行 args、setFields 两列的加载期核对从规则层 rules/load/rx-compile.mjs 移进 server-plugin/kernel/rx.mjs#compileRXInScope（作用域内每行调 nsArgCount、nsSetFields），不再新开 rules→kernel/rx.mjs 的导入边；rx.mjs 在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
+     "rev": 39
     }
    ],
-   "print": "2dbc30634a59c615b4eaf7ebae1773a351ddce45b4eaacbe197068ddf12dc286",
-   "rev": 38,
+   "print": "f61a76b1b53fbb099a31bafc69ba5d03d14cbefff4a1292dc3c407fae27a26b8",
+   "rev": 39,
    "scanClass": "pp_dist_branch",
    "source": "公共部件审查甲 R7；卷二 §1.10；kernel/sample.mjs 头注",
    "terms": {
@@ -4621,10 +4653,14 @@
     {
      "ref": "SLIM-1B-B（chore/slim-1b-b）：server-plugin/kernel/handles.mjs 删 shapeArgCount、setFieldNames 两条中文正则，server-plugin/kernel/rx.mjs 的 nsArgCount、nsSetFields 改读 rxNamespaces 行的 args、setFields 列（卷二 §2.9 第 4 条第 1 点七列封闭）；文件在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
      "rev": 31
+    },
+    {
+     "ref": "SLIM-1B-B 修改轮（云上 46263247747 L-09.export_guard E-VIEW-INPUT-IMPORT）：命名空间行 args、setFields 两列的加载期核对从规则层 rules/load/rx-compile.mjs 移进 server-plugin/kernel/rx.mjs#compileRXInScope（作用域内每行调 nsArgCount、nsSetFields），不再新开 rules→kernel/rx.mjs 的导入边；rx.mjs 在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
+     "rev": 32
     }
    ],
-   "print": "fec2e1a85b6c9bb1ca6b326a4ad18d533f70806dbab24225edcf9b65a8413e51",
-   "rev": 31,
+   "print": "0a8f35a51d85d6aae618365035d403a5cf27ff048668c2a17bbe23449ce411c8",
+   "rev": 32,
    "scanClass": "pp_draw_sites",
    "source": "公共部件审查甲 R6 后半；卷二十七 :789（R27-8.1 每个抽取点登记）；卷二十 :479（rules.clock.drawSites）",
    "terms": {
@@ -4780,10 +4816,14 @@
     {
      "ref": "SLIM-1B-B（chore/slim-1b-b）：server-plugin/kernel/handles.mjs 删 shapeArgCount、setFieldNames 两条中文正则，server-plugin/kernel/rx.mjs 的 nsArgCount、nsSetFields 改读 rxNamespaces 行的 args、setFields 列（卷二 §2.9 第 4 条第 1 点七列封闭）；文件在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
      "rev": 35
+    },
+    {
+     "ref": "SLIM-1B-B 修改轮（云上 46263247747 L-09.export_guard E-VIEW-INPUT-IMPORT）：命名空间行 args、setFields 两列的加载期核对从规则层 rules/load/rx-compile.mjs 移进 server-plugin/kernel/rx.mjs#compileRXInScope（作用域内每行调 nsArgCount、nsSetFields），不再新开 rules→kernel/rx.mjs 的导入边；rx.mjs 在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
+     "rev": 36
     }
    ],
-   "print": "c7ce78a47e905addf9e532aa2ecda65410c328220e4d178e8375c811c31c5e49",
-   "rev": 35,
+   "print": "666e9e7217c00d2d81bbf75670033cd4ee8b82c3fd5f49b64196ea949f90efda",
+   "rev": 36,
    "scanClass": "pp_dup_export",
    "source": "公共部件审查甲 R14、乙 12；卷二 :1162 体例；CLAUDE.md“跨卷共用定义只一处”。职责函数 isPos、distributionMean、weatherCellOf 的职责文件依据：卷二 §1.5 struct:pos（kernel/named-structs.mjs）、卷二 §1.10（kernel/sample.mjs）、卷二十 §3.1（kernel/weather.mjs）",
    "terms": {
@@ -4947,10 +4987,14 @@
     {
      "ref": "SLIM-1B-B（chore/slim-1b-b）：server-plugin/kernel/handles.mjs 删 shapeArgCount、setFieldNames 两条中文正则，server-plugin/kernel/rx.mjs 的 nsArgCount、nsSetFields 改读 rxNamespaces 行的 args、setFields 列（卷二 §2.9 第 4 条第 1 点七列封闭）；文件在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
      "rev": 37
+    },
+    {
+     "ref": "SLIM-1B-B 修改轮（云上 46263247747 L-09.export_guard E-VIEW-INPUT-IMPORT）：命名空间行 args、setFields 两列的加载期核对从规则层 rules/load/rx-compile.mjs 移进 server-plugin/kernel/rx.mjs#compileRXInScope（作用域内每行调 nsArgCount、nsSetFields），不再新开 rules→kernel/rx.mjs 的导入边；rx.mjs 在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
+     "rev": 38
     }
    ],
-   "print": "2dbc30634a59c615b4eaf7ebae1773a351ddce45b4eaacbe197068ddf12dc286",
-   "rev": 37,
+   "print": "f61a76b1b53fbb099a31bafc69ba5d03d14cbefff4a1292dc3c407fae27a26b8",
+   "rev": 38,
    "scanClass": "pp_dynamic_index",
    "source": "李白更正裁定 msg-1122-2255-c0ast（动态下标出现即报，标待人审）；卷二十七 R27-5.2、A27-5.1；卷二十 :436",
    "terms": {
@@ -5094,10 +5138,14 @@
     {
      "ref": "SLIM-1B-B（chore/slim-1b-b）：server-plugin/kernel/handles.mjs 删 shapeArgCount、setFieldNames 两条中文正则，server-plugin/kernel/rx.mjs 的 nsArgCount、nsSetFields 改读 rxNamespaces 行的 args、setFields 列（卷二 §2.9 第 4 条第 1 点七列封闭）；文件在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
      "rev": 32
+    },
+    {
+     "ref": "SLIM-1B-B 修改轮（云上 46263247747 L-09.export_guard E-VIEW-INPUT-IMPORT）：命名空间行 args、setFields 两列的加载期核对从规则层 rules/load/rx-compile.mjs 移进 server-plugin/kernel/rx.mjs#compileRXInScope（作用域内每行调 nsArgCount、nsSetFields），不再新开 rules→kernel/rx.mjs 的导入边；rx.mjs 在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
+     "rev": 33
     }
    ],
-   "print": "2dbc30634a59c615b4eaf7ebae1773a351ddce45b4eaacbe197068ddf12dc286",
-   "rev": 32,
+   "print": "f61a76b1b53fbb099a31bafc69ba5d03d14cbefff4a1292dc3c407fae27a26b8",
+   "rev": 33,
    "scanClass": "pp_dynamic_review",
    "source": "李白更正裁定 msg-1122-2255-c0ast：运行期才知道的动态下标出现即报，标待人审。本条列全部对象上的动态下标（含数组按位置取），数量大，只报不拦（报告里列出，供人审）；登记在 Math、全局对象、状态根等根上的动态下标由 pp_dynamic_index 拦",
    "terms": {
@@ -5261,10 +5309,14 @@
     {
      "ref": "SLIM-1B-B（chore/slim-1b-b）：server-plugin/kernel/handles.mjs 删 shapeArgCount、setFieldNames 两条中文正则，server-plugin/kernel/rx.mjs 的 nsArgCount、nsSetFields 改读 rxNamespaces 行的 args、setFields 列（卷二 §2.9 第 4 条第 1 点七列封闭）；文件在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
      "rev": 37
+    },
+    {
+     "ref": "SLIM-1B-B 修改轮（云上 46263247747 L-09.export_guard E-VIEW-INPUT-IMPORT）：命名空间行 args、setFields 两列的加载期核对从规则层 rules/load/rx-compile.mjs 移进 server-plugin/kernel/rx.mjs#compileRXInScope（作用域内每行调 nsArgCount、nsSetFields），不再新开 rules→kernel/rx.mjs 的导入边；rx.mjs 在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
+     "rev": 38
     }
    ],
-   "print": "2dbc30634a59c615b4eaf7ebae1773a351ddce45b4eaacbe197068ddf12dc286",
-   "rev": 37,
+   "print": "f61a76b1b53fbb099a31bafc69ba5d03d14cbefff4a1292dc3c407fae27a26b8",
+   "rev": 38,
    "scanClass": "pp_envat_callers",
    "source": "公共部件审查甲 R2；卷二十 :478；state-owners.json kernelApi 行形状",
    "terms": {
@@ -5432,10 +5484,14 @@
     {
      "ref": "SLIM-1B-B（chore/slim-1b-b）：server-plugin/kernel/handles.mjs 删 shapeArgCount、setFieldNames 两条中文正则，server-plugin/kernel/rx.mjs 的 nsArgCount、nsSetFields 改读 rxNamespaces 行的 args、setFields 列（卷二 §2.9 第 4 条第 1 点七列封闭）；文件在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
      "rev": 38
+    },
+    {
+     "ref": "SLIM-1B-B 修改轮（云上 46263247747 L-09.export_guard E-VIEW-INPUT-IMPORT）：命名空间行 args、setFields 两列的加载期核对从规则层 rules/load/rx-compile.mjs 移进 server-plugin/kernel/rx.mjs#compileRXInScope（作用域内每行调 nsArgCount、nsSetFields），不再新开 rules→kernel/rx.mjs 的导入边；rx.mjs 在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
+     "rev": 39
     }
    ],
-   "print": "2dbc30634a59c615b4eaf7ebae1773a351ddce45b4eaacbe197068ddf12dc286",
-   "rev": 38,
+   "print": "f61a76b1b53fbb099a31bafc69ba5d03d14cbefff4a1292dc3c407fae27a26b8",
+   "rev": 39,
    "scanClass": "pp_envat_import",
    "source": "公共部件审查甲 R1（docs/研究/公共部件审查-甲-1122.md 第八节）；卷二十 :478、:631；例外：climate.mjs、weather.mjs 互相引用（甲 R1 原句）",
    "terms": {
@@ -5599,10 +5655,14 @@
     {
      "ref": "SLIM-1B-B（chore/slim-1b-b）：server-plugin/kernel/handles.mjs 删 shapeArgCount、setFieldNames 两条中文正则，server-plugin/kernel/rx.mjs 的 nsArgCount、nsSetFields 改读 rxNamespaces 行的 args、setFields 列（卷二 §2.9 第 4 条第 1 点七列封闭）；文件在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
      "rev": 37
+    },
+    {
+     "ref": "SLIM-1B-B 修改轮（云上 46263247747 L-09.export_guard E-VIEW-INPUT-IMPORT）：命名空间行 args、setFields 两列的加载期核对从规则层 rules/load/rx-compile.mjs 移进 server-plugin/kernel/rx.mjs#compileRXInScope（作用域内每行调 nsArgCount、nsSetFields），不再新开 rules→kernel/rx.mjs 的导入边；rx.mjs 在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
+     "rev": 38
     }
    ],
-   "print": "2dbc30634a59c615b4eaf7ebae1773a351ddce45b4eaacbe197068ddf12dc286",
-   "rev": 37,
+   "print": "f61a76b1b53fbb099a31bafc69ba5d03d14cbefff4a1292dc3c407fae27a26b8",
+   "rev": 38,
    "scanClass": "pp_epsilon",
    "source": "公共部件审查乙 7；卷二十七 :620、:634（R27-5.2 数值运算只有三条路）",
    "terms": {
@@ -5873,10 +5933,14 @@
     {
      "ref": "SLIM-1B-B（chore/slim-1b-b）：server-plugin/kernel/handles.mjs 删 shapeArgCount、setFieldNames 两条中文正则，server-plugin/kernel/rx.mjs 的 nsArgCount、nsSetFields 改读 rxNamespaces 行的 args、setFields 列（卷二 §2.9 第 4 条第 1 点七列封闭）；文件在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
      "rev": 36
+    },
+    {
+     "ref": "SLIM-1B-B 修改轮（云上 46263247747 L-09.export_guard E-VIEW-INPUT-IMPORT）：命名空间行 args、setFields 两列的加载期核对从规则层 rules/load/rx-compile.mjs 移进 server-plugin/kernel/rx.mjs#compileRXInScope（作用域内每行调 nsArgCount、nsSetFields），不再新开 rules→kernel/rx.mjs 的导入边；rx.mjs 在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
+     "rev": 37
     }
    ],
-   "print": "2dbc30634a59c615b4eaf7ebae1773a351ddce45b4eaacbe197068ddf12dc286",
-   "rev": 36,
+   "print": "f61a76b1b53fbb099a31bafc69ba5d03d14cbefff4a1292dc3c407fae27a26b8",
+   "rev": 37,
    "scanClass": "pp_float_pow",
    "source": "公共部件审查乙 7；卷二十七 R27-5.2（超越函数只经定点数学设施，幂函数 pow 同属）；独立验收漏项“** 运算符”",
    "terms": {
@@ -6040,10 +6104,14 @@
     {
      "ref": "SLIM-1B-B（chore/slim-1b-b）：server-plugin/kernel/handles.mjs 删 shapeArgCount、setFieldNames 两条中文正则，server-plugin/kernel/rx.mjs 的 nsArgCount、nsSetFields 改读 rxNamespaces 行的 args、setFields 列（卷二 §2.9 第 4 条第 1 点七列封闭）；文件在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
      "rev": 37
+    },
+    {
+     "ref": "SLIM-1B-B 修改轮（云上 46263247747 L-09.export_guard E-VIEW-INPUT-IMPORT）：命名空间行 args、setFields 两列的加载期核对从规则层 rules/load/rx-compile.mjs 移进 server-plugin/kernel/rx.mjs#compileRXInScope（作用域内每行调 nsArgCount、nsSetFields），不再新开 rules→kernel/rx.mjs 的导入边；rx.mjs 在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
+     "rev": 38
     }
    ],
-   "print": "2dbc30634a59c615b4eaf7ebae1773a351ddce45b4eaacbe197068ddf12dc286",
-   "rev": 37,
+   "print": "f61a76b1b53fbb099a31bafc69ba5d03d14cbefff4a1292dc3c407fae27a26b8",
+   "rev": 38,
    "scanClass": "pp_footprint_kind",
    "source": "公共部件审查甲 R12；卷二 §1.9；模块化评估第三节；例外 kernel/footprint-kind.mjs（gen/* 按种类过滤的比较进基线，M-11③ 修后开）",
    "terms": {
@@ -6203,10 +6271,14 @@
     {
      "ref": "SLIM-1B-B（chore/slim-1b-b）：server-plugin/kernel/handles.mjs 删 shapeArgCount、setFieldNames 两条中文正则，server-plugin/kernel/rx.mjs 的 nsArgCount、nsSetFields 改读 rxNamespaces 行的 args、setFields 列（卷二 §2.9 第 4 条第 1 点七列封闭）；文件在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
      "rev": 36
+    },
+    {
+     "ref": "SLIM-1B-B 修改轮（云上 46263247747 L-09.export_guard E-VIEW-INPUT-IMPORT）：命名空间行 args、setFields 两列的加载期核对从规则层 rules/load/rx-compile.mjs 移进 server-plugin/kernel/rx.mjs#compileRXInScope（作用域内每行调 nsArgCount、nsSetFields），不再新开 rules→kernel/rx.mjs 的导入边；rx.mjs 在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
+     "rev": 37
     }
    ],
-   "print": "2dbc30634a59c615b4eaf7ebae1773a351ddce45b4eaacbe197068ddf12dc286",
-   "rev": 36,
+   "print": "f61a76b1b53fbb099a31bafc69ba5d03d14cbefff4a1292dc3c407fae27a26b8",
+   "rev": 37,
    "scanClass": "pp_gen_callers",
    "source": "公共部件审查乙 9（docs/研究/公共部件审查-乙-1122.md :161）；卷十 :403（生成器只在世界创建事务里按步骤表跑）；例外：generateWorld 所在文件 server-plugin/world-create.mjs（卷十 §3.2 :291）；requireMaterialized 现不存在，建成后其所在文件须加入例外；作者工具在 tools/ 下，不在扫描范围（卷十 :1002）",
    "terms": {
@@ -6370,10 +6442,14 @@
     {
      "ref": "SLIM-1B-B（chore/slim-1b-b）：server-plugin/kernel/handles.mjs 删 shapeArgCount、setFieldNames 两条中文正则，server-plugin/kernel/rx.mjs 的 nsArgCount、nsSetFields 改读 rxNamespaces 行的 args、setFields 列（卷二 §2.9 第 4 条第 1 点七列封闭）；文件在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
      "rev": 37
+    },
+    {
+     "ref": "SLIM-1B-B 修改轮（云上 46263247747 L-09.export_guard E-VIEW-INPUT-IMPORT）：命名空间行 args、setFields 两列的加载期核对从规则层 rules/load/rx-compile.mjs 移进 server-plugin/kernel/rx.mjs#compileRXInScope（作用域内每行调 nsArgCount、nsSetFields），不再新开 rules→kernel/rx.mjs 的导入边；rx.mjs 在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
+     "rev": 38
     }
    ],
-   "print": "2dbc30634a59c615b4eaf7ebae1773a351ddce45b4eaacbe197068ddf12dc286",
-   "rev": 37,
+   "print": "f61a76b1b53fbb099a31bafc69ba5d03d14cbefff4a1292dc3c407fae27a26b8",
+   "rev": 38,
    "scanClass": "pp_grammar_regex",
    "source": "公共部件审查乙 6；卷二 :291；例外 kernel/validate/types.mjs",
    "terms": {
@@ -6672,10 +6748,14 @@
     {
      "ref": "SLIM-1B-B（chore/slim-1b-b）：server-plugin/kernel/handles.mjs 删 shapeArgCount、setFieldNames 两条中文正则，server-plugin/kernel/rx.mjs 的 nsArgCount、nsSetFields 改读 rxNamespaces 行的 args、setFields 列（卷二 §2.9 第 4 条第 1 点七列封闭）；文件在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
      "rev": 38
+    },
+    {
+     "ref": "SLIM-1B-B 修改轮（云上 46263247747 L-09.export_guard E-VIEW-INPUT-IMPORT）：命名空间行 args、setFields 两列的加载期核对从规则层 rules/load/rx-compile.mjs 移进 server-plugin/kernel/rx.mjs#compileRXInScope（作用域内每行调 nsArgCount、nsSetFields），不再新开 rules→kernel/rx.mjs 的导入边；rx.mjs 在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
+     "rev": 39
     }
    ],
-   "print": "2dbc30634a59c615b4eaf7ebae1773a351ddce45b4eaacbe197068ddf12dc286",
-   "rev": 38,
+   "print": "f61a76b1b53fbb099a31bafc69ba5d03d14cbefff4a1292dc3c407fae27a26b8",
+   "rev": 39,
    "scanClass": "pp_key_concat",
    "source": "公共部件审查甲 R5、乙 1、乙 2；卷二 :337、:897、:1162；例外：整份文本摘要 sha256Text(canonical(…))、sha256Text(text) 不拼键（不含 .join，不命中）",
    "terms": {
@@ -6831,10 +6911,14 @@
     {
      "ref": "SLIM-1B-B（chore/slim-1b-b）：server-plugin/kernel/handles.mjs 删 shapeArgCount、setFieldNames 两条中文正则，server-plugin/kernel/rx.mjs 的 nsArgCount、nsSetFields 改读 rxNamespaces 行的 args、setFields 列（卷二 §2.9 第 4 条第 1 点七列封闭）；文件在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
      "rev": 35
+    },
+    {
+     "ref": "SLIM-1B-B 修改轮（云上 46263247747 L-09.export_guard E-VIEW-INPUT-IMPORT）：命名空间行 args、setFields 两列的加载期核对从规则层 rules/load/rx-compile.mjs 移进 server-plugin/kernel/rx.mjs#compileRXInScope（作用域内每行调 nsArgCount、nsSetFields），不再新开 rules→kernel/rx.mjs 的导入边；rx.mjs 在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
+     "rev": 36
     }
    ],
-   "print": "2dbc30634a59c615b4eaf7ebae1773a351ddce45b4eaacbe197068ddf12dc286",
-   "rev": 35,
+   "print": "f61a76b1b53fbb099a31bafc69ba5d03d14cbefff4a1292dc3c407fae27a26b8",
+   "rev": 36,
    "scanClass": "pp_kind_branch",
    "source": "独立验收（亮圳 11-22「独立测门禁1122」）指出“写死数值与种类分支没有 C0 专条”；卷一 二.1（派生优先，不按 ID 或场景特判，docs/产品原则.md）；卷二 S10（常数登记）",
    "terms": {
@@ -6998,10 +7082,14 @@
     {
      "ref": "SLIM-1B-B（chore/slim-1b-b）：server-plugin/kernel/handles.mjs 删 shapeArgCount、setFieldNames 两条中文正则，server-plugin/kernel/rx.mjs 的 nsArgCount、nsSetFields 改读 rxNamespaces 行的 args、setFields 列（卷二 §2.9 第 4 条第 1 点七列封闭）；文件在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
      "rev": 37
+    },
+    {
+     "ref": "SLIM-1B-B 修改轮（云上 46263247747 L-09.export_guard E-VIEW-INPUT-IMPORT）：命名空间行 args、setFields 两列的加载期核对从规则层 rules/load/rx-compile.mjs 移进 server-plugin/kernel/rx.mjs#compileRXInScope（作用域内每行调 nsArgCount、nsSetFields），不再新开 rules→kernel/rx.mjs 的导入边；rx.mjs 在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
+     "rev": 38
     }
    ],
-   "print": "2dbc30634a59c615b4eaf7ebae1773a351ddce45b4eaacbe197068ddf12dc286",
-   "rev": 37,
+   "print": "f61a76b1b53fbb099a31bafc69ba5d03d14cbefff4a1292dc3c407fae27a26b8",
+   "rev": 38,
    "scanClass": "pp_material_read",
    "source": "公共部件审查甲 R11；卷三甲 :268；卷三乙 :541；例外：kernel/item.mjs、kernel/dimensions.mjs、kernel/load/**、kernel/validate/**、kernel/blueprint.mjs（加载期校验 checkBlueprintForms）",
    "terms": {
@@ -7065,10 +7153,14 @@
     {
      "ref": "SLIM-1B-B（chore/slim-1b-b）：server-plugin/kernel/handles.mjs 删 shapeArgCount、setFieldNames 两条中文正则，server-plugin/kernel/rx.mjs 的 nsArgCount、nsSetFields 改读 rxNamespaces 行的 args、setFields 列（卷二 §2.9 第 4 条第 1 点七列封闭）；文件在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
      "rev": 12
+    },
+    {
+     "ref": "SLIM-1B-B 修改轮（云上 46263247747 L-09.export_guard E-VIEW-INPUT-IMPORT）：命名空间行 args、setFields 两列的加载期核对从规则层 rules/load/rx-compile.mjs 移进 server-plugin/kernel/rx.mjs#compileRXInScope（作用域内每行调 nsArgCount、nsSetFields），不再新开 rules→kernel/rx.mjs 的导入边；rx.mjs 在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
+     "rev": 13
     }
    ],
-   "print": "2dbc30634a59c615b4eaf7ebae1773a351ddce45b4eaacbe197068ddf12dc286",
-   "rev": 12,
+   "print": "f61a76b1b53fbb099a31bafc69ba5d03d14cbefff4a1292dc3c407fae27a26b8",
+   "rev": 13,
    "scanClass": "pp_module_state",
    "terms": {
     "L-09.module_state": {
@@ -7231,10 +7323,14 @@
     {
      "ref": "SLIM-1B-B（chore/slim-1b-b）：server-plugin/kernel/handles.mjs 删 shapeArgCount、setFieldNames 两条中文正则，server-plugin/kernel/rx.mjs 的 nsArgCount、nsSetFields 改读 rxNamespaces 行的 args、setFields 列（卷二 §2.9 第 4 条第 1 点七列封闭）；文件在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
      "rev": 37
+    },
+    {
+     "ref": "SLIM-1B-B 修改轮（云上 46263247747 L-09.export_guard E-VIEW-INPUT-IMPORT）：命名空间行 args、setFields 两列的加载期核对从规则层 rules/load/rx-compile.mjs 移进 server-plugin/kernel/rx.mjs#compileRXInScope（作用域内每行调 nsArgCount、nsSetFields），不再新开 rules→kernel/rx.mjs 的导入边；rx.mjs 在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
+     "rev": 38
     }
    ],
-   "print": "2dbc30634a59c615b4eaf7ebae1773a351ddce45b4eaacbe197068ddf12dc286",
-   "rev": 37,
+   "print": "f61a76b1b53fbb099a31bafc69ba5d03d14cbefff4a1292dc3c407fae27a26b8",
+   "rev": 38,
    "scanClass": "pp_neighbors",
    "source": "公共部件审查甲 R10；卷五 :491、:1216（现 8 处）",
    "terms": {
@@ -7386,10 +7482,14 @@
     {
      "ref": "SLIM-1B-B（chore/slim-1b-b）：server-plugin/kernel/handles.mjs 删 shapeArgCount、setFieldNames 两条中文正则，server-plugin/kernel/rx.mjs 的 nsArgCount、nsSetFields 改读 rxNamespaces 行的 args、setFields 列（卷二 §2.9 第 4 条第 1 点七列封闭）；文件在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
      "rev": 34
+    },
+    {
+     "ref": "SLIM-1B-B 修改轮（云上 46263247747 L-09.export_guard E-VIEW-INPUT-IMPORT）：命名空间行 args、setFields 两列的加载期核对从规则层 rules/load/rx-compile.mjs 移进 server-plugin/kernel/rx.mjs#compileRXInScope（作用域内每行调 nsArgCount、nsSetFields），不再新开 rules→kernel/rx.mjs 的导入边；rx.mjs 在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
+     "rev": 35
     }
    ],
-   "print": "2dbc30634a59c615b4eaf7ebae1773a351ddce45b4eaacbe197068ddf12dc286",
-   "rev": 34,
+   "print": "f61a76b1b53fbb099a31bafc69ba5d03d14cbefff4a1292dc3c407fae27a26b8",
+   "rev": 35,
    "scanClass": "pp_no_acorn_runtime",
    "source": "李白更正裁定 msg-1122-2255-c0ast：acorn 只许 tools/accept 引用，server-plugin 不得引用",
    "terms": {
@@ -7553,10 +7653,14 @@
     {
      "ref": "SLIM-1B-B（chore/slim-1b-b）：server-plugin/kernel/handles.mjs 删 shapeArgCount、setFieldNames 两条中文正则，server-plugin/kernel/rx.mjs 的 nsArgCount、nsSetFields 改读 rxNamespaces 行的 args、setFields 列（卷二 §2.9 第 4 条第 1 点七列封闭）；文件在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
      "rev": 37
+    },
+    {
+     "ref": "SLIM-1B-B 修改轮（云上 46263247747 L-09.export_guard E-VIEW-INPUT-IMPORT）：命名空间行 args、setFields 两列的加载期核对从规则层 rules/load/rx-compile.mjs 移进 server-plugin/kernel/rx.mjs#compileRXInScope（作用域内每行调 nsArgCount、nsSetFields），不再新开 rules→kernel/rx.mjs 的导入边；rx.mjs 在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
+     "rev": 38
     }
    ],
-   "print": "2dbc30634a59c615b4eaf7ebae1773a351ddce45b4eaacbe197068ddf12dc286",
-   "rev": 37,
+   "print": "f61a76b1b53fbb099a31bafc69ba5d03d14cbefff4a1292dc3c407fae27a26b8",
+   "rev": 38,
    "scanClass": "pp_pos_shape",
    "source": "公共部件审查甲 R8；卷二 §1.5 struct:pos 登记；例外 kernel/named-structs.mjs、kernel/named-struct-match.mjs",
    "terms": {
@@ -7720,10 +7824,14 @@
     {
      "ref": "SLIM-1B-B（chore/slim-1b-b）：server-plugin/kernel/handles.mjs 删 shapeArgCount、setFieldNames 两条中文正则，server-plugin/kernel/rx.mjs 的 nsArgCount、nsSetFields 改读 rxNamespaces 行的 args、setFields 列（卷二 §2.9 第 4 条第 1 点七列封闭）；文件在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
      "rev": 37
+    },
+    {
+     "ref": "SLIM-1B-B 修改轮（云上 46263247747 L-09.export_guard E-VIEW-INPUT-IMPORT）：命名空间行 args、setFields 两列的加载期核对从规则层 rules/load/rx-compile.mjs 移进 server-plugin/kernel/rx.mjs#compileRXInScope（作用域内每行调 nsArgCount、nsSetFields），不再新开 rules→kernel/rx.mjs 的导入边；rx.mjs 在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
+     "rev": 38
     }
    ],
-   "print": "2dbc30634a59c615b4eaf7ebae1773a351ddce45b4eaacbe197068ddf12dc286",
-   "rev": 37,
+   "print": "f61a76b1b53fbb099a31bafc69ba5d03d14cbefff4a1292dc3c407fae27a26b8",
+   "rev": 38,
    "scanClass": "pp_region_cell",
    "source": "公共部件审查甲 R9；卷五 :433、:499；例外：kernel/footprint.mjs 的共用函数（修后建）、kernel/handles/keys.mjs gridChunkCells（卷二 :860）",
    "terms": {
@@ -7887,10 +7995,14 @@
     {
      "ref": "SLIM-1B-B（chore/slim-1b-b）：server-plugin/kernel/handles.mjs 删 shapeArgCount、setFieldNames 两条中文正则，server-plugin/kernel/rx.mjs 的 nsArgCount、nsSetFields 改读 rxNamespaces 行的 args、setFields 列（卷二 §2.9 第 4 条第 1 点七列封闭）；文件在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
      "rev": 37
+    },
+    {
+     "ref": "SLIM-1B-B 修改轮（云上 46263247747 L-09.export_guard E-VIEW-INPUT-IMPORT）：命名空间行 args、setFields 两列的加载期核对从规则层 rules/load/rx-compile.mjs 移进 server-plugin/kernel/rx.mjs#compileRXInScope（作用域内每行调 nsArgCount、nsSetFields），不再新开 rules→kernel/rx.mjs 的导入边；rx.mjs 在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
+     "rev": 38
     }
    ],
-   "print": "2dbc30634a59c615b4eaf7ebae1773a351ddce45b4eaacbe197068ddf12dc286",
-   "rev": 37,
+   "print": "f61a76b1b53fbb099a31bafc69ba5d03d14cbefff4a1292dc3c407fae27a26b8",
+   "rev": 38,
    "scanClass": "pp_rx_empty_clock",
    "source": "公共部件审查甲 R15；卷二十 :312、:685；例外：加载期校验 kernel/validate/**",
    "terms": {
@@ -8054,10 +8166,14 @@
     {
      "ref": "SLIM-1B-B（chore/slim-1b-b）：server-plugin/kernel/handles.mjs 删 shapeArgCount、setFieldNames 两条中文正则，server-plugin/kernel/rx.mjs 的 nsArgCount、nsSetFields 改读 rxNamespaces 行的 args、setFields 列（卷二 §2.9 第 4 条第 1 点七列封闭）；文件在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
      "rev": 37
+    },
+    {
+     "ref": "SLIM-1B-B 修改轮（云上 46263247747 L-09.export_guard E-VIEW-INPUT-IMPORT）：命名空间行 args、setFields 两列的加载期核对从规则层 rules/load/rx-compile.mjs 移进 server-plugin/kernel/rx.mjs#compileRXInScope（作用域内每行调 nsArgCount、nsSetFields），不再新开 rules→kernel/rx.mjs 的导入边；rx.mjs 在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
+     "rev": 38
     }
    ],
-   "print": "2dbc30634a59c615b4eaf7ebae1773a351ddce45b4eaacbe197068ddf12dc286",
-   "rev": 37,
+   "print": "f61a76b1b53fbb099a31bafc69ba5d03d14cbefff4a1292dc3c407fae27a26b8",
+   "rev": 38,
    "scanClass": "pp_seed_args",
    "source": "公共部件审查甲 R6；卷二十七 :789（R27-8.1 每个抽取点登记）；卷二十 :479。后半（drawSites 与 seed-keys 两表一致）未落：需读两表对照，现有检测器无此检查",
    "terms": {
@@ -8193,10 +8309,14 @@
     {
      "ref": "SLIM-1B-B（chore/slim-1b-b）：server-plugin/kernel/handles.mjs 删 shapeArgCount、setFieldNames 两条中文正则，server-plugin/kernel/rx.mjs 的 nsArgCount、nsSetFields 改读 rxNamespaces 行的 args、setFields 列（卷二 §2.9 第 4 条第 1 点七列封闭）；文件在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
      "rev": 30
+    },
+    {
+     "ref": "SLIM-1B-B 修改轮（云上 46263247747 L-09.export_guard E-VIEW-INPUT-IMPORT）：命名空间行 args、setFields 两列的加载期核对从规则层 rules/load/rx-compile.mjs 移进 server-plugin/kernel/rx.mjs#compileRXInScope（作用域内每行调 nsArgCount、nsSetFields），不再新开 rules→kernel/rx.mjs 的导入边；rx.mjs 在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
+     "rev": 31
     }
    ],
-   "print": "fec2e1a85b6c9bb1ca6b326a4ad18d533f70806dbab24225edcf9b65a8413e51",
-   "rev": 30,
+   "print": "0a8f35a51d85d6aae618365035d403a5cf27ff048668c2a17bbe23449ce411c8",
+   "rev": 31,
    "scanClass": "pp_seed_args_dyn",
    "source": "独立验收漏项“抽取点站点名用变量”；卷二十七 :789（R27-8.1 每个抽取点登记，流代号、抽取点代号须字面量）",
    "terms": {
@@ -8348,10 +8468,14 @@
     {
      "ref": "SLIM-1B-B（chore/slim-1b-b）：server-plugin/kernel/handles.mjs 删 shapeArgCount、setFieldNames 两条中文正则，server-plugin/kernel/rx.mjs 的 nsArgCount、nsSetFields 改读 rxNamespaces 行的 args、setFields 列（卷二 §2.9 第 4 条第 1 点七列封闭）；文件在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
      "rev": 34
+    },
+    {
+     "ref": "SLIM-1B-B 修改轮（云上 46263247747 L-09.export_guard E-VIEW-INPUT-IMPORT）：命名空间行 args、setFields 两列的加载期核对从规则层 rules/load/rx-compile.mjs 移进 server-plugin/kernel/rx.mjs#compileRXInScope（作用域内每行调 nsArgCount、nsSetFields），不再新开 rules→kernel/rx.mjs 的导入边；rx.mjs 在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
+     "rev": 35
     }
    ],
-   "print": "c7ce78a47e905addf9e532aa2ecda65410c328220e4d178e8375c811c31c5e49",
-   "rev": 34,
+   "print": "666e9e7217c00d2d81bbf75670033cd4ee8b82c3fd5f49b64196ea949f90efda",
+   "rev": 35,
    "scanClass": "pp_tpl_key",
    "source": "公共部件审查甲 R13；卷二 :860（键串形只由登记方给）；模块化原则卡头第二节第 9 条",
    "terms": {
@@ -8511,10 +8635,14 @@
     {
      "ref": "SLIM-1B-B（chore/slim-1b-b）：server-plugin/kernel/handles.mjs 删 shapeArgCount、setFieldNames 两条中文正则，server-plugin/kernel/rx.mjs 的 nsArgCount、nsSetFields 改读 rxNamespaces 行的 args、setFields 列（卷二 §2.9 第 4 条第 1 点七列封闭）；文件在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
      "rev": 36
+    },
+    {
+     "ref": "SLIM-1B-B 修改轮（云上 46263247747 L-09.export_guard E-VIEW-INPUT-IMPORT）：命名空间行 args、setFields 两列的加载期核对从规则层 rules/load/rx-compile.mjs 移进 server-plugin/kernel/rx.mjs#compileRXInScope（作用域内每行调 nsArgCount、nsSetFields），不再新开 rules→kernel/rx.mjs 的导入边；rx.mjs 在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
+     "rev": 37
     }
    ],
-   "print": "2dbc30634a59c615b4eaf7ebae1773a351ddce45b4eaacbe197068ddf12dc286",
-   "rev": 36,
+   "print": "f61a76b1b53fbb099a31bafc69ba5d03d14cbefff4a1292dc3c407fae27a26b8",
+   "rev": 37,
    "scanClass": "pp_unit_literal",
    "source": "公共部件审查乙 13；卷三乙:179 与表头 unit 字段（item.json 表头 unit 字段）；单位登记表 world/ontology/dimensions/_units.json",
    "terms": {
@@ -8682,10 +8810,14 @@
     {
      "ref": "SLIM-1B-B（chore/slim-1b-b）：server-plugin/kernel/handles.mjs 删 shapeArgCount、setFieldNames 两条中文正则，server-plugin/kernel/rx.mjs 的 nsArgCount、nsSetFields 改读 rxNamespaces 行的 args、setFields 列（卷二 §2.9 第 4 条第 1 点七列封闭）；文件在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
      "rev": 38
+    },
+    {
+     "ref": "SLIM-1B-B 修改轮（云上 46263247747 L-09.export_guard E-VIEW-INPUT-IMPORT）：命名空间行 args、setFields 两列的加载期核对从规则层 rules/load/rx-compile.mjs 移进 server-plugin/kernel/rx.mjs#compileRXInScope（作用域内每行调 nsArgCount、nsSetFields），不再新开 rules→kernel/rx.mjs 的导入边；rx.mjs 在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
+     "rev": 39
     }
    ],
-   "print": "2dbc30634a59c615b4eaf7ebae1773a351ddce45b4eaacbe197068ddf12dc286",
-   "rev": 38,
+   "print": "f61a76b1b53fbb099a31bafc69ba5d03d14cbefff4a1292dc3c407fae27a26b8",
+   "rev": 39,
    "scanClass": "pp_year_minutes",
    "source": "公共部件审查甲 R3；卷二十 :436、:477 T-3 (c)；例外 climate.mjs（日均温日份额，天文相位，卷二十 :436）",
    "terms": {
@@ -9208,10 +9340,14 @@
     {
      "ref": "SLIM-1B-B（chore/slim-1b-b）：server-plugin/kernel/handles.mjs 删 shapeArgCount、setFieldNames 两条中文正则，server-plugin/kernel/rx.mjs 的 nsArgCount、nsSetFields 改读 rxNamespaces 行的 args、setFields 列（卷二 §2.9 第 4 条第 1 点七列封闭）；文件在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
      "rev": 127
+    },
+    {
+     "ref": "SLIM-1B-B 修改轮（云上 46263247747 L-09.export_guard E-VIEW-INPUT-IMPORT）：命名空间行 args、setFields 两列的加载期核对从规则层 rules/load/rx-compile.mjs 移进 server-plugin/kernel/rx.mjs#compileRXInScope（作用域内每行调 nsArgCount、nsSetFields），不再新开 rules→kernel/rx.mjs 的导入边；rx.mjs 在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
+     "rev": 128
     }
    ],
-   "print": "426451c5b1c7ee6c1fbfb4f8f9a8daa82fb59f77df34e2753c8340a3c45548d3",
-   "rev": 127,
+   "print": "1f7ab8575f7938290edfd12c1a4993ee0f07c200f6ee247db11e58db22bec6fd",
+   "rev": 128,
    "scanClass": "registry_write",
    "terms": {
     "vol12.S12-2": {
@@ -9897,10 +10033,14 @@
     {
      "ref": "SLIM-1B-B（chore/slim-1b-b）：server-plugin/kernel/handles.mjs 删 shapeArgCount、setFieldNames 两条中文正则，server-plugin/kernel/rx.mjs 的 nsArgCount、nsSetFields 改读 rxNamespaces 行的 args、setFields 列（卷二 §2.9 第 4 条第 1 点七列封闭）；文件在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
      "rev": 82
+    },
+    {
+     "ref": "SLIM-1B-B 修改轮（云上 46263247747 L-09.export_guard E-VIEW-INPUT-IMPORT）：命名空间行 args、setFields 两列的加载期核对从规则层 rules/load/rx-compile.mjs 移进 server-plugin/kernel/rx.mjs#compileRXInScope（作用域内每行调 nsArgCount、nsSetFields），不再新开 rules→kernel/rx.mjs 的导入边；rx.mjs 在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
+     "rev": 83
     }
    ],
-   "print": "fec2e1a85b6c9bb1ca6b326a4ad18d533f70806dbab24225edcf9b65a8413e51",
-   "rev": 82,
+   "print": "0a8f35a51d85d6aae618365035d403a5cf27ff048668c2a17bbe23449ce411c8",
+   "rev": 83,
    "scanClass": "seed_sites",
    "terms": {
     "vol27.A27-8.1.c": {
@@ -10350,10 +10490,14 @@
     {
      "ref": "SLIM-1B-B（chore/slim-1b-b）：server-plugin/kernel/handles.mjs 删 shapeArgCount、setFieldNames 两条中文正则，server-plugin/kernel/rx.mjs 的 nsArgCount、nsSetFields 改读 rxNamespaces 行的 args、setFields 列（卷二 §2.9 第 4 条第 1 点七列封闭）；文件在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
      "rev": 109
+    },
+    {
+     "ref": "SLIM-1B-B 修改轮（云上 46263247747 L-09.export_guard E-VIEW-INPUT-IMPORT）：命名空间行 args、setFields 两列的加载期核对从规则层 rules/load/rx-compile.mjs 移进 server-plugin/kernel/rx.mjs#compileRXInScope（作用域内每行调 nsArgCount、nsSetFields），不再新开 rules→kernel/rx.mjs 的导入边；rx.mjs 在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
+     "rev": 110
     }
    ],
-   "print": "2dbc30634a59c615b4eaf7ebae1773a351ddce45b4eaacbe197068ddf12dc286",
-   "rev": 109,
+   "print": "f61a76b1b53fbb099a31bafc69ba5d03d14cbefff4a1292dc3c407fae27a26b8",
+   "rev": 110,
    "scanClass": "self_name",
    "terms": {
     "vol12.S12-5": {
@@ -10623,10 +10767,14 @@
     {
      "ref": "SLIM-1B-B（chore/slim-1b-b）：server-plugin/kernel/handles.mjs 删 shapeArgCount、setFieldNames 两条中文正则，server-plugin/kernel/rx.mjs 的 nsArgCount、nsSetFields 改读 rxNamespaces 行的 args、setFields 列（卷二 §2.9 第 4 条第 1 点七列封闭）；文件在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
      "rev": 64
+    },
+    {
+     "ref": "SLIM-1B-B 修改轮（云上 46263247747 L-09.export_guard E-VIEW-INPUT-IMPORT）：命名空间行 args、setFields 两列的加载期核对从规则层 rules/load/rx-compile.mjs 移进 server-plugin/kernel/rx.mjs#compileRXInScope（作用域内每行调 nsArgCount、nsSetFields），不再新开 rules→kernel/rx.mjs 的导入边；rx.mjs 在本类别检测器 import 闭包内，指纹变化，按卷十二 S12-13、R12-14.3 升版；本类别判定口径不变",
+     "rev": 65
     }
    ],
-   "print": "b7be3a333904a70bee6408d479910909644389f4805b396cd0af8f4cdb453680",
-   "rev": 64,
+   "print": "a6e897c5b67fdc6ec1484770456d803ab800732d0e18b9ba17274333a8303feb",
+   "rev": 65,
    "scanClass": "state_pattern",
    "source": "卷六 §3.5 S6-14 :337；卷二 §1.5 :200、:204–:248；块 3 第 3-4 张",
    "terms": {
