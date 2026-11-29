@@ -1,5 +1,5 @@
 // 横切入口 dim / modified 的最小版（S1-1 卡 A；卷二 §2.1 :436、§2.2 :445）。
-// dim 只给基值，取值顺序：state.created[id].props（偏离行）→ 实体行 rows[created[id].template ?? id] → 类别行 classes[<实体行的 classes>] → 表默认值 def.default；
+// dim 只给基值，取值顺序：state.created[id].props（偏离行）→ 实体行 rows[created[id].template ?? id] 及其 extends 链 → 按 precedenceGroups 排定的所属类别行（含 classesFrom，与 classRowsOf 同一口径）→ 表默认值 def.default；
 // 都没有即抛错（不给缺省）。结果按顶层键 'created' 切片缓存在这份 state 上（kernel/memo.mjs），实体行与类别行是加载期数据、不入依赖。
 // modified = dim 后依次过 engine.modifierSources（冻结数组；空数组即零个修正项；不是数组即抛，不兜底）。来源的统一调用口径是 source(value, ctx)，
 // ctx = {engine, state, kind, id, dimension}；一元函数忽略多余实参或直接用 ctx 都行。本卡不实现九步管线与来源解析（卡 B 起再补）。
@@ -47,20 +47,16 @@ function rowClasses(row) {
   return row !== null && typeof row === 'object' && Array.isArray(row.classes) ? row.classes : [];
 }
 
-// 依次查偏离行、实体行、类别行、表默认值；第一个有该维度的即取，返回 {value, source}（source 是取值来自哪一级，标记表 T.fact_source）。都没有抛 E-DIM-UNKNOWN-READ。
+// 依次查偏离行、classRowsOf 给的各行（实体行及其 extends 链 → 按 precedenceGroups 排定的所属类别行，含 classesFrom 所指行的类别，卷二:150 取值算法；FIX-0B）、
+// 表默认值；第一个有该维度的即取，返回 {value, source}（source 是取值来自哪一级，标记表 T.fact_source：实体行链上的行记 entity_row，类别行记 category_row）。
+// 读的正是表头 classesFrom 那一维时只查实体行链，不再经 classesFrom 展开（否则自引用）。都没有抛 E-DIM-UNKNOWN-READ。
 function readBase(engine, state, kind, id, dimension) {
   const doc = tableDoc(engine, kind);
   const props = createdProps(state, id);
   if (props && Object.hasOwn(props, dimension)) return { value: props[dimension], source: T.fact_source.created_row };
-  const rows = doc.rows !== null && typeof doc.rows === 'object' && !Array.isArray(doc.rows) ? doc.rows : {};
-  const rid = rowId(state, id);
-  const row = Object.hasOwn(rows, rid) ? rows[rid] : undefined;
-  if (row !== null && typeof row === 'object' && Object.hasOwn(row, dimension)) return { value: row[dimension], source: T.fact_source.entity_row };
-  const classes = doc.classes !== null && typeof doc.classes === 'object' ? doc.classes : {};
-  for (const cls of rowClasses(row)) {
-    const c = Object.hasOwn(classes, cls) ? classes[cls] : undefined;
-    if (c !== null && typeof c === 'object' && Object.hasOwn(c, dimension)) return { value: c[dimension], source: T.fact_source.category_row };
-  }
+  const { own, ranked } = rowChain(engine, state, kind, doc, id, dimension !== doc.classesFrom);
+  for (const [, row] of own) if (row !== null && typeof row === 'object' && Object.hasOwn(row, dimension)) return { value: row[dimension], source: T.fact_source.entity_row };
+  for (const [, row] of ranked()) if (row !== null && typeof row === 'object' && Object.hasOwn(row, dimension)) return { value: row[dimension], source: T.fact_source.category_row };
   const defs = doc.dimensions !== null && typeof doc.dimensions === 'object' ? doc.dimensions : {};
   const def = Object.hasOwn(defs, dimension) ? defs[dimension] : undefined;
   if (def !== null && typeof def === 'object' && Object.hasOwn(def, 'default')) return { value: def.default, source: T.fact_source.table_default };
@@ -202,26 +198,40 @@ function extendsChain(doc, rid) {
  * @returns {ReadonlyArray<readonly [string, any]>}
  */
 export function classRowsOf(engine, state, kind, id) {
-  const doc = tableDoc(engine, kind);
+  const { own, ranked } = rowChain(engine, state, kind, tableDoc(engine, kind), id, true);
+  return Object.freeze([...own, ...ranked()]);
+}
+
+/**
+ * classRowsOf 与 dim 共用的取行次序（唯一一处）：own 是实体行及其 extends 链；ranked() 惰性给所属类别行（各带 extends 链，去掉 own 里已有的），
+ * 实体行链上找到值时不必展开类别（不读 classesFrom）。withClassesFrom 为 false 时不经表头 classesFrom 加类别（读 classesFrom 维度自身时用）。
+ * @param {any} engine @param {any} state @param {string} kind @param {Record<string, any>} doc @param {string} id @param {boolean} withClassesFrom
+ * @returns {{own: Array<readonly [string, any]>, ranked: () => Array<readonly [string, any]>}}
+ */
+function rowChain(engine, state, kind, doc, id, withClassesFrom) {
   const rid = rowId(state, id);
   const rows = doc.rows !== null && typeof doc.rows === 'object' ? doc.rows : {};
   const own = Object.hasOwn(rows, rid) ? extendsChain(doc, rid) : [];
-  /** @type {string[]} */
-  const member = [];
-  for (const [, row] of own) for (const c of rowClasses(row)) member.push(c);
-  if (typeof doc.classesFrom === 'string') {
-    const ref = readBase(engine, state, kind, id, doc.classesFrom).value;
-    const refKind = engine.registry.kindOfLoaded(ref);
-    if (typeof refKind !== 'string') throw new KernelError('E-DIM-REF-MISSING', {}, `${kind}.${doc.classesFrom} of ${JSON.stringify(id)}: not a loaded row`);
-    for (const [, row] of extendsChain(tableDoc(engine, refKind), ref)) for (const c of rowClasses(row)) member.push(c);
-  }
-  const classes = doc.classes !== null && typeof doc.classes === 'object' ? doc.classes : {};
-  const groups = doc.precedenceGroups !== null && typeof doc.precedenceGroups === 'object' ? doc.precedenceGroups : {};
-  const order = Array.isArray(groups.default) ? groups.default : [];
-  const present = [...new Set(member)].filter((c) => Object.hasOwn(classes, c));
-  const ranked = order.filter((c) => present.includes(c));
-  /** @type {Array<readonly [string, any]>} */
-  const out = [...own];
-  for (const c of ranked) for (const pair of extendsChain(doc, c)) if (!out.some(([seen]) => seen === pair[0])) out.push(pair);
-  return Object.freeze(out);
+  const ranked = () => {
+    /** @type {string[]} */
+    const member = [];
+    for (const [, row] of own) for (const c of rowClasses(row)) member.push(c);
+    if (withClassesFrom && typeof doc.classesFrom === 'string') {
+      const ref = readBase(engine, state, kind, id, doc.classesFrom).value;
+      const refKind = engine.registry.kindOfLoaded(ref);
+      if (typeof refKind !== 'string') throw new KernelError('E-DIM-REF-MISSING', {}, `${kind}.${doc.classesFrom} of ${JSON.stringify(id)}: not a loaded row`);
+      for (const [, row] of extendsChain(tableDoc(engine, refKind), ref)) for (const c of rowClasses(row)) member.push(c);
+    }
+    const classes = doc.classes !== null && typeof doc.classes === 'object' ? doc.classes : {};
+    const groups = doc.precedenceGroups !== null && typeof doc.precedenceGroups === 'object' ? doc.precedenceGroups : {};
+    const order = Array.isArray(groups.default) ? groups.default : [];
+    const present = [...new Set(member)].filter((c) => Object.hasOwn(classes, c));
+    /** @type {Array<readonly [string, any]>} */
+    const out = [];
+    for (const c of order.filter((x) => present.includes(x))) {
+      for (const pair of extendsChain(doc, c)) if (!own.some(([seen]) => seen === pair[0]) && !out.some(([seen]) => seen === pair[0])) out.push(pair);
+    }
+    return out;
+  };
+  return { own, ranked };
 }
