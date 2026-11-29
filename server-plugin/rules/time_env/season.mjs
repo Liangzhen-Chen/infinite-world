@@ -4,8 +4,7 @@
 // 加一个地区只加数据：单元行填 seasonScheme、termScheme、phaseOffset，需要时加方案行。
 // 时刻的日起点取日历模块 systemTimeView（日内切分只在 calendar.mjs）。纯函数，不写 state；返回 Fact {known, value, gaps}，读不到即 known 假加缺口，不兜底。
 
-import { KernelError } from '../../kernel/errors.mjs';
-import { dim } from '../../kernel/dimensions.mjs';
+import { dimOrNull } from '../../kernel/dimensions.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { sinTurns, cosTurns, atan, sqrt, fixedUnits } from '../../kernel/det-math.mjs';
 import { astroView, systemTimeView, minutesPerDay } from './calendar.mjs';
@@ -19,7 +18,6 @@ const SEASON_FAMILY = 'season';
 const TERM_FAMILY = 'solar_term';
 // 季节行跨方案通用的三个数值维度（卷二十 §2.6 :301–:303、:693）。
 const SEASON_DIMS = Object.freeze(['growth', 'wetness', 'warmth']);
-const UNKNOWN_READ = 'E-DIM-UNKNOWN-READ';
 // 日照（卷二十 :692）：单元纬度维度、rules.astro 的倾角与极区纬度上限、rules.grid 的整圈度数、rules.detNumeric 的三角与开方表标度（卷二十七 §2.2 :171）。
 const LATITUDE_DIM = 'latitudeDeg';
 const ASTRO = 'astro';
@@ -61,10 +59,8 @@ export function cellOf(engine, placeId) {
 
 /** 单元行上的维度值；读不到（onUnknown gap）即未知带缺口 gap。 @param {SeasonEngine} engine @param {TimeState} state @param {string} cell @param {string} name @param {string} gap @returns {Fact<unknown>} */
 function cellDim(engine, state, cell, name, gap) {
-  try { return known(dim(engine, state, placeKind(engine), cell, name).value); } catch (e) {
-    if (e instanceof KernelError && e.code === UNKNOWN_READ) return unknown([gap]);
-    throw e;
-  }
+  const fact = dimOrNull(engine, state, placeKind(engine), cell, name);
+  return fact === null ? unknown([gap]) : known(fact.value);
 }
 
 /**

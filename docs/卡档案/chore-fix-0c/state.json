@@ -1,0 +1,45 @@
+{
+  "card": "chore-fix-0c",
+  "phase": "dispatched",
+  "updatedAt": "2026-11-29T03:00:00.000Z",
+  "branches": {
+    "code": "chore/fix-0c",
+    "test": "test/fix-0c",
+    "pr": "test/fix-0c"
+  },
+  "pr": null,
+  "parties": {
+    "code": {
+      "family": "claude-sonnet",
+      "model": "claude-sonnet-5-5",
+      "receipt": null,
+      "orca": {
+        "worktree": "F:/dnd-worktrees/dnd/fix0c",
+        "session": "ctx_db38dd863a0a",
+        "commits": [
+          "d9fe347a5"
+        ]
+      },
+      "costUsd": null
+    },
+    "test": {
+      "family": "claude-haiku",
+      "model": "claude-haiku-5-5",
+      "receipt": null,
+      "orca": {
+        "worktree": "F:/dnd-worktrees/dnd/ts-fix0c",
+        "session": "ctx_732c9d1c58d5",
+        "commits": []
+      },
+      "costUsd": null
+    },
+    "review": []
+  },
+  "ci": {
+    "status": "pending",
+    "runUrl": "https://github.com/Liangzhen-Chen/infinite-world/actions/runs/46217184073"
+  },
+  "failCount": 0,
+  "blocker": null,
+  "nextAction": "写码已交卷（d9fe347a5 + 留档提交）；主会话看云上 46217136929（修前）、46217184073（修后）的 test_all 计时诊断行与 tsc/pre_commit 结果，补记开发.md；出题方合入后云上全量再派 Opus 审卡"
+}

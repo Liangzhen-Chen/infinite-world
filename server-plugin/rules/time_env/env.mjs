@@ -4,8 +4,7 @@
 // at 是地点 id 或位置 struct:pos；位置一律按 zoneAt(pos) 的地点层求（泡内按格求未建），zoneAt 为 null 整组未知。
 // 全部是种子 + 时间 + 数据的纯派生，不落状态、不进 saveDigest（卷二十 :462），不缓存（主会话 Q10 甲）。
 
-import { KernelError } from '../../kernel/errors.mjs';
-import { dim } from '../../kernel/dimensions.mjs';
+import { dimOrNull } from '../../kernel/dimensions.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { zoneAt } from '../place/zone.mjs';
@@ -30,7 +29,6 @@ const WEATHER_QTY = Object.freeze([
   Object.freeze({ key: 'env.humidity', field: 'humidity' }),
 ]);
 const POS_DIM = 'pos';
-const UNKNOWN_READ = 'E-DIM-UNKNOWN-READ';
 const GAP = Object.freeze({ place: 'zone_unknown', cell: 'weather_cell', subject: 'no_subject', calendar: 'calendar_from', dayStart: 'day_start', dayParts: 'day_parts', elevation: 'surface_unknown', cellClass: 'cellclass_unknown' });
 
 /** @template T @typedef {import('./season.mjs').Fact<T>} Fact */
@@ -82,10 +80,8 @@ export function envAt(engine, state, at, minute) {
  * @param {EnvEngine} engine @param {TimeState} state @param {string} subject
  */
 function posOf(engine, state, subject) {
-  try { return dim(engine, state, kindOfEntity(engine, state, subject), subject, POS_DIM).value; } catch (e) {
-    if (e instanceof KernelError && e.code === UNKNOWN_READ) return null;
-    throw e;
-  }
+  const fact = dimOrNull(engine, state, kindOfEntity(engine, state, subject), subject, POS_DIM);
+  return fact === null ? null : fact.value;
 }
 
 /**

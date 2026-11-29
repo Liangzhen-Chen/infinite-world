@@ -6,7 +6,7 @@
 //   ③ birthMinute = 建行分钟 − 开局年龄（模板行或 facts 的 startAgeYears，否则 rules.life.stages 首个成年行的 relMaturityMin × 物种 maturityYears）。
 
 import { KernelError } from '../../kernel/errors.mjs';
-import { dim, presentEntries } from '../../kernel/dimensions.mjs';
+import { dim, dimOrNull, presentEntries } from '../../kernel/dimensions.mjs';
 import { kindOfEntity, readPath, setEntityProp } from '../../kernel/storage.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { fixedUnits, fixedMultiply, fixedScale, truncateTo, fixedToNumber } from '../../kernel/det-math.mjs';
@@ -45,12 +45,7 @@ const isObj = (/** @type {unknown} */ v) => v !== null && typeof v === 'object' 
  * @param {PersonEngine} engine @param {unknown} state @param {string} kind @param {string} id @param {string} dimension @returns {unknown}
  */
 function tryDim(engine, state, kind, id, dimension) {
-  try {
-    return dim(engine, state, kind, id, dimension).value;
-  } catch (e) {
-    if (e instanceof KernelError && e.code === UNKNOWN_READ) return undefined;
-    throw e;
-  }
+  return dimOrNull(engine, state, kind, id, dimension)?.value;
 }
 
 /**

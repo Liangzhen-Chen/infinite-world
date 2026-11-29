@@ -246,9 +246,20 @@
    "sec": null,
    "kind": "read",
    "needs": [
-    "stateMemo",
-    "inputsOf",
+    "dimOrNull",
     "KernelError"
+   ],
+   "rules": []
+  },
+  {
+   "name": "dimOrNull",
+   "file": "kernel/dimensions.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "read",
+   "needs": [
+    "stateMemo",
+    "inputsOf"
    ],
    "rules": []
   },
@@ -1609,8 +1620,18 @@
    "sec": null,
    "kind": "read",
    "needs": [
-    "dim",
-    "KernelError"
+    "placeOpen"
+   ],
+   "rules": []
+  },
+  {
+   "name": "placeOpen",
+   "file": "rules/gen/worldgen-writeback.mjs",
+   "vol": null,
+   "sec": null,
+   "kind": "read",
+   "needs": [
+    "dimOrNull"
    ],
    "rules": []
   },

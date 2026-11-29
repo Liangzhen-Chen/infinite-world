@@ -1,6 +1,6 @@
 // 横切入口 dim / modified 的最小版（S1-1 卡 A；卷二 §2.1 :436、§2.2 :445）。
 // dim 只给基值，取值顺序：state.created[id].props（偏离行）→ 实体行 rows[created[id].template ?? id] → 类别行 classes[<实体行的 classes>] → 表默认值 def.default；
-// 都没有即抛错（不给缺省）。结果按顶层键 'created' 切片缓存在这份 state 上（kernel/memo.mjs），实体行与类别行是加载期数据、不入依赖。
+// 都没有即抛错（不给缺省；不抛的判定版 dimOrNull 返回 null，FIX-0C）。结果按顶层键 'created' 切片缓存在这份 state 上（kernel/memo.mjs），实体行与类别行是加载期数据、不入依赖。
 // modified = dim 后依次过 engine.modifierSources（冻结数组；空数组即零个修正项；不是数组即抛，不兜底）。来源的统一调用口径是 source(value, ctx)，
 // ctx = {engine, state, kind, id, dimension}；一元函数忽略多余实参或直接用 ctx 都行。本卡不实现九步管线与来源解析（卡 B 起再补）。
 // 只按登记数据判，不认任何具体 kind、维度或 id。
@@ -47,8 +47,8 @@ function rowClasses(row) {
   return row !== null && typeof row === 'object' && Array.isArray(row.classes) ? row.classes : [];
 }
 
-// 依次查偏离行、实体行、类别行、表默认值；第一个有该维度的即取，返回 {value, source}（source 是取值来自哪一级，标记表 T.fact_source）。都没有抛 E-DIM-UNKNOWN-READ。
-function readBase(engine, state, kind, id, dimension) {
+// 依次查偏离行、实体行、类别行、表默认值；第一个有该维度的即取，返回 {value, source}（source 是取值来自哪一级，标记表 T.fact_source）。都没有返回 null（FIX-0C：读不到不抛，由 dim 抛、dimOrNull 返回 null）。
+function findBase(engine, state, kind, id, dimension) {
   const doc = tableDoc(engine, kind);
   const props = createdProps(state, id);
   if (props && Object.hasOwn(props, dimension)) return { value: props[dimension], source: T.fact_source.created_row };
@@ -64,8 +64,11 @@ function readBase(engine, state, kind, id, dimension) {
   const defs = doc.dimensions !== null && typeof doc.dimensions === 'object' ? doc.dimensions : {};
   const def = Object.hasOwn(defs, dimension) ? defs[dimension] : undefined;
   if (def !== null && typeof def === 'object' && Object.hasOwn(def, 'default')) return { value: def.default, source: T.fact_source.table_default };
-  throw new KernelError('E-DIM-UNKNOWN-READ', {}, `${kind}.${dimension} of ${JSON.stringify(id)}: no created value, entity row, class row or table default`);
+  return null;
 }
+
+// 读不到的错误（E-DIM-UNKNOWN-READ）：dim 与 classRowsOf 共用。
+const unknownRead = (/** @type {string} */ kind, /** @type {string} */ id, /** @type {string} */ dimension) => new KernelError('E-DIM-UNKNOWN-READ', {}, `${kind}.${dimension} of ${JSON.stringify(id)}: no created value, entity row, class row or table default`);
 
 /**
  * kernelApi `dim(engine, state, kind, id, dimension)`（卷二 §2.1 :436、§2.2 :445）：基值，不经修正；返回 Fact（卷二 :484，本卡给 known/applicable/current 为 true 的形状）。
@@ -74,10 +77,22 @@ function readBase(engine, state, kind, id, dimension) {
  * @returns {{known: true, applicable: true, value: any, source: string, current: true}}
  */
 export function dim(engine, state, kind, id, dimension) {
+  const fact = dimOrNull(engine, state, kind, id, dimension);
+  if (fact === null) throw unknownRead(kind, id, dimension);
+  return fact;
+}
+
+/**
+ * dim 的不抛版（FIX-0C 开局性能：「读不到就抛再捕」改为判定）：取值顺序与 dim 相同；四级都没有返回 null，别的错误（如 kind 无表）照抛。
+ * 与 dim 共用同一缓存格（stateMemo），读不到的结果也缓存，随 state.created 写入失效。
+ * @param {any} engine @param {any} state @param {string} kind @param {string} id @param {string} dimension
+ * @returns {{known: true, applicable: true, value: any, source: string, current: true} | null}
+ */
+export function dimOrNull(engine, state, kind, id, dimension) {
   const key = [DIM_MEMO, kind, id, dimension];
   return stateMemo(state, engine, key, () => {
-    const got = readBase(engine, state, kind, id, dimension);
-    return Object.freeze({ known: true, applicable: true, value: got.value, source: got.source, current: true });
+    const got = findBase(engine, state, kind, id, dimension);
+    return got === null ? null : Object.freeze({ known: true, applicable: true, value: got.value, source: got.source, current: true });
   }, inputsOf(engine, `${DIM_NODE}${kind}`));
 }
 
@@ -210,7 +225,9 @@ export function classRowsOf(engine, state, kind, id) {
   const member = [];
   for (const [, row] of own) for (const c of rowClasses(row)) member.push(c);
   if (typeof doc.classesFrom === 'string') {
-    const ref = readBase(engine, state, kind, id, doc.classesFrom).value;
+    const got = findBase(engine, state, kind, id, doc.classesFrom);
+    if (got === null) throw unknownRead(kind, id, doc.classesFrom);
+    const ref = got.value;
     const refKind = engine.registry.kindOfLoaded(ref);
     if (typeof refKind !== 'string') throw new KernelError('E-DIM-REF-MISSING', {}, `${kind}.${doc.classesFrom} of ${JSON.stringify(id)}: not a loaded row`);
     for (const [, row] of extendsChain(tableDoc(engine, refKind), ref)) for (const c of rowClasses(row)) member.push(c);

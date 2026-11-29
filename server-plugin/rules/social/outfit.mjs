@@ -4,7 +4,7 @@
 // 散货按新批次入账 n 件。被拒即整笔回滚，选来历如实被拒。参数全在 rules.social.outfit；不认任何物品、组件类、持有种类或来历代号。
 import { KernelError } from '../../kernel/errors.mjs';
 import { kindOfEntity, createEntity } from '../../kernel/storage.mjs';
-import { dim } from '../../kernel/dimensions.mjs';
+import { dimOrNull } from '../../kernel/dimensions.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { headerOf } from '../body/body-plan.mjs';
 import { registerInstantiator, idStem } from '../lifecycle/terminate.mjs';
@@ -22,7 +22,6 @@ const INSTANCE_LOT = 'instanceLotPrefix';
 // 物品行的组件类字段（卷二 §5.0 行字段 classes）与资源种类所在词表族（卷六 §2.1）。
 const CLASSES = 'classes';
 const RESOURCE_FAMILY = 'resource';
-const UNKNOWN_READ = 'E-DIM-UNKNOWN-READ';
 
 /** 一件要建实例的起始物（seq 为本人起始物实例序号，从 0 起）。 @typedef {{seq: number, item: string, classes: readonly string[]}} Instance */
 /** 一条放置：实例 seq 放到 holder 上（self 即本人，否则是容器实例的 seq），开 holdingKind 种类的边。 @typedef {{seq: number, holdingKind: string, holder: 'self' | number}} Placement */
@@ -114,13 +113,9 @@ function originEntry(engine, state, personId) {
   const kind = kindOfEntity(engine, state, personId);
   const family = headerOf(engine, kind, dimension).vocab;
   if (typeof family !== 'string') throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${kind}.${dimension}: header must declare a ref vocab family`);
-  let origin;
-  try {
-    origin = dim(engine, state, kind, personId, dimension).value;
-  } catch (err) {
-    if (err instanceof KernelError && err.code === UNKNOWN_READ) return null;
-    throw err;
-  }
+  const fact = dimOrNull(engine, state, kind, personId, dimension);
+  if (fact === null) return null;
+  const origin = fact.value;
   if (origin === null) return null;
   const entries = Object(Object(Object(Object(engine.vocab).families)[family]).entries);
   return { origin: String(origin), entry: Object(Object.hasOwn(entries, origin) ? entries[origin] : undefined) };
