@@ -16,11 +16,16 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     env:
-      # 快测不跑的慢测（隔离副本里整跑 pre_commit，或单文件 >100 s；摸底 run 46256677561），留给 full。
+      # 快测不跑的慢测（隔离副本里整跑 pre_commit，或单文件 >100 s；摸底 run 46256677561，补全按 master 全量 run 46271444874），留给 full。
       SLOW_TESTS: |
         tests/accept/isolated-repo.test.mjs
         tests/kernel/s2-h-holdings.test.mjs
         tests/acceptance/chore-s2-gov2/escape-hatch.test.mjs
+        tests/acceptance/chore-detector-harden/detectors.test.mjs
+        tests/acceptance/chore-s2-sh/gate.test.mjs
+        tests/acceptance/feat-s2-g4a/bake.test.mjs
+        tests/acceptance/chore-bigmd-exempt/bigmd.test.mjs
+        tests/acceptance/feat-s2-p/lodge.test.mjs
       # 断言耗时上限的计时测试：单独一步串行跑，不与其他测试抢 CPU（PR #66 run 46268263321 并发跑误红）。
       TIMING_TESTS: |
         tests/kernel/fix-0c-opening-perf.test.mjs
