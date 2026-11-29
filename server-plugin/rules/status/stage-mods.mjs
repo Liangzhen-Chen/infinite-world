@@ -7,6 +7,7 @@
 import { KernelError } from '../../kernel/errors.mjs';
 import { T, GRAMMAR_TOKENS } from '../../kernel/handles.mjs';
 import { fixedUnits, fixedAdd, fixedMultiply, fixedToNumber, fixedScale } from '../../kernel/det-math.mjs';
+import { stateMemo } from '../../kernel/memo.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { statusView, severityOf, stageRowOf } from './status.mjs';
 
@@ -30,6 +31,30 @@ function targetsOf(ctx) {
 }
 
 /**
+ * 主体身上各状态实例所在档的全部修正项 [{target, value, stage, from}]，按实例次序（ALIVE-1B 提速：同一主体一次求值里多个维度各调一次修正来源，
+ * 档与修正项只依赖 statuses 与状态行，经 stateMemo 按 statuses、created 两个顶层键缓存——派生层，不进 state 与 saveDigest，任一写入即作废重算）。
+ * @param {ModCtx['engine']} engine @param {unknown} state @param {string} id
+ * @returns {ReadonlyArray<Readonly<{target: string, value: bigint, stage: string, from: string}>>}
+ */
+function stageModsOf(engine, state, id) {
+  const { P } = Object(engine);
+  const inputs = [[P.statuses_status(id, id).segs[0]], [P.created_props(id, id).segs[0]]];
+  return stateMemo(state, engine, [STAGE_MODS_MEMO, id], () => {
+    /** @type {Array<Readonly<{target: string, value: bigint, stage: string, from: string}>>} */
+    const out = [];
+    for (const s of statusView(engine, state, id)) {
+      const row = stageRowOf(engine, state, s.status, severityOf(engine, state, id, s.instance));
+      if (row === null) continue;
+      for (const m of Object(row)[MOD.modifiers] || []) {
+        out.push(Object.freeze({ target: String(Object(m)[MOD.target]), value: fixedUnits(Number(Object(m)[MOD.value])), stage: String(Object(m)[MOD.stage]), from: s.status }));
+      }
+    }
+    return Object.freeze(out);
+  }, inputs);
+}
+const STAGE_MODS_MEMO = 'rules/status/stage-mods.mjs#stageModsOf';
+
+/**
  * 修正来源 statusStageModifiers(value, ctx)（kernel/dimensions.mjs 的统一调用口径；ctx = {engine, state, kind, id, dimension}）：
  * 非数值维度或 ctx.id 身上没有落档的实例即原样返回。
  * @param {unknown} value @param {ModCtx} ctx @returns {unknown}
@@ -37,19 +62,11 @@ function targetsOf(ctx) {
 export function statusStageModifiers(value, ctx) {
   if (typeof value !== 'number') return value;
   const { engine, state, id } = ctx;
-  /** @type {Array<{value: bigint, stage: string, from: string}>} */
-  const hits = [];
-  let wanted;
-  for (const s of statusView(engine, state, id)) {
-    const row = stageRowOf(engine, state, s.status, severityOf(engine, state, id, s.instance));
-    if (row === null) continue;
-    wanted = wanted || targetsOf(ctx);
-    const keys = wanted.keys;
-    for (const m of Object(row)[MOD.modifiers] || []) {
-      if (keys.includes(String(Object(m)[MOD.target]))) hits.push({ value: fixedUnits(Number(Object(m)[MOD.value])), stage: String(Object(m)[MOD.stage]), from: s.status });
-    }
-  }
-  if (hits.length === 0 || wanted === undefined) return value;
+  const all = stageModsOf(engine, state, id);
+  if (all.length === 0) return value;
+  const wanted = targetsOf(ctx);
+  const hits = all.filter((h) => wanted.keys.includes(h.target));
+  if (hits.length === 0) return value;
   const built = [T.code_enum.stage.add, T.code_enum.stage.mul];
   const bad = hits.find((h) => !built.includes(h.stage));
   if (bad !== undefined) throw new KernelError('E-MOD-KEY-UNREGISTERED', {}, `status stage modifier stage ${bad.stage} (from ${bad.from}): only add and mul are built`);

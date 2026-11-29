@@ -132,9 +132,10 @@ export function relativeAgesFrom(engine, state, body, subjectId) {
  * 个体质量（卷四 §2.3 :220、§4.4 L-2）：massKg = adultMassKg × lookup(rules.life.growthCurve, relMaturity)，
  * relMaturity = (clock − birthMinute) ÷ 物种 maturityYears（卷四 §2.3 :212–:213），两边各按表头单位换成 si 后相除（有理数，最后一次整除截断）。
  * 再过登记修正来源（massKg 表头 modifiable）。主体表头没有声明 massKg（物种实体）或任一输入读出未知（E-DIM-UNKNOWN-READ）即未知。
- * @param {BodyEngine} engine @param {unknown} state @param {Body} body @param {string} subjectId
+ * 调用方另要相对年龄时可交 relOf（返回 relativeAgesFrom 的 relMaturity，同一 birth、同一物种 maturityYears、同一时钟，值与这里自算的相同），三个输入读到后才调它，免同一主体再算一次 ageRatio（ALIVE-1B 提速）。
+ * @param {BodyEngine} engine @param {unknown} state @param {Body} body @param {string} subjectId @param {() => bigint} [relOf]
  */
-export function individualMassKg(engine, state, body, subjectId) {
+export function individualMassKg(engine, state, body, subjectId, relOf) {
   if (Object.keys(headerOf(engine, body.kind, PERSON_DIM.massKg)).length === 0 || body.speciesId === subjectId) return UNKNOWN;
   let adult; let birth; let maturity;
   try {
@@ -145,7 +146,7 @@ export function individualMassKg(engine, state, body, subjectId) {
     if (Object(e).code === 'E-DIM-UNKNOWN-READ') return UNKNOWN;
     throw e;
   }
-  const rel = ageRatio(engine, state, body.kind, Number(birth), SPECIES_KIND, MATURITY_DIM, maturity);
+  const rel = relOf !== undefined ? relOf() : ageRatio(engine, state, body.kind, Number(birth), SPECIES_KIND, MATURITY_DIM, maturity);
   const y = lookupCurve(ruleValue(engine.docData, LIFE_TABLE, GROWTH_CURVE), rel);
   const base = fixedToNumber(fixedMultiply(fixedUnits(Number(adult)), y));
   return modifiedWith(engine, state, body.kind, subjectId, PERSON_DIM.massKg, base, []);

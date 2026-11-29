@@ -50,13 +50,25 @@ function fatKgFrom(engine, state, body, subjectId, mass) {
  * @param {BodyEngine} engine @param {unknown} state @param {string} subjectId
  */
 export function metabolismOf(engine, state, subjectId) {
-  // 同一主体只取一次身体（bodyOf）；质量直取个体质量式子（bodyView 的 massKg 同出 individualMassKg），不建整份身体视图（ALIVE-1B 提速）。
+  const { food, water, sleep, fatKg } = ratesOf(engine, state, subjectId);
+  return Object.freeze({ food, water, sleep, fatKg });
+}
+
+/**
+ * metabolismOf 的同一推算，另带此刻的个体质量 Fact massKg（卷二十一 reserveDaysRX 读 subject.massKg 时 subjectFactOf 直接取它，不再算一次；ALIVE-1B 提速）。
+ * 同一主体只取一次身体（bodyOf）、相对年龄只算一次（质量与阶段共用 relMaturity）；质量直取个体质量式子（bodyView 的 massKg 同出 individualMassKg），不建整份身体视图。
+ * @param {BodyEngine} engine @param {unknown} state @param {string} subjectId
+ */
+export function ratesOf(engine, state, subjectId) {
   const body = bodyOf(engine, state, subjectId);
-  const mass = individualMassKg(engine, state, body, subjectId);
-  if (!mass.known) return Object.freeze({ food: UNKNOWN, water: UNKNOWN, sleep: UNKNOWN, fatKg: UNKNOWN });
+  /** @type {ReturnType<typeof relativeAgesFrom> | undefined} */
+  let ages;
+  const agesOf = () => { if (ages === undefined) ages = relativeAgesFrom(engine, state, body, subjectId); return ages; };
+  const mass = individualMassKg(engine, state, body, subjectId, () => agesOf().relMaturity);
+  if (!mass.known) return Object.freeze({ food: UNKNOWN, water: UNKNOWN, sleep: UNKNOWN, fatKg: UNKNOWN, massKg: UNKNOWN });
   const { kind, speciesId } = body;
   const mult = fx(dim(engine, state, SPECIES_KIND, speciesId, SPECIES_DIM.metabolismMult).value);
-  const stage = stageRowFrom(engine, subjectId, relativeAgesFrom(engine, state, body, subjectId));
+  const stage = stageRowFrom(engine, subjectId, agesOf());
   const curves = Object(ruleValue(engine.docData, METABOLISM.table, METABOLISM.key));
   const m = fx(mass.value);
   // T-6：代谢为零的物种三率恒 0（对率为 0 的主体需要容器不累积，卷二十一 R21-4.1）。
@@ -70,18 +82,19 @@ export function metabolismOf(engine, state, subjectId) {
     water: rate(RATE_DIMS.water, water),
     sleep: rate(RATE_DIMS.sleep, sleep),
     fatKg: fatKgFrom(engine, state, body, subjectId, mass),
+    massKg: mass,
   });
 }
 
-// 派生身体维度的读法（维度键 → 取值；卷四 §2.3 massKg 由 body.mjs#individualMassKg 派生（bodyView 同出此式）、fatKg 由本文件派生）：不在表内的维度经 modified 读。
+// 派生身体维度的读法（维度键 → 取值；卷四 §2.3 massKg 由 body.mjs#individualMassKg 派生（bodyView 同出此式）、fatKg 由本文件派生，两者都取同一主体此刻 ratesOf 已算好的 Fact）：不在表内的维度经 modified 读。
 const DERIVED_READS = Object.freeze({
-  [MASS_KG]: (/** @type {BodyEngine} */ engine, /** @type {unknown} */ state, /** @type {string} */ id) => individualMassKg(engine, state, bodyOf(engine, state, id), id),
-  [FAT_KG]: (/** @type {BodyEngine} */ engine, /** @type {unknown} */ state, /** @type {string} */ id, /** @type {ReturnType<typeof metabolismOf>} */ rates) => rates.fatKg,
+  [MASS_KG]: (/** @type {BodyEngine} */ engine, /** @type {unknown} */ state, /** @type {string} */ id, /** @type {ReturnType<typeof ratesOf>} */ rates) => rates.massKg,
+  [FAT_KG]: (/** @type {BodyEngine} */ engine, /** @type {unknown} */ state, /** @type {string} */ id, /** @type {ReturnType<typeof ratesOf>} */ rates) => rates.fatKg,
 });
 
 /**
  * 主体的身体维度读数（卷二十一 R21-4.2：reserveDaysRX 只许读卷四登记的身体维度）：派生维度按 DERIVED_READS，其余经 modified 读。返回 Fact。
- * @param {BodyEngine} engine @param {unknown} state @param {string} subjectId @param {string} dimension @param {ReturnType<typeof metabolismOf>} rates 同一主体此刻的 metabolismOf 结果
+ * @param {BodyEngine} engine @param {unknown} state @param {string} subjectId @param {string} dimension @param {ReturnType<typeof ratesOf>} rates 同一主体此刻的 ratesOf 结果
  */
 export function subjectFactOf(engine, state, subjectId, dimension, rates) {
   const read = Object.hasOwn(DERIVED_READS, dimension) ? Reflect.get(DERIVED_READS, dimension) : undefined;

@@ -15,7 +15,7 @@ import { fixedUnits8, fixedMultiply8, fixedDivide8, fixedToNumber8 } from '../..
 import { ruleValue } from '../load/registry.mjs';
 import { rxScopeOf, rulesViewOf, compileRuleRX } from '../load/rx-compile.mjs';
 import { minutesPerDay } from '../time_env/calendar.mjs';
-import { metabolismOf, subjectFactOf, RATE_DIMS } from '../body/metabolism.mjs';
+import { ratesOf, subjectFactOf, RATE_DIMS } from '../body/metabolism.mjs';
 import { terminated } from '../body/action-capacity.mjs';
 import { die } from '../body/death.mjs';
 import { addStatus, statusView, setSeverity, severityOf, removeStatus, stageOf } from './status.mjs';
@@ -150,7 +150,7 @@ function tickDays8(engine) {
 
 /**
  * 一条需要对主体此刻的三个量（R21-4.1）：D0 = 维度基值 × needRatio，D = 修正后值 × needRatio，R = D0 × reserveDaysRX；D0 ≤ 0 或 R ≤ 0 即不适用（null）。10⁸ 标度。
- * @param {NeedEngine} engine @param {unknown} state @param {string} id @param {NeedRow} row @param {ReturnType<typeof metabolismOf>} rates
+ * @param {NeedEngine} engine @param {unknown} state @param {string} id @param {NeedRow} row @param {ReturnType<typeof ratesOf>} rates
  * @returns {{d0: bigint, d: bigint, r: bigint} | null}
  */
 function amountsOf(engine, state, id, row, rates) {
@@ -182,7 +182,7 @@ const stageNo = (at) => (at === null ? 0 : at + 1);
  */
 function tickSubject(engine, state, tx, id, at, dt8) {
   const rows = engine.needs.rows;
-  const rates = metabolismOf(engine, state, id);
+  const rates = ratesOf(engine, state, id);
   const amounts = new Map(rows.map((row) => [row.id, amountsOf(engine, state, id, row, rates)]));
   const present = new Set(statusView(engine, state, id).map((s) => s.instance));
   const verbs = Object(ruleValue(engine.docData, HEALTH.table, HEALTH.verbs));
