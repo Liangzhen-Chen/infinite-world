@@ -39,7 +39,7 @@ test('两张卡分支各改各自档案后合并，不产生快照冲突（合�
     git(root, ['checkout', '-q', '--detach', base]);
     const b = commit(root, { 'docs/卡档案/card-b/派卡.md': '## 派卡人与模型\n乙\n' }, '卡B档案');
     git(root, ['checkout', '-q', '--detach', a]);
-    const merge = spawnSync('git', ['merge', '--no-commit', '--no-ff', b], { cwd: root, encoding: 'utf8' });
+    const merge = spawnSync('git', ['-c', 'user.name=fix0a-test', '-c', 'user.email=fix0a-test@example.invalid', 'merge', '--no-commit', '--no-ff', b], { cwd: root, encoding: 'utf8' });
     assert.equal(merge.status, 0, `两卡档案合并失败：${merge.stdout}${merge.stderr}`);
     assert.equal(git(root, ['diff', '--name-only', '--diff-filter=U']).trim(), '', '不得有未合并文件');
     assert.equal(git(root, ['diff', '--cached', '--name-only', '--', SNAP]).trim(), '', `${SNAP} 不得进入合并改动`);
