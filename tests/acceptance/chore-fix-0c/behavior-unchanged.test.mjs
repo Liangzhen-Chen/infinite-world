@@ -22,7 +22,8 @@ function oldPluginUrl(root) {
   const dir = join(root, 'base');
   mkdirSync(dir);
   execFileSync('git', ['archive', '-o', tar, BASE_COMMIT, 'server-plugin', 'world'], { cwd: REPO });
-  execFileSync('tar', ['-xf', tar, '-C', dir]);
+  // 相对路径并 cwd=root：Windows 上绝对路径里的盘符会被 GNU tar 当成主机名。
+  execFileSync('tar', ['-xf', 'base.tar', '-C', 'base'], { cwd: root });
   return pathToFileURL(join(dir, 'server-plugin', 'index.mjs')).href;
 }
 

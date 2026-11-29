@@ -48,6 +48,10 @@ test('持有边索引可重建：读档从零重建的公开视图与导出 save
   const viewB2 = await view(b.base);
   assert.deepEqual(viewB2.json, viewA2.json, '重建后继续写边，两台视图应逐字相同');
 
+  const sA2 = await saveAt(a.base, 2);
+  const sB2 = await saveAt(b.base, 2);
+  assert.equal(sA2.json?.result, 'ok', `宿主 A 存槽 2 未 ok：${sA2.text}`);
+  assert.equal(sB2.json?.result, 'ok', `宿主 B 存槽 2 未 ok：${sB2.text}`);
   const eA = await exportAt(a.base, 2);
   const eB = await exportAt(b.base, 2);
   assert.equal(eA.wireBody, 'bytes', `宿主 A 导出应为 bytes：${eA.text}`);
