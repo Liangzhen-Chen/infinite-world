@@ -65,7 +65,7 @@ test('真合并后判 merged；角色写码的同步合并不算合入', () => {
   git(root, ['checkout', '-q', '-b', 'feat/y']);
   card(root, 'chore-y', 'ci', 'y: ci');
   git(root, ['checkout', '-q', 'master']);
-  git(root, ['merge', '-q', '--no-ff', 'feat/x', '-m', '卡分支：feat/x\n角色：合并\n标识：t\n']);
+  git(root, ['merge', '-q', '--no-ff', 'feat/x', '-m', '合入 PR #1：feat/x']);
   git(root, ['merge', '-q', '--no-ff', 'feat/y', '-m', '卡分支：feat/y\n角色：写码\n标识：t\n']);
   const atMerge = gen(root);
   // 生成基准取 HEAD 本身（主会话 11-27 裁定，提交 cbce97973）：HEAD 即真合并提交时已判合。
@@ -83,7 +83,7 @@ test('同一 HEAD 两次生成逐字节相同，--check 通过', () => {
   git(root, ['checkout', '-q', '-b', 'feat/x']);
   card(root, 'chore-x', 'ci', 'x: ci');
   git(root, ['checkout', '-q', 'master']);
-  git(root, ['merge', '-q', '--no-ff', 'feat/x', '-m', '卡分支：feat/x\n角色：合并\n标识：t\n']);
+  git(root, ['merge', '-q', '--no-ff', 'feat/x', '-m', '合入 PR #1：feat/x']);
   git(root, ['commit', '-q', '--allow-empty', '-m', 'after']);
   const a = gen(root);
   const b = gen(root);
@@ -98,7 +98,7 @@ test('浅克隆时快照标出「缺：完整历史」', () => {
   git(root, ['checkout', '-q', '-b', 'feat/x']);
   card(root, 'chore-x', 'ci', 'x: ci');
   git(root, ['checkout', '-q', 'master']);
-  git(root, ['merge', '-q', '--no-ff', 'feat/x', '-m', '卡分支：feat/x\n角色：合并\n标识：t\n']);
+  git(root, ['merge', '-q', '--no-ff', 'feat/x', '-m', '合入 PR #1：feat/x']);
   const shallow = testTempRoot('gov-shallow-');
   made.push(shallow);
   const dest = join(shallow, 'clone');

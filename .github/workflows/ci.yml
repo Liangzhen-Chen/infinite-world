@@ -1,21 +1,66 @@
-# 远端 CI（docs/gemini/kickoff-1125.md:476 L-05）：干净 Linux 容器跑类型检查、门禁、快照与全量单测。
-# L-18 零 mock 端到端烟测与拔线门禁（S1-3b 转绿后升格）：都在主 job 必过，原 e2e-observe 红灯观测 job 已删。
+# 远端 CI（docs/gemini/kickoff-1125.md:476 L-05）：干净 Linux 容器跑类型检查、门禁与单测。
+# 分层（SLIM-1B-A）：PR 上只跑 job main（快测，合入闸门，分支保护必需检查名，不改名）；
+# 合入 master 后与每日定时跑 job full（全量 test:all，只出结论，不是 PR 必需检查）。
+# L-18 零 mock 端到端烟测与拔线门禁在两个 job 里都必过。
 name: CI
 
-# 触发（FIX-0A，李白 11-29 01:15 裁定砍双跑）：push 只留 master（合入后复核），PR 分支只靠 pull_request 跑一趟；ci-run/** 不触发（走 cloud-test）。
-# 主 job 名 main 不变（master 分支保护所需检查名）。
 on:
   push:
     branches: ['master']
   pull_request:
+  schedule:
+    - cron: '0 18 * * *'
 
 jobs:
   main:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    env:
+      # 快测不跑的慢测（隔离副本里整跑 pre_commit，或单文件 >100 s；摸底 run 46256677561），留给 full。
+      SLOW_TESTS: |
+        tests/accept/isolated-repo.test.mjs
+        tests/kernel/s2-h-holdings.test.mjs
+        tests/acceptance/chore-s2-gov2/escape-hatch.test.mjs
+      # 断言耗时上限的计时测试：单独一步串行跑，不与其他测试抢 CPU（PR #66 run 46268263321 并发跑误红）。
+      TIMING_TESTS: |
+        tests/kernel/fix-0c-opening-perf.test.mjs
+        tests/kernel/s1-2a-opening.test.mjs
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # 取本 PR 改到的验收目录要读 git 历史。
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: node tools/accept/run.mjs pre_commit
+      - run: npm run test:e2e
+      - run: node tools/accept/e2e-wire-cut.mjs
+      - name: 计时测试（串行，不与其他测试并发）
+        run: |
+          printf '%s\n' "$TIMING_TESTS" | sed '/^$/d' > "$RUNNER_TEMP/timing.txt"
+          xargs -a "$RUNNER_TEMP/timing.txt" -d '\n' node --test --test-concurrency=1
+      - name: 快测（tests/accept、tests/kernel 加本 PR 改到的 tests/acceptance/<卡>/，去慢测与计时测试）
+        run: |
+          printf '%s\n' "$SLOW_TESTS" "$TIMING_TESTS" | sed '/^$/d' > "$RUNNER_TEMP/skip.txt"
+          ls tests/accept/*.test.mjs tests/kernel/*.test.mjs > "$RUNNER_TEMP/all.txt"
+          for d in $(git diff --name-only "$BASE_SHA" HEAD -- tests/acceptance/ | cut -d/ -f1-3 | sort -u); do
+            if [ -d "$d" ]; then find "$d" -name '*.test.mjs' >> "$RUNNER_TEMP/all.txt"; fi
+          done
+          grep -v -x -F -f "$RUNNER_TEMP/skip.txt" "$RUNNER_TEMP/all.txt" > "$RUNNER_TEMP/fast.txt"
+          xargs -a "$RUNNER_TEMP/fast.txt" -d '\n' node --test
+
+  full:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          # 门禁与状态快照要读 git 历史（提交列表、合并提交判断）。
+          # 状态快照要读 git 历史（提交列表、合并提交判断）。
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
@@ -25,34 +70,6 @@ jobs:
       - run: npm run typecheck
       - run: node tools/accept/run.mjs pre_commit
       - run: node tools/gen-status-snapshot.mjs
-      # 卡档案检查（L-05/L-06）：对本次推送/PR 相对 origin/master 的新提交，复用合并门禁 pre-push（含三方模型族与角色标记），
-      # 不另写检查器。新旧头相同（没有新增提交）时整步跳过。
-      - name: 卡档案检查（推送/PR 相对 origin/master 的新提交）
-        if: github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/')
-        env:
-          EVENT: ${{ github.event_name }}
-          PUSH_REF: ${{ github.ref }}
-          HEAD_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
-          BEFORE_SHA: ${{ github.event.before }}
-          # 借档核对（门禁封口卡 A）：PR 取头分支，直推分支取分支名；推往 master 时下面清空不传。
-          HEAD_BRANCH: ${{ github.event_name == 'pull_request' && github.head_ref || github.ref_name }}
-        run: |
-          git fetch -q --no-tags origin +refs/heads/master:refs/remotes/origin/master
-          # PR 与分支推送以 origin/master 为基线（规矩也取 master 版）；直推 master 时 origin/master 已被推成新头，
-          # 改取本次推送前的旧 master 尖（event.before），这样 PR 真合并的合并提交也会被查。新旧头相同（无新增）时整步跳过。
-          if [ "$EVENT" = "pull_request" ] || [ "$PUSH_REF" != "refs/heads/master" ]; then
-            base=$(git rev-parse origin/master)
-            export CARD_HEAD_BRANCH="$HEAD_BRANCH"
-          elif [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ] && git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
-            base=$BEFORE_SHA
-          else
-            base=$(git rev-parse origin/master)
-          fi
-          if [ "$(git rev-list --count "$base..$HEAD_SHA")" = "0" ]; then
-            echo "相对 $base 没有新提交，跳过卡档案检查"
-            exit 0
-          fi
-          printf 'refs/heads/ci %s refs/heads/master %s\n' "$HEAD_SHA" "$base" | node tools/accept/pre-push.mjs
       - run: npm run test:all
       # L-18 烟测：从真实宿主路由走完六步（S1-3b），必过。
       - run: npm run test:e2e

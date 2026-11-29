@@ -26,8 +26,8 @@ const SECTION_BASELINE = '## 门禁基线';
 const SECTION_CARDS = '## 在途卡';
 // 在途卡段末尾的已合名单占一行，截断时先留出来。
 const MERGED_LINES = 1;
-// 已合判据（S2-GOV Q3）：state.json 现版本随一次说明含整行「角色：合并」的真合并进了 HEAD 某父提交的历史（门禁保证该行只出现在 PR 真合并上）。
-const MERGE_ROLE_LINE = '角色：合并';
+// 已合判据（SLIM-1B-A 改）：state.json 现版本随一次标题以「合入 PR #<号>」开头的真合并进了 HEAD 某父提交的历史（GitHub PR 合并提交的标题写法）。
+const MERGE_PR_SUBJECT = '^合入 PR #[0-9]';
 // 受检段从「入口接通」起到文末；「生成基准」「最近提交」不受检（提交快照本身就会让 HEAD 与提交列表变化）。
 const CHECKED_HEADING = SECTION_REGISTRY;
 
@@ -202,7 +202,7 @@ function readRegistry(root) {
 }
 
 // 已合卡（S2-GOV Q3）：只读 HEAD 的历史，不联网、不读分支引用。
-// S = 最后改 state.json 的提交；某个基准提交 P 上 S..P 的祖先路径里有说明含整行「角色：合并」的合并提交即已合。
+// S = 最后改 state.json 的提交；某个基准提交 P 上 S..P 的祖先路径里有标题以「合入 PR #<号>」开头的合并提交即已合。
 // 基准提交按模式取（主会话 11-27 裁定，判据同一函数）：--check 查的是已提交的 HEAD，取 HEAD 的各父提交（不含 HEAD 自己）；
 // 生成时 HEAD 就是即将提交的新提交的父提交，取 HEAD 本身（含 HEAD），这样提交前生成的结果 = 提交后在新提交上 --check 的结果。
 // 生成时工作区的 state.json 与 HEAD 不同，说明它将随新提交改动（新提交成为 S），按在途算。
@@ -220,7 +220,7 @@ export function readMergedCards(root, entries, { pending = false } = {}) {
       if (pending && !unchangedSinceHead(root, path)) continue;
       const last = git(root, ['log', '-1', '--format=%H', 'HEAD', '--', path]);
       if (!last) continue;
-      const hit = bases.some((parent) => git(root, ['rev-list', '--merges', '--ancestry-path', `--grep=^${MERGE_ROLE_LINE}$`, `${last}..${parent}`]) !== '');
+      const hit = bases.some((parent) => git(root, ['rev-list', '--merges', '--ancestry-path', `--grep=${MERGE_PR_SUBJECT}`, `${last}..${parent}`]) !== '');
       if (hit) merged.push(name);
     }
     return merged;
