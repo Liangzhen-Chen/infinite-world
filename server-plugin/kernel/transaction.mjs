@@ -7,7 +7,7 @@ import { KernelError, reportError } from './errors.mjs';
 import { invalidateTop } from './memo.mjs';
 import { checkValue } from './validate/types.mjs';
 import { appendEntry, nextRequestSeq, tickEnd } from './save.mjs';
-import { newState, kindOfEntity, createEntity, setEntityProp, createdPropsDef } from './storage.mjs';
+import { newState, kindOfEntity, createEntity, setEntityProp, rewriteOf } from './storage.mjs';
 import { dim } from './dimensions.mjs';
 import { GRAMMAR_TOKENS } from './handles.mjs';
 
@@ -190,14 +190,8 @@ function checkEffect(prim, effect) {
  */
 function rejectDedicated(engine, entity, field) {
   const [top, ...rest] = engine.P.created_props(entity, field).pattern.split(GRAMMAR_TOKENS.pathSep);
-  const writers = Object(Object(Object(engine.stateKeys)[top]).writers);
-  const rewriteOf = (/** @type {string[]} */ segs) => {
-    const k = Object.keys(writers).find((key) => { const p = key.split(GRAMMAR_TOKENS.pathSep); return p.length === segs.length && p.every((x, i) => x === segs[i]); });
-    const w = k === undefined ? undefined : writers[k];
-    return k === undefined ? undefined : typeof w === 'string' ? w : Object(w).rewrite;
-  };
-  const own = rewriteOf([...rest.slice(0, -1), field]);
-  if (own !== undefined && own !== rewriteOf([...rest.slice(0, -1), GRAMMAR_TOKENS.wildcard])) throw new KernelError('E-EFF-PARAM', {}, `fact.set ${field}: dimension has a dedicated writer (${own}); use its primitive`);
+  const own = rewriteOf(engine, top, [...rest.slice(0, -1), field]);
+  if (own !== undefined && own !== rewriteOf(engine, top, [...rest.slice(0, -1), GRAMMAR_TOKENS.wildcard])) throw new KernelError('E-EFF-PARAM', {}, `fact.set ${field}: dimension has a dedicated writer (${own}); use its primitive`);
 }
 
 /** @type {Record<string, (engine: any, state: any, effect: any, ctx: {seq: number, index: number}) => {write?: (tx: WriteScope) => void, advanceMinutes?: number, produced?: string}>} */
@@ -241,17 +235,13 @@ const HANDLERS = {
     if (life === null || typeof life !== 'object' || typeof life.destroy !== 'function') throw new KernelError('E-EFF-PARAM', {}, 'destroy: engine.lifecycle.destroy is not assembled');
     return { write: (tx) => { life.destroy(state, effect.entity, tx); } };
   },
-  // fact.set（卷九-AI接口.md:636 value 或 delta 二选一；FIX-0B）：写入阶段（实体可能是本提案前面 create 的产物）先按维度表头判——
-  // 表头 modifiable:false 的维度不是声明写者可改的事实（出生、物种、出身等一次定下的量），E-EFF-PARAM 整笔回滚；
+  // fact.set（卷九-AI接口.md:636 value 或 delta 二选一；FIX-0B）：专属写者或无改写写者（rewrite:null）的维度解析期即拒（rejectDedicated）；派生维度与一次定下的量另由 writePath 写锁拦（SLIM-1A）；
   // delta 的基值取 dim 有效基值（偏离行 → 实体行与类别行 → 表默认值，卷二:150 取值算法），没有任何基值或基值不是有限数即 E-DIM-UNKNOWN-READ，不拿 undefined 相加；
   // 值的类型、值域与有限性随后由 setEntityProp → writePath 按表头核。
   'fact.set': (engine, state, effect) => {
     rejectDedicated(engine, effect.entity, effect.field);
     return {
       write: (tx) => {
-        const { P } = engine;
-        const def = createdPropsDef(engine, state, P.created_props(effect.entity, effect.field).segs);
-        if (def !== undefined && def.modifiable !== true) throw new KernelError('E-EFF-PARAM', {}, `fact.set ${effect.field}: dimension is not modifiable (table header modifiable:false)`);
         let value = effect.value;
         if (!Object.hasOwn(effect, 'value')) {
           const base = dim(engine, state, kindOfEntity(engine, state, effect.entity), effect.entity, effect.field).value;

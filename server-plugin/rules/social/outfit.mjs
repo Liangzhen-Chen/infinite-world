@@ -7,7 +7,7 @@ import { kindOfEntity, createEntity } from '../../kernel/storage.mjs';
 import { dimOrNull } from '../../kernel/dimensions.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { headerOf } from '../body/body-plan.mjs';
-import { registerInstantiator, idStem } from '../lifecycle/terminate.mjs';
+import { registerInstantiator, idStem, instantiateEntity } from '../lifecycle/terminate.mjs';
 import { LEDGER, openAccount, post } from '../economy/ledger.mjs';
 import { priceFor } from '../economy/price.mjs';
 import { fixedUnits, fixedScale } from '../../kernel/det-math.mjs';
@@ -162,6 +162,7 @@ export function outfitFromOrigin(engine, state, personId, tx) {
     if (typeof prefix !== 'string') throw new KernelError('E-DIM-REF-MISSING', {}, `kind ${kind}: no id prefix to derive an instance id`);
     const id = `${prefix}${String(o.idInfix)}${stem}_${x.seq}`;
     createEntity(state, id, kind, {}, tx, x.item);
+    instantiateEntity(state, id, tx);
     ids.set(x.seq, id);
     give(resourceOfItem(engine, x.item), `${lotPrefix}${id}`, id, 1, { instance: id });
   }

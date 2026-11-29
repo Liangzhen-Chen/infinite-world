@@ -65,10 +65,9 @@ test('server-plugin/kernel/ 下实际文件集合 = files.json 列表 ∪ {files
 
 // ---------- L-15：server-plugin 顶层与 rules 空目录 ----------
 
-test('server-plugin/ 顶层只有 index.mjs、systems.mjs、kernel/、rules/、textcore/', () => {
-  assert.deepEqual(readdirSync(abs('server-plugin')).sort(), ['index.mjs', 'kernel', 'rules', 'systems.mjs', 'textcore']);
+test('server-plugin/ 顶层只有 index.mjs、kernel/、rules/、textcore/', () => {
+  assert.deepEqual(readdirSync(abs('server-plugin')).sort(), ['index.mjs', 'kernel', 'rules', 'textcore']);
   assert.ok(statSync(abs('server-plugin/index.mjs')).isFile(), 'index.mjs 应为文件');
-  assert.ok(statSync(abs('server-plugin/systems.mjs')).isFile(), 'systems.mjs 应为文件');
   assert.ok(statSync(abs('server-plugin/kernel')).isDirectory(), 'kernel 应为目录');
   assert.ok(statSync(abs('server-plugin/rules')).isDirectory(), 'rules 应为目录');
 });

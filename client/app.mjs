@@ -88,7 +88,11 @@ export async function mount(caps) {
   };
 
   /** 发一条上行并解出回复；连不上返回 null 并亮「连不上」。 @param {string} route @param {unknown} body */
+  // 一次只发一个请求（SLIM-1A 防连点）：上一个请求未回前再点任何按钮即忽略（返回 null，同未发出）。
+  let inFlight = false;
   const send = async (route, body) => {
+    if (inFlight) return null;
+    inFlight = true;
     setNotice('waiting');
     try {
       const raw = await net.post(layout.routes[route], body);
@@ -97,6 +101,8 @@ export async function mount(caps) {
     } catch {
       setNotice('offline');
       return null;
+    } finally {
+      inFlight = false;
     }
   };
   /** 信封回复（JSON 文本）→ 对象。 @param {RawReply} raw */
