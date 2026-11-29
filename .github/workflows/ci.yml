@@ -11,15 +11,6 @@ on:
   schedule:
     - cron: '0 18 * * *'
 
-# 断言耗时上限的计时测试（main 与 full 共用这一份）：单独一步串行跑，不与其他测试抢 CPU（PR #66 run 46268263321、本卡 run 46279634484 并发跑误红；李白裁甲：线不动，只串行）。
-env:
-  TIMING_TESTS: |
-    tests/kernel/fix-0c-opening-perf.test.mjs
-    tests/kernel/s1-2a-opening.test.mjs
-    tests/acceptance/chore-fix-0c/timing.test.mjs
-    tests/acceptance/feat-s1-2a/opening-bake.test.mjs
-    tests/acceptance/feat-s1-4/host-route.test.mjs
-
 jobs:
   main:
     if: github.event_name == 'pull_request'
@@ -53,13 +44,14 @@ jobs:
       - run: node tools/accept/run.mjs pre_commit
       - run: npm run test:e2e
       - run: node tools/accept/e2e-wire-cut.mjs
+      # 计时测试名单只在 tests/timing-tests.txt 一处（main、full 与 cloud-test.yml 共读）。
       - name: 计时测试（串行，不与其他测试并发）
         run: |
-          printf '%s\n' "$TIMING_TESTS" | sed '/^$/d' > "$RUNNER_TEMP/timing.txt"
+          grep -v '^#' tests/timing-tests.txt | sed '/^$/d' > "$RUNNER_TEMP/timing.txt"
           xargs -a "$RUNNER_TEMP/timing.txt" -d '\n' node --test --test-concurrency=1
       - name: 快测（tests/accept、tests/kernel 加本 PR 改到的 tests/acceptance/<卡>/，去慢测与计时测试）
         run: |
-          printf '%s\n' "$SLOW_TESTS" "$TIMING_TESTS" | sed '/^$/d' > "$RUNNER_TEMP/skip.txt"
+          { printf '%s\n' "$SLOW_TESTS"; grep -v '^#' tests/timing-tests.txt; } | sed '/^$/d' > "$RUNNER_TEMP/skip.txt"
           ls tests/accept/*.test.mjs tests/kernel/*.test.mjs > "$RUNNER_TEMP/all.txt"
           for d in $(git diff --name-only "$BASE_SHA" HEAD -- tests/acceptance/ | cut -d/ -f1-3 | sort -u); do
             if [ -d "$d" ]; then find "$d" -name '*.test.mjs' >> "$RUNNER_TEMP/all.txt"; fi
@@ -83,9 +75,10 @@ jobs:
       - run: npm run typecheck
       - run: node tools/accept/run.mjs pre_commit
       - run: node tools/gen-status-snapshot.mjs
+      # 计时测试名单只在 tests/timing-tests.txt 一处（main、full 与 cloud-test.yml 共读）。
       - name: 计时测试（串行，不与其他测试并发）
         run: |
-          printf '%s\n' "$TIMING_TESTS" | sed '/^$/d' > "$RUNNER_TEMP/timing.txt"
+          grep -v '^#' tests/timing-tests.txt | sed '/^$/d' > "$RUNNER_TEMP/timing.txt"
           xargs -a "$RUNNER_TEMP/timing.txt" -d '\n' node --test --test-concurrency=1
       - name: 全量（test:all 同范围，去掉上一步已串行跑过的计时测试）
         run: |
