@@ -302,10 +302,12 @@ export function writePath(state, path, value, tx) {
  * @param {{stateKeys?: unknown}} engine @param {string} top @param {readonly string[]} rest @returns {string | null | undefined}
  */
 export function rewriteOf(engine, top, rest) {
+  // 键与 rest 逐段全等 ⇔ 键等于 rest 以段分隔符相连（段内不含分隔符；含的段本就不可能匹配）：直接按键查，不逐键切分（每次属性写都要走这里）。
   const writers = Object(Object(Object(engine.stateKeys)[top]).writers);
-  const k = Object.keys(writers).find((key) => { const p = key.split(GRAMMAR_TOKENS.pathSep); return p.length === rest.length && p.every((x, i) => x === rest[i]); });
-  const w = k === undefined ? undefined : writers[k];
-  return k === undefined ? undefined : typeof w === 'string' ? w : Object(w).rewrite;
+  const k = rest.join(GRAMMAR_TOKENS.pathSep);
+  if (rest.some((s) => s.includes(GRAMMAR_TOKENS.pathSep)) || !Object.hasOwn(writers, k)) return undefined;
+  const w = writers[k];
+  return typeof w === 'string' ? w : Object(w).rewrite;
 }
 
 // created.<id>.props.<维度> 的两道写锁（SLIM-1A；只读表头与写者表，不认维度名，所有写路径同在 writePath 一处拦）：
