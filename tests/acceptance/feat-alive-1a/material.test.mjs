@@ -120,7 +120,7 @@ test('4b. 新增材料行的营养值带 USDA FDC 出处（卷二十五 能:食�
   assert.deepEqual(bad, [], '有营养字段却不含 USDA/FDC 出处的新增材料行');
 });
 
-test('4c. 新增材料行的营养字段分档属于 literature（读 contracts.json 的 provenanceTiers，不写死档名以外的规则）', () => {
+test('4c. 新增材料行的 USDA 实测营养格（grade 为 measured）分档属于 literature，且 citation 带 FDC 条目号（读 contracts.json 的 provenanceTiers，不写死档名以外的规则）', () => {
   const allowed = CONTRACTS.provenanceTiers.literature.cellGrades;
   assert.ok(Array.isArray(allowed) && allowed.length > 0, '前提：contracts.json 应登记 literature 档的 cellGrades');
   const bad = [];
@@ -128,11 +128,13 @@ test('4c. 新增材料行的营养字段分档属于 literature（读 contracts.
     const cells = MATERIALS[id].cellGrades ?? {};
     for (const [key, cell] of Object.entries(cells)) {
       if (!NUTRITION_FIELDS.some((f) => key === f || key.startsWith(`${f}.`))) continue;
+      // 设计格（designed，如 edibleFraction、mealCap、fiberContent）不在本条范围，与原 101 行同体例（出题.md 说明）。
+      if (cell.grade !== 'measured') continue;
       if (!allowed.includes(cell.grade)) bad.push(`${id}:${key}=${cell.grade}`);
-      if (cell.grade === 'measured' && !(typeof cell.citation === 'string' && cell.citation.trim() !== '')) bad.push(`${id}:${key} measured 无 citation`);
+      if (!(typeof cell.citation === 'string' && /FDC\s*\d+/.test(cell.citation))) bad.push(`${id}:${key} 实测格 citation 无 FDC 条目号`);
     }
   }
-  assert.deepEqual(bad, [], '营养字段的 cellGrades 分档不属于 literature，或 measured 缺 citation');
+  assert.deepEqual(bad, [], '新增材料行的 USDA 实测营养格分档不属于 literature，或 citation 无 FDC 条目号');
 });
 
 /** 一行上所有非空出处文本（cellGrades 的 citation、sources[] 的 citation）。 @param {any} row */

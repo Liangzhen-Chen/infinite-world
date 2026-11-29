@@ -18,7 +18,8 @@ const ITEMS = dimDoc('item.json').rows;
 const MATERIALS = dimDoc('material.json').rows;
 const RULE_ITEMS = JSON.parse(readFileSync(join(ROOT, 'world/rules/tables/items.json'), 'utf8')).rows;
 
-const FOODS = ['item_water', 'item_bread', 'item_fish', 'item_animal_milk', 'item_dried_fruit'];
+// item_animal_milk 畜种未注明，无 material，移交 ALIVE-1A2，本卡不列（审查必须改 1）。
+const FOODS = ['item_water', 'item_bread', 'item_fish', 'item_dried_fruit'];
 const ROOTS = [];
 after(() => {
   for (const r of ROOTS.splice(0)) removeTempRoot(r);
