@@ -5,7 +5,7 @@
 import { KernelError } from '../../kernel/errors.mjs';
 import { T } from '../../kernel/handles.mjs';
 import { dimOrNull } from '../../kernel/dimensions.mjs';
-import { fixedUnits, fixedMultiply, fixedAdd, fixedToNumber } from '../../kernel/det-math.mjs';
+import { fixedUnits, fixedMultiply, fixedAdd, fixedDivide, fixedToNumber } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { tableOf } from '../body/body-plan.mjs';
 
@@ -61,11 +61,16 @@ function classesOf(engine, state, kind, id) {
   return r.state === 'known' && Array.isArray(r.value) ? r.value : [];
 }
 
-// 口径（agg_mode，代码内封闭枚举 kernel/handles.mjs）→ 已知各条 [{share, value}] 的合成（定点）。本卡只有估值的 valueMult 一维要读（sum），
-// 其余口径的读者在别卡，表外口径拒收并写明等哪张卡，不按任何口径代算。
-/** @type {Record<string, (parts: ReadonlyArray<{share: bigint, value: bigint}>) => bigint>} */
+// 口径（agg_mode，代码内封闭枚举 kernel/handles.mjs）→ 已知各条 [{share, value}] 的合成（定点）；结果为 null 即除数为 0、不做除法（卷三乙 :642 mean 行）。
+// 已建：sum（卷三乙 :643，Σ s×v，不归一）、mean（卷三乙 :642，Σ s×v ÷ Σ s，只对适用且已知的份）。其余口径的读者在别卡，表外口径拒收并写明等哪张卡，不按任何口径代算。
+const sumSV = (/** @type {ReadonlyArray<{share: bigint, value: bigint}>} */ parts) => parts.reduce((acc, p) => fixedAdd(acc, fixedMultiply(p.share, p.value)), fixedUnits(0));
+/** @type {Record<string, (parts: ReadonlyArray<{share: bigint, value: bigint}>) => bigint | null>} */
 const BY_MODE = {
-  [T.code_enum.agg_mode.sum]: (parts) => parts.reduce((acc, p) => fixedAdd(acc, fixedMultiply(p.share, p.value)), fixedUnits(0)),
+  [T.code_enum.agg_mode.sum]: sumSV,
+  [T.code_enum.agg_mode.mean]: (parts) => {
+    const shares = parts.reduce((acc, p) => fixedAdd(acc, p.share), fixedUnits(0));
+    return shares === 0n ? null : fixedDivide(sumSV(parts), shares);
+  },
 };
 
 /** rules.items.aggregation 里该维的口径行；没有即 E-DIM-REF-MISSING。 @param {Engine} engine @param {string} dimension @returns {Record<string, unknown>} */
@@ -116,5 +121,10 @@ export function aggregateMaterial(engine, state, kind, id, dimension) {
   }
   if (parts.length === 0 && gaps.length === 0) return Object.freeze({ known: true, applicable: false, value: null, partial: false, gaps: Object.freeze([]) });
   if (parts.length === 0) return Object.freeze({ known: false, applicable: true, value: null, partial: true, gaps: Object.freeze(gaps) });
-  return Object.freeze({ known: true, applicable: true, value: fixedToNumber(combine(parts)), partial: gaps.length > 0, gaps: Object.freeze(gaps) });
+  const value = combine(parts);
+  // 除数为 0（适用且已知的份份额之和为 0）：不做除法，按 M-1 判——有缺口即未知，否则不适用（卷三乙 :642）。
+  if (value === null) return gaps.length > 0
+    ? Object.freeze({ known: false, applicable: true, value: null, partial: true, gaps: Object.freeze(gaps) })
+    : Object.freeze({ known: true, applicable: false, value: null, partial: false, gaps: Object.freeze([]) });
+  return Object.freeze({ known: true, applicable: true, value: fixedToNumber(value), partial: gaps.length > 0, gaps: Object.freeze(gaps) });
 }
