@@ -41,6 +41,7 @@ test('写守卫 ①：表头 modifiable:false 的维度 fact.set 整笔拒（E-E
   const av = avatarOf(g);
   const header = headerOf(g, av);
   // 卡文复现的几项：出生、成年体重、物种、出身一次定下；fatKg 是派生量。前提：表头都是 modifiable:false。
+  /** @type {Array<[string, {value?: number, delta?: number}]>} */
   const cases = [['birthMinute', { value: -999999 }], ['adultMassKg', { value: -500 }], ['species', { value: 1 }], ['origin', { value: 1 }], ['fatKg', { delta: 1 }]];
   for (const [field, arg] of cases) {
     assert.equal(header[field]?.modifiable, false, `前提：${field} 表头 modifiable:false`);
@@ -88,7 +89,7 @@ test('写守卫 ②：可改维度按表头值域核；delta 基值取 dim 有�
 
 test('推进事件：advance 各步钩子经 txEmit 发出的事件随该步提交落进日志簿（与提案同一写法），复演逐条一致', async () => {
   const g = await boot();
-  const step = g.engine.host.heartbeatStepMinutes;
+  const step = Number(g.engine.host.heartbeatStepMinutes);
   // 推进钩子按 engine.advanceHooks 装配；这里给本局 engine 的副本挂一个只发事件的钩子（不写状态），推进入口也指向该副本。
   const hook = (engine, state, tx, minutes) => txEmit(tx, { verb: 'verb_fix0b_tick', payload: { minutes }, targets: [] });
   const engine = { ...g.engine, advanceHooks: Object.freeze([hook]) };
@@ -110,7 +111,7 @@ test('维度继承：dim 与 classRowsOf 同一口径——实体行 extends 到
   let checked = 0;
   for (const [kind, doc] of g.engine.registry.tables) {
     const rows = doc.rows || {};
-    const classes = doc.classes || {};
+    const classes = Object(doc).classes || {};
     for (const [rid, row] of Object.entries(rows)) {
       if (typeof row.extends !== 'string') continue;
       // 期望值按表行现算：沿 extends 链（同表 rows 或 classes）找第一行写了该维度的。
