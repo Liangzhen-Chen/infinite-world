@@ -32,7 +32,8 @@ test('4 真实开局与真实提案后，set 型命名空间字段作 member 参
 
   // 同一份装配的世界数据（真实 init），取登记与词表作编译作用域。
   const world = await plugin.init(express.Router(), { saveRoot: root });
-  const engine = world.engine;
+  // 装配结果按 unknown 进来，Object(...) 包一层取具体形状（只改类型标注，不改取值）。
+  const engine = Object(world.engine);
   const owners = engine.docData.owners.rxNamespaces;
   const setRows = owners.filter((row) => Array.isArray(row.setFields) && row.setFields.length > 0);
   assert.ok(setRows.length > 0, '装配的登记里应至少有一行 setFields 非空的命名空间（否则本项无可测对象）');
