@@ -5,7 +5,7 @@
 // 住处不是建筑的居民（区域足迹未建，卷五 §4.1 规则 14）落位走未建数据门：照常实体化、开边，不写 pos，记进返回的缺口（主会话 S2-A1 问2）；区域落格卡（G4b）合入后补。
 // 烘焙层「单元 → 手写居民」索引（bakeResidents）加载时建一次，不进存档、可重建核对（CLAUDE.md §2 确定性边界）。换居民安置只改本文件。
 import { KernelError } from '../../kernel/errors.mjs';
-import { dim } from '../../kernel/dimensions.mjs';
+import { dim, dimOrNull } from '../../kernel/dimensions.mjs';
 import { canonical } from '../../kernel/storage.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { instantiateEntity } from '../lifecycle/terminate.mjs';
@@ -22,7 +22,6 @@ const GEN = 'gen';
 const KEY = Object.freeze({ resides: 'residesKind', head: 'householdHeadKind', member: 'householdMemberKind', stage: 'residentsStage' });
 // 落位未建数据门（rules/place/zone.mjs#landCell 非建筑）与读不到维度的码。
 const NOT_READY = 'E-ACT-WRITER-NOT-READY';
-const UNKNOWN_READ = 'E-DIM-UNKNOWN-READ';
 
 const cmp = (/** @type {string} */ a, /** @type {string} */ b) => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -59,10 +58,7 @@ export function residentsDigest(engine, bake) {
 
 /** 维度值，读不到即 undefined。 @param {GenEngine} engine @param {object} state @param {string} id @param {string} key @returns {unknown} */
 function tryDim(engine, state, id, key) {
-  try { return dim(engine, state, PERSON_KIND, id, key).value; } catch (e) {
-    if (e instanceof KernelError && e.code === UNKNOWN_READ) return undefined;
-    throw e;
-  }
+  return dimOrNull(engine, state, PERSON_KIND, id, key)?.value;
 }
 
 /** rules.gen 的一个句柄。 @param {GenEngine} engine @param {string} key @returns {string} */
