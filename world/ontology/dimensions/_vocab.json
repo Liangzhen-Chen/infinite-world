@@ -3010,6 +3010,21 @@
   "verb": {
    "closed": false,
    "entries": {
+    "verb_dissolve": {
+     "calendarBound": false,
+     "headSlot": null,
+     "kindFrom": null,
+     "kindOnly": true,
+     "parent": null,
+     "payloadShape": {},
+     "perceivable": false,
+     "scandal": false,
+     "senses": [],
+     "sigBase": 0,
+     "tallies": [],
+     "visibilityAllowed": ["private", "public", "witnessed"],
+     "worthSlots": {"destroyed": [], "moved": [], "stake": []}
+    },
     "verb_conquer": {
      "calendarBound": false,
      "headSlot": null,

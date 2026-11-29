@@ -20,8 +20,8 @@
   "healthNeed": {"cadenceHook": {"handler": "rules/status/need.mjs#needTick", "cadenceTable": "health", "cadenceKey": "tickMinutes", "phaseOffset": 0, "phase": "body", "sortKey": 0}}
  },
  "rxNamespaces": [
-  {"ns": "need0", "type": "number", "entry": "被求值的身体需要条目对该主体的基准日需量 D0（条目 needDim 所指个体维度的基值 × needRatio；rules/status/need.mjs 求值 reserveDaysRX 时交入）", "shape": "该需要的日需量单位", "volume": "卷二十一 §2.6、R21-4.2 :665（reserveDaysRX 只许读身体维度、need0、rules.health.<键> 与数值常数）、§4.4.5 :706"},
-  {"ns": "subject", "type": "field", "entry": "被求值主体的卷四身体维度（massKg、fatKg 为派生值，经 rules/body/metabolism.mjs#subjectFactOf 读；其余经 modified）；只供 body_need 条目 reserveDaysRX", "shape": "<维度键>", "volume": "卷二十一 R21-4.2 :665、R21-4.6 :691、§4.4.5 :706（subject.fatKg）"}
+  {"ns": "need0", "type": "number", "args": 0, "setFields": [], "entry": "被求值的身体需要条目对该主体的基准日需量 D0（条目 needDim 所指个体维度的基值 × needRatio；rules/status/need.mjs 求值 reserveDaysRX 时交入）", "shape": "该需要的日需量单位", "volume": "卷二十一 §2.6、R21-4.2 :665（reserveDaysRX 只许读身体维度、need0、rules.health.<键> 与数值常数）、§4.4.5 :706"},
+  {"ns": "subject", "type": "field", "args": 1, "setFields": [], "entry": "被求值主体的卷四身体维度（massKg、fatKg 为派生值，经 rules/body/metabolism.mjs#subjectFactOf 读；其余经 modified）；只供 body_need 条目 reserveDaysRX", "shape": "<维度键>", "volume": "卷二十一 R21-4.2 :665、R21-4.6 :691、§4.4.5 :706（subject.fatKg）"}
  ],
  "kernelApi": {
   "exports": [

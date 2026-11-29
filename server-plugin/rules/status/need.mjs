@@ -36,7 +36,7 @@ const ONE8 = () => fixedUnits8(1);
 const ZERO8 = 0n;
 
 /** @typedef {import('../lifecycle/records.mjs').LifeEngine & import('../body/body-plan.mjs').BodyEngine & {needs: CompiledNeeds}} NeedEngine */
-/** 一条编好的需要条目。 @typedef {Readonly<{id: string, status: string, needDim: string, rate: string, ratio8: bigint, tree: unknown, overflowTo: string | null, primary: boolean, lethal8: bigint | null}>} NeedRow */
+/** 一条编好的需要条目（reads：reserveDaysRX 的命名空间读数，装配期从树上取一次，ns 为 need0 时 dimension 为 null）。 @typedef {Readonly<{id: string, status: string, needDim: string, rate: string, ratio8: bigint, tree: unknown, reads: ReadonlyArray<Readonly<{ns: string, dimension: string | null}>>, overflowTo: string | null, primary: boolean, lethal8: bigint | null}>} NeedRow */
 /** @typedef {Readonly<{rows: ReadonlyArray<NeedRow>, dims: ReadonlyArray<string>}>} CompiledNeeds */
 
 /** 表达式树的全部节点（R21-4.2 读集核对与求值取读数用）。 @param {unknown} tree @returns {Array<{op?: unknown, ns?: unknown, arg?: unknown}>} */
@@ -92,8 +92,11 @@ export function compileNeeds(world) {
     const over = e[ROW.overflowTo] === undefined ? null : e[ROW.overflowTo];
     if (over !== null && !Object.hasOwn(entries, over)) throw new KernelError(NEED_ERR, {}, `${where}.${ROW.overflowTo}: ${String(over)} is not an entry of the same family`);
     const lethal = sev[SEVERITY.lethal];
+    const reads = Object.freeze(rxNodes(tree).filter((n) => n.op === T.rx_op.ns).map((n) => Object.freeze({
+      ns: String(n.ns), dimension: n.ns === RX_NS.need0 ? null : (Array.isArray(n.arg) ? n.arg : []).join(GRAMMAR_TOKENS.pathSep),
+    })));
     return Object.freeze({
-      id, status, needDim: String(e[ROW.needDim]), rate, ratio8: fixedUnits8(Number(e[ROW.needRatio])), tree, overflowTo: over === null ? null : String(over),
+      id, status, needDim: String(e[ROW.needDim]), rate, ratio8: fixedUnits8(Number(e[ROW.needRatio])), tree, reads, overflowTo: over === null ? null : String(over),
       primary: !pointed.has(id), lethal8: lethal === null || lethal === undefined ? null : fixedUnits8(Number(lethal)),
     });
   });
@@ -158,11 +161,9 @@ function amountsOf(engine, state, id, row, rates) {
   const d = fixedMultiply8(fixedUnits8(Number(fact.value)), row.ratio8);
   /** @type {Record<string, unknown>} */
   const reads = {};
-  for (const n of rxNodes(row.tree)) {
-    if (n.op !== T.rx_op.ns) continue;
-    if (n.ns === RX_NS.need0) reads[RX_NS.need0] = fixedToNumber8(d0);
+  for (const { dimension } of row.reads) {
+    if (dimension === null) reads[RX_NS.need0] = fixedToNumber8(d0);
     else {
-      const dimension = (Array.isArray(n.arg) ? n.arg : []).join(GRAMMAR_TOKENS.pathSep);
       const f = subjectFactOf(engine, state, id, dimension, rates);
       if (!f.known) throw new KernelError('E-DIM-UNKNOWN-READ', {}, `${JSON.stringify(id)}: ${RX_NS.subject}.${dimension} unknown`);
       reads[[RX_NS.subject, dimension].join(GRAMMAR_TOKENS.pathSep)] = f.value;

@@ -89,7 +89,12 @@ function ageRatio(engine, state, kind, birth, denKind, denDim, denValue) {
  * @param {BodyEngine} engine @param {unknown} state @param {string} personId @returns {Readonly<Record<string, unknown>>}
  */
 export function lifeStageRowOf(engine, state, personId) {
-  const { relMaturity, relAge } = relativeAgesOf(engine, state, personId);
+  return stageRowFrom(engine, personId, relativeAgesOf(engine, state, personId));
+}
+
+/** 相对年龄 → 阶段行（lifeStageRowOf 与 metabolism.mjs 已取得相对年龄时共用的唯一判阶段式子）。 @param {BodyEngine} engine @param {string} personId @param {{relMaturity: bigint, relAge: bigint}} ages @returns {Readonly<Record<string, unknown>>} */
+export function stageRowFrom(engine, personId, ages) {
+  const { relMaturity, relAge } = ages;
   const stages = ruleValue(engine.docData, LIFE_TABLE, STAGES);
   const reached = (Array.isArray(stages) ? stages : []).filter((s) => fixedUnits(Number(Object(s)[STAGE_MIN.maturity])) <= relMaturity && fixedUnits(Number(Object(s)[STAGE_MIN.age])) <= relAge);
   if (reached.length === 0) throw new KernelError('E-DIM-UNKNOWN-READ', {}, `${personId}: no rules.${LIFE_TABLE}.${STAGES} row reached`);
@@ -111,7 +116,11 @@ export function lifeStageOf(engine, state, personId) {
  * @param {BodyEngine} engine @param {unknown} state @param {string} subjectId @returns {{relMaturity: bigint, relAge: bigint}}
  */
 export function relativeAgesOf(engine, state, subjectId) {
-  const body = bodyOf(engine, state, subjectId);
+  return relativeAgesFrom(engine, state, bodyOf(engine, state, subjectId), subjectId);
+}
+
+/** 已取得 bodyOf 时的相对年龄（relativeAgesOf 与代谢推算共用，免同一主体重复取身体）。 @param {BodyEngine} engine @param {unknown} state @param {Body} body @param {string} subjectId @returns {{relMaturity: bigint, relAge: bigint}} */
+export function relativeAgesFrom(engine, state, body, subjectId) {
   const birth = Number(dim(engine, state, body.kind, subjectId, PERSON_DIM.birthMinute).value);
   return {
     relMaturity: ageRatio(engine, state, body.kind, birth, SPECIES_KIND, MATURITY_DIM, dim(engine, state, SPECIES_KIND, body.speciesId, MATURITY_DIM).value),
@@ -125,7 +134,7 @@ export function relativeAgesOf(engine, state, subjectId) {
  * 再过登记修正来源（massKg 表头 modifiable）。主体表头没有声明 massKg（物种实体）或任一输入读出未知（E-DIM-UNKNOWN-READ）即未知。
  * @param {BodyEngine} engine @param {unknown} state @param {Body} body @param {string} subjectId
  */
-function individualMassKg(engine, state, body, subjectId) {
+export function individualMassKg(engine, state, body, subjectId) {
   if (Object.keys(headerOf(engine, body.kind, PERSON_DIM.massKg)).length === 0 || body.speciesId === subjectId) return UNKNOWN;
   let adult; let birth; let maturity;
   try {

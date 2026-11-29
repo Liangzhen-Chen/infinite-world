@@ -76,6 +76,9 @@
     "runOpeningCircles"
    ],
    "rules": []
-  }
+  },
+  {"name": "dissolveOrg", "file": "rules/polity/org.mjs", "vol": null, "sec": null, "kind": "write", "needs": ["terminate"], "rules": []},
+  {"name": "dissolveByDestroy", "file": "rules/polity/org.mjs", "vol": null, "sec": null, "kind": "write", "needs": ["dissolveOrg", "ruleValue"], "rules": []},
+  {"name": "POLITY_MANIFEST", "file": "rules/polity/manifest.mjs", "vol": null, "sec": null, "kind": "part", "needs": ["dissolveByDestroy"], "rules": []}
  ]
 }

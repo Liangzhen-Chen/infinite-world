@@ -24,9 +24,12 @@
    ],
    "rules": []
   },
-  {"name": "relativeAgesOf", "file": "rules/body/body.mjs", "vol": null, "sec": null, "kind": "read", "needs": ["dim", "modifiedWith", "unitSi", "fixedUnits", "fixedScale", "KernelError"], "rules": []},
-  {"name": "metabolismOf", "file": "rules/body/metabolism.mjs", "vol": null, "sec": null, "kind": "read", "needs": ["bodyView", "lifeStageRowOf", "dim", "modifiedWith", "lookupCurve", "ruleValue", "fixedUnits", "fixedMultiply", "fixedAdd", "fixedToNumber", "fixedScale", "KernelError"], "rules": []},
-  {"name": "subjectFactOf", "file": "rules/body/metabolism.mjs", "vol": null, "sec": null, "kind": "read", "needs": ["bodyView"], "rules": []},
-  {"name": "lifeStageRowOf", "file": "rules/body/body.mjs", "vol": null, "sec": null, "kind": "read", "needs": ["relativeAgesOf", "ruleValue", "fixedUnits", "KernelError"], "rules": []}
+  {"name": "relativeAgesOf", "file": "rules/body/body.mjs", "vol": null, "sec": null, "kind": "read", "needs": ["relativeAgesFrom"], "rules": []},
+  {"name": "relativeAgesFrom", "file": "rules/body/body.mjs", "vol": null, "sec": null, "kind": "read", "needs": ["dim", "modifiedWith", "unitSi", "fixedUnits", "fixedScale", "KernelError"], "rules": []},
+  {"name": "stageRowFrom", "file": "rules/body/body.mjs", "vol": null, "sec": null, "kind": "read", "needs": ["ruleValue", "fixedUnits", "KernelError"], "rules": []},
+  {"name": "individualMassKg", "file": "rules/body/body.mjs", "vol": null, "sec": null, "kind": "read", "needs": ["dim", "modifiedWith", "lookupCurve", "ruleValue", "unitSi", "fixedUnits", "fixedMultiply", "fixedToNumber"], "rules": []},
+  {"name": "metabolismOf", "file": "rules/body/metabolism.mjs", "vol": null, "sec": null, "kind": "read", "needs": ["individualMassKg", "relativeAgesFrom", "stageRowFrom", "dim", "modifiedWith", "lookupCurve", "ruleValue", "fixedUnits", "fixedMultiply", "fixedAdd", "fixedToNumber", "fixedScale", "KernelError"], "rules": []},
+  {"name": "subjectFactOf", "file": "rules/body/metabolism.mjs", "vol": null, "sec": null, "kind": "read", "needs": ["individualMassKg"], "rules": []},
+  {"name": "lifeStageRowOf", "file": "rules/body/body.mjs", "vol": null, "sec": null, "kind": "read", "needs": ["relativeAgesOf", "stageRowFrom"], "rules": []}
  ]
 }

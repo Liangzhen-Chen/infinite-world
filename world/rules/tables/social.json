@@ -72,11 +72,11 @@
   {
    "key": "successionRows",
    "value": {
-    "hk_household_head": {"candidateKind": "hk_household_member"}
+    "hk_household_head": {"candidateKind": "hk_household_member", "onEmpty": "terminateSubject"}
    },
    "source": "卷十八 R18-1.8 :524（按候补顺序移交：succeedBy 来源的提供入口返回有序候补，空表即关闭）、R18-2.8 :711（户主候补取家户在世成员，线内按 R18-2.9 排序）、R18-2.9 :712",
    "grade": "designed",
-   "basis": "S2-N1 修改轮三（李白 11-28 22:12 裁 Q9 甲，接口稿 F:/dnd-tmp/draft-s2-hh.md §8 Q9）：亲属史实记录未建，headBy 亲属线筛不了，户主候补取同一家户上成员边（candidateKind）的全体现役持有者，按种类行 succeedBy 来源登记的顺序（rules/gen/residents.mjs#householdOrder，R18-2.9）取首位；无候补只关户主边，家户行保留（「家户终止（清算式）」挂卷十八家族卡）。已知偏离记卷十八 R18-2.8 勘误。其余 gone/vacated 取 ho_succeed 的种类没有行，走到即未建数据门；加种类只加行，代码不改"
+   "basis": "S2-N1 修改轮三（李白 11-28 22:12 裁 Q9 甲，接口稿 F:/dnd-tmp/draft-s2-hh.md §8 Q9）：亲属史实记录未建，headBy 亲属线筛不了，户主候补取同一家户上成员边（candidateKind）的全体现役持有者，按种类行 succeedBy 来源登记的顺序（rules/gen/residents.mjs#householdOrder，R18-2.9）取首位；候补为空时按 onEmpty 处置（取值查 rules/social/holdings.mjs 的 BY_EMPTY：close 只关该边、terminateSubject 关边后经 destroy 原语终止标的）；户主行取 terminateSubject：卷十八 R18-2.8 :711『无合格成员则家户终止（清算式）』，终止经卷八 :503 dissolveOrg 走卷二终止协议（主会话13 11-29 更正，原「只关户主边、家户行保留」作废）；成员按 R18-2.7 安置在此情形下无在世成员可安置。已知偏离记卷十八 R18-2.8 勘误。其余 gone/vacated 取 ho_succeed 的种类没有行，走到即未建数据门；加种类只加行，代码不改"
   },
   {
    "key": "outfit",

@@ -9,9 +9,10 @@ import { fixedUnits, fixedMultiply, fixedAdd, fixedToNumber, fixedScale } from '
 import { ruleValue } from '../load/registry.mjs';
 import { SPECIES_KIND, DIM, tableOf } from './body-plan.mjs';
 import { UNKNOWN } from './species.mjs';
-import { bodyOf, bodyView, lifeStageRowOf } from './body.mjs';
+import { bodyOf, individualMassKg, relativeAgesFrom, stageRowFrom } from './body.mjs';
 
 /** @typedef {import('./body-plan.mjs').BodyEngine} BodyEngine */
+/** @typedef {ReturnType<typeof bodyOf>} Body */
 
 // 卷四 §2.3 个体维度：三率与储备组织质量（person.json :46、:50–:52）。三率字段名 → 维度键的唯一对照（卷二十一 需要条目的 needDim 按它找率）。
 export const RATE_DIMS = Object.freeze({ food: 'dailyFoodNeed', water: 'dailyWaterNeed', sleep: 'dailySleepNeed' });
@@ -28,11 +29,10 @@ const fx = (/** @type {unknown} */ v) => fixedUnits(Number(v));
 /**
  * 储备组织质量（卷四 §2.3 :233）：massKg × Σ 有效身体图 tissueFractions[t]（t 取 tissue 族条目 reserve 为真者）；身体图没有这类组织时为 0。massKg 未知即未知。
  * 组织族名取身体图表头 tissueFractions 的键声明（不写族名）。
- * @param {BodyEngine} engine @param {unknown} state @param {string} subjectId @param {ReturnType<typeof bodyView>['massKg']} mass
+ * @param {BodyEngine} engine @param {unknown} state @param {Body} body @param {string} subjectId @param {ReturnType<typeof individualMassKg>} mass
  */
-function fatKgFrom(engine, state, subjectId, mass) {
+function fatKgFrom(engine, state, body, subjectId, mass) {
   if (!mass.known) return UNKNOWN;
-  const body = bodyOf(engine, state, subjectId);
   const vocab = Object(Object(Object(tableOf(engine, body.planKind).dimensions)[DIM.tissueFractions]).key).vocab;
   const entries = Object(Object(Object(Object(engine).vocab).families)[String(vocab)]).entries;
   const share = body.fractions.reduce((acc, [t, w]) => (Object(Object(entries)[t])[RESERVE_FIELD] === true ? fixedAdd(acc, fx(w)) : acc), fixedUnits(0));
@@ -50,12 +50,13 @@ function fatKgFrom(engine, state, subjectId, mass) {
  * @param {BodyEngine} engine @param {unknown} state @param {string} subjectId
  */
 export function metabolismOf(engine, state, subjectId) {
-  const mass = bodyView(engine, state, subjectId).massKg;
+  // 同一主体只取一次身体（bodyOf）；质量直取个体质量式子（bodyView 的 massKg 同出 individualMassKg），不建整份身体视图（ALIVE-1B 提速）。
+  const body = bodyOf(engine, state, subjectId);
+  const mass = individualMassKg(engine, state, body, subjectId);
   if (!mass.known) return Object.freeze({ food: UNKNOWN, water: UNKNOWN, sleep: UNKNOWN, fatKg: UNKNOWN });
-  const kind = kindOfEntity(engine, state, subjectId);
-  const speciesId = bodyOf(engine, state, subjectId).speciesId;
+  const { kind, speciesId } = body;
   const mult = fx(dim(engine, state, SPECIES_KIND, speciesId, SPECIES_DIM.metabolismMult).value);
-  const stage = lifeStageRowOf(engine, state, subjectId);
+  const stage = stageRowFrom(engine, subjectId, relativeAgesFrom(engine, state, body, subjectId));
   const curves = Object(ruleValue(engine.docData, METABOLISM.table, METABOLISM.key));
   const m = fx(mass.value);
   // T-6：代谢为零的物种三率恒 0（对率为 0 的主体需要容器不累积，卷二十一 R21-4.1）。
@@ -68,13 +69,13 @@ export function metabolismOf(engine, state, subjectId) {
     food: rate(RATE_DIMS.food, food),
     water: rate(RATE_DIMS.water, water),
     sleep: rate(RATE_DIMS.sleep, sleep),
-    fatKg: fatKgFrom(engine, state, subjectId, mass),
+    fatKg: fatKgFrom(engine, state, body, subjectId, mass),
   });
 }
 
-// 派生身体维度的读法（维度键 → 取值；卷四 §2.3 massKg 由 bodyView 派生、fatKg 由本文件派生）：不在表内的维度经 modified 读。
+// 派生身体维度的读法（维度键 → 取值；卷四 §2.3 massKg 由 body.mjs#individualMassKg 派生（bodyView 同出此式）、fatKg 由本文件派生）：不在表内的维度经 modified 读。
 const DERIVED_READS = Object.freeze({
-  [MASS_KG]: (/** @type {BodyEngine} */ engine, /** @type {unknown} */ state, /** @type {string} */ id) => bodyView(engine, state, id).massKg,
+  [MASS_KG]: (/** @type {BodyEngine} */ engine, /** @type {unknown} */ state, /** @type {string} */ id) => individualMassKg(engine, state, bodyOf(engine, state, id), id),
   [FAT_KG]: (/** @type {BodyEngine} */ engine, /** @type {unknown} */ state, /** @type {string} */ id, /** @type {ReturnType<typeof metabolismOf>} */ rates) => rates.fatKg,
 });
 
