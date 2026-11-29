@@ -144,9 +144,31 @@
    "origin": "loc_hw"
   },
   "item_apple_rye_griddle": {
-   "basis": "旧 world/meta/items.json：旧 id item_apple_rye_griddle；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_apple_rye_griddle；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_w3b_apple_rye_griddle 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：fresh_apple×1×0.25kg、rye_flour×1×0.4kg、water×1×0.25kg、rapeseed_oil×1×0.1kg，合计 1 kg；wood_shavings 是工序原文所写的火源，不进成品；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.59,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_apple",
+     "share": 0.25
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_rapeseed_oil",
+     "share": 0.1
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_rye",
+     "share": 0.4
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_water",
+     "share": 0.25
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_ash_spear": {
@@ -207,9 +229,31 @@
    "origin": "bld_hw_post"
   },
   "item_barley_pea_stew": {
-   "basis": "旧 world/meta/items.json：旧 id item_barley_pea_stew；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_barley_pea_stew；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_w3b_barley_pea_stew 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：pearl_barley×1×0.5kg、dry_peas×1×0.3kg、water×3×0.25kg、salt×1×0.02kg，合计 1.57 kg；wood_shavings 是工序原文所写的火源，不进成品；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.82,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_barley",
+     "share": 0.3185
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_dry_pea",
+     "share": 0.1911
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_halite",
+     "share": 0.0127
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_water",
+     "share": 0.4777
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_beech_blank": {
@@ -237,21 +281,67 @@
    "origin": "loc_hw_apiary"
   },
   "item_beet": {
-   "basis": "旧 world/meta/items.json：旧 id item_beet；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_beet；massKg 取旧 weight（单件，kg）；material 取 mat_beet（单组主体、份额 1；单一材料）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.4,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_beet",
+     "share": 1
+    }
+   ],
    "origin": "loc_hw_orchard"
   },
   "item_beet_barley_pot": {
-   "basis": "旧 world/meta/items.json：旧 id item_beet_barley_pot；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_beet_barley_pot；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_w3c_beet_barley_pot 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：beet×1×0.4kg、pearl_barley×1×0.5kg、water×2×0.25kg、salt×1×0.02kg，合计 1.42 kg；wood_shavings 是工序原文所写的火源，不进成品；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.8,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_barley",
+     "share": 0.3521
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_beet",
+     "share": 0.2817
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_halite",
+     "share": 0.0141
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_water",
+     "share": 0.3521
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_beet_vinegar_dice": {
-   "basis": "旧 world/meta/items.json：旧 id item_beet_vinegar_dice；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_beet_vinegar_dice；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_w3c_beet_vinegar_dice 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：beet×1×0.4kg、fruit_vinegar×2×0.05kg、water×1×0.25kg，合计 0.75 kg；wood_shavings 是工序原文所写的火源，不进成品；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.36,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_beet",
+     "share": 0.5333
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_vinegar",
+     "share": 0.1333
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_water",
+     "share": 0.3334
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_belt_buckle": {
@@ -1197,9 +1287,16 @@
    "origin": "loc_bs"
   },
   "item_bread": {
-   "basis": "旧 world/meta/items.json：旧 id item_bread；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_bread；massKg 取旧 weight（单件，kg）；material 取 mat_wheat_bread（单组主体、份额 1；单一材料）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.15,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_wheat_bread",
+     "share": 1
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_bread_board": {
@@ -1221,9 +1318,16 @@
    "origin": "bld_hw_mill"
   },
   "item_broad_bean": {
-   "basis": "旧 world/meta/items.json：旧 id item_broad_bean；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_broad_bean；massKg 取旧 weight（单件，kg）；material 取 mat_broad_bean（单组主体、份额 1；单一材料）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.3,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_broad_bean",
+     "share": 1
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_broad_steel_chisel": {
@@ -1246,9 +1350,31 @@
    "wearPerUse": 0.0036
   },
   "item_broadbean_garlic_mash": {
-   "basis": "旧 world/meta/items.json：旧 id item_broadbean_garlic_mash；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_broadbean_garlic_mash；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_w3c_broadbean_garlic_mash 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：broad_bean×1×0.3kg、garlic×1×0.1kg、water×2×0.25kg、salt×1×0.02kg，合计 0.92 kg；wood_shavings 是工序原文所写的火源，不进成品；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.48,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_broad_bean",
+     "share": 0.3261
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_garlic",
+     "share": 0.1087
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_halite",
+     "share": 0.0217
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_water",
+     "share": 0.5435
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_brush_roll": {
@@ -1365,15 +1491,44 @@
    "wearPerUse": 0.0048
   },
   "item_cabbage": {
-   "basis": "旧 world/meta/items.json：旧 id item_cabbage；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_cabbage；massKg 取旧 weight（单件，kg）；material 取 mat_fresh_greens（单组主体、份额 1；mat_fresh_greens 的总能出处即生卷心菜（USDA fdcId 169975））；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.5,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_fresh_greens",
+     "share": 1
+    }
+   ],
    "origin": "loc_hw_fields"
   },
   "item_cabbage_barley": {
-   "basis": "旧 world/meta/items.json：旧 id item_cabbage_barley；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_cabbage_barley；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_w3b_cabbage_barley 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：cabbage×1×0.5kg、pearl_barley×1×0.5kg、water×2×0.25kg、salt×1×0.02kg，合计 1.52 kg；wood_shavings 是工序原文所写的火源，不进成品；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.78,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_barley",
+     "share": 0.3289
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_fresh_greens",
+     "share": 0.3289
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_halite",
+     "share": 0.0132
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_water",
+     "share": 0.329
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_calcite_chalk": {
@@ -1396,15 +1551,44 @@
    "volumeCapacity": 6
   },
   "item_caraway_oat_crust": {
-   "basis": "旧 world/meta/items.json：旧 id item_caraway_oat_crust；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_caraway_oat_crust；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_w3c_caraway_oat_crust 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：caraway_seed×1×0.04kg、oat_flour×1×0.4kg、water×1×0.25kg、salt×1×0.02kg，合计 0.71 kg；wood_shavings 是工序原文所写的火源，不进成品；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.27,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_caraway",
+     "share": 0.0563
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_halite",
+     "share": 0.0282
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_oat",
+     "share": 0.5634
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_water",
+     "share": 0.3521
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_caraway_seed": {
-   "basis": "旧 world/meta/items.json：旧 id item_caraway_seed；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_caraway_seed；massKg 取旧 weight（单件，kg）；material 取 mat_caraway（单组主体、份额 1；单一材料）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.04,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_caraway",
+     "share": 1
+    }
+   ],
    "origin": "loc_bs"
   },
   "item_carpenters_adze": {
@@ -1427,9 +1611,16 @@
    "wearPerUse": 0.0036
   },
   "item_carrot": {
-   "basis": "旧 world/meta/items.json：旧 id item_carrot；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_carrot；massKg 取旧 weight（单件，kg）；material 取 mat_carrot（单组主体、份额 1；单一材料）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.3,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_carrot",
+     "share": 1
+    }
+   ],
    "origin": "loc_hw_fields"
   },
   "item_chain_link_set": {
@@ -1460,15 +1651,54 @@
    "wearPerUse": 0.004
   },
   "item_cheese_herb_mash": {
-   "basis": "旧 world/meta/items.json：旧 id item_cheese_herb_mash；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_cheese_herb_mash；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_w3c_cheese_herb_mash 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：hard_cheese×1×0.2kg、dill×1×0.03kg、rapeseed_oil×1×0.1kg，合计 0.33 kg；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.21,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_cheese",
+     "share": 0.6061
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_dill",
+     "share": 0.0909
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_rapeseed_oil",
+     "share": 0.303
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_cheese_rye_panbread": {
-   "basis": "旧 world/meta/items.json：旧 id item_cheese_rye_panbread；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_cheese_rye_panbread；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_w3c_cheese_rye_panbread 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：hard_cheese×1×0.2kg、rye_flour×1×0.4kg、water×1×0.25kg、butter×1×0.1kg，合计 0.95 kg；wood_shavings 是工序原文所写的火源，不进成品；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.63,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_butter",
+     "share": 0.1053
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_cheese",
+     "share": 0.2105
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_rye",
+     "share": 0.4211
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_water",
+     "share": 0.2631
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_clamping_wood_jaw": {
@@ -1571,9 +1801,16 @@
    "origin": "loc_bs"
   },
   "item_clean_lard": {
-   "basis": "旧 world/meta/items.json：旧 id item_clean_lard；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_clean_lard；massKg 取旧 weight（单件，kg）；material 取 mat_fat（单组主体、份额 1；净制猪脂，非食用售卖不改材料）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.15,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_fat",
+     "share": 1
+    }
+   ],
    "origin": "loc_bs"
   },
   "item_clothes": {
@@ -1652,21 +1889,52 @@
    "origin": "bld_hw_weaving"
   },
   "item_cracked_wheat_pot": {
-   "basis": "旧 world/meta/items.json：旧 id item_cracked_wheat_pot；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_cracked_wheat_pot；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_w3c_cracked_wheat_pot 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：wheat_grain×1×0.5kg、water×3×0.25kg、salt×1×0.02kg，合计 1.27 kg；wood_shavings 是工序原文所写的火源，不进成品；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.7,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_halite",
+     "share": 0.0157
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_water",
+     "share": 0.5906
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_wheat",
+     "share": 0.3937
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_cream": {
-   "basis": "旧 world/meta/items.json：旧 id item_cream；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_cream；massKg 取旧 weight（单件，kg）；material 取 mat_cream（单组主体、份额 1；单一材料）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.2,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_cream",
+     "share": 1
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_cucumber": {
-   "basis": "旧 world/meta/items.json：旧 id item_cucumber；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_cucumber；massKg 取旧 weight（单件，kg）；material 取 mat_cucumber（单组主体、份额 1；单一材料）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.3,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_cucumber",
+     "share": 1
+    }
+   ],
    "origin": "loc_hw_orchard"
   },
   "item_damp_sand_rub": {
@@ -1682,15 +1950,44 @@
    "origin": "bld_hw_mill"
   },
   "item_dill": {
-   "basis": "旧 world/meta/items.json：旧 id item_dill；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_dill；massKg 取旧 weight（单件，kg）；material 取 mat_dill（单组主体、份额 1；单一材料）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.03,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_dill",
+     "share": 1
+    }
+   ],
    "origin": "loc_hw_orchard"
   },
   "item_dill_cucumber": {
-   "basis": "旧 world/meta/items.json：旧 id item_dill_cucumber；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_dill_cucumber；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_w3c_dill_cucumber 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：cucumber×1×0.3kg、dill×1×0.03kg、salt×1×0.02kg、fruit_vinegar×1×0.05kg，合计 0.4 kg；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.31,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_cucumber",
+     "share": 0.75
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_dill",
+     "share": 0.075
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_halite",
+     "share": 0.05
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_vinegar",
+     "share": 0.125
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_door_latch": {
@@ -1731,21 +2028,42 @@
    "wearPerUse": 0.0042
   },
   "item_dried_fruit": {
-   "basis": "旧 world/meta/items.json：旧 id item_dried_fruit；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_dried_fruit；massKg 取旧 weight（单件，kg）；material 取 mat_dried_fruit（单组主体、份额 1；单一材料）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.15,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_dried_fruit",
+     "share": 1
+    }
+   ],
    "origin": "loc_hw_orchard"
   },
   "item_dry_mushroom": {
-   "basis": "旧 world/meta/items.json：旧 id item_dry_mushroom；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_dry_mushroom；massKg 取旧 weight（单件，kg）；material 取 mat_dried_mushroom（单组主体、份额 1；单一材料）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.06,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_dried_mushroom",
+     "share": 1
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_dry_peas": {
-   "basis": "旧 world/meta/items.json：旧 id item_dry_peas；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_dry_peas；massKg 取旧 weight（单件，kg）；material 取 mat_dry_pea（单组主体、份额 1；单一材料）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.3,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_dry_pea",
+     "share": 1
+    }
+   ],
    "origin": "loc_hw_fields"
   },
   "item_earthworm_bait": {
@@ -1830,21 +2148,62 @@
    "origin": "bld_hw_forge"
   },
   "item_fish": {
-   "basis": "旧 world/meta/items.json：旧 id item_fish；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_fish；massKg 取旧 weight（单件，kg）；material 取 mat_raw_river_fish（单组主体、份额 1；单一材料）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.3,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_raw_river_fish",
+     "share": 1
+    }
+   ],
    "origin": "loc_hw_dock"
   },
   "item_fish_broth": {
-   "basis": "旧 world/meta/items.json：旧 id item_fish_broth；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_fish_broth；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_w3_fish_broth 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：fish×1×0.3kg、water×2×0.25kg、salt×1×0.02kg，合计 0.82 kg；wood_shavings 是工序原文所写的火源，不进成品；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.65,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_halite",
+     "share": 0.0244
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_raw_river_fish",
+     "share": 0.3659
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_water",
+     "share": 0.6097
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_fish_oat_cake": {
-   "basis": "旧 world/meta/items.json：旧 id item_fish_oat_cake；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_fish_oat_cake；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_w3_fish_oat_cake 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：fish×1×0.3kg、oat_flour×1×0.4kg、salt×1×0.02kg，合计 0.72 kg；wood_shavings 是工序原文所写的火源，不进成品；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.46,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_halite",
+     "share": 0.0278
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_oat",
+     "share": 0.5556
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_raw_river_fish",
+     "share": 0.4166
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_fishing_bait": {
@@ -1959,39 +2318,121 @@
    "wearPerUse": 0.0067
   },
   "item_fresh_apple": {
-   "basis": "旧 world/meta/items.json：旧 id item_fresh_apple；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_fresh_apple；massKg 取旧 weight（单件，kg）；material 取 mat_apple（单组主体、份额 1；单一材料）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.25,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_apple",
+     "share": 1
+    }
+   ],
    "origin": "loc_hw_orchard"
   },
   "item_fresh_curd": {
-   "basis": "旧 world/meta/items.json：旧 id item_fresh_curd；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_fresh_curd；massKg 取旧 weight（单件，kg）；material 取 mat_fresh_curd（单组主体、份额 1；旧配方工序原文写明沥去乳清，成品是分出的一相，不是投料混合物，按分出相的材料记）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.1,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_fresh_curd",
+     "share": 1
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_fruit_milk_pudding": {
-   "basis": "旧 world/meta/items.json：旧 id item_fruit_milk_pudding；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_fruit_milk_pudding；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_w3_fruit_milk_pudding 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：milk×1×0.5kg、oat_flour×1×0.4kg、dried_fruit×1×0.15kg，合计 1.05 kg；wood_shavings 是工序原文所写的火源，不进成品；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.48,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_cow_milk",
+     "share": 0.4762
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_dried_fruit",
+     "share": 0.1429
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_oat",
+     "share": 0.3809
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_fruit_oat_dumpling": {
-   "basis": "旧 world/meta/items.json：旧 id item_fruit_oat_dumpling；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_fruit_oat_dumpling；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_w3_fruit_oat_dumpling 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：oat_flour×1×0.4kg、dried_fruit×1×0.15kg、water×2×0.25kg，合计 1.05 kg；wood_shavings 是工序原文所写的火源，不进成品；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.44,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_dried_fruit",
+     "share": 0.1429
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_oat",
+     "share": 0.381
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_water",
+     "share": 0.4761
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_fruit_paste": {
-   "basis": "旧 world/meta/items.json：旧 id item_fruit_paste；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_fruit_paste；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_w3_fruit_paste 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：dried_fruit×1×0.15kg、fruit_vinegar×1×0.05kg、water×1×0.25kg，合计 0.45 kg；wood_shavings 是工序原文所写的火源，不进成品；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.16,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_dried_fruit",
+     "share": 0.3333
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_vinegar",
+     "share": 0.1111
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_water",
+     "share": 0.5556
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_fruit_porridge": {
-   "basis": "旧 world/meta/items.json：旧 id item_fruit_porridge；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_fruit_porridge；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_cook_porridge 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：oat_flour×1×0.4kg、water×2×0.25kg、dried_fruit×1×0.15kg，合计 1.05 kg；wood_shavings 是工序原文所写的火源，不进成品；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.3,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_dried_fruit",
+     "share": 0.1429
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_oat",
+     "share": 0.381
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_water",
+     "share": 0.4761
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_fruit_vinegar": {
@@ -2024,15 +2465,34 @@
    "origin": "bld_hw_qingdeng"
   },
   "item_garlic": {
-   "basis": "旧 world/meta/items.json：旧 id item_garlic；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_garlic；massKg 取旧 weight（单件，kg）；material 取 mat_garlic（单组主体、份额 1；单一材料）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.1,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_garlic",
+     "share": 1
+    }
+   ],
    "origin": "loc_bs"
   },
   "item_garlic_butter": {
-   "basis": "旧 world/meta/items.json：旧 id item_garlic_butter；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_garlic_butter；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_w3c_garlic_butter 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：garlic×1×0.1kg、butter×1×0.1kg，合计 0.2 kg；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.16,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_butter",
+     "share": 0.5
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_garlic",
+     "share": 0.5
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_gate_hasps": {
@@ -2127,15 +2587,29 @@
    "wearPerUse": 0.0063
   },
   "item_hard_cheese": {
-   "basis": "旧 world/meta/items.json：旧 id item_hard_cheese；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_hard_cheese；massKg 取旧 weight（单件，kg）；material 取 mat_cheese（单组主体、份额 1；单一材料）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.2,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_cheese",
+     "share": 1
+    }
+   ],
    "origin": "loc_bs"
   },
   "item_hazelnut": {
-   "basis": "旧 world/meta/items.json：旧 id item_hazelnut；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_hazelnut；massKg 取旧 weight（单件，kg）；material 取 mat_hazelnut（单组主体、份额 1；单一材料）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.2,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_hazelnut",
+     "share": 1
+    }
+   ],
    "origin": "loc_hw_northwood"
   },
   "item_head_wrap": {
@@ -2157,9 +2631,16 @@
    "origin": "bld_hw_weaving"
   },
   "item_hen_egg": {
-   "basis": "旧 world/meta/items.json：旧 id item_hen_egg；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_hen_egg；massKg 取旧 weight（单件，kg）；material 取 mat_egg（单组主体、份额 1；与 item_fowl_egg 同口径取 mat_egg（连壳质量，蛋壳的不可食部分由材料 edibleFraction 管））；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.24,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_egg",
+     "share": 1
+    }
+   ],
    "origin": "loc_hw_fields"
   },
   "item_herb": {
@@ -2257,15 +2738,54 @@
    "origin": "loc_hw_apiary"
   },
   "item_honey_curd_spread": {
-   "basis": "旧 world/meta/items.json：旧 id item_honey_curd_spread；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_honey_curd_spread；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_w3b_honey_curd_spread 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：fresh_curd×1×0.1kg、honey×1×0.1kg、hazelnut×1×0.2kg，合计 0.4 kg；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.38,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_fresh_curd",
+     "share": 0.25
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_hazelnut",
+     "share": 0.5
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_honey",
+     "share": 0.25
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_honey_nut_cake": {
-   "basis": "旧 world/meta/items.json：旧 id item_honey_nut_cake；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_honey_nut_cake；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_w3b_honey_nut_cake 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：rye_flour×1×0.4kg、hazelnut×1×0.2kg、honey×1×0.1kg、hen_egg×1×0.24kg，合计 0.94 kg；wood_shavings 是工序原文所写的火源，不进成品；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.6,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_egg",
+     "share": 0.2553
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_hazelnut",
+     "share": 0.2128
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_honey",
+     "share": 0.1064
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_rye",
+     "share": 0.4255
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_honeysuckle": {
@@ -2597,27 +3117,85 @@
    "origin": "bld_hw_mill"
   },
   "item_leek": {
-   "basis": "旧 world/meta/items.json：旧 id item_leek；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_leek；massKg 取旧 weight（单件，kg）；material 取 mat_leek（单组主体、份额 1；单一材料）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.2,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_leek",
+     "share": 1
+    }
+   ],
    "origin": "loc_hw_fields"
   },
   "item_leek_fish_pot": {
-   "basis": "旧 world/meta/items.json：旧 id item_leek_fish_pot；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_leek_fish_pot；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_w3b_leek_fish_pot 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：leek×1×0.2kg、fish×1×0.3kg、water×1×0.25kg、salt×1×0.02kg，合计 0.77 kg；wood_shavings 是工序原文所写的火源，不进成品；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.63,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_halite",
+     "share": 0.026
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_leek",
+     "share": 0.2597
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_raw_river_fish",
+     "share": 0.3896
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_water",
+     "share": 0.3247
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_lentil": {
-   "basis": "旧 world/meta/items.json：旧 id item_lentil；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_lentil；massKg 取旧 weight（单件，kg）；material 取 mat_lentil（单组主体、份额 1；单一材料）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.3,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_lentil",
+     "share": 1
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_lentil_leek_stew": {
-   "basis": "旧 world/meta/items.json：旧 id item_lentil_leek_stew；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_lentil_leek_stew；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_w3c_lentil_leek_stew 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：lentil×1×0.3kg、leek×1×0.2kg、water×2×0.25kg、salt×1×0.02kg，合计 1.02 kg；wood_shavings 是工序原文所写的火源，不进成品；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.64,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_halite",
+     "share": 0.0196
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_leek",
+     "share": 0.1961
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_lentil",
+     "share": 0.2941
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_water",
+     "share": 0.4902
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_lidded_seed_box": {
@@ -2693,9 +3271,16 @@
    "readMinutes": 120
   },
   "item_live_fish": {
-   "basis": "旧 world/meta/items.json：旧 id item_live_fish；massKg 取旧 weight（单件，kg）；旧 unit「条」已并入（weight 本就是该单位一份的质量）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_live_fish；massKg 取旧 weight（单件，kg）；旧 unit「条」已并入（weight 本就是该单位一份的质量）；material 取 mat_raw_river_fish（单组主体、份额 1；整条活鱼，不可食部分由材料 edibleFraction 管）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.3,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_raw_river_fish",
+     "share": 1
+    }
+   ],
    "origin": "loc_hw_dock"
   },
   "item_loom": {
@@ -2750,15 +3335,34 @@
    "wearPerUse": 0.0037
   },
   "item_milk": {
-   "basis": "旧 world/meta/items.json：旧 id item_milk；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_milk；massKg 取旧 weight（单件，kg）；material 取 mat_cow_milk（单组主体、份额 1；单一材料）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.5,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_cow_milk",
+     "share": 1
+    }
+   ],
    "origin": "loc_hw_fields"
   },
   "item_milk_oat_mash": {
-   "basis": "旧 world/meta/items.json：旧 id item_milk_oat_mash；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_milk_oat_mash；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_w3_milk_oat_mash 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：oat_flour×1×0.4kg、milk×1×0.5kg，合计 0.9 kg；wood_shavings 是工序原文所写的火源，不进成品；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.55,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_cow_milk",
+     "share": 0.5556
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_oat",
+     "share": 0.4444
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_mining_pick": {
@@ -2824,33 +3428,108 @@
    "origin": "loc_bs_sangban"
   },
   "item_mushroom_barley_pot": {
-   "basis": "旧 world/meta/items.json：旧 id item_mushroom_barley_pot；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_mushroom_barley_pot；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_w3c_mushroom_barley_pot 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：dry_mushroom×1×0.06kg、pearl_barley×1×0.5kg、water×3×0.25kg、salt×1×0.02kg，合计 1.33 kg；wood_shavings 是工序原文所写的火源，不进成品；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.6,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_barley",
+     "share": 0.3759
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_dried_mushroom",
+     "share": 0.0451
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_halite",
+     "share": 0.015
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_water",
+     "share": 0.564
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_mustard_relish": {
-   "basis": "旧 world/meta/items.json：旧 id item_mustard_relish；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_mustard_relish；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_w3c_mustard_relish 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：mustard_seed×1×0.05kg、fruit_vinegar×1×0.05kg、salt×1×0.02kg，合计 0.12 kg；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.085,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_halite",
+     "share": 0.1667
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_mustard_seed",
+     "share": 0.4167
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_vinegar",
+     "share": 0.4166
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_mustard_seed": {
-   "basis": "旧 world/meta/items.json：旧 id item_mustard_seed；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_mustard_seed；massKg 取旧 weight（单件，kg）；material 取 mat_mustard_seed（单组主体、份额 1；单一材料）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.05,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_mustard_seed",
+     "share": 1
+    }
+   ],
    "origin": "loc_bs"
   },
   "item_mutton": {
-   "basis": "旧 world/meta/items.json：旧 id item_mutton；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_mutton；massKg 取旧 weight（单件，kg）；material 取 mat_mutton（单组主体、份额 1；单一材料）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.4,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_mutton",
+     "share": 1
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_mutton_turnip_stew": {
-   "basis": "旧 world/meta/items.json：旧 id item_mutton_turnip_stew；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_mutton_turnip_stew；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_w3c_mutton_turnip_stew 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：mutton×1×0.4kg、turnip×1×0.4kg、water×2×0.25kg、salt×1×0.02kg，合计 1.32 kg；wood_shavings 是工序原文所写的火源，不进成品；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.83,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_halite",
+     "share": 0.0152
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_mutton",
+     "share": 0.303
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_turnip",
+     "share": 0.303
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_water",
+     "share": 0.3788
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_needle_case": {
@@ -2890,15 +3569,44 @@
    "origin": "loc_hw_northwood"
   },
   "item_oat_crisp": {
-   "basis": "旧 world/meta/items.json：旧 id item_oat_crisp；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_oat_crisp；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_w3_oat_crisp 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：oat_flour×1×0.4kg、water×1×0.25kg，合计 0.65 kg；wood_shavings 是工序原文所写的火源，不进成品；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.28,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_oat",
+     "share": 0.6154
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_water",
+     "share": 0.3846
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_oat_flatbread": {
-   "basis": "旧 world/meta/items.json：旧 id item_oat_flatbread；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_oat_flatbread；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_bake_flatbread 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：oat_flour×1×0.4kg、water×1×0.25kg、salt×1×0.02kg，合计 0.67 kg；wood_shavings 是工序原文所写的火源，不进成品；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.12,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_halite",
+     "share": 0.0299
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_oat",
+     "share": 0.597
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_water",
+     "share": 0.3731
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_oat_flour": {
@@ -2936,15 +3644,44 @@
    "origin": "bld_hw_mill"
   },
   "item_onion": {
-   "basis": "旧 world/meta/items.json：旧 id item_onion；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_onion；massKg 取旧 weight（单件，kg）；material 取 mat_onion（单组主体、份额 1；单一材料）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.25,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_onion",
+     "share": 1
+    }
+   ],
    "origin": "loc_bs"
   },
   "item_onion_egg_soup": {
-   "basis": "旧 world/meta/items.json：旧 id item_onion_egg_soup；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_onion_egg_soup；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_w3b_onion_egg_soup 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：onion×1×0.25kg、hen_egg×1×0.24kg、water×2×0.25kg、salt×1×0.02kg，合计 1.01 kg；wood_shavings 是工序原文所写的火源，不进成品；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.68,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_egg",
+     "share": 0.2376
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_halite",
+     "share": 0.0198
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_onion",
+     "share": 0.2475
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_water",
+     "share": 0.4951
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_padded_work_collar": {
@@ -2981,15 +3718,44 @@
    "wearPerUse": 0.0036
   },
   "item_parsnip": {
-   "basis": "旧 world/meta/items.json：旧 id item_parsnip；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_parsnip；massKg 取旧 weight（单件，kg）；material 取 mat_parsnip（单组主体、份额 1；单一材料）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.35,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_parsnip",
+     "share": 1
+    }
+   ],
    "origin": "loc_hw_orchard"
   },
   "item_parsnip_cream_pot": {
-   "basis": "旧 world/meta/items.json：旧 id item_parsnip_cream_pot；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_parsnip_cream_pot；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_w3c_parsnip_cream_pot 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：parsnip×1×0.35kg、cream×1×0.2kg、water×1×0.25kg、salt×1×0.02kg，合计 0.82 kg；wood_shavings 是工序原文所写的火源，不进成品；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.62,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_cream",
+     "share": 0.2439
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_halite",
+     "share": 0.0244
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_parsnip",
+     "share": 0.4268
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_water",
+     "share": 0.3049
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_paste_cup_portion": {
@@ -3011,33 +3777,98 @@
    "origin": "bld_hw_weaving"
   },
   "item_pea_spread": {
-   "basis": "旧 world/meta/items.json：旧 id item_pea_spread；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_pea_spread；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_w3b_pea_spread 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：dry_peas×1×0.3kg、water×2×0.25kg、salt×1×0.02kg，合计 0.82 kg；wood_shavings 是工序原文所写的火源，不进成品；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.42,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_dry_pea",
+     "share": 0.3659
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_halite",
+     "share": 0.0244
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_water",
+     "share": 0.6097
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_pear": {
-   "basis": "旧 world/meta/items.json：旧 id item_pear；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_pear；massKg 取旧 weight（单件，kg）；material 取 mat_pear（单组主体、份额 1；单一材料）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.3,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_pear",
+     "share": 1
+    }
+   ],
    "origin": "loc_hw_orchard"
   },
   "item_pear_dry_chips": {
-   "basis": "旧 world/meta/items.json：旧 id item_pear_dry_chips；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_pear_dry_chips；massKg 取旧 weight（单件，kg）；material 取 mat_dried_pear（单组主体、份额 1；旧配方工序原文写明烘干去水，成品是分出的一相，不是投料混合物，按分出相的材料记）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.09,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_dried_pear",
+     "share": 1
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_pear_vinegar_slice": {
-   "basis": "旧 world/meta/items.json：旧 id item_pear_vinegar_slice；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_pear_vinegar_slice；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_w3c_pear_vinegar_slice 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：pear×1×0.3kg、fruit_vinegar×2×0.05kg、honey×1×0.1kg，合计 0.5 kg；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.26,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_honey",
+     "share": 0.2
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_pear",
+     "share": 0.6
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_vinegar",
+     "share": 0.2
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_pear_wheat_gruel": {
-   "basis": "旧 world/meta/items.json：旧 id item_pear_wheat_gruel；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_pear_wheat_gruel；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_w3c_pear_wheat_gruel 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：pear×1×0.3kg、wheat_grain×1×0.5kg、water×2×0.25kg，合计 1.3 kg；wood_shavings 是工序原文所写的火源，不进成品；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.65,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_pear",
+     "share": 0.2308
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_water",
+     "share": 0.3846
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_wheat",
+     "share": 0.3846
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_pearl_barley": {
@@ -3093,15 +3924,39 @@
    "origin": "loc_hw_northwood"
   },
   "item_plum": {
-   "basis": "旧 world/meta/items.json：旧 id item_plum；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_plum；massKg 取旧 weight（单件，kg）；material 取 mat_plum（单组主体、份额 1；单一材料）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.25,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_plum",
+     "share": 1
+    }
+   ],
    "origin": "loc_hw_orchard"
   },
   "item_plum_honey_spread": {
-   "basis": "旧 world/meta/items.json：旧 id item_plum_honey_spread；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_plum_honey_spread；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_w3c_plum_honey_spread 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：plum×1×0.25kg、honey×1×0.1kg、water×1×0.25kg，合计 0.6 kg；wood_shavings 是工序原文所写的火源，不进成品；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.27,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_honey",
+     "share": 0.1667
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_plum",
+     "share": 0.4167
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_water",
+     "share": 0.4166
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_plumb_bob": {
@@ -3120,21 +3975,57 @@
    "origin": "bld_hw_mill"
   },
   "item_poppy_rye_crisp": {
-   "basis": "旧 world/meta/items.json：旧 id item_poppy_rye_crisp；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_poppy_rye_crisp；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_w3c_poppy_rye_crisp 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：poppy_seed×1×0.05kg、rye_flour×1×0.4kg、water×1×0.25kg、rapeseed_oil×1×0.1kg，合计 0.8 kg；wood_shavings 是工序原文所写的火源，不进成品；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.48,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_poppy_seed",
+     "share": 0.0625
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_rapeseed_oil",
+     "share": 0.125
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_rye",
+     "share": 0.5
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_water",
+     "share": 0.3125
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_poppy_seed": {
-   "basis": "旧 world/meta/items.json：旧 id item_poppy_seed；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_poppy_seed；massKg 取旧 weight（单件，kg）；material 取 mat_poppy_seed（单组主体、份额 1；单一材料）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.05,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_poppy_seed",
+     "share": 1
+    }
+   ],
    "origin": "loc_bs"
   },
   "item_pork_fat": {
-   "basis": "旧 world/meta/items.json：旧 id item_pork_fat；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_pork_fat；massKg 取旧 weight（单件，kg）；material 取 mat_fat（单组主体、份额 1；mat_fat 出处是猪背膘（USDA fdcId 167811），板脂代用）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.2,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_fat",
+     "share": 1
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_pot_lifter": {
@@ -3341,9 +4232,16 @@
    "origin": "bld_hw_weaving"
   },
   "item_rendered_cooking_fat": {
-   "basis": "旧 world/meta/items.json：旧 id item_rendered_cooking_fat；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_rendered_cooking_fat；massKg 取旧 weight（单件，kg）；material 取 mat_fat（单组主体、份额 1；旧配方工序原文写明熬炼出油，成品是分出的一相，不是投料混合物，按分出相的材料记）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.16,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_fat",
+     "share": 1
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_resin": {
@@ -3475,9 +4373,16 @@
    "origin": "loc_bs"
   },
   "item_s3_rice": {
-   "basis": "旧 world/meta/items.json：旧 id item_s3_rice；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_s3_rice；massKg 取旧 weight（单件，kg）；material 取 mat_rice（单组主体、份额 1；单一材料）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.05,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_rice",
+     "share": 1
+    }
+   ],
    "origin": "loc_bs"
   },
   "item_s4_scripture_key": {
@@ -3499,27 +4404,75 @@
    "origin": "bld_hw_forge"
   },
   "item_salt": {
-   "basis": "旧 world/meta/items.json：旧 id item_salt；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_salt；massKg 取旧 weight（单件，kg）；material 取 mat_halite（单组主体、份额 1；单一材料）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.02,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_halite",
+     "share": 1
+    }
+   ],
    "origin": "loc_yandu"
   },
   "item_salt_fish": {
-   "basis": "旧 world/meta/items.json：旧 id item_salt_fish；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_salt_fish；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_salt_fish 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：fish×1×0.3kg、salt×1×0.02kg，合计 0.32 kg；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.25,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_halite",
+     "share": 0.0625
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_raw_river_fish",
+     "share": 0.9375
+    }
+   ],
    "origin": "loc_hw_dock"
   },
   "item_salted_curd": {
-   "basis": "旧 world/meta/items.json：旧 id item_salted_curd；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_salted_curd；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_w3_salted_curd 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：fresh_curd×2×0.1kg、salt×1×0.02kg，合计 0.22 kg；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.16,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_fresh_curd",
+     "share": 0.9091
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_halite",
+     "share": 0.0909
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_salted_walnut": {
-   "basis": "旧 world/meta/items.json：旧 id item_salted_walnut；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_salted_walnut；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_w3c_salted_walnut 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：walnut×1×0.15kg、salt×1×0.02kg、water×1×0.25kg，合计 0.42 kg；wood_shavings 是工序原文所写的火源，不进成品；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.15,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_halite",
+     "share": 0.0476
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_walnut",
+     "share": 0.3571
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_water",
+     "share": 0.5953
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_scraper_blade": {
@@ -3967,9 +4920,16 @@
    "origin": "loc_bs"
   },
   "item_toasted_oats": {
-   "basis": "旧 world/meta/items.json：旧 id item_toasted_oats；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_toasted_oats；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_w3_toasted_oats 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：oats×1×0.5kg，合计 0.5 kg；wood_shavings 是工序原文所写的火源，不进成品；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.36,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_oat",
+     "share": 1
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_tool_apron_panel": {
@@ -4006,15 +4966,44 @@
    "wearPerUse": 0.0045
   },
   "item_turnip": {
-   "basis": "旧 world/meta/items.json：旧 id item_turnip；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_turnip；massKg 取旧 weight（单件，kg）；material 取 mat_turnip（单组主体、份额 1；单一材料）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.4,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_turnip",
+     "share": 1
+    }
+   ],
    "origin": "loc_hw_fields"
   },
   "item_turnip_oat_cake": {
-   "basis": "旧 world/meta/items.json：旧 id item_turnip_oat_cake；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_turnip_oat_cake；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_w3b_turnip_oat_cake 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：turnip×1×0.4kg、oat_flour×1×0.4kg、rapeseed_oil×1×0.1kg、salt×1×0.02kg，合计 0.92 kg；wood_shavings 是工序原文所写的火源，不进成品；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.54,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_halite",
+     "share": 0.0217
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_oat",
+     "share": 0.4348
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_rapeseed_oil",
+     "share": 0.1087
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_turnip",
+     "share": 0.4348
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_veining_chisel": {
@@ -4027,9 +5016,26 @@
    "wearPerUse": 0.0037
   },
   "item_vinegar_carrot": {
-   "basis": "旧 world/meta/items.json：旧 id item_vinegar_carrot；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_vinegar_carrot；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_w3b_vinegar_carrot 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：carrot×1×0.3kg、fruit_vinegar×2×0.05kg、salt×1×0.02kg，合计 0.42 kg；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.26,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_carrot",
+     "share": 0.7143
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_halite",
+     "share": 0.0476
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_vinegar",
+     "share": 0.2381
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_walking_crutch": {
@@ -4045,15 +5051,44 @@
    "origin": "bld_hw_mill"
   },
   "item_walnut": {
-   "basis": "旧 world/meta/items.json：旧 id item_walnut；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_walnut；massKg 取旧 weight（单件，kg）；material 取 mat_walnut（单组主体、份额 1；单一材料）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.15,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_walnut",
+     "share": 1
+    }
+   ],
    "origin": "loc_hw_orchard"
   },
   "item_walnut_honey_bites": {
-   "basis": "旧 world/meta/items.json：旧 id item_walnut_honey_bites；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_walnut_honey_bites；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_w3c_walnut_honey_bites 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：walnut×1×0.15kg、honey×1×0.1kg、oat_flour×1×0.4kg、hen_egg×1×0.24kg，合计 0.89 kg；wood_shavings 是工序原文所写的火源，不进成品；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.43,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_egg",
+     "share": 0.2697
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_honey",
+     "share": 0.1124
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_oat",
+     "share": 0.4494
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_walnut",
+     "share": 0.1685
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_war_pick": {
@@ -4066,15 +5101,34 @@
    "wearPerUse": 0.0028
   },
   "item_warm_vinegar_drink": {
-   "basis": "旧 world/meta/items.json：旧 id item_warm_vinegar_drink；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_warm_vinegar_drink；massKg 取旧 weight（单件，kg）；material 按旧配方 recipe_w3_warm_vinegar_drink 投料质量份额展开（旧 world/meta/recipes.json@ea7812793；份额口径按质量，卷三乙 :644；投料质量 = amount × 投料物品 massKg：fruit_vinegar×1×0.05kg、water×1×0.25kg，合计 0.3 kg；wood_shavings 是工序原文所写的火源，不进成品；投料物品自身的 material 按份额乘入后同（组, 材料）合并；末条取差，卷二 :407 第 4 点）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.25,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_vinegar",
+     "share": 0.1667
+    },
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_water",
+     "share": 0.8333
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_water": {
-   "basis": "旧 world/meta/items.json：旧 id item_water；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_water；massKg 取旧 weight（单件，kg）；material 取 mat_water（单组主体、份额 1；单一材料）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
    "massKg": 0.25,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_water",
+     "share": 1
+    }
+   ],
    "origin": "loc_hw"
   },
   "item_wax_candle": {
