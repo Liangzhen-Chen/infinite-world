@@ -134,9 +134,11 @@
   - [x] SLIM-1B-B 登记清理与 rx 结构化：items.json 删 609 条空壳与 S12-3（698→88，留下逐字未改），删 doc_struct 检测器、16 个死类别及用例夹具、1 条孤儿基线分量（原属空壳，只删不改其余 current）；卷十二勘误 1129b2 作废 S12-3；rxNamespaces 加 args/setFields 两列，handles.mjs 中文正则删净，卷二勘误 1129b1 改七列。Sonnet 写、Haiku 出题、Opus 审必须改 2（卷十二未勘误、出题依据行错）→ API 第二轮可合（0.48 美元）。待办：卷十二:225、:685、:1116 仍提 doc_struct；errors.mjs 孤码留着
   - [x] SLIM-1B-C 规矩合并：CLAUDE.md 合成 51 行唯一一份（并入 AGENTS.md 红线与派活卡头规矩，AGENTS.md 留一行指针，docs/派活卡头规矩.md 删，拼卡头改读 CLAUDE.md）；裁定表删 44 条流程类（126→82，只留领域/产品，V13 两条保留）；card-rules.md 只留机读键；ci.yml SLOW_TESTS 补全 >90 s 慢测（只改数据）。舍弃 Z-6「两名非实现者审同一哈希」与 K1125-PUBLIC（李白 11-29 已确认）。Sonnet 写、Haiku 出题、Opus 审第一轮可合；补计时名单 tests/timing-tests.txt（main、full、cloud-test 共读，先串行），API 第二轮可合（0.37 美元）。不阻合：card-rules 交接键只测试读；bottom-lines 部分关键词偏松
 - [ ] ALIVE-1 世界活过 30 天（Gemini 计划第 2 步，亮圳 11-29 11:32 放行；摸底见主会话临时目录 survey-alive-1.md，主会话13）。验收：真实 init→选来历→推进 30 天，0 崩溃、无成批非正常渴死饿死、30 天推进 ≤6 s、存读档 saveDigest 一致。HH 问答沿用李白 11-28 22:10/22:12 裁定（Q1 取水另立 G1a、Q2/Q4–Q10 甲、coverDays 文献定数）；tickMinutes 不改，提速走闭式多拍结算且与逐拍逐位一致（主会话13 定）
-  - [ ] A 物品材料构成：卷三乙:158 material 为 always/error，现 486 件缺 421；全部补齐（食饮约 60 条优先），缺的材料行带文献出处，加载期缺即拒（item.json、material.json、加载校验）；用度类随 D；Sonnet 写，与 B 并行
+  - [ ] A 食饮材料构成与通用表头校验：卷三乙:158 material 为 always/error，现 486 件缺 421；本卡补食饮约 95 件与约 30 条食物材料行（USDA FDC 出处），加载期建通用「写了值的行经 checkValue 核表头」（卷二:407 份额和）；用度类随 D；Sonnet 写，与 B 并行（主会话13 收窄，原因：数据远超 800 行、校验落点未建）
+  - [ ] A2 非食物品材料与 always 缺值核对：剩余约 320 件与 30–40 条新非食材料；建卷二:410 通用 always 核对（E-DIM-REQUIRED-MISSING），先上云列全仓缺值再定；不借 _unbuilt-derived columns 放行
+  - [ ] 规矩待改：亮圳 11-29 20:09 定任何地方不许用 Claude API（李白转），CLAUDE.md 第三节「走 Claude API」与「无免复核逃生门」须改为干净无历史的会员会话复核；随下一张改规矩的卡替换旧行
   - [ ] B 需要推进与户主继承：从 master 重起移植 N1（need、metabolism、stage-mods、scheduler 节拍、succession），加闭式多拍结算，云上单日 ≤200 ms；PR #59 作废不合
-  - [ ] C 存档体积与 ruleValue：李白 11-29 20:21 裁甲，数据副本按片跨存档槽共享、单槽只计独有字节（不违 R27-4.2，补卷二十七勘误，不加流程层）；ruleValue 直查；A 合入后派（避与 B 撞登记文件）。rx 中间态 10⁸ 李白裁乙暂缓，30 天验收后再议
+  - [ ] C 存档体积与 ruleValue：李白 11-29 20:21 裁甲，数据副本按片跨存档槽共享、单槽只计独有字节（不违 R27-4.2，补卷二十七勘误，不加流程层）；ruleValue 直查；A 合入后派（避与 B 撞登记文件）。rx 中间态 10⁸ 李白裁乙暂缓，30 天验收后再议。李白条件：任一槽单独读档/导出能拿到完整副本；删槽只减引用、无人引用才回收；测两槽共享片后各自读档与独立副本逐位一致；卷二十七改为「每个世界钉住自己那份数据的内容哈希」
   - [ ] D 摄入与家户日耗：移植 HH1 摄入律，加 HH2 settleHouseholds 与开局存粮；依赖 A、B
   - [ ] E 取水与 30 天闸门：G1a 水体 take 与家户取水，tests/e2e 30 天测试；依赖 D
   - [ ] F 化身复活：亮圳 11-29 02:06 定身死传送最近复活点重塑；terminate.mjs:115 复活窗口抛错改为走复活点；依赖 B，可与 D 并行
