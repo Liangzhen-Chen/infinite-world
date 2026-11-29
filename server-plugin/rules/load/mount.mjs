@@ -20,7 +20,7 @@ import { KernelError } from '../../kernel/errors.mjs';
 import { installFixedConstants, installExpTable, installDetTables } from '../../kernel/det-math.mjs';
 import { checkBodyPlans } from '../body/body-plan.mjs';
 import { speciesView } from '../body/species.mjs';
-import { bodyView } from '../body/body.mjs';
+import { bodyView, compileLife } from '../body/body.mjs';
 import { carcassOf } from '../body/carcass.mjs';
 import { runGenesis, runOpening, runOpeningPolity, openingOf } from '../gen/worldgen-writeback.mjs';
 import { bakePlaceTree, placeTreeDigest } from '../bake/place-tree.mjs';
@@ -35,12 +35,14 @@ import { controlledByPlayer } from '../social/control.mjs';
 import { loadActions, menuOf } from '../act/catalog.mjs';
 import { resolveIntent } from '../act/resolve.mjs';
 import { compileWeather } from '../time_env/env.mjs';
+import { compileNeeds, NEED_SUBJECTS_DECL } from '../status/need.mjs';
+import { metabolismOf, compileMetabolism } from '../body/metabolism.mjs';
 import { checkSimTiers } from '../sim/sim-tiers.mjs';
 import { bakeResidents, residentsDigest, residentsView, residentGapsOf } from '../gen/residents.mjs';
 import { checkSkillTable, skillValue } from '../skill/skill.mjs';
 
 // 各域装配登记按 domains.mjs 的次序收齐（S2-SH 草案 §3）：一个字段名收一张冻结表。
-const collect = (/** @type {'terminationCleanups' | 'terminationTriggers' | 'instantiators' | 'advanceHooks' | 'primitiveWriters' | 'placedHandlers' | 'materializers'} */ field) => Object.freeze(DOMAINS.flatMap((d) => d[field] || []));
+const collect = (/** @type {'terminationCleanups' | 'terminationTriggers' | 'instantiators' | 'advanceHooks' | 'cadenceHooks' | 'primitiveWriters' | 'placedHandlers' | 'materializers' | 'successionOrders'} */ field) => Object.freeze(DOMAINS.flatMap((d) => d[field] || []));
 // 终止清理函数的登记项（卷二 :561；各系统模块经 registerTerminationCleanup 产出、在其域 manifest 收齐）。
 const TERMINATION_CLEANUPS = collect('terminationCleanups');
 // 终止发起方的登记项（草案 §4.1；各系统模块经 registerTerminationTrigger 产出，destroy 原语按 systems.*.terminationTrigger 路由）。
@@ -49,11 +51,17 @@ const TERMINATION_TRIGGERS = collect('terminationTriggers');
 const INSTANTIATORS = collect('instantiators');
 // 推进钩子（各域 manifest 的 advanceHooks）。
 const ADVANCE_HOOKS = collect('advanceHooks');
+// 节拍钩子的登记项（S2-N1；卷二十 :505–:506 钩子节拍：各系统模块导出 {handlerRef, handler}，按 state-owners systems.*.cadenceHook 装成 engine.cadenceHooks）。
+const CADENCE_HOOKS = collect('cadenceHooks');
+// systems.*.cadenceHook 的字段（S2-N1 登记形状）：handler 函数引用、cadence 取哪张规则表的哪个键（分钟数）、phaseOffset 相位（分钟）、sortKey 同刻次序。
+const CADENCE = Object.freeze({ field: 'cadenceHook', handler: 'handler', table: 'cadenceTable', key: 'cadenceKey', phaseOffset: 'phaseOffset', sortKey: 'sortKey' });
 // 原语写者的登记项（S2-L 草案 §3 R0；各系统模块经 registerPrimitiveWriter 产出，装配期按 systems.*.primitiveWriter 装成 op → 函数 表挂 engine.primitiveWriters）。
 const PRIMITIVE_WRITERS = collect('primitiveWriters');
 // 落位通知与物化阶段函数的登记项（S2-A1；placeSubject 按 systems.*.placed 路由、requireMaterialized 按 gstage 行 generator 认函数）。
 const PLACED_HANDLERS = collect('placedHandlers');
 const MATERIALIZERS = collect('materializers');
+// 候补顺序提供入口的登记项（S2-N1；卷十八 R18-1.8 :524，各系统模块经 registerSuccessionOrder 产出，处置 ho_succeed 按种类行 succeedBy 认来源）。
+const SUCCESSION_ORDERS = collect('successionOrders');
 // 协议入口注入（kernel/transaction.mjs HANDLERS.destroy、HANDLERS.create 调 engine.lifecycle.*；内核不 import 规则层，与 engine.advance 同一做法）。
 const LIFECYCLE = Object.freeze({ destroy: destroyEntity, instantiate: instantiateEntity });
 
@@ -81,7 +89,7 @@ function assertCaps(caps) {
 }
 
 // 依赖声明（卷二 :509–:513）：各模块导出的冻结常量在此收齐，装配期交 memo.mjs#closeInputs 算一次闭包挂 engine.inputs。
-const INPUT_DECLS = Object.freeze([DIM_DECL]);
+const INPUT_DECLS = Object.freeze([DIM_DECL, NEED_SUBJECTS_DECL]);
 
 // 本卡只实现整片一个文件的分片方式（卷二十七 :553 part_single；族 partition 见卷二十七 :130）。后续加分片方式时同改本处与 kernel/save.mjs。
 const SUPPORTED_PARTITION = 'part_single';
@@ -127,6 +135,29 @@ function checkShards(shards, parts) {
   const rows = new Map(Object.entries(Object(shards)));
   const covered = parts.every((p) => rows.get(p) === SUPPORTED_PARTITION) && [...rows.keys()].every((p) => parts.includes(p));
   if (!covered) throw new KernelError('E-SAVE-SHARD-UNCOVERED', {}, 'rules.saveLayout.shards must map every docpart to a supported partition (by-unit partitions also need caps.unitOfPath)');
+}
+
+/**
+ * 节拍钩子装配（S2-N1；卷二十 :505–:506）：state-owners systems.*.cadenceHook 每行认一个已登记的函数（handlerRef 相同），节拍分钟数取所指规则表键（须正整数）、
+ * 相位须整数；按 (sortKey, 系统名) 排序，冻结成 [{key, fn, cadence, phaseOffset}]。登记行找不到函数、函数没有登记行、取值不合即 E-DIM-STRUCT-FIELD / E-DIM-DOMAIN-RANGE。
+ * @param {unknown} owners state-owners 合并结果 @param {Parameters<typeof ruleValue>[0]} docData @param {ReadonlyArray<unknown>} entries 各域导出的登记项
+ */
+function assembleCadenceHooks(owners, docData, entries) {
+  const systems = Object(Object(owners).systems);
+  const rows = Object.keys(systems).filter((k) => Object(systems[k])[CADENCE.field] !== undefined).map((k) => ({ key: k, row: Object(Object(systems[k])[CADENCE.field]) }));
+  const used = new Set();
+  const out = rows.map(({ key, row }) => {
+    const hit = Object(entries.find((e) => Object(e).handlerRef === row[CADENCE.handler]));
+    if (typeof hit.handler !== 'function') throw new KernelError('E-DIM-STRUCT-FIELD', {}, `systems.${key}.${CADENCE.field}: handler ${String(row[CADENCE.handler])} is not exported by any domain manifest`);
+    used.add(hit);
+    const cadence = ruleValue(docData, String(row[CADENCE.table]), String(row[CADENCE.key]));
+    const phaseOffset = row[CADENCE.phaseOffset];
+    if (!Number.isInteger(cadence) || Number(cadence) < 1 || !Number.isInteger(phaseOffset)) throw new KernelError('E-DIM-DOMAIN-RANGE', {}, `systems.${key}.${CADENCE.field}: cadence must be an integer >= 1 and phaseOffset an integer`);
+    return { key, sortKey: Number(row[CADENCE.sortKey]), fn: hit.handler, cadence: Number(cadence), phaseOffset: Number(phaseOffset) };
+  });
+  if (entries.some((e) => !used.has(e))) throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'a cadence hook is exported but no systems.*.cadenceHook registers it');
+  out.sort((a, b) => a.sortKey - b.sortKey || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  return Object.freeze(out.map(({ key, fn, cadence, phaseOffset }) => Object.freeze({ key, fn, cadence, phaseOffset })));
 }
 
 /**
@@ -214,11 +245,17 @@ export function mountKernel(raw, caps, resume) {
   const actions = docData.actionDocs === undefined ? null : loadActions({ registry, docData, vocab: vocabDoc, primitives, primitiveWriters });
   // 天气权重式（卷二十 §2.5 weightRX；S2-T2 主会话 Q1 甲）：装配期编一次挂 engine.weather（冻结），编不过即 E-MOD-RX，坏数据开局即拒。
   const weather = compileWeather({ registry, docData, vocab: vocabDoc, bake });
+  // 身体需要条目（卷二十一 §4.4；S2-N1）：装配期编一次挂 engine.needs（白名单、溢出链、reserveDaysRX 读集校验，坏数据开局即拒）；节拍钩子装成 engine.cadenceHooks。
+  const needs = compileNeeds({ registry, docData, vocab: vocabDoc });
+  // 成长曲线、阶段表下界与代谢曲线装配期折成定点挂 engine.life、engine.metabolism（ALIVE-1B 提速乙；坏数据开局即拒）。
+  const life = compileLife({ docData });
+  const metabolism = compileMetabolism({ docData });
+  const cadenceHooks = assembleCadenceHooks(owners, docData, CADENCE_HOOKS);
   // 提交后推进由本层注入 engine.advance（transaction 不 import scheduler，免成环）；openStates 记「事务已开」的 state（不嵌套）。
   const engine = Object.freeze({
     registry, structs, modifierSources: Object.freeze([...modifierSources]), unitOfPath, inputs: closeInputs(INPUT_DECLS),
-    stateKeys, P, host, saveLayout, primitives, primitiveWriters, bake, vocab: vocabDoc, actions, weather,
-    advanceHooks: ADVANCE_HOOKS, terminationCleanups: TERMINATION_CLEANUPS, terminationTriggers: TERMINATION_TRIGGERS, instantiators: INSTANTIATORS, placedHandlers: PLACED_HANDLERS, materializers: MATERIALIZERS, lifecycle: LIFECYCLE, openStates: new WeakSet(),
+    stateKeys, P, host, saveLayout, primitives, primitiveWriters, bake, vocab: vocabDoc, actions, weather, needs, life, metabolism,
+    advanceHooks: ADVANCE_HOOKS, cadenceHooks, terminationCleanups: TERMINATION_CLEANUPS, terminationTriggers: TERMINATION_TRIGGERS, instantiators: INSTANTIATORS, placedHandlers: PLACED_HANDLERS, materializers: MATERIALIZERS, successionOrders: SUCCESSION_ORDERS, lifecycle: LIFECYCLE, openStates: new WeakSet(),
     advance: (/** @type {object} */ st, /** @type {import('../../kernel/save.mjs').LogBook} */ book, /** @type {number} */ m) => advance(engine, st, book, m),
     // 意图收窄由本层注入（transaction 不 import 规则层；同 advance 注入），开局与复演同一函数（S1-3a）。
     resolveIntent: (/** @type {object} */ st, /** @type {unknown} */ intent) => resolveIntent(engine, st, intent),
@@ -272,6 +309,8 @@ export function mountKernel(raw, caps, resume) {
     views: Object.freeze({
       speciesView: (/** @type {string} */ id) => speciesView(engine, built, id),
       bodyView: (/** @type {string} */ id) => bodyView(engine, built, id),
+      // 代谢三率与储备组织质量（卷四 §4.7.2；S2-N1 主会话口径：公开只读）。
+      metabolismOf: (/** @type {string} */ id) => metabolismOf(engine, built, id),
       carcassOf: (/** @type {import('../body/carcass.mjs').CarcassArg} */ arg) => carcassOf(engine, built, arg),
       // 持有人名下全部账户（卷六 :354；S2-L 主会话 Q3 乙：只给只读入口，界面归 S1-4）。
       accountsOf: (/** @type {string} */ holderId) => accountsOf(engine, built, holderId),

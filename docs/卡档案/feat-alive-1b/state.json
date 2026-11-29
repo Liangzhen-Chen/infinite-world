@@ -1,0 +1,43 @@
+{
+  "card": "feat-alive-1b",
+  "phase": "dispatched",
+  "updatedAt": "2026-11-29T20:20:10.990Z",
+  "branches": {
+    "code": "feat/alive-1b",
+    "test": "test/alive-1b",
+    "pr": "test/alive-1b"
+  },
+  "pr": null,
+  "parties": {
+    "code": {
+      "family": "claude-sonnet",
+      "model": "claude-sonnet-5-5",
+      "receipt": null,
+      "orca": {
+        "worktree": "F:/dnd-worktrees/dnd/al1b",
+        "session": null,
+        "commits": []
+      },
+      "costUsd": null
+    },
+    "test": {
+      "family": "claude-haiku",
+      "model": "claude-haiku-5-5",
+      "receipt": null,
+      "orca": {
+        "worktree": "F:/dnd-worktrees/dnd/ts-al1b",
+        "session": null,
+        "commits": []
+      },
+      "costUsd": null
+    },
+    "review": []
+  },
+  "ci": {
+    "status": null,
+    "runUrl": null
+  },
+  "failCount": 0,
+  "blocker": null,
+  "nextAction": "写码与出题并行；出题暂存后等写码云上绿，再合入写码分支同一提交"
+}

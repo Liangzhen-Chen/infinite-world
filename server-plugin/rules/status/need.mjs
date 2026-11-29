@@ -1,0 +1,258 @@
+// 身体需要的亏空推进（卷二十一 §4.4 R21-4.1、R21-4.2、R21-4.4；R21-1.5、R21-1.7、R21-1.8、R21-1.10；S2-N1）。
+// needTick 是 healthTick 的需要一半：节拍钩子（卷二十一 :293），只在绝对时间整拍边界由 kernel/scheduler.mjs#advance 调，一拍恰结算一次。
+// 条目全在数据：词表 body_need 族（status、needDim、needRatio、reserveDaysRX、overflowTo）、状态行（severity、stages）、rules.health（tickMinutes、
+// fatSatietyPerKg、statusDeathCause、statusVerbs）。条目之间、条目与状态行之间的关系一律经字段推出，不写任何条目、状态行、族或物种代号。
+// 亏空行代入病程律时 base、imm、rsp 恒为 0，两个倍率取 1（R21-4.2）：本文件不读 healMult、worsenMult、浓度、照护与免疫（卷二十一 :668 机判 ①）。
+// 状态实例只经 status.mjs 写（卷二十一 :233；勘误：执行器的钩子通道未建前钩子直调写函数，主会话 Q3 甲）。换亏空推进只改本文件。
+import { KernelError } from '../../kernel/errors.mjs';
+import { T, GRAMMAR_TOKENS } from '../../kernel/handles.mjs';
+import { matchPaths, kindOfEntity } from '../../kernel/storage.mjs';
+import { stateMemo, inputsOf } from '../../kernel/memo.mjs';
+import { txEmit } from '../../kernel/transaction.mjs';
+import { registerCadenceHook } from '../../kernel/scheduler.mjs';
+import { evaluateRX, rxChildren } from '../../kernel/rx.mjs';
+import { fixedUnits8, fixedMultiply8, fixedDivide8, fixedToNumber8 } from '../../kernel/det-math.mjs';
+import { ruleValue } from '../load/registry.mjs';
+import { rxScopeOf, rulesViewOf, compileRuleRX } from '../load/rx-compile.mjs';
+import { minutesPerDay } from '../time_env/calendar.mjs';
+import { ratesOf, subjectFactOf, RATE_DIMS } from '../body/metabolism.mjs';
+import { terminated } from '../body/action-capacity.mjs';
+import { die } from '../body/death.mjs';
+import { addStatus, statusView, setSeverity, severityOf, removeStatus, stageOf } from './status.mjs';
+
+// 身体需要族由个体维度 needRecover 的键声明给出（person.needRecover: map<ref vocab 身体需要族, number>，卷二十一 §2.3；不写族名）；条目字段（卷二十一 §2.4、§4.4.5）。
+const NEED_RECOVER_DIM = 'needRecover';
+const ROW = Object.freeze({ status: 'status', needDim: 'needDim', needRatio: 'needRatio', reserveDaysRX: 'reserveDaysRX', overflowTo: 'overflowTo' });
+// 亏空行字段白名单（卷二十一 :658，唯一定义处，共 8 项）；出处注记 basis 不是规则字段（同处）。severity 的两个子键与起点口径（initial 须为 0，R21-1.10）。
+const NEED_ROW_WHITELIST = Object.freeze(['family', 'target', 'severity', 'stages', 'sources', 'signs', 'obscurity', 'basis']);
+const SEVERITY = Object.freeze({ dim: 'severity', initial: 'initial', lethal: 'lethal', keys: Object.freeze(['initial', 'lethal']) });
+// reserveDaysRX 可读的两个命名空间（卷二十一 R21-4.2：subject.<卷四身体维度>、need0；rules.<表>.<键> 与数值常数在加载期编成常数）。
+const RX_NS = Object.freeze({ subject: 'subject', need0: 'need0' });
+// rules.health 的键（卷二十一 §2.5）。
+const HEALTH = Object.freeze({ table: 'health', tickMinutes: 'tickMinutes', deathCause: 'statusDeathCause', verbs: 'statusVerbs' });
+const NEED_ERR = 'E-MED-NEED-CYCLE';
+
+const ONE8 = () => fixedUnits8(1);
+const ZERO8 = 0n;
+
+/** @typedef {import('../lifecycle/records.mjs').LifeEngine & import('../body/body-plan.mjs').BodyEngine & {needs: CompiledNeeds}} NeedEngine */
+/** 一条编好的需要条目（reads：reserveDaysRX 的命名空间读数，装配期从树上取一次，ns 为 need0 时 dimension 为 null）。 @typedef {Readonly<{id: string, status: string, needDim: string, rate: string, ratio8: bigint, tree: unknown, reads: ReadonlyArray<Readonly<{ns: string, dimension: string | null}>>, overflowTo: string | null, primary: boolean, lethal8: bigint | null}>} NeedRow */
+/** @typedef {Readonly<{rows: ReadonlyArray<NeedRow>, dims: ReadonlyArray<string>}>} CompiledNeeds */
+
+/** 表达式树的全部节点（R21-4.2 读集核对与求值取读数用）。 @param {unknown} tree @returns {Array<{op?: unknown, ns?: unknown, arg?: unknown}>} */
+function rxNodes(tree) {
+  /** @type {Array<{op?: unknown, ns?: unknown, arg?: unknown}>} */
+  const out = [];
+  const walk = (/** @type {unknown} */ n) => { out.push(Object(n)); for (const c of rxChildren(n)) walk(c); };
+  walk(tree);
+  return out;
+}
+
+/** 身体需要族名：登记表里声明了 needRecover 维度的表，其键所引词表族；找不到即 E-DIM-REF-MISSING。 @param {{tables: Map<string, unknown>}} registry @returns {string} */
+function needFamilyOf(registry) {
+  for (const doc of registry.tables.values()) {
+    const vocab = Object(Object(Object(Object(doc).dimensions)[NEED_RECOVER_DIM]).key).vocab;
+    if (typeof vocab === 'string') return vocab;
+  }
+  throw new KernelError('E-DIM-REF-MISSING', {}, `no table declares ${NEED_RECOVER_DIM} keyed by a body need family`);
+}
+const isRxNs = (/** @type {unknown} */ ns) => Object.values(RX_NS).some((x) => x === ns);
+
+/**
+ * compileNeeds（装配期；卷二十一 :658 白名单、R21-4.4 溢出链、R21-4.2 reserveDaysRX 读集）：body_need 族各条目编成冻结表，按条目代号排序。
+ * 条目的 status 须是登记的状态行，行上只许白名单字段、severity 只许 initial（须为 0）与 lethal，否则 E-MED-NEED-CYCLE；needDim 须是三率之一；
+ * overflowTo 须指本族条目、链上无环；reserveDaysRX 只许读 subject.<维度>、need0、规则表键与常数。被某条目 overflowTo 指向的是下级条目（不自行驱动）。
+ * @param {{registry: {kindOfLoaded: (id: string) => string | undefined, tables: Map<string, unknown>}, docData: Parameters<typeof rulesViewOf>[0] & {owners?: unknown}, vocab: unknown}} world @returns {CompiledNeeds}
+ */
+export function compileNeeds(world) {
+  const { registry, docData, vocab } = world;
+  const entries = Object(Object(Object(Object(vocab).families)[needFamilyOf(registry)]).entries);
+  const ids = Object.keys(entries).sort();
+  const scope = rxScopeOf({ vocab, docData, rules: rulesViewOf(docData) });
+  const pointed = new Set(ids.map((id) => entries[id][ROW.overflowTo]).filter((t) => t !== null && t !== undefined));
+  const rateOf = (/** @type {unknown} */ d) => Object.keys(RATE_DIMS).find((k) => Reflect.get(RATE_DIMS, k) === d);
+  const rows = ids.map((id) => {
+    const e = Object(entries[id]);
+    const where = id;
+    const status = String(e[ROW.status]);
+    const kind = registry.kindOfLoaded(status);
+    if (kind === undefined) throw new KernelError('E-DIM-REF-MISSING', {}, `${where}.${ROW.status}: ${status} is not a loaded status row`);
+    const srow = Object(Object(registry.tables.get(kind)).rows)[status];
+    const extra = Object.keys(Object(srow)).filter((k) => !NEED_ROW_WHITELIST.includes(k));
+    const sev = Object(Object(srow)[SEVERITY.dim]);
+    if (extra.length > 0 || Object.keys(sev).some((k) => !SEVERITY.keys.includes(k)) || fixedUnits8(Number(sev[SEVERITY.initial])) !== ZERO8) {
+      throw new KernelError(NEED_ERR, {}, `${status}: need rows allow only ${NEED_ROW_WHITELIST.join(', ')} with severity.initial 0 (卷二十一 :658)`);
+    }
+    const rate = rateOf(e[ROW.needDim]);
+    if (rate === undefined) throw new KernelError('E-DIM-REF-MISSING', {}, `${where}.${ROW.needDim}: ${String(e[ROW.needDim])} is not a metabolism rate`);
+    const tree = compileRuleRX(scope, String(e[ROW.reserveDaysRX]), new Map(), `${where}.${ROW.reserveDaysRX}`, 'E-MOD-RX');
+    if (rxNodes(tree).some((n) => n.op === T.rx_op.clock || n.op === T.rx_op.dim || (n.op === T.rx_op.ns && !isRxNs(n.ns)))) {
+      throw new KernelError(NEED_ERR, {}, `${where}.${ROW.reserveDaysRX}: may read only ${Object.values(RX_NS).join(', ')}, rules keys and constants (卷二十一 R21-4.2)`);
+    }
+    const over = e[ROW.overflowTo] === undefined ? null : e[ROW.overflowTo];
+    if (over !== null && !Object.hasOwn(entries, over)) throw new KernelError(NEED_ERR, {}, `${where}.${ROW.overflowTo}: ${String(over)} is not an entry of the same family`);
+    const lethal = sev[SEVERITY.lethal];
+    const reads = Object.freeze(rxNodes(tree).filter((n) => n.op === T.rx_op.ns).map((n) => Object.freeze({
+      ns: String(n.ns), dimension: n.ns === RX_NS.need0 ? null : (Array.isArray(n.arg) ? n.arg : []).join(GRAMMAR_TOKENS.pathSep),
+    })));
+    return Object.freeze({
+      id, status, needDim: String(e[ROW.needDim]), rate, ratio8: fixedUnits8(Number(e[ROW.needRatio])), tree, reads, overflowTo: over === null ? null : String(over),
+      primary: !pointed.has(id), lethal8: lethal === null || lethal === undefined ? null : fixedUnits8(Number(lethal)),
+    });
+  });
+  for (const r of rows) {
+    const seen = new Set([r.id]);
+    for (let at = r.overflowTo; at !== null; at = Object(rows.find((x) => x.id === at)).overflowTo) {
+      if (seen.has(at)) throw new KernelError(NEED_ERR, {}, `${r.id}: overflowTo chain loops at ${at}`);
+      seen.add(at);
+    }
+  }
+  return Object.freeze({ rows: Object.freeze(rows), dims: Object.freeze([...new Set(rows.map((r) => r.needDim))].sort()) });
+}
+
+// ---- 个体索引（主会话 Q7 甲：可重建烘焙层，不进 state 与 saveDigest；按 created 顶层键缓存，created 一变即作废重建）----
+
+/** 个体索引的依赖声明（卷二 :509–:513；装配层收进 engine.inputs）：只依赖 state.created 下的实体记录。 */
+export const NEED_SUBJECTS_DECL = Object.freeze({
+  node: 'needSubjects',
+  own: Object.freeze([Object.freeze([T.state_record.created, GRAMMAR_TOKENS.wildcard])]),
+  uses: Object.freeze([]),
+});
+const NEED_SUBJECTS_MEMO = 'rules/status/need.mjs#needSubjects';
+
+/**
+ * 求值范围（卷二十一 R21-1.10 (a)）的个体索引：运行期建行、表头声明了任一需要条目 needDim 的实体 id，码元序。只由 state 纯函数推出，可随时从空重建（scanNeedSubjects）。
+ * @param {NeedEngine} engine @param {unknown} state @returns {ReadonlyArray<string>}
+ */
+export function needSubjects(engine, state) {
+  return stateMemo(state, engine, [NEED_SUBJECTS_MEMO], () => scanNeedSubjects(engine, state), inputsOf(engine, NEED_SUBJECTS_DECL.node));
+}
+
+/** 个体索引的一次全扫（重建口径；needSubjects 缓存失效时调它）。 @param {NeedEngine} engine @param {unknown} state @returns {ReadonlyArray<string>} */
+export function scanNeedSubjects(engine, state) {
+  const { P } = engine;
+  const pattern = P.created_props(GRAMMAR_TOKENS.wildcard, GRAMMAR_TOKENS.wildcard).pattern;
+  const ids = [...new Set(matchPaths(engine, state, pattern, {}).map(({ keys }) => keys[0]))];
+  const declares = (/** @type {string} */ id) => {
+    const defs = Object(Object(engine.registry.tables.get(kindOfEntity(engine, state, id))).dimensions);
+    return engine.needs.dims.some((d) => Object.hasOwn(defs, d));
+  };
+  return Object.freeze(ids.filter(declares).sort());
+}
+
+// ---- 整拍推进 ----
+
+/** 整拍时长 Δ（日，10⁸ 标度）= tickMinutes ÷ 一日分钟数（R21-1.2；一日分钟数取公共入口 minutesPerDay）。 @param {NeedEngine} engine @returns {bigint} */
+function tickDays8(engine) {
+  const tick = Number(ruleValue(engine.docData, HEALTH.table, HEALTH.tickMinutes));
+  return fixedDivide8(fixedUnits8(tick), fixedUnits8(minutesPerDay(engine)));
+}
+
+/**
+ * 一条需要对主体此刻的三个量（R21-4.1）：D0 = 维度基值 × needRatio，D = 修正后值 × needRatio，R = D0 × reserveDaysRX；D0 ≤ 0 或 R ≤ 0 即不适用（null）。10⁸ 标度。
+ * @param {NeedEngine} engine @param {unknown} state @param {string} id @param {NeedRow} row @param {ReturnType<typeof ratesOf>} rates
+ * @returns {{d0: bigint, d: bigint, r: bigint} | null}
+ */
+function amountsOf(engine, state, id, row, rates) {
+  const fact = Object(Reflect.get(rates, row.rate));
+  if (fact.known !== true) throw new KernelError('E-DIM-UNKNOWN-READ', {}, `${JSON.stringify(id)}: ${row.needDim} unknown`);
+  const d0 = fixedMultiply8(fixedUnits8(Number(fact.base)), row.ratio8);
+  if (d0 <= ZERO8) return null;
+  const d = fixedMultiply8(fixedUnits8(Number(fact.value)), row.ratio8);
+  /** @type {Record<string, unknown>} */
+  const reads = {};
+  for (const { dimension } of row.reads) {
+    if (dimension === null) reads[RX_NS.need0] = fixedToNumber8(d0);
+    else {
+      const f = subjectFactOf(engine, state, id, dimension, rates);
+      if (!f.known) throw new KernelError('E-DIM-UNKNOWN-READ', {}, `${JSON.stringify(id)}: ${RX_NS.subject}.${dimension} unknown`);
+      reads[[RX_NS.subject, dimension].join(GRAMMAR_TOKENS.pathSep)] = f.value;
+    }
+  }
+  const r = fixedMultiply8(d0, fixedUnits8(Number(evaluateRX(row.tree, {}, reads))));
+  return r <= ZERO8 ? null : { d0, d, r };
+}
+
+/** 档号（事件载荷 stage：R21-1.3 所在档下标 + 1，0 = s 为 0 未落任何档）。 @param {number | null} at */
+const stageNo = (at) => (at === null ? 0 : at + 1);
+
+/**
+ * 一个主体在一个整拍边界上的需要结算（R21-1.8 的 ①②④⑤ 四件，③⑥⑦ 无亏空行参与）。
+ * @param {NeedEngine} engine @param {unknown} state @param {unknown} tx @param {string} id @param {number} at @param {bigint} dt8
+ */
+function tickSubject(engine, state, tx, id, at, dt8) {
+  const rows = engine.needs.rows;
+  const rates = ratesOf(engine, state, id);
+  const amounts = new Map(rows.map((row) => [row.id, amountsOf(engine, state, id, row, rates)]));
+  const present = new Set(statusView(engine, state, id).map((s) => s.instance));
+  const verbs = Object(ruleValue(engine.docData, HEALTH.table, HEALTH.verbs));
+  /** @type {Map<string, {s0: bigint | null, s: bigint, row: NeedRow}>} 本拍动过的实例（实例 id = 状态行代号，见文件末注） */
+  const touched = new Map();
+  const ensure = (/** @type {NeedRow} */ row) => {
+    const seen = touched.get(row.id);
+    if (seen !== undefined) return seen;
+    const had = present.has(row.status);
+    if (!had) { addStatus(engine, state, id, row.status, row.status, tx, at); setSeverity(engine, state, id, row.status, ZERO8, tx); }
+    const s0 = had ? severityOf(engine, state, id, row.status) : null;
+    const cell = { s0, s: s0 === null ? ZERO8 : s0, row };
+    touched.set(row.id, cell);
+    return cell;
+  };
+  // 溢出（R21-4.4）：被上限 1 钳掉的 e 按量折到下级条目 m，m 没有实例即从 0 新建（新建原因 overflow），m 也被钳住再向下一级。
+  const pour = (/** @type {NeedRow} */ from, /** @type {bigint} */ e) => {
+    const to = rows.find((x) => x.id === from.overflowTo);
+    const am = to === undefined ? null : amounts.get(to.id);
+    const an = amounts.get(from.id);
+    if (to === undefined || am === null || am === undefined || an === null || an === undefined || e <= ZERO8) return;
+    const cell = ensure(to);
+    settle(cell, cell.s + fixedDivide8(fixedMultiply8(e, an.r), am.r));
+  };
+  const settle = (/** @type {{s: bigint, row: NeedRow}} */ cell, /** @type {bigint} */ raw) => {
+    const cap = cell.row.lethal8 === null ? ONE8() : cell.row.lethal8;
+    cell.s = raw < ZERO8 ? ZERO8 : raw > cap ? cap : raw;
+    if (raw > ONE8()) pour(cell.row, raw - ONE8());
+  };
+  // ① 驱动越阈新建、② 病程律（一级条目 rate = drv =（D − 回补 × D0）÷ R；回补项见文件末注）。
+  for (const row of rows) {
+    const am = amounts.get(row.id);
+    if (!row.primary || am === null || am === undefined) continue;
+    const drv = fixedDivide8(am.d, am.r);
+    if (!present.has(row.status) && drv <= ZERO8) continue;
+    const cell = ensure(row);
+    settle(cell, cell.s + fixedMultiply8(drv, dt8));
+  }
+  // ④ 写回、结案、致死；⑤ 换档事件。
+  /** @type {NeedRow | null} */
+  let fatal = null;
+  for (const { s0, s, row } of touched.values()) {
+    setSeverity(engine, state, id, row.status, s, tx);
+    const st = stageNo(stageOf(engine, state, row.status, s));
+    const prev = s0 === null ? null : stageNo(stageOf(engine, state, row.status, s0));
+    const payload = { subject: id, status: row.status, stage: st, prevStage: prev, at };
+    if (s0 === null) txEmit(tx, { verb: String(verbs.onset), payload, targets: [id] });
+    else if (s === ZERO8) { removeStatus(engine, state, id, row.status, tx); txEmit(tx, { verb: String(verbs.removed), payload: { ...payload, instance: row.status }, targets: [id] }); }
+    else if (st !== prev) txEmit(tx, { verb: String(verbs.stage), payload: { ...payload, instance: row.status }, targets: [id] });
+    if (fatal === null && row.lethal8 !== null && s >= row.lethal8) fatal = row;
+  }
+  if (fatal !== null) die(engine, state, id, { cause: String(ruleValue(engine.docData, HEALTH.table, HEALTH.deathCause)), source: fatal.status }, tx);
+}
+
+/**
+ * 节拍钩子 needTick(engine, state, tx, boundaryMinute)（卷二十一 :293 healthTick 的需要一半）：对个体索引里每个未终止的主体（卷二十一 :300 死者不再写入）结算一拍。
+ * @param {NeedEngine} engine @param {unknown} state @param {unknown} tx @param {number} boundaryMinute
+ */
+export function needTick(engine, state, tx, boundaryMinute) {
+  if (engine.needs.rows.length === 0) return;
+  const dt8 = tickDays8(engine);
+  for (const id of needSubjects(engine, state)) {
+    if (terminated(engine, state, id).ok) continue;
+    tickSubject(engine, state, tx, id, boundaryMinute, dt8);
+  }
+}
+
+/** 节拍钩子登记项（装配层收进 engine.cadenceHooks，handlerRef 与 state-owners systems.healthNeed.cadenceHook.handler 一致）。 */
+export const NEED_TICK_HOOK = registerCadenceHook('rules/status/need.mjs#needTick', needTick);
+
+// 注：① 实例 id 取状态行代号（卷二十一 :233 要的是出现事件的事件 id，事件 id 未建；同一主体同一亏空行至多一个作数实例，R21-1.10，同 death.mjs 终止类实例的取法），
+//     出现分钟另写实例 onset 字段；② 回补项 needRecover_x[n] × D0（R21-4.3）未读：person.needRecover 的基值（卷二十一 §2.3）与唯一的写入来源睡眠行档修正（:458）
+//     都归 S2-S，本卡读它会读出未知；两处都记进 docs/卡档案/feat-s2-n1/开发.md 偏离。

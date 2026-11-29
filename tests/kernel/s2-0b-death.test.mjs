@@ -166,7 +166,7 @@ test('幂等与拒写：再 destroy 如实拒（E-TERM-RESIDUE），die 无操�
   assert.equal(events(w, 'verb_entity_terminated').length, n);
 });
 
-test('不可终止种类与未登记发起方：对尸体物品 destroy 整笔拒（E-TERM-RESIDUE）；对组织（可终止、无发起方）拒 E-ACT-WRITER-NOT-READY', () => {
+test('不可终止种类与发起方：对尸体物品 destroy 整笔拒（E-TERM-RESIDUE）；对组织（可终止、已登发起方 dissolveByDestroy，卷八:503）destroy 受理并留终止标记', () => {
   const raw = worldWithTemplates();
   const w = mount(raw);
   const id = born(w, CHICKEN, 1.6, 0);
@@ -180,8 +180,10 @@ test('不可终止种类与未登记发起方：对尸体物品 destroy 整笔�
   assert.equal(w.submitProposal({ effects: [{ op: 'create', kind: 'org', template: orgTpl, facts: {} }] }).ok, true);
   const org = Object.keys(w.state.created).filter((k) => w.state.created[k].template === orgTpl).pop();
   const snapOrg = canonical(w.state);
-  assert.equal(w.submitProposal({ effects: [{ op: 'destroy', entity: org }] }).code, 'E-ACT-WRITER-NOT-READY');
-  assert.equal(canonical(w.state), snapOrg);
+  // 修改轮二：组织类按卷八:503 登了发起方（rules/polity/org.mjs dissolveByDestroy），不再拒 E-ACT-WRITER-NOT-READY。
+  assert.equal(w.submitProposal({ effects: [{ op: 'destroy', entity: org }] }).ok, true, '组织经登记的发起方受理 destroy');
+  assert.notEqual(readPath(w.state, w.engine.P.terminated(org)), undefined, '组织应留终止标记（卷二 §2.6 第 2 步）');
+  assert.notEqual(canonical(w.state), snapOrg);
 });
 
 test('复演一致：建鸡 → 宰杀 → 推进 60 分钟后存槽，读档复演 saveDigest 与终止标记、尸体、事件逐位相同', () => {

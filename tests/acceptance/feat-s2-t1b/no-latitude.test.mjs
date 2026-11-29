@@ -9,10 +9,10 @@ after(S.cleanup);
 const LATITUDE_KEYS = ['latitudeOriginDeg', 'metersPerDegreeNorth'];
 
 test('4. 不读纬度：副本里把 astro 的两个纬度键改成任意值（取南纬），各时刻的季节与节气与真仓库逐项相同，且都按数据算出', async () => {
-  const real = await S.startAt(0);
+  const real = await S.startAtZero(0);
   const cell = S.cellOfIn(S.PLACE_ROWS, real.lodge);
   const spec = S.specOf(S.PLACE_ROWS, cell);
-  const fx = S.copyFixture();
+  const fx = await S.zeroFixture();
   S.editJson(fx, S.ASTRO_PATH, (doc) => {
     for (const row of doc.rows) {
       if (!LATITUDE_KEYS.includes(row.key)) continue;

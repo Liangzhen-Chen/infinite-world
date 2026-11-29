@@ -13,6 +13,24 @@ const RX_MAX_DEPTH = 'rxMaxDepth';
 /** @typedef {Readonly<{vocabIndex: Map<string, {family: string, prefix: string}>, ns: unknown[], maxDepth: number, rules: unknown}>} RxScope */
 
 /**
+ * 规则表读视图（RX 数据档 rules.<代号>.<键> 写法，卷二 §2.9 勘误 1118k31）：每个登记代号、每个登记键一个惰性取值，取值经 ruleValue 按登记声明核。
+ * 原在 rules/act/catalog.mjs，S2-N1 需要条目的 reserveDaysRX 也读规则表键，移到编译环境这一处共用。
+ * @param {Parameters<typeof ruleValue>[0]} docData 世界数据副本 @returns {Record<string, Record<string, unknown>>}
+ */
+export function rulesViewOf(docData) {
+  /** @type {Record<string, Record<string, unknown>>} */
+  const view = {};
+  for (const row of docData.registryRows) {
+    /** @type {Record<string, unknown>} */
+    const table = {};
+    const type = Object(row).type;
+    for (const k of Object.keys(type !== null && typeof type === 'object' && !Array.isArray(type) ? type : {})) Object.defineProperty(table, k, { enumerable: true, get: () => ruleValue(docData, row.code, k) });
+    Object.defineProperty(view, row.code, { enumerable: true, get: () => table });
+  }
+  return view;
+}
+
+/**
  * rxScopeOf：拼一次作用域（调用方编多条时复用）。vocab 是词表原文 {families}；docData 是世界数据副本（读 owners.rxNamespaces 与 kernelConstants）；rules 是规则表读视图，可缺。
  * @param {{vocab: unknown, docData: Parameters<typeof ruleValue>[0] & {owners?: unknown}, rules?: unknown}} world @returns {RxScope}
  */

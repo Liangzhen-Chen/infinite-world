@@ -49,6 +49,14 @@
    "basis": "general 取 purpose_general（公库缺省分区，trackOutflow 假，卷八 :1371），escrow 取 purpose_escrow（卷六 §4.17.1 :1031）；规则层不出现分区代号字面量，开局组织阶段读 general 作新建组织行的 treasury（worldgen.mjs polityInputs）"
   },
   {
+   "key": "rolesVerbs",
+   "value": {"dissolve": "verb_dissolve"},
+   "file": "server-plugin/rules/polity/org.mjs",
+   "grade": "designed",
+   "source": "卷八 §2.6 :330（polity.roles.verbs 的 dissolve 一项）、:399（解散动词行表 B：kindOnly 真、payload {}、只作 dissolveOrg 传给终止原语的 cause）、§3.3 :557（组织终止的原因代号取 rules.polity.roles.verbs.dissolve）、§4.1 :503（dissolveOrg）",
+   "basis": "动词代号卷文未找到（卷八全卷不写 verb_ 代号），按 verb 族现有命名（verb_conquer、verb_usurp 同族 kindOnly 行）自拟 verb_dissolve，表 B 各栏照卷八 :399 原文（ALIVE-1B，主会话13 11-29 认可）。键名取驼峰 rolesVerbs 同 rolesKinds、rolesPurposes 先例；该 struct 其余 11 项（vacate、usurp、conquer、grant、drift、governorChanged、officeSeated、officeVacated、warDeclared、warStaged、warEnded）没有读者，随各自读者卡加。读者是 rules/polity/org.mjs#dissolveByDestroy"
+  },
+  {
    "key": "unbuilt",
    "value": ["genOpenTiers", "genRealmRows", "settleDemoteDays", "settleReopenDays"],
    "file": "server-plugin/kernel/gen/polity.mjs",

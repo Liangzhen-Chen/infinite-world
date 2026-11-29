@@ -9,7 +9,7 @@ import { dimOrNull } from '../../kernel/dimensions.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
 import { handlesOp } from '../../kernel/transaction.mjs';
 import { ruleValue } from '../load/registry.mjs';
-import { rxScopeOf, compileRuleRX } from '../load/rx-compile.mjs';
+import { rxScopeOf, rulesViewOf, compileRuleRX } from '../load/rx-compile.mjs';
 import { openPlacesOf, placeOpen } from '../gen/worldgen-writeback.mjs';
 import { circlesOf } from '../travel/circle.mjs';
 import { governorOf } from '../polity/govern.mjs';
@@ -72,20 +72,6 @@ const isEmpty = (v) => v === null || (Array.isArray(v) && v.length === 0) || (is
 const rowErr = (id, why) => new KernelError('E-ACT-ROW', {}, `action ${id}: ${why}`);
 // 求值缺读数（rx.mjs 的缺读数错误带 key）：与别的求值失败区分。
 const missingKey = (e) => (e !== null && typeof e === 'object' && typeof e.key === 'string' ? e.key : undefined);
-
-/**
- * 规则表读视图（RX 数据档 rules.<代号>.<键> 写法，卷二 §2.9 勘误 1118k31）：每个登记代号、每个登记键一个惰性取值，取值经 ruleValue 按登记声明核。
- * @param docData 世界数据副本 @returns {Record<string, Record<string, unknown>>}
- */
-function rulesView(docData) {
-  const view = {};
-  for (const row of docData.registryRows) {
-    const table = {};
-    for (const k of Object.keys(isObj(row.type) ? row.type : {})) Object.defineProperty(table, k, { enumerable: true, get: () => ruleValue(docData, row.code, k) });
-    Object.defineProperty(view, row.code, { enumerable: true, get: () => table });
-  }
-  return view;
-}
 
 /**
  * 槽位种类处理表（卷二 §1.9 slot_kind；本阶段 code、number 两种，text 未实现即不在表内，加载即拒）。每种三件事：
@@ -171,7 +157,7 @@ export function loadActions(world) {
   const families = isObj(vocab) && isObj(vocab.families) ? vocab.families : {};
   const entriesOf = (fam) => (isObj(families[fam]) && isObj(families[fam].entries) ? families[fam].entries : {});
   // RX 编译走规则层共用入口 rules/load/rx-compile.mjs（内部经公共部件 checkValue 的 rx 类型）；作用域 rules 供数据档读规则表值。
-  const scope = rxScopeOf({ vocab, docData, rules: rulesView(docData) });
+  const scope = rxScopeOf({ vocab, docData, rules: rulesViewOf(docData) });
   const compile = (text, dims, code, where) => compileRuleRX(scope, text, dims, where, code);
   const dimsOf = (kind) => {
     const doc = registry.tables.get(kind);

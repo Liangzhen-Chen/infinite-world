@@ -4,3 +4,5 @@ tests/kernel/s1-2a-opening.test.mjs
 tests/acceptance/chore-fix-0c/timing.test.mjs
 tests/acceptance/feat-s1-2a/opening-bake.test.mjs
 tests/acceptance/feat-s1-4/host-route.test.mjs
+tests/kernel/alive-1b-advance-perf.test.mjs
+tests/acceptance/feat-alive-1b/perf-754.test.mjs

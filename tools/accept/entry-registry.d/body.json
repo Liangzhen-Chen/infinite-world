@@ -23,6 +23,18 @@
     "bodyView"
    ],
    "rules": []
-  }
+  },
+  {"name": "relativeAgesOf", "file": "rules/body/body.mjs", "vol": null, "sec": null, "kind": "read", "needs": ["relativeAgesFrom"], "rules": []},
+  {"name": "relativeAgesFrom", "file": "rules/body/body.mjs", "vol": null, "sec": null, "kind": "read", "needs": ["dim", "modifiedWith", "unitSi", "fixedUnits", "fixedScale", "KernelError"], "rules": []},
+  {"name": "stageRowFrom", "file": "rules/body/body.mjs", "vol": null, "sec": null, "kind": "read", "needs": ["ruleValue", "fixedUnits", "KernelError"], "rules": []},
+  {"name": "individualMassKg", "file": "rules/body/body.mjs", "vol": null, "sec": null, "kind": "read", "needs": ["dim", "modifiedWith", "fixedCurveAt", "unitSi", "fixedUnits", "fixedMultiply", "fixedToNumber"], "rules": []},
+  {"name": "metabolismOf", "file": "rules/body/metabolism.mjs", "vol": null, "sec": null, "kind": "read", "needs": ["ratesOf"], "rules": []},
+  {"name": "ratesOf", "file": "rules/body/metabolism.mjs", "vol": null, "sec": null, "kind": "read", "needs": ["individualMassKg", "relativeAgesFrom", "stageRowFrom", "dim", "modifiedWith", "fixedCurveAt", "ruleValue", "fixedUnits", "fixedMultiply", "fixedAdd", "fixedToNumber", "fixedScale", "KernelError"], "rules": []},
+  {"name": "subjectFactOf", "file": "rules/body/metabolism.mjs", "vol": null, "sec": null, "kind": "read", "needs": ["individualMassKg"], "rules": []},
+  {"name": "lifeStageRowOf", "file": "rules/body/body.mjs", "vol": null, "sec": null, "kind": "read", "needs": ["relativeAgesOf", "stageRowFrom"], "rules": []},
+  {"name": "curvePoints", "file": "rules/body/body.mjs", "vol": null, "sec": null, "kind": "part", "needs": ["lookupCurve", "fixedUnits"], "rules": []},
+  {"name": "compileLife", "file": "rules/body/body.mjs", "vol": null, "sec": null, "kind": "part", "needs": ["curvePoints", "ruleValue", "fixedUnits"], "rules": []},
+  {"name": "compileMetabolism", "file": "rules/body/metabolism.mjs", "vol": null, "sec": null, "kind": "part", "needs": ["curvePoints", "ruleValue"], "rules": []},
+  {"name": "fixedCurveAt", "file": "kernel/det-math.mjs", "vol": null, "sec": null, "kind": "kernel", "needs": [], "rules": []}
  ]
 }

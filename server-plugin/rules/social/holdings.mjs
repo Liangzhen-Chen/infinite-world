@@ -13,11 +13,25 @@ import { clone } from '../../kernel/bytes.mjs';
 import { dim } from '../../kernel/dimensions.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
-import { registerTerminationCleanup } from '../lifecycle/terminate.mjs';
+import { registerTerminationCleanup, destroyEntity } from '../lifecycle/terminate.mjs';
+import { successionOrderOf } from './succession.mjs';
 
 // 规则表登记代号与键（world/rules/registry.json social）。
 export const SOCIAL = 'social';
-export const RULE = Object.freeze({ endKinds: 'endKinds', edgePrefix: 'edgePrefix', events: 'events', primitiveOps: 'primitiveOps' });
+export const RULE = Object.freeze({ endKinds: 'endKinds', edgePrefix: 'edgePrefix', events: 'events', primitiveOps: 'primitiveOps', successionRows: 'successionRows' });
+// rules.social.successionRows 每行的字段：候补集取同一标的上哪种边的持有者（卷十八 R18-2.8 最小版，S2-N1 Q9 甲）。
+const SUCC = Object.freeze({ candidateKind: 'candidateKind', onEmpty: 'onEmpty' });
+// 候补为空时的处置（successionRows 行 onEmpty 的取值 → 函数；按值查表，表外即 E-DIM-STRUCT-FIELD，代码不按种类分支）：
+// close 只关该边（R18-1.8 尾句）；terminateSubject 关边后经 destroy 原语终止标的（卷十八 R18-2.8 :711『无合格成员则家户终止（清算式）』，
+// 终止按标的所属类别行 termination 与各域终止清理走，组织经卷八 :503 dissolveOrg；ALIVE-1B，主会话13 11-29 定甲）。
+/** @type {Record<string, (engine: SocialEngine, state: SocialState, edge: Edge, tx: unknown) => void>} */
+const BY_EMPTY = {
+  close: (engine, state, edge, tx) => { closeHolding(engine, state, edge.id, tx); },
+  terminateSubject: (engine, state, edge, tx) => {
+    closeHolding(engine, state, edge.id, tx);
+    destroyEntity(state, edge.subject, tx);
+  },
+};
 // 持有种类所在词表族（卷十八 §2.6）。
 export const KIND_FAMILY = 'holding_kind';
 // 种类行里本写者读的字段（卷十八 §2.6、§4.1.1）；holding-check.mjs 据此核 E-HK-ROW-FIELDS。
@@ -43,12 +57,12 @@ const UNBUILT = Object.freeze({
   admission: '准入入口卡（卷十八 R18-1.13 admission）',
   endKind: '端类型所指实体表的建表卡（rules.social.endKinds 未映射该端类型）',
   triple: '三元定位卡（uniqueTriple 为真的种类才许按三元关边，卷十八 R18-1.13 ②）',
+  succeed: '卷十八候补顺序卡（该种类没有 rules.social.successionRows 行，或 succeedBy 来源没有登记顺序提供入口，R18-1.8）',
 });
 // 协议甲处置「不动」（卷十八 R18-1.2：持有者终止时不得取它，holding-check.mjs 核）。
 export const STAY = 'ho_stay';
 // 协议甲处置格里本卡未建的取值（S2-H 主会话 Q9 甲：走到才拒）。
 const UNBUILT_DISPOSITION = Object.freeze({
-  ho_succeed: '卷十八候补顺序卡（succeedBy 顺序提供入口，R18-1.8）',
   ho_vacate: '卷八职位卡（空出职位）',
   ho_revert: '卷十八授予者卡（回到授予者，R18-1.2）',
   ho_retain_disputed: '卷八b 实控与主张卡（保留实控并立主张）',
@@ -363,7 +377,7 @@ export function transferHolding(engine, state, edgeId, newHolder, tx) {
   return edge.id;
 }
 
-// 协议甲处置格的取值（卷十八 R18-1.2）：本卡建关闭、转入承接实体、不动三种；其余走未建数据门（UNBUILT_DISPOSITION），表外即 E-HK-PROTOCOL。
+// 协议甲处置格的取值（卷十八 R18-1.2）：已建关闭、转入承接实体、按候补顺序移交（S2-N1）、不动四种；其余走未建数据门（UNBUILT_DISPOSITION），表外即 E-HK-PROTOCOL。
 /** @type {Record<string, (engine: SocialEngine, state: SocialState, edge: Edge, successor: string | null, tx: unknown) => void>} */
 const BY_DISPOSITION = {
   ho_close: (engine, state, edge, successor, tx) => { closeHolding(engine, state, edge.id, tx); },
@@ -372,8 +386,31 @@ const BY_DISPOSITION = {
     if (successor === null) closeHolding(engine, state, edge.id, tx);
     else transferHolding(engine, state, edge.id, successor, tx);
   },
+  // 按候补顺序移交（卷十八 R18-1.8、R18-2.8 最小版）：候补取首位即转交，候补为空即关闭（R18-1.8 尾句）。
+  // 候补为空按数据行 onEmpty 处置（BY_EMPTY）。
+  ho_succeed: (engine, state, edge, successor, tx) => {
+    const { heir, onEmpty } = successorOf(engine, state, edge);
+    if (heir !== null) { transferHolding(engine, state, edge.id, heir, tx); return; }
+    if (!Object.hasOwn(BY_EMPTY, onEmpty)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `rules.${SOCIAL}.${RULE.successionRows}.${edge.kind}.${SUCC.onEmpty}: ${JSON.stringify(onEmpty)} has no rule`);
+    BY_EMPTY[onEmpty](engine, state, edge, tx);
+  },
   [STAY]: () => {},
 };
+
+/**
+ * 候补首位（卷十八 R18-1.8、R18-2.8 最小版，S2-N1 Q9 甲）：候补集 = 同一标的上 rules.social.successionRows[种类].candidateKind 边的现役持有者（去掉原持有者；
+ * 已终止者的边在其终止清理时已关，现役持有者即在世者），按种类行 succeedBy 来源登记的提供入口排序取首位；空即 null。
+ * 亲属史实记录未建，headBy 亲属线筛不了，取全体（已知偏离，见卷十八 R18-2.8 勘误）。种类无数据行或来源无提供入口即未建数据门。另带该行 onEmpty（候补为空时的处置代号）。
+ * @param {SocialEngine} engine @param {SocialState} state @param {Edge} edge @returns {{heir: string | null, onEmpty: string}}
+ */
+function successorOf(engine, state, edge) {
+  const row = new Map(Object.entries(Object(rule(engine, RULE.successionRows)))).get(edge.kind);
+  const order = successionOrderOf(engine, kindRow(engine, edge.kind)[ROW.succeedBy]);
+  if (row === undefined || order === undefined) throw notReady(`${edge.kind}: ho_succeed`, UNBUILT.succeed);
+  const cands = [...new Set(holdersOf(engine, state, edge.subject, String(Object(row)[SUCC.candidateKind])).map((e) => e.holder))].filter((h) => h !== edge.holder);
+  const [first = null] = order(engine, state, cands);
+  return { heir: first, onEmpty: String(Object(row)[SUCC.onEmpty]) };
+}
 
 /**
  * 按种类行协议甲的一格处置一条边。格为空即 E-HK-PROTOCOL（该种类没有这条路）。

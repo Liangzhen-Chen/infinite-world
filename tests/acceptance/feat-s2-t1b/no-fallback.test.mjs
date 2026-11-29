@@ -7,9 +7,9 @@ import * as S from './support.mjs';
 after(S.cleanup);
 
 test('6. 不兜底：副本里删去本单元的 termScheme，各时刻 now.solarTerm 为 null 且 gaps 非空；季节仍按本单元方案读出', async () => {
-  const real = await S.startAt(0);
+  const real = await S.startAtZero(0);
   const cell = S.cellOfIn(S.PLACE_ROWS, real.lodge);
-  const fx = S.copyFixture();
+  const fx = await S.zeroFixture();
   S.editJson(fx, S.PLACE_PATH, (doc) => { delete doc.rows[cell].termScheme; });
   const copy = await S.bootFixture(fx);
   const { avatar } = await S.chooseOn(copy.world, copy.saveRoot, 0);

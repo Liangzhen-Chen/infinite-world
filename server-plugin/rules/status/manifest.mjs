@@ -1,0 +1,12 @@
+// status 域的装配登记（S2-SH 草案 §3；S2-N1）：本域交给装配层的修正来源与节拍钩子，经 rules/load/domains.mjs 收齐。
+// 修正来源由 index.mjs#capsOf 从 DOMAINS 收齐交 mountKernel（caps.modifierSources），节拍钩子由 mount.mjs 收齐装成 engine.cadenceHooks。
+import { statusStageModifiers } from './stage-mods.mjs';
+import { NEED_TICK_HOOK } from './need.mjs';
+
+export const STATUS_MANIFEST = Object.freeze({
+  domain: 'status',
+  // 状态档修正来源（卷二十一 R21-1.3：档的修正经求值管线，是状态影响身体与行为的唯一途径）。
+  modifierSources: Object.freeze([statusStageModifiers]),
+  // 身体需要的整拍推进（卷二十一 :293 healthTick 的需要一半）。
+  cadenceHooks: Object.freeze([NEED_TICK_HOOK]),
+});

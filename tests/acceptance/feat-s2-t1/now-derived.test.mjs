@@ -38,9 +38,9 @@ test('1c. saveDigest 只随既有状态变：中间只读 view 不改摘要；�
 });
 
 test('2a. 读取时刻无关（:671 不变量⑤）：一次推进 100 天，与一天一天推进 100 次到同一分钟，now 与 state 逐位相同', async () => {
-  const A = await S.startAt(0);
+  const A = await S.startAtZero(0);
   await S.advanceBy(A.world, 100 * S.MINUTES_PER_DAY);
-  const B = await S.startAt(0);
+  const B = await S.startAtZero(0);
   for (let i = 0; i < 100; i += 1) await S.advanceBy(B.world, S.MINUTES_PER_DAY);
   assert.equal(B.world.state.clock.minute, A.world.state.clock.minute, '前提：两局时钟相同');
   assert.equal(S.canon(S.nowOf(B.world, B.avatar)), S.canon(S.nowOf(A.world, A.avatar)), '同一分钟的 now 应相同');
@@ -48,9 +48,9 @@ test('2a. 读取时刻无关（:671 不变量⑤）：一次推进 100 天，与
 });
 
 test('2b. 沿途每天 view 一次的一局，与不 view 的一局，终点 now 与 state 相同（读的时刻不影响后续读数）', async () => {
-  const A = await S.startAt(0);
+  const A = await S.startAtZero(0);
   await S.advanceBy(A.world, 60 * S.MINUTES_PER_DAY);
-  const D = await S.startAt(0);
+  const D = await S.startAtZero(0);
   for (let i = 0; i < 60; i += 1) {
     S.nowOf(D.world, D.avatar);
     await S.advanceBy(D.world, S.MINUTES_PER_DAY);

@@ -12,7 +12,7 @@
  "systems": {
   "endow": {"instantiate": {"kinds": ["person"], "handler": "rules/economy/endow.mjs#endowFromOrigin", "sortKey": 1}},
   "ledger": {"primitiveWriter": {"ops": ["transfer"], "handler": "rules/economy/ledger.mjs#transferWriter"}},
-  "ledgerTerminate": {"terminationCleanup": {"kinds": ["person"], "handler": "rules/economy/ledger.mjs#settleAccountsOnTerminate", "sortKey": 2}}
+  "ledgerTerminate": {"terminationCleanup": {"kinds": ["org", "person"], "handler": "rules/economy/ledger.mjs#settleAccountsOnTerminate", "sortKey": 2}}
  },
  "pathTypes": {
   "accounts.*": "struct:holderAccounts",
