@@ -4,7 +4,7 @@
 // 承担组内没有任何适用条目时，物品在这一维不适用。口径、承担组、固相标记全在数据；不认任何物品、材料或维度代号。换聚合实现只改本文件。
 import { KernelError } from '../../kernel/errors.mjs';
 import { T } from '../../kernel/handles.mjs';
-import { dim } from '../../kernel/dimensions.mjs';
+import { dimOrNull } from '../../kernel/dimensions.mjs';
 import { fixedUnits, fixedMultiply, fixedAdd, fixedToNumber } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { tableOf } from '../body/body-plan.mjs';
@@ -44,12 +44,8 @@ function headerAny(engine, kind, dimension) {
  * @param {Engine} engine @param {object} state @param {string} kind @param {string} id @param {string} dimension @returns {ReadState}
  */
 export function readApplicable(engine, state, kind, id, dimension) {
-  try {
-    const v = dim(engine, state, kind, id, dimension).value;
-    return v === null ? { state: 'na' } : { state: 'known', value: v };
-  } catch (e) {
-    if (!(e instanceof KernelError && e.code === UNKNOWN_READ)) throw e;
-  }
+  const fact = dimOrNull(engine, state, kind, id, dimension);
+  if (fact !== null) return fact.value === null ? { state: 'na' } : { state: 'known', value: fact.value };
   const req = headerAny(engine, kind, dimension).required;
   if (req === REQUIRED.always) return { state: 'unknown' };
   if (req === REQUIRED.never || req === undefined) return { state: 'na' };

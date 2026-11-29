@@ -105,7 +105,8 @@ test('拒写：终止后对该实体的写入一律 E-TERM-RESIDUE，整笔回�
   const id = createOrg(w);
   assert.equal(tx(w, (t) => terminate(w.state, id, CAUSE, null, t)).ok, true);
   const before = canonical(w.state);
-  const p = w.submitProposal({ effects: [{ op: 'fact.set', entity: id, field: 'supplyDays', value: 1 }] });
+  // FIX-0B 前提变更：supplyDays 表头 modifiable:false，fact.set 现先因不可改被拒（E-EFF-PARAM）；本条验终止拒写，fact.set 改写表头可改的 domainLimit。
+  const p = w.submitProposal({ effects: [{ op: 'fact.set', entity: id, field: 'domainLimit', value: 1 }] });
   assert.deepEqual([p.ok, p.code], [false, 'E-TERM-RESIDUE']);
   assert.equal(tx(w, (t) => setEntityProp(w.state, id, 'supplyDays', 1, t)).code, 'E-TERM-RESIDUE');
   assert.equal(tx(w, (t) => addStatus(w.engine, w.state, id, 'inst_1', TERMINAL_STATUS, t)).code, 'E-TERM-RESIDUE');

@@ -98,11 +98,28 @@ export function siteOf(engine, state, placeId) {
  * @param {GenEngine} engine @param {object} state @param {string} unitId @returns {string[]}
  */
 export function sitesOf(engine, state, unitId) {
-  const out = new Set();
+  return sitesIn(engine, state, unitId, seatsByUnit(engine, state));
+}
+
+/**
+ * 聚落组织驻地按所在单元分组（一次过全部聚落组织；FIX-0C：落位时各单元共用这一份，不再每个单元各扫一遍全世界）。
+ * @param {GenEngine} engine @param {object} state @returns {Map<string | null, string[]>}
+ */
+function seatsByUnit(engine, state) {
+  /** @type {Map<string | null, string[]>} */
+  const out = new Map();
   for (const org of settlementOrgsOf(engine, state)) {
     const seat = String(dim(engine, state, ORG_KIND, org, SEAT).value);
-    if (unitOfPlace(engine, state, seat) === unitId) out.add(seat);
+    const unit = unitOfPlace(engine, state, seat);
+    const l = out.get(unit);
+    if (l) l.push(seat); else out.set(unit, [seat]);
   }
+  return out;
+}
+
+/** sitesOf 的本体：seats 是 seatsByUnit 的分组。 @param {GenEngine} engine @param {object} state @param {string} unitId @param {ReadonlyMap<string | null, readonly string[]>} seats @returns {string[]} */
+function sitesIn(engine, state, unitId, seats) {
+  const out = new Set(seats.get(unitId) || []);
   for (const id of engine.bake.residents.byUnit.get(unitId) || []) out.add(siteOf(engine, state, String(engine.bake.residents.homeOf.get(id))));
   return [...out].sort(cmp);
 }
@@ -116,8 +133,12 @@ export function sitesOf(engine, state, unitId) {
 export function onPlaced(engine, state, subjectId, tx) {
   if (!controlledByPlayer(engine, state, subjectId)) return;
   const stages = expandStages(engine);
+  const seats = seatsByUnit(engine, state);
   for (const unit of individualUnits(engine, state)) {
-    for (const site of sitesOf(engine, state, unit)) {
+    for (const site of sitesIn(engine, state, unit, seats)) {
+      // 已物化早退：全部 expand 阶段都已在 genDone 里即无事可做（requireMaterialized 对已做阶段本就直接返回）。
+      const done = materialized(engine, state, site);
+      if (stages.every((st) => done.includes(st))) continue;
       for (const stage of stages) requireMaterialized(engine, state, site, stage, tx);
     }
   }

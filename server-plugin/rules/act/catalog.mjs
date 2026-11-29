@@ -5,12 +5,12 @@
 
 import { KernelError } from '../../kernel/errors.mjs';
 import { evaluateRX } from '../../kernel/rx.mjs';
-import { dim } from '../../kernel/dimensions.mjs';
+import { dimOrNull } from '../../kernel/dimensions.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
 import { handlesOp } from '../../kernel/transaction.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { rxScopeOf, compileRuleRX } from '../load/rx-compile.mjs';
-import { openPlacesOf } from '../gen/worldgen-writeback.mjs';
+import { openPlacesOf, placeOpen } from '../gen/worldgen-writeback.mjs';
 import { circlesOf } from '../travel/circle.mjs';
 import { governorOf } from '../polity/govern.mjs';
 import { controlledByPlayer, controlledEntities } from '../social/control.mjs';
@@ -66,7 +66,6 @@ const slotDependent = (/** @type {string} */ key) => SLOT_DEPENDENT.some((ns) =>
 const ACCESS_DIM = 'accessClass';
 const NEEDS_GRANT = 'needsGrant';
 const POS_DIM = 'pos';
-const UNKNOWN_READ = 'E-DIM-UNKNOWN-READ';
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isEmpty = (v) => v === null || (Array.isArray(v) && v.length === 0) || (isObj(v) && Object.keys(v).length === 0);
@@ -301,13 +300,8 @@ function catalogOf(engine) {
 function originOf(engine, state, id) {
   const kind = engine.registry.kindOfLoaded(id);
   if (kind === undefined) return null;
-  try {
-    const v = dim(engine, state, kind, id, ORIGIN_DIM).value;
-    return typeof v === 'string' ? v : null;
-  } catch (e) {
-    if (e instanceof KernelError && (e.code === UNKNOWN_READ)) return null;
-    throw e;
-  }
+  const v = dimOrNull(engine, state, kind, id, ORIGIN_DIM)?.value;
+  return typeof v === 'string' ? v : null;
 }
 
 /**
@@ -359,13 +353,10 @@ export function nsReadsFor(engine, state, at) {
 function lodgeable(engine, state, id) {
   const { placeTree, footprints } = engine.bake;
   if (!placeTree.parentOf.has(id) || footprints.cellsOf(id).length === 0) return false;
-  const open = new Set(openPlacesOf(engine, state));
-  if (!placeTree.ancestorsOf(id).some((/** @type {string} */ p) => open.has(p))) return false;
-  let access;
-  try { access = dim(engine, state, placeTree.kind, id, ACCESS_DIM).value; } catch (e) {
-    if (e instanceof KernelError && e.code === UNKNOWN_READ) return true;
-    throw e;
-  }
+  if (!placeTree.ancestorsOf(id).some((/** @type {string} */ p) => placeOpen(engine, state, p))) return false;
+  const fact = dimOrNull(engine, state, placeTree.kind, id, ACCESS_DIM);
+  if (fact === null) return true;
+  const access = fact.value;
   const fam = Object(Object(engine.registry.tables.get(placeTree.kind).dimensions)[ACCESS_DIM]).vocab;
   return Object(Object(Object(engine.vocab.families[fam]).entries)[access])[NEEDS_GRANT] !== true;
 }
@@ -376,11 +367,9 @@ function lodgeable(engine, state, id) {
  * @param {string} subject @returns {Readonly<{place: string, chain: readonly string[], circle?: Readonly<{holder: string, host: string, tier: unknown}>}> | null}
  */
 function hereOf(engine, state, subject) {
-  let pos;
-  try { pos = dim(engine, state, kindOfEntity(engine, state, subject), subject, POS_DIM).value; } catch (e) {
-    if (e instanceof KernelError && e.code === UNKNOWN_READ) return null;
-    throw e;
-  }
+  const fact = dimOrNull(engine, state, kindOfEntity(engine, state, subject), subject, POS_DIM);
+  if (fact === null) return null;
+  const pos = fact.value;
   const chain = placeChainOf(engine, state, pos);
   if (chain.length === 0) return null;
   // 此处所属聚落（here.place 的统治组织，governorOf）持有现役法阵时带 circle；判定只调 governorOf、circlesOf（主会话审 diff 必须改 2）。
@@ -402,10 +391,9 @@ function passes(engine, state, slot, id, actor, chosen) {
         if (key === undefined) throw e;
         if (chosen === undefined && slotDependent(key)) return true;
         if (Object.hasOwn(bound, key) || !f.dims.has(key)) return false;
-        try { bound[key] = dim(engine, state, slot.table, id, key).value; } catch (d) {
-          if (d instanceof KernelError && d.code === UNKNOWN_READ) return false;
-          throw d;
-        }
+        const fact = dimOrNull(engine, state, slot.table, id, key);
+        if (fact === null) return false;
+        bound[key] = fact.value;
       }
     }
   });

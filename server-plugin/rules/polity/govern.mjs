@@ -3,7 +3,7 @@
 // 边的读写只经 rules/social/holdings.mjs 的 openHolding、holdersOf；排他（一处至多一条现役统治边）由种类行 exclusive 在 openHolding 里判，本文件不另判。
 // 换统治边的实现只改本文件；聚落组织的判据（orgkind 条目 settlement 为真）只在 settlementOrgsOf 一处。
 import { KernelError } from '../../kernel/errors.mjs';
-import { dim } from '../../kernel/dimensions.mjs';
+import { dim, dimOrNull } from '../../kernel/dimensions.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { openHolding, holdersOf } from '../social/holdings.mjs';
 import { vocabEntry } from '../economy/ledger.mjs';
@@ -21,7 +21,6 @@ const DIM = Object.freeze({ orgKind: 'orgKind', seat: 'seat', originSite: 'origi
 const ORGKIND_FAMILY = 'orgkind';
 const SETTLEMENT_FIELD = 'settlement';
 const VERB_FAMILY = 'verb';
-const UNKNOWN_READ = 'E-DIM-UNKNOWN-READ';
 // 未建去处（未建数据门：拒收并写明等哪张卡）。
 const UNBUILT_ELIGIBILITY = '卷八 holdingAllowed 持有资格卡（R8-5.3：和平取得的原因须核资格）';
 
@@ -83,13 +82,8 @@ export function setGovernor(engine, state, placeId, orgId, causeHandle, tx) {
  * @param {PolityEngine} engine @param {object} state @param {string} placeId @returns {string | null}
  */
 function originSiteOf(engine, state, placeId) {
-  try {
-    const v = dim(engine, state, engine.bake.placeTree.kind, placeId, DIM.originSite).value;
-    return typeof v === 'string' ? v : null;
-  } catch (e) {
-    if (e instanceof KernelError && e.code === UNKNOWN_READ) return null;
-    throw e;
-  }
+  const v = dimOrNull(engine, state, engine.bake.placeTree.kind, placeId, DIM.originSite)?.value;
+  return typeof v === 'string' ? v : null;
 }
 
 /**

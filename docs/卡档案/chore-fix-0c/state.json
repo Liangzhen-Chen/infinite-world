@@ -1,0 +1,71 @@
+{
+  "card": "chore-fix-0c",
+  "phase": "pr",
+  "updatedAt": "2026-11-29T05:05:00.000Z",
+  "branches": {
+    "code": "chore/fix-0c",
+    "test": "test/fix-0c",
+    "pr": "chore/fix-0c"
+  },
+  "pr": null,
+  "parties": {
+    "code": {
+      "family": "claude-sonnet",
+      "model": "claude-sonnet-5-5",
+      "receipt": null,
+      "orca": {
+        "worktree": "F:/dnd-worktrees/dnd/fix0c",
+        "session": "ctx_db38dd863a0a",
+        "commits": [
+          "d9fe347a5",
+          "c31245cc1",
+          "5c7c7f224",
+          "3ddf61d06",
+          "f39dff3d0",
+          "3ae2b2877"
+        ]
+      },
+      "costUsd": null
+    },
+    "test": {
+      "family": "claude-haiku",
+      "model": "claude-haiku-5-5",
+      "receipt": null,
+      "orca": {
+        "worktree": "F:/dnd-worktrees/dnd/ts-fix0c",
+        "session": "ctx_732c9d1c58d5",
+        "commits": [
+          "d3e8c0d4a",
+          "38e42a700",
+          "b91f5a433",
+          "47e0d2dc1",
+          "87d86f888",
+          "81267bee2"
+        ]
+      },
+      "costUsd": null
+    },
+    "review": [
+      {
+        "family": "claude-opus",
+        "model": "claude-opus-5-5",
+        "receipt": null,
+        "orca": {
+          "worktree": "F:/dnd-worktrees/dnd/ts-fix0c",
+          "session": "ctx_0608b8492645",
+          "commits": [
+            "eed97d4b2"
+          ]
+        },
+        "costUsd": null
+      }
+    ]
+  },
+  "ci": {
+    "status": "success",
+    "runUrl": "https://github.com/Liangzhen-Chen/infinite-world/actions/runs/46222001838"
+  },
+  "failCount": 0,
+  "blocker": null,
+  "nextAction": "PR chore/fix-0c→master（头分支推的是 test/fix-0c 内容；0A 未合，旧 CI 按头分支名找档案）CI main 绿即合，合入说明三行 卡分支：chore/fix-0c、角色：合并、标识：main-session-opus55"
+}

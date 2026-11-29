@@ -3,7 +3,7 @@
 // 本卡只做这四件（S1-1 卡 A）；事务、存档序列化等其余存储入口由卡 B 补。
 // "id 属于哪个 kind"的唯一判断处是 kindOfEntity：先经加载器交入的 kindOfLoaded 查加载期登记，查不到再看运行期新建的 state.created[id]，
 // 按各表 entity.idPrefix / entity.singletonIds 匹配（前缀各表互斥，由 rules/load/registry.mjs 建表时核）。别处一律调它。
-// 写路径的值：`created.<id>.props.<维度>` 按该 kind 维度表的声明判，声明为 ref 时调公共部件 validate/types.mjs#checkValue 核目标；
+// 写路径的值：`created.<id>.props.<维度>` 按该 kind 维度表的声明判（checkPropValue：ref 核目标，标量交公共部件 validate/types.mjs#checkValue 核类型与值域，其余核外形）；任何路径写非有限数即拒；
 // 其余路径的顶层键须在 engine.stateKeys（world/ontology/state-owners.json 的 stateKeys）里登记。
 // null 与空串作 ref 目标一律拒（只在声明为 ref 的维度上判）。
 
@@ -50,7 +50,8 @@ function topKeyRegistered(engine, key) {
 
 // `created.<id>.props.<维度>` 的维度定义；不是该形状返回 undefined，形状对但维度未定义即抛。
 // 段名取 handles.mjs 的 STATE_RECORD_SEGS（T.state_record，定义源一处），顶层键还须在 engine.stateKeys 里登记。
-function createdPropsDef(engine, state, segs) {
+// transaction.mjs 的 fact.set 解析期经它取维度表头核 modifiable（FIX-0B），表头查法只此一处。
+export function createdPropsDef(engine, state, segs) {
   const [top, id, field, dimension, ...rest] = segs;
   if (rest.length !== 0 || id === undefined || field === undefined || dimension === undefined) return undefined;
   if (top !== T.state_record.created || field !== T.state_record.props) return undefined;
@@ -64,9 +65,33 @@ function createdPropsDef(engine, state, segs) {
   throw new KernelError('E-DIM-UNKNOWN-READ', {}, `dimension ${kind}.${dimension}: not defined in the loaded table`);
 }
 
-// 声明为 ref 的维度：null / 空串照旧拒，其余交 checkValue 按 ref 声明核（不在这里另判一份 ref）。
-function checkRefValue(engine, state, def, value, segs) {
-  if (!def || def.type !== T.type.ref) return;
+// 维度写入值核对（卷二 §1.2 表头 type/domain；FIX-0B）：按该维度表头声明判，不认维度名。
+// ref：null / 空串照旧拒，其余交 checkValue 按 ref 声明核（不在这里另判一份 ref）。
+// number / integer / boolean / string：交公共部件 checkValue 核类型、整数、有限与 domain 值域（null 只在 nullable 时收）。
+// 其余类型只核外形（SHAPE_OF：数组或普通对象或串），内部结构不在每次写入时逐层核；null 只在 nullable 时收。
+const SCALAR_TYPES = Object.freeze([T.type.number, T.type.integer, T.type.boolean, T.type.string]);
+const isMapObject = (/** @type {unknown} */ v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const isText = (/** @type {unknown} */ v) => typeof v === 'string';
+/** @type {Readonly<Record<string, (v: unknown) => boolean>>} */
+const SHAPE_OF = Object.freeze({
+  [T.type.enum]: isText, [T.type.rx]: isText,
+  [T.type.set]: Array.isArray, [T.type.list]: Array.isArray, [T.type.curve]: Array.isArray,
+  [T.type.map]: isMapObject, [T.type.struct]: isMapObject,
+});
+
+function checkPropValue(engine, state, def, value, segs) {
+  if (!def || typeof def !== 'object') return;
+  if (def.type !== T.type.ref) {
+    /** @type {{code: string, want?: unknown} | null} */
+    let bad = null;
+    if (SCALAR_TYPES.includes(def.type)) {
+      checkValue(def, value, { vocab: { index: new Map(), families: new Set() }, kindOf: () => undefined, tableDims: new Map() }, {}, (e) => { if (bad === null) bad = { code: String(Object(e).code), want: Object(e).want }; });
+    } else if (value === null ? def.nullable !== true : Object.hasOwn(SHAPE_OF, def.type) && !SHAPE_OF[def.type](value)) {
+      bad = { code: 'E-DIM-DOMAIN-RANGE', want: def.type };
+    }
+    if (bad !== null) throw new KernelError(bad.code, {}, `${segs.join(GRAMMAR_TOKENS.pathSep)}: value ${JSON.stringify(value)} does not fit ${String(bad.want)}`);
+    return;
+  }
   if (value === null || (typeof value === 'string' && value.length === 0)) {
     throw new KernelError('E-DIM-REF-MISSING', {}, 'null or empty string cannot be a ref target');
   }
@@ -232,7 +257,7 @@ export function readPathIn(state, path, keys) {
 /**
  * kernelApi `writePath(state, path, value, tx)`（卷二 :535–:538）：按路径段写入；写完只作废依赖 path[0] 的缓存。engine 取自 tx.engine。
  * path 须是 tx.engine.P 发出的（P.issued 核来路，裸数组、手搓对象、别的 engine 发的一律拒）。
- * `created.<id>.props.<维度>` 的值按该维度声明判：声明为 ref 时目标须存在（null、空串拒）；其余路径的顶层键须已登记。
+ * `created.<id>.props.<维度>` 的值按该维度表头声明判（checkPropValue：ref 目标须存在，标量核类型与值域，其余核外形）；其余路径的顶层键须已登记。任何路径写非有限数即 E-DET-NONFINITE。
  * @template {string} P
  * @param {any} state
  * @param {import('./types.d.ts').StatePath<P>} path
@@ -253,9 +278,11 @@ export function writePath(state, path, value, tx) {
     if (UNSAFE_KEYS.includes(s)) throw new KernelError('E-DIM-ID-FORMAT', {}, `unsafe path segment ${JSON.stringify(s)}`);
     if (s === GRAMMAR_TOKENS.wildcard) throw new KernelError('E-DIM-ID-FORMAT', {}, 'a wildcard is not a writable path segment');
   }
+  // 写入值须是存档数据：非有限数（NaN、±Infinity）任何路径一律拒，不等存档时才毁档（E-DET-NONFINITE 与 canonical 同码；FIX-0B）。
+  if (typeof value === 'number' && !Number.isFinite(value)) throw new KernelError('E-DET-NONFINITE', {}, `${segs.join(GRAMMAR_TOKENS.pathSep)}: non-finite number`);
   rejectTerminated(engine, state, path);
   const def = createdPropsDef(engine, state, segs);
-  if (def !== undefined) checkRefValue(engine, state, def, value, segs);
+  if (def !== undefined) checkPropValue(engine, state, def, value, segs);
   else if (!topKeyRegistered(engine, segs[0])) throw new KernelError('E-PATH-UNDECLARED', {}, `top-level state key ${JSON.stringify(segs[0])}: not registered in stateKeys`);
   let cur = state;
   for (let i = 0; i < segs.length - 1; i++) {
