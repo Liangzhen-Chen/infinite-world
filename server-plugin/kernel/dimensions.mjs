@@ -1,6 +1,6 @@
 // 横切入口 dim / modified 的最小版（S1-1 卡 A；卷二 §2.1 :436、§2.2 :445）。
-// dim 只给基值，取值顺序：state.created[id].props（偏离行）→ 实体行 rows[created[id].template ?? id] → 类别行 classes[<实体行的 classes>] → 表默认值 def.default；
-// 都没有即抛错（不给缺省）。结果按顶层键 'created' 切片缓存在这份 state 上（kernel/memo.mjs），实体行与类别行是加载期数据、不入依赖。
+// dim 只给基值，取值顺序：state.created[id].props（偏离行）→ 实体行 rows[created[id].template ?? id] 及其 extends 链 → 按 precedenceGroups 排定的所属类别行（含 classesFrom，与 classRowsOf 同一口径）→ 表默认值 def.default；
+// 都没有即抛错（不给缺省；不抛的判定版 dimOrNull 返回 null，FIX-0C）。结果按顶层键 'created' 切片缓存在这份 state 上（kernel/memo.mjs），实体行与类别行是加载期数据、不入依赖。
 // modified = dim 后依次过 engine.modifierSources（冻结数组；空数组即零个修正项；不是数组即抛，不兜底）。来源的统一调用口径是 source(value, ctx)，
 // ctx = {engine, state, kind, id, dimension}；一元函数忽略多余实参或直接用 ctx 都行。本卡不实现九步管线与来源解析（卡 B 起再补）。
 // 只按登记数据判，不认任何具体 kind、维度或 id。
@@ -47,25 +47,27 @@ function rowClasses(row) {
   return row !== null && typeof row === 'object' && Array.isArray(row.classes) ? row.classes : [];
 }
 
-// 依次查偏离行、实体行、类别行、表默认值；第一个有该维度的即取，返回 {value, source}（source 是取值来自哪一级，标记表 T.fact_source）。都没有抛 E-DIM-UNKNOWN-READ。
-function readBase(engine, state, kind, id, dimension) {
+// 依次查偏离行、rowChain 给的各行（实体行及其 extends 链 → 按 precedenceGroups 排定的所属类别行，含 classesFrom 所指行的类别，卷二:150 取值算法；FIX-0B）、
+// 表默认值；第一个有该维度的即取，返回 {value, source}（source 是取值来自哪一级，标记表 T.fact_source：实体行链上的行记 entity_row，类别行记 category_row）。
+// 读的正是表头 classesFrom 那一维时只查实体行链，不再经 classesFrom 展开（否则自引用）。都没有、或要展开类别而 classesFrom 本身读不到，返回 null
+// （FIX-0C：读不到不抛，由 dim 抛、dimOrNull 返回 null）。
+function findBase(engine, state, kind, id, dimension) {
   const doc = tableDoc(engine, kind);
   const props = createdProps(state, id);
   if (props && Object.hasOwn(props, dimension)) return { value: props[dimension], source: T.fact_source.created_row };
-  const rows = doc.rows !== null && typeof doc.rows === 'object' && !Array.isArray(doc.rows) ? doc.rows : {};
-  const rid = rowId(state, id);
-  const row = Object.hasOwn(rows, rid) ? rows[rid] : undefined;
-  if (row !== null && typeof row === 'object' && Object.hasOwn(row, dimension)) return { value: row[dimension], source: T.fact_source.entity_row };
-  const classes = doc.classes !== null && typeof doc.classes === 'object' ? doc.classes : {};
-  for (const cls of rowClasses(row)) {
-    const c = Object.hasOwn(classes, cls) ? classes[cls] : undefined;
-    if (c !== null && typeof c === 'object' && Object.hasOwn(c, dimension)) return { value: c[dimension], source: T.fact_source.category_row };
-  }
+  const { own, ranked } = rowChain(engine, state, kind, doc, id, dimension !== doc.classesFrom);
+  for (const [, row] of own) if (row !== null && typeof row === 'object' && Object.hasOwn(row, dimension)) return { value: row[dimension], source: T.fact_source.entity_row };
+  const classRows = ranked();
+  if (classRows === null) return null;
+  for (const [, row] of classRows) if (row !== null && typeof row === 'object' && Object.hasOwn(row, dimension)) return { value: row[dimension], source: T.fact_source.category_row };
   const defs = doc.dimensions !== null && typeof doc.dimensions === 'object' ? doc.dimensions : {};
   const def = Object.hasOwn(defs, dimension) ? defs[dimension] : undefined;
   if (def !== null && typeof def === 'object' && Object.hasOwn(def, 'default')) return { value: def.default, source: T.fact_source.table_default };
-  throw new KernelError('E-DIM-UNKNOWN-READ', {}, `${kind}.${dimension} of ${JSON.stringify(id)}: no created value, entity row, class row or table default`);
+  return null;
 }
+
+// 读不到的错误（E-DIM-UNKNOWN-READ）：dim 与 classRowsOf 共用。
+const unknownRead = (/** @type {string} */ kind, /** @type {string} */ id, /** @type {string} */ dimension) => new KernelError('E-DIM-UNKNOWN-READ', {}, `${kind}.${dimension} of ${JSON.stringify(id)}: no created value, entity row, class row or table default`);
 
 /**
  * kernelApi `dim(engine, state, kind, id, dimension)`（卷二 §2.1 :436、§2.2 :445）：基值，不经修正；返回 Fact（卷二 :484，本卡给 known/applicable/current 为 true 的形状）。
@@ -74,10 +76,22 @@ function readBase(engine, state, kind, id, dimension) {
  * @returns {{known: true, applicable: true, value: any, source: string, current: true}}
  */
 export function dim(engine, state, kind, id, dimension) {
+  const fact = dimOrNull(engine, state, kind, id, dimension);
+  if (fact === null) throw unknownRead(kind, id, dimension);
+  return fact;
+}
+
+/**
+ * dim 的不抛版（FIX-0C 开局性能：「读不到就抛再捕」改为判定）：取值顺序与 dim 相同；四级都没有返回 null，别的错误（如 kind 无表）照抛。
+ * 与 dim 共用同一缓存格（stateMemo），读不到的结果也缓存，随 state.created 写入失效。
+ * @param {Parameters<typeof dim>[0]} engine @param {Parameters<typeof dim>[1]} state @param {string} kind @param {string} id @param {string} dimension
+ * @returns {ReturnType<typeof dim> | null}
+ */
+export function dimOrNull(engine, state, kind, id, dimension) {
   const key = [DIM_MEMO, kind, id, dimension];
   return stateMemo(state, engine, key, () => {
-    const got = readBase(engine, state, kind, id, dimension);
-    return Object.freeze({ known: true, applicable: true, value: got.value, source: got.source, current: true });
+    const got = findBase(engine, state, kind, id, dimension);
+    return got === null ? null : Object.freeze({ known: true, applicable: true, value: got.value, source: got.source, current: true });
   }, inputsOf(engine, `${DIM_NODE}${kind}`));
 }
 
@@ -203,25 +217,44 @@ function extendsChain(doc, rid) {
  */
 export function classRowsOf(engine, state, kind, id) {
   const doc = tableDoc(engine, kind);
+  const { own, ranked } = rowChain(engine, state, kind, doc, id, true);
+  const classRows = ranked();
+  if (classRows === null) throw unknownRead(kind, id, String(doc.classesFrom));
+  return Object.freeze([...own, ...classRows]);
+}
+
+/**
+ * classRowsOf 与 dim / dimOrNull 共用的取行次序（唯一一处）：own 是实体行及其 extends 链；ranked() 惰性给所属类别行（各带 extends 链，去掉 own 里已有的），
+ * 要经 classesFrom 加类别而该维度读不到时 ranked() 返回 null（classRowsOf 据此抛 E-DIM-UNKNOWN-READ，findBase 据此返回 null）；
+ * 实体行链上找到值时不必展开类别（不读 classesFrom）。withClassesFrom 为 false 时不经表头 classesFrom 加类别（读 classesFrom 维度自身时用）。
+ * 参数：engine、state、kind（种类代号）、doc（该种类维度表）、id（实体 id）、withClassesFrom（是否经 classesFrom 加类别）。
+ */
+function rowChain(engine, state, kind, doc, id, withClassesFrom) {
   const rid = rowId(state, id);
   const rows = doc.rows !== null && typeof doc.rows === 'object' ? doc.rows : {};
   const own = Object.hasOwn(rows, rid) ? extendsChain(doc, rid) : [];
-  /** @type {string[]} */
-  const member = [];
-  for (const [, row] of own) for (const c of rowClasses(row)) member.push(c);
-  if (typeof doc.classesFrom === 'string') {
-    const ref = readBase(engine, state, kind, id, doc.classesFrom).value;
-    const refKind = engine.registry.kindOfLoaded(ref);
-    if (typeof refKind !== 'string') throw new KernelError('E-DIM-REF-MISSING', {}, `${kind}.${doc.classesFrom} of ${JSON.stringify(id)}: not a loaded row`);
-    for (const [, row] of extendsChain(tableDoc(engine, refKind), ref)) for (const c of rowClasses(row)) member.push(c);
-  }
-  const classes = doc.classes !== null && typeof doc.classes === 'object' ? doc.classes : {};
-  const groups = doc.precedenceGroups !== null && typeof doc.precedenceGroups === 'object' ? doc.precedenceGroups : {};
-  const order = Array.isArray(groups.default) ? groups.default : [];
-  const present = [...new Set(member)].filter((c) => Object.hasOwn(classes, c));
-  const ranked = order.filter((c) => present.includes(c));
-  /** @type {Array<readonly [string, any]>} */
-  const out = [...own];
-  for (const c of ranked) for (const pair of extendsChain(doc, c)) if (!out.some(([seen]) => seen === pair[0])) out.push(pair);
-  return Object.freeze(out);
+  const ranked = () => {
+    /** @type {string[]} */
+    const member = [];
+    for (const [, row] of own) for (const c of rowClasses(row)) member.push(c);
+    if (withClassesFrom && typeof doc.classesFrom === 'string') {
+      const got = findBase(engine, state, kind, id, doc.classesFrom);
+      if (got === null) return null;
+      const ref = got.value;
+      const refKind = engine.registry.kindOfLoaded(ref);
+      if (typeof refKind !== 'string') throw new KernelError('E-DIM-REF-MISSING', {}, `${kind}.${doc.classesFrom} of ${JSON.stringify(id)}: not a loaded row`);
+      for (const [, row] of extendsChain(tableDoc(engine, refKind), ref)) for (const c of rowClasses(row)) member.push(c);
+    }
+    const classes = doc.classes !== null && typeof doc.classes === 'object' ? doc.classes : {};
+    const groups = doc.precedenceGroups !== null && typeof doc.precedenceGroups === 'object' ? doc.precedenceGroups : {};
+    const order = Array.isArray(groups.default) ? groups.default : [];
+    const present = [...new Set(member)].filter((c) => Object.hasOwn(classes, c));
+    /** @type {Array<readonly [string, any]>} */
+    const out = [];
+    for (const c of order.filter((x) => present.includes(x))) {
+      for (const pair of extendsChain(doc, c)) if (!own.some(([seen]) => seen === pair[0]) && !out.some(([seen]) => seen === pair[0])) out.push(pair);
+    }
+    return out;
+  };
+  return { own, ranked };
 }

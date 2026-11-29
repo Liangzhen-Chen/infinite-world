@@ -7,8 +7,7 @@
 // genDoneOf、markGenDone：state.genDone[placeId] 的读与写（卷十 :222，写者即本文件；记录类 rcls_gen_done，卷十 :226；S2-A1）。地点遍历只经烘焙层 engine.bake.placeTree.byLevel，不按地点 id 或名字分支。
 
 import { readPath, writePath } from '../../kernel/storage.mjs';
-import { dim } from '../../kernel/dimensions.mjs';
-import { KernelError } from '../../kernel/errors.mjs';
+import { dimOrNull } from '../../kernel/dimensions.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { runOpeningGovern } from '../polity/govern.mjs';
 import { endowOrgs } from '../economy/org-endow.mjs';
@@ -24,8 +23,6 @@ import { runOpeningCircles } from '../travel/circle.mjs';
 const GEN = 'gen';
 // 开放范围维度（卷十 §2.2 :150 gen.open，键名驼峰平铺 genOpen，勘误 1123k51）；地点 kind 取烘焙层树的 kind，不另写。
 const OPEN_DIM = 'genOpen';
-// dim 读不到值时的码（kernel/dimensions.mjs readBase）；genOpen 表头 onUnknown 为 gap（卷十 :150），读不到即记缺口。
-const UNKNOWN = 'E-DIM-UNKNOWN-READ';
 
 /**
  * 世界创建事务（卷十 R10-1.2）：写 state.genesis.genesisMinute。手写世界（卷十 :866 skeletonSource authored）生成相各步不在本卡跑。
@@ -72,17 +69,11 @@ export function runOpeningPolity(engine, state, tx) {
 }
 
 /**
- * 地点是否已有 gen.open 的值（作者已给，经 dim 读，不另查行）。读不到（E-DIM-UNKNOWN-READ）即否，别的错误照抛。
+ * 地点是否已有 gen.open 的值（作者已给，经 dimOrNull 判，不另查行）。读不到即否（genOpen 表头 onUnknown 为 gap，卷十 :150，记缺口），别的错误照抛。
  * @param {OpeningEngine} engine @param {object} state @param {string} kind @param {string} id @returns {boolean}
  */
 function authored(engine, state, kind, id) {
-  try {
-    dim(engine, state, kind, id, OPEN_DIM);
-    return true;
-  } catch (e) {
-    if (e instanceof KernelError && e.code === UNKNOWN) return false;
-    throw e;
-  }
+  return dimOrNull(engine, state, kind, id, OPEN_DIM) !== null;
 }
 
 /**
@@ -91,8 +82,15 @@ function authored(engine, state, kind, id) {
  * @param {OpeningEngine} engine @param {object} state @returns {string[]}
  */
 export function openPlacesOf(engine, state) {
-  const { kind, byLevel } = engine.bake.placeTree;
-  return byLevel.filter((id) => authored(engine, state, kind, id) && dim(engine, state, kind, id, OPEN_DIM).value === true);
+  return engine.bake.placeTree.byLevel.filter((id) => placeOpen(engine, state, id));
+}
+
+/**
+ * 单个地点是否已开放（gen.open 读为真；读不到不算）：openPlacesOf 的逐点判定，供只问少数地点的调用方（菜单落脚处判据只问候选的祖先，FIX-0C）。
+ * @param {OpeningEngine} engine @param {object} state @param {string} id @returns {boolean}
+ */
+export function placeOpen(engine, state, id) {
+  return dimOrNull(engine, state, engine.bake.placeTree.kind, id, OPEN_DIM)?.value === true;
 }
 
 /**

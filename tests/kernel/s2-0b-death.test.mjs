@@ -159,7 +159,8 @@ test('幂等与拒写：再 destroy 如实拒（E-TERM-RESIDUE），die 无操�
   assert.deepEqual(w.submitProposal({ effects: [{ op: 'destroy', entity: id }] }).code, 'E-TERM-RESIDUE');
   const t = runTransaction(w.engine, w.state, (tx) => die(w.engine, w.state, id, { cause: DEATH.destroyCause, source: null }, tx));
   assert.deepEqual([t.ok, t.events.length], [true, 0]);
-  const fact = w.submitProposal({ effects: [{ op: 'fact.set', entity: id, field: 'adultMassKg', value: 2 }] });
+  // FIX-0B 前提变更：adultMassKg 表头 modifiable:false，fact.set 现先因不可改被拒（E-EFF-PARAM）；本条验终止拒写，改写表头可改的 lifespanYears（值在值域内）。
+  const fact = w.submitProposal({ effects: [{ op: 'fact.set', entity: id, field: 'lifespanYears', value: 2 }] });
   assert.equal(fact.code, 'E-TERM-RESIDUE');
   assert.equal(canonical(w.state), snap);
   assert.equal(events(w, 'verb_entity_terminated').length, n);

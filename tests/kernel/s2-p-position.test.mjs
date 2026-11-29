@@ -309,7 +309,9 @@ test('13 fact.set 守卫（卷二 :815、:828 单项登记名单；S2-P 修改�
     assert.equal(snap(), before, field);
   }
   // 普通维度（名单里没有单项登记的数值维度，取化身已有的一个）照常可写。
-  const plain = Object.keys(g.state.created[av].props).find((k) => !dedicated.includes(k) && typeof g.state.created[av].props[k] === 'number');
+  // FIX-0B 前提变更：fact.set 只许写表头 modifiable:true 的维度，普通维度取化身已有的可改数值维度。
+  const avHeader = g.engine.registry.tables.get(g.state.created[av].kind).dimensions;
+  const plain = Object.keys(g.state.created[av].props).find((k) => !dedicated.includes(k) && typeof g.state.created[av].props[k] === 'number' && avHeader[k]?.modifiable === true);
   assert.ok(plain, '前提：化身应有一个普通数值维度');
   const r = g.submitProposal({ effects: [{ op: 'fact.set', entity: av, field: plain, value: g.state.created[av].props[plain] }] });
   assert.equal(r.ok, true, JSON.stringify(r));
@@ -317,6 +319,9 @@ test('13 fact.set 守卫（卷二 :815、:828 单项登记名单；S2-P 修改�
   const fx = clone(raw);
   const facingKey = Object.keys(fx.owners.stateKeys.created.writers).find((k) => k.endsWith('.facing'));
   delete fx.owners.stateKeys.created.writers[facingKey];
+  // FIX-0B 前提变更：facing 表头 modifiable:false，fact.set 另会因不可改被拒；本条只验名单判据，夹具同时把 facing 表头标为可改（修正键须带 stacking、bounds，卷二 :111–:112）。
+  const facingDef = fx.dimensionDocs.find((d) => d.kind === 'person').dimensions.facing;
+  Object.assign(facingDef, { modifiable: true, stacking: 'none', bounds: facingDef.domain });
   const g2 = mountKernel(fx, caps('s2p-guard2-'));
   const av2 = choose(g2);
   const ok = g2.submitProposal({ effects: [{ op: 'fact.set', entity: av2, field: 'facing', value: 3 }] });

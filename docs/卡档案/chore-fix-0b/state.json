@@ -1,0 +1,73 @@
+{
+  "card": "chore-fix-0b",
+  "phase": "pr",
+  "updatedAt": "2026-11-29T05:45:00.000Z",
+  "branches": {
+    "code": "chore/fix-0b",
+    "test": "test/fix-0b",
+    "pr": "chore/fix-0b"
+  },
+  "pr": null,
+  "parties": {
+    "code": {
+      "family": "claude-sonnet",
+      "model": "claude-sonnet-5-5",
+      "receipt": null,
+      "orca": {
+        "worktree": "F:/dnd-worktrees/dnd/fix0b",
+        "session": "ctx_f08f0d949ca6",
+        "commits": [
+          "7acb0c3a3",
+          "96a4fa273",
+          "88a9c89ee",
+          "767699e23",
+          "929f43199",
+          "718670e44",
+          "f09aecd15"
+        ]
+      },
+      "costUsd": null
+    },
+    "test": {
+      "family": "claude-haiku",
+      "model": "claude-haiku-5-5",
+      "receipt": null,
+      "orca": {
+        "worktree": "F:/dnd-worktrees/dnd/ts-fix0b",
+        "session": "ctx_ceaca4492dff",
+        "commits": [
+          "f64eec408",
+          "8721fb067",
+          "1feda3b91",
+          "b7b73d548"
+        ]
+      },
+      "costUsd": null
+    },
+    "review": [
+      {
+        "family": "claude-opus",
+        "model": "claude-opus-5-5",
+        "receipt": null,
+        "orca": {
+          "worktree": "F:/dnd-worktrees/dnd/ts-fix0b",
+          "session": "ctx_e867193e6f47",
+          "commits": [
+            "ad4885d7b"
+          ]
+        },
+        "costUsd": null,
+        "commits": [
+          "ad4885d7b"
+        ]
+      }
+    ]
+  },
+  "ci": {
+    "status": "success",
+    "runUrl": "https://github.com/Liangzhen-Chen/infinite-world/actions/runs/46221430140"
+  },
+  "failCount": 0,
+  "blocker": null,
+  "nextAction": "PR chore/fix-0b→master，CI main 绿即合，合入说明三行 卡分支：chore/fix-0b、角色：合并、标识：main-session-opus55；F1 按甲（李白未回）随后改写者锁还债"
+}
