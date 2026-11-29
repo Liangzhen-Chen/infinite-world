@@ -1,11 +1,11 @@
 {
   "card": "chore-fix-0b",
   "phase": "pr",
-  "updatedAt": "2026-11-29T04:00:00.000Z",
+  "updatedAt": "2026-11-29T05:45:00.000Z",
   "branches": {
     "code": "chore/fix-0b",
     "test": "test/fix-0b",
-    "pr": "test/fix-0b"
+    "pr": "chore/fix-0b"
   },
   "pr": null,
   "parties": {
@@ -22,7 +22,8 @@
           "88a9c89ee",
           "767699e23",
           "929f43199",
-          "718670e44"
+          "718670e44",
+          "f09aecd15"
         ]
       },
       "costUsd": null
@@ -36,7 +37,9 @@
         "session": "ctx_ceaca4492dff",
         "commits": [
           "f64eec408",
-          "8721fb067"
+          "8721fb067",
+          "1feda3b91",
+          "b7b73d548"
         ]
       },
       "costUsd": null
@@ -53,15 +56,18 @@
             "ad4885d7b"
           ]
         },
-        "costUsd": null
+        "costUsd": null,
+        "commits": [
+          "ad4885d7b"
+        ]
       }
     ]
   },
   "ci": {
-    "status": null,
-    "runUrl": null
+    "status": "success",
+    "runUrl": "https://github.com/Liangzhen-Chen/infinite-world/actions/runs/46221430140"
   },
   "failCount": 0,
   "blocker": null,
-  "nextAction": "云上合并终验全绿后由 test/fix-0b 开 PR（开前重生成并提交状态快照：0A 未合时 master 仍核 --check），CI main 绿即合（合入说明三行 卡分支：test/fix-0b、角色：合并、标识：main-session-opus55）"
+  "nextAction": "PR chore/fix-0b→master，CI main 绿即合，合入说明三行 卡分支：chore/fix-0b、角色：合并、标识：main-session-opus55；F1 按甲（李白未回）随后改写者锁还债"
 }
