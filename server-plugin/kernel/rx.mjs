@@ -282,12 +282,13 @@ function typeOf(n, scope) {
 // 命名空间行的 arg 段数与 set 型字段各登一列（§2.9 第 4 条第 1 点七列封闭）：args 是非负整数（单值如 fraction 为 0，`<字段>.<句柄>` 为 2），
 // setFields 是只作 member 的 set 的字段名列表（无则 []）；返回形状列只作说明，不承载机读信息。
 // 两列缺或类型不对即登记行违反第 1 点，按 §2.9 第 4 条第 3 点报 E-RX-NS-UNKNOWN，不取默认值。
-/** @param {{ns?: string, args?: unknown}} row 命名空间登记行 @returns {number} */
+/** @typedef {{ns?: string, type?: string, entry?: string, shape?: string, volume?: string, args?: unknown, setFields?: unknown}} NsRow 命名空间登记行（七列；args、setFields 由读列入口核类型） */
+/** @param {NsRow} row 命名空间登记行 @returns {number} */
 export const nsArgCount = (row) => {
   if (!row || !Number.isInteger(row.args) || Number(row.args) < 0) return fail(`namespace row ${row && row.ns} has no args count`, 'E-RX-NS-UNKNOWN');
   return Number(row.args);
 };
-/** @param {{ns?: string, setFields?: unknown}} row 命名空间登记行 @returns {Set<string>} */
+/** @param {NsRow} row 命名空间登记行 @returns {Set<string>} */
 export const nsSetFields = (row) => {
   if (!row || !Array.isArray(row.setFields) || row.setFields.some((f) => typeof f !== 'string')) return fail(`namespace row ${row && row.ns} has no setFields list`, 'E-RX-NS-UNKNOWN');
   return new Set(row.setFields);
