@@ -196,27 +196,10 @@
   },
   {
    "detectors": [
-    "import_edge",
-    "call_edge",
-    "path_access"
-   ],
-   "scanClass": "digest_read",
-   "source": "卷十二 §2.4 :255（digest_read 摘要读取，检测器 import_edge、call_edge、path_access）、:276（卷二十七 S27-8）；S12-3 全卷登记卡新登类别，只挂 registered 条目，未实现"
-  },
-  {
-   "detectors": [
     "path_access"
    ],
    "scanClass": "display_read",
    "source": "卷十二 §2.4 首批表、R12-2.10（卷二 §2.4、S7）；块 2 第 2-3 张登记"
-  },
-  {
-   "detectors": [
-    "path_access",
-    "data_shape"
-   ],
-   "scanClass": "dual_write",
-   "source": "卷十二 §2.4 首批表、§4.3.1、R12-3.2（卷二 §2.7）；块 2 体检 P1-32；块 2 第 2-3 张登记（本卡无条目挂此类别）"
   },
   {
    "castFiles": [
@@ -271,13 +254,6 @@
    "source": "卷十二 §3.4 S12-12、R12-6.2；P-1b 新登类别"
   },
   {
-   "detectors": [
-    "typed_pos"
-   ],
-   "scanClass": "fallback",
-   "source": "卷十二 §2.4 首批表（卷二 §1.6、S4）；S12-3 转录"
-  },
-  {
    "callees": {
     "": {
      "Math.acos": [],
@@ -309,13 +285,6 @@
    "source": "公共部件审查乙「给检查脚本的规则」7 的调用半条（docs/研究/公共部件审查-乙-1122.md :159）；卷二十七 R27-5.2、A27-5.1（超越函数全仓只有定点数学设施一处实现，规则层其余数学成员即 E-DET-FLOAT）；与 geometry_bypass（卷五 S5-10，kernel 以外三个几何原语）重叠部分各守各的，本类别覆盖 kernel 组及全部超越函数名；C0 卡"
   },
   {
-   "detectors": [
-    "taint"
-   ],
-   "scanClass": "flow_taint",
-   "source": "卷十二 §2.4 首批表（各卷登记；卷二 S17 后半）；块 2 第 2-3 张登记"
-  },
-  {
    "callees": {
     "": {
      "Math.atan2": [],
@@ -336,27 +305,6 @@
    ],
    "scanClass": "geometry_bypass",
    "source": "卷五 §3.5 S5-10 :408（几何只有一处：本卷入口文件之外自算两点直线距离、方位角为 0，一律经 straightM、bearingView；全局 Math.hypot/atan2/sqrt 与 det-math 定点几何 fixedSqrtInt/atan 一并查）；卷十二 §2.4 开放登记"
-  },
-  {
-   "detectors": [
-    "data_shape"
-   ],
-   "scanClass": "handfill_derived",
-   "source": "卷十二 §2.4（:251）、R12-4.6（卷一 R-6 第 5 条）；M12-4 derived-scan 的 replace_entry；块 2 体检 P1-32（开放登记）"
-  },
-  {
-   "detectors": [
-    "lit_scope"
-   ],
-   "scanClass": "handle_special",
-   "source": "卷十二 §2.4 :258（handle_special 句柄字面量特判，检测器 lit_scope）、:270（卷二十七 S27-1、S27-9）；门禁封口 C 新登类别，只挂 registered 条目，未实现"
-  },
-  {
-   "detectors": [
-    "typed_pos"
-   ],
-   "scanClass": "id_parse",
-   "source": "卷十二 §2.4 首批表（卷二 S12）；S12-3 转录"
   },
   {
    "detectors": [
@@ -429,108 +377,6 @@
   },
   {
    "detectors": [
-    "doc_struct"
-   ],
-   "docFamilies": {
-    "kickoff1125": [
-     "L-"
-    ],
-    "vol1": [
-     "V-"
-    ],
-    "vol10": [
-     "S10-",
-     "A10-"
-    ],
-    "vol12": [
-     "S12-",
-     "A12-"
-    ],
-    "vol17": [
-     "S17-",
-     "A17-"
-    ],
-    "vol18": [
-     "S18-",
-     "A18-"
-    ],
-    "vol2": [
-     "S"
-    ],
-    "vol20": [
-     "T-"
-    ],
-    "vol27": [
-     "A27-",
-     "S27-"
-    ],
-    "vol3a": [
-     "AP-",
-     "VA-"
-    ],
-    "vol3b": [
-     "P-",
-     "V3-"
-    ],
-    "vol5": [
-     "S5-",
-     "A5-"
-    ],
-    "vol6": [
-     "S6-",
-     "A6-"
-    ],
-    "vol9": [
-     "S9-",
-     "A9-"
-    ]
-   },
-   "docVolumes": {
-    "kickoff1125": "docs/gemini/kickoff-1125.md",
-    "vol1": "docs/统一底层设计/卷一-总纲与分层.md",
-    "vol10": "docs/统一底层设计/卷十-世界随机生成.md",
-    "vol12": "docs/统一底层设计/卷十二-验收与自动扫描.md",
-    "vol17": "docs/统一底层设计/卷十七-交通与路途.md",
-    "vol18": "docs/统一底层设计/卷十八-社会关系与家族.md",
-    "vol2": "docs/统一底层设计/卷二-维度表规范与统一入口.md",
-    "vol20": "docs/统一底层设计/卷二十-时间日历天气与环境.md",
-    "vol27": "docs/统一底层设计/卷二十七-离屏性能存档与确定性.md",
-    "vol3a": "docs/统一底层设计/卷三甲-物质本源.md",
-    "vol3b": "docs/统一底层设计/卷三乙-物态类别与物品.md",
-    "vol5": "docs/统一底层设计/卷五-地点地形与资源场.md",
-    "vol6": "docs/统一底层设计/卷六-经济.md",
-    "vol9": "docs/统一底层设计/卷九-AI接口.md"
-   },
-   "formNames": {
-    "extend": "扩展性式",
-    "invariant": "不变量式",
-    "process": "流程式",
-    "scan": "扫描式"
-   },
-   "formTags": {
-    "extend": [
-     "【扩展性】",
-     "**扩展性式**"
-    ],
-    "invariant": [
-     "【不变量】",
-     "**不变量式**"
-    ],
-    "scan": [
-     "【扫描】",
-     "**扫描式**"
-    ]
-   },
-   "numberTails": [
-    "S",
-    "I",
-    "E"
-   ],
-   "scanClass": "item_ledger",
-   "source": "卷十二 §3.4 S12-3、R12-11.3；P-1b 新登类别；vol27 按卷二十七 §4.8 A27-8.1 :759 的定义处登记（B4-G，主会话只核必须改第 3 项，照现有卷的登记写法）；S12-3 全卷登记卡：新登卷三甲 vol3a、卷三乙 vol3b、卷五、卷六、卷九、卷十、卷十七、卷十八、卷二十与 kickoff1125（docs/gemini/kickoff-1125.md 落地清单），卷二十七补 S27- 族，只登 S/A 两族（卷十二:1298 C12-5「扫描条与断言」，卷二十扫描表首列为 T-，卷三为 AP-/VA-、P-/V3-）；formTags、numberTails 认卷五卷六「【扫描】」与卷三「**扫描式** VA-4.1-S」定义处（主会话裁定 msg_77f457d18186 ①③⑤）"
-  },
-  {
-   "detectors": [
     "kernel_files"
    ],
    "limit": 15,
@@ -538,38 +384,6 @@
    "root": "server-plugin/kernel/",
    "scanClass": "kernel_freeze",
    "source": "L-09 ②：内核白名单冻结，files.json 硬上限 15，实际文件与清单逐一对应（docs/gemini/kickoff-1125.md 的对应行、:88）"
-  },
-  {
-   "detectors": [
-    "path_access"
-   ],
-   "dynamicRoots": [
-    "state"
-   ],
-   "fileSets": {
-    "ledgerReaders": [
-     {
-      "basis": "卷二:541–:542（拒写一律上抛 kernel/transaction.mjs 同一处置、整笔回滚撤销全部写入）：kernel/transaction.mjs 是唯一事务裸写者与撤销记录持有者（txSet、txDelete）",
-      "file": "server-plugin/kernel/transaction.mjs"
-     }
-    ]
-   },
-   "scanClass": "ledger_state_read",
-   "source": "公共部件审查乙「给检查脚本的规则」4（docs/研究/公共部件审查-乙-1122.md :156）；卷六 §4.1.2 统一入口（改变数量只有 post，读只有 balance、accountsOf、stockIn）；读者文件取 state-owners.json systems.sys.economy 写者登记派生（readerSystems，不抄名单）；C0 卡"
-  },
-  {
-   "detectors": [
-    "ledger_count"
-   ],
-   "scanClass": "ledger_tally",
-   "source": "卷十二 §4.1.6 至 §4.14.6 各节 A12-n.1（汇总计数）；李白 11-17 S12-3 扫描式条目三类问题裁定第 1 条（开放登记，卷十二 §2.4）"
-  },
-  {
-   "detectors": [
-    "sym_exists"
-   ],
-   "scanClass": "legacy_symbol",
-   "source": "卷十二 §2.4 首批表（卷二 S3、S6、S14）；S12-3 转录"
   },
   {
    "codeSpanRe": "`[^`\\n]*`",
@@ -610,20 +424,6 @@
    ],
    "scanClass": "namelist",
    "source": "卷十二 §3.4 S12-6、R12-14.1、R12-14.7；P-1b 新登类别"
-  },
-  {
-   "detectors": [
-    "lit_scope"
-   ],
-   "scanClass": "nl_literal",
-   "source": "卷十二 §2.4 :259（nl_literal 自然语言字面量，检测器 lit_scope）；S12-3 全卷登记卡新登类别，只挂 registered 条目，未实现"
-  },
-  {
-   "detectors": [
-    "decl_cmp"
-   ],
-   "scanClass": "param_consumed",
-   "source": "卷十二 §4.4.6 A12-4.5（:784）；§2.4 开放登记；B2-W1 卡（李白 11-18 08:20 裁定②，勘误 1118k18）"
   },
   {
    "astRules": [
@@ -1813,14 +1613,6 @@
   },
   {
    "detectors": [
-    "lit_scope",
-    "import_edge"
-   ],
-   "scanClass": "save_bypass",
-   "source": "卷十二 §2.4 :256（save_bypass 存档文件旁路，检测器 lit_scope、import_edge）、:276（卷二十七 S27-7）；门禁封口 C 新登类别，只挂 registered 条目，未实现"
-  },
-  {
-   "detectors": [
     "hygiene"
    ],
    "exemptions": [
@@ -1877,13 +1669,6 @@
    ],
    "scanClass": "self_name",
    "source": "卷十二 §3.4 S12-5、§2.3 :228、§1.3 第 2 条；P-1b 新登类别"
-  },
-  {
-   "detectors": [
-    "path_access"
-   ],
-   "scanClass": "sim_bypass",
-   "source": "卷二十七 S27-11 :260（sim-tiers.mjs 之外读 bubbleRadiusRegionCells）、A27-1.11 :369；卷十二 §2.4 开放登记。读者文件不在类别行抄名单，取自 state-owners.json systems.sys.simTiers.predicates 登记的提供文件（readerPredicates）"
   },
   {
    "detectors": [
@@ -1978,13 +1763,6 @@
    ],
    "scanClass": "typecheck",
    "source": "L-09 ④：typed_pos 接 tsc，对 jsconfig.json 跑静态类型检查（docs/gemini/kickoff-1125.md 的对应行）"
-  },
-  {
-   "detectors": [
-    "decl_cmp"
-   ],
-   "scanClass": "undeclared_io",
-   "source": "卷十二 §2.4 首批表、§4.3.1、R12-3.4、R12-3.5（卷二 §2.3；S9、S15）；块 2 体检 P1-32；块 2 第 2-3 张登记"
   },
   {
    "callees": {

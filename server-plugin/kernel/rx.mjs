@@ -5,7 +5,7 @@
 // 与或非另收卷文数据行的单词写法 and、or、not（卷四 §4.7.5 diet `eats`）；`集 has 项` 是 member(项, 集) 的中缀写法（同处）。
 
 import { fixedUnits, fixedAdd, fixedSub, fixedMultiply, fixedDivide, fixedToNumber, FixedError } from './det-math.mjs';
-import { rxTokenAt, shapeArgCount, setFieldNames, T, GRAMMAR_TOKENS } from './handles.mjs';
+import { rxTokenAt, T, GRAMMAR_TOKENS } from './handles.mjs';
 
 // 本文件内部的记号表（卷二没写文本语法，见文件头；只在 rx.mjs 用的单一定义，成员引用取代裸字面量比较）。
 // TOK：词法记号种类；PROFILE：编译档代号（卷二 §2.9 第 4 条"显示档与对 outputGate 开放"）；
@@ -279,17 +279,20 @@ function typeOf(n, scope) {
     default: return fail(`unknown variant ${n.op}`);
   }
 }
-// 命名空间行的 arg 段数不另设列（§2.9 第 4 条第 1 点五列封闭）：由"返回形状"列推出——形状里每个 `<…>` 占位是一段 arg
-// （单值的形状如 fraction 不含占位，不带 arg；`<字段>.<句柄>` 两段）。
-// 无返回形状（推不出）即登记行违反第 1 点，按 §2.9 第 4 条第 3 点报 E-RX-NS-UNKNOWN，不取默认值。
-/** @param {{ns?: string, shape?: string}} row 命名空间登记行 @returns {number} */
+// 命名空间行的 arg 段数与 set 型字段各登一列（§2.9 第 4 条第 1 点七列封闭）：args 是非负整数（单值如 fraction 为 0，`<字段>.<句柄>` 为 2），
+// setFields 是只作 member 的 set 的字段名列表（无则 []）；返回形状列只作说明，不承载机读信息。
+// 两列缺或类型不对即登记行违反第 1 点，按 §2.9 第 4 条第 3 点报 E-RX-NS-UNKNOWN，不取默认值。
+/** @typedef {{ns?: string, type?: string, entry?: string, shape?: string, volume?: string, args?: unknown, setFields?: unknown}} NsRow 命名空间登记行（七列；args、setFields 由读列入口核类型） */
+/** @param {NsRow} row 命名空间登记行 @returns {number} */
 export const nsArgCount = (row) => {
-  if (!row || typeof row.shape !== 'string') return fail(`namespace row ${row && row.ns} has no return shape`, 'E-RX-NS-UNKNOWN');
-  return shapeArgCount(row.shape);
+  if (!row || !Number.isInteger(row.args) || Number(row.args) < 0) return fail(`namespace row ${row && row.ns} has no args count`, 'E-RX-NS-UNKNOWN');
+  return Number(row.args);
 };
-// 返回形状里写明"（set，只作 member 的 set）"的字段名：`<字段>（set，只作 member 的 set）`，由登记行判，不按命名空间名特判。
-/** @param {{ns?: string, shape: string}} row 命名空间登记行 @returns {Set<string>} */
-export const nsSetFields = (row) => new Set(setFieldNames(row.shape));
+/** @param {NsRow} row 命名空间登记行 @returns {Set<string>} */
+export const nsSetFields = (row) => {
+  if (!row || !Array.isArray(row.setFields) || row.setFields.some((f) => typeof f !== 'string')) return fail(`namespace row ${row && row.ns} has no setFields list`, 'E-RX-NS-UNKNOWN');
+  return new Set(row.setFields);
+};
 const sameKind =(a, b) => a === b || (a === T.rx_kind.codeOrHandle && (b === T.rx_kind.code || b === T.rx_kind.handle)) || (b === T.rx_kind.codeOrHandle && (a === T.rx_kind.code || a === T.rx_kind.handle));
 
 // 维度类型 → RX 读数类型（第 1 点 dim 一项）；set 只许作 member 的 set。
@@ -330,14 +333,16 @@ export function compileRX(text, profile) {
   return fail(`profile ${profile} not available (P-2 builds the data profile only)`);
 }
 
-// 加载期编译（只给 kernel/validate 用）。scope：{dims: Map<维度键, 类型定义>, vocabIndex: Map<代号, {family, prefix}>, ns: [{ns, type, shape, …}], maxDepth}。
+// 加载期编译（只给 kernel/validate 用）。scope：{dims: Map<维度键, 类型定义>, vocabIndex: Map<代号, {family, prefix}>, ns: [{ns, type, args, setFields, …}], maxDepth}。
 // 返回 {tree, nsRefs}；失败抛 RxError（E-MOD-RX；引用未登记命名空间时 code 为 E-RX-NS-UNKNOWN）。
 /**
  * @param {unknown} text 表达式树 @param {string} profile 编译档
- * @param {{dims: Map<string, Record<string, unknown>>, vocabIndex: Map<string, {family: string, prefix: string}>, ns: {ns: string, type: string, shape: string}[], maxDepth: number, unbuiltNames?: Set<string>}} scope
+ * @param {{dims: Map<string, Record<string, unknown>>, vocabIndex: Map<string, {family: string, prefix: string}>, ns: {ns: string, type: string, args: number, setFields: string[]}[], maxDepth: number, unbuiltNames?: Set<string>}} scope
  */
 export function compileRXInScope(text, profile, scope) {
   if (!PROFILE_OPS[profile]) fail(`profile ${profile} not available (P-2 builds the data profile only)`);
+  // 加载期核作用域里每个命名空间行的 args、setFields 两列（卷二 §2.9 第 4 条第 1、3 点），不只核本式引用到的行。
+  for (const row of scope.ns || []) { nsArgCount(row); nsSetFields(row); }
   let tree;
   try { tree = parse(text, profile, scope); } catch (e) {
     if (e instanceof FixedError) fail(e.message);

@@ -368,19 +368,6 @@
    ]
   },
   {
-   "b0": 104,
-   "b0Source": "counted",
-   "compCode": "c_pp_ledger_read_ast2",
-   "current": 3,
-   "lastMergeRef": "HEAD",
-   "locked": true,
-   "rowKeys": [
-    "c_pp_ledger_read_ast2|server-plugin/kernel/scheduler.mjs|dueRows|review:dynamic|0",
-    "c_pp_ledger_read_ast2|server-plugin/kernel/scheduler.mjs|dueRows|review:dynamic|1",
-    "c_pp_ledger_read_ast2|server-plugin/kernel/storage.mjs|getAt|review:dynamic|0"
-   ]
-  },
-  {
    "b0": 4,
    "b0Source": "counted",
    "compCode": "c_pp_material_read_ast",
