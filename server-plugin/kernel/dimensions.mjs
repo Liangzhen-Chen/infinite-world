@@ -205,8 +205,7 @@ export function classRowsOf(engine, state, kind, id) {
 /**
  * classRowsOf 与 dim 共用的取行次序（唯一一处）：own 是实体行及其 extends 链；ranked() 惰性给所属类别行（各带 extends 链，去掉 own 里已有的），
  * 实体行链上找到值时不必展开类别（不读 classesFrom）。withClassesFrom 为 false 时不经表头 classesFrom 加类别（读 classesFrom 维度自身时用）。
- * @param {any} engine @param {any} state @param {string} kind @param {Record<string, any>} doc @param {string} id @param {boolean} withClassesFrom
- * @returns {{own: Array<readonly [string, any]>, ranked: () => Array<readonly [string, any]>}}
+ * 参数：engine、state、kind（种类代号）、doc（该种类维度表）、id（实体 id）、withClassesFrom（是否经 classesFrom 加类别）。
  */
 function rowChain(engine, state, kind, doc, id, withClassesFrom) {
   const rid = rowId(state, id);

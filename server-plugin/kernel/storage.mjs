@@ -51,7 +51,6 @@ function topKeyRegistered(engine, key) {
 // `created.<id>.props.<维度>` 的维度定义；不是该形状返回 undefined，形状对但维度未定义即抛。
 // 段名取 handles.mjs 的 STATE_RECORD_SEGS（T.state_record，定义源一处），顶层键还须在 engine.stateKeys 里登记。
 // transaction.mjs 的 fact.set 解析期经它取维度表头核 modifiable（FIX-0B），表头查法只此一处。
-/** @param {any} engine @param {any} state @param {readonly any[]} segs @returns {any} */
 export function createdPropsDef(engine, state, segs) {
   const [top, id, field, dimension, ...rest] = segs;
   if (rest.length !== 0 || id === undefined || field === undefined || dimension === undefined) return undefined;
@@ -86,7 +85,7 @@ function checkPropValue(engine, state, def, value, segs) {
     /** @type {{code: string, want?: unknown} | null} */
     let bad = null;
     if (SCALAR_TYPES.includes(def.type)) {
-      checkValue(def, value, { vocab: { index: new Map(), families: new Set() }, kindOf: () => undefined, tableDims: new Map() }, {}, (e) => { if (bad === null) bad = /** @type {any} */ (e); });
+      checkValue(def, value, { vocab: { index: new Map(), families: new Set() }, kindOf: () => undefined, tableDims: new Map() }, {}, (e) => { if (bad === null) bad = { code: String(Object(e).code), want: Object(e).want }; });
     } else if (value === null ? def.nullable !== true : Object.hasOwn(SHAPE_OF, def.type) && !SHAPE_OF[def.type](value)) {
       bad = { code: 'E-DIM-DOMAIN-RANGE', want: def.type };
     }
