@@ -29,13 +29,19 @@
   "stock_kind": {"closed": false, "entries": {
    "stk_liquid": {"unitField": "liquid", "taker": "liquid", "matter": "matter_liquid", "basis": "存量对象种类（卷五 §4.8.3 规则 4：液体、植物、动物、矿物、回补类材料五类）之一：液体；另四类没有取法，不登记占位，不在本族里的种类由写者照常拒绝（李白 11-30 裁定）。unitField 是存量单元行里列出这一类存量对象的维度（水体行的 liquid 维度装的就是它的液体材料）；taker 是 take 写者里实现这一类取法的处理项；matter 是取出来的东西装容器时按 K-1 看的物态条目（水体里的液体取出来仍是液态；当时物温 T-1 未建，不按温度判，水面冻结未建，欠着）。ALIVE-1 PR-A，李白裁定 K1（只做液体），字段形主会话定"}
   }, "prefix": "stk_"},
+  "stow_direction": {"closed": false, "entries": {
+   "stowdir_put": {"handler": "put", "basis": "放下（把随身的货放在自己住处这一格，落点 spot 记下此刻所在格）。handler 指 rules/place/stow.mjs 里 HANDLERS 的处理项（同 stock_kind.taker 的做法，代码不认条目代号）；ALIVE-1 PR-B0，亮圳 11-30 21:14 选丙，李白 E3 裁定，design_spec"},
+   "stowdir_pick": {"handler": "pick", "basis": "拿起（把放在这里的货拿回身上，清掉落点）。handler 指 rules/place/stow.mjs 里 HANDLERS 的处理项；ALIVE-1 PR-B0，亮圳 11-30 21:14 选丙，李白 E3 裁定，design_spec"}
+  }, "prefix": "stowdir_"},
   "target_filter": {"closed": false, "entries": {
    "tf_open_place": {"slot": "scope", "whenRX": "genOpen", "basis": "卷四 §4.12.3 G-2（出生地须在世界当前开放范围内，开放范围是 place 的静态维度 gen.open，卷十 R10-12.7）；读不到（onUnknown gap）不算开放"},
    "tf_player_origin": {"slot": "scope", "whenRX": "origin.open", "basis": "设计册 docs/世界设计/14-历史传说与玩家来历.md §4.7 :218–:220（来历候选按 rules.playerOrigins 两个开关过滤）；读数 origin.open 登记在 state-owners.json rxNamespaces；种族不由出身文化决定（:217、:228），种族由选来历动作种族槽写入（S1-3d）"},
    "tf_playable_species": {"slot": "scope", "whenRX": "species.playable", "basis": "卷四 G-2 docs/统一底层设计/卷四-生物身体与人物.md:1085（物种可选集：挂 rules.chargen.playableClass 所指组件类的行）；设计册 docs/世界设计/14-历史传说与玩家来历.md:217（步 0 选种族）；读数 species.playable 登记在 state-owners.json rxNamespaces（S1-3d）"},
    "tf_lodge_place": {"slot": "scope", "whenRX": "place.lodgeable && place.sameGovernor.place", "basis": "S2-TP1：另须与所选出生地（place 槽）同属一个统治组织（place.sameGovernor.place；主会话 TP1 C 问1 乙、问2 丑：菜单列全部、resolve 再核，不合 E-ACT-SLOT）。开局落脚处（S2-P 主会话 Q1 甲；卷十七 :298 给地点落位、卷五 §4.1 规则 2 建筑足迹）：开放地点子树内有建筑足迹、形制有顶（form 所指词表条目 roofed 为真；亮圳 11-30 12:06 批，露天形制如井不算）的地点行，已知要许可才能进的（accessClass 所指 access 条目 needsGrant 为真）筛掉；读数 place.lodgeable 登记在 state-owners.d/place.json rxNamespaces；进入权判定待 S2-R2"},
    "tf_stock_access": {"slot": "scope", "whenRX": "known(accessStock)", "basis": "取用点候选（ALIVE-1 PR-A，F1、F8 亮圳 11-30 11:05 批，主会话定筛法）：place 表 accessStock 读得到（挂了「可以在这里取用哪个存量单元」）的行，设施（井）与地点（河湾码头）一视同仁；读不到不算（place.accessStock 是 onUnknown skip 的可空引用）。不认任何地点代号"},
-   "tf_takeable_stock": {"slot": "scope", "whenRX": "stock.takeable", "basis": "存量对象候选（ALIVE-1 PR-A，主会话定筛法）：材料行里被登记成取用水源资源的那些（资源条目 material 字段指向它，且该资源的去处含 rules.economyLedger.stockTake.sink；读数 stock.takeable 登记在 state-owners.d/place.json rxNamespaces）。只列真能取的，不列全部材料"}
+   "tf_takeable_stock": {"slot": "scope", "whenRX": "stock.takeable", "basis": "存量对象候选（ALIVE-1 PR-A，主会话定筛法）：材料行里被登记成取用水源资源的那些（资源条目 material 字段指向它，且该资源的去处含 rules.economyLedger.stockTake.sink；读数 stock.takeable 登记在 state-owners.d/place.json rxNamespaces）。只列真能取的，不列全部材料"},
+   "tf_account_carried": {"slot": "scope", "whenRX": "account.physical && !account.putDown", "basis": "放下（act_stow_put）的账户候选（ALIVE-1 PR-B0，亮圳 11-30 21:14 选丙，李白 E3 裁定，主会话定筛法）：行动者名下余额为正、是实物（资源条目有物品字段）且没放下（落点 spot 为空，即随身或在容器里）的账户。不按位置筛：玩家在屋外也看得到动作，点了由存放写者拒并说明原因。读数 account.physical、account.putDown 登记在 state-owners.d/economy.json rxNamespaces"},
+   "tf_account_put_down": {"slot": "scope", "whenRX": "account.putDown", "basis": "拿起（act_stow_pick）的账户候选（同上）：行动者名下余额为正、落点 spot 有值的账户，放在哪儿都列（不按位置筛，离开住处也看得到，点了由存放写者拒）"}
   }, "prefix": "tf_"},
   "origin": {"closed": false, "entries": {
    "origin_river_heir": {"placeFilter":null,"grants":[],"gate":null,"startingSkills":{"skill_life_0_core":60},"startingItems":[{"item":"item_clothes","n":1},{"item":"item_bag","n":1},{"item":"item_ration","n":2}],"startingMoney":30,"startingCoin":"res_coin_civic","basis":"出身条目（卷四 §2.4 origin 族、§4.12；设计册 14 §3.6 背景行 设计册 docs/世界设计/14-历史传说与玩家来历.md:289（§6.5 模板三型））。gate：受 rules.playerOrigins 哪个开关管（设计册 §4.7 :219 兽裔三文化归 allowBeastkin、:220 culture_ms_* 归 allowMonsterSocieties，其余 null）。placeFilter 空（出生地只受开放范围限制，卷四 G-2）；grants 空：出身给予经账本与持有写者（卷四 G-5），待 S2-L、S2-H，起始物与钱先登在 startingItems、startingMoney，本卡不揣上身。startingItems、startingMoney 暂定·待试玩标定（亮圳 11-26 19:24 数量按常理定）：三型给一身衣服、一个包、两三份干粮，学徒另带小刀、行路人另带手杖，书办人家照设计册 :113 加书写用具（goods:writing_kit 到具体物品的换算 01 §4.8 未建，取物品表现有行 item_quill_set 与两张 item_parchment）；startingMoney 为起始铜钱枚数（以出生地通用铜钱计，西陲 coin_river 一枚 5 g，world/rules/tables/currency.json），本业子弟 30、学徒 20、行路人 15，量级为数日口粮钱，无出处；startingCoin（S2-L 主会话 Q1 甲）：本文化圈没有登记资源行的本地钱，暂用 res_coin_civic（中陆通用），暂定·待 S2-O"},
@@ -3121,6 +3127,22 @@
      "sigBase": 0,
      "tallies": [],
      "visibilityAllowed": ["private", "public", "witnessed"],
+     "worthSlots": {"destroyed": [], "moved": [], "stake": []}
+    },
+    "verb_stow": {
+     "calendarBound": false,
+     "headSlot": null,
+     "kindFrom": null,
+     "kindOnly": true,
+     "parent": null,
+     "payloadShape": {},
+     "perceivable": false,
+     "scandal": false,
+     "senses": [],
+     "sigBase": 0,
+     "tallies": [],
+     "visibilityAllowed": ["private", "public", "witnessed"],
+     "source": "卷三乙 §2.3 :285（批次落点 spot）；ALIVE-1 PR-B0：放下、拿起自己的货的账本事由（落点改写，数量不动），design_spec",
      "worthSlots": {"destroyed": [], "moved": [], "stake": []}
     },
     "verb_estate_settled": {

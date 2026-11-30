@@ -82,5 +82,49 @@
   "params": {},
   "cooldownDays": 0,
   "basis": "从存量单元取用：输出原语 take（卷五 §4.8.2 全书从资源场取出东西的唯一入口，原语第 21 条，李白裁定 K1）。行动者经 idParams 取 target（targetSelector 是 self，即行动者本人）；取用点、存量对象、方法、投入分钟数经 paramsRX 读动作槽 slot.point、slot.stock、slot.method、slot.minutes（槽位上下限由动作行核）；总时间上限 maxMinutes 读 act.maxMinutes（本动作所属动作类的 rules.act.advanceMaxMinutes，不在族里写死动作类；李白 11-30 裁定按总时间限）；不带 intent 与 spot（PR-A 不做意图部位与格上取用，传了写者拒绝）。数值参数为空，显式声明 {}。主会话定族形"
+ },
+ "eff_stow_put": {
+  "family": "eff_stow_put",
+  "targetSelector": {"scope": "self"},
+  "requirement": null,
+  "magnitudeRX": null,
+  "outputs": [
+   {"kind": "primitive", "op": "stow", "idParams": {"actor": "target"}, "paramsRX": {"account": "slot.goods", "qty": "slot.qty", "direction": "stowdir_put"}},
+   {"kind": "primitive", "op": "time", "paramsRX": {"minutes": "rules.social.stow.minutes"}}
+  ],
+  "consent": {"mode": "none", "power": null},
+  "cost": null,
+  "params": {},
+  "cooldownDays": 0,
+  "basis": "放下：存放自己名下的货：输出原语 stow（卷三乙 §2.3 :285 落点；原语第 22 条，亮圳 11-30 21:14 选丙，李白 E3 裁定）与 time。行动者经 idParams 取 target（self）；账户与件数经 paramsRX 读动作槽 slot.goods（自己账户候选，写者收到的是账户串）、slot.qty；方向是词表 stow_direction 的条目代号，写成 RX 里的已登记代号字面（编成句柄，求值得代号本身）；耗时读 rules.social.stow.minutes（1 分钟，design_spec），不写死。放下与拿起各一族只因效果族 params 只收数值，方向放不进去。数值参数为空，显式声明 {}。主会话定族形"
+ },
+ "eff_stow_pick": {
+  "family": "eff_stow_pick",
+  "targetSelector": {"scope": "self"},
+  "requirement": null,
+  "magnitudeRX": null,
+  "outputs": [
+   {"kind": "primitive", "op": "stow", "idParams": {"actor": "target"}, "paramsRX": {"account": "slot.goods", "qty": "slot.qty", "direction": "stowdir_pick"}},
+   {"kind": "primitive", "op": "time", "paramsRX": {"minutes": "rules.social.stow.minutes"}}
+  ],
+  "consent": {"mode": "none", "power": null},
+  "cost": null,
+  "params": {},
+  "cooldownDays": 0,
+  "basis": "拿起：存放自己名下的货：输出原语 stow（卷三乙 §2.3 :285 落点；原语第 22 条，亮圳 11-30 21:14 选丙，李白 E3 裁定）与 time。行动者经 idParams 取 target（self）；账户与件数经 paramsRX 读动作槽 slot.goods（自己账户候选，写者收到的是账户串）、slot.qty；方向是词表 stow_direction 的条目代号，写成 RX 里的已登记代号字面（编成句柄，求值得代号本身）；耗时读 rules.social.stow.minutes（1 分钟，design_spec），不写死。放下与拿起各一族只因效果族 params 只收数值，方向放不进去。数值参数为空，显式声明 {}。主会话定族形"
+ },
+ "eff_lodge_avatar": {
+  "family": "eff_lodge_avatar",
+  "targetSelector": {"scope": "self"},
+  "requirement": null,
+  "magnitudeRX": null,
+  "outputs": [
+   {"kind": "primitive", "op": "holding.open", "idParams": {"holder": "produced.0", "subject": "ctx.slot.lodge"}, "paramsRX": {"holdingKind": "rules.social.stow.lodgeKind"}}
+  ],
+  "consent": {"mode": "none", "power": null},
+  "cost": null,
+  "params": {},
+  "cooldownDays": 0,
+  "basis": "落脚处住处边：给本提案第 0 个产物（化身）开一条它与所选落脚处（槽位 lodge，经 idParams 明文来源 ctx.slot.lodge）的住处边，种类读 rules.social.stow.lodgeKind（不写种类代号）。不带 terms：hk_lodges 的 rate（房费）是 termsKeys 里允许的键而不是必填（卷十八 §4.1.1 种类行，rules/social/holdings.mjs#newTerms），免费暂住不编房费，不写 0；存放原语 stow 以这条边认「自己的住处」。ALIVE-1 PR-B0，亮圳 11-30 21:14 选丙、李白 E3 裁定。数值参数为空，显式声明 {}。主会话定族形"
  }
 }

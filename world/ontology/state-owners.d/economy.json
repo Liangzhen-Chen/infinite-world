@@ -1,4 +1,8 @@
 {
+ "rxNamespaces": [
+  {"ns": "account.physical", "type": "boolean", "args": 0, "setFields": [], "entry": "被筛的账户候选是不是实物：账户的资源条目有 outfit.resourceItemField 指向的物品（份额、债权不是；铜钱有物品字段，算实物；rules/place/stow.mjs#physicalItemOf，存放原语 stow 同用这一处判；rules/act/catalog.mjs 读数，对象筛选 tf_account_carried 读它）", "shape": "boolean", "volume": "卷六 §2.1（资源条目 item 字段）；ALIVE-1 PR-B0，主会话定读数"},
+  {"ns": "account.putDown", "type": "boolean", "args": 0, "setFields": [], "entry": "被筛的账户候选是不是放在某处（批次落点 spot 有值，rules/economy/ledger.mjs#lotSpot；rules/act/catalog.mjs 读数，对象筛选 tf_account_carried、tf_account_put_down 读它）", "shape": "boolean", "volume": "卷三乙 §2.3 :285（批次落点 spot）、K-3；ALIVE-1 PR-B0，主会话定读数"}
+ ],
  "stateKeys": {
   "accounts": {"writers": {"*": {"create": ["rules/economy/ledger.mjs"], "rewrite": "rules/economy/ledger.mjs", "rewriteRows": "all", "viaRelocate": false}}},
   "ledgerCounters": {"writers": {"lotNext": {"create": ["rules/economy/ledger.mjs"], "rewrite": "rules/economy/ledger.mjs", "rewriteRows": "all", "viaRelocate": false}}},
@@ -34,6 +38,8 @@
  },
  "kernelApi": {
   "exports": [
+   {"export": "kernel/named-structs.mjs#namedStructMapOf", "callerFiles": ["rules/economy/ledger.mjs"], "acceptsState": false},
+   {"export": "kernel/named-structs.mjs#matchStruct", "callerFiles": ["rules/economy/ledger.mjs"], "acceptsState": false},
    {"export": "kernel/storage.mjs#readPathIn", "callers": ["rules"], "acceptsState": true},
    {"export": "kernel/det-math.mjs#splitLastRemainder", "callerFiles": ["rules/economy/ledger.mjs"], "acceptsState": false},
    {"export": "rules/economy/ledger.mjs#post", "callers": ["rules"], "acceptsState": true},
@@ -42,6 +48,7 @@
    {"export": "rules/economy/ledger.mjs#balance", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/economy/ledger.mjs#accountsOf", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/economy/ledger.mjs#lotCostBasis", "callers": ["rules"], "acceptsState": true},
+   {"export": "rules/economy/ledger.mjs#lotSpot", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/economy/ledger.mjs#postStockTake", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/economy/ledger.mjs#stockTakeAvailable", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/economy/ledger.mjs#stockWithdrawnOf", "callers": ["rules"], "acceptsState": true},

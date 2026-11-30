@@ -117,6 +117,21 @@ function takeableMaterials(raw) {
   const entries = raw.vocabDoc.families.resource.entries;
   return [...new Set(raw.tableDocs.economyResources.rows.filter((r) => entries[r.key]?.material && (r.value.sinks || []).includes(sink)).map((r) => entries[r.key].material))].sort();
 }
+/** 开局化身随身实物的资源代号（来历取第 0 个候选；起始物加通用器具，逐件物一件一户、散货一种一户，起始钱一户；同一用途分区，账户串序即资源代号序；开局没有放下的东西）。 */
+function carriedGoods(raw) {
+  const fam = (f) => raw.vocabDoc.families[f].entries;
+  const val = (t, k) => raw.tableDocs[t].rows.find((r) => r.key === k).value;
+  const items = raw.dimensionDocs.find((d) => d.kind === 'item').rows;
+  const origin = fam('origin')[raw.dimensionDocs.find((d) => d.kind === 'person').rows[openTemplates(raw)[0]].origin];
+  const resOf = (item) => Object.keys(fam('resource')).find((r) => fam('resource')[r].item === item);
+  const out = [];
+  for (const { item, n } of [...origin.startingItems, ...fam('starter_kit')[val('social', 'outfit').baseKit].items]) {
+    const each = (items[item].classes || []).some((c) => val('items', 'instancedComponents').includes(c));
+    for (let i = 0; i < (each ? n : 1); i++) out.push(resOf(item));
+  }
+  if (origin.startingMoney > 0 && fam('resource')[origin.startingCoin].item) out.push(origin.startingCoin);
+  return out.sort();
+}
 /** 一个化身在场时各 whenRX 的真假（动作行的可用条件只有这两种；出现别的即报错，须先按数据补推法）。 */
 const WHEN_WITH_AVATAR = Object.freeze({ 'actor.isAvatar': true, 'player.avatarCount == 0': false });
 /**
@@ -126,9 +141,9 @@ const WHEN_WITH_AVATAR = Object.freeze({ 'actor.isAvatar': true, 'player.avatarC
 function avatarMenu(raw) {
   const rows = Object.assign({}, ...raw.actionDocs);
   const groups = raw.vocabDoc.families.menu_group.entries;
-  const byRX = { ...candidatesByRX(raw), 'known(accessStock)': accessPlaces(raw), 'stock.takeable': takeableMaterials(raw) };
+  const byRX = { ...candidatesByRX(raw), 'known(accessStock)': accessPlaces(raw), 'stock.takeable': takeableMaterials(raw), 'account.physical && !account.putDown': carriedGoods(raw), 'account.putDown': [] };
   const candidates = (slot) => {
-    const all = slot.vocab ? Object.keys(raw.vocabDoc.families[slot.vocab].entries) : Object.keys(raw.dimensionDocs.find((d) => d.kind === slot.tableRow).rows);
+    const all = slot.ownAccount ? carriedGoods(raw) : slot.vocab ? Object.keys(raw.vocabDoc.families[slot.vocab].entries) : Object.keys(raw.dimensionDocs.find((d) => d.kind === slot.tableRow).rows);
     return (slot.filter || []).reduce((left, f) => {
       const rx = raw.vocabDoc.families.target_filter.entries[f].whenRX;
       assert.ok(Object.hasOwn(byRX, rx), `测试没有推法的筛选：${rx}`);
