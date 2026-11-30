@@ -7,6 +7,7 @@ import { KernelError, reportError, codeOf } from '../../kernel/errors.mjs';
 import { T } from '../../kernel/handles.mjs';
 import { checkValue } from '../../kernel/validate/types.mjs';
 import { canonical } from '../../kernel/storage.mjs';
+import { stateMemo } from '../../kernel/memo.mjs';
 
 /** @typedef {Readonly<object>} ReplyHandle 每请求一个、一次一用的不透明句柄（卷二 :993） */
 /** @typedef {{result: string} & Record<string, unknown>} ReplyResult 只含代号、数值与实体 id（schema:reply-result-v1） */
@@ -29,6 +30,27 @@ function readBody(req) {
   });
 }
 
+// 枚举核对环境的缓存名与依赖：wire 文档随世界数据深冻结，按文档对象经 stateMemo 只建一次（同 rules/load/registry.mjs 的 ruleValue）。
+const WIRE_ENV_MEMO = 'rules/transport/router-caps.mjs#wireEnv';
+const WIRE_ENV_INPUTS = Object.freeze([Object.freeze(['enums'])]);
+
+/**
+ * 交 checkValue 的枚举核对环境。checkValue 按「值 → 所属族」查枚举（同词表族的查法），故 wire.enums 各族的值须互不相同，重了是登记错（抛出的不缓存）。
+ * @param {WireDoc} wire
+ */
+function wireEnv(wire) {
+  return stateMemo(wire, undefined, [WIRE_ENV_MEMO], () => {
+    const index = new Map();
+    for (const [family, values] of Object.entries(wire.enums)) {
+      for (const v of values) {
+        if (index.has(v)) throw new KernelError('E-DIM-ID-DUPLICATE', {}, `wire enum value ${v} appears in two families`);
+        index.set(v, { family });
+      }
+    }
+    return { vocab: { families: new Set(Object.keys(wire.enums)), index } };
+  }, WIRE_ENV_INPUTS);
+}
+
 /**
  * 按 world/schema/wire-v1.json 收窄请求体（卷二 :983 上下行 schema 只有一份数据源）：JSON 解析 → 有判别字段的取对应变体 → kernel/validate/types.mjs#checkValue 核字段。
  * 枚举族取 wire.enums（数据），卷二 §1.9 的代码内封闭枚举由 checkValue 自查 CODE_ENUMS。不合一律 E-WIRE-ENVELOPE。
@@ -44,15 +66,7 @@ function narrow(wire, name, raw) {
   const tag = schema.discriminator === undefined ? undefined : body !== null && typeof body === 'object' ? body[schema.discriminator] : undefined;
   const def = schema.discriminator === undefined ? schema : typeof tag === 'string' && Object.hasOwn(schema.variants, tag) ? schema.variants[tag] : null;
   if (def === null) throw fail('unknown payload variant');
-  // checkValue 按「值 → 所属族」查枚举（同词表族的查法），故 wire.enums 各族的值须互不相同，重了是登记错。
-  const index = new Map();
-  for (const [family, values] of Object.entries(wire.enums)) {
-    for (const v of values) {
-      if (index.has(v)) throw new KernelError('E-DIM-ID-DUPLICATE', {}, `wire enum value ${v} appears in two families`);
-      index.set(v, { family });
-    }
-  }
-  const env = { vocab: { families: new Set(Object.keys(wire.enums)), index } };
+  const env = wireEnv(wire);
   /** @type {unknown[]} */
   const errs = [];
   checkValue(def, body, env, { path: '' }, (/** @type {unknown} */ e) => errs.push(e));

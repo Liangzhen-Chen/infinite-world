@@ -146,10 +146,38 @@ function openWorld(engine) {
 /** 装配层读入的世界数据原文：registry.mjs#loadWorld 与 place/footprint.mjs#bakeFootprints 所收的形状，加本文件取用的各文档。 @typedef {Parameters<typeof loadWorld>[0] & Parameters<typeof bakeFootprints>[1] & WorldDocParts} WorldDoc */
 
 /**
+ * 装配层注入的能力（mountKernel 与 slotReader 共用；各字段见 mountKernel）。
+ * @typedef {{digestCap: {sha256Hex: (data: string, encoding: 'utf8' | 'base64') => string}, saveRoot: URL, sources: Array<{path: string, text: string}>,
+ *   modifierSources: ReadonlyArray<Function>, unitOfPath?: Function, verifyBake?: boolean, bakes?: {grid?: unknown}}} MountCaps
+ */
+
+/**
+ * 存档槽位读写用到的 engine 字段（kernel/save.mjs、kernel/load/save.mjs 读）：host、saveLayout、摘要能力、存档根目录与两个指纹。
+ * mountKernel 与 slotReader 共用这一处，两边的指纹必同算法。
+ * @param {ReturnType<typeof loadWorld>['rules']} rules @param {unknown} docData @param {MountCaps} caps
+ */
+function slotFields(rules, docData, caps) {
+  const { digestCap, saveRoot, sources } = caps;
+  return {
+    host: rules.host, saveLayout: rules.saveLayout, digestCap, saveRoot,
+    engineRulesDigest: engineRulesDigestOf({ digestCap }, sources),
+    dataPacksDigest: dataPacksDigestOf({ digestCap }, docData),
+  };
+}
+
+/**
+ * 读槽位清单用的轻量 engine（loadSlot 用）：核 caps、按登记核世界数据并算两个指纹，不建烘焙层、不开局；复演由 mountKernel 装配。
+ * @param {WorldDoc} raw 当前程序的世界数据原文 @param {MountCaps} caps
+ */
+export function slotReader(raw, caps) {
+  assertCaps(caps);
+  return Object.freeze(slotFields(loadWorld(raw).rules, raw, caps));
+}
+
+/**
  * @template {WorldDoc} D 调用方给的世界数据形状（装配层带 wire 等本文件不读的文档，原样随 engine.docData 带出）
  * @param {D} raw 装配层读入的世界数据原文（形状见 registry.mjs#loadWorld）；整份即存档的世界数据副本 doc_data（卷二十七 :543、:547）
- * @param {{digestCap: {sha256Hex: (data: string, encoding: 'utf8' | 'base64') => string}, saveRoot: URL, sources: Array<{path: string, text: string}>,
- *   modifierSources: ReadonlyArray<Function>, unitOfPath?: Function, verifyBake?: boolean, bakes?: {grid?: unknown}}} caps
+ * @param {MountCaps} caps
  *   装配层注入：摘要能力（卷二 :1060）、存档根目录、源码清单（engineRulesDigest 用）、修正来源（可为空数组）、路径→模拟单元映射（可缺省）、烘焙层两次构建核对开关（可缺省）、烘焙产物（S2-G4a：运行期必填，缺即由 assertCaps 拒；类型上写可缺省，是为让未带它的旧调用方在 tsc 下仍可编译、在运行期被拒）
  * @param {Parameters<typeof replayApply>[1]} [resume] readSlot 的结果：给了即复演（卷二十七 :740）代替开局建 state
  */
@@ -169,9 +197,9 @@ export function mountKernel(raw, caps, resume) {
   // 路径句柄 P：按 pathTypes / keyKinds / textPaths 在加载期生成，规则层只能经 engine.P 得到读写路径（卷二 §2.6 :536）。
   const P = makePathHandles(owners.pathTypes || {}, owners.keyKinds || {}, owners.textPaths || []);
   // 规则表 host（推进步长 :190、槽位数 :191 等）与 saveLayout（快照间隔、保留数、封段条数、分片表、布局名）已由 loadWorld 按登记声明逐键核。
-  const { host, saveLayout } = rules;
+  const { saveLayout } = rules;
   const primitives = new Map(primitivesDoc.primitives.map((p) => [p.op, p]));
-  const { digestCap, saveRoot, sources, modifierSources, unitOfPath, verifyBake, bakes } = caps;
+  const { digestCap, modifierSources, unitOfPath, verifyBake, bakes } = caps;
   // 采样表（卷二 §1.10 :331–:332）：世界数据带了 _distributions.json 即核分位数表摘要、装入 exp 表；没带时采样（rules/gen/sample.mjs）用到即报错。
   if (docData.distributionsDoc !== undefined) installDistributions(digestCap, docData.distributionsDoc);
   // 烘焙层（卷二十七 R27-4.13、R27-5.9）：由 doc_data 纯函数建出，挂 engine.bake，不进 state 与 doc_*；开局与读档复演同样从空重建。
@@ -191,6 +219,7 @@ export function mountKernel(raw, caps, resume) {
   const ground = { docData, digestCap, bake: { placeTree, regions, heightfield } };
   const groundOf = (/** @type {import('../place/footprint.mjs').Cell} */ a) => groundStoreyAt(ground, a);
   const footprints = bakeFootprints(registry, docData, placeTree, groundOf);
+  // 落层后的足迹与划分用足迹不是同一份（地表层号不同，所占格也不同），须再核一次；engine.bake.footprints 就是这一份，建 engine 后不再重核。
   checkFootprints({ bake: { footprints, placeTree } });
   const bake = Object.freeze({ placeTree, footprints, regions, heightfield, residents: bakeResidents(registry, docData, placeTree) });
   if (verifyBake === true && placeTreeDigest({ digestCap }, bakePlaceTree(registry)) !== placeTreeDigest({ digestCap }, bake.placeTree)) {
@@ -217,14 +246,13 @@ export function mountKernel(raw, caps, resume) {
   // 提交后推进由本层注入 engine.advance（transaction 不 import scheduler，免成环）；openStates 记「事务已开」的 state（不嵌套）。
   const engine = Object.freeze({
     registry, structs, modifierSources: Object.freeze([...modifierSources]), unitOfPath, inputs: closeInputs(INPUT_DECLS),
-    stateKeys, P, host, saveLayout, primitives, primitiveWriters, bake, vocab: vocabDoc, actions, weather,
+    ...slotFields(rules, docData, caps),
+    stateKeys, P, primitives, primitiveWriters, bake, vocab: vocabDoc, actions, weather,
     advanceHooks: ADVANCE_HOOKS, terminationCleanups: TERMINATION_CLEANUPS, terminationTriggers: TERMINATION_TRIGGERS, instantiators: INSTANTIATORS, placedHandlers: PLACED_HANDLERS, materializers: MATERIALIZERS, lifecycle: LIFECYCLE, openStates: new WeakSet(),
     advance: (/** @type {object} */ st, /** @type {import('../../kernel/save.mjs').LogBook} */ book, /** @type {number} */ m) => advance(engine, st, book, m),
     // 意图收窄由本层注入（transaction 不 import 规则层；同 advance 注入），开局与复演同一函数（S1-3a）。
     resolveIntent: (/** @type {object} */ st, /** @type {unknown} */ intent) => resolveIntent(engine, st, intent),
-    docData, digestExclude: Object.freeze([...digestExclude]), digestCap, saveRoot,
-    engineRulesDigest: engineRulesDigestOf({ digestCap }, sources),
-    dataPacksDigest: dataPacksDigestOf({ digestCap }, docData),
+    docData, digestExclude: Object.freeze([...digestExclude]),
   });
   // 装配期核身体图与物种的身体配对（卷四 :202、:197、:144；S1-2b），不合即抛，开局与读档同核。
   checkBodyPlans(engine);
@@ -236,8 +264,6 @@ export function mountKernel(raw, caps, resume) {
   // 装配期核持有种类表与来历起始物（S2-H）：种类行字段与处置格、端类型映射、原语写入口、起始物资源与放处；坏数据开局即拒。
   checkHoldingKinds(engine);
   checkOutfitTables(engine);
-  // 装配期核建筑足迹（卷五 §4.1 规则 3；S2-P）：同父兄弟不相交、有足迹的父包住子。
-  checkFootprints(engine);
   // 装配期核技能表（卷十四 §2.7；S2-K1a）：权重、来源、同类折算键、类别成员、前置选择器与依赖图无环；坏数据开局即拒。
   checkSkillTable(engine);
   // 装配期核建筑与区域足迹（卷五 §4.1 规则 3、11；S2-G4a）：建筑须在父区域行足迹内、不与同父区域兄弟相交。

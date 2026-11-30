@@ -235,6 +235,32 @@ export function unitSi(raw, unit) {
 // 只对这几张整表取值并按登记声明核；规则层按键读的经 ruleValue 逐键核；其余登记表原样进 doc_data 副本，不核、不报。
 const KERNEL_TABLES = Object.freeze(['host', 'saveLayout', 'kernelConstants']);
 
+// 物品组成维度（卷三乙 §4.2，表头 material）。
+const MATERIAL = 'material';
+
+/**
+ * 加载期核材料组成（卷三乙 I-5 :920「引用的材料行与材料组条目都存在」）：凡表头声明 material 维度的表，行上写了的值按表头声明交公共部件 checkValue 核
+ * （引用环境同 ruleValue），空列表也拒；不合即抛公共部件给的错误码，带表、行与所要求的值。不认任何物品或材料代号。
+ * 没写 material 的行这里不拒：数据里还没有「可消费食饮」的判据（usage 词表族为空，没有一行挂 comp_consumable），读数仍如实未知（aggregateMaterial 记缺口）。
+ * @param {ReadonlyMap<string, DimensionDoc>} tables @param {unknown} raw
+ */
+function checkMaterials(tables, raw) {
+  const env = vocabEnvOf(raw);
+  for (const [kind, doc] of tables) {
+    const def = Object(doc.dimensions)[MATERIAL];
+    if (def === undefined) continue;
+    for (const [id, row] of Object.entries(Object(doc.rows))) {
+      if (!Object.hasOwn(Object(row), MATERIAL)) continue;
+      const value = row[MATERIAL];
+      checkValue(def, value, env, { path: MATERIAL }, (/** @type {unknown} */ e) => {
+        const { code, path, got, want } = Object(e);
+        throw new KernelError(code, { entity: id }, `loadWorld: ${kind} ${id} ${path}: ${JSON.stringify(got)} violates ${want}`);
+      });
+      if (value.length === 0) throw new KernelError('E-DIM-DOMAIN-SIZE', { entity: id }, `loadWorld: ${kind} ${id} ${MATERIAL}: must not be empty`);
+    }
+  }
+}
+
 /**
  * 世界数据按登记组装与核对（S1-1 卡 C；卷二十七 :547 开局冻结规则表副本）。收装配层已读入、已解析的原文 raw（整份即 doc_data），不读盘：
  *   raw = {dimensionDocs, namedStructsDoc, owners, registryRows, tableDocs: {<登记 code>: 表原文}, digestExclude, primitivesDoc}
@@ -252,5 +278,7 @@ export function loadWorld(raw) {
   const same = codes.length === Object.keys(docs).length && codes.every((c) => typeof c === 'string' && Object.hasOwn(docs, c)) && new Set(codes).size === codes.length;
   if (!same) throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'loadWorld: tableDocs must hold exactly one table per registry row code');
   const rules = Object.freeze(Object.fromEntries(KERNEL_TABLES.map((code) => [code, tableValues(code, Object.hasOwn(docs, code) ? docs[code].rows : undefined, rows.find((r) => r.code === code))])));
-  return Object.freeze({ registry: buildRegistry(dimensionDocs), rules });
+  const registry = buildRegistry(dimensionDocs);
+  checkMaterials(registry.tables, raw);
+  return Object.freeze({ registry, rules });
 }
