@@ -7,7 +7,7 @@ import { readPath } from '../../kernel/storage.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { statusView, statusFamilyOf } from '../status/status.mjs';
 import { bodyView } from './body.mjs';
-import { dimKeyOf } from './load.mjs';
+import { capabilityOf, dimKeyOf } from './load.mjs';
 
 /** @typedef {import('../lifecycle/records.mjs').LifeEngine} LifeEngine */
 
@@ -65,7 +65,7 @@ export function can(engine, state, subject, capability) {
 
 /**
  * 清醒谓词 awake（卷二 §2.5 :528、:371、B14）：未终止、身上没有 suppressesAwake 族的状态实例，且 consciousness 不低于 rules.capacity.awakeMin。
- * 要动手的事先判它、再判 can（卷四 §7 Z1）。读不到即 E-DIM-UNKNOWN-READ。返回形状同 can。
+ * 要动手的事先判它、再判 can（卷四 §7 Z1）。读不到即 E-DIM-UNKNOWN-READ。返回形状同 can（意识不足时 reason 是意识那一项的能力代号，卷二 §2.5）。
  * @param {LifeEngine & Parameters<typeof dimKeyOf>[0]} engine @param {unknown} state @param {string} subject
  * @returns {Readonly<{ok: boolean, reason: string | null}>}
  */
@@ -76,7 +76,7 @@ export function awake(engine, state, subject) {
   if (asleep !== undefined) return Object.freeze({ ok: false, reason: asleep.status });
   const fact = bodyView(engine, state, subject).dims[CONSCIOUSNESS];
   if (fact === undefined || !fact.known) throw new KernelError('E-DIM-UNKNOWN-READ', {}, `awake ${subject}: ${CONSCIOUSNESS} unknown`);
-  return Object.freeze(Number(fact.value) >= Number(ruleValue(engine.docData, CAPACITY, AWAKE_MIN)) ? { ok: true, reason: null } : { ok: false, reason: CONSCIOUSNESS });
+  return Object.freeze(Number(fact.value) >= Number(ruleValue(engine.docData, CAPACITY, AWAKE_MIN)) ? { ok: true, reason: null } : { ok: false, reason: capabilityOf(engine, CONSCIOUSNESS) });
 }
 
 /** `dead` 与 `terminated` 是同一个函数的两个导出名（卷二 :540）。 */

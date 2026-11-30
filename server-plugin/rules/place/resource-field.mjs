@@ -51,6 +51,7 @@ export function openStocks(engine, state, tx) {
     const [vn, vd] = unitSi(engine.docData, headerOf(engine, kind, String(e.amountDimension)).unit);
     const [an, ad] = unitSi(engine.docData, resourceRow(engine, hits[0]).unit);
     // 几何容积 → 账目数量：按单位表换算，须是安全正整数（不截断、不凑整）。
+    if (!Number.isSafeInteger(volume)) throw new KernelError('E-DIM-DOMAIN-RANGE', {}, `${id}: ${String(e.amountDimension)} ${volume} must be a safe integer`);
     const scaled = BigInt(volume) * vn * ad;
     if (scaled <= 0n || scaled % (vd * an) !== 0n || scaled / (vd * an) > BigInt(Number.MAX_SAFE_INTEGER)) throw new KernelError('E-DIM-DOMAIN-RANGE', {}, `${id}: ${String(e.amountDimension)} ${volume} must convert to a positive safe integer of ${hits[0]} units`);
     const qty = Number(scaled / (vd * an));
@@ -63,7 +64,7 @@ export function openStocks(engine, state, tx) {
 // 解析阶段（takeWriter 被内核 resolve 调用）：按提案时的状态一次定下全部事实——可行性（参数、能力、取用点、存量对象种类、方法）、取量 K、往返时间，返回 advanceMinutes = 投入分钟 + 往返分钟。
 // 写入阶段（write，在事务里）：用本事务此刻的状态把同一份计划重算一遍；重算出的 K 不够、或往返分钟变了（同一提案里前一个 take 已占了容量、取走水源、或加重了负重），整笔拒绝
 // （写者抛错、事务回滚、时间也不推进）；够就恰取解析阶段定下的 K（多出的不取），所以时间、实际取得件数、状态三者一致。取用只经 ledger.mjs#postStockTake（必须在写入阶段调，错误不吞）。
-// 取量 K = min(水源可取件数, ⌊投入分钟 × rateKgPerMinute ÷ 一件质量⌋, 取用者容器还能装的件数)；K 为 0 按原因拒绝：水源空与投入太少 E-ACT-PRECONDITION、容器没地方 E-ACT-CAPACITY。
+// 取量 K = min(水源可取件数, ⌊投入分钟 × rateKgPerMinute ÷ 一件质量⌋, 取用者容器还能装的件数)；K 为 0（水源空、投入太少、容器没地方）与写入时 K 不够都是 E-ACT-PRECONDITION；取用者不清醒或能力不够是 E-ACT-CAPACITY（卷九 §2.8、§4.1 capacity 步）。
 // 总时间（投入 + 往返）不得超过上限：提案带 maxMinutes 即它（菜单经效果族给本动作类的上限），不带取各动作类上限的最大值；带的不得高于那个最大值。超限 E-ACT-PRECONDITION。
 // 取用点 place：带 accessStock 的行（设施或地点）→ 它指向的存量单元，按 localTrip 算往返；本身是存量单元 → 取用者所在地点的所属存量单元（卷五 §4.7 规则 9）须是它，不走路。两种由 stockUnitOf 一处解出。
 // 存量对象种类按 stock_kind 词表条目与存量单元行的维度判（条目 unitField 指的维度装着这个对象即属于这一类），方法行 stockKinds 须含该类；条目 taker 没有对应处理项的种类以 E-ACT-PRECONDITION 加世界内原因拒绝。
@@ -142,6 +143,7 @@ function containersOf(engine, state, holder) {
   /** @type {Array<{id: string, kind: string, sort: string, idx: number}>} */
   const bulk = [];
   for (const a of accountsOf(engine, state, holder)) {
+    if (a.balance <= 0) continue; // 账户扣到 0 仍保留（ledger.mjs#post），已转走的容器不算
     const item = vocabEntry(engine, FAM.resource, a.resource)[String(o.resourceItemField)];
     if (typeof item !== 'string') continue;
     const kind = kindOfEntity(engine, state, item);
@@ -204,17 +206,16 @@ function stockKindOf(engine, state, unit, stock) {
 }
 
 /**
- * 液体的取法（stock_kind 条目 taker 为 liquid）：材料配成取用水源 → 水源可取件数、容器还能装的件数、一件的质量（定点千克）。
+ * 液体的取法（stock_kind 条目 taker 为 liquid）：材料配成取用水源 → 水源可取件数、容器还能装的件数、一件的质量（SI 千克，有理数，不先截断）。
  * @param {StockEngine} engine @param {object} state @param {{actor: string, unit: string, stock: string, matter: {needsHolds: boolean, needsSealed: boolean}}} t
- * @returns {{stockResource: string, product: string, available: number, room: bigint, pieceMass: bigint}}
+ * @returns {{stockResource: string, product: string, available: number, room: bigint, pieceMass: Rat}}
  */
 function takeLiquid(engine, state, t) {
   const pair = takePairOfMaterial(engine, t.stock);
   if (pair === null) throw refuse(`${t.stock} is not a stock this world can draw from yet`);
   const available = stockTakeAvailable(engine, state, { unit: t.unit, stockResource: pair.stockResource, product: pair.product });
   const room = roomFor(engine, state, t.actor, pair.product, t.matter);
-  const mass = stockTakePiece(engine, pair.stockResource, pair.product).massSi;
-  return { stockResource: pair.stockResource, product: pair.product, available, room, pieceMass: (mass[0] * fixedScale()) / mass[1] };
+  return { stockResource: pair.stockResource, product: pair.product, available, room, pieceMass: stockTakePiece(engine, pair.stockResource, pair.product).massSi };
 }
 /** stock_kind 条目 taker 指的处理项表（加一种取法只添一项）。 */
 const TAKERS = Object.freeze({ liquid: takeLiquid });
@@ -237,10 +238,10 @@ function planTake(engine, state, effect) {
   if (effort > limit) throw refuse(`${effort} minute(s) of work is more than one outing allows (${limit})`);
   const method = Object(ruleRow(engine.docData, METHODS, String(effect.method)));
   const up = awake(engine, state, actor);
-  if (!up.ok) throw new KernelError('E-ACT-CAP-MISSING', {}, `${actor} is not awake (${up.reason})`);
+  if (!up.ok) throw new KernelError('E-ACT-CAPACITY', {}, `${actor} is not awake (${up.reason})`);
   for (const cap of method.capabilities) {
     const c = can(engine, state, actor, cap);
-    if (!c.ok) throw new KernelError('E-ACT-CAP-MISSING', {}, `${actor} cannot ${String(effect.method)}: ${cap} not enough (${c.reason})`);
+    if (!c.ok) throw new KernelError('E-ACT-CAPACITY', {}, `${actor} cannot ${String(effect.method)}: ${cap} not enough (${c.reason})`);
   }
   const { unit, facility } = stockUnitOf(engine, state, place);
   const here = zoneAt(engine, state, dim(engine, state, kindOfEntity(engine, state, actor), actor, POS).value);
@@ -253,15 +254,15 @@ function planTake(engine, state, effect) {
   if (typeof kind.entry.matter !== 'string') throw refuse(`${kind.id} stock: what it turns into once taken is not known, it cannot be put into a container`);
   const matter = Object(vocabEntry(engine, MATTER_FAMILY, kind.entry.matter));
   const t = TAKERS[taker](engine, state, { actor, unit, stock, matter: { needsHolds: matter.needsHolds === true, needsSealed: matter.needsSealed === true } });
-  const byEffort = (BigInt(effort) * fixedUnits(Number(method.rateKgPerMinute))) / t.pieceMass;
+  const byEffort = floorDivR([BigInt(effort) * fixedUnits(Number(method.rateKgPerMinute)), fixedScale()], t.pieceMass);
   const qty = minB(minB(BigInt(t.available), byEffort), t.room);
   if (qty < 1n) {
     if (t.available < 1) throw refuse(`${unit} has run dry of ${stock}`);
-    if (t.room < 1n) throw new KernelError('E-ACT-CAPACITY', {}, `${actor} has no container with room left for ${t.product}`);
+    if (t.room < 1n) throw refuse(`${actor} has no container with room left for ${t.product}`);
     throw refuse(`${effort} minute(s) of effort draws less than one piece`);
   }
   const k = Number(qty);
-  const tripMinutes = facility ? localTrip(engine, state, { subject: actor, place, returnExtraKg: fixedToNumber(BigInt(k) * t.pieceMass) }) : 0;
+  const tripMinutes = facility ? localTrip(engine, state, { subject: actor, place, returnExtraKg: fixedToNumber((qty * t.pieceMass[0] * fixedScale()) / t.pieceMass[1]) }) : 0;
   if (effort + tripMinutes > limit) throw refuse(`${effort} minute(s) of work plus a ${tripMinutes} minute round trip is more than one outing allows (${limit})`);
   return { unit, stockResource: t.stockResource, product: t.product, qty: k, tripMinutes, advanceMinutes: effort + tripMinutes, actor };
 }
@@ -273,7 +274,7 @@ export function takeWriter(engine, state, effect) {
     advanceMinutes: plan.advanceMinutes,
     write: (/** @type {unknown} */ tx) => {
       const now = planTake(engine, state, effect);
-      if (now.qty < plan.qty) throw new KernelError(now.qty < 1 ? 'E-ACT-PRECONDITION' : 'E-ACT-CAPACITY', {}, `take: ${plan.qty} pieces were planned, only ${now.qty} can be had now`);
+      if (now.qty < plan.qty) throw refuse(`take: ${plan.qty} pieces were planned, only ${now.qty} can be had now`);
       if (now.tripMinutes !== plan.tripMinutes) throw refuse(`take: the round trip was planned as ${plan.tripMinutes} minute(s), now ${now.tripMinutes}`);
       postStockTake(engine, state, { unit: plan.unit, stockResource: plan.stockResource, product: plan.product, qty: plan.qty, holder: plan.actor, reason: stockTakeRule(engine).reason }, tx);
     },

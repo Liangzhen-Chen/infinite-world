@@ -2,6 +2,9 @@
  "E-ACT-BUSY": {
   "label": "正忙"
  },
+ "E-ACT-CAPACITY": {
+  "label": "行动能力不足"
+ },
  "E-ACT-PRECONDITION": {
   "label": "条件不满足"
  },

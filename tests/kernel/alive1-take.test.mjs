@@ -7,7 +7,8 @@ import assert from 'node:assert/strict';
 import { init, saveSlot, loadSlot, replay_apply } from '../../server-plugin/index.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
-import { accountsOf } from '../../server-plugin/rules/economy/ledger.mjs';
+import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
+import { accountsOf, openAccount } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { moveSpeedOf, loadOf } from '../../server-plugin/rules/body/load.mjs';
 import { localTrip } from '../../server-plugin/rules/travel/trip.mjs';
@@ -85,10 +86,10 @@ test('1. 真实流程：选来历 → 菜单打水（候选 6/1/1）：取 24 �
   assert.equal(stockOf(g, unit), 8000, '不足一整单位不扣水源');
   for (const other of ['loc_water_aquifer_liquan', 'loc_water_aquifer_sangban', 'loc_water_aquifer_weiting', 'loc_water_aquifer_yupo', 'loc_water_river_dahe']) assert.equal(g.state.stockRemainders[other], undefined, `${other} 没被动过`);
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
-  // 装满后再取：容器没地方 E-ACT-CAPACITY，状态不变。
+  // 装满后再取：容器没地方 E-ACT-PRECONDITION，状态不变。
   const before = snap(g);
   const again = act(g, point, 1);
-  assert.deepEqual([again.ok, again.code], [false, 'E-ACT-CAPACITY']);
+  assert.deepEqual([again.ok, again.code], [false, 'E-ACT-PRECONDITION']);
   assert.equal(snap(g), before);
   const saved = saveSlot(g);
   const rep = replay_apply(loadSlot(saved, { saveRoot: dir }));
@@ -145,11 +146,21 @@ test('4. 同一提案连续两个 take：第二个按本事务的最新状态重
   const { g, who } = await boot('take-two-');
   const before = snap(g);
   const r = g.submitProposal({ effects: [prop(who, { place: 'bld_well_bs' }).effects[0], prop(who, { place: 'bld_well_bs' }).effects[0]] });
-  assert.deepEqual([r.ok, r.code, r.advancedMinutes], [false, 'E-ACT-CAPACITY', 0]);
+  assert.deepEqual([r.ok, r.code, r.advancedMinutes], [false, 'E-ACT-PRECONDITION', 0]);
   assert.equal(snap(g), before, '整笔回滚：件数、余数、时钟都没动');
   // 对照：单个 take 同一状态下成功，取 24 件。
   assert.equal(g.submitProposal(prop(who, { place: 'bld_well_bs' })).ok, true);
   assert.equal(pieces(g, who), 24);
+  // 还剩地方、但不够原计划：副本里速率改成 4 kg/min，1 分钟取 16 件（4 ÷ 0.25）；两个 take 各计划 16 件，第二个写入时只剩 24 − 16 = 8 件的地方，整笔拒绝。
+  const g2 = bootRaw((raw) => { raw.tableDocs.harvestMethods.rows[0].value.rateKgPerMinute = 4; }, root('take-two-part-'));
+  const who2 = spawn(g2, 0);
+  const before2 = snap(g2);
+  const one = prop(who2, { place: 'bld_well_bs' }).effects[0];
+  const r2 = g2.submitProposal({ effects: [one, one] });
+  assert.deepEqual([r2.ok, r2.code, r2.advancedMinutes], [false, 'E-ACT-PRECONDITION', 0]);
+  assert.equal(snap(g2), before2, '整笔回滚');
+  assert.equal(g2.submitProposal({ effects: [one] }).ok, true);
+  assert.equal(pieces(g2, who2), 16, '前提：单个 take 取 16 件，之后还剩 8 件的地方');
   // 写入阶段才发现不够：解析按提案时的状态各算 24，所以两个都过解析；证明靠上面整笔拒绝而不是解析拒绝（件数与时间同源，见 resource-field.mjs 文件头）。
 });
 
@@ -253,4 +264,32 @@ test('11. 回程带水重：副本里把速度曲线改陡（负重比 0.25 到 
   const r = g.submitProposal(prop(who, { place: 'bld_well_bs' }));
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r.advancedMinutes, 1 + Math.ceil(t));
+});
+
+test('12. 转走的容器不再盛水：经 transfer 原语把锅、罐的实例批次转给别人（名下余额归 0、账户键还在），能装的件数按剩下的容器手算（锅 12、罐各 6）；全部转走后打水被拒 E-ACT-PRECONDITION，状态不变', async () => {
+  const POT = 'res_cooking_pot';
+  const JAR = 'res_clay_pot';
+  for (const { gone, want } of [{ gone: [POT], want: 12 }, { gone: [JAR], want: 18 }, { gone: [POT, JAR], want: 6 }, { gone: [POT, JAR, JAR], want: 0 }]) {
+    const { g, who } = await boot(`take-moved-${gone.length}-${want}-`);
+    const other = [...g.engine.registry.idIndex].find(([id, k]) => k === 'person' && id !== who)[0];
+    for (const res of gone) {
+      const from = accountsOf(g.engine, g.state, who).find((a) => a.resource === res && a.balance === 1);
+      let to = '';
+      const opened = runTransaction(g.engine, g.state, (tx) => { to = openAccount(g.engine, g.state, other, { kind: res, key: from.key }, from.purpose, tx); });
+      assert.equal(opened.ok, true, JSON.stringify(opened));
+      const moved = g.submitProposal({ effects: [{ op: 'transfer', from: from.account, to, qty: 1 }] });
+      assert.equal(moved.ok, true, JSON.stringify(moved));
+      assert.equal(accountsOf(g.engine, g.state, who).find((a) => a.account === from.account).balance, 0, '前提：余额归 0，账户键还在');
+    }
+    const before = snap(g);
+    const r = g.submitProposal(prop(who, { place: 'bld_well_bs' }));
+    if (want === 0) {
+      assert.deepEqual([r.ok, r.code], [false, 'E-ACT-PRECONDITION']);
+      assert.equal(snap(g), before);
+    } else {
+      assert.equal(r.ok, true, JSON.stringify(r));
+      assert.equal(pieces(g, who), want, `转走 ${gone.join('、')}`);
+    }
+    assert.deepEqual(conservationCheck(g.engine, g.state), []);
+  }
 });

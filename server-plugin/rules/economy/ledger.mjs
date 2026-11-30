@@ -750,9 +750,10 @@ export function postStockTake(engine, state, take, tx) {
   const plan = takePlan(engine, state, t);
   if (t.qty > plan.available) throw new KernelError('E-LEDGER-NEGATIVE', {}, `take: ${t.qty} pieces asked, only ${plan.available} left in ${t.unit} ${t.stockResource}`);
   const rule = stockTakeRule(engine);
-  const acc = plan.rem + t.qty;
-  const whole = Math.floor(acc / plan.ratio);
-  const remainder = acc - whole * plan.ratio;
+  // 余数加件数可能超出安全整数，用 BigInt 算；whole、remainder 本身都在安全整数内。
+  const acc = BigInt(plan.rem) + BigInt(t.qty);
+  const whole = Number(acc / BigInt(plan.ratio));
+  const remainder = Number(acc % BigInt(plan.ratio));
   // 取来的水每次新开批次（不并进已有账户）：账本没有公共的可合并判定（卷三乙 K-3 未建），不合并总是合规；自己不写一套判定。
   const account = openAccount(engine, state, t.holder, { kind: t.product }, rule.purpose, tx);
   /** @type {unknown[]} */

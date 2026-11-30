@@ -66,11 +66,24 @@ function tryRead(read, gap) {
   }
 }
 
-/** 能力代号 → 身体能力的 dimKey（能力族条目字段；能力族名取身体图表头 parts.contributes 的键声明，卷四 §2.2）。 @param {LoadEngine} engine @param {string} cap */
-export function dimKeyOf(engine, cap) {
+/** 能力族名（身体图表头 parts.contributes 的键声明，卷四 §2.2）。 @param {LoadEngine} engine @returns {string} */
+function capFamilyOf(engine) {
   const capFamily = Object(Object(Object(Object(headerOf(engine, planKindOf(engine), PARTS_DIM).of).fields).contributes).key).vocab;
   if (typeof capFamily !== 'string') throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${PARTS_DIM}.contributes: header must declare a vocab key`);
-  return String(vocabRow(engine, capFamily, cap)[DIM_KEY]);
+  return capFamily;
+}
+
+/** 身体能力的 dimKey → 能力代号（能力族里 dimKey 等于它的那一条，须恰一条）。 @param {LoadEngine} engine @param {string} dimKey @returns {string} */
+export function capabilityOf(engine, dimKey) {
+  const entries = Object(Object(Object(Object(engine.vocab).families)[capFamilyOf(engine)]).entries);
+  const hits = Object.keys(entries).filter((c) => Object(entries[c])[DIM_KEY] === dimKey);
+  if (hits.length !== 1) throw new KernelError('E-DIM-REF-MISSING', {}, `${dimKey}: want exactly one capability with this ${DIM_KEY}, found ${hits.length}`);
+  return hits[0];
+}
+
+/** 能力代号 → 身体能力的 dimKey（能力族条目字段；能力族名取身体图表头 parts.contributes 的键声明，卷四 §2.2）。 @param {LoadEngine} engine @param {string} cap */
+export function dimKeyOf(engine, cap) {
+  return String(vocabRow(engine, capFamilyOf(engine), cap)[DIM_KEY]);
 }
 
 /**

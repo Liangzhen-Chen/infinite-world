@@ -183,7 +183,7 @@ test('4. 断水：用唯一入口 postStockTake 把白石那口井的含水层�
   for (const u of others) assert.equal(stockOf(g, u), was[u], `${u} 余额不变`);
 });
 
-test('5. 清醒检查：意识 0（低于清醒线 0.5）、睡着（can 仍可行，只有 awake 拦得住）、昏迷，打水都被拒 E-ACT-CAP-MISSING，状态与时钟不变；没有这些时 awake 为真', async () => {
+test('5. 清醒检查：意识 0（低于清醒线 0.5）、睡着（can 仍可行，只有 awake 拦得住）、昏迷，打水都被拒 E-ACT-CAPACITY，状态与时钟不变；没有这些时 awake 为真', async () => {
   const HAND = 'cap_manipulation';
   const ok = { ok: true, reason: null };
   const base = await boot('acc-awake0-');
@@ -191,7 +191,7 @@ test('5. 清醒检查：意识 0（低于清醒线 0.5）、睡着（can 仍可�
   const refused = (g) => {
     const before = snap(g);
     const r = act(g, 1);
-    assert.deepEqual([r.ok, r.code], [false, 'E-ACT-CAP-MISSING']);
+    assert.deepEqual([r.ok, r.code], [false, 'E-ACT-CAPACITY']);
     assert.equal(snap(g), before);
   };
   // 意识不足：每个身体图里贡献意识的部位改成 0（加载期要求各部位贡献之和为 0 或 1，造不出中间值）。
@@ -200,7 +200,7 @@ test('5. 清醒检查：意识 0（低于清醒线 0.5）、睡着（can 仍可�
   }, root('acc-awake1-'));
   const sleepy = spawn(low);
   assert.equal(bodyView(low.engine, low.state, sleepy).dims.consciousness.value, 0);
-  assert.deepEqual({ ...awake(low.engine, low.state, sleepy) }, { ok: false, reason: 'consciousness' });
+  assert.deepEqual({ ...awake(low.engine, low.state, sleepy) }, { ok: false, reason: 'cap_consciousness' });
   assert.deepEqual({ ...can(low.engine, low.state, sleepy, HAND) }, ok, '手还能用，拒绝来自清醒检查');
   refused(low);
   // 睡着（sfam_sleep 只有 suppressesAwake）与昏迷（sfam_unconscious 另有 incapacitating）。

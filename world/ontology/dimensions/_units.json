@@ -41,7 +41,7 @@
    "si": 0.000011574074074074073
   },
   {
-   "basis": "取量速率的单位，1 kg/min = 1/60 kg/s（量纲同 kg_per_day；ALIVE-1 PR-A，卷五 §4.8.1 rateKgPerMinute，主会话定）",
+   "basis": "取量速率的单位，1 kg/min = 1/60 kg/s（量纲同 kg_per_day；ALIVE-1 PR-A，卷五 §4.8.1 rateKgPerMinute，李白 11-30 批准）",
    "dimension": "mass_per_time",
    "id": "kg_per_minute",
    "si": 0.016666666666666666
@@ -62,7 +62,7 @@
    "si": 1
   },
   {
-   "basis": "水源（存量资源）的账目单位，1 单位 = 1 立方米（si 1，量纲 volume）。与 m3 分开：m3 是 capacityM3 等几何容积字段的单位，卷六 :113（1119k9、1119k19）要求资源的账目单位只有一个意思（piece 同理，不与 count 共用）；ALIVE-1 PR-A 第 10 节，主会话按卷六:113 定（未经李白单独裁定），design_spec",
+   "basis": "水源（存量资源）的账目单位，1 单位 = 1 立方米（si 1，量纲 volume）。与 m3 分开：m3 是 capacityM3 等几何容积字段的单位，卷六 :113（1119k9、1119k19）要求资源的账目单位只有一个意思（piece 同理，不与 count 共用）；ALIVE-1 PR-A 第 10 节，主会话按卷六:113 定，李白 11-30 批准，design_spec",
    "dimension": "volume",
    "id": "stock_m3",
    "si": 1
