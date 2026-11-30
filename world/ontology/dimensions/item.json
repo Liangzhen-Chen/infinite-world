@@ -1365,9 +1365,17 @@
    "wearPerUse": 0.0048
   },
   "item_cabbage": {
-   "basis": "旧 world/meta/items.json：旧 id item_cabbage；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_cabbage；massKg 取旧 weight（单件，kg）；material 取 mat_fresh_greens（单组主体、份额 1；按旧说明核定为单一料物品，design_spec 卷三乙:2064 M3b-10、:920 I-5）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "bulkForm": "bform_granule",
    "classes": [],
    "massKg": 0.5,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_fresh_greens",
+     "share": 1
+    }
+   ],
    "origin": "loc_hw_fields"
   },
   "item_cabbage_barley": {
@@ -1830,9 +1838,17 @@
    "origin": "bld_hw_forge"
   },
   "item_fish": {
-   "basis": "旧 world/meta/items.json：旧 id item_fish；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_fish；massKg 取旧 weight（单件，kg）；material 取 mat_raw_river_fish（单组主体、份额 1；按旧说明核定为单一料物品，design_spec 卷三乙:2064 M3b-10、:920 I-5）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "bulkForm": "bform_granule",
    "classes": [],
    "massKg": 0.3,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_raw_river_fish",
+     "share": 1
+    }
+   ],
    "origin": "loc_hw_dock"
   },
   "item_fish_broth": {
@@ -2127,9 +2143,17 @@
    "wearPerUse": 0.0063
   },
   "item_hard_cheese": {
-   "basis": "旧 world/meta/items.json：旧 id item_hard_cheese；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_hard_cheese；massKg 取旧 weight（单件，kg）；material 取 mat_cheese（单组主体、份额 1；按旧说明核定为单一料物品，design_spec 卷三乙:2064 M3b-10、:920 I-5）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "bulkForm": "bform_granule",
    "classes": [],
    "massKg": 0.2,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_cheese",
+     "share": 1
+    }
+   ],
    "origin": "loc_bs"
   },
   "item_hazelnut": {
@@ -2157,9 +2181,22 @@
    "origin": "bld_hw_weaving"
   },
   "item_hen_egg": {
-   "basis": "旧 world/meta/items.json：旧 id item_hen_egg；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_hen_egg；massKg 取旧 weight（单件，kg）；material 取蛋壳 mat_eggshell 0.11、蛋液 mat_egg 0.89（design_spec 卷三乙:886 例 4；卷文的 mgroup_charge 在 _vocab.json:167 的实际代号是 mgroup_fill，非结构组）；bulkForm 暂保 bform_granule（卷三乙:886 写 bform_block，但 mat_eggshell 尚缺 wearResistance、strength，补齐后再改）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "bulkForm": "bform_granule",
    "classes": [],
    "massKg": 0.24,
+   "material": [
+    {
+     "group": "mgroup_shell",
+     "materialRef": "mat_eggshell",
+     "share": 0.11
+    },
+    {
+     "group": "mgroup_fill",
+     "materialRef": "mat_egg",
+     "share": 0.89
+    }
+   ],
    "origin": "loc_hw_fields"
   },
   "item_herb": {
@@ -2842,9 +2879,17 @@
    "origin": "loc_bs"
   },
   "item_mutton": {
-   "basis": "旧 world/meta/items.json：旧 id item_mutton；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_mutton；massKg 取旧 weight（单件，kg）；material 取 mat_flesh（单组主体、份额 1；按旧说明核定为单一料物品，design_spec 卷三乙:2064 M3b-10、:920 I-5）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "bulkForm": "bform_granule",
    "classes": [],
    "massKg": 0.4,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_flesh",
+     "share": 1
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_mutton_turnip_stew": {
@@ -3132,9 +3177,17 @@
    "origin": "loc_bs"
   },
   "item_pork_fat": {
-   "basis": "旧 world/meta/items.json：旧 id item_pork_fat；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_pork_fat；massKg 取旧 weight（单件，kg）；material 取 mat_fat（单组主体、份额 1；按旧说明核定为单一料物品，design_spec 卷三乙:2064 M3b-10、:920 I-5）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "bulkForm": "bform_granule",
    "classes": [],
    "massKg": 0.2,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_fat",
+     "share": 1
+    }
+   ],
    "origin": "bld_hw_qingdeng"
   },
   "item_pot_lifter": {
@@ -3499,9 +3552,17 @@
    "origin": "bld_hw_forge"
   },
   "item_salt": {
-   "basis": "旧 world/meta/items.json：旧 id item_salt；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_salt；massKg 取旧 weight（单件，kg）；material 取 mat_halite（单组主体、份额 1；按旧说明核定为单一料物品，design_spec 卷三乙:2064 M3b-10、:920 I-5）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "bulkForm": "bform_granule",
    "classes": [],
    "massKg": 0.02,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_halite",
+     "share": 1
+    }
+   ],
    "origin": "loc_yandu"
   },
   "item_salt_fish": {
@@ -4072,9 +4133,17 @@
    "origin": "bld_hw_qingdeng"
   },
   "item_water": {
-   "basis": "旧 world/meta/items.json：旧 id item_water；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_water；massKg 取旧 weight（单件，kg）；material 取 mat_water（单组主体、份额 1；按旧说明核定为单一料物品，design_spec 卷三乙:2064 M3b-10、:920 I-5）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "bulkForm": "bform_granule",
    "classes": [],
    "massKg": 0.25,
+   "material": [
+    {
+     "group": "mgroup_body",
+     "materialRef": "mat_water",
+     "share": 1
+    }
+   ],
    "origin": "loc_hw"
   },
   "item_wax_candle": {

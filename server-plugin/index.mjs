@@ -6,7 +6,7 @@
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { mountKernel } from './rules/load/mount.mjs';
+import { mountKernel, slotReader } from './rules/load/mount.mjs';
 import { mergeOwners, shardDirOf } from './rules/load/registry-shards.mjs';
 import { createDigestCap } from './textcore/digest.mjs';
 import { writeSlot, mountSaveRoutes } from './kernel/save.mjs';
@@ -161,13 +161,12 @@ export function saveSlot(world, slot = 0) {
 }
 
 /**
- * 读档（薄壳，不复演）：以当前程序与世界数据装配的 engine 比两个指纹。
+ * 读档（薄壳，不复演、不装配整局）：比当前程序与世界数据的两个指纹；整局装配只在 replay_apply 做一次。
  * @param {{slot: number}} manifest @param {{saveRoot?: string | URL}} [opts]
  */
 export function loadSlot(manifest, opts = {}) {
   const caps = capsOf(opts);
-  const current = mountKernel(readWorld(), caps);
-  return { ...readSlot(current.engine, manifest.slot), caps };
+  return { ...readSlot(slotReader(readWorld(), caps), manifest.slot), caps };
 }
 
 /**

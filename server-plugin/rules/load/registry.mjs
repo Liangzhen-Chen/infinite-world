@@ -8,7 +8,7 @@
 import { KernelError } from '../../kernel/errors.mjs';
 import { checkValue } from '../../kernel/validate/types.mjs';
 import { stateMemo } from '../../kernel/memo.mjs';
-import { fixedUnits, fixedScale } from '../../kernel/det-math.mjs';
+import { fixedUnits, fixedScale, fixedAdd, fixedToNumber } from '../../kernel/det-math.mjs';
 
 /** @typedef {{kind?: unknown, entity?: {idPrefix?: unknown, singletonIds?: unknown}, rows?: unknown, dimensions?: unknown}} DimensionDoc */
 
@@ -234,6 +234,46 @@ export function unitSi(raw, unit) {
 // kernel 实际消费的规则表代号（卷文名 rules.host.*、rules.saveLayout.*；S1-1c 派卡「主会话已定」第 5 条；S1-2b 加 rules.kernelConstants：定点常数由装配层装入 det-math）：
 // 只对这几张整表取值并按登记声明核；规则层按键读的经 ruleValue 逐键核；其余登记表原样进 doc_data 副本，不核、不报。
 const KERNEL_TABLES = Object.freeze(['host', 'saveLayout', 'kernelConstants']);
+
+// 物品组成维度（卷三乙 §4.2，表头 material）。
+const MATERIAL = 'material';
+
+/**
+ * 加载期核材料组成（卷三乙 I-5 :920：引用的材料行与材料组条目都存在、同一（组，材料）不重复、share 之和定点四位严格等于 1）：凡表头声明 material 维度的表，行上写了的值按表头声明交公共部件 checkValue 核
+ * （引用环境同 ruleValue），不合即抛公共部件给的错误码；再核列表非空、每条 share 大于 0 且定点标度表示得下（fixedUnits 会截断多出的小数，不核则截断后凑成 1 也会放过）、
+ * 同一（组，材料）不重复、share 之和等于 1。报错带表、行与所要求的值。不认任何物品或材料代号。
+ * 没写 material 的行这里不拒：数据里还没有「可消费食饮」的判据（usage 词表族为空，没有一行挂 comp_consumable），读数仍如实未知（aggregateMaterial 记缺口）。
+ * 份额按定点算，须在 installFixedConstants（标度取 rules.kernelConstants）之后调用，由 mountKernel 紧接着装入调用。
+ * @param {ReadonlyMap<string, DimensionDoc>} tables @param {unknown} raw
+ */
+export function checkMaterials(tables, raw) {
+  const env = vocabEnvOf(raw);
+  for (const [kind, doc] of tables) {
+    const def = Object(doc.dimensions)[MATERIAL];
+    if (def === undefined) continue;
+    for (const [id, row] of Object.entries(Object(doc.rows))) {
+      if (!Object.hasOwn(Object(row), MATERIAL)) continue;
+      const value = row[MATERIAL];
+      checkValue(def, value, env, { path: MATERIAL }, (/** @type {unknown} */ e) => {
+        const { code, path, got, want } = Object(e);
+        throw new KernelError(code, { entity: id }, `checkMaterials: ${kind} ${id} ${path}: ${JSON.stringify(got)} violates ${want}`);
+      });
+      const fail = (/** @type {string} */ code, /** @type {string} */ why) => new KernelError(code, { entity: id }, `checkMaterials: ${kind} ${id} ${MATERIAL}: ${why}`);
+      if (!Array.isArray(value) || value.length === 0) throw fail('E-DIM-DOMAIN-SIZE', 'must be a non-empty list');
+      const seen = new Set();
+      let sum = fixedUnits(0);
+      for (const { group, materialRef, share } of value) {
+        const units = fixedUnits(share);
+        if (units <= fixedUnits(0) || fixedToNumber(units) !== share) throw fail('E-DIM-DOMAIN-RANGE', `share ${share} must be above 0 and exact at the fixed-point scale`);
+        const pair = JSON.stringify([group, materialRef]);
+        if (seen.has(pair)) throw fail('E-DIM-ID-DUPLICATE', `${pair} appears twice`);
+        seen.add(pair);
+        sum = fixedAdd(sum, units);
+      }
+      if (sum !== fixedScale()) throw fail('E-DIM-DOMAIN-RANGE', `shares add up to ${fixedToNumber(sum)}, must be exactly 1`);
+    }
+  }
+}
 
 /**
  * 世界数据按登记组装与核对（S1-1 卡 C；卷二十七 :547 开局冻结规则表副本）。收装配层已读入、已解析的原文 raw（整份即 doc_data），不读盘：
