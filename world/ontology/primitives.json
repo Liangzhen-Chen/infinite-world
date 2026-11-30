@@ -233,6 +233,23 @@
    "required": {
     "minutes": "integer"
    }
+  },
+  {
+   "op": "take",
+   "family": "take",
+   "channel": "ledger",
+   "required": {
+    "actor": "id",
+    "place": "id",
+    "stock": "ref",
+    "method": "ref",
+    "effortMinutes": "integer"
+   },
+   "optional": {
+    "intent": "map",
+    "maxMinutes": "integer",
+    "spot": "map"
+   }
   }
  ]
 }

@@ -29,5 +29,22 @@
   "menu": {"group": "menu_time", "order": 0},
   "shapeFrom": null, "sourceStrength": {},
   "basis": "等待：卷二 :1024–:1028（等待/推进走 menu，分钟数在数值参数）；上限照卷九 :324 rules.act.advanceMaxMinutes（主会话 11-26 裁定）；baseMinutes 0（瞬时，耗时由 time 原语给，活动记录 R9-1.3 本阶段未建）；仅当行动者是本局玩家化身可用"
+ },
+ "act_take_stock": {
+  "class": "acls_work",
+  "slots": {
+   "point": {"kind": "code", "multi": false, "tableRow": "place", "filter": ["tf_stock_access"], "required": true},
+   "stock": {"kind": "code", "multi": false, "tableRow": "material", "filter": ["tf_takeable_stock"], "required": true},
+   "method": {"kind": "code", "multi": false, "vocab": "hmethod", "required": true},
+   "minutes": {"kind": "number", "multi": false, "min": 1, "max": "rules.act.advanceMaxMinutes.acls_work", "unit": "minute", "required": true}
+  },
+  "capability": null, "requirement": null,
+  "whenRX": "actor.isAvatar",
+  "consent": [], "answer": null, "intimate": false, "baseMinutes": 0, "workFromEdge": null, "stages": [], "resumable": false, "check": null,
+  "effects": {"critical_failure": null, "failure": null, "partial": null, "success": [{"family": "eff_take_stock", "params": {}}], "critical_success": null},
+  "backlash": [], "costRows": [], "skillGain": null, "decision": null,
+  "menu": {"group": "menu_work", "order": 0},
+  "shapeFrom": null, "sourceStrength": {},
+  "basis": "取用（打水）：从取用点（设施或地点，place 表 accessStock 指向存量单元）按方法取存量对象，装进自己的容器（卷五 §4.8.2、§4.8.3 规则 1、4；李白裁定 K1：take 是第 21 条原语，动作经效果族 eff_take_stock 展开；亮圳 11-30 11:05 批 F10 甲：动作走 core.json + 效果族 + 通用原语，不为打水写专属函数）。槽位：取用点候选只列带 accessStock 的行（tf_stock_access）；存量对象只列能取用的材料（tf_takeable_stock）；方法列 hmethod 族条目（卷九 §2.2 vocab 槽）；投入分钟数上限取 rules.act.advanceMaxMinutes.acls_work（480；李白 11-30 裁定归劳作类，design_spec 待试玩标定），投入加往返的总时间由写者按同一上限核。baseMinutes 0（耗时由写者给：投入分钟加往返时间，卷九 :647 time 原语同一推进通道）；仅当行动者是本局玩家化身可用。主会话定"
  }
 }

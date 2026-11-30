@@ -29,6 +29,20 @@
    "basis": "组织开局公库入账（S2-TP1；接口稿 draft-s2-tp §3 甲，主会话 TP 裁定 Q12）：每个组织行 fundsDimension 维度（资源 → 枚数）里非零的项，开 (组织, 公库缺省分区, 资源, 新批次) 账户，post 以 source 来源入账，事由 reason；同 endowment 的出身起始钱写法。第 0 日之后被限额通道拒（E-LEDGER-CAPPED-DIRECT）"
   },
   {
+   "key": "stockOpening",
+   "value": {"source": "src_genesis", "purpose": "purpose_stock_reserve", "reason": "verb_grant", "resourceField": "material", "amountDimension": "capacityM3", "liquidDimension": "liquid"},
+   "source": "ALIVE-1 PR-A 接口稿 §2（李白依亮圳 2026-11-30 11:05 授权批复 Q2：水体开局装满，初始余额 = capacityM3）；卷六 §4.22 规则 3 :1260（开局 src_genesis 只在第 0 日）；卷五 §4.7 规则 1（存量单元开账）",
+   "grade": "designed",
+   "basis": "design_spec。存量单元开局入账（rules/place/resource-field.mjs#openStocks）：挂存量单元与水体组件类、且 ledgerHolder 为真的地点行，按 liquidDimension 读它装的液体材料，反查 resourceField 等于该材料的资源条目，开 (地点, purpose, 该资源, 新批次) 账户，post 以 source 来源入账，数量 = amountDimension（几何容积，单位 m3）按单位表换算成资源行的账目单位（stock_m3），须是安全正整数，事由 reason。purpose 取存量储备分区 purpose_stock_reserve（trackOutflow 真，取用扣水的累计记在 outflowTotals）；verb_grant 是现有给予动词。补给没做，水只会越取越少，不写成用不完"
+  },
+  {
+   "key": "stockTake",
+   "value": {"source": "src_take", "sink": "sink_take", "purpose": "purpose_general", "reason": "verb_take", "productField": "item", "phase": "liquid"},
+   "source": "ALIVE-1 PR-A 接口稿 §3（李白裁定 F4：取用入账，产物与水源两种资源经换算比 D 与余数同笔记账，跨资源核对不设容差）；卷五 §4.8 取用；卷六 §4.1 规则 4",
+   "grade": "designed",
+   "basis": "design_spec。存量取用（rules/economy/ledger.mjs#postStockTake）：source 是产物入账的来源、sink 是水源出账的去处（与 transform 不混用，不用 pairedWith，因取量不足 1 单位时水源一侧不扣账）；purpose 是取用者名下收产物的分区（同 orgEndowment 取缺省分区）；productField 是资源条目里指向物品的字段名；phase 是换算比取材料密度的物态（取用的存量是液体）。换算比 D = 材料密度 × 单位换算 ÷ 物品质量，必须是正整数，加载期核（ledger-check.mjs#checkLedgerTables）。状态 stockRemainders.<存量单元>.<产物资源> 是“分母为 D 的余数”（卷二 §3.3 第 5 条，不是另一份库存）：类型 integer:count，值 0 到 D−1，每次取用都写（余数恰为 0 也写记录），登记在 state-owners.d/economy.json；扣水累计不另存，读储备分区的 outflowTotals。一种存量资源只对应一种产物，一种产物可对应多种存量资源但 D 须相同（多产物存量以后扩展，勘误欠着）"
+  },
+  {
    "key": "account",
    "value": {"sep": "/", "lotPrefix": "lot_", "instanceLotPrefix": "lot_i_", "holderFlag": "ledgerHolder"},
    "source": "卷六 §2.1 :103–:104（账户 holder、resource{kind, key}、purpose）；卷三乙 §2.3（散货批次键 lot_＋全局递增序号）；卷六 :1642 E-LEDGER-HOLDER-NOT-SUBJECT 与卷二 §5.6 ledgerHolder 标记",
@@ -39,6 +53,9 @@
    "key": "budget",
    "value": {
     "res_building_share": {
+     "src_genesis": {"activeFromDay": 0, "activeToDay": 0, "limit": null}
+    },
+    "res_mat_water": {
      "src_genesis": {"activeFromDay": 0, "activeToDay": 0, "limit": null}
     },
     "res_unmaterialized_share": {
@@ -56,7 +73,9 @@
     "res_ash_walking_stick": {"src_genesis": {"activeFromDay": 0, "activeToDay": 0, "limit": null}},
     "res_bag": {"src_genesis": {"activeFromDay": 0, "activeToDay": 0, "limit": null}},
     "res_canvas_satchel": {"src_genesis": {"activeFromDay": 0, "activeToDay": 0, "limit": null}},
+    "res_clay_pot": {"src_genesis": {"activeFromDay": 0, "activeToDay": 0, "limit": null}},
     "res_clothes": {"src_genesis": {"activeFromDay": 0, "activeToDay": 0, "limit": null}},
+    "res_cooking_pot": {"src_genesis": {"activeFromDay": 0, "activeToDay": 0, "limit": null}},
     "res_parchment": {"src_genesis": {"activeFromDay": 0, "activeToDay": 0, "limit": null}},
     "res_quill_set": {"src_genesis": {"activeFromDay": 0, "activeToDay": 0, "limit": null}},
     "res_ration": {"src_genesis": {"activeFromDay": 0, "activeToDay": 0, "limit": null}},
@@ -64,7 +83,7 @@
    },
    "source": "卷六 §2.5 :224（budget）；§4.22.1 :1239、§4.22 规则 3 :1260（src_genesis 只在第 0 日）；生效日窗口 activeFromDay/activeToDay 照李白 11-18 02:20 K3-40 裁定（卷六勘误另卡）",
    "grade": "designed",
-   "basis": "只登限额通道 src_genesis（§4.22 规则 2 :1259 限额通道只 src_genesis、src_boundary；边界供货限额不在本表，§4.1 规则 6 :376）；窗口 [0,0] 即第 0 日之后不可用；窗口内 limit 空 = 不限（:224），第 0 日开局量全书无数，待整体经济验收标定。三种钱 res_coin_civic、res_coin_coast、res_coin_wrap 的 src_genesis 窗口 [0,0]（S2-L 主会话 Q9 甲：开局随身钱经账本入账，资源行 sources 已含 src_genesis；不设隐式缺省窗口，R10-12.5）；S2-H：来历起始物八种资源（res_ash_walking_stick、res_bag、res_canvas_satchel、res_clothes、res_parchment、res_quill_set、res_ration、res_whittling_knife）的 src_genesis 窗口同 [0,0]、limit 空（同 S2-L Q9 甲，开局给物只在第 0 日）"
+   "basis": "只登限额通道 src_genesis（§4.22 规则 2 :1259 限额通道只 src_genesis、src_boundary；边界供货限额不在本表，§4.1 规则 6 :376）；窗口 [0,0] 即第 0 日之后不可用；窗口内 limit 空 = 不限（:224），第 0 日开局量全书无数，待整体经济验收标定。三种钱 res_coin_civic、res_coin_coast、res_coin_wrap 的 src_genesis 窗口 [0,0]（S2-L 主会话 Q9 甲：开局随身钱经账本入账，资源行 sources 已含 src_genesis；不设隐式缺省窗口，R10-12.5）；S2-H：来历起始物八种资源（res_ash_walking_stick、res_bag、res_canvas_satchel、res_clothes、res_parchment、res_quill_set、res_ration、res_whittling_knife）的 src_genesis 窗口同 [0,0]、limit 空（同 S2-L Q9 甲，开局给物只在第 0 日）；ALIVE-1 PR-A：化身通用器具 res_cooking_pot、res_clay_pot（rules.social.outfit.baseKit，P12，李白依亮圳 2026-11-30 11:05 授权批复）的窗口同上"
   },
   {
    "key": "alert",

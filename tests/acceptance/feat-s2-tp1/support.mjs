@@ -36,6 +36,24 @@ export const fundsOfOrg = (org, currency) => genesisEntriesOf(org)
   .filter((e) => currency === undefined || e.resource === currency)
   .reduce((s, e) => s + e.amount, 0);
 
+// 水源开局水量（卷六 §4.22 规则 3、卷五 §4.7；亮圳 2026-11-30 14:33 批）：资源 → capacityM3 之和。
+// 取挂存量单元与水体组件类（规则表句柄 rules.gen.roleTract、roleWaterbody）、ledgerHolder 为真的地点，按 liquid 找 material 等于它的唯一资源条目；只读数据。
+export function stockOpeningOf(root) {
+  const doc = loadJson(join(root, 'world/ontology/dimensions/place.json'));
+  const gen = tableRowsOf(root, 'worldgen.json');
+  const resources = Object.entries(vocabOf(root).resource.entries);
+  const out = {};
+  for (const id of Object.keys(doc.rows)) {
+    const row = { ...doc.rows[id], ...(doc.generated[id] ?? {}) };
+    if (row.ledgerHolder !== true || ![gen.roleTract, gen.roleWaterbody].every((c) => row.classes?.includes(c))) continue;
+    const hits = resources.filter(([, e]) => e.material === row.liquid);
+    assert.equal(hits.length, 1, `${id} 的液体 ${row.liquid} 应恰对应一条资源`);
+    assert.ok(Number.isSafeInteger(row.capacityM3) && row.capacityM3 > 0, `${id} 应有正整数 capacityM3`);
+    out[hits[0][0]] = (out[hits[0][0]] ?? 0) + row.capacityM3;
+  }
+  return out;
+}
+
 // 沿 parent 链取第一条非空的 circleRule（卷八:994 归属沿 parent 链向上；本卡 circleRuleOf）。
 export function effectiveRuleCode(root, orgId) {
   const orgs = orgsOf(root);

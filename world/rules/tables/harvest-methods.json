@@ -1,0 +1,26 @@
+{
+ "rows": [
+  {
+   "key": "hmethod_draw_liquid",
+   "value": {
+    "stockKinds": [
+     "stk_liquid"
+    ],
+    "capabilities": [
+     "cap_manipulation"
+    ],
+    "requirement": null,
+    "skill": null,
+    "rateKgPerMinute": 10,
+    "densityExponent": 0,
+    "partsAllowed": [],
+    "damageShare": 0,
+    "leavesMark": null,
+    "reachCells": 1
+   },
+   "source": "ALIVE-1 PR-A P6、P7（李白依亮圳 2026-11-30 11:05 授权批复）；卷五 §4.8.1 方法行字段、§4.8.3 规则 4 液体取量",
+   "grade": "designed",
+   "basis": "design_spec。取液体的通用方法，井和河边共用这一行，不按井或河分行。rateKgPerMinute 10：参考 Practical Action 手册绳桶提水 10–15 L/min（井深 10–15 m），取区间下限；该来源只能作参考（页面返回的是转述，没有页码，不知含不含走路与排队；我们的含水层埋深 2–20 m、河边没有数据），不标 literature，也不按存活天数倒推。stockKinds 只含液体（stk_liquid）；capabilities 取 cap_manipulation（能不能提水，井边的提水绳算井设施自带，设计值）；densityExponent 0、reachCells 1（卷文最小值，本阶段不做格上取用）；requirement（工具）、skill、partsAllowed、damageShare、leavesMark 都是「无」：取液体不要工具、不用技能、没有部位和繁殖群，不留格标记；skill 可空，空时不乘技能系数（卷五勘误待写）。取液体时充盈比按 1 算（卷五 §4.8.3 规则 4 液体段），所以 densityExponent 对它没有影响，仍按卷文写出。暂定·待试玩标定"
+  }
+ ]
+}

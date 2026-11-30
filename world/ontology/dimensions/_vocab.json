@@ -12,17 +12,30 @@
   },
   "act_class": {"closed": false, "entries": {
    "acls_decide": {"exertion": 0, "attention": 0, "social": false, "interruptRX": "false", "basis": "卷九 §2.2 :239（李白裁定第 29 条：瞬时决定类动作，没有推进，不会被中断）；S1-3a 选来历用"},
-   "acls_rest": {"exertion": 0, "attention": 0, "social": false, "interruptRX": "false", "basis": "卷九 :1646 首批条目（占位）；字段值卷文未给：歇着不费力、不占注意、不涉他人，取 0、0、假，interruptRX 恒假（S1 无活动记录，推进由 time 原语一次给完），暂定·待标定；S1-3a 等待用"}
+   "acls_rest": {"exertion": 0, "attention": 0, "social": false, "interruptRX": "false", "basis": "卷九 :1646 首批条目（占位）；字段值卷文未给：歇着不费力、不占注意、不涉他人，取 0、0、假，interruptRX 恒假（S1 无活动记录，推进由 time 原语一次给完），暂定·待标定；S1-3a 等待用"},
+   "acls_work": {"exertion": 0, "attention": 0, "social": false, "interruptRX": "false", "basis": "劳作类：要花工时的日常活计（取用 take 等）。李白 11-30 裁定新增，不得归 acls_rest；exertion、attention 的值卷文没给，2026-11-30 核过全仓代码没有读者，先取 0（李白 11-30 批）（不是说劳作不费力，活动记录 R9-1.3 接上时再标定），interruptRX 恒假（本阶段没有活动记录）；design_spec，待试玩标定"}
   }, "prefix": "acls_"},
   "menu_group": {"closed": false, "entries": {
    "menu_chargen": {"order": 0, "basis": "卷九 §2.1 menu_group 各卷可加；卷四 §4.12.2 建档菜单（chargenOptions 供菜单生成）、卷二十九 §4.7 创建菜单；S1-3a 选来历用"},
-   "menu_time": {"order": 1, "basis": "卷九 §2.1 menu_group 各卷可加；卷二 :1024–:1028 等待/推进走 menu；S1-3a 等待用"}
+   "menu_time": {"order": 1, "basis": "卷九 §2.1 menu_group 各卷可加；卷二 :1024–:1028 等待/推进走 menu；S1-3a 等待用"},
+   "menu_work": {"order": 2, "basis": "卷九 §2.1 menu_group 各卷可加；取用（take）一类要花工时的日常活计放这一组，排在等待之后（ALIVE-1 PR-A，主会话定）"}
   }, "prefix": "menu_"},
+  "starter_kit": {"closed": false, "entries": {
+   "skit_avatar_basic": {"items": [{"item": "item_cooking_pot", "n": 1}, {"item": "item_clay_pot", "n": 2}], "basis": "化身通用开局器具（ALIVE-1 PR-A P12，李白依亮圳 2026-11-30 11:05 授权批复，design_spec）：1 个锅 + 2 个陶罐，记在化身本人名下（承装共 6 L，一件水 0.25 kg、水 1 kg/L，即 24 件）；每个发起始物的出身同发这一份，由 rules.social.outfit.baseKit 指名，走现有起始物流程（rules/social/outfit.mjs#startingItemsOf），不按出身或 id 分。实体代号只放词表条目里（规则表不放实体 id，卷六 S6-2）。暂定·待试玩标定"}
+  }, "prefix": "skit_"},
+  "hmethod": {"closed": false, "entries": {
+   "hmethod_draw_liquid": {"basis": "取用方法行的词表代号（卷五 §2.5 :256 hmethod 族，行的规则字段在 world/rules/tables/harvest-methods.json）：取液体的通用方法，井和河边共用一行，不按井或河分行（ALIVE-1 PR-A P6、P7，李白依亮圳 2026-11-30 11:05 授权批复）"}
+  }, "prefix": "hmethod_"},
+  "stock_kind": {"closed": false, "entries": {
+   "stk_liquid": {"unitField": "liquid", "taker": "liquid", "matter": "matter_liquid", "basis": "存量对象种类（卷五 §4.8.3 规则 4：液体、植物、动物、矿物、回补类材料五类）之一：液体；另四类没有取法，不登记占位，不在本族里的种类由写者照常拒绝（李白 11-30 裁定）。unitField 是存量单元行里列出这一类存量对象的维度（水体行的 liquid 维度装的就是它的液体材料）；taker 是 take 写者里实现这一类取法的处理项；matter 是取出来的东西装容器时按 K-1 看的物态条目（水体里的液体取出来仍是液态；当时物温 T-1 未建，不按温度判，水面冻结未建，欠着）。ALIVE-1 PR-A，李白裁定 K1（只做液体），字段形主会话定"}
+  }, "prefix": "stk_"},
   "target_filter": {"closed": false, "entries": {
    "tf_open_place": {"slot": "scope", "whenRX": "genOpen", "basis": "卷四 §4.12.3 G-2（出生地须在世界当前开放范围内，开放范围是 place 的静态维度 gen.open，卷十 R10-12.7）；读不到（onUnknown gap）不算开放"},
    "tf_player_origin": {"slot": "scope", "whenRX": "origin.open", "basis": "设计册 docs/世界设计/14-历史传说与玩家来历.md §4.7 :218–:220（来历候选按 rules.playerOrigins 两个开关过滤）；读数 origin.open 登记在 state-owners.json rxNamespaces；种族不由出身文化决定（:217、:228），种族由选来历动作种族槽写入（S1-3d）"},
    "tf_playable_species": {"slot": "scope", "whenRX": "species.playable", "basis": "卷四 G-2 docs/统一底层设计/卷四-生物身体与人物.md:1085（物种可选集：挂 rules.chargen.playableClass 所指组件类的行）；设计册 docs/世界设计/14-历史传说与玩家来历.md:217（步 0 选种族）；读数 species.playable 登记在 state-owners.json rxNamespaces（S1-3d）"},
-   "tf_lodge_place": {"slot": "scope", "whenRX": "place.lodgeable && place.sameGovernor.place", "basis": "S2-TP1：另须与所选出生地（place 槽）同属一个统治组织（place.sameGovernor.place；主会话 TP1 C 问1 乙、问2 丑：菜单列全部、resolve 再核，不合 E-ACT-SLOT）。开局落脚处（S2-P 主会话 Q1 甲；卷十七 :298 给地点落位、卷五 §4.1 规则 2 建筑足迹）：开放地点子树内有建筑足迹的地点行，已知要许可才能进的（accessClass 所指 access 条目 needsGrant 为真）筛掉；读数 place.lodgeable 登记在 state-owners.d/place.json rxNamespaces；进入权判定待 S2-R2"}
+   "tf_lodge_place": {"slot": "scope", "whenRX": "place.lodgeable && place.sameGovernor.place", "basis": "S2-TP1：另须与所选出生地（place 槽）同属一个统治组织（place.sameGovernor.place；主会话 TP1 C 问1 乙、问2 丑：菜单列全部、resolve 再核，不合 E-ACT-SLOT）。开局落脚处（S2-P 主会话 Q1 甲；卷十七 :298 给地点落位、卷五 §4.1 规则 2 建筑足迹）：开放地点子树内有建筑足迹、形制有顶（form 所指词表条目 roofed 为真；亮圳 11-30 12:06 批，露天形制如井不算）的地点行，已知要许可才能进的（accessClass 所指 access 条目 needsGrant 为真）筛掉；读数 place.lodgeable 登记在 state-owners.d/place.json rxNamespaces；进入权判定待 S2-R2"},
+   "tf_stock_access": {"slot": "scope", "whenRX": "known(accessStock)", "basis": "取用点候选（ALIVE-1 PR-A，F1、F8 亮圳 11-30 11:05 批，主会话定筛法）：place 表 accessStock 读得到（挂了「可以在这里取用哪个存量单元」）的行，设施（井）与地点（河湾码头）一视同仁；读不到不算（place.accessStock 是 onUnknown skip 的可空引用）。不认任何地点代号"},
+   "tf_takeable_stock": {"slot": "scope", "whenRX": "stock.takeable", "basis": "存量对象候选（ALIVE-1 PR-A，主会话定筛法）：材料行里被登记成取用水源资源的那些（资源条目 material 字段指向它，且该资源的去处含 rules.economyLedger.stockTake.sink；读数 stock.takeable 登记在 state-owners.d/place.json rxNamespaces）。只列真能取的，不列全部材料"}
   }, "prefix": "tf_"},
   "origin": {"closed": false, "entries": {
    "origin_river_heir": {"placeFilter":null,"grants":[],"gate":null,"startingSkills":{"skill_life_0_core":60},"startingItems":[{"item":"item_clothes","n":1},{"item":"item_bag","n":1},{"item":"item_ration","n":2}],"startingMoney":30,"startingCoin":"res_coin_civic","basis":"出身条目（卷四 §2.4 origin 族、§4.12；设计册 14 §3.6 背景行 设计册 docs/世界设计/14-历史传说与玩家来历.md:289（§6.5 模板三型））。gate：受 rules.playerOrigins 哪个开关管（设计册 §4.7 :219 兽裔三文化归 allowBeastkin、:220 culture_ms_* 归 allowMonsterSocieties，其余 null）。placeFilter 空（出生地只受开放范围限制，卷四 G-2）；grants 空：出身给予经账本与持有写者（卷四 G-5），待 S2-L、S2-H，起始物与钱先登在 startingItems、startingMoney，本卡不揣上身。startingItems、startingMoney 暂定·待试玩标定（亮圳 11-26 19:24 数量按常理定）：三型给一身衣服、一个包、两三份干粮，学徒另带小刀、行路人另带手杖，书办人家照设计册 :113 加书写用具（goods:writing_kit 到具体物品的换算 01 §4.8 未建，取物品表现有行 item_quill_set 与两张 item_parchment）；startingMoney 为起始铜钱枚数（以出生地通用铜钱计，西陲 coin_river 一枚 5 g，world/rules/tables/currency.json），本业子弟 30、学徒 20、行路人 15，量级为数日口粮钱，无出处；startingCoin（S2-L 主会话 Q1 甲）：本文化圈没有登记资源行的本地钱，暂用 res_coin_civic（中陆通用），暂定·待 S2-O"},
@@ -107,7 +120,7 @@
    "bldform_open_yard": {
     "walled": false, "roofed": false, "deck": false, "storeyBase": 0, "aspect": 1, "windowEvery": 0,
     "wallThicknessDefaultM": 0.4, "wallThicknessMinM": 0.4, "planSideMaxCells": 18,
-    "facilityTypes": ["fac_open_ground"],
+    "facilityTypes": ["fac_open_ground", "fac_well"],
     "defaultMaterials": {"wall": "mat_soil", "frame": "mat_elm", "roof": "mat_straw"},
     "defaultMaterialsBasis": "默认用料三项必填（卷十九 §2.4 勘误 1123k60，须满足 §4.1 规则 10 物性齐全，由 checkBlueprintForms 核）；本形制无墙无顶无桥面，蓝图没有外墙、屋面、楼板、桥面元，三个角色的设计体积都是 0，开局补 materialKg 得空映射（见 volumeByMaterialRole）。三项取与 bldform_river_house 同一组只为过必填与物性校验，不会产生用料质量；卷文没写无墙无顶形制该填什么，不自造材料行。暂定。",
     "rooms": [],
@@ -710,7 +723,7 @@
     "gait_climb": {},
     "gait_fly": {},
     "gait_swim": {},
-    "gait_walk": {}
+    "gait_walk": {"drivenBy": "cap_moving", "exertion": 1, "basis": "步态条目字段 drivenBy（驱动它的身体能力）、exertion（体力消耗倍率）取卷四 :749 示例原值（ALIVE-1 PR-A P10，李白依亮圳 2026-11-30 11:05 授权批复，design_spec）；moveSpeedOf（rules/body/load.mjs，卷四 §4.6 M-4）读 drivenBy 指的能力。本阶段只补行走，其余三个步态不写（PR-A 不用）"}
    },
    "prefix": "gait_"
   },
@@ -911,6 +924,7 @@
     "hk_wielding": {"id": "hk_wielding", "hyper": null, "from": ["agent"], "to": ["thing"], "exclusive": false, "gone": "ho_close", "vacated": "ho_close", "defected": null, "subjectEnd": "send_close", "concluded": false, "functional": true, "membership": false, "headship": false, "carriesRel": false, "conduct": 0, "conductBack": 0, "adopt": 0, "pins": "pside_none", "intimate": false, "bodyControl": false, "holderMax": null, "succeedBy": null, "excludes": false, "grantsEntry": false, "entryRankMax": null, "visibility": "public", "contest": null, "capacityKey": null, "transferable": false, "incompatible": [], "grants": [], "hooks": [], "termsKeys": [], "shareSum": null, "grantedBy": [], "domicile": false, "holdWhile": "holder.handsHeld <= holder.graspLimbs && subject.wielders <= subject.wieldHands", "revival": null, "admission": null, "uniqueTriple": false},
     "hk_wearing": {"id": "hk_wearing", "hyper": null, "from": ["agent"], "to": ["thing"], "exclusive": false, "gone": "ho_close", "vacated": "ho_close", "defected": null, "subjectEnd": "send_close", "concluded": false, "functional": false, "membership": false, "headship": false, "carriesRel": false, "conduct": 0, "conductBack": 0, "adopt": 0, "pins": "pside_none", "intimate": false, "bodyControl": false, "holderMax": null, "succeedBy": null, "excludes": false, "grantsEntry": false, "entryRankMax": null, "visibility": "public", "contest": null, "capacityKey": null, "transferable": false, "incompatible": [], "grants": [], "hooks": [], "termsKeys": [], "shareSum": null, "grantedBy": [], "domicile": false, "holdWhile": null, "revival": null, "admission": null, "uniqueTriple": false},
     "hk_containing": {"id": "hk_containing", "hyper": null, "from": ["thing"], "to": ["thing"], "exclusive": false, "gone": "ho_close", "vacated": "ho_close", "defected": null, "subjectEnd": "send_close", "concluded": false, "functional": false, "membership": false, "headship": false, "carriesRel": false, "conduct": 0, "conductBack": 0, "adopt": 0, "pins": "pside_none", "intimate": false, "bodyControl": false, "holderMax": null, "succeedBy": null, "excludes": false, "grantsEntry": false, "entryRankMax": null, "visibility": "public", "contest": null, "capacityKey": null, "transferable": false, "incompatible": [], "grants": [], "hooks": [], "termsKeys": [], "shareSum": null, "grantedBy": [], "domicile": false, "holdWhile": null, "revival": null, "admission": null, "uniqueTriple": false},
+    "hk_carrying": {"id": "hk_carrying", "hyper": null, "from": ["agent"], "to": ["thing"], "exclusive": false, "gone": "ho_close", "vacated": "ho_close", "defected": null, "subjectEnd": "send_close", "concluded": false, "functional": false, "membership": false, "headship": false, "carriesRel": false, "conduct": 0, "conductBack": 0, "adopt": 0, "pins": "pside_none", "intimate": false, "bodyControl": false, "holderMax": null, "succeedBy": null, "excludes": false, "grantsEntry": false, "entryRankMax": null, "visibility": "public", "contest": null, "capacityKey": null, "transferable": false, "incompatible": [], "grants": [], "hooks": [], "termsKeys": [], "shareSum": null, "grantedBy": [], "domicile": false, "holdWhile": null, "revival": null, "admission": null, "uniqueTriple": false},
     "hk_enlisted": {"id": "hk_enlisted", "hyper": "hk_member_of", "from": ["agent"], "to": ["collective"], "exclusive": false, "gone": "ho_close", "vacated": "ho_close", "defected": "ho_close", "subjectEnd": "send_close", "concluded": false, "functional": true, "membership": true, "headship": false, "carriesRel": false, "conduct": 0.4, "conductBack": 0.1, "adopt": 0.5, "pins": "pside_none", "intimate": false, "bodyControl": false, "holderMax": null, "succeedBy": null, "excludes": false, "grantsEntry": true, "entryRankMax": 0, "visibility": "public", "contest": null, "capacityKey": null, "transferable": false, "incompatible": [], "grants": [], "hooks": [], "termsKeys": [], "shareSum": null, "grantedBy": [], "domicile": false, "holdWhile": null, "revival": null, "admission": null, "uniqueTriple": false},
     "hk_player_seat": {"id": "hk_player_seat", "hyper": null, "from": ["agent"], "to": ["agent"], "exclusive": true, "gone": "ho_close", "vacated": "ho_close", "defected": "ho_close", "subjectEnd": "send_close", "concluded": false, "functional": false, "membership": false, "headship": false, "carriesRel": false, "conduct": 0, "conductBack": 0, "adopt": 0, "pins": "pside_none", "intimate": false, "bodyControl": false, "holderMax": null, "succeedBy": null, "excludes": false, "grantsEntry": false, "entryRankMax": null, "visibility": "members", "contest": null, "capacityKey": null, "transferable": false, "incompatible": [], "grants": [], "hooks": [], "termsKeys": [], "shareSum": null, "grantedBy": [], "domicile": false, "holdWhile": null, "revival": null, "admission": null, "uniqueTriple": false},
     "hk_circle": {"id": "hk_circle", "hyper": null, "from": ["collective"], "to": ["place"], "exclusive": false, "gone": "ho_estate", "vacated": "ho_close", "defected": "ho_stay", "subjectEnd": "send_close", "concluded": false, "functional": false, "membership": false, "headship": false, "carriesRel": false, "conduct": 0, "conductBack": 0, "adopt": 0, "pins": "pside_none", "intimate": false, "bodyControl": false, "holderMax": null, "succeedBy": null, "excludes": false, "grantsEntry": false, "entryRankMax": null, "visibility": "public", "contest": null, "capacityKey": null, "transferable": false, "incompatible": [], "grants": ["services"], "hooks": [], "termsKeys": ["circleTier"], "shareSum": null, "grantedBy": [], "domicile": false, "holdWhile": null, "revival": null, "admission": null, "uniqueTriple": false}
@@ -1060,6 +1074,13 @@
      "locksFor": null,
      "spendable": true,
      "trackOutflow": false,
+     "visibleToMarket": false
+    },
+    "purpose_stock_reserve": {
+     "basis": "存量储备分区（卷五 §4.7 规则 1 存量单元开账的储备账户；ALIVE-1 PR-A 第 10 节，主会话按卷六:113 定（未经李白单独裁定），design_spec）：存量单元（含水层、河）的水量开在这里，不是任何人的可支配财产（spendable 假）、不对市场挂卖（visibleToMarket 假）、不锁合同（locksFor 空）；trackOutflow 真：取用的扣水经 post 自动记入 outflowTotals，这就是每处水源的取水累计（唯一一份，不另存）",
+     "locksFor": null,
+     "spendable": false,
+     "trackOutflow": true,
      "visibleToMarket": false
     },
     "purpose_unmaterialized": {
@@ -1983,6 +2004,9 @@
     "res_mason_chisel": {
      "item": "item_mason_chisel"
     },
+    "res_mat_water": {
+     "material": "mat_water"
+    },
     "res_milk": {
      "item": "item_milk"
     },
@@ -2760,6 +2784,16 @@
      "pairedWith": null,
      "reportGroup": null
     },
+    "sink_take": {
+     "basis": "取用原语 take 的水源去处（ALIVE-1 PR-A 接口稿 §1，李白依亮圳 2026-11-30 11:05 授权批复 F4：与 src_take 跨资源核对、不设容差；不与 sink_transform 混用，不用 pairedWith）；families 取存量资源族 resfam_stock；design_spec",
+     "budgetMode": "bm_physical",
+     "families": [
+      "resfam_stock"
+     ],
+     "grade": "designed",
+     "pairedWith": null,
+     "reportGroup": null
+    },
     "sink_transform": {
      "basis": "families 由资源种类行 sinks 反推：res_unmaterialized_share（resfam_claim）（K3-41，李白 11-18 02:20）；pairedWith 卷六 §4.22.1 :1240；6-22 起另有 resfam_goods：每件物品一行 goods 资源种类（卷六 §4.22.1 :1238–:1247 对物品适用的通用通道取值：设计值待调（李白 11-19 21:0x ⑤、22:0x ⑥））",
      "budgetMode": "bm_physical",
@@ -2845,7 +2879,8 @@
      "families": [
       "resfam_asset",
       "resfam_claim",
-      "resfam_goods"
+      "resfam_goods",
+      "resfam_stock"
      ],
      "grade": "designed",
      "pairedWith": null,
@@ -2863,6 +2898,16 @@
      "basis": "families 由资源种类行 sources 反推：现登记行无一以它为来源（K3-41，李白 11-18 02:20）",
      "budgetMode": "bm_physical",
      "families": [],
+     "grade": "designed",
+     "pairedWith": null,
+     "reportGroup": null
+    },
+    "src_take": {
+     "basis": "取用原语 take 的产物来源（ALIVE-1 PR-A 接口稿 §1，李白依亮圳 2026-11-30 11:05 授权批复 F4：取水来源与去处与 transform 不混用、不用 pairedWith 强制成对，因取量不足 1 立方米时水源一侧不扣账）；families 取产物资源族 resfam_goods；design_spec",
+     "budgetMode": "bm_physical",
+     "families": [
+      "resfam_goods"
+     ],
      "grade": "designed",
      "pairedWith": null,
      "reportGroup": null
@@ -3049,6 +3094,21 @@
      "worthSlots": {"destroyed": [], "moved": [], "stake": []}
     },
     "verb_transfer": {
+     "calendarBound": false,
+     "headSlot": null,
+     "kindFrom": null,
+     "kindOnly": true,
+     "parent": null,
+     "payloadShape": {},
+     "perceivable": false,
+     "scandal": false,
+     "senses": [],
+     "sigBase": 0,
+     "tallies": [],
+     "visibilityAllowed": ["private", "public", "witnessed"],
+     "worthSlots": {"destroyed": [], "moved": [], "stake": []}
+    },
+    "verb_take": {
      "calendarBound": false,
      "headSlot": null,
      "kindFrom": null,
@@ -3300,7 +3360,8 @@
     "water_navigable": {"navigable": true},
     "water_saltlake": {"basis": "卷五 §2.2 :248；盐湖：静水、不可航（前置卡 D 核，P10-5：照世界设计方案与附表原文定，查不到按 P-3）。依据：附表 :144、:148 灰盐的盐池洼地低于海平面、取吐鲁番盆地的现象，:203 灰盐气候对照吐鲁番“干热、昼夜温差大”，regions.json:644 “旱季盐地龟裂”、:645 灰盐郡的水份额由缺杯水议席分定（水是缺的、按份额分）——干热盆地里的盐碱洼地，旱季干裂，不是可行船的水面；没有原文明写灰盐池通航与否，不可航是由上述推出的读法（设定值，暂定·待试玩标定）。与 water_lake 分条目的原因：通航按水体类定（卷五 :248 条目字段），两湖同取一类会让灰盐池可航", "flowing": false, "navigable": false},
     "water_river": {"basis": "卷五 §2.2 :248（water 族条目必写 navigable、flowing）；河：可航、流水（regions.json:76、:906、:909）", "flowing": true, "navigable": true},
-    "water_sea": {"basis": "卷五 §2.2 :248；海：可航（regions.json:2004）、静水取假（卷五 :664 静水全片一个水面）", "flowing": false, "navigable": true}
+    "water_sea": {"basis": "卷五 §2.2 :248；海：可航（regions.json:2004）、静水取假（卷五 :664 静水全片一个水面）", "flowing": false, "navigable": true},
+    "water_well": {"basis": "含水层的水体类（ALIVE-1 PR-A，F6-8 以 state.json approvals 为准；李白依亮圳 2026-11-30 11:05 授权批复）：静水、不可通航（卷二十:800 井水只来自下渗，不是行船水面）；design_spec", "flowing": false, "navigable": false}
    },
    "prefix": "water_"
   },

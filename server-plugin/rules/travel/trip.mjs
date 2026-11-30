@@ -1,0 +1,88 @@
+// 聚落内往返（ALIVE-1 PR-A 接口稿 §4；李白裁定 F5、P11：往返合计后向上取整到整分钟）。
+// localTrip(engine, state, {subject, place, returnExtraKg}) → 往返分钟数：subject 从当前位置走到 place 的真实位置再走回来，去程按空手现有负重、回程再加 returnExtraKg。
+// 同一聚落的判定只用 governorOf 与 settlementOrgsOf（rules/polity/govern.mjs）：两端有主、同一组织、且该组织是聚落组织；否则 E-ACT-PRECONDITION（不瞬移、不改 pos、不记行程）。
+// 位置：起点是 subject 的 pos；终点是 place 的真实位置——有建筑足迹的取足迹里离起点最近的一格，没有建筑足迹的取公共落位读法 landCell（种子键 travel/position.mjs#landSeedKey 只含世界种子与地点，不含人和时刻，同一取用点的代表格固定）。
+// subject 已在 place 里面（zoneAt 的包含链含 place）时距离按 0：泡外位置 coarse 为真，格内确切落点尚未结算（卷五 §4.1.1），所在地点以 zoneAt 为准，同地点内不再分远近。
+// 速度：moveSpeedOf（rules/body/load.mjs，M-4），步态取 rules.travel.localTripGait；任一读数未知、或走不动（速度为 0）即拒绝，不拿缺省值顶替。
+// 分钟数：直线距离 ÷ 去程速度 + 直线距离 ÷ 回程速度，全程整数有理数、不经浮点，向上取整（对平方做精确比较，见 ceilSqrt 注释）。格数换米读 rules.grid.cellM。
+import { KernelError } from '../../kernel/errors.mjs';
+import { dim } from '../../kernel/dimensions.mjs';
+import { kindOfEntity } from '../../kernel/storage.mjs';
+import { fixedUnits, fixedScale, fixedSqrtInt } from '../../kernel/det-math.mjs';
+import { ruleValue } from '../load/registry.mjs';
+import { moveSpeedOf } from '../body/load.mjs';
+import { governorOf, settlementOrgsOf } from '../polity/govern.mjs';
+import { zoneAt, placeChainOf, landCell } from '../place/zone.mjs';
+import { landSeedKey } from './position.mjs';
+
+/** 本文件读的 engine 字段：位置读法与步速要的（zone.mjs、load.mjs、govern.mjs）合起来。 @typedef {import('../place/zone.mjs').ZoneEngine & import('../body/load.mjs').LoadEngine & import('../polity/govern.mjs').PolityEngine & {bake: {footprints: {cellsOf: (id: string) => ReadonlyArray<{w: number, x: number, y: number}>}}} & Parameters<typeof landSeedKey>[0]} TripEngine */
+
+const POS_DIM = 'pos';
+const TRAVEL = 'travel';
+const TRIP_GAIT = 'localTripGait';
+const GRID = 'grid';
+const CELL_M = 'cellM';
+// 固定地点的代表格不随时刻变：种子键的时刻段恒取 0。
+const SITE_MINUTE = 0;
+const refuse = (/** @type {string} */ why) => new KernelError('E-ACT-PRECONDITION', {}, why);
+
+/** 向上取整的平方根 ⌈√z⌉（z 为非负整数）；用全仓唯一的整数开方 fixedSqrtInt。 @param {bigint} z @returns {bigint} */
+function ceilSqrt(z) {
+  return z === 0n ? 0n : fixedSqrtInt(z - 1n) + 1n;
+}
+
+/**
+ * 终点：place 的真实位置相对起点 a 的平方格距（BigInt）。有建筑足迹取最近一格；没有取 landCell 落的代表格。不同格空间即拒绝。
+ * @param {TripEngine} engine @param {object} state @param {string} subject @param {string} place @param {{w: number, x: number, y: number}} a @returns {bigint}
+ */
+function squaredCellsTo(engine, state, subject, place, a) {
+  const footprint = engine.bake.footprints.cellsOf(place);
+  const cells = footprint.length > 0 ? footprint : [landCell(engine, state, { place, kind: engine.bake.placeTree.kind, seedKey: landSeedKey(engine, state, place, SITE_MINUTE), coarse: true })];
+  let best = null;
+  for (const c of cells) {
+    if (c.w !== a.w) continue;
+    const dx = BigInt(c.x - a.x);
+    const dy = BigInt(c.y - a.y);
+    const d2 = dx * dx + dy * dy;
+    if (best === null || d2 < best) best = d2;
+  }
+  if (best === null) throw refuse(`${subject} and ${place} are not in the same grid space`);
+  return best;
+}
+
+/**
+ * 往返分钟数（见文件头）。拒绝一律 E-ACT-PRECONDITION 带世界内原因；读数缺失由 dim / moveSpeedOf 报 E-DIM-UNKNOWN-READ。
+ * @param {TripEngine} engine @param {object} state @param {{subject: string, place: string, returnExtraKg: number}} trip @returns {number}
+ */
+export function localTrip(engine, state, trip) {
+  const { subject, place, returnExtraKg } = Object(trip);
+  const pos = dim(engine, state, kindOfEntity(engine, state, subject), subject, POS_DIM).value;
+  const here = zoneAt(engine, state, pos);
+  if (here === null) throw refuse(`${subject} is not standing in any known place`);
+  const home = governorOf(engine, state, here);
+  const there = governorOf(engine, state, place);
+  if (home === null || there === null) throw refuse(`${subject} at ${here} and ${place}: no governing settlement on one side, the road between is not charted`);
+  if (home.org !== there.org || !settlementOrgsOf(engine, state).includes(home.org)) throw refuse(`${subject} at ${here} and ${place}: not in the same settlement, too far to fetch and return`);
+  if (placeChainOf(engine, state, pos).includes(place)) return 0;
+  const n = squaredCellsTo(engine, state, subject, place, pos);
+  const gait = String(ruleValue(engine.docData, TRAVEL, TRIP_GAIT));
+  const speed = (/** @type {{extraKg?: number}} */ opts) => {
+    const f = moveSpeedOf(engine, state, subject, gait, opts);
+    if (!f.known) throw new KernelError('E-DIM-UNKNOWN-READ', {}, `${subject} ${gait} speed unknown: ${f.gaps.join(', ')}`);
+    return fixedUnits(Number(f.value));
+  };
+  const vOut = speed({});
+  const vBack = speed({ extraKg: returnExtraKg });
+  if (vOut <= 0n || vBack <= 0n) throw refuse(`${subject} cannot walk to ${place} with that load`);
+  // 分钟 t = 格数 × cellM ÷ 去程速度 + 格数 × cellM ÷ 回程速度，速度、cellM 都是定点（× S）。设 d = √n（格数）、c = cellM定点 ÷ S：
+  // t = d·c·(S ÷ vOut + S ÷ vBack) = d·c·p ÷ q，p = S·(vOut + vBack)，q = vOut·vBack。⌈t⌉ 是满足 N² ≥ t² 的最小非负整数 N，
+  // t² = n·cF²·p² ÷ (S²·q²)（cF 是 cellM 的定点值），所以 N = ⌈√⌈n·cF²·p² ÷ (S²·q²)⌉⌉，全程整数、无浮点。
+  const S = fixedScale();
+  const cF = fixedUnits(Number(ruleValue(engine.docData, GRID, CELL_M)));
+  const p = S * (vOut + vBack);
+  const q = vOut * vBack;
+  const num = n * cF * cF * p * p;
+  const den = S * S * q * q;
+  const z = (num + den - 1n) / den;
+  return Number(ceilSqrt(z));
+}

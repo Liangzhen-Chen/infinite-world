@@ -1556,13 +1556,15 @@
    "origin": "loc_bs"
   },
   "item_clay_pot": {
-   "basis": "旧 world/meta/items.json：旧 id item_clay_pot；massKg 取旧 weight（单件，kg）；wearPerUse 取 1 ÷ 旧 durability 70（旧 durability 是可用次数）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_clay_pot；massKg 取旧 weight（单件，kg）；wearPerUse 取 1 ÷ 旧 durability 70（旧 durability 是可用次数）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）；陶罐 的 maxLoadKg 2.25 kg、sealed 假（ALIVE-1 PR-A P8、P9，李白依亮圳 2026-11-30 11:05 授权批复，design_spec，暂定·待试玩标定）：承重按卷三乙:1066 示例 item_glazed_jar（20 L、30 kg）折算的每升 1.5 kg 乘本件容积 1.5 L，只借用比例，示例是釉陶瓮、与本件不是同一种器具，不是按装满水的重量倒推；封口按卷三乙 K-1（水桶、碗、染缸盛得住液体但不密封）与水的物态 needsSealed 假（李白裁定 P9），按同类敞口器具取假。文献没找到",
    "classes": [
     "comp_container"
    ],
    "holdsLiquid": true,
    "massKg": 0.6,
+   "maxLoadKg": 2.25,
    "origin": "loc_bs",
+   "sealed": false,
    "volumeCapacity": 1.5,
    "wearPerUse": 0.0143
   },
@@ -1612,14 +1614,16 @@
    "origin": "bld_hw_weaving"
   },
   "item_cooking_pot": {
-   "basis": "旧 world/meta/items.json：旧 id item_cooking_pot；massKg 取旧 weight（单件，kg）；wearPerUse 取 1 ÷ 旧 durability 120（旧 durability 是可用次数）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_cooking_pot；massKg 取旧 weight（单件，kg）；wearPerUse 取 1 ÷ 旧 durability 120（旧 durability 是可用次数）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）；锅 的 maxLoadKg 4.5 kg、sealed 假（ALIVE-1 PR-A P8、P9，李白依亮圳 2026-11-30 11:05 授权批复，design_spec，暂定·待试玩标定）：承重按卷三乙:1066 示例 item_glazed_jar（20 L、30 kg）折算的每升 1.5 kg 乘本件容积 3 L，只借用比例，示例是釉陶瓮、与本件不是同一种器具，不是按装满水的重量倒推；封口按卷三乙 K-1（水桶、碗、染缸盛得住液体但不密封）与水的物态 needsSealed 假（李白裁定 P9），按同类敞口器具取假。文献没找到",
    "classes": [
     "comp_container",
     "comp_tool"
    ],
    "holdsLiquid": true,
    "massKg": 1.5,
+   "maxLoadKg": 4.5,
    "origin": "loc_bs",
+   "sealed": false,
    "volumeCapacity": 3,
    "wearPerUse": 0.0083
   },

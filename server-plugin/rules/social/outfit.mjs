@@ -1,6 +1,6 @@
 // 来历起始物经账本与持有写者真实给出（卷四 G-5 出身给予；卷三乙 I-2 :917 逐件物与散货分界；卷六 :104 实例批次键；S2-H 草案 §4）。
 // create 原语建 person 行后，在同一事务里经 engine.lifecycle.instantiate 按 state-owners systems.outfit.instantiate 路由到这里（sortKey 排在开局随身钱之后）：
-// 读新个体出身维度所指出身条目的起始物，逐件物（物品行组件类与 rules.items.instancedComponents 有交）逐件建实例、按实例批次入账 1 件、按放置规则开持有边；
+// 读新个体出身维度所指出身条目的起始物（加上 rules.social.outfit.baseKit 所指的化身通用器具，startingItemsOf），逐件物（物品行组件类与 rules.items.instancedComponents 有交）逐件建实例、按实例批次入账 1 件、按放置规则开持有边；
 // 散货按新批次入账 n 件。被拒即整笔回滚，选来历如实被拒。参数全在 rules.social.outfit；不认任何物品、组件类、持有种类或来历代号。
 import { KernelError } from '../../kernel/errors.mjs';
 import { kindOfEntity, createEntity } from '../../kernel/storage.mjs';
@@ -8,7 +8,7 @@ import { dimOrNull } from '../../kernel/dimensions.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { headerOf } from '../body/body-plan.mjs';
 import { registerInstantiator, idStem, instantiateEntity } from '../lifecycle/terminate.mjs';
-import { LEDGER, openAccount, post } from '../economy/ledger.mjs';
+import { LEDGER, openAccount, post, vocabEntry } from '../economy/ledger.mjs';
 import { priceFor } from '../economy/price.mjs';
 import { fixedUnits, fixedScale } from '../../kernel/det-math.mjs';
 import { SOCIAL, openHolding } from './holdings.mjs';
@@ -22,6 +22,8 @@ const INSTANCE_LOT = 'instanceLotPrefix';
 // 物品行的组件类字段（卷二 §5.0 行字段 classes）与资源种类所在词表族（卷六 §2.1）。
 const CLASSES = 'classes';
 const RESOURCE_FAMILY = 'resource';
+// 化身通用器具所在词表族（rules.social.outfit.baseKit 指的那一条的 items）。
+const KIT_FAMILY = 'starter_kit';
 
 /** 一件要建实例的起始物（seq 为本人起始物实例序号，从 0 起）。 @typedef {{seq: number, item: string, classes: readonly string[]}} Instance */
 /** 一条放置：实例 seq 放到 holder 上（self 即本人，否则是容器实例的 seq），开 holdingKind 种类的边。 @typedef {{seq: number, holdingKind: string, holder: 'self' | number}} Placement */
@@ -105,6 +107,19 @@ export function outfitPlan(engine, list) {
 }
 
 /**
+ * 一个出身条目要发的起始物清单：出身条目自己的 startingItems 加上 rules.social.outfit.baseKit 所指器具条目的 items（化身通用器具，每个发起始物的出身同一份，不按出身代号分；ALIVE-1 PR-A P12）。
+ * 出身条目没有起始物清单即 null（沿用原口径：不发）。运行期发放（outfitFromOrigin）与加载期核对（holding-check.mjs#checkOutfitTables）同读这一处。
+ * @param {import('./holdings.mjs').SocialEngine} engine @param {unknown} entry 出身条目 @returns {ReadonlyArray<unknown> | null}
+ */
+export function startingItemsOf(engine, entry) {
+  const o = outfitRule(engine);
+  const own = Object(entry)[String(o.itemsField)];
+  if (!Array.isArray(own)) return null;
+  const kit = vocabEntry(engine, KIT_FAMILY, o.baseKit).items;
+  return [...own, ...(Array.isArray(kit) ? kit : [])];
+}
+
+/**
  * 个体的出身条目（出身维度读不到或显式为空即 null，同开局随身钱 endowFromOrigin 的口径）。
  * @param {import('./holdings.mjs').SocialEngine} engine @param {object} state @param {string} personId @returns {{origin: string, entry: Record<string, unknown>} | null}
  */
@@ -143,8 +158,8 @@ export function outfitFromOrigin(engine, state, personId, tx) {
   const found = originEntry(engine, state, personId);
   if (found === null) return;
   const o = outfitRule(engine);
-  const list = found.entry[String(o.itemsField)];
-  if (!Array.isArray(list) || list.length === 0) return;
+  const list = startingItemsOf(engine, found.entry);
+  if (list === null || list.length === 0) return;
   const plan = outfitPlan(engine, list);
   const lotPrefix = String(Object(ruleValue(engine.docData, LEDGER, ACCOUNT))[INSTANCE_LOT]);
   const stem = idStem(engine, kindOfEntity(engine, state, personId), personId);

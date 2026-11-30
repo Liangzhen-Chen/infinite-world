@@ -5,6 +5,7 @@
 
 import { KernelError } from '../../kernel/errors.mjs';
 import { evaluateRX } from '../../kernel/rx.mjs';
+import { T } from '../../kernel/handles.mjs';
 import { dimOrNull } from '../../kernel/dimensions.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
 import { handlesOp } from '../../kernel/transaction.mjs';
@@ -16,7 +17,7 @@ import { governorOf } from '../polity/govern.mjs';
 import { controlledByPlayer, controlledEntities } from '../social/control.mjs';
 import { placeChainOf } from '../place/zone.mjs';
 import { nowOf } from '../time_env/env.mjs';
-import { accountsOf } from '../economy/ledger.mjs';
+import { accountsOf, takeableMaterials } from '../economy/ledger.mjs';
 import { holdingsOf } from '../social/holdings.mjs';
 import { skillsOf, skillBand } from '../skill/skill.mjs';
 
@@ -30,9 +31,10 @@ const EMPTY = 'empty';
 // 卷九 §2.1 代码内封闭枚举 degree 五档；check 为空时成功度恒为 success（R9-3.7），其余四档行上显式 null（卷九 :196）。
 const DEGREES = Object.freeze(['critical_failure', 'failure', 'partial', 'success', 'critical_success']);
 const NO_CHECK_DEGREE = 'success';
-// code 槽四种指向（卷九 §2.2 slots 行）；本阶段只实现 tableRow，其余加载即 E-ACT-ROW。
+// code 槽四种指向（卷九 §2.2 slots 行）；本阶段实现 tableRow 与 vocab（候选取词表族条目，ALIVE-1 PR-A），其余加载即 E-ACT-ROW。
 const CODE_TARGETS = Object.freeze(['entityKind', 'vocab', 'recordKind', 'tableRow']);
 const TABLE_ROW = 'tableRow';
+const VOCAB = 'vocab';
 // 词表族名（卷九 §2.1；卷四 §2.4 origin 族）。
 const FAM = Object.freeze({ actClass: 'act_class', menuGroup: 'menu_group', filter: 'target_filter', origin: 'origin' });
 // 出身维度（卷四 §2.3 :226 person.origin）与出身条目的开关字段（设计册 14 §4.7；条目字段见 _vocab.json origin 族 basis）。
@@ -58,13 +60,16 @@ const CHARGEN = 'chargen';
 const PLAYABLE_CLASS = 'playableClass';
 const CLASSES_FIELD = 'classes';
 // 本模块提供读数的命名空间（登记行在 state-owners.json rxNamespaces；读数含义见那里的 entry 列）。
-const NS = Object.freeze({ slot: 'slot', avatarCount: 'player.avatarCount', isAvatar: 'actor.isAvatar', originOpen: 'origin.open', speciesPlayable: 'species.playable', lodgeable: 'place.lodgeable', sameGovernor: 'place.sameGovernor' });
+const NS = Object.freeze({ slot: 'slot', avatarCount: 'player.avatarCount', isAvatar: 'actor.isAvatar', originOpen: 'origin.open', speciesPlayable: 'species.playable', lodgeable: 'place.lodgeable', sameGovernor: 'place.sameGovernor', takeable: 'stock.takeable', actMax: 'act.maxMinutes' });
 // 读数依赖别的槽位已选值的命名空间（菜单投影时槽位未选，缺这些读数不算不过，到 resolve 再判；同 whenHolds 的 slot.* 口径）。依赖槽位的判据只在此一处列。
 const SLOT_DEPENDENT = Object.freeze([NS.slot, NS.sameGovernor]);
 const slotDependent = (/** @type {string} */ key) => SLOT_DEPENDENT.some((ns) => key.startsWith(`${ns}${PATH_SEP}`));
 // 落脚处判据读的维度（卷五 §2.1 :144 accessClass；access 族条目字段 needsGrant，卷五 :1171）与化身位置维度（卷五 §4.1 规则 14）。
 const ACCESS_DIM = 'accessClass';
 const NEEDS_GRANT = 'needsGrant';
+// 形制维度（卷十九 §2.1 :107，词表族取表头）与形制条目字段 roofed（卷十九 §2.4 :203）：露天形制（roofed 非真）不作落脚处。
+const FORM_DIM = 'form';
+const ROOFED = 'roofed';
 const POS_DIM = 'pos';
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -98,12 +103,16 @@ const SLOT_KINDS = Object.freeze({
     load(ctx, s, at) {
       const targets = CODE_TARGETS.filter((t) => s[t] !== undefined && s[t] !== null);
       if (targets.length !== 1) throw new KernelError('E-ACT-ROW', {}, `${at}: exactly one of ${CODE_TARGETS.join(', ')}`);
-      if (targets[0] !== TABLE_ROW) throw new KernelError('E-ACT-ROW', {}, `${at}: ${targets[0]} slots not implemented in this stage`);
-      const table = s[TABLE_ROW];
-      if (!ctx.registry.tables.has(table)) throw new KernelError('E-ACT-ROW', {}, `${at}: table ${JSON.stringify(table)} not registered`);
+      if (targets[0] !== TABLE_ROW && targets[0] !== VOCAB) throw new KernelError('E-ACT-ROW', {}, `${at}: ${targets[0]} slots not implemented in this stage`);
+      // 候选来源：数据表的行（tableRow）或词表族的条目（vocab）；筛选同一套（词表条目没有维度，筛选只能读命名空间读数，求值缺读数即不算过）。
+      const source = s[targets[0]];
+      if (targets[0] === TABLE_ROW && !ctx.registry.tables.has(source)) throw new KernelError('E-ACT-ROW', {}, `${at}: table ${JSON.stringify(source)} not registered`);
+      if (targets[0] === VOCAB && !ctx.families.has(source)) throw new KernelError('E-ACT-ROW', {}, `${at}: vocab family ${JSON.stringify(source)} not registered`);
       const filters = s.filter === undefined ? [] : s.filter;
       if (!Array.isArray(filters)) throw new KernelError('E-ACT-ROW', {}, `${at}: filter must be a list`);
-      return { table, filters: Object.freeze(filters.map((f) => ctx.filterTree(f, table, at))) };
+      // 词表族可与数据表同名：词表候选一律按没有维度编译，不借同名表的维度。
+      const kind = targets[0] === TABLE_ROW ? source : null;
+      return { [targets[0] === VOCAB ? VOCAB : 'table']: source, filters: Object.freeze(filters.map((f) => ctx.filterTree(f, kind, at))) };
     },
     offer(engine, state, row, slot, actor) {
       return { candidates: candidatesOf(engine, state, row.id, slot.name, actor) };
@@ -174,16 +183,17 @@ export function loadActions(world) {
   const scope = rxScopeOf({ vocab, docData, rules: rulesView(docData) });
   const compile = (text, dims, code, where) => compileRuleRX(scope, text, dims, where, code);
   const dimsOf = (kind) => {
-    const doc = registry.tables.get(kind);
+    const doc = kind === null ? undefined : registry.tables.get(kind);
     return new Map(Object.entries(doc && isObj(doc.dimensions) ? doc.dimensions : {}));
   };
   const ctx = {
-    registry, primitives, compile, handled,
+    registry, primitives, compile, handled, families: new Set(Object.keys(families)),
     // 对象筛选（卷九 §2.1 target_filter）：按候选所在表的维度编译，同一筛选用在不同表各编一次。
     filterTree(code, kind, at) {
       const entry = entriesOf(FAM.filter)[code];
       if (!isObj(entry)) throw new KernelError('E-ACT-ROW', {}, `${at}: filter ${JSON.stringify(code)} not in ${FAM.filter}`);
-      return Object.freeze({ code, tree: compile(entry.whenRX, dimsOf(kind), 'E-ACT-ROW', `${at} filter ${code}`), dims: dimsOf(kind) });
+      const tree = compile(entry.whenRX, dimsOf(kind), 'E-ACT-ROW', `${at} filter ${code}`);
+      return Object.freeze({ code, tree, dims: dimsOf(kind), knownDims: Object.freeze(knownDimsOf(tree)) });
     },
     // 数值槽上下限：数或 RX（读 rules.<代号>.<键>，加载期求成常数；卷九 :324 的上限经此引用规则表键），须为整数。
     boundOf(v, at) {
@@ -307,12 +317,14 @@ function originOf(engine, state, id) {
 /**
  * 动作侧 RX 的命名空间读数（唯一来源；行与筛选的 whenRX、效果族 paramsRX 同用）：键即命名空间读数键。
  * 化身集合 = 有在世玩家席位边的实体（rules/social/control.mjs#controlledEntities；卷九 R9-3.9）。
- * @param {{actor?: string | null, slots?: Record<string, string | number>, candidate?: string}} at
+ * @param {{act?: string, actor?: string | null, slots?: Record<string, string | number>, candidate?: string}} at
  * @returns {Record<string, string | number | boolean>}
  */
 export function nsReadsFor(engine, state, at) {
   const avatars = controlledEntities(engine, state);
   const reads = { [NS.avatarCount]: avatars.length, [NS.isAvatar]: typeof at.actor === 'string' && avatars.includes(at.actor) };
+  // 本动作所属动作类一次推进的上限（卷九 :324 rules.act.advanceMaxMinutes）：效果族经它把总时间上限交给写者，不在效果族里写死动作类。
+  if (typeof at.act === 'string') reads[NS.actMax] = Number(Object(ruleValue(engine.docData, ACT_RULES, ADVANCE_MAX))[catalogOf(engine).rows.get(at.act).cls]);
   // 候选的出身开放与否惰性求（只有读它的筛选才求，别的表的候选不读出身维度）。
   if (typeof at.candidate === 'string') {
     Object.defineProperty(reads, NS.originOpen, { enumerable: true, get: () => {
@@ -326,9 +338,11 @@ export function nsReadsFor(engine, state, at) {
       const row = doc && isObj(doc.rows) ? doc.rows[String(at.candidate)] : undefined;
       return isObj(row) && Array.isArray(row[CLASSES_FIELD]) && row[CLASSES_FIELD].includes(ruleValue(engine.docData, CHARGEN, PLAYABLE_CLASS));
     } });
-    // 候选可否作开局落脚处（S2-P 主会话 Q1 甲）：有建筑足迹（卷五规则 2、11）、某个祖先是已开放地点（卷十 R10-12.7），且不是已知要许可才能进的地点
+    // 候选可否作开局落脚处（S2-P 主会话 Q1 甲）：有建筑足迹（卷五规则 2、11）、某个祖先是已开放地点（卷十 R10-12.7），形制有顶（form 所指词表条目 roofed 为真），且不是已知要许可才能进的地点
     // （accessClass 读得到且所指 access 条目 needsGrant 为真即筛掉，卷五 §4.13；读不到不筛，进入权判定待 S2-R2）。落脚处判据只在此一处。
     Object.defineProperty(reads, NS.lodgeable, { enumerable: true, get: () => lodgeable(engine, state, String(at.candidate)) });
+    // 候选材料可否作取用水源（ALIVE-1 PR-A）：被登记成取用水源资源的材料（rules/economy/ledger.mjs#takeableMaterials，从资源条目的 material 字段与去处推出，不认材料代号）。
+    Object.defineProperty(reads, NS.takeable, { enumerable: true, get: () => takeableMaterials(engine).includes(String(at.candidate)) });
   }
   for (const [name, v] of Object.entries(at.slots || {})) {
     reads[`${NS.slot}${PATH_SEP}${name}`] = v;
@@ -354,6 +368,11 @@ function lodgeable(engine, state, id) {
   const { placeTree, footprints } = engine.bake;
   if (!placeTree.parentOf.has(id) || footprints.cellsOf(id).length === 0) return false;
   if (!placeTree.ancestorsOf(id).some((/** @type {string} */ p) => placeOpen(engine, state, p))) return false;
+  // 形制须有顶（roofed 为真）：露天形制（井、露天场）不是落脚处。有足迹的建筑必有 form（bakeFootprints 的 need 加载期核过），读不到即数据坏，同它报 E-DIM-STRUCT-FIELD，不拿默认值顶替。
+  const form = dimOrNull(engine, state, placeTree.kind, id, FORM_DIM);
+  if (form === null) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `lodgeable: ${placeTree.kind} ${id} has a footprint but no ${FORM_DIM}`);
+  const formFam = Object(Object(engine.registry.tables.get(placeTree.kind).dimensions)[FORM_DIM]).vocab;
+  if (Object(Object(Object(engine.vocab.families[formFam]).entries)[form.value])[ROOFED] !== true) return false;
   const fact = dimOrNull(engine, state, placeTree.kind, id, ACCESS_DIM);
   if (fact === null) return true;
   const access = fact.value;
@@ -379,12 +398,35 @@ function hereOf(engine, state, subject) {
 }
 
 /**
- * 一个候选过不过本槽全部筛选：缺哪个维度读数就经 dim 补读哪个（读不到即缺读数，不算过）；缺的不是本表维度也不算过。
+ * 筛选树里 known(维度) 读的维度名（升序去重）。known 对缺读数回假而不抛缺读数（kernel/rx.mjs），passes 逐个补读的办法补不到它，所以这些维度在求值前先读好。
+ * @param {unknown} node @returns {string[]}
+ */
+function knownDimsOf(node) {
+  /** @type {Set<string>} */
+  const out = new Set();
+  const walk = (/** @type {unknown} */ n) => {
+    if (Array.isArray(n)) { n.forEach(walk); return; }
+    if (!isObj(n)) return;
+    const o = Object(n);
+    if (o.op === T.rx_op.agg && o.rel === null && Array.isArray(o.args)) for (const a of o.args) if (isObj(a) && Object(a).op === T.rx_op.dim) out.add(String(Object(a).key));
+    Object.values(o).forEach(walk);
+  };
+  walk(node);
+  return [...out].sort();
+}
+
+/**
+ * 一个候选过不过本槽全部筛选：缺哪个维度读数就经 dim 补读哪个（读不到即缺读数，不算过）；缺的不是本表维度也不算过。known(维度) 读的维度先读好（读不到就不绑定，known 为假）。
  */
 function passes(engine, state, slot, id, actor, chosen) {
   const reads = nsReadsFor(engine, state, { actor, candidate: id, slots: chosen });
   return slot.filters.every((f) => {
     const bound = {};
+    for (const key of f.knownDims) {
+      if (!f.dims.has(key)) continue;
+      const fact = dimOrNull(engine, state, slot.table, id, key);
+      if (fact !== null) bound[key] = fact.value;
+    }
     for (;;) {
       try { return evaluateRX(f.tree, { dim: bound }, reads) === true; } catch (e) {
         const key = missingKey(e);
@@ -400,15 +442,15 @@ function passes(engine, state, slot, id, actor, chosen) {
 }
 
 /**
- * 槽位候选（R9-1.2；菜单投影与 resolve 的 shape 段同用这一个函数）：tableRow 槽取该数据表的行（按 id 排序），经各筛选 whenRX 筛过。
+ * 槽位候选（R9-1.2；菜单投影与 resolve 的 shape 段同用这一个函数）：tableRow 槽取该数据表的行、vocab 槽取该词表族的条目（按 id 排序），经各筛选 whenRX 筛过。
  * @param {string} actId @param {string} slotName @param {string | null} actor @returns {string[]}
  */
 function candidatesOf(engine, state, actId, slotName, actor) {
   const row = catalogOf(engine).rows.get(actId);
-  const slot = row ? row.slots.find((s) => s.name === slotName && Object.hasOwn(s, 'table')) : undefined;
-  if (!slot) throw new KernelError('E-ACT-SLOT', {}, `${actId}: no table-row slot ${slotName}`);
-  const doc = engine.registry.tables.get(slot.table);
-  return Object.keys(isObj(doc.rows) ? doc.rows : {}).sort().filter((id) => passes(engine, state, slot, id, actor));
+  const slot = row ? row.slots.find((s) => s.name === slotName && (Object.hasOwn(s, 'table') || Object.hasOwn(s, VOCAB))) : undefined;
+  if (!slot) throw new KernelError('E-ACT-SLOT', {}, `${actId}: no code slot ${slotName}`);
+  const source = Object.hasOwn(slot, 'table') ? engine.registry.tables.get(slot.table).rows : Object(Object(engine.vocab.families[slot.vocab]).entries);
+  return Object.keys(isObj(source) ? source : {}).sort().filter((id) => passes(engine, state, slot, id, actor));
 }
 
 /** 是否烘焙层地点树上的地点。 @param {string} id */
@@ -438,10 +480,10 @@ export function shapeOf(engine, state, actId, intent, actor) {
     values[s.name] = h.pick(engine, state, row, s, given[s.name], actor);
     if (Object.hasOwn(s, 'table')) tables[s.name] = s.table;
   }
-  // 下标按菜单投影的同一列表取（列表不随已选槽变，下标稳定）；全部槽取定后，带已选槽位值把每个 tableRow 槽的所选候选再过一次筛选，
+  // 下标按菜单投影的同一列表取（列表不随已选槽变，下标稳定）；全部槽取定后，带已选槽位值把每个 code 槽的所选候选再过一次筛选，
   // 依赖别的槽位的读数（SLOT_DEPENDENT）此时才判，不合即 E-ACT-SLOT（主会话 TP1 C 问1 乙；同 whenHolds 的 slot.* 口径）。
   for (const s of row.slots) {
-    if (!Object.hasOwn(tables, s.name)) continue;
+    if (!(Object.hasOwn(s, 'table') || Object.hasOwn(s, VOCAB)) || !Object.hasOwn(values, s.name)) continue;
     if (!passes(engine, state, s, String(values[s.name]), actor, values)) throw new KernelError('E-ACT-SLOT', {}, `${row.id}: slot ${s.name} candidate ${values[s.name]} does not fit the chosen slots`);
   }
   return { values, tables };
@@ -454,7 +496,7 @@ export function shapeOf(engine, state, actId, intent, actor) {
 export function whenHolds(engine, state, actId, at, slotsKnown) {
   const row = catalogOf(engine).rows.get(actId);
   if (row.when === null) return true;
-  try { return evaluateRX(row.when, {}, nsReadsFor(engine, state, at)) === true; } catch (e) {
+  try { return evaluateRX(row.when, {}, nsReadsFor(engine, state, { ...at, act: actId })) === true; } catch (e) {
     const key = missingKey(e);
     if (key === undefined) throw e;
     return !slotsKnown && key.startsWith(`${NS.slot}${PATH_SEP}`);

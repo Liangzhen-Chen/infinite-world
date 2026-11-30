@@ -1,14 +1,26 @@
-// 状态谓词单点（卷二 §2.5 :540）：S2-0a 只建已终止谓词 terminated（别名 dead）。
+// 状态谓词单点（卷二 §2.5 :540）：S2-0a 建已终止谓词 terminated（别名 dead）；ALIVE-1 PR-A 建通用谓词 can 与清醒谓词 awake（RA-S6，卷二 §2.5 :528）。
 // 全书判断"实体是否已终止"只调它；终止标记 state.terminated 与族条目的 terminal 字段，读者只有本文件（卷二 :540、:585）。
 // 实现里不出现任何族 id、状态行 id、词表族名或实体 kind：族条目所在的词表族取状态表 family 维度的声明。
 
+import { KernelError } from '../../kernel/errors.mjs';
 import { readPath } from '../../kernel/storage.mjs';
+import { ruleValue } from '../load/registry.mjs';
 import { statusView, statusFamilyOf } from '../status/status.mjs';
+import { bodyView } from './body.mjs';
+import { dimKeyOf } from './load.mjs';
 
 /** @typedef {import('../lifecycle/records.mjs').LifeEngine} LifeEngine */
 
-// 状态族条目的「终止类」字段名（卷二 §1.11 族条目字段 terminal）。
+// 状态族条目的「终止类」「失能类」字段名（卷二 §1.11 族条目字段 terminal、incapacitating）。
 const TERMINAL_FIELD = 'terminal';
+const INCAPACITATING_FIELD = 'incapacitating';
+// 「视为非清醒」字段（卷二 §1.11 suppressesAwake），清醒线与它比较的能力 dimKey（卷二 :371：awake = consciousness ≥ rules.capacity.awakeMin）。
+const SUPPRESSES_AWAKE_FIELD = 'suppressesAwake';
+const AWAKE_MIN = 'awakeMin';
+const CONSCIOUSNESS = 'consciousness';
+// 规则表 rules.capacity 的「有限」档阈值（卷二 §2.5 :528；键是能力的 dimKey）。
+const CAPACITY = 'capacity';
+const LIMITED = 'limited';
 
 /**
  * 已终止谓词（卷二 §2.5 :540）：有终止标记 → {ok:true, reason: 标记里的 cause}；
@@ -20,12 +32,51 @@ export function terminated(engine, state, subject) {
   const { P } = engine;
   const mark = readPath(state, P.terminated(subject));
   if (mark !== undefined) return Object.freeze({ ok: true, reason: String(Object(mark).cause) });
-  const families = Object(Object(engine.vocab).families);
-  const hit = statusView(engine, state, subject).find((s) => {
-    const entries = Object(Object(families[statusFamilyOf(engine, state, s.status).vocab]).entries);
-    return Object.hasOwn(entries, s.family) && Object(entries[s.family])[TERMINAL_FIELD] === true;
-  });
+  const hit = statusView(engine, state, subject).find((s) => familyFlag(engine, state, s, TERMINAL_FIELD));
   return Object.freeze(hit === undefined ? { ok: false, reason: null } : { ok: true, reason: hit.status });
+}
+
+/** 状态实例所属族条目的布尔字段是否为真。 @param {LifeEngine} engine @param {unknown} state @param {{status: string, family: string}} s @param {string} field @returns {boolean} */
+function familyFlag(engine, state, s, field) {
+  const families = Object(Object(engine.vocab).families);
+  const entries = Object(Object(families[statusFamilyOf(engine, state, s.status).vocab]).entries);
+  return Object.hasOwn(entries, s.family) && Object(entries[s.family])[field] === true;
+}
+
+/**
+ * 通用能力谓词 can（卷二 §2.5 :528、B14）：主体此刻做得了某能力要求的事吗，{ok, reason}。
+ * 已终止、或身上有 incapacitating 族的状态实例：不能（reason 是终止原因或那个状态实例）；否则读 bodyView 里该能力的值（能力条目 dimKey 指的那一项），
+ * 不低于 rules.capacity.limited[dimKey]（「有限」档阈值，卷二 §2.5）即做得了，否则不能（reason 为能力代号）。
+ * 能力值或阈值读不到即 E-DIM-UNKNOWN-READ，不拿缺省值顶替。不认任何状态、族或能力代号。
+ * @param {LifeEngine & Parameters<typeof dimKeyOf>[0]} engine @param {unknown} state @param {string} subject @param {string} capability
+ * @returns {Readonly<{ok: boolean, reason: string | null}>}
+ */
+export function can(engine, state, subject, capability) {
+  const gone = terminated(engine, state, subject);
+  if (gone.ok) return Object.freeze({ ok: false, reason: gone.reason });
+  const down = statusView(engine, state, subject).find((s) => familyFlag(engine, state, s, INCAPACITATING_FIELD));
+  if (down !== undefined) return Object.freeze({ ok: false, reason: down.status });
+  const key = dimKeyOf(engine, capability);
+  const fact = bodyView(engine, state, subject).dims[key];
+  const limit = Object(ruleValue(engine.docData, CAPACITY, LIMITED))[key];
+  if (fact === undefined || !fact.known || typeof limit !== 'number') throw new KernelError('E-DIM-UNKNOWN-READ', {}, `can ${subject} ${capability}: body value or rules.${CAPACITY}.${LIMITED}.${key} unknown`);
+  return Object.freeze(Number(fact.value) >= limit ? { ok: true, reason: null } : { ok: false, reason: capability });
+}
+
+/**
+ * 清醒谓词 awake（卷二 §2.5 :528、:371、B14）：未终止、身上没有 suppressesAwake 族的状态实例，且 consciousness 不低于 rules.capacity.awakeMin。
+ * 要动手的事先判它、再判 can（卷四 §7 Z1）。读不到即 E-DIM-UNKNOWN-READ。返回形状同 can。
+ * @param {LifeEngine & Parameters<typeof dimKeyOf>[0]} engine @param {unknown} state @param {string} subject
+ * @returns {Readonly<{ok: boolean, reason: string | null}>}
+ */
+export function awake(engine, state, subject) {
+  const gone = terminated(engine, state, subject);
+  if (gone.ok) return Object.freeze({ ok: false, reason: gone.reason });
+  const asleep = statusView(engine, state, subject).find((s) => familyFlag(engine, state, s, SUPPRESSES_AWAKE_FIELD));
+  if (asleep !== undefined) return Object.freeze({ ok: false, reason: asleep.status });
+  const fact = bodyView(engine, state, subject).dims[CONSCIOUSNESS];
+  if (fact === undefined || !fact.known) throw new KernelError('E-DIM-UNKNOWN-READ', {}, `awake ${subject}: ${CONSCIOUSNESS} unknown`);
+  return Object.freeze(Number(fact.value) >= Number(ruleValue(engine.docData, CAPACITY, AWAKE_MIN)) ? { ok: true, reason: null } : { ok: false, reason: CONSCIOUSNESS });
 }
 
 /** `dead` 与 `terminated` 是同一个函数的两个导出名（卷二 :540）。 */

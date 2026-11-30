@@ -1,6 +1,6 @@
 // 负重（卷四 §4.6 M-1～M-3；台账 X-13：全书唯一给出「负重 → 速度、体力系数」的地方，卷十七只调本文件入口、不另写负重式）。
 // loadOf(engine, state, carrierId) → {carriedKg, loadCapacityKg, ratio, speedFactor, staminaFactor}（各项 Fact）。
-// 步速 moveSpeedOf、典型速度 typicalSpeedOf（M-4、M-7）随其生产调用者（R1b 行程合成）建在本文件，同读 carry.speedCurve，不另算。
+// 步速 moveSpeedOf（M-4，调用者 rules/travel/trip.mjs#localTrip）建在本文件，与 loadOf 共用同一段负重计算（含 extraKg 额外负重），不另算；典型速度 typicalSpeedOf（M-7）随其生产调用者（R1b 行程合成）再建。
 // 曲线与键只读 rules.body.carry；能力值读 bodyView。
 // 规则层不认任何物种、步态、能力、物品、资源代号。纯读，不写状态，不进 saveDigest。
 import { KernelError } from '../../kernel/errors.mjs';
@@ -20,6 +20,11 @@ const CARRY = 'carry';
 const SPECIES_DIM = Object.freeze({ carryMult: 'carryMult' });
 const PERSON_DIM = Object.freeze({ species: 'species', attributes: 'attributes', loadCapacityKg: 'loadCapacityKg' });
 const MASS_DIM = 'massKg';
+// 卷四 §2.1 物种的步速基值与各步态系数维度（M-4）；步态词表族及其条目字段（卷四 :749 drivenBy）。
+const SPEED_BASE = 'speedBase';
+const GAITS_DIM = 'gaits';
+const GAIT_FAMILY = 'gait';
+const DRIVEN_BY = 'drivenBy';
 const CLASSES_DIM = 'classes';
 // 能力族条目字段（卷二 §3.6 dimKey）。
 const DIM_KEY = 'dimKey';
@@ -29,6 +34,7 @@ const UNKNOWN_READ = 'E-DIM-UNKNOWN-READ';
 const GAP = Object.freeze({
   itemMass: 'carried_mass', bodyMass: 'subject_mass', speciesDim: 'carry_mult', attribute: 'attribute', capability: 'capability',
   capacitySource: 'capacity_source', zeroCapacity: 'zero_capacity',
+  speedBase: 'speed_base', gaits: 'gaits', strideDriver: 'stride_driver', strideCapability: 'stride_capability',
 });
 
 /** 读数：known 假时 value 为 null、gaps 列缺口代号。 @template T @typedef {Readonly<{known: boolean, applicable: boolean, current: boolean, value: T | null, gaps: readonly string[]}>} Fact */
@@ -61,7 +67,7 @@ function tryRead(read, gap) {
 }
 
 /** 能力代号 → 身体能力的 dimKey（能力族条目字段；能力族名取身体图表头 parts.contributes 的键声明，卷四 §2.2）。 @param {LoadEngine} engine @param {string} cap */
-function dimKeyOf(engine, cap) {
+export function dimKeyOf(engine, cap) {
   const capFamily = Object(Object(Object(Object(headerOf(engine, planKindOf(engine), PARTS_DIM).of).fields).contributes).key).vocab;
   if (typeof capFamily !== 'string') throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${PARTS_DIM}.contributes: header must declare a vocab key`);
   return String(vocabRow(engine, capFamily, cap)[DIM_KEY]);
@@ -72,9 +78,10 @@ function dimKeyOf(engine, cap) {
  * 主会话 S2-R1a 定以账户为准、不过滤用途分区）各账户余额 × 该资源所对应物品行的 massKg。逐件物的实例批次（outfit 入账 1 件）也在账户里，持有边不再另算，不重复计数。
  * 资源行没有物品字段（outfit.resourceItemField）的是份额、债权一类非物（卷六 §2.1），不是物品，不计质量；物品质量读不到即缺口（不当 0）。
  * 搭载其上的个体（卷十七 aboardOf，R17-2.8）与牵引等效负重（towShareOf，R17-8.3）：搭载边、牵引边在现世界没有写者，这两项是真实的空，不是取 0 顶替；那两张卡建边时在此加项。
- * @param {LoadEngine} engine @param {object} state @param {string} carrierId @returns {Fact<number>}
+ * extraKg 是额外负重（回程带的水一类，还不在账上的重量，非负有限数），在已知总重上直接加；已有缺口时仍未知。
+ * @param {LoadEngine} engine @param {object} state @param {string} carrierId @param {number} extraKg @returns {Fact<number>}
  */
-function carriedKgOf(engine, state, carrierId) {
+function carriedKgOf(engine, state, carrierId, extraKg) {
   const itemField = String(outfitRule(engine).resourceItemField);
   const resourceFamily = 'resource';
   let total = fixedZero();
@@ -87,7 +94,7 @@ function carriedKgOf(engine, state, carrierId) {
     if (!m.known) { gaps.push(...m.gaps); continue; }
     total = fixedAdd(total, fixedMultiply(fixedUnits(a.balance), fixedUnits(Number(m.value))));
   }
-  return gaps.length > 0 ? unknown(gaps) : known(fixedToNumber(total));
+  return gaps.length > 0 ? unknown(gaps) : known(fixedToNumber(fixedAdd(total, fixedUnits(extraKg))));
 }
 
 /** 个体 = 表头声明 species 维度的实体（卷四 §2.3；物种行与物品不是）。 @param {LoadEngine} engine @param {object} state @param {string} id */
@@ -138,11 +145,14 @@ const heaviestEnd = (curve) => {
  * kernelApi loadOf（卷四 §4.6.2 :725、M-1～M-3）：{carriedKg, loadCapacityKg, ratio, speedFactor, staminaFactor}，各项 Fact。
  * ratio = carriedKg ÷ loadCapacityKg；speedFactor = lookup(carry.speedCurve, ratio)；staminaFactor = lookup(carry.staminaCurve, ratio)。
  * loadCapacityKg 为 0 时不做除法：ratio 未知（zero_capacity），两系数各取所在曲线最重一端（驮不动）。任一输入未知，依赖它的项同未知、缺口照传。
- * @param {LoadEngine} engine @param {object} state @param {string} carrierId
+ * opts.extraKg（缺省 0）是额外负重：加进 carriedKg，系数与比值照常按加后的总重算（moveSpeedOf 的回程用它）；须是非负有限数，否则 E-EFF-PARAM。
+ * @param {LoadEngine} engine @param {object} state @param {string} carrierId @param {{extraKg?: number}} [opts]
  */
-export function loadOf(engine, state, carrierId) {
+export function loadOf(engine, state, carrierId, opts = {}) {
+  const extraKg = opts.extraKg === undefined ? 0 : opts.extraKg;
+  if (typeof extraKg !== 'number' || !Number.isFinite(extraKg) || extraKg < 0) throw new KernelError('E-EFF-PARAM', {}, 'loadOf: extraKg must be a non-negative finite number');
   const carry = carryRule(engine);
-  const carriedKg = carriedKgOf(engine, state, carrierId);
+  const carriedKg = carriedKgOf(engine, state, carrierId, extraKg);
   const loadCapacityKg = loadCapacityOf(engine, state, carrierId, carry);
   const missing = gapsOf([carriedKg, loadCapacityKg]);
   /** @type {Fact<number>} */ let ratio;
@@ -161,4 +171,27 @@ export function loadOf(engine, state, carrierId) {
     staminaFactor = known(fixedToNumber(lookupCurve(carry.staminaCurve, r)));
   }
   return Object.freeze({ carriedKg, loadCapacityKg, ratio, speedFactor, staminaFactor });
+}
+
+/**
+ * kernelApi moveSpeedOf（卷四 §4.6.2、M-4）：个体 personId 以步态 gaitId 的当前速度（米/分钟），Fact<number>。
+ * moveSpeed = species.speedBase × species.gaits[g] × body[gait g 的 drivenBy 能力的 dimKey] × speedFactor；speedFactor 取 loadOf 的同一项（opts.extraKg 额外负重一并算进去，回程用）。
+ * species.gaits[g] 为 null 即不会这种步态：确知的 0（M-4）。任一读数未知即未知、缺口照传，不拿 1 或别的缺省值顶替。数不经修正管线（moveSpeed 派生维度未建，_unbuilt-derived 已登记）。
+ * @param {LoadEngine} engine @param {object} state @param {string} personId @param {string} gaitId @param {{extraKg?: number}} [opts] @returns {Fact<number>}
+ */
+export function moveSpeedOf(engine, state, personId, gaitId, opts = {}) {
+  const load = loadOf(engine, state, personId, opts);
+  const body = bodyOf(engine, state, personId);
+  const driver = vocabRow(engine, GAIT_FAMILY, gaitId)[DRIVEN_BY];
+  const base = tryRead(() => dim(engine, state, SPECIES_KIND, body.speciesId, SPEED_BASE).value, GAP.speedBase);
+  const gaits = tryRead(() => dim(engine, state, SPECIES_KIND, body.speciesId, GAITS_DIM).value, GAP.gaits);
+  const mult = gaits.known && Object.hasOwn(Object(gaits.value), gaitId) ? known(Object(gaits.value)[gaitId]) : unknown([GAP.gaits]);
+  if (mult.known && mult.value === null) return known(0);
+  if (typeof driver !== 'string') return unknown([GAP.strideDriver]);
+  const capFact = bodyView(engine, state, personId).dims[dimKeyOf(engine, driver)];
+  const cap = capFact !== undefined && capFact.known ? known(Number(capFact.value)) : unknown([GAP.strideCapability]);
+  const missing = gapsOf([base, mult, cap, load.speedFactor]);
+  if (missing.length > 0) return unknown(missing);
+  const product = [fixedUnits(Number(base.value)), fixedUnits(Number(mult.value)), fixedUnits(Number(cap.value)), fixedUnits(Number(load.speedFactor.value))].reduce((acc, x) => fixedMultiply(acc, x), fixedScale());
+  return known(fixedToNumber(product));
 }

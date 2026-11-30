@@ -1,8 +1,13 @@
 {
  "rxNamespaces": [
-  {"ns": "place.lodgeable", "type": "boolean", "args": 0, "setFields": [], "entry": "被筛的地点候选可否作开局落脚处：有建筑足迹（挂 rules.gen.roleFacility 所指组件类）、某个祖先是已开放地点（genOpen），且 accessClass 读得到时所指 access 条目 needsGrant 不为真（rules/act/catalog.mjs 读数；对象筛选 tf_lodge_place 读它）", "shape": "boolean", "volume": "卷五 §4.1 规则 2、11（建筑足迹）、§4.13 :1171（accessClass、needsGrant）；卷十 R10-12.7（开放范围）；卷十七 §3.3 :298（给地点落位）；S2-P 主会话 Q1 甲"},
+  {"ns": "place.lodgeable", "type": "boolean", "args": 0, "setFields": [], "entry": "被筛的地点候选可否作开局落脚处：有建筑足迹（挂 rules.gen.roleFacility 所指组件类）、某个祖先是已开放地点（genOpen），形制有顶（place 表 form 所指词表条目 roofed 为真，露天形制不算），且 accessClass 读得到时所指 access 条目 needsGrant 不为真（rules/act/catalog.mjs 读数；对象筛选 tf_lodge_place 读它）", "shape": "boolean", "volume": "卷五 §4.1 规则 2、11（建筑足迹）、§4.13 :1171（accessClass、needsGrant）；卷十 R10-12.7（开放范围）；卷十七 §3.3 :298（给地点落位）；S2-P 主会话 Q1 甲"},
   {"ns": "place.sameGovernor", "type": "boolean", "args": 1, "setFields": [], "entry": "被筛的地点候选与本意图 <槽位> 槽所选地点是否同属一个统治组织（两端 rules/polity/govern.mjs#governorOf 的 org 相同；任一端无主为假）。读数依赖该槽已选值：菜单投影时槽位未选，缺读数不算不过，resolve 带已选槽再判（rules/act/catalog.mjs nsReadsFor、passes）", "shape": "<槽位>", "volume": "S2-TP1 主会话 C 问1 乙、问2 丑；卷八 :1708 勘误 1123k32、卷十 :499（子站点按坐标改挂后，属于某村由卷八辖区定，不看包含树）"}
+  ,{"ns": "stock.takeable", "type": "boolean", "args": 0, "setFields": [], "entry": "被筛的材料候选可否作取用水源：某条资源条目的 material 字段指向它，且该资源去处含 rules.economyLedger.stockTake.sink（rules/economy/ledger.mjs#takeableMaterials，从资源条目推出；对象筛选 tf_takeable_stock 读它；动作 act_take_stock 的存量对象槽只列这些）", "shape": "boolean", "volume": "卷五 §4.8.2（存量对象）；ALIVE-1 PR-A，主会话定读数"}
+  ,{"ns": "act.maxMinutes", "type": "number", "args": 0, "setFields": [], "entry": "本次动作所属动作类一次推进的上限分钟数（rules.act.advanceMaxMinutes 里该类的值；rules/act/catalog.mjs 读数；效果族 eff_take_stock 把它作为 take 的总时间上限 maxMinutes）", "shape": "minute", "volume": "卷九 §2.5 :324；ALIVE-1 PR-A，李白 11-30 裁定总时间（投入加往返）不得超过上限，主会话定读数"}
  ],
+ "systems": {
+  "take": {"primitiveWriter": {"ops": ["take"], "handler": "rules/place/resource-field.mjs#takeWriter"}}
+ },
  "kernelApi": {
   "exports": [
    {"export": "rules/place/zone.mjs#zoneAt", "callers": ["rules"], "acceptsState": true},

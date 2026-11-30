@@ -24,7 +24,7 @@ export function resolveIntent(engine, state, intent) {
     if (actor !== null && typeof actor !== 'string') throw new KernelError('E-ACT-SLOT', {}, 'actor must be an id or null');
     const { values, tables } = shapeOf(engine, state, row.id, intent, actor);
     if (!whenHolds(engine, state, row.id, { actor, slots: values }, true)) throw new KernelError('E-ACT-PRECONDITION', {}, `${row.id}: whenRX does not hold`);
-    const ctx = { actor, target: actor, slot: values, slotTable: tables };
+    const ctx = { act: row.id, actor, target: actor, slot: values, slotTable: tables };
     const prims = row.calls.flatMap((call) => effects(engine, state, call.family, ctx).map((out) => ({ op: out.op, ...out.params })));
     // 意图本身已作输入条目记进日志（transaction.mjs#submitIntent），提案只带原语。
     return { ok: true, proposal: { effects: prims } };

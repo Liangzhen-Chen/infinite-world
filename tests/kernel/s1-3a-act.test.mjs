@@ -93,21 +93,57 @@ function placeAncestors(raw, id) {
   for (let p = rows[id].parent; p; p = rows[p].parent) out.push(p);
   return out;
 }
-/** 开局落脚处（S2-P 主会话 Q1 甲）：挂 rules.gen.roleFacility 所指组件类、某祖先开放，且 accessClass（实体行或 generated 节，卷二 :169）所指 access 条目 needsGrant 不为真。 */
+/** 开局落脚处（S2-P 主会话 Q1 甲）：挂 rules.gen.roleFacility 所指组件类、某祖先开放，且 accessClass（实体行或 generated 节，卷二 :169）所指 access 条目 needsGrant 不为真；形制（form 维度所指词表条目）roofed 为真（亮圳 2026-11-30 12:06、14:33 批）。 */
 function lodgePlaces(raw) {
   const doc = raw.dimensionDocs.find((d) => d.kind === 'place');
   const role = raw.tableDocs.gen.rows.find((r) => r.key === 'roleFacility').value;
   const access = raw.vocabDoc.families[doc.dimensions.accessClass.vocab].entries;
+  const forms = raw.vocabDoc.families[doc.dimensions.form.vocab].entries;
   const open = openPlaces(raw);
   return Object.keys(doc.rows).filter((id) => {
     const row = { ...doc.rows[id], ...((doc.generated || {})[id] || {}) };
-    return (row.classes || []).includes(role) && placeAncestors(raw, id).some((p) => open.includes(p))
+    return (row.classes || []).includes(role) && placeAncestors(raw, id).some((p) => open.includes(p)) && forms[row.form].roofed === true
       && !(row.accessClass !== undefined && access[row.accessClass].needsGrant === true);
   }).sort();
 }
 /** 筛选 whenRX → 期望候选（各按卷文判据从数据推出）；S2-P 起同一张表可有两个槽（place、lodge），期望按槽的筛选取，不按表名取。 */
 const candidatesByRX = (raw) => ({ genOpen: openPlaces(raw), 'species.playable': playableSpecies(raw), 'origin.open': openTemplates(raw), 'place.lodgeable && place.sameGovernor.place': lodgePlaces(raw) });
 // S2-TP1（主会话授权）：tf_lodge_place 的 whenRX 加了依赖 place 槽的 place.sameGovernor.place；菜单投影时 place 槽未选，依赖槽的读数不筛，期望仍是全部可落脚处。
+/** 取用点：place 行（含 generated 节）写了 accessStock（ALIVE-1 PR-A）。 */
+const accessPlaces = (raw) => { const doc = raw.dimensionDocs.find((d) => d.kind === 'place'); return Object.keys(doc.rows).filter((id) => ({ ...doc.rows[id], ...((doc.generated || {})[id] || {}) }).accessStock !== undefined).sort(); };
+/** 能取用的材料：某资源条目的 material 指向它，且该资源行的去处含取用去处 rules.economyLedger.stockTake.sink。 */
+function takeableMaterials(raw) {
+  const { sink } = raw.tableDocs.economyLedger.rows.find((r) => r.key === 'stockTake').value;
+  const entries = raw.vocabDoc.families.resource.entries;
+  return [...new Set(raw.tableDocs.economyResources.rows.filter((r) => entries[r.key]?.material && (r.value.sinks || []).includes(sink)).map((r) => entries[r.key].material))].sort();
+}
+/** 一个化身在场时各 whenRX 的真假（动作行的可用条件只有这两种；出现别的即报错，须先按数据补推法）。 */
+const WHEN_WITH_AVATAR = Object.freeze({ 'actor.isAvatar': true, 'player.avatarCount == 0': false });
+/**
+ * 化身菜单的期望（亮圳 2026-11-30 16:05 批：照动作数据表独立推算，逐项核对动作与顺序；不调用被测的菜单函数）：
+ * whenRX 成立、必填 code 槽都有候选的动作行，按菜单组序、组内序、代号排；每行带各 code 槽的候选。
+ */
+function avatarMenu(raw) {
+  const rows = Object.assign({}, ...raw.actionDocs);
+  const groups = raw.vocabDoc.families.menu_group.entries;
+  const byRX = { ...candidatesByRX(raw), 'known(accessStock)': accessPlaces(raw), 'stock.takeable': takeableMaterials(raw) };
+  const candidates = (slot) => {
+    const all = slot.vocab ? Object.keys(raw.vocabDoc.families[slot.vocab].entries) : Object.keys(raw.dimensionDocs.find((d) => d.kind === slot.tableRow).rows);
+    return (slot.filter || []).reduce((left, f) => {
+      const rx = raw.vocabDoc.families.target_filter.entries[f].whenRX;
+      assert.ok(Object.hasOwn(byRX, rx), `测试没有推法的筛选：${rx}`);
+      return left.filter((id) => byRX[rx].includes(id));
+    }, all.sort());
+  };
+  return Object.keys(rows).filter((id) => {
+    assert.ok(Object.hasOwn(WHEN_WITH_AVATAR, rows[id].whenRX), `测试没有推法的可用条件：${rows[id].whenRX}`);
+    return WHEN_WITH_AVATAR[rows[id].whenRX];
+  }).map((act) => ({ act, slots: Object.fromEntries(Object.entries(rows[act].slots).filter(([, s]) => s.kind === 'code').map(([n, s]) => [n, candidates(s)])) }))
+    .filter(({ act, slots }) => Object.entries(slots).every(([n, c]) => !rows[act].slots[n].required || c.length > 0))
+    .sort((a, b) => groups[rows[a.act].menu.group].order - groups[rows[b.act].menu.group].order || rows[a.act].menu.order - rows[b.act].menu.order || (a.act < b.act ? -1 : 1));
+}
+/** 菜单投影里用来逐项比的部分：动作、次序、各 code 槽候选。 */
+const menuShape = (affordances) => affordances.map((a) => ({ act: a.act, slots: Object.fromEntries(Object.entries(a.slots).map(([n, c]) => [n, [...c]])) }));
 /** 选来历时 lodge 取 0 号候选后菜单的 here（S2-P 主会话 Q12 甲）：{place, chain: [place, …祖先]}。 */
 const hereAtLodge0 = (raw) => ({ place: lodgePlaces(raw)[0], chain: [lodgePlaces(raw)[0], ...placeAncestors(raw, lodgePlaces(raw)[0])] });
 
@@ -171,7 +207,7 @@ test('3 等待：化身菜单给数值范围（上限取 rules.act.advanceMaxMin
   assert.equal(g.act({ act: spawn, slots: { species: 0, origin: 0, place: 0, lodge: 0 } }).ok, true);
   const avatar = Object.keys(g.state.created)[0];
   const m = g.menu(avatar);
-  assert.deepEqual(m.affordances.map((a) => a.act), [pass]);
+  assert.deepEqual(menuShape(m.affordances), avatarMenu(raw));
   // S2-P（Q12 甲）：here 单独断言；visible = 化身、开放地点、here 链（去重，按此次序）。
   // S2-TP1（主会话授权）：here 在所属聚落有法阵时另带 circle（对错归本卡单测与验收题）；本条只比 place、chain，且 here 的键只许 place、chain、circle。
   assert.deepEqual({ place: m.here.place, chain: m.here.chain }, hereAtLodge0(raw));
@@ -179,7 +215,7 @@ test('3 等待：化身菜单给数值范围（上限取 rules.act.advanceMaxMin
   assert.deepEqual([...m.visible], [...new Set([avatar, ...openPlaces(raw), ...hereAtLodge0(raw).chain])]);
   const slotName = Object.keys(rows[pass].slots)[0];
   const max = raw.tableDocs.act.rows.find((r) => r.key === 'advanceMaxMinutes').value[rows[pass].class];
-  assert.deepEqual({ ...m.affordances[0].numbers[slotName] }, { min: rows[pass].slots[slotName].min, max, unit: rows[pass].slots[slotName].unit });
+  assert.deepEqual({ ...m.affordances.find((a) => a.act === pass).numbers[slotName] }, { min: rows[pass].slots[slotName].min, max, unit: rows[pass].slots[slotName].unit });
   const t0 = clockMinute(g.engine, g.state);
   const ok = g.act({ act: pass, actor: avatar, numbers: { [slotName]: 30 } });
   assert.equal(ok.ok, true, JSON.stringify(ok));
@@ -256,8 +292,9 @@ test('6 动作表加一行（复制等待行改代号与上限）：不改任何
   assert.equal(g.act({ act: spawn, slots: { species: 0, origin: 0, place: 0, lodge: 0 } }).ok, true);
   const avatar = Object.keys(g.state.created)[0];
   const aff = g.menu(avatar).affordances;
-  assert.deepEqual(aff.map((a) => a.act), [pass, added]);
-  assert.equal(aff[1].numbers[slotName].max, 7);
+  assert.ok(avatarMenu(r).some((a) => a.act === added), '前提：期望里有新加的动作');
+  assert.deepEqual(menuShape(aff), avatarMenu(r));
+  assert.equal(aff.find((a) => a.act === added).numbers[slotName].max, 7);
   assert.equal(g.act({ act: added, actor: avatar, numbers: { [slotName]: 7 } }).advancedMinutes, 7);
   assert.equal(g.act({ act: added, actor: avatar, numbers: { [slotName]: 8 } }).code, 'E-ACT-SLOT');
 });
@@ -339,7 +376,7 @@ test('10 不带 actor 的意图（S1-3b wire 形状）：选来历后再等待�
   assert.equal(g.act({ act: spawn, slots: { species: 0, origin: 0, place: 0, lodge: 0 } }).ok, true);
   const avatar = Object.keys(g.state.created)[0];
   const m = g.menu(null);
-  assert.deepEqual(m.affordances.map((a) => a.act), [pass]);
+  assert.deepEqual(menuShape(m.affordances), avatarMenu(raw));
   // S2-P（Q12 甲）：here 单独断言；visible = 化身、开放地点、here 链（去重，按此次序）。
   // S2-TP1（主会话授权）：here 在所属聚落有法阵时另带 circle（对错归本卡单测与验收题）；本条只比 place、chain，且 here 的键只许 place、chain、circle。
   assert.deepEqual({ place: m.here.place, chain: m.here.chain }, hereAtLodge0(raw));

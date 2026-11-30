@@ -5359,6 +5359,25 @@
    "basis": "物品→资源种类的指向（resource 条目 item 字段）已由李白 11-19 20:3x ⑤ 认可。卷六 :112–:122 没给物品行各栏的值：sources、sinks 取 §4.22.1 对物品适用的通用通道，unit 取新登记的 piece（不用 count：物品行上 count 另有别义，免被 S6-14 计成资源数量），均为设计值待调（李白 11-19 21:0x ⑤、22:0x ⑥ 认可；出处已由卷六 §4.1 勘误 1119k19 登记）；countsAsWealth 真照卷六 :1342（wealth 分项含 goods）；transferable tr_free、onTerminate successor、salvageFraction 0（successor 时不读，同建筑份额行）、unitOfAccount 假、issuerBacked 假：卷六无规定，设计值待调（李白 11-19 21:0x ⑤、22:0x ⑥）"
   },
   {
+   "key": "res_mat_water",
+   "value": {
+    "counterpartRX": null,
+    "countsAsWealth": false,
+    "family": "resfam_stock",
+    "issuerBacked": false,
+    "onTerminate": "successor",
+    "salvageFraction": 0,
+    "sinks": ["sink_take"],
+    "sources": ["src_genesis"],
+    "transferable": "tr_free",
+    "unit": "stock_m3",
+    "unitOfAccount": false
+   },
+   "source": "ALIVE-1 PR-A 接口稿 §1（李白依亮圳 2026-11-30 11:05 授权批复：水源资源条目，resfam_stock 族，单位立方米，整数）；卷五 §4.7 规则 1（存量单元开账）；卷六 §4.22 规则 3（开局 src_genesis 只在第 0 日）",
+   "grade": "designed",
+   "basis": "design_spec。sources 只开局入账（src_genesis，开局装满，李白依亮圳 2026-11-30 11:05 授权批复 Q2：初始余额 = capacityM3）；sinks 只取用去处 sink_take（补给未做，水只会越取越少）。countsAsWealth 假：地下水与河水不是任何人名下的财富，设计值；transferable tr_free、onTerminate successor、salvageFraction 0 只为过表头必填，水源持有人是地点，不会被终止、也不转让。entry 的 material 字段指它装的液体材料，开户时由水体行 liquid 反查"
+  },
+  {
    "key": "res_mason_chisel",
    "value": {
     "counterpartRX": null,
@@ -8769,7 +8788,7 @@
     "onTerminate": "successor",
     "salvageFraction": 0,
     "sinks": ["sink_boundary", "sink_consume", "sink_decay", "sink_depart", "sink_loss", "sink_seized", "sink_transform"],
-    "sources": ["src_boundary", "src_genesis", "src_transform"],
+    "sources": ["src_boundary", "src_genesis", "src_take", "src_transform"],
     "transferable": "tr_free",
     "unit": "piece",
     "unitOfAccount": false

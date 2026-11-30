@@ -115,7 +115,8 @@ test('零 mock 端到端烟测：宿主路由 6 步闭环（存读档经 menu �
     const instanced = rowOf('items', 'instancedComponents');
     const itemRows = dd.dimensionDocs.find((d) => d.kind === 'item').rows;
     const isInst = (id) => (itemRows[id].classes ?? []).some((c) => instanced.includes(c));
-    const items = ent[outfit.itemsField];
+    // 期望 = 出身清单 + rules.social.outfit.baseKit 所指通用器具（亮圳 2026-11-30 16:05 批；从导出包 doc_data 推）。
+    const items = [...ent[outfit.itemsField], ...dd.vocabDoc.families.starter_kit.entries[outfit.baseKit].items];
     const instLots = Object.values(st.accounts[avatar]).flatMap((byRes) => Object.values(byRes).flatMap((byKey) => Object.keys(byKey))).filter((k) => k.startsWith(lotPrefix));
     assert.equal(instLots.length, items.filter((x) => isInst(x.item)).reduce((s, x) => s + x.n, 0), '逐件起始物件数应等于化身名下实例批次账户数');
     assert.deepEqual(edges.filter((e) => e.kind !== seatKind).map((e) => e.subject).sort(), instLots.map((k) => k.slice(lotPrefix.length)).sort(), '每件实例应恰有一条放置边');

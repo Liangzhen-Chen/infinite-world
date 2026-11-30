@@ -41,6 +41,15 @@ function checkedFacing(engine, f, what) {
 }
 
 /**
+ * 个体按地点落位的默认种子键（卷十七 :298 五段：世界种子、travel、个体 id、事务时刻、抽取点）。placeSubject 落格用它（时刻缺省为当前事务时刻）。
+ * rules/travel/trip.mjs#localTrip 给没有建筑足迹的固定地点取代表格也用这一处：个体段传地点 id、时刻传 0，同一地点的代表格不随人和时刻变（李白 11-30 裁定）。
+ * @param {PositionEngine} engine @param {object} state @param {string} subjectId @param {number} [minute] @returns {string}
+ */
+export function landSeedKey(engine, state, subjectId, minute = clockMinute(engine, state)) {
+  return seedKeyHex('travel', 'pos_land', engine, Number(readPath(state, engine.P.genesis_worldSeed())), subjectId, minute);
+}
+
+/**
  * 目标格（卷十七 :297–:300）：给位置即它（泡外原样写、coarse 置真，:302）；给地点即 landCell 落代表格，种子键五段（世界种子、travel、个体 id、事务时刻、抽取点），
  * 调用方随地点给了 seedKey 的照用；{settle} 只在现场泡内做，未建。
  * @returns {Pos}
@@ -52,8 +61,7 @@ function targetCell(engine, state, subjectId, kind, target) {
     return { w: p.w, x: p.x, y: p.y, z: p.z, coarse: true };
   }
   if (Object.hasOwn(t, TARGET.place)) {
-    const seedKey = Object.hasOwn(t, TARGET.seedKey) ? t[TARGET.seedKey]
-      : seedKeyHex('travel', 'pos_land', engine, Number(readPath(state, engine.P.genesis_worldSeed())), subjectId, clockMinute(engine, state));
+    const seedKey = Object.hasOwn(t, TARGET.seedKey) ? t[TARGET.seedKey] : landSeedKey(engine, state, subjectId);
     return landCell(engine, state, { place: String(t[TARGET.place]), kind, seedKey, coarse: true });
   }
   if (Object.hasOwn(t, TARGET.settle)) throw new KernelError('E-ACT-WRITER-NOT-READY', {}, `placeSubject ${subjectId} settle: not built yet, wait for ${UNBUILT_SETTLE}`);
