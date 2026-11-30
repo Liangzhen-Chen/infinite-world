@@ -53,3 +53,22 @@
 - **[2026-11-29 19:28 UTC] 完成《Game Engine Architecture (2009 1st Edition)》**：全部 26/26 单元逐页精读落盘 → docs/gemini/books/Game-Engine-Architecture.md。u00–u17 由 Gemini 在周额度用尽前写成；u18–u25 由 DeepSeek 续写（Gemini 周额度用完）。
 - **[2026-11-29 19:28 UTC] 完成《Software Engineering at Google》**：全部 16/16 单元逐页精读落盘 → docs/gemini/books/Software-Engineering-at-Google.md。u00–u13 由 Gemini 写成；u14–u15 由 DeepSeek 续写（Gemini 周额度用完）。
 - **[2026-11-29 late Europe/London] 跨书总报告**：docs/gemini/books/00-总结与本项目借鉴.md 由 Claude Fable 5.2 官方 API 撰写（非会员会话），待 Gemini 下周四复核。
+
+---
+
+## 四、13 本精读笔记全书压缩进度日志（digests-full/）
+
+- **[2026-11-29 21:43 Europe/London] 《A Philosophy of Software Design (2018 第1版)》** → `docs/gemini/books/digests-full/A-Philosophy-of-Software-Design.md`（15.7 KB）｜分块：是（共 2 块，覆盖 L1–2639 全文合并）
+- **[2026-11-29 21:46 Europe/London] 《Beyond Vibe Coding (Osmani, 2025)》** → `docs/gemini/books/digests-full/Beyond-Vibe-Coding.md`（16 KB）｜分块：是（共 2 块，覆盖 L1–2553 全文合并）
+- **[2026-11-29 22:16 Europe/London] 《Claude Code Best Practices & Architecture Docs (Anthropic 2026)》** → `docs/gemini/books/digests-full/Claude-Code-Best-Practices.md`（17.8 KB）｜分块：否（全本直读 L1–1220）
+- **[2026-11-29 23:13 Europe/London] 《Designing Games: A Guide to Engineering Experiences (Tynan Sylvester, 2013)》** → `docs/gemini/books/digests-full/Designing-Games.md`（21.2 KB）｜分块：是（共 3 块，覆盖 L1–3030 全文合并）
+- **[2026-11-29 23:34 Europe/London] 《Domain-Driven Design: Tackling Complexity in the Heart of Software (Eric Evans, 2003)》** → `docs/gemini/books/digests-full/Domain-Driven-Design.md`（22.2 KB）｜分块：是（共 3 块，覆盖 L1–3191 全文合并）
+- **[2026-11-29 23:39 Europe/London] 《Game Engine Architecture (1st ed., Jason Gregory, 2009)》** → `docs/gemini/books/digests-full/Game-Engine-Architecture.md`（21.8 KB）｜分块：是（共 6 块，覆盖 L1–6526 全文合并）
+- **[2026-11-29 23:42 Europe/London] 《Procedural Generation in Game Design (Tanya X. Short & Tarn Adams, Eds., 2017)》** → `docs/gemini/books/digests-full/Procedural-Generation-in-Game-Design.md`（24.1 KB）｜分块：是（共 4 块，覆盖 L1–4032 全文合并）
+- **[2026-11-29 23:47 Europe/London] 《Software Engineering at Google (Titus Winters, Tom Manshreck & Hyrum Wright, Eds., 2020)》** → `docs/gemini/books/digests-full/Software-Engineering-at-Google.md`（21.2 KB）｜分块：是（共 4 块，覆盖 L1–4476 全文合并）
+- **[2026-11-29 23:51 Europe/London] 《Spec-Driven Development: From Specs to Code with AI Agents (Simon Martinelli, 2026)》** → `docs/gemini/books/digests-full/Spec-Driven-Development.md`（20.1 KB）｜分块：否（全本直读 L1–1421）
+- **[2026-11-29 23:52 Europe/London] 《The Design of Design: Essays from a Computer Scientist (Frederick P. Brooks, Jr., 2010)》** → `docs/gemini/books/digests-full/The-Design-of-Design.md`（19 KB）｜分块：否（全本直读 L1–661；已如实交代试读样章残缺范围）
+- **[2026-11-29 23:54 Europe/London] 《The Mythical Man-Month: Essays on Software Engineering (Frederick P. Brooks, Jr., 1975 1st Ed.)》** → `docs/gemini/books/digests-full/The-Mythical-Man-Month.md`（19.5 KB）｜分块：是（共 2 块，覆盖 L1–1789 全文合并）
+- **[2026-11-29 23:56 Europe/London] 《The Pragmatic Programmer: Your Journey to Mastery (David Thomas & Andrew Hunt, 20th Anniversary 2nd Ed., 2019)》** → `docs/gemini/books/digests-full/The-Pragmatic-Programmer.md`（21.3 KB）｜分块：是（共 2 块，覆盖 L1–1696 全文合并）
+- **[2026-11-29 23:59 Europe/London] 《Vibe Coding: Building Production-Grade Software With GenAI, Chat, Agents, and Beyond (Gene Kim & Steve Yegge, IT Revolution, 2025)》** → `docs/gemini/books/digests-full/Vibe-Coding.md`（20.7 KB）｜分块：是（共 4 块，覆盖 L1–3611 全文合并）
+- **[2026-11-30 00:16 Europe/London] 第二阶段总报告重写完成（Planner = Gemini 4 Neon High）** → `docs/gemini/books/00-总结与本项目借鉴.md`（基于全部 13 份 `digests-full/` 压缩稿、`git-evidence.md`、`libai-msg-gemini-books-full.txt`、`libai-msg-gemini-why.txt` 与 `se-books-plan.md` 完整重写，含 8 项「产品拍板」与可直接落地的纯技术重构路线）
