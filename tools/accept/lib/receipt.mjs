@@ -1,4 +1,4 @@
-// 派卡收据格式（L-06 ⑥；门禁封口卡 A）：字段表与校验只此一处。dispatch.mjs 写收据时用 buildReceipt，卡档案门禁核 state.json 凭证时用 checkReceipt。
+// 派卡收据格式（L-06 ⑥；门禁封口卡 A）：字段表与校验只此一处。
 // totalCostUsd 允许 null（claude -p 输出取不到钱时），headBefore/headAfter 允许 null（取不到 HEAD 时），其余须非空。
 
 export const RECEIPT_FIELDS = ['role', 'model', 'family', 'endpoint', 'startedAt', 'endedAt', 'exitCode', 'totalCostUsd', 'promptSha256', 'headBefore', 'headAfter'];

@@ -1,4 +1,4 @@
-// 三方模型族判据（唯一一处；SLIM-1B-A 从已删的 card-archive.mjs 原样搬出）：dispatch 派前核 --role 族用。
+// 三方模型族判据（唯一一处；SLIM-1B-A 从已删的 card-archive.mjs 原样搬出）。
 // 角色、小节、字段名一律从 tools/accept/card-rules.md 的键值行读，本文件不另抄一份。
 
 export const CARD_RULES_DOC = 'tools/accept/card-rules.md';

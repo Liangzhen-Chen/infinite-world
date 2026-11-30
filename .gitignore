@@ -27,7 +27,7 @@ tools/cloud/tc_review*
 tools/cloud/tc_admin*
 tools/cloud/*.pub
 tools/cloud/known_hosts
-# notify 的本机配置与队列（只入库无密钥模板与脚本）
+# 已删的 tools/notify/ 在各机器可能残留含 token 的本机配置与队列：继续忽略，防误提交
 tools/notify/config.local.json
 tools/notify/outbox/
 tools/notify/sent/

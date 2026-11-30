@@ -26,7 +26,7 @@
   - [x] L-19 master 分支保护：历史已改写抹 IP/邮箱（亮圳 13:58 授权，备份 pre-scrub-1125.bundle），亮圳 15:22 拍板公开；仓库已公开，保护已开（必过检查 main、strict、要求 PR、enforce_admins、禁强推禁删）。此后合入一律走 PR。
   - [x] 门禁补齐卡（每日审核 A3）：PR #8 合入 f5a06ac26——派前核 needs 闭包（卷二:764 行键）与三方模型族、派卡收据、合并提交要查、state.json 校验、CI 逐提交档案检查、CLAUDE.md 一致性测试。
   - [x] L-09 检测器加固 + L-08 扩项：PR #10 合入 72074c6cd。现仓既有命中登只降不升基线待清：c_module_state 4（kernel named-structs/rx 顶层 Map、validate/types 两处 idIndex.get）、c_big_md 3（三份 >500KB 设计卷）。
-  - [~] 余项：L-07 删九项自查表（亮圳 11-25 20:01 拍板，PR #19 合入中；派活卡头规矩压到 ≤50 行另议）；L-03（李白在 Orca 界面处理）；tools/cloud 长测（李白裁定等 S1-2 后）；notify.py 停用（李白裁定 K1125-NONOTIFY，找李白写在会话回复或 orchestration）；c_module_state 4 处并入 S1-1 验收；c_big_md 已豁免（PR #13）；断链行号与 docLimits 已修（PR #12）；CI 里 tsc 跑两遍保持（见 L-05 规格）；state.json 强制落盘接进档案门禁（K1125-HANDOVER，另卡）。结果（S2-GOV2 核）：L-07 见 2dcbf3e0d 与 4d56bfab4，c_module_state 4→0 见 S1-1a 行，state.json 强制见门禁封口 A 行；L-03 与 tools/cloud 长测仍未完成（S1-3b 行记云机长测未跑）。
+  - [~] 余项：L-07 删九项自查表（亮圳 11-25 20:01 拍板，PR #19 合入中；派活卡头规矩压到 ≤50 行另议）；L-03（李白在 Orca 界面处理）；tools/cloud 长测（李白裁定等 S1-2 后）；tools/notify/ 已删（B1），联络统一用 bot:李白；c_module_state 4 处并入 S1-1 验收；c_big_md 已豁免（PR #13）；断链行号与 docLimits 已修（PR #12）；CI 里 tsc 跑两遍保持（见 L-05 规格）；state.json 强制落盘接进档案门禁（K1125-HANDOVER，另卡）。结果（S2-GOV2 核）：L-07 见 2dcbf3e0d 与 4d56bfab4，c_module_state 4→0 见 S1-1a 行，state.json 强制见门禁封口 A 行；L-03 与 tools/cloud 长测仍未完成（S1-3b 行记云机长测未跑）。
   - 写审分工：靠实时额度派活，照 CLAUDE.md 第 3 节（亮圳 11-25 18:19，PR #15 合入 1cbad9a12）；合入一律走 PR（master 已保护）。
   - 主会话总台邮箱：Orca 持久 run `run_ff745853fb21`（11-25 21:0x 建）。接班会话启动后先 `orca orchestration run-use --id run_ff745853fb21 --json` 接管，子会话回报发 `--to run:run_ff745853fb21`（CLAUDE.md 第 1 节换班条）。
   - S1-1 拆三张串行卡（主会话 11-25，Sonnet API 勘察 $0.22 + Opus API 接口草案 $0.41；旧内核约 4100 行，超单卡 150–800 行）：
@@ -121,7 +121,7 @@
   - A1 不阻合：onPlaced→sitesOf 每次落位遍历全世界聚落组织（宜按单元分组并对已物化单元早退）；6 名住处非建筑居民无 pos 待 G4b；门②无生产调用者；转换器丢未成年标记——亲密类卡须从 birthMinute 派生年龄（红线）；出题幂等两条未真正再请求物化、扩展条只比 props、layers 7b 不核码与 2b 恒真；选来历一笔 3.0→4.4 s；P-A1-1 九省其余人口（S2-A0p）待亮圳答。
 - [x] S2-K1a 技能表、读数链与依赖图（K1 拆出）：rules/skill/{skill,prereq,table}.mjs，skillValue 唯一读法（卷十四:740 六步：生锈、同类折算、前置封顶、身体折算），seedSkills 只在 instantiatePerson 内（卷十四:502），开局按出身 startingSkills 建档（亮圳 11-28 13:15：先填白石镇本地 3 来历，取 culture_river 三条各 60），菜单 self.skills 与只读 views.skillValueOf；rules/body/work.mjs 卷四 C-7。技能记录去留 rcls_skill_record {hold, keep}。Sonnet 写、Haiku 出题、Opus 审第一轮可合，云上全量 46161351298 绿。
   - K1a 不阻合：技能行缺 attrWeights 等 always 列，K1b 卡文须补（审卡判卷文 :144 必填属分卡未建）；qualifies、skillView 无生产读者未导出随 K1b；seedSkills 空 seed 再调不报错；bodyFloor 验收无用例；forge 文化来历不在开局候选待查；bodyFloor 0.25、capabilityWeights、sband 下界暂定；出题合并为线性单父。
-- 派卡须知：见 CLAUDE.md 第四节（一张卡怎么走）。
+- 派活须知：见 CLAUDE.md 第 3 节。
 - [x] S2-GOV 规矩一致性清理（非玩法卡）：卡头规矩压到 45 行、第五节原样迁 tools/accept/card-rules.md（readRulesAt 先新后旧、远端优先）；合并提交不免查；产品原则三.6 改指针句；裁定表删 2 加 6；PLAN 拆行；快照 git 派生已合卡（生成含 HEAD、--check 取父提交）；isolated-repo 进程被杀后残留清理。Sonnet 写、Haiku 出题、Opus 审必须改 1（反思不属实）→ API 第二轮可合 → 测试一次性对比钉到 e5cb05269 → API 第三轮可合（两轮共 1.22 美元）。
 - [x] S1-3d 开局选种族（亮圳 11-27 01:16「玩家自己挑种族」）：选来历菜单加步 0 种族槽，候选为挂 rules.chargen.playableClass（comp_playable）的物种行，槽值写 create.facts.species；删来历行 species 列与 origin.ready，54 条来历全开；旧验收 9 文件前提改写。Sonnet 写一轮、Haiku 出题、Opus 审第一轮可合（旧验收逐条核只改前提）。不阻合：person.mjs:54 注释残留 origin.ready、origin-avatar 第 1 条标题过期。PR 头 feat/s1-3d。
 
@@ -137,6 +137,11 @@
 - 亮圳 11-29 02:06 世界设定：长生力量挂卷十五一条律作物种/个体轴存量（不写专项规则，李白 02:07）；常规身死传送最近复活点（优先神祇地点）重塑；转世只留记忆、物种默认随机；可玩出身默认长生；人口 750 手写+约 5.9 万程序生成须显宏大；世界尺寸中大档之间步行横穿约 100 天（MVP 后）；六处怪物自治组织保留
 - N1 冻结（李白 11-29 01:15）：PR #59 不合，等 simTierOf 分层与 HH1/HH2/G1a 30 天闸门；N1 旧写码提交在出题树内，解冻须迁到不含验收目录分支；N2 必补验收 5 条见 ts-n1 出题.md（未提交）；HH1 的 RX 逐步截断改为根治 kernel/rx.mjs 精度
 - 勘误：e306d5d61（合入 PR #61）合入说明漏「角色：合并/标识」，master CI 46202735298 红；ff64d1769 起合入说明带全三行
+
+- [ ] B1 工作流换代（亮圳 2026-11-30 08:10 批准方案甲；分支 feat/b1-workflow-replace）
+  - [x] 换新 CLAUDE.md；删 cloud-test.yml、tools/notify/、tools/dispatch/；活文档改指 bot:李白。
+  - [x] 只清强绑定的流程自检与登记，保留仍有效的断言；逐条清单写在 PR 说明里。
+  - [ ] 本机跑类型检查、受影响测试与提交前检查，推送并开 PR（不自行合并）。
 
 ### 待办登记（11-27 主会话5 并入，不阻当前卡）
 - S2-GOV 不阻合：同步 master 的合并提交生成快照时只算第一父，合并后要多补一次快照提交（生成应含 MERGE_HEAD）；isolated-repo 两套重试参数（RM 与 REMOVE_RETRY）、退出钩子吞错；已合卡记账分支上回列在途；卷十二:544 引用旧第五节待勘误；产品原则 :28 tests/overfit-guard 已不存在、:31「更正」所指不清（待报亮圳）；K1126 出处只落在本卡开发.md。

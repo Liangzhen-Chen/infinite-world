@@ -11,11 +11,6 @@
      "reason": "规矩第 1 节原句必须点出被禁路径"
     },
     {
-     "line": "F:/dnd-",
-     "path": "tools/dispatch/paths.json",
-     "reason": "本机 claude 与配置路径集中登记，卡文明确允许"
-    },
-    {
      "line": "archive/",
      "path": "tools/accept/scanclasses.json",
      "reason": "本类别行登记被禁字样与扫描范围，是检测数据的唯一存放处"
