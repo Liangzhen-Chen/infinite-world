@@ -30,7 +30,7 @@ function readBody(req) {
   });
 }
 
-// 枚举核对环境的缓存名与依赖：wire 文档随世界数据深冻结，按文档对象经 stateMemo 只建一次（同 rules/load/registry.mjs 的 ruleValue）。
+// 枚举核对环境的缓存名与依赖：wire 文档随世界数据深冻结，按文档对象经 stateMemo 只建一次（同 rules/load/registry.mjs 的 ruleValue）；没冻结的文档可能被原地改，现建不缓存。
 const WIRE_ENV_MEMO = 'rules/transport/router-caps.mjs#wireEnv';
 const WIRE_ENV_INPUTS = Object.freeze([Object.freeze(['enums'])]);
 
@@ -39,7 +39,7 @@ const WIRE_ENV_INPUTS = Object.freeze([Object.freeze(['enums'])]);
  * @param {WireDoc} wire
  */
 function wireEnv(wire) {
-  return stateMemo(wire, undefined, [WIRE_ENV_MEMO], () => {
+  const build = () => {
     const index = new Map();
     for (const [family, values] of Object.entries(wire.enums)) {
       for (const v of values) {
@@ -48,7 +48,8 @@ function wireEnv(wire) {
       }
     }
     return { vocab: { families: new Set(Object.keys(wire.enums)), index } };
-  }, WIRE_ENV_INPUTS);
+  };
+  return Object.isFrozen(wire) && Object.isFrozen(wire.enums) ? stateMemo(wire, undefined, [WIRE_ENV_MEMO], build, WIRE_ENV_INPUTS) : build();
 }
 
 /**

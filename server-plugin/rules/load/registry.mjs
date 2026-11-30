@@ -8,7 +8,7 @@
 import { KernelError } from '../../kernel/errors.mjs';
 import { checkValue } from '../../kernel/validate/types.mjs';
 import { stateMemo } from '../../kernel/memo.mjs';
-import { fixedUnits, fixedScale } from '../../kernel/det-math.mjs';
+import { fixedUnits, fixedScale, fixedAdd, fixedToNumber } from '../../kernel/det-math.mjs';
 
 /** @typedef {{kind?: unknown, entity?: {idPrefix?: unknown, singletonIds?: unknown}, rows?: unknown, dimensions?: unknown}} DimensionDoc */
 
@@ -239,12 +239,14 @@ const KERNEL_TABLES = Object.freeze(['host', 'saveLayout', 'kernelConstants']);
 const MATERIAL = 'material';
 
 /**
- * 加载期核材料组成（卷三乙 I-5 :920「引用的材料行与材料组条目都存在」）：凡表头声明 material 维度的表，行上写了的值按表头声明交公共部件 checkValue 核
- * （引用环境同 ruleValue），空列表也拒；不合即抛公共部件给的错误码，带表、行与所要求的值。不认任何物品或材料代号。
+ * 加载期核材料组成（卷三乙 I-5 :920：引用的材料行与材料组条目都存在、同一（组，材料）不重复、share 之和定点四位严格等于 1）：凡表头声明 material 维度的表，行上写了的值按表头声明交公共部件 checkValue 核
+ * （引用环境同 ruleValue），不合即抛公共部件给的错误码；再核列表非空、每条 share 大于 0 且定点标度表示得下（fixedUnits 会截断多出的小数，不核则截断后凑成 1 也会放过）、
+ * 同一（组，材料）不重复、share 之和等于 1。报错带表、行与所要求的值。不认任何物品或材料代号。
  * 没写 material 的行这里不拒：数据里还没有「可消费食饮」的判据（usage 词表族为空，没有一行挂 comp_consumable），读数仍如实未知（aggregateMaterial 记缺口）。
+ * 份额按定点算，须在 installFixedConstants（标度取 rules.kernelConstants）之后调用，由 mountKernel 紧接着装入调用。
  * @param {ReadonlyMap<string, DimensionDoc>} tables @param {unknown} raw
  */
-function checkMaterials(tables, raw) {
+export function checkMaterials(tables, raw) {
   const env = vocabEnvOf(raw);
   for (const [kind, doc] of tables) {
     const def = Object(doc.dimensions)[MATERIAL];
@@ -254,9 +256,21 @@ function checkMaterials(tables, raw) {
       const value = row[MATERIAL];
       checkValue(def, value, env, { path: MATERIAL }, (/** @type {unknown} */ e) => {
         const { code, path, got, want } = Object(e);
-        throw new KernelError(code, { entity: id }, `loadWorld: ${kind} ${id} ${path}: ${JSON.stringify(got)} violates ${want}`);
+        throw new KernelError(code, { entity: id }, `checkMaterials: ${kind} ${id} ${path}: ${JSON.stringify(got)} violates ${want}`);
       });
-      if (value.length === 0) throw new KernelError('E-DIM-DOMAIN-SIZE', { entity: id }, `loadWorld: ${kind} ${id} ${MATERIAL}: must not be empty`);
+      const fail = (/** @type {string} */ code, /** @type {string} */ why) => new KernelError(code, { entity: id }, `checkMaterials: ${kind} ${id} ${MATERIAL}: ${why}`);
+      if (!Array.isArray(value) || value.length === 0) throw fail('E-DIM-DOMAIN-SIZE', 'must be a non-empty list');
+      const seen = new Set();
+      let sum = fixedUnits(0);
+      for (const { group, materialRef, share } of value) {
+        const units = fixedUnits(share);
+        if (units <= fixedUnits(0) || fixedToNumber(units) !== share) throw fail('E-DIM-DOMAIN-RANGE', `share ${share} must be above 0 and exact at the fixed-point scale`);
+        const pair = JSON.stringify([group, materialRef]);
+        if (seen.has(pair)) throw fail('E-DIM-ID-DUPLICATE', `${pair} appears twice`);
+        seen.add(pair);
+        sum = fixedAdd(sum, units);
+      }
+      if (sum !== fixedScale()) throw fail('E-DIM-DOMAIN-RANGE', `shares add up to ${fixedToNumber(sum)}, must be exactly 1`);
     }
   }
 }
@@ -278,7 +292,5 @@ export function loadWorld(raw) {
   const same = codes.length === Object.keys(docs).length && codes.every((c) => typeof c === 'string' && Object.hasOwn(docs, c)) && new Set(codes).size === codes.length;
   if (!same) throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'loadWorld: tableDocs must hold exactly one table per registry row code');
   const rules = Object.freeze(Object.fromEntries(KERNEL_TABLES.map((code) => [code, tableValues(code, Object.hasOwn(docs, code) ? docs[code].rows : undefined, rows.find((r) => r.code === code))])));
-  const registry = buildRegistry(dimensionDocs);
-  checkMaterials(registry.tables, raw);
-  return Object.freeze({ registry, rules });
+  return Object.freeze({ registry: buildRegistry(dimensionDocs), rules });
 }

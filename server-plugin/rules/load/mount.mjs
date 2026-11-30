@@ -3,7 +3,7 @@
 // 建 engine（路径句柄 P、host、存档布局、原语目录、依赖闭包、修正来源、推进钩子、摘要能力与两个指纹）与 state、日志簿，
 // 返回 {engine, state, logBook, submitProposal, advance, save, opening, views}（S1-1 卡 B2、卡 C；opening 为 openingOf 的薄闭包，S1-2a；act、menu 为动作入口与菜单投影的薄闭包，S1-3a；views 为 S1-2b 的物种、身体、尸体只读入口）。给了 resume（readSlot 的结果）即由 replayApply 复演得 state 与日志簿，另带 saveDigest。
 // 本文件不读盘（rules 层不许引 node:fs，world 数据由装配层 index.mjs 读入后传入），状态只经登记写者的初始化函数在一笔事务里建，或经复演重建。
-import { loadWorld, ruleValue } from './registry.mjs';
+import { loadWorld, checkMaterials, ruleValue } from './registry.mjs';
 import { bakeFootprints, footprintsDigest, checkFootprints, checkBuildingRegions } from '../place/footprint.mjs';
 import { bakeRegions, regionsDigest } from '../place/region-bake.mjs';
 import { bakeHeightfield, heightfieldDigest, groundStoreyAt, checkWorldSeed } from '../place/heightfield.mjs';
@@ -188,6 +188,8 @@ export function mountKernel(raw, caps, resume) {
   deepFreeze(docData); // 加载完即深冻结（SLIM-1A），世界数据只读由运行期保证，不靠约定；要改须先拷贝
   // 定点常数（rules.kernelConstants）装入 det-math，规则层的定点运算由此取标度（S1-2b）。
   installFixedConstants(fixedConstantsOf(rules.kernelConstants));
+  // 材料组成（卷三乙 I-5 :920）：份额按定点核，紧接常数装入、先于烘焙；坏数据开局即拒，复演同核。
+  checkMaterials(registry.tables, docData);
   // 字节常数（base64、UTF-8 编解码与导入长度计量用，卷二 :1047）同表装入 kernel/bytes.mjs（S1-3b 导入存档用）。
   installByteConstants(rules.kernelConstants);
   const { namedStructsDoc, owners, digestExclude, primitivesDoc, vocabDoc } = docData;

@@ -2181,15 +2181,20 @@
    "origin": "bld_hw_weaving"
   },
   "item_hen_egg": {
-   "basis": "旧 world/meta/items.json：旧 id item_hen_egg；massKg 取旧 weight（单件，kg）；material 取 mat_egg（单组主体、份额 1；按旧说明核定为单一料物品，design_spec 卷三乙:2064 M3b-10、:920 I-5）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_hen_egg；massKg 取旧 weight（单件，kg）；material 取蛋壳 mat_eggshell 0.11、蛋液 mat_egg 0.89（design_spec 卷三乙:886 例 4；卷文的 mgroup_charge 在 _vocab.json:167 的实际代号是 mgroup_fill，非结构组）；bulkForm 暂保 bform_granule（卷三乙:886 写 bform_block，但 mat_eggshell 尚缺 wearResistance、strength，补齐后再改）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "bulkForm": "bform_granule",
    "classes": [],
    "massKg": 0.24,
    "material": [
     {
-     "group": "mgroup_body",
+     "group": "mgroup_shell",
+     "materialRef": "mat_eggshell",
+     "share": 0.11
+    },
+    {
+     "group": "mgroup_fill",
      "materialRef": "mat_egg",
-     "share": 1
+     "share": 0.89
     }
    ],
    "origin": "loc_hw_fields"
