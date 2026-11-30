@@ -2,6 +2,9 @@
  "E-ACT-BUSY": {
   "label": "正忙"
  },
+ "E-ACT-CAPACITY": {
+  "label": "行动能力不足"
+ },
  "E-ACT-PRECONDITION": {
   "label": "条件不满足"
  },
@@ -70,6 +73,57 @@
  },
  "act_wait": {
   "label": "等待"
+ },
+ "act_take_stock": {
+  "label": "取用"
+ },
+ "point": {
+  "label": "取用处"
+ },
+ "stock": {
+  "label": "取什么"
+ },
+ "method": {
+  "label": "办法"
+ },
+ "hmethod_draw_liquid": {
+  "label": "提水"
+ },
+ "mat_water": {
+  "label": "水"
+ },
+ "fac_well": {
+  "label": "水井"
+ },
+ "bld_well_bs": {
+  "label": "白石镇水井"
+ },
+ "bld_well_liquan": {
+  "label": "砾泉村水井"
+ },
+ "bld_well_sangban": {
+  "label": "桑坂村水井"
+ },
+ "bld_well_weiting": {
+  "label": "苇汀村水井"
+ },
+ "bld_well_yupo": {
+  "label": "榆坡村水井"
+ },
+ "loc_water_aquifer_bs": {
+  "label": "白石镇地下水层"
+ },
+ "loc_water_aquifer_liquan": {
+  "label": "砾泉村地下水层"
+ },
+ "loc_water_aquifer_sangban": {
+  "label": "桑坂村地下水层"
+ },
+ "loc_water_aquifer_weiting": {
+  "label": "苇汀村地下水层"
+ },
+ "loc_water_aquifer_yupo": {
+  "label": "榆坡村地下水层"
  },
  "bld_bs_boat": {
   "label": "船户会屋"
@@ -1129,6 +1183,9 @@
  },
  "hk_wearing": {
   "label": "穿着"
+ },
+ "hk_carrying": {
+  "label": "随身带着"
  },
  "item_acid_moss_gel": {
   "label": "酸苔胶"

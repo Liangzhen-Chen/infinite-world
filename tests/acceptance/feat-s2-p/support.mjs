@@ -52,9 +52,13 @@ export const needsGrantOf = (rows, id) => {
   const a = rows[id]?.accessClass;
   return a !== undefined && ACCESS_ENTRIES[a]?.needsGrant === true;
 };
-// 开放子树里的建筑（未筛前）。
+// 形制（place 表 form 维度所指的 bform 族条目）：行上没有时取生成节（建筑的形制多在 generated）；roofed 为真才有顶（亮圳 11-30 12:06 批，露天形制不作落脚处）。
+const FORM_ENTRIES = dimension('_vocab.json').families[PLACE.dimensions.form.vocab].entries;
+export const formOf = (id) => PLACE_ROWS[id]?.form ?? GENERATED[id]?.form;
+export const isRoofed = (id) => FORM_ENTRIES[formOf(id)]?.roofed === true;
+// 开放子树里有顶的建筑（未筛前）。
 const openBuildings = (rows) => Object.keys(rows)
-  .filter((k) => rows[k].classes?.includes(BUILDING_CLASS) && isUnderOpen(rows, k));
+  .filter((k) => rows[k].classes?.includes(BUILDING_CLASS) && isUnderOpen(rows, k) && isRoofed(k));
 // 期望的落脚处候选：开放地点子树里的建筑，减去 accessClass 的 needsGrant 为真者（卷五 gen.open 口径；Q1 甲裁定「私宅筛除按现有数据能判则判」；候选从 world 数据推出）。
 export const expectedLodges = (rows) => openBuildings(rows)
   .filter((k) => !needsGrantOf(rows, k))

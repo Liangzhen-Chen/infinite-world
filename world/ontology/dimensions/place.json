@@ -15,6 +15,16 @@
    "type": "enum",
    "vocab": "access"
   },
+  "accessStock": {
+   "kind": "place",
+   "modifiable": false,
+   "nullable": true,
+   "onUnknown": "skip",
+   "owner": "卷五 §4.8",
+   "required": "never",
+   "source": "ALIVE-1 PR-A 接口稿 §1（亮圳 11-30 批 F1：这一行处可取用它指向的存量单元；design_spec）；取用原语 take 的 place 槽由此解出存量单元",
+   "type": "ref"
+  },
   "anchor": {
    "modifiable": false,
    "named": "struct:pos",
@@ -19742,6 +19752,166 @@
    "intendedType": "fac_workshop",
    "parent": "loc_bs_sangban"
   },
+  "bld_well_bs": {
+   "accessClass": "access_public",
+   "accessStock": "loc_water_aquifer_bs",
+   "anchor": {
+    "coarse": false,
+    "w": 0,
+    "x": 24050,
+    "y": 48,
+    "z": 258
+   },
+   "basis": "ALIVE-1 PR-A 水井（F6-6、F6-7，亮圳批复以 state.json approvals 为准；形制与占地照李白裁定 §9，李白依亮圳 2026-11-30 11:05 授权批复）：挂 comp_facility，复用 bldform_open_yard，占地 3×3 细格 9 m²（中间井口、四周站人，design_spec）；accessStock 指向本主点的含水层。其余必填项照现有露天场设施行（如 bld_hc_citywall）：condition 1、facing 4、storeys 1、materialKg 与 wallFlowKg 空映射（形制无墙无顶无桥面）、groundOffsetStoreys 0（贴地）、anchor.z = 锚点列地表层号。锚点选法：facing 4 时外包盒为 x∈[ax−2, ax]、y∈[ay, ay+2]，在主点所在区格内，四周外扩 rules.gen.layoutGapCells（2）格不与任何已有建筑占格相交，取井口格中心离区格形心最近者，并列取 y、x 小者；accessClass 取 access_public，照 18 行 fac_open_ground 中 16 行的写法（亮圳 2026-11-30 12:06 批「好」，李白转 msg_49e46d243825）",
+   "classes": [
+    "comp_facility"
+   ],
+   "condition": 1,
+   "facing": 4,
+   "form": "bldform_open_yard",
+   "groundOffsetStoreys": 0,
+   "intendedType": "fac_well",
+   "materialKg": {},
+   "parent": "loc_bs",
+   "planCells": {
+    "depthCells": 3,
+    "widthCells": 3
+   },
+   "storeys": 1,
+   "wallFlowKg": {
+    "laidKg": {},
+    "lostKg": {},
+    "takenKg": {}
+   }
+  },
+  "bld_well_liquan": {
+   "accessClass": "access_public",
+   "accessStock": "loc_water_aquifer_liquan",
+   "anchor": {
+    "coarse": false,
+    "w": 0,
+    "x": 34050,
+    "y": 10048,
+    "z": 287
+   },
+   "basis": "ALIVE-1 PR-A 水井（F6-6、F6-7，亮圳批复以 state.json approvals 为准；形制与占地照李白裁定 §9，李白依亮圳 2026-11-30 11:05 授权批复）：挂 comp_facility，复用 bldform_open_yard，占地 3×3 细格 9 m²（中间井口、四周站人，design_spec）；accessStock 指向本主点的含水层。其余必填项照现有露天场设施行（如 bld_hc_citywall）：condition 1、facing 4、storeys 1、materialKg 与 wallFlowKg 空映射（形制无墙无顶无桥面）、groundOffsetStoreys 0（贴地）、anchor.z = 锚点列地表层号。锚点选法：facing 4 时外包盒为 x∈[ax−2, ax]、y∈[ay, ay+2]，在主点所在区格内，四周外扩 rules.gen.layoutGapCells（2）格不与任何已有建筑占格相交，取井口格中心离区格形心最近者，并列取 y、x 小者；accessClass 取 access_public，照 18 行 fac_open_ground 中 16 行的写法（亮圳 2026-11-30 12:06 批「好」，李白转 msg_49e46d243825）",
+   "classes": [
+    "comp_facility"
+   ],
+   "condition": 1,
+   "facing": 4,
+   "form": "bldform_open_yard",
+   "groundOffsetStoreys": 0,
+   "intendedType": "fac_well",
+   "materialKg": {},
+   "parent": "loc_bs_liquan",
+   "planCells": {
+    "depthCells": 3,
+    "widthCells": 3
+   },
+   "storeys": 1,
+   "wallFlowKg": {
+    "laidKg": {},
+    "lostKg": {},
+    "takenKg": {}
+   }
+  },
+  "bld_well_sangban": {
+   "accessClass": "access_public",
+   "accessStock": "loc_water_aquifer_sangban",
+   "anchor": {
+    "coarse": false,
+    "w": 0,
+    "x": 14050,
+    "y": -9952,
+    "z": 238
+   },
+   "basis": "ALIVE-1 PR-A 水井（F6-6、F6-7，亮圳批复以 state.json approvals 为准；形制与占地照李白裁定 §9，李白依亮圳 2026-11-30 11:05 授权批复）：挂 comp_facility，复用 bldform_open_yard，占地 3×3 细格 9 m²（中间井口、四周站人，design_spec）；accessStock 指向本主点的含水层。其余必填项照现有露天场设施行（如 bld_hc_citywall）：condition 1、facing 4、storeys 1、materialKg 与 wallFlowKg 空映射（形制无墙无顶无桥面）、groundOffsetStoreys 0（贴地）、anchor.z = 锚点列地表层号。锚点选法：facing 4 时外包盒为 x∈[ax−2, ax]、y∈[ay, ay+2]，在主点所在区格内，四周外扩 rules.gen.layoutGapCells（2）格不与任何已有建筑占格相交，取井口格中心离区格形心最近者，并列取 y、x 小者；accessClass 取 access_public，照 18 行 fac_open_ground 中 16 行的写法（亮圳 2026-11-30 12:06 批「好」，李白转 msg_49e46d243825）",
+   "classes": [
+    "comp_facility"
+   ],
+   "condition": 1,
+   "facing": 4,
+   "form": "bldform_open_yard",
+   "groundOffsetStoreys": 0,
+   "intendedType": "fac_well",
+   "materialKg": {},
+   "parent": "loc_bs_sangban",
+   "planCells": {
+    "depthCells": 3,
+    "widthCells": 3
+   },
+   "storeys": 1,
+   "wallFlowKg": {
+    "laidKg": {},
+    "lostKg": {},
+    "takenKg": {}
+   }
+  },
+  "bld_well_weiting": {
+   "accessClass": "access_public",
+   "accessStock": "loc_water_aquifer_weiting",
+   "anchor": {
+    "coarse": false,
+    "w": 0,
+    "x": 33050,
+    "y": -6952,
+    "z": 273
+   },
+   "basis": "ALIVE-1 PR-A 水井（F6-6、F6-7，亮圳批复以 state.json approvals 为准；形制与占地照李白裁定 §9，李白依亮圳 2026-11-30 11:05 授权批复）：挂 comp_facility，复用 bldform_open_yard，占地 3×3 细格 9 m²（中间井口、四周站人，design_spec）；accessStock 指向本主点的含水层。其余必填项照现有露天场设施行（如 bld_hc_citywall）：condition 1、facing 4、storeys 1、materialKg 与 wallFlowKg 空映射（形制无墙无顶无桥面）、groundOffsetStoreys 0（贴地）、anchor.z = 锚点列地表层号。锚点选法：facing 4 时外包盒为 x∈[ax−2, ax]、y∈[ay, ay+2]，在主点所在区格内，四周外扩 rules.gen.layoutGapCells（2）格不与任何已有建筑占格相交，取井口格中心离区格形心最近者，并列取 y、x 小者；accessClass 取 access_public，照 18 行 fac_open_ground 中 16 行的写法（亮圳 2026-11-30 12:06 批「好」，李白转 msg_49e46d243825）",
+   "classes": [
+    "comp_facility"
+   ],
+   "condition": 1,
+   "facing": 4,
+   "form": "bldform_open_yard",
+   "groundOffsetStoreys": 0,
+   "intendedType": "fac_well",
+   "materialKg": {},
+   "parent": "loc_bs_weiting",
+   "planCells": {
+    "depthCells": 3,
+    "widthCells": 3
+   },
+   "storeys": 1,
+   "wallFlowKg": {
+    "laidKg": {},
+    "lostKg": {},
+    "takenKg": {}
+   }
+  },
+  "bld_well_yupo": {
+   "accessClass": "access_public",
+   "accessStock": "loc_water_aquifer_yupo",
+   "anchor": {
+    "coarse": false,
+    "w": 0,
+    "x": 18050,
+    "y": 8048,
+    "z": 270
+   },
+   "basis": "ALIVE-1 PR-A 水井（F6-6、F6-7，亮圳批复以 state.json approvals 为准；形制与占地照李白裁定 §9，李白依亮圳 2026-11-30 11:05 授权批复）：挂 comp_facility，复用 bldform_open_yard，占地 3×3 细格 9 m²（中间井口、四周站人，design_spec）；accessStock 指向本主点的含水层。其余必填项照现有露天场设施行（如 bld_hc_citywall）：condition 1、facing 4、storeys 1、materialKg 与 wallFlowKg 空映射（形制无墙无顶无桥面）、groundOffsetStoreys 0（贴地）、anchor.z = 锚点列地表层号。锚点选法：facing 4 时外包盒为 x∈[ax−2, ax]、y∈[ay, ay+2]，在主点所在区格内，四周外扩 rules.gen.layoutGapCells（2）格不与任何已有建筑占格相交，取井口格中心离区格形心最近者，并列取 y、x 小者；accessClass 取 access_public，照 18 行 fac_open_ground 中 16 行的写法（亮圳 2026-11-30 12:06 批「好」，李白转 msg_49e46d243825）",
+   "classes": [
+    "comp_facility"
+   ],
+   "condition": 1,
+   "facing": 4,
+   "form": "bldform_open_yard",
+   "groundOffsetStoreys": 0,
+   "intendedType": "fac_well",
+   "materialKg": {},
+   "parent": "loc_bs_yupo",
+   "planCells": {
+    "depthCells": 3,
+    "widthCells": 3
+   },
+   "storeys": 1,
+   "wallFlowKg": {
+    "laidKg": {},
+    "lostKg": {},
+    "takenKg": {}
+   }
+  },
   "bld_wt_hall": {
    "basis": "旧 world/geo/locations.json（旧 id bld_wt_hall）；挂 comp_facility：依据 settlements.json buildingIds；旧坐标不进行（建筑足迹没有种子，锚点由 layoutOf 定）",
    "classes": [
@@ -20348,6 +20518,9 @@
   },
   "loc_bs": {
    "basis": "旧 world/geo/locations.json（旧 id loc_bs）；terrain 取旧文本\"平地\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）",
+   "classes": [
+    "comp_tract"
+   ],
    "coord": {
     "x": 24000,
     "y": 0
@@ -20388,6 +20561,9 @@
   },
   "loc_bs_liquan": {
    "basis": "旧 world/geo/locations.json（旧 id loc_bs_liquan）；terrain 取旧文本\"丘陵\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；子站点按坐标改挂 loc_county_xichui_longqu（原属站点 loc_bs，种子到原父站点足迹 14001 米；李白 11-23 事件 47df4cc8 选甲，world/geo/subsite-reparent.json）",
+   "classes": [
+    "comp_tract"
+   ],
    "coord": {
     "x": 34000,
     "y": 10000
@@ -20419,6 +20595,9 @@
   },
   "loc_bs_sangban": {
    "basis": "旧 world/geo/locations.json（旧 id loc_bs_sangban）；terrain 取旧文本\"丘陵\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；子站点按坐标改挂 loc_county_xichui_longqu（原属站点 loc_bs，种子到原父站点足迹 14142 米；李白 11-23 事件 47df4cc8 选甲，world/geo/subsite-reparent.json）",
+   "classes": [
+    "comp_tract"
+   ],
    "coord": {
     "x": 14000,
     "y": -10000
@@ -20430,6 +20609,9 @@
   },
   "loc_bs_weiting": {
    "basis": "旧 world/geo/locations.json（旧 id loc_bs_weiting）；terrain 取旧文本\"平地\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；子站点按坐标改挂 loc_county_xichui_longqu（原属站点 loc_bs，种子到原父站点足迹 11323 米；李白 11-23 事件 47df4cc8 选甲，world/geo/subsite-reparent.json）",
+   "classes": [
+    "comp_tract"
+   ],
    "coord": {
     "x": 33000,
     "y": -7000
@@ -20441,6 +20623,9 @@
   },
   "loc_bs_yupo": {
    "basis": "旧 world/geo/locations.json（旧 id loc_bs_yupo）；terrain 取旧文本\"丘陵\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；子站点按坐标改挂 loc_county_xichui_longqu（原属站点 loc_bs，种子到原父站点足迹 9920 米；李白 11-23 事件 47df4cc8 选甲，world/geo/subsite-reparent.json）",
+   "classes": [
+    "comp_tract"
+   ],
    "coord": {
     "x": 18000,
     "y": 8000
@@ -21160,7 +21345,8 @@
    "terrain": "terrain_plain"
   },
   "loc_hw_dock": {
-   "basis": "旧 world/geo/locations.json（旧 id loc_hw_dock）；terrain 取旧文本\"平地\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；targetAreaM2 取 biomes.json 的 areaKm2（平方千米折平方米）；子站点按坐标改挂 loc_county_xichui_longqu（原属站点 loc_hw，种子到原父站点足迹 200 米；李白 11-23 事件 47df4cc8 选甲，world/geo/subsite-reparent.json）",
+   "accessStock": "loc_water_river_dahe",
+   "basis": "旧 world/geo/locations.json（旧 id loc_hw_dock）；terrain 取旧文本\"平地\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；targetAreaM2 取 biomes.json 的 areaKm2（平方千米折平方米）；子站点按坐标改挂 loc_county_xichui_longqu（原属站点 loc_hw，种子到原父站点足迹 200 米；李白 11-23 事件 47df4cc8 选甲，world/geo/subsite-reparent.json）；accessStock 指大河：河湾取水点（ALIVE-1 F8 甲，亮圳 11-30 11:05 批，design_spec）",
    "classes": [
     "comp_tract"
    ],
@@ -26972,6 +27158,101 @@
    "parent": "loc_county_zhonglu_baiguan",
    "terrain": "terrain_forest"
   },
+  "loc_water_aquifer_bs": {
+   "basis": "ALIVE-1 PR-A 含水层行（P2–P5、P14，李白依亮圳 2026-11-30 11:05 授权批复；落地依据卷十 R10-2.13 与已批 F6，design_spec）：挂存量单元、体积足迹、水体三个组件类，父为主点 loc_bs；targetAreaM2 = min(floor(父 areaM2 10000 × areaShare 1), rules.gen.under.maxAreaM2 200000) = 10000（F6-4）；spanZ 1（F6-5）；forestCover 0（R10-2.13 地下无林）；surfaceM2 = 10000，capacityM3 = floor(10000 × 等效水深 0.8) = 8000（F6-3：饱和厚度 10 m × 给水度 0.08，design_spec），catchmentM2 = 父单元面积 10000，downstream 空（R10-2.13）；ledgerHolder 真（P14）。不写：coord（体积足迹禁填）、anchorElevationM（埋深不抽样，李白裁定 §9，留给地下生成卡）、runoffCoef（P4 保持未知）、terrain 与 mouth（规则表里没有 rules.gen.under.rows 与分类规则行，推不出，保持未知）",
+   "capacityM3": 8000,
+   "catchmentM2": 10000,
+   "classes": [
+    "comp_tract",
+    "comp_volume",
+    "comp_waterbody"
+   ],
+   "downstream": null,
+   "forestCover": 0,
+   "ledgerHolder": true,
+   "liquid": "mat_water",
+   "parent": "loc_bs",
+   "spanZ": 1,
+   "surfaceM2": 10000,
+   "targetAreaM2": 10000,
+   "waterKind": "water_well"
+  },
+  "loc_water_aquifer_liquan": {
+   "basis": "ALIVE-1 PR-A 含水层行（P2–P5、P14，李白依亮圳 2026-11-30 11:05 授权批复；落地依据卷十 R10-2.13 与已批 F6，design_spec）：挂存量单元、体积足迹、水体三个组件类，父为主点 loc_bs_liquan；targetAreaM2 = min(floor(父 areaM2 10000 × areaShare 1), rules.gen.under.maxAreaM2 200000) = 10000（F6-4）；spanZ 1（F6-5）；forestCover 0（R10-2.13 地下无林）；surfaceM2 = 10000，capacityM3 = floor(10000 × 等效水深 0.8) = 8000（F6-3：饱和厚度 10 m × 给水度 0.08，design_spec），catchmentM2 = 父单元面积 10000，downstream 空（R10-2.13）；ledgerHolder 真（P14）。不写：coord（体积足迹禁填）、anchorElevationM（埋深不抽样，李白裁定 §9，留给地下生成卡）、runoffCoef（P4 保持未知）、terrain 与 mouth（规则表里没有 rules.gen.under.rows 与分类规则行，推不出，保持未知）",
+   "capacityM3": 8000,
+   "catchmentM2": 10000,
+   "classes": [
+    "comp_tract",
+    "comp_volume",
+    "comp_waterbody"
+   ],
+   "downstream": null,
+   "forestCover": 0,
+   "ledgerHolder": true,
+   "liquid": "mat_water",
+   "parent": "loc_bs_liquan",
+   "spanZ": 1,
+   "surfaceM2": 10000,
+   "targetAreaM2": 10000,
+   "waterKind": "water_well"
+  },
+  "loc_water_aquifer_sangban": {
+   "basis": "ALIVE-1 PR-A 含水层行（P2–P5、P14，李白依亮圳 2026-11-30 11:05 授权批复；落地依据卷十 R10-2.13 与已批 F6，design_spec）：挂存量单元、体积足迹、水体三个组件类，父为主点 loc_bs_sangban；targetAreaM2 = min(floor(父 areaM2 10000 × areaShare 1), rules.gen.under.maxAreaM2 200000) = 10000（F6-4）；spanZ 1（F6-5）；forestCover 0（R10-2.13 地下无林）；surfaceM2 = 10000，capacityM3 = floor(10000 × 等效水深 0.8) = 8000（F6-3：饱和厚度 10 m × 给水度 0.08，design_spec），catchmentM2 = 父单元面积 10000，downstream 空（R10-2.13）；ledgerHolder 真（P14）。不写：coord（体积足迹禁填）、anchorElevationM（埋深不抽样，李白裁定 §9，留给地下生成卡）、runoffCoef（P4 保持未知）、terrain 与 mouth（规则表里没有 rules.gen.under.rows 与分类规则行，推不出，保持未知）",
+   "capacityM3": 8000,
+   "catchmentM2": 10000,
+   "classes": [
+    "comp_tract",
+    "comp_volume",
+    "comp_waterbody"
+   ],
+   "downstream": null,
+   "forestCover": 0,
+   "ledgerHolder": true,
+   "liquid": "mat_water",
+   "parent": "loc_bs_sangban",
+   "spanZ": 1,
+   "surfaceM2": 10000,
+   "targetAreaM2": 10000,
+   "waterKind": "water_well"
+  },
+  "loc_water_aquifer_weiting": {
+   "basis": "ALIVE-1 PR-A 含水层行（P2–P5、P14，李白依亮圳 2026-11-30 11:05 授权批复；落地依据卷十 R10-2.13 与已批 F6，design_spec）：挂存量单元、体积足迹、水体三个组件类，父为主点 loc_bs_weiting；targetAreaM2 = min(floor(父 areaM2 10000 × areaShare 1), rules.gen.under.maxAreaM2 200000) = 10000（F6-4）；spanZ 1（F6-5）；forestCover 0（R10-2.13 地下无林）；surfaceM2 = 10000，capacityM3 = floor(10000 × 等效水深 0.8) = 8000（F6-3：饱和厚度 10 m × 给水度 0.08，design_spec），catchmentM2 = 父单元面积 10000，downstream 空（R10-2.13）；ledgerHolder 真（P14）。不写：coord（体积足迹禁填）、anchorElevationM（埋深不抽样，李白裁定 §9，留给地下生成卡）、runoffCoef（P4 保持未知）、terrain 与 mouth（规则表里没有 rules.gen.under.rows 与分类规则行，推不出，保持未知）",
+   "capacityM3": 8000,
+   "catchmentM2": 10000,
+   "classes": [
+    "comp_tract",
+    "comp_volume",
+    "comp_waterbody"
+   ],
+   "downstream": null,
+   "forestCover": 0,
+   "ledgerHolder": true,
+   "liquid": "mat_water",
+   "parent": "loc_bs_weiting",
+   "spanZ": 1,
+   "surfaceM2": 10000,
+   "targetAreaM2": 10000,
+   "waterKind": "water_well"
+  },
+  "loc_water_aquifer_yupo": {
+   "basis": "ALIVE-1 PR-A 含水层行（P2–P5、P14，李白依亮圳 2026-11-30 11:05 授权批复；落地依据卷十 R10-2.13 与已批 F6，design_spec）：挂存量单元、体积足迹、水体三个组件类，父为主点 loc_bs_yupo；targetAreaM2 = min(floor(父 areaM2 10000 × areaShare 1), rules.gen.under.maxAreaM2 200000) = 10000（F6-4）；spanZ 1（F6-5）；forestCover 0（R10-2.13 地下无林）；surfaceM2 = 10000，capacityM3 = floor(10000 × 等效水深 0.8) = 8000（F6-3：饱和厚度 10 m × 给水度 0.08，design_spec），catchmentM2 = 父单元面积 10000，downstream 空（R10-2.13）；ledgerHolder 真（P14）。不写：coord（体积足迹禁填）、anchorElevationM（埋深不抽样，李白裁定 §9，留给地下生成卡）、runoffCoef（P4 保持未知）、terrain 与 mouth（规则表里没有 rules.gen.under.rows 与分类规则行，推不出，保持未知）",
+   "capacityM3": 8000,
+   "catchmentM2": 10000,
+   "classes": [
+    "comp_tract",
+    "comp_volume",
+    "comp_waterbody"
+   ],
+   "downstream": null,
+   "forestCover": 0,
+   "ledgerHolder": true,
+   "liquid": "mat_water",
+   "parent": "loc_bs_yupo",
+   "spanZ": 1,
+   "surfaceM2": 10000,
+   "targetAreaM2": 10000,
+   "waterKind": "water_well"
+  },
   "loc_water_lake_huiyan": {
    "basis": "附表 4.2（附表 4.2 静水湖：灰盐池（种子 (570,−270)，目标 800 km²），作镜沼省的子行，形状生成；附表-1122勘误 L1）；coord 取种子，targetAreaM2 取手写目标面积（平方千米折平方米），形状由规则 10 生长；液体 mat_seawater（咸水；材料表没有盐池卤水条目，取现有最近的咸水条目海水（前置卡 D 按 P-3 核：卤水材料行须另建，不自造，列须李白））；downstream 写空（前置卡 D 核：试过不写、由水体阶段按卷十 R10-2.12 排水去处推，两湖都推得空，而生成补缺写回的空值整体加载仍判 downstream 缺 E-DIM-REQUIRED-MISSING，故作者显式写 null；见 docs/问题.md）",
    "classes": [
@@ -27007,7 +27288,7 @@
    "waterKind": "water_lake"
   },
   "loc_water_river_dahe": {
-   "basis": "附表 4.2（附表 4.2 大河：手描折线顶点，栅格化成 boundary，表序即流向序；附表-1122勘误 E1：折点 (10,0)→(10,−175) 改为沿河湾村、河神矶、雁渡、琥珀港旁（各端点种子区格四邻有河格，不压种子格）至琥珀湾）；boundary 为折线栅格化的区格表，表序即流向序",
+   "basis": "附表 4.2（附表 4.2 大河：手描折线顶点，栅格化成 boundary，表序即流向序；附表-1122勘误 E1：折点 (10,0)→(10,−175) 改为沿河湾村、河神矶、雁渡、琥珀港旁（各端点种子区格四邻有河格，不压种子格）至琥珀湾）；boundary 为折线栅格化的区格表，表序即流向序；ledgerHolder 真：开户存量单元（ALIVE-1 P14，李白依亮圳 2026-11-30 11:05 授权批复，design_spec）",
    "boundary": [
     {
      "x": -800,
@@ -151819,6 +152100,7 @@
     "y": 32050
    },
    "downstream": "loc_water_sea_south",
+   "ledgerHolder": true,
    "liquid": "mat_water",
    "parent": "loc_world",
    "terrain": "terrain_river",

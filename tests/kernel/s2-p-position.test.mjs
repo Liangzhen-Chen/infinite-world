@@ -14,6 +14,7 @@ import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { canonical } from '../../server-plugin/kernel/storage.mjs';
 import { createDigestCap } from '../../server-plugin/textcore/digest.mjs';
 import { zoneAt, landCell } from '../../server-plugin/rules/place/zone.mjs';
+import { isRegionFootprint } from '../../server-plugin/rules/place/footprint-kind.mjs';
 import { surfaceAt, groundStoreyAt } from '../../server-plugin/rules/place/heightfield.mjs';
 import { placeSubject } from '../../server-plugin/rules/travel/position.mjs';
 import { controlledEntities } from '../../server-plugin/rules/social/control.mjs';
@@ -56,6 +57,13 @@ const code = (c) => (e) => e.code === c;
 const placeDoc = (raw) => raw.dimensionDocs.find((d) => d.kind === 'place');
 // 一行的有效值（生成节叠在实体行上，卷二 :169）。
 const rowOf = (raw, id) => ({ ...placeDoc(raw).rows[id], ...(placeDoc(raw).generated[id] || {}) });
+// 区域足迹（卷五 §4.1 规则 2 末项）：判据同区域划分，组件类代号取规则表句柄 rules.gen.roleFacility、roleZone、roleVolume，不看 id、不看排序。
+const isRegion = (raw, id) => {
+  const rows = placeDoc(raw).rows;
+  const set = (x) => new Set(rows[x].classes || []);
+  const roles = { facility: ruleOf(raw, 'gen', 'roleFacility'), zone: ruleOf(raw, 'gen', 'roleZone'), volume: ruleOf(raw, 'gen', 'roleVolume') };
+  return isRegionFootprint(set(id), ancestors(raw, id).map(set), roles);
+};
 const isBuilding = (raw, id) => (placeDoc(raw).rows[id].classes || []).includes(ruleOf(raw, 'gen', 'roleFacility'));
 const ancestors = (raw, id) => { const out = []; for (let p = placeDoc(raw).rows[id].parent; p; p = placeDoc(raw).rows[p].parent) out.push(p); return out; };
 const choose = (g, lodge = 0) => {
@@ -144,7 +152,7 @@ test('4 landCell：建筑落代表格（coarse 真、在足迹内、同键同格
   assert.equal(a.coarse, true);
   assert.equal(zoneAt(g.engine, g.state, a), id);
   assert.deepEqual(landCell(g.engine, g.state, { place: id, kind: 'person', seedKey: 'k1', coarse: true }), a);
-  const region = Object.keys(placeDoc(raw).rows).find((x) => !isBuilding(raw, x));
+  const region = Object.keys(placeDoc(raw).rows).find((x) => isRegion(raw, x));
   const r = landCell(g.engine, g.state, { place: region, kind: 'person', seedKey: 'k1', coarse: true });
   assert.equal(r.coarse, true);
   assert.equal(zoneAt(g.engine, g.state, r), region);
@@ -167,9 +175,11 @@ test('5 兄弟建筑重叠即加载拒 E-GRID-SIBLING-OVERLAP（夹具：只改�
 test('6 落脚处候选从数据推出：开放地点子树内的建筑、去掉 accessClass 要许可的；夹具多开一个村，它的建筑就进候选', () => {
   const raw = rawWorld();
   const access = raw.vocabDoc.families[placeDoc(raw).dimensions.accessClass.vocab].entries;
+  const forms = raw.vocabDoc.families[placeDoc(raw).dimensions.form.vocab].entries;
   const want = (w) => {
     const open = Object.keys(placeDoc(w).rows).filter((id) => placeDoc(w).rows[id].genOpen === true);
-    return Object.keys(placeDoc(w).rows).filter((id) => isBuilding(w, id) && ancestors(w, id).some((p) => open.includes(p))
+    // 形制有顶（roofed 真）才算落脚处（亮圳 11-30 12:06 批）：形制取行有效值 form 所指词表条目。
+    return Object.keys(placeDoc(w).rows).filter((id) => isBuilding(w, id) && ancestors(w, id).some((p) => open.includes(p)) && forms[rowOf(w, id).form].roofed === true
       && !(rowOf(w, id).accessClass !== undefined && access[rowOf(w, id).accessClass].needsGrant === true)).sort();
   };
   const g = mountKernel(clone(raw), caps('s2p-lodge-'));

@@ -38,14 +38,14 @@ function fromCtx(ctx, src) {
 
 /**
  * @param {string} familyId
- * @param {{actor: string | null, target: string | null, slot: Record<string, string | number>, slotTable: Record<string, string>}} ctx
- *   本次动作的行动者、目标（targetSelector 选出）、槽位值（code 槽为 id，number 槽为整数）与各 code 槽所指数据表
+ * @param {{act: string, actor: string | null, target: string | null, slot: Record<string, string | number>, slotTable: Record<string, string>}} ctx
+ *   本次动作的代号、行动者、目标（targetSelector 选出）、槽位值（code 槽为 id，number 槽为整数）与各 code 槽所指数据表
  * @returns {ReadonlyArray<{kind: string, op: string, params: Record<string, unknown>}>}
  */
 export function effects(engine, state, familyId, ctx) {
   const fam = engine.actions ? engine.actions.families.get(familyId) : undefined;
   if (!fam) throw new KernelError('E-EFF-FAMILY-UNKNOWN', {}, `effect family ${JSON.stringify(familyId)}`);
-  const reads = nsReadsFor(engine, state, { actor: ctx.actor, slots: ctx.slot });
+  const reads = nsReadsFor(engine, state, { act: ctx.act, actor: ctx.actor, slots: ctx.slot });
   return Object.freeze(fam.outputs.map((out) => {
     const params = {};
     for (const [p, src] of Object.entries(out.idParams)) setPath(params, p, src === ID_TARGET ? ctx.target : fromCtx(ctx, String(src)));

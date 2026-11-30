@@ -207,6 +207,14 @@ function rowValue(raw, code, key, spec, rows) {
 const RULE_KEY_RE = /^rules\.([A-Za-z][A-Za-z0-9]*)\.([A-Za-z][A-Za-z0-9]*)$/;
 
 /**
+ * 十进制数 → 有理数 [分子, 分母]（BigInt，分母为定点标度；十进制按 det-math#fixedUnits 折算，不经浮点，超出标度的小数截断）。单位换算与取用换算比（rules/economy/ledger.mjs#stockTakeRatio）共用这一处。
+ * @param {number} x @returns {[bigint, bigint]}
+ */
+export function fixedRatio(x) {
+  return [fixedUnits(x), fixedScale()];
+}
+
+/**
  * 单位的 si 值（公共读入口，S2-0b 审卡必须改 1；单位表 world/ontology/dimensions/_units.json，卷二 §1.4、卷二十:504 单位换算一律取单位表）：
  * 返回有理数 [分子, 分母]（BigInt，十进制按 det-math#fixedUnits 折算，不经浮点）。单位表行写 si 即取它；写 siFromRule 的，
  * 取所指规则表键（经 ruleValue 按登记声明核；数值，或 {num, den} 有理数）乘以其 unit 的 si，invert 为真取倒数。
@@ -218,15 +226,14 @@ export function unitSi(raw, unit) {
   /** @type {unknown[]} */
   const units = Array.isArray(Object(Object(raw).unitsDoc).units) ? Object(Object(raw).unitsDoc).units : [];
   const row = Object(units.find((u) => Object(u).id === unit));
-  const one = fixedScale();
-  if (row.si !== undefined) return [fixedUnits(Number(row.si)), one];
+  if (row.si !== undefined) return fixedRatio(Number(row.si));
   const rule = Object(row.siFromRule);
   const m = typeof rule.key === 'string' ? RULE_KEY_RE.exec(rule.key) : null;
   if (m === null) throw new KernelError('E-DIM-UNIT-UNKNOWN', {}, `unit ${JSON.stringify(unit)}: no si or siFromRule in the units table`);
   const [, table, key] = m;
   const v = ruleValue(raw, table, key);
   /** @type {[bigint, bigint]} */
-  const ratio = typeof v === 'number' ? [fixedUnits(v), one] : [BigInt(Number(Object(v).num)), BigInt(Number(Object(v).den))];
+  const ratio = typeof v === 'number' ? fixedRatio(v) : [BigInt(Number(Object(v).num)), BigInt(Number(Object(v).den))];
   const [bn, bd] = unitSi(raw, rule.unit);
   return rule.invert === true ? [ratio[1] * bd, ratio[0] * bn] : [ratio[0] * bn, ratio[1] * bd];
 }

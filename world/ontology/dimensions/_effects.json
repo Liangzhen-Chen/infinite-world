@@ -68,5 +68,19 @@
   "params": {},
   "cooldownDays": 0,
   "basis": "落位：把本提案第 0 个产物（同一提案里 eff_spawn_from_template 建出的化身）安置到所选落脚处（卷九 :639 move，写者卷十七 placeSubject；S2-P 主会话 Q1 甲，Q6 甲 subject 必填、经 idParams 明文来源 produced.0 给出）；目标经 paramsRX 读 slot.lodge；数值参数为空，显式声明 {}"
+ },
+ "eff_take_stock": {
+  "family": "eff_take_stock",
+  "targetSelector": {"scope": "self"},
+  "requirement": null,
+  "magnitudeRX": null,
+  "outputs": [
+   {"kind": "primitive", "op": "take", "idParams": {"actor": "target"}, "paramsRX": {"place": "slot.point", "stock": "slot.stock", "method": "slot.method", "effortMinutes": "slot.minutes", "maxMinutes": "act.maxMinutes"}}
+  ],
+  "consent": {"mode": "none", "power": null},
+  "cost": null,
+  "params": {},
+  "cooldownDays": 0,
+  "basis": "从存量单元取用：输出原语 take（卷五 §4.8.2 全书从资源场取出东西的唯一入口，原语第 21 条，李白裁定 K1）。行动者经 idParams 取 target（targetSelector 是 self，即行动者本人）；取用点、存量对象、方法、投入分钟数经 paramsRX 读动作槽 slot.point、slot.stock、slot.method、slot.minutes（槽位上下限由动作行核）；总时间上限 maxMinutes 读 act.maxMinutes（本动作所属动作类的 rules.act.advanceMaxMinutes，不在族里写死动作类；李白 11-30 裁定按总时间限）；不带 intent 与 spot（PR-A 不做意图部位与格上取用，传了写者拒绝）。数值参数为空，显式声明 {}。主会话定族形"
  }
 }

@@ -104,7 +104,8 @@ test('2 起始物逐件/散货分界：每个来历——逐件物实例数 = lo
     const g = await init(express.Router(), { saveRoot: testTempRoot(`s2h-outfit-${i}-`) });
     const a = spawn(g, i);
     const origin = VOCAB.origin.entries[dim(g.engine, g.state, 'person', a, OUTFIT.originDimension).value];
-    const list = origin[OUTFIT.itemsField];
+    // 期望 = 出身清单 + rules.social.outfit.baseKit 所指通用器具（亮圳 2026-11-30 16:05 批；从数据表推，不调用被测函数）。
+    const list = [...origin[OUTFIT.itemsField], ...VOCAB.starter_kit.entries[OUTFIT.baseKit].items];
     const isInst = (item) => (ITEM_ROWS[item].classes || []).some((c) => INSTANCED.includes(c));
     const wantInst = list.filter((x) => isInst(x.item)).reduce((s, x) => s + x.n, 0);
     const accts = g.views.accountsOf(a);
@@ -306,6 +307,11 @@ test('10 加载期核对：可建实例的起始物找不到放处即开局拒 E
   for (const row of Object.values(raw.dimensionDocs.find((d) => d.kind === 'item').rows)) {
     if (Array.isArray(row.classes)) row.classes = row.classes.filter((c) => c !== OUTFIT.containerClass);
   }
+  // 前提（亮圳 2026-11-30 19:56 批，方案甲）：副本里再去掉「不看组件类、直接放到本人身上」的放置规则（按条件找，不写种类代号），逐件物才真的没处放；断言不变。
+  const outfitRow = raw.tableDocs.social.rows.find((r) => r.key === 'outfit').value;
+  const kept = outfitRow.placement.filter((p) => !(p.whenClass === null && p.holder === 'self'));
+  assert.ok(kept.length < outfitRow.placement.length, '前提：数据里有这样的放置规则');
+  outfitRow.placement = kept;
   assert.throws(() => mountKernel(raw, caps('s2h-check-place-')), code('E-DIM-REF-MISSING'));
   const raw2 = rawWorld();
   raw2.vocabDoc.families.holding_kind.entries[SEAT].gone = 'ho_stay';

@@ -10,11 +10,12 @@ import { readPath, readPathIn, writePath, matchPaths, kindOfEntity } from '../..
 import { txEmit } from '../../kernel/transaction.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { clone } from '../../kernel/bytes.mjs';
+import { stateMemo } from '../../kernel/memo.mjs';
 import { dim } from '../../kernel/dimensions.mjs';
 import { parseNumberType } from '../../kernel/validate/types.mjs';
 import { splitLastRemainder } from '../../kernel/det-math.mjs';
-import { ruleValue, ruleRow, unitSi } from '../load/registry.mjs';
-import { headerOf } from '../body/body-plan.mjs';
+import { ruleValue, ruleRow, unitSi, fixedRatio } from '../load/registry.mjs';
+import { headerOf, tableOf } from '../body/body-plan.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { registerTerminationCleanup } from '../lifecycle/terminate.mjs';
 
@@ -523,6 +524,246 @@ export function transferWriter(engine, state, effect) {
 
 /** transfer 原语写者的登记项（systems.ledger.primitiveWriter；economy 域 manifest 收齐）。 */
 export const TRANSFER_WRITER = registerPrimitiveWriter('rules/economy/ledger.mjs#transferWriter', transferWriter);
+
+// ---- 存量取用（ALIVE-1 PR-A 接口稿 §3；李白裁定 F4）：水源（存量单元名下的存量资源，单位立方米）与产物（取用者名下的物品资源，单位件）是两种资源，
+// 一次取用在同一笔 post 里：产物入账（记取水来源）、满一整单位才扣水源并记取水去处；不足一整单位的部分记在 stockRemainders，已扣的整单位由 post 记入 outflowTotals。
+// 换算比 D = 每个存量单位的材料质量（密度 × 单位换算）÷ 一件产物的质量，须是正整数（加载期核，ledger-check.mjs）。来源、去处、分区、字段名都在 rules.economyLedger.stockTake，不写代号。
+// 水源账户在储备分区（stockOpening.purpose，trackOutflow 真）：扣水经 post 自动记入 outflowTotals，就是每处水源的取水累计，不另存一份；stockRemainders 是“分母为 D 的余数”（卷二 §3.3 第 5 条）。
+// 一种存量资源只对应一种产物（否则 outflowTotals 分不清扣的是哪种产物的账）；一种产物可对应多种存量资源，D 须相同。
+const TAKE = 'stockTake';
+const STOCK_OPENING = 'stockOpening';
+const KIND = Object.freeze({ item: 'item', material: 'material' });
+const TAKE_DIM = Object.freeze({ density: 'density', mass: 'massKg', composition: 'material' });
+const COMPOSITION = Object.freeze({ ref: 'materialRef', share: 'share' });
+const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
+
+/** rules.economyLedger.stockTake 加上存量资源条目指向材料的字段名与水源所在的储备分区（都取自 stockOpening，与开局入账同一处）。 @param {LedgerEngine} engine @returns {{source: string, sink: string, purpose: string, reason: string, productField: string, phase: string, stockField: string, reserve: string}} */
+export function stockTakeRule(engine) {
+  const v = Object(ruleValue(engine.docData, LEDGER, TAKE));
+  const o = Object(ruleValue(engine.docData, LEDGER, STOCK_OPENING));
+  return { source: String(v.source), sink: String(v.sink), purpose: String(v.purpose), reason: String(v.reason), productField: String(v.productField), phase: String(v.phase), stockField: String(o.resourceField), reserve: String(o.purpose) };
+}
+
+/** 某 kind 的一行（读维度表原行，不读 state：换算比只取静态材料与物品行，加载期与运行期同一读法）。没有即 E-DIM-REF-MISSING。 @param {LedgerEngine} engine @param {string} kind @param {string} id @returns {Row} */
+function staticRow(engine, kind, id) {
+  const rows = Object(tableOf(engine, kind).rows);
+  if (!Object.hasOwn(rows, id)) throw new KernelError('E-DIM-REF-MISSING', {}, `${kind} ${JSON.stringify(id)}: no row`);
+  return Object(rows[id]);
+}
+
+/**
+ * 存量资源与产物资源是否一对可取用的配对：存量资源条目 stockField 指向材料 M、去处含 stockTake.sink；产物资源条目 productField 指向物品、来源含 stockTake.source，
+ * 且该物品的组成恰是单一材料 M（份额 1）。从登记数据推出，不认任何资源、物品或材料代号。
+ * @param {LedgerEngine} engine @param {string} stockResource @param {string} product @returns {boolean}
+ */
+function isTakePair(engine, stockResource, product) {
+  const rule = stockTakeRule(engine);
+  const material = vocabEntry(engine, FAM.resource, stockResource)[rule.stockField];
+  const item = vocabEntry(engine, FAM.resource, product)[rule.productField];
+  if (typeof material !== 'string' || typeof item !== 'string') return false;
+  if (!codesOf(resourceRow(engine, stockResource), 'sinks').includes(rule.sink) || !codesOf(resourceRow(engine, product), 'sources').includes(rule.source)) return false;
+  const parts = staticRow(engine, KIND.item, item)[TAKE_DIM.composition];
+  return Array.isArray(parts) && parts.length === 1 && Object(parts[0])[COMPOSITION.ref] === material && Object(parts[0])[COMPOSITION.share] === 1;
+}
+
+/**
+ * 换算比 D（每个存量单位折成多少件产物）：材料密度（rules 指定物态）× 单位换算 × 一个存量单位的体积 ÷ 一件产物的质量，全程 BigInt 有理数（det-math 定点，单位经 unitSi），
+ * 必须是正整数，不整除或非正即 E-DIM-DOMAIN-RANGE；不是一对可取用的配对即 E-EFF-PARAM。
+ * @param {LedgerEngine} engine @param {string} stockResource @param {string} product @returns {number}
+ */
+export function stockTakeRatio(engine, stockResource, product) {
+  if (!isTakePair(engine, stockResource, product)) throw new KernelError('E-EFF-PARAM', {}, `${stockResource} -> ${product}: not a registered take pair`);
+  const rule = stockTakeRule(engine);
+  const material = String(vocabEntry(engine, FAM.resource, stockResource)[rule.stockField]);
+  const item = String(vocabEntry(engine, FAM.resource, product)[rule.productField]);
+  const rho = Object(staticRow(engine, KIND.material, material)[TAKE_DIM.density])[rule.phase];
+  const mass = staticRow(engine, KIND.item, item)[TAKE_DIM.mass];
+  if (typeof rho !== 'number' || typeof mass !== 'number') throw new KernelError('E-DIM-REF-MISSING', {}, `${stockResource} -> ${product}: ${material}.${TAKE_DIM.density}.${rule.phase} and ${item}.${TAKE_DIM.mass} must be numbers`);
+  const doc = engine.docData;
+  const [rn, rd] = fixedRatio(rho);
+  const [mn, md] = fixedRatio(mass);
+  const [un, ud] = unitSi(doc, Object(Object(headerOf(engine, KIND.material, TAKE_DIM.density).fields)[rule.phase]).unit);
+  const [vn, vd] = unitSi(doc, resourceRow(engine, stockResource).unit);
+  const [kn, kd] = unitSi(doc, headerOf(engine, KIND.item, TAKE_DIM.mass).unit);
+  const num = rn * un * vn * md * kd;
+  const den = rd * ud * vd * mn * kn;
+  if (den <= 0n || num <= 0n || num % den !== 0n || num / den > MAX_SAFE) throw new KernelError('E-DIM-DOMAIN-RANGE', {}, `${stockResource} -> ${product}: pieces per stock unit must be a positive integer, got ${num}/${den}`);
+  return Number(num / den);
+}
+
+/**
+ * 全部可取用配对的换算表：产物资源 → {ratio, stocks}。凡来源含 stockTake.source 的产物资源须至少配一种存量资源、凡去处含 stockTake.sink 的存量资源须至少配一种产物，
+ * 同一产物配多种存量资源时换算比须相等（否则累计无法按产物核对）；各配对换算比同 stockTakeRatio（须正整数）。不合即抛（E-DIM-STRUCT-FIELD 或 stockTakeRatio 的码）。
+ * @param {LedgerEngine} engine @returns {ReadonlyMap<string, Readonly<{ratio: number, stocks: readonly string[]}>>}
+ */
+export function stockTakeTable(engine) {
+  const rule = stockTakeRule(engine);
+  const ids = Object.keys(Object(Object(Object(engine.vocab).families)[FAM.resource]).entries).sort(cmp);
+  const hasCode = (/** @type {string} */ id, /** @type {string} */ field, /** @type {string} */ code) => codesOf(resourceRow(engine, id), field).includes(code);
+  const products = ids.filter((id) => hasCode(id, 'sources', rule.source));
+  const stocks = ids.filter((id) => hasCode(id, 'sinks', rule.sink));
+  /** @type {Map<string, {ratio: number, stocks: string[]}>} */
+  const out = new Map();
+  for (const product of products) {
+    const partners = stocks.filter((s) => isTakePair(engine, s, product));
+    if (partners.length === 0) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${product}: sources include ${rule.source} but no stock resource pairs with it`);
+    const ratios = partners.map((s) => stockTakeRatio(engine, s, product));
+    if (ratios.some((r) => r !== ratios[0])) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${product}: stock resources ${partners.join(', ')} give different take ratios ${ratios.join(', ')}`);
+    out.set(product, { ratio: ratios[0], stocks: partners });
+  }
+  for (const stock of stocks) {
+    const n = [...out.values()].filter((v) => v.stocks.includes(stock)).length;
+    if (n === 0) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${stock}: sinks include ${rule.sink} but no product resource pairs with it`);
+    if (n > 1) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${stock}: pairs with ${n} product resources, outflowTotals could not tell which product a withdrawal belongs to`);
+  }
+  return out;
+}
+
+/** 存量单元名下储备分区里某资源恰一个账户的账户串（没有即 E-DIM-REF-MISSING，多于一个即 E-EFF-PARAM：取用不替人挑账户）。 @param {LedgerEngine} engine @param {LedgerState} state @param {string} holder @param {string} resource @returns {string} */
+function soleAccount(engine, state, holder, resource) {
+  const { reserve } = stockTakeRule(engine);
+  const hits = accountsOf(engine, state, holder).filter((a) => a.resource === resource && a.purpose === reserve);
+  if (hits.length === 0) throw new KernelError('E-DIM-REF-MISSING', {}, `${holder}: no ${resource} account in ${reserve}`);
+  if (hits.length > 1) throw new KernelError('E-EFF-PARAM', {}, `${holder}: ${hits.length} ${resource} accounts in ${reserve}, take needs exactly one`);
+  return hits[0].account;
+}
+
+/**
+ * 存量单元某水源资源的取水累计（整存量单位）：储备分区下该资源各批次键的 outflowTotals 累计之和。账本里唯一的一份扣水累计（post 对 trackOutflow 分区的减量腿自动记），取用与守恒核对共读这里。
+ * @param {LedgerEngine} engine @param {LedgerState} state @param {string} unit @param {string} resource @returns {number}
+ */
+export function stockWithdrawnOf(engine, state, unit, resource) {
+  const { reserve } = stockTakeRule(engine);
+  const byKey = Object(Object(Object(readPath(state, engine.P.outflowTotals(unit)))[reserve])[resource]);
+  return Object.values(byKey).reduce((/** @type {number} */ sum, c) => sum + Number(Object(c).cumulative || 0), 0);
+}
+
+/** 一格非负安全整数状态（没写过即 undefined）；写了不合即 E-DIM-DOMAIN-RANGE。 @param {unknown} v @param {string} what @returns {number | undefined} */
+function countOf(v, what) {
+  if (v === undefined) return undefined;
+  if (!Number.isSafeInteger(v) || Number(v) < 0) throw new KernelError('E-DIM-DOMAIN-RANGE', {}, `${what}: must be a non-negative safe integer`);
+  return Number(v);
+}
+
+/**
+ * 取用计划（只读；stockTakeAvailable 与 postStockTake 共用这一份计算）：换算比、水源账户、当前余数、可取件数 = 水源余额 × D − 余数（BigInt 算，超出安全整数即 E-DIM-DOMAIN-RANGE）。
+ * 余额与余数都读本事务里的最新状态（writePath 原地写、可回滚，同一事务里连取两次第二次读到第一次的写入）。
+ * @param {LedgerEngine} engine @param {LedgerState} state @param {{unit: string, stockResource: string, product: string}} t
+ * @returns {{ratio: number, stockAccount: string, rem: number, available: number}}
+ */
+function takePlan(engine, state, t) {
+  if (typeof t.unit !== 'string' || t.unit.length === 0) throw new KernelError('E-EFF-PARAM', {}, 'take: unit must be a non-empty string');
+  const ratio = stockTakeRatio(engine, t.stockResource, t.product);
+  const stockAccount = soleAccount(engine, state, t.unit, t.stockResource);
+  const bal = Number(balanceOf(engine, state, parseAccount(engine, stockAccount)));
+  const rem = countOf(readPath(state, engine.P.stockRemainders(t.unit, t.product)), `stockRemainders.${t.unit}.${t.product}`) ?? 0;
+  if (rem >= ratio) throw new KernelError('E-DIM-DOMAIN-RANGE', {}, `stockRemainders.${t.unit}.${t.product}: ${rem} must be below ${ratio}`);
+  const available = BigInt(bal) * BigInt(ratio) - BigInt(rem);
+  if (available > MAX_SAFE) throw new KernelError('E-DIM-DOMAIN-RANGE', {}, `${t.unit} ${t.stockResource}: takeable pieces ${available} exceed the safe integer range`);
+  return { ratio, stockAccount, rem, available: Number(available) };
+}
+
+/**
+ * 当前可取件数 = 水源余额 × D − 余数（只读；取用者装得下多少、够不够工时由调用方再取小）。水源账户（存量单元名下该资源恰一户）、资源配对读不到即抛（E-DIM-REF-MISSING、E-EFF-PARAM）。
+ * @param {LedgerEngine} engine @param {LedgerState} state @param {{unit: string, stockResource: string, product: string}} t @returns {number}
+ */
+export function stockTakeAvailable(engine, state, t) {
+  return takePlan(engine, state, t).available;
+}
+
+/**
+ * 某材料作取用水源时的配对（取用原语 take 的写者、取用候选筛选共用这一处；从 stockTakeTable 的登记数据推出，不认任何材料、资源代号）：
+ * 存量资源条目 stockField（material）指向它的那条资源、配成对的产物资源与物品、换算比 D。该材料不是取用水源即 null。同一材料指向多条存量资源即 E-DIM-STRUCT-FIELD（取用不替人挑资源）。
+ * @param {LedgerEngine} engine @param {unknown} material @returns {Readonly<{stockResource: string, product: string, item: string, ratio: number}> | null}
+ */
+export function takePairOfMaterial(engine, material) {
+  const rule = stockTakeRule(engine);
+  const hits = takePairs(engine).filter((p) => vocabEntry(engine, FAM.resource, p.stockResource)[rule.stockField] === material);
+  if (hits.length > 1) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `material ${JSON.stringify(material)}: ${hits.length} take pairs, want at most one`);
+  return hits.length === 0 ? null : Object.freeze(hits[0]);
+}
+
+/**
+ * 全部取用配对（按产物资源、水源资源码点序）：{stockResource, product, item, ratio}。取用写者算「手里已有的取用产物占多少容器」读它。
+ * @param {LedgerEngine} engine @returns {ReadonlyArray<Readonly<{stockResource: string, product: string, item: string, ratio: number}>>}
+ */
+export function takePairs(engine) {
+  const rule = stockTakeRule(engine);
+  /** @type {Array<Readonly<{stockResource: string, product: string, item: string, ratio: number}>>} */
+  const out = [];
+  for (const [product, v] of [...stockTakeTableMemo(engine)].sort((a, b) => cmp(a[0], b[0]))) {
+    for (const stockResource of v.stocks) out.push(Object.freeze({ stockResource, product, item: String(vocabEntry(engine, FAM.resource, product)[rule.productField]), ratio: v.ratio }));
+  }
+  return Object.freeze(out);
+}
+
+/**
+ * 一件取用产物的质量与体积（SI 有理数 [分子, 分母]：千克、立方米）：质量取物品行 massKg，体积 = 质量 ÷ 材料在 stockTake.phase 物态下的密度；单位都经单位表换算。
+ * 同 stockTakeRatio 读同一批数据，须是一对可取用的配对（否则 E-EFF-PARAM）。
+ * @param {LedgerEngine} engine @param {string} stockResource @param {string} product
+ * @returns {Readonly<{massSi: readonly bigint[], volumeSi: readonly bigint[]}>}
+ */
+export function stockTakePiece(engine, stockResource, product) {
+  if (!isTakePair(engine, stockResource, product)) throw new KernelError('E-EFF-PARAM', {}, `${stockResource} -> ${product}: not a registered take pair`);
+  const rule = stockTakeRule(engine);
+  const material = String(vocabEntry(engine, FAM.resource, stockResource)[rule.stockField]);
+  const item = String(vocabEntry(engine, FAM.resource, product)[rule.productField]);
+  const rho = Object(staticRow(engine, KIND.material, material)[TAKE_DIM.density])[rule.phase];
+  const mass = staticRow(engine, KIND.item, item)[TAKE_DIM.mass];
+  if (typeof rho !== 'number' || typeof mass !== 'number') throw new KernelError('E-DIM-REF-MISSING', {}, `${stockResource} -> ${product}: ${material}.${TAKE_DIM.density}.${rule.phase} and ${item}.${TAKE_DIM.mass} must be numbers`);
+  const doc = engine.docData;
+  const [rn, rd] = fixedRatio(rho);
+  const [mn, md] = fixedRatio(mass);
+  const [un, ud] = unitSi(doc, Object(Object(headerOf(engine, KIND.material, TAKE_DIM.density).fields)[rule.phase]).unit);
+  const [kn, kd] = unitSi(doc, headerOf(engine, KIND.item, TAKE_DIM.mass).unit);
+  return Object.freeze({ massSi: [mn * kn, md * kd], volumeSi: [mn * kn * rd * ud, md * kd * rn * un] });
+}
+
+/** 可作取用水源的材料代号（升序）：takePairOfMaterial 非空的那些。菜单的存量对象候选筛选（stock.takeable 读数，rules/act/catalog.mjs）读它。 @param {LedgerEngine} engine @returns {readonly string[]} */
+export function takeableMaterials(engine) {
+  const rule = stockTakeRule(engine);
+  const out = new Set();
+  for (const v of stockTakeTableMemo(engine).values()) for (const s of v.stocks) out.add(String(vocabEntry(engine, FAM.resource, s)[rule.stockField]));
+  return Object.freeze([...out].sort(cmp));
+}
+
+// 取用配对表加载后不变，只与世界数据副本有关：按副本记一次（同 registry.mjs#ruleValue 的缓存口径，kernel/memo.mjs）。
+const TAKE_TABLE_MEMO = 'rules/economy/ledger.mjs#stockTakeTable';
+const TAKE_TABLE_INPUTS = Object.freeze([Object.freeze(['tableDocs'])]);
+/** @param {LedgerEngine} engine @returns {ReadonlyMap<string, Readonly<{ratio: number, stocks: readonly string[]}>>} */
+function stockTakeTableMemo(engine) {
+  return stateMemo(engine.docData, undefined, [TAKE_TABLE_MEMO], () => stockTakeTable(engine), TAKE_TABLE_INPUTS);
+}
+
+/**
+ * kernelApi postStockTake（接口稿 §3；take 原语写者在写入阶段调，不在解析阶段）：存量单元 unit 储备分区的水源资源 stockResource 被 holder 取走 qty 件 product。
+ * qty 须是正安全整数（E-EFF-PARAM）、不得超过 stockTakeAvailable（E-LEDGER-NEGATIVE，什么都不写）。acc = 余数 + qty，whole = ⌊acc ÷ D⌋，新余数 = acc − whole × D；
+ * 同一笔 post：holder 名下 stockTake.purpose 分区新开一个批次的产物账户 +qty 并记取水来源；whole > 0 时水源账户 −whole 并记取水去处；再写 stockRemainders（余数为 0 也写记录）。扣水累计由 post 记入 outflowTotals。
+ * 任一步被拒即抛，须由调用方的事务整笔撤回（不要吞掉错误）。返回 {qty, whole, remainder, account}（account 是产物入账的账户串）。
+ * @param {LedgerEngine} engine @param {LedgerState} state @param {{unit: string, stockResource: string, product: string, qty: number, holder: string, reason: string}} take @param {unknown} tx
+ * @returns {{qty: number, whole: number, remainder: number, account: string}}
+ */
+export function postStockTake(engine, state, take, tx) {
+  const t = Object(take);
+  if (!isQty(t.qty)) throw new KernelError('E-EFF-PARAM', {}, 'take: qty must be a positive safe integer');
+  if (typeof t.holder !== 'string' || t.holder.length === 0) throw new KernelError('E-EFF-PARAM', {}, 'take: holder must be a non-empty string');
+  const plan = takePlan(engine, state, t);
+  if (t.qty > plan.available) throw new KernelError('E-LEDGER-NEGATIVE', {}, `take: ${t.qty} pieces asked, only ${plan.available} left in ${t.unit} ${t.stockResource}`);
+  const rule = stockTakeRule(engine);
+  // 余数加件数可能超出安全整数，用 BigInt 算；whole、remainder 本身都在安全整数内。
+  const acc = BigInt(plan.rem) + BigInt(t.qty);
+  const whole = Number(acc / BigInt(plan.ratio));
+  const remainder = Number(acc % BigInt(plan.ratio));
+  // 取来的水每次新开批次（不并进已有账户）：账本没有公共的可合并判定（卷三乙 K-3 未建），不合并总是合规；自己不写一套判定。
+  const account = openAccount(engine, state, t.holder, { kind: t.product }, rule.purpose, tx);
+  /** @type {unknown[]} */
+  const legs = [{ source: rule.source, resource: t.product, qty: t.qty }, { account, delta: t.qty }];
+  if (whole > 0) legs.push({ account: plan.stockAccount, delta: -whole }, { sink: rule.sink, resource: t.stockResource, qty: whole });
+  post(engine, state, { legs, reason: t.reason, refs: { holder: t.holder, unit: t.unit } }, tx);
+  const { P } = engine;
+  writePath(state, P.stockRemainders(t.unit, t.product), remainder, tx);
+  return { qty: t.qty, whole, remainder, account };
+}
 
 /**
  * kernelApi balance（卷六 :354）：账户串所指账户的余额；没开户即 E-DIM-REF-MISSING。只读。

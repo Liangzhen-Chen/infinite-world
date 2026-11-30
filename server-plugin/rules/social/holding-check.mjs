@@ -4,7 +4,7 @@ import { KernelError } from '../../kernel/errors.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { LEDGER, FAM, CAPPED, vocabEntry, resourceRow, codesOf } from '../economy/ledger.mjs';
 import { SOCIAL, RULE, KIND_FAMILY, ROW, TRIGGER, STAY, kindRow, writeEntryNames, dispositionNames } from './holdings.mjs';
-import { outfitRule, outfitPlan, resourceOfItem } from './outfit.mjs';
+import { outfitRule, outfitPlan, resourceOfItem, startingItemsOf } from './outfit.mjs';
 
 const BUDGET = 'budget';
 const BUDGET_MODE = 'budgetMode';
@@ -72,8 +72,8 @@ export function checkOutfitTables(engine) {
   for (const family of [...families].sort(cmp)) {
     const entries = Object(Object(Object(Object(engine.vocab).families)[family]).entries);
     for (const id of Object.keys(entries).sort(cmp)) {
-      const list = Object(entries[id])[String(o.itemsField)];
-      if (!Array.isArray(list)) continue;
+      const list = startingItemsOf(engine, entries[id]);
+      if (list === null) continue;
       for (const raw of list) {
         const item = String(Object(raw).item);
         const resource = resourceOfItem(engine, item);

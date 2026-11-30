@@ -20,7 +20,7 @@ test('1c. 被许可条件筛掉的开放建筑（accessClass 的 needsGrant 为�
   assert.ok(restricted.length > 0, '前提：数据中应有 needsGrant 为真的开放建筑（私宅）');
   for (const k of restricted) assert.equal(offered.includes(k), false, `被筛掉的 ${k} 不应在落脚处候选里`);
   const open = S.expectedLodges(S.PLACE_ROWS).length + restricted.length;
-  const allOpen = Object.keys(S.PLACE_ROWS).filter((k) => S.isBuilding(k) && S.isUnderOpen(S.PLACE_ROWS, k));
+  const allOpen = Object.keys(S.PLACE_ROWS).filter((k) => S.isBuilding(k) && S.isUnderOpen(S.PLACE_ROWS, k) && S.isRoofed(k));
   assert.equal(allOpen.length, open, '开放建筑 = 候选 + 被筛（无遗漏、无重复）');
   for (const k of allOpen.filter((x) => !restricted.includes(x))) assert.equal(offered.includes(k), true, `未被筛的开放建筑 ${k} 应在候选里`);
 });
@@ -54,4 +54,18 @@ test('2b. 同一世界、同一串输入两次开局：pos 与 facing 逐位相�
   const b = await S.startAt(0);
   assert.equal(S.canon(S.posOf(a.world, a.avatar)), S.canon(S.posOf(b.world, b.avatar)), '两次开局的 pos 应逐位相同');
   assert.equal(S.facingOf(a.world, a.avatar), S.facingOf(b.world, b.avatar), '两次开局的 facing 应相同');
+});
+
+test('1d. 露天形制的设施（形制条目 roofed 非真，含开放地点里的取水井）不在落脚处候选里；不是露天的、也不要许可的开放建筑一个不少', async () => {
+  const { world } = await S.freshWorld();
+  const offered = S.lodgeOffer(world);
+  const openAir = S.BUILDING_IDS.filter((k) => S.isUnderOpen(S.PLACE_ROWS, k) && !S.isRoofed(k));
+  // 前提：开放地点里确有露天设施，且其中有挂 accessStock（指向存量单元，取水点）的井——用数据选，不写 id。
+  assert.ok(openAir.some((k) => S.PLACE_ROWS[k].accessStock !== undefined), '前提：开放地点里应有带 accessStock 的露天设施（井）');
+  for (const k of openAir) assert.equal(offered.includes(k), false, `露天设施 ${k} 不应在落脚处候选里`);
+  // 有顶的开放建筑里，不要许可的，全在（本次加井与加条件都不让既有候选减少；与井无关的规则只收窄露天形制）。
+  const kept = S.BUILDING_IDS.filter((k) => S.isUnderOpen(S.PLACE_ROWS, k) && S.isRoofed(k) && !S.needsGrantOf(S.PLACE_ROWS, k));
+  assert.ok(kept.length > 0);
+  for (const k of kept) assert.equal(offered.includes(k), true, `有顶且不要许可的开放建筑 ${k} 应在候选里`);
+  assert.equal(offered.length, kept.length, '候选恰为有顶、不要许可的开放建筑');
 });
