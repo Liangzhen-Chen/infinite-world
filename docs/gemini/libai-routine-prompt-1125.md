@@ -1,4 +1,4 @@
-# 给李白（Grok Bot）的 Routine Prompt（可直接粘贴使用）
+# 给李白（Grok Bot）的 Routine Prompt【已停用：B1 工作流换代，亮圳 2026-11-30 08:10 批准。联络统一用 bot:李白，见 CLAUDE.md 第 4 节；以下只作历史，不要再粘贴使用】
 
 - **配套主文档**：`docs/gemini/kickoff-1125.md`（第六章）
 - **版本日期**：2026-11-25（基线 `master 395986f01`）

@@ -44,7 +44,7 @@ jobs:
       - run: node tools/accept/run.mjs pre_commit
       - run: npm run test:e2e
       - run: node tools/accept/e2e-wire-cut.mjs
-      # 计时测试名单只在 tests/timing-tests.txt 一处（main、full 与 cloud-test.yml 共读）。
+      # 计时测试名单只在 tests/timing-tests.txt 一处（main 与 full 共读）。
       - name: 计时测试（串行，不与其他测试并发）
         run: |
           grep -v '^#' tests/timing-tests.txt | sed '/^$/d' > "$RUNNER_TEMP/timing.txt"
@@ -75,7 +75,7 @@ jobs:
       - run: npm run typecheck
       - run: node tools/accept/run.mjs pre_commit
       - run: node tools/gen-status-snapshot.mjs
-      # 计时测试名单只在 tests/timing-tests.txt 一处（main、full 与 cloud-test.yml 共读）。
+      # 计时测试名单只在 tests/timing-tests.txt 一处（main 与 full 共读）。
       - name: 计时测试（串行，不与其他测试并发）
         run: |
           grep -v '^#' tests/timing-tests.txt | sed '/^$/d' > "$RUNNER_TEMP/timing.txt"

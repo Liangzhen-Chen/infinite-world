@@ -1,4 +1,4 @@
-# 《无限原野》开工文件（Orca 多代理协作 + 抗失忆 + 全流程落地版）
+# 《无限原野》开工文件（Orca 多代理协作 + 抗失忆 + 全流程落地版）【历史文件：派活、通知与 Grok Bot/Webhook 写法已作废，联络统一用 bot:李白，现行规矩只看 CLAUDE.md（亮圳 2026-11-30 08:10 批准）】
 
 - **代码与盘面基线**：`origin/master` 提交 `395986f01`（`chore/workspace-cleanup` 已合并至 `master` 并推送，全量单测 `2239/2239` 绿；已合入分支 `antigravity`，2026-11-25 伦敦时间）。
 - **撰写角色**：Antigravity / Gemini（独立审核席，工作树 `F:/dnd-worktrees/dnd/antigravity`，分支 `antigravity`——固定做独立审核与架构把关，**不写业务代码**）。

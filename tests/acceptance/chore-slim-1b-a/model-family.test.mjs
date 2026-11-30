@@ -1,10 +1,10 @@
 // SLIM-1B-A 黑盒验收 ② 三方模型族判据仍在且仍拦：从 tools/ 下按导出名找到判据模块（不写死文件名），
-// 写码与审卡同族 → 给出违规；三族互异 → 空。tools/dispatch/dispatch.mjs 仍 import 该模块，派前入口 checkRoleModel 行为不变。
+// 写码与审卡同族 → 给出违规；三族互异 → 空。B1 工作流换代（亮圳 2026-11-30 08:10 批准方案甲）删 tools/dispatch/，派前入口用例 2g 随之删除，判据用例保留。
 // 出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-slim-1b-a。依据：卷十二:108、卷十二:163（见 出题.md）。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, resolve, dirname } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
@@ -60,23 +60,4 @@ test('2e 三族互异（Sonnet / Haiku / Opus）→ 空', () => {
 
 test('2f 三族互异且含 DeepSeek 族（写码 deepseek-flash）→ 空', () => {
   assert.deepEqual(judge('deepseek-flash', 'claude-haiku-5-5', 'claude-opus-5-5'), []);
-});
-
-test('2g 派前入口：tools/dispatch/dispatch.mjs 仍 import 判据模块，checkRoleModel 对本卡派卡.md 的行为正确', async () => {
-  const dispatchPath = join(ROOT, 'tools/dispatch/dispatch.mjs');
-  const src = readFileSync(dispatchPath, 'utf8');
-  const dir = dirname(dispatchPath);
-  const specs = [...src.matchAll(/from\s+['"]([^'"]+)['"]/g)].map((m) => m[1]).filter((s) => s.startsWith('.'));
-  const importsJudge = specs.some((s) => {
-    const base = resolve(dir, s);
-    return base === defining[0] || base === defining[0].replace(/\.(mjs|js)$/, '');
-  });
-  assert.ok(importsJudge, 'tools/dispatch/dispatch.mjs 应 import 模型族判据所在模块');
-
-  const { checkRoleModel } = await import(pathToFileURL(dispatchPath).href);
-  assert.equal(typeof checkRoleModel, 'function', 'dispatch.mjs 应仍导出 checkRoleModel');
-  const archive = readFileSync(join(ROOT, 'docs/卡档案/chore-slim-1b-a/派卡.md'), 'utf8');
-  assert.deepEqual(checkRoleModel(archive, '写码', 'claude-sonnet-5-5'), [], '写码用登记的 Sonnet 应放行');
-  assert.ok(checkRoleModel(archive, '写码', 'claude-opus-5-5').length > 0, '写码换成未登记族应拒');
-  assert.ok(checkRoleModel(archive, '审卡', 'claude-sonnet-5-5').length > 0, '审卡与写码同族应拒');
 });

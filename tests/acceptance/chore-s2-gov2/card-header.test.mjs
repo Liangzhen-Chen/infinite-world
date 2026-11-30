@@ -26,10 +26,11 @@ test('CLAUDE.md 写了登记分片目录 state-owners.d/ 与 entry-registry.d/�
 });
 
 test('CLAUDE.md 删文件闸门与 K1126-WTDEL 一致：提到已合卡工作树目录可删并引裁定号（卷十二:108）', () => {
-  const gate = lines(CLAUDE).filter((l) => l.includes('删文件'));
-  assert.equal(gate.length >= 1, true, 'CLAUDE.md 没有「删文件」闸门条');
-  const row = gate.join('\n');
-  assert.ok(row.includes('K1126-WTDEL'), '删文件闸门条没引 K1126-WTDEL');
+  // B1 工作流换代（亮圳 2026-11-30 08:10 批准方案甲）：闸门与例外分成两处写，按新结构分别核。
+  assert.match(CLAUDE, /只有亮圳本人可批[\s\S]*删除仓库历史文件/, 'CLAUDE.md 没有「删除仓库历史文件只有亮圳本人可批」的闸门');
+  const row = lines(CLAUDE).filter((l) => l.includes('K1126-WTDEL')).join('\n');
+  assert.ok(row, '例外条没引 K1126-WTDEL');
+  assert.ok(/只删目录，不删分支/.test(row), '例外条没写只删目录、不删分支');
   assert.ok(/工作树/.test(row), '删文件闸门条没提工作树目录');
   assert.ok(/合入|已合/.test(row), '删文件闸门条没写已合卡这一前提');
   assert.ok(/亮圳/.test(row), '删文件闸门条丢了其他删除须亮圳同意');
