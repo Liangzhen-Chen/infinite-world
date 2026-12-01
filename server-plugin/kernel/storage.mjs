@@ -86,7 +86,8 @@ const SHAPE_OF = Object.freeze({
   [T.type.map]: isMapObject, [T.type.struct]: isMapObject,
 });
 
-/** 声明里的 rx（顶层与嵌套）换成同样可空的 string；每个声明节点只走一次，不改原声明。 @param {any} def @returns {any} */
+/** @typedef {{type?: string, nullable?: boolean, of?: ValueDef, key?: ValueDef, value?: ValueDef, anyOf?: ValueDef[], oneOf?: ValueDef[], fields?: Record<string, ValueDef>}} ValueDef */
+/** 声明里的 rx（顶层与嵌套）换成同样可空的 string；每个声明节点只走一次，不改原声明。 @param {ValueDef} def @returns {ValueDef} */
 function textifyRx(def) {
   if (!isMapObject(def)) return def;
   if (def.type === T.type.rx) return { type: T.type.string, nullable: def.nullable === true };
@@ -120,7 +121,7 @@ function checkPropValue(engine, state, def, value, segs, creating = false) {
   /** @type {{code: string, want?: unknown} | null} */
   let bad = null;
   if (value !== null && Object.hasOwn(SHAPE_OF, def.type) && !SHAPE_OF[def.type](value)) bad = { code: 'E-DIM-DOMAIN-RANGE', want: def.type };
-  else checkValue(textifyRx(def), value, valueEnv(engine, state), { path: '' }, (e) => { if (bad === null) bad = /** @type {any} */ (e); });
+  else checkValue(textifyRx(def), value, valueEnv(engine, state), { path: '' }, (e) => { if (bad === null) bad = /** @type {{code: string, want?: unknown}} */ (e); });
   if (bad !== null) throw new KernelError(bad.code, {}, `${segs.join(GRAMMAR_TOKENS.pathSep)}: value ${JSON.stringify(value)} does not fit ${String(bad.want)}`);
 }
 
@@ -229,7 +230,7 @@ export function kindOfEntity(engine, state, id) {
   return kind;
 }
 
-/** kindOfEntity 的查找本体：两处都认不出返回 undefined（写入核对的 env.kindOf 用），入参或登记不对照样抛。 @param {Parameters<typeof kindOfEntity>[0]} engine @param {any} state @param {string} id @returns {string | undefined} */
+/** kindOfEntity 的查找本体：两处都认不出返回 undefined（写入核对的 env.kindOf 用），入参或登记不对照样抛。 @param {Parameters<typeof kindOfEntity>[0]} engine @param {{created?: unknown}} state @param {string} id @returns {string | undefined} */
 function findKind(engine, state, id) {
   requireState(state);
   if (typeof id !== 'string' || id.length === 0) throw new KernelError('E-DIM-ID-FORMAT', {}, 'id must be a non-empty string');
