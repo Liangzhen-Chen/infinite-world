@@ -6,7 +6,7 @@ param([ValidateSet('precommit', 'test')][string]$Kind = 'test')
 
 $KeepFreeGB = 10      # 放行后预计仍须留的空闲内存
 $StopBelowGB = 6      # 低于此值停掉最新的测试进程
-$CostGB = @{ precommit = 1.8; test = 1.0 }[$Kind]
+$CostGB = @{ precommit = 0.2; test = 1.0 }[$Kind]
 $TestCmdPattern = 'commit-hook|pre-push|run\.mjs|--test|build-grid'
 
 $os = Get-CimInstance Win32_OperatingSystem

@@ -1,9 +1,11 @@
-// 提交与 CI 共用的 4 条结构底线：没有豁免名单、没有基线、没有跳过开关，任一命中即退出码 1。
+// 提交与 CI 共用的 5 条底线：没有豁免名单、没有基线、没有跳过开关，任一命中即退出码 1。
 // 用法：node tools/guard/check.mjs
 //  1 内核边界：kernel/ 实际文件与 files.json 逐一对应且不超过 15 个；只引用内核自己的文件与 Node 内置模块
 //  2 内核循环：内核文件之间没有循环引用
 //  3 归档隔离：生产代码、世界数据、工具、核心测试与 CI 配置不引用归档仓
 //  4 中文判断：运行代码不拿写死的中文做判断（正则、比较、case、字串匹配方法的实参）
+//  5 密钥与公网 IP：暂存区（即将提交的内容）里没有常见密钥形态与公网 IPv4；归档仓不扫
+import { spawnSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -113,9 +115,28 @@ for (const [file, tree] of trees) {
   visit(tree, (n) => { if (judgesByHan(n)) fail('中文判断', `${file}:${n.loc.start.line}`, '拿写死的中文做判断，改为读数据表'); });
 }
 
+// 5 密钥与公网 IP（只报位置，不打印命中的内容）
+const SECRET = /gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40}|sk-[A-Za-z0-9_-]{32}|AKIA[0-9A-Z]{16}|AKID[A-Za-z0-9]{32}|AIza[0-9A-Za-z_-]{35}|xox[abprs]-[0-9A-Za-z-]{20}|-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----/;
+const IPV4 = /(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])/g;
+/** 公网地址：四段都在 0–255，且不属于本机、内网、文档示例、组播与保留段。 */
+function isPublicIp(text) {
+  const [a, b, c, d] = text.split('.').map(Number);
+  if ([a, b, c, d].some((n) => n > 255) || a === 0 || a === 10 || a === 127 || a >= 224) return false;
+  return !((a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
+    || (a === 192 && b === 0 && (c === 0 || c === 2)) || (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) || (a === 203 && b === 0 && c === 113));
+}
+const PREFILTER = '(gh[pousr]_|github_pat_|sk-|AKIA|AKID|AIza|xox[abprs]-|PRIVATE KEY|([0-9]{1,3}[.]){3}[0-9])';
+const grep = spawnSync('git', ['grep', '--cached', '-nIzE', PREFILTER, '--', ':/', ':(exclude,top)archive'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 28 });
+if (grep.error || (grep.status !== 0 && grep.status !== 1)) throw new Error('git grep 失败：' + (grep.error ? grep.error.message : grep.stderr));
+for (const row of grep.stdout.split('\n').filter(Boolean)) {
+  const [file, line, text] = row.split('\0');
+  if (SECRET.test(text)) fail('密钥', file + ':' + line, '有密钥形态的文字');
+  if ([...text.matchAll(IPV4)].some((m) => isPublicIp(m[0]))) fail('公网 IP', file + ':' + line, '有公网 IPv4 地址');
+}
+
 if (errors.length) {
-  process.stderr.write(`结构检查未通过，共 ${errors.length} 处：\n${errors.map((e) => `  ${e}`).join('\n')}\n`);
+  process.stderr.write(`检查未通过，共 ${errors.length} 处：\n${errors.map((e) => `  ${e}`).join('\n')}\n`);
   process.exitCode = 1;
 } else {
-  process.stdout.write(`结构检查通过：4 条，运行代码 ${trees.size} 个文件，内核 ${actual.length}/${KERNEL_MAX}\n`);
+  process.stdout.write(`检查通过：5 条，运行代码 ${trees.size} 个文件，内核 ${actual.length}/${KERNEL_MAX}\n`);
 }
