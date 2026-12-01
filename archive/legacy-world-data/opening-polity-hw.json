@@ -1,9 +1,0 @@
-{
- "version": 1,
- "source": "作者",
- "note": "试玩地区（河湾村一带）开局统治边的手写数据（李白 11-23 前置卡 A A-2；手写优先，卷十 R10-1.7、卷八 R8-18.9 末句）：两条统治边。王国主权组织 org_realm_main、河湾村村社 org_village_hw、王国政体行 polity_realm_main 三行已由前置卡 D 迁入真实表（world/ontology/dimensions/org.json、polity.json 的 rows，treasury 取 purpose_general，卷六勘误 1123k50），本文件不再重复。统治边是开局一步写进状态的持有边，不是表里的行，所以留在这里（世界创建事务的装载器读成 heldBy，属 6-16）。显示名（国号等）归语言包，只有代号；国号世界设计方案 D1 未定（docs/研究/世界设计完整方案-1122.md :492），所以不写名字。郡级治理世界设计方案 :134–:140 是王国下的郡守职位、不是郡组织行，郡守职位的种类行与权能词表未定，不写郡组织行（见 docs/卡回报/polity-org.md“须李白”）。",
- "governs": [
-  {"place": "loc_capital", "org": "org_realm_main", "cause": "verb_opening", "basis": "作者；卷八 :260 国家驻地之外各站点经下级聚落组织统治，驻地站点自己由国家直接持有"},
-  {"place": "loc_hw", "org": "org_village_hw", "cause": "verb_opening", "basis": "作者；河湾村站点归河湾村村社（R8-18.9 ③ 开局统治边在聚落组织上）；原属站点指向它的子站点由生成阶段 ③ 按 originSite 连到本组织"}
- ]
-}
