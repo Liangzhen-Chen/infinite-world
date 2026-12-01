@@ -55,11 +55,16 @@ export function provisionHome(engine, state, { holder, members, spot, withKit },
   const kit = kitOf(engine);
   const o = outfitRule(engine);
   const lotPrefix = String(Object(ruleValue(engine.docData, LEDGER, 'account'))[INSTANCE_LOT]);
+  // 全部物品合成两笔：一笔从开局来源入账，一笔写上落点（落点只能经 {splitFrom, spot} 的批次腿写，不能与入账同笔）。
+  /** @type {unknown[]} */
+  const grants = [];
+  /** @type {unknown[]} */
+  const places = [];
   const give = (/** @type {string} */ resource, /** @type {string | undefined} */ key, /** @type {string} */ item, /** @type {number} */ n) => {
     const account = openAccount(engine, state, holder, key === undefined ? { kind: resource } : { kind: resource, key }, String(o.purpose), tx);
     const { attrs } = genesisLot(engine, state, String(o.costPurpose), item, n);
-    post(engine, state, { legs: [{ source: o.source, resource, qty: n }, { account, delta: n, lot: { attrs } }], reason: String(o.reason), refs: { holder } }, tx);
-    post(engine, state, { legs: [{ account, delta: -n }, { account, delta: n, lot: { splitFrom: parseAccount(engine, account).key, spot } }], reason: String(o.reason), refs: { holder } }, tx);
+    grants.push({ source: o.source, resource, qty: n }, { account, delta: n, lot: { attrs } });
+    places.push({ account, delta: -n }, { account, delta: n, lot: { splitFrom: parseAccount(engine, account).key, spot } });
   };
   if (withKit) {
     const plan = outfitPlan(engine, kit.items);
@@ -71,6 +76,7 @@ export function provisionHome(engine, state, { holder, members, spot, withKit },
     for (const b of plan.bulk) give(resourceOfItem(engine, b.item), undefined, b.item, b.n);
   }
   give(resourceOfItem(engine, kit.staple), undefined, kit.staple, stapleCount(engine, state, members, kit.staple, kit.days));
+  for (const legs of [grants, places]) post(engine, state, { legs, reason: String(o.reason), refs: { holder } }, tx);
 }
 
 /**

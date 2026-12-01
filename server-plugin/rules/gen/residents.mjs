@@ -11,7 +11,7 @@ import { ruleValue } from '../load/registry.mjs';
 import { instantiateEntity } from '../lifecycle/terminate.mjs';
 import { placeSubject } from '../travel/position.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
-import { openMind } from '../act/mind.mjs';
+import { openMinds } from '../act/mind.mjs';
 import { provisionHome } from './provision.mjs';
 import { openHolding, holdingsOfKind } from '../social/holdings.mjs';
 import { staticUnitOf, unitOfPlace } from '../sim/sim-tiers.mjs';
@@ -137,7 +137,7 @@ export function residentsStage(engine, state, siteId, tx) {
     if (typeof tryDim(engine, state, id, DIM.household) !== 'string' && spotOf(id) !== undefined) provisionHome(engine, state, { holder: id, members: [id], spot: Object(spotOf(id)), withKit: true }, tx);
   }
   // 口粮入账之后才建：各人记得自己家里有什么。没有位置的人没法行动，不建。
-  for (const id of mine) if (spotOf(id) !== undefined) openMind(engine, state, id, String(homes.get(id)), clockMinute(engine, state), tx);
+  openMinds(engine, state, mine.filter((id) => spotOf(id) !== undefined).map((id) => ({ id, home: String(homes.get(id)) })), clockMinute(engine, state), tx);
   return { gaps };
 }
 

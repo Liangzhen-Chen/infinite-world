@@ -290,28 +290,31 @@ function writeMind(engine, state, id, { known, goal, wake }, tx) {
 }
 
 /**
- * 给安置好的居民建这份记录（gen/residents.mjs 在口粮器具入账之后调）：住处放着的东西能补哪些需要、本聚落的取用点取出的东西能补哪些需要，都还没试过。
+ * 给安置好的居民各建一份记录（gen/residents.mjs 在口粮器具入账之后调）：住处放着的东西能补哪些需要、本聚落的取用点取出的东西能补哪些需要，都还没试过。
  * 【客观初始锚点】常住的人本来就知道自己家和村里的水源；拆除条件：建成探索与传闻，开局记忆改由真实经历得来。
- * @param {MindEngine} engine @param {object} state @param {string} id @param {string} home @param {number} at @param {unknown} tx
+ * 全部取用点只找一遍，各人按自己住处的聚落取用（不是每个人都把所有地点过一遍）。
+ * @param {MindEngine} engine @param {object} state @param {ReadonlyArray<Readonly<{id: string, home: string}>>} residents @param {number} at @param {unknown} tx
  */
-export function openMind(engine, state, id, home, at, tx) {
+export function openMinds(engine, state, residents, at, tx) {
+  const taps = engine.bake.placeTree.byLevel.flatMap((place) => {
+    const resources = drawnAt(engine, state, place).map((d) => d.product);
+    return resources.length === 0 ? [] : [{ place, resources, org: governorOf(engine, state, place)?.org }];
+  });
   const needs = engine.needs.rows.map((r) => r.id);
-  /** @type {Known} */
-  const known = {};
-  const learn = (/** @type {string} */ place, /** @type {readonly string[]} */ resources) => {
-    for (const need of needs) {
-      const hit = resources.find((resource) => supplies(engine, state, id, resource, need));
-      if (hit !== undefined) known[place] = { ...known[place], [need]: { item: String(physicalItemOf(engine, hit)), won: 0, lost: 0 } };
-    }
-  };
-  const hand = atHand(engine, state, id).map((a) => parseAccount(engine, a).resource);
-  learn(home, hand);
-  const town = governorOf(engine, state, home);
-  for (const place of town === null ? [] : engine.bake.placeTree.byLevel) {
-    const drawn = drawnAt(engine, state, place);
-    if (drawn.length > 0 && governorOf(engine, state, place)?.org === town?.org) learn(place, drawn.map((d) => d.product));
+  for (const { id, home } of residents) {
+    /** @type {Known} */
+    const known = {};
+    const learn = (/** @type {string} */ place, /** @type {readonly string[]} */ resources) => {
+      for (const need of needs) {
+        const hit = resources.find((resource) => supplies(engine, state, id, resource, need));
+        if (hit !== undefined) known[place] = { ...known[place], [need]: { item: String(physicalItemOf(engine, hit)), won: 0, lost: 0 } };
+      }
+    };
+    learn(home, atHand(engine, state, id).map((a) => parseAccount(engine, a).resource));
+    const town = governorOf(engine, state, home);
+    if (town !== null) for (const tap of taps) if (tap.org === town.org) learn(tap.place, tap.resources);
+    writeMind(engine, state, id, { known, goal: null, wake: nextWake(engine, state, id, at, needCourses(engine, state, id, at)) }, tx);
   }
-  writeMind(engine, state, id, { known, goal: null, wake: nextWake(engine, state, id, at, needCourses(engine, state, id, at)) }, tx);
 }
 
 /** 各人的决策时刻，升序。由状态推出，可随时重建。 @param {MindEngine} engine @param {object} state @returns {ReadonlyArray<Readonly<{id: string, wake: number}>>} */
