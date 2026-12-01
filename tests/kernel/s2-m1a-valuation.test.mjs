@@ -1,4 +1,4 @@
-// S2-M1a 单测：估值（卷三乙 §4.16 V-1 ②、V-2、V-3、V-4、V-5、V-8）、价格四角色路由（卷六 §4.21）、批次属性 costBasis（卷六 §4.2 规则 5 :421）与开局起始物批次成本。
+// S2-M1a 单测：估值（卷三乙 §4.16 V-1 ②、V-2、V-3、V-4、V-8）、价格四角色路由（卷六 §4.21）、批次属性 costBasis（卷六 §4.2 规则 5 :421）与开局起始物批次成本。
 // 写码方自补，不作验收依据。期望值按卷文公式在测试里用同一套定点算术手算，数据取世界数据或测试副本（改材料、成色、用途行），不抄仓库基线读数；世界数据经测试副本改动，不改 world/。
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -12,7 +12,7 @@ import { mountKernel } from '../../server-plugin/rules/load/mount.mjs';
 import { mergeOwners } from '../../server-plugin/rules/load/registry-shards.mjs';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { createEntity } from '../../server-plugin/kernel/storage.mjs';
-import { fixedUnits, fixedMultiply, fixedDivide, fixedToNumber, fixedCurveAt, fixedScale } from '../../server-plugin/kernel/det-math.mjs';
+import { fixedUnits, fixedMultiply, fixedToNumber, fixedCurveAt, fixedScale } from '../../server-plugin/kernel/det-math.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
 import { valuation } from '../../server-plugin/rules/economy/valuation.mjs';
 import { priceFor } from '../../server-plugin/rules/economy/price.mjs';
@@ -150,7 +150,7 @@ test('3 估不出如实未知（V-8）：没有材料的物品 value 未知、�
   assert.throws(() => priceFor(g.engine, g.state, OUTFIT.purpose, PRICED, {}), (e) => Object(e).code === 'E-DIM-REF-MISSING');
 });
 
-test('4 四角色分派：估值角色不随供给变；成交角色乘一次稀缺项 lookup(scarcityCurve, S ÷ (D × scarcityHorizonDays))，S 增大单调不升；未传供给不乘记缺口；term、gate、急售曲线如实未知；加一条用途行不改代码即可用', () => {
+test('4 四角色分派：估值角色不随供给变；成交角色与含稀缺项的估值用途如实未知（双边成交未建），供给、需求怎么变或没传都不产出价、不退回基线价；term、gate、急售曲线如实未知；加一条用途行不改代码即可用', () => {
   const raw = rawWorld();
   const role = (r) => Object.keys(raw.vocabDoc.families.prole.entries).find((k) => k === r);
   raw.vocabDoc.families.puse.entries.puse_m1a_term = { ...PUSE[WORTH], role: role('prole_term') };
@@ -159,33 +159,24 @@ test('4 四角色分派：估值角色不随供给变；成交角色乘一次稀
   raw.vocabDoc.families.puse.entries.puse_m1a_worth_scarce = { ...PUSE[WORTH], includesScarcity: true };
   const g = mountKernel(raw, caps('m1a-route-'));
   const base = handBase(itemRows(raw)[PRICED], matRows(raw));
-  const horizon = fixedUnits(VAL('scarcityHorizonDays'));
-  const scarce = (s, d) => fixedCurveAt(VAL('scarcityCurve').map(([x, y]) => [fixedUnits(x), fixedUnits(y)]), fixedDivide(fixedUnits(s), fixedMultiply(fixedUnits(d), horizon)));
   const worth = priceFor(g.engine, g.state, WORTH, PRICED, { supply: 5, demandPerDay: 2 });
   assert.equal(worth.role, 'prole_worth');
   assert.equal(worth.value, fixedToNumber(base));
   assert.equal(priceFor(g.engine, g.state, WORTH, PRICED, { supply: 500, demandPerDay: 2 }).value, worth.value);
   const trade = priceFor(g.engine, g.state, TRADE, PRICED, { supply: 5, demandPerDay: 2 });
   assert.equal(trade.role, 'prole_trade');
-  assert.equal(trade.value, fixedToNumber(fixedMultiply(base, scarce(5, 2))));
-  assert.equal(fixedToNumber(product(trade.explain)), trade.value);
-  let last = Infinity;
-  for (const s of [0, 10, 30, 60, 120]) {
-    const v = priceFor(g.engine, g.state, TRADE, PRICED, { supply: s, demandPerDay: 2 }).value;
-    assert.ok(v <= last, `supply ${s}`);
-    last = v;
-  }
-  const noSupply = priceFor(g.engine, g.state, TRADE, PRICED, {});
-  assert.equal(noSupply.value, fixedToNumber(base));
-  assert.ok(noSupply.gaps.includes('supply'));
-  assert.ok(priceFor(g.engine, g.state, TRADE, PRICED, { supply: 5, demandPerDay: 0 }).gaps.includes('demandPerDay'));
+  const noTrade = { known: false, value: null, role: 'prole_trade', explain: [], gaps: ['bilateral_trade_unbuilt'] };
+  assert.deepEqual(trade, noTrade);
+  for (const s of [0, 10, 30, 60, 120]) assert.deepEqual(priceFor(g.engine, g.state, TRADE, PRICED, { supply: s, demandPerDay: 2 }), noTrade, `supply ${s}`);
+  assert.deepEqual(priceFor(g.engine, g.state, TRADE, PRICED, {}), noTrade);
+  assert.deepEqual(priceFor(g.engine, g.state, TRADE, PRICED, { supply: 5, demandPerDay: 0 }), noTrade);
   for (const code of ['puse_m1a_term', 'puse_m1a_gate', 'puse_m1a_liq']) {
     const f = priceFor(g.engine, g.state, code, PRICED, { supply: 5, demandPerDay: 2 });
     assert.equal(f.known, false, code);
     assert.equal(f.value, null, code);
     assert.equal(f.gaps.length, 1, code);
   }
-  assert.equal(priceFor(g.engine, g.state, 'puse_m1a_worth_scarce', PRICED, { supply: 5, demandPerDay: 2 }).value, trade.value);
+  assert.deepEqual(priceFor(g.engine, g.state, 'puse_m1a_worth_scarce', PRICED, { supply: 5, demandPerDay: 2 }), { ...noTrade, role: 'prole_worth' });
 });
 
 /** 个体名下新开一个批次账户（散货资源取起始物的一种），返回 {text, key}。 */
