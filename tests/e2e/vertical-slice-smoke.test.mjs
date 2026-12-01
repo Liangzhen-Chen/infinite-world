@@ -75,7 +75,7 @@ test('零 mock 端到端烟测：宿主路由 6 步闭环（存读档经 menu �
     assert.equal(pkg.manifest.clockMinute, ctx.clock0 + 30, '清单 clockMinute 应为开局 + 30（越界那次不推进）');
     const persons = findInShards(pkg, (o) => o.kind === 'person' && (o.birthplace ?? o.props?.birthplace) != null);
     assert.ok(persons.length >= 1, '导出 doc_state 中应有 kind:person 且带 birthplace 的化身');
-    // S2-L（草案 §6）：选来历经账本真实入账——化身名下钱账户余额 = 所选来历出身条目的起始钱，ledgerTotals 该钱种开局来源累计同数；期望值取导出包自带的世界数据副本 doc_data。
+    // S2-L（草案 §6）：选来历经账本真实入账——化身名下钱账户余额 = 所选来历出身条目的起始钱，ledgerTotals 该钱种开局来源累计 = 外来者储备 + 组织公库；期望值取导出包自带的世界数据副本 doc_data。
     // S2-TP1：开局一步起组织即有公库，0 号快照也带账本键；取时钟等于清单时钟的那份 doc_state。
     const [st] = findInShards(pkg, (o) => o.accounts !== undefined && o.ledgerTotals !== undefined && o.clock?.minute === pkg.manifest.clockMinute);
     const [dd] = findInShards(pkg, (o) => o.vocabDoc !== undefined && o.tableDocs !== undefined && o.dimensionDocs !== undefined);
@@ -90,11 +90,19 @@ test('零 mock 端到端烟测：宿主路由 6 步闭环（存读档经 menu �
     const coin = ent[endow.coinField];
     const bal = Object.values(st.accounts[holders[0]][endow.purpose][coin]).reduce((s, v) => s + v, 0);
     assert.equal(bal, ent[endow.moneyField], '化身钱账户余额应等于所选来历出身条目的起始钱');
-    // 开局来源累计 = 化身起始钱 + 各组织开局公库该钱种之和（组织行 orgEndowment.fundsDimension 维度，缺写取表默认；期望值取 doc_data）。
+    // 外来者储备（李白 12-01 裁定，msg_d0ca94a50f6d）：来历模板行（有出身、没有 homePlace）里该钱种起始钱的最大值；化身起始钱从中划拨，余下的留在 loc_world 的未物化分区。
+    const originEntries = dd.vocabDoc.families[table.dimensions[endow.originDimension].vocab].entries;
+    const reserve = Math.max(...Object.values(dd.dimensionDocs.find((d) => d.kind === 'person').rows)
+      .filter((r) => typeof r[endow.originDimension] === 'string' && typeof r.homePlace !== 'string')
+      .map((r) => originEntries[r[endow.originDimension]]).filter((o) => o[endow.coinField] === coin).map((o) => o[endow.moneyField]));
+    const poolPurpose = dd.tableDocs.economyLedger.rows.find((r) => r.key === 'unmaterialized').value.purpose;
+    const reserveLeft = Object.values(st.accounts.loc_world[poolPurpose][coin]).reduce((s, v) => s + v, 0);
+    assert.equal(reserveLeft, reserve - ent[endow.moneyField], '储备余额应等于全额减去化身起始钱');
+    // 开局来源累计 = 外来者储备 + 各组织开局公库该钱种之和（组织行 orgEndowment.fundsDimension 维度，缺写取表默认；期望值取 doc_data）。
     const orgDoc = dd.dimensionDocs.find((d) => d.kind === 'org');
     const fundsDim = dd.tableDocs.economyLedger.rows.find((r) => r.key === 'orgEndowment').value.fundsDimension;
     const orgFunds = Object.values(orgDoc.rows).reduce((s, r) => s + ((r[fundsDim] ?? orgDoc.dimensions[fundsDim].default)[coin] ?? 0), 0);
-    assert.equal(st.ledgerTotals[coin][endow.source].cumulative, ent[endow.moneyField] + orgFunds, 'ledgerTotals 开局来源累计应等于化身起始钱加各组织开局公库');
+    assert.equal(st.ledgerTotals[coin][endow.source].cumulative, reserve + orgFunds, 'ledgerTotals 开局来源累计应等于外来者储备加各组织开局公库');
     // 全账本守恒（卷六 §4.1 规则 4）：该钱种全部账户余额之和 = 来源累计 − 去处累计（来源、去处按词表族 src、sink 判）。
     const fams = dd.vocabDoc.families;
     const sumBal = Object.values(st.accounts).reduce((s, byPur) => s + Object.values(byPur).reduce((t, byRes) => t + Object.values(byRes[coin] ?? {}).reduce((u, v) => u + v, 0), 0), 0);
