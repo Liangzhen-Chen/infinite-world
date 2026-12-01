@@ -11,7 +11,7 @@ import { newState, kindOfEntity, createEntity, setEntityProp, rewriteOf } from '
 import { dim } from './dimensions.mjs';
 import { GRAMMAR_TOKENS } from './handles.mjs';
 
-/** @typedef {{engine: any, state: any, open: boolean, undo: Array<{obj: any, key: string, had: boolean, old: any}>, touched: any[], events: Array<Readonly<{verb: string, payload: any, targets: readonly string[]}>>}} WriteScope */
+/** @typedef {{engine: any, state: any, open: boolean, undo: Array<{obj: any, key: string, had: boolean, old: any}>, touched: Array<{top: any, sub: any}>, events: Array<Readonly<{verb: string, payload: any, targets: readonly string[]}>>}} WriteScope */
 
 /**
  * 开写入作用域执行 fn(tx) 并返回结果；fn 抛错时按撤销记录逆序撤回本作用域全部写入（整笔撤销，卷二 :541 第 1 点），再原样抛出。
@@ -36,7 +36,7 @@ export function writeScope(engine, state, fn) {
       if (u.had) u.obj[u.key] = u.old;
       else delete u.obj[u.key];
     }
-    for (const top of tx.touched) invalidateTop(state, top);
+    for (const { top, sub } of tx.touched) invalidateTop(state, top, sub);
     throw e;
   } finally {
     tx.open = false;
@@ -80,11 +80,14 @@ export function txEmit(tx, record) {
   scope.events.push(Object.freeze({ verb: r.verb, payload: r.payload, targets: Object.freeze([...r.targets]) }));
 }
 
-/** 写完作废该顶层键缓存，并记下它：撤销时再作废一次。 @param {any} tx @param {any} topKey @returns {void} */
-export function txTouch(tx, topKey) {
+/**
+ * 写完作废缓存，并记下范围：撤销时按同样范围再作废一次。不给 sub 作废整个顶层键；给了 sub（如实体 id）只作废依赖该二级键或整个顶层键的格（kernel/memo.mjs）。
+ * @param {any} tx @param {any} topKey @param {any} [sub] @returns {void}
+ */
+export function txTouch(tx, topKey, sub) {
   const scope = requireScope(tx && tx.state, tx);
-  scope.touched.push(topKey);
-  invalidateTop(scope.state, topKey);
+  scope.touched.push({ top: topKey, sub });
+  invalidateTop(scope.state, topKey, sub);
 }
 
 // ---- 卡 B1：事务与提案（卷二 :539–:545、卷二十七 :742；存档与重放是卡 B2）----

@@ -25,6 +25,7 @@
   {"key": "surrogateFirst", "value": 55296, "file": "server-plugin/kernel/bytes.mjs", "source": "Unicode：代理区 U+D800–U+DFFF 不是字符，UTF-8 不得编码", "basis": "代理区起点"},
   {"key": "surrogateLast", "value": 57343, "file": "server-plugin/kernel/bytes.mjs", "source": "同上", "basis": "代理区终点"},
   {"key": "bodyPartChainMaxDepth", "value": 8, "file": "server-plugin/kernel/validate/body-tables.mjs", "source": "卷四 §2.2 :202 身体图不变量“无环，链深 ≤ 8”", "basis": "加载期校验器上限：从根到任一部位经过的部位个数（根算 1）不超过此数；代码经规则表 kernelConstants 读入，不在代码里写字面量（卷二 S10 :2404）"},
-  {"key": "prngHexDigits", "value": 16, "file": "server-plugin/rules/gen/sample.mjs", "source": "卷二 §1.10 :330（第 i 个均匀数 u = BigInt(\"0x\" + h_i.slice(0,16))：取摘要十六进制前 16 位，即 64 位整数）"}
+  {"key": "prngHexDigits", "value": 16, "file": "server-plugin/rules/gen/sample.mjs", "source": "卷二 §1.10 :330（第 i 个均匀数 u = BigInt(\"0x\" + h_i.slice(0,16))：取摘要十六进制前 16 位，即 64 位整数）"},
+  {"key": "memoMaxCells", "value": 65536, "file": "server-plugin/kernel/memo.mjs", "grade": "designed", "source": "工程容量参数（kernel/memo.mjs 每个 state 的缓存格数上限）：只决定缓存留多少格，被淘汰的格下次读重新计算，不影响任何结算结果；FIX-AUDIT 内核修复", "basis": "实测：真实开局（init、act_choose_origin）加 12 天推进后，单个缓存记录最多 11563 格（开局 init 后 2640 格），取 2^16 = 65536，约为实测最大值的 5.7 倍；超限按插入顺序淘汰最旧的格，二级键代号表同此上限"}
  ]
 }
