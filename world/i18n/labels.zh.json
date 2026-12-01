@@ -5279,6 +5279,36 @@
  "zone_unknown": {
   "label": "地域不明"
  },
+ "act_stow_put": {
+  "label": "放下"
+ },
+ "act_stow_pick": {
+  "label": "拿起"
+ },
+ "goods": {
+  "label": "东西"
+ },
+ "qty": {
+  "label": "件数"
+ },
+ "stowdir_put": {
+  "label": "放下"
+ },
+ "stowdir_pick": {
+  "label": "拿起"
+ },
+ "verb_stow": {
+  "label": "存放"
+ },
+ "tf_account_carried": {
+  "label": "随身的东西"
+ },
+ "tf_account_put_down": {
+  "label": "放着的东西"
+ },
+ "hk_lodges": {
+  "label": "暂住"
+ },
  "npc_bs_001_2": {
   "label": "贺绵"
  },
@@ -7540,35 +7570,5 @@
  },
  "npc_yp_zhuying": {
   "label": "祝莺"
- },
- "act_stow_put": {
-  "label": "放下"
- },
- "act_stow_pick": {
-  "label": "拿起"
- },
- "goods": {
-  "label": "东西"
- },
- "qty": {
-  "label": "件数"
- },
- "stowdir_put": {
-  "label": "放下"
- },
- "stowdir_pick": {
-  "label": "拿起"
- },
- "verb_stow": {
-  "label": "存放"
- },
- "tf_account_carried": {
-  "label": "随身的东西"
- },
- "tf_account_put_down": {
-  "label": "放着的东西"
- },
- "hk_lodges": {
-  "label": "暂住"
  }
 }
