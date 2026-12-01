@@ -1,2 +1,0 @@
-// @file server-plugin/rules/gen/sample.mjs
-export const isNormal = (d) => d.dist === 'normal';

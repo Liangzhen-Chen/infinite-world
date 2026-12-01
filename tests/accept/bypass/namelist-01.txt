@@ -1,2 +1,0 @@
-// @file tools/accept/scanclasses.json
-{"rows": [{"scanClass": "fx", "detectors": ["lit_scope"], "skip": ["server-plugin/rules/a.mjs:12"]}]}

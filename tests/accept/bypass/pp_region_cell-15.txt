@@ -1,3 +1,0 @@
-export function half({ regionCellM }) {
-  return regionCellM >> 1n;
-}

@@ -1,3 +1,0 @@
-export function pick(save, a, b) {
-  return save.worldVersion > a ? a : b;
-}

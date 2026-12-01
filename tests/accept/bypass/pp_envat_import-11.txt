@@ -1,3 +1,0 @@
-// @file server-plugin/rules/time_env/env.mjs
-import { weatherAt } from './weather.mjs';
-export const w = weatherAt;

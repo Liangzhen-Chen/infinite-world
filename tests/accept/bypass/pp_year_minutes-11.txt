@@ -1,2 +1,0 @@
-// @file server-plugin/rules/time_env/season.mjs
-export const half = (c) => c.yearMinutes / 2;

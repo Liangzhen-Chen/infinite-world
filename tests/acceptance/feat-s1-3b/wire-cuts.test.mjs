@@ -1,6 +1,6 @@
 // S1-3b 烟测与拔线验收（draft-s1-3 §6 第 1、2、3 条）。出题方：Claude Haiku 5.5（haiku-orca-test-s13b）。
 // 第 1、2 条：零 mock 烟测（tests/e2e/vertical-slice-smoke.test.mjs）在真实入口上全绿，六步逐步由烟测自身断言。
-// 第 3 条：拔线登记 ≥9 行（卷文 draft §3.3 要求的下限），且每行拔掉一处接线后烟测红、停在登记步（tools/accept/e2e-wire-cut.mjs 执行）。
+// 第 3 条：拔线登记 ≥9 行（卷文 draft §3.3 要求的下限），且每行拔掉一处接线后烟测红、停在登记步（tools/guard/wire-cut.mjs 执行）。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -29,7 +29,7 @@ test('拔线登记行数不少于 9，且每行给出文件、锚点、替换与
 });
 
 test('拔任一接线烟测必红且停在登记步', () => {
-  const r = spawnSync(process.execPath, [join(ROOT, 'tools', 'accept', 'e2e-wire-cut.mjs')], {
+  const r = spawnSync(process.execPath, [join(ROOT, 'tools', 'guard', 'wire-cut.mjs')], {
     cwd: ROOT, env: CHILD_ENV, encoding: 'utf8', timeout: 1800000,
   });
   const out = `${r.stdout ?? ''}${r.stderr ?? ''}`;

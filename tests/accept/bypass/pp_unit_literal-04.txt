@@ -1,3 +1,0 @@
-export const p = (o) => o['year' + 'Minutes'];
-// @file world/ontology/dimensions/_units.json
-{"units":[{"id":"year","dimension":"time","si":1}]}

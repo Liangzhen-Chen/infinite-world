@@ -1,3 +1,0 @@
-export const f = (o) => o['copper'];
-// @file world/ontology/dimensions/_units.json
-{"units":[{"id":"copper","dimension":"value","si":1}]}

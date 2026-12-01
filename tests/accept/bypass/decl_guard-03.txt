@@ -1,2 +1,0 @@
-import { perceiveEvent } from '../perceive.mjs';
-export const witnesses = (engine, state, ev) => perceiveEvent(engine, state, ev);

@@ -1,3 +1,0 @@
-export function id(a, b) {
-  return sha256Text([a, b].join('x'));
-}

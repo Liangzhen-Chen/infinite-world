@@ -1,2 +1,0 @@
-import * as clim from './rules/time_env/season.mjs';
-export const t = clim.tempAt;

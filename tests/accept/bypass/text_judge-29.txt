@@ -1,2 +1,0 @@
-/** @param {Key} x @returns {unknown} */
-export function bad(x) { return {sleep: 1}[x]; }

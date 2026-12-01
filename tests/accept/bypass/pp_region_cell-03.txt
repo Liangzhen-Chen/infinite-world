@@ -1,5 +1,0 @@
-export function f(g) {
-  const rc = g.regionCellM;
-  const c = g.cellM;
-  return rc / c;
-}

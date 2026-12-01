@@ -1,1 +1,0 @@
-export const f = (g) => globalThis.setTimeout(g, 1);

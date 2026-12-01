@@ -1,2 +1,0 @@
-import { k } from '../kernel/k.mjs';
-export const r = k;

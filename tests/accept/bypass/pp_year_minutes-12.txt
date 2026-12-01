@@ -1,1 +1,0 @@
-export const half = (c) => c.dayMinutes / 2;

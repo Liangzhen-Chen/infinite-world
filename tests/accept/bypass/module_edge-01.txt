@@ -1,2 +1,0 @@
-import { x } from '../../thing.mjs';
-export const y = x;

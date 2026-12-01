@@ -1,3 +1,0 @@
-export const f = (engine, state, id) => terminated(engine, state, id).ok;
-// @file server-plugin/action-capacity.mjs
-export const terminal = (fam) => fam.terminal;
