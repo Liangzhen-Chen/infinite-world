@@ -157,6 +157,14 @@
    "basis": "句柄：居民读入口 residentsOf 请求物化时只经本键认居民安置阶段，不写 gstage_ 字面量（同 residesKind 先例）；读者是 rules/gen/residents.mjs#residentsOf（S2-A1）"
   },
   {
+   "key": "homeProvision",
+   "value": "skit_home_basic",
+   "file": "server-plugin/rules/gen/provision.mjs",
+   "grade": "referenced",
+   "source": "词表 starter_kit 条目；亮圳已批 1 锅 2 罐与 30 天口粮，李白 12-01 批复 L3c",
+   "basis": "句柄：开局住处的口粮与器具只经本键认是哪一份，不写 skit_ 字面量；【客观历史初始锚点】的说明与拆除条件写在所指条目里"
+  },
+  {
    "key": "householdOrderDims",
    "value": ["birthMinute"],
    "file": "server-plugin/rules/gen/residents.mjs",

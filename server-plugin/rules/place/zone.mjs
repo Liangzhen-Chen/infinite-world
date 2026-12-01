@@ -8,7 +8,8 @@ import { KernelError } from '../../kernel/errors.mjs';
 import { atan } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { keyedHex } from '../gen/sample.mjs';
-import { canonical } from '../../kernel/storage.mjs';
+import { dimOrNull } from '../../kernel/dimensions.mjs';
+import { canonical, kindOfEntity } from '../../kernel/storage.mjs';
 import { stateMemo } from '../../kernel/memo.mjs';
 import { cellKey } from './footprint.mjs';
 import { regionCellRep, regionCellCenter } from './heightfield.mjs';
@@ -48,6 +49,12 @@ export function zoneAt(engine, state, pos) {
     if (d > depth) { best = id; depth = d; }
   }
   return best;
+}
+
+/** 主体此刻所在的地点；没有位置或不在任何地点里为 null。 @param {ZoneEngine & Parameters<typeof kindOfEntity>[0]} engine @param {object} state @param {string} subject @returns {string | null} */
+export function placeOf(engine, state, subject) {
+  const pos = dimOrNull(engine, state, kindOfEntity(engine, state, subject), subject, 'pos')?.value;
+  return pos === null || pos === undefined ? null : zoneAt(engine, state, pos);
 }
 
 /**

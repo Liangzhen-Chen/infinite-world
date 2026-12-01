@@ -127,6 +127,34 @@
   "cooldownDays": 0,
   "basis": "吃喝：输出通用摄入原语 ingest（卷二十一 :1381 eff_ingest；李白 2026-11-30 裁定 D2 甲）。行动者经 idParams 取 target（self），账户与件数读动作槽 slot.goods、slot.qty；耗时由写者按物态速率算，不另接 time。卷文的 param_route 等 route 族登记经口一项后再加，现在不带途径。数值参数为空，显式声明 {}"
  },
+ "eff_walk": {
+  "family": "eff_walk",
+  "targetSelector": {"scope": "self"},
+  "requirement": null,
+  "magnitudeRX": null,
+  "outputs": [
+   {"kind": "primitive", "op": "walk", "idParams": {"actor": "target", "place": "ctx.slot.place"}, "paramsRX": {}}
+  ],
+  "consent": {"mode": "none", "power": null},
+  "cost": null,
+  "params": {},
+  "cooldownDays": 0,
+  "basis": "步行：输出通用步行原语 walk（ALIVE-1，李白 12-01 批 L3d）。行动者经 idParams 取 target（self），目的地取 ctx.slot.place；耗时由写者按距离、步态与负重算。数值参数为空，显式声明 {}"
+ },
+ "eff_home_provision": {
+  "family": "eff_home_provision",
+  "targetSelector": {"scope": "self"},
+  "requirement": null,
+  "magnitudeRX": null,
+  "outputs": [
+   {"kind": "primitive", "op": "provision", "idParams": {"holder": "produced.0"}, "paramsRX": {}}
+  ],
+  "consent": {"mode": "none", "power": null},
+  "cost": null,
+  "params": {},
+  "cooldownDays": 0,
+  "basis": "化身的开局口粮：给本提案第 0 个产物（化身）按居民同一规则发主食，放在落脚处（ALIVE-1，李白 12-01 批 L3c）；器具随起始物已发，不重复。数值参数为空，显式声明 {}"
+ },
  "eff_sleep": {
   "family": "eff_sleep",
   "targetSelector": {"scope": "self"},

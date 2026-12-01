@@ -17,8 +17,9 @@ import { governorOf } from '../polity/govern.mjs';
 import { controlledByPlayer, controlledEntities } from '../social/control.mjs';
 import { placeChainOf } from '../place/zone.mjs';
 import { nowOf } from '../time_env/env.mjs';
-import { accountsOf, isSpendable, parseAccount, lotSpot, takeableMaterials } from '../economy/ledger.mjs';
-import { physicalItemOf } from '../place/stow.mjs';
+import { accountsOf, isSpendable, parseAccount, physicalItemOf, lotSpot, takeableMaterials } from '../economy/ledger.mjs';
+import { othersWithinReach } from '../place/reach.mjs';
+import { walkMinutes } from '../travel/walk.mjs';
 import { ingestible } from '../status/ingest.mjs';
 import { terminated } from '../body/action-capacity.mjs';
 import { holdingsOf } from '../social/holdings.mjs';
@@ -68,7 +69,7 @@ const CHARGEN = 'chargen';
 const PLAYABLE_CLASS = 'playableClass';
 const CLASSES_FIELD = 'classes';
 // 本模块提供读数的命名空间（登记行在 state-owners.json rxNamespaces；读数含义见那里的 entry 列）。
-const NS = Object.freeze({ slot: 'slot', avatarCount: 'player.avatarCount', present: 'actor.present', originOpen: 'origin.open', speciesPlayable: 'species.playable', lodgeable: 'place.lodgeable', sameGovernor: 'place.sameGovernor', takeable: 'stock.takeable', actMax: 'act.maxMinutes', physical: 'account.physical', putDown: 'account.putDown', ingestible: 'account.ingestible' });
+const NS = Object.freeze({ walkable: 'place.walkable', slot: 'slot', avatarCount: 'player.avatarCount', present: 'actor.present', originOpen: 'origin.open', speciesPlayable: 'species.playable', lodgeable: 'place.lodgeable', sameGovernor: 'place.sameGovernor', takeable: 'stock.takeable', actMax: 'act.maxMinutes', physical: 'account.physical', putDown: 'account.putDown', ingestible: 'account.ingestible' });
 // 读数依赖别的槽位已选值的命名空间（菜单投影时槽位未选，缺这些读数不算不过，到 resolve 再判；同 whenHolds 的 slot.* 口径）。依赖槽位的判据只在此一处列。
 const SLOT_DEPENDENT = Object.freeze([NS.slot, NS.sameGovernor]);
 const slotDependent = (/** @type {string} */ key) => SLOT_DEPENDENT.some((ns) => key.startsWith(`${ns}${PATH_SEP}`));
@@ -345,10 +346,12 @@ export function nsReadsFor(engine, state, at) {
     Object.defineProperty(reads, NS.lodgeable, { enumerable: true, get: () => lodgeable(engine, state, String(at.candidate)) });
     // 候选材料可否作取用水源（ALIVE-1 PR-A）：被登记成取用水源资源的材料（rules/economy/ledger.mjs#takeableMaterials，从资源条目的 material 字段与去处推出，不认材料代号）。
     Object.defineProperty(reads, NS.takeable, { enumerable: true, get: () => takeableMaterials(engine).includes(String(at.candidate)) });
-    // 候选账户是不是实物（资源条目有物品字段，stow.mjs#physicalItemOf 与存放写者同一处判）、是不是已放下（落点有值，ledger.mjs#lotSpot；ALIVE-1 PR-B0）。只有账户候选读，别的候选不碰。
+    // 候选账户是不是实物（资源条目有物品字段，ledger.mjs#physicalItemOf 与存放写者同一处判）、是不是已放下（落点有值，ledger.mjs#lotSpot；ALIVE-1 PR-B0）。只有账户候选读，别的候选不碰。
     Object.defineProperty(reads, NS.physical, { enumerable: true, get: () => physicalItemOf(engine, parseAccount(engine, at.candidate).resource) !== null });
     Object.defineProperty(reads, NS.putDown, { enumerable: true, get: () => lotSpot(engine, state, String(at.candidate)) !== null });
     // 候选账户里的货对行动者有没有供给（能吃或能喝；ingest.mjs#ingestible 与摄入写者同一处判）；没有行动者即假。
+    // 候选地点走不走得过去（同一聚落、不在原地、走得动；travel/walk.mjs#walkMinutes 与步行写者同一处判）；没有行动者即假。
+    Object.defineProperty(reads, NS.walkable, { enumerable: true, get: () => typeof at.actor === 'string' && walkable(engine, state, at.actor, String(at.candidate)) });
     Object.defineProperty(reads, NS.ingestible, { enumerable: true, get: () => typeof at.actor === 'string' && ingestible(engine, state, at.actor, String(at.candidate)) });
   }
   for (const [name, v] of Object.entries(at.slots || {})) {
@@ -365,6 +368,17 @@ export function nsReadsFor(engine, state, at) {
     }
   }
   return reads;
+}
+
+// 走不过去（E-ACT-PRECONDITION），或那地方没有可以站的格（含水层、还没有足迹的地点，落位未建 E-ACT-WRITER-NOT-READY）：都不列进目的地。
+const NOT_WALKABLE = Object.freeze(['E-ACT-PRECONDITION', 'E-ACT-WRITER-NOT-READY']);
+
+/** 走不走得到（place.walkable 读数）：上面两种即假，别的错照抛。 @param {string} actor @param {string} place @returns {boolean} */
+function walkable(engine, state, actor, place) {
+  try { return walkMinutes(engine, state, actor, place) > 0; } catch (e) {
+    if (e instanceof KernelError && NOT_WALKABLE.includes(e.code)) return false;
+    throw e;
+  }
 }
 
 /**
@@ -464,9 +478,9 @@ function candidatesOf(engine, state, actId, slotName, actor) {
   const row = catalogOf(engine).rows.get(actId);
   const slot = row ? row.slots.find((s) => s.name === slotName && hasCandidates(s)) : undefined;
   if (!slot) throw new KernelError('E-ACT-SLOT', {}, `${actId}: no code slot ${slotName}`);
-  // 自己账户：行动者名下余额为正、用途可支配的账户，按 accountsOf 次序（账户串序）；没有行动者即没有候选。
+  // 自己账户：行动者名下余额为正、用途可支配的账户，按 accountsOf 次序（账户串序）；后面接放在同一地点、够得着的别人的账户（ALIVE-1，place/reach.mjs）；没有行动者即没有候选。
   const ids = Object.hasOwn(slot, OWN_ACCOUNT)
-    ? (actor === null ? [] : accountsOf(engine, state, actor).filter((a) => a.balance > 0 && isSpendable(engine, a.purpose)).map((a) => a.account))
+    ? (actor === null ? [] : [...accountsOf(engine, state, actor).filter((a) => a.balance > 0 && isSpendable(engine, a.purpose)).map((a) => a.account), ...othersWithinReach(engine, state, actor)])
     : Object.keys(Object.hasOwn(slot, 'table') ? engine.registry.tables.get(slot.table).rows : Object(Object(engine.vocab.families[slot.vocab]).entries)).sort();
   return ids.filter((id) => passes(engine, state, slot, id, actor));
 }

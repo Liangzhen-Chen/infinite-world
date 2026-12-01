@@ -10,6 +10,7 @@ import { canonical } from '../../kernel/storage.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { instantiateEntity } from '../lifecycle/terminate.mjs';
 import { placeSubject } from '../travel/position.mjs';
+import { provisionHome } from './provision.mjs';
 import { openHolding, holdingsOfKind } from '../social/holdings.mjs';
 import { staticUnitOf, unitOfPlace } from '../sim/sim-tiers.mjs';
 import { requireMaterialized, materialized, siteOf, registerMaterializer } from './materialize.mjs';
@@ -123,6 +124,15 @@ export function residentsStage(engine, state, siteId, tx) {
     const [head, ...rest] = householdOrder(engine, state, houses.get(house) || []);
     openHolding(engine, state, { kind: handle(engine, KEY.head), holder: head, subject: house }, tx);
     for (const m of rest) openHolding(engine, state, { kind: handle(engine, KEY.member), holder: m, subject: house }, tx);
+  }
+  // 开局口粮与器具（provision.mjs）：每户一份放在户主住处；没有家户的人各一份。没有位置的人（见 gaps）没有住处可放，不发。
+  const spotOf = (/** @type {string} */ id) => tryDim(engine, state, id, DIM.pos);
+  for (const house of [...houses.keys()].sort(cmp)) {
+    const members = householdOrder(engine, state, houses.get(house) || []).filter((id) => spotOf(id) !== undefined);
+    if (members.length > 0) provisionHome(engine, state, { holder: house, members, spot: Object(spotOf(members[0])), withKit: true }, tx);
+  }
+  for (const id of mine) {
+    if (typeof tryDim(engine, state, id, DIM.household) !== 'string' && spotOf(id) !== undefined) provisionHome(engine, state, { holder: id, members: [id], spot: Object(spotOf(id)), withKit: true }, tx);
   }
   return { gaps };
 }

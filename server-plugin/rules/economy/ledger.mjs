@@ -18,6 +18,7 @@ import { splitLastRemainder } from '../../kernel/det-math.mjs';
 import { ruleValue, ruleRow, unitSi, fixedRatio } from '../load/registry.mjs';
 import { headerOf, tableOf } from '../body/body-plan.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
+import { placeOf } from '../place/zone.mjs';
 import { registerTerminationCleanup } from '../lifecycle/terminate.mjs';
 
 // 规则表登记代号（world/rules/registry.json）与 rules.economyLedger 的键。
@@ -574,6 +575,30 @@ export function lotSpot(engine, state, accountKey) {
 }
 
 /**
+ * 全部放在某处的批次（落点有值）：[{account 账户串, spot}]，按账户串升序（ALIVE-1 同处可取的索引用）。只随批次属性变，经 stateMemo 缓存。只读。
+ * @param {LedgerEngine} engine @param {LedgerState} state @returns {ReadonlyArray<Readonly<{account: string, spot: Readonly<Spot>}>>}
+ */
+export function placedLots(engine, state) {
+  const path = engine.P.stockLots(GRAMMAR_TOKENS.wildcard);
+  return stateMemo(state, engine, [PLACED_MEMO], () => {
+    /** @type {Array<Readonly<{account: string, spot: Readonly<Spot>}>>} */
+    const out = [];
+    for (const { keys, value } of matchPaths(engine, state, path.pattern, {})) {
+      for (const [purpose, byRes] of Object.entries(Object(value))) {
+        for (const [resource, byKey] of Object.entries(Object(byRes))) {
+          for (const [key, attrs] of Object.entries(Object(byKey))) {
+            const spot = Object(attrs)[LOT.spot];
+            if (isObj(spot)) out.push(Object.freeze({ account: accountText(engine, { holder: keys[0], purpose, resource, key }), spot: Object.freeze({ ...spot }) }));
+          }
+        }
+      }
+    }
+    return Object.freeze(out.sort((a, b) => cmp(a.account, b.account)));
+  }, [[path.segs[0]]]);
+}
+const PLACED_MEMO = 'rules/economy/ledger.mjs#placedLots';
+
+/**
  * kernelApi transfer（卷六 :290，post 的两腿简写）：from 减 qty、to 加 qty，两账户须是同一资源种类 resource。
  * 落点有值的批次（放在某处的货，lotSpot）一律不经本入口转手（防隔空取物；落点的改动只经 post 的 {splitFrom, spot}），两端任一有落点即 E-ACT-PRECONDITION。
  * @param {LedgerEngine} engine @param {LedgerState} state @param {{from: string, to: string, resource: string, qty: number, reason: string}} t @param {unknown} tx
@@ -590,15 +615,41 @@ export function transfer(engine, state, t, tx) {
 }
 
 /**
+ * 账户对应的物品行 id（存放、吃喝、移交与菜单候选筛选 account.physical 同用这一处）；账户的资源不是实物（资源条目没有 outfit.resourceItemField，如份额、债权）即 null。
+ * @param {LedgerEngine} engine @param {string} resource @returns {string | null}
+ */
+export function physicalItemOf(engine, resource) {
+  const item = vocabEntry(engine, FAM.resource, resource)[String(Object(ruleValue(engine.docData, 'social', 'outfit')).resourceItemField)];
+  return typeof item === 'string' ? item : null;
+}
+
+/**
+ * 移交实物要两人在同一地点，当面交到手里（ALIVE-1，李白 12-01 批 Q4）。不是实物的照旧；有一方没有位置即不知道在不在一处，按 E-ACT-PRECONDITION 拒，不默认放行。
+ * @param {LedgerEngine & import('../place/zone.mjs').ZoneEngine} engine @param {LedgerState} state @param {string} from @param {string} to
+ */
+function checkTogether(engine, state, from, to) {
+  const a = parseAccount(engine, from);
+  const b = parseAccount(engine, to);
+  if (a.holder === b.holder || physicalItemOf(engine, a.resource) === null) return;
+  const here = placeOf(engine, state, a.holder);
+  if (here === null || here !== placeOf(engine, state, b.holder)) throw new KernelError('E-ACT-PRECONDITION', {}, `transfer: ${a.holder} and ${b.holder} are not known to be in the same place`);
+}
+
+/**
  * transfer 原语的写者（卷九 :629；草案 §3 R0，经 state-owners systems.ledger.primitiveWriter 登记、内核 resolve 回落调用）：
- * 解析期核账户串，事由取 rules.economyLedger.primitiveReason；写入阶段调 transfer。
- * @param {LedgerEngine} engine @param {LedgerState} state @param {{from: string, to: string, qty: number}} effect
+ * 解析期核账户串，事由取 rules.economyLedger.primitiveReason；写入阶段调 transfer，账目成立后再核两人在不在一处（不在即抛，整笔撤回）。
+ * @param {LedgerEngine & import('../place/zone.mjs').ZoneEngine} engine @param {LedgerState} state @param {{from: string, to: string, qty: number}} effect
  */
 export function transferWriter(engine, state, effect) {
   const { resource } = parseAccount(engine, effect.from);
   parseAccount(engine, effect.to);
   const reason = String(ruleValue(engine.docData, LEDGER, RULE.primitiveReason));
-  return { write: (/** @type {unknown} */ tx) => transfer(engine, state, { from: effect.from, to: effect.to, resource, qty: effect.qty, reason }, tx) };
+  return {
+    write: (/** @type {unknown} */ tx) => {
+      transfer(engine, state, { from: effect.from, to: effect.to, resource, qty: effect.qty, reason }, tx);
+      checkTogether(engine, state, effect.from, effect.to);
+    },
+  };
 }
 
 /** transfer 原语写者的登记项（systems.ledger.primitiveWriter；economy 域 manifest 收齐）。 */

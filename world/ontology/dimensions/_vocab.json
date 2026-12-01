@@ -23,6 +23,7 @@
    "menu_work": {"order": 2, "basis": "卷九 §2.1 menu_group 各卷可加；取用（take）一类要花工时的日常活计放这一组，排在等待之后（ALIVE-1 PR-A，李白 11-30 批准）"}
   }, "prefix": "menu_"},
   "starter_kit": {"closed": false, "entries": {
+   "skit_home_basic": {"items": [{"item": "item_cooking_pot", "n": 1}, {"item": "item_clay_pot", "n": 2}], "staple": "item_oats", "stapleDays": 30, "basis": "【客观历史初始锚点】开局每个住处（每户一份，没有家户的人各一份）的器具与主食：1 锅 2 罐、30 天基础口粮（亮圳已批）；主食用燕麦、件数按成员基准日需 ÷ 每件实得供给合计后向上取整，化身同发主食、不重复发器具（李白 12-01 批 L3c）。燕麦已有材料构成，每件 0.5 千克；现在没有烹饪，等于生吃，欠着。只在第 0 日入账一次，不补发。拆除条件：农产与交易闭环跑通，或开局改为历史预跑"},
    "skit_avatar_basic": {"items": [{"item": "item_cooking_pot", "n": 1}, {"item": "item_clay_pot", "n": 2}], "basis": "化身通用开局器具（ALIVE-1 PR-A P12，李白依亮圳 2026-11-30 11:05 授权批复，design_spec）：1 个锅 + 2 个陶罐，记在化身本人名下（承装共 6 L，一件水 0.25 kg、水 1 kg/L，即 24 件）；每个发起始物的出身同发这一份，由 rules.social.outfit.baseKit 指名，走现有起始物流程（rules/social/outfit.mjs#startingItemsOf），不按出身或 id 分。实体代号只放词表条目里（规则表不放实体 id，卷六 S6-2）。暂定·待试玩标定"}
   }, "prefix": "skit_"},
   "hmethod": {"closed": false, "entries": {
@@ -40,6 +41,7 @@
    "tf_player_origin": {"slot": "scope", "whenRX": "origin.open", "basis": "设计册 docs/世界设计/14-历史传说与玩家来历.md §4.7 :218–:220（来历候选按 rules.playerOrigins 两个开关过滤）；读数 origin.open 登记在 state-owners.json rxNamespaces；种族不由出身文化决定（:217、:228），种族由选来历动作种族槽写入（S1-3d）"},
    "tf_playable_species": {"slot": "scope", "whenRX": "species.playable", "basis": "卷四 G-2 docs/统一底层设计/卷四-生物身体与人物.md:1085（物种可选集：挂 rules.chargen.playableClass 所指组件类的行）；设计册 docs/世界设计/14-历史传说与玩家来历.md:217（步 0 选种族）；读数 species.playable 登记在 state-owners.json rxNamespaces（S1-3d）"},
    "tf_lodge_place": {"slot": "scope", "whenRX": "place.lodgeable && place.sameGovernor.place", "basis": "S2-TP1：另须与所选出生地（place 槽）同属一个统治组织（place.sameGovernor.place；主会话 TP1 C 问1 乙、问2 丑：菜单列全部、resolve 再核，不合 E-ACT-SLOT）。开局落脚处（S2-P 主会话 Q1 甲；卷十七 :298 给地点落位、卷五 §4.1 规则 2 建筑足迹）：开放地点子树内有建筑足迹、形制有顶（form 所指词表条目 roofed 为真；亮圳 11-30 12:06 批，露天形制如井不算）的地点行，已知要许可才能进的（accessClass 所指 access 条目 needsGrant 为真）筛掉；读数 place.lodgeable 登记在 state-owners.d/place.json rxNamespaces；进入权判定待 S2-R2"},
+   "tf_walkable_place": {"slot": "scope", "whenRX": "place.walkable", "basis": "步行（act_walk）的目的地候选（ALIVE-1，李白 12-01 批 L3d）：同一聚落、不在原地、走得动，写者同一处判"},
    "tf_stock_access": {"slot": "scope", "whenRX": "known(accessStock)", "basis": "取用点候选（ALIVE-1 PR-A，F1、F8 亮圳 11-30 11:05 批，主会话定筛法）：place 表 accessStock 读得到（挂了「可以在这里取用哪个存量单元」）的行，设施（井）与地点（河湾码头）一视同仁；读不到不算（place.accessStock 是 onUnknown skip 的可空引用）。不认任何地点代号"},
    "tf_takeable_stock": {"slot": "scope", "whenRX": "stock.takeable", "basis": "存量对象候选（ALIVE-1 PR-A，主会话定筛法）：材料行里被登记成取用水源资源的那些（资源条目 material 字段指向它，且该资源的去处含 rules.economyLedger.stockTake.sink；读数 stock.takeable 登记在 state-owners.d/place.json rxNamespaces）。只列真能取的，不列全部材料"},
    "tf_account_ingestible": {"slot": "scope", "whenRX": "account.ingestible", "basis": "吃喝（act_ingest）的账户候选（ALIVE-1 PR-B1）：行动者名下余额为正、用途可支配、对 TA 有供给（能吃或能喝）的账户；放在某处的也列，不按位置筛，不在那里时由写者拒并说明。读数 account.ingestible 登记在 state-owners.d/status.json rxNamespaces"},

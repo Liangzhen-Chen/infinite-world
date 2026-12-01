@@ -10,7 +10,7 @@
   "capability": null, "requirement": null,
   "whenRX": "player.avatarCount == 0",
   "consent": [], "answer": null, "intimate": false, "baseMinutes": 0, "workFromEdge": null, "stages": [], "resumable": false, "check": null,
-  "effects": {"critical_failure": null, "failure": null, "partial": null, "success": [{"family": "eff_spawn_from_template", "params": {}}, {"family": "eff_take_seat", "params": {}}, {"family": "eff_place_avatar", "params": {}}, {"family": "eff_lodge_avatar", "params": {}}], "critical_success": null},
+  "effects": {"critical_failure": null, "failure": null, "partial": null, "success": [{"family": "eff_spawn_from_template", "params": {}}, {"family": "eff_take_seat", "params": {}}, {"family": "eff_place_avatar", "params": {}}, {"family": "eff_lodge_avatar", "params": {}}, {"family": "eff_home_provision", "params": {}}], "critical_success": null},
   "backlash": [], "costRows": [], "skillGain": null, "decision": null,
   "menu": {"group": "menu_chargen", "order": 0},
   "shapeFrom": null, "sourceStrength": {},
@@ -41,6 +41,20 @@
   "menu": {"group": "menu_time", "order": 1},
   "shapeFrom": null, "sourceStrength": {},
   "basis": "睡觉：经效果族 eff_sleep 展开成通用原语 sleep（ALIVE-1，李白 12-01 批 Q2、L3e）。没有时长槽：睡到还清睡眠债，或渴饿恶化到下一个登记的档就醒，由写者解出；没有睡眠债即拒（E-ACT-PRECONDITION）。可用条件只问行动者在不在世界里，玩家与居民一样；排在等待之后"
+ },
+ "act_walk": {
+  "class": "acls_work",
+  "slots": {
+   "place": {"kind": "code", "multi": false, "tableRow": "place", "filter": ["tf_walkable_place"], "required": true}
+  },
+  "capability": null, "requirement": null,
+  "whenRX": "actor.present",
+  "consent": [], "answer": null, "intimate": false, "baseMinutes": 0, "workFromEdge": null, "stages": [], "resumable": false, "check": null,
+  "effects": {"critical_failure": null, "failure": null, "partial": null, "success": [{"family": "eff_walk", "params": {}}], "critical_success": null},
+  "backlash": [], "costRows": [], "skillGain": null, "decision": null,
+  "menu": {"group": "menu_work", "order": 3},
+  "shapeFrom": null, "sourceStrength": {},
+  "basis": "步行到同一聚落里的地点：经效果族 eff_walk 展开成通用原语 walk（ALIVE-1，李白 12-01 批 L3d）。走到了才写位置，耗时按距离、步态与负重算；跨聚落的路没建，不列。可用条件只问行动者在不在世界里，玩家与居民一样；排在拿起之后"
  },
  "act_take_stock": {
   "class": "acls_work",

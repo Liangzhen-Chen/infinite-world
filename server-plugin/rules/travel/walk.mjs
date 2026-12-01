@@ -1,0 +1,38 @@
+// walk 原语写者（ALIVE-1；李白 12-01 批 L3d）：步行到同一聚落里的一个地点。耗时按单程距离、步态与负重算（trip.mjs#localWalk，至少 1 分钟），走到了才写位置，不瞬移。
+// 途中的位置没有逐段记，到达前仍算在出发处（欠着）。跨聚落的路没建，同 localTrip 拒。玩家与居民同一条规则。
+import { KernelError } from '../../kernel/errors.mjs';
+import { dim } from '../../kernel/dimensions.mjs';
+import { kindOfEntity } from '../../kernel/storage.mjs';
+import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
+import { awake } from '../body/action-capacity.mjs';
+import { zoneAt } from '../place/zone.mjs';
+import { placeSubject } from './position.mjs';
+import { localWalk } from './trip.mjs';
+
+/** @typedef {import('./trip.mjs').TripEngine & import('./position.mjs').PositionEngine} WalkEngine */
+
+/**
+ * 走到 place 要几分钟；已经在那儿即拒（E-ACT-PRECONDITION），走不过去由 localWalk 拒。步行写者与菜单候选同用这一处。
+ * @param {WalkEngine} engine @param {object} state @param {string} subject @param {string} place @returns {number}
+ */
+export function walkMinutes(engine, state, subject, place) {
+  const pos = dim(engine, state, kindOfEntity(engine, state, subject), subject, 'pos').value;
+  if (zoneAt(engine, state, pos) === place) throw new KernelError('E-ACT-PRECONDITION', {}, `${subject} is already at ${place}`);
+  return Math.max(1, localWalk(engine, state, { subject, place }));
+}
+
+/** walk 的写者（见文件头）。 @param {WalkEngine} engine @param {object} state @param {{actor: string, place: string}} effect */
+export function walkWriter(engine, state, effect) {
+  const actor = String(effect.actor);
+  const place = String(effect.place);
+  if (!engine.bake.placeTree.parentOf.has(place)) throw new KernelError('E-DIM-REF-MISSING', {}, `walk.place ${JSON.stringify(place)}: not a ${engine.bake.placeTree.kind} row`);
+  const up = awake(engine, state, actor);
+  if (!up.ok) throw new KernelError('E-ACT-CAPACITY', {}, `${actor} is not awake (${up.reason})`);
+  return {
+    advanceMinutes: walkMinutes(engine, state, actor, place),
+    write: (/** @type {unknown} */ tx) => placeSubject(engine, state, actor, { place }, null, null, tx),
+  };
+}
+
+/** walk 原语写者的登记项（systems.walk.primitiveWriter；travel 域 manifest 收齐）。 */
+export const WALK_WRITER = registerPrimitiveWriter('rules/travel/walk.mjs#walkWriter', walkWriter);

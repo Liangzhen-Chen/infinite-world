@@ -161,6 +161,12 @@ export async function setupTwo(world) {
   return { avatar, other, rowId, species, r };
 }
 
+/** 移交实物要两人同处（ALIVE-1，李白 12-01 批乙组）：用正式 move 原语把对方放到化身所在的地点。 */
+export async function bringTogether(world, other) {
+  const r = await world.submitProposal({ effects: [{ op: 'move', subject: other, to: world.menu(null).here.place }] });
+  assert.equal(isOk(r), true, `前提：对方应能走到化身这里：${JSON.stringify(r)}`);
+}
+
 // —— 账户与台账 ——
 // 账户串分隔符：rules.economyLedger 的 account 行的 sep 字段（world/rules/tables/economy/ledger.json，S2-L 主会话 Q5 甲，不用代码常量）。
 export function accountSep() {

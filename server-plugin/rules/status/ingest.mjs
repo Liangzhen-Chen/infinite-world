@@ -7,7 +7,7 @@
 // 落账前先把亏空结算到这一刻（need.mjs#settleNeeds），补的是此刻真实的亏空；结算下来人已经没了，就没有吃喝这回事。
 // 先判清醒（awake）再判能力（can），不够即 E-ACT-CAPACITY（同 take、stow）；世界状态上的拒绝是 E-ACT-PRECONDITION；参数不合是 E-EFF-PARAM。解析阶段与写入阶段各核一遍，全过才写。
 import { KernelError } from '../../kernel/errors.mjs';
-import { dim, dimOrNull } from '../../kernel/dimensions.mjs';
+import { dim } from '../../kernel/dimensions.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { txEmit } from '../../kernel/transaction.mjs';
@@ -16,9 +16,8 @@ import { ruleValue } from '../load/registry.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { awake, can, terminated } from '../body/action-capacity.mjs';
 import { supplyOf, intakeMinutes, intakeVolumes } from '../body/edible.mjs';
-import { accountsOf, isSpendable, lotSpot, parseAccount, post } from '../economy/ledger.mjs';
-import { physicalItemOf } from '../place/stow.mjs';
-import { zoneAt } from '../place/zone.mjs';
+import { accountsOf, isSpendable, lotSpot, parseAccount, physicalItemOf, post } from '../economy/ledger.mjs';
+import { withinReach } from '../place/reach.mjs';
 import { onConsumed } from './intake.mjs';
 import { settleNeeds } from './need.mjs';
 import { stomachRoom8, fillStomach } from './stomach.mjs';
@@ -27,7 +26,6 @@ import { stomachRoom8, fillStomach } from './stomach.mjs';
 
 const HEALTH = 'health';
 const INGEST = 'ingest';
-const POS = 'pos';
 const MASS = 'massKg';
 const ROUTE = 'route';
 const refuse = (/** @type {string} */ why) => new KernelError('E-ACT-PRECONDITION', {}, why);
@@ -51,7 +49,7 @@ export function ingestible(engine, state, subject, account) {
 }
 
 /**
- * ingest 的计划（解析阶段与写入阶段同一份纯读核对，见文件头）：账户须是行动者名下已开、用途可支配、件数够；放在某处的货（落点有值）要人就在那个地点才吃得到。
+ * ingest 的计划（解析阶段与写入阶段同一份纯读核对，见文件头）：账户须是行动者名下已开的，或是放在同一地点的别人的（reach.mjs，李白 12-01 批 L3d；别人随身带的不行），用途可支配、件数够；放在某处的货（落点有值）要人就在那个地点才吃得到。
  * @param {IngestEngine} engine @param {object} state @param {Record<string, unknown>} effect @returns {{subject: string, account: string, item: string, qty: number, massKg: number, minutes: number, volumes: ReadonlyMap<string, bigint>}}
  */
 function planIngest(engine, state, effect) {
@@ -68,16 +66,11 @@ function planIngest(engine, state, effect) {
     const c = can(engine, state, subject, cap);
     if (!c.ok) throw new KernelError('E-ACT-CAPACITY', {}, `${subject} cannot do this: ${cap} not enough (${c.reason})`);
   }
-  const mine = holder === subject ? accountsOf(engine, state, subject).find((a) => a.account === account) : undefined;
-  if (mine === undefined) throw refuse(`${account} is not an open account of ${subject}`);
+  const mine = holder === subject || withinReach(engine, state, subject, account) ? accountsOf(engine, state, holder).find((a) => a.account === account) : undefined;
+  if (mine === undefined) throw refuse(`${account} is neither an open account of ${subject} nor lying within reach`);
   if (!isSpendable(engine, purpose)) throw refuse(`${account} is set aside (${purpose}), it cannot be eaten or drunk`);
   if (qty > mine.balance) throw refuse(`${account} holds ${mine.balance}, not ${qty}`);
-  const at = lotSpot(engine, state, account);
-  if (at !== null) {
-    const pos = dimOrNull(engine, state, kindOfEntity(engine, state, subject), subject, POS)?.value;
-    const here = pos === null || pos === undefined ? null : zoneAt(engine, state, pos);
-    if (here === null || here !== zoneAt(engine, state, at)) throw refuse(`${subject} is not where ${account} was put down`);
-  }
+  if (lotSpot(engine, state, account) !== null && !withinReach(engine, state, subject, account)) throw refuse(`${subject} is not where ${account} was put down`);
   if (!ingestible(engine, state, subject, account)) throw refuse(`${subject} can get nothing from eating or drinking ${resource}`);
   const item = String(physicalItemOf(engine, resource));
   const massKg = piecesKg(engine, state, item, qty);

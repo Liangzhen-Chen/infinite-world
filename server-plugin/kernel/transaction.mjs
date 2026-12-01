@@ -338,7 +338,7 @@ const ACTIVITIES = 'activities_due';
 const NO_SEQ = Number.NaN;
 const REHEARSED = Symbol('rehearsed');
 
-/** 提案的行动者：提案自带 actor，否则各原语 actor 参数恰指同一个；没有或不止一个为 null。 @param {{actor?: unknown, effects: ReadonlyArray<{op?: unknown, actor?: unknown}>}} proposal @returns {string | null} */
+/** 提案的行动者：提案自带 actor，否则各原语 actor 参数恰指同一个；没有或不止一个为 null。 @param {{actor?: unknown, effects: ReadonlyArray<Readonly<Record<string, unknown>>>}} proposal @returns {string | null} */
 function actorOf(proposal) {
   if (typeof proposal.actor === 'string') return proposal.actor;
   const ids = new Set(proposal.effects.map((e) => e.actor).filter((a) => typeof a === 'string'));
@@ -361,7 +361,7 @@ function rehearse(engine, state, writes) {
  * 开始一件活动（或立即落账的零耗时提案）。不推进时钟，也不写日志簿：由调用方记（玩家经 processProposal，居民经决策）。
  * 行动者已有进行中活动即 E-ACT-BUSY。minutes 为 0 即已落账，events 是本事务的事件。
  * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state
- * @param {{actor?: unknown, effects: ReadonlyArray<{op?: unknown, actor?: unknown}>}} proposal @param {string} actor @param {number} seq 请求编号；没有请求（居民）即 NaN
+ * @param {{actor?: unknown, effects: ReadonlyArray<Readonly<Record<string, unknown>>>}} proposal @param {string} actor @param {number} seq 请求编号；没有请求（居民）即 NaN
  * @returns {{ok: boolean, code?: string, minutes: number, events: ReadonlyArray<Readonly<{verb: string, payload: object, targets: readonly string[]}>>}}
  */
 export function startActivity(engine, state, proposal, actor, seq = NO_SEQ) {
@@ -454,7 +454,7 @@ function processProposal(engine, state, book, proposal, seq) {
  * 有行动者的提案：开始活动后把时钟推到它到期（居民的活动同时各自到期），结果以到期落账为准。零耗时的当场落账。
  * 到期前行动者没了（活动记录随终止删去）即没做成，报 E-ACT-CAPACITY。
  * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {import('./save.mjs').LogBook} book
- * @param {{actor?: unknown, effects: ReadonlyArray<{op?: unknown, actor?: unknown}>}} proposal @param {string} actor @param {number} seq
+ * @param {{actor?: unknown, effects: ReadonlyArray<Readonly<Record<string, unknown>>>}} proposal @param {string} actor @param {number} seq
  * @returns {{ok: boolean, code?: string, seq: number, advancedMinutes: number}}
  */
 function processActed(engine, state, book, proposal, actor, seq) {
