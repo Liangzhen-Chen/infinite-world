@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { base64ToBytes, clone, utf8Length, utf8ToText } from './bytes.mjs';
 import { KernelError, codeOf, reportError } from './errors.mjs';
 import { GRAMMAR_TOKENS, T } from './handles.mjs';
+import { stateMemo } from './memo.mjs';
 import { canonical, readPath } from './storage.mjs';
 
 const UTF8 = 'utf8';
@@ -73,26 +74,40 @@ function prune(v, pats) {
   return out;
 }
 
-/** @param {any} engine @param {unknown} value @returns {string} */
-const sha = (engine, value) => engine.digestCap.sha256Hex(canonical(value), UTF8);
+/** @param {any} engine @param {string} text @returns {string} */
+const shaText = (engine, text) => engine.digestCap.sha256Hex(text, UTF8);
+
+// 世界数据副本的规范文本缓存：装配后它每层都冻结、不会再变，按对象经 stateMemo 只序列化一次（同 rules/transport/router-caps.mjs 的 wireEnv）。
+// 有任何一层没冻结的（如装配前的原文）可能被原地改，格里记 null，每次现算；逐层核只在建格时做一次（冻结不可撤销，核过的文本一直有效）。
+const STATIC_TEXT_MEMO = 'kernel/save.mjs#staticText';
+const STATIC_TEXT_INPUTS = Object.freeze([Object.freeze([GRAMMAR_TOKENS.wildcard])]);
+/** @param {unknown} v @returns {boolean} */
+const frozenThrough = (v) => v === null || typeof v !== 'object' || (Object.isFrozen(v) && Object.values(v).every(frozenThrough));
+
+/** 世界数据副本的规范文本。 @param {object} docData @returns {string} */
+function staticText(docData) {
+  const build = () => (frozenThrough(docData) ? canonical(docData) : null);
+  return (Object.isFrozen(docData) ? stateMemo(docData, undefined, [STATIC_TEXT_MEMO], build, STATIC_TEXT_INPUTS) : null) ?? canonical(docData);
+}
 
 /**
  * 存档摘要（卷二十七 :542 只此一种）：对逻辑文档（doc_state 剔除排除表后）取 canonical 的 sha256。
- * @param {any} engine @param {Record<string, any>} doc @returns {string}
+ * known 是调用方同一时刻已算好的各部分规范文本（canonical 的 known）；不给就只复用世界数据副本那一份。
+ * @param {any} engine @param {Record<string, any>} doc @param {ReadonlyMap<unknown, string>} [known] @returns {string}
  */
-export function saveDigest(engine, doc) {
+export function saveDigest(engine, doc, known = new Map([[doc.doc_data, staticText(doc.doc_data)]])) {
   const pats = engine.digestExclude.map((/** @type {string} */ p) => p.split(GRAMMAR_TOKENS.pathSep));
-  return sha(engine, { ...doc, doc_state: prune(doc.doc_state, pats) });
+  return shaText(engine, canonical({ ...doc, doc_state: prune(doc.doc_state, pats) }, known));
 }
 
 /** 世界数据副本摘要（卷二十七 :543 的 dataDigest，清单字段 dataPacksDigest）。 @param {any} engine @param {any} docData @returns {string} */
 export function dataPacksDigestOf(engine, docData) {
-  return sha(engine, docData);
+  return shaText(engine, staticText(docData));
 }
 
 /** 源码清单摘要（清单字段 engineRulesDigest；卷二十七 :544）。 @param {any} engine @param {Array<{path: string, text: string}>} sources @returns {string} */
 export function engineRulesDigestOf(engine, sources) {
-  return sha(engine, sources);
+  return shaText(engine, canonical(sources));
 }
 
 /** 槽位核对（卷二十七 :562：取值 [0, saveSlotCount)）。 @param {any} engine @param {unknown} slot @returns {number} */
@@ -147,9 +162,12 @@ export function writeSlot(engine, world, slot) {
   const doc = docOf(engine, world.state, world.logBook);
   /** @type {Map<string, string>} */
   const texts = new Map();
+  /** @type {Map<unknown, string>} 各部分的规范文本：写片与存档摘要共用，只序列化一次（本函数同步，其间内容不变） */
+  const known = new Map([[doc.doc_data, staticText(doc.doc_data)]]);
   const put = (/** @type {unknown} */ content) => {
-    const text = canonical(content);
-    const digest = engine.digestCap.sha256Hex(text, UTF8);
+    const text = known.get(content) ?? canonical(content);
+    known.set(content, text);
+    const digest = shaText(engine, text);
     texts.set(digest, text);
     return digest;
   };
@@ -165,7 +183,7 @@ export function writeSlot(engine, world, slot) {
     shardDigests,
     // 不封段（segmentEvents 本卡只核取值域）：日志整份一片在 shardDigests.doc_log，已封的段为空。
     logSegments: [],
-    saveDigest: saveDigest(engine, doc),
+    saveDigest: saveDigest(engine, doc, known),
   };
   commitSlot(engine, n, texts, manifest);
   return manifest;

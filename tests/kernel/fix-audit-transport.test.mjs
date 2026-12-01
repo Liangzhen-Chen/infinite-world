@@ -238,6 +238,20 @@ test('上限不是有效数（NaN）时一律拒收，不当成不限（流式�
   }
 });
 
+test('空请求体也核上限：上限是 NaN 时流式与已解析两条路都拒、处理函数不执行；上限是有效数时流式空体照常交给处理函数', async () => {
+  for (const [limit, json, pass] of /** @type {Array<[number, boolean, boolean]>} */ ([[NaN, false, false], [NaN, true, false], [0, false, true], [100, false, true]])) {
+    /** @type {unknown[]} */
+    const got = [];
+    const h = await probe((raw, reply, caps) => { got.push(raw); caps.replyCap.postReply(reply, { result: 'ok' }); }, { maxBodyBytes: limit, json });
+    try {
+      const res = await fetch(`${h.base}/menu`, { method: 'POST' });
+      const label = `上限 ${limit} json=${json}`;
+      assert.deepEqual(JSON.parse(await res.text()), pass ? { result: 'ok' } : { result: 'rejected', code: 'E-SAVE-IMPORT-SIZE' }, label);
+      assert.deepEqual(got, pass ? [''] : [], label);
+    } finally { await h.close(); }
+  }
+});
+
 test('生产路由都带合同：把 rules.host.saveImportMaxBytes 在世界数据副本里改小，menu、save_import 在读体阶段即拒（走真 mountMenuEntry 与 mountSaveRoutes）', async () => {
   const limit = 64;
   const raw = readWorldCopy(limit);

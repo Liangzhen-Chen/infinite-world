@@ -421,10 +421,11 @@ function notData(v) {
  * 规范序列化（卷二十七 :545 唯一序列化；卷一:643 指本文件；S1-1 卡 B2 存档用）：
  * null、布尔、字串、有限数照 JSON 写法；数组按下标；普通对象按键名 UTF-16 码元升序；无空白。
  * 其余（undefined、函数、非有限数、稀疏数组、非普通对象）不是存档数据，抛错，不静默略去。
- * @param {unknown} value
+ * known（可选）：已知的「顶层对象的成员值 → 它的规范文本」，按对象身份取用，省得同一份内容再序列化一遍；调用方保证文本就是该值此刻的 canonical。只用于 value 的直接成员。
+ * @param {unknown} value @param {ReadonlyMap<unknown, string>} [known]
  * @returns {string}
  */
-export function canonical(value) {
+export function canonical(value, known) {
   if (Array.isArray(value)) {
     const parts = [];
     for (let i = 0; i < value.length; i++) {
@@ -435,7 +436,7 @@ export function canonical(value) {
   }
   if (value !== null && typeof value === 'object') {
     if (!isPlainObject(value)) throw notData(value);
-    return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${canonical(value[k])}`).join(',')}}`;
+    return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${known?.get(value[k]) ?? canonical(value[k])}`).join(',')}}`;
   }
   if (value === null || typeof value === 'boolean' || typeof value === 'string') return JSON.stringify(value);
   if (typeof value === 'number' && Number.isFinite(value)) return JSON.stringify(value);
