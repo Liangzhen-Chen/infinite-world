@@ -17,7 +17,7 @@ import { governorOf } from '../polity/govern.mjs';
 import { controlledByPlayer, controlledEntities } from '../social/control.mjs';
 import { placeChainOf } from '../place/zone.mjs';
 import { nowOf } from '../time_env/env.mjs';
-import { accountsOf, parseAccount, lotSpot, takeableMaterials } from '../economy/ledger.mjs';
+import { accountsOf, isSpendable, parseAccount, lotSpot, takeableMaterials } from '../economy/ledger.mjs';
 import { physicalItemOf } from '../place/stow.mjs';
 import { holdingsOf } from '../social/holdings.mjs';
 import { skillsOf, skillBand } from '../skill/skill.mjs';
@@ -33,7 +33,7 @@ const EMPTY = 'empty';
 const DEGREES = Object.freeze(['critical_failure', 'failure', 'partial', 'success', 'critical_success']);
 const NO_CHECK_DEGREE = 'success';
 // code 槽的指向（卷九 §2.2 slots 行四种：entityKind、vocab、recordKind、tableRow；ownAccount 是 ALIVE-1 PR-B0 加的第五种）；本阶段实现 tableRow、vocab（候选取词表族条目，PR-A）与 ownAccount，其余加载即 E-ACT-ROW。
-// ownAccount：候选是行动者自己名下余额为正的账户（卷二 §1.5 accounts 的首段是实体，不是 recordKind 的槽位来源，卷二 §1.9 排除，所以另立一种指向）。线上只给每个候选的资源代号
+// ownAccount：候选是行动者自己名下余额为正、用途可支配（spendable，托管一类不列）的账户（卷二 §1.5 accounts 的首段是实体，不是 recordKind 的槽位来源，卷二 §1.9 排除，所以另立一种指向）。线上只给每个候选的资源代号
 // （按候选次序，可重复），不出账户串与批次键（同 selfOf）；意图里的值是候选下标，由 pick 换回账户串交效果族。
 const CODE_TARGETS = Object.freeze(['entityKind', 'vocab', 'recordKind', 'tableRow', 'ownAccount']);
 const TABLE_ROW = 'tableRow';
@@ -463,9 +463,9 @@ function candidatesOf(engine, state, actId, slotName, actor) {
   const row = catalogOf(engine).rows.get(actId);
   const slot = row ? row.slots.find((s) => s.name === slotName && hasCandidates(s)) : undefined;
   if (!slot) throw new KernelError('E-ACT-SLOT', {}, `${actId}: no code slot ${slotName}`);
-  // 自己账户：行动者名下余额为正的账户，按 accountsOf 次序（账户串序）；没有行动者即没有候选。
+  // 自己账户：行动者名下余额为正、用途可支配的账户，按 accountsOf 次序（账户串序）；没有行动者即没有候选。
   const ids = Object.hasOwn(slot, OWN_ACCOUNT)
-    ? (actor === null ? [] : accountsOf(engine, state, actor).filter((a) => a.balance > 0).map((a) => a.account))
+    ? (actor === null ? [] : accountsOf(engine, state, actor).filter((a) => a.balance > 0 && isSpendable(engine, a.purpose)).map((a) => a.account))
     : Object.keys(Object.hasOwn(slot, 'table') ? engine.registry.tables.get(slot.table).rows : Object(Object(engine.vocab.families[slot.vocab]).entries)).sort();
   return ids.filter((id) => passes(engine, state, slot, id, actor));
 }

@@ -366,6 +366,121 @@ test('7. 账本批次：整个账户放下在原账户上改落点（成本原�
   assert.equal(snap(g), b4);
 });
 
+// PR #72 修复轮 1：异族审阅给出的 6 个反例（2a、2b、3a、3b、4a、4b），照原样走真实 post。
+async function lotWorld(tag) {
+  const { g, who } = await boot(tag);
+  const here = { ...posOf(g, who) };
+  const spot = (dx) => ({ ...here, x: here.x + dx });
+  const keyOf = (account) => account.split('/').pop();
+  const mv = (legs) => runTransaction(g.engine, g.state, (tx) => post(g.engine, g.state, { legs, reason: 'verb_transfer' }, tx));
+  const open = () => { let a = ''; assert.equal(runTransaction(g.engine, g.state, (tx) => { a = openAccount(g.engine, g.state, who, { kind: RATION }, 'purpose_general', tx); }).ok, true); return a; };
+  const putAt = (account, qty, at) => assert.equal(mv([{ account, delta: -qty }, { account, delta: qty, lot: { splitFrom: keyOf(account), spot: at } }]).ok, true);
+  const costOf = (account) => { const c = lotCostBasis(g.engine, g.state, account); return c.known ? c.value : null; };
+  return { g, who, spot, keyOf, mv, open, putAt, costOf };
+}
+const genesis = (qty) => ({ source: 'src_genesis', resource: RATION, qty });
+const eaten = (qty) => ({ sink: 'sink_consume', resource: RATION, qty });
+
+test('7b. 同一目标账户有多条拆批入账腿：各拿各的那份，成本守恒（2a）；继承的落点不同即拒、状态不变（2b）', async () => {
+  const { g, who, spot, keyOf, mv, open, putAt, costOf } = await lotWorld('stow-multi-');
+  // 2a：10 件成本 100，出 6 件，分两腿 2 + 4 进同一账户：20 + 40 = 60，余 40，合计仍是 100。
+  const a = grant(g, who, RATION, 10, 100);
+  const b = open();
+  assert.equal(mv([{ account: a, delta: -6 }, { account: b, delta: 2, lot: { splitFrom: keyOf(a), spot: spot(1) } }, { account: b, delta: 4, lot: { splitFrom: keyOf(a), spot: spot(1) } }]).ok, true);
+  assert.deepEqual([costOf(a), costOf(b)], [40, 60]);
+  assert.deepEqual({ ...lotSpot(g.engine, g.state, b) }, spot(1));
+  // 2b：两批各 2 件、落点不同，不写 spot（各自继承）进同一空账户：K-3 拒。
+  const a1 = grant(g, who, RATION, 2, 10);
+  const a2 = grant(g, who, RATION, 2, 10);
+  putAt(a1, 2, spot(1));
+  putAt(a2, 2, spot(2));
+  const b2 = open();
+  const into = (x, y) => mv([{ account: x, delta: -2 }, { account: y, delta: -2 }, { account: b2, delta: 2, lot: { splitFrom: keyOf(x) } }, { account: b2, delta: 2, lot: { splitFrom: keyOf(y) } }]);
+  const before = snap(g);
+  for (const [x, y] of [[a1, a2], [a2, a1]]) refused(into(x, y), 'E-DIM-STRUCT-FIELD');
+  assert.equal(snap(g), before);
+  // 对照：落点相同就能并，成本 10 + 10 = 20。
+  putAt(a2, 2, spot(1));
+  assert.equal(into(a1, a2).ok, true);
+  assert.deepEqual([costOf(b2), { ...lotSpot(g.engine, g.state, b2) }], [20, spot(1)]);
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+});
+
+test('7c. 清空的账户不影响后来入账的已知成本：跨事务（3a）、同一笔先出后入（3b）都保留 50；账户里真有成本未知的货时，合并后仍是未知', async () => {
+  const { g, who, spot, mv, putAt, costOf } = await lotWorld('stow-refill-');
+  const refill = { delta: 2, lot: { attrs: { costBasis: 50 } } };
+  // 3a：成本未知的 3 件放下、吃光，再入 2 件成本 50。
+  const c = grant(g, who, RATION, 3);
+  putAt(c, 3, spot(1));
+  assert.equal(mv([{ account: c, delta: -3 }, eaten(3)]).ok, true);
+  assert.equal(mv([genesis(2), { account: c, ...refill }]).ok, true);
+  assert.deepEqual([costOf(c), lotSpot(g.engine, g.state, c)], [50, null]);
+  // 3b：同一笔里成本未知的 3 件全出，同时入 2 件成本 50；批次有没有属性记录（放下过就有）都一样。
+  for (const placed of [false, true]) {
+    const d = grant(g, who, RATION, 3);
+    if (placed) putAt(d, 3, spot(1));
+    assert.equal(mv([{ account: d, delta: -3 }, eaten(3), genesis(2), { account: d, ...refill }]).ok, true);
+    assert.deepEqual([costOf(d), lotSpot(g.engine, g.state, d)], [50, null], `placed ${placed}`);
+  }
+  // 对照：没清空（留 1 件成本未知），合并后是未知，不当 0。
+  const kept = grant(g, who, RATION, 3);
+  assert.equal(mv([{ account: kept, delta: -2 }, eaten(2), genesis(2), { account: kept, ...refill }]).ok, true);
+  assert.equal(costOf(kept), null);
+  // 对照：清空后同一笔里落进两条腿，一条成本未知、一条 50，不论先后，合并后都是未知。
+  for (const unknownFirst of [true, false]) {
+    const e = grant(g, who, RATION, 3);
+    const legs = [{ account: e, delta: 1 }, { account: e, ...refill }];
+    if (!unknownFirst) legs.reverse();
+    assert.equal(mv([{ account: e, delta: -3 }, eaten(3), genesis(3), ...legs]).ok, true);
+    assert.equal(costOf(e), null, `unknownFirst ${unknownFirst}`);
+  }
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+});
+
+test('7d. 同一笔里动用刚入账的货（出账总量超过出账前余额）即拒：不抹掉留存货的落点（4a），不凭空多出成本（4b）', async () => {
+  const { g, who, spot, keyOf, mv, open, putAt, costOf } = await lotWorld('stow-overdraw-');
+  const d = grant(g, who, RATION, 1, 100);
+  putAt(d, 1, spot(1));
+  const e = grant(g, who, RATION, 1, 100);
+  const u = grant(g, who, RATION, 1); // 成本未知的批次同样拒
+  const f = open();
+  const before = snap(g);
+  refused(mv([genesis(2), { account: d, delta: 2 }, { account: d, delta: -2 }, eaten(2)]), 'E-LEDGER-NEGATIVE');
+  refused(mv([genesis(2), { account: e, delta: 2 }, { account: e, delta: -3 }, { account: f, delta: 2, lot: { splitFrom: keyOf(e) } }, eaten(1)]), 'E-LEDGER-NEGATIVE');
+  refused(mv([genesis(2), { account: u, delta: 2 }, { account: u, delta: -2 }, eaten(2)]), 'E-LEDGER-NEGATIVE');
+  assert.equal(snap(g), before);
+  assert.deepEqual([{ ...lotSpot(g.engine, g.state, d) }, costOf(d), costOf(e)], [spot(1), 100, 100]);
+  // 对照：出账总量等于出账前余额的整户改落点照常成功。
+  putAt(e, 1, spot(2));
+  assert.deepEqual([{ ...lotSpot(g.engine, g.state, e) }, costOf(e)], [spot(2), 100]);
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+});
+
+test('7e. 不可支配的用途分区（托管）：放下、拿起都拒，也不进菜单候选；可支配分区的同种货照常', async () => {
+  const { g, who, putAt } = await lotWorld('stow-escrow-');
+  const entries = Object(Object(Object(Object(g.engine.vocab).families).purpose).entries);
+  assert.deepEqual([entries.purpose_escrow.spendable, entries.purpose_general.spendable], [false, true], '前提');
+  const listed = (dir) => (g.menu(who).affordances.find((a) => a.act === `act_stow_${dir}`)?.slots.goods ?? []).filter((r) => r === RATION).length;
+  assert.equal(listed('put'), 1, '前提：开局一批干粮');
+  let held = '';
+  assert.equal(runTransaction(g.engine, g.state, (tx) => {
+    held = openAccount(g.engine, g.state, who, { kind: RATION }, 'purpose_escrow', tx);
+    post(g.engine, g.state, { legs: [genesis(2), { account: held, delta: 2 }], reason: 'verb_grant' }, tx);
+  }).ok, true);
+  assert.equal(listed('put'), 1, '托管的不列');
+  let before = snap(g);
+  refused(g.submitProposal({ effects: [stowFx(who, held, 1, 'stowdir_put')] }), 'E-ACT-PRECONDITION');
+  assert.equal(snap(g), before);
+  putAt(held, 2, { ...posOf(g, who) }); // 账本直接写落点（stow 写不出来），人就在这一格
+  assert.equal(listed('pick'), 0, '托管的不列');
+  before = snap(g);
+  refused(g.submitProposal({ effects: [stowFx(who, held, 1, 'stowdir_pick')] }), 'E-ACT-PRECONDITION');
+  assert.equal(snap(g), before);
+  assert.equal(stow(g, who, 'put', RATION, 1).ok, true, '可支配分区照常放下');
+  assert.equal(listed('pick'), 1);
+  assert.equal(stow(g, who, 'pick', RATION, 1).ok, true);
+});
+
 test('8. 成本未知的批次也能放下拿起：落点照写、成本仍未知（不当 0）；拿起清掉落点后不留键；余额归 0 的账户不留落点（后来并进去的货不带旧落点）', async () => {
   const { g, who } = await boot('stow-unknown-');
   const acct = acctOf(g, who, RATION); // 开局 3 份，成本记录是空对象（成本未知）

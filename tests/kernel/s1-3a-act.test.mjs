@@ -141,7 +141,7 @@ const WHEN_WITH_AVATAR = Object.freeze({ 'actor.isAvatar': true, 'player.avatarC
 function avatarMenu(raw) {
   const rows = Object.assign({}, ...raw.actionDocs);
   const groups = raw.vocabDoc.families.menu_group.entries;
-  const byRX = { ...candidatesByRX(raw), 'known(accessStock)': accessPlaces(raw), 'stock.takeable': takeableMaterials(raw), 'account.physical && !account.putDown': carriedGoods(raw), 'account.putDown': [] };
+  const byRX = { ...candidatesByRX(raw), 'known(accessStock)': accessPlaces(raw), 'stock.takeable': takeableMaterials(raw), 'account.physical && !account.putDown': carriedGoods(raw), 'account.physical && account.putDown': [] };
   const candidates = (slot) => {
     const all = slot.ownAccount ? carriedGoods(raw) : slot.vocab ? Object.keys(raw.vocabDoc.families[slot.vocab].entries) : Object.keys(raw.dimensionDocs.find((d) => d.kind === slot.tableRow).rows);
     return (slot.filter || []).reduce((left, f) => {

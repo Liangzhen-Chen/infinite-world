@@ -29,7 +29,7 @@ const TERMINATE = Object.freeze({ table: 'terminate', unbuilt: 'unbuilt' });
 // 词表族（卷六 §2.1–§2.2、§4.22.1）。
 export const FAM = Object.freeze({ src: 'src', sink: 'sink', purpose: 'purpose', verb: 'verb', resource: 'resource' });
 // 来源去处条目与用途条目的字段（卷六 §4.22.1 budgetMode、pairedWith；§2.2 trackOutflow）。
-const ENTRY = Object.freeze({ budgetMode: 'budgetMode', pairedWith: 'pairedWith', trackOutflow: 'trackOutflow' });
+const ENTRY = Object.freeze({ budgetMode: 'budgetMode', pairedWith: 'pairedWith', trackOutflow: 'trackOutflow', spendable: 'spendable' });
 // 资源种类行的字段（卷六 §2.1）。
 const ROW = Object.freeze({ transferable: 'transferable', counterpartRX: 'counterpartRX', onTerminate: 'onTerminate', salvageFraction: 'salvageFraction' });
 // 限额通道（卷六 §4.1 规则 6；budget_mode 族封闭两值，只有限额通道要核窗口）。
@@ -313,7 +313,8 @@ function mergeAttrs(a, b) {
  * ① 出账：每个被减量的批次（本笔出账前余额 Q、出账 O），带 costBasis 的按拆分末份取差（kernel det-math splitLastRemainder，全书唯一一处）分成
  *    各 splitFrom 拆出量、其余出账量、留下量几份，拆出部分各取 floor(costBasis × 拆出 ÷ Q)，最后一份取差；拆出份与留下份成本之和与原值逐位相等，其余出账份随货离开。
  * ② 入账：带 attrs 的即这份属性；带 splitFrom 的即所指批次（本笔同资源种类、该批次键的出账腿，多于一个时取同用途分区的，须恰一个账户）拆出的那份；不带 lot 的是成本未知的货。
- *    入账批次已有属性或已有余额（成本未知的旧货）的，与旧属性合并（mergeAttrs）。拆出量之和超过该批次本笔出账量即 E-LEDGER-UNBALANCED。
+ *    拆出份按入账腿各记各的。入账时账户里还有货（出账后还剩的，或本笔前面的腿已落进来的）才与旧属性合并（mergeAttrs），没货就直接换成新属性。
+ *    拆出量之和超过该批次本笔出账量即 E-LEDGER-UNBALANCED；本笔出账总量超过出账前余额（动用同一笔里先入账的货）即 E-LEDGER-NEGATIVE。
  * ③ 落点 spot（卷三乙 §2.3 :285、K-3）：{splitFrom, spot} 的入账份落点取 spot（null 清掉，不存键），只写 splitFrom 的落点随拆出份照原批次；批次没有属性记录（成本未知）的也照样写落点、成本仍未知；
  *    出账后余额为 0 的账户不留落点（不然后来并进去的货会带上旧落点）；入账会并进本笔出账后仍有正余额的账户、而落点不同（空算一个值）即 E-DIM-STRUCT-FIELD，落点不同的批次不合并，须另开批次。
  * 返回要写的 持有人 → 批次属性表；没有任何批次属性要动即空表。
@@ -346,7 +347,7 @@ function settleLots(engine, state, legs) {
     const v = rows.has(a.holder) ? Object(Object(Object(rows.get(a.holder))[a.purpose])[a.resource])[a.key] : lotAttrsOf(engine, state, a);
     return isObj(v) ? Object(v) : undefined;
   };
-  /** @type {Map<string, {account: Account, out: number, splits: Array<{text: string, delta: number, spotForm: boolean}>}>} */
+  /** @type {Map<string, {account: Account, out: number, splits: Array<{leg: object, delta: number, spotForm: boolean}>}>} */
   const sources = new Map();
   for (const leg of legs) {
     if (leg.delta >= 0) continue;
@@ -360,26 +361,29 @@ function settleLots(engine, state, legs) {
     // 同键出账腿不止一个（同一持有人不同用途分区）时，取与入账腿同用途分区的那个。
     const hits = same.length > 1 ? same.filter((s) => s.account.purpose === leg.account.purpose) : same;
     if (hits.length !== 1) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `post: leg ${leg.text} ${LOT.splitFrom} ${from} needs exactly one outbound ${leg.account.resource} leg of that lot, found ${hits.length}`);
-    hits[0].splits.push({ text: leg.text, delta: leg.delta, spotForm: LOT.spot in leg.lot });
+    hits[0].splits.push({ leg, delta: leg.delta, spotForm: LOT.spot in leg.lot });
   }
-  /** @type {Map<string, Record<string, unknown>>} */
+  // 拆出份按入账腿本身记（不按目标账户串：同一账户可以有多条入账腿，各拿各的那份）。
+  /** @type {Map<object, Record<string, unknown>>} */
   const pieces = new Map();
   for (const text of [...sources.keys()].sort(cmp)) {
     const s = Object(sources.get(text));
     const split = s.splits.reduce((/** @type {number} */ acc, /** @type {{delta: number}} */ x) => acc + x.delta, 0);
     if (split > s.out) throw new KernelError('E-LEDGER-UNBALANCED', {}, `post: lot ${text} splits ${split} but only ${s.out} goes out`);
+    // 本笔出账总量不能超过出账前余额：超出的部分动用的是同一笔里先入账的货，成本与落点没法按原批次算（先出后入、整户改落点是相等，不受影响）。
+    const q = Number(balanceOf(engine, state, s.account));
+    if (s.out > q) throw new KernelError('E-LEDGER-NEGATIVE', {}, `post: ${text} held ${q} before this post but ${s.out} goes out; goods that come in within one post cannot go out in it`);
     const attrs = current(s.account);
     // 批次没有属性记录（成本未知）：只有写落点的入账份需要一份空属性来承载落点；别的不动（不凭空建记录）。
     if (attrs === undefined) {
-      for (const x of s.splits) if (x.spotForm) pieces.set(x.text, {});
+      for (const x of s.splits) if (x.spotForm) pieces.set(x.leg, {});
       continue;
     }
-    const q = Number(balanceOf(engine, state, s.account));
     // 出账后一件不剩：账户不留落点。
     const empties = q - s.out === 0 && LOT.spot in attrs;
     const cb = lotCostBasis(engine, state, text);
     if (!cb.known || cb.value === null) {
-      for (const x of s.splits) pieces.set(x.text, { ...attrs });
+      for (const x of s.splits) pieces.set(x.leg, { ...attrs });
       if (empties) put(s.account, withoutSpot(attrs));
       continue;
     }
@@ -388,7 +392,7 @@ function settleLots(engine, state, legs) {
     const parts = splitLastRemainder(BigInt(cb.value), live.slice(0, -1).map((p) => BigInt(p.n)), BigInt(q));
     const costs = sizes.map(() => 0);
     live.forEach((p, j) => { costs[p.i] = Number(parts[j]); });
-    s.splits.forEach((/** @type {{text: string}} */ x, /** @type {number} */ i) => pieces.set(x.text, { ...attrs, [LOT_ATTR.costBasis]: costs[i] }));
+    s.splits.forEach((/** @type {{leg: object}} */ x, /** @type {number} */ i) => pieces.set(x.leg, { ...attrs, [LOT_ATTR.costBasis]: costs[i] }));
     const left = { ...attrs, [LOT_ATTR.costBasis]: costs[costs.length - 1] };
     put(s.account, empties ? withoutSpot(left) : left);
   }
@@ -400,7 +404,7 @@ function settleLots(engine, state, legs) {
     let piece;
     if (leg.lot !== undefined && LOT.attrs in leg.lot) piece = leg.lot.attrs;
     else if (leg.lot !== undefined) {
-      piece = pieces.get(leg.text);
+      piece = pieces.get(leg);
       if (piece !== undefined && LOT.spot in leg.lot) {
         piece = withoutSpot(piece);
         if (leg.lot.spot !== null && leg.lot.spot !== undefined) piece[LOT.spot] = leg.lot.spot;
@@ -408,7 +412,9 @@ function settleLots(engine, state, legs) {
     }
     // 出账后账户里还剩的件数；剩着的并进来落点不同即拒（K-3），一件不剩的不留旧落点。
     const remaining = Number(balanceOf(engine, state, leg.account)) - Number(Object(sources.get(leg.text)).out || 0);
-    let had = current(leg.account);
+    // 账户里此刻有没有要合并的货：出账后还剩的，或本笔前面的入账腿已落进来的。只有残留记录、没有货的不算。
+    const prior = remaining > 0 || landed.has(leg.text);
+    const had = current(leg.account);
     const mine = piece === undefined ? undefined : piece[LOT.spot];
     if (remaining > 0) {
       if (!sameSpot(had === undefined ? undefined : had[LOT.spot], mine)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `post: leg ${leg.text} would merge goods at a different spot into the ${remaining} already there; open a new lot`);
@@ -416,15 +422,10 @@ function settleLots(engine, state, legs) {
       const sig = canonical(mine ?? null);
       if (landed.has(leg.text) && landed.get(leg.text) !== sig) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `post: leg ${leg.text} lands goods at two different spots in one lot`);
       landed.set(leg.text, sig);
-      if (had !== undefined && LOT.spot in had) { had = withoutSpot(had); put(leg.account, had); }
     }
-    if (piece === undefined) {
-      if (had !== undefined) put(leg.account, mergeAttrs(had, {}));
-      continue;
-    }
-    if (had !== undefined) put(leg.account, mergeAttrs(had, piece));
-    else if (Number(balanceOf(engine, state, leg.account)) > 0) put(leg.account, mergeAttrs({}, piece));
-    else put(leg.account, { ...piece });
+    // 没有货可合并：直接换成这份属性，旧记录（空对象、零成本、旧落点）不参与。有货：合并，任一方成本未知即未知；两边都没有记录就不凭空建。
+    if (had === undefined && piece === undefined) continue;
+    put(leg.account, prior ? mergeAttrs(had ?? {}, piece ?? {}) : { ...piece });
   }
   return rows;
 }
@@ -552,6 +553,14 @@ export function post(engine, state, entry, tx) {
     writePath(state, P.ledgerTotals(), totals, tx);
   }
   txEmit(tx, { verb: e.reason, payload: { legs: payload, refs: clone(refs) }, targets: [...new Set(accounts.map((l) => l.account.holder))].sort(cmp) });
+}
+
+/**
+ * 用途分区可不可以由持有人自己支配（purpose 族条目 spendable 为真，卷六 §2.2）。存放写者与菜单的 ownAccount 候选同用这一处。
+ * @param {LedgerEngine} engine @param {string} purpose @returns {boolean}
+ */
+export function isSpendable(engine, purpose) {
+  return vocabEntry(engine, FAM.purpose, purpose)[ENTRY.spendable] === true;
 }
 
 /**

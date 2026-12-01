@@ -20,7 +20,7 @@ import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { awake, can } from '../body/action-capacity.mjs';
 import { outfitRule } from '../social/outfit.mjs';
 import { SOCIAL, holdingsOf, holdersOf, openHolding, closeHolding } from '../social/holdings.mjs';
-import { LEDGER, FAM, accountsOf, lotSpot, openAccount, parseAccount, post, takePairs, vocabEntry } from '../economy/ledger.mjs';
+import { LEDGER, FAM, accountsOf, isSpendable, lotSpot, openAccount, parseAccount, post, takePairs, vocabEntry } from '../economy/ledger.mjs';
 import { zoneAt } from './zone.mjs';
 import { drawnContainers, containerKey } from './resource-field.mjs';
 
@@ -137,6 +137,7 @@ function planStow(engine, state, effect) {
   const mine = holder === actor ? accountsOf(engine, state, actor).find((a) => a.account === effect.account) : undefined;
   if (mine === undefined) throw refuse(`${String(effect.account)} is not an open account of ${actor}`);
   if (qty > mine.balance) throw refuse(`${String(effect.account)} holds ${mine.balance}, not ${qty}`);
+  if (!isSpendable(engine, purpose)) throw refuse(`${String(effect.account)} is set aside (${purpose}), its owner cannot move it`);
   if (physicalItemOf(engine, resource) === null) throw refuse(`${resource} is not a physical thing, it cannot be put down or picked up`);
   const here = posOf(engine, state, actor);
   if (here === null || zoneAt(engine, state, here) === null) throw refuse(`${actor} has no known place to do this in`);

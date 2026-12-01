@@ -48,6 +48,7 @@
    {"export": "rules/economy/ledger.mjs#balance", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/economy/ledger.mjs#accountsOf", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/economy/ledger.mjs#lotCostBasis", "callers": ["rules"], "acceptsState": true},
+   {"export": "rules/economy/ledger.mjs#isSpendable", "callers": ["rules"], "acceptsState": false},
    {"export": "rules/economy/ledger.mjs#lotSpot", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/economy/ledger.mjs#postStockTake", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/economy/ledger.mjs#stockTakeAvailable", "callers": ["rules"], "acceptsState": true},
