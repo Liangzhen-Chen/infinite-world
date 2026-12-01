@@ -168,7 +168,7 @@ function rejectDedicated(engine, entity, field) {
   if (own !== undefined && own !== rewriteOf(engine, top, [...rest.slice(0, -1), GRAMMAR_TOKENS.wildcard])) throw new KernelError('E-EFF-PARAM', {}, `fact.set ${field}: dimension has a dedicated writer (${own}); use its primitive`);
 }
 
-/** @type {Record<string, (engine: any, state: any, effect: any, ctx: {seq: number, index: number}) => {write?: (tx: WriteScope) => void, advanceMinutes?: number, produced?: string}>} */
+/** @type {Record<string, (engine: any, state: any, effect: any, ctx: {seq: number, index: number}) => {begin?: (tx: WriteScope) => void, write?: (tx: WriteScope) => void, advanceMinutes?: number, produced?: string}>} */
 const HANDLERS = {
   time: (engine, state, effect) => {
     if (effect.minutes <= 0) throw new KernelError('E-EFF-PARAM', {}, 'time.minutes must be a positive integer');
@@ -261,6 +261,8 @@ function bindProduced(op, effect, produced) {
 function resolve(engine, state, proposal, seq) {
   if (proposal === null || typeof proposal !== 'object' || !Array.isArray(proposal.effects)) throw new KernelError('E-EFF-PARAM', {}, 'proposal.effects must be an array');
   const writes = [];
+  // 开始时就发生的写入（如入睡）：只有活动会用，与占住行动者同一事务；到期落账时不再做。
+  const begins = [];
   /** @type {string[]} */
   const produced = [];
   let advanceMinutes = 0;
@@ -276,10 +278,11 @@ function resolve(engine, state, proposal, seq) {
     if (!h) throw new KernelError('E-EFF-PRIMITIVE', {}, `op ${effect.op}: no handler registered`);
     const out = h(engine, state, effect, { seq, index });
     if (typeof out.produced === 'string') produced.push(out.produced);
+    if (out.begin) begins.push(out.begin);
     if (out.write) writes.push(out.write);
     advanceMinutes += out.advanceMinutes || 0;
   });
-  return { writes, advanceMinutes };
+  return { writes, begins, advanceMinutes };
 }
 
 /**
@@ -335,7 +338,7 @@ const ACTIVITIES = 'activities_due';
 const NO_SEQ = Number.NaN;
 const REHEARSED = Symbol('rehearsed');
 
-/** 提案的行动者：提案自带 actor，否则各原语 actor 参数恰指同一个；没有或不止一个为 null。 @param {{actor?: unknown, effects: ReadonlyArray<{actor?: unknown}>}} proposal @returns {string | null} */
+/** 提案的行动者：提案自带 actor，否则各原语 actor 参数恰指同一个；没有或不止一个为 null。 @param {{actor?: unknown, effects: ReadonlyArray<{op?: unknown, actor?: unknown}>}} proposal @returns {string | null} */
 function actorOf(proposal) {
   if (typeof proposal.actor === 'string') return proposal.actor;
   const ids = new Set(proposal.effects.map((e) => e.actor).filter((a) => typeof a === 'string'));
@@ -358,7 +361,7 @@ function rehearse(engine, state, writes) {
  * 开始一件活动（或立即落账的零耗时提案）。不推进时钟，也不写日志簿：由调用方记（玩家经 processProposal，居民经决策）。
  * 行动者已有进行中活动即 E-ACT-BUSY。minutes 为 0 即已落账，events 是本事务的事件。
  * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state
- * @param {{actor?: unknown, effects: ReadonlyArray<{actor?: unknown}>}} proposal @param {string} actor @param {number} seq 请求编号；没有请求（居民）即 NaN
+ * @param {{actor?: unknown, effects: ReadonlyArray<{op?: unknown, actor?: unknown}>}} proposal @param {string} actor @param {number} seq 请求编号；没有请求（居民）即 NaN
  * @returns {{ok: boolean, code?: string, minutes: number, events: ReadonlyArray<Readonly<{verb: string, payload: object, targets: readonly string[]}>>}}
  */
 export function startActivity(engine, state, proposal, actor, seq = NO_SEQ) {
@@ -372,13 +375,14 @@ export function startActivity(engine, state, proposal, actor, seq = NO_SEQ) {
   } catch (e) {
     return refused(reportError(e));
   }
-  const { writes, advanceMinutes: minutes } = plan;
+  const { writes, begins, advanceMinutes: minutes } = plan;
   if (minutes > 0) {
-    const code = rehearse(engine, state, writes);
+    const code = rehearse(engine, state, [...begins, ...writes]);
     if (code !== null) return refused(code);
   }
   const r = runTransaction(engine, state, (tx) => {
     if (minutes === 0) { for (const w of writes) w(tx); return; }
+    for (const b of begins) b(tx);
     const start = readPath(state, P.clock_minute());
     writePath(state, P.activities_effects(actor), structuredClone(proposal.effects), tx);
     writePath(state, P.activities_start(actor), start, tx);
@@ -450,7 +454,7 @@ function processProposal(engine, state, book, proposal, seq) {
  * 有行动者的提案：开始活动后把时钟推到它到期（居民的活动同时各自到期），结果以到期落账为准。零耗时的当场落账。
  * 到期前行动者没了（活动记录随终止删去）即没做成，报 E-ACT-CAPACITY。
  * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {import('./save.mjs').LogBook} book
- * @param {{actor?: unknown, effects: ReadonlyArray<{actor?: unknown}>}} proposal @param {string} actor @param {number} seq
+ * @param {{actor?: unknown, effects: ReadonlyArray<{op?: unknown, actor?: unknown}>}} proposal @param {string} actor @param {number} seq
  * @returns {{ok: boolean, code?: string, seq: number, advancedMinutes: number}}
  */
 function processActed(engine, state, book, proposal, actor, seq) {

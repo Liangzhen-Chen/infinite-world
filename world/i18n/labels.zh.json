@@ -5492,6 +5492,9 @@
  "act_ingest": {
   "label": "吃喝"
  },
+ "act_sleep": {
+  "label": "睡觉"
+ },
  "verb_ingest": {
   "label": "吃喝"
  },

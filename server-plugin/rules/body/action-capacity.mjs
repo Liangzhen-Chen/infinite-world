@@ -64,6 +64,14 @@ export function can(engine, state, subject, capability) {
 }
 
 /**
+ * 身上「视为非清醒」的状态（睡着、昏迷）：有即那个状态行，没有即 null。清醒谓词与睡眠还债同用这一处。
+ * @param {LifeEngine} engine @param {unknown} state @param {string} subject @returns {string | null}
+ */
+export function asleepBy(engine, state, subject) {
+  return statusView(engine, state, subject).find((s) => familyFlag(engine, state, s, SUPPRESSES_AWAKE_FIELD))?.status ?? null;
+}
+
+/**
  * 清醒谓词 awake（卷二 §2.5 :528、:371、B14）：未终止、身上没有 suppressesAwake 族的状态实例，且 consciousness 不低于 rules.capacity.awakeMin。
  * 要动手的事先判它、再判 can（卷四 §7 Z1）。读不到即 E-DIM-UNKNOWN-READ。返回形状同 can（意识不足时 reason 是意识那一项的能力代号，卷二 §2.5）。
  * @param {LifeEngine & Parameters<typeof dimKeyOf>[0]} engine @param {unknown} state @param {string} subject
@@ -72,8 +80,8 @@ export function can(engine, state, subject, capability) {
 export function awake(engine, state, subject) {
   const gone = terminated(engine, state, subject);
   if (gone.ok) return Object.freeze({ ok: false, reason: gone.reason });
-  const asleep = statusView(engine, state, subject).find((s) => familyFlag(engine, state, s, SUPPRESSES_AWAKE_FIELD));
-  if (asleep !== undefined) return Object.freeze({ ok: false, reason: asleep.status });
+  const asleep = asleepBy(engine, state, subject);
+  if (asleep !== null) return Object.freeze({ ok: false, reason: asleep });
   const fact = bodyView(engine, state, subject).dims[CONSCIOUSNESS];
   if (fact === undefined || !fact.known) throw new KernelError('E-DIM-UNKNOWN-READ', {}, `awake ${subject}: ${CONSCIOUSNESS} unknown`);
   return Object.freeze(Number(fact.value) >= Number(ruleValue(engine.docData, CAPACITY, AWAKE_MIN)) ? { ok: true, reason: null } : { ok: false, reason: capabilityOf(engine, CONSCIOUSNESS) });

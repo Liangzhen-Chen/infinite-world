@@ -274,6 +274,14 @@
    "optional": {
     "route": "ref"
    }
+  },
+  {
+   "op": "sleep",
+   "family": "sleep",
+   "channel": "status",
+   "required": {
+    "actor": "id"
+   }
   }
  ]
 }

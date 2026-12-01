@@ -127,6 +127,20 @@
   "cooldownDays": 0,
   "basis": "吃喝：输出通用摄入原语 ingest（卷二十一 :1381 eff_ingest；李白 2026-11-30 裁定 D2 甲）。行动者经 idParams 取 target（self），账户与件数读动作槽 slot.goods、slot.qty；耗时由写者按物态速率算，不另接 time。卷文的 param_route 等 route 族登记经口一项后再加，现在不带途径。数值参数为空，显式声明 {}"
  },
+ "eff_sleep": {
+  "family": "eff_sleep",
+  "targetSelector": {"scope": "self"},
+  "requirement": null,
+  "magnitudeRX": null,
+  "outputs": [
+   {"kind": "primitive", "op": "sleep", "idParams": {"actor": "target"}, "paramsRX": {}}
+  ],
+  "consent": {"mode": "none", "power": null},
+  "cost": null,
+  "params": {},
+  "cooldownDays": 0,
+  "basis": "睡觉：输出通用睡眠原语 sleep（ALIVE-1，李白 12-01 批 Q2）。行动者经 idParams 取 target（self）；睡多久由写者从睡眠债与别的需要解出。数值参数为空，显式声明 {}"
+ },
  "eff_lodge_avatar": {
   "family": "eff_lodge_avatar",
   "targetSelector": {"scope": "self"},

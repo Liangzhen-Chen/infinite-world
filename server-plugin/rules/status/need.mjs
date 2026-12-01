@@ -16,7 +16,7 @@ import { ruleValue } from '../load/registry.mjs';
 import { rxScopeOf, rulesViewOf, compileRuleRX } from '../load/rx-compile.mjs';
 import { minutesPerDay } from '../time_env/calendar.mjs';
 import { ratesOf, subjectFactOf, RATE_DIMS } from '../body/metabolism.mjs';
-import { terminated } from '../body/action-capacity.mjs';
+import { asleepBy, terminated } from '../body/action-capacity.mjs';
 import { die } from '../body/death.mjs';
 import { addStatus, statusView, setSeverity, severityOf, removeStatus, stageOf } from './status.mjs';
 
@@ -32,11 +32,14 @@ const RX_NS = Object.freeze({ subject: 'subject', need0: 'need0' });
 const HEALTH = Object.freeze({ table: 'health', tickMinutes: 'tickMinutes', deathCause: 'statusDeathCause', verbs: 'statusVerbs' });
 const NEED_ERR = 'E-MED-NEED-CYCLE';
 
+// 睡着时每天还多少（同该需要日需量的单位；睡眠按小时，一天睡满即 24 小时，睡 1 小时还 1 小时）：条目字段，没写即 0。
+const RECOVER_ASLEEP = 'recoverPerDayAsleep';
+
 const ONE8 = () => fixedUnits8(1);
 const ZERO8 = 0n;
 
 /** @typedef {import('../lifecycle/records.mjs').LifeEngine & import('../body/body-plan.mjs').BodyEngine & {needs: CompiledNeeds}} NeedEngine */
-/** 一条编好的需要条目（storeEfficiency、excess 供 R21-4.4 转存；supplyDim 是摄入供给所读的材料维度；reads：reserveDaysRX 的命名空间读数，装配期从树上取一次，ns 为 need0 时 dimension 为 null）。 @typedef {Readonly<{id: string, status: string, needDim: string, rate: string, ratio8: bigint, tree: unknown, reads: ReadonlyArray<Readonly<{ns: string, dimension: string | null}>>, overflowTo: string | null, primary: boolean, lethal8: bigint | null, store8: bigint, excess: string | null, supplyDim: string | null}>} NeedRow */
+/** 一条编好的需要条目（storeEfficiency、excess 供 R21-4.4 转存；supplyDim 是摄入供给所读的材料维度；reads：reserveDaysRX 的命名空间读数，装配期从树上取一次，ns 为 need0 时 dimension 为 null）。 @typedef {Readonly<{id: string, status: string, needDim: string, rate: string, ratio8: bigint, tree: unknown, reads: ReadonlyArray<Readonly<{ns: string, dimension: string | null}>>, overflowTo: string | null, primary: boolean, lethal8: bigint | null, store8: bigint, excess: string | null, supplyDim: string | null, asleep8: bigint}>} NeedRow */
 /** @typedef {Readonly<{rows: ReadonlyArray<NeedRow>, dims: ReadonlyArray<string>}>} CompiledNeeds */
 
 /** 表达式树的全部节点（R21-4.2 读集核对与求值取读数用）。 @param {unknown} tree @returns {Array<{op?: unknown, ns?: unknown, arg?: unknown}>} */
@@ -103,7 +106,7 @@ export function compileNeeds(world) {
     return Object.freeze({
       id, status, needDim: String(e[ROW.needDim]), rate, ratio8: fixedUnits8(Number(e[ROW.needRatio])), tree, reads, overflowTo: over === null ? null : String(over),
       primary: !pointed.has(id), lethal8: lethal === null || lethal === undefined ? null : fixedUnits8(Number(lethal)),
-      store8: fixedUnits8(store), excess, supplyDim,
+      store8: fixedUnits8(store), excess, supplyDim, asleep8: fixedUnits8(Number(e[RECOVER_ASLEEP] ?? 0)),
     });
   });
   for (const r of rows) {
@@ -286,11 +289,12 @@ function tickSubject(engine, state, tx, id, at, dt8) {
     cell.s = raw < ZERO8 ? ZERO8 : raw > cap ? cap : raw;
     if (raw > ONE8()) pour(cell.row, raw - ONE8());
   };
-  // ① 驱动越阈新建、② 病程律（一级条目 rate = drv =（D − 回补 × D0）÷ R；回补项见文件末注）。
+  // ① 驱动越阈新建、② 病程律（一级条目 rate = drv =（D − 睡着时每天还的量）÷ R；见文件末注）。
+  const asleep = asleepBy(engine, state, id) !== null;
   for (const row of rows) {
     const am = amounts.get(row.id);
     if (!row.primary || am === null || am === undefined) continue;
-    const drv = fixedDivide8(am.d, am.r);
+    const drv = fixedDivide8(am.d - (asleep ? row.asleep8 : ZERO8), am.r);
     if (!present.has(row.status) && drv <= ZERO8) continue;
     const cell = ensure(row);
     settle(cell, cell.s + fixedMultiply8(drv, dt8));
@@ -373,6 +377,58 @@ export function needTick(engine, state, tx, boundaryMinute) {
 /** 节拍钩子登记项（装配层收进 engine.cadenceHooks，handlerRef 与 state-owners systems.healthNeed.cadenceHook.handler 一致）。 */
 export const NEED_TICK_HOOK = registerCadenceHook('rules/status/need.mjs#needTick', needTick);
 
+/**
+ * 一条需要此刻的去向（只读，不写状态）：s 是推算到 at 的严重度，awake、asleep 是醒着、睡着时每天的变化（10⁸ 标度）。
+ * 唤醒点与睡多久都由它解出，不另存。下级条目（储备）只在上级涨满后才涨，它的速率按上级溢出的量折算。
+ * @typedef {Readonly<{row: NeedRow, s: bigint, awake: bigint, asleep: bigint}>} NeedCourse
+ */
+
+/**
+ * 主体各条需要此刻的去向。不适用的条目不列；从未结算过的按 0 起。
+ * @param {NeedEngine} engine @param {unknown} state @param {string} id @param {number} at @returns {ReadonlyArray<NeedCourse>}
+ */
+export function needCourses(engine, state, id, at) {
+  const rates = ratesOf(engine, state, id);
+  const seen = readPath(state, engine.P.needSettled(id));
+  const tick = Number(ruleValue(engine.docData, HEALTH.table, HEALTH.tickMinutes));
+  const dt8 = days8(engine, at - (seen === undefined ? Math.floor(at / tick) * tick : Number(seen)));
+  const sleeping = asleepBy(engine, state, id) !== null;
+  const have = new Set(statusView(engine, state, id).map((x) => x.instance));
+  const stored = (/** @type {NeedRow} */ row) => (have.has(row.status) ? severityOf(engine, state, id, row.status) : ZERO8);
+  /** @type {Map<string, NeedCourse>} */
+  const out = new Map();
+  const put = (/** @type {NeedRow} */ row, /** @type {{d: bigint, r: bigint}} */ am, /** @type {bigint} */ raw, /** @type {bigint} */ awakeRate, /** @type {bigint} */ asleepRate) => {
+    const s = raw < ZERO8 ? ZERO8 : raw > ONE8() ? ONE8() : raw;
+    out.set(row.id, Object.freeze({ row, s, awake: awakeRate, asleep: asleepRate }));
+    const to = row.overflowTo === null ? undefined : engine.needs.rows.find((x) => x.id === row.overflowTo);
+    const next = to === undefined ? null : amountsOf(engine, state, id, to, rates);
+    if (to === undefined || next === null) return;
+    const fold = (/** @type {bigint} */ x) => fixedDivide8(fixedMultiply8(x, am.r), next.r);
+    const full = raw >= ONE8();
+    put(to, next, stored(to) + (full ? fold(raw - ONE8()) : ZERO8), full ? fold(awakeRate) : ZERO8, full ? fold(asleepRate) : ZERO8);
+  };
+  for (const row of engine.needs.rows) {
+    const am = row.primary ? amountsOf(engine, state, id, row, rates) : null;
+    if (am === null) continue;
+    const awakeRate = fixedDivide8(am.d, am.r);
+    const asleepRate = fixedDivide8(am.d - row.asleep8, am.r);
+    put(row, am, stored(row) + fixedMultiply8(sleeping ? asleepRate : awakeRate, dt8), awakeRate, asleepRate);
+  }
+  return Object.freeze([...out.values()]);
+}
+
+/**
+ * 照 rate（每天，10⁸）从 s 走到 target 要几分钟（向上取整，至少 1）；朝反方向走或不动即 null。
+ * @param {NeedEngine} engine @param {bigint} s @param {bigint} target @param {bigint} rate @returns {number | null}
+ */
+export function minutesToReach(engine, s, target, rate) {
+  const gap = target - s;
+  if (rate === ZERO8 || gap === ZERO8 || (gap > ZERO8) !== (rate > ZERO8)) return null;
+  const perDay = BigInt(minutesPerDay(engine));
+  const [g, v] = gap > ZERO8 ? [gap, rate] : [-gap, -rate];
+  return Math.max(1, Number((g * perDay + v - 1n) / v));
+}
+
 // 注：① 实例 id 取状态行代号（卷二十一 :233 要的是出现事件的事件 id，事件 id 未建；同一主体同一亏空行至多一个作数实例，R21-1.10，同 death.mjs 终止类实例的取法），
-//     出现分钟另写实例 onset 字段；② 回补项 needRecover_x[n] × D0（R21-4.3）未读：person.needRecover 的基值（卷二十一 §2.3）与唯一的写入来源睡眠行档修正（:458）
-//     都归 S2-S，本卡读它会读出未知；两处都记进 docs/卡档案/feat-s2-n1/开发.md 偏离。
+//     出现分钟另写实例 onset 字段；② 回补项 needRecover_x[n] × D0（R21-4.3）未读：卷二十一 :458 睡眠行的回补率 3 自标占位，
+//     睡 1 小时还 1 小时时这个倍数应是 24 ÷ 日需睡眠（随物种、年龄变），不是常数；改由需要条目的 recoverPerDayAsleep 给（李白 12-01 批 Q2、L3e），卷文勘误欠着。

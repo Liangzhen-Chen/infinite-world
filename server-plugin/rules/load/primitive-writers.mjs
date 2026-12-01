@@ -10,7 +10,7 @@ const WRITER_FIELD = 'primitiveWriter';
 
 /**
  * 原语写者的登记项（与 registerInstantiator 同形）：返回冻结的 {handlerRef, handler}；handler 形状同内核 HANDLERS：
- * (engine, state, effect, ctx) → {write?: (tx) => void, advanceMinutes?: number}。
+ * (engine, state, effect, ctx) → {begin?: (tx) => void, write?: (tx) => void, advanceMinutes?: number}（begin 是活动开始时就发生的写入，write 到期落账）。
  * @param {string} handlerRef "<文件>#<函数>" @param {Function} handler @returns {Readonly<{handlerRef: string, handler: Function}>}
  */
 export function registerPrimitiveWriter(handlerRef, handler) {

@@ -116,7 +116,7 @@ export function setSeverity(engine, state, subjectId, instanceId, severity8, tx)
 export function stageOf(engine, state, statusRef, severity8) {
   if (severity8 <= 0n) return null;
   let at = null;
-  stageMinsOf(engine, state, statusRef).forEach((min, i) => { if (min <= severity8) at = i; });
+  stageFloors8(engine, state, statusRef).forEach((min, i) => { if (min <= severity8) at = i; });
   return at;
 }
 
@@ -125,7 +125,7 @@ export function stageOf(engine, state, statusRef, severity8) {
  * 经 stateMemo 按 dim 同一依赖缓存（ALIVE-1B 提速：每拍每条实例都判档，免逐次重解下界；派生层，不进 saveDigest）。
  * @param {LifeEngine} engine @param {unknown} state @param {string} statusRef @returns {ReadonlyArray<bigint>}
  */
-function stageMinsOf(engine, state, statusRef) {
+export function stageFloors8(engine, state, statusRef) {
   return stateMemo(state, engine, [STAGE_MINS_MEMO, statusRef], () => {
     const fact = dimOrNull(engine, state, kindOfEntity(engine, state, statusRef), statusRef, STAGES_DIM);
     const list = fact !== null && Array.isArray(fact.value) ? fact.value : [];

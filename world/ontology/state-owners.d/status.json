@@ -24,7 +24,8 @@
  },
  "systems": {
   "healthNeed": {"cadenceHook": {"handler": "rules/status/need.mjs#needTick", "cadenceTable": "health", "cadenceKey": "tickMinutes", "phaseOffset": 0, "phase": "body", "sortKey": 0}},
-  "ingest": {"primitiveWriter": {"ops": ["ingest"], "handler": "rules/status/ingest.mjs#ingestWriter"}}
+  "ingest": {"primitiveWriter": {"ops": ["ingest"], "handler": "rules/status/ingest.mjs#ingestWriter"}},
+  "sleep": {"primitiveWriter": {"ops": ["sleep"], "handler": "rules/status/sleep.mjs#sleepWriter"}}
  },
  "rxNamespaces": [
   {"ns": "actor.present", "type": "boolean", "args": 0, "setFields": [], "entry": "本次意图（或菜单投影）的行动者在不在世界里：没有终止（rules/body/action-capacity.mjs#terminated）且位置 pos 读得到；不问是不是玩家；没有行动者为假（rules/act/catalog.mjs 读数，通用物理动作的 whenRX 读它）", "shape": "boolean", "volume": "亮圳 2026-12-01 11:46（通用动作拆锁：动作前提只写物理条件）；ALIVE-1"},
