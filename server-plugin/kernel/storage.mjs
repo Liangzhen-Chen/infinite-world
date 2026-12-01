@@ -9,7 +9,7 @@
 
 import { KernelError } from './errors.mjs';
 import { CODE_RE, T, GRAMMAR_TOKENS } from './handles.mjs';
-import { requireScope, txSet, txDelete, txTouch } from './transaction.mjs';
+import { requireScope, txSet, txDelete, txTouch } from './memo.mjs';
 import { checkValue } from './validate/types.mjs';
 import { dimOrNull } from './dimensions.mjs';
 
