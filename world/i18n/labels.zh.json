@@ -1,24 +1,30 @@
 {
  "E-ACT-BUSY": {
-  "label": "正忙"
+  "label": "正忙",
+  "hint": "手头的事还没做完，先等它结束。"
  },
  "E-ACT-CAPACITY": {
-  "label": "行动能力不足"
+  "label": "行动能力不足",
+  "hint": "现在的身体状况做不了这件事。"
  },
  "E-ACT-PRECONDITION": {
-  "label": "条件不满足"
+  "label": "条件不满足",
+  "hint": "此刻的条件不满足：可能是地点不对、离得太远、数量或空容器不够，或者那里现在取不出来。"
  },
  "E-ACT-SLOT": {
-  "label": "选项或数值不合"
+  "label": "选项或数值不合",
+  "hint": "选的几项彼此对不上（比如住处不在所选的地点），或者填的数值超出范围，改一下再试。"
  },
  "E-ACT-UNKNOWN": {
-  "label": "没有这个动作"
+  "label": "没有这个动作",
+  "hint": "现在没有这个动作。"
  },
  "E-DISPLAY-SUBJECT": {
   "label": "看不到该对象"
  },
  "E-SAVE-EMPTY": {
-  "label": "槽位为空"
+  "label": "槽位为空",
+  "hint": "这个槽位还没有存档。"
  },
  "E-SAVE-IMPORT-SIZE": {
   "label": "导入文件过大"
@@ -43,6 +49,162 @@
  },
  "E-WIRE-REPLY": {
   "label": "回应缺失"
+ },
+ "E-ACT-WRITER-NOT-READY": {
+  "label": "还做不了",
+  "hint": "这件事所需的规则还没有建好，暂时做不了。"
+ },
+ "E-EFF-PARAM": {
+  "label": "没能结算",
+  "hint": "这件事没能结算，换个选项或数值再试。"
+ },
+ "E-LEDGER-NEGATIVE": {
+  "label": "数量不够",
+  "hint": "剩下的数量不够。"
+ },
+ "count": {
+  "label": "件"
+ },
+ "m": {
+  "label": "米"
+ },
+ "wx_clear": {
+  "label": "晴"
+ },
+ "wx_cloudy": {
+  "label": "多云"
+ },
+ "wx_fog": {
+  "label": "雾"
+ },
+ "wx_rain": {
+  "label": "雨"
+ },
+ "wx_snow": {
+  "label": "雪"
+ },
+ "wx_storm": {
+  "label": "暴风雨"
+ },
+ "cellclass_cave": {
+  "label": "洞穴"
+ },
+ "cellclass_coast": {
+  "label": "海岸"
+ },
+ "cellclass_desert": {
+  "label": "荒漠"
+ },
+ "cellclass_forest": {
+  "label": "林地"
+ },
+ "cellclass_hill": {
+  "label": "丘陵"
+ },
+ "cellclass_lake": {
+  "label": "湖泊"
+ },
+ "cellclass_marsh": {
+  "label": "沼泽"
+ },
+ "cellclass_mountain": {
+  "label": "山地"
+ },
+ "cellclass_plain": {
+  "label": "平地"
+ },
+ "cellclass_river": {
+  "label": "河流"
+ },
+ "cellclass_water": {
+  "label": "水域"
+ },
+ "weather_cell": {
+  "label": "所在天气区"
+ },
+ "weather_commonality": {
+  "label": "天气分布"
+ },
+ "weather_climate_proto": {
+  "label": "当地气候"
+ },
+ "weather_weight_rx": {
+  "label": "天气变化"
+ },
+ "weather_weights_zero": {
+  "label": "天气变化"
+ },
+ "weather_precip": {
+  "label": "降水量"
+ },
+ "weather_wind_speed": {
+  "label": "风速"
+ },
+ "weather_wind_dir": {
+  "label": "风向"
+ },
+ "weather_cloud": {
+  "label": "云量"
+ },
+ "weather_humidity": {
+  "label": "湿度"
+ },
+ "surface_unknown": {
+  "label": "海拔"
+ },
+ "cellclass_unknown": {
+  "label": "地形"
+ },
+ "latitude": {
+  "label": "纬度"
+ },
+ "phase_offset": {
+  "label": "季节起点"
+ },
+ "season_scheme": {
+  "label": "季节划分"
+ },
+ "term_scheme": {
+  "label": "节气划分"
+ },
+ "season_row": {
+  "label": "季节"
+ },
+ "solar_term_row": {
+  "label": "节气"
+ },
+ "carried_mass": {
+  "label": "随身物品重量"
+ },
+ "subject_mass": {
+  "label": "体重"
+ },
+ "carry_mult": {
+  "label": "负重能力"
+ },
+ "attribute": {
+  "label": "身体属性"
+ },
+ "capability": {
+  "label": "行动能力"
+ },
+ "capacity_source": {
+  "label": "负重能力"
+ },
+ "zero_capacity": {
+  "label": "负重能力"
+ },
+ "speed_base": {
+  "label": "基础步速"
+ },
+ "gaits": {
+  "label": "步态"
+ },
+ "stride_driver": {
+  "label": "步幅"
+ },
+ "stride_capability": {
+  "label": "行走能力"
  },
  "ability_cut": {
   "label": "切"
@@ -5244,7 +5406,7 @@
   "label": "持有"
  },
  "uitok_fld_minute_of_day": {
-  "label": "日内分钟"
+  "label": "时刻"
  },
  "uitok_fld_season": {
   "label": "季节"
@@ -5257,6 +5419,24 @@
  },
  "uitok_fld_solar_term": {
   "label": "节气"
+ },
+ "uitok_fld_weather": {
+  "label": "天气"
+ },
+ "uitok_fld_daylight": {
+  "label": "今日白昼"
+ },
+ "uitok_fld_elevation": {
+  "label": "海拔"
+ },
+ "uitok_fld_terrain": {
+  "label": "地形"
+ },
+ "uitok_fld_load": {
+  "label": "负重"
+ },
+ "uitok_fld_speed": {
+  "label": "步速"
  },
  "uitok_notice_envelope_dropped": {
   "label": "有内容被丢弃"
