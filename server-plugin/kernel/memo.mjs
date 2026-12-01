@@ -1,6 +1,6 @@
 // kernelApi `stateMemo` 与切片失活 `invalidateTop`（卷二 §2.7 kernelApi :509、:573；docs/gemini/kickoff-1125.md:64、:91）。
-// 本文件是内核里唯一声明顶层 WeakMap/Map 的模块（L-09 ③）。缓存分片按状态顶层键：每个缓存格记下它依赖的各顶层键的代号快照，
-// 命中时比快照；内核写状态时只对该顶层键调 invalidateTop，代号 +1，其余顶层键下的格照旧命中。
+// 本文件是内核里唯一声明顶层 WeakMap/Map 的模块（L-09 ③）。缓存分片按状态顶层键，可再细到二级键（如实体 id）：每个缓存格记下它依赖的顶层键或二级键的代号快照，
+// 命中时比快照；内核写状态时对该顶层键（及写到的二级键）调 invalidateTop，代号 +1，其余顶层键、其余二级键下的格照旧命中。每个 state 的格数有上限（memoMaxCells），超限按插入顺序淘汰。
 // 不读墙钟、不用随机数；只按参数与 state 的顶层键代号判，不认任何具体顶层键名。
 // 另含依赖声明的闭包 closeInputs 与按名取闭包的 inputsOf（结果挂 engine.inputs，本文件不另存顶层状态）。
 
@@ -8,20 +8,37 @@ import { KernelError } from './errors.mjs';
 import { GRAMMAR_TOKENS } from './handles.mjs';
 
 /**
- * state → {gen: 顶层键 → 代号, cells: 缓存键 → {snapshot, value}}。
- * @type {WeakMap<object, {gen: Map<any, number>, cells: Map<string, {snapshot: number[], value: any}>}>}
+ * state → {whole: 顶层键 → 整体代号（整个顶层键失效时 +1）, any: 顶层键 → 总代号（该顶层键下任何一处失效都 +1，含整体失效）,
+ * subs: 顶层键 → (二级键 → 代号，只在该二级键失效时 +1), cells: 缓存键 → {snapshot, value}}。
+ * @type {WeakMap<object, {whole: Map<any, number>, any: Map<any, number>, subs: Map<any, Map<any, number>>, cells: Map<string, {snapshot: number[], value: any}>}>}
  */
 let memos = new WeakMap();
 
-// inputs 的校核与顶层键提取：非空路径数组，每项非空路径（取 path[0] 为顶层键）。不合即抛（不静默当成无依赖）。
-function topKeysOf(inputs) {
+// 缓存格数上限（kernelConstants.memoMaxCells，installMemoConstants 装入）；未装入为 null（不设限，直接用 stateMemo 的测试与装入前的 loadWorld 都走这条）。
+// 每次插入格与记二级键时现读这个变量，所以装入后对所有记录生效，含装入前建好的。
+/** @type {number | null} */
+let maxCells = null;
+
+/**
+ * 装入缓存容量常数（kernel 组内用，不在 kernelApi；装配层 rules/load/mount.mjs 启动时调）。memoMaxCells 须是正整数，否则 E-DIM-STRUCT-FIELD。
+ * @param {Record<string, any>} c
+ * @returns {void}
+ */
+export function installMemoConstants(c) {
+  const v = c && c.memoMaxCells;
+  if (!Number.isInteger(v) || v < 1) throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'rules.kernelConstants.memoMaxCells missing or not usable by kernel/memo.mjs');
+  maxCells = v;
+}
+
+// 依赖路径的校核与拆解：非空路径数组，每项非空路径。取 path[0] 为顶层键；path[1] 存在且不是通配符时为二级键（只依赖该二级键），否则依赖整个顶层键。不合即抛（不静默当成无依赖）。
+function depsOf(inputs) {
   if (!Array.isArray(inputs) || inputs.length === 0) throw new Error('kernel/memo.mjs: stateMemo inputs must be a non-empty array of paths');
-  const tops = [];
+  const deps = [];
   for (const p of inputs) {
     if (!Array.isArray(p) || p.length === 0) throw new Error('kernel/memo.mjs: stateMemo inputs must be non-empty path arrays');
-    tops.push(p[0]);
+    deps.push(p.length > 1 && p[1] !== GRAMMAR_TOKENS.wildcard ? { top: p[0], sub: p[1] } : { top: p[0], sub: undefined });
   }
-  return tops;
+  return deps;
 }
 
 // 缓存键：调用方给的 cache 名 + 依赖路径（同一 cache 名配不同依赖不串格）。
@@ -34,13 +51,28 @@ function requireKey(key) {
 
 function recordOf(state) {
   let rec = memos.get(state);
-  if (!rec) memos.set(state, (rec = { gen: new Map(), cells: new Map() }));
+  if (!rec) memos.set(state, (rec = { whole: new Map(), any: new Map(), subs: new Map(), cells: new Map() }));
   return rec;
 }
 
+// 依赖快照：依赖整个顶层键的取总代号（任何一处失效都变）；依赖二级键的取 [整体代号, 该二级键代号]（整体失效或该二级键失效才变）。
+function snapshotOf(rec, deps) {
+  const out = [];
+  for (const { top, sub } of deps) {
+    if (sub === undefined) out.push(rec.any.get(top) || 0);
+    else {
+      const table = rec.subs.get(top);
+      out.push(rec.whole.get(top) || 0, (table && table.get(sub)) || 0);
+    }
+  }
+  return out;
+}
+
 /**
- * 按 (state, key, inputs) 缓存 build() 的结果：命中条件是各依赖顶层键的代号与缓存时相同。
- * inputs 是非空的路径数组，每项是路径数组，取 path[0] 为顶层键（如 `[['created']]`）。
+ * 按 (state, key, inputs) 缓存 build() 的结果：命中条件是各依赖的代号与缓存时相同。
+ * inputs 是非空的路径数组，每项是路径数组：取 path[0] 为顶层键（如 `[['created']]`）；path[1] 存在且不是通配符时，这条依赖只在整个顶层键失效或该二级键失效时作废
+ * （如 `[['created', id]]`）；依赖 [top] 或 [top, '*'] 的格，该顶层键下任何一处失效都作废。
+ * 每个 state 的格数有上限（memoMaxCells，装入后生效）：超限按插入顺序淘汰最旧的格；淘汰只让下次读重新 build，不影响结果。
  * state 不是对象时不缓存，直接 build()。返回缓存里的同一个值，调用者不得改它。
  * @template T
  * @param {any} state
@@ -52,28 +84,42 @@ function recordOf(state) {
  */
 export function stateMemo(state, engine, key, build, inputs) {
   requireKey(key);
-  const tops = topKeysOf(inputs);
+  const deps = depsOf(inputs);
   if (state === null || typeof state !== 'object') return build();
   const rec = recordOf(state);
   const ck = cellKeyOf(key, inputs);
-  const snapshot = tops.map((t) => rec.gen.get(t) || 0);
+  const snapshot = snapshotOf(rec, deps);
   const cell = rec.cells.get(ck);
   if (cell && cell.snapshot.length === snapshot.length && cell.snapshot.every((n, i) => n === snapshot[i])) return cell.value;
   const value = build();
+  // 重建的格算新格：先删旧位置再插到队尾，淘汰按插入顺序（FIFO）。快照取自 build 之前：build 期间若又写了状态，这格下次读就当过期重算。
+  rec.cells.delete(ck);
+  if (maxCells !== null) while (rec.cells.size >= maxCells) rec.cells.delete(/** @type {string} */ (rec.cells.keys().next().value));
   rec.cells.set(ck, { snapshot, value });
   return value;
 }
 
 /**
- * 作废依赖该顶层键的全部缓存格：该键代号 +1。内核写状态（writePath、createEntity 等）写完调它；不在 kernelApi。
+ * 作废依赖该顶层键的缓存格。内核写状态（writePath、createEntity 等）写完调它；不在 kernelApi。
+ * 不给 sub：该顶层键下所有格作废（含只依赖某个二级键的）。给了 sub：只作废依赖整个顶层键的格，和依赖 [top, sub] 的格；依赖别的二级键的格照旧命中。
+ * 二级键代号表有上限（memoMaxCells）：满了就清空它并把该顶层键整体失效，清空后旧快照不会再命中。
  * @param {any} state
  * @param {any} topKey 顶层键（如 'created'）
+ * @param {any} [sub] 二级键（如实体 id）；省略即整个顶层键
  * @returns {void}
  */
-export function invalidateTop(state, topKey) {
+export function invalidateTop(state, topKey, sub) {
   if (state === null || typeof state !== 'object') return;
   const rec = recordOf(state);
-  rec.gen.set(topKey, (rec.gen.get(topKey) || 0) + 1);
+  rec.any.set(topKey, (rec.any.get(topKey) || 0) + 1);
+  if (sub === undefined) { rec.whole.set(topKey, (rec.whole.get(topKey) || 0) + 1); return; }
+  let table = rec.subs.get(topKey);
+  if (!table) rec.subs.set(topKey, (table = new Map()));
+  if (!table.has(sub) && maxCells !== null && table.size >= maxCells) {
+    table.clear();
+    rec.whole.set(topKey, (rec.whole.get(topKey) || 0) + 1);
+  }
+  table.set(sub, (table.get(sub) || 0) + 1);
 }
 
 // 依赖声明的闭包（卷二 :509–:513、:2476 A10；S1-1c 派卡「主会话已定」第 4 条）：声明是各模块导出的冻结常量
@@ -176,9 +222,13 @@ export function txDelete(tx, obj, key) {
   delete obj[key];
 }
 
-/** 写完作废该顶层键缓存，并记下它：撤销时再作废一次。 @param {import('./transaction.mjs').WriteScope} tx @param {unknown} topKey @returns {void} */
-export function txTouch(tx, topKey) {
+/**
+ * 写完作废缓存，并记下范围：撤销时（kernel/transaction.mjs#writeScope）按同样范围再作废一次。
+ * 不给 sub 作废整个顶层键；给了 sub（如实体 id）只作废依赖该二级键或整个顶层键的格。
+ * @param {import('./transaction.mjs').WriteScope} tx @param {unknown} topKey @param {unknown} [sub] @returns {void}
+ */
+export function txTouch(tx, topKey, sub) {
   const scope = requireScope(tx && tx.state, tx);
-  scope.touched.push(topKey);
-  invalidateTop(scope.state, topKey);
+  scope.touched.push({ top: topKey, sub });
+  invalidateTop(scope.state, topKey, sub);
 }

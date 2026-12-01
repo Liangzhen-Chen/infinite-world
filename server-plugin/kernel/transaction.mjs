@@ -13,7 +13,7 @@ import { GRAMMAR_TOKENS } from './handles.mjs';
 
 export { requireScope, txSet, txDelete, txTouch } from './memo.mjs';
 
-/** @typedef {{engine: any, state: any, open: boolean, undo: Array<{obj: any, key: string, had: boolean, old: any}>, touched: any[], events: Array<Readonly<{verb: string, payload: any, targets: readonly string[]}>>}} WriteScope */
+/** @typedef {{engine: any, state: any, open: boolean, undo: Array<{obj: any, key: string, had: boolean, old: any}>, touched: Array<{top: any, sub: any}>, events: Array<Readonly<{verb: string, payload: any, targets: readonly string[]}>>}} WriteScope */
 
 /**
  * 开写入作用域执行 fn(tx) 并返回结果；fn 抛错时按撤销记录逆序撤回本作用域全部写入（整笔撤销，卷二 :541 第 1 点），再原样抛出。
@@ -38,7 +38,7 @@ export function writeScope(engine, state, fn) {
       if (u.had) u.obj[u.key] = u.old;
       else delete u.obj[u.key];
     }
-    for (const top of tx.touched) invalidateTop(state, top);
+    for (const { top, sub } of tx.touched) invalidateTop(state, top, sub);
     throw e;
   } finally {
     tx.open = false;

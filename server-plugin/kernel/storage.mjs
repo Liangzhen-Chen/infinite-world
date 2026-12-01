@@ -3,7 +3,8 @@
 // 本卡只做这四件（S1-1 卡 A）；事务、存档序列化等其余存储入口由卡 B 补。
 // "id 属于哪个 kind"的唯一判断处是 kindOfEntity：先经加载器交入的 kindOfLoaded 查加载期登记，查不到再看运行期新建的 state.created[id]，
 // 按各表 entity.idPrefix / entity.singletonIds 匹配（前缀各表互斥，由 rules/load/registry.mjs 建表时核）。别处一律调它。
-// 写路径的值：`created.<id>.props.<维度>` 按该 kind 维度表的声明判（checkPropValue：ref 核目标，标量交公共部件 validate/types.mjs#checkValue 核类型与值域，其余核外形）；任何路径写非有限数即拒；
+// 写路径的值：`created.<id>.props.<维度>` 按该 kind 维度表的声明判（checkPropValue：任何登记类型都交公共部件 validate/types.mjs#checkValue 按声明递归核类型、值域、引用、struct 字段，不另写一套）；
+// 任何路径的值写入前都须能规范序列化（canonical：非有限数 E-DET-NONFINITE，undefined、函数、稀疏数组等 E-DIM-STRUCT-FIELD），createEntity 的 props 同样逐维度核、同样核可序列化；
 // 其余路径的顶层键须在 engine.stateKeys（world/ontology/state-owners.json 的 stateKeys）里登记。
 // null 与空串作 ref 目标一律拒（只在声明为 ref 的维度上判）。
 
@@ -57,9 +58,13 @@ export function createdPropsDef(engine, state, segs) {
   if (rest.length !== 0 || id === undefined || field === undefined || dimension === undefined) return undefined;
   if (top !== T.state_record.created || field !== T.state_record.props) return undefined;
   if (!topKeyRegistered(engine, top)) return undefined;
-  const kind = kindOfEntity(engine, state, id);
+  return propDefOf(engine, kindOfEntity(engine, state, id), dimension);
+}
+
+// 某 kind 的某维度的表头定义；writePath 与 createEntity 逐维度核值共用这一处。未定义即 E-DIM-UNKNOWN-READ。
+// 表头 dimensions 与实例维度 instanceDimensions（卷三乙 §2.3 :225、:455 只在实例上有值的维度，如尸体的 ofSpecies；S2-0b）都可写进偏离值。
+function propDefOf(engine, kind, dimension) {
   const table = engine && engine.registry && engine.registry.tables instanceof Map ? engine.registry.tables.get(kind) : undefined;
-  // 表头 dimensions 与实例维度 instanceDimensions（卷三乙 §2.3 :225、:455 只在实例上有值的维度，如尸体的 ofSpecies；S2-0b）都可写进偏离值。
   for (const part of [table && table.dimensions, table && table.instanceDimensions]) {
     if (part !== null && typeof part === 'object' && Object.hasOwn(part, dimension)) return part[dimension];
   }
@@ -67,12 +72,13 @@ export function createdPropsDef(engine, state, segs) {
 }
 
 // 维度写入值核对（卷二 §1.2 表头 type/domain；FIX-0B）：按该维度表头声明判，不认维度名。
-// ref：null / 空串照旧拒，其余交 checkValue 按 ref 声明核（不在这里另判一份 ref）。
-// number / integer / boolean / string：交公共部件 checkValue 核类型、整数、有限与 domain 值域（null 只在 nullable 时收）。
-// 其余类型只核外形（SHAPE_OF：数组或普通对象或串），内部结构不在每次写入时逐层核；null 只在 nullable 时收。
-const SCALAR_TYPES = Object.freeze([T.type.number, T.type.integer, T.type.boolean, T.type.string]);
+// 所有登记类型（含 ref、enum、struct、map、list、set、union 的嵌套）都交公共部件 checkValue 按声明递归核（取值域、引用闭合、词表代号、字段必填与多余字段），本函数只先核外形（SHAPE_OF）并拼它要的环境。
+// ref：顶层空串一律报 E-DIM-REF-MISSING；顶层 null 在改写时一律报该码（不论 nullable），建档时只收声明了 nullable 的；嵌套的 null 与空串按 checkValue 现有规则（nullable 才收 null，空串不合代号文法）。
+// rx：编 RX 需要「该表达式可读哪些维度」的作用域（rxScope.dims），运行期写入口没有（rxScopeOf 只给词表、命名空间、深度上限，维度表因使用处而异），所以不编、只核是字符串（同改前口径），
+//     顶层与嵌套一视同仁（textifyRx 把声明里的 rx 换成 string 交 checkValue）。
 const isMapObject = (/** @type {unknown} */ v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isText = (/** @type {unknown} */ v) => typeof v === 'string';
+// 复合值的外形（数组、普通对象或串）：外形就不对的报 E-DIM-DOMAIN-RANGE（FIX-0B 口径），外形对的再交 checkValue 逐层核内部。
 /** @type {Readonly<Record<string, (v: unknown) => boolean>>} */
 const SHAPE_OF = Object.freeze({
   [T.type.enum]: isText, [T.type.rx]: isText,
@@ -80,35 +86,42 @@ const SHAPE_OF = Object.freeze({
   [T.type.map]: isMapObject, [T.type.struct]: isMapObject,
 });
 
-function checkPropValue(engine, state, def, value, segs) {
+/** 声明里的 rx（顶层与嵌套）换成同样可空的 string；每个声明节点只走一次，不改原声明。 @param {any} def @returns {any} */
+function textifyRx(def) {
+  if (!isMapObject(def)) return def;
+  if (def.type === T.type.rx) return { type: T.type.string, nullable: def.nullable === true };
+  const out = { ...def };
+  for (const k of ['of', 'key', 'value']) if (out[k] !== undefined) out[k] = textifyRx(out[k]);
+  for (const k of ['anyOf', 'oneOf']) if (Array.isArray(out[k])) out[k] = out[k].map(textifyRx);
+  if (isMapObject(out.fields)) out.fields = Object.fromEntries(Object.entries(out.fields).map(([n, f]) => [n, textifyRx(f)]));
+  return out;
+}
+
+// checkValue 的环境（按需取值，不在每次写入时把表头或词表拷成新 Map）：词表代号索引 engine.vocabIndex 与词表族（engine.vocab.families）、id 归属 kindOf（认不出返回 undefined，不抛，
+// 免得 refs 多选一与 union 被提前打断，最后仍由 checkValue 报 E-DIM-REF-MISSING）、各 kind 的维度表、命名 struct 登记（engine.structs.installed）。
+function valueEnv(engine, state) {
+  const families = Object(Object(engine && engine.vocab).families);
+  const tables = engine && engine.registry && engine.registry.tables instanceof Map ? engine.registry.tables : new Map();
+  return {
+    vocab: { index: engine && engine.vocabIndex instanceof Map ? engine.vocabIndex : new Map(), families: { has: (/** @type {string} */ f) => Object.hasOwn(families, f) } },
+    kindOf: (/** @type {string} */ x) => findKind(engine, state, x),
+    tableDims: { get: (/** @type {string} */ kind) => { const doc = tables.get(kind); return doc && doc.dimensions ? doc.dimensions : undefined; } },
+    namedStructs: engine && engine.structs && engine.structs.installed instanceof Map ? engine.structs.installed : new Map(),
+  };
+}
+
+// creating：createEntity 建档时为 true——声明了 nullable 的 ref 可取 null（「没有」是已登记的值，如没有上级的组织）；改写（writePath）照旧不收 null。
+function checkPropValue(engine, state, def, value, segs, creating = false) {
   if (!def || typeof def !== 'object') return;
-  if (def.type !== T.type.ref) {
-    /** @type {{code: string, want?: unknown} | null} */
-    let bad = null;
-    if (SCALAR_TYPES.includes(def.type)) {
-      checkValue(def, value, { vocab: { index: new Map(), families: new Set() }, kindOf: () => undefined, tableDims: new Map() }, {}, (e) => { if (bad === null) bad = { code: String(Object(e).code), want: Object(e).want }; });
-    } else if (value === null ? def.nullable !== true : Object.hasOwn(SHAPE_OF, def.type) && !SHAPE_OF[def.type](value)) {
-      bad = { code: 'E-DIM-DOMAIN-RANGE', want: def.type };
-    }
-    if (bad !== null) throw new KernelError(bad.code, {}, `${segs.join(GRAMMAR_TOKENS.pathSep)}: value ${JSON.stringify(value)} does not fit ${String(bad.want)}`);
-    return;
-  }
-  if (value === null || (typeof value === 'string' && value.length === 0)) {
+  const missing = value === null ? !(creating && def.nullable === true) : typeof value === 'string' && value.length === 0;
+  if (def.type === T.type.ref && missing) {
     throw new KernelError('E-DIM-REF-MISSING', {}, 'null or empty string cannot be a ref target');
   }
-  const reg = engine && engine.registry;
-  /** @type {Map<string, Record<string, any>>} */
-  const tableDims = new Map();
-  if (reg && reg.tables instanceof Map) for (const [kind, doc] of reg.tables) tableDims.set(kind, doc && doc.dimensions ? doc.dimensions : {});
-  const env = {
-    kindOf: (x) => kindOfEntity(engine, state, x),
-    tableDims,
-    vocab: { index: engine && engine.vocabIndex instanceof Map ? engine.vocabIndex : new Map() },
-  };
   /** @type {{code: string, want?: unknown} | null} */
   let bad = null;
-  checkValue(def, value, env, {}, (e) => { if (bad === null) bad = /** @type {any} */ (e); });
-  if (bad !== null) throw new KernelError(bad.code, {}, `ref check failed: ${String(bad.want)}`);
+  if (value !== null && Object.hasOwn(SHAPE_OF, def.type) && !SHAPE_OF[def.type](value)) bad = { code: 'E-DIM-DOMAIN-RANGE', want: def.type };
+  else checkValue(textifyRx(def), value, valueEnv(engine, state), { path: '' }, (e) => { if (bad === null) bad = /** @type {any} */ (e); });
+  if (bad !== null) throw new KernelError(bad.code, {}, `${segs.join(GRAMMAR_TOKENS.pathSep)}: value ${JSON.stringify(value)} does not fit ${String(bad.want)}`);
 }
 
 // 模式的 `*` 段下标（卷二 :536 模式文法，段分隔与通配符取 handles.mjs 的 GRAMMAR_TOKENS）。
@@ -194,7 +207,7 @@ export function deleteMatch(engine, state, pattern, segs, tx) {
     if (obj === null || typeof obj !== 'object' || Object.keys(obj).length > 0) break;
     txDelete(tx, chain[i - 1], segs[i - 1]);
   }
-  txTouch(tx, segs[0]);
+  txTouch(tx, segs[0], segs.length > 1 ? segs[1] : undefined);
 }
 
 /** 新建空 state：只含登记写者为本模块的顶层键（created）；别的顶层键由各自登记写者的 init 函数写入。 @returns {{created: Record<string, any>}} */
@@ -211,6 +224,13 @@ export function newState() {
  * @returns {string}
  */
 export function kindOfEntity(engine, state, id) {
+  const kind = findKind(engine, state, id);
+  if (kind === undefined) throw new KernelError('E-DIM-REF-MISSING', CODE_RE.test(id) ? { entity: id } : {}, `id ${JSON.stringify(id)}: not loaded and not a created entity`);
+  return kind;
+}
+
+/** kindOfEntity 的查找本体：两处都认不出返回 undefined（写入核对的 env.kindOf 用），入参或登记不对照样抛。 @param {Parameters<typeof kindOfEntity>[0]} engine @param {any} state @param {string} id @returns {string | undefined} */
+function findKind(engine, state, id) {
   requireState(state);
   if (typeof id !== 'string' || id.length === 0) throw new KernelError('E-DIM-ID-FORMAT', {}, 'id must be a non-empty string');
   const reg = engine && engine.registry;
@@ -225,7 +245,7 @@ export function kindOfEntity(engine, state, id) {
       if (prefixes.some((p) => id.startsWith(p)) || singles.includes(id)) return kind;
     }
   }
-  throw new KernelError('E-DIM-REF-MISSING', CODE_RE.test(id) ? { entity: id } : {}, `id ${JSON.stringify(id)}: not loaded and not a created entity`);
+  return undefined;
 }
 
 /**
@@ -256,9 +276,9 @@ export function readPathIn(state, path, keys) {
 }
 
 /**
- * kernelApi `writePath(state, path, value, tx)`（卷二 :535–:538）：按路径段写入；写完只作废依赖 path[0] 的缓存。engine 取自 tx.engine。
+ * kernelApi `writePath(state, path, value, tx)`（卷二 :535–:538）：按路径段写入；写完只作废依赖 path[0]（有第二段时再限到 path[1]）的缓存。engine 取自 tx.engine。
  * path 须是 tx.engine.P 发出的（P.issued 核来路，裸数组、手搓对象、别的 engine 发的一律拒）。
- * `created.<id>.props.<维度>` 的值按该维度表头声明判（checkPropValue：ref 目标须存在，标量核类型与值域，其余核外形）；其余路径的顶层键须已登记。任何路径写非有限数即 E-DET-NONFINITE。
+ * `created.<id>.props.<维度>` 的值按该维度表头声明判（checkPropValue：任何类型按声明递归核）；其余路径的顶层键须已登记。任何路径的值都须能规范序列化（canonical：非有限数 E-DET-NONFINITE，嵌套 undefined 等 E-DIM-STRUCT-FIELD）。
  * @template {string} P
  * @param {any} state
  * @param {import('./types.d.ts').StatePath<P>} path
@@ -279,8 +299,8 @@ export function writePath(state, path, value, tx) {
     if (UNSAFE_KEYS.includes(s)) throw new KernelError('E-DIM-ID-FORMAT', {}, `unsafe path segment ${JSON.stringify(s)}`);
     if (s === GRAMMAR_TOKENS.wildcard) throw new KernelError('E-DIM-ID-FORMAT', {}, 'a wildcard is not a writable path segment');
   }
-  // 写入值须是存档数据：非有限数（NaN、±Infinity）任何路径一律拒，不等存档时才毁档（E-DET-NONFINITE 与 canonical 同码；FIX-0B）。
-  if (typeof value === 'number' && !Number.isFinite(value)) throw new KernelError('E-DET-NONFINITE', {}, `${segs.join(GRAMMAR_TOKENS.pathSep)}: non-finite number`);
+  // 写入值须是存档数据：任何路径、任何嵌套深度都要能规范序列化（canonical：NaN、±Infinity 是 E-DET-NONFINITE；undefined、函数、稀疏数组等是 E-DIM-STRUCT-FIELD），不等存档时才毁档（FIX-0B）。
+  canonical(value);
   rejectTerminated(engine, state, path);
   const def = createdPropsDef(engine, state, segs);
   if (def !== undefined) { checkPropValue(engine, state, def, value, segs); rejectLockedProp(engine, state, path.pattern, segs, def); }
@@ -293,7 +313,7 @@ export function writePath(state, path, value, tx) {
     cur = cur[s];
   }
   txSet(tx, cur, segs[segs.length - 1], value);
-  txTouch(tx, segs[0]);
+  txTouch(tx, segs[0], segs.length > 1 ? segs[1] : undefined);
 }
 
 /**
@@ -332,7 +352,7 @@ function rejectLockedProp(engine, state, pattern, segs, def) {
 }
 
 /**
- * kernelApi `createEntity(state, id, kind, props, tx)`（卷二 :535）：写 state.created[id] = {kind, props}；写完作废 'created' 的缓存。engine 取自 tx.engine。
+ * kernelApi `createEntity(state, id, kind, props, tx)`（卷二 :535）：写 state.created[id] = {kind, props}；写完只作废依赖 created.<id> 与依赖整个 created 的缓存。engine 取自 tx.engine。
  * 核对：kind 已登记、id 带该 kind 的前缀（或在它的 singletonIds 里）、id 未被占用（加载期登记与 created 都查）；任一不合即抛。
  * @param {any} state
  * @param {string} id
@@ -360,9 +380,15 @@ export function createEntity(state, id, kind, props, tx, template) {
   if (state.created !== null && typeof state.created === 'object' && Object.hasOwn(state.created, id)) {
     throw new KernelError('E-DIM-ID-DUPLICATE', CODE_RE.test(id) ? { entity: id } : {}, `id ${id}: already created`);
   }
+  // props 的每个维度值与 writePath 写 created.<id>.props.<维度> 走同一套：按表头声明逐维度核（checkPropValue），且须能规范序列化。先核后写，坏值不落一笔。
+  if (!isPlainObject(props)) throw new KernelError('E-DIM-STRUCT-FIELD', CODE_RE.test(id) ? { entity: id } : {}, `createEntity ${id}: props must be a plain object`);
+  canonical(props);
+  for (const dimension of Object.keys(props)) {
+    checkPropValue(engine, state, propDefOf(engine, kind, dimension), props[dimension], [T.state_record.created, id, T.state_record.props, dimension], true);
+  }
   if (state.created === null || typeof state.created !== 'object') txSet(tx, state, 'created', {});
   txSet(tx, state.created, id, template === undefined ? { kind, props } : { kind, props, template });
-  txTouch(tx, 'created');
+  txTouch(tx, 'created', id);
 }
 
 /**
