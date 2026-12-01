@@ -17,6 +17,7 @@ import { init, saveSlot, loadSlot, replay_apply } from '../../../server-plugin/i
 import { mountKernel } from '../../../server-plugin/rules/load/mount.mjs';
 import { mergeOwners, shardDirOf } from '../../../server-plugin/rules/load/registry-shards.mjs';
 import { inputsOf, closeInputs } from '../../../server-plugin/kernel/memo.mjs';
+import { statusStageModifiers } from '../../../server-plugin/rules/status/stage-mods.mjs';
 import { modified, dim } from '../../../server-plugin/kernel/dimensions.mjs';
 import { createDigestCap } from '../../../server-plugin/textcore/digest.mjs';
 import { testTempRoot, writeUnderTempRoot } from '../../accept/temp-root.mjs';
@@ -231,7 +232,7 @@ test('④不给 unitOfPath、数据现状 → 启动成功；raw 副本里某分
   await expectCode(() => mountKernel(raw, goodCaps(root)), 'E-SAVE-SHARD-UNCOVERED');
 });
 
-test('⑤modifierSources 被去掉的 engine 调 modified → E-DIM-STRUCT-FIELD；modifierSources 为空数组时 modified.value === dim.value', async () => {
+test('⑤modifierSources 被去掉的 engine 调 modified → E-DIM-STRUCT-FIELD；modifierSources 为空数组时 modified.value === dim.value；基线来源恰为 statusStageModifiers，无档实例时不改值', async () => {
   const root = testTempRoot('mount-s1c-');
   const env = await init(express.Router(), { saveRoot: root });
   const id = await createOne(env, WRITE_TABLE.kind, firstRowId(WRITE_TABLE));
@@ -241,10 +242,13 @@ test('⑤modifierSources 被去掉的 engine 调 modified → E-DIM-STRUCT-FIELD
   delete bare.modifierSources;
   await expectCode(() => modified(bare, env.state, WRITE_TABLE.kind, id, WRITE_DIM.name), 'E-DIM-STRUCT-FIELD');
 
-  assert.deepEqual([...env.engine.modifierSources], [], '基线 modifierSources 为空数组');
+  // 卷二十一 R21-1.3：档的修正经 statusView 进入求值管线，是状态影响身体的唯一途径；基线只登记这一个修正来源（world 装配 status/manifest.mjs）。
+  assert.deepEqual([...env.engine.modifierSources], [statusStageModifiers], '基线 modifierSources 应只含 statusStageModifiers（卷二十一 R21-1.3）');
   const base = dim(env.engine, env.state, WRITE_TABLE.kind, id, WRITE_DIM.name);
+  const plain = { ...env.engine, modifierSources: Object.freeze([]) };
+  assert.equal(modified(plain, env.state, WRITE_TABLE.kind, id, WRITE_DIM.name).value, base.value, '空修正来源时 modified.value 应等于 dim.value');
   const mod = modified(env.engine, env.state, WRITE_TABLE.kind, id, WRITE_DIM.name);
-  assert.equal(mod.value, base.value, '空修正来源时 modified.value 应等于 dim.value');
+  assert.equal(mod.value, base.value, '无档实例时 statusStageModifiers 不加修正：modified.value 应等于 dim.value');
 });
 
 test('⑥inputsOf(engine, node) 同一节点两次调用返回同一对象（===），且已冻结', async () => {

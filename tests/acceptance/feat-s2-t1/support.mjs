@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { express } from '../../support/express.mjs';
 import { init } from '../../../server-plugin/index.mjs';
 import { testTempRoot, removeTempRoot } from '../../accept/temp-root.mjs';
+import { freshZeroWorld } from '../../support/zero-metabolism.mjs';
 
 export const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const WORLD = join(ROOT, 'world');
@@ -108,6 +109,12 @@ export const canon = (v) => JSON.stringify(v, (_k, x) => {
   return x;
 });
 export const stateJson = (s) => JSON.stringify(s, (_k, v) => (typeof v === 'bigint' ? `${v}n` : v));
+
+// 零代谢副本里开一局并选第 lodgeIndex 个落脚处（修改轮二，长推进题前提）。
+export async function startAtZero(lodgeIndex = 0) {
+  const { world, saveRoot } = await freshZeroWorld();
+  return chooseOn(world, saveRoot, lodgeIndex);
+}
 
 // 开局菜单里 act_choose_origin 的候选（lodge 为落脚处建筑 id 数组）。化身建立后开局菜单不再列该动作，须在选之前读。
 export function lodgeOffer(world) {

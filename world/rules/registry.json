@@ -288,12 +288,32 @@
      "staminaCurve": {"type": "curve", "x": "dimensionless", "y": "dimensionless"},
      "capacitySource": {"type": "list", "of": {"type": "struct", "required": ["class", "dim"], "fields": {"class": {"type": "ref", "vocab": "component"}, "dim": {"type": "string"}}}}
     }},
+    "metabolism": {"type": "struct", "required": ["energyCurve", "waterCurve"], "fields": {"energyCurve": {"type": "curve", "x": "kg", "y": "satiety_per_day"}, "waterCurve": {"type": "curve", "x": "kg", "y": "L_per_day"}}},
+    "intake": {"type": "struct", "required": ["matterRows", "paceKgPerMinute", "supply"], "fields": {"supply": {"type": "map", "key": {"type": "string"}, "value": {"type": "struct", "required": ["gateRX", "perKgRX"], "fields": {"gateRX": {"type": "string", "nullable": true}, "perKgRX": {"type": "string"}}}},
+     "matterRows": {"type": "list", "of": {"type": "struct", "required": ["gateRX", "matter"], "fields": {"gateRX": {"type": "string", "nullable": true}, "matter": {"type": "ref", "vocab": "matter"}}}},
+     "paceKgPerMinute": {"type": "map", "key": {"type": "ref", "vocab": "matter"}, "value": {"type": "number", "unit": "kg_per_minute", "precision": 4, "domain": [0, null]}}}},
     "unbuilt": {"type": "set", "of": {"type": "string"}}
    },
-   "domain": {"integrity": {}, "carry": {}, "unbuilt": {}},
-   "volume": "卷四 §2.5 :304（rules.body.integrity.lostBelow：number fraction，部位视为丧失的完好度阈值；值取李白 11-19 15:5x 裁定②，待试玩调）；unbuilt 体例同 rules.calendar.unbuilt，登在此处的键 bodyView 读到按未知；carry 照卷四 §2.5 :313 键表（S2-R1a，唯一读者 rules/body/load.mjs）",
+   "domain": {"integrity": {}, "carry": {}, "metabolism": {}, "intake": {}, "unbuilt": {}},
+   "volume": "卷四 §2.5 :304（rules.body.integrity.lostBelow：number fraction，部位视为丧失的完好度阈值；值取李白 11-19 15:5x 裁定②，待试玩调）；unbuilt 体例同 rules.calendar.unbuilt，登在此处的键 bodyView 读到按未知；carry 照卷四 §2.5 :313 键表（S2-R1a，唯一读者 rules/body/load.mjs）；intake 为卷二十一 R21-4.3 的营养读法（S2-HH1，键 = 身体需要条目 supplyDim，唯一读者 rules/body/edible.mjs；gateRX、perKgRX 登 string，由 edible.mjs#compileIntake 装配期按 material 命名空间编译，编不过 E-MOD-RX 开局即拒（ruleValue 的核对不带 RX 作用域）；卷四 §2.5 未列此键，记勘误）",
    "multiSourceMerge": "own_key_only",
-   "packOverridable": {"integrity": false, "carry": false, "unbuilt": false}
+   "packOverridable": {"integrity": false, "carry": false, "metabolism": false, "intake": false, "unbuilt": false}
+  },
+  {
+   "code": "health",
+   "file": "tables/health.json",
+   "structure": "keys",
+   "type": {
+    "tickMinutes": {"type": "integer", "unit": "minute"},
+    "fatSatietyPerKg": {"type": "number", "unit": "dimensionless", "precision": 4},
+    "statusDeathCause": {"type": "ref", "vocab": "verb"},
+    "statusVerbs": {"type": "struct", "required": ["onset", "removed", "stage"], "fields": {"onset": {"type": "ref", "vocab": "verb"}, "stage": {"type": "ref", "vocab": "verb"}, "removed": {"type": "ref", "vocab": "verb"}}},
+    "ingest": {"type": "struct", "required": ["capabilities", "eventVerb", "reason", "sink"], "fields": {"capabilities": {"type": "set", "of": {"type": "ref", "vocab": "capability"}}, "sink": {"type": "ref", "vocab": "sink"}, "reason": {"type": "ref", "vocab": "verb"}, "eventVerb": {"type": "ref", "vocab": "verb"}}}
+   },
+   "domain": {"tickMinutes": [1, null], "fatSatietyPerKg": [0, null], "statusDeathCause": {}, "statusVerbs": {}, "ingest": {}},
+   "volume": "卷二十一 §2.5 :172–:195 rules.health（S2-N1 只登本卡读的四键：tickMinutes 整拍分钟数 ≥1、fatSatietyPerKg 每千克脂肪折合的饱腹人日当量、statusDeathCause 状态致死的死因动词（三键卷二十一 §2.5 原有）；statusVerbs 实例出现、换档、移除三个动词代号（卷二十一 :262、:1375，代码不写动词字面量，本卡新增）；其余键随各自读者卡加，不预登）；单位：fatSatietyPerKg 卷文只写数值，以人日当量计，登 dimensionless",
+   "multiSourceMerge": "own_key_only",
+   "packOverridable": {"tickMinutes": false, "fatSatietyPerKg": false, "statusDeathCause": false, "statusVerbs": false, "ingest": false}
   },
   {
    "code": "attr",
@@ -667,6 +687,7 @@
     "householdHeadKind": {"type": "ref", "vocab": "holding_kind"},
     "residesKind": {"type": "ref", "vocab": "holding_kind"},
     "residentsStage": {"type": "ref", "vocab": "gstage"},
+    "householdOrderDims": {"type": "list", "of": {"type": "string"}},
     "createSteps": {"type": "list", "of": {"type": "struct", "required": ["step", "reads", "writes"], "fields": {
      "step": {"type": "string"},
      "reads": {"type": "list", "of": {"type": "string"}},
@@ -676,10 +697,10 @@
     "historyYears": {"type": "integer", "unit": "count"},
     "worldSeed": {"type": "integer", "unit": "dimensionless"}
    },
-   "domain": {"waterRows": {}, "waterFillRows": {}, "bldfillRows": {}, "roleTract": {}, "roleWaterbody": {}, "roleFacility": {}, "roleZone": {}, "roleVolume": {}, "layoutCoverage": [0, 1], "layoutGapCells": [1, null], "underMaxAreaM2": [1, null], "openingCondition": [0, 1], "dwellingIntendedType": {}, "tenureModes": {}, "householdMemberKind": {}, "householdHeadKind": {}, "residesKind": {}, "residentsStage": {}, "createSteps": {}, "genesisMinute": [0, null], "historyYears": [0, 0], "worldSeed": [null, null]},
+   "domain": {"waterRows": {}, "waterFillRows": {}, "bldfillRows": {}, "roleTract": {}, "roleWaterbody": {}, "roleFacility": {}, "roleZone": {}, "roleVolume": {}, "layoutCoverage": [0, 1], "layoutGapCells": [1, null], "underMaxAreaM2": [1, null], "openingCondition": [0, 1], "dwellingIntendedType": {}, "tenureModes": {}, "householdMemberKind": {}, "householdHeadKind": {}, "residesKind": {}, "residentsStage": {}, "householdOrderDims": {}, "createSteps": {}, "genesisMinute": [0, null], "historyYears": [0, 0], "worldSeed": [null, null]},
    "volume": "卷十 §2.3 :165（rules.gen.water.rows：命中的水体取哪一类、多深；本卡只落 priority、waterKind、depthM，whenRX 与 liquidRX 随存量单元行与 rx 读邻格聚合落地后补）、:166（rules.gen.water.fill.rows，键名取驼峰 waterFillRows：作者手写水体行缺足迹输入时的补法，R10-2.17）、:186（rules.gen.bldfill.rows，键名取驼峰 bldfillRows：手写建筑行缺面积与层数时的取值范围，R10-7.12）、R10-2.12 :427（句柄 rules.gen.roles.tract、rules.gen.roles.waterbody，键名取驼峰 roleTract、roleWaterbody）；读者是 kernel/gen/worldgen.mjs、kernel/gen/water.mjs、kernel/gen/waterfoot.mjs、kernel/gen/siteform.mjs；S1-2a 加世界模板参数 genesisMinute（卷十 :224 第 0 日时刻，取值域 ≥0）、historyYears（卷十 R10-11.4 :852 预跑年数，预跑未建取值域只收 0），世界模板参数暂落本表见卷十封卷后勘误 1126k1，读者是 rules/gen/worldgen-writeback.mjs",
    "multiSourceMerge": "own_key_only",
-   "packOverridable": {"waterRows": false, "waterFillRows": false, "bldfillRows": false, "roleTract": false, "roleWaterbody": false, "roleFacility": false, "roleZone": false, "roleVolume": false, "layoutCoverage": false, "layoutGapCells": false, "underMaxAreaM2": false, "openingCondition": false, "dwellingIntendedType": false, "tenureModes": false, "householdMemberKind": false, "householdHeadKind": false, "residesKind": false, "residentsStage": false, "createSteps": false, "genesisMinute": false, "historyYears": false, "worldSeed": false}
+   "packOverridable": {"waterRows": false, "waterFillRows": false, "bldfillRows": false, "roleTract": false, "roleWaterbody": false, "roleFacility": false, "roleZone": false, "roleVolume": false, "layoutCoverage": false, "layoutGapCells": false, "underMaxAreaM2": false, "openingCondition": false, "dwellingIntendedType": false, "tenureModes": false, "householdMemberKind": false, "householdHeadKind": false, "residesKind": false, "residentsStage": false, "householdOrderDims": false, "createSteps": false, "genesisMinute": false, "historyYears": false, "worldSeed": false}
   },
   {
    "code": "simTiers",
@@ -759,12 +780,13 @@
     "genHoldCause": {"type": "ref", "vocab": "verb"},
     "genIdSlots": {"type": "struct", "required": ["office", "realm", "settlement"], "fields": {"realm": {"type": "ref", "vocab": "idslot"}, "settlement": {"type": "ref", "vocab": "idslot"}, "office": {"type": "ref", "vocab": "idslot"}}},
     "rolesPurposes": {"type": "struct", "required": ["escrow", "general"], "fields": {"general": {"type": "ref", "vocab": "purpose"}, "escrow": {"type": "ref", "vocab": "purpose"}}},
+    "rolesVerbs": {"type": "struct", "required": ["dissolve"], "fields": {"dissolve": {"type": "ref", "vocab": "verb"}}},
     "unbuilt": {"type": "set", "of": {"type": "string"}}
    },
-   "domain": {"rolesKinds": {}, "holdForcibleCauses": {}, "genSettlementKind": {}, "genHoldCause": {}, "genIdSlots": {}, "rolesPurposes": {}, "unbuilt": {}},
+   "domain": {"rolesKinds": {}, "holdForcibleCauses": {}, "genSettlementKind": {}, "genHoldCause": {}, "genIdSlots": {}, "rolesPurposes": {}, "rolesVerbs": {}, "unbuilt": {}},
    "volume": "卷八 §2.6（polity.roles.kinds 的 governs、polity.roles.purposes、polity.hold.forcibleCauses、polity.gen.settlementKind；读点 kernel/title.mjs、kernel/gen/polity.mjs、kernel/gen/worldgen.mjs）；其余键卷文没给值，登在 unbuilt",
    "multiSourceMerge": "own_key_only",
-   "packOverridable": {"rolesKinds": false, "holdForcibleCauses": false, "genSettlementKind": false, "genHoldCause": false, "genIdSlots": false, "rolesPurposes": false, "unbuilt": false}
+   "packOverridable": {"rolesKinds": false, "holdForcibleCauses": false, "genSettlementKind": false, "genHoldCause": false, "genIdSlots": false, "rolesPurposes": false, "rolesVerbs": false, "unbuilt": false}
   },
   {
    "code": "social",
@@ -780,6 +802,7 @@
      "change": {"type": "struct", "required": ["established", "ended", "transferred"], "fields": {"established": {"type": "string"}, "ended": {"type": "string"}, "transferred": {"type": "string"}}}
     }},
     "primitiveOps": {"type": "map", "key": {"type": "string"}, "value": {"type": "string"}},
+    "successionRows": {"type": "map", "key": {"type": "ref", "vocab": "holding_kind"}, "value": {"type": "struct", "required": ["candidateKind", "onEmpty"], "fields": {"candidateKind": {"type": "ref", "vocab": "holding_kind"}, "onEmpty": {"type": "string"}}}},
     "outfit": {"type": "struct", "required": ["originDimension", "itemsField", "resourceItemField", "purpose", "source", "reason", "costPurpose", "idInfix", "containerClass", "placement", "baseKit"], "fields": {
      "originDimension": {"type": "string"},
      "itemsField": {"type": "string"},
@@ -806,10 +829,10 @@
      "minutes": {"type": "integer", "unit": "minute", "domain": [1, null]}
     }}
    },
-   "domain": {"orgTraits": {}, "endKinds": {}, "events": {}, "primitiveOps": {}, "outfit": {}, "stow": {}},
-   "volume": "卷十八 §2.3 :239（rules.social.orgTraits）；同键与必写核对在 kernel/validate/polity-tables.mjs（E-KIN-ORG-TRAITS，卷十八 :300）。S2-H 持有写者参数：endKinds（卷十八 §4.1.1 :455 端类型 → 实体表）、edgePrefix（卷二 :721 holdings.<持有者>.<边id>）、events（卷十八 R18-1.10 :526、R18-1.11 :528）、primitiveOps（卷九 :630–:633 holding.* 原语 → 写入口）、outfit（卷四 G-5 出身给予经持有写者）；跨字段核对在 rules/social/holding-check.mjs",
+   "domain": {"orgTraits": {}, "endKinds": {}, "events": {}, "primitiveOps": {}, "successionRows": {}, "outfit": {}, "stow": {}},
+   "volume": "卷十八 §2.3 :239（rules.social.orgTraits）；同键与必写核对在 kernel/validate/polity-tables.mjs（E-KIN-ORG-TRAITS，卷十八 :300）。S2-H 持有写者参数：endKinds（卷十八 §4.1.1 :455 端类型 → 实体表）、edgePrefix（卷二 :721 holdings.<持有者>.<边id>）、events（卷十八 R18-1.10 :526、R18-1.11 :528）、primitiveOps（卷九 :630–:633 holding.* 原语 → 写入口）、successionRows（卷十八 R18-1.8 :524、R18-2.8 :711 最小版：按候补顺序移交的种类 → 候补边种类与候补为空时的处置）、outfit（卷四 G-5 出身给予经持有写者）；跨字段核对在 rules/social/holding-check.mjs",
    "multiSourceMerge": "own_key_only",
-   "packOverridable": {"orgTraits": false, "endKinds": false, "edgePrefix": false, "events": false, "primitiveOps": false, "outfit": false, "stow": false}
+   "packOverridable": {"orgTraits": false, "endKinds": false, "edgePrefix": false, "events": false, "primitiveOps": false, "successionRows": false, "outfit": false, "stow": false}
   },
   {
    "code": "fields",

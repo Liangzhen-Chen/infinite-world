@@ -208,13 +208,14 @@ test('7. 没实现的存量种类：条目 taker 空或没有物态，拒绝 E-A
   }
 });
 
-test('8. moveSpeedOf 手算：空载 82.02 m/min（负重比 0.2077 < 0.5，系数 1）；回程多带 11 kg 时比值 (4.725+11)÷22.7472=0.6913，系数 = 1 − (0.6913−0.5)÷0.5×0.3 = 0.8852，速度 72.61；负重压到 2 倍以上走不动（0）；读不到即未知', async () => {
+test('8. moveSpeedOf 手算：空载 82.02 m/min（负重比 0.2077 < 0.5，系数 1）；回程多带 11 kg 时比值 (4.725+11)÷22.7483=0.6913，系数 = 1 − (0.6913−0.5)÷0.5×0.3 = 0.8852，速度 72.61；负重压到 2 倍以上走不动（0）；读不到即未知', async () => {
   const { g, who } = await boot('take-speed-');
   const load = loadOf(g.engine, g.state, who);
   assert.equal(load.carriedKg.value, 4.725, '衣 + 锅 1.5 + 陶罐 0.6 × 2 + 手杖与口粮的质量');
-  assert.equal(load.loadCapacityKg.value, 22.7472);
+  // 手算（每步截到第四位）：开局已成年（D8 开局年龄进一），成长系数 1，体重 71.437；承载曲线 (70, 25)→(500, 95) 得 25 + 1.437 × 70 ÷ 430 = 25.2339；力量 9.0158 折 0.9015；乘积 22.7483。
+  assert.equal(load.loadCapacityKg.value, 22.7483);
   assert.equal(moveSpeedOf(g.engine, g.state, who, 'gait_walk').value, 82.02);
-  const ratio = (4.725 + 11) / 22.7472;
+  const ratio = (4.725 + 11) / 22.7483;
   const want = 82.02 * (1 - ((ratio - 0.5) / 0.5) * 0.3);
   const loaded = moveSpeedOf(g.engine, g.state, who, 'gait_walk', { extraKg: 11 });
   assert.ok(Math.abs(loaded.value - want) < 0.01, `${loaded.value} vs ${want}`);
@@ -256,8 +257,8 @@ test('11. 回程带水重：副本里把速度曲线改陡（负重比 0.25 到 
   const pos = dim(g.engine, g.state, 'person', who, 'pos').value;
   const cells = g.engine.bake.footprints.cellsOf('bld_well_bs');
   const d = Math.min(...cells.map((c) => Math.hypot(c.x - pos.x, c.y - pos.y)));
-  // 去程比值 4.725 ÷ 22.7472 = 0.2077 < 0.25，系数 1；回程 (4.725 + 24 × 0.25) ÷ 22.7472 = 0.4715，系数 = 1 − (0.4715 − 0.25) ÷ 0.25 × 0.5 = 0.557。
-  const back = 82.02 * (1 - ((10.725 / 22.7472 - 0.25) / 0.25) * 0.5);
+  // 去程比值 4.725 ÷ 22.7483 = 0.2077 < 0.25，系数 1；回程 (4.725 + 24 × 0.25) ÷ 22.7483 = 0.4715，系数 = 1 − (0.4715 − 0.25) ÷ 0.25 × 0.5 = 0.557。
+  const back = 82.02 * (1 - ((10.725 / 22.7483 - 0.25) / 0.25) * 0.5);
   const t = d / 82.02 + d / back;
   assert.ok(Math.abs(t - Math.round(t)) > 1e-3, '手算值离整数太近，换个前提');
   assert.ok(Math.ceil(t) > Math.ceil((2 * d) / 82.02), '前提：回程变慢使整分钟数比同速多');

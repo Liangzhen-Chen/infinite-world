@@ -247,3 +247,28 @@ test('零 mock 补充：开局 → 以来历建 NPC → destroy → 每种资源
   }, new Map()).values()];
   assert.deepEqual(liveHolds.filter((p) => p.holder === npc || p.subject === npc), [], '死者不应是任何现役边的持有者或标的');
 });
+
+// S2-N1 零 mock 补充（草案 §5 第 12 条）：经真实 init 开局、选来历、等到越过一个整拍（rules.health.tickMinutes，卷二十一 R21-1.8），
+// 化身身上出现每个一级身体需要条目（不被别的条目 overflowTo 指向的，R21-4.2）各一条亏空实例；存槽、读档复演后 saveDigest 逐字节一致。
+// 不并入上面六步（wire-cuts.json 依赖「第 N/6 步」）。条目、状态行、整拍分钟数一律从世界数据取，不写代号。
+test('零 mock 补充：越过一个整拍，化身出现身体需要实例；存槽读档 saveDigest 一致', async (t) => {
+  const root = testTempRoot('s2-n1-e2e-');
+  t.after(() => removeTempRoot(root));
+  const world = await plugin.init(express.Router(), { saveRoot: root });
+  const opened = await world.act({ act: 'act_choose_origin', slots: { species: 0, origin: 0, place: 0, lodge: 0 } });
+  assert.equal(opened.ok, true, `开局选来历应成功：${JSON.stringify(opened)}`);
+  const av = Object.keys(world.state.created).find((k) => world.state.created[k].kind === 'person');
+  const read = (f) => JSON.parse(readFileSync(new URL(`../../world/${f}`, import.meta.url), 'utf8'));
+  const tick = read('rules/tables/health.json').rows.find((r) => r.key === 'tickMinutes').value;
+  const needs = Object.values(read('ontology/dimensions/_vocab.json').families.body_need.entries);
+  const lower = new Set(needs.map((n) => n.overflowTo).filter(Boolean));
+  const primaries = Object.entries(read('ontology/dimensions/_vocab.json').families.body_need.entries).filter(([id]) => !lower.has(id)).map(([, n]) => n.status).sort();
+  const now = world.state.clock.minute;
+  const left = tick - (((now % tick) + tick) % tick);
+  const waited = await world.act({ act: 'act_wait', slots: {}, numbers: { minutes: left } });
+  assert.equal(waited.ok, true, `等待应成功：${JSON.stringify(waited)}`);
+  assert.deepEqual(Object.keys(world.state.statuses?.[av] ?? {}).sort(), primaries, '越过整拍后化身应恰有各一级需要条目的实例');
+  const manifest = plugin.saveSlot(world, 1);
+  const replayed = plugin.replay_apply(plugin.loadSlot({ slot: 1 }, { saveRoot: root }));
+  assert.equal(replayed.saveDigest, manifest.saveDigest, '读档复演 saveDigest 应与存档逐字节一致');
+});

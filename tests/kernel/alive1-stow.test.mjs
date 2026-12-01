@@ -1,5 +1,5 @@
 // ALIVE-1 PR-B0：通用住处存放（落点 spot、原语 stow、动作 act_stow_put / act_stow_pick、化身落脚处住处边）。真实引擎、真实菜单与 g.act，不 mock；数据夹具用 bootRaw 在内存副本里改，仓库文件不动。
-// 期望值按规则手算，不抄引擎输出：物品质量取物品行（锅 1.5 kg、陶罐 0.6 kg、干粮 0.2 kg）；开局随身 4.725 kg、承载能力 22.7472 kg（alive1-take 第 8 条手算）；
+// 期望值按规则手算，不抄引擎输出：物品质量取物品行（锅 1.5 kg、陶罐 0.6 kg、干粮 0.2 kg）；开局随身 4.725 kg、承载能力 22.7483 kg（alive1-take 第 8 条手算）；
 // 速度系数 = 1 − (比值 − 0.5) ÷ 0.5 × 0.3（比值 > 0.5；alive1-take 第 8 条；比值与曲线插值都按四位定点截断，步速按同样取整手算、全等比较，见 slowSpeed）；一件水 0.25 kg，锅装 12 件、陶罐各 6 件；成本拆分按末份取差：⌊成本 × 拆出 ÷ 总量⌋。
 // 化身起始：落脚处是第一个被接受的落脚处（hk_lodges 住处边的标的），随身 1 锅 2 罐（逐件物、hk_carrying 边）、衣服（hk_wearing）、拐杖、干粮 3、铜钱 15。
 import test, { after } from 'node:test';
@@ -97,11 +97,11 @@ test('1. 化身选落脚处即得一条 hk_lodges 住处边：恰一条、标的
 test('2. 放下锅与陶罐：随身重量恰降它们的质量（1.5、1.2 kg），重物压慢的步速恢复，拿起后重量与步速都回到原值；每次 1 分钟；逐件物 hk_carrying 放下即关、拿起即重开；账本守恒；落点是化身当时那一格', async () => {
   const { g, who } = await boot('stow-load-');
   assert.equal(carriedKg(g, who), 4.725, '前提：开局 4.725 kg（alive1-take 第 8 条）');
-  // 造一个被压慢的前提：真实 post 再入账 40 份干粮（0.2 kg 每份 = 8 kg），随身 4.725 + 8 = 12.725 kg，比值 12.725 ÷ 22.7472 = 0.5594 > 0.5。
+  // 造一个被压慢的前提：真实 post 再入账 40 份干粮（0.2 kg 每份 = 8 kg），随身 4.725 + 8 = 12.725 kg，比值 12.725 ÷ 22.7483 = 0.5594 > 0.5。
   const ration = acctOf(g, who, RATION);
   assert.equal(runTransaction(g.engine, g.state, (tx) => post(g.engine, g.state, { legs: [{ source: 'src_genesis', resource: RATION, qty: 40 }, { account: ration, delta: 40 }], reason: 'verb_grant' }, tx)).ok, true);
   assert.ok(near(carriedKg(g, who), 12.725));
-  assert.equal(speedOf(g, who), slowSpeed(12.725, 22.7472), '压慢的步速');
+  assert.equal(speedOf(g, who), slowSpeed(12.725, 22.7483), '压慢的步速');
   const pot = acctOf(g, who, POT);
   const potId = pot.split('/').pop().replace('lot_i_', '');
   const pos = posOf(g, who);
@@ -115,13 +115,13 @@ test('2. 放下锅与陶罐：随身重量恰降它们的质量（1.5、1.2 kg�
   assert.equal(holdersOf(g.engine, g.state, potId, CARRY).length, 0, '放下即关 hk_carrying');
   for (const nth of [0, 1]) { t = clockMinute(g.engine, g.state); r = stow(g, who, 'put', JAR); assert.equal(r.ok, true, JSON.stringify(r)); assert.equal(clockMinute(g.engine, g.state) - t, 1); }
   assert.ok(near(carriedKg(g, who), 12.725 - 2.7), '锅、两罐共 2.7 kg');
-  assert.equal(speedOf(g, who), 82.02, '10.025 ÷ 22.7472 = 0.4407 < 0.5，系数 1：步速恢复');
+  assert.equal(speedOf(g, who), 82.02, '10.025 ÷ 22.7483 = 0.4407 < 0.5，系数 1：步速恢复');
   assert.equal(holdingsOf(g.engine, g.state, who, CARRY).length, 0);
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
   // 拿起：重量、步速、边都回来。
   for (const res of [POT, JAR, JAR]) { t = clockMinute(g.engine, g.state); r = stow(g, who, 'pick', res); assert.equal(r.ok, true, JSON.stringify(r)); assert.equal(r.advancedMinutes, 1); assert.equal(clockMinute(g.engine, g.state) - t, 1); }
   assert.ok(near(carriedKg(g, who), 12.725));
-  // 承载能力随时间有极小变化（22.7472 → 22.7483，与存放无关），所以按此刻的承载能力重算系数，不拿旧值比。
+  // 开局已成年，承载能力不再随时间变（22.7483），仍按此刻的承载能力重算系数。
   const capNow = loadOf(g.engine, g.state, who).loadCapacityKg.value;
   assert.equal(speedOf(g, who), slowSpeed(12.725, capNow), '拿起后又被压慢');
   assert.equal(holdersOf(g.engine, g.state, potId, CARRY).length, 1);

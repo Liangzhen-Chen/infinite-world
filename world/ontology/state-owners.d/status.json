@@ -1,0 +1,39 @@
+{
+ "stateKeys": {
+  "statuses": {"writers": {
+   "*.*.severity": {"create": ["rules/status/status.mjs"], "rewrite": "rules/status/status.mjs", "rewriteRows": "all", "viaRelocate": false},
+   "*.*.peak": {"create": ["rules/status/status.mjs"], "rewrite": "rules/status/status.mjs", "rewriteRows": "all", "viaRelocate": false},
+   "*.*.onset": {"create": ["rules/status/status.mjs"], "rewrite": null, "viaRelocate": false}
+  }}
+ },
+ "pathTypes": {
+  "statuses.*.*.severity": "number:fraction",
+  "statuses.*.*.peak": "number:fraction",
+  "statuses.*.*.onset": "integer:minute"
+ },
+ "keyKinds": {
+  "statuses.*.*.severity": [["org", "person", "place"], "event"],
+  "statuses.*.*.peak": [["org", "person", "place"], "event"],
+  "statuses.*.*.onset": [["org", "person", "place"], "event"]
+ },
+ "systems": {
+  "healthNeed": {"cadenceHook": {"handler": "rules/status/need.mjs#needTick", "cadenceTable": "health", "cadenceKey": "tickMinutes", "phaseOffset": 0, "phase": "body", "sortKey": 0}},
+  "ingest": {"primitiveWriter": {"ops": ["ingest"], "handler": "rules/status/ingest.mjs#ingestWriter"}}
+ },
+ "rxNamespaces": [
+  {"ns": "actor.present", "type": "boolean", "args": 0, "setFields": [], "entry": "本次意图（或菜单投影）的行动者在不在世界里：没有终止（rules/body/action-capacity.mjs#terminated）且位置 pos 读得到；不问是不是玩家；没有行动者为假（rules/act/catalog.mjs 读数，通用物理动作的 whenRX 读它）", "shape": "boolean", "volume": "亮圳 2026-12-01 11:46（通用动作拆锁：动作前提只写物理条件）；ALIVE-1"},
+  {"ns": "account.ingestible", "type": "boolean", "args": 0, "setFields": [], "entry": "被筛的账户候选里的货对行动者有没有供给，即能不能吃或喝（rules/status/ingest.mjs#ingestible，摄入原语 ingest 同用这一处判；rules/act/catalog.mjs 读数，对象筛选 tf_account_ingestible 读它）", "shape": "boolean", "volume": "卷二十一 R21-5.1、R21-5.4（可食判断在动作前置）；ALIVE-1 PR-B1"},
+  {"ns": "need0", "type": "number", "args": 0, "setFields": [], "entry": "被求值的身体需要条目对该主体的基准日需量 D0（条目 needDim 所指个体维度的基值 × needRatio；rules/status/need.mjs 求值 reserveDaysRX 时交入）", "shape": "该需要的日需量单位", "volume": "卷二十一 §2.6、R21-4.2 :665（reserveDaysRX 只许读身体维度、need0、rules.health.<键> 与数值常数）、§4.4.5 :706"},
+  {"ns": "subject", "type": "field", "args": 1, "setFields": [], "entry": "被求值主体的卷四身体维度（massKg、fatKg 为派生值，经 rules/body/metabolism.mjs#subjectFactOf 读；其余经 modified）；只供 body_need 条目 reserveDaysRX", "shape": "<维度键>", "volume": "卷二十一 R21-4.2 :665、R21-4.6 :691、§4.4.5 :706（subject.fatKg）"}
+ ],
+ "kernelApi": {
+  "exports": [
+   {"export": "kernel/det-math.mjs#fixedUnits8", "callerFiles": ["rules/body/edible.mjs", "rules/status/ingest.mjs", "rules/status/need.mjs", "rules/status/status.mjs"], "acceptsState": false},
+   {"export": "kernel/det-math.mjs#fixedMultiply8", "callerFiles": ["rules/body/edible.mjs", "rules/status/need.mjs"], "acceptsState": false},
+   {"export": "kernel/det-math.mjs#fixedDivide8", "callerFiles": ["rules/status/need.mjs"], "acceptsState": false},
+   {"export": "kernel/det-math.mjs#fixedToNumber8", "callerFiles": ["rules/body/edible.mjs", "rules/status/ingest.mjs", "rules/status/need.mjs", "rules/status/status.mjs"], "acceptsState": false},
+   {"export": "kernel/rx.mjs#rxChildren", "callerFiles": ["rules/body/edible.mjs", "rules/status/need.mjs"], "acceptsState": false},
+   {"export": "kernel/scheduler.mjs#registerCadenceHook", "callerFiles": ["rules/status/need.mjs"], "acceptsState": false}
+  ]
+ }
+}

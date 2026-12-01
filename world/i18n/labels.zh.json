@@ -5489,6 +5489,18 @@
  "hk_lodges": {
   "label": "暂住"
  },
+ "act_ingest": {
+  "label": "吃喝"
+ },
+ "verb_ingest": {
+  "label": "吃喝"
+ },
+ "verb_consume": {
+  "label": "摄入"
+ },
+ "tf_account_ingestible": {
+  "label": "能吃喝的东西"
+ },
  "npc_bs_001_2": {
   "label": "贺绵"
  },

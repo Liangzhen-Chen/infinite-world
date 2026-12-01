@@ -8,7 +8,7 @@ after(S.cleanup);
 
 // 开局化身所在单元的节律数据（从 world/ 的 place.json 读，不写死代号）。
 async function startWithSpec() {
-  const { world, avatar, lodge } = await S.startAt(0);
+  const { world, avatar, lodge } = await S.startAtZero(0);
   const spec = S.specOf(S.PLACE_ROWS, S.cellOfIn(S.PLACE_ROWS, lodge));
   return { world, avatar, spec };
 }

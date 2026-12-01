@@ -261,6 +261,19 @@
     "qty": "integer",
     "direction": "ref"
    }
+  },
+  {
+   "op": "ingest",
+   "family": "ingest",
+   "channel": "ledger",
+   "required": {
+    "actor": "id",
+    "account": "account",
+    "qty": "integer"
+   },
+   "optional": {
+    "route": "ref"
+   }
   }
  ]
 }

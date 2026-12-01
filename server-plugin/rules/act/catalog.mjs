@@ -10,7 +10,7 @@ import { dimOrNull } from '../../kernel/dimensions.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
 import { handlesOp } from '../../kernel/transaction.mjs';
 import { ruleValue } from '../load/registry.mjs';
-import { rxScopeOf, compileRuleRX } from '../load/rx-compile.mjs';
+import { rxScopeOf, rulesViewOf, compileRuleRX } from '../load/rx-compile.mjs';
 import { openPlacesOf, placeOpen } from '../gen/worldgen-writeback.mjs';
 import { circlesOf } from '../travel/circle.mjs';
 import { governorOf } from '../polity/govern.mjs';
@@ -19,6 +19,8 @@ import { placeChainOf } from '../place/zone.mjs';
 import { nowOf } from '../time_env/env.mjs';
 import { accountsOf, isSpendable, parseAccount, lotSpot, takeableMaterials } from '../economy/ledger.mjs';
 import { physicalItemOf } from '../place/stow.mjs';
+import { ingestible } from '../status/ingest.mjs';
+import { terminated } from '../body/action-capacity.mjs';
 import { holdingsOf } from '../social/holdings.mjs';
 import { skillsOf, skillBand } from '../skill/skill.mjs';
 
@@ -66,7 +68,7 @@ const CHARGEN = 'chargen';
 const PLAYABLE_CLASS = 'playableClass';
 const CLASSES_FIELD = 'classes';
 // 本模块提供读数的命名空间（登记行在 state-owners.json rxNamespaces；读数含义见那里的 entry 列）。
-const NS = Object.freeze({ slot: 'slot', avatarCount: 'player.avatarCount', isAvatar: 'actor.isAvatar', originOpen: 'origin.open', speciesPlayable: 'species.playable', lodgeable: 'place.lodgeable', sameGovernor: 'place.sameGovernor', takeable: 'stock.takeable', actMax: 'act.maxMinutes', physical: 'account.physical', putDown: 'account.putDown' });
+const NS = Object.freeze({ slot: 'slot', avatarCount: 'player.avatarCount', present: 'actor.present', originOpen: 'origin.open', speciesPlayable: 'species.playable', lodgeable: 'place.lodgeable', sameGovernor: 'place.sameGovernor', takeable: 'stock.takeable', actMax: 'act.maxMinutes', physical: 'account.physical', putDown: 'account.putDown', ingestible: 'account.ingestible' });
 // 读数依赖别的槽位已选值的命名空间（菜单投影时槽位未选，缺这些读数不算不过，到 resolve 再判；同 whenHolds 的 slot.* 口径）。依赖槽位的判据只在此一处列。
 const SLOT_DEPENDENT = Object.freeze([NS.slot, NS.sameGovernor]);
 const slotDependent = (/** @type {string} */ key) => SLOT_DEPENDENT.some((ns) => key.startsWith(`${ns}${PATH_SEP}`));
@@ -83,20 +85,6 @@ const isEmpty = (v) => v === null || (Array.isArray(v) && v.length === 0) || (is
 const rowErr = (id, why) => new KernelError('E-ACT-ROW', {}, `action ${id}: ${why}`);
 // 求值缺读数（rx.mjs 的缺读数错误带 key）：与别的求值失败区分。
 const missingKey = (e) => (e !== null && typeof e === 'object' && typeof e.key === 'string' ? e.key : undefined);
-
-/**
- * 规则表读视图（RX 数据档 rules.<代号>.<键> 写法，卷二 §2.9 勘误 1118k31）：每个登记代号、每个登记键一个惰性取值，取值经 ruleValue 按登记声明核。
- * @param docData 世界数据副本 @returns {Record<string, Record<string, unknown>>}
- */
-function rulesView(docData) {
-  const view = {};
-  for (const row of docData.registryRows) {
-    const table = {};
-    for (const k of Object.keys(isObj(row.type) ? row.type : {})) Object.defineProperty(table, k, { enumerable: true, get: () => ruleValue(docData, row.code, k) });
-    Object.defineProperty(view, row.code, { enumerable: true, get: () => table });
-  }
-  return view;
-}
 
 /**
  * 槽位种类处理表（卷二 §1.9 slot_kind；本阶段 code、number 两种，text 未实现即不在表内，加载即拒）。每种三件事：
@@ -191,7 +179,7 @@ export function loadActions(world) {
   const families = isObj(vocab) && isObj(vocab.families) ? vocab.families : {};
   const entriesOf = (fam) => (isObj(families[fam]) && isObj(families[fam].entries) ? families[fam].entries : {});
   // RX 编译走规则层共用入口 rules/load/rx-compile.mjs（内部经公共部件 checkValue 的 rx 类型）；作用域 rules 供数据档读规则表值。
-  const scope = rxScopeOf({ vocab, docData, rules: rulesView(docData) });
+  const scope = rxScopeOf({ vocab, docData, rules: rulesViewOf(docData) });
   const compile = (text, dims, code, where) => compileRuleRX(scope, text, dims, where, code);
   const dimsOf = (kind) => {
     const doc = kind === null ? undefined : registry.tables.get(kind);
@@ -333,7 +321,10 @@ function originOf(engine, state, id) {
  */
 export function nsReadsFor(engine, state, at) {
   const avatars = controlledEntities(engine, state);
-  const reads = { [NS.avatarCount]: avatars.length, [NS.isAvatar]: typeof at.actor === 'string' && avatars.includes(at.actor) };
+  /** @type {Record<string, string | number | boolean>} */
+  const reads = { [NS.avatarCount]: avatars.length };
+  // 行动者在不在世界里（物理前提，玩家与居民同一处判；惰性求，只有动作行的可用条件读它）。只给玩家看菜单由 menuOf 核观察者，不在这里判。
+  Object.defineProperty(reads, NS.present, { enumerable: true, get: () => typeof at.actor === 'string' && presentInWorld(engine, state, at.actor) });
   // 本动作所属动作类一次推进的上限（卷九 :324 rules.act.advanceMaxMinutes）：效果族经它把总时间上限交给写者，不在效果族里写死动作类。
   if (typeof at.act === 'string') reads[NS.actMax] = Number(Object(ruleValue(engine.docData, ACT_RULES, ADVANCE_MAX))[catalogOf(engine).rows.get(at.act).cls]);
   // 候选的出身开放与否惰性求（只有读它的筛选才求，别的表的候选不读出身维度）。
@@ -357,6 +348,8 @@ export function nsReadsFor(engine, state, at) {
     // 候选账户是不是实物（资源条目有物品字段，stow.mjs#physicalItemOf 与存放写者同一处判）、是不是已放下（落点有值，ledger.mjs#lotSpot；ALIVE-1 PR-B0）。只有账户候选读，别的候选不碰。
     Object.defineProperty(reads, NS.physical, { enumerable: true, get: () => physicalItemOf(engine, parseAccount(engine, at.candidate).resource) !== null });
     Object.defineProperty(reads, NS.putDown, { enumerable: true, get: () => lotSpot(engine, state, String(at.candidate)) !== null });
+    // 候选账户里的货对行动者有没有供给（能吃或能喝；ingest.mjs#ingestible 与摄入写者同一处判）；没有行动者即假。
+    Object.defineProperty(reads, NS.ingestible, { enumerable: true, get: () => typeof at.actor === 'string' && ingestible(engine, state, at.actor, String(at.candidate)) });
   }
   for (const [name, v] of Object.entries(at.slots || {})) {
     reads[`${NS.slot}${PATH_SEP}${name}`] = v;
@@ -372,6 +365,14 @@ export function nsReadsFor(engine, state, at) {
     }
   }
   return reads;
+}
+
+/**
+ * 行动者在不在世界里（actor.present 读数）：没有终止，且位置 pos 读得到（组织、没有实体化的人没有位置）。
+ * @param {string} id @returns {boolean}
+ */
+function presentInWorld(engine, state, id) {
+  return !terminated(engine, state, id).ok && dimOrNull(engine, state, kindOfEntity(engine, state, id), id, POS_DIM) !== null;
 }
 
 /**

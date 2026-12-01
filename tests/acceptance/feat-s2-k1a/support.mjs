@@ -11,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { express } from '../../support/express.mjs';
 import { init, loadSlot, replay_apply } from '../../../server-plugin/index.mjs';
 import { testTempRoot, removeTempRoot, writeUnderTempRoot } from '../../accept/temp-root.mjs';
+import { freshZeroWorld } from '../../support/zero-metabolism.mjs';
 import { dirname, relative, sep } from 'node:path';
 import { loadJson, placesOf, vocabOf, ownerOfPlace, orgsOf, settlementOrgIds } from '../../support/governor-of-data.mjs';
 
@@ -219,6 +220,12 @@ function lodgeSlots(world) {
   return a.slots;
 }
 // 以来历 originId 开局：species 取候选 0；落脚处取白石镇内的一项；出生地取与落脚处同统治组织的一项。
+// 零代谢副本里以来历 originId 开局（修改轮二，长推进题前提）。
+export async function startAtZero(originId) {
+  const { world, saveRoot } = await freshZeroWorld();
+  const { avatar } = await startIn(world, originId);
+  return { world, saveRoot, avatar };
+}
 export async function startAt(originId) {
   const { world, saveRoot } = await freshWorld();
   const { avatar } = await startIn(world, originId);

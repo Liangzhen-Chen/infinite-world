@@ -10,7 +10,7 @@ const num = (c) => (typeof c === 'number' ? c : c?.value);
 
 test('5a. 读数链只降不升（卷十四:740）：开局与闲置推进后，每项技能 0 ≤ 有效读数 ≤ 基值（④ 取小、⑤ 乘不大于 1 的因子）', async () => {
   const origin = S.localOrigins()[0];
-  const { world, avatar } = await S.startAt(origin);
+  const { world, avatar } = await S.startAtZero(origin);
   const check = (label) => {
     for (const r of S.selfSkillRows(world, avatar)) {
       assert.ok(r.value >= -S.TOL, `${label}：${r.skill} 读数不应为负：${r.value}`);

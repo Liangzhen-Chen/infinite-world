@@ -132,8 +132,19 @@ function carriedGoods(raw) {
   if (origin.startingMoney > 0 && fam('resource')[origin.startingCoin].item) out.push(origin.startingCoin);
   return out.sort();
 }
+/**
+ * 开局随身货里能吃喝的（供给按材料份算，卷四 T-4）：物品没有材料构成就没有供给；随身货里一旦有带材料构成的，即报错，须先按食性补推法。
+ */
+function ingestibleGoods(raw) {
+  const items = raw.dimensionDocs.find((d) => d.kind === 'item').rows;
+  return carriedGoods(raw).filter((r) => {
+    const { item } = raw.vocabDoc.families.resource.entries[r];
+    assert.equal(items[item].material, undefined, `测试没有推法的带材料构成的随身货：${item}`);
+    return false;
+  });
+}
 /** 一个化身在场时各 whenRX 的真假（动作行的可用条件只有这两种；出现别的即报错，须先按数据补推法）。 */
-const WHEN_WITH_AVATAR = Object.freeze({ 'actor.isAvatar': true, 'player.avatarCount == 0': false });
+const WHEN_WITH_AVATAR = Object.freeze({ 'actor.present': true, 'player.avatarCount == 0': false });
 /**
  * 化身菜单的期望（亮圳 2026-11-30 16:05 批：照动作数据表独立推算，逐项核对动作与顺序；不调用被测的菜单函数）：
  * whenRX 成立、必填 code 槽都有候选的动作行，按菜单组序、组内序、代号排；每行带各 code 槽的候选。
@@ -141,7 +152,7 @@ const WHEN_WITH_AVATAR = Object.freeze({ 'actor.isAvatar': true, 'player.avatarC
 function avatarMenu(raw) {
   const rows = Object.assign({}, ...raw.actionDocs);
   const groups = raw.vocabDoc.families.menu_group.entries;
-  const byRX = { ...candidatesByRX(raw), 'known(accessStock)': accessPlaces(raw), 'stock.takeable': takeableMaterials(raw), 'account.physical && !account.putDown': carriedGoods(raw), 'account.physical && account.putDown': [] };
+  const byRX = { ...candidatesByRX(raw), 'known(accessStock)': accessPlaces(raw), 'stock.takeable': takeableMaterials(raw), 'account.physical && !account.putDown': carriedGoods(raw), 'account.physical && account.putDown': [], 'account.ingestible': ingestibleGoods(raw) };
   const candidates = (slot) => {
     const all = slot.ownAccount ? carriedGoods(raw) : slot.vocab ? Object.keys(raw.vocabDoc.families[slot.vocab].entries) : Object.keys(raw.dimensionDocs.find((d) => d.kind === slot.tableRow).rows);
     return (slot.filter || []).reduce((left, f) => {
