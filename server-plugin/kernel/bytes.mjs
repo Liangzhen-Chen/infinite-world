@@ -29,6 +29,15 @@ export function installByteConstants(c) {
   for (const k of LIST_KEYS) { if (!Array.isArray(c && c[k]) || !c[k].every((v) => Number.isInteger(v) && v >= 1)) throw bad(k); out[k] = Object.freeze([...c[k]]); }
   // 码表长度就是 base64 的进制：两处不一致是登记错，启动即拒。
   if (ALPHABET[out.base64Radix - 1] === undefined || ALPHABET[out.base64Radix] !== undefined) throw bad('base64Radix');
+  // 码元 → 码表下标（逐字节查表用）：表外的码元取到 -1 或 undefined。
+  /** @type {number[]} */
+  const digits = [];
+  for (let i = 0; i < ALPHABET.length; i++) {
+    const unit = ALPHABET.charCodeAt(i);
+    while (digits.length <= unit) digits.push(-1);
+    digits[unit] = i;
+  }
+  out.base64Digits = Object.freeze(digits);
   C = Object.freeze(out);
 }
 
@@ -38,9 +47,9 @@ function k() {
 }
 
 /**
- * base64 文本 → 字节（整数数组）。字母表 A–Z a–z 0–9 + /，填充 `=` 只在末尾；字符数按组补齐；最后一组多出的位必须全零（规范编码，同字节同文本）。不合即 null。
+ * base64 文本 → 字节。字母表 A–Z a–z 0–9 + /，填充 `=` 只在末尾；字符数按组补齐；最后一组多出的位必须全零（规范编码，同字节同文本）。不合即 null。
  * @param {string} text
- * @returns {number[] | null}
+ * @returns {Uint8Array | null}
  */
 export function base64ToBytes(text) {
   if (typeof text !== 'string') return null;
@@ -51,51 +60,57 @@ export function base64ToBytes(text) {
   const chars = end;
   const rest = chars % c.base64GroupChars;
   if (rest === 1 || pads !== (rest === 0 ? 0 : c.base64GroupChars - rest)) return null;
-  const radix = c.base64Radix;
-  const bytes = [];
+  const { base64Radix: radix, byteRadix, base64Digits: digits } = c;
+  // 字节数不多于字符数：先按字符数开，末尾截到实际长度。
+  const bytes = new Uint8Array(chars);
+  let size = 0;
   let acc = 0;
   let scale = 1;
   for (let i = 0; i < chars; i++) {
-    const v = ALPHABET.indexOf(text[i]);
-    if (v < 0) return null;
+    const v = digits[text.charCodeAt(i)];
+    if (v === undefined || v < 0) return null;
     acc = acc * radix + v;
     scale *= radix;
-    while (scale >= c.byteRadix) {
-      scale /= c.byteRadix;
-      bytes.push(Math.floor(acc / scale));
+    while (scale >= byteRadix) {
+      scale /= byteRadix;
+      bytes[size++] = Math.floor(acc / scale);
       acc %= scale;
     }
   }
-  return acc === 0 ? bytes : null;
+  return acc === 0 ? bytes.subarray(0, size) : null;
 }
 
 /**
  * UTF-8 字节 → 文字，严格：最短编码、不含代理区码点、不超 U+10FFFF、续字节齐全、无孤立续字节；不合即 null。
- * @param {number[]} bytes
+ * @param {ArrayLike<number>} bytes
  * @returns {string | null}
  */
 export function utf8ToText(bytes) {
   const c = k();
-  const leads = c.utf8LeadBases;
+  const { byteRadix, utf8LeadBases: leads, utf8ContinuationBase: continuation } = c;
   let out = '';
+  // 码点攒满一批（byteRadix 个）再拼成串：逐个拼会留下很深的拼接链，大文本展开很慢。
+  /** @type {number[]} */
+  let batch = [];
   let i = 0;
   while (i < bytes.length) {
+    if (batch.length >= byteRadix) { out += String.fromCodePoint(...batch); batch = []; }
     const b = bytes[i];
-    if (b < c.utf8ContinuationBase) { out += String.fromCodePoint(b); i += 1; continue; }
+    if (b < continuation) { batch.push(b); i += 1; continue; }
     let n = 0;
     for (let j = 1; j < leads.length; j++) if (b >= leads[j - 1] && b < leads[j]) n = j;
     if (n === 0) return null;
     let cp = b - leads[n - 1];
     for (let j = 1; j <= n; j++) {
       const x = bytes[i + j];
-      if (x === undefined || x < c.utf8ContinuationBase || x >= leads[0]) return null;
-      cp = cp * c.utf8PayloadRadix + (x - c.utf8ContinuationBase);
+      if (x === undefined || x < continuation || x >= leads[0]) return null;
+      cp = cp * c.utf8PayloadRadix + (x - continuation);
     }
     if (cp < c.utf8MinCodePoint[n - 1] || cp > c.unicodeMax || (cp >= c.surrogateFirst && cp <= c.surrogateLast)) return null;
-    out += String.fromCodePoint(cp);
+    batch.push(cp);
     i += n + 1;
   }
-  return out;
+  return out + String.fromCodePoint(...batch);
 }
 
 /**
@@ -106,11 +121,13 @@ export function utf8ToText(bytes) {
 export function utf8Length(s) {
   const c = k();
   const [oneMax, twoMax] = c.utf8MinCodePoint;
-  let total = 0;
+  const { surrogateFirst, surrogateLast } = c;
+  let total = s.length;
   for (let i = 0; i < s.length; i++) {
     const u = s.charCodeAt(i);
-    const surrogate = u >= c.surrogateFirst && u <= c.surrogateLast;
-    total += 1 + Number(u >= oneMax) + Number(u >= twoMax && !surrogate);
+    if (u < oneMax) continue;
+    total += 1;
+    if (u >= twoMax && (u < surrogateFirst || u > surrogateLast)) total += 1;
   }
   return total;
 }

@@ -278,9 +278,9 @@
   {"export": "kernel/handles.mjs#T", "callerFiles": ["kernel/save.mjs", "kernel/load/save.mjs", "rules/transport/router-caps.mjs", "rules/transport/menu-entry.mjs"], "acceptsState": false},
   {"export": "kernel/handles.mjs#markersOf", "callerFiles": ["rules/transport/menu-entry.mjs"], "acceptsState": false},
   {"export": "kernel/bytes.mjs#installByteConstants", "callerFiles": ["rules/load/mount.mjs"], "acceptsState": false},
-  {"export": "kernel/bytes.mjs#base64ToBytes", "callerFiles": ["kernel/load/save.mjs"], "acceptsState": false},
-  {"export": "kernel/bytes.mjs#utf8ToText", "callerFiles": ["kernel/load/save.mjs"], "acceptsState": false},
-  {"export": "kernel/bytes.mjs#utf8Length", "callerFiles": ["kernel/load/save.mjs","rules/transport/router-caps.mjs"], "acceptsState": false},
+  {"export": "kernel/bytes.mjs#base64ToBytes", "callerFiles": ["kernel/save.mjs"], "acceptsState": false},
+  {"export": "kernel/bytes.mjs#utf8ToText", "callerFiles": ["kernel/save.mjs"], "acceptsState": false},
+  {"export": "kernel/bytes.mjs#utf8Length", "callerFiles": ["kernel/save.mjs","rules/transport/router-caps.mjs"], "acceptsState": false},
   {"export": "kernel/save.mjs#commitSlot", "callerFiles": ["kernel/load/save.mjs"], "acceptsState": false},
   {"export": "kernel/save.mjs#shardDigestsOf", "callerFiles": ["kernel/load/save.mjs"], "acceptsState": false},
   {"export": "kernel/load/save.mjs#importEntry", "callerFiles": ["kernel/save.mjs"], "acceptsState": false}
