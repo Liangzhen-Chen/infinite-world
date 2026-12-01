@@ -14,7 +14,7 @@ import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 
 const ROOTS = [];
 after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });
-const boot = (tag, mutate = () => {}) => { const r = testTempRoot(`day1-${tag}-`); ROOTS.push(r); return bootRaw(mutate, r); };
+const boot = (tag, mutate = (_raw) => {}) => { const r = testTempRoot(`day1-${tag}-`); ROOTS.push(r); return bootRaw(mutate, r); };
 
 const json = (rel) => JSON.parse(readFileSync(new URL(`../../world/${rel}`, import.meta.url), 'utf8'));
 const PERSONS = json('ontology/dimensions/person.json').rows;
