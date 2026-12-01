@@ -5492,6 +5492,9 @@
  "act_ingest": {
   "label": "吃喝"
  },
+ "act_ingest_stock": {
+  "label": "就地饮用"
+ },
  "act_walk": {
   "label": "步行"
  },

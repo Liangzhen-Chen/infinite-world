@@ -24,7 +24,7 @@ const SEAT = 'seat';
 
 const cmp = (/** @type {string} */ a, /** @type {string} */ b) => (a < b ? -1 : a > b ? 1 : 0);
 
-/** 本模块读的 engine 字段。 @typedef {import('./provision.mjs').ProvisionEngine & import('../sim/sim-tiers.mjs').SimEngine & import('../polity/govern.mjs').PolityEngine & import('../travel/position.mjs').PositionEngine & {materializers?: ReadonlyArray<unknown>, bake: {residents: {byUnit: ReadonlyMap<string, readonly string[]>, homeOf: ReadonlyMap<string, string>}}}} GenEngine */
+/** 本模块读的 engine 字段。 @typedef {import('./provision.mjs').ProvisionEngine & import('../act/mind.mjs').MindEngine & import('../sim/sim-tiers.mjs').SimEngine & import('../polity/govern.mjs').PolityEngine & import('../travel/position.mjs').PositionEngine & {materializers?: ReadonlyArray<unknown>, bake: {residents: {byUnit: ReadonlyMap<string, readonly string[]>, homeOf: ReadonlyMap<string, string>}}}} GenEngine */
 
 /** 阶段函数的登记项（gstage 行 generator 所指；与建档实例化同形）。 @param {string} handlerRef @param {Function} handler */
 export function registerMaterializer(handlerRef, handler) {

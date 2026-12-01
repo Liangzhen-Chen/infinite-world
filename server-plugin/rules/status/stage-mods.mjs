@@ -32,13 +32,13 @@ function targetsOf(ctx) {
 
 /**
  * 主体身上各状态实例所在档的全部修正项 [{target, value, stage, from}]，按实例次序（ALIVE-1B 提速：同一主体一次求值里多个维度各调一次修正来源，
- * 档与修正项只依赖 statuses 与状态行，经 stateMemo 按 statuses、created 两个顶层键缓存——派生层，不进 state 与 saveDigest，任一写入即作废重算）。
+ * 档与修正项只依赖 statuses 与状态行，经 stateMemo 按本人的 statuses 与整个 created 缓存：别人的状态变了不作废；状态行本身可在 created 里有偏离值，所以 created 不能只看本人——派生层，不进 state 与 saveDigest）。
  * @param {ModCtx['engine']} engine @param {unknown} state @param {string} id
  * @returns {ReadonlyArray<Readonly<{target: string, value: bigint, stage: string, from: string}>>}
  */
 function stageModsOf(engine, state, id) {
   const { P } = Object(engine);
-  const inputs = [[P.statuses_status(id, id).segs[0]], [P.created_props(id, id).segs[0]]];
+  const inputs = [P.statuses_status(id, id).segs.slice(0, 2), [P.created_props(id, id).segs[0]]];
   return stateMemo(state, engine, [STAGE_MODS_MEMO, id], () => {
     /** @type {Array<Readonly<{target: string, value: bigint, stage: string, from: string}>>} */
     const out = [];

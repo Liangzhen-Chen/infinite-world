@@ -26,6 +26,7 @@ function lotsByPlace(engine, state) {
       const list = out.get(zone);
       if (list) list.push(account); else out.set(zone, [account]);
     }
+    for (const list of out.values()) list.sort((a, b) => (a < b ? -1 : 1));
     return out;
   }, [[engine.P.stockLots(GRAMMAR_TOKENS.wildcard).segs[0]]]);
 }

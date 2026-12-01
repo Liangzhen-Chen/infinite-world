@@ -276,6 +276,17 @@
    }
   },
   {
+   "op": "ingest.stock",
+   "family": "ingest",
+   "channel": "ledger",
+   "required": {
+    "actor": "id",
+    "place": "id",
+    "stock": "ref",
+    "qty": "integer"
+   }
+  },
+  {
    "op": "provision",
    "family": "provision",
    "channel": "ledger",

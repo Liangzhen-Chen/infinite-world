@@ -155,6 +155,20 @@
   "cooldownDays": 0,
   "basis": "化身的开局口粮：给本提案第 0 个产物（化身）按居民同一规则发主食，放在落脚处（ALIVE-1，李白 12-01 批 L3c）；器具随起始物已发，不重复。数值参数为空，显式声明 {}"
  },
+ "eff_ingest_stock": {
+  "family": "eff_ingest_stock",
+  "targetSelector": {"scope": "self"},
+  "requirement": null,
+  "magnitudeRX": null,
+  "outputs": [
+   {"kind": "primitive", "op": "ingest.stock", "idParams": {"actor": "target", "place": "ctx.slot.point", "stock": "ctx.slot.stock"}, "paramsRX": {"qty": "slot.qty"}}
+  ],
+  "consent": {"mode": "none", "power": null},
+  "cost": null,
+  "params": {},
+  "cooldownDays": 0,
+  "basis": "就地饮用：输出通用原语 ingest.stock（ALIVE-1，李白 12-01 批 C1 甲案）。行动者经 idParams 取 target（self），取用点与存量对象取动作槽，件数读 slot.qty；耗时由写者按物态速率算。数值参数为空，显式声明 {}"
+ },
  "eff_sleep": {
   "family": "eff_sleep",
   "targetSelector": {"scope": "self"},

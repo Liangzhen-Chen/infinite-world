@@ -6,7 +6,7 @@ import { KernelError } from '../../kernel/errors.mjs';
 import { readPath } from '../../kernel/storage.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { statusView, statusFamilyOf } from '../status/status.mjs';
-import { bodyView } from './body.mjs';
+import { capabilityFact } from './body.mjs';
 import { capabilityOf, dimKeyOf } from './load.mjs';
 
 /** @typedef {import('../lifecycle/records.mjs').LifeEngine} LifeEngine */
@@ -57,7 +57,7 @@ export function can(engine, state, subject, capability) {
   const down = statusView(engine, state, subject).find((s) => familyFlag(engine, state, s, INCAPACITATING_FIELD));
   if (down !== undefined) return Object.freeze({ ok: false, reason: down.status });
   const key = dimKeyOf(engine, capability);
-  const fact = bodyView(engine, state, subject).dims[key];
+  const fact = capabilityFact(engine, state, subject, key);
   const limit = Object(ruleValue(engine.docData, CAPACITY, LIMITED))[key];
   if (fact === undefined || !fact.known || typeof limit !== 'number') throw new KernelError('E-DIM-UNKNOWN-READ', {}, `can ${subject} ${capability}: body value or rules.${CAPACITY}.${LIMITED}.${key} unknown`);
   return Object.freeze(Number(fact.value) >= limit ? { ok: true, reason: null } : { ok: false, reason: capability });
@@ -82,7 +82,7 @@ export function awake(engine, state, subject) {
   if (gone.ok) return Object.freeze({ ok: false, reason: gone.reason });
   const asleep = asleepBy(engine, state, subject);
   if (asleep !== null) return Object.freeze({ ok: false, reason: asleep });
-  const fact = bodyView(engine, state, subject).dims[CONSCIOUSNESS];
+  const fact = capabilityFact(engine, state, subject, CONSCIOUSNESS);
   if (fact === undefined || !fact.known) throw new KernelError('E-DIM-UNKNOWN-READ', {}, `awake ${subject}: ${CONSCIOUSNESS} unknown`);
   return Object.freeze(Number(fact.value) >= Number(ruleValue(engine.docData, CAPACITY, AWAKE_MIN)) ? { ok: true, reason: null } : { ok: false, reason: capabilityOf(engine, CONSCIOUSNESS) });
 }

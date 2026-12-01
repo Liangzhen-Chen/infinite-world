@@ -57,7 +57,7 @@ export function bodyOf(engine, state, subjectId) {
 
 // 派生缓存（ALIVE-1B 提速；stateMemo，不进 state 与 saveDigest，随 created 写入作废、可从空重建）：bodyOf 只由维度读数推出，依赖与 dim 相同；
 // ageRatio 的两个单位比只由表头单位与单位表推出（世界数据加载后深冻结，不随 state 变），挂同一依赖只为满足 stateMemo 的非空依赖，created 一写即重算，过度作废无害。
-const MEMO = Object.freeze({ body: 'rules/body/body.mjs#bodyOf', units: 'rules/body/body.mjs#ageUnits' });
+const MEMO = Object.freeze({ body: 'rules/body/body.mjs#bodyOf', frame: 'rules/body/body.mjs#frameOf', units: 'rules/body/body.mjs#ageUnits' });
 const dimInputs = (/** @type {BodyEngine} */ engine) => inputsOf(engine, DIM_DECL.node);
 
 /** bodyOf 的取值（不缓存）。 @param {BodyEngine} engine @param {unknown} state @param {string} subjectId @returns {Body} */
@@ -221,31 +221,62 @@ function effOf(byId, integrity, lostBelow, part) {
 }
 
 /**
+ * 身体图推出的各项能力：结构基值、B-4 的 add 项、上下界、eff 等。完好度还没有写者（各部位恒为 1），所以只由身体图与规则推出，同一张身体图的人共用一份；
+ * 状态修正不在内，每次由 factOf 现算（修正来源读什么由它自己定，不能缓存）。
+ * @param {BodyEngine} engine @param {unknown} state @param {Body} body
+ */
+function frameOf(engine, state, body) {
+  return stateMemo(state, engine, [MEMO.frame, body.planKind, body.planId], () => {
+    const one = fixedScale();
+    const lostBelow = fixedUnits(Number(Object(ruleValue(engine.docData, 'body', 'integrity')).lostBelow));
+    const byId = new Map(body.parts.map((p) => [p.id, p]));
+    const integrity = new Map(body.parts.map((p) => [p.id, one]));
+    const eff = new Map(body.parts.map((p) => [p.id, effOf(byId, integrity, lostBelow, p)]));
+    const capDefs = Object(tableOf(engine, body.planKind).capabilities);
+    /** @type {Map<string, Readonly<{base: number, terms: readonly number[], bounds: readonly number[]}>>} */
+    const caps = new Map();
+    for (const [key, c] of structuralBase(engine, body.parts)) {
+      if (presentEntries(c.limitedBy).length > 0) throw new KernelError('E-DIM-UNKNOWN-READ', {}, `capability ${JSON.stringify(c.cap)}: limitedBy terms (卷四 B-5) not built`);
+      // B-4：每个贡献 > 0 的部位一条 add 项 −contributes × (1 − eff)。
+      const terms = body.parts.flatMap((p) => presentEntries(p.contributes).filter(([cap, w]) => cap === c.cap && fixedUnits(Number(w)) > fixedZero())
+        .map(([, w]) => fixedToNumber(fixedSub(fixedZero(), fixedMultiply(fixedUnits(Number(w)), fixedSub(one, eff.get(p.id) ?? fixedZero()))))));
+      const bounds = Object(capDefs[key]).bounds;
+      if (!Array.isArray(bounds)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${body.planKind}.capabilities.${key}: header must declare bounds`);
+      caps.set(key, Object.freeze({ base: fixedToNumber(c.base), terms: Object.freeze(terms), bounds }));
+    }
+    return Object.freeze({ integrity, eff, caps });
+  }, dimInputs(engine));
+}
+
+/** 一项能力此刻的 Fact：结构基值加 add 项，过登记的修正来源，再按上下界钳。 @param {BodyEngine} engine @param {unknown} state @param {Body} body @param {string} subjectId @param {string} key @param {Readonly<{base: number, terms: readonly number[], bounds: readonly number[]}>} c */
+function factOf(engine, state, body, subjectId, key, c) {
+  const fact = modifiedWith(engine, state, body.planKind, subjectId, key, c.base, c.terms);
+  return Object.freeze({ ...fact, value: Math.min(Math.max(fact.value, c.bounds[0]), c.bounds[1]) });
+}
+
+/**
+ * 只要一项能力时用它，不建整份身体视图（清醒、能力、步速每次行动都要判）；与 bodyView 的 dims[key] 同一处算。没有这项能力为 undefined。
+ * @param {BodyEngine} engine @param {unknown} state @param {string} subjectId @param {string} key 能力的 dimKey
+ * @returns {Readonly<{known: boolean, value: unknown}> | undefined}
+ */
+export function capabilityFact(engine, state, subjectId, key) {
+  const body = bodyOf(engine, state, subjectId);
+  const c = frameOf(engine, state, body).caps.get(key);
+  return c === undefined ? undefined : factOf(engine, state, body, subjectId, key, c);
+}
+
+/**
  * kernelApi 读入口 bodyView(engine, state, subjectId)（卷四 §3.1 :410）。
  * 返回 {kind, id, bodyPlan, massKg: Fact, dims: {<能力 dimKey>: Fact（base = 结构基值）, partIntegrity: Fact}, parts: [{id, parent, sizeFraction, vital, integrity, eff, massKg: Fact, tissues: {<组织>: Fact}}], condition}。
  * @param {BodyEngine} engine @param {unknown} state @param {string} subjectId
  */
 export function bodyView(engine, state, subjectId) {
   const body = bodyOf(engine, state, subjectId);
-  const one = fixedScale();
-  const lostBelow = fixedUnits(Number(Object(ruleValue(engine.docData, 'body', 'integrity')).lostBelow));
-  const byId = new Map(body.parts.map((p) => [p.id, p]));
-  const integrity = new Map(body.parts.map((p) => [p.id, one]));
-  const eff = new Map(body.parts.map((p) => [p.id, effOf(byId, integrity, lostBelow, p)]));
+  const { integrity, eff, caps } = frameOf(engine, state, body);
   const effAt = (/** @type {Part} */ p) => eff.get(p.id) ?? fixedZero();
-  const capDefs = Object(tableOf(engine, body.planKind).capabilities);
   /** @type {Record<string, Readonly<{known: boolean, applicable: boolean, current: boolean, value: unknown, base?: number}>>} */
   const dims = {};
-  for (const [key, c] of structuralBase(engine, body.parts)) {
-    if (presentEntries(c.limitedBy).length > 0) throw new KernelError('E-DIM-UNKNOWN-READ', {}, `capability ${JSON.stringify(c.cap)}: limitedBy terms (卷四 B-5) not built`);
-    // B-4：每个贡献 > 0 的部位一条 add 项 −contributes × (1 − eff)。
-    const terms = body.parts.flatMap((p) => presentEntries(p.contributes).filter(([cap, w]) => cap === c.cap && fixedUnits(Number(w)) > fixedZero())
-      .map(([, w]) => fixedToNumber(fixedSub(fixedZero(), fixedMultiply(fixedUnits(Number(w)), fixedSub(one, effAt(p)))))));
-    const fact = modifiedWith(engine, state, body.planKind, subjectId, key, fixedToNumber(c.base), terms);
-    const bounds = Object(capDefs[key]).bounds;
-    if (!Array.isArray(bounds)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${body.planKind}.capabilities.${key}: header must declare bounds`);
-    dims[key] = Object.freeze({ ...fact, value: Math.min(Math.max(fact.value, bounds[0]), bounds[1]) });
-  }
+  for (const [key, c] of caps) dims[key] = factOf(engine, state, body, subjectId, key, c);
   dims[PART_INTEGRITY] = Object.freeze({ known: true, applicable: true, current: true, value: Object.freeze(Object.fromEntries([...integrity].map(([p, v]) => [p, fixedToNumber(v)]))) });
   const mass = individualMassKg(engine, state, body, subjectId);
   const parts = Object.freeze(body.parts.map((p) => Object.freeze({

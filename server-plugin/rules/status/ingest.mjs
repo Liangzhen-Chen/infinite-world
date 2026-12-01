@@ -1,3 +1,5 @@
+// ingest 与 ingest.stock 原语写者。ingest.stock：人在取用点上（井边的提水绳算设施自带，河边直接喝），不用容器，直接吃喝存量单元里的东西（ALIVE-1，李白 12-01 批 C1 甲案）：
+// 取出与消耗记在同一笔（来源取水、去处消耗），不经账户；胃容量、耗时、先结算再补需要，与 ingest 同一段代码。
 // ingest 原语写者（卷二十一 R21-5.1 摄入律、:294 摄入事件；卷六 §4.12 规则 5 消耗记账；李白 2026-11-30 裁定 D2 甲）。
 // 吃和喝是同一件事：把一个账户里的若干件货记入消耗去处（rules.health.ingest.sink），发摄入事件（eventVerb），再由摄入律 onConsumed 补需要，三件事在同一事务里。
 // 谁吃喝都走这一个写者，玩家与居民同一条规则；吃什么、吃多少由行动者自己的意图定，本文件不替谁决定。
@@ -11,13 +13,14 @@ import { dim } from '../../kernel/dimensions.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { txEmit } from '../../kernel/transaction.mjs';
-import { fixedUnits8, fixedToNumber8 } from '../../kernel/det-math.mjs';
+import { fixedUnits8, fixedDivide8, fixedToNumber8 } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { awake, can, terminated } from '../body/action-capacity.mjs';
 import { supplyOf, intakeMinutes, intakeVolumes } from '../body/edible.mjs';
-import { accountsOf, isSpendable, lotSpot, parseAccount, physicalItemOf, post } from '../economy/ledger.mjs';
+import { accountsOf, isSpendable, lotSpot, parseAccount, physicalItemOf, post, postStockTake, stockTakeRule } from '../economy/ledger.mjs';
 import { withinReach } from '../place/reach.mjs';
+import { sourceHere } from '../place/resource-field.mjs';
 import { onConsumed } from './intake.mjs';
 import { settleNeeds } from './need.mjs';
 import { stomachRoom8, fillStomach } from './stomach.mjs';
@@ -59,13 +62,7 @@ function planIngest(engine, state, effect) {
   const qty = effect.qty;
   if (typeof qty !== 'number' || !Number.isSafeInteger(qty) || qty < 1) throw new KernelError('E-EFF-PARAM', {}, 'ingest.qty must be a positive safe integer');
   const { holder, resource, purpose } = parseAccount(engine, account);
-  const rule = ingestRule(engine);
-  const up = awake(engine, state, subject);
-  if (!up.ok) throw new KernelError('E-ACT-CAPACITY', {}, `${subject} is not awake (${up.reason})`);
-  for (const cap of rule.capabilities) {
-    const c = can(engine, state, subject, cap);
-    if (!c.ok) throw new KernelError('E-ACT-CAPACITY', {}, `${subject} cannot do this: ${cap} not enough (${c.reason})`);
-  }
+  checkAble(engine, state, subject);
   const mine = holder === subject || withinReach(engine, state, subject, account) ? accountsOf(engine, state, holder).find((a) => a.account === account) : undefined;
   if (mine === undefined) throw refuse(`${account} is neither an open account of ${subject} nor lying within reach`);
   if (!isSpendable(engine, purpose)) throw refuse(`${account} is set aside (${purpose}), it cannot be eaten or drunk`);
@@ -73,12 +70,122 @@ function planIngest(engine, state, effect) {
   if (lotSpot(engine, state, account) !== null && !withinReach(engine, state, subject, account)) throw refuse(`${subject} is not where ${account} was put down`);
   if (!ingestible(engine, state, subject, account)) throw refuse(`${subject} can get nothing from eating or drinking ${resource}`);
   const item = String(physicalItemOf(engine, resource));
+  return { subject, account, item, qty, ...portion(engine, state, subject, item, qty) };
+}
+
+/**
+ * 一件 item 能减这条需要多少严重度（10⁸）；没有供给为 0。
+ * @param {IngestEngine} engine @param {object} state @param {string} subject @param {string} item @param {import('./need.mjs').NeedCourse} course @returns {bigint}
+ */
+export function pieceRelief(engine, state, subject, item, course) {
+  const each = supplyOf(engine, state, subject, item, piecesKg(engine, state, item, 1)).get(course.row.id);
+  return each === undefined ? 0n : fixedDivide8(fixedUnits8(each), course.r);
+}
+
+/**
+ * 吃喝 item 去补某一条需要，吃几件、要几分钟、严重度能减多少（10⁸）：身体整件吸收得了的（course.takes，向下取整，不吃进去白费）、胃装得下、现有的，取最少的件数；一件也不行、写者会拒都为 null。
+ * plan 是写者用的那份核对（ingest 或 ingest.stock），所以说得出就做得成。只读。
+ * @param {IngestEngine} engine @param {object} state @param {string} subject @param {{item: string, have: number, plan: (qty: number) => {minutes: number}, effect: (qty: number) => Record<string, unknown>}} what
+ * @param {import('./need.mjs').NeedCourse} course @returns {Readonly<{effect: Record<string, unknown>, minutes: number, relief: bigint}> | null}
+ */
+function servingFor(engine, state, subject, what, course) {
+  const piece = pieceRelief(engine, state, subject, what.item, course);
+  if (piece <= 0n || what.have < 1) return null;
+  const volume = [...intakeVolumes(engine, state, what.item, piecesKg(engine, state, what.item, 1)).values()].reduce((sum, v) => sum + v, 0n);
+  const fits = volume > 0n ? stomachRoom8(engine, state, subject, clockMinute(engine, state)) / volume : BigInt(what.have);
+  const qty = Number([course.takes / piece, fits, BigInt(what.have)].reduce((x, y) => (y < x ? y : x)));
+  if (qty < 1) return null;
+  try {
+    const { minutes } = what.plan(qty);
+    return Object.freeze({ effect: what.effect(qty), minutes, relief: piece * BigInt(qty) });
+  } catch (e) {
+    if (e instanceof KernelError && REFUSALS.includes(e.code)) return null;
+    throw e;
+  }
+}
+
+/**
+ * 打算去别处吃喝 item 时的估计（东西够不够到了才知道）：此刻身体收得了、胃装得下的几件，要几分钟、减多少；一件也不行为 null。只读。
+ * @param {IngestEngine} engine @param {object} state @param {string} subject @param {string} item @param {import('./need.mjs').NeedCourse} course
+ */
+export function mealAhead(engine, state, subject, item, course) {
+  return servingFor(engine, state, subject, { item, have: Number.MAX_SAFE_INTEGER, effect: () => ({}), plan: (qty) => ({ minutes: intakeMinutes(engine, state, item, piecesKg(engine, state, item, qty)) }) }, course);
+}
+
+/** 吃喝这批货去补某一条需要（见 servingFor）。 @param {IngestEngine} engine @param {object} state @param {string} subject @param {string} account @param {import('./need.mjs').NeedCourse} course */
+export function ingestFor(engine, state, subject, account, course) {
+  const { holder, resource } = parseAccount(engine, account);
+  const item = physicalItemOf(engine, resource);
+  if (item === null) return null;
+  const have = accountsOf(engine, state, holder).find((a) => a.account === account)?.balance ?? 0;
+  const effect = (/** @type {number} */ qty) => ({ op: 'ingest', actor: subject, account, qty });
+  return servingFor(engine, state, subject, { item, have, effect, plan: (qty) => planIngest(engine, state, effect(qty)) }, course);
+}
+
+/** 在取用点上就地吃喝这种存量去补某一条需要（见 servingFor）；人不在那儿、枯了为 null。 @param {IngestEngine} engine @param {object} state @param {string} subject @param {string} place @param {{stock: string, product: string}} d @param {import('./need.mjs').NeedCourse} course */
+export function ingestStockFor(engine, state, subject, place, d, course) {
+  const item = physicalItemOf(engine, d.product);
+  if (item === null) return null;
+  const effect = (/** @type {number} */ qty) => ({ op: 'ingest.stock', actor: subject, place, stock: d.stock, qty });
+  return servingFor(engine, state, subject, { item, have: Number.MAX_SAFE_INTEGER, effect, plan: (qty) => planIngestStock(engine, state, effect(qty)) }, course);
+}
+const REFUSALS = Object.freeze(['E-ACT-PRECONDITION', 'E-ACT-CAPACITY']);
+
+/** 主体这会儿能不能自己吃喝：清醒，并有 rules.health.ingest 要的能力；不行即 E-ACT-CAPACITY。 @param {IngestEngine} engine @param {object} state @param {string} subject */
+function checkAble(engine, state, subject) {
+  const up = awake(engine, state, subject);
+  if (!up.ok) throw new KernelError('E-ACT-CAPACITY', {}, `${subject} is not awake (${up.reason})`);
+  for (const cap of ingestRule(engine).capabilities) {
+    const c = can(engine, state, subject, cap);
+    if (!c.ok) throw new KernelError('E-ACT-CAPACITY', {}, `${subject} cannot do this: ${cap} not enough (${c.reason})`);
+  }
+}
+
+/**
+ * qty 件 item 的质量、耗时与体积；胃装不下即 E-ACT-PRECONDITION。两种吃喝同用。
+ * @param {IngestEngine} engine @param {object} state @param {string} subject @param {string} item @param {number} qty
+ */
+function portion(engine, state, subject, item, qty) {
   const massKg = piecesKg(engine, state, item, qty);
   const volumes = intakeVolumes(engine, state, item, massKg);
   const liters = [...volumes.values()].reduce((sum, v) => sum + v, 0n);
   const room = stomachRoom8(engine, state, subject, clockMinute(engine, state));
   if (liters > room) throw refuse(`${subject} has room for ${fixedToNumber8(room)} L more, this is ${fixedToNumber8(liters)} L`);
-  return { subject, account, item, qty, massKg, minutes: intakeMinutes(engine, state, item, massKg), volumes };
+  return { massKg, minutes: intakeMinutes(engine, state, item, massKg), volumes };
+}
+
+/**
+ * ingest.stock 的计划：人就在取用点上（resource-field.mjs#sourceHere），那里够这么多件，对这个人有供给，胃装得下。解析与写入各核一遍。
+ * @param {IngestEngine} engine @param {object} state @param {Record<string, unknown>} effect
+ */
+function planIngestStock(engine, state, effect) {
+  const subject = String(effect.actor);
+  const qty = effect.qty;
+  if (typeof qty !== 'number' || !Number.isSafeInteger(qty) || qty < 1) throw new KernelError('E-EFF-PARAM', {}, 'ingest.stock.qty must be a positive safe integer');
+  checkAble(engine, state, subject);
+  const source = sourceHere(engine, state, subject, String(effect.place), String(effect.stock));
+  const item = physicalItemOf(engine, source.product);
+  if (item === null || supplyOf(engine, state, subject, item, piecesKg(engine, state, item, 1)).size === 0) throw refuse(`${subject} can get nothing from eating or drinking ${source.product}`);
+  if (qty > source.available) throw refuse(`${source.unit} has ${source.available} left, not ${qty}`);
+  return { subject, item, qty, source, ...portion(engine, state, subject, item, qty) };
+}
+
+/**
+ * 真正吃下去：先结算亏空到此刻（人没了就没有这回事），再由 settleAccounts 记账，发摄入事件、占胃、补需要。两个写者同用。
+ * @param {IngestEngine} engine @param {object} state @param {{subject: string, item: string, massKg: number, volumes: ReadonlyMap<string, bigint>, lot: string | null}} meal
+ * @param {() => void} settleAccounts @param {unknown} tx
+ */
+function swallow(engine, state, meal, settleAccounts, tx) {
+  const { subject, item, massKg, volumes, lot } = meal;
+  const rule = ingestRule(engine);
+  const at = clockMinute(engine, state);
+  settleNeeds(engine, state, subject, tx, at);
+  if (terminated(engine, state, subject).ok) return;
+  settleAccounts();
+  const payload = { subject, item, lot, massKg, [ROUTE]: null, cause: rule.reason, at };
+  txEmit(tx, { verb: rule.eventVerb, payload, targets: [subject] });
+  fillStomach(engine, state, subject, volumes, tx, at);
+  onConsumed(engine, state, { payload }, tx);
 }
 
 /** ingest 的写者（见文件头）。 @param {IngestEngine} engine @param {object} state @param {Record<string, unknown>} effect */
@@ -87,19 +194,29 @@ export function ingestWriter(engine, state, effect) {
     advanceMinutes: planIngest(engine, state, effect).minutes,
     write: (/** @type {unknown} */ tx) => {
       const { subject, account, item, qty, massKg, volumes } = planIngest(engine, state, effect);
-      const at = clockMinute(engine, state);
-      settleNeeds(engine, state, subject, tx, at);
-      if (terminated(engine, state, subject).ok) return;
       const rule = ingestRule(engine);
       const { resource, key } = parseAccount(engine, account);
-      post(engine, state, { legs: [{ account, delta: -qty }, { sink: rule.sink, resource, qty }], reason: rule.reason, refs: { holder: subject } }, tx);
-      const payload = { subject, item, lot: key, massKg, [ROUTE]: null, cause: rule.reason, at };
-      txEmit(tx, { verb: rule.eventVerb, payload, targets: [subject] });
-      fillStomach(engine, state, subject, volumes, tx, at);
-      onConsumed(engine, state, { payload }, tx);
+      swallow(engine, state, { subject, item, massKg, volumes, lot: key }, () => {
+        post(engine, state, { legs: [{ account, delta: -qty }, { sink: rule.sink, resource, qty }], reason: rule.reason, refs: { holder: subject } }, tx);
+      }, tx);
     },
   };
 }
 
+/** ingest.stock 的写者（见文件头）：取出与消耗同一笔，不经账户。 @param {IngestEngine} engine @param {object} state @param {Record<string, unknown>} effect */
+export function ingestStockWriter(engine, state, effect) {
+  return {
+    advanceMinutes: planIngestStock(engine, state, effect).minutes,
+    write: (/** @type {unknown} */ tx) => {
+      const { subject, item, qty, source, massKg, volumes } = planIngestStock(engine, state, effect);
+      swallow(engine, state, { subject, item, massKg, volumes, lot: null }, () => {
+        postStockTake(engine, state, { unit: source.unit, stockResource: source.stockResource, product: source.product, qty, holder: subject, reason: stockTakeRule(engine).reason, useUp: ingestRule(engine).sink }, tx);
+      }, tx);
+    },
+  };
+}
+
+/** ingest.stock 原语写者的登记项（systems.ingestStock.primitiveWriter；status 域 manifest 收齐）。 */
+export const INGEST_STOCK_WRITER = registerPrimitiveWriter('rules/status/ingest.mjs#ingestStockWriter', ingestStockWriter);
 /** ingest 原语写者的登记项（systems.ingest.primitiveWriter；status 域 manifest 收齐）。 */
 export const INGEST_WRITER = registerPrimitiveWriter('rules/status/ingest.mjs#ingestWriter', ingestWriter);

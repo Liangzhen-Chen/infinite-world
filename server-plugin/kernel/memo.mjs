@@ -43,7 +43,21 @@ function depsOf(inputs) {
 
 // 缓存键：调用方给的 cache 名 + 依赖路径（同一 cache 名配不同依赖不串格）。
 // key 是非空数组（缓存名 + 参数，卷二:509），整体 JSON 序列化，['a,b'] 与 ['a','b'] 不撞键。
-const cellKeyOf = (key, inputs) => JSON.stringify([key, inputs]);
+// 文本与 JSON.stringify([key, inputs]) 逐字相同，只是依赖那一半取算好的。
+const cellKeyOf = (/** @type {ReadonlyArray<unknown>} */ key, /** @type {string} */ inputsText) => `[${JSON.stringify(key)},${inputsText}]`;
+
+// 冻结的依赖路径数组（外层与每条路径都冻结，如 inputsOf 给的）内容不会再变：按对象身份记住拆好的依赖与文本，免得每次读缓存都重拆重拼。没冻结的照旧现算。
+/** @type {WeakMap<object, {deps: ReturnType<typeof depsOf>, text: string}>} */
+const frozenInputs = new WeakMap();
+
+/** 依赖路径的拆解与文本。 @param {ReadonlyArray<ReadonlyArray<unknown>>} inputs @returns {{deps: ReturnType<typeof depsOf>, text: string}} */
+function parsedInputs(inputs) {
+  const known = inputs !== null && typeof inputs === 'object' ? frozenInputs.get(inputs) : undefined;
+  if (known !== undefined) return known;
+  const out = { deps: depsOf(inputs), text: JSON.stringify(inputs) };
+  if (Object.isFrozen(inputs) && inputs.every((p) => Object.isFrozen(p))) frozenInputs.set(inputs, out);
+  return out;
+}
 
 function requireKey(key) {
   if (!Array.isArray(key) || key.length === 0) throw new Error('kernel/memo.mjs: stateMemo key must be a non-empty array');
@@ -84,10 +98,10 @@ function snapshotOf(rec, deps) {
  */
 export function stateMemo(state, engine, key, build, inputs) {
   requireKey(key);
-  const deps = depsOf(inputs);
+  const { deps, text } = parsedInputs(inputs);
   if (state === null || typeof state !== 'object') return build();
   const rec = recordOf(state);
-  const ck = cellKeyOf(key, inputs);
+  const ck = cellKeyOf(key, text);
   const snapshot = snapshotOf(rec, deps);
   const cell = rec.cells.get(ck);
   if (cell && cell.snapshot.length === snapshot.length && cell.snapshot.every((n, i) => n === snapshot[i])) return cell.value;

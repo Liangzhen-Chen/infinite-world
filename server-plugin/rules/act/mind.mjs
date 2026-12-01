@@ -1,0 +1,343 @@
+// 居民自己拿主意（ALIVE-1；总纲 5.2、5.3 的 v1 最小骨架；李白 12-01 批方案）。
+// 三层：① 身体信号（status/need.mjs#needCourses）与自己身上、自己住处的东西；② 本人的感知点、记得的地方与成败；③ 同一套原语，经 startActivity 执行（与玩家同一入口）。
+// 什么时候想：有一条需要走到本人的感知点或下一个登记的档，或手上的事刚做完（成没成都算）。没有时间表，时刻由身体算出，记在 minds.<本人>.wake。
+// 想什么：对每条已经感觉到的需要，从能直接减轻它的事（吃喝、在取用点上就地喝、睡）往回推一步：在取用点上也可以把随身容器装满带走；
+//   都不行就去记得的地方，去取用点之前家里有空容器可以先拿一个（没有也照样去，到了就地喝）。
+//   一步的好处和分钟都按整套算完（拿容器、走路、吃喝、装水），不是只算眼前这一步：只算走路那几分钟，远处就总比眼前划算，人会在两处之间来回跑不停。
+//   分数 = 能减的严重度 × 紧迫度 × 成的可能 ÷ 分钟，取最高的一件做；紧迫度 = 1 ÷ 离身体下一次变重（登记的档、致死点；本条涨满后沿溢出看下级）还有几分钟。没有权重表。
+// 扑空之后，只有身体又变重一档才再去同一处找同一样（没有固定冷却时间）；这条需要缓过来就忘掉那次扑空。有东西只是暂时吃不下，不算扑空。
+// 记得什么（minds.<本人>.known）：地点 → 需要 → {item 那里有什么, won 成, lost 没成, stuck 扑空时的轻重（没有扑空过就没有）}。开局只记得自己的住处（那里放着什么能补哪些需要）和本聚落的取用点；去过之后按结果改。
+//   成的可能 = (成 + 1) ÷ (成 + 没成 + 2)（拉普拉斯法则：没试过是一半）。远处有没有、枯没枯，不读世界真值，到了才知道。
+// 只有开局安置的居民有这份记录；玩家的化身由玩家拿主意，没有记录，不按“是不是玩家”分支。代码不认任何动作、物品、地点、需要或材料代号。
+import { kindOfEntity, matchPaths, readPath, writePath, deleteMatch } from '../../kernel/storage.mjs';
+import { GRAMMAR_TOKENS } from '../../kernel/handles.mjs';
+import { stateMemo } from '../../kernel/memo.mjs';
+import { runTransaction, startActivity } from '../../kernel/transaction.mjs';
+import { KernelError } from '../../kernel/errors.mjs';
+import { dim } from '../../kernel/dimensions.mjs';
+import { fixedDivide8, fixedMultiply8, fixedUnits8 } from '../../kernel/det-math.mjs';
+import { ruleValue } from '../load/registry.mjs';
+import { terminated } from '../body/action-capacity.mjs';
+import { supplyOf } from '../body/edible.mjs';
+import { accountsOf, isSpendable, lotSpot, parseAccount, physicalItemOf, vocabEntry } from '../economy/ledger.mjs';
+import { governorOf } from '../polity/govern.mjs';
+import { placeChainOf, placeOf } from '../place/zone.mjs';
+import { withinReach } from '../place/reach.mjs';
+import { drawHere, drawnAt, drawnRoom, sourceHere, vesselHolds } from '../place/resource-field.mjs';
+import { holdingsOf } from '../social/holdings.mjs';
+import { minutesToReach, needCourses } from '../status/need.mjs';
+import { ingestFor, ingestStockFor, mealAhead, pieceRelief } from '../status/ingest.mjs';
+import { sleepMinutes } from '../status/sleep.mjs';
+import { stomachEasesAt } from '../status/stomach.mjs';
+import { perceivedAt8, stageMarks8 } from '../status/urge.mjs';
+import { walkMinutes } from '../travel/walk.mjs';
+
+/** @typedef {import('../status/ingest.mjs').IngestEngine & import('../status/sleep.mjs').SleepEngine & import('../travel/walk.mjs').WalkEngine} MindEngine */
+/** @typedef {import('../status/need.mjs').NeedCourse} Course */
+/** 记得一处能补某条需要的东西。 @typedef {{item: string, won: number, lost: number, stuck?: number}} Memory */
+/** 记得的地方：地点 → 需要 → Memory。 @typedef {Record<string, Record<string, Memory>>} Known */
+/** 一件可做的事：原语、分钟、（做完后）能减多少严重度、成的可能（分子、分母）、去的地方（为它去的那条需要）。 @typedef {{effects: Array<Record<string, unknown>>, minutes: number, relief: bigint, odds: [number, number], goal: {place: string, need: string} | null}} Option */
+
+// 家户成员边与户主边的种类（rules.gen 的句柄）。
+const HOUSE = Object.freeze({ head: 'householdHeadKind', member: 'householdMemberKind' });
+/** 眼前就做得成。 @type {[number, number]} */
+const SURE = [1, 1];
+const REFUSALS = Object.freeze(['E-ACT-PRECONDITION', 'E-ACT-CAPACITY', 'E-ACT-WRITER-NOT-READY']);
+
+/** 世界或身体不许可的（写者会拒的）即 null，别的错照抛。 @template T @param {() => T} f @returns {T | null} */
+function possible(f) {
+  try { return f(); } catch (e) {
+    if (e instanceof KernelError && REFUSALS.includes(e.code)) return null;
+    throw e;
+  }
+}
+
+/**
+ * 下一次该想的时刻：各条需要照醒着的速度走，最早到下一个要紧点（本人的感知点、登记的档、致死点）的时刻；哪条都不再变重为 null。
+ * @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @param {ReadonlyArray<Course>} courses @returns {number | null}
+ */
+function nextWake(engine, state, id, at, courses) {
+  const times = courses.flatMap((c) => {
+    const felt = perceivedAt8(engine, state, id, c.row);
+    return [...(felt === null ? [] : [felt]), ...stageMarks8(engine, state, c.row)].filter((m) => m > c.s).flatMap((m) => minutesToReach(engine, c.s, m, c.awake) ?? []);
+  });
+  return times.length === 0 ? null : at + Math.min(...times);
+}
+
+/** 溢出链上的下级那条的去向；没有为 undefined。 @param {ReadonlyArray<Course>} courses @param {Course} c */
+const below = (courses, c) => courses.find((x) => x.row.id === c.row.overflowTo);
+
+/**
+ * 离身体下一次变重还有几分钟（至少 1）：本条下一个登记的档或致死点；没有了就先涨满，再看下级（按溢出折算的速度）。
+ * 整条链都没有更重的点（如已到最重一档的困）时，取本条从无到满要的时间，即它自己的时间尺度。
+ * @param {MindEngine} engine @param {object} state @param {ReadonlyArray<Course>} courses @param {Course} c @returns {number}
+ */
+function minutesLeft(engine, state, courses, c) {
+  const next = stageMarks8(engine, state, c.row).find((m) => m > c.s);
+  const direct = next === undefined ? null : minutesToReach(engine, c.s, next, c.awake);
+  if (direct !== null) return direct;
+  const to = below(courses, c);
+  const worse = to === undefined ? undefined : stageMarks8(engine, state, to.row).find((m) => m > to.s);
+  if (to !== undefined && worse !== undefined) {
+    const later = minutesToReach(engine, to.s, worse, fixedDivide8(fixedMultiply8(c.awake, c.r), to.r));
+    if (later !== null) return (minutesToReach(engine, c.s, fixedUnits8(1), c.awake) ?? 0) + later;
+  }
+  return minutesToReach(engine, 0n, fixedUnits8(1), c.awake) ?? 1;
+}
+
+/** 这条需要此刻有多重：本条与下级一共越过了几个登记的档。 @param {MindEngine} engine @param {object} state @param {ReadonlyArray<Course>} courses @param {Course} c @returns {number} */
+function gravity(engine, state, courses, c) {
+  const to = below(courses, c);
+  return stageMarks8(engine, state, c.row).filter((m) => m <= c.s).length + (to === undefined ? 0 : gravity(engine, state, courses, to));
+}
+
+/** 一件取用产物能不能补这条需要。 @param {MindEngine} engine @param {object} state @param {string} id @param {string} product @param {string} need @returns {boolean} */
+function supplies(engine, state, id, product, need) {
+  const item = physicalItemOf(engine, product);
+  if (item === null) return false;
+  return supplyOf(engine, state, id, item, Number(dim(engine, state, kindOfEntity(engine, state, item), item, 'massKg').value)).has(need);
+}
+
+/**
+ * 拿主意时看得到的货：随身的，加上人在自己住处时那里放着的（住处的种类同存放原语 rules.social.stow.homeKinds），
+ * 而且只算本人的和自己家户的：几户合住一处时不动别家的粮（李白 12-01 批）。
+ * 别处放着的东西物理上够得着（place/reach.mjs），但不在本人的打算里：路过打水不会顺手吃掉别人家的粮（任务书第 2 条 ①：只感知自己身上与住处）。
+ * @param {MindEngine} engine @param {object} state @param {string} id @returns {string[]}
+ */
+function atHand(engine, state, id) {
+  const own = accountsOf(engine, state, id).filter((a) => a.balance > 0 && isSpendable(engine, a.purpose)).map((a) => a.account);
+  const here = placeOf(engine, state, id);
+  const { homeKinds } = Object(ruleValue(engine.docData, 'social', 'stow'));
+  const athome = holdingsOf(engine, state, id).some((e) => e.subject === here && homeKinds.includes(e.kind));
+  if (!athome) return own;
+  const kinds = [HOUSE.head, HOUSE.member].map((k) => String(ruleValue(engine.docData, 'gen', k)));
+  const houses = holdingsOf(engine, state, id).filter((e) => kinds.includes(e.kind)).map((e) => e.subject);
+  const ours = houses.flatMap((house) => accountsOf(engine, state, house)).filter((a) => a.balance > 0 && isSpendable(engine, a.purpose) && withinReach(engine, state, id, a.account));
+  return [...own, ...ours.map((a) => a.account)];
+}
+
+/** 还值得去：没扑空过，或扑空后身体又重了。 @param {Memory} seen @param {number} weight */
+const worthTrying = (seen, weight) => seen.stuck === undefined || weight > seen.stuck;
+
+/**
+ * 记得的地方里去哪儿能补这条需要，按整套算：走路、到了吃喝（身体此刻收得了的几件），那里是取用点的另加装满 carry 件随身带走。
+ * 扑空过、身体又没更重的不去；这会儿一件也收不了的也不去（去了也只能干等）。extra 是去之前要先做的那一步（拿容器）的分钟。
+ * @param {MindEngine} engine @param {object} state @param {string} id @param {Known} known @param {Course} c @param {number} weight @param {number} extra
+ * @param {(d: ReturnType<typeof drawnAt>[number]) => number} carry @returns {Option[]}
+ */
+function goThere(engine, state, id, known, c, weight, extra, carry) {
+  return Object.keys(known).sort().flatMap((place) => {
+    const seen = known[place][c.row.id];
+    if (seen === undefined || !worthTrying(seen, weight)) return [];
+    const meal = mealAhead(engine, state, id, seen.item, c);
+    const walk = meal === null ? null : possible(() => walkMinutes(engine, state, id, place));
+    if (meal === null || walk === null) return [];
+    const spare = Math.max(0, ...drawnAt(engine, state, place).filter((d) => physicalItemOf(engine, d.product) === seen.item).map(carry));
+    return [{
+      effects: [{ op: 'walk', actor: id, place }], minutes: extra + walk + meal.minutes + (spare > 0 ? 1 : 0),
+      relief: meal.relief + pieceRelief(engine, state, id, seen.item, c) * BigInt(spare), odds: /** @type {[number, number]} */ ([seen.won + 1, seen.won + seen.lost + 2]), goal: { place, need: c.row.id },
+    }];
+  });
+}
+
+/**
+ * 为一条感觉到的需要，此刻能走的第一步（见文件头倒推次序）。
+ * @param {MindEngine} engine @param {object} state @param {string} id @param {Known} known @param {Course} c @param {string[]} hand @param {readonly string[]} chain @param {number} weight @returns {Option[]}
+ */
+function stepsFor(engine, state, id, known, c, hand, chain, weight) {
+  /** @type {Option[]} */
+  const direct = hand.flatMap((account) => {
+    const plan = ingestFor(engine, state, id, account, c);
+    return plan === null ? [] : [{ effects: [plan.effect], minutes: plan.minutes, relief: plan.relief, odds: SURE, goal: null }];
+  });
+  if (c.asleep < 0n) {
+    const minutes = possible(() => sleepMinutes(engine, state, id));
+    if (minutes !== null) direct.push({ effects: [{ op: 'sleep', actor: id }], minutes, relief: c.s, odds: SURE, goal: null });
+  }
+  for (const place of chain) {
+    for (const d of drawnAt(engine, state, place).filter((x) => supplies(engine, state, id, x.product, c.row.id))) {
+      const sip = ingestStockFor(engine, state, id, place, d, c);
+      if (sip !== null) direct.push({ effects: [sip.effect], minutes: sip.minutes, relief: sip.relief, odds: SURE, goal: null });
+      const fill = drawHere(engine, state, id, place, d);
+      const item = physicalItemOf(engine, d.product);
+      if (fill !== null && item !== null) direct.push({ effects: [fill.effect], minutes: fill.minutes, relief: pieceRelief(engine, state, id, item, c) * BigInt(fill.qty), odds: SURE, goal: null });
+    }
+  }
+  if (direct.length > 0) return direct;
+  const go = goThere(engine, state, id, known, c, weight, 0, (d) => drawnRoom(engine, state, id, d));
+  // 先拿一件自家放着的空容器再去：同一套算法，多一步的分钟，多装一件容器的量；拿了之后去哪儿到时再定。
+  const { minutes } = Object(ruleValue(engine.docData, 'social', 'stow'));
+  const withVessel = hand.filter((account) => lotSpot(engine, state, account) !== null).flatMap((account) => goThere(engine, state, id, known, c, weight, Number(minutes), (d) => {
+    const holds = vesselHolds(engine, state, account, d);
+    return holds === 0 ? 0 : holds + drawnRoom(engine, state, id, d);
+  }).map((o) => ({ ...o, effects: [{ op: 'stow', actor: id, account, qty: 1, direction: pickDirection(engine) }, { op: 'time', minutes: Number(minutes) }], goal: null })));
+  return [...go, ...withVessel];
+}
+
+/** 拿起的方向条目代号（stow_direction 里 handler 为 pick 的那条）。 @param {MindEngine} engine @returns {string} */
+function pickDirection(engine) {
+  const entries = Object(Object(Object(Object(engine.vocab).families).stow_direction).entries);
+  return String(Object.keys(entries).sort().find((k) => Object(vocabEntry(engine, 'stow_direction', k)).handler === 'pick'));
+}
+
+/** 分数高的在前：a、b 的 relief × odds ÷ (minutes × left) 交叉相乘比，全程整数。 @param {{o: Option, left: number}} a @param {{o: Option, left: number}} b */
+function better(a, b) {
+  const x = a.o.relief * BigInt(a.o.odds[0]) * BigInt(b.o.odds[1] * b.o.minutes) * BigInt(b.left);
+  const y = b.o.relief * BigInt(b.o.odds[0]) * BigInt(a.o.odds[1] * a.o.minutes) * BigInt(a.left);
+  return x > y ? -1 : x < y ? 1 : 0;
+}
+
+/**
+ * 到了这一刻，本人先核对上次为之去的地方成没成（记进 known），再选一件事做；没有可做的就等到下一个要紧点。返回零耗时落账的事件（通常为空）。
+ * @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @returns {ReadonlyArray<Readonly<{verb: string, payload: object, targets: readonly string[]}>>}
+ */
+export function decide(engine, state, id, at) {
+  const { P } = engine;
+  if (terminated(engine, state, id).ok || readPath(state, P.activities_due(id)) !== undefined) return [];
+  const courses = needCourses(engine, state, id, at);
+  /** @type {Known} */
+  const known = structuredClone(readPath(state, P.minds_known(id)) ?? {});
+  const goal = readPath(state, P.minds_goal(id));
+  const pos = dim(engine, state, kindOfEntity(engine, state, id), id, 'pos').value;
+  const chain = placeChainOf(engine, state, pos);
+  const hand = atHand(engine, state, id);
+  const felt = courses.filter((c) => c.s > 0n && c.s >= (perceivedAt8(engine, state, id, c.row) ?? 0n));
+  // 缓过来的需要：忘掉那次扑空，下次可以再去。
+  for (const needs of Object.values(known)) for (const [need, seen] of Object.entries(needs)) if (!felt.some((c) => c.row.id === need)) delete seen.stuck;
+  // 为某条需要来到某地：那里有能补它的东西算成（这会儿吃不吃得下另说），没有算扑空。走开了（没到）不算。先记下再排选项，免得刚扑空又去。
+  const here = goal !== undefined && placeOf(engine, state, id) === goal.place;
+  const sought = here ? felt.find((c) => c.row.id === goal.need) : undefined;
+  if (sought !== undefined) {
+    const seen = known[goal.place][goal.need];
+    if (!anyHere(engine, state, id, goal.need, hand, chain)) {
+      seen.lost += 1;
+      seen.stuck = gravity(engine, state, courses, sought);
+    } else {
+      seen.won += 1;
+      delete seen.stuck;
+    }
+  }
+  const ranked = felt.flatMap((c) => {
+    const left = minutesLeft(engine, state, courses, c);
+    return stepsFor(engine, state, id, known, c, hand, chain, gravity(engine, state, courses, c)).map((o) => ({ need: c.row.id, o, left }));
+  });
+  ranked.sort((a, b) => better(a, b));
+  for (const { o } of ranked) {
+    const started = startActivity(engine, state, { actor: id, effects: o.effects }, id);
+    if (!started.ok) {
+      if (terminated(engine, state, id).ok) return started.events;
+      continue;
+    }
+    remember(engine, state, id, { known, goal: o.goal, wake: null });
+    return started.events;
+  }
+  // 眼前有、只是这会儿吃不下：等到身体收得了一件，或胃里腾出地方再想。
+  const waits = felt.flatMap((c) => usableAt(engine, state, id, at, c, [
+    ...suppliesHere(engine, state, id, c.row.id, hand, chain),
+    ...Object.values(known).flatMap((needs) => (needs[c.row.id] !== undefined && worthTrying(needs[c.row.id], gravity(engine, state, courses, c)) ? [needs[c.row.id].item] : [])),
+  ]));
+  const marks = nextWake(engine, state, id, at, courses);
+  const times = marks === null ? waits : [...waits, marks];
+  remember(engine, state, id, { known, goal: null, wake: times.length === 0 ? null : Math.min(...times) });
+  return [];
+}
+
+/** 眼前（随身、自己住处、所在取用点）能补这条需要的物品。 @param {MindEngine} engine @param {object} state @param {string} id @param {string} need @param {string[]} hand @param {readonly string[]} chain @returns {string[]} */
+function suppliesHere(engine, state, id, need, hand, chain) {
+  const held = hand.map((account) => parseAccount(engine, account).resource);
+  const drawn = chain.flatMap((place) => drawnAt(engine, state, place).filter((d) => (possible(() => sourceHere(engine, state, id, place, d.stock))?.available ?? 0) > 0).map((d) => d.product));
+  return [...new Set([...held, ...drawn])].filter((resource) => supplies(engine, state, id, resource, need)).map((resource) => String(physicalItemOf(engine, resource)));
+}
+
+/** 眼前有没有能补这条需要的东西（吃不吃得下另说）。 @param {MindEngine} engine @param {object} state @param {string} id @param {string} need @param {string[]} hand @param {readonly string[]} chain @returns {boolean} */
+const anyHere = (engine, state, id, need, hand, chain) => suppliesHere(engine, state, id, need, hand, chain).length > 0;
+
+/**
+ * 眼前有或记得哪儿有、这会儿吃不下的，什么时候再想：身体还收不了一件的，等到收得了；收得了而没吃成的（胃满），等胃里腾出地方。
+ * @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @param {Course} c @param {string[]} items @returns {number[]}
+ */
+function usableAt(engine, state, id, at, c, items) {
+  return items.flatMap((item) => {
+    const piece = pieceRelief(engine, state, id, item, c);
+    if (c.takes < piece) {
+      const minutes = minutesToReach(engine, c.takes, piece, c.awake);
+      return minutes === null ? [] : [at + minutes];
+    }
+    return stomachEasesAt(engine, state, id, at) ?? [];
+  });
+}
+
+/** 写本人的记录；空的项删去。 @param {MindEngine} engine @param {object} state @param {string} id @param {{known: Known, goal: Option['goal'], wake: number | null}} m */
+function remember(engine, state, id, m) {
+  const r = runTransaction(engine, state, (tx) => {
+    if (!terminated(engine, state, id).ok) writeMind(engine, state, id, m, tx);
+  });
+  if (!r.ok) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `mind of ${id} cannot be written: ${String(r.code)}`);
+}
+
+/** @param {MindEngine} engine @param {object} state @param {string} id @param {{known: Known, goal: Option['goal'], wake: number | null}} m @param {unknown} tx */
+function writeMind(engine, state, id, { known, goal, wake }, tx) {
+  const { P } = engine;
+  const put = (/** @type {import('../../kernel/types.d.ts').StatePath<string>} */ path, /** @type {unknown} */ v) => {
+    if (v === null) deleteMatch(engine, state, path.pattern, path.segs, tx);
+    else writePath(state, path, v, tx);
+  };
+  put(P.minds_known(id), known);
+  put(P.minds_goal(id), goal);
+  put(P.minds_wake(id), wake);
+}
+
+/**
+ * 给安置好的居民建这份记录（gen/residents.mjs 在口粮器具入账之后调）：住处放着的东西能补哪些需要、本聚落的取用点取出的东西能补哪些需要，都还没试过。
+ * 【客观初始锚点】常住的人本来就知道自己家和村里的水源；拆除条件：建成探索与传闻，开局记忆改由真实经历得来。
+ * @param {MindEngine} engine @param {object} state @param {string} id @param {string} home @param {number} at @param {unknown} tx
+ */
+export function openMind(engine, state, id, home, at, tx) {
+  const needs = engine.needs.rows.map((r) => r.id);
+  /** @type {Known} */
+  const known = {};
+  const learn = (/** @type {string} */ place, /** @type {readonly string[]} */ resources) => {
+    for (const need of needs) {
+      const hit = resources.find((resource) => supplies(engine, state, id, resource, need));
+      if (hit !== undefined) known[place] = { ...known[place], [need]: { item: String(physicalItemOf(engine, hit)), won: 0, lost: 0 } };
+    }
+  };
+  const hand = atHand(engine, state, id).map((a) => parseAccount(engine, a).resource);
+  learn(home, hand);
+  const town = governorOf(engine, state, home);
+  for (const place of town === null ? [] : engine.bake.placeTree.byLevel) {
+    const drawn = drawnAt(engine, state, place);
+    if (drawn.length > 0 && governorOf(engine, state, place)?.org === town?.org) learn(place, drawn.map((d) => d.product));
+  }
+  writeMind(engine, state, id, { known, goal: null, wake: nextWake(engine, state, id, at, needCourses(engine, state, id, at)) }, tx);
+}
+
+/** 各人的决策时刻，升序。由状态推出，可随时重建。 @param {MindEngine} engine @param {object} state @returns {ReadonlyArray<Readonly<{id: string, wake: number}>>} */
+function wakes(engine, state) {
+  const path = engine.P.minds_wake(GRAMMAR_TOKENS.wildcard);
+  return stateMemo(state, engine, [WAKES_MEMO], () => Object.freeze(matchPaths(engine, state, path.pattern, {}).map(({ keys, value }) => Object.freeze({ id: keys[0], wake: Number(value) })).sort((a, b) => a.wake - b.wake)), [[path.segs[0]]]);
+}
+const WAKES_MEMO = 'rules/act/mind.mjs#wakes';
+
+/** 最近一次决策时刻；没有为 null。 @param {MindEngine} engine @param {object} state @returns {number | null} */
+export function nextDecisionAt(engine, state) {
+  return wakes(engine, state)[0]?.wake ?? null;
+}
+
+/**
+ * 此刻该拿主意的人：到了决策时刻的，和活动刚结束、有这份记录的。正忙着的不打断（那件事做完会再想），它的时刻已过，去掉。
+ * @param {MindEngine} engine @param {object} state @param {number} at @param {ReadonlyArray<string>} ended @returns {string[]}
+ */
+export function decidersAt(engine, state, at, ended) {
+  const { P } = engine;
+  const up = wakes(engine, state).filter((w) => w.wake <= at).map((w) => w.id);
+  const busy = up.filter((id) => readPath(state, P.activities_due(id)) !== undefined);
+  if (busy.length > 0) {
+    const r = runTransaction(engine, state, (tx) => {
+      for (const id of busy) deleteMatch(engine, state, P.minds_wake(id).pattern, P.minds_wake(id).segs, tx);
+    });
+    if (!r.ok) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `busy wakes cannot be cleared: ${String(r.code)}`);
+  }
+  const done = ended.filter((id) => readPath(state, P.minds_known(id)) !== undefined);
+  return [...new Set([...up.filter((id) => !busy.includes(id)), ...done])].sort();
+}

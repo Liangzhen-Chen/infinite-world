@@ -1,5 +1,17 @@
 {
  "stateKeys": {
+  "minds": {
+   "writers": {
+    "*.goal": {"create": ["rules/act/mind.mjs"], "rewrite": "rules/act/mind.mjs", "rewriteRows": "all", "viaRelocate": false},
+    "*.known": {"create": ["rules/act/mind.mjs"], "rewrite": "rules/act/mind.mjs", "rewriteRows": "all", "viaRelocate": false},
+    "*.wake": {"create": ["rules/act/mind.mjs"], "rewrite": "rules/act/mind.mjs", "rewriteRows": "all", "viaRelocate": false}
+   },
+   "subjectRecords": {
+    "minds.*.goal": {"recordClass": "rcls_activity", "subjectSegments": [1]},
+    "minds.*.known": {"recordClass": "rcls_activity", "subjectSegments": [1]},
+    "minds.*.wake": {"recordClass": "rcls_activity", "subjectSegments": [1]}
+   }
+  },
   "activities": {
    "writers": {
     "*.due": {"create": ["kernel/transaction.mjs"], "rewrite": "kernel/transaction.mjs", "rewriteRows": "all", "viaRelocate": false},
@@ -14,11 +26,17 @@
   }
  },
  "pathTypes": {
+  "minds.*.goal": "opaque:上次为哪条需要去哪个地方 {place, need}（rules/act/mind.mjs）",
+  "minds.*.known": "opaque:记得的地方：地点 → 需要 → {item, won, lost, stuck}（rules/act/mind.mjs）",
+  "minds.*.wake": "integer:minute",
   "activities.*.due": "integer:minute",
   "activities.*.effects": "opaque:效果原语清单（卷九 §5 原语目录，到期时重新校验）",
   "activities.*.start": "integer:minute"
  },
  "keyKinds": {
+  "minds.*.goal": [["person"]],
+  "minds.*.known": [["person"]],
+  "minds.*.wake": [["person"]],
   "activities.*.due": [["person"]],
   "activities.*.effects": [["person"]],
   "activities.*.start": [["person"]]

@@ -1,6 +1,6 @@
 // 聚落内往返（ALIVE-1 PR-A 接口稿 §4；李白裁定 F5、P11：往返合计后向上取整到整分钟）。
 // localTrip(engine, state, {subject, place, returnExtraKg}) → 往返分钟数：subject 从当前位置走到 place 的真实位置再走回来，去程按空手现有负重、回程再加 returnExtraKg。
-// 同一聚落的判定只用 governorOf 与 settlementOrgsOf（rules/polity/govern.mjs）：两端有主、同一组织、且该组织是聚落组织；否则 E-ACT-PRECONDITION（不瞬移、不改 pos、不记行程）。
+// 同一聚落的判定只用 governorOf 与 isSettlementOrg（rules/polity/govern.mjs）：两端有主、同一组织、且该组织是聚落组织；否则 E-ACT-PRECONDITION（不瞬移、不改 pos、不记行程）。
 // 位置：起点是 subject 的 pos；终点是 place 的真实位置——有建筑足迹的取足迹里离起点最近的一格，没有建筑足迹的取公共落位读法 landCell（种子键 travel/position.mjs#landSeedKey 只含世界种子与地点，不含人和时刻，同一取用点的代表格固定）。
 // subject 已在 place 里面（zoneAt 的包含链含 place）时距离按 0：泡外位置 coarse 为真，格内确切落点尚未结算（卷五 §4.1.1），所在地点以 zoneAt 为准，同地点内不再分远近。
 // 速度：moveSpeedOf（rules/body/load.mjs，M-4），步态取 rules.travel.localTripGait；任一读数未知、或走不动（速度为 0）即拒绝，不拿缺省值顶替。
@@ -11,7 +11,7 @@ import { kindOfEntity } from '../../kernel/storage.mjs';
 import { fixedUnits, fixedScale, fixedSqrtInt } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { moveSpeedOf } from '../body/load.mjs';
-import { governorOf, settlementOrgsOf } from '../polity/govern.mjs';
+import { governorOf, isSettlementOrg } from '../polity/govern.mjs';
 import { zoneAt, placeChainOf, landCell } from '../place/zone.mjs';
 import { landSeedKey } from './position.mjs';
 
@@ -61,7 +61,7 @@ function cellsWithinSettlement(engine, state, subject, place) {
   const home = governorOf(engine, state, here);
   const there = governorOf(engine, state, place);
   if (home === null || there === null) throw refuse(`${subject} at ${here} and ${place}: no governing settlement on one side, the road between is not charted`);
-  if (home.org !== there.org || !settlementOrgsOf(engine, state).includes(home.org)) throw refuse(`${subject} at ${here} and ${place}: not in the same settlement, too far to fetch and return`);
+  if (home.org !== there.org || !isSettlementOrg(engine, state, home.org)) throw refuse(`${subject} at ${here} and ${place}: not in the same settlement, too far to fetch and return`);
   if (placeChainOf(engine, state, pos).includes(place)) return null;
   return squaredCellsTo(engine, state, subject, place, pos);
 }

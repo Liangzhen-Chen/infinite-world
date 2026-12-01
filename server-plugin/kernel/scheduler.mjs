@@ -62,22 +62,32 @@ const ACTIVITIES = 'activities_due';
 const ACTIVITY_MEMO = 'kernel/scheduler.mjs#activitiesByDue';
 
 /**
- * 进行中活动按到期时刻升序，同刻按 engine.tieOrder（五段抽取键，不按 id，免得 id 小的总占先）。由状态推出，可随时重建，不进存档。
+ * 进行中活动按到期时刻升序。由状态推出，可随时重建，不进存档；同刻的先后另由 inTieOrder 排。
  * @param {Parameters<typeof matchPaths>[0]} engine @param {Parameters<typeof matchPaths>[1]} state @returns {ReadonlyArray<Readonly<{actor: string, due: number}>>}
  */
 function activitiesByDue(engine, state) {
   if (!Object.hasOwn(engine.P, ACTIVITIES)) return [];
   const path = engine.P.activities_due(GRAMMAR_TOKENS.wildcard);
   return stateMemo(state, engine, [ACTIVITY_MEMO], () => {
-    const rows = matchPaths(engine, state, path.pattern, {}).map(({ keys, value }) => ({ actor: keys[0], due: Number(value), tie: engine.tieOrder(state, keys[0], Number(value)) }));
-    return Object.freeze(rows.sort((a, b) => a.due - b.due || (a.tie < b.tie ? -1 : a.tie > b.tie ? 1 : 0)));
+    const rows = matchPaths(engine, state, path.pattern, {}).map(({ keys, value }) => ({ actor: keys[0], due: Number(value) }));
+    return Object.freeze(rows.sort((a, b) => a.due - b.due));
   }, [[path.segs[0]]]);
+}
+
+/**
+ * 同一分钟里几个行动者谁先：按 engine.tieOrder（五段抽取键）升序，不按 id，免得 id 小的总占先。
+ * @param {Parameters<typeof matchPaths>[0]} engine @param {Parameters<typeof matchPaths>[1]} state @param {ReadonlyArray<string>} actors @param {number} at @returns {string[]}
+ */
+function inTieOrder(engine, state, actors, at) {
+  if (actors.length < 2) return [...actors];
+  const tie = new Map(actors.map((a) => [a, String(engine.tieOrder(state, a, at))]));
+  return [...actors].sort((a, b) => (String(tie.get(a)) < String(tie.get(b)) ? -1 : 1));
 }
 
 /**
  * 纯推进 minutes 分钟，不记输入（提交后推进调它；外来推进请求走 advanceRequest）：每步取 min(heartbeatStepMinutes, 余下分钟, 各节拍钩子到下一个节拍的分钟数)（卷二十 :505 规则 2 的钩子节拍一半；到期堆一半归 S2-D）。
  * 每步一个事务：先调逐步钩子 engine.advanceHooks，写时钟，新时钟恰是某节拍钩子的边界即按 engine.cadenceHooks 的次序（装配层已排好）在同一事务里调它 fn(engine, state, tx, 边界分钟)。
- * 步长另以最近一件活动的到期时刻为限；时钟与节拍提交后，恰在此刻到期的活动逐件各用一个事务落账（settleActivity），一件落不成不牵连别的；
+ * 步长另以最近一件活动的到期时刻和最近一次决策时刻（engine.agenda.nextAt）为限；时钟与节拍提交后，恰在此刻到期的活动逐件各用一个事务落账（settleActivity），一件落不成不牵连别的；
  * watch 是调用方关心的行动者，它那件活动的落账结果放在返回值 settled 里。
  * 该步钩子经 txEmit 发出的事件随该步提交按序记进日志簿，与 transaction.mjs#processProposal 同一落簿写法（卷二 :557；FIX-0B），
  * 编号取当前请求的编号（日志最后一条的 seq）；复演时同一管线重发同样的条目。某步被拒则该步整步作废（事件随之丢弃），时钟停在上一步，返回 {ok:false, code, advancedMinutes}。
@@ -95,7 +105,8 @@ export function advance(engine, state, book, minutes, watch) {
   while (done < minutes) {
     const now = readPath(state, P.clock_minute());
     const next = activitiesByDue(engine, state)[0];
-    const span = next === undefined ? minutes - done : Math.min(minutes - done, next.due - now);
+    const wake = engine.agenda === undefined ? null : engine.agenda.nextAt(state);
+    const span = Math.min(minutes - done, next === undefined ? Infinity : next.due - now, wake === null ? Infinity : Math.max(1, wake - now));
     const step = beats.reduce((m, h) => Math.min(m, toNextBeat(h, now)), Math.min(stepMax, span));
     const at = now + step;
     const r = runTransaction(engine, state, (tx) => {
@@ -107,13 +118,20 @@ export function advance(engine, state, book, minutes, watch) {
     const seq = nextRequestSeq(book) - 1;
     for (const ev of r.events || []) appendEntry(book, { seq, kind: 'event', ok: true, verb: ev.verb, payload: ev.payload, targets: ev.targets });
     done += step;
-    for (const { actor } of activitiesByDue(engine, state).filter((x) => x.due === at)) {
+    const ended = inTieOrder(engine, state, activitiesByDue(engine, state).filter((x) => x.due === at).map((x) => x.actor), at);
+    for (const actor of ended) {
       // 前面的落账可能让后面的人没了（活动记录随终止删去），落账前再看一眼。
       if (readPath(state, P.activities_due(actor)) === undefined) continue;
       const out = settleActivity(engine, state, actor);
       for (const ev of out.events) appendEntry(book, { seq, kind: 'event', ok: true, verb: ev.verb, payload: ev.payload, targets: ev.targets });
       if (!out.ok) appendEntry(book, { seq, kind: 'event', ok: false, code: out.code, actor });
       if (actor === watch) settled = out;
+    }
+    // 落账都做完，再让此刻该拿主意的行动者（到了决策时刻的、活动刚结束的）逐个决定：看到的都是同一刻落完账的世界。
+    if (engine.agenda !== undefined) {
+      for (const actor of inTieOrder(engine, state, engine.agenda.dueAt(state, at, ended), at)) {
+        for (const ev of engine.agenda.decide(state, actor, at)) appendEntry(book, { seq, kind: 'event', ok: true, verb: ev.verb, payload: ev.payload, targets: ev.targets });
+      }
     }
   }
   return { ok: true, advancedMinutes: done, settled };

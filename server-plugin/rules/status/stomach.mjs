@@ -55,6 +55,16 @@ export function stomachRoom8(engine, state, id, at) {
 }
 
 /**
+ * 胃里下一次明显腾出地方的时刻：还没排空的各笔走到各自排空曲线下一个点的最早时刻；胃是空的为 null。
+ * @param {StomachEngine} engine @param {unknown} state @param {string} id @param {number} at @returns {number | null}
+ */
+export function stomachEasesAt(engine, state, id, at) {
+  const { emptying } = stomachRule(engine);
+  const times = mealsOf(engine, state, id, at).flatMap((m) => emptying[m.matter].map(([minutes]) => m.at + minutes).filter((t) => t > at));
+  return times.length === 0 ? null : Math.min(...times);
+}
+
+/**
  * 吃下去：按物态各记一笔（体积为 0 的不记），已排空的旧笔顺手删去。物态没有排空曲线即 E-DIM-UNKNOWN-READ。
  * @param {StomachEngine} engine @param {unknown} state @param {string} id @param {ReadonlyMap<string, bigint>} volumes @param {unknown} tx @param {number} at
  */

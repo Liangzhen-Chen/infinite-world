@@ -42,6 +42,22 @@
   "shapeFrom": null, "sourceStrength": {},
   "basis": "睡觉：经效果族 eff_sleep 展开成通用原语 sleep（ALIVE-1，李白 12-01 批 Q2、L3e）。没有时长槽：睡到还清睡眠债，或渴饿恶化到下一个登记的档就醒，由写者解出；没有睡眠债即拒（E-ACT-PRECONDITION）。可用条件只问行动者在不在世界里，玩家与居民一样；排在等待之后"
  },
+ "act_ingest_stock": {
+  "class": "acls_consume",
+  "slots": {
+   "point": {"kind": "code", "multi": false, "tableRow": "place", "filter": ["tf_stock_access"], "required": true},
+   "stock": {"kind": "code", "multi": false, "tableRow": "material", "filter": ["tf_takeable_stock"], "required": true},
+   "qty": {"kind": "number", "multi": false, "min": 1, "max": 9007199254740991, "unit": "count", "required": true}
+  },
+  "capability": null, "requirement": null,
+  "whenRX": "actor.present",
+  "consent": [], "answer": null, "intimate": false, "baseMinutes": 0, "workFromEdge": null, "stages": [], "resumable": false, "check": null,
+  "effects": {"critical_failure": null, "failure": null, "partial": null, "success": [{"family": "eff_ingest_stock", "params": {}}], "critical_success": null},
+  "backlash": [], "costRows": [], "skillGain": null, "decision": null,
+  "menu": {"group": "menu_consume", "order": 1},
+  "shapeFrom": null, "sourceStrength": {},
+  "basis": "就地饮用：人在取用点上，不用容器直接喝（井边提水绳算井设施自带，见 harvest-methods；河边直接喝。李白 12-01 批 C1 甲案，称在亮圳 11-30 11:05 授权内）。经效果族 eff_ingest_stock 展开成通用原语 ingest.stock，不为井、河或水写专属分支。取用点与存量候选同 act_take_stock；人不在那里由写者拒。件数上限是账本安全整数界（技术上限），真正的限制是水源余量与胃容量"
+ },
  "act_walk": {
   "class": "acls_work",
   "slots": {

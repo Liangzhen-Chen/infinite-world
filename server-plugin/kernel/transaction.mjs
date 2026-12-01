@@ -371,7 +371,8 @@ export function startActivity(engine, state, proposal, actor, seq = NO_SEQ) {
   let plan;
   try {
     plan = resolve(engine, state, proposal, seq);
-    if (plan.advanceMinutes > 0) plan = resolve(engine, state, proposal, NO_SEQ);
+    // 有请求编号的活动再按没有编号核一遍（活动里不许用编号定 id）；本来就没有编号的，两遍结果一样，不重复。
+    if (plan.advanceMinutes > 0 && !Number.isNaN(seq)) plan = resolve(engine, state, proposal, NO_SEQ);
   } catch (e) {
     return refused(reportError(e));
   }
@@ -383,12 +384,16 @@ export function startActivity(engine, state, proposal, actor, seq = NO_SEQ) {
   const r = runTransaction(engine, state, (tx) => {
     if (minutes === 0) { for (const w of writes) w(tx); return; }
     for (const b of begins) b(tx);
+    // 开始时的写入里行动者没了（如入睡前结算到致死线）：那是真发生的，照样提交，活动不再开始。
+    if (readPath(state, P.terminated(actor)) !== undefined) return;
     const start = readPath(state, P.clock_minute());
     writePath(state, P.activities_effects(actor), structuredClone(proposal.effects), tx);
     writePath(state, P.activities_start(actor), start, tx);
     writePath(state, P.activities_due(actor), start + minutes, tx);
   });
-  return r.ok ? { ok: true, minutes, events: r.events || [] } : refused(r.code);
+  if (!r.ok) return refused(r.code);
+  if (minutes > 0 && readPath(state, P.activities_due(actor)) === undefined) return { ...refused('E-ACT-CAPACITY'), events: r.events || [] };
+  return { ok: true, minutes, events: r.events || [] };
 }
 
 /**
@@ -461,6 +466,7 @@ function processActed(engine, state, book, proposal, actor, seq) {
   const s = startActivity(engine, state, proposal, actor, seq);
   if (!s.ok) {
     appendEntry(book, { seq, kind: 'event', ok: false, code: s.code });
+    for (const ev of s.events) appendEntry(book, { seq, kind: 'event', ok: true, verb: ev.verb, payload: ev.payload, targets: ev.targets });
     return { ok: false, code: s.code, seq, advancedMinutes: 0 };
   }
   appendEntry(book, { seq, kind: 'event', ok: true, advanceMinutes: s.minutes });

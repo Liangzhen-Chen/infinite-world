@@ -37,6 +37,7 @@ import { controlledByPlayer } from '../social/control.mjs';
 import { loadActions, menuOf } from '../act/catalog.mjs';
 import { resolveIntent } from '../act/resolve.mjs';
 import { activityTie } from '../act/activity-order.mjs';
+import { decide, decidersAt, nextDecisionAt } from '../act/mind.mjs';
 import { compileWeather } from '../time_env/env.mjs';
 import { compileNeeds, NEED_SUBJECTS_DECL } from '../status/need.mjs';
 import { compileIntake } from '../body/edible.mjs';
@@ -306,6 +307,12 @@ export function mountKernel(raw, caps, resume) {
     tieOrder: (/** @type {object} */ st, /** @type {string} */ subject, /** @type {number} */ minute) => activityTie(engine, st, subject, minute),
     // 意图收窄由本层注入（transaction 不 import 规则层；同 advance 注入），开局与复演同一函数（S1-3a）。
     resolveIntent: (/** @type {object} */ st, /** @type {unknown} */ intent) => resolveIntent(engine, st, intent),
+    // 居民自己拿主意（内核只管何时叫谁，不 import 规则层）：何时、谁、做什么都由 rules/act/mind.mjs 定。
+    agenda: Object.freeze({
+      nextAt: (/** @type {object} */ st) => nextDecisionAt(engine, st),
+      dueAt: (/** @type {object} */ st, /** @type {number} */ at, /** @type {ReadonlyArray<string>} */ ended) => decidersAt(engine, st, at, ended),
+      decide: (/** @type {object} */ st, /** @type {string} */ id, /** @type {number} */ at) => decide(engine, st, id, at),
+    }),
     docData, digestExclude: Object.freeze([...digestExclude]),
   });
   // 装配期核身体图与物种的身体配对（卷四 :202、:197、:144；S1-2b），不合即抛，开局与读档同核。

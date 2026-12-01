@@ -380,7 +380,9 @@ export const NEED_TICK_HOOK = registerCadenceHook('rules/status/need.mjs#needTic
 /**
  * 一条需要此刻的去向（只读，不写状态）：s 是推算到 at 的严重度，awake、asleep 是醒着、睡着时每天的变化（10⁸ 标度）。
  * 唤醒点与睡多久都由它解出，不另存。下级条目（储备）只在上级涨满后才涨，它的速率按上级溢出的量折算。
- * @typedef {Readonly<{row: NeedRow, s: bigint, awake: bigint, asleep: bigint}>} NeedCourse
+ * r 是储备（补 1 单位供给减多少严重度 = 1 ÷ r）；
+ * takes 是还吸收得了多少（按本条严重度计）：本条的亏空，加上补满后经转存（R21-4.4）还能补进下级的部分；再多吃进去的没处存，就白费了。
+ * @typedef {Readonly<{row: NeedRow, s: bigint, r: bigint, takes: bigint, awake: bigint, asleep: bigint}>} NeedCourse
  */
 
 /**
@@ -399,13 +401,18 @@ export function needCourses(engine, state, id, at) {
   const out = new Map();
   const put = (/** @type {NeedRow} */ row, /** @type {{d: bigint, r: bigint}} */ am, /** @type {bigint} */ raw, /** @type {bigint} */ awakeRate, /** @type {bigint} */ asleepRate) => {
     const s = raw < ZERO8 ? ZERO8 : raw > ONE8() ? ONE8() : raw;
-    out.set(row.id, Object.freeze({ row, s, awake: awakeRate, asleep: asleepRate }));
     const to = row.overflowTo === null ? undefined : engine.needs.rows.find((x) => x.id === row.overflowTo);
     const next = to === undefined ? null : amountsOf(engine, state, id, to, rates);
-    if (to === undefined || next === null) return;
+    if (to === undefined || next === null) {
+      out.set(row.id, Object.freeze({ row, s, r: am.r, takes: s, awake: awakeRate, asleep: asleepRate }));
+      return;
+    }
     const fold = (/** @type {bigint} */ x) => fixedDivide8(fixedMultiply8(x, am.r), next.r);
     const full = raw >= ONE8();
     put(to, next, stored(to) + (full ? fold(raw - ONE8()) : ZERO8), full ? fold(awakeRate) : ZERO8, full ? fold(asleepRate) : ZERO8);
+    // 转存：本条多出的 q 按 storeEfficiency 折进下级，所以下级能收的 x 要本条多出 x × r下 ÷ r本 ÷ 效率。
+    const below = row.store8 > ZERO8 ? fixedDivide8(fixedDivide8(fixedMultiply8(Object(out.get(to.id)).takes, next.r), am.r), row.store8) : ZERO8;
+    out.set(row.id, Object.freeze({ row, s, r: am.r, takes: s + below, awake: awakeRate, asleep: asleepRate }));
   };
   for (const row of engine.needs.rows) {
     const am = row.primary ? amountsOf(engine, state, id, row, rates) : null;
