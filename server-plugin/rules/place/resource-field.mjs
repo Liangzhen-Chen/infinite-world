@@ -15,7 +15,7 @@ import { headerOf } from '../body/body-plan.mjs';
 import { awake, can } from '../body/action-capacity.mjs';
 import { outfitRule } from '../social/outfit.mjs';
 import { localTrip } from '../travel/trip.mjs';
-import { LEDGER, FAM, openAccount, post, resourceRow, accountsOf, postStockTake, stockTakeAvailable, stockTakePiece, stockTakeRule, takePairOfMaterial, takePairs, vocabEntry } from '../economy/ledger.mjs';
+import { LEDGER, FAM, openAccount, post, resourceRow, accountsOf, lotSpot, postStockTake, stockTakeAvailable, stockTakePiece, stockTakeRule, takePairOfMaterial, takePairs, vocabEntry } from '../economy/ledger.mjs';
 import { zoneAt } from './zone.mjs';
 
 /** 本文件读的 engine 字段：账本要的（LedgerEngine）、位置与往返要的（TripEngine）加烘焙层地点树。 @typedef {import('../economy/ledger.mjs').LedgerEngine & import('../travel/trip.mjs').TripEngine & {bake: {placeTree: {kind: string, byLevel: readonly string[], parentOf: ReadonlyMap<string, string | null>}}}} StockEngine */
@@ -131,7 +131,7 @@ function owningStockUnit(engine, state, placeId) {
 }
 
 /**
- * 取用者名下的容器件（只认账户：账户件数与实例是同一件东西，持有边不另算，同 rules/body/load.mjs#carriedKgOf 的口径，所以不会重复算）：
+ * 取用者名下随身的容器件（落点 spot 有值的批次不算，放在某处的容器不在身上；只认账户：账户件数与实例是同一件东西，持有边不另算，同 rules/body/load.mjs#carriedKgOf 的口径，所以不会重复算）：
  * 账户资源对应的物品行挂 outfit.containerClass 的才算；实例批次（账户键 = instanceLotPrefix + 实例 id）读实例本身的维度，散货读物品行并按件数展开。
  * @param {StockEngine} engine @param {object} state @param {string} holder @returns {Array<{id: string, kind: string, sort: string, idx: number}>} 按 (sort 码点序, idx)
  */
@@ -144,6 +144,7 @@ function containersOf(engine, state, holder) {
   const bulk = [];
   for (const a of accountsOf(engine, state, holder)) {
     if (a.balance <= 0) continue; // 账户扣到 0 仍保留（ledger.mjs#post），已转走的容器不算
+    if (lotSpot(engine, state, a.account) !== null) continue; // 放在某处的容器（落点有值）不在身上，装不了随身取来的东西（ALIVE-1 PR-B0）
     const item = vocabEntry(engine, FAM.resource, a.resource)[String(o.resourceItemField)];
     if (typeof item !== 'string') continue;
     const kind = kindOfEntity(engine, state, item);
@@ -156,36 +157,73 @@ function containersOf(engine, state, holder) {
 }
 
 /**
- * 取用者的容器还能再装多少件取用产物 product（见文件头装载规则）。
- * @param {StockEngine} engine @param {object} state @param {string} holder @param {string} product @param {{needsHolds: boolean, needsSealed: boolean}} matter 取出来的东西的物态条目（K-1）
- * @returns {bigint}
+ * 固定装载规则（全书只此一处，roomFor 与存放原语 stow 同用）：取用者随身的容器按 containersOf 次序，物态要求的容器筛过（matter），
+ * 已持有的取用产物（只数落点为空的批次）按资源代号升序、容器按序，逐个容器先装满再下一个，装不下的不再占。返回每个容器装完后的余量与装了几件。
+ * @param {StockEngine} engine @param {object} state @param {string} holder @param {{needsHolds: boolean, needsSealed: boolean}} matter
+ * @returns {Array<{c: {id: string, kind: string, sort: string, idx: number}, vol: Rat, mass: Rat, loaded: bigint}>}
  */
-function roomFor(engine, state, holder, product, matter) {
+function loadedSpace(engine, state, holder, matter) {
   const pairs = takePairs(engine);
-  const accounts = accountsOf(engine, state, holder);
+  const accounts = accountsOf(engine, state, holder).filter((a) => lotSpot(engine, state, a.account) === null);
   const held = [...new Set(pairs.map((p) => p.product))].sort(cmp).map((p) => ({ product: p, pieces: BigInt(accounts.filter((a) => a.resource === p).reduce((s, a) => s + a.balance, 0)) })).filter((b) => b.pieces > 0n);
-  /** @type {Array<{vol: Rat, mass: Rat}>} */
+  /** @type {Array<{c: {id: string, kind: string, sort: string, idx: number}, vol: Rat, mass: Rat, loaded: bigint}>} */
   const space = [];
   for (const c of containersOf(engine, state, holder)) {
     if (matter.needsHolds && dimOrNull(engine, state, c.kind, c.id, ITEM.holds)?.value !== true) continue;
     if (matter.needsSealed && dim(engine, state, c.kind, c.id, ITEM.sealed).value !== true) continue;
-    space.push({ vol: siOf(engine, c.kind, ITEM.volume, dim(engine, state, c.kind, c.id, ITEM.volume).value), mass: siOf(engine, c.kind, ITEM.maxLoad, dim(engine, state, c.kind, c.id, ITEM.maxLoad).value) });
+    space.push({ c, vol: siOf(engine, c.kind, ITEM.volume, dim(engine, state, c.kind, c.id, ITEM.volume).value), mass: siOf(engine, c.kind, ITEM.maxLoad, dim(engine, state, c.kind, c.id, ITEM.maxLoad).value), loaded: 0n });
   }
-  const pieceOf = (/** @type {string} */ p) => stockTakePiece(engine, String(Object(pairs.find((x) => x.product === p)).stockResource), p);
   for (const b of held) {
     let left = b.pieces;
-    const piece = pieceOf(b.product);
+    const piece = pieceOf(engine, pairs, b.product);
     for (const s of space) {
       const fit = minB(minB(floorDivR(s.vol, piece.volumeSi), floorDivR(s.mass, piece.massSi)), left);
       if (fit <= 0n) continue;
       s.vol = subR(s.vol, mulR([fit, 1n], piece.volumeSi));
       s.mass = subR(s.mass, mulR([fit, 1n], piece.massSi));
+      s.loaded += fit;
       left -= fit;
     }
   }
-  const piece = pieceOf(product);
-  return space.reduce((sum, s) => sum + minB(floorDivR(s.vol, piece.volumeSi), floorDivR(s.mass, piece.massSi)), 0n);
+  return space;
 }
+
+/** 一种取用产物的一件（stockTakePiece）。 @param {StockEngine} engine @param {ReadonlyArray<{stockResource: string, product: string}>} pairs @param {string} p */
+const pieceOf = (engine, pairs, p) => stockTakePiece(engine, String(Object(pairs.find((x) => x.product === p)).stockResource), p);
+
+/**
+ * 取用者的容器还能再装多少件取用产物 product（见文件头装载规则）。
+ * @param {StockEngine} engine @param {object} state @param {string} holder @param {string} product @param {{needsHolds: boolean, needsSealed: boolean}} matter 取出来的东西的物态条目（K-1）
+ * @returns {bigint}
+ */
+function roomFor(engine, state, holder, product, matter) {
+  const piece = pieceOf(engine, takePairs(engine), product);
+  return loadedSpace(engine, state, holder, matter).reduce((sum, s) => sum + minB(floorDivR(s.vol, piece.volumeSi), floorDivR(s.mass, piece.massSi)), 0n);
+}
+
+/**
+ * 随身的容器里哪些已被取来的东西装着（固定装载规则的读法，存放原语 stow 判「非空容器不能放下」用）：对 stock_kind 族每条存量对象种类的取出物态各按装载规则装一遍，
+ * 任一种装下了东西的容器都算装着。返回装着东西的容器键集合，键 = 容器的 sort 与 idx（containersOf 的次序键；实例容器 sort 是实例 id，散货容器 sort 是账户串、idx 是第几件）。
+ * @param {StockEngine} engine @param {object} state @param {string} holder @returns {Set<string>}
+ */
+export function drawnContainers(engine, state, holder) {
+  const entries = Object(Object(Object(engine.vocab).families)[KIND_FAMILY]).entries;
+  const matters = new Map();
+  for (const id of Object.keys(entries).sort(cmp)) {
+    const code = Object(entries[id]).matter;
+    if (typeof code !== 'string') continue;
+    const m = Object(vocabEntry(engine, MATTER_FAMILY, code));
+    const matter = { needsHolds: m.needsHolds === true, needsSealed: m.needsSealed === true };
+    matters.set(`${matter.needsHolds}/${matter.needsSealed}`, matter);
+  }
+  /** @type {Set<string>} */
+  const out = new Set();
+  for (const matter of matters.values()) for (const s of loadedSpace(engine, state, holder, matter)) if (s.loaded > 0n) out.add(containerKey(s.c.sort, s.c.idx));
+  return out;
+}
+
+/** 容器键（drawnContainers 与 stow 同用）。 @param {string} sort @param {number} idx @returns {string} */
+export const containerKey = (sort, idx) => JSON.stringify([sort, idx]);
 
 /** 提案能推进的最长分钟数：rules.act.advanceMaxMinutes 各动作类别上限里最大的一个（直接提案没有动作类别可指；菜单走所属类别的上限）。 @param {StockEngine} engine @returns {number} */
 function advanceCeiling(engine) {

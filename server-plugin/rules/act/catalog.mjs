@@ -17,7 +17,8 @@ import { governorOf } from '../polity/govern.mjs';
 import { controlledByPlayer, controlledEntities } from '../social/control.mjs';
 import { placeChainOf } from '../place/zone.mjs';
 import { nowOf } from '../time_env/env.mjs';
-import { accountsOf, takeableMaterials } from '../economy/ledger.mjs';
+import { accountsOf, isSpendable, parseAccount, lotSpot, takeableMaterials } from '../economy/ledger.mjs';
+import { physicalItemOf } from '../place/stow.mjs';
 import { holdingsOf } from '../social/holdings.mjs';
 import { skillsOf, skillBand } from '../skill/skill.mjs';
 
@@ -31,10 +32,15 @@ const EMPTY = 'empty';
 // 卷九 §2.1 代码内封闭枚举 degree 五档；check 为空时成功度恒为 success（R9-3.7），其余四档行上显式 null（卷九 :196）。
 const DEGREES = Object.freeze(['critical_failure', 'failure', 'partial', 'success', 'critical_success']);
 const NO_CHECK_DEGREE = 'success';
-// code 槽四种指向（卷九 §2.2 slots 行）；本阶段实现 tableRow 与 vocab（候选取词表族条目，ALIVE-1 PR-A），其余加载即 E-ACT-ROW。
-const CODE_TARGETS = Object.freeze(['entityKind', 'vocab', 'recordKind', 'tableRow']);
+// code 槽的指向（卷九 §2.2 slots 行四种：entityKind、vocab、recordKind、tableRow；ownAccount 是 ALIVE-1 PR-B0 加的第五种）；本阶段实现 tableRow、vocab（候选取词表族条目，PR-A）与 ownAccount，其余加载即 E-ACT-ROW。
+// ownAccount：候选是行动者自己名下余额为正、用途可支配（spendable，托管一类不列）的账户（卷二 §1.5 accounts 的首段是实体，不是 recordKind 的槽位来源，卷二 §1.9 排除，所以另立一种指向）。线上只给每个候选的资源代号
+// （按候选次序，可重复），不出账户串与批次键（同 selfOf）；意图里的值是候选下标，由 pick 换回账户串交效果族。
+const CODE_TARGETS = Object.freeze(['entityKind', 'vocab', 'recordKind', 'tableRow', 'ownAccount']);
 const TABLE_ROW = 'tableRow';
 const VOCAB = 'vocab';
+const OWN_ACCOUNT = 'ownAccount';
+/** 槽位是不是候选来自数据表、词表族或自己账户的 code 槽（三种指向都有候选，同一套筛选与下标）。 */
+const hasCandidates = (slot) => Object.hasOwn(slot, 'table') || Object.hasOwn(slot, VOCAB) || Object.hasOwn(slot, OWN_ACCOUNT);
 // 词表族名（卷九 §2.1；卷四 §2.4 origin 族）。
 const FAM = Object.freeze({ actClass: 'act_class', menuGroup: 'menu_group', filter: 'target_filter', origin: 'origin' });
 // 出身维度（卷四 §2.3 :226 person.origin）与出身条目的开关字段（设计册 14 §4.7；条目字段见 _vocab.json origin 族 basis）。
@@ -60,7 +66,7 @@ const CHARGEN = 'chargen';
 const PLAYABLE_CLASS = 'playableClass';
 const CLASSES_FIELD = 'classes';
 // 本模块提供读数的命名空间（登记行在 state-owners.json rxNamespaces；读数含义见那里的 entry 列）。
-const NS = Object.freeze({ slot: 'slot', avatarCount: 'player.avatarCount', isAvatar: 'actor.isAvatar', originOpen: 'origin.open', speciesPlayable: 'species.playable', lodgeable: 'place.lodgeable', sameGovernor: 'place.sameGovernor', takeable: 'stock.takeable', actMax: 'act.maxMinutes' });
+const NS = Object.freeze({ slot: 'slot', avatarCount: 'player.avatarCount', isAvatar: 'actor.isAvatar', originOpen: 'origin.open', speciesPlayable: 'species.playable', lodgeable: 'place.lodgeable', sameGovernor: 'place.sameGovernor', takeable: 'stock.takeable', actMax: 'act.maxMinutes', physical: 'account.physical', putDown: 'account.putDown' });
 // 读数依赖别的槽位已选值的命名空间（菜单投影时槽位未选，缺这些读数不算不过，到 resolve 再判；同 whenHolds 的 slot.* 口径）。依赖槽位的判据只在此一处列。
 const SLOT_DEPENDENT = Object.freeze([NS.slot, NS.sameGovernor]);
 const slotDependent = (/** @type {string} */ key) => SLOT_DEPENDENT.some((ns) => key.startsWith(`${ns}${PATH_SEP}`));
@@ -103,7 +109,8 @@ const SLOT_KINDS = Object.freeze({
     load(ctx, s, at) {
       const targets = CODE_TARGETS.filter((t) => s[t] !== undefined && s[t] !== null);
       if (targets.length !== 1) throw new KernelError('E-ACT-ROW', {}, `${at}: exactly one of ${CODE_TARGETS.join(', ')}`);
-      if (targets[0] !== TABLE_ROW && targets[0] !== VOCAB) throw new KernelError('E-ACT-ROW', {}, `${at}: ${targets[0]} slots not implemented in this stage`);
+      if (targets[0] !== TABLE_ROW && targets[0] !== VOCAB && targets[0] !== OWN_ACCOUNT) throw new KernelError('E-ACT-ROW', {}, `${at}: ${targets[0]} slots not implemented in this stage`);
+      if (targets[0] === OWN_ACCOUNT && s[OWN_ACCOUNT] !== true) throw new KernelError('E-ACT-ROW', {}, `${at}: ${OWN_ACCOUNT} must be true`);
       // 候选来源：数据表的行（tableRow）或词表族的条目（vocab）；筛选同一套（词表条目没有维度，筛选只能读命名空间读数，求值缺读数即不算过）。
       const source = s[targets[0]];
       if (targets[0] === TABLE_ROW && !ctx.registry.tables.has(source)) throw new KernelError('E-ACT-ROW', {}, `${at}: table ${JSON.stringify(source)} not registered`);
@@ -112,10 +119,14 @@ const SLOT_KINDS = Object.freeze({
       if (!Array.isArray(filters)) throw new KernelError('E-ACT-ROW', {}, `${at}: filter must be a list`);
       // 词表族可与数据表同名：词表候选一律按没有维度编译，不借同名表的维度。
       const kind = targets[0] === TABLE_ROW ? source : null;
-      return { [targets[0] === VOCAB ? VOCAB : 'table']: source, filters: Object.freeze(filters.map((f) => ctx.filterTree(f, kind, at))) };
+      const filterTrees = Object.freeze(filters.map((f) => ctx.filterTree(f, kind, at)));
+      if (targets[0] === OWN_ACCOUNT) return { [OWN_ACCOUNT]: true, filters: filterTrees };
+      return { [targets[0] === VOCAB ? VOCAB : 'table']: source, filters: filterTrees };
     },
     offer(engine, state, row, slot, actor) {
-      return { candidates: candidatesOf(engine, state, row.id, slot.name, actor) };
+      const ids = candidatesOf(engine, state, row.id, slot.name, actor);
+      // 自己账户的候选线上只给资源代号（账户串、批次键不上线）；别的指向候选本身就是代号。
+      return { candidates: Object.hasOwn(slot, OWN_ACCOUNT) ? ids.map((id) => parseAccount(engine, id).resource) : ids };
     },
     pick(engine, state, row, slot, v, actor) {
       const ids = candidatesOf(engine, state, row.id, slot.name, actor);
@@ -343,6 +354,9 @@ export function nsReadsFor(engine, state, at) {
     Object.defineProperty(reads, NS.lodgeable, { enumerable: true, get: () => lodgeable(engine, state, String(at.candidate)) });
     // 候选材料可否作取用水源（ALIVE-1 PR-A）：被登记成取用水源资源的材料（rules/economy/ledger.mjs#takeableMaterials，从资源条目的 material 字段与去处推出，不认材料代号）。
     Object.defineProperty(reads, NS.takeable, { enumerable: true, get: () => takeableMaterials(engine).includes(String(at.candidate)) });
+    // 候选账户是不是实物（资源条目有物品字段，stow.mjs#physicalItemOf 与存放写者同一处判）、是不是已放下（落点有值，ledger.mjs#lotSpot；ALIVE-1 PR-B0）。只有账户候选读，别的候选不碰。
+    Object.defineProperty(reads, NS.physical, { enumerable: true, get: () => physicalItemOf(engine, parseAccount(engine, at.candidate).resource) !== null });
+    Object.defineProperty(reads, NS.putDown, { enumerable: true, get: () => lotSpot(engine, state, String(at.candidate)) !== null });
   }
   for (const [name, v] of Object.entries(at.slots || {})) {
     reads[`${NS.slot}${PATH_SEP}${name}`] = v;
@@ -447,10 +461,13 @@ function passes(engine, state, slot, id, actor, chosen) {
  */
 function candidatesOf(engine, state, actId, slotName, actor) {
   const row = catalogOf(engine).rows.get(actId);
-  const slot = row ? row.slots.find((s) => s.name === slotName && (Object.hasOwn(s, 'table') || Object.hasOwn(s, VOCAB))) : undefined;
+  const slot = row ? row.slots.find((s) => s.name === slotName && hasCandidates(s)) : undefined;
   if (!slot) throw new KernelError('E-ACT-SLOT', {}, `${actId}: no code slot ${slotName}`);
-  const source = Object.hasOwn(slot, 'table') ? engine.registry.tables.get(slot.table).rows : Object(Object(engine.vocab.families[slot.vocab]).entries);
-  return Object.keys(isObj(source) ? source : {}).sort().filter((id) => passes(engine, state, slot, id, actor));
+  // 自己账户：行动者名下余额为正、用途可支配的账户，按 accountsOf 次序（账户串序）；没有行动者即没有候选。
+  const ids = Object.hasOwn(slot, OWN_ACCOUNT)
+    ? (actor === null ? [] : accountsOf(engine, state, actor).filter((a) => a.balance > 0 && isSpendable(engine, a.purpose)).map((a) => a.account))
+    : Object.keys(Object.hasOwn(slot, 'table') ? engine.registry.tables.get(slot.table).rows : Object(Object(engine.vocab.families[slot.vocab]).entries)).sort();
+  return ids.filter((id) => passes(engine, state, slot, id, actor));
 }
 
 /** 是否烘焙层地点树上的地点。 @param {string} id */
@@ -483,7 +500,7 @@ export function shapeOf(engine, state, actId, intent, actor) {
   // 下标按菜单投影的同一列表取（列表不随已选槽变，下标稳定）；全部槽取定后，带已选槽位值把每个 code 槽的所选候选再过一次筛选，
   // 依赖别的槽位的读数（SLOT_DEPENDENT）此时才判，不合即 E-ACT-SLOT（主会话 TP1 C 问1 乙；同 whenHolds 的 slot.* 口径）。
   for (const s of row.slots) {
-    if (!(Object.hasOwn(s, 'table') || Object.hasOwn(s, VOCAB)) || !Object.hasOwn(values, s.name)) continue;
+    if (!hasCandidates(s) || !Object.hasOwn(values, s.name)) continue;
     if (!passes(engine, state, s, String(values[s.name]), actor, values)) throw new KernelError('E-ACT-SLOT', {}, `${row.id}: slot ${s.name} candidate ${values[s.name]} does not fit the chosen slots`);
   }
   return { values, tables };

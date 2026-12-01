@@ -76,8 +76,8 @@
     {
       "id": "eff-pass-time-output",
       "file": "world/ontology/dimensions/_effects.json",
-      "find": "\"time\"",
-      "replace": "\"time_cut\"",
+      "find": "\"op\": \"time\", \"paramsRX\": {\"minutes\": \"slot.minutes\"}",
+      "replace": "\"op\": \"time_cut\", \"paramsRX\": {\"minutes\": \"slot.minutes\"}",
       "step": 1,
       "note": "eff_pass_time 的 time 输出改名：3a 加载期即拒（act 目录核对可达原语），开局即抛，停在第 1 步（审卡修订：加载期核对更早拦住）"
     },
