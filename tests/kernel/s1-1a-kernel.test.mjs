@@ -26,7 +26,7 @@ export const KEY_KINDS = { 'created.*': [['item', 'person', 'place']], 'created.
 function fixture() {
   const registry = buildRegistry(DOCS);
   const P = makePathHandles(PATH_TYPES, KEY_KINDS, []);
-  const engine = Object.freeze({ registry, structs: Object.freeze({}), modifierSources: Object.freeze([]), inputs: closeInputs([DIM_DECL]), stateKeys: Object.freeze({ created: {} }), P });
+  const engine = Object.freeze({ registry, structs: Object.freeze({}), modifierSources: Object.freeze([]), inputs: closeInputs([DIM_DECL]), stateKeys: Object.freeze({ created: {} }), P, vocab: { families: { color: { prefix: 'color_', entries: { color_red: {} } } } }, vocabIndex: new Map([['color_red', { family: 'color', prefix: 'color_' }]]) });
   const state = { created: {} };
   return { engine, state };
 }

@@ -12,17 +12,35 @@ const RX_MAX_DEPTH = 'rxMaxDepth';
 
 /** @typedef {Readonly<{vocabIndex: Map<string, {family: string, prefix: string}>, ns: unknown[], maxDepth: number, rules: unknown}>} RxScope */
 
+// 词表代号索引的只读 Map：instanceof Map 成立（kernel/storage.mjs 按它认 engine.vocabIndex），但 set / delete / clear 一律拒（Object.freeze 挡不住 Map 的 .set）。
+class ReadonlyIndex extends Map {
+  /** @param {string} _key @param {{family: string, prefix: string}} _value @returns {never} */
+  set(_key, _value) { throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'vocab index is read-only'); }
+  /** @param {string} _key @returns {never} */
+  delete(_key) { throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'vocab index is read-only'); }
+  /** @returns {never} */
+  clear() { throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'vocab index is read-only'); }
+}
+
+/**
+ * vocabIndexOf：词表原文 {families} → 代号索引（代号 → {family, prefix}），只读。rxScopeOf 编 RX 与 mount 装 engine.vocabIndex（运行期写入的 ref / enum 核对）共用这一处。
+ * @param {unknown} vocab @returns {Map<string, {family: string, prefix: string}>}
+ */
+export function vocabIndexOf(vocab) {
+  const families = Object(Object(vocab).families);
+  const index = new ReadonlyIndex();
+  for (const [family, rec] of Object.entries(families)) {
+    for (const code of Object.keys(Object(Object(rec).entries))) Map.prototype.set.call(index, code, Object.freeze({ family, prefix: Object(rec).prefix }));
+  }
+  return index;
+}
+
 /**
  * rxScopeOf：拼一次作用域（调用方编多条时复用）。vocab 是词表原文 {families}；docData 是世界数据副本（读 owners.rxNamespaces 与 kernelConstants）；rules 是规则表读视图，可缺。
  * @param {{vocab: unknown, docData: Parameters<typeof ruleValue>[0] & {owners?: unknown}, rules?: unknown}} world @returns {RxScope}
  */
 export function rxScopeOf(world) {
-  const families = Object(Object(world.vocab).families);
-  /** @type {Map<string, {family: string, prefix: string}>} */
-  const vocabIndex = new Map();
-  for (const [family, rec] of Object.entries(families)) {
-    for (const code of Object.keys(Object(Object(rec).entries))) vocabIndex.set(code, { family, prefix: Object(rec).prefix });
-  }
+  const vocabIndex = vocabIndexOf(world.vocab);
   const declared = Object(world.docData.owners).rxNamespaces;
   return Object.freeze({ vocabIndex, ns: Array.isArray(declared) ? declared : [], maxDepth: Number(ruleValue(world.docData, KC, RX_MAX_DEPTH)), rules: world.rules });
 }

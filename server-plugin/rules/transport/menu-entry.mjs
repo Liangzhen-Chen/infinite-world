@@ -4,7 +4,8 @@
 //   act 且带 save（save_op 二值）：存档调 world.save（kernel/save.mjs#writeSlot），读档调 kernel/load/save.mjs#readSlot 后经 mountKernel 复演换局（卷二 :1012）；
 //   act 不带 save：交 handleAct（动作处理函数，日后心跳推进请求也投进它，卷二 :1028）；
 //   report：错误码交 report，回 received（卷二 :1010）；ui：界面命令纯读，不提交、不推进、不进日志（卷二十九 :319）。
-// 每条返回路径恰调一次 postReply（卷二 :1010）；「当前世界」引用是 mountMenuEntry 的闭包局部，不放模块顶层。
+// 每条返回路径恰调一次 postReply（卷二 :1010）；「当前世界」引用是装配层（index.mjs）建的那一个可变会话对象 session.world，读档复演换局就改它，存档两路也读它的 engine，不放模块顶层。
+// menu 路由带合同（router-caps.mjs 的 contract）：每次请求取 session.world 当前这一局的 wire 与 rules.host.saveImportMaxBytes，请求体限长、回应按 reply-result-v1 核。
 
 import { KernelError, REGISTERED_CODES, report, codeOf } from '../../kernel/errors.mjs';
 import { T, markersOf } from '../../kernel/handles.mjs';
@@ -15,8 +16,8 @@ import { mountKernel } from '../load/mount.mjs';
 /** @typedef {{slot: number} & Record<string, unknown>} SaveInfo 存档清单（回应只取 slot 与 clockMinute，卷二 :1014） */
 /** @typedef {{ok: boolean, seq?: number, advancedMinutes?: number, code?: string}} ActResult 动作执行入口的结果（S1-3 接口草案 §2.2） */
 /** @typedef {{act: string, slots: Record<string, number>, numbers: Record<string, number>}} ActIntent 交动作执行入口的意图（槽位与数值已按 wire schema 收窄） */
-/** @typedef {{engine: {docData: {wire: import('./router-caps.mjs').WireDoc}}, save: (slot: number) => SaveInfo, act: (intent: ActIntent) => ActResult, menu: (subjectId: string | null) => MenuView}} World 一局（mountKernel 的返回值；act、menu 由 S1-3a 加） */
-/** @typedef {{world: World}} Session 菜单会话：当前这一局（init 或读档复演的结果） */
+/** @typedef {{engine: {docData: {wire: import('./router-caps.mjs').WireDoc}, host: Readonly<Record<string, unknown>>}, save: (slot: number) => SaveInfo, act: (intent: ActIntent) => ActResult, menu: (subjectId: string | null) => MenuView}} World 一局（mountKernel 的返回值；act、menu 由 S1-3a 加） */
+/** @typedef {{world: World, caps: Parameters<typeof mountKernel>[1]}} Session 菜单会话（可变，装配层只建这一个）：当前这一局（init 或读档复演的结果）与装配层注入能力（读档复演 mountKernel(docData, caps, loaded) 用同一份 caps） */
 /**
  * 按 schema:wire-up-menu-v1 收窄后的载荷（字段与类型见 world/schema/wire-v1.json；三种变体的字段并在一起，按 payload 只出现其一的那些）。
  * @typedef {{payload: string, act?: string, slots?: Record<string, number>, numbers?: Record<string, number>, save?: string, saveSlot?: number, code?: string, fields?: Record<string, number | string | boolean>, command?: string, panel?: string, subject?: string}} Body
@@ -44,17 +45,14 @@ export function handleAct(session, body) {
 }
 
 /**
- * mountMenuEntry（卷二 :1033；kernelApi 只对 index.mjs 开放）：在 requestCap 上挂 menu 路由。
- * @param {{on: (route: string, handler: import('./router-caps.mjs').EntryHandler) => void, narrow: (wire: import('./router-caps.mjs').WireDoc, name: string, raw: unknown) => Body}} requestCap
+ * mountMenuEntry（卷二 :1033；kernelApi 只对 index.mjs 开放）：在 requestCap 上挂 menu 路由。session 由 index.mjs 建、直接使用，读档时就改它的 world，不另建内部会话。
+ * @param {{on: (route: string, handler: import('./router-caps.mjs').EntryHandler, contract?: import('./router-caps.mjs').ContractOf) => void, narrow: (wire: import('./router-caps.mjs').WireDoc, name: string, raw: unknown) => Body}} requestCap
  * @param {{postReply: (reply: import('./router-caps.mjs').ReplyHandle, result: import('./router-caps.mjs').ReplyResult) => void}} replyCap
- * @param {{world: World, caps: Parameters<typeof mountKernel>[1]}} boot 开局的这一局与装配层注入能力（读档复演 mountKernel(docData, caps, loaded) 用同一份 caps）
+ * @param {Session} session
  */
-export function mountMenuEntry(requestCap, replyCap, boot) {
-  /** @type {Session} */
-  const session = { world: boot.world };
-  const wire = boot.world.engine.docData.wire;
-  const payload = markersOf('menu_payload', wire.enums.menu_payload);
-  const saveOp = markersOf('save_op', wire.enums.save_op);
+export function mountMenuEntry(requestCap, replyCap, session) {
+  const payload = markersOf('menu_payload', session.world.engine.docData.wire.enums.menu_payload);
+  const saveOp = markersOf('save_op', session.world.engine.docData.wire.enums.save_op);
   const R = T.code_enum.reply_result;
 
   /** 存读档两个操作（卷二 :1012）：都返回清单，回应只带 {slot, clockMinute}（卷二 :1014）。 @type {Record<string, (slot: number) => SaveInfo>} */
@@ -62,7 +60,7 @@ export function mountMenuEntry(requestCap, replyCap, boot) {
     [saveOp.save]: (/** @type {number} */ slot) => session.world.save(slot),
     [saveOp.load]: (/** @type {number} */ slot) => {
       const loaded = readSlot(session.world.engine, slot);
-      session.world = mountKernel(loaded.docData, boot.caps, loaded);
+      session.world = mountKernel(loaded.docData, session.caps, loaded);
       return loaded.manifest;
     },
   };
@@ -120,12 +118,12 @@ export function mountMenuEntry(requestCap, replyCap, boot) {
     /** @type {Reply} */
     let result;
     try {
-      const body = requestCap.narrow(wire, 'wire-up-menu-v1', raw);
+      const body = requestCap.narrow(session.world.engine.docData.wire, 'wire-up-menu-v1', raw);
       result = byPayload[body.payload](body);
     } catch (e) {
       if (!(e instanceof KernelError) || e.code !== 'E-WIRE-ENVELOPE') throw e;
       result = { result: R.rejected, code: e.code };
     }
     replyCap.postReply(reply, result);
-  });
+  }, () => ({ wire: session.world.engine.docData.wire, maxBodyBytes: Number(session.world.engine.host.saveImportMaxBytes) }));
 }
