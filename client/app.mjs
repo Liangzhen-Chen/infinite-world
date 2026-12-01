@@ -13,11 +13,32 @@ import { loadLabels } from './labels.mjs';
 
 const WIRE_BODY_BYTES = 'bytes';
 const UNTRANSLATED = 'untranslated';
+const HINT = 'hint';
+const RESULT_OK = 'ok';
 const ENUM_SEP = '.';
 
 /** 按点分路径取值；途中缺即 undefined。 @param {any} obj @param {string} path */
 function at(obj, path) {
   return path.split(ENUM_SEP).reduce((v, k) => (v !== null && v !== undefined && typeof v === 'object' ? v[k] : undefined), obj);
+}
+
+/** 一块菜单里各卡片此刻的填写：动作 → 槽位 → {value, code}（下拉框另记所选候选的代号）。 @param {any} body @returns {Map<string, Map<string, {value: string, code?: string}>>} */
+function draftsOf(body) {
+  const out = new Map();
+  for (const card of body.querySelectorAll('form')) {
+    const fields = new Map();
+    for (const f of card.querySelectorAll('select, input')) fields.set(f.dataset.code, { value: f.value, code: f.selectedOptions?.[0]?.dataset.code });
+    out.set(card.dataset.code, fields);
+  }
+  return out;
+}
+
+/** 按候选代号找回上次所选：原位置还是同一代号就选原位置，否则该代号只出现一次才选它；都不是就保持第一项。 @param {any} select @param {{value: string, code?: string} | undefined} draft */
+function restoreChoice(select, draft) {
+  if (draft === undefined) return;
+  const same = [...select.options].filter((o) => o.dataset.code === draft.code);
+  const hit = same.find((o) => o.value === draft.value) ?? (same.length === 1 ? same[0] : undefined);
+  if (hit !== undefined) select.value = hit.value;
 }
 
 /** @param {Caps} caps */
@@ -36,9 +57,9 @@ export async function mount(caps) {
     if (o.value !== undefined) e.dataset.value = String(o.value);
     return e;
   };
-  /** 显示名节点：查不到即显示代号并挂未译类（卷二十九 R29-1.6）。 @param {string} tag @param {string} code */
-  const named = (tag, code) => {
-    const shown = labels.labelOf(code);
+  /** 显示名节点：查不到即显示代号并挂未译类（卷二十九 R29-1.6）；给了 form 先取该形态（如错误码的 hint，R29-1.7）。 @param {string} tag @param {string} code @param {string} [form] */
+  const named = (tag, code, form) => {
+    const shown = labels.labelOf(code, form);
     const e = el(tag, { code, cls: shown.translated ? undefined : UNTRANSLATED });
     e.textContent = shown.text;
     return e;
@@ -49,6 +70,16 @@ export async function mount(caps) {
     e.textContent = String(n);
     return e;
   };
+  /** 数值的显示文字：整数四舍五入、百分比、时刻（每 per 个一进位，两位补零）；data-value 总是原数。 @type {Record<string, (n: number, row: any) => string>} */
+  const format = {
+    int: (n) => String(Math.round(n)),
+    percent: (n) => [String(Math.round(n * 100)), '%'].join(''),
+    clock: (n, row) => [Math.floor(n / row.per), n % row.per].map((x) => String(x).padStart(2, '0')).join(':'),
+  };
+  // 语言包读到了没有：读到了就不把没有显示名的代号露给玩家；读不到时全部显示代号，照样能玩（卷二十九 总则 2）。
+  const packed = labels.labelOf(layout.title).translated;
+  /** @param {string} code */
+  const nameable = (code) => !packed || labels.labelOf(code).translated;
   /** 封闭枚举值的显示名键（卷二十九:244「枚举名.值」；枚举名取 layout.enumKeys）。 @param {string} which @param {string} value */
   const enumCode = (which, value) => [layout.enumKeys[which], value].join(ENUM_SEP);
 
@@ -80,6 +111,10 @@ export async function mount(caps) {
     }
     main.append(c);
   }
+  // 最近一次操作的反馈（成败、原因、用时），样式上固定在窗口底部。
+  const feedback = el('div', { cls: 'feedback' });
+  feedback.setAttribute('role', 'status');
+  root.append(feedback);
 
   /** 页头提示（R29-7.8 四条之一，或清空）。 @param {string | null} key */
   const setNotice = (key) => {
@@ -108,9 +143,29 @@ export async function mount(caps) {
   /** 信封回复（JSON 文本）→ 对象。 @param {RawReply} raw */
   const json = (raw) => JSON.parse(net.decode(raw.bytes));
 
+  /** 一条回复的显示节点：操作、结果、原因（错误码的 hint）、用时与单位、存档槽。 @param {Record<string, any>} r */
+  const outcome = (r) => {
+    const out = [named('span', String(r.op))];
+    if (typeof r.result === 'string') out.push(named('span', enumCode('result', r.result)));
+    if (typeof r.code === 'string' && nameable(r.code)) out.push(named('span', r.code, HINT));
+    if (r.result === RESULT_OK && r.advancedMinutes > 0) {
+      const took = num('span', r.advancedMinutes);
+      took.append(' ', named('span', layout.timeUnit));
+      out.push(took);
+    }
+    if (r.save) {
+      const slot = el('span');
+      slot.append(named('span', layout.saveSlot), ' ', num('span', r.save.slot));
+      out.push(slot);
+    }
+    return out;
+  };
+
   /** 记一条回复（结果码、拒收码、事件区间、推进分钟数、存档）并重画记录栏。 @param {string} op 发起的动作或操作代号 @param {any} reply */
   const record = (op, reply) => {
     log.unshift({ op, ...reply });
+    feedback.dataset.result = String(reply.result);
+    feedback.replaceChildren(...outcome(log[0]));
     renderLog();
   };
 
@@ -123,10 +178,15 @@ export async function mount(caps) {
         const v = at(view, row.path);
         const dd = el('dd', { code: row.token });
         dd.dataset.path = row.path;
-        if (row.kind === 'int' && typeof v === 'number') dd.append(num('span', v));
-        else if (row.kind === 'code' && typeof v === 'string') dd.append(named('span', v));
+        if (Object.hasOwn(format, row.kind) && typeof v === 'number') {
+          const n = num('span', v);
+          n.textContent = format[row.kind](v, row);
+          if (row.unit !== undefined) n.append(' ', named('span', row.unit));
+          dd.append(n);
+        } else if (row.kind === 'code' && typeof v === 'string') dd.append(named('span', v));
         else if (row.kind === 'codeList' && Array.isArray(v)) dd.append(...v.map((c) => named('span', c)));
-        list.append(named('dt', row.token), dd);
+        // 没有读数的行不画；为什么没有，看「尚不知道」那一行。
+        if (dd.childElementCount > 0) list.append(named('dt', row.token), dd);
       }
       bodies[block.block].replaceChildren(list);
     },
@@ -143,9 +203,32 @@ export async function mount(caps) {
       const out = [];
       for (const t of block.tables) {
         const rows = at(view, t.path);
+        if (!Array.isArray(rows) || rows.length === 0) continue;
         const ul = el('ul', { code: t.token });
-        for (const r of Array.isArray(rows) ? rows : []) {
-          const li = el('li', { code: String(at(r, t.key[0])) });
+        /** @type {Map<string, any>} 没有显示名的对象：种类 → 计数节点 */
+        const unnamed = new Map();
+        for (const r of rows) {
+          const key = String(at(r, t.key[0]));
+          const li = el('li', { code: key });
+          if (t.countUnnamed) {
+            // 下行没给模板（template 为 null）的生成物查不到名字：不露 id、不编名字，按种类只报几个；指自己的一行只写种类。
+            const target = t.cols.at(-1).paths.map((/** @type {string} */ p) => at(r, p)).find((/** @type {unknown} */ x) => typeof x === 'string');
+            if (target !== undefined && !nameable(target)) {
+              const count = unnamed.get(key);
+              if (count !== undefined) {
+                count.dataset.value = String(Number(count.dataset.value) + 1);
+                count.textContent = count.dataset.value;
+                continue;
+              }
+              li.append(named('span', key));
+              if (target !== at(view, t.selfPath)) {
+                unnamed.set(key, num('span', 1));
+                li.append(unnamed.get(key));
+              }
+              ul.append(li);
+              continue;
+            }
+          }
           for (const col of t.cols) {
             const v = col.paths.map((/** @type {string} */ p) => at(r, p)).find((/** @type {unknown} */ x) => x !== null && x !== undefined);
             if (col.kind === 'int' && typeof v === 'number') li.append(num('span', v));
@@ -158,6 +241,8 @@ export async function mount(caps) {
       bodies[block.block].replaceChildren(...out);
     },
     menu(block, view) {
+      // 整页重画前读下各卡片正选着的候选与填着的数，重画后填回，连续做同一件事不必重填（只读 DOM，不另存）。
+      const drafts = draftsOf(bodies[block.block]);
       const cards = [];
       const rows = at(view, block.path);
       for (const a of Array.isArray(rows) ? rows : []) {
@@ -174,6 +259,7 @@ export async function mount(caps) {
             opt.dataset.value = String(i);
             select.append(opt);
           });
+          restoreChoice(select, drafts.get(a.act)?.get(slot));
           label.append(named('span', slot), select);
           card.append(label);
           slotReads.push(() => [slot, Number(select.value)]);
@@ -187,7 +273,8 @@ export async function mount(caps) {
           input.min = String(spec.min);
           input.max = String(spec.max);
           input.step = String(1);
-          input.value = String(spec.min);
+          const typed = Number(drafts.get(a.act)?.get(name)?.value ?? spec.min);
+          input.value = String(typed >= spec.min && typed <= spec.max ? typed : spec.min);
           label.append(named('span', name), input, named('span', spec.unit));
           card.append(label);
           numReads.push(() => [name, Number(input.value)]);
@@ -256,23 +343,13 @@ export async function mount(caps) {
   };
 
   const logBlock = layout.blocks.find((/** @type {any} */ b) => b.kind === 'log');
-  /** 记录栏（Q8：结果码名、拒收码名、事件区间、推进分钟数、存档槽与时钟）。 */
+  /** 记录栏（Q8；事件序号与存档时钟是内部数，对玩家没有意义，不显示）。 */
   const renderLog = () => {
     if (logBlock === undefined) return;
     const ul = el('ul');
     for (const r of log) {
       const li = el('li', { code: String(r.op) });
-      li.append(named('span', String(r.op)));
-      if (typeof r.result === 'string') li.append(named('span', enumCode('result', r.result)));
-      if (typeof r.code === 'string') li.append(named('span', r.code));
-      const ev = /** @type {any} */ (r.events);
-      if (ev) li.append(num('span', ev.from), num('span', ev.to));
-      if (typeof r.advancedMinutes === 'number') li.append(num('span', r.advancedMinutes));
-      const sv = /** @type {any} */ (r.save);
-      if (sv) {
-        li.append(num('span', sv.slot));
-        if (typeof sv.clockMinute === 'number') li.append(num('span', sv.clockMinute));
-      }
+      li.append(...outcome(r));
       ul.append(li);
     }
     bodies[logBlock.block].replaceChildren(ul);

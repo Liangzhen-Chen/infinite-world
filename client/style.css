@@ -28,3 +28,8 @@ select, input, button { font: inherit; }
 select { max-width: 100%; }
 button { margin: .3rem .3rem 0 0; padding: .2rem .8rem; border: 1px solid var(--accent); background: var(--paper); color: var(--accent); cursor: pointer; }
 .untranslated { text-decoration: underline dotted; }
+.feedback { position: sticky; bottom: 0; padding: .6rem 1rem; border-top: 2px solid var(--accent); background: #fffdf8; }
+.feedback:empty { display: none; }
+.feedback > span + span::before { content: " · "; color: var(--muted); }
+.feedback span span::before, li span span::before { content: none !important; }
+.feedback[data-result="rejected"], .feedback[data-result="error"] { border-top-color: #a3322a; color: #a3322a; }
