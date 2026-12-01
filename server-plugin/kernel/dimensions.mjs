@@ -11,7 +11,7 @@ import { stateMemo, inputsFor, inputsOf } from './memo.mjs';
 import { fixedUnits, fixedCurveAt } from './det-math.mjs';
 
 const DIM_MEMO = 'kernel/dimensions.mjs#dim';
-// dim 的依赖节点名前缀（卷二 :502 示例 `dim:<kind>`）；按 kind 取 `dim:<kind>`，由 memo.mjs 解析到下面这条通配声明。
+// dim 的依赖节点名前缀：全部 kind 同用下面这一条通配声明。
 const DIM_NODE = 'dim:';
 /**
  * dim 的依赖声明（卷二 :509–:513；装配层收齐交 memo.mjs#closeInputs）：任一 kind 只依赖 state.created 下的实体记录
@@ -22,6 +22,15 @@ export const DIM_DECL = Object.freeze({
   own: Object.freeze([Object.freeze([T.state_record.created, GRAMMAR_TOKENS.wildcard])]),
   uses: Object.freeze([]),
 });
+
+/**
+ * 读一个实体的任何维度依赖什么（冻结，同样的参数给同一个对象）：只有该实体自己的记录。由 dim 读数推出的缓存，读了哪几个实体就记哪几个的，
+ * 不必依赖整个 created（那样任何人走一步都会让它作废）。
+ * @param {Record<string, unknown>} engine @param {string} id @returns {ReadonlyArray<ReadonlyArray<string>>}
+ */
+export function dimInputsOf(engine, id) {
+  return inputsFor(inputsOf(engine, DIM_DECL.node), id);
+}
 
 /** @param {{registry: {tables: Map<string, Record<string, any>>}}} engine @param {string} kind @returns {Record<string, any>} */
 function tableDoc(engine, kind) {
@@ -90,7 +99,7 @@ export function dim(engine, state, kind, id, dimension) {
 export function dimOrNull(engine, state, kind, id, dimension) {
   const key = [DIM_MEMO, kind, id, dimension];
   // 声明的通配段换成被读的实体 id：dim 只读 state.created[id]（偏离行、template；classesFrom 的目标行与实体行、类别行都是加载期数据），不读别的运行期实体。
-  const inputs = inputsFor(inputsOf(engine, `${DIM_NODE}${kind}`), id);
+  const inputs = dimInputsOf(engine, id);
   return stateMemo(state, engine, key, () => {
     const got = findBase(engine, state, kind, id, dimension);
     return got === null ? null : Object.freeze({ known: true, applicable: true, value: got.value, source: got.source, current: true });

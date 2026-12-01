@@ -128,6 +128,8 @@ export function fixedUnits(x) {
   const scale = fixedScale();
   if (typeof x === 'bigint') return checkedFixed(x * scale);
   if (typeof x === 'number' && !Number.isFinite(x)) throw new FixedError('E-DIM-DOMAIN-RANGE', 'nonfinite');
+  // 安全整数没有小数可截，直接乘标度，与下面按文本折算的结果相同。
+  if (typeof x === 'number' && Number.isSafeInteger(x)) return checkedFixed(BigInt(x) * scale);
   const m = parseDecimalLiteral(x);
   if (!m) throw new FixedError('E-DIM-DOMAIN-RANGE', `not a decimal: ${x}`);
   const [, sign, whole, fraction, exponent] = m;
@@ -228,6 +230,7 @@ export function fixedUnits8(x) {
   const s8 = scale8();
   if (typeof x === 'bigint') return x * s8;
   if (typeof x === 'number' && !Number.isFinite(x)) throw new FixedError('E-DET-DOMAIN', 'nonfinite');
+  if (typeof x === 'number' && Number.isSafeInteger(x)) return BigInt(x) * s8;
   const m = parseDecimalLiteral(x);
   if (!m) throw new FixedError('E-DET-DOMAIN', `not a decimal: ${x}`);
   const [, sign, whole, fraction, exponent] = m;

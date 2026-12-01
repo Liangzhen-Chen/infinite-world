@@ -5,7 +5,7 @@ import { KernelError } from '../../kernel/errors.mjs';
 import { dim } from '../../kernel/dimensions.mjs';
 import { kindOfEntity, readPath, writePath } from '../../kernel/storage.mjs';
 import { fixedUnits, fixedUnits8, fixedMultiply8, fixedToNumber, fixedToNumber8, fixedScale, fixedCurveAt } from '../../kernel/det-math.mjs';
-import { ruleValue } from '../load/registry.mjs';
+import { ruleValue, worldMemo } from '../load/registry.mjs';
 import { curvePoints, relativeAgesOf } from '../body/body.mjs';
 
 /** 本文件读的 engine 字段。 @typedef {import('../lifecycle/records.mjs').LifeEngine & import('../body/body-plan.mjs').BodyEngine} StomachEngine */
@@ -17,6 +17,10 @@ const SEX = 'sex';
 
 /** rules.body.stomach。 @param {StomachEngine} engine @returns {{capacityL: Record<string, number>, immatureL: number, emptying: Record<string, [number, number][]>}} */
 const stomachRule = (engine) => Object(ruleValue(engine.docData, BODY, STOMACH));
+
+/** 一种物态的排空曲线，折成定点点列。 @param {StomachEngine} engine @param {string} matter @returns {[bigint, bigint][]} */
+const emptyingOf = (engine, matter) => worldMemo(engine.docData, [EMPTYING_MEMO, matter], () => curvePoints(stomachRule(engine).emptying[matter]));
+const EMPTYING_MEMO = 'rules/status/stomach.mjs#emptyingOf';
 
 /** 还没排空的几笔。 @param {StomachEngine} engine @param {unknown} state @param {string} id @param {number} at @returns {Meal[]} */
 function mealsOf(engine, state, id, at) {
@@ -45,9 +49,8 @@ function capacity8(engine, state, id) {
  * @param {StomachEngine} engine @param {unknown} state @param {string} id @param {number} at @returns {bigint}
  */
 export function stomachRoom8(engine, state, id, at) {
-  const { emptying } = stomachRule(engine);
   const left = mealsOf(engine, state, id, at).reduce((sum, m) => {
-    const share = fixedToNumber(fixedCurveAt(curvePoints(emptying[m.matter]), fixedUnits(at - m.at)));
+    const share = fixedToNumber(fixedCurveAt(emptyingOf(engine, m.matter), fixedUnits(at - m.at)));
     return sum + fixedMultiply8(fixedUnits8(m.liters), fixedUnits8(share));
   }, 0n);
   const room = capacity8(engine, state, id) - left;

@@ -15,7 +15,7 @@ import { stateMemo } from '../../kernel/memo.mjs';
 import { dim } from '../../kernel/dimensions.mjs';
 import { parseNumberType } from '../../kernel/validate/types.mjs';
 import { splitLastRemainder } from '../../kernel/det-math.mjs';
-import { ruleValue, ruleRow, unitSi, fixedRatio } from '../load/registry.mjs';
+import { ruleValue, ruleRow, unitSi, fixedRatio, worldMemo } from '../load/registry.mjs';
 import { headerOf, tableOf } from '../body/body-plan.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { placeOf } from '../place/zone.mjs';
@@ -668,6 +668,7 @@ export const TRANSFER_WRITER = registerPrimitiveWriter('rules/economy/ledger.mjs
 // 水源账户在储备分区（stockOpening.purpose，trackOutflow 真）：扣水经 post 自动记入 outflowTotals，就是每处水源的取水累计，不另存一份；stockRemainders 是“分母为 D 的余数”（卷二 §3.3 第 5 条）。
 // 一种存量资源只对应一种产物（否则 outflowTotals 分不清扣的是哪种产物的账）；一种产物可对应多种存量资源，D 须相同。
 const TAKE = 'stockTake';
+const TAKE_MEMO = Object.freeze({ ratio: 'rules/economy/ledger.mjs#stockTakeRatio', pairs: 'rules/economy/ledger.mjs#takePairs', piece: 'rules/economy/ledger.mjs#stockTakePiece' });
 const STOCK_OPENING = 'stockOpening';
 const KIND = Object.freeze({ item: 'item', material: 'material' });
 const TAKE_DIM = Object.freeze({ density: 'density', mass: 'massKg', composition: 'material' });
@@ -709,6 +710,11 @@ function isTakePair(engine, stockResource, product) {
  * @param {LedgerEngine} engine @param {string} stockResource @param {string} product @returns {number}
  */
 export function stockTakeRatio(engine, stockResource, product) {
+  return worldMemo(engine.docData, [TAKE_MEMO.ratio, stockResource, product], () => takeRatioOf(engine, stockResource, product));
+}
+
+/** stockTakeRatio 的取值（不缓存）。 @param {LedgerEngine} engine @param {string} stockResource @param {string} product @returns {number} */
+function takeRatioOf(engine, stockResource, product) {
   if (!isTakePair(engine, stockResource, product)) throw new KernelError('E-EFF-PARAM', {}, `${stockResource} -> ${product}: not a registered take pair`);
   const rule = stockTakeRule(engine);
   const material = String(vocabEntry(engine, FAM.resource, stockResource)[rule.stockField]);
@@ -825,6 +831,11 @@ export function takePairOfMaterial(engine, material) {
  * @param {LedgerEngine} engine @returns {ReadonlyArray<Readonly<{stockResource: string, product: string, item: string, ratio: number}>>}
  */
 export function takePairs(engine) {
+  return worldMemo(engine.docData, [TAKE_MEMO.pairs], () => listTakePairs(engine));
+}
+
+/** takePairs 的取值（不缓存）。 @param {LedgerEngine} engine @returns {ReturnType<typeof takePairs>} */
+function listTakePairs(engine) {
   const rule = stockTakeRule(engine);
   /** @type {Array<Readonly<{stockResource: string, product: string, item: string, ratio: number}>>} */
   const out = [];
@@ -841,6 +852,11 @@ export function takePairs(engine) {
  * @returns {Readonly<{massSi: readonly bigint[], volumeSi: readonly bigint[]}>}
  */
 export function stockTakePiece(engine, stockResource, product) {
+  return worldMemo(engine.docData, [TAKE_MEMO.piece, stockResource, product], () => takePieceOf(engine, stockResource, product));
+}
+
+/** stockTakePiece 的取值（不缓存）。 @param {LedgerEngine} engine @param {string} stockResource @param {string} product @returns {ReturnType<typeof stockTakePiece>} */
+function takePieceOf(engine, stockResource, product) {
   if (!isTakePair(engine, stockResource, product)) throw new KernelError('E-EFF-PARAM', {}, `${stockResource} -> ${product}: not a registered take pair`);
   const rule = stockTakeRule(engine);
   const material = String(vocabEntry(engine, FAM.resource, stockResource)[rule.stockField]);

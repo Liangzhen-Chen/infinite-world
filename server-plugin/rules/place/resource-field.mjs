@@ -323,19 +323,26 @@ export function drawnAt(engine, state, place) {
 }
 
 /**
- * 这批货里的一件空容器能装几件取用产物（与 loadedSpace 同一组条件与容积、承重算法）；不是容器、盛不住为 0。只读。
- * @param {StockEngine} engine @param {object} state @param {string} account @param {ReturnType<typeof drawnAt>[number]} d @returns {number}
+ * 这批货里的一件容器是哪个实体（实例批次是实例本身，散货是物品行）；不是容器为 null。只读。
+ * @param {StockEngine} engine @param {object} state @param {string} account @returns {{id: string, kind: string} | null}
  */
-export function vesselHolds(engine, state, account, d) {
+export function vesselOf(engine, state, account) {
   const { resource, key } = parseAccount(engine, account);
   const o = outfitRule(engine);
   const item = vocabEntry(engine, FAM.resource, resource)[String(o.resourceItemField)];
-  if (typeof item !== 'string') return 0;
+  if (typeof item !== 'string') return null;
   const classes = dimOrNull(engine, state, kindOfEntity(engine, state, item), item, CLASSES)?.value;
-  if (!Array.isArray(classes) || !classes.includes(o.containerClass)) return 0;
+  if (!Array.isArray(classes) || !classes.includes(o.containerClass)) return null;
   const prefix = String(Object(ruleValue(engine.docData, LEDGER, ACCOUNT))[INSTANCE_LOT]);
   const id = key.startsWith(prefix) ? key.slice(prefix.length) : item;
-  const kind = kindOfEntity(engine, state, id);
+  return { id, kind: kindOfEntity(engine, state, id) };
+}
+
+/**
+ * 一件空容器（vesselOf 给的）能装几件取用产物（与 loadedSpace 同一组条件与容积、承重算法）；盛不住为 0。只读。
+ * @param {StockEngine} engine @param {object} state @param {{id: string, kind: string}} vessel @param {ReturnType<typeof drawnAt>[number]} d @returns {number}
+ */
+export function vesselHolds(engine, state, { id, kind }, d) {
   if (d.matter.needsHolds && dimOrNull(engine, state, kind, id, ITEM.holds)?.value !== true) return 0;
   if (d.matter.needsSealed && dimOrNull(engine, state, kind, id, ITEM.sealed)?.value !== true) return 0;
   const piece = pieceOf(engine, takePairs(engine), d.product);

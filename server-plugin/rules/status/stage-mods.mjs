@@ -7,9 +7,8 @@
 import { KernelError } from '../../kernel/errors.mjs';
 import { T, GRAMMAR_TOKENS } from '../../kernel/handles.mjs';
 import { fixedUnits, fixedAdd, fixedMultiply, fixedToNumber, fixedScale } from '../../kernel/det-math.mjs';
-import { inputsFor, inputsOf, stateMemo } from '../../kernel/memo.mjs';
 import { ruleValue } from '../load/registry.mjs';
-import { OWN_STATUS_DECL, statusView, severityOf, stageRowOf } from './status.mjs';
+import { ownStatusMemo, severityOf, stageRowOf } from './status.mjs';
 
 // 卷二 §3.1 身体能力的修正键命名空间（`body.<capability>`，§3.6）与身体图表头里能力维度所在段；档行与修正项字段（卷二 :370、§3.2）；维度表头 stacking 取值（卷二 :1461）。
 const CAPABILITY_NS = 'body';
@@ -32,16 +31,15 @@ function targetsOf(ctx) {
 
 /**
  * 主体身上各状态实例所在档的全部修正项 [{target, value, stage, from}]，按实例次序（ALIVE-1B 提速：同一主体一次求值里多个维度各调一次修正来源，
- * 档与修正项只依赖 statuses 与状态行，经 stateMemo 按本人的 statuses 与整个 created 缓存：别人的状态变了不作废；状态行本身可在 created 里有偏离值，所以 created 不能只看本人——派生层，不进 state 与 saveDigest）。
+ * 档与修正项只依赖本人的 statuses 与所涉状态行，经 status.mjs#ownStatusMemo 缓存——派生层，不进 state 与 saveDigest）。
  * @param {ModCtx['engine']} engine @param {unknown} state @param {string} id
  * @returns {ReadonlyArray<Readonly<{target: string, value: bigint, stage: string, from: string}>>}
  */
 function stageModsOf(engine, state, id) {
-  const inputs = inputsFor(inputsOf(Object(engine), OWN_STATUS_DECL.node), id);
-  return stateMemo(state, engine, [STAGE_MODS_MEMO, id], () => {
+  return ownStatusMemo(engine, state, id, STAGE_MODS_MEMO, (view) => {
     /** @type {Array<Readonly<{target: string, value: bigint, stage: string, from: string}>>} */
     const out = [];
-    for (const s of statusView(engine, state, id)) {
+    for (const s of view) {
       const row = stageRowOf(engine, state, s.status, severityOf(engine, state, id, s.instance));
       if (row === null) continue;
       for (const m of Object(row)[MOD.modifiers] || []) {
@@ -49,7 +47,7 @@ function stageModsOf(engine, state, id) {
       }
     }
     return Object.freeze(out);
-  }, inputs);
+  });
 }
 const STAGE_MODS_MEMO = 'rules/status/stage-mods.mjs#stageModsOf';
 

@@ -3,7 +3,7 @@
 
 import { KernelError } from './errors.mjs';
 import { matchPaths, readPath, writePath } from './storage.mjs';
-import { stateMemo } from './memo.mjs';
+import { stateIndex } from './memo.mjs';
 import { GRAMMAR_TOKENS } from './handles.mjs';
 import { processInput, runTransaction, settleActivity } from './transaction.mjs';
 import { appendEntry, nextRequestSeq } from './save.mjs';
@@ -59,19 +59,87 @@ function toNextBeat(h, minute) {
 }
 
 const ACTIVITIES = 'activities_due';
-const ACTIVITY_MEMO = 'kernel/scheduler.mjs#activitiesByDue';
+const DUE_QUEUE = 'kernel/scheduler.mjs#queueOf:';
 
 /**
- * 进行中活动按到期时刻升序。由状态推出，可随时重建，不进存档；同刻的先后另由 inTieOrder 排。
- * @param {Parameters<typeof matchPaths>[0]} engine @param {Parameters<typeof matchPaths>[1]} state @returns {ReadonlyArray<Readonly<{actor: string, due: number}>>}
+ * 按时刻排的队列：各人的时刻、每个时刻有谁、出现过的时刻的小顶堆（每个时刻恰一项；空了的桶留到排到堆顶时才删）。
+ * @typedef {{at: Map<string, number>, buckets: Map<number, Set<string>>, heap: number[]}} DueQueue
  */
-function activitiesByDue(engine, state) {
-  if (!Object.hasOwn(engine.P, ACTIVITIES)) return [];
-  const path = engine.P.activities_due(GRAMMAR_TOKENS.wildcard);
-  return stateMemo(state, engine, [ACTIVITY_MEMO], () => {
-    const rows = matchPaths(engine, state, path.pattern, {}).map(({ keys, value }) => ({ actor: keys[0], due: Number(value) }));
-    return Object.freeze(rows.sort((a, b) => a.due - b.due));
-  }, [[path.segs[0]]]);
+/** 某个实体在登记路径上的时刻（如 engine.P.activities_due），`*` 是全部实体；路径须是「顶层键.实体.字段」。 @typedef {(id: string) => import('./types.d.ts').StatePath<string>} DuePath */
+
+/** 把 minute 放进小顶堆。 @param {number[]} heap @param {number} minute */
+function heapPush(heap, minute) {
+  let i = heap.length;
+  while (i > 0 && heap[(i - 1) >> 1] > minute) { heap[i] = heap[(i - 1) >> 1]; i = (i - 1) >> 1; }
+  heap[i] = minute;
+}
+
+/** 去掉小顶堆的堆顶。 @param {number[]} heap */
+function heapDrop(heap) {
+  const last = Number(heap.pop());
+  if (heap.length === 0) return;
+  let i = 0;
+  for (let c = 1; c < heap.length; c = 2 * i + 1) {
+    if (c + 1 < heap.length && heap[c + 1] < heap[c]) c += 1;
+    if (heap[c] >= last) break;
+    heap[i] = heap[c];
+    i = c;
+  }
+  heap[i] = last;
+}
+
+/** 把一个实体挪到 minute（undefined 即没有时刻，移出）。 @param {DueQueue} q @param {string} id @param {number | undefined} minute */
+function enqueue(q, id, minute) {
+  const old = q.at.get(id);
+  if (old === minute) return;
+  if (old !== undefined) q.buckets.get(old)?.delete(id);
+  if (minute === undefined) { q.at.delete(id); return; }
+  q.at.set(id, minute);
+  const bucket = q.buckets.get(minute);
+  if (bucket !== undefined) { bucket.add(id); return; }
+  q.buckets.set(minute, new Set([id]));
+  heapPush(q.heap, minute);
+}
+
+/**
+ * 某条时刻路径上全部实体的队列。由状态推出，可随时重建，不进存档；写一个人只改这一个人（memo.mjs#stateIndex），事务撤回也跟着改回。
+ * @param {Parameters<typeof matchPaths>[0]} engine @param {Parameters<typeof matchPaths>[1]} state @param {DuePath} pathOf @returns {DueQueue}
+ */
+function queueOf(engine, state, pathOf) {
+  const { pattern, segs } = pathOf(GRAMMAR_TOKENS.wildcard);
+  const build = () => {
+    /** @type {DueQueue} */
+    const q = { at: new Map(), buckets: new Map(), heap: [] };
+    for (const { keys, value } of matchPaths(engine, state, pattern, {})) enqueue(q, keys[0], Number(value));
+    return q;
+  };
+  return stateIndex(state, DUE_QUEUE + pattern, segs[0], build, (q, id) => {
+    const value = readPath(state, pathOf(id));
+    enqueue(q, id, value === undefined ? undefined : Number(value));
+  });
+}
+
+/**
+ * 最早的时刻；一个也没有为 null。活动到期与居民的决策时刻同用。
+ * @param {Parameters<typeof queueOf>[0]} engine @param {Parameters<typeof queueOf>[1]} state @param {DuePath} pathOf @returns {number | null}
+ */
+export function firstDue(engine, state, pathOf) {
+  const { heap, buckets } = queueOf(engine, state, pathOf);
+  while (heap.length > 0 && buckets.get(heap[0])?.size === 0) { buckets.delete(heap[0]); heapDrop(heap); }
+  return heap.length === 0 ? null : heap[0];
+}
+
+/**
+ * 时刻不晚于 at 的实体：按时刻升序，同刻按 id 升序，与进队先后无关（重建与增量给的次序相同）。只看堆里不晚于 at 的几项，不过一遍所有人。
+ * @param {Parameters<typeof queueOf>[0]} engine @param {Parameters<typeof queueOf>[1]} state @param {DuePath} pathOf @param {number} at @returns {string[]}
+ */
+export function dueBy(engine, state, pathOf, at) {
+  const { heap, buckets } = queueOf(engine, state, pathOf);
+  /** @type {number[]} */
+  const minutes = [];
+  const walk = (/** @type {number} */ i) => { if (i < heap.length && heap[i] <= at) { minutes.push(heap[i]); walk(2 * i + 1); walk(2 * i + 2); } };
+  walk(0);
+  return minutes.sort((a, b) => a - b).flatMap((m) => [...(buckets.get(m) ?? [])].sort());
 }
 
 /**
@@ -97,6 +165,7 @@ function inTieOrder(engine, state, actors, at) {
 export function advance(engine, state, book, minutes, watch) {
   const stepMax = checkAdvance(engine, minutes);
   const { P } = engine;
+  const tracked = Object.hasOwn(P, ACTIVITIES);
   /** @type {ReadonlyArray<{fn: Function, cadence: number, phaseOffset: number}>} */
   const beats = Array.isArray(engine.cadenceHooks) ? engine.cadenceHooks : [];
   let done = 0;
@@ -104,9 +173,9 @@ export function advance(engine, state, book, minutes, watch) {
   let settled;
   while (done < minutes) {
     const now = readPath(state, P.clock_minute());
-    const next = activitiesByDue(engine, state)[0];
+    const next = tracked ? firstDue(engine, state, P.activities_due) : null;
     const wake = engine.agenda === undefined ? null : engine.agenda.nextAt(state);
-    const span = Math.min(minutes - done, next === undefined ? Infinity : next.due - now, wake === null ? Infinity : Math.max(1, wake - now));
+    const span = Math.min(minutes - done, next === null ? Infinity : next - now, wake === null ? Infinity : Math.max(1, wake - now));
     const step = beats.reduce((m, h) => Math.min(m, toNextBeat(h, now)), Math.min(stepMax, span));
     const at = now + step;
     const r = runTransaction(engine, state, (tx) => {
@@ -118,7 +187,7 @@ export function advance(engine, state, book, minutes, watch) {
     const seq = nextRequestSeq(book) - 1;
     for (const ev of r.events || []) appendEntry(book, { seq, kind: 'event', ok: true, verb: ev.verb, payload: ev.payload, targets: ev.targets });
     done += step;
-    const ended = inTieOrder(engine, state, activitiesByDue(engine, state).filter((x) => x.due === at).map((x) => x.actor), at);
+    const ended = inTieOrder(engine, state, tracked ? dueBy(engine, state, P.activities_due, at) : [], at);
     for (const actor of ended) {
       // 前面的落账可能让后面的人没了（活动记录随终止删去），落账前再看一眼。
       if (readPath(state, P.activities_due(actor)) === undefined) continue;

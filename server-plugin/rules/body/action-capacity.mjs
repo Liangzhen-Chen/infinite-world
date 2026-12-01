@@ -3,10 +3,9 @@
 // 实现里不出现任何族 id、状态行 id、词表族名或实体 kind：族条目所在的词表族取状态表 family 维度的声明。
 
 import { KernelError } from '../../kernel/errors.mjs';
-import { inputsFor, inputsOf, stateMemo } from '../../kernel/memo.mjs';
 import { readPath } from '../../kernel/storage.mjs';
 import { ruleValue } from '../load/registry.mjs';
-import { OWN_STATUS_DECL, statusView, statusFamilyOf } from '../status/status.mjs';
+import { ownStatusMemo, statusFamilyOf } from '../status/status.mjs';
 import { capabilityFact } from './body.mjs';
 import { capabilityOf, dimKeyOf } from './load.mjs';
 
@@ -38,16 +37,13 @@ export function terminated(engine, state, subject) {
 }
 
 /**
- * 主体身上第一条带某个族标记的状态行（终止类、失能类、视为非清醒），没有为 null。只随本人的状态实例与状态行（created 里的偏离值）变，按这两处缓存：
+ * 主体身上第一条带某个族标记的状态行（终止类、失能类、视为非清醒），没有为 null。只随本人的状态实例与所涉状态行（created 里的偏离值）变，按这两处缓存（status.mjs#ownStatusMemo）：
  * 每次行动要判好几遍，不必每遍都重查各状态的族。
  * @param {LifeEngine} engine @param {unknown} state @param {string} subject @returns {Readonly<Record<string, string | null>>}
  */
 function flagsOf(engine, state, subject) {
-  return stateMemo(state, engine, [FLAGS_MEMO, subject], () => {
-    const view = statusView(engine, state, subject);
-    return Object.freeze(Object.fromEntries([TERMINAL_FIELD, INCAPACITATING_FIELD, SUPPRESSES_AWAKE_FIELD]
-      .map((field) => [field, view.find((s) => familyFlag(engine, state, s, field))?.status ?? null])));
-  }, inputsFor(inputsOf(Object(engine), OWN_STATUS_DECL.node), subject));
+  return ownStatusMemo(engine, state, subject, FLAGS_MEMO, (view) => Object.freeze(Object.fromEntries([TERMINAL_FIELD, INCAPACITATING_FIELD, SUPPRESSES_AWAKE_FIELD]
+    .map((field) => [field, view.find((s) => familyFlag(engine, state, s, field))?.status ?? null]))));
 }
 const FLAGS_MEMO = 'rules/body/action-capacity.mjs#flagsOf';
 

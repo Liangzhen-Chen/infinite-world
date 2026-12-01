@@ -4,7 +4,7 @@
 // 事务与提案见下（卡 B1）；日志簿与存档在 save.mjs（卡 B2）。
 
 import { KernelError, reportError } from './errors.mjs';
-import { invalidateTop, requireScope } from './memo.mjs';
+import { requireScope, undoTouches } from './memo.mjs';
 import { checkValue } from './validate/types.mjs';
 import { appendEntry, nextRequestSeq, tickEnd } from './save.mjs';
 import { newState, kindOfEntity, createEntity, setEntityProp, rewriteOf, readPath, writePath, deleteMatch } from './storage.mjs';
@@ -13,11 +13,11 @@ import { GRAMMAR_TOKENS } from './handles.mjs';
 
 export { requireScope, txSet, txDelete, txTouch } from './memo.mjs';
 
-/** @typedef {{engine: any, state: any, open: boolean, undo: Array<{obj: any, key: string, had: boolean, old: any}>, touched: Array<{top: any, sub: any}>, events: Array<Readonly<{verb: string, payload: any, targets: readonly string[]}>>}} WriteScope */
+/** @typedef {{engine: any, state: any, open: boolean, undo: Array<{obj: any, key: string, had: boolean, old: any}>, touched: Array<import('./memo.mjs').Touch>, events: Array<Readonly<{verb: string, payload: any, targets: readonly string[]}>>}} WriteScope */
 
 /**
  * 开写入作用域执行 fn(tx) 并返回结果；fn 抛错时按撤销记录逆序撤回本作用域全部写入（整笔撤销，卷二 :541 第 1 点），再原样抛出。
- * 撤销后作废本作用域碰过的顶层键缓存。作用域结束后 tx 失效。
+ * 撤销后把本作用域碰过的缓存代号恢复原样（memo.mjs#undoTouches）：状态回到了原样，别人的缓存不受试写影响。作用域结束后 tx 失效。
  * 不做嵌套检测（不放模块级登记）：fn 内要继续写就用传入的 tx，不要再对同一 state 开新作用域。
  * @template T
  * @param {any} engine 装配层交入的 engine（挂在 tx.engine；writePath 从它取路径句柄 P 与登记表）
@@ -38,7 +38,7 @@ export function writeScope(engine, state, fn) {
       if (u.had) u.obj[u.key] = u.old;
       else delete u.obj[u.key];
     }
-    for (const { top, sub } of tx.touched) invalidateTop(state, top, sub);
+    undoTouches(state, tx.touched);
     throw e;
   } finally {
     tx.open = false;
@@ -398,6 +398,7 @@ export function startActivity(engine, state, proposal, actor, seq = NO_SEQ) {
 
 /**
  * 活动到期：按此刻的状态重新校验并落账，与删去活动记录同一事务；过不了即只删记录（时间已经花掉，什么也没做成）。
+ * 落账时行动者没了（如先结算亏空到此刻，恰到致死线）：死是真发生的，照样提交，这件事没做成，报 E-ACT-CAPACITY（同 startActivity）。
  * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {string} actor
  * @returns {{ok: boolean, code?: string, events: ReadonlyArray<Readonly<{verb: string, payload: object, targets: readonly string[]}>>}}
  */
@@ -410,7 +411,10 @@ export function settleActivity(engine, state, actor) {
   try {
     const { writes } = resolve(engine, state, { effects: readPath(state, P.activities_effects(actor)) }, NO_SEQ);
     const r = runTransaction(engine, state, (tx) => { clear(tx); for (const w of writes) w(tx); });
-    if (r.ok) return { ok: true, events: r.events || [] };
+    if (r.ok) {
+      const gone = readPath(state, P.terminated(actor)) !== undefined;
+      return gone ? { ok: false, code: 'E-ACT-CAPACITY', events: r.events || [] } : { ok: true, events: r.events || [] };
+    }
     code = r.code;
   } catch (e) {
     code = reportError(e);
