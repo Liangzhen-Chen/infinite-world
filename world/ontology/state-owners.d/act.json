@@ -1,0 +1,33 @@
+{
+ "stateKeys": {
+  "activities": {
+   "writers": {
+    "*.due": {"create": ["kernel/transaction.mjs"], "rewrite": "kernel/transaction.mjs", "rewriteRows": "all", "viaRelocate": false},
+    "*.effects": {"create": ["kernel/transaction.mjs"], "rewrite": "kernel/transaction.mjs", "rewriteRows": "all", "viaRelocate": false},
+    "*.start": {"create": ["kernel/transaction.mjs"], "rewrite": "kernel/transaction.mjs", "rewriteRows": "all", "viaRelocate": false}
+   },
+   "subjectRecords": {
+    "activities.*.due": {"recordClass": "rcls_activity", "subjectSegments": [1]},
+    "activities.*.effects": {"recordClass": "rcls_activity", "subjectSegments": [1]},
+    "activities.*.start": {"recordClass": "rcls_activity", "subjectSegments": [1]}
+   }
+  }
+ },
+ "pathTypes": {
+  "activities.*.due": "integer:minute",
+  "activities.*.effects": "opaque:效果原语清单（卷九 §5 原语目录，到期时重新校验）",
+  "activities.*.start": "integer:minute"
+ },
+ "keyKinds": {
+  "activities.*.due": [["person"]],
+  "activities.*.effects": [["person"]],
+  "activities.*.start": [["person"]]
+ },
+ "kernelApi": {
+  "exports": [
+   {"export": "kernel/transaction.mjs#startActivity", "callers": ["rules"], "acceptsState": true},
+   {"export": "kernel/transaction.mjs#settleActivity", "callerFiles": ["kernel/scheduler.mjs"], "acceptsState": true},
+   {"export": "rules/act/activity-order.mjs#activityTie", "callerFiles": ["rules/load/mount.mjs"], "acceptsState": true}
+  ]
+ }
+}

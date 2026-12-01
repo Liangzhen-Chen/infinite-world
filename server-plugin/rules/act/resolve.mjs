@@ -11,7 +11,7 @@ const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 /**
  * @param intent 意图：act、actor（可缺省或空即无行动者，开局建档）、slots、numbers
- * @returns {{ok: true, proposal: {effects: Array<Record<string, unknown>>}} | {ok: false, code: string}}
+ * @returns {{ok: true, proposal: {actor?: string, effects: Array<Record<string, unknown>>}} | {ok: false, code: string}}
  */
 export function resolveIntent(engine, state, intent) {
   try {
@@ -26,8 +26,8 @@ export function resolveIntent(engine, state, intent) {
     if (!whenHolds(engine, state, row.id, { actor, slots: values }, true)) throw new KernelError('E-ACT-PRECONDITION', {}, `${row.id}: whenRX does not hold`);
     const ctx = { act: row.id, actor, target: actor, slot: values, slotTable: tables };
     const prims = row.calls.flatMap((call) => effects(engine, state, call.family, ctx).map((out) => ({ op: out.op, ...out.params })));
-    // 意图本身已作输入条目记进日志（transaction.mjs#submitIntent），提案只带原语。
-    return { ok: true, proposal: { effects: prims } };
+    // 意图本身已作输入条目记进日志（transaction.mjs#submitIntent），提案只带原语与行动者（有耗时即由它占着活动，kernel/transaction.mjs#startActivity）。
+    return { ok: true, proposal: actor === null ? { effects: prims } : { actor, effects: prims } };
   } catch (e) {
     return { ok: false, code: String(reportError(e)) };
   }

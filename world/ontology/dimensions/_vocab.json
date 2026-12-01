@@ -1139,6 +1139,7 @@
   "record_class": {
    "closed": false,
    "entries": {
+    "rcls_activity": {},
     "rcls_deviation_row": {},
     "rcls_gen_done": {},
     "rcls_name_history": {},

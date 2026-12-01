@@ -7,7 +7,7 @@ import { KernelError, reportError } from './errors.mjs';
 import { invalidateTop, requireScope } from './memo.mjs';
 import { checkValue } from './validate/types.mjs';
 import { appendEntry, nextRequestSeq, tickEnd } from './save.mjs';
-import { newState, kindOfEntity, createEntity, setEntityProp, rewriteOf } from './storage.mjs';
+import { newState, kindOfEntity, createEntity, setEntityProp, rewriteOf, readPath, writePath, deleteMatch } from './storage.mjs';
 import { dim } from './dimensions.mjs';
 import { GRAMMAR_TOKENS } from './handles.mjs';
 
@@ -71,7 +71,7 @@ export function txEmit(tx, record) {
  * @param {any} engine
  * @param {any} state
  * @param {(tx: WriteScope) => T} fn
- * @returns {{ok: boolean, value?: T, code?: any, events?: ReadonlyArray<Readonly<{verb: string, payload: any, targets: readonly string[]}>>}}
+ * @returns {{ok: boolean, rehearsed?: boolean, value?: T, code?: any, events?: ReadonlyArray<Readonly<{verb: string, payload: any, targets: readonly string[]}>>}}
  */
 export function runTransaction(engine, state, fn) {
   const open = engine.openStates;
@@ -83,6 +83,7 @@ export function runTransaction(engine, state, fn) {
     const value = writeScope(engine, state, (tx) => { const v = fn(tx); events = Object.freeze([...tx.events]); return v; });
     return { ok: true, value, events };
   } catch (e) {
+    if (e === REHEARSED) return { ok: false, rehearsed: true };
     return { ok: false, code: reportError(e) };
   } finally {
     open.delete(state);
@@ -177,6 +178,8 @@ const HANDLERS = {
     const rec = engine.registry && engine.registry.kindIds instanceof Map ? engine.registry.kindIds.get(effect.kind) : undefined;
     const prefix = rec && Array.isArray(rec.idPrefix) ? rec.idPrefix[0] : undefined;
     if (typeof prefix !== 'string') throw new KernelError('E-DIM-REF-MISSING', {}, `kind ${effect.kind}: no id prefix to derive an id`);
+    // 到期落账没有请求编号（活动按行动者与时刻定，不按请求定）：不拿别的数顶替，整笔拒收。
+    if (!Number.isSafeInteger(ctx.seq)) throw new KernelError('E-EFF-PARAM', {}, 'create: cannot run inside a timed activity (no request number to derive an id from)');
     // 原语目录的 create 不带 id：id = 该种类首个前缀 + 请求编号（同请求内多个 create 追加序号），确定性。
     const id = ctx.index === 0 ? `${prefix}${ctx.seq}` : `${prefix}${ctx.seq}_${ctx.index}`;
     // template 须是该 kind 表里登记的实体行 id（卷二:128、:131；卷九:640）；不是即拒收。mark 不带 template。
@@ -322,8 +325,97 @@ export function submitProposal(engine, state, book, proposal) {
   return processInput(engine, state, book, { kind: 'command', proposal });
 }
 
+// ---- 活动（ALIVE-1；总纲 2.1 clock.schedule：进行中活动到期落账）----
+// 带行动者且有耗时的提案是一件活动：开始时校验、试写一遍再全部撤回，通过即记 activities.<行动者> 的 effects、start、due 三项；
+// 到 due 那一刻由 scheduler.mjs#advance 调 settleActivity，按当时的状态重新校验才落账。每个行动者同一时刻至多一件。
+// 只认行动者与时间，不认原语、动作、实体种类或是不是玩家。没有行动者的提案（外来推进请求等）照旧先落账再推进。
+// 活动里的提案没有请求编号（NO_SEQ）：同一件活动在一次推进还是分段推进里到期，结果须相同。
+
+const ACTIVITIES = 'activities_due';
+const NO_SEQ = Number.NaN;
+const REHEARSED = Symbol('rehearsed');
+
+/** 提案的行动者：提案自带 actor，否则各原语 actor 参数恰指同一个；没有或不止一个为 null。 @param {{actor?: unknown, effects: ReadonlyArray<{actor?: unknown}>}} proposal @returns {string | null} */
+function actorOf(proposal) {
+  if (typeof proposal.actor === 'string') return proposal.actor;
+  const ids = new Set(proposal.effects.map((e) => e.actor).filter((a) => typeof a === 'string'));
+  return ids.size === 1 ? String([...ids][0]) : null;
+}
+
+/**
+ * 试写：把全部写入在一个作用域里做一遍再撤回。过得了返回 null，过不了返回拒绝码。状态不变。
+ * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {ReadonlyArray<(tx: WriteScope) => void>} writes @returns {string | null}
+ */
+function rehearse(engine, state, writes) {
+  const r = runTransaction(engine, state, (tx) => {
+    for (const w of writes) w(tx);
+    throw REHEARSED;
+  });
+  return r.rehearsed === true ? null : String(r.code);
+}
+
+/**
+ * 开始一件活动（或立即落账的零耗时提案）。不推进时钟，也不写日志簿：由调用方记（玩家经 processProposal，居民经决策）。
+ * 行动者已有进行中活动即 E-ACT-BUSY。minutes 为 0 即已落账，events 是本事务的事件。
+ * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state
+ * @param {{actor?: unknown, effects: ReadonlyArray<{actor?: unknown}>}} proposal @param {string} actor @param {number} seq 请求编号；没有请求（居民）即 NaN
+ * @returns {{ok: boolean, code?: string, minutes: number, events: ReadonlyArray<Readonly<{verb: string, payload: object, targets: readonly string[]}>>}}
+ */
+export function startActivity(engine, state, proposal, actor, seq = NO_SEQ) {
+  const { P } = engine;
+  const refused = (/** @type {unknown} */ code) => ({ ok: false, code: String(code), minutes: 0, events: [] });
+  if (readPath(state, P.activities_due(actor)) !== undefined) return refused('E-ACT-BUSY');
+  let plan;
+  try {
+    plan = resolve(engine, state, proposal, seq);
+    if (plan.advanceMinutes > 0) plan = resolve(engine, state, proposal, NO_SEQ);
+  } catch (e) {
+    return refused(reportError(e));
+  }
+  const { writes, advanceMinutes: minutes } = plan;
+  if (minutes > 0) {
+    const code = rehearse(engine, state, writes);
+    if (code !== null) return refused(code);
+  }
+  const r = runTransaction(engine, state, (tx) => {
+    if (minutes === 0) { for (const w of writes) w(tx); return; }
+    const start = readPath(state, P.clock_minute());
+    writePath(state, P.activities_effects(actor), structuredClone(proposal.effects), tx);
+    writePath(state, P.activities_start(actor), start, tx);
+    writePath(state, P.activities_due(actor), start + minutes, tx);
+  });
+  return r.ok ? { ok: true, minutes, events: r.events || [] } : refused(r.code);
+}
+
+/**
+ * 活动到期：按此刻的状态重新校验并落账，与删去活动记录同一事务；过不了即只删记录（时间已经花掉，什么也没做成）。
+ * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {string} actor
+ * @returns {{ok: boolean, code?: string, events: ReadonlyArray<Readonly<{verb: string, payload: object, targets: readonly string[]}>>}}
+ */
+export function settleActivity(engine, state, actor) {
+  const { P } = engine;
+  const clear = (/** @type {WriteScope} */ tx) => {
+    for (const path of [P.activities_effects(actor), P.activities_start(actor), P.activities_due(actor)]) deleteMatch(engine, state, path.pattern, path.segs, tx);
+  };
+  let code;
+  try {
+    const { writes } = resolve(engine, state, { effects: readPath(state, P.activities_effects(actor)) }, NO_SEQ);
+    const r = runTransaction(engine, state, (tx) => { clear(tx); for (const w of writes) w(tx); });
+    if (r.ok) return { ok: true, events: r.events || [] };
+    code = r.code;
+  } catch (e) {
+    code = reportError(e);
+  }
+  const cleared = runTransaction(engine, state, clear);
+  if (!cleared.ok) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `activity of ${actor} cannot be cleared`);
+  return { ok: false, code: String(code), events: [] };
+}
+
 /** submitProposal 的处理段（条目已记）。 @param {any} engine @param {any} state @param {any} book @param {any} proposal @param {number} seq */
 function processProposal(engine, state, book, proposal, seq) {
+  const actor = proposal !== null && typeof proposal === 'object' && Array.isArray(proposal.effects) && Object.hasOwn(engine.P, ACTIVITIES)
+    && proposal.effects.every((/** @type {unknown} */ e) => e !== null && typeof e === 'object') ? actorOf(proposal) : null;
+  if (actor !== null) return processActed(engine, state, book, proposal, actor, seq);
   let plan;
   try {
     plan = resolve(engine, state, proposal, seq);
@@ -352,4 +444,28 @@ function processProposal(engine, state, book, proposal, seq) {
     return { ok: false, code: a.code, seq, advancedMinutes: a.advancedMinutes };
   }
   return { ok: true, seq, advancedMinutes: 0 };
+}
+
+/**
+ * 有行动者的提案：开始活动后把时钟推到它到期（居民的活动同时各自到期），结果以到期落账为准。零耗时的当场落账。
+ * 到期前行动者没了（活动记录随终止删去）即没做成，报 E-ACT-CAPACITY。
+ * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {import('./save.mjs').LogBook} book
+ * @param {{actor?: unknown, effects: ReadonlyArray<{actor?: unknown}>}} proposal @param {string} actor @param {number} seq
+ * @returns {{ok: boolean, code?: string, seq: number, advancedMinutes: number}}
+ */
+function processActed(engine, state, book, proposal, actor, seq) {
+  const s = startActivity(engine, state, proposal, actor, seq);
+  if (!s.ok) {
+    appendEntry(book, { seq, kind: 'event', ok: false, code: s.code });
+    return { ok: false, code: s.code, seq, advancedMinutes: 0 };
+  }
+  appendEntry(book, { seq, kind: 'event', ok: true, advanceMinutes: s.minutes });
+  for (const ev of s.events) appendEntry(book, { seq, kind: 'event', ok: true, verb: ev.verb, payload: ev.payload, targets: ev.targets });
+  if (s.minutes === 0) return { ok: true, seq, advancedMinutes: 0 };
+  const a = engine.advance(state, book, s.minutes, actor);
+  if (a.ok && a.settled !== undefined && a.settled.ok) return { ok: true, seq, advancedMinutes: a.advancedMinutes };
+  const code = !a.ok ? a.code : a.settled === undefined ? 'E-ACT-CAPACITY' : a.settled.code;
+  // 到期落账被拒的失败事件已由 advance 记；推进中途被拒、到期前人没了的在这里记。
+  if (!a.ok || a.settled === undefined) appendEntry(book, { seq, kind: 'event', ok: false, code, advancedMinutes: a.advancedMinutes });
+  return { ok: false, code, seq, advancedMinutes: a.advancedMinutes };
 }
