@@ -13,7 +13,8 @@ import { buildState, submitProposal, submitIntent, runTransaction } from '../../
 import { advance, advanceRequest, initClock } from '../../kernel/scheduler.mjs';
 import { createLogBook, tickEnd, docOf, writeSlot, dataPacksDigestOf, engineRulesDigestOf } from '../../kernel/save.mjs';
 import { replayApply } from '../../kernel/load/save.mjs';
-import { closeInputs } from '../../kernel/memo.mjs';
+import { closeInputs, installMemoConstants } from '../../kernel/memo.mjs';
+import { vocabIndexOf } from './rx-compile.mjs';
 import { DIM_DECL } from '../../kernel/dimensions.mjs';
 import { clone, deepFreeze, installByteConstants } from '../../kernel/bytes.mjs';
 import { KernelError } from '../../kernel/errors.mjs';
@@ -198,6 +199,8 @@ export function mountKernel(raw, caps, resume) {
   checkMaterials(registry.tables, docData);
   // 字节常数（base64、UTF-8 编解码与导入长度计量用，卷二 :1047）同表装入 kernel/bytes.mjs（S1-3b 导入存档用）。
   installByteConstants(rules.kernelConstants);
+  // 缓存容量（memoMaxCells，工程容量参数）装入 kernel/memo.mjs；装入后对所有缓存记录生效（含装入前建好的）。
+  installMemoConstants(rules.kernelConstants);
   const { namedStructsDoc, owners, digestExclude, primitivesDoc, vocabDoc } = docData;
   const structs = installNamedStructs(namedStructsDoc);
   // 顶层状态键的登记表（state-owners.json 的 stateKeys，卷二 §2.7 :580）；内核按它判 writePath 的顶层键是否已声明。
@@ -255,7 +258,7 @@ export function mountKernel(raw, caps, resume) {
   const engine = Object.freeze({
     registry, structs, modifierSources: Object.freeze([...modifierSources]), unitOfPath, inputs: closeInputs(INPUT_DECLS),
     ...slotFields(rules, docData, caps),
-    stateKeys, P, primitives, primitiveWriters, bake, vocab: vocabDoc, actions, weather,
+    stateKeys, P, primitives, primitiveWriters, bake, vocab: vocabDoc, vocabIndex: vocabIndexOf(vocabDoc), actions, weather,
     advanceHooks: ADVANCE_HOOKS, terminationCleanups: TERMINATION_CLEANUPS, terminationTriggers: TERMINATION_TRIGGERS, instantiators: INSTANTIATORS, placedHandlers: PLACED_HANDLERS, materializers: MATERIALIZERS, lifecycle: LIFECYCLE, openStates: new WeakSet(),
     advance: (/** @type {object} */ st, /** @type {import('../../kernel/save.mjs').LogBook} */ book, /** @type {number} */ m) => advance(engine, st, book, m),
     // 意图收窄由本层注入（transaction 不 import 规则层；同 advance 注入），开局与复演同一函数（S1-3a）。

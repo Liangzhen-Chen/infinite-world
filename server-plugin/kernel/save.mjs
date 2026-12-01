@@ -290,12 +290,15 @@ function exportSlot(engine, slot) {
  * mountSaveRoutes（卷二 :1033、:1015–:1016；kernelApi 只对 index.mjs 开放）：在 requestCap 上挂 save_export 与 save_import 两路。
  * save_export：收窄 schema:wire-up-save-v1 → exportSlot → 成功经 replyCap.send 发字节（wire_body=bytes，第 5s 环），失败经 postReply 交拒收代号（第 2c 环）。
  * save_import：入口在 kernel/load/save.mjs#importEntry（第 2d 环）。两路都只用本局 engine（指纹与槽位目录），不改 state。
- * @param {{on: Function, narrow: (wire: any, name: string, raw: unknown) => any}} requestCap @param {{send: Function, postReply: Function}} replyCap @param {{engine: any}} world
+ * world 只要有 engine 属性：装配层交一个读当前会话局的 getter，engine 在每次请求时读（读档换局后即新局），本函数不提前解构、不留旧引用；
+ * 两路都带合同（读当前 engine 的 wire 与 saveImportMaxBytes），请求体读流限长、回应按 reply-result-v1 核。
+ * @param {{on: Function, narrow: (wire: any, name: string, raw: unknown) => any}} requestCap @param {{send: Function, postReply: Function}} replyCap @param {{readonly engine: any}} world
  */
 export function mountSaveRoutes(requestCap, replyCap, world) {
-  const { engine } = world;
   const route = T.code_enum.wire_route;
+  const contract = () => ({ wire: world.engine.docData.wire, maxBodyBytes: world.engine.host.saveImportMaxBytes });
   requestCap.on(route.save_export, (/** @type {unknown} */ raw, /** @type {object} */ reply) => {
+    const { engine } = world;
     /** @type {string} */
     let bytes;
     try {
@@ -307,6 +310,6 @@ export function mountSaveRoutes(requestCap, replyCap, world) {
       return;
     }
     replyCap.send(reply, bytes, T.code_enum.wire_body.bytes);
-  });
-  requestCap.on(route.save_import, (/** @type {unknown} */ raw, /** @type {object} */ reply) => importEntry(engine, requestCap, replyCap, raw, reply));
+  }, contract);
+  requestCap.on(route.save_import, (/** @type {unknown} */ raw, /** @type {object} */ reply) => importEntry(world.engine, requestCap, replyCap, raw, reply), contract);
 }

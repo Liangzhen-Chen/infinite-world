@@ -141,7 +141,7 @@ function capsOf(opts) {
 
 /**
  * SillyTavern 服务端插件入口（卷二 :1033 init(router)；主会话裁定 Q2：init(router, opts)）：装配 engine、初始 state 与日志簿，
- * 由宿主 router 取路由能力，挂 menu 路由（mountMenuEntry）与 save_export、save_import 两路（mountSaveRoutes），再挂浏览器菜单前端的静态路由（mountClient）。返回开局的这一局。
+ * 由宿主 router 取路由能力，挂 menu 路由（mountMenuEntry）与 save_export、save_import 两路（mountSaveRoutes），再挂浏览器菜单前端的静态路由（mountClient）。三路都读同一个可变会话（session.world，读档复演换局即改它）。返回开局的这一局。
  * @param {any} router 宿主交入的 express Router（必传，卷二:1033）
  * @param {{saveRoot?: string | URL}} [opts] saveRoot 覆盖默认存档根目录（仓库 saves/）
  */
@@ -149,8 +149,10 @@ export async function init(router, opts = {}) {
   const caps = capsOf(opts);
   const world = mountKernel(readWorld(), caps);
   const { requestCap, replyCap } = createRouterCaps(router);
-  mountMenuEntry(requestCap, replyCap, { world, caps });
-  mountSaveRoutes(requestCap, replyCap, world);
+  // 会话：装配层只建这一个可变对象；menu 路由读档换局时改它的 world，存档两路经 getter 每次请求读它当前这一局的 engine。
+  const session = { world, caps };
+  mountMenuEntry(requestCap, replyCap, session);
+  mountSaveRoutes(requestCap, replyCap, { get engine() { return session.world.engine; } });
   mountClient(router, readClientRoute(), readRepoFile);
   return world;
 }

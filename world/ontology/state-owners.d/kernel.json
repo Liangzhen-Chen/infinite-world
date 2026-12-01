@@ -1,0 +1,7 @@
+{
+ "kernelApi": {
+  "exports": [
+   {"export": "kernel/memo.mjs#installMemoConstants", "callerFiles": ["rules/load/mount.mjs"], "acceptsState": false}
+  ]
+ }
+}

@@ -166,6 +166,16 @@
   - [ ] 步5 主会话读 diff、本机定向验证、推送并开 PR（不合并）；由不同模型族审查。PR #72 已开；首轮审查退回，CI 拔线锚点也红了。
   - [ ] 修复轮 1（4 项阻塞加 3 项顺手）：拆出份改按入账腿记；账户里有货才合并属性；出账总量超过出账前余额即拒；拔线锚点收窄（李白按亮圳 19:56 授权批准）；托管分区不能存取；“拿起”的筛选加实物条件，s1-3a-act 同步改一个键（同一授权）；六个反例都写成回归测试。等二轮复审和 CI。
 
+- [ ] FIX-AUDIT-6 盲审坐实的 6 处底层缺陷（分支 feat/fix-audit-6-bugs；依据：亮圳 11-30 23:52 批准、李白逐行复核清单）
+  - [x] 第 1 步 内核三项（Sonnet）：装配 vocabIndex；复合值写入深校验；dim 缓存按实体失效、缓存格数有上界（memoMaxCells 65536，实测最多 11563 格）。rx 在写入口没有可读维度的作用域，仍只核是字符串。
+  - [x] 第 2 步 传输三项（Sonnet）：下行协议对齐并启用回复校验；读档后存档路由读新局；读请求体按字节限长。
+  - [x] 第 3 步 主会话读完 diff 并改了四处（外形错误码、rx 换写只走一遍、kindOf 只吞查不到、没设上限不数字节）；补跑时查出新建实体误拒可空 ref 的 null（path-handles 变红），已改规则并补测试；index.mjs 传旧 world 没变红，公开入口看不出，只能靠审查。
+  - [x] 第 4 步 第一次提交被旧门禁拒了 4 项，改代码并登记 installMemoConstants 后通过，没动基线。合入 9746ef179（含 #72、#73）：memo.mjs 的 txTouch 自动合并后还是旧写法，已手工改成记 {top, sub}。
+  - [x] 第 5 步 李白裁定 utf8Length 的调用者只加 router-caps.mjs；亮圳 2026-12-01 09:51 回「ok」，同意 s1-1a-kernel 补一行 color 词表数据，断言没动。
+  - [x] 第 6 步 合并后 typecheck、5 条底线检查和相关测试都通过（83 个文件、562 条）；改坏 19 处，18 处变红，没变红的仍是 index.mjs 传旧 world。
+  - [ ] 第 7 步 推送、开 PR，等不同模型族审查和 CI；不自行合并。
+  - 遗留：kernel/save.mjs 在 #73 后直接用 utf8Length、base64ToBytes、utf8ToText，登记还只写 kernel/load/save.mjs，本卡没改。
+
 ### 待办登记（11-27 主会话5 并入，不阻当前卡）
 - S2-GOV 不阻合：同步 master 的合并提交生成快照时只算第一父，合并后要多补一次快照提交（生成应含 MERGE_HEAD）；isolated-repo 两套重试参数（RM 与 REMOVE_RETRY）、退出钩子吞错；已合卡记账分支上回列在途；卷十二:544 引用旧第五节待勘误；产品原则 :28 tests/overfit-guard 已不存在、:31「更正」所指不清（待报亮圳）；K1126 出处只落在本卡开发.md。
 - [x] chore/cloud-test 全量测试上云（非玩法卡；亮圳 11-27 23:28「立刻掐掉，让主会话以后全量都去云上跑」）：新 .github/workflows/cloud-test.yml 只手动触发、只读、只报告（推卡头到 ci-run/<卡>-<n> 后 gh workflow run cloud-test.yml -f ref=…），ci.yml 推送忽略 ci-run/**、PR 闸门不动；CLAUDE.md §5 运行位置改写；顺带修 master G-1 红（运行 46079982717：同一 HEAD 先生成后检查在真合并提交处必不同，G-1 改为恢复已提交快照再检查，生成器不改）。Sonnet 写、Haiku 出题、Opus 审一轮可合。不阻合：出题未断言 inputs.ref 不进 run 块、未反向断言 npm ci 不带 continue-on-error、cloud-test.test.mjs:3 注释称无 YAML 库与 package.json:28 不符；提交钩子 pre_commit 是否上云待亮圳拍板（李白 11-28 报）。

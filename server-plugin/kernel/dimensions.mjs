@@ -1,6 +1,6 @@
 // 横切入口 dim / modified 的最小版（S1-1 卡 A；卷二 §2.1 :436、§2.2 :445）。
 // dim 只给基值，取值顺序：state.created[id].props（偏离行）→ 实体行 rows[created[id].template ?? id] 及其 extends 链 → 按 precedenceGroups 排定的所属类别行（含 classesFrom，与 classRowsOf 同一口径）→ 表默认值 def.default；
-// 都没有即抛错（不给缺省；不抛的判定版 dimOrNull 返回 null，FIX-0C）。结果按顶层键 'created' 切片缓存在这份 state 上（kernel/memo.mjs），实体行与类别行是加载期数据、不入依赖。
+// 都没有即抛错（不给缺省；不抛的判定版 dimOrNull 返回 null，FIX-0C）。结果缓存在这份 state 上（kernel/memo.mjs），只依赖 state.created[该实体 id]（偏离行与模板记录；classesFrom 读的也是同一实体的偏离行）：实体行、模板行、类别行与表默认值是加载期数据、不入依赖，所以写别的实体不会让这格重算。
 // modified = dim 后依次过 engine.modifierSources（冻结数组；空数组即零个修正项；不是数组即抛，不兜底）。来源的统一调用口径是 source(value, ctx)，
 // ctx = {engine, state, kind, id, dimension}；一元函数忽略多余实参或直接用 ctx 都行。本卡不实现九步管线与来源解析（卡 B 起再补）。
 // 只按登记数据判，不认任何具体 kind、维度或 id。
@@ -15,7 +15,7 @@ const DIM_MEMO = 'kernel/dimensions.mjs#dim';
 const DIM_NODE = 'dim:';
 /**
  * dim 的依赖声明（卷二 :509–:513；装配层收齐交 memo.mjs#closeInputs）：任一 kind 只依赖 state.created 下的实体记录
- * （实体行、类别行与表默认值是加载期数据）。段名取 handles.mjs（T.state_record、GRAMMAR_TOKENS.wildcard，定义源一处）。
+ * （实体行、类别行与表默认值是加载期数据）。声明里的通配段是「被读的那个实体」：dimOrNull 取缓存时把它换成具体实体 id，一格只随该实体的记录失效。段名取 handles.mjs（T.state_record、GRAMMAR_TOKENS.wildcard，定义源一处）。
  */
 export const DIM_DECL = Object.freeze({
   node: `${DIM_NODE}${GRAMMAR_TOKENS.wildcard}`,
@@ -71,7 +71,7 @@ const unknownRead = (/** @type {string} */ kind, /** @type {string} */ id, /** @
 
 /**
  * kernelApi `dim(engine, state, kind, id, dimension)`（卷二 §2.1 :436、§2.2 :445）：基值，不经修正；返回 Fact（卷二 :484，本卡给 known/applicable/current 为 true 的形状）。
- * 按顶层键 'created' 缓存在这份 state 上（stateMemo）。
+ * 按实体 id 缓存在这份 state 上（stateMemo，依赖 [created, id]）。
  * @param {any} engine @param {any} state @param {string} kind @param {string} id @param {string} dimension
  * @returns {{known: true, applicable: true, value: any, source: string, current: true}}
  */
@@ -83,16 +83,18 @@ export function dim(engine, state, kind, id, dimension) {
 
 /**
  * dim 的不抛版（FIX-0C 开局性能：「读不到就抛再捕」改为判定）：取值顺序与 dim 相同；四级都没有返回 null，别的错误（如 kind 无表）照抛。
- * 与 dim 共用同一缓存格（stateMemo），读不到的结果也缓存，随 state.created 写入失效。
+ * 与 dim 共用同一缓存格（stateMemo），读不到的结果也缓存，随 state.created[id] 写入失效。
  * @param {Parameters<typeof dim>[0]} engine @param {Parameters<typeof dim>[1]} state @param {string} kind @param {string} id @param {string} dimension
  * @returns {ReturnType<typeof dim> | null}
  */
 export function dimOrNull(engine, state, kind, id, dimension) {
   const key = [DIM_MEMO, kind, id, dimension];
+  // 声明的通配段换成被读的实体 id：dim 只读 state.created[id]（偏离行、template；classesFrom 的目标行与实体行、类别行都是加载期数据），不读别的运行期实体。
+  const inputs = inputsOf(engine, `${DIM_NODE}${kind}`).map((p) => p.map((s) => (s === GRAMMAR_TOKENS.wildcard ? id : s)));
   return stateMemo(state, engine, key, () => {
     const got = findBase(engine, state, kind, id, dimension);
     return got === null ? null : Object.freeze({ known: true, applicable: true, value: got.value, source: got.source, current: true });
-  }, inputsOf(engine, `${DIM_NODE}${kind}`));
+  }, inputs);
 }
 
 /**
