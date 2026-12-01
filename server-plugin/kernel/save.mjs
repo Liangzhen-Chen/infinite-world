@@ -13,6 +13,8 @@ import { canonical, readPath } from './storage.mjs';
 const UTF8 = 'utf8';
 
 /** @typedef {{entries: any[], snapshots: Array<{atEntry: number, state: any}>}} LogBook */
+/** 校验与导入读到的清单字段。 @typedef {{slot: number, clockMinute: number, engineRulesDigest: string, dataPacksDigest: string, shardDigests: Record<string, string>, snapshotIndex: Array<{atEntry: number, state: string}>}} SaveManifest */
+/** 校验与导入用到的 engine 字段。 @typedef {{digestCap: {sha256Hex: (text: string, encoding: string) => string}, engineRulesDigest: string, dataPacksDigest: string, host: {saveImportMaxBytes: number}, docData: {wire: {exportFormat: string}}}} SaveEngine */
 
 /** 新建空日志簿（doc_log）。 @returns {LogBook} */
 export function createLogBook() {
@@ -176,7 +178,7 @@ export function shardDigestsOf(manifest) {
 
 /**
  * 核一份清单与它引用的每一片（按内容摘要寻址）：清单文本与片文本都经 read 取（磁盘或导入包，同一套校验，卷二 :1016）；不完好返回 null。
- * @param {any} engine @param {() => string} readManifestText @param {(digest: string) => string} readShard
+ * @param {Pick<SaveEngine, 'digestCap'>} engine @param {() => string} readManifestText @param {(digest: string) => string} readShard
  */
 export function verifyManifest(engine, readManifestText, readShard) {
   try {
@@ -187,10 +189,10 @@ export function verifyManifest(engine, readManifestText, readShard) {
       if (engine.digestCap.sha256Hex(text, UTF8) !== digest) throw new KernelError('E-SAVE-SHARD-DIGEST');
       return JSON.parse(text);
     };
-    /** @type {Record<string, any>} */
+    /** @type {{doc_log?: object[], doc_data?: object}} */
     const parts = {};
     for (const [name, digest] of Object.entries(manifest.shardDigests)) parts[name] = part(/** @type {string} */ (digest));
-    const snapshots = manifest.snapshotIndex.map((/** @type {any} */ s) => ({ atEntry: s.atEntry, state: part(s.state) }));
+    const snapshots = manifest.snapshotIndex.map((/** @type {SaveManifest['snapshotIndex'][number]} */ s) => ({ atEntry: s.atEntry, state: part(s.state) }));
     return { manifest, parts, snapshots };
   } catch {
     reportError(new KernelError('E-SAVE-SHARD-DIGEST'));
@@ -198,7 +200,7 @@ export function verifyManifest(engine, readManifestText, readShard) {
   }
 }
 
-/** 规则指纹比较（卷二十七 R27-4.3 :544）：两个指纹任一不等即 E-SAVE-RULES-MISMATCH。读档与导入共用。 @param {any} engine @param {any} manifest */
+/** 规则指纹比较（卷二十七 R27-4.3 :544）：两个指纹任一不等即 E-SAVE-RULES-MISMATCH。读档与导入共用。 @param {Pick<SaveEngine, 'engineRulesDigest' | 'dataPacksDigest'>} engine @param {Pick<SaveManifest, 'engineRulesDigest' | 'dataPacksDigest'>} manifest */
 export function checkFingerprints(engine, manifest) {
   if (manifest.engineRulesDigest !== engine.engineRulesDigest || manifest.dataPacksDigest !== engine.dataPacksDigest) {
     throw new KernelError('E-SAVE-RULES-MISMATCH', {}, 'save fingerprints differ from the running rules and data');
@@ -210,7 +212,8 @@ export function checkFingerprints(engine, manifest) {
  * 再按 schema:wire-up-import-v1 收窄（narrow 由 requestCap 交入）、核槽位（E-SAVE-SLOT-INVALID）；bytes 经 base64 与 UTF-8 严格解码成导出包
  * （格式见 kernel/save.mjs#exportSlot），format 不符或解不开按片摘要不符论（E-SAVE-SHARD-DIGEST）；清单与各片走 readSlot 同一个 verifyManifest，
  * 再比规则指纹（checkFingerprints）。全部通过才经 commitSlot 写进目标槽位（清单的 slot 改为目标槽位），不改 state；返回写入的清单。
- * @param {any} engine @param {(wire: any, name: string, raw: unknown) => any} narrow @param {unknown} raw
+ * @param {SaveEngine} engine @param {(wire: object, name: string, raw: unknown) => {slot: unknown, bytes: string}} narrow @param {unknown} raw
+ * @returns {SaveManifest}
  */
 function importSlot(engine, narrow, raw) {
   if (typeof raw !== 'string' || utf8Length(raw) > engine.host.saveImportMaxBytes) throw new KernelError('E-SAVE-IMPORT-SIZE', {}, 'import body exceeds saveImportMaxBytes');
@@ -239,7 +242,7 @@ function importSlot(engine, narrow, raw) {
 /**
  * save_import 路由的入口处理函数（卷二 :998 第 1 环、:1002 第 2d 环）：importSlot 成功回 ok 带 {slot, clockMinute}（卷二 :1014 存档清单只此两项），
  * 带登记码的失败回 rejected 加拒收代号；每条路径恰调一次 postReply。无登记码的错误原样上抛，由 router-caps 回 error。
- * @param {any} engine @param {{narrow: (wire: any, name: string, raw: unknown) => any}} requestCap @param {{postReply: Function}} replyCap
+ * @param {SaveEngine} engine @param {{narrow: (wire: object, name: string, raw: unknown) => {slot: unknown, bytes: string}}} requestCap @param {{postReply: Function}} replyCap
  * @param {unknown} raw @param {object} reply
  */
 export function importEntry(engine, requestCap, replyCap, raw, reply) {

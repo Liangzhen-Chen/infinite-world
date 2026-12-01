@@ -22,6 +22,7 @@ function readManifest(engine, paths, file) {
 /**
  * 读档 readSlot（不复演；index.mjs 的 loadSlot 与菜单读档 menu-entry 调它）：返回 {slot, manifest, snapshot, book, docData}。snapshot 取清单里最近的一个快照。
  * @param {any} engine 当前程序的 engine（指纹与之比） @param {number} slot
+ * @returns {{slot: number, manifest: any, snapshot: any, book: import('../save.mjs').LogBook, docData: any}}
  */
 export function readSlot(engine, slot) {
   const n = checkSlot(engine, slot);
