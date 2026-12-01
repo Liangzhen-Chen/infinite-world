@@ -274,7 +274,30 @@ test('带封段的存档：经真路由导出、导入，读档接着玩与原�
     assert.ok(dropped);
     const swapped = { ...pkg.manifest, logSegments: [...pkg.manifest.logSegments].reverse() };
     const cut = { ...pkg.manifest, logSegments: pkg.manifest.logSegments.slice(0, -1) };
-    for (const bad of [{ ...pkg, shards: rest }, { ...pkg, manifest: swapped }, { ...pkg, manifest: cut }]) {
+    // 片摘要都对得上、只有形状是伪造的：尾段换成空串、末段换成空数组、末段首尾编号倒挂（条目与清单一致，尾段清空）。
+    const forge = (/** @type {unknown} */ content) => {
+      const body = canonical(content);
+      return { digest: sha(body), shards: { ...pkg.shards, [sha(body)]: body } };
+    };
+    const { logSegments, shardDigests } = pkg.manifest;
+    const last = logSegments.at(-1);
+    const withLast = (/** @type {object} */ seg) => [...logSegments.slice(0, -1), { ...last, ...seg }];
+    const textTail = forge('');
+    const emptySeg = forge([]);
+    const lastSeg = JSON.parse(pkg.shards[last.digest]);
+    const toSeq = last.fromSeq - 1;
+    const inverted = forge([...lastSeg.slice(0, -1), { ...lastSeg.at(-1), seq: toSeq }]);
+    const emptyTail = forge([]);
+    const forged = [
+      { ...pkg, shards: textTail.shards, manifest: { ...pkg.manifest, shardDigests: { ...shardDigests, doc_log: textTail.digest } } },
+      { ...pkg, shards: emptySeg.shards, manifest: { ...pkg.manifest, logSegments: withLast({ digest: emptySeg.digest }) } },
+      {
+        ...pkg,
+        shards: { ...inverted.shards, ...emptyTail.shards },
+        manifest: { ...pkg.manifest, shardDigests: { ...shardDigests, doc_log: emptyTail.digest }, logSegments: withLast({ toSeq, digest: inverted.digest }) },
+      },
+    ];
+    for (const bad of [{ ...pkg, shards: rest }, { ...pkg, manifest: swapped }, { ...pkg, manifest: cut }, ...forged]) {
       const r = await captureAsync(() => importTo(4, canonical(bad)));
       assert.equal(r.code, 'E-SAVE-SHARD-DIGEST');
     }

@@ -19,6 +19,8 @@ const UTF8 = 'utf8';
 /** 校验与导入读到的清单字段。 @typedef {{slot: number, clockMinute: number, engineRulesDigest: string, dataPacksDigest: string, shardDigests: Record<string, string>, snapshotIndex: Array<{atEntry: number, state: string}>, logSegments: LogSegment[]}} SaveManifest */
 /** 校验与导入用到的 engine 字段。 @typedef {{digestCap: {sha256Hex: (text: string, encoding: string) => string}, engineRulesDigest: string, dataPacksDigest: string, host: {saveImportMaxBytes: number}, docData: {wire: {exportFormat: string}}}} SaveEngine */
 
+/** 接回日志时只看条目的请求编号。 @typedef {{seq: number}} SeqEntry */
+
 /** 新建空日志簿（doc_log）。 @returns {LogBook} */
 export function createLogBook() {
   return { entries: [], snapshots: [], sealedEnds: [] };
@@ -59,7 +61,7 @@ export function tickEnd(engine, state, book) {
 /**
  * 把 [上一段末尾, at) 封成若干段：每满 segmentEvents 条就在下一个请求边界切一刀（同一请求的条目不拆到两段），余下的到快照点 at 为一段。
  * 只记位置，已封的位置不再变；条目本身只追加且冻结，所以各段内容不变。
- * @param {any} engine @param {LogBook} book @param {number} at 快照点（请求边界）
+ * @param {{saveLayout: {segmentEvents: number}}} engine @param {LogBook} book @param {number} at 快照点（请求边界）
  */
 function sealUpTo(engine, book, at) {
   const { segmentEvents } = engine.saveLayout;
@@ -173,7 +175,7 @@ function slotRefs(paths) {
  * 有一份清单读不懂就不知道它引用了什么，本次一片不删。分片目录的真实路径须在存档根目录之内，否则不删。
  * 只删目录里名为「摘要 + 片扩展名」（或再加临时后缀的写盘残留）的普通文件，其余一律不碰。
  * 存档已提交，清理失败不抛：报一次 E-SAVE-WRITE-FAIL，留待下次存档再清。
- * @param {any} engine @param {number} n 刚提交的槽位
+ * @param {{saveLayout: {files: {shardExt: string, tmpSuffix: string}}, saveRoot: URL, host: {saveSlotCount: number}}} engine @param {number} n 刚提交的槽位
  */
 function sweepShards(engine, n) {
   const { shardExt, tmpSuffix } = engine.saveLayout.files;
@@ -187,7 +189,11 @@ function sweepShards(engine, n) {
     const kept = new Set();
     for (let s = 0; s < engine.host.saveSlotCount; s++) {
       const paths = slotPaths(engine, s);
-      if (!existsSync(paths.shardDir) || realpathSync(paths.shardDir) !== real) continue;
+      // 只有确实没有这个目录才跳过；别的错（如没权限）就不知道它是否与本槽共用，交外层按读不懂处理，一片不删。
+      try { if (realpathSync(paths.shardDir) !== real) continue; } catch (e) {
+        if (Object(e).code === 'ENOENT') continue;
+        throw e;
+      }
       for (const digest of slotRefs(paths)) kept.add(`${digest}${shardExt}`);
     }
     for (const item of readdirSync(shardDir, { withFileTypes: true })) {
@@ -278,17 +284,19 @@ export function shardDigestsOf(manifest) {
 }
 
 /**
- * 把各已封段与活跃尾段接回整份日志：每段起止编号须与内容相符、首尾相接（从 1 起），尾段紧接最后一段，且封到的位置恰是最近快照点；不合即抛。
- * @param {LogSegment[]} logSegments @param {any[][]} sealed 各段条目 @param {any[]} tail @param {number} atEntry 最近快照点
+ * 把各已封段与活跃尾段接回整份日志：各段须是非空数组、尾段须是数组，起止编号为整数且不倒挂；每段起止编号须与内容相符、首尾相接（从 1 起），尾段紧接最后一段，且封到的位置恰是最近快照点；不合即抛。
+ * @param {LogSegment[]} logSegments @param {SeqEntry[][]} sealed 各段条目 @param {SeqEntry[] | undefined} tail @param {number} atEntry 最近快照点
  */
 function joinLog(logSegments, sealed, tail, atEntry) {
-  /** @type {any[]} */
+  if (!Array.isArray(tail)) throw new KernelError('E-SAVE-SHARD-DIGEST');
+  /** @type {SeqEntry[]} */
   const entries = [];
   /** @type {number[]} */
   const sealedEnds = [];
   let next = 1;
   for (const [i, { fromSeq, toSeq }] of logSegments.entries()) {
     const seg = sealed[i];
+    if (!Array.isArray(seg) || seg.length === 0 || !Number.isInteger(toSeq) || toSeq < fromSeq) throw new KernelError('E-SAVE-SHARD-DIGEST');
     if (fromSeq !== next || seg[0].seq !== fromSeq || seg[seg.length - 1].seq !== toSeq) throw new KernelError('E-SAVE-SHARD-DIGEST');
     for (const e of seg) entries.push(e);
     sealedEnds.push(entries.length);
@@ -312,12 +320,12 @@ export function verifyManifest(engine, readManifestText, readShard) {
       if (engine.digestCap.sha256Hex(text, UTF8) !== digest) throw new KernelError('E-SAVE-SHARD-DIGEST');
       return JSON.parse(text);
     };
-    /** @type {{doc_log?: object[], doc_data?: object}} */
+    /** @type {{doc_log?: SeqEntry[], doc_data?: object}} */
     const parts = {};
     for (const [name, digest] of Object.entries(manifest.shardDigests)) parts[name] = part(/** @type {string} */ (digest));
     const snapshots = manifest.snapshotIndex.map((/** @type {SaveManifest['snapshotIndex'][number]} */ s) => ({ atEntry: s.atEntry, state: part(s.state) }));
     const sealed = manifest.logSegments.map((/** @type {LogSegment} */ s) => part(s.digest));
-    const { entries, sealedEnds } = joinLog(manifest.logSegments, sealed, /** @type {any[]} */ (parts.doc_log), snapshots[snapshots.length - 1].atEntry);
+    const { entries, sealedEnds } = joinLog(manifest.logSegments, sealed, parts.doc_log, snapshots[snapshots.length - 1].atEntry);
     parts.doc_log = entries;
     return { manifest, parts, snapshots, sealedEnds };
   } catch {
