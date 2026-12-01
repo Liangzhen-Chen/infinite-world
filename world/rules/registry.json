@@ -292,12 +292,16 @@
     "intake": {"type": "struct", "required": ["matterRows", "paceKgPerMinute", "supply"], "fields": {"supply": {"type": "map", "key": {"type": "string"}, "value": {"type": "struct", "required": ["gateRX", "perKgRX"], "fields": {"gateRX": {"type": "string", "nullable": true}, "perKgRX": {"type": "string"}}}},
      "matterRows": {"type": "list", "of": {"type": "struct", "required": ["gateRX", "matter"], "fields": {"gateRX": {"type": "string", "nullable": true}, "matter": {"type": "ref", "vocab": "matter"}}}},
      "paceKgPerMinute": {"type": "map", "key": {"type": "ref", "vocab": "matter"}, "value": {"type": "number", "unit": "kg_per_minute", "precision": 4, "domain": [0, null]}}}},
+    "stomach": {"type": "struct", "required": ["capacityL", "emptying", "immatureL"], "fields": {
+     "capacityL": {"type": "map", "key": {"type": "ref", "vocab": "sex"}, "value": {"type": "number", "unit": "L", "precision": 4, "domain": [0, null]}},
+     "immatureL": {"type": "number", "unit": "L", "precision": 4, "domain": [0, null]},
+     "emptying": {"type": "map", "key": {"type": "ref", "vocab": "matter"}, "value": {"type": "curve", "x": "minute", "y": "fraction"}}}},
     "unbuilt": {"type": "set", "of": {"type": "string"}}
    },
-   "domain": {"integrity": {}, "carry": {}, "metabolism": {}, "intake": {}, "unbuilt": {}},
-   "volume": "卷四 §2.5 :304（rules.body.integrity.lostBelow：number fraction，部位视为丧失的完好度阈值；值取李白 11-19 15:5x 裁定②，待试玩调）；unbuilt 体例同 rules.calendar.unbuilt，登在此处的键 bodyView 读到按未知；carry 照卷四 §2.5 :313 键表（S2-R1a，唯一读者 rules/body/load.mjs）；intake 为卷二十一 R21-4.3 的营养读法（S2-HH1，键 = 身体需要条目 supplyDim，唯一读者 rules/body/edible.mjs；gateRX、perKgRX 登 string，由 edible.mjs#compileIntake 装配期按 material 命名空间编译，编不过 E-MOD-RX 开局即拒（ruleValue 的核对不带 RX 作用域）；卷四 §2.5 未列此键，记勘误）",
+   "domain": {"integrity": {}, "carry": {}, "metabolism": {}, "intake": {}, "stomach": {}, "unbuilt": {}},
+   "volume": "卷四 §2.5 :304（rules.body.integrity.lostBelow：number fraction，部位视为丧失的完好度阈值；值取李白 11-19 15:5x 裁定②，待试玩调）；unbuilt 体例同 rules.calendar.unbuilt，登在此处的键 bodyView 读到按未知；carry 照卷四 §2.5 :313 键表（S2-R1a，唯一读者 rules/body/load.mjs）；intake 为卷二十一 R21-4.3 的营养读法（S2-HH1，键 = 身体需要条目 supplyDim，唯一读者 rules/body/edible.mjs；gateRX、perKgRX 登 string，由 edible.mjs#compileIntake 装配期按 material 命名空间编译，编不过 E-MOD-RX 开局即拒（ruleValue 的核对不带 RX 作用域）；卷四 §2.5 未列此键，记勘误）；stomach 为一次吃喝的胃容量与排空曲线（ALIVE-1，唯一读者 rules/status/stomach.mjs；卷四 §2.5 未列此键，记勘误）",
    "multiSourceMerge": "own_key_only",
-   "packOverridable": {"integrity": false, "carry": false, "metabolism": false, "intake": false, "unbuilt": false}
+   "packOverridable": {"integrity": false, "carry": false, "metabolism": false, "intake": false, "stomach": false, "unbuilt": false}
   },
   {
    "code": "health",

@@ -10,7 +10,7 @@ import { KernelError } from '../../kernel/errors.mjs';
 import { T, GRAMMAR_TOKENS } from '../../kernel/handles.mjs';
 import { dim } from '../../kernel/dimensions.mjs';
 import { evaluateRX, rxChildren } from '../../kernel/rx.mjs';
-import { fixedUnits8, fixedMultiply8, fixedToNumber8 } from '../../kernel/det-math.mjs';
+import { fixedUnits8, fixedMultiply8, fixedDivide8, fixedToNumber8 } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { rxScopeOf, rulesViewOf, compileRuleRX } from '../load/rx-compile.mjs';
 import { SPECIES_KIND } from './body-plan.mjs';
@@ -20,7 +20,7 @@ import { kindOfEntity } from '../../kernel/storage.mjs';
 
 /** @typedef {import('./body-plan.mjs').BodyEngine & {intake: CompiledIntake, needs: {rows: ReadonlyArray<{id: string, supplyDim: string | null}>}}} IntakeEngine */
 /** 一条供给维度的编好读法。 @typedef {Readonly<{gate: unknown, perKg: unknown}>} SupplyPath */
-/** 一行物态判定（gate 为 null 即其余全部）与该物态每分钟能吃喝的质量（千克，10⁸ 定点）。 @typedef {Readonly<{gate: unknown, pace8: bigint}>} PaceRow */
+/** 一行物态判定（gate 为 null 即其余全部）与该物态每分钟能吃喝的质量（千克，10⁸ 定点）。 @typedef {Readonly<{gate: unknown, matter: string, pace8: bigint}>} PaceRow */
 /** @typedef {Readonly<{eats: ReadonlyMap<string, unknown>, supply: ReadonlyMap<string, SupplyPath>, paces: ReadonlyArray<PaceRow>}>} CompiledIntake */
 /** 一份可食材料（T-4 parts）。 @typedef {Readonly<{material: string, massShare: number, assimilation: number}>} EdiblePart */
 
@@ -35,6 +35,9 @@ const NS = Object.freeze({ material: 'material', spoilage: 'lot.spoilage' });
 // 规则表 rules.body.intake（卷二十一 R21-4.3 的营养读法，主会话 Q7、Q8 甲）与需要条目字段 supplyDim。
 const INTAKE = Object.freeze({ table: 'body', key: 'intake', supply: 'supply', gateRX: 'gateRX', perKgRX: 'perKgRX', matterRows: 'matterRows', matter: 'matter', pace: 'paceKgPerMinute' });
 const SUPPLY_DIM = 'supplyDim';
+// 材料密度按物态分字段（卷三甲 §2.1 density.solid / liquid / gas），字段名即物态代号去掉族前缀（matter_liquid → liquid）。
+const DENSITY = 'density';
+const CODE_SEP = '_';
 const RX_ERR = 'E-MOD-RX';
 const ZERO8 = 0n;
 
@@ -85,7 +88,7 @@ export function compileIntake(world) {
     const where = `rules.${INTAKE.table}.${INTAKE.key}.${INTAKE.matterRows}[${i}]`;
     const pace = Object(rule[INTAKE.pace])[row[INTAKE.matter]];
     if (typeof pace !== 'number' || pace <= 0) throw new KernelError('E-DIM-DOMAIN-RANGE', {}, `${where}: ${INTAKE.pace}.${String(row[INTAKE.matter])} must be > 0`);
-    return Object.freeze({ gate: row[INTAKE.gateRX] === null ? null : compileRuleRX(scope, row[INTAKE.gateRX], new Map(), `${where}.${INTAKE.gateRX}`, 'E-MOD-RX'), pace8: fixedUnits8(pace) });
+    return Object.freeze({ gate: row[INTAKE.gateRX] === null ? null : compileRuleRX(scope, row[INTAKE.gateRX], new Map(), `${where}.${INTAKE.gateRX}`, 'E-MOD-RX'), matter: String(row[INTAKE.matter]), pace8: fixedUnits8(pace) });
   });
   const needVocab = Object(Object(dimDefDeclared(registry, 'needRecover')).key).vocab;
   for (const [id, e] of Object.entries(Object(Object(families[String(needVocab)]).entries))) {
@@ -241,6 +244,30 @@ export function supplyOf(engine, state, subjectId, itemRef, massKg) {
   return out;
 }
 
+/** 一份材料吃喝时按哪种物态算（matterRows 从上到下第一条成立的行；耗时与胃里体积同用这一处）；没有即 E-DIM-UNKNOWN-READ。 @param {IntakeEngine} engine @param {unknown} state @param {string} itemRef @param {string} mat @returns {PaceRow} */
+function paceRowOf(engine, state, itemRef, mat) {
+  const row = engine.intake.paces.find((p) => p.gate === null || evalOnMaterial(engine, state, mat, p.gate) === true);
+  if (row === undefined) throw new KernelError('E-DIM-UNKNOWN-READ', {}, `${itemRef}: no rules.${INTAKE.table}.${INTAKE.key}.${INTAKE.matterRows} row covers ${mat}`);
+  return row;
+}
+
+/**
+ * 一份东西吃下去占多少体积（升，10⁸ 定点），按物态分：Σ 质量 × 份额 ÷ 该份材料在所按物态下的密度。密度读不到即 E-DIM-UNKNOWN-READ，不拿别的物态顶替。
+ * @param {IntakeEngine} engine @param {unknown} state @param {string} itemRef @param {number} massKg @returns {ReadonlyMap<string, bigint>}
+ */
+export function intakeVolumes(engine, state, itemRef, massKg) {
+  /** @type {Map<string, bigint>} */
+  const out = new Map();
+  for (const { mat, w } of compositionOf(engine, state, itemRef)) {
+    const { matter } = paceRowOf(engine, state, itemRef, mat);
+    const density = Object(matRead(engine, state, mat, DENSITY))[matter.slice(matter.indexOf(CODE_SEP) + 1)];
+    if (typeof density !== 'number') throw new KernelError('E-DIM-UNKNOWN-READ', {}, `${itemRef}: ${mat} has no density as ${matter}`);
+    const liters = fixedDivide8(fixedMultiply8(fixedUnits8(massKg), fixedUnits8(w)), fixedUnits8(density));
+    out.set(matter, (out.get(matter) ?? ZERO8) + liters);
+  }
+  return out;
+}
+
 /**
  * 吃喝一份东西要多少分钟（李白 2026-11-30 裁定 D3）：逐份材料按 rules.body.intake.matterRows 从上到下第一条成立的行定物态，用该物态的速率；
  * Σ 质量 × 份额 ÷ 速率，全程整数有理数，最后一次向上取整。有一份定不了物态（没有行成立）即 E-DIM-UNKNOWN-READ，不拿缺省速率顶替。
@@ -252,8 +279,7 @@ export function intakeMinutes(engine, state, itemRef, massKg) {
   let num = ZERO8;
   let den = 1n;
   for (const { mat, w } of compositionOf(engine, state, itemRef)) {
-    const row = engine.intake.paces.find((p) => p.gate === null || evalOnMaterial(engine, state, mat, p.gate) === true);
-    if (row === undefined) throw new KernelError('E-DIM-UNKNOWN-READ', {}, `${itemRef}: no rules.${INTAKE.table}.${INTAKE.key}.${INTAKE.matterRows} row covers ${mat}`);
+    const row = paceRowOf(engine, state, itemRef, mat);
     const d = one * row.pace8;
     num = num * d + m8 * fixedUnits8(w) * den;
     den *= d;

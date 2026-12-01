@@ -6,7 +6,7 @@
 // 状态实例只经 status.mjs 写（卷二十一 :233；勘误：执行器的钩子通道未建前钩子直调写函数，主会话 Q3 甲）。换亏空推进只改本文件。
 import { KernelError } from '../../kernel/errors.mjs';
 import { T, GRAMMAR_TOKENS } from '../../kernel/handles.mjs';
-import { matchPaths, kindOfEntity } from '../../kernel/storage.mjs';
+import { matchPaths, kindOfEntity, readPath, writePath, deleteMatch } from '../../kernel/storage.mjs';
 import { stateMemo, inputsOf } from '../../kernel/memo.mjs';
 import { txEmit } from '../../kernel/transaction.mjs';
 import { registerCadenceHook } from '../../kernel/scheduler.mjs';
@@ -148,10 +148,36 @@ export function scanNeedSubjects(engine, state) {
 
 // ---- 整拍推进 ----
 
-/** 整拍时长 Δ（日，10⁸ 标度）= tickMinutes ÷ 一日分钟数（R21-1.2；一日分钟数取公共入口 minutesPerDay）。 @param {NeedEngine} engine @returns {bigint} */
-function tickDays8(engine) {
+/** 一段分钟数折成日（10⁸ 标度；R21-1.2，一日分钟数取公共入口 minutesPerDay）。 @param {NeedEngine} engine @param {number} minutes @returns {bigint} */
+function days8(engine, minutes) {
+  return fixedDivide8(fixedUnits8(minutes), fixedUnits8(minutesPerDay(engine)));
+}
+
+/**
+ * 主体的亏空上次结算到哪一刻（ALIVE-1；总纲 2.1 锚点）：两拍之间结算过的记在 needSettled.<主体>，没有记录即 at 之前的最近一个整拍（at 恰在整拍上时取前一拍）。
+ * 整拍结算后删去记录，所以中途没结算过的主体每拍照旧恰按一整拍算。
+ * @param {NeedEngine} engine @param {unknown} state @param {string} id @param {number} at @returns {number}
+ */
+function settledAt(engine, state, id, at) {
+  const seen = readPath(state, engine.P.needSettled(id));
+  if (seen !== undefined) return Number(seen);
   const tick = Number(ruleValue(engine.docData, HEALTH.table, HEALTH.tickMinutes));
-  return fixedDivide8(fixedUnits8(tick), fixedUnits8(minutesPerDay(engine)));
+  return (Math.ceil(at / tick) - 1) * tick;
+}
+
+/**
+ * 把一个主体的亏空结算到 at 这一刻（吃喝、睡眠起止之前调，使补的是此刻真实的亏空，不是上一整拍的）。已终止即不动；结算到致死线的当刻就死（commit 调 die）。
+ * @param {NeedEngine} engine @param {unknown} state @param {string} id @param {unknown} tx @param {number} at
+ */
+export function settleNeeds(engine, state, id, tx, at) {
+  if (engine.needs.rows.length === 0 || terminated(engine, state, id).ok) return;
+  const tick = Number(ruleValue(engine.docData, HEALTH.table, HEALTH.tickMinutes));
+  // 恰在整拍上且没有记录：整拍钩子已结算到此刻。
+  const seen = readPath(state, engine.P.needSettled(id));
+  const minutes = seen === undefined && at % tick === 0 ? 0 : at - settledAt(engine, state, id, at);
+  if (minutes <= 0) return;
+  tickSubject(engine, state, tx, id, at, days8(engine, minutes));
+  if (!terminated(engine, state, id).ok) writePath(state, engine.P.needSettled(id), at, tx);
 }
 
 /**
@@ -241,7 +267,7 @@ function commit(engine, state, tx, id, at, touched) {
 }
 
 /**
- * 一个主体在一个整拍边界上的需要结算（R21-1.8 的 ①②④⑤ 四件，③⑥⑦ 无亏空行参与）。
+ * 一个主体一段时间（dt8 日，整拍或上次结算以来）的需要结算（R21-1.8 的 ①②④⑤ 四件，③⑥⑦ 无亏空行参与）。
  * @param {NeedEngine} engine @param {unknown} state @param {unknown} tx @param {string} id @param {number} at @param {bigint} dt8
  */
 function tickSubject(engine, state, tx, id, at, dt8) {
@@ -335,10 +361,12 @@ function addExcess(engine, state, id, status, add, tx, at) {
  */
 export function needTick(engine, state, tx, boundaryMinute) {
   if (engine.needs.rows.length === 0) return;
-  const dt8 = tickDays8(engine);
   for (const id of needSubjects(engine, state)) {
     if (terminated(engine, state, id).ok) continue;
-    tickSubject(engine, state, tx, id, boundaryMinute, dt8);
+    const minutes = boundaryMinute - settledAt(engine, state, id, boundaryMinute);
+    const path = engine.P.needSettled(id);
+    deleteMatch(engine, state, path.pattern, path.segs, tx);
+    tickSubject(engine, state, tx, id, boundaryMinute, days8(engine, minutes));
   }
 }
 
