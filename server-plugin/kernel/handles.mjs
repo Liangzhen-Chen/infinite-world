@@ -374,7 +374,9 @@ export function makePathHandles(pathTypes, keyKinds, textPaths) {
       issued.add(path);
       return path;
     };
-    members[name] = Object.freeze(make);
+    // 没有参数的路径每次都一样：发一次，以后给同一个对象。
+    const only = arity === 0 ? make() : null;
+    members[name] = Object.freeze(only === null ? make : (/** @type {unknown[]} */ ...args) => (args.length === 0 ? only : make(...args)));
   }
   /** @param {any} path */
   const wasIssued = (path) => path !== null && typeof path === 'object' && issued.has(path);

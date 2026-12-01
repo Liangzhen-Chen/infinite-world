@@ -40,6 +40,7 @@ import { activityTie } from '../act/activity-order.mjs';
 import { decide, decidersAt, nextDecisionAt } from '../act/mind.mjs';
 import { compileWeather } from '../time_env/env.mjs';
 import { compileNeeds, NEED_SUBJECTS_DECL } from '../status/need.mjs';
+import { OWN_STATUS_DECL } from '../status/status.mjs';
 import { compileIntake } from '../body/edible.mjs';
 import { metabolismOf, compileMetabolism } from '../body/metabolism.mjs';
 import { checkSimTiers } from '../sim/sim-tiers.mjs';
@@ -94,7 +95,7 @@ function assertCaps(caps) {
 }
 
 // 依赖声明（卷二 :509–:513）：各模块导出的冻结常量在此收齐，装配期交 memo.mjs#closeInputs 算一次闭包挂 engine.inputs。
-const INPUT_DECLS = Object.freeze([DIM_DECL, NEED_SUBJECTS_DECL]);
+const INPUT_DECLS = Object.freeze([DIM_DECL, NEED_SUBJECTS_DECL, OWN_STATUS_DECL]);
 
 // 本卡只实现整片一个文件的分片方式（卷二十七 :553 part_single；族 partition 见卷二十七 :130）。后续加分片方式时同改本处与 kernel/save.mjs。
 const SUPPORTED_PARTITION = 'part_single';

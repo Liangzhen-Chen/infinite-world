@@ -8,6 +8,7 @@ import { startActivity } from '../../server-plugin/kernel/transaction.mjs';
 import { awake } from '../../server-plugin/rules/body/action-capacity.mjs';
 import { needSubjects } from '../../server-plugin/rules/status/need.mjs';
 import { responseTendency, perceivedAt8, stageMarks8 } from '../../server-plugin/rules/status/urge.mjs';
+import { sleepMinutes } from '../../server-plugin/rules/status/sleep.mjs';
 import { severityOf } from '../../server-plugin/rules/status/status.mjs';
 import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
 import { bodyView } from '../../server-plugin/rules/body/body.mjs';
@@ -65,7 +66,9 @@ test('2. 没有睡眠债即拒，状态与时钟不变', async () => {
 test('3. 睡着时不清醒、占着活动，别的事做不了；到点自己醒', async () => {
   const { g } = await boot('slp-busy-');
   assert.equal(g.advance(720).ok, true);
-  const npc = Object.keys(g.state.created).sort().find((id) => id.startsWith('npc_') && id !== g.menu(null).self.subject && g.state.created[id].props?.pos);
+  // 居民会自己行动：挑一个此刻没在做事、欠觉够睡一阵子的。
+  const npc = Object.keys(g.state.minds).sort().find((id) => g.state.activities?.[id] === undefined && (sleepMinutes(g.engine, g.state, id) ?? 0) > 10);
+  assert.ok(npc, '前提：有闲着又欠觉的居民');
   const r = startActivity(g.engine, g.state, { effects: [{ op: 'sleep', actor: npc }] }, npc);
   assert.equal(r.ok, true, r.code);
   assert.equal(awake(g.engine, g.state, npc).ok, false);
@@ -146,10 +149,11 @@ test('6. 睡着时分段推进逐位等价；睡过觉的档复演逐字节一�
   const run = async (tag, segments) => {
     const { g } = await boot(tag);
     assert.equal(g.advance(1000).ok, true);
-    for (const npc of Object.keys(g.state.created).sort().filter((id) => id.startsWith('npc_') && id !== g.menu(null).self.subject && g.state.created[id].props?.pos).slice(0, 3)) {
-      assert.equal(startActivity(g.engine, g.state, { effects: [{ op: 'sleep', actor: npc }] }, npc).ok, true);
-    }
     for (const m of segments) assert.equal(g.advance(m).ok, true);
+    // 居民自己睡：推进期间确有上百人睡着又醒来，最后一刻也还有人睡着（跨着分段边界）。
+    const slept = new Set(g.logBook.entries.filter((e) => e.verb === 'verb_status_onset' && e.payload.status === 'status_asleep').map((e) => e.payload.subject));
+    assert.ok(slept.size > 100, `睡过的 ${slept.size} 人`);
+    assert.ok(Object.values(g.state.activities).some((a) => a.effects[0].op === 'sleep'), '此刻有人睡着');
     return JSON.stringify(g.state);
   };
   assert.equal(await run('slp-seg-b-', [7, 13, 111, 360, 509, 440]), await run('slp-seg-a-', [1440]));

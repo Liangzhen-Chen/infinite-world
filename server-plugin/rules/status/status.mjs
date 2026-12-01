@@ -4,6 +4,7 @@
 // 路径一律经句柄 P 与内核登记模式，不按任何主体、状态行或族 id 分支。
 
 import { KernelError } from '../../kernel/errors.mjs';
+import { T, GRAMMAR_TOKENS } from '../../kernel/handles.mjs';
 import { writePath, matchPaths, deleteMatch, kindOfEntity, readPath } from '../../kernel/storage.mjs';
 import { dim, dimOrNull, DIM_DECL } from '../../kernel/dimensions.mjs';
 import { stateMemo, inputsOf } from '../../kernel/memo.mjs';
@@ -29,6 +30,16 @@ function instancePattern(engine, subjectId) {
   const { P } = engine;
   return P.statuses_status(subjectId, subjectId).pattern;
 }
+
+/**
+ * 「本人身上的状态」派生读数的依赖声明（装配层收进 engine.inputs；用 kernel/memo.mjs#inputsFor 换成某个主体）：本人的状态实例，
+ * 与整个 created（状态行自己可以在 created 里有偏离值，不能只看本人）。状态标记与档修正两处缓存同用。
+ */
+export const OWN_STATUS_DECL = Object.freeze({
+  node: 'ownStatus',
+  own: Object.freeze([Object.freeze(['statuses', GRAMMAR_TOKENS.wildcard]), Object.freeze([T.state_record.created])]),
+  uses: Object.freeze([]),
+});
 
 /**
  * 状态行的族维度在状态表里的声明（ref 的 vocab 即状态族所在的词表族，卷二 §1.11）：返回 {family: 该行的族条目代号, vocab: 词表族名}。

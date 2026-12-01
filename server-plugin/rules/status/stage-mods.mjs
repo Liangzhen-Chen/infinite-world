@@ -7,9 +7,9 @@
 import { KernelError } from '../../kernel/errors.mjs';
 import { T, GRAMMAR_TOKENS } from '../../kernel/handles.mjs';
 import { fixedUnits, fixedAdd, fixedMultiply, fixedToNumber, fixedScale } from '../../kernel/det-math.mjs';
-import { stateMemo } from '../../kernel/memo.mjs';
+import { inputsFor, inputsOf, stateMemo } from '../../kernel/memo.mjs';
 import { ruleValue } from '../load/registry.mjs';
-import { statusView, severityOf, stageRowOf } from './status.mjs';
+import { OWN_STATUS_DECL, statusView, severityOf, stageRowOf } from './status.mjs';
 
 // 卷二 §3.1 身体能力的修正键命名空间（`body.<capability>`，§3.6）与身体图表头里能力维度所在段；档行与修正项字段（卷二 :370、§3.2）；维度表头 stacking 取值（卷二 :1461）。
 const CAPABILITY_NS = 'body';
@@ -37,8 +37,7 @@ function targetsOf(ctx) {
  * @returns {ReadonlyArray<Readonly<{target: string, value: bigint, stage: string, from: string}>>}
  */
 function stageModsOf(engine, state, id) {
-  const { P } = Object(engine);
-  const inputs = [P.statuses_status(id, id).segs.slice(0, 2), [P.created_props(id, id).segs[0]]];
+  const inputs = inputsFor(inputsOf(Object(engine), OWN_STATUS_DECL.node), id);
   return stateMemo(state, engine, [STAGE_MODS_MEMO, id], () => {
     /** @type {Array<Readonly<{target: string, value: bigint, stage: string, from: string}>>} */
     const out = [];

@@ -95,7 +95,7 @@ test('1b. 不重复算：两拍之间喝过水的人，到下一整拍只涨喝�
   const { g, who } = await boot('ing-anchor-');
   assert.equal(draw(g, 5).ok, true);
   assert.equal(g.advance(1440).ok, true);
-  assert.deepEqual(Object.keys(g.state.needSettled ?? {}), []);
+  assert.equal(g.state.needSettled?.[who], undefined, '本人还没吃喝过，不留结算时刻（居民自己吃喝，各有各的）');
   const tick = Number(ruleValue(g.engine.docData, 'health', 'tickMinutes'));
   assert.equal(eat(g, 'res_water', 2).ok, true);
   const end = clockMinute(g.engine, g.state);

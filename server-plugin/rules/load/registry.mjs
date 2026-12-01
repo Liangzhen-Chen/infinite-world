@@ -165,6 +165,7 @@ export function ruleValue(raw, code, key) {
 // 否则照旧现核（不合照旧抛，抛出的不缓存）。缓存挂在副本对象上（kernel/memo.mjs），副本不经内核写，依赖键的代号恒定。
 const RULE_VALUE_MEMO = 'rules/load/registry.mjs#ruleValue';
 const RULE_ROW_MEMO = 'rules/load/registry.mjs#ruleRow';
+const FROZEN = 'frozen';
 const RULE_MEMO_INPUTS = Object.freeze([Object.freeze(['tableDocs'])]);
 
 /**
@@ -172,6 +173,8 @@ const RULE_MEMO_INPUTS = Object.freeze([Object.freeze(['tableDocs'])]);
  * @param {object} raw @param {string} memo @param {string} code @param {string} key @param {KeyRow[] | undefined} rows @param {() => unknown} check @returns {unknown}
  */
 function checkedOnce(raw, memo, code, key, rows, check) {
+  // 整份副本装载后深冻结（mount.mjs#deepFreeze）：行与值不可能再换，不必每次从表里重找那一行来比；没冻结的（测试直接交的副本）照旧比。
+  if (Object.isFrozen(raw) && Object.isFrozen(rows)) return stateMemo(raw, undefined, [memo, code, key, FROZEN], check, RULE_MEMO_INPUTS);
   const row = Array.isArray(rows) ? rows.find((r) => r.key === key) : undefined;
   if (!row || !Object.hasOwn(row, 'value')) return check();
   const hit = stateMemo(raw, undefined, [memo, code, key], () => ({ row, value: check() }), RULE_MEMO_INPUTS);

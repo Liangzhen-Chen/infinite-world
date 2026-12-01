@@ -212,6 +212,26 @@ export function inputsOf(engine, node) {
   return table.get(name);
 }
 
+// 依赖路径里的通配段换成一个实体 id 之后的冻结数组：按（原数组, id）记住，同一实体反复读时不必每次重拼（parsedInputs 认得冻结数组）。只取决于两个参数，不随状态变。
+/** @type {WeakMap<object, Map<string, ReadonlyArray<ReadonlyArray<string>>>>} */
+const boundInputs = new WeakMap();
+
+/**
+ * 把依赖路径里的通配段换成 id（冻结；同样的参数给同一个对象）。每组记住的 id 个数有上限（memoMaxCells），满了清空重记，只影响快慢。
+ * @param {ReadonlyArray<ReadonlyArray<string>>} inputs inputsOf 给的冻结数组 @param {string} id @returns {ReadonlyArray<ReadonlyArray<string>>}
+ */
+export function inputsFor(inputs, id) {
+  let byId = boundInputs.get(inputs);
+  if (byId === undefined) boundInputs.set(inputs, (byId = new Map()));
+  let out = byId.get(id);
+  if (out === undefined) {
+    if (maxCells !== null && byId.size >= maxCells) byId.clear();
+    out = Object.freeze(inputs.map((p) => Object.freeze(p.map((s) => (s === GRAMMAR_TOKENS.wildcard ? id : s)))));
+    byId.set(id, out);
+  }
+  return out;
+}
+
 // ---- 事务的底层写函数（由 transaction.mjs 转出；放在这里，storage.mjs 才不必反过来引用 transaction.mjs）----
 
 /** 核对 tx 是该 state 的、仍开着的写入作用域；否则抛。 @param {unknown} state @param {import('./transaction.mjs').WriteScope | null | undefined} tx @returns {import('./transaction.mjs').WriteScope} */

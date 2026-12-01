@@ -5,6 +5,7 @@
 // 没有睡眠债即拒。昼夜节律（过程 C）没建，入睡时刻不跟着天黑走。玩家与居民同一条规则。
 import { KernelError } from '../../kernel/errors.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
+import { txEmit } from '../../kernel/transaction.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { awake, terminated } from '../body/action-capacity.mjs';
@@ -35,9 +36,14 @@ export function sleepWriter(engine, state, effect) {
   const id = String(effect.actor);
   const status = String(Object(ruleValue(engine.docData, 'health', 'sleep')).status);
   const at = () => clockMinute(engine, state);
+  // 睡着、醒来各发一条状态事件（卷二十一 §4.1.4：实例出现、移除各发一个动词），与亏空行同一组动词。
+  const verbs = Object(ruleValue(engine.docData, 'health', 'statusVerbs'));
+  const tell = (/** @type {unknown} */ tx, /** @type {unknown} */ verb, /** @type {object} */ more) => txEmit(tx, { verb: String(verb), payload: { subject: id, status, stage: 0, prevStage: null, at: at(), ...more }, targets: [id] });
   const write = (/** @type {unknown} */ tx) => {
     settleNeeds(engine, state, id, tx, at());
-    if (!terminated(engine, state, id).ok) removeStatus(engine, state, id, status, tx);
+    if (terminated(engine, state, id).ok) return;
+    removeStatus(engine, state, id, status, tx);
+    tell(tx, verbs.removed, { instance: status });
   };
   if (statusView(engine, state, id).some((s) => s.instance === status)) return { write };
   const up = awake(engine, state, id);
@@ -46,7 +52,9 @@ export function sleepWriter(engine, state, effect) {
   if (minutes === null) throw new KernelError('E-ACT-PRECONDITION', {}, `${id} is not tired, there is no sleep to catch up on`);
   const begin = (/** @type {unknown} */ tx) => {
     settleNeeds(engine, state, id, tx, at());
-    if (!terminated(engine, state, id).ok) addStatus(engine, state, id, status, status, tx, at());
+    if (terminated(engine, state, id).ok) return;
+    addStatus(engine, state, id, status, status, tx, at());
+    tell(tx, verbs.onset, {});
   };
   return { advanceMinutes: minutes, begin, write };
 }

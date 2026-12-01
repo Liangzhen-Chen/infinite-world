@@ -9,6 +9,7 @@
 import { KernelError } from '../../kernel/errors.mjs';
 import { T, GRAMMAR_TOKENS } from '../../kernel/handles.mjs';
 import { dim } from '../../kernel/dimensions.mjs';
+import { stateMemo } from '../../kernel/memo.mjs';
 import { evaluateRX, rxChildren } from '../../kernel/rx.mjs';
 import { fixedUnits8, fixedMultiply8, fixedDivide8, fixedToNumber8 } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
@@ -218,6 +219,19 @@ function partsFor(engine, state, speciesId, itemRef, path) {
   return out;
 }
 
+// 只由物品、它的材料（和物种）推出的几样读数：吃喝前后要反复问，按这几个实体缓存（材料与物品在 created 里的偏离值一变即作废）。
+const ITEM_MEMO = Object.freeze({ supply: 'rules/body/edible.mjs#supplyOf', volumes: 'rules/body/edible.mjs#intakeVolumes', minutes: 'rules/body/edible.mjs#intakeMinutes' });
+
+/**
+ * 按物品与其材料（另加 also 里的实体）缓存 build 的结果。调用者不得改它。
+ * @template T
+ * @param {IntakeEngine} engine @param {unknown} state @param {string} itemRef @param {ReadonlyArray<unknown>} key @param {readonly string[]} also @param {() => T} build @returns {T}
+ */
+function onItem(engine, state, itemRef, key, also, build) {
+  const ids = [itemRef, ...compositionOf(engine, state, itemRef).map(({ mat }) => mat), ...also];
+  return stateMemo(state, engine, key, build, ids.map((id) => [T.state_record.created, id]));
+}
+
 /**
  * supplyOf(engine, state, subjectId, itemRef, massKg) → Map<需要条目, 供给量>（卷二十一 R21-4.3、卷四 T-4 每份的摄入 = 质量 × w_m × 营养维度 × assimilation）：
  * 对每条写了 supplyDim 的身体需要条目，供给量 = Σ 计入的份 massKg × w_m × perKgRX(材料) × assimilation；perKgRX 读数未知的份不计（缺口）。
@@ -226,6 +240,11 @@ function partsFor(engine, state, speciesId, itemRef, path) {
  */
 export function supplyOf(engine, state, subjectId, itemRef, massKg) {
   const speciesId = bodyOf(engine, state, subjectId).speciesId;
+  return onItem(engine, state, itemRef, [ITEM_MEMO.supply, speciesId, itemRef, massKg], [speciesId], () => supplyBySpecies(engine, state, speciesId, itemRef, massKg));
+}
+
+/** supplyOf 的取值（不缓存）：只取决于物种、物品、材料与质量，同物种的人共用。 @param {IntakeEngine} engine @param {unknown} state @param {string} speciesId @param {string} itemRef @param {number} massKg @returns {ReadonlyMap<string, number>} */
+function supplyBySpecies(engine, state, speciesId, itemRef, massKg) {
   const m8 = fixedUnits8(massKg);
   /** @type {Map<string, number>} */
   const out = new Map();
@@ -256,6 +275,11 @@ function paceRowOf(engine, state, itemRef, mat) {
  * @param {IntakeEngine} engine @param {unknown} state @param {string} itemRef @param {number} massKg @returns {ReadonlyMap<string, bigint>}
  */
 export function intakeVolumes(engine, state, itemRef, massKg) {
+  return onItem(engine, state, itemRef, [ITEM_MEMO.volumes, itemRef, massKg], [], () => volumesOf(engine, state, itemRef, massKg));
+}
+
+/** intakeVolumes 的取值（不缓存）。 @param {IntakeEngine} engine @param {unknown} state @param {string} itemRef @param {number} massKg @returns {ReadonlyMap<string, bigint>} */
+function volumesOf(engine, state, itemRef, massKg) {
   /** @type {Map<string, bigint>} */
   const out = new Map();
   for (const { mat, w } of compositionOf(engine, state, itemRef)) {
@@ -274,6 +298,11 @@ export function intakeVolumes(engine, state, itemRef, massKg) {
  * @param {IntakeEngine} engine @param {unknown} state @param {string} itemRef @param {number} massKg @returns {number}
  */
 export function intakeMinutes(engine, state, itemRef, massKg) {
+  return onItem(engine, state, itemRef, [ITEM_MEMO.minutes, itemRef, massKg], [], () => minutesOf(engine, state, itemRef, massKg));
+}
+
+/** intakeMinutes 的取值（不缓存）。 @param {IntakeEngine} engine @param {unknown} state @param {string} itemRef @param {number} massKg @returns {number} */
+function minutesOf(engine, state, itemRef, massKg) {
   const m8 = fixedUnits8(massKg);
   const one = fixedUnits8(1);
   let num = ZERO8;

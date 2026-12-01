@@ -7,7 +7,7 @@
 
 import { KernelError } from './errors.mjs';
 import { T, GRAMMAR_TOKENS } from './handles.mjs';
-import { stateMemo, inputsOf } from './memo.mjs';
+import { stateMemo, inputsFor, inputsOf } from './memo.mjs';
 import { fixedUnits, fixedCurveAt } from './det-math.mjs';
 
 const DIM_MEMO = 'kernel/dimensions.mjs#dim';
@@ -90,7 +90,7 @@ export function dim(engine, state, kind, id, dimension) {
 export function dimOrNull(engine, state, kind, id, dimension) {
   const key = [DIM_MEMO, kind, id, dimension];
   // 声明的通配段换成被读的实体 id：dim 只读 state.created[id]（偏离行、template；classesFrom 的目标行与实体行、类别行都是加载期数据），不读别的运行期实体。
-  const inputs = inputsOf(engine, `${DIM_NODE}${kind}`).map((p) => p.map((s) => (s === GRAMMAR_TOKENS.wildcard ? id : s)));
+  const inputs = inputsFor(inputsOf(engine, `${DIM_NODE}${kind}`), id);
   return stateMemo(state, engine, key, () => {
     const got = findBase(engine, state, kind, id, dimension);
     return got === null ? null : Object.freeze({ known: true, applicable: true, value: got.value, source: got.source, current: true });

@@ -121,8 +121,11 @@ export function parseAccount(engine, text) {
 
 /** 四段 → 账户串。 @param {LedgerEngine} engine @param {Account} a @returns {string} */
 function accountText(engine, a) {
-  return [a.holder, a.purpose, a.resource, a.key].join(accountRule(engine).sep);
+  return joinAccount(accountRule(engine).sep, a);
 }
+
+/** 四段按给定分隔符拼成账户串（一次要拼很多个时，分隔符只取一次）。 @param {string} sep @param {Account} a @returns {string} */
+const joinAccount = (sep, a) => [a.holder, a.purpose, a.resource, a.key].join(sep);
 
 /** 持有人名下的余额表（struct:holderAccounts；没有即空）。 @param {LedgerEngine} engine @param {LedgerState} state @param {string} holder @returns {HolderBook} */
 function holderAccounts(engine, state, holder) {
@@ -926,10 +929,11 @@ export function balance(engine, state, accountKey) {
 export function accountsOf(engine, state, holderId) {
   /** @type {Array<Readonly<{account: string, purpose: string, resource: string, key: string, balance: number}>>} */
   const out = [];
+  const { sep } = accountRule(engine);
   for (const [purpose, byRes] of Object.entries(holderAccounts(engine, state, holderId))) {
     for (const [resource, byKey] of Object.entries(Object(byRes))) {
       for (const [key, v] of Object.entries(Object(byKey))) {
-        out.push(Object.freeze({ account: accountText(engine, { holder: holderId, purpose, resource, key }), purpose, resource, key, balance: Number(v) }));
+        out.push(Object.freeze({ account: joinAccount(sep, { holder: holderId, purpose, resource, key }), purpose, resource, key, balance: Number(v) }));
       }
     }
   }

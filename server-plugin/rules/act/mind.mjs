@@ -133,9 +133,11 @@ function goThere(engine, state, id, known, c, weight, extra, carry) {
     const walk = meal === null ? null : possible(() => walkMinutes(engine, state, id, place));
     if (meal === null || walk === null) return [];
     const spare = Math.max(0, ...drawnAt(engine, state, place).filter((d) => physicalItemOf(engine, d.product) === seen.item).map(carry));
+    /** @type {[number, number]} 成的可能（拉普拉斯法则） */
+    const odds = [seen.won + 1, seen.won + seen.lost + 2];
     return [{
       effects: [{ op: 'walk', actor: id, place }], minutes: extra + walk + meal.minutes + (spare > 0 ? 1 : 0),
-      relief: meal.relief + pieceRelief(engine, state, id, seen.item, c) * BigInt(spare), odds: /** @type {[number, number]} */ ([seen.won + 1, seen.won + seen.lost + 2]), goal: { place, need: c.row.id },
+      relief: meal.relief + pieceRelief(engine, state, id, seen.item, c) * BigInt(spare), odds, goal: { place, need: c.row.id },
     }];
   });
 }
@@ -188,7 +190,7 @@ function better(a, b) {
 }
 
 /**
- * 到了这一刻，本人先核对上次为之去的地方成没成（记进 known），再选一件事做；没有可做的就等到下一个要紧点。返回零耗时落账的事件（通常为空）。
+ * 到了这一刻，本人先核对上次为之去的地方成没成（记进 known），再选一件事做；没有可做的就等到下一个要紧点。返回开始时就发生的事件（如入睡；通常为空）。
  * @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @returns {ReadonlyArray<Readonly<{verb: string, payload: object, targets: readonly string[]}>>}
  */
 export function decide(engine, state, id, at) {

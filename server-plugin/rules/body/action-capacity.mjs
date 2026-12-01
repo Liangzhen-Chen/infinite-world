@@ -3,9 +3,10 @@
 // 实现里不出现任何族 id、状态行 id、词表族名或实体 kind：族条目所在的词表族取状态表 family 维度的声明。
 
 import { KernelError } from '../../kernel/errors.mjs';
+import { inputsFor, inputsOf, stateMemo } from '../../kernel/memo.mjs';
 import { readPath } from '../../kernel/storage.mjs';
 import { ruleValue } from '../load/registry.mjs';
-import { statusView, statusFamilyOf } from '../status/status.mjs';
+import { OWN_STATUS_DECL, statusView, statusFamilyOf } from '../status/status.mjs';
 import { capabilityFact } from './body.mjs';
 import { capabilityOf, dimKeyOf } from './load.mjs';
 
@@ -32,9 +33,23 @@ export function terminated(engine, state, subject) {
   const { P } = engine;
   const mark = readPath(state, P.terminated(subject));
   if (mark !== undefined) return Object.freeze({ ok: true, reason: String(Object(mark).cause) });
-  const hit = statusView(engine, state, subject).find((s) => familyFlag(engine, state, s, TERMINAL_FIELD));
-  return Object.freeze(hit === undefined ? { ok: false, reason: null } : { ok: true, reason: hit.status });
+  const hit = flagsOf(engine, state, subject)[TERMINAL_FIELD];
+  return Object.freeze(hit === null ? { ok: false, reason: null } : { ok: true, reason: hit });
 }
+
+/**
+ * 主体身上第一条带某个族标记的状态行（终止类、失能类、视为非清醒），没有为 null。只随本人的状态实例与状态行（created 里的偏离值）变，按这两处缓存：
+ * 每次行动要判好几遍，不必每遍都重查各状态的族。
+ * @param {LifeEngine} engine @param {unknown} state @param {string} subject @returns {Readonly<Record<string, string | null>>}
+ */
+function flagsOf(engine, state, subject) {
+  return stateMemo(state, engine, [FLAGS_MEMO, subject], () => {
+    const view = statusView(engine, state, subject);
+    return Object.freeze(Object.fromEntries([TERMINAL_FIELD, INCAPACITATING_FIELD, SUPPRESSES_AWAKE_FIELD]
+      .map((field) => [field, view.find((s) => familyFlag(engine, state, s, field))?.status ?? null])));
+  }, inputsFor(inputsOf(Object(engine), OWN_STATUS_DECL.node), subject));
+}
+const FLAGS_MEMO = 'rules/body/action-capacity.mjs#flagsOf';
 
 /** 状态实例所属族条目的布尔字段是否为真。 @param {LifeEngine} engine @param {unknown} state @param {{status: string, family: string}} s @param {string} field @returns {boolean} */
 function familyFlag(engine, state, s, field) {
@@ -54,8 +69,8 @@ function familyFlag(engine, state, s, field) {
 export function can(engine, state, subject, capability) {
   const gone = terminated(engine, state, subject);
   if (gone.ok) return Object.freeze({ ok: false, reason: gone.reason });
-  const down = statusView(engine, state, subject).find((s) => familyFlag(engine, state, s, INCAPACITATING_FIELD));
-  if (down !== undefined) return Object.freeze({ ok: false, reason: down.status });
+  const down = flagsOf(engine, state, subject)[INCAPACITATING_FIELD];
+  if (down !== null) return Object.freeze({ ok: false, reason: down });
   const key = dimKeyOf(engine, capability);
   const fact = capabilityFact(engine, state, subject, key);
   const limit = Object(ruleValue(engine.docData, CAPACITY, LIMITED))[key];
@@ -68,7 +83,7 @@ export function can(engine, state, subject, capability) {
  * @param {LifeEngine} engine @param {unknown} state @param {string} subject @returns {string | null}
  */
 export function asleepBy(engine, state, subject) {
-  return statusView(engine, state, subject).find((s) => familyFlag(engine, state, s, SUPPRESSES_AWAKE_FIELD))?.status ?? null;
+  return flagsOf(engine, state, subject)[SUPPRESSES_AWAKE_FIELD];
 }
 
 /**
