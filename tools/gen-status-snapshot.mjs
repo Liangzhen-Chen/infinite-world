@@ -1,10 +1,8 @@
-// 状态快照生成器（docs/gemini/kickoff-1125.md:485 L-11）：把 git 提交、入口接通率、门禁基线与在途卡渲染成 ≤80 行的只读快照。
+// 状态快照生成器（docs/gemini/kickoff-1125.md:485 L-11）：把 git 提交与在途卡渲染成 ≤80 行的只读快照。
 // 唯一渲染入口 renderSnapshot(inputs) 是纯函数；CLI 只按 process.cwd() 读盘、跑 git、写文件。
 // 不读墙钟（kickoff-1125.md:399）：生成基准的提交时间只取自 git，同一提交上两次生成逐字节相同。
 
-import { existsSync, readFileSync, readdirSync, mkdirSync } from 'node:fs';
-import { writeCliOut } from './accept/lib/cli-out.mjs';
-import { ENTRY_REGISTRY_FILE, readEntryRegistry } from './accept/lib/registry-files.mjs';
+import { existsSync, readFileSync, readdirSync, mkdirSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,19 +15,15 @@ const SUBJECT_MAX_CHARS = 60;
 const SNAPSHOT_PATH = 'docs/状态快照.generated.md';
 const CARD_ARCHIVE_DIR = 'docs/卡档案';
 const CARD_TEMPLATE_DIR = '_template';
-const REGISTRY_PATH = ENTRY_REGISTRY_FILE;
-const BASELINE_PATH = 'tools/accept/baseline.json';
 const SECTION_HEAD = '## 生成基准';
 const SECTION_COMMITS = '## 最近提交';
-const SECTION_REGISTRY = '## 入口接通';
-const SECTION_BASELINE = '## 门禁基线';
 const SECTION_CARDS = '## 在途卡';
 // 在途卡段末尾的已合名单占一行，截断时先留出来。
 const MERGED_LINES = 1;
 // 已合判据（SLIM-1B-A 改）：state.json 现版本随一次标题以「合入 PR #<号>」开头的真合并进了 HEAD 某父提交的历史（GitHub PR 合并提交的标题写法）。
 const MERGE_PR_SUBJECT = '^合入 PR #[0-9]';
-// 受检段从「入口接通」起到文末；「生成基准」「最近提交」不受检（提交快照本身就会让 HEAD 与提交列表变化）。
-const CHECKED_HEADING = SECTION_REGISTRY;
+// 受检段从「在途卡」起到文末；「生成基准」「最近提交」不受检（提交快照本身就会让 HEAD 与提交列表变化）。
+const CHECKED_HEADING = SECTION_CARDS;
 
 const missing = (what) => `（缺：${what}）`;
 const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
@@ -43,28 +37,6 @@ function commitLine(commit) {
   if (!commit.sha) return missing('sha');
   if (!commit.subject) return missing('subject');
   return `${commit.sha} ${truncateChars(commit.subject, SUBJECT_MAX_CHARS)}`;
-}
-
-function registryLine(registry) {
-  if (!registry || typeof registry !== 'object') return missing(REGISTRY_PATH);
-  if (!Array.isArray(registry.entries)) return missing('entries');
-  const total = registry.entries.length;
-  const wired = registry.entries.filter((entry) => entry && typeof entry.file === 'string' && entry.file.trim() !== '').length;
-  const rate = total === 0 ? 0 : Math.floor((wired / total) * 100);
-  return `- 条目总数 ${total}；file 非空 ${wired}；接通率 ${rate}%`;
-}
-
-function baselineLine(baseline) {
-  if (!baseline || typeof baseline !== 'object') return missing(BASELINE_PATH);
-  if (!Array.isArray(baseline.rows)) return missing('rows');
-  let sum = 0;
-  let unlocked = 0;
-  for (const row of baseline.rows) {
-    if (!row || typeof row !== 'object' || typeof row.current !== 'number' || Number.isNaN(row.current)) return missing('current');
-    sum += row.current;
-    if (row.locked !== true) unlocked += 1;
-  }
-  return `- 分量总数 ${baseline.rows.length}；current 之和 ${sum}；未锁定 ${unlocked}`;
 }
 
 function cardName(card) {
@@ -109,7 +81,7 @@ function appendCardLines(lines, cardLines, reserve = 0) {
 
 // 唯一渲染入口：输入为已读好的数据对象，返回字符串（纯函数，不碰盘也不碰 git）。
 export function renderSnapshot(inputs = {}) {
-  const { head, commits, registry, baseline, cards, merged } = inputs || {};
+  const { head, commits, cards, merged } = inputs || {};
   const lines = [];
   lines.push(SNAPSHOT_TITLE);
   lines.push('');
@@ -124,12 +96,6 @@ export function renderSnapshot(inputs = {}) {
   if (!Array.isArray(commits)) lines.push(missing('commits'));
   else if (commits.length === 0) lines.push('（无）');
   else for (const commit of commits.slice(0, MAX_COMMITS)) lines.push(commitLine(commit));
-  lines.push('');
-  lines.push(SECTION_REGISTRY);
-  lines.push(registryLine(registry));
-  lines.push('');
-  lines.push(SECTION_BASELINE);
-  lines.push(baselineLine(baseline));
   lines.push('');
   lines.push(SECTION_CARDS);
   appendCardLines(lines, cardSectionLines(cards, merged), MERGED_LINES);
@@ -163,16 +129,6 @@ function readCommits(root) {
   }
 }
 
-function readJson(root, relPath) {
-  const full = join(root, relPath);
-  if (!existsSync(full)) return null;
-  try {
-    return JSON.parse(readFileSync(full, 'utf8'));
-  } catch {
-    return null;
-  }
-}
-
 // 只扫 docs/卡档案/<卡>/state.json；_template 是模板不是在途卡。返回 [{ dir, state }]。
 function readCardEntries(root) {
   const base = join(root, CARD_ARCHIVE_DIR);
@@ -190,15 +146,6 @@ function readCardEntries(root) {
     cards.push({ dir: entry.name, state });
   }
   return cards;
-}
-
-// 总登记表按主文件与分片的合并结果读（S2-SH）；读不出（缺文件、坏 JSON、分片冲突）同 readJson 记为缺。
-function readRegistry(root) {
-  try {
-    return readEntryRegistry(root).registry;
-  } catch {
-    return null;
-  }
 }
 
 // 已合卡（S2-GOV Q3）：只读 HEAD 的历史，不联网、不读分支引用。
@@ -245,8 +192,6 @@ function collectInputs(root, { pending = false } = {}) {
   return {
     head: readHead(root),
     commits: readCommits(root),
-    registry: readRegistry(root),
-    baseline: readJson(root, BASELINE_PATH),
     cards: entries ? entries.map((entry) => entry.state) : null,
     merged: readMergedCards(root, entries, { pending }),
   };
@@ -310,7 +255,7 @@ function main(argv) {
     return;
   }
   mkdirSync(dirname(target), { recursive: true });
-  writeCliOut(root, target, memoryText);
+  writeFileSync(target, memoryText);
   process.stdout.write(`已写入 ${target}\n`);
 }
 

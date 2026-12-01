@@ -1,4 +1,0 @@
-export function load(doc) {
-  if (doc.metadata.format === 'x') return null;
-  return doc;
-}

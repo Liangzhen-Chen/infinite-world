@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { init } from '../../server-plugin/index.mjs';
 import { express } from '../support/express.mjs';
-import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
+import { testTempRoot, removeTempRoot } from '../support/temp-root.mjs';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { canonical, createEntity, setEntityProp, writePath } from '../../server-plugin/kernel/storage.mjs';
 import { dimOrNull } from '../../server-plugin/kernel/dimensions.mjs';

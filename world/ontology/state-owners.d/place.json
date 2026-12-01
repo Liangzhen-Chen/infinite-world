@@ -6,7 +6,8 @@
   ,{"ns": "act.maxMinutes", "type": "number", "args": 0, "setFields": [], "entry": "本次动作所属动作类一次推进的上限分钟数（rules.act.advanceMaxMinutes 里该类的值；rules/act/catalog.mjs 读数；效果族 eff_take_stock 把它作为 take 的总时间上限 maxMinutes）", "shape": "minute", "volume": "卷九 §2.5 :324；ALIVE-1 PR-A，李白 11-30 裁定总时间（投入加往返）不得超过上限，并批准本读数"}
  ],
  "systems": {
-  "take": {"primitiveWriter": {"ops": ["take"], "handler": "rules/place/resource-field.mjs#takeWriter"}}
+  "take": {"primitiveWriter": {"ops": ["take"], "handler": "rules/place/resource-field.mjs#takeWriter"}},
+  "stow": {"primitiveWriter": {"ops": ["stow"], "handler": "rules/place/stow.mjs#stowWriter"}}
  },
  "kernelApi": {
   "exports": [

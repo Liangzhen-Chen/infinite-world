@@ -1,2 +1,0 @@
-import { tempAt } from './rules/time_env/season.mjs';
-export const t = tempAt;

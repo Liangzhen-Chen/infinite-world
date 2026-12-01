@@ -1,3 +1,0 @@
-export function names(v) {
-  return Object.keys(v).sort();
-}

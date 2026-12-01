@@ -197,3 +197,38 @@ export function inputsOf(engine, node) {
   if (name === undefined) throw undeclared(node);
   return table.get(name);
 }
+
+// ---- 事务的底层写函数（由 transaction.mjs 转出；放在这里，storage.mjs 才不必反过来引用 transaction.mjs）----
+
+/** 核对 tx 是该 state 的、仍开着的写入作用域；否则抛。 @param {unknown} state @param {import('./transaction.mjs').WriteScope | null | undefined} tx @returns {import('./transaction.mjs').WriteScope} */
+export function requireScope(state, tx) {
+  if (tx === null || typeof tx !== 'object' || tx.open !== true || tx.state !== state || !Array.isArray(tx.undo)) {
+    throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'write outside an open write scope of this state');
+  }
+  return tx;
+}
+
+/** 写 obj[key] = value，先记撤销。 @param {import('./transaction.mjs').WriteScope} tx @param {Record<string, unknown>} obj @param {string} key @param {unknown} value @returns {void} */
+export function txSet(tx, obj, key, value) {
+  requireScope(tx && tx.state, tx);
+  tx.undo.push({ obj, key, had: Object.hasOwn(obj, key), old: obj[key] });
+  obj[key] = value;
+}
+
+/** 删 obj[key]，先记撤销。 @param {import('./transaction.mjs').WriteScope} tx @param {Record<string, unknown>} obj @param {string} key @returns {void} */
+export function txDelete(tx, obj, key) {
+  requireScope(tx && tx.state, tx);
+  tx.undo.push({ obj, key, had: Object.hasOwn(obj, key), old: obj[key] });
+  delete obj[key];
+}
+
+/**
+ * 写完作废缓存，并记下范围：撤销时（kernel/transaction.mjs#writeScope）按同样范围再作废一次。
+ * 不给 sub 作废整个顶层键；给了 sub（如实体 id）只作废依赖该二级键或整个顶层键的格。
+ * @param {import('./transaction.mjs').WriteScope} tx @param {unknown} topKey @param {unknown} [sub] @returns {void}
+ */
+export function txTouch(tx, topKey, sub) {
+  const scope = requireScope(tx && tx.state, tx);
+  scope.touched.push({ top: topKey, sub });
+  invalidateTop(scope.state, topKey, sub);
+}

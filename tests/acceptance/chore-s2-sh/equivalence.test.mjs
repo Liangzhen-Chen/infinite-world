@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import express from '../../support/express.mjs';
 import { copyRepo, startHost, saveAt, loadAt, exportAt, unpack, act } from '../../support/wire-host.mjs';
 import { testTempRoot, removeTempRoot } from '../../accept/temp-root.mjs';
-import { writeTempRepoFile } from '../../../tools/accept/lib/temp-repo-write.mjs';
+import { writeTempRepoFile } from '../../support/temp-repo-write.mjs';
 import { dataPacksDigestOf } from '../../../server-plugin/kernel/save.mjs';
 
 const REPO = new URL('../../../', import.meta.url);

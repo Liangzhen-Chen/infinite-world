@@ -8,7 +8,7 @@ import { dim, modified, modifiedWith, lookupCurve } from '../../kernel/dimension
 import { kindOfEntity } from '../../kernel/storage.mjs';
 import { fixedUnits, fixedAdd, fixedMultiply, fixedDivide, fixedScale, fixedToNumber } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
-import { accountsOf } from '../economy/ledger.mjs';
+import { accountsOf, lotSpot } from '../economy/ledger.mjs';
 import { outfitRule } from '../social/outfit.mjs';
 import { SPECIES_KIND, DIM, headerOf, planKindOf, fixedZero } from './body-plan.mjs';
 import { bodyOf, bodyView } from './body.mjs';
@@ -88,7 +88,7 @@ export function dimKeyOf(engine, cap) {
 
 /**
  * M-1 所负之重：承载者名下全部账户（卷六 :358 三元键，聚落库存、钱袋、在途货都只是用途分区；卷五 :503 放在某处的物记在地点名下，故人名下即随身之物，
- * 主会话 S2-R1a 定以账户为准、不过滤用途分区）各账户余额 × 该资源所对应物品行的 massKg。逐件物的实例批次（outfit 入账 1 件）也在账户里，持有边不再另算，不重复计数。
+ * 主会话 S2-R1a 定以账户为准、不过滤用途分区）各账户余额（落点 spot 有值的批次是放在某处的，不在身上，不计；ALIVE-1 PR-B0）× 该资源所对应物品行的 massKg。逐件物的实例批次（outfit 入账 1 件）也在账户里，持有边不再另算，不重复计数。
  * 资源行没有物品字段（outfit.resourceItemField）的是份额、债权一类非物（卷六 §2.1），不是物品，不计质量；物品质量读不到即缺口（不当 0）。
  * 搭载其上的个体（卷十七 aboardOf，R17-2.8）与牵引等效负重（towShareOf，R17-8.3）：搭载边、牵引边在现世界没有写者，这两项是真实的空，不是取 0 顶替；那两张卡建边时在此加项。
  * extraKg 是额外负重（回程带的水一类，还不在账上的重量，非负有限数），在已知总重上直接加；已有缺口时仍未知。
@@ -103,6 +103,7 @@ function carriedKgOf(engine, state, carrierId, extraKg) {
   for (const a of accountsOf(engine, state, carrierId)) {
     const item = vocabRow(engine, resourceFamily, a.resource)[itemField];
     if (item === undefined || item === null) continue;
+    if (lotSpot(engine, state, a.account) !== null) continue; // 放在某处的货（落点有值）不在身上，不计负重
     const m = tryRead(() => dim(engine, state, kindOfEntity(engine, state, String(item)), String(item), MASS_DIM).value, GAP.itemMass);
     if (!m.known) { gaps.push(...m.gaps); continue; }
     total = fixedAdd(total, fixedMultiply(fixedUnits(a.balance), fixedUnits(Number(m.value))));

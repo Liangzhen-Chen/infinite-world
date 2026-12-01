@@ -9,7 +9,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { express } from '../support/express.mjs';
 import { startHost, post, view, act, saveAt, loadAt, exportAt, importAt, unpack, tamperShardBytes } from '../support/wire-host.mjs';
-import { testTempRoot } from '../accept/temp-root.mjs';
+import { testTempRoot } from '../support/temp-root.mjs';
 import * as plugin from '../../server-plugin/index.mjs';
 import { mountKernel } from '../../server-plugin/rules/load/mount.mjs';
 import { createRouterCaps } from '../../server-plugin/rules/transport/router-caps.mjs';

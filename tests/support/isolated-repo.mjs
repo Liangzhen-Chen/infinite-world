@@ -1,16 +1,15 @@
 // 注入类验收题共用的隔离副本工具（chore/injection-isolate）：探针文件只写进临时副本，不碰调用方工作区。
 // 副本由 `git worktree add --detach <临时根>/repo HEAD` 生成，只等于 HEAD（调用方已暂存/未提交的改动不带过去）；
 // 依赖不复制、不 npm ci，把仓库根的 node_modules 以目录联接（Windows junction，其余平台 dir）链进副本根。
-// 临时根取公共设施 testTempRoot（tests/accept/temp-root.mjs，§2.11 gatefac test-temp-root），不在本文件另造一份。
+// 临时根取公共设施 testTempRoot（tests/support/temp-root.mjs），不在本文件另造一份。
 // 泄漏防线（S2-GOV 设计稿 §7）：临时根写 owner.json（pid、repoRoot）；每次调用先清本仓库名下、属主进程已死的残留副本；
 // 进程正常退出（含 node --test 超时后退出）时同步清掉还没收尾的副本；没有 owner.json 的目录一律不碰。
-// 副本跑门禁用 runGate：在副本里以 cwd 调执行器 `node tools/accept/run.mjs pre_commit`，取标准输出里的 JSON 报告与退出码。
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, rmdirSync, symlinkSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { repoRoot } from '../../tools/path-segment.mjs';
-import { testTempRoot, writeUnderTempRoot, removeTempRoot, removeUnderTempRoot } from '../accept/temp-root.mjs';
+import { testTempRoot, writeUnderTempRoot, removeTempRoot, removeUnderTempRoot } from './temp-root.mjs';
 
 const git = (args) => execFileSync('git', args, { cwd: repoRoot(), stdio: 'ignore' });
 const PREFIX = 'iso-repo-';
@@ -22,7 +21,7 @@ const self = () => norm(realpathSync(repoRoot()));
 const live = new Set();
 
 // 死目录与退出钩子的收尾（主会话 S2-GOV 裁定乙）：临时根不是本函数里 testTempRoot 得来的，fs 删除只能走登记写入口（S12-2）。
-// 先删 repo 子目录（removeUnderTempRoot 递归删时把 node_modules 联接当链接删、不跟进，tests/accept/isolated-repo.test.mjs 杀进程用例实测宿主文件仍在），
+// 先删 repo 子目录（removeUnderTempRoot 递归删时把 node_modules 联接当链接删、不跟进，tests/kernel/isolated-repo.test.mjs 杀进程用例实测宿主文件仍在），
 // 再 prune 清 worktree 登记，owner.json 随临时根最后删：中途失败时 owner.json 还在，下次调用仍认得出、接着清，不会留下认不出的半截目录。
 // 刚被杀的进程在 Windows 上句柄可能还没放完（EBUSY/EPERM），每步按 REMOVE_RETRY 重试，重试用尽照抛原错，不吞。
 const REMOVE_RETRY = { tries: 6, delayMs: 100 };
@@ -113,21 +112,4 @@ export async function withIsolatedRepo(fn) {
   live.delete(root);
   if (failure) throw failure;
   return result;
-}
-
-/**
- * 在副本里跑提交关口，返回解析好的报告（标准输出里第一个 `{` 起的 JSON）并附退出码。
- * @param {string} copyRoot
- * @returns {Record<string, any>}
- */
-export function runGate(copyRoot) {
-  const r = spawnSync(process.execPath, ['tools/accept/run.mjs', 'pre_commit'], {
-    cwd: copyRoot, encoding: 'utf8', maxBuffer: 1 << 28,
-  });
-  if (r.error) throw r.error;
-  const out = String(r.stdout || '');
-  const start = out.indexOf('{');
-  const end = out.lastIndexOf('}');
-  if (start < 0 || end < start) throw new Error(`runGate：门禁标准输出里没有 JSON（stderr 末段：${String(r.stderr || '').slice(-500)}）`);
-  return { ...JSON.parse(out.slice(start, end + 1)), exitCode: r.status };
 }

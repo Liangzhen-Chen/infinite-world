@@ -1,2 +1,0 @@
-import { dim } from '../kernel/dimensions.mjs';
-export const d = dim;

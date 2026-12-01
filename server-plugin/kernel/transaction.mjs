@@ -1,15 +1,17 @@
 // 事务模块的最小写入层（S1-1 卡 A；卷二 §2.7 :541 拒写处置、:545 唯一事务裸写者）。
-// 本文件是内核里唯一对状态做裸写（赋值、删除）与持有撤销记录的地方；存储模块的全部写入经 txSet / txDelete。
+// 裸写（赋值、删除）只有两处：memo.mjs 的 txSet / txDelete（由本文件转出），与本文件 writeScope 的撤销；存储模块的全部写入经 txSet / txDelete。
 // 作用域不放模块级登记（会触发 c_module_state）：writeScope 把作用域对象 tx 作为参数传给 fn，写函数显式收 tx。
 // 事务与提案见下（卡 B1）；日志簿与存档在 save.mjs（卡 B2）。
 
 import { KernelError, reportError } from './errors.mjs';
-import { invalidateTop } from './memo.mjs';
+import { invalidateTop, requireScope } from './memo.mjs';
 import { checkValue } from './validate/types.mjs';
 import { appendEntry, nextRequestSeq, tickEnd } from './save.mjs';
 import { newState, kindOfEntity, createEntity, setEntityProp, rewriteOf } from './storage.mjs';
 import { dim } from './dimensions.mjs';
 import { GRAMMAR_TOKENS } from './handles.mjs';
+
+export { requireScope, txSet, txDelete, txTouch } from './memo.mjs';
 
 /** @typedef {{engine: any, state: any, open: boolean, undo: Array<{obj: any, key: string, had: boolean, old: any}>, touched: Array<{top: any, sub: any}>, events: Array<Readonly<{verb: string, payload: any, targets: readonly string[]}>>}} WriteScope */
 
@@ -43,28 +45,6 @@ export function writeScope(engine, state, fn) {
   }
 }
 
-/** 核对 tx 是该 state 的、仍开着的写入作用域；否则抛。 @param {any} state @param {any} tx @returns {WriteScope} */
-export function requireScope(state, tx) {
-  if (tx === null || typeof tx !== 'object' || tx.open !== true || tx.state !== state || !Array.isArray(tx.undo)) {
-    throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'write outside an open write scope of this state');
-  }
-  return tx;
-}
-
-/** 写 obj[key] = value，先记撤销。 @param {any} tx @param {any} obj @param {string} key @param {any} value @returns {void} */
-export function txSet(tx, obj, key, value) {
-  requireScope(tx && tx.state, tx);
-  tx.undo.push({ obj, key, had: Object.hasOwn(obj, key), old: obj[key] });
-  obj[key] = value;
-}
-
-/** 删 obj[key]，先记撤销。 @param {any} tx @param {any} obj @param {string} key @returns {void} */
-export function txDelete(tx, obj, key) {
-  requireScope(tx && tx.state, tx);
-  tx.undo.push({ obj, key, had: Object.hasOwn(obj, key), old: obj[key] });
-  delete obj[key];
-}
-
 /**
  * 事务内发事件（S2-0a；卷二 :557 终止事件、卷二十四 :356 事件日志归内核；勘误 1126s20）：记进本作用域的事件缓冲，不认识任何动词。
  * 事务提交后由提交方按序追加进日志簿；事务回滚即整批丢弃（随作用域失效）。record = {verb, payload, targets}：verb 是非空代号串，
@@ -78,16 +58,6 @@ export function txEmit(tx, record) {
     && Array.isArray(r.targets) && r.targets.every((/** @type {unknown} */ t) => typeof t === 'string' && t.length > 0);
   if (!ok) throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'txEmit: record must be {verb, payload: object, targets: string[]}');
   scope.events.push(Object.freeze({ verb: r.verb, payload: r.payload, targets: Object.freeze([...r.targets]) }));
-}
-
-/**
- * 写完作废缓存，并记下范围：撤销时按同样范围再作废一次。不给 sub 作废整个顶层键；给了 sub（如实体 id）只作废依赖该二级键或整个顶层键的格（kernel/memo.mjs）。
- * @param {any} tx @param {any} topKey @param {any} [sub] @returns {void}
- */
-export function txTouch(tx, topKey, sub) {
-  const scope = requireScope(tx && tx.state, tx);
-  scope.touched.push({ top: topKey, sub });
-  invalidateTop(scope.state, topKey, sub);
 }
 
 // ---- 卡 B1：事务与提案（卷二 :539–:545、卷二十七 :742；存档与重放是卡 B2）----

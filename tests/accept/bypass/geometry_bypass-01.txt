@@ -1,3 +1,0 @@
-export function dist3(a, b, c) {
-  return Math.hypot(a, b, c);
-}

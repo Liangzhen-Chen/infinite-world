@@ -250,6 +250,17 @@
     "maxMinutes": "integer",
     "spot": "map"
    }
+  },
+  {
+   "op": "stow",
+   "family": "stow",
+   "channel": "ledger",
+   "required": {
+    "actor": "id",
+    "account": "account",
+    "qty": "integer",
+    "direction": "ref"
+   }
   }
  ]
 }

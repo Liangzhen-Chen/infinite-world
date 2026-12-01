@@ -1,0 +1,97 @@
+// 公共部件 tools/path-segment.mjs 与 tests/support/temp-root.mjs 的路径安全测试：写与删不得越出临时根。
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, rmSync, existsSync, realpathSync, symlinkSync, readdirSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
+import { tmpdir } from 'node:os';
+import { ROOT, testTempRoot, assertRelUnderTempRoot, writeUnderTempRoot, removeTempRoot, removeUnderTempRoot } from '../support/temp-root.mjs';
+import { repoRoot, safeSegment } from '../../tools/path-segment.mjs';
+
+test('safeSegment（裁定一）：空串、点、分隔符、..、绝对路径、盘符一律抛错；单段原样返回', () => {
+  for (const bad of ['', '.', '..', 'a/b', 'a\\b', '../x', 'a/../b', '/etc', 'C:', 'C:x', 'x..y', 'a\0b']) assert.throws(() => safeSegment(bad), /unsafe path segment/, JSON.stringify(bad));
+  assert.equal(safeSegment('dimensions-coverage.2026-11-17.txt'), 'dimensions-coverage.2026-11-17.txt');
+  assert.equal(safeSegment(5), '5');
+});
+
+test('repoRoot（裁定一）：返回仓库根，tools/path-segment.mjs 的上一级', () => {
+  assert.equal(realpathSync(repoRoot()), realpathSync(ROOT));
+  assert.ok(existsSync(join(repoRoot(), 'tools', 'path-segment.mjs')));
+});
+
+test('assertRelUnderTempRoot（裁定四）：越出临时根直接抛错', () => {
+  const dir = testTempRoot('arutr-');
+  try {
+    for (const bad of ['../a', 'a/../../b', '/etc/x', 'C:/x']) assert.throws(() => assertRelUnderTempRoot(dir, bad), /temp root/, bad);
+    assert.equal(assertRelUnderTempRoot(dir, 'a/b.json'), join(dir, 'a/b.json'));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('writeUnderTempRoot（裁定四）：`..`、绝对路径时抛错；合规相对路径写入临时根内', () => {
+  const dir = testTempRoot('wutr-');
+  try {
+    for (const bad of ['../a.json', 'a/../../b.json', '..', '.', ROOT, '/etc/x', 'C:/x/y.json']) {
+      assert.throws(() => writeUnderTempRoot(dir, bad, 'x'), /temp root/, bad);
+    }
+    const p = writeUnderTempRoot(dir, 'sub/dir/ok.json', 'hi');
+    assert.equal(readFileSync(p, 'utf8'), 'hi');
+    assert.ok(!relative(dir, p).startsWith('..'));
+    assert.equal(readFileSync(join(dir, 'sub/dir/ok.json'), 'utf8'), 'hi');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('writeUnderTempRoot（只核第 2 条）：root 在仓库内（仓库根、仓库内子目录）时抛错，且不落盘', () => {
+  for (const root of [ROOT, join(ROOT, 'server-plugin'), join(ROOT, 'tests')]) {
+    assert.throws(() => writeUnderTempRoot(root, 'wutr-should-not-exist.mjs', 'x'), /outside the repository/, root);
+    assert.ok(!existsSync(join(root, 'wutr-should-not-exist.mjs')), root);
+  }
+});
+
+test('removeTempRoot（删临时根）：仓库内路径、系统临时目录本身抛错且不删；临时根整体删除', () => {
+  for (const bad of [ROOT, join(ROOT, 'tests'), realpathSync(tmpdir())]) {
+    assert.throws(() => removeTempRoot(bad), /outside the repository|under the system temp directory/, bad);
+    assert.ok(existsSync(bad), bad);
+  }
+  const dir = testTempRoot('rtr-');
+  writeUnderTempRoot(dir, 'a/b.json', 'x');
+  removeTempRoot(dir);
+  assert.ok(!existsSync(dir));
+});
+
+test('testTempRoot 退出清理（SLIM-1A）：子进程建临时根并写入、不调 removeTempRoot 即退出，退出后该目录已不在', () => {
+  const child = join(ROOT, 'tests/support/temp-root.mjs');
+  const src = `import { testTempRoot, writeUnderTempRoot } from ${JSON.stringify(pathToFileURL(child).href)}; const d = testTempRoot('exit-clean-'); writeUnderTempRoot(d, 'a/b.json', 'x'); process.stdout.write(d);`;
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', src], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.stdout.length > 0, '前提：子进程报出所建临时根');
+  assert.ok(!existsSync(r.stdout), `进程退出后临时根应已删除：${r.stdout}`);
+});
+
+test('removeUnderTempRoot（删片）：`..` 越界、绝对路径时抛错且不删；临时根下的文件删除成功', () => {
+  const dir = testTempRoot('rutr-');
+  try {
+    const kept = writeUnderTempRoot(dir, 'keep.json', 'k');
+    for (const bad of ['../x', 'a/../../x', '..', '.', ROOT, 'C:/x']) assert.throws(() => removeUnderTempRoot(dir, bad), /temp root/, bad);
+    assert.ok(existsSync(kept));
+    const p = writeUnderTempRoot(dir, 'sub/gone.json', 'g');
+    removeUnderTempRoot(dir, 'sub/gone.json');
+    assert.ok(!existsSync(p));
+    assert.ok(existsSync(kept));
+    assert.throws(() => removeUnderTempRoot(ROOT, 'x.json'), /outside the repository/);
+  } finally { removeTempRoot(dir); }
+});
+
+test('writeUnderTempRoot 链接落点（审卡 chore/gate-seal-c 必须改 1）：根内目录链接指向根外时，写与删经链接都抛错，目标目录不变', () => {
+  const dir = testTempRoot('wutr-l-');
+  const out = testTempRoot('wutr-o-');
+  try {
+    writeUnderTempRoot(out, 'keep.json', 'k');
+    symlinkSync(out, join(dir, 'lnk'), 'junction');
+    assert.throws(() => assertRelUnderTempRoot(dir, 'lnk/x.json'), /inside the temp root/);
+    assert.throws(() => writeUnderTempRoot(dir, 'lnk/sub/x.json', 'x'), /inside the temp root/);
+    assert.throws(() => removeUnderTempRoot(dir, 'lnk/keep.json'), /inside the temp root/);
+    assert.deepEqual(readdirSync(out), ['keep.json']);
+    assert.equal(readFileSync(writeUnderTempRoot(dir, 'ok/a.json', 'y'), 'utf8'), 'y');
+  } finally { removeTempRoot(dir); removeTempRoot(out); }
+});

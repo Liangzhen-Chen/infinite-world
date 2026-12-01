@@ -14,7 +14,7 @@ const MOUNT = '/api/plugins/if';
 const READY_LIMIT_MS = 10000;
 const CHILD_ENV = (() => {
   const e = { ...process.env };
-  delete e.NODE_TEST_CONTEXT; // 否则子进程按父子协议跑，退出码恒 0（见 tools/accept/e2e-wire-cut.mjs 同款处理）。
+  delete e.NODE_TEST_CONTEXT; // 否则子进程按父子协议跑，退出码恒 0（见 tools/guard/wire-cut.mjs 同款处理）。
   return e;
 })();
 

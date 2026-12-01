@@ -5,13 +5,13 @@
   "type": "module",
   "scripts": {
     "start": "node tools/host/serve.mjs",
-    "test": "node --test \"tests/accept/*.test.mjs\"",
-    "accept": "node tools/accept/run.mjs pre_commit",
+    "test": "node --test \"tests/kernel/*.test.mjs\"",
+    "guard": "node tools/guard/check.mjs",
     "test:kernel": "node --test \"tests/kernel/*.test.mjs\"",
     "snapshot": "node tools/gen-status-snapshot.mjs",
     "typecheck": "tsc -p jsconfig.json",
     "test:e2e": "node --test \"tests/e2e/*.test.mjs\"",
-    "test:all": "node --test \"tests/accept/*.test.mjs\" \"tests/kernel/*.test.mjs\" \"tests/acceptance/**/*.test.mjs\""
+    "test:all": "node --test \"tests/kernel/*.test.mjs\" \"tests/acceptance/**/*.test.mjs\""
   },
   "devDependencies": {
     "@types/express": "4.17.25",

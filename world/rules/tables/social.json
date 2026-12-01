@@ -103,6 +103,20 @@
    "source": "卷四 G-5（出身给予经账本与持有写者）；卷三乙 I-2 :917（挂 rules.items.instancedComponents 所列组件类的物品逐件建实例，其余为散货）；卷六 :104（实例批次键）；卷十八 R18-1.1 hk_wearing、hk_containing、hk_carrying 种类行",
    "grade": "designed",
    "basis": "S2-H 草案 §4：新个体出身维度所指出身条目的 itemsField 逐条起始物；逐件物建实例（id = 物品表首前缀 + idInfix + 个体 id 去前缀 + _ + 序号）、按实例批次入账 1 件、按 placement 有序表开放置边：holder self 即本人，worn_container 即本人已经开边持有、物品行挂 containerClass 的第一件实例（按实例 id 序）；前面几条都放不下的（没有身上容器时的锅、罐一类）按末条开随身携带边 hk_carrying（李白 11-30 裁定选甲：通用持有边，不按物品或出身分；重量照常由账本计入负重，双手数量限制欠着）；散货按新批次入账 n 件。资源行按 resource 族条目的 resourceItemField 反查。来源、用途、事由同开局随身钱（rules.economyLedger.endowment）。costPurpose 是开局批次成本的价格用途（卷六 §4.2 规则 5 :421 估值角色的值 × 数量，S2-M1a），入账腿的批次属性 costBasis 经 priceFor 取值，估不出不写。idInfix 取 kit_，设计值"
+  },
+  {
+   "key": "stow",
+   "value": {
+    "homeKinds": ["hk_lodges", "hk_resides"],
+    "lodgeKind": "hk_lodges",
+    "carryKind": "hk_carrying",
+    "capabilities": ["cap_manipulation"],
+    "reason": "verb_stow",
+    "minutes": 1
+   },
+   "source": "卷三乙 §2.3 :285（批次落点 spot）、K-2、K-3；卷五 :503（放在某处的物）；卷十八 §4.1.1（hk_lodges、hk_resides 种类行）；亮圳 2026-11-30 21:14 选丙（通用住处存放），李白 E2、E3 裁定（见 ALIVE-1 PR-B0）",
+   "grade": "designed",
+   "basis": "design_spec。通用「放下 / 拿起」的规则参数（rules/place/stow.mjs）：homeKinds 是算作「住处」的持有种类（常住 hk_resides、暂住 hk_lodges；写在这里，代码不认种类代号）；lodgeKind 是化身选好落脚处后开的住处边种类；carryKind 是逐件物随身携带的边种类（放下时关、拿起时重开）；capabilities 是做这件事要的身体能力（同取用方法 hmethod_draw_liquid 的 cap_manipulation，要用手）；reason 是账本事由（verb_stow，本 PR 新增事件动词）；minutes 每次 1 分钟（放下或拿起一件到一批都是随手的事，不分量，design_spec，暂定·待试玩标定）。没有现实量，不标 literature"
   }
  ]
 }

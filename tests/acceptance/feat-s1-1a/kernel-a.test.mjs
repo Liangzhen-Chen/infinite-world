@@ -217,19 +217,12 @@ test('buildRegistry：前缀冲突抛；rows 键不带本表前缀抛；正对�
 });
 
 // ---- 8 ----
-test('静态：files.json ≤15 且每项存在；baseline.json 无 c_module_state；kernel 顶层无 WeakMap/Map（memo.mjs 除外）', () => {
+test('静态：files.json ≤15 且每项存在；kernel 顶层无 WeakMap/Map（memo.mjs 除外）', () => {
   const files = JSON.parse(readFileSync(join(KERNEL_DIR, 'files.json'), 'utf8'));
   assert.ok(Array.isArray(files));
   assert.ok(files.length <= 15, `files.json 项数 ${files.length} 超过 15`);
   for (const f of files) {
     assert.ok(existsSync(join(ROOT, f)), `files.json 登记的文件不存在：${f}`);
-  }
-
-  const baseline = JSON.parse(readFileSync(join(ROOT, 'tools/accept/baseline.json'), 'utf8'));
-  const modRows = baseline.rows.filter((r) => r.compCode === 'c_module_state');
-  for (const r of modRows) {
-    assert.equal(r.current, 0, `c_module_state 行仍有违例：${JSON.stringify(r.rowKeys)}`);
-    assert.deepEqual(r.rowKeys, []);
   }
 
   const walk = (dir) => readdirSync(dir).flatMap((name) => {

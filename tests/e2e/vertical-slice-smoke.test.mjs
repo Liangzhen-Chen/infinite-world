@@ -1,7 +1,7 @@
 // 零 mock 端到端烟测（S1-3b；卷二 wire 路由与存档四路 :972–:1016；draft-s1-3 §3.2 六步；李白 11-26 条件：第 6 步必须是存槽→读档→验 saveDigest 逐字节一致）。
 // 出题方：Claude Haiku 5.5（haiku-orca-test-s13b）。改写依据与逐项理由见 docs/卡档案/feat-s1-3b/出题.md。
 // 全程经真 express 宿主路由 + fetch；结果只从 ReplyResult JSON 与 save_export 字节读，不读内存 state；不 mock、不 skip、不 todo。
-// 每步失败报「停在第 N/6 步」，tests/e2e/wire-cuts.json 与 tools/accept/e2e-wire-cut.mjs 依赖这串文字判定拔线停在哪一步。
+// 每步失败报「停在第 N/6 步」，tests/e2e/wire-cuts.json 与 tools/guard/wire-cut.mjs 依赖这串文字判定拔线停在哪一步。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

@@ -1,2 +1,0 @@
-const F = Function;
-export const make = () => new F('return 1');

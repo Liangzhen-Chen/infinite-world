@@ -10,7 +10,7 @@
   "capability": null, "requirement": null,
   "whenRX": "player.avatarCount == 0",
   "consent": [], "answer": null, "intimate": false, "baseMinutes": 0, "workFromEdge": null, "stages": [], "resumable": false, "check": null,
-  "effects": {"critical_failure": null, "failure": null, "partial": null, "success": [{"family": "eff_spawn_from_template", "params": {}}, {"family": "eff_take_seat", "params": {}}, {"family": "eff_place_avatar", "params": {}}], "critical_success": null},
+  "effects": {"critical_failure": null, "failure": null, "partial": null, "success": [{"family": "eff_spawn_from_template", "params": {}}, {"family": "eff_take_seat", "params": {}}, {"family": "eff_place_avatar", "params": {}}, {"family": "eff_lodge_avatar", "params": {}}], "critical_success": null},
   "backlash": [], "costRows": [], "skillGain": null, "decision": null,
   "menu": {"group": "menu_chargen", "order": 0},
   "shapeFrom": null, "sourceStrength": {},
@@ -46,5 +46,35 @@
   "menu": {"group": "menu_work", "order": 0},
   "shapeFrom": null, "sourceStrength": {},
   "basis": "取用（打水）：从取用点（设施或地点，place 表 accessStock 指向存量单元）按方法取存量对象，装进自己的容器（卷五 §4.8.2、§4.8.3 规则 1、4；李白裁定 K1：take 是第 21 条原语，动作经效果族 eff_take_stock 展开；亮圳 11-30 11:05 批 F10 甲：动作走 core.json + 效果族 + 通用原语，不为打水写专属函数）。槽位：取用点候选只列带 accessStock 的行（tf_stock_access）；存量对象只列能取用的材料（tf_takeable_stock）；方法列 hmethod 族条目（卷九 §2.2 vocab 槽）；投入分钟数上限取 rules.act.advanceMaxMinutes.acls_work（480；李白 11-30 裁定归劳作类，design_spec 待试玩标定），投入加往返的总时间由写者按同一上限核。baseMinutes 0（耗时由写者给：投入分钟加往返时间，卷九 :647 time 原语同一推进通道）；仅当行动者是本局玩家化身可用。主会话定"
+ },
+ "act_stow_put": {
+  "class": "acls_work",
+  "slots": {
+   "goods": {"kind": "code", "multi": false, "ownAccount": true, "filter": ["tf_account_carried"], "required": true},
+   "qty": {"kind": "number", "multi": false, "min": 1, "max": 9007199254740991, "unit": "count", "required": true}
+  },
+  "capability": null, "requirement": null,
+  "whenRX": "actor.isAvatar",
+  "consent": [], "answer": null, "intimate": false, "baseMinutes": 0, "workFromEdge": null, "stages": [], "resumable": false, "check": null,
+  "effects": {"critical_failure": null, "failure": null, "partial": null, "success": [{"family": "eff_stow_put", "params": {}}], "critical_success": null},
+  "backlash": [], "costRows": [], "skillGain": null, "decision": null,
+  "menu": {"group": "menu_work", "order": 1},
+  "shapeFrom": null, "sourceStrength": {},
+  "basis": "放下：把随身的货放在自己的住处。候选是随身（落点为空）的实物账户；经 core.json + 效果族 + 通用原语 stow（原语第 22 条），不为任何物品、资源或地点写专属分支（亮圳 11-30 21:14 选丙，李白 E3 裁定，design_spec）。槽位 goods 是自己账户候选（code 槽新指向 ownAccount，线上只给资源代号）；qty 是件数，上限取 9007199254740991（账本的安全整数界，是技术上限，不是玩法上限；真正的限制是余额，由存放写者核，超出报 E-ACT-PRECONDITION）。耗时 1 分钟（rules.social.stow.minutes，design_spec，由效果族的 time 输出给）。仅当行动者是本局玩家化身可用；放下要在自己住处这一格、拿起要在放着的那处，菜单不按位置筛，由写者拒并说明。排在取用之后"
+ },
+ "act_stow_pick": {
+  "class": "acls_work",
+  "slots": {
+   "goods": {"kind": "code", "multi": false, "ownAccount": true, "filter": ["tf_account_put_down"], "required": true},
+   "qty": {"kind": "number", "multi": false, "min": 1, "max": 9007199254740991, "unit": "count", "required": true}
+  },
+  "capability": null, "requirement": null,
+  "whenRX": "actor.isAvatar",
+  "consent": [], "answer": null, "intimate": false, "baseMinutes": 0, "workFromEdge": null, "stages": [], "resumable": false, "check": null,
+  "effects": {"critical_failure": null, "failure": null, "partial": null, "success": [{"family": "eff_stow_pick", "params": {}}], "critical_success": null},
+  "backlash": [], "costRows": [], "skillGain": null, "decision": null,
+  "menu": {"group": "menu_work", "order": 2},
+  "shapeFrom": null, "sourceStrength": {},
+  "basis": "拿起：把放在某处的货拿回身上。候选是名下落点有值的账户（放在哪儿都列）；经 core.json + 效果族 + 通用原语 stow（原语第 22 条），不为任何物品、资源或地点写专属分支（亮圳 11-30 21:14 选丙，李白 E3 裁定，design_spec）。槽位 goods 是自己账户候选（code 槽新指向 ownAccount，线上只给资源代号）；qty 是件数，上限取 9007199254740991（账本的安全整数界，是技术上限，不是玩法上限；真正的限制是余额，由存放写者核，超出报 E-ACT-PRECONDITION）。耗时 1 分钟（rules.social.stow.minutes，design_spec，由效果族的 time 输出给）。仅当行动者是本局玩家化身可用；放下要在自己住处这一格、拿起要在放着的那处，菜单不按位置筛，由写者拒并说明。排在取用之后"
  }
 }

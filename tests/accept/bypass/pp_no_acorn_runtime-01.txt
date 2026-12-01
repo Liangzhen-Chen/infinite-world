@@ -1,2 +1,0 @@
-import * as acorn from 'acorn';
-export const p = acorn.parse;

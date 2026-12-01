@@ -1,3 +1,0 @@
-export function roll(stream) {
-  return genDraw(stream, 'daily', 1);
-}

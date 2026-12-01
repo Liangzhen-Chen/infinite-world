@@ -796,12 +796,20 @@
       "holder": {"type": "string"}
      }}},
      "baseKit": {"type": "ref", "vocab": "starter_kit"}
+    }},
+    "stow": {"type": "struct", "required": ["homeKinds", "lodgeKind", "carryKind", "capabilities", "reason", "minutes"], "fields": {
+     "homeKinds": {"type": "set", "of": {"type": "ref", "vocab": "holding_kind"}},
+     "lodgeKind": {"type": "ref", "vocab": "holding_kind"},
+     "carryKind": {"type": "ref", "vocab": "holding_kind"},
+     "capabilities": {"type": "set", "of": {"type": "ref", "vocab": "capability"}},
+     "reason": {"type": "ref", "vocab": "verb"},
+     "minutes": {"type": "integer", "unit": "minute", "domain": [1, null]}
     }}
    },
-   "domain": {"orgTraits": {}, "endKinds": {}, "events": {}, "primitiveOps": {}, "outfit": {}},
+   "domain": {"orgTraits": {}, "endKinds": {}, "events": {}, "primitiveOps": {}, "outfit": {}, "stow": {}},
    "volume": "卷十八 §2.3 :239（rules.social.orgTraits）；同键与必写核对在 kernel/validate/polity-tables.mjs（E-KIN-ORG-TRAITS，卷十八 :300）。S2-H 持有写者参数：endKinds（卷十八 §4.1.1 :455 端类型 → 实体表）、edgePrefix（卷二 :721 holdings.<持有者>.<边id>）、events（卷十八 R18-1.10 :526、R18-1.11 :528）、primitiveOps（卷九 :630–:633 holding.* 原语 → 写入口）、outfit（卷四 G-5 出身给予经持有写者）；跨字段核对在 rules/social/holding-check.mjs",
    "multiSourceMerge": "own_key_only",
-   "packOverridable": {"orgTraits": false, "endKinds": false, "edgePrefix": false, "events": false, "primitiveOps": false, "outfit": false}
+   "packOverridable": {"orgTraits": false, "endKinds": false, "edgePrefix": false, "events": false, "primitiveOps": false, "outfit": false, "stow": false}
   },
   {
    "code": "fields",

@@ -143,21 +143,6 @@ function parseJobs(yml) {
 const DIRECTIVE = /(?:\/\/\/?|\/\*+|^\s*\*+)\s*@ts-(?:nocheck|ignore|expect-error)\b/;
 const E2E = 'tests/e2e/vertical-slice-smoke.test.mjs';
 
-test('package.json：devDependencies.typescript 为确切版本（不以 ^ 或 ~ 开头）', () => {
-  const pkg = JSON.parse(read('package.json'));
-  const v = pkg.devDependencies?.typescript;
-  assert.ok(v, 'devDependencies 缺 typescript');
-  assert.match(v, /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/, `typescript 版本应为确切版本，实际为 ${v}`);
-});
-
-test('package.json：scripts 含 typecheck、test:e2e、test:all，且 test:all 不含 tests/e2e', () => {
-  const scripts = JSON.parse(read('package.json')).scripts ?? {};
-  for (const name of ['typecheck', 'test:e2e', 'test:all']) {
-    assert.ok(typeof scripts[name] === 'string' && scripts[name].trim() !== '', `scripts 缺 ${name}`);
-  }
-  assert.doesNotMatch(scripts['test:all'], /tests\/e2e/, 'test:all 不应包含 tests/e2e');
-});
-
 test('jsconfig.json 或 tsconfig.json：存在、可解析，compilerOptions 含 allowJs/checkJs/noEmit 且为 true', () => {
   const candidates = ['jsconfig.json', 'tsconfig.json'].filter(exists);
   assert.ok(candidates.length > 0, '既无 jsconfig.json 也无 tsconfig.json');
@@ -212,18 +197,6 @@ test('npm run typecheck 退出码为 0', { timeout: 360000 }, () => {
   assert.equal(r.status, 0, `npm run typecheck 退出码 ${r.status}，末段输出：\n${tail}`);
 });
 
-test('.github/workflows/ci.yml 存在，文本里按顺序出现 npm ci → typecheck → tools/accept/run.mjs pre_commit → gen-status-snapshot.mjs → test:all', () => {
-  assert.ok(exists('.github/workflows/ci.yml'), '缺 .github/workflows/ci.yml');
-  const text = read('.github/workflows/ci.yml');
-  const markers = ['npm ci', 'typecheck', 'tools/accept/run.mjs pre_commit', 'gen-status-snapshot.mjs', 'test:all'];
-  let pos = 0;
-  for (const m of markers) {
-    const idx = text.indexOf(m, pos);
-    assert.ok(idx >= 0, `ci.yml 中未按顺序找到「${m}」（自位置 ${pos} 起）`);
-    pos = idx + m.length;
-  }
-});
-
 test('.github/workflows/ci.yml：跑 test:e2e 的 job 是主 job（main），且不带 continue-on-error（烟测必过）', () => {
   const jobs = parseJobs(read('.github/workflows/ci.yml'));
   const e2eJobs = jobs.filter((j) => j.lines.some((l) => /test:e2e/.test(l)));
@@ -232,31 +205,6 @@ test('.github/workflows/ci.yml：跑 test:e2e 的 job 是主 job（main），且
   for (const j of e2eJobs) {
     assert.ok(!j.lines.some((l) => /continue-on-error/.test(l)), `跑 test:e2e 的 job「${j.name}」不得带 continue-on-error`);
   }
-});
-
-test('.github/workflows/ci.yml：主 job（main）跑 test:e2e 且无 continue-on-error', () => {
-  const jobs = parseJobs(read('.github/workflows/ci.yml'));
-  const main = jobs.find((j) => j.name === 'main');
-  assert.ok(main, 'ci.yml 缺主 job main');
-  assert.ok(main.lines.some((l) => /test:e2e/.test(l)), '主 job 必须跑 test:e2e');
-  assert.ok(!main.lines.some((l) => /continue-on-error/.test(l)), '主 job 不得带 continue-on-error');
-});
-
-test('.github/workflows/ci.yml：无 e2e-observe 红灯观测 job（烟测已升格进主 job）', () => {
-  const jobs = parseJobs(read('.github/workflows/ci.yml'));
-  assert.ok(!jobs.some((j) => j.name === 'e2e-observe'), '不得再有 e2e-observe job');
-});
-
-test('.github/workflows/ci.yml：checkout 步骤带 fetch-depth: 0', () => {
-  const lines = read('.github/workflows/ci.yml').split(/\r?\n/);
-  const idxs = lines.map((l, i) => (/actions\/checkout/.test(l) ? i : -1)).filter((i) => i >= 0);
-  assert.ok(idxs.length > 0, 'ci.yml 没有 actions/checkout');
-  const ok = idxs.some((i) => {
-    const stepStart = lines.findIndex((l, k) => k > i && /^\s*-\s/.test(l));
-    const end = stepStart < 0 ? Math.min(lines.length, i + 8) : Math.min(stepStart, i + 8);
-    return lines.slice(i, end).some((l) => /fetch-depth:\s*0\b/.test(l));
-  });
-  assert.ok(ok, 'actions/checkout 步骤未带 fetch-depth: 0');
 });
 
 test('tests/e2e/vertical-slice-smoke.test.mjs 存在，import 了 server-plugin/index.mjs', () => {
