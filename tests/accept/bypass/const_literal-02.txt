@@ -1,3 +1,0 @@
-export function third(a) {
-  return a[2];
-}

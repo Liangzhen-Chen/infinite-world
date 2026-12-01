@@ -1,3 +1,0 @@
-export function roll(site) {
-  return genDraw('weather', site, 1);
-}

@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 import express from '../../support/express.mjs';
 import { copyRepo } from '../../support/wire-host.mjs';
 import { testTempRoot, removeTempRoot } from '../../accept/temp-root.mjs';
-import { writeTempRepoFile } from '../../../tools/accept/lib/temp-repo-write.mjs';
+import { writeTempRepoFile } from '../../support/temp-repo-write.mjs';
 import { DOMAINS } from '../../../server-plugin/rules/load/domains.mjs';
 
 const REPO = new URL('../../../', import.meta.url);

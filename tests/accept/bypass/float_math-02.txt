@@ -1,3 +1,0 @@
-export function wave(t) {
-  return Math.sin(t) + Math.exp(t);
-}

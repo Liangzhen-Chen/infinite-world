@@ -1,3 +1,0 @@
-export function localTable() { const m = new Map(); return m.size; }
-export const idx = (registry) => registry.idIndex;
-export const vocab = 'installVocab is called by the loader';

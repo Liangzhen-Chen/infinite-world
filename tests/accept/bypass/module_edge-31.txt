@@ -1,2 +1,0 @@
-import { post } from '../../rules/economy/ledger.mjs';
-export const f = (s) => post(s, []);

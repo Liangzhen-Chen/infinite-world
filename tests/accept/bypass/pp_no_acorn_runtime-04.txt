@@ -1,3 +1,0 @@
-import { createRequire } from 'module';
-const r = createRequire(import.meta.url);
-export const a = r('acorn/dist/acorn.js');

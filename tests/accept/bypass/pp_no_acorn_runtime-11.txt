@@ -1,2 +1,0 @@
-import { posix } from 'node:path';
-export const j = posix.join;

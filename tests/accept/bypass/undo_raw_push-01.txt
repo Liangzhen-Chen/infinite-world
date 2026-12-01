@@ -1,3 +1,0 @@
-export function rawWrite(tx, cur, last) {
-  tx.undo.push({ segs: [last], existed: true, prev: cur[last] });
-}

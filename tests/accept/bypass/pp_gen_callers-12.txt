@@ -1,2 +1,0 @@
-import { generateWorld } from './world-create.mjs';
-export const g = generateWorld;

@@ -1,3 +1,0 @@
-export function canonical(v) {
-  return JSON.stringify(v);
-}

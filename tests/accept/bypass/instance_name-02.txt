@@ -1,3 +1,0 @@
-export function pick(n) {
-  return `fxa_${n}`;
-}
