@@ -86,7 +86,7 @@ test('2. 普通居民经同一条管线放下再拿起、等待：落点写上�
   const pots = () => accountsOf(g.engine, g.state, npc).filter((a) => a.resource === 'res_clay_pot' && a.balance > 0);
   const spots = () => pots().map((a) => lotSpot(g.engine, g.state, a.account));
   const down = (a) => lotSpot(g.engine, g.state, a.account) !== null;
-  const physical = (a) => g.engine.vocab.families.resource.entries[a.resource].item !== undefined;
+  const physical = (a) => Object(Object(Object(Object(g.engine.vocab).families).resource).entries)[a.resource].item !== undefined;
   assert.ok(spots().every((s) => s === null));
   const put = g.act({ act: 'act_stow_put', actor: npc, slots: { goods: indexOf(g, npc, 'res_clay_pot', (a) => physical(a) && !down(a)) }, numbers: { qty: 2 } });
   assert.equal(put.ok, true, JSON.stringify(put));
@@ -114,7 +114,7 @@ test('3. 只看物理前提：没有行动者、没有位置的组织、死去�
   assert.ok(org, '前提：有居民属于某个组织（如家户）');
   refused(wait(org));
   refused({ act: 'act_choose_origin', actor: npc, slots: { species: 0, origin: 0, place: 0, lodge: 0 } });
-  assert.throws(() => g.menu(npc), (e) => e.code === 'E-DISPLAY-SUBJECT');
+  assert.throws(() => g.menu(npc), (e) => Object(e).code === 'E-DISPLAY-SUBJECT');
   assert.equal(g.act(wait(npc)).ok, true, '同一个居民活着时可以');
   assert.equal(runTransaction(g.engine, g.state, (tx) => die(g.engine, g.state, npc, { cause: 'verb_death_status', source: null }, tx)).ok, true);
   refused(wait(npc));
