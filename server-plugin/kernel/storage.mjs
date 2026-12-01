@@ -86,7 +86,8 @@ const SHAPE_OF = Object.freeze({
   [T.type.map]: isMapObject, [T.type.struct]: isMapObject,
 });
 
-/** 声明里的 rx（顶层与嵌套）换成同样可空的 string；每个声明节点只走一次，不改原声明。 @param {any} def @returns {any} */
+/** @typedef {{type?: string, nullable?: boolean, of?: ValueDef, key?: ValueDef, value?: ValueDef, anyOf?: ValueDef[], oneOf?: ValueDef[], fields?: Record<string, ValueDef>}} ValueDef */
+/** 声明里的 rx（顶层与嵌套）换成同样可空的 string；每个声明节点只走一次，不改原声明。 @param {ValueDef} def @returns {ValueDef} */
 function textifyRx(def) {
   if (!isMapObject(def)) return def;
   if (def.type === T.type.rx) return { type: T.type.string, nullable: def.nullable === true };
@@ -120,7 +121,7 @@ function checkPropValue(engine, state, def, value, segs, creating = false) {
   /** @type {{code: string, want?: unknown} | null} */
   let bad = null;
   if (value !== null && Object.hasOwn(SHAPE_OF, def.type) && !SHAPE_OF[def.type](value)) bad = { code: 'E-DIM-DOMAIN-RANGE', want: def.type };
-  else checkValue(textifyRx(def), value, valueEnv(engine, state), { path: '' }, (e) => { if (bad === null) bad = /** @type {any} */ (e); });
+  else checkValue(textifyRx(def), value, valueEnv(engine, state), { path: '' }, (e) => { if (bad === null) bad = /** @type {{code: string, want?: unknown}} */ (e); });
   if (bad !== null) throw new KernelError(bad.code, {}, `${segs.join(GRAMMAR_TOKENS.pathSep)}: value ${JSON.stringify(value)} does not fit ${String(bad.want)}`);
 }
 
@@ -229,7 +230,7 @@ export function kindOfEntity(engine, state, id) {
   return kind;
 }
 
-/** kindOfEntity 的查找本体：两处都认不出返回 undefined（写入核对的 env.kindOf 用），入参或登记不对照样抛。 @param {Parameters<typeof kindOfEntity>[0]} engine @param {any} state @param {string} id @returns {string | undefined} */
+/** kindOfEntity 的查找本体：两处都认不出返回 undefined（写入核对的 env.kindOf 用），入参或登记不对照样抛。 @param {Parameters<typeof kindOfEntity>[0]} engine @param {{created?: unknown}} state @param {string} id @returns {string | undefined} */
 function findKind(engine, state, id) {
   requireState(state);
   if (typeof id !== 'string' || id.length === 0) throw new KernelError('E-DIM-ID-FORMAT', {}, 'id must be a non-empty string');
@@ -421,10 +422,11 @@ function notData(v) {
  * 规范序列化（卷二十七 :545 唯一序列化；卷一:643 指本文件；S1-1 卡 B2 存档用）：
  * null、布尔、字串、有限数照 JSON 写法；数组按下标；普通对象按键名 UTF-16 码元升序；无空白。
  * 其余（undefined、函数、非有限数、稀疏数组、非普通对象）不是存档数据，抛错，不静默略去。
- * @param {unknown} value
+ * known（可选）：已知的「顶层对象的成员值 → 它的规范文本」，按对象身份取用，省得同一份内容再序列化一遍；调用方保证文本就是该值此刻的 canonical。只用于 value 的直接成员。
+ * @param {unknown} value @param {ReadonlyMap<unknown, string>} [known]
  * @returns {string}
  */
-export function canonical(value) {
+export function canonical(value, known) {
   if (Array.isArray(value)) {
     const parts = [];
     for (let i = 0; i < value.length; i++) {
@@ -435,7 +437,7 @@ export function canonical(value) {
   }
   if (value !== null && typeof value === 'object') {
     if (!isPlainObject(value)) throw notData(value);
-    return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${canonical(value[k])}`).join(',')}}`;
+    return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${known?.get(value[k]) ?? canonical(value[k])}`).join(',')}}`;
   }
   if (value === null || typeof value === 'boolean' || typeof value === 'string') return JSON.stringify(value);
   if (typeof value === 'number' && Number.isFinite(value)) return JSON.stringify(value);
