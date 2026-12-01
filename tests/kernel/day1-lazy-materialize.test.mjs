@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
-import { accountsOf, openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
+import { accountsOf, openAccount, post, postMaterialized, transfer } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { controlledEntities } from '../../server-plugin/rules/social/control.mjs';
 import { bootRaw, tableOfKind } from '../support/raw-boot.mjs';
@@ -116,4 +116,46 @@ test('4 窗口没放开：第 0 日可以直接走 src_genesis（对照），第
   const snap = clone(g.state);
   for (const res of Object.keys(R)) assert.equal(mint(res).code, CAPPED, `第 1 日 ${res}`);
   assert.deepEqual(clone(g.state), snap);
+});
+
+test('5 限制转让（tr_bound）的起始钱：第 1 日照样从储备物化；同样两腿走公开 post、transfer 仍被拒；别的分区或别的形状走 postMaterialized 被拒', () => {
+  const coins = [...new Set(Object.values(ORIGINS).map((o) => o.startingCoin))];
+  const g = boot('bound', (raw) => {
+    for (const row of raw.tableDocs.economyResources.rows) if (coins.includes(row.key)) row.value.transferable = 'tr_bound';
+  });
+  assert.equal(g.advance(DAY).ok, true);
+  const avatar = choose(g);
+  const { startingCoin: coin, startingMoney: money } = ORIGINS[dim(g.engine, g.state, 'person', avatar, 'origin').value];
+  assert.equal(heldBy(g, avatar)[coin], money);
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+
+  // 另一种钱还锁在储备里，拿它和化身名下新开的账户做同样的两腿。
+  const locked = coins.find((c) => c !== coin);
+  const pool = accountsOf(g.engine, g.state, 'loc_world').find((a) => a.resource === locked && a.balance > 0).account;
+  const mine = accountsOf(g.engine, g.state, avatar).find((a) => a.resource === coin && a.balance > 0).account;
+  const attempt = (holder, resource, write) => runTransaction(g.engine, g.state, (tx) => {
+    write(openAccount(g.engine, g.state, holder, { kind: resource }, 'purpose_general', tx), tx);
+  });
+  const legs = (from, to) => [{ account: from, delta: -1 }, { account: to, delta: 1 }];
+  const reason = 'verb_grant';
+  const viaPost = (to, tx) => post(g.engine, g.state, { legs: legs(pool, to), reason }, tx);
+  const viaTransfer = (to, tx) => transfer(g.engine, g.state, { from: pool, to, resource: locked, qty: 1, reason }, tx);
+  const materialize = (make) => (to, tx) => postMaterialized(g.engine, g.state, { legs: make(to), reason }, tx);
+  const snap = clone(g.state);
+  const rejected = [
+    ['公开 post', avatar, locked, viaPost, 'E-LEDGER-TRANSFER-RESTRICTED'],
+    ['公开 transfer', avatar, locked, viaTransfer, 'E-LEDGER-TRANSFER-RESTRICTED'],
+    ['出账腿不在未物化分区', 'loc_world', coin, materialize((to) => legs(mine, to)), 'E-EFF-PARAM'],
+    ['两腿资源不同', avatar, coin, materialize((to) => legs(pool, to)), 'E-EFF-PARAM'],
+    ['两腿数量不等', avatar, locked, materialize((to) => [{ account: pool, delta: -1 }, { account: to, delta: 2 }]), 'E-EFF-PARAM'],
+    ['带来源腿', avatar, locked, materialize((to) => [...legs(pool, to), { source: 'src_genesis', resource: locked, qty: 1 }]), 'E-EFF-PARAM'],
+    ['没有出账腿', avatar, locked, materialize((to) => [{ source: 'src_genesis', resource: locked, qty: 1 }, { account: to, delta: 1 }]), 'E-EFF-PARAM'],
+  ];
+  for (const [what, holder, resource, write, want] of rejected) {
+    assert.equal(attempt(holder, resource, write).code, want, what);
+    assert.deepEqual(clone(g.state), snap, `${what}：整笔回滚`);
+  }
+  // 对照：同样两腿走 postMaterialized 能过，上面的拒收不是因为账户没开或余额不够。
+  assert.equal(attempt(avatar, locked, materialize((to) => legs(pool, to))).ok, true);
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
 });

@@ -121,7 +121,8 @@ test('1 开局入账：选不同来历，化身名下各有一个钱账户，余
     const ev = g.logBook.entries.find((e) => e.verb === ENDOW.reason);
     assert.ok(ev, '缺开局入账事件');
     assert.equal(ev.payload.refs.origin, want.origin);
-    assert.deepEqual(ev.targets, [id]);
+    // 起始钱从 loc_world 的储备划拨，事件如实列出出账与入账双方（李白 12-01 裁定，msg_b13abafc8762）。
+    assert.deepEqual(ev.targets, ['loc_world', id].sort());
     assert.deepEqual(conservationCheck(g.engine, g.state), []);
   }
 });
