@@ -26,7 +26,7 @@
    "value": {"doc_data": "part_single", "doc_state": "part_single", "doc_holdings": "part_single", "doc_ledger": "part_single", "doc_log": "part_single"},
    "source": "卷二十七 R27-4.6 :556（shards 覆盖逻辑文档全部五个部分，族 docpart；分片方式族 partition）；S1-1 卡 B2",
    "grade": "designed",
-   "basis": "S1 竖切片五个部分各整片一个文件（part_single）；part_by_unit/part_by_segment/part_by_chunk 未实现，表里出现即装配期 E-SAVE-SHARD-UNCOVERED"
+   "basis": "五个部分各一个文件（part_single）；doc_log 的文件只含活跃尾段，快照点之前的条目按 segmentEvents 封成不可变片，记在清单 logSegments；part_by_unit/part_by_segment/part_by_chunk 未实现，表里出现即装配期 E-SAVE-SHARD-UNCOVERED"
   },
   {
    "key": "files",

@@ -36,11 +36,12 @@ export function readSlot(engine, slot) {
     if (got === null) throw new KernelError('E-SAVE-SHARD-DIGEST', {}, 'no intact manifest in slot');
     reportError(new KernelError('E-SAVE-TORN', { slot: n }));
   }
-  const { manifest, parts, snapshots } = got;
+  const { manifest, parts, snapshots, sealedEnds } = got;
   checkFingerprints(engine, manifest);
   const book = createLogBook();
   for (const e of parts.doc_log) appendEntry(book, e);
   book.snapshots.push(...snapshots);
+  book.sealedEnds.push(...sealedEnds);
   return { slot: n, manifest, snapshot: snapshots[snapshots.length - 1], book, docData: parts.doc_data };
 }
 
@@ -60,6 +61,7 @@ export function replayApply(engine, loaded) {
   const book = createLogBook();
   for (const e of original.slice(0, start)) appendEntry(book, e);
   for (const s of loaded.book.snapshots) if (s.atEntry <= start) book.snapshots.push(clone(s));
+  book.sealedEnds.push(...loaded.book.sealedEnds.filter((/** @type {number} */ end) => end <= start));
   const diverge = (/** @type {number} */ at, /** @type {number} */ seq) => new KernelError('E-REPLAY-DIVERGE', { seq, entry: at }, 'replayed log differs from saved log');
   let checked = start;
   for (let i = start; i < original.length; i = checked) {
