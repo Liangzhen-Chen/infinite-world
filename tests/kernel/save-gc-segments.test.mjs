@@ -71,7 +71,7 @@ function driveToNextSnapshot(g) {
 /** 落盘的活跃尾段。 @param {any} engine @param {any} manifest */
 const tailText = (engine, manifest) => readFileSync(slotPaths(engine, manifest.slot).shard(manifest.shardDigests.doc_log), 'utf8');
 
-test('独立目录：两槽交替存 12 次，每槽留存的片恰为当前与上一份清单引用的并集，旧片确已删除；两份清单都能读', async () => {
+test('独立目录：两槽交替存 12 次，每槽留存的片恰为当前与上一份清单引用的并集，旧片确已删除；两份清单都能读', async (t) => {
   const { root, g } = await boot('gc-own-');
   const ever = [new Set(), new Set()];
   for (let i = 0; i < 12; i++) {
@@ -82,6 +82,7 @@ test('独立目录：两槽交替存 12 次，每槽留存的片恰为当前与�
     const left = namesIn(slotPaths(g.engine, slot).shardDir);
     assert.deepEqual(left, referenced(g.engine, [slot]));
     assert.ok(ever[slot].size > left.length, '前提：写过的片比留存的多');
+    t.diagnostic(`own dir slot ${slot}: ${ever[slot].size} distinct shards written, ${left.length} on disk, ${referenced(g.engine, [slot]).length} referenced`);
   }
   // 当前清单写坏后仍能从上一份读出：清理没有删掉回退用的片。
   const paths = slotPaths(g.engine, 0);
@@ -92,20 +93,22 @@ test('独立目录：两槽交替存 12 次，每槽留存的片恰为当前与�
   assert.equal(value.manifest.saveDigest, prev.saveDigest);
 });
 
-test('共用目录：三槽共用一个 shards/ 存 15 次，留存的片恰为全部槽位引用的并集；别的槽位停留在旧档也不被误删', async () => {
+test('共用目录：三槽共用一个 shards/ 存 15 次，留存的片恰为全部槽位引用的并集；别的槽位停留在旧档也不被误删', async (t) => {
   const { root, g } = await boot('gc-shared-');
   const engine = { ...g.engine, saveLayout: { ...g.engine.saveLayout, files: { ...g.engine.saveLayout.files, shardDir: '../shards' } } };
   const { shardDir } = slotPaths(engine, 0);
   assert.equal(slotPaths(engine, 1).shardDir.href, shardDir.href, '前提：各槽同一个片目录');
+  const ever = new Set();
   for (let i = 0; i < 6; i++) {
     g.submitProposal({ effects: [{ op: 'time', minutes: 1 }] });
-    writeSlot(engine, g, i % 3);
+    for (const d of shardDigestsOf(writeSlot(engine, g, i % 3))) ever.add(d);
   }
   const oldDigests = [1, 2].map((s) => readSlot(engine, s).manifest.saveDigest);
   for (let i = 0; i < 9; i++) {
     g.submitProposal({ effects: [{ op: 'time', minutes: 1 }] });
-    writeSlot(engine, g, 0);
+    for (const d of shardDigestsOf(writeSlot(engine, g, 0))) ever.add(d);
   }
+  t.diagnostic(`shared dir, 3 slots: ${ever.size} distinct shards written, ${namesIn(shardDir).length} on disk, ${referenced(engine, [0, 1, 2]).length} referenced`);
   assert.deepEqual(namesIn(shardDir), referenced(engine, [0, 1, 2]));
   const { value, codes } = captureReports(() => [1, 2].map((s) => readSlot(engine, s).manifest.saveDigest));
   assert.deepEqual(value, oldDigests);
