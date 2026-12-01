@@ -30,7 +30,7 @@ const tooBig = () => new KernelError(SIZE_CODE, {}, 'request body exceeds the by
 /**
  * 宿主请求体原文：宿主已解析过（req.body 已有）即按 JSON 还原，否则读流。
  * 给了上限 maxBodyBytes 时按 UTF-8 字节数（kernel/bytes.mjs#utf8Length，数不出即按超限）限长：读流每收一块就累加，一超限立刻丢已收文本、停读（pause）并拒，不等 end；
- * 上限不是有效数（NaN）时一律按超限拒，不当成不限。宿主已解析的 req.body 同口径核 JSON.stringify 后的字节数。超限 E-SAVE-IMPORT-SIZE。setEncoding 令多字节字符被拆在两块之间时由解码器接上，累加的是完整字符。
+ * 上限不是有效数（NaN）时一律按超限拒，不当成不限；一块都没收到的空请求体在 end 时同样核一次。宿主已解析的 req.body 同口径核 JSON.stringify 后的字节数。超限 E-SAVE-IMPORT-SIZE。setEncoding 令多字节字符被拆在两块之间时由解码器接上，累加的是完整字符。
  * @param {HostRequest} req @param {number} [maxBodyBytes] @returns {Promise<string>}
  */
 function readBody(req, maxBodyBytes) {
@@ -48,6 +48,12 @@ function readBody(req, maxBodyBytes) {
     let text = '';
     let bytes = 0;
     let settled = false;
+    const refuse = () => {
+      settled = true;
+      text = '';
+      req.pause();
+      reject(tooBig());
+    };
     req.setEncoding('utf8');
     req.on('data', (chunk) => {
       if (settled) return;
@@ -57,16 +63,15 @@ function readBody(req, maxBodyBytes) {
         const n = utf8Length(part);
         bytes = typeof n === 'number' ? bytes + n : Infinity;
       }
-      if (maxBodyBytes !== undefined && !(bytes <= maxBodyBytes)) {
-        settled = true;
-        text = '';
-        req.pause();
-        reject(tooBig());
-        return;
-      }
+      if (maxBodyBytes !== undefined && !(bytes <= maxBodyBytes)) { refuse(); return; }
       text += part;
     });
-    req.on('end', () => { if (!settled) { settled = true; resolve(text); } });
+    req.on('end', () => {
+      if (settled) return;
+      if (maxBodyBytes !== undefined && !(bytes <= maxBodyBytes)) { refuse(); return; }
+      settled = true;
+      resolve(text);
+    });
     req.on('error', (e) => { if (!settled) { settled = true; reject(e); } });
   });
 }
