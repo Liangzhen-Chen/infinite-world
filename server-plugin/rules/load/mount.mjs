@@ -304,7 +304,7 @@ export function mountKernel(raw, caps, resume) {
     stateKeys, P, primitives, primitiveWriters, bake, vocab: vocabDoc, vocabIndex: vocabIndexOf(vocabDoc), actions, weather, needs, intake, life, metabolism,
     advanceHooks: ADVANCE_HOOKS, cadenceHooks, terminationCleanups: TERMINATION_CLEANUPS, terminationTriggers: TERMINATION_TRIGGERS, instantiators: INSTANTIATORS, placedHandlers: PLACED_HANDLERS, materializers: MATERIALIZERS, successionOrders: SUCCESSION_ORDERS, lifecycle: LIFECYCLE, openStates: new WeakSet(),
     advance: (/** @type {object} */ st, /** @type {import('../../kernel/save.mjs').LogBook} */ book, /** @type {number} */ m, /** @type {string | undefined} */ watch) => advance(engine, st, book, m, watch),
-    // 同刻到期的活动谁先落账：五段抽取键的散列（卷二十七 R27-8.5），由本层注入（内核不 import 规则层）。
+    // 同刻到期的活动谁先落账：五段抽取键的散列（总纲 2.6 第 2 条），由本层注入（内核不 import 规则层）。
     tieOrder: (/** @type {object} */ st, /** @type {string} */ subject, /** @type {number} */ minute) => activityTie(engine, st, subject, minute),
     // 意图收窄由本层注入（transaction 不 import 规则层；同 advance 注入），开局与复演同一函数（S1-3a）。
     resolveIntent: (/** @type {object} */ st, /** @type {unknown} */ intent) => resolveIntent(engine, st, intent),

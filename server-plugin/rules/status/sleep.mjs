@@ -36,7 +36,7 @@ export function sleepWriter(engine, state, effect) {
   const id = String(effect.actor);
   const status = String(Object(ruleValue(engine.docData, 'health', 'sleep')).status);
   const at = () => clockMinute(engine, state);
-  // 睡着、醒来各发一条状态事件（卷二十一 §4.1.4：实例出现、移除各发一个动词），与亏空行同一组动词。
+  // 睡着、醒来各发一条状态事件（总纲 2.5 event.emit：状态变更落不可变事件），与亏空行同一组动词。
   const verbs = Object(ruleValue(engine.docData, 'health', 'statusVerbs'));
   const tell = (/** @type {unknown} */ tx, /** @type {unknown} */ verb, /** @type {object} */ more) => txEmit(tx, { verb: String(verb), payload: { subject: id, status, stage: 0, prevStage: null, at: at(), ...more }, targets: [id] });
   const write = (/** @type {unknown} */ tx) => {

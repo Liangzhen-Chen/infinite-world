@@ -36,7 +36,7 @@ const NS = Object.freeze({ material: 'material', spoilage: 'lot.spoilage' });
 // 规则表 rules.body.intake（卷二十一 R21-4.3 的营养读法，主会话 Q7、Q8 甲）与需要条目字段 supplyDim。
 const INTAKE = Object.freeze({ table: 'body', key: 'intake', supply: 'supply', gateRX: 'gateRX', perKgRX: 'perKgRX', matterRows: 'matterRows', matter: 'matter', pace: 'paceKgPerMinute' });
 const SUPPLY_DIM = 'supplyDim';
-// 材料密度按物态分字段（卷三甲 §2.1 density.solid / liquid / gas），字段名即物态代号去掉族前缀（matter_liquid → liquid）。
+// 材料密度按物态分字段（材料表头 density 的 solid、liquid、gas；总纲 3.2 密度），字段名即物态代号去掉族前缀（matter_liquid → liquid）。
 const DENSITY = 'density';
 const CODE_SEP = '_';
 const RX_ERR = 'E-MOD-RX';

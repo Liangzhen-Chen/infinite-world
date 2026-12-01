@@ -22,7 +22,7 @@
   ]
  },
  "rxNamespaces": [
-  {"ns": "place.walkable", "type": "boolean", "args": 0, "setFields": [], "entry": "被筛的地点候选，行动者此刻走不走得过去：同一聚落、不在原地、按负重走得动（rules/travel/walk.mjs#walkMinutes，步行原语 walk 同用这一处判；rules/act/catalog.mjs 读数，对象筛选 tf_walkable_place 读它）", "shape": "boolean", "volume": "卷十七（聚落内步行）；ALIVE-1，李白 12-01 批 L3d"},
+  {"ns": "place.walkable", "type": "boolean", "args": 0, "setFields": [], "entry": "被筛的地点候选，行动者此刻走不走得过去：同一聚落、不在原地、按负重走得动（rules/travel/walk.mjs#walkMinutes，步行原语 walk 同用这一处判；rules/act/catalog.mjs 读数，对象筛选 tf_walkable_place 读它）", "shape": "boolean", "volume": "总纲 5.3 第 4 条（按步态、负重真实移动）；ALIVE-1，李白 12-01 批 L3d"},
   {"ns": "site.houses", "type": "number", "args": 0, "setFields": [], "entry": "被求值的聚落组织统治下（rules/polity/govern.mjs#governorOf 归本组织）、用途落在所用规矩 houseTypes 里的地点数（rules/travel/circle.mjs#siteView；规矩行 buildRX 读它）", "shape": "count", "volume": "S2-TP1 接口稿 draft-s2-tp §2.1（buildRX 只读 site、org、tier 三个命名空间；本卡另加 rule）；亮圳 11-27 19:38「八户才有」"},
   {"ns": "org.funds", "type": "number", "args": 0, "setFields": [], "entry": "被求值的聚落组织公库缺省分区（rules.polity.rolesPurposes.general）里所用规矩 currency 的余额合计（rules/travel/circle.mjs#siteView 经账本 accountsOf；规矩行 buildRX 读它）", "shape": "count", "volume": "S2-TP1 接口稿 §3 甲（太穷派生：公库够不够 N 个月维护费）；亮圳 11-27 19:38「人数到了但自己经济很差」"},
   {"ns": "tier", "type": "field", "args": 1, "setFields": [], "entry": "所用规矩 tier 所指法阵档行（_vocab circle_tier 族）的标量字段（rules/travel/circle.mjs#runOpeningCircles 交 buildRX）", "shape": "<字段>", "volume": "S2-TP1 接口稿 §2.1（tier.upkeepPerMonth）；法阵分档方向 亮圳 11-28 02:48（加档只加数据行）"},

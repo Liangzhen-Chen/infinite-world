@@ -73,11 +73,16 @@ test('1. 喝水走菜单：账户扣、去处记、口渴按手算下降、耗�
   const pace = Object(ruleValue(g.engine.docData, 'body', 'intake')).paceKgPerMinute;
   const n = 4;
   const drunk = sunk(g, 'res_water');
+  const mark = g.logBook.entries.length;
   const kg = n * 0.25;
   assert.equal(eat(g, 'res_water', n).ok, true);
   assert.equal(clockMinute(g.engine, g.state) - t, Math.ceil(kg / pace.matter_liquid));
   assert.equal(acct(g, who, 'res_water').balance, had - n);
-  assert.equal(sunk(g, 'res_water') - drunk, n, '去处恰多这几件');
+  // 居民同时也在喝水（ALIVE-1，李白 12-01 批 T2）：本人记入去处的恰是这几件；全世界去处的增量恰等于这段日志里所有人记入的合计。
+  const drained = g.logBook.entries.slice(mark).flatMap((e) => (Array.isArray(e.payload?.legs) ? e.payload.legs.filter((l) => l.sink === 'sink_consume' && l.resource === 'res_water').map((l) => ({ by: e.payload.refs.holder, qty: l.qty })) : []));
+  const piecesOf = (list) => list.reduce((s, x) => s + x.qty, 0);
+  assert.equal(piecesOf(drained.filter((x) => x.by === who)), n, '本人去处恰多这几件');
+  assert.equal(sunk(g, 'res_water') - drunk, piecesOf(drained), '全世界去处的增量恰等于各人合计');
   // 供给 = 1 kg × 1 L/kg × 人对水的利用比例 0.97；储备 = 体重 × 0.2（升）。式子的截断误差不超过 10⁻⁴ 量级。
   // 落账前先结算上一整拍以来新缺的水：before 是上一整拍的数，所以要扣掉这一段（分钟 ÷ 1440 × 日需水量）。
   const tick = Number(ruleValue(g.engine.docData, 'health', 'tickMinutes'));

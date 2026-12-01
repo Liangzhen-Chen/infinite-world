@@ -328,7 +328,7 @@ export function submitProposal(engine, state, book, proposal) {
   return processInput(engine, state, book, { kind: 'command', proposal });
 }
 
-// ---- 活动（ALIVE-1；总纲 2.1 clock.schedule：进行中活动到期落账）----
+// ---- 活动（ALIVE-1；总纲 2.5 clock.schedule：进行中活动到期落账）----
 // 带行动者且有耗时的提案是一件活动：开始时校验、试写一遍再全部撤回，通过即记 activities.<行动者> 的 effects、start、due 三项；
 // 到 due 那一刻由 scheduler.mjs#advance 调 settleActivity，按当时的状态重新校验才落账。每个行动者同一时刻至多一件。
 // 只认行动者与时间，不认原语、动作、实体种类或是不是玩家。没有行动者的提案（外来推进请求等）照旧先落账再推进。

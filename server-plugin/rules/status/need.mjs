@@ -157,7 +157,7 @@ function days8(engine, minutes) {
 }
 
 /**
- * 主体的亏空上次结算到哪一刻（ALIVE-1；总纲 2.1 锚点）：两拍之间结算过的记在 needSettled.<主体>，没有记录即 at 之前的最近一个整拍（at 恰在整拍上时取前一拍）。
+ * 主体的亏空上次结算到哪一刻（ALIVE-1；总纲 2.2 第 4 条闭式锚点）：两拍之间结算过的记在 needSettled.<主体>，没有记录即 at 之前的最近一个整拍（at 恰在整拍上时取前一拍）。
  * 整拍结算后删去记录，所以中途没结算过的主体每拍照旧恰按一整拍算。
  * @param {NeedEngine} engine @param {unknown} state @param {string} id @param {number} at @returns {number}
  */
@@ -381,7 +381,7 @@ export const NEED_TICK_HOOK = registerCadenceHook('rules/status/need.mjs#needTic
  * 一条需要此刻的去向（只读，不写状态）：s 是推算到 at 的严重度，awake、asleep 是醒着、睡着时每天的变化（10⁸ 标度）。
  * 唤醒点与睡多久都由它解出，不另存。下级条目（储备）只在上级涨满后才涨，它的速率按上级溢出的量折算。
  * r 是储备（补 1 单位供给减多少严重度 = 1 ÷ r）；
- * takes 是还吸收得了多少（按本条严重度计）：本条的亏空，加上补满后经转存（R21-4.4）还能补进下级的部分；再多吃进去的没处存，就白费了。
+ * takes 是还吸收得了多少（按本条严重度计）：本条的亏空，加上补满后按 storeEfficiency 转存、还能补进下级的部分（总纲 4.1 第 3 条：盈余转为储备）；再多吃进去的没处存，就白费了。
  * @typedef {Readonly<{row: NeedRow, s: bigint, r: bigint, takes: bigint, awake: bigint, asleep: bigint}>} NeedCourse
  */
 
@@ -437,5 +437,5 @@ export function minutesToReach(engine, s, target, rate) {
 }
 
 // 注：① 实例 id 取状态行代号（卷二十一 :233 要的是出现事件的事件 id，事件 id 未建；同一主体同一亏空行至多一个作数实例，R21-1.10，同 death.mjs 终止类实例的取法），
-//     出现分钟另写实例 onset 字段；② 回补项 needRecover_x[n] × D0（R21-4.3）未读：卷二十一 :458 睡眠行的回补率 3 自标占位，
-//     睡 1 小时还 1 小时时这个倍数应是 24 ÷ 日需睡眠（随物种、年龄变），不是常数；改由需要条目的 recoverPerDayAsleep 给（李白 12-01 批 Q2、L3e），卷文勘误欠着。
+//     出现分钟另写实例 onset 字段；② 睡着时还债由需要条目的 recoverPerDayAsleep 给（总纲 4.1 第 3、4 条的睡眠恢复与睡眠债；
+//     睡 1 小时还 1 小时，李白 12-01 批 Q2、L3e），不读 person.needRecover：按日需倍数写的回补率要随物种、年龄变（成人 24 ÷ 7），不是常数。

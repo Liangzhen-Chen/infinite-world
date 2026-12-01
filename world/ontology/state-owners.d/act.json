@@ -30,7 +30,7 @@
   "minds.*.known": "opaque:记得的地方：地点 → 需要 → {item, won, lost, stuck}（rules/act/mind.mjs）",
   "minds.*.wake": "integer:minute",
   "activities.*.due": "integer:minute",
-  "activities.*.effects": "opaque:效果原语清单（卷九 §5 原语目录，到期时重新校验）",
+  "activities.*.effects": "opaque:效果原语清单（总纲 2.5 原语；到期时重新校验）",
   "activities.*.start": "integer:minute"
  },
  "keyKinds": {
