@@ -10,7 +10,7 @@ import { GRAMMAR_TOKENS } from './handles.mjs';
 /**
  * state → {whole: 顶层键 → 整体代号（整个顶层键失效时 +1）, any: 顶层键 → 总代号（该顶层键下任何一处失效都 +1，含整体失效）,
  * subs: 顶层键 → (二级键 → 代号，只在该二级键失效时 +1), cells: 缓存键 → {snapshot, value}}。
- * @type {WeakMap<object, {whole: Map<any, number>, any: Map<any, number>, subs: Map<any, Map<any, number>>, cells: Map<string, {snapshot: number[], value: any}>}>}
+ * @type {WeakMap<object, {whole: Map<unknown, number>, any: Map<unknown, number>, subs: Map<unknown, Map<unknown, number>>, cells: Map<string, {snapshot: number[], value: any}>}>}
  */
 let memos = new WeakMap();
 
@@ -21,12 +21,12 @@ let maxCells = null;
 
 /**
  * 装入缓存容量常数（kernel 组内用，不在 kernelApi；装配层 rules/load/mount.mjs 启动时调）。memoMaxCells 须是正整数，否则 E-DIM-STRUCT-FIELD。
- * @param {Record<string, any>} c
+ * @param {{memoMaxCells?: unknown}} c
  * @returns {void}
  */
 export function installMemoConstants(c) {
   const v = c && c.memoMaxCells;
-  if (!Number.isInteger(v) || v < 1) throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'rules.kernelConstants.memoMaxCells missing or not usable by kernel/memo.mjs');
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < 1) throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'rules.kernelConstants.memoMaxCells missing or not usable by kernel/memo.mjs');
   maxCells = v;
 }
 
@@ -75,11 +75,11 @@ function snapshotOf(rec, deps) {
  * 每个 state 的格数有上限（memoMaxCells，装入后生效）：超限按插入顺序淘汰最旧的格；淘汰只让下次读重新 build，不影响结果。
  * state 不是对象时不缓存，直接 build()。返回缓存里的同一个值，调用者不得改它。
  * @template T
- * @param {any} state
- * @param {any} engine
+ * @param {unknown} state
+ * @param {unknown} engine
  * @param {ReadonlyArray<unknown>} key 非空数组：缓存名 + 参数（同一 state 下不同用途互不相混）
  * @param {() => T} build
- * @param {ReadonlyArray<ReadonlyArray<any>>} inputs 依赖路径数组（非空）
+ * @param {ReadonlyArray<ReadonlyArray<unknown>>} inputs 依赖路径数组（非空）
  * @returns {T}
  */
 export function stateMemo(state, engine, key, build, inputs) {
@@ -103,9 +103,9 @@ export function stateMemo(state, engine, key, build, inputs) {
  * 作废依赖该顶层键的缓存格。内核写状态（writePath、createEntity 等）写完调它；不在 kernelApi。
  * 不给 sub：该顶层键下所有格作废（含只依赖某个二级键的）。给了 sub：只作废依赖整个顶层键的格，和依赖 [top, sub] 的格；依赖别的二级键的格照旧命中。
  * 二级键代号表有上限（memoMaxCells）：满了就清空它并把该顶层键整体失效，清空后旧快照不会再命中。
- * @param {any} state
- * @param {any} topKey 顶层键（如 'created'）
- * @param {any} [sub] 二级键（如实体 id）；省略即整个顶层键
+ * @param {unknown} state
+ * @param {unknown} topKey 顶层键（如 'created'）
+ * @param {unknown} [sub] 二级键（如实体 id）；省略即整个顶层键
  * @returns {void}
  */
 export function invalidateTop(state, topKey, sub) {
@@ -128,7 +128,7 @@ export function invalidateTop(state, topKey, sub) {
 // 节点名「<前缀>:<名>」的分隔符（卷二 :502–:513 示例 `dim:place`、`view:placeView`）。
 const NODE_SEP = ':';
 
-/** 按名找声明：精确名，否则 `<前缀>:*`；都没有返回 undefined。 @param {ReadonlyMap<string, any>} byNode @param {string} node */
+/** 按名找声明：精确名，否则 `<前缀>:*`；都没有返回 undefined。 @param {ReadonlyMap<string, unknown>} byNode @param {string} node */
 function resolveNode(byNode, node) {
   if (byNode.has(node)) return node;
   const cut = typeof node === 'string' ? node.indexOf(NODE_SEP) : -1;
@@ -188,7 +188,7 @@ export function closeInputs(decls) {
 /**
  * kernelApi `inputsOf(engine, node)`（卷二 :618；签名加 engine 见卷二勘误）：返回装配期算好的该节点依赖路径（冻结，同名每次同一对象）。
  * engine.inputs 不是 Map 即 E-DIM-STRUCT-FIELD；节点未声明 E-VIEW-UNDECLARED-READ。
- * @param {any} engine @param {string} node @returns {ReadonlyArray<ReadonlyArray<string>>}
+ * @param {Record<string, unknown>} engine @param {string} node @returns {ReadonlyArray<ReadonlyArray<string>>}
  */
 export function inputsOf(engine, node) {
   const table = engine !== null && typeof engine === 'object' ? engine.inputs : undefined;
