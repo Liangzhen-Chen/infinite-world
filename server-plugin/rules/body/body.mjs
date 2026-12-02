@@ -15,6 +15,7 @@ import { fixedUnits, fixedSub, fixedMultiply, fixedAdd, fixedScale, fixedToNumbe
 import { SPECIES_KIND, DIM, tableOf, headerOf, planKindOf, structuralBase, fixedZero } from './body-plan.mjs';
 import { UNKNOWN } from './species.mjs';
 import { ruleValue, unitSi, worldMemo } from '../load/registry.mjs';
+import { distributionMax } from '../gen/sample.mjs';
 
 /** @typedef {import('./body-plan.mjs').BodyEngine} BodyEngine */
 /** @typedef {import('./body-plan.mjs').Part} Part */
@@ -27,6 +28,8 @@ import { ruleValue, unitSi, worldMemo } from '../load/registry.mjs';
 const PERSON_DIM = Object.freeze({ species: 'species', bodyPlanOverride: 'bodyPlanOverride', tissueDelta: 'tissueDelta', massKg: 'massKg', adultMassKg: 'adultMassKg', birthMinute: 'birthMinute' });
 // 卷四 §2.1 物种维度（成熟年龄）与 §2.5 rules.life 的成长曲线键（L-2）。
 const MATURITY_DIM = 'maturityYears';
+// 物种成年体重分布（person adultMassKg 由它采样，见 rules.person.sampleFrom）。
+const SPECIES_MASS_DIST = 'bodyMassKg';
 const LIFE_TABLE = 'life';
 const GROWTH_CURVE = 'growthCurve';
 // 卷四 §2.3 :214 个体寿命维度；§4.4 L-1 阶段表键与阶段行字段（stage、两个下界）。
@@ -206,6 +209,23 @@ export function individualMassKg(engine, state, body, subjectId, relOf) {
   const y = fixedCurveAt(lifeOf(engine).growth, rel);
   const base = fixedToNumber(fixedMultiply(fixedUnits(Number(adult)), y));
   return modifiedWith(engine, state, body.kind, subjectId, PERSON_DIM.massKg, base, []);
+}
+
+/**
+ * 某物种任一个体质量的客观上界（kg）：物种 bodyMassKg 分布的上界（gen/sample.mjs#distributionMax，即成年体重 adultMassKg 采样的上限）× 生长曲线的最大值。
+ * 与 individualMassKg 同一式子取上界，不过修正来源（刚建档的个体没有修正）。分布没有上界即 E-DIM-UNKNOWN-READ（缺客观数据，不拿常数代替）。只读。
+ * @param {BodyEngine} engine @param {unknown} state @param {string} speciesId @returns {number}
+ */
+export function massCeilingOf(engine, state, speciesId) {
+  const top = distributionMax(dim(engine, state, SPECIES_KIND, speciesId, SPECIES_MASS_DIST).value);
+  if (top === null) throw new KernelError('E-DIM-UNKNOWN-READ', {}, `${speciesId}.${SPECIES_MASS_DIST}: distribution has no upper bound`);
+  const y = lifeOf(engine).growth.reduce((m, p) => (p[1] > m ? p[1] : m), fixedZero());
+  return fixedToNumber(fixedMultiply(fixedUnits(top), y));
+}
+
+/** 装配期编好的阶段行（rules.life.stages 原行，次序同表）。只读。 @param {BodyEngine} engine @returns {ReadonlyArray<Readonly<Record<string, unknown>>>} */
+export function stageRowsOf(engine) {
+  return lifeOf(engine).stages.map((s) => s.row);
 }
 
 /**

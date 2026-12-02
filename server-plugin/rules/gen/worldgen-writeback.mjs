@@ -17,7 +17,7 @@ import { runOpeningCircles } from '../travel/circle.mjs';
 /**
  * 本模块读的 engine 字段：路径句柄 P、世界数据副本 docData、烘焙层 bake；开局政体阶段 runOpeningPolity 另要 polity 域的字段（S2-TP1）。
  * @typedef {{P: Readonly<Record<string, Function>>, docData: Parameters<typeof ruleValue>[0], bake: {placeTree: {kind: string, byLevel: readonly string[]}}}} OpeningEngine
- * @typedef {OpeningEngine & import('../polity/govern.mjs').PolityEngine & import('../economy/unmaterialized-pool.mjs').PoolEngine} OpeningStepEngine
+ * @typedef {OpeningEngine & import('../polity/govern.mjs').PolityEngine & import('./provision.mjs').ProvisionEngine} OpeningStepEngine
  */
 
 // 规则表代号与键名（卷十 §2.3 :156 rules.gen.*；世界模板参数暂落规则表，卷十封卷后勘误 1126k1）。

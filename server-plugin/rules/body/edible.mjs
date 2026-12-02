@@ -241,7 +241,11 @@ export function onItem(engine, state, itemRef, key, also, build) {
  * @param {IntakeEngine} engine @param {unknown} state @param {string} subjectId @param {string} itemRef @param {number} massKg @returns {ReadonlyMap<string, number>}
  */
 export function supplyOf(engine, state, subjectId, itemRef, massKg) {
-  const speciesId = bodyOf(engine, state, subjectId).speciesId;
+  return supplyOfSpecies(engine, state, bodyOf(engine, state, subjectId).speciesId, itemRef, massKg);
+}
+
+/** 同 supplyOf，按物种给（供给只取决于物种，还没实体化的人也能算）。 @param {IntakeEngine} engine @param {unknown} state @param {string} speciesId @param {string} itemRef @param {number} massKg @returns {ReadonlyMap<string, number>} */
+export function supplyOfSpecies(engine, state, speciesId, itemRef, massKg) {
   return onItem(engine, state, itemRef, [ITEM_MEMO.supply, speciesId, itemRef, massKg], [speciesId], () => supplyBySpecies(engine, state, speciesId, itemRef, massKg));
 }
 

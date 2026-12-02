@@ -11,7 +11,7 @@ import { fixedUnits, fixedMultiply, fixedAdd, fixedToNumber, fixedScale, fixedCu
 import { ruleValue } from '../load/registry.mjs';
 import { SPECIES_KIND, DIM, tableOf } from './body-plan.mjs';
 import { UNKNOWN } from './species.mjs';
-import { bodyOf, individualMassKg, relativeAgesFrom, stageRowFrom, curvePoints } from './body.mjs';
+import { bodyOf, individualMassKg, relativeAgesFrom, stageRowFrom, curvePoints, massCeilingOf, stageRowsOf } from './body.mjs';
 
 /** @typedef {import('./body-plan.mjs').BodyEngine} BodyEngine */
 /** @typedef {ReturnType<typeof bodyOf>} Body */
@@ -88,6 +88,26 @@ function computeRates(engine, state, subjectId) {
     sleep: rate(RATE_DIMS.sleep, base.sleep),
     fatKg: fatKgFrom(engine, state, body, subjectId, mass),
     massKg: mass,
+  });
+}
+
+/**
+ * 某物种任一个体三率基准值（base，未经修正）的客观上界：体重取 [0, massCeilingOf] 内曲线的最大值，阶段因子取各阶段行的最大值，与 baseRates 同一式子。
+ * 给还没实体化、身体还没采样的人预存东西用（gen/opening-reserve.mjs）；实发仍按真实身体（ratesOf）。形状同 ratesOf 的三率（{known, base}）。只读。
+ * @param {BodyEngine} engine @param {unknown} state @param {string} speciesId
+ */
+export function ratesCeilingOf(engine, state, speciesId) {
+  const curves = metabolismCurvesOf(engine);
+  const top = fx(massCeilingOf(engine, state, speciesId));
+  const upTo = (/** @type {[bigint, bigint][]} */ pts) => pts.filter((p) => p[0] <= top).reduce((m, p) => (p[1] > m ? p[1] : m), fixedCurveAt(pts, top));
+  const most = (/** @type {string} */ field) => stageRowsOf(engine).reduce((m, row) => { const v = fx(row[field]); return v > m ? v : m; }, fixedUnits(0));
+  const mult = fx(dim(engine, state, SPECIES_KIND, speciesId, SPECIES_DIM.metabolismMult).value);
+  const active = mult > fixedUnits(0) ? fixedScale() : fixedUnits(0);
+  const fact = (/** @type {bigint} */ v) => Object.freeze({ known: true, base: fixedToNumber(v) });
+  return Object.freeze({
+    food: fact(fixedMultiply(fixedMultiply(upTo(curves.energy), mult), most(LIFE.foodFactor))),
+    water: fact(fixedMultiply(upTo(curves.water), mult)),
+    sleep: fact(fixedMultiply(fixedMultiply(fx(dim(engine, state, SPECIES_KIND, speciesId, SPECIES_DIM.sleepHoursPerDay).value), most(LIFE.sleepFactor)), active)),
   });
 }
 

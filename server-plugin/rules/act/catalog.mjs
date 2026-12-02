@@ -22,6 +22,7 @@ import { othersWithinReach } from '../place/reach.mjs';
 import { walkMinutes } from '../travel/walk.mjs';
 import { ingestible } from '../status/ingest.mjs';
 import { terminated } from '../body/action-capacity.mjs';
+import { playableRow } from '../body/species.mjs';
 import { holdingsOf } from '../social/holdings.mjs';
 import { skillsOf, skillBand } from '../skill/skill.mjs';
 
@@ -64,10 +65,6 @@ const PATH_SEP = '.';
 const ACT_RULES = 'act';
 const ADVANCE_MAX = 'advanceMaxMinutes';
 const ORIGINS = 'playerOrigins';
-// 可扮演组件类经 rules.chargen.playableClass 指名（卷四 :320、:323 代号从键取，G-2 :1085）。
-const CHARGEN = 'chargen';
-const PLAYABLE_CLASS = 'playableClass';
-const CLASSES_FIELD = 'classes';
 // 本模块提供读数的命名空间（登记行在 state-owners.json rxNamespaces；读数含义见那里的 entry 列）。
 const NS = Object.freeze({ walkable: 'place.walkable', slot: 'slot', avatarCount: 'player.avatarCount', present: 'actor.present', originOpen: 'origin.open', speciesPlayable: 'species.playable', lodgeable: 'place.lodgeable', sameGovernor: 'place.sameGovernor', takeable: 'stock.takeable', actMax: 'act.maxMinutes', physical: 'account.physical', putDown: 'account.putDown', ingestible: 'account.ingestible' });
 // 读数依赖别的槽位已选值的命名空间（菜单投影时槽位未选，缺这些读数不算不过，到 resolve 再判；同 whenHolds 的 slot.* 口径）。依赖槽位的判据只在此一处列。
@@ -334,12 +331,12 @@ export function nsReadsFor(engine, state, at) {
       const origin = originOf(engine, state, at.candidate);
       return origin !== null && catalogOf(engine).origins.open.has(origin);
     } });
-    // 候选物种可否扮演（卷四 G-2 :1085）：候选数据行 classes 含 rules.chargen.playableClass 所指组件类；表取登记（不写表名）。可扮演判据只在此一处。
+    // 候选物种可否扮演：判据在 body/species.mjs#playableRow（开局储备同用）；表取登记（不写表名）。
     Object.defineProperty(reads, NS.speciesPlayable, { enumerable: true, get: () => {
       const kind = engine.registry.kindOfLoaded(at.candidate);
       const doc = kind === undefined ? undefined : engine.registry.tables.get(kind);
       const row = doc && isObj(doc.rows) ? doc.rows[String(at.candidate)] : undefined;
-      return isObj(row) && Array.isArray(row[CLASSES_FIELD]) && row[CLASSES_FIELD].includes(ruleValue(engine.docData, CHARGEN, PLAYABLE_CLASS));
+      return isObj(row) && playableRow(engine, row);
     } });
     // 候选可否作开局落脚处（S2-P 主会话 Q1 甲）：有建筑足迹（卷五规则 2、11）、某个祖先是已开放地点（卷十 R10-12.7），形制有顶（form 所指词表条目 roofed 为真），且不是已知要许可才能进的地点
     // （accessClass 读得到且所指 access 条目 needsGrant 为真即筛掉，卷五 §4.13；读不到不筛，进入权判定待 S2-R2）。落脚处判据只在此一处。

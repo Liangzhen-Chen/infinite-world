@@ -17,6 +17,7 @@ import { zoneAt } from '../../server-plugin/rules/place/zone.mjs';
 import { express } from '../support/express.mjs';
 import { bootRaw, tableOfKind } from '../support/raw-boot.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
+import { newcomerReserve, reserveLeft, homeKitReserve } from '../support/newcomer-reserve.mjs';
 
 const ROOTS = [];
 const root = (tag) => { const r = testTempRoot(tag); ROOTS.push(r); return r; };
@@ -237,19 +238,7 @@ test('9. localTrip：同一聚落内往返 = ⌈2 d ÷ 82.02⌉（手算）；�
   assert.throws(() => localTrip(g.engine, g.state, { subject: who, place: 'bld_well_bs', returnExtraKg: 100 }), { code: 'E-ACT-PRECONDITION' }, '回程 100 kg 走不动');
 });
 
-/** 已落地居民的住处份数：每户一份，没有家户的人各一份（只看人物表与谁已落地）。 */
-function homeCount(g) {
-  const rows = g.engine.registry.tables.get('person').rows;
-  const here = Object.keys(rows).filter((id) => rows[id].homePlace && Object.hasOwn(g.state.created, id));
-  return new Set(here.filter((id) => rows[id].household).map((id) => rows[id].household)).size + here.filter((id) => !rows[id].household).length;
-}
-/** 开局每个住处那一份里某物品的件数。 */
-const homeKit = (g) => {
-  const code = g.engine.docData.tableDocs.gen.rows.find((r) => r.key === 'homeProvision').value;
-  return (item) => g.engine.vocab.families.starter_kit.entries[code].items.filter((x) => x.item === item).reduce((s, x) => s + x.n, 0);
-};
-
-test('10. 化身器具走通用起始物流程：1 锅 + 2 陶罐记在化身名下（实例批次各 1 件），不按出身分；起始物账目守恒（src_genesis 累计 = 出身清单 + 器具）', async () => {
+test('10. 化身器具走通用起始物流程：1 锅 + 2 陶罐记在化身名下（实例批次各 1 件），不按出身分；起始物账目守恒（src_genesis 累计 = 外来者储备 + 住处器具储备）', async () => {
   const g0 = await init(express.Router(), { saveRoot: root('take-kit0-') });
   const n = g0.menu(null).affordances[0].slots.origin.length;
   for (const originIdx of [0, 1, Math.floor(n / 2), n - 1]) {
@@ -258,12 +247,14 @@ test('10. 化身器具走通用起始物流程：1 锅 + 2 陶罐记在化身名
     assert.equal(held.filter((a) => a.resource === 'res_cooking_pot').reduce((s, a) => s + a.balance, 0), 1, `origin ${originIdx}`);
     assert.equal(held.filter((a) => a.resource === 'res_clay_pot').reduce((s, a) => s + a.balance, 0), 2);
     assert.deepEqual(conservationCheck(g.engine, g.state), []);
-    // 开局另给每个住处一份器具（ALIVE-1，李白 12-01 批甲7）：住处数从人物表推，累计 = 化身那份 + 住处数 × 每份件数。
-    const kit = homeKit(g);
-    const homes = homeCount(g);
-    assert.ok(homes > 0);
-    assert.equal(g.state.ledgerTotals.res_cooking_pot.src_genesis.cumulative, 1 + homes * kit('item_cooking_pot'));
-    assert.equal(g.state.ledgerTotals.res_clay_pot.src_genesis.cumulative, 2 + homes * kit('item_clay_pot'));
+    // 开局来源只在第 0 日存未物化储备（李白 12-01 裁定 msg_a03e2621465d；12-02 批甲）：累计 = 外来者储备（化身那份从中划拨）+ 全部住处器具储备（住处份数 × 每份件数，从人物表与 starter_kit 推）。
+    const R = newcomerReserve();
+    const home = homeKitReserve();
+    assert.ok(home.res_cooking_pot > 0 && home.res_clay_pot > 0);
+    assert.equal(g.state.ledgerTotals.res_cooking_pot.src_genesis.cumulative, R.res_cooking_pot + home.res_cooking_pot);
+    assert.equal(g.state.ledgerTotals.res_clay_pot.src_genesis.cumulative, R.res_clay_pot + home.res_clay_pot);
+    assert.equal(reserveLeft(g.state, 'res_cooking_pot'), R.res_cooking_pot - 1);
+    assert.equal(reserveLeft(g.state, 'res_clay_pot'), R.res_clay_pot - 2);
   }
 });
 

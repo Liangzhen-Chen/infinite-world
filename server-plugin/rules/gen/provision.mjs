@@ -1,5 +1,5 @@
 // 开局住处的口粮与器具（ALIVE-1；亮圳已批每户、无家户者 1 锅 2 罐与 30 天基础口粮存住处，李白 12-01 批 L3c）。
-// 【客观历史初始锚点】只在第 0 日经 src_genesis 入账一次，之后吃完就没有了，不补发；拆除条件写在 starter_kit 条目 basis：农产与交易闭环跑通，或开局改为历史预跑。
+// 【客观历史初始锚点】只在第 0 日经 src_genesis 按上界存进未物化储备一次（opening-reserve.mjs），个体物化时（哪天都行）按真实身体从储备划到住处；之后吃完就没有了，不补发；拆除条件写在 starter_kit 条目 basis：农产与交易闭环跑通，或开局改为历史预跑。
 // 东西放在住处地上（批次落点），记在家户名下；没有家户的人记在本人名下。口粮件数 = ⌈天数 × Σ 成员（基准日需 ÷ 每件实得供给）⌉，按成员各自的身体算，不是人均配额。
 // 发什么、几天在词表 starter_kit 的条目里（规则表不放实体代号），由 rules.gen.homeProvision 指名；不认任何物品、家户或来历代号。
 import { KernelError } from '../../kernel/errors.mjs';
@@ -9,12 +9,14 @@ import { fixedUnits8, fixedDivide8 } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { idStem } from '../lifecycle/terminate.mjs';
-import { supplyOf } from '../body/edible.mjs';
-import { ratesOf } from '../body/metabolism.mjs';
+import { supplyOfSpecies } from '../body/edible.mjs';
+import { ratesOf, ratesCeilingOf } from '../body/metabolism.mjs';
+import { bodyOf } from '../body/body.mjs';
 import { LEDGER, openAccount, parseAccount, post, vocabEntry } from '../economy/ledger.mjs';
 import { outfitPlan, outfitRule, resourceOfItem, genesisLot, startingInstance } from '../social/outfit.mjs';
+import { claimShare, grantFromShare } from '../economy/unmaterialized-pool.mjs';
 
-/** @typedef {import('../place/stow.mjs').StowEngine & import('../status/need.mjs').NeedEngine & import('../body/edible.mjs').IntakeEngine} ProvisionEngine */
+/** @typedef {import('../place/stow.mjs').StowEngine & import('../status/need.mjs').NeedEngine & import('../body/edible.mjs').IntakeEngine & import('../economy/unmaterialized-pool.mjs').PoolEngine} ProvisionEngine */
 
 const KIT_FAMILY = 'starter_kit';
 const INSTANCE_LOT = 'instanceLotPrefix';
@@ -25,29 +27,52 @@ function kitOf(engine) {
   return { items: Array.isArray(kit.items) ? kit.items : [], staple: String(kit.staple), days: Number(kit.stapleDays) };
 }
 
+/** 一个人算口粮要的两样：物种（定每件供给）与三率（定日需）。 @typedef {{who: string, speciesId: string, rates: object}} Eater */
+
 /**
  * 这些人吃 days 天主食要几件（向上取整）：每人每条能由它供给的需要，日需（基准）÷ 每件供给，取最大的一条；没有一条能供给即坏数据。
- * @param {ProvisionEngine} engine @param {object} state @param {readonly string[]} members @param {string} staple @param {number} days @returns {number}
+ * @param {ProvisionEngine} engine @param {object} state @param {readonly Eater[]} eaters @param {string} staple @param {number} days @returns {number}
  */
-export function stapleCount(engine, state, members, staple, days) {
+function countFor(engine, state, eaters, staple, days) {
   const massKg = Number(dim(engine, state, kindOfEntity(engine, state, staple), staple, 'massKg').value);
-  const perDay = members.reduce((sum, id) => {
-    const rates = ratesOf(engine, state, id);
-    const supply = supplyOf(engine, state, id, staple, massKg);
+  const perDay = eaters.reduce((sum, { who, speciesId, rates }) => {
+    const supply = supplyOfSpecies(engine, state, speciesId, staple, massKg);
     const shares = engine.needs.rows.filter((row) => supply.has(row.id)).map((row) => {
       const fact = Object(Reflect.get(rates, row.rate));
-      if (fact.known !== true) throw new KernelError('E-DIM-UNKNOWN-READ', {}, `${id}: ${row.needDim} unknown`);
+      if (fact.known !== true) throw new KernelError('E-DIM-UNKNOWN-READ', {}, `${who}: ${row.needDim} unknown`);
       return fixedDivide8(fixedUnits8(Number(fact.base)), fixedUnits8(Number(supply.get(row.id))));
     });
-    if (shares.length === 0) throw new KernelError('E-DIM-REF-MISSING', {}, `${staple} supplies nothing to ${id}`);
+    if (shares.length === 0) throw new KernelError('E-DIM-REF-MISSING', {}, `${staple} supplies nothing to ${who}`);
     return sum + shares.reduce((x, y) => (y > x ? y : x));
   }, 0n);
   const one = fixedUnits8(1);
   return Number((perDay * BigInt(days) + one - 1n) / one);
 }
 
+/** 这些人（已实体化）按各自真实身体吃 days 天主食要几件。 @param {ProvisionEngine} engine @param {object} state @param {readonly string[]} members @param {string} staple @param {number} days @returns {number} */
+export function stapleCount(engine, state, members, staple, days) {
+  return countFor(engine, state, members.map((id) => ({ who: id, speciesId: bodyOf(engine, state, id).speciesId, rates: ratesOf(engine, state, id) })), staple, days);
+}
+
+/**
+ * 一个住处的口粮与器具的上界（资源 → 件数；件数为 0 的不列）：给第 0 日还没实体化的人预存（opening-reserve.mjs）。
+ * 口粮按每人所属物种的三率上界算（body/metabolism.mjs#ratesCeilingOf），不小于此后任何一天按真实身体实发的件数；withKit 时另加器具（按户件数，与实发同数）。只读。
+ * @param {ProvisionEngine} engine @param {object} state @param {readonly string[]} speciesIds 每人一项 @param {boolean} withKit @returns {Map<string, number>}
+ */
+export function provisionCeiling(engine, state, speciesIds, withKit) {
+  const kit = kitOf(engine);
+  /** @type {Map<string, number>} */
+  const out = new Map();
+  const add = (/** @type {string} */ item, /** @type {number} */ n) => { const r = resourceOfItem(engine, item); if (n > 0) out.set(r, (out.get(r) ?? 0) + n); };
+  if (withKit) for (const x of kit.items) add(String(Object(x).item), Number(Object(x).n));
+  add(kit.staple, countFor(engine, state, speciesIds.map((sp) => ({ who: sp, speciesId: sp, rates: ratesCeilingOf(engine, state, sp) })), kit.staple, kit.days));
+  return out;
+}
+
 /**
  * 给一个住处入账：主食，以及 withKit 时的器具。spot 是住处里的一格。
+ * 件数按成员此刻的真实身体算（stapleCount）。东西第 0 日已按上界存进未物化储备（opening-reserve.mjs#provisionCeiling），这里从成员的份额划出（unmaterialized-pool.mjs#grantFromShare），哪天物化都一样，不新铸；
+ * 份额不够即走开局来源，第 0 日之后由账本窗口拒绝、整笔回滚（不悄悄少发）。余量留在储备里。
  * @param {ProvisionEngine} engine @param {object} state
  * @param {{holder: string, members: readonly string[], spot: import('../economy/ledger.mjs').Spot, withKit: boolean}} p @param {unknown} tx
  */
@@ -55,15 +80,14 @@ export function provisionHome(engine, state, { holder, members, spot, withKit },
   const kit = kitOf(engine);
   const o = outfitRule(engine);
   const lotPrefix = String(Object(ruleValue(engine.docData, LEDGER, 'account'))[INSTANCE_LOT]);
-  // 全部物品合成两笔：一笔从开局来源入账，一笔写上落点（落点只能经 {splitFrom, spot} 的批次腿写，不能与入账同笔）。
-  /** @type {unknown[]} */
-  const grants = [];
+  const share = claimShare(engine, state, members[0], tx);
+  // 先逐笔从份额划进住处的账户，再一笔写上落点（落点只能经 {splitFrom, spot} 的批次腿写，不能与划拨同笔）。
   /** @type {unknown[]} */
   const places = [];
   const give = (/** @type {string} */ resource, /** @type {string | undefined} */ key, /** @type {string} */ item, /** @type {number} */ n) => {
     const account = openAccount(engine, state, holder, key === undefined ? { kind: resource } : { kind: resource, key }, String(o.purpose), tx);
     const { attrs } = genesisLot(engine, state, String(o.costPurpose), item, n);
-    grants.push({ source: o.source, resource, qty: n }, { account, delta: n, lot: { attrs } });
+    grantFromShare(engine, state, share, { account, resource, qty: n, lot: { attrs }, source: o.source, reason: String(o.reason), refs: { holder } }, tx);
     places.push({ account, delta: -n }, { account, delta: n, lot: { splitFrom: parseAccount(engine, account).key, spot } });
   };
   if (withKit) {
@@ -76,7 +100,7 @@ export function provisionHome(engine, state, { holder, members, spot, withKit },
     for (const b of plan.bulk) give(resourceOfItem(engine, b.item), undefined, b.item, b.n);
   }
   give(resourceOfItem(engine, kit.staple), undefined, kit.staple, stapleCount(engine, state, members, kit.staple, kit.days));
-  for (const legs of [grants, places]) post(engine, state, { legs, reason: String(o.reason), refs: { holder } }, tx);
+  post(engine, state, { legs: places, reason: String(o.reason), refs: { holder } }, tx);
 }
 
 /**

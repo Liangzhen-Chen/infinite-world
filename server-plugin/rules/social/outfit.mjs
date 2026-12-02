@@ -160,7 +160,7 @@ export function genesisLot(engine, state, costPurpose, item, n) {
 }
 
 /**
- * 建一件逐件的起始物实例（id = 物品表首前缀 + outfit.idInfix + 主人 id 去前缀 + _ + 序号，模板取物品行），返回 id；来历起始物与开局住处器具同用。
+ * 建一件逐件的起始物实例（id = 物品表首前缀 + outfit.idInfix + 主人 id 去前缀 + _ + 序号，序号被占即顺延；模板取物品行），返回 id；来历起始物与开局住处器具同用。
  * @param {import('./holdings.mjs').SocialEngine} engine @param {object} state @param {Instance} x @param {string} stem @param {unknown} tx @returns {string}
  */
 export function startingInstance(engine, state, x, stem, tx) {
@@ -168,7 +168,11 @@ export function startingInstance(engine, state, x, stem, tx) {
   const rec = engine.registry.kindIds.get(kind);
   const prefix = rec && Array.isArray(rec.idPrefix) ? rec.idPrefix[0] : undefined;
   if (typeof prefix !== 'string') throw new KernelError('E-DIM-REF-MISSING', {}, `kind ${kind}: no id prefix to derive an instance id`);
-  const id = `${prefix}${String(outfitRule(engine).idInfix)}${stem}_${x.seq}`;
+  // 同一主人可能先后领两批（来历起始物、开局住处器具），序号已被占用就顺延到下一个没占用的，id 仍唯一且确定。
+  const taken = (/** @type {string} */ c) => engine.registry.kindOfLoaded(c) !== undefined || Object.hasOwn(Object(Object(state).created), c);
+  let seq = x.seq;
+  while (taken(`${prefix}${String(outfitRule(engine).idInfix)}${stem}_${seq}`)) seq += 1;
+  const id = `${prefix}${String(outfitRule(engine).idInfix)}${stem}_${seq}`;
   createEntity(state, id, kind, {}, tx, x.item);
   instantiateEntity(state, id, tx);
   return id;
