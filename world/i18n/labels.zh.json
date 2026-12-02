@@ -5667,6 +5667,45 @@
  "tf_account_ingestible": {
   "label": "能吃喝的东西"
  },
+ "act_offer_post": {
+  "label": "挂单"
+ },
+ "act_offer_accept": {
+  "label": "应单"
+ },
+ "act_offer_cancel": {
+  "label": "撤单"
+ },
+ "menu_trade": {
+  "label": "买卖"
+ },
+ "tf_resource_physical": {
+  "label": "实物"
+ },
+ "tf_offer_here_others": {
+  "label": "此地别人的挂单"
+ },
+ "tf_offer_mine": {
+  "label": "自己的挂单"
+ },
+ "want": {
+  "label": "求物"
+ },
+ "wantQty": {
+  "label": "求量"
+ },
+ "offer": {
+  "label": "挂单"
+ },
+ "uitok_blk_offers": {
+  "label": "此地挂单"
+ },
+ "uitok_fld_offers": {
+  "label": "挂单"
+ },
+ "uitok_fld_mine": {
+  "label": "自己的"
+ },
  "npc_bs_001_2": {
   "label": "贺绵"
  },
@@ -7928,44 +7967,5 @@
  },
  "npc_yp_zhuying": {
   "label": "祝莺"
- },
- "act_offer_post": {
-  "label": "挂单"
- },
- "act_offer_accept": {
-  "label": "应单"
- },
- "act_offer_cancel": {
-  "label": "撤单"
- },
- "menu_trade": {
-  "label": "买卖"
- },
- "tf_resource_physical": {
-  "label": "实物"
- },
- "tf_offer_here_others": {
-  "label": "此地别人的挂单"
- },
- "tf_offer_mine": {
-  "label": "自己的挂单"
- },
- "want": {
-  "label": "求物"
- },
- "wantQty": {
-  "label": "求量"
- },
- "offer": {
-  "label": "挂单"
- },
- "uitok_blk_offers": {
-  "label": "此地挂单"
- },
- "uitok_fld_offers": {
-  "label": "挂单"
- },
- "uitok_fld_mine": {
-  "label": "自己的"
  }
 }
