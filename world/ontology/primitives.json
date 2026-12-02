@@ -222,8 +222,10 @@
     "subject": "id",
     "skill": "ref",
     "source": "ref",
-    "minutes": "integer",
-    "difficulty": {"type": "number", "nullable": true}
+    "minutes": "integer"
+   },
+   "optional": {
+    "difficulty": "number"
    }
   },
   {
@@ -357,6 +359,20 @@
    "channel": "status",
    "required": {
     "actor": "id"
+   }
+  },
+  {
+   "op": "craft",
+   "family": "transfer",
+   "channel": "ledger",
+   "note": "总纲 2.5 参数化标准复合模板：ledger.post（成对 sink_transform/src_transform、质量守恒）+ skill 练习律，不是新的正交原语族；挂现有 transfer 族，待内核瘦身期归并（李白 12-02 裁定 2）",
+   "required": {
+    "actor": "id",
+    "recipe": "ref",
+    "batches": "integer"
+   },
+   "optional": {
+    "maxMinutes": "integer"
    }
   }
  ]

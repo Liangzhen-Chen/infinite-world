@@ -22,6 +22,7 @@ import { othersWithinReach } from '../place/reach.mjs';
 import { OFFER_RECORD, offersFacing, offerOrNull, offerHere, offersInView, payingAccount } from '../economy/offers.mjs';
 import { walkMinutes } from '../travel/walk.mjs';
 import { ingestible } from '../status/ingest.mjs';
+import { stationHere } from '../item/craft.mjs';
 import { terminated } from '../body/action-capacity.mjs';
 import { playableRow } from '../body/species.mjs';
 import { holdingsOf } from '../social/holdings.mjs';
@@ -77,7 +78,7 @@ const ACT_RULES = 'act';
 const ADVANCE_MAX = 'advanceMaxMinutes';
 const ORIGINS = 'playerOrigins';
 // 本模块提供读数的命名空间（登记行在 state-owners.json rxNamespaces；读数含义见那里的 entry 列）。
-const NS = Object.freeze({ walkable: 'place.walkable', slot: 'slot', avatarCount: 'player.avatarCount', present: 'actor.present', originOpen: 'origin.open', speciesPlayable: 'species.playable', lodgeable: 'place.lodgeable', sameGovernor: 'place.sameGovernor', takeable: 'stock.takeable', actMax: 'act.maxMinutes', physical: 'account.physical', putDown: 'account.putDown', ingestible: 'account.ingestible', resPhysical: 'resource.physical', offerHere: 'offer.here', offerMine: 'offer.mine', payFrom: 'offer.payFrom' });
+const NS = Object.freeze({ walkable: 'place.walkable', slot: 'slot', avatarCount: 'player.avatarCount', present: 'actor.present', originOpen: 'origin.open', speciesPlayable: 'species.playable', lodgeable: 'place.lodgeable', sameGovernor: 'place.sameGovernor', takeable: 'stock.takeable', actMax: 'act.maxMinutes', physical: 'account.physical', putDown: 'account.putDown', ingestible: 'account.ingestible', resPhysical: 'resource.physical', offerHere: 'offer.here', offerMine: 'offer.mine', payFrom: 'offer.payFrom', station: 'recipe.station' });
 // 读数依赖别的槽位已选值的命名空间（菜单投影时槽位未选，缺这些读数不算不过，到 resolve 再判；同 whenHolds 的 slot.* 口径）。依赖槽位的判据只在此一处列。
 const SLOT_DEPENDENT = Object.freeze([NS.slot, NS.sameGovernor]);
 const slotDependent = (/** @type {string} */ key) => SLOT_DEPENDENT.some((ns) => key.startsWith(`${ns}${PATH_SEP}`));
@@ -371,6 +372,8 @@ export function nsReadsFor(engine, state, at) {
       const o = offerOrNull(engine, state, at.candidate);
       return o !== null && typeof at.actor === 'string' && offerHere(engine, state, at.actor, o);
     } });
+    // 候选配方要的工具此刻齐不齐（item/craft.mjs#stationHere 与写者同一处判工具）；不是配方行或没有行动者即假。
+    Object.defineProperty(reads, NS.station, { enumerable: true, get: () => typeof at.actor === 'string' && engine.registry.kindOfLoaded(at.candidate) === 'recipe' && stationHere(engine, state, at.actor, String(at.candidate)) });
     Object.defineProperty(reads, NS.offerMine, { enumerable: true, get: () => typeof at.actor === 'string' && offerOrNull(engine, state, at.candidate)?.maker === at.actor });
   }
   for (const [name, v] of Object.entries(at.slots || {})) {

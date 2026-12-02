@@ -5,9 +5,6 @@
    "subjectRecords": {"skills.*.*": {"recordClass": "rcls_skill_record", "subjectSegments": [1]}}
   }
  },
- "systems": {
-  "learn": {"primitiveWriter": {"ops": ["learn"], "handler": "rules/skill/learn.mjs#learnWriter"}}
- },
  "pathTypes": {
   "skills.*.*": "struct:skillRecord"
  },

@@ -23,7 +23,7 @@ import { supplyOf } from '../body/edible.mjs';
 import { accountsOf, isSpendable, lotSpot, parseAccount, physicalItemOf, vocabEntry } from '../economy/ledger.mjs';
 import { governorOf } from '../polity/govern.mjs';
 import { placeChainOf, placeOf } from '../place/zone.mjs';
-import { withinReach } from '../place/reach.mjs';
+import { atHand } from '../place/reach.mjs';
 import { drawHere, drawnAt, drawnRoom, sourceHere, vesselHolds, vesselOf } from '../place/resource-field.mjs';
 import { holdingsOf } from '../social/holdings.mjs';
 import { minutesToReach, needCourses } from '../status/need.mjs';
@@ -40,8 +40,6 @@ import { buyFromAsks, reconcileBids, sellSurplus } from '../economy/trade-mind.m
 /** 记得的地方：地点 → 需要 → Memory。 @typedef {Record<string, Record<string, Memory>>} Known */
 /** 一件可做的事：原语、分钟、（做完后）能减多少严重度、成的可能（分子、分母）、去的地方（为它去的那条需要）。 @typedef {{effects: Array<Record<string, unknown>>, minutes: number, relief: bigint, odds: [number, number], goal: {place: string, need: string} | null}} Option */
 
-// 家户成员边与户主边的种类（rules.gen 的句柄）。
-const HOUSE = Object.freeze({ head: 'householdHeadKind', member: 'householdMemberKind' });
 /** 眼前就做得成。 @type {[number, number]} */
 const SURE = [1, 1];
 const REFUSALS = Object.freeze(['E-ACT-PRECONDITION', 'E-ACT-CAPACITY', 'E-ACT-WRITER-NOT-READY']);
@@ -98,24 +96,6 @@ function supplies(engine, state, id, product, need) {
   const item = physicalItemOf(engine, product);
   if (item === null) return false;
   return supplyOf(engine, state, id, item, Number(dim(engine, state, kindOfEntity(engine, state, item), item, 'massKg').value)).has(need);
-}
-
-/**
- * 拿主意时看得到的货：随身的，加上人在自己住处时那里放着的（住处的种类同存放原语 rules.social.stow.homeKinds），
- * 而且只算本人的和自己家户的：几户合住一处时不动别家的粮（李白 12-01 批）。
- * 别处放着的东西物理上够得着（place/reach.mjs），但不在本人的打算里：路过打水不会顺手吃掉别人家的粮（任务书第 2 条 ①：只感知自己身上与住处）。
- * @param {MindEngine} engine @param {object} state @param {string} id @returns {string[]}
- */
-function atHand(engine, state, id) {
-  const own = accountsOf(engine, state, id).filter((a) => a.balance > 0 && isSpendable(engine, a.purpose)).map((a) => a.account);
-  const here = placeOf(engine, state, id);
-  const { homeKinds } = Object(ruleValue(engine.docData, 'social', 'stow'));
-  const athome = holdingsOf(engine, state, id).some((e) => e.subject === here && homeKinds.includes(e.kind));
-  if (!athome) return own;
-  const kinds = [HOUSE.head, HOUSE.member].map((k) => String(ruleValue(engine.docData, 'gen', k)));
-  const houses = holdingsOf(engine, state, id).filter((e) => kinds.includes(e.kind)).map((e) => e.subject);
-  const ours = houses.flatMap((house) => accountsOf(engine, state, house)).filter((a) => a.balance > 0 && isSpendable(engine, a.purpose) && withinReach(engine, state, id, a.account));
-  return [...own, ...ours.map((a) => a.account)];
 }
 
 /** 还值得去：没扑空过，或扑空后身体又重了。 @param {Memory} seen @param {number} weight */

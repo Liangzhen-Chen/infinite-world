@@ -89,6 +89,21 @@
   "shapeFrom": null, "sourceStrength": {},
   "basis": "取用（打水）：从取用点（设施或地点，place 表 accessStock 指向存量单元）按方法取存量对象，装进自己的容器（卷五 §4.8.2、§4.8.3 规则 1、4；李白裁定 K1：take 是第 21 条原语，动作经效果族 eff_take_stock 展开；亮圳 11-30 11:05 批 F10 甲：动作走 core.json + 效果族 + 通用原语，不为打水写专属函数）。槽位：取用点候选只列带 accessStock 的行（tf_stock_access）；存量对象只列能取用的材料（tf_takeable_stock）；方法列 hmethod 族条目（卷九 §2.2 vocab 槽）；投入分钟数上限取 rules.act.advanceMaxMinutes.acls_work（480；李白 11-30 裁定归劳作类，design_spec 待试玩标定），投入加往返的总时间由写者按同一上限核。baseMinutes 0（耗时由写者给：投入分钟加往返时间，卷九 :647 time 原语同一推进通道）；可用条件只问行动者在不在世界里（actor.present：在世且有位置），玩家与居民一样（亮圳 2026-12-01 11:46 拆锁）；只给玩家看菜单由 menuOf 管。主会话定"
  },
+ "act_craft": {
+  "class": "acls_work",
+  "slots": {
+   "recipe": {"kind": "code", "multi": false, "tableRow": "recipe", "filter": ["tf_recipe_station"], "required": true},
+   "batches": {"kind": "number", "multi": false, "min": 1, "max": 9007199254740991, "unit": "count", "required": true}
+  },
+  "capability": null, "requirement": null,
+  "whenRX": "actor.present",
+  "consent": [], "answer": null, "intimate": false, "baseMinutes": 0, "workFromEdge": null, "stages": [], "resumable": false, "check": null,
+  "effects": {"critical_failure": null, "failure": null, "partial": null, "success": [{"family": "eff_craft", "params": {}}], "critical_success": null},
+  "backlash": [], "costRows": [], "skillGain": null, "decision": null,
+  "menu": {"group": "menu_work", "order": 4},
+  "shapeFrom": null, "sourceStrength": {},
+  "basis": "做工（做工练艺 v1，李白 12-02）：按配方行加工，经效果族 eff_craft 展开成原语 craft，不为任何配方、场所写专属分支。配方候选只列工具此刻齐备的（tf_recipe_station，裁定 7），没有即不出这条；缺料、技能不足照列，提交时由写者拒并说明。批数上限取账本安全整数界（技术上限），真正的限制是原料与本动作类的时间上限。成长在写者里完成，skillGain 留空"
+ },
  "act_stow_put": {
   "class": "acls_work",
   "slots": {

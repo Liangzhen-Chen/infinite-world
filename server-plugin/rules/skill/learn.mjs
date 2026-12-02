@@ -1,4 +1,5 @@
-// 练习律与 learn 原语写者（做工练艺 v1，李白 12-02 拍板甲：全书唯一一份练习成长律 practice，learn 原语写者与 craft 写者都只调它，玩家与居民同一路）。
+// 练习律（做工练艺 v1：全书唯一一份练习成长律 practice，现由 craft 写者在同一事务里调，玩家与居民同一路）。
+// v1 不登记 learn 原语写者（李白 12-02 裁定 1）：原语不耗时，单独开放即可零时间刷满技能；时长只能由做事的写者给。
 // 练习律：技能存储值与「累计有效练习小时」经 rules.skill.practiceCurve（小时 → 存储值，严格递增）双向换算——
 //   起点 = 生锈后的存储值（skill.mjs#rustedStored）；已练小时 H0 = practiceCurve⁻¹(起点)；
 //   本次有效小时 = 分钟 ÷ 60 × 来源条目 rate × 难度项；新存储值 = practiceCurve(H0 + 本次有效小时)，经 skill.mjs#recordPractice 落记录。
@@ -10,7 +11,6 @@ import { dim, lookupCurve } from '../../kernel/dimensions.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
 import { fixedUnits, fixedAdd, fixedSub, fixedMultiply, fixedDivide, fixedToNumber } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
-import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { isSkill, SKILL_KIND } from './table.mjs';
 import { rustedStored, recordPractice } from './skill.mjs';
 
@@ -75,7 +75,7 @@ export function practiceOutcome(engine, state, p) {
 }
 
 /**
- * 练一次（见文件头）：按练习律算出新存储值并落记录（skill.mjs#recordPractice）。learn 原语写者与 craft 写者在写入阶段调，同一事务。
+ * 练一次（见文件头）：按练习律算出新存储值并落记录（skill.mjs#recordPractice）。craft 写者在写入阶段调，同一事务。
  * 主体须是有技能维度的个体（kindOfEntity 认得）。返回 {from, to}。
  * @param {SkillEngine} engine @param {unknown} state @param {Practice} p @param {unknown} tx @returns {{from: number, to: number}}
  */
@@ -85,21 +85,3 @@ export function practice(engine, state, p, tx) {
   recordPractice(engine, state, p.subject, p.skill, out.to, tx);
   return out;
 }
-
-/** learn 原语效果 → 一次练习（难度缺省为 null）。 @param {Record<string, unknown>} effect @returns {Practice} */
-const practiceOf = (effect) => ({
-  subject: String(effect.subject), skill: String(effect.skill), source: String(effect.source),
-  minutes: Number(effect.minutes), difficulty: effect.difficulty === undefined || effect.difficulty === null ? null : Number(effect.difficulty),
-});
-
-/**
- * learn 原语写者：解析阶段按练习律核一遍（不合即拒），不推进时间（练习的时长由同一提案里做事的效果给）；写入阶段按当时的状态再算一遍并落记录。
- * @param {SkillEngine} engine @param {object} state @param {Record<string, unknown>} effect
- */
-export function learnWriter(engine, state, effect) {
-  practiceOutcome(engine, state, practiceOf(effect));
-  return { advanceMinutes: 0, write: (/** @type {unknown} */ tx) => { practice(engine, state, practiceOf(effect), tx); } };
-}
-
-/** learn 原语写者的登记项（systems.learn.primitiveWriter；skill 域 manifest 收齐）。 */
-export const LEARN_WRITER = registerPrimitiveWriter('rules/skill/learn.mjs#learnWriter', learnWriter);

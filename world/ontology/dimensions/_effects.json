@@ -83,6 +83,20 @@
   "cooldownDays": 0,
   "basis": "从存量单元取用：输出原语 take（卷五 §4.8.2 全书从资源场取出东西的唯一入口，原语第 21 条，李白裁定 K1）。行动者经 idParams 取 target（targetSelector 是 self，即行动者本人）；取用点、存量对象、方法、投入分钟数经 paramsRX 读动作槽 slot.point、slot.stock、slot.method、slot.minutes（槽位上下限由动作行核）；总时间上限 maxMinutes 读 act.maxMinutes（本动作所属动作类的 rules.act.advanceMaxMinutes，不在族里写死动作类；李白 11-30 裁定按总时间限）；不带 intent 与 spot（PR-A 不做意图部位与格上取用，传了写者拒绝）。数值参数为空，显式声明 {}。主会话定族形"
  },
+ "eff_craft": {
+  "family": "eff_craft",
+  "targetSelector": {"scope": "self"},
+  "requirement": null,
+  "magnitudeRX": null,
+  "outputs": [
+   {"kind": "primitive", "op": "craft", "idParams": {"actor": "target"}, "paramsRX": {"recipe": "slot.recipe", "batches": "slot.batches", "maxMinutes": "act.maxMinutes"}}
+  ],
+  "consent": {"mode": "none", "power": null},
+  "cost": null,
+  "params": {},
+  "cooldownDays": 0,
+  "basis": "做工：输出原语 craft（做工练艺 v1）。行动者取 target（self）；配方与批数读动作槽，总时间上限读 act.maxMinutes（本动作所属动作类的上限，同取用）。数值参数为空，显式声明 {}"
+ },
  "eff_stow_put": {
   "family": "eff_stow_put",
   "targetSelector": {"scope": "self"},

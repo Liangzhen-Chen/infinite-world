@@ -8,6 +8,13 @@
    "basis": "原语提案不带事由，transfer 原语写者以本行作 post 的 reason（S2-L 主会话 Q6 乙：_vocab verb 族新加 verb_transfer）"
   },
   {
+   "key": "craft",
+   "value": {"source": "src_transform", "sink": "sink_transform", "purpose": "purpose_general", "reason": "verb_craft"},
+   "source": "卷六 §4.22.1（加工：sink_transform 与 src_transform 成对）；做工练艺 v1",
+   "grade": "designed",
+   "basis": "design_spec。按配方加工（rules/item/craft.mjs）：原料各件入 sink、产物各件出 source，同一笔 post（词表里两者成对，账本强制同笔）；产物记 purpose 分区新批次，事由 reason"
+  },
+  {
    "key": "terminateReason",
    "value": "verb_estate_settled",
    "source": "卷二 §2.6 :556 第 3 步（账户分流经账本转移）；卷六 §3.2 :289 post 的 reason 是 verb 代号",

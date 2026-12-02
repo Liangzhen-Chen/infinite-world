@@ -50,6 +50,7 @@
    "tf_account_put_down": {"slot": "scope", "whenRX": "account.physical && account.putDown", "basis": "拿起（act_stow_pick）的账户候选（同上）：行动者名下余额为正、是实物且落点 spot 有值的账户，放在哪儿都列（不按位置筛，离开住处也看得到，点了由存放写者拒）"},
    "tf_resource_physical": {"slot": "scope", "whenRX": "resource.physical", "basis": "挂单求物（act_offer_post 的 want 槽）的资源候选（PLAY1 买卖入口，李白 12-02 批）：资源条目有物品字段的实物，铜钱有物品字段也在内；份额、债权不列。读数 resource.physical 登记在 state-owners.d/economy.json rxNamespaces"},
    "tf_offer_here_others": {"slot": "scope", "whenRX": "offer.here && !offer.mine", "basis": "应单（act_offer_accept）的要约候选（PLAY1 买卖入口，李白 12-02 批）：对行动者摆着、挂在行动者此刻所在地点、不是自己挂的要约。读数 offer.here、offer.mine 登记在 state-owners.d/economy.json rxNamespaces"},
+   "tf_recipe_station": {"slot": "scope", "whenRX": "recipe.station", "basis": "做工（act_craft）的配方候选：配方要的工具此刻齐备（做工练艺 v1，李白 12-02 裁定 7）。读数 recipe.station 登记在 state-owners.d/item.json rxNamespaces"},
    "tf_offer_mine": {"slot": "scope", "whenRX": "offer.mine", "basis": "撤单（act_offer_cancel）的要约候选（PLAY1 买卖入口，李白 12-02 批）：行动者自己挂的、仍 open 未到期的要约，挂在哪儿都列"}
   }, "prefix": "tf_"},
   "origin": {"closed": false, "entries": {
@@ -991,7 +992,7 @@
   },
   "legit": {"closed": false, "entries": {}, "prefix": "legit_"},
   "learn_source": {"closed": false, "entries": {
-   "lsrc_practice": {"rate": 0.5, "needsTeacher": false, "needsCarrier": false, "needsDemonstrator": false, "ceilingFraction": null, "languageWeight": 0, "gapCurve": null, "groupCurve": null, "challenge": true, "unattended": true, "basis": "卷十四 docs/统一底层设计/卷十四-职业技能与学艺.md:860 数据实例原值（自行练习：无来源上限、只有做够难的事才长进，:844）；字段照 :199。本卡（S2-K1a）只用条目闭合（技能行 sources 非空，E-SKILL-SOURCE-NONE），字段值由 K1b 增量律读"}
+   "lsrc_practice": {"rate": 0.5, "needsTeacher": false, "needsCarrier": false, "needsDemonstrator": false, "ceilingFraction": null, "languageWeight": 0, "gapCurve": [[0, 1], [300, 0.5], [600, 0.15], [1000, 0]], "groupCurve": null, "challenge": true, "unattended": true, "basis": "卷十四 docs/统一底层设计/卷十四-职业技能与学艺.md:860 数据实例原值（自行练习：无来源上限、只有做够难的事才长进，:844）；字段照 :199。本卡（S2-K1a）只用条目闭合（技能行 sources 非空，E-SKILL-SOURCE-NONE），字段值由 K1b 增量律读。gapCurve（做工练艺 v1，李白 12-02 裁定 3）：键 = 生锈后的存储值 − 事情难度，值 = 本次有效练习的折扣；grade=designed、basisKind=design_spec，参考刻意练习的挑战度匹配规律（做明显低于自己水平的事长进少），点位无文献可抄，待试玩标定"}
   }, "prefix": "lsrc_"},
   "life_stage": {
    "closed": false,
@@ -3164,6 +3165,7 @@
      "visibilityAllowed": ["private", "public", "witnessed"],
      "worthSlots": {"destroyed": [], "moved": [], "stake": []}
     },
+    "verb_craft": {"calendarBound": false, "headSlot": null, "kindFrom": null, "kindOnly": true, "parent": null, "payloadShape": {}, "perceivable": false, "scandal": false, "senses": [], "sigBase": 0, "tallies": [], "visibilityAllowed": ["private", "public", "witnessed"], "source": "做工练艺 v1：按配方加工的账本事由（原料入 sink_transform、产物出 src_transform），design_spec", "worthSlots": {"destroyed": [], "moved": [], "stake": []}},
     "verb_stow": {
      "calendarBound": false,
      "headSlot": null,

@@ -90,6 +90,33 @@
  "why_no_source_here": {
   "label": "这里没有可取用的来源"
  },
+ "act_craft": {
+  "label": "做工"
+ },
+ "recipe": {
+  "label": "配方"
+ },
+ "batches": {
+  "label": "批数"
+ },
+ "recipe_pound_oat_meal": {
+  "label": "舂燕麦全麦粉"
+ },
+ "why_missing_input": {
+  "label": "手边原料不够"
+ },
+ "why_missing_tool": {
+  "label": "手边没有要用的工具"
+ },
+ "why_below_skill": {
+  "label": "手艺还不够"
+ },
+ "why_too_long": {
+  "label": "一次做不了这么久，少做几批"
+ },
+ "why_plan_changed": {
+  "label": "原料或条件变了，这次没做成"
+ },
  "why_not_at_home": {
   "label": "不在自己的住处，放不下"
  },
@@ -5630,6 +5657,9 @@
  },
  "stowdir_pick": {
   "label": "拿起"
+ },
+ "verb_craft": {
+  "label": "做工"
  },
  "verb_stow": {
   "label": "存放"
