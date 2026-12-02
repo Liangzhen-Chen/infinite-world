@@ -9,7 +9,7 @@ import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
 import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
 import { holdingsOf, holdersOf } from '../../server-plugin/rules/social/holdings.mjs';
-import { accountsOf, postStockTake, stockTakeAvailable, stockTakeRule } from '../../server-plugin/rules/economy/ledger.mjs';
+import { accountsOf, postStockTake, stockTakeAvailable, stockTakeRule, lotSpot } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { awake, can } from '../../server-plugin/rules/body/action-capacity.mjs';
 import { bodyView } from '../../server-plugin/rules/body/body.mjs';
@@ -111,10 +111,14 @@ test('2. 负重：没背包的来历，carriedKg = 名下各账户余额 × 物�
   const { g, who } = await boot('acc-load-', 0, idx);
   const res = Object(g.engine.vocab).families.resource.entries;
   const massOf = (item) => rowsOf(g, 'item')[item].massKg;
-  const sum = (skip = []) => accountsOf(g.engine, g.state, who).reduce((s, a) => (res[a.resource].item === undefined || skip.includes(res[a.resource].item) ? s : s + a.balance * massOf(res[a.resource].item)), 0);
+  // 随身重量只算没有落点的批次；开局放在住处的燕麦不在身上（ALIVE-1，李白 12-01 批甲2）。
+  const placed = accountsOf(g.engine, g.state, who).filter((a) => lotSpot(g.engine, g.state, a.account) !== null);
+  assert.deepEqual(placed.map((a) => a.resource), ['res_oats']);
+  const sum = (skip = []) => accountsOf(g.engine, g.state, who).filter((a) => lotSpot(g.engine, g.state, a.account) === null).reduce((s, a) => (res[a.resource].item === undefined || skip.includes(res[a.resource].item) ? s : s + a.balance * massOf(res[a.resource].item)), 0);
   const carried = () => loadOf(g.engine, g.state, who).carriedKg.value;
   assert.ok(Math.abs(carried() - sum()) < 1e-6, `${carried()} vs ${sum()}`);
   assert.ok(Math.abs(carried() - (sum(['item_cooking_pot', 'item_clay_pot']) + massOf('item_cooking_pot') + 2 * massOf('item_clay_pot'))) < 1e-6, '锅 1 件、罐 2 件各计一次');
+  assert.ok(placed[0].balance * massOf('item_oats') > 1 && Math.abs(carried() - (sum() + placed[0].balance * massOf('item_oats'))) > 1, '放在住处的燕麦不计入随身重量');
   const before = carried();
   assert.equal(act(g, 1).ok, true);
   assert.equal(pieces(g, who), 24);

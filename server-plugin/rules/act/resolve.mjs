@@ -11,7 +11,7 @@ const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 /**
  * @param intent 意图：act、actor（可缺省或空即无行动者，开局建档）、slots、numbers
- * @returns {{ok: true, proposal: {effects: Array<Record<string, unknown>>}} | {ok: false, code: string}}
+ * @returns {{ok: true, proposal: {actor?: string, effects: Array<Record<string, unknown>>}} | {ok: false, code: string}}
  */
 export function resolveIntent(engine, state, intent) {
   try {
@@ -22,12 +22,14 @@ export function resolveIntent(engine, state, intent) {
     // 意图不带 actor（S1-3b wire 形状）即取缺省行动者：尚无化身为 null，唯一化身即它，不唯一即拒（审卡第一轮 ① 选 A）。
     const actor = intent.actor === undefined || intent.actor === null ? defaultActor(engine, state, 'E-ACT-SLOT') : intent.actor;
     if (actor !== null && typeof actor !== 'string') throw new KernelError('E-ACT-SLOT', {}, 'actor must be an id or null');
+    // 先判可用条件里不看槽位的部分：不在世界里的行动者（组织等）一律是 E-ACT-PRECONDITION，不会先在收窄槽位时撞上读不到身体的错（审查 §6.2）。
+    if (!whenHolds(engine, state, row.id, { actor }, false)) throw new KernelError('E-ACT-PRECONDITION', {}, `${row.id}: whenRX does not hold`);
     const { values, tables } = shapeOf(engine, state, row.id, intent, actor);
     if (!whenHolds(engine, state, row.id, { actor, slots: values }, true)) throw new KernelError('E-ACT-PRECONDITION', {}, `${row.id}: whenRX does not hold`);
     const ctx = { act: row.id, actor, target: actor, slot: values, slotTable: tables };
     const prims = row.calls.flatMap((call) => effects(engine, state, call.family, ctx).map((out) => ({ op: out.op, ...out.params })));
-    // 意图本身已作输入条目记进日志（transaction.mjs#submitIntent），提案只带原语。
-    return { ok: true, proposal: { effects: prims } };
+    // 意图本身已作输入条目记进日志（transaction.mjs#submitIntent），提案只带原语与行动者（有耗时即由它占着活动，kernel/transaction.mjs#startActivity）。
+    return { ok: true, proposal: actor === null ? { effects: prims } : { actor, effects: prims } };
   } catch (e) {
     return { ok: false, code: String(reportError(e)) };
   }

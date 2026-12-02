@@ -1,4 +1,7 @@
 {
+ "systems": {
+  "orgDissolve": {"terminationTrigger": {"kinds": ["org"], "handler": "rules/polity/org.mjs#dissolveByDestroy"}}
+ },
  "kernelApi": {
   "exports": [
    {"export": "rules/polity/govern.mjs#governorOf", "callers": ["rules"], "acceptsState": true},

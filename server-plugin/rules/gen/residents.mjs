@@ -10,16 +10,22 @@ import { canonical } from '../../kernel/storage.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { instantiateEntity } from '../lifecycle/terminate.mjs';
 import { placeSubject } from '../travel/position.mjs';
+import { clockMinute } from '../../kernel/scheduler.mjs';
+import { openMinds } from '../act/mind.mjs';
+import { provisionHome } from './provision.mjs';
 import { openHolding, holdingsOfKind } from '../social/holdings.mjs';
 import { staticUnitOf, unitOfPlace } from '../sim/sim-tiers.mjs';
 import { requireMaterialized, materialized, siteOf, registerMaterializer } from './materialize.mjs';
+import { registerSuccessionOrder } from '../social/succession.mjs';
 
 // 人物表与本阶段读的作者维度（S2-A1 接口稿 §2.2）、出生时刻与位置维度（卷四 §2.3、卷五 §4.1 规则 14）。
 const PERSON_KIND = 'person';
-const DIM = Object.freeze({ home: 'homePlace', household: 'household', birthMinute: 'birthMinute', pos: 'pos' });
+const DIM = Object.freeze({ home: 'homePlace', household: 'household', pos: 'pos' });
 // rules.gen 的句柄（world/rules/tables/worldgen.json）。
 const GEN = 'gen';
-const KEY = Object.freeze({ resides: 'residesKind', head: 'householdHeadKind', member: 'householdMemberKind', stage: 'residentsStage' });
+const KEY = Object.freeze({ resides: 'residesKind', head: 'householdHeadKind', member: 'householdMemberKind', stage: 'residentsStage', orderDims: 'householdOrderDims' });
+// 户主候补的顺序来源（种类行 succeedBy 的 succession_source 取值，卷十八 R18-1.8 :524、R18-2.9 :712）：本文件为它登记顺序提供入口。
+const HEAD_SOURCE = 'regime_head';
 // 落位未建数据门（rules/place/zone.mjs#landCell 非建筑）与读不到维度的码。
 const NOT_READY = 'E-ACT-WRITER-NOT-READY';
 
@@ -71,14 +77,21 @@ function authoredResidentsOf(engine, state, siteId) {
 }
 
 /**
- * 家户成员的全序（卷十八 R18-2.9 :712：先比权重，再比亲等，再比出生时刻 birthMinute 早者在前，最后比实体 id 字典序；户主候补都按这）。
- * 开局没有权重与亲属记录（卷十八的权重、亲属写者未建），前两项对所有成员相等，实际比出生时刻再比 id。户主 = 第一位。
+ * 家户成员的全序（卷十八 R18-2.9 :712：先比权重，再比亲等，再比出生时刻早者在前，最后比实体 id 字典序；开局户主与户主死后候补都按这）。
+ * 依次比的维度读 rules.gen.householdOrderDims（数值小者在前），最后比 id。权重、亲属写者未建，表里现只有出生时刻。户主 = 第一位。
  * @param {GenEngine} engine @param {object} state @param {readonly string[]} members @returns {string[]}
  */
 export function householdOrder(engine, state, members) {
-  const born = (/** @type {string} */ id) => Number(dim(engine, state, PERSON_KIND, id, DIM.birthMinute).value);
-  return [...members].sort((a, b) => (born(a) - born(b)) || cmp(a, b));
+  const dimsRaw = ruleValue(engine.docData, GEN, KEY.orderDims);
+  // 非列表即拒收（N1 审查第三轮遗留：原写法静默退成只比 id）。
+  if (!Array.isArray(dimsRaw)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `rules.${GEN}.${KEY.orderDims} must be a list of person dimensions`);
+  const dims = dimsRaw.map(String);
+  const val = (/** @type {string} */ id, /** @type {string} */ d) => Number(dim(engine, state, PERSON_KIND, id, d).value);
+  return [...members].sort((a, b) => dims.reduce((acc, d) => acc || (val(a, d) - val(b, d)), 0) || cmp(a, b));
 }
+
+/** 户主候补的顺序提供入口登记项（rules/social/succession.mjs；gen 域 manifest 收齐）：候补按家户全序排。 */
+export const HEAD_SUCCESSION_ORDER = registerSuccessionOrder(HEAD_SOURCE, 'rules/gen/residents.mjs#householdOrder', householdOrder);
 
 /**
  * 居民安置阶段（gstage 行 generator gen/residents.mjs；由 materialize.mjs#requireMaterialized 调）：站点的手写居民按 id 升序逐个实体化、落到住处、开常住边，
@@ -114,6 +127,17 @@ export function residentsStage(engine, state, siteId, tx) {
     openHolding(engine, state, { kind: handle(engine, KEY.head), holder: head, subject: house }, tx);
     for (const m of rest) openHolding(engine, state, { kind: handle(engine, KEY.member), holder: m, subject: house }, tx);
   }
+  // 开局口粮与器具（provision.mjs）：每户一份放在户主住处；没有家户的人各一份。没有位置的人（见 gaps）没有住处可放，不发。
+  const spotOf = (/** @type {string} */ id) => tryDim(engine, state, id, DIM.pos);
+  for (const house of [...houses.keys()].sort(cmp)) {
+    const members = householdOrder(engine, state, houses.get(house) || []).filter((id) => spotOf(id) !== undefined);
+    if (members.length > 0) provisionHome(engine, state, { holder: house, members, spot: Object(spotOf(members[0])), withKit: true }, tx);
+  }
+  for (const id of mine) {
+    if (typeof tryDim(engine, state, id, DIM.household) !== 'string' && spotOf(id) !== undefined) provisionHome(engine, state, { holder: id, members: [id], spot: Object(spotOf(id)), withKit: true }, tx);
+  }
+  // 口粮入账之后才建：各人记得自己家里有什么。没有位置的人没法行动，不建。
+  openMinds(engine, state, mine.filter((id) => spotOf(id) !== undefined).map((id) => ({ id, home: String(homes.get(id)) })), clockMinute(engine, state), tx);
   return { gaps };
 }
 

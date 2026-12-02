@@ -11,13 +11,14 @@ import { namedStructMapOf, matchStruct } from '../../kernel/named-structs.mjs';
 import { txEmit } from '../../kernel/transaction.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { clone } from '../../kernel/bytes.mjs';
-import { stateMemo } from '../../kernel/memo.mjs';
+import { inputsFor, stateMemo } from '../../kernel/memo.mjs';
 import { dim } from '../../kernel/dimensions.mjs';
 import { parseNumberType } from '../../kernel/validate/types.mjs';
 import { splitLastRemainder } from '../../kernel/det-math.mjs';
-import { ruleValue, ruleRow, unitSi, fixedRatio } from '../load/registry.mjs';
+import { ruleValue, ruleRow, unitSi, fixedRatio, worldMemo } from '../load/registry.mjs';
 import { headerOf, tableOf } from '../body/body-plan.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
+import { placeOf } from '../place/zone.mjs';
 import { registerTerminationCleanup } from '../lifecycle/terminate.mjs';
 import { controlledByPlayer } from '../social/control.mjs';
 
@@ -121,8 +122,11 @@ export function parseAccount(engine, text) {
 
 /** 四段 → 账户串。 @param {LedgerEngine} engine @param {Account} a @returns {string} */
 function accountText(engine, a) {
-  return [a.holder, a.purpose, a.resource, a.key].join(accountRule(engine).sep);
+  return joinAccount(accountRule(engine).sep, a);
 }
+
+/** 四段按给定分隔符拼成账户串（一次要拼很多个时，分隔符只取一次）。 @param {string} sep @param {Account} a @returns {string} */
+const joinAccount = (sep, a) => [a.holder, a.purpose, a.resource, a.key].join(sep);
 
 /** 持有人名下的余额表（struct:holderAccounts；没有即空）。 @param {LedgerEngine} engine @param {LedgerState} state @param {string} holder @returns {HolderBook} */
 function holderAccounts(engine, state, holder) {
@@ -201,6 +205,14 @@ export function openAccount(engine, state, holderId, resourceRef, purposeCode, t
  * @param {LedgerEngine} engine @param {LedgerState} state @returns {number}
  */
 function worldDay(engine, state) {
+  const perDay = worldMemo(engine.docData, [DAY_MEMO], () => ledgerDayMinutes(engine));
+  const genesis = Number(readPath(state, engine.P.genesis_genesisMinute()));
+  return Math.floor((clockMinute(engine, state) - genesis) / perDay);
+}
+const DAY_MEMO = 'rules/economy/ledger.mjs#worldDay';
+
+/** 一日的分钟数（worldDay 用；不缓存）。 @param {LedgerEngine} engine @returns {number} */
+function ledgerDayMinutes(engine) {
   const doc = Object(engine.docData);
   const spec = Object(engine.docData.registryRows.find((r) => r.code === LEDGER));
   const dayUnit = Object(Object(Object(Object(Object(spec.type)[RULE.budget]).value).value).fields)[WINDOW.from];
@@ -212,8 +224,7 @@ function worldDay(engine, state) {
   const den = ad * bn;
   const perDay = den > 0n && num % den === 0n ? Number(num / den) : NaN;
   if (!Number.isInteger(perDay) || perDay <= 0) throw new KernelError('E-DIM-UNIT-UNKNOWN', {}, 'ledger: day unit / clock unit must have a positive integer ratio in the units table');
-  const genesis = Number(readPath(state, engine.P.genesis_genesisMinute()));
-  return Math.floor((clockMinute(engine, state) - genesis) / perDay);
+  return perDay;
 }
 
 /**
@@ -564,11 +575,18 @@ function writePost(engine, state, entry, checkTransfer, tx) {
   }
   const lots = settleLots(engine, state, accounts);
   for (const holder of [...books.keys()].sort(cmp)) writePath(state, P.accounts(holder), books.get(holder), tx);
-  for (const holder of [...lots.keys()].sort(cmp)) writePath(state, P.stockLots(holder), lots.get(holder), tx);
+  // 内容没变就不写：免得只动余额的一笔也让按批次属性建的索引（placedLots）作废。
+  for (const holder of [...lots.keys()].sort(cmp)) {
+    const path = P.stockLots(holder);
+    const had = readPath(state, path);
+    if (had === undefined || canonical(had) !== canonical(lots.get(holder))) writePath(state, path, lots.get(holder), tx);
+  }
   for (const holder of [...outflows.keys()].sort(cmp)) writePath(state, P.outflowTotals(holder), outflows.get(holder), tx);
   if (flows.length > 0) {
     const cur = readPath(state, P.ledgerTotals());
-    const totals = clone(isObj(cur) ? cur : {});
+    // 只换动到的那几格（下面逐层另起新对象），没动的沿用原来的，不整份复制。
+    /** @type {Record<string, Record<string, unknown>>} */
+    const totals = { ...(isObj(cur) ? cur : {}) };
     for (const leg of flows) {
       const byCode = totals[leg.resource] = { ...Object(totals[leg.resource]) };
       const c = Object(byCode[leg.code]);
@@ -601,6 +619,29 @@ export function lotSpot(engine, state, accountKey) {
   const v = Object(lotAttrsOf(engine, state, parseAccount(engine, accountKey)))[LOT.spot];
   return isObj(v) ? Object.freeze({ ...v }) : null;
 }
+
+/**
+ * 全部放在某处的批次（落点有值）：[{account 账户串, spot}]，同一持有人内按账户串升序（ALIVE-1 同处可取的索引用）。只随批次属性变；按持有人各缓存一份，一个人的货变了不用重拼别人的。只读。
+ * @param {LedgerEngine} engine @param {LedgerState} state @returns {ReadonlyArray<Readonly<{account: string, spot: Readonly<Spot>}>>}
+ */
+export function placedLots(engine, state) {
+  const path = engine.P.stockLots(GRAMMAR_TOKENS.wildcard);
+  const top = path.segs[0];
+  return matchPaths(engine, state, path.pattern, {}).flatMap(({ keys, value }) => stateMemo(state, engine, [PLACED_MEMO, keys[0]], () => {
+    /** @type {Array<Readonly<{account: string, spot: Readonly<Spot>}>>} */
+    const out = [];
+    for (const [purpose, byRes] of Object.entries(Object(value))) {
+      for (const [resource, byKey] of Object.entries(Object(byRes))) {
+        for (const [key, attrs] of Object.entries(Object(byKey))) {
+          const spot = Object(attrs)[LOT.spot];
+          if (isObj(spot)) out.push(Object.freeze({ account: accountText(engine, { holder: keys[0], purpose, resource, key }), spot: Object.freeze({ ...spot }) }));
+        }
+      }
+    }
+    return out.sort((a, b) => cmp(a.account, b.account));
+  }, [[top, keys[0]]]));
+}
+const PLACED_MEMO = 'rules/economy/ledger.mjs#placedLots';
 
 /**
  * kernelApi transfer（卷六 :290，post 的两腿简写）：from 减 qty、to 加 qty，两账户须是同一资源种类 resource。
@@ -637,20 +678,50 @@ function requireCommandable(engine, state, from, text) {
 }
 
 /**
+ * 账户对应的物品行 id（存放、吃喝、移交与菜单候选筛选 account.physical 同用这一处）；账户的资源不是实物（资源条目没有 outfit.resourceItemField，如份额、债权）即 null。
+ * @param {LedgerEngine} engine @param {string} resource @returns {string | null}
+ */
+export function physicalItemOf(engine, resource) {
+  return worldMemo(engine.docData, [PHYSICAL_MEMO, resource], () => itemOfResource(engine, resource));
+}
+const PHYSICAL_MEMO = 'rules/economy/ledger.mjs#physicalItemOf';
+
+/** physicalItemOf 的取值（不缓存）。 @param {LedgerEngine} engine @param {string} resource @returns {string | null} */
+function itemOfResource(engine, resource) {
+  const item = vocabEntry(engine, FAM.resource, resource)[String(Object(ruleValue(engine.docData, 'social', 'outfit')).resourceItemField)];
+  return typeof item === 'string' ? item : null;
+}
+
+/**
+ * 移交实物要两人在同一地点，当面交到手里（ALIVE-1，李白 12-01 批 Q4）。不是实物的照旧；有一方没有位置即不知道在不在一处，按 E-ACT-PRECONDITION 拒，不默认放行。
+ * @param {LedgerEngine & import('../place/zone.mjs').ZoneEngine} engine @param {LedgerState} state @param {string} from @param {string} to
+ */
+function checkTogether(engine, state, from, to) {
+  const a = parseAccount(engine, from);
+  const b = parseAccount(engine, to);
+  if (a.holder === b.holder || physicalItemOf(engine, a.resource) === null) return;
+  const here = placeOf(engine, state, a.holder);
+  if (here === null || here !== placeOf(engine, state, b.holder)) throw new KernelError('E-ACT-PRECONDITION', {}, `transfer: ${a.holder} and ${b.holder} are not known to be in the same place`);
+}
+
+/**
  * transfer 原语的写者（卷九 :629；草案 §3 R0，经 state-owners systems.ledger.primitiveWriter 登记、内核 resolve 回落调用）：
- * 解析期核账户串与转出权（requireCommandable），事由取 rules.economyLedger.primitiveReason；写入阶段再核一遍转出权（同一提案前面的效果可能已改了状态）后调 transfer。
- * 规则层内部的划拨（开局入账、物化兑现、取用、存放）不经本写者，直接调 post / postMaterialized。
- * @param {LedgerEngine} engine @param {LedgerState} state @param {{from: string, to: string, qty: number}} effect
+ * 解析期核账户串与转出权（requireCommandable），事由取 rules.economyLedger.primitiveReason；写入阶段再核一遍转出权（同一提案前面的效果可能已改了状态）后调 transfer，
+ * 账目成立后再核两人在不在一处（实物须当面交，不在即抛，整笔撤回）。规则层内部的划拨（开局入账、物化兑现、取用、存放）不经本写者，直接调 post / postMaterialized。
+ * @param {LedgerEngine & import('../place/zone.mjs').ZoneEngine} engine @param {LedgerState} state @param {{from: string, to: string, qty: number}} effect
  */
 export function transferWriter(engine, state, effect) {
   const from = parseAccount(engine, effect.from);
   parseAccount(engine, effect.to);
   requireCommandable(engine, state, from, effect.from);
   const reason = String(ruleValue(engine.docData, LEDGER, RULE.primitiveReason));
-  return { write: (/** @type {unknown} */ tx) => {
-    requireCommandable(engine, state, from, effect.from);
-    transfer(engine, state, { from: effect.from, to: effect.to, resource: from.resource, qty: effect.qty, reason }, tx);
-  } };
+  return {
+    write: (/** @type {unknown} */ tx) => {
+      requireCommandable(engine, state, from, effect.from);
+      transfer(engine, state, { from: effect.from, to: effect.to, resource: from.resource, qty: effect.qty, reason }, tx);
+      checkTogether(engine, state, effect.from, effect.to);
+    },
+  };
 }
 
 /** transfer 原语写者的登记项（systems.ledger.primitiveWriter；economy 域 manifest 收齐）。 */
@@ -662,6 +733,7 @@ export const TRANSFER_WRITER = registerPrimitiveWriter('rules/economy/ledger.mjs
 // 水源账户在储备分区（stockOpening.purpose，trackOutflow 真）：扣水经 post 自动记入 outflowTotals，就是每处水源的取水累计，不另存一份；stockRemainders 是“分母为 D 的余数”（卷二 §3.3 第 5 条）。
 // 一种存量资源只对应一种产物（否则 outflowTotals 分不清扣的是哪种产物的账）；一种产物可对应多种存量资源，D 须相同。
 const TAKE = 'stockTake';
+const TAKE_MEMO = Object.freeze({ ratio: 'rules/economy/ledger.mjs#stockTakeRatio', pairs: 'rules/economy/ledger.mjs#takePairs', piece: 'rules/economy/ledger.mjs#stockTakePiece' });
 const STOCK_OPENING = 'stockOpening';
 const KIND = Object.freeze({ item: 'item', material: 'material' });
 const TAKE_DIM = Object.freeze({ density: 'density', mass: 'massKg', composition: 'material' });
@@ -703,6 +775,11 @@ function isTakePair(engine, stockResource, product) {
  * @param {LedgerEngine} engine @param {string} stockResource @param {string} product @returns {number}
  */
 export function stockTakeRatio(engine, stockResource, product) {
+  return worldMemo(engine.docData, [TAKE_MEMO.ratio, stockResource, product], () => takeRatioOf(engine, stockResource, product));
+}
+
+/** stockTakeRatio 的取值（不缓存）。 @param {LedgerEngine} engine @param {string} stockResource @param {string} product @returns {number} */
+function takeRatioOf(engine, stockResource, product) {
   if (!isTakePair(engine, stockResource, product)) throw new KernelError('E-EFF-PARAM', {}, `${stockResource} -> ${product}: not a registered take pair`);
   const rule = stockTakeRule(engine);
   const material = String(vocabEntry(engine, FAM.resource, stockResource)[rule.stockField]);
@@ -819,6 +896,11 @@ export function takePairOfMaterial(engine, material) {
  * @param {LedgerEngine} engine @returns {ReadonlyArray<Readonly<{stockResource: string, product: string, item: string, ratio: number}>>}
  */
 export function takePairs(engine) {
+  return worldMemo(engine.docData, [TAKE_MEMO.pairs], () => listTakePairs(engine));
+}
+
+/** takePairs 的取值（不缓存）。 @param {LedgerEngine} engine @returns {ReturnType<typeof takePairs>} */
+function listTakePairs(engine) {
   const rule = stockTakeRule(engine);
   /** @type {Array<Readonly<{stockResource: string, product: string, item: string, ratio: number}>>} */
   const out = [];
@@ -835,6 +917,11 @@ export function takePairs(engine) {
  * @returns {Readonly<{massSi: readonly bigint[], volumeSi: readonly bigint[]}>}
  */
 export function stockTakePiece(engine, stockResource, product) {
+  return worldMemo(engine.docData, [TAKE_MEMO.piece, stockResource, product], () => takePieceOf(engine, stockResource, product));
+}
+
+/** stockTakePiece 的取值（不缓存）。 @param {LedgerEngine} engine @param {string} stockResource @param {string} product @returns {ReturnType<typeof stockTakePiece>} */
+function takePieceOf(engine, stockResource, product) {
   if (!isTakePair(engine, stockResource, product)) throw new KernelError('E-EFF-PARAM', {}, `${stockResource} -> ${product}: not a registered take pair`);
   const rule = stockTakeRule(engine);
   const material = String(vocabEntry(engine, FAM.resource, stockResource)[rule.stockField]);
@@ -867,12 +954,21 @@ function stockTakeTableMemo(engine) {
 }
 
 /**
+ * 名下已经用空、也没有留下批次属性的同类账户（账户串最小的）：里面没有货，接着装不会和任何批次混，免得每次取用都留下一个空账户。没有为 null。
+ * @param {LedgerEngine} engine @param {LedgerState} state @param {string} holder @param {string} resource @param {string} purpose @returns {string | null}
+ */
+function emptied(engine, state, holder, resource, purpose) {
+  return accountsOf(engine, state, holder).find((a) => a.balance === 0 && a.resource === resource && a.purpose === purpose && lotAttrsOf(engine, state, parseAccount(engine, a.account)) === undefined)?.account ?? null;
+}
+
+/**
  * kernelApi postStockTake（接口稿 §3；take 原语写者在写入阶段调，不在解析阶段）：存量单元 unit 储备分区的水源资源 stockResource 被 holder 取走 qty 件 product。
  * qty 须是正安全整数（E-EFF-PARAM）、不得超过 stockTakeAvailable（E-LEDGER-NEGATIVE，什么都不写）。acc = 余数 + qty，whole = ⌊acc ÷ D⌋，新余数 = acc − whole × D；
  * 同一笔 post：holder 名下 stockTake.purpose 分区新开一个批次的产物账户 +qty 并记取水来源；whole > 0 时水源账户 −whole 并记取水去处；再写 stockRemainders（余数为 0 也写记录）。扣水累计由 post 记入 outflowTotals。
  * 任一步被拒即抛，须由调用方的事务整笔撤回（不要吞掉错误）。返回 {qty, whole, remainder, account}（account 是产物入账的账户串）。
- * @param {LedgerEngine} engine @param {LedgerState} state @param {{unit: string, stockResource: string, product: string, qty: number, holder: string, reason: string}} take @param {unknown} tx
- * @returns {{qty: number, whole: number, remainder: number, account: string}}
+ * 带 useUp（去处代号）即取出当场用掉（就地饮用）：产物不入账户，同一笔里记取水来源与这个去处，account 为 null；水源一侧照旧。
+ * @param {LedgerEngine} engine @param {LedgerState} state @param {{unit: string, stockResource: string, product: string, qty: number, holder: string, reason: string, useUp?: string}} take @param {unknown} tx
+ * @returns {{qty: number, whole: number, remainder: number, account: string | null}}
  */
 export function postStockTake(engine, state, take, tx) {
   const t = Object(take);
@@ -886,9 +982,9 @@ export function postStockTake(engine, state, take, tx) {
   const whole = Number(acc / BigInt(plan.ratio));
   const remainder = Number(acc % BigInt(plan.ratio));
   // 取来的水每次新开批次（不并进已有账户）：账本没有公共的可合并判定（卷三乙 K-3 未建），不合并总是合规；自己不写一套判定。
-  const account = openAccount(engine, state, t.holder, { kind: t.product }, rule.purpose, tx);
+  const account = t.useUp === undefined ? emptied(engine, state, t.holder, t.product, rule.purpose) ?? openAccount(engine, state, t.holder, { kind: t.product }, rule.purpose, tx) : null;
   /** @type {unknown[]} */
-  const legs = [{ source: rule.source, resource: t.product, qty: t.qty }, { account, delta: t.qty }];
+  const legs = [{ source: rule.source, resource: t.product, qty: t.qty }, account === null ? { sink: t.useUp, resource: t.product, qty: t.qty } : { account, delta: t.qty }];
   if (whole > 0) legs.push({ account: plan.stockAccount, delta: -whole }, { sink: rule.sink, resource: t.stockResource, qty: whole });
   post(engine, state, { legs, reason: t.reason, refs: { holder: t.holder, unit: t.unit } }, tx);
   const { P } = engine;
@@ -907,17 +1003,25 @@ export function balance(engine, state, accountKey) {
 }
 
 /**
- * kernelApi accountsOf（卷六 :354）：持有人名下全部账户，按账户串排序，冻结。只读。
+ * kernelApi accountsOf（卷六 :354）：持有人名下全部账户，按账户串排序，冻结。只读。按持有人缓存，只随他自己的账户作废。
  * @param {LedgerEngine} engine @param {LedgerState} state @param {string} holderId
  * @returns {ReadonlyArray<Readonly<{account: string, purpose: string, resource: string, key: string, balance: number}>>}
  */
 export function accountsOf(engine, state, holderId) {
+  return stateMemo(state, engine, [ACCOUNTS_MEMO], () => listAccounts(engine, state, holderId), inputsFor(ACCOUNTS_INPUTS, holderId));
+}
+const ACCOUNTS_MEMO = 'rules/economy/ledger.mjs#accountsOf';
+const ACCOUNTS_INPUTS = Object.freeze([Object.freeze(['accounts', GRAMMAR_TOKENS.wildcard])]);
+
+/** accountsOf 的取值（不缓存）。 @param {LedgerEngine} engine @param {LedgerState} state @param {string} holderId @returns {ReturnType<typeof accountsOf>} */
+function listAccounts(engine, state, holderId) {
   /** @type {Array<Readonly<{account: string, purpose: string, resource: string, key: string, balance: number}>>} */
   const out = [];
+  const { sep } = accountRule(engine);
   for (const [purpose, byRes] of Object.entries(holderAccounts(engine, state, holderId))) {
     for (const [resource, byKey] of Object.entries(Object(byRes))) {
       for (const [key, v] of Object.entries(Object(byKey))) {
-        out.push(Object.freeze({ account: accountText(engine, { holder: holderId, purpose, resource, key }), purpose, resource, key, balance: Number(v) }));
+        out.push(Object.freeze({ account: joinAccount(sep, { holder: holderId, purpose, resource, key }), purpose, resource, key, balance: Number(v) }));
       }
     }
   }

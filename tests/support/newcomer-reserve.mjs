@@ -35,3 +35,36 @@ export function reserveLeft(state, res, place = 'loc_world') {
   const { purpose } = ruleOf('economy/ledger.json', 'unmaterialized');
   return Object.values(state.accounts?.[place]?.[purpose]?.[res] ?? {}).reduce((s, n) => s + n, 0);
 }
+
+// 开局住处那份（rules.gen.homeProvision 所指 starter_kit 条目；ALIVE-1）：器具按住处份数精确可算，口粮按物种上界存、按真实身体实发，测试只核守恒与不铸新。
+const homeKitEntry = () => json('ontology/dimensions/_vocab.json').families.starter_kit.entries[json('rules/tables/worldgen.json').rows.find((r) => r.key === 'homeProvision').value];
+const resourceOfItem = (item) => { const res = json('ontology/dimensions/_vocab.json').families.resource.entries; return Object.keys(res).find((k) => res[k].item === item); };
+
+/** 住处口粮的资源代号。 */
+export function stapleResource() {
+  return resourceOfItem(homeKitEntry().staple);
+}
+
+/** 一份住处器具：资源 → 件数。 */
+export function homeKitOf() {
+  const out = {};
+  for (const { item, n } of homeKitEntry().items) { const r = resourceOfItem(item); out[r] = (out[r] ?? 0) + n; }
+  return out;
+}
+
+/** 常住居民（有 homePlace 的行）的住处份数：每户一份，没有家户的人各一份。可按 homePlace 限定。 */
+export function homeCountOf(homePlace = null) {
+  const rows = Object.values(json('ontology/dimensions/person.json').rows).filter((r) => typeof r.homePlace === 'string' && (homePlace === null || r.homePlace === homePlace));
+  return new Set(rows.filter((r) => typeof r.household === 'string').map((r) => r.household)).size + rows.filter((r) => typeof r.household !== 'string').length;
+}
+
+/** 常住居民住处器具的储备全额：资源 → 件数（住处份数 × 每份件数）。 */
+export function homeKitReserve(homePlace = null) {
+  const homes = homeCountOf(homePlace);
+  return Object.fromEntries(Object.entries(homeKitOf()).map(([r, n]) => [r, homes * n]));
+}
+
+/** 某资源在全部持有者名下的未物化储备余额合计。 */
+export function reserveLeftAll(state, res) {
+  return Object.keys(state.accounts ?? {}).reduce((s, place) => s + reserveLeft(state, res, place), 0);
+}

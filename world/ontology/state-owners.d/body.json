@@ -12,6 +12,7 @@
  "kernelApi": {
   "exports": [
    {"export": "kernel/bytes.mjs#deepFreeze", "callerFiles": ["rules/load/mount.mjs"], "acceptsState": false},
+   {"export": "kernel/det-math.mjs#fixedCurveAt", "callerFiles": ["rules/body/body.mjs", "rules/body/metabolism.mjs"], "acceptsState": false},
    {"export": "rules/body/load.mjs#loadOf", "callers": ["rules"], "acceptsState": true}
   ]
  }

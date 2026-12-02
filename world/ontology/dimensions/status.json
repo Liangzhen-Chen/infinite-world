@@ -5,7 +5,9 @@
  ],
  "classes": {},
  "dimensions": {
-  "family": {"type": "ref", "vocab": "status_family", "required": "always", "onUnknown": "error", "modifiable": false, "source": "卷二 §1.11（family: enum status_family）", "owner": "卷二十一 §4.1（状态行内容）；谓词读者见卷二 §2.5"}
+  "family": {"type": "ref", "vocab": "status_family", "required": "always", "onUnknown": "error", "modifiable": false, "source": "卷二 §1.11（family: enum status_family）", "owner": "卷二十一 §4.1（状态行内容）；谓词读者见卷二 §2.5"},
+  "severity": {"type": "struct", "requiredFields": ["initial"], "fields": {"initial": {"type": "number", "unit": "fraction", "domain": [0, 1], "precision": 4}, "lethal": {"type": "number", "unit": "fraction", "domain": [0, 1], "precision": 4, "nullable": true}}, "required": "never", "onUnknown": "skip", "modifiable": false, "source": "卷二十一 §2.1 :100–:101（severity.initial、severity.lethal；lethal 空即不致死、上限取 1）", "owner": "卷二十一 §4.1；本卡（S2-N1）只登亏空行白名单（卷二十一 :658）用到的两键，perDay 等随病程卡补"},
+  "stages": {"type": "list", "of": {"type": "struct", "required": ["id", "minSeverity", "modifiers"], "fields": {"id": {"type": "string"}, "minSeverity": {"type": "number", "unit": "fraction", "domain": [0, 1], "precision": 4}, "modifiers": {"type": "list", "of": {"type": "struct", "required": ["stage", "target", "value"], "fields": {"target": {"type": "string"}, "stage": {"type": "enum", "vocab": "stage"}, "value": {"type": "number", "unit": "dimensionless", "precision": 4}}}}}}, "required": "never", "onUnknown": "skip", "modifiable": false, "source": "卷二 §1.11 :370（stages: list<struct{id, minSeverity, modifiers, effects, lifeThreatening}>）；卷二十一 §2.1 :109、R21-1.3 :413", "owner": "卷二十一 §4.1；本卡只登 id、minSeverity、modifiers 三字段，effects（档效果，执行器未建）与 lifeThreatening 随其读者卡补"}
  },
  "entity": {
   "classPrefix": "class_",
@@ -19,6 +21,11 @@
  "kind": "status",
  "namespace": "core",
  "rows": {
+  "status_hungry": {"family": "sfam_need", "severity": {"initial": 0, "lethal": null}, "stages": [{"id": "stage_hungry", "minSeverity": 0.5, "modifiers": []}], "basis": "饱腹亏空行（bneed_satiety 的 status，卷二十一 §4.4.5 :705）；initial 0 照 R21-1.10 起点口径；lethal 空：饱腹满欠不致死，溢出到储备（R21-4.4）。【暂定·待试玩标定】档阈 0.5 是设计取值（欠半天的量起显饿），卷二十一未给亏空行档数据（草案 §1 第 32 行未找到），无修正"},
+  "status_sleepy": {"family": "sfam_need", "severity": {"initial": 0, "lethal": null}, "stages": [{"id": "stage_drowsy", "minSeverity": 0.3333, "modifiers": [{"target": "body.consciousness", "stage": "mul", "value": -0.1}]}, {"id": "stage_exhausted", "minSeverity": 0.6667, "modifiers": [{"target": "body.consciousness", "stage": "mul", "value": -0.3}, {"target": "body.manipulation", "stage": "mul", "value": -0.2}]}], "basis": "睡眠债亏空行（bneed_sleep 的 status，卷二十一 :708、:714）；lethal 空：卷文未给睡眠剥夺致死值，不致死。【暂定·待试玩标定】档阈取 :714 每醒一天涨 1/3 的一天、两天处；修正幅度为设计取值，卷二十一未给亏空行档数据（草案 §1 第 32 行未找到）"},
+  "status_starving": {"family": "sfam_need", "severity": {"initial": 0, "lethal": 1}, "stages": [{"id": "stage_lean", "minSeverity": 0.25, "modifiers": [{"target": "body.moving", "stage": "mul", "value": -0.1}]}, {"id": "stage_wasting", "minSeverity": 0.6, "modifiers": [{"target": "body.moving", "stage": "mul", "value": -0.3}, {"target": "body.manipulation", "stage": "mul", "value": -0.3}]}], "basis": "体内储备亏空行（bneed_reserve 的 status，卷二十一 :706）；虚弱即本行高档（R21-4.5）。lethal 1：储备（脂肪量 × fatSatietyPerKg ÷ 基准日需量，R21-4.6）耗尽即死，同卷二十一 §4.4.5『40.3 天』例。【暂定·待试玩标定】档阈与修正幅度为设计取值，卷二十一未给亏空行档数据（草案 §1 第 32 行未找到）"},
+  "status_thirsty": {"family": "sfam_need", "severity": {"initial": 0, "lethal": 1}, "stages": [{"id": "stage_thirsty", "minSeverity": 0.1, "modifiers": []}, {"id": "stage_parched", "minSeverity": 0.5, "modifiers": [{"target": "body.moving", "stage": "mul", "value": -0.5}, {"target": "body.manipulation", "stage": "mul", "value": -0.5}]}], "basis": "缺水亏空行（bneed_water 的 status）。【literature·暂定·待试玩标定】严重度 = 缺水量 ÷（体重 × 0.2）：Adolph 1947（经 Proc Nutr Soc 1954《Emergency rations》转述，出处同 bneed_water）缺水 10% 体重失能、20% 可致死，故 0.5 档为失能（修正幅度为设计取值）、lethal 1；0.1 档即缺水 2% 体重，起显渴为设计取值"},
+  "status_asleep": {"family": "sfam_sleep", "basis": "睡着（总纲 4.1 第 3、4 条的睡眠恢复与睡眠债）：族 suppressesAwake 使人视为非清醒；还睡眠债由 bneed_sleep.recoverPerDayAsleep 给（睡 1 小时还 1 小时，李白 12-01 批 L3e）；降意识、促愈合两项修正还没建，欠着"},
   "status_death": {"family": "sfam_dead", "basis": "卷四 §4.8.1 :866 的终止类状态行（卷二 §1.11 :352 首批赋值 sfam_dead{terminal}；die 按 rules.death.terminalFamily 在本表选 family 为 sfam_dead 的行，须恰这一行）；die 写它的实例、终止第 5 步随全部状态实例清掉；其余状态行内容归卷二十一"}
  },
  "version": 1

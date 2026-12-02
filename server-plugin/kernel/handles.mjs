@@ -341,9 +341,10 @@ function memberName(pattern) {
  * @param {Record<string, unknown>} pathTypes
  * @param {Record<string, unknown>} keyKinds 每个 `*` 段的 kind 声明（卷二 :880）；有 `*` 段的非文字模式须有登记，否则抛 E-PATH-KEYKINDS
  * @param {readonly string[]} textPaths
+ * @param {number} [keep] 每条模式最多记住多少条发过的路径（装配层交 kernelConstants.memoMaxCells）：同样的参数给同一个冻结对象，满了清空重记，只影响快慢；不给即不记
  * @returns {Readonly<Record<string, any>>}
  */
-export function makePathHandles(pathTypes, keyKinds, textPaths) {
+export function makePathHandles(pathTypes, keyKinds, textPaths, keep = 0) {
   const text = new Set(textPaths);
   /** @type {WeakSet<object>} */
   const issued = new WeakSet();
@@ -374,7 +375,26 @@ export function makePathHandles(pathTypes, keyKinds, textPaths) {
       issued.add(path);
       return path;
     };
-    members[name] = Object.freeze(make);
+    // 没有参数的路径每次都一样：发一次，以后给同一个对象。一两个参数的按参数记住发过的（值已核过才会记下）。
+    const only = arity === 0 ? make() : null;
+    /** @type {Map<unknown, Map<unknown, ReturnType<typeof make>>>} */
+    const issuedBy = new Map();
+    let held = 0;
+    /** @param {unknown} [a] @param {unknown} [b] */
+    const remembered = function (a, b) {
+      if (arguments.length !== arity) return make(...arguments);
+      const hit = issuedBy.get(a)?.get(b);
+      if (hit !== undefined) return hit;
+      const path = make(...arguments);
+      if (held >= keep) { issuedBy.clear(); held = 0; }
+      let row = issuedBy.get(a);
+      if (row === undefined) issuedBy.set(a, (row = new Map()));
+      row.set(b, path);
+      held += 1;
+      return path;
+    };
+    const issue = keep > 0 && arity <= 2 ? remembered : make;
+    members[name] = Object.freeze(only === null ? issue : (/** @type {unknown[]} */ ...args) => (args.length === 0 ? only : make(...args)));
   }
   /** @param {any} path */
   const wasIssued = (path) => path !== null && typeof path === 'object' && issued.has(path);

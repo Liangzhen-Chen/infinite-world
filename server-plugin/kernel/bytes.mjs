@@ -140,7 +140,18 @@ export function utf8Length(s) {
  * @returns {T}
  */
 export function clone(value) {
-  return structuredClone(value);
+  return /** @type {T} */ (copyOf(value));
+}
+
+/** 普通对象、数组与原始值逐层复制（存档数据都是这样，比 structuredClone 快得多）；别的（Map、Date、函数等）照旧交 structuredClone。 @param {unknown} v @returns {unknown} */
+function copyOf(v) {
+  if (v === null || typeof v !== 'object') return typeof v === 'function' || typeof v === 'symbol' ? structuredClone(v) : v;
+  if (Array.isArray(v)) return Object.keys(v).length === v.length ? v.map(copyOf) : structuredClone(v);
+  if (Object.getPrototypeOf(v) !== Object.prototype || Object.hasOwn(v, '__proto__')) return structuredClone(v);
+  /** @type {Record<string, unknown>} */
+  const out = {};
+  for (const k of Object.keys(v)) out[k] = copyOf(Reflect.get(v, k));
+  return out;
 }
 
 /**

@@ -11,7 +11,7 @@ import { ruleValue } from '../load/registry.mjs';
 import { accountsOf, lotSpot } from '../economy/ledger.mjs';
 import { outfitRule } from '../social/outfit.mjs';
 import { SPECIES_KIND, DIM, headerOf, planKindOf, fixedZero } from './body-plan.mjs';
-import { bodyOf, bodyView } from './body.mjs';
+import { bodyOf, capabilityFact, individualMassKg } from './body.mjs';
 
 // rules.body.carry（卷四 §2.5 :313）。
 const BODY = 'body';
@@ -130,12 +130,12 @@ function loadCapacityOf(engine, state, carrierId, carry) {
     return v.known ? known(Number(v.value)) : unknown(v.gaps);
   }
   const body = bodyOf(engine, state, carrierId);
-  const view = bodyView(engine, state, carrierId);
-  const mass = view.massKg.known ? known(Number(view.massKg.value)) : unknown([GAP.bodyMass]);
+  const massFact = individualMassKg(engine, state, body, carrierId);
+  const mass = massFact.known ? known(Number(massFact.value)) : unknown([GAP.bodyMass]);
   const mult = tryRead(() => dim(engine, state, SPECIES_KIND, body.speciesId, SPECIES_DIM.carryMult).value, GAP.speciesDim);
   const attrs = tryRead(() => modified(engine, state, kind, carrierId, PERSON_DIM.attributes).value, GAP.attribute);
   const attr = attrs.known && Object.hasOwn(Object(attrs.value), carry.attr) && typeof Object(attrs.value)[carry.attr] === 'number' ? known(Number(Object(attrs.value)[carry.attr])) : unknown([GAP.attribute]);
-  const capFact = view.dims[dimKeyOf(engine, carry.cap)];
+  const capFact = capabilityFact(engine, state, carrierId, dimKeyOf(engine, carry.cap));
   const cap = capFact !== undefined && capFact.known ? known(Number(capFact.value)) : unknown([GAP.capability]);
   const missing = gapsOf([mass, mult, attr, cap]);
   if (missing.length > 0) return unknown(missing);
@@ -202,7 +202,7 @@ export function moveSpeedOf(engine, state, personId, gaitId, opts = {}) {
   const mult = gaits.known && Object.hasOwn(Object(gaits.value), gaitId) ? known(Object(gaits.value)[gaitId]) : unknown([GAP.gaits]);
   if (mult.known && mult.value === null) return known(0);
   if (typeof driver !== 'string') return unknown([GAP.strideDriver]);
-  const capFact = bodyView(engine, state, personId).dims[dimKeyOf(engine, driver)];
+  const capFact = capabilityFact(engine, state, personId, dimKeyOf(engine, driver));
   const cap = capFact !== undefined && capFact.known ? known(Number(capFact.value)) : unknown([GAP.strideCapability]);
   const missing = gapsOf([base, mult, cap, load.speedFactor]);
   if (missing.length > 0) return unknown(missing);

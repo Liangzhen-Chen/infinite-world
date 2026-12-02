@@ -39,6 +39,7 @@ test('9a. 夹具加一行资源种类（纯数据）：开局照常给出该种�
   const money = S.originOf(rowId).startingMoney;
   assert.equal(S.balance(world.state, avatar, NEW_RES), money, '新资源种类的户应按出身入账');
   const qty = Math.min(5, money);
+  await S.bringTogether(world, other);
   const r = await world.submitProposal({ effects: [{
     op: 'transfer',
     from: S.acctKey(world.state, avatar, NEW_RES),

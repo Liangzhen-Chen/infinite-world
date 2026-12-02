@@ -36,14 +36,22 @@ function filesWith(/** @type {RegExp} */ re, /** @type {(rel: string) => boolean
   return FILES.filter((f) => !skip(f.rel) && f.lines.some((l) => re.test(l))).map((f) => f.rel);
 }
 
-test('12a. 写 terminal 状态实例（addStatus）的调用点只有 rules/body/death.mjs 的 die', () => {
+test('12a. addStatus 的调用点只有 rules/body/death.mjs（die 写终止类实例）、rules/status/need.mjs（写非终止族的需要实例，卷二十一 R21-1.5、R21-1.7）与 rules/status/sleep.mjs（写睡眠实例，ALIVE-1，李白 12-01 批 R1）；后两个不得引用终止类状态族', () => {
   const hits = filesWith(/\baddStatus\s*\(/, (rel) => rel === 'rules/status/status.mjs');
-  assert.deepEqual(hits, ['rules/body/death.mjs']);
+  assert.deepEqual(hits, ['rules/body/death.mjs', 'rules/status/need.mjs', 'rules/status/sleep.mjs']);
+  const need = FILES.find((f) => f.rel === 'rules/status/need.mjs');
+  assert.ok(need && !need.lines.some((l) => /terminalFamily|sfam_dead|terminal/.test(l)), 'need.mjs 不得引用终止类状态族');
+  const sleep = FILES.find((f) => f.rel === 'rules/status/sleep.mjs');
+  assert.ok(sleep && !sleep.lines.some((l) => /terminalFamily|sfam_dead|\bterminal\b/.test(l)), 'sleep.mjs 不得引用终止类状态族');
 });
 
-test('12b. 以个体为对象调 terminate 的只有 rules/body/death.mjs', () => {
+test('12b. 调 terminate 的只有 rules/body/death.mjs（个体，卷四 §4.8）与 rules/polity/org.mjs（组织，卷八:503）', () => {
   const hits = filesWith(/\bterminate\s*\(/, (rel) => rel === 'rules/lifecycle/terminate.mjs');
-  assert.deepEqual(hits, ['rules/body/death.mjs']);
+  assert.deepEqual(hits, ['rules/body/death.mjs', 'rules/polity/org.mjs']);
+  const org = FILES.find((f) => f.rel === 'rules/polity/org.mjs');
+  assert.ok(org && org.lines.some((l) => /terminate\(state, orgId,/.test(l)), 'org.mjs 的 terminate 对象须是组织 orgId');
+  const death = FILES.find((f) => f.rel === 'rules/body/death.mjs');
+  assert.ok(death && death.lines.some((l) => /terminate\(state, subjectId,/.test(l)), 'death.mjs 的 terminate 对象须是个体 subjectId');
 });
 
 test('12c. state.terminated 的写者只有 rules/lifecycle/terminate.mjs（写路径经 writePath/txSet 落在 P.terminated）', () => {
