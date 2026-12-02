@@ -583,12 +583,12 @@ export function actOfActionId(engine, actionId) {
  * 按候选 id 选槽（PLAY1 李白 12-02 全甲）：targets {槽: 候选 id} 在菜单投影给该槽的同一份线上候选表（SLOT_KINDS.code.offer，内经 candidatesOf）里换成候选编号，与 slots 合并后交 shapeOf；
  * 不随菜单下标漂移。自己账户槽线上只给资源代号，同一代号可出现多次（两件同样的锅）：此时按 id 选不出唯一一件，拒并带 why_target_ambiguous，调用方改按编号选（有 stateSeq 护着，编号对得上它看到的那份菜单）。
  * 同一槽也给了编号（slots）时两者须指同一候选，对不上即拒（why_target_gone）。槽不是 code 槽、id 此刻不在候选之列或对不上，一律 E-ACT-SLOT（后几种带 reason 事实）。
- * @param {string} actId @param {unknown} targets @param {unknown} slots @param {string | null} actor @returns {Record<string, number>}
+ * @param {string} actId @param {unknown} targets @param {unknown} slots @param {string | null} actor @returns {Record<string, unknown>}
  */
 export function slotsOfTargets(engine, state, actId, targets, slots, actor) {
   if (!isObj(targets)) throw new KernelError('E-ACT-SLOT', {}, 'targets must be a map');
-  /** @type {Record<string, number>} */
-  const out = isObj(slots) ? { .../** @type {Record<string, number>} */ (slots) } : {};
+  /** @type {Record<string, unknown>} */
+  const out = isObj(slots) ? Object.assign({}, slots) : {};
   const row = catalogOf(engine).rows.get(actId);
   for (const [name, id] of Object.entries(targets)) {
     const slot = row.slots.find((s) => s.name === name && hasCandidates(s));
@@ -596,7 +596,8 @@ export function slotsOfTargets(engine, state, actId, targets, slots, actor) {
     const shown = SLOT_KINDS.code.offer(engine, state, row, slot, actor).candidates;
     // 同一槽编号与 id 都给了：编号所指须正是这个 id（页面看到的那份菜单与此刻对不上即拒），编号照用。
     if (Object.hasOwn(out, name)) {
-      if (shown[out[name]] !== String(id)) throw new KernelError('E-ACT-SLOT', { reason: 'why_target_gone' }, `${actId}: slot ${name} index ${out[name]} is not ${JSON.stringify(id)} now`);
+      const given = out[name];
+      if (typeof given !== 'number' || shown[given] !== String(id)) throw new KernelError('E-ACT-SLOT', { reason: 'why_target_gone' }, `${actId}: slot ${name} index ${out[name]} is not ${JSON.stringify(id)} now`);
       continue;
     }
     const at = shown.indexOf(String(id));
