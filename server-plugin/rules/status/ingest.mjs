@@ -17,7 +17,8 @@ import { fixedUnits8, fixedDivide8, fixedToNumber8 } from '../../kernel/det-math
 import { ruleValue } from '../load/registry.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { awake, can, terminated } from '../body/action-capacity.mjs';
-import { supplyOf, intakeMinutes, intakeVolumes } from '../body/edible.mjs';
+import { bodyOf } from '../body/body.mjs';
+import { onItem, supplyOf, intakeMinutes, intakeVolumes } from '../body/edible.mjs';
 import { accountsOf, isSpendable, lotSpot, parseAccount, physicalItemOf, post, postStockTake, stockTakeRule } from '../economy/ledger.mjs';
 import { withinReach } from '../place/reach.mjs';
 import { sourceHere } from '../place/resource-field.mjs';
@@ -74,12 +75,22 @@ function planIngest(engine, state, effect) {
 }
 
 /**
+ * 一件 item 对主体这个物种的供给（需要条目 → 10⁸ 定点）；同 supplyOf，按它的依赖（物种、物品、材料）缓存。
+ * @param {IngestEngine} engine @param {object} state @param {string} subject @param {string} item @returns {ReadonlyMap<string, bigint>}
+ */
+function pieceSupply8(engine, state, subject, item) {
+  const { speciesId } = bodyOf(engine, state, subject);
+  return onItem(engine, state, item, [PIECE_MEMO, speciesId], [speciesId], () => new Map([...supplyOf(engine, state, subject, item, piecesKg(engine, state, item, 1))].map(([need, q]) => [need, fixedUnits8(q)])));
+}
+const PIECE_MEMO = 'rules/status/ingest.mjs#pieceSupply8';
+
+/**
  * 一件 item 能减这条需要多少严重度（10⁸）；没有供给为 0。
  * @param {IngestEngine} engine @param {object} state @param {string} subject @param {string} item @param {import('./need.mjs').NeedCourse} course @returns {bigint}
  */
 export function pieceRelief(engine, state, subject, item, course) {
-  const each = supplyOf(engine, state, subject, item, piecesKg(engine, state, item, 1)).get(course.row.id);
-  return each === undefined ? 0n : fixedDivide8(fixedUnits8(each), course.r);
+  const each = pieceSupply8(engine, state, subject, item).get(course.row.id);
+  return each === undefined ? 0n : fixedDivide8(each, course.r);
 }
 
 /**

@@ -169,15 +169,17 @@ export function relativeAgesOf(engine, state, subjectId) {
 
 /** 相对成熟度（relativeAgesFrom 的那一项；只要它时不必连寿命一起算）。 @param {BodyEngine} engine @param {unknown} state @param {Body} body @param {string} subjectId @returns {bigint} */
 export function relMaturityFrom(engine, state, body, subjectId) {
-  const birth = Number(dim(engine, state, body.kind, subjectId, PERSON_DIM.birthMinute).value);
-  return ageRatio(engine, state, body.kind, birth, SPECIES_KIND, MATURITY_DIM, dim(engine, state, SPECIES_KIND, body.speciesId, MATURITY_DIM).value);
+  return maturityAt(engine, state, body, Number(dim(engine, state, body.kind, subjectId, PERSON_DIM.birthMinute).value));
 }
+
+/** 出生时刻已知时的相对成熟度。 @param {BodyEngine} engine @param {unknown} state @param {Body} body @param {number} birth @returns {bigint} */
+const maturityAt = (engine, state, body, birth) => ageRatio(engine, state, body.kind, birth, SPECIES_KIND, MATURITY_DIM, dim(engine, state, SPECIES_KIND, body.speciesId, MATURITY_DIM).value);
 
 /** 已取得 bodyOf 时的相对年龄（relativeAgesOf 与代谢推算共用，免同一主体重复取身体）。 @param {BodyEngine} engine @param {unknown} state @param {Body} body @param {string} subjectId @returns {{relMaturity: bigint, relAge: bigint}} */
 export function relativeAgesFrom(engine, state, body, subjectId) {
   const birth = Number(dim(engine, state, body.kind, subjectId, PERSON_DIM.birthMinute).value);
   return {
-    relMaturity: relMaturityFrom(engine, state, body, subjectId),
+    relMaturity: maturityAt(engine, state, body, birth),
     relAge: ageRatio(engine, state, body.kind, birth, body.kind, LIFESPAN_DIM, modified(engine, state, body.kind, subjectId, LIFESPAN_DIM).value),
   };
 }

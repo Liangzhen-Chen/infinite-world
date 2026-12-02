@@ -227,7 +227,7 @@ const ITEM_MEMO = Object.freeze({ supply: 'rules/body/edible.mjs#supplyOf', volu
  * @template T
  * @param {IntakeEngine} engine @param {unknown} state @param {string} itemRef @param {ReadonlyArray<unknown>} key @param {readonly string[]} also @param {() => T} build @returns {T}
  */
-function onItem(engine, state, itemRef, key, also, build) {
+export function onItem(engine, state, itemRef, key, also, build) {
   return stateMemo(state, engine, key, (dep) => {
     for (const id of [...compositionOf(engine, state, itemRef).map(({ mat }) => mat), ...also]) dimInputsOf(Object(engine), id).forEach((path) => dep(path));
     return build();

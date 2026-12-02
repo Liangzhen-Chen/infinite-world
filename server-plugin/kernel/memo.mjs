@@ -18,7 +18,7 @@ import { GRAMMAR_TOKENS } from './handles.mjs';
  *   root: Node, order: Set<Cell>, indexes: Map<unknown, Map<string, Index>>}} MemoRecord
  */
 /** 树上的一段。 @typedef {{up: Node | null, part: unknown, kids: Map<unknown, Node> | null, cell: Cell | null}} Node */
-/** 一个缓存格：依赖、各依赖的代号快照、值、所在的段。 @typedef {{deps: Dep[], snapshot: number[], value: any, node: Node}} Cell */
+/** 一个缓存格：依赖、各依赖的代号快照、上次核对通过时整份状态的代号、值、所在的段。 @typedef {{deps: Dep[], snapshot: number[], checked: number, value: any, node: Node}} Cell */
 /** @type {WeakMap<object, MemoRecord>} */
 let memos = new WeakMap();
 
@@ -112,9 +112,12 @@ function stampOf(rec, { top, sub }) {
   return Math.max(rec.whole.get(top) ?? 0, rec.subs.get(top)?.get(sub) ?? 0);
 }
 
-/** 一格的各条依赖是否都没变。 @param {MemoRecord} rec @param {Cell} cell @returns {boolean} */
-function isCurrent(rec, { deps, snapshot }) {
+/** 一格的各条依赖是否都没变。整份状态的代号还是上次核对通过时那个，就不必逐条再核（代号不重发，撤回时恢复原样）。 @param {MemoRecord} rec @param {Cell} cell @returns {boolean} */
+function isCurrent(rec, cell) {
+  if (cell.checked === rec.latest) return true;
+  const { deps, snapshot } = cell;
   for (let i = 0; i < deps.length; i += 1) if (stampOf(rec, deps[i]) !== snapshot[i]) return false;
+  cell.checked = rec.latest;
   return true;
 }
 
@@ -141,6 +144,7 @@ export function stateMemo(state, engine, key, build, inputs) {
   const rec = recordOf(state);
   const cell = findNode(rec.root, text, key)?.cell;
   if (cell && isCurrent(rec, cell)) return cell.value;
+  const checked = rec.latest;
   const read = [...deps];
   const snapshot = read.map((d) => stampOf(rec, d));
   const value = build((path) => { const d = depOf(path); read.push(d); snapshot.push(stampOf(rec, d)); });
@@ -150,7 +154,7 @@ export function stateMemo(state, engine, key, build, inputs) {
   if (maxCells !== null) while (rec.order.size >= maxCells) dropCell(rec, /** @type {Cell} */ (rec.order.values().next().value));
   let node = childOf(rec.root, text);
   for (const part of key) node = childOf(node, part);
-  node.cell = { deps: read, snapshot, value, node };
+  node.cell = { deps: read, snapshot, checked, value, node };
   rec.order.add(node.cell);
   return value;
 }

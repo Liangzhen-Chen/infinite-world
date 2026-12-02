@@ -18,6 +18,7 @@ const TERMINAL_FIELD = 'terminal';
 const INCAPACITATING_FIELD = 'incapacitating';
 // 「视为非清醒」字段（卷二 §1.11 suppressesAwake），清醒线与它比较的能力 dimKey（卷二 :371：awake = consciousness ≥ rules.capacity.awakeMin）。
 const SUPPRESSES_AWAKE_FIELD = 'suppressesAwake';
+const FLAG_FIELDS = Object.freeze([TERMINAL_FIELD, INCAPACITATING_FIELD, SUPPRESSES_AWAKE_FIELD]);
 const AWAKE_MIN = 'awakeMin';
 const CONSCIOUSNESS = 'consciousness';
 // 规则表 rules.capacity 的「有限」档阈值（卷二 §2.5 :528；键是能力的 dimKey）。
@@ -44,8 +45,10 @@ export function terminated(engine, state, subject) {
  * @param {LifeEngine} engine @param {unknown} state @param {string} subject @returns {Readonly<Record<string, string | null>>}
  */
 function flagsOf(engine, state, subject) {
-  return ownStatusMemo(engine, state, subject, FLAGS_MEMO, (view) => Object.freeze(Object.fromEntries([TERMINAL_FIELD, INCAPACITATING_FIELD, SUPPRESSES_AWAKE_FIELD]
-    .map((field) => [field, view.find((s) => rowFlags(engine, state, s.status)[field])?.status ?? null]))));
+  return ownStatusMemo(engine, state, subject, FLAGS_MEMO, (view) => {
+    const rows = view.map((s) => ({ status: s.status, flags: rowFlags(engine, state, s.status) }));
+    return Object.freeze(Object.fromEntries(FLAG_FIELDS.map((field) => [field, rows.find((r) => r.flags[field])?.status ?? null])));
+  });
 }
 const FLAGS_MEMO = 'rules/body/action-capacity.mjs#flagsOf';
 
@@ -55,7 +58,7 @@ function rowFlags(engine, state, status) {
     const { family, vocab } = statusFamilyOf(engine, state, status);
     const entries = Object(Object(Object(Object(engine.vocab).families)[vocab]).entries);
     const entry = Object.hasOwn(entries, family) ? Object(entries[family]) : {};
-    return Object.freeze(Object.fromEntries([TERMINAL_FIELD, INCAPACITATING_FIELD, SUPPRESSES_AWAKE_FIELD].map((field) => [field, entry[field] === true])));
+    return Object.freeze(Object.fromEntries(FLAG_FIELDS.map((field) => [field, entry[field] === true])));
   }, dimInputsOf(Object(engine), status));
 }
 const ROW_FLAGS_MEMO = 'rules/body/action-capacity.mjs#rowFlags';
