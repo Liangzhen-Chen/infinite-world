@@ -57,7 +57,7 @@ export function tradeRecords(engine, state) {
  * 实体所在的地点链（[所在地点, …祖先由近到远]）：地点行即自身与祖先；有位置的实体取 zoneAt(pos) 与祖先；没有位置或格不属任何地点即 null。
  * @param {TradeEngine} engine @param {object} state @param {string} id @returns {readonly string[] | null}
  */
-function whereOf(engine, state, id) {
+export function whereOf(engine, state, id) {
   const kind = kindOfEntity(engine, state, id);
   const tree = engine.bake.placeTree;
   if (kind === tree.kind) return [id, ...tree.ancestorsOf(id)];
@@ -170,14 +170,14 @@ export function tradeObservations(engine, state, q) {
  * 对方同意与出价决策未建：玩家不能替不受自己控制的实体（NPC、地点、组织）定一腿，所以两腿的转出方都须受控。bilateralTrade 本身不认谁受控（NPC 之间同一入口）。
  * @param {TradeEngine} engine @param {object} state @param {string} text
  */
-function requireCommandable(engine, state, text) {
+export function requireCommandable(engine, state, text) {
   const a = parseAccount(engine, text);
   if (!isSpendable(engine, a.purpose)) throw new KernelError('E-LEDGER-TRANSFER-RESTRICTED', {}, `trade: ${text} is set aside (${a.purpose}), no one can hand it over`);
   if (!controlledByPlayer(engine, state, a.holder)) throw refuse(`trade: ${text} belongs to ${a.holder}, who is not under the player's control`);
 }
 
 /** 对方收货的账户：同对方持有人，用途、资源、键同转出账户（同终止清理的同键转入）。 @param {TradeEngine} engine @param {string} fromText @param {string} receiver @returns {string} */
-function receivingAccount(engine, fromText, receiver) {
+export function receivingAccount(engine, fromText, receiver) {
   const a = parseAccount(engine, fromText);
   return [receiver, a.purpose, a.resource, a.key].join(String(Object(ruleValue(engine.docData, LEDGER, RULE.account)).sep));
 }

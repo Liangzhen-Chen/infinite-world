@@ -274,6 +274,38 @@
    }
   },
   {
+   "op": "offer.post",
+   "family": "offer",
+   "channel": "ledger",
+   "required": {
+    "from": "account",
+    "qty": "integer",
+    "wantTo": "account",
+    "wantQty": "integer"
+   },
+   "optional": {
+    "counterparty": "id",
+    "expiresAtMinute": "integer"
+   }
+  },
+  {
+   "op": "offer.cancel",
+   "family": "offer",
+   "channel": "ledger",
+   "required": {
+    "offer": "id"
+   }
+  },
+  {
+   "op": "offer.accept",
+   "family": "offer",
+   "channel": "ledger",
+   "required": {
+    "offer": "id",
+    "from": "account"
+   }
+  },
+  {
    "op": "ingest",
    "family": "ingest",
    "channel": "ledger",
