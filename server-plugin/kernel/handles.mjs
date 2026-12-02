@@ -380,14 +380,16 @@ export function makePathHandles(pathTypes, keyKinds, textPaths, keep = 0) {
     /** @type {Map<unknown, Map<unknown, ReturnType<typeof make>>>} */
     const issuedBy = new Map();
     let held = 0;
-    const remembered = (/** @type {unknown[]} */ ...args) => {
-      const hit = args.length === arity ? issuedBy.get(args[0])?.get(args[1]) : undefined;
+    /** @param {unknown} [a] @param {unknown} [b] */
+    const remembered = function (a, b) {
+      if (arguments.length !== arity) return make(...arguments);
+      const hit = issuedBy.get(a)?.get(b);
       if (hit !== undefined) return hit;
-      const path = make(...args);
+      const path = make(...arguments);
       if (held >= keep) { issuedBy.clear(); held = 0; }
-      let row = issuedBy.get(args[0]);
-      if (row === undefined) issuedBy.set(args[0], (row = new Map()));
-      row.set(args[1], path);
+      let row = issuedBy.get(a);
+      if (row === undefined) issuedBy.set(a, (row = new Map()));
+      row.set(b, path);
       held += 1;
       return path;
     };
