@@ -1,14 +1,15 @@
 // 来历起始物经账本与持有写者真实给出（卷四 G-5 出身给予；卷三乙 I-2 :917 逐件物与散货分界；卷六 :104 实例批次键；S2-H 草案 §4）。
 // create 原语建 person 行后，在同一事务里经 engine.lifecycle.instantiate 按 state-owners systems.outfit.instantiate 路由到这里（sortKey 排在开局随身钱之后）：
 // 读新个体出身维度所指出身条目的起始物（加上 rules.social.outfit.baseKit 所指的化身通用器具，startingItemsOf），逐件物（物品行组件类与 rules.items.instancedComponents 有交）逐件建实例、按实例批次入账 1 件、按放置规则开持有边；
-// 散货按新批次入账 n 件。被拒即整笔回滚，选来历如实被拒。参数全在 rules.social.outfit；不认任何物品、组件类、持有种类或来历代号。
+// 散货按新批次入账 n 件。每笔先从个体的未物化储备份额划拨，没有份额或不够才走来源（economy/unmaterialized-pool.mjs）。被拒即整笔回滚，选来历如实被拒。参数全在 rules.social.outfit；不认任何物品、组件类、持有种类或来历代号。
 import { KernelError } from '../../kernel/errors.mjs';
 import { kindOfEntity, createEntity } from '../../kernel/storage.mjs';
 import { dimOrNull } from '../../kernel/dimensions.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { headerOf } from '../body/body-plan.mjs';
 import { registerInstantiator, idStem, instantiateEntity } from '../lifecycle/terminate.mjs';
-import { LEDGER, openAccount, post, vocabEntry } from '../economy/ledger.mjs';
+import { LEDGER, openAccount, vocabEntry } from '../economy/ledger.mjs';
+import { claimShare, grantFromShare } from '../economy/unmaterialized-pool.mjs';
 import { priceFor } from '../economy/price.mjs';
 import { fixedUnits, fixedScale } from '../../kernel/det-math.mjs';
 import { SOCIAL, openHolding } from './holdings.mjs';
@@ -137,6 +138,16 @@ function originEntry(engine, state, personId) {
 }
 
 /**
+ * 一个人的起始物 {origin 出身条目, list 清单}：没有出身或清单为空即 null。只读；发放（outfitFromOrigin）与开局储备（gen/opening-reserve.mjs）同读这一处。
+ * @param {import('./holdings.mjs').SocialEngine} engine @param {object} state @param {string} personId @returns {{origin: string, list: ReadonlyArray<unknown>} | null}
+ */
+export function startingGoodsOf(engine, state, personId) {
+  const found = originEntry(engine, state, personId);
+  const list = found === null ? null : startingItemsOf(engine, found.entry);
+  return found === null || list === null || list.length === 0 ? null : { origin: found.origin, list };
+}
+
+/**
  * 开局批次的批次属性（卷六 §4.2 规则 5 :421「开局以 src_genesis 入账的批次写入"估值角色的值 × 数量"」）：经 priceFor(outfit.costPurpose, {item, qty: n}) 取整批值，
  * 向下取到价值单位的最小记账单位写 costBasis；估不出即不写 costBasis（成本未知，主会话 Q8 甲：照常入账、不拒选来历，不当作零）。
  * @param {import('./holdings.mjs').SocialEngine} engine @param {object} state @param {string} costPurpose @param {string} item 物品实例或模板 id @param {number} n
@@ -152,21 +163,20 @@ function genesisLot(engine, state, costPurpose, item, n) {
  * 出身起始物（systems.outfit.instantiate 的处理函数；签名同建档实例化 handler(engine, state, entityId, tx)）：
  * 逐件物：建实例（id = 物品表首前缀 + outfit.idInfix + 个体 id 去前缀 + _ + 序号，模板取物品行）→ 开 (个体, purpose, 资源, instanceLotPrefix + 实例 id) 账户 → post 1 件；
  * 入账腿带批次属性 costBasis（genesisLot）；全部建完后按放置开持有边（holder self 即个体、否则容器实例）；散货：开新批次账户 → post n 件。post 的 refs 带出身条目、个体与实例。
- * @param {import('./holdings.mjs').SocialEngine} engine @param {object} state @param {string} personId @param {unknown} tx
+ * @param {import('../economy/unmaterialized-pool.mjs').PoolEngine} engine @param {object} state @param {string} personId @param {unknown} tx
  */
 export function outfitFromOrigin(engine, state, personId, tx) {
-  const found = originEntry(engine, state, personId);
+  const found = startingGoodsOf(engine, state, personId);
   if (found === null) return;
   const o = outfitRule(engine);
-  const list = startingItemsOf(engine, found.entry);
-  if (list === null || list.length === 0) return;
-  const plan = outfitPlan(engine, list);
+  const plan = outfitPlan(engine, found.list);
+  const share = claimShare(engine, state, personId, tx);
   const lotPrefix = String(Object(ruleValue(engine.docData, LEDGER, ACCOUNT))[INSTANCE_LOT]);
   const stem = idStem(engine, kindOfEntity(engine, state, personId), personId);
   const refs = { origin: found.origin, holder: personId };
   const give = (/** @type {string} */ resource, /** @type {string | undefined} */ key, /** @type {string} */ item, /** @type {number} */ n, /** @type {Record<string, string>} */ more) => {
     const account = openAccount(engine, state, personId, key === undefined ? { kind: resource } : { kind: resource, key }, String(o.purpose), tx);
-    post(engine, state, { legs: [{ source: o.source, resource, qty: n }, { account, delta: n, lot: genesisLot(engine, state, String(o.costPurpose), item, n) }], reason: String(o.reason), refs: { ...refs, ...more } }, tx);
+    grantFromShare(engine, state, share, { account, resource, qty: n, lot: genesisLot(engine, state, String(o.costPurpose), item, n), source: o.source, reason: String(o.reason), refs: { ...refs, ...more } }, tx);
   };
   /** @type {Map<number, string>} */
   const ids = new Map();

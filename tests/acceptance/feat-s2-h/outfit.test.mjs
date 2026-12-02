@@ -5,6 +5,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import * as S from './support.mjs';
+import { newcomerReserve, reserveLeft } from '../../support/newcomer-reserve.mjs';
 
 after(S.cleanup);
 
@@ -73,8 +74,9 @@ test('2. 起始物：遍历全部来历，逐件建实例、入账、挂身上�
     for (const [res, n] of perRes) {
       // 化身名下该资源的余额合计 = 起始数量（逐件与散货合计）。
       assert.equal(S.sumOf(S.accountsOf(world.state, avatar, res)), n, `${originId}：资源 ${res} 的余额应等于起始数量 ${n}`);
-      // src_genesis 累计 = 起始数量；守恒式成立。
-      assert.equal(S.cumOf(S.totalsOf(world.state, res)[S.GENESIS]), n, `${originId}：资源 ${res} 的 src_genesis 累计应等于 ${n}`);
+      // src_genesis 累计 = 外来者储备（起始物从中划拨，李白 12-01 裁定，msg_a03e2621465d），储备余额 = 全额 − 起始数量；守恒式成立。
+      assert.equal(S.cumOf(S.totalsOf(world.state, res)[S.GENESIS]), newcomerReserve()[res], `${originId}：资源 ${res} 的 src_genesis 累计应等于外来者储备`);
+      assert.equal(reserveLeft(world.state, res), newcomerReserve()[res] - n, `${originId}：资源 ${res} 的储备余额应等于全额减去 ${n}`);
       S.assertConserved(world.state, res);
     }
   }
