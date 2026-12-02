@@ -14,7 +14,7 @@ const FIELD = Object.freeze({ role: 'role', frame: 'frame', basisRule: 'basisRul
 const GAP = Object.freeze({ term: 'contract_terms_unbuilt', gate: 'capped_allocation_unbuilt', liquidation: 'liquidation_curve_unbuilt' });
 
 /** 价格读数（卷六 :1195 Fact{value, role, explain}；known 假时 value 为 null、gaps 列缺口）。 @typedef {Readonly<{known: boolean, value: number | null, role: string, explain: ReadonlyArray<Readonly<{term: string, factor: number}>>, gaps: readonly string[]}>} PriceFact */
-/** 一条路由（用途行、主体、调用方 ctx → 价格读数）。 @typedef {(engine: import('./ledger.mjs').LedgerEngine, state: object, row: Record<string, unknown>, subjectRef: unknown, ctx: Record<string, unknown>) => PriceFact} Route */
+/** 一条路由（用途行、主体、调用方 ctx → 价格读数）。 @typedef {(engine: import('./valuation.mjs').Engine, state: object, row: Record<string, unknown>, subjectRef: unknown, ctx: Record<string, unknown>) => PriceFact} Route */
 
 const isObj = (/** @type {unknown} */ v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 /** @param {string} role @param {readonly string[]} gaps @returns {PriceFact} */
@@ -46,7 +46,7 @@ const ROUTES = Object.freeze({
  * kernelApi priceFor（卷六 :1195）：用途 puseCode 须是 puse 族条目（不给或不是即 E-DIM-REF-MISSING，没有缺省价，:1199）；
  * 用途行 role 须是 prole 族条目且在路由表内、frame、basisRule 须是各自族条目，不合即 E-DIM-REF-MISSING / E-DIM-STRUCT-FIELD。
  * liquidationCurveKey 须为 null 或曲线键，非空即未知（急售折价曲线未建）。纯函数。
- * @param {import('./ledger.mjs').LedgerEngine} engine @param {object} state @param {string} puseCode @param {unknown} subjectRef @param {Record<string, unknown>} [ctx] @returns {PriceFact}
+ * @param {import('./valuation.mjs').Engine} engine @param {object} state @param {string} puseCode @param {unknown} subjectRef @param {Record<string, unknown>} [ctx] @returns {PriceFact}
  */
 export function priceFor(engine, state, puseCode, subjectRef, ctx) {
   const c = ctx === undefined ? {} : ctx;

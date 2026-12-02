@@ -150,7 +150,7 @@ export function startingGoodsOf(engine, state, personId) {
 /**
  * 开局批次的批次属性（卷六 §4.2 规则 5 :421「开局以 src_genesis 入账的批次写入"估值角色的值 × 数量"」）：经 priceFor(outfit.costPurpose, {item, qty: n}) 取整批值，
  * 向下取到价值单位的最小记账单位写 costBasis；估不出即不写 costBasis（成本未知，主会话 Q8 甲：照常入账、不拒选来历，不当作零）。
- * @param {import('./holdings.mjs').SocialEngine} engine @param {object} state @param {string} costPurpose @param {string} item 物品实例或模板 id @param {number} n
+ * @param {import('../economy/valuation.mjs').Engine} engine @param {object} state @param {string} costPurpose @param {string} item 物品实例或模板 id @param {number} n
  * @returns {{attrs: Record<string, number>}}
  */
 export function genesisLot(engine, state, costPurpose, item, n) {
