@@ -133,12 +133,12 @@ test('2. 挂单那一分钟的数量与出价等于规则手算（同一局面�
 
 test('3. 余粮的人自发应单：同地两张单价不同的求购单，卖方先卖每件出价高的；成交守恒、要约 filled；估值从未知涌现为真实成交价、随下一笔成交按量加权变动；买方吃上；存读档复演逐字节一致', async () => {
   const { g, who, root, house, members, b1, b2 } = await scene('npc-trade-fill-');
-  // 化身第 0 日领到随身的粮（开局来源只在第 0 日）；等两张求购单挂在同一处、同户另一人也在那儿时，经真实 transfer 原语把粮送给他（随身、没有落点），他就是卖方。
+  // 化身第 0 日领到随身的粮（开局来源只在第 0 日）；等两张求购单挂在同一处、那儿有一位不饿的外户居民（自己名下没有燕麦）时，经真实 transfer 原语把粮送给他（随身、没有落点），他就是卖方。
   const gift = grant(g, who, OATS, 20);
-  const others = members.filter((x) => x !== b1 && x !== b2);
   const sellerThere = () => {
     const [p1, p2] = [b1, b2].map((b) => openBids(g, b)[0]?.place);
-    return p1 === undefined || p1 !== p2 ? undefined : others.find((x) => placeOf(g.engine, g.state, x) === p1);
+    return p1 === undefined || p1 !== p2 ? undefined : Object.keys(g.state.minds).sort()
+      .find((x) => !members.includes(x) && !dead(g, x) && placeOf(g.engine, g.state, x) === p1 && oatsHunger(g, x) === 0n && held(g, x, OATS) === 0);
   };
   until(g, () => sellerThere() !== undefined, 4 * 1440, 1);
   const seller = sellerThere();
@@ -152,6 +152,7 @@ test('3. 余粮的人自发应单：同地两张单价不同的求购单，卖�
   ok(runTransaction(g.engine, g.state, (tx) => { to = openAccount(g.engine, g.state, seller, { kind: OATS, key: gift.split('/')[3] }, 'purpose_general', tx); }));
   ok(g.submitProposal({ effects: [{ op: 'transfer', from: gift, to, qty: 20 }] }));
   const coins = [held(g, b1, COIN), held(g, b2, COIN)];
+  const sellerCoins = held(g, seller, COIN);
   until(g, () => tradeRecords(g.engine, g.state).length >= 1, 2 * 1440, 1);
   const [first] = tradeRecords(g.engine, g.state);
   // 第一笔：成交那一刻同地还开着的求购单里，卖方挑的是每件出价最高的（平手按序号）。
@@ -178,7 +179,7 @@ test('3. 余粮的人自发应单：同地两张单价不同的求购单，卖�
   // 两腿守恒：钱从买方到卖方，粮从卖方到买方。
   const all = tradeRecords(g.engine, g.state);
   const spent = (b) => all.filter((r) => r.parties[0] === b).reduce((n, r) => n + r.legs[0].qty, 0);
-  assert.equal(held(g, seller, COIN), all.reduce((n, r) => n + r.legs[0].qty, 0));
+  assert.equal(held(g, seller, COIN) - sellerCoins, all.reduce((n, r) => n + r.legs[0].qty, 0), '卖方钱数增量 = 成交总额');
   assert.deepEqual([held(g, b1, COIN), held(g, b2, COIN)], [coins[0] - spent(b1), coins[1] - spent(b2)]);
   assert.ok(held(g, seller, OATS) > 0, '卖方没卖光最后一口');
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
