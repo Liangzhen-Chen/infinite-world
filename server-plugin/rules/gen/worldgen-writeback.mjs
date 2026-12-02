@@ -11,12 +11,13 @@ import { dimOrNull } from '../../kernel/dimensions.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { runOpeningGovern } from '../polity/govern.mjs';
 import { endowOrgs } from '../economy/org-endow.mjs';
+import { openReserves } from './opening-reserve.mjs';
 import { runOpeningCircles } from '../travel/circle.mjs';
 
 /**
  * 本模块读的 engine 字段：路径句柄 P、世界数据副本 docData、烘焙层 bake；开局政体阶段 runOpeningPolity 另要 polity 域的字段（S2-TP1）。
  * @typedef {{P: Readonly<Record<string, Function>>, docData: Parameters<typeof ruleValue>[0], bake: {placeTree: {kind: string, byLevel: readonly string[]}}}} OpeningEngine
- * @typedef {OpeningEngine & import('../polity/govern.mjs').PolityEngine} OpeningStepEngine
+ * @typedef {OpeningEngine & import('../polity/govern.mjs').PolityEngine & import('../economy/unmaterialized-pool.mjs').PoolEngine} OpeningStepEngine
  */
 
 // 规则表代号与键名（卷十 §2.3 :156 rules.gen.*；世界模板参数暂落规则表，卷十封卷后勘误 1126k1）。
@@ -56,7 +57,7 @@ export function runOpening(engine, state, tx) {
 
 /**
  * 开局政体阶段（S2-TP1；卷八:1267 R8-18.9 的 gstage_polity 是独立生成阶段，排在开局人口之后、经济之前）：依次开统治边（卷八 R8-18.9 ③）→
- * 组织开局公库入账（卷六 §4.22 规则 3）→ 开法阵。由 mount.mjs 在开局一步同一笔事务里、runOpening 之后调（主会话 TP 裁定 Q9 甲：仍是第 0 日开局同一笔）。
+ * 组织开局公库入账（卷六 §4.22 规则 3）→ 未物化储备入账（opening-reserve.mjs）→ 开法阵。由 mount.mjs 在开局一步同一笔事务里、runOpening 之后调（主会话 TP 裁定 Q9 甲：仍是第 0 日开局同一笔）。
  * 返回 {unowned, circleGaps}：unowned 是原属站点无主的地点；circleGaps 是有规矩却没写宿主建筑的组织。
  * @param {OpeningStepEngine} engine @param {object} state @param {unknown} tx
  * @returns {{unowned: string[], circleGaps: string[]}}
@@ -64,6 +65,7 @@ export function runOpening(engine, state, tx) {
 export function runOpeningPolity(engine, state, tx) {
   const { unowned } = runOpeningGovern(engine, state, tx);
   endowOrgs(engine, state, tx);
+  openReserves(engine, state, tx);
   const { gaps: circleGaps } = runOpeningCircles(engine, state, tx);
   return { unowned, circleGaps };
 }

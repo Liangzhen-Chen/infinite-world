@@ -36,15 +36,13 @@
     "unitValue": "number",
     "conditionCurve": {"type": "curve", "x": "fraction", "y": "dimensionless"},
     "freshnessCurve": {"type": "curve", "x": "fraction", "y": "dimensionless"},
-    "scarcityCurve": {"type": "curve", "x": "dimensionless", "y": "dimensionless"},
-    "scarcityHorizonDays": {"type": "integer", "unit": "day"},
     "selectorRepresentative": {"type": "string"},
     "unbuilt": {"type": "set", "of": {"type": "string"}}
    },
-   "domain": {"unitValue": [0, null], "conditionCurve": {}, "freshnessCurve": {}, "scarcityCurve": {}, "scarcityHorizonDays": [1, null], "selectorRepresentative": {}, "unbuilt": {}},
-   "volume": "卷三乙 §2.5 :352（rules.valuation 各键）、§4.16 :346、:1693、V-1 :1707、V-3 :1716、V-5 :1718；块 6 第 6-9 张：卷文没给曲线与视野日数，暂定值（出处与标注见 valuation.json 各行 basis，标“暂定·待试玩标定”）；selectorRepresentative 卷文首批值 lowerMedian；缺口 beautyValue（装饰项读者，卷二十三 beauty 未建）登在 unbuilt 行；读者是 kernel/valuation.mjs",
+   "domain": {"unitValue": [0, null], "conditionCurve": {}, "freshnessCurve": {}, "selectorRepresentative": {}, "unbuilt": {}},
+   "volume": "卷三乙 §2.5 :352（rules.valuation 各键）、§4.16 :346、:1693、V-1 :1707、V-3 :1716；块 6 第 6-9 张：卷文没给曲线，暂定值（出处与标注见 valuation.json 各行 basis，标“暂定·待试玩标定”）；selectorRepresentative 卷文首批值 lowerMedian；缺口 beautyValue（装饰项读者，卷二十三 beauty 未建）登在 unbuilt 行；读者是 kernel/valuation.mjs",
    "multiSourceMerge": "own_key_only",
-   "packOverridable": {"unitValue": false, "conditionCurve": false, "freshnessCurve": false, "scarcityCurve": false, "scarcityHorizonDays": false, "selectorRepresentative": false, "unbuilt": false}
+   "packOverridable": {"unitValue": false, "conditionCurve": false, "freshnessCurve": false, "selectorRepresentative": false, "unbuilt": false}
   },
   {
    "code": "crafting",
@@ -154,6 +152,15 @@
      "moneyField": {"type": "string"},
      "coinField": {"type": "string"}
     }},
+    "unmaterialized": {"type": "struct", "required": ["source", "purpose", "reason", "claimReason", "residentLot", "openLot", "claimPrefix"], "fields": {
+     "source": {"type": "ref", "vocab": "src"},
+     "purpose": {"type": "ref", "vocab": "purpose"},
+     "reason": {"type": "ref", "vocab": "verb"},
+     "claimReason": {"type": "ref", "vocab": "verb"},
+     "residentLot": {"type": "string"},
+     "openLot": {"type": "string"},
+     "claimPrefix": {"type": "string"}
+    }},
     "orgEndowment": {"type": "struct", "required": ["source", "reason", "fundsDimension"], "fields": {
      "source": {"type": "ref", "vocab": "src"},
      "reason": {"type": "ref", "vocab": "verb"},
@@ -184,7 +191,7 @@
    },
    "volume": "卷六 §2.5 :224（budget、alert）；生效日窗口 activeFromDay/activeToDay 照李白 11-18 02:20 K3-40（卷六勘误另卡）；primitiveReason（卷九 :629）、endowment（卷四 G-5）、orgEndowment（S2-TP1 组织开局公库，卷六 §4.22 规则 3）、account（卷六 :103–:104）为 S2-L 新键；窗口与通道种类的跨字段校验在 rules/economy/ledger-check.mjs checkLedgerTables",
    "multiSourceMerge": "own_key_only",
-   "packOverridable": {"budget": false, "alert": false, "primitiveReason": false, "terminateReason": false, "endowment": false, "orgEndowment": false, "stockOpening": false, "stockTake": false, "account": false}
+   "packOverridable": {"budget": false, "alert": false, "primitiveReason": false, "terminateReason": false, "endowment": false, "unmaterialized": false, "orgEndowment": false, "stockOpening": false, "stockTake": false, "account": false}
   },
   {
    "code": "terminate",

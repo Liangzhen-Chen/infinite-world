@@ -28,7 +28,7 @@
 - **写审分离（强制）**：每个 diff 都由不同模型族在干净上下文里只读审查，只查红线、假绿、边界、孤岛，不挑风格；**“假涌现 / 写死任何系统的高层行为、配额、流程、价格、事件或结果（写进代码或数据表同罪，如固定工价/利润、稀缺曲线、人格比例）”一票否决，必须阻塞合入；第 1 节的合法客观锚点不算写死**。判“必须改”的，改完再由干净会话复核，且 CI 必须绿；写的人不能自审，主会话亲手写的也一样。
 - **并行**：冲突敏感单文件（`index.mjs`、`registry.mjs`、`mount.mjs`、`world/actions/core.json`、`world/ontology/dimensions/*.json`）一律串行改，其余按李白调度并行（亮圳 11-30 23:52）。
 - **接班只读**：`docs/产品原则.md`、本文件、本地生成的状态快照（`node tools/gen-status-snapshot.mjs`），以及当前切片的 `state.json`；总台邮箱用 `orca orchestration run-use --id <run>` 接管。
-- **现行设计**看 `docs/统一底层设计/`、`docs/世界设计/`；领域与产品裁定看 `docs/审查/现行有效裁定.json`；契约看 `world/ontology/contracts.json`。
+- **唯一现行设计总纲**看 `docs/统一底层设计总纲.md`（世界背景看 `docs/世界设计/`，裁定看 `docs/审查/现行有效裁定.json`，契约看 `world/ontology/contracts.json`）；`docs/统一底层设计/` 已冻结归档，**严禁日常开发与审查 AI 翻阅或引用其中 35 卷作规则依据**（防误读过时写死设定）。
 - `archive/` 是物理隔离的历史仓：严禁生产代码与现行文档引用，严禁往其中写文件。
 
 ## 4. 测试、汇报与唯一审批权

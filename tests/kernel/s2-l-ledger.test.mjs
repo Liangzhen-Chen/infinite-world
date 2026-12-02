@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url';
 import { testTempRoot } from '../accept/temp-root.mjs';
 import { init, saveSlot, loadSlot, replay_apply } from '../../server-plugin/index.mjs';
 import { express } from '../support/express.mjs';
+import { newcomerReserve, reserveLeft } from '../support/newcomer-reserve.mjs';
 import { mountKernel } from '../../server-plugin/rules/load/mount.mjs';
 import { mergeOwners } from '../../server-plugin/rules/load/registry-shards.mjs';
 import { assemblePrimitiveWriters, registerPrimitiveWriter } from '../../server-plugin/rules/load/primitive-writers.mjs';
@@ -106,7 +107,7 @@ function templateWithCoin(raw, coin) {
   return Object.keys(rows).find((k) => typeof rows[k].origin === 'string' && VOCAB.origin.entries[rows[k].origin][ENDOW.coinField] === coin);
 }
 
-test('1 开局入账：选不同来历，化身名下各有一个钱账户，余额 = 出身条目起始钱、钱种 = startingCoin；src_genesis 累计相同；日志有登记事由事件', async () => {
+test('1 开局入账：选不同来历，化身名下各有一个钱账户，余额 = 出身条目起始钱、钱种 = startingCoin；src_genesis 累计 = 外来者储备 + 组织公库；日志有登记事由事件', async () => {
   for (const index of [0, 1, 2]) {
     const g = await init(express.Router(), { saveRoot: testTempRoot(`s2l-endow-${index}-`) });
     const id = spawn(g, index);
@@ -117,15 +118,17 @@ test('1 开局入账：选不同来历，化身名下各有一个钱账户，余
     assert.equal(accts[0].resource, want.coin);
     assert.equal(accts[0].purpose, ENDOW.purpose);
     assert.equal(g.views.balance(accts[0].account), want.n);
-    // S2-TP1（主会话授权）：开局一步另把各组织开局公库经同一来源入账；世界累计 = 化身起始钱 + 各组织该钱种开局公库之和（组织行 orgEndowment.fundsDimension，缺写取表默认）。
+    // S2-TP1（主会话授权）：开局一步另把各组织开局公库经同一来源入账；世界累计 = 外来者储备（化身起始钱从中划拨，李白 12-01 裁定，msg_a03e2621465d）+ 各组织该钱种开局公库之和（组织行 orgEndowment.fundsDimension，缺写取表默认）。
     const fundsDim = LEDGER_RULES.find((r) => r.key === 'orgEndowment').value.fundsDimension;
     const orgDoc = rawWorld().dimensionDocs.find((d) => d.kind === 'org');
     const orgFunds = Object.values(orgDoc.rows).reduce((s, r) => s + ((r[fundsDim] ?? orgDoc.dimensions[fundsDim].default)[want.coin] ?? 0), 0);
-    assert.equal(g.state.ledgerTotals[want.coin][ENDOW.source].cumulative, want.n + orgFunds);
+    assert.equal(g.state.ledgerTotals[want.coin][ENDOW.source].cumulative, newcomerReserve()[want.coin] + orgFunds);
+    assert.equal(reserveLeft(g.state, want.coin), newcomerReserve()[want.coin] - want.n);
     const ev = g.logBook.entries.find((e) => e.verb === ENDOW.reason);
     assert.ok(ev, '缺开局入账事件');
     assert.equal(ev.payload.refs.origin, want.origin);
-    assert.deepEqual(ev.targets, [id]);
+    // 起始钱从 loc_world 的储备划拨，事件如实列出出账与入账双方（李白 12-01 裁定，msg_b13abafc8762）。
+    assert.deepEqual(ev.targets, ['loc_world', id].sort());
     assert.deepEqual(conservationCheck(g.engine, g.state), []);
   }
 });

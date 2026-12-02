@@ -24,7 +24,7 @@ import { registerTerminationCleanup } from '../lifecycle/terminate.mjs';
 // 规则表登记代号（world/rules/registry.json）与 rules.economyLedger 的键。
 export const LEDGER = 'economyLedger';
 const RESOURCES = 'economyResources';
-const RULE = Object.freeze({ account: 'account', budget: 'budget', primitiveReason: 'primitiveReason', terminateReason: 'terminateReason' });
+const RULE = Object.freeze({ unmaterialized: 'unmaterialized', account: 'account', budget: 'budget', primitiveReason: 'primitiveReason', terminateReason: 'terminateReason' });
 // 终止协议规则表（world/rules/tables/terminate.json）里登记未建取值的键（卷二 §2.6；rules.terminate.unbuilt {onTerminate: [...], card}）。
 const TERMINATE = Object.freeze({ table: 'terminate', unbuilt: 'unbuilt' });
 // 词表族（卷六 §2.1–§2.2、§4.22.1）。
@@ -486,6 +486,33 @@ function normalizeLegs(engine, state, legs) {
  * @param {LedgerEngine} engine @param {LedgerState} state @param {{legs: unknown[], reason: string, refs?: Record<string, unknown>}} entry @param {unknown} tx
  */
 export function post(engine, state, entry, tx) {
+  writePost(engine, state, entry, true, tx);
+}
+
+/**
+ * 物化兑现（李白 2026-12-01 裁定，msg_b13abafc8762）：把未物化储备里已经预留的一笔发给新个体。与 post 同一主体、同样核对，只不核转让性：这是兑现份额，不是两个持有人之间的转让。
+ * 只收一种形状，不合即 E-EFF-PARAM：恰两条账户腿（没有来源去处腿），同一资源，一出一入、数量相等，出账腿在 rules.economyLedger.unmaterialized.purpose 分区。
+ * @param {LedgerEngine} engine @param {LedgerState} state @param {{legs: unknown[], reason: string, refs?: Record<string, unknown>}} entry @param {unknown} tx
+ */
+export function postMaterialized(engine, state, entry, tx) {
+  const listed = Object(entry).legs;
+  const legs = (Array.isArray(listed) ? listed : []).map((l) => Object(l));
+  const out = legs.filter((l) => l.delta < 0);
+  const into = legs.filter((l) => l.delta > 0);
+  const { purpose } = Object(ruleValue(engine.docData, LEDGER, RULE.unmaterialized));
+  const shaped = legs.length === 2 && out.length === 1 && into.length === 1 && out[0].delta + into[0].delta === 0;
+  const from = shaped ? parseAccount(engine, out[0].account) : undefined;
+  if (from === undefined || from.purpose !== purpose || parseAccount(engine, into[0].account).resource !== from.resource) {
+    throw new KernelError('E-EFF-PARAM', {}, `postMaterialized: want one leg out of ${String(purpose)} and one equal leg in, same resource, no source or sink`);
+  }
+  writePost(engine, state, entry, false, tx);
+}
+
+/**
+ * post 与 postMaterialized 的共同主体。checkTransfer 为假时不核转让性，只有 postMaterialized 可传假。
+ * @param {LedgerEngine} engine @param {LedgerState} state @param {{legs: unknown[], reason: string, refs?: Record<string, unknown>}} entry @param {boolean} checkTransfer @param {unknown} tx
+ */
+function writePost(engine, state, entry, checkTransfer, tx) {
   const { P } = engine;
   const e = Object(entry);
   if (!Array.isArray(e.legs) || e.legs.length === 0) throw new KernelError('E-EFF-PARAM', {}, 'post: legs must be a non-empty array');
@@ -516,7 +543,7 @@ export function post(engine, state, entry, tx) {
     if (ent[ENTRY.budgetMode] === CAPPED) checkCapped(engine, leg.resource, leg.code, day);
   }
   for (const [resource, t] of byResource) {
-    if (t.holders.size <= 1) continue;
+    if (!checkTransfer || t.holders.size <= 1) continue;
     const row = resourceRow(engine, resource);
     const tr = String(row[ROW.transferable]);
     const rule = Object.hasOwn(BY_TRANSFERABLE, tr) ? BY_TRANSFERABLE[tr] : undefined;
