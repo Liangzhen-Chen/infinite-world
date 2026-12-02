@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { kindOfEntity } from '../../server-plugin/kernel/storage.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
-import { accountsOf, openAccount, isSpendable, postMaterialized } from '../../server-plugin/rules/economy/ledger.mjs';
+import { accountsOf, openAccount, isSpendable, postMaterialized, lotSpot } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { controlledEntities, controlledByPlayer } from '../../server-plugin/rules/social/control.mjs';
 import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
@@ -19,8 +19,8 @@ const clone = (v) => JSON.parse(JSON.stringify(v));
 const RESTRICTED = 'E-LEDGER-TRANSFER-RESTRICTED';
 const NOT_MINE = 'E-ACT-PRECONDITION';
 
-/** 第 0 日选来历建化身，再以同一来历模板建第二个 person（他人）。 */
-function boot(tag) {
+/** 第 0 日选来历建化身，再以同一来历模板建第二个 person（他人）。together 为真时他人建在化身所在的同一格（实物须当面交，ALIVE-1 #84）。 */
+function boot(tag, together = false) {
   const root = testTempRoot(`xfer-guard-${tag}-`);
   ROOTS.push(root);
   const g = bootRaw(() => {}, root);
@@ -28,7 +28,7 @@ function boot(tag) {
   assert.equal(r.ok, true, JSON.stringify(r));
   const [avatar] = controlledEntities(g.engine, g.state);
   const before = new Set(Object.keys(g.state.created));
-  const c = g.submitProposal({ effects: [{ op: 'create', kind: 'person', template: personTemplate(g, avatar), facts: { species: g.state.created[avatar].props.species } }] });
+  const c = g.submitProposal({ effects: [{ op: 'create', kind: 'person', template: personTemplate(g, avatar), facts: { species: g.state.created[avatar].props.species, ...(together ? { pos: dim(g.engine, g.state, 'person', avatar, 'pos').value } : {}) } }] });
   assert.equal(c.ok, true, JSON.stringify(c));
   const other = Object.keys(g.state.created).find((id) => !before.has(id) && kindOfEntity(g.engine, g.state, id) === 'person');
   assert.ok(other, '前提：建出第二个 person');
@@ -121,8 +121,9 @@ test('3 偷转他人私户：另一个 person 名下的可支配账户转给化�
 });
 
 test('4 合法：化身把自己名下（随身）的每一种可支配钱物各转 1 给他人，逐笔通过；两边一减一增、来源去处累计不变、守恒', () => {
-  const { g, avatar, other } = boot('legit');
-  const own = accountsOf(g.engine, g.state, avatar).filter((a) => a.balance > 0 && isSpendable(g.engine, a.purpose));
+  const { g, avatar, other } = boot('legit', true);
+  // 随身 = 批次没有落点（放在落脚处的口粮不算随身，ALIVE-1 #84）。
+  const own = accountsOf(g.engine, g.state, avatar).filter((a) => a.balance > 0 && isSpendable(g.engine, a.purpose) && lotSpot(g.engine, g.state, a.account) === null);
   assert.ok(own.length >= 2, '前提：化身有至少两种钱物');
   const totals = clone(g.state.ledgerTotals);
   for (const a of own) {

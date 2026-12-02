@@ -5,6 +5,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import * as S from './support.mjs';
+import { zeroSpeciesIn } from '../../support/zero-metabolism.mjs';
 import { withIsolatedRepo } from '../../support/isolated-repo.mjs';
 
 after(S.cleanup);
@@ -24,6 +25,7 @@ async function avatarCellId() {
 async function atLatitude(lat, fn) {
   const cell = await avatarCellId();
   return withIsolatedRepo(async (copy) => {
+    await zeroSpeciesIn(copy);
     S.editJson(copy, PLACE, (doc) => {
       assert.ok(doc.rows[cell], `place.json 应有天气单元行 ${cell}`);
       doc.rows[cell].latitudeDeg = lat;

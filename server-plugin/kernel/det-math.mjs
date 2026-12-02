@@ -14,7 +14,7 @@ export class FixedError extends Error {
 }
 
 // 内核定点常数（BASE、SCALE、PERMILLE、BPS）：由加载入口在读到规则表后调一次（与 installScheduler 同法）。
-/** @type {null | {base: bigint, scale: bigint, permille: bigint, bps: bigint, lnWorkExp: number | null, lnInputExp: number | null, lnTerms: number | null, ln2: bigint | null}} */
+/** @type {null | {base: bigint, scale: bigint, permille: bigint, bps: bigint, lnWorkExp: number | null, lnInputExp: number | null, lnTerms: number | null, ln2: bigint | null, scaleText: string | null, scaleText8: string | null}} */
 let installed = null;
 
 /**
@@ -43,8 +43,16 @@ export function installFixedConstants(c) {
     if (!digits) throw new FixedError('E-DIM-STRUCT-FIELD', `rules.kernelConstants.${k} is not a decimal digit string`);
     return BigInt(v);
   };
+  // 标度写成 1 后面若干个 0 时，那串 0（scaledDigits 补位用）；不是这种写法为 null。
+  const base = need('BASE');
+  const zerosOf = (/** @type {bigint} */ v) => {
+    const text = String(v);
+    return base ** BigInt(text.length - 1) === v ? text.slice(1) : null;
+  };
+  const scale = need('SCALE');
   installed = Object.freeze({
-    base: need('BASE'), scale: need('SCALE'), permille: need('PERMILLE'), bps: need('BPS'),
+    scaleText: zerosOf(scale), scaleText8: zerosOf(scale * scale),
+    base, scale, permille: need('PERMILLE'), bps: need('BPS'),
     lnWorkExp: optInt('fixedLnWorkExponent'), lnInputExp: optInt('fixedLnInputExponent'),
     lnTerms: optInt('fixedLnSeriesTerms'), ln2: optDigits('LN2'),
   });
@@ -93,6 +101,12 @@ const isDigit = (ch) => ch >= '0' && ch <= '9';
 /** @param {unknown} x @returns {(string | undefined)[] | null} */
 export function parseDecimalLiteral(x) {
   const s = String(x);
+  if (typeof x === 'number') {
+    // 数的文本必合下面的文法；不带指数的直接按小数点切开，不逐字符看。
+    const dot = s.indexOf(CH.dot);
+    const neg = x < 0;
+    if (dot > 0 && !s.includes(CH.expLower)) return [s, neg ? '-' : '', s.slice(neg ? 1 : 0, dot), s.slice(dot + 1), undefined];
+  }
   let i = 0;
   let sign = '';
   if (s[i] === CH.minus) { sign = '-'; i += 1; }
@@ -128,6 +142,8 @@ export function fixedUnits(x) {
   const scale = fixedScale();
   if (typeof x === 'bigint') return checkedFixed(x * scale);
   if (typeof x === 'number' && !Number.isFinite(x)) throw new FixedError('E-DIM-DOMAIN-RANGE', 'nonfinite');
+  // 安全整数没有小数可截，直接乘标度，与下面按文本折算的结果相同。
+  if (typeof x === 'number' && Number.isSafeInteger(x)) return checkedFixed(BigInt(x) * scale);
   const m = parseDecimalLiteral(x);
   if (!m) throw new FixedError('E-DIM-DOMAIN-RANGE', `not a decimal: ${x}`);
   const [, sign, whole, fraction, exponent] = m;
@@ -138,8 +154,20 @@ export function fixedUnits(x) {
   const intPart = digits.slice(0, point) || '0';
   const frac = digits.slice(point);
   // 小数部分按 SCALE 折算，整除即截断。
-  const v = BigInt(intPart) * scale + (BigInt(frac || '0') * scale) / powBase(frac.length);
+  const v = scaledDigits(intPart, frac, scale);
   return checkedFixed(sign ? -v : v);
+}
+
+/**
+ * 整数位与小数位（十进制字串）→ 标度整数，多出的小数位截断。标度是 BASE 的幂（10 的幂）时，把小数位截齐、补零到标度的位数，接在整数位后一次转成整数，与先乘标度再整除相同；
+ * 全程只有字串与整数，不经浮点。别的标度照式子算。
+ * @param {string} whole @param {string} frac @param {bigint} scale @returns {bigint}
+ */
+function scaledDigits(whole, frac, scale) {
+  const { scaleText, scaleText8 } = fixedConstants();
+  const zeros = scale === fixedScale() ? scaleText : scaleText8;
+  if (zeros === null) return BigInt(whole) * scale + (BigInt(frac || '0') * scale) / powBase(frac.length);
+  return BigInt(whole + (frac.length >= zeros.length ? frac.slice(0, zeros.length) : frac + zeros.slice(frac.length)));
 }
 
 /** @param {bigint} a @param {bigint} b @returns {bigint} */
@@ -228,6 +256,7 @@ export function fixedUnits8(x) {
   const s8 = scale8();
   if (typeof x === 'bigint') return x * s8;
   if (typeof x === 'number' && !Number.isFinite(x)) throw new FixedError('E-DET-DOMAIN', 'nonfinite');
+  if (typeof x === 'number' && Number.isSafeInteger(x)) return BigInt(x) * s8;
   const m = parseDecimalLiteral(x);
   if (!m) throw new FixedError('E-DET-DOMAIN', `not a decimal: ${x}`);
   const [, sign, whole, fraction, exponent] = m;
@@ -237,7 +266,7 @@ export function fixedUnits8(x) {
   if (point > digits.length) { digits = digits + '0'.repeat(point - digits.length); }
   const intPart = digits.slice(0, point) || '0';
   const frac = digits.slice(point);
-  const v = BigInt(intPart) * s8 + (BigInt(frac || '0') * s8) / powBase(frac.length);
+  const v = scaledDigits(intPart, frac, s8);
   return sign ? -v : v;
 }
 

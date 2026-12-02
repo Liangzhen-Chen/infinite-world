@@ -3,12 +3,13 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import * as S from './support.mjs';
-import { loadSlot, replay_apply } from '../../../server-plugin/index.mjs';
+import { freshZeroWorld, zeroLoader } from '../../support/zero-metabolism.mjs';
 
 after(S.cleanup);
 
 test('4. 开局 → 推进到夏至附近 → 存槽 0 → 读档复演：saveDigest 逐字节相同；复演后 now.daylightMinutes、now.loadRatio、now.speedFactor 与复演前相同', async () => {
-  const { world, saveRoot } = await S.freshWorld();
+  const { world, saveRoot } = await freshZeroWorld();
+  const { loadSlot, replay_apply } = await zeroLoader();
   const { avatar } = await S.startIn(world, 0);
   await S.advanceTo(world, S.dayStartOfPhase(S.SOLSTICE_PHASE.summer, world.state.clock.minute));
   const before = S.readNow(world, avatar);

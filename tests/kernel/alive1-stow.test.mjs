@@ -1,5 +1,5 @@
 // ALIVE-1 PR-B0：通用住处存放（落点 spot、原语 stow、动作 act_stow_put / act_stow_pick、化身落脚处住处边）。真实引擎、真实菜单与 g.act，不 mock；数据夹具用 bootRaw 在内存副本里改，仓库文件不动。
-// 期望值按规则手算，不抄引擎输出：物品质量取物品行（锅 1.5 kg、陶罐 0.6 kg、干粮 0.2 kg）；开局随身 4.725 kg、承载能力 22.7472 kg（alive1-take 第 8 条手算）；
+// 期望值按规则手算，不抄引擎输出：物品质量取物品行（锅 1.5 kg、陶罐 0.6 kg、干粮 0.2 kg）；开局随身 4.725 kg、承载能力 22.7483 kg（alive1-take 第 8 条手算）；
 // 速度系数 = 1 − (比值 − 0.5) ÷ 0.5 × 0.3（比值 > 0.5；alive1-take 第 8 条；比值与曲线插值都按四位定点截断，步速按同样取整手算、全等比较，见 slowSpeed）；一件水 0.25 kg，锅装 12 件、陶罐各 6 件；成本拆分按末份取差：⌊成本 × 拆出 ÷ 总量⌋。
 // 化身起始：落脚处是第一个被接受的落脚处（hk_lodges 住处边的标的），随身 1 锅 2 罐（逐件物、hk_carrying 边）、衣服（hk_wearing）、拐杖、干粮 3、铜钱 15。
 import test, { after } from 'node:test';
@@ -25,6 +25,7 @@ after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });
 const POT = 'res_cooking_pot';
 const JAR = 'res_clay_pot';
 const RATION = 'res_ration';
+const OATS = 'res_oats';
 const WATER = 'res_water';
 const BULK_STOCK = 'res_mat_water'; // 存量资源（立方米）：只指向材料，没有物品字段
 const LODGE_KIND = 'hk_lodges';
@@ -60,6 +61,13 @@ function stow(g, who, dir, resource, qty = 1, nth = 0) {
   if (idx === undefined) return { ok: false, code: 'NO-CANDIDATE' };
   return g.act({ act: `act_stow_${dir}`, slots: { goods: idx }, numbers: { qty } });
 }
+/** 除开局放在住处的那一批燕麦外，逐个账户都没有落点；燕麦恰一批，落在住处（ALIVE-1，李白 12-01 批甲4、甲5）。 */
+function onlyOatsPlaced(g, who, lodge) {
+  const oats = accts(g, who, OATS);
+  assert.equal(oats.length, 1);
+  assert.equal(zoneAt(g.engine, g.state, lotSpot(g.engine, g.state, oats[0].account)), lodge);
+  for (const a of accountsOf(g.engine, g.state, who)) if (a.account !== oats[0].account) assert.equal(lotSpot(g.engine, g.state, a.account), null);
+}
 /** 直接提案（造非法或同提案多效果用）。 */
 const stowFx = (who, account, qty, direction) => ({ op: 'stow', actor: who, account, qty, direction });
 const acctOf = (g, who, resource, nth = 0) => accts(g, who, resource)[nth].account;
@@ -90,18 +98,18 @@ test('1. 化身选落脚处即得一条 hk_lodges 住处边：恰一条、标的
   assert.equal(edges[0].subject, lodge);
   assert.equal(Object.hasOwn(edges[0].terms, 'rate'), false);
   assert.equal(zoneOfWho(g, who), lodge, '前提：化身落在所选落脚处这一栋里');
-  for (const a of accountsOf(g.engine, g.state, who)) assert.equal(lotSpot(g.engine, g.state, a.account), null);
+  onlyOatsPlaced(g, who, lodge);
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
 });
 
 test('2. 放下锅与陶罐：随身重量恰降它们的质量（1.5、1.2 kg），重物压慢的步速恢复，拿起后重量与步速都回到原值；每次 1 分钟；逐件物 hk_carrying 放下即关、拿起即重开；账本守恒；落点是化身当时那一格', async () => {
-  const { g, who } = await boot('stow-load-');
+  const { g, who, lodge } = await boot('stow-load-');
   assert.equal(carriedKg(g, who), 4.725, '前提：开局 4.725 kg（alive1-take 第 8 条）');
-  // 造一个被压慢的前提：真实 post 再入账 40 份干粮（0.2 kg 每份 = 8 kg），随身 4.725 + 8 = 12.725 kg，比值 12.725 ÷ 22.7472 = 0.5594 > 0.5。
+  // 造一个被压慢的前提：真实 post 再入账 40 份干粮（0.2 kg 每份 = 8 kg），随身 4.725 + 8 = 12.725 kg，比值 12.725 ÷ 22.7483 = 0.5594 > 0.5。
   const ration = acctOf(g, who, RATION);
   assert.equal(runTransaction(g.engine, g.state, (tx) => post(g.engine, g.state, { legs: [{ source: 'src_genesis', resource: RATION, qty: 40 }, { account: ration, delta: 40 }], reason: 'verb_grant' }, tx)).ok, true);
   assert.ok(near(carriedKg(g, who), 12.725));
-  assert.equal(speedOf(g, who), slowSpeed(12.725, 22.7472), '压慢的步速');
+  assert.equal(speedOf(g, who), slowSpeed(12.725, 22.7483), '压慢的步速');
   const pot = acctOf(g, who, POT);
   const potId = pot.split('/').pop().replace('lot_i_', '');
   const pos = posOf(g, who);
@@ -115,18 +123,18 @@ test('2. 放下锅与陶罐：随身重量恰降它们的质量（1.5、1.2 kg�
   assert.equal(holdersOf(g.engine, g.state, potId, CARRY).length, 0, '放下即关 hk_carrying');
   for (const nth of [0, 1]) { t = clockMinute(g.engine, g.state); r = stow(g, who, 'put', JAR); assert.equal(r.ok, true, JSON.stringify(r)); assert.equal(clockMinute(g.engine, g.state) - t, 1); }
   assert.ok(near(carriedKg(g, who), 12.725 - 2.7), '锅、两罐共 2.7 kg');
-  assert.equal(speedOf(g, who), 82.02, '10.025 ÷ 22.7472 = 0.4407 < 0.5，系数 1：步速恢复');
+  assert.equal(speedOf(g, who), 82.02, '10.025 ÷ 22.7483 = 0.4407 < 0.5，系数 1：步速恢复');
   assert.equal(holdingsOf(g.engine, g.state, who, CARRY).length, 0);
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
   // 拿起：重量、步速、边都回来。
   for (const res of [POT, JAR, JAR]) { t = clockMinute(g.engine, g.state); r = stow(g, who, 'pick', res); assert.equal(r.ok, true, JSON.stringify(r)); assert.equal(r.advancedMinutes, 1); assert.equal(clockMinute(g.engine, g.state) - t, 1); }
   assert.ok(near(carriedKg(g, who), 12.725));
-  // 承载能力随时间有极小变化（22.7472 → 22.7483，与存放无关），所以按此刻的承载能力重算系数，不拿旧值比。
+  // 开局已成年，承载能力不再随时间变（22.7483），仍按此刻的承载能力重算系数。
   const capNow = loadOf(g.engine, g.state, who).loadCapacityKg.value;
   assert.equal(speedOf(g, who), slowSpeed(12.725, capNow), '拿起后又被压慢');
   assert.equal(holdersOf(g.engine, g.state, potId, CARRY).length, 1);
   assert.equal(holdingsOf(g.engine, g.state, who, CARRY).length, 3);
-  for (const a of accountsOf(g.engine, g.state, who)) assert.equal(lotSpot(g.engine, g.state, a.account), null);
+  onlyOatsPlaced(g, who, lodge);
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
 });
 
@@ -528,22 +536,27 @@ test('10. 菜单：放下列随身实物、拿起列放着的东西（放在哪�
   grant(g, who, BULK_STOCK, 1);
   assert.equal(sumOf(g, who, BULK_STOCK), 1, '前提：名下有一个余额为正的非实物账户');
   const m0 = g.menu(who);
-  assert.equal(m0.affordances.some((a) => a.act === 'act_stow_pick'), false, '没有放着的东西，拿起不出现');
+  assert.deepEqual([...m0.affordances.find((a) => a.act === 'act_stow_pick').slots.goods], [OATS], '开局放着的只有住处那批燕麦');
   const put0 = m0.affordances.find((a) => a.act === 'act_stow_put');
   const resources = new Set(Object.keys(Object(Object(Object(g.engine.vocab).families).resource).entries));
   // 开局账户按账户串序：拐杖、陶罐、陶罐、衣服、铜钱、锅、干粮。
   assert.deepEqual([...put0.slots.goods], ['res_ash_walking_stick', JAR, JAR, 'res_clothes', 'res_coin_civic', POT, RATION]);
   for (const c of put0.slots.goods) assert.ok(resources.has(c));
   assert.equal(put0.numbers.qty.min, 1);
+  // 把燕麦全拿起来：没有放着的东西，拿起不出现；再全放回去。
+  const oats = sumOf(g, who, OATS);
+  assert.equal(stow(g, who, 'pick', OATS, oats).ok, true);
+  assert.equal(g.menu(who).affordances.some((a) => a.act === 'act_stow_pick'), false, '没有放着的东西，拿起不出现');
+  assert.equal(stow(g, who, 'put', OATS, oats).ok, true);
   assert.equal(stow(g, who, 'put', POT).ok, true);
   const m1 = g.menu(who);
   assert.equal(JSON.stringify(m1).includes('lot_'), false, '线上没有批次键');
   assert.equal(JSON.stringify(m1).includes(`${who}/`), false, '线上没有账户串');
-  assert.deepEqual([...m1.affordances.find((a) => a.act === 'act_stow_pick').slots.goods], [POT]);
+  assert.deepEqual([...m1.affordances.find((a) => a.act === 'act_stow_pick').slots.goods], [POT, OATS]);
   assert.equal(m1.affordances.find((a) => a.act === 'act_stow_put').slots.goods.includes(POT), false);
   // 离开住处，拿起仍然列出（不按位置筛），点了由写者拒。
   move(g, who, 'bld_well_bs');
-  assert.deepEqual([...g.menu(who).affordances.find((a) => a.act === 'act_stow_pick').slots.goods], [POT]);
+  assert.deepEqual([...g.menu(who).affordances.find((a) => a.act === 'act_stow_pick').slots.goods], [POT, OATS]);
   refused(stow(g, who, 'pick', POT), 'E-ACT-PRECONDITION');
   // 候选下标越界：被拒（E-ACT-SLOT）。
   refused(g.act({ act: 'act_stow_pick', slots: { goods: 5 }, numbers: { qty: 1 } }), 'E-ACT-SLOT');

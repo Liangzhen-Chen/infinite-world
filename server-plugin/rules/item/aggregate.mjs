@@ -5,7 +5,7 @@
 import { KernelError } from '../../kernel/errors.mjs';
 import { T } from '../../kernel/handles.mjs';
 import { dimOrNull } from '../../kernel/dimensions.mjs';
-import { fixedUnits, fixedMultiply, fixedAdd, fixedToNumber } from '../../kernel/det-math.mjs';
+import { fixedUnits, fixedMultiply, fixedAdd, fixedDivide, fixedToNumber } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { tableOf } from '../body/body-plan.mjs';
 
@@ -19,6 +19,9 @@ const ROW = Object.freeze({ dimension: 'dimension', mode: 'mode', groups: 'group
 // 卷二 §1.2 表头 required 策略的三种写法（always、never、byClass:<组件类>）与行字段 classes。
 const REQUIRED = Object.freeze({ always: 'always', never: 'never', byClass: 'byClass:' });
 const CLASSES = 'classes';
+// 卷二 §1.2、§1.12 表头的派生字段与单位字段；_units.json 换算表（engine.docData.unitsDoc.conversions）的字段。
+const HEAD = Object.freeze({ derived: 'derived', unit: 'unit' });
+const CONV = Object.freeze({ list: 'conversions', from: 'from', to: 'to', divideBy: 'divideBy' });
 const UNKNOWN_READ = 'E-DIM-UNKNOWN-READ';
 // 固相量要读当时物态（卷三乙 T-14、§4.11），物态读入口未建；口径行带 solidOnly 的维度拒收并写明等哪张卡。
 const UNBUILT = Object.freeze({ solidOnly: '物态读入口卡（卷三乙 §4.11 T-14 当时物态）', mode: '读该口径的那张卡（卷三乙 :630–:672 聚合口径表）' });
@@ -41,18 +44,41 @@ function headerAny(engine, kind, dimension) {
 /**
  * 一维的三态读数（卷二 §1.6；M-1 ①②③ 同口径）：读到非 null 即已知；读不到时按表头 required 判——always 或 byClass 命中实体的组件类即未知，never 或 byClass 不命中即不适用；
  * 读到 null（可空维度显式为空）即不适用。required 写法不在三种之内即 E-DIM-STRUCT-FIELD（不放行）。
+ * 派生维度（表头 derived 为同表单个维度键，如卷三乙 :634 hydration = moisture）不手填：判为适用时由源维度按 _units.json conversions 折单位读出
+ * （卷二 §1.12 单维派生；单位相同不折，查不到换算或源维度不是已知数值即未知）；S2-HH1 营养读法要读它，扩在公共部件本身。
  * @param {Engine} engine @param {object} state @param {string} kind @param {string} id @param {string} dimension @returns {ReadState}
  */
 export function readApplicable(engine, state, kind, id, dimension) {
   const fact = dimOrNull(engine, state, kind, id, dimension);
   if (fact !== null) return fact.value === null ? { state: 'na' } : { state: 'known', value: fact.value };
-  const req = headerAny(engine, kind, dimension).required;
-  if (req === REQUIRED.always) return { state: 'unknown' };
-  if (req === REQUIRED.never || req === undefined) return { state: 'na' };
-  if (typeof req === 'string' && req.startsWith(REQUIRED.byClass)) {
-    return classesOf(engine, state, kind, id).includes(req.slice(REQUIRED.byClass.length)) ? { state: 'unknown' } : { state: 'na' };
-  }
-  throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${kind}.${dimension}: required ${JSON.stringify(req)} is not always, never or byClass:<class>`);
+  const head = headerAny(engine, kind, dimension);
+  const req = head.required;
+  /** @type {ReadState} */
+  let missing;
+  if (req === REQUIRED.always) missing = { state: 'unknown' };
+  else if (req === REQUIRED.never || req === undefined) missing = { state: 'na' };
+  else if (typeof req === 'string' && req.startsWith(REQUIRED.byClass)) {
+    missing = classesOf(engine, state, kind, id).includes(req.slice(REQUIRED.byClass.length)) ? { state: 'unknown' } : { state: 'na' };
+  } else throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${kind}.${dimension}: required ${JSON.stringify(req)} is not always, never or byClass:<class>`);
+  return missing.state === 'na' ? missing : derivedRead(engine, state, kind, id, head) ?? missing;
+}
+
+/**
+ * 单维派生读数（卷二 §1.12）：表头 derived 为同表一个维度键时读该维，单位不同按 _units.json conversions 的 divideBy 折；推不出即 null（调用方按未知）。
+ * @param {Engine} engine @param {object} state @param {string} kind @param {string} id @param {Record<string, unknown>} head @returns {ReadState | null}
+ */
+function derivedRead(engine, state, kind, id, head) {
+  const src = head[HEAD.derived];
+  const dims = tableOf(engine, kind).dimensions;
+  if (typeof src !== 'string' || !isObj(dims) || !Object.hasOwn(Object(dims), src)) return null;
+  const r = readApplicable(engine, state, kind, id, src);
+  if (r.state !== 'known' || typeof r.value !== 'number') return null;
+  const [from, to] = [headerAny(engine, kind, src)[HEAD.unit], head[HEAD.unit]];
+  if (from === to) return r;
+  const list = Object(Object(Object(engine).docData).unitsDoc)[CONV.list];
+  const conv = (Array.isArray(list) ? list : []).find((c) => Object(c)[CONV.from] === from && Object(c)[CONV.to] === to);
+  if (conv === undefined) return null;
+  return { state: 'known', value: fixedToNumber(fixedDivide(fixedUnits(r.value), fixedUnits(Number(Object(conv)[CONV.divideBy])))) };
 }
 
 /** 实体的组件类（行字段 classes，偏离行优先；读不到即空）。 @param {Engine} engine @param {object} state @param {string} kind @param {string} id @returns {unknown[]} */

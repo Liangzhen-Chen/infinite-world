@@ -15,10 +15,10 @@ const shiftedHalf = (o) => {
 };
 
 test('3. 差异机制：副本里本单元的相位偏移改成相差 1/2，同一时刻的季节与真仓库不同；真仓库的数据不改', async () => {
-  const real = await S.startAt(0);
+  const real = await S.startAtZero(0);
   const cell = S.cellOfIn(S.PLACE_ROWS, real.lodge);
   const realSpec = S.specOf(S.PLACE_ROWS, cell);
-  const fx = S.copyFixture();
+  const fx = await S.zeroFixture();
   S.editJson(fx, S.PLACE_PATH, (doc) => { doc.rows[cell].phaseOffset = shiftedHalf(realSpec.phaseOffset); });
   const copy = await S.bootFixture(fx);
   const copied = await S.chooseOn(copy.world, copy.saveRoot, 0);

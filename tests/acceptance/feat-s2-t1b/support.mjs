@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { express } from '../../support/express.mjs';
 import { copyRepo } from '../../support/wire-host.mjs';
+import { freshZeroWorld, zeroFixture, zeroLoader } from '../../support/zero-metabolism.mjs';
 import { init } from '../../../server-plugin/index.mjs';
 import { testTempRoot, removeTempRoot, writeUnderTempRoot } from '../../accept/temp-root.mjs';
 
@@ -120,6 +121,12 @@ export async function freshWorld() {
   const saveRoot = newRoot('s2t1b-save-');
   const world = await init(express.Router(), { saveRoot });
   return { world, saveRoot };
+}
+// 零代谢副本（修改轮二：长推进题前提，见 tests/support/zero-metabolism.mjs）。
+export { zeroFixture, zeroLoader };
+export async function startAtZero(lodgeIndex = 0) {
+  const { world, saveRoot } = await freshZeroWorld();
+  return chooseOn(world, saveRoot, lodgeIndex);
 }
 export function copyFixture() {
   const c = copyRepo();

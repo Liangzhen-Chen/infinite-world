@@ -17,6 +17,7 @@ import { zoneAt } from '../../server-plugin/rules/place/zone.mjs';
 import { express } from '../support/express.mjs';
 import { bootRaw, tableOfKind } from '../support/raw-boot.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
+import { newcomerReserve, reserveLeft, homeKitReserve } from '../support/newcomer-reserve.mjs';
 
 const ROOTS = [];
 const root = (tag) => { const r = testTempRoot(tag); ROOTS.push(r); return r; };
@@ -208,13 +209,14 @@ test('7. 没实现的存量种类：条目 taker 空或没有物态，拒绝 E-A
   }
 });
 
-test('8. moveSpeedOf 手算：空载 82.02 m/min（负重比 0.2077 < 0.5，系数 1）；回程多带 11 kg 时比值 (4.725+11)÷22.7472=0.6913，系数 = 1 − (0.6913−0.5)÷0.5×0.3 = 0.8852，速度 72.61；负重压到 2 倍以上走不动（0）；读不到即未知', async () => {
+test('8. moveSpeedOf 手算：空载 82.02 m/min（负重比 0.2077 < 0.5，系数 1）；回程多带 11 kg 时比值 (4.725+11)÷22.7483=0.6913，系数 = 1 − (0.6913−0.5)÷0.5×0.3 = 0.8852，速度 72.61；负重压到 2 倍以上走不动（0）；读不到即未知', async () => {
   const { g, who } = await boot('take-speed-');
   const load = loadOf(g.engine, g.state, who);
   assert.equal(load.carriedKg.value, 4.725, '衣 + 锅 1.5 + 陶罐 0.6 × 2 + 手杖与口粮的质量');
-  assert.equal(load.loadCapacityKg.value, 22.7472);
+  // 手算（每步截到第四位）：开局已成年（D8 开局年龄进一），成长系数 1，体重 71.437；承载曲线 (70, 25)→(500, 95) 得 25 + 1.437 × 70 ÷ 430 = 25.2339；力量 9.0158 折 0.9015；乘积 22.7483。
+  assert.equal(load.loadCapacityKg.value, 22.7483);
   assert.equal(moveSpeedOf(g.engine, g.state, who, 'gait_walk').value, 82.02);
-  const ratio = (4.725 + 11) / 22.7472;
+  const ratio = (4.725 + 11) / 22.7483;
   const want = 82.02 * (1 - ((ratio - 0.5) / 0.5) * 0.3);
   const loaded = moveSpeedOf(g.engine, g.state, who, 'gait_walk', { extraKg: 11 });
   assert.ok(Math.abs(loaded.value - want) < 0.01, `${loaded.value} vs ${want}`);
@@ -236,7 +238,7 @@ test('9. localTrip：同一聚落内往返 = ⌈2 d ÷ 82.02⌉（手算）；�
   assert.throws(() => localTrip(g.engine, g.state, { subject: who, place: 'bld_well_bs', returnExtraKg: 100 }), { code: 'E-ACT-PRECONDITION' }, '回程 100 kg 走不动');
 });
 
-test('10. 化身器具走通用起始物流程：1 锅 + 2 陶罐记在化身名下（实例批次各 1 件），不按出身分；起始物账目守恒（src_genesis 累计 = 出身清单 + 器具）', async () => {
+test('10. 化身器具走通用起始物流程：1 锅 + 2 陶罐记在化身名下（实例批次各 1 件），不按出身分；起始物账目守恒（src_genesis 累计 = 外来者储备 + 住处器具储备）', async () => {
   const g0 = await init(express.Router(), { saveRoot: root('take-kit0-') });
   const n = g0.menu(null).affordances[0].slots.origin.length;
   for (const originIdx of [0, 1, Math.floor(n / 2), n - 1]) {
@@ -245,8 +247,14 @@ test('10. 化身器具走通用起始物流程：1 锅 + 2 陶罐记在化身名
     assert.equal(held.filter((a) => a.resource === 'res_cooking_pot').reduce((s, a) => s + a.balance, 0), 1, `origin ${originIdx}`);
     assert.equal(held.filter((a) => a.resource === 'res_clay_pot').reduce((s, a) => s + a.balance, 0), 2);
     assert.deepEqual(conservationCheck(g.engine, g.state), []);
-    assert.equal(g.state.ledgerTotals.res_cooking_pot.src_genesis.cumulative, 1);
-    assert.equal(g.state.ledgerTotals.res_clay_pot.src_genesis.cumulative, 2);
+    // 开局来源只在第 0 日存未物化储备（李白 12-01 裁定 msg_a03e2621465d；12-02 批甲）：累计 = 外来者储备（化身那份从中划拨）+ 全部住处器具储备（住处份数 × 每份件数，从人物表与 starter_kit 推）。
+    const R = newcomerReserve();
+    const home = homeKitReserve();
+    assert.ok(home.res_cooking_pot > 0 && home.res_clay_pot > 0);
+    assert.equal(g.state.ledgerTotals.res_cooking_pot.src_genesis.cumulative, R.res_cooking_pot + home.res_cooking_pot);
+    assert.equal(g.state.ledgerTotals.res_clay_pot.src_genesis.cumulative, R.res_clay_pot + home.res_clay_pot);
+    assert.equal(reserveLeft(g.state, 'res_cooking_pot'), R.res_cooking_pot - 1);
+    assert.equal(reserveLeft(g.state, 'res_clay_pot'), R.res_clay_pot - 2);
   }
 });
 
@@ -256,8 +264,8 @@ test('11. 回程带水重：副本里把速度曲线改陡（负重比 0.25 到 
   const pos = dim(g.engine, g.state, 'person', who, 'pos').value;
   const cells = g.engine.bake.footprints.cellsOf('bld_well_bs');
   const d = Math.min(...cells.map((c) => Math.hypot(c.x - pos.x, c.y - pos.y)));
-  // 去程比值 4.725 ÷ 22.7472 = 0.2077 < 0.25，系数 1；回程 (4.725 + 24 × 0.25) ÷ 22.7472 = 0.4715，系数 = 1 − (0.4715 − 0.25) ÷ 0.25 × 0.5 = 0.557。
-  const back = 82.02 * (1 - ((10.725 / 22.7472 - 0.25) / 0.25) * 0.5);
+  // 去程比值 4.725 ÷ 22.7483 = 0.2077 < 0.25，系数 1；回程 (4.725 + 24 × 0.25) ÷ 22.7483 = 0.4715，系数 = 1 − (0.4715 − 0.25) ÷ 0.25 × 0.5 = 0.557。
+  const back = 82.02 * (1 - ((10.725 / 22.7483 - 0.25) / 0.25) * 0.5);
   const t = d / 82.02 + d / back;
   assert.ok(Math.abs(t - Math.round(t)) > 1e-3, '手算值离整数太近，换个前提');
   assert.ok(Math.ceil(t) > Math.ceil((2 * d) / 82.02), '前提：回程变慢使整分钟数比同速多');
@@ -271,7 +279,10 @@ test('12. 转走的容器不再盛水：经 transfer 原语把锅、罐的实例
   const JAR = 'res_clay_pot';
   for (const { gone, want } of [{ gone: [POT], want: 12 }, { gone: [JAR], want: 18 }, { gone: [POT, JAR], want: 6 }, { gone: [POT, JAR, JAR], want: 0 }]) {
     const { g, who } = await boot(`take-moved-${gone.length}-${want}-`);
-    const other = [...g.engine.registry.idIndex].find(([id, k]) => k === 'person' && id !== who)[0];
+    // 移交实物要同处（ALIVE-1，李白 12-01 批乙6）：挑一个已落地的真实居民，用正式 move 走到化身这里。
+    const other = [...g.engine.registry.idIndex].find(([id, k]) => k === 'person' && id !== who && g.state.created[id]?.props?.pos !== undefined)[0];
+    const joined = g.submitProposal({ effects: [{ op: 'move', subject: other, to: g.menu(null).here.place }] });
+    assert.equal(joined.ok, true, JSON.stringify(joined));
     for (const res of gone) {
       const from = accountsOf(g.engine, g.state, who).find((a) => a.resource === res && a.balance === 1);
       let to = '';

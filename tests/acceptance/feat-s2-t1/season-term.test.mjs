@@ -11,7 +11,7 @@ async function startWithCell() {
   const probe = await S.freshWorld();
   const idx = S.lodgeIndexWithCell(S.lodgeOffer(probe.world));
   assert.ok(idx >= 0, '前提：落脚处候选中应有挂 comp_weather_cell 的建筑（单元有季节方案）');
-  return S.startAt(idx);
+  return S.startAtZero(idx);
 }
 
 test('4a. 季节随相位走过四季行：每季中点分钟的 now.season 即该相位所在的 season 词表行（北半球）', async () => {
@@ -34,7 +34,7 @@ test('4a. 季节随相位走过四季行：每季中点分钟的 now.season 即�
 });
 
 test('4b. 节气随相位按词表顺序变：一年内 24 个节气中点逐个读，now.solarTerm 即该相位所在的 solar_term 行，相邻读数按表序前进', async () => {
-  const { world, avatar } = await S.startAt(0);
+  const { world, avatar } = await S.startAtZero(0);
   const rows = S.solarTermRows();
   assert.equal(rows.length, 24, 'solar_term 族应为 24 行（Q3 甲）');
   const clock0 = world.state.clock.minute;

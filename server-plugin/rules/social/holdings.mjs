@@ -1,23 +1,37 @@
 // 持有写者（卷十八 §4.1 持有种类表与两条转移协议、R18-1.1–1.5、1.10、1.11；卷二 :550 写者、:721 holdings.*.*；S2-H 草案 §3）。
 // 边存 holdings.<持有者>（struct:holderHoldings：边 id → struct:holding），边 id = rules.social.edgePrefix + holdingCounters.edgeNext；
-// 按标的、按种类、按边 id 的反查是 stateMemo 派生索引（不进 saveDigest，随 holdings 写入失效、可从空重建）；本文件写边时就地增删受影响条目并续存（FIX-0C），别处写 holdings 或撤回即整表重建。状态只经 readPath / writePath / matchPaths 加 P 句柄读写。
+// 按标的、按种类、按边 id 的反查是 stateIndex 派生索引（不进 saveDigest，可从空重建）：写过或撤回过哪个持有者，下次取用时就按状态只改他那几条。状态只经 readPath / writePath / matchPaths 加 P 句柄读写。
 // 一切按种类行字段与 rules.social 数据判：不认任何种类、物品或组件类代号；处置按行上「协议甲」三格的取值查表分派（BY_DISPOSITION）。
 // 本卡未建的能力（同意、关系、存续条件、准入、候补顺序等）走未建数据门 E-ACT-WRITER-NOT-READY，写明等哪张卡。换持有实现只改 rules/social/*。
 import { KernelError } from '../../kernel/errors.mjs';
 import { GRAMMAR_TOKENS } from '../../kernel/handles.mjs';
 import { readPath, writePath, matchPaths, kindOfEntity } from '../../kernel/storage.mjs';
 import { txEmit } from '../../kernel/transaction.mjs';
-import { stateMemo } from '../../kernel/memo.mjs';
+import { stateIndex } from '../../kernel/memo.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { clone } from '../../kernel/bytes.mjs';
 import { dim } from '../../kernel/dimensions.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
-import { registerTerminationCleanup } from '../lifecycle/terminate.mjs';
+import { registerTerminationCleanup, destroyEntity } from '../lifecycle/terminate.mjs';
+import { successionOrderOf } from './succession.mjs';
 
 // 规则表登记代号与键（world/rules/registry.json social）。
 export const SOCIAL = 'social';
-export const RULE = Object.freeze({ endKinds: 'endKinds', edgePrefix: 'edgePrefix', events: 'events', primitiveOps: 'primitiveOps' });
+export const RULE = Object.freeze({ endKinds: 'endKinds', edgePrefix: 'edgePrefix', events: 'events', primitiveOps: 'primitiveOps', successionRows: 'successionRows' });
+// rules.social.successionRows 每行的字段：候补集取同一标的上哪种边的持有者（卷十八 R18-2.8 最小版，S2-N1 Q9 甲）。
+const SUCC = Object.freeze({ candidateKind: 'candidateKind', onEmpty: 'onEmpty' });
+// 候补为空时的处置（successionRows 行 onEmpty 的取值 → 函数；按值查表，表外即 E-DIM-STRUCT-FIELD，代码不按种类分支）：
+// close 只关该边（R18-1.8 尾句）；terminateSubject 关边后经 destroy 原语终止标的（卷十八 R18-2.8 :711『无合格成员则家户终止（清算式）』，
+// 终止按标的所属类别行 termination 与各域终止清理走，组织经卷八 :503 dissolveOrg；ALIVE-1B，主会话13 11-29 定甲）。
+/** @type {Record<string, (engine: SocialEngine, state: SocialState, edge: Edge, tx: unknown) => void>} */
+const BY_EMPTY = {
+  close: (engine, state, edge, tx) => { closeHolding(engine, state, edge.id, tx); },
+  terminateSubject: (engine, state, edge, tx) => {
+    closeHolding(engine, state, edge.id, tx);
+    destroyEntity(state, edge.subject, tx);
+  },
+};
 // 持有种类所在词表族（卷十八 §2.6）。
 export const KIND_FAMILY = 'holding_kind';
 // 种类行里本写者读的字段（卷十八 §2.6、§4.1.1）；holding-check.mjs 据此核 E-HK-ROW-FIELDS。
@@ -43,12 +57,12 @@ const UNBUILT = Object.freeze({
   admission: '准入入口卡（卷十八 R18-1.13 admission）',
   endKind: '端类型所指实体表的建表卡（rules.social.endKinds 未映射该端类型）',
   triple: '三元定位卡（uniqueTriple 为真的种类才许按三元关边，卷十八 R18-1.13 ②）',
+  succeed: '卷十八候补顺序卡（该种类没有 rules.social.successionRows 行，或 succeedBy 来源没有登记顺序提供入口，R18-1.8）',
 });
 // 协议甲处置「不动」（卷十八 R18-1.2：持有者终止时不得取它，holding-check.mjs 核）。
 export const STAY = 'ho_stay';
 // 协议甲处置格里本卡未建的取值（S2-H 主会话 Q9 甲：走到才拒）。
 const UNBUILT_DISPOSITION = Object.freeze({
-  ho_succeed: '卷十八候补顺序卡（succeedBy 顺序提供入口，R18-1.8）',
   ho_vacate: '卷八职位卡（空出职位）',
   ho_revert: '卷十八授予者卡（回到授予者，R18-1.2）',
   ho_retain_disputed: '卷八b 实控与主张卡（保留实控并立主张）',
@@ -80,12 +94,7 @@ export function kindRow(engine, kind) {
   return Object(entries[kind]);
 }
 
-/** 顶层键 holdings 的名字（取自路径句柄，不写字面）。 @param {SocialEngine} engine @returns {string} */
-const topKey = (engine) => engine.P.holdings(GRAMMAR_TOKENS.wildcard).segs[0];
-
-// 索引的缓存键与依赖（edgeIndex 与 patchIndex 共用）。
-const INDEX_KEY = Object.freeze(['rules/social/holdings.mjs#edgeIndex']);
-const indexInputs = (/** @type {SocialEngine} */ engine) => [[topKey(engine)]];
+const EDGE_INDEX = 'rules/social/holdings.mjs#edgeIndex';
 
 /** 存档里的一条边值 → 冻结的 Edge（索引构建与增量续存共用）。 @param {string} id @param {unknown} raw @returns {Edge} */
 function edgeFrom(id, raw) {
@@ -94,7 +103,7 @@ function edgeFrom(id, raw) {
 }
 
 /**
- * 派生索引（stateMemo，依赖顶层键 holdings）：边 id → 边、标的 → 边、种类 → 边、持有者 → 边，各表内按边 id 排序；外壳冻结，表只由本文件 patchIndex 改（读者经 pick、get 拿副本或冻结边）。
+ * 派生索引（stateIndex，顶层键 holdings）：边 id → 边、标的 → 边、种类 → 边、持有者 → 边，各表内按边 id 排序；外壳冻结，表只由本文件 reindexHolder 改（读者经 pick、get 拿副本或冻结边）。
  * 声明表没登记 holdings（engine.P 无该成员）即无边可写，返回空索引。
  * @param {SocialEngine} engine @param {SocialState} state
  * @returns {Readonly<{byId: Map<string, Edge>, byHolder: Map<string, Edge[]>, bySubject: Map<string, Edge[]>, byKind: Map<string, Edge[]>}>}
@@ -126,30 +135,36 @@ function edgeIndex(engine, state) {
     return Object.freeze({ byId, byHolder, bySubject, byKind });
   };
   if (!Object.hasOwn(engine.P, 'holdings')) return build();
-  return stateMemo(state, engine, INDEX_KEY, build, indexInputs(engine));
+  return stateIndex(state, EDGE_INDEX, engine.P.holdings(GRAMMAR_TOKENS.wildcard).segs[0], build, (idx, holder) => reindexHolder(engine, state, idx, holder));
 }
 
-/** 有序表（按边 id）里插入或删去一条边：二分定位，不重排。 @param {Map<string, Edge[]>} m @param {string} k @param {Edge} e @param {boolean} add */
+/** 有序表（按边 id）里插入或删去一条边：二分定位，不重排。删只删这一条：撤回过的边 id 会再发给别人，同号的另一条不动。 @param {Map<string, Edge[]>} m @param {string} k @param {Edge} e @param {boolean} add */
 function patchList(m, k, e, add) {
   const l = m.get(k) || [];
   let lo = 0; let hi = l.length;
   while (lo < hi) { const mid = (lo + hi) >> 1; if (cmp(l[mid].id, e.id) < 0) lo = mid + 1; else hi = mid; }
   if (add) l.splice(lo, 0, e);
-  else if (lo < l.length && l[lo].id === e.id) l.splice(lo, 1);
+  else {
+    while (lo < l.length && l[lo].id === e.id && l[lo] !== e) lo += 1;
+    if (l[lo] === e) l.splice(lo, 1);
+  }
   if (l.length === 0) m.delete(k); else m.set(k, l);
 }
 
 /**
- * 写边之后续存索引（FIX-0C：写边只改受影响条目，不整表重建）。idx 须是写前取得的现行索引；写入 holdings 已使缓存格失效，这里把改好的索引按新代号存回。
- * 索引仍是派生层：别处写 holdings 或事务撤回即失效，下次读整表重建，结果与增量逐条相同（边 id 序）。
- * @param {SocialEngine} engine @param {SocialState} state @param {ReturnType<typeof edgeIndex>} idx @param {Edge} e @param {boolean} add
+ * 把一个持有者的边按状态此刻的内容重排进索引，别人的条目不动；结果与整表重建逐条相同（边 id 序）。
+ * @param {SocialEngine} engine @param {SocialState} state @param {ReturnType<typeof edgeIndex>} idx @param {string} holder
  */
-function patchIndex(engine, state, idx, e, add) {
-  if (add) idx.byId.set(e.id, e); else idx.byId.delete(e.id);
-  patchList(idx.byHolder, e.holder, e, add);
-  patchList(idx.bySubject, e.subject, e, add);
-  patchList(idx.byKind, e.kind, e, add);
-  stateMemo(state, engine, INDEX_KEY, () => idx, indexInputs(engine));
+function reindexHolder(engine, state, idx, holder) {
+  const put = (/** @type {Edge} */ e, /** @type {boolean} */ add) => {
+    if (add) idx.byId.set(e.id, e); else if (idx.byId.get(e.id) === e) idx.byId.delete(e.id);
+    patchList(idx.byHolder, e.holder, e, add);
+    patchList(idx.bySubject, e.subject, e, add);
+    patchList(idx.byKind, e.kind, e, add);
+  };
+  for (const e of [...(idx.byHolder.get(holder) || [])]) put(e, false);
+  const book = Object(readPath(state, engine.P.holdings(holder)));
+  for (const id of Object.keys(book).sort(cmp)) put(edgeFrom(id, book[id]), true);
 }
 
 const pick = (/** @type {readonly Edge[] | undefined} */ l, /** @type {string | undefined} */ kind) => Object.freeze((l || []).filter((e) => kind === undefined || e.kind === kind));
@@ -260,11 +275,8 @@ function writeEdge(engine, state, e, tx) {
   const id = `${String(rule(engine, RULE.edgePrefix))}${n}`;
   const book = readPath(state, P.holdings(e.holder));
   const value = { kind: e.kind, holder: e.holder, subject: e.subject, terms: e.terms, grantedBy: null };
-  const idx = edgeIndex(engine, state);
   writePath(state, P.holdings(e.holder), { ...(isObj(book) ? clone(book) : {}), [id]: value }, tx);
-  const edge = edgeFrom(id, value);
-  patchIndex(engine, state, idx, edge, true);
-  return edge;
+  return edgeFrom(id, value);
 }
 
 /** 从持有者名下删去一条边（不发事件）。 @param {SocialEngine} engine @param {SocialState} state @param {Edge} edge @param {unknown} tx */
@@ -272,9 +284,7 @@ function dropEdge(engine, state, edge, tx) {
   const { P } = engine;
   const book = clone(Object(readPath(state, P.holdings(edge.holder))));
   delete book[edge.id];
-  const idx = edgeIndex(engine, state);
   writePath(state, P.holdings(edge.holder), book, tx);
-  patchIndex(engine, state, idx, edge, false);
 }
 
 /**
@@ -363,7 +373,7 @@ export function transferHolding(engine, state, edgeId, newHolder, tx) {
   return edge.id;
 }
 
-// 协议甲处置格的取值（卷十八 R18-1.2）：本卡建关闭、转入承接实体、不动三种；其余走未建数据门（UNBUILT_DISPOSITION），表外即 E-HK-PROTOCOL。
+// 协议甲处置格的取值（卷十八 R18-1.2）：已建关闭、转入承接实体、按候补顺序移交（S2-N1）、不动四种；其余走未建数据门（UNBUILT_DISPOSITION），表外即 E-HK-PROTOCOL。
 /** @type {Record<string, (engine: SocialEngine, state: SocialState, edge: Edge, successor: string | null, tx: unknown) => void>} */
 const BY_DISPOSITION = {
   ho_close: (engine, state, edge, successor, tx) => { closeHolding(engine, state, edge.id, tx); },
@@ -372,8 +382,31 @@ const BY_DISPOSITION = {
     if (successor === null) closeHolding(engine, state, edge.id, tx);
     else transferHolding(engine, state, edge.id, successor, tx);
   },
+  // 按候补顺序移交（卷十八 R18-1.8、R18-2.8 最小版）：候补取首位即转交，候补为空即关闭（R18-1.8 尾句）。
+  // 候补为空按数据行 onEmpty 处置（BY_EMPTY）。
+  ho_succeed: (engine, state, edge, successor, tx) => {
+    const { heir, onEmpty } = successorOf(engine, state, edge);
+    if (heir !== null) { transferHolding(engine, state, edge.id, heir, tx); return; }
+    if (!Object.hasOwn(BY_EMPTY, onEmpty)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `rules.${SOCIAL}.${RULE.successionRows}.${edge.kind}.${SUCC.onEmpty}: ${JSON.stringify(onEmpty)} has no rule`);
+    BY_EMPTY[onEmpty](engine, state, edge, tx);
+  },
   [STAY]: () => {},
 };
+
+/**
+ * 候补首位（卷十八 R18-1.8、R18-2.8 最小版，S2-N1 Q9 甲）：候补集 = 同一标的上 rules.social.successionRows[种类].candidateKind 边的现役持有者（去掉原持有者；
+ * 已终止者的边在其终止清理时已关，现役持有者即在世者），按种类行 succeedBy 来源登记的提供入口排序取首位；空即 null。
+ * 亲属史实记录未建，headBy 亲属线筛不了，取全体（已知偏离，见卷十八 R18-2.8 勘误）。种类无数据行或来源无提供入口即未建数据门。另带该行 onEmpty（候补为空时的处置代号）。
+ * @param {SocialEngine} engine @param {SocialState} state @param {Edge} edge @returns {{heir: string | null, onEmpty: string}}
+ */
+function successorOf(engine, state, edge) {
+  const row = new Map(Object.entries(Object(rule(engine, RULE.successionRows)))).get(edge.kind);
+  const order = successionOrderOf(engine, kindRow(engine, edge.kind)[ROW.succeedBy]);
+  if (row === undefined || order === undefined) throw notReady(`${edge.kind}: ho_succeed`, UNBUILT.succeed);
+  const cands = [...new Set(holdersOf(engine, state, edge.subject, String(Object(row)[SUCC.candidateKind])).map((e) => e.holder))].filter((h) => h !== edge.holder);
+  const [first = null] = order(engine, state, cands);
+  return { heir: first, onEmpty: String(Object(row)[SUCC.onEmpty]) };
+}
 
 /**
  * 按种类行协议甲的一格处置一条边。格为空即 E-HK-PROTOCOL（该种类没有这条路）。

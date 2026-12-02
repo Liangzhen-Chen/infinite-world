@@ -34,13 +34,14 @@ test('7b. 同种子同时刻：两个独立开局推进同样的时长，每个�
 });
 
 test('7c. 存读档复演：推进到非零时刻后存槽、读档复演，saveDigest 相同，同一时刻 now 逐字节相同且季节非空', async () => {
-  const { world, saveRoot, avatar } = await S.startAt(0);
+  const { world, saveRoot, avatar } = await S.startAtZero(0);
+  const Z = await S.zeroLoader();
   await S.waitMinutes(world, avatar, 90);
   await S.advanceBy(world, 100 * S.MINUTES_PER_DAY);
   const nowBefore = S.nowOf(world, avatar);
   assert.notEqual(nowBefore.season, null, '前提：本时刻季节应可读');
   const manifest = world.save(0);
-  const back = replay_apply(loadSlot({ slot: 0 }, { saveRoot }));
+  const back = Z.replay_apply(Z.loadSlot({ slot: 0 }, { saveRoot }));
   assert.equal(back.saveDigest, manifest.saveDigest, '复演后 saveDigest 应与存前相同');
   assert.equal(S.canon(S.nowOf(back, avatar)), S.canon(nowBefore), '复演后 now 应逐字节相同');
 });

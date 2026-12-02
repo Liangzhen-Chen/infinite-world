@@ -32,13 +32,13 @@ async function crossEveryBoundary(key, rows, spec, world, avatar) {
 }
 
 test('2a. 季节边界：一年内经过季节方案每个行的起点，读数只在边界处变化，并按表序循环前进', async () => {
-  const { world, avatar, lodge } = await S.startAt(0);
+  const { world, avatar, lodge } = await S.startAtZero(0);
   const spec = S.specOf(S.PLACE_ROWS, S.cellOfIn(S.PLACE_ROWS, lodge));
   await crossEveryBoundary('season', S.seasonRowsOf(spec.seasonScheme), spec, world, avatar);
 });
 
 test('2b. 节气边界：一年内经过节气方案每个行的起点，读数只在边界处变化，并按表序循环前进', async () => {
-  const { world, avatar, lodge } = await S.startAt(0);
+  const { world, avatar, lodge } = await S.startAtZero(0);
   const spec = S.specOf(S.PLACE_ROWS, S.cellOfIn(S.PLACE_ROWS, lodge));
   assert.ok(spec.termScheme, '单元应有节气方案（勘误 S2-T1b）');
   await crossEveryBoundary('solarTerm', S.termRowsOf(spec.termScheme), spec, world, avatar);

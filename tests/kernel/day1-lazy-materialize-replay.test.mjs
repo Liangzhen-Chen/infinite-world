@@ -12,7 +12,7 @@ import { accountsOf } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { controlledEntities } from '../../server-plugin/rules/social/control.mjs';
 import { tableOfKind } from '../support/raw-boot.mjs';
-import { kitOfOrigin, reserveLeft } from '../support/newcomer-reserve.mjs';
+import { kitOfOrigin, reserveLeft, homeKitOf, stapleResource } from '../support/newcomer-reserve.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 
 const ROOTS = [];
@@ -51,7 +51,15 @@ test('第 1 日跨日建档 + 第二郡居民延迟物化后存读档复演：sa
   for (const id of FAR) assert.equal(g.state.created[id], undefined, `前提：${id} 还没物化`);
   const moved = g.submitProposal({ effects: [{ op: 'move', subject: avatar, to: FAR_PLACE }] });
   assert.equal(moved.ok, true, JSON.stringify(moved));
-  for (const id of FAR) assert.deepEqual(heldBy(g, id), kitOfOrigin(originOf[id]), `前提：${id} 物化并拿到家当`);
+  // 物化时另领住处那份（ALIVE-1 × 未物化储备，李白 12-02 批）：两人都没有家户，各一份器具（homeKitOf 从 starter_kit 推）；口粮按真实身体实发，只核至少 1 件。
+  assert.ok(FAR.every((id) => typeof json('ontology/dimensions/person.json').rows[id].household !== 'string'), '前提：第二郡两人都没有家户');
+  for (const id of FAR) {
+    const { [stapleResource()]: ate, ...rest } = heldBy(g, id);
+    const want = { ...kitOfOrigin(originOf[id]) };
+    for (const [res, n] of Object.entries(homeKitOf())) want[res] = (want[res] ?? 0) + n;
+    assert.deepEqual(rest, want, `前提：${id} 物化并拿到家当`);
+    assert.ok(ate >= 1, `前提：${id} 拿到住处口粮`);
+  }
   for (const res of Object.keys(kitOfOrigin(originOf[FAR[0]]))) assert.equal(reserveLeft(g.state, res, FAR_COUNTY), 0, `前提：第二郡储备 ${res} 已划完`);
   assert.equal(g.advance(60).ok, true);
   assert.deepEqual(conservationCheck(g.engine, g.state), []);

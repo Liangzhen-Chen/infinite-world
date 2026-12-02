@@ -7,7 +7,8 @@
  ],
  "systems": {
   "take": {"primitiveWriter": {"ops": ["take"], "handler": "rules/place/resource-field.mjs#takeWriter"}},
-  "stow": {"primitiveWriter": {"ops": ["stow"], "handler": "rules/place/stow.mjs#stowWriter"}}
+  "stow": {"primitiveWriter": {"ops": ["stow"], "handler": "rules/place/stow.mjs#stowWriter"}},
+  "provision": {"primitiveWriter": {"ops": ["provision"], "handler": "rules/gen/provision.mjs#provisionWriter"}}
  },
  "kernelApi": {
   "exports": [

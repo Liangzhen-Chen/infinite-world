@@ -82,8 +82,25 @@ test('零 mock 端到端烟测：宿主路由 6 步闭环（存读档经 menu �
     assert.ok(st && dd, '导出包应有带账本键的 doc_state 与 doc_data');
     const endow = dd.tableDocs.economyLedger.rows.find((r) => r.key === 'endowment').value;
     // S2-TP1（主会话授权收窄到化身自己）：开局一步另给组织（作者行，不在 created）开公库，账本持有人里运行期新建的实体恰一个（化身）；全账本守恒另断言。
-    const holders = Object.keys(st.accounts).filter((h) => Object.hasOwn(st.created ?? {}, h));
-    assert.equal(holders.length, 1, '开局选来历后账本里运行期新建的持有人应只有化身一个');
+    // ALIVE-1（李白 12-01 批甲1）：没有家户的居民开局口粮记在本人名下，也是持有人。按玩家席位边分开：有席位边的仍须恰一个（化身）；
+    // 其余逐人核：在人物表里、没有 household，名下有余额的恰是 rules.gen.homeProvision 那一份（器具件数全等，主食件数为正）。
+    const seatCode = dd.tableDocs.control.rows.find((r) => r.key === 'seatKind').value;
+    const seated = new Set(Object.values(st.holdings ?? {}).flatMap((book) => Object.values(book)).filter((e) => e.kind === seatCode).map((e) => e.holder));
+    const runtime = Object.keys(st.accounts).filter((h) => Object.hasOwn(st.created ?? {}, h));
+    const holders = runtime.filter((h) => seated.has(h));
+    assert.equal(holders.length, 1, '开局选来历后账本里带玩家席位边的持有人应只有化身一个');
+    const roster = dd.dimensionDocs.find((d) => d.kind === 'person').rows;
+    const alone = Object.keys(roster).filter((id) => roster[id].homePlace && !roster[id].household && Object.hasOwn(st.created, id)).sort();
+    assert.deepEqual(runtime.filter((h) => !seated.has(h)).sort(), alone, '其余持有人恰是已落地、没有家户的居民');
+    const home = dd.vocabDoc.families.starter_kit.entries[dd.tableDocs.gen.rows.find((r) => r.key === 'homeProvision').value];
+    const resOfItem = (item) => Object.keys(dd.vocabDoc.families.resource.entries).find((k) => dd.vocabDoc.families.resource.entries[k].item === item);
+    for (const h of alone) {
+      const held = {};
+      for (const byRes of Object.values(st.accounts[h])) for (const [res, byKey] of Object.entries(byRes)) for (const v of Object.values(byKey)) if (v !== 0) held[res] = (held[res] ?? 0) + v;
+      const staple = held[resOfItem(home.staple)];
+      assert.ok(Number.isSafeInteger(staple) && staple > 0, `${h} 有主食`);
+      assert.deepEqual(held, { ...Object.fromEntries(home.items.map((x) => [resOfItem(x.item), x.n])), [resOfItem(home.staple)]: staple }, `${h} 名下恰是开局那一份`);
+    }
     const rec = st.created[holders[0]];
     const table = dd.dimensionDocs.find((d) => d.kind === rec.kind);
     const ent = dd.vocabDoc.families[table.dimensions[endow.originDimension].vocab].entries[table.rows[rec.template][endow.originDimension]];
@@ -254,4 +271,29 @@ test('零 mock 补充：开局 → 以来历建 NPC → destroy → 每种资源
     return m;
   }, new Map()).values()];
   assert.deepEqual(liveHolds.filter((p) => p.holder === npc || p.subject === npc), [], '死者不应是任何现役边的持有者或标的');
+});
+
+// S2-N1 零 mock 补充（草案 §5 第 12 条）：经真实 init 开局、选来历、等到越过一个整拍（rules.health.tickMinutes，卷二十一 R21-1.8），
+// 化身身上出现每个一级身体需要条目（不被别的条目 overflowTo 指向的，R21-4.2）各一条亏空实例；存槽、读档复演后 saveDigest 逐字节一致。
+// 不并入上面六步（wire-cuts.json 依赖「第 N/6 步」）。条目、状态行、整拍分钟数一律从世界数据取，不写代号。
+test('零 mock 补充：越过一个整拍，化身出现身体需要实例；存槽读档 saveDigest 一致', async (t) => {
+  const root = testTempRoot('s2-n1-e2e-');
+  t.after(() => removeTempRoot(root));
+  const world = await plugin.init(express.Router(), { saveRoot: root });
+  const opened = await world.act({ act: 'act_choose_origin', slots: { species: 0, origin: 0, place: 0, lodge: 0 } });
+  assert.equal(opened.ok, true, `开局选来历应成功：${JSON.stringify(opened)}`);
+  const av = Object.keys(world.state.created).find((k) => world.state.created[k].kind === 'person');
+  const read = (f) => JSON.parse(readFileSync(new URL(`../../world/${f}`, import.meta.url), 'utf8'));
+  const tick = read('rules/tables/health.json').rows.find((r) => r.key === 'tickMinutes').value;
+  const needs = Object.values(read('ontology/dimensions/_vocab.json').families.body_need.entries);
+  const lower = new Set(needs.map((n) => n.overflowTo).filter(Boolean));
+  const primaries = Object.entries(read('ontology/dimensions/_vocab.json').families.body_need.entries).filter(([id]) => !lower.has(id)).map(([, n]) => n.status).sort();
+  const now = world.state.clock.minute;
+  const left = tick - (((now % tick) + tick) % tick);
+  const waited = await world.act({ act: 'act_wait', slots: {}, numbers: { minutes: left } });
+  assert.equal(waited.ok, true, `等待应成功：${JSON.stringify(waited)}`);
+  assert.deepEqual(Object.keys(world.state.statuses?.[av] ?? {}).sort(), primaries, '越过整拍后化身应恰有各一级需要条目的实例');
+  const manifest = plugin.saveSlot(world, 1);
+  const replayed = plugin.replay_apply(plugin.loadSlot({ slot: 1 }, { saveRoot: root }));
+  assert.equal(replayed.saveDigest, manifest.saveDigest, '读档复演 saveDigest 应与存档逐字节一致');
 });

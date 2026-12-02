@@ -28,13 +28,19 @@ const isObj = (/** @type {unknown} */ v) => v !== null && typeof v === 'object' 
 const byCodePoint = (/** @type {string} */ a, /** @type {string} */ b) => (a < b ? -1 : a > b ? 1 : 0);
 const isInt = (/** @type {unknown} */ v) => Number.isSafeInteger(v);
 
+/** 是不是一格（struct:pos 的四个整数齐全）。 @param {unknown} pos @returns {boolean} */
+export function isCell(pos) {
+  const p = Object(pos);
+  return isObj(pos) && isInt(p.w) && isInt(p.x) && isInt(p.y) && isInt(p.z);
+}
+
 /**
  * 格的规范键（格序号）：[w, x, y, z] 的规范序列化（卷五 :434 struct:pos 的四个整数；kernel/storage.mjs#canonical 唯一序列化）。不是格即 null。
  * @param {unknown} pos @returns {string | null}
  */
 export function cellKey(pos) {
   const p = Object(pos);
-  if (!isObj(pos) || ![p.w, p.x, p.y, p.z].every(isInt)) return null;
+  if (!isCell(pos)) return null;
   return canonical([p.w, p.x, p.y, p.z]);
 }
 

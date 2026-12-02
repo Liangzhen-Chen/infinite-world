@@ -154,10 +154,13 @@ function rowKindOf(raw) {
  * @param {{registryRows: RegistryRow[], tableDocs: Record<string, {rows?: KeyRow[]}>, vocabDoc?: Parameters<typeof vocabEnvOf>[0]}} raw @param {string} code @param {string} key @returns {unknown}
  */
 export function ruleValue(raw, code, key) {
-  const spec = raw.registryRows.find((r) => r.code === code);
-  if (!spec) throw new KernelError('E-DIM-DOMAIN-RANGE', {}, `rules.${code}: no registry declaration`);
+  const specOf = () => {
+    const spec = raw.registryRows.find((r) => r.code === code);
+    if (!spec) throw new KernelError('E-DIM-DOMAIN-RANGE', {}, `rules.${code}: no registry declaration`);
+    return spec;
+  };
   const rows = Object.hasOwn(raw.tableDocs, code) ? raw.tableDocs[code].rows : undefined;
-  return checkedOnce(raw, RULE_VALUE_MEMO, code, key, rows, () => tableValue(rows, spec, key, vocabEnvOf(raw)));
+  return checkedOnce(raw, RULE_VALUE_MEMO, code, key, rows, specOf, (spec) => tableValue(rows, spec, key, vocabEnvOf(raw)));
 }
 
 // 核过的键值缓存（FIX-0C 开局性能）：ruleValue / ruleRow 每次调用都按登记声明全量核一遍（含建词表环境），开局物化里同一键被调上万次。
@@ -165,17 +168,31 @@ export function ruleValue(raw, code, key) {
 // 否则照旧现核（不合照旧抛，抛出的不缓存）。缓存挂在副本对象上（kernel/memo.mjs），副本不经内核写，依赖键的代号恒定。
 const RULE_VALUE_MEMO = 'rules/load/registry.mjs#ruleValue';
 const RULE_ROW_MEMO = 'rules/load/registry.mjs#ruleRow';
+const FROZEN = 'frozen';
 const RULE_MEMO_INPUTS = Object.freeze([Object.freeze(['tableDocs'])]);
 
 /**
- * 核过一次即记住（见上）。check 是现核函数（不合即抛）。
- * @param {object} raw @param {string} memo @param {string} code @param {string} key @param {KeyRow[] | undefined} rows @param {() => unknown} check @returns {unknown}
+ * 只由世界数据副本推出的读数只算一次：副本装载后整份深冻结，不会再变，按副本与 key 经 stateMemo 记住；没冻结的（测试直接交的副本）照旧现算。抛出的不缓存。
+ * key 各项须是原始值；返回的是同一个值，调用者不得改它。
+ * @template T
+ * @param {object} raw 世界数据副本（engine.docData） @param {ReadonlyArray<unknown>} key @param {() => T} build @returns {T}
  */
-function checkedOnce(raw, memo, code, key, rows, check) {
+export function worldMemo(raw, key, build) {
+  return Object.isFrozen(raw) ? stateMemo(raw, undefined, key, build, RULE_MEMO_INPUTS) : build();
+}
+
+/**
+ * 核过一次即记住（见上）。specOf 找登记行（没有或形状不对即抛），check 按它现核（不合即抛）。
+ * @param {object} raw @param {string} memo @param {string} code @param {string} key @param {KeyRow[] | undefined} rows @param {() => RegistryRow} specOf @param {(spec: RegistryRow) => unknown} check @returns {unknown}
+ */
+function checkedOnce(raw, memo, code, key, rows, specOf, check) {
+  // 整份副本装载后深冻结（mount.mjs#deepFreeze）：登记行、表行与值不可能再换，不必每次重找来比；没冻结的（测试直接交的副本）照旧比。
+  if (Object.isFrozen(raw) && Object.isFrozen(rows)) return stateMemo(raw, undefined, [memo, code, key, FROZEN], () => check(specOf()), RULE_MEMO_INPUTS);
+  const spec = specOf();
   const row = Array.isArray(rows) ? rows.find((r) => r.key === key) : undefined;
-  if (!row || !Object.hasOwn(row, 'value')) return check();
-  const hit = stateMemo(raw, undefined, [memo, code, key], () => ({ row, value: check() }), RULE_MEMO_INPUTS);
-  return hit.row === row && hit.value === row.value ? hit.value : check();
+  if (!row || !Object.hasOwn(row, 'value')) return check(spec);
+  const hit = stateMemo(raw, undefined, [memo, code, key], () => ({ row, value: check(spec) }), RULE_MEMO_INPUTS);
+  return hit.row === row && hit.value === row.value ? hit.value : check(spec);
 }
 
 /**
@@ -184,12 +201,15 @@ function checkedOnce(raw, memo, code, key, rows, check) {
  * @param {{registryRows: RegistryRow[], tableDocs: Record<string, {rows?: KeyRow[]}>, vocabDoc?: Parameters<typeof vocabEnvOf>[0]}} raw @param {string} code @param {string} key @returns {unknown}
  */
 export function ruleRow(raw, code, key) {
-  const spec = raw.registryRows.find((r) => r.code === code);
-  if (!spec || spec.structure === null || typeof spec.structure !== 'object' || spec.type === null || typeof spec.type !== 'object') {
-    throw new KernelError('E-DIM-DOMAIN-RANGE', {}, `rules.${code}: no row-table registry declaration`);
-  }
+  const specOf = () => {
+    const spec = raw.registryRows.find((r) => r.code === code);
+    if (!spec || spec.structure === null || typeof spec.structure !== 'object' || spec.type === null || typeof spec.type !== 'object') {
+      throw new KernelError('E-DIM-DOMAIN-RANGE', {}, `rules.${code}: no row-table registry declaration`);
+    }
+    return spec;
+  };
   const rows = Object.hasOwn(raw.tableDocs, code) ? raw.tableDocs[code].rows : undefined;
-  return checkedOnce(raw, RULE_ROW_MEMO, code, key, rows, () => rowValue(raw, code, key, spec, rows));
+  return checkedOnce(raw, RULE_ROW_MEMO, code, key, rows, specOf, (spec) => rowValue(raw, code, key, spec, rows));
 }
 
 /** ruleRow 的现核本体（行与值按登记行 type 核）。 @param {Parameters<typeof vocabEnvOf>[0]} raw @param {string} code @param {string} key @param {RegistryRow} spec @param {KeyRow[] | undefined} rows @returns {unknown} */
@@ -223,6 +243,12 @@ export function fixedRatio(x) {
  * @param {unknown} unit 单位代号 @returns {[bigint, bigint]}
  */
 export function unitSi(raw, unit) {
+  return worldMemo(raw, [UNIT_MEMO, String(unit)], () => unitSiOf(raw, unit));
+}
+const UNIT_MEMO = 'rules/load/registry.mjs#unitSi';
+
+/** unitSi 的取值（不缓存）。 @param {Parameters<typeof unitSi>[0]} raw @param {unknown} unit @returns {[bigint, bigint]} */
+function unitSiOf(raw, unit) {
   /** @type {unknown[]} */
   const units = Array.isArray(Object(Object(raw).unitsDoc).units) ? Object(Object(raw).unitsDoc).units : [];
   const row = Object(units.find((u) => Object(u).id === unit));

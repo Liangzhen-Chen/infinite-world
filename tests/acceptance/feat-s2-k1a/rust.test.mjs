@@ -23,7 +23,7 @@ function rustCase(rows) {
 test('2a. 生锈公式（卷十四:739）与身体折算（卷十四:740 ⑤）：闲置真实推进后，基值等于 SK-4 手算值，有效读数等于基值乘开局取得的身体因子；跨过宽限后逐步下降', async () => {
   const rows = S.skillRows();
   const c = rustCase(rows);
-  const { world, avatar } = await S.startAt(c.origin);
+  const { world, avatar } = await S.startAtZero(c.origin);
   const self0 = S.rowOf(S.selfSkillRows(world, avatar), c.sid);
   assert.ok(Math.abs(self0.base - c.stored) <= S.TOL, `开局基值应为初值 ${c.stored}，实得 ${self0.base}`);
   const f0 = self0.value / self0.base;
@@ -50,7 +50,7 @@ test('2b. 衰退有下限（卷十四:739 rustFloor）：长期闲置后基值�
   const rows = S.skillRows();
   const c = rustCase(rows);
   const floorV = c.stored * c.row.rustFloor;
-  const { world, avatar } = await S.startAt(c.origin);
+  const { world, avatar } = await S.startAtZero(c.origin);
   await S.advanceDays(world, avatar, c.row.rustGraceDays + 400);
   const r = S.rowOf(S.selfSkillRows(world, avatar), c.sid);
   assert.ok(r.base >= floorV - S.TOL, `基值不应低于衰退下限 ${floorV}：实得 ${r.base}`);

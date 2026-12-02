@@ -15,6 +15,7 @@ test('3. 转移守恒：化身 → 同币种对方户，两边一减一增，来
   const { startingCoin: coin, startingMoney: money } = S.originOf(rowId);
   assert.ok(money >= 1, '前提：起始钱至少 1');
   const qty = Math.min(5, money);
+  await S.bringTogether(world, other);
   const totalsBefore = S.stateJson(S.totalsOf(world.state, coin));
   const from = S.acctKey(world.state, avatar, coin);
   const to = S.acctKey(world.state, other, coin);

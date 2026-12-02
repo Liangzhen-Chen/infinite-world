@@ -138,6 +138,19 @@ function clamped(d, v) {
 }
 
 /**
+ * 数值分布取值的客观上界（与 drawByKey 同一组分布）：有 clamp 取 clamp 上端，uniform 取 max 与 clamp 上端里小的；其余没有上界即 null。只读，不抽样。
+ * @param {unknown} distribution @returns {number | null}
+ */
+export function distributionMax(distribution) {
+  const d = Object(distribution);
+  // clamped 先核 clamp 形状（不合即 E-DIM-SAMPLE-PARAM），再取上端。
+  const top = Object.hasOwn(d, 'clamp') && clamped(d, 0n) !== undefined ? Number(d.clamp[1]) : null;
+  if (d.dist !== 'uniform') return top;
+  needNums(d, ['min', 'max'], '');
+  return top === null ? Number(d.max) : Math.min(top, Number(d.max));
+}
+
+/**
  * 种子键（卷二 §1.10 :346；卷二十七 R27-8.5 五段）：键 = sha256(utf8(世界种子、流代号、对象、世界时刻、抽取点代号 五段文本))，与 drawByKey 同一取法，
  * 供按种子键求散列而不取分布值的调用方（如卷五 landCell 的 hash(seedKey, 格序号)）。实参次序同 drawByKey：流代号与抽取点代号在前，调用处写字面量。
  * @param {string} streamCode 流代号 @param {string} drawSiteCode 抽取点代号 @param {SampleEngine} engine
