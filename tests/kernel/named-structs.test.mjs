@@ -13,7 +13,7 @@ const rows = new Map(REG.rows.map((r) => [r.name, r]));
 const VOL2 = readFileSync(join(ROOT, 'docs/统一底层设计/卷二-维度表规范与统一入口.md'), 'utf8');
 const VOL2_NAMES = [...VOL2.matchAll(/^\| `(struct:[^`]+)` \|/gm)].map((m) => m[1]);
 // 卷二已封存（PR #83）后按现行《统一底层设计总纲》新增的命名 struct（出处须以「统一底层设计总纲 」起头）。
-const V3_NAMES = ['struct:tradeLog'];
+const V3_NAMES = ['struct:tradeLog', 'struct:tradeOffers'];
 const ALL_NAMES = [...VOL2_NAMES, ...V3_NAMES];
 
 // 每个命名 struct 的字段名（按卷文顺序；点号键是判别联合变体内的数值字段，卷二 §1.5 :228 逐项列出）。
@@ -69,6 +69,7 @@ const FIELDS = {
   'struct:pos': ['w', 'x', 'y', 'z', 'coarse'],
   'struct:holderHoldings': [], // 勘误 1127h1：卷二 :256 增行，值是 map<EdgeId, struct:holding>，没有 struct 字段
   'struct:tradeLog': ['next', 'records'], // 总纲 1.2、6.3：双边成交记录（只存客观事实）
+  'struct:tradeOffers': ['next', 'offers'], // 总纲 1.2、6.3：双边要约（挂单方对自己一腿的客观承诺）
 };
 
 // 数值字段的卷文单位（integer / number 同此；记号按卷二 §1.5 原表）。
@@ -105,6 +106,7 @@ const NUMERIC = {
   'struct:memberRange': { from: ['integer', 'count'], to: ['integer', 'count'], bornMinute: ['integer', 'minute'] },
   'struct:pos': { w: ['integer', 'count'], x: ['integer', 'count'], y: ['integer', 'count'], z: ['integer', 'count'] },
   'struct:tradeLog': { next: ['integer', 'count'], 'records[].seq': ['integer', 'count'], 'records[].atMinute': ['integer', 'minute'], 'records[].legs[].qty': ['integer', '<该资源种类行的 unit>'] },
+  'struct:tradeOffers': { next: ['integer', 'count'], 'offers[].seq': ['integer', 'count'], 'offers[].give.qty': ['integer', '<该资源种类行的 unit>'], 'offers[].want.qty': ['integer', '<该资源种类行的 unit>'], 'offers[].createdAtMinute': ['integer', 'minute'], 'offers[].expiresAtMinute': ['integer', 'minute'], 'offers[].closedAtMinute': ['integer', 'minute'] },
 };
 
 const NUM = /^(integer|number)(?::(\S+|<[^>]+>))?(?: nullable)?$/;
