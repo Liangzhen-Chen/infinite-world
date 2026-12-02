@@ -9,6 +9,14 @@
    "basis": "卷文首批值：下中位数（n 个值升序，取第 ceil(n÷2) 个；n 为偶数取两个中间值里较小的；数值相等的成员按代号字典序排，取到哪个成员只由数据定，与实现无关）"
   },
   {
+   "key": "tradeWindowMinutes",
+   "value": 43200,
+   "file": "server-plugin/rules/economy/trade.mjs",
+   "grade": "designed",
+   "source": "统一底层设计总纲 1.2、6.3（价值只能从真实成交里产生）；双边成交卡 feat/econ-bilateral-trade-v1：成交记录的观测窗口（只决定记录留多久、读者看多远，不是价格规则）",
+   "basis": "design_spec【暂定·待试玩标定】：取一个历月 30 日 = 30 × 1440 = 43200 分钟（本世界历法一月 30 日）。参照：清代粮价奏报由各府州县按月汇报当月市价，市价观测的自然粒度是一个月。窗口外的成交记录滚动清掉，读者不再引用"
+  },
+  {
    "key": "unbuilt",
    "value": [],
    "file": "server-plugin/rules/economy/valuation.mjs",
