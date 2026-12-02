@@ -9,12 +9,11 @@ import { dimOrNull } from '../../kernel/dimensions.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { zoneAt } from '../place/zone.mjs';
-import { physicalItemOf } from '../place/stow.mjs';
 import { simUnitOf } from '../sim/sim-tiers.mjs';
 import { holdersOf } from '../social/holdings.mjs';
 import { controlledByPlayer } from '../social/control.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
-import { LEDGER, accountsOf, openAccount, parseAccount, isSpendable, resourceRow, transfer } from './ledger.mjs';
+import { LEDGER, accountsOf, openAccount, parseAccount, isSpendable, physicalItemOf, resourceRow, transfer } from './ledger.mjs';
 
 // 规则表键：观测窗口在 rules.valuation；交割事由与实例批次前缀在 rules.economyLedger。
 const VALUATION = 'valuation';
