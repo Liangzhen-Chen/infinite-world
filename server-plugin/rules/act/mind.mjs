@@ -8,6 +8,7 @@
 // 扑空之后，只有身体又变重一档才再去同一处找同一样（没有固定冷却时间）；这条需要缓过来就忘掉那次扑空。有东西只是暂时吃不下，不算扑空。
 // 记得什么（minds.<本人>.known）：地点 → 需要 → {item 那里有什么, won 成, lost 没成, stuck 扑空时的轻重（没有扑空过就没有）}。开局只记得自己的住处（那里放着什么能补哪些需要）和本聚落的取用点；去过之后按结果改。
 //   成的可能 = (成 + 1) ÷ (成 + 没成 + 2)（拉普拉斯法则：没试过是一半）。远处有没有、枯没枯，不读世界真值，到了才知道。
+// 买卖（economy/trade-mind.mjs）：拿主意时先应同地合条件的求购单；补不了的需要（手边、眼前、记得的地方都没有）先应同地合适的卖单，再对账自己的求购单。
 // 只有开局安置的居民有这份记录；玩家的化身由玩家拿主意，没有记录，不按“是不是玩家”分支。代码不认任何动作、物品、地点、需要或材料代号。
 import { canonical, kindOfEntity, readPath, writePath, deleteMatch } from '../../kernel/storage.mjs';
 import { dueBy, firstDue } from '../../kernel/scheduler.mjs';
@@ -31,6 +32,7 @@ import { sleepMinutes } from '../status/sleep.mjs';
 import { stomachEasesAt } from '../status/stomach.mjs';
 import { perceivedAt8, stageMarks8 } from '../status/urge.mjs';
 import { walkMinutes } from '../travel/walk.mjs';
+import { buyFromAsks, reconcileBids, sellSurplus } from '../economy/trade-mind.mjs';
 
 /** @typedef {import('../status/ingest.mjs').IngestEngine & import('../status/sleep.mjs').SleepEngine & import('../travel/walk.mjs').WalkEngine} MindEngine */
 /** @typedef {import('../status/need.mjs').NeedCourse} Course */
@@ -218,6 +220,8 @@ export function decide(engine, state, id, at) {
   const goal = readPath(state, P.minds_goal(id));
   const pos = dim(engine, state, kindOfEntity(engine, state, id), id, 'pos').value;
   const chain = placeChainOf(engine, state, pos);
+  // 同地有人求购、本人手边相对富余的货，先应单（economy/trade-mind.mjs；卖了之后手边的货现读）。买到货的人是当面拿到的，下一分钟就会再想（手上正忙的做完再想）。
+  heard(engine, state, sellSurplus(engine, state, id, at, () => atHand(engine, state, id), courses), at + 1);
   const hand = atHand(engine, state, id);
   const felt = courses.filter((c) => c.s > 0n && c.s >= (perceivedAt8(engine, state, id, c.row) ?? 0n));
   // 缓过来的需要：忘掉那次扑空，下次可以再去。
@@ -237,10 +241,19 @@ export function decide(engine, state, id, at) {
       delete seen.stuck;
     }
   }
+  /** @type {Course[]} 手边与记得的地方都补不了的需要（眼前有、只是这会儿吃不下的不算） */
+  const unmet = [];
+  // 本人站着的地方不算“记得的别处”：这里有没有已由 anyHere 现看过，记忆里的这一处不再拿来当补得了。
+  const atPlace = placeOf(engine, state, id);
   const ranked = felt.flatMap((c) => {
     const left = minutesLeft(engine, state, courses, c);
-    return stepsFor(engine, state, id, known, courses, c, hand, chain, gravity(engine, state, courses, c)).map((o) => ({ need: c.row.id, o, left }));
+    const weight = gravity(engine, state, courses, c);
+    const steps = stepsFor(engine, state, id, known, courses, c, hand, chain, weight);
+    if (steps.length === 0 && !anyHere(engine, state, id, c.row.id, hand, chain) && !Object.entries(known).some(([p, needs]) => p !== atPlace && needs[c.row.id] !== undefined && worthTrying(needs[c.row.id], weight))) unmet.push(c);
+    return steps.map((o) => ({ need: c.row.id, o, left }));
   });
+  // 补不了的：同地有合适的卖单就买下，买到了从头再想（手边有了就吃上）。求购单在选定这一刻做什么之后再对账（见下）。
+  if (buyFromAsks(engine, state, id, at, unmet, courses)) return decide(engine, state, id, at);
   ranked.sort((a, b) => better(a, b));
   for (const { o } of ranked) {
     const started = startActivity(engine, state, { actor: id, effects: o.effects }, id);
@@ -249,6 +262,8 @@ export function decide(engine, state, id, at) {
       continue;
     }
     remember(engine, state, id, { known, goal: o.goal, wake: null });
+    // 求购单只在本人还在这儿的时候作数：到期 = 这件事做完（走路到了才换位置），那时会再想。
+    reconcileBids(engine, state, id, at, unmet, courses, known, Number(readPath(state, P.activities_due(id)) ?? at));
     return started.events;
   }
   // 眼前有、只是这会儿吃不下：等到身体收得了一件，或胃里腾出地方再想。
@@ -258,7 +273,9 @@ export function decide(engine, state, id, at) {
   ]));
   const marks = nextWake(engine, state, id, at, courses);
   const times = marks === null ? waits : [...waits, marks];
-  remember(engine, state, id, { known, goal: null, wake: times.length === 0 ? null : Math.min(...times) });
+  const wake = times.length === 0 ? null : Math.min(...times);
+  remember(engine, state, id, { known, goal: null, wake });
+  reconcileBids(engine, state, id, at, unmet, courses, known, wake);
   return [];
 }
 
@@ -285,6 +302,20 @@ function usableAt(engine, state, id, at, c, items) {
     }
     return stomachEasesAt(engine, state, id, at) ?? [];
   });
+}
+
+/**
+ * 这些人此刻知道了一件和自己有关的事（如当面拿到了买的货）：有这份记录、手上没事、决策时刻在 at 之后的，把决策时刻提前到 at。
+ * @param {MindEngine} engine @param {object} state @param {readonly string[]} ids @param {number} at
+ */
+function heard(engine, state, ids, at) {
+  const { P } = engine;
+  const up = [...new Set(ids)].filter((x) => readPath(state, P.minds_known(x)) !== undefined && readPath(state, P.activities_due(x)) === undefined && !(Number(readPath(state, P.minds_wake(x)) ?? Infinity) <= at));
+  if (up.length === 0) return;
+  const r = runTransaction(engine, state, (tx) => {
+    for (const x of up) if (!terminated(engine, state, x).ok) writePath(state, P.minds_wake(x), at, tx);
+  });
+  if (!r.ok) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `wakes cannot be moved up: ${String(r.code)}`);
 }
 
 /** 写本人的记录：只写变了的项，空的项删去；都没变就不开事务。 @param {MindEngine} engine @param {object} state @param {string} id @param {{known: Known, goal: Option['goal'], wake: number | null}} m */
