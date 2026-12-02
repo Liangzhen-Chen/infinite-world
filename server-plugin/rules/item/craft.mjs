@@ -15,7 +15,7 @@
 //   练习：写入阶段在同一事务里调 rules/skill/learn.mjs#practice（技能 = 配方 skill，分钟 = 本次耗时，难度 = 配方 skillMin，来源 = rules.crafting.practiceSource）。
 // v1 没有读法的配方字段（inputs 为需求块引用、备选里 classes/matcats/abilities/where/req/times/per、产出的 materialFrom/templateFrom/attachTo/reaction、
 // 非 fixed 的产出分布、wasteFraction ≠ 0、workstation 非空、toolWear 非空非 0、逐件物原料）一律 E-ACT-WRITER-NOT-READY，不静默忽略。
-// 缺口：工具磨损（item.wearPerUse、配方 toolWear）v1 不做，石臼无限并用、不磨损（李白 12-02 裁定 6）。居民经同一原语做工成立，但还不会自己决定做工（裁定 9，下一片）。
+// 缺口：工具磨损（item.wearPerUse、配方 toolWear）v1 不做，石臼无限并用、不磨损（李白 12-02 裁定 6）。居民经同一原语做工，何时做见 rules/act/work-mind.mjs。
 // 归族（总纲 2.5「参数化标准复合模板」）：craft 不是新的正交原语族，只是 ledger.post（成对 sink_transform/src_transform、质量守恒）加 skill 练习律的复合模板，
 // 原语目录挂现有 transfer 族，待内核瘦身期归并（李白 12-02 裁定 2）。
 // 先判清醒（awake）不够即 E-ACT-CAPACITY；世界状态上的拒绝 E-ACT-PRECONDITION（带给玩家看的 reason）；参数不合 E-EFF-PARAM。解析阶段与写入阶段各核一遍，计划不同即拒。
@@ -80,7 +80,7 @@ const isCount = (v) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 
  * 配方的原料组（v1 读法，见文件头）：[[{items, qty, consumed}…]…]。
  * @param {CraftEngine} engine @param {string} recipe @returns {ReadonlyArray<ReadonlyArray<{items: readonly string[], qty: number, consumed: boolean}>>}
  */
-function inputGroups(engine, recipe) {
+export function inputGroups(engine, recipe) {
   const inputs = recipeCol(engine, recipe, COL.inputs);
   if (!isObj(inputs) || !Array.isArray(Object(inputs)[GROUPS])) throw notReady(`craft ${recipe}: ${COL.inputs} as a requirement reference is not built yet`);
   return Object(inputs)[GROUPS].map((/** @type {unknown} */ g) => (Array.isArray(g) ? g : []).map((/** @type {unknown} */ o) => {
@@ -97,7 +97,7 @@ function inputGroups(engine, recipe) {
  * 配方的产出行（v1 读法）：[{item, qty}]，qty 是一批的件数。
  * @param {CraftEngine} engine @param {string} recipe @returns {ReadonlyArray<{item: string, qty: number}>}
  */
-function outputRows(engine, recipe) {
+export function outputRows(engine, recipe) {
   const outs = recipeCol(engine, recipe, COL.outputs);
   return (Array.isArray(outs) ? outs : []).map((o) => {
     const row = Object(o);
@@ -142,7 +142,7 @@ export function checkRecipeTable(engine) {
  * 可取用的账户（见文件头）：本人及本户手边（reach.mjs#atHand）且没放下或就放在此地的实物，按账户串升序，带余额与物品。
  * @param {CraftEngine} engine @param {object} state @param {string} actor @returns {ReadonlyArray<{account: string, item: string, balance: number, instanced: boolean}>}
  */
-function reachable(engine, state, actor) {
+export function reachable(engine, state, actor) {
   const prefix = String(Object(ruleValue(engine.docData, LEDGER, ACCOUNT))[INSTANCE_LOT]);
   return [...atHand(engine, state, actor)].filter((a) => lotSpot(engine, state, a) === null || withinReach(engine, state, actor, a)).sort(cmp).flatMap((account) => {
     const { holder, resource, key } = parseAccount(engine, account);
@@ -152,9 +152,8 @@ function reachable(engine, state, actor) {
   });
 }
 
-/** 此刻所在地点的设施类型固定配着的器具（没有设施或没写为空）。 @param {CraftEngine} engine @param {object} state @param {string} actor @returns {readonly string[]} */
-function fixedTools(engine, state, actor) {
-  const here = placeOf(engine, state, actor);
+/** 这个地点的设施类型固定配着的器具（没有地点、没有设施或没写为空）。kernelApi fixedToolsAt。 @param {CraftEngine} engine @param {object} state @param {string | null} here @returns {readonly string[]} */
+export function fixedToolsAt(engine, state, here) {
   if (here === null) return [];
   const type = dimOrNull(engine, state, engine.bake.placeTree.kind, here, INTENDED_TYPE)?.value;
   if (typeof type !== 'string') return [];
@@ -163,7 +162,7 @@ function fixedTools(engine, state, actor) {
 }
 
 /** 工具备选里的一样物品够不够：手边有 qty 件，或只要 1 件且此地设施固定配着。 @param {ReadonlyArray<{item: string, balance: number}>} pool @param {readonly string[]} tools @param {string} item @param {number} qty */
-const hasTool = (pool, tools, item, qty) => pool.filter((a) => a.item === item).reduce((sum, a) => sum + a.balance, 0) >= qty || (qty === 1 && tools.includes(item));
+export const hasTool = (pool, tools, item, qty) => pool.filter((a) => a.item === item).reduce((sum, a) => sum + a.balance, 0) >= qty || (qty === 1 && tools.includes(item));
 
 /**
  * kernelApi stationHere（读数 recipe.station；菜单只在这时列出做工，李白 12-02 裁定 7）：这条配方要的工具（只用不消耗的各组）此刻是否齐备（手边或此地设施配着）。
@@ -172,8 +171,26 @@ const hasTool = (pool, tools, item, qty) => pool.filter((a) => a.item === item).
  */
 export function stationHere(engine, state, actor, recipe) {
   const pool = reachable(engine, state, actor);
-  const tools = fixedTools(engine, state, actor);
+  const tools = fixedToolsAt(engine, state, placeOf(engine, state, actor));
   return inputGroups(engine, recipe).filter((g) => g.every((o) => !o.consumed)).every((g) => g.some((o) => o.items.some((it) => hasTool(pool, tools, it, o.qty))));
+}
+
+/**
+ * 技能读数 s 的人做 batches 批要几分钟、出几件、洒几件（见文件头）。写者与居民打算（rules/act/work-mind.mjs）同一处算。kernelApi craftCost。
+ * @param {CraftEngine} engine @param {string} recipe @param {number} s @param {number} batches
+ * @returns {{minutes: number, outputs: Array<{item: string, made: number, spilled: number}>}}
+ */
+export function craftCost(engine, recipe, s, batches) {
+  const sFixed = fixedUnits(s);
+  const timeMult = lookupCurve(ruleValue(engine.docData, CRAFTING, RULE.masteryTimeCurve), sFixed);
+  const raw = fixedMultiply(fixedUnits(Number(recipeCol(engine, recipe, COL.minutes)) * batches), timeMult);
+  const minutes = Math.max(1, Number((raw + fixedScale() - 1n) / fixedScale()));
+  const spillFrac = lookupCurve(ruleValue(engine.docData, CRAFTING, RULE.skillYieldCurve), sFixed);
+  const outputs = outputRows(engine, recipe).map((o) => {
+    const made = o.qty * batches;
+    return { item: o.item, made, spilled: Number((BigInt(made) * spillFrac) / fixedScale()) };
+  });
+  return { minutes, outputs };
 }
 
 /**
@@ -199,7 +216,7 @@ function planCraft(engine, state, effect) {
   if (s < skillMin) throw refuse(`${actor} reads ${s} in ${skill}, ${recipe} needs ${skillMin}`, { reason: 'why_below_skill', have: s, want: skillMin });
   // 原料：逐组找第一个满足的备选；消耗的按账户串升序取够。
   const pool = reachable(engine, state, actor);
-  const tools = fixedTools(engine, state, actor);
+  const tools = fixedToolsAt(engine, state, placeOf(engine, state, actor));
   /** @type {Map<string, number>} */
   const taken = new Map();
   /** @type {Array<{account: string, resource: string, qty: number}>} */
@@ -225,18 +242,10 @@ function planCraft(engine, state, effect) {
       left -= q;
     }
   }
-  // 耗时与洒落。
-  const sFixed = fixedUnits(s);
-  const timeMult = lookupCurve(ruleValue(engine.docData, CRAFTING, RULE.masteryTimeCurve), sFixed);
-  const raw = fixedMultiply(fixedUnits(Number(recipeCol(engine, recipe, COL.minutes)) * batches), timeMult);
-  const minutes = Math.max(1, Number((raw + fixedScale() - 1n) / fixedScale()));
+  const cost = craftCost(engine, recipe, s, batches);
+  const { minutes } = cost;
   if (effect.maxMinutes !== undefined && minutes > Number(effect.maxMinutes)) throw refuse(`${recipe} × ${batches} takes ${minutes} minutes, more than ${Number(effect.maxMinutes)}`, { reason: 'why_too_long', minutes, limit: Number(effect.maxMinutes) });
-  const spillFrac = lookupCurve(ruleValue(engine.docData, CRAFTING, RULE.skillYieldCurve), sFixed);
-  const outputs = outputRows(engine, recipe).map((o) => {
-    const made = o.qty * batches;
-    const spilled = Number((BigInt(made) * spillFrac) / fixedScale());
-    return { resource: resourceOfItem(engine, o.item), made, spilled };
-  });
+  const outputs = cost.outputs.map((o) => ({ resource: resourceOfItem(engine, o.item), made: o.made, spilled: o.spilled }));
   return { actor, recipe, batches, skill, skillMin, minutes, draws, outputs };
 }
 
