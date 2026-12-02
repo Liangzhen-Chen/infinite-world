@@ -104,7 +104,7 @@ test('2 偷转组织公库：可支配分区、持有人是组织（不归玩家
 });
 
 test('3 偷转他人私户：另一个 person 名下的可支配账户转给化身 → E-ACT-PRECONDITION，他人账户与整份 state 不变；与合法一笔同提案也整笔拒', () => {
-  const { g, avatar, other } = boot('other');
+  const { g, avatar, other } = boot('other', true);
   const theirs = accountsOf(g.engine, g.state, other).find((a) => a.balance > 0 && isSpendable(g.engine, a.purpose));
   assert.ok(theirs, '前提：他人名下有钱物');
   const mine = accountsOf(g.engine, g.state, avatar).find((a) => a.resource === theirs.resource && isSpendable(g.engine, a.purpose)) ?? { account: openSpendable(g, avatar, theirs.resource) };
