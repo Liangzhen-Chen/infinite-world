@@ -4,6 +4,8 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
+import { init, loadSlot, replay_apply } from '../../server-plugin/index.mjs';
+import { express } from '../support/express.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
 import { accountsOf, openAccount, post, postMaterialized, transfer } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
@@ -179,4 +181,20 @@ test('5 限制转让（tr_bound）的起始钱：第 1 日照样从储备物化�
   // 对照：同样两腿走 postMaterialized 能过，上面的拒收不是因为账户没开或余额不够。
   assert.equal(attempt(avatar, locked, materialize((to) => legs(pool, to))).ok, true);
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
+});
+
+/** state.accounts 每个（持有者/分区/资源）格子里批次键的遍历顺序。 */
+const lotOrder = (state) => Object.fromEntries(Object.entries(state.accounts).flatMap(([h, byP]) => Object.entries(byP).flatMap(([p, byR]) =>
+  Object.entries(byR).map(([r, byK]) => [`${h}/${p}/${r}`, Object.keys(byK)]))));
+
+test('6 开局认领后存读档复演：saveDigest 一致，各格子里批次键的顺序也与存前一致（存档按键名排序，认领批次键须排在开放批次之后）', async () => {
+  const saveRoot = testTempRoot('day1-replay-'); ROOTS.push(saveRoot);
+  const g = await init(express.Router(), { saveRoot });
+  choose(g);
+  const before = lotOrder(g.state);
+  assert.ok(Object.values(before).some((keys) => keys.length > 1), '前提：认领后根名下应有同格的开放批次与认领批次');
+  const manifest = g.save(0);
+  const back = replay_apply(loadSlot({ slot: 0 }, { saveRoot }));
+  assert.equal(back.saveDigest, manifest.saveDigest);
+  assert.deepEqual(lotOrder(back.state), before);
 });

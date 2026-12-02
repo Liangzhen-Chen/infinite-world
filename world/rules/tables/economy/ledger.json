@@ -23,10 +23,10 @@
   },
   {
    "key": "unmaterialized",
-   "value": {"source": "src_genesis", "purpose": "purpose_unmaterialized", "reason": "verb_grant", "claimReason": "verb_transfer", "residentLot": "lot_u_residents", "openLot": "lot_u_open", "claimPrefix": "lot_u_for_"},
+   "value": {"source": "src_genesis", "purpose": "purpose_unmaterialized", "reason": "verb_grant", "claimReason": "verb_transfer", "residentLot": "lot_u_residents", "openLot": "lot_u_open", "claimPrefix": "lot_u_owned_"},
    "source": "docs/统一底层设计总纲.md 同源守恒、单一写者、原子事务各条；李白 2026-12-01 裁定方案 A（msg_a03e2621465d）",
    "grade": "designed",
-   "basis": "未物化储备（rules/economy/unmaterialized-pool.mjs）：还没实体化的人将来要领的起始钱物，只在第 0 日经 source 存入 purpose 分区（不可花、不进市场），以后在账户间划拨。按原资源种类存，不折成份额。本行只放来源、分区、事由与批次键，不放任何数量：常住居民按人相加，外来者取来历模板里每种资源的单人最大值，都在开局从出身条目与通用器具算出。residentLot 是居民份额的批次键；openLot 是外来者那一份（只有一份，依据是选来历动作 whenRX 的 player.avatarCount == 0）；claimPrefix + 领取人 id 是被认领后的批次键，没用完的锁在里面，别人领不到。claimReason 是认领那一笔（根名下换批次键）的事由"
+   "basis": "未物化储备（rules/economy/unmaterialized-pool.mjs）：还没实体化的人将来要领的起始钱物，只在第 0 日经 source 存入 purpose 分区（不可花、不进市场），以后在账户间划拨。按原资源种类存，不折成份额。本行只放来源、分区、事由与批次键，不放任何数量：常住居民按人相加，外来者取来历模板里每种资源的单人最大值，都在开局从出身条目与通用器具算出。residentLot 是居民份额的批次键；openLot 是外来者那一份（只有一份，依据是选来历动作 whenRX 的 player.avatarCount == 0）；claimPrefix + 领取人 id 是被认领后的批次键，没用完的锁在里面，别人领不到；认领批次在 openLot 之后才开，所以前缀按字典序排在 openLot 之后，存档按键名排序后读回，state.accounts 的键序与存前一致。claimReason 是认领那一笔（根名下换批次键）的事由"
   },
   {
    "key": "orgEndowment",

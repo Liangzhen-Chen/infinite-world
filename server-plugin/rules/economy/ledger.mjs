@@ -20,6 +20,7 @@ import { headerOf, tableOf } from '../body/body-plan.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { placeOf } from '../place/zone.mjs';
 import { registerTerminationCleanup } from '../lifecycle/terminate.mjs';
+import { controlledByPlayer } from '../social/control.mjs';
 
 // 规则表登记代号（world/rules/registry.json）与 rules.economyLedger 的键。
 export const LEDGER = 'economyLedger';
@@ -491,7 +492,7 @@ export function post(engine, state, entry, tx) {
 
 /**
  * 物化兑现（李白 2026-12-01 裁定，msg_b13abafc8762）：把未物化储备里已经预留的一笔发给新个体。与 post 同一主体、同样核对，只不核转让性：这是兑现份额，不是两个持有人之间的转让。
- * 只收一种形状，不合即 E-EFF-PARAM：恰两条账户腿（没有来源去处腿），同一资源，一出一入、数量相等，出账腿在 rules.economyLedger.unmaterialized.purpose 分区。
+ * 只收一种形状，不合即 E-EFF-PARAM：恰两条账户腿（没有来源去处腿），同一资源，一出一入、数量相等，出账腿在 rules.economyLedger.unmaterialized.purpose 分区，入账腿不在（同区自转不是兑现）。
  * @param {LedgerEngine} engine @param {LedgerState} state @param {{legs: unknown[], reason: string, refs?: Record<string, unknown>}} entry @param {unknown} tx
  */
 export function postMaterialized(engine, state, entry, tx) {
@@ -502,8 +503,9 @@ export function postMaterialized(engine, state, entry, tx) {
   const { purpose } = Object(ruleValue(engine.docData, LEDGER, RULE.unmaterialized));
   const shaped = legs.length === 2 && out.length === 1 && into.length === 1 && out[0].delta + into[0].delta === 0;
   const from = shaped ? parseAccount(engine, out[0].account) : undefined;
-  if (from === undefined || from.purpose !== purpose || parseAccount(engine, into[0].account).resource !== from.resource) {
-    throw new KernelError('E-EFF-PARAM', {}, `postMaterialized: want one leg out of ${String(purpose)} and one equal leg in, same resource, no source or sink`);
+  const to = shaped ? parseAccount(engine, into[0].account) : undefined;
+  if (from === undefined || to === undefined || from.purpose !== purpose || to.purpose === purpose || to.resource !== from.resource) {
+    throw new KernelError('E-EFF-PARAM', {}, `postMaterialized: want one leg out of ${String(purpose)} and one equal leg in outside it, same resource, no source or sink`);
   }
   writePost(engine, state, entry, false, tx);
 }
@@ -644,6 +646,8 @@ const PLACED_MEMO = 'rules/economy/ledger.mjs#placedLots';
 /**
  * kernelApi transfer（卷六 :290，post 的两腿简写）：from 减 qty、to 加 qty，两账户须是同一资源种类 resource。
  * 落点有值的批次（放在某处的货，lotSpot）一律不经本入口转手（防隔空取物；落点的改动只经 post 的 {splitFrom, spot}），两端任一有落点即 E-ACT-PRECONDITION。
+ * 转出账户的用途分区须可支配（isSpendable；未物化储备、托管、存量储备等专用分区谁都不能经转让挪走），否则 E-LEDGER-TRANSFER-RESTRICTED。
+ * 这些分区的钱物只经各自的专用入口动（物化兑现 postMaterialized、取用 post 等），不经本入口。
  * @param {LedgerEngine} engine @param {LedgerState} state @param {{from: string, to: string, resource: string, qty: number, reason: string}} t @param {unknown} tx
  */
 export function transfer(engine, state, t, tx) {
@@ -651,10 +655,26 @@ export function transfer(engine, state, t, tx) {
   const to = parseAccount(engine, t.to);
   if (from.resource !== t.resource || to.resource !== t.resource) throw new KernelError('E-EFF-PARAM', {}, `transfer: ${t.from} and ${t.to} must both hold ${t.resource}`);
   if (!isQty(t.qty)) throw new KernelError('E-EFF-PARAM', {}, 'transfer: qty must be a positive safe integer');
+  requireSpendable(engine, from, t.from);
   for (const end of [t.from, t.to]) {
     if (lotSpot(engine, state, end) !== null) throw new KernelError('E-ACT-PRECONDITION', {}, `transfer: ${end} is put down somewhere, it cannot be handed over from here`);
   }
   post(engine, state, { legs: [{ account: t.from, delta: -t.qty }, { account: t.to, delta: t.qty }], reason: t.reason }, tx);
+}
+
+/** 转出账户的用途分区不可支配即 E-LEDGER-TRANSFER-RESTRICTED（transfer 与原语写者同用这一处）。 @param {LedgerEngine} engine @param {Account} from @param {string} text */
+function requireSpendable(engine, from, text) {
+  if (!isSpendable(engine, from.purpose)) throw new KernelError('E-LEDGER-TRANSFER-RESTRICTED', {}, `transfer: ${text} is set aside (${from.purpose}), no one can hand it over`);
+}
+
+/**
+ * 玩家提案里的转让能动哪个账户：转出账户须可支配（requireSpendable），且其持有人是玩家此刻控制的实体（controlledByPlayer，玩家席位边），
+ * 否则 E-ACT-PRECONDITION（与存放写者「不是自己的账户」同码）。地点储备、组织公库、他人私户的持有人都不是玩家控制的实体，一律不能从这里转出。
+ * @param {LedgerEngine} engine @param {LedgerState} state @param {Account} from @param {string} text
+ */
+function requireCommandable(engine, state, from, text) {
+  requireSpendable(engine, from, text);
+  if (!controlledByPlayer(engine, state, from.holder)) throw new KernelError('E-ACT-PRECONDITION', {}, `transfer: ${text} belongs to ${from.holder}, who is not under the player's control`);
 }
 
 /**
@@ -686,16 +706,19 @@ function checkTogether(engine, state, from, to) {
 
 /**
  * transfer 原语的写者（卷九 :629；草案 §3 R0，经 state-owners systems.ledger.primitiveWriter 登记、内核 resolve 回落调用）：
- * 解析期核账户串，事由取 rules.economyLedger.primitiveReason；写入阶段调 transfer，账目成立后再核两人在不在一处（不在即抛，整笔撤回）。
+ * 解析期核账户串与转出权（requireCommandable），事由取 rules.economyLedger.primitiveReason；写入阶段再核一遍转出权（同一提案前面的效果可能已改了状态）后调 transfer，
+ * 账目成立后再核两人在不在一处（实物须当面交，不在即抛，整笔撤回）。规则层内部的划拨（开局入账、物化兑现、取用、存放）不经本写者，直接调 post / postMaterialized。
  * @param {LedgerEngine & import('../place/zone.mjs').ZoneEngine} engine @param {LedgerState} state @param {{from: string, to: string, qty: number}} effect
  */
 export function transferWriter(engine, state, effect) {
-  const { resource } = parseAccount(engine, effect.from);
+  const from = parseAccount(engine, effect.from);
   parseAccount(engine, effect.to);
+  requireCommandable(engine, state, from, effect.from);
   const reason = String(ruleValue(engine.docData, LEDGER, RULE.primitiveReason));
   return {
     write: (/** @type {unknown} */ tx) => {
-      transfer(engine, state, { from: effect.from, to: effect.to, resource, qty: effect.qty, reason }, tx);
+      requireCommandable(engine, state, from, effect.from);
+      transfer(engine, state, { from: effect.from, to: effect.to, resource: from.resource, qty: effect.qty, reason }, tx);
       checkTogether(engine, state, effect.from, effect.to);
     },
   };
