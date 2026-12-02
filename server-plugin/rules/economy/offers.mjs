@@ -3,6 +3,8 @@
 // 可对同地任何人（counterparty 为 null）或只对某一实体（定向）。挂单不锁、不扣钱物：应单时按世界当时的真实余额、位置与时刻经 bilateralTrade 交割，
 // 任一条件不满足整笔回滚、要约原样留着。应单方只对自己那一腿签字，挂单方的一腿由他挂单时已签。
 // 不认谁是化身：postOffer / cancelOffer / acceptOffer 玩家与 NPC 同一入口；玩家原语写者（offer.post / offer.cancel / offer.accept）另在解析期与写入期各核一遍玩家只动自己受控实体的一腿。
+// 菜单入口（PLAY1 买卖入口）：offersFacing / offersInView / offerHere / payingAccount 是只读派生，供动作候选、视图与付款账户读数；
+// offer.post 可给 wantResource 代替 wantTo（写者取已有随身同资源账户或开新批次），offer.accept 写者先核付款腿付不付得出、给可读拒因。三个规则函数的成交语义不变。
 // 要约账簿 tradeOffers（唯一写者本文件，state-owners.d/economy.json）：过期的 open 要约在下一次写入时标 expired；已终结（filled / cancelled / expired）的要约
 // 按成交记录同一观测窗口（rules.valuation.tradeWindowMinutes）在终结后滚动清掉，账簿不无限膨胀。
 import { KernelError } from '../../kernel/errors.mjs';
@@ -10,11 +12,12 @@ import { readPath, writePath, kindOfEntity } from '../../kernel/storage.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { controlledByPlayer } from '../social/control.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
-import { accountsOf, parseAccount, isSpendable } from './ledger.mjs';
+import { accountsOf, parseAccount, isSpendable, openAccount, lotSpot, vocabEntry, FAM } from './ledger.mjs';
+import { zoneAt } from '../place/zone.mjs';
 import { bilateralTrade, tradeWindow, whereOf, requireCommandable, receivingAccount } from './trade.mjs';
 
 const STATUS = Object.freeze({ open: 'open', filled: 'filled', cancelled: 'cancelled', expired: 'expired' });
-const refuse = (/** @type {string} */ why) => new KernelError('E-ACT-PRECONDITION', {}, why);
+const refuse = (/** @type {string} */ why, /** @type {Record<string, string | number>} */ facts = {}) => new KernelError('E-ACT-PRECONDITION', facts, why);
 const param = (/** @type {string} */ why) => new KernelError('E-EFF-PARAM', {}, why);
 const isQty = (/** @type {unknown} */ v) => Number.isSafeInteger(v) && Number(v) > 0;
 
@@ -140,6 +143,80 @@ export function acceptOffer(engine, state, args, tx) {
   return record;
 }
 
+/**
+ * 此刻对 who 摆着的要约（只读）：open、未到期，且公开（不定向）、定向给 who 或就是 who 挂的；按挂单先后。菜单候选（act/catalog.mjs 的记录来源 tradeOffer）与视图同用这一处。
+ * @param {OfferEngine} engine @param {object} state @param {string | null} who @returns {readonly Offer[]}
+ */
+export function offersFacing(engine, state, who) {
+  if (who === null) return [];
+  const now = clockMinute(engine, state);
+  return bookOf(engine, state).offers.filter((o) => o.status === STATUS.open && (o.expiresAtMinute === null || now < o.expiresAtMinute)
+    && (o.counterparty === null || o.counterparty === who || o.maker === who));
+}
+
+/** 动作槽位记录来源的名字（动作行 recordKind 写它，act/catalog.mjs 按它取 offersFacing 的 id）。 */
+export const OFFER_RECORD = 'tradeOffer';
+
+/** 要约是不是挂在 who 此刻所在的地点（whereOf 的所在地点；没有地点的要约、没有位置的人都不算）。 @param {OfferEngine} engine @param {object} state @param {string} who @param {Offer} o */
+export function offerHere(engine, state, who, o) {
+  return o.place !== null && whereOf(engine, state, who)?.[0] === o.place;
+}
+
+/**
+ * 菜单视图里的要约（只读）：对 who 摆着的要约里挂在此地的与 who 自己挂的；只给 id、是否自己挂的、地点、两腿的资源与数量、到期时刻，不出挂单人与账户串。
+ * @param {OfferEngine} engine @param {object} state @param {string | null} who
+ */
+export function offersInView(engine, state, who) {
+  if (who === null) return null;
+  return Object.freeze(offersFacing(engine, state, who).filter((o) => o.maker === who || offerHere(engine, state, who, o)).map((o) => Object.freeze({
+    id: o.id, mine: o.maker === who, place: o.place,
+    give: Object.freeze({ resource: o.give.resource, qty: o.give.qty }), want: Object.freeze({ resource: o.want.resource, qty: o.want.qty }),
+    expiresAtMinute: o.expiresAtMinute,
+  })));
+}
+
+/** 按 id 找要约，没有即 null（只读；菜单读数用，不抛）。 @param {OfferEngine} engine @param {object} state @param {unknown} id @returns {Offer | null} */
+export function offerOrNull(engine, state, id) {
+  return bookOf(engine, state).offers.find((o) => o.id === id) ?? null;
+}
+
+/**
+ * 应单方付这一腿的账户（只读）：名下同 want.resource、可支配，且随身或放在要约所在地点的账户，随身的在前；先取余额够 want.qty 的第一个，都不够取第一个；
+ * 一个都没有即按挂单方收货账户同键给出应单方那一户（未开户、余额 0），交写者按「数量不够」拒。
+ * @param {OfferEngine} engine @param {object} state @param {string} taker @param {Offer} o @returns {string}
+ */
+export function payingAccount(engine, state, taker, o) {
+  const near = accountsOf(engine, state, taker).filter((a) => a.resource === o.want.resource && isSpendable(engine, a.purpose))
+    .map((a) => ({ a, spot: lotSpot(engine, state, a.account) }))
+    .filter(({ spot }) => spot === null || (o.place !== null && zoneAt(engine, state, spot) === o.place))
+    .sort((x, y) => Number(x.spot !== null) - Number(y.spot !== null))
+    .map(({ a }) => a);
+  const pick = near.find((a) => a.balance >= o.want.qty) ?? near[0];
+  return pick === undefined ? receivingAccount(engine, o.want.toAccount, taker) : pick.account;
+}
+
+/**
+ * 挂单方收 wantResource 的账户（写入期）：名下同资源、可支配、随身（没放下）的第一个账户；没有即按出物账户的用途开一个零余额新批次。
+ * @param {OfferEngine} engine @param {object} state @param {string} fromText @param {string} resource @param {unknown} tx @returns {string}
+ */
+function wantAccount(engine, state, fromText, resource, tx) {
+  const give = parseAccount(engine, fromText);
+  const mine = accountsOf(engine, state, give.holder).find((a) => a.resource === resource && isSpendable(engine, a.purpose) && lotSpot(engine, state, a.account) === null);
+  return mine === undefined ? openAccount(engine, state, give.holder, { kind: resource }, give.purpose, tx) : mine.account;
+}
+
+/**
+ * 应单方那一腿此刻付不付得出（写者层，给玩家可读的拒因）：放下了的货不能当面交出；余额不够即「数量不够」并带实有与所需。
+ * @param {OfferEngine} engine @param {object} state @param {Record<string, unknown>} effect
+ */
+function requirePayable(engine, state, effect) {
+  const o = offerOf(engine, state, effect.offer);
+  const from = String(effect.from);
+  if (lotSpot(engine, state, from) !== null) throw refuse(`offer.accept: ${from} is put down somewhere, pick it up first`, { reason: 'why_already_put_down' });
+  const have = accountsOf(engine, state, parseAccount(engine, from).holder).find((a) => a.account === from)?.balance ?? 0;
+  if (have < o.want.qty) throw refuse(`offer.accept: ${from} holds ${have}, ${o.id} wants ${o.want.qty}`, { reason: 'why_not_enough', have, want: o.want.qty });
+}
+
 /** 写入期的写者：解析期与写入期各跑一遍 check（同一提案前面的效果可能已改了状态），再调规则函数。 @param {() => void} check @param {(tx: unknown) => unknown} run */
 const guarded = (check, run) => { check(); return { write: (/** @type {unknown} */ tx) => { check(); run(tx); } }; };
 
@@ -150,8 +227,19 @@ const guarded = (check, run) => { check(); return { write: (/** @type {unknown} 
  * @param {OfferEngine} engine @param {object} state @param {Record<string, unknown>} effect
  */
 export function offerWriter(engine, state, effect) {
-  if (effect.op === 'offer.post') return guarded(() => requireCommandable(engine, state, String(effect.from)), (tx) => postOffer(engine, state, effect, tx));
-  if (effect.op === 'offer.accept') return guarded(() => requireCommandable(engine, state, String(effect.from)), (tx) => acceptOffer(engine, state, effect, tx));
+  if (effect.op === 'offer.post') {
+    // 求物给 wantTo（账户串）或 wantResource（资源代号）：后者解析期核资源在词表里，写入期取挂单方已有的同资源随身账户或开新批次，再交原 postOffer。
+    // 二选一由原语目录的 oneOf 核（kernel/transaction.mjs#checkEffect）。
+    const byResource = effect.wantResource !== undefined;
+    return guarded(() => {
+      requireCommandable(engine, state, String(effect.from));
+      if (byResource) vocabEntry(engine, FAM.resource, effect.wantResource);
+    }, (tx) => {
+      const { wantResource, ...rest } = effect;
+      postOffer(engine, state, byResource ? { ...rest, wantTo: wantAccount(engine, state, String(effect.from), String(wantResource), tx) } : rest, tx);
+    });
+  }
+  if (effect.op === 'offer.accept') return guarded(() => { requireCommandable(engine, state, String(effect.from)); requirePayable(engine, state, effect); }, (tx) => acceptOffer(engine, state, effect, tx));
   const maker = () => offerOf(engine, state, effect.offer).maker;
   return guarded(() => {
     const o = offerOf(engine, state, effect.offer);

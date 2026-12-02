@@ -280,9 +280,14 @@
    "required": {
     "from": "account",
     "qty": "integer",
-    "wantTo": "account",
     "wantQty": "integer"
    },
+   "oneOf": [
+    [
+     {"wantTo": "account"},
+     {"wantResource": "ref"}
+    ]
+   ],
    "optional": {
     "counterparty": "id",
     "expiresAtMinute": "integer"

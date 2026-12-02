@@ -133,5 +133,50 @@
   "menu": {"group": "menu_work", "order": 2},
   "shapeFrom": null, "sourceStrength": {},
   "basis": "拿起：把放在某处的货拿回身上。候选是名下落点有值的账户（放在哪儿都列）；经 core.json + 效果族 + 通用原语 stow（原语第 22 条），不为任何物品、资源或地点写专属分支（亮圳 11-30 21:14 选丙，李白 E3 裁定，design_spec）。槽位 goods 是自己账户候选（code 槽新指向 ownAccount，线上只给资源代号）；qty 是件数，上限取 9007199254740991（账本的安全整数界，是技术上限，不是玩法上限；真正的限制是余额，由存放写者核，超出报 E-ACT-PRECONDITION）。耗时 1 分钟（rules.social.stow.minutes，design_spec，由效果族的 time 输出给）。可用条件只问行动者在不在世界里（actor.present：在世且有位置），玩家与居民一样（亮圳 2026-12-01 11:46 拆锁）；只给玩家看菜单由 menuOf 管；放下要在自己住处这一格、拿起要在放着的那处，菜单不按位置筛，由写者拒并说明。排在取用之后"
+ },
+ "act_offer_post": {
+  "class": "acls_work",
+  "slots": {
+   "goods": {"kind": "code", "multi": false, "ownAccount": true, "filter": ["tf_account_carried"], "required": true},
+   "qty": {"kind": "number", "multi": false, "min": 1, "max": 9007199254740991, "unit": "count", "required": true},
+   "want": {"kind": "code", "multi": false, "vocab": "resource", "filter": ["tf_resource_physical"], "required": true},
+   "wantQty": {"kind": "number", "multi": false, "min": 1, "max": 9007199254740991, "unit": "count", "required": true}
+  },
+  "capability": null, "requirement": null,
+  "whenRX": "actor.present",
+  "consent": [], "answer": null, "intimate": false, "baseMinutes": 0, "workFromEdge": null, "stages": [], "resumable": false, "check": null,
+  "effects": {"critical_failure": null, "failure": null, "partial": null, "success": [{"family": "eff_offer_post", "params": {}}], "critical_success": null},
+  "backlash": [], "costRows": [], "skillGain": null, "decision": null,
+  "menu": {"group": "menu_trade", "order": 0},
+  "shapeFrom": null, "sourceStrength": {},
+  "basis": "挂单（PLAY1 买卖入口，李白 12-02 批，design_spec）：拿随身的一种货出 qty 件，求 wantQty 件某种实物（铜钱也是实物）。槽位 goods 是自己随身账户候选（筛选同放下），want 是资源词表里的实物候选，qty、wantQty 是件数，上限取 9007199254740991（账本安全整数上界，非游戏上限）；余额够不够、两物同不同由写者核。不定价、不按物品或地点分支；类 acls_work 只为取一个动作类，挂单本身不推进时钟"
+ },
+ "act_offer_accept": {
+  "class": "acls_work",
+  "slots": {
+   "offer": {"kind": "code", "multi": false, "recordKind": "tradeOffer", "filter": ["tf_offer_here_others"], "required": true}
+  },
+  "capability": null, "requirement": null,
+  "whenRX": "actor.present",
+  "consent": [], "answer": null, "intimate": false, "baseMinutes": 0, "workFromEdge": null, "stages": [], "resumable": false, "check": null,
+  "effects": {"critical_failure": null, "failure": null, "partial": null, "success": [{"family": "eff_offer_accept", "params": {}}], "critical_success": null},
+  "backlash": [], "costRows": [], "skillGain": null, "decision": null,
+  "menu": {"group": "menu_trade", "order": 1},
+  "shapeFrom": null, "sourceStrength": {},
+  "basis": "应单（PLAY1 买卖入口，李白 12-02 批，design_spec）：选此地别人挂着的一条要约成交。槽位 offer 是要约记录候选（此地、不是自己的），没有即不出这条；付款账户由读数派生，余额不够由写者带实有与所需拒"
+ },
+ "act_offer_cancel": {
+  "class": "acls_work",
+  "slots": {
+   "offer": {"kind": "code", "multi": false, "recordKind": "tradeOffer", "filter": ["tf_offer_mine"], "required": true}
+  },
+  "capability": null, "requirement": null,
+  "whenRX": "actor.present",
+  "consent": [], "answer": null, "intimate": false, "baseMinutes": 0, "workFromEdge": null, "stages": [], "resumable": false, "check": null,
+  "effects": {"critical_failure": null, "failure": null, "partial": null, "success": [{"family": "eff_offer_cancel", "params": {}}], "critical_success": null},
+  "backlash": [], "costRows": [], "skillGain": null, "decision": null,
+  "menu": {"group": "menu_trade", "order": 2},
+  "shapeFrom": null, "sourceStrength": {},
+  "basis": "撤单（PLAY1 买卖入口，李白 12-02 批，design_spec）：撤回自己挂着的一条要约。槽位 offer 是自己挂的要约记录候选，没有即不出这条"
  }
 }

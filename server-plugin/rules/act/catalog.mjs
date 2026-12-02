@@ -17,8 +17,9 @@ import { governorOf } from '../polity/govern.mjs';
 import { controlledByPlayer, controlledEntities } from '../social/control.mjs';
 import { placeChainOf } from '../place/zone.mjs';
 import { nowOf } from '../time_env/env.mjs';
-import { accountsOf, isSpendable, parseAccount, physicalItemOf, lotSpot, takeableMaterials } from '../economy/ledger.mjs';
+import { accountsOf, isSpendable, parseAccount, physicalItemOf, lotSpot, takeableMaterials, FAM as LEDGER_FAM } from '../economy/ledger.mjs';
 import { othersWithinReach } from '../place/reach.mjs';
+import { OFFER_RECORD, offersFacing, offerOrNull, offerHere, offersInView, payingAccount } from '../economy/offers.mjs';
 import { walkMinutes } from '../travel/walk.mjs';
 import { ingestible } from '../status/ingest.mjs';
 import { terminated } from '../body/action-capacity.mjs';
@@ -41,14 +42,20 @@ const EMPTY = 'empty';
 const DEGREES = Object.freeze(['critical_failure', 'failure', 'partial', 'success', 'critical_success']);
 const NO_CHECK_DEGREE = 'success';
 // code 槽的指向（卷九 §2.2 slots 行四种：entityKind、vocab、recordKind、tableRow；ownAccount 是 ALIVE-1 PR-B0 加的第五种）；本阶段实现 tableRow、vocab（候选取词表族条目，PR-A）与 ownAccount，其余加载即 E-ACT-ROW。
+// recordKind 现亦实现（PLAY1 买卖入口）：候选是规则层登记的一种状态记录此刻对行动者摆着的那些（RECORD_SOURCES；PLAY1 买卖入口：要约），候选即记录 id，筛选照旧读命名空间读数。
 // ownAccount：候选是行动者自己名下余额为正、用途可支配（spendable，托管一类不列）的账户（卷二 §1.5 accounts 的首段是实体，不是 recordKind 的槽位来源，卷二 §1.9 排除，所以另立一种指向）。线上只给每个候选的资源代号
 // （按候选次序，可重复），不出账户串与批次键（同 selfOf）；意图里的值是候选下标，由 pick 换回账户串交效果族。
 const CODE_TARGETS = Object.freeze(['entityKind', 'vocab', 'recordKind', 'tableRow', 'ownAccount']);
 const TABLE_ROW = 'tableRow';
 const VOCAB = 'vocab';
 const OWN_ACCOUNT = 'ownAccount';
+const RECORD_KIND = 'recordKind';
+/** 记录来源：记录种类 → (engine, state, 行动者) → 此刻对行动者摆着的记录 id（次序即候选次序）。加一种只添一项。 */
+const RECORD_SOURCES = Object.freeze({
+  [OFFER_RECORD]: (/** @type {any} */ engine, /** @type {object} */ state, /** @type {string | null} */ actor) => offersFacing(engine, state, actor).map((o) => o.id),
+});
 /** 槽位是不是候选来自数据表、词表族或自己账户的 code 槽（三种指向都有候选，同一套筛选与下标）。 */
-const hasCandidates = (slot) => Object.hasOwn(slot, 'table') || Object.hasOwn(slot, VOCAB) || Object.hasOwn(slot, OWN_ACCOUNT);
+const hasCandidates = (slot) => Object.hasOwn(slot, 'table') || Object.hasOwn(slot, VOCAB) || Object.hasOwn(slot, OWN_ACCOUNT) || Object.hasOwn(slot, RECORD_KIND);
 // 词表族名（卷九 §2.1；卷四 §2.4 origin 族）。
 const FAM = Object.freeze({ actClass: 'act_class', menuGroup: 'menu_group', filter: 'target_filter', origin: 'origin' });
 // 出身维度（卷四 §2.3 :226 person.origin）与出身条目的开关字段（设计册 14 §4.7；条目字段见 _vocab.json origin 族 basis）。
@@ -70,7 +77,7 @@ const ACT_RULES = 'act';
 const ADVANCE_MAX = 'advanceMaxMinutes';
 const ORIGINS = 'playerOrigins';
 // 本模块提供读数的命名空间（登记行在 state-owners.json rxNamespaces；读数含义见那里的 entry 列）。
-const NS = Object.freeze({ walkable: 'place.walkable', slot: 'slot', avatarCount: 'player.avatarCount', present: 'actor.present', originOpen: 'origin.open', speciesPlayable: 'species.playable', lodgeable: 'place.lodgeable', sameGovernor: 'place.sameGovernor', takeable: 'stock.takeable', actMax: 'act.maxMinutes', physical: 'account.physical', putDown: 'account.putDown', ingestible: 'account.ingestible' });
+const NS = Object.freeze({ walkable: 'place.walkable', slot: 'slot', avatarCount: 'player.avatarCount', present: 'actor.present', originOpen: 'origin.open', speciesPlayable: 'species.playable', lodgeable: 'place.lodgeable', sameGovernor: 'place.sameGovernor', takeable: 'stock.takeable', actMax: 'act.maxMinutes', physical: 'account.physical', putDown: 'account.putDown', ingestible: 'account.ingestible', resPhysical: 'resource.physical', offerHere: 'offer.here', offerMine: 'offer.mine', payFrom: 'offer.payFrom' });
 // 读数依赖别的槽位已选值的命名空间（菜单投影时槽位未选，缺这些读数不算不过，到 resolve 再判；同 whenHolds 的 slot.* 口径）。依赖槽位的判据只在此一处列。
 const SLOT_DEPENDENT = Object.freeze([NS.slot, NS.sameGovernor]);
 const slotDependent = (/** @type {string} */ key) => SLOT_DEPENDENT.some((ns) => key.startsWith(`${ns}${PATH_SEP}`));
@@ -99,8 +106,9 @@ const SLOT_KINDS = Object.freeze({
     load(ctx, s, at) {
       const targets = CODE_TARGETS.filter((t) => s[t] !== undefined && s[t] !== null);
       if (targets.length !== 1) throw new KernelError('E-ACT-ROW', {}, `${at}: exactly one of ${CODE_TARGETS.join(', ')}`);
-      if (targets[0] !== TABLE_ROW && targets[0] !== VOCAB && targets[0] !== OWN_ACCOUNT) throw new KernelError('E-ACT-ROW', {}, `${at}: ${targets[0]} slots not implemented in this stage`);
+      if (targets[0] !== TABLE_ROW && targets[0] !== VOCAB && targets[0] !== OWN_ACCOUNT && targets[0] !== RECORD_KIND) throw new KernelError('E-ACT-ROW', {}, `${at}: ${targets[0]} slots not implemented in this stage`);
       if (targets[0] === OWN_ACCOUNT && s[OWN_ACCOUNT] !== true) throw new KernelError('E-ACT-ROW', {}, `${at}: ${OWN_ACCOUNT} must be true`);
+      if (targets[0] === RECORD_KIND && !Object.hasOwn(RECORD_SOURCES, s[RECORD_KIND])) throw new KernelError('E-ACT-ROW', {}, `${at}: record kind ${JSON.stringify(s[RECORD_KIND])} has no source`);
       // 候选来源：数据表的行（tableRow）或词表族的条目（vocab）；筛选同一套（词表条目没有维度，筛选只能读命名空间读数，求值缺读数即不算过）。
       const source = s[targets[0]];
       if (targets[0] === TABLE_ROW && !ctx.registry.tables.has(source)) throw new KernelError('E-ACT-ROW', {}, `${at}: table ${JSON.stringify(source)} not registered`);
@@ -109,8 +117,10 @@ const SLOT_KINDS = Object.freeze({
       if (!Array.isArray(filters)) throw new KernelError('E-ACT-ROW', {}, `${at}: filter must be a list`);
       // 词表族可与数据表同名：词表候选一律按没有维度编译，不借同名表的维度。
       const kind = targets[0] === TABLE_ROW ? source : null;
+      // 记录候选同词表候选：没有维度，筛选只读命名空间读数。
       const filterTrees = Object.freeze(filters.map((f) => ctx.filterTree(f, kind, at)));
       if (targets[0] === OWN_ACCOUNT) return { [OWN_ACCOUNT]: true, filters: filterTrees };
+      if (targets[0] === RECORD_KIND) return { [RECORD_KIND]: source, filters: filterTrees };
       return { [targets[0] === VOCAB ? VOCAB : 'table']: source, filters: filterTrees };
     },
     offer(engine, state, row, slot, actor) {
@@ -354,9 +364,25 @@ export function nsReadsFor(engine, state, at) {
     // 候选地点走不走得过去（同一聚落、不在原地、走得动；travel/walk.mjs#walkMinutes 与步行写者同一处判）；没有行动者即假。
     Object.defineProperty(reads, NS.walkable, { enumerable: true, get: () => typeof at.actor === 'string' && walkable(engine, state, at.actor, String(at.candidate)) });
     Object.defineProperty(reads, NS.ingestible, { enumerable: true, get: () => typeof at.actor === 'string' && ingestible(engine, state, at.actor, String(at.candidate)) });
+    // 候选资源是不是实物（资源条目有物品字段，ledger.mjs#physicalItemOf；铜钱也是）；不是资源条目即假。
+    Object.defineProperty(reads, NS.resPhysical, { enumerable: true, get: () => Object.hasOwn(Object(Object(engine.vocab.families[LEDGER_FAM.resource]).entries), String(at.candidate)) && physicalItemOf(engine, String(at.candidate)) !== null });
+    // 候选要约挂在行动者此刻所在地点、是行动者自己挂的（economy/offers.mjs#offerHere 与视图同一处判）；不是要约或没有行动者即假。
+    Object.defineProperty(reads, NS.offerHere, { enumerable: true, get: () => {
+      const o = offerOrNull(engine, state, at.candidate);
+      return o !== null && typeof at.actor === 'string' && offerHere(engine, state, at.actor, o);
+    } });
+    Object.defineProperty(reads, NS.offerMine, { enumerable: true, get: () => typeof at.actor === 'string' && offerOrNull(engine, state, at.candidate)?.maker === at.actor });
   }
   for (const [name, v] of Object.entries(at.slots || {})) {
     reads[`${NS.slot}${PATH_SEP}${name}`] = v;
+    // 该槽所选要约由行动者应单时付的账户（economy/offers.mjs#payingAccount）；该槽选的不是要约或没有行动者即缺读数。
+    if (typeof v === 'string' && typeof at.actor === 'string') {
+      const actor = at.actor;
+      Object.defineProperty(reads, `${NS.payFrom}${PATH_SEP}${name}`, { enumerable: true, get: () => {
+        const o = offerOrNull(engine, state, v);
+        return o === null ? undefined : payingAccount(engine, state, actor, o);
+      } });
+    }
     // 候选与该槽所选地点同属一个统治组织（S2-TP1 C；主会话问2 丑：子站点按坐标改挂后「属于某村」由卷八辖区定，不看包含树，卷八 :1708 勘误 1123k32、卷十 :499）。
     // 统治归属只经 rules/polity/govern.mjs#governorOf；任一端无主即假。
     if (typeof at.candidate === 'string' && typeof v === 'string') {
@@ -482,6 +508,7 @@ function candidatesOf(engine, state, actId, slotName, actor) {
   // 自己账户：行动者名下余额为正、用途可支配的账户，按 accountsOf 次序（账户串序）；后面接放在同一地点、够得着的别人的账户（ALIVE-1，place/reach.mjs）；没有行动者即没有候选。
   const ids = Object.hasOwn(slot, OWN_ACCOUNT)
     ? (actor === null ? [] : [...accountsOf(engine, state, actor).filter((a) => a.balance > 0 && isSpendable(engine, a.purpose)).map((a) => a.account), ...othersWithinReach(engine, state, actor)])
+    : Object.hasOwn(slot, RECORD_KIND) ? RECORD_SOURCES[slot[RECORD_KIND]](engine, state, actor)
     : Object.keys(Object.hasOwn(slot, 'table') ? engine.registry.tables.get(slot.table).rows : Object(Object(engine.vocab.families[slot.vocab]).entries)).sort();
   return ids.filter((id) => passes(engine, state, slot, id, actor));
 }
@@ -630,7 +657,8 @@ export function menuOf(engine, state, subjectId) {
   const here = subject === null ? null : hereOf(engine, state, subject);
   const visible = [...new Set([...(subject === null ? [] : [subject]), ...openPlacesOf(engine, state), ...(here === null ? [] : here.chain)])];
   // 此刻（S2-T1 草案 §5）：第几天、日内分钟、历法、季节、节气、天气，纯派生；没有化身只给系统时间。
-  return Object.freeze({ affordances: affordances(engine, state, subject), visible: Object.freeze(visible), here, now: nowOf(engine, state, subject), self: selfOf(engine, state, subject) });
+  // 要约（PLAY1 买卖入口）：此地对我摆着的与我自己挂的（economy/offers.mjs#offersInView），没有化身为 null。
+  return Object.freeze({ affordances: affordances(engine, state, subject), visible: Object.freeze(visible), here, now: nowOf(engine, state, subject), self: selfOf(engine, state, subject), offers: offersInView(engine, state, subject) });
 }
 
 /**
