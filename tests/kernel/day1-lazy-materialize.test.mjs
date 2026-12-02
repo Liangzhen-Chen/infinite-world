@@ -198,3 +198,30 @@ test('6 开局认领后存读档复演：saveDigest 一致，各格子里批次�
   assert.equal(back.saveDigest, manifest.saveDigest);
   assert.deepEqual(lotOrder(back.state), before);
 });
+
+test('7 反向：第 1 日踏入第二郡、县储备的住处口粮先被合法划走，物化触发 provisionHome 份额不够 → E-LEDGER-CAPPED-DIRECT，整笔回滚（不少发、不留半截账户与物品、不铸新、守恒）', () => {
+  assert.ok(FAR.length >= 1, '前提：第二郡有手写居民');
+  const g = boot('far-short', (raw) => { tableOfKind(raw, 'place').rows[FAR_COUNTY].ledgerHolder = true; });
+  assert.equal(g.advance(DAY).ok, true);
+  const avatar = choose(g);
+  for (const id of FAR) assert.equal(g.state.created[id], undefined, `前提：${id} 还没物化`);
+  // 先把该县储备里的住处口粮经 postMaterialized（储备 → 可支配分区的唯一合法出口）整份划给化身，制造「县储备不足」的真实前提。
+  const purpose = String(Object(g.engine.docData.tableDocs.economyLedger.rows.find((r) => r.key === 'unmaterialized').value).purpose);
+  const pools = accountsOf(g.engine, g.state, FAR_COUNTY).filter((a) => a.purpose === purpose && a.resource === STAPLE && a.balance > 0);
+  assert.ok(pools.length > 0, '前提：第二郡储备里存有住处口粮');
+  const drained = runTransaction(g.engine, g.state, (tx) => {
+    const to = openAccount(g.engine, g.state, avatar, { kind: STAPLE }, 'purpose_general', tx);
+    for (const a of pools) postMaterialized(g.engine, g.state, { legs: [{ account: a.account, delta: -a.balance }, { account: to, delta: a.balance }], reason: 'verb_grant' }, tx);
+  });
+  assert.equal(drained.ok, true, JSON.stringify(drained));
+  assert.equal(reserveLeft(g.state, STAPLE, FAR_COUNTY), 0, '前提：县储备口粮已空');
+  const before = minted(g);
+  const snap = clone(g.state);
+  const r = g.submitProposal({ effects: [{ op: 'move', subject: avatar, to: FAR_PLACE }] });
+  assert.equal(r.ok, false, JSON.stringify(r));
+  assert.equal(r.code, CAPPED);
+  assert.deepEqual(clone(g.state), snap, '整笔回滚：居民未物化、没有半截账户或物品、化身没挪动');
+  for (const id of FAR) assert.equal(g.state.created[id], undefined, `${id} 未物化`);
+  assert.deepEqual(minted(g), before, 'src_genesis 不铸新');
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+});

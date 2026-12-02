@@ -263,6 +263,17 @@
    }
   },
   {
+   "op": "trade",
+   "family": "trade",
+   "channel": "ledger",
+   "required": {
+    "from": "account",
+    "qty": "integer",
+    "counterFrom": "account",
+    "counterQty": "integer"
+   }
+  },
+  {
    "op": "ingest",
    "family": "ingest",
    "channel": "ledger",
