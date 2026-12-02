@@ -87,6 +87,15 @@ function needNums(d, keys, pos) {
   if (pos && !(Number(d[pos]) > 0)) throw paramErr(`distribution ${String(d.dist)}: ${pos} must be > 0`);
 }
 
+/** uniform 的上下端（卷二 :333）：min、max 须是数且 min < max，否则 E-DIM-SAMPLE-PARAM；drawByKey 与 distributionMax 共用。 @param {Record<string, unknown>} d @returns {{lo: bigint, hi: bigint}} */
+function uniformBounds(d) {
+  needNums(d, ['min', 'max'], '');
+  const lo = fixedUnits(Number(d.min));
+  const hi = fixedUnits(Number(d.max));
+  if (!(lo < hi)) throw paramErr('distribution uniform: min must be < max');
+  return { lo, hi };
+}
+
 // 分布种类 → 取值（卷二 :331–:335）。数值分布返回 SCALE 标度定点（bigint），categorical 返回键（string）。
 /** @type {Record<string, (engine: SampleEngine, d: Record<string, unknown>, key: string) => bigint | string>} */
 const DRAW = {
@@ -101,10 +110,7 @@ const DRAW = {
     return fixedExp(x * fixedScale()) / fixedScale();
   },
   uniform: (engine, d, key) => {
-    needNums(d, ['min', 'max'], '');
-    const lo = fixedUnits(Number(d.min));
-    const hi = fixedUnits(Number(d.max));
-    if (!(lo < hi)) throw paramErr('distribution uniform: min must be < max');
+    const { lo, hi } = uniformBounds(d);
     const r = uniformOf(engine, key);
     return lo + ((hi - lo) * r.u) / r.range;
   },
@@ -138,16 +144,15 @@ function clamped(d, v) {
 }
 
 /**
- * 数值分布取值的客观上界（与 drawByKey 同一组分布）：有 clamp 取 clamp 上端，uniform 取 max 与 clamp 上端里小的；其余没有上界即 null。只读，不抽样。
+ * 数值分布取值的客观上界（与 drawByKey 同一组分布、同一夹取）：uniform 取 max 经 clamp 夹取后的值（clamp 整段高于 max 时即 clamp 下端），
+ * 其余有 clamp 取 clamp 上端，没有即 null。参数与 clamp 形状不合照 drawByKey 报 E-DIM-SAMPLE-PARAM。只读，不抽样。
  * @param {unknown} distribution @returns {number | null}
  */
 export function distributionMax(distribution) {
   const d = Object(distribution);
+  if (d.dist === 'uniform') return fixedToNumber(clamped(d, uniformBounds(d).hi));
   // clamped 先核 clamp 形状（不合即 E-DIM-SAMPLE-PARAM），再取上端。
-  const top = Object.hasOwn(d, 'clamp') && clamped(d, 0n) !== undefined ? Number(d.clamp[1]) : null;
-  if (d.dist !== 'uniform') return top;
-  needNums(d, ['min', 'max'], '');
-  return top === null ? Number(d.max) : Math.min(top, Number(d.max));
+  return Object.hasOwn(d, 'clamp') && clamped(d, 0n) !== undefined ? Number(d.clamp[1]) : null;
 }
 
 /**
