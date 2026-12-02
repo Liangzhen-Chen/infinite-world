@@ -99,8 +99,8 @@ test('接单中途存档，读档接着做完交割；两条线 saveDigest 一�
   const g2 = replay_apply(loadSlot(saved, { saveRoot: root }));
   assert.equal(g2.saveDigest, saved.saveDigest);
   assert.equal(jobOf(g2, npc), offer);
-  until(g, () => offerRow(g, offer).status === 'filled');
-  ok(g2.advance(now(g) - now(g2)));
+  // 推进请求本身进日志、算进 saveDigest，两条线须按同样的步子走。
+  until({ advance: (m) => { ok(g2.advance(m)); return g.advance(m); } }, () => offerRow(g, offer).status === 'filled');
   assert.equal(offerRow(g2, offer).status, 'filled');
   assert.equal(saveSlot(g2, 1).saveDigest, saveSlot(g, 2).saveDigest);
 });
