@@ -33,7 +33,7 @@ const felt = (g, id) => needCourses(g.engine, g.state, id, now(g)).filter((c) =>
 const reachesKitchen = (g, id) => KITCHENS.some((k) => { try { walkMinutes(g.engine, g.state, id, k); return true; } catch { return false; } });
 
 /** 开局，挑一个此刻没有感觉到任何需要、在自己家、家户有燕麦、走得到灶房的居民；化身走到他家，带着钱。 */
-async function scene(tag) {
+async function scene(tag, { grantCoin = true } = {}) {
   const root = testTempRoot(tag);
   ROOTS.push(root);
   const { g, who, residents } = await openWorld(root);
@@ -47,7 +47,7 @@ async function scene(tag) {
   const home = rows[npc].homePlace;
   if (placeOf(g.engine, g.state, who) !== home) ok(g.submitProposal({ effects: [{ op: 'move', subject: who, to: home }] }));
   let coin = '';
-  ok(runTransaction(g.engine, g.state, (tx) => {
+  if (grantCoin) ok(runTransaction(g.engine, g.state, (tx) => {
     coin = openAccount(g.engine, g.state, who, { kind: COIN }, 'purpose_general', tx);
     post(g.engine, g.state, { legs: [{ source: 'src_genesis', resource: COIN, qty: 10 }, { account: coin, delta: 10 }], reason: 'verb_grant' }, tx);
   }));
@@ -85,19 +85,22 @@ test('玩家挂单收面粉：居民接单、拿燕麦去舂、走回交割；�
 });
 
 test('接单中途存档，读档接着做完交割；两条线 saveDigest 一致', async () => {
-  const { g, npc, bid, root } = await scene('npc-work-save-');
-  const offer = bid(1);
-  think(g, npc);
-  ok(g.advance(10));
-  assert.equal(jobOf(g, npc), offer, '前提：做到一半');
-  assert.equal(offerRow(g, offer).status, 'open');
+  // 读档复演只认日志里的输入：这条的前提全走真实入口（菜单挂单、推进，居民自己拿主意），不直接写账、不替居民调 decide。
+  const { g, who, root } = await scene('npc-work-save-', { grantCoin: false });
+  const menu = g.menu(who).affordances.find((x) => x.act === 'act_offer_post');
+  const money = accountsOf(g.engine, g.state, who).filter((a) => menu.slots.goods.includes(a.resource)).sort((a, b) => b.balance - a.balance)[0].resource;
+  ok(g.act({ act: menu.act, slots: { goods: menu.slots.goods.indexOf(money), want: menu.slots.want.indexOf(FLOUR) }, numbers: { qty: 2, wantQty: 1 } }));
+  const offer = g.state.tradeOffers.offers.at(-1).id;
+  const worker = () => Object.keys(g.state.minds).find((id) => jobOf(g, id) === offer);
+  until(g, () => worker() !== undefined);
+  const npc = worker();
+  assert.equal(offerRow(g, offer).status, 'open', '前提：做到一半');
   const saved = saveSlot(g, 0);
   const g2 = replay_apply(loadSlot(saved, { saveRoot: root }));
   assert.equal(g2.saveDigest, saved.saveDigest);
   assert.equal(jobOf(g2, npc), offer);
   until(g, () => offerRow(g, offer).status === 'filled');
-  const minutes = now(g) - now(g2);
-  ok(g2.advance(minutes));
+  ok(g2.advance(now(g) - now(g2)));
   assert.equal(offerRow(g2, offer).status, 'filled');
   assert.equal(saveSlot(g2, 1).saveDigest, saveSlot(g, 2).saveDigest);
 });
