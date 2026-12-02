@@ -33,3 +33,7 @@ button { margin: .3rem .3rem 0 0; padding: .2rem .8rem; border: 1px solid var(--
 .feedback > span + span::before { content: " · "; color: var(--muted); }
 .feedback span span::before, li span span::before { content: none !important; }
 .feedback[data-result="rejected"], .feedback[data-result="error"] { border-top-color: #a3322a; color: #a3322a; }
+/* PLAY1：菜单按组分块；快捷按钮一行排开。 */
+.group { border: 0; padding: 0; margin: 0 0 .6rem; }
+.group > legend { font-weight: bold; color: var(--muted); padding: 0; margin-bottom: .3rem; }
+.quick { margin: 0 .4rem .4rem 0; }

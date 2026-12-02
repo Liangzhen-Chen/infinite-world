@@ -82,7 +82,8 @@ const KIND_FAMILY = 'stock_kind';
 const MATTER_FAMILY = 'matter';
 const ITEM = Object.freeze({ holds: 'holdsLiquid', sealed: 'sealed', volume: 'volumeCapacity', maxLoad: 'maxLoadKg' });
 const POS = 'pos';
-const refuse = (/** @type {string} */ why) => new KernelError('E-ACT-PRECONDITION', {}, why);
+/** 拒收（E-ACT-PRECONDITION）：why 给开发者看；facts 是给玩家看的客观事实（reason 代号与数，PLAY1 李白 12-02 全甲），经 errors.mjs#factsOf 回到回包。 */
+const refuse = (/** @type {string} */ why, /** @type {Record<string, string | number>} */ facts = {}) => new KernelError('E-ACT-PRECONDITION', facts, why);
 const gcd = (/** @type {bigint} */ a, /** @type {bigint} */ b) => { let x = a < 0n ? -a : a; let y = b < 0n ? -b : b; while (y !== 0n) [x, y] = [y, x % y]; return x; };
 
 // 有理数 [分子, 分母]（分母恒正），只在本文件算装载与件数用。
@@ -117,7 +118,7 @@ function stockUnitOf(engine, state, place) {
     return { unit: access, facility: true };
   }
   if (isStockUnit(engine, state, place)) return { unit: place, facility: false };
-  throw refuse(`${place}: there is nothing here to draw from (no stock unit, no access to one)`);
+  throw refuse(`${place}: there is nothing here to draw from (no stock unit, no access to one)`, { reason: 'why_no_source_here' });
 }
 
 /** 是否存量单元（挂 rules.gen.roleTract 所指组件类）。 @param {StockEngine} engine @param {object} state @param {string} id @returns {boolean} */
@@ -257,7 +258,7 @@ function stockKindOf(engine, state, unit, stock) {
  */
 function takeLiquid(engine, state, t) {
   const pair = takePairOfMaterial(engine, t.stock);
-  if (pair === null) throw refuse(`${t.stock} is not a stock this world can draw from yet`);
+  if (pair === null) throw refuse(`${t.stock} is not a stock this world can draw from yet`, { reason: 'why_cannot_draw' });
   const available = stockTakeAvailable(engine, state, { unit: t.unit, stockResource: pair.stockResource, product: pair.product });
   const room = roomFor(engine, state, t.actor, pair.product, t.matter);
   return { stockResource: pair.stockResource, product: pair.product, available, room, pieceMass: stockTakePiece(engine, pair.stockResource, pair.product).massSi };
@@ -280,7 +281,7 @@ function planTake(engine, state, effect) {
   const limit = Object.hasOwn(effect, 'maxMinutes') ? Number(effect.maxMinutes) : ceiling;
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > ceiling) throw new KernelError('E-EFF-PARAM', {}, `take.maxMinutes must be an integer in [1, ${ceiling}]`);
   if (!Number.isSafeInteger(effort) || effort < 1) throw new KernelError('E-EFF-PARAM', {}, 'take.effortMinutes must be a positive integer');
-  if (effort > limit) throw refuse(`${effort} minute(s) of work is more than one outing allows (${limit})`);
+  if (effort > limit) throw refuse(`${effort} minute(s) of work is more than one outing allows (${limit})`, { reason: 'why_outing_too_long', minutes: effort, limit });
   const method = Object(ruleRow(engine.docData, METHODS, String(effect.method)));
   const up = awake(engine, state, actor);
   if (!up.ok) throw new KernelError('E-ACT-CAPACITY', {}, `${actor} is not awake (${up.reason})`);
@@ -290,25 +291,25 @@ function planTake(engine, state, effect) {
   }
   const { unit, facility } = stockUnitOf(engine, state, place);
   const here = zoneAt(engine, state, dim(engine, state, kindOfEntity(engine, state, actor), actor, POS).value);
-  if (!facility && (here === null || owningStockUnit(engine, state, here) !== unit)) throw refuse(`${actor} is not within ${unit}, cannot reach it from here`);
+  if (!facility && (here === null || owningStockUnit(engine, state, here) !== unit)) throw refuse(`${actor} is not within ${unit}, cannot reach it from here`, { reason: 'why_not_same_place' });
   const kind = stockKindOf(engine, state, unit, stock);
-  if (kind === null) throw refuse(`${unit} holds no ${stock} that can be drawn (only liquids can be drawn so far)`);
-  if (!method.stockKinds.includes(kind.id)) throw refuse(`${String(effect.method)} cannot work ${kind.id} stock`);
+  if (kind === null) throw refuse(`${unit} holds no ${stock} that can be drawn (only liquids can be drawn so far)`, { reason: 'why_cannot_draw' });
+  if (!method.stockKinds.includes(kind.id)) throw refuse(`${String(effect.method)} cannot work ${kind.id} stock`, { reason: 'why_method_unfit' });
   const taker = kind.entry.taker;
-  if (typeof taker !== 'string' || !Object.hasOwn(TAKERS, taker)) throw refuse(`${kind.id} stock cannot be taken yet: no way to do it has been built`);
-  if (typeof kind.entry.matter !== 'string') throw refuse(`${kind.id} stock: what it turns into once taken is not known, it cannot be put into a container`);
+  if (typeof taker !== 'string' || !Object.hasOwn(TAKERS, taker)) throw refuse(`${kind.id} stock cannot be taken yet: no way to do it has been built`, { reason: 'why_cannot_draw' });
+  if (typeof kind.entry.matter !== 'string') throw refuse(`${kind.id} stock: what it turns into once taken is not known, it cannot be put into a container`, { reason: 'why_cannot_draw' });
   const matter = Object(vocabEntry(engine, MATTER_FAMILY, kind.entry.matter));
   const t = TAKERS[taker](engine, state, { actor, unit, stock, matter: { needsHolds: matter.needsHolds === true, needsSealed: matter.needsSealed === true } });
   const byEffort = floorDivR([BigInt(effort) * fixedUnits(Number(method.rateKgPerMinute)), fixedScale()], t.pieceMass);
   const qty = minB(minB(BigInt(t.available), byEffort), t.room);
   if (qty < 1n) {
-    if (t.available < 1) throw refuse(`${unit} has run dry of ${stock}`);
-    if (t.room < 1n) throw refuse(`${actor} has no container with room left for ${t.product}`);
-    throw refuse(`${effort} minute(s) of effort draws less than one piece`);
+    if (t.available < 1) throw refuse(`${unit} has run dry of ${stock}`, { reason: 'why_source_dry' });
+    if (t.room < 1n) throw refuse(`${actor} has no container with room left for ${t.product}`, { reason: 'why_no_container' });
+    throw refuse(`${effort} minute(s) of effort draws less than one piece`, { reason: 'why_effort_too_small', minutes: effort });
   }
   const k = Number(qty);
   const tripMinutes = facility ? localTrip(engine, state, { subject: actor, place, returnExtraKg: fixedToNumber((qty * t.pieceMass[0] * fixedScale()) / t.pieceMass[1]) }) : 0;
-  if (effort + tripMinutes > limit) throw refuse(`${effort} minute(s) of work plus a ${tripMinutes} minute round trip is more than one outing allows (${limit})`);
+  if (effort + tripMinutes > limit) throw refuse(`${effort} minute(s) of work plus a ${tripMinutes} minute round trip is more than one outing allows (${limit})`, { reason: 'why_outing_too_long', minutes: effort + tripMinutes, limit });
   return { unit, stockResource: t.stockResource, product: t.product, qty: k, tripMinutes, advanceMinutes: effort + tripMinutes, actor };
 }
 
@@ -374,9 +375,9 @@ export function vesselHolds(engine, state, { id, kind }, d) {
 export function sourceHere(engine, state, actor, place, stock) {
   const { unit, facility } = stockUnitOf(engine, state, place);
   const pos = dim(engine, state, kindOfEntity(engine, state, actor), actor, POS).value;
-  if (!facility || !placeChainOf(engine, state, pos).includes(place)) throw refuse(`${actor} is not at ${place}`);
+  if (!facility || !placeChainOf(engine, state, pos).includes(place)) throw refuse(`${actor} is not at ${place}`, { reason: 'why_not_same_place' });
   const pair = drawnAt(engine, state, place).some((d) => d.stock === stock) ? takePairOfMaterial(engine, stock) : null;
-  if (pair === null) throw refuse(`${unit} holds no ${stock} that can be drawn`);
+  if (pair === null) throw refuse(`${unit} holds no ${stock} that can be drawn`, { reason: 'why_cannot_draw' });
   return Object.freeze({ unit, stockResource: pair.stockResource, product: pair.product, available: stockTakeAvailable(engine, state, { unit, stockResource: pair.stockResource, product: pair.product }) });
 }
 
@@ -416,8 +417,8 @@ export function takeWriter(engine, state, effect) {
     advanceMinutes: plan.advanceMinutes,
     write: (/** @type {unknown} */ tx) => {
       const now = planTake(engine, state, effect);
-      if (now.qty < plan.qty) throw refuse(`take: ${plan.qty} pieces were planned, only ${now.qty} can be had now`);
-      if (now.tripMinutes !== plan.tripMinutes) throw refuse(`take: the round trip was planned as ${plan.tripMinutes} minute(s), now ${now.tripMinutes}`);
+      if (now.qty < plan.qty) throw refuse(`take: ${plan.qty} pieces were planned, only ${now.qty} can be had now`, { reason: 'why_source_short', have: now.qty, want: plan.qty });
+      if (now.tripMinutes !== plan.tripMinutes) throw refuse(`take: the round trip was planned as ${plan.tripMinutes} minute(s), now ${now.tripMinutes}`, { reason: 'why_trip_changed', minutes: now.tripMinutes });
       postStockTake(engine, state, { unit: plan.unit, stockResource: plan.stockResource, product: plan.product, qty: plan.qty, holder: plan.actor, reason: stockTakeRule(engine).reason }, tx);
     },
   };

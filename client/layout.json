@@ -1,5 +1,5 @@
 {
- "source": "S1-4 草案 §3.2（主会话裁定 Q7 甲三栏、Q8 记录栏只有代号与数、Q9 甲 3 个存档槽）；卷二十九 总则 6（面板上出现哪些部件按行在显示配置表里）。S2-U1 用 world/display/panels.json 的面板与部件行替换本表",
+ "source": "PLAY1 稳定线（李白 12-02 全甲：快捷操作由 menu_group 与 quickGroups 驱动，按组分块，身上分随身与存放，拒收事实 facts 的数值键显示名）；S1-4 草案 §3.2（主会话裁定 Q7 甲三栏、Q8 记录栏只有代号与数、Q9 甲 3 个存档槽）；卷二十九 总则 6（面板上出现哪些部件按行在显示配置表里）。S2-U1 用 world/display/panels.json 的面板与部件行替换本表",
  "title": "uitok_title",
  "routes": {"menu": "../menu", "export": "../save_export", "import": "../save_import"},
  "i18n": {"locales": "i18n/locales.json", "labels": {"zh": "i18n/labels.zh.json"}},
@@ -8,9 +8,10 @@
  "enumKeys": {"result": "reply_result", "save": "save_op"},
  "timeUnit": "minute",
  "saveSlot": "uitok_fld_slot",
+ "facts": {"have": "uitok_fact_have", "want": "uitok_fact_want", "room_l": "uitok_fact_room_l", "want_l": "uitok_fact_want_l", "minutes": "uitok_fact_minutes", "limit": "uitok_fact_limit"},
  "columns": [
   ["uitok_blk_now", "uitok_blk_here", "uitok_blk_self"],
-  ["uitok_blk_menu"],
+  ["uitok_blk_quick", "uitok_blk_menu"],
   ["uitok_blk_save", "uitok_blk_log"]
  ],
  "blocks": [
@@ -31,10 +32,13 @@
   ]},
   {"block": "uitok_blk_here", "kind": "chain", "path": "here.chain"},
   {"block": "uitok_blk_self", "kind": "table", "tables": [
-   {"token": "uitok_fld_accounts", "path": "self.accounts", "key": ["resource"], "cols": [{"paths": ["resource"], "kind": "code"}, {"paths": ["balance"], "kind": "int"}]},
+   {"token": "uitok_fld_needs", "path": "self.needs", "key": ["status"], "cols": [{"paths": ["status"], "kind": "code"}, {"paths": ["severity"], "kind": "percent"}]},
+   {"token": "uitok_fld_carried", "path": "self.carried", "key": ["resource"], "cols": [{"paths": ["resource"], "kind": "code"}, {"paths": ["balance"], "kind": "int"}]},
+   {"token": "uitok_fld_stored", "path": "self.stored", "key": ["resource"], "cols": [{"paths": ["resource"], "kind": "code"}, {"paths": ["balance"], "kind": "int"}, {"paths": ["place"], "kind": "code"}]},
    {"token": "uitok_fld_holdings", "path": "self.holdings", "key": ["kind"], "countUnnamed": true, "selfPath": "self.subject", "cols": [{"paths": ["kind"], "kind": "code"}, {"paths": ["template", "subject"], "kind": "code"}]},
    {"token": "uitok_fld_skills", "path": "self.skills", "key": ["skill"], "cols": [{"paths": ["skill"], "kind": "code"}, {"paths": ["value"], "kind": "int"}, {"paths": ["band"], "kind": "code"}]}
   ]},
+  {"block": "uitok_blk_quick", "kind": "quick", "path": "menu", "menu": "uitok_blk_menu", "groups": ["menu_consume", "menu_work", "menu_time"]},
   {"block": "uitok_blk_menu", "kind": "menu", "path": "menu", "submit": "uitok_btn_submit"},
   {"block": "uitok_blk_save", "kind": "save", "slotToken": "uitok_fld_slot", "slots": [1, 2, 3],
    "buttons": {"save": "uitok_btn_save", "load": "uitok_btn_load", "export": "uitok_btn_export", "import": "uitok_btn_import"},

@@ -3,15 +3,15 @@
 // 候选编号经 candidatesOf 换成 id（与菜单投影同一函数，R9-1.2）；效果经效果族求值（effects.mjs），提案由调用方交 submitProposal 落事务。
 // 只认行字段，不按动作、槽位或族代号分支。纯函数：被拒返回 {ok:false, code}，不写状态；日志由调用方 transaction.mjs#processInput 记（被拒也记）。
 
-import { KernelError, reportError } from '../../kernel/errors.mjs';
-import { shapeOf, whenHolds, defaultActor } from './catalog.mjs';
+import { KernelError, reportError, factsOf } from '../../kernel/errors.mjs';
+import { shapeOf, whenHolds, defaultActor, slotsOfTargets } from './catalog.mjs';
 import { effects } from './effects.mjs';
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 /**
  * @param intent 意图：act、actor（可缺省或空即无行动者，开局建档）、slots、numbers
- * @returns {{ok: true, proposal: {actor?: string, effects: Array<Record<string, unknown>>}} | {ok: false, code: string}}
+ * @returns {{ok: true, proposal: {actor?: string, effects: Array<Record<string, unknown>>}} | {ok: false, code: string, facts?: Readonly<Record<string, unknown>>}}
  */
 export function resolveIntent(engine, state, intent) {
   try {
@@ -24,13 +24,16 @@ export function resolveIntent(engine, state, intent) {
     if (actor !== null && typeof actor !== 'string') throw new KernelError('E-ACT-SLOT', {}, 'actor must be an id or null');
     // 先判可用条件里不看槽位的部分：不在世界里的行动者（组织等）一律是 E-ACT-PRECONDITION，不会先在收窄槽位时撞上读不到身体的错（审查 §6.2）。
     if (!whenHolds(engine, state, row.id, { actor }, false)) throw new KernelError('E-ACT-PRECONDITION', {}, `${row.id}: whenRX does not hold`);
-    const { values, tables } = shapeOf(engine, state, row.id, intent, actor);
+    // 意图带 targets（按候选 id 选槽，PLAY1）即先经同一候选函数换成编号并入 slots，再走原来的 shape 段；不带的意图照旧。
+    const shaped = intent.targets === undefined ? intent : { ...intent, slots: slotsOfTargets(engine, state, row.id, intent.targets, intent.slots, actor) };
+    const { values, tables } = shapeOf(engine, state, row.id, shaped, actor);
     if (!whenHolds(engine, state, row.id, { actor, slots: values }, true)) throw new KernelError('E-ACT-PRECONDITION', {}, `${row.id}: whenRX does not hold`);
     const ctx = { act: row.id, actor, target: actor, slot: values, slotTable: tables };
     const prims = row.calls.flatMap((call) => effects(engine, state, call.family, ctx).map((out) => ({ op: out.op, ...out.params })));
     // 意图本身已作输入条目记进日志（transaction.mjs#submitIntent），提案只带原语与行动者（有耗时即由它占着活动，kernel/transaction.mjs#startActivity）。
     return { ok: true, proposal: actor === null ? { effects: prims } : { actor, effects: prims } };
   } catch (e) {
-    return { ok: false, code: String(reportError(e)) };
+    const facts = factsOf(e);
+    return { ok: false, code: String(reportError(e)), ...(Object.keys(facts).length > 0 ? { facts } : {}) };
   }
 }
