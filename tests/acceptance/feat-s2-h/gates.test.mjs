@@ -51,13 +51,26 @@ test('4. exclusive 让出：同一标的再开一条互斥边，旧边先按 vac
   assert.ok(oldSeat, '前提：化身有一条现役席位边');
   assert.equal(S.HK[S.SEAT_KIND].exclusive, true, '前提：席位种类 exclusive 为真（数据推出）');
 
-  const r = await S.openHolding(world, S.SEAT_KIND, avatar, avatar);
-  assert.equal(S.isOk(r), true, `再开一条同种席位边应成功（旧边让出）：${JSON.stringify(r)}`);
-  const live = S.seatEdgesOf(world, avatar);
-  assert.equal(live.length, 1, '让出后同一标的的现役席位边至多一条');
-  assert.notEqual(live[0].edge, oldSeat.edge, '现役的应是新边');
+  // 席位边事后不许从外部再开：拒，state 逐位不变，旧边仍现役，零持有事件。
+  const before = S.snap(world);
+  const denied = await S.openHolding(world, S.SEAT_KIND, avatar, avatar);
+  S.assertRejected(world, before, denied, 'E-ACT-PRECONDITION');
+  assert.deepEqual(S.seatEdgesOf(world, avatar).map((e) => e.edge), [oldSeat.edge]);
+  assert.equal(S.holdingEventsAt(world, denied.seq).length, 0);
+
+  // exclusive 让出：换数据里可开、exclusive、离任关边的种类（按字段挑）。
+  const kind = Object.keys(S.HK).sort().find((k) => { const h = S.HK[k]; return h.exclusive && h.vacated === 'ho_close' && !h.concluded && !h.carriesRel && !h.intimate && h.holdWhile === null && h.admission === null && h.capacityKey === null && h.holderMax === null && h.incompatible.length === 0 && h.from.includes('agent') && h.to.includes('agent') && k !== S.SEAT_KIND; });
+  assert.ok(kind, '前提：数据中应有可开的 exclusive 种类');
+  const liveOf = () => S.liveEdges(world).filter((e) => e.kind === kind && e.subject === avatar);
+  assert.equal(S.isOk(await S.openHolding(world, kind, avatar, avatar)), true);
+  const [first] = liveOf();
+  const r = await S.openHolding(world, kind, avatar, avatar);
+  assert.equal(S.isOk(r), true, `再开一条同种互斥边应成功（旧边让出）：${JSON.stringify(r)}`);
+  const live = liveOf();
+  assert.equal(live.length, 1, '让出后同一标的的现役边至多一条');
+  assert.notEqual(live[0].edge, first.edge, '现役的应是新边');
   const evs = S.holdingEventsAt(world, r.seq);
-  const ended = evs.filter((e) => e.payload?.change === 'ended' && e.payload.edge === oldSeat.edge);
+  const ended = evs.filter((e) => e.payload?.change === 'ended' && e.payload.edge === first.edge);
   const established = evs.filter((e) => e.payload?.change === 'established' && e.payload.edge === live[0].edge);
   assert.equal(ended.length, 1, '旧边的结束应恰发一条持有变化事件');
   assert.equal(established.length, 1, '新边的建立应恰发一条持有变化事件');
