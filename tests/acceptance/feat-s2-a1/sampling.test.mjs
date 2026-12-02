@@ -2,20 +2,61 @@
 // 出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-a1。口径见 docs/卡档案/feat-s2-a1/出题.md（drawByKey 逐值比对的口径说明）。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { FOCUS, PERSON, SPECIES, freshWorld, chooseFocusOrigin, cleanup, propsOf, canon, isOk } from './support.mjs';
+import { FOCUS, PERSON, SPECIES, ROOT, WORLDGEN, freshWorld, chooseFocusOrigin, cleanup, propsOf, posOf, canon, isOk, tableRowsOf } from './support.mjs';
+import { vocabOf } from '../../support/governor-of-data.mjs';
 import { dim } from '../../../server-plugin/kernel/dimensions.mjs';
 
 after(cleanup);
 
-test('3a. 作者值不被改写：物化后居民的 birthMinute 与 species 等于作者行的值（作者行与偏离合并读，经公开维度读入口 dim），没有账户', async () => {
+// ALIVE-1（PR #81）起开局住处存粮：每户一份（记在家户组织名下）、没有家户的人各一份（记在本人名下），内容由数据表推出：
+// worldgen.homeProvision → 词表 starter_kit 条目（器具 items 与主食 staple）；物品 → 资源经词表 resource 的 outfit.resourceItemField 字段反查。
+// 手写居民 origin 为空，没有出身给予（无货币、无随身起始物），故本人账户要么没有，要么只有这份住处器具与口粮，且都在 outfit.purpose 用途、批次放在住处落脚处。
+const KIT = vocabOf(ROOT).starter_kit.entries[WORLDGEN.homeProvision];
+const OUTFIT = tableRowsOf(ROOT, 'social.json').outfit;
+const RESOURCES = vocabOf(ROOT).resource.entries;
+const resourceOf = (item) => {
+  const hits = Object.keys(RESOURCES).filter((k) => RESOURCES[k][OUTFIT.resourceItemField] === item);
+  assert.equal(hits.length, 1, `${item} 应恰对应一个资源条目`);
+  return hits[0];
+};
+
+test('3a. 作者值不被改写：物化后居民的 birthMinute 与 species 等于作者行的值（作者行与偏离合并读，经公开维度读入口 dim）；本人账户只可能是住处器具与口粮', async () => {
   const { world } = await freshWorld();
   assert.equal(isOk((await chooseFocusOrigin(world)).r), true);
   const read = (id, d) => dim(world.engine, world.state, 'person', id, d).value;
+  const kitWant = new Map(KIT.items.map((x) => [resourceOf(x.item), x.n]));
+  const staple = resourceOf(KIT.staple);
+  let single = 0;
   for (const id of FOCUS) {
     assert.equal(read(id, 'birthMinute'), PERSON[id].birthMinute, `${id} 的 birthMinute 应等于作者行`);
     assert.equal(read(id, 'species'), PERSON[id].species, `${id} 的 species 应等于作者行`);
-    assert.equal(world.state.accounts?.[id], undefined, `${id} 不应开户（origin 为空）`);
+    assert.equal(PERSON[id].origin, null, `前提：${id} 是手写居民（origin 为空）`);
+    const acct = world.state.accounts?.[id];
+    if (typeof PERSON[id].household === 'string') {
+      assert.equal(acct, undefined, `${id} 有家户，住处存粮记在家户名下，本人不应开户`);
+      continue;
+    }
+    single += 1;
+    assert.deepEqual(Object.keys(acct ?? {}), [OUTFIT.purpose], `${id} 没有家户，应单人开户且只有 ${OUTFIT.purpose} 用途`);
+    const book = acct[OUTFIT.purpose];
+    assert.deepEqual(Object.keys(book).sort(), [...kitWant.keys(), staple].sort(), `${id} 账户应恰为住处器具与口粮，无货币、无其他随身物`);
+    const spot = posOf(world, id);
+    assert.ok(spot && typeof spot === 'object', `前提：${id} 有位置`);
+    for (const [res, lots] of Object.entries(book)) {
+      const qtys = Object.values(lots);
+      const total = qtys.reduce((a, b) => a + b, 0);
+      if (kitWant.has(res)) {
+        assert.equal(total, kitWant.get(res), `${id} 的 ${res} 应为 ${kitWant.get(res)} 件`);
+        assert.ok(qtys.every((q) => q === 1), `${id} 的器具 ${res} 应逐件成批（每批 1 件）`);
+      } else {
+        assert.ok(Number.isInteger(total) && total > 0, `${id} 的口粮 ${res} 应为正整数件`);
+      }
+      for (const key of Object.keys(lots)) {
+        assert.deepEqual(world.state.stockLots?.[id]?.[OUTFIT.purpose]?.[res]?.[key]?.spot, spot, `${id} 的 ${res} 批次 ${key} 应放在住处落脚处`);
+      }
+    }
   }
+  assert.ok(single > 0, '前提：落脚郡里应有没有家户的手写居民（数据推出），否则单人开户分支未被覆盖');
 });
 
 test('3b. 采样值落在物种的 bodyMassKg.clamp 内：adultMassKg 为有限数且在所选物种的 clamp 区间里', async () => {
