@@ -1,5 +1,5 @@
 // 首片五类动作网页闭环端到端（李白 12-02）：真宿主（tools/host/serve.mjs）+ 真浏览器，零 mock、不改任何数值。操作全经页面卡片：
-// 开局住进有居民常住的屋子 → 等 → 睡到不困、再点给拒因 → 吃喝 → 挂单、撤单、再挂单收面粉，居民自己去舂了回来卖给化身 → 走到灶房自己做工长技能。
+// 开局 → 等 → 睡到不困、再点给拒因 → 吃喝 → 走到居民家门口挂单、撤单、再挂单收面粉，居民自己去舂了回来卖给化身 → 走到灶房自己做工长技能。
 // 地点、配方、物品从世界数据与 view 回复里挑。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -24,7 +24,8 @@ const resourceOf = (/** @type {string} */ item) => String(Object.entries(json('w
 const IN_RES = resourceOf(INPUT.items[0]);
 const OUT_RES = resourceOf(OUTPUT.item);
 const equipped = (/** @type {string} */ id) => (FACILITIES[PLACES[id]?.intendedType]?.tools?.length ?? 0) > 0;
-const HOMES = new Set(Object.values(PEOPLE).map((/** @type {any} */ p) => p.homePlace));
+/** 屋子 → 常住人数。 */
+const HOMES = Object.values(PEOPLE).reduce((m, /** @type {any} */ p) => m.set(p.homePlace, (m.get(p.homePlace) ?? 0) + 1), new Map());
 const WAIT_MS = 120000;
 
 test('首片网页闭环：休息、移动、吃喝、挂单买卖、做工练艺、居民应单加工交割', async (t) => {
@@ -89,11 +90,11 @@ test('首片网页闭环：休息、移动、吃喝、挂单买卖、做工练�
 
   await page.goto(ready);
   await page.locator('form').first().waitFor();
-  // 开局：出生地下辖配着工具设施，落脚处是该聚落里有居民常住的屋子。
+  // 开局：出生地下辖配着工具设施，落脚处是该聚落里没配工具的地方。
   const opening = (await V()).menu[0];
   const village = opening.slots.place.find((/** @type {string} */ p) => Object.keys(PLACES).some((id) => PLACES[id].parent === p && equipped(id)));
-  const lodge = opening.slots.lodge.find((/** @type {string} */ id) => PLACES[id]?.parent === village && !equipped(id) && HOMES.has(id));
-  assert.ok(village && lodge, '前提：有带灶房的聚落与有人常住的落脚处');
+  const lodge = opening.slots.lodge.find((/** @type {string} */ id) => PLACES[id]?.parent === village && !equipped(id));
+  assert.ok(village && lodge, '前提：有带灶房的聚落与落脚处');
   await okPlay(opening.act, { place: village, lodge });
   await page.locator('form[data-action="act_wait"]').waitFor();
 
@@ -122,6 +123,11 @@ test('首片网页闭环：休息、移动、吃喝、挂单买卖、做工练�
   }
   assert.ok(fed, '吃喝减轻了需要');
 
+  // 移动：走到常住人口最多的一户门口（那里放着他们的存粮）。
+  const door = [...(await entryOf('act_walk')).slots.place].filter((/** @type {string} */ id) => HOMES.has(id)).sort((a, b) => Number(HOMES.get(b)) - Number(HOMES.get(a)))[0];
+  assert.ok(door, '前提：走得到有人常住的屋子');
+  await okPlay('act_walk', { place: door });
+
   // 挂单买卖：出一件钱收一件面粉；先挂一次撤掉，再挂一次等居民来应。
   const post = await entryOf('act_offer_post');
   const money = [...(await V()).self.carried].sort((a, b) => b.balance - a.balance)[0].resource;
@@ -145,7 +151,8 @@ test('首片网页闭环：休息、移动、吃喝、挂单买卖、做工练�
   assert.equal(total(v, money), total(before, money) - 2);
   assert.deepEqual(v.offers.filter((/** @type {any} */ o) => o.mine), []);
 
-  // 移动与做工练艺：带燕麦走到灶房自己舂一批。
+  // 做工练艺：回落脚处拿燕麦，走到灶房自己舂一批。
+  await okPlay('act_walk', { place: lodge });
   const have = total({ self: { accounts: v.self.carried } }, IN_RES);
   if (have < INPUT.qty) await okPlay('act_stow_pick', { goods: IN_RES }, { qty: INPUT.qty - have });
   const kitchen = (await entryOf('act_walk')).slots.place.find(equipped);

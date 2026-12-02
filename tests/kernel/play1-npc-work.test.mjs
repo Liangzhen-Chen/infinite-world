@@ -13,6 +13,8 @@ import { needCourses } from '../../server-plugin/rules/status/need.mjs';
 import { perceivedAt8 } from '../../server-plugin/rules/status/urge.mjs';
 import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
 import { householdAccounts } from '../../server-plugin/rules/place/reach.mjs';
+import { subjectRecordPaths, recordValues } from '../../server-plugin/rules/lifecycle/records.mjs';
+import { bootRaw, tableOfKind } from '../support/raw-boot.mjs';
 import { walkMinutes } from '../../server-plugin/rules/travel/walk.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld, rowsOf, held, loseStaple, dead } from '../support/alive1-world.mjs';
@@ -33,10 +35,10 @@ const felt = (g, id) => needCourses(g.engine, g.state, id, now(g)).filter((c) =>
 const reachesKitchen = (g, id) => KITCHENS.some((k) => { try { walkMinutes(g.engine, g.state, id, k); return true; } catch { return false; } });
 
 /** 开局，挑一个此刻没有感觉到任何需要、在自己家、家户有燕麦、走得到灶房的居民；化身走到他家，带着钱。 */
-async function scene(tag, { grantCoin = true } = {}) {
+async function scene(tag, { grantCoin = true, raw = undefined } = {}) {
   const root = testTempRoot(tag);
   ROOTS.push(root);
-  const { g, who, residents } = await openWorld(root);
+  const { g, who, residents } = raw === undefined ? await openWorld(root) : openRaw(raw, root);
   const rows = rowsOf(g);
   const npc = residents.find((id) => {
     const home = rows[id].homePlace;
@@ -60,6 +62,13 @@ async function scene(tag, { grantCoin = true } = {}) {
     return g.state.tradeOffers.offers.at(-1).id;
   };
   return { g, who, npc, home, bid, root };
+}
+/** 同 openWorld，但世界数据取内存副本、先经 mutate 改过（造“没有工具”的世界）。 */
+function openRaw(mutate, root) {
+  const g = bootRaw(mutate, root);
+  const a = g.menu(null).affordances.find((x) => x.act === 'act_choose_origin');
+  assert.ok(a.slots.lodge.some((_, i) => g.act({ act: a.act, slots: { species: 0, origin: 0, place: 0, lodge: i } }).ok), '有一个落脚处被接受');
+  return { g, who: g.menu(null).self.subject, residents: Object.keys(g.state.minds).sort() };
 }
 /** 一步步推进到 pred 成立。 */
 function until(g, pred, limit = 3 * 1440, step = 10) {
@@ -105,7 +114,7 @@ test('接单中途存档，读档接着做完交割；两条线 saveDigest 一�
   assert.equal(saveSlot(g2, 1).saveDigest, saveSlot(g, 2).saveDigest);
 });
 
-test('中途撤单或被别人抢先成交：下一次拿主意即忘掉这张单', async () => {
+test('中途撤单：下一次拿主意即忘掉这张单', async () => {
   const { g, who, npc, bid } = await scene('npc-work-cancel-');
   const offer = bid(1);
   think(g, npc);
@@ -115,6 +124,32 @@ test('中途撤单或被别人抢先成交：下一次拿主意即忘掉这张�
   assert.equal(held(g, who, FLOUR), 0);
 });
 
+test('同一张单两个人都接了：先交割的拿到钱，另一个下一次拿主意即忘掉', async () => {
+  const { g, who, npc, home, bid } = await scene('npc-work-taken-');
+  const offer = bid(1);
+  think(g, npc);
+  const other = Object.keys(g.state.minds).sort().find((id) => {
+    if (id === npc || placeOf(g.engine, g.state, id) !== home || felt(g, id).length > 0) return false;
+    think(g, id);
+    return jobOf(g, id) === offer;
+  });
+  assert.ok(other, '前提：同一户另有一人也接了这张单');
+  assert.equal(jobOf(g, npc), offer);
+  until(g, () => offerRow(g, offer).status === 'filled');
+  until(g, () => jobOf(g, npc) === undefined && jobOf(g, other) === undefined, 1440);
+  assert.equal(held(g, who, FLOUR), 1, '只交割一份');
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+});
+
+test('记忆随人终止清掉：minds.<人>.job 登记在终止即清的记录类', async () => {
+  const { g, npc, bid } = await scene('npc-work-end-');
+  bid(1);
+  think(g, npc);
+  const row = subjectRecordPaths(g.engine, g.state, npc).find((r) => r.pattern === 'minds.*.job');
+  assert.ok(row, '前提：这个人此刻有接下的单');
+  assert.equal(recordValues(g.engine)[row.recordClass].atTerminate, 'clear');
+});
+
 test('无单不做', async () => {
   const { g, npc } = await scene('npc-work-nobid-');
   think(g, npc);
@@ -122,19 +157,26 @@ test('无单不做', async () => {
   assert.equal(idle(g, npc), true);
 });
 
-test('缺料不做；缺工具不做', async () => {
-  const noOats = await scene('npc-work-nooats-');
-  const house = householdOf(noOats.g, noOats.npc);
-  assert.ok(loseStaple(noOats.g, [noOats.npc, ...house]) > 0);
-  noOats.bid(1);
-  think(noOats.g, noOats.npc);
-  assert.equal(jobOf(noOats.g, noOats.npc), undefined);
+test('缺料不做', async () => {
+  const { g, npc, bid } = await scene('npc-work-nooats-');
+  assert.ok(loseStaple(g, [npc, ...householdOf(g, npc)]) > 0);
+  bid(1);
+  think(g, npc);
+  assert.equal(jobOf(g, npc), undefined);
+});
 
-  // 单子要的量大到一次提案时长上限内做不出：同样不接。
-  const tooMany = await scene('npc-work-toomany-');
-  tooMany.bid(10000);
-  think(tooMany.g, tooMany.npc);
-  assert.equal(jobOf(tooMany.g, tooMany.npc), undefined);
+test('缺工具不做：世界里没有一处配石臼、本人也没带', async () => {
+  const { g, npc, bid } = await scene('npc-work-notool-', { raw: (raw) => { for (const row of Object.values(tableOfKind(raw, 'facility_type').rows)) delete row.tools; } });
+  bid(1);
+  think(g, npc);
+  assert.equal(jobOf(g, npc), undefined);
+});
+
+test('要的量大到一次提案时长上限内做不出：不做', async () => {
+  const { g, npc, bid } = await scene('npc-work-toomany-');
+  bid(10000);
+  think(g, npc);
+  assert.equal(jobOf(g, npc), undefined);
 });
 
 test('会挨饿不做：自家燕麦只够舂这一批', async () => {
