@@ -1,4 +1,158 @@
 {
+ "uitok_blk_quick": {
+  "label": "快捷"
+ },
+ "uitok_fld_carried": {
+  "label": "随身"
+ },
+ "uitok_fld_stored": {
+  "label": "存放"
+ },
+ "uitok_fld_needs": {
+  "label": "身体"
+ },
+ "uitok_fact_have": {
+  "label": "现有"
+ },
+ "uitok_fact_want": {
+  "label": "要"
+ },
+ "uitok_fact_room_l": {
+  "label": "还装得下（升）"
+ },
+ "uitok_fact_want_l": {
+  "label": "这次要（升）"
+ },
+ "uitok_fact_minutes": {
+  "label": "分钟"
+ },
+ "uitok_fact_limit": {
+  "label": "上限（分钟）"
+ },
+ "menu_chargen": {
+  "label": "开局"
+ },
+ "menu_time": {
+  "label": "时间"
+ },
+ "menu_work": {
+  "label": "劳作"
+ },
+ "menu_consume": {
+  "label": "吃喝"
+ },
+ "status_hungry": {
+  "label": "饥饿"
+ },
+ "status_starving": {
+  "label": "消瘦"
+ },
+ "status_sleepy": {
+  "label": "困倦"
+ },
+ "status_thirsty": {
+  "label": "口渴"
+ },
+ "E-ACT-STALE": {
+  "label": "画面已过期",
+  "hint": "你看到的不是此刻的世界（刚才有事发生了），这次没有执行；画面已刷新，确认后再做一次。"
+ },
+ "why_already_put_down": {
+  "label": "这些东西已经放下了"
+ },
+ "why_already_there": {
+  "label": "已经在那里了"
+ },
+ "why_cannot_draw": {
+  "label": "这里取不了这种东西"
+ },
+ "why_container_not_empty": {
+  "label": "容器里还装着东西，先倒空"
+ },
+ "why_drawn_goods_loose": {
+  "label": "取来的东西只能装在容器里，不能散放"
+ },
+ "why_effort_too_small": {
+  "label": "投入的时间太短，取不到一份"
+ },
+ "why_held_by_other": {
+  "label": "已经在别人手里"
+ },
+ "why_method_unfit": {
+  "label": "这个办法取不了这种东西"
+ },
+ "why_no_container": {
+  "label": "身上没有还装得下的容器"
+ },
+ "why_no_place": {
+  "label": "不在任何已知的地点"
+ },
+ "why_no_source_here": {
+  "label": "这里没有可取用的来源"
+ },
+ "why_not_at_home": {
+  "label": "不在自己的住处，放不下"
+ },
+ "why_not_enough": {
+  "label": "数量不够"
+ },
+ "why_not_physical": {
+  "label": "这不是实物，不能放下或拿起"
+ },
+ "why_not_put_down": {
+  "label": "这些东西没有放在别处"
+ },
+ "why_not_same_place": {
+  "label": "不在同一处：东西或来源不在你身边"
+ },
+ "why_not_same_space": {
+  "label": "与目的地不在同一片地面上"
+ },
+ "why_not_simply_carried": {
+  "label": "这件东西穿着或装在别的东西里，取不下来"
+ },
+ "why_not_tired": {
+  "label": "还不困"
+ },
+ "why_not_within_reach": {
+  "label": "不在身上，也不在够得着的地方"
+ },
+ "why_nothing_to_gain": {
+  "label": "吃喝这个得不到任何补给"
+ },
+ "why_outing_too_long": {
+  "label": "一趟出去的时间超出上限"
+ },
+ "why_overloaded": {
+  "label": "背的东西太重，走不动"
+ },
+ "why_road_uncharted": {
+  "label": "去那里的路还不知道"
+ },
+ "why_set_aside": {
+  "label": "这些东西被另作他用，动不了"
+ },
+ "why_source_dry": {
+  "label": "来源已经取尽"
+ },
+ "why_source_short": {
+  "label": "来源剩得不够"
+ },
+ "why_stomach_full": {
+  "label": "肚子装不下了"
+ },
+ "why_target_ambiguous": {
+  "label": "同样的东西有几份，请按编号选"
+ },
+ "why_target_gone": {
+  "label": "所选对象此刻已不在可选之列"
+ },
+ "why_too_far": {
+  "label": "太远，不在同一个聚落里"
+ },
+ "why_trip_changed": {
+  "label": "往返时间变了，这次没做成"
+ },
  "E-ACT-BUSY": {
   "label": "正忙",
   "hint": "手头的事还没做完，先等它结束。"

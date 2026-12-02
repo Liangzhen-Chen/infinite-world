@@ -25,6 +25,10 @@ import { terminated } from '../body/action-capacity.mjs';
 import { playableRow } from '../body/species.mjs';
 import { holdingsOf } from '../social/holdings.mjs';
 import { skillsOf, skillBand } from '../skill/skill.mjs';
+import { needCourses } from '../status/need.mjs';
+import { zoneAt } from '../place/zone.mjs';
+import { clockMinute } from '../../kernel/scheduler.mjs';
+import { fixedToNumber8 } from '../../kernel/det-math.mjs';
 
 // 卷九 §2.2 动作行全部字段 → S1 处置：use 本阶段实现；empty 本阶段未实现，行上必须写空（null、[] 或 {}），非空即 E-ACT-ROW（草案 §1 第 20 行）。
 const ROW_FIELDS = Object.freeze({
@@ -553,9 +557,54 @@ function affordances(engine, state, actor) {
         if (s.required && offered.candidates.length === 0) ok = false;
       }
     }
-    if (ok) out.push(Object.freeze({ act: id, slots: Object.freeze(slots), numbers: Object.freeze(numbers) }));
+    if (ok) out.push(Object.freeze({ act: id, actionId: actionIdOf(row), group: row.group, slots: Object.freeze(slots), numbers: Object.freeze(numbers) }));
   }
   return Object.freeze(out);
+}
+
+/**
+ * 菜单条目的稳定动作标识（PLAY1 李白 12-02 全甲）：取动作行代号（每行在菜单里至多一条，代号不随候选次序与菜单下标变）。
+ * 标识与动作的对应只在这一处：投影用 actionIdOf，上行用 actOfActionId。
+ * @param {{id: string}} row @returns {string}
+ */
+const actionIdOf = (row) => row.id;
+
+/**
+ * 上行的 actionId 换回动作代号：不是本局目录里任何一行的标识即 null（由调用方按 E-ACT-UNKNOWN 拒）。
+ * @param {string} actionId @returns {string | null}
+ */
+export function actOfActionId(engine, actionId) {
+  const cat = catalogOf(engine);
+  for (const row of cat.rows.values()) if (actionIdOf(row) === actionId) return row.id;
+  return null;
+}
+
+/**
+ * 按候选 id 选槽（PLAY1 李白 12-02 全甲）：targets {槽: 候选 id} 在菜单投影给该槽的同一份线上候选表（SLOT_KINDS.code.offer，内经 candidatesOf）里换成候选编号，与 slots 合并后交 shapeOf；
+ * 不随菜单下标漂移。自己账户槽线上只给资源代号，同一代号可出现多次（两件同样的锅）：此时按 id 选不出唯一一件，拒并带 why_target_ambiguous，调用方改按编号选（有 stateSeq 护着，编号对得上它看到的那份菜单）。
+ * 同一槽也给了编号（slots）时两者须指同一候选，对不上即拒（why_target_gone）。槽不是 code 槽、id 此刻不在候选之列或对不上，一律 E-ACT-SLOT（后几种带 reason 事实）。
+ * @param {string} actId @param {unknown} targets @param {unknown} slots @param {string | null} actor @returns {Record<string, number>}
+ */
+export function slotsOfTargets(engine, state, actId, targets, slots, actor) {
+  if (!isObj(targets)) throw new KernelError('E-ACT-SLOT', {}, 'targets must be a map');
+  /** @type {Record<string, number>} */
+  const out = isObj(slots) ? { .../** @type {Record<string, number>} */ (slots) } : {};
+  const row = catalogOf(engine).rows.get(actId);
+  for (const [name, id] of Object.entries(targets)) {
+    const slot = row.slots.find((s) => s.name === name && hasCandidates(s));
+    if (slot === undefined) throw new KernelError('E-ACT-SLOT', {}, `${actId}: no code slot ${name}`);
+    const shown = SLOT_KINDS.code.offer(engine, state, row, slot, actor).candidates;
+    // 同一槽编号与 id 都给了：编号所指须正是这个 id（页面看到的那份菜单与此刻对不上即拒），编号照用。
+    if (Object.hasOwn(out, name)) {
+      if (shown[out[name]] !== String(id)) throw new KernelError('E-ACT-SLOT', { reason: 'why_target_gone' }, `${actId}: slot ${name} index ${out[name]} is not ${JSON.stringify(id)} now`);
+      continue;
+    }
+    const at = shown.indexOf(String(id));
+    if (at < 0) throw new KernelError('E-ACT-SLOT', { reason: 'why_target_gone' }, `${actId}: ${JSON.stringify(id)} is not a candidate of slot ${name} now`);
+    if (shown.lastIndexOf(String(id)) !== at) throw new KernelError('E-ACT-SLOT', { reason: 'why_target_ambiguous' }, `${actId}: ${JSON.stringify(id)} names more than one candidate of slot ${name}, pick by index`);
+    out[name] = at;
+  }
+  return out;
 }
 
 /**
@@ -591,9 +640,16 @@ export function menuOf(engine, state, subjectId) {
  */
 function selfOf(engine, state, subject) {
   if (subject === null) return null;
-  const accounts = accountsOf(engine, state, subject).map((a) => Object.freeze({ resource: a.resource, purpose: a.purpose, balance: a.balance }));
+  const all = accountsOf(engine, state, subject);
+  const accounts = all.map((a) => Object.freeze({ resource: a.resource, purpose: a.purpose, balance: a.balance }));
+  // 随身与存放（PLAY1）：同一批账户按批次落点（ledger.mjs#lotSpot）分两表；存放的另给落点所在最深的地点 id（不在任何地点为 null）。accounts 照旧全列。
+  const spotted = all.map((a) => ({ a, lot: lotSpot(engine, state, a.account) }));
+  const carried = spotted.filter((x) => x.lot === null).map(({ a }) => Object.freeze({ resource: a.resource, purpose: a.purpose, balance: a.balance }));
+  const stored = spotted.filter((x) => x.lot !== null).map(({ a, lot }) => Object.freeze({ resource: a.resource, purpose: a.purpose, balance: a.balance, place: zoneAt(engine, state, lot) }));
+  // 需要（PLAY1）：need.mjs#needCourses 全列（需要表的行 id、所挂状态与此刻严重度 0–1），不点名任何一项生理读数；不适用的条目本来就不列。
+  const needs = terminated(engine, state, subject).ok ? [] : needCourses(engine, state, subject, clockMinute(engine, state)).map((c) => Object.freeze({ need: c.row.id, status: c.row.status, severity: fixedToNumber8(c.s) }));
   const holdings = holdingsOf(engine, state, subject).map((e) => Object.freeze({ kind: e.kind, subject: e.subject, template: null }));
   // 技能（卷十四 :480 skillsOf 的列表，按代号升序；band 是 skillBand 的显示档，SK-7 只供显示）。
   const skills = skillsOf(engine, state, subject).map((x) => Object.freeze({ skill: x.skill, base: x.base, value: x.value, band: skillBand(engine, state, subject, x.skill) }));
-  return Object.freeze({ subject, accounts: Object.freeze(accounts), holdings: Object.freeze(holdings), skills: Object.freeze(skills) });
+  return Object.freeze({ subject, accounts: Object.freeze(accounts), carried: Object.freeze(carried), stored: Object.freeze(stored), needs: Object.freeze(needs), holdings: Object.freeze(holdings), skills: Object.freeze(skills) });
 }

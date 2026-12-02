@@ -1,4 +1,6 @@
-// 摆放（S1-4 草案 §3.2；卷二十九 R29-7.1 前端只做三件事）：按 layout.json 的块与行把 view 回复摆成画面，把点选变成代号与候选编号上行。
+// 摆放（S1-4 草案 §3.2；卷二十九 R29-7.1 前端只做三件事）：按 layout.json 的块与行把 view 回复摆成画面，把点选变成代号与候选 id 上行。
+// 稳定线（PLAY1 李白 12-02 全甲）：动作带菜单条目的 actionId、所选候选 id（targets）与上次 view 的 stateSeq 上行（旧的 act 与候选编号照带，服务端核两者一致）；
+// 画面过期即被拒（E-ACT-STALE），重画后亮「画面可能已过期」。
 // 不含规则、不做判定、不拼文字、不缓存菜单与世界状态：每次动作之后重发 view 整页重画；唯一的内存是本次打开页面以来的回复记录（只用来显示）。
 // 本文件不碰宿主全局（window、document、fetch 只在 bootstrap.mjs，卷二:1035）；字面量只有 wire 结构键与枚举值、layout 的 kind、DOM 标签名与类名。
 // 显示名一律经 labels.mjs#labelOf；DOM 元素挂 data-code（代号）与 data-value（数值、候选编号）。
@@ -15,6 +17,7 @@ const WIRE_BODY_BYTES = 'bytes';
 const UNTRANSLATED = 'untranslated';
 const HINT = 'hint';
 const RESULT_OK = 'ok';
+const STALE = 'E-ACT-STALE';
 const ENUM_SEP = '.';
 
 /** 按点分路径取值；途中缺即 undefined。 @param {any} obj @param {string} path */
@@ -48,6 +51,8 @@ export async function mount(caps) {
   const labels = await loadLabels(net, layout.i18n);
   /** @type {Array<Record<string, unknown>>} 本次打开页面以来的回复记录（只显示，不回传、不存） */
   const log = [];
+  /** @type {number | undefined} 上次 view 回复的世界状态序号；动作上行带它，服务端据此拒过期画面上的点选 */
+  let stateSeq;
 
   /** 一个元素：标签名、类名、代号与数值属性。 @param {string} tag @param {{cls?: string, code?: string, value?: string | number}} [o] */
   const el = (tag, o = {}) => {
@@ -148,6 +153,15 @@ export async function mount(caps) {
     const out = [named('span', String(r.op))];
     if (typeof r.result === 'string') out.push(named('span', enumCode('result', r.result)));
     if (typeof r.code === 'string' && nameable(r.code)) out.push(named('span', r.code, HINT));
+    // 拒收事实（facts）：代号值显示其名（如为什么不行），数值配 layout.facts 里该键的显示名；没有显示名的键不露给玩家。
+    for (const [k, v] of Object.entries(r.facts ?? {})) {
+      if (typeof v === 'string' && nameable(v)) out.push(named('span', v));
+      else if (typeof v === 'number' && Object.hasOwn(layout.facts, k)) {
+        const f = el('span');
+        f.append(named('span', layout.facts[k]), ' ', num('span', v));
+        out.push(f);
+      }
+    }
     if (r.result === RESULT_OK && r.advancedMinutes > 0) {
       const took = num('span', r.advancedMinutes);
       took.append(' ', named('span', layout.timeUnit));
@@ -232,6 +246,11 @@ export async function mount(caps) {
           for (const col of t.cols) {
             const v = col.paths.map((/** @type {string} */ p) => at(r, p)).find((/** @type {unknown} */ x) => x !== null && x !== undefined);
             if (col.kind === 'int' && typeof v === 'number') li.append(num('span', v));
+            else if (Object.hasOwn(format, col.kind) && typeof v === 'number') {
+              const n = num('span', v);
+              n.textContent = format[col.kind](v, col);
+              li.append(n);
+            }
             else if (col.kind === 'code' && typeof v === 'string') li.append(named('span', v));
           }
           ul.append(li);
@@ -243,13 +262,24 @@ export async function mount(caps) {
     menu(block, view) {
       // 整页重画前读下各卡片正选着的候选与填着的数，重画后填回，连续做同一件事不必重填（只读 DOM，不另存）。
       const drafts = draftsOf(bodies[block.block]);
-      const cards = [];
+      /** @type {any[]} 按菜单组（menu_group）分块，组的次序即回复里的次序 */
+      const groups = [];
+      /** @type {any} */
+      let group = null;
       const rows = at(view, block.path);
       for (const a of Array.isArray(rows) ? rows : []) {
+        if (group === null || group.dataset.code !== a.group) {
+          group = el('fieldset', { cls: 'group', code: a.group });
+          group.append(named('legend', a.group));
+          groups.push(group);
+        }
         const card = el('form', { cls: 'card', code: a.act });
+        card.dataset.action = a.actionId;
         card.append(named('h3', a.act));
-        /** @type {Array<() => [string, number]>} */
+        /** @type {Array<() => [string, string]>} 槽 → 所选候选的 id（服务端核编号所指正是它，菜单变了不会点错） */
         const slotReads = [];
+        /** @type {Array<() => [string, number]>} 槽 → 所选编号（同样的东西有几份时 id 不唯一，靠编号区分） */
+        const indexReads = [];
         for (const [slot, cands] of Object.entries(a.slots)) {
           const label = el('label', { code: slot });
           const select = el('select', { code: slot });
@@ -262,7 +292,8 @@ export async function mount(caps) {
           restoreChoice(select, drafts.get(a.act)?.get(slot));
           label.append(named('span', slot), select);
           card.append(label);
-          slotReads.push(() => [slot, Number(select.value)]);
+          slotReads.push(() => [slot, String(select.selectedOptions[0]?.dataset.code)]);
+          indexReads.push(() => [slot, Number(select.value)]);
         }
         /** @type {Array<() => [string, number]>} */
         const numReads = [];
@@ -284,15 +315,37 @@ export async function mount(caps) {
         card.append(submit);
         card.addEventListener('submit', async (/** @type {any} */ ev) => {
           ev.preventDefault();
-          const body = { payload: 'act', act: a.act, slots: Object.fromEntries(slotReads.map((f) => f())), numbers: Object.fromEntries(numReads.map((f) => f())) };
+          const body = { payload: 'act', act: a.act, actionId: a.actionId, ...(stateSeq === undefined ? {} : { stateSeq }), targets: Object.fromEntries(slotReads.map((f) => f())), slots: Object.fromEntries(indexReads.map((f) => f())), numbers: Object.fromEntries(numReads.map((f) => f())) };
           const raw = await send('menu', body);
           if (raw === null) return;
-          record(a.act, json(raw));
+          const reply = json(raw);
+          record(a.act, reply);
           await refresh();
+          if (reply.code === STALE) setNotice('stale');
         });
-        cards.push(card);
+        group.append(card);
       }
-      bodies[block.block].replaceChildren(...cards);
+      bodies[block.block].replaceChildren(...groups);
+    },
+    quick(block, view) {
+      // 快捷操作：layout.groups 列出的菜单组里的每个菜单条目一个按钮，点了即提交菜单块里同一 actionId 的卡片（用卡片此刻的选择与数），不另写动作逻辑。
+      // 按钮不挂 data-code（那是卡片的），挂 data-action；名字照样经语言包。
+      const buttons = [];
+      const rows = at(view, block.path);
+      for (const a of Array.isArray(rows) ? rows : []) {
+        if (!block.groups.includes(a.group)) continue;
+        const shown = labels.labelOf(a.act);
+        const b = el('button', { cls: shown.translated ? 'quick' : `quick ${UNTRANSLATED}` });
+        b.type = 'button';
+        b.dataset.action = a.actionId;
+        b.textContent = shown.text;
+        b.addEventListener('click', () => {
+          const card = [...bodies[block.menu].querySelectorAll('form')].find((f) => f.dataset.action === a.actionId);
+          if (card !== undefined) card.requestSubmit();
+        });
+        buttons.push(b);
+      }
+      bodies[block.block].replaceChildren(...buttons);
     },
     save(block) {
       if (bodies[block.block].childElementCount > 0) return;
@@ -364,6 +417,7 @@ export async function mount(caps) {
       record(layout.title, view);
       return;
     }
+    stateSeq = typeof view.stateSeq === 'number' ? view.stateSeq : undefined;
     for (const b of layout.blocks) draw[b.kind](b, view);
   };
 

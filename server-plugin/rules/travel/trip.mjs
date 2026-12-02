@@ -24,7 +24,8 @@ const GRID = 'grid';
 const CELL_M = 'cellM';
 // 固定地点的代表格不随时刻变：种子键的时刻段恒取 0。
 const SITE_MINUTE = 0;
-const refuse = (/** @type {string} */ why) => new KernelError('E-ACT-PRECONDITION', {}, why);
+/** 拒收（E-ACT-PRECONDITION）：why 给开发者看；facts 是给玩家看的客观事实（reason 代号与数，PLAY1 李白 12-02 全甲），经 errors.mjs#factsOf 回到回包。 */
+const refuse = (/** @type {string} */ why, /** @type {Record<string, string | number>} */ facts = {}) => new KernelError('E-ACT-PRECONDITION', facts, why);
 
 /** 向上取整的平方根 ⌈√z⌉（z 为非负整数）；用全仓唯一的整数开方 fixedSqrtInt。 @param {bigint} z @returns {bigint} */
 function ceilSqrt(z) {
@@ -46,7 +47,7 @@ function squaredCellsTo(engine, state, subject, place, a) {
     const d2 = dx * dx + dy * dy;
     if (best === null || d2 < best) best = d2;
   }
-  if (best === null) throw refuse(`${subject} and ${place} are not in the same grid space`);
+  if (best === null) throw refuse(`${subject} and ${place} are not in the same grid space`, { reason: 'why_not_same_space' });
   return best;
 }
 
@@ -57,11 +58,11 @@ function squaredCellsTo(engine, state, subject, place, a) {
 function cellsWithinSettlement(engine, state, subject, place) {
   const pos = dim(engine, state, kindOfEntity(engine, state, subject), subject, POS_DIM).value;
   const here = zoneAt(engine, state, pos);
-  if (here === null) throw refuse(`${subject} is not standing in any known place`);
+  if (here === null) throw refuse(`${subject} is not standing in any known place`, { reason: 'why_no_place' });
   const home = governorOf(engine, state, here);
   const there = governorOf(engine, state, place);
-  if (home === null || there === null) throw refuse(`${subject} at ${here} and ${place}: no governing settlement on one side, the road between is not charted`);
-  if (home.org !== there.org || !isSettlementOrg(engine, state, home.org)) throw refuse(`${subject} at ${here} and ${place}: not in the same settlement, too far to fetch and return`);
+  if (home === null || there === null) throw refuse(`${subject} at ${here} and ${place}: no governing settlement on one side, the road between is not charted`, { reason: 'why_road_uncharted' });
+  if (home.org !== there.org || !isSettlementOrg(engine, state, home.org)) throw refuse(`${subject} at ${here} and ${place}: not in the same settlement, too far to fetch and return`, { reason: 'why_too_far' });
   if (placeChainOf(engine, state, pos).includes(place)) return null;
   return squaredCellsTo(engine, state, subject, place, pos);
 }
@@ -94,7 +95,7 @@ export function localWalk(engine, state, { subject, place }) {
   const n = cellsWithinSettlement(engine, state, subject, place);
   if (n === null) return 0;
   const v = speedOf(engine, state, subject, {});
-  if (v <= 0n) throw refuse(`${subject} cannot walk to ${place} with that load`);
+  if (v <= 0n) throw refuse(`${subject} cannot walk to ${place} with that load`, { reason: 'why_overloaded' });
   return minutesFor(engine, n, fixedScale(), v);
 }
 
@@ -108,7 +109,7 @@ export function localTrip(engine, state, trip) {
   if (n === null) return 0;
   const vOut = speedOf(engine, state, subject, {});
   const vBack = speedOf(engine, state, subject, { extraKg: returnExtraKg });
-  if (vOut <= 0n || vBack <= 0n) throw refuse(`${subject} cannot walk to ${place} with that load`);
+  if (vOut <= 0n || vBack <= 0n) throw refuse(`${subject} cannot walk to ${place} with that load`, { reason: 'why_overloaded' });
   // 分钟 t = 格数 × cellM ÷ 去程速度 + 格数 × cellM ÷ 回程速度，速度、cellM 都是定点（× S）。设 d = √n（格数）、c = cellM定点 ÷ S：
   // t = d·c·(S ÷ vOut + S ÷ vBack) = d·c·p ÷ q，p = S·(vOut + vBack)，q = vOut·vBack。⌈t⌉ 是满足 N² ≥ t² 的最小非负整数 N，
   // t² = n·cF²·p² ÷ (S²·q²)（cF 是 cellM 的定点值），所以 N = ⌈√⌈n·cF²·p² ÷ (S²·q²)⌉⌉，全程整数、无浮点。单程即 p = S、q = v。

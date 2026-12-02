@@ -32,7 +32,8 @@ const HEALTH = 'health';
 const INGEST = 'ingest';
 const MASS = 'massKg';
 const ROUTE = 'route';
-const refuse = (/** @type {string} */ why) => new KernelError('E-ACT-PRECONDITION', {}, why);
+/** 拒收（E-ACT-PRECONDITION）：why 给开发者看；facts 是给玩家看的客观事实（reason 代号与数，PLAY1 李白 12-02 全甲），经 errors.mjs#factsOf 回到回包。 */
+const refuse = (/** @type {string} */ why, /** @type {Record<string, string | number>} */ facts = {}) => new KernelError('E-ACT-PRECONDITION', facts, why);
 
 /** rules.health.ingest。 @param {IngestEngine} engine @returns {{capabilities: string[], sink: string, reason: string, eventVerb: string}} */
 const ingestRule = (engine) => Object(ruleValue(engine.docData, HEALTH, INGEST));
@@ -65,11 +66,11 @@ function planIngest(engine, state, effect) {
   const { holder, resource, purpose } = parseAccount(engine, account);
   checkAble(engine, state, subject);
   const mine = holder === subject || withinReach(engine, state, subject, account) ? accountsOf(engine, state, holder).find((a) => a.account === account) : undefined;
-  if (mine === undefined) throw refuse(`${account} is neither an open account of ${subject} nor lying within reach`);
-  if (!isSpendable(engine, purpose)) throw refuse(`${account} is set aside (${purpose}), it cannot be eaten or drunk`);
-  if (qty > mine.balance) throw refuse(`${account} holds ${mine.balance}, not ${qty}`);
-  if (lotSpot(engine, state, account) !== null && !withinReach(engine, state, subject, account)) throw refuse(`${subject} is not where ${account} was put down`);
-  if (!ingestible(engine, state, subject, account)) throw refuse(`${subject} can get nothing from eating or drinking ${resource}`);
+  if (mine === undefined) throw refuse(`${account} is neither an open account of ${subject} nor lying within reach`, { reason: 'why_not_within_reach' });
+  if (!isSpendable(engine, purpose)) throw refuse(`${account} is set aside (${purpose}), it cannot be eaten or drunk`, { reason: 'why_set_aside' });
+  if (qty > mine.balance) throw refuse(`${account} holds ${mine.balance}, not ${qty}`, { reason: 'why_not_enough', have: mine.balance, want: qty });
+  if (lotSpot(engine, state, account) !== null && !withinReach(engine, state, subject, account)) throw refuse(`${subject} is not where ${account} was put down`, { reason: 'why_not_same_place' });
+  if (!ingestible(engine, state, subject, account)) throw refuse(`${subject} can get nothing from eating or drinking ${resource}`, { reason: 'why_nothing_to_gain' });
   const item = String(physicalItemOf(engine, resource));
   return { subject, account, item, qty, ...portion(engine, state, subject, item, qty) };
 }
@@ -163,7 +164,7 @@ function portion(engine, state, subject, item, qty) {
   const volumes = intakeVolumes(engine, state, item, massKg);
   const liters = [...volumes.values()].reduce((sum, v) => sum + v, 0n);
   const room = stomachRoom8(engine, state, subject, clockMinute(engine, state));
-  if (liters > room) throw refuse(`${subject} has room for ${fixedToNumber8(room)} L more, this is ${fixedToNumber8(liters)} L`);
+  if (liters > room) throw refuse(`${subject} has room for ${fixedToNumber8(room)} L more, this is ${fixedToNumber8(liters)} L`, { reason: 'why_stomach_full', room_l: fixedToNumber8(room), want_l: fixedToNumber8(liters) });
   return { massKg, minutes: intakeMinutes(engine, state, item, massKg), volumes };
 }
 
@@ -178,8 +179,8 @@ function planIngestStock(engine, state, effect) {
   checkAble(engine, state, subject);
   const source = sourceHere(engine, state, subject, String(effect.place), String(effect.stock));
   const item = physicalItemOf(engine, source.product);
-  if (item === null || supplyOf(engine, state, subject, item, piecesKg(engine, state, item, 1)).size === 0) throw refuse(`${subject} can get nothing from eating or drinking ${source.product}`);
-  if (qty > source.available) throw refuse(`${source.unit} has ${source.available} left, not ${qty}`);
+  if (item === null || supplyOf(engine, state, subject, item, piecesKg(engine, state, item, 1)).size === 0) throw refuse(`${subject} can get nothing from eating or drinking ${source.product}`, { reason: 'why_nothing_to_gain' });
+  if (qty > source.available) throw refuse(`${source.unit} has ${source.available} left, not ${qty}`, { reason: 'why_source_short', have: source.available, want: qty });
   return { subject, item, qty, source, ...portion(engine, state, subject, item, qty) };
 }
 
