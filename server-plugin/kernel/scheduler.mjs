@@ -160,7 +160,7 @@ function inTieOrder(engine, state, actors, at) {
  * 该步钩子经 txEmit 发出的事件随该步提交按序记进日志簿，与 transaction.mjs#processProposal 同一落簿写法（卷二 :557；FIX-0B），
  * 编号取当前请求的编号（日志最后一条的 seq）；复演时同一管线重发同样的条目。某步被拒则该步整步作废（事件随之丢弃），时钟停在上一步，返回 {ok:false, code, advancedMinutes}。
  * @param {any} engine @param {any} state @param {import('./save.mjs').LogBook} book 日志簿（只追加本推进各步的事件，不记输入） @param {number} minutes @param {string} [watch]
- * @returns {{ok: boolean, advancedMinutes: number, code?: any, settled?: {ok: boolean, code?: string}}}
+ * @returns {{ok: boolean, advancedMinutes: number, code?: any, settled?: {ok: boolean, code?: string, facts?: Readonly<Record<string, unknown>>}}}
  */
 export function advance(engine, state, book, minutes, watch) {
   const stepMax = checkAdvance(engine, minutes);

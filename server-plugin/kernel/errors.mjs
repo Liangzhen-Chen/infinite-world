@@ -89,6 +89,8 @@ const GROUPS = [
     'E-ACC-PROMISE-UNREACHABLE', 'E-ACC-PARAM-UNCONSUMED',
     // 封卷后勘误 1118k25（李白 11-18 22:10 丙9）：卷九 §2.8 新码，本卷不定义、只登记。
     'E-ACT-WRITER-NOT-READY',
+    // PLAY1（李白 12-02 全甲）：动作载荷带的世界状态序号 stateSeq 已过期（页面看到的不是此刻的世界），整笔不执行，回包附最新序号。
+    'E-ACT-STALE',
   ]],
   // 卷二 §2.7 `dated`"拒写的错误码随首个 dated 写者卡登记"（:796）；本卡命名。已定：E-DATED-FROMDAY = 追加记录的 fromDay 不是大于写入时当前日的整数（拒写、不落记录）；
   // E-DATED-WRITER = 写者登记不合 dated 的规矩（dated 缺写或非布尔、真而无改写写者、与 viaRelocate 同真、有建行写者、路径模式或键类不合记录路径形、两条 dated 模式覆盖同一实体类）。
@@ -333,11 +335,17 @@ export class KernelError extends Error {
 export function reportError(e) {
   const code = codeOf(e);
   if (code === null) throw e;
-  const raw = e !== null && typeof e === 'object' && 'fields' in e ? e.fields : undefined;
-  let fields = {};
-  try { fields = raw === undefined ? {} : checkFields(raw); } catch { fields = {}; }
-  report(code, fields);
+  report(code, factsOf(e));
   return code;
+}
+
+/**
+ * 拒收错误带的客观事实（KernelError.fields，只含代号与数值）：给调用方回给玩家看为什么被拒（PLAY1 李白 12-02 全甲）；不进日志簿与 state。
+ * 没有或不合格即空对象。 @param {unknown} e @returns {Readonly<Record<string, null | boolean | number | string>>}
+ */
+export function factsOf(e) {
+  const raw = e !== null && typeof e === 'object' && 'fields' in e ? e.fields : undefined;
+  try { return Object.freeze(raw === undefined ? {} : { ...checkFields(raw) }); } catch { return Object.freeze({}); }
 }
 
 /**

@@ -10,38 +10,55 @@
 import { KernelError, REGISTERED_CODES, report, codeOf } from '../../kernel/errors.mjs';
 import { T, markersOf } from '../../kernel/handles.mjs';
 import { readSlot } from '../../kernel/load/save.mjs';
+import { nextRequestSeq } from '../../kernel/save.mjs';
 import { mountKernel } from '../load/mount.mjs';
+import { actOfActionId } from '../act/catalog.mjs';
 
 /** @typedef {{affordances: unknown, visible: readonly string[], here?: unknown, now?: unknown, self?: unknown}} MenuView 菜单投影与观察者可见集（S1-3a 的 world.menu） */
 /** @typedef {{slot: number} & Record<string, unknown>} SaveInfo 存档清单（回应只取 slot 与 clockMinute，卷二 :1014） */
-/** @typedef {{ok: boolean, seq?: number, advancedMinutes?: number, code?: string}} ActResult 动作执行入口的结果（S1-3 接口草案 §2.2） */
-/** @typedef {{act: string, slots: Record<string, number>, numbers: Record<string, number>}} ActIntent 交动作执行入口的意图（槽位与数值已按 wire schema 收窄） */
-/** @typedef {{engine: {docData: {wire: import('./router-caps.mjs').WireDoc}, host: Readonly<Record<string, unknown>>}, save: (slot: number) => SaveInfo, act: (intent: ActIntent) => ActResult, menu: (subjectId: string | null) => MenuView}} World 一局（mountKernel 的返回值；act、menu 由 S1-3a 加） */
+/** @typedef {{ok: boolean, seq?: number, advancedMinutes?: number, code?: string, facts?: Readonly<Record<string, unknown>>}} ActResult 动作执行入口的结果（S1-3 接口草案 §2.2；facts 是拒收事实，PLAY1） */
+/** @typedef {{act: string, slots: Record<string, number>, numbers: Record<string, number>, targets?: Record<string, string>}} ActIntent 交动作执行入口的意图（槽位与数值已按 wire schema 收窄；targets 是按候选 id 选的槽，PLAY1） */
+/** @typedef {{engine: {docData: {wire: import('./router-caps.mjs').WireDoc}, host: Readonly<Record<string, unknown>>}, logBook: import('../../kernel/save.mjs').LogBook, save: (slot: number) => SaveInfo, act: (intent: ActIntent) => ActResult, menu: (subjectId: string | null) => MenuView}} World 一局（mountKernel 的返回值；act、menu 由 S1-3a 加） */
 /** @typedef {{world: World, caps: Parameters<typeof mountKernel>[1]}} Session 菜单会话（可变，装配层只建这一个）：当前这一局（init 或读档复演的结果）与装配层注入能力（读档复演 mountKernel(docData, caps, loaded) 用同一份 caps） */
 /**
  * 按 schema:wire-up-menu-v1 收窄后的载荷（字段与类型见 world/schema/wire-v1.json；三种变体的字段并在一起，按 payload 只出现其一的那些）。
- * @typedef {{payload: string, act?: string, slots?: Record<string, number>, numbers?: Record<string, number>, save?: string, saveSlot?: number, code?: string, fields?: Record<string, number | string | boolean>, command?: string, panel?: string, subject?: string}} Body
+ * @typedef {{payload: string, act?: string, actionId?: string, stateSeq?: number, targets?: Record<string, string>, slots?: Record<string, number>, numbers?: Record<string, number>, save?: string, saveSlot?: number, code?: string, fields?: Record<string, number | string | boolean>, command?: string, panel?: string, subject?: string}} Body
  */
 /** @typedef {import('./router-caps.mjs').ReplyResult} Reply */
 
 /**
+ * 世界状态序号 stateSeq（PLAY1 李白 12-02 全甲）：本局日志簿最后一条请求编号（kernel/save.mjs#nextRequestSeq − 1），从日志派生，不另存计数器。
+ * 每笔动作（成也好、被拒也好）都进日志，序号随之加一；读档复演带回同一份日志，序号不变。
+ * @param {World} world @returns {number}
+ */
+export const stateSeqOf = (world) => nextRequestSeq(world.logBook) - 1;
+
+/**
  * 动作处理函数（卷二 :1028：收窄请求体之后调用的那一个；无 ReplyHandle）：把动作载荷交本局的动作执行入口 world.act（S1-3a，草案 §4、§5 冻结接口），
- * 执行入口内经 resolveIntent → submitProposal 结算；提交成功回 ok 带事件序号与推进分钟数，被拒回 rejected 加拒收代号。
+ * 执行入口内经 resolveIntent → submitProposal 结算；提交成功回 ok 带事件序号与推进分钟数，被拒回 rejected 加拒收代号与拒收事实（facts，PLAY1）。
+ * 稳定线（PLAY1 李白 12-02 全甲）：载荷可用 actionId（菜单条目的稳定标识）代替或伴随 act，用 targets（槽 → 候选 id）代替或伴随按下标的 slots（伴随时须一致）；
+ * 带 stateSeq 而与此刻不等即 E-ACT-STALE，整笔不交执行入口（不进日志、不写状态），回包附此刻的 stateSeq。不带这些字段的旧载荷照旧。
  * @param {Session} session @param {Body} body
  * @returns {Reply}
  */
 export function handleAct(session, body) {
   const R = T.code_enum.reply_result;
+  const seqNow = stateSeqOf(session.world);
+  if (body.stateSeq !== undefined && body.stateSeq !== seqNow) return { result: R.rejected, code: 'E-ACT-STALE', stateSeq: seqNow };
+  const act = body.actionId === undefined ? body.act : actOfActionId(session.world.engine, body.actionId);
+  if (act === null) return { result: R.rejected, code: 'E-ACT-UNKNOWN', stateSeq: seqNow };
+  // act 与 actionId 都给了须指同一动作（旧字段与稳定标识并行上行），对不上即载荷不合。
+  if (body.act !== undefined && act !== body.act) return { result: R.rejected, code: 'E-WIRE-ENVELOPE' };
   let r;
   try {
-    r = session.world.act({ act: body.act, slots: body.slots ?? {}, numbers: body.numbers ?? {} });
+    r = session.world.act({ act: String(act), slots: body.slots ?? {}, numbers: body.numbers ?? {}, ...(body.targets === undefined ? {} : { targets: body.targets }) });
   } catch (e) {
     const code = codeOf(e);
     if (code === null) throw e;
-    return { result: R.rejected, code };
+    return { result: R.rejected, code, stateSeq: stateSeqOf(session.world) };
   }
-  if (!r.ok) return { result: R.rejected, code: r.code };
-  return { result: R.ok, events: { from: r.seq, to: r.seq }, advancedMinutes: r.advancedMinutes };
+  if (!r.ok) return { result: R.rejected, code: r.code, ...(r.facts === undefined ? {} : { facts: r.facts }), stateSeq: stateSeqOf(session.world) };
+  return { result: R.ok, events: { from: r.seq, to: r.seq }, advancedMinutes: r.advancedMinutes, stateSeq: stateSeqOf(session.world) };
 }
 
 /**
@@ -75,13 +92,14 @@ export function mountMenuEntry(requestCap, replyCap, session) {
       return { result: R.rejected, code };
     }
   };
-  // 动作载荷二选一：带 save（存读档，须有 saveSlot，不带动作字段）或带 act（动作，不带存读档字段）。
+  // 动作载荷二选一：带 save（存读档，须有 saveSlot，不带动作字段）或带 act / actionId（至少一个，都给须一致；不带存读档字段）。
   /** @param {Body} body @returns {Reply} */
   const onAct = (body) => {
     const isSave = body.save !== undefined;
+    const actFields = [body.act, body.actionId, body.slots, body.numbers, body.targets, body.stateSeq];
     const shapeOk = isSave
-      ? body.saveSlot !== undefined && body.act === undefined && body.slots === undefined && body.numbers === undefined
-      : body.act !== undefined && body.saveSlot === undefined;
+      ? body.saveSlot !== undefined && actFields.every((f) => f === undefined)
+      : (body.act !== undefined || body.actionId !== undefined) && body.saveSlot === undefined;
     if (!shapeOk) return { result: R.rejected, code: 'E-WIRE-ENVELOPE' };
     return isSave ? onSave(body) : handleAct(session, body);
   };
@@ -109,7 +127,7 @@ export function mountMenuEntry(requestCap, replyCap, session) {
     if (body.subject !== undefined && !view.visible.includes(body.subject)) return { result: R.rejected, code: 'E-DISPLAY-SUBJECT' };
     const screen = { ...(body.panel === undefined ? {} : { panel: body.panel }), ...(body.subject === undefined ? {} : { subject: body.subject }) };
     // 我在哪（S2-P 主会话 Q12 甲）：{place, chain} 只给 id，显示名交显示层；没有化身或没有位置为 null。此刻 now（S2-T1）只给数与代号。身上 self（S1-4）只给代号、id 与数。
-    return { result: R.ok, screen, menu: view.affordances, here: view.here ?? null, now: view.now ?? null, self: view.self ?? null };
+    return { result: R.ok, screen, menu: view.affordances, here: view.here ?? null, now: view.now ?? null, self: view.self ?? null, stateSeq: stateSeqOf(session.world) };
   };
   /** @type {Record<string, (body: Body) => Reply>} */
   const byPayload = { [payload.act]: onAct, [payload.report]: onReport, [payload.ui]: onUi };

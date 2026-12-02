@@ -48,7 +48,7 @@ export function sleepWriter(engine, state, effect) {
   const up = awake(engine, state, id);
   if (!up.ok) throw new KernelError('E-ACT-CAPACITY', {}, `${id} is not awake (${up.reason})`);
   const minutes = sleepMinutes(engine, state, id);
-  if (minutes === null) throw new KernelError('E-ACT-PRECONDITION', {}, `${id} is not tired, there is no sleep to catch up on`);
+  if (minutes === null) throw new KernelError('E-ACT-PRECONDITION', { reason: 'why_not_tired' }, `${id} is not tired, there is no sleep to catch up on`);
   const begin = (/** @type {unknown} */ tx) => {
     settleNeeds(engine, state, id, tx, at());
     if (terminated(engine, state, id).ok) return;

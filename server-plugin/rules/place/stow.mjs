@@ -36,7 +36,8 @@ const INSTANCE_LOT = 'instanceLotPrefix';
 const POS = 'pos';
 // 能动别人的货的处理项：只有拿起（放下只放自己的）。
 const TAKES_OTHERS = 'pick';
-const refuse = (/** @type {string} */ why) => new KernelError('E-ACT-PRECONDITION', {}, why);
+/** 拒收（E-ACT-PRECONDITION）：why 给开发者看；facts 是给玩家看的客观事实（reason 代号与数，PLAY1 李白 12-02 全甲），经 errors.mjs#factsOf 回到回包。 */
+const refuse = (/** @type {string} */ why, /** @type {Record<string, string | number>} */ facts = {}) => new KernelError('E-ACT-PRECONDITION', facts, why);
 
 /** rules.social.stow。 @param {StowEngine} engine @returns {{homeKinds: string[], lodgeKind: string, carryKind: string, capabilities: string[], reason: string, minutes: number}} */
 const stowRule = (engine) => Object(ruleValue(engine.docData, SOCIAL, STOW));
@@ -61,12 +62,12 @@ function isContainer(engine, state, item) {
 function requireEmptyContainer(engine, state, p, instance) {
   const loaded = drawnContainers(engine, state, p.actor);
   if (instance !== null) {
-    if (holdingsOf(engine, state, instance).length > 0) throw refuse(`${instance} still has things inside it, empty it before putting it down`);
-    if (loaded.has(containerKey(instance, 0))) throw refuse(`${instance} is holding what was drawn into it, empty it before putting it down`);
+    if (holdingsOf(engine, state, instance).length > 0) throw refuse(`${instance} still has things inside it, empty it before putting it down`, { reason: 'why_container_not_empty' });
+    if (loaded.has(containerKey(instance, 0))) throw refuse(`${instance} is holding what was drawn into it, empty it before putting it down`, { reason: 'why_container_not_empty' });
     return;
   }
   for (let i = p.balance - p.qty; i < p.balance; i++) {
-    if (loaded.has(containerKey(p.account, i))) throw refuse(`${p.resource}: the ones to put down hold what was drawn into them, empty them first`);
+    if (loaded.has(containerKey(p.account, i))) throw refuse(`${p.resource}: the ones to put down hold what was drawn into them, empty them first`, { reason: 'why_container_not_empty' });
   }
 }
 
@@ -76,32 +77,32 @@ function requireEmptyContainer(engine, state, p, instance) {
  */
 const HANDLERS = {
   put: (engine, state, p, here) => {
-    if (lotSpot(engine, state, p.account) !== null) throw refuse(`${p.account} is already put down somewhere`);
+    if (lotSpot(engine, state, p.account) !== null) throw refuse(`${p.account} is already put down somewhere`, { reason: 'why_already_put_down' });
     const rule = stowRule(engine);
     const zone = zoneAt(engine, state, here);
     const homes = holdingsOf(engine, state, p.actor).filter((e) => rule.homeKinds.includes(e.kind));
-    if (!homes.some((e) => e.subject === zone)) throw refuse(`${p.actor} is not at home here (${String(zone)}), nothing can be put down`);
+    if (!homes.some((e) => e.subject === zone)) throw refuse(`${p.actor} is not at home here (${String(zone)}), nothing can be put down`, { reason: 'why_not_at_home' });
     const item = String(physicalItemOf(engine, p.resource));
-    if (takePairs(engine).some((t) => t.product === p.resource)) throw refuse(`${p.resource} was drawn from a source, it cannot be set down loose yet`);
+    if (takePairs(engine).some((t) => t.product === p.resource)) throw refuse(`${p.resource} was drawn from a source, it cannot be set down loose yet`, { reason: 'why_drawn_goods_loose' });
     const prefix = String(Object(ruleValue(engine.docData, LEDGER, ACCOUNT))[INSTANCE_LOT]);
     const instance = p.key.startsWith(prefix) ? p.key.slice(prefix.length) : null;
     let closeEdge = null;
     if (instance !== null) {
       const held = holdersOf(engine, state, instance);
       const mine = held.filter((e) => e.holder === p.actor && e.kind === rule.carryKind);
-      if (mine.length !== 1 || held.length !== 1) throw refuse(`${instance} is not simply carried (worn, or inside something), there is no way to take it off or out yet`);
+      if (mine.length !== 1 || held.length !== 1) throw refuse(`${instance} is not simply carried (worn, or inside something), there is no way to take it off or out yet`, { reason: 'why_not_simply_carried' });
       closeEdge = mine[0].id;
     }
     if (isContainer(engine, state, item)) requireEmptyContainer(engine, state, p, instance);
     return { ...p, spot: here, closeEdge, openCarry: null };
   },
   pick: (engine, state, p) => {
-    if (lotSpot(engine, state, p.account) === null) throw refuse(`${p.account} is not put down anywhere`);
-    if (!withinReach(engine, state, p.actor, p.account)) throw refuse(`${p.actor} is not where ${p.account} was put down`);
+    if (lotSpot(engine, state, p.account) === null) throw refuse(`${p.account} is not put down anywhere`, { reason: 'why_not_put_down' });
+    if (!withinReach(engine, state, p.actor, p.account)) throw refuse(`${p.actor} is not where ${p.account} was put down`, { reason: 'why_not_same_place' });
     const rule = stowRule(engine);
     const prefix = String(Object(ruleValue(engine.docData, LEDGER, ACCOUNT))[INSTANCE_LOT]);
     const instance = p.key.startsWith(prefix) ? p.key.slice(prefix.length) : null;
-    if (instance !== null && holdersOf(engine, state, instance).length > 0) throw refuse(`${instance} is already held by someone`);
+    if (instance !== null && holdersOf(engine, state, instance).length > 0) throw refuse(`${instance} is already held by someone`, { reason: 'why_held_by_other' });
     return { ...p, spot: null, closeEdge: null, openCarry: instance === null ? null : { subject: instance, kind: rule.carryKind } };
   },
 };
@@ -129,12 +130,12 @@ function planStow(engine, state, effect) {
     if (!c.ok) throw new KernelError('E-ACT-CAPACITY', {}, `${actor} cannot do this: ${cap} not enough (${c.reason})`);
   }
   const mine = holder === actor || (handler === TAKES_OTHERS && withinReach(engine, state, actor, text)) ? accountsOf(engine, state, holder).find((a) => a.account === text) : undefined;
-  if (mine === undefined) throw refuse(`${text} is neither an open account of ${actor} nor lying within reach`);
-  if (qty > mine.balance) throw refuse(`${String(effect.account)} holds ${mine.balance}, not ${qty}`);
-  if (!isSpendable(engine, purpose)) throw refuse(`${String(effect.account)} is set aside (${purpose}), its owner cannot move it`);
-  if (physicalItemOf(engine, resource) === null) throw refuse(`${resource} is not a physical thing, it cannot be put down or picked up`);
+  if (mine === undefined) throw refuse(`${text} is neither an open account of ${actor} nor lying within reach`, { reason: 'why_not_within_reach' });
+  if (qty > mine.balance) throw refuse(`${String(effect.account)} holds ${mine.balance}, not ${qty}`, { reason: 'why_not_enough', have: mine.balance, want: qty });
+  if (!isSpendable(engine, purpose)) throw refuse(`${String(effect.account)} is set aside (${purpose}), its owner cannot move it`, { reason: 'why_set_aside' });
+  if (physicalItemOf(engine, resource) === null) throw refuse(`${resource} is not a physical thing, it cannot be put down or picked up`, { reason: 'why_not_physical' });
   const here = posOf(engine, state, actor);
-  if (here === null || zoneAt(engine, state, here) === null) throw refuse(`${actor} has no known place to do this in`);
+  if (here === null || zoneAt(engine, state, here) === null) throw refuse(`${actor} has no known place to do this in`, { reason: 'why_no_place' });
   return HANDLERS[handler](engine, state, { actor, holder, account: text, key, resource, purpose, balance: mine.balance, qty, spot: null, closeEdge: null, openCarry: null, reason: rule.reason, handler }, here);
 }
 

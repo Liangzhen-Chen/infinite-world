@@ -24,7 +24,7 @@ const WALK_MEMO = 'rules/travel/walk.mjs#walkMinutes';
 /** walkMinutes 的取值（不缓存；决策估算与写者校验在状态没变时共用一次）。 @param {WalkEngine} engine @param {object} state @param {string} subject @param {string} place @returns {number} */
 function computeWalk(engine, state, subject, place) {
   const pos = dim(engine, state, kindOfEntity(engine, state, subject), subject, 'pos').value;
-  if (zoneAt(engine, state, pos) === place) throw new KernelError('E-ACT-PRECONDITION', {}, `${subject} is already at ${place}`);
+  if (zoneAt(engine, state, pos) === place) throw new KernelError('E-ACT-PRECONDITION', { reason: 'why_already_there' }, `${subject} is already at ${place}`);
   return Math.max(1, localWalk(engine, state, { subject, place }));
 }
 
