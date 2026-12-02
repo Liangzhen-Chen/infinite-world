@@ -1,7 +1,8 @@
 // 技能读数与初值（卷十四 docs/统一底层设计/卷十四-职业技能与学艺.md §3.1 :478–:481、§3.3 :502、§4.3 SK-4/SK-5/SK-7 :739–:750）。
 // 技能值只有一个读法 skillValue（卷十四:70）：从存储值出发依次施加 ② 生锈（SK-4）③ 同类折算（取大）④ 前置封顶（取小）⑤ 身体折算（乘）⑥ 别卷修正项（卷二管线），
-// chain 逐条列出施加后的值，第一项恒为存储值。①②③ 的结果是基值（skillsOf {base: true}）。生锈即时读出，存储值只在练习时改写（本卡不写练习，K1b）。
-// skills.<person>.<skill>（struct:skillRecord）只有本文件读写（卷十四:520 B-4）：写入口 seedSkills 只在卷四 instantiatePerson 的同一事务内调（卷十四:502）。
+// chain 逐条列出施加后的值，第一项恒为存储值。①②③ 的结果是基值（skillsOf {base: true}）。生锈即时读出，存储值只在练习时改写（写入口 recordPractice，练习律在 learn.mjs）。
+// skills.<person>.<skill>（struct:skillRecord）只有本文件读写（卷十四:520 B-4）：写入口 seedSkills 只在卷四 instantiatePerson 的同一事务内调（卷十四:502）；
+// 练习后的新存储值经 recordPractice 写（做工练艺 v1），算新值的练习律在 learn.mjs，本文件只给它生锈后的值并落记录。
 // 不认任何技能、技能类、能力、阶或来源代号（B-1、B-2）；参数全在技能行（world/ontology/dimensions/skill.json）与 rules.skill（world/rules/tables/skill.json）。
 // 规则路径数值字面量只有 0、1（B-9）。属性不进读数；身体能力只经卷四 workInputs 进入（卷十四:745），本文件不读 body.*、bodyView、属性。
 import { KernelError } from '../../kernel/errors.mjs';
@@ -203,6 +204,40 @@ export function seedSkills(engine, state, personId, lifeSeed, tx) {
       [REC.stored]: score, [REC.peak]: score, [REC.lastDay]: today, [REC.markDay]: today, [REC.dayGain]: fixedToNumber(fixedZero()),
     }), tx);
   }
+}
+
+/**
+ * 一项技能练习前的起点：生锈后的存储值（定点转数）。没有记录为 0。learn.mjs 的练习律从这里接着练（生锈在练习那一刻落实，不因改写 lastDay 被抹掉）。
+ * @param {SkillEngine} engine @param {unknown} state @param {string} personId @param {string} skillId @returns {number}
+ */
+export function rustedStored(engine, state, personId, skillId) {
+  if (!isSkill(engine, skillId)) throw new KernelError('E-DIM-REF-MISSING', {}, `${JSON.stringify(skillId)}: not a skill row`);
+  return fixedToNumber(rustOf(engine, state, personId, skillId).rusted);
+}
+
+/**
+ * 写入口 recordPractice（做工练艺 v1）：练习后的新存储值 next 落进记录。stored = next，peak 取大，lastDay = 当日；
+ * markDay 是当日即 dayGain 累加本次增量（next − 练前生锈后的值），否则 markDay 换成当日、dayGain 从本次增量起算。没有记录即新建（peak = next）。
+ * 增量只记不限（不设每日上限，李白 12-02 Q5）。next 低于练前的值或超出 person.skills 表头 bounds 即 E-DIM-DOMAIN-RANGE。
+ * @param {SkillEngine} engine @param {unknown} state @param {string} personId @param {string} skillId @param {number} next @param {unknown} tx
+ */
+export function recordPractice(engine, state, personId, skillId, next, tx) {
+  const before = rustedStored(engine, state, personId, skillId);
+  const kind = kindOfEntity(engine, state, personId);
+  const [lo, hi] = Object(headerOf(engine, kind, SKILLS_DIM)[BOUNDS]);
+  if (typeof next !== 'number' || !(next >= before && next >= lo && next <= hi)) throw new KernelError('E-DIM-DOMAIN-RANGE', {}, `recordPractice ${personId}.${skillId}: ${JSON.stringify(next)} not in [${before},${hi}]`);
+  const rec = recordOf(engine, state, personId, skillId);
+  const today = todayOf(engine, state);
+  const gain = fixedSub(fixedUnits(next), fixedUnits(before));
+  const sameDay = rec !== undefined && Number(rec.markDay) === today;
+  const { P } = engine;
+  writePath(state, P.skills(personId, skillId), Object.freeze({
+    [REC.stored]: next,
+    [REC.peak]: rec === undefined ? next : fixedToNumber(maxF(fixedUnits(Number(rec.peak)), fixedUnits(next))),
+    [REC.lastDay]: today,
+    [REC.markDay]: today,
+    [REC.dayGain]: fixedToNumber(sameDay ? fixedAdd(fixedUnits(Number(rec.dayGain)), gain) : gain),
+  }), tx);
 }
 
 /**

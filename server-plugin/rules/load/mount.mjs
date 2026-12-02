@@ -46,6 +46,7 @@ import { metabolismOf, compileMetabolism } from '../body/metabolism.mjs';
 import { checkSimTiers } from '../sim/sim-tiers.mjs';
 import { bakeResidents, residentsDigest, residentsView, residentGapsOf } from '../gen/residents.mjs';
 import { checkSkillTable, skillValue } from '../skill/skill.mjs';
+import { checkRecipeTable } from '../item/craft.mjs';
 
 // 各域装配登记按 domains.mjs 的次序收齐（S2-SH 草案 §3）：一个字段名收一张冻结表。
 const collect = (/** @type {'terminationCleanups' | 'terminationTriggers' | 'instantiators' | 'advanceHooks' | 'cadenceHooks' | 'primitiveWriters' | 'placedHandlers' | 'materializers' | 'successionOrders'} */ field) => Object.freeze(DOMAINS.flatMap((d) => d[field] || []));
@@ -328,6 +329,8 @@ export function mountKernel(raw, caps, resume) {
   checkOutfitTables(engine);
   // 装配期核技能表（卷十四 §2.7；S2-K1a）：权重、来源、同类折算键、类别成员、前置选择器与依赖图无环；坏数据开局即拒。
   checkSkillTable(engine);
+  // 装配期核配方表（做工练艺 v1）：全部配方行质量守恒、只用已建读法，坏配方开局即拒。
+  checkRecipeTable(engine);
   // 装配期核建筑与区域足迹（卷五 §4.1 规则 3、11；S2-G4a）：建筑须在父区域行足迹内、不与同父区域兄弟相交。
   checkBuildingRegions(engine);
   // 装配期核模拟分层表（S2-A1；卷二十七 §2.2 加载失败栏）。

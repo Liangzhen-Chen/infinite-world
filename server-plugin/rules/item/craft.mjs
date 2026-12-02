@@ -1,0 +1,289 @@
+// craft 原语写者（做工练艺 v1，李白 12-02 拍板 Q2）：按配方行（world/ontology/dimensions/recipe.json）把行动者够得着的原料加工成成品，同一事务里扣原料、出成品、洒落落地，再按练习律长技能。
+// 玩家与居民同一条规则；不认任何配方、物品、技能、设施代号，参数全在配方行、rules.crafting 与 rules.economyLedger.craft。
+//
+// 一次 craft = 配方的 batches 批：
+//   原料：配方 inputs.groups 每一组须有一个备选满足。consumed 为真的备选要 qty × batches 件同一物品，只从行动者本人及本户手边的账户里取
+//     （rules/place/reach.mjs#atHand，与居民打算同一口径；放着的还须就在此地。同地别人的货一律不动，李白 12-02 裁定 4），按账户串升序取够为止；
+//     consumed 为假的是工具，不消耗：行动者够得着 qty 件，或此刻所在地点的设施类型固定配着它（facility_type.tools，每样算 1 件）即满足。
+//   技能：读数 s = skillValue(行动者, 配方 skill)（已含身体折算），s < skillMin 即拒。
+//   耗时：⌈配方 minutes × batches × lookup(rules.crafting.masteryTimeCurve, s)⌉ 分钟，如数推进；带 maxMinutes 时超出即拒。
+//   产出：每个产出行 qty（fixed 分布）× batches 件；洒落 = ⌊产出件数 × lookup(rules.crafting.skillYieldCurve, s)⌋ 件，落在行动者脚下这一格（同物品新批次，
+//     记在行动者名下，可再拾），其余是成品（行动者名下新批次，随身）。成品 + 洒落 = 产出件数，一件不丢。
+//     取整向下：件数 × 比例不足 1 即不洒（例：新手比例 0.1，一批 5 件洒 0 件，两批 10 件洒 1 件；李白 12-02 裁定 5）。
+//   守恒：一笔 post 里原料各件入加工去处 rules.economyLedger.craft.sink、产出各件出加工来源 .source（两者在词表里成对，账本强制同笔），
+//     质量 Σ 消耗原料件数 × 件质量 × yield 须逐位等于 Σ 产出件数 × 件质量（定点比较），不等即拒（E-DIM-STRUCT-FIELD），不凑零头。
+//   练习：写入阶段在同一事务里调 rules/skill/learn.mjs#practice（技能 = 配方 skill，分钟 = 本次耗时，难度 = 配方 skillMin，来源 = rules.crafting.practiceSource）。
+// v1 没有读法的配方字段（inputs 为需求块引用、备选里 classes/matcats/abilities/where/req/times/per、产出的 materialFrom/templateFrom/attachTo/reaction、
+// 非 fixed 的产出分布、wasteFraction ≠ 0、workstation 非空、toolWear 非空非 0、逐件物原料）一律 E-ACT-WRITER-NOT-READY，不静默忽略。
+// 缺口：工具磨损（item.wearPerUse、配方 toolWear）v1 不做，石臼无限并用、不磨损（李白 12-02 裁定 6）。居民经同一原语做工成立，但还不会自己决定做工（裁定 9，下一片）。
+// 归族（总纲 2.5「参数化标准复合模板」）：craft 不是新的正交原语族，只是 ledger.post（成对 sink_transform/src_transform、质量守恒）加 skill 练习律的复合模板，
+// 原语目录挂现有 transfer 族，待内核瘦身期归并（李白 12-02 裁定 2）。
+// 先判清醒（awake）不够即 E-ACT-CAPACITY；世界状态上的拒绝 E-ACT-PRECONDITION（带给玩家看的 reason）；参数不合 E-EFF-PARAM。解析阶段与写入阶段各核一遍，计划不同即拒。
+import { KernelError } from '../../kernel/errors.mjs';
+import { dim, dimOrNull, lookupCurve } from '../../kernel/dimensions.mjs';
+import { kindOfEntity } from '../../kernel/storage.mjs';
+import { fixedUnits, fixedMultiply, fixedScale, fixedToNumber } from '../../kernel/det-math.mjs';
+import { ruleValue } from '../load/registry.mjs';
+import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
+import { awake } from '../body/action-capacity.mjs';
+import { LEDGER, accountsOf, lotSpot, openAccount, parseAccount, physicalItemOf, post } from '../economy/ledger.mjs';
+import { distributionMax } from '../gen/sample.mjs';
+import { atHand, withinReach } from '../place/reach.mjs';
+import { placeOf } from '../place/zone.mjs';
+import { resourceOfItem } from '../social/outfit.mjs';
+import { skillValue } from '../skill/skill.mjs';
+import { practice } from '../skill/learn.mjs';
+
+/** 本文件读的 engine 字段。 @typedef {import('../place/stow.mjs').StowEngine & import('../skill/skill.mjs').SkillEngine} CraftEngine */
+
+const RECIPE_KIND = 'recipe';
+const ITEM_KIND = 'item';
+const FACILITY_KIND = 'facility_type';
+// 配方行的列（recipe.json dimensions）。
+const COL = Object.freeze({ inputs: 'inputs', outputs: 'outputs', minutes: 'minutes', skill: 'skill', skillMin: 'skillMin', yield: 'yield', wasteFraction: 'wasteFraction', workstation: 'workstation', toolWear: 'toolWear' });
+// 原料备选里 v1 读的字段与没有读法的字段。
+const OPT = Object.freeze({ items: 'items', qty: 'qty', consumed: 'consumed' });
+const OPT_UNREAD = Object.freeze(['classes', 'matcats', 'abilities', 'where', 'req', 'times', 'per']);
+// 产出行 v1 读的字段与没有读法的字段。
+const OUT = Object.freeze({ item: 'item', qty: 'qty' });
+const OUT_UNREAD = Object.freeze(['materialFrom', 'templateFrom', 'attachTo', 'reaction']);
+const FIXED_DIST = 'fixed';
+const GROUPS = 'groups';
+const MASS = 'massKg';
+const POS = 'pos';
+const INTENDED_TYPE = 'intendedType';
+const TOOLS = 'tools';
+const CRAFTING = 'crafting';
+const RULE = Object.freeze({ masteryTimeCurve: 'masteryTimeCurve', skillYieldCurve: 'skillYieldCurve', practiceSource: 'practiceSource' });
+const LEDGER_CRAFT = 'craft';
+const ACCOUNT = 'account';
+const INSTANCE_LOT = 'instanceLotPrefix';
+
+const isObj = (/** @type {unknown} */ v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const cmp = (/** @type {string} */ a, /** @type {string} */ b) => (a < b ? -1 : a > b ? 1 : 0);
+const refuse = (/** @type {string} */ why, /** @type {Record<string, string | number>} */ facts = {}) => new KernelError('E-ACT-PRECONDITION', facts, why);
+const notReady = (/** @type {string} */ why) => new KernelError('E-ACT-WRITER-NOT-READY', {}, why);
+
+/** rules.economyLedger.craft。 @param {CraftEngine} engine @returns {{source: string, sink: string, purpose: string, reason: string}} */
+const craftLedger = (engine) => Object(ruleValue(engine.docData, LEDGER, LEDGER_CRAFT));
+
+/** 配方行的一列（加载数据，不读运行态）。 @param {CraftEngine} engine @param {string} recipe @param {string} col */
+const recipeCol = (engine, recipe, col) => dim(engine, null, RECIPE_KIND, recipe, col).value;
+
+/** 一件物品的质量（定点 kg）。 @param {CraftEngine} engine @param {string} item @returns {bigint} */
+const pieceKg = (engine, item) => fixedUnits(Number(dim(engine, null, ITEM_KIND, item, MASS).value));
+
+/** 正安全整数。 @param {unknown} v @returns {boolean} */
+const isCount = (v) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 1;
+
+/**
+ * 配方的原料组（v1 读法，见文件头）：[[{items, qty, consumed}…]…]。
+ * @param {CraftEngine} engine @param {string} recipe @returns {ReadonlyArray<ReadonlyArray<{items: readonly string[], qty: number, consumed: boolean}>>}
+ */
+function inputGroups(engine, recipe) {
+  const inputs = recipeCol(engine, recipe, COL.inputs);
+  if (!isObj(inputs) || !Array.isArray(Object(inputs)[GROUPS])) throw notReady(`craft ${recipe}: ${COL.inputs} as a requirement reference is not built yet`);
+  return Object(inputs)[GROUPS].map((/** @type {unknown} */ g) => (Array.isArray(g) ? g : []).map((/** @type {unknown} */ o) => {
+    const opt = Object(o);
+    const unread = OPT_UNREAD.filter((k) => Object.hasOwn(opt, k));
+    if (unread.length > 0) throw notReady(`craft ${recipe}: input option fields ${unread.join(', ')} are not built yet`);
+    const items = Array.isArray(opt[OPT.items]) ? opt[OPT.items].map(String) : [];
+    if (items.length === 0 || !isCount(opt[OPT.qty])) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `craft ${recipe}: each input option needs items and a whole qty >= 1`);
+    return { items, qty: Number(opt[OPT.qty]), consumed: opt[OPT.consumed] !== false };
+  }));
+}
+
+/**
+ * 配方的产出行（v1 读法）：[{item, qty}]，qty 是一批的件数。
+ * @param {CraftEngine} engine @param {string} recipe @returns {ReadonlyArray<{item: string, qty: number}>}
+ */
+function outputRows(engine, recipe) {
+  const outs = recipeCol(engine, recipe, COL.outputs);
+  return (Array.isArray(outs) ? outs : []).map((o) => {
+    const row = Object(o);
+    const unread = OUT_UNREAD.filter((k) => Object.hasOwn(row, k) && row[k] !== null);
+    if (unread.length > 0) throw notReady(`craft ${recipe}: output fields ${unread.join(', ')} are not built yet`);
+    if (typeof row[OUT.item] !== 'string') throw notReady(`craft ${recipe}: an output without an item is not built yet`);
+    if (Object(row[OUT.qty]).dist !== FIXED_DIST) throw notReady(`craft ${recipe}: drawn output counts are not built yet`);
+    const qty = distributionMax(row[OUT.qty]);
+    if (!isCount(qty)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `craft ${recipe}: output qty must be a whole count >= 1`);
+    return { item: String(row[OUT.item]), qty: Number(qty) };
+  });
+}
+
+/**
+ * 配方的质量守恒与 v1 读法核对（加载期与写者同用）：Σ 消耗原料件数 × 件质量 × yield = Σ 产出件数 × 件质量（定点逐位相等），否则 E-DIM-STRUCT-FIELD。
+ * @param {CraftEngine} engine @param {string} recipe
+ */
+export function checkRecipeMass(engine, recipe) {
+  if (Number(recipeCol(engine, recipe, COL.wasteFraction)) !== 0) throw notReady(`craft ${recipe}: ${COL.wasteFraction} other than 0 is not built yet`);
+  if (recipeCol(engine, recipe, COL.workstation) !== null) throw notReady(`craft ${recipe}: ${COL.workstation} is not built yet (tools come from inputs)`);
+  const wear = dimOrNull(engine, null, RECIPE_KIND, recipe, COL.toolWear)?.value ?? 0;
+  if (Number(wear) !== 0) throw notReady(`craft ${recipe}: ${COL.toolWear} is not built yet`);
+  const consumed = inputGroups(engine, recipe).map((g) => {
+    const used = g.filter((o) => o.consumed);
+    if (used.length === 0) return 0n;
+    const masses = used.flatMap((o) => o.items.map((it) => pieceKg(engine, it) * BigInt(o.qty)));
+    if (masses.some((m) => m !== masses[0]) || used.length !== g.length) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `craft ${recipe}: alternatives in one input group must weigh the same and all be consumed or all be tools`);
+    return masses[0];
+  }).reduce((a, b) => a + b, 0n);
+  const made = outputRows(engine, recipe).reduce((s, o) => s + pieceKg(engine, o.item) * BigInt(o.qty), 0n);
+  const kept = fixedMultiply(consumed, fixedUnits(Number(recipeCol(engine, recipe, COL.yield))));
+  if (kept !== made) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `craft ${recipe}: inputs keep ${fixedToNumber(kept)} kg, outputs weigh ${fixedToNumber(made)} kg`);
+}
+
+/** kernelApi checkRecipeTable：装配期（rules/load/mount.mjs）核全部配方行，坏配方开局即拒。 @param {CraftEngine} engine */
+export function checkRecipeTable(engine) {
+  const doc = engine.registry.tables.get(RECIPE_KIND);
+  for (const id of Object.keys(Object(Object(doc).rows)).sort(cmp)) checkRecipeMass(engine, id);
+}
+
+/**
+ * 可取用的账户（见文件头）：本人及本户手边（reach.mjs#atHand）且没放下或就放在此地的实物，按账户串升序，带余额与物品。
+ * @param {CraftEngine} engine @param {object} state @param {string} actor @returns {ReadonlyArray<{account: string, item: string, balance: number, instanced: boolean}>}
+ */
+function reachable(engine, state, actor) {
+  const prefix = String(Object(ruleValue(engine.docData, LEDGER, ACCOUNT))[INSTANCE_LOT]);
+  return [...atHand(engine, state, actor)].filter((a) => lotSpot(engine, state, a) === null || withinReach(engine, state, actor, a)).sort(cmp).flatMap((account) => {
+    const { holder, resource, key } = parseAccount(engine, account);
+    const item = physicalItemOf(engine, resource);
+    const bal = accountsOf(engine, state, holder).find((a) => a.account === account)?.balance ?? 0;
+    return item === null || bal < 1 ? [] : [{ account, item, balance: bal, instanced: key.startsWith(prefix) }];
+  });
+}
+
+/** 此刻所在地点的设施类型固定配着的器具（没有设施或没写为空）。 @param {CraftEngine} engine @param {object} state @param {string} actor @returns {readonly string[]} */
+function fixedTools(engine, state, actor) {
+  const here = placeOf(engine, state, actor);
+  if (here === null) return [];
+  const type = dimOrNull(engine, state, engine.bake.placeTree.kind, here, INTENDED_TYPE)?.value;
+  if (typeof type !== 'string') return [];
+  const tools = dimOrNull(engine, null, FACILITY_KIND, type, TOOLS)?.value;
+  return Array.isArray(tools) ? tools.map(String) : [];
+}
+
+/** 工具备选里的一样物品够不够：手边有 qty 件，或只要 1 件且此地设施固定配着。 @param {ReadonlyArray<{item: string, balance: number}>} pool @param {readonly string[]} tools @param {string} item @param {number} qty */
+const hasTool = (pool, tools, item, qty) => pool.filter((a) => a.item === item).reduce((sum, a) => sum + a.balance, 0) >= qty || (qty === 1 && tools.includes(item));
+
+/**
+ * kernelApi stationHere（读数 recipe.station；菜单只在这时列出做工，李白 12-02 裁定 7）：这条配方要的工具（只用不消耗的各组）此刻是否齐备（手边或此地设施配着）。
+ * 不要工具的配方恒为真。不看原料与技能：缺了照列，提交时由写者拒并说明。
+ * @param {CraftEngine} engine @param {object} state @param {string} actor @param {string} recipe @returns {boolean}
+ */
+export function stationHere(engine, state, actor, recipe) {
+  const pool = reachable(engine, state, actor);
+  const tools = fixedTools(engine, state, actor);
+  return inputGroups(engine, recipe).filter((g) => g.every((o) => !o.consumed)).every((g) => g.some((o) => o.items.some((it) => hasTool(pool, tools, it, o.qty))));
+}
+
+/**
+ * 一次 craft 的计划（见文件头）。解析与写入各算一遍。
+ * @param {CraftEngine} engine @param {object} state @param {Record<string, unknown>} effect
+ */
+function planCraft(engine, state, effect) {
+  const actor = String(effect.actor);
+  const recipe = String(effect.recipe);
+  const batches = Number(effect.batches);
+  if (!isCount(effect.batches)) throw new KernelError('E-EFF-PARAM', {}, 'craft.batches must be a positive safe integer');
+  if (effect.maxMinutes !== undefined && !isCount(effect.maxMinutes)) throw new KernelError('E-EFF-PARAM', {}, 'craft.maxMinutes must be a positive safe integer');
+  if (engine.registry.kindOfLoaded(recipe) !== RECIPE_KIND) throw new KernelError('E-EFF-PARAM', {}, `craft.recipe ${JSON.stringify(recipe)} is not a recipe row`);
+  kindOfEntity(engine, state, actor);
+  const up = awake(engine, state, actor);
+  if (!up.ok) throw new KernelError('E-ACT-CAPACITY', {}, `${actor} is not awake (${up.reason})`);
+  checkRecipeMass(engine, recipe);
+  const skill = String(recipeCol(engine, recipe, COL.skill));
+  const skillMin = Number(recipeCol(engine, recipe, COL.skillMin));
+  const read = skillValue(engine, state, actor, skill);
+  if (!read.known) throw new KernelError('E-ACT-CAPACITY', {}, `${actor}: ${skill} cannot be read now`);
+  const s = Number(read.value);
+  if (s < skillMin) throw refuse(`${actor} reads ${s} in ${skill}, ${recipe} needs ${skillMin}`, { reason: 'why_below_skill', have: s, want: skillMin });
+  // 原料：逐组找第一个满足的备选；消耗的按账户串升序取够。
+  const pool = reachable(engine, state, actor);
+  const tools = fixedTools(engine, state, actor);
+  /** @type {Map<string, number>} */
+  const taken = new Map();
+  /** @type {Array<{account: string, resource: string, qty: number}>} */
+  const draws = [];
+  for (const group of inputGroups(engine, recipe)) {
+    const free = (/** @type {string} */ item) => pool.filter((a) => a.item === item).reduce((sum, a) => sum + a.balance - (taken.get(a.account) ?? 0), 0);
+    const hit = group.find((opt) => opt.items.some((item) => (opt.consumed ? free(item) >= opt.qty * batches : hasTool(pool, tools, item, opt.qty))));
+    if (hit === undefined) {
+      const want = group[0];
+      throw refuse(`${actor} cannot reach ${want.consumed ? want.qty * batches : want.qty} of ${want.items.join(' / ')} for ${recipe}`, { reason: want.consumed ? 'why_missing_input' : 'why_missing_tool', item: want.items[0], want: want.consumed ? want.qty * batches : want.qty });
+    }
+    if (!hit.consumed) continue;
+    const item = String(hit.items.find((it) => free(it) >= hit.qty * batches));
+    let left = hit.qty * batches;
+    for (const a of pool.filter((x) => x.item === item)) {
+      if (left === 0) break;
+      const spare = a.balance - (taken.get(a.account) ?? 0);
+      if (spare < 1) continue;
+      if (a.instanced) throw notReady(`craft ${recipe}: consuming individual pieces (${a.account}) is not built yet`);
+      const q = Math.min(spare, left);
+      taken.set(a.account, (taken.get(a.account) ?? 0) + q);
+      draws.push({ account: a.account, resource: parseAccount(engine, a.account).resource, qty: q });
+      left -= q;
+    }
+  }
+  // 耗时与洒落。
+  const sFixed = fixedUnits(s);
+  const timeMult = lookupCurve(ruleValue(engine.docData, CRAFTING, RULE.masteryTimeCurve), sFixed);
+  const raw = fixedMultiply(fixedUnits(Number(recipeCol(engine, recipe, COL.minutes)) * batches), timeMult);
+  const minutes = Math.max(1, Number((raw + fixedScale() - 1n) / fixedScale()));
+  if (effect.maxMinutes !== undefined && minutes > Number(effect.maxMinutes)) throw refuse(`${recipe} × ${batches} takes ${minutes} minutes, more than ${Number(effect.maxMinutes)}`, { reason: 'why_too_long', minutes, limit: Number(effect.maxMinutes) });
+  const spillFrac = lookupCurve(ruleValue(engine.docData, CRAFTING, RULE.skillYieldCurve), sFixed);
+  const outputs = outputRows(engine, recipe).map((o) => {
+    const made = o.qty * batches;
+    const spilled = Number((BigInt(made) * spillFrac) / fixedScale());
+    return { resource: resourceOfItem(engine, o.item), made, spilled };
+  });
+  return { actor, recipe, batches, skill, skillMin, minutes, draws, outputs };
+}
+
+/** 一份计划的比较串（解析与写入两次计划须相同）。 @param {ReturnType<typeof planCraft>} p */
+const planKey = (p) => JSON.stringify([p.minutes, p.draws, p.outputs]);
+
+/** 行动者此刻的位置值（struct:pos）；读不到即拒。 @param {CraftEngine} engine @param {object} state @param {string} actor */
+function hereOf(engine, state, actor) {
+  const v = dimOrNull(engine, state, kindOfEntity(engine, state, actor), actor, POS)?.value;
+  if (!isObj(v)) throw refuse(`${actor} has no known place to work in`, { reason: 'why_no_place' });
+  return { ...Object(v) };
+}
+
+/**
+ * 落一份计划：一笔 post 扣原料（入加工去处）、出产物（出加工来源）到行动者名下新批次；有洒落再一笔把洒落那几件分出新批次、落点为行动者脚下；最后练习。
+ * @param {CraftEngine} engine @param {object} state @param {ReturnType<typeof planCraft>} p @param {unknown} tx
+ */
+function writeCraft(engine, state, p, tx) {
+  const rule = craftLedger(engine);
+  const here = hereOf(engine, state, p.actor);
+  /** @type {unknown[]} */
+  const legs = p.draws.flatMap((d) => [{ account: d.account, delta: -d.qty }, { sink: rule.sink, resource: d.resource, qty: d.qty }]);
+  const made = p.outputs.map((o) => ({ ...o, account: openAccount(engine, state, p.actor, { kind: o.resource }, rule.purpose, tx) }));
+  for (const o of made) legs.push({ source: rule.source, resource: o.resource, qty: o.made }, { account: o.account, delta: o.made });
+  post(engine, state, { legs, reason: rule.reason, refs: { holder: p.actor, recipe: p.recipe } }, tx);
+  for (const o of made) {
+    if (o.spilled === 0) continue;
+    const spill = openAccount(engine, state, p.actor, { kind: o.resource }, rule.purpose, tx);
+    const { key } = parseAccount(engine, o.account);
+    post(engine, state, { legs: [{ account: o.account, delta: -o.spilled }, { account: spill, delta: o.spilled, lot: { splitFrom: key, spot: here } }], reason: rule.reason, refs: { holder: p.actor, recipe: p.recipe } }, tx);
+  }
+  practice(engine, state, { subject: p.actor, skill: p.skill, source: String(ruleValue(engine.docData, CRAFTING, RULE.practiceSource)), minutes: p.minutes, difficulty: p.skillMin }, tx);
+}
+
+/** craft 的写者（见文件头）。 @param {CraftEngine} engine @param {object} state @param {Record<string, unknown>} effect */
+export function craftWriter(engine, state, effect) {
+  const plan = planCraft(engine, state, effect);
+  hereOf(engine, state, plan.actor);
+  return {
+    advanceMinutes: plan.minutes,
+    write: (/** @type {unknown} */ tx) => {
+      const now = planCraft(engine, state, effect);
+      if (planKey(now) !== planKey(plan)) throw refuse(`craft ${plan.recipe}: what can be had or how long it takes changed since it was planned`, { reason: 'why_plan_changed' });
+      writeCraft(engine, state, now, tx);
+    },
+  };
+}
+
+/** craft 原语写者的登记项（systems.craft.primitiveWriter；item 域 manifest 收齐）。 */
+export const CRAFT_WRITER = registerPrimitiveWriter('rules/item/craft.mjs#craftWriter', craftWriter);

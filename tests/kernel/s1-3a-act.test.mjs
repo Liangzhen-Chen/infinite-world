@@ -160,6 +160,15 @@ function walkablePlaces(raw, g) {
   return g.engine.bake.placeTree.byLevel.filter((id) => id !== here && governorOf(g.engine, g.state, id)?.org === town
     && (footprints.cellsOf(id).length > 0 || regions.rows.includes(id))).sort();
 }
+/**
+ * 做工的配方候选（做工练艺 v1，李白 12-02 裁定 7）：配方里只用不消耗的每一组工具，都有一样在化身身上或住处放着、或是落脚处设施类型固定配着的。
+ */
+function equippedRecipes(raw) {
+  const rowsOfKind = (kind) => raw.dimensionDocs.find((d) => d.kind === kind).rows;
+  const fixed = rowsOfKind('facility_type')[rowsOfKind('place')[hereAtLodge0(raw).place]?.intendedType]?.tools ?? [];
+  const have = new Set([...fixed, ...[...carriedGoods(raw), ...homeStaple(raw)].map((r) => raw.vocabDoc.families.resource.entries[r].item)]);
+  return Object.entries(rowsOfKind('recipe')).filter(([, r]) => r.inputs.groups.filter((g) => g.every((o) => o.consumed === false)).every((g) => g.some((o) => o.items.some((it) => have.has(it))))).map(([id]) => id);
+}
 /** 一个化身在场时各 whenRX 的真假（动作行的可用条件只有这两种；出现别的即报错，须先按数据补推法）。 */
 const WHEN_WITH_AVATAR = Object.freeze({ 'actor.present': true, 'player.avatarCount == 0': false });
 /**
@@ -174,7 +183,7 @@ function avatarMenu(raw, g) {
   assert.deepEqual(openOffers, [], '测试没有推法的要约：本文件的世界里不应有人挂单');
   const resources = raw.vocabDoc.families.resource.entries;
   const byRX = { ...candidatesByRX(raw), 'known(accessStock)': accessPlaces(raw), 'stock.takeable': takeableMaterials(raw), 'account.physical && !account.putDown': carriedGoods(raw), 'account.physical && account.putDown': homeStaple(raw), 'account.ingestible': [...ingestibleGoods(raw), ...homeStaple(raw)], 'place.walkable': walkablePlaces(raw, g),
-    'resource.physical': Object.keys(resources).filter((k) => typeof resources[k].item === 'string'), 'offer.here && !offer.mine': [], 'offer.mine': [] };
+    'resource.physical': Object.keys(resources).filter((k) => typeof resources[k].item === 'string'), 'offer.here && !offer.mine': [], 'offer.mine': [], 'recipe.station': equippedRecipes(raw) };
   const candidates = (slot) => {
     const all = slot.ownAccount ? [...carriedGoods(raw), ...homeStaple(raw)] : slot.recordKind ? openOffers : slot.vocab ? Object.keys(raw.vocabDoc.families[slot.vocab].entries) : Object.keys(raw.dimensionDocs.find((d) => d.kind === slot.tableRow).rows);
     return (slot.filter || []).reduce((left, f) => {

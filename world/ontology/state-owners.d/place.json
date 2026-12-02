@@ -13,6 +13,7 @@
  "kernelApi": {
   "exports": [
    {"export": "rules/place/zone.mjs#zoneAt", "callers": ["rules"], "acceptsState": true},
+   {"export": "rules/place/reach.mjs#atHand", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/place/zone.mjs#landCell", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/place/zone.mjs#bearingView", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/place/zone.mjs#placeChainOf", "callers": ["rules"], "acceptsState": true},
