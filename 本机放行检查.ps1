@@ -1,11 +1,12 @@
 ﻿# 本机测试放行前必跑（CLAUDE.md 第 4 节；亮圳 11-28 14:48：「可以跑多个，要看着内存动态」；11-29 02:34 起只看空闲内存，不再看游戏与键鼠，李白转）。
 # 用法：powershell -NoProfile -File 本机放行检查.ps1 -Kind precommit|test
 # 退出码 0 = 可放行；1 = 排队等；2 = 内存已低于下限，应停掉最新启动的那个测试进程（输出其 PID）。
+# 阈值 6GB/3GB 出处：亮圳 2026-12-02 22:39 语音批复。
 param([ValidateSet('precommit', 'test')][string]$Kind = 'test')
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 
-$KeepFreeGB = 10      # 放行后预计仍须留的空闲内存
-$StopBelowGB = 6      # 低于此值停掉最新的测试进程
+$KeepFreeGB = 6       # 放行后预计仍须留的空闲内存
+$StopBelowGB = 3      # 低于此值停掉最新的测试进程
 $CostGB = @{ precommit = 0.2; test = 1.0 }[$Kind]
 $TestCmdPattern = 'commit-hook|pre-push|run\.mjs|--test|build-grid'
 
