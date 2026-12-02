@@ -85,15 +85,17 @@ export function pieceRelief(engine, state, subject, item, course) {
 /**
  * 吃喝 item 去补某一条需要，吃几件、要几分钟、严重度能减多少（10⁸）：身体整件吸收得了的（course.takes，向下取整，不吃进去白费）、胃装得下、现有的，取最少的件数；一件也不行、写者会拒都为 null。
  * plan 是写者用的那份核对（ingest 或 ingest.stock），所以说得出就做得成。只读。
- * @param {IngestEngine} engine @param {object} state @param {string} subject @param {{item: string, have: number, plan: (qty: number) => {minutes: number}, effect: (qty: number) => Record<string, unknown>}} what
+ * @param {IngestEngine} engine @param {object} state @param {string} subject @param {{item: string, have: () => number, plan: (qty: number) => {minutes: number}, effect: (qty: number) => Record<string, unknown>}} what
  * @param {import('./need.mjs').NeedCourse} course @returns {Readonly<{effect: Record<string, unknown>, minutes: number, relief: bigint}> | null}
  */
 function servingFor(engine, state, subject, what, course) {
   const piece = pieceRelief(engine, state, subject, what.item, course);
-  if (piece <= 0n || what.have < 1) return null;
+  if (piece <= 0n) return null;
+  const have = what.have();
+  if (have < 1) return null;
   const volume = [...intakeVolumes(engine, state, what.item, piecesKg(engine, state, what.item, 1)).values()].reduce((sum, v) => sum + v, 0n);
-  const fits = volume > 0n ? stomachRoom8(engine, state, subject, clockMinute(engine, state)) / volume : BigInt(what.have);
-  const qty = Number([course.takes / piece, fits, BigInt(what.have)].reduce((x, y) => (y < x ? y : x)));
+  const fits = volume > 0n ? stomachRoom8(engine, state, subject, clockMinute(engine, state)) / volume : BigInt(have);
+  const qty = Number([course.takes / piece, fits, BigInt(have)].reduce((x, y) => (y < x ? y : x)));
   if (qty < 1) return null;
   try {
     const { minutes } = what.plan(qty);
@@ -109,7 +111,7 @@ function servingFor(engine, state, subject, what, course) {
  * @param {IngestEngine} engine @param {object} state @param {string} subject @param {string} item @param {import('./need.mjs').NeedCourse} course
  */
 export function mealAhead(engine, state, subject, item, course) {
-  return servingFor(engine, state, subject, { item, have: Number.MAX_SAFE_INTEGER, effect: () => ({}), plan: (qty) => ({ minutes: intakeMinutes(engine, state, item, piecesKg(engine, state, item, qty)) }) }, course);
+  return servingFor(engine, state, subject, { item, have: () => Number.MAX_SAFE_INTEGER, effect: () => ({}), plan: (qty) => ({ minutes: intakeMinutes(engine, state, item, piecesKg(engine, state, item, qty)) }) }, course);
 }
 
 /** 吃喝这批货去补某一条需要（见 servingFor）。 @param {IngestEngine} engine @param {object} state @param {string} subject @param {string} account @param {import('./need.mjs').NeedCourse} course */
@@ -117,7 +119,7 @@ export function ingestFor(engine, state, subject, account, course) {
   const { holder, resource } = parseAccount(engine, account);
   const item = physicalItemOf(engine, resource);
   if (item === null) return null;
-  const have = accountsOf(engine, state, holder).find((a) => a.account === account)?.balance ?? 0;
+  const have = () => accountsOf(engine, state, holder).find((a) => a.account === account)?.balance ?? 0;
   const effect = (/** @type {number} */ qty) => ({ op: 'ingest', actor: subject, account, qty });
   return servingFor(engine, state, subject, { item, have, effect, plan: (qty) => planIngest(engine, state, effect(qty)) }, course);
 }
@@ -127,7 +129,7 @@ export function ingestStockFor(engine, state, subject, place, d, course) {
   const item = physicalItemOf(engine, d.product);
   if (item === null) return null;
   const effect = (/** @type {number} */ qty) => ({ op: 'ingest.stock', actor: subject, place, stock: d.stock, qty });
-  return servingFor(engine, state, subject, { item, have: Number.MAX_SAFE_INTEGER, effect, plan: (qty) => planIngestStock(engine, state, effect(qty)) }, course);
+  return servingFor(engine, state, subject, { item, have: () => Number.MAX_SAFE_INTEGER, effect, plan: (qty) => planIngestStock(engine, state, effect(qty)) }, course);
 }
 const REFUSALS = Object.freeze(['E-ACT-PRECONDITION', 'E-ACT-CAPACITY']);
 

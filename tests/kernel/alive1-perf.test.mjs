@@ -119,7 +119,7 @@ test('4. 身体与状态标记只随本人和读到的定义行作废：别人�
 
   assert.ok(severityOf(engine, state, a, THIRST) > 0n, '前提：身上有口渴');
   assert.equal(terminated(engine, state, a).ok, false);
-  const family = String(ruleValue(engine.docData, 'death', 'terminalFamily'));
+  const { family } = engine.registry.tables.get('status').rows[String(ruleValue(engine.docData, 'death', 'terminalStatus'))];
   const deadly = (tx) => {
     setEntityProp(state, THIRST, 'family', family, tx);
     assert.equal(terminated(engine, state, a).ok, true, '状态行的偏离值立刻生效');

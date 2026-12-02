@@ -5,6 +5,7 @@
 
 import { KernelError, reportError } from './errors.mjs';
 import { requireScope, undoTouches } from './memo.mjs';
+import { clone } from './bytes.mjs';
 import { checkValue } from './validate/types.mjs';
 import { appendEntry, nextRequestSeq, tickEnd } from './save.mjs';
 import { newState, kindOfEntity, createEntity, setEntityProp, rewriteOf, readPath, writePath, deleteMatch } from './storage.mjs';
@@ -387,7 +388,7 @@ export function startActivity(engine, state, proposal, actor, seq = NO_SEQ) {
     // 开始时的写入里行动者没了（如入睡前结算到致死线）：那是真发生的，照样提交，活动不再开始。
     if (readPath(state, P.terminated(actor)) !== undefined) return;
     const start = readPath(state, P.clock_minute());
-    writePath(state, P.activities_effects(actor), structuredClone(proposal.effects), tx);
+    writePath(state, P.activities_effects(actor), clone(proposal.effects), tx);
     writePath(state, P.activities_start(actor), start, tx);
     writePath(state, P.activities_due(actor), start + minutes, tx);
   });

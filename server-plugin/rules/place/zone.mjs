@@ -11,7 +11,7 @@ import { keyedHex } from '../gen/sample.mjs';
 import { dimOrNull } from '../../kernel/dimensions.mjs';
 import { canonical, kindOfEntity } from '../../kernel/storage.mjs';
 import { stateMemo } from '../../kernel/memo.mjs';
-import { cellKey } from './footprint.mjs';
+import { cellKey, isCell } from './footprint.mjs';
 import { regionCellRep, regionCellCenter } from './heightfield.mjs';
 
 // atan 查表所在规则表（rules.detNumeric.fnTables.atan，卷二十七 §2.2 :171）：取输入标度。
@@ -33,10 +33,17 @@ const notReady = (/** @type {string} */ what, /** @type {string} */ card) => new
 /**
  * zoneAt（卷五 §4.1 规则 12）：包含该格的足迹中在包含树上最深的一行。候选 = 占该格的建筑足迹各行，加该格所在区格归属的最深区域行（区域足迹占整列，S2-G4a）；
  * 同深并列只可能是同父兄弟重叠，已由加载核对拒（checkFootprints、checkBuildingRegions、离线划分）；仍出现即抛 E-GRID-SIBLING-OVERLAP，不按 id 取胜。不是格、格空间不是烘焙所记的、或在外包框外且不在任何建筑里为 null。
- * coarse 位置照样按所存格求。
+ * coarse 位置照样按所存格求。只读烘焙层，与状态无关，按格记在烘焙层对象上（同 ownCells）。
  * @param {ZoneEngine} engine @param {object} state @param {unknown} pos @returns {string | null}
  */
 export function zoneAt(engine, state, pos) {
+  const { w, x, y, z } = Object(pos);
+  return !isCell(pos) ? deepestAt(engine, pos) : stateMemo(engine.bake, undefined, [ZONE_MEMO, w, x, y, z], () => deepestAt(engine, pos), OWN_CELLS_INPUTS);
+}
+const ZONE_MEMO = 'rules/place/zone.mjs#zoneAt';
+
+/** zoneAt 的取值（不缓存）。 @param {ZoneEngine} engine @param {unknown} pos @returns {string | null} */
+function deepestAt(engine, pos) {
   const { footprints, regions, placeTree } = engine.bake;
   const region = cellKey(pos) === null ? null : regions.ownerAt(pos);
   const hits = region === null ? footprints.claimantsAt(pos) : [...footprints.claimantsAt(pos), region];
@@ -87,9 +94,9 @@ export function landCell(engine, state, arg) {
 function landBuilding(engine, state, place, seedKey, cells) {
   let best = null;
   let bestHash = '';
-  for (const c of ownCells(engine, state, place, cells)) {
-    const h = keyedHex(engine, seedKey, String(cellKey(c)));
-    if (best === null || h < bestHash) { best = c; bestHash = h; }
+  for (const { cell, key } of ownCells(engine, state, place, cells)) {
+    const h = keyedHex(engine, seedKey, key);
+    if (best === null || h < bestHash) { best = cell; bestHash = h; }
   }
   return best;
 }
@@ -99,9 +106,9 @@ function landBuilding(engine, state, place, seedKey, cells) {
 const OWN_CELLS_MEMO = 'rules/place/zone.mjs#ownCells';
 const OWN_CELLS_INPUTS = Object.freeze([Object.freeze(['footprints'])]);
 
-/** @param {ZoneEngine} engine @param {object} state @param {string} place @param {readonly Pos[]} cells @returns {readonly Pos[]} */
+/** 每格连同它的格序号。 @param {ZoneEngine} engine @param {object} state @param {string} place @param {readonly Pos[]} cells @returns {ReadonlyArray<Readonly<{cell: Pos, key: string}>>} */
 function ownCells(engine, state, place, cells) {
-  return stateMemo(engine.bake, undefined, [OWN_CELLS_MEMO, place], () => Object.freeze(cells.filter((c) => zoneAt(engine, state, c) === place)), OWN_CELLS_INPUTS);
+  return stateMemo(engine.bake, undefined, [OWN_CELLS_MEMO, place], () => Object.freeze(cells.filter((c) => deepestAt(engine, c) === place).map((cell) => Object.freeze({ cell, key: String(cellKey(cell)) }))), OWN_CELLS_INPUTS);
 }
 
 /**

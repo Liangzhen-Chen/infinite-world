@@ -12,6 +12,7 @@
 import { canonical, kindOfEntity, readPath, writePath, deleteMatch } from '../../kernel/storage.mjs';
 import { dueBy, firstDue } from '../../kernel/scheduler.mjs';
 import { runTransaction, startActivity } from '../../kernel/transaction.mjs';
+import { clone } from '../../kernel/bytes.mjs';
 import { KernelError } from '../../kernel/errors.mjs';
 import { dim } from '../../kernel/dimensions.mjs';
 import { fixedDivide8, fixedMultiply8, fixedUnits8 } from '../../kernel/det-math.mjs';
@@ -211,7 +212,7 @@ export function decide(engine, state, id, at) {
   let known = stored;
   // 要改哪条记忆：头一次改才整份复制，没改过就还是存着的那份，也不重写。
   const revise = (/** @type {string} */ place, /** @type {string} */ need) => {
-    if (known === stored) known = structuredClone(stored);
+    if (known === stored) known = clone(stored);
     return known[place][need];
   };
   const goal = readPath(state, P.minds_goal(id));

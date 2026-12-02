@@ -241,7 +241,7 @@ export function mountKernel(raw, caps, resume) {
   // 顶层状态键的登记表（state-owners.json 的 stateKeys，卷二 §2.7 :580）；内核按它判 writePath 的顶层键是否已声明。
   const stateKeys = Object.freeze({ ...(owners && owners.stateKeys ? owners.stateKeys : {}) });
   // 路径句柄 P：按 pathTypes / keyKinds / textPaths 在加载期生成，规则层只能经 engine.P 得到读写路径（卷二 §2.6 :536）。
-  const P = makePathHandles(owners.pathTypes || {}, owners.keyKinds || {}, owners.textPaths || []);
+  const P = makePathHandles(owners.pathTypes || {}, owners.keyKinds || {}, owners.textPaths || [], Number(ruleValue(docData, 'kernelConstants', 'memoMaxCells')));
   // 规则表 host（推进步长 :190、槽位数 :191 等）与 saveLayout（快照间隔、保留数、封段条数、分片表、布局名）已由 loadWorld 按登记声明逐键核。
   const { saveLayout } = rules;
   const primitives = new Map(primitivesDoc.primitives.map((p) => [p.op, p]));

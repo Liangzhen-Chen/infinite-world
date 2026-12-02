@@ -11,10 +11,10 @@ import { GRAMMAR_TOKENS } from './handles.mjs';
 /** 一条依赖：顶层键，或其下一个二级键。 @typedef {{top: unknown, sub: unknown}} Dep */
 /** 一份按顶层键建的派生索引（stateIndex）：stale 是上次取用之后写过的二级键。 @typedef {{value: unknown, stale: Set<unknown>}} Index */
 /**
- * state → {stamp: 已发出的最大代号, sweeps: 二级键代号表被清空过几次, whole: 顶层键 → 整体代号（整个顶层键失效时换新）,
+ * state → {stamp: 已发出的最大代号, latest: 最近一次失效的代号（撤回时恢复；依赖整份状态的格比它）, sweeps: 二级键代号表被清空过几次, whole: 顶层键 → 整体代号（整个顶层键失效时换新）,
  * any: 顶层键 → 总代号（该顶层键下任何一处失效都换新，含整体失效）, subs: 顶层键 → (二级键 → 代号，只在该二级键失效时换新),
  * root: 缓存格按键逐段存放的树（第一段是依赖文本，后面是 key 各项；不拼长串，也就不会撞键），order: 全部格按插入先后（淘汰用）, indexes: 顶层键 → (索引名 → 索引)}。
- * @typedef {{stamp: number, sweeps: number, whole: Map<unknown, number>, any: Map<unknown, number>, subs: Map<unknown, Map<unknown, number>>,
+ * @typedef {{stamp: number, latest: number, sweeps: number, whole: Map<unknown, number>, any: Map<unknown, number>, subs: Map<unknown, Map<unknown, number>>,
  *   root: Node, order: Set<Cell>, indexes: Map<unknown, Map<string, Index>>}} MemoRecord
  */
 /** 树上的一段。 @typedef {{up: Node | null, part: unknown, kids: Map<unknown, Node> | null, cell: Cell | null}} Node */
@@ -61,6 +61,7 @@ function findNode(root, text, key) {
 
 /** 往下一段，没有就建。 @param {Node} node @param {unknown} part @returns {Node} */
 function childOf(node, part) {
+  if (typeof part === 'object' && part !== null) throw new Error('kernel/memo.mjs: stateMemo key parts must be primitive values');
   if (node.kids === null) node.kids = new Map();
   let next = node.kids.get(part);
   if (next === undefined) node.kids.set(part, (next = { up: node, part, kids: null, cell: null }));
@@ -87,23 +88,26 @@ function parsedInputs(inputs) {
   return out;
 }
 
+/** 依赖整份状态（见 stateMemo）。 @type {ReadonlyArray<ReadonlyArray<string>>} */
+export const WHOLE_STATE = Object.freeze([Object.freeze([GRAMMAR_TOKENS.wildcard])]);
+
 function requireKey(key) {
   if (!Array.isArray(key) || key.length === 0) throw new Error('kernel/memo.mjs: stateMemo key must be a non-empty array');
-  for (const part of key) if (typeof part === 'object' && part !== null) throw new Error('kernel/memo.mjs: stateMemo key parts must be primitive values');
 }
 
 /** @param {object} state @returns {MemoRecord} */
 function recordOf(state) {
   let rec = memos.get(state);
-  if (!rec) memos.set(state, (rec = { stamp: 0, sweeps: 0, whole: new Map(), any: new Map(), subs: new Map(), root: { up: null, part: undefined, kids: null, cell: null }, order: new Set(), indexes: new Map() }));
+  if (!rec) memos.set(state, (rec = { stamp: 0, latest: 0, sweeps: 0, whole: new Map(), any: new Map(), subs: new Map(), root: { up: null, part: undefined, kids: null, cell: null }, order: new Set(), indexes: new Map() }));
   return rec;
 }
 
 /**
- * 一条依赖此刻的代号：依赖整个顶层键的取总代号（任何一处失效都变）；依赖二级键的取整体代号与该二级键代号里较新的一个（整体失效或该二级键失效才变：新代号总比已发的都大）。
+ * 一条依赖此刻的代号：顶层键是通配符即依赖整份状态，取最近一次失效的代号（任何写入都变，全部撤回就变回来）；依赖整个顶层键的取总代号（任何一处失效都变）；依赖二级键的取整体代号与该二级键代号里较新的一个（整体失效或该二级键失效才变：新代号总比已发的都大）。
  * @param {MemoRecord} rec @param {Dep} dep @returns {number}
  */
 function stampOf(rec, { top, sub }) {
+  if (top === GRAMMAR_TOKENS.wildcard) return rec.latest;
   if (sub === undefined) return rec.any.get(top) ?? 0;
   return Math.max(rec.whole.get(top) ?? 0, rec.subs.get(top)?.get(sub) ?? 0);
 }
@@ -117,7 +121,8 @@ function isCurrent(rec, { deps, snapshot }) {
 /**
  * 按 (state, key, inputs) 缓存 build() 的结果：命中条件是各依赖的代号与缓存时相同。
  * inputs 是非空的路径数组，每项是路径数组：取 path[0] 为顶层键（如 `[['created']]`）；path[1] 存在且不是通配符时，这条依赖只在整个顶层键失效或该二级键失效时作废
- * （如 `[['created', id]]`）；依赖 [top] 或 [top, '*'] 的格，该顶层键下任何一处失效都作废。
+ * （如 `[['created', id]]`）；依赖 [top] 或 [top, '*'] 的格，该顶层键下任何一处失效都作废；依赖 WHOLE_STATE（`[['*']]`）的格，任何一处失效都作废，
+ * 给读什么说不全（如经修正来源）、只在同一刻反复问同一件事时复用的读数用。
  * 每个 state 的格数有上限（memoMaxCells，装入后生效）：超限按插入顺序淘汰最旧的格；淘汰只让下次读重新 build，不影响结果。
  * 建的时候才知道还要读哪几个实体的（如身体图读到的物种行），由 build 调 also(路径) 补记（build 只读不写），规则同 inputs：只要这些实体没变，再建一次读到的还是它们。
  * state 不是对象时不缓存，直接 build()。返回缓存里的同一个值，调用者不得改它。
@@ -143,7 +148,8 @@ export function stateMemo(state, engine, key, build, inputs) {
   const old = findNode(rec.root, text, key)?.cell;
   if (old) dropCell(rec, old);
   if (maxCells !== null) while (rec.order.size >= maxCells) dropCell(rec, /** @type {Cell} */ (rec.order.values().next().value));
-  const node = key.reduce(childOf, childOf(rec.root, text));
+  let node = childOf(rec.root, text);
+  for (const part of key) node = childOf(node, part);
   node.cell = { deps: read, snapshot, value, node };
   rec.order.add(node.cell);
   return value;
@@ -194,6 +200,7 @@ export function invalidateTop(state, topKey, sub) {
   const rec = recordOf(state);
   const stamp = (rec.stamp += 1);
   markStale(rec, topKey, sub);
+  rec.latest = stamp;
   rec.any.set(topKey, stamp);
   if (sub === undefined) { rec.whole.set(topKey, stamp); return; }
   let table = rec.subs.get(topKey);
@@ -326,7 +333,7 @@ export function txDelete(tx, obj, key) {
   delete obj[key];
 }
 
-/** 一次作废的范围，和作废前的代号（any 总代号，own 是该二级键或整个顶层键的代号）、当时代号表清空过几次。 @typedef {Readonly<{top: unknown, sub: unknown, any: number, own: number, sweeps: number}>} Touch */
+/** 一次作废的范围，和作废前的代号（latest 整份状态的，any 总代号，own 是该二级键或整个顶层键的代号）、当时代号表清空过几次。 @typedef {Readonly<{top: unknown, sub: unknown, latest: number, any: number, own: number, sweeps: number}>} Touch */
 
 /**
  * 写完作废缓存，并记下范围与原来的代号：撤销时（kernel/transaction.mjs#writeScope）由 undoTouches 恢复。
@@ -337,7 +344,7 @@ export function txTouch(tx, topKey, sub) {
   const scope = requireScope(tx && tx.state, tx);
   const rec = recordOf(scope.state);
   const own = sub === undefined ? rec.whole.get(topKey) : rec.subs.get(topKey)?.get(sub);
-  scope.touched.push({ top: topKey, sub, any: rec.any.get(topKey) ?? 0, own: own ?? 0, sweeps: rec.sweeps });
+  scope.touched.push({ top: topKey, sub, latest: rec.latest, any: rec.any.get(topKey) ?? 0, own: own ?? 0, sweeps: rec.sweeps });
   invalidateTop(scope.state, topKey, sub);
 }
 
@@ -348,9 +355,10 @@ export function txTouch(tx, topKey, sub) {
  */
 export function undoTouches(state, touched) {
   const rec = recordOf(state);
-  for (const { top, sub, any, own, sweeps } of [...touched].reverse()) {
+  for (const { top, sub, latest, any, own, sweeps } of [...touched].reverse()) {
     if (sweeps !== rec.sweeps) { invalidateTop(state, top, sub); continue; }
     markStale(rec, top, sub);
+    rec.latest = latest;
     rec.any.set(top, any);
     if (sub === undefined) rec.whole.set(top, own);
     else rec.subs.get(top)?.set(sub, own);

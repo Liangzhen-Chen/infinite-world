@@ -6,7 +6,8 @@
 // 液体对应的资源：资源词表条目里 resourceField 字段（rules.economyLedger.stockOpening）等于该行 liquid 的那一条，恰一条；没有或多于一条即报错（不拿默认顶）。
 // 余额随存档的 accounts 复演，不另存水量；任一行失败，整笔开局事务回滚。不认任何地点 id、液体名或水体类。
 import { KernelError } from '../../kernel/errors.mjs';
-import { dim, dimOrNull } from '../../kernel/dimensions.mjs';
+import { dim, dimInputsOf, dimOrNull } from '../../kernel/dimensions.mjs';
+import { stateMemo, WHOLE_STATE } from '../../kernel/memo.mjs';
 import { fixedUnits, fixedScale, fixedToNumber } from '../../kernel/det-math.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
 import { ruleValue, ruleRow, unitSi } from '../load/registry.mjs';
@@ -197,6 +198,12 @@ const pieceOf = (engine, pairs, p) => stockTakePiece(engine, String(Object(pairs
  * @returns {bigint}
  */
 function roomFor(engine, state, holder, product, matter) {
+  return stateMemo(state, engine, [ROOM_MEMO, holder, product, matter.needsHolds, matter.needsSealed], () => computeRoom(engine, state, holder, product, matter), WHOLE_STATE);
+}
+const ROOM_MEMO = 'rules/place/resource-field.mjs#roomFor';
+
+/** roomFor 的取值（不缓存；估算、计划、校验在状态没变时共用）。 @param {StockEngine} engine @param {object} state @param {string} holder @param {string} product @param {{needsHolds: boolean, needsSealed: boolean}} matter @returns {bigint} */
+function computeRoom(engine, state, holder, product, matter) {
   const piece = pieceOf(engine, takePairs(engine), product);
   return loadedSpace(engine, state, holder, matter).reduce((sum, s) => sum + minB(floorDivR(s.vol, piece.volumeSi), floorDivR(s.mass, piece.massSi)), 0n);
 }
@@ -311,8 +318,17 @@ function planTake(engine, state, effect) {
  * @returns {ReadonlyArray<Readonly<{stock: string, product: string, matter: {needsHolds: boolean, needsSealed: boolean}}>>}
  */
 export function drawnAt(engine, state, place) {
-  const unit = dimOrNull(engine, state, engine.bake.placeTree.kind, place, ACCESS_STOCK)?.value;
-  if (typeof unit !== 'string') return [];
+  return stateMemo(state, engine, [DRAWN_MEMO], (also) => {
+    const unit = dimOrNull(engine, state, engine.bake.placeTree.kind, place, ACCESS_STOCK)?.value;
+    if (typeof unit !== 'string') return Object.freeze([]);
+    dimInputsOf(Object(engine), unit).forEach((path) => also(path));
+    return Object.freeze(listDrawn(engine, state, unit));
+  }, dimInputsOf(Object(engine), place));
+}
+const DRAWN_MEMO = 'rules/place/resource-field.mjs#drawnAt';
+
+/** 一个存量单元取得出什么（不缓存；drawnAt 按地点与存量单元的记录缓存）。 @param {StockEngine} engine @param {object} state @param {string} unit @returns {Array<ReturnType<typeof drawnAt>[number]>} */
+function listDrawn(engine, state, unit) {
   return takeableMaterials(engine).flatMap((stock) => {
     const kind = stockKindOf(engine, state, unit, stock);
     const pair = takePairOfMaterial(engine, stock);

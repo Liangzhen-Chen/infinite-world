@@ -3,10 +3,12 @@
 // 上限只管装不装得下：供给仍在吃下时补（延迟吸收不做）。不认任何物品、材料代号，不分玩家与居民。
 import { KernelError } from '../../kernel/errors.mjs';
 import { dim } from '../../kernel/dimensions.mjs';
+import { stateMemo, WHOLE_STATE } from '../../kernel/memo.mjs';
+import { clockMinute } from '../../kernel/scheduler.mjs';
 import { kindOfEntity, readPath, writePath } from '../../kernel/storage.mjs';
 import { fixedUnits, fixedUnits8, fixedMultiply8, fixedToNumber, fixedToNumber8, fixedScale, fixedCurveAt } from '../../kernel/det-math.mjs';
 import { ruleValue, worldMemo } from '../load/registry.mjs';
-import { curvePoints, relativeAgesOf } from '../body/body.mjs';
+import { bodyOf, curvePoints, relMaturityFrom } from '../body/body.mjs';
 
 /** 本文件读的 engine 字段。 @typedef {import('../lifecycle/records.mjs').LifeEngine & import('../body/body-plan.mjs').BodyEngine} StomachEngine */
 /** 胃里的一笔。 @typedef {{matter: string, liters: number, at: number}} Meal */
@@ -38,7 +40,7 @@ function mealsOf(engine, state, id, at) {
  */
 function capacity8(engine, state, id) {
   const rule = stomachRule(engine);
-  const grown = relativeAgesOf(engine, state, id).relMaturity >= fixedScale();
+  const grown = relMaturityFrom(engine, state, bodyOf(engine, state, id), id) >= fixedScale();
   const v = grown ? rule.capacityL[String(dim(engine, state, kindOfEntity(engine, state, id), id, SEX).value)] : rule.immatureL;
   if (typeof v !== 'number') throw new KernelError('E-DIM-UNKNOWN-READ', {}, `${id}: stomach capacity unknown`);
   return fixedUnits8(v);
@@ -49,6 +51,14 @@ function capacity8(engine, state, id) {
  * @param {StomachEngine} engine @param {unknown} state @param {string} id @param {number} at @returns {bigint}
  */
 export function stomachRoom8(engine, state, id, at) {
+  return stateMemo(state, engine, [ROOM_MEMO, id, at === clockMinute(engine, state) ? NOW : at], () => computeRoom8(engine, state, id, at), WHOLE_STATE);
+}
+const ROOM_MEMO = 'rules/status/stomach.mjs#stomachRoom8';
+// 问的多是此刻：此刻共用一格（时钟一走整份状态的代号就变），不必每分钟各占一格。
+const NOW = 'now';
+
+/** stomachRoom8 的取值（不缓存；一次拿主意里会对每样吃的各问一遍，状态没变时共用）。 @param {StomachEngine} engine @param {unknown} state @param {string} id @param {number} at @returns {bigint} */
+function computeRoom8(engine, state, id, at) {
   const left = mealsOf(engine, state, id, at).reduce((sum, m) => {
     const share = fixedToNumber(fixedCurveAt(emptyingOf(engine, m.matter), fixedUnits(at - m.at)));
     return sum + fixedMultiply8(fixedUnits8(m.liters), fixedUnits8(share));

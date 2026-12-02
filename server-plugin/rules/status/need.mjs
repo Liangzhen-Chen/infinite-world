@@ -193,20 +193,32 @@ function amountsOf(engine, state, id, row, rates) {
   if (fact.known !== true) throw new KernelError('E-DIM-UNKNOWN-READ', {}, `${JSON.stringify(id)}: ${row.needDim} unknown`);
   const d0 = fixedMultiply8(fixedUnits8(Number(fact.base)), row.ratio8);
   if (d0 <= ZERO8) return null;
-  const d = fixedMultiply8(fixedUnits8(Number(fact.value)), row.ratio8);
+  const values = row.reads.map(({ dimension }) => {
+    if (dimension === null) return null;
+    const f = subjectFactOf(engine, state, id, dimension, rates);
+    if (!f.known) throw new KernelError('E-DIM-UNKNOWN-READ', {}, `${JSON.stringify(id)}: ${RX_NS.subject}.${dimension} unknown`);
+    return f.value;
+  });
+  // 往下只取决于条目与这几个数，按它们记在装配期编好的条目表上（冻结、不经内核写）。
+  return stateMemo(engine.needs, undefined, [row.id, d0, fact.value, ...values], () => solveAmounts(row, d0, fact.value, values), AMOUNT_INPUTS);
+}
+const AMOUNT_INPUTS = Object.freeze([Object.freeze(['rows'])]);
+
+/** amountsOf 里只取决于条目与数值的部分；values 与 row.reads 同序（need0 那一项为 null）。 @param {NeedRow} row @param {bigint} d0 @param {unknown} value @param {ReadonlyArray<unknown>} values */
+function solveAmounts(row, d0, value, values) {
+  const d = fixedMultiply8(fixedUnits8(Number(value)), row.ratio8);
   /** @type {Record<string, unknown>} */
   const reads = {};
-  for (const { dimension } of row.reads) {
+  row.reads.forEach(({ dimension }, i) => {
     if (dimension === null) reads[RX_NS.need0] = fixedToNumber8(d0);
-    else {
-      const f = subjectFactOf(engine, state, id, dimension, rates);
-      if (!f.known) throw new KernelError('E-DIM-UNKNOWN-READ', {}, `${JSON.stringify(id)}: ${RX_NS.subject}.${dimension} unknown`);
-      reads[[RX_NS.subject, dimension].join(GRAMMAR_TOKENS.pathSep)] = f.value;
-    }
-  }
+    else reads[[RX_NS.subject, dimension].join(GRAMMAR_TOKENS.pathSep)] = values[i];
+  });
   const r = fixedMultiply8(d0, fixedUnits8(Number(evaluateRX(row.tree, {}, reads))));
-  return r <= ZERO8 ? null : { d0, d, r };
+  return r <= ZERO8 ? null : Object.freeze({ d0, d, r });
 }
+
+/** 主体身上现有的亏空行（实例 id 即状态行代号，见文件末注）。 @param {NeedEngine} engine @param {unknown} state @param {string} id @returns {Set<string>} */
+const deficitsOf = (engine, state, id) => new Set(engine.needs.rows.map((row) => row.status).filter((status) => readPath(state, engine.P.statuses_status(id, status)) !== undefined));
 
 /** 档号（事件载荷 stage：R21-1.3 所在档下标 + 1，0 = s 为 0 未落任何档）。 @param {number | null} at */
 const stageNo = (at) => (at === null ? 0 : at + 1);
@@ -222,7 +234,7 @@ function workspace(engine, state, tx, id, at) {
   const rows = engine.needs.rows;
   const rates = ratesOf(engine, state, id);
   const amounts = new Map(rows.map((row) => [row.id, amountsOf(engine, state, id, row, rates)]));
-  const present = new Set(statusView(engine, state, id).map((s) => s.instance));
+  const present = deficitsOf(engine, state, id);
   /** @type {Map<string, Cell>} 本次动过的实例 */
   const touched = new Map();
   const peek = (/** @type {NeedRow} */ row) => {
@@ -395,7 +407,7 @@ export function needCourses(engine, state, id, at) {
   const tick = Number(ruleValue(engine.docData, HEALTH.table, HEALTH.tickMinutes));
   const dt8 = days8(engine, at - (seen === undefined ? Math.floor(at / tick) * tick : Number(seen)));
   const sleeping = asleepBy(engine, state, id) !== null;
-  const have = new Set(statusView(engine, state, id).map((x) => x.instance));
+  const have = deficitsOf(engine, state, id);
   const stored = (/** @type {NeedRow} */ row) => (have.has(row.status) ? severityOf(engine, state, id, row.status) : ZERO8);
   /** @type {Map<string, NeedCourse>} */
   const out = new Map();

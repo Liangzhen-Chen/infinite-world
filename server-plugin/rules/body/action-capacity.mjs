@@ -3,6 +3,8 @@
 // 实现里不出现任何族 id、状态行 id、词表族名或实体 kind：族条目所在的词表族取状态表 family 维度的声明。
 
 import { KernelError } from '../../kernel/errors.mjs';
+import { dimInputsOf } from '../../kernel/dimensions.mjs';
+import { stateMemo } from '../../kernel/memo.mjs';
 import { readPath } from '../../kernel/storage.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { ownStatusMemo, statusFamilyOf } from '../status/status.mjs';
@@ -43,16 +45,20 @@ export function terminated(engine, state, subject) {
  */
 function flagsOf(engine, state, subject) {
   return ownStatusMemo(engine, state, subject, FLAGS_MEMO, (view) => Object.freeze(Object.fromEntries([TERMINAL_FIELD, INCAPACITATING_FIELD, SUPPRESSES_AWAKE_FIELD]
-    .map((field) => [field, view.find((s) => familyFlag(engine, state, s, field))?.status ?? null]))));
+    .map((field) => [field, view.find((s) => rowFlags(engine, state, s.status)[field])?.status ?? null]))));
 }
 const FLAGS_MEMO = 'rules/body/action-capacity.mjs#flagsOf';
 
-/** 状态实例所属族条目的布尔字段是否为真。 @param {LifeEngine} engine @param {unknown} state @param {{status: string, family: string}} s @param {string} field @returns {boolean} */
-function familyFlag(engine, state, s, field) {
-  const families = Object(Object(engine.vocab).families);
-  const entries = Object(Object(families[statusFamilyOf(engine, state, s.status).vocab]).entries);
-  return Object.hasOwn(entries, s.family) && Object(entries[s.family])[field] === true;
+/** 一个状态行所属族条目的三个布尔字段是否为真，按这一行的记录缓存。 @param {LifeEngine} engine @param {unknown} state @param {string} status @returns {Readonly<Record<string, boolean>>} */
+function rowFlags(engine, state, status) {
+  return stateMemo(state, engine, [ROW_FLAGS_MEMO], () => {
+    const { family, vocab } = statusFamilyOf(engine, state, status);
+    const entries = Object(Object(Object(Object(engine.vocab).families)[vocab]).entries);
+    const entry = Object.hasOwn(entries, family) ? Object(entries[family]) : {};
+    return Object.freeze(Object.fromEntries([TERMINAL_FIELD, INCAPACITATING_FIELD, SUPPRESSES_AWAKE_FIELD].map((field) => [field, entry[field] === true])));
+  }, dimInputsOf(Object(engine), status));
 }
+const ROW_FLAGS_MEMO = 'rules/body/action-capacity.mjs#rowFlags';
 
 /**
  * 通用能力谓词 can（卷二 §2.5 :528、B14）：主体此刻做得了某能力要求的事吗，{ok, reason}。

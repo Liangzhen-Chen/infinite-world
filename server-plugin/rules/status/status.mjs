@@ -60,6 +60,12 @@ export function ownStatusMemo(engine, state, subjectId, name, build) {
  * @param {LifeEngine} engine @param {unknown} state @param {string} statusRef @returns {{family: string, vocab: string}}
  */
 export function statusFamilyOf(engine, state, statusRef) {
+  return stateMemo(state, engine, [FAMILY_MEMO], () => Object.freeze(familyOf(engine, state, statusRef)), dimInputsOf(Object(engine), statusRef));
+}
+const FAMILY_MEMO = 'rules/status/status.mjs#statusFamilyOf';
+
+/** statusFamilyOf 的取值（不缓存）。 @param {LifeEngine} engine @param {unknown} state @param {string} statusRef @returns {{family: string, vocab: string}} */
+function familyOf(engine, state, statusRef) {
   const kind = kindOfEntity(engine, state, statusRef);
   const family = String(dim(engine, state, kind, statusRef, STATUS_FAMILY_DIM).value);
   const def = Object(Object(Object(engine.registry.tables.get(kind)).dimensions)[STATUS_FAMILY_DIM]);
@@ -90,6 +96,16 @@ export function addStatus(engine, state, subjectId, instanceId, statusRef, tx, o
  * @returns {ReadonlyArray<Readonly<{instance: string, status: string, family: string}>>}
  */
 export function statusView(engine, state, subjectId) {
+  return stateMemo(state, engine, [VIEW_MEMO, subjectId], (also) => {
+    const view = listStatuses(engine, state, subjectId);
+    for (const s of view) dimInputsOf(Object(engine), s.status).forEach((path) => also(path));
+    return view;
+  }, inputsFor(inputsOf(Object(engine), OWN_STATUS_DECL.node), subjectId));
+}
+const VIEW_MEMO = 'rules/status/status.mjs#statusView';
+
+/** statusView 的取值（不缓存）。 @param {LifeEngine} engine @param {unknown} state @param {string} subjectId @returns {ReturnType<typeof statusView>} */
+function listStatuses(engine, state, subjectId) {
   return Object.freeze(matchPaths(engine, state, instancePattern(engine, subjectId), { 0: subjectId }).map(({ keys, value }) => {
     const status = String(value);
     return Object.freeze({ instance: keys[keys.length - 1], status, family: statusFamilyOf(engine, state, status).family });

@@ -97,7 +97,8 @@ export function dim(engine, state, kind, id, dimension) {
  * @returns {ReturnType<typeof dim> | null}
  */
 export function dimOrNull(engine, state, kind, id, dimension) {
-  const key = [DIM_MEMO, kind, id, dimension];
+  // 实体 id 已在依赖里（dimInputsOf），同一格只属于这个实体，键里不必再写一遍。
+  const key = [DIM_MEMO, kind, dimension];
   // 声明的通配段换成被读的实体 id：dim 只读 state.created[id]（偏离行、template；classesFrom 的目标行与实体行、类别行都是加载期数据），不读别的运行期实体。
   const inputs = dimInputsOf(engine, id);
   return stateMemo(state, engine, key, () => {
@@ -132,13 +133,14 @@ export function modifiedWith(engine, state, kind, id, dimension, base, terms, fa
   if (!Array.isArray(terms) || !terms.every((t) => typeof t === 'number') || (terms.length > 0 && typeof base !== 'number')) {
     throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'modifiedWith: terms must be numbers added to a numeric base');
   }
-  let value = terms.reduce((acc, t) => acc + t, base);
+  let value = base;
+  for (const t of terms) value += t;
   const ctx = Object.freeze({ engine, state, kind, id, dimension });
   for (const source of sources) {
     if (typeof source !== 'function') throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'engine.modifierSources entries must be functions');
     value = source(value, ctx);
   }
-  return Object.freeze({ known: true, applicable: true, ...(fact && fact.source !== undefined ? { source: fact.source } : {}), current: true, value, base });
+  return Object.freeze(fact && fact.source !== undefined ? { known: true, applicable: true, source: fact.source, current: true, value, base } : { known: true, applicable: true, current: true, value, base });
 }
 
 // 码点序比较（契约 ctr_map_nonnull_view：按键码点序）；逐码点比，不按 UTF-16 码元。
