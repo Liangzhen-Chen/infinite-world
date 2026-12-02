@@ -137,7 +137,7 @@ test('2 起始物逐件/散货分界：每个来历——逐件物实例数 = lo
   }
 });
 
-test('3 事件：每条开边恰一条持有变化事件（established），载荷字段齐；exclusive 让出：再开席位边先关旧边（ended）再开新边', async () => {
+test('3 事件：每条开边恰一条持有变化事件（established），载荷字段齐；外部再开席位必拒；exclusive 让出：同种互斥边再开先关旧边（ended）再开新边', async () => {
   const g = await init(express.Router(), { saveRoot: testTempRoot('s2h-events-') });
   const a = spawn(g, 0);
   // S2-A1：选来历同一笔里化身落位触发居民安置，另开居民的常住边与家户边（各有自己的事件）；事件按种类与化身的边配对（同 avatarEdges 的种类口径）。
