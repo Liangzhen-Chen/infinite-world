@@ -147,10 +147,24 @@ test('3 事件：每条开边恰一条持有变化事件（established），载�
     assert.equal(e.payload.change, EVENTS.change.established);
     assert.deepEqual(Object.keys(e.payload).sort(), ['at', 'change', 'edge', 'holder', 'kind', 'prevHolder', 'subject']);
   }
-  const old = edges(g).find((e) => e.kind === SEAT).id;
-  const r = open(g, SEAT, a, a);
+  // 席位边事后不许从外部再开：拒，状态逐位不变，零持有事件。
+  const seat = edges(g).find((e) => e.kind === SEAT).id;
+  const snap = clone(g.state);
+  const denied = open(g, SEAT, a, a);
+  assert.equal(denied.code, 'E-ACT-PRECONDITION', JSON.stringify(denied));
+  assert.deepEqual(edges(g).filter((e) => e.kind === SEAT).map((e) => e.id), [seat]);
+  assert.deepEqual(g.state.holdings, snap.holdings);
+  assert.deepEqual(g.state.holdingCounters, snap.holdingCounters);
+  assert.ok(g.logBook.entries.some((e) => e.seq === denied.seq && e.ok === false));
+  assert.equal(g.logBook.entries.filter((e) => e.seq === denied.seq && e.verb === EVENTS.verb).length, 0);
+  // exclusive 让出（换数据里可开、exclusive、离任关边的种类）。
+  const excl = kindOfRow((k) => openable(k) && k.exclusive && k.vacated === 'ho_close' && k.from.includes('agent') && k.to.includes('thing') && k.incompatible.length === 0 && k.holderMax === null && k.capacityKey === null);
+  const item = idOfKind(g, 'item');
+  assert.equal(open(g, excl, a, item).ok, true);
+  const old = edges(g).find((e) => e.kind === excl).id;
+  const r = open(g, excl, a, item);
   assert.equal(r.ok, true, JSON.stringify(r));
-  const now = edges(g).filter((e) => e.kind === SEAT);
+  const now = edges(g).filter((e) => e.kind === excl);
   assert.equal(now.length, 1);
   assert.notEqual(now[0].id, old);
   const mine = g.logBook.entries.filter((e) => e.seq === r.seq && e.verb === EVENTS.verb).map((e) => [e.payload.edge, e.payload.change]);
@@ -199,8 +213,10 @@ test('5 开边门槛：未登记种类 E-HK-UNREGISTERED；端类型不符 E-HK-
   const seat = edges(g).find((e) => e.kind === SEAT);
   assert.equal(g.submitProposal({ effects: [{ op: 'holding.close', holdingKind: SEAT, holder: a, subject: a }] }).code, KINDS[SEAT].uniqueTriple ? undefined : 'E-ACT-WRITER-NOT-READY');
   assert.equal(g.submitProposal({ effects: [{ op: 'holding.close', holding: 'edge_none' }] }).code, 'E-DIM-REF-MISSING');
-  assert.equal(g.submitProposal({ effects: [{ op: 'holding.close', holding: seat.id }] }).ok, true);
-  assert.deepEqual(controlledEntities(g.engine, g.state), []);
+  const held = clone(g.state);
+  assert.equal(g.submitProposal({ effects: [{ op: 'holding.close', holding: seat.id }] }).code, 'E-ACT-PRECONDITION');
+  assert.deepEqual(controlledEntities(g.engine, g.state), [a]);
+  assert.deepEqual(g.state, held);
 });
 
 test('6 持有者一端：incompatible auto_vacate 自动让出、forbid 与 holderMax 超限 E-HK-HOLDER-MAX；capacityKey 满 E-HK-CAPACITY（测试副本改种类行）', async () => {
@@ -363,4 +379,75 @@ test('11 扩展性：给某来历的起始物加一件挂穿戴组件类的现�
   const g = mountKernel(raw, caps('s2h-ext-'));
   const a = spawn(g, 0);
   assert.equal(holdingsOf(g.engine, g.state, a, OUTFIT.placement[0].holdingKind).length, base + 1);
+});
+
+test('11 席位封堵：外来提案给旧实体开、关、转、借别的实体开席位一律 E-ACT-PRECONDITION，持有与控制权逐位不变，整笔回滚', async () => {
+  const g = await init(express.Router(), { saveRoot: testTempRoot('s2h-seatlock-') });
+  const a = spawn(g, 0);
+  const tpl = g.state.created[a].template;
+  const make = { op: 'create', kind: 'person', template: tpl, facts: { species: g.state.created[a].props.species } };
+  assert.equal(g.submitProposal({ effects: [make] }).ok, true);
+  const npc = persons(g).find((p) => p !== a);
+  const seat = edges(g).find((e) => e.kind === SEAT).id;
+  const snap = clone(g.state);
+  const openSeat = (holder, subject) => ({ op: 'holding.open', holdingKind: SEAT, holder, subject });
+  const fresh = { produced: 0 };
+  // 加载期人物：本提案里首次写它的偏离值，也不算本次新建。
+  const loaded = [...g.engine.registry.idIndex].filter(([id, k]) => k === 'person' && !g.state.created[id]).map(([id]) => id).sort()[0];
+  const cases = {
+    '给既有 NPC 开': [openSeat(npc, npc)],
+    '同提案带一个新人也不放旧人': [make, openSeat(npc, npc)],
+    '新人持旧人': [make, openSeat(fresh, a)],
+    '旧人持新人': [make, openSeat(a, fresh)],
+    '按 holding 关': [{ op: 'holding.close', holding: seat }],
+    '按 id 关': [{ op: 'holding.close', id: seat }],
+    '转移 newHolder': [{ op: 'holding.transfer', holding: seat, newHolder: npc }],
+    '转移 holder': [{ op: 'holding.transfer', id: seat, holder: npc }],
+    '先建新人再转给它': [make, { op: 'holding.transfer', holding: seat, newHolder: fresh }],
+    '前半合法后半摘席位': [make, openSeat(fresh, fresh), { op: 'holding.close', holding: seat }],
+  };
+  for (const [name, effects] of Object.entries(cases)) {
+    const r = g.submitProposal({ effects });
+    assert.equal(r.code, 'E-ACT-PRECONDITION', `${name}: ${JSON.stringify(r)}`);
+    assert.deepEqual(g.state, snap, name);
+    assert.deepEqual(controlledEntities(g.engine, g.state), [a], name);
+  }
+  const timed = g.submitProposal({ actor: a, effects: [{ op: 'holding.close', holding: seat }, { op: 'time.advance', minutes: 5 }] });
+  assert.equal(timed.code, 'E-ACT-PRECONDITION', JSON.stringify(timed));
+  assert.deepEqual(g.state.holdings, snap.holdings);
+  assert.deepEqual(controlledEntities(g.engine, g.state), [a]);
+  assert.ok(loaded, '前提：数据里有尚无偏离行的加载期人物');
+  const write = { op: 'fact.set', entity: loaded, field: 'lifespanYears', value: 1 };
+  const before = clone(g.state);
+  const r = g.submitProposal({ effects: [write, openSeat(loaded, loaded)] });
+  assert.equal(r.code, 'E-ACT-PRECONDITION', JSON.stringify(r));
+  assert.deepEqual(g.state, before);
+  // 前提：那一笔写本身能成（拒因只在席位）。
+  assert.equal(g.submitProposal({ effects: [write] }).ok, true);
+});
+
+test('12 席位封堵的正例：化身终止后席位随终止关闭，可重新选来历得席位；含被拒席位提案的存读档复演 saveDigest 相同', async () => {
+  const dir = testTempRoot('s2h-seat-replay-');
+  const g = await init(express.Router(), { saveRoot: dir });
+  const a = spawn(g, 0);
+  const seat = edges(g).find((e) => e.kind === SEAT).id;
+  assert.equal(g.submitProposal({ effects: [{ op: 'holding.close', holding: seat }] }).code, 'E-ACT-PRECONDITION');
+  assert.equal(g.submitProposal({ effects: [{ op: 'destroy', entity: a }] }).ok, true);
+  assert.deepEqual(controlledEntities(g.engine, g.state), []);
+  const b = spawn(g, 0);
+  assert.notEqual(b, a);
+  assert.deepEqual(controlledEntities(g.engine, g.state), [b]);
+  const saved = saveSlot(g);
+  const r = replay_apply(loadSlot(saved, { saveRoot: dir }));
+  assert.equal(r.saveDigest, saved.saveDigest);
+  assert.deepEqual(r.state.holdings, g.state.holdings);
+});
+
+test('13 加载期：任何种类行的 incompatible 指向席位种类即 E-HK-PROTOCOL（测试副本改种类行）', () => {
+  for (const policy of ['auto_vacate', 'forbid']) {
+    const raw = rawWorld();
+    const kinds = raw.vocabDoc.families.holding_kind.entries;
+    kinds[kindOfRow((r) => openable(r) && r.from.includes('agent'))].incompatible = [{ kind: SEAT, policy }];
+    assert.throws(() => mountKernel(raw, caps(`s2h-check-seat-${policy}-`)), code('E-HK-PROTOCOL'));
+  }
 });

@@ -5,7 +5,7 @@
 // 本卡未建的能力（同意、关系、存续条件、准入、候补顺序等）走未建数据门 E-ACT-WRITER-NOT-READY，写明等哪张卡。换持有实现只改 rules/social/*。
 import { KernelError } from '../../kernel/errors.mjs';
 import { GRAMMAR_TOKENS } from '../../kernel/handles.mjs';
-import { readPath, writePath, matchPaths, kindOfEntity } from '../../kernel/storage.mjs';
+import { readPath, writePath, matchPaths, kindOfEntity, createdInTx } from '../../kernel/storage.mjs';
 import { txEmit } from '../../kernel/transaction.mjs';
 import { stateIndex } from '../../kernel/memo.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
@@ -83,6 +83,9 @@ const notReady = (/** @type {string} */ what, /** @type {string} */ card) => new
 function rule(engine, key) {
   return ruleValue(engine.docData, SOCIAL, key);
 }
+
+/** 玩家席位边的持有种类（rules.control.seatKind）：写者守卫、化身认定（control.mjs）与加载期核对（holding-check.mjs）同读这一处。 @param {SocialEngine} engine @returns {string} */
+export const seatKind = (engine) => String(ruleValue(engine.docData, 'control', 'seatKind'));
 
 /**
  * 持有种类行（卷十八 R18-1.1：每条边的种类必须在表里）；不在即 E-HK-UNREGISTERED。
@@ -471,14 +474,33 @@ function edgeIdOf(engine, state, effect) {
   return hits[0].id;
 }
 
+/**
+ * 原语提案要关或转的那条边（edgeIdOf 定位）；席位边一经建立，外来提案不许关、不许转（终止清理走 closeHolding 本体，不经这里）。
+ * @param {SocialEngine} engine @param {SocialState} state @param {Record<string, unknown>} effect @returns {string}
+ */
+function unseatedEdgeIdOf(engine, state, effect) {
+  const id = edgeIdOf(engine, state, effect);
+  if (edgeOf(engine, state, id).kind === seatKind(engine)) throw new KernelError('E-ACT-PRECONDITION', {}, `${id}: player seat cannot be closed or transferred by a proposal`);
+  return id;
+}
+
 // 写入口（rules.social.primitiveOps 的值 → 函数；代码不按 op 名分支）。
 /** @type {Record<string, (engine: SocialEngine, state: SocialState, effect: Record<string, unknown>, tx: unknown) => void>} */
 const WRITE_ENTRIES = {
-  open: (engine, state, effect, tx) => { openHolding(engine, state, { kind: String(effect[PARAM.kind]), holder: String(effect[PARAM.holder]), subject: String(effect[PARAM.subject]), terms: effect[PARAM.terms] }, tx); },
-  close: (engine, state, effect, tx) => { closeHolding(engine, state, edgeIdOf(engine, state, effect), tx); },
+  open: (engine, state, effect, tx) => {
+    const kind = String(effect[PARAM.kind]);
+    const holder = String(effect[PARAM.holder]);
+    const subject = String(effect[PARAM.subject]);
+    // 席位边只随建角色同一提案开：持有者即标的，且该实体是本事务新建的。
+    if (kind === seatKind(engine) && !(holder === subject && createdInTx(state, subject, tx))) {
+      throw new KernelError('E-ACT-PRECONDITION', {}, `${subject}: player seat opens only on the holder itself, created in this same proposal`);
+    }
+    openHolding(engine, state, { kind, holder, subject, terms: effect[PARAM.terms] }, tx);
+  },
+  close: (engine, state, effect, tx) => { closeHolding(engine, state, unseatedEdgeIdOf(engine, state, effect), tx); },
   transfer: (engine, state, effect, tx) => {
     const to = Object.hasOwn(effect, PARAM.newHolder) ? effect[PARAM.newHolder] : effect[PARAM.holder];
-    transferHolding(engine, state, edgeIdOf(engine, state, effect), String(to), tx);
+    transferHolding(engine, state, unseatedEdgeIdOf(engine, state, effect), String(to), tx);
   },
 };
 

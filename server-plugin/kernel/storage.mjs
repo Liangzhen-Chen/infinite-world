@@ -393,6 +393,17 @@ export function createEntity(state, id, kind, props, tx, template) {
 }
 
 /**
+ * kernelApi `createdInTx(state, id, tx)`：id 是否是本写入作用域里新建的实体（撤销记录里 state.created.<id> 原先没有，且 id 不是加载期实体——
+ * 加载期实体首次写偏离值时也会留下同样的记录）。只读撤销记录，不进 state 与 saveDigest；作用域撤回即随记录截断。
+ * @param {any} state @param {string} id @param {any} tx writeScope 给的作用域 @returns {boolean}
+ */
+export function createdInTx(state, id, tx) {
+  const scope = requireScope(state, tx);
+  if (scope.engine.registry.hasLoaded(id)) return false;
+  return scope.undo.some((u) => u.obj === state.created && u.key === id && !u.had);
+}
+
+/**
  * kernelApi `setEntityProp(state, id, field, value, tx)`（卷二 :538 写者委托、:813 `created.*.props.*` 写者为本模块）：
  * 写已建实体的一个维度值；路径由 tx.engine.P 发出，值按该维度声明核（走 writePath）。
  * @param {any} state
