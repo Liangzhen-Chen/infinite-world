@@ -52,7 +52,7 @@ const OWN_ACCOUNT = 'ownAccount';
 const RECORD_KIND = 'recordKind';
 /** 记录来源：记录种类 → (engine, state, 行动者) → 此刻对行动者摆着的记录 id（次序即候选次序）。加一种只添一项。 */
 const RECORD_SOURCES = Object.freeze({
-  [OFFER_RECORD]: (/** @type {any} */ engine, /** @type {object} */ state, /** @type {string | null} */ actor) => offersFacing(engine, state, actor).map((o) => o.id),
+  [OFFER_RECORD]: (/** @type {Parameters<typeof offersFacing>[0]} */ engine, /** @type {object} */ state, /** @type {string | null} */ actor) => offersFacing(engine, state, actor).map((o) => o.id),
 });
 /** 槽位是不是候选来自数据表、词表族或自己账户的 code 槽（三种指向都有候选，同一套筛选与下标）。 */
 const hasCandidates = (slot) => Object.hasOwn(slot, 'table') || Object.hasOwn(slot, VOCAB) || Object.hasOwn(slot, OWN_ACCOUNT) || Object.hasOwn(slot, RECORD_KIND);
