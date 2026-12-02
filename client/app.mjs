@@ -183,6 +183,40 @@ export async function mount(caps) {
     renderLog();
   };
 
+  /**
+   * 表格一格（layout 表格列）：按列的 paths 取第一个有值的，int 与 format 里的种类画数，code 画显示名，flag 为真时画列的 token 名；取不到或种类对不上为 null。
+   * @param {any} col @param {any} r @returns {any}
+   */
+  const cellOf = (col, r) => {
+    const v = col.paths.map((/** @type {string} */ p) => at(r, p)).find((/** @type {unknown} */ x) => x !== null && x !== undefined);
+    if (col.kind === 'int' && typeof v === 'number') return num('span', v);
+    if (Object.hasOwn(format, col.kind) && typeof v === 'number') {
+      const n = num('span', v);
+      n.textContent = format[col.kind](v, col);
+      return n;
+    }
+    if (col.kind === 'code' && typeof v === 'string') return named('span', v);
+    if (col.kind === 'flag' && v === true) return named('span', col.token);
+    return null;
+  };
+  /**
+   * 候选的描述行（layout 菜单块 describe：指某表格块里的一张表）：候选 id 在那张表里有行（按表的 key 对上）即用那一行各格的文字作选项文字，
+   * 让没有显示名的记录候选（如要约）不以代号露出。没有 describe 或对不上的候选照旧查显示名。 @param {any} block @param {any} view @returns {Map<string, string>}
+   */
+  const describedOf = (block, view) => {
+    /** @type {Map<string, string>} */
+    const out = new Map();
+    for (const d of block.describe ?? []) {
+      const t = blockOf[d.block].tables.find((/** @type {any} */ x) => x.token === d.table);
+      const rows = at(view, t.path);
+      for (const r of Array.isArray(rows) ? rows : []) {
+        const text = t.cols.map((/** @type {any} */ col) => cellOf(col, r)?.textContent).filter((/** @type {unknown} */ x) => typeof x === 'string').join(' ');
+        out.set(String(at(r, t.key[0])), text);
+      }
+    }
+    return out;
+  };
+
   // ---- 各种块的画法（kind 来自 layout.json） ----
   /** @type {Record<string, (block: any, view: any) => void>} */
   const draw = {
@@ -244,14 +278,8 @@ export async function mount(caps) {
             }
           }
           for (const col of t.cols) {
-            const v = col.paths.map((/** @type {string} */ p) => at(r, p)).find((/** @type {unknown} */ x) => x !== null && x !== undefined);
-            if (col.kind === 'int' && typeof v === 'number') li.append(num('span', v));
-            else if (Object.hasOwn(format, col.kind) && typeof v === 'number') {
-              const n = num('span', v);
-              n.textContent = format[col.kind](v, col);
-              li.append(n);
-            }
-            else if (col.kind === 'code' && typeof v === 'string') li.append(named('span', v));
+            const c = cellOf(col, r);
+            if (c !== null) li.append(c);
           }
           ul.append(li);
         }
@@ -267,6 +295,7 @@ export async function mount(caps) {
       /** @type {any} */
       let group = null;
       const rows = at(view, block.path);
+      const described = describedOf(block, view);
       for (const a of Array.isArray(rows) ? rows : []) {
         if (group === null || group.dataset.code !== a.group) {
           group = el('fieldset', { cls: 'group', code: a.group });
@@ -284,7 +313,9 @@ export async function mount(caps) {
           const label = el('label', { code: slot });
           const select = el('select', { code: slot });
           cands.forEach((/** @type {string} */ id, /** @type {number} */ i) => {
-            const opt = named('option', id);
+            const text = described.get(id);
+            const opt = text === undefined ? named('option', id) : el('option', { code: id });
+            if (text !== undefined) opt.textContent = text;
             opt.value = String(i);
             opt.dataset.value = String(i);
             select.append(opt);
