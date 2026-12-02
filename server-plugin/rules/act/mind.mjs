@@ -243,11 +243,13 @@ export function decide(engine, state, id, at) {
   }
   /** @type {Course[]} 手边与记得的地方都补不了的需要（眼前有、只是这会儿吃不下的不算） */
   const unmet = [];
+  // 本人站着的地方不算“记得的别处”：这里有没有已由 anyHere 现看过，记忆里的这一处不再拿来当补得了。
+  const atPlace = placeOf(engine, state, id);
   const ranked = felt.flatMap((c) => {
     const left = minutesLeft(engine, state, courses, c);
     const weight = gravity(engine, state, courses, c);
     const steps = stepsFor(engine, state, id, known, courses, c, hand, chain, weight);
-    if (steps.length === 0 && !anyHere(engine, state, id, c.row.id, hand, chain) && !Object.values(known).some((needs) => needs[c.row.id] !== undefined && worthTrying(needs[c.row.id], weight))) unmet.push(c);
+    if (steps.length === 0 && !anyHere(engine, state, id, c.row.id, hand, chain) && !Object.entries(known).some(([p, needs]) => p !== atPlace && needs[c.row.id] !== undefined && worthTrying(needs[c.row.id], weight))) unmet.push(c);
     return steps.map((o) => ({ need: c.row.id, o, left }));
   });
   // 补不了的：同地有合适的卖单就买下，买到了从头再想（手边有了就吃上）。求购单在选定这一刻做什么之后再对账（见下）。

@@ -128,9 +128,9 @@ export function sellSurplus(engine, state, id, at, handOf, courses) {
       const after = theirs === null ? null : daysOf(engine, state, o.maker, o.want.resource, stockOf(engine, own, o.want.resource) + o.want.qty, theirs);
       return left !== null && after !== null && left >= after;
     }).sort((a, b) => {
-      const x = a.give.qty * b.want.qty;
-      const y = b.give.qty * a.want.qty;
-      return x !== y ? y - x : a.seq - b.seq;
+      const x = BigInt(a.give.qty) * BigInt(b.want.qty);
+      const y = BigInt(b.give.qty) * BigInt(a.want.qty);
+      return x > y ? -1 : x < y ? 1 : a.seq - b.seq;
     });
     const done = fits.find((o) => {
       const from = hand.filter((x) => parseAccount(engine, x.account).resource === o.want.resource && x.balance >= o.want.qty && lotSpot(engine, state, x.account) === null)
@@ -186,7 +186,7 @@ function bidsFor(engine, state, id, unmet, courses, known) {
 export function buyFromAsks(engine, state, id, at, unmet, courses) {
   if (unmet.length === 0 || !bookOffers(engine, state).some((o) => o.status === OPEN && o.maker !== id)) return false;
   const place = whereOf(engine, state, id)?.[0] ?? null;
-  const mine = accountsOf(engine, state, id).filter((a) => a.balance > 0 && isSpendable(engine, a.purpose));
+  const mine = accountsOf(engine, state, id).filter((a) => a.balance > 0 && isSpendable(engine, a.purpose) && lotSpot(engine, state, a.account) === null);
   const fits = openAt(engine, state, place, at).flatMap((o) => {
     if (o.maker === id || (o.counterparty !== null && o.counterparty !== id)) return [];
     const item = physicalItemOf(engine, o.give.resource);
@@ -194,22 +194,26 @@ export function buyFromAsks(engine, state, id, at, unmet, courses) {
       const piece = pieceRelief(engine, state, id, item, c);
       return piece > 0n ? [{ c, piece }] : [];
     });
-    const pay = mine.filter((a) => a.resource === o.want.resource && a.balance >= o.want.qty && lotSpot(engine, state, a.account) === null).sort((a, b) => b.balance - a.balance || (a.account < b.account ? -1 : 1))[0];
+    const pay = mine.filter((a) => a.resource === o.want.resource && a.balance >= o.want.qty).sort((a, b) => b.balance - a.balance || (a.account < b.account ? -1 : 1))[0];
     if (helps.length === 0 || pay === undefined || !isMedium(engine, state, id, o.want.resource, courses)) return [];
-    const w = stockOf(engine, mine, o.want.resource);
+    // 出价所凭的 W 与求购单同一口径（reconcileBids / payingAccount）：选定那一户随身账户的余额。
+    const w = pay.balance;
     // 每件要价 want.qty ÷ give.qty 不高于本人每件出价 bid ÷ q（取各条里出价最高的一条）。
-    const willing = helps.some(({ c, piece }) => o.want.qty * Number(ceilDiv(c.s, piece)) <= bidOf(w, c.s) * o.give.qty);
+    const willing = helps.some(({ c, piece }) => BigInt(o.want.qty) * ceilDiv(c.s, piece) <= BigInt(bidOf(w, c.s)) * BigInt(o.give.qty));
     return willing ? [{ o, from: pay.account }] : [];
   }).sort((a, b) => {
-    const x = a.o.want.qty * b.o.give.qty;
-    const y = b.o.want.qty * a.o.give.qty;
-    return x !== y ? x - y : a.o.seq - b.o.seq;
+    const x = BigInt(a.o.want.qty) * BigInt(b.o.give.qty);
+    const y = BigInt(b.o.want.qty) * BigInt(a.o.give.qty);
+    return x < y ? -1 : x > y ? 1 : a.o.seq - b.o.seq;
   });
   return fits.some(({ o, from }) => attempt(engine, state, (tx) => { acceptOffer(engine, state, { offer: o.id, from }, tx); }));
 }
 
+/** 旧单的到期盖得住新到期（不会先于本人下一次拿主意过期、留出无单空窗）。null = 不过期。 @param {number | null} old @param {number | null} expires */
+const covers = (old, expires) => old === null || (expires !== null && old >= expires);
+
 /**
- * 对账本人的求购单：补不了的需要想挂的单与本人仍 open、未到期的单比，(地点, 付款账户, 出价, 件数) 都一样的留着，不一样或不再想要的撤掉，缺的挂上（到期 = expires）。
+ * 对账本人的求购单：补不了的需要想挂的单与本人仍 open、未到期的单比，(地点, 付款账户, 出价, 件数) 都一样且旧单到期盖得住 expires 的留着，不一样或不再想要的撤掉，缺的挂上（到期 = expires）。
  * 已到期的旧单不撤（账簿下一次写入时自会标 expired）。
  * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {ReadonlyArray<Course>} unmet @param {ReadonlyArray<Course>} courses
  * @param {Record<string, Record<string, {item: string}>>} known @param {number | null} expires
@@ -223,7 +227,7 @@ export function reconcileBids(engine, state, id, at, unmet, courses, known, expi
   const kept = new Set();
   for (const o of mine) {
     const b = wanted.get(o.want.resource);
-    if (b !== undefined && !kept.has(b.resource) && o.place === here && o.give.account === b.pay.account && o.give.qty === bidOf(b.pay.balance, b.s) && o.want.qty === b.q) { kept.add(b.resource); continue; }
+    if (b !== undefined && !kept.has(b.resource) && o.place === here && o.give.account === b.pay.account && o.give.qty === bidOf(b.pay.balance, b.s) && o.want.qty === b.q && covers(o.expiresAtMinute, expires)) { kept.add(b.resource); continue; }
     attempt(engine, state, (tx) => { cancelOffer(engine, state, { offer: o.id, by: id }, tx); });
   }
   for (const b of wanted.values()) {
