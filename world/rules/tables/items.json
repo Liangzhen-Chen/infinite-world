@@ -59,7 +59,6 @@
     {"dimension": "strength", "mode": "mean", "groups": ["mgroup_working"], "solidOnly": true},
     {"dimension": "thermalConductivity", "mode": "mean"},
     {"dimension": "toughness", "mode": "mean", "groups": ["mgroup_working"], "solidOnly": true},
-    {"dimension": "valueMult", "mode": "sum"},
     {"dimension": "volatility", "mode": "mean"},
     {"dimension": "wearResistance", "mode": "mean", "groups": ["mgroup_working"], "solidOnly": true},
     {"dimension": "workDifficulty", "mode": "mean"}

@@ -1,22 +1,6 @@
 {
  "rows": [
   {
-   "key": "laborRate",
-   "value": 0.2,
-   "file": "server-plugin/rules/economy/valuation.mjs",
-   "grade": "designed",
-   "source": "卷三乙 §2.5 :341（rules.crafting 价值：laborRate、valueAdd）；V-1 :1714（minutes × rules.crafting.laborRate，单值，勘误 1121k7）；李白 11-21 攒批第八批第一条（按卷十四 SK-7 :750：技能阶只供显示、不是任何规则的输入）",
-   "basis": "暂定·待试玩标定。单值，每分钟 0.2 铜，即 480 分钟（八小时工日）96 铜，对齐 valuation.unitValue 的 basis 里“一日工钱百铜量级”的设定；没有出处，试玩中改此处一处。技能高低只经配方 minutes 与产率体现，不进工价表（卷六已退役“按技能阶查工价”）。原按技能阶分阶的列表形态已由李白 11-21 裁定废除"
-  },
-  {
-   "key": "valueAdd",
-   "value": 0.1,
-   "file": "server-plugin/rules/economy/valuation.mjs",
-   "grade": "designed",
-   "source": "卷三乙 §2.5 :341；V-1 :1714（（Σ 消耗项参考价值 + 工价）×（1 + rules.crafting.valueAdd））",
-   "basis": "暂定·待试玩标定。卷文没给数；取 0.1（加工增值一成，覆盖设备折旧与经营风险），没有出处；V3-4.16-I 要求它非负，已在加载校验；试玩中改此处一处"
-  },
-  {
    "key": "unbuilt",
    "value": ["botchDurabilityCurve", "careMasteryCurve", "careQualityCurve", "careRange", "careTimeCurve", "difficultyTimeCurve", "edgeHardnessMin", "edgeSharpnessMin", "emphasisCostRelief", "failHard", "failureSalvageCurve", "forgeMalleabilityMin", "forgeMinMelt", "haftBendMin", "haftToughnessMin", "improvise", "masterySpan", "masteryTimeCurve", "materialDifficultyScale", "maxTimes", "minPortion", "residueReaction", "skillYieldCurve"],
    "file": "server-plugin/rules/economy/valuation.mjs",

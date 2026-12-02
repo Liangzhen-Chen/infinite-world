@@ -1,5 +1,5 @@
-// S2-M1a 单测：估值（卷三乙 §4.16 V-1 ②、V-2、V-3、V-4、V-8）、价格四角色路由（卷六 §4.21）、批次属性 costBasis（卷六 §4.2 规则 5 :421）与开局起始物批次成本。
-// 写码方自补，不作验收依据。期望值按卷文公式在测试里用同一套定点算术手算，数据取世界数据或测试副本（改材料、成色、用途行），不抄仓库基线读数；世界数据经测试副本改动，不改 world/。
+// S2-M1a 单测：估值（中央估值链已拆，双边成交未建即如实未知；统一底层设计总纲 6.3 第 1 条）、价格角色路由、批次属性 costBasis 与开局起始物批次成本。
+// 写码方自补，不作验收依据。数据取世界数据或测试副本（改材料、成色、用途行），不抄仓库基线读数；世界数据经测试副本改动，不改 world/。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
@@ -12,7 +12,7 @@ import { mountKernel } from '../../server-plugin/rules/load/mount.mjs';
 import { mergeOwners } from '../../server-plugin/rules/load/registry-shards.mjs';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { createEntity } from '../../server-plugin/kernel/storage.mjs';
-import { fixedUnits, fixedMultiply, fixedToNumber, fixedCurveAt, fixedScale } from '../../server-plugin/kernel/det-math.mjs';
+import { fixedUnits, fixedScale } from '../../server-plugin/kernel/det-math.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
 import { valuation } from '../../server-plugin/rules/economy/valuation.mjs';
 import { priceFor } from '../../server-plugin/rules/economy/price.mjs';
@@ -25,16 +25,16 @@ const json = (rel) => JSON.parse(readFileSync(new URL(rel, W), 'utf8'));
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const VOCAB = json('ontology/dimensions/_vocab.json').families;
 const rowOf = (file, key) => json(`rules/tables/${file}`).rows.find((r) => r.key === key).value;
-const VAL = (k) => rowOf('valuation.json', k);
 const OUTFIT = rowOf('social.json', 'outfit');
 const ACCOUNT = json('rules/tables/economy/ledger.json').rows.find((r) => r.key === 'account').value;
 const ITEM_DOC = json('ontology/dimensions/item.json');
 const MAT_ROWS = json('ontology/dimensions/material.json').rows;
 const PUSE = VOCAB.puse.entries;
-// 用途行按字段挑（不抄代号）：估值角色不含稀缺项的、成交角色含稀缺项的。
-const puseWhere = (pred) => Object.keys(PUSE).sort().find((k) => pred(PUSE[k]));
-const WORTH = puseWhere((r) => r.role === 'prole_worth' && r.includesScarcity === false);
-const TRADE = puseWhere((r) => r.role === 'prole_trade' && r.includesScarcity === true);
+// 用途行按字段挑（不抄代号）：估值角色的。
+const WORTH = Object.keys(PUSE).sort().find((k) => PUSE[k].role === 'prole_worth');
+// 中央估值链拆除后，物品估值只剩这一个缺口：双边成交未建。
+const GAP = 'bilateral_trade_unbuilt';
+const NO_WORTH = { value: { known: false, value: null, gaps: [GAP] }, explain: [] };
 
 function owners() {
   const dir = new URL('ontology/state-owners.d/', W);
@@ -66,7 +66,6 @@ const BAKES = Object.freeze({ grid: JSON.parse(readFileSync(new URL('../../world
 const caps = (tag) => ({ digestCap: createDigestCap(), saveRoot: pathToFileURL(join(testTempRoot(tag), '/')), sources: [{ path: 'x.mjs', text: '' }], modifierSources: Object.freeze([]), bakes: BAKES });
 const persons = (g) => Object.keys(g.state.created).filter((id) => g.state.created[id].kind === 'person');
 const itemRows = (raw) => raw.dimensionDocs.find((d) => d.kind === 'item').rows;
-const matRows = (raw) => raw.dimensionDocs.find((d) => d.kind === 'material').rows;
 function spawn(g, index = 0) {
   const a = g.menu(null).affordances[0];
   const r = g.act({ act: a.act, slots: { species: 0, origin: index, place: 0, lodge: 0 } });
@@ -74,71 +73,49 @@ function spawn(g, index = 0) {
   return persons(g)[0];
 }
 
-// 卷三乙 V-1 ②：massKg × Σ(share × valueMult) × unitValue（M-1 sum 口径；定点，同内核算术）。
-function handBase(item, mats) {
-  const agg = item.material.reduce((acc, e) => acc + fixedMultiply(fixedUnits(e.share), fixedUnits(mats[e.materialRef].valueMult)), 0n);
-  return fixedMultiply(fixedMultiply(fixedUnits(item.massKg), agg), fixedUnits(VAL('unitValue')));
-}
-const curveAt = (curve, x) => fixedCurveAt(curve.map(([a, b]) => [fixedUnits(a), fixedUnits(b)]), fixedUnits(x));
-// 有材料、有质量的物品模板（按代号序第一件；配方表 0 行时走 V-1 ②）。
+// 有材料、有质量的物品模板（按代号序第一件；旧中央估值链能算出数的那类物品）。
 const PRICED = Object.keys(ITEM_DOC.rows).sort().find((k) => Array.isArray(ITEM_DOC.rows[k].material) && typeof ITEM_DOC.rows[k].massKg === 'number'
-  && ITEM_DOC.rows[k].material.every((e) => typeof MAT_ROWS[e.materialRef].valueMult === 'number'));
+  && ITEM_DOC.rows[k].material.every((e) => Object.hasOwn(MAT_ROWS, e.materialRef)));
 const UNPRICED = Object.keys(ITEM_DOC.rows).sort().find((k) => !Object.hasOwn(ITEM_DOC.rows[k], 'material'));
-const product = (explain) => explain.reduce((acc, t) => fixedMultiply(acc, fixedUnits(t.factor)), fixedUnits(1));
 
-test('1 估值手算：模板 = massKg × 聚合 valueMult × unitValue；批次 = 件数 × 单件；改材料倍率与换材料，估值随数据变；explain 连乘等于结果', () => {
+test('1 估值不再由质量与材料推出：有材料、有质量的模板与批次一律如实未知、explain 空、缺口写明双边成交未建；改材料、换材料，结果逐项不变', () => {
   const raw = rawWorld();
   const g = mountKernel(clone(raw), caps('m1a-val-'));
   const item = itemRows(raw)[PRICED];
-  const v = valuation(g.engine, g.state, PRICED, {});
-  assert.equal(v.value.known, true);
-  assert.equal(v.value.value, fixedToNumber(handBase(item, matRows(raw))));
-  assert.equal(fixedToNumber(product(v.explain)), v.value.value);
-  assert.ok(v.value.gaps.includes('decoration_unbuilt'), 'V-3 装饰项未建：判不适用并记缺口');
-  const batch = valuation(g.engine, g.state, { item: PRICED, qty: 3 }, {});
-  assert.equal(batch.value.value, fixedToNumber(fixedMultiply(handBase(item, matRows(raw)), fixedUnits(3))));
-  assert.equal(fixedToNumber(product(batch.explain)), batch.value.value);
-  // 改材料倍率：第一份材料的 valueMult 加倍。
+  assert.ok(item.massKg > 0 && item.material.length > 0, '前提：该物有质量、有材料');
+  assert.deepEqual(valuation(g.engine, g.state, PRICED, {}), NO_WORTH);
+  assert.deepEqual(valuation(g.engine, g.state, { item: PRICED, qty: 3 }, {}), NO_WORTH);
+  // 改材料：第一份材料换成另一种材料，质量加倍。
   const raw2 = clone(raw);
   const ref = item.material[0].materialRef;
-  matRows(raw2)[ref].valueMult = MAT_ROWS[ref].valueMult * 2 + 1;
-  const g2 = mountKernel(raw2, caps('m1a-val-mult-'));
-  const v2 = valuation(g2.engine, g2.state, PRICED, {});
-  assert.equal(v2.value.value, fixedToNumber(handBase(itemRows(raw2)[PRICED], matRows(raw2))));
-  assert.notEqual(v2.value.value, v.value.value);
-  // 换材料：整件改成另一种 valueMult 不同的材料。
-  const raw3 = clone(raw);
-  const other = Object.keys(MAT_ROWS).sort().find((k) => typeof MAT_ROWS[k].valueMult === 'number' && MAT_ROWS[k].valueMult !== MAT_ROWS[ref].valueMult);
-  itemRows(raw3)[PRICED].material = [{ group: item.material[0].group, materialRef: other, share: 1 }];
-  const g3 = mountKernel(raw3, caps('m1a-val-swap-'));
-  assert.equal(valuation(g3.engine, g3.state, PRICED, {}).value.value, fixedToNumber(handBase(itemRows(raw3)[PRICED], matRows(raw3))));
+  const other = Object.keys(MAT_ROWS).sort().find((k) => k !== ref);
+  itemRows(raw2)[PRICED].material = [{ group: item.material[0].group, materialRef: other, share: 1 }];
+  itemRows(raw2)[PRICED].massKg = item.massKg * 2;
+  const g2 = mountKernel(raw2, caps('m1a-val-swap-'));
+  assert.deepEqual(valuation(g2.engine, g2.state, PRICED, {}), NO_WORTH);
+  assert.deepEqual(valuation(g2.engine, g2.state, { item: PRICED, qty: 3 }, {}), NO_WORTH);
 });
 
-test('2 成色与新鲜（V-3）：实例 durability、spoilage 查 conditionCurve、freshnessCurve 相乘；改成色，估值随之变；纯函数逐位相同', () => {
+test('2 成色与新鲜不折价：实例 durability、spoilage 怎么设，估值都如实未知、explain 空，不按任何曲线折价；纯函数逐位相同', () => {
   const raw = rawWorld();
   const g = mountKernel(raw, caps('m1a-cond-'));
   const prefix = g.engine.registry.kindIds.get('item').idPrefix[0];
   const mk = (id, props) => assert.equal(runTransaction(g.engine, g.state, (tx) => createEntity(g.state, id, 'item', props, tx, PRICED)).ok, true);
   mk(`${prefix}m1a_a`, { durability: 0.5 });
   mk(`${prefix}m1a_b`, { durability: 0.25, spoilage: 0.4 });
-  const base = handBase(itemRows(raw)[PRICED], matRows(raw));
-  const a = valuation(g.engine, g.state, `${prefix}m1a_a`, {});
-  assert.equal(a.value.value, fixedToNumber(fixedMultiply(base, curveAt(VAL('conditionCurve'), 0.5))));
-  const b = valuation(g.engine, g.state, `${prefix}m1a_b`, {});
-  assert.equal(b.value.value, fixedToNumber(fixedMultiply(fixedMultiply(base, curveAt(VAL('conditionCurve'), 0.25)), curveAt(VAL('freshnessCurve'), 0.4))));
-  assert.equal(fixedToNumber(product(b.explain)), b.value.value);
-  assert.notEqual(a.value.value, b.value.value);
+  mk(`${prefix}m1a_c`, { durability: 1, spoilage: 0 });
+  for (const s of ['a', 'b', 'c']) assert.deepEqual(valuation(g.engine, g.state, `${prefix}m1a_${s}`, {}), NO_WORTH, s);
   const digest = JSON.stringify(g.state);
-  assert.deepEqual(valuation(g.engine, g.state, `${prefix}m1a_b`, {}), b);
-  assert.equal(JSON.stringify(g.state), digest, 'V-7 纯函数：不写状态');
+  assert.deepEqual(valuation(g.engine, g.state, `${prefix}m1a_b`, {}), NO_WORTH);
+  assert.equal(JSON.stringify(g.state), digest, '纯函数：不写状态');
 });
 
-test('3 估不出如实未知（V-8）：没有材料的物品 value 未知、缺口 material、不是 0；未登记估值器的种类未知；先问用途：不给或给非 puse 代号即拒', () => {
+test('3 估不出如实未知：没有材料的物品 value 未知、缺口写明双边成交未建、不是 0；未登记估值器的种类未知；先问用途：不给或给非 puse 代号即拒', () => {
   const g = mountKernel(rawWorld(), caps('m1a-unknown-'));
   const u = valuation(g.engine, g.state, UNPRICED, {});
   assert.equal(u.value.known, false);
   assert.equal(u.value.value, null);
-  assert.deepEqual(u.value.gaps, ['material']);
+  assert.deepEqual(u.value.gaps, [GAP]);
   const p = priceFor(g.engine, g.state, WORTH, UNPRICED, {});
   assert.equal(p.known, false);
   assert.equal(p.value, null);
@@ -150,33 +127,28 @@ test('3 估不出如实未知（V-8）：没有材料的物品 value 未知、�
   assert.throws(() => priceFor(g.engine, g.state, OUTFIT.purpose, PRICED, {}), (e) => Object(e).code === 'E-DIM-REF-MISSING');
 });
 
-test('4 四角色分派：估值角色不随供给变；成交角色与含稀缺项的估值用途如实未知（双边成交未建），供给、需求怎么变或没传都不产出价、不退回基线价；term、gate、急售曲线如实未知；加一条用途行不改代码即可用', () => {
+test('4 角色分派：估值角色不随供给变且如实未知；成交角色已删，引用它的用途行即拒；term、gate、急售曲线如实未知；加一条用途行不改代码即可用', () => {
   const raw = rawWorld();
   const role = (r) => Object.keys(raw.vocabDoc.families.prole.entries).find((k) => k === r);
+  assert.equal(role('prole_trade'), undefined, '成交角色不在 prole 族');
   raw.vocabDoc.families.puse.entries.puse_m1a_term = { ...PUSE[WORTH], role: role('prole_term') };
   raw.vocabDoc.families.puse.entries.puse_m1a_gate = { ...PUSE[WORTH], role: role('prole_gate') };
-  raw.vocabDoc.families.puse.entries.puse_m1a_liq = { ...PUSE[TRADE], liquidationCurveKey: 'curve_m1a' };
-  raw.vocabDoc.families.puse.entries.puse_m1a_worth_scarce = { ...PUSE[WORTH], includesScarcity: true };
+  raw.vocabDoc.families.puse.entries.puse_m1a_liq = { ...PUSE[WORTH], liquidationCurveKey: 'curve_m1a' };
+  raw.vocabDoc.families.puse.entries.puse_m1a_trade = { ...PUSE[WORTH], role: 'prole_trade' };
   const g = mountKernel(raw, caps('m1a-route-'));
-  const base = handBase(itemRows(raw)[PRICED], matRows(raw));
+  const noWorth = { known: false, value: null, role: 'prole_worth', explain: [], gaps: [GAP] };
   const worth = priceFor(g.engine, g.state, WORTH, PRICED, { supply: 5, demandPerDay: 2 });
-  assert.equal(worth.role, 'prole_worth');
-  assert.equal(worth.value, fixedToNumber(base));
-  assert.equal(priceFor(g.engine, g.state, WORTH, PRICED, { supply: 500, demandPerDay: 2 }).value, worth.value);
-  const trade = priceFor(g.engine, g.state, TRADE, PRICED, { supply: 5, demandPerDay: 2 });
-  assert.equal(trade.role, 'prole_trade');
-  const noTrade = { known: false, value: null, role: 'prole_trade', explain: [], gaps: ['bilateral_trade_unbuilt'] };
-  assert.deepEqual(trade, noTrade);
-  for (const s of [0, 10, 30, 60, 120]) assert.deepEqual(priceFor(g.engine, g.state, TRADE, PRICED, { supply: s, demandPerDay: 2 }), noTrade, `supply ${s}`);
-  assert.deepEqual(priceFor(g.engine, g.state, TRADE, PRICED, {}), noTrade);
-  assert.deepEqual(priceFor(g.engine, g.state, TRADE, PRICED, { supply: 5, demandPerDay: 0 }), noTrade);
-  for (const code of ['puse_m1a_term', 'puse_m1a_gate', 'puse_m1a_liq']) {
+  assert.deepEqual(worth, noWorth);
+  for (const s of [0, 10, 30, 60, 120]) assert.deepEqual(priceFor(g.engine, g.state, WORTH, PRICED, { supply: s, demandPerDay: 2 }), noWorth, `supply ${s}`);
+  assert.deepEqual(priceFor(g.engine, g.state, WORTH, PRICED, {}), noWorth);
+  assert.throws(() => priceFor(g.engine, g.state, 'puse_m1a_trade', PRICED, {}), (e) => Object(e).code === 'E-DIM-REF-MISSING');
+  const want = { puse_m1a_term: 'contract_terms_unbuilt', puse_m1a_gate: 'capped_allocation_unbuilt', puse_m1a_liq: 'liquidation_curve_unbuilt' };
+  for (const code of Object.keys(want)) {
     const f = priceFor(g.engine, g.state, code, PRICED, { supply: 5, demandPerDay: 2 });
     assert.equal(f.known, false, code);
     assert.equal(f.value, null, code);
-    assert.equal(f.gaps.length, 1, code);
+    assert.deepEqual(f.gaps, [want[code]], code);
   }
-  assert.deepEqual(priceFor(g.engine, g.state, 'puse_m1a_worth_scarce', PRICED, { supply: 5, demandPerDay: 2 }), { ...noTrade, role: 'prole_worth' });
 });
 
 /** 个体名下新开一个批次账户（散货资源取起始物的一种），返回 {text, key}。 */
@@ -228,7 +200,7 @@ test('5 costBasis：入账写、合并原值相加、拆分 floor(cb × 拆出 �
   assert.equal(run([src(1), { account: E.text, delta: 1, lot: { splitFrom: '' } }]).code, 'E-DIM-ID-FORMAT');
 });
 
-test('6 开局起始物批次带 costBasis：估得出 = floor(估值角色的值 × 数量)，估不出即未知照常入账；补材料的测试副本里起始散货的成本按手算；存档读档复演摘要一致', async () => {
+test('6 开局起始物批次 costBasis：估得出 = floor(估值角色的值 × 数量)，估不出即未知照常入账；补材料的测试副本里起始散货的成本仍未知（不按材料推价）；存档读档复演摘要一致', async () => {
   // 真实世界：每个起始物批次，成本与 priceFor(costPurpose) 同口径（估不出即未知，入账照常）。
   const dir = testTempRoot('m1a-genesis-');
   const g = await init(express.Router(), { saveRoot: dir });
@@ -247,7 +219,7 @@ test('6 开局起始物批次带 costBasis：估得出 = floor(估值角色的�
   const r = replay_apply(loadSlot(saved, { saveRoot: dir }));
   assert.equal(r.saveDigest, saved.saveDigest);
   assert.deepEqual(r.state.stockLots, g.state.stockLots);
-  // 测试副本：给 0 号来历的第一件散货起始物补材料（取有价物品的材料），开局后该批次成本 = floor(massKg × 聚合 × unitValue × n)。
+  // 测试副本：给 0 号来历的第一件散货起始物补材料（取有质量、有材料物品的材料），开局后该批次成本仍未知、照常入账。
   const raw = rawWorld();
   const g0 = mountKernel(clone(raw), caps('m1a-genesis-probe-'));
   const origin = dim(g0.engine, g0.state, 'person', spawn(g0, 0), OUTFIT.originDimension).value;
@@ -259,6 +231,6 @@ test('6 开局起始物批次带 costBasis：估得出 = floor(估值角色的�
   const a1 = spawn(g1, 0);
   const res = Object.keys(VOCAB.resource.entries).find((k) => VOCAB.resource.entries[k][OUTFIT.resourceItemField] === bulk.item);
   const acct = g1.views.accountsOf(a1).find((x) => x.resource === res && x.key.startsWith(ACCOUNT.lotPrefix));
-  const want = fixedMultiply(handBase(itemRows(raw)[bulk.item], matRows(raw)), fixedUnits(bulk.n)) / fixedScale();
-  assert.deepEqual(lotCostBasis(g1.engine, g1.state, acct.account), { known: true, value: Number(want), gaps: [] });
+  assert.equal(g1.views.accountsOf(a1).find((x) => x.account === acct.account).balance, bulk.n, '起始散货照常入账');
+  assert.deepEqual(lotCostBasis(g1.engine, g1.state, acct.account), { known: false, value: null, gaps: ['costBasis'] });
 });
