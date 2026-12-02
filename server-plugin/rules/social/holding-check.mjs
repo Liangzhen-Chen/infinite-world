@@ -3,7 +3,7 @@
 import { KernelError } from '../../kernel/errors.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { LEDGER, FAM, CAPPED, vocabEntry, resourceRow, codesOf } from '../economy/ledger.mjs';
-import { SOCIAL, RULE, KIND_FAMILY, ROW, TRIGGER, STAY, kindRow, writeEntryNames, dispositionNames } from './holdings.mjs';
+import { SOCIAL, RULE, KIND_FAMILY, ROW, TRIGGER, STAY, kindRow, seatKind, writeEntryNames, dispositionNames } from './holdings.mjs';
 import { outfitRule, outfitPlan, resourceOfItem, startingItemsOf } from './outfit.mjs';
 
 const BUDGET = 'budget';
@@ -15,7 +15,7 @@ const cmp = (/** @type {string} */ a, /** @type {string} */ b) => (a < b ? -1 : 
 /**
  * 持有种类表与 rules.social 的核对：
  * ① 每个种类行写全本写者读的字段（E-HK-ROW-FIELDS）；终止格不许取「不动」、holdWhile 非空的行离任格不许空也不许取「不动」、三格取值须是已知处置（E-HK-PROTOCOL，卷十八 R18-1.2、R18-1.12）；
- *    incompatible 所指种类须在表里（E-HK-UNREGISTERED）；
+ *    incompatible 所指种类须在表里（E-HK-UNREGISTERED），且不得指向席位种类（否则开别的边即可让出或挡住席位，E-HK-PROTOCOL）；
  * ② endKinds 只指已登记的实体表（E-DIM-REF-MISSING）；primitiveOps 的键是原语目录里的 op、值是写入口（E-DIM-REF-MISSING / E-DIM-STRUCT-FIELD）。
  * events 的动词与 rules.control.seatKind 的种类由登记声明（ref vocab）核。
  * @param {import('./holdings.mjs').SocialEngine & {primitives?: ReadonlyMap<string, unknown>}} engine
@@ -38,7 +38,10 @@ export function checkHoldingKinds(engine) {
     if (max !== null && !(Number.isSafeInteger(max) && Number(max) >= 0)) throw new KernelError('E-HK-ROW-FIELDS', {}, `${kind}.${ROW.holderMax}: ${JSON.stringify(max)} must be null or a non-negative integer`);
     // exclusive 种类的离任格不许取「不动」：让出后旧边必须不在（卷十八:678 A18-1.2）。
     if (row[ROW.exclusive] === true && row[TRIGGER.vacated] === STAY) throw new KernelError('E-HK-PROTOCOL', {}, `${kind}: exclusive needs a ${TRIGGER.vacated} disposition other than keep`);
-    for (const inc of Array.isArray(row[ROW.incompatible]) ? row[ROW.incompatible] : []) kindRow(engine, Object(inc).kind);
+    for (const inc of Array.isArray(row[ROW.incompatible]) ? row[ROW.incompatible] : []) {
+      kindRow(engine, Object(inc).kind);
+      if (Object(inc).kind === seatKind(engine)) throw new KernelError('E-HK-PROTOCOL', {}, `${kind}.${ROW.incompatible}: may not name the player seat kind`);
+    }
   }
   const ends = Object(ruleValue(engine.docData, SOCIAL, RULE.endKinds));
   for (const t of Object.keys(ends).sort(cmp)) {

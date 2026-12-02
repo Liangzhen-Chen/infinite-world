@@ -5,7 +5,8 @@
    {"export": "kernel/memo.mjs#inputsFor", "callers": ["rules"], "acceptsState": false},
    {"export": "kernel/dimensions.mjs#dimInputsOf", "callers": ["rules"], "acceptsState": false},
    {"export": "kernel/scheduler.mjs#firstDue", "callers": ["rules"], "acceptsState": true},
-   {"export": "kernel/scheduler.mjs#dueBy", "callers": ["rules"], "acceptsState": true}
+   {"export": "kernel/scheduler.mjs#dueBy", "callers": ["rules"], "acceptsState": true},
+   {"export": "kernel/storage.mjs#createdInTx", "callerFiles": ["rules/social/holdings.mjs"], "acceptsState": true}
   ]
  }
 }
