@@ -12,6 +12,7 @@
    "subjectRecords": {"outflowTotals.*": {"recordClass": "rcls_outflow_history", "subjectSegments": [1]}}
   },
   "tradeLog": {"writers": {"": {"create": ["rules/economy/trade.mjs"], "rewrite": "rules/economy/trade.mjs", "rewriteRows": "all", "viaRelocate": false}}},
+  "tradeOffers": {"writers": {"": {"create": ["rules/economy/offers.mjs"], "rewrite": "rules/economy/offers.mjs", "rewriteRows": "all", "viaRelocate": false}}},
   "stockLots": {"writers": {"*": {"create": ["rules/economy/ledger.mjs"], "rewrite": "rules/economy/ledger.mjs", "rewriteRows": "all", "viaRelocate": false}}},
   "stockRemainders": {
    "writers": {"*.*": {"create": ["rules/economy/ledger.mjs"], "rewrite": "rules/economy/ledger.mjs", "rewriteRows": "all", "viaRelocate": false}},
@@ -22,6 +23,7 @@
   "endow": {"instantiate": {"kinds": ["person"], "handler": "rules/economy/endow.mjs#endowFromOrigin", "sortKey": 1}},
   "ledger": {"primitiveWriter": {"ops": ["transfer"], "handler": "rules/economy/ledger.mjs#transferWriter"}},
   "trade": {"primitiveWriter": {"ops": ["trade"], "handler": "rules/economy/trade.mjs#tradeWriter"}},
+  "offers": {"primitiveWriter": {"ops": ["offer.post", "offer.cancel", "offer.accept"], "handler": "rules/economy/offers.mjs#offerWriter"}},
   "ledgerTerminate": {"terminationCleanup": {"kinds": ["org", "person"], "handler": "rules/economy/ledger.mjs#settleAccountsOnTerminate", "sortKey": 2}}
  },
  "pathTypes": {
@@ -31,7 +33,8 @@
   "stockLots.*": "struct:holderLots",
   "ledgerCounters.lotNext": "integer:count",
   "stockRemainders.*.*": "integer:count",
-  "tradeLog": "struct:tradeLog"
+  "tradeLog": "struct:tradeLog",
+  "tradeOffers": "struct:tradeOffers"
  },
  "keyKinds": {
   "accounts.*": [["item", "org", "person", "place"]],
@@ -59,7 +62,10 @@
    {"export": "rules/economy/price.mjs#priceFor", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/economy/valuation.mjs#valuation", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/economy/trade.mjs#bilateralTrade", "callers": ["rules"], "acceptsState": true},
-   {"export": "rules/economy/trade.mjs#tradeRecords", "callers": ["rules"], "acceptsState": true}
+   {"export": "rules/economy/trade.mjs#tradeRecords", "callers": ["rules"], "acceptsState": true},
+   {"export": "rules/economy/offers.mjs#postOffer", "callers": ["rules"], "acceptsState": true},
+   {"export": "rules/economy/offers.mjs#cancelOffer", "callers": ["rules"], "acceptsState": true},
+   {"export": "rules/economy/offers.mjs#acceptOffer", "callers": ["rules"], "acceptsState": true}
   ]
  }
 }
