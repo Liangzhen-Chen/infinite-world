@@ -21,6 +21,7 @@
  "systems": {
   "endow": {"instantiate": {"kinds": ["person"], "handler": "rules/economy/endow.mjs#endowFromOrigin", "sortKey": 1}},
   "ledger": {"primitiveWriter": {"ops": ["transfer"], "handler": "rules/economy/ledger.mjs#transferWriter"}},
+  "trade": {"primitiveWriter": {"ops": ["trade"], "handler": "rules/economy/trade.mjs#tradeWriter"}},
   "ledgerTerminate": {"terminationCleanup": {"kinds": ["person"], "handler": "rules/economy/ledger.mjs#settleAccountsOnTerminate", "sortKey": 2}}
  },
  "pathTypes": {

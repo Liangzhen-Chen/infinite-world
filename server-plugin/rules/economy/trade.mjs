@@ -12,7 +12,9 @@ import { zoneAt } from '../place/zone.mjs';
 import { physicalItemOf } from '../place/stow.mjs';
 import { simUnitOf } from '../sim/sim-tiers.mjs';
 import { holdersOf } from '../social/holdings.mjs';
-import { LEDGER, parseAccount, isSpendable, resourceRow, transfer } from './ledger.mjs';
+import { controlledByPlayer } from '../social/control.mjs';
+import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
+import { LEDGER, accountsOf, openAccount, parseAccount, isSpendable, resourceRow, transfer } from './ledger.mjs';
 
 // 规则表键：观测窗口在 rules.valuation；交割事由与实例批次前缀在 rules.economyLedger。
 const VALUATION = 'valuation';
@@ -95,6 +97,7 @@ function requireLooseLot(engine, state, a, text) {
 /**
  * kernelApi bilateralTrade：一笔双边成交。deal.legs 恰两腿，第一腿甲给乙、第二腿乙给甲（甲 = 第一腿转出账户的持有人）；
  * 每腿的转出、转入账户须是同一资源、数量为正整数、两端用途分区都可支配（isSpendable），甲乙须不同；交实物（资源条目有物品）须同处一地。
+ * 转入账户没开即按其四段（同持有人、用途、资源、键）开户（买方第一次收这种货）。
  * 两腿经 ledger.transfer 在调用方事务 tx 里交割（任一腿被拒即抛，调用方的事务整笔回滚：不留脏账、不记成交），然后追记一条成交记录并按观测窗口清掉过期记录。
  * 返回记下的成交记录。
  * @param {TradeEngine} engine @param {object} state @param {{legs: readonly DealLeg[]}} deal @param {unknown} tx @returns {TradeRecord}
@@ -121,6 +124,9 @@ export function bilateralTrade(engine, state, deal, tx) {
   const physical = parsed.some((l) => physicalItemOf(engine, l.from.resource) !== null);
   const place = meetingPlace(engine, state, a, b, physical);
   const reason = String(ruleValue(engine.docData, LEDGER, RULE.primitiveReason));
+  for (const l of parsed) {
+    if (!accountsOf(engine, state, l.to.holder).some((e) => e.account === l.toText)) openAccount(engine, state, l.to.holder, { kind: l.to.resource, key: l.to.key }, l.to.purpose, tx);
+  }
   for (const l of parsed) transfer(engine, state, { from: l.fromText, to: l.toText, resource: l.from.resource, qty: l.qty, reason }, tx);
   const ua = simUnitOf(engine, state, a);
   const ub = simUnitOf(engine, state, b);
@@ -158,6 +164,46 @@ export function tradeObservations(engine, state, q) {
   }
   return Object.freeze(out);
 }
+
+/**
+ * 玩家提案里的成交能动哪个账户（与 ledger.mjs 的 transfer 原语写者同口径，PR #90）：转出账户须可支配、其持有人须是玩家此刻控制的实体，否则 E-ACT-PRECONDITION。
+ * 对方同意与出价决策未建：玩家不能替不受自己控制的实体（NPC、地点、组织）定一腿，所以两腿的转出方都须受控。bilateralTrade 本身不认谁受控（NPC 之间同一入口）。
+ * @param {TradeEngine} engine @param {object} state @param {string} text
+ */
+function requireCommandable(engine, state, text) {
+  const a = parseAccount(engine, text);
+  if (!isSpendable(engine, a.purpose)) throw new KernelError('E-LEDGER-TRANSFER-RESTRICTED', {}, `trade: ${text} is set aside (${a.purpose}), no one can hand it over`);
+  if (!controlledByPlayer(engine, state, a.holder)) throw refuse(`trade: ${text} belongs to ${a.holder}, who is not under the player's control`);
+}
+
+/** 对方收货的账户：同对方持有人，用途、资源、键同转出账户（同终止清理的同键转入）。 @param {TradeEngine} engine @param {string} fromText @param {string} receiver @returns {string} */
+function receivingAccount(engine, fromText, receiver) {
+  const a = parseAccount(engine, fromText);
+  return [receiver, a.purpose, a.resource, a.key].join(String(Object(ruleValue(engine.docData, LEDGER, RULE.account)).sep));
+}
+
+/**
+ * trade 原语的写者（primitives.json op trade；state-owners systems.trade.primitiveWriter 登记、内核 resolve 回落调用）。
+ * effect = {from, qty, counterFrom, counterQty}：from 的持有人给出 qty，counterFrom 的持有人回给 counterQty；收货账户同键（receivingAccount）。
+ * 解析期与写入期各核一遍两腿转出权（requireCommandable；同一提案前面的效果可能已改了状态），写入期调 bilateralTrade。
+ * @param {TradeEngine} engine @param {object} state @param {Record<string, unknown>} effect
+ */
+export function tradeWriter(engine, state, effect) {
+  const from = String(effect.from);
+  const counterFrom = String(effect.counterFrom);
+  const check = () => { requireCommandable(engine, state, from); requireCommandable(engine, state, counterFrom); };
+  check();
+  const a = parseAccount(engine, from).holder;
+  const b = parseAccount(engine, counterFrom).holder;
+  const deal = { legs: [
+    { from, to: receivingAccount(engine, from, b), qty: Number(effect.qty) },
+    { from: counterFrom, to: receivingAccount(engine, counterFrom, a), qty: Number(effect.counterQty) },
+  ] };
+  return { write: (/** @type {unknown} */ tx) => { check(); bilateralTrade(engine, state, deal, tx); } };
+}
+
+/** trade 原语写者的登记项（systems.trade.primitiveWriter；economy 域 manifest 收齐）。 */
+export const TRADE_WRITER = registerPrimitiveWriter('rules/economy/trade.mjs#tradeWriter', tradeWriter);
 
 /** 有没有任何成交记录（读者先看它，没有就不必逐条查）。 @param {RecordEngine} engine @param {object} state @returns {boolean} */
 export function hasTrades(engine, state) {
