@@ -87,7 +87,7 @@ function needNums(d, keys, pos) {
   if (pos && !(Number(d[pos]) > 0)) throw paramErr(`distribution ${String(d.dist)}: ${pos} must be > 0`);
 }
 
-/** uniform 的上下端（卷二 :333）：min、max 须是数且 min < max，否则 E-DIM-SAMPLE-PARAM；drawByKey 与 distributionMax 共用。 @param {Record<string, unknown>} d @returns {{lo: bigint, hi: bigint}} */
+/** uniform 的上下端：min、max 须是数且 min < max，否则 E-DIM-SAMPLE-PARAM；drawByKey 与 distributionMax 共用。 @param {Record<string, unknown>} d @returns {{lo: bigint, hi: bigint}} */
 function uniformBounds(d) {
   needNums(d, ['min', 'max'], '');
   const lo = fixedUnits(Number(d.min));
