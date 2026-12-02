@@ -6,8 +6,8 @@
 import { KernelError } from '../../kernel/errors.mjs';
 import { T, GRAMMAR_TOKENS } from '../../kernel/handles.mjs';
 import { writePath, matchPaths, deleteMatch, kindOfEntity, readPath } from '../../kernel/storage.mjs';
-import { dim, dimOrNull, DIM_DECL } from '../../kernel/dimensions.mjs';
-import { stateMemo, inputsOf } from '../../kernel/memo.mjs';
+import { dim, dimInputsOf, dimOrNull } from '../../kernel/dimensions.mjs';
+import { inputsFor, inputsOf, stateMemo } from '../../kernel/memo.mjs';
 import { fixedUnits8, fixedToNumber8 } from '../../kernel/det-math.mjs';
 
 /** @typedef {import('../lifecycle/records.mjs').LifeEngine} LifeEngine */
@@ -32,14 +32,27 @@ function instancePattern(engine, subjectId) {
 }
 
 /**
- * 「本人身上的状态」派生读数的依赖声明（装配层收进 engine.inputs；用 kernel/memo.mjs#inputsFor 换成某个主体）：本人的状态实例，
- * 与整个 created（状态行自己可以在 created 里有偏离值，不能只看本人）。状态标记与档修正两处缓存同用。
+ * 「本人身上的状态」派生读数的依赖声明（装配层收进 engine.inputs；用 kernel/memo.mjs#inputsFor 换成某个主体）：本人的状态实例。
+ * 状态行自己可以在 created 里有偏离值，读到哪几行由 ownStatusMemo 补记。
  */
 export const OWN_STATUS_DECL = Object.freeze({
   node: 'ownStatus',
-  own: Object.freeze([Object.freeze(['statuses', GRAMMAR_TOKENS.wildcard]), Object.freeze([T.state_record.created])]),
+  own: Object.freeze([Object.freeze(['statuses', GRAMMAR_TOKENS.wildcard])]),
   uses: Object.freeze([]),
 });
+
+/**
+ * 只由本人的状态实例与这些实例的状态行推出的读数，按这几处缓存（状态标记与档修正同用）：别人的状态变了、别人走动都不作废。
+ * @template V
+ * @param {LifeEngine} engine @param {unknown} state @param {string} subjectId @param {string} name 缓存名 @param {(view: ReturnType<typeof statusView>) => V} build @returns {V}
+ */
+export function ownStatusMemo(engine, state, subjectId, name, build) {
+  return stateMemo(state, engine, [name, subjectId], (also) => {
+    const view = statusView(engine, state, subjectId);
+    for (const s of view) dimInputsOf(Object(engine), s.status).forEach((path) => also(path));
+    return build(view);
+  }, inputsFor(inputsOf(Object(engine), OWN_STATUS_DECL.node), subjectId));
+}
 
 /**
  * 状态行的族维度在状态表里的声明（ref 的 vocab 即状态族所在的词表族，卷二 §1.11）：返回 {family: 该行的族条目代号, vocab: 词表族名}。
@@ -47,6 +60,12 @@ export const OWN_STATUS_DECL = Object.freeze({
  * @param {LifeEngine} engine @param {unknown} state @param {string} statusRef @returns {{family: string, vocab: string}}
  */
 export function statusFamilyOf(engine, state, statusRef) {
+  return stateMemo(state, engine, [FAMILY_MEMO], () => Object.freeze(familyOf(engine, state, statusRef)), dimInputsOf(Object(engine), statusRef));
+}
+const FAMILY_MEMO = 'rules/status/status.mjs#statusFamilyOf';
+
+/** statusFamilyOf 的取值（不缓存）。 @param {LifeEngine} engine @param {unknown} state @param {string} statusRef @returns {{family: string, vocab: string}} */
+function familyOf(engine, state, statusRef) {
   const kind = kindOfEntity(engine, state, statusRef);
   const family = String(dim(engine, state, kind, statusRef, STATUS_FAMILY_DIM).value);
   const def = Object(Object(Object(engine.registry.tables.get(kind)).dimensions)[STATUS_FAMILY_DIM]);
@@ -77,6 +96,16 @@ export function addStatus(engine, state, subjectId, instanceId, statusRef, tx, o
  * @returns {ReadonlyArray<Readonly<{instance: string, status: string, family: string}>>}
  */
 export function statusView(engine, state, subjectId) {
+  return stateMemo(state, engine, [VIEW_MEMO, subjectId], (also) => {
+    const view = listStatuses(engine, state, subjectId);
+    for (const s of view) dimInputsOf(Object(engine), s.status).forEach((path) => also(path));
+    return view;
+  }, inputsFor(inputsOf(Object(engine), OWN_STATUS_DECL.node), subjectId));
+}
+const VIEW_MEMO = 'rules/status/status.mjs#statusView';
+
+/** statusView 的取值（不缓存）。 @param {LifeEngine} engine @param {unknown} state @param {string} subjectId @returns {ReturnType<typeof statusView>} */
+function listStatuses(engine, state, subjectId) {
   return Object.freeze(matchPaths(engine, state, instancePattern(engine, subjectId), { 0: subjectId }).map(({ keys, value }) => {
     const status = String(value);
     return Object.freeze({ instance: keys[keys.length - 1], status, family: statusFamilyOf(engine, state, status).family });
@@ -133,7 +162,7 @@ export function stageOf(engine, state, statusRef, severity8) {
 
 /**
  * 状态行各档的下界（10⁸ 定点），按档次序；行没写 stages 即空表（读不到即没有档，dimOrNull 判定不抛）。只由状态行的 stages 维度推出，
- * 经 stateMemo 按 dim 同一依赖缓存（ALIVE-1B 提速：每拍每条实例都判档，免逐次重解下界；派生层，不进 saveDigest）。
+ * 经 stateMemo 按这一行的记录缓存（ALIVE-1B 提速：每拍每条实例都判档，免逐次重解下界；派生层，不进 saveDigest）。
  * @param {LifeEngine} engine @param {unknown} state @param {string} statusRef @returns {ReadonlyArray<bigint>}
  */
 export function stageFloors8(engine, state, statusRef) {
@@ -141,7 +170,7 @@ export function stageFloors8(engine, state, statusRef) {
     const fact = dimOrNull(engine, state, kindOfEntity(engine, state, statusRef), statusRef, STAGES_DIM);
     const list = fact !== null && Array.isArray(fact.value) ? fact.value : [];
     return Object.freeze(list.map((st) => fixedUnits8(Number(Object(st)[MIN_SEVERITY]))));
-  }, inputsOf(engine, DIM_DECL.node));
+  }, dimInputsOf(Object(engine), statusRef));
 }
 const STAGE_MINS_MEMO = 'rules/status/status.mjs#stageMinsOf';
 

@@ -6,11 +6,10 @@
 // 不写单位代号，不认任何历法、月、文化或地点代号。纯函数，不写 state。
 
 import { KernelError } from '../../kernel/errors.mjs';
-import { stateMemo } from '../../kernel/memo.mjs';
 import { dim } from '../../kernel/dimensions.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
 import { parseNumberType } from '../../kernel/validate/types.mjs';
-import { ruleValue, unitSi } from '../load/registry.mjs';
+import { ruleValue, unitSi, worldMemo } from '../load/registry.mjs';
 
 const FAMILY = 'calendar';
 const ASTRO = 'astro';
@@ -40,12 +39,9 @@ const rangeError = (/** @type {string} */ detail) => new KernelError('E-DIM-DOMA
  * @param {CalendarEngine} engine @returns {number}
  */
 export function minutesPerDay(engine) {
-  const doc = engine.docData;
-  // 只由世界数据副本推出；装载后整份深冻结，记住免得每次重查单位表。没冻结的照旧现算。
-  return Object.isFrozen(doc) ? stateMemo(doc, undefined, [DAY_MEMO], () => dayMinutes(engine), DAY_INPUTS) : dayMinutes(engine);
+  return worldMemo(engine.docData, [DAY_MEMO], () => dayMinutes(engine));
 }
 const DAY_MEMO = 'rules/time_env/calendar.mjs#minutesPerDay';
-const DAY_INPUTS = Object.freeze([Object.freeze(['unitsDoc'])]);
 
 /** minutesPerDay 的取值（不缓存）。 @param {CalendarEngine} engine @returns {number} */
 function dayMinutes(engine) {

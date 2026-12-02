@@ -6,7 +6,8 @@
 // 液体对应的资源：资源词表条目里 resourceField 字段（rules.economyLedger.stockOpening）等于该行 liquid 的那一条，恰一条；没有或多于一条即报错（不拿默认顶）。
 // 余额随存档的 accounts 复演，不另存水量；任一行失败，整笔开局事务回滚。不认任何地点 id、液体名或水体类。
 import { KernelError } from '../../kernel/errors.mjs';
-import { dim, dimOrNull } from '../../kernel/dimensions.mjs';
+import { dim, dimInputsOf, dimOrNull } from '../../kernel/dimensions.mjs';
+import { stateMemo, WHOLE_STATE } from '../../kernel/memo.mjs';
 import { fixedUnits, fixedScale, fixedToNumber } from '../../kernel/det-math.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
 import { ruleValue, ruleRow, unitSi } from '../load/registry.mjs';
@@ -197,6 +198,12 @@ const pieceOf = (engine, pairs, p) => stockTakePiece(engine, String(Object(pairs
  * @returns {bigint}
  */
 function roomFor(engine, state, holder, product, matter) {
+  return stateMemo(state, engine, [ROOM_MEMO, holder, product, matter.needsHolds, matter.needsSealed], () => computeRoom(engine, state, holder, product, matter), WHOLE_STATE);
+}
+const ROOM_MEMO = 'rules/place/resource-field.mjs#roomFor';
+
+/** roomFor 的取值（不缓存；估算、计划、校验在状态没变时共用）。 @param {StockEngine} engine @param {object} state @param {string} holder @param {string} product @param {{needsHolds: boolean, needsSealed: boolean}} matter @returns {bigint} */
+function computeRoom(engine, state, holder, product, matter) {
   const piece = pieceOf(engine, takePairs(engine), product);
   return loadedSpace(engine, state, holder, matter).reduce((sum, s) => sum + minB(floorDivR(s.vol, piece.volumeSi), floorDivR(s.mass, piece.massSi)), 0n);
 }
@@ -311,8 +318,17 @@ function planTake(engine, state, effect) {
  * @returns {ReadonlyArray<Readonly<{stock: string, product: string, matter: {needsHolds: boolean, needsSealed: boolean}}>>}
  */
 export function drawnAt(engine, state, place) {
-  const unit = dimOrNull(engine, state, engine.bake.placeTree.kind, place, ACCESS_STOCK)?.value;
-  if (typeof unit !== 'string') return [];
+  return stateMemo(state, engine, [DRAWN_MEMO], (also) => {
+    const unit = dimOrNull(engine, state, engine.bake.placeTree.kind, place, ACCESS_STOCK)?.value;
+    if (typeof unit !== 'string') return Object.freeze([]);
+    dimInputsOf(Object(engine), unit).forEach((path) => also(path));
+    return Object.freeze(listDrawn(engine, state, unit));
+  }, dimInputsOf(Object(engine), place));
+}
+const DRAWN_MEMO = 'rules/place/resource-field.mjs#drawnAt';
+
+/** 一个存量单元取得出什么（不缓存；drawnAt 按地点与存量单元的记录缓存）。 @param {StockEngine} engine @param {object} state @param {string} unit @returns {Array<ReturnType<typeof drawnAt>[number]>} */
+function listDrawn(engine, state, unit) {
   return takeableMaterials(engine).flatMap((stock) => {
     const kind = stockKindOf(engine, state, unit, stock);
     const pair = takePairOfMaterial(engine, stock);
@@ -323,19 +339,26 @@ export function drawnAt(engine, state, place) {
 }
 
 /**
- * 这批货里的一件空容器能装几件取用产物（与 loadedSpace 同一组条件与容积、承重算法）；不是容器、盛不住为 0。只读。
- * @param {StockEngine} engine @param {object} state @param {string} account @param {ReturnType<typeof drawnAt>[number]} d @returns {number}
+ * 这批货里的一件容器是哪个实体（实例批次是实例本身，散货是物品行）；不是容器为 null。只读。
+ * @param {StockEngine} engine @param {object} state @param {string} account @returns {{id: string, kind: string} | null}
  */
-export function vesselHolds(engine, state, account, d) {
+export function vesselOf(engine, state, account) {
   const { resource, key } = parseAccount(engine, account);
   const o = outfitRule(engine);
   const item = vocabEntry(engine, FAM.resource, resource)[String(o.resourceItemField)];
-  if (typeof item !== 'string') return 0;
+  if (typeof item !== 'string') return null;
   const classes = dimOrNull(engine, state, kindOfEntity(engine, state, item), item, CLASSES)?.value;
-  if (!Array.isArray(classes) || !classes.includes(o.containerClass)) return 0;
+  if (!Array.isArray(classes) || !classes.includes(o.containerClass)) return null;
   const prefix = String(Object(ruleValue(engine.docData, LEDGER, ACCOUNT))[INSTANCE_LOT]);
   const id = key.startsWith(prefix) ? key.slice(prefix.length) : item;
-  const kind = kindOfEntity(engine, state, id);
+  return { id, kind: kindOfEntity(engine, state, id) };
+}
+
+/**
+ * 一件空容器（vesselOf 给的）能装几件取用产物（与 loadedSpace 同一组条件与容积、承重算法）；盛不住为 0。只读。
+ * @param {StockEngine} engine @param {object} state @param {{id: string, kind: string}} vessel @param {ReturnType<typeof drawnAt>[number]} d @returns {number}
+ */
+export function vesselHolds(engine, state, { id, kind }, d) {
   if (d.matter.needsHolds && dimOrNull(engine, state, kind, id, ITEM.holds)?.value !== true) return 0;
   if (d.matter.needsSealed && dimOrNull(engine, state, kind, id, ITEM.sealed)?.value !== true) return 0;
   const piece = pieceOf(engine, takePairs(engine), d.product);

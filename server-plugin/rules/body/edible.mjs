@@ -8,7 +8,7 @@
 // 换营养读法只改本文件与规则表。
 import { KernelError } from '../../kernel/errors.mjs';
 import { T, GRAMMAR_TOKENS } from '../../kernel/handles.mjs';
-import { dim } from '../../kernel/dimensions.mjs';
+import { dim, dimInputsOf } from '../../kernel/dimensions.mjs';
 import { stateMemo } from '../../kernel/memo.mjs';
 import { evaluateRX, rxChildren } from '../../kernel/rx.mjs';
 import { fixedUnits8, fixedMultiply8, fixedDivide8, fixedToNumber8 } from '../../kernel/det-math.mjs';
@@ -227,9 +227,11 @@ const ITEM_MEMO = Object.freeze({ supply: 'rules/body/edible.mjs#supplyOf', volu
  * @template T
  * @param {IntakeEngine} engine @param {unknown} state @param {string} itemRef @param {ReadonlyArray<unknown>} key @param {readonly string[]} also @param {() => T} build @returns {T}
  */
-function onItem(engine, state, itemRef, key, also, build) {
-  const ids = [itemRef, ...compositionOf(engine, state, itemRef).map(({ mat }) => mat), ...also];
-  return stateMemo(state, engine, key, build, ids.map((id) => [T.state_record.created, id]));
+export function onItem(engine, state, itemRef, key, also, build) {
+  return stateMemo(state, engine, key, (dep) => {
+    for (const id of [...compositionOf(engine, state, itemRef).map(({ mat }) => mat), ...also]) dimInputsOf(Object(engine), id).forEach((path) => dep(path));
+    return build();
+  }, dimInputsOf(Object(engine), itemRef));
 }
 
 /**

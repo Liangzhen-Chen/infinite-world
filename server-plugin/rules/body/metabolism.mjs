@@ -5,6 +5,7 @@
 // 换代谢实现只改本文件。
 import { KernelError } from '../../kernel/errors.mjs';
 import { dim, modified, modifiedWith } from '../../kernel/dimensions.mjs';
+import { stateMemo, WHOLE_STATE } from '../../kernel/memo.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
 import { fixedUnits, fixedMultiply, fixedAdd, fixedToNumber, fixedScale, fixedCurveAt } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
@@ -61,6 +62,12 @@ export function metabolismOf(engine, state, subjectId) {
  * @param {BodyEngine} engine @param {unknown} state @param {string} subjectId
  */
 export function ratesOf(engine, state, subjectId) {
+  return stateMemo(state, engine, [RATES_MEMO, subjectId], () => computeRates(engine, state, subjectId), WHOLE_STATE);
+}
+const RATES_MEMO = 'rules/body/metabolism.mjs#ratesOf';
+
+/** ratesOf 的取值（不缓存）。修正来源读什么由它自己定，所以缓存只在整份状态没变时用。 @param {BodyEngine} engine @param {unknown} state @param {string} subjectId */
+function computeRates(engine, state, subjectId) {
   const body = bodyOf(engine, state, subjectId);
   /** @type {ReturnType<typeof relativeAgesFrom> | undefined} */
   let ages;
@@ -68,23 +75,43 @@ export function ratesOf(engine, state, subjectId) {
   const mass = individualMassKg(engine, state, body, subjectId, () => agesOf().relMaturity);
   if (!mass.known) return Object.freeze({ food: UNKNOWN, water: UNKNOWN, sleep: UNKNOWN, fatKg: UNKNOWN, massKg: UNKNOWN });
   const { kind, speciesId } = body;
-  const mult = fx(dim(engine, state, SPECIES_KIND, speciesId, SPECIES_DIM.metabolismMult).value);
+  const inputs = {
+    mass: mass.value, mult: dim(engine, state, SPECIES_KIND, speciesId, SPECIES_DIM.metabolismMult).value,
+    sleepHours: dim(engine, state, SPECIES_KIND, speciesId, SPECIES_DIM.sleepHoursPerDay).value,
+  };
   const stage = stageRowFrom(engine, subjectId, agesOf());
+  const base = baseRates(engine, inputs, stage);
+  const rate = (/** @type {string} */ key, /** @type {number} */ v) => modifiedWith(engine, state, kind, subjectId, key, v, []);
+  return Object.freeze({
+    food: rate(RATE_DIMS.food, base.food),
+    water: rate(RATE_DIMS.water, base.water),
+    sleep: rate(RATE_DIMS.sleep, base.sleep),
+    fatKg: fatKgFrom(engine, state, body, subjectId, mass),
+    massKg: mass,
+  });
+}
+
+/**
+ * 三率未经修正的值（T-1、T-3、T-6）：只取决于体重、物种的两个量、阶段行的两个因子，按这五个数记在装配期编好的曲线上；成年人体重不变，每次都是同样的数。
+ * @param {BodyEngine} engine @param {{mass: unknown, mult: unknown, sleepHours: unknown}} inputs @param {Readonly<Record<string, unknown>>} stage @returns {Readonly<{food: number, water: number, sleep: number}>}
+ */
+function baseRates(engine, inputs, stage) {
   const curves = metabolismCurvesOf(engine);
-  const m = fx(mass.value);
+  return stateMemo(curves, undefined, [inputs.mass, inputs.mult, inputs.sleepHours, stage[LIFE.foodFactor], stage[LIFE.sleepFactor]], () => computeBase(curves, inputs, stage), BASE_INPUTS);
+}
+// 曲线装配后冻结、不经内核写，依赖键的代号恒定。
+const BASE_INPUTS = Object.freeze([Object.freeze(['curves'])]);
+
+/** baseRates 的取值（不缓存）。 @param {ReturnType<typeof metabolismCurvesOf>} curves @param {Parameters<typeof baseRates>[1]} inputs @param {Readonly<Record<string, unknown>>} stage */
+function computeBase(curves, inputs, stage) {
+  const mult = fx(inputs.mult);
+  const m = fx(inputs.mass);
   // T-6：代谢为零的物种三率恒 0（对率为 0 的主体需要容器不累积，卷二十一 R21-4.1）。
   const active = mult > fixedUnits(0) ? fixedScale() : fixedUnits(0);
   const food = fixedMultiply(fixedMultiply(fixedCurveAt(curves.energy, m), mult), fx(stage[LIFE.foodFactor]));
   const water = fixedMultiply(fixedCurveAt(curves.water, m), mult);
-  const sleep = fixedMultiply(fixedMultiply(fx(dim(engine, state, SPECIES_KIND, speciesId, SPECIES_DIM.sleepHoursPerDay).value), fx(stage[LIFE.sleepFactor])), active);
-  const rate = (/** @type {string} */ key, /** @type {bigint} */ v) => modifiedWith(engine, state, kind, subjectId, key, fixedToNumber(v), []);
-  return Object.freeze({
-    food: rate(RATE_DIMS.food, food),
-    water: rate(RATE_DIMS.water, water),
-    sleep: rate(RATE_DIMS.sleep, sleep),
-    fatKg: fatKgFrom(engine, state, body, subjectId, mass),
-    massKg: mass,
-  });
+  const sleep = fixedMultiply(fixedMultiply(fx(inputs.sleepHours), fx(stage[LIFE.sleepFactor])), active);
+  return Object.freeze({ food: fixedToNumber(food), water: fixedToNumber(water), sleep: fixedToNumber(sleep) });
 }
 
 /**

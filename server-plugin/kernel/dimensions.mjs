@@ -11,7 +11,9 @@ import { stateMemo, inputsFor, inputsOf } from './memo.mjs';
 import { fixedUnits, fixedCurveAt } from './det-math.mjs';
 
 const DIM_MEMO = 'kernel/dimensions.mjs#dim';
-// dim 的依赖节点名前缀（卷二 :502 示例 `dim:<kind>`）；按 kind 取 `dim:<kind>`，由 memo.mjs 解析到下面这条通配声明。
+// 登记表装配后冻结、不经内核写，依赖键的代号恒定。
+const LOADED_INPUTS = Object.freeze([Object.freeze(['tables'])]);
+// dim 的依赖节点名前缀：全部 kind 同用下面这一条通配声明。
 const DIM_NODE = 'dim:';
 /**
  * dim 的依赖声明（卷二 :509–:513；装配层收齐交 memo.mjs#closeInputs）：任一 kind 只依赖 state.created 下的实体记录
@@ -22,6 +24,15 @@ export const DIM_DECL = Object.freeze({
   own: Object.freeze([Object.freeze([T.state_record.created, GRAMMAR_TOKENS.wildcard])]),
   uses: Object.freeze([]),
 });
+
+/**
+ * 读一个实体的任何维度依赖什么（冻结，同样的参数给同一个对象）：只有该实体自己的记录。由 dim 读数推出的缓存，读了哪几个实体就记哪几个的，
+ * 不必依赖整个 created（那样任何人走一步都会让它作废）。
+ * @param {Record<string, unknown>} engine @param {string} id @returns {ReadonlyArray<ReadonlyArray<string>>}
+ */
+export function dimInputsOf(engine, id) {
+  return inputsFor(inputsOf(engine, DIM_DECL.node), id);
+}
 
 /** @param {{registry: {tables: Map<string, Record<string, any>>}}} engine @param {string} kind @returns {Record<string, any>} */
 function tableDoc(engine, kind) {
@@ -88,13 +99,17 @@ export function dim(engine, state, kind, id, dimension) {
  * @returns {ReturnType<typeof dim> | null}
  */
 export function dimOrNull(engine, state, kind, id, dimension) {
-  const key = [DIM_MEMO, kind, id, dimension];
-  // 声明的通配段换成被读的实体 id：dim 只读 state.created[id]（偏离行、template；classesFrom 的目标行与实体行、类别行都是加载期数据），不读别的运行期实体。
-  const inputs = inputsFor(inputsOf(engine, `${DIM_NODE}${kind}`), id);
-  return stateMemo(state, engine, key, () => {
+  const build = () => {
     const got = findBase(engine, state, kind, id, dimension);
     return got === null ? null : Object.freeze({ known: true, applicable: true, value: got.value, source: got.source, current: true });
-  }, inputs);
+  };
+  // 这个实体在 state 里没有记录时，读到的全是加载期数据（实体行、类别行、表默认值），按装配期冻结的登记表记，不随 state 变；一有记录就改按 state 记。
+  const created = state !== null && typeof state === 'object' ? state.created : undefined;
+  const registry = engine && engine.registry;
+  if (created !== null && typeof created === 'object' && !Object.hasOwn(created, id) && Object.isFrozen(registry)) return stateMemo(registry, undefined, [DIM_MEMO, kind, id, dimension], build, LOADED_INPUTS);
+  // 实体 id 已在依赖里（dimInputsOf），同一格只属于这个实体，键里不必再写一遍。
+  // 声明的通配段换成被读的实体 id：dim 只读 state.created[id]（偏离行、template；classesFrom 的目标行与实体行、类别行都是加载期数据），不读别的运行期实体。
+  return stateMemo(state, engine, [DIM_MEMO, kind, dimension], build, dimInputsOf(engine, id));
 }
 
 /**
@@ -123,13 +138,14 @@ export function modifiedWith(engine, state, kind, id, dimension, base, terms, fa
   if (!Array.isArray(terms) || !terms.every((t) => typeof t === 'number') || (terms.length > 0 && typeof base !== 'number')) {
     throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'modifiedWith: terms must be numbers added to a numeric base');
   }
-  let value = terms.reduce((acc, t) => acc + t, base);
+  let value = base;
+  for (const t of terms) value += t;
   const ctx = Object.freeze({ engine, state, kind, id, dimension });
   for (const source of sources) {
     if (typeof source !== 'function') throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'engine.modifierSources entries must be functions');
     value = source(value, ctx);
   }
-  return Object.freeze({ known: true, applicable: true, ...(fact && fact.source !== undefined ? { source: fact.source } : {}), current: true, value, base });
+  return Object.freeze(fact && fact.source !== undefined ? { known: true, applicable: true, source: fact.source, current: true, value, base } : { known: true, applicable: true, current: true, value, base });
 }
 
 // 码点序比较（契约 ctr_map_nonnull_view：按键码点序）；逐码点比，不按 UTF-16 码元。

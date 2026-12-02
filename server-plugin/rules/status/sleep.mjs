@@ -16,11 +16,10 @@ import { stageMarks8 } from './urge.mjs';
 /** @typedef {import('./urge.mjs').UrgeEngine} SleepEngine */
 
 /**
- * 现在睡下要睡几分钟（见文件头）；没有能靠睡眠减轻的亏空即 null。只读。
- * @param {SleepEngine} engine @param {object} state @param {string} id @returns {number | null}
+ * 现在睡下要睡几分钟（见文件头）；没有能靠睡眠减轻的亏空即 null。只读。courses 是本人此刻的 needCourses，调用方已经算过的可以交进来。
+ * @param {SleepEngine} engine @param {object} state @param {string} id @param {ReturnType<typeof needCourses>} [courses] @returns {number | null}
  */
-export function sleepMinutes(engine, state, id) {
-  const courses = needCourses(engine, state, id, clockMinute(engine, state));
+export function sleepMinutes(engine, state, id, courses = needCourses(engine, state, id, clockMinute(engine, state))) {
   const rest = courses.filter((c) => c.asleep < 0n && c.s > 0n).map((c) => Number(minutesToReach(engine, c.s, 0n, c.asleep)));
   if (rest.length === 0) return null;
   const alarms = courses.filter((c) => c.asleep > 0n).flatMap((c) => {

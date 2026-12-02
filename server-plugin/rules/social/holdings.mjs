@@ -1,13 +1,13 @@
 // 持有写者（卷十八 §4.1 持有种类表与两条转移协议、R18-1.1–1.5、1.10、1.11；卷二 :550 写者、:721 holdings.*.*；S2-H 草案 §3）。
 // 边存 holdings.<持有者>（struct:holderHoldings：边 id → struct:holding），边 id = rules.social.edgePrefix + holdingCounters.edgeNext；
-// 按标的、按种类、按边 id 的反查是 stateMemo 派生索引（不进 saveDigest，随 holdings 写入失效、可从空重建）；本文件写边时就地增删受影响条目并续存（FIX-0C），别处写 holdings 或撤回即整表重建。状态只经 readPath / writePath / matchPaths 加 P 句柄读写。
+// 按标的、按种类、按边 id 的反查是 stateIndex 派生索引（不进 saveDigest，可从空重建）：写过或撤回过哪个持有者，下次取用时就按状态只改他那几条。状态只经 readPath / writePath / matchPaths 加 P 句柄读写。
 // 一切按种类行字段与 rules.social 数据判：不认任何种类、物品或组件类代号；处置按行上「协议甲」三格的取值查表分派（BY_DISPOSITION）。
 // 本卡未建的能力（同意、关系、存续条件、准入、候补顺序等）走未建数据门 E-ACT-WRITER-NOT-READY，写明等哪张卡。换持有实现只改 rules/social/*。
 import { KernelError } from '../../kernel/errors.mjs';
 import { GRAMMAR_TOKENS } from '../../kernel/handles.mjs';
 import { readPath, writePath, matchPaths, kindOfEntity } from '../../kernel/storage.mjs';
 import { txEmit } from '../../kernel/transaction.mjs';
-import { stateMemo } from '../../kernel/memo.mjs';
+import { stateIndex } from '../../kernel/memo.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { clone } from '../../kernel/bytes.mjs';
 import { dim } from '../../kernel/dimensions.mjs';
@@ -94,12 +94,7 @@ export function kindRow(engine, kind) {
   return Object(entries[kind]);
 }
 
-/** 顶层键 holdings 的名字（取自路径句柄，不写字面）。 @param {SocialEngine} engine @returns {string} */
-const topKey = (engine) => engine.P.holdings(GRAMMAR_TOKENS.wildcard).segs[0];
-
-// 索引的缓存键与依赖（edgeIndex 与 patchIndex 共用）。
-const INDEX_KEY = Object.freeze(['rules/social/holdings.mjs#edgeIndex']);
-const indexInputs = (/** @type {SocialEngine} */ engine) => [[topKey(engine)]];
+const EDGE_INDEX = 'rules/social/holdings.mjs#edgeIndex';
 
 /** 存档里的一条边值 → 冻结的 Edge（索引构建与增量续存共用）。 @param {string} id @param {unknown} raw @returns {Edge} */
 function edgeFrom(id, raw) {
@@ -108,7 +103,7 @@ function edgeFrom(id, raw) {
 }
 
 /**
- * 派生索引（stateMemo，依赖顶层键 holdings）：边 id → 边、标的 → 边、种类 → 边、持有者 → 边，各表内按边 id 排序；外壳冻结，表只由本文件 patchIndex 改（读者经 pick、get 拿副本或冻结边）。
+ * 派生索引（stateIndex，顶层键 holdings）：边 id → 边、标的 → 边、种类 → 边、持有者 → 边，各表内按边 id 排序；外壳冻结，表只由本文件 reindexHolder 改（读者经 pick、get 拿副本或冻结边）。
  * 声明表没登记 holdings（engine.P 无该成员）即无边可写，返回空索引。
  * @param {SocialEngine} engine @param {SocialState} state
  * @returns {Readonly<{byId: Map<string, Edge>, byHolder: Map<string, Edge[]>, bySubject: Map<string, Edge[]>, byKind: Map<string, Edge[]>}>}
@@ -140,30 +135,36 @@ function edgeIndex(engine, state) {
     return Object.freeze({ byId, byHolder, bySubject, byKind });
   };
   if (!Object.hasOwn(engine.P, 'holdings')) return build();
-  return stateMemo(state, engine, INDEX_KEY, build, indexInputs(engine));
+  return stateIndex(state, EDGE_INDEX, engine.P.holdings(GRAMMAR_TOKENS.wildcard).segs[0], build, (idx, holder) => reindexHolder(engine, state, idx, holder));
 }
 
-/** 有序表（按边 id）里插入或删去一条边：二分定位，不重排。 @param {Map<string, Edge[]>} m @param {string} k @param {Edge} e @param {boolean} add */
+/** 有序表（按边 id）里插入或删去一条边：二分定位，不重排。删只删这一条：撤回过的边 id 会再发给别人，同号的另一条不动。 @param {Map<string, Edge[]>} m @param {string} k @param {Edge} e @param {boolean} add */
 function patchList(m, k, e, add) {
   const l = m.get(k) || [];
   let lo = 0; let hi = l.length;
   while (lo < hi) { const mid = (lo + hi) >> 1; if (cmp(l[mid].id, e.id) < 0) lo = mid + 1; else hi = mid; }
   if (add) l.splice(lo, 0, e);
-  else if (lo < l.length && l[lo].id === e.id) l.splice(lo, 1);
+  else {
+    while (lo < l.length && l[lo].id === e.id && l[lo] !== e) lo += 1;
+    if (l[lo] === e) l.splice(lo, 1);
+  }
   if (l.length === 0) m.delete(k); else m.set(k, l);
 }
 
 /**
- * 写边之后续存索引（FIX-0C：写边只改受影响条目，不整表重建）。idx 须是写前取得的现行索引；写入 holdings 已使缓存格失效，这里把改好的索引按新代号存回。
- * 索引仍是派生层：别处写 holdings 或事务撤回即失效，下次读整表重建，结果与增量逐条相同（边 id 序）。
- * @param {SocialEngine} engine @param {SocialState} state @param {ReturnType<typeof edgeIndex>} idx @param {Edge} e @param {boolean} add
+ * 把一个持有者的边按状态此刻的内容重排进索引，别人的条目不动；结果与整表重建逐条相同（边 id 序）。
+ * @param {SocialEngine} engine @param {SocialState} state @param {ReturnType<typeof edgeIndex>} idx @param {string} holder
  */
-function patchIndex(engine, state, idx, e, add) {
-  if (add) idx.byId.set(e.id, e); else idx.byId.delete(e.id);
-  patchList(idx.byHolder, e.holder, e, add);
-  patchList(idx.bySubject, e.subject, e, add);
-  patchList(idx.byKind, e.kind, e, add);
-  stateMemo(state, engine, INDEX_KEY, () => idx, indexInputs(engine));
+function reindexHolder(engine, state, idx, holder) {
+  const put = (/** @type {Edge} */ e, /** @type {boolean} */ add) => {
+    if (add) idx.byId.set(e.id, e); else if (idx.byId.get(e.id) === e) idx.byId.delete(e.id);
+    patchList(idx.byHolder, e.holder, e, add);
+    patchList(idx.bySubject, e.subject, e, add);
+    patchList(idx.byKind, e.kind, e, add);
+  };
+  for (const e of [...(idx.byHolder.get(holder) || [])]) put(e, false);
+  const book = Object(readPath(state, engine.P.holdings(holder)));
+  for (const id of Object.keys(book).sort(cmp)) put(edgeFrom(id, book[id]), true);
 }
 
 const pick = (/** @type {readonly Edge[] | undefined} */ l, /** @type {string | undefined} */ kind) => Object.freeze((l || []).filter((e) => kind === undefined || e.kind === kind));
@@ -274,11 +275,8 @@ function writeEdge(engine, state, e, tx) {
   const id = `${String(rule(engine, RULE.edgePrefix))}${n}`;
   const book = readPath(state, P.holdings(e.holder));
   const value = { kind: e.kind, holder: e.holder, subject: e.subject, terms: e.terms, grantedBy: null };
-  const idx = edgeIndex(engine, state);
   writePath(state, P.holdings(e.holder), { ...(isObj(book) ? clone(book) : {}), [id]: value }, tx);
-  const edge = edgeFrom(id, value);
-  patchIndex(engine, state, idx, edge, true);
-  return edge;
+  return edgeFrom(id, value);
 }
 
 /** 从持有者名下删去一条边（不发事件）。 @param {SocialEngine} engine @param {SocialState} state @param {Edge} edge @param {unknown} tx */
@@ -286,9 +284,7 @@ function dropEdge(engine, state, edge, tx) {
   const { P } = engine;
   const book = clone(Object(readPath(state, P.holdings(edge.holder))));
   delete book[edge.id];
-  const idx = edgeIndex(engine, state);
   writePath(state, P.holdings(edge.holder), book, tx);
-  patchIndex(engine, state, idx, edge, false);
 }
 
 /**

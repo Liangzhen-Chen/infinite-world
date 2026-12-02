@@ -9,10 +9,10 @@
 // 记得什么（minds.<本人>.known）：地点 → 需要 → {item 那里有什么, won 成, lost 没成, stuck 扑空时的轻重（没有扑空过就没有）}。开局只记得自己的住处（那里放着什么能补哪些需要）和本聚落的取用点；去过之后按结果改。
 //   成的可能 = (成 + 1) ÷ (成 + 没成 + 2)（拉普拉斯法则：没试过是一半）。远处有没有、枯没枯，不读世界真值，到了才知道。
 // 只有开局安置的居民有这份记录；玩家的化身由玩家拿主意，没有记录，不按“是不是玩家”分支。代码不认任何动作、物品、地点、需要或材料代号。
-import { kindOfEntity, matchPaths, readPath, writePath, deleteMatch } from '../../kernel/storage.mjs';
-import { GRAMMAR_TOKENS } from '../../kernel/handles.mjs';
-import { stateMemo } from '../../kernel/memo.mjs';
+import { canonical, kindOfEntity, readPath, writePath, deleteMatch } from '../../kernel/storage.mjs';
+import { dueBy, firstDue } from '../../kernel/scheduler.mjs';
 import { runTransaction, startActivity } from '../../kernel/transaction.mjs';
+import { clone } from '../../kernel/bytes.mjs';
 import { KernelError } from '../../kernel/errors.mjs';
 import { dim } from '../../kernel/dimensions.mjs';
 import { fixedDivide8, fixedMultiply8, fixedUnits8 } from '../../kernel/det-math.mjs';
@@ -23,7 +23,7 @@ import { accountsOf, isSpendable, lotSpot, parseAccount, physicalItemOf, vocabEn
 import { governorOf } from '../polity/govern.mjs';
 import { placeChainOf, placeOf } from '../place/zone.mjs';
 import { withinReach } from '../place/reach.mjs';
-import { drawHere, drawnAt, drawnRoom, sourceHere, vesselHolds } from '../place/resource-field.mjs';
+import { drawHere, drawnAt, drawnRoom, sourceHere, vesselHolds, vesselOf } from '../place/resource-field.mjs';
 import { holdingsOf } from '../social/holdings.mjs';
 import { minutesToReach, needCourses } from '../status/need.mjs';
 import { ingestFor, ingestStockFor, mealAhead, pieceRelief } from '../status/ingest.mjs';
@@ -121,39 +121,43 @@ const worthTrying = (seen, weight) => seen.stuck === undefined || weight > seen.
 
 /**
  * 记得的地方里去哪儿能补这条需要，按整套算：走路、到了吃喝（身体此刻收得了的几件），那里是取用点的另加装满 carry 件随身带走。
- * 扑空过、身体又没更重的不去；这会儿一件也收不了的也不去（去了也只能干等）。extra 是去之前要先做的那一步（拿容器）的分钟。
- * @param {MindEngine} engine @param {object} state @param {string} id @param {Known} known @param {Course} c @param {number} weight @param {number} extra
- * @param {(d: ReturnType<typeof drawnAt>[number]) => number} carry @returns {Option[]}
+ * 扑空过、身体又没更重的不去；这会儿一件也收不了的也不去（去了也只能干等）。
+ * 返回的函数按 carry 与 extra（去之前要先做的那一步，如拿容器的分钟）给出各处的整套：走路与吃喝的估算与带不带容器无关，各种带法共用一份。
+ * @param {MindEngine} engine @param {object} state @param {string} id @param {Known} known @param {Course} c @param {number} weight
+ * @returns {(extra: number, carry: (d: ReturnType<typeof drawnAt>[number]) => number) => Option[]}
  */
-function goThere(engine, state, id, known, c, weight, extra, carry) {
-  return Object.keys(known).sort().flatMap((place) => {
+function goThere(engine, state, id, known, c, weight) {
+  const trips = Object.keys(known).sort().flatMap((place) => {
     const seen = known[place][c.row.id];
     if (seen === undefined || !worthTrying(seen, weight)) return [];
     const meal = mealAhead(engine, state, id, seen.item, c);
     const walk = meal === null ? null : possible(() => walkMinutes(engine, state, id, place));
     if (meal === null || walk === null) return [];
-    const spare = Math.max(0, ...drawnAt(engine, state, place).filter((d) => physicalItemOf(engine, d.product) === seen.item).map(carry));
+    return [{ place, seen, meal, walk, draws: drawnAt(engine, state, place).filter((d) => physicalItemOf(engine, d.product) === seen.item) }];
+  });
+  return (extra, carry) => trips.map(({ place, seen, meal, walk, draws }) => {
+    const spare = Math.max(0, ...draws.map(carry));
     /** @type {[number, number]} 成的可能（拉普拉斯法则） */
     const odds = [seen.won + 1, seen.won + seen.lost + 2];
-    return [{
+    return {
       effects: [{ op: 'walk', actor: id, place }], minutes: extra + walk + meal.minutes + (spare > 0 ? 1 : 0),
       relief: meal.relief + pieceRelief(engine, state, id, seen.item, c) * BigInt(spare), odds, goal: { place, need: c.row.id },
-    }];
+    };
   });
 }
 
 /**
- * 为一条感觉到的需要，此刻能走的第一步（见文件头倒推次序）。
- * @param {MindEngine} engine @param {object} state @param {string} id @param {Known} known @param {Course} c @param {string[]} hand @param {readonly string[]} chain @param {number} weight @returns {Option[]}
+ * 为一条感觉到的需要，此刻能走的第一步（见文件头倒推次序）。courses 是本人此刻全部需要的去向。
+ * @param {MindEngine} engine @param {object} state @param {string} id @param {Known} known @param {ReadonlyArray<Course>} courses @param {Course} c @param {string[]} hand @param {readonly string[]} chain @param {number} weight @returns {Option[]}
  */
-function stepsFor(engine, state, id, known, c, hand, chain, weight) {
+function stepsFor(engine, state, id, known, courses, c, hand, chain, weight) {
   /** @type {Option[]} */
   const direct = hand.flatMap((account) => {
     const plan = ingestFor(engine, state, id, account, c);
     return plan === null ? [] : [{ effects: [plan.effect], minutes: plan.minutes, relief: plan.relief, odds: SURE, goal: null }];
   });
   if (c.asleep < 0n) {
-    const minutes = possible(() => sleepMinutes(engine, state, id));
+    const minutes = possible(() => sleepMinutes(engine, state, id, courses));
     if (minutes !== null) direct.push({ effects: [{ op: 'sleep', actor: id }], minutes, relief: c.s, odds: SURE, goal: null });
   }
   for (const place of chain) {
@@ -166,13 +170,19 @@ function stepsFor(engine, state, id, known, c, hand, chain, weight) {
     }
   }
   if (direct.length > 0) return direct;
-  const go = goThere(engine, state, id, known, c, weight, 0, (d) => drawnRoom(engine, state, id, d));
+  const trips = goThere(engine, state, id, known, c, weight);
+  const go = trips(0, (d) => drawnRoom(engine, state, id, d));
+  if (go.length === 0) return [];
   // 先拿一件自家放着的空容器再去：同一套算法，多一步的分钟，多装一件容器的量；拿了之后去哪儿到时再定。
   const { minutes } = Object(ruleValue(engine.docData, 'social', 'stow'));
-  const withVessel = hand.filter((account) => lotSpot(engine, state, account) !== null).flatMap((account) => goThere(engine, state, id, known, c, weight, Number(minutes), (d) => {
-    const holds = vesselHolds(engine, state, account, d);
-    return holds === 0 ? 0 : holds + drawnRoom(engine, state, id, d);
-  }).map((o) => ({ ...o, effects: [{ op: 'stow', actor: id, account, qty: 1, direction: pickDirection(engine) }, { op: 'time', minutes: Number(minutes) }], goal: null })));
+  const withVessel = hand.filter((account) => lotSpot(engine, state, account) !== null).flatMap((account) => {
+    const vessel = vesselOf(engine, state, account);
+    if (vessel === null) return [];
+    return trips(Number(minutes), (d) => {
+      const holds = vesselHolds(engine, state, vessel, d);
+      return holds === 0 ? 0 : holds + drawnRoom(engine, state, id, d);
+    }).map((o) => ({ ...o, effects: [{ op: 'stow', actor: id, account, qty: 1, direction: pickDirection(engine) }, { op: 'time', minutes: Number(minutes) }], goal: null }));
+  });
   return [...go, ...withVessel];
 }
 
@@ -198,19 +208,27 @@ export function decide(engine, state, id, at) {
   if (terminated(engine, state, id).ok || readPath(state, P.activities_due(id)) !== undefined) return [];
   const courses = needCourses(engine, state, id, at);
   /** @type {Known} */
-  const known = structuredClone(readPath(state, P.minds_known(id)) ?? {});
+  const stored = readPath(state, P.minds_known(id)) ?? {};
+  let known = stored;
+  // 要改哪条记忆：头一次改才整份复制，没改过就还是存着的那份，也不重写。
+  const revise = (/** @type {string} */ place, /** @type {string} */ need) => {
+    if (known === stored) known = clone(stored);
+    return known[place][need];
+  };
   const goal = readPath(state, P.minds_goal(id));
   const pos = dim(engine, state, kindOfEntity(engine, state, id), id, 'pos').value;
   const chain = placeChainOf(engine, state, pos);
   const hand = atHand(engine, state, id);
   const felt = courses.filter((c) => c.s > 0n && c.s >= (perceivedAt8(engine, state, id, c.row) ?? 0n));
   // 缓过来的需要：忘掉那次扑空，下次可以再去。
-  for (const needs of Object.values(known)) for (const [need, seen] of Object.entries(needs)) if (!felt.some((c) => c.row.id === need)) delete seen.stuck;
+  for (const [place, needs] of Object.entries(stored)) for (const [need, seen] of Object.entries(needs)) {
+    if (seen.stuck !== undefined && !felt.some((c) => c.row.id === need)) delete revise(place, need).stuck;
+  }
   // 为某条需要来到某地：那里有能补它的东西算成（这会儿吃不吃得下另说），没有算扑空。走开了（没到）不算。先记下再排选项，免得刚扑空又去。
   const here = goal !== undefined && placeOf(engine, state, id) === goal.place;
   const sought = here ? felt.find((c) => c.row.id === goal.need) : undefined;
   if (sought !== undefined) {
-    const seen = known[goal.place][goal.need];
+    const seen = revise(goal.place, goal.need);
     if (!anyHere(engine, state, id, goal.need, hand, chain)) {
       seen.lost += 1;
       seen.stuck = gravity(engine, state, courses, sought);
@@ -221,7 +239,7 @@ export function decide(engine, state, id, at) {
   }
   const ranked = felt.flatMap((c) => {
     const left = minutesLeft(engine, state, courses, c);
-    return stepsFor(engine, state, id, known, c, hand, chain, gravity(engine, state, courses, c)).map((o) => ({ need: c.row.id, o, left }));
+    return stepsFor(engine, state, id, known, courses, c, hand, chain, gravity(engine, state, courses, c)).map((o) => ({ need: c.row.id, o, left }));
   });
   ranked.sort((a, b) => better(a, b));
   for (const { o } of ranked) {
@@ -269,24 +287,35 @@ function usableAt(engine, state, id, at, c, items) {
   });
 }
 
-/** 写本人的记录；空的项删去。 @param {MindEngine} engine @param {object} state @param {string} id @param {{known: Known, goal: Option['goal'], wake: number | null}} m */
+/** 写本人的记录：只写变了的项，空的项删去；都没变就不开事务。 @param {MindEngine} engine @param {object} state @param {string} id @param {{known: Known, goal: Option['goal'], wake: number | null}} m */
 function remember(engine, state, id, m) {
+  if (changesOf(engine, state, id, m).length === 0) return;
   const r = runTransaction(engine, state, (tx) => {
     if (!terminated(engine, state, id).ok) writeMind(engine, state, id, m, tx);
   });
   if (!r.ok) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `mind of ${id} cannot be written: ${String(r.code)}`);
 }
 
-/** @param {MindEngine} engine @param {object} state @param {string} id @param {{known: Known, goal: Option['goal'], wake: number | null}} m @param {unknown} tx */
-function writeMind(engine, state, id, { known, goal, wake }, tx) {
+/**
+ * 本人的记录里和存着的不一样的项（value 为 null 即该删去）。
+ * @param {MindEngine} engine @param {object} state @param {string} id @param {{known: Known, goal: Option['goal'], wake: number | null}} m
+ * @returns {Array<{path: import('../../kernel/types.d.ts').StatePath<string>, value: unknown}>}
+ */
+function changesOf(engine, state, id, { known, goal, wake }) {
   const { P } = engine;
-  const put = (/** @type {import('../../kernel/types.d.ts').StatePath<string>} */ path, /** @type {unknown} */ v) => {
-    if (v === null) deleteMatch(engine, state, path.pattern, path.segs, tx);
-    else writePath(state, path, v, tx);
-  };
-  put(P.minds_known(id), known);
-  put(P.minds_goal(id), goal);
-  put(P.minds_wake(id), wake);
+  return [{ path: P.minds_known(id), value: known }, { path: P.minds_goal(id), value: goal }, { path: P.minds_wake(id), value: wake }].filter(({ path, value }) => {
+    const had = readPath(state, path);
+    if (value === null || had === undefined) return had !== undefined || value !== null;
+    return had !== value && canonical(had) !== canonical(value);
+  });
+}
+
+/** @param {MindEngine} engine @param {object} state @param {string} id @param {{known: Known, goal: Option['goal'], wake: number | null}} m @param {unknown} tx */
+function writeMind(engine, state, id, m, tx) {
+  for (const { path, value } of changesOf(engine, state, id, m)) {
+    if (value === null) deleteMatch(engine, state, path.pattern, path.segs, tx);
+    else writePath(state, path, value, tx);
+  }
 }
 
 /**
@@ -317,16 +346,9 @@ export function openMinds(engine, state, residents, at, tx) {
   }
 }
 
-/** 各人的决策时刻，升序。由状态推出，可随时重建。 @param {MindEngine} engine @param {object} state @returns {ReadonlyArray<Readonly<{id: string, wake: number}>>} */
-function wakes(engine, state) {
-  const path = engine.P.minds_wake(GRAMMAR_TOKENS.wildcard);
-  return stateMemo(state, engine, [WAKES_MEMO], () => Object.freeze(matchPaths(engine, state, path.pattern, {}).map(({ keys, value }) => Object.freeze({ id: keys[0], wake: Number(value) })).sort((a, b) => a.wake - b.wake)), [[path.segs[0]]]);
-}
-const WAKES_MEMO = 'rules/act/mind.mjs#wakes';
-
 /** 最近一次决策时刻；没有为 null。 @param {MindEngine} engine @param {object} state @returns {number | null} */
 export function nextDecisionAt(engine, state) {
-  return wakes(engine, state)[0]?.wake ?? null;
+  return firstDue(engine, state, engine.P.minds_wake);
 }
 
 /**
@@ -335,7 +357,7 @@ export function nextDecisionAt(engine, state) {
  */
 export function decidersAt(engine, state, at, ended) {
   const { P } = engine;
-  const up = wakes(engine, state).filter((w) => w.wake <= at).map((w) => w.id);
+  const up = dueBy(engine, state, engine.P.minds_wake, at);
   const busy = up.filter((id) => readPath(state, P.activities_due(id)) !== undefined);
   if (busy.length > 0) {
     const r = runTransaction(engine, state, (tx) => {

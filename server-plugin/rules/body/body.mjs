@@ -6,15 +6,15 @@
 // 部位质量 = 主体 massKg × sizeFraction（B-9）。主体质量按卷四 L-2 派生（individualMassKg，S2-0b）：adultMassKg × lookup(rules.life.growthCurve, relMaturity)，
 // relMaturity = 年龄 ÷ 物种 maturityYears，年龄 = 时钟 − birthMinute，单位换算经公共入口 registry.mjs#unitSi（单位表 si / siFromRule），不写单位代号；物种实体自身没有个体质量，读出未知。组织材料按 B-9 优先级：主体 tissueDelta → 部位 tissueOverride → 物种 tissues。
 // 遍历映射一律经 presentEntries（null 键不进）；不认任何具体物种、身体图、部位、组织或能力代号，也不按 kind 分支（只看表头声明）。
-import { dim, dimOrNull, modified, modifiedWith, presentEntries, lookupCurve, DIM_DECL } from '../../kernel/dimensions.mjs';
-import { stateMemo, inputsOf } from '../../kernel/memo.mjs';
+import { dim, dimInputsOf, dimOrNull, modified, modifiedWith, presentEntries, lookupCurve } from '../../kernel/dimensions.mjs';
+import { stateMemo } from '../../kernel/memo.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
 import { KernelError } from '../../kernel/errors.mjs';
 import { fixedUnits, fixedSub, fixedMultiply, fixedAdd, fixedScale, fixedToNumber, fixedCurveAt } from '../../kernel/det-math.mjs';
 import { SPECIES_KIND, DIM, tableOf, headerOf, planKindOf, structuralBase, fixedZero } from './body-plan.mjs';
 import { UNKNOWN } from './species.mjs';
-import { ruleValue, unitSi } from '../load/registry.mjs';
+import { ruleValue, unitSi, worldMemo } from '../load/registry.mjs';
 
 /** @typedef {import('./body-plan.mjs').BodyEngine} BodyEngine */
 /** @typedef {import('./body-plan.mjs').Part} Part */
@@ -52,13 +52,15 @@ function optional(engine, state, kind, id, dimension) {
  * @param {BodyEngine} engine @param {unknown} state @param {string} subjectId @returns {Body}
  */
 export function bodyOf(engine, state, subjectId) {
-  return stateMemo(state, engine, [MEMO.body, subjectId], () => Object.freeze(buildBody(engine, state, subjectId)), dimInputs(engine));
+  return stateMemo(state, engine, [MEMO.body, subjectId], (also) => {
+    const body = buildBody(engine, state, subjectId);
+    for (const row of [body.speciesId, body.planId]) dimInputsOf(engine, row).forEach((path) => also(path));
+    return Object.freeze(body);
+  }, dimInputsOf(engine, subjectId));
 }
 
-// 派生缓存（ALIVE-1B 提速；stateMemo，不进 state 与 saveDigest，随 created 写入作废、可从空重建）：bodyOf 只由维度读数推出，依赖与 dim 相同；
-// ageRatio 的两个单位比只由表头单位与单位表推出（世界数据加载后深冻结，不随 state 变），挂同一依赖只为满足 stateMemo 的非空依赖，created 一写即重算，过度作废无害。
+// 派生缓存（ALIVE-1B 提速；stateMemo，不进 state 与 saveDigest，可从空重建）：bodyOf 只由本人、物种行、身体图行的维度读数推出，只随这三个实体的记录作废（别人走动不影响）；frameOf 只由身体图行推出。
 const MEMO = Object.freeze({ body: 'rules/body/body.mjs#bodyOf', frame: 'rules/body/body.mjs#frameOf', units: 'rules/body/body.mjs#ageUnits' });
-const dimInputs = (/** @type {BodyEngine} */ engine) => inputsOf(engine, DIM_DECL.node);
 
 /** bodyOf 的取值（不缓存）。 @param {BodyEngine} engine @param {unknown} state @param {string} subjectId @returns {Body} */
 function buildBody(engine, state, subjectId) {
@@ -84,10 +86,10 @@ function buildBody(engine, state, subjectId) {
  * @returns {bigint}
  */
 function ageRatio(engine, state, kind, birth, denKind, denDim, denValue) {
-  const [an, ad, mn, md] = stateMemo(state, engine, [MEMO.units, kind, denKind, denDim], () => Object.freeze([
+  const [an, ad, mn, md] = worldMemo(engine.docData, [MEMO.units, kind, denKind, denDim], () => Object.freeze([
     ...unitSi(engine.docData, headerOf(engine, kind, PERSON_DIM.birthMinute).unit),
     ...unitSi(engine.docData, headerOf(engine, denKind, denDim).unit),
-  ]), dimInputs(engine));
+  ]));
   const one = fixedScale();
   const age = BigInt(clockMinute(engine, state) - birth);
   const den = fixedUnits(Number(denValue));
@@ -165,11 +167,19 @@ export function relativeAgesOf(engine, state, subjectId) {
   return relativeAgesFrom(engine, state, bodyOf(engine, state, subjectId), subjectId);
 }
 
+/** 相对成熟度（relativeAgesFrom 的那一项；只要它时不必连寿命一起算）。 @param {BodyEngine} engine @param {unknown} state @param {Body} body @param {string} subjectId @returns {bigint} */
+export function relMaturityFrom(engine, state, body, subjectId) {
+  return maturityAt(engine, state, body, Number(dim(engine, state, body.kind, subjectId, PERSON_DIM.birthMinute).value));
+}
+
+/** 出生时刻已知时的相对成熟度。 @param {BodyEngine} engine @param {unknown} state @param {Body} body @param {number} birth @returns {bigint} */
+const maturityAt = (engine, state, body, birth) => ageRatio(engine, state, body.kind, birth, SPECIES_KIND, MATURITY_DIM, dim(engine, state, SPECIES_KIND, body.speciesId, MATURITY_DIM).value);
+
 /** 已取得 bodyOf 时的相对年龄（relativeAgesOf 与代谢推算共用，免同一主体重复取身体）。 @param {BodyEngine} engine @param {unknown} state @param {Body} body @param {string} subjectId @returns {{relMaturity: bigint, relAge: bigint}} */
 export function relativeAgesFrom(engine, state, body, subjectId) {
   const birth = Number(dim(engine, state, body.kind, subjectId, PERSON_DIM.birthMinute).value);
   return {
-    relMaturity: ageRatio(engine, state, body.kind, birth, SPECIES_KIND, MATURITY_DIM, dim(engine, state, SPECIES_KIND, body.speciesId, MATURITY_DIM).value),
+    relMaturity: maturityAt(engine, state, body, birth),
     relAge: ageRatio(engine, state, body.kind, birth, body.kind, LIFESPAN_DIM, modified(engine, state, body.kind, subjectId, LIFESPAN_DIM).value),
   };
 }
@@ -245,7 +255,7 @@ function frameOf(engine, state, body) {
       caps.set(key, Object.freeze({ base: fixedToNumber(c.base), terms: Object.freeze(terms), bounds }));
     }
     return Object.freeze({ integrity, eff, caps });
-  }, dimInputs(engine));
+  }, dimInputsOf(engine, body.planId));
 }
 
 /** 一项能力此刻的 Fact：结构基值加 add 项，过登记的修正来源，再按上下界钳。 @param {BodyEngine} engine @param {unknown} state @param {Body} body @param {string} subjectId @param {string} key @param {Readonly<{base: number, terms: readonly number[], bounds: readonly number[]}>} c */

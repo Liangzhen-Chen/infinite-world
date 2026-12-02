@@ -301,7 +301,7 @@ export function writePath(state, path, value, tx) {
     if (s === GRAMMAR_TOKENS.wildcard) throw new KernelError('E-DIM-ID-FORMAT', {}, 'a wildcard is not a writable path segment');
   }
   // 写入值须是存档数据：任何路径、任何嵌套深度都要能规范序列化（canonical：NaN、±Infinity 是 E-DET-NONFINITE；undefined、函数、稀疏数组等是 E-DIM-STRUCT-FIELD），不等存档时才毁档（FIX-0B）。
-  canonical(value);
+  requireData(value);
   rejectTerminated(engine, state, path);
   const def = createdPropsDef(engine, state, segs);
   if (def !== undefined) { checkPropValue(engine, state, def, value, segs); rejectLockedProp(engine, state, path.pattern, segs, def); }
@@ -383,7 +383,7 @@ export function createEntity(state, id, kind, props, tx, template) {
   }
   // props 的每个维度值与 writePath 写 created.<id>.props.<维度> 走同一套：按表头声明逐维度核（checkPropValue），且须能规范序列化。先核后写，坏值不落一笔。
   if (!isPlainObject(props)) throw new KernelError('E-DIM-STRUCT-FIELD', CODE_RE.test(id) ? { entity: id } : {}, `createEntity ${id}: props must be a plain object`);
-  canonical(props);
+  requireData(props);
   for (const dimension of Object.keys(props)) {
     checkPropValue(engine, state, propDefOf(engine, kind, dimension), props[dimension], [T.state_record.created, id, T.state_record.props, dimension], true);
   }
@@ -416,6 +416,24 @@ const isPlainObject = (/** @type {any} */ v) => v !== null && typeof v === 'obje
 function notData(v) {
   const code = typeof v === 'number' ? 'E-DET-NONFINITE' : 'E-DIM-STRUCT-FIELD';
   return new KernelError(code, {}, `canonical: not save data (${v === null ? 'null' : Array.isArray(v) ? 'sparse array' : typeof v})`);
+}
+
+/** 是不是存档数据：与 canonical 收的完全相同，只判不拼文本。 @param {unknown} v @returns {boolean} */
+function isData(v) {
+  if (typeof v === 'number') return Number.isFinite(v);
+  if (v === null || typeof v !== 'object') return v === null || typeof v === 'string' || typeof v === 'boolean';
+  if (Array.isArray(v)) {
+    for (let i = 0; i < v.length; i += 1) if (!Object.hasOwn(v, i) || !isData(v[i])) return false;
+    return true;
+  }
+  if (!isPlainObject(v)) return false;
+  for (const k of Object.keys(v)) if (!isData(Reflect.get(v, k))) return false;
+  return true;
+}
+
+/** 写入前核值须是存档数据；不是的交 canonical 报它的错误码。 @param {unknown} v */
+function requireData(v) {
+  if (!isData(v)) canonical(v);
 }
 
 /**

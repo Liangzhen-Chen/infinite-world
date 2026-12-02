@@ -4,7 +4,8 @@
 // 事务与提案见下（卡 B1）；日志簿与存档在 save.mjs（卡 B2）。
 
 import { KernelError, reportError } from './errors.mjs';
-import { invalidateTop, requireScope } from './memo.mjs';
+import { requireScope, undoTouches } from './memo.mjs';
+import { clone } from './bytes.mjs';
 import { checkValue } from './validate/types.mjs';
 import { appendEntry, nextRequestSeq, tickEnd } from './save.mjs';
 import { newState, kindOfEntity, createEntity, setEntityProp, rewriteOf, readPath, writePath, deleteMatch } from './storage.mjs';
@@ -13,11 +14,11 @@ import { GRAMMAR_TOKENS } from './handles.mjs';
 
 export { requireScope, txSet, txDelete, txTouch } from './memo.mjs';
 
-/** @typedef {{engine: any, state: any, open: boolean, undo: Array<{obj: any, key: string, had: boolean, old: any}>, touched: Array<{top: any, sub: any}>, events: Array<Readonly<{verb: string, payload: any, targets: readonly string[]}>>}} WriteScope */
+/** @typedef {{engine: any, state: any, open: boolean, undo: Array<{obj: any, key: string, had: boolean, old: any}>, touched: Array<import('./memo.mjs').Touch>, events: Array<Readonly<{verb: string, payload: any, targets: readonly string[]}>>}} WriteScope */
 
 /**
  * 开写入作用域执行 fn(tx) 并返回结果；fn 抛错时按撤销记录逆序撤回本作用域全部写入（整笔撤销，卷二 :541 第 1 点），再原样抛出。
- * 撤销后作废本作用域碰过的顶层键缓存。作用域结束后 tx 失效。
+ * 撤销后把本作用域碰过的缓存代号恢复原样（memo.mjs#undoTouches）：状态回到了原样，别人的缓存不受试写影响。作用域结束后 tx 失效。
  * 不做嵌套检测（不放模块级登记）：fn 内要继续写就用传入的 tx，不要再对同一 state 开新作用域。
  * @template T
  * @param {any} engine 装配层交入的 engine（挂在 tx.engine；writePath 从它取路径句柄 P 与登记表）
@@ -33,16 +34,32 @@ export function writeScope(engine, state, fn) {
   try {
     return fn(tx);
   } catch (e) {
-    for (let i = tx.undo.length - 1; i >= 0; i--) {
-      const u = tx.undo[i];
-      if (u.had) u.obj[u.key] = u.old;
-      else delete u.obj[u.key];
-    }
-    for (const { top, sub } of tx.touched) invalidateTop(state, top, sub);
+    undoSince(tx, { undo: 0, touched: 0, events: 0 });
     throw e;
   } finally {
     tx.open = false;
   }
+}
+
+/** 作用域里写到哪儿了（undoSince 用）。 @typedef {{undo: number, touched: number, events: number}} Mark */
+
+/** 此刻的位置。 @param {WriteScope} tx @returns {Mark} */
+const markOf = (tx) => ({ undo: tx.undo.length, touched: tx.touched.length, events: tx.events.length });
+
+/**
+ * 把 mark 之后的写入逆序撤回（状态、缓存代号与事件都回到 mark 那一刻），mark 之前的照旧。整笔撤回即 mark 为 0。
+ * @param {WriteScope} tx @param {Mark} mark
+ */
+function undoSince(tx, mark) {
+  for (let i = tx.undo.length - 1; i >= mark.undo; i--) {
+    const u = tx.undo[i];
+    if (u.had) u.obj[u.key] = u.old;
+    else delete u.obj[u.key];
+  }
+  undoTouches(tx.state, tx.touched.slice(mark.touched));
+  tx.undo.length = mark.undo;
+  tx.touched.length = mark.touched;
+  tx.events.length = mark.events;
 }
 
 /**
@@ -71,7 +88,7 @@ export function txEmit(tx, record) {
  * @param {any} engine
  * @param {any} state
  * @param {(tx: WriteScope) => T} fn
- * @returns {{ok: boolean, rehearsed?: boolean, value?: T, code?: any, events?: ReadonlyArray<Readonly<{verb: string, payload: any, targets: readonly string[]}>>}}
+ * @returns {{ok: boolean, value?: T, code?: any, events?: ReadonlyArray<Readonly<{verb: string, payload: any, targets: readonly string[]}>>}}
  */
 export function runTransaction(engine, state, fn) {
   const open = engine.openStates;
@@ -83,7 +100,6 @@ export function runTransaction(engine, state, fn) {
     const value = writeScope(engine, state, (tx) => { const v = fn(tx); events = Object.freeze([...tx.events]); return v; });
     return { ok: true, value, events };
   } catch (e) {
-    if (e === REHEARSED) return { ok: false, rehearsed: true };
     return { ok: false, code: reportError(e) };
   } finally {
     open.delete(state);
@@ -329,32 +345,19 @@ export function submitProposal(engine, state, book, proposal) {
 }
 
 // ---- 活动（ALIVE-1；总纲 2.5 clock.schedule：进行中活动到期落账）----
-// 带行动者且有耗时的提案是一件活动：开始时校验、试写一遍再全部撤回，通过即记 activities.<行动者> 的 effects、start、due 三项；
+// 带行动者且有耗时的提案是一件活动：开始时校验、做完开始时的写入后把到期的写入试写一遍再撤回（过不了整笔拒，开始时的写入也不留），通过即记 activities.<行动者> 的 effects、start、due 三项；
 // 到 due 那一刻由 scheduler.mjs#advance 调 settleActivity，按当时的状态重新校验才落账。每个行动者同一时刻至多一件。
 // 只认行动者与时间，不认原语、动作、实体种类或是不是玩家。没有行动者的提案（外来推进请求等）照旧先落账再推进。
 // 活动里的提案没有请求编号（NO_SEQ）：同一件活动在一次推进还是分段推进里到期，结果须相同。
 
 const ACTIVITIES = 'activities_due';
 const NO_SEQ = Number.NaN;
-const REHEARSED = Symbol('rehearsed');
 
 /** 提案的行动者：提案自带 actor，否则各原语 actor 参数恰指同一个；没有或不止一个为 null。 @param {{actor?: unknown, effects: ReadonlyArray<Readonly<Record<string, unknown>>>}} proposal @returns {string | null} */
 function actorOf(proposal) {
   if (typeof proposal.actor === 'string') return proposal.actor;
   const ids = new Set(proposal.effects.map((e) => e.actor).filter((a) => typeof a === 'string'));
   return ids.size === 1 ? String([...ids][0]) : null;
-}
-
-/**
- * 试写：把全部写入在一个作用域里做一遍再撤回。过得了返回 null，过不了返回拒绝码。状态不变。
- * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {ReadonlyArray<(tx: WriteScope) => void>} writes @returns {string | null}
- */
-function rehearse(engine, state, writes) {
-  const r = runTransaction(engine, state, (tx) => {
-    for (const w of writes) w(tx);
-    throw REHEARSED;
-  });
-  return r.rehearsed === true ? null : String(r.code);
 }
 
 /**
@@ -377,17 +380,17 @@ export function startActivity(engine, state, proposal, actor, seq = NO_SEQ) {
     return refused(reportError(e));
   }
   const { writes, begins, advanceMinutes: minutes } = plan;
-  if (minutes > 0) {
-    const code = rehearse(engine, state, [...begins, ...writes]);
-    if (code !== null) return refused(code);
-  }
   const r = runTransaction(engine, state, (tx) => {
     if (minutes === 0) { for (const w of writes) w(tx); return; }
     for (const b of begins) b(tx);
+    // 试写：到期时的写入接着开始时的写入做一遍，过不了即整笔拒（连同开始时的写入）；过得了只撤回试写这一段，状态、缓存代号与事件都回到开始时的写入之后。
+    const mark = markOf(tx);
+    for (const w of writes) w(tx);
+    undoSince(tx, mark);
     // 开始时的写入里行动者没了（如入睡前结算到致死线）：那是真发生的，照样提交，活动不再开始。
     if (readPath(state, P.terminated(actor)) !== undefined) return;
     const start = readPath(state, P.clock_minute());
-    writePath(state, P.activities_effects(actor), structuredClone(proposal.effects), tx);
+    writePath(state, P.activities_effects(actor), clone(proposal.effects), tx);
     writePath(state, P.activities_start(actor), start, tx);
     writePath(state, P.activities_due(actor), start + minutes, tx);
   });
@@ -398,6 +401,7 @@ export function startActivity(engine, state, proposal, actor, seq = NO_SEQ) {
 
 /**
  * 活动到期：按此刻的状态重新校验并落账，与删去活动记录同一事务；过不了即只删记录（时间已经花掉，什么也没做成）。
+ * 落账时行动者没了（如先结算亏空到此刻，恰到致死线）：死是真发生的，照样提交，这件事没做成，报 E-ACT-CAPACITY（同 startActivity）。
  * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {string} actor
  * @returns {{ok: boolean, code?: string, events: ReadonlyArray<Readonly<{verb: string, payload: object, targets: readonly string[]}>>}}
  */
@@ -410,7 +414,10 @@ export function settleActivity(engine, state, actor) {
   try {
     const { writes } = resolve(engine, state, { effects: readPath(state, P.activities_effects(actor)) }, NO_SEQ);
     const r = runTransaction(engine, state, (tx) => { clear(tx); for (const w of writes) w(tx); });
-    if (r.ok) return { ok: true, events: r.events || [] };
+    if (r.ok) {
+      const gone = readPath(state, P.terminated(actor)) !== undefined;
+      return gone ? { ok: false, code: 'E-ACT-CAPACITY', events: r.events || [] } : { ok: true, events: r.events || [] };
+    }
     code = r.code;
   } catch (e) {
     code = reportError(e);

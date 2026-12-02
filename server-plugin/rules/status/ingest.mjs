@@ -17,7 +17,8 @@ import { fixedUnits8, fixedDivide8, fixedToNumber8 } from '../../kernel/det-math
 import { ruleValue } from '../load/registry.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { awake, can, terminated } from '../body/action-capacity.mjs';
-import { supplyOf, intakeMinutes, intakeVolumes } from '../body/edible.mjs';
+import { bodyOf } from '../body/body.mjs';
+import { onItem, supplyOf, intakeMinutes, intakeVolumes } from '../body/edible.mjs';
 import { accountsOf, isSpendable, lotSpot, parseAccount, physicalItemOf, post, postStockTake, stockTakeRule } from '../economy/ledger.mjs';
 import { withinReach } from '../place/reach.mjs';
 import { sourceHere } from '../place/resource-field.mjs';
@@ -74,26 +75,38 @@ function planIngest(engine, state, effect) {
 }
 
 /**
+ * 一件 item 对主体这个物种的供给（需要条目 → 10⁸ 定点）；同 supplyOf，按它的依赖（物种、物品、材料）缓存。
+ * @param {IngestEngine} engine @param {object} state @param {string} subject @param {string} item @returns {ReadonlyMap<string, bigint>}
+ */
+function pieceSupply8(engine, state, subject, item) {
+  const { speciesId } = bodyOf(engine, state, subject);
+  return onItem(engine, state, item, [PIECE_MEMO, speciesId], [speciesId], () => new Map([...supplyOf(engine, state, subject, item, piecesKg(engine, state, item, 1))].map(([need, q]) => [need, fixedUnits8(q)])));
+}
+const PIECE_MEMO = 'rules/status/ingest.mjs#pieceSupply8';
+
+/**
  * 一件 item 能减这条需要多少严重度（10⁸）；没有供给为 0。
  * @param {IngestEngine} engine @param {object} state @param {string} subject @param {string} item @param {import('./need.mjs').NeedCourse} course @returns {bigint}
  */
 export function pieceRelief(engine, state, subject, item, course) {
-  const each = supplyOf(engine, state, subject, item, piecesKg(engine, state, item, 1)).get(course.row.id);
-  return each === undefined ? 0n : fixedDivide8(fixedUnits8(each), course.r);
+  const each = pieceSupply8(engine, state, subject, item).get(course.row.id);
+  return each === undefined ? 0n : fixedDivide8(each, course.r);
 }
 
 /**
  * 吃喝 item 去补某一条需要，吃几件、要几分钟、严重度能减多少（10⁸）：身体整件吸收得了的（course.takes，向下取整，不吃进去白费）、胃装得下、现有的，取最少的件数；一件也不行、写者会拒都为 null。
  * plan 是写者用的那份核对（ingest 或 ingest.stock），所以说得出就做得成。只读。
- * @param {IngestEngine} engine @param {object} state @param {string} subject @param {{item: string, have: number, plan: (qty: number) => {minutes: number}, effect: (qty: number) => Record<string, unknown>}} what
+ * @param {IngestEngine} engine @param {object} state @param {string} subject @param {{item: string, have: () => number, plan: (qty: number) => {minutes: number}, effect: (qty: number) => Record<string, unknown>}} what
  * @param {import('./need.mjs').NeedCourse} course @returns {Readonly<{effect: Record<string, unknown>, minutes: number, relief: bigint}> | null}
  */
 function servingFor(engine, state, subject, what, course) {
   const piece = pieceRelief(engine, state, subject, what.item, course);
-  if (piece <= 0n || what.have < 1) return null;
+  if (piece <= 0n) return null;
+  const have = what.have();
+  if (have < 1) return null;
   const volume = [...intakeVolumes(engine, state, what.item, piecesKg(engine, state, what.item, 1)).values()].reduce((sum, v) => sum + v, 0n);
-  const fits = volume > 0n ? stomachRoom8(engine, state, subject, clockMinute(engine, state)) / volume : BigInt(what.have);
-  const qty = Number([course.takes / piece, fits, BigInt(what.have)].reduce((x, y) => (y < x ? y : x)));
+  const fits = volume > 0n ? stomachRoom8(engine, state, subject, clockMinute(engine, state)) / volume : BigInt(have);
+  const qty = Number([course.takes / piece, fits, BigInt(have)].reduce((x, y) => (y < x ? y : x)));
   if (qty < 1) return null;
   try {
     const { minutes } = what.plan(qty);
@@ -109,7 +122,7 @@ function servingFor(engine, state, subject, what, course) {
  * @param {IngestEngine} engine @param {object} state @param {string} subject @param {string} item @param {import('./need.mjs').NeedCourse} course
  */
 export function mealAhead(engine, state, subject, item, course) {
-  return servingFor(engine, state, subject, { item, have: Number.MAX_SAFE_INTEGER, effect: () => ({}), plan: (qty) => ({ minutes: intakeMinutes(engine, state, item, piecesKg(engine, state, item, qty)) }) }, course);
+  return servingFor(engine, state, subject, { item, have: () => Number.MAX_SAFE_INTEGER, effect: () => ({}), plan: (qty) => ({ minutes: intakeMinutes(engine, state, item, piecesKg(engine, state, item, qty)) }) }, course);
 }
 
 /** 吃喝这批货去补某一条需要（见 servingFor）。 @param {IngestEngine} engine @param {object} state @param {string} subject @param {string} account @param {import('./need.mjs').NeedCourse} course */
@@ -117,7 +130,7 @@ export function ingestFor(engine, state, subject, account, course) {
   const { holder, resource } = parseAccount(engine, account);
   const item = physicalItemOf(engine, resource);
   if (item === null) return null;
-  const have = accountsOf(engine, state, holder).find((a) => a.account === account)?.balance ?? 0;
+  const have = () => accountsOf(engine, state, holder).find((a) => a.account === account)?.balance ?? 0;
   const effect = (/** @type {number} */ qty) => ({ op: 'ingest', actor: subject, account, qty });
   return servingFor(engine, state, subject, { item, have, effect, plan: (qty) => planIngest(engine, state, effect(qty)) }, course);
 }
@@ -127,7 +140,7 @@ export function ingestStockFor(engine, state, subject, place, d, course) {
   const item = physicalItemOf(engine, d.product);
   if (item === null) return null;
   const effect = (/** @type {number} */ qty) => ({ op: 'ingest.stock', actor: subject, place, stock: d.stock, qty });
-  return servingFor(engine, state, subject, { item, have: Number.MAX_SAFE_INTEGER, effect, plan: (qty) => planIngestStock(engine, state, effect(qty)) }, course);
+  return servingFor(engine, state, subject, { item, have: () => Number.MAX_SAFE_INTEGER, effect, plan: (qty) => planIngestStock(engine, state, effect(qty)) }, course);
 }
 const REFUSALS = Object.freeze(['E-ACT-PRECONDITION', 'E-ACT-CAPACITY']);
 
