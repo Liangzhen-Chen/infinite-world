@@ -142,6 +142,7 @@ test('3. 整笔回滚：余额不足、专用分区、异地交实物、同人�
     { name: '专用分区转出', d: deal(1, 1, s, reserved), code: 'E-LEDGER-TRANSFER-RESTRICTED' },
     { name: '异地交实物', d: deal(1, 1, s, av, avatar), code: 'E-ACT-PRECONDITION' },
     { name: '同人自换', d: { legs: [{ from: s, to: s, qty: 1 }, { from: acct(g, a, COIN), to: acct(g, a, COIN), qty: 1 }] }, code: 'E-EFF-PARAM' },
+    { name: '两腿同资源对倒', d: { legs: [{ from: s, to: recv(b, s), qty: 1 }, { from: acct(g, b, RATION), to: recv(a, acct(g, b, RATION)), qty: 1 }] }, code: 'E-EFF-PARAM' },
     { name: '只有一腿', d: { legs: [{ from: s, to: recv(b, s), qty: 1 }] }, code: 'E-EFF-PARAM' },
     { name: '数量为零', d: deal(0, 1), code: 'E-EFF-PARAM' },
   ];

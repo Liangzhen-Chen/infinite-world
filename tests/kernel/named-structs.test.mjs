@@ -12,6 +12,9 @@ const rows = new Map(REG.rows.map((r) => [r.name, r]));
 // 卷二 §1.5「命名 struct 登记」表的名字列（表行以 | `struct:<名>` | 起头）。
 const VOL2 = readFileSync(join(ROOT, 'docs/统一底层设计/卷二-维度表规范与统一入口.md'), 'utf8');
 const VOL2_NAMES = [...VOL2.matchAll(/^\| `(struct:[^`]+)` \|/gm)].map((m) => m[1]);
+// 卷二已封存（PR #83）后按现行《统一底层设计总纲》新增的命名 struct（出处须以「统一底层设计总纲 」起头）。
+const V3_NAMES = ['struct:tradeLog'];
+const ALL_NAMES = [...VOL2_NAMES, ...V3_NAMES];
 
 // 每个命名 struct 的字段名（按卷文顺序；点号键是判别联合变体内的数值字段，卷二 §1.5 :228 逐项列出）。
 const FIELDS = {
@@ -65,6 +68,7 @@ const FIELDS = {
   'struct:resourceTotals': [],
   'struct:pos': ['w', 'x', 'y', 'z', 'coarse'],
   'struct:holderHoldings': [], // 勘误 1127h1：卷二 :256 增行，值是 map<EdgeId, struct:holding>，没有 struct 字段
+  'struct:tradeLog': ['next', 'records'], // 总纲 1.2、6.3：双边成交记录（只存客观事实）
 };
 
 // 数值字段的卷文单位（integer / number 同此；记号按卷二 §1.5 原表）。
@@ -100,9 +104,10 @@ const NUMERIC = {
   'struct:fnTable': { inScale: ['integer', 'count'], outScale: ['integer', 'count'], domainMin: ['integer', 'count'], domainMax: ['integer', 'count'], step: ['integer', 'count'], 'values[]': ['integer', 'count'] },
   'struct:memberRange': { from: ['integer', 'count'], to: ['integer', 'count'], bornMinute: ['integer', 'minute'] },
   'struct:pos': { w: ['integer', 'count'], x: ['integer', 'count'], y: ['integer', 'count'], z: ['integer', 'count'] },
+  'struct:tradeLog': { next: ['integer', 'count'], 'records[].seq': ['integer', 'count'], 'records[].atMinute': ['integer', 'minute'], 'records[].legs[].qty': ['integer', '<该资源种类行的 unit>'] },
 };
 
-const NUM = /^(integer|number)(?::([^\s]+))?(?: nullable)?$/;
+const NUM = /^(integer|number)(?::(\S+|<[^>]+>))?(?: nullable)?$/;
 
 // 嵌套容器里的数值叶子（含 map/set/list 与内联 struct 的点号路径），返回 [点号路径, base, unit]。
 function numericLeaves(node, at, out) {
@@ -121,12 +126,12 @@ function numericLeaves(node, at, out) {
 }
 
 test('命名 struct 登记与卷二 §1.5 表逐条一致：名字集合同卷二表（G1 增 struct:pos；1119k11 增 revivePoint；G6 增 gridCellDiff；G14 增 fieldCellMap；1127h1 增 holderHoldings）、字段名与出处', () => {
-  assert.deepEqual([...rows.keys()].sort(), [...VOL2_NAMES].sort());
+  assert.deepEqual([...rows.keys()].sort(), [...ALL_NAMES].sort());
   assert.deepEqual([...rows.keys()].sort(), Object.keys(FIELDS).sort());
   for (const [name, fields] of Object.entries(FIELDS)) {
     const row = rows.get(name);
     assert.ok(row, name);
-    assert.match(row.source, /^卷二 §1\.5 :\d+/, `${name} source`);
+    assert.match(row.source, V3_NAMES.includes(name) ? /^统一底层设计总纲 / : /^卷二 §1\.5 :\d+/, `${name} source`);
     const got = row.type && typeof row.type.struct === 'object' ? Object.keys(row.type.struct) : [];
     assert.deepEqual(got, fields, `${name} fields`);
   }
@@ -178,7 +183,7 @@ test('byState 带类型参数；命名引用都指向已登记的行', () => {
 
 test('登记表只含卷文列出的名字，不给未登记名字开口子', () => {
   // 行数取卷二 §1.5 表（G6 增 struct:gridCellDiff，勘误 1121k1；G14 增 struct:fieldCellMap，卷二 :254；S2-H 增 struct:holderHoldings，勘误 1127h1）。
-  assert.equal(new Set(VOL2_NAMES).size, VOL2_NAMES.length);
-  assert.equal(REG.rows.length, VOL2_NAMES.length);
-  assert.equal(new Set(REG.rows.map((r) => r.name)).size, VOL2_NAMES.length);
+  assert.equal(new Set(ALL_NAMES).size, ALL_NAMES.length);
+  assert.equal(REG.rows.length, ALL_NAMES.length);
+  assert.equal(new Set(REG.rows.map((r) => r.name)).size, ALL_NAMES.length);
 });

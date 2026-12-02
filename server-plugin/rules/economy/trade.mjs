@@ -79,7 +79,7 @@ function meetingPlace(engine, state, a, b, physical) {
   const tree = engine.bake.placeTree;
   const aPlace = kindOfEntity(engine, state, a) === tree.kind;
   const bPlace = kindOfEntity(engine, state, b) === tree.kind;
-  const together = aPlace ? wb.includes(a) : bPlace ? wa.includes(b) : wa[0] === wb[0];
+  const together = aPlace && bPlace ? (wa.includes(b) || wb.includes(a)) : aPlace ? wb.includes(a) : bPlace ? wa.includes(b) : wa[0] === wb[0];
   if (!together && physical) throw refuse(`trade: ${a} (at ${wa[0]}) and ${b} (at ${wb[0]}) are not in the same place, goods cannot change hands`);
   return together ? (aPlace ? wb[0] : wa[0]) : null;
 }
@@ -121,6 +121,7 @@ export function bilateralTrade(engine, state, deal, tx) {
   const [a, b] = [x.from.holder, y.from.holder];
   if (a === b) throw new KernelError('E-EFF-PARAM', {}, `bilateralTrade: ${a} cannot trade with itself`);
   if (x.to.holder !== b || y.to.holder !== a) throw new KernelError('E-EFF-PARAM', {}, 'bilateralTrade: the first leg goes from one party to the other, the second leg back');
+  if (x.from.resource === y.from.resource || y.fromText === x.toText || x.fromText === y.toText) throw new KernelError('E-EFF-PARAM', {}, 'bilateralTrade: the two legs must exchange different resources, not hand the same goods back and forth');
   const physical = parsed.some((l) => physicalItemOf(engine, l.from.resource) !== null);
   const place = meetingPlace(engine, state, a, b, physical);
   const reason = String(ruleValue(engine.docData, LEDGER, RULE.primitiveReason));
