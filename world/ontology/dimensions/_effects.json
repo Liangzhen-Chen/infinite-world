@@ -113,6 +113,48 @@
   "cooldownDays": 0,
   "basis": "拿起：存放自己名下的货：输出原语 stow（卷三乙 §2.3 :285 落点；原语第 22 条，亮圳 11-30 21:14 选丙，李白 E3 裁定）与 time。行动者经 idParams 取 target（self）；账户与件数经 paramsRX 读动作槽 slot.goods（自己账户候选，写者收到的是账户串）、slot.qty；方向是词表 stow_direction 的条目代号，写成 RX 里的已登记代号字面（编成句柄，求值得代号本身）；耗时读 rules.social.stow.minutes（1 分钟，design_spec），不写死。放下与拿起各一族只因效果族 params 只收数值，方向放不进去。数值参数为空，显式声明 {}。主会话定族形"
  },
+ "eff_offer_post": {
+  "family": "eff_offer_post",
+  "targetSelector": {"scope": "self"},
+  "requirement": null,
+  "magnitudeRX": null,
+  "outputs": [
+   {"kind": "primitive", "op": "offer.post", "paramsRX": {"from": "slot.goods", "qty": "slot.qty", "wantResource": "slot.want", "wantQty": "slot.wantQty"}}
+  ],
+  "consent": {"mode": "none", "power": null},
+  "cost": null,
+  "params": {},
+  "cooldownDays": 0,
+  "basis": "挂单：输出通用原语 offer.post（PLAY1 买卖入口，李白 12-02 批）。出物账户与件数读动作槽 slot.goods（自己账户候选，写者收到账户串）、slot.qty；求物经 wantResource 读 slot.want（资源代号），求量读 slot.wantQty；挂单方收货账户由写者取已有随身同资源账户或开新批次（rules/economy/offers.mjs#offerWriter）。不扣不锁、不定价，价格只由玩家填的两个数定。数值参数为空，显式声明 {}"
+ },
+ "eff_offer_accept": {
+  "family": "eff_offer_accept",
+  "targetSelector": {"scope": "self"},
+  "requirement": null,
+  "magnitudeRX": null,
+  "outputs": [
+   {"kind": "primitive", "op": "offer.accept", "paramsRX": {"offer": "slot.offer", "from": "offer.payFrom.offer"}}
+  ],
+  "consent": {"mode": "none", "power": null},
+  "cost": null,
+  "params": {},
+  "cooldownDays": 0,
+  "basis": "应单：输出通用原语 offer.accept（PLAY1 买卖入口，李白 12-02 批）。要约读动作槽 slot.offer（要约候选）；付款账户读 offer.payFrom.offer（行动者名下同资源、可支配、随身或放在要约所在地点、随身优先、余额够的优先，rules/economy/offers.mjs#payingAccount）。成交经 bilateralTrade 原子交割。数值参数为空，显式声明 {}"
+ },
+ "eff_offer_cancel": {
+  "family": "eff_offer_cancel",
+  "targetSelector": {"scope": "self"},
+  "requirement": null,
+  "magnitudeRX": null,
+  "outputs": [
+   {"kind": "primitive", "op": "offer.cancel", "paramsRX": {"offer": "slot.offer"}}
+  ],
+  "consent": {"mode": "none", "power": null},
+  "cost": null,
+  "params": {},
+  "cooldownDays": 0,
+  "basis": "撤单：输出通用原语 offer.cancel（PLAY1 买卖入口，李白 12-02 批）。要约读动作槽 slot.offer（自己挂的要约候选），挂单方由写者核受控。数值参数为空，显式声明 {}"
+ },
  "eff_ingest": {
   "family": "eff_ingest",
   "targetSelector": {"scope": "self"},

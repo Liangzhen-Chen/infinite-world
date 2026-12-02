@@ -169,9 +169,14 @@ const WHEN_WITH_AVATAR = Object.freeze({ 'actor.present': true, 'player.avatarCo
 function avatarMenu(raw, g) {
   const rows = Object.assign({}, ...raw.actionDocs);
   const groups = raw.vocabDoc.families.menu_group.entries;
-  const byRX = { ...candidatesByRX(raw), 'known(accessStock)': accessPlaces(raw), 'stock.takeable': takeableMaterials(raw), 'account.physical && !account.putDown': carriedGoods(raw), 'account.physical && account.putDown': homeStaple(raw), 'account.ingestible': [...ingestibleGoods(raw), ...homeStaple(raw)], 'place.walkable': walkablePlaces(raw, g) };
+  // PLAY1 买卖入口（李白 12-02 依亮圳 11-30 19:56 授权放行，只补推法）：实物资源 = 资源条目带 item；要约记录候选取自状态里仍 open 的要约，本文件各用例都不挂单，须为空（不空即报错，须先补推法）。
+  const openOffers = (g.state.tradeOffers?.offers ?? []).filter((o) => o.status === 'open').map((o) => o.id);
+  assert.deepEqual(openOffers, [], '测试没有推法的要约：本文件的世界里不应有人挂单');
+  const resources = raw.vocabDoc.families.resource.entries;
+  const byRX = { ...candidatesByRX(raw), 'known(accessStock)': accessPlaces(raw), 'stock.takeable': takeableMaterials(raw), 'account.physical && !account.putDown': carriedGoods(raw), 'account.physical && account.putDown': homeStaple(raw), 'account.ingestible': [...ingestibleGoods(raw), ...homeStaple(raw)], 'place.walkable': walkablePlaces(raw, g),
+    'resource.physical': Object.keys(resources).filter((k) => typeof resources[k].item === 'string'), 'offer.here && !offer.mine': [], 'offer.mine': [] };
   const candidates = (slot) => {
-    const all = slot.ownAccount ? [...carriedGoods(raw), ...homeStaple(raw)] : slot.vocab ? Object.keys(raw.vocabDoc.families[slot.vocab].entries) : Object.keys(raw.dimensionDocs.find((d) => d.kind === slot.tableRow).rows);
+    const all = slot.ownAccount ? [...carriedGoods(raw), ...homeStaple(raw)] : slot.recordKind ? openOffers : slot.vocab ? Object.keys(raw.vocabDoc.families[slot.vocab].entries) : Object.keys(raw.dimensionDocs.find((d) => d.kind === slot.tableRow).rows);
     return (slot.filter || []).reduce((left, f) => {
       const rx = raw.vocabDoc.families.target_filter.entries[f].whenRX;
       assert.ok(Object.hasOwn(byRX, rx), `测试没有推法的筛选：${rx}`);
