@@ -10,19 +10,11 @@
   },
   {
    "key": "tiers",
-   "value": [
-    {"tier": "quality_awful", "key": "item.valueBase", "value": -0.5},
-    {"tier": "quality_poor", "key": "item.valueBase", "value": -0.25},
-    {"tier": "quality_normal", "key": "item.valueBase", "value": 0},
-    {"tier": "quality_good", "key": "item.valueBase", "value": 0.25},
-    {"tier": "quality_excellent", "key": "item.valueBase", "value": 0.5},
-    {"tier": "quality_masterwork", "key": "item.valueBase", "value": 0.75},
-    {"tier": "quality_legendary", "key": "item.valueBase", "value": 1}
-   ],
+   "value": [],
    "file": "server-plugin/rules/economy/valuation.mjs",
    "grade": "designed",
-   "source": "卷三乙 §4.5.1 :1071（rules.quality.tiers[档][修正键] 每档对各修正键的乘子）、Q-1 :1086（品质 = 修正项来源，每个键一条 stage:mul 的 unpenalized 修正）、Q-6 :1090（沿档位序 better 为 higher 的列乘子单调不降；baselineTier 档各列为 0）；V-2 :1715（品质对价值的影响是 item.valueBase 上的修正项，品质表里有这一列）；统一暂定规则同 docs/审查/P-3-推导规则.md 第二节口径（统一规则算出、一处、标暂定）",
-   "basis": "暂定·待试玩标定。卷文没给乘子；统一规则：乘子 =（档的 rank − baselineTier 档的 rank）× 0.25，即劣 −0.5、次 −0.25、常 0、良 0.25、优 0.5、精 0.75、绝 1（单调不降、基准档为 0，并使价值不为负：最低档 1 + (−0.5) = 0.5）；0.25 取旧市场表 market.json qualityStep 1.25 的每档一成二五加价，那是旧数据、没有出处，仅作参照。本卡表里只有读者要用的一列 item.valueBase（读者 kernel/valuation.mjs）；别的列（wearPerUse、sharpness、beauty 等）由读它的卡按 Q-6 增列。表项写成 {tier, key, value} 行（一行一个档一个键）"
+   "source": "统一底层设计总纲第 216 行（严禁离散品质档位固定倍率，如每档固定增减百分比；产物性能由用料物性、几何尺寸与操作精度连续导出）",
+   "basis": "空表：原每档对物品价值的固定乘子没有出处，按总纲 216 行拆除（亮圳 2026-12-01 批准）；品质档位体系本身留待后卡"
   },
   {
    "key": "unbuilt",

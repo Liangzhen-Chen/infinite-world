@@ -205,13 +205,10 @@
   "prole": {"closed": true, "entries": {
    "prole_gate": {"basis": "卷六 §4.21.1 :1186 源汇资格（量在不在限额内，不估值）"},
    "prole_term": {"basis": "卷六 §4.21.1 :1185 已签条款（合同 terms，签约时冻结）"},
-   "prole_trade": {"basis": "卷六 §4.21.1 :1183 成交（§4.2 的边际报价与双方底价、顶价）"},
    "prole_worth": {"basis": "卷六 §4.21.1 :1184 估值（卷三乙 §4.16 的 valuation 按用途行调整）"}
   }, "prefix": "prole_"},
   "puse": {"closed": false, "entries": {
-   "puse_buyback": {"basis": "卷六 §4.21.3 规则 3 :1201 本卷登记收购；§4.2 规则 6 :422 收购报价（side 卖给本地）。role 成交、frame 市场、basisRule 市场口径（:1188 四口径之一）；includesScarcity 真：主会话 Q1 甲，成交类用途按 §4.2 规则 4 :420 以 ctx.supply 计稀缺项一次（卷三乙 :1722 口径勘误）；不急售，liquidationCurveKey 空。读者 rules/economy/price.mjs#priceFor（S2-M1a；报价读者 S2-M1b、成交 S2-M2）", "basisRule": "pbasis_market", "frame": "pframe_market", "includesScarcity": true, "liquidationCurveKey": null, "role": "prole_trade"},
-   "puse_genesis_cost": {"basis": "卷六 §4.2 规则 5 :421「开局以 src_genesis 入账的批次写入“估值角色的值 × 数量”」：估值角色、持有人视角、材料口径（卷三乙 V-1 ②）；includesScarcity 假：估值角色取内在值，不含供需（卷三乙 :1722）；不急售。卷六 §4.21.3 规则 3 用途登记表待补此行（勘误，S2-M1a 开发.md）。读者 rules/social/outfit.mjs 开局批次 costBasis（经 rules.social.outfit.costPurpose）", "basisRule": "pbasis_material", "frame": "pframe_holder", "includesScarcity": false, "liquidationCurveKey": null, "role": "prole_worth"},
-   "puse_trade": {"basis": "卷六 §4.21.3 规则 3 :1201 本卷登记成交；§4.2 规则 4 :420 边际单价 = priceFor(成交用途, 货, {place, supply, demandPerDay})。role 成交、frame 市场、basisRule 市场口径；includesScarcity 真（主会话 Q1 甲，同 puse_buyback）；liquidationCurveKey 空。读者 rules/economy/price.mjs#priceFor（S2-M1a；报价读者 S2-M1b、成交 S2-M2）", "basisRule": "pbasis_market", "frame": "pframe_market", "includesScarcity": true, "liquidationCurveKey": null, "role": "prole_trade"}
+   "puse_genesis_cost": {"basis": "卷六 §4.2 规则 5 :421「开局以 src_genesis 入账的批次写入“估值角色的值 × 数量”」：估值角色、持有人视角、材料口径（卷三乙 V-1 ②）；不急售。卷六 §4.21.3 规则 3 用途登记表待补此行（勘误，S2-M1a 开发.md）。读者 rules/social/outfit.mjs 开局批次 costBasis（经 rules.social.outfit.costPurpose）", "basisRule": "pbasis_material", "frame": "pframe_holder", "liquidationCurveKey": null, "role": "prole_worth"}
   }, "prefix": "puse_"},
   "puse_basis": {"closed": true, "entries": {
    "pbasis_cost": {"basis": "卷六 §4.21.1 :1191 basisRule：成本口径"},

@@ -1,29 +1,6 @@
 {
  "rows": [
   {
-   "key": "unitValue",
-   "value": 10,
-   "source": "卷三乙 :1693 每“千克 × 价值倍率”折多少铜（铜即 resources.json coin_civic）；V-1 ② :1707；暂定，待试玩调；列入后续整体经济验收",
-   "grade": "designed",
-   "basis": "全书无值（卷三乙 :1693、:1707；M3b-27 :2059 的旧价标定现无可标件，李白 11-17）。参照卷三乙 §4.16.5 例 1 铁斧 :1730：锻料 1.2 kg × 铁类 valueMult 10 × 10 = 120 铜、柄料 0.7 kg × 木 1 × 10 = 7 铜、燃料与 240 分钟工价另计，整把约合一二日工钱（设一日工钱百铜量级；卷六 :789 工钱由供需定，无数可引）"
-  },
-  {
-   "key": "conditionCurve",
-   "value": [[0, 0], [1, 1]],
-   "file": "server-plugin/rules/economy/valuation.mjs",
-   "grade": "designed",
-   "source": "卷三乙 §4.16.1 :1700、V-3 :1716（成色项 = lookup(conditionCurve, durability)）；§4.10 :1372（durability 1 为全新、0 为毁）",
-   "basis": "暂定·待试玩标定。卷文没给曲线点；取耐久（0 到 1）到成色项的恒等线（全新全价、毁坏无价、之间按比例），没有出处，是起点；卷三乙 :1737 例 1 的“durability 0.5 的实例 = 基础价值 × conditionCurve(0.5)”在此得 0.5；试玩中改此处一处"
-  },
-  {
-   "key": "freshnessCurve",
-   "value": [[0, 1], [1, 0]],
-   "file": "server-plugin/rules/economy/valuation.mjs",
-   "grade": "designed",
-   "source": "卷三乙 §4.16.1 :1700、V-3 :1716（新鲜项 = lookup(freshnessCurve, spoilage)）；§4.12 P-1（spoilage 0 为新鲜、1 为坏透）；:1528（临期折价经 V-3 进入价格）",
-   "basis": "暂定·待试玩标定。卷文没给曲线点；取腐坏进度（0 到 1）到新鲜项的反向恒等线（新鲜全价、坏透无价、之间按比例），没有出处，是起点；试玩中改此处一处"
-  },
-  {
    "key": "selectorRepresentative",
    "value": "lowerMedian",
    "file": "server-plugin/rules/economy/valuation.mjs",
@@ -33,11 +10,11 @@
   },
   {
    "key": "unbuilt",
-   "value": ["beautyValue"],
+   "value": [],
    "file": "server-plugin/rules/economy/valuation.mjs",
    "grade": "designed",
-   "source": "卷三乙 §2.5 :352；V-3 :1716（装饰项 = beauty × beautyValue + 文物名气加成）；卷二十三 §4.1 beauty、§4.7 renownBonus",
-   "basis": "缺口：beautyValue 的读者是装饰项，而 beauty 维度（卷二十三 §4.1）与 renownBonus（卷二十三 §4.7）未建、物品表头没有 beauty 列，装饰项读不到，估值按未知记缺口（V-3 :1716），不写缺省；卷二十三建 beauty 时同卡给 beautyValue 的值与出处"
+   "source": "统一底层设计总纲第 216 行（严禁在材料层或物品层存储任何官方估值、美观分或价值倍率）",
+   "basis": "缺口登记：现无未建键。装饰项美观分系数按总纲 216 行拆除，不再登记"
   }
  ]
 }

@@ -1,7 +1,8 @@
 // S2-M1a（估值与价格路由）黑盒验收支撑。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-m1a。
 // 只做四件事：临时根与隔离副本（夹具只改副本里的数据文件）；产品入口的薄包装（开局、选来历、推进、存读档）；
-// 从状态里按键名 costBasis 扫记录（不依赖写码分支把它放在哪条路径）；从 world/ 数据手算期望值（卷三乙 V-1、V-2、V-4，卷六 §4.21）。
-// 不 mock 任何内核、规则或入口；前提全部由真实动作或数据夹具造；期望值的物品、材料、数额、曲线都从 world/ 读，不写死。
+// 从状态里按键名 costBasis 扫记录（不依赖写码分支把它放在哪条路径）；从 world/ 数据推出物品、来历与数额。
+// 中央估值链已拆（统一底层设计总纲 6.3 第 1 条、216 行）：双边成交未建，开局批次成本一律未知，不按质量、材料或曲线推价。
+// 不 mock 任何内核、规则或入口；前提全部由真实动作或数据夹具造；物品、材料、数额都从 world/ 读，不写死。
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -29,47 +30,13 @@ export const PERSON_ROWS = dimension('person.json').rows;
 export const ORIGIN_ENTRIES = VOCAB.origin.entries;
 export const RESOURCE_IDS = JSON.parse(readFileSync(join(ROOT, 'world/rules/tables/economy/resources.json'), 'utf8')).rows.map((r) => r.key);
 export const ACCOUNT_SEP = ruleValue('economy/ledger.json', 'account').sep;
-// 价值换算参数（卷三乙 V-1 ②、V-3 成色与新鲜曲线；数值只从规则表读）。
-export const UNIT_VALUE = ruleValue('valuation.json', 'unitValue');
-export const BASE_COND_CURVE = ruleValue('valuation.json', 'conditionCurve');
-export const BASE_FRESH_CURVE = ruleValue('valuation.json', 'freshnessCurve');
+// 估值规则表现有的键（中央换算基数与成色、新鲜折价曲线已拆，此处读出供断言）。
+export const VALUATION_KEYS = ruleRows('valuation.json').map((r) => r.key);
 // 本卡夹具用的物品：一件可穿戴物（起始物，n 由出身条目给出）。
 export const FX_ITEM = 'item_clothes';
 export const FX_MATERIAL_GROUP = 'mgroup_body';
 // 本卡的起始物：出身条目里出现过的全部物品（数据推出，去重）。
 export const START_ITEMS = [...new Set(Object.values(ORIGIN_ENTRIES).flatMap((o) => (o.startingItems ?? []).map((s) => s.item)))];
-
-export const valueMultOf = (materialRef) => {
-  const row = MATERIAL_ROWS[materialRef];
-  assert.ok(row, `材料 ${materialRef} 应在材料表里`);
-  assert.equal(typeof row.valueMult, 'number', `材料 ${materialRef} 应有数值型 valueMult`);
-  return row.valueMult;
-};
-
-// 分段线性查表，两端之外取端点值（与卷三乙 lookup 的口径一致）。
-export function lookupCurve(curve, x) {
-  const pts = [...curve].sort((a, b) => a[0] - b[0]);
-  if (x <= pts[0][0]) return pts[0][1];
-  const last = pts[pts.length - 1];
-  if (x >= last[0]) return last[1];
-  for (let i = 1; i < pts.length; i += 1) {
-    const [x0, y0] = pts[i - 1];
-    const [x1, y1] = pts[i];
-    if (x <= x1) return y0 + ((y1 - y0) * (x - x0)) / (x1 - x0);
-  }
-  return last[1];
-}
-
-// 卷三乙 V-1 ②（M-1 sum 口径）：valueBase = massKg × Σ(share × valueMult) × unitValue。
-export function handValueBase(massKg, materials) {
-  const sum = materials.reduce((s, m) => s + m.share * valueMultOf(m.materialRef), 0);
-  return massKg * sum * UNIT_VALUE;
-}
-// 卷三乙 V-2 单件内在值（不含稀缺项、装饰项）。全新实例：durability = 1（卷三乙 §4.10 :1372）、spoilage = 0（§4.12 P-1）；
-// 不适用的项（不记耐久或腐坏的物）不乘，与"曲线在 0/1 处取值为 1"的数据一致。
-export function handInstanceValue(massKg, materials, condCurve = BASE_COND_CURVE, freshCurve = BASE_FRESH_CURVE) {
-  return handValueBase(massKg, materials) * lookupCurve(condCurve, 1) * lookupCurve(freshCurve, 0);
-}
 
 // 一件物品在出身条目里的起始数量（数据推出；同一物品出现多条时求和）。
 export const grantOf = (rowId, item) => (originOf(rowId).startingItems ?? [])
@@ -123,12 +90,11 @@ export const materialEdit = (materialRef) => ({
   file: 'world/ontology/dimensions/item.json',
   mutate: (d) => { d.rows[FX_ITEM].material = [{ group: FX_MATERIAL_GROUP, materialRef, share: 1 }]; },
 });
-// 夹具二：成色曲线（数据：规则表 valuation.json 的 conditionCurve 行）。
-export const condCurveEdit = (curve) => ({
+// 夹具二：把已拆的成色、新鲜折价曲线行塞回规则表 valuation.json（模拟残留旧数据；运行期不得读它们）。
+export const staleCurvesEdit = (curve) => ({
   file: 'world/rules/tables/valuation.json',
-  mutate: (d) => { d.rows.find((r) => r.key === 'conditionCurve').value = curve; },
+  mutate: (d) => { for (const key of ['conditionCurve', 'freshnessCurve']) d.rows.push({ key, value: curve, grade: 'designed', source: 'fixture', basis: 'fixture' }); },
 });
-export const fixtureMaterials = (materialRef) => [{ group: FX_MATERIAL_GROUP, materialRef, share: 1 }];
 
 // —— 结果与状态的通用读法 ——
 export const isOk = (r) => r?.ok === true || r?.result === 'ok';
@@ -181,13 +147,6 @@ export function lotsOfItem(state, item, freshKeys) {
 }
 // 已知批次的 costBasis 数值。
 export const numbersOf = (recs) => recs.filter((r) => r.known).map((r) => r.value);
-// 前提断言：要求的批次必须存在且每一条都读得到 costBasis；读不到即失败，不许把空列表求和成 0。
-export function knownValues(recs) {
-  assert.ok(recs.length > 0, '前提：应有起始物的批次账户（读不到批次即失败）');
-  for (const rec of recs) assert.equal(rec.known, true, `批次 ${rec.key} 应有 costBasis，实得 ${JSON.stringify(rec)}`);
-  return recs.map((r) => r.value);
-}
-export const sumNums = (xs) => xs.reduce((s, x) => s + x, 0);
 
 // —— 守恒与账户（卷六 :365 守恒式）——
 export function accountEntries(state) {

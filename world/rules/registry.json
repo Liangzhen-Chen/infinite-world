@@ -33,30 +33,25 @@
    "file": "tables/valuation.json",
    "structure": "keys",
    "type": {
-    "unitValue": "number",
-    "conditionCurve": {"type": "curve", "x": "fraction", "y": "dimensionless"},
-    "freshnessCurve": {"type": "curve", "x": "fraction", "y": "dimensionless"},
     "selectorRepresentative": {"type": "string"},
     "unbuilt": {"type": "set", "of": {"type": "string"}}
    },
-   "domain": {"unitValue": [0, null], "conditionCurve": {}, "freshnessCurve": {}, "selectorRepresentative": {}, "unbuilt": {}},
-   "volume": "卷三乙 §2.5 :352（rules.valuation 各键）、§4.16 :346、:1693、V-1 :1707、V-3 :1716；块 6 第 6-9 张：卷文没给曲线，暂定值（出处与标注见 valuation.json 各行 basis，标“暂定·待试玩标定”）；selectorRepresentative 卷文首批值 lowerMedian；缺口 beautyValue（装饰项读者，卷二十三 beauty 未建）登在 unbuilt 行；读者是 kernel/valuation.mjs",
+   "domain": {"selectorRepresentative": {}, "unbuilt": {}},
+   "volume": "rules.valuation 各键：selectorRepresentative（代表值取法）与 unbuilt（缺口登记）。中央估值换算基数与成色、新鲜折价曲线已拆除（统一底层设计总纲 6.3 第 1 条：不设中央物品估值公式；亮圳 2026-12-01 批准），价值只能从真实成交里产生",
    "multiSourceMerge": "own_key_only",
-   "packOverridable": {"unitValue": false, "conditionCurve": false, "freshnessCurve": false, "selectorRepresentative": false, "unbuilt": false}
+   "packOverridable": {"selectorRepresentative": false, "unbuilt": false}
   },
   {
    "code": "crafting",
    "file": "tables/crafting.json",
    "structure": "keys",
    "type": {
-    "laborRate": {"type": "number", "unit": "copper_per_minute", "precision": 4},
-    "valueAdd": {"type": "number", "unit": "fraction", "precision": 4},
     "unbuilt": {"type": "set", "of": {"type": "string"}}
    },
-   "domain": {"laborRate": [0, null], "valueAdd": [0, null], "unbuilt": {}},
-   "volume": "卷三乙 §2.5 :341（rules.crafting.* 全部键）；§4.16 V-1 :1714（工价 laborRate 单值，勘误 1121k7；加成 valueAdd）；块 6 第 6-9 张只登估值要读的 laborRate、valueAdd（丙1 选 A，李白 11-19 12:4x），两键卷文没给值，暂定值（见 crafting.json basis，标“暂定·待试玩标定”）；其余键的读者是 craftOutcome（§4.8，后卡），缺口登在 crafting.json 的 unbuilt 行",
+   "domain": {"unbuilt": {}},
+   "volume": "rules.crafting 各键（现只登缺口 unbuilt）。固定工价与固定加工增值率已拆除（统一底层设计总纲 6.3 第 1 条：不设全局固定工价、固定加工增值率；亮圳 2026-12-01 批准），工钱与加工增值只能从真实雇佣与成交里产生",
    "multiSourceMerge": "own_key_only",
-   "packOverridable": {"laborRate": false, "valueAdd": false, "unbuilt": false}
+   "packOverridable": {"unbuilt": false}
   },
   {
    "code": "demand",
