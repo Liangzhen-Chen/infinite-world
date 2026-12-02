@@ -20,6 +20,7 @@ test('7. 存读档复演：saveDigest 逐字节一致；accounts、ledgerTotals�
   const { avatar, other, rowId } = await S.setupTwo(world);
   const { startingCoin: coin, startingMoney: money } = S.originOf(rowId);
   const qty = Math.min(5, money);
+  await S.bringTogether(world, other);
   const t = await world.submitProposal({ effects: [{
     op: 'transfer',
     from: S.acctKey(world.state, avatar, coin),

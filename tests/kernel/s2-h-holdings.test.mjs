@@ -119,7 +119,13 @@ test('2 起始物逐件/散货分界：每个来历——逐件物实例数 = lo
       const res = Object.keys(VOCAB.resource.entries).find((k) => VOCAB.resource.entries[k][OUTFIT.resourceItemField] === x.item);
       assert.equal(accts.filter((y) => y.resource === res).reduce((s, y) => s + y.balance, 0), x.n);
     }
-    const total = list.reduce((s, x) => s + x.n, 0);
+    // 开局另给每个住处一份器具（ALIVE-1，李白 12-01 批甲8）：住处数从人物表推（每户一份，没有家户的人各一份，只算已落地的）。
+    const personRows = g.engine.registry.tables.get('person').rows;
+    const here = Object.keys(personRows).filter((id) => personRows[id].homePlace && Object.hasOwn(g.state.created, id));
+    const homes = new Set(here.filter((id) => personRows[id].household).map((id) => personRows[id].household)).size + here.filter((id) => !personRows[id].household).length;
+    assert.ok(homes > 0);
+    const homeItems = VOCAB.starter_kit.entries[g.engine.docData.tableDocs.gen.rows.find((r) => r.key === 'homeProvision').value].items;
+    const total = list.reduce((s, x) => s + x.n, 0) + homes * homeItems.filter((y) => list.some((x) => x.item === y.item)).reduce((s, y) => s + y.n, 0);
     const genesis = Object.entries(g.state.ledgerTotals).filter(([r]) => list.some((x) => VOCAB.resource.entries[r] && VOCAB.resource.entries[r][OUTFIT.resourceItemField] === x.item))
       .reduce((s, [, byCode]) => s + byCode[OUTFIT.source].cumulative, 0);
     assert.equal(genesis, total);

@@ -36,8 +36,11 @@ import { checkHoldingKinds, checkOutfitTables } from '../social/holding-check.mj
 import { controlledByPlayer } from '../social/control.mjs';
 import { loadActions, menuOf } from '../act/catalog.mjs';
 import { resolveIntent } from '../act/resolve.mjs';
+import { activityTie } from '../act/activity-order.mjs';
+import { decide, decidersAt, nextDecisionAt } from '../act/mind.mjs';
 import { compileWeather } from '../time_env/env.mjs';
 import { compileNeeds, NEED_SUBJECTS_DECL } from '../status/need.mjs';
+import { OWN_STATUS_DECL } from '../status/status.mjs';
 import { compileIntake } from '../body/edible.mjs';
 import { metabolismOf, compileMetabolism } from '../body/metabolism.mjs';
 import { checkSimTiers } from '../sim/sim-tiers.mjs';
@@ -92,7 +95,7 @@ function assertCaps(caps) {
 }
 
 // 依赖声明（卷二 :509–:513）：各模块导出的冻结常量在此收齐，装配期交 memo.mjs#closeInputs 算一次闭包挂 engine.inputs。
-const INPUT_DECLS = Object.freeze([DIM_DECL, NEED_SUBJECTS_DECL]);
+const INPUT_DECLS = Object.freeze([DIM_DECL, NEED_SUBJECTS_DECL, OWN_STATUS_DECL]);
 
 // 本卡只实现整片一个文件的分片方式（卷二十七 :553 part_single；族 partition 见卷二十七 :130）。后续加分片方式时同改本处与 kernel/save.mjs。
 const SUPPORTED_PARTITION = 'part_single';
@@ -238,7 +241,7 @@ export function mountKernel(raw, caps, resume) {
   // 顶层状态键的登记表（state-owners.json 的 stateKeys，卷二 §2.7 :580）；内核按它判 writePath 的顶层键是否已声明。
   const stateKeys = Object.freeze({ ...(owners && owners.stateKeys ? owners.stateKeys : {}) });
   // 路径句柄 P：按 pathTypes / keyKinds / textPaths 在加载期生成，规则层只能经 engine.P 得到读写路径（卷二 §2.6 :536）。
-  const P = makePathHandles(owners.pathTypes || {}, owners.keyKinds || {}, owners.textPaths || []);
+  const P = makePathHandles(owners.pathTypes || {}, owners.keyKinds || {}, owners.textPaths || [], Number(ruleValue(docData, 'kernelConstants', 'memoMaxCells')));
   // 规则表 host（推进步长 :190、槽位数 :191 等）与 saveLayout（快照间隔、保留数、封段条数、分片表、布局名）已由 loadWorld 按登记声明逐键核。
   const { saveLayout } = rules;
   const primitives = new Map(primitivesDoc.primitives.map((p) => [p.op, p]));
@@ -300,9 +303,17 @@ export function mountKernel(raw, caps, resume) {
     ...slotFields(rules, docData, caps),
     stateKeys, P, primitives, primitiveWriters, bake, vocab: vocabDoc, vocabIndex: vocabIndexOf(vocabDoc), actions, weather, needs, intake, life, metabolism,
     advanceHooks: ADVANCE_HOOKS, cadenceHooks, terminationCleanups: TERMINATION_CLEANUPS, terminationTriggers: TERMINATION_TRIGGERS, instantiators: INSTANTIATORS, placedHandlers: PLACED_HANDLERS, materializers: MATERIALIZERS, successionOrders: SUCCESSION_ORDERS, lifecycle: LIFECYCLE, openStates: new WeakSet(),
-    advance: (/** @type {object} */ st, /** @type {import('../../kernel/save.mjs').LogBook} */ book, /** @type {number} */ m) => advance(engine, st, book, m),
+    advance: (/** @type {object} */ st, /** @type {import('../../kernel/save.mjs').LogBook} */ book, /** @type {number} */ m, /** @type {string | undefined} */ watch) => advance(engine, st, book, m, watch),
+    // 同刻到期的活动谁先落账：五段抽取键的散列（总纲 2.6 第 2 条），由本层注入（内核不 import 规则层）。
+    tieOrder: (/** @type {object} */ st, /** @type {string} */ subject, /** @type {number} */ minute) => activityTie(engine, st, subject, minute),
     // 意图收窄由本层注入（transaction 不 import 规则层；同 advance 注入），开局与复演同一函数（S1-3a）。
     resolveIntent: (/** @type {object} */ st, /** @type {unknown} */ intent) => resolveIntent(engine, st, intent),
+    // 居民自己拿主意（内核只管何时叫谁，不 import 规则层）：何时、谁、做什么都由 rules/act/mind.mjs 定。
+    agenda: Object.freeze({
+      nextAt: (/** @type {object} */ st) => nextDecisionAt(engine, st),
+      dueAt: (/** @type {object} */ st, /** @type {number} */ at, /** @type {ReadonlyArray<string>} */ ended) => decidersAt(engine, st, at, ended),
+      decide: (/** @type {object} */ st, /** @type {string} */ id, /** @type {number} */ at) => decide(engine, st, id, at),
+    }),
     docData, digestExclude: Object.freeze([...digestExclude]),
   });
   // 装配期核身体图与物种的身体配对（卷四 :202、:197、:144；S1-2b），不合即抛，开局与读档同核。

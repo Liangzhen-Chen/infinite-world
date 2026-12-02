@@ -82,8 +82,25 @@ test('零 mock 端到端烟测：宿主路由 6 步闭环（存读档经 menu �
     assert.ok(st && dd, '导出包应有带账本键的 doc_state 与 doc_data');
     const endow = dd.tableDocs.economyLedger.rows.find((r) => r.key === 'endowment').value;
     // S2-TP1（主会话授权收窄到化身自己）：开局一步另给组织（作者行，不在 created）开公库，账本持有人里运行期新建的实体恰一个（化身）；全账本守恒另断言。
-    const holders = Object.keys(st.accounts).filter((h) => Object.hasOwn(st.created ?? {}, h));
-    assert.equal(holders.length, 1, '开局选来历后账本里运行期新建的持有人应只有化身一个');
+    // ALIVE-1（李白 12-01 批甲1）：没有家户的居民开局口粮记在本人名下，也是持有人。按玩家席位边分开：有席位边的仍须恰一个（化身）；
+    // 其余逐人核：在人物表里、没有 household，名下有余额的恰是 rules.gen.homeProvision 那一份（器具件数全等，主食件数为正）。
+    const seatCode = dd.tableDocs.control.rows.find((r) => r.key === 'seatKind').value;
+    const seated = new Set(Object.values(st.holdings ?? {}).flatMap((book) => Object.values(book)).filter((e) => e.kind === seatCode).map((e) => e.holder));
+    const runtime = Object.keys(st.accounts).filter((h) => Object.hasOwn(st.created ?? {}, h));
+    const holders = runtime.filter((h) => seated.has(h));
+    assert.equal(holders.length, 1, '开局选来历后账本里带玩家席位边的持有人应只有化身一个');
+    const roster = dd.dimensionDocs.find((d) => d.kind === 'person').rows;
+    const alone = Object.keys(roster).filter((id) => roster[id].homePlace && !roster[id].household && Object.hasOwn(st.created, id)).sort();
+    assert.deepEqual(runtime.filter((h) => !seated.has(h)).sort(), alone, '其余持有人恰是已落地、没有家户的居民');
+    const home = dd.vocabDoc.families.starter_kit.entries[dd.tableDocs.gen.rows.find((r) => r.key === 'homeProvision').value];
+    const resOfItem = (item) => Object.keys(dd.vocabDoc.families.resource.entries).find((k) => dd.vocabDoc.families.resource.entries[k].item === item);
+    for (const h of alone) {
+      const held = {};
+      for (const byRes of Object.values(st.accounts[h])) for (const [res, byKey] of Object.entries(byRes)) for (const v of Object.values(byKey)) if (v !== 0) held[res] = (held[res] ?? 0) + v;
+      const staple = held[resOfItem(home.staple)];
+      assert.ok(Number.isSafeInteger(staple) && staple > 0, `${h} 有主食`);
+      assert.deepEqual(held, { ...Object.fromEntries(home.items.map((x) => [resOfItem(x.item), x.n])), [resOfItem(home.staple)]: staple }, `${h} 名下恰是开局那一份`);
+    }
     const rec = st.created[holders[0]];
     const table = dd.dimensionDocs.find((d) => d.kind === rec.kind);
     const ent = dd.vocabDoc.families[table.dimensions[endow.originDimension].vocab].entries[table.rows[rec.template][endow.originDimension]];

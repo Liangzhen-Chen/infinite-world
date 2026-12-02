@@ -5492,6 +5492,18 @@
  "act_ingest": {
   "label": "吃喝"
  },
+ "act_ingest_stock": {
+  "label": "就地饮用"
+ },
+ "act_walk": {
+  "label": "步行"
+ },
+ "tf_walkable_place": {
+  "label": "走得到的地方"
+ },
+ "act_sleep": {
+  "label": "睡觉"
+ },
  "verb_ingest": {
   "label": "吃喝"
  },

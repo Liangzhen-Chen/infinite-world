@@ -12,6 +12,7 @@
 //   容器：非空的不放（持有边里它是持有者的、或固定装载规则把取来的水装进了它，见 resource-field.mjs#drawnContainers，欠着）；散货容器同一规则按件。
 //   取用产物（takePairs 里的产物，如取来的水）不能散着放下（欠着）。
 // 拿起（pick）：落点非空；行动者所在地点 zoneAt 须等于落点的 zoneAt；逐件物重开 (行动者, carryKind) 边。
+//   放在同一地点的别人的货也拿得起（reach.mjs，李白 12-01 批 L3d），拿起即转到拿的人名下；别人随身带的拿不到。归属与追责以后由持有边管。
 import { KernelError } from '../../kernel/errors.mjs';
 import { dimOrNull } from '../../kernel/dimensions.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
@@ -20,18 +21,21 @@ import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { awake, can } from '../body/action-capacity.mjs';
 import { outfitRule } from '../social/outfit.mjs';
 import { SOCIAL, holdingsOf, holdersOf, openHolding, closeHolding } from '../social/holdings.mjs';
-import { LEDGER, FAM, accountsOf, isSpendable, lotSpot, openAccount, parseAccount, post, takePairs, vocabEntry } from '../economy/ledger.mjs';
+import { LEDGER, accountsOf, isSpendable, lotSpot, openAccount, parseAccount, physicalItemOf, post, takePairs } from '../economy/ledger.mjs';
 import { zoneAt } from './zone.mjs';
+import { withinReach } from './reach.mjs';
 import { drawnContainers, containerKey } from './resource-field.mjs';
 
 /** 本文件读的 engine 字段：取用与装载要的（StockEngine）加持有写者要的（SocialEngine）。 @typedef {import('./resource-field.mjs').StockEngine & import('../social/holdings.mjs').SocialEngine} StowEngine */
-/** 一次存放的计划：谁、哪个账户（解析后）、几件、落点（放下是行动者此刻的格，拿起是 null）、要关或要开的持有边。 @typedef {{actor: string, account: string, key: string, resource: string, purpose: string, balance: number, qty: number, spot: import('../economy/ledger.mjs').Spot | null, closeEdge: string | null, openCarry: {subject: string, kind: string} | null, reason: string, handler: string}} StowPlan */
+/** 一次存放的计划：谁、哪个账户（解析后）、几件、落点（放下是行动者此刻的格，拿起是 null）、要关或要开的持有边。 @typedef {{actor: string, holder: string, account: string, key: string, resource: string, purpose: string, balance: number, qty: number, spot: import('../economy/ledger.mjs').Spot | null, closeEdge: string | null, openCarry: {subject: string, kind: string} | null, reason: string, handler: string}} StowPlan */
 
 const STOW = 'stow';
 const STOW_FAMILY = 'stow_direction';
 const ACCOUNT = 'account';
 const INSTANCE_LOT = 'instanceLotPrefix';
 const POS = 'pos';
+// 能动别人的货的处理项：只有拿起（放下只放自己的）。
+const TAKES_OTHERS = 'pick';
 const refuse = (/** @type {string} */ why) => new KernelError('E-ACT-PRECONDITION', {}, why);
 
 /** rules.social.stow。 @param {StowEngine} engine @returns {{homeKinds: string[], lodgeKind: string, carryKind: string, capabilities: string[], reason: string, minutes: number}} */
@@ -42,15 +46,6 @@ function posOf(engine, state, actor) {
   const v = dimOrNull(engine, state, kindOfEntity(engine, state, actor), actor, POS)?.value;
   if (v === null || typeof v !== 'object' || Array.isArray(v)) return null;
   return { ...Object(v) };
-}
-
-/**
- * 账户对应的物品行 id（存放写者与菜单候选筛选 account.physical 同用这一处）；账户的资源不是实物（资源条目没有 outfit.resourceItemField，如份额、债权）即 null。
- * @param {StowEngine} engine @param {string} resource @returns {string | null}
- */
-export function physicalItemOf(engine, resource) {
-  const item = vocabEntry(engine, FAM.resource, resource)[String(outfitRule(engine).resourceItemField)];
-  return typeof item === 'string' ? item : null;
 }
 
 /** 物品行是不是容器（挂 outfit.containerClass）。 @param {StowEngine} engine @param {object} state @param {string} item */
@@ -100,11 +95,9 @@ const HANDLERS = {
     if (isContainer(engine, state, item)) requireEmptyContainer(engine, state, p, instance);
     return { ...p, spot: here, closeEdge, openCarry: null };
   },
-  pick: (engine, state, p, here) => {
-    const at = lotSpot(engine, state, p.account);
-    if (at === null) throw refuse(`${p.account} is not put down anywhere`);
-    const zone = zoneAt(engine, state, here);
-    if (zone === null || zone !== zoneAt(engine, state, at)) throw refuse(`${p.actor} is not where ${p.account} was put down`);
+  pick: (engine, state, p) => {
+    if (lotSpot(engine, state, p.account) === null) throw refuse(`${p.account} is not put down anywhere`);
+    if (!withinReach(engine, state, p.actor, p.account)) throw refuse(`${p.actor} is not where ${p.account} was put down`);
     const rule = stowRule(engine);
     const prefix = String(Object(ruleValue(engine.docData, LEDGER, ACCOUNT))[INSTANCE_LOT]);
     const instance = p.key.startsWith(prefix) ? p.key.slice(prefix.length) : null;
@@ -122,6 +115,7 @@ function planStow(engine, state, effect) {
   const qty = effect.qty;
   if (typeof qty !== 'number' || !Number.isSafeInteger(qty) || qty < 1) throw new KernelError('E-EFF-PARAM', {}, 'stow.qty must be a positive safe integer');
   const { holder, purpose, resource, key } = parseAccount(engine, effect.account);
+  const text = String(effect.account);
   const entries = Object(Object(Object(engine.vocab).families)[STOW_FAMILY]).entries;
   const entry = typeof effect.direction === 'string' && Object.hasOwn(Object(entries), effect.direction) ? Object(entries)[effect.direction] : undefined;
   if (entry === undefined) throw new KernelError('E-EFF-PARAM', {}, `stow.direction ${JSON.stringify(effect.direction)}: not an entry of ${STOW_FAMILY}`);
@@ -134,14 +128,24 @@ function planStow(engine, state, effect) {
     const c = can(engine, state, actor, cap);
     if (!c.ok) throw new KernelError('E-ACT-CAPACITY', {}, `${actor} cannot do this: ${cap} not enough (${c.reason})`);
   }
-  const mine = holder === actor ? accountsOf(engine, state, actor).find((a) => a.account === effect.account) : undefined;
-  if (mine === undefined) throw refuse(`${String(effect.account)} is not an open account of ${actor}`);
+  const mine = holder === actor || (handler === TAKES_OTHERS && withinReach(engine, state, actor, text)) ? accountsOf(engine, state, holder).find((a) => a.account === text) : undefined;
+  if (mine === undefined) throw refuse(`${text} is neither an open account of ${actor} nor lying within reach`);
   if (qty > mine.balance) throw refuse(`${String(effect.account)} holds ${mine.balance}, not ${qty}`);
   if (!isSpendable(engine, purpose)) throw refuse(`${String(effect.account)} is set aside (${purpose}), its owner cannot move it`);
   if (physicalItemOf(engine, resource) === null) throw refuse(`${resource} is not a physical thing, it cannot be put down or picked up`);
   const here = posOf(engine, state, actor);
   if (here === null || zoneAt(engine, state, here) === null) throw refuse(`${actor} has no known place to do this in`);
-  return HANDLERS[handler](engine, state, { actor, account: String(effect.account), key, resource, purpose, balance: mine.balance, qty, spot: null, closeEdge: null, openCarry: null, reason: rule.reason, handler }, here);
+  return HANDLERS[handler](engine, state, { actor, holder, account: text, key, resource, purpose, balance: mine.balance, qty, spot: null, closeEdge: null, openCarry: null, reason: rule.reason, handler }, here);
+}
+
+/**
+ * 拿别人的货时自己名下收货的账户：逐件物用同一个实例键（以前拿过又放回别人名下的，账户还开着，直接用），散货新开批次。
+ * @param {StowEngine} engine @param {object} state @param {StowPlan} p @param {boolean} instanced @param {unknown} tx @returns {string}
+ */
+function receiving(engine, state, p, instanced, tx) {
+  if (!instanced) return openAccount(engine, state, p.actor, { kind: p.resource }, p.purpose, tx);
+  const open = accountsOf(engine, state, p.actor).find((a) => a.purpose === p.purpose && a.resource === p.resource && a.key === p.key);
+  return open === undefined ? openAccount(engine, state, p.actor, { kind: p.resource, key: p.key }, p.purpose, tx) : open.account;
 }
 
 /**
@@ -149,8 +153,10 @@ function planStow(engine, state, effect) {
  * @param {StowEngine} engine @param {object} state @param {StowPlan} p @param {unknown} tx
  */
 function writePlan(engine, state, p, tx) {
-  const whole = p.qty === p.balance;
-  const to = whole ? p.account : openAccount(engine, state, p.actor, { kind: p.resource }, p.purpose, tx);
+  // 别人的货拿到自己名下：逐件物的键就是实例，照用；散货开自己的新批次。
+  const instanced = p.key.startsWith(String(Object(ruleValue(engine.docData, LEDGER, ACCOUNT))[INSTANCE_LOT]));
+  const to = p.holder !== p.actor ? receiving(engine, state, p, instanced, tx)
+    : p.qty === p.balance ? p.account : openAccount(engine, state, p.actor, { kind: p.resource }, p.purpose, tx);
   post(engine, state, { legs: [{ account: p.account, delta: -p.qty }, { account: to, delta: p.qty, lot: { splitFrom: p.key, spot: p.spot } }], reason: p.reason, refs: { holder: p.actor, stow: p.handler } }, tx);
   if (p.closeEdge !== null) closeHolding(engine, state, p.closeEdge, tx);
   if (p.openCarry !== null) openHolding(engine, state, { kind: p.openCarry.kind, holder: p.actor, subject: p.openCarry.subject, terms: {} }, tx);

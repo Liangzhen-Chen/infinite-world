@@ -76,7 +76,7 @@
     "res_clay_pot": {"src_genesis": {"activeFromDay": 0, "activeToDay": 0, "limit": null}},
     "res_clothes": {"src_genesis": {"activeFromDay": 0, "activeToDay": 0, "limit": null}},
     "res_cooking_pot": {"src_genesis": {"activeFromDay": 0, "activeToDay": 0, "limit": null}},
-    "res_parchment": {"src_genesis": {"activeFromDay": 0, "activeToDay": 0, "limit": null}},
+    "res_oats": {"src_genesis": {"activeFromDay": 0, "activeToDay": 0, "limit": null}}, "res_parchment": {"src_genesis": {"activeFromDay": 0, "activeToDay": 0, "limit": null}},
     "res_quill_set": {"src_genesis": {"activeFromDay": 0, "activeToDay": 0, "limit": null}},
     "res_ration": {"src_genesis": {"activeFromDay": 0, "activeToDay": 0, "limit": null}},
     "res_whittling_knife": {"src_genesis": {"activeFromDay": 0, "activeToDay": 0, "limit": null}}

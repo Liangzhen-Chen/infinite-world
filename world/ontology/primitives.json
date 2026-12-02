@@ -274,6 +274,42 @@
    "optional": {
     "route": "ref"
    }
+  },
+  {
+   "op": "ingest.stock",
+   "family": "ingest",
+   "channel": "ledger",
+   "required": {
+    "actor": "id",
+    "place": "id",
+    "stock": "ref",
+    "qty": "integer"
+   }
+  },
+  {
+   "op": "provision",
+   "family": "provision",
+   "channel": "ledger",
+   "required": {
+    "holder": "id"
+   }
+  },
+  {
+   "op": "walk",
+   "family": "walk",
+   "channel": "position",
+   "required": {
+    "actor": "id",
+    "place": "id"
+   }
+  },
+  {
+   "op": "sleep",
+   "family": "sleep",
+   "channel": "status",
+   "required": {
+    "actor": "id"
+   }
   }
  ]
 }

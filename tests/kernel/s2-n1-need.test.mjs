@@ -102,7 +102,12 @@ test('整拍对齐（R21-1.8、卷二十 :505）：边界前 1 分钟没有实�
   const { g, av } = await opened('n1-beat-');
   toBeforeBoundary(g);
   assert.equal(g.state.statuses?.[av], undefined);
-  assert.equal(verbs(g, HEALTH.verbs.onset).length, 0);
+  // 居民会自己行动（ALIVE-1，李白 12-01 批 T3）：吃喝睡之前先结算到当刻，所以首拍前就有他们的 onset。化身仍恰为 0；每一条的主体都是会自己拿主意的居民，且留有结算记录。
+  assert.equal(verbsOf(g, HEALTH.verbs.onset, av).length, 0);
+  for (const e of verbs(g, HEALTH.verbs.onset)) {
+    assert.ok(g.state.minds[e.payload.subject] !== undefined, `${e.payload.subject} 是会自己拿主意的居民`);
+    assert.ok(Number.isInteger(g.state.needSettled?.[e.payload.subject]), `${e.payload.subject} 结算过`);
+  }
   assert.equal(g.advance(1).ok, true);
   assert.equal(clock(g) % HEALTH.tick, 0);
   const primaries = Object.entries(NEEDS).filter(([id]) => !pointed.has(id)).map(([, e]) => e.status).sort();

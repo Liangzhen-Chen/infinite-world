@@ -2,8 +2,10 @@
 // 推进在事务外调用：外来推进请求（advanceRequest）按效果原语 time 走 processInput，提交后由 advance 按步长分步，每步一个事务；时钟只经存储层 writePath 写，路径来自 engine.P（卷二 :536）。
 
 import { KernelError } from './errors.mjs';
-import { readPath, writePath } from './storage.mjs';
-import { processInput, runTransaction } from './transaction.mjs';
+import { matchPaths, readPath, writePath } from './storage.mjs';
+import { stateIndex } from './memo.mjs';
+import { GRAMMAR_TOKENS } from './handles.mjs';
+import { processInput, runTransaction, settleActivity } from './transaction.mjs';
 import { appendEntry, nextRequestSeq } from './save.mjs';
 
 /** 时钟分钟（卷二 :1014）。 @param {any} engine @param {any} state @returns {number} */
@@ -56,35 +58,152 @@ function toNextBeat(h, minute) {
   return h.cadence - r;
 }
 
+const ACTIVITIES = 'activities_due';
+const DUE_QUEUE = 'kernel/scheduler.mjs#queueOf:';
+
+/**
+ * 按时刻排的队列：各人的时刻、每个时刻有谁、出现过的时刻的小顶堆（每个时刻恰一项；空了的桶留到排到堆顶时才删）。
+ * @typedef {{at: Map<string, number>, buckets: Map<number, Set<string>>, heap: number[]}} DueQueue
+ */
+/** 某个实体在登记路径上的时刻（如 engine.P.activities_due），`*` 是全部实体；路径须是「顶层键.实体.字段」。 @typedef {(id: string) => import('./types.d.ts').StatePath<string>} DuePath */
+
+/** 把 minute 放进小顶堆。 @param {number[]} heap @param {number} minute */
+function heapPush(heap, minute) {
+  let i = heap.length;
+  while (i > 0 && heap[(i - 1) >> 1] > minute) { heap[i] = heap[(i - 1) >> 1]; i = (i - 1) >> 1; }
+  heap[i] = minute;
+}
+
+/** 去掉小顶堆的堆顶。 @param {number[]} heap */
+function heapDrop(heap) {
+  const last = Number(heap.pop());
+  if (heap.length === 0) return;
+  let i = 0;
+  for (let c = 1; c < heap.length; c = 2 * i + 1) {
+    if (c + 1 < heap.length && heap[c + 1] < heap[c]) c += 1;
+    if (heap[c] >= last) break;
+    heap[i] = heap[c];
+    i = c;
+  }
+  heap[i] = last;
+}
+
+/** 把一个实体挪到 minute（undefined 即没有时刻，移出）。 @param {DueQueue} q @param {string} id @param {number | undefined} minute */
+function enqueue(q, id, minute) {
+  const old = q.at.get(id);
+  if (old === minute) return;
+  if (old !== undefined) q.buckets.get(old)?.delete(id);
+  if (minute === undefined) { q.at.delete(id); return; }
+  q.at.set(id, minute);
+  const bucket = q.buckets.get(minute);
+  if (bucket !== undefined) { bucket.add(id); return; }
+  q.buckets.set(minute, new Set([id]));
+  heapPush(q.heap, minute);
+}
+
+/**
+ * 某条时刻路径上全部实体的队列。由状态推出，可随时重建，不进存档；写一个人只改这一个人（memo.mjs#stateIndex），事务撤回也跟着改回。
+ * @param {Parameters<typeof matchPaths>[0]} engine @param {Parameters<typeof matchPaths>[1]} state @param {DuePath} pathOf @returns {DueQueue}
+ */
+function queueOf(engine, state, pathOf) {
+  const { pattern, segs } = pathOf(GRAMMAR_TOKENS.wildcard);
+  const build = () => {
+    /** @type {DueQueue} */
+    const q = { at: new Map(), buckets: new Map(), heap: [] };
+    for (const { keys, value } of matchPaths(engine, state, pattern, {})) enqueue(q, keys[0], Number(value));
+    return q;
+  };
+  return stateIndex(state, DUE_QUEUE + pattern, segs[0], build, (q, id) => {
+    const value = readPath(state, pathOf(id));
+    enqueue(q, id, value === undefined ? undefined : Number(value));
+  });
+}
+
+/**
+ * 最早的时刻；一个也没有为 null。活动到期与居民的决策时刻同用。
+ * @param {Parameters<typeof queueOf>[0]} engine @param {Parameters<typeof queueOf>[1]} state @param {DuePath} pathOf @returns {number | null}
+ */
+export function firstDue(engine, state, pathOf) {
+  const { heap, buckets } = queueOf(engine, state, pathOf);
+  while (heap.length > 0 && buckets.get(heap[0])?.size === 0) { buckets.delete(heap[0]); heapDrop(heap); }
+  return heap.length === 0 ? null : heap[0];
+}
+
+/**
+ * 时刻不晚于 at 的实体：按时刻升序，同刻按 id 升序，与进队先后无关（重建与增量给的次序相同）。只看堆里不晚于 at 的几项，不过一遍所有人。
+ * @param {Parameters<typeof queueOf>[0]} engine @param {Parameters<typeof queueOf>[1]} state @param {DuePath} pathOf @param {number} at @returns {string[]}
+ */
+export function dueBy(engine, state, pathOf, at) {
+  const { heap, buckets } = queueOf(engine, state, pathOf);
+  /** @type {number[]} */
+  const minutes = [];
+  const walk = (/** @type {number} */ i) => { if (i < heap.length && heap[i] <= at) { minutes.push(heap[i]); walk(2 * i + 1); walk(2 * i + 2); } };
+  walk(0);
+  return minutes.sort((a, b) => a - b).flatMap((m) => [...(buckets.get(m) ?? [])].sort());
+}
+
+/**
+ * 同一分钟里几个行动者谁先：按 engine.tieOrder（五段抽取键）升序，不按 id，免得 id 小的总占先。
+ * @param {Parameters<typeof matchPaths>[0]} engine @param {Parameters<typeof matchPaths>[1]} state @param {ReadonlyArray<string>} actors @param {number} at @returns {string[]}
+ */
+function inTieOrder(engine, state, actors, at) {
+  if (actors.length < 2) return [...actors];
+  const tie = new Map(actors.map((a) => [a, String(engine.tieOrder(state, a, at))]));
+  return [...actors].sort((a, b) => (String(tie.get(a)) < String(tie.get(b)) ? -1 : 1));
+}
+
 /**
  * 纯推进 minutes 分钟，不记输入（提交后推进调它；外来推进请求走 advanceRequest）：每步取 min(heartbeatStepMinutes, 余下分钟, 各节拍钩子到下一个节拍的分钟数)（卷二十 :505 规则 2 的钩子节拍一半；到期堆一半归 S2-D）。
  * 每步一个事务：先调逐步钩子 engine.advanceHooks，写时钟，新时钟恰是某节拍钩子的边界即按 engine.cadenceHooks 的次序（装配层已排好）在同一事务里调它 fn(engine, state, tx, 边界分钟)。
+ * 步长另以最近一件活动的到期时刻和最近一次决策时刻（engine.agenda.nextAt）为限；时钟与节拍提交后，恰在此刻到期的活动逐件各用一个事务落账（settleActivity），一件落不成不牵连别的；
+ * watch 是调用方关心的行动者，它那件活动的落账结果放在返回值 settled 里。
  * 该步钩子经 txEmit 发出的事件随该步提交按序记进日志簿，与 transaction.mjs#processProposal 同一落簿写法（卷二 :557；FIX-0B），
  * 编号取当前请求的编号（日志最后一条的 seq）；复演时同一管线重发同样的条目。某步被拒则该步整步作废（事件随之丢弃），时钟停在上一步，返回 {ok:false, code, advancedMinutes}。
- * @param {any} engine @param {any} state @param {import('./save.mjs').LogBook} book 日志簿（只追加本推进各步的事件，不记输入） @param {number} minutes
- * @returns {{ok: boolean, advancedMinutes: number, code?: any}}
+ * @param {any} engine @param {any} state @param {import('./save.mjs').LogBook} book 日志簿（只追加本推进各步的事件，不记输入） @param {number} minutes @param {string} [watch]
+ * @returns {{ok: boolean, advancedMinutes: number, code?: any, settled?: {ok: boolean, code?: string}}}
  */
-export function advance(engine, state, book, minutes) {
+export function advance(engine, state, book, minutes, watch) {
   const stepMax = checkAdvance(engine, minutes);
   const { P } = engine;
+  const tracked = Object.hasOwn(P, ACTIVITIES);
   /** @type {ReadonlyArray<{fn: Function, cadence: number, phaseOffset: number}>} */
   const beats = Array.isArray(engine.cadenceHooks) ? engine.cadenceHooks : [];
   let done = 0;
+  /** @type {{ok: boolean, code?: string} | undefined} */
+  let settled;
   while (done < minutes) {
     const now = readPath(state, P.clock_minute());
-    const step = beats.reduce((m, h) => Math.min(m, toNextBeat(h, now)), Math.min(stepMax, minutes - done));
+    const next = tracked ? firstDue(engine, state, P.activities_due) : null;
+    const wake = engine.agenda === undefined ? null : engine.agenda.nextAt(state);
+    const span = Math.min(minutes - done, next === null ? Infinity : next - now, wake === null ? Infinity : Math.max(1, wake - now));
+    const step = beats.reduce((m, h) => Math.min(m, toNextBeat(h, now)), Math.min(stepMax, span));
     const at = now + step;
     const r = runTransaction(engine, state, (tx) => {
       for (const hook of engine.advanceHooks) hook(engine, state, tx, step);
       writePath(state, P.clock_minute(), at, tx);
       for (const h of beats) if (toNextBeat(h, at) === h.cadence) h.fn(engine, state, tx, at);
     });
-    if (!r.ok) return { ok: false, code: r.code, advancedMinutes: done };
+    if (!r.ok) return { ok: false, code: r.code, advancedMinutes: done, settled };
     const seq = nextRequestSeq(book) - 1;
     for (const ev of r.events || []) appendEntry(book, { seq, kind: 'event', ok: true, verb: ev.verb, payload: ev.payload, targets: ev.targets });
     done += step;
+    const ended = inTieOrder(engine, state, tracked ? dueBy(engine, state, P.activities_due, at) : [], at);
+    for (const actor of ended) {
+      // 前面的落账可能让后面的人没了（活动记录随终止删去），落账前再看一眼。
+      if (readPath(state, P.activities_due(actor)) === undefined) continue;
+      const out = settleActivity(engine, state, actor);
+      for (const ev of out.events) appendEntry(book, { seq, kind: 'event', ok: true, verb: ev.verb, payload: ev.payload, targets: ev.targets });
+      if (!out.ok) appendEntry(book, { seq, kind: 'event', ok: false, code: out.code, actor });
+      if (actor === watch) settled = out;
+    }
+    // 落账都做完，再让此刻该拿主意的行动者（到了决策时刻的、活动刚结束的）逐个决定：看到的都是同一刻落完账的世界。
+    if (engine.agenda !== undefined) {
+      for (const actor of inTieOrder(engine, state, engine.agenda.dueAt(state, at, ended), at)) {
+        for (const ev of engine.agenda.decide(state, actor, at)) appendEntry(book, { seq, kind: 'event', ok: true, verb: ev.verb, payload: ev.payload, targets: ev.targets });
+      }
+    }
   }
-  return { ok: true, advancedMinutes: done };
+  return { ok: true, advancedMinutes: done, settled };
 }
 
 /**

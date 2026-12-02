@@ -7,6 +7,7 @@ import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { accountsOf, openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
+import { dim } from '../../server-plugin/kernel/dimensions.mjs';
 import { bodyView } from '../../server-plugin/rules/body/body.mjs';
 import { severityOf, statusView, addStatus } from '../../server-plugin/rules/status/status.mjs';
 import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
@@ -38,6 +39,14 @@ const draw = (g, minutes) => g.act({ act: 'act_take_stock', slots: { point: menu
 const eat = (g, resource, qty) => g.act({ act: 'act_ingest', slots: { goods: menuOf(g, 'act_ingest').slots.goods.indexOf(resource) }, numbers: { qty } });
 const acct = (g, who, resource) => accountsOf(g.engine, g.state, who).find((a) => a.resource === resource && a.balance > 0);
 const propose = (g, who, account, qty, more = {}) => g.submitProposal({ effects: [{ op: 'ingest', actor: who, account, qty, ...more }] });
+/** 胃容量（升）：按数据与主体性别取（化身是成年人）。 */
+const capacityOf = (g, who) => Object(ruleValue(g.engine.docData, 'body', 'stomach')).capacityL[dim(g.engine, g.state, 'person', who, 'sex').value];
+/** 某物态从满胃到排空要等的分钟数（排空曲线末点）。 */
+const emptyAfter = (g, matter) => Object(ruleValue(g.engine.docData, 'body', 'stomach')).emptying[matter].at(-1)[0];
+/** 空腹时一次最多吃喝几件（升数 ÷ 每件体积，向下取整）。 */
+const mostAtOnce = (g, who, litersEach) => Math.floor(capacityOf(g, who) / litersEach + 1e-9);
+const WATER_L = 0.25; // 每件水 0.25 kg，密度 1 kg/L
+const OATS_L = 0.5 / 1.3; // 每件燕麦 0.5 kg，密度 1.3 kg/L
 const snap = (g) => JSON.stringify({ s: g.state, c: clockMinute(g.engine, g.state) });
 const sunk = (g, resource) => Number(Object(Object(Object(g.state.ledgerTotals)[resource]).sink_consume).cumulative || 0);
 /** 造前提：以开局来源给某人一批货（账本唯一入口，守恒照核）。 */
@@ -54,9 +63,9 @@ function grant(g, who, resource, qty, spot) {
 
 test('1. 喝水走菜单：账户扣、去处记、口渴按手算下降、耗时按液体速率进一、守恒零违例', async () => {
   const { g, who } = await boot('ing-drink-');
-  assert.equal(menuOf(g, 'act_ingest'), undefined, '身上没有一样对 TA 有供给的东西，菜单就没有吃喝；锅罐、铜钱、衣物都不算');
+  assert.deepEqual(menuOf(g, 'act_ingest').slots.goods, ['res_oats'], '开局能吃喝的只有住处那批燕麦；锅罐、铜钱、衣物都不算');
   assert.equal(draw(g, 5).ok, true);
-  assert.deepEqual(menuOf(g, 'act_ingest').slots.goods, ['res_water']);
+  assert.deepEqual(menuOf(g, 'act_ingest').slots.goods, ['res_oats', 'res_water']);
   assert.equal(g.advance(1440).ok, true);
   const before = severityOf(g.engine, g.state, who, THIRST);
   const had = acct(g, who, 'res_water').balance;
@@ -64,16 +73,51 @@ test('1. 喝水走菜单：账户扣、去处记、口渴按手算下降、耗�
   const pace = Object(ruleValue(g.engine.docData, 'body', 'intake')).paceKgPerMinute;
   const n = 4;
   const drunk = sunk(g, 'res_water');
+  const mark = g.logBook.entries.length;
   const kg = n * 0.25;
   assert.equal(eat(g, 'res_water', n).ok, true);
   assert.equal(clockMinute(g.engine, g.state) - t, Math.ceil(kg / pace.matter_liquid));
   assert.equal(acct(g, who, 'res_water').balance, had - n);
-  assert.equal(sunk(g, 'res_water') - drunk, n, '去处恰多这几件');
+  // 居民同时也在喝水（ALIVE-1，李白 12-01 批 T2）：本人记入去处的恰是这几件；全世界去处的增量恰等于这段日志里所有人记入的合计。
+  const drained = g.logBook.entries.slice(mark).flatMap((e) => (Array.isArray(e.payload?.legs) ? e.payload.legs.filter((l) => l.sink === 'sink_consume' && l.resource === 'res_water').map((l) => ({ by: e.payload.refs.holder, qty: l.qty })) : []));
+  const piecesOf = (list) => list.reduce((s, x) => s + x.qty, 0);
+  assert.equal(piecesOf(drained.filter((x) => x.by === who)), n, '本人去处恰多这几件');
+  assert.equal(sunk(g, 'res_water') - drunk, piecesOf(drained), '全世界去处的增量恰等于各人合计');
   // 供给 = 1 kg × 1 L/kg × 人对水的利用比例 0.97；储备 = 体重 × 0.2（升）。式子的截断误差不超过 10⁻⁴ 量级。
+  // 落账前先结算上一整拍以来新缺的水：before 是上一整拍的数，所以要扣掉这一段（分钟 ÷ 1440 × 日需水量）。
+  const tick = Number(ruleValue(g.engine.docData, 'health', 'tickMinutes'));
+  const end = clockMinute(g.engine, g.state);
+  assert.equal(Math.floor(t / tick), Math.floor(end / tick), '前提：喝水期间没有跨过整拍');
+  const grown = ((end % tick) / 1440) * g.views.metabolismOf(who).water.base;
+  assert.ok(grown > 0, '前提：离上一整拍有一段时间');
   const mass = bodyView(g.engine, g.state, who).massKg.value;
   const drop = Number(before - severityOf(g.engine, g.state, who, THIRST)) / 1e8;
-  assert.ok(Math.abs(drop - (kg * 0.97) / (mass * 0.2)) < 1e-4, String(drop));
+  assert.ok(Math.abs(drop - (kg * 0.97 - grown) / (mass * 0.2)) < 1e-4, String(drop));
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
+});
+
+test('1b. 不重复算：两拍之间喝过水的人，到下一整拍只涨喝完以后那一段；再下一拍照旧涨满一整拍；没吃喝过的人不留结算时刻', async () => {
+  const { g, who } = await boot('ing-anchor-');
+  assert.equal(draw(g, 5).ok, true);
+  assert.equal(g.advance(1440).ok, true);
+  assert.equal(g.state.needSettled?.[who], undefined, '本人还没吃喝过，不留结算时刻（居民自己吃喝，各有各的）');
+  const tick = Number(ruleValue(g.engine.docData, 'health', 'tickMinutes'));
+  assert.equal(eat(g, 'res_water', 2).ok, true);
+  const end = clockMinute(g.engine, g.state);
+  assert.equal(g.state.needSettled[who], end);
+  const s0 = severityOf(g.engine, g.state, who, THIRST);
+  assert.ok(s0 > 0n, '前提：没喝到不渴');
+  const reserve = bodyView(g.engine, g.state, who).massKg.value * 0.2;
+  const perMinute = g.views.metabolismOf(who).water.base / 1440 / reserve;
+  const left = tick - (end % tick);
+  assert.ok(left > 0 && left < tick, '前提：喝完时在两拍之间');
+  const grew = (from) => Number(severityOf(g.engine, g.state, who, THIRST) - from) / 1e8;
+  assert.equal(g.advance(left).ok, true);
+  assert.ok(Math.abs(grew(s0) - left * perMinute) < 1e-5, String(grew(s0)));
+  assert.equal(g.state.needSettled?.[who], undefined);
+  const s1 = severityOf(g.engine, g.state, who, THIRST);
+  assert.equal(g.advance(tick).ok, true);
+  assert.ok(Math.abs(grew(s1) - tick * perMinute) < 1e-5, String(grew(s1)));
 });
 
 test('2. 吃走同一个动作：燕麦补饱腹，多出的按转存规则补储备；一次吃多久只看质量和速率，不设时长上限', async () => {
@@ -85,17 +129,74 @@ test('2. 吃走同一个动作：燕麦补饱腹，多出的按转存规则补�
   const starving = severityOf(g.engine, g.state, who, 'status_starving');
   assert.ok(starving > 0n);
   const pace = Object(ruleValue(g.engine.docData, 'body', 'intake')).paceKgPerMinute;
+  // 胃装得下几件就分几顿吃：合计仍是 4 件（2 千克），每顿的耗时各自按速率进一；两顿之间等胃排空。
+  const most = mostAtOnce(g, who, OATS_L);
+  const meals = (n) => { const out = []; for (let left = n; left > 0; left -= most) out.push(Math.min(most, left)); return out; };
+  const gap = emptyAfter(g, 'matter_solid');
+  const eatMeals = (n, go) => meals(n).reduce((sum, qty) => {
+    const t = clockMinute(g.engine, g.state);
+    const r = go(qty);
+    assert.equal(r.ok, true, JSON.stringify(r));
+    const took = clockMinute(g.engine, g.state) - t;
+    assert.equal(took, Math.ceil((qty * 0.5) / pace.matter_solid));
+    assert.equal(g.advance(gap).ok, true);
+    return sum + took;
+  }, 0);
+  const first = meals(4)[0];
   const t = clockMinute(g.engine, g.state);
-  assert.equal(eat(g, 'res_oats', 4).ok, true);
-  assert.equal(clockMinute(g.engine, g.state) - t, Math.ceil((4 * 0.5) / pace.matter_solid));
+  assert.equal(eat(g, 'res_oats', first).ok, true);
+  assert.equal(clockMinute(g.engine, g.state) - t, Math.ceil((first * 0.5) / pace.matter_solid));
   assert.ok(!statusView(g.engine, g.state, who).some((s) => s.instance === 'status_hungry') || severityOf(g.engine, g.state, who, 'status_hungry') < 10000000n);
   assert.ok(severityOf(g.engine, g.state, who, 'status_starving') < starving, '饱腹补满后多出的补了体内储备');
-  // 再吃 10 件（5 千克）：按速率要 72 分钟，比原来写死的一次 60 分钟长，照样吃得成，时间如数推进。
-  const long = Math.ceil((10 * 0.5) / pace.matter_solid);
+  assert.equal(g.advance(gap).ok, true);
+  if (first < 4) eatMeals(4 - first, (qty) => eat(g, 'res_oats', qty));
+  // 再吃 10 件（5 千克）：分几顿吃完，吃的时间合计超过原来写死的一次 60 分钟，时间如数推进。
+  const long = meals(10).reduce((sum, qty) => sum + Math.ceil((qty * 0.5) / pace.matter_solid), 0);
   assert.ok(long > 60);
-  const t2 = clockMinute(g.engine, g.state);
-  assert.equal(propose(g, who, account, 10).ok, true);
-  assert.equal(clockMinute(g.engine, g.state) - t2, long);
+  assert.equal(eatMeals(10, (qty) => propose(g, who, account, qty)), long);
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+  // 一顿没有时长上限：内存副本里把吃固体的速率放慢，胃装得下的一顿就要一个多小时，照样吃得成。
+  const slow = await boot('ing-slow-', (raw) => {
+    withOats(raw);
+    raw.tableDocs.body.rows.find((x) => x.key === 'intake').value.paceKgPerMinute.matter_solid = 0.02;
+  });
+  const slowOats = grant(slow.g, slow.who, 'res_oats', 5);
+  const slowQty = mostAtOnce(slow.g, slow.who, OATS_L);
+  const slowMinutes = Math.ceil((slowQty * 0.5) / 0.02);
+  assert.ok(slowMinutes > 60);
+  const t2 = clockMinute(slow.g.engine, slow.g.state);
+  assert.equal(propose(slow.g, slow.who, slowOats, slowQty).ok, true);
+  assert.equal(clockMinute(slow.g.engine, slow.g.state) - t2, slowMinutes);
+  assert.deepEqual(conservationCheck(slow.g.engine, slow.g.state), []);
+});
+
+test('2b. 胃装不下就拒：空腹多一件也不行，恰好装满可以；满了一件也加不进，等排空后又能吃；水按水的排空快慢', async () => {
+  const { g, who } = await boot('ing-cap-', withOats);
+  const oats = grant(g, who, 'res_oats', 20);
+  const most = mostAtOnce(g, who, OATS_L);
+  const refused = (account, n) => { const s = snap(g); const r = propose(g, who, account, n); assert.deepEqual([r.ok, r.code], [false, 'E-ACT-PRECONDITION']); assert.equal(snap(g), s, '拒绝时状态与时钟不变'); };
+  refused(oats, most + 1);
+  assert.equal(propose(g, who, oats, most).ok, true);
+  refused(oats, most);
+  const gap = emptyAfter(g, 'matter_solid');
+  // 过一段（排空曲线第二个点）：胃里还剩那一份，能再装几件按手算；多一件拒，恰好这么多可以。
+  const [mins, left] = Object(ruleValue(g.engine.docData, 'body', 'stomach')).emptying.matter_solid[1];
+  assert.equal(g.advance(mins).ok, true);
+  const fits = Math.floor((capacityOf(g, who) - most * OATS_L * left) / OATS_L + 1e-9);
+  assert.ok(fits >= 1 && fits < most, '前提：装得下一些，但装不下一整顿');
+  refused(oats, fits + 1);
+  assert.equal(propose(g, who, oats, fits).ok, true);
+  assert.equal(g.advance(gap).ok, true);
+  assert.equal(propose(g, who, oats, most).ok, true, '排空后又能吃一整顿');
+  assert.equal(g.advance(gap).ok, true);
+  assert.equal(draw(g, 10).ok, true);
+  const water = acct(g, who, 'res_water').account;
+  const cups = mostAtOnce(g, who, WATER_L);
+  refused(water, cups + 1);
+  assert.equal(propose(g, who, water, cups).ok, true);
+  refused(water, cups);
+  assert.equal(g.advance(emptyAfter(g, 'matter_liquid')).ok, true);
+  assert.equal(propose(g, who, water, cups).ok, true, '水排得快，不用等固体那么久');
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
 });
 
@@ -181,8 +282,15 @@ test('6. 断水必死与主动喝水的对照：同样的开局，一滴不喝�
   for (let now = start; now < deathAt; now = clockMinute(wet.g.engine, wet.g.state)) {
     const drew = draw(wet.g, 10);
     assert.equal(drew.ok, true, JSON.stringify(drew));
-    const drank = eat(wet.g, 'res_water', Math.min(need, acct(wet.g, wet.who, 'res_water').balance));
-    assert.equal(drank.ok, true, JSON.stringify(drank));
+    // 一次喝不下一天的量：分几次喝够当天的需要，两次之间等胃里的水排空。
+    let want = Math.min(need, acct(wet.g, wet.who, 'res_water').balance);
+    while (want > 0) {
+      const cups = Math.min(want, mostAtOnce(wet.g, wet.who, WATER_L));
+      const drank = eat(wet.g, 'res_water', cups);
+      assert.equal(drank.ok, true, JSON.stringify(drank));
+      want -= cups;
+      if (want > 0) assert.equal(wet.g.advance(emptyAfter(wet.g, 'matter_liquid')).ok, true);
+    }
     const left = deathAt - clockMinute(wet.g.engine, wet.g.state);
     if (left > 0) assert.equal(wet.g.advance(Math.min(1440, left)).ok, true);
   }

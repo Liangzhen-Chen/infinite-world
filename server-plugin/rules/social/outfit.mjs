@@ -142,10 +142,25 @@ function originEntry(engine, state, personId) {
  * @param {import('./holdings.mjs').SocialEngine} engine @param {object} state @param {string} costPurpose @param {string} item 物品实例或模板 id @param {number} n
  * @returns {{attrs: Record<string, number>}}
  */
-function genesisLot(engine, state, costPurpose, item, n) {
+export function genesisLot(engine, state, costPurpose, item, n) {
   const f = priceFor(engine, state, costPurpose, { item, qty: n }, { scope: null });
   if (!f.known || f.value === null) return { attrs: {} };
   return { attrs: { costBasis: Number(fixedUnits(f.value) / fixedScale()) } };
+}
+
+/**
+ * 建一件逐件的起始物实例（id = 物品表首前缀 + outfit.idInfix + 主人 id 去前缀 + _ + 序号，模板取物品行），返回 id；来历起始物与开局住处器具同用。
+ * @param {import('./holdings.mjs').SocialEngine} engine @param {object} state @param {Instance} x @param {string} stem @param {unknown} tx @returns {string}
+ */
+export function startingInstance(engine, state, x, stem, tx) {
+  const kind = String(engine.registry.kindOfLoaded(x.item));
+  const rec = engine.registry.kindIds.get(kind);
+  const prefix = rec && Array.isArray(rec.idPrefix) ? rec.idPrefix[0] : undefined;
+  if (typeof prefix !== 'string') throw new KernelError('E-DIM-REF-MISSING', {}, `kind ${kind}: no id prefix to derive an instance id`);
+  const id = `${prefix}${String(outfitRule(engine).idInfix)}${stem}_${x.seq}`;
+  createEntity(state, id, kind, {}, tx, x.item);
+  instantiateEntity(state, id, tx);
+  return id;
 }
 
 /**
@@ -171,13 +186,7 @@ export function outfitFromOrigin(engine, state, personId, tx) {
   /** @type {Map<number, string>} */
   const ids = new Map();
   for (const x of plan.instances) {
-    const kind = String(engine.registry.kindOfLoaded(x.item));
-    const rec = engine.registry.kindIds.get(kind);
-    const prefix = rec && Array.isArray(rec.idPrefix) ? rec.idPrefix[0] : undefined;
-    if (typeof prefix !== 'string') throw new KernelError('E-DIM-REF-MISSING', {}, `kind ${kind}: no id prefix to derive an instance id`);
-    const id = `${prefix}${String(o.idInfix)}${stem}_${x.seq}`;
-    createEntity(state, id, kind, {}, tx, x.item);
-    instantiateEntity(state, id, tx);
+    const id = startingInstance(engine, state, x, stem, tx);
     ids.set(x.seq, id);
     give(resourceOfItem(engine, x.item), `${lotPrefix}${id}`, id, 1, { instance: id });
   }

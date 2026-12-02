@@ -40,7 +40,12 @@ export function orgIdsOf(engine) {
  * @param {PolityEngine} engine @param {object} state @returns {string[]}
  */
 export function settlementOrgsOf(engine, state) {
-  return orgIdsOf(engine).filter((id) => Object(vocabEntry(engine, ORGKIND_FAMILY, dim(engine, state, ORG_KIND, id, DIM.orgKind).value))[SETTLEMENT_FIELD] === true);
+  return orgIdsOf(engine).filter((id) => isSettlementOrg(engine, state, id));
+}
+
+/** 一个组织是不是聚落组织（settlementOrgsOf 同一处判；只问一个时用它，不把全部组织过一遍）。 @param {PolityEngine} engine @param {object} state @param {string} id @returns {boolean} */
+export function isSettlementOrg(engine, state, id) {
+  return Object(vocabEntry(engine, ORGKIND_FAMILY, dim(engine, state, ORG_KIND, id, DIM.orgKind).value))[SETTLEMENT_FIELD] === true;
 }
 
 /**

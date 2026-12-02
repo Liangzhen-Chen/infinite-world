@@ -1,5 +1,7 @@
 {
  "stateKeys": {
+  "needSettled": {"writers": {"*": {"create": ["rules/status/need.mjs"], "rewrite": "rules/status/need.mjs", "rewriteRows": "all", "viaRelocate": false}}, "subjectRecords": {"needSettled.*": {"recordClass": "rcls_activity", "subjectSegments": [1]}}},
+  "stomach": {"writers": {"*": {"create": ["rules/status/stomach.mjs"], "rewrite": "rules/status/stomach.mjs", "rewriteRows": "all", "viaRelocate": false}}, "subjectRecords": {"stomach.*": {"recordClass": "rcls_activity", "subjectSegments": [1]}}},
   "statuses": {"writers": {
    "*.*.severity": {"create": ["rules/status/status.mjs"], "rewrite": "rules/status/status.mjs", "rewriteRows": "all", "viaRelocate": false},
    "*.*.peak": {"create": ["rules/status/status.mjs"], "rewrite": "rules/status/status.mjs", "rewriteRows": "all", "viaRelocate": false},
@@ -7,18 +9,24 @@
   }}
  },
  "pathTypes": {
+  "needSettled.*": "integer:minute",
+  "stomach.*": "opaque:胃里还没排空的各笔 {matter, liters, at}（rules/status/stomach.mjs）",
   "statuses.*.*.severity": "number:fraction",
   "statuses.*.*.peak": "number:fraction",
   "statuses.*.*.onset": "integer:minute"
  },
  "keyKinds": {
+  "needSettled.*": [["person"]],
+  "stomach.*": [["person"]],
   "statuses.*.*.severity": [["org", "person", "place"], "event"],
   "statuses.*.*.peak": [["org", "person", "place"], "event"],
   "statuses.*.*.onset": [["org", "person", "place"], "event"]
  },
  "systems": {
   "healthNeed": {"cadenceHook": {"handler": "rules/status/need.mjs#needTick", "cadenceTable": "health", "cadenceKey": "tickMinutes", "phaseOffset": 0, "phase": "body", "sortKey": 0}},
-  "ingest": {"primitiveWriter": {"ops": ["ingest"], "handler": "rules/status/ingest.mjs#ingestWriter"}}
+  "ingest": {"primitiveWriter": {"ops": ["ingest"], "handler": "rules/status/ingest.mjs#ingestWriter"}},
+  "ingestStock": {"primitiveWriter": {"ops": ["ingest.stock"], "handler": "rules/status/ingest.mjs#ingestStockWriter"}},
+  "sleep": {"primitiveWriter": {"ops": ["sleep"], "handler": "rules/status/sleep.mjs#sleepWriter"}}
  },
  "rxNamespaces": [
   {"ns": "actor.present", "type": "boolean", "args": 0, "setFields": [], "entry": "本次意图（或菜单投影）的行动者在不在世界里：没有终止（rules/body/action-capacity.mjs#terminated）且位置 pos 读得到；不问是不是玩家；没有行动者为假（rules/act/catalog.mjs 读数，通用物理动作的 whenRX 读它）", "shape": "boolean", "volume": "亮圳 2026-12-01 11:46（通用动作拆锁：动作前提只写物理条件）；ALIVE-1"},

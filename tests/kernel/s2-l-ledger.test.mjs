@@ -76,6 +76,12 @@ function createFrom(g, template, species) {
   return { r, id: persons(g).find((p) => !before.has(p)) };
 }
 
+/** 移交实物要两人同处（ALIVE-1，李白 12-01 批乙组）：用正式 move 原语把对方放到化身所在的地点。 */
+function bringTogether(g, other) {
+  const r = g.submitProposal({ effects: [{ op: 'move', subject: other, to: g.menu(null).here.place }] });
+  assert.equal(r.ok, true, JSON.stringify(r));
+}
+
 /** 该个体出身条目的起始钱（期望值取世界数据，不取账本）。 */
 function expectedOf(g, id) {
   const origin = dim(g.engine, g.state, 'person', id, ENDOW.originDimension).value;
@@ -133,6 +139,7 @@ test('2 transfer 原语经 submitProposal：两边一减一增、ledgerTotals �
   const tpl = templateWithCoin(raw, from.resource);
   const b = createFrom(g, tpl, species);
   assert.equal(b.r.ok, true, JSON.stringify(b.r));
+  bringTogether(g, b.id);
   const to = moneyOf(g, b.id);
   const totals = clone(g.state.ledgerTotals);
   const r = g.submitProposal({ effects: [{ op: 'transfer', from: from.account, to: to.account, qty: 3 }] });
@@ -275,6 +282,7 @@ test('10 存槽读档复演：开局入账与转移之后 saveDigest 相同，ac
   const a = spawn(g, 0);
   const from = moneyOf(g, a);
   const b = createFrom(g, templateWithCoin(raw, from.resource), g.state.created[a].props.species);
+  bringTogether(g, b.id);
   assert.equal(g.submitProposal({ effects: [{ op: 'transfer', from: from.account, to: moneyOf(g, b.id).account, qty: 2 }] }).ok, true);
   const saved = saveSlot(g);
   const r = replay_apply(loadSlot(saved, { saveRoot: dir }));

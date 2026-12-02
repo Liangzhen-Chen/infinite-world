@@ -237,6 +237,18 @@ test('9. localTrip：同一聚落内往返 = ⌈2 d ÷ 82.02⌉（手算）；�
   assert.throws(() => localTrip(g.engine, g.state, { subject: who, place: 'bld_well_bs', returnExtraKg: 100 }), { code: 'E-ACT-PRECONDITION' }, '回程 100 kg 走不动');
 });
 
+/** 已落地居民的住处份数：每户一份，没有家户的人各一份（只看人物表与谁已落地）。 */
+function homeCount(g) {
+  const rows = g.engine.registry.tables.get('person').rows;
+  const here = Object.keys(rows).filter((id) => rows[id].homePlace && Object.hasOwn(g.state.created, id));
+  return new Set(here.filter((id) => rows[id].household).map((id) => rows[id].household)).size + here.filter((id) => !rows[id].household).length;
+}
+/** 开局每个住处那一份里某物品的件数。 */
+const homeKit = (g) => {
+  const code = g.engine.docData.tableDocs.gen.rows.find((r) => r.key === 'homeProvision').value;
+  return (item) => g.engine.vocab.families.starter_kit.entries[code].items.filter((x) => x.item === item).reduce((s, x) => s + x.n, 0);
+};
+
 test('10. 化身器具走通用起始物流程：1 锅 + 2 陶罐记在化身名下（实例批次各 1 件），不按出身分；起始物账目守恒（src_genesis 累计 = 出身清单 + 器具）', async () => {
   const g0 = await init(express.Router(), { saveRoot: root('take-kit0-') });
   const n = g0.menu(null).affordances[0].slots.origin.length;
@@ -246,8 +258,12 @@ test('10. 化身器具走通用起始物流程：1 锅 + 2 陶罐记在化身名
     assert.equal(held.filter((a) => a.resource === 'res_cooking_pot').reduce((s, a) => s + a.balance, 0), 1, `origin ${originIdx}`);
     assert.equal(held.filter((a) => a.resource === 'res_clay_pot').reduce((s, a) => s + a.balance, 0), 2);
     assert.deepEqual(conservationCheck(g.engine, g.state), []);
-    assert.equal(g.state.ledgerTotals.res_cooking_pot.src_genesis.cumulative, 1);
-    assert.equal(g.state.ledgerTotals.res_clay_pot.src_genesis.cumulative, 2);
+    // 开局另给每个住处一份器具（ALIVE-1，李白 12-01 批甲7）：住处数从人物表推，累计 = 化身那份 + 住处数 × 每份件数。
+    const kit = homeKit(g);
+    const homes = homeCount(g);
+    assert.ok(homes > 0);
+    assert.equal(g.state.ledgerTotals.res_cooking_pot.src_genesis.cumulative, 1 + homes * kit('item_cooking_pot'));
+    assert.equal(g.state.ledgerTotals.res_clay_pot.src_genesis.cumulative, 2 + homes * kit('item_clay_pot'));
   }
 });
 
@@ -272,7 +288,10 @@ test('12. 转走的容器不再盛水：经 transfer 原语把锅、罐的实例
   const JAR = 'res_clay_pot';
   for (const { gone, want } of [{ gone: [POT], want: 12 }, { gone: [JAR], want: 18 }, { gone: [POT, JAR], want: 6 }, { gone: [POT, JAR, JAR], want: 0 }]) {
     const { g, who } = await boot(`take-moved-${gone.length}-${want}-`);
-    const other = [...g.engine.registry.idIndex].find(([id, k]) => k === 'person' && id !== who)[0];
+    // 移交实物要同处（ALIVE-1，李白 12-01 批乙6）：挑一个已落地的真实居民，用正式 move 走到化身这里。
+    const other = [...g.engine.registry.idIndex].find(([id, k]) => k === 'person' && id !== who && g.state.created[id]?.props?.pos !== undefined)[0];
+    const joined = g.submitProposal({ effects: [{ op: 'move', subject: other, to: g.menu(null).here.place }] });
+    assert.equal(joined.ok, true, JSON.stringify(joined));
     for (const res of gone) {
       const from = accountsOf(g.engine, g.state, who).find((a) => a.resource === res && a.balance === 1);
       let to = '';

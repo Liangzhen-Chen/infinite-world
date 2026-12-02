@@ -3,10 +3,12 @@
 // 实现里不出现任何族 id、状态行 id、词表族名或实体 kind：族条目所在的词表族取状态表 family 维度的声明。
 
 import { KernelError } from '../../kernel/errors.mjs';
+import { dimInputsOf } from '../../kernel/dimensions.mjs';
+import { stateMemo } from '../../kernel/memo.mjs';
 import { readPath } from '../../kernel/storage.mjs';
 import { ruleValue } from '../load/registry.mjs';
-import { statusView, statusFamilyOf } from '../status/status.mjs';
-import { bodyView } from './body.mjs';
+import { ownStatusMemo, statusFamilyOf } from '../status/status.mjs';
+import { capabilityFact } from './body.mjs';
 import { capabilityOf, dimKeyOf } from './load.mjs';
 
 /** @typedef {import('../lifecycle/records.mjs').LifeEngine} LifeEngine */
@@ -16,6 +18,7 @@ const TERMINAL_FIELD = 'terminal';
 const INCAPACITATING_FIELD = 'incapacitating';
 // 「视为非清醒」字段（卷二 §1.11 suppressesAwake），清醒线与它比较的能力 dimKey（卷二 :371：awake = consciousness ≥ rules.capacity.awakeMin）。
 const SUPPRESSES_AWAKE_FIELD = 'suppressesAwake';
+const FLAG_FIELDS = Object.freeze([TERMINAL_FIELD, INCAPACITATING_FIELD, SUPPRESSES_AWAKE_FIELD]);
 const AWAKE_MIN = 'awakeMin';
 const CONSCIOUSNESS = 'consciousness';
 // 规则表 rules.capacity 的「有限」档阈值（卷二 §2.5 :528；键是能力的 dimKey）。
@@ -32,16 +35,33 @@ export function terminated(engine, state, subject) {
   const { P } = engine;
   const mark = readPath(state, P.terminated(subject));
   if (mark !== undefined) return Object.freeze({ ok: true, reason: String(Object(mark).cause) });
-  const hit = statusView(engine, state, subject).find((s) => familyFlag(engine, state, s, TERMINAL_FIELD));
-  return Object.freeze(hit === undefined ? { ok: false, reason: null } : { ok: true, reason: hit.status });
+  const hit = flagsOf(engine, state, subject)[TERMINAL_FIELD];
+  return Object.freeze(hit === null ? { ok: false, reason: null } : { ok: true, reason: hit });
 }
 
-/** 状态实例所属族条目的布尔字段是否为真。 @param {LifeEngine} engine @param {unknown} state @param {{status: string, family: string}} s @param {string} field @returns {boolean} */
-function familyFlag(engine, state, s, field) {
-  const families = Object(Object(engine.vocab).families);
-  const entries = Object(Object(families[statusFamilyOf(engine, state, s.status).vocab]).entries);
-  return Object.hasOwn(entries, s.family) && Object(entries[s.family])[field] === true;
+/**
+ * 主体身上第一条带某个族标记的状态行（终止类、失能类、视为非清醒），没有为 null。只随本人的状态实例与所涉状态行（created 里的偏离值）变，按这两处缓存（status.mjs#ownStatusMemo）：
+ * 每次行动要判好几遍，不必每遍都重查各状态的族。
+ * @param {LifeEngine} engine @param {unknown} state @param {string} subject @returns {Readonly<Record<string, string | null>>}
+ */
+function flagsOf(engine, state, subject) {
+  return ownStatusMemo(engine, state, subject, FLAGS_MEMO, (view) => {
+    const rows = view.map((s) => ({ status: s.status, flags: rowFlags(engine, state, s.status) }));
+    return Object.freeze(Object.fromEntries(FLAG_FIELDS.map((field) => [field, rows.find((r) => r.flags[field])?.status ?? null])));
+  });
 }
+const FLAGS_MEMO = 'rules/body/action-capacity.mjs#flagsOf';
+
+/** 一个状态行所属族条目的三个布尔字段是否为真，按这一行的记录缓存。 @param {LifeEngine} engine @param {unknown} state @param {string} status @returns {Readonly<Record<string, boolean>>} */
+function rowFlags(engine, state, status) {
+  return stateMemo(state, engine, [ROW_FLAGS_MEMO], () => {
+    const { family, vocab } = statusFamilyOf(engine, state, status);
+    const entries = Object(Object(Object(Object(engine.vocab).families)[vocab]).entries);
+    const entry = Object.hasOwn(entries, family) ? Object(entries[family]) : {};
+    return Object.freeze(Object.fromEntries(FLAG_FIELDS.map((field) => [field, entry[field] === true])));
+  }, dimInputsOf(Object(engine), status));
+}
+const ROW_FLAGS_MEMO = 'rules/body/action-capacity.mjs#rowFlags';
 
 /**
  * 通用能力谓词 can（卷二 §2.5 :528、B14）：主体此刻做得了某能力要求的事吗，{ok, reason}。
@@ -54,13 +74,21 @@ function familyFlag(engine, state, s, field) {
 export function can(engine, state, subject, capability) {
   const gone = terminated(engine, state, subject);
   if (gone.ok) return Object.freeze({ ok: false, reason: gone.reason });
-  const down = statusView(engine, state, subject).find((s) => familyFlag(engine, state, s, INCAPACITATING_FIELD));
-  if (down !== undefined) return Object.freeze({ ok: false, reason: down.status });
+  const down = flagsOf(engine, state, subject)[INCAPACITATING_FIELD];
+  if (down !== null) return Object.freeze({ ok: false, reason: down });
   const key = dimKeyOf(engine, capability);
-  const fact = bodyView(engine, state, subject).dims[key];
+  const fact = capabilityFact(engine, state, subject, key);
   const limit = Object(ruleValue(engine.docData, CAPACITY, LIMITED))[key];
   if (fact === undefined || !fact.known || typeof limit !== 'number') throw new KernelError('E-DIM-UNKNOWN-READ', {}, `can ${subject} ${capability}: body value or rules.${CAPACITY}.${LIMITED}.${key} unknown`);
   return Object.freeze(Number(fact.value) >= limit ? { ok: true, reason: null } : { ok: false, reason: capability });
+}
+
+/**
+ * 身上「视为非清醒」的状态（睡着、昏迷）：有即那个状态行，没有即 null。清醒谓词与睡眠还债同用这一处。
+ * @param {LifeEngine} engine @param {unknown} state @param {string} subject @returns {string | null}
+ */
+export function asleepBy(engine, state, subject) {
+  return flagsOf(engine, state, subject)[SUPPRESSES_AWAKE_FIELD];
 }
 
 /**
@@ -72,9 +100,9 @@ export function can(engine, state, subject, capability) {
 export function awake(engine, state, subject) {
   const gone = terminated(engine, state, subject);
   if (gone.ok) return Object.freeze({ ok: false, reason: gone.reason });
-  const asleep = statusView(engine, state, subject).find((s) => familyFlag(engine, state, s, SUPPRESSES_AWAKE_FIELD));
-  if (asleep !== undefined) return Object.freeze({ ok: false, reason: asleep.status });
-  const fact = bodyView(engine, state, subject).dims[CONSCIOUSNESS];
+  const asleep = asleepBy(engine, state, subject);
+  if (asleep !== null) return Object.freeze({ ok: false, reason: asleep });
+  const fact = capabilityFact(engine, state, subject, CONSCIOUSNESS);
   if (fact === undefined || !fact.known) throw new KernelError('E-DIM-UNKNOWN-READ', {}, `awake ${subject}: ${CONSCIOUSNESS} unknown`);
   return Object.freeze(Number(fact.value) >= Number(ruleValue(engine.docData, CAPACITY, AWAKE_MIN)) ? { ok: true, reason: null } : { ok: false, reason: capabilityOf(engine, CONSCIOUSNESS) });
 }

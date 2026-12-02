@@ -9,7 +9,7 @@ import { KernelError } from '../../kernel/errors.mjs';
 import { dim } from '../../kernel/dimensions.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
 import { parseNumberType } from '../../kernel/validate/types.mjs';
-import { ruleValue, unitSi } from '../load/registry.mjs';
+import { ruleValue, unitSi, worldMemo } from '../load/registry.mjs';
 
 const FAMILY = 'calendar';
 const ASTRO = 'astro';
@@ -39,6 +39,12 @@ const rangeError = (/** @type {string} */ detail) => new KernelError('E-DIM-DOMA
  * @param {CalendarEngine} engine @returns {number}
  */
 export function minutesPerDay(engine) {
+  return worldMemo(engine.docData, [DAY_MEMO], () => dayMinutes(engine));
+}
+const DAY_MEMO = 'rules/time_env/calendar.mjs#minutesPerDay';
+
+/** minutesPerDay 的取值（不缓存）。 @param {CalendarEngine} engine @returns {number} */
+function dayMinutes(engine) {
   const doc = Object(engine.docData);
   const units = Array.isArray(Object(doc.unitsDoc).units) ? doc.unitsDoc.units : [];
   const yearRow = Object(units.find((/** @type {unknown} */ u) => isObj(Object(u).siFromRule) && Object(u).siFromRule.key === YEAR_RULE_KEY && Object(u).siFromRule.invert !== true));

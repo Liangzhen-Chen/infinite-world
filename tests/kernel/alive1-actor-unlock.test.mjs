@@ -10,6 +10,7 @@ import { accountsOf, lotSpot, openAccount, post } from '../../server-plugin/rule
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { controlledByPlayer } from '../../server-plugin/rules/social/control.mjs';
 import { holdingsOf } from '../../server-plugin/rules/social/holdings.mjs';
+import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
 import { zoneAt } from '../../server-plugin/rules/place/zone.mjs';
 import { die } from '../../server-plugin/rules/body/death.mjs';
 import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
@@ -54,9 +55,24 @@ function grant(g, who, resource, qty) {
 const indexOf = (g, who, resource, keep) => accountsOf(g.engine, g.state, who).filter((a) => a.balance > 0 && keep(a)).map((a) => a.resource).indexOf(resource);
 
 test('1. 普通居民经同一条管线打水、喝水：水进自己账户、口渴下降、时间照走，玩家的账户不变；收窄出的原语写的是居民本人', async () => {
-  const { g, avatar, npc } = await boot('unl-water-');
+  const { g, avatar } = await boot('unl-water-');
+  // 发锅走开局来源，只有第 0 日能入账：在第 0 日里推进到大家都渴过一阵子，再挑人。
+  assert.equal(g.advance(720).ok, true);
+  // 居民会自己行动（ALIVE-1，李白 12-01 批 T1）：逐分钟推进，直到有一名在自己住处、没在做事、离下次拿主意还有 60 分钟以上、手上没有水、已有口渴的白石居民，才选定 TA 并发锅。
+  const { homeKinds } = Object(ruleValue(g.engine.docData, 'social', 'stow'));
+  const town = governorOf(g.engine, g.state, WELL).org;
+  const free = (id) => {
+    const here = zoneAt(g.engine, g.state, g.state.created[id].props.pos);
+    return g.state.activities?.[id] === undefined && g.state.minds[id].wake - clockMinute(g.engine, g.state) > 60 && has(g, id, 'res_water') === 0 && severityOf(g.engine, g.state, id, THIRST) > 0n
+      && governorOf(g.engine, g.state, here)?.org === town && holdingsOf(g.engine, g.state, id).some((e) => homeKinds.includes(e.kind) && e.subject === here);
+  };
+  let npc;
+  for (let i = 0; i < 600 && npc === undefined; i += 1) {
+    npc = Object.keys(g.state.minds).sort().find(free);
+    if (npc === undefined) assert.equal(g.advance(1).ok, true);
+  }
+  assert.ok(npc, '前提：第 0 日内有这样一名居民');
   grant(g, npc, 'res_cooking_pot', 1);
-  assert.equal(g.advance(1440).ok, true);
   const mine = JSON.stringify(accountsOf(g.engine, g.state, avatar));
   const point = g.menu(null).affordances.find((x) => x.act === 'act_take_stock').slots.point.indexOf(WELL);
   const take = { act: 'act_take_stock', actor: npc, slots: { point, stock: 0, method: 0 }, numbers: { minutes: 5 } };
