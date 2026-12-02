@@ -60,6 +60,8 @@
  "generated": {},
  "kind": "recipe",
  "namespace": "core",
- "rows": {},
+ "rows": {
+  "recipe_pound_oat_meal": {"basis": "舂燕麦全麦粉（做工练艺 v1，李白 12-02 拍板）：4 件燕麦（每件 0.5 kg，共 2 kg）在石臼里连麸舂成全麦粉，出 5 件燕麦粉（每件 0.4 kg，共 2 kg），质量逐位守恒，不去麸所以 yield 1、wasteFraction 0；石臼是工具，不消耗（consumed false），可自带也可用设施固定配着的（facility_type.tools）。minutes 120 是一个熟手（masteryTimeCurve 取 1 处）舂完这一批的时间：手工杵臼舂谷约每小时 1 kg 量级，design_spec·待试玩标定，不标 literature；手生手熟的快慢与洒落由 rules.crafting 的两条曲线按技能读数给。skill 取农事主生活技能 skill_life_0_core（世界设计册粮食卷把磨粉记在这项技能下），skillMin 0：谁都能上手舂。", "inputs": {"groups": [[{"items": ["item_oats"], "qty": 4, "consumed": true}], [{"items": ["item_stone_mortar"], "qty": 1, "consumed": false}]]}, "minutes": 120, "outputs": [{"item": "item_oat_flour", "qty": {"dist": "fixed", "value": 5}}], "skill": "skill_life_0_core", "skillMin": 0, "wasteFraction": 0, "workstation": null, "yield": 1}
+ },
  "version": 1
 }

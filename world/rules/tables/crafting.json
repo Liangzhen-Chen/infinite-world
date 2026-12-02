@@ -2,11 +2,38 @@
  "rows": [
   {
    "key": "unbuilt",
-   "value": ["botchDurabilityCurve", "careMasteryCurve", "careQualityCurve", "careRange", "careTimeCurve", "difficultyTimeCurve", "edgeHardnessMin", "edgeSharpnessMin", "emphasisCostRelief", "failHard", "failureSalvageCurve", "forgeMalleabilityMin", "forgeMinMelt", "haftBendMin", "haftToughnessMin", "improvise", "masterySpan", "masteryTimeCurve", "materialDifficultyScale", "maxTimes", "minPortion", "residueReaction", "skillYieldCurve"],
+   "value": ["botchDurabilityCurve", "careMasteryCurve", "careQualityCurve", "careRange", "careTimeCurve", "difficultyTimeCurve", "edgeHardnessMin", "edgeSharpnessMin", "emphasisCostRelief", "failHard", "failureSalvageCurve", "forgeMalleabilityMin", "forgeMinMelt", "haftBendMin", "haftToughnessMin", "improvise", "masterySpan", "materialDifficultyScale", "maxTimes", "minPortion", "residueReaction"],
    "file": "server-plugin/rules/economy/valuation.mjs",
    "grade": "designed",
    "source": "卷三乙 §2.5 :341（rules.crafting.* 全部键）；§4.8.3 三方合力公式、R-6、R-10、R-13",
-   "basis": "缺口：本卡只前移估值要读的 laborRate、valueAdd（丙1 选 A，估值输入）；其余键的读者是 craftOutcome（§4.8，后卡），卷文没给首批值，值定后登记并接读者"
+   "basis": "缺口：本卡只前移估值要读的 laborRate、valueAdd（丙1 选 A，估值输入）；其余键的读者是 craftOutcome（§4.8，后卡），卷文没给首批值，值定后登记并接读者；masteryTimeCurve、skillYieldCurve 已于做工练艺 v1 登记（李白 12-02 Q5），读者 rules/item/craft.mjs"
+  },
+  {
+   "key": "masteryTimeCurve",
+   "value": [[0, 2], [300, 1.4], [600, 1.1], [1200, 1], [2700, 0.85]],
+   "file": "server-plugin/rules/item/craft.mjs",
+   "grade": "designed",
+   "basisKind": "design_spec",
+   "source": "做工练艺 v1（李白 12-02 Q5：曲线初值按幂律形状写，design_spec，待试玩标定）",
+   "basis": "技能读数 → 耗时倍率（乘配方 minutes）。形状取练习幂律（单件耗时随熟练递减、越往后降得越慢：Newell & Rosenbloom 1981 的形状，只借形状不借数）：新手（0）2 倍、熟手 1200 为 1、2700 为 0.85。具体点位无文献可抄，暂定·待试玩标定"
+  },
+  {
+   "key": "skillYieldCurve",
+   "value": [[0, 0.1], [300, 0.05], [600, 0.02], [1200, 0.01], [2700, 0]],
+   "file": "server-plugin/rules/item/craft.mjs",
+   "grade": "designed",
+   "basisKind": "design_spec",
+   "source": "做工练艺 v1（李白 12-02 Q5：曲线初值按比例形状写，design_spec，待试玩标定）",
+   "basis": "技能读数 → 洒落比例：产出件数里洒在作业格地上的份额（不消失，作为同物品批次落在行动者脚下，可再拾起），手生洒得多、手熟趋近 0。件数按 ⌊产出件数 × 比例⌋ 取整，成品件数 + 洒落件数 = 产出件数。点位无文献可抄，暂定·待试玩标定"
+  },
+  {
+   "key": "practiceSource",
+   "value": "lsrc_practice",
+   "file": "server-plugin/rules/item/craft.mjs",
+   "grade": "designed",
+   "basisKind": "design_spec",
+   "source": "做工练艺 v1（李白 12-02 拍板甲：craft 写者在同一事务里调唯一练习律 practice）",
+   "basis": "按配方做活时记作哪种学习来源（learn_source 族条目）：自己动手做就是自行练习，取 lsrc_practice。练习律只读来源条目字段，不认代号"
   }
  ]
 }

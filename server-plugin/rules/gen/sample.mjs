@@ -96,9 +96,17 @@ function uniformBounds(d) {
   return { lo, hi };
 }
 
+/** fixed 分布（定值，不读骰值；做工练艺 v1 配方产出件数）的值：value 须是数，否则 E-DIM-SAMPLE-PARAM。 @param {Record<string, unknown>} d @returns {bigint} */
+function fixedOf(d) {
+  needNums(d, ['value'], '');
+  return fixedUnits(Number(d.value));
+}
+const FIXED_DIST = 'fixed';
+
 // 分布种类 → 取值（卷二 :331–:335）。数值分布返回 SCALE 标度定点（bigint），categorical 返回键（string）。
 /** @type {Record<string, (engine: SampleEngine, d: Record<string, unknown>, key: string) => bigint | string>} */
 const DRAW = {
+  fixed: (engine, d) => fixedOf(d),
   normal: (engine, d, key) => {
     needNums(d, ['mean', 'sd'], 'sd');
     return fixedAdd(fixedUnits(Number(d.mean)), fixedMultiply(fixedUnits(Number(d.sd)), normalZ(engine, uniformOf(engine, key))));
@@ -151,6 +159,7 @@ function clamped(d, v) {
 export function distributionMax(distribution) {
   const d = Object(distribution);
   if (d.dist === 'uniform') return fixedToNumber(clamped(d, uniformBounds(d).hi));
+  if (d.dist === FIXED_DIST) return fixedToNumber(clamped(d, fixedOf(d)));
   // clamped 先核 clamp 形状（不合即 E-DIM-SAMPLE-PARAM），再取上端。
   return Object.hasOwn(d, 'clamp') && clamped(d, 0n) !== undefined ? Number(d.clamp[1]) : null;
 }
@@ -176,7 +185,7 @@ export function keyedHex(engine, seedKey, part) {
 /**
  * kernelApi `drawByKey`（卷二 §1.10 :346 骰值键按分布取值；卷二十七 R27-8.5 五段）：键 = (worldSeed, streamCode, subjectId, worldTime, drawSiteCode)，
  * PRNG 与分布求值照卷二 :329–:335。数值分布返回 SCALE 标度（4 位）的 JS 数，已按分布自带 clamp 夹取，调用方写回目标维度时再按该维度 precision 截断；
- * categorical 返回所中的键。只认 normal、lognormal、uniform、categorical；其余种类（含 curve、joint、ref、truncate）报 E-DIM-SAMPLE-PARAM。不写状态。
+ * categorical 返回所中的键。只认 fixed、normal、lognormal、uniform、categorical；其余种类（含 curve、joint、ref、truncate）报 E-DIM-SAMPLE-PARAM。不写状态。
  * 实参次序：流代号与抽取点代号在前（调用处写字面量，门禁 seed_sites 与种子键登记表 rules.seedKeys 双向比对认它，卷二十七 :790），其余照卷二 :346 次序。
  * @param {string} streamCode 流代号 @param {string} drawSiteCode 抽取点代号 @param {SampleEngine} engine
  * @param {number} worldSeed 世界种子 @param {string | string[]} subjectId 对象 id，或 [id, 限定成分…]（复合对象段） @param {number} worldTime 世界分钟

@@ -7,6 +7,7 @@ import { ECONOMY_MANIFEST } from '../economy/manifest.mjs';
 import { GEN_MANIFEST } from '../gen/manifest.mjs';
 import { PLACE_MANIFEST } from '../place/manifest.mjs';
 import { POLITY_MANIFEST } from '../polity/manifest.mjs';
+import { SKILL_MANIFEST } from '../skill/manifest.mjs';
 import { SOCIAL_MANIFEST } from '../social/manifest.mjs';
 import { STATUS_MANIFEST } from '../status/manifest.mjs';
 import { TRAVEL_MANIFEST } from '../travel/manifest.mjs';
@@ -25,4 +26,4 @@ function orderedDomains(list) {
   return Object.freeze(list);
 }
 
-export const DOMAINS = orderedDomains([BODY_MANIFEST, ECONOMY_MANIFEST, GEN_MANIFEST, PLACE_MANIFEST, POLITY_MANIFEST, SOCIAL_MANIFEST, STATUS_MANIFEST, TRAVEL_MANIFEST]);
+export const DOMAINS = orderedDomains([BODY_MANIFEST, ECONOMY_MANIFEST, GEN_MANIFEST, PLACE_MANIFEST, POLITY_MANIFEST, SKILL_MANIFEST, SOCIAL_MANIFEST, STATUS_MANIFEST, TRAVEL_MANIFEST]);
