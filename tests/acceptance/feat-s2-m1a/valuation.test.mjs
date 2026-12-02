@@ -49,6 +49,7 @@ test('1. 开局：起始物在数据里没有材料时，选来历照常成功�
     } else {
       // 数据补了材料后的分支：中央估值链已拆，有材料也不按材料推价，批次仍为未知。
       for (const rec of recs) assert.equal(rec.known, false, `${item} 有材料时批次也应为未知，实得 ${JSON.stringify(rec)}`);
+      assert.ok(recs.length > 0, `前提：${item} 的开局批次账户应存在（读不到即失败）`);
       assert.equal(S.numbersOf(recs).length, 0, `${item} 不应有数字型 costBasis`);
     }
   }
@@ -91,7 +92,7 @@ test('3a. 守恒（数据原样）：开局入账前后，每种资源的守恒�
   checkConservedAfterOpen(world, row, before);
 });
 
-test('3b. 守恒（补材料夹具）：起始物有了可算估值后，守恒式与起始钱仍然成立（估值不凭空增减钱）', async () => {
+test('3b. 守恒（补材料夹具）：起始物补了材料、未建双边成交前估值仍如实未知，守恒式与起始钱仍然成立（估值不凭空增减钱）', async () => {
   await S.withFixture([S.materialEdit('mat_bronze')], async ({ world }) => {
     const row = S.rowWithItem(world, S.FX_ITEM);
     const before = S.createdIds(world);
