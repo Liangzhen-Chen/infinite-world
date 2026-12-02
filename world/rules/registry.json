@@ -34,12 +34,13 @@
    "structure": "keys",
    "type": {
     "selectorRepresentative": {"type": "string"},
+    "tradeWindowMinutes": {"type": "integer", "unit": "minute", "domain": [1, null]},
     "unbuilt": {"type": "set", "of": {"type": "string"}}
    },
-   "domain": {"selectorRepresentative": {}, "unbuilt": {}},
+   "domain": {"selectorRepresentative": {}, "tradeWindowMinutes": [1, null], "unbuilt": {}},
    "volume": "rules.valuation 各键：selectorRepresentative（代表值取法）与 unbuilt（缺口登记）。中央估值换算基数与成色、新鲜折价曲线已拆除（统一底层设计总纲 6.3 第 1 条：不设中央物品估值公式；亮圳 2026-12-01 批准），价值只能从真实成交里产生",
    "multiSourceMerge": "own_key_only",
-   "packOverridable": {"selectorRepresentative": false, "unbuilt": false}
+   "packOverridable": {"selectorRepresentative": false, "tradeWindowMinutes": false, "unbuilt": false}
   },
   {
    "code": "crafting",

@@ -517,6 +517,26 @@
    }}
   },
   {
+   "name": "struct:tradeLog",
+   "source": "统一底层设计总纲 1.2、6.3（价格只能从买卖双方的真实成交里产生）；双边成交卡 feat/econ-bilateral-trade-v1：成交记录只存客观事实，不存价、率或曲线，按 rules.valuation.tradeWindowMinutes 滚动清理",
+   "type": {"struct": {
+    "next": "integer:count",
+    "records": {"list": {"struct": {
+     "seq": "integer:count",
+     "atMinute": "integer:minute",
+     "place": "EntityId<place> nullable",
+     "unit": "EntityId<place> nullable",
+     "parties": {"list": "EntityId"},
+     "legs": {"list": {"struct": {
+      "giver": "EntityId",
+      "resource": "ref vocab resource",
+      "qty": "integer:<该资源种类行的 unit>",
+      "measure": "资源种类行的 unit 代号"
+     }}}
+    }}}
+   }}
+  },
+  {
    "name": "struct:pos",
    "source": "卷二 §1.5 :252",
    "type": {"struct": {

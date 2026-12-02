@@ -1,0 +1,165 @@
+// 双边成交（统一底层设计总纲 1.2、6.3：价格只能从买卖双方的报价与真实成交里产生，引擎不设定价公式）。
+// 一笔成交 = 双方各给对方一腿（任意可支配账户里的若干单位：钱买物、以物易物都同构），两腿都经账本 transfer 在调用方同一事务里交割，任一腿被拒整笔回滚。
+// 不认谁是化身：玩家与 NPC、NPC 与 NPC 走同一入口；不认任何资源、物品、地点代号。成交记录 tradeLog（唯一写者本文件，state-owners.d/economy.json）
+// 只记客观事实（时刻、地点、模拟单元、双方、两腿的资源与数量及计量单位），按观测窗口 rules.valuation.tradeWindowMinutes 滚动清理，不存任何价、率或曲线。
+// 价由读者从记录现算（valuation.mjs 的物品估值器经 tradeObservations 读）。
+import { KernelError } from '../../kernel/errors.mjs';
+import { readPath, writePath, kindOfEntity } from '../../kernel/storage.mjs';
+import { dimOrNull } from '../../kernel/dimensions.mjs';
+import { clockMinute } from '../../kernel/scheduler.mjs';
+import { ruleValue } from '../load/registry.mjs';
+import { zoneAt } from '../place/zone.mjs';
+import { physicalItemOf } from '../place/stow.mjs';
+import { simUnitOf } from '../sim/sim-tiers.mjs';
+import { holdersOf } from '../social/holdings.mjs';
+import { LEDGER, parseAccount, isSpendable, resourceRow, transfer } from './ledger.mjs';
+
+// 规则表键：观测窗口在 rules.valuation；交割事由与实例批次前缀在 rules.economyLedger。
+const VALUATION = 'valuation';
+const WINDOW_KEY = 'tradeWindowMinutes';
+const RULE = Object.freeze({ primitiveReason: 'primitiveReason', account: 'account', instanceLotPrefix: 'instanceLotPrefix' });
+// 资源种类行的计量单位字段（记进成交腿，读者据此知道数量的口径）。
+const UNIT_FIELD = 'unit';
+const POS = 'pos';
+const refuse = (/** @type {string} */ why) => new KernelError('E-ACT-PRECONDITION', {}, why);
+
+/** 只读成交记录用到的 engine 字段。 @typedef {import('./ledger.mjs').LedgerEngine} RecordEngine */
+/** 成交入口读的 engine 字段。 @typedef {import('./ledger.mjs').LedgerEngine & import('../sim/sim-tiers.mjs').SimEngine & import('../place/stow.mjs').StowEngine} TradeEngine */
+/** 一腿：giver 交出 from 账户里 qty 单位给 to 账户。 @typedef {{from: string, to: string, qty: number}} DealLeg */
+/** 成交记录的一腿（struct:tradeRecord.legs）。 @typedef {Readonly<{giver: string, resource: string, qty: number, measure: string}>} RecordLeg */
+/** 一条成交记录（struct:tradeRecord）。 @typedef {Readonly<{seq: number, atMinute: number, place: string | null, unit: string | null, parties: readonly string[], legs: readonly RecordLeg[]}>} TradeRecord */
+/** 成交记录状态（struct:tradeLog）。 @typedef {{next: number, records: TradeRecord[]}} TradeLog */
+
+const isQty = (/** @type {unknown} */ v) => Number.isSafeInteger(v) && Number(v) > 0;
+
+/** 观测窗口（分钟，rules.valuation.tradeWindowMinutes，登记声明核正整数）。 @param {RecordEngine} engine @returns {number} */
+export function tradeWindow(engine) {
+  return Number(ruleValue(engine.docData, VALUATION, WINDOW_KEY));
+}
+
+/** 成交记录（没写过即空）。只读。 @param {RecordEngine} engine @param {object} state @returns {Readonly<TradeLog>} */
+function logOf(engine, state) {
+  const v = Object(readPath(state, engine.P.tradeLog()));
+  return { next: Number.isSafeInteger(v.next) ? v.next : 0, records: Array.isArray(v.records) ? v.records : [] };
+}
+
+/**
+ * kernelApi tradeRecords：观测窗口内的全部成交记录（按成交先后），冻结。只读。
+ * @param {RecordEngine} engine @param {object} state @returns {readonly TradeRecord[]}
+ */
+export function tradeRecords(engine, state) {
+  const from = clockMinute(engine, state) - tradeWindow(engine);
+  return Object.freeze(logOf(engine, state).records.filter((r) => r.atMinute > from));
+}
+
+/**
+ * 实体所在的地点链（[所在地点, …祖先由近到远]）：地点行即自身与祖先；有位置的实体取 zoneAt(pos) 与祖先；没有位置或格不属任何地点即 null。
+ * @param {TradeEngine} engine @param {object} state @param {string} id @returns {readonly string[] | null}
+ */
+function whereOf(engine, state, id) {
+  const kind = kindOfEntity(engine, state, id);
+  const tree = engine.bake.placeTree;
+  if (kind === tree.kind) return [id, ...tree.ancestorsOf(id)];
+  const pos = dimOrNull(engine, state, kind, id, POS)?.value;
+  const here = pos === undefined || pos === null ? null : zoneAt(engine, state, pos);
+  return here === null ? null : [here, ...tree.ancestorsOf(here)];
+}
+
+/**
+ * 交实物须两人同处一地：两边都有位置即须在同一地点（zoneAt 相同）；一边是地点行即另一边须在该地点里（链上有它）；
+ * 任一边没有位置（组织等抽象持有人）即不作位置判定（同账本的现有约定）。返回成交地点（无从判定即 null）。
+ * @param {TradeEngine} engine @param {object} state @param {string} a @param {string} b @param {boolean} physical @returns {string | null}
+ */
+function meetingPlace(engine, state, a, b, physical) {
+  const wa = whereOf(engine, state, a);
+  const wb = whereOf(engine, state, b);
+  if (wa === null || wb === null) return wa === null ? (wb === null ? null : wb[0]) : wa[0];
+  const tree = engine.bake.placeTree;
+  const aPlace = kindOfEntity(engine, state, a) === tree.kind;
+  const bPlace = kindOfEntity(engine, state, b) === tree.kind;
+  const together = aPlace ? wb.includes(a) : bPlace ? wa.includes(b) : wa[0] === wb[0];
+  if (!together && physical) throw refuse(`trade: ${a} (at ${wa[0]}) and ${b} (at ${wb[0]}) are not in the same place, goods cannot change hands`);
+  return together ? (aPlace ? wb[0] : wa[0]) : null;
+}
+
+/**
+ * 逐件物批次（键带实例批次前缀）的实例若有持有边（随身、穿戴、装在容器里），所有权随边走；边的转手不在本入口，先拒（缺口：持有边随成交转手未建）。
+ * @param {TradeEngine} engine @param {object} state @param {{key: string}} a @param {string} text
+ */
+function requireLooseLot(engine, state, a, text) {
+  const prefix = String(Object(ruleValue(engine.docData, LEDGER, RULE.account))[RULE.instanceLotPrefix]);
+  if (!a.key.startsWith(prefix)) return;
+  if (holdersOf(engine, state, a.key.slice(prefix.length)).length > 0) throw refuse(`trade: ${text} is a single item held by holding edges, handing it over with the edges is not built yet`);
+}
+
+/**
+ * kernelApi bilateralTrade：一笔双边成交。deal.legs 恰两腿，第一腿甲给乙、第二腿乙给甲（甲 = 第一腿转出账户的持有人）；
+ * 每腿的转出、转入账户须是同一资源、数量为正整数、两端用途分区都可支配（isSpendable），甲乙须不同；交实物（资源条目有物品）须同处一地。
+ * 两腿经 ledger.transfer 在调用方事务 tx 里交割（任一腿被拒即抛，调用方的事务整笔回滚：不留脏账、不记成交），然后追记一条成交记录并按观测窗口清掉过期记录。
+ * 返回记下的成交记录。
+ * @param {TradeEngine} engine @param {object} state @param {{legs: readonly DealLeg[]}} deal @param {unknown} tx @returns {TradeRecord}
+ */
+export function bilateralTrade(engine, state, deal, tx) {
+  const legs = Object(deal).legs;
+  if (!Array.isArray(legs) || legs.length !== 2) throw new KernelError('E-EFF-PARAM', {}, 'bilateralTrade: deal.legs must be exactly two legs');
+  const parsed = legs.map((/** @type {unknown} */ l) => {
+    const leg = Object(l);
+    if (!isQty(leg.qty)) throw new KernelError('E-EFF-PARAM', {}, 'bilateralTrade: each leg qty must be a positive safe integer');
+    const from = parseAccount(engine, leg.from);
+    const to = parseAccount(engine, leg.to);
+    if (from.resource !== to.resource) throw new KernelError('E-EFF-PARAM', {}, `bilateralTrade: ${leg.from} and ${leg.to} must hold the same resource`);
+    for (const { a, text } of [{ a: from, text: String(leg.from) }, { a: to, text: String(leg.to) }]) {
+      if (!isSpendable(engine, a.purpose)) throw new KernelError('E-LEDGER-TRANSFER-RESTRICTED', {}, `bilateralTrade: ${text} is set aside (${a.purpose})`);
+      requireLooseLot(engine, state, a, text);
+    }
+    return { from, to, qty: Number(leg.qty), fromText: String(leg.from), toText: String(leg.to) };
+  });
+  const [x, y] = parsed;
+  const [a, b] = [x.from.holder, y.from.holder];
+  if (a === b) throw new KernelError('E-EFF-PARAM', {}, `bilateralTrade: ${a} cannot trade with itself`);
+  if (x.to.holder !== b || y.to.holder !== a) throw new KernelError('E-EFF-PARAM', {}, 'bilateralTrade: the first leg goes from one party to the other, the second leg back');
+  const physical = parsed.some((l) => physicalItemOf(engine, l.from.resource) !== null);
+  const place = meetingPlace(engine, state, a, b, physical);
+  const reason = String(ruleValue(engine.docData, LEDGER, RULE.primitiveReason));
+  for (const l of parsed) transfer(engine, state, { from: l.fromText, to: l.toText, resource: l.from.resource, qty: l.qty, reason }, tx);
+  const ua = simUnitOf(engine, state, a);
+  const ub = simUnitOf(engine, state, b);
+  const now = clockMinute(engine, state);
+  const log = logOf(engine, state);
+  /** @type {TradeRecord} */
+  const record = Object.freeze({
+    seq: log.next,
+    atMinute: now,
+    place,
+    unit: ua === null ? ub : ub === null || ub === ua ? ua : null,
+    parties: Object.freeze([a, b]),
+    legs: Object.freeze(parsed.map((l) => Object.freeze({ giver: l.from.holder, resource: l.from.resource, qty: l.qty, measure: String(resourceRow(engine, l.from.resource)[UNIT_FIELD]) }))),
+  });
+  const from = now - tradeWindow(engine);
+  const kept = log.records.filter((r) => r.atMinute > from);
+  writePath(state, engine.P.tradeLog(), { next: log.next + 1, records: [...kept, record].map((r) => ({ ...r, parties: [...r.parties], legs: r.legs.map((l) => ({ ...l })) })) }, tx);
+  return record;
+}
+
+/**
+ * 某模拟单元观测窗口内、一腿是 subject、另一腿是 basis 的成交（按成交先后）。只读。
+ * @param {RecordEngine} engine @param {object} state @param {{unit: string, subject: string, basis: string}} q
+ * @returns {ReadonlyArray<Readonly<{seq: number, atMinute: number, subjectQty: number, basisQty: number}>>}
+ */
+export function tradeObservations(engine, state, q) {
+  /** @type {Array<Readonly<{seq: number, atMinute: number, subjectQty: number, basisQty: number}>>} */
+  const out = [];
+  for (const r of tradeRecords(engine, state)) {
+    if (r.unit !== q.unit) continue;
+    const s = r.legs.find((l) => l.resource === q.subject);
+    const m = r.legs.find((l) => l.resource === q.basis);
+    if (s === undefined || m === undefined || s === m) continue;
+    out.push(Object.freeze({ seq: r.seq, atMinute: r.atMinute, subjectQty: s.qty, basisQty: m.qty }));
+  }
+  return Object.freeze(out);
+}
+
+/** 有没有任何成交记录（读者先看它，没有就不必逐条查）。 @param {RecordEngine} engine @param {object} state @returns {boolean} */
+export function hasTrades(engine, state) {
+  return logOf(engine, state).records.length > 0;
+}
