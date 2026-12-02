@@ -412,7 +412,8 @@ test('11 席位封堵：外来提案给旧实体开、关、转、借别的实�
     assert.deepEqual(g.state, snap, name);
     assert.deepEqual(controlledEntities(g.engine, g.state), [a], name);
   }
-  const timed = g.submitProposal({ actor: a, effects: [{ op: 'holding.close', holding: seat }, { op: 'time.advance', minutes: 5 }] });
+  const activity = { actor: a, effects: [{ op: 'holding.close', holding: seat }, { op: 'time', minutes: 5 }] };
+  const timed = g.submitProposal(activity);
   assert.equal(timed.code, 'E-ACT-PRECONDITION', JSON.stringify(timed));
   assert.deepEqual(g.state.holdings, snap.holdings);
   assert.deepEqual(controlledEntities(g.engine, g.state), [a]);
