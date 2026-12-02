@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { init, saveSlot, loadSlot, replay_apply } from '../../server-plugin/index.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { runTransaction, startActivity } from '../../server-plugin/kernel/transaction.mjs';
-import { accountsOf, openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
+import { accountsOf, openAccount, post, transfer } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { controlledByPlayer } from '../../server-plugin/rules/social/control.mjs';
 import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
@@ -81,7 +81,7 @@ test('3. 到期时的世界说了算：期间锅转走了，到期落账被拒�
   assert.equal(start(g, a, 5).ok, true);
   const pot = accountsOf(g.engine, g.state, a).find((x) => x.resource === 'res_cooking_pot').account;
   const to = accountsOf(g.engine, g.state, b).find((x) => x.resource === 'res_cooking_pot').account;
-  assert.equal(g.submitProposal({ effects: [{ op: 'transfer', from: pot, to, qty: 1 }] }).ok, true);
+  assert.equal(runTransaction(g.engine, g.state, (tx) => transfer(g.engine, g.state, { from: pot, to, resource: 'res_cooking_pot', qty: 1, reason: 'verb_transfer' }, tx)).ok, true);
   assert.equal(g.advance(due(g, a) - clockMinute(g.engine, g.state)).ok, true);
   assert.equal(water(g, a), 0);
   assert.equal(due(g, a), undefined);

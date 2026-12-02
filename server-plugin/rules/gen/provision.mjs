@@ -84,7 +84,9 @@ export function provisionHome(engine, state, { holder, members, spot, withKit },
   // 先逐笔从份额划进住处的账户，再一笔写上落点（落点只能经 {splitFrom, spot} 的批次腿写，不能与划拨同笔）。
   /** @type {unknown[]} */
   const places = [];
+  // 客观算出 0 件（如不进食的物种、零代谢）即这一项本就没有东西可发：不开户、不估值、不向账本提交 0 数量（与 provisionCeiling 只存正数同口径）。
   const give = (/** @type {string} */ resource, /** @type {string | undefined} */ key, /** @type {string} */ item, /** @type {number} */ n) => {
+    if (n <= 0) return;
     const account = openAccount(engine, state, holder, key === undefined ? { kind: resource } : { kind: resource, key }, String(o.purpose), tx);
     const { attrs } = genesisLot(engine, state, String(o.costPurpose), item, n);
     grantFromShare(engine, state, share, { account, resource, qty: n, lot: { attrs }, source: o.source, reason: String(o.reason), refs: { holder } }, tx);
@@ -100,7 +102,7 @@ export function provisionHome(engine, state, { holder, members, spot, withKit },
     for (const b of plan.bulk) give(resourceOfItem(engine, b.item), undefined, b.item, b.n);
   }
   give(resourceOfItem(engine, kit.staple), undefined, kit.staple, stapleCount(engine, state, members, kit.staple, kit.days));
-  post(engine, state, { legs: places, reason: String(o.reason), refs: { holder } }, tx);
+  if (places.length > 0) post(engine, state, { legs: places, reason: String(o.reason), refs: { holder } }, tx);
 }
 
 /**
