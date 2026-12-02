@@ -12,6 +12,8 @@
  },
  "kernelApi": {
   "exports": [
+   {"export": "rules/place/reach.mjs#householdAccounts", "callers": ["rules"], "acceptsState": true},
+   {"export": "rules/place/resource-field.mjs#advanceCeiling", "callers": ["rules"], "acceptsState": false},
    {"export": "rules/place/zone.mjs#zoneAt", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/place/reach.mjs#atHand", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/place/zone.mjs#landCell", "callers": ["rules"], "acceptsState": true},

@@ -233,8 +233,8 @@ export function drawnContainers(engine, state, holder) {
 /** 容器键（drawnContainers 与 stow 同用）。 @param {string} sort @param {number} idx @returns {string} */
 export const containerKey = (sort, idx) => JSON.stringify([sort, idx]);
 
-/** 提案能推进的最长分钟数：rules.act.advanceMaxMinutes 各动作类别上限里最大的一个（直接提案没有动作类别可指；菜单走所属类别的上限）。 @param {StockEngine} engine @returns {number} */
-function advanceCeiling(engine) {
+/** kernelApi advanceCeiling。提案能推进的最长分钟数：rules.act.advanceMaxMinutes 各动作类别上限里最大的一个（直接提案没有动作类别可指；菜单走所属类别的上限）。 @param {StockEngine} engine @returns {number} */
+export function advanceCeiling(engine) {
   return Math.max(...Object.values(Object(ruleValue(engine.docData, ACT, ADVANCE_MAX))).map(Number));
 }
 
