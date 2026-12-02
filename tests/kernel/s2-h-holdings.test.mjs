@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url';
 import { testTempRoot } from '../accept/temp-root.mjs';
 import { init, saveSlot, loadSlot, replay_apply } from '../../server-plugin/index.mjs';
 import { express } from '../support/express.mjs';
+import { newcomerReserve, reserveLeft } from '../support/newcomer-reserve.mjs';
 import { mountKernel } from '../../server-plugin/rules/load/mount.mjs';
 import { mergeOwners } from '../../server-plugin/rules/load/registry-shards.mjs';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
@@ -97,7 +98,7 @@ test('1 选来历：同一提案里建化身并开席位边（持有者 = 标的
   assert.equal(g.act({ act: 'act_wait', numbers: { minutes: 5 } }).ok, true);
 });
 
-test('2 起始物逐件/散货分界：每个来历——逐件物实例数 = lot_i_ 账户数 = 放置边数，散货余额 = n，src_genesis 累计 = 总件数，守恒', async () => {
+test('2 起始物逐件/散货分界：每个来历——逐件物实例数 = lot_i_ 账户数 = 放置边数，散货余额 = n，src_genesis 累计 = 外来者储备，守恒', async () => {
   const g0 = await init(express.Router(), { saveRoot: testTempRoot('s2h-outfit-probe-') });
   const n = g0.menu(null).affordances[0].slots.origin.length;
   for (let i = 0; i < n; i++) {
@@ -120,9 +121,14 @@ test('2 起始物逐件/散货分界：每个来历——逐件物实例数 = lo
       assert.equal(accts.filter((y) => y.resource === res).reduce((s, y) => s + y.balance, 0), x.n);
     }
     const total = list.reduce((s, x) => s + x.n, 0);
+    // 起始物从外来者储备划拨（李白 12-01 裁定，msg_a03e2621465d）：累计 = 清单所涉各资源的储备全额之和，余额之和 = 全额 − 总件数。
+    const reserve = newcomerReserve();
+    const kinds = Object.keys(reserve).filter((r) => list.some((x) => VOCAB.resource.entries[r][OUTFIT.resourceItemField] === x.item));
+    const full = kinds.reduce((s, r) => s + reserve[r], 0);
+    assert.equal(kinds.reduce((s, r) => s + reserveLeft(g.state, r), 0), full - total);
     const genesis = Object.entries(g.state.ledgerTotals).filter(([r]) => list.some((x) => VOCAB.resource.entries[r] && VOCAB.resource.entries[r][OUTFIT.resourceItemField] === x.item))
       .reduce((s, [, byCode]) => s + byCode[OUTFIT.source].cumulative, 0);
-    assert.equal(genesis, total);
+    assert.equal(genesis, full);
     assert.deepEqual(conservationCheck(g.engine, g.state), []);
   }
 });

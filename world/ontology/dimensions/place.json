@@ -328752,6 +328752,7 @@
     "comp_layer_root",
     "comp_region"
    ],
+   "ledgerHolder": true,
    "parent": null,
    "regionLevel": "juris_world",
    "terrain": "terrain_plain"
