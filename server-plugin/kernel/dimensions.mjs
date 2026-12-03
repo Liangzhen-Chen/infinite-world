@@ -7,12 +7,10 @@
 
 import { KernelError } from './errors.mjs';
 import { T, GRAMMAR_TOKENS } from './handles.mjs';
-import { stateMemo, inputsFor, inputsOf } from './memo.mjs';
+import { stateMemo, inputsFor, inputsOf, frozenTable } from './memo.mjs';
 import { fixedUnits, fixedCurveAt } from './det-math.mjs';
 
 const DIM_MEMO = 'kernel/dimensions.mjs#dim';
-// 登记表装配后冻结、不经内核写，依赖键的代号恒定。
-const LOADED_INPUTS = Object.freeze([Object.freeze(['tables'])]);
 // dim 的依赖节点名前缀：全部 kind 同用下面这一条通配声明。
 const DIM_NODE = 'dim:';
 /**
@@ -92,6 +90,18 @@ export function dim(engine, state, kind, id, dimension) {
   return fact;
 }
 
+/** 加载期数据读出的基值：按 (登记表, 种类, 维度, 实体) 直查（读不到的 null 也记，报错的不记）。 @param {object} registry @param {string} kind @param {string} id @param {string} dimension @param {() => any} build */
+function loadedDim(registry, kind, id, dimension, build) {
+  const table = frozenTable(registry, DIM_MEMO);
+  let byDim = table.get(kind);
+  if (byDim === undefined) table.set(kind, (byDim = new Map()));
+  let byId = byDim.get(dimension);
+  if (byId === undefined) byDim.set(dimension, (byId = new Map()));
+  let fact = byId.get(id);
+  if (fact === undefined) byId.set(id, (fact = build()));
+  return fact;
+}
+
 /**
  * dim 的不抛版（FIX-0C 开局性能：「读不到就抛再捕」改为判定）：取值顺序与 dim 相同；四级都没有返回 null，别的错误（如 kind 无表）照抛。
  * 与 dim 共用同一缓存格（stateMemo），读不到的结果也缓存，随 state.created[id] 写入失效。
@@ -106,7 +116,7 @@ export function dimOrNull(engine, state, kind, id, dimension) {
   // 这个实体在 state 里没有记录时，读到的全是加载期数据（实体行、类别行、表默认值），按装配期冻结的登记表记，不随 state 变；一有记录就改按 state 记。
   const created = state !== null && typeof state === 'object' ? state.created : undefined;
   const registry = engine && engine.registry;
-  if (created !== null && typeof created === 'object' && !Object.hasOwn(created, id) && Object.isFrozen(registry)) return stateMemo(registry, undefined, [DIM_MEMO, kind, id, dimension], build, LOADED_INPUTS);
+  if (created !== null && typeof created === 'object' && !Object.hasOwn(created, id) && Object.isFrozen(registry)) return loadedDim(registry, kind, id, dimension, build);
   // 实体 id 已在依赖里（dimInputsOf），同一格只属于这个实体，键里不必再写一遍。
   // 声明的通配段换成被读的实体 id：dim 只读 state.created[id]（偏离行、template；classesFrom 的目标行与实体行、类别行都是加载期数据），不读别的运行期实体。
   return stateMemo(state, engine, [DIM_MEMO, kind, dimension], build, dimInputsOf(engine, id));

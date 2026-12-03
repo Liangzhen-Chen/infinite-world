@@ -88,6 +88,26 @@ function parsedInputs(inputs) {
   return out;
 }
 
+// 装载后深冻结、不经内核写的对象（世界数据副本、登记表）上的读数：没有代号要核、不会过期，按 (对象, 名字) 给一张表直接查，省去 stateMemo 的依赖拆解与核对。
+// 条数以世界数据里的键与实体行为限，不占 memoMaxCells。
+/** @type {WeakMap<object, Map<string, Map<unknown, any>>>} */
+const frozenTables = new WeakMap();
+
+/**
+ * owner 上名为 name 的直查表（调用方自己存取；只许存只由 owner 推出的值，抛出的不存）。owner 没冻结即抛：会变的对象用 stateMemo。
+ * @param {object} owner @param {string} name @returns {Map<unknown, any>}
+ */
+export function frozenTable(owner, name) {
+  let byName = frozenTables.get(owner);
+  if (byName === undefined) {
+    if (!Object.isFrozen(owner)) throw new Error('kernel/memo.mjs: frozenTable owner must be frozen');
+    frozenTables.set(owner, (byName = new Map()));
+  }
+  let table = byName.get(name);
+  if (table === undefined) byName.set(name, (table = new Map()));
+  return table;
+}
+
 /** 依赖整份状态（见 stateMemo）。 @type {ReadonlyArray<ReadonlyArray<string>>} */
 export const WHOLE_STATE = Object.freeze([Object.freeze([GRAMMAR_TOKENS.wildcard])]);
 
