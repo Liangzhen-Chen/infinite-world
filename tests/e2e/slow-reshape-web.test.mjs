@@ -1,4 +1,4 @@
-// 主角长生慢重塑网页端到端：真宿主 + 真浏览器，零 mock。开局 → 一直等到饥渴身毁 → 页面显示重塑地点与已聚拢量、不能重选来历 → 页面按钮静待 → 进度增长 → 原地苏醒后接着能做事。
+// 主角长生慢重塑网页端到端：真宿主 + 真浏览器，零 mock。开局 → 背上住处口粮走到水井边（现场有水有干料）→ 一直等到饥渴身毁 → 页面显示重塑地点与已聚拢量、不能重选来历 → 页面按钮静待一次 → 原地苏醒后接着能做事。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -13,8 +13,10 @@ const json = (/** @type {string} */ rel) => JSON.parse(readFileSync(new URL(rel,
 const LAYOUT = json('client/layout.json');
 const LABELS = json('world/i18n/labels.zh.json');
 const WAIT_MS = 120000;
-// 防死循环的上限（天）：饿死要几周，纯天然聚拢约 150 天。
+// 防死循环的上限（天）：不吃不喝几天到几周身毁。
 const MAX_DAYS = 200;
+// 接着含水层的水井（world/ontology/dimensions/place.json 的 accessStock）。
+const WELL = 'bld_well_bs';
 
 test('身毁慢重塑网页端到端：可观测进度、不重选来历、苏醒后继续玩', async (t) => {
   const root = testTempRoot('slow-reshape-web-');
@@ -47,12 +49,11 @@ test('身毁慢重塑网页端到端：可观测进度、不重选来历、苏�
   const errors = [];
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push(e.message));
-  /** 点页面上该动作卡片的提交按钮（槽用默认选中项），返回回包。 @param {string} act @param {boolean} [longest] 数值槽填上限 */
-  const click = async (act, longest = false) => {
+  /** 点页面上该动作卡片的提交按钮（槽用默认选中项），返回回包。 @param {string} act */
+  const click = async (act) => {
     const entry = entryOf(await V(), act);
     assert.ok(entry, `菜单应有 ${act}`);
     const card = page.locator(`form[data-action="${entry.actionId}"]`);
-    if (longest) for (const [name, spec] of Object.entries(entry.numbers)) await card.locator(`input[data-code="${name}"]`).fill(String(/** @type {any} */ (spec).max));
     const replied = page.waitForResponse((r) => r.url() === menuUrl && r.request().postDataJSON().payload === 'act');
     await card.locator('button[type="submit"]').click();
     const reply = await (await replied).json();
@@ -66,6 +67,17 @@ test('身毁慢重塑网页端到端：可观测进度、不重选来历、苏�
   let view = await V();
   assert.ok(view.self, JSON.stringify(view).slice(0, 600));
   const avatar = view.self.subject;
+  const act = async (/** @type {string} */ id, /** @type {Record<string, unknown>} */ targets, /** @type {Record<string, number>} */ numbers) => {
+    const entry = entryOf(view, id);
+    assert.ok(entry, `菜单应有 ${id}`);
+    const reply = await post({ payload: 'act', act: id, actionId: entry.actionId, stateSeq: view.stateSeq, targets, slots: {}, numbers });
+    assert.equal(reply.result, 'ok', JSON.stringify(reply));
+    view = await V();
+  };
+  // 住处的口粮全背上，走到水井边。
+  const grain = view.self.stored.find((/** @type {any} */ a) => a.resource === 'res_oats');
+  await act('act_stow_pick', { goods: grain.resource }, { qty: grain.balance });
+  await act('act_walk', { place: WELL }, {});
   for (let i = 0; view.self.reshape === null; i++) {
     assert.ok(i < MAX_DAYS, '不吃不喝应当身毁');
     const wait = entryOf(view, 'act_wait');
@@ -91,19 +103,14 @@ test('身毁慢重塑网页端到端：可观测进度、不重选来历、苏�
     assert.equal(await row.locator(`[data-code="${shown.place}"]`).count(), 1, '页面显示重塑地点');
   }
   assert.ok((await self.innerText()).includes(LABELS.labels?.uitok_fld_reshape?.label ?? '身毁重塑'));
-  const have = (/** @type {any} */ v) => v.self.reshape.parts.reduce((/** @type {number} */ s, /** @type {any} */ p) => s + p.have, 0);
-  const before = have(await V());
-  assert.equal((await click('act_await_reshape', true)).result, 'ok');
-  view = await V();
-  assert.ok(have(view) > before, '静待后进度增长');
+  assert.equal(shown.place, WELL);
   assert.ok(LAYOUT.blocks.some((/** @type {any} */ b) => b.kind === 'quick' && b.groups.includes('menu_time')));
-
-  for (let i = 0; view.self.reshape !== null; i++) {
-    assert.ok(i < MAX_DAYS, '应当苏醒');
-    const wait = entryOf(view, 'act_await_reshape');
-    await post({ payload: 'act', act: 'act_await_reshape', actionId: wait.actionId, stateSeq: view.stateSeq, targets: {}, slots: {}, numbers: { minutes: wait.numbers.minutes.max } });
-    view = await V();
-  }
+  // 现场有水有干料：点一次静待，推进多日直到苏醒。
+  const reply = await click('act_await_reshape');
+  assert.equal(reply.result, 'ok');
+  assert.ok(reply.advancedMinutes > 1440, `不按一日截断：${reply.advancedMinutes}`);
+  view = await V();
+  assert.equal(view.self.reshape, null, '一次静待到苏醒');
   await page.reload();
   await page.locator('form[data-action]').first().waitFor();
   assert.equal(await rows.count(), 0);

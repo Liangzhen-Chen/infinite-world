@@ -157,12 +157,13 @@ function inTieOrder(engine, state, actors, at) {
  * 每步一个事务：先调逐步钩子 engine.advanceHooks，写时钟，新时钟恰是某节拍钩子的边界即按 engine.cadenceHooks 的次序（装配层已排好）在同一事务里调它 fn(engine, state, tx, 边界分钟)。
  * 步长另以最近一件活动的到期时刻和最近一次决策时刻（engine.agenda.nextAt）为限；时钟与节拍提交后，恰在此刻到期的活动逐件各用一个事务落账（settleActivity），一件落不成不牵连别的；
  * watch 是调用方关心的行动者，它那件活动的落账结果放在返回值 settled 里。
+ * stopWhen 是调用方给的停止判据（只读状态）：每步在节拍提交后问一次、落账与决策后再问一次（同一步里的增减不互相盖掉），任一次为真即走完本步后停，advancedMinutes 是实际走的分钟数。
  * 该步钩子经 txEmit 发出的事件随该步提交按序记进日志簿，与 transaction.mjs#processProposal 同一落簿写法（卷二 :557；FIX-0B），
  * 编号取当前请求的编号（日志最后一条的 seq）；复演时同一管线重发同样的条目。某步被拒则该步整步作废（事件随之丢弃），时钟停在上一步，返回 {ok:false, code, advancedMinutes}。
- * @param {any} engine @param {any} state @param {import('./save.mjs').LogBook} book 日志簿（只追加本推进各步的事件，不记输入） @param {number} minutes @param {string} [watch]
+ * @param {any} engine @param {any} state @param {import('./save.mjs').LogBook} book 日志簿（只追加本推进各步的事件，不记输入） @param {number} minutes @param {string} [watch] @param {(state: object, at: number) => boolean} [stopWhen]
  * @returns {{ok: boolean, advancedMinutes: number, code?: any, settled?: {ok: boolean, code?: string, facts?: Readonly<Record<string, unknown>>}}}
  */
-export function advance(engine, state, book, minutes, watch) {
+export function advance(engine, state, book, minutes, watch, stopWhen) {
   const stepMax = checkAdvance(engine, minutes);
   const { P } = engine;
   const tracked = Object.hasOwn(P, ACTIVITIES);
@@ -187,6 +188,7 @@ export function advance(engine, state, book, minutes, watch) {
     const seq = nextRequestSeq(book) - 1;
     for (const ev of r.events || []) appendEntry(book, { seq, kind: 'event', ok: true, verb: ev.verb, payload: ev.payload, targets: ev.targets });
     done += step;
+    const stopAtBeat = stopWhen !== undefined && stopWhen(state, at);
     const ended = inTieOrder(engine, state, tracked ? dueBy(engine, state, P.activities_due, at) : [], at);
     for (const actor of ended) {
       // 前面的落账可能让后面的人没了（活动记录随终止删去），落账前再看一眼。
@@ -202,6 +204,7 @@ export function advance(engine, state, book, minutes, watch) {
         for (const ev of engine.agenda.decide(state, actor, at)) appendEntry(book, { seq, kind: 'event', ok: true, verb: ev.verb, payload: ev.payload, targets: ev.targets });
       }
     }
+    if (stopWhen !== undefined && (stopWhen(state, at) || stopAtBeat)) break;
   }
   return { ok: true, advancedMinutes: done, settled };
 }
