@@ -3,21 +3,26 @@
 //   单子不过期，或剩下的时间严格多于预计往返加做工；耗料、出货、交割合起来之后卖得掉（trade-mind.mjs#maySell，与应单同一守卫：自家仍够本人的安全边际）。合条件的几张里，每分钟报价最高的一张（同应单排序，不折价）。
 // 做单：每次只走一步（拿起原料、走到有工具处、做工、走回挂单处），下一步按当时的状态重新推；交割就是 sellSurplus 应单。
 //   记忆只有 minds.<本人>.job = 要约 id；单子不在了或任一条件不再满足即忘掉。
+// 备货赶集（李白 12-03 城乡回流①追加裁定）：人在市集上亲眼见到别人求购、本人又做得出的货（有配方、技能够、本聚落有原料堆与配齐器具的地点），
+//   记进 minds.<本人>.orders（资源 → 见到的未满足件数）；集日带着这种货到了市集、已经没人求购即忘掉。只在没有感觉到的需要时备货：缺料先拿自家放着的，
+//   再去原料堆取（take），到作坊一批一批做（craft），够交货且自家仍不缺就停；背不动即停。赶集与成交走 mind.mjs 的上市与 trade-mind.mjs 的应单。
 // 不认任何配方、物品、工具、场所代号：全按配方表与设施类型表读。
 import { KernelError } from '../../kernel/errors.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { craftCost, fixedToolsAt, hasTool, inputGroups, outputRows, reachable } from '../item/craft.mjs';
-import { accountsOf, isSpendable, lotSpot, parseAccount, physicalItemOf, vocabEntry } from '../economy/ledger.mjs';
+import { accountsOf, isHeapProduct, isSpendable, lotSpot, parseAccount, physicalItemOf, vocabEntry } from '../economy/ledger.mjs';
 import { offerHere, offerOrNull, offersFacing } from '../economy/offers.mjs';
-import { maySell } from '../economy/trade-mind.mjs';
+import { demandAt, goodsSpare, isPiece, maySell, wantsOf } from '../economy/trade-mind.mjs';
+import { marketDay, ownedCount } from '../economy/surplus.mjs';
 import { governorOf, placesOf } from '../polity/govern.mjs';
 import { householdAccounts } from '../place/reach.mjs';
-import { advanceCeiling } from '../place/resource-field.mjs';
+import { advanceCeiling, drawnAt, gatherHere } from '../place/resource-field.mjs';
 import { placeOf } from '../place/zone.mjs';
 import { dim } from '../../kernel/dimensions.mjs';
 import { resourceOfItem } from '../social/outfit.mjs';
 import { skillValue } from '../skill/skill.mjs';
 import { walkMinutes } from '../travel/walk.mjs';
+import { unslowedPieces } from '../travel/trip.mjs';
 
 /** @typedef {import('../economy/trade-mind.mjs').TradeMindEngine & import('../item/craft.mjs').CraftEngine} WorkEngine */
 /** @typedef {import('../economy/offers.mjs').Offer} Offer */
@@ -61,12 +66,11 @@ function lotsOf(engine, state, accounts) {
 /** 本人名下可支配的账户串。 @param {WorkEngine} engine @param {object} state @param {string} id */
 const ownAccounts = (engine, state, id) => accountsOf(engine, state, id).filter((a) => a.balance > 0 && isSpendable(engine, a.purpose)).map((a) => a.account);
 
-/** 去哪儿做：眼前工具齐就在这儿；否则挂单处所在聚落里固定配齐工具、走得到的地点中最近的。 @param {WorkEngine} engine @param {object} state @param {string} id @param {Offer} o @param {ReturnType<typeof inputGroups>} tools @param {ReadonlyArray<{item: string, balance: number}>} pool @param {ReadonlyArray<{item: string, balance: number}>} carried */
-function workplace(engine, state, id, o, tools, pool, carried) {
+/** 去哪儿做：眼前工具齐就在这儿；否则聚落 town 里固定配齐工具、走得到的地点中最近的。 @param {WorkEngine} engine @param {object} state @param {string} id @param {string | undefined} town @param {ReturnType<typeof inputGroups>} tools @param {ReadonlyArray<{item: string, balance: number}>} pool @param {ReadonlyArray<{item: string, balance: number}>} carried */
+function workplace(engine, state, id, town, tools, pool, carried) {
   const fits = (/** @type {ReadonlyArray<{item: string, balance: number}>} */ have, /** @type {readonly string[]} */ fixed) => tools.every((g) => g.some((t) => t.items.some((it) => hasTool(have, fixed, it, t.qty))));
   const here = placeOf(engine, state, id);
   if (here !== null && fits(pool, fixedToolsAt(engine, state, here))) return { place: here, minutes: 0 };
-  const town = governorOf(engine, state, String(o.place))?.org;
   if (town === undefined) return null;
   return placesOf(engine, state, town)
     .filter((p) => fits(carried, fixedToolsAt(engine, state, p)))
@@ -108,7 +112,7 @@ function craftStep(engine, state, id, o, recipe, courses, at) {
     for (const { item, qty } of need) { const r = resourceOfItem(engine, item); change.set(r, (change.get(r) ?? 0) - qty); }
     if (!maySell(engine, state, id, o, change, courses, at)) return null;
     const tools = groups.filter((g) => g.every((x) => !x.consumed));
-    const spot = workplace(engine, state, id, o, tools, pool, carried);
+    const spot = workplace(engine, state, id, governorOf(engine, state, String(o.place))?.org, tools, pool, carried);
     if (spot === null) return null;
     const away = spot.minutes > 0;
     // 返程：现在就在挂单处则照去程估；已经在做工处则从这儿现算。
@@ -166,4 +170,122 @@ export function workStep(engine, state, id, job, courses, at) {
       const y = BigInt(b.pay) * BigInt(a.minutes);
       return x > y ? -1 : x < y ? 1 : a.seq - b.seq;
     })[0] ?? null;
+}
+
+/** 本人常住聚落的组织（常住的人知道本地的原料堆与作坊，同开局记得水源）。 @param {WorkEngine} engine @param {object} state @param {string} id @returns {string | undefined} */
+function homeTown(engine, state, id) {
+  const home = dim(engine, state, 'person', id, 'homePlace').value;
+  return governorOf(engine, state, String(home))?.org;
+}
+
+/** 本聚落里能取到这种物品的原料堆（走得到的，按路上分钟、地点代号排）。 @param {WorkEngine} engine @param {object} state @param {string} id @param {string} town @param {string} item */
+function sourcesOf(engine, state, id, town, item) {
+  const product = resourceOfItem(engine, item);
+  return placesOf(engine, state, town).flatMap((place) => {
+    const d = drawnAt(engine, state, place).find((x) => x.product === product && !x.matter.needsContainer);
+    const minutes = d === undefined ? null : minutesTo(engine, state, id, place);
+    return d === undefined || minutes === null ? [] : [{ place, d, minutes }];
+  }).sort((a, b) => a.minutes - b.minutes || (a.place < b.place ? -1 : 1));
+}
+
+/**
+ * 本人做得出这种货的配方：技能够、消耗的每组原料在本聚落有堆可取、要的器具本聚落有地方配齐或手边就有。没有即 null。只读。
+ * @param {WorkEngine} engine @param {object} state @param {string} id @param {string} resource @returns {string | null}
+ */
+function recipeFor(engine, state, id, resource) {
+  const goods = physicalItemOf(engine, resource);
+  const town = homeTown(engine, state, id);
+  if (goods === null || town === undefined) return null;
+  return skilled(engine, state, id).find((recipe) => {
+    if (!outputRows(engine, recipe).some((x) => x.item === goods)) return false;
+    const groups = inputGroups(engine, recipe);
+    const used = groups.filter((g) => g.every((x) => x.consumed));
+    // 先按登记数据筛（原料得是能从堆上取的货），再去本聚落找堆：大多数配方一步就排除了，不必逐地点找。
+    const heaped = (/** @type {string} */ item) => isHeapProduct(engine, resourceOfItem(engine, item)) && sourcesOf(engine, state, id, town, item).length > 0;
+    if (used.length === 0 || !used.every((g) => g.some((x) => x.items.some(heaped)))) return false;
+    const pool = reachable(engine, state, id);
+    return workplace(engine, state, id, town, groups.filter((g) => g.every((x) => !x.consumed)), pool, pool.filter((a) => lotSpot(engine, state, a.account) === null)) !== null;
+  }) ?? null;
+}
+
+/** 本人技能够做的配方（代号序）。 @param {WorkEngine} engine @param {object} state @param {string} id @returns {string[]} */
+function skilled(engine, state, id) {
+  return Object.keys(Object(Object(engine.registry.tables.get('recipe')).rows)).sort().filter((recipe) => {
+    const read = skillValue(engine, state, id, String(dim(engine, null, 'recipe', recipe, 'skill').value));
+    return read.known && Number(read.value) >= Number(dim(engine, null, 'recipe', recipe, 'skillMin').value);
+  });
+}
+
+/** 本人是不是有手艺可接活的人（做得出某张要从原料堆取料的配方）：集日值得去市集看看有没有人要。 @param {WorkEngine} engine @param {object} state @param {string} id @returns {boolean} */
+export const hasCraft = (engine, state, id) => skilled(engine, state, id).some((recipe) => outputRows(engine, recipe).some((x) => recipeFor(engine, state, id, resourceOfItem(engine, x.item)) !== null));
+
+/** 随身的这种货够不够交这么多：散货够数、交出后手上还剩、自家仍不缺。 @param {WorkEngine} engine @param {object} state @param {string} id @param {string} resource @param {number} qty */
+function stocked(engine, state, id, resource, qty) {
+  const carried = accountsOf(engine, state, id).filter((a) => a.resource === resource && a.balance > 0 && isSpendable(engine, a.purpose) && lotSpot(engine, state, a.account) === null);
+  const all = carried.reduce((n, a) => n + a.balance, 0);
+  const bulk = carried.filter((a) => !isPiece(engine, a.account)).reduce((n, a) => n + a.balance, 0);
+  return bulk >= qty && all > qty && ownedCount(engine, state, id, resource) - qty >= wantsOf(engine, state, id, String(physicalItemOf(engine, resource)));
+}
+
+/**
+ * 看过市集之后本人记着的未满足求购（见文件头）。不在市集上原样返回。
+ * @param {WorkEngine} engine @param {object} state @param {string} id @param {string} market @param {number} at @param {ReadonlyArray<Course>} courses @param {Readonly<Record<string, number>>} before @returns {Record<string, number>}
+ */
+export function ordersSeen(engine, state, id, market, at, courses, before) {
+  /** @type {Record<string, number>} */
+  const next = { ...before };
+  if (placeOf(engine, state, id) !== market) return next;
+  const seen = demandAt(engine, state, id, market, at, courses);
+  if (marketDay(engine, at).open) {
+    for (const resource of Object.keys(before)) if (!seen.has(resource) && goodsSpare(engine, state, id, resource, courses) > 0) delete next[resource];
+  }
+  for (const [resource, qty] of seen) if (recipeFor(engine, state, id, resource) !== null) next[resource] = qty;
+  return next;
+}
+
+/**
+ * 为记着的求购备货的下一步（见文件头）；够了、做不了或背不动为 null。
+ * @param {WorkEngine} engine @param {object} state @param {string} id @param {Readonly<Record<string, number>>} orders @returns {Array<Record<string, unknown>> | null}
+ */
+export function supplyStep(engine, state, id, orders) {
+  for (const resource of Object.keys(orders).sort()) {
+    if (stocked(engine, state, id, resource, orders[resource])) continue;
+    const goods = String(physicalItemOf(engine, resource));
+    if (unslowedPieces(engine, state, id, Number(dim(engine, null, 'item', goods, 'massKg').value), 1) < 1) continue;
+    const recipe = recipeFor(engine, state, id, resource);
+    const effects = recipe === null ? null : batchStep(engine, state, id, recipe);
+    if (effects !== null) return effects;
+  }
+  return null;
+}
+
+/** 做一批的下一步：缺的原料先拿起自家放着的，没有就去原料堆取；齐了到配齐器具的地点做。做不了为 null。 @param {WorkEngine} engine @param {object} state @param {string} id @param {string} recipe @returns {Array<Record<string, unknown>> | null} */
+function batchStep(engine, state, id, recipe) {
+  const town = String(homeTown(engine, state, id));
+  const pool = reachable(engine, state, id);
+  const carried = pool.filter((a) => lotSpot(engine, state, a.account) === null);
+  const groups = inputGroups(engine, recipe);
+  for (const g of groups.filter((x) => x.every((o) => o.consumed))) {
+    if (g.some((x) => x.items.some((item) => countOf(carried, item) >= x.qty))) continue;
+    for (const { items, qty } of g) {
+      for (const item of items) {
+        const short = qty - countOf(carried, item);
+        const stored = pool.find((a) => a.item === item && lotSpot(engine, state, a.account) !== null);
+        if (stored !== undefined) {
+          const { minutes } = Object(ruleValue(engine.docData, 'social', 'stow'));
+          return [{ op: 'stow', actor: id, account: stored.account, qty: Math.min(stored.balance, short), direction: pickDirection(engine) }, { op: 'time', minutes: Number(minutes) }];
+        }
+        const from = sourcesOf(engine, state, id, town, item)[0];
+        if (from === undefined) continue;
+        if (from.minutes > 0) return [{ op: 'walk', actor: id, place: from.place }];
+        const take = gatherHere(engine, state, id, from.place, from.d, short);
+        if (take !== null) return [take.effect];
+      }
+    }
+    return null;
+  }
+  const spot = workplace(engine, state, id, town, groups.filter((g) => g.every((x) => !x.consumed)), pool, carried);
+  if (spot === null) return null;
+  if (spot.minutes > 0) return [{ op: 'walk', actor: id, place: spot.place }];
+  return [{ op: 'craft', actor: id, recipe, batches: 1, maxMinutes: advanceCeiling(engine) }];
 }

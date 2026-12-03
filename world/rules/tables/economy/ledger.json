@@ -70,6 +70,8 @@
     "res_building_share": {
      "src_genesis": {"activeFromDay": 0, "activeToDay": 0, "limit": null}
     },
+    "res_mat_oak": {"src_genesis": {"activeFromDay": 0, "activeToDay": 0, "limit": null}},
+    "res_mat_potter_clay": {"src_genesis": {"activeFromDay": 0, "activeToDay": 0, "limit": null}},
     "res_mat_water": {
      "src_genesis": {"activeFromDay": 0, "activeToDay": 0, "limit": null}
     },

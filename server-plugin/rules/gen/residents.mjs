@@ -9,6 +9,7 @@ import { dim, dimOrNull } from '../../kernel/dimensions.mjs';
 import { canonical } from '../../kernel/storage.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { instantiateEntity } from '../lifecycle/terminate.mjs';
+import { seedSkills } from '../skill/skill.mjs';
 import { placeSubject } from '../travel/position.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { openMinds } from '../act/mind.mjs';
@@ -20,7 +21,7 @@ import { registerSuccessionOrder } from '../social/succession.mjs';
 
 // 人物表与本阶段读的作者维度（S2-A1 接口稿 §2.2）、出生时刻与位置维度（卷四 §2.3、卷五 §4.1 规则 14）。
 const PERSON_KIND = 'person';
-const DIM = Object.freeze({ home: 'homePlace', household: 'household', pos: 'pos' });
+const DIM = Object.freeze({ home: 'homePlace', household: 'household', pos: 'pos', skills: 'skills' });
 // rules.gen 的句柄（world/rules/tables/worldgen.json）。
 const GEN = 'gen';
 const KEY = Object.freeze({ resides: 'residesKind', head: 'householdHeadKind', member: 'householdMemberKind', stage: 'residentsStage', orderDims: 'householdOrderDims' });
@@ -105,6 +106,9 @@ export function residentsStage(engine, state, siteId, tx) {
   const gaps = [];
   for (const id of mine) {
     instantiateEntity(state, id, tx);
+    // 手写行写了开局手艺的（person.skills），在同一事务里建技能记录。
+    const skills = tryDim(engine, state, id, DIM.skills);
+    if (skills !== undefined) seedSkills(engine, state, id, { skills }, tx);
     const home = String(homes.get(id));
     try {
       placeSubject(engine, state, id, { place: home }, null, null, tx);

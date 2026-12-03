@@ -9,14 +9,15 @@ import { KernelError } from '../../kernel/errors.mjs';
 import { dim, dimInputsOf, dimOrNull } from '../../kernel/dimensions.mjs';
 import { stateMemo, WHOLE_STATE } from '../../kernel/memo.mjs';
 import { fixedUnits, fixedScale, fixedToNumber } from '../../kernel/det-math.mjs';
-import { kindOfEntity } from '../../kernel/storage.mjs';
+import { kindOfEntity, readPath } from '../../kernel/storage.mjs';
 import { ruleValue, ruleRow, unitSi } from '../load/registry.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { headerOf } from '../body/body-plan.mjs';
 import { awake, can } from '../body/action-capacity.mjs';
 import { outfitRule } from '../social/outfit.mjs';
-import { localTrip } from '../travel/trip.mjs';
-import { ownedCount, wearOnce } from '../item/wear.mjs';
+import { localTrip, unslowedPieces } from '../travel/trip.mjs';
+import { wearOnce } from '../item/wear.mjs';
+import { ownedCount } from '../economy/surplus.mjs';
 import { LEDGER, FAM, openAccount, post, resourceRow, accountsOf, lotSpot, parseAccount, postStockTake, stockTakeAvailable, stockTakePiece, stockTakeRule, takeableMaterials, takePairOfMaterial, takePairs, vocabEntry } from '../economy/ledger.mjs';
 import { placeChainOf, zoneAt } from './zone.mjs';
 
@@ -59,6 +60,38 @@ export function openStocks(engine, state, tx) {
     const qty = Number(scaled / (vd * an));
     const account = openAccount(engine, state, id, { kind: hits[0] }, String(e.purpose), tx);
     post(engine, state, { legs: [{ source: e.source, resource: hits[0], qty }, { account, delta: qty }], reason: e.reason, refs: { holder: id } }, tx);
+  }
+  openHeaps(engine, state, tx);
+}
+
+/**
+ * 有限的固体堆（土、柴等，没有补给）：stock_kind 条目带 amountField 的各类，凡存量单元行（rules.gen.roleTract、ledgerHolder 真）在 unitField 维度写了材料的，
+ * 按 amountField 的体积开户入账一次；账户、来源、分区与水体开局装满同一套。
+ * @param {StockEngine} engine @param {object} state @param {unknown} tx
+ */
+function openHeaps(engine, state, tx) {
+  const e = Object(ruleValue(engine.docData, LEDGER, STOCK_OPENING));
+  const flag = String(Object(ruleValue(engine.docData, LEDGER, ACCOUNT)).holderFlag);
+  const { kind, byLevel } = engine.bake.placeTree;
+  const kinds = Object(Object(Object(engine.vocab).families)[KIND_FAMILY]).entries;
+  const resources = Object(Object(Object(engine.vocab).families)[FAM.resource]).entries;
+  for (const code of Object.keys(kinds).sort(cmp)) {
+    const { unitField, amountField } = Object(kinds[code]);
+    if (typeof amountField !== 'string') continue;
+    for (const id of [...byLevel].sort(cmp)) {
+      const material = dimOrNull(engine, state, kind, id, String(unitField))?.value;
+      if (typeof material !== 'string') continue;
+      if (!isStockUnit(engine, state, id) || dimOrNull(engine, state, kind, id, flag)?.value !== true) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${id}: ${String(unitField)} needs a stock unit that can hold accounts`);
+      const hits = Object.keys(Object(resources)).filter((r) => Object(resources[r])[String(e.resourceField)] === material);
+      if (hits.length !== 1) throw new KernelError('E-DIM-REF-MISSING', {}, `${id}: ${String(unitField)} ${material} must match exactly one resource entry by ${String(e.resourceField)}, found ${hits.length}`);
+      const [vn, vd] = unitSi(engine.docData, headerOf(engine, kind, amountField).unit);
+      const [an, ad] = unitSi(engine.docData, resourceRow(engine, hits[0]).unit);
+      const scaled = BigInt(Number(dim(engine, state, kind, id, amountField).value)) * vn * ad;
+      if (scaled <= 0n || scaled % (vd * an) !== 0n) throw new KernelError('E-DIM-DOMAIN-RANGE', {}, `${id}: ${amountField} must convert to a positive integer of ${hits[0]} units`);
+      const qty = Number(scaled / (vd * an));
+      const account = openAccount(engine, state, id, { kind: hits[0] }, String(e.purpose), tx);
+      post(engine, state, { legs: [{ source: e.source, resource: hits[0], qty }, { account, delta: qty }], reason: e.reason, refs: { holder: id } }, tx);
+    }
   }
 }
 
@@ -135,7 +168,7 @@ function owningStockUnit(engine, state, placeId) {
 
 /**
  * 取用者名下随身的容器件（落点 spot 有值的批次不算，放在某处的容器不在身上；只认账户：账户件数与实例是同一件东西，持有边不另算，同 rules/body/load.mjs#carriedKgOf 的口径，所以不会重复算）：
- * 账户资源对应的物品行挂 outfit.containerClass 的才算；实例批次（账户键 = instanceLotPrefix + 实例 id）读实例本身的维度，散货读物品行并按件数展开。
+ * 账户资源对应的物品行挂 outfit.containerClass 的才算；本人记着有人求购的货（minds.<本人>.orders，rules/act/work-mind.mjs）且自己已有用过的同种器具时，没用过的散货是备给买主的，不拿来装东西；实例批次（账户键 = instanceLotPrefix + 实例 id）读实例本身的维度，散货读物品行并按件数展开。
  * @param {StockEngine} engine @param {object} state @param {string} holder @returns {Array<{id: string, kind: string, sort: string, idx: number}>} 按 (sort 码点序, idx)
  */
 function containersOf(engine, state, holder) {
@@ -145,7 +178,9 @@ function containersOf(engine, state, holder) {
   const instances = new Map();
   /** @type {Array<{id: string, kind: string, sort: string, idx: number}>} */
   const bulk = [];
-  for (const a of accountsOf(engine, state, holder)) {
+  const forSale = Object(readPath(state, engine.P.minds_orders(holder)));
+  const mine = accountsOf(engine, state, holder);
+  for (const a of mine) {
     if (a.balance <= 0) continue; // 账户扣到 0 仍保留（ledger.mjs#post），已转走的容器不算
     if (lotSpot(engine, state, a.account) !== null) continue; // 放在某处的容器（落点有值）不在身上，装不了随身取来的东西（ALIVE-1 PR-B0）
     const item = vocabEntry(engine, FAM.resource, a.resource)[String(o.resourceItemField)];
@@ -154,6 +189,7 @@ function containersOf(engine, state, holder) {
     const classes = dimOrNull(engine, state, kind, item, CLASSES)?.value;
     if (!Array.isArray(classes) || !classes.includes(o.containerClass)) continue;
     if (a.key.startsWith(lotPrefix)) { const id = a.key.slice(lotPrefix.length); instances.set(id, { id, kind: kindOfEntity(engine, state, id), sort: id, idx: 0 }); continue; }
+    if (Object.hasOwn(forSale, a.resource) && mine.some((x) => x.resource === a.resource && x.balance > 0 && x.key.startsWith(lotPrefix) && lotSpot(engine, state, x.account) === null)) continue;
     for (let i = 0; i < a.balance; i++) bulk.push({ id: item, kind, sort: a.account, idx: i });
   }
   return [...instances.values(), ...bulk].sort((a, b) => cmp(a.sort, b.sort) || a.idx - b.idx);
@@ -222,6 +258,7 @@ export function drawnContainers(engine, state, holder) {
     const code = Object(entries[id]).matter;
     if (typeof code !== 'string') continue;
     const m = Object(vocabEntry(engine, MATTER_FAMILY, code));
+    if (m.needsContainer === false) continue;
     const matter = { needsHolds: m.needsHolds === true, needsSealed: m.needsSealed === true };
     matters.set(`${matter.needsHolds}/${matter.needsSealed}`, matter);
   }
@@ -264,13 +301,31 @@ function takeLiquid(engine, state, t) {
   const room = roomFor(engine, state, t.actor, pair.product, t.matter);
   return { stockResource: pair.stockResource, product: pair.product, available, room, pieceMass: stockTakePiece(engine, pair.stockResource, pair.product).massSi };
 }
+/**
+ * 固体的取法（taker 为 solid）：散着背走，不用容器；还能取几件 = 背上它步速不变慢的件数（travel/trip.mjs#unslowedPieces）。
+ * @param {StockEngine} engine @param {object} state @param {{actor: string, unit: string, stock: string}} t @returns {ReturnType<typeof takeLiquid>}
+ */
+function takeSolid(engine, state, t) {
+  const pair = takePairOfMaterial(engine, t.stock);
+  if (pair === null) throw refuse(`${t.stock} is not a stock this world can draw from yet`, { reason: 'why_cannot_draw' });
+  const available = stockTakeAvailable(engine, state, { unit: t.unit, stockResource: pair.stockResource, product: pair.product });
+  const pieceMass = stockTakePiece(engine, pair.stockResource, pair.product).massSi;
+  return { stockResource: pair.stockResource, product: pair.product, available, room: BigInt(carryable(engine, state, t.actor, pair.item, available)), pieceMass };
+}
+
+/** 还背得动几件这种物品（不超过 max）。 @param {StockEngine} engine @param {object} state @param {string} actor @param {string} item @param {number} max @returns {number} */
+const carryable = (engine, state, actor, item, max) => unslowedPieces(engine, state, actor, Number(dim(engine, state, kindOfEntity(engine, state, item), item, 'massKg').value), max);
+
 /** stock_kind 条目 taker 指的处理项表（加一种取法只添一项）。 */
-const TAKERS = Object.freeze({ liquid: takeLiquid });
+const TAKERS = Object.freeze({ liquid: takeLiquid, solid: takeSolid });
+
+/** 物态条目里装容器要看的几项。 @param {Record<string, unknown>} m */
+const matterFlags = (m) => ({ needsContainer: m.needsContainer !== false, needsHolds: m.needsHolds === true, needsSealed: m.needsSealed === true });
 
 /**
  * take 的计划（解析阶段与写入阶段同一份纯读计算，见文件头）。
  * @param {StockEngine} engine @param {object} state @param {Record<string, unknown>} effect
- * @returns {{unit: string, stockResource: string, product: string, qty: number, tripMinutes: number, advanceMinutes: number, actor: string, matter: {needsHolds: boolean, needsSealed: boolean}}}
+ * @returns {{unit: string, stockResource: string, product: string, qty: number, tripMinutes: number, advanceMinutes: number, actor: string, matter: ReturnType<typeof matterFlags>}}
  */
 function planTake(engine, state, effect) {
   for (const k of ['intent', 'spot']) if (Object.hasOwn(effect, k)) throw new KernelError('E-EFF-PARAM', {}, `take.${k}: not supported yet (intent parts and cell taking are owed), not silently ignored`);
@@ -300,31 +355,35 @@ function planTake(engine, state, effect) {
   if (typeof taker !== 'string' || !Object.hasOwn(TAKERS, taker)) throw refuse(`${kind.id} stock cannot be taken yet: no way to do it has been built`, { reason: 'why_cannot_draw' });
   if (typeof kind.entry.matter !== 'string') throw refuse(`${kind.id} stock: what it turns into once taken is not known, it cannot be put into a container`, { reason: 'why_cannot_draw' });
   const matter = Object(vocabEntry(engine, MATTER_FAMILY, kind.entry.matter));
-  const t = TAKERS[taker](engine, state, { actor, unit, stock, matter: { needsHolds: matter.needsHolds === true, needsSealed: matter.needsSealed === true } });
+  const t = TAKERS[taker](engine, state, { actor, unit, stock, matter: matterFlags(matter) });
   const byEffort = floorDivR([BigInt(effort) * fixedUnits(Number(method.rateKgPerMinute)), fixedScale()], t.pieceMass);
   const qty = minB(minB(BigInt(t.available), byEffort), t.room);
   if (qty < 1n) {
     if (t.available < 1) throw refuse(`${unit} has run dry of ${stock}`, { reason: 'why_source_dry' });
+    if (t.room < 1n && matter.needsContainer === false) throw refuse(`${actor} cannot carry any more ${t.product}`, { reason: 'why_too_heavy' });
     if (t.room < 1n) throw refuse(`${actor} has no container with room left for ${t.product}`, { reason: 'why_no_container' });
     throw refuse(`${effort} minute(s) of effort draws less than one piece`, { reason: 'why_effort_too_small', minutes: effort });
   }
   const k = Number(qty);
   const tripMinutes = facility ? localTrip(engine, state, { subject: actor, place, returnExtraKg: fixedToNumber((qty * t.pieceMass[0] * fixedScale()) / t.pieceMass[1]) }) : 0;
   if (effort + tripMinutes > limit) throw refuse(`${effort} minute(s) of work plus a ${tripMinutes} minute round trip is more than one outing allows (${limit})`, { reason: 'why_outing_too_long', minutes: effort + tripMinutes, limit });
-  return { unit, stockResource: t.stockResource, product: t.product, qty: k, tripMinutes, advanceMinutes: effort + tripMinutes, actor, matter: { needsHolds: matter.needsHolds === true, needsSealed: matter.needsSealed === true } };
+  return { unit, stockResource: t.stockResource, product: t.product, qty: k, tripMinutes, advanceMinutes: effort + tripMinutes, actor, matter: matterFlags(matter) };
 }
 
 /**
- * 一个取用点（带 accessStock 的地点）取得出什么：[{stock, product, matter}]，只看它接的是哪种存量，不看还剩多少。居民记得的就是这些，枯没枯要到了才知道。只读。
+ * 一个地点取得出什么：[{stock, product, matter}]，只看它接的是哪种存量，不看还剩多少。居民记得的就是这些，枯没枯要到了才知道。只读。
  * @param {StockEngine} engine @param {object} state @param {string} place
- * @returns {ReadonlyArray<Readonly<{stock: string, product: string, matter: {needsHolds: boolean, needsSealed: boolean}}>>}
+ * @returns {ReadonlyArray<Readonly<{stock: string, product: string, matter: ReturnType<typeof matterFlags>}>>}
  */
 export function drawnAt(engine, state, place) {
   return stateMemo(state, engine, [DRAWN_MEMO], (also) => {
     const unit = dimOrNull(engine, state, engine.bake.placeTree.kind, place, ACCESS_STOCK)?.value;
-    if (typeof unit !== 'string') return Object.freeze([]);
-    dimInputsOf(Object(engine), unit).forEach((path) => also(path));
-    return Object.freeze(listDrawn(engine, state, unit));
+    if (typeof unit === 'string') {
+      dimInputsOf(Object(engine), unit).forEach((path) => also(path));
+      return Object.freeze(listDrawn(engine, state, unit));
+    }
+    // 地面本身就是存量单元的，脚下的散装固体（土、柴）直接取得着。
+    return Object.freeze(isStockUnit(engine, state, place) ? listDrawn(engine, state, place).filter((d) => !d.matter.needsContainer) : []);
   }, dimInputsOf(Object(engine), place));
 }
 const DRAWN_MEMO = 'rules/place/resource-field.mjs#drawnAt';
@@ -336,7 +395,7 @@ function listDrawn(engine, state, unit) {
     const pair = takePairOfMaterial(engine, stock);
     if (kind === null || pair === null || typeof kind.entry.matter !== 'string') return [];
     const m = Object(vocabEntry(engine, MATTER_FAMILY, kind.entry.matter));
-    return [Object.freeze({ stock, product: pair.product, matter: { needsHolds: m.needsHolds === true, needsSealed: m.needsSealed === true } })];
+    return [Object.freeze({ stock, product: pair.product, matter: matterFlags(m) })];
   });
 }
 
@@ -369,6 +428,32 @@ export function vesselHolds(engine, state, { id, kind }, d) {
 }
 
 /**
+ * 菜单列得出的取用对象与方法：只看带 accessStock 的取用点实际接着哪几类存量（散装固体堆没有取用点设施，菜单还列不出来，走原语提案）。
+ * @param {StockEngine} engine @param {object} state @returns {{stocks: Set<string>, kinds: Set<string>}}
+ */
+export function accessible(engine, state) {
+  return stateMemo(state, engine, [ACCESSIBLE_MEMO], () => computeAccessible(engine, state), WHOLE_STATE);
+}
+const ACCESSIBLE_MEMO = 'rules/place/resource-field.mjs#accessible';
+
+/** accessible 的取值（不缓存）。 @param {StockEngine} engine @param {object} state @returns {ReturnType<typeof accessible>} */
+function computeAccessible(engine, state) {
+  /** @type {Set<string>} */
+  const stocks = new Set();
+  /** @type {Set<string>} */
+  const kinds = new Set();
+  for (const place of engine.bake.placeTree.byLevel) {
+    if (typeof dimOrNull(engine, state, engine.bake.placeTree.kind, place, ACCESS_STOCK)?.value !== 'string') continue;
+    for (const d of drawnAt(engine, state, place)) {
+      stocks.add(d.stock);
+      const kind = stockKindOf(engine, state, stockUnitOf(engine, state, place).unit, d.stock);
+      if (kind !== null) kinds.add(kind.id);
+    }
+  }
+  return { stocks, kinds };
+}
+
+/**
  * 人就在取用点上，能从那里取出的这种存量：哪个存量单元、哪对资源、现有几件。人不在那儿、那里没有这种存量即 E-ACT-PRECONDITION。只读。
  * @param {StockEngine} engine @param {object} state @param {string} actor @param {string} place @param {string} stock
  * @returns {Readonly<{unit: string, stockResource: string, product: string, available: number}>}
@@ -392,7 +477,20 @@ export const drawnRoom = (engine, state, actor, d) => Number(roomFor(engine, sta
  * @returns {Readonly<{effect: Record<string, unknown>, minutes: number, qty: number}> | null}
  */
 export function drawHere(engine, state, actor, place, d) {
-  const room = roomFor(engine, state, actor, d.product, d.matter);
+  return takeHere(engine, state, actor, place, d, roomFor(engine, state, actor, d.product, d.matter));
+}
+
+/**
+ * 站在堆旁取最多 want 件散装固体的 take 原语（背得动的以内；做不成为 null）。只读。
+ * @param {StockEngine} engine @param {object} state @param {string} actor @param {string} place @param {ReturnType<typeof drawnAt>[number]} d @param {number} want @returns {ReturnType<typeof drawHere>}
+ */
+export function gatherHere(engine, state, actor, place, d, want) {
+  const pair = takePairOfMaterial(engine, d.stock);
+  return pair === null ? null : takeHere(engine, state, actor, place, d, BigInt(carryable(engine, state, actor, pair.item, want)));
+}
+
+/** 取 room 件要投入的分钟与原语（各方法里第一个做得成、不用往返的）。 @param {StockEngine} engine @param {object} state @param {string} actor @param {string} place @param {ReturnType<typeof drawnAt>[number]} d @param {bigint} room @returns {ReturnType<typeof drawHere>} */
+function takeHere(engine, state, actor, place, d, room) {
   const pair = takePairOfMaterial(engine, d.stock);
   if (room < 1n || pair === null) return null;
   const mass = mulR([room, 1n], stockTakePiece(engine, pair.stockResource, d.product).massSi);
@@ -455,7 +553,7 @@ export function takeWriter(engine, state, effect) {
       postStockTake(engine, state, { unit: plan.unit, stockResource: plan.stockResource, product: plan.product, qty: plan.qty, holder: plan.actor, reason: stockTakeRule(engine).reason }, tx);
       // 装进了东西的容器各算用了一次（rules/item/wear.mjs）；碎了的装不住，多出来的洒掉。
       const filled = loadedSpace(engine, state, plan.actor, matter).filter((s) => s.loaded > (before.get(containerKey(s.c.sort, s.c.idx)) ?? 0n)).map((s) => s.c);
-      if (wearVessels(engine, state, plan.actor, filled, tx)) spill(engine, state, plan.actor, plan.product, matter, tx);
+      if (matter.needsContainer && wearVessels(engine, state, plan.actor, filled, tx)) spill(engine, state, plan.actor, plan.product, matter, tx);
     },
   };
 }

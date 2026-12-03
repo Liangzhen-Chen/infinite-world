@@ -12,7 +12,6 @@ import { ruleValue } from '../load/registry.mjs';
 import { LEDGER, accountsOf, openAccount, parseAccount, post } from '../economy/ledger.mjs';
 import { startingInstance, resourceOfItem } from '../social/outfit.mjs';
 import { holdersOf, openHolding, closeHolding } from '../social/holdings.mjs';
-import { householdAccounts } from '../place/reach.mjs';
 import { idStem } from '../lifecycle/terminate.mjs';
 import { minutesPerDay } from '../time_env/calendar.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
@@ -24,12 +23,6 @@ const ITEM = Object.freeze({ wearPerUse: 'wearPerUse', breaksInto: 'breaksInto',
 /** 物品行维度（读不到即 null）。 @param {WearEngine} engine @param {object} state @param {string} id @param {string} key @returns {unknown} */
 const read = (engine, state, id, key) => dimOrNull(engine, state, kindOfEntity(engine, state, id), id, key)?.value ?? null;
 
-/** 本人名下加家户名下这种资源有几件（"本来有几件""现在有几件"同一口径）。 @param {WearEngine} engine @param {object} state @param {string} person @param {string} resource @returns {number} */
-export function ownedCount(engine, state, person, resource) {
-  const accounts = new Set([...accountsOf(engine, state, person).map((a) => a.account), ...householdAccounts(Object(engine), state, person)]);
-  return [...accounts].filter((a) => parseAccount(engine, a).resource === resource).reduce((n, a) => n + (accountsOf(engine, state, parseAccount(engine, a).holder).find((x) => x.account === a)?.balance ?? 0), 0);
-}
-
 /** 实例批次的账户键前缀。 @param {WearEngine} engine @returns {string} */
 const lotPrefix = (engine) => String(Object(ruleValue(engine.docData, LEDGER, 'account')).instanceLotPrefix);
 
@@ -39,7 +32,8 @@ const lotPrefix = (engine) => String(Object(ruleValue(engine.docData, LEDGER, 'a
  */
 function unpack(engine, state, holder, account, item, tx) {
   const { resource, purpose } = parseAccount(engine, account);
-  const classes = /** @type {string[]} */ (read(engine, state, item, ITEM.classes));
+  const tags = read(engine, state, item, ITEM.classes);
+  const classes = Array.isArray(tags) ? tags.map(String) : [];
   const instance = startingInstance(engine, state, { seq: 0, item, classes }, idStem(engine, kindOfEntity(engine, state, holder), holder), tx);
   const to = openAccount(engine, state, holder, { kind: resource, key: `${lotPrefix(engine)}${instance}` }, purpose, tx);
   const { reason, carryKind } = Object(ruleValue(engine.docData, 'social', 'stow'));
@@ -70,7 +64,7 @@ function shatter(engine, state, holder, piece, item, had, tx) {
 
 /**
  * 持有人把账户里的一件器物用了一次（取水装进去等）。不磨的物品什么也不做。返回这一件是否碎了。
- * had = 用之前自家这种器物有几件（调用方按自家口径数）。
+ * had = 用之前自家这种器物有几件（调用方按 economy/surplus.mjs#ownedCount 数）。
  * @param {WearEngine} engine @param {object} state @param {{holder: string, account: string, item: string, had: number}} use @param {unknown} tx @returns {boolean}
  */
 export function wearOnce(engine, state, { holder, account, item, had }, tx) {

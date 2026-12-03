@@ -1489,6 +1489,7 @@
   "item_clay": {
    "basis": "旧 world/meta/items.json：旧 id item_clay；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
+   "material": [{"group": "mgroup_body", "materialRef": "mat_potter_clay", "share": 1}],
    "massKg": 1,
    "origin": "loc_hw_dock"
   },
@@ -4261,6 +4262,7 @@
   "item_wood": {
    "basis": "旧 world/meta/items.json：旧 id item_wood；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],
+   "material": [{"group": "mgroup_body", "materialRef": "mat_oak", "share": 1}],
    "massKg": 2,
    "origin": "loc_hw_northwood"
   },

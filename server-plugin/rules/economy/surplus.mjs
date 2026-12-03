@@ -40,11 +40,8 @@ export function householdOf(engine, state, id) {
   return { house, members: [...new Set([id, ...members])].sort() };
 }
 
-/**
- * 一户的账：每种实物资源的存量，与它补的每条需要"现有多少、要留多少"。
- * @param {SurplusEngine} engine @param {object} state @param {string} id @param {number} at
- */
-export function pantryOf(engine, state, id, at) {
+/** 一户（家户加在世成员；没有家户即本人）可支配的各资源件数。 @param {SurplusEngine} engine @param {object} state @param {string} id @returns {Map<string, number>} */
+function householdStock(engine, state, id) {
   const { house, members } = householdOf(engine, state, id);
   /** @type {Map<string, number>} */
   const stock = new Map();
@@ -53,6 +50,19 @@ export function pantryOf(engine, state, id, at) {
       if (a.balance > 0 && isSpendable(engine, a.purpose)) stock.set(a.resource, (stock.get(a.resource) ?? 0) + a.balance);
     }
   }
+  return stock;
+}
+
+/** 自家这种资源现有几件（"本来有几件""现在有几件"同一口径：rules/item/wear.mjs 记缺、economy/trade-mind.mjs 算缺）。 @param {SurplusEngine} engine @param {object} state @param {string} id @param {string} resource @returns {number} */
+export const ownedCount = (engine, state, id, resource) => householdStock(engine, state, id).get(resource) ?? 0;
+
+/**
+ * 一户的账：每种实物资源的存量，与它补的每条需要"现有多少、要留多少"。
+ * @param {SurplusEngine} engine @param {object} state @param {string} id @param {number} at
+ */
+export function pantryOf(engine, state, id, at) {
+  const { members } = householdOf(engine, state, id);
+  const stock = householdStock(engine, state, id);
   const days = bufferDays8(engine, state, id);
   const courses = needCourses(engine, state, id, at).filter((c) => c.awake > 0n);
   const others = members.filter((m) => m !== id).flatMap((m) => needCourses(engine, state, m, at));
