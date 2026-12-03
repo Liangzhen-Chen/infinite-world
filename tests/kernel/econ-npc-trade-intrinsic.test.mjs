@@ -369,14 +369,14 @@ function quote(g, avatar, place, counterparty, price = FAR_PRICE) {
 }
 
 /** 单一买方此后几次出价逐张对手算；each 是应当被参照的每件价。返回看到的各张。 */
-function bidsAgainst(g, buyer, home, each) {
+function bidsAgainst(g, buyer, home, each, w = 40) {
   const seen = new Map();
   for (let t = 0; t < 2 * 1440 && seen.size < 4; t += 1) {
     ok(g.advance(1));
     for (const o of openBids(g, buyer)) {
       // 只核在家挂出的（参照价的正反例都布置在以家为准的地方）。
       if (seen.has(o.id) || o.place !== home) continue;
-      const e = expectedBid(g, buyer, 40, each);
+      const e = expectedBid(g, buyer, w, each);
       assert.deepEqual([o.give.qty, o.want.qty], [e.bid, e.q], `手算 ${JSON.stringify(e)}`);
       seen.set(o.id, { ...e, give: o.give.qty });
     }
@@ -406,7 +406,9 @@ test('10. 别处的单、定向给别人的单不当参照价', async () => {
   bidsAgainst(directed.g, directed.buyer, directed.home, null);
 });
 
-test('11. 没有钱出不了价：直接拒，不给一个超过余额的 1', () => {
+test('11. 没有钱出不了价：直接拒，不给一个超过余额的 1', async () => {
+  // 定点常数随引擎加载装入：自己开一局，单跑本条也成立。
+  await open('npc-trade-nofunds-');
   assert.throws(() => bidTotal(0, 1, 1, null, ONE8), (e) => Object(e).code === 'E-EFF-PARAM');
   assert.equal(bidTotal(1, 1, 1, null, ONE8), 1);
 });
@@ -459,6 +461,20 @@ function leastToSell(g, x, members, q) {
   const piece = Number(pieceRelief(g.engine, g.state, x, oatsItem(g), satiety(x)));
   return q + Math.ceil((daily * days) / piece);
 }
+
+test('13. 参照价不高于 cap：出价随紧迫度从参照价递进到 cap', async () => {
+  const { g, who, home, buyer } = await lone('npc-trade-ref-low-', 'b1');
+  grant(g, buyer, COIN, 800); // W = 800：cap 高出参照价一截，两端分得开。
+  // 化身整批卖 50 件、每件 20 枚：整批要价超过 W，买方应不下来，单子一直摆着当参照。
+  if (placeOf(g.engine, g.state, who) !== home) ok(g.submitProposal({ effects: [{ op: 'move', subject: who, to: home }] }));
+  const oats = grant(g, who, OATS, 50);
+  const coin = grant(g, who, COIN, 1);
+  ok(runTransaction(g.engine, g.state, (tx) => { postOffer(g.engine, g.state, { from: oats, qty: 50, wantTo: coin, wantQty: 1000 }, tx); }));
+  const seen = bidsAgainst(g, buyer, home, 20, 800);
+  assert.ok(seen.every((x) => x.ref > 1 && x.ref < x.cap && x.give >= x.ref && x.give <= x.cap), JSON.stringify(seen));
+  assert.ok(seen.some((x) => x.give > x.ref), `确实从参照价往上递进了：${JSON.stringify(seen)}`);
+  assert.equal(tradeRecords(g.engine, g.state).length, 0);
+});
 
 test('8. 卖方安全底线：自己正感觉到这种货能补的需要、卖后手边归零、卖后自家不够吃到本人安全边际，都不应单；条件都满足才卖', async () => {
   const { g, who, home, members, b1, b2 } = await scene('npc-trade-floor-');
