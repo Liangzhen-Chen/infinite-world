@@ -2,6 +2,8 @@
 // 依据与每条测的是什么见 docs/卡档案/feat-s2-tp1/出题.md。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import * as S from './support.mjs';
 import { genesisEntriesOf, bumpGenesisFunds } from '../../support/governor-of-data.mjs';
 import { newcomerReserve, reserveLeft, homeKitReserve, stapleResource, reserveLeftAll } from '../../support/newcomer-reserve.mjs';
@@ -75,6 +77,10 @@ test('4c. 账本总表有开局来源：逐资源核对，开局来源累计 = �
     assert.equal(reserveLeftAll(world.state, res) - reserveLeft(world.state, res), n, `居民铜钱储备 ${res}`);
     want[res] = (want[res] ?? 0) + n;
   }
+  // 长生元核（rules.reshape.core）：开局另往外来者开放储备投放，资源与件数只从规则表读；此刻没人认领，余额就是全额。
+  const core = JSON.parse(readFileSync(join(S.ROOT, 'world', 'rules', 'tables', 'reshape.json'), 'utf8')).rows.find((r) => r.key === 'core').value;
+  assert.equal(reserveLeft(world.state, core.resource), core.count, `元核储备 ${core.resource}`);
+  want[core.resource] = (want[core.resource] ?? 0) + core.count;
   // 常住居民住处器具（ALIVE-1 × 未物化储备，李白 12-02 批甲）：住处份数 × 每份件数，存在各县储备，此刻没人物化，余额就是全额。
   for (const [res, n] of Object.entries(homeKitReserve())) {
     assert.equal(reserveLeftAll(world.state, res) - reserveLeft(world.state, res), n, `住处器具储备 ${res}`);
