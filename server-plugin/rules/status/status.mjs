@@ -43,15 +43,31 @@ export const OWN_STATUS_DECL = Object.freeze({
 
 /**
  * 只由本人的状态实例与这些实例的状态行推出的读数，按这几处缓存（状态标记与档修正同用）：别人的状态变了、别人走动都不作废。
+ * same（可省）同 kernel stateMemo：重建出的内容与旧值相同即沿用旧值。
  * @template V
- * @param {LifeEngine} engine @param {unknown} state @param {string} subjectId @param {string} name 缓存名 @param {(view: ReturnType<typeof statusView>) => V} build @returns {V}
+ * @param {LifeEngine} engine @param {unknown} state @param {string} subjectId @param {string} name 缓存名 @param {(view: ReturnType<typeof statusView>) => V} build
+ * @param {(old: V, next: V) => boolean} [same]
+ * @returns {V}
  */
-export function ownStatusMemo(engine, state, subjectId, name, build) {
+export function ownStatusMemo(engine, state, subjectId, name, build, same) {
   return stateMemo(state, engine, [name, subjectId], (also) => {
     const view = statusView(engine, state, subjectId);
     for (const s of view) dimInputsOf(Object(engine), s.status).forEach((path) => also(path));
     return build(view);
-  }, inputsFor(inputsOf(Object(engine), OWN_STATUS_DECL.node), subjectId));
+  }, inputsFor(inputsOf(Object(engine), OWN_STATUS_DECL.node), subjectId), same === undefined ? undefined : { same });
+}
+
+/**
+ * 只由本人「身上有哪几条状态实例、各是哪一行、哪一族」（statusView）推出的读数（不看严重度，如终止、失能、睡着的标记）：按 statusView 的对象身份复核，
+ * 严重度变了而实例没变时 statusView 内容相同、沿用同一对象，这份读数照旧命中。build 只能读 view 与加载期数据。
+ * @template V
+ * @param {LifeEngine} engine @param {unknown} state @param {string} subjectId @param {string} name 缓存名 @param {(view: ReturnType<typeof statusView>) => V} build @returns {V}
+ */
+export function statusSetMemo(engine, state, subjectId, name, build) {
+  return stateMemo(state, engine, [name, subjectId], () => {
+    const view = statusView(engine, state, subjectId);
+    return Object.freeze({ view, value: build(view) });
+  }, [], { valid: (cell) => cell.view === statusView(engine, state, subjectId) }).value;
 }
 
 /**
@@ -100,8 +116,10 @@ export function statusView(engine, state, subjectId) {
     const view = listStatuses(engine, state, subjectId);
     for (const s of view) dimInputsOf(Object(engine), s.status).forEach((path) => also(path));
     return view;
-  }, inputsFor(inputsOf(Object(engine), OWN_STATUS_DECL.node), subjectId));
+  }, inputsFor(inputsOf(Object(engine), OWN_STATUS_DECL.node), subjectId), { same: sameView });
 }
+/** 两份视图逐条相同（只改了严重度时重建出的就是同一份内容）。 @param {ReturnType<typeof statusView>} a @param {ReturnType<typeof statusView>} b @returns {boolean} */
+const sameView = (a, b) => a.length === b.length && a.every((x, i) => x.instance === b[i].instance && x.status === b[i].status && x.family === b[i].family);
 const VIEW_MEMO = 'rules/status/status.mjs#statusView';
 
 /** statusView 的取值（不缓存）。 @param {LifeEngine} engine @param {unknown} state @param {string} subjectId @returns {ReturnType<typeof statusView>} */

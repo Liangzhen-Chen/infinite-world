@@ -7,7 +7,7 @@ import { dimInputsOf } from '../../kernel/dimensions.mjs';
 import { stateMemo } from '../../kernel/memo.mjs';
 import { readPath } from '../../kernel/storage.mjs';
 import { ruleValue } from '../load/registry.mjs';
-import { ownStatusMemo, statusFamilyOf } from '../status/status.mjs';
+import { statusFamilyOf, statusSetMemo } from '../status/status.mjs';
 import { capabilityFact } from './body.mjs';
 import { capabilityOf, dimKeyOf } from './load.mjs';
 
@@ -40,12 +40,12 @@ export function terminated(engine, state, subject) {
 }
 
 /**
- * 主体身上第一条带某个族标记的状态行（终止类、失能类、视为非清醒），没有为 null。只随本人的状态实例与所涉状态行（created 里的偏离值）变，按这两处缓存（status.mjs#ownStatusMemo）：
+ * 主体身上第一条带某个族标记的状态行（终止类、失能类、视为非清醒），没有为 null。只随本人有哪几条状态实例、各属哪一族变（严重度不影响），按 statusView 复核（status.mjs#statusSetMemo）：
  * 每次行动要判好几遍，不必每遍都重查各状态的族。
  * @param {LifeEngine} engine @param {unknown} state @param {string} subject @returns {Readonly<Record<string, string | null>>}
  */
 function flagsOf(engine, state, subject) {
-  return ownStatusMemo(engine, state, subject, FLAGS_MEMO, (view) => {
+  return statusSetMemo(engine, state, subject, FLAGS_MEMO, (view) => {
     const rows = view.map((s) => ({ status: s.status, flags: rowFlags(engine, state, s.status) }));
     return Object.freeze(Object.fromEntries(FLAG_FIELDS.map((field) => [field, rows.find((r) => r.flags[field])?.status ?? null])));
   });
