@@ -74,6 +74,7 @@
    {"export": "rules/economy/trade.mjs#tradeRecords", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/economy/offers.mjs#postOffer", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/economy/offers.mjs#cancelOffer", "callers": ["rules"], "acceptsState": true},
+   {"export": "rules/economy/offers.mjs#renewOffer", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/economy/offers.mjs#acceptOffer", "callers": ["rules"], "acceptsState": true}
   ]
  }
