@@ -66,6 +66,7 @@
   {
    "key": "budget",
    "value": {
+    "res_ln": {"src_genesis": {"activeFromDay": 0, "activeToDay": 0, "limit": null}},
     "res_building_share": {
      "src_genesis": {"activeFromDay": 0, "activeToDay": 0, "limit": null}
     },

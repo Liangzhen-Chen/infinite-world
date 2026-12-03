@@ -11,6 +11,7 @@ import { dim, dimOrNull } from '../../kernel/dimensions.mjs';
 import { KernelError } from '../../kernel/errors.mjs';
 import { provisionCeiling } from './provision.mjs';
 import { playableSpecies } from '../body/species.mjs';
+import { ruleValue } from '../load/registry.mjs';
 
 const PERSON_KIND = 'person';
 const HOUSEHOLD_DIM = 'household';
@@ -86,5 +87,8 @@ export function openReserves(engine, state, tx) {
     const { share, amounts } = Object(units.get(holder));
     depositShare(engine, state, share, amounts, tx);
   }
+  // 长生元核（总纲 §7.8.1）：只在开局投放，与外来者储备一同存放，第一个认领者带走。
+  const core = Object(ruleValue(engine.docData, 'reshape', 'core'));
+  newcomer.set(String(core.resource), Number(core.count));
   depositShare(engine, state, newcomerShare(engine), newcomer, tx);
 }

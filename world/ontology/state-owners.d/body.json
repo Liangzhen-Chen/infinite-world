@@ -1,5 +1,6 @@
 {
  "stateKeys": {
+  "reshape": {"writers": {"*": {"create": ["rules/body/reshape.mjs"], "rewrite": "rules/body/reshape.mjs", "rewriteRows": "all", "viaRelocate": false}}},
   "created": {"writers": {
    "*.props.adultMassKg": {"create": ["kernel/storage.mjs"], "rewrite": null, "viaRelocate": false},
    "*.props.birthMinute": {"create": ["kernel/storage.mjs"], "rewrite": null, "viaRelocate": false},
@@ -9,6 +10,12 @@
    "*.props.startAgeYears": {"create": ["kernel/storage.mjs"], "rewrite": null, "viaRelocate": false}
   }}
  },
+ "pathTypes": {"reshape.*": "opaque:守恒慢重塑的目标与结算余数（rules/body/reshape.mjs；进度是账本批次余额本身）"},
+ "keyKinds": {"reshape.*": ["lot"]},
+ "systems": {"reshape": {
+  "terminationCleanup": {"kinds": ["person"], "handler": "rules/body/reshape.mjs#beginReshape", "sortKey": 2},
+  "cadenceHook": {"handler": "rules/body/reshape.mjs#reshapeTick", "cadenceTable": "reshape", "cadenceKey": "tickMinutes", "phaseOffset": 0, "phase": "body", "sortKey": 1}}},
+ "rxNamespaces": [{"ns": "actor.reshaping", "type": "boolean", "args": 0, "setFields": [], "entry": "行动者身毁后正在慢重塑（rules/body/reshape.mjs#reshapingOf 非 null）", "shape": "boolean", "volume": "总纲 §7.8.2；李白 12-02 slow-reshape Q6"}],
  "kernelApi": {
   "exports": [
    {"export": "kernel/bytes.mjs#deepFreeze", "callerFiles": ["rules/load/mount.mjs"], "acceptsState": false},

@@ -66,7 +66,9 @@ test('PLAY1 稳定线端到端：基础生存循环全程走 actionId + targets 
   assert.equal(v.stateSeq, opened.stateSeq);
   for (const m of v.menu) assert.equal(m.group, ROWS[m.act].menu.group, `${m.act} 的菜单组应取自动作行`);
   assert.equal(new Set(v.menu.map((/** @type {any} */ m) => m.actionId)).size, v.menu.length, 'actionId 在一页菜单里唯一');
-  assert.deepEqual(resourcesOf([...v.self.carried, ...v.self.stored]), resourcesOf(v.self.accounts));
+  // 化身另记恰 1 枚长生元核：在账户里，不是实物，不算随身也不算存放。
+  assert.deepEqual(v.self.accounts.filter((/** @type {any} */ x) => x.resource === 'res_ln').map((/** @type {any} */ x) => x.balance), [1]);
+  assert.deepEqual(resourcesOf([...v.self.carried, ...v.self.stored]), resourcesOf(v.self.accounts.filter((/** @type {any} */ x) => x.resource !== 'res_ln')));
   assert.ok(v.self.stored.length > 0, '出身应在落脚处放着东西');
   for (const s of v.self.stored) assert.equal(s.place, v.here.place, '开局存放的东西在落脚处');
   assert.deepEqual(v.self.needs.map((/** @type {any} */ n) => n.status).sort(), NEED_STATUSES);

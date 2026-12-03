@@ -77,13 +77,14 @@ export function subjectRecordPaths(engine, state, id) {
 /**
  * 按去留取值整条删除主体名下的记录（卷二 :557 第 1 步、:563 窗口为 0 时 hold 同 clear）：pick 是要删的 atTerminate 取值集合。
  * 记录类在规则表里没有取值即 E-TERM-RECORD-UNLISTED。只删不改值（内核 deleteMatch）。
- * @param {LifeEngine} engine @param {unknown} state @param {string} id @param {ReadonlyArray<string>} pick @param {unknown} tx
+ * 给了 only 即只删其中列出的记录类（复生按 atRevive 处置时用）。
+ * @param {LifeEngine} engine @param {unknown} state @param {string} id @param {ReadonlyArray<string>} pick @param {unknown} tx @param {ReadonlyArray<string>} [only]
  */
-export function deleteRecords(engine, state, id, pick, tx) {
+export function deleteRecords(engine, state, id, pick, tx, only) {
   const values = recordValues(engine);
   for (const r of subjectRecordPaths(engine, state, id)) {
     if (!Object.hasOwn(values, r.recordClass)) throw new KernelError('E-TERM-RECORD-UNLISTED', {}, `record class ${r.recordClass}: no value in rules.terminate.records`);
-    if (pick.includes(values[r.recordClass].atTerminate)) deleteMatch(engine, state, r.pattern, r.segs, tx);
+    if (pick.includes(values[r.recordClass].atTerminate) && (only === undefined || only.includes(r.recordClass))) deleteMatch(engine, state, r.pattern, r.segs, tx);
   }
 }
 

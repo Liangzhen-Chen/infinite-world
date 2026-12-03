@@ -123,6 +123,8 @@
  "kind": "item",
  "namespace": "core",
  "rows": {
+  "item_reshape_water": {"basis": "总纲 §7.8.2 守恒慢重塑；李白 12-02 裁定 slow-reshape Q1–Q7：不可食用的重塑凝质，一件即 1 g（massKg 0.001），材料取不供任何营养的 mat_bone；design_spec", "bulkForm": "bform_granule", "classes": [], "massKg": 0.001, "material": [{"group": "mgroup_body", "materialRef": "mat_bone", "share": 1}], "origin": null},
+  "item_reshape_tissue": {"basis": "总纲 §7.8.2 守恒慢重塑；李白 12-02 裁定 slow-reshape Q1–Q7：不可食用的重塑凝质，一件即 1 g（massKg 0.001），材料取不供任何营养的 mat_bone；design_spec", "bulkForm": "bform_granule", "classes": [], "massKg": 0.001, "material": [{"group": "mgroup_body", "materialRef": "mat_bone", "share": 1}], "origin": null},
   "item_acid_moss_gel": {
    "basis": "旧 world/meta/items.json：旧 id item_acid_moss_gel；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [],

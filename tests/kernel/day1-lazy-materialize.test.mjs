@@ -60,8 +60,10 @@ for (const days of [0, 1, 10]) {
     const avatar = choose(g);
     const kit = kitOfOrigin(dim(g.engine, g.state, 'person', avatar, 'origin').value);
     // 化身另在落脚处领一份口粮（不带器具），同样从外来者储备划拨。
-    const { [STAPLE]: ate, ...rest } = heldBy(g, avatar);
+    const { [STAPLE]: ate, res_ln: ln, ...rest } = heldBy(g, avatar);
     assert.deepEqual(rest, kit);
+    assert.equal(ln, 1, '长生元核恰 1 枚');
+    assert.equal(reserveLeft(g.state, 'res_ln'), 0, '元核已从储备认领');
     assert.ok(ate >= 1, '落脚口粮至少 1 件');
     assert.equal(reserveLeft(g.state, STAPLE), stapleBefore - ate, '口粮储备余量 = 存入 − 实发');
     assert.deepEqual(minted(g), before);

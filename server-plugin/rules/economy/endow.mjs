@@ -8,7 +8,7 @@ import { dim, dimOrNull } from '../../kernel/dimensions.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { headerOf } from '../body/body-plan.mjs';
 import { registerInstantiator } from '../lifecycle/terminate.mjs';
-import { LEDGER, openAccount, vocabEntry } from './ledger.mjs';
+import { LEDGER, openAccount, accountsOf, vocabEntry } from './ledger.mjs';
 import { claimShare, grantFromShare } from './unmaterialized-pool.mjs';
 import { governorOf } from '../polity/govern.mjs';
 import { lifeStageOf } from '../body/body.mjs';
@@ -59,7 +59,7 @@ export function startingMoneyOf(engine, state, personId) {
 
 /**
  * 出身起始钱入账（systems.endow.instantiate 的处理函数；签名同建档实例化 handler(engine, state, entityId, tx)）：
- * 没有起始钱（startingMoneyOf 为 null）即不入账；否则开 (个体, endowment.purpose, 钱种, 新批次) 账户，
+ * 没有起始钱（startingMoneyOf 为 null）或手写居民未成年即不入钱账；否则开 (个体, endowment.purpose, 钱种, 新批次) 账户，
  * 先从个体的未物化储备份额划拨，没有份额或不够才从 endowment.source 入账；事由 endowment.reason，refs 带出身条目与个体。
  * 限额通道被拒（第 0 日后）原码照抛，消息写明等家户与出生卡（主会话 Q10 甲）。
  * @param {import('./unmaterialized-pool.mjs').PoolEngine} engine @param {import('./ledger.mjs').LedgerState} state @param {string} personId @param {unknown} tx
@@ -67,9 +67,8 @@ export function startingMoneyOf(engine, state, personId) {
 export function endowFromOrigin(engine, state, personId, tx) {
   const e = Object(ruleValue(engine.docData, LEDGER, ENDOWMENT));
   const money = startingMoneyOf(engine, state, personId);
-  if (money === null) return;
-  // 居民铜钱只给成年人（储备按人头上界预存，余量留在储备里）。
-  if (money.origin === null && Object(vocabEntry(engine, 'life_stage', lifeStageOf(Object(engine), state, personId))).adult !== true) return;
+  // 居民铜钱只给成年人（储备按人头上界预存，余量留在储备里）。不发钱的人照样认领元核（排在起始钱之后；常住居民的份额里本就没有）。
+  if (money === null || (money.origin === null && Object(vocabEntry(engine, 'life_stage', lifeStageOf(Object(engine), state, personId))).adult !== true)) { grantCore(engine, state, personId, tx); return; }
   const { origin, coin, n } = money;
   const share = claimShare(engine, state, personId, tx);
   const account = openAccount(engine, state, personId, { kind: coin }, e.purpose, tx);
@@ -79,6 +78,19 @@ export function endowFromOrigin(engine, state, personId, tx) {
     if (err instanceof KernelError && err.code === CAPPED_DIRECT) throw new KernelError(CAPPED_DIRECT, {}, `${err.message}; starting money of ${personId} (${origin}) waits for ${UNBUILT_LATER_BIRTH}`);
     throw err;
   }
+  grantCore(engine, state, personId, tx);
+}
+
+/**
+ * 认领长生元核：TA 领到的未物化份额里有元核即整份划给 TA（只有第一个认领开放储备的外来者那份里有）；常住居民的份额里没有。
+ * @param {import('./unmaterialized-pool.mjs').PoolEngine} engine @param {import('./ledger.mjs').LedgerState} state @param {string} personId @param {unknown} tx
+ */
+function grantCore(engine, state, personId, tx) {
+  const core = Object(ruleValue(engine.docData, 'reshape', 'core'));
+  const share = claimShare(engine, state, personId, tx);
+  if (share === null || !accountsOf(engine, state, share.holder).some((a) => a.key === share.key && a.resource === core.resource && a.balance >= Number(core.count))) return;
+  const account = openAccount(engine, state, personId, { kind: String(core.resource) }, String(core.purpose), tx);
+  grantFromShare(engine, state, share, { account, resource: String(core.resource), qty: Number(core.count), source: core.source, reason: String(core.reason), refs: { holder: personId } }, tx);
 }
 
 /** 开局入账的登记项（systems.endow.instantiate；economy 域 manifest 收齐）。 */

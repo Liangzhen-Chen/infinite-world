@@ -454,9 +454,12 @@ export function subjectEnded(engine, state, subjectId, tx) {
  * @param {SocialEngine} engine @param {SocialState} state @param {{id: string, successorId: string | null}} info @param {unknown} tx
  */
 export function subjectEndCleanup(engine, state, info, tx) {
-  holderEnded(engine, state, info.id, TRIGGER.gone, info.successorId, tx);
-  subjectEnded(engine, state, info.id, tx);
-  const left = [...holdingsOf(engine, state, info.id), ...holdersOf(engine, state, info.id)].map((e) => e.id);
+  // 持有长生元核者的控制席位边（自己持自己）不关：身毁后意图仍出自同一处，原地苏醒后接着用（总纲 §7.8.2；李白 12-02 slow-reshape Q3）。
+  const seat = Object(engine).holdsCore(state, info.id) ? seatKind(engine) : null;
+  const kept = (/** @type {Edge} */ e) => e.kind === seat && e.holder === info.id && e.subject === info.id;
+  for (const edge of holdingsOf(engine, state, info.id)) if (!kept(edge)) dispose(engine, state, edge, TRIGGER.gone, info.successorId, tx);
+  for (const edge of holdersOf(engine, state, info.id)) if (!kept(edge)) closeHolding(engine, state, edge.id, tx);
+  const left = [...holdingsOf(engine, state, info.id), ...holdersOf(engine, state, info.id)].filter((e) => !kept(e)).map((e) => e.id);
   if (left.length > 0) throw new KernelError('E-TERM-RESIDUE', {}, `terminate: ${info.id} still on edges ${left.join(', ')}`);
 }
 

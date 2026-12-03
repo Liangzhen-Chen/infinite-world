@@ -1,0 +1,325 @@
+// 主角长生慢重塑（总纲 §7.8.2；李白 12-02 裁定）：真实引擎，不 mock；数据副本只在内存里改。
+import test, { after } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { init, loadSlot, replay_apply } from '../../server-plugin/index.mjs';
+import { express } from '../support/express.mjs';
+import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
+import { terminated } from '../../server-plugin/rules/body/action-capacity.mjs';
+import { reshapingOf } from '../../server-plugin/rules/body/reshape.mjs';
+import { controlledEntities } from '../../server-plugin/rules/social/control.mjs';
+import { accountsOf, openAccount, post, lotSpot, transfer, isSpendable, postPickup } from '../../server-plugin/rules/economy/ledger.mjs';
+import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
+import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
+import { bootRaw } from '../support/raw-boot.mjs';
+import { postOffer } from '../../server-plugin/rules/economy/offers.mjs';
+import { zoneAt } from '../../server-plugin/rules/place/zone.mjs';
+
+const STATUSES = JSON.parse(readFileSync(new URL('../../world/ontology/dimensions/status.json', import.meta.url), 'utf8')).rows;
+const ROOTS = [];
+after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });
+const DAY = 1440;
+async function boot() {
+  const saveRoot = testTempRoot('reshape-'); ROOTS.push(saveRoot);
+  const g = await init(express.Router(), { saveRoot });
+  return { g, saveRoot };
+}
+const choose = (g) => {
+  const r = g.act({ act: 'act_choose_origin', slots: { species: 0, origin: 0, place: 0, lodge: 0 } });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  return controlledEntities(g.engine, g.state)[0];
+};
+// 经真实提案（destroy 原语 → 统一死亡入口）致死，进日志、可复演。
+const kill = (g, id) => {
+  const r = g.submitProposal({ effects: [{ op: 'destroy', entity: id }] });
+  assert.equal(r.ok, true, JSON.stringify(r));
+};
+const held = (g, id, res) => accountsOf(g.engine, g.state, id).filter((a) => a.resource === res).reduce((n, a) => n + a.balance, 0);
+const dead = (g, id) => terminated(g.engine, g.state, id).ok;
+const progress = (g, id) => reshapingOf(g.engine, g.state, id);
+const waitDays = (g, n) => { for (let i = 0; i < n; i++) assert.equal(g.advance(DAY).ok, true); };
+const RIVER = 'loc_water_river_dahe';
+const move = (g, subject, to) => g.submitProposal({ effects: [{ op: 'move', subject, to }] }).ok;
+/** 把放在住处的口粮拿回身上（正常的拿起原语），推进到手里的事做完。 */
+const pickFood = (g, me) => {
+  for (const a of accountsOf(g.engine, g.state, me).filter((x) => x.resource === 'res_oats' && x.balance > 0 && lotSpot(g.engine, g.state, x.account))) {
+    const r = g.submitProposal({ effects: [{ op: 'stow', actor: me, account: a.account, qty: a.balance, direction: 'stowdir_pick' }] });
+    assert.equal(r.ok, true, JSON.stringify(r));
+  }
+};
+/** 把身上与住处的东西全从账上移走：现场没有本人的可用实物。 */
+const strip = (g, me) => {
+  const r = runTransaction(g.engine, g.state, (tx) => {
+    for (const a of accountsOf(g.engine, g.state, me)) {
+      if (a.resource === 'res_ln' || a.balance === 0) continue;
+      post(g.engine, g.state, { legs: [{ account: a.account, delta: -a.balance }, { sink: 'sink_loss', resource: a.resource, qty: a.balance }], reason: 'verb_grant' }, tx);
+    }
+  });
+  assert.equal(r.ok, true, JSON.stringify(r));
+};
+/** 某地点此刻放着的燕麦账户。 */
+const accountsOfZone = (g, place) => Object.keys(g.state.accounts).flatMap((h) => accountsOf(g.engine, g.state, h))
+  .filter((a) => a.resource === 'res_oats' && a.balance > 0 && lotSpot(g.engine, g.state, a.account) && zoneAt(g.engine, g.state, lotSpot(g.engine, g.state, a.account)) === place);
+// 按整拍推进，停在苏醒那一拍（苏醒时的需求值不被之后的时间盖掉）；返回用了几日。
+const offer = (g, args) => runTransaction(g.engine, g.state, (tx) => { postOffer(g.engine, g.state, args, tx); });
+const untilAlive = (g, id, limit = 200) => {
+  let minutes = 0;
+  while (dead(g, id)) {
+    const step = 360 - (g.state.clock.minute % 360);
+    assert.equal(g.advance(step).ok, true);
+    minutes += step;
+    assert.ok(minutes <= limit * DAY, 'did not revive');
+  }
+  return Math.ceil(minutes / DAY);
+};
+
+for (const days of [0, 2]) {
+  test(`第 ${days} 日身毁：留尸、元核与席位不动、慢重塑、原地苏醒、技能保留、守恒；复生后再杀重新开始`, async () => {
+    const { g } = await boot();
+    waitDays(g, days);
+    const me = choose(g);
+    assert.equal(held(g, me, 'res_ln'), 1);
+    const skills = JSON.stringify(g.state.skills?.[me]);
+    // 死在河边：水体与随身口粮是现场实物库存。
+    pickFood(g, me);
+    assert.equal(move(g, me, RIVER), true);
+    kill(g, me);
+    assert.equal(dead(g, me), true);
+    assert.deepEqual([...controlledEntities(g.engine, g.state)], [me]);
+    assert.equal(held(g, me, 'res_ln'), 1);
+    assert.equal(g.act({ act: 'act_choose_origin', slots: { species: 0, origin: 0, place: 0, lodge: 0 } }).ok, false);
+    const start = progress(g, me);
+    assert.deepEqual(start.parts.map((p) => p.have), [0, 0]);
+    const [water, dry] = start.parts.map((p) => p.need);
+    assert.ok(Math.abs(water / (water + dry) - 0.6) < 0.001);
+    const corpses = () => Object.keys(g.state.terminated).concat(Object.keys(g.state.created)).filter((id) => id.includes('wreck_'));
+    const before = corpses();
+    assert.ok(before.length > 0);
+    waitDays(g, 1);
+    assert.ok(progress(g, me).parts.every((p) => p.have > 0));
+    const took = untilAlive(g, me);
+    // 有库存比纯天然聚拢（水 300 g、干 200 g 每日）快。
+    assert.ok(took + 1 < Math.max(water / 300, dry / 200));
+    assert.equal(progress(g, me), null);
+    // 虚弱苏醒（不免费满水满储备、也不致死）：水与储备取各自状态行致死线下最重一档的下限，胃是空的，没有睡眠债。
+    const severity = Object.fromEntries(g.menu(me).self.needs.map((n) => [n.status, n.severity]));
+    for (const status of ['status_thirsty', 'status_starving']) {
+      const row = STATUSES[status];
+      const want = Math.max(...row.stages.map((x) => x.minSeverity).filter((v) => v < row.severity.lethal));
+      assert.ok(want > 0 && want < row.severity.lethal);
+      assert.equal(severity[status], want, status);
+    }
+    assert.equal(severity.status_hungry, 1);
+    assert.equal(severity.status_sleepy, 0);
+    assert.equal(dead(g, me), false);
+    assert.equal(g.state.reshape?.[`lot_rs_${me}`], undefined, '苏醒后重塑记录无残留');
+    assert.equal(JSON.stringify(g.state.skills?.[me]), skills);
+    assert.deepEqual(corpses(), before);
+    for (const r of ['res_reshape_water', 'res_reshape_tissue']) assert.equal(held(g, 'loc_world', r), 0);
+    assert.deepEqual(conservationCheck(g.engine, g.state), []);
+    assert.equal(g.act({ act: 'act_wait', slots: {}, numbers: { minutes: 10 } }).ok, true);
+    kill(g, me);
+    assert.deepEqual(progress(g, me).parts.map((p) => p.have), [0, 0]);
+  });
+}
+
+test('分段推进与整段推进逐位等价；存读档复演一致', async () => {
+  const a = await boot();
+  const b = await boot();
+  const [ia, ib] = [choose(a.g), choose(b.g)];
+  kill(a.g, ia); kill(b.g, ib);
+  assert.equal(a.g.advance(DAY * 3).ok, true);
+  for (let i = 0; i < 72; i++) assert.equal(b.g.advance(60).ok, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(a.g.state.reshape)), JSON.parse(JSON.stringify(b.g.state.reshape)));
+  assert.deepEqual(progress(a.g, ia), progress(b.g, ib));
+  // 重塑记录进 saveDigest：存读档复演逐位一致。
+  const saved = a.g.save(0);
+  const back = replay_apply(loadSlot({ slot: 0 }, { saveRoot: a.saveRoot }));
+  assert.equal(back.saveDigest, saved.saveDigest);
+  assert.deepEqual(back.state.reshape, a.g.state.reshape);
+});
+
+test('荒野只按天然底线；河边同样三天扣实物走快道，且不超过每日上限', async () => {
+  const wild = await boot();
+  const river = await boot();
+  const [iw, ir] = [choose(wild.g), choose(river.g)];
+  // 荒野一侧：身上的东西先全移走（无可用实物）。
+  strip(wild.g, iw);
+  pickFood(river.g, ir);
+  assert.equal(move(river.g, ir, RIVER), true);
+  const waterBefore = held(river.g, RIVER, 'res_mat_water');
+  const rootWater = held(river.g, 'loc_world', 'res_water');
+  kill(wild.g, iw); kill(river.g, ir);
+  waitDays(wild.g, 3); waitDays(river.g, 3);
+  assert.deepEqual(progress(wild.g, iw).parts.map((p) => p.have), [900, 600]);
+  const [w, d] = progress(river.g, ir).parts.map((p) => p.have);
+  assert.ok(w > 900 && w <= 3600, String(w));
+  assert.ok(d > 600 && d <= 2400, String(d));
+  assert.ok(held(river.g, RIVER, 'res_mat_water') <= waterBefore);
+  // 舀上来的水当场转完，账上不留。
+  assert.equal(held(river.g, 'loc_world', 'res_water'), rootWater);
+  assert.deepEqual(conservationCheck(wild.g.engine, wild.g.state), []);
+  assert.deepEqual(conservationCheck(river.g.engine, river.g.state), []);
+});
+
+test('同地活人拿走凝质批次：进度当场倒退，下一拍只按底线长、不补回；拿到手不能交易转让，身亡时留在残骸上；元核不可转让、不可支配', async () => {
+  const { g } = await boot();
+  const me = choose(g);
+  strip(g, me);
+  kill(g, me);
+  waitDays(g, 3);
+  const lot = accountsOf(g.engine, g.state, 'loc_world').find((a) => a.resource === 'res_reshape_water' && a.balance > 0);
+  assert.ok(lotSpot(g.engine, g.state, lot.account));
+  const place = progress(g, me).place;
+  const before = progress(g, me).parts[0].have;
+  // 找一个手头没事、走得到现场的活人，经通用拿起原语拿走。
+  const other = [...g.engine.bake.residents.homeOf.keys()].find((id) => move(g, id, place)
+    && g.submitProposal({ effects: [{ op: 'stow', actor: id, account: lot.account, qty: 100, direction: 'stowdir_pick' }] }).ok);
+  assert.ok(other, '前提：有另一个活人能到场拿走');
+  assert.equal(held(g, other, 'res_reshape_water'), 100);
+  const after = progress(g, me).parts[0].have;
+  assert.ok(after < before);
+  // 下一个整拍（360 分钟）只多出天然底线的 300 g/日 × 1/4 = 75 g，被拿走的不补回。
+  assert.equal(g.advance(360 - (g.state.clock.minute % 360)).ok, true);
+  assert.equal(progress(g, me).parts[0].have, after + 75);
+
+  const mine = accountsOf(g.engine, g.state, other).find((a) => a.resource === 'res_reshape_water' && a.balance > 0);
+  const sold = runTransaction(g.engine, g.state, (tx) => {
+    const to = openAccount(g.engine, g.state, 'loc_world', { kind: 'res_reshape_water' }, 'purpose_general', tx);
+    transfer(g.engine, g.state, { from: mine.account, to, resource: 'res_reshape_water', qty: 1, reason: 'verb_transfer' }, tx);
+  });
+  assert.equal(sold.code, 'E-LEDGER-TRANSFER-RESTRICTED');
+  // 挂单阶段就拒，账簿里不留单。
+  const coin = `${other}/purpose_general/res_coin_civic/lot_want`;
+  const listed = offer(g, { from: mine.account, qty: 1, wantTo: coin, wantQty: 1 });
+  assert.equal(listed.code, 'E-LEDGER-TRANSFER-RESTRICTED');
+  assert.equal(g.state.tradeOffers?.offers?.length ?? 0, 0);
+  kill(g, other);
+  assert.equal(held(g, other, 'res_reshape_water'), 0);
+
+  const core = accountsOf(g.engine, g.state, me).find((a) => a.resource === 'res_ln');
+  assert.equal(isSpendable(g.engine, core.purpose), false, '元核分区不可支配');
+  const tried = runTransaction(g.engine, g.state, (tx) => {
+    const to = openAccount(g.engine, g.state, 'loc_world', { kind: 'res_ln' }, 'purpose_general', tx);
+    transfer(g.engine, g.state, { from: core.account, to, resource: 'res_ln', qty: 1, reason: 'verb_transfer' }, tx);
+  });
+  assert.equal(tried.ok, false);
+});
+
+test('元核拿去交易或转让一律被拒：挂单出元核、向人索要元核、转让提案都不成，账与账簿不动', async () => {
+  const { g } = await boot();
+  const me = choose(g);
+  const mine = accountsOf(g.engine, g.state, me);
+  const core = mine.find((a) => a.resource === 'res_ln');
+  const coin = mine.find((a) => a.resource.startsWith('res_coin') && a.balance > 0);
+  const book = () => g.state.tradeOffers?.offers?.length ?? 0;
+  assert.equal(offer(g, { from: core.account, qty: 1, wantTo: coin.account, wantQty: 1 }).code, 'E-LEDGER-TRANSFER-RESTRICTED');
+  assert.equal(offer(g, { from: coin.account, qty: 1, wantTo: `${me}/purpose_general/res_ln/lot_want`, wantQty: 1 }).code, 'E-LEDGER-TRANSFER-RESTRICTED');
+  const to = `loc_world/purpose_general/res_ln/lot_taken`;
+  assert.equal(g.submitProposal({ effects: [{ op: 'transfer', from: core.account, to, qty: 1 }] }).ok, false);
+  assert.equal(book(), 0);
+  assert.equal(held(g, me, 'res_ln'), 1);
+  // 对照：能交易的东西挂得上。
+  assert.equal(offer(g, { from: coin.account, qty: 1, wantTo: `${me}/purpose_general/res_oats/lot_want`, wantQty: 1 }).ok, true);
+  assert.equal(book(), 1);
+});
+
+test('物理拿取入口自守卫：抽象权益与专用分区的货即使带落点也拿不走', async () => {
+  const { g } = await boot();
+  const me = choose(g);
+  const mine = accountsOf(g.engine, g.state, me);
+  const core = mine.find((a) => a.resource === 'res_ln');
+  const oats = mine.find((a) => a.resource === 'res_oats' && a.balance > 0 && lotSpot(g.engine, g.state, a.account));
+  const spot = { ...lotSpot(g.engine, g.state, oats.account) };
+  /** 同一持有人内挪进指定分区并放在原地，返回账户串。 */
+  const place = (from, resource, purpose) => {
+    let account;
+    const r = runTransaction(g.engine, g.state, (tx) => {
+      account = openAccount(g.engine, g.state, me, { kind: resource }, purpose, tx);
+      const key = from.account.split('/').at(-1);
+      post(g.engine, g.state, { legs: [{ account: from.account, delta: -1 }, { account, delta: 1, lot: { splitFrom: key, spot } }], reason: 'verb_grant' }, tx);
+    });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    return account;
+  };
+  const pick = (account, resource) => runTransaction(g.engine, g.state, (tx) => {
+    const to = openAccount(g.engine, g.state, 'loc_world', { kind: resource }, 'purpose_general', tx);
+    postPickup(g.engine, g.state, { legs: [{ account, delta: -1 }, { account: to, delta: 1, lot: { splitFrom: account.split('/').at(-1), spot: null } }], reason: 'verb_transfer' }, tx);
+  });
+  // 抽象权益（元核）放进可支配分区、带落点：不是实物，拒。
+  const right = place(core, 'res_ln', 'purpose_general');
+  assert.equal(pick(right, 'res_ln').code, 'E-EFF-PARAM');
+  // 实物放进专用分区、带落点：分区不可支配，拒。
+  const escrow = place(oats, 'res_oats', 'purpose_escrow');
+  assert.equal(pick(escrow, 'res_oats').code, 'E-EFF-PARAM');
+  assert.equal(held(g, 'loc_world', 'res_ln'), 0);
+  assert.equal(accountsOf(g.engine, g.state, me).find((a) => a.account === escrow).balance, 1);
+  // 对照：可支配分区里放着的实物拿得走。
+  assert.equal(pick(oats.account, 'res_oats').ok, true);
+});
+
+test('元核分区不可支配（行为）：可自由交易的钱放进该分区后，转让与动用都因分区被拒', async () => {
+  const { g } = await boot();
+  const me = choose(g);
+  const mine = accountsOf(g.engine, g.state, me);
+  const core = mine.find((a) => a.resource === 'res_ln');
+  const coin = mine.find((a) => a.resource.startsWith('res_coin') && a.balance > 1);
+  let locked;
+  let to;
+  const set = runTransaction(g.engine, g.state, (tx) => {
+    locked = openAccount(g.engine, g.state, me, { kind: coin.resource }, core.purpose, tx);
+    to = openAccount(g.engine, g.state, 'loc_world', { kind: coin.resource }, 'purpose_general', tx);
+    post(g.engine, g.state, { legs: [{ account: coin.account, delta: -1 }, { account: locked, delta: 1 }], reason: 'verb_grant' }, tx);
+  });
+  assert.equal(set.ok, true, JSON.stringify(set));
+  const move1 = (from) => runTransaction(g.engine, g.state, (tx) => transfer(g.engine, g.state, { from, to, resource: coin.resource, qty: 1, reason: 'verb_transfer' }, tx));
+  assert.equal(move1(locked).code, 'E-LEDGER-TRANSFER-RESTRICTED');
+  assert.equal(g.submitProposal({ effects: [{ op: 'transfer', from: locked, to, qty: 1 }] }).code, 'E-LEDGER-TRANSFER-RESTRICTED');
+  assert.equal(offer(g, { from: locked, qty: 1, wantTo: `${me}/purpose_general/res_oats/lot_want`, wantQty: 1 }).code, 'E-LEDGER-TRANSFER-RESTRICTED');
+  assert.equal(accountsOf(g.engine, g.state, me).find((a) => a.account === locked).balance, 1);
+  // 对照：同一种钱在可支配分区照常转得出。
+  assert.equal(move1(coin.account).ok, true);
+});
+
+test('重塑凝质不可食用：拿在手里吃喝一律因没有可得的供给被拒', async () => {
+  const { g } = await boot();
+  const me = choose(g);
+  for (const resource of ['res_reshape_water', 'res_reshape_tissue']) {
+    let account;
+    const set = runTransaction(g.engine, g.state, (tx) => {
+      account = openAccount(g.engine, g.state, me, { kind: resource }, 'purpose_general', tx);
+      post(g.engine, g.state, { legs: [{ source: 'src_regrow', resource, qty: 10 }, { account, delta: 10 }], reason: 'verb_reshape' }, tx);
+    });
+    assert.equal(set.ok, true, JSON.stringify(set));
+    const r = g.submitProposal({ effects: [{ op: 'ingest', actor: me, account, qty: 1 }] });
+    assert.equal(r.code, 'E-ACT-PRECONDITION', resource);
+    assert.equal(r.facts?.reason, 'why_nothing_to_gain', resource);
+    assert.equal(held(g, me, resource), 10);
+  }
+});
+
+test('速率余数结转：每日 301 g 时四个整拍恰得 301 g（丢余数只会得 300 g）', () => {
+  const root = testTempRoot('reshape-rem-'); ROOTS.push(root);
+  const g = bootRaw((raw) => { raw.tableDocs.reshape.rows.find((r) => r.key === 'ambientGramsPerDay').value = { water: 301, dry: 201 }; }, root);
+  const me = choose(g);
+  strip(g, me);
+  kill(g, me);
+  assert.equal(g.state.clock.minute % 360, 0, '前提：身毁恰在整拍上');
+  waitDays(g, 1);
+  assert.deepEqual(progress(g, me).parts.map((p) => p.have), [301, 201]);
+});
+
+test('同地他人放着的吃食不被重塑动用：扣账只出自本人遗物、本户与无主水体', async () => {
+  const { g } = await boot();
+  const me = choose(g);
+  strip(g, me);
+  // 住处里放着吃食的一户居民家。
+  const home = [...new Set(g.engine.bake.residents.homeOf.values())].find((h) => accountsOfZone(g, h).length > 0);
+  assert.ok(home, '前提：有居民住处放着燕麦');
+  assert.equal(move(g, me, home), true);
+  const lying = accountsOfZone(g, home);
+  assert.ok(lying.length > 0, '前提：身毁处放着别人的可吃的货');
+  kill(g, me);
+  waitDays(g, 3);
+  assert.deepEqual(progress(g, me).parts.map((p) => p.have), [900, 600]);
+});

@@ -170,7 +170,7 @@ function equippedRecipes(raw) {
   return Object.entries(rowsOfKind('recipe')).filter(([, r]) => r.inputs.groups.filter((g) => g.every((o) => o.consumed === false)).every((g) => g.some((o) => o.items.some((it) => have.has(it))))).map(([id]) => id);
 }
 /** 一个化身在场时各 whenRX 的真假（动作行的可用条件只有这两种；出现别的即报错，须先按数据补推法）。 */
-const WHEN_WITH_AVATAR = Object.freeze({ 'actor.present': true, 'player.avatarCount == 0': false });
+const WHEN_WITH_AVATAR = Object.freeze({ 'actor.present': true, 'actor.reshaping': false, 'player.avatarCount == 0': false });
 /**
  * 化身菜单的期望（亮圳 2026-11-30 16:05 批：照动作数据表独立推算，逐项核对动作与顺序；不调用被测的菜单函数）：
  * whenRX 成立、必填 code 槽都有候选的动作行，按菜单组序、组内序、代号排；每行带各 code 槽的候选。

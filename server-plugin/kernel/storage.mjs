@@ -192,7 +192,8 @@ export function deleteMatch(engine, state, pattern, segs, tx) {
   const ok = Array.isArray(segs) && segs.length === parts.length && segs.every((s, i) => typeof s === 'string' && s.length > 0
     && !UNSAFE_KEYS.includes(s) && (parts[i] === GRAMMAR_TOKENS.wildcard ? s !== GRAMMAR_TOKENS.wildcard : s === parts[i]));
   if (!ok) throw new KernelError('E-DIM-ID-FORMAT', {}, `segments do not fit pattern ${JSON.stringify(pattern)}`);
-  rejectTerminated(engine, state, { pattern, segs });
+  // 撤终止标记本身（复生，rules/lifecycle/terminate.mjs#revive）是唯一能落在已终止实体上的删除。
+  if (pattern !== engine.P.terminated?.(GRAMMAR_TOKENS.wildcard).pattern) rejectTerminated(engine, state, { pattern, segs });
   /** @type {any[]} */
   const chain = [state];
   for (let i = 0; i < segs.length - 1; i++) {

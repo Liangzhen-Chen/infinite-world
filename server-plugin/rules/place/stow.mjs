@@ -21,7 +21,7 @@ import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { awake, can } from '../body/action-capacity.mjs';
 import { outfitRule } from '../social/outfit.mjs';
 import { SOCIAL, holdingsOf, holdersOf, openHolding, closeHolding } from '../social/holdings.mjs';
-import { LEDGER, accountsOf, isSpendable, lotSpot, openAccount, parseAccount, physicalItemOf, post, takePairs } from '../economy/ledger.mjs';
+import { LEDGER, accountsOf, isSpendable, lotSpot, openAccount, parseAccount, physicalItemOf, post, postPickup, takePairs } from '../economy/ledger.mjs';
 import { zoneAt } from './zone.mjs';
 import { withinReach } from './reach.mjs';
 import { drawnContainers, containerKey } from './resource-field.mjs';
@@ -158,7 +158,9 @@ function writePlan(engine, state, p, tx) {
   const instanced = p.key.startsWith(String(Object(ruleValue(engine.docData, LEDGER, ACCOUNT))[INSTANCE_LOT]));
   const to = p.holder !== p.actor ? receiving(engine, state, p, instanced, tx)
     : p.qty === p.balance ? p.account : openAccount(engine, state, p.actor, { kind: p.resource }, p.purpose, tx);
-  post(engine, state, { legs: [{ account: p.account, delta: -p.qty }, { account: to, delta: p.qty, lot: { splitFrom: p.key, spot: p.spot } }], reason: p.reason, refs: { holder: p.actor, stow: p.handler } }, tx);
+  // 拿别人放着的货是物理拿取（不核转让性）；自己的放下、拿起是同一持有人。
+  const write = p.holder === p.actor ? post : postPickup;
+  write(engine, state, { legs: [{ account: p.account, delta: -p.qty }, { account: to, delta: p.qty, lot: { splitFrom: p.key, spot: p.spot } }], reason: p.reason, refs: { holder: p.actor, stow: p.handler } }, tx);
   if (p.closeEdge !== null) closeHolding(engine, state, p.closeEdge, tx);
   if (p.openCarry !== null) openHolding(engine, state, { kind: p.openCarry.kind, holder: p.actor, subject: p.openCarry.subject, terms: {} }, tx);
 }

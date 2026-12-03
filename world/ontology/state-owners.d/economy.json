@@ -57,6 +57,7 @@
    {"export": "kernel/storage.mjs#readPathIn", "callers": ["rules"], "acceptsState": true},
    {"export": "kernel/det-math.mjs#splitLastRemainder", "callerFiles": ["rules/economy/ledger.mjs"], "acceptsState": false},
    {"export": "rules/economy/ledger.mjs#post", "callers": ["rules"], "acceptsState": true},
+   {"export": "rules/economy/ledger.mjs#postPickup", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/economy/ledger.mjs#transfer", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/economy/ledger.mjs#openAccount", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/economy/ledger.mjs#balance", "callers": ["rules"], "acceptsState": true},

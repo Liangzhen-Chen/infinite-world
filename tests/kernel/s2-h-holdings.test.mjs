@@ -306,10 +306,17 @@ test('8 transfer 原语：换持有者、只发一条 transferred；协议乙：
   const evs = g.logBook.entries.filter((x) => x.seq === r.seq && x.verb === EVENTS.verb);
   assert.equal(evs.length, 1);
   assert.equal(evs[0].payload.prevHolder, a);
+  // 协议乙（凡人 b）：标的终止时以它为标的的边一律关闭。
+  const toAgent = kindOfRow((r) => openable(r) && r.from.includes('agent') && r.to.includes('agent') && r.incompatible.length === 0 && r.holderMax === null && r !== KINDS[SEAT]);
+  assert.equal(open(g, toAgent, a, b).ok, true);
+  assert.ok(edges(g).some((x) => x.subject === b), '前提：有以 b 为标的的边');
+  assert.equal(g.submitProposal({ effects: [{ op: 'destroy', entity: b }] }).ok, true);
+  assert.equal(edges(g).filter((x) => x.subject === b).length, 0);
+  // 持长生元核的化身 a：别的边照关，只留自己的席位边、仍受控（总纲 §7.8.2；李白 12-02 slow-reshape 第三轮裁定）。
   const d = g.submitProposal({ effects: [{ op: 'destroy', entity: a }] });
   assert.equal(d.ok, true, JSON.stringify(d));
-  assert.equal(edges(g).filter((x) => x.subject === a).length, 0);
-  assert.deepEqual(controlledEntities(g.engine, g.state), []);
+  assert.deepEqual(edges(g).filter((x) => x.subject === a || x.holder === a).map((x) => [x.kind, x.holder, x.subject]), [[SEAT, a, a]]);
+  assert.deepEqual(controlledEntities(g.engine, g.state), [a]);
 });
 
 test('9 存槽读档复演：选来历、开关边后 saveDigest 相同，holdings、holdingCounters 逐位相同', async () => {
@@ -427,17 +434,19 @@ test('11 席位封堵：外来提案给旧实体开、关、转、借别的实�
   assert.equal(g.submitProposal({ effects: [write] }).ok, true);
 });
 
-test('12 席位封堵的正例：化身终止后席位随终止关闭，可重新选来历得席位；含被拒席位提案的存读档复演 saveDigest 相同', async () => {
+test('12 席位封堵：持元核化身终止后只剩自身席位边、仍受控、不得重选来历；含被拒提案的存读档复演 saveDigest 相同', async () => {
   const dir = testTempRoot('s2h-seat-replay-');
   const g = await init(express.Router(), { saveRoot: dir });
   const a = spawn(g, 0);
   const seat = edges(g).find((e) => e.kind === SEAT).id;
   assert.equal(g.submitProposal({ effects: [{ op: 'holding.close', holding: seat }] }).code, 'E-ACT-PRECONDITION');
   assert.equal(g.submitProposal({ effects: [{ op: 'destroy', entity: a }] }).ok, true);
-  assert.deepEqual(controlledEntities(g.engine, g.state), []);
-  const b = spawn(g, 0);
-  assert.notEqual(b, a);
-  assert.deepEqual(controlledEntities(g.engine, g.state), [b]);
+  assert.deepEqual(edges(g).filter((x) => x.subject === a || x.holder === a).map((x) => x.id), [seat]);
+  assert.deepEqual(controlledEntities(g.engine, g.state), [a]);
+  const again = g.act({ act: 'act_choose_origin', slots: { species: 0, origin: 0, place: 0, lodge: 0 } });
+  assert.equal(again.ok, false);
+  assert.equal(again.code, 'E-ACT-PRECONDITION');
+  assert.deepEqual(controlledEntities(g.engine, g.state), [a]);
   const saved = saveSlot(g);
   const r = replay_apply(loadSlot(saved, { saveRoot: dir }));
   assert.equal(r.saveDigest, saved.saveDigest);
