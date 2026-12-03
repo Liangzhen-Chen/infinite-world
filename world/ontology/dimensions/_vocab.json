@@ -1571,6 +1571,9 @@
     "res_clay_pot": {
      "item": "item_clay_pot"
     },
+    "res_potsherd": {
+     "item": "item_potsherd"
+    },
     "res_clay_roof_tile": {
      "item": "item_clay_roof_tile"
     },

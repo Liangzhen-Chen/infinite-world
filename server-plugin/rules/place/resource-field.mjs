@@ -16,6 +16,7 @@ import { headerOf } from '../body/body-plan.mjs';
 import { awake, can } from '../body/action-capacity.mjs';
 import { outfitRule } from '../social/outfit.mjs';
 import { localTrip } from '../travel/trip.mjs';
+import { ownedCount, wearOnce } from '../item/wear.mjs';
 import { LEDGER, FAM, openAccount, post, resourceRow, accountsOf, lotSpot, parseAccount, postStockTake, stockTakeAvailable, stockTakePiece, stockTakeRule, takeableMaterials, takePairOfMaterial, takePairs, vocabEntry } from '../economy/ledger.mjs';
 import { placeChainOf, zoneAt } from './zone.mjs';
 
@@ -269,7 +270,7 @@ const TAKERS = Object.freeze({ liquid: takeLiquid });
 /**
  * take 的计划（解析阶段与写入阶段同一份纯读计算，见文件头）。
  * @param {StockEngine} engine @param {object} state @param {Record<string, unknown>} effect
- * @returns {{unit: string, stockResource: string, product: string, qty: number, tripMinutes: number, advanceMinutes: number, actor: string}}
+ * @returns {{unit: string, stockResource: string, product: string, qty: number, tripMinutes: number, advanceMinutes: number, actor: string, matter: {needsHolds: boolean, needsSealed: boolean}}}
  */
 function planTake(engine, state, effect) {
   for (const k of ['intent', 'spot']) if (Object.hasOwn(effect, k)) throw new KernelError('E-EFF-PARAM', {}, `take.${k}: not supported yet (intent parts and cell taking are owed), not silently ignored`);
@@ -310,7 +311,7 @@ function planTake(engine, state, effect) {
   const k = Number(qty);
   const tripMinutes = facility ? localTrip(engine, state, { subject: actor, place, returnExtraKg: fixedToNumber((qty * t.pieceMass[0] * fixedScale()) / t.pieceMass[1]) }) : 0;
   if (effort + tripMinutes > limit) throw refuse(`${effort} minute(s) of work plus a ${tripMinutes} minute round trip is more than one outing allows (${limit})`, { reason: 'why_outing_too_long', minutes: effort + tripMinutes, limit });
-  return { unit, stockResource: t.stockResource, product: t.product, qty: k, tripMinutes, advanceMinutes: effort + tripMinutes, actor };
+  return { unit, stockResource: t.stockResource, product: t.product, qty: k, tripMinutes, advanceMinutes: effort + tripMinutes, actor, matter: { needsHolds: matter.needsHolds === true, needsSealed: matter.needsSealed === true } };
 }
 
 /**
@@ -410,6 +411,36 @@ export function drawHere(engine, state, actor, place, d) {
 }
 const DRAW_REFUSALS = Object.freeze(['E-ACT-PRECONDITION', 'E-ACT-CAPACITY']);
 
+/** 这几件容器各用一次；有一件碎了即 true。 @param {StockEngine} engine @param {object} state @param {string} actor @param {ReadonlyArray<{id: string, sort: string}>} used @param {unknown} tx @returns {boolean} */
+function wearVessels(engine, state, actor, used, tx) {
+  const prefix = String(Object(ruleValue(engine.docData, LEDGER, ACCOUNT))[INSTANCE_LOT]);
+  let broke = false;
+  for (const c of used) {
+    const mine = accountsOf(engine, state, actor).filter((a) => a.balance > 0 && lotSpot(engine, state, a.account) === null);
+    const hit = mine.find((a) => a.key === `${prefix}${c.id}`) ?? mine.find((a) => a.account === c.sort);
+    if (hit === undefined) continue;
+    const item = String(vocabEntry(engine, FAM.resource, hit.resource)[String(outfitRule(engine).resourceItemField)]);
+    if (wearOnce(Object(engine), state, { holder: actor, account: hit.account, item, had: ownedCount(Object(engine), state, actor, hit.resource) }, tx)) broke = true;
+  }
+  return broke;
+}
+
+/** 随身容器装不下的取用产物记入损耗去处（容器碎了，里面的洒了）。 @param {StockEngine} engine @param {object} state @param {string} actor @param {string} product @param {{needsHolds: boolean, needsSealed: boolean}} matter @param {unknown} tx */
+function spill(engine, state, actor, product, matter, tx) {
+  const mine = () => accountsOf(engine, state, actor).filter((a) => a.resource === product && a.balance > 0 && lotSpot(engine, state, a.account) === null);
+  const held = BigInt(mine().reduce((n, a) => n + a.balance, 0));
+  const kept = loadedSpace(engine, state, actor, matter).reduce((n, s) => n + s.loaded, 0n);
+  let lost = Number(held > kept ? held - kept : 0n);
+  const rule = stockTakeRule(engine);
+  for (const a of mine()) {
+    if (lost === 0) return;
+    const qty = Math.min(a.balance, lost);
+    post(engine, state, { legs: [{ account: a.account, delta: -qty }, { sink: SPILL, resource: product, qty }], reason: rule.reason, refs: { holder: actor } }, tx);
+    lost -= qty;
+  }
+}
+const SPILL = 'sink_loss';
+
 /** take 的写者（见文件头）。 @param {StockEngine} engine @param {object} state @param {Record<string, unknown>} effect */
 export function takeWriter(engine, state, effect) {
   const plan = planTake(engine, state, effect);
@@ -419,7 +450,12 @@ export function takeWriter(engine, state, effect) {
       const now = planTake(engine, state, effect);
       if (now.qty < plan.qty) throw refuse(`take: ${plan.qty} pieces were planned, only ${now.qty} can be had now`, { reason: 'why_source_short', have: now.qty, want: plan.qty });
       if (now.tripMinutes !== plan.tripMinutes) throw refuse(`take: the round trip was planned as ${plan.tripMinutes} minute(s), now ${now.tripMinutes}`, { reason: 'why_trip_changed', minutes: now.tripMinutes });
+      const { matter } = plan;
+      const before = new Map(loadedSpace(engine, state, plan.actor, matter).map((s) => [containerKey(s.c.sort, s.c.idx), s.loaded]));
       postStockTake(engine, state, { unit: plan.unit, stockResource: plan.stockResource, product: plan.product, qty: plan.qty, holder: plan.actor, reason: stockTakeRule(engine).reason }, tx);
+      // 装进了东西的容器各算用了一次（rules/item/wear.mjs）；碎了的装不住，多出来的洒掉。
+      const filled = loadedSpace(engine, state, plan.actor, matter).filter((s) => s.loaded > (before.get(containerKey(s.c.sort, s.c.idx)) ?? 0n)).map((s) => s.c);
+      if (wearVessels(engine, state, plan.actor, filled, tx)) spill(engine, state, plan.actor, plan.product, matter, tx);
     },
   };
 }

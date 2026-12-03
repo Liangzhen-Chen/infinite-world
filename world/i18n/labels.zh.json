@@ -1911,6 +1911,9 @@
  "item_clay_pot": {
   "label": "素面陶罐"
  },
+ "item_potsherd": {
+  "label": "碎陶片"
+ },
  "item_clay_roof_tile": {
   "label": "叠搭弧瓦"
  },
@@ -4268,6 +4271,9 @@
  },
  "res_clay_pot": {
   "label": "素面陶罐"
+ },
+ "res_potsherd": {
+  "label": "碎陶片"
  },
  "res_clay_roof_tile": {
   "label": "叠搭弧瓦"
