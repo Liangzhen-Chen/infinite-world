@@ -7,7 +7,7 @@
 
 import { KernelError } from '../../kernel/errors.mjs';
 import { checkValue } from '../../kernel/validate/types.mjs';
-import { stateMemo } from '../../kernel/memo.mjs';
+import { stateMemo, frozenTable } from '../../kernel/memo.mjs';
 import { fixedUnits, fixedScale, fixedAdd, fixedToNumber } from '../../kernel/det-math.mjs';
 
 /** @typedef {{kind?: unknown, entity?: {idPrefix?: unknown, singletonIds?: unknown}, rows?: unknown, dimensions?: unknown}} DimensionDoc */
@@ -154,6 +154,9 @@ function rowKindOf(raw) {
  * @param {{registryRows: RegistryRow[], tableDocs: Record<string, {rows?: KeyRow[]}>, vocabDoc?: Parameters<typeof vocabEnvOf>[0]}} raw @param {string} code @param {string} key @returns {unknown}
  */
 export function ruleValue(raw, code, key) {
+  // 热路径：深冻结副本上核过的键直接取，不再建闭包与缓存键。
+  const known = frozenHit(raw, RULE_VALUE_MEMO, code, key);
+  if (known !== undefined) return known;
   const specOf = () => {
     const spec = raw.registryRows.find((r) => r.code === code);
     if (!spec) throw new KernelError('E-DIM-DOMAIN-RANGE', {}, `rules.${code}: no registry declaration`);
@@ -168,7 +171,6 @@ export function ruleValue(raw, code, key) {
 // 否则照旧现核（不合照旧抛，抛出的不缓存）。缓存挂在副本对象上（kernel/memo.mjs），副本不经内核写，依赖键的代号恒定。
 const RULE_VALUE_MEMO = 'rules/load/registry.mjs#ruleValue';
 const RULE_ROW_MEMO = 'rules/load/registry.mjs#ruleRow';
-const FROZEN = 'frozen';
 const RULE_MEMO_INPUTS = Object.freeze([Object.freeze(['tableDocs'])]);
 
 /**
@@ -181,13 +183,26 @@ export function worldMemo(raw, key, build) {
   return Object.isFrozen(raw) ? stateMemo(raw, undefined, key, build, RULE_MEMO_INPUTS) : build();
 }
 
+/** 深冻结副本上已核过的值；没核过、或副本与表行没冻结即 undefined。 @param {{tableDocs: Record<string, {rows?: KeyRow[]}>}} raw @param {string} memo @param {string} code @param {string} key @returns {unknown} */
+function frozenHit(raw, memo, code, key) {
+  if (!Object.isFrozen(raw) || !Object.hasOwn(raw.tableDocs, code) || !Object.isFrozen(raw.tableDocs[code].rows)) return undefined;
+  return frozenTable(raw, memo).get(code)?.get(key);
+}
+
 /**
  * 核过一次即记住（见上）。specOf 找登记行（没有或形状不对即抛），check 按它现核（不合即抛）。
  * @param {object} raw @param {string} memo @param {string} code @param {string} key @param {KeyRow[] | undefined} rows @param {() => RegistryRow} specOf @param {(spec: RegistryRow) => unknown} check @returns {unknown}
  */
 function checkedOnce(raw, memo, code, key, rows, specOf, check) {
   // 整份副本装载后深冻结（mount.mjs#deepFreeze）：登记行、表行与值不可能再换，不必每次重找来比；没冻结的（测试直接交的副本）照旧比。
-  if (Object.isFrozen(raw) && Object.isFrozen(rows)) return stateMemo(raw, undefined, [memo, code, key, FROZEN], () => check(specOf()), RULE_MEMO_INPUTS);
+  if (Object.isFrozen(raw) && Object.isFrozen(rows)) {
+    const value = check(specOf());
+    const table = frozenTable(raw, memo);
+    let byKey = table.get(code);
+    if (byKey === undefined) table.set(code, (byKey = new Map()));
+    byKey.set(key, value);
+    return value;
+  }
   const spec = specOf();
   const row = Array.isArray(rows) ? rows.find((r) => r.key === key) : undefined;
   if (!row || !Object.hasOwn(row, 'value')) return check(spec);
@@ -201,6 +216,8 @@ function checkedOnce(raw, memo, code, key, rows, specOf, check) {
  * @param {{registryRows: RegistryRow[], tableDocs: Record<string, {rows?: KeyRow[]}>, vocabDoc?: Parameters<typeof vocabEnvOf>[0]}} raw @param {string} code @param {string} key @returns {unknown}
  */
 export function ruleRow(raw, code, key) {
+  const known = frozenHit(raw, RULE_ROW_MEMO, code, key);
+  if (known !== undefined) return known;
   const specOf = () => {
     const spec = raw.registryRows.find((r) => r.code === code);
     if (!spec || spec.structure === null || typeof spec.structure !== 'object' || spec.type === null || typeof spec.type !== 'object') {

@@ -89,16 +89,24 @@ function buildBody(engine, state, subjectId) {
  * @returns {bigint}
  */
 function ageRatio(engine, state, kind, birth, denKind, denDim, denValue) {
+  const { k, d } = ratioParts(engine, kind, denKind, denDim, denValue);
+  return (BigInt(clockMinute(engine, state) - birth) * k) / d;
+}
+
+/**
+ * 年龄比的两个整数因子：比值 = 年龄（分钟）× k ÷ d（整除截断）。k = an·md·one²，d = ad·den·mn（同原式 age·an·md·one·one ÷ (ad·den·mn)，只是先把与年龄无关的乘好）。分母不为正即 E-DIM-DOMAIN-RANGE。
+ * @param {BodyEngine} engine @param {string} kind @param {string} denKind @param {string} denDim @param {unknown} denValue @returns {{k: bigint, d: bigint}}
+ */
+function ratioParts(engine, kind, denKind, denDim, denValue) {
   const [an, ad, mn, md] = worldMemo(engine.docData, [MEMO.units, kind, denKind, denDim], () => Object.freeze([
     ...unitSi(engine.docData, headerOf(engine, kind, PERSON_DIM.birthMinute).unit),
     ...unitSi(engine.docData, headerOf(engine, denKind, denDim).unit),
   ]));
   const one = fixedScale();
-  const age = BigInt(clockMinute(engine, state) - birth);
   const den = fixedUnits(Number(denValue));
   if (den <= fixedZero()) throw new KernelError('E-DIM-DOMAIN-RANGE', {}, `${denKind}.${denDim}: must be > 0`);
   // 比值（定点）= age·an/ad ÷ (den/one · mn/md) × one。
-  return (age * an * md * one * one) / (ad * den * mn);
+  return { k: an * md * one * one, d: ad * den * mn };
 }
 
 /**
@@ -178,13 +186,54 @@ export function relMaturityFrom(engine, state, body, subjectId) {
 /** 出生时刻已知时的相对成熟度。 @param {BodyEngine} engine @param {unknown} state @param {Body} body @param {number} birth @returns {bigint} */
 const maturityAt = (engine, state, body, birth) => ageRatio(engine, state, body.kind, birth, SPECIES_KIND, MATURITY_DIM, dim(engine, state, SPECIES_KIND, body.speciesId, MATURITY_DIM).value);
 
-/** 已取得 bodyOf 时的相对年龄（relativeAgesOf 与代谢推算共用，免同一主体重复取身体）。 @param {BodyEngine} engine @param {unknown} state @param {Body} body @param {string} subjectId @returns {{relMaturity: bigint, relAge: bigint}} */
+/**
+ * 已取得 bodyOf 时的相对年龄（relativeAgesOf 与代谢推算共用，免同一主体重复取身体）。另带算 relAge 用的修正后寿命 lifespan（推有效窗 ageWindow 时用同一个值）。
+ * @param {BodyEngine} engine @param {unknown} state @param {Body} body @param {string} subjectId @returns {{relMaturity: bigint, relAge: bigint, lifespan: unknown}}
+ */
 export function relativeAgesFrom(engine, state, body, subjectId) {
   const birth = Number(dim(engine, state, body.kind, subjectId, PERSON_DIM.birthMinute).value);
+  const lifespan = modified(engine, state, body.kind, subjectId, LIFESPAN_DIM).value;
   return {
     relMaturity: maturityAt(engine, state, body, birth),
-    relAge: ageRatio(engine, state, body.kind, birth, body.kind, LIFESPAN_DIM, modified(engine, state, body.kind, subjectId, LIFESPAN_DIM).value),
+    relAge: ageRatio(engine, state, body.kind, birth, body.kind, LIFESPAN_DIM, lifespan),
+    lifespan,
   };
+}
+
+/**
+ * 相对年龄推出的阶段与生长系数的有效窗（ALIVE-1 提速：成年人的阶段因子与体重在跨阶段前一直不变，不必每分钟重算）：
+ * 返回此刻起到 until（含）为止的每一分钟，按 stageRowFrom 判出的阶段行、按 individualMassKg 查的生长系数都与此刻逐字相同。
+ * 与 relativeAgesFrom 同一式子（同一 birth、物种 maturityYears 与交来的修正后寿命 lifespan）：年龄比随时钟单调不减，阶段只在某个尚未达到的下界被越过时变，
+ * 生长系数在相对成熟度过了生长曲线末点后取末点值、之前每变一次就变；所以 until = 这些界里最早被越过的那一分钟减一，越界时刻按整除截断的式子反解（全程整数）。
+ * 年龄为负（截断不是向下取整）或单位因子不为正时不推窗，until 即此刻。没有一行达到即 E-DIM-UNKNOWN-READ（同 stageRowFrom）。
+ * @param {BodyEngine} engine @param {unknown} state @param {Body} body @param {string} subjectId @param {unknown} lifespan @returns {Readonly<{from: number, until: number}>}
+ */
+export function ageWindow(engine, state, body, subjectId, lifespan) {
+  const birth = Number(dim(engine, state, body.kind, subjectId, PERSON_DIM.birthMinute).value);
+  const now = clockMinute(engine, state);
+  const m = ratioParts(engine, body.kind, SPECIES_KIND, MATURITY_DIM, dim(engine, state, SPECIES_KIND, body.speciesId, MATURITY_DIM).value);
+  const a = ratioParts(engine, body.kind, body.kind, LIFESPAN_DIM, lifespan);
+  const age = BigInt(now - birth);
+  const relM = (age * m.k) / m.d;
+  const relA = (age * a.k) / a.d;
+  const { stages, growth } = lifeOf(engine);
+  if (!stages.some((s) => s.maturity <= relM && s.age <= relA)) throw new KernelError('E-DIM-UNKNOWN-READ', {}, `${subjectId}: no rules.${LIFE_TABLE}.${STAGES} row reached`);
+  if (age < 0n || m.k <= 0n || a.k <= 0n || m.d <= 0n || a.d <= 0n) return Object.freeze({ from: now, until: now });
+  // 年龄比 ≥ t 的最早年龄：age·k ÷ d（截断）≥ t 当且仅当 age·k ≥ t·d（age ≥ 0，k、d > 0），即 age ≥ ⌈t·d ÷ k⌉。
+  const ageFor = (/** @type {bigint} */ t, /** @type {{k: bigint, d: bigint}} */ p) => (t * p.d + p.k - 1n) / p.k;
+  /** @type {bigint[]} */
+  const flips = [];
+  for (const s of stages) {
+    if (s.maturity <= relM && s.age <= relA) continue;
+    const needM = s.maturity <= relM ? age : ageFor(s.maturity, m);
+    const needA = s.age <= relA ? age : ageFor(s.age, a);
+    flips.push(needM > needA ? needM : needA);
+  }
+  // 还没过生长曲线末点：生长系数随相对成熟度变，相对成熟度下一次加一就可能变。
+  if (relM < growth[growth.length - 1][0]) flips.push(ageFor(relM + 1n, m));
+  if (flips.length === 0) return Object.freeze({ from: now, until: Number.MAX_SAFE_INTEGER });
+  const first = flips.reduce((x, y) => (y < x ? y : x));
+  return Object.freeze({ from: now, until: birth + Number(first) - 1 });
 }
 
 /**
