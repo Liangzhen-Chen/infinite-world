@@ -87,6 +87,7 @@ function craftStep(engine, state, id, o, recipe, courses, at) {
   const goods = String(physicalItemOf(engine, o.want.resource));
   const groups = inputGroups(engine, recipe);
   const used = groups.filter((g) => g.every((x) => x.consumed));
+  if (used.length === 0) return null;
   // 从一批起往上找：交得出（一个账户够数、卖后还剩）且守卫过的最少批数；原料不够或超过一次提案的时长上限即做不成。
   for (let batches = 1; ; batches += 1) {
     const cost = craftCost(engine, recipe, Number(read.value), batches);
