@@ -86,10 +86,12 @@ test('亲见求购 → 回家取余粮 → 赶市应单 → 照成交价挂卖�
   assert.ok(seller, '前提：余粮户里有闲着、余粮够两回的人');
   const sellerOut = clockMinute(g.engine, g.state);
   walkTo(g, seller, market);
+  for (let m = 0; m < 1440 && placeOf(g.engine, g.state, seller) !== market; m += 1) ok(g.advance(1));
+  assert.equal(placeOf(g.engine, g.state, seller), market, '走到了市集');
+  assert.ok(clockMinute(g.engine, g.state) > sellerOut, '走路赶市花了时间');
   const asks = () => open().find((o) => o.maker === seller && o.give.resource === OATS);
   for (let m = 0; m < 1440 && asks() === undefined; m += 1) ok(g.advance(1));
   assert.equal(find(bid).status, 'filled', '回家取粮、赶回市集应单');
-  assert.ok(clockMinute(g.engine, g.state) > sellerOut, '走路赶市花了时间');
   assert.ok(g.logBook.entries.some((e) => e.verb === 'verb_stow' && JSON.stringify(e.payload).includes(a)), '拿起家里存粮进了事件日志');
   assert.ok(held(g, a, OATS) < stored);
   assert.deepEqual(tradeRecords(g.engine, g.state)[0].parties, [who, seller]);
@@ -102,9 +104,11 @@ test('亲见求购 → 回家取余粮 → 赶市应单 → 照成交价挂卖�
   assert.equal(find(ask.id).status, 'open', '前提：卖单还开着');
   const buyerOut = clockMinute(g.engine, g.state);
   walkTo(g, buyer, market);
+  for (let m = 0; m < 1440 && placeOf(g.engine, g.state, buyer) !== market; m += 1) ok(g.advance(1));
+  assert.equal(placeOf(g.engine, g.state, buyer), market, '走到了市集');
+  assert.ok(clockMinute(g.engine, g.state) > buyerOut, '走路赶市花了时间');
   for (let m = 0; m < 600 && find(ask.id).status === 'open'; m += 1) ok(g.advance(1));
   assert.equal(find(ask.id).status, 'filled', JSON.stringify(find(ask.id)));
-  assert.ok(clockMinute(g.engine, g.state) > buyerOut, '走路赶市花了时间');
   const second = tradeRecords(g.engine, g.state).at(-1);
   assert.deepEqual([second.parties, second.legs.map((l) => [l.resource, l.qty])], [[seller, buyer], [[OATS, 2], [COIN, 2]]], '成交双方就是挂单的卖方与这位缺粮户');
   assert.equal(held(g, buyer, COIN), purse - 2);

@@ -1,7 +1,10 @@
 // 步行路网坏行构图即报（rules/travel/routes.mjs）：真实世界数据，只在内存里改坏一条步行边，经路网读口构图，不静默跳过。
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { adjacentByRoad } from '../../server-plugin/rules/travel/routes.mjs';
+import { adjacentByRoad, roadFrom } from '../../server-plugin/rules/travel/routes.mjs';
+import { envAt } from '../../server-plugin/rules/time_env/env.mjs';
+import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
+import { fixedUnits } from '../../server-plugin/kernel/det-math.mjs';
 import { bootRaw } from '../support/raw-boot.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 
@@ -37,3 +40,47 @@ for (const [name, spoil] of [
     assert.throws(reading(spoil), (e) => Object(e).code === 'E-DIM-STRUCT-FIELD');
   });
 }
+
+const [A, B, C, D] = ['loc_bs', 'loc_bs_yupo', 'loc_bs_weiting', 'loc_bs_liquan'];
+const edge = (from, to, lengthKm, terrainMultiplier = 1, closedSeasons = []) => ({ id: `t_${from}_${to}`, from, to, lengthKm, terrainMultiplier, modes: ['walk'], closedSeasons });
+
+/** 只用给定的边开局，返回 {g, metres(from, to)}（米，定点；走不到为 null）。 */
+function net(edges) {
+  const root = testTempRoot('routes-net-');
+  ROOTS.push(root);
+  const g = bootRaw((world) => { world.tableDocs.routes = edges; }, root);
+  return { g, metres: (from, to) => roadFrom(g.engine, g.state, from)(to) };
+}
+
+test('按加权长度选路：公里数短而地形难的直路让给绕行', () => {
+  // 直路 10 km × 3 = 30；绕行 (8 + 8) × 1 = 16。
+  const { metres } = net([edge(A, B, 10, 3), edge(A, C, 8), edge(C, B, 8)]);
+  assert.equal(metres(A, B), fixedUnits(16000));
+});
+
+test('同长的两条路：结果与边的书写次序无关', () => {
+  const edges = [edge(A, C, 5), edge(C, B, 5), edge(A, D, 5), edge(D, B, 5)];
+  for (const rows of [edges, [...edges].reverse()]) assert.equal(net(rows).metres(A, B), fixedUnits(10000));
+});
+
+test('封路季的边不走；不在封路季照走', () => {
+  const probe = net([]).g;
+  const season = String(Object(envAt(probe.engine, probe.state, A, clockMinute(probe.engine, probe.state))['env.season'].value).season);
+  const seasons = Object(probe.engine.vocab).families.season.entries;
+  const now = seasons[season].order;
+  const others = Object.values(seasons).map((e) => Object(e).order).filter((o) => o !== now);
+  const around = [edge(A, C, 8), edge(C, B, 8)];
+  assert.equal(net([edge(A, B, 1, 1, [now]), ...around]).metres(A, B), fixedUnits(16000));
+  assert.equal(net([edge(A, B, 1, 1, others), ...around]).metres(A, B), fixedUnits(1000));
+  assert.equal(net([edge(A, B, 1, 1, [now])]).metres(A, B), null);
+});
+
+test('端点不在 place 维度的边：不抛错、不进图', () => {
+  const away = 'loc_not_in_place_table';
+  const { g, metres } = net([edge(A, B, 10), edge(A, away, 1), edge(away, B, 1), edge(C, away, 1)]);
+  assert.deepEqual(adjacentByRoad(g.engine, A), [B]);
+  assert.deepEqual(adjacentByRoad(g.engine, away), []);
+  assert.deepEqual(adjacentByRoad(g.engine, C), []);
+  assert.equal(metres(A, B), fixedUnits(10000));
+  assert.equal(metres(A, away), null);
+});
