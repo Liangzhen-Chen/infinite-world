@@ -6,14 +6,16 @@
 import { KernelError } from '../../kernel/errors.mjs';
 import { evaluateRX } from '../../kernel/rx.mjs';
 import { T } from '../../kernel/handles.mjs';
-import { dimOrNull } from '../../kernel/dimensions.mjs';
+import { dim, dimOrNull } from '../../kernel/dimensions.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
 import { handlesOp } from '../../kernel/transaction.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { rxScopeOf, rulesViewOf, compileRuleRX } from '../load/rx-compile.mjs';
 import { openPlacesOf, placeOpen } from '../gen/worldgen-writeback.mjs';
 import { circlesOf } from '../travel/circle.mjs';
-import { governorOf } from '../polity/govern.mjs';
+import { governorOf, isSettlementOrg, ORG_KIND } from '../polity/govern.mjs';
+import { adjacentByRoad } from '../travel/routes.mjs';
+import { postOf } from '../economy/surplus.mjs';
 import { controlledByPlayer, controlledEntities } from '../social/control.mjs';
 import { placeChainOf } from '../place/zone.mjs';
 import { nowOf } from '../time_env/env.mjs';
@@ -405,9 +407,28 @@ export function nsReadsFor(engine, state, at) {
 // 走不过去（E-ACT-PRECONDITION），或那地方没有可以站的格（含水层、还没有足迹的地点，落位未建 E-ACT-WRITER-NOT-READY）：都不列进目的地。
 const NOT_WALKABLE = Object.freeze(['E-ACT-PRECONDITION', 'E-ACT-WRITER-NOT-READY']);
 
-/** 走不走得到（place.walkable 读数）：上面两种即假，别的错照抛。 @param {string} actor @param {string} place @returns {boolean} */
+/**
+ * 菜单列不列这处目的地（李白 12-03 第二轮裁定 Q7）：本聚落（或无主地）的地点照旧交步行读法判；别的聚落只列步行路网与本聚落驻地直连的邻近聚落的驻地与公共交易点。
+ * 只管菜单列什么，走不走得动仍由步行读法与写者判。
+ * 阶段性简化 H：act_walk 菜单只列本聚落地点与一跳邻聚落驻地、市集；原因：多跳长途行程规划（宿营、补给、分段中断、地图点选）未建（前置依赖；底层 walk 原语已支持多跳）；退场里程碑：多跳旅途规划与地图导航界面落地后拆除一跳限制，改按主观已知地图自由选点。
+ * @param {string} actor @param {string} place @returns {boolean}
+ */
+function listedDestination(engine, state, actor, place) {
+  const there = governorOf(engine, state, place);
+  if (there === null) return true;
+  const pos = dim(engine, state, kindOfEntity(engine, state, actor), actor, POS_DIM).value;
+  const here = zoneAt(engine, state, pos);
+  const home = here === null ? null : governorOf(engine, state, here);
+  if (home === null || home.org === there.org || !isSettlementOrg(engine, state, home.org) || !isSettlementOrg(engine, state, there.org)) return true;
+  const seatOf = (/** @type {string} */ org) => String(dim(engine, state, ORG_KIND, org, 'seat').value);
+  const seat = seatOf(there.org);
+  return adjacentByRoad(engine, seatOf(home.org)).includes(seat) && (place === seat || place === postOf(engine, state, there.org));
+}
+
+/** 走不走得到（place.walkable 读数）：不在菜单列的范围内、或上面两种即假，别的错照抛。 @param {string} actor @param {string} place @returns {boolean} */
 function walkable(engine, state, actor, place) {
-  try { return walkMinutes(engine, state, actor, place) > 0; } catch (e) {
+  try {
+    if (!listedDestination(engine, state, actor, place)) return false; return walkMinutes(engine, state, actor, place) > 0; } catch (e) {
     if (e instanceof KernelError && NOT_WALKABLE.includes(e.code)) return false;
     throw e;
   }

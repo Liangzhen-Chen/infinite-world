@@ -10,7 +10,8 @@ import { ruleValue } from '../load/registry.mjs';
 import { needCourses } from '../status/need.mjs';
 import { pieceRelief } from '../status/ingest.mjs';
 import { holdersOf } from '../social/holdings.mjs';
-import { governorOf, placesOf } from '../polity/govern.mjs';
+import { governorOf, placesOf, ORG_KIND } from '../polity/govern.mjs';
+import { minutesPerDay, systemTimeView } from '../time_env/calendar.mjs';
 import { placeOf } from '../place/zone.mjs';
 import { LEDGER, accountsOf, isSpendable, physicalItemOf } from './ledger.mjs';
 
@@ -103,14 +104,42 @@ export function sellerKeeps(engine, state, maker, resource, qty, at) {
 }
 
 /**
- * 本人眼下所在聚落里大家都知道的市集：本聚落管辖的地点里，设施类型在 rules 表声明的交易类里的，按代号序第一处（同一聚落的人认同一处，才碰得上面）；没有即 null。
- * 【客观初始锚点】常住的人本来就知道本聚落赶集换货的地方，同开局记得水源。
+ * 本人眼下所在聚落里大家都知道的市集（李白 12-03 第二轮裁定 Q5）：本聚落管辖的地点里，设施类型在 rules 表声明的交易类里的，按代号序第一处（同一聚落的人认同一处，才碰得上面）；
+ * 本聚落没有交易点的，沿组织归属链（org.parent）向上找最近一级有交易点的（村归镇）；整条链都没有即 null。不认任何聚落或地点代号。
+ * 【客观初始锚点】常住的人本来就知道本地赶集换货的地方，同开局记得水源。
+ * 阶段性简化 G：本聚落无交易点时沿 org.parent 找市集；原因：居民无跨聚落社会记忆、口碑传闻与集市信誉认知（前置依赖；纯按距离会误连妖鬼营地致零成交）；退场里程碑：社会认知、传闻传播与跨聚落集市记忆落地后拆除归属路由，改由居民按主观已知安全活跃集市自选。
  * @param {SurplusEngine & import('../travel/walk.mjs').WalkEngine} engine @param {object} state @param {string} id @returns {string | null}
  */
 export function marketOf(engine, state, id) {
   const here = placeOf(engine, state, id);
   const town = here === null ? undefined : governorOf(engine, state, here)?.org;
-  if (town === undefined) return null;
+  /** @type {Set<string>} */
+  const seen = new Set();
+  for (let org = town; typeof org === 'string' && !seen.has(org); org = String(dimOrNull(engine, state, ORG_KIND, org, 'parent')?.value ?? '') || undefined) {
+    seen.add(org);
+    const post = postOf(engine, state, org);
+    if (post !== null) return post;
+  }
+  return null;
+}
+
+/** 一个聚落组织自己地盘上的交易点（按代号序第一处）；没有即 null。 @param {SurplusEngine} engine @param {object} state @param {string} org @returns {string | null} */
+export function postOf(engine, state, org) {
   const types = Object(ruleValue(engine.docData, LEDGER, 'marketFacilityTypes'));
-  return placesOf(engine, state, town).find((p) => types.includes(dimOrNull(engine, state, kindOfEntity(engine, state, p), p, 'intendedType')?.value)) ?? null;
+  return placesOf(engine, state, org).find((p) => types.includes(dimOrNull(engine, state, kindOfEntity(engine, state, p), p, 'intendedType')?.value)) ?? null;
+}
+
+/**
+ * 集日（李白 12-03 裁定 Q3：五日一集，rules.economyLedger.marketDay）：第 periodDays 天起每逢整数倍的日子，openMinute 至 closeMinute 之间。
+ * 返回此刻是否在集上、下一次开集的世界分钟。周期与时辰全读规则表。
+ * 阶段性简化 E：集日时段固定 06:00–18:00，按昼夜均值标定；原因：本地日出日落与光照感知未接入居民集市作息（前置依赖）；退场里程碑：接入后拆除 openMinute / closeMinute 固定锚点，改由真实日照窗口与人流自然集散驱动。
+ * @param {SurplusEngine} engine @param {number} at @returns {{open: boolean, next: number}}
+ */
+export function marketDay(engine, at) {
+  const { periodDays, openMinute, closeMinute } = Object(ruleValue(engine.docData, LEDGER, 'marketDay'));
+  const { day, minuteOfDay } = systemTimeView(engine, at);
+  const held = day >= periodDays && day % periodDays === 0;
+  const open = held && minuteOfDay >= openMinute && minuteOfDay < closeMinute;
+  const nextDay = held && minuteOfDay < openMinute ? day : (Math.floor(day / periodDays) + 1) * periodDays;
+  return { open, next: nextDay * minutesPerDay(engine) + openMinute };
 }

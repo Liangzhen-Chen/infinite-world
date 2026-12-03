@@ -81,7 +81,8 @@ export function openReserves(engine, state, tx) {
     const members = homes.get(key) ?? [];
     const share = residentShare(engine, state, members[0]);
     const species = members.map((id) => String(dim(engine, state, PERSON_KIND, id, SPECIES_DIM).value));
-    if (share !== null) addTo(share, provisionCeiling(engine, state, species, true));
+    const home = dimOrNull(engine, state, PERSON_KIND, members[0], 'homePlace')?.value;
+    if (share !== null) addTo(share, provisionCeiling(engine, state, species, true, typeof home === 'string' ? home : null));
   }
   for (const holder of [...units.keys()].sort()) {
     const { share, amounts } = Object(units.get(holder));
