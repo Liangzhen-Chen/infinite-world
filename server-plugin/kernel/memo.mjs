@@ -90,12 +90,12 @@ function parsedInputs(inputs) {
 
 // 装载后深冻结、不经内核写的对象（世界数据副本、登记表）上的读数：没有代号要核、不会过期，按 (对象, 名字) 给一张表直接查，省去 stateMemo 的依赖拆解与核对。
 // 条数以世界数据里的键与实体行为限，不占 memoMaxCells。
-/** @type {WeakMap<object, Map<string, Map<unknown, any>>>} */
+/** @type {WeakMap<object, Map<string, Map<string, Map<string, unknown>>>>} */
 const frozenTables = new WeakMap();
 
 /**
  * owner 上名为 name 的直查表（调用方自己存取；只许存只由 owner 推出的值，抛出的不存）。owner 没冻结即抛：会变的对象用 stateMemo。
- * @param {object} owner @param {string} name @returns {Map<unknown, any>}
+ * @param {object} owner @param {string} name @returns {Map<string, Map<string, unknown>>}
  */
 export function frozenTable(owner, name) {
   let byName = frozenTables.get(owner);
@@ -134,7 +134,7 @@ function stampOf(rec, { top, sub }) {
 
 /**
  * 一格的各条依赖是否都没变，且（声明了 valid 的）调用方核对通过。整份状态的代号还是上次核对通过时那个，就不必逐条再核（代号不重发，撤回时恢复原样；valid 只读状态，状态没变结论也不变）。
- * @param {MemoRecord} rec @param {Cell} cell @param {((value: any) => boolean) | undefined} valid @returns {boolean}
+ * @param {MemoRecord} rec @param {Cell} cell @param {((value: unknown) => boolean) | undefined} valid @returns {boolean}
  */
 function isCurrent(rec, cell, valid) {
   if (cell.checked === rec.latest) return true;

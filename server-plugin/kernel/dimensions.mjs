@@ -90,9 +90,9 @@ export function dim(engine, state, kind, id, dimension) {
   return fact;
 }
 
-/** 加载期数据读出的基值：按 (登记表, 种类, 维度, 实体) 直查（读不到的 null 也记，报错的不记）。 @param {object} registry @param {string} kind @param {string} id @param {string} dimension @param {() => any} build */
+/** 加载期数据读出的基值：按 (登记表, 种类, 维度, 实体) 直查（读不到的 null 也记，报错的不记）。 @param {object} registry @param {string} kind @param {string} id @param {string} dimension @param {() => ReturnType<typeof dimOrNull>} build */
 function loadedDim(registry, kind, id, dimension, build) {
-  const table = frozenTable(registry, DIM_MEMO);
+  const table = /** @type {Map<string, Map<string, Map<string, ReturnType<typeof dimOrNull>>>>} */ (frozenTable(registry, DIM_MEMO));
   let byDim = table.get(kind);
   if (byDim === undefined) table.set(kind, (byDim = new Map()));
   let byId = byDim.get(dimension);
