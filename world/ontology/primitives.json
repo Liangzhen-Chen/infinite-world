@@ -237,6 +237,15 @@
    }
   },
   {
+   "op": "await",
+   "family": "time",
+   "channel": "declared",
+   "note": "静待身毁重塑：时间推进族的事件驱动形态，时长上界与停止判据由写者从状态解出（李白 12-03 裁定方案 A）",
+   "required": {
+    "subject": "id"
+   }
+  },
+  {
    "op": "take",
    "family": "take",
    "channel": "ledger",

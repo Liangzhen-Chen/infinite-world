@@ -27,6 +27,20 @@
   "cooldownDays": 0,
   "basis": "过时间：输出原语 time(minutes)（卷九 :647），分钟数读动作数值槽 slot.minutes（槽位上下限由动作行核）；数值参数为空，显式声明 {}"
  },
+ "eff_await_reshape": {
+  "family": "eff_await_reshape",
+  "targetSelector": {"scope": "self"},
+  "requirement": null,
+  "magnitudeRX": null,
+  "outputs": [
+   {"kind": "primitive", "op": "await", "idParams": {"subject": "target"}, "paramsRX": {}}
+  ],
+  "consent": {"mode": "none", "power": null},
+  "cost": null,
+  "params": {},
+  "cooldownDays": 0,
+  "basis": "静待重塑：输出 await 原语（总纲 §7.8.2；李白 12-03 裁定方案 A）。没有时长槽：推进到苏醒或被外界打断；数值参数为空，显式声明 {}"
+ },
  "eff_take_seat": {
   "family": "eff_take_seat",
   "targetSelector": {"scope": "self"},
