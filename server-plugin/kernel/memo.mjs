@@ -132,11 +132,15 @@ function stampOf(rec, { top, sub }) {
   return Math.max(rec.whole.get(top) ?? 0, rec.subs.get(top)?.get(sub) ?? 0);
 }
 
-/** 一格的各条依赖是否都没变。整份状态的代号还是上次核对通过时那个，就不必逐条再核（代号不重发，撤回时恢复原样）。 @param {MemoRecord} rec @param {Cell} cell @returns {boolean} */
-function isCurrent(rec, cell) {
+/**
+ * 一格的各条依赖是否都没变，且（声明了 valid 的）调用方核对通过。整份状态的代号还是上次核对通过时那个，就不必逐条再核（代号不重发，撤回时恢复原样；valid 只读状态，状态没变结论也不变）。
+ * @param {MemoRecord} rec @param {Cell} cell @param {((value: any) => boolean) | undefined} valid @returns {boolean}
+ */
+function isCurrent(rec, cell, valid) {
   if (cell.checked === rec.latest) return true;
   const { deps, snapshot } = cell;
   for (let i = 0; i < deps.length; i += 1) if (stampOf(rec, deps[i]) !== snapshot[i]) return false;
+  if (valid !== undefined && valid(cell.value) !== true) return false;
   cell.checked = rec.latest;
   return true;
 }
@@ -149,27 +153,34 @@ function isCurrent(rec, cell) {
  * 每个 state 的格数有上限（memoMaxCells，装入后生效）：超限按插入顺序淘汰最旧的格；淘汰只让下次读重新 build，不影响结果。
  * 建的时候才知道还要读哪几个实体的（如身体图读到的物种行），由 build 调 also(路径) 补记（build 只读不写），规则同 inputs：只要这些实体没变，再建一次读到的还是它们。
  * state 不是对象时不缓存，直接 build()。返回缓存里的同一个值，调用者不得改它。
+ * opts（可省）：
+ *   valid(value)：依赖代号都没变时再由调用方核一次（只读、不写状态），不为 true 即重建。给「随某个读数变、但只在它越过某些界时结果才变」的读数用
+ *     （如按年龄判阶段：时钟每分钟都变，阶段与体重只在越界时变），valid 须把 build 读到而 inputs/also 没声明的那部分状态全部核到，结果才与现算一致。
+ *     整份状态的代号与上次核对通过时相同即不再调 valid（状态没变，它的结论也不变）。
+ *   same(old, next)：重建出的值与旧格的值内容相同即沿用旧值（同一对象），下游按对象身份比的核对（valid）就不必跟着作废。须是内容相等，不是近似。
  * @template T
  * @param {unknown} state
  * @param {unknown} engine
  * @param {ReadonlyArray<unknown>} key 非空数组：缓存名 + 参数（同一 state 下不同用途互不相混）
  * @param {(also: (path: ReadonlyArray<unknown>) => void) => T} build
  * @param {ReadonlyArray<ReadonlyArray<unknown>>} inputs 依赖路径数组（非空）
+ * @param {{valid?: (value: T) => boolean, same?: (old: T, next: T) => boolean}} [opts]
  * @returns {T}
  */
-export function stateMemo(state, engine, key, build, inputs) {
+export function stateMemo(state, engine, key, build, inputs, opts) {
   requireKey(key);
   const { deps, text } = parsedInputs(inputs);
   if (state === null || typeof state !== 'object') return build(() => {});
   const rec = recordOf(state);
   const cell = findNode(rec.root, text, key)?.cell;
-  if (cell && isCurrent(rec, cell)) return cell.value;
+  if (cell && isCurrent(rec, cell, opts?.valid)) return cell.value;
   const checked = rec.latest;
   const read = [...deps];
   const snapshot = read.map((d) => stampOf(rec, d));
-  const value = build((path) => { const d = depOf(path); read.push(d); snapshot.push(stampOf(rec, d)); });
+  let value = build((path) => { const d = depOf(path); read.push(d); snapshot.push(stampOf(rec, d)); });
   // 重建的格算新格：先删旧位置再插到队尾，淘汰按插入顺序（FIFO）。快照取自 build 之前：build 期间若又写了状态，这格下次读就当过期重算。
   const old = findNode(rec.root, text, key)?.cell;
+  if (old && opts?.same !== undefined && opts.same(old.value, value) === true) value = old.value;
   if (old) dropCell(rec, old);
   if (maxCells !== null) while (rec.order.size >= maxCells) dropCell(rec, /** @type {Cell} */ (rec.order.values().next().value));
   let node = childOf(rec.root, text);

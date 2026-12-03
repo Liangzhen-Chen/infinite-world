@@ -4,14 +4,15 @@
 // 储备组织取 tissue 族条目 reserve 为真者（卷四 :233、:285）。不认任何物种、阶段、组织代号；零代谢物种（metabolismMult = 0）三率恒 0 由 T-6 一条规则给出，不按物种分支。
 // 换代谢实现只改本文件。
 import { KernelError } from '../../kernel/errors.mjs';
-import { dim, modified, modifiedWith } from '../../kernel/dimensions.mjs';
-import { stateMemo, WHOLE_STATE } from '../../kernel/memo.mjs';
+import { dim, dimInputsOf, modified, modifiedWith, modifierTokens, sameModifierTokens } from '../../kernel/dimensions.mjs';
+import { stateMemo } from '../../kernel/memo.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
+import { clockMinute } from '../../kernel/scheduler.mjs';
 import { fixedUnits, fixedMultiply, fixedAdd, fixedToNumber, fixedScale, fixedCurveAt } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { SPECIES_KIND, DIM, tableOf } from './body-plan.mjs';
 import { UNKNOWN } from './species.mjs';
-import { bodyOf, individualMassKg, relativeAgesFrom, stageRowFrom, curvePoints, massCeilingOf, stageRowsOf } from './body.mjs';
+import { ageWindow, bodyOf, individualMassKg, relativeAgesFrom, stageRowFrom, curvePoints, massCeilingOf, stageRowsOf } from './body.mjs';
 
 /** @typedef {import('./body-plan.mjs').BodyEngine} BodyEngine */
 /** @typedef {ReturnType<typeof bodyOf>} Body */
@@ -62,18 +63,36 @@ export function metabolismOf(engine, state, subjectId) {
  * @param {BodyEngine} engine @param {unknown} state @param {string} subjectId
  */
 export function ratesOf(engine, state, subjectId) {
-  return stateMemo(state, engine, [RATES_MEMO, subjectId], () => computeRates(engine, state, subjectId), WHOLE_STATE);
+  return stateMemo(state, engine, [RATES_MEMO, subjectId], (also) => computeRates(engine, state, subjectId, also), dimInputsOf(engine, subjectId), { valid: (r) => ratesStill(engine, state, subjectId, r) }).rates;
 }
 const RATES_MEMO = 'rules/body/metabolism.mjs#ratesOf';
 
-/** ratesOf 的取值（不缓存）。修正来源读什么由它自己定，所以缓存只在整份状态没变时用。 @param {BodyEngine} engine @param {unknown} state @param {string} subjectId */
-function computeRates(engine, state, subjectId) {
+/**
+ * 缓存的三率此刻是否仍与现算逐字相同（ALIVE-1 提速：代谢读数的有效窗）。依赖代号只核本人、物种行与身体图行的维度记录；此外 computeRates 只读两样会变的：
+ * 修正来源（核 kernel modifierTokens，同一组 token 即修正输出不变）与时钟（经相对年龄；核建时算好的有效窗 body.mjs#ageWindow：窗内阶段因子与体重逐字不变）。
+ * 有来源没声明 token 即不复用（只在整份状态没变时命中，同改前的 WHOLE_STATE）。
+ * @param {BodyEngine} engine @param {unknown} state @param {string} subjectId @param {ReturnType<typeof computeRates>} r @returns {boolean}
+ */
+function ratesStill(engine, state, subjectId, r) {
+  if (r.age === null) return true;
+  const now = clockMinute(engine, state);
+  return now >= r.age.from && now <= r.age.until && sameModifierTokens(r.tokens, modifierTokens(engine, state, subjectId));
+}
+
+/**
+ * ratesOf 的取值（不缓存）：rates 是三率；另记复核用的修正来源 token 与年龄有效窗（质量未知时不读年龄与修正，age 为 null）。
+ * 身体经 bodyOf 读到的物种行与身体图行由 also 补记为依赖。
+ * @param {BodyEngine} engine @param {unknown} state @param {string} subjectId @param {(path: ReadonlyArray<unknown>) => void} also
+ */
+function computeRates(engine, state, subjectId, also) {
   const body = bodyOf(engine, state, subjectId);
+  for (const row of [body.speciesId, body.planId]) dimInputsOf(engine, row).forEach((path) => also(path));
+  const tokens = modifierTokens(engine, state, subjectId);
   /** @type {ReturnType<typeof relativeAgesFrom> | undefined} */
   let ages;
   const agesOf = () => { if (ages === undefined) ages = relativeAgesFrom(engine, state, body, subjectId); return ages; };
   const mass = individualMassKg(engine, state, body, subjectId, () => agesOf().relMaturity);
-  if (!mass.known) return Object.freeze({ food: UNKNOWN, water: UNKNOWN, sleep: UNKNOWN, fatKg: UNKNOWN, massKg: UNKNOWN });
+  if (!mass.known) return Object.freeze({ rates: Object.freeze({ food: UNKNOWN, water: UNKNOWN, sleep: UNKNOWN, fatKg: UNKNOWN, massKg: UNKNOWN }), tokens, age: null });
   const { kind, speciesId } = body;
   const inputs = {
     mass: mass.value, mult: dim(engine, state, SPECIES_KIND, speciesId, SPECIES_DIM.metabolismMult).value,
@@ -82,13 +101,14 @@ function computeRates(engine, state, subjectId) {
   const stage = stageRowFrom(engine, subjectId, agesOf());
   const base = baseRates(engine, inputs, stage);
   const rate = (/** @type {string} */ key, /** @type {number} */ v) => modifiedWith(engine, state, kind, subjectId, key, v, []);
-  return Object.freeze({
+  const rates = Object.freeze({
     food: rate(RATE_DIMS.food, base.food),
     water: rate(RATE_DIMS.water, base.water),
     sleep: rate(RATE_DIMS.sleep, base.sleep),
     fatKg: fatKgFrom(engine, state, body, subjectId, mass),
     massKg: mass,
   });
+  return Object.freeze({ rates, tokens, age: ageWindow(engine, state, body, subjectId, agesOf().lifespan) });
 }
 
 /**

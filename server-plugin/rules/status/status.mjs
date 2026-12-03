@@ -43,15 +43,18 @@ export const OWN_STATUS_DECL = Object.freeze({
 
 /**
  * 只由本人的状态实例与这些实例的状态行推出的读数，按这几处缓存（状态标记与档修正同用）：别人的状态变了、别人走动都不作废。
+ * same（可省）同 kernel stateMemo：重建出的内容与旧值相同即沿用旧值。
  * @template V
- * @param {LifeEngine} engine @param {unknown} state @param {string} subjectId @param {string} name 缓存名 @param {(view: ReturnType<typeof statusView>) => V} build @returns {V}
+ * @param {LifeEngine} engine @param {unknown} state @param {string} subjectId @param {string} name 缓存名 @param {(view: ReturnType<typeof statusView>) => V} build
+ * @param {(old: V, next: V) => boolean} [same]
+ * @returns {V}
  */
-export function ownStatusMemo(engine, state, subjectId, name, build) {
+export function ownStatusMemo(engine, state, subjectId, name, build, same) {
   return stateMemo(state, engine, [name, subjectId], (also) => {
     const view = statusView(engine, state, subjectId);
     for (const s of view) dimInputsOf(Object(engine), s.status).forEach((path) => also(path));
     return build(view);
-  }, inputsFor(inputsOf(Object(engine), OWN_STATUS_DECL.node), subjectId));
+  }, inputsFor(inputsOf(Object(engine), OWN_STATUS_DECL.node), subjectId), same === undefined ? undefined : { same });
 }
 
 /**

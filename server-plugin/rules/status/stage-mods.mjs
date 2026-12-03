@@ -47,8 +47,10 @@ function stageModsOf(engine, state, id) {
       }
     }
     return Object.freeze(out);
-  });
+  }, sameMods);
 }
+/** 两份修正项逐条相同（严重度变了但没越档时，重建出的就是同一份内容）。 @param {ReturnType<typeof stageModsOf>} a @param {ReturnType<typeof stageModsOf>} b @returns {boolean} */
+const sameMods = (a, b) => a.length === b.length && a.every((x, i) => x.target === b[i].target && x.value === b[i].value && x.stage === b[i].stage && x.from === b[i].from);
 const STAGE_MODS_MEMO = 'rules/status/stage-mods.mjs#stageModsOf';
 
 /**
@@ -84,3 +86,6 @@ export function statusStageModifiers(value, ctx) {
   }
   return fixedToNumber(v);
 }
+
+// 依赖声明（kernel/dimensions.mjs#modifierTokens）：本来源对某主体的输出只由该主体的档修正项（stageModsOf，内容没变即同一对象）与加载期数据（表头、叠加表）定。
+statusStageModifiers.token = stageModsOf;

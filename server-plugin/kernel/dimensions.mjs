@@ -158,6 +158,32 @@ export function modifiedWith(engine, state, kind, id, dimension, base, terms, fa
   return Object.freeze(fact && fact.source !== undefined ? { known: true, applicable: true, source: fact.source, current: true, value, base } : { known: true, applicable: true, current: true, value, base });
 }
 
+/**
+ * 修正来源的依赖声明（ALIVE-1 提速）：来源函数可带 token 属性 token(engine, state, id)，返回一个按对象身份比的值，并承诺：对同一 id 只要它返回同一个值，
+ * 该来源对这个 id 任一维度、任一输入值的输出都不变（来源此外只读加载期只读数据）。按年龄、体重等推出的读数据此判断修正有没有变，不必每次写入都重算。
+ * 返回各来源 token 的冻结数组（次序同 engine.modifierSources）；有来源没带 token 即 null：说不清它读什么，调用方不得跨写入复用经修正的读数。
+ * engine.modifierSources 不是数组即 E-DIM-STRUCT-FIELD（同 modifiedWith）。
+ * @param {unknown} engine @param {unknown} state @param {string} id @returns {ReadonlyArray<unknown> | null}
+ */
+export function modifierTokens(engine, state, id) {
+  const sources = engine !== null && typeof engine === 'object' ? Object(engine).modifierSources : undefined;
+  if (!Array.isArray(sources)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'engine.modifierSources must be an array');
+  const out = [];
+  for (const source of sources) {
+    const token = Object(source).token;
+    if (typeof token !== 'function') return null;
+    out.push(token(engine, state, id));
+  }
+  return Object.freeze(out);
+}
+
+/** 两组修正来源 token 是否逐个是同一个值；任一为 null（有来源没声明）即否。 @param {ReadonlyArray<unknown> | null} a @param {ReadonlyArray<unknown> | null} b @returns {boolean} */
+export function sameModifierTokens(a, b) {
+  if (a === null || b === null || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return false;
+  return true;
+}
+
 // 码点序比较（契约 ctr_map_nonnull_view：按键码点序）；逐码点比，不按 UTF-16 码元。
 /** @param {string} a @param {string} b @returns {number} */
 function codePointOrder(a, b) {
