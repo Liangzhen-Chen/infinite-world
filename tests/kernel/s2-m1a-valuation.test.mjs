@@ -205,7 +205,10 @@ test('6 开局起始物批次 costBasis：估得出 = floor(估值角色的值 �
   const dir = testTempRoot('m1a-genesis-');
   const g = await init(express.Router(), { saveRoot: dir });
   const a = spawn(g, 0);
-  const lots = g.views.accountsOf(a).filter((x) => x.key.startsWith(ACCOUNT.lotPrefix) || x.key.startsWith(ACCOUNT.instanceLotPrefix));
+  const all = g.views.accountsOf(a).filter((x) => x.key.startsWith(ACCOUNT.lotPrefix) || x.key.startsWith(ACCOUNT.instanceLotPrefix));
+  // 化身另持恰 1 枚长生元核（不是物品，没有起始物成本）。
+  assert.deepEqual(all.filter((x) => x.resource === 'res_ln').map((x) => x.balance), [1]);
+  const lots = all.filter((x) => x.resource !== 'res_ln');
   assert.ok(lots.length > 0);
   for (const x of lots) {
     const item = VOCAB.resource.entries[x.resource][OUTFIT.resourceItemField];
