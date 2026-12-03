@@ -74,7 +74,7 @@ function reliefOf(engine, state, who, resource, courses) {
  * 有 pieces 件这种货能撑几天（10⁸ 标度）：各条它能补、醒着会涨的需要里最小的 (件数 × 每件 − 此刻严重度) ÷ 每天涨的；没有一条即 null。
  * @param {TradeMindEngine} engine @param {object} state @param {string} who @param {string} resource @param {number} pieces @param {ReadonlyArray<Course>} courses @returns {bigint | null}
  */
-function daysOf(engine, state, who, resource, pieces, courses) {
+export function daysOf(engine, state, who, resource, pieces, courses) {
   const days = reliefOf(engine, state, who, resource, courses).filter(({ c }) => c.awake > 0n).map(({ c, piece }) => fixedDivide8(piece * BigInt(pieces) - c.s, c.awake));
   return days.length === 0 ? null : days.reduce((a, b) => (b < a ? b : a));
 }
@@ -88,6 +88,28 @@ function isMedium(engine, state, who, resource, courses) {
   if (item === null || reliefOf(engine, state, who, resource, courses).length > 0) return false;
   const classes = dimOrNull(engine, state, kindOfEntity(engine, state, item), item, CLASSES)?.value;
   return Array.isArray(classes) && classes.length === 0;
+}
+
+/**
+ * 买方照这张单买到手之后，这种货他能撑几天；读不出他的身体即 null。
+ * @param {TradeMindEngine} engine @param {object} state @param {Offer} o @param {number} at @returns {bigint | null}
+ */
+export function buyerDays(engine, state, o, at) {
+  const theirs = readable(() => needCourses(engine, state, o.maker, at));
+  const own = accountsOf(engine, state, o.maker).filter((a) => a.balance > 0 && isSpendable(engine, a.purpose));
+  return theirs === null ? null : daysOf(engine, state, o.maker, o.want.resource, stockOf(engine, own, o.want.resource) + o.want.qty, theirs);
+}
+
+/**
+ * 应求购单的守卫（见文件头 ②）：卖后手边还剩 rest 件时，这张单应不应。应单与居民接单做工（rules/act/work-mind.mjs）同一处判。
+ * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {Offer} o @param {number} rest @param {ReadonlyArray<Course>} courses @param {number} at @returns {boolean}
+ */
+export function maySell(engine, state, id, o, rest, courses, at) {
+  const mine = reliefOf(engine, state, id, o.want.resource, courses);
+  if (mine.length === 0 || mine.some(({ c }) => c.s >= (perceivedAt8(engine, state, id, c.row) ?? 0n) && c.s > 0n) || terminated(engine, state, o.maker).ok) return false;
+  const left = daysOf(engine, state, id, o.want.resource, rest, courses);
+  const after = buyerDays(engine, state, o, at);
+  return left !== null && after !== null && left >= after;
 }
 
 /** 余额。 @param {ReadonlyArray<{account: string, balance: number}>} xs @param {string} resource @param {TradeMindEngine} engine */
@@ -119,15 +141,7 @@ export function sellSurplus(engine, state, id, at, handOf, courses) {
   for (;;) {
     const hand = balancesOf(engine, state, handOf());
     const asks = openAt(engine, state, place, at).filter((o) => o.maker !== id && (o.counterparty === null || o.counterparty === id) && stockOf(engine, hand, o.want.resource) > o.want.qty);
-    const fits = asks.filter((o) => {
-      const mine = reliefOf(engine, state, id, o.want.resource, courses);
-      if (mine.length === 0 || mine.some(({ c }) => c.s >= (perceivedAt8(engine, state, id, c.row) ?? 0n) && c.s > 0n) || terminated(engine, state, o.maker).ok) return false;
-      const left = daysOf(engine, state, id, o.want.resource, stockOf(engine, hand, o.want.resource) - o.want.qty, courses);
-      const theirs = readable(() => needCourses(engine, state, o.maker, at));
-      const own = accountsOf(engine, state, o.maker).filter((a) => a.balance > 0 && isSpendable(engine, a.purpose));
-      const after = theirs === null ? null : daysOf(engine, state, o.maker, o.want.resource, stockOf(engine, own, o.want.resource) + o.want.qty, theirs);
-      return left !== null && after !== null && left >= after;
-    }).sort((a, b) => {
+    const fits = asks.filter((o) => maySell(engine, state, id, o, stockOf(engine, hand, o.want.resource) - o.want.qty, courses, at)).sort((a, b) => {
       const x = BigInt(a.give.qty) * BigInt(b.want.qty);
       const y = BigInt(b.give.qty) * BigInt(a.want.qty);
       return x > y ? -1 : x < y ? 1 : a.seq - b.seq;

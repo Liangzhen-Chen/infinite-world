@@ -62,8 +62,15 @@ export function atHand(engine, state, id) {
   const { homeKinds } = Object(ruleValue(engine.docData, 'social', 'stow'));
   const athome = holdingsOf(engine, state, id).some((e) => e.subject === here && homeKinds.includes(e.kind));
   if (!athome) return own;
+  return [...own, ...householdAccounts(engine, state, id).filter((a) => withinReach(engine, state, id, a))];
+}
+
+/**
+ * 本人家户名下有余额、可支配的账户，不论放在哪儿。kernelApi householdAccounts（居民估自家存粮，rules/act/work-mind.mjs）。
+ * @param {Parameters<typeof holdingsOf>[0] & ReachEngine} engine @param {object} state @param {string} id @returns {string[]}
+ */
+export function householdAccounts(engine, state, id) {
   const kinds = [HOUSE.head, HOUSE.member].map((k) => String(ruleValue(engine.docData, 'gen', k)));
   const houses = holdingsOf(engine, state, id).filter((e) => kinds.includes(e.kind)).map((e) => e.subject);
-  const ours = houses.flatMap((house) => accountsOf(engine, state, house)).filter((a) => a.balance > 0 && isSpendable(engine, a.purpose) && withinReach(engine, state, id, a.account));
-  return [...own, ...ours.map((a) => a.account)];
+  return houses.flatMap((house) => accountsOf(engine, state, house)).filter((a) => a.balance > 0 && isSpendable(engine, a.purpose)).map((a) => a.account);
 }

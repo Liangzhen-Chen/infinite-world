@@ -9,6 +9,7 @@
 // 记得什么（minds.<本人>.known）：地点 → 需要 → {item 那里有什么, won 成, lost 没成, stuck 扑空时的轻重（没有扑空过就没有）}。开局只记得自己的住处（那里放着什么能补哪些需要）和本聚落的取用点；去过之后按结果改。
 //   成的可能 = (成 + 1) ÷ (成 + 没成 + 2)（拉普拉斯法则：没试过是一半）。远处有没有、枯没枯，不读世界真值，到了才知道。
 // 买卖（economy/trade-mind.mjs）：拿主意时先应同地合条件的求购单；补不了的需要（手边、眼前、记得的地方都没有）先应同地合适的卖单，再对账自己的求购单。
+// 应单做工（rules/act/work-mind.mjs）：本人一条需要都没感觉到时，接同地求购单做工交割；接了的单记在 minds.<本人>.job。
 // 只有开局安置的居民有这份记录；玩家的化身由玩家拿主意，没有记录，不按“是不是玩家”分支。代码不认任何动作、物品、地点、需要或材料代号。
 import { canonical, kindOfEntity, readPath, writePath, deleteMatch } from '../../kernel/storage.mjs';
 import { dueBy, firstDue } from '../../kernel/scheduler.mjs';
@@ -20,10 +21,11 @@ import { fixedDivide8, fixedMultiply8, fixedUnits8 } from '../../kernel/det-math
 import { ruleValue } from '../load/registry.mjs';
 import { terminated } from '../body/action-capacity.mjs';
 import { supplyOf } from '../body/edible.mjs';
-import { accountsOf, isSpendable, lotSpot, parseAccount, physicalItemOf, vocabEntry } from '../economy/ledger.mjs';
+import { accountsOf, isSpendable, lotSpot, parseAccount, physicalItemOf } from '../economy/ledger.mjs';
 import { governorOf } from '../polity/govern.mjs';
 import { placeChainOf, placeOf } from '../place/zone.mjs';
 import { atHand } from '../place/reach.mjs';
+import { jobStands, pickDirection, workStep } from './work-mind.mjs';
 import { drawHere, drawnAt, drawnRoom, sourceHere, vesselHolds, vesselOf } from '../place/resource-field.mjs';
 import { holdingsOf } from '../social/holdings.mjs';
 import { minutesToReach, needCourses } from '../status/need.mjs';
@@ -168,12 +170,6 @@ function stepsFor(engine, state, id, known, courses, c, hand, chain, weight) {
   return [...go, ...withVessel];
 }
 
-/** 拿起的方向条目代号（stow_direction 里 handler 为 pick 的那条）。 @param {MindEngine} engine @returns {string} */
-function pickDirection(engine) {
-  const entries = Object(Object(Object(Object(engine.vocab).families).stow_direction).entries);
-  return String(Object.keys(entries).sort().find((k) => Object(vocabEntry(engine, 'stow_direction', k)).handler === 'pick'));
-}
-
 /** 分数高的在前：a、b 的 relief × odds ÷ (minutes × left) 交叉相乘比，全程整数。 @param {{o: Option, left: number}} a @param {{o: Option, left: number}} b */
 function better(a, b) {
   const x = a.o.relief * BigInt(a.o.odds[0]) * BigInt(b.o.odds[1] * b.o.minutes) * BigInt(b.left);
@@ -203,6 +199,9 @@ export function decide(engine, state, id, at) {
   // 同地有人求购、本人手边相对富余的货，先应单（economy/trade-mind.mjs；卖了之后手边的货现读）。买到货的人是当面拿到的，下一分钟就会再想（手上正忙的做完再想）。
   heard(engine, state, sellSurplus(engine, state, id, at, () => atHand(engine, state, id), courses), at + 1);
   const hand = atHand(engine, state, id);
+  // 接下的单：撤了、成交了（含上面刚应掉的）、过期了即忘掉；吃喝睡打断时留着。
+  const accepted = readPath(state, P.minds_job(id));
+  let job = typeof accepted === 'string' && jobStands(engine, state, id, accepted, at) ? accepted : null;
   const felt = courses.filter((c) => c.s > 0n && c.s >= (perceivedAt8(engine, state, id, c.row) ?? 0n));
   // 缓过来的需要：忘掉那次扑空，下次可以再去。
   for (const [place, needs] of Object.entries(stored)) for (const [need, seen] of Object.entries(needs)) {
@@ -235,13 +234,26 @@ export function decide(engine, state, id, at) {
   // 补不了的：同地有合适的卖单就买下，买到了从头再想（手边有了就吃上）。求购单在选定这一刻做什么之后再对账（见下）。
   if (buyFromAsks(engine, state, id, at, unmet, courses)) return decide(engine, state, id, at);
   ranked.sort((a, b) => better(a, b));
+  // 一条需要都没感觉到：接着做接下的单，或看同地有没有可接的。做不下去即忘掉那张单。
+  const work = felt.length === 0 ? workStep(engine, state, id, job, courses, at) : null;
+  if (felt.length === 0) job = work?.offer ?? null;
+  if (work !== null) {
+    const started = startActivity(engine, state, { actor: id, effects: work.effects }, id);
+    if (started.ok) {
+      remember(engine, state, id, { known, goal: null, wake: null, job });
+      reconcileBids(engine, state, id, at, unmet, courses, known, Number(readPath(state, P.activities_due(id)) ?? at));
+      return started.events;
+    }
+    if (terminated(engine, state, id).ok) return started.events;
+    job = null;
+  }
   for (const { o } of ranked) {
     const started = startActivity(engine, state, { actor: id, effects: o.effects }, id);
     if (!started.ok) {
       if (terminated(engine, state, id).ok) return started.events;
       continue;
     }
-    remember(engine, state, id, { known, goal: o.goal, wake: null });
+    remember(engine, state, id, { known, goal: o.goal, wake: null, job });
     // 求购单只在本人还在这儿的时候作数：到期 = 这件事做完（走路到了才换位置），那时会再想。
     reconcileBids(engine, state, id, at, unmet, courses, known, Number(readPath(state, P.activities_due(id)) ?? at));
     return started.events;
@@ -254,7 +266,7 @@ export function decide(engine, state, id, at) {
   const marks = nextWake(engine, state, id, at, courses);
   const times = marks === null ? waits : [...waits, marks];
   const wake = times.length === 0 ? null : Math.min(...times);
-  remember(engine, state, id, { known, goal: null, wake });
+  remember(engine, state, id, { known, goal: null, wake, job });
   reconcileBids(engine, state, id, at, unmet, courses, known, wake);
   return [];
 }
@@ -298,7 +310,7 @@ function heard(engine, state, ids, at) {
   if (!r.ok) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `wakes cannot be moved up: ${String(r.code)}`);
 }
 
-/** 写本人的记录：只写变了的项，空的项删去；都没变就不开事务。 @param {MindEngine} engine @param {object} state @param {string} id @param {{known: Known, goal: Option['goal'], wake: number | null}} m */
+/** 写本人的记录：只写变了的项，空的项删去；都没变就不开事务。 @param {MindEngine} engine @param {object} state @param {string} id @param {{known: Known, goal: Option['goal'], wake: number | null, job: string | null}} m */
 function remember(engine, state, id, m) {
   if (changesOf(engine, state, id, m).length === 0) return;
   const r = runTransaction(engine, state, (tx) => {
@@ -309,19 +321,19 @@ function remember(engine, state, id, m) {
 
 /**
  * 本人的记录里和存着的不一样的项（value 为 null 即该删去）。
- * @param {MindEngine} engine @param {object} state @param {string} id @param {{known: Known, goal: Option['goal'], wake: number | null}} m
+ * @param {MindEngine} engine @param {object} state @param {string} id @param {{known: Known, goal: Option['goal'], wake: number | null, job: string | null}} m
  * @returns {Array<{path: import('../../kernel/types.d.ts').StatePath<string>, value: unknown}>}
  */
-function changesOf(engine, state, id, { known, goal, wake }) {
+function changesOf(engine, state, id, { known, goal, wake, job }) {
   const { P } = engine;
-  return [{ path: P.minds_known(id), value: known }, { path: P.minds_goal(id), value: goal }, { path: P.minds_wake(id), value: wake }].filter(({ path, value }) => {
+  return [{ path: P.minds_known(id), value: known }, { path: P.minds_goal(id), value: goal }, { path: P.minds_wake(id), value: wake }, { path: P.minds_job(id), value: job }].filter(({ path, value }) => {
     const had = readPath(state, path);
     if (value === null || had === undefined) return had !== undefined || value !== null;
     return had !== value && canonical(had) !== canonical(value);
   });
 }
 
-/** @param {MindEngine} engine @param {object} state @param {string} id @param {{known: Known, goal: Option['goal'], wake: number | null}} m @param {unknown} tx */
+/** @param {MindEngine} engine @param {object} state @param {string} id @param {{known: Known, goal: Option['goal'], wake: number | null, job: string | null}} m @param {unknown} tx */
 function writeMind(engine, state, id, m, tx) {
   for (const { path, value } of changesOf(engine, state, id, m)) {
     if (value === null) deleteMatch(engine, state, path.pattern, path.segs, tx);
@@ -353,7 +365,7 @@ export function openMinds(engine, state, residents, at, tx) {
     learn(home, atHand(engine, state, id).map((a) => parseAccount(engine, a).resource));
     const town = governorOf(engine, state, home);
     if (town !== null) for (const tap of taps) if (tap.org === town.org) learn(tap.place, tap.resources);
-    writeMind(engine, state, id, { known, goal: null, wake: nextWake(engine, state, id, at, needCourses(engine, state, id, at)) }, tx);
+    writeMind(engine, state, id, { known, goal: null, wake: nextWake(engine, state, id, at, needCourses(engine, state, id, at)), job: null }, tx);
   }
 }
 
