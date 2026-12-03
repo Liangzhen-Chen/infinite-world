@@ -49,12 +49,14 @@ function seasonOrder(engine, state, place) {
   return season === null || season === undefined ? null : Number(Object(vocabEntry(engine, SEASON_FAMILY, String(Object(season).season))).order);
 }
 
-/** 从 from 出发、此季可走的最短加权长度（Dijkstra；同距按地点代号序先扩，结果与扩展次序无关）。 @param {Map<string, Edge[]>} graph @param {string} from @param {number | null} season @returns {Map<string, bigint>} */
+/** 从 from 出发、此季可走的最短加权长度（Dijkstra；同距按地点代号序先扩，故同长的几条路取途经点代号靠前的那条）：done 是各处长度，prev 是各处在所选路上的前一处。 @param {Map<string, Edge[]>} graph @param {string} from @param {number | null} season @returns {{done: Map<string, bigint>, prev: Map<string, string>}} */
 function shortest(graph, from, season) {
   const open = (/** @type {Edge} */ e) => e.closed.length === 0 || (season !== null && !e.closed.includes(season));
   /** @type {Map<string, bigint>} */
   const done = new Map();
   const todo = new Map([[from, 0n]]);
+  /** @type {Map<string, string>} */
+  const prev = new Map();
   while (todo.size > 0) {
     let at = '';
     let best = -1n;
@@ -63,23 +65,43 @@ function shortest(graph, from, season) {
     done.set(at, best);
     for (const e of graph.get(at) ?? []) {
       const next = best + e.length;
-      if (open(e) && !done.has(e.to) && next < (todo.get(e.to) ?? next + 1n)) todo.set(e.to, next);
+      if (open(e) && !done.has(e.to) && next < (todo.get(e.to) ?? next + 1n)) {
+        todo.set(e.to, next);
+        prev.set(e.to, at);
+      }
     }
   }
-  return done;
+  return { done, prev };
 }
 
 /** 路网上与 place 直接相连（一条步行边）的地点。 @param {RouteEngine} engine @param {string} place @returns {string[]} */
 export const adjacentByRoad = (engine, place) => (graphOf(engine).get(place) ?? []).map((e) => e.to);
+
+/** 从 from 出发、按此刻季节的寻路结果（按出发处与季节记住）。 @param {RouteEngine} engine @param {object} state @param {string} from */
+function routesFrom(engine, state, from) {
+  const graph = graphOf(engine);
+  const season = seasonOrder(engine, state, from);
+  return worldMemo(engine.docData, [DIST_MEMO, from, String(season)], () => shortest(graph, from, season));
+}
+
+/**
+ * from 到 to 所选那条路的途经地点（含两端）；走不到为 null。只读，与 roadFrom 同一份寻路结果。
+ * @param {RouteEngine} engine @param {object} state @param {string} from @param {string} to @returns {string[] | null}
+ */
+export function roadPath(engine, state, from, to) {
+  const { done, prev } = routesFrom(engine, state, from);
+  if (!done.has(to)) return null;
+  const path = [to];
+  for (let at = prev.get(to); at !== undefined; at = prev.get(at)) path.unshift(at);
+  return path;
+}
 
 /**
  * from 走路网到各处的最短米数（定点标度 fixedScale）。
  * @param {RouteEngine} engine @param {object} state @param {string} from @returns {(to: string) => bigint | null}
  */
 export function roadFrom(engine, state, from) {
-  const graph = graphOf(engine);
-  const season = seasonOrder(engine, state, from);
-  const lengths = worldMemo(engine.docData, [DIST_MEMO, from, String(season)], () => shortest(graph, from, season));
+  const lengths = routesFrom(engine, state, from).done;
   const unitM = fixedUnits(Number(ruleValue(engine.docData, TRAVEL, UNIT_M)));
   const scale = fixedScale();
   return (to) => {
