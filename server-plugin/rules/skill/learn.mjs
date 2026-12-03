@@ -2,7 +2,7 @@
 // v1 不登记 learn 原语写者（李白 12-02 裁定 1）：原语不耗时，单独开放即可零时间刷满技能；时长只能由做事的写者给。
 // 练习律：技能存储值与「累计有效练习小时」经 rules.skill.practiceCurve（小时 → 存储值，严格递增）双向换算——
 //   起点 = 生锈后的存储值（skill.mjs#rustedStored）；已练小时 H0 = practiceCurve⁻¹(起点)；
-//   本次有效小时 = 分钟 ÷ 60 × 来源条目 rate × 难度项；新存储值 = practiceCurve(H0 + 本次有效小时)，经 skill.mjs#recordPractice 落记录。
+//   本次有效小时 = 分钟 ÷ 每小时分钟数（取单位表，见 minutesPerCurveHour）× 来源条目 rate × 难度项；新存储值 = practiceCurve(H0 + 本次有效小时)，经 skill.mjs#recordPractice 落记录。
 //   难度项：来源条目 challenge 为真且给了难度时取 lookup(来源条目 gapCurve, 起点 − 难度)（做的事比自己水平越容易，长进越少）；不要求挑战或没给难度取 1。
 // 不设每日上限（李白 12-02 Q5）；不读属性、职业、来历，不认任何技能或来源代号。v1 只做不要师父、不要载体、不要示范的自行练习：
 // 来源条目要这些（needsTeacher、needsCarrier、needsDemonstrator 为真）或带来源上限（ceilingFraction）、语言权重时，没有对应的读法，按 E-ACT-WRITER-NOT-READY 拒，不静默忽略。
@@ -10,7 +10,8 @@ import { KernelError } from '../../kernel/errors.mjs';
 import { dim, lookupCurve } from '../../kernel/dimensions.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
 import { fixedUnits, fixedAdd, fixedSub, fixedMultiply, fixedDivide, fixedToNumber } from '../../kernel/det-math.mjs';
-import { ruleValue } from '../load/registry.mjs';
+import { parseNumberType } from '../../kernel/validate/types.mjs';
+import { ruleValue, unitSi } from '../load/registry.mjs';
 import { isSkill, SKILL_KIND } from './table.mjs';
 import { rustedStored, recordPractice } from './skill.mjs';
 
@@ -26,7 +27,6 @@ const SRC = Object.freeze({
   needsTeacher: 'needsTeacher', needsCarrier: 'needsCarrier', needsDemonstrator: 'needsDemonstrator', ceilingFraction: 'ceilingFraction', languageWeight: 'languageWeight',
 });
 const NEEDS = Object.freeze([SRC.needsTeacher, SRC.needsCarrier, SRC.needsDemonstrator]);
-const MINUTES_PER_HOUR = 60;
 
 /** 一次练习：谁、哪项技能、什么来源、练了几分钟、事情的难度（技能分，可空）。 @typedef {{subject: string, skill: string, source: string, minutes: number, difficulty: number | null}} Practice */
 
@@ -56,6 +56,23 @@ function checkPractice(engine, p) {
 }
 
 /**
+ * 练习曲线横轴一单位合几分钟：横轴单位取 rules.skill.practiceCurve 登记类型的 x，时钟单位取时钟路径的登记类型，两者 si 之比（unitSi）；
+ * 须为正整数，否则 E-DIM-UNIT-UNKNOWN。不写单位代号。
+ * @param {SkillEngine} engine @returns {number}
+ */
+function minutesPerCurveHour(engine) {
+  const doc = Object(engine.docData);
+  const spec = Object(doc.registryRows.find((/** @type {unknown} */ r) => Object(r).code === RULES));
+  const clock = parseNumberType(String(Object(Object(doc.owners).pathTypes)[engine.P.clock_minute().pattern]));
+  const [an, ad] = unitSi(doc, Object(Object(spec.type)[PRACTICE_CURVE]).x);
+  const [bn, bd] = unitSi(doc, clock?.unit);
+  const num = an * bd;
+  const den = ad * bn;
+  if (num < den || num % den !== BigInt(0)) throw new KernelError('E-DIM-UNIT-UNKNOWN', {}, `learn: ${PRACTICE_CURVE} x unit / clock unit must be a positive integer`);
+  return Number(num / den);
+}
+
+/**
  * 练习律（见文件头）：这次练习之后的新存储值（数，按定点算）。只读，不写状态。
  * @param {SkillEngine} engine @param {unknown} state @param {Practice} p @returns {{from: number, to: number}}
  */
@@ -68,7 +85,7 @@ export function practiceOutcome(engine, state, p) {
   const challenged = entry[SRC.challenge] === true && p.difficulty !== null;
   if (challenged && entry[SRC.gapCurve] === null) throw new KernelError('E-ACT-WRITER-NOT-READY', {}, `learn source ${p.source}: challenge needs a ${SRC.gapCurve}`);
   const gapFactor = challenged ? lookupCurve(entry[SRC.gapCurve], fixedSub(fixedUnits(from), fixedUnits(Number(p.difficulty)))) : fixedUnits(1);
-  const hours = fixedMultiply(fixedMultiply(fixedDivide(fixedUnits(p.minutes), fixedUnits(MINUTES_PER_HOUR)), fixedUnits(Number(entry[SRC.rate]))), gapFactor);
+  const hours = fixedMultiply(fixedMultiply(fixedDivide(fixedUnits(p.minutes), fixedUnits(minutesPerCurveHour(engine))), fixedUnits(Number(entry[SRC.rate]))), gapFactor);
   const h0 = lookupCurve(inverse, fixedUnits(from));
   const to = lookupCurve(curve, fixedAdd(h0, hours));
   return { from, to: Math.max(from, fixedToNumber(to)) };

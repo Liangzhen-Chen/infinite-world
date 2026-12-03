@@ -187,6 +187,11 @@
    "si": 0.001
   },
   {
+   "dimension": "time",
+   "id": "hour",
+   "si": 3600
+  },
+  {
    "dimension": "ratio",
    "id": "hour_per_day",
    "si": 0.041666666666666664
