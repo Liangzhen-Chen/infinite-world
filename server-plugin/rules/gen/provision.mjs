@@ -57,6 +57,7 @@ export function stapleCount(engine, state, members, staple, days) {
 
 /**
  * 一个住处开局存几天主食（李白 12-03：农庄 60 天，其余按条目天数）：按住处所归聚落组织的种类读 rules.gen.homeProvisionDays；没有住处、无主或种类不在表里即条目的天数。
+ * 阶段性简化 F（总纲 1.3.3 冷启动局部历史种子锚点）：开局存粮农庄 60 天、其余 30 天；原因：城乡货币双循环与 1–3 年历史真跑预热未建（前置依赖），实跑集镇 14 天会在镇民零收入下爆饥荒；退场里程碑：①城乡货币双循环与理性出价落地后复核城乡初储梯度 ②历史种子 + 1–3 年真跑预热与农耕收获周期落地后拆除 homeProvisionDays 静态天数种子。
  * @param {ProvisionEngine} engine @param {object} state @param {string | null} home @param {number} otherwise @returns {number}
  */
 function stapleDaysOf(engine, state, home, otherwise) {

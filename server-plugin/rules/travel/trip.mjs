@@ -13,7 +13,7 @@ import { ruleValue } from '../load/registry.mjs';
 import { moveSpeedOf } from '../body/load.mjs';
 import { governorOf, isSettlementOrg, ORG_KIND } from '../polity/govern.mjs';
 import { zoneAt, placeChainOf, landCell } from '../place/zone.mjs';
-import { roadFrom } from './routes.mjs';
+import { roadBetween } from './routes.mjs';
 import { landSeedKey } from './position.mjs';
 
 /** 本文件读的 engine 字段：位置读法与步速要的（zone.mjs、load.mjs、govern.mjs）合起来。 @typedef {import('../place/zone.mjs').ZoneEngine & import('../body/load.mjs').LoadEngine & import('../polity/govern.mjs').PolityEngine & {bake: {footprints: {cellsOf: (id: string) => ReadonlyArray<{w: number, x: number, y: number}>}}} & Parameters<typeof landSeedKey>[0] & import('./routes.mjs').RouteEngine} TripEngine */
@@ -123,6 +123,7 @@ export function localWalk(engine, state, { subject, place }) {
 /**
  * 跨聚落单程（李白 12-03 裁定 Q1 甲）：两端各属一个聚落组织且不是同一个时，起点段（人到本聚落驻地的代表格）+ 驻地间路网最短路 + 终点段（对方驻地代表格到 place）。
  * 同一聚落或两端不全是聚落的返回 null（交给聚落内读法判与拒）；路网走不通即拒。
+ * 阶段性简化 C（总纲 1.3.3）：聚落间走驻地抽象边；原因：只有聚落内部有 1 米足迹格，野外连续格网与分层寻路未建（前置依赖）；退场里程碑：野外连续地形格网与分层跨区寻路验收落地时拆除，统一走格网分层寻路。
  * @param {TripEngine} engine @param {object} state @param {string} subject @param {string} place @returns {{squares: bigint[], road: bigint} | null}
  */
 function acrossRoad(engine, state, subject, place) {
@@ -132,12 +133,12 @@ function acrossRoad(engine, state, subject, place) {
   const there = governorOf(engine, state, place);
   if (home === null || there === null || home.org === there.org || !isSettlementOrg(engine, state, home.org) || !isSettlementOrg(engine, state, there.org)) return null;
   const [start, end] = [home.org, there.org].map((org) => String(dim(engine, state, ORG_KIND, org, SEAT_DIM).value));
-  const road = roadFrom(engine, state, start)(end);
+  const road = roadBetween(engine, state, start, end);
   if (road === null) throw refuse(`${subject} at ${here} and ${place}: no walkable road from ${start} to ${end}`, { reason: 'why_road_uncharted' });
   const gate = (/** @type {string} */ seat) => landCell(engine, state, { place: seat, kind: engine.bake.placeTree.kind, seedKey: landSeedKey(engine, state, seat, SITE_MINUTE), coarse: true });
   const out = squaredCellsTo(engine, state, subject, start, pos);
   const into = end === place ? 0n : squaredCellsTo(engine, state, subject, place, gate(end));
-  return { squares: [out, into], road };
+  return { squares: [out, into], road: road.metres };
 }
 
 /**

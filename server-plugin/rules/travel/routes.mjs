@@ -1,12 +1,17 @@
 // 步行路网（李白 12-03 裁定 Q1 甲）：地理单一数据源 world/geo/routes.json（在 world/rules/registry.json 登记为 routes，随登记表读进 doc_data）。两端都是地点行、通行方式含步行步态所列方式的边才进图，路是双向的；
-// 加权长度 = lengthKm × terrainMultiplier（rules.travel.routeLengthUnitM 把长度单位换成米）；封路季（closedSeasons 是季节行的 order）按出发处当时的季节判，季节读不出时有封路季的边一律不走。
-// 端点不在地点树里的边是外郡或未入 place 维度的地理边：现在不进图，待端点入表后自动入图。全程整数定点，不认任何地点代号。
+// 加权长度 = lengthKm × terrainMultiplier（rules.travel.routeLengthUnitM 把长度单位换成米）；封路季（closedSeasons 是季节行的 order）只对写了封路季的边按需判：边两端当日的季节任一落在封路季即不可通行，任一端季节读不出即报 E-DIM-UNKNOWN-READ，不猜通断。
+// 端点不在地点树里的边是外郡或未入 place 维度的地理边：现在不进图。
+// 阶段性简化（李白 12-03 第三轮裁定，总纲 1.3.3）：C 聚落间按驻地到驻地的抽象边走（trip.mjs#acrossRoad）——原因：只有聚落内部有 1 米足迹格，野外连续立体格网与分层寻路未建；
+//   退场：野外连续地形格网与分层跨区寻路验收落地时拆除抽象边拼接。D 端点未导入 place 维度的边不进图——原因：指向 world/geo/locations.json 里尚未导入本郡 place.json 的外郡与遗迹地点；
+//   退场：分批导入后自动入图，九省三十一郡导齐后改为端点缺失加载即报错。
+// 全程整数定点，不认任何地点代号。
 import { KernelError } from '../../kernel/errors.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { fixedUnits, fixedScale } from '../../kernel/det-math.mjs';
 import { ruleValue, worldMemo } from '../load/registry.mjs';
 import { vocabEntry } from '../economy/ledger.mjs';
 import { envAt } from '../time_env/env.mjs';
+import { systemTimeView } from '../time_env/calendar.mjs';
 
 /** @typedef {import('../time_env/env.mjs').EnvEngine & import('../economy/ledger.mjs').LedgerEngine & {bake: {placeTree: {parentOf: ReadonlyMap<string, string | null>}}}} RouteEngine */
 /** 一条边：去向、加权长度（定点平方标度下的"长度单位"）、封路季序号。 @typedef {Readonly<{to: string, length: bigint, closed: readonly number[]}>} Edge */
@@ -16,6 +21,7 @@ const MODE = 'routeMode';
 const UNIT_M = 'routeLengthUnitM';
 const SEASON_FAMILY = 'season';
 const SEASON_KEY = 'env.season';
+const UNKNOWN_SEASON = 'E-DIM-UNKNOWN-READ';
 const GRAPH_MEMO = 'rules/travel/routes.mjs#graph';
 const DIST_MEMO = 'rules/travel/routes.mjs#distances';
 
@@ -43,17 +49,39 @@ function graphOf(engine) {
   });
 }
 
-/** 出发处此刻的季节序号；读不出为 null。 @param {RouteEngine} engine @param {object} state @param {string} place @returns {number | null} */
-function seasonOrder(engine, state, place) {
-  const season = envAt(engine, state, place, clockMinute(engine, state))[SEASON_KEY]?.value;
-  return season === null || season === undefined ? null : Number(Object(vocabEntry(engine, SEASON_FAMILY, String(Object(season).season))).order);
+/** 此刻各地的季节序号读口（一次寻路内记住）；读不出即报错。 @param {RouteEngine} engine @param {object} state @returns {(place: string) => number} */
+function seasonOrders(engine, state) {
+  const minute = clockMinute(engine, state);
+  /** @type {Map<string, number>} */
+  const seen = new Map();
+  return (place) => {
+    let order = seen.get(place);
+    if (order === undefined) {
+      const fact = envAt(engine, state, place, minute)[SEASON_KEY];
+      if (fact?.known !== true) throw new KernelError(UNKNOWN_SEASON, {}, `season at ${place} unknown, cannot tell whether a seasonally closed route is open: ${String(fact?.gaps.join(', '))}`);
+      order = Number(Object(vocabEntry(engine, SEASON_FAMILY, String(Object(fact.value).season))).order);
+      seen.set(place, order);
+    }
+    return order;
+  };
 }
 
-/** 从 from 出发、此季可走的最短加权长度（Dijkstra；同距按地点代号序先扩，故同长的几条路取途经点代号靠前的那条）：done 是各处长度，prev 是各处在所选路上的前一处。 @param {Map<string, Edge[]>} graph @param {string} from @param {number | null} season @returns {{done: Map<string, bigint>, prev: Map<string, string>}} */
-function shortest(graph, from, season) {
-  const open = (/** @type {Edge} */ e) => e.closed.length === 0 || (season !== null && !e.closed.includes(season));
-  /** @type {Map<string, bigint>} */
-  const done = new Map();
+/** 不论季节，路网上从 from 连不连得到 to（连都连不到就不必判任何封路季）。 @param {Map<string, Edge[]>} graph @param {string} from @param {string} to @returns {boolean} */
+function linked(graph, from, to) {
+  const seen = new Set([from]);
+  for (const at of seen) for (const e of graph.get(at) ?? []) seen.add(e.to);
+  return seen.has(to);
+}
+
+/**
+ * 从 from 走到 to 的最短加权长度（Dijkstra，到达 to 即止，只判用得着的边的封路季；同距按地点代号序先扩，故同长的几条路取途经点代号靠前的那条）：
+ * 走得到返回长度与途经地点（含两端），否则 null。
+ * @param {Map<string, Edge[]>} graph @param {string} from @param {string} to @param {(place: string) => number} orderAt @returns {{length: bigint, path: string[]} | null}
+ */
+function shortest(graph, from, to, orderAt) {
+  if (!linked(graph, from, to)) return null;
+  /** @type {Set<string>} */
+  const done = new Set();
   const todo = new Map([[from, 0n]]);
   /** @type {Map<string, string>} */
   const prev = new Map();
@@ -61,51 +89,37 @@ function shortest(graph, from, season) {
     let at = '';
     let best = -1n;
     for (const [id, d] of todo) if (best < 0n || d < best || (d === best && id < at)) [at, best] = [id, d];
+    if (at === to) {
+      const path = [to];
+      for (let p = prev.get(to); p !== undefined; p = prev.get(p)) path.unshift(p);
+      return { length: best, path };
+    }
     todo.delete(at);
-    done.set(at, best);
+    done.add(at);
     for (const e of graph.get(at) ?? []) {
       const next = best + e.length;
-      if (open(e) && !done.has(e.to) && next < (todo.get(e.to) ?? next + 1n)) {
-        todo.set(e.to, next);
-        prev.set(e.to, at);
-      }
+      if (done.has(e.to) || next >= (todo.get(e.to) ?? next + 1n)) continue;
+      if (e.closed.length > 0 && [at, e.to].map(orderAt).some((order) => e.closed.includes(order))) continue;
+      todo.set(e.to, next);
+      prev.set(e.to, at);
     }
   }
-  return { done, prev };
+  return null;
 }
 
 /** 路网上与 place 直接相连（一条步行边）的地点。 @param {RouteEngine} engine @param {string} place @returns {string[]} */
 export const adjacentByRoad = (engine, place) => (graphOf(engine).get(place) ?? []).map((e) => e.to);
 
-/** 从 from 出发、按此刻季节的寻路结果（按出发处与季节记住）。 @param {RouteEngine} engine @param {object} state @param {string} from */
-function routesFrom(engine, state, from) {
+/**
+ * from 走路网到 to 的最短路（按当日各地季节；结果按两端与当日记住）：metres 是米数（定点标度 fixedScale），path 是途经地点（含两端）；走不到为 null。只读。
+ * @param {RouteEngine} engine @param {object} state @param {string} from @param {string} to @returns {{metres: bigint, path: string[]} | null}
+ */
+export function roadBetween(engine, state, from, to) {
   const graph = graphOf(engine);
-  const season = seasonOrder(engine, state, from);
-  return worldMemo(engine.docData, [DIST_MEMO, from, String(season)], () => shortest(graph, from, season));
-}
-
-/**
- * from 到 to 所选那条路的途经地点（含两端）；走不到为 null。只读，与 roadFrom 同一份寻路结果。
- * @param {RouteEngine} engine @param {object} state @param {string} from @param {string} to @returns {string[] | null}
- */
-export function roadPath(engine, state, from, to) {
-  const { done, prev } = routesFrom(engine, state, from);
-  if (!done.has(to)) return null;
-  const path = [to];
-  for (let at = prev.get(to); at !== undefined; at = prev.get(at)) path.unshift(at);
-  return path;
-}
-
-/**
- * from 走路网到各处的最短米数（定点标度 fixedScale）。
- * @param {RouteEngine} engine @param {object} state @param {string} from @returns {(to: string) => bigint | null}
- */
-export function roadFrom(engine, state, from) {
-  const lengths = routesFrom(engine, state, from).done;
+  const { day } = systemTimeView(engine, clockMinute(engine, state));
+  const found = worldMemo(engine.docData, [DIST_MEMO, from, to, day], () => shortest(graph, from, to, seasonOrders(engine, state)));
+  if (found === null) return null;
   const unitM = fixedUnits(Number(ruleValue(engine.docData, TRAVEL, UNIT_M)));
   const scale = fixedScale();
-  return (to) => {
-    const d = lengths.get(to);
-    return d === undefined ? null : (d * unitM) / (scale * scale);
-  };
+  return { metres: (found.length * unitM) / (scale * scale), path: found.path };
 }

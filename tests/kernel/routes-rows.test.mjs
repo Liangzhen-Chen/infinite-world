@@ -1,11 +1,11 @@
 // 步行路网坏行构图即报（rules/travel/routes.mjs）：真实世界数据，只在内存里改坏一条步行边，经路网读口构图，不静默跳过。
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { adjacentByRoad, roadFrom, roadPath } from '../../server-plugin/rules/travel/routes.mjs';
+import { adjacentByRoad, roadBetween } from '../../server-plugin/rules/travel/routes.mjs';
 import { envAt } from '../../server-plugin/rules/time_env/env.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { fixedUnits } from '../../server-plugin/kernel/det-math.mjs';
-import { bootRaw } from '../support/raw-boot.mjs';
+import { bootRaw, tableOfKind } from '../support/raw-boot.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 
 const ROOTS = [];
@@ -49,7 +49,8 @@ function net(edges) {
   const root = testTempRoot('routes-net-');
   ROOTS.push(root);
   const g = bootRaw((world) => { world.tableDocs.routes = edges; }, root);
-  return { g, metres: (from, to) => roadFrom(g.engine, g.state, from)(to), path: (from, to) => roadPath(g.engine, g.state, from, to) };
+  const road = (from, to) => roadBetween(g.engine, g.state, from, to);
+  return { g, metres: (from, to) => road(from, to)?.metres ?? null, path: (from, to) => road(from, to)?.path ?? null };
 }
 
 test('按加权长度选路：公里数短而地形难的直路让给绕行', () => {
@@ -89,4 +90,40 @@ test('端点不在 place 维度的边：不抛错、不进图', () => {
   assert.deepEqual(adjacentByRoad(g.engine, C), []);
   assert.equal(metres(A, B), fixedUnits(10000));
   assert.equal(metres(A, away), null);
+});
+
+const FAR = 'loc_far_tongji';
+
+test('写了封路季的边，端点季节读不出即报错；没写封路季照走', () => {
+  assert.equal(net([edge(A, FAR, 1)]).metres(A, FAR), fixedUnits(1000));
+  const { metres } = net([edge(A, FAR, 1, 1, [0])]);
+  assert.throws(() => metres(A, FAR), (e) => Object(e).code === 'E-DIM-UNKNOWN-READ');
+});
+
+test('起点不在封路季而终点在：这条边不走（有别路就绕，没有就走不到）', () => {
+  const root = testTempRoot('routes-cell-');
+  ROOTS.push(root);
+  let other = '';
+  /** 另一个天气单元给同一节律方案、相位差半年（做法同 s2-t1 的本地节律用例）。 */
+  const boot = (edges) => bootRaw((world) => {
+    const rows = Object(tableOfKind(world, 'place')).rows;
+    const cls = Object(world.tableDocs.season).rows.find((r) => r.key === 'cellClass').value;
+    const cells = Object.keys(rows).filter((k) => (rows[k].classes ?? []).includes(cls)).sort();
+    const home = String(cells.find((k) => k === rows[A].parent));
+    other = String(cells.find((k) => k !== home && rows[k].seasonScheme === undefined));
+    Object.assign(rows[other], { phaseOffset: { num: 1, den: 2 }, seasonScheme: rows[home].seasonScheme, termScheme: rows[home].termScheme });
+    world.tableDocs.routes = edges(other);
+  }, root);
+  const orderAt = (g, place) => {
+    const season = String(Object(envAt(g.engine, g.state, place, clockMinute(g.engine, g.state))['env.season'].value).season);
+    return Object(g.engine.vocab.families.season).entries[season].order;
+  };
+  const probe = boot(() => []);
+  const there = orderAt(probe, other);
+  assert.notEqual(there, orderAt(probe, A), '前提：两端此刻不同季');
+  const shut = (to) => edge(A, to, 1, 1, [there]);
+  const only = boot((to) => [shut(to)]);
+  assert.equal(roadBetween(only.engine, only.state, A, other), null);
+  const detour = boot((to) => [shut(to), edge(A, C, 8), edge(C, to, 8)]);
+  assert.deepEqual(roadBetween(detour.engine, detour.state, A, other)?.path, [A, C, other]);
 });

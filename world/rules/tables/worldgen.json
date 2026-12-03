@@ -105,7 +105,7 @@
    "value": {"orgkind_village": 60},
    "source": "李白 2026-12-03 跨聚落路网开工令与裁定 Q4、第二轮裁定 Q6：农庄家户 60 天、集镇家户 30 天（即缺省）",
    "grade": "designed",
-   "basis": "design_spec。开局住处主食按住处所归聚落组织的种类存几天（rules/gen/provision.mjs 读）：农户收成存在自家。没有住处或种类不在表里（含集镇家户与化身）取 homeProvision 条目的天数"
+   "basis": "design_spec。开局住处主食按住处所归聚落组织的种类存几天（rules/gen/provision.mjs 读）：农户收成存在自家。没有住处或种类不在表里（含集镇家户与化身）取 homeProvision 条目的天数。阶段性简化 F（总纲 1.3.3 冷启动局部历史种子锚点）：开局存粮农庄 60 天、其余 30 天；原因：城乡货币双循环与 1–3 年历史真跑预热未建（前置依赖），实跑集镇 14 天会在镇民零收入下爆饥荒；退场里程碑：①城乡货币双循环与理性出价落地后复核城乡初储梯度 ②历史种子 + 1–3 年真跑预热与农耕收获周期落地后拆除 homeProvisionDays 静态天数种子"
   },
   {
    "key": "openingCondition",

@@ -134,7 +134,7 @@
    "value": {"periodDays": 5, "openMinute": 360, "closeMinute": 1080},
    "source": "李白 2026-12-03 跨聚落路网裁定 Q3：明清乡村集市常见五日一集",
    "grade": "designed",
-   "basis": "design_spec。第 5、10、15……天为集日，06:00–18:00（日出日落律未建，取固定时辰）可以不凭亲见直接赶集（rules/economy/surplus.mjs#marketDay 读）；非集日仍只凭亲见"
+   "basis": "design_spec。第 5、10、15……天为集日，06:00–18:00（日出日落律未建，取固定时辰）可以不凭亲见直接赶集（rules/economy/surplus.mjs#marketDay 读）；非集日仍只凭亲见。阶段性简化 E：集日时段固定 06:00–18:00，按昼夜均值标定；原因：本地日出日落与光照感知未接入居民集市作息（前置依赖）；退场里程碑：接入后拆除 openMinute / closeMinute 固定锚点，改由真实日照窗口与人流自然集散驱动"
   },
   {
    "key": "residentMoney",
