@@ -9,6 +9,7 @@ import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
+import { saveAt, exportAt, unpack, findInShards } from '../support/wire-host.mjs';
 
 const REPO = new URL('../../', import.meta.url);
 const json = (/** @type {string} */ rel) => JSON.parse(readFileSync(new URL(rel, REPO), 'utf8'));
@@ -127,7 +128,7 @@ test('首片网页闭环：休息、移动、吃喝、挂单买卖、做工练�
   const door = [...(await entryOf('act_walk')).slots.place].filter((/** @type {string} */ id) => HOMES.has(id)).sort((a, b) => Number(HOMES.get(b)) - Number(HOMES.get(a)))[0];
   assert.ok(door, '前提：走得到有人常住的屋子');
   await okPlay('act_walk', { place: door });
-  assert.ok(!(await entryOf('act_walk')).slots.place.includes(door), '人已经到了门口：那一处不再是可走去的目的地');
+  assert.equal((await V()).here.place, door, '人已经到了门口');
 
   // 挂单买卖：出一件钱收一件面粉；先挂一次撤掉，再挂一次等居民来应。
   const post = await entryOf('act_offer_post');
@@ -140,6 +141,18 @@ test('首片网页闭环：休息、移动、吃喝、挂单买卖、做工练�
   assert.deepEqual((await V()).offers.filter((/** @type {any} */ o) => o.mine), []);
   const before = await V();
   assert.equal(total(before, OUT_RES), 0, '前提：化身手里还没有面粉');
+  // 居民账户不进界面视图：经存档导出路由读账本（导出时钟那一份），核对收款。
+  const base = new URL('..', ready).href.replace(/\/$/, '');
+  const ledger = async (/** @type {number} */ slot) => {
+    const saved = await saveAt(base, slot);
+    assert.equal(saved.json?.result, 'ok', saved.text);
+    const pkg = unpack((await exportAt(base, slot)).buf);
+    const [st] = findInShards(pkg, (/** @type {any} */ o) => o.accounts !== undefined && o.ledgerTotals !== undefined && o.clock?.minute === pkg.manifest.clockMinute);
+    assert.ok(st, '导出包应有带账本键的状态');
+    return st;
+  };
+  const coinsOf = (/** @type {any} */ st, /** @type {string} */ who) => Object.values(st.accounts[who] ?? {}).reduce((/** @type {number} */ s, /** @type {any} */ byRes) => s + Object.values(byRes[money] ?? {}).reduce((/** @type {number} */ t, /** @type {any} */ n) => t + n, 0), 0);
+  const unpaid = await ledger(1);
   await bid();
 
   // 居民应单：化身在原地等，居民忙完自己的吃喝睡后接单、舂粉、走回来交割。
@@ -151,6 +164,11 @@ test('首片网页闭环：休息、移动、吃喝、挂单买卖、做工练�
   assert.equal(total(v, OUT_RES), 1, '居民舂好面粉交割给化身');
   assert.equal(total(v, money), total(before, money) - 2);
   assert.deepEqual(v.offers.filter((/** @type {any} */ o) => o.mine), []);
+  const paid = await ledger(2);
+  const deals = findInShards({ shards: { s: JSON.stringify(paid.tradeLog) } }, (/** @type {any} */ o) => Array.isArray(o.parties) && o.parties[0] === v.self.subject);
+  assert.equal(deals.length, 1, JSON.stringify(deals));
+  const resident = deals[0].parties[1];
+  assert.equal(coinsOf(paid, resident), coinsOf(unpaid, resident) + 2, '居民收到这笔货款');
 
   // 做工练艺：回落脚处拿燕麦，走到灶房自己舂一批。
   await okPlay('act_walk', { place: lodge });
