@@ -4,8 +4,10 @@
 // 布局名、分片方式、快照间隔、封段条数与保留数都读 engine.saveLayout（rules.saveLayout），槽位数读 engine.host.saveSlotCount（rules.host）。
 // 不读墙钟（:562）；不放模块级状态，日志簿与 state 一律显式传参。
 
+import { constants as BUFFER_LIMITS } from 'node:buffer';
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { isAbsolute, relative } from 'node:path';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { base64ToBytes, clone, utf8Length, utf8ToText } from './bytes.mjs';
 import { KernelError, codeOf, reportError } from './errors.mjs';
 import { GRAMMAR_TOKENS, T } from './handles.mjs';
@@ -17,7 +19,7 @@ const UTF8 = 'utf8';
 /** sealedEnds：各已封日志段的末尾位置（不含），递增、只追加。 @typedef {{entries: any[], snapshots: Array<{atEntry: number, state: any}>, sealedEnds: number[]}} LogBook */
 /** 清单里的一个已封日志段：起止请求编号（含两端）与片摘要。 @typedef {{fromSeq: number, toSeq: number, digest: string}} LogSegment */
 /** 校验与导入读到的清单字段。 @typedef {{slot: number, clockMinute: number, engineRulesDigest: string, dataPacksDigest: string, shardDigests: Record<string, string>, snapshotIndex: Array<{atEntry: number, state: string}>, logSegments: LogSegment[]}} SaveManifest */
-/** 校验与导入用到的 engine 字段。 @typedef {{digestCap: {sha256Hex: (text: string, encoding: string) => string}, engineRulesDigest: string, dataPacksDigest: string, host: {saveImportMaxBytes: number}, docData: {wire: {exportFormat: string}}}} SaveEngine */
+/** 校验与导入用到的 engine 字段。 @typedef {{digestCap: {sha256Hex: (text: string, encoding: string) => string}, engineRulesDigest: string, dataPacksDigest: string, host: {saveImportMaxBytes: number, saveSlotCount: number}, docData: {wire: {exportFormat: string}}}} SaveEngine */
 
 /** 接回日志时只看条目的请求编号。 @typedef {{seq: number}} SeqEntry */
 
@@ -341,9 +343,45 @@ export function checkFingerprints(engine, manifest) {
   }
 }
 
+// 超限导出包 gzip（总纲 §1.3.3 阶段性简化，李白 2026-12-03 裁定选 A）。
+// 原因：日志只追加且逐拍记过程事件，约三十天长局的明文导出包经 base64 后超过 rules.host.saveImportMaxBytes，自己导出的档导不回去。
+// 只改传输形态：盘上分片、日志、saveDigest、复演都不变。装得下的包仍发明文，字节与从前相同。
+// 前置依赖：整包仍须拼成单个字串，解压后不能超过 Node 的 MAX_STRING_LENGTH（按实测增速约 130 天撞上）。
+// 退场里程碑：分片流式导出导入，或过程事件在源头治理使整包不再随天数线性膨胀；任一落地即删本段与 packExport、unpackImport。
+
+/**
+ * 导出字节：明文包装进导入请求体（信封里的槽位取位数最多的 saveSlotCount）不超 saveImportMaxBytes 即原样发，否则发它的 gzip。
+ * @param {SaveEngine} engine @param {string} text @returns {string | Buffer}
+ */
+function packExport(engine, text) {
+  const { saveImportMaxBytes: max, saveSlotCount } = engine.host;
+  const plain = Buffer.from(text, UTF8);
+  // 先比原文长度：原文已超限就不必再编 base64（也免得编出超长字串）。
+  const fits = plain.length <= max && utf8Length(JSON.stringify({ slot: saveSlotCount, bytes: '' })) + plain.toString('base64').length <= max;
+  return fits ? text : gzipSync(plain);
+}
+
+/**
+ * 导入字节 → 包文本。明文包是合法 UTF-8；gzip 流头两字节不是合法 UTF-8，故解不成文字的才按 gzip 解。
+ * 解出超过 MAX_STRING_LENGTH 即 E-SAVE-IMPORT-SIZE；不是完好的 gzip 或解出的不是 UTF-8 返回 null（调用方按坏包论）。
+ * @param {Uint8Array} bytes @returns {string | null}
+ */
+function unpackImport(bytes) {
+  const plain = utf8ToText(bytes);
+  if (plain !== null) return plain;
+  let unpacked;
+  try {
+    unpacked = gunzipSync(bytes, { maxOutputLength: BUFFER_LIMITS.MAX_STRING_LENGTH });
+  } catch (e) {
+    if (Object(e).code === 'ERR_BUFFER_TOO_LARGE') throw new KernelError('E-SAVE-IMPORT-SIZE', {}, 'unpacked import exceeds the string length limit');
+    return null;
+  }
+  return utf8ToText(unpacked);
+}
+
 /**
  * 导入 importSlot（卷二 :1016 存档四路第 5 点）：请求体原文先核长度（UTF-8 字节数超 rules.host.saveImportMaxBytes 即 E-SAVE-IMPORT-SIZE），
- * 再按 schema:wire-up-import-v1 收窄（narrow 由 requestCap 交入）、核槽位（E-SAVE-SLOT-INVALID）；bytes 经 base64 与 UTF-8 严格解码成导出包
+ * 再按 schema:wire-up-import-v1 收窄（narrow 由 requestCap 交入）、核槽位（E-SAVE-SLOT-INVALID）；bytes 经 base64 解码、按需解压（unpackImport）与 UTF-8 严格解码成导出包
  * （格式见 kernel/save.mjs#exportSlot），format 不符或解不开按片摘要不符论（E-SAVE-SHARD-DIGEST）；清单与各片走 readSlot 同一个 verifyManifest，
  * 再比规则指纹（checkFingerprints）。全部通过才经 commitSlot 写进目标槽位（清单的 slot 改为目标槽位），不改 state；返回写入的清单。
  * @param {SaveEngine} engine @param {(wire: object, name: string, raw: unknown) => {slot: unknown, bytes: string}} narrow @param {unknown} raw
@@ -355,7 +393,7 @@ function importSlot(engine, narrow, raw) {
   const n = checkSlot(engine, body.slot);
   const corrupt = () => new KernelError('E-SAVE-SHARD-DIGEST', {}, 'import bytes are not an intact save package');
   const bytes = base64ToBytes(body.bytes);
-  const text = bytes === null ? null : utf8ToText(bytes);
+  const text = bytes === null ? null : unpackImport(bytes);
   if (text === null) throw corrupt();
   let pkg;
   try { pkg = JSON.parse(text); } catch { throw corrupt(); }
@@ -396,14 +434,16 @@ export function importEntry(engine, requestCap, replyCap, raw, reply) {
 
 /**
  * 导出 exportSlot（卷二 :1015；格式按主会话裁定 Q5）：取槽位里完好的清单（当前一份坏了退上一份，同 readSlot 的回退）及它引用的各片原文，
- * 打成 canonical({format, manifest, shards:{摘要: 片文本}})，其 UTF-8 即存档字节。format 读 world/schema/wire-v1.json 的 exportFormat。
+ * 打成 canonical({format, manifest, shards:{摘要: 片文本}})，其 UTF-8 即存档字节（装不进导入请求体时发 gzip，见 packExport）。format 读 world/schema/wire-v1.json 的 exportFormat。
  * 只核片摘要、不比规则指纹（导出是原样收发，卷二十七 :563）。槽位越界 E-SAVE-SLOT-INVALID；两份清单都没有 E-SAVE-EMPTY；都不完好 E-SAVE-SHARD-DIGEST。
- * @param {any} engine @param {unknown} slot @returns {string}
+ * @param {any} engine @param {unknown} slot @returns {string | Buffer}
  */
 function exportSlot(engine, slot) {
   const paths = slotPaths(engine, checkSlot(engine, slot));
   const files = [paths.current, paths.prev].filter((f) => existsSync(f));
   if (files.length === 0) throw new KernelError('E-SAVE-EMPTY', {}, 'slot has no manifest');
+  /** @type {string | null} */
+  let pkg = null;
   for (const file of files) {
     try {
       const manifest = JSON.parse(readFileSync(file, UTF8));
@@ -414,10 +454,12 @@ function exportSlot(engine, slot) {
         if (engine.digestCap.sha256Hex(text, UTF8) !== digest) throw new KernelError('E-SAVE-SHARD-DIGEST');
         shards[digest] = text;
       }
-      return canonical({ format: engine.docData.wire.exportFormat, manifest, shards });
+      pkg = canonical({ format: engine.docData.wire.exportFormat, manifest, shards });
+      break;
     } catch { /* 这一份不完好，试上一份 */ }
   }
-  throw new KernelError('E-SAVE-SHARD-DIGEST', {}, 'no intact manifest in slot');
+  if (pkg === null) throw new KernelError('E-SAVE-SHARD-DIGEST', {}, 'no intact manifest in slot');
+  return packExport(engine, pkg);
 }
 
 /**
@@ -433,7 +475,7 @@ export function mountSaveRoutes(requestCap, replyCap, world) {
   const contract = () => ({ wire: world.engine.docData.wire, maxBodyBytes: world.engine.host.saveImportMaxBytes });
   requestCap.on(route.save_export, (/** @type {unknown} */ raw, /** @type {object} */ reply) => {
     const { engine } = world;
-    /** @type {string} */
+    /** @type {string | Buffer} */
     let bytes;
     try {
       bytes = exportSlot(engine, requestCap.narrow(engine.docData.wire, 'wire-up-save-v1', raw).slot);

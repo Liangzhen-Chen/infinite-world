@@ -16,7 +16,7 @@ import { utf8Length } from '../../kernel/bytes.mjs';
 /** @typedef {{result: string} & Record<string, unknown>} ReplyResult 只含代号、数值与实体 id（schema:reply-result-v1） */
 /** @typedef {(raw: unknown, reply: ReplyHandle) => unknown} EntryHandler 入口处理函数：收请求体原文（unknown）与句柄 */
 /** @typedef {{body?: unknown, setEncoding: (enc: string) => void, on: (event: string, fn: (chunk?: unknown) => void) => void, pause: () => void}} HostRequest 宿主请求（只用到的部分） */
-/** @typedef {{set: (name: string, value: string) => HostResponse, send: (body: string) => void}} HostResponse 宿主响应（只用到的部分） */
+/** @typedef {{set: (name: string, value: string) => HostResponse, send: (body: string | Uint8Array) => void}} HostResponse 宿主响应（只用到的部分） */
 /** @typedef {{post: (path: string, fn: (req: HostRequest, res: HostResponse) => void) => void}} HostRouter 宿主路由（只用到的部分） */
 /** @typedef {{discriminator?: string, variants?: Record<string, Record<string, unknown>>} & Record<string, unknown>} WireSchema */
 /** @typedef {{enums: Record<string, string[]>, exportFormat: string, schemas: Record<string, WireSchema>}} WireDoc world/schema/wire-v1.json */
@@ -159,7 +159,7 @@ export function createRouterCaps(router) {
     pending.delete(reply);
     return res;
   };
-  /** @param {ReplyHandle} reply @param {string} body @param {string} wireBody */
+  /** @param {ReplyHandle} reply @param {string | Uint8Array} body 字节须是 Buffer（express 原样发） @param {string} wireBody */
   const send = (reply, body, wireBody) => {
     if (!BODY.is(wireBody)) throw new KernelError('E-WIRE-ENVELOPE', {}, 'wire_body must be a wire_body code');
     take(reply).set('wire_body', wireBody).send(body);
