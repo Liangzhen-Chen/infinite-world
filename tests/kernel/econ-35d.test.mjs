@@ -16,8 +16,17 @@ test('35 天实跑：账平、成交事件不丢、没有僵尸单', async (t) =
   const { g, residents } = await openWorld(ROOT);
   const posted = new Set();
   const filled = new Set();
+  // 每次续期都省下一个新号（不续期就得原样另挂一张）：逐 10 分钟看到期时刻后移，数出的是续期次数的下界。
+  const expiry = new Map();
+  let renewed = 0;
   for (let day = 1; day <= 35; day += 1) {
-    assert.equal(g.advance(1440).ok, true, `第 ${day} 天`);
+    for (let t = 0; t < 1440; t += 10) {
+      assert.equal(g.advance(10).ok, true, `第 ${day} 天`);
+      for (const o of g.state.tradeOffers?.offers ?? []) {
+        if (expiry.has(o.id) && o.expiresAtMinute > expiry.get(o.id)) renewed += 1;
+        expiry.set(o.id, o.expiresAtMinute);
+      }
+    }
     const book = g.state.tradeOffers;
     for (const o of [...(book?.offers ?? []), ...Object.values(g.state.tradeOffersClosed ?? {})]) {
       posted.add(o.id);
@@ -41,5 +50,9 @@ test('35 天实跑：账平、成交事件不丢、没有僵尸单', async (t) =
   assert.equal(died.ok, true, JSON.stringify(died.code));
   assert.deepEqual(open().filter((o) => o.maker === maker && o.status === 'open'), [], '挂单人死亡即撤单');
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
+  // 基线 = 实际挂单数 + 被续期省下的号：实际挂单须不到基线的一半（续期省下的比新挂的还多）。
+  const total = g.state.tradeOffers.next;
+  t.diagnostic(`开号 ${total}、续期（下界）${renewed}`);
+  assert.ok(renewed > total, `开号 ${total}、续期省下 ${renewed}`);
   t.diagnostic(`挂单 ${posted.size}（按日末采样）、成交 ${filled.size}、交割事件 ${legs}、死亡 ${deaths}/${residents.length}`);
 });

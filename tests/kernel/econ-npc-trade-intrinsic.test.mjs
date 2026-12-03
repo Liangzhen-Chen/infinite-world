@@ -7,9 +7,10 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { saveSlot, loadSlot, replay_apply } from '../../server-plugin/index.mjs';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
+import { postOffer } from '../../server-plugin/rules/economy/offers.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { accountsOf, isSpendable, openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
-import { sellSurplus } from '../../server-plugin/rules/economy/trade-mind.mjs';
+import { bidTotal, sellSurplus } from '../../server-plugin/rules/economy/trade-mind.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
 import { kindOfEntity } from '../../server-plugin/kernel/storage.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
@@ -78,8 +79,8 @@ function marginDays8(g, who) {
   return least + ((most - least) * (v - lo)) / (hi - lo);
 }
 
-/** 规则手算的求购单（同一分钟的身体读数、无参照价）：s 取能由它补、已感觉到的各条里最重的，q 与 n 取最多的件数。 */
-function expectedBid(g, who, w) {
+/** 规则手算的求购单（同一分钟的身体读数）：s 取能由它补、已感觉到的各条里最重的，q 与 n 取最多的件数；each 是眼前的每件参照价（没有即 null）。 */
+function expectedBid(g, who, w, each = null) {
   const at = clockMinute(g.engine, g.state);
   const item = g.engine.vocab.families.resource.entries[OATS].item;
   const days = marginDays8(g, who);
@@ -96,7 +97,10 @@ function expectedBid(g, who, w) {
   }
   const share = q * ceil(BigInt(w), n);
   const cap = share < BigInt(w) ? share : BigInt(w);
-  return { bid: Number(1n + ceil((cap - 1n) * (s > ONE8 ? ONE8 : s), ONE8)), q: Number(q), cap: Number(cap) };
+  const ref = each === null ? null : BigInt(each) * q;
+  // 无参照价从 1 到 cap；参照价不高于 cap 从参照价到 cap；高于 cap 从 cap 到 min(W, 参照价)。
+  const [low, high] = ref === null ? [1n, cap] : ref <= cap ? [ref, cap] : [cap, ref < BigInt(w) ? ref : BigInt(w)];
+  return { bid: Number(low + ceil((high - low) * (s > ONE8 ? ONE8 : s), ONE8)), q: Number(q), cap: Number(cap), ref: ref === null ? null : Number(ref) };
 }
 
 /** 把这些人自己名下的铜钱经账本记入损耗去处。 */
@@ -117,13 +121,13 @@ async function lone(tag, pick) {
 }
 
 /** 同一局面：开局、断这一户的粮、给两个买方钱。 */
-async function scene(tag, rich = 80) {
+async function scene(tag) {
   const w = await open(tag);
   const f = family(w.g, w.residents);
   const [b1, b2, seller] = f.members;
   assert.ok(loseStaple(w.g, [f.house]) > 0, '前提：这一户断了粮');
   grant(w.g, b1, COIN, 40);
-  grant(w.g, b2, COIN, rich);
+  grant(w.g, b2, COIN, 80);
   return { ...w, ...f, b1, b2, seller };
 }
 
@@ -150,7 +154,7 @@ test('1. 冷启动：断粮有钱的人自己挂求购单，数量与出价按�
     for (let i = 1; i < mine.length; i += 1) {
       const [a, b] = [mine[i - 1], mine[i]];
       if (a.status === 'cancelled' && a.closedAtMinute === b.createdAtMinute) {
-        assert.ok(a.give.qty !== b.give.qty || a.want.qty !== b.want.qty || (a.expiresAtMinute !== null && (b.expiresAtMinute === null || a.expiresAtMinute < b.expiresAtMinute)), '撤了重挂的单子价或量变了，或旧单会先于下一次拿主意过期');
+        assert.ok(a.give.qty !== b.give.qty || a.want.qty !== b.want.qty || (a.place !== b.place && a.expiresAtMinute !== null && (b.expiresAtMinute === null || a.expiresAtMinute < b.expiresAtMinute)), `撤了重挂的单子价或量变了，或人换了地方且旧单会先过期（原地只差到期的应原号续期）：${JSON.stringify([a, b])}`);
       }
     }
   }
@@ -172,7 +176,7 @@ test('2. 挂单那一分钟的数量与出价等于规则手算（同一局面�
 });
 
 test('3. 余粮的人自发应单：同地两张单价不同的求购单，卖方先卖每件出价高的；成交守恒、要约 filled；估值从未知涌现为真实成交价、随下一笔成交按量加权变动；买方吃上；存读档复演逐字节一致', async () => {
-  const { g, who, root, house, members, b1, b2 } = await scene('npc-trade-fill-', 800); // 富方多发钱：新出价公式下两位买方互为参照，钱差得够多两张单的每件价才分得开
+  const { g, who, root, house, members, b1, b2 } = await scene('npc-trade-fill-');
   // 化身第 0 日领到随身的粮（开局来源只在第 0 日）；等两张求购单挂在同一处、那儿有一位不饿的外户居民（自己名下没有燕麦）时，经真实 transfer 原语把粮送给他（随身、没有落点），他就是卖方。
   const gift = grant(g, who, OATS, 20);
   const sellerThere = () => {
@@ -349,6 +353,80 @@ test('7. 出价方向：同一买方越饿出价越不降；同样饿时钱多�
   const pairs = of('b1').flatMap((x) => of('b2').filter((y) => y.s >= x.s).map((y) => [x, y]));
   assert.ok(pairs.length >= 1, '前提：有钱多的人至少一样饿时的出价可比');
   for (const [x, y] of pairs) assert.ok(y.give > x.give, `钱多（80）且至少一样饿的出价 ${y.give} 不高于钱少（40）的 ${x.give}`);
+});
+
+const FAR_PRICE = 20;
+
+/** 化身（没有居民记录，单子不会被自己撤）在 place 挂一张燕麦求购单和一张卖单，每件都要 price 枚；counterparty 给了即定向。 */
+function quote(g, avatar, place, counterparty, price = FAR_PRICE) {
+  if (placeOf(g.engine, g.state, avatar) !== place) ok(g.submitProposal({ effects: [{ op: 'move', subject: avatar, to: place }] }));
+  const coin = grant(g, avatar, COIN, price);
+  const oats = grant(g, avatar, OATS, 1);
+  ok(runTransaction(g.engine, g.state, (tx) => {
+    postOffer(g.engine, g.state, { from: coin, qty: price, wantTo: oats, wantQty: 1, counterparty }, tx);
+    postOffer(g.engine, g.state, { from: oats, qty: 1, wantTo: coin, wantQty: price, counterparty }, tx);
+  }));
+}
+
+/** 单一买方此后几次出价逐张对手算；each 是应当被参照的每件价。返回看到的各张。 */
+function bidsAgainst(g, buyer, home, each) {
+  const seen = new Map();
+  for (let t = 0; t < 2 * 1440 && seen.size < 4; t += 1) {
+    ok(g.advance(1));
+    for (const o of openBids(g, buyer)) {
+      // 只核在家挂出的（参照价的正反例都布置在以家为准的地方）。
+      if (seen.has(o.id) || o.place !== home) continue;
+      const e = expectedBid(g, buyer, 40, each);
+      assert.deepEqual([o.give.qty, o.want.qty], [e.bid, e.q], `手算 ${JSON.stringify(e)}`);
+      seen.set(o.id, { ...e, give: o.give.qty });
+    }
+  }
+  assert.ok(seen.size >= 2, `出过不止一次价（${seen.size}）`);
+  return [...seen.values()];
+}
+
+test('9. 参照价高于 cap：出价随紧迫度从 cap 递进到 min(W, 参照价)', async () => {
+  // W = 40：参照价低于 W（30）时上端是参照价，高于 W（60）时上端是 W。
+  for (const price of [30, 60]) {
+    const { g, who, home, buyer } = await lone(`npc-trade-ref-high-${price}-`, 'b1');
+    quote(g, who, home, null, price);
+    const seen = bidsAgainst(g, buyer, home, price);
+    assert.ok(seen.every((x) => x.ref > x.cap && x.give >= x.cap && x.give <= Math.min(40, x.ref)), JSON.stringify(seen));
+    assert.ok(seen.some((x) => x.give > x.cap), `确实追过了 cap：${JSON.stringify(seen)}`);
+  }
+});
+
+test('10. 别处的单、定向给别人的单不当参照价', async () => {
+  const far = await lone('npc-trade-ref-far-', 'b1');
+  const elsewhere = Object.values(rowsOf(far.g)).map((p) => p.homePlace).filter((h) => typeof h === 'string' && h !== far.home).sort()[0];
+  quote(far.g, far.who, elsewhere, null);
+  bidsAgainst(far.g, far.buyer, far.home, null);
+  const directed = await lone('npc-trade-ref-directed-', 'b1');
+  quote(directed.g, directed.who, directed.home, directed.seller);
+  bidsAgainst(directed.g, directed.buyer, directed.home, null);
+});
+
+test('11. 没有钱出不了价：直接拒，不给一个超过余额的 1', () => {
+  assert.throws(() => bidTotal(0, 1, 1, null, ONE8), (e) => Object(e).code === 'E-EFF-PARAM');
+  assert.equal(bidTotal(1, 1, 1, null, ONE8), 1);
+});
+
+test('12. 没有卖家时两个买方各出各的价，不互相抬', async () => {
+  const { g, b1, b2 } = await scene('npc-trade-two-');
+  const seen = new Set();
+  let together = 0;
+  for (let t = 0; t < 2 * 1440; t += 1) {
+    ok(g.advance(1));
+    const [x, y] = [b1, b2].map((b) => openBids(g, b)[0]);
+    if (x !== undefined && y !== undefined && x.place === y.place) together += 1;
+    for (const [o, who, w] of [[x, b1, 40], [y, b2, 80]]) {
+      if (o === undefined || seen.has(o.id)) continue;
+      seen.add(o.id);
+      assert.deepEqual([o.give.qty, o.want.qty], Object.values(expectedBid(g, who, w)).slice(0, 2), '同处另有买方的单，价仍按无参照手算');
+    }
+  }
+  assert.ok(together > 0 && seen.size >= 4, `前提：两人同处挂过单（${together} 分钟、${seen.size} 张）`);
+  assert.equal(tradeRecords(g.engine, g.state).length, 0);
 });
 
 /** 某人名下某种货的随身账户（没有就开一个）。 */
