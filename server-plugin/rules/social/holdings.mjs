@@ -180,6 +180,9 @@ export function holdingsOf(engine, state, holderId, kind) {
   return pick(edgeIndex(engine, state).byHolder.get(holderId), kind);
 }
 
+/** 只读持有边的缓存该依赖的输入（给只看统治边之类的派生读数用）。 */
+export const HOLDING_INPUTS = Object.freeze([Object.freeze(['holdings'])]);
+
 /**
  * kernelApi holdersOf：以 subjectId 为标的的现役边（可按种类筛），按边 id 排序，冻结。只读。
  * @param {SocialEngine} engine @param {SocialState} state @param {string} subjectId @param {string} [kind] @returns {readonly Edge[]}

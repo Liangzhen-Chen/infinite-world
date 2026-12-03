@@ -1,0 +1,30 @@
+// 全区 35 天零注水实跑：真实开局、只推进时间。跨聚落步行未建、各户开局口粮同为 30 天，成交多少如实打印，不设下限；守住的是账：守恒、成交与交割事件一一对上、终止的人名下没有未结要约。
+import test, { after } from 'node:test';
+import assert from 'node:assert/strict';
+import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
+import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
+import { openWorld, dead } from '../support/alive1-world.mjs';
+
+const ROOT = testTempRoot('econ-35d-');
+after(() => removeTempRoot(ROOT));
+
+test('35 天实跑：账平、成交事件不丢、没有僵尸单', async (t) => {
+  const { g, residents } = await openWorld(ROOT);
+  const posted = new Set();
+  const filled = new Set();
+  for (let day = 1; day <= 35; day += 1) {
+    assert.equal(g.advance(1440).ok, true, `第 ${day} 天`);
+    const book = g.state.tradeOffers;
+    for (const o of [...(book?.offers ?? []), ...Object.values(g.state.tradeOffersClosed ?? {})]) {
+      posted.add(o.id);
+      if (o.status === 'filled') filled.add(o.id);
+    }
+    for (const o of book?.offers ?? []) assert.equal(dead(g, o.maker), false, `${o.id} 的挂单人已终止`);
+  }
+  const reason = g.engine.docData.tableDocs.economyLedger.rows.find((r) => r.key === 'primitiveReason').value;
+  // 交割事件 = 两个不同持有人之间的转移（同一持有人换批次的认领不算）。
+  const legs = g.logBook.entries.filter((e) => e.verb === reason && new Set(e.payload.legs.map((l) => l.account.split('/')[0])).size > 1).length;
+  assert.equal(legs, filled.size * 2, '成交一张要约，日志里两条交割');
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+  t.diagnostic(`挂单 ${posted.size}（按日末采样）、成交 ${filled.size}、交割事件 ${legs}、死亡 ${residents.filter((id) => dead(g, id)).length}/${residents.length}`);
+});

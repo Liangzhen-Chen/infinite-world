@@ -45,7 +45,7 @@ const worth = (g, place) => valuation(g.engine, g.state, ITEM, { place, basis: C
 const ok = (r) => assert.equal(r.ok, true, JSON.stringify(r));
 const refused = (r, code, name) => assert.deepEqual([r.ok, r.code], [false, code], `${name}: ${JSON.stringify(r)}`);
 const ledgerOf = (g) => { const s = JSON.parse(canonical(g.state)); return LEDGER_KEYS.map((k) => s[k]); };
-const offer = (g, id) => g.state.tradeOffers.offers.find((o) => o.id === id);
+const offer = (g, id) => [...g.state.tradeOffers.offers, ...Object.values(g.state.tradeOffersClosed ?? {})].find((o) => o.id === id);
 
 function spawn(g) {
   const a = g.menu(null).affordances.find((x) => x.act === 'act_choose_origin');

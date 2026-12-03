@@ -1,6 +1,7 @@
 // S2-L 单测：最小账本（post 守恒与拒绝码、budget 窗口、R0 原语写者回落与重复登记、instantiate 多系统按序、开局入账）。写码方自补，不作验收依据。
 // 期望值按卷六 §4.1 规则 2–7 与世界数据（出身条目 startingMoney、startingCoin）手算，或在测试里先造前提；不抄仓库基线计数。
 // 世界数据经测试副本改动，不改 world/；存档根目录用 tests/accept/temp-root.mjs#testTempRoot。
+import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
@@ -107,6 +108,19 @@ function templateWithCoin(raw, coin) {
   return Object.keys(rows).find((k) => typeof rows[k].origin === 'string' && VOCAB.origin.entries[rows[k].origin][ENDOW.coinField] === coin);
 }
 
+/** 手算居民开局铜钱预存数（李白 12-02：集镇与临水码头成人 15、农庄 5；钱种为中陆通用的聚落）：手写居民逐人相加。 */
+function residentMoney(g, coin) {
+  if (coin !== 'res_coin_civic') return 0;
+  const orgs = rawWorld().dimensionDocs.find((d) => d.kind === 'org').rows;
+  const places = rawWorld().dimensionDocs.find((d) => d.kind === 'place').rows;
+  return Object.values(g.engine.registry.tables.get('person').rows).reduce((sum, r) => {
+    const org = r.homePlace === undefined ? undefined : orgs[governorOf(g.engine, g.state, r.homePlace)?.org];
+    if (org?.orgKind === 'orgkind_town') return sum + 15;
+    if (org?.orgKind !== 'orgkind_village') return sum;
+    return sum + (places[org.seat]?.waterAccess?.includes('water_navigable') ? 15 : 5);
+  }, 0);
+}
+
 test('1 开局入账：选不同来历，化身名下各有一个钱账户，余额 = 出身条目起始钱、钱种 = startingCoin；src_genesis 累计 = 外来者储备 + 组织公库；日志有登记事由事件', async () => {
   for (const index of [0, 1, 2]) {
     const g = await init(express.Router(), { saveRoot: testTempRoot(`s2l-endow-${index}-`) });
@@ -122,7 +136,7 @@ test('1 开局入账：选不同来历，化身名下各有一个钱账户，余
     const fundsDim = LEDGER_RULES.find((r) => r.key === 'orgEndowment').value.fundsDimension;
     const orgDoc = rawWorld().dimensionDocs.find((d) => d.kind === 'org');
     const orgFunds = Object.values(orgDoc.rows).reduce((s, r) => s + ((r[fundsDim] ?? orgDoc.dimensions[fundsDim].default)[want.coin] ?? 0), 0);
-    assert.equal(g.state.ledgerTotals[want.coin][ENDOW.source].cumulative, newcomerReserve()[want.coin] + orgFunds);
+    assert.equal(g.state.ledgerTotals[want.coin][ENDOW.source].cumulative, newcomerReserve()[want.coin] + orgFunds + residentMoney(g, want.coin));
     assert.equal(reserveLeft(g.state, want.coin), newcomerReserve()[want.coin] - want.n);
     const ev = g.logBook.entries.find((e) => e.verb === ENDOW.reason);
     assert.ok(ev, '缺开局入账事件');

@@ -5,12 +5,18 @@
     "*.goal": {"create": ["rules/act/mind.mjs"], "rewrite": "rules/act/mind.mjs", "rewriteRows": "all", "viaRelocate": false},
     "*.job": {"create": ["rules/act/mind.mjs"], "rewrite": "rules/act/mind.mjs", "rewriteRows": "all", "viaRelocate": false},
     "*.known": {"create": ["rules/act/mind.mjs"], "rewrite": "rules/act/mind.mjs", "rewriteRows": "all", "viaRelocate": false},
+    "*.demand": {"create": ["rules/act/mind.mjs"], "rewrite": "rules/act/mind.mjs", "rewriteRows": "all", "viaRelocate": false},
+    "*.supply": {"create": ["rules/act/mind.mjs"], "rewrite": "rules/act/mind.mjs", "rewriteRows": "all", "viaRelocate": false},
+    "*.stall": {"create": ["rules/act/mind.mjs"], "rewrite": "rules/act/mind.mjs", "rewriteRows": "all", "viaRelocate": false},
     "*.wake": {"create": ["rules/act/mind.mjs"], "rewrite": "rules/act/mind.mjs", "rewriteRows": "all", "viaRelocate": false}
    },
    "subjectRecords": {
     "minds.*.goal": {"recordClass": "rcls_activity", "subjectSegments": [1]},
     "minds.*.job": {"recordClass": "rcls_activity", "subjectSegments": [1]},
     "minds.*.known": {"recordClass": "rcls_activity", "subjectSegments": [1]},
+    "minds.*.demand": {"recordClass": "rcls_activity", "subjectSegments": [1]},
+    "minds.*.supply": {"recordClass": "rcls_activity", "subjectSegments": [1]},
+    "minds.*.stall": {"recordClass": "rcls_activity", "subjectSegments": [1]},
     "minds.*.wake": {"recordClass": "rcls_activity", "subjectSegments": [1]}
    }
   },
@@ -31,6 +37,9 @@
   "minds.*.goal": "opaque:上次为哪条需要去哪个地方 {place, need}（rules/act/mind.mjs）",
   "minds.*.job": "opaque:接下的求购单的要约 id（rules/act/work-mind.mjs）",
   "minds.*.known": "opaque:记得的地方：地点 → 需要 → {item, won, lost, stuck}（rules/act/mind.mjs）",
+  "minds.*.demand": "opaque:亲眼见过有人求购或自己成交的市集地点（rules/act/mind.mjs）",
+  "minds.*.supply": "opaque:亲眼见过有人挂卖单或自己成交的市集地点（rules/act/mind.mjs）",
+  "minds.*.stall": "integer:count",
   "minds.*.wake": "integer:minute",
   "activities.*.due": "integer:minute",
   "activities.*.effects": "opaque:效果原语清单（总纲 2.5 原语；到期时重新校验）",
@@ -40,6 +49,9 @@
   "minds.*.goal": [["person"]],
   "minds.*.job": [["person"]],
   "minds.*.known": [["person"]],
+  "minds.*.demand": [["person"]],
+  "minds.*.supply": [["person"]],
+  "minds.*.stall": [["person"]],
   "minds.*.wake": [["person"]],
   "activities.*.due": [["person"]],
   "activities.*.effects": [["person"]],

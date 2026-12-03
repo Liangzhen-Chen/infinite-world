@@ -4,12 +4,14 @@
 // 参数全在 rules.economyLedger.endowment（来源、用途、事由、所读字段名）；不按来历 id 分支，凡带非零起始钱的出身条目同一路。
 import { KernelError } from '../../kernel/errors.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
-import { dimOrNull } from '../../kernel/dimensions.mjs';
+import { dim, dimOrNull } from '../../kernel/dimensions.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { headerOf } from '../body/body-plan.mjs';
 import { registerInstantiator } from '../lifecycle/terminate.mjs';
-import { LEDGER, openAccount, accountsOf } from './ledger.mjs';
+import { LEDGER, openAccount, accountsOf, vocabEntry } from './ledger.mjs';
 import { claimShare, grantFromShare } from './unmaterialized-pool.mjs';
+import { governorOf } from '../polity/govern.mjs';
+import { lifeStageOf } from '../body/body.mjs';
 
 const ENDOWMENT = 'endowment';
 const CAPPED_DIRECT = 'E-LEDGER-CAPPED-DIRECT';
@@ -17,9 +19,29 @@ const CAPPED_DIRECT = 'E-LEDGER-CAPPED-DIRECT';
 const UNBUILT_LATER_BIRTH = '卷十八家户卡与出生卡（第 0 日之后出生的个体起始钱由亲属 transfer）';
 
 /**
+ * 手写居民的开局铜钱（rules.economyLedger.residentMoney；李白 12-02 裁定 Q2）：按住处所归组织的种类与驻地是否临通航水体取枚数，钱种取该组织公库开局钱种。没有住处、组织不在表里、公库没有钱种即 null。只读。
+ * @param {import('./ledger.mjs').LedgerEngine} engine @param {import('./ledger.mjs').LedgerState} state @param {string} personId @returns {{origin: null, coin: string, n: number} | null}
+ */
+function homeMoneyOf(engine, state, personId) {
+  const rule = Object(ruleValue(engine.docData, LEDGER, 'residentMoney'));
+  const home = dimOrNull(engine, state, kindOfEntity(engine, state, personId), personId, 'homePlace')?.value;
+  const org = typeof home === 'string' ? governorOf(Object(engine), state, home)?.org : undefined;
+  if (org === undefined) return null;
+  const orgKind = kindOfEntity(engine, state, org);
+  const byKind = Object(rule.byOrgKind)[String(dim(engine, state, orgKind, org, 'orgKind').value)];
+  if (byKind === undefined) return null;
+  const seat = dimOrNull(engine, state, orgKind, org, 'seat')?.value;
+  const water = typeof seat === 'string' ? dimOrNull(engine, state, kindOfEntity(engine, state, seat), seat, 'waterAccess')?.value : undefined;
+  const funds = Object(dim(engine, state, orgKind, org, rule.fundsDimension).value);
+  const coin = Object.keys(funds).sort().find((resource) => funds[resource] > 0);
+  const n = Array.isArray(water) && water.includes(rule.waterAccess) ? rule.waterAccessCount : byKind;
+  return coin === undefined ? null : { origin: null, coin, n: Number(n) };
+}
+
+/**
  * 一个人的出身起始钱 {origin 出身条目, coin 钱种, n 枚数}：出身维度读不到或显式为空（卷四 :226 没有出身类别）、出身条目没写起始钱或为 0，即 null。只读。
  * 发放（endowFromOrigin）与开局储备（gen/opening-reserve.mjs）同读这一处。
- * @param {import('./ledger.mjs').LedgerEngine} engine @param {import('./ledger.mjs').LedgerState} state @param {string} personId @returns {{origin: string, coin: string, n: number} | null}
+ * @param {import('./ledger.mjs').LedgerEngine} engine @param {import('./ledger.mjs').LedgerState} state @param {string} personId @returns {{origin: string | null, coin: string, n: number} | null}
  */
 export function startingMoneyOf(engine, state, personId) {
   const e = Object(ruleValue(engine.docData, LEDGER, ENDOWMENT));
@@ -27,7 +49,7 @@ export function startingMoneyOf(engine, state, personId) {
   const family = headerOf(engine, kind, e.originDimension).vocab;
   if (typeof family !== 'string') throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${kind}.${e.originDimension}: header must declare a ref vocab family`);
   const fact = dimOrNull(engine, state, kind, personId, e.originDimension);
-  if (fact === null || fact.value === null) return null;
+  if (fact === null || fact.value === null) return homeMoneyOf(engine, state, personId);
   const origin = String(fact.value);
   const entries = Object(Object(Object(Object(engine.vocab).families)[family]).entries);
   const ent = Object(Object.hasOwn(entries, origin) ? entries[origin] : undefined);
@@ -37,7 +59,7 @@ export function startingMoneyOf(engine, state, personId) {
 
 /**
  * 出身起始钱入账（systems.endow.instantiate 的处理函数；签名同建档实例化 handler(engine, state, entityId, tx)）：
- * 没有起始钱（startingMoneyOf 为 null）即不入账；否则开 (个体, endowment.purpose, 钱种, 新批次) 账户，
+ * 没有起始钱（startingMoneyOf 为 null）或手写居民未成年即不入钱账；否则开 (个体, endowment.purpose, 钱种, 新批次) 账户，
  * 先从个体的未物化储备份额划拨，没有份额或不够才从 endowment.source 入账；事由 endowment.reason，refs 带出身条目与个体。
  * 限额通道被拒（第 0 日后）原码照抛，消息写明等家户与出生卡（主会话 Q10 甲）。
  * @param {import('./unmaterialized-pool.mjs').PoolEngine} engine @param {import('./ledger.mjs').LedgerState} state @param {string} personId @param {unknown} tx
@@ -45,13 +67,13 @@ export function startingMoneyOf(engine, state, personId) {
 export function endowFromOrigin(engine, state, personId, tx) {
   const e = Object(ruleValue(engine.docData, LEDGER, ENDOWMENT));
   const money = startingMoneyOf(engine, state, personId);
-  // 元核排在起始钱之后发；没有起始钱的人照样认领。
-  if (money === null) { grantCore(engine, state, personId, tx); return; }
+  // 居民铜钱只给成年人（储备按人头上界预存，余量留在储备里）。不发钱的人照样认领元核（排在起始钱之后；常住居民的份额里本就没有）。
+  if (money === null || (money.origin === null && Object(vocabEntry(engine, 'life_stage', lifeStageOf(Object(engine), state, personId))).adult !== true)) { grantCore(engine, state, personId, tx); return; }
   const { origin, coin, n } = money;
   const share = claimShare(engine, state, personId, tx);
   const account = openAccount(engine, state, personId, { kind: coin }, e.purpose, tx);
   try {
-    grantFromShare(engine, state, share, { account, resource: coin, qty: n, source: e.source, reason: e.reason, refs: { origin, holder: personId } }, tx);
+    grantFromShare(engine, state, share, { account, resource: coin, qty: n, source: e.source, reason: e.reason, refs: origin === null ? { holder: personId } : { origin, holder: personId } }, tx);
   } catch (err) {
     if (err instanceof KernelError && err.code === CAPPED_DIRECT) throw new KernelError(CAPPED_DIRECT, {}, `${err.message}; starting money of ${personId} (${origin}) waits for ${UNBUILT_LATER_BIRTH}`);
     throw err;
