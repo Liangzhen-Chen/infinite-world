@@ -64,7 +64,7 @@ test('没见过市集有人要：余粮户不空跑市集', async () => {
   assert.ok(held(g, a, OATS) > 0);
 });
 
-test('亲见求购 → 回家取余粮 → 赶市应单 → 照成交价挂卖单 → 缺粮户的人见了买走；交割进事件日志，守恒', async () => {
+test('亲见求购 → 回家取余粮 → 赶市应单 → 照成交价挂卖单 → 缺粮户的人见了买走；交割进事件日志，守恒', async (t) => {
   const { g, a, as, bs } = await scene('econ-loop-');
   assert.ok(bs.some((id) => held(g, id, COIN) > 0), '前提：缺粮户有人带着铜钱');
   const who = g.menu(null).self.subject;
@@ -103,6 +103,7 @@ test('亲见求购 → 回家取余粮 → 赶市应单 → 照成交价挂卖�
   const legs = g.logBook.entries.filter((e) => e.verb === reason && new Set(e.payload.legs.map((l) => l.account.split('/')[0])).size > 1);
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
   assert.ok(legs.length >= 1, '交割进了事件日志');
+  t.diagnostic(`成交 ${tradeRecords(g.engine, g.state).length} 笔：${tradeRecords(g.engine, g.state).map((r) => r.parties.join('<-')).join('、')}`);
 });
 
 test('挂单人死亡：未结要约随终止撤销、记忆清掉，之后照常推进', async () => {

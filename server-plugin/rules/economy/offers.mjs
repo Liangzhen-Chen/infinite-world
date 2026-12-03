@@ -15,6 +15,7 @@ import { controlledByPlayer } from '../social/control.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { registerTerminationCleanup } from '../lifecycle/terminate.mjs';
 import { accountsOf, parseAccount, isSpendable, openAccount, lotSpot, vocabEntry, FAM } from './ledger.mjs';
+import { sellerKeeps } from './surplus.mjs';
 import { zoneAt } from '../place/zone.mjs';
 import { bilateralTrade, tradeWindow, whereOf, requireCommandable, receivingAccount } from './trade.mjs';
 
@@ -99,7 +100,8 @@ const CLOSED_ENDS = 'rules/economy/offers.mjs#closedEnds';
 /** 按代号找要约：未结的在账簿里，已终结的按代号分键；没有即 undefined。 @param {OfferEngine} engine @param {object} state @param {unknown} id @returns {Offer | undefined} */
 function findOffer(engine, state, id) {
   const open = bookOf(engine, state).offers.find((o) => o.id === id);
-  if (open !== undefined || typeof id !== 'string' || !/^offer_[0-9]+$/.test(id)) return open;
+  // 只认已终结分键里实有的代号（别的值一概当没有这张单），代号长什么样只由 postOffer 定。
+  if (open !== undefined || typeof id !== 'string' || !Object.hasOwn(Object(Reflect.get(state, 'tradeOffersClosed')), id)) return open;
   const done = readPath(state, engine.P.tradeOffersClosed(id));
   return done === undefined ? undefined : Object(done);
 }
@@ -189,6 +191,8 @@ export function acceptOffer(engine, state, args, tx) {
   const fromText = String(args.from);
   const taker = parseAccount(engine, fromText).holder;
   if (o.counterparty !== null && taker !== o.counterparty) throw refuse(`acceptOffer: ${o.id} is directed at ${o.counterparty}, not ${taker}`);
+  // 挂单时看过的余粮到成交时可能已经没了：交割前再核一次卖方的留粮边际。
+  if (!sellerKeeps(Object(engine), state, o.maker, o.give.resource, o.give.qty, clockMinute(engine, state))) throw refuse(`acceptOffer: ${o.maker} cannot spare ${o.give.qty} ${o.give.resource} any more`);
   const record = bilateralTrade(engine, state, { legs: [
     { from: o.give.account, to: receivingAccount(engine, o.give.account, taker), qty: o.give.qty },
     { from: fromText, to: o.want.toAccount, qty: o.want.qty },

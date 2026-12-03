@@ -4,10 +4,9 @@
 // 家户存量 = 家户名下加在世成员各自名下可支配的实物（谁拿在手上都还是这一户的，按账本实时余额读，同户两人不会把同一份算两遍）；
 // 家户要留的量 = 在世成员各自醒着每天涨的严重度之和 × 边际天数。不认任何资源、物品或需要代号。
 import { dim, dimOrNull } from '../../kernel/dimensions.mjs';
-import { kindOfEntity } from '../../kernel/storage.mjs';
+import { kindOfEntity, readPath } from '../../kernel/storage.mjs';
 import { fixedDivide8, fixedMultiply8, fixedUnits8 } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
-import { terminated } from '../body/action-capacity.mjs';
 import { needCourses } from '../status/need.mjs';
 import { pieceRelief } from '../status/ingest.mjs';
 import { holdersOf } from '../social/holdings.mjs';
@@ -31,12 +30,12 @@ export function bufferDays8(engine, state, id) {
   return least + fixedMultiply8(most - least, fixedDivide8(at - lo, hi - lo));
 }
 
-/** 本人的家户与在世成员；没有家户即只有本人。 @param {SurplusEngine} engine @param {object} state @param {string} id @returns {{house: string | null, members: string[]}} */
+/** 本人的家户与在世成员（人一终止，户主与成员边就由终止清理收走，持有边上的即在世的）；没有家户即只有本人。 @param {SurplusEngine} engine @param {object} state @param {string} id @returns {{house: string | null, members: string[]}} */
 export function householdOf(engine, state, id) {
   const house = dimOrNull(engine, state, PERSON, id, HOUSEHOLD)?.value;
   if (typeof house !== 'string') return { house: null, members: [id] };
   const kinds = ['householdHeadKind', 'householdMemberKind'].map((k) => String(ruleValue(engine.docData, 'gen', k)));
-  const members = kinds.flatMap((kind) => holdersOf(engine, state, house, kind).map((e) => e.holder)).filter((m) => !terminated(engine, state, m).ok);
+  const members = kinds.flatMap((kind) => holdersOf(engine, state, house, kind).map((e) => e.holder));
   return { house, members: [...new Set([id, ...members])].sort() };
 }
 
@@ -91,6 +90,16 @@ export function pantryOf(engine, state, id, at) {
       return fits.length === 0 ? 0 : Math.min(stock.get(resource) ?? 0, ...fits);
     },
   };
+}
+
+/**
+ * 自己拿主意的居民（有 minds 记录）交出这一腿之后，自家是否仍留得够：成交那一刻按账本实时余额核，同户两人各挂的单不会把同一份余粮卖两遍。
+ * 没有这份记录的（玩家的化身、组织）自己做主，不核；交出去的不是吃用之物（如铜钱）自然通过。
+ * @param {SurplusEngine} engine @param {object} state @param {string} maker @param {string} resource @param {number} qty @param {number} at @returns {boolean}
+ */
+export function sellerKeeps(engine, state, maker, resource, qty, at) {
+  if (physicalItemOf(engine, resource) === null || kindOfEntity(engine, state, maker) !== PERSON || readPath(state, engine.P.minds_known(maker)) === undefined) return true;
+  return pantryOf(engine, state, maker, at).keeps(new Map([[resource, -qty]]));
 }
 
 /**
