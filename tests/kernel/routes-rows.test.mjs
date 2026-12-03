@@ -5,6 +5,7 @@ import { adjacentByRoad, roadBetween } from '../../server-plugin/rules/travel/ro
 import { envAt } from '../../server-plugin/rules/time_env/env.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { fixedUnits } from '../../server-plugin/kernel/det-math.mjs';
+import { astroView, minutesPerDay } from '../../server-plugin/rules/time_env/calendar.mjs';
 import { bootRaw, tableOfKind } from '../support/raw-boot.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 
@@ -59,7 +60,7 @@ test('按加权长度选路：公里数短而地形难的直路让给绕行', ()
   assert.equal(metres(A, B), fixedUnits(16000));
 });
 
-test('同长的两条路：走途经点代号靠前的那条，与边的书写次序无关', () => {
+test('同长的两条路：走先定下来的那个前驱（两个中间点同远，同远按代号先定），与边的书写次序无关', () => {
   const [first, second] = [C, D].sort();
   const edges = [edge(A, C, 5), edge(C, B, 5), edge(A, D, 5), edge(D, B, 5)];
   assert.notEqual(first, second);
@@ -100,30 +101,58 @@ test('写了封路季的边，端点季节读不出即报错；没写封路季�
   assert.throws(() => metres(A, FAR), (e) => Object(e).code === 'E-DIM-UNKNOWN-READ');
 });
 
-test('起点不在封路季而终点在：这条边不走（有别路就绕，没有就走不到）', () => {
+/**
+ * 另开一局：给另一个天气单元同一节律方案与 offset 相位差（做法同 s2-t1 的本地节律用例），路网换成 edges(那个单元)。
+ * @returns {{g: ReturnType<typeof bootRaw>, other: string, orderAt: (place: string) => number}}
+ */
+function twoCells(offset, edges) {
   const root = testTempRoot('routes-cell-');
   ROOTS.push(root);
   let other = '';
-  /** 另一个天气单元给同一节律方案、相位差半年（做法同 s2-t1 的本地节律用例）。 */
-  const boot = (edges) => bootRaw((world) => {
+  const g = bootRaw((world) => {
     const rows = Object(tableOfKind(world, 'place')).rows;
     const cls = Object(world.tableDocs.season).rows.find((r) => r.key === 'cellClass').value;
     const cells = Object.keys(rows).filter((k) => (rows[k].classes ?? []).includes(cls)).sort();
     const home = String(cells.find((k) => k === rows[A].parent));
     other = String(cells.find((k) => k !== home && rows[k].seasonScheme === undefined));
-    Object.assign(rows[other], { phaseOffset: { num: 1, den: 2 }, seasonScheme: rows[home].seasonScheme, termScheme: rows[home].termScheme });
+    Object.assign(rows[other], { phaseOffset: offset, seasonScheme: rows[home].seasonScheme, termScheme: rows[home].termScheme });
     world.tableDocs.routes = edges(other);
   }, root);
-  const orderAt = (g, place) => {
+  const orderAt = (place) => {
     const season = String(Object(envAt(g.engine, g.state, place, clockMinute(g.engine, g.state))['env.season'].value).season);
-    return Object(g.engine.vocab.families.season).entries[season].order;
+    return Object(g.engine.vocab).families.season.entries[season].order;
   };
-  const probe = boot(() => []);
-  const there = orderAt(probe, other);
-  assert.notEqual(there, orderAt(probe, A), '前提：两端此刻不同季');
+  return { g, other, orderAt };
+}
+
+test('起点不在封路季而终点在：这条边不走（有别路就绕，没有就走不到）', () => {
+  const half = { num: 1, den: 2 };
+  const probe = twoCells(half, () => []);
+  const there = probe.orderAt(probe.other);
+  assert.notEqual(there, probe.orderAt(A), '前提：两端此刻不同季');
   const shut = (to) => edge(A, to, 1, 1, [there]);
-  const only = boot((to) => [shut(to)]);
-  assert.equal(roadBetween(only.engine, only.state, A, other), null);
-  const detour = boot((to) => [shut(to), edge(A, C, 8), edge(C, to, 8)]);
-  assert.deepEqual(roadBetween(detour.engine, detour.state, A, other)?.path, [A, C, other]);
+  const only = twoCells(half, (to) => [shut(to)]);
+  assert.equal(roadBetween(only.g.engine, only.g.state, A, only.other), null);
+  const detour = twoCells(half, (to) => [shut(to), edge(A, C, 8), edge(C, to, 8)]);
+  assert.deepEqual(roadBetween(detour.g.engine, detour.g.state, A, detour.other)?.path, [A, C, detour.other]);
+});
+
+test('跨日入季：同一局里前一天走得通的路，次日到了封路季就走不通（结果按当日记，不串）', () => {
+  // 相位差取得让那个单元明天起始时恰好进入下一季（四季各占一年的四分之一），今天还在上一季。
+  const plain = twoCells({ num: 0, den: 1 }, () => []);
+  const perDay = minutesPerDay(plain.g.engine);
+  const tomorrow = (Math.floor(clockMinute(plain.g.engine, plain.g.state) / perDay) + 1) * perDay;
+  const sun = astroView(plain.g.engine).solarPhase(tomorrow);
+  const seasonsPerYear = Object.keys(Object(plain.g.engine.vocab).families.season.entries).length;
+  const den = sun.den * seasonsPerYear;
+  const offset = { num: ((sun.den - sun.num * seasonsPerYear) % den + den) % den, den };
+  const probe = twoCells(offset, () => []);
+  const today = probe.orderAt(probe.other);
+  assert.equal(probe.g.advance(tomorrow - clockMinute(probe.g.engine, probe.g.state)).ok, true);
+  const next = probe.orderAt(probe.other);
+  assert.notEqual(next, today, '前提：次日换季');
+  const { g, other } = twoCells(offset, (to) => [edge(A, to, 1, 1, [next])]);
+  assert.deepEqual(roadBetween(g.engine, g.state, A, other)?.path, [A, other]);
+  assert.equal(g.advance(tomorrow - clockMinute(g.engine, g.state)).ok, true);
+  assert.equal(roadBetween(g.engine, g.state, A, other), null);
 });

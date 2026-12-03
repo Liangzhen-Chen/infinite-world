@@ -74,7 +74,7 @@ function linked(graph, from, to) {
 }
 
 /**
- * 从 from 走到 to 的最短加权长度（Dijkstra，到达 to 即止，只判用得着的边的封路季；同距按地点代号序先扩，故同长的几条路取途经点代号靠前的那条）：
+ * 从 from 走到 to 的最短加权长度（Dijkstra，到达 to 即止，只判用得着的边的封路季；各处按（离出发处的加权长度，地点代号）从小到大定下，同长的几条路保留先定下来的那个前驱，后来同长的不替换）：
  * 走得到返回长度与途经地点（含两端），否则 null。
  * @param {Map<string, Edge[]>} graph @param {string} from @param {string} to @param {(place: string) => number} orderAt @returns {{length: bigint, path: string[]} | null}
  */
