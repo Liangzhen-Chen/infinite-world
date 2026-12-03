@@ -12,7 +12,7 @@ import { readPath, writePath, kindOfEntity } from '../../kernel/storage.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { controlledByPlayer } from '../social/control.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
-import { accountsOf, parseAccount, isSpendable, openAccount, lotSpot, vocabEntry, FAM } from './ledger.mjs';
+import { accountsOf, parseAccount, isSpendable, openAccount, lotSpot, vocabEntry, FAM, requireTradable } from './ledger.mjs';
 import { zoneAt } from '../place/zone.mjs';
 import { bilateralTrade, tradeWindow, whereOf, requireCommandable, receivingAccount } from './trade.mjs';
 
@@ -80,6 +80,7 @@ export function postOffer(engine, state, args, tx) {
   }
   if (want.holder !== maker) throw param(`postOffer: ${wantText} must belong to the maker ${maker}`);
   if (want.resource === give.resource) throw param('postOffer: an offer must exchange different resources');
+  for (const resource of [give.resource, want.resource]) requireTradable(engine, resource);
   const held = accountsOf(engine, state, maker).find((e) => e.account === fromText);
   if (held === undefined || held.balance < Number(args.qty)) throw refuse(`postOffer: ${fromText} does not hold ${args.qty}`);
   const counterparty = args.counterparty === undefined || args.counterparty === null ? null : String(args.counterparty);

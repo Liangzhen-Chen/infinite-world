@@ -255,6 +255,18 @@ const BY_TRANSFERABLE = {
 };
 
 /**
+ * 这种资源能不能在持有人之间换主：与 post 同一张转让性表，不能即抛同一错误码。挂单时就问，免得留下永远成交不了的单子。
+ * @param {LedgerEngine} engine @param {string} resource
+ */
+export function requireTradable(engine, resource) {
+  const row = resourceRow(engine, resource);
+  const tr = String(row[ROW.transferable]);
+  const rule = Object.hasOwn(BY_TRANSFERABLE, tr) ? BY_TRANSFERABLE[tr] : undefined;
+  if (rule === undefined) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${resource}: transferable ${JSON.stringify(tr)} has no rule`);
+  rule(resource, row);
+}
+
+/**
  * 账户腿 lot 的规整（卷三乙 :287–:290）：只有入账腿可带（出账腿带即 E-DIM-STRUCT-FIELD）；须恰为 {attrs} 或 {splitFrom} 之一（别的形状、{splitFrom, project} 未建即 E-DIM-STRUCT-FIELD）；
  * attrs 须是对象、键只许本卡已建的批次属性（qty、lotSeq 与其余字段即 E-DIM-STRUCT-FIELD），costBasis 须是非负安全整数（E-DIM-DOMAIN-RANGE）；splitFrom 须是非空串（E-DIM-ID-FORMAT）。
  * @param {LedgerEngine} engine @param {string} text @param {number} delta @param {unknown} lot @returns {LotSpec}
@@ -511,19 +523,25 @@ export function postMaterialized(engine, state, entry, tx) {
 }
 
 /**
- * 拿起放在原地的货（物理拿取，不是转让）：与 post 同一主体、同样核对，只不核转让性。只收一种形状，不合即 E-EFF-PARAM：恰两条账户腿、同一资源、一出一入数量相等，
- * 出账账户的批次落点有值（放在某处），入账腿把落点清掉。不可交易的实物（tr_bound）照样能被人拿走，拿到手后仍不能交易转让。人在不在那里由调用方（stow 写者）核。
+ * 拿起放在原地的货（物理拿取，不是转让）：与 post 同一主体、同样核对，只不核转让性。只收一种形状，不合即 E-EFF-PARAM：只有账户腿且增减量都不为零，恰一条出腿、一条入腿，
+ * 同一资源、数量相等；出账批次的落点有值（放在某处），入账腿把落点清掉。本入口自己守两条（不靠调用方）：出账资源须是实物（physicalItemOf 非空，份额、权益、元核不能走物理拿取），
+ * 出账分区须可支配（isSpendable，专用分区不能绕道）。不可交易的实物照样能被人拿走，拿到手后仍不能交易转让。人在不在那里由调用方（stow 写者）核。
  * @param {LedgerEngine} engine @param {LedgerState} state @param {{legs: unknown[], reason: string, refs?: Record<string, unknown>}} entry @param {unknown} tx
  */
 export function postPickup(engine, state, entry, tx) {
   const listed = Object(entry).legs;
   const legs = (Array.isArray(listed) ? listed : []).map((l) => Object(l));
-  const out = legs.find((l) => l.delta < 0);
-  const into = legs.find((l) => l.delta > 0);
-  const shaped = legs.length === 2 && out !== undefined && into !== undefined && out.delta + into.delta === 0
-    && parseAccount(engine, out.account).resource === parseAccount(engine, into.account).resource
-    && lotSpot(engine, state, out.account) !== null && Object(into.lot).spot === null;
-  if (!shaped) throw new KernelError('E-EFF-PARAM', {}, 'postPickup: want one leg out of a put-down lot and one equal leg in that clears the spot, same resource');
+  const outs = legs.filter((l) => l.delta < 0);
+  const ins = legs.filter((l) => l.delta > 0);
+  const refused = (/** @type {string} */ why) => new KernelError('E-EFF-PARAM', {}, `postPickup: ${why}`);
+  if (!(outs.length === 1 && ins.length === 1 && legs.every((l) => Number.isSafeInteger(l.delta) && l.delta !== 0))) throw refused('want exactly one outbound and one inbound account leg');
+  const [out] = outs;
+  const [into] = ins;
+  const from = parseAccount(engine, out.account);
+  if (out.delta + into.delta !== 0 || parseAccount(engine, into.account).resource !== from.resource) throw refused('legs must move the same quantity of one resource');
+  if (physicalItemOf(engine, from.resource) === null) throw refused(`${from.resource} is not a physical thing`);
+  if (!isSpendable(engine, from.purpose)) throw refused(`${out.account} is set aside (${from.purpose})`);
+  if (lotSpot(engine, state, out.account) === null || Object(into.lot).spot !== null) throw refused('want a put-down lot out and the spot cleared');
   writePost(engine, state, entry, false, tx);
 }
 
@@ -563,11 +581,7 @@ function writePost(engine, state, entry, checkTransfer, tx) {
   }
   for (const [resource, t] of byResource) {
     if (!checkTransfer || t.holders.size <= 1) continue;
-    const row = resourceRow(engine, resource);
-    const tr = String(row[ROW.transferable]);
-    const rule = Object.hasOwn(BY_TRANSFERABLE, tr) ? BY_TRANSFERABLE[tr] : undefined;
-    if (rule === undefined) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${resource}: transferable ${JSON.stringify(tr)} has no rule`);
-    rule(resource, row);
+    requireTradable(engine, resource);
   }
   /** @type {Map<string, HolderBook>} */
   const books = new Map();

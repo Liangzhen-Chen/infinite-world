@@ -8,10 +8,11 @@ import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { terminated } from '../../server-plugin/rules/body/action-capacity.mjs';
 import { reshapingOf } from '../../server-plugin/rules/body/reshape.mjs';
 import { controlledEntities } from '../../server-plugin/rules/social/control.mjs';
-import { accountsOf, openAccount, post, lotSpot, transfer, isSpendable } from '../../server-plugin/rules/economy/ledger.mjs';
+import { accountsOf, openAccount, post, lotSpot, transfer, isSpendable, postPickup } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { bootRaw } from '../support/raw-boot.mjs';
+import { postOffer } from '../../server-plugin/rules/economy/offers.mjs';
 import { zoneAt } from '../../server-plugin/rules/place/zone.mjs';
 
 const STATUSES = JSON.parse(readFileSync(new URL('../../world/ontology/dimensions/status.json', import.meta.url), 'utf8')).rows;
@@ -60,6 +61,7 @@ const strip = (g, me) => {
 const accountsOfZone = (g, place) => Object.keys(g.state.accounts).flatMap((h) => accountsOf(g.engine, g.state, h))
   .filter((a) => a.resource === 'res_oats' && a.balance > 0 && lotSpot(g.engine, g.state, a.account) && zoneAt(g.engine, g.state, lotSpot(g.engine, g.state, a.account)) === place);
 // 按整拍推进，停在苏醒那一拍（苏醒时的需求值不被之后的时间盖掉）；返回用了几日。
+const offer = (g, args) => runTransaction(g.engine, g.state, (tx) => { postOffer(g.engine, g.state, args, tx); });
 const untilAlive = (g, id, limit = 200) => {
   let minutes = 0;
   while (dead(g, id)) {
@@ -187,6 +189,11 @@ test('同地活人拿走凝质批次：进度当场倒退，下一拍只按底�
     transfer(g.engine, g.state, { from: mine.account, to, resource: 'res_reshape_water', qty: 1, reason: 'verb_transfer' }, tx);
   });
   assert.equal(sold.code, 'E-LEDGER-TRANSFER-RESTRICTED');
+  // 挂单阶段就拒，账簿里不留单。
+  const coin = `${other}/purpose_general/res_coin_civic/lot_want`;
+  const listed = offer(g, { from: mine.account, qty: 1, wantTo: coin, wantQty: 1 });
+  assert.equal(listed.code, 'E-LEDGER-TRANSFER-RESTRICTED');
+  assert.equal(g.state.tradeOffers?.offers?.length ?? 0, 0);
   kill(g, other);
   assert.equal(held(g, other, 'res_reshape_water'), 0);
 
@@ -197,6 +204,58 @@ test('同地活人拿走凝质批次：进度当场倒退，下一拍只按底�
     transfer(g.engine, g.state, { from: core.account, to, resource: 'res_ln', qty: 1, reason: 'verb_transfer' }, tx);
   });
   assert.equal(tried.ok, false);
+});
+
+test('元核拿去交易或转让一律被拒：挂单出元核、向人索要元核、转让提案都不成，账与账簿不动', async () => {
+  const { g } = await boot();
+  const me = choose(g);
+  const mine = accountsOf(g.engine, g.state, me);
+  const core = mine.find((a) => a.resource === 'res_ln');
+  const coin = mine.find((a) => a.resource.startsWith('res_coin') && a.balance > 0);
+  const book = () => g.state.tradeOffers?.offers?.length ?? 0;
+  assert.equal(offer(g, { from: core.account, qty: 1, wantTo: coin.account, wantQty: 1 }).code, 'E-LEDGER-TRANSFER-RESTRICTED');
+  assert.equal(offer(g, { from: coin.account, qty: 1, wantTo: `${me}/purpose_general/res_ln/lot_want`, wantQty: 1 }).code, 'E-LEDGER-TRANSFER-RESTRICTED');
+  const to = `loc_world/purpose_general/res_ln/lot_taken`;
+  assert.equal(g.submitProposal({ effects: [{ op: 'transfer', from: core.account, to, qty: 1 }] }).ok, false);
+  assert.equal(book(), 0);
+  assert.equal(held(g, me, 'res_ln'), 1);
+  // 对照：能交易的东西挂得上。
+  assert.equal(offer(g, { from: coin.account, qty: 1, wantTo: `${me}/purpose_general/res_oats/lot_want`, wantQty: 1 }).ok, true);
+  assert.equal(book(), 1);
+});
+
+test('物理拿取入口自守卫：抽象权益与专用分区的货即使带落点也拿不走', async () => {
+  const { g } = await boot();
+  const me = choose(g);
+  const mine = accountsOf(g.engine, g.state, me);
+  const core = mine.find((a) => a.resource === 'res_ln');
+  const oats = mine.find((a) => a.resource === 'res_oats' && a.balance > 0 && lotSpot(g.engine, g.state, a.account));
+  const spot = { ...lotSpot(g.engine, g.state, oats.account) };
+  /** 同一持有人内挪进指定分区并放在原地，返回账户串。 */
+  const place = (from, resource, purpose) => {
+    let account;
+    const r = runTransaction(g.engine, g.state, (tx) => {
+      account = openAccount(g.engine, g.state, me, { kind: resource }, purpose, tx);
+      const key = from.account.split('/').at(-1);
+      post(g.engine, g.state, { legs: [{ account: from.account, delta: -1 }, { account, delta: 1, lot: { splitFrom: key, spot } }], reason: 'verb_grant' }, tx);
+    });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    return account;
+  };
+  const pick = (account, resource) => runTransaction(g.engine, g.state, (tx) => {
+    const to = openAccount(g.engine, g.state, 'loc_world', { kind: resource }, 'purpose_general', tx);
+    postPickup(g.engine, g.state, { legs: [{ account, delta: -1 }, { account: to, delta: 1, lot: { splitFrom: account.split('/').at(-1), spot: null } }], reason: 'verb_transfer' }, tx);
+  });
+  // 抽象权益（元核）放进可支配分区、带落点：不是实物，拒。
+  const right = place(core, 'res_ln', 'purpose_general');
+  assert.equal(pick(right, 'res_ln').code, 'E-EFF-PARAM');
+  // 实物放进专用分区、带落点：分区不可支配，拒。
+  const escrow = place(oats, 'res_oats', 'purpose_escrow');
+  assert.equal(pick(escrow, 'res_oats').code, 'E-EFF-PARAM');
+  assert.equal(held(g, 'loc_world', 'res_ln'), 0);
+  assert.equal(accountsOf(g.engine, g.state, me).find((a) => a.account === escrow).balance, 1);
+  // 对照：可支配分区里放着的实物拿得走。
+  assert.equal(pick(oats.account, 'res_oats').ok, true);
 });
 
 test('速率余数结转：每日 301 g 时四个整拍恰得 301 g（丢余数只会得 300 g）', () => {
