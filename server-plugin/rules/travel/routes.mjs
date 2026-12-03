@@ -29,7 +29,8 @@ function graphOf(engine) {
     const out = new Map();
     for (const row of rows) {
       const r = Object(row);
-      if (!Array.isArray(r.modes) || !r.modes.includes(mode)) continue;
+      if (!Array.isArray(r.modes) || typeof r.from !== 'string' || typeof r.to !== 'string') throw new KernelError('E-DIM-STRUCT-FIELD', {}, `route ${String(r.id)}: needs from, to and modes`);
+      if (!r.modes.includes(mode)) continue;
       const nonNegative = (/** @type {unknown} */ v) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
       if (!nonNegative(r.lengthKm) || !nonNegative(r.terrainMultiplier) || !Array.isArray(r.closedSeasons)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `route ${String(r.id)}: needs lengthKm, terrainMultiplier and closedSeasons`);
       const [from, to] = [String(r.from), String(r.to)];

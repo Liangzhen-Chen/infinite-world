@@ -17,6 +17,7 @@ import { householdAccounts } from '../../server-plugin/rules/place/reach.mjs';
 import { subjectRecordPaths, recordValues } from '../../server-plugin/rules/lifecycle/records.mjs';
 import { bootRaw, tableOfKind } from '../support/raw-boot.mjs';
 import { walkMinutes } from '../../server-plugin/rules/travel/walk.mjs';
+import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld, rowsOf, held, loseStaple, dead } from '../support/alive1-world.mjs';
 
@@ -33,7 +34,9 @@ const offerRow = (g, id) => [...g.state.tradeOffers.offers, ...Object.values(g.s
 const now = (g) => clockMinute(g.engine, g.state);
 const think = (g, id) => decide(g.engine, g.state, id, now(g));
 const felt = (g, id) => needCourses(g.engine, g.state, id, now(g)).filter((c) => c.s > 0n && c.s >= (perceivedAt8(g.engine, g.state, id, c.row) ?? 0n));
-const reachesKitchen = (g, id) => KITCHENS.some((k) => { try { walkMinutes(g.engine, g.state, id, k); return true; } catch { return false; } });
+/** 灶房与其住处属同一统治组织（本聚落有灶房），且走得到。 */
+const townAt = (g, place) => governorOf(g.engine, g.state, place)?.org;
+const reachesKitchen = (g, id) => KITCHENS.some((k) => { if (townAt(g, k) !== townAt(g, rowsOf(g)[id].homePlace)) return false; try { walkMinutes(g.engine, g.state, id, k); return true; } catch { return false; } });
 
 /** 开局，挑一个此刻没有感觉到任何需要、在自己家、家户有燕麦、走得到灶房的居民；化身走到他家，带着钱。 */
 async function scene(tag, { grantCoin = true, raw = undefined } = {}) {
