@@ -1,7 +1,6 @@
 // 居民应单做工 v1（李白 12-02 裁定及“意图记忆选甲”）。只在本人一条需要都没感觉到时由 act/mind.mjs#decide 调。
 // 接单：同地 open 求购单要的货，是某张配方的产出；原料随身或就在眼前，工具随身、眼前有或同聚落某处固定配着；买主此刻在场；
-//   单子不过期，或剩下的时间严格多于预计往返加做工；交割后卖得掉（trade-mind.mjs#maySell，与应单同一守卫），
-//   消耗掉原料后自家（本人加家户）那种原料能撑的天数也不少于买主买后的天数。合条件的几张里，每分钟报价最高的一张（同应单排序，不折价）。
+//   单子不过期，或剩下的时间严格多于预计往返加做工；耗料、出货、交割合起来之后卖得掉（trade-mind.mjs#maySell，与应单同一守卫：自家仍够本人的安全边际）。合条件的几张里，每分钟报价最高的一张（同应单排序，不折价）。
 // 做单：每次只走一步（拿起原料、走到有工具处、做工、走回挂单处），下一步按当时的状态重新推；交割就是 sellSurplus 应单。
 //   记忆只有 minds.<本人>.job = 要约 id；单子不在了或任一条件不再满足即忘掉。
 // 不认任何配方、物品、工具、场所代号：全按配方表与设施类型表读。
@@ -10,8 +9,8 @@ import { ruleValue } from '../load/registry.mjs';
 import { craftCost, fixedToolsAt, hasTool, inputGroups, outputRows, reachable } from '../item/craft.mjs';
 import { accountsOf, isSpendable, lotSpot, parseAccount, physicalItemOf, vocabEntry } from '../economy/ledger.mjs';
 import { offerHere, offerOrNull, offersFacing } from '../economy/offers.mjs';
-import { daysOf, buyerDays, maySell } from '../economy/trade-mind.mjs';
-import { governorOf } from '../polity/govern.mjs';
+import { maySell } from '../economy/trade-mind.mjs';
+import { governorOf, placesOf } from '../polity/govern.mjs';
 import { householdAccounts } from '../place/reach.mjs';
 import { advanceCeiling } from '../place/resource-field.mjs';
 import { placeOf } from '../place/zone.mjs';
@@ -69,8 +68,8 @@ function workplace(engine, state, id, o, tools, pool, carried) {
   if (here !== null && fits(pool, fixedToolsAt(engine, state, here))) return { place: here, minutes: 0 };
   const town = governorOf(engine, state, String(o.place))?.org;
   if (town === undefined) return null;
-  return engine.bake.placeTree.byLevel
-    .filter((p) => fits(carried, fixedToolsAt(engine, state, p)) && governorOf(engine, state, p)?.org === town)
+  return placesOf(engine, state, town)
+    .filter((p) => fits(carried, fixedToolsAt(engine, state, p)))
     .flatMap((place) => {
       const minutes = minutesTo(engine, state, id, place);
       return minutes === null ? [] : [{ place, minutes }];
@@ -88,9 +87,7 @@ function craftStep(engine, state, id, o, recipe, courses, at) {
   const goods = String(physicalItemOf(engine, o.want.resource));
   const groups = inputGroups(engine, recipe);
   const used = groups.filter((g) => g.every((x) => x.consumed));
-  const home = lotsOf(engine, state, [...ownAccounts(engine, state, id), ...householdAccounts(engine, state, id)]);
-  const buyer = buyerDays(engine, state, o, at);
-  if (buyer === null || used.length === 0) return null;
+  if (used.length === 0) return null;
   // 从一批起往上找：交得出（一个账户够数、卖后还剩）且守卫过的最少批数；原料不够或超过一次提案的时长上限即做不成。
   for (let batches = 1; ; batches += 1) {
     const cost = craftCost(engine, recipe, Number(read.value), batches);
@@ -105,12 +102,11 @@ function craftStep(engine, state, id, o, recipe, courses, at) {
     const out = cost.outputs.find((x) => x.item === goods);
     const kept = out === undefined ? 0 : out.made - out.spilled;
     const rest = countOf(carried, goods) + kept - o.want.qty;
-    if (kept < o.want.qty || rest < 1 || !maySell(engine, state, id, o, rest, courses, at)) continue;
-    const spared = need.every(({ item, qty }) => {
-      const days = daysOf(engine, state, id, resourceOfItem(engine, item), countOf(home, item) - qty, courses);
-      return days === null || days >= buyer;
-    });
-    if (!spared) return null;
+    if (kept < o.want.qty || rest < 1) continue;
+    /** 耗料、出货、交割合起来的增减。 @type {Map<string, number>} */
+    const change = new Map([[o.want.resource, kept - o.want.qty]]);
+    for (const { item, qty } of need) { const r = resourceOfItem(engine, item); change.set(r, (change.get(r) ?? 0) - qty); }
+    if (!maySell(engine, state, id, o, change, courses, at)) return null;
     const tools = groups.filter((g) => g.every((x) => !x.consumed));
     const spot = workplace(engine, state, id, o, tools, pool, carried);
     if (spot === null) return null;
@@ -140,7 +136,7 @@ function stepFor(engine, state, id, o, courses, at, taken) {
   const rest = countOf(carried, goods) - o.want.qty;
   if (rest >= 1 && carried.some((a) => a.item === goods && a.balance >= o.want.qty)) {
     // 已在挂单处还没交割掉（买主不在等），不再守着。
-    const minutes = taken && maySell(engine, state, id, o, rest, courses, at) ? minutesTo(engine, state, id, o.place) : null;
+    const minutes = taken && maySell(engine, state, id, o, new Map([[o.want.resource, -o.want.qty]]), courses, at) ? minutesTo(engine, state, id, o.place) : null;
     return minutes === null || minutes === 0 ? null : { offer: o.id, effects: [{ op: 'walk', actor: id, place: o.place }], minutes, pay: o.give.qty, seq: o.seq };
   }
   const recipes = Object.keys(Object(Object(engine.registry.tables.get('recipe')).rows)).sort();

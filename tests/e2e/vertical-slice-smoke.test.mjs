@@ -91,7 +91,27 @@ test('零 mock 端到端烟测：宿主路由 6 步闭环（存读档经 menu �
     assert.equal(holders.length, 1, '开局选来历后账本里带玩家席位边的持有人应只有化身一个');
     const roster = dd.dimensionDocs.find((d) => d.kind === 'person').rows;
     const alone = Object.keys(roster).filter((id) => roster[id].homePlace && !roster[id].household && Object.hasOwn(st.created, id)).sort();
-    assert.deepEqual(runtime.filter((h) => !seated.has(h)).sort(), alone, '其余持有人恰是已落地、没有家户的居民');
+    // 手写居民开局铜钱（李白 12-02 裁定：集镇与临水码头成人 15、农庄成人 5，钱种取聚落公库钱种）：按导出包世界数据手算。预存按人头（不分年龄），到手的只有成年人。
+    const rows = (kind) => dd.dimensionDocs.find((d) => d.kind === kind).rows;
+    const governs = dd.tableDocs.polity.rows.find((r) => r.key === 'rolesKinds').value.governs;
+    const edgesNow = Object.values(st.holdings ?? {}).flatMap((book) => Object.values(book)).filter((e) => e.kind === governs);
+    const orgAt = (place) => (place === undefined || place === null ? undefined : edgesNow.find((e) => e.subject === place)?.holder ?? orgAt(rows('place')[place]?.parent));
+    const homeMoney = (id) => {
+      const org = rows('org')[orgAt(roster[id].homePlace)];
+      const n = org?.orgKind === 'orgkind_town' ? 15 : org?.orgKind !== 'orgkind_village' ? 0 : rows('place')[org.seat]?.waterAccess?.includes('water_navigable') ? 15 : 5;
+      const res = Object.keys(org?.genesisFunds ?? {}).sort().find((k) => org.genesisFunds[k] > 0);
+      return n === 0 || res === undefined ? null : { res, n };
+    };
+    const yearDays = dd.tableDocs.astro.rows.find((r) => r.key === 'yearDays').value;
+    const yearMinutes = (yearDays.num / yearDays.den) * 1440;
+    const adult = (id) => -roster[id].birthMinute / yearMinutes >= rows('species')[roster[id].species].maturityYears;
+    const paid = Object.keys(roster).filter((id) => roster[id].homePlace && Object.hasOwn(st.created, id) && adult(id) && homeMoney(id) !== null);
+    assert.deepEqual(runtime.filter((h) => !seated.has(h)).sort(), [...new Set([...alone, ...paid])].sort(), '其余持有人恰是已落地、没有家户的居民与领到开局铜钱的成年居民');
+    for (const id of paid.filter((x) => !alone.includes(x))) {
+      const { res, n } = homeMoney(id);
+      const mine = Object.values(st.accounts[id]).flatMap((byRes) => Object.entries(byRes).flatMap(([r, byKey]) => Object.values(byKey).map((v) => [r, v])));
+      assert.deepEqual(mine, [[res, n]], `${id} 名下恰是开局铜钱`);
+    }
     const home = dd.vocabDoc.families.starter_kit.entries[dd.tableDocs.gen.rows.find((r) => r.key === 'homeProvision').value];
     const resOfItem = (item) => Object.keys(dd.vocabDoc.families.resource.entries).find((k) => dd.vocabDoc.families.resource.entries[k].item === item);
     for (const h of alone) {
@@ -99,6 +119,7 @@ test('零 mock 端到端烟测：宿主路由 6 步闭环（存读档经 menu �
       for (const byRes of Object.values(st.accounts[h])) for (const [res, byKey] of Object.entries(byRes)) for (const v of Object.values(byKey)) if (v !== 0) held[res] = (held[res] ?? 0) + v;
       const staple = held[resOfItem(home.staple)];
       assert.ok(Number.isSafeInteger(staple) && staple > 0, `${h} 有主食`);
+      if (paid.includes(h)) { assert.equal(held[homeMoney(h).res], homeMoney(h).n, `${h} 开局铜钱`); delete held[homeMoney(h).res]; }
       assert.deepEqual(held, { ...Object.fromEntries(home.items.map((x) => [resOfItem(x.item), x.n])), [resOfItem(home.staple)]: staple }, `${h} 名下恰是开局那一份`);
     }
     const rec = st.created[holders[0]];
@@ -119,7 +140,7 @@ test('零 mock 端到端烟测：宿主路由 6 步闭环（存读档经 menu �
     const orgDoc = dd.dimensionDocs.find((d) => d.kind === 'org');
     const fundsDim = dd.tableDocs.economyLedger.rows.find((r) => r.key === 'orgEndowment').value.fundsDimension;
     const orgFunds = Object.values(orgDoc.rows).reduce((s, r) => s + ((r[fundsDim] ?? orgDoc.dimensions[fundsDim].default)[coin] ?? 0), 0);
-    assert.equal(st.ledgerTotals[coin][endow.source].cumulative, reserve + orgFunds, 'ledgerTotals 开局来源累计应等于外来者储备加各组织开局公库');
+    assert.equal(st.ledgerTotals[coin][endow.source].cumulative, reserve + orgFunds + Object.keys(roster).filter((id) => roster[id].homePlace).reduce((s, id) => s + (homeMoney(id)?.res === coin ? homeMoney(id).n : 0), 0), 'ledgerTotals 开局来源累计应等于外来者储备、各组织开局公库与居民铜钱之和');
     // 全账本守恒（卷六 §4.1 规则 4）：该钱种全部账户余额之和 = 来源累计 − 去处累计（来源、去处按词表族 src、sink 判）。
     const fams = dd.vocabDoc.families;
     const sumBal = Object.values(st.accounts).reduce((s, byPur) => s + Object.values(byPur).reduce((t, byRes) => t + Object.values(byRes[coin] ?? {}).reduce((u, v) => u + v, 0), 0), 0);

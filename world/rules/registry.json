@@ -171,6 +171,18 @@
      "reason": {"type": "ref", "vocab": "verb"},
      "fundsDimension": {"type": "string"}
     }},
+    "sellBuffer": {"type": "struct", "required": ["attr", "attrRange", "days"], "fields": {
+     "attr": {"type": "ref", "vocab": "attr"},
+     "attrRange": {"type": "list", "of": {"type": "number", "unit": "score", "domain": [0, null]}},
+     "days": {"type": "list", "of": {"type": "number", "unit": "day", "domain": [0, null]}}
+    }},
+    "marketFacilityTypes": {"type": "list", "of": {"type": "string"}},
+    "residentMoney": {"type": "struct", "required": ["byOrgKind", "waterAccess", "waterAccessCount", "fundsDimension"], "fields": {
+     "byOrgKind": {"type": "map", "key": {"type": "ref", "vocab": "orgkind"}, "value": {"type": "integer", "unit": "count", "domain": [0, null]}},
+     "waterAccess": {"type": "string"},
+     "waterAccessCount": {"type": "integer", "unit": "count", "domain": [0, null]},
+     "fundsDimension": {"type": "string"}
+    }},
     "stockOpening": {"type": "struct", "required": ["source", "purpose", "reason", "resourceField", "amountDimension", "liquidDimension"], "fields": {
      "source": {"type": "ref", "vocab": "src"},
      "purpose": {"type": "ref", "vocab": "purpose"},
@@ -196,7 +208,7 @@
    },
    "volume": "卷六 §2.5 :224（budget、alert）；生效日窗口 activeFromDay/activeToDay 照李白 11-18 02:20 K3-40（卷六勘误另卡）；primitiveReason（卷九 :629）、endowment（卷四 G-5）、orgEndowment（S2-TP1 组织开局公库，卷六 §4.22 规则 3）、account（卷六 :103–:104）为 S2-L 新键；窗口与通道种类的跨字段校验在 rules/economy/ledger-check.mjs checkLedgerTables",
    "multiSourceMerge": "own_key_only",
-   "packOverridable": {"budget": false, "alert": false, "primitiveReason": false, "terminateReason": false, "endowment": false, "unmaterialized": false, "orgEndowment": false, "stockOpening": false, "stockTake": false, "account": false}
+   "packOverridable": {"budget": false, "alert": false, "primitiveReason": false, "terminateReason": false, "endowment": false, "unmaterialized": false, "orgEndowment": false, "stockOpening": false, "stockTake": false, "account": false, "sellBuffer": false, "marketFacilityTypes": false, "residentMoney": false}
   },
   {
    "code": "terminate",

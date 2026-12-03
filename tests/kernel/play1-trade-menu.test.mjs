@@ -36,7 +36,7 @@ const sumOf = (g, who, res) => accountsOf(g.engine, g.state, who).filter((a) => 
 const acct = (g, who, res) => accountsOf(g.engine, g.state, who).filter((a) => a.resource === res && a.balance > 0).reduce((x, y) => (y.balance > x.balance ? y : x)).account;
 const worth = (g, place) => valuation(g.engine, g.state, ITEM, { place, basis: COIN });
 const ok = (r) => assert.equal(r.ok, true, JSON.stringify(r));
-const offer = (g, id) => g.state.tradeOffers.offers.find((o) => o.id === id);
+const offer = (g, id) => [...g.state.tradeOffers.offers, ...Object.values(g.state.tradeOffersClosed ?? {})].find((o) => o.id === id);
 const entry = (g, act) => g.menu(null).affordances.find((a) => a.act === act);
 const rule = (g, fn, args) => { let out; const r = runTransaction(g.engine, g.state, (tx) => { out = fn(g.engine, g.state, args, tx); }); return { ...r, out }; };
 

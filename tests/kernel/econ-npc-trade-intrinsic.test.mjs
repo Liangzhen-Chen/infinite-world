@@ -9,7 +9,7 @@ import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { accountsOf, isSpendable, openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
 import { sellSurplus } from '../../server-plugin/rules/economy/trade-mind.mjs';
-import { fixedDivide8 } from '../../server-plugin/kernel/det-math.mjs';
+import { dim } from '../../server-plugin/kernel/dimensions.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { valuation } from '../../server-plugin/rules/economy/valuation.mjs';
 import { tradeRecords } from '../../server-plugin/rules/economy/trade.mjs';
@@ -28,7 +28,7 @@ const COIN = 'res_coin_civic';
 const OATS = 'res_oats';
 const ONE8 = 100000000n;
 const ok = (r) => assert.equal(r.ok, true, JSON.stringify(r));
-const offers = (g) => g.state.tradeOffers?.offers ?? [];
+const offers = (g) => [...(g.state.tradeOffers?.offers ?? []), ...Object.values(g.state.tradeOffersClosed ?? {})].sort((a, b) => a.seq - b.seq);
 const openBids = (g, who) => offers(g).filter((o) => o.maker === who && o.status === 'open' && (o.expiresAtMinute === null || o.expiresAtMinute > clockMinute(g.engine, g.state)));
 const worth = (g, place) => valuation(g.engine, g.state, g.engine.vocab.families.resource.entries[OATS].item, { place, basis: COIN });
 
@@ -192,7 +192,13 @@ test('3. 余粮的人自发应单：同地两张单价不同的求购单，卖�
 });
 
 test('4. 玩家与居民同一原语：化身 offer.accept 应居民的求购单卖粮；化身 offer.post 挂卖单，断粮有钱的居民自己应单买走', async () => {
-  const { g, who, b1, b2 } = await scene('npc-trade-player-');
+  const { g, who, members, b1, b2 } = await scene('npc-trade-player-');
+  // 前提：同户另外两人开局带的钱经账本记入损耗，只有两个买方出得起价。
+  ok(runTransaction(g.engine, g.state, (tx) => {
+    for (const id of members.filter((x) => x !== b1 && x !== b2)) {
+      for (const a of accountsOf(g.engine, g.state, id).filter((x) => x.resource === COIN && x.balance > 0)) post(g.engine, g.state, { legs: [{ account: a.account, delta: -a.balance }, { sink: 'sink_loss', resource: COIN, qty: a.balance }], reason: 'verb_take' }, tx);
+    }
+  }));
   until(g, () => openBids(g, b2).length > 0, 3 * 1440, 10);
   const [bid] = openBids(g, b2);
   ok(g.submitProposal({ effects: [{ op: 'move', subject: who, to: bid.place }] }));
@@ -285,12 +291,13 @@ test('6. 眼前有粮、只是这会儿吃不下：不挂求购单（手上的�
 test('7. 出价方向：同一买方越饿出价越不降；同样饿时钱多的人出得多', async () => {
   const { g, b1, b2 } = await scene('npc-trade-dir-');
   const W = new Map([[b1, 40], [b2, 80]]);
+  const start = [held(g, b1, COIN), held(g, b2, COIN)]; // 开局实际铜钱（各人自带的加账本入账的）
   const seen = new Map(); // 每张求购单挂出那一分钟的饥饿度
   for (let t = 0; t < 3 * 1440; t += 1) {
     ok(g.advance(1));
     for (const b of [b1, b2]) for (const o of openBids(g, b)) if (!seen.has(o.id)) seen.set(o.id, { who: b, s: oatsHunger(g, b), give: o.give.qty, want: o.want.qty, at: o.createdAtMinute });
   }
-  assert.deepEqual([held(g, b1, COIN), held(g, b2, COIN)], [40, 80], '前提：没成交，余额没变');
+  assert.deepEqual([held(g, b1, COIN), held(g, b2, COIN)], start, '前提：没成交，余额没变');
   for (const b of [b1, b2]) {
     const mine = [...seen.values()].filter((x) => x.who === b).sort((x, y) => x.at - y.at);
     assert.ok(mine.length >= 2, `${b} 出过不止一次价`);
@@ -325,17 +332,18 @@ function keepOats(g, holder, keep) {
   assert.equal(held(g, holder, OATS), keep);
 }
 
-/** 手算：有 n 件燕麦能撑几天（10⁸）——燕麦能补、醒着会涨的各条里最小的 (n × 每件 − 此刻严重度) ÷ 每天涨的。 */
-function oatsDays(g, who, n) {
-  const item = g.engine.vocab.families.resource.entries[OATS].item;
-  const days = needCourses(g.engine, g.state, who, clockMinute(g.engine, g.state)).flatMap((c) => {
-    const piece = pieceRelief(g.engine, g.state, who, item, c);
-    return piece > 0n && c.awake > 0n ? [fixedDivide8(piece * BigInt(n) - c.s, c.awake)] : [];
-  });
-  return days.reduce((a, b) => (b < a ? b : a));
+/** 手算：卖出 q 件后自家仍够吃到 x 的安全边际，x 手里最少要有几件。边际天数 = 10 + 18 × 意志 ÷ 99（规则表声明的区间），家户要留 = 成员每天涨的饱腹之和 × 天数。 */
+function leastToSell(g, x, members, q) {
+  const at = clockMinute(g.engine, g.state);
+  const spirit = dim(g.engine, g.state, 'person', x, 'attributes').value.attr_spirit;
+  const days = 10 + (18 * Math.min(99, spirit)) / 99;
+  const satiety = (who) => needCourses(g.engine, g.state, who, at).find((c) => c.row.id === 'bneed_satiety');
+  const daily = members.reduce((sum, m) => sum + Number(satiety(m).awake), 0);
+  const piece = Number(pieceRelief(g.engine, g.state, x, oatsItem(g), satiety(x)));
+  return q + Math.ceil((daily * days) / piece);
 }
 
-test('8. 卖方安全底线：自己正感觉到这种货能补的需要、卖后手边归零、卖后可撑天数短于买方买后，都不应单；条件都满足才卖', async () => {
+test('8. 卖方安全底线：自己正感觉到这种货能补的需要、卖后手边归零、卖后自家不够吃到本人安全边际，都不应单；条件都满足才卖', async () => {
   const { g, who, home, members, b1, b2 } = await scene('npc-trade-floor-');
   const gift = grant(g, who, OATS, 200);
   const key = gift.split('/')[3];
@@ -372,22 +380,24 @@ test('8. 卖方安全底线：自己正感觉到这种货能补的需要、卖�
   assert.equal(clockMinute(g.engine, g.state), at, '前提：布置前提没有过时间，单子还是那一张');
   assert.ok(oatsHunger(g, x) === 0n, '前提：卖方不饿');
   assert.deepEqual(sell(x), [], '卖后手边归零，不卖');
-  // ③ 买方手上先有了一些（这一分钟他还没再拿主意，求购单仍开着）：卖方卖后可撑的天数短于买方买后的，不卖；补足到不短于，才卖给他。
+  // ③ 卖方只看自家够不够吃到本人的安全边际：自家（在世成员连同家户）清空后只给他 n 件，n 取手算的最少够卖件数少一件就不卖；
+  //    买方手上多少粮都不改变这个决定；再给一件才卖。
+  const row = rowsOf(g)[x];
+  const mates = row.household ? [row.household, ...Object.keys(g.state.minds).filter((m) => rowsOf(g)[m].household === row.household)] : [x];
+  for (const h of mates) keepOats(g, h, 0);
+  const n = leastToSell(g, x, mates.filter((h) => h !== row.household), o.want.qty);
+  give(xs, n - 1);
+  assert.deepEqual(sell(x), [], '卖后自家不够吃到安全边际，不卖');
   const theirs = ownAccount(g, o.maker, OATS, key);
-  while (oatsDays(g, o.maker, held(g, o.maker, OATS) + o.want.qty) <= oatsDays(g, x, 1)) give(theirs, 1);
-  const after = oatsDays(g, o.maker, held(g, o.maker, OATS) + o.want.qty);
-  let n = o.want.qty + 1;
-  while (oatsDays(g, x, n + 1 - o.want.qty) < after) n += 1;
-  keepOats(g, x, 0);
-  give(xs, n);
-  assert.ok(oatsDays(g, x, n - o.want.qty) < after, '前提：卖后还剩，但可撑天数短于买方买后');
-  assert.deepEqual(sell(x), [], '卖后可撑天数短于买方买后，不卖');
+  give(theirs, 30);
+  assert.deepEqual(sell(x), [], '买方手上多了粮，卖方照样不卖');
+  keepOats(g, o.maker, 0);
+  assert.deepEqual(sell(x), [], '买方一件不剩，卖方照样不卖');
   assert.equal(tradeRecords(g.engine, g.state).length, 0);
-  // 正面对照：再给一件，卖后可撑天数不短于买方买后——同一个人、同一张单，这才卖。
+  give(theirs, 30);
   give(xs, 1);
-  assert.ok(oatsDays(g, x, n + 1 - o.want.qty) >= after, '前提：多一件就不短了');
   assert.equal(clockMinute(g.engine, g.state), at);
-  assert.deepEqual(sell(x), [o.maker], '条件都满足才卖给这张单');
+  assert.deepEqual(sell(x), [o.maker], '自家够了就卖，与买方手上有多少粮无关');
   assert.equal(offers(g).find((y) => y.id === o.id).status, 'filled');
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
 });
