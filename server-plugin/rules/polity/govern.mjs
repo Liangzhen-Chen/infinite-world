@@ -6,7 +6,7 @@ import { stateMemo } from '../../kernel/memo.mjs';
 import { KernelError } from '../../kernel/errors.mjs';
 import { dim, dimOrNull } from '../../kernel/dimensions.mjs';
 import { ruleValue } from '../load/registry.mjs';
-import { openHolding, holdersOf, holdingsOf } from '../social/holdings.mjs';
+import { openHolding, holdersOf, holdingsOf, HOLDING_INPUTS } from '../social/holdings.mjs';
 import { vocabEntry } from '../economy/ledger.mjs';
 
 /** 本域读的 engine 字段：账本与持有写者要的（LedgerEngine）加烘焙层地点树。 @typedef {import('../economy/ledger.mjs').LedgerEngine & {bake: {placeTree: {kind: string, byLevel: readonly string[], ancestorsOf: (id: string) => readonly string[], childrenOf: ReadonlyMap<string, readonly string[]>}}}} PolityEngine */
@@ -71,7 +71,7 @@ export function governorOf(engine, state, placeId) {
  */
 export function placesOf(engine, state, org) {
   // 只读统治边与地点树：持有边没动过就还是上次那份（每个居民每次拿主意都会问）。
-  return stateMemo(state, engine, [PLACES_MEMO, org], () => computePlaces(engine, state, org), [['holdings']]);
+  return stateMemo(state, engine, [PLACES_MEMO, org], () => computePlaces(engine, state, org), HOLDING_INPUTS);
 }
 const PLACES_MEMO = 'rules/polity/govern.mjs#placesOf';
 

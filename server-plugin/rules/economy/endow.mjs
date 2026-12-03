@@ -25,7 +25,7 @@ const UNBUILT_LATER_BIRTH = '卷十八家户卡与出生卡（第 0 日之后出
 function homeMoneyOf(engine, state, personId) {
   const rule = Object(ruleValue(engine.docData, LEDGER, 'residentMoney'));
   const home = dimOrNull(engine, state, kindOfEntity(engine, state, personId), personId, 'homePlace')?.value;
-  const org = typeof home === 'string' ? governorOf(/** @type {import('../polity/govern.mjs').PolityEngine} */ (Object(engine)), state, home)?.org : undefined;
+  const org = typeof home === 'string' ? governorOf(Object(engine), state, home)?.org : undefined;
   if (org === undefined) return null;
   const orgKind = kindOfEntity(engine, state, org);
   const byKind = Object(rule.byOrgKind)[String(dim(engine, state, orgKind, org, 'orgKind').value)];

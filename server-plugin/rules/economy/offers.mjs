@@ -260,10 +260,9 @@ export function offerWriter(engine, state, effect) {
 
 /**
  * 终止清理（state-owners systems.offersTerminate.terminationCleanup）：挂单者终止时撤销他名下全部未结要约（不留应不掉的单）。
- * @param {Object} engine @param {object} state @param {{id: string}} info @param {unknown} tx
+ * @param {OfferEngine} e @param {object} state @param {{id: string}} info @param {unknown} tx
  */
-export function cancelOffersOnTerminate(engine, state, info, tx) {
-  const e = /** @type {OfferEngine} */ (engine);
+export function cancelOffersOnTerminate(e, state, info, tx) {
   for (const o of bookOf(e, state).offers.filter((x) => x.maker === info.id)) {
     writeBook(e, state, bookOf(e, state), { ...o, status: STATUS.cancelled, closedAtMinute: clockMinute(e, state) }, tx);
   }
