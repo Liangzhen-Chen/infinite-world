@@ -47,8 +47,9 @@ function writeBook(engine, state, book, patch, tx) {
   const replaced = book.offers.some((o) => o.id === patch.id);
   const all = (replaced ? book.offers.map((o) => (o.id === patch.id ? patch : o)) : [...book.offers, patch])
     .map((o) => (o.status === STATUS.open && o.expiresAtMinute !== null && o.expiresAtMinute <= now ? { ...o, status: STATUS.expired, closedAtMinute: o.expiresAtMinute } : o));
+  // 账簿里的行只经本函数整行替换、从不原地改，没动过的行照原对象写回；只复制交回给调用方的这一张。
   const copy = (/** @type {Offer} */ o) => ({ ...o, give: { ...o.give }, want: { ...o.want } });
-  writePath(state, engine.P.tradeOffers(), { next: replaced ? book.next : book.next + 1, offers: all.filter((o) => o.status === STATUS.open).map(copy) }, tx);
+  writePath(state, engine.P.tradeOffers(), { next: replaced ? book.next : book.next + 1, offers: all.filter((o) => o.status === STATUS.open).map((o) => (o.id === patch.id ? copy(o) : o)) }, tx);
   for (const o of all) {
     if (o.status !== STATUS.open && Number(o.closedAtMinute) > from) writePath(state, engine.P.tradeOffersClosed(o.id), copy(o), tx);
   }
@@ -176,6 +177,25 @@ export function cancelOffer(engine, state, args, tx) {
   if (args.by !== o.maker) throw refuse(`cancelOffer: only ${o.maker} can withdraw ${o.id}`);
   requireOpen(engine, state, o);
   const done = { ...o, status: STATUS.cancelled, closedAtMinute: clockMinute(engine, state) };
+  writeBook(engine, state, bookOf(engine, state), done, tx);
+  return done;
+}
+
+/**
+ * kernelApi renewOffer：原号续期。args = {offer, by, expiresAtMinute}：只把本人仍 open、未到期的要约的到期时刻往后延，账户、数量、地点、对象一概不动（改价改量只能撤旧挂新）。
+ * 核：by 是挂单方且仍在挂单处、出物账户余额仍够、新到期晚于旧到期。已终结的单不复活。返回续期后的要约。
+ * @param {OfferEngine} engine @param {object} state @param {Record<string, unknown>} args @param {unknown} tx @returns {Offer}
+ */
+export function renewOffer(engine, state, args, tx) {
+  const o = offerOf(engine, state, args.offer);
+  if (args.by !== o.maker) throw refuse(`renewOffer: only ${o.maker} can renew ${o.id}`);
+  requireOpen(engine, state, o);
+  const expires = args.expiresAtMinute;
+  if (o.expiresAtMinute === null || !Number.isSafeInteger(expires) || Number(expires) <= o.expiresAtMinute) throw param('renewOffer: expiresAtMinute must be an integer minute after the current expiry');
+  if ((whereOf(engine, state, o.maker)?.[0] ?? null) !== o.place) throw refuse(`renewOffer: ${o.maker} has left ${o.place}`);
+  const held = accountsOf(engine, state, o.maker).find((e) => e.account === o.give.account);
+  if (held === undefined || held.balance < o.give.qty) throw refuse(`renewOffer: ${o.give.account} does not hold ${o.give.qty}`);
+  const done = { ...o, expiresAtMinute: Number(expires) };
   writeBook(engine, state, bookOf(engine, state), done, tx);
   return done;
 }
