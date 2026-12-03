@@ -127,6 +127,7 @@ test('首片网页闭环：休息、移动、吃喝、挂单买卖、做工练�
   const door = [...(await entryOf('act_walk')).slots.place].filter((/** @type {string} */ id) => HOMES.has(id)).sort((a, b) => Number(HOMES.get(b)) - Number(HOMES.get(a)))[0];
   assert.ok(door, '前提：走得到有人常住的屋子');
   await okPlay('act_walk', { place: door });
+  assert.ok(!(await entryOf('act_walk')).slots.place.includes(door), '人已经到了门口：那一处不再是可走去的目的地');
 
   // 挂单买卖：出一件钱收一件面粉；先挂一次撤掉，再挂一次等居民来应。
   const post = await entryOf('act_offer_post');

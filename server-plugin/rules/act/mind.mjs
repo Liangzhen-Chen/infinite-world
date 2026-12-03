@@ -11,7 +11,7 @@
 // 买卖（economy/trade-mind.mjs）：拿主意时先应同地合条件的求购单；补不了的需要（手边、眼前、记得的地方都没有）先应同地合适的卖单，再对账自己的求购单。
 // 应单做工（rules/act/work-mind.mjs）：本人一条需要都没感觉到时，接同地求购单做工交割；接了的单记在 minds.<本人>.job。
 // 上市（economy/surplus.mjs）：没感觉到需要、又没工可做时，自家有超出边际的货就从住处拿起来挑到本聚落市集应单（或照亲历成交价挂卖单）；
-//   到了市集没卖出去，记下当时的余量（minds.<本人>.stall），自家有人记着不低于此刻余量的扑空就不再去。补不了需要、手上有钱又无事可做的，走去市集挂求购单。
+//   到了市集没卖出去，记下当时的余量（minds.<本人>.stall），自家有人记着不低于此刻余量的扑空就先不去（那人下一次睡下即忘）。补不了需要、手上有钱又无事可做的，走去市集挂求购单。
 // 只有开局安置的居民有这份记录；玩家的化身由玩家拿主意，没有记录，不按“是不是玩家”分支。代码不认任何动作、物品、地点、需要或材料代号。
 import { canonical, kindOfEntity, readPath, writePath, deleteMatch } from '../../kernel/storage.mjs';
 import { dueBy, firstDue } from '../../kernel/scheduler.mjs';
@@ -268,6 +268,8 @@ export function decide(engine, state, id, at) {
       continue;
     }
     remember(engine, state, id, { known, goal: o.goal, wake: null, job });
+    // 睡下就翻篇：昨天市集上没人买，醒来是新的一天，可以再去试。
+    if (o.effects[0].op === 'sleep') forget(engine, state, id);
     // 求购单只在本人还在这儿的时候作数：到期 = 这件事做完（走路到了才换位置），那时会再想。
     trade(Number(readPath(state, P.activities_due(id)) ?? at));
     return [...events, ...started.events];

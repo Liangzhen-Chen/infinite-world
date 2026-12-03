@@ -9,6 +9,7 @@ import { accountsOf, openAccount, parseAccount, post } from '../../server-plugin
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { postOffer, cancelOffer } from '../../server-plugin/rules/economy/offers.mjs';
 import { decide } from '../../server-plugin/rules/act/mind.mjs';
+import { die } from '../../server-plugin/rules/body/death.mjs';
 import { needCourses } from '../../server-plugin/rules/status/need.mjs';
 import { perceivedAt8 } from '../../server-plugin/rules/status/urge.mjs';
 import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
@@ -28,7 +29,7 @@ const FLOUR = 'res_oat_flour';
 const KITCHENS = ['bld_lq_kitchen', 'bld_sb_kitchen', 'bld_wt_kitchen', 'bld_yp_kitchen'];
 const ok = (r) => assert.equal(r.ok, true, JSON.stringify(r));
 const jobOf = (g, id) => g.state.minds[id]?.job;
-const offerRow = (g, id) => g.state.tradeOffers.offers.find((o) => o.id === id);
+const offerRow = (g, id) => [...g.state.tradeOffers.offers, ...g.state.tradeOffers.closed].find((o) => o.id === id);
 const now = (g) => clockMinute(g.engine, g.state);
 const think = (g, id) => decide(g.engine, g.state, id, now(g));
 const felt = (g, id) => needCourses(g.engine, g.state, id, now(g)).filter((c) => c.s > 0n && c.s >= (perceivedAt8(g.engine, g.state, id, c.row) ?? 0n));
@@ -208,3 +209,12 @@ test('单期不够不做；足够长的限期单照接', async () => {
 function householdOf(g, npc) {
   return [...new Set(householdAccounts(g.engine, g.state, npc).map((a) => parseAccount(g.engine, a).holder))];
 }
+
+test('接了单的人死亡：minds.<人>.job 经真实终止清掉', async () => {
+  const { g, npc, bid } = await scene('npc-work-die-');
+  bid(1);
+  think(g, npc);
+  assert.ok(jobOf(g, npc), '前提：这个人此刻有接下的单');
+  ok(runTransaction(g.engine, g.state, (tx) => die(g.engine, g.state, npc, { cause: 'verb_death_status', source: null }, tx)));
+  assert.equal(jobOf(g, npc), undefined);
+});
