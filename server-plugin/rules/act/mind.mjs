@@ -245,7 +245,7 @@ export function decide(engine, state, id, at) {
   // 补不了的：同地有合适的卖单就买下，买到了从头再想（手边有了就吃上）。求购单在选定这一刻做什么之后再对账（见下）。
   if (buyFromAsks(engine, state, id, at, unmet, courses, events)) return [...events, ...decide(engine, state, id, at)];
   ranked.sort((a, b) => better(a, b));
-  /** 对账本人在这儿的买卖单（到期 = 下一次拿主意）。 @param {number | null} expires */
+  /** 对账本人在这儿的买卖单（下一次拿主意时刻传进去，到期见 trade-mind.mjs#lapse）。 @param {number | null} expires */
   const trade = (expires) => {
     reconcileBids(engine, state, id, at, unmet, courses, known, expires, events);
     reconcileAsks(engine, state, id, at, felt.length === 0 ? market : null, courses, expires, events);
@@ -272,7 +272,7 @@ export function decide(engine, state, id, at) {
     remember(engine, state, id, { known, goal: o.goal, wake: null, job });
     // 睡下就翻篇：昨天市集上没人买，醒来是新的一天，可以再去试。
     if (o.effects[0].op === 'sleep') forget(engine, state, id);
-    // 求购单只在本人还在这儿的时候作数：到期 = 这件事做完（走路到了才换位置），那时会再想。
+    // 求购单只在本人还在这儿的时候作数：这件事做完（走路到了才换位置）会再想，续期或撤掉。
     trade(Number(readPath(state, P.activities_due(id)) ?? at));
     return [...events, ...started.events];
   }
