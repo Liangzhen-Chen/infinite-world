@@ -3,7 +3,8 @@
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { readWorld } from '../../server-plugin/index.mjs';
-import { mountKernel } from '../../server-plugin/rules/load/mount.mjs';
+import { mountKernel, slotReader } from '../../server-plugin/rules/load/mount.mjs';
+import { readSlot } from '../../server-plugin/kernel/load/save.mjs';
 import { createDigestCap } from '../../server-plugin/textcore/digest.mjs';
 
 // 区域足迹烘焙产物（同 index.mjs#capsOf 读 world/bake/grid-w0.json）。
@@ -16,7 +17,22 @@ const BAKES = Object.freeze({ grid: JSON.parse(readFileSync(new URL('../../world
 export function bootRaw(mutate, saveRoot) {
   const raw = readWorld();
   mutate(raw);
-  return mountKernel(raw, { digestCap: createDigestCap(), saveRoot: pathToFileURL(`${saveRoot}/`), sources: [{ path: 'x.mjs', text: '' }], modifierSources: Object.freeze([]), bakes: BAKES });
+  return mountKernel(raw, capsFor(saveRoot));
+}
+
+/** @param {string} saveRoot */
+const capsFor = (saveRoot) => ({ digestCap: createDigestCap(), saveRoot: pathToFileURL(`${saveRoot}/`), sources: [{ path: 'x.mjs', text: '' }], modifierSources: Object.freeze([]), bakes: BAKES });
+
+/**
+ * 同一份数据副本读回第 slot 槽并复演（走生产的读档与装配，同 index.mjs 的 loadSlot、replay_apply）。
+ * @param {Parameters<typeof bootRaw>[0]} mutate @param {string} saveRoot @param {number} slot
+ */
+export function replayRaw(mutate, saveRoot, slot) {
+  const raw = readWorld();
+  mutate(raw);
+  const caps = capsFor(saveRoot);
+  const loaded = { ...readSlot(slotReader(raw, caps), slot), caps };
+  return mountKernel(loaded.docData, caps, loaded);
 }
 
 /** 某 kind 的维度表文档（在 readWorld() 原文里找）。 @param {ReturnType<typeof readWorld>} raw @param {string} kind */

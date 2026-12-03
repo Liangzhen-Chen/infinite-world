@@ -4,21 +4,29 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { init, loadSlot, replay_apply } from '../../server-plugin/index.mjs';
 import { express } from '../support/express.mjs';
-import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
+import { runTransaction, startActivity } from '../../server-plugin/kernel/transaction.mjs';
 import { terminated } from '../../server-plugin/rules/body/action-capacity.mjs';
 import { reshapingOf } from '../../server-plugin/rules/body/reshape.mjs';
 import { controlledEntities } from '../../server-plugin/rules/social/control.mjs';
-import { accountsOf, openAccount, post, lotSpot, transfer, isSpendable, postPickup } from '../../server-plugin/rules/economy/ledger.mjs';
+import { accountsOf, openAccount, post, lotSpot, transfer, isSpendable, postPickup, takePairs, stockTakeAvailable } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
-import { bootRaw } from '../support/raw-boot.mjs';
+import { bootRaw, replayRaw, tableOfKind } from '../support/raw-boot.mjs';
 import { postOffer } from '../../server-plugin/rules/economy/offers.mjs';
+import { dimOrNull } from '../../server-plugin/kernel/dimensions.mjs';
 import { zoneAt } from '../../server-plugin/rules/place/zone.mjs';
 
 const STATUSES = JSON.parse(readFileSync(new URL('../../world/ontology/dimensions/status.json', import.meta.url), 'utf8')).rows;
 const ROOTS = [];
 after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });
 const DAY = 1440;
+// 速率与节拍直接读规则表，期望值由此推算。
+const RULES = Object.fromEntries(JSON.parse(readFileSync(new URL('../../world/rules/tables/reshape.json', import.meta.url), 'utf8')).rows.map((r) => [r.key, r.value]));
+const AMBIENT = RULES.ambientGramsPerDay;
+const STOCK = RULES.stockGramsPerDay;
+const TICK = RULES.tickMinutes;
+/** 纯天然聚拢 days 日应得的两部分克数。 */
+const natural = (days) => [AMBIENT.water * days, AMBIENT.dry * days];
 async function boot() {
   const saveRoot = testTempRoot('reshape-'); ROOTS.push(saveRoot);
   const g = await init(express.Router(), { saveRoot });
@@ -98,8 +106,8 @@ for (const days of [0, 2]) {
     waitDays(g, 1);
     assert.ok(progress(g, me).parts.every((p) => p.have > 0));
     const took = untilAlive(g, me);
-    // 有库存比纯天然聚拢（水 300 g、干 200 g 每日）快。
-    assert.ok(took + 1 < Math.max(water / 300, dry / 200));
+    // 有库存比纯天然聚拢快。
+    assert.ok(took + 1 < Math.max(water / AMBIENT.water, dry / AMBIENT.dry));
     assert.equal(progress(g, me), null);
     // 虚弱苏醒（不免费满水满储备、也不致死）：水与储备取各自状态行致死线下最重一档的下限，胃是空的，没有睡眠债。
     const severity = Object.fromEntries(g.menu(me).self.needs.map((n) => [n.status, n.severity]));
@@ -151,10 +159,10 @@ test('荒野只按天然底线；河边同样三天扣实物走快道，且不�
   const rootWater = held(river.g, 'loc_world', 'res_water');
   kill(wild.g, iw); kill(river.g, ir);
   waitDays(wild.g, 3); waitDays(river.g, 3);
-  assert.deepEqual(progress(wild.g, iw).parts.map((p) => p.have), [900, 600]);
+  assert.deepEqual(progress(wild.g, iw).parts.map((p) => p.have), natural(3));
   const [w, d] = progress(river.g, ir).parts.map((p) => p.have);
-  assert.ok(w > 900 && w <= 3600, String(w));
-  assert.ok(d > 600 && d <= 2400, String(d));
+  assert.ok(w > natural(3)[0] && w <= STOCK.water * 3, String(w));
+  assert.ok(d > natural(3)[1] && d <= STOCK.dry * 3, String(d));
   assert.ok(held(river.g, RIVER, 'res_mat_water') <= waterBefore);
   // 舀上来的水当场转完，账上不留。
   assert.equal(held(river.g, 'loc_world', 'res_water'), rootWater);
@@ -179,9 +187,9 @@ test('同地活人拿走凝质批次：进度当场倒退，下一拍只按底�
   assert.equal(held(g, other, 'res_reshape_water'), 100);
   const after = progress(g, me).parts[0].have;
   assert.ok(after < before);
-  // 下一个整拍（360 分钟）只多出天然底线的 300 g/日 × 1/4 = 75 g，被拿走的不补回。
-  assert.equal(g.advance(360 - (g.state.clock.minute % 360)).ok, true);
-  assert.equal(progress(g, me).parts[0].have, after + 75);
+  // 下一个整拍只多出天然底线一拍的量，被拿走的不补回。
+  assert.equal(g.advance(TICK - (g.state.clock.minute % TICK)).ok, true);
+  assert.equal(progress(g, me).parts[0].have, after + AMBIENT.water * TICK / DAY);
 
   const mine = accountsOf(g.engine, g.state, other).find((a) => a.resource === 'res_reshape_water' && a.balance > 0);
   const sold = runTransaction(g.engine, g.state, (tx) => {
@@ -321,5 +329,152 @@ test('同地他人放着的吃食不被重塑动用：扣账只出自本人遗�
   assert.ok(lying.length > 0, '前提：身毁处放着别人的可吃的货');
   kill(g, me);
   waitDays(g, 3);
-  assert.deepEqual(progress(g, me).parts.map((p) => p.have), [900, 600]);
+  assert.deepEqual(progress(g, me).parts.map((p) => p.have), natural(3));
+});
+
+const awaitReshape = (g) => g.act({ act: 'act_await_reshape', slots: {}, numbers: {} });
+
+test('无料天然聚拢：一次静待推进到苏醒，恰停在聚够的那一拍；身上不留活动记录；活着时静待被拒', async () => {
+  const { g } = await boot();
+  const me = choose(g);
+  assert.equal(g.submitProposal({ effects: [{ op: 'await', subject: me }] }).code, 'E-ACT-PRECONDITION');
+  strip(g, me);
+  kill(g, me);
+  const since = g.state.clock.minute;
+  const need = progress(g, me).parts.map((p) => p.need);
+  // 手算：两部分各按天然速率走完的分钟数取大，进位到整拍。
+  const full = Math.max(need[0] * DAY / AMBIENT.water, need[1] * DAY / AMBIENT.dry);
+  const due = Math.ceil((since + full) / TICK) * TICK;
+  const r = awaitReshape(g);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(dead(g, me), false);
+  assert.equal(g.state.clock.minute, due);
+  assert.equal(r.advancedMinutes, due - since);
+  assert.ok(r.advancedMinutes > DAY, '不按一日截断');
+  assert.equal(g.state.activities?.due?.[me], undefined);
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+  assert.equal(awaitReshape(g).ok, false);
+});
+
+test('静待中聚拢批次被人拿走：当场交还控制权', async () => {
+  const { g } = await boot();
+  const me = choose(g);
+  strip(g, me);
+  kill(g, me);
+  waitDays(g, 3);
+  const lot = accountsOf(g.engine, g.state, 'loc_world').find((a) => a.resource === 'res_reshape_water' && a.balance > 0);
+  const place = progress(g, me).place;
+  // 另一个活人到场开始拿（经通用活动入口，做完要一阵子；时长故意不落在整拍上）。
+  const takes = TICK + 7;
+  const other = [...g.engine.bake.residents.homeOf.keys()].find((id) => move(g, id, place)
+    && startActivity(g.engine, g.state, { effects: [{ op: 'stow', actor: id, account: lot.account, qty: lot.balance, direction: 'stowdir_pick' }, { op: 'time', minutes: takes }] }, id).ok);
+  assert.ok(other, '前提：有另一个活人能到场动手');
+  const since = g.state.clock.minute;
+  const r = awaitReshape(g);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.ok(held(g, other, 'res_reshape_water') > 0, '前提：确实拿走了');
+  assert.equal(r.advancedMinutes, takes);
+  assert.equal(g.state.clock.minute, since + takes);
+  assert.equal(dead(g, me), true);
+});
+
+// 水井自身不存水，经 accessStock 接含水层。
+const WELL = 'bld_well_bs';
+const linkedOf = (g, place) => dimOrNull(g.engine, g.state, g.engine.bake.placeTree.kind, place, 'accessStock')?.value;
+/** 拿起住处口粮里的 qty 件，走到 place（通用拿起与挪动）。 */
+const carryTo = (g, me, qty, place) => {
+  const a = accountsOf(g.engine, g.state, me).find((x) => x.resource === 'res_oats' && lotSpot(g.engine, g.state, x.account));
+  assert.equal(g.submitProposal({ effects: [{ op: 'stow', actor: me, account: a.account, qty, direction: 'stowdir_pick' }] }).ok, true);
+  assert.equal(move(g, me, place), true);
+};
+
+test('死在接水地点：从连通水体守恒抽水加速，含水层账户同步扣减', async () => {
+  const { g } = await boot();
+  const me = choose(g);
+  const aquifer = linkedOf(g, WELL);
+  assert.ok(aquifer, '前提：水井接着一处水体');
+  strip(g, me);
+  assert.equal(move(g, me, WELL), true);
+  assert.equal(accountsOf(g.engine, g.state, WELL).filter((a) => a.resource === 'res_mat_water').length, 0, '前提：井本身没有水账');
+  const [pair] = takePairs(g.engine);
+  const takeable = () => stockTakeAvailable(g.engine, g.state, { unit: aquifer, stockResource: pair.stockResource, product: pair.product });
+  const before = takeable();
+  kill(g, me);
+  waitDays(g, 1);
+  const [water, dry] = progress(g, me).parts.map((p) => p.have);
+  assert.ok(water > AMBIENT.water && water <= STOCK.water, String(water));
+  assert.equal(dry, AMBIENT.dry);
+  assert.ok(takeable() < before, '含水层可取量同步扣减');
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+});
+
+test('静待中仍缺的现场原料用尽即停；存读档复演停在同一分钟、摘要一致；再静待一次苏醒', async () => {
+  // 数据副本：快照间隔调到极大，只留开局那一张。一次静待的日志远超常规间隔，否则快照落在静待之后，读档根本不重跑它。
+  const saveRoot = testTempRoot('reshape-replay-'); ROOTS.push(saveRoot);
+  const sparse = (raw) => { raw.tableDocs.saveLayout.rows.find((r) => r.key === 'snapshotEveryEvents').value = Number.MAX_SAFE_INTEGER; };
+  const g = bootRaw(sparse, saveRoot);
+  const me = choose(g);
+  // 井边有水不尽；只带少量口粮，干料半途用完。
+  carryTo(g, me, 10, WELL);
+  kill(g, me);
+  const since = g.state.clock.minute;
+  const [water, dry] = progress(g, me).parts.map((p) => p.need);
+  const logged = g.logBook.entries.length;
+  const r = awaitReshape(g);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(dead(g, me), true, '断料时还没聚够');
+  assert.ok(r.advancedMinutes > 0 && r.advancedMinutes < Math.max(water / STOCK.water, dry / STOCK.dry) * DAY);
+  assert.ok(progress(g, me).parts[1].have < dry);
+  assert.equal((since + r.advancedMinutes) % TICK, 0, '断料发生在结算那一拍');
+  const saved = g.save(0);
+  assert.ok(saved.snapshotIndex.at(-1).atEntry <= logged, '前提：读档从静待之前的快照起复演');
+  const back = replayRaw(sparse, saveRoot, 0);
+  assert.equal(back.state.clock.minute, g.state.clock.minute);
+  assert.equal(back.saveDigest, saved.saveDigest);
+  assert.deepEqual(back.state.reshape, g.state.reshape);
+  assert.equal(awaitReshape(g).ok, true);
+  assert.equal(dead(g, me), false, '已经断过的料不再打断');
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+});
+
+test('已聚满那部分的现场料没了不打断：干料聚满后口粮被人拿走，照样一次静待到苏醒', async () => {
+  const root = testTempRoot('reshape-full-'); ROOTS.push(root);
+  // 数据副本：干物质天然聚拢调快，让干料远早于水聚满。
+  const g = bootRaw((raw) => { raw.tableDocs.reshape.rows.find((r) => r.key === 'ambientGramsPerDay').value = { water: AMBIENT.water, dry: AMBIENT.dry * 40 }; }, root);
+  const me = choose(g);
+  assert.equal(move(g, me, WELL), true);
+  kill(g, me);
+  waitDays(g, 1);
+  const [water, dry] = progress(g, me).parts;
+  assert.equal(dry.have, dry.need, '前提：干料已聚满');
+  assert.ok(water.have < water.need);
+  assert.equal(g.state.clock.minute % TICK, 0, '前提：此刻在整拍上，下一拍前放下的口粮还没被用掉');
+  // 本人遗在住处的口粮挪到身毁处（同一持有人，只换落点）。
+  const rec = g.state.reshape[`lot_rs_${me}`];
+  const left = accountsOf(g.engine, g.state, rec.own[0]).find((x) => x.resource === 'res_oats' && x.balance > 0);
+  const set = runTransaction(g.engine, g.state, (tx) => {
+    const at = openAccount(g.engine, g.state, rec.own[0], { kind: 'res_oats' }, 'purpose_general', tx);
+    post(g.engine, g.state, { legs: [{ account: left.account, delta: -2 }, { account: at, delta: 2, lot: { splitFrom: left.key, spot: { ...rec.spot } } }], reason: 'verb_reshape' }, tx);
+  });
+  assert.equal(set.ok, true, JSON.stringify(set));
+  const oats = accountsOfZone(g, WELL);
+  assert.ok(oats.length > 0, '前提：现场放着口粮');
+  const other = [...g.engine.bake.residents.homeOf.keys()].find((id) => move(g, id, WELL)
+    && startActivity(g.engine, g.state, { effects: [{ op: 'stow', actor: id, account: oats[0].account, qty: oats[0].balance, direction: 'stowdir_pick' }, { op: 'time', minutes: TICK - 7 }] }, id).ok);
+  assert.ok(other, '前提：有另一个活人能到场动手');
+  const r = awaitReshape(g);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(accountsOfZone(g, WELL).length, 0, '前提：口粮确实被拿走了');
+  assert.equal(dead(g, me), false);
+});
+
+test('accessStock 指不到地点即报错，不当成没接水', () => {
+  const root = testTempRoot('reshape-access-'); ROOTS.push(root);
+  const g = bootRaw((raw) => { tableOfKind(raw, 'place').rows[WELL].accessStock = 5; }, root);
+  const me = choose(g);
+  assert.equal(move(g, me, WELL), true);
+  kill(g, me);
+  const r = g.advance(DAY);
+  assert.equal(r.ok, false);
+  assert.equal(r.code, 'E-DIM-REF-MISSING');
 });

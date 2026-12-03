@@ -49,22 +49,22 @@
   {
    "key": "stockGramsPerDay",
    "value": {
-    "water": 1200,
-    "dry": 800
+    "water": 6000,
+    "dry": 4000
    },
    "grade": "designed",
    "source": "总纲 §7.8.2 守恒慢重塑；李白 12-02 裁定 slow-reshape Q1–Q7 Q5",
-   "basis": "design_spec。天然微量聚拢常驻为底线；现场库存只补到每日上限：水 1.2 kg + 干 0.8 kg = 2.0 kg/日（含底线在内）"
+   "basis": "design_spec。暂定，亮圳 12-03 10:07 拍板。天然微量聚拢常驻为底线；现场库存只补到每日上限：水 6 kg + 干 4 kg = 10 kg/日（含底线在内，60–70 kg 约 6–7 天）。梯度三档：天然聚拢（本表 ambientGramsPerDay）→ 现场库存（本行）→ 未来条件化自设复活点（1 天内，总纲 §7.8.2 阶段三，未建、无数值）"
   },
   {
    "key": "ambientGramsPerDay",
    "value": {
-    "water": 300,
-    "dry": 200
+    "water": 1500,
+    "dry": 1000
    },
    "grade": "designed",
    "source": "总纲 §7.8.2 守恒慢重塑；李白 12-02 裁定 slow-reshape Q1–Q7 Q5",
-   "basis": "design_spec。无库存时天然微量聚拢 0.5 kg/日"
+   "basis": "design_spec。暂定，亮圳 12-03 10:07 拍板。无库存时天然微量聚拢 2.5 kg/日（60–70 kg 约 24–28 天）。梯度三档：本行 → 现场库存（stockGramsPerDay）→ 未来条件化自设复活点（1 天内，未建）"
   },
   {
    "key": "tickMinutes",

@@ -184,7 +184,9 @@ function rejectDedicated(engine, entity, field) {
   if (own !== undefined && own !== rewriteOf(engine, top, [...rest.slice(0, -1), GRAMMAR_TOKENS.wildcard])) throw new KernelError('E-EFF-PARAM', {}, `fact.set ${field}: dimension has a dedicated writer (${own}); use its primitive`);
 }
 
-/** @type {Record<string, (engine: any, state: any, effect: any, ctx: {seq: number, index: number}) => {begin?: (tx: WriteScope) => void, write?: (tx: WriteScope) => void, advanceMinutes?: number, produced?: string}>} */
+/** 推进的停止判据：只读状态与当前分钟，答是否该提前交还控制权（内核不问理由）。 @typedef {(state: object, at: number) => boolean} StopWhen */
+
+/** @type {Record<string, (engine: any, state: any, effect: any, ctx: {seq: number, index: number}) => {begin?: (tx: WriteScope) => void, write?: (tx: WriteScope) => void, advanceMinutes?: number, stopWhen?: StopWhen, produced?: string}>} */
 const HANDLERS = {
   time: (engine, state, effect) => {
     if (effect.minutes <= 0) throw new KernelError('E-EFF-PARAM', {}, 'time.minutes must be a positive integer');
@@ -282,6 +284,8 @@ function resolve(engine, state, proposal, seq) {
   /** @type {string[]} */
   const produced = [];
   let advanceMinutes = 0;
+  /** @type {StopWhen[]} */
+  const stops = [];
   proposal.effects.forEach((/** @type {any} */ raw, /** @type {number} */ index) => {
     if (raw === null || typeof raw !== 'object' || typeof raw.op !== 'string') throw new KernelError('E-EFF-PRIMITIVE', {}, 'effect needs an op');
     const prim = engine.primitives instanceof Map ? engine.primitives.get(raw.op) : undefined;
@@ -297,8 +301,11 @@ function resolve(engine, state, proposal, seq) {
     if (out.begin) begins.push(out.begin);
     if (out.write) writes.push(out.write);
     advanceMinutes += out.advanceMinutes || 0;
+    if (out.stopWhen) stops.push(out.stopWhen);
   });
-  return { writes, begins, advanceMinutes };
+  // 任一判据成立即停；都答完再判（判据可能记着上次看到的量）。
+  const stopWhen = stops.length === 0 ? undefined : (/** @type {object} */ st, /** @type {number} */ at) => stops.map((s) => s(st, at)).includes(true);
+  return { writes, begins, advanceMinutes, stopWhen };
 }
 
 /**
@@ -382,6 +389,8 @@ export function startActivity(engine, state, proposal, actor, seq = NO_SEQ) {
   } catch (e) {
     return refused(reportError(e), factsOf(e));
   }
+  // 活动记录到期落账不带停止判据：带判据的推进只走无行动者的提案路径。
+  if (plan.stopWhen) return refused('E-EFF-PARAM');
   const { writes, begins, advanceMinutes: minutes } = plan;
   const r = runTransaction(engine, state, (tx) => {
     if (minutes === 0) { for (const w of writes) w(tx); return; }
@@ -459,7 +468,7 @@ function processProposal(engine, state, book, proposal, seq) {
   // 事务内经 txEmit 发出的事件随提交按序记进日志簿（卷二 :557；回滚的事务没有这一步）。
   for (const ev of r.events || []) appendEntry(book, { seq, kind: 'event', ok: true, verb: ev.verb, payload: ev.payload, targets: ev.targets });
   if (plan.advanceMinutes > 0) {
-    const a = engine.advance(state, book, plan.advanceMinutes);
+    const a = engine.advance(state, book, plan.advanceMinutes, undefined, plan.stopWhen);
     if (a.ok) return { ok: true, seq, advancedMinutes: a.advancedMinutes };
     // 推进中途被拒：上面那条 ok:true 已提交，另追加一条如实的失败事件（产品原则一.4、二.4）。
     appendEntry(book, { seq, kind: 'event', ok: false, code: a.code, advancedMinutes: a.advancedMinutes });

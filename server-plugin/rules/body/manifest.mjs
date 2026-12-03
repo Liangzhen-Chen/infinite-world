@@ -2,12 +2,13 @@
 // 装配期核对（checkBodyPlans）是固定断言，不是按域登记项，仍由 mount.mjs 按名直调（主会话 11-27 裁定丁）。
 import { SETTLE_BODY_CLEANUP, DIE_BY_DESTROY_TRIGGER } from './death.mjs';
 import { PERSON_INSTANTIATOR } from './person.mjs';
-import { BEGIN_RESHAPE_CLEANUP, RESHAPE_TICK_HOOK } from './reshape.mjs';
+import { AWAIT_WRITER, BEGIN_RESHAPE_CLEANUP, RESHAPE_TICK_HOOK } from './reshape.mjs';
 
 export const BODY_MANIFEST = Object.freeze({
   domain: 'body',
   terminationCleanups: Object.freeze([SETTLE_BODY_CLEANUP, BEGIN_RESHAPE_CLEANUP]),
   cadenceHooks: Object.freeze([RESHAPE_TICK_HOOK]),
+  primitiveWriters: Object.freeze([AWAIT_WRITER]),
   terminationTriggers: Object.freeze([DIE_BY_DESTROY_TRIGGER]),
   instantiators: Object.freeze([PERSON_INSTANTIATOR]),
 });
