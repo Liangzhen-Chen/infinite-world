@@ -28,7 +28,7 @@ const COIN = 'res_coin_civic';
 const OATS = 'res_oats';
 const ONE8 = 100000000n;
 const ok = (r) => assert.equal(r.ok, true, JSON.stringify(r));
-const offers = (g) => [...(g.state.tradeOffers?.offers ?? []), ...(g.state.tradeOffers?.closed ?? [])];
+const offers = (g) => [...(g.state.tradeOffers?.offers ?? []), ...Object.values(g.state.tradeOffersClosed ?? {})].sort((a, b) => a.seq - b.seq);
 const openBids = (g, who) => offers(g).filter((o) => o.maker === who && o.status === 'open' && (o.expiresAtMinute === null || o.expiresAtMinute > clockMinute(g.engine, g.state)));
 const worth = (g, place) => valuation(g.engine, g.state, g.engine.vocab.families.resource.entries[OATS].item, { place, basis: COIN });
 
@@ -76,35 +76,19 @@ function expectedBid(g, who, w) {
   return { bid: Math.min(w, Math.max(1, Number((BigInt(w) * s + ONE8 - 1n) / ONE8))), q };
 }
 
-/** 经账本正式入口（守恒照核）清掉旁人的前提：别户的燕麦只留每人 8 件（够吃几天、够不到任何人的安全边际，所以不饿也没有余粮带去卖），两个买方以外的人开局带的钱记入损耗（没有别的买家抢单）。 */
-function isolate(g, residents, house, buyers) {
-  const rows = rowsOf(g);
-  const mouths = new Map();
-  for (const id of residents) { const h = rows[id].household ?? id; mouths.set(h, (mouths.get(h) ?? 0) + 1); }
-  for (const [h, n] of mouths) if (h !== house && held(g, h, OATS) > 8 * n) keepOats(g, h, 8 * n);
-  ok(runTransaction(g.engine, g.state, (tx) => {
-    for (const id of residents.filter((x) => !buyers.includes(x) && g.state.accounts[x] !== undefined)) {
-      for (const a of accountsOf(g.engine, g.state, id).filter((x) => x.resource === COIN && x.balance > 0)) {
-        post(g.engine, g.state, { legs: [{ account: a.account, delta: -a.balance }, { sink: 'sink_loss', resource: COIN, qty: a.balance }], reason: 'verb_take' }, tx);
-      }
-    }
-  }));
-}
-
-/** 同一局面：开局、断这一户的粮、给两个买方钱；alone 时别处也没有人有余粮可卖。 */
-async function scene(tag, { alone = false } = {}) {
+/** 同一局面：开局、断这一户的粮、给两个买方钱。 */
+async function scene(tag) {
   const w = await open(tag);
   const f = family(w.g, w.residents);
   const [b1, b2, seller] = f.members;
   assert.ok(loseStaple(w.g, [f.house]) > 0, '前提：这一户断了粮');
   grant(w.g, b1, COIN, 40);
   grant(w.g, b2, COIN, 80);
-  if (alone) isolate(w.g, w.residents, f.house, [b1, b2]);
   return { ...w, ...f, b1, b2, seller };
 }
 
 test('1. 冷启动：断粮有钱的人自己挂求购单，数量与出价按身体读数手算；没人能卖时单子随饥饿加重撤旧挂新、每人至多一张、不应单不成交、估值如实未知', async () => {
-  const { g, home, b1, b2 } = await scene('npc-trade-cold-', { alone: true });
+  const { g, home, b1, b2 } = await scene('npc-trade-cold-');
   assert.deepEqual(worth(g, home).value.gaps, ['bilateral_trade_unbuilt'], '开局零成交：估值未知');
   until(g, () => openBids(g, b1).length > 0 && openBids(g, b2).length > 0, 3 * 1440);
   // 每张求购单：出钱、要燕麦、挂在本人所在处、到期在后。
@@ -136,10 +120,10 @@ test('1. 冷启动：断粮有钱的人自己挂求购单，数量与出价按�
 });
 
 test('2. 挂单那一分钟的数量与出价等于规则手算（同一局面复演到那一分钟读身体）', async () => {
-  const a = await scene('npc-trade-bid-a-', { alone: true });
+  const a = await scene('npc-trade-bid-a-');
   until(a.g, () => openBids(a.g, a.b2).length > 0, 3 * 1440);
   const [o] = openBids(a.g, a.b2);
-  const b = await scene('npc-trade-bid-b-', { alone: true });
+  const b = await scene('npc-trade-bid-b-');
   ok(b.g.advance(o.createdAtMinute - clockMinute(b.g.engine, b.g.state)));
   const e = expectedBid(b.g, b.b2, 80);
   const [mine] = openBids(b.g, b.b2);
@@ -148,7 +132,7 @@ test('2. 挂单那一分钟的数量与出价等于规则手算（同一局面�
 });
 
 test('3. 余粮的人自发应单：同地两张单价不同的求购单，卖方先卖每件出价高的；成交守恒、要约 filled；估值从未知涌现为真实成交价、随下一笔成交按量加权变动；买方吃上；存读档复演逐字节一致', async () => {
-  const { g, who, root, house, members, b1, b2 } = await scene('npc-trade-fill-', { alone: true });
+  const { g, who, root, house, members, b1, b2 } = await scene('npc-trade-fill-');
   // 化身第 0 日领到随身的粮（开局来源只在第 0 日）；等两张求购单挂在同一处、那儿有一位不饿的外户居民（自己名下没有燕麦）时，经真实 transfer 原语把粮送给他（随身、没有落点），他就是卖方。
   const gift = grant(g, who, OATS, 20);
   const sellerThere = () => {
@@ -208,7 +192,13 @@ test('3. 余粮的人自发应单：同地两张单价不同的求购单，卖�
 });
 
 test('4. 玩家与居民同一原语：化身 offer.accept 应居民的求购单卖粮；化身 offer.post 挂卖单，断粮有钱的居民自己应单买走', async () => {
-  const { g, who, b1, b2 } = await scene('npc-trade-player-', { alone: true });
+  const { g, who, members, b1, b2 } = await scene('npc-trade-player-');
+  // 前提：同户另外两人开局带的钱经账本记入损耗，只有两个买方出得起价。
+  ok(runTransaction(g.engine, g.state, (tx) => {
+    for (const id of members.filter((x) => x !== b1 && x !== b2)) {
+      for (const a of accountsOf(g.engine, g.state, id).filter((x) => x.resource === COIN && x.balance > 0)) post(g.engine, g.state, { legs: [{ account: a.account, delta: -a.balance }, { sink: 'sink_loss', resource: COIN, qty: a.balance }], reason: 'verb_take' }, tx);
+    }
+  }));
   until(g, () => openBids(g, b2).length > 0, 3 * 1440, 10);
   const [bid] = openBids(g, b2);
   ok(g.submitProposal({ effects: [{ op: 'move', subject: who, to: bid.place }] }));
@@ -245,7 +235,7 @@ function oatsHunger(g, who) {
 }
 
 test('5. 在家断粮、还没出门扑空就挂求购单；守在扑空过的地方越来越饿时，求购单不断档', async () => {
-  const { g, home, b1, b2, seller } = await scene('npc-trade-home-', { alone: true });
+  const { g, home, b1, b2, seller } = await scene('npc-trade-home-');
   grant(g, seller, COIN, 60);
   const buyers = [b1, b2, seller];
   const oats = oatsItem(g);
@@ -299,7 +289,7 @@ test('6. 眼前有粮、只是这会儿吃不下：不挂求购单（手上的�
 });
 
 test('7. 出价方向：同一买方越饿出价越不降；同样饿时钱多的人出得多', async () => {
-  const { g, b1, b2 } = await scene('npc-trade-dir-', { alone: true });
+  const { g, b1, b2 } = await scene('npc-trade-dir-');
   const W = new Map([[b1, 40], [b2, 80]]);
   const start = [held(g, b1, COIN), held(g, b2, COIN)]; // 开局实际铜钱（各人自带的加账本入账的）
   const seen = new Map(); // 每张求购单挂出那一分钟的饥饿度
@@ -354,7 +344,7 @@ function leastToSell(g, x, members, q) {
 }
 
 test('8. 卖方安全底线：自己正感觉到这种货能补的需要、卖后手边归零、卖后自家不够吃到本人安全边际，都不应单；条件都满足才卖', async () => {
-  const { g, who, home, members, b1, b2 } = await scene('npc-trade-floor-', { alone: true });
+  const { g, who, home, members, b1, b2 } = await scene('npc-trade-floor-');
   const gift = grant(g, who, OATS, 200);
   const key = gift.split('/')[3];
   const goTo = (place) => { if (placeOf(g.engine, g.state, who) !== place) ok(g.submitProposal({ effects: [{ op: 'move', subject: who, to: place }] })); };

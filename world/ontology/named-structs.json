@@ -538,31 +538,10 @@
   },
   {
    "name": "struct:tradeOffers",
-   "source": "统一底层设计总纲 1.2、6.3（价格只能从买卖双方的报价与真实成交里产生）；双边要约卡 feat/econ-bilateral-offers-v1：挂单方对自己一腿的客观承诺，不锁不扣钱物，应单时按世界当时的真实状态经 bilateralTrade 交割；终结的要约移出 offers 进 closed，按 rules.valuation.tradeWindowMinutes 滚动清理",
+   "source": "统一底层设计总纲 1.2、6.3（价格只能从买卖双方的报价与真实成交里产生）；双边要约卡 feat/econ-bilateral-offers-v1：挂单方对自己一腿的客观承诺，不锁不扣钱物，应单时按世界当时的真实状态经 bilateralTrade 交割；终结的要约按 rules.valuation.tradeWindowMinutes 滚动清理",
    "type": {"struct": {
     "next": "integer:count",
     "offers": {"list": {"struct": {
-     "id": "要约代号（offer_<seq>）",
-     "seq": "integer:count",
-     "maker": "EntityId",
-     "counterparty": "EntityId nullable",
-     "place": "EntityId<place> nullable",
-     "give": {"struct": {
-      "account": "账户串（持有人、用途、资源、键四段）",
-      "resource": "ref vocab resource",
-      "qty": "integer:<该资源种类行的 unit>"
-     }},
-     "want": {"struct": {
-      "toAccount": "账户串（持有人、用途、资源、键四段）",
-      "resource": "ref vocab resource",
-      "qty": "integer:<该资源种类行的 unit>"
-     }},
-     "createdAtMinute": "integer:minute",
-     "expiresAtMinute": "integer:minute nullable",
-     "closedAtMinute": "integer:minute nullable",
-     "status": "要约状态代号（open / filled / cancelled / expired）"
-    }}},
-    "closed": {"list": {"struct": {
      "id": "要约代号（offer_<seq>）",
      "seq": "integer:count",
      "maker": "EntityId",

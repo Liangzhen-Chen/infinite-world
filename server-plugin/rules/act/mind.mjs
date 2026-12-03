@@ -10,7 +10,8 @@
 //   成的可能 = (成 + 1) ÷ (成 + 没成 + 2)（拉普拉斯法则：没试过是一半）。远处有没有、枯没枯，不读世界真值，到了才知道。
 // 买卖（economy/trade-mind.mjs）：拿主意时先应同地合条件的求购单；补不了的需要（手边、眼前、记得的地方都没有）先应同地合适的卖单，再对账自己的求购单。
 // 应单做工（rules/act/work-mind.mjs）：本人一条需要都没感觉到时，接同地求购单做工交割；接了的单记在 minds.<本人>.job。
-// 上市（economy/surplus.mjs）：没感觉到需要、又没工可做时，自家有超出边际的货就从住处拿起来挑到本聚落市集应单（或照亲历成交价挂卖单）；
+// 赶市只凭亲见：人在市集上看到别人求购（minds.<本人>.demand）、卖货（minds.<本人>.supply），或自己在那儿成交过；没见闻不空跑，饿了照旧原地挂单。
+// 上市（economy/surplus.mjs）：见过有人要、没感觉到需要、又没工可做时，自家有超出边际的货就从住处拿起来挑到本聚落市集应单（或照亲历成交价挂卖单）；
 //   到了市集没卖出去，记下当时的余量（minds.<本人>.stall），自家有人记着不低于此刻余量的扑空就先不去（那人下一次睡下即忘）。补不了需要、手上有钱又无事可做的，走去市集挂求购单。
 // 只有开局安置的居民有这份记录；玩家的化身由玩家拿主意，没有记录，不按“是不是玩家”分支。代码不认任何动作、物品、地点、需要或材料代号。
 import { canonical, kindOfEntity, readPath, writePath, deleteMatch } from '../../kernel/storage.mjs';
@@ -37,7 +38,7 @@ import { stomachEasesAt } from '../status/stomach.mjs';
 import { perceivedAt8, stageMarks8 } from '../status/urge.mjs';
 import { walkMinutes } from '../travel/walk.mjs';
 import { unslowedPieces } from '../travel/trip.mjs';
-import { buyFromAsks, hasMedium, reconcileAsks, reconcileBids, sellSurplus } from '../economy/trade-mind.mjs';
+import { buyFromAsks, hasMedium, reconcileAsks, reconcileBids, sellSurplus, sightedAt, tradedAt } from '../economy/trade-mind.mjs';
 import { householdOf, marketOf, pantryOf } from '../economy/surplus.mjs';
 
 /** @typedef {import('../status/ingest.mjs').IngestEngine & import('../status/sleep.mjs').SleepEngine & import('../travel/walk.mjs').WalkEngine} MindEngine */
@@ -203,6 +204,8 @@ export function decide(engine, state, id, at) {
   // 同地有人求购、本人手边相对富余的货，先应单（economy/trade-mind.mjs；卖了之后手边的货现读）。买到货的人是当面拿到的，下一分钟就会再想（手上正忙的做完再想）。
   /** @type {import('../economy/trade-mind.mjs').TradeEvent[]} 买卖事务发出的事件 */
   const events = [];
+  const market = marketOf(engine, state, id);
+  if (market !== null) notice(engine, state, id, at, market, courses);
   const buyers = sellSurplus(engine, state, id, at, () => atHand(engine, state, id), courses, events);
   heard(engine, state, buyers, at + 1);
   if (buyers.length > 0) forget(engine, state, id);
@@ -242,7 +245,6 @@ export function decide(engine, state, id, at) {
   // 补不了的：同地有合适的卖单就买下，买到了从头再想（手边有了就吃上）。求购单在选定这一刻做什么之后再对账（见下）。
   if (buyFromAsks(engine, state, id, at, unmet, courses, events)) return [...events, ...decide(engine, state, id, at)];
   ranked.sort((a, b) => better(a, b));
-  const market = marketOf(engine, state, id);
   /** 对账本人在这儿的买卖单（到期 = 下一次拿主意）。 @param {number | null} expires */
   const trade = (expires) => {
     reconcileBids(engine, state, id, at, unmet, courses, known, expires, events);
@@ -298,6 +300,15 @@ export function decide(engine, state, id, at) {
   return events;
 }
 
+/** 人在市集上看到的记下来。 @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @param {string} market @param {ReadonlyArray<Course>} courses */
+function notice(engine, state, id, at, market, courses) {
+  const seen = sightedAt(engine, state, id, market, at, courses);
+  const news = [{ saw: seen.demand, path: engine.P.minds_demand(id) }, { saw: seen.supply, path: engine.P.minds_supply(id) }].filter(({ saw, path }) => saw && readPath(state, path) !== market);
+  if (news.length === 0) return;
+  const r = runTransaction(engine, state, (tx) => { for (const { path } of news) writePath(state, path, market, tx); });
+  if (!r.ok) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `market sighting of ${id} cannot be written: ${String(r.code)}`);
+}
+
 /** 扑空记录清掉。 @param {MindEngine} engine @param {object} state @param {string} id */
 function forget(engine, state, id) {
   const path = engine.P.minds_stall(id);
@@ -311,7 +322,7 @@ function forget(engine, state, id) {
  * @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @param {string | null} market @returns {Array<Record<string, unknown>> | null}
  */
 function sellTrip(engine, state, id, at, market) {
-  if (market === null) return null;
+  if (market === null || (readPath(state, engine.P.minds_demand(id)) !== market && !tradedAt(engine, state, id, market))) return null;
   const pantry = pantryOf(engine, state, id, at);
   const goods = [...pantry.stock.keys()].sort().flatMap((resource) => {
     const spare = pantry.spare(resource);
@@ -322,15 +333,17 @@ function sellTrip(engine, state, id, at, market) {
   if (householdOf(engine, state, id).members.some((m) => Number(readPath(state, engine.P.minds_stall(m)) ?? 0) >= total)) return null;
   const hand = atHand(engine, state, id).map((account) => ({ account, ...parseAccount(engine, account), spot: lotSpot(engine, state, account), balance: accountsOf(engine, state, parseAccount(engine, account).holder).find((a) => a.account === account)?.balance ?? 0 }));
   const carried = hand.some((a) => a.holder === id && a.spot === null && goods.some((g) => g.resource === a.resource));
-  if (placeOf(engine, state, id) === market) {
-    if (carried) {
-      const r = runTransaction(engine, state, (tx) => { writePath(state, engine.P.minds_stall(id), total, tx); });
-      if (!r.ok) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `stall memory of ${id} cannot be written: ${String(r.code)}`);
-    }
+  const there = placeOf(engine, state, id) === market;
+  if (there && carried) {
+    const r = runTransaction(engine, state, (tx) => { writePath(state, engine.P.minds_stall(id), total, tx); });
+    if (!r.ok) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `stall memory of ${id} cannot be written: ${String(r.code)}`);
     return null;
   }
-  if (possible(() => walkMinutes(engine, state, id, market)) === null) return null;
+  if (!there && possible(() => walkMinutes(engine, state, id, market)) === null) return null;
   if (carried) return [{ op: 'walk', actor: id, place: market }];
+  const home = String(dim(engine, state, kindOfEntity(engine, state, id), id, 'homePlace').value);
+  // 余粮放在住处、人在外头：先回去取。
+  if (placeOf(engine, state, id) !== home) return possible(() => walkMinutes(engine, state, id, home)) === null ? null : [{ op: 'walk', actor: id, place: home }];
   for (const g of goods) {
     const stored = hand.find((a) => a.resource === g.resource && a.spot !== null);
     if (stored === undefined) continue;
@@ -347,6 +360,7 @@ function sellTrip(engine, state, id, at, market) {
 /** 有补不了的需要、手上有可出价的钱、不在市集上：走去市集。 @param {MindEngine} engine @param {object} state @param {string} id @param {string | null} market @param {ReadonlyArray<Course>} unmet @param {ReadonlyArray<Course>} courses @returns {Array<Record<string, unknown>> | null} */
 function buyTrip(engine, state, id, market, unmet, courses) {
   if (market === null || unmet.length === 0 || placeOf(engine, state, id) === market || !hasMedium(engine, state, id, courses)) return null;
+  if (readPath(state, engine.P.minds_supply(id)) !== market && !tradedAt(engine, state, id, market)) return null;
   return possible(() => walkMinutes(engine, state, id, market)) === null ? null : [{ op: 'walk', actor: id, place: market }];
 }
 

@@ -286,3 +286,20 @@ export function reconcileAsks(engine, state, id, at, market, courses, expires, e
   }
   for (const o of mine) attempt(engine, state, events, (tx) => { cancelOffer(engine, state, { offer: o.id, by: id }, tx); });
 }
+
+/**
+ * 本人此刻站在 market 上亲眼看到的：别人挂着求购单（demand）、别人挂着卖单（supply）。不在场什么也看不到。
+ * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {string} market @param {number} at @param {ReadonlyArray<Course>} courses @returns {{demand: boolean, supply: boolean}}
+ */
+export function sightedAt(engine, state, id, market, at, courses) {
+  const here = whereOf(engine, state, id)?.[0] ?? null;
+  const open = here === market ? openAt(engine, state, market, at).filter((o) => o.maker !== id) : [];
+  return {
+    demand: open.some((o) => isMedium(engine, state, id, o.give.resource, courses)),
+    supply: open.some((o) => isMedium(engine, state, id, o.want.resource, courses)),
+  };
+}
+
+/** 本人在 market 亲自成交过没有。 @param {TradeMindEngine} engine @param {object} state @param {string} id @param {string} market */
+export const tradedAt = (engine, state, id, market) => tradeRecords(engine, state).some((r) => r.place === market && r.parties.includes(id));
+

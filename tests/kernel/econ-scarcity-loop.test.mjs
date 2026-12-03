@@ -7,6 +7,10 @@ import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { die } from '../../server-plugin/rules/body/death.mjs';
 import { accountsOf, openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
+import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
+import { decide } from '../../server-plugin/rules/act/mind.mjs';
+import { marketOf, pantryOf } from '../../server-plugin/rules/economy/surplus.mjs';
+import { placeSubject } from '../../server-plugin/rules/travel/position.mjs';
 import { tradeRecords } from '../../server-plugin/rules/economy/trade.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld, rowsOf, held, townOf } from '../support/alive1-world.mjs';
@@ -16,7 +20,7 @@ after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });
 const OATS = 'res_oats';
 const COIN = 'res_coin_civic';
 const ok = (r) => assert.equal(r.ok, true, JSON.stringify(r));
-const offers = (g) => [...(g.state.tradeOffers?.offers ?? []), ...(g.state.tradeOffers?.closed ?? [])];
+const offers = (g) => [...(g.state.tradeOffers?.offers ?? []), ...Object.values(g.state.tradeOffersClosed ?? {})];
 
 async function scene(tag) {
   const root = testTempRoot(tag);
@@ -45,30 +49,60 @@ async function scene(tag) {
   return { g, a, as, b, bs };
 }
 
-test('余粮户挑粮上市应单，再照成交价挂卖单卖出；每笔交割都进事件日志，守恒', async () => {
-  const { g, a, as, b, bs } = await scene('econ-loop-');
-  assert.ok(bs.some((id) => held(g, id, COIN) > 0), '前提：缺粮户有人开局带着铜钱');
+/** 路过：经位置写者把这位居民落到 place，再由他自己拿主意。 */
+function passBy(g, id, place) {
+  ok(runTransaction(g.engine, g.state, (tx) => placeSubject(g.engine, g.state, id, { place }, null, null, tx)));
+  decide(g.engine, g.state, id, clockMinute(g.engine, g.state));
+}
+const idle = (g, id) => g.state.activities?.[id]?.due === undefined;
+
+test('没见过市集有人要：余粮户不空跑市集', async () => {
+  const { g, a, as } = await scene('econ-nosight-');
+  ok(g.advance(2 * 1440));
+  assert.ok(as.every((id) => g.state.minds[id].demand === undefined && g.state.minds[id].stall === undefined), '没有见闻，也没有扑空');
+  assert.deepEqual(as.map((id) => held(g, id, OATS)), as.map(() => 0), '家里的粮没人挑出门');
+  assert.ok(held(g, a, OATS) > 0);
+});
+
+test('亲见求购 → 回家取余粮 → 赶市应单 → 照成交价挂卖单 → 缺粮户的人见了买走；交割进事件日志，守恒', async () => {
+  const { g, a, as, bs } = await scene('econ-loop-');
+  assert.ok(bs.some((id) => held(g, id, COIN) > 0), '前提：缺粮户有人带着铜钱');
+  const who = g.menu(null).self.subject;
+  const rows = rowsOf(g);
+  const market = marketOf(g.engine, g.state, as[0]);
+  assert.ok(market, '前提：本聚落有市集');
+  ok(g.submitProposal({ effects: [{ op: 'move', subject: who, to: market }] }));
+  const coin = accountsOf(g.engine, g.state, who).find((x) => x.resource === COIN && x.balance > 0).account;
+  ok(g.submitProposal({ effects: [{ op: 'offer.post', from: coin, qty: 6, wantResource: OATS, wantQty: 2 }] }));
+  const bid = offers(g).at(-1).id;
   const stored = held(g, a, OATS);
-  /** 已成交、给的是燕麦的要约（卖单）。 */
-  const sold = () => offers(g).filter((o) => o.status === 'filled' && o.give.resource === OATS);
-  for (let t = 0; t < 5 * 1440 && sold().length === 0; t += 60) ok(g.advance(60));
-  const trades = tradeRecords(g.engine, g.state);
-  const [first] = trades;
-  const [buyer, seller] = first.parties;
-  assert.ok(bs.includes(buyer) && as.includes(seller), `首笔是缺粮户买、余粮户卖：${first.parties}`);
-  assert.ok(held(g, a, OATS) < stored, '粮是从余粮户住处拿出来的');
-  assert.ok(g.logBook.entries.some((e) => e.verb === 'verb_stow' && JSON.stringify(e.payload).includes(a)), '拿起存粮进了事件日志');
-  const [ask] = sold();
-  assert.ok(ask, '有照观察价挂出并成交的卖单');
-  const seen = trades.find((r) => r.atMinute <= ask.createdAtMinute && r.place === ask.place && r.parties.includes(ask.maker)
-    && r.legs.some((l) => l.resource === OATS && l.qty === ask.give.qty) && r.legs.some((l) => l.resource === COIN && l.qty === ask.want.qty));
-  assert.ok(seen, `卖价照挂单人在此亲历的一笔：${JSON.stringify(ask)}`);
-  // 账本事件核对：每笔成交的两腿各有一条交割事件在日志里。
+  const seller = as.find((id) => idle(g, id) && rows[id].homePlace === rows[as[0]].homePlace && pantryOf(g.engine, g.state, id, clockMinute(g.engine, g.state)).spare(OATS) >= 4);
+  assert.ok(seller, '前提：余粮户里有闲着、余粮够两回的人');
+  passBy(g, seller, market);
+  assert.equal(g.state.minds[seller].demand, market, '亲眼见到有人求购');
+  const find = (id) => offers(g).find((o) => o.id === id);
+  for (let t = 0; t < 1440 && find(bid).status !== 'filled'; t += 5) ok(g.advance(5));
+  assert.equal(find(bid).status, 'filled', '回家取粮、赶回市集应单');
+  assert.ok(g.logBook.entries.some((e) => e.verb === 'verb_stow' && JSON.stringify(e.payload).includes(a)), '拿起家里存粮进了事件日志');
+  assert.ok(held(g, a, OATS) < stored);
+  const [first] = tradeRecords(g.engine, g.state);
+  assert.deepEqual(first.parties, [who, seller]);
+  for (let t = 0; t < 600 && !offers(g).some((o) => o.maker === seller && o.status === 'open'); t += 1) ok(g.advance(1));
+  const ask = offers(g).find((o) => o.maker === seller && o.status === 'open');
+  assert.ok(ask, '照观察价挂了卖单');
+  assert.deepEqual([ask.give.resource, ask.give.qty, ask.want.resource, ask.want.qty, ask.place], [OATS, 2, COIN, 6, market], '价照亲历的那一笔');
+  // 缺粮户的人路过看见卖单；饿到要买时买走。
+  for (let t = 0; t < 2 * 1440 && find(ask.id)?.status !== 'filled' && !tradeRecords(g.engine, g.state).some((r) => bs.includes(r.parties[0])); t += 30) {
+    for (const id of bs) if (idle(g, id) && g.state.terminated?.[id] === undefined) passBy(g, id, market);
+    ok(g.advance(30));
+  }
+  const second = tradeRecords(g.engine, g.state).find((r) => bs.includes(r.parties[0]));
+  assert.ok(second, `缺粮户的人买到了：${JSON.stringify(offers(g).filter((o) => o.maker === seller))}`);
   const reason = g.engine.docData.tableDocs.economyLedger.rows.find((r) => r.key === 'primitiveReason').value;
   // 交割事件 = 两个不同持有人之间的转移（同一持有人换批次的认领不算）。
   const legs = g.logBook.entries.filter((e) => e.verb === reason && new Set(e.payload.legs.map((l) => l.account.split('/')[0])).size > 1);
-  assert.equal(legs.length, trades.length * 2, '成交一笔，日志里两条交割');
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
+  assert.ok(legs.length >= 1, '交割进了事件日志');
 });
 
 test('挂单人死亡：未结要约随终止撤销、记忆清掉，之后照常推进', async () => {

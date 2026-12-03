@@ -17,7 +17,8 @@
   },
   "tradeLog": {"writers": {"": {"create": ["rules/economy/trade.mjs"], "rewrite": "rules/economy/trade.mjs", "rewriteRows": "all", "viaRelocate": false}}},
   "tradeOffers": {"writers": {"": {"create": ["rules/economy/offers.mjs"], "rewrite": "rules/economy/offers.mjs", "rewriteRows": "all", "viaRelocate": false}}},
-  "stockLots": {"writers": {"*": {"create": ["rules/economy/ledger.mjs"], "rewrite": "rules/economy/ledger.mjs", "rewriteRows": "all", "viaRelocate": false}}},
+  "tradeOffersClosed": {"writers": {"*": {"create": ["rules/economy/offers.mjs"], "rewrite": "rules/economy/offers.mjs", "rewriteRows": "all", "viaRelocate": false}}},
+    "stockLots": {"writers": {"*": {"create": ["rules/economy/ledger.mjs"], "rewrite": "rules/economy/ledger.mjs", "rewriteRows": "all", "viaRelocate": false}}},
   "stockRemainders": {
    "writers": {"*.*": {"create": ["rules/economy/ledger.mjs"], "rewrite": "rules/economy/ledger.mjs", "rewriteRows": "all", "viaRelocate": false}},
    "subjectRecords": {"stockRemainders.*.*": {"recordClass": "rcls_outflow_history", "subjectSegments": [1]}}
@@ -39,10 +40,12 @@
   "ledgerCounters.lotNext": "integer:count",
   "stockRemainders.*.*": "integer:count",
   "tradeLog": "struct:tradeLog",
-  "tradeOffers": "struct:tradeOffers"
+  "tradeOffers": "struct:tradeOffers",
+    "tradeOffersClosed.*": "opaque:已终结（filled / cancelled / expired）的要约，行同 struct:tradeOffers 的 offers；按要约代号分键，超出观测窗口即删"
  },
  "keyKinds": {
   "accounts.*": [["item", "org", "person", "place"]],
+  "tradeOffersClosed.*": ["offer"],
   "outflowTotals.*": [["item", "org", "person", "place"]],
   "stockLots.*": [["item", "org", "person", "place"]],
   "stockRemainders.*.*": [["place"], "resource"]

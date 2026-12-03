@@ -15,7 +15,7 @@ test('35 天实跑：账平、成交事件不丢、没有僵尸单', async (t) =
   for (let day = 1; day <= 35; day += 1) {
     assert.equal(g.advance(1440).ok, true, `第 ${day} 天`);
     const book = g.state.tradeOffers;
-    for (const o of [...(book?.offers ?? []), ...(book?.closed ?? [])]) {
+    for (const o of [...(book?.offers ?? []), ...Object.values(g.state.tradeOffersClosed ?? {})]) {
       posted.add(o.id);
       if (o.status === 'filled') filled.add(o.id);
     }

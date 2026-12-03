@@ -132,7 +132,7 @@ test('4. 移交实物要当面：不在一处、对方没有位置都拒，状�
   refused(g, give(open(far)));
   move(g, npc, WELL);
   assert.equal(propose(g, give(theirs)).ok, true);
-  assert.equal(heldBy(g, npc, coin.resource)[0].balance, 1);
+  assert.equal(heldBy(g, npc, coin.resource).find((a) => a.account === theirs).balance, 1);
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
 });
 

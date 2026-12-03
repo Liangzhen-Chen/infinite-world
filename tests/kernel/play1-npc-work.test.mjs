@@ -29,7 +29,7 @@ const FLOUR = 'res_oat_flour';
 const KITCHENS = ['bld_lq_kitchen', 'bld_sb_kitchen', 'bld_wt_kitchen', 'bld_yp_kitchen'];
 const ok = (r) => assert.equal(r.ok, true, JSON.stringify(r));
 const jobOf = (g, id) => g.state.minds[id]?.job;
-const offerRow = (g, id) => [...g.state.tradeOffers.offers, ...g.state.tradeOffers.closed].find((o) => o.id === id);
+const offerRow = (g, id) => [...g.state.tradeOffers.offers, ...Object.values(g.state.tradeOffersClosed ?? {})].find((o) => o.id === id);
 const now = (g) => clockMinute(g.engine, g.state);
 const think = (g, id) => decide(g.engine, g.state, id, now(g));
 const felt = (g, id) => needCourses(g.engine, g.state, id, now(g)).filter((c) => c.s > 0n && c.s >= (perceivedAt8(g.engine, g.state, id, c.row) ?? 0n));
