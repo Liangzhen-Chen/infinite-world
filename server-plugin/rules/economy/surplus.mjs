@@ -1,0 +1,107 @@
+// 家户余粮与本聚落市集（经济真实运转修复；李白 12-02 裁定 Q3、Q4）。应单（trade-mind.mjs）、做工（act/work-mind.mjs）、挑余粮上市（act/mind.mjs）同一处判。
+// 只读本人与自家的东西，不读交易对手：卖不卖由卖方自家够不够吃决定。
+// 安全边际 = 本人要给自家留几天的量：本人一项先天属性按 rules 表声明的区间线性映射（总纲:336 随个体谨慎程度连续浮动）。
+// 家户存量 = 家户名下加在世成员各自名下可支配的实物（谁拿在手上都还是这一户的，按账本实时余额读，同户两人不会把同一份算两遍）；
+// 家户要留的量 = 在世成员各自醒着每天涨的严重度之和 × 边际天数。不认任何资源、物品或需要代号。
+import { dim, dimOrNull } from '../../kernel/dimensions.mjs';
+import { kindOfEntity } from '../../kernel/storage.mjs';
+import { fixedDivide8, fixedMultiply8, fixedUnits8 } from '../../kernel/det-math.mjs';
+import { ruleValue } from '../load/registry.mjs';
+import { terminated } from '../body/action-capacity.mjs';
+import { needCourses } from '../status/need.mjs';
+import { pieceRelief } from '../status/ingest.mjs';
+import { holdersOf } from '../social/holdings.mjs';
+import { governorOf, placesOf } from '../polity/govern.mjs';
+import { placeOf } from '../place/zone.mjs';
+import { LEDGER, accountsOf, isSpendable, physicalItemOf } from './ledger.mjs';
+
+/** @typedef {import('./trade-mind.mjs').TradeMindEngine} SurplusEngine */
+/** @typedef {import('../status/need.mjs').NeedCourse} Course */
+
+const PERSON = 'person';
+const HOUSEHOLD = 'household';
+
+/** 本人的安全边际天数（10⁸ 定点）。 @param {SurplusEngine} engine @param {object} state @param {string} id @returns {bigint} */
+export function bufferDays8(engine, state, id) {
+  const rule = Object(ruleValue(engine.docData, LEDGER, 'sellBuffer'));
+  const value = Number(Object(dim(engine, state, PERSON, id, 'attributes').value)[rule.attr]);
+  const [lo, hi, least, most] = [...rule.attrRange, ...rule.days].map((/** @type {number} */ x) => BigInt(fixedUnits8(x)));
+  const raw = fixedUnits8(value);
+  const at = raw < lo ? lo : raw > hi ? hi : raw;
+  return least + fixedMultiply8(most - least, fixedDivide8(at - lo, hi - lo));
+}
+
+/** 本人的家户与在世成员；没有家户即只有本人。 @param {SurplusEngine} engine @param {object} state @param {string} id @returns {{house: string | null, members: string[]}} */
+export function householdOf(engine, state, id) {
+  const house = dimOrNull(engine, state, PERSON, id, HOUSEHOLD)?.value;
+  if (typeof house !== 'string') return { house: null, members: [id] };
+  const kinds = ['householdHeadKind', 'householdMemberKind'].map((k) => String(ruleValue(engine.docData, 'gen', k)));
+  const members = kinds.flatMap((kind) => holdersOf(engine, state, house, kind).map((e) => e.holder)).filter((m) => !terminated(engine, state, m).ok);
+  return { house, members: [...new Set([id, ...members])].sort() };
+}
+
+/**
+ * 一户的账：每种实物资源的存量，与它补的每条需要"现有多少、要留多少"。
+ * @param {SurplusEngine} engine @param {object} state @param {string} id @param {number} at
+ */
+export function pantryOf(engine, state, id, at) {
+  const { house, members } = householdOf(engine, state, id);
+  /** @type {Map<string, number>} */
+  const stock = new Map();
+  for (const holder of house === null ? members : [house, ...members]) {
+    for (const a of accountsOf(engine, state, holder)) {
+      if (a.balance > 0 && isSpendable(engine, a.purpose)) stock.set(a.resource, (stock.get(a.resource) ?? 0) + a.balance);
+    }
+  }
+  const days = bufferDays8(engine, state, id);
+  const courses = needCourses(engine, state, id, at).filter((c) => c.awake > 0n);
+  const others = members.filter((m) => m !== id).flatMap((m) => needCourses(engine, state, m, at));
+  /** 这种资源每件能减本人各条需要多少。 @param {string} resource @returns {Array<{c: Course, piece: bigint}>} */
+  const reliefs = (resource) => {
+    const item = physicalItemOf(engine, resource);
+    if (item === null) return [];
+    return courses.flatMap((c) => {
+      const piece = pieceRelief(engine, state, id, item, c);
+      return piece > 0n ? [{ c, piece }] : [];
+    });
+  };
+  /** 这条需要上，家户现有的超出要留的多少（可为负）。 @param {Course} c @returns {bigint} */
+  const over = (c) => {
+    const have = [...stock].reduce((sum, [resource, n]) => sum + reliefs(resource).filter((r) => r.c.row.id === c.row.id).reduce((s, r) => s + r.piece * BigInt(n), 0n), 0n);
+    const daily = others.filter((o) => o.row.id === c.row.id).reduce((s, o) => s + o.awake, c.awake);
+    return have - fixedMultiply8(daily, days);
+  };
+  return {
+    stock,
+    /** 照 change（资源 → 增减件数）变动之后，凡是变少了的需要，家户仍留得够。 @param {ReadonlyMap<string, number>} change @returns {boolean} */
+    keeps(change) {
+      /** @type {Map<string, {c: Course, delta: bigint}>} */
+      const net = new Map();
+      for (const [resource, n] of change) {
+        for (const { c, piece } of reliefs(resource)) net.set(c.row.id, { c, delta: (net.get(c.row.id)?.delta ?? 0n) + piece * BigInt(n) });
+      }
+      return [...net.values()].every(({ c, delta }) => delta >= 0n || over(c) + delta >= 0n);
+    },
+    /** 这种资源超出安全边际的件数（不是能吃用的东西为 0）。 @param {string} resource @returns {number} */
+    spare(resource) {
+      const fits = reliefs(resource).map(({ c, piece }) => {
+        const left = over(c);
+        return left > 0n ? Number(left / piece) : 0;
+      });
+      return fits.length === 0 ? 0 : Math.min(stock.get(resource) ?? 0, ...fits);
+    },
+  };
+}
+
+/**
+ * 本人眼下所在聚落里大家都知道的市集：本聚落管辖的地点里，设施类型在 rules 表声明的交易类里的，按代号序第一处（同一聚落的人认同一处，才碰得上面）；没有即 null。
+ * 【客观初始锚点】常住的人本来就知道本聚落赶集换货的地方，同开局记得水源。
+ * @param {SurplusEngine & import('../travel/walk.mjs').WalkEngine} engine @param {object} state @param {string} id @returns {string | null}
+ */
+export function marketOf(engine, state, id) {
+  const here = placeOf(engine, state, id);
+  const town = here === null ? undefined : governorOf(engine, state, here)?.org;
+  if (town === undefined) return null;
+  const types = Object(ruleValue(engine.docData, LEDGER, 'marketFacilityTypes'));
+  return placesOf(engine, state, town).find((p) => types.includes(dimOrNull(engine, state, kindOfEntity(engine, state, p), p, 'intendedType')?.value)) ?? null;
+}

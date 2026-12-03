@@ -2,13 +2,14 @@
 // 统治边种类取 rules.polity.rolesKinds.governs，开局原因取 rules.polity.genHoldCause，强取原因集合取 rules.polity.holdForcibleCauses；规则层不写种类、动词、组织、地点代号。
 // 边的读写只经 rules/social/holdings.mjs 的 openHolding、holdersOf；排他（一处至多一条现役统治边）由种类行 exclusive 在 openHolding 里判，本文件不另判。
 // 换统治边的实现只改本文件；聚落组织的判据（orgkind 条目 settlement 为真）只在 settlementOrgsOf 一处。
+import { stateMemo } from '../../kernel/memo.mjs';
 import { KernelError } from '../../kernel/errors.mjs';
 import { dim, dimOrNull } from '../../kernel/dimensions.mjs';
 import { ruleValue } from '../load/registry.mjs';
-import { openHolding, holdersOf } from '../social/holdings.mjs';
+import { openHolding, holdersOf, holdingsOf } from '../social/holdings.mjs';
 import { vocabEntry } from '../economy/ledger.mjs';
 
-/** 本域读的 engine 字段：账本与持有写者要的（LedgerEngine）加烘焙层地点树。 @typedef {import('../economy/ledger.mjs').LedgerEngine & {bake: {placeTree: {kind: string, byLevel: readonly string[], ancestorsOf: (id: string) => readonly string[]}}}} PolityEngine */
+/** 本域读的 engine 字段：账本与持有写者要的（LedgerEngine）加烘焙层地点树。 @typedef {import('../economy/ledger.mjs').LedgerEngine & {bake: {placeTree: {kind: string, byLevel: readonly string[], ancestorsOf: (id: string) => readonly string[], childrenOf: ReadonlyMap<string, readonly string[]>}}}} PolityEngine */
 
 // 规则表代号与键（卷八 §2.6 :326、:342、:378）。
 const POLITY = 'polity';
@@ -62,6 +63,29 @@ export function governorOf(engine, state, placeId) {
     if (edges.length > 0) return Object.freeze({ org: edges[0].holder, direct: at === placeId, eligible: null });
   }
   return null;
+}
+
+/**
+ * 一个组织管辖的全部地点（升序）：它的统治边所指地点及其下属里，governorOf 仍是它的。只沿本组织自己的地盘走，不扫全图。
+ * @param {PolityEngine} engine @param {object} state @param {string} org @returns {string[]}
+ */
+export function placesOf(engine, state, org) {
+  // 只读统治边与地点树：持有边没动过就还是上次那份（每个居民每次拿主意都会问）。
+  return stateMemo(state, engine, [PLACES_MEMO, org], () => computePlaces(engine, state, org), [['holdings']]);
+}
+const PLACES_MEMO = 'rules/polity/govern.mjs#placesOf';
+
+/** placesOf 的取值（不缓存）。 @param {PolityEngine} engine @param {object} state @param {string} org @returns {string[]} */
+function computePlaces(engine, state, org) {
+  const todo = holdingsOf(engine, state, org, governsKind(engine)).map((e) => e.subject);
+  /** @type {Set<string>} */
+  const found = new Set();
+  for (let at = todo.pop(); at !== undefined; at = todo.pop()) {
+    if (found.has(at) || governorOf(engine, state, at)?.org !== org) continue;
+    found.add(at);
+    todo.push(...(engine.bake.placeTree.childrenOf.get(at) ?? []));
+  }
+  return [...found].sort();
 }
 
 /**

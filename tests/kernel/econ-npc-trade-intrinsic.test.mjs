@@ -28,7 +28,7 @@ const COIN = 'res_coin_civic';
 const OATS = 'res_oats';
 const ONE8 = 100000000n;
 const ok = (r) => assert.equal(r.ok, true, JSON.stringify(r));
-const offers = (g) => g.state.tradeOffers?.offers ?? [];
+const offers = (g) => [...(g.state.tradeOffers?.offers ?? []), ...(g.state.tradeOffers?.closed ?? [])];
 const openBids = (g, who) => offers(g).filter((o) => o.maker === who && o.status === 'open' && (o.expiresAtMinute === null || o.expiresAtMinute > clockMinute(g.engine, g.state)));
 const worth = (g, place) => valuation(g.engine, g.state, g.engine.vocab.families.resource.entries[OATS].item, { place, basis: COIN });
 

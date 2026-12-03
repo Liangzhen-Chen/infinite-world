@@ -3,11 +3,11 @@
 import { ENDOW_INSTANTIATOR } from './endow.mjs';
 import { TRANSFER_WRITER, SETTLE_ACCOUNTS_CLEANUP } from './ledger.mjs';
 import { TRADE_WRITER } from './trade.mjs';
-import { OFFER_WRITER } from './offers.mjs';
+import { OFFER_WRITER, CANCEL_OFFERS_CLEANUP } from './offers.mjs';
 
 export const ECONOMY_MANIFEST = Object.freeze({
   domain: 'economy',
-  terminationCleanups: Object.freeze([SETTLE_ACCOUNTS_CLEANUP]),
+  terminationCleanups: Object.freeze([CANCEL_OFFERS_CLEANUP, SETTLE_ACCOUNTS_CLEANUP]),
   instantiators: Object.freeze([ENDOW_INSTANTIATOR]),
   primitiveWriters: Object.freeze([TRANSFER_WRITER, TRADE_WRITER, OFFER_WRITER]),
 });

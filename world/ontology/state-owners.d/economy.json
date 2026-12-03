@@ -28,6 +28,7 @@
   "ledger": {"primitiveWriter": {"ops": ["transfer"], "handler": "rules/economy/ledger.mjs#transferWriter"}},
   "trade": {"primitiveWriter": {"ops": ["trade"], "handler": "rules/economy/trade.mjs#tradeWriter"}},
   "offers": {"primitiveWriter": {"ops": ["offer.post", "offer.cancel", "offer.accept"], "handler": "rules/economy/offers.mjs#offerWriter"}},
+  "offersTerminate": {"terminationCleanup": {"kinds": ["org", "person"], "handler": "rules/economy/offers.mjs#cancelOffersOnTerminate", "sortKey": 1}},
   "ledgerTerminate": {"terminationCleanup": {"kinds": ["org", "person"], "handler": "rules/economy/ledger.mjs#settleAccountsOnTerminate", "sortKey": 2}}
  },
  "pathTypes": {

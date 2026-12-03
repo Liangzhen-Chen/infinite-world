@@ -5,13 +5,14 @@
 // 不认谁是化身：postOffer / cancelOffer / acceptOffer 玩家与 NPC 同一入口；玩家原语写者（offer.post / offer.cancel / offer.accept）另在解析期与写入期各核一遍玩家只动自己受控实体的一腿。
 // 菜单入口（PLAY1 买卖入口）：offersFacing / offersInView / offerHere / payingAccount 是只读派生，供动作候选、视图与付款账户读数；
 // offer.post 可给 wantResource 代替 wantTo（写者取已有随身同资源账户或开新批次），offer.accept 写者先核付款腿付不付得出、给可读拒因。三个规则函数的成交语义不变。
-// 要约账簿 tradeOffers（唯一写者本文件，state-owners.d/economy.json）：过期的 open 要约在下一次写入时标 expired；已终结（filled / cancelled / expired）的要约
-// 按成交记录同一观测窗口（rules.valuation.tradeWindowMinutes）在终结后滚动清掉，账簿不无限膨胀。
+// 要约账簿 tradeOffers（唯一写者本文件，state-owners.d/economy.json）：offers 只放未结的单；过期的 open 要约在下一次写入时标 expired，
+// 已终结（filled / cancelled / expired）的移进 closed，按成交记录同一观测窗口（rules.valuation.tradeWindowMinutes）在终结后滚动清掉。挂单者终止时他的未结单自动撤销。
 import { KernelError } from '../../kernel/errors.mjs';
 import { readPath, writePath, kindOfEntity } from '../../kernel/storage.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { controlledByPlayer } from '../social/control.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
+import { registerTerminationCleanup } from '../lifecycle/terminate.mjs';
 import { accountsOf, parseAccount, isSpendable, openAccount, lotSpot, vocabEntry, FAM } from './ledger.mjs';
 import { zoneAt } from '../place/zone.mjs';
 import { bilateralTrade, tradeWindow, whereOf, requireCommandable, receivingAccount } from './trade.mjs';
@@ -26,12 +27,12 @@ const isQty = (/** @type {unknown} */ v) => Number.isSafeInteger(v) && Number(v)
  * @typedef {{id: string, seq: number, maker: string, counterparty: string | null, place: string | null,
  *   give: {account: string, resource: string, qty: number}, want: {toAccount: string, resource: string, qty: number},
  *   createdAtMinute: number, expiresAtMinute: number | null, closedAtMinute: number | null, status: string}} Offer */
-/** 要约账簿（struct:tradeOffers）。 @typedef {{next: number, offers: Offer[]}} OfferBook */
+/** 要约账簿（struct:tradeOffers）。 @typedef {{next: number, offers: Offer[], closed: Offer[]}} OfferBook */
 
 /** 要约账簿（没写过即空）。只读。 @param {OfferEngine} engine @param {object} state @returns {Readonly<OfferBook>} */
 function bookOf(engine, state) {
   const v = Object(readPath(state, engine.P.tradeOffers()));
-  return { next: Number.isSafeInteger(v.next) ? v.next : 0, offers: Array.isArray(v.offers) ? v.offers : [] };
+  return { next: Number.isSafeInteger(v.next) ? v.next : 0, offers: Array.isArray(v.offers) ? v.offers : [], closed: Array.isArray(v.closed) ? v.closed : [] };
 }
 
 /**
@@ -42,16 +43,25 @@ function writeBook(engine, state, book, patch, tx) {
   const now = clockMinute(engine, state);
   const from = now - tradeWindow(engine);
   const replaced = book.offers.some((o) => o.id === patch.id);
-  const offers = (replaced ? book.offers.map((o) => (o.id === patch.id ? patch : o)) : [...book.offers, patch])
-    .map((o) => (o.status === STATUS.open && o.expiresAtMinute !== null && o.expiresAtMinute <= now ? { ...o, status: STATUS.expired, closedAtMinute: o.expiresAtMinute } : o))
-    .filter((o) => o.closedAtMinute === null || o.closedAtMinute > from)
-    .map((o) => ({ ...o, give: { ...o.give }, want: { ...o.want } }));
-  writePath(state, engine.P.tradeOffers(), { next: replaced ? book.next : book.next + 1, offers }, tx);
+  const all = (replaced ? book.offers.map((o) => (o.id === patch.id ? patch : o)) : [...book.offers, patch])
+    .map((o) => (o.status === STATUS.open && o.expiresAtMinute !== null && o.expiresAtMinute <= now ? { ...o, status: STATUS.expired, closedAtMinute: o.expiresAtMinute } : o));
+  const copy = (/** @type {Offer} */ o) => ({ ...o, give: { ...o.give }, want: { ...o.want } });
+  writePath(state, engine.P.tradeOffers(), {
+    next: replaced ? book.next : book.next + 1,
+    offers: all.filter((o) => o.status === STATUS.open).map(copy),
+    closed: [...book.closed, ...all.filter((o) => o.status !== STATUS.open)].filter((o) => Number(o.closedAtMinute) > from).sort((a, b) => a.seq - b.seq).map(copy),
+  }, tx);
+}
+
+/** 账簿里未结与已结的全部要约。 @param {OfferEngine} engine @param {object} state @returns {Offer[]} */
+function everyOffer(engine, state) {
+  const book = bookOf(engine, state);
+  return [...book.offers, ...book.closed];
 }
 
 /** 按 id 找要约（没有即 E-EFF-PARAM）。 @param {OfferEngine} engine @param {object} state @param {unknown} id @returns {Offer} */
 function offerOf(engine, state, id) {
-  const o = bookOf(engine, state).offers.find((x) => x.id === id);
+  const o = everyOffer(engine, state).find((x) => x.id === id);
   if (o === undefined) throw param(`offer ${JSON.stringify(id)}: no such offer`);
   return o;
 }
@@ -177,7 +187,7 @@ export function offersInView(engine, state, who) {
 
 /** 按 id 找要约，没有即 null（只读；菜单读数用，不抛）。 @param {OfferEngine} engine @param {object} state @param {unknown} id @returns {Offer | null} */
 export function offerOrNull(engine, state, id) {
-  return bookOf(engine, state).offers.find((o) => o.id === id) ?? null;
+  return everyOffer(engine, state).find((o) => o.id === id) ?? null;
 }
 
 /**
@@ -247,6 +257,20 @@ export function offerWriter(engine, state, effect) {
     requireCommandable(engine, state, o.give.account);
   }, (tx) => cancelOffer(engine, state, { offer: effect.offer, by: maker() }, tx));
 }
+
+/**
+ * 终止清理（state-owners systems.offersTerminate.terminationCleanup）：挂单者终止时撤销他名下全部未结要约（不留应不掉的单）。
+ * @param {Object} engine @param {object} state @param {{id: string}} info @param {unknown} tx
+ */
+export function cancelOffersOnTerminate(engine, state, info, tx) {
+  const e = /** @type {OfferEngine} */ (engine);
+  for (const o of bookOf(e, state).offers.filter((x) => x.maker === info.id)) {
+    writeBook(e, state, bookOf(e, state), { ...o, status: STATUS.cancelled, closedAtMinute: clockMinute(e, state) }, tx);
+  }
+}
+
+/** 撤单清理函数的登记项（economy 域 manifest 收齐）。 */
+export const CANCEL_OFFERS_CLEANUP = registerTerminationCleanup('rules/economy/offers.mjs#cancelOffersOnTerminate', cancelOffersOnTerminate);
 
 /** offer.* 原语写者的登记项（systems.offers.primitiveWriter；economy 域 manifest 收齐）。 */
 export const OFFER_WRITER = registerPrimitiveWriter('rules/economy/offers.mjs#offerWriter', offerWriter);

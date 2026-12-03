@@ -69,7 +69,7 @@ const FIELDS = {
   'struct:pos': ['w', 'x', 'y', 'z', 'coarse'],
   'struct:holderHoldings': [], // 勘误 1127h1：卷二 :256 增行，值是 map<EdgeId, struct:holding>，没有 struct 字段
   'struct:tradeLog': ['next', 'records'], // 总纲 1.2、6.3：双边成交记录（只存客观事实）
-  'struct:tradeOffers': ['next', 'offers'], // 总纲 1.2、6.3：双边要约（挂单方对自己一腿的客观承诺）
+  'struct:tradeOffers': ['next', 'offers', 'closed'], // 总纲 1.2、6.3：双边要约（挂单方对自己一腿的客观承诺）
 };
 
 // 数值字段的卷文单位（integer / number 同此；记号按卷二 §1.5 原表）。
@@ -106,7 +106,7 @@ const NUMERIC = {
   'struct:memberRange': { from: ['integer', 'count'], to: ['integer', 'count'], bornMinute: ['integer', 'minute'] },
   'struct:pos': { w: ['integer', 'count'], x: ['integer', 'count'], y: ['integer', 'count'], z: ['integer', 'count'] },
   'struct:tradeLog': { next: ['integer', 'count'], 'records[].seq': ['integer', 'count'], 'records[].atMinute': ['integer', 'minute'], 'records[].legs[].qty': ['integer', '<该资源种类行的 unit>'] },
-  'struct:tradeOffers': { next: ['integer', 'count'], 'offers[].seq': ['integer', 'count'], 'offers[].give.qty': ['integer', '<该资源种类行的 unit>'], 'offers[].want.qty': ['integer', '<该资源种类行的 unit>'], 'offers[].createdAtMinute': ['integer', 'minute'], 'offers[].expiresAtMinute': ['integer', 'minute'], 'offers[].closedAtMinute': ['integer', 'minute'] },
+  'struct:tradeOffers': { next: ['integer', 'count'], 'offers[].seq': ['integer', 'count'], 'offers[].give.qty': ['integer', '<该资源种类行的 unit>'], 'offers[].want.qty': ['integer', '<该资源种类行的 unit>'], 'offers[].createdAtMinute': ['integer', 'minute'], 'offers[].expiresAtMinute': ['integer', 'minute'], 'offers[].closedAtMinute': ['integer', 'minute'], 'closed[].seq': ['integer', 'count'], 'closed[].give.qty': ['integer', '<该资源种类行的 unit>'], 'closed[].want.qty': ['integer', '<该资源种类行的 unit>'], 'closed[].createdAtMinute': ['integer', 'minute'], 'closed[].expiresAtMinute': ['integer', 'minute'], 'closed[].closedAtMinute': ['integer', 'minute'] },
 };
 
 const NUM = /^(integer|number)(?::(\S+|<[^>]+>))?(?: nullable)?$/;

@@ -10,6 +10,8 @@
 //   成的可能 = (成 + 1) ÷ (成 + 没成 + 2)（拉普拉斯法则：没试过是一半）。远处有没有、枯没枯，不读世界真值，到了才知道。
 // 买卖（economy/trade-mind.mjs）：拿主意时先应同地合条件的求购单；补不了的需要（手边、眼前、记得的地方都没有）先应同地合适的卖单，再对账自己的求购单。
 // 应单做工（rules/act/work-mind.mjs）：本人一条需要都没感觉到时，接同地求购单做工交割；接了的单记在 minds.<本人>.job。
+// 上市（economy/surplus.mjs）：没感觉到需要、又没工可做时，自家有超出边际的货就从住处拿起来挑到本聚落市集应单（或照亲历成交价挂卖单）；
+//   到了市集没卖出去，记下当时的余量（minds.<本人>.stall），自家有人记着不低于此刻余量的扑空就不再去。补不了需要、手上有钱又无事可做的，走去市集挂求购单。
 // 只有开局安置的居民有这份记录；玩家的化身由玩家拿主意，没有记录，不按“是不是玩家”分支。代码不认任何动作、物品、地点、需要或材料代号。
 import { canonical, kindOfEntity, readPath, writePath, deleteMatch } from '../../kernel/storage.mjs';
 import { dueBy, firstDue } from '../../kernel/scheduler.mjs';
@@ -34,7 +36,9 @@ import { sleepMinutes } from '../status/sleep.mjs';
 import { stomachEasesAt } from '../status/stomach.mjs';
 import { perceivedAt8, stageMarks8 } from '../status/urge.mjs';
 import { walkMinutes } from '../travel/walk.mjs';
-import { buyFromAsks, reconcileBids, sellSurplus } from '../economy/trade-mind.mjs';
+import { unslowedPieces } from '../travel/trip.mjs';
+import { buyFromAsks, hasMedium, reconcileAsks, reconcileBids, sellSurplus } from '../economy/trade-mind.mjs';
+import { householdOf, marketOf, pantryOf } from '../economy/surplus.mjs';
 
 /** @typedef {import('../status/ingest.mjs').IngestEngine & import('../status/sleep.mjs').SleepEngine & import('../travel/walk.mjs').WalkEngine} MindEngine */
 /** @typedef {import('../status/need.mjs').NeedCourse} Course */
@@ -197,7 +201,11 @@ export function decide(engine, state, id, at) {
   const pos = dim(engine, state, kindOfEntity(engine, state, id), id, 'pos').value;
   const chain = placeChainOf(engine, state, pos);
   // 同地有人求购、本人手边相对富余的货，先应单（economy/trade-mind.mjs；卖了之后手边的货现读）。买到货的人是当面拿到的，下一分钟就会再想（手上正忙的做完再想）。
-  heard(engine, state, sellSurplus(engine, state, id, at, () => atHand(engine, state, id), courses), at + 1);
+  /** @type {import('../economy/trade-mind.mjs').TradeEvent[]} 买卖事务发出的事件 */
+  const events = [];
+  const buyers = sellSurplus(engine, state, id, at, () => atHand(engine, state, id), courses, events);
+  heard(engine, state, buyers, at + 1);
+  if (buyers.length > 0) forget(engine, state, id);
   const hand = atHand(engine, state, id);
   // 接下的单：撤了、成交了（含上面刚应掉的）、过期了即忘掉；吃喝睡打断时留着。
   const accepted = readPath(state, P.minds_job(id));
@@ -232,8 +240,14 @@ export function decide(engine, state, id, at) {
     return steps.map((o) => ({ need: c.row.id, o, left }));
   });
   // 补不了的：同地有合适的卖单就买下，买到了从头再想（手边有了就吃上）。求购单在选定这一刻做什么之后再对账（见下）。
-  if (buyFromAsks(engine, state, id, at, unmet, courses)) return decide(engine, state, id, at);
+  if (buyFromAsks(engine, state, id, at, unmet, courses, events)) return [...events, ...decide(engine, state, id, at)];
   ranked.sort((a, b) => better(a, b));
+  const market = marketOf(engine, state, id);
+  /** 对账本人在这儿的买卖单（到期 = 下一次拿主意）。 @param {number | null} expires */
+  const trade = (expires) => {
+    reconcileBids(engine, state, id, at, unmet, courses, known, expires, events);
+    reconcileAsks(engine, state, id, at, felt.length === 0 ? market : null, courses, expires, events);
+  };
   // 一条需要都没感觉到：接着做接下的单，或看同地有没有可接的。做不下去即忘掉那张单。
   const work = felt.length === 0 ? workStep(engine, state, id, job, courses, at) : null;
   if (felt.length === 0) job = work?.offer ?? null;
@@ -241,22 +255,33 @@ export function decide(engine, state, id, at) {
     const started = startActivity(engine, state, { actor: id, effects: work.effects }, id);
     if (started.ok) {
       remember(engine, state, id, { known, goal: null, wake: null, job });
-      reconcileBids(engine, state, id, at, unmet, courses, known, Number(readPath(state, P.activities_due(id)) ?? at));
-      return started.events;
+      trade(Number(readPath(state, P.activities_due(id)) ?? at));
+      return [...events, ...started.events];
     }
-    if (terminated(engine, state, id).ok) return started.events;
+    if (terminated(engine, state, id).ok) return [...events, ...started.events];
     job = null;
   }
   for (const { o } of ranked) {
     const started = startActivity(engine, state, { actor: id, effects: o.effects }, id);
     if (!started.ok) {
-      if (terminated(engine, state, id).ok) return started.events;
+      if (terminated(engine, state, id).ok) return [...events, ...started.events];
       continue;
     }
     remember(engine, state, id, { known, goal: o.goal, wake: null, job });
     // 求购单只在本人还在这儿的时候作数：到期 = 这件事做完（走路到了才换位置），那时会再想。
-    reconcileBids(engine, state, id, at, unmet, courses, known, Number(readPath(state, P.activities_due(id)) ?? at));
-    return started.events;
+    trade(Number(readPath(state, P.activities_due(id)) ?? at));
+    return [...events, ...started.events];
+  }
+  // 没别的可做：没感觉到需要的挑余粮上市；有补不了的需要、手上有钱的走去市集。
+  const errand = felt.length === 0 ? sellTrip(engine, state, id, at, market) : buyTrip(engine, state, id, market, unmet, courses);
+  if (errand !== null) {
+    const started = startActivity(engine, state, { actor: id, effects: errand }, id);
+    if (started.ok) {
+      remember(engine, state, id, { known, goal: null, wake: null, job });
+      trade(Number(readPath(state, P.activities_due(id)) ?? at));
+      return [...events, ...started.events];
+    }
+    if (terminated(engine, state, id).ok) return [...events, ...started.events];
   }
   // 眼前有、只是这会儿吃不下：等到身体收得了一件，或胃里腾出地方再想。
   const waits = felt.flatMap((c) => usableAt(engine, state, id, at, c, [
@@ -267,8 +292,60 @@ export function decide(engine, state, id, at) {
   const times = marks === null ? waits : [...waits, marks];
   const wake = times.length === 0 ? null : Math.min(...times);
   remember(engine, state, id, { known, goal: null, wake, job });
-  reconcileBids(engine, state, id, at, unmet, courses, known, wake);
-  return [];
+  trade(wake);
+  return events;
+}
+
+/** 扑空记录清掉。 @param {MindEngine} engine @param {object} state @param {string} id */
+function forget(engine, state, id) {
+  const path = engine.P.minds_stall(id);
+  if (readPath(state, path) === undefined) return;
+  const r = runTransaction(engine, state, (tx) => { deleteMatch(engine, state, path.pattern, path.segs, tx); });
+  if (!r.ok) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `stall memory of ${id} cannot be cleared: ${String(r.code)}`);
+}
+
+/**
+ * 挑余粮上市的下一步（见文件头）：随身已经带着超出自家边际的货就走去市集；还放在眼前的住处就先拿起来。到了市集没卖掉的记下余量。没有可做的为 null。
+ * @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @param {string | null} market @returns {Array<Record<string, unknown>> | null}
+ */
+function sellTrip(engine, state, id, at, market) {
+  if (market === null) return null;
+  const pantry = pantryOf(engine, state, id, at);
+  const goods = [...pantry.stock.keys()].sort().flatMap((resource) => {
+    const spare = pantry.spare(resource);
+    return spare > 0 ? [{ resource, spare }] : [];
+  });
+  const total = goods.reduce((n, g) => n + g.spare, 0);
+  if (total === 0) return null;
+  if (householdOf(engine, state, id).members.some((m) => Number(readPath(state, engine.P.minds_stall(m)) ?? 0) >= total)) return null;
+  const hand = atHand(engine, state, id).map((account) => ({ account, ...parseAccount(engine, account), spot: lotSpot(engine, state, account), balance: accountsOf(engine, state, parseAccount(engine, account).holder).find((a) => a.account === account)?.balance ?? 0 }));
+  const carried = hand.some((a) => a.holder === id && a.spot === null && goods.some((g) => g.resource === a.resource));
+  if (placeOf(engine, state, id) === market) {
+    if (carried) {
+      const r = runTransaction(engine, state, (tx) => { writePath(state, engine.P.minds_stall(id), total, tx); });
+      if (!r.ok) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `stall memory of ${id} cannot be written: ${String(r.code)}`);
+    }
+    return null;
+  }
+  if (possible(() => walkMinutes(engine, state, id, market)) === null) return null;
+  if (carried) return [{ op: 'walk', actor: id, place: market }];
+  for (const g of goods) {
+    const stored = hand.find((a) => a.resource === g.resource && a.spot !== null);
+    if (stored === undefined) continue;
+    const { minutes } = Object(ruleValue(engine.docData, 'social', 'stow'));
+    const item = String(physicalItemOf(engine, g.resource));
+    const massKg = Number(dim(engine, state, kindOfEntity(engine, state, item), item, 'massKg').value);
+    const qty = unslowedPieces(engine, state, id, massKg, Math.min(g.spare, stored.balance));
+    if (qty < 1) continue;
+    return [{ op: 'stow', actor: id, account: stored.account, qty, direction: pickDirection(engine) }, { op: 'time', minutes: Number(minutes) }];
+  }
+  return null;
+}
+
+/** 有补不了的需要、手上有可出价的钱、不在市集上：走去市集。 @param {MindEngine} engine @param {object} state @param {string} id @param {string | null} market @param {ReadonlyArray<Course>} unmet @param {ReadonlyArray<Course>} courses @returns {Array<Record<string, unknown>> | null} */
+function buyTrip(engine, state, id, market, unmet, courses) {
+  if (market === null || unmet.length === 0 || placeOf(engine, state, id) === market || !hasMedium(engine, state, id, courses)) return null;
+  return possible(() => walkMinutes(engine, state, id, market)) === null ? null : [{ op: 'walk', actor: id, place: market }];
 }
 
 /** 眼前（随身、自己住处、所在取用点）能补这条需要的物品。 @param {MindEngine} engine @param {object} state @param {string} id @param {string} need @param {string[]} hand @param {readonly string[]} chain @returns {string[]} */

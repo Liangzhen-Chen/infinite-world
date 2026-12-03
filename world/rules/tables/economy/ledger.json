@@ -113,6 +113,27 @@
    "source": "卷六 §2.5 :224（alert；空 = 不限）",
    "grade": "designed",
    "basis": "物理律通道各格写空（不预警）；全书无值，待整体经济验收标定（K3-08）"
+  },
+  {
+   "key": "sellBuffer",
+   "value": {"attr": "attr_spirit", "attrRange": [0, 99], "days": [10, 28]},
+   "source": "docs/统一底层设计总纲.md :336（安全边际随个体谨慎程度连续浮动，严禁全局固定天数）；李白 2026-12-02 裁定 Q3",
+   "grade": "designed",
+   "basis": "design_spec。卖方给自家留几天的量：本人一项先天属性在 attrRange 内线性映射到 days 区间（rules/economy/surplus.mjs#bufferDays8）；属性与区间都只在这里改"
+  },
+  {
+   "key": "marketFacilityTypes",
+   "value": ["fac_trading_post"],
+   "source": "李白 2026-12-02 裁定 Q4（市集从设施与聚落数据识别）；facility_type 交易点行（李白 11-24 事件 e6937a77）",
+   "grade": "designed",
+   "basis": "哪些设施类型算大家赶集换货的地方（rules/economy/surplus.mjs#marketOf 读）；不认任何地点代号"
+  },
+  {
+   "key": "residentMoney",
+   "value": {"byOrgKind": {"orgkind_town": 15, "orgkind_village": 5}, "waterAccess": "water_navigable", "waterAccessCount": 15, "fundsDimension": "genesisFunds"},
+   "source": "李白 2026-12-02 裁定 Q2 与第二轮裁定（集镇、码头成人 15，农庄成人 5）；量级同 origin 族 wanderer startingMoney 15",
+   "grade": "designed",
+   "basis": "design_spec。手写居民（有住处、无出身起始钱）开局随身铜钱：按住处所归聚落组织的种类取枚数，聚落驻地临通航水体（码头）取 waterAccessCount；钱种取该组织公库开局钱种（fundsDimension 非零项第一种）；只发给开局即成年的人，第 0 日经账本入账（rules/economy/endow.mjs）"
   }
  ]
 }

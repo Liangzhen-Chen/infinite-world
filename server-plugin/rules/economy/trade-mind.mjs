@@ -6,23 +6,25 @@
 //    v1 只拿交换媒介出价，不拿锅、罐、衣物等有物理用途的器物以物易物（李白 12-02：免得把生存器具换掉）。
 //    到期 = 本人下一次拿主意（手上的事做完或下一次醒来；走路到了才换位置，所以单子只在本人还在挂单处时作数）。
 //    再拿主意时 (地点, 付款账户, q, 出价) 没变就留着不重挂（李白守卫 1），变了先撤再挂；需要缓过来就撤。每人每种所需物至多一张。
-// ② 应求购单（卖）：本人此刻感觉不到这种货能补的任何一条需要（严重度严格低于本人的感知点 urge.mjs#perceivedAt8；李白 12-02 批），卖后手边还剩至少一件，且卖后本人可撑天数 ≥ 买方买后可撑天数（相对富余流向相对短缺）；
+// ② 应求购单（卖）：本人此刻感觉不到这种货能补的任何一条需要（严重度严格低于本人的感知点 urge.mjs#perceivedAt8；李白 12-02 批），卖后手边还剩至少一件，且卖后自家仍够吃到本人的安全边际（surplus.mjs；不读买方任何私事）；
 //    多张单子按每件出价从高到低（交叉相乘比），平手按要约序号。价由买方出，卖方接受任何正的对价。
+// ④ 挂卖单：只在市集上、只照本人亲自成交过的价（reconcileAsks）；没有成交史不自己造价。
 // ③ 应卖单（买）：①的镜像：需要补不了时，同地有卖单给出能补它的货、要的是交换媒介且本人付得起、且每件要价不高于本人此刻的每件出价，就按每件要价从低到高应单。
 // 交出去的只能是随身的批次：放在某处的货（lotSpot 有值，如住处地上的家户存粮）账本一律不许隔空转手，先拿起来才卖得了（ledger.mjs#transfer）。
-// 可撑天数 = (件数 × 每件能减的严重度 − 此刻严重度) ÷ 醒着每天涨的严重度，对这种货能补的各条需要取最小；全按 status/need.mjs#needCourses 与 ingest.mjs#pieceRelief 现算。
+// 严重度与每件能减多少全按 status/need.mjs#needCourses 与 ingest.mjs#pieceRelief 现算。
 import { KernelError } from '../../kernel/errors.mjs';
 import { readPath, kindOfEntity } from '../../kernel/storage.mjs';
 import { dimOrNull } from '../../kernel/dimensions.mjs';
 import { runTransaction } from '../../kernel/transaction.mjs';
-import { fixedDivide8, fixedUnits8 } from '../../kernel/det-math.mjs';
+import { fixedUnits8 } from '../../kernel/det-math.mjs';
 import { terminated } from '../body/action-capacity.mjs';
 import { needCourses } from '../status/need.mjs';
 import { pieceRelief } from '../status/ingest.mjs';
 import { perceivedAt8 } from '../status/urge.mjs';
 import { resourceOfItem } from '../social/outfit.mjs';
 import { accountsOf, isSpendable, lotSpot, openAccount, parseAccount, physicalItemOf } from './ledger.mjs';
-import { whereOf } from './trade.mjs';
+import { tradeRecords, whereOf } from './trade.mjs';
+import { pantryOf } from './surplus.mjs';
 import { postOffer, cancelOffer, acceptOffer } from './offers.mjs';
 
 /** @typedef {import('../act/mind.mjs').MindEngine & import('./offers.mjs').OfferEngine} TradeMindEngine */
@@ -71,15 +73,6 @@ function reliefOf(engine, state, who, resource, courses) {
 }
 
 /**
- * 有 pieces 件这种货能撑几天（10⁸ 标度）：各条它能补、醒着会涨的需要里最小的 (件数 × 每件 − 此刻严重度) ÷ 每天涨的；没有一条即 null。
- * @param {TradeMindEngine} engine @param {object} state @param {string} who @param {string} resource @param {number} pieces @param {ReadonlyArray<Course>} courses @returns {bigint | null}
- */
-export function daysOf(engine, state, who, resource, pieces, courses) {
-  const days = reliefOf(engine, state, who, resource, courses).filter(({ c }) => c.awake > 0n).map(({ c, piece }) => fixedDivide8(piece * BigInt(pieces) - c.s, c.awake));
-  return days.length === 0 ? null : days.reduce((a, b) => (b < a ? b : a));
-}
-
-/**
  * 交换媒介：实物、物品行没有任何功用类（不是容器、工具、衣物……），对本人任何需要都没有供给，即除了拿去换别的东西没有别的用处。只读数据里的物理事实，不认任何资源或物品代号。
  * @param {TradeMindEngine} engine @param {object} state @param {string} who @param {string} resource @param {ReadonlyArray<Course>} courses @returns {boolean}
  */
@@ -91,25 +84,13 @@ function isMedium(engine, state, who, resource, courses) {
 }
 
 /**
- * 买方照这张单买到手之后，这种货他能撑几天；读不出他的身体即 null。
- * @param {TradeMindEngine} engine @param {object} state @param {Offer} o @param {number} at @returns {bigint | null}
+ * 应求购单的守卫（见文件头 ②）：自己没感觉到这种货能补的需要、买方还在、照 change 变动后自家仍够边际。应单与居民接单做工（rules/act/work-mind.mjs）同一处判。
+ * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {Offer} o @param {ReadonlyMap<string, number>} change @param {ReadonlyArray<Course>} courses @param {number} at @returns {boolean}
  */
-export function buyerDays(engine, state, o, at) {
-  const theirs = readable(() => needCourses(engine, state, o.maker, at));
-  const own = accountsOf(engine, state, o.maker).filter((a) => a.balance > 0 && isSpendable(engine, a.purpose));
-  return theirs === null ? null : daysOf(engine, state, o.maker, o.want.resource, stockOf(engine, own, o.want.resource) + o.want.qty, theirs);
-}
-
-/**
- * 应求购单的守卫（见文件头 ②）：卖后手边还剩 rest 件时，这张单应不应。应单与居民接单做工（rules/act/work-mind.mjs）同一处判。
- * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {Offer} o @param {number} rest @param {ReadonlyArray<Course>} courses @param {number} at @returns {boolean}
- */
-export function maySell(engine, state, id, o, rest, courses, at) {
+export function maySell(engine, state, id, o, change, courses, at) {
   const mine = reliefOf(engine, state, id, o.want.resource, courses);
   if (mine.length === 0 || mine.some(({ c }) => c.s >= (perceivedAt8(engine, state, id, c.row) ?? 0n) && c.s > 0n) || terminated(engine, state, o.maker).ok) return false;
-  const left = daysOf(engine, state, id, o.want.resource, rest, courses);
-  const after = buyerDays(engine, state, o, at);
-  return left !== null && after !== null && left >= after;
+  return pantryOf(engine, state, id, at).keeps(change);
 }
 
 /** 余额。 @param {ReadonlyArray<{account: string, balance: number}>} xs @param {string} resource @param {TradeMindEngine} engine */
@@ -124,16 +105,22 @@ function balancesOf(engine, state, hand) {
   });
 }
 
-/** 在一个事务里做一件挂、撤、应；写者拒绝即 false。 @param {TradeMindEngine} engine @param {object} state @param {(tx: unknown) => void} f */
-function attempt(engine, state, f) {
-  return runTransaction(engine, state, f).ok === true;
+/** 事务发出、要记进日志的事件。 @typedef {ReturnType<typeof runTransaction>['events']} Events */
+
+/** 记进日志的事件。 @typedef {Readonly<{verb: string, payload: object, targets: readonly string[]}>} TradeEvent */
+
+/** 在一个事务里做一件挂、撤、应；写者拒绝即 false。成了的事件收进 events（由 decide 交给日志）。 @param {TradeMindEngine} engine @param {object} state @param {TradeEvent[]} events @param {(tx: unknown) => void} f */
+function attempt(engine, state, events, f) {
+  const r = runTransaction(engine, state, f);
+  if (r.ok) events.push(...(r.events ?? []));
+  return r.ok === true;
 }
 
 /**
  * 卖：本人此刻手边有、而同地有人求购的货，按 ② 的条件应单，一张接一张直到没有合条件的。返回买到货的人（按成交先后；当面交割，他们此刻知道自己有了货）。
- * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {() => string[]} handOf @param {ReadonlyArray<Course>} courses @returns {string[]}
+ * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {() => string[]} handOf @param {ReadonlyArray<Course>} courses @param {TradeEvent[]} [events] @returns {string[]}
  */
-export function sellSurplus(engine, state, id, at, handOf, courses) {
+export function sellSurplus(engine, state, id, at, handOf, courses, events = []) {
   if (!bookOffers(engine, state).some((o) => o.status === OPEN && o.maker !== id)) return [];
   const place = whereOf(engine, state, id)?.[0] ?? null;
   /** @type {string[]} */
@@ -141,7 +128,7 @@ export function sellSurplus(engine, state, id, at, handOf, courses) {
   for (;;) {
     const hand = balancesOf(engine, state, handOf());
     const asks = openAt(engine, state, place, at).filter((o) => o.maker !== id && (o.counterparty === null || o.counterparty === id) && stockOf(engine, hand, o.want.resource) > o.want.qty);
-    const fits = asks.filter((o) => maySell(engine, state, id, o, stockOf(engine, hand, o.want.resource) - o.want.qty, courses, at)).sort((a, b) => {
+    const fits = asks.filter((o) => maySell(engine, state, id, o, new Map([[o.want.resource, -o.want.qty]]), courses, at)).sort((a, b) => {
       const x = BigInt(a.give.qty) * BigInt(b.want.qty);
       const y = BigInt(b.give.qty) * BigInt(a.want.qty);
       return x > y ? -1 : x < y ? 1 : a.seq - b.seq;
@@ -149,7 +136,7 @@ export function sellSurplus(engine, state, id, at, handOf, courses) {
     const done = fits.find((o) => {
       const from = hand.filter((x) => parseAccount(engine, x.account).resource === o.want.resource && x.balance >= o.want.qty && lotSpot(engine, state, x.account) === null)
         .sort((a, b) => b.balance - a.balance || (a.account < b.account ? -1 : 1))[0];
-      return from !== undefined && attempt(engine, state, (tx) => { acceptOffer(engine, state, { offer: o.id, from: from.account }, tx); });
+      return from !== undefined && attempt(engine, state, events, (tx) => { acceptOffer(engine, state, { offer: o.id, from: from.account }, tx); });
     });
     if (done === undefined) return sold;
     sold.push(done.maker);
@@ -166,6 +153,9 @@ function payingAccount(engine, state, id, resource, courses) {
     .map((a) => ({ account: a.account, balance: a.balance }))
     .sort((a, b) => b.balance - a.balance || (a.account < b.account ? -1 : 1))[0] ?? null;
 }
+
+/** 本人有没有可拿来出价的钱（随身、可支配、有余额的交换媒介）。 @param {TradeMindEngine} engine @param {object} state @param {string} id @param {ReadonlyArray<Course>} courses */
+export const hasMedium = (engine, state, id, courses) => payingAccount(engine, state, id, '', courses) !== null;
 
 /** 出价：clamp(⌈W × s⌉, 1, W)。 @param {number} w @param {bigint} s */
 const bidOf = (w, s) => Math.min(w, Math.max(1, Number(ceilDiv(BigInt(w) * s, fixedUnits8(1)))));
@@ -195,9 +185,9 @@ function bidsFor(engine, state, id, unmet, courses, known) {
 
 /**
  * 买：补不了的需要，同地有卖单给出能补它的货、本人付得起、每件要价不高于本人此刻每件出价的，按每件要价从低到高应一张。成交即 true（本人随即再拿主意吃上）。
- * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {ReadonlyArray<Course>} unmet @param {ReadonlyArray<Course>} courses @returns {boolean}
+ * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {ReadonlyArray<Course>} unmet @param {ReadonlyArray<Course>} courses @param {TradeEvent[]} events @returns {boolean}
  */
-export function buyFromAsks(engine, state, id, at, unmet, courses) {
+export function buyFromAsks(engine, state, id, at, unmet, courses, events) {
   if (unmet.length === 0 || !bookOffers(engine, state).some((o) => o.status === OPEN && o.maker !== id)) return false;
   const place = whereOf(engine, state, id)?.[0] ?? null;
   const mine = accountsOf(engine, state, id).filter((a) => a.balance > 0 && isSpendable(engine, a.purpose) && lotSpot(engine, state, a.account) === null);
@@ -220,7 +210,7 @@ export function buyFromAsks(engine, state, id, at, unmet, courses) {
     const y = BigInt(b.o.want.qty) * BigInt(a.o.give.qty);
     return x < y ? -1 : x > y ? 1 : a.o.seq - b.o.seq;
   });
-  return fits.some(({ o, from }) => attempt(engine, state, (tx) => { acceptOffer(engine, state, { offer: o.id, from }, tx); }));
+  return fits.some(({ o, from }) => attempt(engine, state, events, (tx) => { acceptOffer(engine, state, { offer: o.id, from }, tx); }));
 }
 
 /** 旧单的到期盖得住新到期（不会先于本人下一次拿主意过期、留出无单空窗）。null = 不过期。 @param {number | null} old @param {number | null} expires */
@@ -230,10 +220,10 @@ const covers = (old, expires) => old === null || (expires !== null && old >= exp
  * 对账本人的求购单：补不了的需要想挂的单与本人仍 open、未到期的单比，(地点, 付款账户, 出价, 件数) 都一样且旧单到期盖得住 expires 的留着，不一样或不再想要的撤掉，缺的挂上（到期 = expires）。
  * 已到期的旧单不撤（账簿下一次写入时自会标 expired）。
  * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {ReadonlyArray<Course>} unmet @param {ReadonlyArray<Course>} courses
- * @param {Record<string, Record<string, {item: string}>>} known @param {number | null} expires
+ * @param {Record<string, Record<string, {item: string}>>} known @param {number | null} expires @param {TradeEvent[]} events
  */
-export function reconcileBids(engine, state, id, at, unmet, courses, known, expires) {
-  const mine = bookOffers(engine, state).filter((/** @type {Offer} */ o) => o.maker === id && o.status === OPEN && (o.expiresAtMinute === null || o.expiresAtMinute > at));
+export function reconcileBids(engine, state, id, at, unmet, courses, known, expires, events) {
+  const mine = bookOffers(engine, state).filter((/** @type {Offer} */ o) => o.maker === id && o.status === OPEN && (o.expiresAtMinute === null || o.expiresAtMinute > at) && isMedium(engine, state, id, o.give.resource, courses));
   if (unmet.length === 0 && mine.length === 0) return;
   const wanted = bidsFor(engine, state, id, unmet, courses, known);
   const here = whereOf(engine, state, id)?.[0] ?? null;
@@ -242,15 +232,57 @@ export function reconcileBids(engine, state, id, at, unmet, courses, known, expi
   for (const o of mine) {
     const b = wanted.get(o.want.resource);
     if (b !== undefined && !kept.has(b.resource) && o.place === here && o.give.account === b.pay.account && o.give.qty === bidOf(b.pay.balance, b.s) && o.want.qty === b.q && covers(o.expiresAtMinute, expires)) { kept.add(b.resource); continue; }
-    attempt(engine, state, (tx) => { cancelOffer(engine, state, { offer: o.id, by: id }, tx); });
+    attempt(engine, state, events, (tx) => { cancelOffer(engine, state, { offer: o.id, by: id }, tx); });
   }
   for (const b of wanted.values()) {
     if (kept.has(b.resource) || (expires !== null && expires <= at)) continue;
     const purpose = parseAccount(engine, b.pay.account).purpose;
-    attempt(engine, state, (tx) => {
+    attempt(engine, state, events, (tx) => {
       const have = accountsOf(engine, state, id).filter((a) => a.resource === b.resource && a.purpose === purpose).map((a) => a.account).sort()[0];
       const wantTo = have ?? openAccount(engine, state, id, { kind: b.resource }, purpose, tx);
       postOffer(engine, state, { from: b.pay.account, qty: bidOf(b.pay.balance, b.s), wantTo, wantQty: b.q, expiresAtMinute: expires }, tx);
     });
   }
+}
+
+/**
+ * 本人在这个市集亲自成交过的、拿 resource 换交换媒介的最近一笔（件数与钱数）；没有即 null。
+ * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {string} market @param {string} resource @param {ReadonlyArray<Course>} courses
+ */
+function seenPrice(engine, state, id, market, resource, courses) {
+  for (const r of [...tradeRecords(engine, state)].reverse()) {
+    if (r.place !== market || !r.parties.includes(id)) continue;
+    const goods = r.legs.find((l) => l.resource === resource);
+    const money = r.legs.find((l) => l.resource !== resource && isMedium(engine, state, id, l.resource, courses));
+    if (goods !== undefined && money !== undefined) return { qty: goods.qty, coin: money.resource, price: money.qty };
+  }
+  return null;
+}
+
+/**
+ * 对账本人的卖单（见文件头 ④）：站在市集上、随身有超出自家边际的货、且在这儿亲自成交过这种货，就照那一笔挂一张；其余本人的卖单撤掉。到期同求购单。
+ * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {string | null} market @param {ReadonlyArray<Course>} courses @param {number | null} expires @param {TradeEvent[]} events
+ */
+export function reconcileAsks(engine, state, id, at, market, courses, expires, events) {
+  const mine = bookOffers(engine, state).filter((o) => o.maker === id && o.status === OPEN && (o.expiresAtMinute === null || o.expiresAtMinute > at) && !isMedium(engine, state, id, o.give.resource, courses));
+  const here = whereOf(engine, state, id)?.[0] ?? null;
+  const carried = market === null || here !== market ? [] : accountsOf(engine, state, id).filter((a) => a.balance > 0 && isSpendable(engine, a.purpose) && lotSpot(engine, state, a.account) === null);
+  const pantry = carried.length === 0 ? null : pantryOf(engine, state, id, at);
+  /** @type {Set<string>} */
+  const wanted = new Set();
+  for (const a of carried) {
+    if (pantry === null || wanted.has(a.resource)) continue;
+    const seen = seenPrice(engine, state, id, String(market), a.resource, courses);
+    if (seen === null || a.balance < seen.qty || pantry.spare(a.resource) < seen.qty) continue;
+    wanted.add(a.resource);
+    const old = mine.find((o) => o.give.account === a.account && o.place === here && o.give.qty === seen.qty && o.want.qty === seen.price && covers(o.expiresAtMinute, expires));
+    if (old !== undefined) { mine.splice(mine.indexOf(old), 1); continue; }
+    if (expires !== null && expires <= at) continue;
+    attempt(engine, state, events, (tx) => {
+      const have = accountsOf(engine, state, id).filter((x) => x.resource === seen.coin && x.purpose === a.purpose).map((x) => x.account).sort()[0];
+      const wantTo = have ?? openAccount(engine, state, id, { kind: seen.coin }, a.purpose, tx);
+      postOffer(engine, state, { from: a.account, qty: seen.qty, wantTo, wantQty: seen.price, expiresAtMinute: expires }, tx);
+    });
+  }
+  for (const o of mine) attempt(engine, state, events, (tx) => { cancelOffer(engine, state, { offer: o.id, by: id }, tx); });
 }

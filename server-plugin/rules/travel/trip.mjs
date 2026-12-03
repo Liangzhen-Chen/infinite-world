@@ -76,6 +76,22 @@ function speedOf(engine, state, subject, opts) {
 }
 
 /**
+ * 在现有负重上再背几件 massKg 千克的东西、步速仍不变慢：最多 max 件（挑货上路的客观上限，不让人背到走不动）。
+ * @param {TripEngine} engine @param {object} state @param {string} subject @param {number} massKg @param {number} max @returns {number}
+ */
+export function unslowedPieces(engine, state, subject, massKg, max) {
+  const now = speedOf(engine, state, subject, {});
+  const fits = (/** @type {number} */ n) => speedOf(engine, state, subject, { extraKg: n * massKg }) >= now;
+  if (max < 1 || !fits(1)) return 0;
+  // 负重越大越不会更快：从 1 倍增到超限，再对半收窄。
+  let low = 1;
+  for (let step = max; step > 0; step = step >> 1) {
+    if (low + step <= max && fits(low + step)) low += step;
+  }
+  return low;
+}
+
+/**
  * ⌈√n × cellM × p ÷ (S × q)⌉ 分钟（推导见 localTrip）：全程整数、无浮点。
  * @param {TripEngine} engine @param {bigint} n @param {bigint} p @param {bigint} q @returns {number}
  */
