@@ -76,6 +76,8 @@ export function readWorld() {
     // 效果族表与动作目录（卷二 §3.9、卷九 §2.2；S1-3a）。
     effectsDoc: json('dimensions/_effects.json'),
     actionDocs: readActionDocs(),
+    // 步行路网（地理单一数据源；李白 12-03 裁定 Q1 甲，rules/travel/routes.mjs 读）。
+    routesDoc: json('../geo/routes.json'),
   };
 }
 

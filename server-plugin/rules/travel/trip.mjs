@@ -11,13 +11,15 @@ import { kindOfEntity } from '../../kernel/storage.mjs';
 import { fixedUnits, fixedScale, fixedSqrtInt } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { moveSpeedOf } from '../body/load.mjs';
-import { governorOf, isSettlementOrg } from '../polity/govern.mjs';
+import { governorOf, isSettlementOrg, ORG_KIND } from '../polity/govern.mjs';
 import { zoneAt, placeChainOf, landCell } from '../place/zone.mjs';
+import { roadFrom } from './routes.mjs';
 import { landSeedKey } from './position.mjs';
 
-/** 本文件读的 engine 字段：位置读法与步速要的（zone.mjs、load.mjs、govern.mjs）合起来。 @typedef {import('../place/zone.mjs').ZoneEngine & import('../body/load.mjs').LoadEngine & import('../polity/govern.mjs').PolityEngine & {bake: {footprints: {cellsOf: (id: string) => ReadonlyArray<{w: number, x: number, y: number}>}}} & Parameters<typeof landSeedKey>[0]} TripEngine */
+/** 本文件读的 engine 字段：位置读法与步速要的（zone.mjs、load.mjs、govern.mjs）合起来。 @typedef {import('../place/zone.mjs').ZoneEngine & import('../body/load.mjs').LoadEngine & import('../polity/govern.mjs').PolityEngine & {bake: {footprints: {cellsOf: (id: string) => ReadonlyArray<{w: number, x: number, y: number}>}}} & Parameters<typeof landSeedKey>[0] & import('./routes.mjs').RouteEngine} TripEngine */
 
 const POS_DIM = 'pos';
+const SEAT_DIM = 'seat';
 const TRAVEL = 'travel';
 const TRIP_GAIT = 'localTripGait';
 const GRID = 'grid';
@@ -108,11 +110,34 @@ function minutesFor(engine, n, p, q) {
  * @param {TripEngine} engine @param {object} state @param {{subject: string, place: string}} trip @returns {number}
  */
 export function localWalk(engine, state, { subject, place }) {
-  const n = cellsWithinSettlement(engine, state, subject, place);
-  if (n === null) return 0;
+  const away = acrossRoad(engine, state, subject, place);
+  const squares = away === null ? [cellsWithinSettlement(engine, state, subject, place)] : away.squares;
+  if (squares[0] === null) return 0;
   const v = speedOf(engine, state, subject, {});
   if (v <= 0n) throw refuse(`${subject} cannot walk to ${place} with that load`, { reason: 'why_overloaded' });
-  return minutesFor(engine, n, fixedScale(), v);
+  // 路网段按米、两头按格，各段分别向上取整到整分钟。
+  const road = away === null ? 0 : Number((away.road + v - 1n) / v);
+  return squares.reduce((sum, n) => sum + (n === null ? 0 : minutesFor(engine, n, fixedScale(), v)), road);
+}
+
+/**
+ * 跨聚落单程（李白 12-03 裁定 Q1 甲）：两端各属一个聚落组织且不是同一个时，起点段（人到本聚落驻地的代表格）+ 驻地间路网最短路 + 终点段（对方驻地代表格到 place）。
+ * 同一聚落或两端不全是聚落的返回 null（交给聚落内读法判与拒）；路网走不通即拒。
+ * @param {TripEngine} engine @param {object} state @param {string} subject @param {string} place @returns {{squares: bigint[], road: bigint} | null}
+ */
+function acrossRoad(engine, state, subject, place) {
+  const pos = dim(engine, state, kindOfEntity(engine, state, subject), subject, POS_DIM).value;
+  const here = zoneAt(engine, state, pos);
+  const home = here === null ? null : governorOf(engine, state, here);
+  const there = governorOf(engine, state, place);
+  if (home === null || there === null || home.org === there.org || !isSettlementOrg(engine, state, home.org) || !isSettlementOrg(engine, state, there.org)) return null;
+  const [start, end] = [home.org, there.org].map((org) => String(dim(engine, state, ORG_KIND, org, SEAT_DIM).value));
+  const road = roadFrom(engine, state, start)(end);
+  if (road === null) throw refuse(`${subject} at ${here} and ${place}: no walkable road from ${start} to ${end}`, { reason: 'why_road_uncharted' });
+  const gate = (/** @type {string} */ seat) => landCell(engine, state, { place: seat, kind: engine.bake.placeTree.kind, seedKey: landSeedKey(engine, state, seat, SITE_MINUTE), coarse: true });
+  const out = squaredCellsTo(engine, state, subject, start, pos);
+  const into = end === place ? 0n : squaredCellsTo(engine, state, subject, place, gate(end));
+  return { squares: [out, into], road };
 }
 
 /**

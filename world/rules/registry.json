@@ -177,6 +177,11 @@
      "days": {"type": "list", "of": {"type": "number", "unit": "day", "domain": [0, null]}}
     }},
     "marketFacilityTypes": {"type": "list", "of": {"type": "string"}},
+    "marketDay": {"type": "struct", "required": ["periodDays", "openMinute", "closeMinute"], "fields": {
+     "periodDays": {"type": "integer", "unit": "day", "domain": [1, null]},
+     "openMinute": {"type": "integer", "unit": "minute", "domain": [0, null]},
+     "closeMinute": {"type": "integer", "unit": "minute", "domain": [0, null]}
+    }},
     "residentMoney": {"type": "struct", "required": ["byOrgKind", "waterAccess", "waterAccessCount", "fundsDimension"], "fields": {
      "byOrgKind": {"type": "map", "key": {"type": "ref", "vocab": "orgkind"}, "value": {"type": "integer", "unit": "count", "domain": [0, null]}},
      "waterAccess": {"type": "string"},
@@ -208,7 +213,7 @@
    },
    "volume": "卷六 §2.5 :224（budget、alert）；生效日窗口 activeFromDay/activeToDay 照李白 11-18 02:20 K3-40（卷六勘误另卡）；primitiveReason（卷九 :629）、endowment（卷四 G-5）、orgEndowment（S2-TP1 组织开局公库，卷六 §4.22 规则 3）、account（卷六 :103–:104）为 S2-L 新键；窗口与通道种类的跨字段校验在 rules/economy/ledger-check.mjs checkLedgerTables",
    "multiSourceMerge": "own_key_only",
-   "packOverridable": {"budget": false, "alert": false, "primitiveReason": false, "terminateReason": false, "endowment": false, "unmaterialized": false, "orgEndowment": false, "stockOpening": false, "stockTake": false, "account": false, "sellBuffer": false, "marketFacilityTypes": false, "residentMoney": false}
+   "packOverridable": {"budget": false, "alert": false, "primitiveReason": false, "terminateReason": false, "endowment": false, "unmaterialized": false, "orgEndowment": false, "stockOpening": false, "stockTake": false, "account": false, "sellBuffer": false, "marketFacilityTypes": false, "residentMoney": false, "marketDay": false}
   },
   {
    "code": "terminate",
@@ -719,6 +724,7 @@
     "residesKind": {"type": "ref", "vocab": "holding_kind"},
     "residentsStage": {"type": "ref", "vocab": "gstage"},
     "homeProvision": {"type": "ref", "vocab": "starter_kit"},
+    "homeProvisionDays": {"type": "map", "key": {"type": "ref", "vocab": "orgkind"}, "value": {"type": "integer", "unit": "day", "domain": [0, null]}},
     "householdOrderDims": {"type": "list", "of": {"type": "string"}},
     "createSteps": {"type": "list", "of": {"type": "struct", "required": ["step", "reads", "writes"], "fields": {
      "step": {"type": "string"},
@@ -729,10 +735,10 @@
     "historyYears": {"type": "integer", "unit": "count"},
     "worldSeed": {"type": "integer", "unit": "dimensionless"}
    },
-   "domain": {"waterRows": {}, "waterFillRows": {}, "bldfillRows": {}, "roleTract": {}, "roleWaterbody": {}, "roleFacility": {}, "roleZone": {}, "roleVolume": {}, "layoutCoverage": [0, 1], "layoutGapCells": [1, null], "underMaxAreaM2": [1, null], "openingCondition": [0, 1], "dwellingIntendedType": {}, "tenureModes": {}, "householdMemberKind": {}, "householdHeadKind": {}, "residesKind": {}, "residentsStage": {}, "homeProvision": {}, "householdOrderDims": {}, "createSteps": {}, "genesisMinute": [0, null], "historyYears": [0, 0], "worldSeed": [null, null]},
+   "domain": {"waterRows": {}, "waterFillRows": {}, "bldfillRows": {}, "roleTract": {}, "roleWaterbody": {}, "roleFacility": {}, "roleZone": {}, "roleVolume": {}, "layoutCoverage": [0, 1], "layoutGapCells": [1, null], "underMaxAreaM2": [1, null], "openingCondition": [0, 1], "dwellingIntendedType": {}, "tenureModes": {}, "householdMemberKind": {}, "householdHeadKind": {}, "residesKind": {}, "residentsStage": {}, "homeProvision": {}, "homeProvisionDays": {}, "householdOrderDims": {}, "createSteps": {}, "genesisMinute": [0, null], "historyYears": [0, 0], "worldSeed": [null, null]},
    "volume": "卷十 §2.3 :165（rules.gen.water.rows：命中的水体取哪一类、多深；本卡只落 priority、waterKind、depthM，whenRX 与 liquidRX 随存量单元行与 rx 读邻格聚合落地后补）、:166（rules.gen.water.fill.rows，键名取驼峰 waterFillRows：作者手写水体行缺足迹输入时的补法，R10-2.17）、:186（rules.gen.bldfill.rows，键名取驼峰 bldfillRows：手写建筑行缺面积与层数时的取值范围，R10-7.12）、R10-2.12 :427（句柄 rules.gen.roles.tract、rules.gen.roles.waterbody，键名取驼峰 roleTract、roleWaterbody）；读者是 kernel/gen/worldgen.mjs、kernel/gen/water.mjs、kernel/gen/waterfoot.mjs、kernel/gen/siteform.mjs；S1-2a 加世界模板参数 genesisMinute（卷十 :224 第 0 日时刻，取值域 ≥0）、historyYears（卷十 R10-11.4 :852 预跑年数，预跑未建取值域只收 0），世界模板参数暂落本表见卷十封卷后勘误 1126k1，读者是 rules/gen/worldgen-writeback.mjs",
    "multiSourceMerge": "own_key_only",
-   "packOverridable": {"waterRows": false, "waterFillRows": false, "bldfillRows": false, "roleTract": false, "roleWaterbody": false, "roleFacility": false, "roleZone": false, "roleVolume": false, "layoutCoverage": false, "layoutGapCells": false, "underMaxAreaM2": false, "openingCondition": false, "dwellingIntendedType": false, "tenureModes": false, "householdMemberKind": false, "householdHeadKind": false, "residesKind": false, "residentsStage": false, "homeProvision": false, "householdOrderDims": false, "createSteps": false, "genesisMinute": false, "historyYears": false, "worldSeed": false}
+   "packOverridable": {"waterRows": false, "waterFillRows": false, "bldfillRows": false, "roleTract": false, "roleWaterbody": false, "roleFacility": false, "roleZone": false, "roleVolume": false, "layoutCoverage": false, "layoutGapCells": false, "underMaxAreaM2": false, "openingCondition": false, "dwellingIntendedType": false, "tenureModes": false, "householdMemberKind": false, "householdHeadKind": false, "residesKind": false, "residentsStage": false, "homeProvision": false, "homeProvisionDays": false, "householdOrderDims": false, "createSteps": false, "genesisMinute": false, "historyYears": false, "worldSeed": false}
   },
   {
    "code": "simTiers",
@@ -768,12 +774,14 @@
    "structure": "keys",
    "type": {
     "initialFacing": {"type": "integer", "unit": "count", "domain": [0, null]},
-    "localTripGait": {"type": "ref", "vocab": "gait"}
+    "localTripGait": {"type": "ref", "vocab": "gait"},
+    "routeMode": {"type": "string"},
+    "routeLengthUnitM": {"type": "integer", "unit": "count", "domain": [1, null]}
    },
-   "domain": {"initialFacing": [0, null], "localTripGait": {}},
+   "domain": {"initialFacing": [0, null], "localTripGait": {}, "routeMode": {}, "routeLengthUnitM": [1, null]},
    "volume": "卷十七 §3.3 :304（placeSubject 朝向；初次落位没有旧位置时的朝向，S2-P 主会话 Q7 甲：先取目标地点行 facing，缺则本键）；取值须小于 rules.grid.facingDirections，读点 rules/travel/position.mjs 核",
    "multiSourceMerge": "own_key_only",
-   "packOverridable": {"initialFacing": false, "localTripGait": false}
+   "packOverridable": {"initialFacing": false, "localTripGait": false, "routeMode": false, "routeLengthUnitM": false}
   },
   {
    "code": "circle",

@@ -11,6 +11,20 @@
    "source": "ALIVE-1 PR-A P10、P11（李白依亮圳 2026-11-30 11:05 授权批复）；卷四 §4.6 M-4 步态；rules/travel/trip.mjs#localTrip 读",
    "grade": "designed",
    "basis": "design_spec。聚落内往返取水走的步态：行走（P10 只补行走步态的数据）。步态代号放规则表，不写进代码；换成别的步态只改这一行"
-  }
+  },
+ {
+   "key": "routeMode",
+   "value": "walk",
+   "source": "李白 2026-12-03 跨聚落路网裁定 Q1 甲",
+   "grade": "designed",
+   "basis": "design_spec。步行路网只取 world/geo/routes.json 里通行方式含本项的边（rules/travel/routes.mjs 读）"
+ },
+ {
+   "key": "routeLengthUnitM",
+   "value": 1000,
+   "source": "国际单位制：1 千米 = 1000 米",
+   "grade": "referenced",
+   "basis": "world/geo/routes.json 的 lengthKm 以千米记，换成米"
+ }
  ]
 }

@@ -10,7 +10,7 @@
 //   成的可能 = (成 + 1) ÷ (成 + 没成 + 2)（拉普拉斯法则：没试过是一半）。远处有没有、枯没枯，不读世界真值，到了才知道。
 // 买卖（economy/trade-mind.mjs）：拿主意时先应同地合条件的求购单；补不了的需要（手边、眼前、记得的地方都没有）先应同地合适的卖单，再对账自己的求购单。
 // 应单做工（rules/act/work-mind.mjs）：本人一条需要都没感觉到时，接同地求购单做工交割；接了的单记在 minds.<本人>.job。
-// 赶市只凭亲见：人在市集上看到别人求购（minds.<本人>.demand）、卖货（minds.<本人>.supply），或自己在那儿成交过；没见闻不空跑，饿了照旧原地挂单。
+// 赶集（李白 12-03 裁定 Q3）：五日一集的集日白天可以直接去；非集日赶市只凭亲见：人在市集上看到别人求购（minds.<本人>.demand）、卖货（minds.<本人>.supply），或自己在那儿成交过；没见闻不空跑，饿了照旧原地挂单。
 // 上市（economy/surplus.mjs）：见过有人要、没感觉到需要、又没工可做时，自家有超出边际的货就从住处拿起来挑到本聚落市集应单（或照亲历成交价挂卖单）；
 //   到了市集没卖出去，记下当时的余量（minds.<本人>.stall），自家有人记着不低于此刻余量的扑空就先不去（那人下一次睡下即忘）。补不了需要、手上有钱又无事可做的，走去市集挂求购单。
 // 只有开局安置的居民有这份记录；玩家的化身由玩家拿主意，没有记录，不按“是不是玩家”分支。代码不认任何动作、物品、地点、需要或材料代号。
@@ -39,7 +39,7 @@ import { perceivedAt8, stageMarks8 } from '../status/urge.mjs';
 import { walkMinutes } from '../travel/walk.mjs';
 import { unslowedPieces } from '../travel/trip.mjs';
 import { buyFromAsks, hasMedium, reconcileAsks, reconcileBids, sellSurplus, sightedAt, tradedAt } from '../economy/trade-mind.mjs';
-import { householdOf, marketOf, pantryOf } from '../economy/surplus.mjs';
+import { householdOf, marketDay, marketOf, pantryOf } from '../economy/surplus.mjs';
 
 /** @typedef {import('../status/ingest.mjs').IngestEngine & import('../status/sleep.mjs').SleepEngine & import('../travel/walk.mjs').WalkEngine} MindEngine */
 /** @typedef {import('../status/need.mjs').NeedCourse} Course */
@@ -277,7 +277,7 @@ export function decide(engine, state, id, at) {
     return [...events, ...started.events];
   }
   // 没别的可做：没感觉到需要的挑余粮上市；有补不了的需要、手上有钱的走去市集。
-  const errand = felt.length === 0 ? sellTrip(engine, state, id, at, market) : buyTrip(engine, state, id, market, unmet, courses);
+  const errand = felt.length === 0 ? sellTrip(engine, state, id, at, market) : buyTrip(engine, state, id, at, market, unmet, courses);
   if (errand !== null) {
     const started = startActivity(engine, state, { actor: id, effects: errand }, id);
     if (started.ok) {
@@ -293,7 +293,8 @@ export function decide(engine, state, id, at) {
     ...Object.values(known).flatMap((needs) => (needs[c.row.id] !== undefined && worthTrying(needs[c.row.id], gravity(engine, state, courses, c)) ? [needs[c.row.id].item] : [])),
   ]));
   const marks = nextWake(engine, state, id, at, courses);
-  const times = marks === null ? waits : [...waits, marks];
+  // 集日是人人知道的日子：没别的事也在开集时想一想。
+  const times = [...waits, ...(marks === null ? [] : [marks]), ...(market === null ? [] : [marketDay(engine, at).next])];
   const wake = times.length === 0 ? null : Math.min(...times);
   remember(engine, state, id, { known, goal: null, wake, job });
   trade(wake);
@@ -322,7 +323,7 @@ function forget(engine, state, id) {
  * @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @param {string | null} market @returns {Array<Record<string, unknown>> | null}
  */
 function sellTrip(engine, state, id, at, market) {
-  if (market === null || (readPath(state, engine.P.minds_demand(id)) !== market && !tradedAt(engine, state, id, market))) return null;
+  if (market === null || (!marketDay(engine, at).open && readPath(state, engine.P.minds_demand(id)) !== market && !tradedAt(engine, state, id, market))) return null;
   const pantry = pantryOf(engine, state, id, at);
   const goods = [...pantry.stock.keys()].sort().flatMap((resource) => {
     const spare = pantry.spare(resource);
@@ -357,10 +358,10 @@ function sellTrip(engine, state, id, at, market) {
   return null;
 }
 
-/** 有补不了的需要、手上有可出价的钱、不在市集上：走去市集。 @param {MindEngine} engine @param {object} state @param {string} id @param {string | null} market @param {ReadonlyArray<Course>} unmet @param {ReadonlyArray<Course>} courses @returns {Array<Record<string, unknown>> | null} */
-function buyTrip(engine, state, id, market, unmet, courses) {
+/** 有补不了的需要、手上有可出价的钱、不在市集上：走去市集（集日直接去，平日要在那儿见过卖货或成交过）。 @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @param {string | null} market @param {ReadonlyArray<Course>} unmet @param {ReadonlyArray<Course>} courses @returns {Array<Record<string, unknown>> | null} */
+function buyTrip(engine, state, id, at, market, unmet, courses) {
   if (market === null || unmet.length === 0 || placeOf(engine, state, id) === market || !hasMedium(engine, state, id, courses)) return null;
-  if (readPath(state, engine.P.minds_supply(id)) !== market && !tradedAt(engine, state, id, market)) return null;
+  if (!marketDay(engine, at).open && readPath(state, engine.P.minds_supply(id)) !== market && !tradedAt(engine, state, id, market)) return null;
   return possible(() => walkMinutes(engine, state, id, market)) === null ? null : [{ op: 'walk', actor: id, place: market }];
 }
 
