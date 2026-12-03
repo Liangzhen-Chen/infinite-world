@@ -1,6 +1,6 @@
 // 步行路网（李白 12-03 裁定 Q1 甲）：地理单一数据源 world/geo/routes.json（在 world/rules/registry.json 登记为 routes，随登记表读进 doc_data）。两端都是地点行、通行方式含步行步态所列方式的边才进图，路是双向的；
 // 加权长度 = lengthKm × terrainMultiplier（rules.travel.routeLengthUnitM 把长度单位换成米）；封路季（closedSeasons 是季节行的 order）按出发处当时的季节判，季节读不出时有封路季的边一律不走。
-// 端点不在地点树里的旧行（旧地点代号）不进图：那些地方现在走不到。全程整数定点，不认任何地点代号。
+// 端点不在地点树里的边是外郡或未入 place 维度的地理边：现在不进图，待端点入表后自动入图。全程整数定点，不认任何地点代号。
 import { KernelError } from '../../kernel/errors.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { fixedUnits, fixedScale } from '../../kernel/det-math.mjs';
@@ -19,7 +19,7 @@ const SEASON_KEY = 'env.season';
 const GRAPH_MEMO = 'rules/travel/routes.mjs#graph';
 const DIST_MEMO = 'rules/travel/routes.mjs#distances';
 
-/** 路网邻接表（只由世界数据推出）。坏行（缺长度或倍率）加载即报。 @param {RouteEngine} engine @returns {Map<string, Edge[]>} */
+/** 路网邻接表（只由世界数据推出）。坏行（缺端点、方式、长度、倍率或封路季不是整数）构图时即报。 @param {RouteEngine} engine @returns {Map<string, Edge[]>} */
 function graphOf(engine) {
   return worldMemo(engine.docData, [GRAPH_MEMO], () => {
     const mode = String(ruleValue(engine.docData, TRAVEL, MODE));
@@ -29,14 +29,15 @@ function graphOf(engine) {
     const out = new Map();
     for (const row of rows) {
       const r = Object(row);
-      if (!Array.isArray(r.modes) || typeof r.from !== 'string' || typeof r.to !== 'string') throw new KernelError('E-DIM-STRUCT-FIELD', {}, `route ${String(r.id)}: needs from, to and modes`);
+      const named = (/** @type {unknown} */ v) => typeof v === 'string' && v.length > 0;
+      if (!named(r.from) || !named(r.to) || !Array.isArray(r.modes)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `route ${String(r.id)}: needs from, to and modes`);
       if (!r.modes.includes(mode)) continue;
       const nonNegative = (/** @type {unknown} */ v) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
-      if (!nonNegative(r.lengthKm) || !nonNegative(r.terrainMultiplier) || !Array.isArray(r.closedSeasons)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `route ${String(r.id)}: needs lengthKm, terrainMultiplier and closedSeasons`);
+      if (!nonNegative(r.lengthKm) || !nonNegative(r.terrainMultiplier) || !Array.isArray(r.closedSeasons) || !r.closedSeasons.every((/** @type {unknown} */ s) => Number.isInteger(s))) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `route ${String(r.id)}: needs lengthKm, terrainMultiplier and integer closedSeasons`);
       const [from, to] = [String(r.from), String(r.to)];
       if (!engine.bake.placeTree.parentOf.has(from) || !engine.bake.placeTree.parentOf.has(to)) continue;
       const length = fixedUnits(r.lengthKm) * fixedUnits(r.terrainMultiplier);
-      for (const [a, b] of [[from, to], [to, from]]) out.set(a, [...(out.get(a) ?? []), { to: b, length, closed: r.closedSeasons.map(Number) }]);
+      for (const [a, b] of [[from, to], [to, from]]) out.set(a, [...(out.get(a) ?? []), { to: b, length, closed: r.closedSeasons }]);
     }
     return out;
   });
