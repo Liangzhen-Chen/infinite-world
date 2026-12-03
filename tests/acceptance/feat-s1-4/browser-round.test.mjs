@@ -81,6 +81,7 @@ function copyRepo() {
 }
 
 /** @typedef {{block: string, kind?: string, path?: string, rows?: Array<{token: string, path: string, kind?: string}>, tables?: Array<{token: string, path: string}>, slots?: number[], buttons?: Record<string, string>}} LayoutBlock */
+const { core } = Object.fromEntries(JSON.parse(readFileSync(join(REPO, 'world', 'rules', 'tables', 'reshape.json'), 'utf8')).rows.map((r) => [r.key, r.value]));
 /** @returns {LayoutBlock[]} */
 const readLayout = (dir = REPO) => JSON.parse(readFileSync(join(dir, 'client', 'layout.json'), 'utf8')).blocks;
 // 此刻块里日内分钟数的代号：路径或块内令牌都可作 data-code。
@@ -219,14 +220,21 @@ async function playRound(browser, ready, { layout, removedUrls = null }) {
       const pairs = await pairsIn(page.locator(blockSel(selfB)).first());
       const codes = pairs.map((p) => p[0]);
       assert.ok(v.self.accounts.length + v.self.holdings.length >= 1, '身上应至少有一行');
-      for (const a of v.self.accounts) {
-        // 资源的名字与余额可能是同一行里的两个元素：取带 data-code=资源代号 的元素所在行，行内应有 data-value=余额。
-        const vals = await page.locator(`[data-code="${a.resource}"]`).first().evaluate((el) => {
-          const row = el.closest('li,tr,dl,div') ?? el.parentElement;
-          return row ? [...row.querySelectorAll('[data-value]')].map((e) => e.getAttribute('data-value')) : [];
-        });
+      // 页面按 layout.json 只画随身（self.carried）与存放（self.stored）两张实物表。
+      for (const a of [...v.self.carried, ...v.self.stored]) {
+        // 资源的名字与余额是同一行里的两个元素；同一资源可能有多行（随身、各处存放），应有一行的 data-value=余额。
+        const vals = await page.locator(blockSel(selfB)).first().locator(`li[data-code="${a.resource}"]`).evaluateAll((rows) =>
+          rows.flatMap((row) => [...row.querySelectorAll('[data-value]')].map((e) => e.getAttribute('data-value'))));
         assert.ok(vals.includes(String(a.balance)), `身上应有资源 ${a.resource} 的余额 ${a.balance}，行内实得 ${JSON.stringify(vals)}`);
       }
+      // 全账扣掉两张实物表后，恰好只剩非实物、不可支配的元核（代号与数量取自 reshape.json）。
+      const rest = [...v.self.accounts];
+      for (const a of [...v.self.carried, ...v.self.stored]) {
+        const i = rest.findIndex((x) => x.resource === a.resource && x.purpose === a.purpose && x.balance === a.balance);
+        assert.ok(i >= 0, `实物表里的 ${a.resource} 应能在全账里逐条对上`);
+        rest.splice(i, 1);
+      }
+      assert.deepEqual(rest.map((x) => [x.resource, x.balance]), [[core.resource, core.count]], '全账中不在实物表里的应恰为元核');
       for (const h of v.self.holdings) {
         assert.ok([h.kind, h.subject, h.template].some((x) => x != null && codes.includes(x)), `身上应有持有行 ${h.kind}`);
       }
