@@ -33,7 +33,7 @@ export const CODE_ENUMS = Object.freeze({
   rx_clock: ['day', 'season'],
   slot_kind: ['code', 'number', 'text'],
   successor_mode: ['inherit', 'liquidate', 'wreck'],
-  term_account: ['successor', 'sink', 'remains'],
+  term_account: ['successor', 'sink', 'remains', 'retain'],
   gate_verdict: ['pass', 'replace', 'block'],
   wire_route: ['menu', 'input', 'save_export', 'save_import'],
   wire_body: ['envelope', 'bytes'],

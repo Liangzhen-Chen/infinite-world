@@ -2436,7 +2436,16 @@
  "item_oat_flour": {
   "label": "燕麦粉"
  },
- "item_oats": {
+ "res_ln": {"label": "长生元核"},
+    "res_reshape_water": {"label": "重塑凝液"},
+    "res_reshape_tissue": {"label": "重塑凝质"},
+    "item_reshape_water": {"label": "重塑凝液"},
+    "item_reshape_tissue": {"label": "重塑凝质"},
+    "verb_reshape": {"label": "重塑"},
+    "act_await_reshape": {"label": "静待重塑"},
+    "uitok_fld_reshape": {"label": "身毁重塑"},
+    "purpose_core": {"label": "长生元核"},
+    "item_oats": {
   "label": "带壳燕麦"
  },
  "item_ochre_paint": {

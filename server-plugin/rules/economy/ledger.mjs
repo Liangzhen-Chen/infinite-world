@@ -1091,6 +1091,7 @@ export function settleAccountsOnTerminate(engine, state, info, tx) {
     if (a.balance === 0) continue;
     const row = resourceRow(engine, a.resource);
     const how = String(row[ROW.onTerminate]);
+    if (how === T.code_enum.term_account.retain) continue; // 留在本人名下（长生元核不随遗产分流）
     if (Array.isArray(unbuilt) && unbuilt.includes(how)) throw terminateNotReady(engine, `${a.resource}: ${ROW.onTerminate} ${how}`);
     const to = Object.hasOwn(BY_ON_TERMINATE, how) ? BY_ON_TERMINATE[how] : undefined;
     if (to === undefined) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${a.resource}: ${ROW.onTerminate} ${JSON.stringify(how)} has no rule`);
@@ -1100,7 +1101,7 @@ export function settleAccountsOnTerminate(engine, state, info, tx) {
     legs.push({ account: a.account, delta: -a.balance }, { account: accountText(engine, target), delta: a.balance, [LOT.field]: { [LOT.splitFrom]: a.key } });
   }
   if (legs.length > 0) post(engine, state, { legs, reason: String(ruleValue(engine.docData, LEDGER, RULE.terminateReason)) }, tx);
-  const left = accountsOf(engine, state, info.id).filter((a) => a.balance !== 0).map((a) => a.account);
+  const left = accountsOf(engine, state, info.id).filter((a) => a.balance !== 0 && resourceRow(engine, a.resource)[ROW.onTerminate] !== T.code_enum.term_account.retain).map((a) => a.account);
   if (left.length > 0) throw new KernelError('E-TERM-RESIDUE', {}, `terminate: ${info.id} still holds ${left.join(', ')}`);
 }
 

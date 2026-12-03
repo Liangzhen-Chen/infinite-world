@@ -1,0 +1,77 @@
+{
+ "rows": [
+  {
+   "key": "core",
+   "value": {
+    "resource": "res_ln",
+    "count": 1,
+    "purpose": "purpose_core",
+    "source": "src_genesis",
+    "reason": "verb_grant"
+   },
+   "grade": "designed",
+   "source": "总纲 §7.8.2 守恒慢重塑；李白 12-02 裁定 slow-reshape Q1–Q7 Q2",
+   "basis": "design_spec。第 0 日存进外来者开放储备恰 1 枚；元核状态即本人该资源余额 > 0"
+  },
+  {
+   "key": "matter",
+   "value": {
+    "water": "res_reshape_water",
+    "tissue": "res_reshape_tissue",
+    "purpose": "purpose_general",
+    "lotPrefix": "lot_rs_",
+    "reason": "verb_reshape",
+    "gramsPerKg": 1000
+   },
+   "grade": "designed",
+   "source": "总纲 §7.8.2 守恒慢重塑；李白 12-02 裁定 slow-reshape Q1–Q7 Q4",
+   "basis": "design_spec。重塑批次记在世界根名下、落点是死亡位置，批次键 = 前缀 + 本人 id"
+  },
+  {
+   "key": "flows",
+   "value": {
+    "stockSink": "sink_transform",
+    "stockSource": "src_transform",
+    "ambientSource": "src_regrow",
+    "assembleSink": "sink_consume"
+   },
+   "grade": "designed",
+   "source": "总纲 §7.8.2 守恒慢重塑；李白 12-02 裁定 slow-reshape Q1–Q7 Q4",
+   "basis": "design_spec。现场库存成对转化，无库存走天然聚拢，集齐后耗尽批次"
+  },
+  {
+   "key": "waterFraction",
+   "value": 0.6,
+   "grade": "literature",
+   "source": "ICRP Publication 89 成年参考人体组成（含水约 60%）；李白 12-02 裁定 Q4",
+   "basis": "目标质量 = 旧身体重；水按此份额，其余为干物质"
+  },
+  {
+   "key": "stockGramsPerDay",
+   "value": {
+    "water": 1200,
+    "dry": 800
+   },
+   "grade": "designed",
+   "source": "总纲 §7.8.2 守恒慢重塑；李白 12-02 裁定 slow-reshape Q1–Q7 Q5",
+   "basis": "design_spec。天然微量聚拢常驻为底线；现场库存只补到每日上限：水 1.2 kg + 干 0.8 kg = 2.0 kg/日（含底线在内）"
+  },
+  {
+   "key": "ambientGramsPerDay",
+   "value": {
+    "water": 300,
+    "dry": 200
+   },
+   "grade": "designed",
+   "source": "总纲 §7.8.2 守恒慢重塑；李白 12-02 裁定 slow-reshape Q1–Q7 Q5",
+   "basis": "design_spec。无库存时天然微量聚拢 0.5 kg/日"
+  },
+  {
+   "key": "tickMinutes",
+   "value": 360,
+   "grade": "designed",
+   "source": "总纲 §7.8.2 守恒慢重塑；李白 12-02 裁定 slow-reshape Q1–Q7 Q5",
+   "basis": "design_spec。结算节拍，与 rules.health.tickMinutes 同拍"
+  }
+ ]
+}

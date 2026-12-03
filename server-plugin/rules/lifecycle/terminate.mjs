@@ -8,7 +8,7 @@ import { KernelError } from '../../kernel/errors.mjs';
 import { T } from '../../kernel/handles.mjs';
 import { namedStructFieldsOf } from '../../kernel/named-structs.mjs';
 import { parseNumberType } from '../../kernel/validate/types.mjs';
-import { kindOfEntity, readPath, writePath, createEntity, setEntityProp } from '../../kernel/storage.mjs';
+import { kindOfEntity, readPath, writePath, deleteMatch, createEntity, setEntityProp } from '../../kernel/storage.mjs';
 import { classRowsOf } from '../../kernel/dimensions.mjs';
 import { txEmit } from '../../kernel/transaction.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
@@ -364,7 +364,8 @@ export function terminate(state, entityId, cause, source, tx) {
   const successorId = createWreck(engine, state, kind, entityId, minute, tx);
   const info = Object.freeze({ id: entityId, cause, mode, successorId });
   for (const handler of cleanupsFor(engine, kind)) handler(engine, state, info, tx);
-  const pick = term.reviveWindowDays === 0 ? [T.code_enum.term_record.clear, T.code_enum.term_record.hold] : [T.code_enum.term_record.clear];
+  // 持有长生元核者会原地苏醒（总纲 §7.8.2 阶段五）：hold 记录（技能等）不论窗口都留到 revive 按 atRevive 处置。
+  const pick = term.reviveWindowDays === 0 && !Object(engine).holdsCore(state, entityId) ? [T.code_enum.term_record.clear, T.code_enum.term_record.hold] : [T.code_enum.term_record.clear];
   deleteRecords(engine, state, entityId, pick, tx);
   // 第 5 步：清状态实例（撤销到期项与修正项未建，S2-0c 接上）。
   clearStatusesOf(engine, state, entityId, tx);
@@ -374,4 +375,26 @@ export function terminate(state, entityId, cause, source, tx) {
   const r = terminationResidue(engine, state, entityId);
   if (!r.ok) throw new KernelError('E-TERM-RESIDUE', {}, `terminate: residue left for ${entityId}: ${r.residue.join(', ')}`);
   return Object.freeze({ mode, successorId });
+}
+
+// 苏醒事件的动词条目（state-owners kernel.emits 已列）。
+const VERB_REVIVED = 'verb_entity_revived';
+
+/**
+ * 复生原语 `revive(state, entityId, cause, tx)`（总纲 §7.8.2 阶段五）：只对已终止且持有长生元核者；没有时间窗口。
+ * 按 rules.terminate.records 的 atRevive 处置 hold 记录（clear 的删，keep 的留），撤终止标记，发苏醒事件。身体状态由调用方接着写。
+ * @param {object} state @param {string} entityId @param {string} cause verb 族条目 @param {unknown} tx
+ */
+export function revive(state, entityId, cause, tx) {
+  /** @type {LifeEngine} */
+  const engine = Object(tx).engine;
+  const mark = engine.P.terminated(entityId);
+  if (readPath(state, mark) === undefined || !Object(engine).holdsCore(state, entityId)) {
+    throw new KernelError('E-TERM-REVIVE-DENIED', {}, `revive: ${entityId} is not a terminated core holder`);
+  }
+  deleteMatch(engine, state, mark.pattern, mark.segs, tx);
+  const values = recordValues(engine);
+  const dropped = Object.keys(values).filter((rc) => values[rc].atRevive === T.code_enum.revive_record.clear);
+  deleteRecords(engine, state, entityId, [T.code_enum.term_record.hold], tx, dropped);
+  txEmit(tx, { verb: VERB_REVIVED, payload: { id: entityId, cause }, targets: [entityId] });
 }

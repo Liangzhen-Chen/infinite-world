@@ -30,6 +30,7 @@
   "shapeFrom": null, "sourceStrength": {},
   "basis": "等待：卷二 :1024–:1028（等待/推进走 menu，分钟数在数值参数）；上限照卷九 :324 rules.act.advanceMaxMinutes（主会话 11-26 裁定）；baseMinutes 0（瞬时，耗时由 time 原语给，活动记录 R9-1.3 本阶段未建）；可用条件只问行动者在不在世界里（actor.present：在世且有位置），玩家与居民一样（亮圳 2026-12-01 11:46 拆锁）；只给玩家看菜单由 menuOf 管"
  },
+ "act_await_reshape": {"class": "acls_rest", "slots": {"minutes": {"kind": "number", "multi": false, "min": 1, "max": "rules.act.advanceMaxMinutes.acls_rest", "unit": "minute", "required": true}}, "capability": null, "requirement": null, "whenRX": "actor.reshaping", "consent": [], "answer": null, "intimate": false, "baseMinutes": 0, "workFromEdge": null, "stages": [], "resumable": false, "check": null, "effects": {"critical_failure": null, "failure": null, "partial": null, "success": [{"family": "eff_pass_time", "params": {}}], "critical_success": null}, "backlash": [], "costRows": [], "skillGain": null, "decision": null, "menu": {"group": "menu_time", "order": 2}, "shapeFrom": null, "sourceStrength": {}, "basis": "总纲 §7.8.2 守恒慢重塑；李白 12-02 裁定 slow-reshape Q1–Q7 Q6：身毁期间只能等时间过去"},
  "act_sleep": {
   "class": "acls_rest",
   "slots": {},

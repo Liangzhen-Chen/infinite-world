@@ -8,7 +8,7 @@ import { dimOrNull } from '../../kernel/dimensions.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { headerOf } from '../body/body-plan.mjs';
 import { registerInstantiator } from '../lifecycle/terminate.mjs';
-import { LEDGER, openAccount } from './ledger.mjs';
+import { LEDGER, openAccount, accountsOf } from './ledger.mjs';
 import { claimShare, grantFromShare } from './unmaterialized-pool.mjs';
 
 const ENDOWMENT = 'endowment';
@@ -45,7 +45,8 @@ export function startingMoneyOf(engine, state, personId) {
 export function endowFromOrigin(engine, state, personId, tx) {
   const e = Object(ruleValue(engine.docData, LEDGER, ENDOWMENT));
   const money = startingMoneyOf(engine, state, personId);
-  if (money === null) return;
+  // 元核排在起始钱之后发；没有起始钱的人照样认领。
+  if (money === null) { grantCore(engine, state, personId, tx); return; }
   const { origin, coin, n } = money;
   const share = claimShare(engine, state, personId, tx);
   const account = openAccount(engine, state, personId, { kind: coin }, e.purpose, tx);
@@ -55,6 +56,19 @@ export function endowFromOrigin(engine, state, personId, tx) {
     if (err instanceof KernelError && err.code === CAPPED_DIRECT) throw new KernelError(CAPPED_DIRECT, {}, `${err.message}; starting money of ${personId} (${origin}) waits for ${UNBUILT_LATER_BIRTH}`);
     throw err;
   }
+  grantCore(engine, state, personId, tx);
+}
+
+/**
+ * 认领长生元核：TA 领到的未物化份额里有元核即整份划给 TA（只有第一个认领开放储备的外来者那份里有）；常住居民的份额里没有。
+ * @param {import('./unmaterialized-pool.mjs').PoolEngine} engine @param {import('./ledger.mjs').LedgerState} state @param {string} personId @param {unknown} tx
+ */
+function grantCore(engine, state, personId, tx) {
+  const core = Object(ruleValue(engine.docData, 'reshape', 'core'));
+  const share = claimShare(engine, state, personId, tx);
+  if (share === null || !accountsOf(engine, state, share.holder).some((a) => a.key === share.key && a.resource === core.resource && a.balance >= Number(core.count))) return;
+  const account = openAccount(engine, state, personId, { kind: String(core.resource) }, String(core.purpose), tx);
+  grantFromShare(engine, state, share, { account, resource: String(core.resource), qty: Number(core.count), source: core.source, reason: String(core.reason), refs: { holder: personId } }, tx);
 }
 
 /** 开局入账的登记项（systems.endow.instantiate；economy 域 manifest 收齐）。 */

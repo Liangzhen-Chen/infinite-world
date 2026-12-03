@@ -372,6 +372,19 @@ function addExcess(engine, state, id, status, add, tx, at) {
 }
 
 /**
+ * 复生后的身体（总纲 §7.8.2 阶段五：不免费满水满饱腹）：随吃随耗、涨满才动下级储备的那几条需要（有 overflowTo）置为缺到底；下级储备不动。
+ * @param {NeedEngine} engine @param {unknown} state @param {string} id @param {unknown} tx @param {number} at
+ */
+export function depleteBuffers(engine, state, id, tx, at) {
+  for (const row of engine.needs.rows) {
+    if (row.overflowTo === null) continue;
+    if (!statusView(engine, state, id).some((s) => s.instance === row.status)) addStatus(engine, state, id, row.status, row.status, tx, at);
+    setSeverity(engine, state, id, row.status, ONE8(), tx);
+  }
+  writePath(state, engine.P.needSettled(id), at, tx);
+}
+
+/**
  * 节拍钩子 needTick(engine, state, tx, boundaryMinute)（卷二十一 :293 healthTick 的需要一半）：对个体索引里每个未终止的主体（卷二十一 :300 死者不再写入）结算一拍。
  * @param {NeedEngine} engine @param {unknown} state @param {unknown} tx @param {number} boundaryMinute
  */

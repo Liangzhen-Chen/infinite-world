@@ -3,6 +3,7 @@
 // 候选编号经 candidatesOf 换成 id（与菜单投影同一函数，R9-1.2）；效果经效果族求值（effects.mjs），提案由调用方交 submitProposal 落事务。
 // 只认行字段，不按动作、槽位或族代号分支。纯函数：被拒返回 {ok:false, code}，不写状态；日志由调用方 transaction.mjs#processInput 记（被拒也记）。
 
+import { terminated } from '../body/action-capacity.mjs';
 import { KernelError, reportError, factsOf } from '../../kernel/errors.mjs';
 import { shapeOf, whenHolds, defaultActor, slotsOfTargets } from './catalog.mjs';
 import { effects } from './effects.mjs';
@@ -31,7 +32,9 @@ export function resolveIntent(engine, state, intent) {
     const ctx = { act: row.id, actor, target: actor, slot: values, slotTable: tables };
     const prims = row.calls.flatMap((call) => effects(engine, state, call.family, ctx).map((out) => ({ op: out.op, ...out.params })));
     // 意图本身已作输入条目记进日志（transaction.mjs#submitIntent），提案只带原语与行动者（有耗时即由它占着活动，kernel/transaction.mjs#startActivity）。
-    return { ok: true, proposal: actor === null ? { effects: prims } : { actor, effects: prims } };
+    // 身毁的行动者占不了活动（对它的写入一律拒）：只有可用条件允许它做的事（等时间过去）走得到这里，按无行动者落账。
+    const body = actor !== null && !terminated(engine, state, actor).ok ? actor : null;
+    return { ok: true, proposal: body === null ? { effects: prims } : { actor: body, effects: prims } };
   } catch (e) {
     const facts = factsOf(e);
     return { ok: false, code: String(reportError(e)), ...(Object.keys(facts).length > 0 ? { facts } : {}) };

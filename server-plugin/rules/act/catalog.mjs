@@ -24,6 +24,7 @@ import { walkMinutes } from '../travel/walk.mjs';
 import { ingestible } from '../status/ingest.mjs';
 import { stationHere } from '../item/craft.mjs';
 import { terminated } from '../body/action-capacity.mjs';
+import { reshapingOf } from '../body/reshape.mjs';
 import { playableRow } from '../body/species.mjs';
 import { holdingsOf } from '../social/holdings.mjs';
 import { skillsOf, skillBand } from '../skill/skill.mjs';
@@ -78,7 +79,7 @@ const ACT_RULES = 'act';
 const ADVANCE_MAX = 'advanceMaxMinutes';
 const ORIGINS = 'playerOrigins';
 // 本模块提供读数的命名空间（登记行在 state-owners.json rxNamespaces；读数含义见那里的 entry 列）。
-const NS = Object.freeze({ walkable: 'place.walkable', slot: 'slot', avatarCount: 'player.avatarCount', present: 'actor.present', originOpen: 'origin.open', speciesPlayable: 'species.playable', lodgeable: 'place.lodgeable', sameGovernor: 'place.sameGovernor', takeable: 'stock.takeable', actMax: 'act.maxMinutes', physical: 'account.physical', putDown: 'account.putDown', ingestible: 'account.ingestible', resPhysical: 'resource.physical', offerHere: 'offer.here', offerMine: 'offer.mine', payFrom: 'offer.payFrom', station: 'recipe.station' });
+const NS = Object.freeze({ walkable: 'place.walkable', slot: 'slot', avatarCount: 'player.avatarCount', present: 'actor.present', reshaping: 'actor.reshaping', originOpen: 'origin.open', speciesPlayable: 'species.playable', lodgeable: 'place.lodgeable', sameGovernor: 'place.sameGovernor', takeable: 'stock.takeable', actMax: 'act.maxMinutes', physical: 'account.physical', putDown: 'account.putDown', ingestible: 'account.ingestible', resPhysical: 'resource.physical', offerHere: 'offer.here', offerMine: 'offer.mine', payFrom: 'offer.payFrom', station: 'recipe.station' });
 // 读数依赖别的槽位已选值的命名空间（菜单投影时槽位未选，缺这些读数不算不过，到 resolve 再判；同 whenHolds 的 slot.* 口径）。依赖槽位的判据只在此一处列。
 const SLOT_DEPENDENT = Object.freeze([NS.slot, NS.sameGovernor]);
 const slotDependent = (/** @type {string} */ key) => SLOT_DEPENDENT.some((ns) => key.startsWith(`${ns}${PATH_SEP}`));
@@ -338,6 +339,7 @@ export function nsReadsFor(engine, state, at) {
   const reads = { [NS.avatarCount]: avatars.length };
   // 行动者在不在世界里（物理前提，玩家与居民同一处判；惰性求，只有动作行的可用条件读它）。只给玩家看菜单由 menuOf 核观察者，不在这里判。
   Object.defineProperty(reads, NS.present, { enumerable: true, get: () => typeof at.actor === 'string' && presentInWorld(engine, state, at.actor) });
+  Object.defineProperty(reads, NS.reshaping, { enumerable: true, get: () => typeof at.actor === 'string' && reshapingOf(engine, state, at.actor) !== null });
   // 本动作所属动作类一次推进的上限（卷九 :324 rules.act.advanceMaxMinutes）：效果族经它把总时间上限交给写者，不在效果族里写死动作类。
   if (typeof at.act === 'string') reads[NS.actMax] = Number(Object(ruleValue(engine.docData, ACT_RULES, ADVANCE_MAX))[catalogOf(engine).rows.get(at.act).cls]);
   // 候选的出身开放与否惰性求（只有读它的筛选才求，别的表的候选不读出身维度）。
@@ -676,12 +678,13 @@ function selfOf(engine, state, subject) {
   const accounts = all.map((a) => Object.freeze({ resource: a.resource, purpose: a.purpose, balance: a.balance }));
   // 随身与存放（PLAY1）：同一批账户按批次落点（ledger.mjs#lotSpot）分两表；存放的另给落点所在最深的地点 id（不在任何地点为 null）。accounts 照旧全列。
   const spotted = all.map((a) => ({ a, lot: lotSpot(engine, state, a.account) }));
-  const carried = spotted.filter((x) => x.lot === null).map(({ a }) => Object.freeze({ resource: a.resource, purpose: a.purpose, balance: a.balance }));
+  // 随身只列实物：不是物品的账户（份额、元核）不在身上拿着，全账仍看 accounts。
+  const carried = spotted.filter((x) => x.lot === null && physicalItemOf(engine, x.a.resource) !== null).map(({ a }) => Object.freeze({ resource: a.resource, purpose: a.purpose, balance: a.balance }));
   const stored = spotted.filter((x) => x.lot !== null).map(({ a, lot }) => Object.freeze({ resource: a.resource, purpose: a.purpose, balance: a.balance, place: zoneAt(engine, state, lot) }));
   // 需要（PLAY1）：need.mjs#needCourses 全列（需要表的行 id、所挂状态与此刻严重度 0–1），不点名任何一项生理读数；不适用的条目本来就不列。
   const needs = terminated(engine, state, subject).ok ? [] : needCourses(engine, state, subject, clockMinute(engine, state)).map((c) => Object.freeze({ need: c.row.id, status: c.row.status, severity: fixedToNumber8(c.s) }));
   const holdings = holdingsOf(engine, state, subject).map((e) => Object.freeze({ kind: e.kind, subject: e.subject, template: null }));
   // 技能（卷十四 :480 skillsOf 的列表，按代号升序；band 是 skillBand 的显示档，SK-7 只供显示）。
   const skills = skillsOf(engine, state, subject).map((x) => Object.freeze({ skill: x.skill, base: x.base, value: x.value, band: skillBand(engine, state, subject, x.skill) }));
-  return Object.freeze({ subject, accounts: Object.freeze(accounts), carried: Object.freeze(carried), stored: Object.freeze(stored), needs: Object.freeze(needs), holdings: Object.freeze(holdings), skills: Object.freeze(skills) });
+  return Object.freeze({ subject, reshape: reshapingOf(engine, state, subject), accounts: Object.freeze(accounts), carried: Object.freeze(carried), stored: Object.freeze(stored), needs: Object.freeze(needs), holdings: Object.freeze(holdings), skills: Object.freeze(skills) });
 }

@@ -246,7 +246,8 @@
   "transport": {"closed": false, "entries": {}, "prefix": "transport_"},
   "usage": {"closed": false, "entries": {}, "prefix": "usage_"},
   "usage_per": {"closed": false, "entries": {}, "prefix": "uper_"},
-  "ui_token": {"closed": false, "entries": {"uitok_blk_here": {}, "uitok_blk_quick": {}, "uitok_blk_offers": {}, "uitok_fld_offers": {}, "uitok_fld_mine": {}, "uitok_fld_carried": {}, "uitok_fld_stored": {}, "uitok_fld_needs": {}, "uitok_fact_have": {}, "uitok_fact_want": {}, "uitok_fact_room_l": {}, "uitok_fact_want_l": {}, "uitok_fact_minutes": {}, "uitok_fact_limit": {}, "uitok_blk_log": {}, "uitok_blk_menu": {}, "uitok_blk_now": {}, "uitok_blk_save": {}, "uitok_blk_self": {}, "uitok_btn_export": {}, "uitok_btn_import": {}, "uitok_btn_load": {}, "uitok_btn_save": {}, "uitok_btn_submit": {}, "uitok_fld_accounts": {}, "uitok_fld_calendar": {}, "uitok_fld_day": {}, "uitok_fld_day_part": {}, "uitok_fld_gaps": {}, "uitok_fld_holdings": {}, "uitok_fld_minute_of_day": {}, "uitok_fld_season": {}, "uitok_fld_skills": {}, "uitok_fld_slot": {}, "uitok_fld_solar_term": {}, "uitok_fld_weather": {}, "uitok_fld_daylight": {}, "uitok_fld_elevation": {}, "uitok_fld_terrain": {}, "uitok_fld_load": {}, "uitok_fld_speed": {}, "uitok_notice_envelope_dropped": {}, "uitok_notice_offline": {}, "uitok_notice_stale": {}, "uitok_notice_waiting": {}, "uitok_title": {}}, "prefix": "uitok_"},
+  "ui_token": {"closed": false, "entries": {
+    "uitok_fld_reshape": {},"uitok_blk_here": {}, "uitok_blk_quick": {}, "uitok_blk_offers": {}, "uitok_fld_offers": {}, "uitok_fld_mine": {}, "uitok_fld_carried": {}, "uitok_fld_stored": {}, "uitok_fld_needs": {}, "uitok_fact_have": {}, "uitok_fact_want": {}, "uitok_fact_room_l": {}, "uitok_fact_want_l": {}, "uitok_fact_minutes": {}, "uitok_fact_limit": {}, "uitok_blk_log": {}, "uitok_blk_menu": {}, "uitok_blk_now": {}, "uitok_blk_save": {}, "uitok_blk_self": {}, "uitok_btn_export": {}, "uitok_btn_import": {}, "uitok_btn_load": {}, "uitok_btn_save": {}, "uitok_btn_submit": {}, "uitok_fld_accounts": {}, "uitok_fld_calendar": {}, "uitok_fld_day": {}, "uitok_fld_day_part": {}, "uitok_fld_gaps": {}, "uitok_fld_holdings": {}, "uitok_fld_minute_of_day": {}, "uitok_fld_season": {}, "uitok_fld_skills": {}, "uitok_fld_slot": {}, "uitok_fld_solar_term": {}, "uitok_fld_weather": {}, "uitok_fld_daylight": {}, "uitok_fld_elevation": {}, "uitok_fld_terrain": {}, "uitok_fld_load": {}, "uitok_fld_speed": {}, "uitok_notice_envelope_dropped": {}, "uitok_notice_offline": {}, "uitok_notice_stale": {}, "uitok_notice_waiting": {}, "uitok_title": {}}, "prefix": "uitok_"},
   "wear": {"closed": false, "entries": {
    "wear_broken": {"basis": "卷三乙 :310 残；李白 11-19 20:3x ⑥", "rank": 3},
    "wear_damaged": {"basis": "卷三乙 :310 损；李白 11-19 20:3x ⑥", "rank": 2},
@@ -1085,6 +1086,7 @@
   "purpose": {
    "closed": false,
    "entries": {
+    "purpose_core": {"locksFor": null, "spendable": false, "trackOutflow": false, "visibleToMarket": false},
     "purpose_escrow": {
      "basis": "卷六 §4.17.1 :1031 四列写全的现成一行（托管：spendable 假，§4.16 规则 3；locksFor 空，各种类合同共用；visibleToMarket 假；trackOutflow 假）；卷八 polity.roles.purposes.escrow 引用它、不另登记（卷八 :1371）。前置卡 D 随公库分区一并登进词表数据",
      "locksFor": null,
@@ -1184,6 +1186,9 @@
   "resource": {
    "closed": false,
    "entries": {
+    "res_reshape_tissue": {"item": "item_reshape_tissue"},
+    "res_reshape_water": {"item": "item_reshape_water"},
+    "res_ln": {},
     "res_acid_moss_gel": {
      "item": "item_acid_moss_gel"
     },
@@ -3069,6 +3074,7 @@
   "verb": {
    "closed": false,
    "entries": {
+    "verb_reshape": {"calendarBound": false, "headSlot": null, "kindFrom": null, "kindOnly": true, "parent": null, "payloadShape": {}, "perceivable": false, "scandal": false, "senses": [], "sigBase": 0, "tallies": [], "visibilityAllowed": ["private", "public", "witnessed"], "source": "总纲 §7.8.2 守恒慢重塑；李白 12-02 裁定 slow-reshape Q1–Q7；design_spec", "worthSlots": {"destroyed": [], "moved": [], "stake": []}},
     "verb_consume": {"calendarBound": false, "headSlot": null, "kindFrom": null, "kindOnly": false, "parent": null, "payloadShape": {"subject": "EntityId", "item": "ref kind item", "lot": "string nullable", "massKg": "number kg", "route": "ref vocab route nullable", "cause": "string", "at": "integer minute"}, "perceivable": false, "scandal": false, "senses": [], "sigBase": 0, "tallies": [], "visibilityAllowed": ["private", "public", "witnessed"], "worthSlots": {"destroyed": [], "moved": [], "stake": []}},
     "verb_ingest": {"calendarBound": false, "headSlot": null, "kindFrom": null, "kindOnly": true, "parent": null, "payloadShape": {}, "perceivable": false, "scandal": false, "senses": [], "sigBase": 0, "tallies": [], "visibilityAllowed": ["private", "public", "witnessed"], "source": "卷六 §4.12 规则 5（消耗记入 sink_consume）：吃喝的账本事由；摄入本身另发 verb_consume（卷二十一 :294）。ALIVE-1 PR-B1，design_spec", "worthSlots": {"destroyed": [], "moved": [], "stake": []}},
     "verb_dissolve": {

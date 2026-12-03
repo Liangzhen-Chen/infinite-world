@@ -23,6 +23,7 @@ import { checkBodyPlans } from '../body/body-plan.mjs';
 import { speciesView } from '../body/species.mjs';
 import { bodyView, compileLife } from '../body/body.mjs';
 import { carcassOf } from '../body/carcass.mjs';
+import { holdsCore } from '../body/core.mjs';
 import { runGenesis, runOpening, runOpeningPolity, openingOf } from '../gen/worldgen-writeback.mjs';
 import { openStocks } from '../place/resource-field.mjs';
 import { bakePlaceTree, placeTreeDigest } from '../bake/place-tree.mjs';
@@ -307,6 +308,8 @@ export function mountKernel(raw, caps, resume) {
     advance: (/** @type {object} */ st, /** @type {import('../../kernel/save.mjs').LogBook} */ book, /** @type {number} */ m, /** @type {string | undefined} */ watch) => advance(engine, st, book, m, watch),
     // 同刻到期的活动谁先落账：五段抽取键的散列（总纲 2.6 第 2 条），由本层注入（内核不 import 规则层）。
     tieOrder: (/** @type {object} */ st, /** @type {string} */ subject, /** @type {number} */ minute) => activityTie(engine, st, subject, minute),
+    // 持不持长生元核（终止协议、持有清理问它；它读账本，由本层注入免成环）。
+    holdsCore: (/** @type {object} */ st, /** @type {string} */ id) => holdsCore(engine, st, id),
     // 意图收窄由本层注入（transaction 不 import 规则层；同 advance 注入），开局与复演同一函数（S1-3a）。
     resolveIntent: (/** @type {object} */ st, /** @type {unknown} */ intent) => resolveIntent(engine, st, intent),
     // 居民自己拿主意（内核只管何时叫谁，不 import 规则层）：何时、谁、做什么都由 rules/act/mind.mjs 定。

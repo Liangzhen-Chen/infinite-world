@@ -1,0 +1,230 @@
+// 守恒慢重塑（总纲 §7.8.2 阶段一、四、五的兜底分支；李白 12-02 裁定 slow-reshape Q1–Q7）：身毁留尸 → 元核原地停驻 → 逐拍聚拢 → 原地苏醒。
+// 进度不另存：就是记在世界根名下、落在死亡位置的两个凝质批次的余额（别人拿得走，拿走即倒退）；reshape.<批次键> 只存目标、结算到哪一刻与整数余数。
+// 原料双轨：天然微量聚拢（荒野底线）一直进行；死亡地点放着的可吃喝的货、当地水体经成对的转化去处与来源扣实物，补到现场上限。不吃旧尸。规则参数全在 rules.reshape。
+import { readPath, writePath, deleteMatch, kindOfEntity, matchPaths } from '../../kernel/storage.mjs';
+import { dimOrNull } from '../../kernel/dimensions.mjs';
+import { clockMinute, registerCadenceHook } from '../../kernel/scheduler.mjs';
+import { GRAMMAR_TOKENS } from '../../kernel/handles.mjs';
+import { ruleValue } from '../load/registry.mjs';
+import { registerTerminationCleanup, revive } from '../lifecycle/terminate.mjs';
+import { accountsOf, openAccount, post, lotSpot, parseAccount, physicalItemOf, postStockTake, stockTakeAvailable, takePairs, isSpendable } from '../economy/ledger.mjs';
+import { zoneAt } from '../place/zone.mjs';
+import { ingestible } from '../status/ingest.mjs';
+import { depleteBuffers } from '../status/need.mjs';
+import { bodyView } from './body.mjs';
+import { holdsCore, RESHAPE } from './core.mjs';
+
+/** @typedef {import('../status/need.mjs').NeedEngine & import('../place/stow.mjs').StowEngine & import('../body/edible.mjs').IntakeEngine & {bake: {placeTree: {byLevel: readonly string[]}}}} ReshapeEngine */
+/** @typedef {{water: number, dry: number}} Pair */
+/** @typedef {{since: number, settled: number, target: Pair, rem: Pair, floorRem: Pair, credit: Pair}} Record_ */
+
+const MINUTES_PER_DAY = 1440;
+/** @type {ReadonlyArray<'water' | 'dry'>} */
+const PARTS = Object.freeze(['water', 'dry']);
+const zero = () => ({ water: 0, dry: 0 });
+
+/** @param {ReshapeEngine} engine @param {string} key */
+const rule = (engine, key) => Object(ruleValue(engine.docData, RESHAPE, key));
+/** @param {ReshapeEngine} engine */
+const rootOf = (engine) => engine.bake.placeTree.byLevel[0];
+
+/** 本人的重塑记录键 = 重塑批次键。记录不拿本人 id 作键：身毁期间对本人名下的写入一律拒，而结算要一直写它。 @param {ReshapeEngine} engine @param {string} id */
+const keyOf = (engine, id) => `${rule(engine, 'matter').lotPrefix}${id}`;
+/** @param {ReshapeEngine} engine @param {string} id */
+const recordPath = (engine, id) => engine.P.reshape(keyOf(engine, id));
+
+/** 本人的重塑批次账户（没开过即 undefined）。 @param {ReshapeEngine} engine @param {object} state @param {string} id @param {string} resource @param {string} [suffix] */
+function lotOf(engine, state, id, resource, suffix = '') {
+  const m = rule(engine, 'matter');
+  const key = `${keyOf(engine, id)}${suffix}`;
+  return accountsOf(engine, state, rootOf(engine)).find((a) => a.resource === resource && a.key === key && a.purpose === m.purpose);
+}
+
+/** @param {ReshapeEngine} engine @param {object} state @param {string} id @param {string} resource @param {string} suffix @param {unknown} tx @returns {string} */
+function ensureLot(engine, state, id, resource, suffix, tx) {
+  const m = rule(engine, 'matter');
+  return lotOf(engine, state, id, resource, suffix)?.account ?? openAccount(engine, state, rootOf(engine), { kind: resource, key: `${keyOf(engine, id)}${suffix}` }, m.purpose, tx);
+}
+
+/** 两部分各自的资源。 @param {ReshapeEngine} engine @returns {{water: string, dry: string}} */
+const resourcesOf = (engine) => ({ water: String(rule(engine, 'matter').water), dry: String(rule(engine, 'matter').tissue) });
+
+/** 死亡位置（终止者的 pos 仍读得到）。 @param {ReshapeEngine} engine @param {object} state @param {string} id */
+function spotOf(engine, state, id) {
+  const v = dimOrNull(engine, state, kindOfEntity(engine, state, id), id, 'pos')?.value;
+  return v === null || typeof v !== 'object' ? null : { ...Object(v) };
+}
+
+/**
+ * 终止清理（排在账户分流与持有边之后）：残骸名下随身的实物落在死亡位置（旧尸与财物原地留存）；持有元核者另起一份重塑记录。
+ * @param {ReshapeEngine} engine @param {object} state @param {{id: string, successorId: string | null}} info @param {unknown} tx
+ */
+export function beginReshape(engine, state, info, tx) {
+  const spot = spotOf(engine, state, info.id);
+  if (spot === null) return;
+  const reason = String(rule(engine, 'matter').reason);
+  for (const a of info.successorId === null ? [] : accountsOf(engine, state, info.successorId)) {
+    if (a.balance === 0 || physicalItemOf(engine, a.resource) === null || lotSpot(engine, state, a.account) !== null) continue;
+    post(engine, state, { legs: [{ account: a.account, delta: -a.balance }, { account: a.account, delta: a.balance, lot: { splitFrom: a.key, spot } }], reason, refs: { holder: info.id } }, tx);
+  }
+  if (!holdsCore(engine, state, info.id)) return;
+  const mass = bodyView(engine, state, info.id).massKg;
+  // 体重读不到就算不出目标量：整笔拒，不拿默认值顶。
+  if (!mass.known) throw new Error(`reshape: body mass of ${info.id} is unknown`);
+  const grams = Math.round(Number(mass.value) * Number(rule(engine, 'matter').gramsPerKg));
+  const water = Math.round(grams * Number(ruleValue(engine.docData, RESHAPE, 'waterFraction')));
+  const now = clockMinute(engine, state);
+  writePath(state, recordPath(engine, info.id), { subject: info.id, since: now, settled: now, spot, target: { water, dry: grams - water }, rem: zero(), floorRem: zero(), credit: zero() }, tx);
+}
+
+/** 一件货能转出的水与干物质（克）：按物品成分与材料 moisture；成分读不全即 null。 @param {ReshapeEngine} engine @param {object} state @param {string} item @returns {Pair | null} */
+function yieldOf(engine, state, item) {
+  const mass = dimOrNull(engine, state, 'item', item, 'massKg')?.value;
+  const parts = dimOrNull(engine, state, 'item', item, 'material')?.value;
+  if (typeof mass !== 'number' || !Array.isArray(parts)) return null;
+  const grams = Math.floor(mass * Number(rule(engine, 'matter').gramsPerKg));
+  let wet = 0;
+  for (const p of parts) {
+    const moisture = dimOrNull(engine, state, 'material', String(Object(p).materialRef), 'moisture')?.value;
+    if (typeof moisture !== 'number') return null;
+    wet += Number(Object(p).share) * moisture;
+  }
+  const water = Math.floor(grams * wet);
+  return { water, dry: grams - water };
+}
+
+/** 此刻在死亡地点放着、本人身体吃喝得下的货（凝质批次本身不供养分，不在内）。 @param {ReshapeEngine} engine @param {object} state @param {string} id @param {string} zone */
+function stockAt(engine, state, id, zone) {
+  const holders = matchPaths(engine, state, engine.P.stockLots(GRAMMAR_TOKENS.wildcard).pattern, {}).map((m) => m.keys[0]).sort();
+  return holders.flatMap((holder) => accountsOf(engine, state, holder)).filter((a) => {
+    if (a.balance === 0 || !isSpendable(engine, a.purpose)) return false;
+    const spot = lotSpot(engine, state, a.account);
+    return spot !== null && zoneAt(engine, state, spot) === zone && ingestible(engine, state, id, a.account);
+  });
+}
+
+/** 当地水体（死亡地点本身持有的存量）按水的额度舀出来，记在本人的暂存批次上。 */
+function drawWater(/** @type {ReshapeEngine} */ engine, /** @type {object} */ state, /** @type {string} */ id, /** @type {string} */ zone, /** @type {number} */ grams, /** @type {unknown} */ tx) {
+  /** @type {string[]} */
+  const drawn = [];
+  for (const { stockResource, product } of takePairs(engine)) {
+    if (!accountsOf(engine, state, zone).some((a) => a.resource === stockResource && a.balance > 0)) continue;
+    const item = physicalItemOf(engine, product);
+    const y = item === null ? null : yieldOf(engine, state, item);
+    if (y === null || y.water <= 0) continue;
+    const n = Math.min(Math.floor(grams / y.water), stockTakeAvailable(engine, state, { unit: zone, stockResource, product }));
+    if (n <= 0) continue;
+    const out = postStockTake(engine, state, { unit: zone, stockResource, product, qty: n, holder: rootOf(engine), reason: String(rule(engine, 'matter').reason) }, tx);
+    if (out.account !== null) drawn.push(out.account);
+  }
+  return drawn;
+}
+
+/** 当地水体是否还有可舀的。 @param {ReshapeEngine} engine @param {object} state @param {string} zone */
+const hasWaterBody = (engine, state, zone) => takePairs(engine).some((p) => accountsOf(engine, state, zone).some((a) => a.resource === p.stockResource && a.balance > 0));
+
+/**
+ * 把新得的凝质并进本人落在原地的批次。来源腿不能带落点：先进暂存批次（实物转出与两部分产出同一笔，转化去处与来源成对），再带落点挪进主批次。
+ * @param {ReshapeEngine} engine @param {object} state @param {string} id @param {Pair} grams @param {unknown[]} legs 转出实物的腿（天然聚拢时没有） @param {string} source @param {object} spot @param {unknown} tx
+ */
+function gain(engine, state, id, grams, legs, source, spot, tx) {
+  const reason = String(rule(engine, 'matter').reason);
+  const res = resourcesOf(engine);
+  const parts = PARTS.filter((p) => grams[p] > 0).map((p) => ({ resource: res[p], n: grams[p], temp: ensureLot(engine, state, id, res[p], '_in', tx), main: ensureLot(engine, state, id, res[p], '', tx) }));
+  if (parts.length === 0) return;
+  post(engine, state, { legs: [...legs, ...parts.flatMap((x) => [{ source, resource: x.resource, qty: x.n }, { account: x.temp, delta: x.n }])], reason, refs: { holder: id } }, tx);
+  post(engine, state, { legs: parts.flatMap((x) => [{ account: x.temp, delta: -x.n }, { account: x.main, delta: x.n, lot: { splitFrom: parseAccount(engine, x.temp).key, spot } }]), reason, refs: { holder: id } }, tx);
+}
+
+/** 结算一个人从上次到 at 这一段；两部分都够即同一事务里耗尽批次并苏醒。 @param {ReshapeEngine} engine @param {object} state @param {string} id @param {number} at @param {unknown} tx */
+function settle(engine, state, id, at, tx) {
+  const rec = Object(readPath(state, recordPath(engine, id)));
+  const minutes = at - Number(rec.settled);
+  if (minutes <= 0) return;
+  const res = resourcesOf(engine);
+  const flows = rule(engine, 'flows');
+  const spot = Object(rec.spot);
+  const zone = zoneAt(engine, state, spot);
+  const have = (/** @type {'water' | 'dry'} */ p) => lotOf(engine, state, id, res[p])?.balance ?? 0;
+  const need = (/** @type {'water' | 'dry'} */ p) => Math.max(0, Number(rec.target[p]) - have(p));
+  const next = { ...rec, settled: at, rem: { ...rec.rem }, floorRem: { ...rec.floorRem }, credit: { ...rec.credit } };
+  /** 按每日克数折这一段的整数克，余数结转。 */
+  const accrue = (/** @type {string} */ ruleKey, /** @type {Pair} */ rem, /** @type {'water' | 'dry'} */ p) => {
+    const total = Number(rule(engine, ruleKey)[p]) * minutes + rem[p];
+    rem[p] = total % MINUTES_PER_DAY;
+    return Math.floor(total / MINUTES_PER_DAY);
+  };
+  const fast = { water: accrue('stockGramsPerDay', next.rem, 'water'), dry: accrue('stockGramsPerDay', next.rem, 'dry') };
+  const floor = { water: accrue('ambientGramsPerDay', next.floorRem, 'water'), dry: accrue('ambientGramsPerDay', next.floorRem, 'dry') };
+  const lots = zone === null ? [] : stockAt(engine, state, id, zone);
+  // 天然微量聚拢一直在进行；现场有库存可用（吃得下、且含还缺的那部分）时，再按上限与聚拢之差从实物里转，两路合计不超过现场上限。
+  const usable = (/** @type {string} */ resource, /** @type {'water' | 'dry'} */ p) => {
+    const item = physicalItemOf(engine, resource);
+    return (item === null ? 0 : yieldOf(engine, state, item)?.[p] ?? 0) > 0;
+  };
+  const stocked = {
+    water: need('water') > 0 && (lots.some((a) => usable(a.resource, 'water')) || (zone !== null && hasWaterBody(engine, state, zone))),
+    dry: need('dry') > 0 && lots.some((a) => usable(a.resource, 'dry')),
+  };
+  for (const p of PARTS) next.credit[p] = stocked[p] ? rec.credit[p] + fast[p] - floor[p] : 0;
+  if (stocked.water || stocked.dry) {
+    // 整件整件地转进来：额度攒够一件用得上的量才动它，用不上的部分随转化去处走掉。
+    /** 一个账户整件整件转，直到余额、还缺的量或额度不够。 @param {string} account */
+    const convert = (account) => {
+      const a = accountsOf(engine, state, parseAccount(engine, account).holder).find((x) => x.account === account);
+      const item = a === undefined ? null : physicalItemOf(engine, a.resource);
+      const y = item === null ? null : yieldOf(engine, state, item);
+      if (a === undefined || y === null) return;
+      for (let left = a.balance; left > 0; left--) {
+        const use = { water: Math.min(y.water, need('water')), dry: Math.min(y.dry, need('dry')) };
+        if (use.water + use.dry === 0 || use.water > next.credit.water || use.dry > next.credit.dry) return;
+        gain(engine, state, id, use, [{ account, delta: -1 }, { sink: String(flows.stockSink), resource: a.resource, qty: 1 }], String(flows.stockSource), spot, tx);
+        for (const p of PARTS) next.credit[p] -= use[p];
+      }
+    };
+    for (const a of lots) convert(a.account);
+    // 水体最后舀：只舀这一段额度里整件用得掉的，当场转完，不在账上留舀出来没用的水。
+    if (zone !== null && stocked.water) for (const account of drawWater(engine, state, id, zone, Math.min(next.credit.water, need('water')), tx)) convert(account);
+  }
+  gain(engine, state, id, { water: Math.min(floor.water, need('water')), dry: Math.min(floor.dry, need('dry')) }, [], String(flows.ambientSource), spot, tx);
+  if (need('water') > 0 || need('dry') > 0) {
+    writePath(state, recordPath(engine, id), next, tx);
+    return;
+  }
+  for (const p of PARTS) {
+    const lot = lotOf(engine, state, id, res[p]);
+    if (lot && lot.balance > 0) post(engine, state, { legs: [{ account: lot.account, delta: -lot.balance }, { sink: String(flows.assembleSink), resource: res[p], qty: lot.balance }], reason: String(rule(engine, 'matter').reason), refs: { holder: id } }, tx);
+  }
+  const path = recordPath(engine, id);
+  deleteMatch(engine, state, path.pattern, path.segs, tx);
+  revive(state, id, String(rule(engine, 'matter').reason), tx);
+  // 新身胃里空空：随吃随耗的那几条需要从缺到底起，体内储备按重塑出的组织算（不白送饱腹，也不另编数值）。
+  depleteBuffers(engine, state, id, tx, at);
+}
+
+/** 节拍钩子：每个重塑中的个体结算一段。 @param {ReshapeEngine} engine @param {object} state @param {unknown} tx @param {number} boundaryMinute */
+export function reshapeTick(engine, state, tx, boundaryMinute) {
+  if (!Object.hasOwn(engine.P, RESHAPE)) return;
+  const ids = matchPaths(engine, state, engine.P.reshape(GRAMMAR_TOKENS.wildcard).pattern, {}).map((m) => String(Object(m.value).subject)).sort();
+  for (const id of ids) settle(engine, state, id, boundaryMinute, tx);
+}
+
+/**
+ * 重塑进度（视图与动作前提同读这一处）：没在重塑即 null。地点是死亡位置所在地点；已聚拢量读批次余额。只读。
+ * @param {ReshapeEngine} engine @param {object} state @param {string | null} id
+ */
+export function reshapingOf(engine, state, id) {
+  if (id === null || !Object.hasOwn(engine.P, RESHAPE)) return null;
+  const rec = readPath(state, recordPath(engine, id));
+  if (rec === undefined) return null;
+  const r = Object(rec);
+  const res = resourcesOf(engine);
+  const place = zoneAt(engine, state, Object(r.spot));
+  return Object.freeze({
+    since: Number(r.since), place,
+    parts: Object.freeze(PARTS.map((p) => Object.freeze({ resource: res[p], have: lotOf(engine, state, id, res[p])?.balance ?? 0, need: Number(r.target[p]), place }))),
+  });
+}
+
+export const BEGIN_RESHAPE_CLEANUP = registerTerminationCleanup('rules/body/reshape.mjs#beginReshape', beginReshape);
+export const RESHAPE_TICK_HOOK = registerCadenceHook('rules/body/reshape.mjs#reshapeTick', reshapeTick);
