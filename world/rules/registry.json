@@ -317,8 +317,8 @@
      "staminaCurve": {"type": "curve", "x": "dimensionless", "y": "dimensionless"},
      "capacitySource": {"type": "list", "of": {"type": "struct", "required": ["class", "dim"], "fields": {"class": {"type": "ref", "vocab": "component"}, "dim": {"type": "string"}}}}
     }},
-    "metabolism": {"type": "struct", "required": ["energyCurve", "waterCurve"], "fields": {"energyCurve": {"type": "curve", "x": "kg", "y": "satiety_per_day"}, "waterCurve": {"type": "curve", "x": "kg", "y": "L_per_day"}}},
-    "intake": {"type": "struct", "required": ["matterRows", "paceKgPerMinute", "supply"], "fields": {"supply": {"type": "map", "key": {"type": "string"}, "value": {"type": "struct", "required": ["gateRX", "perKgRX"], "fields": {"gateRX": {"type": "string", "nullable": true}, "perKgRX": {"type": "string"}}}},
+    "metabolism": {"type": "struct", "required": ["energyCurve", "waterCurve", "saltCurve"], "fields": {"saltCurve": {"type": "curve", "x": "kg", "y": "dimensionless"}, "energyCurve": {"type": "curve", "x": "kg", "y": "satiety_per_day"}, "waterCurve": {"type": "curve", "x": "kg", "y": "L_per_day"}}},
+    "intake": {"type": "struct", "required": ["matterRows", "paceKgPerMinute", "supply"], "fields": {"supply": {"type": "map", "key": {"type": "string"}, "value": {"type": "struct", "required": ["gateRX", "perKgRX"], "fields": {"gateRX": {"type": "string", "nullable": true}, "perKgRX": {"type": "string"}, "nutrient": {"type": "ref", "vocab": "nutrient"}, "assimilation": {"type": "number", "unit": "fraction", "precision": 4, "domain": [0, 1]}}}},
      "matterRows": {"type": "list", "of": {"type": "struct", "required": ["gateRX", "matter"], "fields": {"gateRX": {"type": "string", "nullable": true}, "matter": {"type": "ref", "vocab": "matter"}}}},
      "paceKgPerMinute": {"type": "map", "key": {"type": "ref", "vocab": "matter"}, "value": {"type": "number", "unit": "kg_per_minute", "precision": 4, "domain": [0, null]}}}},
     "stomach": {"type": "struct", "required": ["capacityL", "emptying", "immatureL"], "fields": {

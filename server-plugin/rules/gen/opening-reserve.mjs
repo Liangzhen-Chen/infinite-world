@@ -9,7 +9,7 @@ import { depositShare, newcomerShare, residentShare } from '../economy/unmateria
 import { resourceOfItem, startingGoodsOf } from '../social/outfit.mjs';
 import { dim, dimOrNull } from '../../kernel/dimensions.mjs';
 import { KernelError } from '../../kernel/errors.mjs';
-import { provisionCeiling } from './provision.mjs';
+import { genesisStockOf, provisionCeiling } from './provision.mjs';
 import { playableSpecies } from '../body/species.mjs';
 import { ruleValue } from '../load/registry.mjs';
 
@@ -82,7 +82,9 @@ export function openReserves(engine, state, tx) {
     const share = residentShare(engine, state, members[0]);
     const species = members.map((id) => String(dim(engine, state, PERSON_KIND, id, SPECIES_DIM).value));
     const home = dimOrNull(engine, state, PERSON_KIND, members[0], 'homePlace')?.value;
-    if (share !== null) addTo(share, provisionCeiling(engine, state, species, true, typeof home === 'string' ? home : null));
+    if (share === null) continue;
+    addTo(share, provisionCeiling(engine, state, species, true, typeof home === 'string' ? home : null));
+    addTo(share, genesisStockOf(engine, state, members));
   }
   for (const holder of [...units.keys()].sort()) {
     const { share, amounts } = Object(units.get(holder));

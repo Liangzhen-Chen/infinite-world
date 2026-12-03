@@ -18,12 +18,12 @@ import { ageWindow, bodyOf, individualMassKg, relativeAgesFrom, stageRowFrom, cu
 /** @typedef {ReturnType<typeof bodyOf>} Body */
 
 // 卷四 §2.3 个体维度：三率与储备组织质量（person.json :46、:50–:52）。三率字段名 → 维度键的唯一对照（卷二十一 需要条目的 needDim 按它找率）。
-export const RATE_DIMS = Object.freeze({ food: 'dailyFoodNeed', water: 'dailyWaterNeed', sleep: 'dailySleepNeed' });
+export const RATE_DIMS = Object.freeze({ food: 'dailyFoodNeed', water: 'dailyWaterNeed', sleep: 'dailySleepNeed', salt: 'dailySaltNeed' });
 const FAT_KG = 'fatKg';
 const MASS_KG = 'massKg';
 // 卷四 §2.1 物种维度、§2.5 rules.body.metabolism 的键、阶段行的两个因子字段（卷四 :306；阶段行由 body.mjs#lifeStageRowOf 判定，L-1 :639）、tissue 族条目字段 reserve（卷四 :285）。
 const SPECIES_DIM = Object.freeze({ metabolismMult: 'metabolismMult', sleepHoursPerDay: 'sleepHoursPerDay' });
-const METABOLISM = Object.freeze({ table: 'body', key: 'metabolism', energyCurve: 'energyCurve', waterCurve: 'waterCurve' });
+const METABOLISM = Object.freeze({ table: 'body', key: 'metabolism', energyCurve: 'energyCurve', waterCurve: 'waterCurve', saltCurve: 'saltCurve' });
 const LIFE = Object.freeze({ foodFactor: 'foodFactor', sleepFactor: 'sleepFactor' });
 const RESERVE_FIELD = 'reserve';
 
@@ -47,6 +47,7 @@ function fatKgFrom(engine, state, body, subjectId, mass) {
  * kernelApi 读入口 metabolismOf(engine, state, subjectId) → {food, water, sleep, fatKg}（卷四 §4.7.2 :777 personView().dims 的三率；主会话 Q4 甲先建此读口）：
  *   food  = lookup(energyCurve, massKg) × metabolismMult × 阶段行 foodFactor（T-1）
  *   water = lookup(waterCurve, massKg) × metabolismMult（T-3）
+ *   salt  = lookup(saltCurve, massKg) × metabolismMult × 阶段行 foodFactor（扣除食水本底后的净盐需，份/日）
  *   sleep = sleepHoursPerDay × 阶段行 sleepFactor（T-3），metabolismMult = 0 时恒 0（T-6；卷四 :789 与 :792 冲突按 :792，主会话 11-28 口径）
  *   fatKg = massKg × 储备组织份额（卷四 :233）
  * 各项 Fact 带 base（式子直接结果）与 value（经修正来源）。个体质量未知（物种实体自身等）即四项都未知。
@@ -92,7 +93,7 @@ function computeRates(engine, state, subjectId, also) {
   let ages;
   const agesOf = () => { if (ages === undefined) ages = relativeAgesFrom(engine, state, body, subjectId); return ages; };
   const mass = individualMassKg(engine, state, body, subjectId, () => agesOf().relMaturity);
-  if (!mass.known) return Object.freeze({ rates: Object.freeze({ food: UNKNOWN, water: UNKNOWN, sleep: UNKNOWN, fatKg: UNKNOWN, massKg: UNKNOWN }), tokens, age: null });
+  if (!mass.known) return Object.freeze({ rates: Object.freeze({ food: UNKNOWN, water: UNKNOWN, sleep: UNKNOWN, salt: UNKNOWN, fatKg: UNKNOWN, massKg: UNKNOWN }), tokens, age: null });
   const { kind, speciesId } = body;
   const inputs = {
     mass: mass.value, mult: dim(engine, state, SPECIES_KIND, speciesId, SPECIES_DIM.metabolismMult).value,
@@ -105,6 +106,7 @@ function computeRates(engine, state, subjectId, also) {
     food: rate(RATE_DIMS.food, base.food),
     water: rate(RATE_DIMS.water, base.water),
     sleep: rate(RATE_DIMS.sleep, base.sleep),
+    salt: rate(RATE_DIMS.salt, base.salt),
     fatKg: fatKgFrom(engine, state, body, subjectId, mass),
     massKg: mass,
   });
@@ -128,12 +130,13 @@ export function ratesCeilingOf(engine, state, speciesId) {
     food: fact(fixedMultiply(fixedMultiply(upTo(curves.energy), mult), most(LIFE.foodFactor))),
     water: fact(fixedMultiply(upTo(curves.water), mult)),
     sleep: fact(fixedMultiply(fixedMultiply(fx(dim(engine, state, SPECIES_KIND, speciesId, SPECIES_DIM.sleepHoursPerDay).value), most(LIFE.sleepFactor)), active)),
+    salt: fact(fixedMultiply(fixedMultiply(upTo(curves.salt), mult), most(LIFE.foodFactor))),
   });
 }
 
 /**
  * 三率未经修正的值（T-1、T-3、T-6）：只取决于体重、物种的两个量、阶段行的两个因子，按这五个数记在装配期编好的曲线上；成年人体重不变，每次都是同样的数。
- * @param {BodyEngine} engine @param {{mass: unknown, mult: unknown, sleepHours: unknown}} inputs @param {Readonly<Record<string, unknown>>} stage @returns {Readonly<{food: number, water: number, sleep: number}>}
+ * @param {BodyEngine} engine @param {{mass: unknown, mult: unknown, sleepHours: unknown}} inputs @param {Readonly<Record<string, unknown>>} stage @returns {Readonly<{food: number, water: number, sleep: number, salt: number}>}
  */
 function baseRates(engine, inputs, stage) {
   const curves = metabolismCurvesOf(engine);
@@ -151,16 +154,18 @@ function computeBase(curves, inputs, stage) {
   const food = fixedMultiply(fixedMultiply(fixedCurveAt(curves.energy, m), mult), fx(stage[LIFE.foodFactor]));
   const water = fixedMultiply(fixedCurveAt(curves.water, m), mult);
   const sleep = fixedMultiply(fixedMultiply(fx(inputs.sleepHours), fx(stage[LIFE.sleepFactor])), active);
-  return Object.freeze({ food: fixedToNumber(food), water: fixedToNumber(water), sleep: fixedToNumber(sleep) });
+  // 钠需随进食量走（IOM 儿童 AI 按能量摄入折算），故与食量同用阶段因子。
+  const salt = fixedMultiply(fixedMultiply(fixedCurveAt(curves.salt, m), mult), fx(stage[LIFE.foodFactor]));
+  return Object.freeze({ food: fixedToNumber(food), water: fixedToNumber(water), sleep: fixedToNumber(sleep), salt: fixedToNumber(salt) });
 }
 
 /**
- * 装配期编 rules.body.metabolism 的两条曲线（ALIVE-1B 提速乙，同 engine.needs 做法）：校验交 kernel lookupCurve 调一次，点列折定点与 lookupCurve 同式；装配层挂 engine.metabolism。
- * @param {{docData: Parameters<typeof ruleValue>[0]}} world @returns {Readonly<{energy: [bigint, bigint][], water: [bigint, bigint][]}>}
+ * 装配期编 rules.body.metabolism 的三条曲线（ALIVE-1B 提速乙，同 engine.needs 做法）：校验交 kernel lookupCurve 调一次，点列折定点与 lookupCurve 同式；装配层挂 engine.metabolism。
+ * @param {{docData: Parameters<typeof ruleValue>[0]}} world @returns {Readonly<{energy: [bigint, bigint][], water: [bigint, bigint][], salt: [bigint, bigint][]}>}
  */
 export function compileMetabolism(world) {
   const curves = Object(ruleValue(world.docData, METABOLISM.table, METABOLISM.key));
-  return Object.freeze({ energy: curvePoints(curves[METABOLISM.energyCurve]), water: curvePoints(curves[METABOLISM.waterCurve]) });
+  return Object.freeze({ energy: curvePoints(curves[METABOLISM.energyCurve]), water: curvePoints(curves[METABOLISM.waterCurve]), salt: curvePoints(curves[METABOLISM.saltCurve]) });
 }
 
 /** 装配层挂上的 engine.metabolism；没有即 E-DIM-STRUCT-FIELD（不兜底现算）。 @param {BodyEngine} engine @returns {ReturnType<typeof compileMetabolism>} */

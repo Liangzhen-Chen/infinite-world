@@ -6,7 +6,7 @@
 // 依据：手写的具名个体是 person 表作者行，与来历模板同表同格式（卷十 R10-9.3 :775、R10-9.7 :779）；出生时刻必给（卷四 P-4 :984），
 //   birthMinute = rules.gen.genesisMinute − 年龄 × 一年的分钟数（年、分钟的折算取 _units.json，与 rules/body/person.mjs 同向零截断）；
 //   出生地旧数据没有，取所属地域 scope（卷四 :997 迁移示例，同 H-4 先例，是迁移取值）；有户的 homePlace 取家户行 seat，无户的取旧数据 home.location 或 location。
-// 不转的（S2-A1 主会话 Q6、Q7、Q8）：npc_a3_* 题集人物（原则三.2）；写了 species 键的行（物种行缺，怪物物种归卷十六的卡）；coins、inventory 与叙事字段。剔除清单只进输出报告，不写进数据。
+// 不转的（S2-A1 主会话 Q6、Q7、Q8）：npc_a3_* 题集人物（原则三.2）；写了 species 键的行（物种行缺，怪物物种归卷十六的卡）；coins、inventory（开局存货只认带资源代号的 genesisStock）与叙事字段。剔除清单只进输出报告，不写进数据。
 // 旧数据没写 sex 的人不写 sex，由 instantiatePerson 按物种 sexes 采样（卷四 P-4「未给的维度按采样取值」）。
 // 生成行以 basis 前缀 GENERATED 认领：重跑时只换认领的行，作者手写行（如河湾 22 户）一字不动；生成的行一行一条，追加在 rows 末尾。
 // 用法：node tools/convert-people.mjs          按旧数据重转并改写三个文件（重跑结果恒同）
@@ -114,7 +114,7 @@ export function buildPeople() {
     // 年数折分钟，向零截断（同 rules/body/person.mjs 的 startAge 折算）。
     const birthMinute = Number(genesis - (BigInt(r.age) * an * bd) / (ad * bn));
     persons[r.id] = {
-      species: SPECIES_UNMARKED, ...(r.sex === undefined ? {} : { sex: SEX_OF[r.sex] }), ...(r.culture === undefined ? {} : { culture: r.culture }),
+      species: SPECIES_UNMARKED, ...(r.sex === undefined ? {} : { sex: SEX_OF[r.sex] }), ...(r.genesisStock === undefined ? {} : { genesisStock: r.genesisStock }), ...(r.culture === undefined ? {} : { culture: r.culture }),
       birthplace: r.scope, birthMinute, origin: null, household, homePlace,
       basis: `${GENERATED}：手写居民，转自 world/people/ 旧作者数据；birthMinute = genesisMinute − 年龄 ${r.age} 年（卷四 P-4 :984）；出生地取旧 scope（迁移取值）`,
     };
