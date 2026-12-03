@@ -1,9 +1,13 @@
-// 全区 35 天零注水实跑：真实开局、只推进时间。跨聚落步行未建、各户开局口粮同为 30 天，成交多少如实打印，不设下限；守住的是账：守恒、成交与交割事件一一对上、终止的人名下没有未结要约。
+// 全区 35 天零注水实跑：真实开局、只推进时间。农庄开局存 60 天、集镇 30 天，村民走路网进城赶集，须有真实的跨聚落成交；
+// 守住账：守恒、成交与交割事件一一对上、终止的人名下没有未结要约（跑完后让一位挂单人去世，其单须撤掉）。
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
+import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
+import { die } from '../../server-plugin/rules/body/death.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
+import { tradeRecords } from '../../server-plugin/rules/economy/trade.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
-import { openWorld, dead } from '../support/alive1-world.mjs';
+import { openWorld, dead, townOf } from '../support/alive1-world.mjs';
 
 const ROOT = testTempRoot('econ-35d-');
 after(() => removeTempRoot(ROOT));
@@ -26,5 +30,16 @@ test('35 天实跑：账平、成交事件不丢、没有僵尸单', async (t) =
   const legs = g.logBook.entries.filter((e) => e.verb === reason && new Set(e.payload.legs.map((l) => l.account.split('/')[0])).size > 1).length;
   assert.equal(legs, filled.size * 2, '成交一张要约，日志里两条交割');
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
-  t.diagnostic(`挂单 ${posted.size}（按日末采样）、成交 ${filled.size}、交割事件 ${legs}、死亡 ${residents.filter((id) => dead(g, id)).length}/${residents.length}`);
+  const deaths = residents.filter((id) => dead(g, id)).length;
+  const records = tradeRecords(g.engine, g.state);
+  assert.ok(records.length > 0, '有自然成交');
+  assert.ok(records.some((r) => townOf(g, r.parties[0]) !== townOf(g, r.parties[1])), '有跨聚落的成交');
+  const open = () => g.state.tradeOffers?.offers ?? [];
+  const maker = open().find((o) => o.status === 'open')?.maker;
+  assert.ok(maker, '前提：期末还有人挂着单');
+  const died = runTransaction(g.engine, g.state, (tx) => { die(g.engine, g.state, maker, { cause: 'verb_death_status', source: null }, tx); });
+  assert.equal(died.ok, true, JSON.stringify(died.code));
+  assert.deepEqual(open().filter((o) => o.maker === maker && o.status === 'open'), [], '挂单人死亡即撤单');
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+  t.diagnostic(`挂单 ${posted.size}（按日末采样）、成交 ${filled.size}、交割事件 ${legs}、死亡 ${deaths}/${residents.length}`);
 });

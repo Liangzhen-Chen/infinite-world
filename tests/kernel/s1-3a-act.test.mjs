@@ -150,15 +150,24 @@ function homeStaple(raw) {
   return Object.keys(res).filter((k) => res[k].item === kit.staple);
 }
 /**
- * 步行目的地（ALIVE-1，李白 12-01 批 L1、L3d）：与化身所在同一统治组织、不是原地、有可以站的格的地点。
- * 统治归属取 governorOf，能不能站取烘焙的建筑足迹或区域；不调用被测的步行与菜单函数。
+ * 步行目的地（ALIVE-1，李白 12-01 批 L1、L3d；李白 12-03 第二轮裁定 Q7）：与化身所在同一统治组织、不是原地、有可以站的格的地点；
+ * 另加步行路网（routes.json）与本聚落驻地直连的邻近聚落（orgkind 为聚落）的驻地与公共交易点。统治归属取 governorOf，能不能站取烘焙的建筑足迹或区域；不调用被测的步行与菜单函数。
  */
 function walkablePlaces(raw, g) {
   const here = hereAtLodge0(raw).place;
   const town = governorOf(g.engine, g.state, here).org;
   const { footprints, regions } = g.engine.bake;
-  return g.engine.bake.placeTree.byLevel.filter((id) => id !== here && governorOf(g.engine, g.state, id)?.org === town
-    && (footprints.cellsOf(id).length > 0 || regions.rows.includes(id))).sort();
+  const rowsOfKind = (kind) => raw.dimensionDocs.find((d) => d.kind === kind).rows;
+  const [orgs, places] = [rowsOfKind('org'), rowsOfKind('place')];
+  const settled = (org) => raw.vocabDoc.families.orgkind.entries[orgs[org]?.orgKind]?.settlement === true;
+  const tradeTypes = raw.tableDocs.economyLedger.rows.find((r) => r.key === 'marketFacilityTypes').value;
+  const postOfOrg = (org) => Object.keys(places).filter((id) => tradeTypes.includes(places[id].intendedType) && governorOf(g.engine, g.state, id)?.org === org).sort()[0];
+  const seat = orgs[town].seat;
+  const joined = new Set(raw.tableDocs.routes.filter((r) => r.modes.includes('walk')).flatMap((r) => (r.from === seat ? [r.to] : r.to === seat ? [r.from] : [])));
+  const near = Object.keys(orgs).filter((org) => org !== town && settled(org) && joined.has(orgs[org].seat)).flatMap((org) => [orgs[org].seat, postOfOrg(org)]);
+  const stand = (id) => footprints.cellsOf(id).length > 0 || regions.rows.includes(id);
+  return [...g.engine.bake.placeTree.byLevel.filter((id) => id !== here && governorOf(g.engine, g.state, id)?.org === town && stand(id)),
+    ...(settled(town) ? near.filter((id) => id !== undefined) : [])].sort();
 }
 /**
  * 做工的配方候选（做工练艺 v1，李白 12-02 裁定 7）：配方里只用不消耗的每一组工具，都有一样在化身身上或住处放着、或是落脚处设施类型固定配着的。

@@ -10,8 +10,7 @@ import { ruleValue } from '../load/registry.mjs';
 import { needCourses } from '../status/need.mjs';
 import { pieceRelief } from '../status/ingest.mjs';
 import { holdersOf } from '../social/holdings.mjs';
-import { governorOf, placesOf, settlementOrgsOf, ORG_KIND } from '../polity/govern.mjs';
-import { roadFrom } from '../travel/routes.mjs';
+import { governorOf, placesOf, ORG_KIND } from '../polity/govern.mjs';
 import { minutesPerDay, systemTimeView } from '../time_env/calendar.mjs';
 import { placeOf } from '../place/zone.mjs';
 import { LEDGER, accountsOf, isSpendable, physicalItemOf } from './ledger.mjs';
@@ -105,31 +104,26 @@ export function sellerKeeps(engine, state, maker, resource, qty, at) {
 }
 
 /**
- * 本人眼下所在聚落里大家都知道的市集（李白 12-03 裁定 Q2）：本聚落管辖的地点里，设施类型在 rules 表声明的交易类里的，按代号序第一处（同一聚落的人认同一处，才碰得上面）；
- * 本聚落没有交易点的，认步行路网上最近的聚落的那一处（同距按组织代号序）；都走不到即 null。不认任何聚落或地点代号。
+ * 本人眼下所在聚落里大家都知道的市集（李白 12-03 第二轮裁定 Q5）：本聚落管辖的地点里，设施类型在 rules 表声明的交易类里的，按代号序第一处（同一聚落的人认同一处，才碰得上面）；
+ * 本聚落没有交易点的，沿组织归属链（org.parent）向上找最近一级有交易点的（村归镇）；整条链都没有即 null。不认任何聚落或地点代号。
  * 【客观初始锚点】常住的人本来就知道本地赶集换货的地方，同开局记得水源。
  * @param {SurplusEngine & import('../travel/walk.mjs').WalkEngine} engine @param {object} state @param {string} id @returns {string | null}
  */
 export function marketOf(engine, state, id) {
   const here = placeOf(engine, state, id);
   const town = here === null ? undefined : governorOf(engine, state, here)?.org;
-  if (town === undefined) return null;
-  const own = postOf(engine, state, town);
-  if (own !== null) return own;
-  const seatOf = (/** @type {string} */ org) => String(dim(engine, state, ORG_KIND, org, 'seat').value);
-  const road = roadFrom(engine, state, seatOf(town));
-  /** @type {{place: string, d: bigint} | null} */
-  let best = null;
-  for (const org of settlementOrgsOf(engine, state)) {
-    const place = postOf(engine, state, org);
-    const d = place === null ? null : road(seatOf(org));
-    if (place !== null && d !== null && (best === null || d < best.d)) best = { place, d };
+  /** @type {Set<string>} */
+  const seen = new Set();
+  for (let org = town; typeof org === 'string' && !seen.has(org); org = String(dimOrNull(engine, state, ORG_KIND, org, 'parent')?.value ?? '') || undefined) {
+    seen.add(org);
+    const post = postOf(engine, state, org);
+    if (post !== null) return post;
   }
-  return best?.place ?? null;
+  return null;
 }
 
 /** 一个聚落组织自己地盘上的交易点（按代号序第一处）；没有即 null。 @param {SurplusEngine} engine @param {object} state @param {string} org @returns {string | null} */
-function postOf(engine, state, org) {
+export function postOf(engine, state, org) {
   const types = Object(ruleValue(engine.docData, LEDGER, 'marketFacilityTypes'));
   return placesOf(engine, state, org).find((p) => types.includes(dimOrNull(engine, state, kindOfEntity(engine, state, p), p, 'intendedType')?.value)) ?? null;
 }

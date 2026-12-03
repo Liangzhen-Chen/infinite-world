@@ -247,6 +247,21 @@ export function unitSi(raw, unit) {
 }
 const UNIT_MEMO = 'rules/load/registry.mjs#unitSi';
 
+/**
+ * 一个 unit 合几个 base（两单位 si 之比，只认正整数倍；不是正整数倍为 null，调用方按自己的错误码拒）。
+ * @param {Parameters<typeof unitSi>[0]} raw @param {unknown} unit @param {unknown} base @returns {number | null}
+ */
+export function unitMultiple(raw, unit, base) {
+  return worldMemo(raw, [MULTIPLE_MEMO, String(unit), String(base)], () => {
+    const [an, ad] = unitSi(raw, unit);
+    const [bn, bd] = unitSi(raw, base);
+    const num = an * bd;
+    const den = ad * bn;
+    return den > 0n && num >= den && num % den === 0n ? Number(num / den) : null;
+  });
+}
+const MULTIPLE_MEMO = 'rules/load/registry.mjs#unitMultiple';
+
 /** unitSi 的取值（不缓存）。 @param {Parameters<typeof unitSi>[0]} raw @param {unknown} unit @returns {[bigint, bigint]} */
 function unitSiOf(raw, unit) {
   /** @type {unknown[]} */

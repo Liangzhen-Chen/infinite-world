@@ -769,6 +769,13 @@
    "packOverridable": {"seatKind": false}
   },
   {
+   "code": "routes",
+   "file": "../geo/routes.json",
+   "volume": "李白 2026-12-03 跨聚落路网裁定 Q1 甲：步行路网的地理单一数据源，按登记表装进 doc_data（rules/travel/routes.mjs 读并核行）",
+   "multiSourceMerge": "own_key_only",
+   "packOverridable": {}
+  },
+  {
    "code": "travel",
    "file": "tables/travel.json",
    "structure": "keys",

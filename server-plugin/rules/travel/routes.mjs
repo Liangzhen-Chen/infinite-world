@@ -1,4 +1,4 @@
-// 步行路网（李白 12-03 裁定 Q1 甲）：地理单一数据源 world/geo/routes.json（装配层读进 doc_data.routesDoc）。两端都是地点行、通行方式含步行步态所列方式的边才进图，路是双向的；
+// 步行路网（李白 12-03 裁定 Q1 甲）：地理单一数据源 world/geo/routes.json（在 world/rules/registry.json 登记为 routes，随登记表读进 doc_data）。两端都是地点行、通行方式含步行步态所列方式的边才进图，路是双向的；
 // 加权长度 = lengthKm × terrainMultiplier（rules.travel.routeLengthUnitM 把长度单位换成米）；封路季（closedSeasons 是季节行的 order）按出发处当时的季节判，季节读不出时有封路季的边一律不走。
 // 端点不在地点树里的旧行（旧地点代号）不进图：那些地方现在走不到。全程整数定点，不认任何地点代号。
 import { KernelError } from '../../kernel/errors.mjs';
@@ -6,15 +6,16 @@ import { clockMinute } from '../../kernel/scheduler.mjs';
 import { fixedUnits, fixedScale } from '../../kernel/det-math.mjs';
 import { ruleValue, worldMemo } from '../load/registry.mjs';
 import { vocabEntry } from '../economy/ledger.mjs';
-import { seasonAt } from '../time_env/season.mjs';
+import { envAt } from '../time_env/env.mjs';
 
-/** @typedef {import('../time_env/season.mjs').SeasonEngine & import('../economy/ledger.mjs').LedgerEngine} RouteEngine */
+/** @typedef {import('../time_env/env.mjs').EnvEngine & import('../economy/ledger.mjs').LedgerEngine & {bake: {placeTree: {parentOf: ReadonlyMap<string, string | null>}}}} RouteEngine */
 /** 一条边：去向、加权长度（定点平方标度下的"长度单位"）、封路季序号。 @typedef {Readonly<{to: string, length: bigint, closed: readonly number[]}>} Edge */
 
 const TRAVEL = 'travel';
 const MODE = 'routeMode';
 const UNIT_M = 'routeLengthUnitM';
 const SEASON_FAMILY = 'season';
+const SEASON_KEY = 'env.season';
 const GRAPH_MEMO = 'rules/travel/routes.mjs#graph';
 const DIST_MEMO = 'rules/travel/routes.mjs#distances';
 
@@ -22,8 +23,8 @@ const DIST_MEMO = 'rules/travel/routes.mjs#distances';
 function graphOf(engine) {
   return worldMemo(engine.docData, [GRAPH_MEMO], () => {
     const mode = String(ruleValue(engine.docData, TRAVEL, MODE));
-    const rows = Object(engine.docData).routesDoc;
-    if (!Array.isArray(rows)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'routesDoc must be a list of route rows');
+    const rows = Object(Object(engine.docData).tableDocs).routes;
+    if (!Array.isArray(rows)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'routes table must be a list of route rows');
     /** @type {Map<string, Edge[]>} */
     const out = new Map();
     for (const row of rows) {
@@ -42,8 +43,8 @@ function graphOf(engine) {
 
 /** 出发处此刻的季节序号；读不出为 null。 @param {RouteEngine} engine @param {object} state @param {string} place @returns {number | null} */
 function seasonOrder(engine, state, place) {
-  const season = seasonAt(engine, state, place, clockMinute(engine, state));
-  return season.value === null ? null : Number(Object(vocabEntry(engine, SEASON_FAMILY, season.value.season)).order);
+  const season = envAt(engine, state, place, clockMinute(engine, state))[SEASON_KEY]?.value;
+  return season === null || season === undefined ? null : Number(Object(vocabEntry(engine, SEASON_FAMILY, String(Object(season).season))).order);
 }
 
 /** 从 from 出发、此季可走的最短加权长度（Dijkstra；同距按地点代号序先扩，结果与扩展次序无关）。 @param {Map<string, Edge[]>} graph @param {string} from @param {number | null} season @returns {Map<string, bigint>} */
@@ -65,6 +66,9 @@ function shortest(graph, from, season) {
   }
   return done;
 }
+
+/** 路网上与 place 直接相连（一条步行边）的地点。 @param {RouteEngine} engine @param {string} place @returns {string[]} */
+export const adjacentByRoad = (engine, place) => (graphOf(engine).get(place) ?? []).map((e) => e.to);
 
 /**
  * from 走路网到各处的最短米数（定点标度 fixedScale）。

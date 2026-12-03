@@ -125,7 +125,7 @@
 - [x] S2-GOV 规矩一致性清理（非玩法卡）：卡头规矩压到 45 行、第五节原样迁 tools/accept/card-rules.md（readRulesAt 先新后旧、远端优先）；合并提交不免查；产品原则三.6 改指针句；裁定表删 2 加 6；PLAN 拆行；快照 git 派生已合卡（生成含 HEAD、--check 取父提交）；isolated-repo 进程被杀后残留清理。Sonnet 写、Haiku 出题、Opus 审必须改 1（反思不属实）→ API 第二轮可合 → 测试一次性对比钉到 e5cb05269 → API 第三轮可合（两轮共 1.22 美元）。
 - [x] S1-3d 开局选种族（亮圳 11-27 01:16「玩家自己挑种族」）：选来历菜单加步 0 种族槽，候选为挂 rules.chargen.playableClass（comp_playable）的物种行，槽值写 create.facts.species；删来历行 species 列与 origin.ready，54 条来历全开；旧验收 9 文件前提改写。Sonnet 写一轮、Haiku 出题、Opus 审第一轮可合（旧验收逐条核只改前提）。不阻合：person.mjs:54 注释残留 origin.ready、origin-avatar 第 1 条标题过期。PR 头 feat/s1-3d。
 
-- [ ] 第 0 阶段止血（亮圳 11-29 01:59 拍板：新业务卡全停，先打完 FIX-0A/0B/0C 与后续瘦身卡再恢复；亮圳 02:32「止血只许删和修，不许新增流程/门禁脚本，凡加必等量删」；02:33/02:34 测试全上云，本机只看空闲内存 ≥10GB）
+- [ ] 第 0 阶段止血（亮圳 11-29 01:59 拍板：新业务卡全停，先打完 FIX-0A/0B/0C 与后续瘦身卡再恢复；亮圳 02:32「止血只许删和修，不许新增流程/门禁脚本，凡加必等量删」；02:33/02:34 测试全上云；本机门槛现按亮圳 12-02 22:39 批：空闲内存须留 ≥6GB，低于 3GB 停最新那个）
   - [x] FIX-0C 开局性能：合入 ff64d1769（PR #62），开局云上 6847ms→1945ms；不阻合：世界数据未深冻结，记忆缓存靠约定只读；catalog passes 缺读数仍靠 evaluateRX 抛错
   - [x] FIX-0B 内核写守卫/推进事件/维度继承：PR #63；F1：modifiable 暂兼作 fact.set 可写判据（李白未回按甲），随后改用 state-owners 写者锁锁身份维度；底层 writePath 直写仍未拦（Gemini 实测），并入瘦身卡；已合 PR #63
   - [x] FIX-0A CI 双跑、cloud-test 假绿、写码树隔离判据、快照移出库（亮圳 02:00 批）；合入说明三行防漏靠手写自查（02:32 禁新增脚本，merge-pr.mjs 已删）；已合 PR #64

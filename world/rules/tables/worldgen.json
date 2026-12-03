@@ -102,10 +102,10 @@
   },
   {
    "key": "homeProvisionDays",
-   "value": {"orgkind_village": 60, "orgkind_town": 14},
-   "source": "李白 2026-12-03 跨聚落路网开工令与裁定 Q4：农庄家户 60 天、集镇家户 14 天",
+   "value": {"orgkind_village": 60},
+   "source": "李白 2026-12-03 跨聚落路网开工令与裁定 Q4、第二轮裁定 Q6：农庄家户 60 天、集镇家户 30 天（即缺省）",
    "grade": "designed",
-   "basis": "design_spec。开局住处主食按住处所归聚落组织的种类存几天（rules/gen/provision.mjs 读）：农户收成存在自家，集镇人家靠买。没有住处或种类不在表里（含化身）取 homeProvision 条目的天数"
+   "basis": "design_spec。开局住处主食按住处所归聚落组织的种类存几天（rules/gen/provision.mjs 读）：农户收成存在自家。没有住处或种类不在表里（含集镇家户与化身）取 homeProvision 条目的天数"
   },
   {
    "key": "openingCondition",

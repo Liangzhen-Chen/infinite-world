@@ -56,7 +56,7 @@ export function stapleCount(engine, state, members, staple, days) {
 }
 
 /**
- * 一个住处开局存几天主食（李白 12-03：农庄 60 天、集镇 14 天）：按住处所归聚落组织的种类读 rules.gen.homeProvisionDays；没有住处、无主或种类不在表里即条目的天数。
+ * 一个住处开局存几天主食（李白 12-03：农庄 60 天，其余按条目天数）：按住处所归聚落组织的种类读 rules.gen.homeProvisionDays；没有住处、无主或种类不在表里即条目的天数。
  * @param {ProvisionEngine} engine @param {object} state @param {string | null} home @param {number} otherwise @returns {number}
  */
 function stapleDaysOf(engine, state, home, otherwise) {
