@@ -1,5 +1,5 @@
 // 步行路网（李白 12-03 裁定 Q1 甲）：地理单一数据源 world/geo/routes.json（在 world/rules/registry.json 登记为 routes，随登记表读进 doc_data）。两端都是地点行、通行方式含步行步态所列方式的边才进图，路是双向的；
-// 加权长度 = lengthKm × terrainMultiplier（rules.travel.routeLengthUnitM 把长度单位换成米）；封路季（closedSeasons 是季节行的 order）只对写了封路季的边按需判：边两端当日的季节任一落在封路季即不可通行，任一端季节读不出即报 E-DIM-UNKNOWN-READ，不猜通断。
+// 加权长度 = lengthKm × terrainMultiplier（rules.travel.routeLengthUnitM 把长度单位换成米）；封路季（closedSeasons 是季节行的 order）只判候选最短路上实际经过、写了封路季的边：边两端当日的季节任一落在封路季即不可通行，任一端季节读不出即报 E-DIM-UNKNOWN-READ，不猜通断；封着的剔掉后重找绕行路。
 // 端点不在地点树里的边是外郡或未入 place 维度的地理边：现在不进图。
 // 阶段性简化（李白 12-03 第三轮裁定，总纲 1.3.3）：C 聚落间按驻地到驻地的抽象边走（trip.mjs#acrossRoad）——原因：只有聚落内部有 1 米足迹格，野外连续立体格网与分层寻路未建；
 //   退场：野外连续地形格网与分层跨区寻路验收落地时拆除抽象边拼接。D 端点未导入 place 维度的边不进图——原因：指向 world/geo/locations.json 里尚未导入本郡 place.json 的外郡与遗迹地点；
@@ -66,24 +66,16 @@ function seasonOrders(engine, state) {
   };
 }
 
-/** 不论季节，路网上从 from 连不连得到 to（连都连不到就不必判任何封路季）。 @param {Map<string, Edge[]>} graph @param {string} from @param {string} to @returns {boolean} */
-function linked(graph, from, to) {
-  const seen = new Set([from]);
-  for (const at of seen) for (const e of graph.get(at) ?? []) seen.add(e.to);
-  return seen.has(to);
-}
-
 /**
- * 从 from 走到 to 的最短加权长度（Dijkstra，到达 to 即止，只判用得着的边的封路季；各处按（离出发处的加权长度，地点代号）从小到大定下，同长的几条路保留先定下来的那个前驱，后来同长的不替换）：
- * 走得到返回长度与途经地点（含两端），否则 null。
- * @param {Map<string, Edge[]>} graph @param {string} from @param {string} to @param {(place: string) => number} orderAt @returns {{length: bigint, path: string[]} | null}
+ * 不看季节、只跳过 locked 里的边的 from→to Dijkstra（同距先扩代号靠前者；同长到达同一点时，保留先定下的前驱）：
+ * 走得到返回长度、途经地点（含两端）与依次经过的边，否则 null。
+ * @param {Map<string, Edge[]>} graph @param {string} from @param {string} to @param {ReadonlySet<Edge>} locked @returns {{length: bigint, path: string[], edges: Edge[]} | null}
  */
-function shortest(graph, from, to, orderAt) {
-  if (!linked(graph, from, to)) return null;
+function dijkstra(graph, from, to, locked) {
   /** @type {Set<string>} */
   const done = new Set();
   const todo = new Map([[from, 0n]]);
-  /** @type {Map<string, string>} */
+  /** @type {Map<string, {at: string, edge: Edge}>} */
   const prev = new Map();
   while (todo.size > 0) {
     let at = '';
@@ -91,20 +83,41 @@ function shortest(graph, from, to, orderAt) {
     for (const [id, d] of todo) if (best < 0n || d < best || (d === best && id < at)) [at, best] = [id, d];
     if (at === to) {
       const path = [to];
-      for (let p = prev.get(to); p !== undefined; p = prev.get(p)) path.unshift(p);
-      return { length: best, path };
+      /** @type {Edge[]} */
+      const edges = [];
+      for (let p = prev.get(to); p !== undefined; p = prev.get(p.at)) {
+        path.unshift(p.at);
+        edges.unshift(p.edge);
+      }
+      return { length: best, path, edges };
     }
     todo.delete(at);
     done.add(at);
     for (const e of graph.get(at) ?? []) {
       const next = best + e.length;
-      if (done.has(e.to) || next >= (todo.get(e.to) ?? next + 1n)) continue;
-      if (e.closed.length > 0 && [at, e.to].map(orderAt).some((order) => e.closed.includes(order))) continue;
+      if (locked.has(e) || done.has(e.to) || next >= (todo.get(e.to) ?? next + 1n)) continue;
       todo.set(e.to, next);
-      prev.set(e.to, at);
+      prev.set(e.to, { at, edge: e });
     }
   }
   return null;
+}
+
+/**
+ * 从 from 走到 to 此刻可走的最短路：先找最短路，只核它经过的边里写了封路季的（两端任一落在封路季即记为封着、剔掉重找）；
+ * 两端季节读不出即由 orderAt 报错。走不到为 null。
+ * @param {Map<string, Edge[]>} graph @param {string} from @param {string} to @param {(place: string) => number} orderAt @returns {{length: bigint, path: string[]} | null}
+ */
+function shortest(graph, from, to, orderAt) {
+  /** @type {Set<Edge>} */
+  const locked = new Set();
+  for (;;) {
+    const found = dijkstra(graph, from, to, locked);
+    if (found === null) return null;
+    const shut = found.edges.filter((e, i) => e.closed.length > 0 && [found.path[i], e.to].map(orderAt).some((order) => e.closed.includes(order)));
+    if (shut.length === 0) return { length: found.length, path: found.path };
+    for (const e of shut) locked.add(e);
+  }
 }
 
 /** 路网上与 place 直接相连（一条步行边）的地点。 @param {RouteEngine} engine @param {string} place @returns {string[]} */

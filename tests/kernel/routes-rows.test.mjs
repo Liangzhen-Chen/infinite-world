@@ -156,3 +156,24 @@ test('跨日入季：同一局里前一天走得通的路，次日到了封路�
   assert.equal(g.advance(tomorrow - clockMinute(g.engine, g.state)).ok, true);
   assert.equal(roadBetween(g.engine, g.state, A, other), null);
 });
+
+test('封路边只核最短路上经过的：路外的缺季封路边不报错', () => {
+  // 默认世界：王都方向另有两端季节读不出的封路边，但去王都的最短路不经过它们。
+  const root = testTempRoot('routes-capital-');
+  ROOTS.push(root);
+  const g = bootRaw(() => {}, root);
+  const way = roadBetween(g.engine, g.state, 'bld_bs_boat', 'loc_capital');
+  assert.ok(way !== null && way.metres > 0n);
+  // 手造：缺季封路边比目的地近、会被扩展到，但不在路上。
+  const { path } = net([edge(A, B, 10), edge(A, C, 1), edge(C, FAR, 1, 1, [0])]);
+  assert.deepEqual(path(A, B), [A, B]);
+});
+
+test('最短路连着两条封着的边：逐条剔掉后走得通的那条绕行', () => {
+  const probe = net([]).g;
+  const season = String(Object(envAt(probe.engine, probe.state, A, clockMinute(probe.engine, probe.state))['env.season'].value).season);
+  const now = Object(probe.engine.vocab).families.season.entries[season].order;
+  const { path, metres } = net([edge(A, B, 1, 1, [now]), edge(A, D, 2, 1, [now]), edge(D, B, 1), edge(A, C, 8), edge(C, B, 8)]);
+  assert.deepEqual(path(A, B), [A, C, B]);
+  assert.equal(metres(A, B), fixedUnits(16000));
+});
