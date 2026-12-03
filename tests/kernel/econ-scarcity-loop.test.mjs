@@ -1,6 +1,6 @@
 // 同聚落真实余缺下的买卖闭环（李白 12-02 第二轮裁定）：真实开局、居民自己拿主意，不 mock、不改数值。
 // 前提只经账本正式入口造（记损耗去处）：A 户粮照开局留着；B 户断粮；其余各户只留每人几天的口粮（不饿、也没有余粮）。不发任何钱，用开局自带的铜钱。
-// 路过市集只经步行原语按步速走过去（市集无人常住，本聚落还没有打听市价的机制），到了之后看不看、买不买、卖不卖都是居民自己拿主意。
+// 化身、卖方、缺粮户三次去市集都经步行（walk 原语 / 菜单 act_walk）按步速走过去（市集无人常住，本聚落还没有打听市价的机制），到了之后看不看、买不买、卖不卖都是居民自己拿主意。
 // 要看到：A 户的人见到求购 → 回家拿余粮 → 回市集应单 → 照成交价挂卖单 → B 户缺粮的人路过时自己买走 → 交割进事件日志。
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,6 +10,7 @@ import { accountsOf, post } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { marketOf, pantryOf } from '../../server-plugin/rules/economy/surplus.mjs';
+import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
 import { tradeRecords } from '../../server-plugin/rules/economy/trade.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld, rowsOf, held, townOf } from '../support/alive1-world.mjs';
@@ -71,7 +72,12 @@ test('亲见求购 → 回家取余粮 → 赶市应单 → 照成交价挂卖�
   const purse = held(g, buyer, COIN);
   assert.equal(purse, 15, '只有开局发的集镇成人铜钱');
   // 化身在市集挂单收两件燕麦。
-  ok(g.submitProposal({ effects: [{ op: 'move', subject: who, to: market }] }));
+  // 化身经菜单的步行动作走过去：耗时按步速，时钟照走。
+  const walk = g.menu(who).affordances.find((x) => x.act === 'act_walk');
+  const setOut = clockMinute(g.engine, g.state);
+  ok(g.act({ act: walk.act, slots: { place: walk.slots.place.indexOf(market) } }));
+  assert.equal(placeOf(g.engine, g.state, who), market);
+  assert.ok(clockMinute(g.engine, g.state) > setOut, '步行花了时间');
   const coin = accountsOf(g.engine, g.state, who).find((x) => x.resource === COIN && x.balance > 0).account;
   ok(g.submitProposal({ effects: [{ op: 'offer.post', from: coin, qty: 2, wantResource: OATS, wantQty: 2 }] }));
   const bid = open().at(-1).id;
