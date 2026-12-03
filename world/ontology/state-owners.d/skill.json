@@ -16,7 +16,7 @@
    {"export": "rules/skill/skill.mjs#skillValue", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/skill/skill.mjs#skillsOf", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/skill/skill.mjs#skillBand", "callers": ["rules"], "acceptsState": true},
-   {"export": "rules/skill/skill.mjs#seedSkills", "callerFiles": ["rules/body/person.mjs", "rules/gen/residents.mjs"], "acceptsState": true},
+   {"export": "rules/skill/skill.mjs#seedSkills", "callerFiles": ["rules/body/person.mjs"], "acceptsState": true},
    {"export": "rules/skill/skill.mjs#rustedStored", "callerFiles": ["rules/skill/learn.mjs"], "acceptsState": true},
    {"export": "rules/skill/skill.mjs#recordPractice", "callerFiles": ["rules/skill/learn.mjs"], "acceptsState": true},
    {"export": "rules/skill/learn.mjs#practice", "callers": ["rules"], "acceptsState": true},
