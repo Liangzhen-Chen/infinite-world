@@ -39,7 +39,7 @@ const ONE8 = () => fixedUnits8(1);
 const ZERO8 = 0n;
 
 /** @typedef {import('../lifecycle/records.mjs').LifeEngine & import('../body/body-plan.mjs').BodyEngine & {needs: CompiledNeeds}} NeedEngine */
-/** 一条编好的需要条目（storeEfficiency、excess 供 R21-4.4 转存；supplyDim 是摄入供给所读的材料维度；reads：reserveDaysRX 的命名空间读数，装配期从树上取一次，ns 为 need0 时 dimension 为 null）。 @typedef {Readonly<{id: string, status: string, needDim: string, rate: string, ratio8: bigint, tree: unknown, reads: ReadonlyArray<Readonly<{ns: string, dimension: string | null}>>, overflowTo: string | null, primary: boolean, lethal8: bigint | null, store8: bigint, excess: string | null, supplyDim: string | null, asleep8: bigint}>} NeedRow */
+/** 一条编好的需要条目（storeEfficiency、excess 供 R21-4.4 转存；supplyDim 是摄入供给所读的材料维度；reads：reserveDaysRX 的命名空间读数，装配期从树上取一次，ns 为 need0 时 dimension 为 null）。 @typedef {Readonly<{id: string, status: string, needDim: string, rate: string, ratio8: bigint, tree: unknown, reads: ReadonlyArray<Readonly<{ns: string, dimension: string | null}>>, overflowTo: string | null, primary: boolean, lethal8: bigint | null, store8: bigint, excess: string | null, supplyDim: string | null, asleep8: bigint, revive8: bigint | null}>} NeedRow */
 /** @typedef {Readonly<{rows: ReadonlyArray<NeedRow>, dims: ReadonlyArray<string>}>} CompiledNeeds */
 
 /** 表达式树的全部节点（R21-4.2 读集核对与求值取读数用）。 @param {unknown} tree @returns {Array<{op?: unknown, ns?: unknown, arg?: unknown}>} */
@@ -60,6 +60,19 @@ function needFamilyOf(registry) {
   throw new KernelError('E-DIM-REF-MISSING', {}, `no table declares ${NEED_RECOVER_DIM} keyed by a body need family`);
 }
 const isRxNs = (/** @type {unknown} */ ns) => Object.values(RX_NS).some((x) => x === ns);
+
+/**
+ * 复生时这条需要的严重度（总纲 §7.8.2 阶段五：不免费满水满饱腹；李白 12-03 slow-reshape 选甲），全部由现有数据推出：
+ * 有致死阈值的，取状态行档位里严格低于阈值的最高一档下限（虚弱苏醒、不当场死）；不致死但向下级溢出的，缺到底（空胃）；其余保持初值（null，不建实例）。
+ * 有致死阈值却没有更低的档即数据坏。
+ * @param {string} status @param {unknown} stages @param {bigint | null} lethal8 @param {string | null} overflowTo @returns {bigint | null}
+ */
+function revivalSeverity(status, stages, lethal8, overflowTo) {
+  if (lethal8 === null) return overflowTo === null ? null : ONE8();
+  const below = (Array.isArray(stages) ? stages : []).map((s) => fixedUnits8(Number(Object(s).minSeverity))).filter((v) => v < lethal8);
+  if (below.length === 0) throw new KernelError(NEED_ERR, {}, `${status}: a lethal need row needs a stage below its lethal severity`);
+  return below.reduce((a, b) => (a > b ? a : b));
+}
 
 /**
  * compileNeeds（装配期；卷二十一 :658 白名单、R21-4.4 溢出链、R21-4.2 reserveDaysRX 读集）：body_need 族各条目编成冻结表，按条目代号排序。
@@ -103,9 +116,12 @@ export function compileNeeds(world) {
     const store = e[ROW.storeEfficiency];
     if (typeof store !== 'number') throw new KernelError(NEED_ERR, {}, `${where}.${ROW.storeEfficiency}: must be a number (卷二十一 R21-4.4)`);
     const supplyDim = e[ROW.supplyDim] === undefined || e[ROW.supplyDim] === null ? null : String(e[ROW.supplyDim]);
+    const overflow = over === null ? null : String(over);
+    const lethal8 = lethal === null || lethal === undefined ? null : fixedUnits8(Number(lethal));
     return Object.freeze({
-      id, status, needDim: String(e[ROW.needDim]), rate, ratio8: fixedUnits8(Number(e[ROW.needRatio])), tree, reads, overflowTo: over === null ? null : String(over),
-      primary: !pointed.has(id), lethal8: lethal === null || lethal === undefined ? null : fixedUnits8(Number(lethal)),
+      revive8: revivalSeverity(status, Object(srow).stages, lethal8, overflow),
+      id, status, needDim: String(e[ROW.needDim]), rate, ratio8: fixedUnits8(Number(e[ROW.needRatio])), tree, reads, overflowTo: overflow,
+      primary: !pointed.has(id), lethal8,
       store8: fixedUnits8(store), excess, supplyDim, asleep8: fixedUnits8(Number(e[RECOVER_ASLEEP] ?? 0)),
     });
   });
@@ -372,14 +388,14 @@ function addExcess(engine, state, id, status, add, tx, at) {
 }
 
 /**
- * 复生后的身体（总纲 §7.8.2 阶段五：不免费满水满饱腹）：随吃随耗、涨满才动下级储备的那几条需要（有 overflowTo）置为缺到底；下级储备不动。
+ * 复生后的身体：按装配期推好的各条复生严重度（revivalSeverity）写亏空行，只经状态单写者。
  * @param {NeedEngine} engine @param {unknown} state @param {string} id @param {unknown} tx @param {number} at
  */
-export function depleteBuffers(engine, state, id, tx, at) {
+export function reviveNeeds(engine, state, id, tx, at) {
   for (const row of engine.needs.rows) {
-    if (row.overflowTo === null) continue;
+    if (row.revive8 === null) continue;
     if (!statusView(engine, state, id).some((s) => s.instance === row.status)) addStatus(engine, state, id, row.status, row.status, tx, at);
-    setSeverity(engine, state, id, row.status, ONE8(), tx);
+    setSeverity(engine, state, id, row.status, row.revive8, tx);
   }
   writePath(state, engine.P.needSettled(id), at, tx);
 }

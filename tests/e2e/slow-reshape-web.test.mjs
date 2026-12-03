@@ -82,6 +82,14 @@ test('身毁慢重塑网页端到端：可观测进度、不重选来历、苏�
   const rows = self.locator('ul[data-code="uitok_fld_reshape"] li');
   await rows.first().waitFor();
   assert.equal(await rows.count(), 2);
+  // 页面上的进度数字与所在地点要与回包一致。
+  const shown = (await V()).self.reshape;
+  assert.ok(shown.place, '应有重塑地点');
+  for (const part of shown.parts) {
+    const row = self.locator(`ul[data-code="uitok_fld_reshape"] li[data-code="${part.resource}"]`);
+    assert.deepEqual(await row.locator('[data-value]').evaluateAll((els) => els.map((e) => Number(e.getAttribute('data-value')))), [part.have, part.need]);
+    assert.equal(await row.locator(`[data-code="${shown.place}"]`).count(), 1, '页面显示重塑地点');
+  }
   assert.ok((await self.innerText()).includes(LABELS.labels?.uitok_fld_reshape?.label ?? '身毁重塑'));
   const have = (/** @type {any} */ v) => v.self.reshape.parts.reduce((/** @type {number} */ s, /** @type {any} */ p) => s + p.have, 0);
   const before = have(await V());

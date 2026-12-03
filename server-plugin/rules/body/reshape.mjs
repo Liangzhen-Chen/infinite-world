@@ -1,6 +1,6 @@
 // 守恒慢重塑（总纲 §7.8.2 阶段一、四、五的兜底分支；李白 12-02 裁定 slow-reshape Q1–Q7）：身毁留尸 → 元核原地停驻 → 逐拍聚拢 → 原地苏醒。
 // 进度不另存：就是记在世界根名下、落在死亡位置的两个凝质批次的余额（别人拿得走，拿走即倒退）；reshape.<批次键> 只存目标、结算到哪一刻与整数余数。
-// 原料双轨：天然微量聚拢（荒野底线）一直进行；死亡地点放着的可吃喝的货、当地水体经成对的转化去处与来源扣实物，补到现场上限。不吃旧尸。规则参数全在 rules.reshape。
+// 原料双轨：天然微量聚拢（荒野底线）一直进行；死亡地点放着的本人与本户的可吃喝的货、无主的当地水体经成对的转化去处与来源扣实物，补到现场上限。不吃旧尸。规则参数全在 rules.reshape。
 import { readPath, writePath, deleteMatch, kindOfEntity, matchPaths } from '../../kernel/storage.mjs';
 import { dimOrNull } from '../../kernel/dimensions.mjs';
 import { clockMinute, registerCadenceHook } from '../../kernel/scheduler.mjs';
@@ -9,16 +9,19 @@ import { ruleValue } from '../load/registry.mjs';
 import { registerTerminationCleanup, revive } from '../lifecycle/terminate.mjs';
 import { accountsOf, openAccount, post, lotSpot, parseAccount, physicalItemOf, postStockTake, stockTakeAvailable, takePairs, isSpendable } from '../economy/ledger.mjs';
 import { zoneAt } from '../place/zone.mjs';
+import { holdingsOf } from '../social/holdings.mjs';
+import { minutesPerDay } from '../time_env/calendar.mjs';
 import { ingestible } from '../status/ingest.mjs';
-import { depleteBuffers } from '../status/need.mjs';
+import { reviveNeeds } from '../status/need.mjs';
 import { bodyView } from './body.mjs';
 import { holdsCore, RESHAPE } from './core.mjs';
 
-/** @typedef {import('../status/need.mjs').NeedEngine & import('../place/stow.mjs').StowEngine & import('../body/edible.mjs').IntakeEngine & {bake: {placeTree: {byLevel: readonly string[]}}}} ReshapeEngine */
+/** @typedef {import('../status/need.mjs').NeedEngine & import('../place/stow.mjs').StowEngine & import('../body/edible.mjs').IntakeEngine & import('../time_env/calendar.mjs').CalendarEngine & {bake: {placeTree: {byLevel: readonly string[]}}}} ReshapeEngine */
 /** @typedef {{water: number, dry: number}} Pair */
 /** @typedef {{since: number, settled: number, target: Pair, rem: Pair, floorRem: Pair, credit: Pair}} Record_ */
 
-const MINUTES_PER_DAY = 1440;
+// 本户的持有种类（rules.gen 指名，同 place/reach.mjs）。
+const HOUSE_KINDS = Object.freeze(['householdHeadKind', 'householdMemberKind']);
 /** @type {ReadonlyArray<'water' | 'dry'>} */
 const PARTS = Object.freeze(['water', 'dry']);
 const zero = () => ({ water: 0, dry: 0 });
@@ -56,7 +59,7 @@ function spotOf(engine, state, id) {
 }
 
 /**
- * 终止清理（排在账户分流与持有边之后）：残骸名下随身的实物落在死亡位置（旧尸与财物原地留存）；持有元核者另起一份重塑记录。
+ * 终止清理（排在账户分流之后、持有边关闭之前，此刻还读得到本户）：残骸名下随身的实物落在死亡位置（旧尸与财物原地留存）；持有元核者另起一份重塑记录。
  * @param {ReshapeEngine} engine @param {object} state @param {{id: string, successorId: string | null}} info @param {unknown} tx
  */
 export function beginReshape(engine, state, info, tx) {
@@ -74,7 +77,11 @@ export function beginReshape(engine, state, info, tx) {
   const grams = Math.round(Number(mass.value) * Number(rule(engine, 'matter').gramsPerKg));
   const water = Math.round(grams * Number(ruleValue(engine.docData, RESHAPE, 'waterFraction')));
   const now = clockMinute(engine, state);
-  writePath(state, recordPath(engine, info.id), { subject: info.id, since: now, settled: now, spot, target: { water, dry: grams - water }, rem: zero(), floorRem: zero(), credit: zero() }, tx);
+  // 能动用的现场实物只有本人遗下的（残骸名下）与本户的；同地别人的货一概不碰。户籍边随身毁关闭，这里记下。
+  const kinds = HOUSE_KINDS.map((k) => String(ruleValue(engine.docData, 'gen', k)));
+  const households = holdingsOf(engine, state, info.id).filter((e) => kinds.includes(e.kind)).map((e) => e.subject);
+  const own = [...new Set([...(info.successorId === null ? [] : [info.successorId]), ...households])].sort();
+  writePath(state, recordPath(engine, info.id), { subject: info.id, own, since: now, settled: now, spot, target: { water, dry: grams - water }, rem: zero(), floorRem: zero(), credit: zero() }, tx);
 }
 
 /** 一件货能转出的水与干物质（克）：按物品成分与材料 moisture；成分读不全即 null。 @param {ReshapeEngine} engine @param {object} state @param {string} item @returns {Pair | null} */
@@ -93,10 +100,9 @@ function yieldOf(engine, state, item) {
   return { water, dry: grams - water };
 }
 
-/** 此刻在死亡地点放着、本人身体吃喝得下的货（凝质批次本身不供养分，不在内）。 @param {ReshapeEngine} engine @param {object} state @param {string} id @param {string} zone */
-function stockAt(engine, state, id, zone) {
-  const holders = matchPaths(engine, state, engine.P.stockLots(GRAMMAR_TOKENS.wildcard).pattern, {}).map((m) => m.keys[0]).sort();
-  return holders.flatMap((holder) => accountsOf(engine, state, holder)).filter((a) => {
+/** 此刻在死亡地点放着、本人与本户名下、本人身体吃喝得下的货。 @param {ReshapeEngine} engine @param {object} state @param {string} id @param {ReadonlyArray<string>} own @param {string} zone */
+function stockAt(engine, state, id, own, zone) {
+  return own.flatMap((holder) => accountsOf(engine, state, holder)).filter((a) => {
     if (a.balance === 0 || !isSpendable(engine, a.purpose)) return false;
     const spot = lotSpot(engine, state, a.account);
     return spot !== null && zoneAt(engine, state, spot) === zone && ingestible(engine, state, id, a.account);
@@ -148,15 +154,16 @@ function settle(engine, state, id, at, tx) {
   const have = (/** @type {'water' | 'dry'} */ p) => lotOf(engine, state, id, res[p])?.balance ?? 0;
   const need = (/** @type {'water' | 'dry'} */ p) => Math.max(0, Number(rec.target[p]) - have(p));
   const next = { ...rec, settled: at, rem: { ...rec.rem }, floorRem: { ...rec.floorRem }, credit: { ...rec.credit } };
+  const perDay = minutesPerDay(engine);
   /** 按每日克数折这一段的整数克，余数结转。 */
   const accrue = (/** @type {string} */ ruleKey, /** @type {Pair} */ rem, /** @type {'water' | 'dry'} */ p) => {
     const total = Number(rule(engine, ruleKey)[p]) * minutes + rem[p];
-    rem[p] = total % MINUTES_PER_DAY;
-    return Math.floor(total / MINUTES_PER_DAY);
+    rem[p] = total % perDay;
+    return Math.floor(total / perDay);
   };
   const fast = { water: accrue('stockGramsPerDay', next.rem, 'water'), dry: accrue('stockGramsPerDay', next.rem, 'dry') };
   const floor = { water: accrue('ambientGramsPerDay', next.floorRem, 'water'), dry: accrue('ambientGramsPerDay', next.floorRem, 'dry') };
-  const lots = zone === null ? [] : stockAt(engine, state, id, zone);
+  const lots = zone === null ? [] : stockAt(engine, state, id, rec.own, zone);
   // 天然微量聚拢一直在进行；现场有库存可用（吃得下、且含还缺的那部分）时，再按上限与聚拢之差从实物里转，两路合计不超过现场上限。
   const usable = (/** @type {string} */ resource, /** @type {'water' | 'dry'} */ p) => {
     const item = physicalItemOf(engine, resource);
@@ -198,8 +205,8 @@ function settle(engine, state, id, at, tx) {
   const path = recordPath(engine, id);
   deleteMatch(engine, state, path.pattern, path.segs, tx);
   revive(state, id, String(rule(engine, 'matter').reason), tx);
-  // 新身胃里空空：随吃随耗的那几条需要从缺到底起，体内储备按重塑出的组织算（不白送饱腹，也不另编数值）。
-  depleteBuffers(engine, state, id, tx, at);
+  // 虚弱苏醒：各条需要的严重度由状态数据推出（不白送满水满饱腹）。
+  reviveNeeds(engine, state, id, tx, at);
 }
 
 /** 节拍钩子：每个重塑中的个体结算一段。 @param {ReshapeEngine} engine @param {object} state @param {unknown} tx @param {number} boundaryMinute */

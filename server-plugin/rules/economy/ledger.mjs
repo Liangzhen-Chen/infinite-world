@@ -511,7 +511,24 @@ export function postMaterialized(engine, state, entry, tx) {
 }
 
 /**
- * post 与 postMaterialized 的共同主体。checkTransfer 为假时不核转让性，只有 postMaterialized 可传假。
+ * 拿起放在原地的货（物理拿取，不是转让）：与 post 同一主体、同样核对，只不核转让性。只收一种形状，不合即 E-EFF-PARAM：恰两条账户腿、同一资源、一出一入数量相等，
+ * 出账账户的批次落点有值（放在某处），入账腿把落点清掉。不可交易的实物（tr_bound）照样能被人拿走，拿到手后仍不能交易转让。人在不在那里由调用方（stow 写者）核。
+ * @param {LedgerEngine} engine @param {LedgerState} state @param {{legs: unknown[], reason: string, refs?: Record<string, unknown>}} entry @param {unknown} tx
+ */
+export function postPickup(engine, state, entry, tx) {
+  const listed = Object(entry).legs;
+  const legs = (Array.isArray(listed) ? listed : []).map((l) => Object(l));
+  const out = legs.find((l) => l.delta < 0);
+  const into = legs.find((l) => l.delta > 0);
+  const shaped = legs.length === 2 && out !== undefined && into !== undefined && out.delta + into.delta === 0
+    && parseAccount(engine, out.account).resource === parseAccount(engine, into.account).resource
+    && lotSpot(engine, state, out.account) !== null && Object(into.lot).spot === null;
+  if (!shaped) throw new KernelError('E-EFF-PARAM', {}, 'postPickup: want one leg out of a put-down lot and one equal leg in that clears the spot, same resource');
+  writePost(engine, state, entry, false, tx);
+}
+
+/**
+ * post 与 postMaterialized 的共同主体。checkTransfer 为假时不核转让性，只有 postMaterialized、postPickup 与终止时留在残骸上的分流可传假。
  * @param {LedgerEngine} engine @param {LedgerState} state @param {{legs: unknown[], reason: string, refs?: Record<string, unknown>}} entry @param {boolean} checkTransfer @param {unknown} tx
  */
 function writePost(engine, state, entry, checkTransfer, tx) {
@@ -1087,6 +1104,9 @@ export function settleAccountsOnTerminate(engine, state, info, tx) {
   const unbuilt = Object(ruleValue(engine.docData, TERMINATE.table, TERMINATE.unbuilt))[ROW.onTerminate];
   /** @type {Array<Record<string, unknown>>} */
   const legs = [];
+  // 留在残骸上的（remains）不是换主交易，不核转让性；其余照核。
+  /** @type {Array<Record<string, unknown>>} */
+  const stays = [];
   for (const a of accountsOf(engine, state, info.id)) {
     if (a.balance === 0) continue;
     const row = resourceRow(engine, a.resource);
@@ -1098,9 +1118,11 @@ export function settleAccountsOnTerminate(engine, state, info, tx) {
     /** @type {Account} */
     const target = { holder: to(engine, a.resource, row, info), purpose: a.purpose, resource: a.resource, key: a.key };
     if (balanceOf(engine, state, target) === undefined) openAccount(engine, state, target.holder, { kind: target.resource, key: target.key }, target.purpose, tx);
-    legs.push({ account: a.account, delta: -a.balance }, { account: accountText(engine, target), delta: a.balance, [LOT.field]: { [LOT.splitFrom]: a.key } });
+    (how === T.code_enum.term_account.remains ? stays : legs).push({ account: a.account, delta: -a.balance }, { account: accountText(engine, target), delta: a.balance, [LOT.field]: { [LOT.splitFrom]: a.key } });
   }
-  if (legs.length > 0) post(engine, state, { legs, reason: String(ruleValue(engine.docData, LEDGER, RULE.terminateReason)) }, tx);
+  const reason = String(ruleValue(engine.docData, LEDGER, RULE.terminateReason));
+  if (legs.length > 0) post(engine, state, { legs, reason }, tx);
+  if (stays.length > 0) writePost(engine, state, { legs: stays, reason }, false, tx);
   const left = accountsOf(engine, state, info.id).filter((a) => a.balance !== 0 && resourceRow(engine, a.resource)[ROW.onTerminate] !== T.code_enum.term_account.retain).map((a) => a.account);
   if (left.length > 0) throw new KernelError('E-TERM-RESIDUE', {}, `terminate: ${info.id} still holds ${left.join(', ')}`);
 }
