@@ -7,6 +7,8 @@ import { runTransaction, startActivity } from '../../server-plugin/kernel/transa
 import { accountsOf, lotSpot, openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
+import { walkMinutes } from '../../server-plugin/rules/travel/walk.mjs';
+import { bootRaw } from '../support/raw-boot.mjs';
 import { zoneAt } from '../../server-plugin/rules/place/zone.mjs';
 import { moveSpeedOf } from '../../server-plugin/rules/body/load.mjs';
 import { supplyOf } from '../../server-plugin/rules/body/edible.mjs';
@@ -18,6 +20,7 @@ const ROOTS = [];
 after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });
 const WELL = 'bld_well_bs';
 const OATS = 'res_oats';
+const rowsOfOrg = (g) => g.engine.registry.tables.get('org').rows;
 const POT = 'res_cooking_pot';
 
 async function boot(tag) {
@@ -74,7 +77,19 @@ test('1. 步行：到期前还在原地，到了才换位置；耗时 = ⌈距�
 test('2. 走不到就拒：已在那里、别的聚落、不是地点；没有落脚处的含水层不列进目的地', async () => {
   const { g, who } = await boot('home-nowalk-');
   refused(g, { op: 'walk', actor: who, place: zoneOf(g, who) });
-  refused(g, { op: 'walk', actor: who, place: 'bld_well_sangban' });
+  // 路网走不到的地点（李白 12-03 批 T1）：从数据挑一处别的聚落里自己有可站格的地点（路通时走得过去），另开一局把通到它聚落驻地的路从路网里拿掉，必拒。不写地点代号。
+  const orgs = rowsOfOrg(g);
+  const townOrg = (game, place) => governorOf(game.engine, game.state, place)?.org;
+  const cutOff = g.engine.bake.placeTree.byLevel.find((id) => g.engine.bake.footprints.cellsOf(id).length > 0 && townOrg(g, id) !== undefined && townOrg(g, id) !== townOrg(g, zoneOf(g, who)));
+  assert.ok(cutOff, '前提：别的聚落有可站的地点');
+  assert.ok(walkMinutes(g.engine, g.state, who, cutOff) > 0, '前提：路通时走得到');
+  const seat = orgs[townOrg(g, cutOff)].seat;
+  const root = testTempRoot('home-noroad-');
+  ROOTS.push(root);
+  const cut = bootRaw((world) => { world.tableDocs.routes = world.tableDocs.routes.filter((r) => r.from !== seat && r.to !== seat); }, root);
+  const origin = cut.menu(null).affordances.find((x) => x.act === 'act_choose_origin');
+  assert.ok(origin.slots.lodge.some((_, i) => cut.act({ act: origin.act, slots: { species: 0, origin: 0, place: 0, lodge: i } }).ok));
+  refused(cut, { op: 'walk', actor: cut.menu(null).self.subject, place: cutOff });
   refused(g, { op: 'walk', actor: who, place: 'npc_bs_townhead' }, 'E-DIM-REF-MISSING');
   const places = g.menu(null).affordances.find((x) => x.act === 'act_walk').slots.place;
   assert.ok(places.includes(WELL));
@@ -136,16 +151,19 @@ test('4. 移交实物要当面：不在一处、对方没有位置都拒，状�
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
 });
 
-test('5. 开局口粮：每户件数 = ⌈30 × Σ 成员（基准日需 ÷ 每件供给）⌉，放在住处；1 锅 2 罐；化身同发主食、不重复发器具；第 0 日之后不能再发', async () => {
+test('5. 开局口粮：每户件数 = ⌈天数（农庄 60、其余 30）× Σ 成员（基准日需 ÷ 每件供给）⌉，放在住处；1 锅 2 罐；化身同发主食、不重复发器具；第 0 日之后不能再发', async () => {
   const { g, who } = await boot('home-food-');
   const perDay = (id) => g.views.metabolismOf(id).food.base / supplyOf(g.engine, g.state, id, 'item_oats', 0.5).get('bneed_satiety');
   const rows = people(g);
   const here = Object.keys(rows).filter((id) => rows[id].homePlace && g.state.created[id]?.props?.pos);
   const homes = new Map();
   for (const id of here) { const k = rows[id].household ?? id; homes.set(k, [...(homes.get(k) ?? []), id]); }
+  // 天数按住处所归聚落组织的种类手推（李白 12-03：农庄 60 天，集镇与其余 30 天）。
+  const daysAt = (place) => (rowsOfOrg(g)[governorOf(g.engine, g.state, place)?.org]?.orgKind === 'orgkind_village' ? 60 : 30);
+  assert.ok([...homes.values()].some((m) => daysAt(rows[m[0]].homePlace) === 60) && [...homes.values()].some((m) => daysAt(rows[m[0]].homePlace) === 30), '前提：两种住处都有');
   for (const [holder, members] of homes) {
     const oats = heldBy(g, holder, OATS);
-    const exact = 30 * members.reduce((s, id) => s + perDay(id), 0);
+    const exact = daysAt(rows[members[0]].homePlace) * members.reduce((s, id) => s + perDay(id), 0);
     assert.ok(Math.abs(exact - Math.round(exact)) > 1e-5, `${holder}：前提，不在整数边上`);
     assert.deepEqual(oats.map((a) => a.balance), [Math.ceil(exact)], holder);
     for (const [res, n] of [[POT, 1], ['res_clay_pot', 2]]) assert.equal(heldBy(g, holder, res).length, n, `${holder} ${res}`);

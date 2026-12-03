@@ -3,7 +3,8 @@
 // 东西放在住处地上（批次落点），记在家户名下；没有家户的人记在本人名下。口粮件数 = ⌈天数 × Σ 成员（基准日需 ÷ 每件实得供给）⌉，按成员各自的身体算，不是人均配额。
 // 发什么、几天在词表 starter_kit 的条目里（规则表不放实体代号），由 rules.gen.homeProvision 指名；不认任何物品、家户或来历代号。
 import { KernelError } from '../../kernel/errors.mjs';
-import { dim } from '../../kernel/dimensions.mjs';
+import { dim, dimOrNull } from '../../kernel/dimensions.mjs';
+import { governorOf, ORG_KIND } from '../polity/govern.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
 import { fixedUnits8, fixedDivide8 } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
@@ -55,17 +56,29 @@ export function stapleCount(engine, state, members, staple, days) {
 }
 
 /**
+ * 一个住处开局存几天主食（李白 12-03：农庄 60 天，其余按条目天数）：按住处所归聚落组织的种类读 rules.gen.homeProvisionDays；没有住处、无主或种类不在表里即条目的天数。
+ * 阶段性简化 F（总纲 1.3.3 冷启动局部历史种子锚点）：开局存粮农庄 60 天、其余 30 天；原因：城乡货币双循环与 1–3 年历史真跑预热未建（前置依赖），实跑集镇 14 天会在镇民零收入下爆饥荒；退场里程碑：①城乡货币双循环与理性出价落地后复核城乡初储梯度 ②历史种子 + 1–3 年真跑预热与农耕收获周期落地后拆除 homeProvisionDays 静态天数种子。
+ * @param {ProvisionEngine} engine @param {object} state @param {string | null} home @param {number} otherwise @returns {number}
+ */
+function stapleDaysOf(engine, state, home, otherwise) {
+  const org = home === null ? undefined : governorOf(Object(engine), state, home)?.org;
+  if (org === undefined) return otherwise;
+  const byKind = Object(ruleValue(engine.docData, 'gen', 'homeProvisionDays'));
+  return byKind[String(dim(engine, state, ORG_KIND, org, 'orgKind').value)] ?? otherwise;
+}
+
+/**
  * 一个住处的口粮与器具的上界（资源 → 件数；件数为 0 的不列）：给第 0 日还没实体化的人预存（opening-reserve.mjs）。
  * 口粮按每人所属物种的三率上界算（body/metabolism.mjs#ratesCeilingOf），不小于此后任何一天按真实身体实发的件数；withKit 时另加器具（按户件数，与实发同数）。只读。
- * @param {ProvisionEngine} engine @param {object} state @param {readonly string[]} speciesIds 每人一项 @param {boolean} withKit @returns {Map<string, number>}
+ * @param {ProvisionEngine} engine @param {object} state @param {readonly string[]} speciesIds 每人一项 @param {boolean} withKit @param {string | null} [home] 住处 @returns {Map<string, number>}
  */
-export function provisionCeiling(engine, state, speciesIds, withKit) {
+export function provisionCeiling(engine, state, speciesIds, withKit, home = null) {
   const kit = kitOf(engine);
   /** @type {Map<string, number>} */
   const out = new Map();
   const add = (/** @type {string} */ item, /** @type {number} */ n) => { const r = resourceOfItem(engine, item); if (n > 0) out.set(r, (out.get(r) ?? 0) + n); };
   if (withKit) for (const x of kit.items) add(String(Object(x).item), Number(Object(x).n));
-  add(kit.staple, countFor(engine, state, speciesIds.map((sp) => ({ who: sp, speciesId: sp, rates: ratesCeilingOf(engine, state, sp) })), kit.staple, kit.days));
+  add(kit.staple, countFor(engine, state, speciesIds.map((sp) => ({ who: sp, speciesId: sp, rates: ratesCeilingOf(engine, state, sp) })), kit.staple, stapleDaysOf(engine, state, home, kit.days)));
   return out;
 }
 
@@ -101,7 +114,9 @@ export function provisionHome(engine, state, { holder, members, spot, withKit },
     }
     for (const b of plan.bulk) give(resourceOfItem(engine, b.item), undefined, b.item, b.n);
   }
-  give(resourceOfItem(engine, kit.staple), undefined, kit.staple, stapleCount(engine, state, members, kit.staple, kit.days));
+  const home = dimOrNull(engine, state, kindOfEntity(engine, state, members[0]), members[0], 'homePlace')?.value;
+  const days = withKit ? stapleDaysOf(engine, state, typeof home === 'string' ? home : null, kit.days) : kit.days;
+  give(resourceOfItem(engine, kit.staple), undefined, kit.staple, stapleCount(engine, state, members, kit.staple, days));
   if (places.length > 0) post(engine, state, { legs: places, reason: String(o.reason), refs: { holder } }, tx);
 }
 

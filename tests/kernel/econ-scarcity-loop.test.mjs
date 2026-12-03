@@ -84,7 +84,11 @@ test('亲见求购 → 回家取余粮 → 赶市应单 → 照成交价挂卖�
   const stored = held(g, a, OATS);
   const seller = as.find((id) => idle(g, id) && pantryOf(g.engine, g.state, id, clockMinute(g.engine, g.state)).spare(OATS) >= 4);
   assert.ok(seller, '前提：余粮户里有闲着、余粮够两回的人');
+  const sellerOut = clockMinute(g.engine, g.state);
   walkTo(g, seller, market);
+  for (let m = 0; m < 1440 && placeOf(g.engine, g.state, seller) !== market; m += 1) ok(g.advance(1));
+  assert.equal(placeOf(g.engine, g.state, seller), market, '走到了市集');
+  assert.ok(clockMinute(g.engine, g.state) > sellerOut, '走路赶市花了时间');
   const asks = () => open().find((o) => o.maker === seller && o.give.resource === OATS);
   for (let m = 0; m < 1440 && asks() === undefined; m += 1) ok(g.advance(1));
   assert.equal(find(bid).status, 'filled', '回家取粮、赶回市集应单');
@@ -98,7 +102,11 @@ test('亲见求购 → 回家取余粮 → 赶市应单 → 照成交价挂卖�
   // 卖单挂着的时候，那位缺粮的人走过市集——只这一个触发动作，买不买由他自己。
   for (let m = 0; m < 600 && !idle(g, buyer); m += 1) ok(g.advance(1));
   assert.equal(find(ask.id).status, 'open', '前提：卖单还开着');
+  const buyerOut = clockMinute(g.engine, g.state);
   walkTo(g, buyer, market);
+  for (let m = 0; m < 1440 && placeOf(g.engine, g.state, buyer) !== market; m += 1) ok(g.advance(1));
+  assert.equal(placeOf(g.engine, g.state, buyer), market, '走到了市集');
+  assert.ok(clockMinute(g.engine, g.state) > buyerOut, '走路赶市花了时间');
   for (let m = 0; m < 600 && find(ask.id).status === 'open'; m += 1) ok(g.advance(1));
   assert.equal(find(ask.id).status, 'filled', JSON.stringify(find(ask.id)));
   const second = tradeRecords(g.engine, g.state).at(-1);

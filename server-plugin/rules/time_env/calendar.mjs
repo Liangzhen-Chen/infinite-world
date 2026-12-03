@@ -9,7 +9,7 @@ import { KernelError } from '../../kernel/errors.mjs';
 import { dim } from '../../kernel/dimensions.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
 import { parseNumberType } from '../../kernel/validate/types.mjs';
-import { ruleValue, unitSi, worldMemo } from '../load/registry.mjs';
+import { ruleValue, unitMultiple, worldMemo } from '../load/registry.mjs';
 
 const FAMILY = 'calendar';
 const ASTRO = 'astro';
@@ -35,7 +35,7 @@ const rangeError = (/** @type {string} */ detail) => new KernelError('E-DIM-DOMA
 /** 世界状态（本文件只经 dim、kindOfEntity 读）。 @typedef {object} TimeState */
 
 /**
- * 一日的分钟数：日单位 si ÷ 时钟单位 si（公共入口 unitSi），须为正整数，否则 E-DIM-UNIT-UNKNOWN。天气递推取各日起始分钟也调它（S2-T2）。
+ * 一日的分钟数：日单位 si ÷ 时钟单位 si（公共入口 unitMultiple），须为正整数，否则 E-DIM-UNIT-UNKNOWN。天气递推取各日起始分钟也调它（S2-T2）。
  * @param {CalendarEngine} engine @returns {number}
  */
 export function minutesPerDay(engine) {
@@ -51,12 +51,8 @@ function dayMinutes(engine) {
   const dayUnit = Object(yearRow.siFromRule).unit;
   const clock = parseNumberType(String(Object(Object(doc.owners).pathTypes)[engine.P.clock_minute().pattern]));
   if (typeof dayUnit !== 'string' || !clock || !clock.unit) throw new KernelError('E-DIM-UNIT-UNKNOWN', {}, `calendar: units table needs the row defined by ${YEAR_RULE_KEY} and the clock path a unit`);
-  const [an, ad] = unitSi(doc, dayUnit);
-  const [bn, bd] = unitSi(doc, clock.unit);
-  const num = an * bd;
-  const den = ad * bn;
-  const per = den > 0n && num % den === 0n ? Number(num / den) : NaN;
-  if (!isInt(per) || per < 1) throw new KernelError('E-DIM-UNIT-UNKNOWN', {}, 'calendar: day unit / clock unit must be a positive integer');
+  const per = unitMultiple(doc, dayUnit, clock.unit);
+  if (per === null || !isInt(per)) throw new KernelError('E-DIM-UNIT-UNKNOWN', {}, 'calendar: day unit / clock unit must be a positive integer');
   return per;
 }
 

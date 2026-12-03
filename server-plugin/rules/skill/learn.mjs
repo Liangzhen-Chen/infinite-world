@@ -11,7 +11,7 @@ import { dim, lookupCurve } from '../../kernel/dimensions.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
 import { fixedUnits, fixedAdd, fixedSub, fixedMultiply, fixedDivide, fixedToNumber } from '../../kernel/det-math.mjs';
 import { parseNumberType } from '../../kernel/validate/types.mjs';
-import { ruleValue, unitSi } from '../load/registry.mjs';
+import { ruleValue, unitMultiple } from '../load/registry.mjs';
 import { isSkill, SKILL_KIND } from './table.mjs';
 import { rustedStored, recordPractice } from './skill.mjs';
 
@@ -56,7 +56,7 @@ function checkPractice(engine, p) {
 }
 
 /**
- * 练习曲线横轴一单位合几分钟：横轴单位取 rules.skill.practiceCurve 登记类型的 x，时钟单位取时钟路径的登记类型，两者 si 之比（unitSi）；
+ * 练习曲线横轴一单位合几分钟：横轴单位取 rules.skill.practiceCurve 登记类型的 x，时钟单位取时钟路径的登记类型，两者 si 之比（unitMultiple）；
  * 须为正整数，否则 E-DIM-UNIT-UNKNOWN。不写单位代号。
  * @param {SkillEngine} engine @returns {number}
  */
@@ -64,12 +64,9 @@ function minutesPerCurveHour(engine) {
   const doc = Object(engine.docData);
   const spec = Object(doc.registryRows.find((/** @type {unknown} */ r) => Object(r).code === RULES));
   const clock = parseNumberType(String(Object(Object(doc.owners).pathTypes)[engine.P.clock_minute().pattern]));
-  const [an, ad] = unitSi(doc, Object(Object(spec.type)[PRACTICE_CURVE]).x);
-  const [bn, bd] = unitSi(doc, clock?.unit);
-  const num = an * bd;
-  const den = ad * bn;
-  if (num < den || num % den !== BigInt(0)) throw new KernelError('E-DIM-UNIT-UNKNOWN', {}, `learn: ${PRACTICE_CURVE} x unit / clock unit must be a positive integer`);
-  return Number(num / den);
+  const per = unitMultiple(doc, Object(Object(spec.type)[PRACTICE_CURVE]).x, clock?.unit);
+  if (per === null) throw new KernelError('E-DIM-UNIT-UNKNOWN', {}, `learn: ${PRACTICE_CURVE} x unit / clock unit must be a positive integer`);
+  return per;
 }
 
 /**
