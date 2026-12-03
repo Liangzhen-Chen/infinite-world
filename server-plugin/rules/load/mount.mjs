@@ -305,7 +305,7 @@ export function mountKernel(raw, caps, resume) {
     ...slotFields(rules, docData, caps),
     stateKeys, P, primitives, primitiveWriters, bake, vocab: vocabDoc, vocabIndex: vocabIndexOf(vocabDoc), actions, weather, needs, intake, life, metabolism,
     advanceHooks: ADVANCE_HOOKS, cadenceHooks, terminationCleanups: TERMINATION_CLEANUPS, terminationTriggers: TERMINATION_TRIGGERS, instantiators: INSTANTIATORS, placedHandlers: PLACED_HANDLERS, materializers: MATERIALIZERS, successionOrders: SUCCESSION_ORDERS, lifecycle: LIFECYCLE, openStates: new WeakSet(),
-    advance: (/** @type {object} */ st, /** @type {import('../../kernel/save.mjs').LogBook} */ book, /** @type {number} */ m, /** @type {string | undefined} */ watch, /** @type {((s: object) => boolean) | undefined} */ stopWhen) => advance(engine, st, book, m, watch, stopWhen),
+    advance: (/** @type {object} */ st, /** @type {import('../../kernel/save.mjs').LogBook} */ book, /** @type {number} */ m, /** @type {string | undefined} */ watch, /** @type {((s: object, at: number) => boolean) | undefined} */ stopWhen) => advance(engine, st, book, m, watch, stopWhen),
     // 同刻到期的活动谁先落账：五段抽取键的散列（总纲 2.6 第 2 条），由本层注入（内核不 import 规则层）。
     tieOrder: (/** @type {object} */ st, /** @type {string} */ subject, /** @type {number} */ minute) => activityTie(engine, st, subject, minute),
     // 持不持长生元核（终止协议、持有清理问它；它读账本，由本层注入免成环）。

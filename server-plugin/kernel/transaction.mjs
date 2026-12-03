@@ -184,7 +184,7 @@ function rejectDedicated(engine, entity, field) {
   if (own !== undefined && own !== rewriteOf(engine, top, [...rest.slice(0, -1), GRAMMAR_TOKENS.wildcard])) throw new KernelError('E-EFF-PARAM', {}, `fact.set ${field}: dimension has a dedicated writer (${own}); use its primitive`);
 }
 
-/** 推进的停止判据：只读状态，答是否该提前交还控制权（内核不问理由）。 @typedef {(state: object) => boolean} StopWhen */
+/** 推进的停止判据：只读状态与当前分钟，答是否该提前交还控制权（内核不问理由）。 @typedef {(state: object, at: number) => boolean} StopWhen */
 
 /** @type {Record<string, (engine: any, state: any, effect: any, ctx: {seq: number, index: number}) => {begin?: (tx: WriteScope) => void, write?: (tx: WriteScope) => void, advanceMinutes?: number, stopWhen?: StopWhen, produced?: string}>} */
 const HANDLERS = {
@@ -304,7 +304,7 @@ function resolve(engine, state, proposal, seq) {
     if (out.stopWhen) stops.push(out.stopWhen);
   });
   // 任一判据成立即停；都答完再判（判据可能记着上次看到的量）。
-  const stopWhen = stops.length === 0 ? undefined : (/** @type {object} */ st) => stops.map((s) => s(st)).includes(true);
+  const stopWhen = stops.length === 0 ? undefined : (/** @type {object} */ st, /** @type {number} */ at) => stops.map((s) => s(st, at)).includes(true);
   return { writes, begins, advanceMinutes, stopWhen };
 }
 

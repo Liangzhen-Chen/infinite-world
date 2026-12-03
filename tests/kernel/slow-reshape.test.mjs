@@ -11,7 +11,7 @@ import { controlledEntities } from '../../server-plugin/rules/social/control.mjs
 import { accountsOf, openAccount, post, lotSpot, transfer, isSpendable, postPickup, takePairs, stockTakeAvailable } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
-import { bootRaw } from '../support/raw-boot.mjs';
+import { bootRaw, replayRaw, tableOfKind } from '../support/raw-boot.mjs';
 import { postOffer } from '../../server-plugin/rules/economy/offers.mjs';
 import { dimOrNull } from '../../server-plugin/kernel/dimensions.mjs';
 import { zoneAt } from '../../server-plugin/rules/place/zone.mjs';
@@ -409,13 +409,17 @@ test('死在接水地点：从连通水体守恒抽水加速，含水层账户�
 });
 
 test('静待中仍缺的现场原料用尽即停；存读档复演停在同一分钟、摘要一致；再静待一次苏醒', async () => {
-  const { g, saveRoot } = await boot();
+  // 数据副本：快照间隔调到极大，只留开局那一张。一次静待的日志远超常规间隔，否则快照落在静待之后，读档根本不重跑它。
+  const saveRoot = testTempRoot('reshape-replay-'); ROOTS.push(saveRoot);
+  const sparse = (raw) => { raw.tableDocs.saveLayout.rows.find((r) => r.key === 'snapshotEveryEvents').value = Number.MAX_SAFE_INTEGER; };
+  const g = bootRaw(sparse, saveRoot);
   const me = choose(g);
   // 井边有水不尽；只带少量口粮，干料半途用完。
   carryTo(g, me, 10, WELL);
   kill(g, me);
   const since = g.state.clock.minute;
   const [water, dry] = progress(g, me).parts.map((p) => p.need);
+  const logged = g.logBook.entries.length;
   const r = awaitReshape(g);
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(dead(g, me), true, '断料时还没聚够');
@@ -423,7 +427,8 @@ test('静待中仍缺的现场原料用尽即停；存读档复演停在同一�
   assert.ok(progress(g, me).parts[1].have < dry);
   assert.equal((since + r.advancedMinutes) % TICK, 0, '断料发生在结算那一拍');
   const saved = g.save(0);
-  const back = replay_apply(loadSlot({ slot: 0 }, { saveRoot }));
+  assert.ok(saved.snapshotIndex.at(-1).atEntry <= logged, '前提：读档从静待之前的快照起复演');
+  const back = replayRaw(sparse, saveRoot, 0);
   assert.equal(back.state.clock.minute, g.state.clock.minute);
   assert.equal(back.saveDigest, saved.saveDigest);
   assert.deepEqual(back.state.reshape, g.state.reshape);
@@ -461,4 +466,15 @@ test('已聚满那部分的现场料没了不打断：干料聚满后口粮被�
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(accountsOfZone(g, WELL).length, 0, '前提：口粮确实被拿走了');
   assert.equal(dead(g, me), false);
+});
+
+test('accessStock 指不到地点即报错，不当成没接水', () => {
+  const root = testTempRoot('reshape-access-'); ROOTS.push(root);
+  const g = bootRaw((raw) => { tableOfKind(raw, 'place').rows[WELL].accessStock = 5; }, root);
+  const me = choose(g);
+  assert.equal(move(g, me, WELL), true);
+  kill(g, me);
+  const r = g.advance(DAY);
+  assert.equal(r.ok, false);
+  assert.equal(r.code, 'E-DIM-REF-MISSING');
 });

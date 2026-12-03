@@ -160,7 +160,7 @@ function inTieOrder(engine, state, actors, at) {
  * stopWhen 是调用方给的停止判据（只读状态）：每步在节拍提交后问一次、落账与决策后再问一次（同一步里的增减不互相盖掉），任一次为真即走完本步后停，advancedMinutes 是实际走的分钟数。
  * 该步钩子经 txEmit 发出的事件随该步提交按序记进日志簿，与 transaction.mjs#processProposal 同一落簿写法（卷二 :557；FIX-0B），
  * 编号取当前请求的编号（日志最后一条的 seq）；复演时同一管线重发同样的条目。某步被拒则该步整步作废（事件随之丢弃），时钟停在上一步，返回 {ok:false, code, advancedMinutes}。
- * @param {any} engine @param {any} state @param {import('./save.mjs').LogBook} book 日志簿（只追加本推进各步的事件，不记输入） @param {number} minutes @param {string} [watch] @param {(state: object) => boolean} [stopWhen]
+ * @param {any} engine @param {any} state @param {import('./save.mjs').LogBook} book 日志簿（只追加本推进各步的事件，不记输入） @param {number} minutes @param {string} [watch] @param {(state: object, at: number) => boolean} [stopWhen]
  * @returns {{ok: boolean, advancedMinutes: number, code?: any, settled?: {ok: boolean, code?: string, facts?: Readonly<Record<string, unknown>>}}}
  */
 export function advance(engine, state, book, minutes, watch, stopWhen) {
@@ -188,7 +188,7 @@ export function advance(engine, state, book, minutes, watch, stopWhen) {
     const seq = nextRequestSeq(book) - 1;
     for (const ev of r.events || []) appendEntry(book, { seq, kind: 'event', ok: true, verb: ev.verb, payload: ev.payload, targets: ev.targets });
     done += step;
-    const stopAtBeat = stopWhen !== undefined && stopWhen(state);
+    const stopAtBeat = stopWhen !== undefined && stopWhen(state, at);
     const ended = inTieOrder(engine, state, tracked ? dueBy(engine, state, P.activities_due, at) : [], at);
     for (const actor of ended) {
       // 前面的落账可能让后面的人没了（活动记录随终止删去），落账前再看一眼。
@@ -204,7 +204,7 @@ export function advance(engine, state, book, minutes, watch, stopWhen) {
         for (const ev of engine.agenda.decide(state, actor, at)) appendEntry(book, { seq, kind: 'event', ok: true, verb: ev.verb, payload: ev.payload, targets: ev.targets });
       }
     }
-    if (stopWhen !== undefined && (stopWhen(state) || stopAtBeat)) break;
+    if (stopWhen !== undefined && (stopWhen(state, at) || stopAtBeat)) break;
   }
   return { ok: true, advancedMinutes: done, settled };
 }

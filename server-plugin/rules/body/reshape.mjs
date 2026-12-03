@@ -2,6 +2,8 @@
 // 进度不另存：就是记在世界根名下、落在死亡位置的两个凝质批次的余额（别人拿得走，拿走即倒退）；reshape.<批次键> 只存目标、结算到哪一刻与整数余数。
 // 静待重塑（await 原语；李白 12-03 裁定方案 A）：一次推进到苏醒；聚拢批次余额下降、或仍缺的那一类现场原料从有到无（含自己用尽）即提前交还控制权；已聚满的那类断供不打断。
 // 阶段性简化（总纲 1.3.3）：战乱、灾害等重大外界干扰不打断——世界里还没有可观测的灾变系统，不硬造。前置依赖：外界灾变／重大事件感知系统；退场里程碑：该系统接入时，在 watchOf 里读它并删去本段。
+// 性能欠账（总纲 1.3.3）：一次静待逐步推进整个世界，期间事件逐条进日志（纯天然约 26 天一次约 2.5 万条），请求同步阻塞约 100 秒。原因：时间只能按节拍与决策点逐步走。
+// 前置依赖：事件驱动的跳跃推进（能直接跳到下一个会改变结果的时刻，并合并或不记无人关心的事件）。退场里程碑：它建成并验收时让 await 走它，删去本段。
 // 原料双轨：天然微量聚拢（荒野底线）一直进行；死亡地点放着的本人与本户的可吃喝的货、无主的当地水体（地点本身或它 accessStock 接通的）经成对的转化去处与来源扣实物，补到现场上限。不吃旧尸。规则参数全在 rules.reshape。
 import { KernelError } from '../../kernel/errors.mjs';
 import { readPath, writePath, deleteMatch, kindOfEntity, matchPaths } from '../../kernel/storage.mjs';
@@ -115,8 +117,12 @@ function stockAt(engine, state, id, own, zone) {
 
 /** 此地够得着的存量单元：地点本身，再是它 accessStock 指向的那个（井、码头接的含水层与河）。 @param {ReshapeEngine} engine @param {object} state @param {string} zone @returns {string[]} */
 function waterUnits(engine, state, zone) {
-  const linked = dimOrNull(engine, state, engine.bake.placeTree.kind, zone, 'accessStock')?.value;
-  return typeof linked === 'string' ? [zone, linked] : [zone];
+  const kind = engine.bake.placeTree.kind;
+  const linked = dimOrNull(engine, state, kind, zone, 'accessStock')?.value;
+  if (linked === undefined || linked === null) return [zone];
+  // 接了东西却指不到一个地点：坏数据，报错，不当成没接（总纲 1.3.4）。
+  if (typeof linked !== 'string' || kindOfEntity(engine, state, linked) !== kind) throw new KernelError('E-DIM-REF-MISSING', {}, `${zone}.accessStock ${JSON.stringify(linked)} is not a ${kind}`);
+  return [zone, linked];
 }
 
 /** 当地水体按水的额度舀出来（地点本身在前、接通的在后），记在本人的暂存批次上。 */
