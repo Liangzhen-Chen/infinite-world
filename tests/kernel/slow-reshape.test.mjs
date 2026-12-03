@@ -258,6 +258,46 @@ test('物理拿取入口自守卫：抽象权益与专用分区的货即使带�
   assert.equal(pick(oats.account, 'res_oats').ok, true);
 });
 
+test('元核分区不可支配（行为）：可自由交易的钱放进该分区后，转让与动用都因分区被拒', async () => {
+  const { g } = await boot();
+  const me = choose(g);
+  const mine = accountsOf(g.engine, g.state, me);
+  const core = mine.find((a) => a.resource === 'res_ln');
+  const coin = mine.find((a) => a.resource.startsWith('res_coin') && a.balance > 1);
+  let locked;
+  let to;
+  const set = runTransaction(g.engine, g.state, (tx) => {
+    locked = openAccount(g.engine, g.state, me, { kind: coin.resource }, core.purpose, tx);
+    to = openAccount(g.engine, g.state, 'loc_world', { kind: coin.resource }, 'purpose_general', tx);
+    post(g.engine, g.state, { legs: [{ account: coin.account, delta: -1 }, { account: locked, delta: 1 }], reason: 'verb_grant' }, tx);
+  });
+  assert.equal(set.ok, true, JSON.stringify(set));
+  const move1 = (from) => runTransaction(g.engine, g.state, (tx) => transfer(g.engine, g.state, { from, to, resource: coin.resource, qty: 1, reason: 'verb_transfer' }, tx));
+  assert.equal(move1(locked).code, 'E-LEDGER-TRANSFER-RESTRICTED');
+  assert.equal(g.submitProposal({ effects: [{ op: 'transfer', from: locked, to, qty: 1 }] }).code, 'E-LEDGER-TRANSFER-RESTRICTED');
+  assert.equal(offer(g, { from: locked, qty: 1, wantTo: `${me}/purpose_general/res_oats/lot_want`, wantQty: 1 }).code, 'E-LEDGER-TRANSFER-RESTRICTED');
+  assert.equal(accountsOf(g.engine, g.state, me).find((a) => a.account === locked).balance, 1);
+  // 对照：同一种钱在可支配分区照常转得出。
+  assert.equal(move1(coin.account).ok, true);
+});
+
+test('重塑凝质不可食用：拿在手里吃喝一律因没有可得的供给被拒', async () => {
+  const { g } = await boot();
+  const me = choose(g);
+  for (const resource of ['res_reshape_water', 'res_reshape_tissue']) {
+    let account;
+    const set = runTransaction(g.engine, g.state, (tx) => {
+      account = openAccount(g.engine, g.state, me, { kind: resource }, 'purpose_general', tx);
+      post(g.engine, g.state, { legs: [{ source: 'src_regrow', resource, qty: 10 }, { account, delta: 10 }], reason: 'verb_reshape' }, tx);
+    });
+    assert.equal(set.ok, true, JSON.stringify(set));
+    const r = g.submitProposal({ effects: [{ op: 'ingest', actor: me, account, qty: 1 }] });
+    assert.equal(r.code, 'E-ACT-PRECONDITION', resource);
+    assert.equal(r.facts?.reason, 'why_nothing_to_gain', resource);
+    assert.equal(held(g, me, resource), 10);
+  }
+});
+
 test('速率余数结转：每日 301 g 时四个整拍恰得 301 g（丢余数只会得 300 g）', () => {
   const root = testTempRoot('reshape-rem-'); ROOTS.push(root);
   const g = bootRaw((raw) => { raw.tableDocs.reshape.rows.find((r) => r.key === 'ambientGramsPerDay').value = { water: 301, dry: 201 }; }, root);

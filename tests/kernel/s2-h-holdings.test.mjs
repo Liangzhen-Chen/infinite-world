@@ -443,7 +443,9 @@ test('12 席位封堵：持元核化身终止后只剩自身席位边、仍受�
   assert.equal(g.submitProposal({ effects: [{ op: 'destroy', entity: a }] }).ok, true);
   assert.deepEqual(edges(g).filter((x) => x.subject === a || x.holder === a).map((x) => x.id), [seat]);
   assert.deepEqual(controlledEntities(g.engine, g.state), [a]);
-  assert.equal(g.act({ act: 'act_choose_origin', slots: { species: 0, origin: 0, place: 0, lodge: 0 } }).ok, false);
+  const again = g.act({ act: 'act_choose_origin', slots: { species: 0, origin: 0, place: 0, lodge: 0 } });
+  assert.equal(again.ok, false);
+  assert.equal(again.code, 'E-ACT-PRECONDITION');
   assert.deepEqual(controlledEntities(g.engine, g.state), [a]);
   const saved = saveSlot(g);
   const r = replay_apply(loadSlot(saved, { saveRoot: dir }));
