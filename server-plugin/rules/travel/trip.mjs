@@ -85,10 +85,12 @@ export function unslowedPieces(engine, state, subject, massKg, max) {
   const now = speedOf(engine, state, subject, {});
   const fits = (/** @type {number} */ n) => speedOf(engine, state, subject, { extraKg: n * massKg }) >= now;
   if (max < 1 || !fits(1)) return 0;
-  // 负重越大越不会更快：从 1 倍增到超限，再对半收窄。
+  // 负重越大越不会更快：在 [1, max] 上二分找最大的仍不变慢件数。
   let low = 1;
-  for (let step = max; step > 0; step = step >> 1) {
-    if (low + step <= max && fits(low + step)) low += step;
+  let high = max;
+  while (low < high) {
+    const mid = low + ((high - low + 1) >> 1);
+    if (fits(mid)) low = mid; else high = mid - 1;
   }
   return low;
 }

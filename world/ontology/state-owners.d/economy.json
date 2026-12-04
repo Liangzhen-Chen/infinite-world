@@ -5,7 +5,9 @@
   {"ns": "offer.mine", "type": "boolean", "args": 0, "setFields": [], "entry": "被筛的要约候选是不是行动者自己挂的（挂单方即行动者；rules/act/catalog.mjs 读数，对象筛选 tf_offer_here_others、tf_offer_mine 读它）", "shape": "boolean", "volume": "统一底层设计总纲 6.3；PLAY1 买卖入口，李白 12-02 批"},
   {"ns": "offer.payFrom", "type": "field", "args": 1, "setFields": [], "entry": "本意图 <槽位> 槽所选要约由行动者应单时付的账户串（rules/economy/offers.mjs#payingAccount：同资源、可支配、随身或放在要约所在地点，随身优先、余额够的优先；一个都没有给未开户的同键账户，由写者按数量不够拒）；效果族 eff_offer_accept 经 paramsRX 读它", "shape": "<槽位>", "volume": "统一底层设计总纲 6.3；PLAY1 买卖入口，李白 12-02 批"},
   {"ns": "account.physical", "type": "boolean", "args": 0, "setFields": [], "entry": "被筛的账户候选是不是实物：账户的资源条目有 outfit.resourceItemField 指向的物品（份额、债权不是；铜钱有物品字段，算实物；rules/economy/ledger.mjs#physicalItemOf，存放原语 stow 同用这一处判；rules/act/catalog.mjs 读数，对象筛选 tf_account_carried 读它）", "shape": "boolean", "volume": "卷六 §2.1（资源条目 item 字段）；ALIVE-1 PR-B0，主会话定读数"},
-  {"ns": "account.putDown", "type": "boolean", "args": 0, "setFields": [], "entry": "被筛的账户候选是不是放在某处（批次落点 spot 有值，rules/economy/ledger.mjs#lotSpot；rules/act/catalog.mjs 读数，对象筛选 tf_account_carried、tf_account_put_down 读它）", "shape": "boolean", "volume": "卷三乙 §2.3 :285（批次落点 spot）、K-3；ALIVE-1 PR-B0，主会话定读数"}
+  {"ns": "account.putDown", "type": "boolean", "args": 0, "setFields": [], "entry": "被筛的账户候选是不是放在某处（批次落点 spot 有值，rules/economy/ledger.mjs#lotSpot；rules/act/catalog.mjs 读数，对象筛选 tf_account_carried、tf_account_put_down 读它）", "shape": "boolean", "volume": "卷三乙 §2.3 :285（批次落点 spot）、K-3；ALIVE-1 PR-B0，主会话定读数"},
+  {"ns": "account.wearable", "type": "boolean", "args": 0, "setFields": [], "entry": "被筛的账户候选里那一件行动者此刻能不能穿上（随身的穿戴类逐件物；rules/place/stow.mjs#wearSwap，与 stow 写者同一处判；对象筛选 tf_account_wearable 读它）", "shape": "boolean", "volume": "卷十八 R18-1.1 hk_wearing；李白 12-04 批穿脱"},
+  {"ns": "account.worn", "type": "boolean", "args": 0, "setFields": [], "entry": "被筛的账户候选里那一件行动者此刻是否正穿着（同上；对象筛选 tf_account_worn 读它）", "shape": "boolean", "volume": "卷十八 R18-1.1 hk_wearing；李白 12-04 批穿脱"}
  ],
  "stateKeys": {
   "accounts": {"writers": {"*": {"create": ["rules/economy/ledger.mjs"], "rewrite": "rules/economy/ledger.mjs", "rewriteRows": "all", "viaRelocate": false}}},

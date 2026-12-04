@@ -150,6 +150,34 @@
   "shapeFrom": null, "sourceStrength": {},
   "basis": "拿起：把放在某处的货拿回身上。候选是名下落点有值的账户（放在哪儿都列）；经 core.json + 效果族 + 通用原语 stow（原语第 22 条），不为任何物品、资源或地点写专属分支（亮圳 11-30 21:14 选丙，李白 E3 裁定，design_spec）。槽位 goods 是自己账户候选（code 槽新指向 ownAccount，线上只给资源代号）；qty 是件数，上限取 9007199254740991（账本的安全整数界，是技术上限，不是玩法上限；真正的限制是余额，由存放写者核，超出报 E-ACT-PRECONDITION）。耗时 1 分钟（rules.social.stow.minutes，design_spec，由效果族的 time 输出给）。可用条件只问行动者在不在世界里（actor.present：在世且有位置），玩家与居民一样（亮圳 2026-12-01 11:46 拆锁）；只给玩家看菜单由 menuOf 管；放下要在自己住处这一格、拿起要在放着的那处，菜单不按位置筛，由写者拒并说明。排在取用之后"
  },
+ "act_stow_wear": {
+  "class": "acls_work",
+  "slots": {
+   "goods": {"kind": "code", "multi": false, "ownAccount": true, "filter": ["tf_account_wearable"], "required": true}
+  },
+  "capability": null, "requirement": null,
+  "whenRX": "actor.present",
+  "consent": [], "answer": null, "intimate": false, "baseMinutes": 0, "workFromEdge": null, "stages": [], "resumable": false, "check": null,
+  "effects": {"critical_failure": null, "failure": null, "partial": null, "success": [{"family": "eff_stow_wear", "params": {}}], "critical_success": null},
+  "backlash": [], "costRows": [], "skillGain": null, "decision": null,
+  "menu": {"group": "menu_work", "order": 5},
+  "shapeFrom": null, "sourceStrength": {},
+  "basis": "穿上（李白 12-04 批，design_spec）：经 core.json + 效果族 + 通用原语 stow，玩家与居民同一条规则，不为任何物品或持有种类写专属分支；能不能穿由 rules.social.outfit.placement 与物品组件类决定。耗时 rules.social.stow.minutes"
+ },
+ "act_stow_doff": {
+  "class": "acls_work",
+  "slots": {
+   "goods": {"kind": "code", "multi": false, "ownAccount": true, "filter": ["tf_account_worn"], "required": true}
+  },
+  "capability": null, "requirement": null,
+  "whenRX": "actor.present",
+  "consent": [], "answer": null, "intimate": false, "baseMinutes": 0, "workFromEdge": null, "stages": [], "resumable": false, "check": null,
+  "effects": {"critical_failure": null, "failure": null, "partial": null, "success": [{"family": "eff_stow_doff", "params": {}}], "critical_success": null},
+  "backlash": [], "costRows": [], "skillGain": null, "decision": null,
+  "menu": {"group": "menu_work", "order": 6},
+  "shapeFrom": null, "sourceStrength": {},
+  "basis": "脱下（李白 12-04 批，design_spec）：经 core.json + 效果族 + 通用原语 stow，玩家与居民同一条规则，不为任何物品或持有种类写专属分支；能不能穿由 rules.social.outfit.placement 与物品组件类决定。耗时 rules.social.stow.minutes"
+ },
  "act_offer_post": {
   "class": "acls_work",
   "slots": {

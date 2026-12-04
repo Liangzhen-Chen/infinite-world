@@ -6,7 +6,7 @@
 import { KernelError } from '../../kernel/errors.mjs';
 import { evaluateRX } from '../../kernel/rx.mjs';
 import { T } from '../../kernel/handles.mjs';
-import { dim, dimOrNull } from '../../kernel/dimensions.mjs';
+import { dim, dimOrNull, templateOf } from '../../kernel/dimensions.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
 import { handlesOp } from '../../kernel/transaction.mjs';
 import { ruleValue, ruleRow } from '../load/registry.mjs';
@@ -26,6 +26,7 @@ import { OFFER_RECORD, offersFacing, offerOrNull, offerHere, offersInView, payin
 import { walkMinutes } from '../travel/walk.mjs';
 import { ingestible } from '../status/ingest.mjs';
 import { stationHere } from '../item/craft.mjs';
+import { wearSwap } from '../place/stow.mjs';
 import { terminated } from '../body/action-capacity.mjs';
 import { reshapingOf } from '../body/reshape.mjs';
 import { playableRow } from '../body/species.mjs';
@@ -82,7 +83,7 @@ const ACT_RULES = 'act';
 const ADVANCE_MAX = 'advanceMaxMinutes';
 const ORIGINS = 'playerOrigins';
 // 本模块提供读数的命名空间（登记行在 state-owners.json rxNamespaces；读数含义见那里的 entry 列）。
-const NS = Object.freeze({ walkable: 'place.walkable', slot: 'slot', avatarCount: 'player.avatarCount', present: 'actor.present', reshaping: 'actor.reshaping', originOpen: 'origin.open', speciesPlayable: 'species.playable', lodgeable: 'place.lodgeable', sameGovernor: 'place.sameGovernor', takeable: 'stock.takeable', methodUsable: 'method.usable', actMax: 'act.maxMinutes', physical: 'account.physical', putDown: 'account.putDown', ingestible: 'account.ingestible', resPhysical: 'resource.physical', offerHere: 'offer.here', offerMine: 'offer.mine', payFrom: 'offer.payFrom', station: 'recipe.station' });
+const NS = Object.freeze({ walkable: 'place.walkable', slot: 'slot', avatarCount: 'player.avatarCount', present: 'actor.present', reshaping: 'actor.reshaping', originOpen: 'origin.open', speciesPlayable: 'species.playable', lodgeable: 'place.lodgeable', sameGovernor: 'place.sameGovernor', takeable: 'stock.takeable', methodUsable: 'method.usable', actMax: 'act.maxMinutes', physical: 'account.physical', putDown: 'account.putDown', wearable: 'account.wearable', worn: 'account.worn', ingestible: 'account.ingestible', resPhysical: 'resource.physical', offerHere: 'offer.here', offerMine: 'offer.mine', payFrom: 'offer.payFrom', station: 'recipe.station' });
 // 读数依赖别的槽位已选值的命名空间（菜单投影时槽位未选，缺这些读数不算不过，到 resolve 再判；同 whenHolds 的 slot.* 口径）。依赖槽位的判据只在此一处列。
 const SLOT_DEPENDENT = Object.freeze([NS.slot, NS.sameGovernor]);
 const slotDependent = (/** @type {string} */ key) => SLOT_DEPENDENT.some((ns) => key.startsWith(`${ns}${PATH_SEP}`));
@@ -371,6 +372,9 @@ export function nsReadsFor(engine, state, at) {
     // 候选账户是不是实物（资源条目有物品字段，ledger.mjs#physicalItemOf 与存放写者同一处判）、是不是已放下（落点有值，ledger.mjs#lotSpot；ALIVE-1 PR-B0）。只有账户候选读，别的候选不碰。
     Object.defineProperty(reads, NS.physical, { enumerable: true, get: () => physicalItemOf(engine, parseAccount(engine, at.candidate).resource) !== null });
     Object.defineProperty(reads, NS.putDown, { enumerable: true, get: () => lotSpot(engine, state, String(at.candidate)) !== null });
+    // 候选账户里那一件行动者能不能穿上、是不是正穿着（place/stow.mjs#wearSwap，与存放写者同一处判）；没有行动者即假。
+    Object.defineProperty(reads, NS.wearable, { enumerable: true, get: () => typeof at.actor === 'string' && wearSwap(engine, state, at.actor, String(at.candidate), false) !== null });
+    Object.defineProperty(reads, NS.worn, { enumerable: true, get: () => typeof at.actor === 'string' && wearSwap(engine, state, at.actor, String(at.candidate), true) !== null });
     // 候选账户里的货对行动者有没有供给（能吃或能喝；ingest.mjs#ingestible 与摄入写者同一处判）；没有行动者即假。
     // 候选地点走不走得过去（同一聚落、不在原地、走得动；travel/walk.mjs#walkMinutes 与步行写者同一处判）；没有行动者即假。
     Object.defineProperty(reads, NS.walkable, { enumerable: true, get: () => typeof at.actor === 'string' && walkable(engine, state, at.actor, String(at.candidate)) });
@@ -696,7 +700,8 @@ export function menuOf(engine, state, subjectId) {
 
 /**
  * 身上（S1-4 主会话 Q2 甲；S2-K1a 加 skills）：化身名下的账户（ledger.mjs#accountsOf，去掉账户串与批次键）与持有边（holdings.mjs#holdingsOf 全列，不按种类筛），只给代号、id 与数。
- * 没有化身为 null。template 是被持实体的模板行 id：本卡无公共读入口（kernel/dimensions.mjs 的 rowId 私有），一律 null，待开公共 templateOf 后补（主会话 Q2 补问甲）。
+ * 没有化身为 null。template 是被持物品建档时记的模板行 id（kernel/dimensions.mjs#templateOf），供界面查物品名；不是物品的（地点、组织、人）或手写行为 null。
+ * carried、stored 只列余额大于 0 的账户（全账仍看 accounts）。
  * @param {string | null} subject
  */
 function selfOf(engine, state, subject) {
@@ -706,11 +711,11 @@ function selfOf(engine, state, subject) {
   // 随身与存放（PLAY1）：同一批账户按批次落点（ledger.mjs#lotSpot）分两表；存放的另给落点所在最深的地点 id（不在任何地点为 null）。accounts 照旧全列。
   const spotted = all.map((a) => ({ a, lot: lotSpot(engine, state, a.account) }));
   // 随身只列实物：不是物品的账户（份额、元核）不在身上拿着，全账仍看 accounts。
-  const carried = spotted.filter((x) => x.lot === null && physicalItemOf(engine, x.a.resource) !== null).map(({ a }) => Object.freeze({ resource: a.resource, purpose: a.purpose, balance: a.balance }));
-  const stored = spotted.filter((x) => x.lot !== null).map(({ a, lot }) => Object.freeze({ resource: a.resource, purpose: a.purpose, balance: a.balance, place: zoneAt(engine, state, lot) }));
+  const carried = spotted.filter((x) => x.a.balance > 0 && x.lot === null && physicalItemOf(engine, x.a.resource) !== null).map(({ a }) => Object.freeze({ resource: a.resource, purpose: a.purpose, balance: a.balance }));
+  const stored = spotted.filter((x) => x.a.balance > 0 && x.lot !== null).map(({ a, lot }) => Object.freeze({ resource: a.resource, purpose: a.purpose, balance: a.balance, place: zoneAt(engine, state, lot) }));
   // 需要（PLAY1）：need.mjs#needCourses 全列（需要表的行 id、所挂状态与此刻严重度 0–1），不点名任何一项生理读数；不适用的条目本来就不列。
   const needs = terminated(engine, state, subject).ok ? [] : needCourses(engine, state, subject, clockMinute(engine, state)).map((c) => Object.freeze({ need: c.row.id, status: c.row.status, severity: fixedToNumber8(c.s) }));
-  const holdings = holdingsOf(engine, state, subject).map((e) => Object.freeze({ kind: e.kind, subject: e.subject, template: null }));
+  const holdings = holdingsOf(engine, state, subject).map((e) => Object.freeze({ kind: e.kind, subject: e.subject, template: kindOfEntity(engine, state, e.subject) === 'item' ? templateOf(state, e.subject) : null }));
   // 技能（卷十四 :480 skillsOf 的列表，按代号升序；band 是 skillBand 的显示档，SK-7 只供显示）。
   const skills = skillsOf(engine, state, subject).map((x) => Object.freeze({ skill: x.skill, base: x.base, value: x.value, band: skillBand(engine, state, subject, x.skill) }));
   return Object.freeze({ subject, reshape: reshapingOf(engine, state, subject), accounts: Object.freeze(accounts), carried: Object.freeze(carried), stored: Object.freeze(stored), needs: Object.freeze(needs), holdings: Object.freeze(holdings), skills: Object.freeze(skills) });

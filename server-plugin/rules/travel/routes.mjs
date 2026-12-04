@@ -9,9 +9,9 @@ import { KernelError } from '../../kernel/errors.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { fixedUnits, fixedScale } from '../../kernel/det-math.mjs';
 import { ruleValue, worldMemo } from '../load/registry.mjs';
+import { stateMemo } from '../../kernel/memo.mjs';
 import { vocabEntry } from '../economy/ledger.mjs';
 import { envAt } from '../time_env/env.mjs';
-import { systemTimeView } from '../time_env/calendar.mjs';
 
 /** @typedef {import('../time_env/env.mjs').EnvEngine & import('../economy/ledger.mjs').LedgerEngine & {bake: {placeTree: {parentOf: ReadonlyMap<string, string | null>}}}} RouteEngine */
 /** 一条边：去向、加权长度（定点平方标度下的"长度单位"）、封路季序号。 @typedef {Readonly<{to: string, length: bigint, closed: readonly number[]}>} Edge */
@@ -124,13 +124,19 @@ function shortest(graph, from, to, orderAt) {
 export const adjacentByRoad = (engine, place) => (graphOf(engine).get(place) ?? []).map((e) => e.to);
 
 /**
- * from 走路网到 to 的最短路（按当日各地季节；结果按两端与当日记住）：metres 是米数（定点标度 fixedScale），path 是途经地点（含两端）；走不到为 null。只读。
+ * from 走路网到 to 的最短路（按此刻各地季节）：metres 是米数（定点标度 fixedScale），path 是途经地点（含两端）；走不到为 null。只读。
+ * 结果按两端记在本份状态里（stateMemo），连同这次寻路读过的各地季节序号；复用前逐地重读，季节（即封路与否）一样才复用——按状态建键，不随日数增长。
  * @param {RouteEngine} engine @param {object} state @param {string} from @param {string} to @returns {{metres: bigint, path: string[]} | null}
  */
 export function roadBetween(engine, state, from, to) {
   const graph = graphOf(engine);
-  const { day } = systemTimeView(engine, clockMinute(engine, state));
-  const found = worldMemo(engine.docData, [DIST_MEMO, from, to, day], () => shortest(graph, from, to, seasonOrders(engine, state)));
+  const { found } = stateMemo(state, engine, [DIST_MEMO, from, to], () => {
+    const orderAt = seasonOrders(engine, state);
+    /** @type {Map<string, number>} */
+    const read = new Map();
+    const path = shortest(graph, from, to, (place) => { const order = orderAt(place); read.set(place, order); return order; });
+    return { found: path, read };
+  }, [['genesis']], { valid: ({ read }) => { const orderAt = seasonOrders(engine, state); return [...read].every(([place, order]) => orderAt(place) === order); } });
   if (found === null) return null;
   const unitM = fixedUnits(Number(ruleValue(engine.docData, TRAVEL, UNIT_M)));
   const scale = fixedScale();

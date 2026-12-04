@@ -311,7 +311,7 @@ export function decide(engine, state, id, at) {
 
 /** 人在市集上看到的记下来。 @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @param {string} market @param {ReadonlyArray<Course>} courses */
 function notice(engine, state, id, at, market, courses) {
-  const seen = sightedAt(engine, state, id, market, at, courses);
+  const seen = sightedAt(engine, state, id, market, at);
   const news = [{ saw: seen.demand, path: engine.P.minds_demand(id) }, { saw: seen.supply, path: engine.P.minds_supply(id) }].filter(({ saw, path }) => saw && readPath(state, path) !== market);
   if (news.length === 0) return;
   const r = runTransaction(engine, state, (tx) => { for (const { path } of news) writePath(state, path, market, tx); });
@@ -396,7 +396,7 @@ function sellTrip(engine, state, id, at, market, orders, courses) {
 
 /** 有补不了的需要、手上有可出价的钱、不在市集上：走去市集（集日直接去，平日要在那儿见过卖货或成交过）。 @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @param {string | null} market @param {ReadonlyArray<Course>} unmet @param {ReadonlyArray<Course>} courses @param {ReadonlyArray<unknown>} lacks 缺着的器物（只等集日去） @returns {Array<Record<string, unknown>> | null} */
 function buyTrip(engine, state, id, at, market, unmet, courses, lacks) {
-  if (market === null || (unmet.length === 0 && lacks.length === 0) || placeOf(engine, state, id) === market || !hasMedium(engine, state, id, courses)) return null;
+  if (market === null || (unmet.length === 0 && lacks.length === 0) || placeOf(engine, state, id) === market || !hasMedium(engine, state, id)) return null;
   if (!marketDay(engine, at).open && (unmet.length === 0 || (readPath(state, engine.P.minds_supply(id)) !== market && !tradedAt(engine, state, id, market)))) return null;
   return possible(() => walkMinutes(engine, state, id, market)) === null ? null : [{ op: 'walk', actor: id, place: market }];
 }

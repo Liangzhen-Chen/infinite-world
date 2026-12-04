@@ -51,6 +51,15 @@ function rowId(state, id) {
   return rec !== null && typeof rec === 'object' && typeof rec.template === 'string' ? rec.template : id;
 }
 
+/**
+ * 运行期新建实体记的模板行 id；没记模板（手写实体行、不存在）即 null。只读。kernelApi templateOf。
+ * @param {object} state @param {string} id @returns {string | null}
+ */
+export function templateOf(state, id) {
+  const row = rowId(state, id);
+  return row === id ? null : row;
+}
+
 // 实体的手写类别（实体行的 classes 数组）；没有即空数组。
 function rowClasses(row) {
   return row !== null && typeof row === 'object' && Array.isArray(row.classes) ? row.classes : [];

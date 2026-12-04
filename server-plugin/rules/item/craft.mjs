@@ -7,6 +7,8 @@
 //     consumed 为假的是工具，不消耗：行动者够得着 qty 件，或此刻所在地点的设施类型固定配着它（facility_type.tools，每样算 1 件）即满足。
 //   技能：读数 s = skillValue(行动者, 配方 skill)（已含身体折算），s < skillMin 即拒。
 //   耗时：⌈配方 minutes × batches × lookup(rules.crafting.masteryTimeCurve, s)⌉ 分钟，如数推进；带 maxMinutes 时超出即拒。
+//   maxMinutes 与技能下限只在开工时查（准入）；开工把读到的熟练度记在 crafting.<行动者>，到期按它结算：耗时、产出即开工时的计划，练习分钟即实际推进的分钟，
+//   中途身体状态让读数降了不作废；到期仍现核人清醒、原料与工具够得着。
 //   产出：每个产出行 qty（fixed 分布）× batches 件；洒落 = ⌊产出件数 × lookup(rules.crafting.skillYieldCurve, s)⌋ 件，落在行动者脚下这一格（同物品新批次，
 //     记在行动者名下，可再拾），其余是成品（行动者名下新批次，随身）。成品 + 洒落 = 产出件数，一件不丢。
 //     取整向下：件数 × 比例不足 1 即不洒（例：新手比例 0.1，一批 5 件洒 0 件，两批 10 件洒 1 件；李白 12-02 裁定 5）。
@@ -21,7 +23,7 @@
 // 先判清醒（awake）不够即 E-ACT-CAPACITY；世界状态上的拒绝 E-ACT-PRECONDITION（带给玩家看的 reason）；参数不合 E-EFF-PARAM。解析阶段与写入阶段各核一遍，计划不同即拒。
 import { KernelError } from '../../kernel/errors.mjs';
 import { dim, dimOrNull, lookupCurve } from '../../kernel/dimensions.mjs';
-import { kindOfEntity } from '../../kernel/storage.mjs';
+import { kindOfEntity, readPath, writePath } from '../../kernel/storage.mjs';
 import { fixedUnits, fixedMultiply, fixedScale, fixedToNumber } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
@@ -195,9 +197,9 @@ export function craftCost(engine, recipe, s, batches) {
 
 /**
  * 一次 craft 的计划（见文件头）。解析与写入各算一遍。
- * @param {CraftEngine} engine @param {object} state @param {Record<string, unknown>} effect
+ * @param {CraftEngine} engine @param {object} state @param {Record<string, unknown>} effect @param {number} [locked] 到期结算时给开工记下的熟练度；不给即开工准入
  */
-function planCraft(engine, state, effect) {
+function planCraft(engine, state, effect, locked) {
   const actor = String(effect.actor);
   const recipe = String(effect.recipe);
   const batches = Number(effect.batches);
@@ -210,10 +212,10 @@ function planCraft(engine, state, effect) {
   checkRecipeMass(engine, recipe);
   const skill = String(recipeCol(engine, recipe, COL.skill));
   const skillMin = Number(recipeCol(engine, recipe, COL.skillMin));
-  const read = skillValue(engine, state, actor, skill);
+  const read = locked === undefined ? skillValue(engine, state, actor, skill) : { known: true, value: locked };
   if (!read.known) throw new KernelError('E-ACT-CAPACITY', {}, `${actor}: ${skill} cannot be read now`);
   const s = Number(read.value);
-  if (s < skillMin) throw refuse(`${actor} reads ${s} in ${skill}, ${recipe} needs ${skillMin}`, { reason: 'why_below_skill', have: s, want: skillMin });
+  if (locked === undefined && s < skillMin) throw refuse(`${actor} reads ${s} in ${skill}, ${recipe} needs ${skillMin}`, { reason: 'why_below_skill', have: s, want: skillMin });
   // 原料：逐组找第一个满足的备选；消耗的按账户串升序取够。
   const pool = reachable(engine, state, actor);
   const tools = fixedToolsAt(engine, state, placeOf(engine, state, actor));
@@ -244,9 +246,9 @@ function planCraft(engine, state, effect) {
   }
   const cost = craftCost(engine, recipe, s, batches);
   const { minutes } = cost;
-  if (effect.maxMinutes !== undefined && minutes > Number(effect.maxMinutes)) throw refuse(`${recipe} × ${batches} takes ${minutes} minutes, more than ${Number(effect.maxMinutes)}`, { reason: 'why_too_long', minutes, limit: Number(effect.maxMinutes) });
+  if (locked === undefined && effect.maxMinutes !== undefined && minutes > Number(effect.maxMinutes)) throw refuse(`${recipe} × ${batches} takes ${minutes} minutes, more than ${Number(effect.maxMinutes)}`, { reason: 'why_too_long', minutes, limit: Number(effect.maxMinutes) });
   const outputs = cost.outputs.map((o) => ({ resource: resourceOfItem(engine, o.item), made: o.made, spilled: o.spilled }));
-  return { actor, recipe, batches, skill, skillMin, minutes, draws, outputs };
+  return { actor, recipe, batches, skill, skillMin, s, minutes, draws, outputs };
 }
 
 /** 一份计划的比较串（解析与写入两次计划须相同）。 @param {ReturnType<typeof planCraft>} p */
@@ -282,12 +284,17 @@ function writeCraft(engine, state, p, tx) {
 
 /** craft 的写者（见文件头）。 @param {CraftEngine} engine @param {object} state @param {Record<string, unknown>} effect */
 export function craftWriter(engine, state, effect) {
-  const plan = planCraft(engine, state, effect);
+  const actor = String(effect.actor);
+  // 有到期时刻即是到期结算（开工时没有：startActivity 对已有活动直接拒）；写入时活动记录已删，所以在这里定下。
+  const due = readPath(state, engine.P.activities_due(actor));
+  const locked = due === undefined ? undefined : Number(readPath(state, engine.P.crafting(actor)));
+  const plan = planCraft(engine, state, effect, locked);
   hereOf(engine, state, plan.actor);
   return {
     advanceMinutes: plan.minutes,
+    begin: (/** @type {unknown} */ tx) => { writePath(state, engine.P.crafting(actor), plan.s, tx); },
     write: (/** @type {unknown} */ tx) => {
-      const now = planCraft(engine, state, effect);
+      const now = planCraft(engine, state, effect, locked);
       if (planKey(now) !== planKey(plan)) throw refuse(`craft ${plan.recipe}: what can be had or how long it takes changed since it was planned`, { reason: 'why_plan_changed' });
       writeCraft(engine, state, now, tx);
     },

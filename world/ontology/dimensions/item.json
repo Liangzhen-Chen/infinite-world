@@ -139,9 +139,11 @@
    "origin": "loc_bs"
   },
   "item_animal_milk": {
-   "basis": "旧 world/meta/items.json：旧 id item_animal_milk；massKg 取旧 weight（单件，kg）；旧 unit「份」已并入（weight 本就是该单位一份的质量）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_animal_milk；massKg 取旧 weight（单件，kg）；旧 unit「份」已并入（weight 本就是该单位一份的质量）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）；material 暂借 mat_goat_milk（畜种不分，牛乳暂借羊乳，待补 mat_cow_milk），design_spec（李白 12-04 批）",
    "classes": [],
+   "bulkForm": "bform_granule",
    "massKg": 0.3,
+   "material": [{"group": "mgroup_body", "materialRef": "mat_goat_milk", "share": 1}],
    "origin": "loc_hw"
   },
   "item_apple_rye_griddle": {
@@ -1198,9 +1200,11 @@
    "origin": "loc_bs"
   },
   "item_bread": {
-   "basis": "旧 world/meta/items.json：旧 id item_bread；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_bread；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）；material 取 mat_wheat（旧说明：粗麦粉烤制），design_spec（李白 12-04 批）",
    "classes": [],
+   "bulkForm": "bform_granule",
    "massKg": 0.15,
+   "material": [{"group": "mgroup_body", "materialRef": "mat_wheat", "share": 1}],
    "origin": "bld_hw_qingdeng"
   },
   "item_bread_board": {
@@ -2800,9 +2804,11 @@
    "wearPerUse": 0.0037
   },
   "item_milk": {
-   "basis": "旧 world/meta/items.json：旧 id item_milk；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_milk；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）；material 暂借 mat_goat_milk（牛乳暂借羊乳，待补 mat_cow_milk），design_spec（李白 12-04 批）",
    "classes": [],
+   "bulkForm": "bform_granule",
    "massKg": 0.5,
+   "material": [{"group": "mgroup_body", "materialRef": "mat_goat_milk", "share": 1}],
    "origin": "loc_hw_fields"
   },
   "item_milk_oat_mash": {
@@ -2954,9 +2960,11 @@
    "origin": "bld_hw_qingdeng"
   },
   "item_oat_flatbread": {
-   "basis": "旧 world/meta/items.json：旧 id item_oat_flatbread；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_oat_flatbread；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）；material 取 mat_oat（旧说明：燕麦粉烙制），design_spec（李白 12-04 批）",
    "classes": [],
+   "bulkForm": "bform_granule",
    "massKg": 0.12,
+   "material": [{"group": "mgroup_body", "materialRef": "mat_oat", "share": 1}],
    "origin": "bld_hw_qingdeng"
   },
   "item_oat_flour": {
@@ -3294,9 +3302,11 @@
    "origin": "loc_bs"
   },
   "item_ration": {
-   "basis": "旧 world/meta/items.json：旧 id item_ration；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_ration；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）；material 按旧表成分（燕麦、黑麦碎、少量风干肉末、盐），配比为设计暂定值（旧表有成分无比例），design_spec（李白 12-04 批）",
    "classes": [],
+   "bulkForm": "bform_granule",
    "massKg": 0.2,
+   "material": [{"group": "mgroup_body", "materialRef": "mat_oat", "share": 0.5}, {"group": "mgroup_body", "materialRef": "mat_rye", "share": 0.33}, {"group": "mgroup_body", "materialRef": "mat_flesh", "share": 0.15}, {"group": "mgroup_body", "materialRef": "mat_halite", "share": 0.02}],
    "origin": "loc_bs"
   },
   "item_raw_animal_hair": {
@@ -3579,9 +3589,11 @@
    "origin": "loc_yandu"
   },
   "item_salt_fish": {
-   "basis": "旧 world/meta/items.json：旧 id item_salt_fish；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_salt_fish；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）；material 取鱼 0.90、盐 0.10，配比为设计暂定值，design_spec（李白 12-04 批）",
    "classes": [],
+   "bulkForm": "bform_granule",
    "massKg": 0.25,
+   "material": [{"group": "mgroup_body", "materialRef": "mat_raw_river_fish", "share": 0.9}, {"group": "mgroup_body", "materialRef": "mat_halite", "share": 0.1}],
    "origin": "loc_hw_dock"
   },
   "item_salted_curd": {
