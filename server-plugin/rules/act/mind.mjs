@@ -243,7 +243,7 @@ export function decide(engine, state, id, at) {
     return steps.map((o) => ({ need: c.row.id, o, left }));
   });
   // 补不了的：同地有合适的卖单就买下，买到了从头再想（手边有了就吃上）。求购单在选定这一刻做什么之后再对账（见下）。
-  if (buyFromAsks(engine, state, id, at, unmet, courses, events)) return [...events, ...decide(engine, state, id, at)];
+  if (buyFromAsks(engine, state, id, at, unmet, courses, known, events)) return [...events, ...decide(engine, state, id, at)];
   ranked.sort((a, b) => better(a, b));
   // 缺钱：有补不了的需要而手上没有可出价的钱，这时也要拿余货换钱，不然永远感觉着、永远没钱（总纲 5.3 做工交换）。
   const broke = unmet.length > 0 && !hasMedium(engine, state, id, courses);
@@ -280,7 +280,7 @@ export function decide(engine, state, id, at) {
     return [...events, ...started.events];
   }
   // 没别的可做：没感觉到需要的、缺钱买不了所需的挑余粮上市；有补不了的需要、手上有钱的走去市集。
-  const errand = mayEarn ? sellTrip(engine, state, id, at, market, courses) : buyTrip(engine, state, id, at, market, unmet, courses);
+  const errand = mayEarn ? sellTrip(engine, state, id, at, market, courses, known, chain) : buyTrip(engine, state, id, at, market, unmet, courses, known, chain);
   if (errand !== null) {
     const started = startActivity(engine, state, { actor: id, effects: errand }, id);
     if (started.ok) {
@@ -323,9 +323,9 @@ function forget(engine, state, id) {
 
 /**
  * 挑余粮上市的下一步（见文件头）：随身已经带着超出自家边际的货就走去市集；还放在眼前的住处就先拿起来。到了市集没卖掉的记下余量。没有可做的为 null。
- * @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @param {string | null} market @param {ReadonlyArray<Course>} courses @returns {Array<Record<string, unknown>> | null}
+ * @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @param {string | null} market @param {ReadonlyArray<Course>} courses @param {Known} known @param {readonly string[]} chain @returns {Array<Record<string, unknown>> | null}
  */
-function sellTrip(engine, state, id, at, market, courses) {
+function sellTrip(engine, state, id, at, market, courses, known, chain) {
   if (market === null || (!marketDay(engine, at).open && readPath(state, engine.P.minds_demand(id)) !== market && !tradedAt(engine, state, id, market))) return null;
   const pantry = pantryOf(engine, state, id, at);
   const goods = [...pantry.stock.keys()].sort().flatMap((resource) => {
@@ -344,7 +344,7 @@ function sellTrip(engine, state, id, at, market, courses) {
     return null;
   }
   if (!there && !affordsTrip(engine, state, id, courses, market)) return null;
-  if (carried) return [{ op: 'walk', actor: id, place: market }];
+  if (carried) return fillFirst(engine, state, id, known, courses, chain, market) ?? [{ op: 'walk', actor: id, place: market }];
   const home = String(dim(engine, state, kindOfEntity(engine, state, id), id, 'homePlace').value);
   // 余粮放在住处、人在外头：先回去取。
   if (placeOf(engine, state, id) !== home) return possible(() => walkMinutes(engine, state, id, home)) === null ? null : [{ op: 'walk', actor: id, place: home }];
@@ -377,11 +377,45 @@ function affordsTrip(engine, state, id, courses, place) {
   });
 }
 
-/** 有补不了的需要、手上有可出价的钱、不在市集上：走去市集（集日直接去，平日要在那儿见过卖货或成交过）。 @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @param {string | null} market @param {ReadonlyArray<Course>} unmet @param {ReadonlyArray<Course>} courses @returns {Array<Record<string, unknown>> | null} */
-function buyTrip(engine, state, id, at, market, unmet, courses) {
+/**
+ * 出远门前先把随身容器装满（李白 12-03 第二轮裁定 2）：往返步行会让某条会致死、能从取用点装走的需要走到本人感知点的，
+ * 先拿上自家放着的一件空容器、走到记得的取用点、装满；返回这一步，不用做或做不了为 null。
+ * @param {MindEngine} engine @param {object} state @param {string} id @param {Known} known @param {ReadonlyArray<Course>} courses @param {readonly string[]} chain @param {string} market
+ * @returns {Array<Record<string, unknown>> | null}
+ */
+function fillFirst(engine, state, id, known, courses, chain, market) {
+  const trip = possible(() => walkMinutes(engine, state, id, market));
+  if (trip === null) return null;
+  for (const c of courses) {
+    const felt = perceivedAt8(engine, state, id, c.row);
+    if (c.row.lethal8 === null || felt === null) continue;
+    const until = c.s >= felt ? 0 : minutesToReach(engine, c.s, felt, c.awake);
+    if (until === null || until > 2 * trip) continue;
+    const points = [...new Set([...chain, ...Object.keys(known).filter((p) => known[p][c.row.id] !== undefined).sort()])]
+      .flatMap((place) => drawnAt(engine, state, place).filter((d) => supplies(engine, state, id, d.product, c.row.id)).map((d) => ({ place, d })));
+    if (points.length === 0) continue;
+    for (const { place, d } of points.filter((p) => chain.includes(p.place))) {
+      const fill = drawHere(engine, state, id, place, d);
+      if (fill !== null) return [fill.effect];
+    }
+    const away = points.filter((p) => !chain.includes(p.place));
+    const to = away.find((p) => drawnRoom(engine, state, id, p.d) > 0 && possible(() => walkMinutes(engine, state, id, p.place)) !== null);
+    if (to !== undefined) return [{ op: 'walk', actor: id, place: to.place }];
+    const hand = atHand(engine, state, id).map((account) => ({ account, spot: lotSpot(engine, state, account), vessel: vesselOf(engine, state, account) }));
+    if (hand.some((a) => a.vessel !== null && a.spot === null)) continue;
+    const spare = hand.find((a) => a.spot !== null && a.vessel !== null && points.some((p) => vesselHolds(engine, state, a.vessel, p.d) > 0));
+    if (spare === undefined) continue;
+    const { minutes } = Object(ruleValue(engine.docData, 'social', 'stow'));
+    return [{ op: 'stow', actor: id, account: spare.account, qty: 1, direction: pickDirection(engine) }, { op: 'time', minutes: Number(minutes) }];
+  }
+  return null;
+}
+
+/** 有补不了的需要、手上有可出价的钱、不在市集上：走去市集（集日直接去，平日要在那儿见过卖货或成交过）。 @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @param {string | null} market @param {ReadonlyArray<Course>} unmet @param {ReadonlyArray<Course>} courses @param {Known} known @param {readonly string[]} chain @returns {Array<Record<string, unknown>> | null} */
+function buyTrip(engine, state, id, at, market, unmet, courses, known, chain) {
   if (market === null || unmet.length === 0 || placeOf(engine, state, id) === market || !hasMedium(engine, state, id, courses)) return null;
   if (!marketDay(engine, at).open && readPath(state, engine.P.minds_supply(id)) !== market && !tradedAt(engine, state, id, market)) return null;
-  return affordsTrip(engine, state, id, courses, market) ? [{ op: 'walk', actor: id, place: market }] : null;
+  return affordsTrip(engine, state, id, courses, market) ? fillFirst(engine, state, id, known, courses, chain, market) ?? [{ op: 'walk', actor: id, place: market }] : null;
 }
 
 /** 眼前（随身、自己住处、所在取用点）能补这条需要的物品。 @param {MindEngine} engine @param {object} state @param {string} id @param {string} need @param {string[]} hand @param {readonly string[]} chain @returns {string[]} */

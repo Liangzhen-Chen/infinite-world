@@ -1,5 +1,6 @@
 // ALIVE-1 PR-B1 通用摄入 ingest：真实引擎、真实入口，不 mock。吃的东西用正式动作取得（取水），或用账本入口 post 造出前提（守恒照核）：走开局来源。正式数据没有任何食物的开局入账窗口（发粮属下一张卡），要食物的几条只在内存副本里给燕麦加一行同形窗口，不改仓库数据。
 // 期望值按数据与规则手算：供给 = 质量 × 每千克供给 × 利用比例；亏空每次减 供给 ÷ 储备；耗时 = ⌈质量 ÷ 物态速率⌉。
+import { pantryResources, stapleResource } from '../support/newcomer-reserve.mjs';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { init } from '../../server-plugin/index.mjs';
@@ -63,9 +64,9 @@ function grant(g, who, resource, qty, spot) {
 
 test('1. 喝水走菜单：账户扣、去处记、口渴按手算下降、耗时按液体速率进一、守恒零违例', async () => {
   const { g, who } = await boot('ing-drink-');
-  assert.deepEqual(menuOf(g, 'act_ingest').slots.goods, ['res_oats'], '开局能吃喝的只有住处那批燕麦；锅罐、铜钱、衣物都不算');
+  assert.deepEqual(menuOf(g, 'act_ingest').slots.goods, [stapleResource(), ...pantryResources()].sort(), '开局能吃喝的只有住处那批主食与盐；锅罐、铜钱、衣物都不算');
   assert.equal(draw(g, 5).ok, true);
-  assert.deepEqual(menuOf(g, 'act_ingest').slots.goods, ['res_oats', 'res_water']);
+  assert.deepEqual(menuOf(g, 'act_ingest').slots.goods, [stapleResource(), ...pantryResources(), 'res_water'].sort());
   assert.equal(g.advance(1440).ok, true);
   const before = severityOf(g.engine, g.state, who, THIRST);
   const had = acct(g, who, 'res_water').balance;

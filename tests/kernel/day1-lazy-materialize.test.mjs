@@ -11,7 +11,7 @@ import { accountsOf, openAccount, post, postMaterialized, transfer } from '../..
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { controlledEntities } from '../../server-plugin/rules/social/control.mjs';
 import { bootRaw, tableOfKind } from '../support/raw-boot.mjs';
-import { kitOfOrigin, newcomerReserve, reserveLeft, homeKitOf, stapleResource } from '../support/newcomer-reserve.mjs';
+import { kitOfOrigin, newcomerReserve, reserveLeft, homeKitOf, stapleResource, pantryOfPeople, pantryResources } from '../support/newcomer-reserve.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 
 const ROOTS = [];
@@ -24,6 +24,8 @@ const ORIGINS = json('ontology/dimensions/_vocab.json').families.origin.entries;
 const R = newcomerReserve();
 // 住处口粮（ALIVE-1 × 未物化储备，李白 12-02 批甲）：第 0 日按物种上界存，实发按真实身体；件数不在测试里另算代谢，只核至少 1 件、余量 = 存入 − 实发、不铸新。
 const STAPLE = stapleResource();
+// 按天备的存货（盐）与口粮同法：上界预存、按身体实发；genesisStockReserve 是镇上盐货那份，不在这两处储备里。
+const PANTRY = Object.fromEntries(pantryResources().map((r) => [r, true]));
 const DAY = 1440;
 const CAPPED = 'E-LEDGER-CAPPED-DIRECT';
 const clone = (v) => JSON.parse(JSON.stringify(v));
@@ -57,11 +59,14 @@ for (const days of [0, 1, 10]) {
     for (let i = 0; i < days; i++) assert.equal(g.advance(DAY).ok, true);
     const before = minted(g);
     const stapleBefore = reserveLeft(g.state, STAPLE);
+    const saltBefore = Object.fromEntries(Object.keys(PANTRY).map((res) => [res, reserveLeft(g.state, res)]));
     const avatar = choose(g);
     const kit = kitOfOrigin(dim(g.engine, g.state, 'person', avatar, 'origin').value);
+    const pantry = pantryOfPeople(g, [avatar]);
     // 化身另在落脚处领一份口粮（不带器具），同样从外来者储备划拨。
     const { [STAPLE]: ate, res_ln: ln, ...rest } = heldBy(g, avatar);
-    assert.deepEqual(rest, kit);
+    assert.deepEqual(rest, { ...kit, ...pantry });
+    for (const [res, n] of Object.entries(pantry)) assert.equal(reserveLeft(g.state, res), saltBefore[res] - n, `${res} 储备余量 = 存入 − 实发`);
     assert.equal(ln, 1, '长生元核恰 1 枚');
     assert.equal(reserveLeft(g.state, 'res_ln'), 0, '元核已从储备认领');
     assert.ok(ate >= 1, '落脚口粮至少 1 件');
@@ -111,19 +116,23 @@ for (const days of [1, 10]) {
     for (const id of FAR) assert.equal(g.state.created[id], undefined, `前提：${id} 还没物化`);
     const before = minted(g);
     const stapleBefore = reserveLeft(g.state, STAPLE, FAR_COUNTY);
+    const pantryBefore = Object.fromEntries(Object.keys(PANTRY).map((res) => [res, reserveLeft(g.state, res, FAR_COUNTY)]));
     const r = g.submitProposal({ effects: [{ op: 'move', subject: avatar, to: FAR_PLACE }] });
     assert.equal(r.ok, true, JSON.stringify(r));
     let ate = 0;
+    const given = {};
     for (const id of FAR) {
       const { [STAPLE]: own, ...rest } = heldBy(g, id);
       const wantHeld = { ...kitOfOrigin(originOf[id]) };
       for (const [res, n] of Object.entries(homeKit)) wantHeld[res] = (wantHeld[res] ?? 0) + n;
+      for (const [res, n] of Object.entries(pantryOfPeople(g, [id]))) { wantHeld[res] = (wantHeld[res] ?? 0) + n; given[res] = (given[res] ?? 0) + n; }
       assert.deepEqual(rest, wantHeld, id);
       assert.ok(own >= 1, `${id} 住处口粮至少 1 件`);
       ate += own;
     }
     assert.equal(reserveLeft(g.state, STAPLE, FAR_COUNTY), stapleBefore - ate, '县口粮余量 = 物化前余量 − 实发');
     for (const res of Object.keys(want)) assert.equal(reserveLeft(g.state, res, FAR_COUNTY), 0, res);
+    for (const res of Object.keys(PANTRY)) assert.equal(reserveLeft(g.state, res, FAR_COUNTY), pantryBefore[res] - given[res], `县 ${res} 余量 = 物化前余量 − 实发`);
     assert.deepEqual(minted(g), before);
     assert.deepEqual(conservationCheck(g.engine, g.state), []);
   });

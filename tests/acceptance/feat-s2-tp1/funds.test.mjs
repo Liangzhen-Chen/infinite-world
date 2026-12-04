@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as S from './support.mjs';
 import { genesisEntriesOf, bumpGenesisFunds } from '../../support/governor-of-data.mjs';
-import { newcomerReserve, reserveLeft, homeKitReserve, stapleResource, reserveLeftAll } from '../../support/newcomer-reserve.mjs';
+import { newcomerReserve, reserveLeft, homeKitReserve, stapleResource, reserveLeftAll, pantryReserve, genesisStockReserve } from '../../support/newcomer-reserve.mjs';
 import { residentMoneyReserve } from '../../support/resident-money.mjs';
 
 after(S.cleanup);
@@ -90,6 +90,8 @@ test('4c. 账本总表有开局来源：逐资源核对，开局来源累计 = �
   const staple = stapleResource();
   assert.ok(reserveLeftAll(world.state, staple) >= 1, '口粮储备至少 1 件');
   want[staple] = (want[staple] ?? 0) + reserveLeftAll(world.state, staple);
+  // 按天备的存货（盐）按物种上界预存，加上手写居民开局手上的存货（genesisStock）。
+  for (const [res, n] of [...Object.entries(pantryReserve(world)), ...Object.entries(genesisStockReserve())]) want[res] = (want[res] ?? 0) + n;
   // 账本总表按资源分：每个资源的 src_genesis 累计（cumulative，与 S2-L 的 cumOf 同口径）。
   const totals = world.state.ledgerTotals ?? {};
   const got = Object.fromEntries(Object.entries(totals).filter(([, t]) => t?.src_genesis !== undefined)

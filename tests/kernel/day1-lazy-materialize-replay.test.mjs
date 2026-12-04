@@ -12,7 +12,7 @@ import { accountsOf } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { controlledEntities } from '../../server-plugin/rules/social/control.mjs';
 import { tableOfKind } from '../support/raw-boot.mjs';
-import { kitOfOrigin, reserveLeft, homeKitOf, stapleResource } from '../support/newcomer-reserve.mjs';
+import { kitOfOrigin, reserveLeft, homeKitOf, stapleResource, pantryOfPeople } from '../support/newcomer-reserve.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 
 const ROOTS = [];
@@ -56,7 +56,7 @@ test('第 1 日跨日建档 + 第二郡居民延迟物化后存读档复演：sa
   for (const id of FAR) {
     const { [stapleResource()]: ate, ...rest } = heldBy(g, id);
     const want = { ...kitOfOrigin(originOf[id]) };
-    for (const [res, n] of Object.entries(homeKitOf())) want[res] = (want[res] ?? 0) + n;
+    for (const [res, n] of [...Object.entries(homeKitOf()), ...Object.entries(pantryOfPeople(g, [id]))]) want[res] = (want[res] ?? 0) + n;
     assert.deepEqual(rest, want, `前提：${id} 物化并拿到家当`);
     assert.ok(ate >= 1, `前提：${id} 拿到住处口粮`);
   }

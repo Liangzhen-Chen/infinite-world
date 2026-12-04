@@ -53,8 +53,12 @@ test('45 天：缺盐、进镇买盐、铜钱从村流到镇；没人死、账�
   const fromVillage = bought.filter((r) => r.legs.some((l) => coin(l.resource) && village(l.giver)) && r.legs.some((l) => l.resource === SALT && !village(l.giver)));
   assert.ok(lacked.size > 0, '有人缺过盐');
   assert.ok(fromVillage.length > 0, '村民向镇上人买到了盐');
-  assert.ok(purse() < coins0, `村里铜钱 ${coins0} → ${purse()}：净流向镇上`);
+  // 回流通道本身：村民付给镇上盐家的铜钱。村庄 45 天铜钱总额还受卖粮收入影响，只记录不断言。
+  const paid = fromVillage.reduce((n, r) => n + r.legs.filter((l) => coin(l.resource)).reduce((s, l) => s + l.qty, 0), 0);
+  assert.ok(paid > 0, '村里的铜钱经买盐流到镇上');
+  // 小件廉价货：一枚钱买得到不止一件，不被整数钱抬到一件一枚以上。
+  assert.ok(bought.some((r) => r.legs.find((l) => l.resource === SALT).qty > r.legs.find((l) => coin(l.resource)).qty), '有一枚钱换多件的盐成交');
   const saved = saveSlot(g, 0);
   assert.equal(replay_apply(loadSlot(saved, { saveRoot: ROOT })).saveDigest, saved.saveDigest);
-  t.diagnostic(`缺过盐 ${lacked.size} 人、盐成交 ${bought.length}（村买镇卖 ${fromVillage.length}）、村铜钱 ${coins0}→${purse()}`);
+  t.diagnostic(`缺过盐 ${lacked.size} 人、盐成交 ${bought.length}（村买镇卖 ${fromVillage.length}）、村付盐钱 ${paid}、村铜钱总额 ${coins0}→${purse()}`);
 });

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { init } from '../../server-plugin/index.mjs';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { accountsOf, post, postStockTake, stockTakeAvailable } from '../../server-plugin/rules/economy/ledger.mjs';
+import { supplyOfSpecies } from '../../server-plugin/rules/body/edible.mjs';
 import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
 import { express } from './express.mjs';
 
@@ -45,14 +46,15 @@ export function loseStaple(g, holders) {
   return n;
 }
 
-/** 每人吃喝睡的记录（从日志读）：drank、ate 是摄入次数，slept 是睡着的次数；waterKg、foodKg 是按事件累计的质量（千克）。 */
+/** 每人吃喝睡的记录（从日志读）：drank 是喝水次数，ate 是吃带能量的食料（能补饱腹的；吃盐这类不算吃饭）的次数，slept 是睡着的次数；waterKg、foodKg 是按事件累计的质量（千克）。 */
 export function lifeLog(g) {
   const out = new Map();
   const of = (id) => { let x = out.get(id); if (!x) out.set(id, (x = { drank: 0, ate: 0, slept: 0, waterKg: 0, foodKg: 0 })); return x; };
   for (const e of g.logBook.entries) {
     if (e.verb === 'verb_consume') {
       const x = of(e.payload.subject);
-      if (e.payload.item === 'item_water') { x.drank += 1; x.waterKg += e.payload.massKg; } else { x.ate += 1; x.foodKg += e.payload.massKg; }
+      if (e.payload.item === 'item_water') { x.drank += 1; x.waterKg += e.payload.massKg; }
+      else if (supplyOfSpecies(g.engine, g.state, 'species_human', e.payload.item, e.payload.massKg).has('bneed_satiety')) { x.ate += 1; x.foodKg += e.payload.massKg; }
     } else if (e.verb === 'verb_status_onset' && e.payload.status === 'status_asleep') of(e.payload.subject).slept += 1;
   }
   return out;
