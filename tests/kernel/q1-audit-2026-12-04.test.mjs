@@ -141,6 +141,25 @@ test('身毁重塑：住处边保留；拾回旧身衣物、穿上、脱下、�
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
 });
 
+test('够不着的自己残骸拾不回：离开尸地后菜单不列，直接提交也被拒、账不动', async () => {
+  const { g, who } = await boot();
+  const spawn = zoneOf(g, who);
+  ok(g.submitProposal({ effects: [{ op: 'move', subject: who, to: 'loc_water_river_dahe' }] }));
+  ok(g.submitProposal({ effects: [{ op: 'destroy', entity: who }] }));
+  for (let i = 0; i < 800 && terminated(g.engine, g.state, who).ok; i++) assert.equal(g.advance(360).ok, true);
+  const left = () => Object.keys(g.state.accounts).filter((h) => h !== who).flatMap((h) => accountsOf(g.engine, g.state, h))
+    .filter((a) => a.resource === 'res_clothes' && a.balance > 0 && lotSpot(g.engine, g.state, a.account) !== null);
+  const [remains] = left();
+  assert.ok(remains, '前提：旧身衣物留在尸地');
+  assert.ok(entry(g, who, 'act_stow_pick').slots.goods.includes('res_clothes'), '前提：在尸地够得着');
+  ok(g.submitProposal({ effects: [{ op: 'move', subject: who, to: spawn }] }));
+  assert.notEqual(zoneOf(g, who), 'loc_water_river_dahe');
+  assert.equal(entry(g, who, 'act_stow_pick')?.slots.goods.includes('res_clothes') ?? false, false);
+  const r = g.submitProposal({ effects: [{ op: 'stow', actor: who, account: remains.account, qty: 1, direction: 'stowdir_pick' }] });
+  assert.deepEqual([r.ok, r.code], [false, 'E-ACT-PRECONDITION'], JSON.stringify(r));
+  assert.deepEqual(left().map((a) => [a.account, a.balance]), [[remains.account, remains.balance]]);
+});
+
 test('身上与存放只列有余额的账户；持有物带模板行；需要都有中文名', async () => {
   const { g, who } = await boot();
   const self = g.menu(who).self;
@@ -162,6 +181,8 @@ test('不变慢件数：全背得动时恰为上限（1..10）', async () => {
   const { g, who } = await boot();
   for (let max = 1; max <= 10; max++) assert.equal(unslowedPieces(g.engine, g.state, who, 0.001, max), max);
   assert.equal(unslowedPieces(g.engine, g.state, who, 10000, 10), 0);
+  // 超过 32 位的上限（料堆可取件数可以很大）：不增负重时恰为上限。
+  for (const max of [2 ** 31, 2 ** 32 + 5, Number.MAX_SAFE_INTEGER]) assert.equal(unslowedPieces(g.engine, g.state, who, 0, max), max);
 });
 
 test('路网结果按季节状态复用：过了一天、季节没变，仍是同一份', async () => {

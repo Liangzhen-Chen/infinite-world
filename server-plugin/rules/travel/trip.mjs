@@ -89,7 +89,8 @@ export function unslowedPieces(engine, state, subject, massKg, max) {
   let low = 1;
   let high = max;
   while (low < high) {
-    const mid = low + ((high - low + 1) >> 1);
+    // 不用位移：max 可达料堆可取件数，超过 32 位时 >> 会截成负数而不收敛。
+    const mid = low + Math.floor((high - low + 1) / 2);
     if (fits(mid)) low = mid; else high = mid - 1;
   }
   return low;
