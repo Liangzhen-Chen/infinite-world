@@ -10,9 +10,9 @@
 import { KernelError } from '../../kernel/errors.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { craftCost, fixedToolsAt, hasTool, inputGroups, outputRows, reachable } from '../item/craft.mjs';
-import { accountsOf, isHeapProduct, isSpendable, lotSpot, parseAccount, physicalItemOf, vocabEntry } from '../economy/ledger.mjs';
+import { accountsOf, isHeapProduct, isPiece, isSpendable, lotSpot, parseAccount, physicalItemOf, vocabEntry } from '../economy/ledger.mjs';
 import { offerHere, offerOrNull, offersFacing } from '../economy/offers.mjs';
-import { demandAt, goodsSpare, isPiece, maySell, wantsOf } from '../economy/trade-mind.mjs';
+import { demandAt, goodsSpare, maySell, wantsOf } from '../economy/trade-mind.mjs';
 import { marketDay, ownedCount } from '../economy/surplus.mjs';
 import { governorOf, placesOf } from '../polity/govern.mjs';
 import { householdAccounts } from '../place/reach.mjs';
@@ -178,7 +178,10 @@ function homeTown(engine, state, id) {
   return governorOf(engine, state, String(home))?.org;
 }
 
-/** 本聚落里能取到这种物品的原料堆（走得到的，按路上分钟、地点代号排）。 @param {WorkEngine} engine @param {object} state @param {string} id @param {string} town @param {string} item */
+/**
+ * 本聚落里能取到这种物品的原料堆（走得到的，按路上分钟、地点代号排）。只限本人常住聚落，只看哪儿有哪种材料，不读还剩多少（枯没枯走到现场取了才知道）。
+ * 阶段性简化（总纲 1.3.3；李白 12-03 裁定）：常住即知本聚落的原料堆。原因与前置依赖：居民初始记忆、传闻、外来者探索系统未建；退场里程碑：建成后改为建档时把本聚落公共地标写进本人记忆。
+ * @param {WorkEngine} engine @param {object} state @param {string} id @param {string} town @param {string} item */
 function sourcesOf(engine, state, id, town, item) {
   const product = resourceOfItem(engine, item);
   return placesOf(engine, state, town).flatMap((place) => {
@@ -234,8 +237,8 @@ function stocked(engine, state, id, resource, qty) {
 export function ordersSeen(engine, state, id, market, at, courses, before) {
   /** @type {Record<string, number>} */
   const next = { ...before };
-  if (placeOf(engine, state, id) !== market) return next;
   const seen = demandAt(engine, state, id, market, at, courses);
+  if (seen === null) return next;
   if (marketDay(engine, at).open) {
     for (const resource of Object.keys(before)) if (!seen.has(resource) && goodsSpare(engine, state, id, resource, courses) > 0) delete next[resource];
   }

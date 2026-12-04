@@ -428,7 +428,9 @@ export function vesselHolds(engine, state, { id, kind }, d) {
 }
 
 /**
- * 菜单列得出的取用对象与方法：只看带 accessStock 的取用点实际接着哪几类存量（散装固体堆没有取用点设施，菜单还列不出来，走原语提案）。
+ * 菜单列得出的取用对象与方法：只看带 accessStock 的取用点实际接着哪几类存量。
+ * 阶段性简化（总纲 1.3.3；李白 12-03 裁定）：散装固体堆不列，走原语提案。原因与前置依赖：act_take_stock 的 point 槽只覆盖带取用设施的点，放进来会产出必拒的候选；
+ * 退场里程碑：玩家野外采集或菜单支持选地表存量单元后，拆掉只限 accessStock 设施的限制。
  * @param {StockEngine} engine @param {object} state @returns {{stocks: Set<string>, kinds: Set<string>}}
  */
 export function accessible(engine, state) {
@@ -533,11 +535,10 @@ function spill(engine, state, actor, product, matter, tx) {
   for (const a of mine()) {
     if (lost === 0) return;
     const qty = Math.min(a.balance, lost);
-    post(engine, state, { legs: [{ account: a.account, delta: -qty }, { sink: SPILL, resource: product, qty }], reason: rule.reason, refs: { holder: actor } }, tx);
+    post(engine, state, { legs: [{ account: a.account, delta: -qty }, { sink: rule.spillSink, resource: product, qty }], reason: rule.reason, refs: { holder: actor } }, tx);
     lost -= qty;
   }
 }
-const SPILL = 'sink_loss';
 
 /** take 的写者（见文件头）。 @param {StockEngine} engine @param {object} state @param {Record<string, unknown>} effect */
 export function takeWriter(engine, state, effect) {

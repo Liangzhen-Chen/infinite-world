@@ -17844,7 +17844,7 @@
    "classes": [
     "comp_facility"
    ],
-   "intendedType": "fac_pottery",
+   "intendedType": "fac_workshop",
    "parent": "loc_bs_luxiang"
   },
   "bld_bs_dock": {
@@ -18726,7 +18726,7 @@
    "classes": [
     "comp_facility"
    ],
-   "intendedType": "fac_workshop",
+   "intendedType": "fac_pottery",
    "parent": "loc_bs_luxiang"
   },
   "bld_bs_reed_dao": {

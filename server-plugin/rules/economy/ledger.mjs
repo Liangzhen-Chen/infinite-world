@@ -708,6 +708,9 @@ function requireCommandable(engine, state, from, text) {
   if (!controlledByPlayer(engine, state, from.holder)) throw new KernelError('E-ACT-PRECONDITION', {}, `transfer: ${text} belongs to ${from.holder}, who is not under the player's control`);
 }
 
+/** 这个账户是不是单件实例批次（账户键带 instanceLotPrefix）：里面只有那一件，不能再往里收货。 @param {LedgerEngine} engine @param {string} account @returns {boolean} */
+export const isPiece = (engine, account) => parseAccount(engine, account).key.startsWith(String(Object(ruleValue(engine.docData, LEDGER, 'account')).instanceLotPrefix));
+
 /**
  * 账户对应的物品行 id（存放、吃喝、移交与菜单候选筛选 account.physical 同用这一处）；账户的资源不是实物（资源条目没有 outfit.resourceItemField，如份额、债权）即 null。
  * @param {LedgerEngine} engine @param {string} resource @returns {string | null}
@@ -772,11 +775,11 @@ const TAKE_DIM = Object.freeze({ density: 'density', mass: 'massKg', composition
 const COMPOSITION = Object.freeze({ ref: 'materialRef', share: 'share' });
 const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
 
-/** rules.economyLedger.stockTake 加上存量资源条目指向材料的字段名与水源所在的储备分区（都取自 stockOpening，与开局入账同一处）。 @param {LedgerEngine} engine @returns {{source: string, sink: string, purpose: string, reason: string, productField: string, phase: string, stockField: string, reserve: string}} */
+/** rules.economyLedger.stockTake 加上存量资源条目指向材料的字段名与水源所在的储备分区（都取自 stockOpening，与开局入账同一处）。 @param {LedgerEngine} engine @returns {{source: string, sink: string, purpose: string, reason: string, productField: string, phase: string, spillSink: string, stockField: string, reserve: string}} */
 export function stockTakeRule(engine) {
   const v = Object(ruleValue(engine.docData, LEDGER, TAKE));
   const o = Object(ruleValue(engine.docData, LEDGER, STOCK_OPENING));
-  return { source: String(v.source), sink: String(v.sink), purpose: String(v.purpose), reason: String(v.reason), productField: String(v.productField), phase: String(v.phase), stockField: String(o.resourceField), reserve: String(o.purpose) };
+  return { source: String(v.source), sink: String(v.sink), purpose: String(v.purpose), reason: String(v.reason), productField: String(v.productField), phase: String(v.phase), spillSink: String(v.spillSink), stockField: String(o.resourceField), reserve: String(o.purpose) };
 }
 
 /** 某 kind 的一行（读维度表原行，不读 state：换算比只取静态材料与物品行，加载期与运行期同一读法）。没有即 E-DIM-REF-MISSING。 @param {LedgerEngine} engine @param {string} kind @param {string} id @returns {Row} */

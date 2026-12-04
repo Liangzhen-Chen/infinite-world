@@ -1,0 +1,206 @@
+// 城乡回流①陶罐链：见闻、堆有限、负重、同户缺件、无容器兜底（真实开局，不 mock、不改数据）。
+// 数据手算：陶土 1 件 1 kg、堆 40 m³ × 1800 kg/m³ = 72000 件；一批 4 土 + 1 柴出 5 只罐；陶罐用 70 次碎。
+import test, { after } from 'node:test';
+import assert from 'node:assert/strict';
+import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
+import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
+import { accountsOf, openAccount, post, postStockTake, stockTakeAvailable, physicalItemOf } from '../../server-plugin/rules/economy/ledger.mjs';
+import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
+import { acceptOffer, postOffer } from '../../server-plugin/rules/economy/offers.mjs';
+import { marketOf, ownedCount } from '../../server-plugin/rules/economy/surplus.mjs';
+import { demandAt, lacksOf, reconcileBids } from '../../server-plugin/rules/economy/trade-mind.mjs';
+import { ordersSeen, pickDirection, supplyStep } from '../../server-plugin/rules/act/work-mind.mjs';
+import { decide } from '../../server-plugin/rules/act/mind.mjs';
+import { wearOnce } from '../../server-plugin/rules/item/wear.mjs';
+import { atHand } from '../../server-plugin/rules/place/reach.mjs';
+import { needCourses } from '../../server-plugin/rules/status/need.mjs';
+import { unslowedPieces } from '../../server-plugin/rules/travel/trip.mjs';
+import { walkMinutes } from '../../server-plugin/rules/travel/walk.mjs';
+import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
+import { recordPractice } from '../../server-plugin/rules/skill/skill.mjs';
+import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
+import { openWorld, rowsOf, townOf, dead, severity, lifeLog } from '../support/alive1-world.mjs';
+
+const ROOTS = [];
+const root = (tag) => { const r = testTempRoot(tag); ROOTS.push(r); return r; };
+after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });
+
+const POTS = 'res_clay_pot';
+const WORKSHOP = 'bld_bs_potter';
+const CLAY = { unit: 'loc_bs', stockResource: 'res_mat_potter_clay', product: 'res_clay' };
+const WOOD = { unit: 'loc_bs', stockResource: 'res_mat_oak', product: 'res_wood' };
+const total = (g, who, resource) => accountsOf(g.engine, g.state, who).filter((a) => a.resource === resource).reduce((s, a) => s + a.balance, 0);
+const tx = (g, f) => { let out; const r = runTransaction(g.engine, g.state, (t) => { out = f(t); }); assert.equal(r.ok, true, JSON.stringify(r.code)); return out; };
+const now = (g) => clockMinute(g.engine, g.state);
+const potterOf = (g, residents) => residents.find((r) => g.state.skills?.[r]?.skill_craft_pottery !== undefined);
+const walk = (g, who, place) => {
+  const r = g.submitProposal({ effects: [{ op: 'walk', actor: who, place }] });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(placeOf(g.engine, g.state, who), place);
+};
+const idle = (g, who) => assert.equal(g.state.activities?.[who]?.due, undefined, '前提：手上没事');
+/** 镇上一个带铜钱、不是匠人的居民。 */
+const buyerOf = (g, residents) => residents.find((r) => townOf(g, r) === 'org_town_bs' && total(g, r, 'res_coin_civic') > 1 && g.state.skills?.[r]?.skill_craft_pottery === undefined);
+/** who 当场用铜钱挂一张要 2 只罐的求购单。 */
+const bidForPots = (g, who) => tx(g, (t) => {
+  const from = accountsOf(g.engine, g.state, who).find((a) => a.resource === 'res_coin_civic' && a.balance > 1).account;
+  const wantTo = openAccount(g.engine, g.state, who, { kind: POTS }, 'purpose_general', t);
+  postOffer(g.engine, g.state, { from, qty: 1, wantTo, wantQty: 2, expiresAtMinute: now(g) + 1000 }, t);
+});
+
+test('匠人只记亲眼见过的求购：人不在市集，别人挂的单不进记忆、也不据此备货；走到市集看见了才记', async () => {
+  const { g, residents } = await openWorld(root('seen-'));
+  const potter = potterOf(g, residents);
+  const buyer = buyerOf(g, residents);
+  const market = marketOf(g.engine, g.state, potter);
+  walk(g, buyer, market);
+  bidForPots(g, buyer);
+  assert.notEqual(placeOf(g.engine, g.state, potter), market, '前提：匠人不在市集');
+  idle(g, potter);
+  decide(g.engine, g.state, potter, now(g));
+  assert.equal(g.state.minds[potter].orders, undefined, '没到场，不记');
+  const doing = g.state.activities?.[potter]?.effects?.[0];
+  assert.ok(doing === undefined || (doing.op !== 'take' && doing.op !== 'craft' && doing.place !== CLAY.unit), `没记就不备货：${JSON.stringify(doing)}`);
+  const courses = needCourses(g.engine, g.state, potter, now(g));
+  assert.equal(demandAt(g.engine, g.state, potter, market, now(g), courses), null);
+  assert.deepEqual(ordersSeen(g.engine, g.state, potter, market, now(g), courses, {}), {});
+  // 对照：同一张单，人到了市集就看得见、记得下。
+  const seller = residents.filter((r) => g.state.skills?.[r]?.skill_craft_pottery !== undefined).find((r) => g.state.activities?.[r]?.due === undefined);
+  walk(g, seller, market);
+  assert.deepEqual(ordersSeen(g.engine, g.state, seller, market, now(g), needCourses(g.engine, g.state, seller, now(g)), {}), { [POTS]: 2 });
+});
+
+test('原料堆有限：挖一件扣一件、挖空即拒、没料烧不成；堆枯没枯要走到现场才知道；守恒', async () => {
+  const { g, who, residents } = await openWorld(root('dry-'));
+  const potter = potterOf(g, residents);
+  tx(g, (t) => postStockTake(g.engine, g.state, { ...CLAY, qty: 72000 - 4, holder: who, reason: 'verb_take' }, t));
+  assert.equal(stockTakeAvailable(g.engine, g.state, CLAY), 4);
+  walk(g, potter, CLAY.unit);
+  const dig = (stock, method, effortMinutes) => g.submitProposal({ effects: [{ op: 'take', actor: potter, place: CLAY.unit, stock, method, effortMinutes }] });
+  assert.equal(dig('mat_potter_clay', 'hmethod_excavate', 1).ok, true);
+  assert.equal(total(g, potter, 'res_clay'), 4, '堆里只剩 4 件');
+  assert.equal(stockTakeAvailable(g.engine, g.state, CLAY), 0);
+  assert.equal(total(g, CLAY.unit, CLAY.stockResource), 0, '40 m³ 全部扣完');
+  assert.equal(dig('mat_potter_clay', 'hmethod_excavate', 1).ok, false, '挖空了');
+  assert.equal(dig('mat_oak', 'hmethod_gather_wood', 4).ok, true);
+  walk(g, potter, WORKSHOP);
+  const craft = () => g.submitProposal({ effects: [{ op: 'craft', actor: potter, recipe: 'recipe_fire_clay_pot', batches: 1 }] });
+  const pots = total(g, potter, POTS);
+  assert.equal(craft().ok, true, '陶作屋固定配着陶轮');
+  assert.equal(total(g, potter, 'res_clay'), 0);
+  assert.ok(total(g, potter, POTS) > pots);
+  assert.equal(craft().ok, false, '没有陶土了');
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+  // 人在作坊：不知道堆已经空了，照样往堆那儿走；到了现场取不出才没有下一步。
+  assert.deepEqual(supplyStep(g.engine, g.state, potter, { [POTS]: 20 }), [{ op: 'walk', actor: potter, place: CLAY.unit }]);
+  walk(g, potter, CLAY.unit);
+  assert.equal(supplyStep(g.engine, g.state, potter, { [POTS]: 20 }), null);
+});
+
+test('备货受负重约束：料已齐、人还走得动，但再背一只成品步速就变慢，不接着做', async () => {
+  const { g, residents } = await openWorld(root('load-'));
+  const potter = potterOf(g, residents);
+  const orders = { [POTS]: 20 };
+  const give = (heap, qty) => tx(g, (t) => postStockTake(g.engine, g.state, { ...heap, qty, holder: potter, reason: 'verb_take' }, t));
+  assert.notEqual(supplyStep(g.engine, g.state, potter, orders), null, '前提：空手时有下一步');
+  give(CLAY, 4);
+  give(WOOD, 1);
+  assert.equal(supplyStep(g.engine, g.state, potter, orders)[0].op, 'walk', '料齐、背得动：去作坊');
+  // 一公斤一公斤地加，加到再背一只 0.6 kg 的罐步速就变慢为止（此时人还走得动）。
+  let added = 0;
+  while (unslowedPieces(g.engine, g.state, potter, 0.6, 1) >= 1) {
+    give(CLAY, 1);
+    added += 1;
+    assert.ok(added < 100, '前提：负重有上限');
+  }
+  assert.ok(walkMinutes(g.engine, g.state, potter, WORKSHOP) > 0, '前提：还走得到作坊');
+  assert.equal(supplyStep(g.engine, g.state, potter, orders), null, '背满了，不再备货');
+});
+
+test('只认本人常住聚落的原料堆：村里人有手艺也不跨聚落取镇上的堆', async () => {
+  const { g, residents } = await openWorld(root('town-'));
+  const villager = residents.find((r) => townOf(g, r) !== 'org_town_bs' && g.state.activities?.[r]?.due === undefined);
+  tx(g, (t) => recordPractice(g.engine, g.state, villager, 'skill_craft_pottery', 600, t));
+  assert.equal(supplyStep(g.engine, g.state, villager, { [POTS]: 2 }), null);
+});
+
+test('同户两人各碎一只罐：缺件按户算两只；一人挂了单，另一人不再重复缺', async () => {
+  const { g, residents } = await openWorld(root('house-'));
+  const rows = rowsOf(g);
+  const a = residents.find((r) => townOf(g, r) === 'org_town_bs' && total(g, r, 'res_coin_civic') > 1
+    && residents.some((x) => x !== r && rows[x].household === rows[r].household && total(g, x, 'res_coin_civic') > 1));
+  const b = residents.find((x) => x !== a && rows[x].household === rows[a].household && total(g, x, 'res_coin_civic') > 1);
+  const newPot = (who) => tx(g, (t) => {
+    const account = openAccount(g.engine, g.state, who, { kind: POTS }, 'purpose_general', t);
+    post(g.engine, g.state, { legs: [{ source: 'src_genesis', resource: POTS, qty: 1 }, { account, delta: 1 }], reason: 'verb_grant' }, t);
+    return account;
+  });
+  const mine = [newPot(a), newPot(b)];
+  const had = ownedCount(g.engine, g.state, a, POTS);
+  for (const [i, who] of [a, b].entries()) {
+    let account = mine[i];
+    for (let n = 1; n <= 70; n += 1) {
+      const count = ownedCount(g.engine, g.state, who, POTS);
+      const broke = tx(g, (t) => wearOnce(g.engine, g.state, { holder: who, account, item: 'item_clay_pot', had: count }, t));
+      assert.equal(broke, n === 70);
+      if (n === 1) account = accountsOf(g.engine, g.state, who).find((x) => x.resource === POTS && x.balance > 0 && x.key.startsWith('lot_i_') && x.account !== account && g.state.created[x.key.slice('lot_i_'.length)]?.props.durability < 1).account;
+    }
+  }
+  assert.equal(ownedCount(g.engine, g.state, a, POTS), had - 2);
+  const qty = (who) => lacksOf(g.engine, g.state, who).filter((l) => l.resource === POTS).reduce((s, l) => s + l.q, 0);
+  assert.deepEqual([qty(a), qty(b)], [2, 2], '一户缺两只');
+  const bid = (who) => reconcileBids(g.engine, g.state, who, now(g), [], needCourses(g.engine, g.state, who, now(g)), {}, now(g) + 600, [], lacksOf(g.engine, g.state, who));
+  bid(a);
+  bid(b);
+  const wanted = (g.state.tradeOffers?.offers ?? []).filter((o) => o.status === 'open' && o.want.resource === POTS && [a, b].includes(o.maker));
+  assert.equal(wanted.reduce((s, o) => s + o.want.qty, 0), 2, '两人合起来只求购两只');
+  assert.deepEqual([qty(a), qty(b)], [2, 0]);
+});
+
+test('手里还有用过的单件罐也收得到货：求购单的收货账户不挑单件账户，对方当面交得出', async () => {
+  const { g, residents } = await openWorld(root('recv-'));
+  const rows = rowsOf(g);
+  const a = residents.find((r) => townOf(g, r) === 'org_town_bs' && total(g, r, 'res_coin_civic') > 1
+    && residents.some((x) => x !== r && rows[x].household === rows[r].household && placeOf(g.engine, g.state, x) === placeOf(g.engine, g.state, r)));
+  const b = residents.find((x) => x !== a && rows[x].household === rows[a].household && placeOf(g.engine, g.state, x) === placeOf(g.engine, g.state, a));
+  const give = (who, qty) => tx(g, (t) => {
+    const account = openAccount(g.engine, g.state, who, { kind: POTS }, 'purpose_general', t);
+    post(g.engine, g.state, { legs: [{ source: 'src_genesis', resource: POTS, qty }, { account, delta: qty }], reason: 'verb_grant' }, t);
+    return account;
+  });
+  // a 从家里拿起一只单件罐：名下只有单件账户，没有散货账户。
+  const athome = atHand(g.engine, g.state, a).find((x) => x.includes(`/${POTS}/lot_i_`) && !x.startsWith(`${a}/`));
+  assert.ok(athome, '前提：家里放着单件罐');
+  const picked = g.submitProposal({ effects: [{ op: 'stow', actor: a, account: athome, qty: 1, direction: pickDirection(g.engine) }] });
+  assert.equal(picked.ok, true, JSON.stringify(picked));
+  const mine = accountsOf(g.engine, g.state, a).filter((x) => x.resource === POTS);
+  assert.ok(mine.length > 0 && mine.every((x) => x.key.startsWith('lot_i_')), '前提：只有单件账户');
+  const lack = [{ resource: POTS, q: 1, s: 100000000n, n: 10 }];
+  reconcileBids(g.engine, g.state, a, now(g), [], needCourses(g.engine, g.state, a, now(g)), {}, now(g) + 600, [], lack);
+  const bid = (g.state.tradeOffers?.offers ?? []).find((o) => o.maker === a && o.status === 'open' && o.want.resource === POTS);
+  assert.ok(bid, '挂出了单');
+  const from = give(b, 1);
+  const had = total(g, a, POTS);
+  tx(g, (t) => acceptOffer(g.engine, g.state, { offer: bid.id, from }, t));
+  assert.equal(total(g, a, POTS), had + 1);
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+});
+
+test('容器全坏：居民没有任何容器和存水，仍走到水源直接喝，两天后活着且不缺水', async () => {
+  const { g, residents } = await openWorld(root('nocup-'));
+  const rows = rowsOf(g);
+  const one = residents.find((r) => townOf(g, r) === 'org_town_bs');
+  const holders = [rows[one].household, ...residents.filter((r) => rows[r].household === rows[one].household)];
+  const items = g.engine.registry.tables.get('item').rows;
+  const isContainer = (resource) => (items[physicalItemOf(g.engine, resource)]?.classes ?? []).includes('comp_container');
+  const bare = () => holders.flatMap((h) => accountsOf(g.engine, g.state, h)).filter((a) => a.balance > 0 && (isContainer(a.resource) || a.resource === 'res_water'));
+  tx(g, (t) => {
+    for (const a of bare()) post(g.engine, g.state, { legs: [{ account: a.account, delta: -a.balance }, { sink: 'sink_loss', resource: a.resource, qty: a.balance }], reason: 'verb_take' }, t);
+  });
+  assert.deepEqual(bare(), []);
+  for (let day = 1; day <= 2; day += 1) assert.equal(g.advance(1440).ok, true);
+  assert.deepEqual(bare().filter((a) => isContainer(a.resource)), [], '两天里没有得到容器');
+  assert.equal(dead(g, one), false);
+  assert.ok((lifeLog(g).get(one)?.drank ?? 0) > 0, '喝过水');
+  assert.ok(severity(g, one, 'status_thirsty') < 0.5, `缺水 ${severity(g, one, 'status_thirsty')}`);
+});

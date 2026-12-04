@@ -14,7 +14,7 @@ import { clockMinute } from '../../kernel/scheduler.mjs';
 import { controlledByPlayer } from '../social/control.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { registerTerminationCleanup } from '../lifecycle/terminate.mjs';
-import { accountsOf, parseAccount, isSpendable, openAccount, lotSpot, vocabEntry, FAM, requireTradable } from './ledger.mjs';
+import { accountsOf, parseAccount, isSpendable, openAccount, lotSpot, vocabEntry, FAM, requireTradable, isPiece } from './ledger.mjs';
 import { sellerKeeps } from './surplus.mjs';
 import { zoneAt } from '../place/zone.mjs';
 import { bilateralTrade, tradeWindow, whereOf, requireCommandable, receivingAccount } from './trade.mjs';
@@ -276,12 +276,12 @@ export function payingAccount(engine, state, taker, o) {
 }
 
 /**
- * 挂单方收 wantResource 的账户（写入期）：名下同资源、可支配、随身（没放下）的第一个账户；没有即按出物账户的用途开一个零余额新批次。
+ * 挂单方收 wantResource 的账户（写入期）：名下同资源、可支配、随身（没放下）、不是单件实例的第一个账户；没有即按出物账户的用途开一个零余额新批次。
  * @param {OfferEngine} engine @param {object} state @param {string} fromText @param {string} resource @param {unknown} tx @returns {string}
  */
 function wantAccount(engine, state, fromText, resource, tx) {
   const give = parseAccount(engine, fromText);
-  const mine = accountsOf(engine, state, give.holder).find((a) => a.resource === resource && isSpendable(engine, a.purpose) && lotSpot(engine, state, a.account) === null);
+  const mine = accountsOf(engine, state, give.holder).find((a) => a.resource === resource && isSpendable(engine, a.purpose) && lotSpot(engine, state, a.account) === null && !isPiece(engine, a.account));
   return mine === undefined ? openAccount(engine, state, give.holder, { kind: resource }, give.purpose, tx) : mine.account;
 }
 
