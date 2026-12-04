@@ -109,7 +109,7 @@ test('真实 init 装配的读能力：请求路径中段是文件（Linux 上�
   }
 });
 
-test('menuOf 的 self：无化身为 null；有化身时账户与持有取自公共读入口，template 一律 null', async () => {
+test('menuOf 的 self：无化身为 null；有化身时账户与持有取自公共读入口，template 只给持有的物品', async () => {
   const root = testTempRoot('s14-self-');
   try {
     const w = await init({ post() {}, get() {} }, { saveRoot: root });
@@ -122,7 +122,7 @@ test('menuOf 的 self：无化身为 null；有化身时账户与持有取自公
     const want = accountsOf(w.engine, w.state, self.subject).map((a) => ({ resource: a.resource, purpose: a.purpose, balance: a.balance }));
     assert.deepEqual(self.accounts.map((/** @type {any} */ a) => ({ ...a })), want);
     assert.ok(want.length > 0, 'endowment should open at least one account');
-    const edges = holdingsOf(w.engine, w.state, self.subject).map((e) => ({ kind: e.kind, subject: e.subject, template: null }));
+    const edges = holdingsOf(w.engine, w.state, self.subject).map((e) => ({ kind: e.kind, subject: e.subject, template: w.state.created[e.subject]?.kind === 'item' ? w.state.created[e.subject].template : null }));
     assert.deepEqual(self.holdings.map((/** @type {any} */ h) => ({ ...h })), edges);
     for (const a of self.accounts) assert.deepEqual(Object.keys(a).sort(), ['balance', 'purpose', 'resource']);
   } finally {

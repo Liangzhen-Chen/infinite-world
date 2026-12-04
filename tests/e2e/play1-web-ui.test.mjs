@@ -100,8 +100,15 @@ test('PLAY-1：环境读数、拒绝原因、填写保留、无名持有计数�
   // 没有显示名的持有：按种类计数；指化身自己的一行只写种类。
   /** @type {Map<string, number>} */
   const unnamed = new Map();
-  for (const h of v.self.holdings) if (!LABELS[h.subject] && h.subject !== v.self.subject) unnamed.set(h.kind, (unnamed.get(h.kind) ?? 0) + 1);
-  assert.ok(unnamed.size > 0, '出身给的物品应有查不到显示名的实例');
+  for (const h of v.self.holdings) if (!LABELS[h.template ?? h.subject] && h.subject !== v.self.subject) unnamed.set(h.kind, (unnamed.get(h.kind) ?? 0) + 1);
+  // 持有的物品都查得到名字：页面上画出模板代号与它的中文名。
+  const named = v.self.holdings.filter((/** @type {any} */ h) => h.template !== null);
+  assert.ok(named.length > 0, '出身给的物品应带模板行');
+  for (const h of named) {
+    const shown = page.locator(`li[data-code="${h.kind}"] [data-code="${h.template}"]`);
+    assert.ok((await shown.count()) > 0, h.template);
+    assert.equal(await shown.first().textContent(), LABELS[h.template].label, h.template);
+  }
   for (const [kind, n] of unnamed) assert.equal(await page.locator(`li[data-code="${kind}"] [data-value]`).getAttribute('data-value'), String(n), kind);
 
   // 被拒：放下的件数超过手里所有；反馈区显示语言包里这个错误码的 hint，填写保留，世界不变。
