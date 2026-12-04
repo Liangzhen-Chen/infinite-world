@@ -11998,6 +11998,7 @@
       "npc_bs_024_4"
     ],
     "occupation": "货栈交接",
+    "genesisSupplyDays": {"res_salt": 365},
     "traits": [
       "仔细",
       "怕吵"
@@ -12295,6 +12296,7 @@
       "npc_bs_026_4"
     ],
     "occupation": "货栈交接",
+    "genesisSupplyDays": {"res_salt": 365},
     "traits": [
       "健谈",
       "怕欠情"
@@ -12394,6 +12396,7 @@
       "npc_bs_027_4"
     ],
     "occupation": "货栈交接",
+    "genesisSupplyDays": {"res_salt": 365},
     "traits": [
       "健谈",
       "怕欠情"
@@ -12691,6 +12694,7 @@
       "npc_bs_029_4"
     ],
     "occupation": "货栈交接",
+    "genesisSupplyDays": {"res_salt": 365},
     "traits": [
       "仔细",
       "怕吵"
@@ -12790,6 +12794,7 @@
       "npc_bs_030_4"
     ],
     "occupation": "货栈交接",
+    "genesisSupplyDays": {"res_salt": 365},
     "traits": [
       "仔细",
       "怕吵"

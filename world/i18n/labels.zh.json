@@ -44,6 +44,9 @@
  "status_hungry": {
   "label": "饥饿"
  },
+ "status_salt_deficit": {
+  "label": "缺盐"
+ },
  "status_starving": {
   "label": "消瘦"
  },

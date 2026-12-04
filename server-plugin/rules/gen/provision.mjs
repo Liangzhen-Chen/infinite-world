@@ -13,7 +13,7 @@ import { idStem } from '../lifecycle/terminate.mjs';
 import { supplyOfSpecies } from '../body/edible.mjs';
 import { ratesOf, ratesCeilingOf } from '../body/metabolism.mjs';
 import { bodyOf } from '../body/body.mjs';
-import { LEDGER, openAccount, parseAccount, post, vocabEntry } from '../economy/ledger.mjs';
+import { LEDGER, openAccount, parseAccount, physicalItemOf, post, vocabEntry } from '../economy/ledger.mjs';
 import { outfitPlan, outfitRule, resourceOfItem, genesisLot, startingInstance } from '../social/outfit.mjs';
 import { claimShare, grantFromShare } from '../economy/unmaterialized-pool.mjs';
 
@@ -21,11 +21,13 @@ import { claimShare, grantFromShare } from '../economy/unmaterialized-pool.mjs';
 
 const KIT_FAMILY = 'starter_kit';
 const INSTANCE_LOT = 'instanceLotPrefix';
+const PERSON = 'person';
 
-/** rules.gen.homeProvision 所指条目：{items 器具, staple 主食物品, stapleDays 天数}。 @param {ProvisionEngine} engine */
+/** rules.gen.homeProvision 所指条目：{items 器具, staple 主食物品, stapleDays 天数, pantry 其它按天数备的存货}。 @param {ProvisionEngine} engine */
 function kitOf(engine) {
   const kit = vocabEntry(engine, KIT_FAMILY, String(ruleValue(engine.docData, 'gen', 'homeProvision')));
-  return { items: Array.isArray(kit.items) ? kit.items : [], staple: String(kit.staple), days: Number(kit.stapleDays) };
+  const pantry = (Array.isArray(kit.pantry) ? kit.pantry : []).map((x) => ({ item: String(Object(x).item), days: Number(Object(x).days) }));
+  return { items: Array.isArray(kit.items) ? kit.items : [], staple: String(kit.staple), days: Number(kit.stapleDays), pantry };
 }
 
 /** 一个人算口粮要的两样：物种（定每件供给）与三率（定日需）。 @typedef {{who: string, speciesId: string, rates: object}} Eater */
@@ -78,12 +80,25 @@ export function provisionCeiling(engine, state, speciesIds, withKit, home = null
   const out = new Map();
   const add = (/** @type {string} */ item, /** @type {number} */ n) => { const r = resourceOfItem(engine, item); if (n > 0) out.set(r, (out.get(r) ?? 0) + n); };
   if (withKit) for (const x of kit.items) add(String(Object(x).item), Number(Object(x).n));
-  add(kit.staple, countFor(engine, state, speciesIds.map((sp) => ({ who: sp, speciesId: sp, rates: ratesCeilingOf(engine, state, sp) })), kit.staple, stapleDaysOf(engine, state, home, kit.days)));
+  const eaters = speciesIds.map((sp) => ({ who: sp, speciesId: sp, rates: ratesCeilingOf(engine, state, sp) }));
+  add(kit.staple, countFor(engine, state, eaters, kit.staple, stapleDaysOf(engine, state, home, kit.days)));
+  for (const p of kit.pantry) add(p.item, countFor(engine, state, eaters, p.item, p.days));
+  return out;
+}
+
+/** 这些人开局手上的存货合计（person.genesisStock：资源 → 件数；没写即空）。 @param {ProvisionEngine} engine @param {object} state @param {readonly string[]} members @returns {Map<string, number>} */
+export function genesisStockOf(engine, state, members) {
+  /** @type {Map<string, number>} */
+  const out = new Map();
+  for (const id of members) {
+    const held = Object(dimOrNull(engine, state, PERSON, id, 'genesisStock')?.value);
+    for (const resource of Object.keys(held).sort()) if (held[resource] > 0) out.set(resource, (out.get(resource) ?? 0) + Number(held[resource]));
+  }
   return out;
 }
 
 /**
- * 给一个住处入账：主食，以及 withKit 时的器具。spot 是住处里的一格。
+ * 给一个住处入账：主食、按天备的存货、成员开局手上的存货，以及 withKit 时的器具。spot 是住处里的一格。
  * 件数按成员此刻的真实身体算（stapleCount）。东西第 0 日已按上界存进未物化储备（opening-reserve.mjs#provisionCeiling），这里从成员的份额划出（unmaterialized-pool.mjs#grantFromShare），哪天物化都一样，不新铸；
  * 份额不够即走开局来源，第 0 日之后由账本窗口拒绝、整笔回滚（不悄悄少发）。余量留在储备里。
  * @param {ProvisionEngine} engine @param {object} state
@@ -116,7 +131,13 @@ export function provisionHome(engine, state, { holder, members, spot, withKit },
   }
   const home = dimOrNull(engine, state, kindOfEntity(engine, state, members[0]), members[0], 'homePlace')?.value;
   const days = withKit ? stapleDaysOf(engine, state, typeof home === 'string' ? home : null, kit.days) : kit.days;
-  give(resourceOfItem(engine, kit.staple), undefined, kit.staple, stapleCount(engine, state, members, kit.staple, days));
+  /** 资源 → {item, n}：同一资源（按天备的与成员开局手上的）一户只开一笔。 @type {Map<string, {item: string, n: number}>} */
+  const stores = new Map();
+  const store = (/** @type {string} */ resource, /** @type {string} */ item, /** @type {number} */ n) => stores.set(resource, { item, n: n + (stores.get(resource)?.n ?? 0) });
+  store(resourceOfItem(engine, kit.staple), kit.staple, stapleCount(engine, state, members, kit.staple, days));
+  for (const p of kit.pantry) store(resourceOfItem(engine, p.item), p.item, stapleCount(engine, state, members, p.item, p.days));
+  for (const [resource, n] of genesisStockOf(engine, state, members)) store(resource, String(physicalItemOf(engine, resource)), n);
+  for (const [resource, { item, n }] of stores) give(resource, undefined, item, n);
   if (places.length > 0) post(engine, state, { legs: places, reason: String(o.reason), refs: { holder } }, tx);
 }
 

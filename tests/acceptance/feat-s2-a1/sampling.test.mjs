@@ -6,6 +6,7 @@ import { FOCUS, PERSON, SPECIES, ROOT, WORLDGEN, freshWorld, chooseFocusOrigin, 
 import { vocabOf } from '../../support/governor-of-data.mjs';
 import { dim } from '../../../server-plugin/kernel/dimensions.mjs';
 import { residentMoney } from '../../support/resident-money.mjs';
+import { pantryOfPeople } from '../../support/newcomer-reserve.mjs';
 
 after(cleanup);
 
@@ -57,7 +58,8 @@ test('3a. 作者值不被改写：物化后居民的 birthMinute 与 species 等
     assert.equal(MONEY_PURPOSE, OUTFIT.purpose, '前提：铜钱与住处器具同一用途');
     assert.deepEqual(Object.keys(acct ?? {}), [OUTFIT.purpose], `${id} 没有家户，应单人开户且只有 ${OUTFIT.purpose} 用途`);
     const book = acct[OUTFIT.purpose];
-    assert.deepEqual(Object.keys(book).sort(), [...kitWant.keys(), staple, ...coinKeys].sort(), `${id} 账户应恰为住处器具、口粮与应得铜钱，无其他随身物`);
+    const pantry = pantryOfPeople(world, [id]);
+    assert.deepEqual(Object.keys(book).sort(), [...kitWant.keys(), staple, ...Object.keys(pantry), ...coinKeys].sort(), `${id} 账户应恰为住处器具、口粮、存盐与应得铜钱，无其他随身物`);
     const spot = posOf(world, id);
     assert.ok(spot && typeof spot === 'object', `前提：${id} 有位置`);
     for (const [res, lots] of Object.entries(book)) {
@@ -67,6 +69,8 @@ test('3a. 作者值不被改写：物化后居民的 birthMinute 与 species 等
       if (kitWant.has(res)) {
         assert.equal(total, kitWant.get(res), `${id} 的 ${res} 应为 ${kitWant.get(res)} 件`);
         assert.ok(qtys.every((q) => q === 1), `${id} 的器具 ${res} 应逐件成批（每批 1 件）`);
+      } else if (Object.hasOwn(pantry, res)) {
+        assert.equal(total, pantry[res], `${id} 的 ${res} 应为 ${pantry[res]} 件`);
       } else {
         assert.ok(Number.isInteger(total) && total > 0, `${id} 的口粮 ${res} 应为正整数件`);
       }

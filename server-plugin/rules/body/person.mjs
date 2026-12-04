@@ -14,7 +14,7 @@ import { drawByKey } from '../gen/sample.mjs';
 import { ruleValue, unitSi } from '../load/registry.mjs';
 import { registerInstantiator } from '../lifecycle/terminate.mjs';
 import { headerOf } from './body-plan.mjs';
-import { seedSkills } from '../skill/skill.mjs';
+import { seedSkills, skillsOf } from '../skill/skill.mjs';
 
 /** @typedef {import('./body-plan.mjs').BodyEngine & import('../gen/sample.mjs').SampleEngine & import('../social/holdings.mjs').SocialEngine} PersonEngine */
 
@@ -168,7 +168,8 @@ export function instantiatePerson(engine, state, id, tx) {
   const originEntries = Object(Object(Object(Object(engine.vocab).families)[String(headerOf(engine, kind, ORIGIN_DIM).vocab)]).entries);
   const entry = typeof origin === 'string' && Object.hasOwn(originEntries, origin) ? Object(originEntries[origin]) : {};
   const own = tryDim(engine, state, kind, id, OWN_SKILLS);
-  if (own !== undefined || Object.hasOwn(entry, STARTING_SKILLS)) seedSkills(engine, state, id, { skills: { ...Object(entry[STARTING_SKILLS]), ...Object(own) } }, tx);
+  // 同其他维度：已建过档的不再建（居民阶段重复跑要幂等；seedSkills 本身重复调用仍拒）。
+  if ((own !== undefined || Object.hasOwn(entry, STARTING_SKILLS)) && skillsOf(engine, state, id).length === 0) seedSkills(engine, state, id, { skills: { ...Object(entry[STARTING_SKILLS]), ...Object(own) } }, tx);
 }
 
 /** 建档补全的登记项（systems.person.instantiate；装配层收进 engine.instantiators）。 */

@@ -51,6 +51,18 @@ export function stockOpeningOf(root) {
     assert.ok(Number.isSafeInteger(row.capacityM3) && row.capacityM3 > 0, `${id} 应有正整数 capacityM3`);
     out[hits[0][0]] = (out[hits[0][0]] ?? 0) + row.capacityM3;
   }
+  // 固体堆开局量：stock_kind 里带 amountField 的种类，地点行的 unitField 写了材料且 ledgerHolder 为真的，按 amountField 的体积记。
+  for (const kind of Object.values(vocabOf(root).stock_kind.entries)) {
+    if (typeof kind.amountField !== 'string') continue;
+    for (const id of Object.keys(doc.rows)) {
+      const row = { ...doc.rows[id], ...(doc.generated[id] ?? {}) };
+      if (row.ledgerHolder !== true || typeof row[kind.unitField] !== 'string') continue;
+      const hits = resources.filter(([, e]) => e.material === row[kind.unitField]);
+      assert.equal(hits.length, 1, `${id} 的 ${row[kind.unitField]} 应恰对应一条资源`);
+      assert.ok(Number.isSafeInteger(row[kind.amountField]) && row[kind.amountField] > 0, `${id} 应有正整数 ${kind.amountField}`);
+      out[hits[0][0]] = (out[hits[0][0]] ?? 0) + row[kind.amountField];
+    }
+  }
   return out;
 }
 

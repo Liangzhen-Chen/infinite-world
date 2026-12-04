@@ -2,6 +2,7 @@
 // 期望值按规则手算，不抄引擎输出：物品质量取物品行（锅 1.5 kg、陶罐 0.6 kg、干粮 0.2 kg）；开局随身 4.725 kg、承载能力 22.7483 kg（alive1-take 第 8 条手算）；
 // 速度系数 = 1 − (比值 − 0.5) ÷ 0.5 × 0.3（比值 > 0.5；alive1-take 第 8 条；比值与曲线插值都按四位定点截断，步速按同样取整手算、全等比较，见 slowSpeed）；一件水 0.25 kg，锅装 12 件、陶罐各 6 件；成本拆分按末份取差：⌊成本 × 拆出 ÷ 总量⌋。
 // 化身起始：落脚处是第一个被接受的落脚处（hk_lodges 住处边的标的），随身 1 锅 2 罐（逐件物、hk_carrying 边）、衣服（hk_wearing）、拐杖、干粮 3、铜钱 15。
+import { pantryResources, stapleResource } from '../support/newcomer-reserve.mjs';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { init, saveSlot, loadSlot, replay_apply } from '../../server-plugin/index.mjs';
@@ -61,12 +62,17 @@ function stow(g, who, dir, resource, qty = 1, nth = 0) {
   if (idx === undefined) return { ok: false, code: 'NO-CANDIDATE' };
   return g.act({ act: `act_stow_${dir}`, slots: { goods: idx }, numbers: { qty } });
 }
-/** 除开局放在住处的那一批燕麦外，逐个账户都没有落点；燕麦恰一批，落在住处（ALIVE-1，李白 12-01 批甲4、甲5）。 */
+/** 开局放在住处的资源：主食与按天备的存货（数据推出，排序）。 */
+const HOME_STORES = [stapleResource(), ...pantryResources()].sort();
+/** 除开局放在住处的主食与存货外，逐个账户都没有落点；这些各恰一批，落在住处（ALIVE-1，李白 12-01 批甲4、甲5）。 */
 function onlyOatsPlaced(g, who, lodge) {
-  const oats = accts(g, who, OATS);
-  assert.equal(oats.length, 1);
-  assert.equal(zoneAt(g.engine, g.state, lotSpot(g.engine, g.state, oats[0].account)), lodge);
-  for (const a of accountsOf(g.engine, g.state, who)) if (a.account !== oats[0].account) assert.equal(lotSpot(g.engine, g.state, a.account), null);
+  const stores = HOME_STORES.map((resource) => {
+    const lots = accts(g, who, resource);
+    assert.equal(lots.length, 1, resource);
+    assert.equal(zoneAt(g.engine, g.state, lotSpot(g.engine, g.state, lots[0].account)), lodge, resource);
+    return lots[0].account;
+  });
+  for (const a of accountsOf(g.engine, g.state, who)) if (!stores.includes(a.account)) assert.equal(lotSpot(g.engine, g.state, a.account), null);
 }
 /** 直接提案（造非法或同提案多效果用）。 */
 const stowFx = (who, account, qty, direction) => ({ op: 'stow', actor: who, account, qty, direction });
@@ -536,27 +542,27 @@ test('10. 菜单：放下列随身实物、拿起列放着的东西（放在哪�
   grant(g, who, BULK_STOCK, 1);
   assert.equal(sumOf(g, who, BULK_STOCK), 1, '前提：名下有一个余额为正的非实物账户');
   const m0 = g.menu(who);
-  assert.deepEqual([...m0.affordances.find((a) => a.act === 'act_stow_pick').slots.goods], [OATS], '开局放着的只有住处那批燕麦');
+  assert.deepEqual([...m0.affordances.find((a) => a.act === 'act_stow_pick').slots.goods], HOME_STORES, '开局放着的只有住处那批主食与盐');
   const put0 = m0.affordances.find((a) => a.act === 'act_stow_put');
   const resources = new Set(Object.keys(Object(Object(Object(g.engine.vocab).families).resource).entries));
   // 开局账户按账户串序：拐杖、陶罐、陶罐、衣服、铜钱、锅、干粮。
   assert.deepEqual([...put0.slots.goods], ['res_ash_walking_stick', JAR, JAR, 'res_clothes', 'res_coin_civic', POT, RATION]);
   for (const c of put0.slots.goods) assert.ok(resources.has(c));
   assert.equal(put0.numbers.qty.min, 1);
-  // 把燕麦全拿起来：没有放着的东西，拿起不出现；再全放回去。
-  const oats = sumOf(g, who, OATS);
-  assert.equal(stow(g, who, 'pick', OATS, oats).ok, true);
+  // 把放着的全拿起来：没有放着的东西，拿起不出现；再全放回去。
+  const counts = HOME_STORES.map((resource) => [resource, sumOf(g, who, resource)]);
+  for (const [resource, n] of counts) assert.equal(stow(g, who, 'pick', resource, n).ok, true, resource);
   assert.equal(g.menu(who).affordances.some((a) => a.act === 'act_stow_pick'), false, '没有放着的东西，拿起不出现');
-  assert.equal(stow(g, who, 'put', OATS, oats).ok, true);
+  for (const [resource, n] of counts) assert.equal(stow(g, who, 'put', resource, n).ok, true, resource);
   assert.equal(stow(g, who, 'put', POT).ok, true);
   const m1 = g.menu(who);
   assert.equal(JSON.stringify(m1).includes('lot_'), false, '线上没有批次键');
   assert.equal(JSON.stringify(m1).includes(`${who}/`), false, '线上没有账户串');
-  assert.deepEqual([...m1.affordances.find((a) => a.act === 'act_stow_pick').slots.goods], [POT, OATS]);
+  assert.deepEqual([...m1.affordances.find((a) => a.act === 'act_stow_pick').slots.goods], [POT, ...HOME_STORES]);
   assert.equal(m1.affordances.find((a) => a.act === 'act_stow_put').slots.goods.includes(POT), false);
   // 离开住处，拿起仍然列出（不按位置筛），点了由写者拒。
   move(g, who, 'bld_well_bs');
-  assert.deepEqual([...g.menu(who).affordances.find((a) => a.act === 'act_stow_pick').slots.goods], [POT, OATS]);
+  assert.deepEqual([...g.menu(who).affordances.find((a) => a.act === 'act_stow_pick').slots.goods], [POT, ...HOME_STORES]);
   refused(stow(g, who, 'pick', POT), 'E-ACT-PRECONDITION');
   // 候选下标越界：被拒（E-ACT-SLOT）。
   refused(g.act({ act: 'act_stow_pick', slots: { goods: 5 }, numbers: { qty: 1 } }), 'E-ACT-SLOT');
