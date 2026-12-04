@@ -456,7 +456,9 @@ export function subjectEnded(engine, state, subjectId, tx) {
 export function subjectEndCleanup(engine, state, info, tx) {
   // 持有长生元核者的控制席位边（自己持自己）不关：身毁后意图仍出自同一处，原地苏醒后接着用（总纲 §7.8.2；李白 12-02 slow-reshape Q3）。
   const seat = Object(engine).holdsCore(state, info.id) ? seatKind(engine) : null;
-  const kept = (/** @type {Edge} */ e) => e.kind === seat && e.holder === info.id && e.subject === info.id;
+  // 住处边（rules.social.stow.homeKinds 所列种类）同样不关：醒来的是同一权利主体，住处不随旧身消失；随身与穿戴照旧关，衣物留在尸地（总纲 §7.8.2 阶段一；李白 12-04 批）。
+  const homes = Object(engine).holdsCore(state, info.id) ? Object(rule(engine, 'stow')).homeKinds : [];
+  const kept = (/** @type {Edge} */ e) => e.holder === info.id && ((e.kind === seat && e.subject === info.id) || homes.includes(e.kind));
   for (const edge of holdingsOf(engine, state, info.id)) if (!kept(edge)) dispose(engine, state, edge, TRIGGER.gone, info.successorId, tx);
   for (const edge of holdersOf(engine, state, info.id)) if (!kept(edge)) closeHolding(engine, state, edge.id, tx);
   const left = [...holdingsOf(engine, state, info.id), ...holdersOf(engine, state, info.id)].filter((e) => !kept(e)).map((e) => e.id);

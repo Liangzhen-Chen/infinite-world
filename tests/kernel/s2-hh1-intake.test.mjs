@@ -71,6 +71,8 @@ function asmOf(entry, mat) {
   return entry.fiberPenalty == null ? raw : Math.min(1, Math.max(0, raw - entry.fiberPenalty * MATS[mat].fiberContent));
 }
 const best = (vs) => { const k = vs.filter((v) => v !== null); return k.length ? Math.max(...k) : null; };
+/** 四位定点乘法：两数各取到 1e-4，积向零截到 1e-4。 */
+const mul4 = (a, b) => Number((BigInt(Math.round(a * 1e4)) * BigInt(Math.round(b * 1e4))) / 10000n) / 1e4;
 /** 手算供给（R21-4.3、T-4、卷三乙 :1771、:634）：{饱腹: 兆焦, 渴: 升}。 */
 function handSupply(speciesId, item, m) {
   const diets = SPECIES[speciesId].diet.map((d) => DIETS[d]);
@@ -78,7 +80,8 @@ function handSupply(speciesId, item, m) {
   for (const { materialRef: mat, share: w } of ITEMS[item].material) {
     const M = MATS[mat];
     const fa = best(diets.filter((d) => eatsHolds(d.eats, mat)).map((d) => asmOf(d, mat)));
-    if (fa !== null) food += m * w * M.edibleFraction * (1 - M.moisture) * M.energyDensity * fa;
+    // 每千克供给是规则表的 perKgRX，经 kernel/rx.mjs 四位定点求值：逐次乘法截到 1e-4（rules.body.intake.supply.energyDensity）。
+    if (fa !== null) food += m * w * mul4(mul4(M.edibleFraction, 1 - M.moisture), M.energyDensity) * fa;
     if (classesOf(mat).includes(drinkClass)) {
       const wa = best(diets.map((d) => asmOf(d, mat)));
       const conv = UNITS.conversions.find((c) => c.from === 'fraction' && c.to === 'L_per_kg').divideBy;

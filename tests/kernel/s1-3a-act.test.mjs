@@ -146,16 +146,21 @@ function carriedGoods(raw) {
   if (origin.startingMoney > 0 && fam('resource')[origin.startingCoin].item) out.push(origin.startingCoin);
   return out.sort();
 }
-/**
- * 开局随身货里能吃喝的（供给按材料份算，卷四 T-4）：物品没有材料构成就没有供给；随身货里一旦有带材料构成的，即报错，须先按食性补推法。
- */
+/** 开局随身货里能吃喝的（供给按材料份算，卷四 T-4）：任一份材料挂 comp_edible 或 comp_drinkable；没有材料构成就没有供给。 */
 function ingestibleGoods(raw) {
   const items = raw.dimensionDocs.find((d) => d.kind === 'item').rows;
-  return carriedGoods(raw).filter((r) => {
-    const { item } = raw.vocabDoc.families.resource.entries[r];
-    assert.equal(items[item].material, undefined, `测试没有推法的带材料构成的随身货：${item}`);
-    return false;
-  });
+  const mats = raw.dimensionDocs.find((d) => d.kind === 'material').rows;
+  const eatable = (m) => (mats[m].classes ?? []).some((c) => c === 'comp_edible' || c === 'comp_drinkable');
+  return carriedGoods(raw).filter((r) => (items[raw.vocabDoc.families.resource.entries[r].item].material ?? []).some((p) => eatable(p.materialRef)));
+}
+/** 开局随身的穿戴类货，按是否一开局就穿着分开：穿着的是命中 rules.social.outfit.placement 里 holder=self 且带组件类那一条的。 */
+function wearableGoods(raw) {
+  const items = raw.dimensionDocs.find((d) => d.kind === 'item').rows;
+  const classesOfRes = (r) => items[raw.vocabDoc.families.resource.entries[r].item].classes ?? [];
+  const { placement } = raw.tableDocs.social.rows.find((r) => r.key === 'outfit').value;
+  const all = carriedGoods(raw).filter((r) => classesOfRes(r).includes('comp_wearable'));
+  const worn = all.filter((r) => placement.some((p) => p.holder === 'self' && p.whenClass !== null && classesOfRes(r).includes(p.whenClass)));
+  return { worn, unworn: all.filter((r) => !worn.includes(r)) };
 }
 /** 开局放在落脚处的主食与按天备的存货（rules.gen.homeProvision 那一份的 staple、pantry；ALIVE-1，李白 12-01 批 L1、L3c）：能拿起、能吃。 */
 function homeStaple(raw) {
@@ -205,7 +210,7 @@ function avatarMenu(raw, g) {
   const openOffers = (g.state.tradeOffers?.offers ?? []).filter((o) => o.status === 'open').map((o) => o.id);
   assert.deepEqual(openOffers, [], '测试没有推法的要约：本文件的世界里不应有人挂单');
   const resources = raw.vocabDoc.families.resource.entries;
-  const byRX = { ...candidatesByRX(raw), 'known(accessStock)': accessPlaces(raw), 'stock.takeable': accessStocks(raw), 'method.usable': usableMethods(raw), 'account.physical && !account.putDown': carriedGoods(raw), 'account.physical && account.putDown': homeStaple(raw), 'account.ingestible': [...ingestibleGoods(raw), ...homeStaple(raw)], 'place.walkable': walkablePlaces(raw, g),
+  const byRX = { ...candidatesByRX(raw), 'known(accessStock)': accessPlaces(raw), 'stock.takeable': accessStocks(raw), 'method.usable': usableMethods(raw), 'account.physical && !account.putDown': carriedGoods(raw), 'account.physical && account.putDown': homeStaple(raw), 'account.wearable': wearableGoods(raw).unworn, 'account.worn': wearableGoods(raw).worn, 'account.ingestible': [...ingestibleGoods(raw), ...homeStaple(raw)], 'place.walkable': walkablePlaces(raw, g),
     'resource.physical': Object.keys(resources).filter((k) => typeof resources[k].item === 'string'), 'offer.here && !offer.mine': [], 'offer.mine': [], 'recipe.station': equippedRecipes(raw) };
   const candidates = (slot) => {
     const all = slot.ownAccount ? [...carriedGoods(raw), ...homeStaple(raw)] : slot.recordKind ? openOffers : slot.vocab ? Object.keys(raw.vocabDoc.families[slot.vocab].entries) : Object.keys(raw.dimensionDocs.find((d) => d.kind === slot.tableRow).rows);

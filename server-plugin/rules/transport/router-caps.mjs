@@ -215,7 +215,8 @@ export function createRouterCaps(router) {
     /** @param {string} route @param {EntryHandler} handler @param {ContractOf} [contract] */
     on(route, handler, contract) {
       if (!T.code_enum.wire_route.is(route)) throw new KernelError('E-WIRE-ENVELOPE', {}, 'route must be a wire_route code');
-      router.post(`/${route}`, (req, res) => { run(handler, contract, req, res); });
+      // 兜底回包本身也可能抛（如连接已断）：接住并记账，不让未处理的拒绝带垮进程。
+      router.post(`/${route}`, (req, res) => { run(handler, contract, req, res).catch(failed); });
     },
     narrow,
   });

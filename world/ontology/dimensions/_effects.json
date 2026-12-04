@@ -141,6 +141,36 @@
   "cooldownDays": 0,
   "basis": "拿起：存放自己名下的货：输出原语 stow（卷三乙 §2.3 :285 落点；原语第 22 条，亮圳 11-30 21:14 选丙，李白 E3 裁定）与 time。行动者经 idParams 取 target（self）；账户与件数经 paramsRX 读动作槽 slot.goods（自己账户候选，写者收到的是账户串）、slot.qty；方向是词表 stow_direction 的条目代号，写成 RX 里的已登记代号字面（编成句柄，求值得代号本身）；耗时读 rules.social.stow.minutes（1 分钟，design_spec），不写死。放下与拿起各一族只因效果族 params 只收数值，方向放不进去。数值参数为空，显式声明 {}。主会话定族形"
  },
+ "eff_stow_wear": {
+  "family": "eff_stow_wear",
+  "targetSelector": {"scope": "self"},
+  "requirement": null,
+  "magnitudeRX": null,
+  "outputs": [
+   {"kind": "primitive", "op": "stow", "idParams": {"actor": "target"}, "paramsRX": {"account": "slot.goods", "qty": "1", "direction": "stowdir_wear"}},
+   {"kind": "primitive", "op": "time", "paramsRX": {"minutes": "rules.social.stow.minutes"}}
+  ],
+  "consent": {"mode": "none", "power": null},
+  "cost": null,
+  "params": {},
+  "cooldownDays": 0,
+  "basis": "穿上一件逐件物：输出原语 stow 与 time，同拿起一族；件数恒 1（逐件物账户只有那一件）。数值参数为空，显式声明 {}。李白 12-04 批，design_spec"
+ },
+ "eff_stow_doff": {
+  "family": "eff_stow_doff",
+  "targetSelector": {"scope": "self"},
+  "requirement": null,
+  "magnitudeRX": null,
+  "outputs": [
+   {"kind": "primitive", "op": "stow", "idParams": {"actor": "target"}, "paramsRX": {"account": "slot.goods", "qty": "1", "direction": "stowdir_doff"}},
+   {"kind": "primitive", "op": "time", "paramsRX": {"minutes": "rules.social.stow.minutes"}}
+  ],
+  "consent": {"mode": "none", "power": null},
+  "cost": null,
+  "params": {},
+  "cooldownDays": 0,
+  "basis": "脱下一件逐件物：输出原语 stow 与 time，同拿起一族；件数恒 1（逐件物账户只有那一件）。数值参数为空，显式声明 {}。李白 12-04 批，design_spec"
+ },
  "eff_offer_post": {
   "family": "eff_offer_post",
   "targetSelector": {"scope": "self"},

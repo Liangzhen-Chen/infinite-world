@@ -17,11 +17,15 @@
   ]
  },
  "stateKeys": {
+  "crafting": {
+   "writers": {"*": {"create": ["rules/item/craft.mjs"], "rewrite": "rules/item/craft.mjs", "rewriteRows": "all", "viaRelocate": false}},
+   "subjectRecords": {"crafting.*": {"recordClass": "rcls_activity", "subjectSegments": [1]}}
+  },
   "wants": {
    "writers": {"*.*": {"create": ["rules/item/wear.mjs"], "rewrite": "rules/item/wear.mjs", "rewriteRows": "all", "viaRelocate": false}},
    "subjectRecords": {"wants.*.*": {"recordClass": "rcls_activity", "subjectSegments": [1]}}
   }
  },
- "pathTypes": {"wants.*.*": "integer:count"},
- "keyKinds": {"wants.*.*": [["person"], ["item"]]}
+ "pathTypes": {"wants.*.*": "integer:count", "crafting.*": "number"},
+ "keyKinds": {"wants.*.*": [["person"], ["item"]], "crafting.*": [["person"]]}
 }

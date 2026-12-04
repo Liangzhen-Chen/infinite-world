@@ -2562,11 +2562,11 @@
     "sources": ["src_boundary", "src_genesis", "src_transform"],
     "transferable": "tr_free",
     "unit": "piece",
-    "unitOfAccount": false
+    "unitOfAccount": true
    },
    "source": "卷六 §2.1 :112–:122 资源种类表；§4.22.1 :1238–:1247 来源去处",
    "grade": "designed",
-   "basis": "物品→资源种类的指向（resource 条目 item 字段）已由李白 11-19 20:3x ⑤ 认可。卷六 :112–:122 没给物品行各栏的值：sources、sinks 取 §4.22.1 对物品适用的通用通道，unit 取新登记的 piece（不用 count：物品行上 count 另有别义，免被 S6-14 计成资源数量），均为设计值待调（李白 11-19 21:0x ⑤、22:0x ⑥ 认可；出处已由卷六 §4.1 勘误 1119k19 登记）；countsAsWealth 真照卷六 :1342（wealth 分项含 goods）；transferable tr_free、onTerminate successor、salvageFraction 0（successor 时不读，同建筑份额行）、unitOfAccount 假、issuerBacked 假：卷六无规定，设计值待调（李白 11-19 21:0x ⑤、22:0x ⑥）"
+   "basis": "物品→资源种类的指向（resource 条目 item 字段）已由李白 11-19 20:3x ⑤ 认可。卷六 :112–:122 没给物品行各栏的值：sources、sinks 取 §4.22.1 对物品适用的通用通道，unit 取新登记的 piece（不用 count：物品行上 count 另有别义，免被 S6-14 计成资源数量），均为设计值待调（李白 11-19 21:0x ⑤、22:0x ⑥ 认可；出处已由卷六 §4.1 勘误 1119k19 登记）；countsAsWealth 真照卷六 :1342（wealth 分项含 goods）；transferable tr_free、onTerminate successor、salvageFraction 0（successor 时不读，同建筑份额行）、issuerBacked 假：卷六无规定，设计值待调（李白 11-19 21:0x ⑤、22:0x ⑥）。unitOfAccount 真：铸币在本世界史实上作计价与结算媒介，居民交易的出价与收款只认这一栏（李白 12-04 批；阶段性简化见 rules/economy/trade-mind.mjs#isMedium，design_spec）"
   },
   {
    "key": "res_coin_coast",
@@ -2581,11 +2581,11 @@
     "sources": ["src_boundary", "src_genesis", "src_transform"],
     "transferable": "tr_free",
     "unit": "piece",
-    "unitOfAccount": false
+    "unitOfAccount": true
    },
    "source": "卷六 §2.1 :112–:122 资源种类表；§4.22.1 :1238–:1247 来源去处",
    "grade": "designed",
-   "basis": "物品→资源种类的指向（resource 条目 item 字段）已由李白 11-19 20:3x ⑤ 认可。卷六 :112–:122 没给物品行各栏的值：sources、sinks 取 §4.22.1 对物品适用的通用通道，unit 取新登记的 piece（不用 count：物品行上 count 另有别义，免被 S6-14 计成资源数量），均为设计值待调（李白 11-19 21:0x ⑤、22:0x ⑥ 认可；出处已由卷六 §4.1 勘误 1119k19 登记）；countsAsWealth 真照卷六 :1342（wealth 分项含 goods）；transferable tr_free、onTerminate successor、salvageFraction 0（successor 时不读，同建筑份额行）、unitOfAccount 假、issuerBacked 假：卷六无规定，设计值待调（李白 11-19 21:0x ⑤、22:0x ⑥）"
+   "basis": "物品→资源种类的指向（resource 条目 item 字段）已由李白 11-19 20:3x ⑤ 认可。卷六 :112–:122 没给物品行各栏的值：sources、sinks 取 §4.22.1 对物品适用的通用通道，unit 取新登记的 piece（不用 count：物品行上 count 另有别义，免被 S6-14 计成资源数量），均为设计值待调（李白 11-19 21:0x ⑤、22:0x ⑥ 认可；出处已由卷六 §4.1 勘误 1119k19 登记）；countsAsWealth 真照卷六 :1342（wealth 分项含 goods）；transferable tr_free、onTerminate successor、salvageFraction 0（successor 时不读，同建筑份额行）、issuerBacked 假：卷六无规定，设计值待调（李白 11-19 21:0x ⑤、22:0x ⑥）。unitOfAccount 真：铸币在本世界史实上作计价与结算媒介，居民交易的出价与收款只认这一栏（李白 12-04 批；阶段性简化见 rules/economy/trade-mind.mjs#isMedium，design_spec）"
   },
   {
    "key": "res_coin_wrap",
@@ -2600,11 +2600,11 @@
     "sources": ["src_boundary", "src_genesis", "src_transform"],
     "transferable": "tr_free",
     "unit": "piece",
-    "unitOfAccount": false
+    "unitOfAccount": true
    },
    "source": "卷六 §2.1 :112–:122 资源种类表；§4.22.1 :1238–:1247 来源去处",
    "grade": "designed",
-   "basis": "物品→资源种类的指向（resource 条目 item 字段）已由李白 11-19 20:3x ⑤ 认可。卷六 :112–:122 没给物品行各栏的值：sources、sinks 取 §4.22.1 对物品适用的通用通道，unit 取新登记的 piece（不用 count：物品行上 count 另有别义，免被 S6-14 计成资源数量），均为设计值待调（李白 11-19 21:0x ⑤、22:0x ⑥ 认可；出处已由卷六 §4.1 勘误 1119k19 登记）；countsAsWealth 真照卷六 :1342（wealth 分项含 goods）；transferable tr_free、onTerminate successor、salvageFraction 0（successor 时不读，同建筑份额行）、unitOfAccount 假、issuerBacked 假：卷六无规定，设计值待调（李白 11-19 21:0x ⑤、22:0x ⑥）"
+   "basis": "物品→资源种类的指向（resource 条目 item 字段）已由李白 11-19 20:3x ⑤ 认可。卷六 :112–:122 没给物品行各栏的值：sources、sinks 取 §4.22.1 对物品适用的通用通道，unit 取新登记的 piece（不用 count：物品行上 count 另有别义，免被 S6-14 计成资源数量），均为设计值待调（李白 11-19 21:0x ⑤、22:0x ⑥ 认可；出处已由卷六 §4.1 勘误 1119k19 登记）；countsAsWealth 真照卷六 :1342（wealth 分项含 goods）；transferable tr_free、onTerminate successor、salvageFraction 0（successor 时不读，同建筑份额行）、issuerBacked 假：卷六无规定，设计值待调（李白 11-19 21:0x ⑤、22:0x ⑥）。unitOfAccount 真：铸币在本世界史实上作计价与结算媒介，居民交易的出价与收款只认这一栏（李白 12-04 批；阶段性简化见 rules/economy/trade-mind.mjs#isMedium，design_spec）"
   },
   {
    "key": "res_cooking_pot",

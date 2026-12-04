@@ -3,12 +3,14 @@
 // {splitFrom, spot} 批次腿（整个账户挪就在同一账户上扣一腿再加一腿，只改落点；一部分则新开一个批次），所以守恒、事件、成本拆分都走账本现成的路。
 // 放下哪一类、拿起哪一类，由 direction 指的 stow_direction 词表条目的 handler 字段选处理项（HANDLERS 表，代码不认条目代号）；规则参数全在 rules.social.stow：
 // homeKinds（算作「住处」的持有种类）、lodgeKind（化身落脚处开的边）、carryKind（逐件物随身携带的边）、capabilities（行动要的能力）、reason（账本事由）、minutes（每次耗时，由效果族的 time 输出读，本文件不推进时间）。
+// 穿上（wear）：随身的逐件物（恰一条 (行动者, carryKind) 边），物品类命中 rules.social.outfit.placement 里 holder=self 且带 whenClass 的那一条，换开该条的 holdingKind 边；批次不动。
+// 脱下（doff）：行动者持着该 holdingKind 边的那一件，换回 carryKind 边。不认任何物品、组件类或持有种类代号（李白 12-04 批）。
 // 先判清醒（awake）再判能力（can），不够即 E-ACT-CAPACITY（同 take）；账户不是自己的、数量超过余额、不在住处、放着的东西不在这里等世界状态上的拒绝是 E-ACT-PRECONDITION；参数不合是 E-EFF-PARAM。
 // 解析阶段与写入阶段各把整套核对做一遍（同一提案里前面的效果可能已改了状态，同 takeWriter）；全过才写。
 //
 // 放下（put）：落点现在为空；行动者此刻所在地点 zoneAt(位置) 须恰等于他某条住处边（种类在 homeKinds）的标的——严格相等，不看祖先链：zoneAt 取最深的地点，
 // 镇级住处（如整个镇）只匹配镇里不属于任何建筑的地面，不会匹配邻居的屋子；物须是实物（资源条目有 outfit.resourceItemField）。
-//   逐件物（实例批次）：其位置边须恰是 (行动者, carryKind) 一条，放下时把它关掉；穿在身上或装在别的容器里的拒（还没有脱下、取出的动作，勘误欠着）。
+//   逐件物（实例批次）：其位置边须恰是 (行动者, carryKind) 一条，放下时把它关掉；穿在身上（先脱下）或装在别的容器里的（还没有取出的动作，勘误欠着）拒。
 //   容器：非空的不放（持有边里它是持有者的、或固定装载规则把取来的水装进了它，见 resource-field.mjs#drawnContainers，欠着）；散货容器同一规则按件。
 //   取用产物（takePairs 里的产物，如取来的水）不能散着放下（欠着）。
 // 拿起（pick）：落点非空；行动者所在地点 zoneAt 须等于落点的 zoneAt；逐件物重开 (行动者, carryKind) 边。
@@ -27,7 +29,7 @@ import { withinReach } from './reach.mjs';
 import { drawnContainers, containerKey } from './resource-field.mjs';
 
 /** 本文件读的 engine 字段：取用与装载要的（StockEngine）加持有写者要的（SocialEngine）。 @typedef {import('./resource-field.mjs').StockEngine & import('../social/holdings.mjs').SocialEngine} StowEngine */
-/** 一次存放的计划：谁、哪个账户（解析后）、几件、落点（放下是行动者此刻的格，拿起是 null）、要关或要开的持有边。 @typedef {{actor: string, holder: string, account: string, key: string, resource: string, purpose: string, balance: number, qty: number, spot: import('../economy/ledger.mjs').Spot | null, closeEdge: string | null, openCarry: {subject: string, kind: string} | null, reason: string, handler: string}} StowPlan */
+/** 一次存放的计划：谁、哪个账户（解析后）、几件、落点（放下是行动者此刻的格，拿起是 null）、要关或要开的持有边。 @typedef {{actor: string, holder: string, account: string, key: string, resource: string, purpose: string, balance: number, qty: number, spot: import('../economy/ledger.mjs').Spot | null, closeEdge: string | null, openCarry: {subject: string, kind: string} | null, move: boolean, reason: string, handler: string}} StowPlan */
 
 const STOW = 'stow';
 const STOW_FAMILY = 'stow_direction';
@@ -71,6 +73,40 @@ function requireEmptyContainer(engine, state, p, instance) {
   }
 }
 
+/** 这类物品穿在身上开哪种持有边（rules.social.outfit.placement 里 holder=self 且带 whenClass、且物品行挂该类的那一条）；穿不了即 null。 @param {StowEngine} engine @param {object} state @param {string} item @returns {string | null} */
+function wornKindOf(engine, state, item) {
+  const classes = dimOrNull(engine, state, kindOfEntity(engine, state, item), item, 'classes')?.value;
+  const list = outfitRule(engine).placement;
+  const row = Array.isArray(list) && Array.isArray(classes) ? list.find((r) => Object(r).holder === 'self' && Object(r).whenClass !== null && classes.includes(Object(r).whenClass)) : undefined;
+  return row === undefined ? null : String(Object(row).holdingKind);
+}
+
+/**
+ * 账户里那一件能穿（worn 假）或正穿着（worn 真）时要换的持有边：关哪条、开哪种。不是逐件物、不是穿戴类、边不对即 null。
+ * kernelApi wearSwap（存放写者与菜单候选筛选 account.wearable、account.worn 同一处判）。
+ * @param {StowEngine} engine @param {object} state @param {string} actor @param {string} account @param {boolean} worn @returns {{instance: string, close: string, open: string} | null}
+ */
+export function wearSwap(engine, state, actor, account, worn) {
+  const { holder, resource, key } = parseAccount(engine, account);
+  const prefix = String(Object(ruleValue(engine.docData, LEDGER, ACCOUNT))[INSTANCE_LOT]);
+  const item = physicalItemOf(engine, resource);
+  if (holder !== actor || item === null || !key.startsWith(prefix) || lotSpot(engine, state, account) !== null) return null;
+  const wornKind = wornKindOf(engine, state, item);
+  if (wornKind === null) return null;
+  const { carryKind } = stowRule(engine);
+  const instance = key.slice(prefix.length);
+  const held = holdersOf(engine, state, instance);
+  if (held.length !== 1 || held[0].holder !== actor || held[0].kind !== (worn ? wornKind : carryKind)) return null;
+  return { instance, close: held[0].id, open: worn ? carryKind : wornKind };
+}
+
+/** 穿上与脱下同一套：只换持有边。 @param {boolean} worn @param {string} reason */
+const swapHandler = (worn, reason) => (/** @type {StowEngine} */ engine, /** @type {object} */ state, /** @type {StowPlan} */ p) => {
+  const swap = wearSwap(engine, state, p.actor, p.account, worn);
+  if (swap === null) throw refuse(`${p.account}: ${reason}`, { reason });
+  return { ...p, move: false, closeEdge: swap.close, openCarry: { subject: swap.instance, kind: swap.open } };
+};
+
 /**
  * 存放的处理项（stow_direction 条目的 handler 字段指名；加一个方向只添一项）。每项拿到共同核过的底稿，补上落点与要动的持有边，不合即抛。
  * @type {Record<string, (engine: StowEngine, state: object, p: StowPlan, here: import('../economy/ledger.mjs').Spot) => StowPlan>}
@@ -105,6 +141,8 @@ const HANDLERS = {
     if (instance !== null && holdersOf(engine, state, instance).length > 0) throw refuse(`${instance} is already held by someone`, { reason: 'why_held_by_other' });
     return { ...p, spot: null, closeEdge: null, openCarry: instance === null ? null : { subject: instance, kind: rule.carryKind } };
   },
+  wear: swapHandler(false, 'why_not_wearable'),
+  doff: swapHandler(true, 'why_not_worn'),
 };
 
 /**
@@ -136,7 +174,7 @@ function planStow(engine, state, effect) {
   if (physicalItemOf(engine, resource) === null) throw refuse(`${resource} is not a physical thing, it cannot be put down or picked up`, { reason: 'why_not_physical' });
   const here = posOf(engine, state, actor);
   if (here === null || zoneAt(engine, state, here) === null) throw refuse(`${actor} has no known place to do this in`, { reason: 'why_no_place' });
-  return HANDLERS[handler](engine, state, { actor, holder, account: text, key, resource, purpose, balance: mine.balance, qty, spot: null, closeEdge: null, openCarry: null, reason: rule.reason, handler }, here);
+  return HANDLERS[handler](engine, state, { actor, holder, account: text, key, resource, purpose, balance: mine.balance, qty, spot: null, closeEdge: null, openCarry: null, move: true, reason: rule.reason, handler }, here);
 }
 
 /**
@@ -154,13 +192,16 @@ function receiving(engine, state, p, instanced, tx) {
  * @param {StowEngine} engine @param {object} state @param {StowPlan} p @param {unknown} tx
  */
 function writePlan(engine, state, p, tx) {
-  // 别人的货拿到自己名下：逐件物的键就是实例，照用；散货开自己的新批次。
-  const instanced = p.key.startsWith(String(Object(ruleValue(engine.docData, LEDGER, ACCOUNT))[INSTANCE_LOT]));
-  const to = p.holder !== p.actor ? receiving(engine, state, p, instanced, tx)
-    : p.qty === p.balance ? p.account : openAccount(engine, state, p.actor, { kind: p.resource }, p.purpose, tx);
-  // 拿别人放着的货是物理拿取（不核转让性）；自己的放下、拿起是同一持有人。
-  const write = p.holder === p.actor ? post : postPickup;
-  write(engine, state, { legs: [{ account: p.account, delta: -p.qty }, { account: to, delta: p.qty, lot: { splitFrom: p.key, spot: p.spot } }], reason: p.reason, refs: { holder: p.actor, stow: p.handler } }, tx);
+  // 穿脱只换持有边，批次不动。
+  if (p.move) {
+    // 别人的货拿到自己名下：逐件物的键就是实例，照用；散货开自己的新批次。
+    const instanced = p.key.startsWith(String(Object(ruleValue(engine.docData, LEDGER, ACCOUNT))[INSTANCE_LOT]));
+    const to = p.holder !== p.actor ? receiving(engine, state, p, instanced, tx)
+      : p.qty === p.balance ? p.account : openAccount(engine, state, p.actor, { kind: p.resource }, p.purpose, tx);
+    // 拿别人放着的货是物理拿取（不核转让性）；自己的放下、拿起是同一持有人。
+    const write = p.holder === p.actor ? post : postPickup;
+    write(engine, state, { legs: [{ account: p.account, delta: -p.qty }, { account: to, delta: p.qty, lot: { splitFrom: p.key, spot: p.spot } }], reason: p.reason, refs: { holder: p.actor, stow: p.handler } }, tx);
+  }
   if (p.closeEdge !== null) closeHolding(engine, state, p.closeEdge, tx);
   if (p.openCarry !== null) openHolding(engine, state, { kind: p.openCarry.kind, holder: p.actor, subject: p.openCarry.subject, terms: {} }, tx);
 }

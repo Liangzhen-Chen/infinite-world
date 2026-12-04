@@ -39,6 +39,8 @@
   }, "prefix": "stk_"},
   "stow_direction": {"closed": false, "entries": {
    "stowdir_put": {"handler": "put", "basis": "放下（把随身的货放在自己住处这一格，落点 spot 记下此刻所在格）。handler 指 rules/place/stow.mjs 里 HANDLERS 的处理项（同 stock_kind.taker 的做法，代码不认条目代号）；ALIVE-1 PR-B0，亮圳 11-30 21:14 选丙，李白 E3 裁定，design_spec"},
+   "stowdir_wear": {"handler": "wear", "basis": "穿上（随身的穿戴类逐件物换开穿戴持有边）；handler 指 rules/place/stow.mjs 里 HANDLERS 的处理项；李白 12-04 批，design_spec"},
+   "stowdir_doff": {"handler": "doff", "basis": "脱下（穿戴持有边换回随身携带边）；同上"},
    "stowdir_pick": {"handler": "pick", "basis": "拿起（把放在这里的货拿回身上，清掉落点）。handler 指 rules/place/stow.mjs 里 HANDLERS 的处理项；ALIVE-1 PR-B0，亮圳 11-30 21:14 选丙，李白 E3 裁定，design_spec"}
   }, "prefix": "stowdir_"},
   "target_filter": {"closed": false, "entries": {
@@ -53,6 +55,8 @@
    "tf_account_ingestible": {"slot": "scope", "whenRX": "account.ingestible", "basis": "吃喝（act_ingest）的账户候选（ALIVE-1 PR-B1）：行动者名下余额为正、用途可支配、对 TA 有供给（能吃或能喝）的账户；放在某处的也列，不按位置筛，不在那里时由写者拒并说明。读数 account.ingestible 登记在 state-owners.d/status.json rxNamespaces"},
    "tf_account_carried": {"slot": "scope", "whenRX": "account.physical && !account.putDown", "basis": "放下（act_stow_put）的账户候选（ALIVE-1 PR-B0，亮圳 11-30 21:14 选丙，李白 E3 裁定，主会话定筛法）：行动者名下余额为正、是实物（资源条目有物品字段）且没放下（落点 spot 为空，即随身或在容器里）的账户。不按位置筛：玩家在屋外也看得到动作，点了由存放写者拒并说明原因。读数 account.physical、account.putDown 登记在 state-owners.d/economy.json rxNamespaces"},
    "tf_account_put_down": {"slot": "scope", "whenRX": "account.physical && account.putDown", "basis": "拿起（act_stow_pick）的账户候选（同上）：行动者名下余额为正、是实物且落点 spot 有值的账户，放在哪儿都列（不按位置筛，离开住处也看得到，点了由存放写者拒）"},
+   "tf_account_wearable": {"slot": "scope", "whenRX": "account.wearable", "basis": "穿上（act_stow_wear）的账户候选（李白 12-04 批，design_spec）"},
+   "tf_account_worn": {"slot": "scope", "whenRX": "account.worn", "basis": "脱下（act_stow_doff）的账户候选（同上）"},
    "tf_resource_physical": {"slot": "scope", "whenRX": "resource.physical", "basis": "挂单求物（act_offer_post 的 want 槽）的资源候选（PLAY1 买卖入口，李白 12-02 批）：资源条目有物品字段的实物，铜钱有物品字段也在内；份额、债权不列。读数 resource.physical 登记在 state-owners.d/economy.json rxNamespaces"},
    "tf_offer_here_others": {"slot": "scope", "whenRX": "offer.here && !offer.mine", "basis": "应单（act_offer_accept）的要约候选（PLAY1 买卖入口，李白 12-02 批）：对行动者摆着、挂在行动者此刻所在地点、不是自己挂的要约。读数 offer.here、offer.mine 登记在 state-owners.d/economy.json rxNamespaces"},
    "tf_recipe_station": {"slot": "scope", "whenRX": "recipe.station", "basis": "做工（act_craft）的配方候选：配方要的工具此刻齐备（做工练艺 v1，李白 12-02 裁定 7）。读数 recipe.station 登记在 state-owners.d/item.json rxNamespaces"},

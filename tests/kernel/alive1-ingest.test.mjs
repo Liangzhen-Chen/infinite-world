@@ -64,9 +64,9 @@ function grant(g, who, resource, qty, spot) {
 
 test('1. 喝水走菜单：账户扣、去处记、口渴按手算下降、耗时按液体速率进一、守恒零违例', async () => {
   const { g, who } = await boot('ing-drink-');
-  assert.deepEqual(menuOf(g, 'act_ingest').slots.goods, [stapleResource(), ...pantryResources()].sort(), '开局能吃喝的只有住处那批主食与盐；锅罐、铜钱、衣物都不算');
+  assert.deepEqual(menuOf(g, 'act_ingest').slots.goods, [stapleResource(), ...pantryResources(), 'res_ration'].sort(), '开局能吃喝的只有住处那批主食与盐、随身干粮；锅罐、铜钱、衣物都不算');
   assert.equal(draw(g, 5).ok, true);
-  assert.deepEqual(menuOf(g, 'act_ingest').slots.goods, [stapleResource(), ...pantryResources(), 'res_water'].sort());
+  assert.deepEqual(menuOf(g, 'act_ingest').slots.goods, [stapleResource(), ...pantryResources(), 'res_ration', 'res_water'].sort());
   assert.equal(g.advance(1440).ok, true);
   const before = severityOf(g.engine, g.state, who, THIRST);
   const had = acct(g, who, 'res_water').balance;

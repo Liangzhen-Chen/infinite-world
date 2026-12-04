@@ -159,6 +159,12 @@
  "why_not_tired": {
   "label": "还不困"
  },
+ "why_not_wearable": {
+  "label": "这不是此刻能穿上的东西"
+ },
+ "why_not_worn": {
+  "label": "身上没穿着这件"
+ },
  "why_not_within_reach": {
   "label": "不在身上，也不在够得着的地方"
  },
@@ -5694,6 +5700,12 @@
  "act_stow_put": {
   "label": "放下"
  },
+ "act_stow_wear": {
+  "label": "穿上"
+ },
+ "act_stow_doff": {
+  "label": "脱下"
+ },
  "act_stow_pick": {
   "label": "拿起"
  },
@@ -5706,6 +5718,12 @@
  "stowdir_put": {
   "label": "放下"
  },
+ "stowdir_wear": {
+  "label": "穿上"
+ },
+ "stowdir_doff": {
+  "label": "脱下"
+ },
  "stowdir_pick": {
   "label": "拿起"
  },
@@ -5717,6 +5735,12 @@
  },
  "tf_account_carried": {
   "label": "随身的东西"
+ },
+ "tf_account_wearable": {
+  "label": "能穿的东西"
+ },
+ "tf_account_worn": {
+  "label": "穿着的东西"
  },
  "tf_account_put_down": {
   "label": "放着的东西"
@@ -5786,6 +5810,21 @@
  },
  "uitok_fld_mine": {
   "label": "自己的"
+ },
+ "bneed_reserve": {
+  "label": "身体储备"
+ },
+ "bneed_salt": {
+  "label": "盐分"
+ },
+ "bneed_satiety": {
+  "label": "饱腹"
+ },
+ "bneed_sleep": {
+  "label": "睡眠"
+ },
+ "bneed_water": {
+  "label": "饮水"
  },
  "npc_bs_001_2": {
   "label": "贺绵"

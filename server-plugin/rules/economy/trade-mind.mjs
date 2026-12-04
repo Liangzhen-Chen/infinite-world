@@ -27,7 +27,7 @@ import { pieceRelief } from '../status/ingest.mjs';
 import { perceivedAt8 } from '../status/urge.mjs';
 import { resourceOfItem } from '../social/outfit.mjs';
 import { drawnAt } from '../place/resource-field.mjs';
-import { accountsOf, isPiece, isSpendable, lotSpot, openAccount, parseAccount, physicalItemOf } from './ledger.mjs';
+import { accountsOf, isPiece, isSpendable, lotSpot, openAccount, parseAccount, physicalItemOf, resourceRow } from './ledger.mjs';
 import { tradeRecords, whereOf } from './trade.mjs';
 import { bufferDays8, householdOf, ownedCount, pantryOf } from './surplus.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
@@ -40,8 +40,6 @@ import { postOffer, cancelOffer, renewOffer, acceptOffer } from './offers.mjs';
 /** 一张想挂的求购单（n = 撑过本人安全边际要几件，purse = 这次能动用的钱）。 @typedef {{resource: string, q: number, s: bigint, n: number, purse: number, pay: {account: string, balance: number}}} Bid */
 
 const OPEN = 'open';
-// 物品的功用类维度（容器、工具、衣物等的类标记）。
-const CLASSES = 'classes';
 // 读不出对方身体（不是有身体需要的主体）、写者拒绝时，不当作零、不应单。
 const UNREADABLE = Object.freeze(['E-DIM-UNKNOWN-READ', 'E-DIM-REF-MISSING', 'E-DIM-STRUCT-FIELD']);
 
@@ -79,25 +77,14 @@ function reliefOf(engine, state, who, resource, courses) {
   });
 }
 
-/** 配方消耗的原料与别的器物碎出来的残料：拿去能做成或本是废料的东西不当钱使。只读数据行。 @param {TradeMindEngine} engine @returns {ReadonlySet<string>} */
-function materialItems(engine) {
-  return worldMemo(engine.docData, [MATERIALS_MEMO], () => {
-    const rows = (/** @type {string} */ kind) => Object.values(Object(Object(engine.registry.tables.get(kind)).rows));
-    const consumed = rows('recipe').flatMap((r) => Object(Object(r).inputs).groups ?? []).flat().filter((o) => Object(o).consumed !== false).flatMap((o) => Object(o).items ?? []);
-    return new Set([...consumed, ...rows('item').flatMap((r) => Object(r).breaksInto ?? [])].map(String));
-  });
-}
-const MATERIALS_MEMO = 'rules/economy/trade-mind.mjs#materialItems';
-
 /**
- * 交换媒介：实物、物品行没有任何功用类（不是容器、工具、衣物……），不是哪张配方的原料或别的东西碎出的残料，对本人任何需要都没有供给，即除了拿去换别的东西没有别的用处。只读数据里的物理事实，不认任何资源或物品代号。
- * @param {TradeMindEngine} engine @param {object} state @param {string} who @param {string} resource @param {ReadonlyArray<Course>} courses @returns {boolean}
+ * 交换媒介：实物且资源种类行 unitOfAccount 为 true（world/rules/tables/economy/resources.json）。不认任何资源或物品代号。kernelApi 无，测试与本文件共用。
+ * 阶段性简化（总纲 1.3.3，李白 12-04 批）：原因是以物易物与地方结算媒介的涌现系统还没建；现在静态认 unitOfAccount。
+ * 前置依赖：以物易物与结算媒介涌现系统；退场里程碑：该系统建成后改读自然涌现出的货币，本字段退为初始史实锚点或删除。
+ * @param {TradeMindEngine} engine @param {string} resource @returns {boolean}
  */
-function isMedium(engine, state, who, resource, courses) {
-  const item = physicalItemOf(engine, resource);
-  if (item === null || materialItems(engine).has(item) || reliefOf(engine, state, who, resource, courses).length > 0) return false;
-  const classes = dimOrNull(engine, state, kindOfEntity(engine, state, item), item, CLASSES)?.value;
-  return Array.isArray(classes) && classes.length === 0;
+export function isMedium(engine, resource) {
+  return physicalItemOf(engine, resource) !== null && resourceRow(engine, resource).unitOfAccount === true;
 }
 
 /**
@@ -112,7 +99,7 @@ export function maySell(engine, state, id, o, change, courses, at) {
   } else {
     // 非食用实物（见文件头 ⑥）：卖后自家仍不缺。
     const item = physicalItemOf(engine, o.want.resource);
-    if (item === null || isMedium(engine, state, id, o.want.resource, courses)) return false;
+    if (item === null || isMedium(engine, o.want.resource)) return false;
     if (ownedCount(engine, state, id, o.want.resource) + (change.get(o.want.resource) ?? 0) < wantsOf(engine, state, id, item)) return false;
   }
   return pantryOf(engine, state, id, at).keeps(change);
@@ -153,7 +140,7 @@ export function lacksOf(engine, state, id) {
  */
 export function goodsSpare(engine, state, id, resource, courses) {
   const item = physicalItemOf(engine, resource);
-  if (item === null || reliefOf(engine, state, id, resource, courses).length > 0 || isMedium(engine, state, id, resource, courses)) return 0;
+  if (item === null || reliefOf(engine, state, id, resource, courses).length > 0 || isMedium(engine, resource)) return 0;
   const bulk = accountsOf(engine, state, id).filter((a) => a.resource === resource && isSpendable(engine, a.purpose) && !isPiece(engine, a.account)).reduce((n, a) => n + a.balance, 0);
   return Math.max(0, Math.min(bulk, ownedCount(engine, state, id, resource) - wantsOf(engine, state, id, item)));
 }
@@ -210,17 +197,17 @@ export function sellSurplus(engine, state, id, at, handOf, courses, events = [])
 
 /**
  * 本人拿来出价的账户：自己名下、随身（没有落点）、可支配、有余额、是交换媒介（isMedium）、不是要买的这种货的，余额最多的一户（平手按账户串）。没有即 null。
- * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {string} resource @param {ReadonlyArray<Course>} courses
+ * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {string} resource
  */
-function payingAccount(engine, state, id, resource, courses) {
+function payingAccount(engine, state, id, resource) {
   return accountsOf(engine, state, id)
-    .filter((a) => a.balance > 0 && isSpendable(engine, a.purpose) && a.resource !== resource && lotSpot(engine, state, a.account) === null && isMedium(engine, state, id, a.resource, courses))
+    .filter((a) => a.balance > 0 && isSpendable(engine, a.purpose) && a.resource !== resource && lotSpot(engine, state, a.account) === null && isMedium(engine, a.resource))
     .map((a) => ({ account: a.account, balance: a.balance }))
     .sort((a, b) => b.balance - a.balance || (a.account < b.account ? -1 : 1))[0] ?? null;
 }
 
-/** 本人有没有可拿来出价的钱（随身、可支配、有余额的交换媒介）。 @param {TradeMindEngine} engine @param {object} state @param {string} id @param {ReadonlyArray<Course>} courses */
-export const hasMedium = (engine, state, id, courses) => payingAccount(engine, state, id, '', courses) !== null;
+/** 本人有没有可拿来出价的钱（随身、可支配、有余额的交换媒介）。 @param {TradeMindEngine} engine @param {object} state @param {string} id */
+export const hasMedium = (engine, state, id) => payingAccount(engine, state, id, '') !== null;
 
 /** 撑过本人安全边际（surplus.mjs#bufferDays8）要几件：这条需要醒着每天涨的严重度 × 边际天数 ÷ 每件能减的严重度，向上取整，至少 1。
  * 阶段性简化（总纲 1.3.3）：只按醒着的增速 c.awake 算日耗；原因与前置依赖：目前实物能补的需要睡着时回补率都是 0（asleep8 === 0），醒睡日耗没有差异，与 surplus.mjs#pantryOf 同一口径；
@@ -250,7 +237,7 @@ export function needsToBuy(engine, state, id, unmet, courses, known) {
     if (place === undefined || free.has(known[place][c.row.id].item)) return false;
     const item = known[place][c.row.id].item;
     const resource = readable(() => resourceOfItem(engine, item));
-    return resource !== null && pieceRelief(engine, state, id, item, c) > 0n && payingAccount(engine, state, id, resource, courses) !== null;
+    return resource !== null && pieceRelief(engine, state, id, item, c) > 0n && payingAccount(engine, state, id, resource) !== null;
   });
 }
 
@@ -322,7 +309,7 @@ function bidsFor(engine, state, id, at, unmet, courses, known) {
     const resource = readable(() => resourceOfItem(engine, item));
     const piece = pieceRelief(engine, state, id, item, c);
     if (resource === null || piece <= 0n) continue;
-    const pay = payingAccount(engine, state, id, resource, courses);
+    const pay = payingAccount(engine, state, id, resource);
     if (pay === null) continue;
     const { purse, q, n } = allowance(engine, state, id, courses, c, piece, pay.balance, known);
     if (q < 1) continue;
@@ -340,7 +327,7 @@ function bidsFor(engine, state, id, at, unmet, courses, known) {
 /** 缺件并进想挂的求购单（付不出钱的不挂）。 @param {TradeMindEngine} engine @param {object} state @param {string} id @param {Map<string, Bid>} out @param {ReadonlyArray<Lack>} lacks @param {ReadonlyArray<Course>} courses */
 function withLacks(engine, state, id, out, lacks, courses) {
   for (const l of lacks) {
-    const pay = payingAccount(engine, state, id, l.resource, courses);
+    const pay = payingAccount(engine, state, id, l.resource);
     if (pay !== null && !out.has(l.resource)) out.set(l.resource, { ...l, purse: pay.balance, pay });
   }
   return out;
@@ -364,7 +351,7 @@ export function buyFromAsks(engine, state, id, at, unmet, courses, known, events
     const pay = mine.filter((a) => a.resource === o.want.resource && a.balance >= o.want.qty).sort((a, b) => b.balance - a.balance || (a.account < b.account ? -1 : 1))[0];
     // 想买的缘由：补得了哪条需要（q = 填平亏空的件数），或缺着这种器物（q = 缺的件数）。
     const reasons = [...helps, ...lacks.filter((l) => l.resource === o.give.resource)];
-    if (reasons.length === 0 || pay === undefined || !isMedium(engine, state, id, o.want.resource, courses)) return [];
+    if (reasons.length === 0 || pay === undefined || !isMedium(engine, o.want.resource)) return [];
     // 出价与求购单同一处判（bidTotal），W 是选定那一户随身账户的余额。每件要价 want.qty ÷ give.qty 不高于本人每件出价 bid ÷ q（取各条里出价最高的一条）。
     const willing = reasons.some((r) => {
       // 需要按本人能动用的钱与件数（allowance）；缺件照整户余额。
@@ -401,7 +388,7 @@ const keep = (engine, state, o, until, events) => covers(o.expiresAtMinute, unti
  * @param {Record<string, Record<string, {item: string}>>} known @param {number | null} expires @param {TradeEvent[]} events @param {ReadonlyArray<Lack>} [lacks]
  */
 export function reconcileBids(engine, state, id, at, unmet, courses, known, expires, events, lacks = []) {
-  const mine = bookOffers(engine, state).filter((/** @type {Offer} */ o) => o.maker === id && o.status === OPEN && (o.expiresAtMinute === null || o.expiresAtMinute > at) && isMedium(engine, state, id, o.give.resource, courses));
+  const mine = bookOffers(engine, state).filter((/** @type {Offer} */ o) => o.maker === id && o.status === OPEN && (o.expiresAtMinute === null || o.expiresAtMinute > at) && isMedium(engine, o.give.resource));
   if (unmet.length === 0 && lacks.length === 0 && mine.length === 0) return;
   const wanted = withLacks(engine, state, id, bidsFor(engine, state, id, at, unmet, courses, known), lacks, courses);
   const here = whereOf(engine, state, id)?.[0] ?? null;
@@ -447,7 +434,7 @@ function seenPrice(engine, state, id, market, resource, coinOk) {
  * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {string | null} market @param {ReadonlyArray<Course>} courses @param {number | null} expires @param {TradeEvent[]} events
  */
 export function reconcileAsks(engine, state, id, at, market, courses, expires, events) {
-  const mine = bookOffers(engine, state).filter((o) => o.maker === id && o.status === OPEN && (o.expiresAtMinute === null || o.expiresAtMinute > at) && !isMedium(engine, state, id, o.give.resource, courses));
+  const mine = bookOffers(engine, state).filter((o) => o.maker === id && o.status === OPEN && (o.expiresAtMinute === null || o.expiresAtMinute > at) && !isMedium(engine, o.give.resource));
   const here = whereOf(engine, state, id)?.[0] ?? null;
   const carried = market === null || here !== market ? [] : accountsOf(engine, state, id).filter((a) => a.balance > 0 && isSpendable(engine, a.purpose) && lotSpot(engine, state, a.account) === null);
   const pantry = carried.length === 0 ? null : pantryOf(engine, state, id, at);
@@ -456,7 +443,7 @@ export function reconcileAsks(engine, state, id, at, market, courses, expires, e
   const until = lapse(expires);
   for (const a of carried) {
     if (pantry === null || wanted.has(a.resource)) continue;
-    const seen = seenPrice(engine, state, id, String(market), a.resource, (coin) => isMedium(engine, state, id, coin, courses));
+    const seen = seenPrice(engine, state, id, String(market), a.resource, (coin) => isMedium(engine, coin));
     if (seen === null || a.balance < seen.qty || isPiece(engine, a.account) || (pantry.spare(a.resource) || goodsSpare(engine, state, id, a.resource, courses)) < seen.qty) continue;
     wanted.add(a.resource);
     const old = mine.find((o) => o.give.account === a.account && o.place === here && o.give.qty === seen.qty && o.want.toAccount === receiving(engine, state, id, seen.coin, a.purpose) && o.want.resource === seen.coin && o.want.qty === seen.price);
@@ -473,27 +460,27 @@ export function reconcileAsks(engine, state, id, at, market, courses, expires, e
 
 /**
  * 本人此刻站在 market 上亲眼看到的：别人挂着求购单（demand）、别人挂着卖单（supply）。不在场什么也看不到。
- * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {string} market @param {number} at @param {ReadonlyArray<Course>} courses @returns {{demand: boolean, supply: boolean}}
+ * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {string} market @param {number} at @returns {{demand: boolean, supply: boolean}}
  */
-export function sightedAt(engine, state, id, market, at, courses) {
+export function sightedAt(engine, state, id, market, at) {
   const here = whereOf(engine, state, id)?.[0] ?? null;
   const open = here === market ? openAt(engine, state, market, at).filter((o) => o.maker !== id) : [];
   return {
-    demand: open.some((o) => isMedium(engine, state, id, o.give.resource, courses)),
-    supply: open.some((o) => isMedium(engine, state, id, o.want.resource, courses)),
+    demand: open.some((o) => isMedium(engine, o.give.resource)),
+    supply: open.some((o) => isMedium(engine, o.want.resource)),
   };
 }
 
 /**
  * 本人站在 market 上亲眼看到别人挂着求购的货与件数（拿交换媒介出价的单）。不在场什么也看不到。
- * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {string} market @param {number} at @param {ReadonlyArray<Course>} courses @returns {Map<string, number> | null} 不在场为 null
+ * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {string} market @param {number} at @param {ReadonlyArray<Course>} [_courses] 现在判交换媒介不读需要，保留位置不改调用面 @returns {Map<string, number> | null} 不在场为 null
  */
-export function demandAt(engine, state, id, market, at, courses) {
+export function demandAt(engine, state, id, market, at, _courses) {
   if ((whereOf(engine, state, id)?.[0] ?? null) !== market) return null;
   /** @type {Map<string, number>} */
   const out = new Map();
   for (const o of openAt(engine, state, market, at)) {
-    if (o.maker !== id && isMedium(engine, state, id, o.give.resource, courses)) out.set(o.want.resource, (out.get(o.want.resource) ?? 0) + o.want.qty);
+    if (o.maker !== id && isMedium(engine, o.give.resource)) out.set(o.want.resource, (out.get(o.want.resource) ?? 0) + o.want.qty);
   }
   return out;
 }

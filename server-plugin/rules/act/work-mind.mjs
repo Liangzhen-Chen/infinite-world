@@ -237,7 +237,7 @@ function stocked(engine, state, id, resource, qty) {
 export function ordersSeen(engine, state, id, market, at, courses, before) {
   /** @type {Record<string, number>} */
   const next = { ...before };
-  const seen = demandAt(engine, state, id, market, at, courses);
+  const seen = demandAt(engine, state, id, market, at);
   if (seen === null) return next;
   if (marketDay(engine, at).open) {
     for (const resource of Object.keys(before)) if (!seen.has(resource) && goodsSpare(engine, state, id, resource, courses) > 0) delete next[resource];

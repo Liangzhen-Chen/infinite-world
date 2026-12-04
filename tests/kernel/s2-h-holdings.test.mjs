@@ -63,6 +63,9 @@ const caps = (tag) => ({ digestCap: createDigestCap(), saveRoot: pathToFileURL(j
 const code = (c) => (e) => e.code === c;
 const persons = (g) => Object.keys(g.state.created).filter((id) => g.state.created[id].kind === 'person');
 const edges = (g) => Object.values(g.state.holdings || {}).flatMap((b) => Object.entries(b).map(([id, e]) => ({ id, ...e })));
+const HOME_KINDS = json('rules/tables/social.json').rows.find((r) => r.key === 'stow').value.homeKinds;
+/** 身毁前就能算出的、持元核者身毁后仍在的边：自身席位边与自己的住处边（种类读 rules.social.stow.homeKinds）。 */
+const keptThroughDeath = (g, a) => edges(g).filter((x) => x.holder === a && ((x.kind === SEAT && x.subject === a) || HOME_KINDS.includes(x.kind)));
 // S2-TP1（主会话授权收窄到化身自己）：开局一步另开统治边与法阵边（不进日志），化身的边只有玩家席位边与起始物放置边（种类取 rules.social.outfit.placement）。
 const avatarKind = (k) => k === SEAT || OUTFIT.placement.some((p) => p.holdingKind === k);
 const avatarEdges = (g) => edges(g).filter((e) => avatarKind(e.kind));
@@ -312,10 +315,11 @@ test('8 transfer 原语：换持有者、只发一条 transferred；协议乙：
   assert.ok(edges(g).some((x) => x.subject === b), '前提：有以 b 为标的的边');
   assert.equal(g.submitProposal({ effects: [{ op: 'destroy', entity: b }] }).ok, true);
   assert.equal(edges(g).filter((x) => x.subject === b).length, 0);
-  // 持长生元核的化身 a：别的边照关，只留自己的席位边、仍受控（总纲 §7.8.2；李白 12-02 slow-reshape 第三轮裁定）。
+  // 持长生元核的化身 a：别的边照关，只留自己的席位边与住处边、仍受控（总纲 §7.8.2；李白 12-02 slow-reshape 第三轮、12-04 裁定）。
+  const kept = keptThroughDeath(g, a).map((x) => [x.kind, x.holder, x.subject]);
   const d = g.submitProposal({ effects: [{ op: 'destroy', entity: a }] });
   assert.equal(d.ok, true, JSON.stringify(d));
-  assert.deepEqual(edges(g).filter((x) => x.subject === a || x.holder === a).map((x) => [x.kind, x.holder, x.subject]), [[SEAT, a, a]]);
+  assert.deepEqual(edges(g).filter((x) => x.subject === a || x.holder === a).map((x) => [x.kind, x.holder, x.subject]), kept);
   assert.deepEqual(controlledEntities(g.engine, g.state), [a]);
 });
 
@@ -434,14 +438,16 @@ test('11 席位封堵：外来提案给旧实体开、关、转、借别的实�
   assert.equal(g.submitProposal({ effects: [write] }).ok, true);
 });
 
-test('12 席位封堵：持元核化身终止后只剩自身席位边、仍受控、不得重选来历；含被拒提案的存读档复演 saveDigest 相同', async () => {
+test('12 席位封堵：持元核化身终止后只剩自身席位边与住处边、仍受控、不得重选来历；含被拒提案的存读档复演 saveDigest 相同', async () => {
   const dir = testTempRoot('s2h-seat-replay-');
   const g = await init(express.Router(), { saveRoot: dir });
   const a = spawn(g, 0);
   const seat = edges(g).find((e) => e.kind === SEAT).id;
   assert.equal(g.submitProposal({ effects: [{ op: 'holding.close', holding: seat }] }).code, 'E-ACT-PRECONDITION');
+  const kept = keptThroughDeath(g, a).map((x) => x.id);
+  assert.ok(kept.includes(seat));
   assert.equal(g.submitProposal({ effects: [{ op: 'destroy', entity: a }] }).ok, true);
-  assert.deepEqual(edges(g).filter((x) => x.subject === a || x.holder === a).map((x) => x.id), [seat]);
+  assert.deepEqual(edges(g).filter((x) => x.subject === a || x.holder === a).map((x) => x.id), kept);
   assert.deepEqual(controlledEntities(g.engine, g.state), [a]);
   const again = g.act({ act: 'act_choose_origin', slots: { species: 0, origin: 0, place: 0, lodge: 0 } });
   assert.equal(again.ok, false);
