@@ -101,6 +101,21 @@ test('45 天：有村民一枚钱买到两件以上的盐', async () => {
   assert.ok(fromVillage.some((r) => r.legs.find((l) => coin(l.resource)).qty === 1 && r.legs.find((l) => l.resource === SALT).qty >= 2));
 });
 
+/** 村民每笔买盐的每件价（铜/件）的中位数。 */
+const medianPrice = (fromVillage) => {
+  const prices = fromVillage.map((r) => r.legs.find((l) => coin(l.resource)).qty / r.legs.find((l) => l.resource === SALT).qty).sort((a, b) => a - b);
+  const mid = prices.length >> 1;
+  return prices.length % 2 === 1 ? prices[mid] : (prices[mid - 1] + prices[mid]) / 2;
+};
+
+test('45 天：盐价在合理量级——村民买盐的中位每件价不到 1 铜', async (t) => {
+  const { fromVillage } = await world45();
+  assert.ok(fromVillage.length > 0, '前提：村民买过盐');
+  const median = medianPrice(fromVillage);
+  t.diagnostic(`村民买盐中位每件价 ${median} 铜（${fromVillage.length} 笔）`);
+  assert.ok(median < 1, `中位每件价 ${median} 铜`);
+});
+
 test('45 天：村民买到盐之后吃的正是随身买来的那批', async () => {
   const { g, fromVillage } = await world45();
   const eaten = g.logBook.entries.filter((e) => e.verb === 'verb_consume' && e.payload.item === 'item_salt');
