@@ -52,6 +52,10 @@ test('45 天：缺盐、进镇买盐、铜钱从村流到镇；没人死、账�
   const bought = tradeRecords(g.engine, g.state).filter((r) => r.legs.some((l) => l.resource === SALT));
   const fromVillage = bought.filter((r) => r.legs.some((l) => coin(l.resource) && village(l.giver)) && r.legs.some((l) => l.resource === SALT && !village(l.giver)));
   assert.ok(lacked.size > 0, '有人缺过盐');
+  // 买到 → 吃上：至少一名村民在向镇上人买到盐之后，真的吃下了盐。
+  const eaten = g.logBook.entries.filter((e) => e.verb === 'verb_consume' && e.payload.item === 'item_salt');
+  const ateBought = fromVillage.some((r) => r.legs.some((l) => l.resource === SALT && eaten.some((e) => e.payload.subject === r.parties.find((x) => x !== l.giver) && e.payload.at >= r.atMinute)));
+  assert.ok(ateBought, '有村民买到盐之后吃上了');
   assert.ok(fromVillage.length > 0, '村民向镇上人买到了盐');
   // 回流通道本身：村民付给镇上盐家的铜钱。村庄 45 天铜钱总额还受卖粮收入影响，只记录不断言。
   const paid = fromVillage.reduce((n, r) => n + r.legs.filter((l) => coin(l.resource)).reduce((s, l) => s + l.qty, 0), 0);
