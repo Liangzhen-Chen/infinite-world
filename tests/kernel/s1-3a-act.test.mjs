@@ -162,11 +162,11 @@ function wearableGoods(raw) {
   const worn = all.filter((r) => placement.some((p) => p.holder === 'self' && p.whenClass !== null && classesOfRes(r).includes(p.whenClass)));
   return { worn, unworn: all.filter((r) => !worn.includes(r)) };
 }
-/** 开局放在落脚处的主食（rules.gen.homeProvision 那一份的 staple；ALIVE-1，李白 12-01 批 L1、L3c）：能拿起、能吃。 */
+/** 开局放在落脚处的主食与按天备的存货（rules.gen.homeProvision 那一份的 staple、pantry；ALIVE-1，李白 12-01 批 L1、L3c）：能拿起、能吃。 */
 function homeStaple(raw) {
   const kit = raw.vocabDoc.families.starter_kit.entries[raw.tableDocs.gen.rows.find((r) => r.key === 'homeProvision').value];
   const res = raw.vocabDoc.families.resource.entries;
-  return Object.keys(res).filter((k) => res[k].item === kit.staple);
+  return Object.keys(res).filter((k) => [kit.staple, ...kit.pantry.map((p) => p.item)].includes(res[k].item));
 }
 /**
  * 步行目的地（ALIVE-1，李白 12-01 批 L1、L3d；李白 12-03 第二轮裁定 Q7）：与化身所在同一统治组织、不是原地、有可以站的格的地点；

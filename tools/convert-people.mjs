@@ -6,7 +6,7 @@
 // 依据：手写的具名个体是 person 表作者行，与来历模板同表同格式（卷十 R10-9.3 :775、R10-9.7 :779）；出生时刻必给（卷四 P-4 :984），
 //   birthMinute = rules.gen.genesisMinute − 年龄 × 一年的分钟数（年、分钟的折算取 _units.json，与 rules/body/person.mjs 同向零截断）；
 //   出生地旧数据没有，取所属地域 scope（卷四 :997 迁移示例，同 H-4 先例，是迁移取值）；有户的 homePlace 取家户行 seat，无户的取旧数据 home.location 或 location。
-// 不转的（S2-A1 主会话 Q6、Q7、Q8）：npc_a3_* 题集人物（原则三.2）；写了 species 键的行（物种行缺，怪物物种归卷十六的卡）；coins、inventory 与叙事字段。剔除清单只进输出报告，不写进数据。
+// 不转的（S2-A1 主会话 Q6、Q7、Q8）：npc_a3_* 题集人物（原则三.2）；写了 species 键的行（物种行缺，怪物物种归卷十六的卡）；coins、inventory（开局存货只认 genesisSupplyDays，件数由本脚本推算）与叙事字段。剔除清单只进输出报告，不写进数据。
 // 旧数据没写 sex 的人不写 sex，由 instantiatePerson 按物种 sexes 采样（卷四 P-4「未给的维度按采样取值」）。
 // 生成行以 basis 前缀 GENERATED 认领：重跑时只换认领的行，作者手写行（如河湾 22 户）一字不动；生成的行一行一条，追加在 rows 末尾。
 // 用法：node tools/convert-people.mjs          按旧数据重转并改写三个文件（重跑结果恒同）
@@ -56,6 +56,39 @@ function unitSi(units, id) {
   const [vn, vd] = typeof v === 'number' ? [BigInt(v), 1n] : [BigInt(v.num), BigInt(v.den)];
   const [bn, bd] = unitSi(units, row.siFromRule.unit);
   return row.siFromRule.invert === true ? [vd * bd, vn * bn] : [vn * bn, vd * bd];
+}
+
+/** 曲线按横坐标线性内插（两端取端点值）。 */
+const lerp = (curve, x) => {
+  if (x <= curve[0][0]) return curve[0][1];
+  for (let i = 1; i < curve.length; i += 1) if (x <= curve[i][0]) return curve[i - 1][1] + ((x - curve[i - 1][0]) / (curve[i][0] - curve[i - 1][0])) * (curve[i][1] - curve[i - 1][1]);
+  return curve.at(-1)[1];
+};
+
+/**
+ * 开局存货（旧数据行 genesisSupplyDays：资源 → 天数）：件数 = ⌈天数 × 全部常住居民日盐需 ÷ 每件实得⌉，写了同一资源的人平分（余数给 id 靠前的）。
+ * 日需按各人物种的体重均值查 rules.body.saltCurve × metabolismMult；每件实得按物品与材料数据和 rules.body.intake.supply.saltContent。
+ */
+function stockSupplies(persons, kept) {
+  const species = json('world/ontology/dimensions/species.json').rows;
+  const items = json('world/ontology/dimensions/item.json').rows;
+  const materials = json('world/ontology/dimensions/material.json').rows;
+  const resources = json('world/ontology/dimensions/_vocab.json').families.resource.entries;
+  const authored = Object.entries(json('world/ontology/dimensions/person.json').rows).filter(([id, r]) => !(id in persons) && !String(r.basis || '').startsWith(GENERATED));
+  const residents = [...authored.map(([, r]) => r), ...Object.values(persons)].filter((r) => typeof r.homePlace === 'string');
+  const curve = ruleOf('body', 'saltCurve');
+  const perDay = residents.reduce((sum, r) => sum + lerp(curve, species[r.species].bodyMassKg.mean) * species[r.species].metabolismMult, 0);
+  const holders = {};
+  for (const r of [...kept].sort((a, b) => cmp(a.id, b.id))) for (const [res, days] of Object.entries(r.genesisSupplyDays ?? {})) (holders[res] ??= []).push({ id: r.id, days });
+  for (const [res, list] of Object.entries(holders)) {
+    const item = items[resources[res].item];
+    const mat = materials[item.material[0].materialRef];
+    const { nutrient, assimilation } = ruleOf('body', 'intake').supply.saltContent;
+    const each = item.massKg * mat.edibleFraction * (1 - mat.moisture) * mat.nutrients[nutrient] * assimilation;
+    if (list.some((x) => x.days !== list[0].days)) throw new Error(`${res}: genesisSupplyDays must agree among holders`);
+    const total = Math.ceil((list[0].days * perDay) / each);
+    list.forEach(({ id }, i) => { persons[id] = { ...persons[id], genesisStock: { ...persons[id].genesisStock, [res]: Math.floor(total / list.length) + (i < total % list.length ? 1 : 0) } }; });
+  }
 }
 
 /** 从旧作者数据求三处的生成内容与报告。 */
@@ -120,6 +153,7 @@ export function buildPeople() {
     };
     labels[r.id] = { label: String(r.name) };
   }
+  stockSupplies(persons, kept);
   return { persons, orgs, labels, report };
 }
 

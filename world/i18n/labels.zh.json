@@ -44,6 +44,9 @@
  "status_hungry": {
   "label": "饥饿"
  },
+ "status_salt_deficit": {
+  "label": "缺盐"
+ },
  "status_starving": {
   "label": "消瘦"
  },
@@ -8072,6 +8075,9 @@
  },
  "bneed_reserve": {
   "label": "身体储备"
+ },
+ "bneed_salt": {
+  "label": "盐分"
  },
  "bneed_satiety": {
   "label": "饱腹"

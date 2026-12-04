@@ -20,7 +20,7 @@ import { readApplicable } from '../item/aggregate.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
 
 /** @typedef {import('./body-plan.mjs').BodyEngine & {intake: CompiledIntake, needs: {rows: ReadonlyArray<{id: string, supplyDim: string | null}>}}} IntakeEngine */
-/** 一条供给维度的编好读法。 @typedef {Readonly<{gate: unknown, perKg: unknown}>} SupplyPath */
+/** 一条供给维度的编好读法：nutrient 非 null 时每千克供给再乘材料 nutrients 里这一项；assimilation 非 null 时吸收率取它，不按食性查。 @typedef {Readonly<{gate: unknown, perKg: unknown, nutrient: string | null, assimilation: number | null}>} SupplyPath */
 /** 一行物态判定（gate 为 null 即其余全部）与该物态每分钟能吃喝的质量（千克，10⁸ 定点）。 @typedef {Readonly<{gate: unknown, matter: string, pace8: bigint}>} PaceRow */
 /** @typedef {Readonly<{eats: ReadonlyMap<string, unknown>, supply: ReadonlyMap<string, SupplyPath>, paces: ReadonlyArray<PaceRow>}>} CompiledIntake */
 /** 一份可食材料（T-4 parts）。 @typedef {Readonly<{material: string, massShare: number, assimilation: number}>} EdiblePart */
@@ -29,12 +29,12 @@ import { kindOfEntity } from '../../kernel/storage.mjs';
 const DIET_DIM = 'diet';
 const DIET = Object.freeze({ eats: 'eats', assimilation: 'assimilation', bySubstance: 'bySubstance', other: 'other', fiberPenalty: 'fiberPenalty' });
 // 卷三甲 §2.1 材料维度：本源成分、纤维含量；命名空间 material 的 set 字段 classes（卷二 §5.0 行字段）；物品材料构成维度与条目字段（卷三乙 §4.2.1）。
-const MAT = Object.freeze({ substance: 'substance', fiberContent: 'fiberContent', classes: 'classes' });
+const MAT = Object.freeze({ substance: 'substance', fiberContent: 'fiberContent', classes: 'classes', nutrients: 'nutrients' });
 const COMPOSITION = Object.freeze({ dim: 'material', material: 'materialRef', share: 'share' });
 // RX 命名空间（state-owners rxNamespaces：material 读被求值那一份材料的维度；lot.spoilage 读所在批次的当日腐坏进度，卷四 §4.7.7）。
 const NS = Object.freeze({ material: 'material', spoilage: 'lot.spoilage' });
 // 规则表 rules.body.intake（卷二十一 R21-4.3 的营养读法，主会话 Q7、Q8 甲）与需要条目字段 supplyDim。
-const INTAKE = Object.freeze({ table: 'body', key: 'intake', supply: 'supply', gateRX: 'gateRX', perKgRX: 'perKgRX', matterRows: 'matterRows', matter: 'matter', pace: 'paceKgPerMinute' });
+const INTAKE = Object.freeze({ table: 'body', key: 'intake', supply: 'supply', gateRX: 'gateRX', perKgRX: 'perKgRX', nutrient: 'nutrient', assimilation: 'assimilation', matterRows: 'matterRows', matter: 'matter', pace: 'paceKgPerMinute' });
 const SUPPLY_DIM = 'supplyDim';
 // 材料密度按物态分字段（材料表头 density 的 solid、liquid、gas；总纲 3.2 密度），字段名即物态代号去掉族前缀（matter_liquid → liquid）。
 const DENSITY = 'density';
@@ -82,7 +82,11 @@ export function compileIntake(world) {
     const row = Object(table[key]);
     const where = `rules.${INTAKE.table}.${INTAKE.key}.${INTAKE.supply}.${key}`;
     const gate = row[INTAKE.gateRX] === null ? null : compileRuleRX(scope, row[INTAKE.gateRX], new Map(), `${where}.${INTAKE.gateRX}`, 'E-MOD-RX');
-    supply.set(key, Object.freeze({ gate, perKg: compileRuleRX(scope, row[INTAKE.perKgRX], new Map(), `${where}.${INTAKE.perKgRX}`, 'E-MOD-RX') }));
+    const nutrient = typeof row[INTAKE.nutrient] === 'string' ? String(row[INTAKE.nutrient]) : null;
+    const assimilation = typeof row[INTAKE.assimilation] === 'number' ? Number(row[INTAKE.assimilation]) : null;
+    // 自带吸收率只用于按 gateRX 取份的读法（T-4 可食的份按食性定吸收率）。
+    if (assimilation !== null && gate === null) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${where}: ${INTAKE.assimilation} needs a ${INTAKE.gateRX}`);
+    supply.set(key, Object.freeze({ gate, perKg: compileRuleRX(scope, row[INTAKE.perKgRX], new Map(), `${where}.${INTAKE.perKgRX}`, 'E-MOD-RX'), nutrient, assimilation }));
   }
   const paces = (Array.isArray(rule[INTAKE.matterRows]) ? rule[INTAKE.matterRows] : []).map((raw, i) => {
     const row = Object(raw);
@@ -213,7 +217,8 @@ function partsFor(engine, state, speciesId, itemRef, path) {
   const out = [];
   for (const { mat, w } of compositionOf(engine, state, itemRef)) {
     if (evalOnMaterial(engine, state, mat, path.gate) !== true) continue;
-    const best = bestOf(diets.map(({ entry }) => assimilationOf(engine, state, entry, mat)));
+    // 路径自带吸收率（如盐分）：只要这个物种吃东西（有食性），不看食性对本源成分的利用比例。
+    const best = path.assimilation !== null && diets.length > 0 ? fixedUnits8(path.assimilation) : bestOf(diets.map(({ entry }) => assimilationOf(engine, state, entry, mat)));
     if (typeof best === 'bigint') out.push(Object.freeze({ material: mat, massShare: w, assimilation: fixedToNumber8(best) }));
   }
   return out;
@@ -260,8 +265,10 @@ function supplyBySpecies(engine, state, speciesId, itemRef, massKg) {
     if (path === undefined) continue;
     let q8 = ZERO8;
     for (const part of partsFor(engine, state, speciesId, itemRef, path)) {
-      const perKg = evalOnMaterial(engine, state, part.material, path.perKg);
-      if (typeof perKg !== 'number') continue;
+      const base = evalOnMaterial(engine, state, part.material, path.perKg);
+      const content = path.nutrient === null ? 1 : Object(matRead(engine, state, part.material, MAT.nutrients))[path.nutrient];
+      if (typeof base !== 'number' || typeof content !== 'number') continue;
+      const perKg = fixedToNumber8(fixedMultiply8(fixedUnits8(base), fixedUnits8(content)));
       q8 += fixedMultiply8(fixedMultiply8(fixedMultiply8(m8, fixedUnits8(part.massShare)), fixedUnits8(perKg)), fixedUnits8(part.assimilation));
     }
     if (q8 > ZERO8) out.set(row.id, fixedToNumber8(q8));

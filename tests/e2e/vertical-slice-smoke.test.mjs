@@ -112,6 +112,7 @@ test('零 mock 端到端烟测：宿主路由 6 步闭环（存读档经 menu �
       const mine = Object.values(st.accounts[id]).flatMap((byRes) => Object.entries(byRes).flatMap(([r, byKey]) => Object.values(byKey).map((v) => [r, v])));
       assert.deepEqual(mine, [[res, n]], `${id} 名下恰是开局铜钱`);
     }
+    const rowOfTable = (code, key) => dd.tableDocs[code].rows.find((r) => r.key === key).value;
     const home = dd.vocabDoc.families.starter_kit.entries[dd.tableDocs.gen.rows.find((r) => r.key === 'homeProvision').value];
     const resOfItem = (item) => Object.keys(dd.vocabDoc.families.resource.entries).find((k) => dd.vocabDoc.families.resource.entries[k].item === item);
     for (const h of alone) {
@@ -120,7 +121,25 @@ test('零 mock 端到端烟测：宿主路由 6 步闭环（存读档经 menu �
       const staple = held[resOfItem(home.staple)];
       assert.ok(Number.isSafeInteger(staple) && staple > 0, `${h} 有主食`);
       if (paid.includes(h)) { assert.equal(held[homeMoney(h).res], homeMoney(h).n, `${h} 开局铜钱`); delete held[homeMoney(h).res]; }
-      assert.deepEqual(held, { ...Object.fromEntries(home.items.map((x) => [resOfItem(x.item), x.n])), [resOfItem(home.staple)]: staple }, `${h} 名下恰是开局那一份`);
+      // 按天备的存货（盐）件数同主食按身体实发：导出包里没有身体读口，核范围（至少 1 件、不超过本物种体重分布上界、最大阶段食量因子下的件数），清单仍逐项全等。
+      const stores = {};
+      for (const p of home.pantry) {
+        const res = resOfItem(p.item);
+        stores[res] = held[res];
+        const itemRow = dd.dimensionDocs.find((d) => d.kind === 'item').rows[p.item];
+        const mat = dd.dimensionDocs.find((d) => d.kind === 'material').rows[itemRow.material[0].materialRef];
+        const { nutrient, assimilation } = rowOfTable('body', 'intake').supply.saltContent;
+        const each = itemRow.massKg * mat.edibleFraction * (1 - mat.moisture) * mat.nutrients[nutrient] * assimilation;
+        const species = dd.dimensionDocs.find((d) => d.kind === 'species').rows[dd.dimensionDocs.find((d) => d.kind === 'person').rows[h].species];
+        const top = species.bodyMassKg.clamp[1];
+        const curve = rowOfTable('body', 'saltCurve');
+        const at = curve.findIndex(([kg]) => kg >= top);
+        const [[x0, y0], [x1, y1]] = [curve[at - 1], curve[at]];
+        const perDay = (y0 + ((top - x0) / (x1 - x0)) * (y1 - y0)) * species.metabolismMult * Math.max(...rowOfTable('life', 'stages').map((x) => x.foodFactor));
+        const most = Math.ceil((p.days * perDay) / each);
+        assert.ok(Number.isSafeInteger(held[res]) && held[res] >= 1 && held[res] <= most, `${h} 的 ${res} ${held[res]} 应在 1..${most}`);
+      }
+      assert.deepEqual(held, { ...Object.fromEntries(home.items.map((x) => [resOfItem(x.item), x.n])), [resOfItem(home.staple)]: staple, ...stores }, `${h} 名下恰是开局那一份`);
     }
     const rec = st.created[holders[0]];
     const table = dd.dimensionDocs.find((d) => d.kind === rec.kind);

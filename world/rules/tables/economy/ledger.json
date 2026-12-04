@@ -96,6 +96,7 @@
     "res_oats": {"src_genesis": {"activeFromDay": 0, "activeToDay": 0, "limit": null}}, "res_parchment": {"src_genesis": {"activeFromDay": 0, "activeToDay": 0, "limit": null}},
     "res_quill_set": {"src_genesis": {"activeFromDay": 0, "activeToDay": 0, "limit": null}},
     "res_ration": {"src_genesis": {"activeFromDay": 0, "activeToDay": 0, "limit": null}},
+    "res_salt": {"src_genesis": {"activeFromDay": 0, "activeToDay": 0, "limit": null}},
     "res_whittling_knife": {"src_genesis": {"activeFromDay": 0, "activeToDay": 0, "limit": null}}
    },
    "source": "卷六 §2.5 :224（budget）；§4.22.1 :1239、§4.22 规则 3 :1260（src_genesis 只在第 0 日）；生效日窗口 activeFromDay/activeToDay 照李白 11-18 02:20 K3-40 裁定（卷六勘误另卡）",

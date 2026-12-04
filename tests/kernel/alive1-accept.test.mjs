@@ -1,6 +1,7 @@
 // ALIVE-1 PR-A 验收补充：来历起始物放置、负重、菜单总时间上限、断水、词表槽与固定取用点往返。真实引擎，不 mock；数据夹具用 bootRaw 在内存副本里改，仓库文件不动。
 // 期望值按数据与规则独立推算（不抄引擎当前输出）：放置按 outfit 三条规则手推；负重 = 名下各账户余额 × 物品行 massKg；往返 = ⌈2d ÷ 82.02⌉（负重比 < 0.5，去回同速）。
 // 清醒检查：现世界没有睡眠或昏迷的状态行，在副本里各加一行，经生产的状态写者 addStatus 写上（同 feat-s2-0a）；意识不足在副本里把意识贡献改为 0 造出。
+import { pantryResources, stapleResource } from '../support/newcomer-reserve.mjs';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { init, readWorld } from '../../server-plugin/index.mjs';
@@ -113,7 +114,7 @@ test('2. 负重：没背包的来历，carriedKg = 名下各账户余额 × 物�
   const massOf = (item) => rowsOf(g, 'item')[item].massKg;
   // 随身重量只算没有落点的批次；开局放在住处的燕麦不在身上（ALIVE-1，李白 12-01 批甲2）。
   const placed = accountsOf(g.engine, g.state, who).filter((a) => lotSpot(g.engine, g.state, a.account) !== null);
-  assert.deepEqual(placed.map((a) => a.resource), ['res_oats']);
+  assert.deepEqual(placed.map((a) => a.resource), [stapleResource(), ...pantryResources()].sort());
   const sum = (skip = []) => accountsOf(g.engine, g.state, who).filter((a) => lotSpot(g.engine, g.state, a.account) === null).reduce((s, a) => (res[a.resource].item === undefined || skip.includes(res[a.resource].item) ? s : s + a.balance * massOf(res[a.resource].item)), 0);
   const carried = () => loadOf(g.engine, g.state, who).carriedKg.value;
   assert.ok(Math.abs(carried() - sum()) < 1e-6, `${carried()} vs ${sum()}`);
