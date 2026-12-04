@@ -40,7 +40,7 @@ test('盐分只来自带盐分的东西；成人日需与储备按生理数据�
 test('小件廉价货一铜多件：钱不多的人缺一件的盐量，求购单是一枚钱要好几件', async () => {
   const { g, residents } = await openWorld(ROOT);
   // 农庄成人开局铜钱数（规则表 residentMoney）：村里手上就这点钱的人。
-  const little = ruleValue(g.engine.docData, 'economyLedger', 'residentMoney').byOrgKind.orgkind_village;
+  const little = Object(ruleValue(g.engine.docData, 'economyLedger', 'residentMoney')).byOrgKind.orgkind_village;
   const buyer = residents.find((id) => townOf(g, id) !== 'org_town_bs' && accountsOf(g.engine, g.state, id).filter((a) => coin(a.resource)).reduce((n, a) => n + a.balance, 0) === little);
   assert.ok(buyer, '前提：有手上只有农庄开局那点钱的村民');
   const now = g.state.clock?.minute ?? 0;
