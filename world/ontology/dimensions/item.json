@@ -3570,10 +3570,10 @@
    "origin": "bld_hw_forge"
   },
   "item_salt": {
-   "basis": "旧 world/meta/items.json：旧 id item_salt；massKg 取旧 weight（单件，kg）；material 取 mat_halite（单组主体、份额 1；按旧说明核定为单一料物品，design_spec 卷三乙:2064 M3b-10、:920 I-5）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_salt；massKg 按 1 克计量，一件即 1 g 散盐（计量单位约定，design_spec；亮圳 2026-12-04 21:06 拍板方案一）；material 取 mat_halite（单组主体、份额 1；按旧说明核定为单一料物品，design_spec 卷三乙:2064 M3b-10、:920 I-5）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "bulkForm": "bform_granule",
    "classes": [],
-   "massKg": 0.02,
+   "massKg": 0.001,
    "material": [
     {
      "group": "mgroup_body",

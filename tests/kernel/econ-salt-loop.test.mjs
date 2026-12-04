@@ -2,6 +2,7 @@
 // 期望值按数据手算（钠 AI 1.5 g/日 = 3.813 g 盐；可用储备 10.5 mmol/kg），不抄实跑出来的数。
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { saveSlot, loadSlot, replay_apply } from '../../server-plugin/index.mjs';
 import { supplyOf } from '../../server-plugin/rules/body/edible.mjs';
 import { ratesOf } from '../../server-plugin/rules/body/metabolism.mjs';
@@ -19,6 +20,7 @@ const ROOT = testTempRoot('econ-salt-');
 after(() => removeTempRoot(ROOT));
 const SALT = 'res_salt';
 const coin = (r) => r.startsWith('res_coin');
+const massKgOf = (item) => JSON.parse(readFileSync(new URL('../../world/ontology/dimensions/item.json', import.meta.url), 'utf8')).rows[item].massKg;
 
 test('盐分只来自带盐分的东西；成人日需与储备按生理数据算', async () => {
   const { g, residents } = await openWorld(ROOT);
@@ -48,8 +50,8 @@ test('小件廉价货一铜多件：钱不多的人缺一件的盐量，求购�
   const salt = courses.find((c) => c.row.id === 'bneed_salt');
   const home = rowsOf(g)[buyer].homePlace;
   const known = { [home]: { bneed_salt: { item: 'item_salt', won: 1, lost: 0 }, bneed_satiety: { item: 'item_oats', won: 1, lost: 0 } } };
-  // 亏空恰一件盐能填平（手算：一件 0.02 kg × 每千克实得 ÷ 储备份数），照说只要买一件。
-  const one = BigInt(Math.floor(supplyOf(g.engine, g.state, buyer, 'item_salt', 0.02).get('bneed_salt') / (bodyView(g.engine, g.state, buyer).massKg.value * 0.12273) * 1e8));
+  // 亏空恰一件盐能填平（手算：一件的质量读物品数据 × 每千克实得 ÷ 储备份数），照说只要买一件。
+  const one = BigInt(Math.floor(supplyOf(g.engine, g.state, buyer, 'item_salt', massKgOf('item_salt')).get('bneed_salt') / (bodyView(g.engine, g.state, buyer).massKg.value * 0.12273) * 1e8));
   reconcileBids(g.engine, g.state, buyer, now, [{ ...salt, s: one - 1000n }], courses, known, now + 600, []);
   const offer = g.state.tradeOffers.offers.find((o) => o.maker === buyer && o.want.resource === SALT);
   assert.ok(offer, '挂出了求购单');
