@@ -317,12 +317,15 @@ test('6. 眼前有粮、只是这会儿吃不下：不挂求购单（手上的�
   ok(runTransaction(g.engine, g.state, (tx) => { to = openAccount(g.engine, g.state, b2, { kind: OATS, key: gift.split('/')[3] }, 'purpose_general', tx); }));
   ok(g.submitProposal({ effects: [{ op: 'transfer', from: gift, to, qty: 20 }] }));
   until(g, () => openBids(g, b2).length === 0, 1440, 1);
+  // 在家拿到的粮会归户放下（李白 12-04 裁定）：手上的与家里的一起算眼前的粮（这一户开头已断粮，家里的就是这批）。
+  const oatsOf = () => held(g, b2, OATS) + held(g, rowsOf(g)[b2].household, OATS);
+  assert.equal(oatsOf(), 20, '前提：这 20 件还在他手上或家里');
   let felt = 0;
-  for (let t = 0; t < 1440 && held(g, b2, OATS) > 0; t += 1) {
+  for (let t = 0; t < 1440 && oatsOf() > 0; t += 1) {
     ok(g.advance(1));
-    if (held(g, b2, OATS) === 0) break;
+    if (oatsOf() === 0) break;
     if (oatsHunger(g, b2) > 0n) felt += 1;
-    assert.equal(openBids(g, b2).length, 0, `手上还有 ${held(g, b2, OATS)} 件燕麦却挂了求购单`);
+    assert.equal(openBids(g, b2).length, 0, `眼前还有 ${oatsOf()} 件燕麦却挂了求购单`);
   }
   assert.ok(felt >= 1, '前提：确有手上有粮、仍觉得饿（吃不下）的时候');
   assert.ok(lifeLog(g).get(b2).ate > 0, '前提：他吃过手上的粮（胃装过）');

@@ -13,6 +13,7 @@
 // 赶集（李白 12-03 裁定 Q3）：五日一集的集日白天可以直接去；非集日赶市只凭亲见：人在市集上看到别人求购（minds.<本人>.demand）、卖货（minds.<本人>.supply），或自己在那儿成交过；没见闻不空跑，饿了照旧原地挂单。
 // 上市（economy/surplus.mjs）：见过有人要、没感觉到需要（或有补不了的需要而没钱）、又没工可做时，自家有超出边际的货就从住处拿起来挑到本聚落市集应单（或照亲历成交价挂卖单）；
 //   到了市集没卖出去，记下当时的余量（minds.<本人>.stall），自家有人记着不低于此刻余量的扑空就先不去（那人下一次睡下即忘）。补不了需要、手上有钱又无事可做的，走去市集挂求购单。
+// 归户（李白 12-04）：回到自己住处，随身的吃用货转给家户放在家里（bringHome），否则买来的盐只有买主自己够得着。
 // 缺件与备货（李白 12-03 城乡回流①）：缺着器物（trade-mind.mjs#lacksOf）又没有感觉到的需要时，集日去市集挂求购单；有手艺的人集日去市集看看，
 //   见到的求购记在 minds.<本人>.orders，照它备货（work-mind.mjs），集日带去应单。吃喝睡永远排在前面。
 // 只有开局安置的居民有这份记录；玩家的化身由玩家拿主意，没有记录，不按“是不是玩家”分支。代码不认任何动作、物品、地点、需要或材料代号。
@@ -26,7 +27,7 @@ import { fixedDivide8, fixedMultiply8, fixedUnits8 } from '../../kernel/det-math
 import { ruleValue } from '../load/registry.mjs';
 import { terminated } from '../body/action-capacity.mjs';
 import { supplyOf } from '../body/edible.mjs';
-import { accountsOf, isSpendable, lotSpot, parseAccount, physicalItemOf } from '../economy/ledger.mjs';
+import { accountsOf, isPiece, isSpendable, lotSpot, openAccount, parseAccount, physicalItemOf, post, takePairs, transfer } from '../economy/ledger.mjs';
 import { governorOf } from '../polity/govern.mjs';
 import { placeChainOf, placeOf } from '../place/zone.mjs';
 import { atHand } from '../place/reach.mjs';
@@ -40,7 +41,7 @@ import { stomachEasesAt } from '../status/stomach.mjs';
 import { perceivedAt8, stageMarks8 } from '../status/urge.mjs';
 import { walkMinutes } from '../travel/walk.mjs';
 import { unslowedPieces } from '../travel/trip.mjs';
-import { buyFromAsks, goodsSpare, hasMedium, lacksOf, needsToBuy, reconcileAsks, reconcileBids, sellSurplus, sightedAt, tradedAt } from '../economy/trade-mind.mjs';
+import { buyFromAsks, goodsSpare, hasMedium, isMedium, lacksOf, needsToBuy, reconcileAsks, reconcileBids, sellSurplus, sightedAt, tradedAt } from '../economy/trade-mind.mjs';
 import { householdOf, marketDay, marketOf, pantryOf } from '../economy/surplus.mjs';
 
 /** @typedef {import('../status/ingest.mjs').IngestEngine & import('../status/sleep.mjs').SleepEngine & import('../travel/walk.mjs').WalkEngine} MindEngine */
@@ -206,6 +207,7 @@ export function decide(engine, state, id, at) {
   // 同地有人求购、本人手边相对富余的货，先应单（economy/trade-mind.mjs；卖了之后手边的货现读）。买到货的人是当面拿到的，下一分钟就会再想（手上正忙的做完再想）。
   /** @type {import('../economy/trade-mind.mjs').TradeEvent[]} 买卖事务发出的事件 */
   const events = [];
+  heard(engine, state, bringHome(engine, state, id, at), at + 1);
   const market = marketOf(engine, state, id);
   if (market !== null) notice(engine, state, id, at, market, courses);
   const orders = market === null ? {} : noteOrders(engine, state, id, at, market, courses);
@@ -311,6 +313,35 @@ export function decide(engine, state, id, at) {
   remember(engine, state, id, { known, goal: null, wake, job });
   trade(wake);
   return events;
+}
+
+/**
+ * 到了自己住处，随身的吃用货归户（李白 12-04 裁定）：能补本人需要、不是交换媒介的散货，经账本转给家户、放在脚下，家里人都用得上。
+ * 只归家户没有富余可卖的（pantry.spare 为 0）：有富余的正是要挑去卖的，归了又取会来回倒。取来装在容器里的不能散放，不归。返回此刻在家、因此知道有东西了的家里人。
+ * @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @returns {string[]}
+ */
+function bringHome(engine, state, id, at) {
+  const { house, members } = householdOf(engine, state, id);
+  const here = placeOf(engine, state, id);
+  const { homeKinds, reason } = Object(ruleValue(engine.docData, 'social', 'stow'));
+  if (house === null || here === null || !holdingsOf(engine, state, id).some((e) => e.subject === here && homeKinds.includes(e.kind))) return [];
+  const carried = accountsOf(engine, state, id).filter((a) => a.balance > 0 && isSpendable(engine, a.purpose) && !isPiece(engine, a.account) && lotSpot(engine, state, a.account) === null
+    && !isMedium(engine, a.resource) && physicalItemOf(engine, a.resource) !== null && !takePairs(engine).some((t) => t.product === a.resource));
+  if (carried.length === 0) return [];
+  const pantry = pantryOf(engine, state, id, at);
+  const courses = needCourses(engine, state, id, at);
+  const goods = carried.filter((a) => courses.some((c) => pieceRelief(engine, state, id, String(physicalItemOf(engine, a.resource)), c) > 0n) && pantry.spare(a.resource) === 0);
+  if (goods.length === 0) return [];
+  const spot = Object(dim(engine, state, kindOfEntity(engine, state, id), id, 'pos').value);
+  const r = runTransaction(engine, state, (tx) => {
+    for (const a of goods) {
+      const to = openAccount(engine, state, house, { kind: a.resource }, a.purpose, tx);
+      transfer(engine, state, { from: a.account, to, resource: a.resource, qty: a.balance, reason }, tx);
+      post(engine, state, { legs: [{ account: to, delta: -a.balance }, { account: to, delta: a.balance, lot: { splitFrom: parseAccount(engine, to).key, spot } }], reason, refs: { holder: house } }, tx);
+    }
+  });
+  if (!r.ok) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${id} cannot bring goods home: ${String(r.code)}`);
+  return members.filter((m) => m !== id && placeOf(engine, state, m) === here);
 }
 
 /** 人在市集上看到的记下来。 @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @param {string} market @param {ReadonlyArray<Course>} courses */

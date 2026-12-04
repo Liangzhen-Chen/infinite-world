@@ -68,6 +68,8 @@ async function world(tag) {
   const npc = residentAt(g, zoneOf(g, avatar));
   const place = zoneOf(g, npc);
   for (const res of [COIN, RATION]) grant(g, npc, res, 20);
+  // 开局存盐按户错峰（李白 12-04 裁定）：口粮也含盐，居民家里盐少时守卫会不许卖口粮；前提补足存盐，让他们手上的口粮确有富余。
+  grant(g, npc, 'res_salt', 200);
   ok(g.submitProposal({ effects: [{ op: 'move', subject: avatar, to: place }] }));
   assert.equal(zoneOf(g, avatar), place, '前提：化身走到居民所在');
   return { g, avatar, npc, place };

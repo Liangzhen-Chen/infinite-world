@@ -66,7 +66,7 @@ for (const days of [0, 1, 10]) {
     // 化身另在落脚处领一份口粮（不带器具），同样从外来者储备划拨。
     const { [STAPLE]: ate, res_ln: ln, ...rest } = heldBy(g, avatar);
     assert.deepEqual(rest, { ...kit, ...pantry });
-    for (const [res, n] of Object.entries(pantry)) assert.equal(reserveLeft(g.state, res), saltBefore[res] - n, `${res} 储备余量 = 存入 − 实发`);
+    for (const [res, n] of Object.entries({ ...Object.fromEntries(Object.keys(PANTRY).map((r) => [r, 0])), ...pantry })) assert.equal(reserveLeft(g.state, res), saltBefore[res] - n, `${res} 储备余量 = 存入 − 实发`);
     assert.equal(ln, 1, '长生元核恰 1 枚');
     assert.equal(reserveLeft(g.state, 'res_ln'), 0, '元核已从储备认领');
     assert.ok(ate >= 1, '落脚口粮至少 1 件');

@@ -1,8 +1,9 @@
 // 城乡回流①陶罐链的规则单测（真实开局，不 mock、不改数据）。期望值按数据行手算：
-// 素面陶罐 wearPerUse 0.0143：69 次后耐久 1 − 69×0.0143 = 0.0133，第 70 次归零碎裂；罐 0.6 kg、碎陶片 0.05 kg，碎出 12 片。
+// 素面陶罐单次磨损 w 读物品数据，用满 N = ⌈1 ÷ w⌉ 次归零碎裂（w = 0.0025 时 N = 400，倒数第二次后剩 0.0025）；罐 0.6 kg、碎陶片 0.05 kg，碎出 12 片。
 // 固体取用：陶土 1 件 1 kg，挖土 7 kg/分钟；白石镇陶土堆 40 m³ × 1800 kg/m³ = 72000 件。
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { accountsOf, lotSpot, openAccount, post, stockTakeAvailable, takePairs } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
@@ -17,6 +18,10 @@ const root = (tag) => { const r = testTempRoot(tag); ROOTS.push(r); return r; };
 after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });
 
 const POT = 'item_clay_pot';
+const PER = JSON.parse(readFileSync(new URL('../../world/ontology/dimensions/item.json', import.meta.url), 'utf8')).rows[POT].wearPerUse;
+/** 用满几次碎；用了 n 次后剩的耐久（按万分之一整数算，避开浮点尾差）。 */
+const USES = Math.ceil(10000 / Math.round(PER * 10000));
+const after_ = (n) => (10000 - n * Math.round(PER * 10000)) / 10000;
 const lots = (g, who, resource) => accountsOf(g.engine, g.state, who).filter((a) => a.resource === resource && a.balance > 0);
 const total = (g, who, resource) => lots(g, who, resource).reduce((s, a) => s + a.balance, 0);
 const tx = (g, f) => { let out; const r = runTransaction(g.engine, g.state, (t) => { out = f(t); }); assert.equal(r.ok, true, JSON.stringify(r.code)); return out; };
@@ -30,7 +35,7 @@ function twoNewPots(g, who) {
   });
 }
 
-test('磨损：散货头一次用分出一件建实例；第 70 次碎成 12 片等质量碎陶落脚下，记下原有件数；守恒', async () => {
+test('磨损：散货头一次用分出一件建实例；用满次数碎成 12 片等质量碎陶落脚下，记下原有件数；守恒', async () => {
   const { g, who } = await openWorld(root('wear-'));
   const account = twoNewPots(g, who);
   const had = ownedCount(g.engine, g.state, who, 'res_clay_pot');
@@ -42,11 +47,11 @@ test('磨损：散货头一次用分出一件建实例；第 70 次碎成 12 片
   const piece = made[0];
   const instance = piece.split('/').at(-1).replace(/^lot_i_/, '');
   assert.equal(g.state.accounts[who].purpose_general.res_clay_pot[account.split('/').at(-1)], 1, '散货剩一件没用过');
-  assert.equal(g.state.created[instance].props.durability, 0.9857);
-  for (let n = 2; n <= 69; n += 1) assert.equal(use(piece), false, `第 ${n} 次`);
-  assert.equal(g.state.created[instance].props.durability, 0.0133);
+  assert.equal(g.state.created[instance].props.durability, after_(1));
+  for (let n = 2; n < USES; n += 1) assert.equal(use(piece), false, `第 ${n} 次`);
+  assert.equal(g.state.created[instance].props.durability, after_(USES - 1));
   assert.equal(total(g, who, 'res_potsherd'), 0);
-  assert.equal(use(piece), true, '第 70 次碎');
+  assert.equal(use(piece), true, `第 ${USES} 次碎`);
   assert.equal(lots(g, who, 'res_clay_pot').some((a) => a.account === piece), false);
   assert.equal(ownedCount(g.engine, g.state, who, 'res_clay_pot'), had - 1);
   const shards = lots(g, who, 'res_potsherd');

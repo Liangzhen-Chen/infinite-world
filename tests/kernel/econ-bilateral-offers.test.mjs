@@ -82,6 +82,8 @@ async function world(tag, opts = {}) {
   const avatar = spawn(g);
   const p = pairAt(g, zoneOf(g, avatar));
   for (const who of [p.a, p.b, avatar]) { grant(g, who, COIN, 40); grant(g, who, RATION, 20); }
+  // 开局存盐按户错峰（李白 12-04 裁定）：口粮也含盐，居民家里盐少时守卫会不许卖口粮；前提补足存盐，让他们手上的口粮确有富余。
+  for (const who of [p.a, p.b]) grant(g, who, 'res_salt', 200);
   return { g, avatar, ...p };
 }
 /** 化身走到 place（真实 move 原语）。 */

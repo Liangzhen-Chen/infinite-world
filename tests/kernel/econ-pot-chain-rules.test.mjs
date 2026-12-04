@@ -1,7 +1,8 @@
 // 城乡回流①陶罐链：见闻、堆有限、负重、同户缺件、无容器兜底（真实开局，不 mock、不改数据）。
-// 数据手算：陶土 1 件 1 kg、堆 40 m³ × 1800 kg/m³ = 72000 件；一批 4 土 + 1 柴出 5 只罐；陶罐用 70 次碎。
+// 数据手算：陶土 1 件 1 kg、堆 40 m³ × 1800 kg/m³ = 72000 件；一批 4 土 + 1 柴出 5 只罐；陶罐用满 ⌈1 ÷ wearPerUse⌉ 次碎（读物品数据）。
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { accountsOf, openAccount, post, postStockTake, stockTakeAvailable, physicalItemOf } from '../../server-plugin/rules/economy/ledger.mjs';
@@ -124,6 +125,8 @@ test('只认本人常住聚落的原料堆：村里人有手艺也不跨聚落�
   assert.equal(supplyStep(g.engine, g.state, villager, { [POTS]: 2 }), null);
 });
 
+const USES = Math.ceil(1 / JSON.parse(readFileSync(new URL('../../world/ontology/dimensions/item.json', import.meta.url), 'utf8')).rows.item_clay_pot.wearPerUse);
+
 test('同户两人各碎一只罐：缺件按户算两只；一人挂了单，另一人不再重复缺', async () => {
   const { g, residents } = await openWorld(root('house-'));
   const rows = rowsOf(g);
@@ -139,11 +142,13 @@ test('同户两人各碎一只罐：缺件按户算两只；一人挂了单，�
   const had = ownedCount(g.engine, g.state, a, POTS);
   for (const [i, who] of [a, b].entries()) {
     let account = mine[i];
-    for (let n = 1; n <= 70; n += 1) {
+    // 开局那两只已经用过一阵，认新分出来的这只要看第一次用之前没有它。
+    const had0 = new Set(accountsOf(g.engine, g.state, who).map((x) => x.account));
+    for (let n = 1; n <= USES; n += 1) {
       const count = ownedCount(g.engine, g.state, who, POTS);
       const broke = tx(g, (t) => wearOnce(g.engine, g.state, { holder: who, account, item: 'item_clay_pot', had: count }, t));
-      assert.equal(broke, n === 70);
-      if (n === 1) account = accountsOf(g.engine, g.state, who).find((x) => x.resource === POTS && x.balance > 0 && x.key.startsWith('lot_i_') && x.account !== account && g.state.created[x.key.slice('lot_i_'.length)]?.props.durability < 1).account;
+      assert.equal(broke, n === USES);
+      if (n === 1) account = accountsOf(g.engine, g.state, who).find((x) => x.resource === POTS && x.balance > 0 && x.key.startsWith('lot_i_') && !had0.has(x.account) && g.state.created[x.key.slice('lot_i_'.length)]?.props.durability < 1).account;
     }
   }
   assert.equal(ownedCount(g.engine, g.state, a, POTS), had - 2);

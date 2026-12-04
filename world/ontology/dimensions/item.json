@@ -1560,7 +1560,7 @@
    "origin": "loc_bs"
   },
   "item_clay_pot": {
-   "basis": "旧 world/meta/items.json：旧 id item_clay_pot；massKg 取旧 weight（单件，kg）；wearPerUse 取 1 ÷ 旧 durability 70（旧 durability 是可用次数）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）；陶罐 的 maxLoadKg 2.25 kg、sealed 假（ALIVE-1 PR-A P8、P9，李白依亮圳 2026-11-30 11:05 授权批复，design_spec，暂定·待试玩标定）：承重按卷三乙:1066 示例 item_glazed_jar（20 L、30 kg）折算的每升 1.5 kg 乘本件容积 1.5 L，只借用比例，示例是釉陶瓮、与本件不是同一种器具，不是按装满水的重量倒推；封口按卷三乙 K-1（水桶、碗、染缸盛得住液体但不密封）与水的物态 needsSealed 假（李白裁定 P9），按同类敞口器具取假。文献没找到",
+   "basis": "旧 world/meta/items.json：旧 id item_clay_pot；massKg 取旧 weight（单件，kg）；wearPerUse 取 1 ÷ 400 次（design_spec，暂定·待试玩标定；李白 12-04 裁定：参考民族考古学提水陶罐半年至一年以上的使用寿命范围，原文与页码未核，故不标 literature；实跑约 0.8 次/日 ≈ 1.4 年）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）；陶罐 的 maxLoadKg 2.25 kg、sealed 假（ALIVE-1 PR-A P8、P9，李白依亮圳 2026-11-30 11:05 授权批复，design_spec，暂定·待试玩标定）：承重按卷三乙:1066 示例 item_glazed_jar（20 L、30 kg）折算的每升 1.5 kg 乘本件容积 1.5 L，只借用比例，示例是釉陶瓮、与本件不是同一种器具，不是按装满水的重量倒推；封口按卷三乙 K-1（水桶、碗、染缸盛得住液体但不密封）与水的物态 needsSealed 假（李白裁定 P9），按同类敞口器具取假。文献没找到",
    "breaksInto": "item_potsherd",
    "classes": [
     "comp_container"
@@ -1571,7 +1571,7 @@
    "origin": "loc_bs",
    "sealed": false,
    "volumeCapacity": 1.5,
-   "wearPerUse": 0.0143
+   "wearPerUse": 0.0025
   },
   "item_potsherd": {
    "basis": "design_spec，暂定·待试玩标定：陶器摔碎后的残片，一片 0.05 kg（拳心大小、壁厚约 5 mm 的陶片约几十克），整除陶罐 0.6 kg 得 12 片；耗尽耐久的陶器按质量守恒转成它",
