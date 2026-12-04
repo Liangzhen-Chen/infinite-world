@@ -40,7 +40,7 @@ import { stomachEasesAt } from '../status/stomach.mjs';
 import { perceivedAt8, stageMarks8 } from '../status/urge.mjs';
 import { walkMinutes } from '../travel/walk.mjs';
 import { unslowedPieces } from '../travel/trip.mjs';
-import { buyFromAsks, goodsSpare, hasMedium, lacksOf, reconcileAsks, reconcileBids, sellSurplus, sightedAt, tradedAt } from '../economy/trade-mind.mjs';
+import { buyFromAsks, goodsSpare, hasMedium, lacksOf, needsToBuy, reconcileAsks, reconcileBids, sellSurplus, sightedAt, tradedAt } from '../economy/trade-mind.mjs';
 import { householdOf, marketDay, marketOf, pantryOf } from '../economy/surplus.mjs';
 
 /** @typedef {import('../status/ingest.mjs').IngestEngine & import('../status/sleep.mjs').SleepEngine & import('../travel/walk.mjs').WalkEngine} MindEngine */
@@ -460,9 +460,9 @@ function setOut(engine, state, id, known, courses, chain, market, saving) {
 function buyTrip(engine, state, id, at, market, unmet, courses, lacks, known, chain) {
   if (market === null || (unmet.length === 0 && lacks.length === 0) || placeOf(engine, state, id) === market || !hasMedium(engine, state, id, courses)) return null;
   if (!marketDay(engine, at).open && (unmet.length === 0 || (readPath(state, engine.P.minds_supply(id)) !== market && !tradedAt(engine, state, id, market)))) return null;
-  // 出门正是为了解决的需要（含它们的溢出下级，如饿到动用储备）不拦这一趟，否则快饿死的人反而不去买粮。
+  // 这趟确实去买的需要（含它们的溢出下级，如饿到动用储备）不拦，否则快饿死的人反而不去买粮；不去买的（如缺水）照拦。
   const saving = new Set();
-  for (const c of unmet) for (let x = c; x !== undefined; x = below(courses, x)) saving.add(x.row.id);
+  for (const c of needsToBuy(engine, state, id, unmet, courses, known)) for (let x = c; x !== undefined; x = below(courses, x)) saving.add(x.row.id);
   return setOut(engine, state, id, known, courses, chain, market, saving);
 }
 

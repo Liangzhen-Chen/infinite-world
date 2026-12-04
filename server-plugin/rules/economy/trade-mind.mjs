@@ -236,6 +236,24 @@ function deadly(courses, c) {
   return c.row.lethal8 !== null || (to !== undefined && deadly(courses, to));
 }
 
+/** 记得的取用点上能白取到的物品。 @param {TradeMindEngine} engine @param {object} state @param {Record<string, Record<string, {item: string}>>} known */
+const freeItems = (engine, state, known) => new Set(Object.keys(known).flatMap((p) => drawnAt(engine, state, p).map((d) => physicalItemOf(engine, d.product))));
+
+/**
+ * 补不了的需要里，这趟赶集打算花钱买来解决的那些：选货、付款账户与出价（bidsFor）同一套，记得哪儿能白取的（如水）不算去买。
+ * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {ReadonlyArray<Course>} unmet @param {ReadonlyArray<Course>} courses @param {Record<string, Record<string, {item: string}>>} known @returns {Course[]}
+ */
+export function needsToBuy(engine, state, id, unmet, courses, known) {
+  const free = freeItems(engine, state, known);
+  return unmet.filter((c) => {
+    const place = Object.keys(known).sort().find((p) => known[p][c.row.id] !== undefined);
+    if (place === undefined || free.has(known[place][c.row.id].item)) return false;
+    const item = known[place][c.row.id].item;
+    const resource = readable(() => resourceOfItem(engine, item));
+    return resource !== null && pieceRelief(engine, state, id, item, c) > 0n && payingAccount(engine, state, id, resource, courses) !== null;
+  });
+}
+
 /**
  * 这条需要这一次能动用多少钱（purse）、一次要几件（q）。致死的需要照旧：整户余额、刚好填平亏空的件数。
  * 不致死的需要不得把整个钱包按自己一项瓜分（李白 12-03 第二轮裁定 3a）：按安全边际总件数分摊，分母里加上本人要花钱买的致死口粮件数
@@ -248,7 +266,7 @@ function allowance(engine, state, id, courses, c, piece, w, known) {
   const n = piecesToLast(engine, state, id, c, piece);
   if (deadly(courses, c)) return { purse: w, q, n };
   const places = Object.keys(known).sort();
-  const free = new Set(places.flatMap((p) => drawnAt(engine, state, p).map((d) => physicalItemOf(engine, d.product))));
+  const free = freeItems(engine, state, known);
   const food = courses.filter((x) => deadly(courses, x)).reduce((sum, x) => {
     const item = places.map((p) => known[p][x.row.id]?.item).find((i) => i !== undefined);
     const each = item === undefined || free.has(item) ? 0n : pieceRelief(engine, state, id, item, x);

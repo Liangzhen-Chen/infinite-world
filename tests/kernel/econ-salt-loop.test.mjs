@@ -96,6 +96,11 @@ test('45 天：村里的铜钱经买盐流到镇上', async () => {
   assert.ok(paid > 0, `村付盐钱 ${paid}`);
 });
 
+test('45 天：有村民一枚钱买到两件以上的盐', async () => {
+  const { fromVillage } = await world45();
+  assert.ok(fromVillage.some((r) => r.legs.find((l) => coin(l.resource)).qty === 1 && r.legs.find((l) => l.resource === SALT).qty >= 2));
+});
+
 test('45 天：村民买到盐之后吃的正是随身买来的那批', async () => {
   const { g, fromVillage } = await world45();
   const eaten = g.logBook.entries.filter((e) => e.verb === 'verb_consume' && e.payload.item === 'item_salt');

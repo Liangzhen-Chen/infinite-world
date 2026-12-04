@@ -9,7 +9,8 @@ import { decide } from '../../server-plugin/rules/act/mind.mjs';
 import { pickDirection } from '../../server-plugin/rules/act/work-mind.mjs';
 import { reconcileBids } from '../../server-plugin/rules/economy/trade-mind.mjs';
 import { marketOf } from '../../server-plugin/rules/economy/surplus.mjs';
-import { accountsOf, lotSpot } from '../../server-plugin/rules/economy/ledger.mjs';
+import { accountsOf, lotSpot, post } from '../../server-plugin/rules/economy/ledger.mjs';
+import { pantryOf } from '../../server-plugin/rules/economy/surplus.mjs';
 import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
 import { drawnAt } from '../../server-plugin/rules/place/resource-field.mjs';
 import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
@@ -74,6 +75,35 @@ test('重度饥饿、口渴正常、手上有钱的人仍会出门去市集买�
   assert.equal(after1(g, id, market), market);
 });
 
+/** 新开一局：手上没钱、只缺储备的农庄居民（补不了又没钱，唯一的路是挑余货去卖）；拿主意后够走一趟单程的时间里到没到过市集。 */
+async function brokeSellerReaches(tag, reserve) {
+  const { g, residents } = await open(tag);
+  // 身上没背水和粮的人（背满了就拿不起余货，看不出守卫）。
+  const id = pick(g, residents, (r) => townOf(g, r) !== 'org_town_bs' && pantryOf(g.engine, g.state, r, now(g)).spare('res_oats') > 0
+    && !accountsOf(g.engine, g.state, r).some((x) => ['res_water', 'res_oats'].includes(x.resource) && x.balance > 0));
+  const market = marketOf(g.engine, g.state, id);
+  tx(g, (t) => {
+    for (const a of accountsOf(g.engine, g.state, id).filter((x) => x.resource.startsWith('res_coin') && x.balance > 0)) {
+      post(g.engine, g.state, { legs: [{ account: a.account, delta: -a.balance }, { sink: 'sink_loss', resource: a.resource, qty: a.balance }], reason: 'verb_take' }, t);
+    }
+  });
+  for (const status of ['status_hungry', 'status_salt_deficit', 'status_sleepy', 'status_thirsty']) deficit(g, id, status, 0);
+  deficit(g, id, 'status_starving', reserve);
+  const minutes = walkMinutes(g.engine, g.state, id, market) + 60;
+  decide(g.engine, g.state, id, now(g));
+  for (let passed = 0; passed < minutes; passed += 5) {
+    assert.equal(g.advance(5).ok, true);
+    if (placeOf(g.engine, g.state, id) === market) return true;
+  }
+  return false;
+}
+
+test('卖货出门不享受买救命粮的放行：储备亏空越过最重档的人不挑余货上市', async () => {
+  // 对照先行：亏空还没到最重档，同样的处境会走到市集。
+  assert.equal(await brokeSellerReaches('salt-rule-sell-ok-', 0.5), true, '没到最重档：走到市集');
+  assert.equal(await brokeSellerReaches('salt-rule-sell-', 0.7), false, '越过最重档：不为卖货出远门');
+});
+
 test('打水不绕远：记得的取用点只剩别的聚落里比市集还远的一处时，直接去市集', async () => {
   const { g, residents } = await open('salt-rule-water-');
   const farWater = (r, market) => g.engine.bake.placeTree.byLevel.find((p) => drawnAt(g.engine, g.state, p).length > 0
@@ -107,5 +137,8 @@ test('一种货既填肚子又带盐：求购单整组按填肚子那条出，�
   const alone = offers();
   assert.equal(alone.length, 1);
   reconcileBids(g.engine, g.state, buyer, now(g), [food, salt], courses, known, now(g) + 600, []);
+  assert.deepEqual(offers(), alone);
+  // 缺盐排在前面也一样：不是先到先得。
+  reconcileBids(g.engine, g.state, buyer, now(g), [salt, food], courses, known, now(g) + 600, []);
   assert.deepEqual(offers(), alone);
 });
