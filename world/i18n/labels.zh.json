@@ -87,6 +87,21 @@
  "why_no_container": {
   "label": "身上没有还装得下的容器"
  },
+ "hmethod_excavate": {
+  "label": "挖土"
+ },
+ "hmethod_gather_wood": {
+  "label": "拾柴"
+ },
+ "recipe_fire_clay_pot": {
+  "label": "烧素面陶罐"
+ },
+ "skill_craft_pottery": {
+  "label": "制陶"
+ },
+ "why_too_heavy": {
+  "label": "身上背不动更多了"
+ },
  "why_no_place": {
   "label": "不在任何已知的地点"
  },
@@ -1913,6 +1928,9 @@
  },
  "item_clay_pot": {
   "label": "素面陶罐"
+ },
+ "item_potsherd": {
+  "label": "碎陶片"
  },
  "item_clay_roof_tile": {
   "label": "叠搭弧瓦"
@@ -4271,6 +4289,9 @@
  },
  "res_clay_pot": {
   "label": "素面陶罐"
+ },
+ "res_potsherd": {
+  "label": "碎陶片"
  },
  "res_clay_roof_tile": {
   "label": "叠搭弧瓦"

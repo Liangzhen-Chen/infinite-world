@@ -708,6 +708,9 @@ function requireCommandable(engine, state, from, text) {
   if (!controlledByPlayer(engine, state, from.holder)) throw new KernelError('E-ACT-PRECONDITION', {}, `transfer: ${text} belongs to ${from.holder}, who is not under the player's control`);
 }
 
+/** 这个账户是不是单件实例批次（账户键带 instanceLotPrefix）：里面只有那一件，不能再往里收货。 @param {LedgerEngine} engine @param {string} account @returns {boolean} */
+export const isPiece = (engine, account) => parseAccount(engine, account).key.startsWith(String(Object(ruleValue(engine.docData, LEDGER, 'account')).instanceLotPrefix));
+
 /**
  * 账户对应的物品行 id（存放、吃喝、移交与菜单候选筛选 account.physical 同用这一处）；账户的资源不是实物（资源条目没有 outfit.resourceItemField，如份额、债权）即 null。
  * @param {LedgerEngine} engine @param {string} resource @returns {string | null}
@@ -764,18 +767,19 @@ export const TRANSFER_WRITER = registerPrimitiveWriter('rules/economy/ledger.mjs
 // 水源账户在储备分区（stockOpening.purpose，trackOutflow 真）：扣水经 post 自动记入 outflowTotals，就是每处水源的取水累计，不另存一份；stockRemainders 是“分母为 D 的余数”（卷二 §3.3 第 5 条）。
 // 一种存量资源只对应一种产物（否则 outflowTotals 分不清扣的是哪种产物的账）；一种产物可对应多种存量资源，D 须相同。
 const TAKE = 'stockTake';
-const TAKE_MEMO = Object.freeze({ ratio: 'rules/economy/ledger.mjs#stockTakeRatio', pairs: 'rules/economy/ledger.mjs#takePairs', piece: 'rules/economy/ledger.mjs#stockTakePiece' });
+const TAKE_MEMO = Object.freeze({ ratio: 'rules/economy/ledger.mjs#stockTakeRatio', pairs: 'rules/economy/ledger.mjs#takePairs', all: 'rules/economy/ledger.mjs#allPairs', piece: 'rules/economy/ledger.mjs#stockTakePiece' });
 const STOCK_OPENING = 'stockOpening';
 const KIND = Object.freeze({ item: 'item', material: 'material' });
+const MATTER_FAMILY = 'matter';
 const TAKE_DIM = Object.freeze({ density: 'density', mass: 'massKg', composition: 'material' });
 const COMPOSITION = Object.freeze({ ref: 'materialRef', share: 'share' });
 const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
 
-/** rules.economyLedger.stockTake 加上存量资源条目指向材料的字段名与水源所在的储备分区（都取自 stockOpening，与开局入账同一处）。 @param {LedgerEngine} engine @returns {{source: string, sink: string, purpose: string, reason: string, productField: string, phase: string, stockField: string, reserve: string}} */
+/** rules.economyLedger.stockTake 加上存量资源条目指向材料的字段名与水源所在的储备分区（都取自 stockOpening，与开局入账同一处）。 @param {LedgerEngine} engine @returns {{source: string, sink: string, purpose: string, reason: string, productField: string, phase: string, spillSink: string, stockField: string, reserve: string}} */
 export function stockTakeRule(engine) {
   const v = Object(ruleValue(engine.docData, LEDGER, TAKE));
   const o = Object(ruleValue(engine.docData, LEDGER, STOCK_OPENING));
-  return { source: String(v.source), sink: String(v.sink), purpose: String(v.purpose), reason: String(v.reason), productField: String(v.productField), phase: String(v.phase), stockField: String(o.resourceField), reserve: String(o.purpose) };
+  return { source: String(v.source), sink: String(v.sink), purpose: String(v.purpose), reason: String(v.reason), productField: String(v.productField), phase: String(v.phase), spillSink: String(v.spillSink), stockField: String(o.resourceField), reserve: String(o.purpose) };
 }
 
 /** 某 kind 的一行（读维度表原行，不读 state：换算比只取静态材料与物品行，加载期与运行期同一读法）。没有即 E-DIM-REF-MISSING。 @param {LedgerEngine} engine @param {string} kind @param {string} id @returns {Row} */
@@ -783,6 +787,24 @@ function staticRow(engine, kind, id) {
   const rows = Object(tableOf(engine, kind).rows);
   if (!Object.hasOwn(rows, id)) throw new KernelError('E-DIM-REF-MISSING', {}, `${kind} ${JSON.stringify(id)}: no row`);
   return Object(rows[id]);
+}
+
+/** 存量资源条目写明的物态条目（matter 族代号）；没写的按 rules.economyLedger.stockTake.phase（液体）。 @param {LedgerEngine} engine @param {string} stockResource @returns {string | null} */
+const matterOf = (engine, stockResource) => {
+  const code = vocabEntry(engine, FAM.resource, stockResource)[MATTER_FAMILY];
+  return typeof code === 'string' ? code : null;
+};
+
+/** 取这种存量时材料密度看哪个物态（材料表头 density 的字段名即物态代号去掉族前缀，同 rules/body/edible.mjs）。 @param {LedgerEngine} engine @param {string} stockResource @returns {string} */
+function phaseOf(engine, stockResource) {
+  const code = matterOf(engine, stockResource);
+  return code === null ? stockTakeRule(engine).phase : code.slice(String(Object(Object(Object(engine.vocab).families)[MATTER_FAMILY]).prefix).length);
+}
+
+/** 这种存量取出来要不要容器装（物态条目 needsContainer；没写物态的是液体，要）。 @param {LedgerEngine} engine @param {string} stockResource @returns {boolean} */
+function needsContainer(engine, stockResource) {
+  const code = matterOf(engine, stockResource);
+  return code === null || vocabEntry(engine, MATTER_FAMILY, code).needsContainer !== false;
 }
 
 /**
@@ -815,13 +837,13 @@ function takeRatioOf(engine, stockResource, product) {
   const rule = stockTakeRule(engine);
   const material = String(vocabEntry(engine, FAM.resource, stockResource)[rule.stockField]);
   const item = String(vocabEntry(engine, FAM.resource, product)[rule.productField]);
-  const rho = Object(staticRow(engine, KIND.material, material)[TAKE_DIM.density])[rule.phase];
+  const rho = Object(staticRow(engine, KIND.material, material)[TAKE_DIM.density])[phaseOf(engine, stockResource)];
   const mass = staticRow(engine, KIND.item, item)[TAKE_DIM.mass];
-  if (typeof rho !== 'number' || typeof mass !== 'number') throw new KernelError('E-DIM-REF-MISSING', {}, `${stockResource} -> ${product}: ${material}.${TAKE_DIM.density}.${rule.phase} and ${item}.${TAKE_DIM.mass} must be numbers`);
+  if (typeof rho !== 'number' || typeof mass !== 'number') throw new KernelError('E-DIM-REF-MISSING', {}, `${stockResource} -> ${product}: ${material}.${TAKE_DIM.density}.${phaseOf(engine, stockResource)} and ${item}.${TAKE_DIM.mass} must be numbers`);
   const doc = engine.docData;
   const [rn, rd] = fixedRatio(rho);
   const [mn, md] = fixedRatio(mass);
-  const [un, ud] = unitSi(doc, Object(Object(headerOf(engine, KIND.material, TAKE_DIM.density).fields)[rule.phase]).unit);
+  const [un, ud] = unitSi(doc, Object(Object(headerOf(engine, KIND.material, TAKE_DIM.density).fields)[phaseOf(engine, stockResource)]).unit);
   const [vn, vd] = unitSi(doc, resourceRow(engine, stockResource).unit);
   const [kn, kd] = unitSi(doc, headerOf(engine, KIND.item, TAKE_DIM.mass).unit);
   const num = rn * un * vn * md * kd;
@@ -917,20 +939,26 @@ export function stockTakeAvailable(engine, state, t) {
  */
 export function takePairOfMaterial(engine, material) {
   const rule = stockTakeRule(engine);
-  const hits = takePairs(engine).filter((p) => vocabEntry(engine, FAM.resource, p.stockResource)[rule.stockField] === material);
+  const hits = allPairs(engine).filter((p) => vocabEntry(engine, FAM.resource, p.stockResource)[rule.stockField] === material);
   if (hits.length > 1) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `material ${JSON.stringify(material)}: ${hits.length} take pairs, want at most one`);
   return hits.length === 0 ? null : Object.freeze(hits[0]);
 }
 
 /**
- * 全部取用配对（按产物资源、水源资源码点序）：{stockResource, product, item, ratio}。取用写者算「手里已有的取用产物占多少容器」读它。
+ * 要容器装的取用配对（按产物资源、水源资源码点序）：{stockResource, product, item, ratio}。取用写者算「手里已有的取用产物占多少容器」读它。
  * @param {LedgerEngine} engine @returns {ReadonlyArray<Readonly<{stockResource: string, product: string, item: string, ratio: number}>>}
  */
 export function takePairs(engine) {
-  return worldMemo(engine.docData, [TAKE_MEMO.pairs], () => listTakePairs(engine));
+  return worldMemo(engine.docData, [TAKE_MEMO.pairs], () => Object.freeze(allPairs(engine).filter((p) => needsContainer(engine, p.stockResource))));
 }
 
-/** takePairs 的取值（不缓存）。 @param {LedgerEngine} engine @returns {ReturnType<typeof takePairs>} */
+/** 这种货能不能从散装固体堆直接取到（某条取用配对的产物、且不用容器装）。 @param {LedgerEngine} engine @param {string} product @returns {boolean} */
+export const isHeapProduct = (engine, product) => allPairs(engine).some((p) => p.product === product && !needsContainer(engine, p.stockResource));
+
+/** 全部取用配对，含不用容器装的散装固体。 @param {LedgerEngine} engine @returns {ReturnType<typeof listTakePairs>} */
+const allPairs = (engine) => worldMemo(engine.docData, [TAKE_MEMO.all], () => listTakePairs(engine));
+
+/** 全部配对的取值（不缓存）。 @param {LedgerEngine} engine @returns {ReadonlyArray<Readonly<{stockResource: string, product: string, item: string, ratio: number}>>} */
 function listTakePairs(engine) {
   const rule = stockTakeRule(engine);
   /** @type {Array<Readonly<{stockResource: string, product: string, item: string, ratio: number}>>} */
@@ -957,13 +985,13 @@ function takePieceOf(engine, stockResource, product) {
   const rule = stockTakeRule(engine);
   const material = String(vocabEntry(engine, FAM.resource, stockResource)[rule.stockField]);
   const item = String(vocabEntry(engine, FAM.resource, product)[rule.productField]);
-  const rho = Object(staticRow(engine, KIND.material, material)[TAKE_DIM.density])[rule.phase];
+  const rho = Object(staticRow(engine, KIND.material, material)[TAKE_DIM.density])[phaseOf(engine, stockResource)];
   const mass = staticRow(engine, KIND.item, item)[TAKE_DIM.mass];
-  if (typeof rho !== 'number' || typeof mass !== 'number') throw new KernelError('E-DIM-REF-MISSING', {}, `${stockResource} -> ${product}: ${material}.${TAKE_DIM.density}.${rule.phase} and ${item}.${TAKE_DIM.mass} must be numbers`);
+  if (typeof rho !== 'number' || typeof mass !== 'number') throw new KernelError('E-DIM-REF-MISSING', {}, `${stockResource} -> ${product}: ${material}.${TAKE_DIM.density}.${phaseOf(engine, stockResource)} and ${item}.${TAKE_DIM.mass} must be numbers`);
   const doc = engine.docData;
   const [rn, rd] = fixedRatio(rho);
   const [mn, md] = fixedRatio(mass);
-  const [un, ud] = unitSi(doc, Object(Object(headerOf(engine, KIND.material, TAKE_DIM.density).fields)[rule.phase]).unit);
+  const [un, ud] = unitSi(doc, Object(Object(headerOf(engine, KIND.material, TAKE_DIM.density).fields)[phaseOf(engine, stockResource)]).unit);
   const [kn, kd] = unitSi(doc, headerOf(engine, KIND.item, TAKE_DIM.mass).unit);
   return Object.freeze({ massSi: [mn * kn, md * kd], volumeSi: [mn * kn * rd * ud, md * kd * rn * un] });
 }

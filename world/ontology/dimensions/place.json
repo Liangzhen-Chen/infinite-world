@@ -523,6 +523,44 @@
    "source": "卷五 §2.1 :145（水体里装的液体材料，卷三材料行）",
    "type": "ref"
   },
+  "mineral": {
+   "kind": "material",
+   "modifiable": false,
+   "onUnknown": "skip",
+   "owner": "rules/place/resource-field.mjs",
+   "required": "never",
+   "source": "李白 12-03 城乡回流①裁定：地面上可挖的矿土材料（stock_kind stk_mineral 的 unitField）",
+   "type": "ref"
+  },
+  "mineralM3": {
+   "domain": [1, null],
+   "modifiable": false,
+   "onUnknown": "error",
+   "owner": "rules/place/resource-field.mjs",
+   "required": "ifPresent:mineral",
+   "source": "李白 12-03 城乡回流①裁定：开局可挖的有限堆体积",
+   "type": "integer",
+   "unit": "m3"
+  },
+  "flora": {
+   "kind": "material",
+   "modifiable": false,
+   "onUnknown": "skip",
+   "owner": "rules/place/resource-field.mjs",
+   "required": "never",
+   "source": "李白 12-03 城乡回流①裁定：地面上可拾取的薪柴材料（stock_kind stk_flora 的 unitField）",
+   "type": "ref"
+  },
+  "floraM3": {
+   "domain": [1, null],
+   "modifiable": false,
+   "onUnknown": "error",
+   "owner": "rules/place/resource-field.mjs",
+   "required": "ifPresent:flora",
+   "source": "李白 12-03 城乡回流①裁定：开局可拾取的有限堆体积",
+   "type": "integer",
+   "unit": "m3"
+  },
   "materialKg": {
    "combine": "sum",
    "domain": {},
@@ -18688,7 +18726,7 @@
    "classes": [
     "comp_facility"
    ],
-   "intendedType": "fac_workshop",
+   "intendedType": "fac_pottery",
    "parent": "loc_bs_luxiang"
   },
   "bld_bs_reed_dao": {
@@ -20517,7 +20555,12 @@
    "parent": "loc_bs_yupo"
   },
   "loc_bs": {
-   "basis": "旧 world/geo/locations.json（旧 id loc_bs）；terrain 取旧文本\"平地\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）",
+   "basis": "白石镇周边的陶土坑与柞木薪场（李白 12-03 城乡回流①，design_spec，暂定·待试玩标定）：陶土 40 m³（约 72 t，相当于 10 m × 4 m × 1 m 的浅坑，前近代镇边取土坑的量级）、薪柴 40 m³ 实积柞木（约 30 t，相当于约 1 公顷矮林的立木蓄积）；再生与扩坑未建，取一点少一点。旧 world/geo/locations.json（旧 id loc_bs）；terrain 取旧文本\"平地\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）",
+   "flora": "mat_oak",
+   "floraM3": 40,
+   "ledgerHolder": true,
+   "mineral": "mat_potter_clay",
+   "mineralM3": 40,
    "classes": [
     "comp_tract"
    ],

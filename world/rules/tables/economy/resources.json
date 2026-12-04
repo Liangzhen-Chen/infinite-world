@@ -2255,7 +2255,7 @@
     "onTerminate": "successor",
     "salvageFraction": 0,
     "sinks": ["sink_boundary", "sink_consume", "sink_decay", "sink_depart", "sink_loss", "sink_seized", "sink_transform"],
-    "sources": ["src_boundary", "src_genesis", "src_transform"],
+    "sources": ["src_boundary", "src_genesis", "src_take", "src_transform"],
     "transferable": "tr_free",
     "unit": "piece",
     "unitOfAccount": false
@@ -2437,6 +2437,25 @@
   },
   {
    "key": "res_clay_pot",
+   "value": {
+    "counterpartRX": null,
+    "countsAsWealth": true,
+    "family": "resfam_goods",
+    "issuerBacked": false,
+    "onTerminate": "successor",
+    "salvageFraction": 0,
+    "sinks": ["sink_boundary", "sink_consume", "sink_decay", "sink_depart", "sink_loss", "sink_seized", "sink_transform"],
+    "sources": ["src_boundary", "src_genesis", "src_transform"],
+    "transferable": "tr_free",
+    "unit": "piece",
+    "unitOfAccount": false
+   },
+   "source": "卷六 §2.1 :112–:122 资源种类表；§4.22.1 :1238–:1247 来源去处",
+   "grade": "designed",
+   "basis": "物品→资源种类的指向（resource 条目 item 字段）已由李白 11-19 20:3x ⑤ 认可。卷六 :112–:122 没给物品行各栏的值：sources、sinks 取 §4.22.1 对物品适用的通用通道，unit 取新登记的 piece（不用 count：物品行上 count 另有别义，免被 S6-14 计成资源数量），均为设计值待调（李白 11-19 21:0x ⑤、22:0x ⑥ 认可；出处已由卷六 §4.1 勘误 1119k19 登记）；countsAsWealth 真照卷六 :1342（wealth 分项含 goods）；transferable tr_free、onTerminate successor、salvageFraction 0（successor 时不读，同建筑份额行）、unitOfAccount 假、issuerBacked 假：卷六无规定，设计值待调（李白 11-19 21:0x ⑤、22:0x ⑥）"
+  },
+  {
+   "key": "res_potsherd",
    "value": {
     "counterpartRX": null,
     "countsAsWealth": true,
@@ -5360,6 +5379,44 @@
    "source": "卷六 §2.1 :112–:122 资源种类表；§4.22.1 :1238–:1247 来源去处",
    "grade": "designed",
    "basis": "物品→资源种类的指向（resource 条目 item 字段）已由李白 11-19 20:3x ⑤ 认可。卷六 :112–:122 没给物品行各栏的值：sources、sinks 取 §4.22.1 对物品适用的通用通道，unit 取新登记的 piece（不用 count：物品行上 count 另有别义，免被 S6-14 计成资源数量），均为设计值待调（李白 11-19 21:0x ⑤、22:0x ⑥ 认可；出处已由卷六 §4.1 勘误 1119k19 登记）；countsAsWealth 真照卷六 :1342（wealth 分项含 goods）；transferable tr_free、onTerminate successor、salvageFraction 0（successor 时不读，同建筑份额行）、unitOfAccount 假、issuerBacked 假：卷六无规定，设计值待调（李白 11-19 21:0x ⑤、22:0x ⑥）"
+  },
+  {
+   "key": "res_mat_potter_clay",
+   "value": {
+    "counterpartRX": null,
+    "countsAsWealth": false,
+    "family": "resfam_stock",
+    "issuerBacked": false,
+    "onTerminate": "successor",
+    "salvageFraction": 0,
+    "sinks": ["sink_take"],
+    "sources": ["src_genesis"],
+    "transferable": "tr_free",
+    "unit": "stock_m3",
+    "unitOfAccount": false
+   },
+   "source": "卷五 §4.7 规则 1（存量单元开账）；卷六 §4.22 规则 3（开局 src_genesis 只在第 0 日）",
+   "grade": "designed",
+   "basis": "design_spec。陶土的有限堆：开局一次入账，没有补给，只会越取越少；其余各栏同水源行 res_mat_water。暂定·待试玩标定"
+  },
+  {
+   "key": "res_mat_oak",
+   "value": {
+    "counterpartRX": null,
+    "countsAsWealth": false,
+    "family": "resfam_stock",
+    "issuerBacked": false,
+    "onTerminate": "successor",
+    "salvageFraction": 0,
+    "sinks": ["sink_take"],
+    "sources": ["src_genesis"],
+    "transferable": "tr_free",
+    "unit": "stock_m3",
+    "unitOfAccount": false
+   },
+   "source": "卷五 §4.7 规则 1（存量单元开账）；卷六 §4.22 规则 3（开局 src_genesis 只在第 0 日）",
+   "grade": "designed",
+   "basis": "design_spec。柞木薪柴的有限堆：开局一次入账，没有补给，只会越取越少；其余各栏同水源行 res_mat_water。暂定·待试玩标定"
   },
   {
    "key": "res_mat_water",
@@ -9038,7 +9095,7 @@
     "onTerminate": "successor",
     "salvageFraction": 0,
     "sinks": ["sink_boundary", "sink_consume", "sink_decay", "sink_depart", "sink_loss", "sink_seized", "sink_transform"],
-    "sources": ["src_boundary", "src_genesis", "src_transform"],
+    "sources": ["src_boundary", "src_genesis", "src_take", "src_transform"],
     "transferable": "tr_free",
     "unit": "piece",
     "unitOfAccount": false

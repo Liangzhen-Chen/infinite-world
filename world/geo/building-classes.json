@@ -106,7 +106,7 @@
   },
   {
    "id": "bld_bs_potter",
-   "intendedType": "fac_workshop",
+   "intendedType": "fac_pottery",
    "source": "作者",
    "intendedBasis": "炉巷陶作屋是陶工的手工工作处所（陶），设样坯架与交件桌，镇内小窑在镇口公共处；依据：world/geo/locations.json:14301、14312"
   },

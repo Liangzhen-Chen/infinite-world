@@ -28,9 +28,13 @@
    "skit_avatar_basic": {"items": [{"item": "item_cooking_pot", "n": 1}, {"item": "item_clay_pot", "n": 2}], "basis": "化身通用开局器具（ALIVE-1 PR-A P12，李白依亮圳 2026-11-30 11:05 授权批复，design_spec）：1 个锅 + 2 个陶罐，记在化身本人名下（承装共 6 L，一件水 0.25 kg、水 1 kg/L，即 24 件）；每个发起始物的出身同发这一份，由 rules.social.outfit.baseKit 指名，走现有起始物流程（rules/social/outfit.mjs#startingItemsOf），不按出身或 id 分。实体代号只放词表条目里（规则表不放实体 id，卷六 S6-2）。暂定·待试玩标定"}
   }, "prefix": "skit_"},
   "hmethod": {"closed": false, "entries": {
+   "hmethod_excavate": {"basis": "取用方法：手工挖取矿土（速率见 world/rules/tables/harvest-methods.json）；李白 12-03 城乡回流①裁定第 3 问；design_spec，暂定·待试玩标定"},
+   "hmethod_gather_wood": {"basis": "取用方法：徒手拾取、掰折薪柴（速率见 world/rules/tables/harvest-methods.json）；李白 12-03 城乡回流①裁定第 3 问；design_spec，暂定·待试玩标定"},
    "hmethod_draw_liquid": {"basis": "取用方法行的词表代号（卷五 §2.5 :256 hmethod 族，行的规则字段在 world/rules/tables/harvest-methods.json）：取液体的通用方法，井和河边共用一行，不按井或河分行（ALIVE-1 PR-A P6、P7，李白依亮圳 2026-11-30 11:05 授权批复）"}
   }, "prefix": "hmethod_"},
   "stock_kind": {"closed": false, "entries": {
+   "stk_mineral": {"unitField": "mineral", "amountField": "mineralM3", "taker": "solid", "matter": "matter_solid", "basis": "存量对象种类：矿土石等固体堆。unitField 是存量单元行里列出这一类材料的维度，amountField 是开局有限堆的体积维度（rules/place/resource-field.mjs#openHeaps 开户入账，没有补给）；taker solid 散着背走。李白 12-03 城乡回流①裁定第 3 问；design_spec，暂定·待试玩标定"},
+   "stk_flora": {"unitField": "flora", "amountField": "floraM3", "taker": "solid", "matter": "matter_solid", "basis": "存量对象种类：薪柴等植物性固体堆（再生未建，只会越取越少），字段含义同 stk_mineral。李白 12-03 城乡回流①裁定第 3 问；design_spec，暂定·待试玩标定"},
    "stk_liquid": {"unitField": "liquid", "taker": "liquid", "matter": "matter_liquid", "basis": "存量对象种类（卷五 §4.8.3 规则 4：液体、植物、动物、矿物、回补类材料五类）之一：液体；另四类没有取法，不登记占位，不在本族里的种类由写者照常拒绝（李白 11-30 裁定）。unitField 是存量单元行里列出这一类存量对象的维度（水体行的 liquid 维度装的就是它的液体材料）；taker 是 take 写者里实现这一类取法的处理项；matter 是取出来的东西装容器时按 K-1 看的物态条目（水体里的液体取出来仍是液态；当时物温 T-1 未建，不按温度判，水面冻结未建，欠着）。ALIVE-1 PR-A，李白裁定 K1（只做液体），字段形主会话定"}
   }, "prefix": "stk_"},
   "stow_direction": {"closed": false, "entries": {
@@ -44,7 +48,8 @@
    "tf_lodge_place": {"slot": "scope", "whenRX": "place.lodgeable && place.sameGovernor.place", "basis": "S2-TP1：另须与所选出生地（place 槽）同属一个统治组织（place.sameGovernor.place；主会话 TP1 C 问1 乙、问2 丑：菜单列全部、resolve 再核，不合 E-ACT-SLOT）。开局落脚处（S2-P 主会话 Q1 甲；卷十七 :298 给地点落位、卷五 §4.1 规则 2 建筑足迹）：开放地点子树内有建筑足迹、形制有顶（form 所指词表条目 roofed 为真；亮圳 11-30 12:06 批，露天形制如井不算）的地点行，已知要许可才能进的（accessClass 所指 access 条目 needsGrant 为真）筛掉；读数 place.lodgeable 登记在 state-owners.d/place.json rxNamespaces；进入权判定待 S2-R2"},
    "tf_walkable_place": {"slot": "scope", "whenRX": "place.walkable", "basis": "步行（act_walk）的目的地候选（ALIVE-1，李白 12-01 批 L3d）：同一聚落、不在原地、走得动，写者同一处判"},
    "tf_stock_access": {"slot": "scope", "whenRX": "known(accessStock)", "basis": "取用点候选（ALIVE-1 PR-A，F1、F8 亮圳 11-30 11:05 批，主会话定筛法）：place 表 accessStock 读得到（挂了「可以在这里取用哪个存量单元」）的行，设施（井）与地点（河湾码头）一视同仁；读不到不算（place.accessStock 是 onUnknown skip 的可空引用）。不认任何地点代号"},
-   "tf_takeable_stock": {"slot": "scope", "whenRX": "stock.takeable", "basis": "存量对象候选（ALIVE-1 PR-A，主会话定筛法）：材料行里被登记成取用水源资源的那些（资源条目 material 字段指向它，且该资源的去处含 rules.economyLedger.stockTake.sink；读数 stock.takeable 登记在 state-owners.d/place.json rxNamespaces）。只列真能取的，不列全部材料"},
+   "tf_usable_method": {"slot": "scope", "whenRX": "method.usable", "basis": "取用方法候选：做得了某个取用点实际接着的存量种类的方法（读数 method.usable，state-owners.d/place.json rxNamespaces）；没有取用点接着的种类（土、柴堆）的方法不在菜单上列"},
+    "tf_takeable_stock": {"slot": "scope", "whenRX": "stock.takeable", "basis": "存量对象候选（ALIVE-1 PR-A，主会话定筛法）：材料行里被登记成取用水源资源的那些（资源条目 material 字段指向它，且该资源的去处含 rules.economyLedger.stockTake.sink；读数 stock.takeable 登记在 state-owners.d/place.json rxNamespaces）。只列真能取的，不列全部材料"},
    "tf_account_ingestible": {"slot": "scope", "whenRX": "account.ingestible", "basis": "吃喝（act_ingest）的账户候选（ALIVE-1 PR-B1）：行动者名下余额为正、用途可支配、对 TA 有供给（能吃或能喝）的账户；放在某处的也列，不按位置筛，不在那里时由写者拒并说明。读数 account.ingestible 登记在 state-owners.d/status.json rxNamespaces"},
    "tf_account_carried": {"slot": "scope", "whenRX": "account.physical && !account.putDown", "basis": "放下（act_stow_put）的账户候选（ALIVE-1 PR-B0，亮圳 11-30 21:14 选丙，李白 E3 裁定，主会话定筛法）：行动者名下余额为正、是实物（资源条目有物品字段）且没放下（落点 spot 为空，即随身或在容器里）的账户。不按位置筛：玩家在屋外也看得到动作，点了由存放写者拒并说明原因。读数 account.physical、account.putDown 登记在 state-owners.d/economy.json rxNamespaces"},
    "tf_account_put_down": {"slot": "scope", "whenRX": "account.physical && account.putDown", "basis": "拿起（act_stow_pick）的账户候选（同上）：行动者名下余额为正、是实物且落点 spot 有值的账户，放在哪儿都列（不按位置筛，离开住处也看得到，点了由存放写者拒）"},
@@ -1572,6 +1577,9 @@
     "res_clay_pot": {
      "item": "item_clay_pot"
     },
+    "res_potsherd": {
+     "item": "item_potsherd"
+    },
     "res_clay_roof_tile": {
      "item": "item_clay_roof_tile"
     },
@@ -2036,6 +2044,14 @@
     },
     "res_mat_water": {
      "material": "mat_water"
+    },
+    "res_mat_potter_clay": {
+     "material": "mat_potter_clay",
+     "matter": "matter_solid"
+    },
+    "res_mat_oak": {
+     "material": "mat_oak",
+     "matter": "matter_solid"
     },
     "res_milk": {
      "item": "item_milk"

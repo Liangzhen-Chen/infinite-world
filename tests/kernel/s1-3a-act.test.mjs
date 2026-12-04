@@ -117,6 +117,20 @@ function takeableMaterials(raw) {
   const entries = raw.vocabDoc.families.resource.entries;
   return [...new Set(raw.tableDocs.economyResources.rows.filter((r) => entries[r.key]?.material && (r.value.sinks || []).includes(sink)).map((r) => entries[r.key].material))].sort();
 }
+/** 取用点接着的存量单元实际装着什么：[{kind, material}]（各 stock_kind 条目 unitField 指的维度在单元行上写的材料）。 */
+function heldAtAccess(raw) {
+  const doc = raw.dimensionDocs.find((d) => d.kind === 'place');
+  const rowOf = (id) => ({ ...doc.rows[id], ...((doc.generated || {})[id] || {}) });
+  const kinds = Object.entries(raw.vocabDoc.families.stock_kind.entries);
+  return accessPlaces(raw).flatMap((place) => {
+    const unit = rowOf(rowOf(place).accessStock);
+    return kinds.filter(([, k]) => typeof unit[k.unitField] === 'string').map(([kind, k]) => ({ kind, material: unit[k.unitField] }));
+  });
+}
+/** 菜单能列的取用对象：能取用的材料里，某个取用点的存量单元实际装着的。 */
+const accessStocks = (raw) => takeableMaterials(raw).filter((m) => heldAtAccess(raw).some((h) => h.material === m));
+/** 菜单能列的取用方法：harvest-methods 行的 stockKinds 里有某个取用点接着的存量种类。 */
+const usableMethods = (raw) => raw.tableDocs.harvestMethods.rows.filter((r) => r.value.stockKinds.some((k) => heldAtAccess(raw).some((h) => h.kind === k))).map((r) => r.key).sort();
 /** 开局化身随身实物的资源代号（来历取第 0 个候选；起始物加通用器具，逐件物一件一户、散货一种一户，起始钱一户；同一用途分区，账户串序即资源代号序；开局没有放下的东西）。 */
 function carriedGoods(raw) {
   const fam = (f) => raw.vocabDoc.families[f].entries;
@@ -191,7 +205,7 @@ function avatarMenu(raw, g) {
   const openOffers = (g.state.tradeOffers?.offers ?? []).filter((o) => o.status === 'open').map((o) => o.id);
   assert.deepEqual(openOffers, [], '测试没有推法的要约：本文件的世界里不应有人挂单');
   const resources = raw.vocabDoc.families.resource.entries;
-  const byRX = { ...candidatesByRX(raw), 'known(accessStock)': accessPlaces(raw), 'stock.takeable': takeableMaterials(raw), 'account.physical && !account.putDown': carriedGoods(raw), 'account.physical && account.putDown': homeStaple(raw), 'account.ingestible': [...ingestibleGoods(raw), ...homeStaple(raw)], 'place.walkable': walkablePlaces(raw, g),
+  const byRX = { ...candidatesByRX(raw), 'known(accessStock)': accessPlaces(raw), 'stock.takeable': accessStocks(raw), 'method.usable': usableMethods(raw), 'account.physical && !account.putDown': carriedGoods(raw), 'account.physical && account.putDown': homeStaple(raw), 'account.ingestible': [...ingestibleGoods(raw), ...homeStaple(raw)], 'place.walkable': walkablePlaces(raw, g),
     'resource.physical': Object.keys(resources).filter((k) => typeof resources[k].item === 'string'), 'offer.here && !offer.mine': [], 'offer.mine': [], 'recipe.station': equippedRecipes(raw) };
   const candidates = (slot) => {
     const all = slot.ownAccount ? [...carriedGoods(raw), ...homeStaple(raw)] : slot.recordKind ? openOffers : slot.vocab ? Object.keys(raw.vocabDoc.families[slot.vocab].entries) : Object.keys(raw.dimensionDocs.find((d) => d.kind === slot.tableRow).rows);

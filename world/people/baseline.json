@@ -126755,6 +126755,7 @@
   },
   {
     "id": "npc_bs_061_1",
+    "startingSkills": {"skill_craft_pottery": 600},
     "name": "阎澄",
     "aliases": [],
     "tier": "full",
@@ -129025,6 +129026,7 @@
   },
   {
     "id": "npc_bs_063_2",
+    "startingSkills": {"skill_craft_pottery": 600},
     "name": "邝绵",
     "aliases": [],
     "tier": "full",
@@ -129479,6 +129481,7 @@
   },
   {
     "id": "npc_bs_064_1",
+    "startingSkills": {"skill_craft_pottery": 600},
     "name": "崔澄",
     "aliases": [],
     "tier": "full",
@@ -131749,6 +131752,7 @@
   },
   {
     "id": "npc_bs_066_2",
+    "startingSkills": {"skill_craft_pottery": 600},
     "name": "费绵",
     "aliases": [],
     "tier": "full",
@@ -132203,6 +132207,7 @@
   },
   {
     "id": "npc_bs_067_1",
+    "startingSkills": {"skill_craft_pottery": 600},
     "name": "高澄",
     "aliases": [],
     "tier": "full",
@@ -134473,6 +134478,7 @@
   },
   {
     "id": "npc_bs_069_2",
+    "startingSkills": {"skill_craft_pottery": 600},
     "name": "翁绵",
     "aliases": [],
     "tier": "full",

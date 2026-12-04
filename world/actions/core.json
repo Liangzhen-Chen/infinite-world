@@ -78,7 +78,7 @@
   "slots": {
    "point": {"kind": "code", "multi": false, "tableRow": "place", "filter": ["tf_stock_access"], "required": true},
    "stock": {"kind": "code", "multi": false, "tableRow": "material", "filter": ["tf_takeable_stock"], "required": true},
-   "method": {"kind": "code", "multi": false, "vocab": "hmethod", "required": true},
+   "method": {"kind": "code", "multi": false, "vocab": "hmethod", "filter": ["tf_usable_method"], "required": true},
    "minutes": {"kind": "number", "multi": false, "min": 1, "max": "rules.act.advanceMaxMinutes.acls_work", "unit": "minute", "required": true}
   },
   "capability": null, "requirement": null,
