@@ -9,7 +9,7 @@ import { T } from '../../kernel/handles.mjs';
 import { dim, dimOrNull } from '../../kernel/dimensions.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
 import { handlesOp } from '../../kernel/transaction.mjs';
-import { ruleValue } from '../load/registry.mjs';
+import { ruleValue, ruleRow } from '../load/registry.mjs';
 import { rxScopeOf, rulesViewOf, compileRuleRX } from '../load/rx-compile.mjs';
 import { openPlacesOf, placeOpen } from '../gen/worldgen-writeback.mjs';
 import { circlesOf } from '../travel/circle.mjs';
@@ -20,6 +20,7 @@ import { controlledByPlayer, controlledEntities } from '../social/control.mjs';
 import { placeChainOf } from '../place/zone.mjs';
 import { nowOf } from '../time_env/env.mjs';
 import { accountsOf, isSpendable, parseAccount, physicalItemOf, lotSpot, takeableMaterials, FAM as LEDGER_FAM } from '../economy/ledger.mjs';
+import { accessible } from '../place/resource-field.mjs';
 import { othersWithinReach } from '../place/reach.mjs';
 import { OFFER_RECORD, offersFacing, offerOrNull, offerHere, offersInView, payingAccount } from '../economy/offers.mjs';
 import { walkMinutes } from '../travel/walk.mjs';
@@ -81,7 +82,7 @@ const ACT_RULES = 'act';
 const ADVANCE_MAX = 'advanceMaxMinutes';
 const ORIGINS = 'playerOrigins';
 // 本模块提供读数的命名空间（登记行在 state-owners.json rxNamespaces；读数含义见那里的 entry 列）。
-const NS = Object.freeze({ walkable: 'place.walkable', slot: 'slot', avatarCount: 'player.avatarCount', present: 'actor.present', reshaping: 'actor.reshaping', originOpen: 'origin.open', speciesPlayable: 'species.playable', lodgeable: 'place.lodgeable', sameGovernor: 'place.sameGovernor', takeable: 'stock.takeable', actMax: 'act.maxMinutes', physical: 'account.physical', putDown: 'account.putDown', ingestible: 'account.ingestible', resPhysical: 'resource.physical', offerHere: 'offer.here', offerMine: 'offer.mine', payFrom: 'offer.payFrom', station: 'recipe.station' });
+const NS = Object.freeze({ walkable: 'place.walkable', slot: 'slot', avatarCount: 'player.avatarCount', present: 'actor.present', reshaping: 'actor.reshaping', originOpen: 'origin.open', speciesPlayable: 'species.playable', lodgeable: 'place.lodgeable', sameGovernor: 'place.sameGovernor', takeable: 'stock.takeable', methodUsable: 'method.usable', actMax: 'act.maxMinutes', physical: 'account.physical', putDown: 'account.putDown', ingestible: 'account.ingestible', resPhysical: 'resource.physical', offerHere: 'offer.here', offerMine: 'offer.mine', payFrom: 'offer.payFrom', station: 'recipe.station' });
 // 读数依赖别的槽位已选值的命名空间（菜单投影时槽位未选，缺这些读数不算不过，到 resolve 再判；同 whenHolds 的 slot.* 口径）。依赖槽位的判据只在此一处列。
 const SLOT_DEPENDENT = Object.freeze([NS.slot, NS.sameGovernor]);
 const slotDependent = (/** @type {string} */ key) => SLOT_DEPENDENT.some((ns) => key.startsWith(`${ns}${PATH_SEP}`));
@@ -361,7 +362,12 @@ export function nsReadsFor(engine, state, at) {
     // （accessClass 读得到且所指 access 条目 needsGrant 为真即筛掉，卷五 §4.13；读不到不筛，进入权判定待 S2-R2）。落脚处判据只在此一处。
     Object.defineProperty(reads, NS.lodgeable, { enumerable: true, get: () => lodgeable(engine, state, String(at.candidate)) });
     // 候选材料可否作取用水源（ALIVE-1 PR-A）：被登记成取用水源资源的材料（rules/economy/ledger.mjs#takeableMaterials，从资源条目的 material 字段与去处推出，不认材料代号）。
-    Object.defineProperty(reads, NS.takeable, { enumerable: true, get: () => takeableMaterials(engine).includes(String(at.candidate)) });
+    Object.defineProperty(reads, NS.takeable, { enumerable: true, get: () => takeableMaterials(engine).includes(String(at.candidate)) && accessible(engine, state).stocks.has(String(at.candidate)) });
+    // 候选取用方法做得了某个取用点接着的存量（harvest-methods 行的 stockKinds）。
+    Object.defineProperty(reads, NS.methodUsable, { enumerable: true, get: () => {
+      const { kinds } = accessible(engine, state);
+      return Object(ruleRow(engine.docData, 'harvestMethods', String(at.candidate))).stockKinds.some((/** @type {string} */ k) => kinds.has(k));
+    } });
     // 候选账户是不是实物（资源条目有物品字段，ledger.mjs#physicalItemOf 与存放写者同一处判）、是不是已放下（落点有值，ledger.mjs#lotSpot；ALIVE-1 PR-B0）。只有账户候选读，别的候选不碰。
     Object.defineProperty(reads, NS.physical, { enumerable: true, get: () => physicalItemOf(engine, parseAccount(engine, at.candidate).resource) !== null });
     Object.defineProperty(reads, NS.putDown, { enumerable: true, get: () => lotSpot(engine, state, String(at.candidate)) !== null });

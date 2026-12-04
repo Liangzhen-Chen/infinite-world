@@ -15,5 +15,13 @@
    {"export": "rules/item/craft.mjs#checkRecipeTable", "callerFiles": ["rules/load/mount.mjs"], "acceptsState": false},
    {"export": "rules/item/craft.mjs#stationHere", "callerFiles": ["rules/act/catalog.mjs"], "acceptsState": true}
   ]
- }
+ },
+ "stateKeys": {
+  "wants": {
+   "writers": {"*.*": {"create": ["rules/item/wear.mjs"], "rewrite": "rules/item/wear.mjs", "rewriteRows": "all", "viaRelocate": false}},
+   "subjectRecords": {"wants.*.*": {"recordClass": "rcls_activity", "subjectSegments": [1]}}
+  }
+ },
+ "pathTypes": {"wants.*.*": "integer:count"},
+ "keyKinds": {"wants.*.*": [["person"], ["item"]]}
 }

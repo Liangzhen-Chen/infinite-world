@@ -196,7 +196,8 @@
      "amountDimension": {"type": "string"},
      "liquidDimension": {"type": "string"}
     }},
-    "stockTake": {"type": "struct", "required": ["source", "sink", "purpose", "reason", "productField", "phase"], "fields": {
+    "stockTake": {"type": "struct", "required": ["source", "sink", "purpose", "reason", "productField", "phase", "spillSink"], "fields": {
+     "spillSink": {"type": "ref", "vocab": "sink"},
      "source": {"type": "ref", "vocab": "src"},
      "reason": {"type": "ref", "vocab": "verb"},
      "sink": {"type": "ref", "vocab": "sink"},

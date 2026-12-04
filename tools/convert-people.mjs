@@ -1,6 +1,6 @@
 // 手写居民转换器（S2-A1，取代 tools/convert-people-hw.mjs；旧文件与 world/people/opening-roster-hw.json 已删（亮圳 11-28 14:22 批准））。
 // 把旧人物作者数据（world/people/baseline.json、residents.json、households.json）转成三处世界数据，只含代号与数值：
-//   ① person 表作者行（world/ontology/dimensions/person.json rows）：species、sex、culture、birthplace、birthMinute、origin、household、homePlace；
+//   ① person 表作者行（world/ontology/dimensions/person.json rows）：species、sex、culture、birthplace、birthMinute、origin、household、homePlace，旧数据写了 startingSkills 的另带 skills（开局手艺）；
 //   ② org 表家户行（world/ontology/dimensions/org.json rows）：户籍索引里有成员被转、而 org 表还没有作者行的户，照 H-1 格式补；
 //   ③ 名字（world/i18n/labels.zh.json）：规则行不写显示文字（卷十 R10-9.8 :780），名字进 labels。
 // 依据：手写的具名个体是 person 表作者行，与来历模板同表同格式（卷十 R10-9.3 :775、R10-9.7 :779）；出生时刻必给（卷四 P-4 :984），
@@ -115,7 +115,7 @@ export function buildPeople() {
     const birthMinute = Number(genesis - (BigInt(r.age) * an * bd) / (ad * bn));
     persons[r.id] = {
       species: SPECIES_UNMARKED, ...(r.sex === undefined ? {} : { sex: SEX_OF[r.sex] }), ...(r.culture === undefined ? {} : { culture: r.culture }),
-      birthplace: r.scope, birthMinute, origin: null, household, homePlace,
+      birthplace: r.scope, birthMinute, origin: null, household, homePlace, ...(r.startingSkills === undefined ? {} : { skills: r.startingSkills }),
       basis: `${GENERATED}：手写居民，转自 world/people/ 旧作者数据；birthMinute = genesisMinute − 年龄 ${r.age} 年（卷四 P-4 :984）；出生地取旧 scope（迁移取值）`,
     };
     labels[r.id] = { label: String(r.name) };
