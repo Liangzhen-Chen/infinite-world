@@ -132,7 +132,7 @@ test('零 mock 端到端烟测：宿主路由 6 步闭环（存读档经 menu �
         const each = itemRow.massKg * mat.edibleFraction * (1 - mat.moisture) * mat.nutrients[nutrient] * assimilation;
         const species = dd.dimensionDocs.find((d) => d.kind === 'species').rows[dd.dimensionDocs.find((d) => d.kind === 'person').rows[h].species];
         const top = species.bodyMassKg.clamp[1];
-        const curve = rowOfTable('body', 'metabolism').saltCurve;
+        const curve = rowOfTable('body', 'saltCurve');
         const at = curve.findIndex(([kg]) => kg >= top);
         const [[x0, y0], [x1, y1]] = [curve[at - 1], curve[at]];
         const perDay = (y0 + ((top - x0) / (x1 - x0)) * (y1 - y0)) * species.metabolismMult * Math.max(...rowOfTable('life', 'stages').map((x) => x.foodFactor));

@@ -1,9 +1,9 @@
 // ALIVE-1 居民行为测试共用：真实开局（化身选来历后居民落地），不 mock、不改数据。
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { init } from '../../server-plugin/index.mjs';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { accountsOf, post, postStockTake, stockTakeAvailable } from '../../server-plugin/rules/economy/ledger.mjs';
-import { supplyOfSpecies } from '../../server-plugin/rules/body/edible.mjs';
 import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
 import { express } from './express.mjs';
 
@@ -46,6 +46,15 @@ export function loseStaple(g, holders) {
   return n;
 }
 
+const dimensionRows = (name) => JSON.parse(readFileSync(new URL(`../../world/ontology/dimensions/${name}.json`, import.meta.url), 'utf8')).rows;
+const ITEMS = dimensionRows('item');
+const MATERIALS = dimensionRows('material');
+/** 这件东西带不带能量：只读物品的材料构成与材料数据。 */
+const carriesEnergy = (item) => (ITEMS[item]?.material ?? []).some(({ materialRef }) => {
+  const m = MATERIALS[materialRef];
+  return (m.edibleFraction ?? 0) * (1 - (m.moisture ?? 0)) * (m.energyDensity ?? 0) > 0;
+});
+
 /** 每人吃喝睡的记录（从日志读）：drank 是喝水次数，ate 是吃带能量的食料（能补饱腹的；吃盐这类不算吃饭）的次数，slept 是睡着的次数；waterKg、foodKg 是按事件累计的质量（千克）。 */
 export function lifeLog(g) {
   const out = new Map();
@@ -54,7 +63,7 @@ export function lifeLog(g) {
     if (e.verb === 'verb_consume') {
       const x = of(e.payload.subject);
       if (e.payload.item === 'item_water') { x.drank += 1; x.waterKg += e.payload.massKg; }
-      else if (supplyOfSpecies(g.engine, g.state, 'species_human', e.payload.item, e.payload.massKg).has('bneed_satiety')) { x.ate += 1; x.foodKg += e.payload.massKg; }
+      else if (carriesEnergy(e.payload.item)) { x.ate += 1; x.foodKg += e.payload.massKg; }
     } else if (e.verb === 'verb_status_onset' && e.payload.status === 'status_asleep') of(e.payload.subject).slept += 1;
   }
   return out;

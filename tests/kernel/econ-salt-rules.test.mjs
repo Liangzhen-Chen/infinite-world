@@ -1,0 +1,111 @@
+// 盐回流链的三条决策规则（李白 12-04 裁定）：饿狠了照样出门买粮；打水不绕远；一种货补几条需要时出价整组取致死那条。
+// 真实开局与原语；身体亏空与记忆这类前提经正式写者在事务里造。
+import test, { after } from 'node:test';
+import assert from 'node:assert/strict';
+import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
+import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
+import { readPath, writePath } from '../../server-plugin/kernel/storage.mjs';
+import { decide } from '../../server-plugin/rules/act/mind.mjs';
+import { pickDirection } from '../../server-plugin/rules/act/work-mind.mjs';
+import { reconcileBids } from '../../server-plugin/rules/economy/trade-mind.mjs';
+import { marketOf } from '../../server-plugin/rules/economy/surplus.mjs';
+import { accountsOf, lotSpot } from '../../server-plugin/rules/economy/ledger.mjs';
+import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
+import { drawnAt } from '../../server-plugin/rules/place/resource-field.mjs';
+import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
+import { walkMinutes } from '../../server-plugin/rules/travel/walk.mjs';
+import { atHand } from '../../server-plugin/rules/place/reach.mjs';
+import { needCourses } from '../../server-plugin/rules/status/need.mjs';
+import { perceivedAt8 } from '../../server-plugin/rules/status/urge.mjs';
+import { addStatus, setSeverity } from '../../server-plugin/rules/status/status.mjs';
+import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
+import { openWorld, rowsOf, townOf, loseStaple } from '../support/alive1-world.mjs';
+
+const ROOTS = [];
+after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });
+const open = (tag) => { const root = testTempRoot(tag); ROOTS.push(root); return openWorld(root); };
+const now = (g) => clockMinute(g.engine, g.state);
+const tx = (g, f) => { const r = runTransaction(g.engine, g.state, f); assert.equal(r.ok, true, JSON.stringify(r.code)); };
+const coins = (g, id) => accountsOf(g.engine, g.state, id).filter((a) => a.resource.startsWith('res_coin')).reduce((s, a) => s + a.balance, 0);
+/** 把一条需要的亏空设成 value（0 到 1）。 */
+const deficit = (g, id, status, value) => tx(g, (t) => {
+  if (g.state.statuses?.[id]?.[status] === undefined) addStatus(g.engine, g.state, id, status, status, t, now(g));
+  setSeverity(g.engine, g.state, id, status, BigInt(Math.round(value * 1e8)), t);
+});
+/** 第 5 天（集日）早上，一个此刻在自己住处、手上没事、有钱、能走到本聚落市集的人。 */
+function pick(g, residents, accept) {
+  assert.equal(g.advance(5 * 1440 + 420 - now(g)).ok, true);
+  const fits = (r) => {
+    const market = marketOf(g.engine, g.state, r);
+    return readPath(g.state, g.engine.P.activities_due(r)) === undefined && coins(g, r) > 0 && market !== null
+      && placeOf(g.engine, g.state, r) === rowsOf(g)[r].homePlace && placeOf(g.engine, g.state, r) !== market && accept(r, market);
+  };
+  // 手上没事的人随时刻变：集日白天里每十分钟看一次。
+  let id = residents.find(fits);
+  while (id === undefined && now(g) < 5 * 1440 + 960) {
+    assert.equal(g.advance(10).ok, true);
+    id = residents.find(fits);
+  }
+  assert.ok(id, '前提：找得到这样的人');
+  return id;
+}
+/** 家里主食没了、饿到动用储备（≥ 0.6），盐与睡眠不缺。 */
+function starve(g, id) {
+  loseStaple(g, [id, rowsOf(g)[id].household].filter(Boolean));
+  deficit(g, id, 'status_hungry', 1);
+  deficit(g, id, 'status_starving', 0.7);
+  deficit(g, id, 'status_salt_deficit', 0);
+  deficit(g, id, 'status_sleepy', 0);
+}
+/** 本人拿一次主意，返回走完这一步后人在哪（walkTo 的步行分钟之后）。 */
+function after1(g, id, walkTo) {
+  const minutes = walkMinutes(g.engine, g.state, id, walkTo);
+  decide(g.engine, g.state, id, now(g));
+  assert.equal(g.advance(minutes).ok, true);
+  return placeOf(g.engine, g.state, id);
+}
+
+test('重度饥饿、口渴正常、手上有钱的人仍会出门去市集买粮', async () => {
+  const { g, residents } = await open('salt-rule-starve-');
+  const id = pick(g, residents, (r) => townOf(g, r) === 'org_town_bs');
+  const market = marketOf(g.engine, g.state, id);
+  starve(g, id);
+  deficit(g, id, 'status_thirsty', 0);
+  assert.equal(after1(g, id, market), market);
+});
+
+test('打水不绕远：记得的取用点只剩别的聚落里比市集还远的一处时，直接去市集', async () => {
+  const { g, residents } = await open('salt-rule-water-');
+  const farWater = (r, market) => g.engine.bake.placeTree.byLevel.find((p) => drawnAt(g.engine, g.state, p).length > 0
+    && governorOf(g.engine, g.state, p)?.org !== townOf(g, r)
+    && (() => { try { return walkMinutes(g.engine, g.state, r, p) > walkMinutes(g.engine, g.state, r, market); } catch { return false; } })());
+  // 手上要有一只空罐（有空容器，别处的取用点才走得成）：身上拿着的、或住处放着能拿起的。
+  const potOf = (r) => atHand(g.engine, g.state, r).find((a) => a.includes('res_clay_pot'));
+  const id = pick(g, residents, (r, market) => townOf(g, r) !== 'org_town_bs' && potOf(r) !== undefined && farWater(r, market) !== undefined);
+  const market = marketOf(g.engine, g.state, id);
+  const far = farWater(id, market);
+  const pot = potOf(id);
+  if (lotSpot(g.engine, g.state, pot) !== null) assert.equal(g.submitProposal({ effects: [{ op: 'stow', actor: id, account: pot, qty: 1, direction: pickDirection(g.engine) }] }).ok, true);
+  starve(g, id);
+  const thirst = needCourses(g.engine, g.state, id, now(g)).find((c) => c.row.status === 'status_thirsty');
+  // 差一点到本人的感知点：去市集这一路会渴起来，够得上出门前装水。
+  deficit(g, id, 'status_thirsty', Number(perceivedAt8(g.engine, g.state, id, thirst.row)) / 1e8 * 0.999);
+  const known = Object.fromEntries(Object.entries(g.state.minds[id].known).filter(([, needs]) => needs.bneed_water === undefined));
+  known[far] = { bneed_water: { item: 'item_water', won: 1, lost: 0 } };
+  tx(g, (t) => writePath(g.state, g.engine.P.minds_known(id), known, t));
+  assert.equal(after1(g, id, market), market);
+});
+
+test('一种货既填肚子又带盐：求购单整组按填肚子那条出，加上缺盐也一字不变', async () => {
+  const { g, residents } = await open('salt-rule-bid-');
+  const buyer = residents.find((r) => townOf(g, r) !== 'org_town_bs' && coins(g, r) > 0);
+  const courses = needCourses(g.engine, g.state, buyer, now(g)).map((c) => (['bneed_satiety', 'bneed_salt'].includes(c.row.id) ? { ...c, s: 50000000n } : c));
+  const [food, salt] = ['bneed_satiety', 'bneed_salt'].map((n) => courses.find((c) => c.row.id === n));
+  const known = { [rowsOf(g)[buyer].homePlace]: { bneed_satiety: { item: 'item_goat_milk', won: 1, lost: 0 }, bneed_salt: { item: 'item_goat_milk', won: 1, lost: 0 } } };
+  const offers = () => g.state.tradeOffers.offers.filter((o) => o.maker === buyer && o.status === 'open').map((o) => [o.give.qty, o.want.resource, o.want.qty]);
+  reconcileBids(g.engine, g.state, buyer, now(g), [food], courses, known, now(g) + 600, []);
+  const alone = offers();
+  assert.equal(alone.length, 1);
+  reconcileBids(g.engine, g.state, buyer, now(g), [food, salt], courses, known, now(g) + 600, []);
+  assert.deepEqual(offers(), alone);
+});

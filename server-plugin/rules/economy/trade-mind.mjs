@@ -290,9 +290,11 @@ export function bidTotal(w, q, n, ref, s) {
 
 /**
  * 补不了的需要各想挂的求购单（每种货一张，取各条里最重的严重度与最多的件数）：要的货取本人记得的、能补这条需要的东西（按地点代号序第一处）。
- * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {ReadonlyArray<Course>} unmet @param {ReadonlyArray<Course>} courses @param {Record<string, Record<string, {item: string}>>} known @returns {Map<string, Bid>}
+ * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {ReadonlyArray<Course>} unmet @param {ReadonlyArray<Course>} courses @param {Record<string, Record<string, {item: string}>>} known @returns {Map<string, Bid>}
  */
-function bidsFor(engine, state, id, unmet, courses, known) {
+function bidsFor(engine, state, id, at, unmet, courses, known) {
+  /** @type {Map<string, {deadly: boolean, total: number}>} */
+  const ranks = new Map();
   /** @type {Map<string, Bid>} */
   const out = new Map();
   for (const c of unmet) {
@@ -306,8 +308,13 @@ function bidsFor(engine, state, id, unmet, courses, known) {
     if (pay === null) continue;
     const { purse, q, n } = allowance(engine, state, id, courses, c, piece, pay.balance, known);
     if (q < 1) continue;
-    const had = out.get(resource);
-    out.set(resource, { resource, q: Math.max(q, had?.q ?? 0), s: had !== undefined && had.s > c.s ? had.s : c.s, n: Math.max(n, had?.n ?? 0), purse: Math.max(purse, had?.purse ?? 0), pay });
+    // 同一种货补得了几条需要时，整张单子取其中一条的 (件数, 严重度, 件数基数, 可动用的钱)，不跨条拼字段（李白 12-04 裁定 3）：
+    // 致死的优先；同级取出价总额高的那条。
+    const rank = { deadly: deadly(courses, c), total: bidTotal(purse, q, n, referenceTotal(engine, state, id, at, resource, parseAccount(engine, pay.account).resource, q), c.s) };
+    const had = ranks.get(resource);
+    if (had !== undefined && (had.deadly === rank.deadly ? had.total >= rank.total : had.deadly)) continue;
+    ranks.set(resource, rank);
+    out.set(resource, { resource, q, s: c.s, n, purse, pay });
   }
   return out;
 }
@@ -378,7 +385,7 @@ const keep = (engine, state, o, until, events) => covers(o.expiresAtMinute, unti
 export function reconcileBids(engine, state, id, at, unmet, courses, known, expires, events, lacks = []) {
   const mine = bookOffers(engine, state).filter((/** @type {Offer} */ o) => o.maker === id && o.status === OPEN && (o.expiresAtMinute === null || o.expiresAtMinute > at) && isMedium(engine, state, id, o.give.resource, courses));
   if (unmet.length === 0 && lacks.length === 0 && mine.length === 0) return;
-  const wanted = withLacks(engine, state, id, bidsFor(engine, state, id, unmet, courses, known), lacks, courses);
+  const wanted = withLacks(engine, state, id, bidsFor(engine, state, id, at, unmet, courses, known), lacks, courses);
   const here = whereOf(engine, state, id)?.[0] ?? null;
   /** @type {Set<string>} */
   const kept = new Set();

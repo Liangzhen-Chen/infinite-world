@@ -23,7 +23,7 @@ const FAT_KG = 'fatKg';
 const MASS_KG = 'massKg';
 // 卷四 §2.1 物种维度、§2.5 rules.body.metabolism 的键、阶段行的两个因子字段（卷四 :306；阶段行由 body.mjs#lifeStageRowOf 判定，L-1 :639）、tissue 族条目字段 reserve（卷四 :285）。
 const SPECIES_DIM = Object.freeze({ metabolismMult: 'metabolismMult', sleepHoursPerDay: 'sleepHoursPerDay' });
-const METABOLISM = Object.freeze({ table: 'body', key: 'metabolism', energyCurve: 'energyCurve', waterCurve: 'waterCurve', saltCurve: 'saltCurve' });
+const METABOLISM = Object.freeze({ table: 'body', key: 'metabolism', energyCurve: 'energyCurve', waterCurve: 'waterCurve', saltKey: 'saltCurve' });
 const LIFE = Object.freeze({ foodFactor: 'foodFactor', sleepFactor: 'sleepFactor' });
 const RESERVE_FIELD = 'reserve';
 
@@ -160,12 +160,12 @@ function computeBase(curves, inputs, stage) {
 }
 
 /**
- * 装配期编 rules.body.metabolism 的三条曲线（ALIVE-1B 提速乙，同 engine.needs 做法）：校验交 kernel lookupCurve 调一次，点列折定点与 lookupCurve 同式；装配层挂 engine.metabolism。
+ * 装配期编 rules.body.metabolism 的两条曲线与 rules.body.saltCurve（ALIVE-1B 提速乙，同 engine.needs 做法）：校验交 kernel lookupCurve 调一次，点列折定点与 lookupCurve 同式；装配层挂 engine.metabolism。
  * @param {{docData: Parameters<typeof ruleValue>[0]}} world @returns {Readonly<{energy: [bigint, bigint][], water: [bigint, bigint][], salt: [bigint, bigint][]}>}
  */
 export function compileMetabolism(world) {
   const curves = Object(ruleValue(world.docData, METABOLISM.table, METABOLISM.key));
-  return Object.freeze({ energy: curvePoints(curves[METABOLISM.energyCurve]), water: curvePoints(curves[METABOLISM.waterCurve]), salt: curvePoints(curves[METABOLISM.saltCurve]) });
+  return Object.freeze({ energy: curvePoints(curves[METABOLISM.energyCurve]), water: curvePoints(curves[METABOLISM.waterCurve]), salt: curvePoints(ruleValue(world.docData, METABOLISM.table, METABOLISM.saltKey)) });
 }
 
 /** 装配层挂上的 engine.metabolism；没有即 E-DIM-STRUCT-FIELD（不兜底现算）。 @param {BodyEngine} engine @returns {ReturnType<typeof compileMetabolism>} */
