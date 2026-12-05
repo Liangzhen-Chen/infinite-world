@@ -8,10 +8,9 @@ import { readWorld, init, saveSlot, loadSlot, replay_apply } from '../../server-
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { canonical } from '../../server-plugin/kernel/storage.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
-import { accountsOf, openAccount, post, lotSpot } from '../../server-plugin/rules/economy/ledger.mjs';
+import { openAccount, post, lotSpot } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { valuation } from '../../server-plugin/rules/economy/valuation.mjs';
-import { tradeRecords } from '../../server-plugin/rules/economy/trade.mjs';
 import { postOffer, acceptOffer } from '../../server-plugin/rules/economy/offers.mjs';
 import { zoneAt } from '../../server-plugin/rules/place/zone.mjs';
 import { residentsOf } from '../../server-plugin/rules/gen/residents.mjs';
@@ -19,6 +18,7 @@ import { siteOf } from '../../server-plugin/rules/gen/materialize.mjs';
 import { controlledEntities } from '../../server-plugin/rules/social/control.mjs';
 import { express } from '../support/express.mjs';
 import { testTempRoot, removeTempRoot } from '../support/temp-root.mjs';
+import { accountsOf, tradeRecords } from '../support/ledger-num.mjs';
 
 const ROOTS = [];
 const root = (tag) => { const r = testTempRoot(tag); ROOTS.push(r); return r; };
@@ -36,7 +36,7 @@ const zoneOf = (g, id) => zoneAt(g.engine, g.state, dim(g.engine, g.state, 'pers
 const sumOf = (g, who, res) => accountsOf(g.engine, g.state, who).filter((a) => a.resource === res).reduce((s, a) => s + a.balance, 0);
 const acct = (g, who, res) => accountsOf(g.engine, g.state, who).filter((a) => a.resource === res && a.balance > 0).reduce((x, y) => (y.balance > x.balance ? y : x)).account;
 const worth = (g, place) => valuation(g.engine, g.state, ITEM, { place, basis: COIN });
-const ok = (r) => assert.equal(r.ok, true, JSON.stringify(r));
+const ok = (r) => assert.equal(r.ok, true, JSON.stringify(r, (k, v) => (typeof v === 'bigint' ? String(v) : v)));
 const offer = (g, id) => [...g.state.tradeOffers.offers, ...Object.values(g.state.tradeOffersClosed ?? {})].find((o) => o.id === id);
 const entry = (g, act) => g.menu(null).affordances.find((a) => a.act === act);
 const rule = (g, fn, args) => { let out; const r = runTransaction(g.engine, g.state, (tx) => { out = fn(g.engine, g.state, args, tx); }); return { ...r, out }; };
@@ -97,7 +97,7 @@ test('2 应单：居民挂公开要约，同地化身菜单与视图都看到它
   assert.equal(worth(g, place).value.known, false, '前提：此地口粮尚无成交行情');
   ok(rule(g, postOffer, { from: acct(g, npc, RATION), qty: 2, wantTo: acct(g, npc, COIN), wantQty: 1 }));
   const m = g.menu(null);
-  assert.deepEqual(m.offers, [{ id: 'offer_0', mine: false, place, give: { resource: RATION, qty: 2 }, want: { resource: COIN, qty: 1 }, expiresAtMinute: null }]);
+  assert.deepEqual(m.offers, [{ id: 'offer_0', mine: false, place, give: { resource: RATION, qty: '2' }, want: { resource: COIN, qty: '1' }, expiresAtMinute: null }]);
   assert.deepEqual([...entry(g, 'act_offer_accept').slots.offer], ['offer_0']);
   assert.equal(entry(g, 'act_offer_cancel'), undefined, '别人的单不能撤');
   const before = [sumOf(g, npc, RATION), sumOf(g, npc, COIN), sumOf(g, avatar, RATION), coin];
@@ -137,7 +137,7 @@ test('4 挂单与撤单：玩家拿随身铜钱求一种自己没有的实物，
   assert.ok(WANT, '前提：有化身没有、居民可以有的实物');
   ok(g.act({ act: 'act_offer_post', targets: { goods: COIN, want: WANT }, numbers: { qty: 1, wantQty: 2 } }));
   const o = offer(g, 'offer_0');
-  assert.deepEqual([o.maker, o.give.resource, o.give.qty, o.want.resource, o.want.qty, o.status], [avatar, COIN, 1, WANT, 2, 'open']);
+  assert.deepEqual([o.maker, o.give.resource, Number(o.give.qty), o.want.resource, Number(o.want.qty), o.status], [avatar, COIN, 1, WANT, 2, 'open']);
   const opened = accountsOf(g.engine, g.state, avatar).find((a) => a.account === o.want.toAccount);
   assert.deepEqual([opened?.resource, opened?.balance, lotSpot(g.engine, g.state, o.want.toAccount)], [WANT, 0, null], '收货户是新开的随身零余额户');
   assert.deepEqual(g.menu(null).offers.map((x) => [x.id, x.mine]), [['offer_0', true]]);

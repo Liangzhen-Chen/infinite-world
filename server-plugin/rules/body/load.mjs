@@ -106,7 +106,7 @@ function carriedKgOf(engine, state, carrierId, extraKg) {
     if (lotSpot(engine, state, a.account) !== null) continue; // 放在某处的货（落点有值）不在身上，不计负重
     const m = tryRead(() => dim(engine, state, kindOfEntity(engine, state, String(item)), String(item), MASS_DIM).value, GAP.itemMass);
     if (!m.known) { gaps.push(...m.gaps); continue; }
-    total = fixedAdd(total, fixedMultiply(fixedUnits(a.balance), fixedUnits(Number(m.value))));
+    total = fixedAdd(total, a.balance * fixedUnits(Number(m.value)));
   }
   return gaps.length > 0 ? unknown(gaps) : known(fixedToNumber(fixedAdd(total, fixedUnits(extraKg))));
 }

@@ -4,7 +4,7 @@ import { KernelError } from '../../kernel/errors.mjs';
 import { readPath, matchPaths } from '../../kernel/storage.mjs';
 import { GRAMMAR_TOKENS } from '../../kernel/handles.mjs';
 import { ruleValue } from '../load/registry.mjs';
-import { LEDGER, FAM, CAPPED, WINDOW, vocabEntry, resourceRow, codesOf, allHolders, accountsOf, stockTakeRule, stockTakeTable, stockWithdrawnOf } from './ledger.mjs';
+import { LEDGER, FAM, CAPPED, WINDOW, vocabEntry, resourceRow, codesOf, allHolders, accountsOf, readQty, stockTakeRule, stockTakeTable, stockWithdrawnOf } from './ledger.mjs';
 
 // rules.economyLedger 的键与来源去处条目字段（同 ledger.mjs 口径）。
 const BUDGET = 'budget';
@@ -16,24 +16,26 @@ const ROW_SETS = Object.freeze({ src: 'sources', sink: 'sinks' });
 const cmp = (/** @type {string} */ a, /** @type {string} */ b) => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
- * 守恒核对（卷六 §4.1 规则 4；A6-1.2）：对每一种资源，全部普通账户余额之和 = 各来源累计之和 − 各去处累计之和（整数相等，不设容差），所有余额非负。
+ * 守恒核对（卷六 §4.1 规则 4；A6-1.2）：对每一种资源，全部普通账户余额之和 = 各来源累计之和 − 各去处累计之和（BigInt 整数相等，不设容差），所有余额非负。违例里的数量是十进制串。
  * 再核存量取用的跨资源守恒（stockTakeViolations，三条不变量都不设容差）。
  * 返回违例列表（空即守恒），按资源种类、账户排序，其后是取用违例，冻结。只读。
  * @param {import('./ledger.mjs').LedgerEngine} engine @param {import('./ledger.mjs').LedgerState} state
- * @returns {ReadonlyArray<Readonly<{resource: string, balances: number, net: number} | {account: string, balance: number} | TakeViolation>>}
+ * @returns {ReadonlyArray<Readonly<{resource: string, balances: string, net: string} | {account: string, balance: string} | TakeViolation>>}
  */
 export function conservationCheck(engine, state) {
-  /** @type {Map<string, {balances: number, net: number}>} */
+  /** @type {Map<string, {balances: bigint, net: bigint}>} */
   const sums = new Map();
-  const at = (/** @type {string} */ r) => sums.get(r) || sums.set(r, { balances: 0, net: 0 }).get(r);
-  /** @type {Array<Readonly<{account: string, balance: number}>>} */
+  const at = (/** @type {string} */ r) => sums.get(r) || sums.set(r, { balances: 0n, net: 0n }).get(r);
+  /** @type {Array<Readonly<{account: string, balance: string}>>} */
   const negatives = [];
   for (const { holder, book } of allHolders(engine, state)) {
     for (const [purpose, byRes] of Object.entries(book)) {
       for (const [resource, byKey] of Object.entries(Object(byRes))) {
         for (const [key, v] of Object.entries(Object(byKey))) {
-          Object(at(resource)).balances += Number(v);
-          if (Number(v) < 0) negatives.push(Object.freeze({ account: [holder, purpose, resource, key].join(' '), balance: Number(v) }));
+          const account = [holder, purpose, resource, key].join(' ');
+          const n = readQty(v, account);
+          Object(at(resource)).balances += n;
+          if (n < 0n) negatives.push(Object.freeze({ account, balance: String(n) }));
         }
       }
     }
@@ -43,11 +45,12 @@ export function conservationCheck(engine, state) {
   for (const [resource, byCode] of Object.entries(totals)) {
     for (const [code, c] of Object.entries(Object(byCode))) {
       const isSrc = Object.hasOwn(Object(Object(Object(engine.vocab).families)[FAM.src]).entries, code);
-      Object(at(resource)).net += (isSrc ? 1 : -1) * Number(Object(c).cumulative);
+      const n = readQty(Object(c).cumulative, `ledgerTotals.${resource}.${code}`);
+      Object(at(resource)).net += isSrc ? n : -n;
     }
   }
   const out = [...sums.entries()].filter(([, s]) => s.balances !== s.net).sort(([a], [b]) => cmp(a, b))
-    .map(([resource, s]) => Object.freeze({ resource, balances: s.balances, net: s.net }));
+    .map(([resource, s]) => Object.freeze({ resource, balances: String(s.balances), net: String(s.net) }));
   return Object.freeze([...out, ...negatives.sort((a, b) => cmp(a.account, b.account)), ...stockTakeViolations(engine, state, totals)]);
 }
 
@@ -55,9 +58,9 @@ export function conservationCheck(engine, state) {
  * 存量取用违例的形状：
  * {unit, product, problem}：记录问题（problem 取 unregistered-product 没有登记换算比的产物出现在余数记录里、remainder-range 余数不在 [0, D)、
  * stock-account 存量单元储备分区里配对的存量资源不是恰一户、outflow-without-remainder 有取水累计却没有余数记录）；
- * {product, held, issued} 或 {product, problem}：产物 Σ 各单元（outflowTotals 取水累计 × D + 余数）≠ 取水来源累计，或有余数记录没来源累计、有来源累计没余数记录（problem 取 record-without-issued、issued-without-record）；
+ * {product, held, issued} 或 {product, problem}（数量为十进制串）：产物 Σ 各单元（outflowTotals 取水累计 × D + 余数）≠ 取水来源累计，或有余数记录没来源累计、有来源累计没余数记录（problem 取 record-without-issued、issued-without-record）；
  * {stockResource, withdrawn, sunk}：存量资源 Σ 各单元 outflowTotals 取水累计 ≠ 取水去处累计（以后水源有别的流出，这条会报，逼实现者先把取用和其他流出分开，不得放宽）。
- * @typedef {{unit: string, product: string, problem: string} | {product: string, held: number, issued: number} | {product: string, problem: string} | {stockResource: string, withdrawn: number, sunk: number}} TakeViolation
+ * @typedef {{unit: string, product: string, problem: string} | {product: string, held: string, issued: string} | {product: string, problem: string} | {stockResource: string, withdrawn: string, sunk: string}} TakeViolation
  */
 
 /**
@@ -97,12 +100,13 @@ function stockTakeViolations(engine, state, totals) {
     for (const { stock, product, ratio } of pairs) {
       const withdrawn = stockWithdrawnOf(engine, state, unit, stock);
       const rec = records.get(JSON.stringify([unit, product]));
-      if (rec === undefined && withdrawn === 0) continue;
+      if (rec === undefined && withdrawn === 0n) continue;
       if (rec === undefined) { out.push({ unit, product, problem: 'outflow-without-remainder' }); continue; }
       if (reserve.filter((a) => a.resource === stock).length !== 1) { out.push({ unit, product, problem: 'stock-account' }); continue; }
-      if (!Number.isSafeInteger(rec.rem) || Number(rec.rem) < 0 || Number(rec.rem) >= ratio) { out.push({ unit, product, problem: 'remainder-range' }); continue; }
-      bump(held, product, BigInt(withdrawn) * BigInt(ratio) + BigInt(Number(rec.rem)));
-      bump(drawn, stock, BigInt(withdrawn));
+      const rem = readQty(rec.rem, `stockRemainders.${unit}.${product}`);
+      if (rem < 0n || rem >= BigInt(ratio)) { out.push({ unit, product, problem: 'remainder-range' }); continue; }
+      bump(held, product, withdrawn * BigInt(ratio) + rem);
+      bump(drawn, stock, withdrawn);
     }
   }
   const cumulative = (/** @type {string} */ resource, /** @type {string} */ code) => Object(Object(totals[resource])[code]).cumulative;
@@ -112,12 +116,14 @@ function stockTakeViolations(engine, state, totals) {
     const hasRecord = sorted.some((r) => r.product === product);
     if (hasRecord !== (issued !== undefined)) { out.push({ product, problem: hasRecord ? 'record-without-issued' : 'issued-without-record' }); continue; }
     const sum = held.get(product) || 0n;
-    if (sum !== BigInt(Number(issued || 0))) out.push({ product, held: Number(sum), issued: Number(issued || 0) });
+    const total = issued === undefined ? 0n : readQty(issued, `ledgerTotals.${product}`);
+    if (sum !== total) out.push({ product, held: String(sum), issued: String(total) });
   }
   for (const stockResource of stockIds) {
-    const sunk = Number(cumulative(stockResource, rule.sink) || 0);
+    const raw = cumulative(stockResource, rule.sink);
+    const sunk = raw === undefined ? 0n : readQty(raw, `ledgerTotals.${stockResource}`);
     const sum = drawn.get(stockResource) || 0n;
-    if (sum !== BigInt(sunk)) out.push({ stockResource, withdrawn: Number(sum), sunk });
+    if (sum !== sunk) out.push({ stockResource, withdrawn: String(sum), sunk: String(sunk) });
   }
   return out;
 }

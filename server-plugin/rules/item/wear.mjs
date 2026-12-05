@@ -9,7 +9,7 @@ import { dim, dimOrNull } from '../../kernel/dimensions.mjs';
 import { kindOfEntity, readPath, writePath, setEntityProp } from '../../kernel/storage.mjs';
 import { fixedUnits, fixedScale, fixedToNumber } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
-import { LEDGER, accountsOf, openAccount, parseAccount, post } from '../economy/ledger.mjs';
+import { LEDGER, accountsOf, countNumber, openAccount, parseAccount, post } from '../economy/ledger.mjs';
 import { startingInstance, resourceOfItem } from '../social/outfit.mjs';
 import { holdersOf, openHolding, closeHolding } from '../social/holdings.mjs';
 import { idStem } from '../lifecycle/terminate.mjs';
@@ -42,7 +42,7 @@ function unpack(engine, state, holder, account, item, tx) {
   return { instance, account: to };
 }
 
-/** 碎裂：见文件头。 @param {WearEngine} engine @param {object} state @param {string} holder @param {{instance: string, account: string}} piece @param {string} item @param {number} had 碎之前自家有几件 @param {unknown} tx */
+/** 碎裂：见文件头。 @param {WearEngine} engine @param {object} state @param {string} holder @param {{instance: string, account: string}} piece @param {string} item @param {bigint} had 碎之前自家有几件 @param {unknown} tx */
 function shatter(engine, state, holder, piece, item, had, tx) {
   const residue = String(read(engine, state, item, ITEM.breaksInto));
   const whole = fixedUnits(Number(read(engine, state, piece.instance, ITEM.mass)));
@@ -59,7 +59,7 @@ function shatter(engine, state, holder, piece, item, had, tx) {
   post(engine, state, { legs: [{ account: heap, delta: -qty }, { account: down, delta: qty, lot: { splitFrom: parseAccount(engine, heap).key, spot: here } }], reason: rule.reason, refs: { holder } }, tx);
   for (const edge of holdersOf(engine, state, piece.instance)) closeHolding(engine, state, edge.id, tx);
   const path = engine.P.wants(holder, item);
-  writePath(state, path, Math.max(had, Number(readPath(state, path) ?? 0)), tx);
+  writePath(state, path, Math.max(countNumber(had), Number(readPath(state, path) ?? 0)), tx);
 }
 
 /**
@@ -76,12 +76,12 @@ export function ageStartingPiece(engine, state, { instance, item, draw }, tx) {
 /**
  * 持有人把账户里的一件器物用了一次（取水装进去等）。不磨的物品什么也不做。返回这一件是否碎了。
  * had = 用之前自家这种器物有几件（调用方按 economy/surplus.mjs#ownedCount 数）。
- * @param {WearEngine} engine @param {object} state @param {{holder: string, account: string, item: string, had: number}} use @param {unknown} tx @returns {boolean}
+ * @param {WearEngine} engine @param {object} state @param {{holder: string, account: string, item: string, had: bigint}} use @param {unknown} tx @returns {boolean}
  */
 export function wearOnce(engine, state, { holder, account, item, had }, tx) {
   const per = read(engine, state, item, ITEM.wearPerUse);
   if (per === null || read(engine, state, item, ITEM.breaksInto) === null) return false;
-  if (!accountsOf(engine, state, holder).some((a) => a.account === account && a.balance > 0)) return false;
+  if (!accountsOf(engine, state, holder).some((a) => a.account === account && a.balance > 0n)) return false;
   const { key } = parseAccount(engine, account);
   const prefix = lotPrefix(engine);
   const piece = key.startsWith(prefix) ? { instance: key.slice(prefix.length), account } : unpack(engine, state, holder, account, item, tx);

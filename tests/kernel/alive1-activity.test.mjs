@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { init, saveSlot, loadSlot, replay_apply } from '../../server-plugin/index.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { runTransaction, startActivity } from '../../server-plugin/kernel/transaction.mjs';
-import { accountsOf, openAccount, post, transfer } from '../../server-plugin/rules/economy/ledger.mjs';
+import { openAccount, post, transfer } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { controlledByPlayer } from '../../server-plugin/rules/social/control.mjs';
 import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
@@ -13,6 +13,7 @@ import { zoneAt } from '../../server-plugin/rules/place/zone.mjs';
 import { die } from '../../server-plugin/rules/body/death.mjs';
 import { express } from '../support/express.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
+import { accountsOf } from '../support/ledger-num.mjs';
 
 const ROOTS = [];
 after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });

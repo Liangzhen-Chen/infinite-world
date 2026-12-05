@@ -12,7 +12,7 @@ import { startHost, view, menu } from '../support/wire-host.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
-import { accountsOf, openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
+import { openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { valuation } from '../../server-plugin/rules/economy/valuation.mjs';
 import { postOffer } from '../../server-plugin/rules/economy/offers.mjs';
@@ -20,6 +20,7 @@ import { zoneAt } from '../../server-plugin/rules/place/zone.mjs';
 import { residentsOf } from '../../server-plugin/rules/gen/residents.mjs';
 import { siteOf } from '../../server-plugin/rules/gen/materialize.mjs';
 import { controlledEntities } from '../../server-plugin/rules/social/control.mjs';
+import { accountsOf } from '../support/ledger-num.mjs';
 
 const REPO = new URL('../../', import.meta.url);
 const json = (/** @type {string} */ rel) => JSON.parse(readFileSync(new URL(rel, REPO), 'utf8'));
@@ -124,7 +125,7 @@ test('PLAY1 买卖：网页里看到同地居民挂单并应单成交、自己�
   await page.reload();
   await page.locator('form').first().waitFor();
   v = await V();
-  assert.deepEqual(v.offers.map((/** @type {any} */ o) => [o.mine, o.give, o.want]), [[false, { resource: goods, qty: 2 }, { resource: money, qty: 1 }]]);
+  assert.deepEqual(v.offers.map((/** @type {any} */ o) => [o.mine, o.give, o.want]), [[false, { resource: goods, qty: '2' }, { resource: money, qty: '1' }]]);
   const offerId = v.offers[0].id;
   const row = page.locator(`ul[data-code="${offersDef.token}"] li[data-code="${offerId}"]`);
   assert.deepEqual(await row.locator('[data-code], [data-value]').evaluateAll((xs) => xs.map((x) => /** @type {HTMLElement} */ (x).dataset.code ?? /** @type {HTMLElement} */ (x).dataset.value)), [goods, '2', money, '1']);
@@ -168,7 +169,7 @@ test('PLAY1 买卖：网页里看到同地居民挂单并应单成交、自己�
   const posted = await submit(page, postEntry.act);
   assert.equal(posted.reply.result, 'ok', JSON.stringify(posted.reply));
   v = await V();
-  assert.deepEqual(v.offers.map((/** @type {any} */ o) => [o.mine, o.give, o.want]), [[true, { resource: money, qty: 1 }, { resource: goods, qty: 3 }]]);
+  assert.deepEqual(v.offers.map((/** @type {any} */ o) => [o.mine, o.give, o.want]), [[true, { resource: money, qty: '1' }, { resource: goods, qty: '3' }]]);
   const mineId = v.offers[0].id;
   const mineRow = page.locator(`ul[data-code="${offersDef.token}"] li[data-code="${mineId}"]`);
   const flag = offersDef.cols.find((/** @type {any} */ c) => c.kind === 'flag').token;

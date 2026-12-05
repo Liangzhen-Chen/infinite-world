@@ -36,10 +36,10 @@
  ],
  "kernelApi": {
   "exports": [
-   {"export": "kernel/det-math.mjs#fixedUnits8", "callerFiles": ["rules/body/edible.mjs", "rules/status/ingest.mjs", "rules/status/need.mjs", "rules/status/status.mjs"], "acceptsState": false},
+   {"export": "kernel/det-math.mjs#fixedUnits8", "callerFiles": ["rules/body/edible.mjs", "rules/status/ingest.mjs", "rules/status/need.mjs", "rules/status/status.mjs", "rules/body/reshape.mjs"], "acceptsState": false},
    {"export": "kernel/det-math.mjs#fixedMultiply8", "callerFiles": ["rules/body/edible.mjs", "rules/status/need.mjs"], "acceptsState": false},
    {"export": "kernel/det-math.mjs#fixedDivide8", "callerFiles": ["rules/status/need.mjs"], "acceptsState": false},
-   {"export": "kernel/det-math.mjs#fixedToNumber8", "callerFiles": ["rules/body/edible.mjs", "rules/status/ingest.mjs", "rules/status/need.mjs", "rules/status/status.mjs"], "acceptsState": false},
+   {"export": "kernel/det-math.mjs#fixedToNumber8", "callerFiles": ["rules/body/edible.mjs", "rules/status/ingest.mjs", "rules/status/need.mjs", "rules/status/status.mjs", "rules/body/reshape.mjs"], "acceptsState": false},
    {"export": "kernel/rx.mjs#rxChildren", "callerFiles": ["rules/body/edible.mjs", "rules/status/need.mjs"], "acceptsState": false},
    {"export": "kernel/scheduler.mjs#registerCadenceHook", "callerFiles": ["rules/body/reshape.mjs", "rules/status/need.mjs"], "acceptsState": false}
   ]

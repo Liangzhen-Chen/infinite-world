@@ -6,9 +6,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { init } from '../../server-plugin/index.mjs';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
-import { accountsOf, post, postStockTake, stockTakeAvailable } from '../../server-plugin/rules/economy/ledger.mjs';
+import { post } from '../../server-plugin/rules/economy/ledger.mjs';
 import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
 import { express } from './express.mjs';
+import { accountsOf, postStockTake, stockTakeAvailable } from './ledger-num.mjs';
 
 /** 开一局并选来历；residents 是会自己拿主意的居民（已落地的手写居民）。 */
 export async function openWorld(saveRoot) {

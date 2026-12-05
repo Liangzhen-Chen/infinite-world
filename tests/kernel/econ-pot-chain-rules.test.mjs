@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
-import { accountsOf, openAccount, post, postStockTake, stockTakeAvailable, physicalItemOf } from '../../server-plugin/rules/economy/ledger.mjs';
+import { openAccount, post, physicalItemOf } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { acceptOffer, postOffer } from '../../server-plugin/rules/economy/offers.mjs';
 import { marketOf, ownedCount } from '../../server-plugin/rules/economy/surplus.mjs';
@@ -21,6 +21,7 @@ import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
 import { recordPractice } from '../../server-plugin/rules/skill/skill.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld, rowsOf, townOf, dead, severity, lifeLog } from '../support/alive1-world.mjs';
+import { accountsOf, postStockTake, stockTakeAvailable } from '../support/ledger-num.mjs';
 
 const ROOTS = [];
 const root = (tag) => { const r = testTempRoot(tag); ROOTS.push(r); return r; };
@@ -68,7 +69,7 @@ test('匠人只记亲眼见过的求购：人不在市集，别人挂的单不�
   // 对照：同一张单，人到了市集就看得见、记得下。
   const seller = residents.filter((r) => g.state.skills?.[r]?.skill_craft_pottery !== undefined).find((r) => g.state.activities?.[r]?.due === undefined);
   walk(g, seller, market);
-  assert.deepEqual(ordersSeen(g.engine, g.state, seller, market, now(g), needCourses(g.engine, g.state, seller, now(g)), {}), { [POTS]: 2 });
+  assert.deepEqual(ordersSeen(g.engine, g.state, seller, market, now(g), needCourses(g.engine, g.state, seller, now(g)), {}), { [POTS]: '2' });
 });
 
 test('原料堆有限：挖一件扣一件、挖空即拒、没料烧不成；堆枯没枯要走到现场才知道；守恒', async () => {
@@ -93,15 +94,15 @@ test('原料堆有限：挖一件扣一件、挖空即拒、没料烧不成；�
   assert.equal(craft().ok, false, '没有陶土了');
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
   // 人在作坊：不知道堆已经空了，照样往堆那儿走；到了现场取不出才没有下一步。
-  assert.deepEqual(supplyStep(g.engine, g.state, potter, { [POTS]: 20 }), [{ op: 'walk', actor: potter, place: CLAY.unit }]);
+  assert.deepEqual(supplyStep(g.engine, g.state, potter, { [POTS]: '20' }), [{ op: 'walk', actor: potter, place: CLAY.unit }]);
   walk(g, potter, CLAY.unit);
-  assert.equal(supplyStep(g.engine, g.state, potter, { [POTS]: 20 }), null);
+  assert.equal(supplyStep(g.engine, g.state, potter, { [POTS]: '20' }), null);
 });
 
 test('备货受负重约束：料已齐、人还走得动，但再背一只成品步速就变慢，不接着做', async () => {
   const { g, residents } = await openWorld(root('load-'));
   const potter = potterOf(g, residents);
-  const orders = { [POTS]: 20 };
+  const orders = { [POTS]: '20' };
   const give = (heap, qty) => tx(g, (t) => postStockTake(g.engine, g.state, { ...heap, qty, holder: potter, reason: 'verb_take' }, t));
   assert.notEqual(supplyStep(g.engine, g.state, potter, orders), null, '前提：空手时有下一步');
   give(CLAY, 4);
@@ -122,7 +123,7 @@ test('只认本人常住聚落的原料堆：村里人有手艺也不跨聚落�
   const { g, residents } = await openWorld(root('town-'));
   const villager = residents.find((r) => townOf(g, r) !== 'org_town_bs' && g.state.activities?.[r]?.due === undefined);
   tx(g, (t) => recordPractice(g.engine, g.state, villager, 'skill_craft_pottery', 600, t));
-  assert.equal(supplyStep(g.engine, g.state, villager, { [POTS]: 2 }), null);
+  assert.equal(supplyStep(g.engine, g.state, villager, { [POTS]: '2' }), null);
 });
 
 const USES = Math.ceil(1 / JSON.parse(readFileSync(new URL('../../world/ontology/dimensions/item.json', import.meta.url), 'utf8')).rows.item_clay_pot.wearPerUse);
@@ -151,14 +152,14 @@ test('同户两人各碎一只罐：缺件按户算两只；一人挂了单，�
       if (n === 1) account = accountsOf(g.engine, g.state, who).find((x) => x.resource === POTS && x.balance > 0 && x.key.startsWith('lot_i_') && !had0.has(x.account) && g.state.created[x.key.slice('lot_i_'.length)]?.props.durability < 1).account;
     }
   }
-  assert.equal(ownedCount(g.engine, g.state, a, POTS), had - 2);
-  const qty = (who) => lacksOf(g.engine, g.state, who).filter((l) => l.resource === POTS).reduce((s, l) => s + l.q, 0);
+  assert.equal(Number(ownedCount(g.engine, g.state, a, POTS)), Number(had) - 2);
+  const qty = (who) => lacksOf(g.engine, g.state, who).filter((l) => l.resource === POTS).reduce((s, l) => s + Number(l.q), 0);
   assert.deepEqual([qty(a), qty(b)], [2, 2], '一户缺两只');
   const bid = (who) => reconcileBids(g.engine, g.state, who, now(g), [], needCourses(g.engine, g.state, who, now(g)), {}, now(g) + 600, [], lacksOf(g.engine, g.state, who));
   bid(a);
   bid(b);
   const wanted = (g.state.tradeOffers?.offers ?? []).filter((o) => o.status === 'open' && o.want.resource === POTS && [a, b].includes(o.maker));
-  assert.equal(wanted.reduce((s, o) => s + o.want.qty, 0), 2, '两人合起来只求购两只');
+  assert.equal(wanted.reduce((s, o) => s + Number(o.want.qty), 0), 2, '两人合起来只求购两只');
   assert.deepEqual([qty(a), qty(b)], [2, 0]);
 });
 
@@ -180,7 +181,7 @@ test('手里还有用过的单件罐也收得到货：求购单的收货账户�
   assert.equal(picked.ok, true, JSON.stringify(picked));
   const mine = accountsOf(g.engine, g.state, a).filter((x) => x.resource === POTS);
   assert.ok(mine.length > 0 && mine.every((x) => x.key.startsWith('lot_i_')), '前提：只有单件账户');
-  const lack = [{ resource: POTS, q: 1, s: 100000000n, n: 10 }];
+  const lack = [{ resource: POTS, q: 1n, s: 100000000n, n: 10n }];
   reconcileBids(g.engine, g.state, a, now(g), [], needCourses(g.engine, g.state, a, now(g)), {}, now(g) + 600, [], lack);
   const bid = (g.state.tradeOffers?.offers ?? []).find((o) => o.maker === a && o.status === 'open' && o.want.resource === POTS);
   assert.ok(bid, '挂出了单');

@@ -3,6 +3,7 @@
 // 从状态里按键名 costBasis 扫记录（不依赖写码分支把它放在哪条路径）；从 world/ 数据推出物品、来历与数额。
 // 中央估值链已拆（统一底层设计总纲 6.3 第 1 条、216 行）：双边成交未建，开局批次成本一律未知，不按质量、材料或曲线推价。
 // 不 mock 任何内核、规则或入口；前提全部由真实动作或数据夹具造；物品、材料、数额都从 world/ 读，不写死。
+import { decimalQty } from '../../support/ledger-num.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -122,7 +123,7 @@ export const createdIds = (world) => Object.keys(world.state.created ?? {});
 
 // —— costBasis 取证（写码方定的路径：stockLots.<持有人>.<用途>.<资源种类>.<批次键>.costBasis，整数，卷三乙 §2.3）——
 // 批次键即账户串的末段：批次的账户余额在 accounts.<持有人>.<用途>.<资源种类>.<批次键>。
-// 估不出时批次上不写 costBasis 键：严格形状只有两种，键不存在＝未知（known:false, value:null）；键存在＝必须是非负整数（known:true）。
+// 估不出时批次上不写 costBasis 键：严格形状只有两种，键不存在＝未知（known:false, value:null）；键存在＝必须是非负整数的规范十进制串（known:true）。
 // 其余任何表示（0、null、字符串、对象）一律报错，不当作未知。
 const lotKeyStr = (e) => [e.holder, e.purpose, e.res, e.key].join('|');
 // 当前全部批次账户的键集合（开局前取一份，作"开局之后新出现"的基线）。
@@ -132,9 +133,9 @@ export function lotCostOf(state, e) {
   if (lot === undefined || lot === null || !Object.prototype.hasOwnProperty.call(lot, 'costBasis')) {
     return { known: false, value: null };
   }
-  assert.ok(Number.isInteger(lot.costBasis) && lot.costBasis >= 0,
-    `批次 ${lotKeyStr(e)} 的 costBasis 应为非负整数，实得 ${JSON.stringify(lot.costBasis)}`);
-  return { known: true, value: lot.costBasis };
+  const value = decimalQty(lot.costBasis, `批次 ${lotKeyStr(e)} 的 costBasis`);
+  assert.ok(value >= 0, `批次 ${lotKeyStr(e)} 的 costBasis 应为非负整数，实得 ${value}`);
+  return { known: true, value };
 }
 
 // 某资源种类（物品）上、开局之后新出现的批次：{ holder, purpose, res, key, known, value }。
@@ -155,15 +156,15 @@ export function accountEntries(state) {
     for (const [purpose, byRes] of Object.entries(byPurpose ?? {})) {
       for (const [res, byKey] of Object.entries(byRes ?? {})) {
         for (const [key, v] of Object.entries(byKey ?? {})) {
-          assert.equal(typeof v, 'number', '账户余额应为 integer（struct:holderAccounts）');
-          out.push({ str: [holder, purpose, res, key].join(ACCOUNT_SEP), amount: v, holder, purpose, res, key });
+          const amount = decimalQty(v, '账户余额');
+          out.push({ str: [holder, purpose, res, key].join(ACCOUNT_SEP), amount, holder, purpose, res, key });
         }
       }
     }
   }
   return out;
 }
-const cumOf = (v) => (typeof v === 'number' ? v : v?.cumulative);
+const cumOf = (v) => (v === undefined ? undefined : decimalQty(v.cumulative, '来源去处累计'));
 export function assertConserved(state, res) {
   const t = state.ledgerTotals?.[res] ?? {};
   let inflow = 0;

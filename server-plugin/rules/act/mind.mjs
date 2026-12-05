@@ -12,7 +12,7 @@
 // 应单做工（rules/act/work-mind.mjs）：本人一条需要都没感觉到时，接同地求购单做工交割；接了的单记在 minds.<本人>.job。
 // 赶集（李白 12-03 裁定 Q3）：五日一集的集日白天可以直接去；非集日赶市只凭亲见：人在市集上看到别人求购（minds.<本人>.demand）、卖货（minds.<本人>.supply），或自己在那儿成交过；没见闻不空跑，饿了照旧原地挂单。
 // 上市（economy/surplus.mjs）：见过有人要、没感觉到需要（或有补不了的需要而没钱）、又没工可做时，自家有超出边际的货就从住处拿起来挑到本聚落市集应单（或照亲历成交价挂卖单）；
-//   到了市集没卖出去，记下当时的余量（minds.<本人>.stall），自家有人记着不低于此刻余量的扑空就先不去（那人下一次睡下即忘）。补不了需要、手上有钱又无事可做的，走去市集挂求购单。
+//   到了市集没卖出去，按带去的每样货记下当时的余量（minds.<本人>.stall：资源 → 件数），自家有人记着某样不低于此刻余量的扑空，那一样就先不挑去（那人下一次睡下即忘）。补不了需要、手上有钱又无事可做的，走去市集挂求购单。
 // 归户（李白 12-04）：回到自己住处，随身的吃用货（留下要挑去卖的富余）转给家户放在家里（bringHome），否则买来的盐只有买主自己够得着；
 // 带着这样的货在外头又没别的事就回家（homeTrip）。家里没钱的人缺着、全户没有的，有钱的家里人算进自己要买的（withDependents）。
 // 缺件与备货（李白 12-03 城乡回流①）：缺着器物（trade-mind.mjs#lacksOf）又没有感觉到的需要时，集日去市集挂求购单；有手艺的人集日去市集看看，
@@ -28,7 +28,7 @@ import { fixedDivide8, fixedMultiply8, fixedUnits8 } from '../../kernel/det-math
 import { ruleValue } from '../load/registry.mjs';
 import { terminated } from '../body/action-capacity.mjs';
 import { supplyOf } from '../body/edible.mjs';
-import { accountsOf, isPiece, isSpendable, lotSpot, openAccount, parseAccount, physicalItemOf, post, takePairs, transfer } from '../economy/ledger.mjs';
+import { accountsOf, isPiece, isSpendable, lotSpot, openAccount, parseAccount, physicalItemOf, post, takePairs, transfer, countNumber, minQty, readQty } from '../economy/ledger.mjs';
 import { governorOf } from '../polity/govern.mjs';
 import { placeChainOf, placeOf } from '../place/zone.mjs';
 import { atHand } from '../place/reach.mjs';
@@ -327,20 +327,20 @@ export function decide(engine, state, id, at) {
 /**
  * 随身该归户的货（李白 12-04 裁定）：能补本人需要、不是交换媒介的散货，每批减去要留在身上挑去卖的富余（pantryOf().spare，一种货的几批合起来留这么多）。
  * 富余的正是要挑去卖的，归了又取会来回倒。取来装在容器里的不能散放，不归。没有家户的人没处可归。只读。
- * @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @returns {Array<{account: string, resource: string, purpose: string, qty: number}>}
+ * @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @returns {Array<{account: string, resource: string, purpose: string, qty: bigint}>}
  */
 function forHome(engine, state, id, at) {
   if (householdOf(engine, state, id).house === null) return [];
-  const carried = accountsOf(engine, state, id).filter((a) => a.balance > 0 && isSpendable(engine, a.purpose) && !isPiece(engine, a.account) && lotSpot(engine, state, a.account) === null
+  const carried = accountsOf(engine, state, id).filter((a) => a.balance > 0n && isSpendable(engine, a.purpose) && !isPiece(engine, a.account) && lotSpot(engine, state, a.account) === null
     && !isMedium(engine, a.resource) && physicalItemOf(engine, a.resource) !== null && !takePairs(engine).some((t) => t.product === a.resource));
   if (carried.length === 0) return [];
   const pantry = pantryOf(engine, state, id, at);
   const courses = needCourses(engine, state, id, at);
-  /** @type {Map<string, number>} 每种货还要留在身上几件 */
+  /** @type {Map<string, bigint>} 每种货还要留在身上几件 */
   const keep = new Map();
   return carried.filter((a) => courses.some((c) => pieceRelief(engine, state, id, String(physicalItemOf(engine, a.resource)), c) > 0n)).flatMap((a) => {
     const left = keep.get(a.resource) ?? pantry.spare(a.resource);
-    const held = Math.min(a.balance, left);
+    const held = minQty(a.balance, left);
     keep.set(a.resource, left - held);
     return a.balance > held ? [{ account: a.account, resource: a.resource, purpose: a.purpose, qty: a.balance - held }] : [];
   });
@@ -436,7 +436,7 @@ function notice(engine, state, id, at, market, courses) {
   if (!r.ok) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `market sighting of ${id} cannot be written: ${String(r.code)}`);
 }
 
-/** 照本人此刻在市集上看到的更新记着的求购（work-mind.mjs#ordersSeen），返回最新的。 @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @param {string} market @param {ReadonlyArray<Course>} courses @returns {Record<string, number>} */
+/** 照本人此刻在市集上看到的更新记着的求购（work-mind.mjs#ordersSeen），返回最新的。 @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @param {string} market @param {ReadonlyArray<Course>} courses @returns {Record<string, string>} */
 function noteOrders(engine, state, id, at, market, courses) {
   const path = engine.P.minds_orders(id);
   const had = readPath(state, path);
@@ -467,30 +467,34 @@ function forget(engine, state, id) {
 
 /**
  * 挑余粮上市的下一步（见文件头）：随身已经带着超出自家边际的货就走去市集；还放在眼前的住处就先拿起来。到了市集没卖掉的记下余量。没有可做的为 null。
- * @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @param {string | null} market @param {Readonly<Record<string, number>>} orders @param {ReadonlyArray<Course>} courses @param {Known} known @param {readonly string[]} chain @returns {Array<Record<string, unknown>> | null}
+ * @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @param {string | null} market @param {Readonly<Record<string, string>>} orders @param {ReadonlyArray<Course>} courses @param {Known} known @param {readonly string[]} chain @returns {Array<Record<string, unknown>> | null}
  */
 function sellTrip(engine, state, id, at, market, orders, courses, known, chain) {
   if (market === null || (!marketDay(engine, at).open && readPath(state, engine.P.minds_demand(id)) !== market && !tradedAt(engine, state, id, market))) return null;
   const pantry = pantryOf(engine, state, id, at);
   const goods = [...pantry.stock.keys()].sort().flatMap((resource) => {
     const spare = pantry.spare(resource);
-    return spare > 0 ? [{ resource, spare }] : [];
+    return spare > 0n ? [{ resource, spare }] : [];
   });
   // 非食用的货只有记着有人求购、又逢集日才挑去。
   if (marketDay(engine, at).open) {
     for (const resource of Object.keys(orders).sort()) {
       const spare = goodsSpare(engine, state, id, resource, courses);
-      if (spare > 0) goods.push({ resource, spare });
+      if (spare > 0n) goods.push({ resource, spare });
     }
   }
-  const total = goods.reduce((n, g) => n + g.spare, 0);
-  if (total === 0) return null;
-  if (householdOf(engine, state, id).members.some((m) => Number(readPath(state, engine.P.minds_stall(m)) ?? 0) >= total)) return null;
-  const hand = atHand(engine, state, id).map((account) => ({ account, ...parseAccount(engine, account), spot: lotSpot(engine, state, account), balance: accountsOf(engine, state, parseAccount(engine, account).holder).find((a) => a.account === account)?.balance ?? 0 }));
-  const carried = hand.some((a) => a.holder === id && a.spot === null && goods.some((g) => g.resource === a.resource));
+  // 扑空按资源分记（李白 12-05 裁定 #121 甲）：不同资源的件数不能相加。只排除自家有人记着扑空且余量没再多出来的那一样。
+  const stalls = householdOf(engine, state, id).members.map((m) => Object(readPath(state, engine.P.minds_stall(m))));
+  const open = goods.filter((g) => !stalls.some((s) => Object.hasOwn(s, g.resource) && readQty(s[g.resource], `minds.stall.${g.resource}`) >= g.spare));
+  if (open.length === 0) return null;
+  const hand = atHand(engine, state, id).map((account) => ({ account, ...parseAccount(engine, account), spot: lotSpot(engine, state, account), balance: accountsOf(engine, state, parseAccount(engine, account).holder).find((a) => a.account === account)?.balance ?? 0n }));
+  const brought = open.filter((g) => hand.some((a) => a.holder === id && a.spot === null && a.balance > 0n && a.resource === g.resource));
+  const carried = brought.length > 0;
   const there = placeOf(engine, state, id) === market;
   if (there && carried) {
-    const r = runTransaction(engine, state, (tx) => { writePath(state, engine.P.minds_stall(id), total, tx); });
+    // 只记实际带到市集上的那几样；没带去的不算扑空。
+    const next = { ...Object(readPath(state, engine.P.minds_stall(id))), ...Object.fromEntries(brought.map((g) => [g.resource, String(g.spare)])) };
+    const r = runTransaction(engine, state, (tx) => { writePath(state, engine.P.minds_stall(id), next, tx); });
     if (!r.ok) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `stall memory of ${id} cannot be written: ${String(r.code)}`);
     return null;
   }
@@ -499,13 +503,13 @@ function sellTrip(engine, state, id, at, market, orders, courses, known, chain) 
   const home = String(dim(engine, state, kindOfEntity(engine, state, id), id, 'homePlace').value);
   // 余粮放在住处、人在外头：先回去取。
   if (placeOf(engine, state, id) !== home) return possible(() => walkMinutes(engine, state, id, home)) === null ? null : [{ op: 'walk', actor: id, place: home }];
-  for (const g of goods) {
+  for (const g of open) {
     const stored = hand.find((a) => a.resource === g.resource && a.spot !== null);
     if (stored === undefined) continue;
     const { minutes } = Object(ruleValue(engine.docData, 'social', 'stow'));
     const item = String(physicalItemOf(engine, g.resource));
     const massKg = Number(dim(engine, state, kindOfEntity(engine, state, item), item, 'massKg').value);
-    const qty = unslowedPieces(engine, state, id, massKg, Math.min(g.spare, stored.balance));
+    const qty = unslowedPieces(engine, state, id, massKg, countNumber(minQty(g.spare, stored.balance)));
     if (qty < 1) continue;
     return [{ op: 'stow', actor: id, account: stored.account, qty, direction: pickDirection(engine) }, { op: 'time', minutes: Number(minutes) }];
   }

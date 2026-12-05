@@ -148,6 +148,9 @@ export async function mount(caps) {
   /** 信封回复（JSON 文本）→ 对象。 @param {RawReply} raw */
   const json = (raw) => JSON.parse(net.decode(raw.bytes));
 
+  /** 数，或账本数量的十进制整数串（线上账本数量一律是串）。 @param {unknown} v */
+  const isCount = (v) => typeof v === 'number' || (typeof v === 'string' && /^-?\d+$/.test(v));
+
   /** 一条回复的显示节点：操作、结果、原因（错误码的 hint）、用时与单位、存档槽。 @param {Record<string, any>} r */
   const outcome = (r) => {
     const out = [named('span', String(r.op))];
@@ -156,7 +159,7 @@ export async function mount(caps) {
     // 拒收事实（facts）：代号值显示其名（如为什么不行），数值配 layout.facts 里该键的显示名；没有显示名的键不露给玩家。
     for (const [k, v] of Object.entries(r.facts ?? {})) {
       if (typeof v === 'string' && nameable(v)) out.push(named('span', v));
-      else if (typeof v === 'number' && Object.hasOwn(layout.facts, k)) {
+      else if (isCount(v) && Object.hasOwn(layout.facts, k)) {
         const f = el('span');
         f.append(named('span', layout.facts[k]), ' ', num('span', v));
         out.push(f);
@@ -189,7 +192,7 @@ export async function mount(caps) {
    */
   const cellOf = (col, r) => {
     const v = col.paths.map((/** @type {string} */ p) => at(r, p)).find((/** @type {unknown} */ x) => x !== null && x !== undefined);
-    if (col.kind === 'int' && typeof v === 'number') return num('span', v);
+    if (col.kind === 'int' && isCount(v)) return num('span', v);
     if (Object.hasOwn(format, col.kind) && typeof v === 'number') {
       const n = num('span', v);
       n.textContent = format[col.kind](v, col);

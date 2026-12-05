@@ -234,7 +234,7 @@ async function playRound(browser, ready, { layout, removedUrls = null }) {
         assert.ok(i >= 0, `实物表里的 ${a.resource} 应能在全账里逐条对上`);
         rest.splice(i, 1);
       }
-      assert.deepEqual(rest.map((x) => [x.resource, x.balance]), [[core.resource, core.count]], '全账中不在实物表里的应恰为元核');
+      assert.deepEqual(rest.map((x) => [x.resource, x.balance]), [[core.resource, String(core.count)]], '全账中不在实物表里的应恰为元核');
       for (const h of v.self.holdings) {
         assert.ok([h.kind, h.subject, h.template].some((x) => x != null && codes.includes(x)), `身上应有持有行 ${h.kind}`);
       }

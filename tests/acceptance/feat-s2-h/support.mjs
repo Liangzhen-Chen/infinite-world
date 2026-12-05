@@ -2,6 +2,7 @@
 // 只提供四类东西：临时根与仓库副本（夹具）、产品入口的薄包装（开局、选来历、提案、推进）、
 // 从状态与日志读持有边、席位与账户（形状取自卷二:721 holdings.<持有者>.<边id>、卷十八:528 持有变化事件、卷六 :104 账户串）、从 world/ 数据读期望值。
 // 不 mock 任何内核、规则或入口；前提全部由真实动作造；期望值的 id、数额、单位、种类都从 world/ 读，不写死。
+import { decimalQty } from '../../support/ledger-num.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
@@ -236,8 +237,8 @@ export function accountEntries(state) {
     for (const [purpose, byRes] of Object.entries(byPurpose ?? {})) {
       for (const [res, byKey] of Object.entries(byRes ?? {})) {
         for (const [key, v] of Object.entries(byKey ?? {})) {
-          assert.equal(typeof v, 'number', '账户余额应为 integer（struct:holderAccounts）');
-          out.push({ str: [holder, purpose, res, key].join(ACCOUNT_RULE.sep), amount: v, holder, res, key });
+          const amount = decimalQty(v, '账户余额');
+          out.push({ str: [holder, purpose, res, key].join(ACCOUNT_RULE.sep), amount, holder, res, key });
         }
       }
     }
@@ -246,7 +247,7 @@ export function accountEntries(state) {
 }
 export const accountsOf = (state, holder, res) => accountEntries(state).filter((e) => e.holder === holder && e.res === res);
 export const sumOf = (list) => list.reduce((s, e) => s + e.amount, 0);
-export const cumOf = (v) => (typeof v === 'number' ? v : v?.cumulative);
+export const cumOf = (v) => (v === undefined ? undefined : decimalQty(v.cumulative, '来源去处累计'));
 export const totalsOf = (state, res) => state.ledgerTotals?.[res] ?? {};
 // 守恒式（卷六 :365）：该资源全部普通账户余额之和 = 各来源累计 − 各去处累计。
 export function assertConserved(state, res) {

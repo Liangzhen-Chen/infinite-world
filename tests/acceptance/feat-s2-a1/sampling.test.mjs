@@ -1,5 +1,6 @@
 // S2-A1 黑盒验收 第 3 条：与化身同一套采样。依据 卷四:984 P-4（出生时刻必给，作者值保留）、卷十:559 R10-4.11（采样按种子键得出）。
 // 出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-a1。口径见 docs/卡档案/feat-s2-a1/出题.md（drawByKey 逐值比对的口径说明）。
+import { decimalQty } from '../../support/ledger-num.mjs';
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { FOCUS, PERSON, SPECIES, ROOT, WORLDGEN, freshWorld, chooseFocusOrigin, cleanup, propsOf, posOf, canon, isOk, tableRowsOf } from './support.mjs';
@@ -43,7 +44,7 @@ test('3a. 作者值不被改写：物化后居民的 birthMinute 与 species 等
     if (money !== null) {
       paid += 1;
       const lots = acct?.[MONEY_PURPOSE]?.[money.coin] ?? {};
-      assert.equal(Object.values(lots).reduce((a, b) => a + b, 0), money.n, `${id} 的开局铜钱应为 ${money.n} 枚 ${money.coin}`);
+      assert.equal(Object.values(lots).reduce((a, b) => a + decimalQty(b), 0), money.n, `${id} 的开局铜钱应为 ${money.n} 枚 ${money.coin}`);
       for (const key of Object.keys(lots)) assert.equal(world.state.stockLots?.[id]?.[MONEY_PURPOSE]?.[money.coin]?.[key]?.spot, undefined, `${id} 的铜钱随身，不落 spot`);
     }
     if (typeof PERSON[id].household === 'string') {
@@ -65,10 +66,10 @@ test('3a. 作者值不被改写：物化后居民的 birthMinute 与 species 等
     for (const [res, lots] of Object.entries(book)) {
       if (coinKeys.includes(res)) continue;
       const qtys = Object.values(lots);
-      const total = qtys.reduce((a, b) => a + b, 0);
+      const total = qtys.reduce((a, b) => a + decimalQty(b), 0);
       if (kitWant.has(res)) {
         assert.equal(total, kitWant.get(res), `${id} 的 ${res} 应为 ${kitWant.get(res)} 件`);
-        assert.ok(qtys.every((q) => q === 1), `${id} 的器具 ${res} 应逐件成批（每批 1 件）`);
+        assert.ok(qtys.every((q) => q === '1'), `${id} 的器具 ${res} 应逐件成批（每批 1 件）`);
       } else if (Object.hasOwn(pantry, res)) {
         assert.equal(total, pantry[res], `${id} 的 ${res} 应为 ${pantry[res]} 件`);
       } else {

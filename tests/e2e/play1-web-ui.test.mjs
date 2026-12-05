@@ -113,7 +113,7 @@ test('PLAY-1：环境读数、拒绝原因、填写保留、无名持有计数�
 
   // 被拒：放下的件数超过手里所有；反馈区显示语言包里这个错误码的 hint，填写保留，世界不变。
   const [goods] = v.menu.filter((/** @type {any} */ a) => a.act !== draw.act && Object.keys(a.slots).length > 0);
-  const tooMany = v.self.accounts.reduce((/** @type {number} */ n, /** @type {any} */ a) => n + a.balance, 1);
+  const tooMany = v.self.accounts.reduce((/** @type {number} */ n, /** @type {any} */ a) => n + Number(a.balance), 1);
   await formOf(goods.act).locator('input').fill(String(tooMany));
   const refused = await submit(goods.act);
   assert.equal(refused.result, 'rejected', JSON.stringify(refused));

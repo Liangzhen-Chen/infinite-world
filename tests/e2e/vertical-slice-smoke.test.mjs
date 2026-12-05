@@ -109,7 +109,7 @@ test('零 mock 端到端烟测：宿主路由 6 步闭环（存读档经 menu �
     assert.deepEqual(runtime.filter((h) => !seated.has(h)).sort(), [...new Set([...alone, ...paid])].sort(), '其余持有人恰是已落地、没有家户的居民与领到开局铜钱的成年居民');
     for (const id of paid.filter((x) => !alone.includes(x))) {
       const { res, n } = homeMoney(id);
-      const mine = Object.values(st.accounts[id]).flatMap((byRes) => Object.entries(byRes).flatMap(([r, byKey]) => Object.values(byKey).map((v) => [r, v])));
+      const mine = Object.values(st.accounts[id]).flatMap((byRes) => Object.entries(byRes).flatMap(([r, byKey]) => Object.values(byKey).map((v) => [r, Number(v)])));
       assert.deepEqual(mine, [[res, n]], `${id} 名下恰是开局铜钱`);
     }
     const rowOfTable = (code, key) => dd.tableDocs[code].rows.find((r) => r.key === key).value;
@@ -117,7 +117,7 @@ test('零 mock 端到端烟测：宿主路由 6 步闭环（存读档经 menu �
     const resOfItem = (item) => Object.keys(dd.vocabDoc.families.resource.entries).find((k) => dd.vocabDoc.families.resource.entries[k].item === item);
     for (const h of alone) {
       const held = {};
-      for (const byRes of Object.values(st.accounts[h])) for (const [res, byKey] of Object.entries(byRes)) for (const v of Object.values(byKey)) if (v !== 0) held[res] = (held[res] ?? 0) + v;
+      for (const byRes of Object.values(st.accounts[h])) for (const [res, byKey] of Object.entries(byRes)) for (const v of Object.values(byKey)) if (Number(v) !== 0) held[res] = (held[res] ?? 0) + Number(v);
       const staple = held[resOfItem(home.staple)];
       assert.ok(Number.isSafeInteger(staple) && staple > 0, `${h} 有主食`);
       if (paid.includes(h)) { assert.equal(held[homeMoney(h).res], homeMoney(h).n, `${h} 开局铜钱`); delete held[homeMoney(h).res]; }
@@ -145,7 +145,7 @@ test('零 mock 端到端烟测：宿主路由 6 步闭环（存读档经 menu �
     const table = dd.dimensionDocs.find((d) => d.kind === rec.kind);
     const ent = dd.vocabDoc.families[table.dimensions[endow.originDimension].vocab].entries[table.rows[rec.template][endow.originDimension]];
     const coin = ent[endow.coinField];
-    const bal = Object.values(st.accounts[holders[0]][endow.purpose][coin]).reduce((s, v) => s + v, 0);
+    const bal = Object.values(st.accounts[holders[0]][endow.purpose][coin]).reduce((s, v) => s + Number(v), 0);
     assert.equal(bal, ent[endow.moneyField], '化身钱账户余额应等于所选来历出身条目的起始钱');
     // 外来者储备（李白 12-01 裁定，msg_d0ca94a50f6d）：来历模板行（有出身、没有 homePlace）里该钱种起始钱的最大值；化身起始钱从中划拨，余下的留在 loc_world 的未物化分区。
     const originEntries = dd.vocabDoc.families[table.dimensions[endow.originDimension].vocab].entries;
@@ -153,17 +153,17 @@ test('零 mock 端到端烟测：宿主路由 6 步闭环（存读档经 menu �
       .filter((r) => typeof r[endow.originDimension] === 'string' && typeof r.homePlace !== 'string')
       .map((r) => originEntries[r[endow.originDimension]]).filter((o) => o[endow.coinField] === coin).map((o) => o[endow.moneyField]));
     const poolPurpose = dd.tableDocs.economyLedger.rows.find((r) => r.key === 'unmaterialized').value.purpose;
-    const reserveLeft = Object.values(st.accounts.loc_world[poolPurpose][coin]).reduce((s, v) => s + v, 0);
+    const reserveLeft = Object.values(st.accounts.loc_world[poolPurpose][coin]).reduce((s, v) => s + Number(v), 0);
     assert.equal(reserveLeft, reserve - ent[endow.moneyField], '储备余额应等于全额减去化身起始钱');
     // 开局来源累计 = 外来者储备 + 各组织开局公库该钱种之和（组织行 orgEndowment.fundsDimension 维度，缺写取表默认；期望值取 doc_data）。
     const orgDoc = dd.dimensionDocs.find((d) => d.kind === 'org');
     const fundsDim = dd.tableDocs.economyLedger.rows.find((r) => r.key === 'orgEndowment').value.fundsDimension;
     const orgFunds = Object.values(orgDoc.rows).reduce((s, r) => s + ((r[fundsDim] ?? orgDoc.dimensions[fundsDim].default)[coin] ?? 0), 0);
-    assert.equal(st.ledgerTotals[coin][endow.source].cumulative, reserve + orgFunds + Object.keys(roster).filter((id) => roster[id].homePlace).reduce((s, id) => s + (homeMoney(id)?.res === coin ? homeMoney(id).n : 0), 0), 'ledgerTotals 开局来源累计应等于外来者储备、各组织开局公库与居民铜钱之和');
+    assert.equal(Number(st.ledgerTotals[coin][endow.source].cumulative), reserve + orgFunds + Object.keys(roster).filter((id) => roster[id].homePlace).reduce((s, id) => s + (homeMoney(id)?.res === coin ? homeMoney(id).n : 0), 0), 'ledgerTotals 开局来源累计应等于外来者储备、各组织开局公库与居民铜钱之和');
     // 全账本守恒（卷六 §4.1 规则 4）：该钱种全部账户余额之和 = 来源累计 − 去处累计（来源、去处按词表族 src、sink 判）。
     const fams = dd.vocabDoc.families;
-    const sumBal = Object.values(st.accounts).reduce((s, byPur) => s + Object.values(byPur).reduce((t, byRes) => t + Object.values(byRes[coin] ?? {}).reduce((u, v) => u + v, 0), 0), 0);
-    const flow = Object.entries(st.ledgerTotals[coin]).reduce((s, [k, x]) => s + (Object.hasOwn(fams.src.entries, k) ? x.cumulative : Object.hasOwn(fams.sink.entries, k) ? -x.cumulative : 0), 0);
+    const sumBal = Object.values(st.accounts).reduce((s, byPur) => s + Object.values(byPur).reduce((t, byRes) => t + Object.values(byRes[coin] ?? {}).reduce((u, v) => u + Number(v), 0), 0), 0);
+    const flow = Object.entries(st.ledgerTotals[coin]).reduce((s, [k, x]) => s + (Object.hasOwn(fams.src.entries, k) ? Number(x.cumulative) : Object.hasOwn(fams.sink.entries, k) ? -Number(x.cumulative) : 0), 0);
     assert.equal(sumBal, flow, '全账本守恒：钱种余额之和应等于来源累计减去处累计');
     // S2-H（草案 §6）：选来历同一提案开玩家席位边、起始物逐件建实例入账并放置、散货按批次入账；期望值取导出包 doc_data。
     const rowOf = (code, key) => dd.tableDocs[code].rows.find((r) => r.key === key).value;
@@ -188,7 +188,7 @@ test('零 mock 端到端烟测：宿主路由 6 步闭环（存读档经 menu �
     const resources = dd.vocabDoc.families.resource.entries;
     for (const x of items.filter((y) => !isInst(y.item))) {
       const res = Object.keys(resources).find((k) => resources[k][outfit.resourceItemField] === x.item);
-      assert.equal(Object.values(st.accounts[avatar][outfit.purpose][res]).reduce((s, v) => s + v, 0), x.n, `散货 ${x.item} 余额应等于 n`);
+      assert.equal(Object.values(st.accounts[avatar][outfit.purpose][res]).reduce((s, v) => s + Number(v), 0), x.n, `散货 ${x.item} 余额应等于 n`);
     }
     // S2-P（草案 §5）：选来历同一提案落位——化身 pos 为泡外代表格（coarse 真），facing 在 [0, grid.facingDirections)；
     // 界面命令 view 的 here 给「我在哪」：here.place 是挂建筑组件类（rules.gen.roleFacility）的地点行，chain 自它起、含出生地。期望值取导出包 doc_data。
@@ -287,7 +287,7 @@ test('零 mock 补充：开局 → 以来历建 NPC → destroy → 每种资源
     for (const byPurpose of Object.values(world.state.accounts ?? {})) {
       for (const byRes of Object.values(byPurpose ?? {})) {
         for (const [res, byKey] of Object.entries(byRes ?? {})) {
-          out[res] = (out[res] ?? 0) + Object.values(byKey ?? {}).reduce((s, v) => s + v, 0);
+          out[res] = (out[res] ?? 0) + Object.values(byKey ?? {}).reduce((s, v) => s + Number(v), 0);
         }
       }
     }
@@ -302,7 +302,7 @@ test('零 mock 补充：开局 → 以来历建 NPC → destroy → 每种资源
     assert.equal(afterTotals[res] ?? 0, before[res] ?? 0, `资源 ${res} 的世界总量 destroy 前后应相同`);
   }
   const npcAccounts = Object.values(world.state.accounts?.[npc] ?? {}).flatMap((byRes) => Object.values(byRes).flatMap((byKey) => Object.values(byKey)));
-  assert.ok(npcAccounts.every((v) => v === 0), '死者名下账户应全为零或无');
+  assert.ok(npcAccounts.every((v) => v === '0'), '死者名下账户应全为零或无');
   const liveHolds = [...world.logBook.entries.reduce((m, e) => {
     if (e.kind !== 'event' || e.ok !== true || e.verb !== 'verb_holding_changed') return m;
     const p = e.payload ?? {};

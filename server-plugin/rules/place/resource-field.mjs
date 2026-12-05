@@ -18,7 +18,7 @@ import { outfitRule } from '../social/outfit.mjs';
 import { localTrip, unslowedPieces } from '../travel/trip.mjs';
 import { wearOnce } from '../item/wear.mjs';
 import { ownedCount } from '../economy/surplus.mjs';
-import { LEDGER, FAM, openAccount, post, resourceRow, accountsOf, lotSpot, parseAccount, postStockTake, stockTakeAvailable, stockTakePiece, stockTakeRule, takeableMaterials, takePairOfMaterial, takePairs, vocabEntry } from '../economy/ledger.mjs';
+import { LEDGER, FAM, openAccount, post, resourceRow, accountsOf, lotSpot, parseAccount, postStockTake, stockTakeAvailable, stockTakePiece, stockTakeRule, takeableMaterials, takePairOfMaterial, takePairs, vocabEntry, countNumber, minQty } from '../economy/ledger.mjs';
 import { placeChainOf, zoneAt } from './zone.mjs';
 
 /** 本文件读的 engine 字段：账本要的（LedgerEngine）、位置与往返要的（TripEngine）加烘焙层地点树。 @typedef {import('../economy/ledger.mjs').LedgerEngine & import('../travel/trip.mjs').TripEngine & {bake: {placeTree: {kind: string, byLevel: readonly string[], parentOf: ReadonlyMap<string, string | null>}}}} StockEngine */
@@ -53,11 +53,11 @@ export function openStocks(engine, state, tx) {
     if (hits.length !== 1) throw new KernelError('E-DIM-REF-MISSING', {}, `${id}: ${String(e.liquidDimension)} ${JSON.stringify(liquid)} must match exactly one resource entry by ${String(e.resourceField)}, found ${hits.length}`);
     const [vn, vd] = unitSi(engine.docData, headerOf(engine, kind, String(e.amountDimension)).unit);
     const [an, ad] = unitSi(engine.docData, resourceRow(engine, hits[0]).unit);
-    // 几何容积 → 账目数量：按单位表换算，须是安全正整数（不截断、不凑整）。
+    // 几何容积 → 账目数量：按单位表换算，须是正整数（不截断、不凑整）；账目数量是 BigInt，可超安全整数。
     if (!Number.isSafeInteger(volume)) throw new KernelError('E-DIM-DOMAIN-RANGE', {}, `${id}: ${String(e.amountDimension)} ${volume} must be a safe integer`);
     const scaled = BigInt(volume) * vn * ad;
-    if (scaled <= 0n || scaled % (vd * an) !== 0n || scaled / (vd * an) > BigInt(Number.MAX_SAFE_INTEGER)) throw new KernelError('E-DIM-DOMAIN-RANGE', {}, `${id}: ${String(e.amountDimension)} ${volume} must convert to a positive safe integer of ${hits[0]} units`);
-    const qty = Number(scaled / (vd * an));
+    if (scaled <= 0n || scaled % (vd * an) !== 0n) throw new KernelError('E-DIM-DOMAIN-RANGE', {}, `${id}: ${String(e.amountDimension)} ${volume} must convert to a positive safe integer of ${hits[0]} units`);
+    const qty = scaled / (vd * an);
     const account = openAccount(engine, state, id, { kind: hits[0] }, String(e.purpose), tx);
     post(engine, state, { legs: [{ source: e.source, resource: hits[0], qty }, { account, delta: qty }], reason: e.reason, refs: { holder: id } }, tx);
   }
@@ -88,7 +88,7 @@ function openHeaps(engine, state, tx) {
       const [an, ad] = unitSi(engine.docData, resourceRow(engine, hits[0]).unit);
       const scaled = BigInt(Number(dim(engine, state, kind, id, amountField).value)) * vn * ad;
       if (scaled <= 0n || scaled % (vd * an) !== 0n) throw new KernelError('E-DIM-DOMAIN-RANGE', {}, `${id}: ${amountField} must convert to a positive integer of ${hits[0]} units`);
-      const qty = Number(scaled / (vd * an));
+      const qty = scaled / (vd * an);
       const account = openAccount(engine, state, id, { kind: hits[0] }, String(e.purpose), tx);
       post(engine, state, { legs: [{ source: e.source, resource: hits[0], qty }, { account, delta: qty }], reason: e.reason, refs: { holder: id } }, tx);
     }
@@ -204,7 +204,7 @@ function containersOf(engine, state, holder) {
 function loadedSpace(engine, state, holder, matter) {
   const pairs = takePairs(engine);
   const accounts = accountsOf(engine, state, holder).filter((a) => lotSpot(engine, state, a.account) === null);
-  const held = [...new Set(pairs.map((p) => p.product))].sort(cmp).map((p) => ({ product: p, pieces: BigInt(accounts.filter((a) => a.resource === p).reduce((s, a) => s + a.balance, 0)) })).filter((b) => b.pieces > 0n);
+  const held = [...new Set(pairs.map((p) => p.product))].sort(cmp).map((p) => ({ product: p, pieces: BigInt(accounts.filter((a) => a.resource === p).reduce((s, a) => s + a.balance, 0n)) })).filter((b) => b.pieces > 0n);
   /** @type {Array<{c: {id: string, kind: string, sort: string, idx: number}, vol: Rat, mass: Rat, loaded: bigint}>} */
   const space = [];
   for (const c of containersOf(engine, state, holder)) {
@@ -292,7 +292,7 @@ function stockKindOf(engine, state, unit, stock) {
 /**
  * 液体的取法（stock_kind 条目 taker 为 liquid）：材料配成取用水源 → 水源可取件数、容器还能装的件数、一件的质量（SI 千克，有理数，不先截断）。
  * @param {StockEngine} engine @param {object} state @param {{actor: string, unit: string, stock: string, matter: {needsHolds: boolean, needsSealed: boolean}}} t
- * @returns {{stockResource: string, product: string, available: number, room: bigint, pieceMass: Rat}}
+ * @returns {{stockResource: string, product: string, available: bigint, room: bigint, pieceMass: Rat}}
  */
 function takeLiquid(engine, state, t) {
   const pair = takePairOfMaterial(engine, t.stock);
@@ -310,7 +310,7 @@ function takeSolid(engine, state, t) {
   if (pair === null) throw refuse(`${t.stock} is not a stock this world can draw from yet`, { reason: 'why_cannot_draw' });
   const available = stockTakeAvailable(engine, state, { unit: t.unit, stockResource: pair.stockResource, product: pair.product });
   const pieceMass = stockTakePiece(engine, pair.stockResource, pair.product).massSi;
-  return { stockResource: pair.stockResource, product: pair.product, available, room: BigInt(carryable(engine, state, t.actor, pair.item, available)), pieceMass };
+  return { stockResource: pair.stockResource, product: pair.product, available, room: BigInt(carryable(engine, state, t.actor, pair.item, countNumber(minQty(available, BigInt(Number.MAX_SAFE_INTEGER))))), pieceMass };
 }
 
 /** 还背得动几件这种物品（不超过 max）。 @param {StockEngine} engine @param {object} state @param {string} actor @param {string} item @param {number} max @returns {number} */
@@ -357,14 +357,14 @@ function planTake(engine, state, effect) {
   const matter = Object(vocabEntry(engine, MATTER_FAMILY, kind.entry.matter));
   const t = TAKERS[taker](engine, state, { actor, unit, stock, matter: matterFlags(matter) });
   const byEffort = floorDivR([BigInt(effort) * fixedUnits(Number(method.rateKgPerMinute)), fixedScale()], t.pieceMass);
-  const qty = minB(minB(BigInt(t.available), byEffort), t.room);
+  const qty = minB(minB(t.available, byEffort), t.room);
   if (qty < 1n) {
-    if (t.available < 1) throw refuse(`${unit} has run dry of ${stock}`, { reason: 'why_source_dry' });
+    if (t.available < 1n) throw refuse(`${unit} has run dry of ${stock}`, { reason: 'why_source_dry' });
     if (t.room < 1n && matter.needsContainer === false) throw refuse(`${actor} cannot carry any more ${t.product}`, { reason: 'why_too_heavy' });
     if (t.room < 1n) throw refuse(`${actor} has no container with room left for ${t.product}`, { reason: 'why_no_container' });
     throw refuse(`${effort} minute(s) of effort draws less than one piece`, { reason: 'why_effort_too_small', minutes: effort });
   }
-  const k = Number(qty);
+  const k = countNumber(qty);
   const tripMinutes = facility ? localTrip(engine, state, { subject: actor, place, returnExtraKg: fixedToNumber((qty * t.pieceMass[0] * fixedScale()) / t.pieceMass[1]) }) : 0;
   if (effort + tripMinutes > limit) throw refuse(`${effort} minute(s) of work plus a ${tripMinutes} minute round trip is more than one outing allows (${limit})`, { reason: 'why_outing_too_long', minutes: effort + tripMinutes, limit });
   return { unit, stockResource: t.stockResource, product: t.product, qty: k, tripMinutes, advanceMinutes: effort + tripMinutes, actor, matter: matterFlags(matter) };
@@ -458,7 +458,7 @@ function computeAccessible(engine, state) {
 /**
  * 人就在取用点上，能从那里取出的这种存量：哪个存量单元、哪对资源、现有几件。人不在那儿、那里没有这种存量即 E-ACT-PRECONDITION。只读。
  * @param {StockEngine} engine @param {object} state @param {string} actor @param {string} place @param {string} stock
- * @returns {Readonly<{unit: string, stockResource: string, product: string, available: number}>}
+ * @returns {Readonly<{unit: string, stockResource: string, product: string, available: bigint}>}
  */
 export function sourceHere(engine, state, actor, place, stock) {
   const { unit, facility } = stockUnitOf(engine, state, place);
@@ -527,14 +527,14 @@ function wearVessels(engine, state, actor, used, tx) {
 
 /** 随身容器装不下的取用产物记入损耗去处（容器碎了，里面的洒了）。 @param {StockEngine} engine @param {object} state @param {string} actor @param {string} product @param {{needsHolds: boolean, needsSealed: boolean}} matter @param {unknown} tx */
 function spill(engine, state, actor, product, matter, tx) {
-  const mine = () => accountsOf(engine, state, actor).filter((a) => a.resource === product && a.balance > 0 && lotSpot(engine, state, a.account) === null);
-  const held = BigInt(mine().reduce((n, a) => n + a.balance, 0));
+  const mine = () => accountsOf(engine, state, actor).filter((a) => a.resource === product && a.balance > 0n && lotSpot(engine, state, a.account) === null);
+  const held = mine().reduce((n, a) => n + a.balance, 0n);
   const kept = loadedSpace(engine, state, actor, matter).reduce((n, s) => n + s.loaded, 0n);
-  let lost = Number(held > kept ? held - kept : 0n);
+  let lost = held > kept ? held - kept : 0n;
   const rule = stockTakeRule(engine);
   for (const a of mine()) {
-    if (lost === 0) return;
-    const qty = Math.min(a.balance, lost);
+    if (lost === 0n) return;
+    const qty = minQty(a.balance, lost);
     post(engine, state, { legs: [{ account: a.account, delta: -qty }, { sink: rule.spillSink, resource: product, qty }], reason: rule.reason, refs: { holder: actor } }, tx);
     lost -= qty;
   }

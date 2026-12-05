@@ -68,6 +68,12 @@
    "si": 1
   },
   {
+   "basis": "水源账目单位：1 单位 = 1 毫升（si 0.000001，量纲 volume）。李白 2026-12-05 裁定 Q4：水源账户由整立方米改按毫升记；与几何量单位 L、m3 分开，同 stock_m3 的理由。design_spec",
+   "dimension": "volume",
+   "id": "stock_mL",
+   "si": {"num": 1, "den": 1000000}
+  },
+  {
    "dimension": "volume_per_mass",
    "id": "L_per_kg",
    "si": 0.001

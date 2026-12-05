@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readWorld, init, saveSlot, loadSlot, replay_apply } from '../../server-plugin/index.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
-import { accountsOf, openAccount, parseAccount, post, lotSpot } from '../../server-plugin/rules/economy/ledger.mjs';
+import { openAccount, parseAccount, post, lotSpot } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { zoneAt } from '../../server-plugin/rules/place/zone.mjs';
 import { residentsOf } from '../../server-plugin/rules/gen/residents.mjs';
@@ -15,6 +15,7 @@ import { rustedStored, skillValue } from '../../server-plugin/rules/skill/skill.
 import { express } from '../support/express.mjs';
 import { bootRaw, tableOfKind } from '../support/raw-boot.mjs';
 import { testTempRoot, removeTempRoot } from '../support/temp-root.mjs';
+import { accountsOf } from '../support/ledger-num.mjs';
 
 const ROOTS = [];
 const root = (tag) => { const r = testTempRoot(tag); ROOTS.push(r); return r; };
@@ -117,12 +118,12 @@ test('1. 菜单与一批：住处不列做工，灶房列出；缺料带原因�
   walkTo(g, who, kitchen);
   assert.deepEqual([...menuEntry(g, who, 'act_craft').slots.recipe], [RECIPE]);
   const bare = craft(g, 1);
-  assert.deepEqual([bare.ok, bare.facts?.reason, bare.facts?.want], [false, 'why_missing_input', 4], JSON.stringify(bare));
+  assert.deepEqual([bare.ok, bare.facts?.reason, bare.facts?.want], [false, 'why_missing_input', 2000], JSON.stringify(bare));
   const home = menuEntry(g, who, 'act_walk').slots.place;
   assert.ok(home.length > 0);
   const lodge = lotSpot(g.engine, g.state, accts(g, who, OATS)[0].account);
   walkTo(g, who, zoneAt(g.engine, g.state, lodge));
-  pickOats(g, who, 4);
+  pickOats(g, who, 2000);
   walkTo(g, who, kitchen);
   const oats = sumOf(g, who, OATS);
   const mass = massOf(g, who);
@@ -132,9 +133,14 @@ test('1. 菜单与一批：住处不列做工，灶房列出；缺料带原因�
   const r = craft(g, 1);
   ok(r);
   assert.equal(r.advancedMinutes, minutes);
-  assert.equal(sumOf(g, who, OATS), oats - 4);
-  assert.equal(sumOf(g, who, FLOUR), 5);
-  assert.equal(accts(g, who, FLOUR).filter((a) => lotSpot(g.engine, g.state, a.account) !== null).length, 0, '⌊5 × 0.1⌋ = 0，不洒');
+  assert.equal(sumOf(g, who, OATS), oats - 2000);
+  assert.equal(sumOf(g, who, FLOUR), 2000);
+  // 同一洒落公式：产出 2000 件（2 kg），⌊2000 × 0.1⌋ = 200 件洒在脚下新批次，手里剩 1800。
+  const dropped = accts(g, who, FLOUR).filter((a) => lotSpot(g.engine, g.state, a.account) !== null);
+  assert.deepEqual(dropped.map((a) => a.balance), [200]);
+  assert.deepEqual({ ...lotSpot(g.engine, g.state, dropped[0].account) }, { ...dim(g.engine, g.state, 'person', who, 'pos').value });
+  assert.equal(accts(g, who, FLOUR).filter((a) => lotSpot(g.engine, g.state, a.account) === null).reduce((s, a) => s + a.balance, 0), 1800);
+  assert.equal(sumOf(g, who, FLOUR), 2000);
   assert.equal(massOf(g, who), mass, '质量守恒');
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
   near(g.state.skills[who][SKILL].stored, expectAfter(from, minutes), '练习增长');
@@ -142,7 +148,7 @@ test('1. 菜单与一批：住处不列做工，灶房列出；缺料带原因�
 
 test('2. 两批新手洒 1 件落在脚下新批次，总件数与质量守恒；超时限拒；同版本存读档一致', async () => {
   const { g, who, dir } = await novice('work-craft-two-');
-  pickOats(g, who, 12);
+  pickOats(g, who, 6000);
   walkTo(g, who, kitchenFrom(g, who));
   const long = craft(g, 3);
   assert.deepEqual([long.ok, long.facts?.reason, long.facts?.minutes, long.facts?.limit], [false, 'why_too_long', 720, 480], JSON.stringify(long));
@@ -151,10 +157,10 @@ test('2. 两批新手洒 1 件落在脚下新批次，总件数与质量守恒�
   const r = craft(g, 2);
   ok(r);
   assert.equal(r.advancedMinutes, 480);
-  assert.equal(sumOf(g, who, OATS), oats - 8);
-  assert.equal(sumOf(g, who, FLOUR), 10);
+  assert.equal(sumOf(g, who, OATS), oats - 4000);
+  assert.equal(sumOf(g, who, FLOUR), 4000);
   const spilled = accts(g, who, FLOUR).filter((a) => lotSpot(g.engine, g.state, a.account) !== null);
-  assert.deepEqual(spilled.map((a) => a.balance), [1]);
+  assert.deepEqual(spilled.map((a) => a.balance), [400]);
   assert.deepEqual({ ...lotSpot(g.engine, g.state, spilled[0].account) }, { ...dim(g.engine, g.state, 'person', who, 'pos').value });
   assert.equal(massOf(g, who), mass);
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
@@ -184,23 +190,23 @@ test('4. 居民走同一原语（没有化身限定）；同地别人放着的�
   assert.ok(npc !== undefined, '前提：本站点有居民');
   ok(g.submitProposal({ effects: [{ op: 'move', subject: npc, to: kitchen }] }));
   // 居民的 4 件燕麦放在灶房地上：同地，但不是化身本人或本户的。
-  const held = grant(g, npc, OATS, 4);
+  const held = grant(g, npc, OATS, 2000);
   let placed = '';
   ok(runTransaction(g.engine, g.state, (tx) => {
     placed = openAccount(g.engine, g.state, npc, { kind: OATS }, 'purpose_general', tx);
-    post(g.engine, g.state, { legs: [{ account: held, delta: -4 }, { account: placed, delta: 4, lot: { splitFrom: parseAccount(g.engine, held).key, spot: { ...dim(g.engine, g.state, 'person', who, 'pos').value } } }], reason: 'verb_stow' }, tx);
+    post(g.engine, g.state, { legs: [{ account: held, delta: -2000 }, { account: placed, delta: 2000, lot: { splitFrom: parseAccount(g.engine, held).key, spot: { ...dim(g.engine, g.state, 'person', who, 'pos').value } } }], reason: 'verb_stow' }, tx);
   }));
   const theirs = sumOf(g, npc, OATS);
   const refusedTake = g.submitProposal(craftFx(who));
   assert.deepEqual([refusedTake.ok, refusedTake.facts?.reason], [false, 'why_missing_input'], JSON.stringify(refusedTake));
   assert.equal(sumOf(g, npc, OATS), theirs);
   const flour = sumOf(g, npc, FLOUR);
-  grant(g, npc, OATS, 4);
+  grant(g, npc, OATS, 2000);
   const before = sumOf(g, npc, OATS);
   const from = rustedStored(g.engine, g.state, npc, SKILL);
   ok(g.submitProposal(craftFx(npc)));
-  assert.equal(sumOf(g, npc, OATS), before - 4);
-  assert.equal(sumOf(g, npc, FLOUR), flour + 5);
+  assert.equal(sumOf(g, npc, OATS), before - 2000);
+  assert.equal(sumOf(g, npc, FLOUR), flour + 2000);
   assert.ok(g.state.skills[npc][SKILL].stored > from);
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
 });

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { saveSlot, loadSlot, replay_apply } from '../../server-plugin/index.mjs';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
-import { openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
+import { openAccount, post, accountsOf } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { postOffer, cancelOffer, renewOffer } from '../../server-plugin/rules/economy/offers.mjs';
 import { bilateralTrade } from '../../server-plugin/rules/economy/trade.mjs';
@@ -48,7 +48,7 @@ test('renewOffer 只延到期时刻：号、账户、数量不变；别人、不
   const renew = (by, expiresAtMinute) => tx(g, (t) => renewOffer(g.engine, g.state, { offer: posted.id, by, expiresAtMinute }, t));
   const next = g.state.tradeOffers.next;
   assert.equal(renew(a, now + 9).ok, true);
-  assert.deepEqual(g.state.tradeOffers.offers.find((o) => o.id === posted.id), { ...posted, expiresAtMinute: now + 9 });
+  assert.deepEqual(g.state.tradeOffers.offers.find((o) => o.id === posted.id), { ...posted, give: { ...posted.give, qty: String(posted.give.qty) }, want: { ...posted.want, qty: String(posted.want.qty) }, expiresAtMinute: now + 9 });
   assert.equal(g.state.tradeOffers.next, next, '没有开新号');
   assert.equal(renew(b, now + 20).code, 'E-ACT-PRECONDITION', '别人续不了');
   assert.equal(renew(a, now + 9).code, 'E-EFF-PARAM', '到期时刻没往后');
@@ -169,8 +169,23 @@ test('断粮几天：同样条件的单不在到期那一刻另开新号；价�
   const relisted = mine.filter((o) => mine.some((p) => p.seq > o.seq && terms(p) === terms(o) && o.expiresAtMinute !== null && p.createdAtMinute === o.expiresAtMinute - 1));
   assert.deepEqual(relisted, [], '同样条件的单到点原样另开了新号');
   assert.ok(mine.some((o) => o.status === 'cancelled' && mine.some((p) => p.maker === o.maker && p.createdAtMinute === o.closedAtMinute && terms(p) !== terms(o))), '价或量变了撤旧挂新');
-  assert.ok(mine.some((o) => o.status === 'cancelled' && mine.some((p) => p.maker === o.maker && p.createdAtMinute === o.closedAtMinute && p.want.qty === o.want.qty && p.give.qty !== o.give.qty)), '件数没变、只是价变了，也撤旧挂新');
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
   const saved = saveSlot(g, 0);
   assert.equal(replay_apply(loadSlot(saved, { saveRoot: root })).saveDigest, saved.saveDigest);
+  // 造“件数固定、只是价变了”的前提（放在复演之后：下面直接调规则函数，不进输入日志）：缺一只陶罐的求购单件数恒为 1，
+  // 出价随可动用的钱走；花掉一枚钱再对账，件数不变、出价变。
+  const buyer = members.find((id) => g.state.terminated?.[id] === undefined && accountsOf(g.engine, g.state, id).some((a) => a.resource === COIN && a.balance >= 2n));
+  assert.ok(buyer, '前提：户里有人手上至少两枚钱');
+  const at = clockMinute(g.engine, g.state);
+  const lack = [{ resource: 'res_clay_pot', q: 1n, s: 100000000n, n: 1n }];
+  const bid = () => reconcileBids(g.engine, g.state, buyer, at, [], needCourses(g.engine, g.state, buyer, at), {}, at + 10, [], lack);
+  bid();
+  const purse = accountsOf(g.engine, g.state, buyer).filter((a) => a.resource === COIN && a.balance > 0n).sort((x, y) => (y.balance > x.balance ? 1 : -1))[0];
+  assert.equal(tx(g, (t) => post(g.engine, g.state, { legs: [{ account: purse.account, delta: -1 }, { sink: 'sink_loss', resource: COIN, qty: 1 }], reason: 'verb_take' }, t)).ok, true);
+  bid();
+  const after = all(g).filter((o) => members.includes(o.maker));
+  {
+    const mine = after;
+    assert.ok(mine.some((o) => o.status === 'cancelled' && mine.some((p) => p.maker === o.maker && p.createdAtMinute === o.closedAtMinute && p.want.qty === o.want.qty && p.give.qty !== o.give.qty)), '件数没变、只是价变了，也撤旧挂新');
+  }
 });

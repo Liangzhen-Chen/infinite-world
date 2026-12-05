@@ -5,6 +5,7 @@
 // 价由读者从记录现算（valuation.mjs 的物品估值器经 tradeObservations 读）。
 import { KernelError } from '../../kernel/errors.mjs';
 import { readPath, writePath, kindOfEntity } from '../../kernel/storage.mjs';
+import { stateMemo } from '../../kernel/memo.mjs';
 import { dimOrNull } from '../../kernel/dimensions.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { ruleValue } from '../load/registry.mjs';
@@ -13,7 +14,7 @@ import { simUnitOf } from '../sim/sim-tiers.mjs';
 import { holdersOf } from '../social/holdings.mjs';
 import { controlledByPlayer } from '../social/control.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
-import { LEDGER, accountsOf, openAccount, parseAccount, isSpendable, physicalItemOf, resourceRow, transfer } from './ledger.mjs';
+import { LEDGER, accountsOf, openAccount, parseAccount, isSpendable, physicalItemOf, resourceRow, transfer, qtyOf, readQty } from './ledger.mjs';
 
 // 规则表键：观测窗口在 rules.valuation；交割事由与实例批次前缀在 rules.economyLedger。
 const VALUATION = 'valuation';
@@ -26,19 +27,17 @@ const refuse = (/** @type {string} */ why) => new KernelError('E-ACT-PRECONDITIO
 
 /** 只读成交记录用到的 engine 字段。 @typedef {import('./ledger.mjs').LedgerEngine} RecordEngine */
 /** 成交入口读的 engine 字段。 @typedef {import('./ledger.mjs').LedgerEngine & import('../sim/sim-tiers.mjs').SimEngine & import('../place/stow.mjs').StowEngine} TradeEngine */
-/** 一腿：giver 交出 from 账户里 qty 单位给 to 账户。 @typedef {{from: string, to: string, qty: number}} DealLeg */
-/** 成交记录的一腿（struct:tradeRecord.legs）。 @typedef {Readonly<{giver: string, resource: string, qty: number, measure: string}>} RecordLeg */
+/** 一腿：giver 交出 from 账户里 qty 单位给 to 账户。 @typedef {{from: string, to: string, qty: unknown}} DealLeg */
+/** 成交记录的一腿（struct:tradeRecord.legs）。 @typedef {Readonly<{giver: string, resource: string, qty: bigint, measure: string}>} RecordLeg */
 /** 一条成交记录（struct:tradeRecord）。 @typedef {Readonly<{seq: number, atMinute: number, place: string | null, unit: string | null, parties: readonly string[], legs: readonly RecordLeg[]}>} TradeRecord */
 /** 成交记录状态（struct:tradeLog）。 @typedef {{next: number, records: TradeRecord[]}} TradeLog */
-
-const isQty = (/** @type {unknown} */ v) => Number.isSafeInteger(v) && Number(v) > 0;
 
 /** 观测窗口（分钟，rules.valuation.tradeWindowMinutes，登记声明核正整数）。 @param {RecordEngine} engine @returns {number} */
 export function tradeWindow(engine) {
   return Number(ruleValue(engine.docData, VALUATION, WINDOW_KEY));
 }
 
-/** 成交记录（没写过即空）。只读。 @param {RecordEngine} engine @param {object} state @returns {Readonly<TradeLog>} */
+/** 成交记录原行（腿的 qty 记十进制串；没写过即空）。只读。 @param {RecordEngine} engine @param {object} state @returns {Readonly<TradeLog>} */
 function logOf(engine, state) {
   const v = Object(readPath(state, engine.P.tradeLog()));
   return { next: Number.isSafeInteger(v.next) ? v.next : 0, records: Array.isArray(v.records) ? v.records : [] };
@@ -50,8 +49,17 @@ function logOf(engine, state) {
  */
 export function tradeRecords(engine, state) {
   const from = clockMinute(engine, state) - tradeWindow(engine);
-  return Object.freeze(logOf(engine, state).records.filter((r) => r.atMinute > from));
+  const all = stateMemo(state, engine, [RECORDS], () => Object.freeze(logOf(engine, state).records.map(decode)), RECORDS_INPUTS);
+  return Object.freeze(all.filter((r) => r.atMinute > from));
 }
+const RECORDS = 'rules/economy/trade.mjs#records';
+const RECORDS_INPUTS = Object.freeze([Object.freeze(['tradeLog'])]);
+
+/** 记录原行 → 内存形（冻结）。 @param {object} row @returns {TradeRecord} */
+const decode = (row) => {
+  const r = Object(row);
+  return Object.freeze({ ...r, legs: Object.freeze(r.legs.map((/** @type {object} */ l) => Object.freeze({ ...Object(l), qty: readQty(Object(l).qty, `tradeLog ${r.seq}`) }))) });
+};
 
 /**
  * 实体所在的地点链（[所在地点, …祖先由近到远]）：地点行即自身与祖先；有位置的实体取 zoneAt(pos) 与祖先；没有位置或格不属任何地点即 null。
@@ -106,7 +114,8 @@ export function bilateralTrade(engine, state, deal, tx) {
   if (!Array.isArray(legs) || legs.length !== 2) throw new KernelError('E-EFF-PARAM', {}, 'bilateralTrade: deal.legs must be exactly two legs');
   const parsed = legs.map((/** @type {unknown} */ l) => {
     const leg = Object(l);
-    if (!isQty(leg.qty)) throw new KernelError('E-EFF-PARAM', {}, 'bilateralTrade: each leg qty must be a positive safe integer');
+    const qty = qtyOf(leg.qty);
+    if (qty === null || qty <= 0n) throw new KernelError('E-EFF-PARAM', {}, 'bilateralTrade: each leg qty must be a positive integer');
     const from = parseAccount(engine, leg.from);
     const to = parseAccount(engine, leg.to);
     if (from.resource !== to.resource) throw new KernelError('E-EFF-PARAM', {}, `bilateralTrade: ${leg.from} and ${leg.to} must hold the same resource`);
@@ -114,7 +123,7 @@ export function bilateralTrade(engine, state, deal, tx) {
       if (!isSpendable(engine, a.purpose)) throw new KernelError('E-LEDGER-TRANSFER-RESTRICTED', {}, `bilateralTrade: ${text} is set aside (${a.purpose})`);
       requireLooseLot(engine, state, a, text);
     }
-    return { from, to, qty: Number(leg.qty), fromText: String(leg.from), toText: String(leg.to) };
+    return { from, to, qty, fromText: String(leg.from), toText: String(leg.to) };
   });
   const [x, y] = parsed;
   const [a, b] = [x.from.holder, y.from.holder];
@@ -132,28 +141,27 @@ export function bilateralTrade(engine, state, deal, tx) {
   const ub = simUnitOf(engine, state, b);
   const now = clockMinute(engine, state);
   const log = logOf(engine, state);
-  /** @type {TradeRecord} */
-  const record = Object.freeze({
+  const record = {
     seq: log.next,
     atMinute: now,
     place,
     unit: ua === null ? ub : ub === null || ub === ua ? ua : null,
-    parties: Object.freeze([a, b]),
-    legs: Object.freeze(parsed.map((l) => Object.freeze({ giver: l.from.holder, resource: l.from.resource, qty: l.qty, measure: String(resourceRow(engine, l.from.resource)[UNIT_FIELD]) }))),
-  });
+    parties: [a, b],
+    legs: parsed.map((l) => ({ giver: l.from.holder, resource: l.from.resource, qty: String(l.qty), measure: String(resourceRow(engine, l.from.resource)[UNIT_FIELD]) })),
+  };
   const from = now - tradeWindow(engine);
   const kept = log.records.filter((r) => r.atMinute > from);
   writePath(state, engine.P.tradeLog(), { next: log.next + 1, records: [...kept, record].map((r) => ({ ...r, parties: [...r.parties], legs: r.legs.map((l) => ({ ...l })) })) }, tx);
-  return record;
+  return decode({ ...record, parties: Object.freeze([...record.parties]) });
 }
 
 /**
  * 某模拟单元观测窗口内、一腿是 subject、另一腿是 basis 的成交（按成交先后）。只读。
  * @param {RecordEngine} engine @param {object} state @param {{unit: string, subject: string, basis: string}} q
- * @returns {ReadonlyArray<Readonly<{seq: number, atMinute: number, subjectQty: number, basisQty: number}>>}
+ * @returns {ReadonlyArray<Readonly<{seq: number, atMinute: number, subjectQty: bigint, basisQty: bigint}>>}
  */
 export function tradeObservations(engine, state, q) {
-  /** @type {Array<Readonly<{seq: number, atMinute: number, subjectQty: number, basisQty: number}>>} */
+  /** @type {Array<Readonly<{seq: number, atMinute: number, subjectQty: bigint, basisQty: bigint}>>} */
   const out = [];
   for (const r of tradeRecords(engine, state)) {
     if (r.unit !== q.unit) continue;
@@ -196,8 +204,8 @@ export function tradeWriter(engine, state, effect) {
   const a = parseAccount(engine, from).holder;
   const b = parseAccount(engine, counterFrom).holder;
   const deal = { legs: [
-    { from, to: receivingAccount(engine, from, b), qty: Number(effect.qty) },
-    { from: counterFrom, to: receivingAccount(engine, counterFrom, a), qty: Number(effect.counterQty) },
+    { from, to: receivingAccount(engine, from, b), qty: effect.qty },
+    { from: counterFrom, to: receivingAccount(engine, counterFrom, a), qty: effect.counterQty },
   ] };
   return { write: (/** @type {unknown} */ tx) => { check(); bilateralTrade(engine, state, deal, tx); } };
 }

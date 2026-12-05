@@ -9,6 +9,7 @@ import { kindOfEntity } from '../../kernel/storage.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { unitOfPlace } from '../sim/sim-tiers.mjs';
 import { resourceOfItem } from '../social/outfit.mjs';
+import { qtyOf, countNumber } from './ledger.mjs';
 import { hasTrades, tradeObservations, tradeWindow } from './trade.mjs';
 
 // 物品表的 kind（本文件登记物品估值器）。
@@ -26,7 +27,7 @@ const GAP = Object.freeze({ trade: 'bilateral_trade_unbuilt', valuer: 'valuer_un
 /** 估值器（registerValuer 的 fn，参数与返回同 valuation）。 @typedef {(engine: Engine, state: object, subjectRef: unknown, ctx: Record<string, unknown>) => Valuation} Valuer */
 
 const isObj = (/** @type {unknown} */ v) => v !== null && typeof v === 'object' && !Array.isArray(v);
-const isQty = (/** @type {unknown} */ v) => Number.isSafeInteger(v) && Number(v) > 0;
+const isQty = (/** @type {unknown} */ v) => (qtyOf(v) ?? 0n) > 0n;
 /** @param {readonly string[]} gaps @returns {Valuation} */
 const unknownWorth = (gaps) => Object.freeze({ value: Object.freeze({ known: false, value: null, gaps: Object.freeze([...gaps]) }), explain: Object.freeze([]) });
 
@@ -74,13 +75,14 @@ const TERM = Object.freeze({ unitPrice: 'observed_trade_unit_price', qty: 'qty' 
  */
 function itemValuer(engine, state, subjectRef, ctx) {
   if (!hasTrades(engine, state) || typeof ctx.place !== 'string' || typeof ctx.basis !== 'string') return unknownWorth([GAP.trade]);
-  const qty = typeof subjectRef === 'string' ? 1 : Number(Object(subjectRef).qty);
+  const qty = typeof subjectRef === 'string' ? 1 : countNumber(BigInt(String(Object(subjectRef).qty)));
   const unit = unitOfPlace(engine, state, ctx.place);
   const subject = resourceOrNull(engine, subjectIdOf(subjectRef));
   const seen = subject === null || subject === ctx.basis ? [] : tradeObservations(engine, state, { unit, subject, basis: ctx.basis });
   if (seen.length === 0) return unknownWorth([GAP.trade]);
-  const subjectQty = seen.reduce((n, o) => n + o.subjectQty, 0);
-  const basisQty = seen.reduce((n, o) => n + o.basisQty, 0);
+  // 单价是比率（Number）；窗口内的件数合计超出安全整数即抛。
+  const subjectQty = countNumber(seen.reduce((n, o) => n + o.subjectQty, 0n));
+  const basisQty = countNumber(seen.reduce((n, o) => n + o.basisQty, 0n));
   const toMinute = clockMinute(engine, state);
   const windowMinutes = tradeWindow(engine);
   const unitPrice = basisQty / subjectQty;

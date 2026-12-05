@@ -6,12 +6,13 @@ import assert from 'node:assert/strict';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { kindOfEntity } from '../../server-plugin/kernel/storage.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
-import { accountsOf, openAccount, isSpendable, postMaterialized, lotSpot } from '../../server-plugin/rules/economy/ledger.mjs';
+import { openAccount, isSpendable, postMaterialized, lotSpot } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { controlledEntities, controlledByPlayer } from '../../server-plugin/rules/social/control.mjs';
 import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
 import { bootRaw } from '../support/raw-boot.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
+import { accountsOf } from '../support/ledger-num.mjs';
 
 const ROOTS = [];
 after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });

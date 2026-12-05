@@ -19,7 +19,7 @@ import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { awake, can, terminated } from '../body/action-capacity.mjs';
 import { bodyOf } from '../body/body.mjs';
 import { onItem, supplyOf, intakeMinutes, intakeVolumes } from '../body/edible.mjs';
-import { accountsOf, isSpendable, lotSpot, parseAccount, physicalItemOf, post, postStockTake, stockTakeRule } from '../economy/ledger.mjs';
+import { accountsOf, isSpendable, lotSpot, parseAccount, physicalItemOf, post, postStockTake, stockTakeRule, countNumber, qtyOf, factQty } from '../economy/ledger.mjs';
 import { withinReach } from '../place/reach.mjs';
 import { sourceHere } from '../place/resource-field.mjs';
 import { onConsumed } from './intake.mjs';
@@ -61,14 +61,15 @@ function planIngest(engine, state, effect) {
   if (Object.hasOwn(effect, ROUTE)) throw new KernelError('E-EFF-PARAM', {}, 'ingest.route: not supported yet (no route by mouth is registered), not silently ignored');
   const subject = String(effect.actor);
   const account = String(effect.account);
-  const qty = effect.qty;
-  if (typeof qty !== 'number' || !Number.isSafeInteger(qty) || qty < 1) throw new KernelError('E-EFF-PARAM', {}, 'ingest.qty must be a positive safe integer');
+  const asked = qtyOf(effect.qty);
+  if (asked === null || asked < 1n) throw new KernelError('E-EFF-PARAM', {}, 'ingest.qty must be a positive integer');
   const { holder, resource, purpose } = parseAccount(engine, account);
   checkAble(engine, state, subject);
   const mine = holder === subject || withinReach(engine, state, subject, account) ? accountsOf(engine, state, holder).find((a) => a.account === account) : undefined;
   if (mine === undefined) throw refuse(`${account} is neither an open account of ${subject} nor lying within reach`, { reason: 'why_not_within_reach' });
   if (!isSpendable(engine, purpose)) throw refuse(`${account} is set aside (${purpose}), it cannot be eaten or drunk`, { reason: 'why_set_aside' });
-  if (qty > mine.balance) throw refuse(`${account} holds ${mine.balance}, not ${qty}`, { reason: 'why_not_enough', have: mine.balance, want: qty });
+  if (asked > mine.balance) throw refuse(`${account} holds ${mine.balance}, not ${asked}`, { reason: 'why_not_enough', have: factQty(mine.balance), want: factQty(asked) });
+  const qty = countNumber(asked);
   if (lotSpot(engine, state, account) !== null && !withinReach(engine, state, subject, account)) throw refuse(`${subject} is not where ${account} was put down`, { reason: 'why_not_same_place' });
   if (!ingestible(engine, state, subject, account)) throw refuse(`${subject} can get nothing from eating or drinking ${resource}`, { reason: 'why_nothing_to_gain' });
   const item = String(physicalItemOf(engine, resource));
@@ -97,7 +98,7 @@ export function pieceRelief(engine, state, subject, item, course) {
 /**
  * 吃喝 item 去补某一条需要，吃几件、要几分钟、严重度能减多少（10⁸）：身体整件吸收得了的（course.takes，向下取整，不吃进去白费）、胃装得下、现有的，取最少的件数；一件也不行、写者会拒都为 null。
  * plan 是写者用的那份核对（ingest 或 ingest.stock），所以说得出就做得成。只读。
- * @param {IngestEngine} engine @param {object} state @param {string} subject @param {{item: string, have: () => number, plan: (qty: number) => {minutes: number}, effect: (qty: number) => Record<string, unknown>}} what
+ * @param {IngestEngine} engine @param {object} state @param {string} subject @param {{item: string, have: () => number | bigint, plan: (qty: number) => {minutes: number}, effect: (qty: number) => Record<string, unknown>}} what
  * @param {import('./need.mjs').NeedCourse} course @returns {Readonly<{effect: Record<string, unknown>, minutes: number, relief: bigint}> | null}
  */
 function servingFor(engine, state, subject, what, course) {
@@ -131,7 +132,7 @@ export function ingestFor(engine, state, subject, account, course) {
   const { holder, resource } = parseAccount(engine, account);
   const item = physicalItemOf(engine, resource);
   if (item === null) return null;
-  const have = () => accountsOf(engine, state, holder).find((a) => a.account === account)?.balance ?? 0;
+  const have = () => accountsOf(engine, state, holder).find((a) => a.account === account)?.balance ?? 0n;
   const effect = (/** @type {number} */ qty) => ({ op: 'ingest', actor: subject, account, qty });
   return servingFor(engine, state, subject, { item, have, effect, plan: (qty) => planIngest(engine, state, effect(qty)) }, course);
 }
@@ -174,13 +175,14 @@ function portion(engine, state, subject, item, qty) {
  */
 function planIngestStock(engine, state, effect) {
   const subject = String(effect.actor);
-  const qty = effect.qty;
-  if (typeof qty !== 'number' || !Number.isSafeInteger(qty) || qty < 1) throw new KernelError('E-EFF-PARAM', {}, 'ingest.stock.qty must be a positive safe integer');
+  const asked = qtyOf(effect.qty);
+  if (asked === null || asked < 1n) throw new KernelError('E-EFF-PARAM', {}, 'ingest.stock.qty must be a positive integer');
   checkAble(engine, state, subject);
   const source = sourceHere(engine, state, subject, String(effect.place), String(effect.stock));
   const item = physicalItemOf(engine, source.product);
   if (item === null || supplyOf(engine, state, subject, item, piecesKg(engine, state, item, 1)).size === 0) throw refuse(`${subject} can get nothing from eating or drinking ${source.product}`, { reason: 'why_nothing_to_gain' });
-  if (qty > source.available) throw refuse(`${source.unit} has ${source.available} left, not ${qty}`, { reason: 'why_source_short', have: source.available, want: qty });
+  if (asked > source.available) throw refuse(`${source.unit} has ${source.available} left, not ${asked}`, { reason: 'why_source_short', have: factQty(source.available), want: factQty(asked) });
+  const qty = countNumber(asked);
   return { subject, item, qty, source, ...portion(engine, state, subject, item, qty) };
 }
 

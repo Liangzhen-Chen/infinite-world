@@ -134,6 +134,8 @@ export function recordInput(engine, book, entry) {
 // 值的具体维度类型由 storage 写入时按维度声明核（这里取 distribution 即不另核值，checkValue 对它无检查）。
 const PARAM_TYPES = Object.freeze({
   integer: { type: 'integer' },
+  // 账本数量入参：安全整数或十进制整数串（规范写法与超安全整数的拒收由账本编解码处判）。
+  quantity: { type: 'union', anyOf: [{ type: 'integer' }, { type: 'string' }] },
   number: { type: 'number' },
   id: { type: 'string' },
   dimension: { type: 'string' },

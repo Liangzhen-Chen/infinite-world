@@ -28,7 +28,7 @@ import { fixedUnits, fixedMultiply, fixedScale, fixedToNumber } from '../../kern
 import { ruleValue } from '../load/registry.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { awake } from '../body/action-capacity.mjs';
-import { LEDGER, accountsOf, lotSpot, openAccount, parseAccount, physicalItemOf, post } from '../economy/ledger.mjs';
+import { LEDGER, accountsOf, lotSpot, minQty, openAccount, parseAccount, physicalItemOf, post } from '../economy/ledger.mjs';
 import { distributionMax } from '../gen/sample.mjs';
 import { atHand, withinReach } from '../place/reach.mjs';
 import { placeOf } from '../place/zone.mjs';
@@ -142,15 +142,15 @@ export function checkRecipeTable(engine) {
 
 /**
  * 可取用的账户（见文件头）：本人及本户手边（reach.mjs#atHand）且没放下或就放在此地的实物，按账户串升序，带余额与物品。
- * @param {CraftEngine} engine @param {object} state @param {string} actor @returns {ReadonlyArray<{account: string, item: string, balance: number, instanced: boolean}>}
+ * @param {CraftEngine} engine @param {object} state @param {string} actor @returns {ReadonlyArray<{account: string, item: string, balance: bigint, instanced: boolean}>}
  */
 export function reachable(engine, state, actor) {
   const prefix = String(Object(ruleValue(engine.docData, LEDGER, ACCOUNT))[INSTANCE_LOT]);
   return [...atHand(engine, state, actor)].filter((a) => lotSpot(engine, state, a) === null || withinReach(engine, state, actor, a)).sort(cmp).flatMap((account) => {
     const { holder, resource, key } = parseAccount(engine, account);
     const item = physicalItemOf(engine, resource);
-    const bal = accountsOf(engine, state, holder).find((a) => a.account === account)?.balance ?? 0;
-    return item === null || bal < 1 ? [] : [{ account, item, balance: bal, instanced: key.startsWith(prefix) }];
+    const bal = accountsOf(engine, state, holder).find((a) => a.account === account)?.balance ?? 0n;
+    return item === null || bal < 1n ? [] : [{ account, item, balance: bal, instanced: key.startsWith(prefix) }];
   });
 }
 
@@ -163,8 +163,8 @@ export function fixedToolsAt(engine, state, here) {
   return Array.isArray(tools) ? tools.map(String) : [];
 }
 
-/** 工具备选里的一样物品够不够：手边有 qty 件，或只要 1 件且此地设施固定配着。 @param {ReadonlyArray<{item: string, balance: number}>} pool @param {readonly string[]} tools @param {string} item @param {number} qty */
-export const hasTool = (pool, tools, item, qty) => pool.filter((a) => a.item === item).reduce((sum, a) => sum + a.balance, 0) >= qty || (qty === 1 && tools.includes(item));
+/** 工具备选里的一样物品够不够：手边有 qty 件，或只要 1 件且此地设施固定配着。 @param {ReadonlyArray<{item: string, balance: bigint}>} pool @param {readonly string[]} tools @param {string} item @param {number} qty */
+export const hasTool = (pool, tools, item, qty) => pool.filter((a) => a.item === item).reduce((sum, a) => sum + a.balance, 0n) >= qty || (qty === 1 && tools.includes(item));
 
 /**
  * kernelApi stationHere（读数 recipe.station；菜单只在这时列出做工，李白 12-02 裁定 7）：这条配方要的工具（只用不消耗的各组）此刻是否齐备（手边或此地设施配着）。
@@ -219,12 +219,12 @@ function planCraft(engine, state, effect, locked) {
   // 原料：逐组找第一个满足的备选；消耗的按账户串升序取够。
   const pool = reachable(engine, state, actor);
   const tools = fixedToolsAt(engine, state, placeOf(engine, state, actor));
-  /** @type {Map<string, number>} */
+  /** @type {Map<string, bigint>} */
   const taken = new Map();
-  /** @type {Array<{account: string, resource: string, qty: number}>} */
+  /** @type {Array<{account: string, resource: string, qty: bigint}>} */
   const draws = [];
   for (const group of inputGroups(engine, recipe)) {
-    const free = (/** @type {string} */ item) => pool.filter((a) => a.item === item).reduce((sum, a) => sum + a.balance - (taken.get(a.account) ?? 0), 0);
+    const free = (/** @type {string} */ item) => pool.filter((a) => a.item === item).reduce((sum, a) => sum + a.balance - (taken.get(a.account) ?? 0n), 0n);
     const hit = group.find((opt) => opt.items.some((item) => (opt.consumed ? free(item) >= opt.qty * batches : hasTool(pool, tools, item, opt.qty))));
     if (hit === undefined) {
       const want = group[0];
@@ -232,14 +232,14 @@ function planCraft(engine, state, effect, locked) {
     }
     if (!hit.consumed) continue;
     const item = String(hit.items.find((it) => free(it) >= hit.qty * batches));
-    let left = hit.qty * batches;
+    let left = BigInt(hit.qty * batches);
     for (const a of pool.filter((x) => x.item === item)) {
-      if (left === 0) break;
-      const spare = a.balance - (taken.get(a.account) ?? 0);
-      if (spare < 1) continue;
+      if (left === 0n) break;
+      const spare = a.balance - (taken.get(a.account) ?? 0n);
+      if (spare < 1n) continue;
       if (a.instanced) throw notReady(`craft ${recipe}: consuming individual pieces (${a.account}) is not built yet`);
-      const q = Math.min(spare, left);
-      taken.set(a.account, (taken.get(a.account) ?? 0) + q);
+      const q = minQty(spare, left);
+      taken.set(a.account, (taken.get(a.account) ?? 0n) + q);
       draws.push({ account: a.account, resource: parseAccount(engine, a.account).resource, qty: q });
       left -= q;
     }
@@ -252,7 +252,7 @@ function planCraft(engine, state, effect, locked) {
 }
 
 /** 一份计划的比较串（解析与写入两次计划须相同）。 @param {ReturnType<typeof planCraft>} p */
-const planKey = (p) => JSON.stringify([p.minutes, p.draws, p.outputs]);
+const planKey = (p) => JSON.stringify([p.minutes, p.draws.map((d) => ({ ...d, qty: String(d.qty) })), p.outputs]);
 
 /** 行动者此刻的位置值（struct:pos）；读不到即拒。 @param {CraftEngine} engine @param {object} state @param {string} actor */
 function hereOf(engine, state, actor) {

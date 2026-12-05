@@ -68,8 +68,8 @@ const UNBUILT = Object.freeze({
 // 装配层 engine 里账本用到的部分（与 rules/body/body-plan.mjs BodyEngine 兼容，headerOf 收它）。
 /** @typedef {{P: Readonly<Record<string, (...args: string[]) => import('../../kernel/types.d.ts').StatePath<string>>>, registry: {tables: Map<string, unknown>, kindIds: Map<string, {idPrefix?: readonly string[], singletonIds?: readonly string[]}>, kindOfLoaded: (id: string) => string | undefined}, docData: Parameters<typeof ruleValue>[0], vocab: unknown, modifierSources: ReadonlyArray<Function>}} LedgerEngine */
 /** 世界状态（只经 readPath / writePath 读写，本文件不看它的形状）。 @typedef {object} LedgerState */
-/** 一个持有人名下的余额表（卷二 §1.5 struct:holderAccounts：用途 → 资源种类 → 资源键 → 余额）。 @typedef {Record<string, Record<string, Record<string, number>>>} HolderBook */
-/** 一个持有人名下被跟踪分区的流出累计（struct:holderOutflow）。 @typedef {Record<string, Record<string, Record<string, {cumulative: number}>>>} HolderOutflow */
+/** 一个持有人名下的余额表（卷二 §1.5 struct:holderAccounts：用途 → 资源种类 → 资源键 → 余额串）。 @typedef {Record<string, Record<string, Record<string, string>>>} HolderBook */
+/** 一个持有人名下被跟踪分区的流出累计（struct:holderOutflow）。 @typedef {Record<string, Record<string, Record<string, {cumulative: string}>>>} HolderOutflow */
 /** 资源种类行或词表条目（字段按名读，值形状由各处判）。 @typedef {Record<string, unknown>} Row */
 /** 一个持有人名下的批次属性表（卷二 §1.5 struct:holderLots：用途 → 资源种类 → 批次键 → 批次属性，不存数量）。 @typedef {Record<string, Record<string, Record<string, Record<string, unknown>>>>} HolderLots */
 /** 落点（struct:pos）。 @typedef {{w: number, x: number, y: number, z: number, coarse: boolean}} Spot */
@@ -77,7 +77,40 @@ const UNBUILT = Object.freeze({
 
 const isObj = (/** @type {unknown} */ v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const cmp = (/** @type {string} */ a, /** @type {string} */ b) => (a < b ? -1 : a > b ? 1 : 0);
-const isQty = (/** @type {unknown} */ v) => Number.isSafeInteger(v) && Number(v) > 0;
+
+// 账本数量编解码（总纲 2.2 律 1、2；李白 2026-12-05 裁定方案 A）：状态、日志、存档、线上一律规范十进制整数字符串，内存里一律 BigInt；全书只在这里互换。
+const QTY_TEXT = /^(0|-?[1-9]\d*)$/;
+
+/** 外来的数量（BigInt、安全整数、规范十进制整数串）→ BigInt；别的写法（小数、科学计数法、空格、超出安全整数的 Number）为 null。 @param {unknown} v @returns {bigint | null} */
+export function qtyOf(v) {
+  if (typeof v === 'bigint') return v;
+  if (typeof v === 'number') return Number.isSafeInteger(v) ? BigInt(v) : null;
+  return typeof v === 'string' && QTY_TEXT.test(v) ? BigInt(v) : null;
+}
+
+/** 状态里记的数量串 → BigInt；不是规范串即坏数据，E-DIM-DOMAIN-RANGE。 @param {unknown} v @param {string} what @returns {bigint} */
+export function readQty(v, what) {
+  if (typeof v !== 'string' || !QTY_TEXT.test(v)) throw new KernelError('E-DIM-DOMAIN-RANGE', {}, `${what}: ${JSON.stringify(v)} is not a canonical decimal integer string`);
+  return BigInt(v);
+}
+
+/** 没写过的累计按 0。 @param {unknown} v @param {string} what @returns {bigint} */
+const cumulativeOf = (v, what) => (v === undefined ? 0n : readQty(v, what));
+
+/** 受身体、容器等物理上限约束的决策量转 Number；超出安全整数即抛，不截断。 @param {bigint} v @returns {number} */
+export function countNumber(v) {
+  const n = Number(v);
+  if (!Number.isSafeInteger(n)) throw new KernelError('E-DIM-DOMAIN-RANGE', {}, `quantity ${String(v)} exceeds the safe integer range`);
+  return n;
+}
+
+/** 拒收事实里的数量：安全整数范围内给数，超出给精确的十进制整数串。 @param {bigint} v @returns {number | string} */
+export const factQty = (v) => (Number.isSafeInteger(Number(v)) ? Number(v) : String(v));
+
+/** 两个数量取小。 @param {bigint} a @param {bigint} b @returns {bigint} */
+export const minQty = (a, b) => (a < b ? a : b);
+
+const isQty = (/** @type {unknown} */ v) => (qtyOf(v) ?? 0n) > 0n;
 
 /** rules.economyLedger 的 account 行（登记声明已核三栏都是串）。 @param {LedgerEngine} engine @returns {{sep: string, lotPrefix: string, holderFlag: string}} */
 function accountRule(engine) {
@@ -134,10 +167,10 @@ function holderAccounts(engine, state, holder) {
   return isObj(v) ? v : {};
 }
 
-/** 已开户账户的余额；没开户即 undefined。 @param {LedgerEngine} engine @param {LedgerState} state @param {Account} a @returns {number | undefined} */
+/** 已开户账户的余额；没开户即 undefined。 @param {LedgerEngine} engine @param {LedgerState} state @param {Account} a @returns {bigint | undefined} */
 function balanceOf(engine, state, a) {
   const v = readPathIn(state, engine.P.accounts(a.holder), [a.purpose, a.resource, a.key]);
-  return Number.isSafeInteger(v) ? v : undefined;
+  return v === undefined ? undefined : readQty(v, `accounts.${a.holder}`);
 }
 
 /**
@@ -194,7 +227,7 @@ export function openAccount(engine, state, holderId, resourceRef, purposeCode, t
   parseAccount(engine, text);
   if (balanceOf(engine, state, a) !== undefined) throw new KernelError('E-DIM-ID-DUPLICATE', {}, `account ${text}: already open`);
   const next = clone(holderAccounts(engine, state, holderId));
-  next[a.purpose] = { ...Object(next[a.purpose]), [a.resource]: { ...Object(Object(next[a.purpose])[a.resource]), [a.key]: 0 } };
+  next[a.purpose] = { ...Object(next[a.purpose]), [a.resource]: { ...Object(Object(next[a.purpose])[a.resource]), [a.key]: '0' } };
   const { P } = engine;
   writePath(state, P.accounts(holderId), next, tx);
   return text;
@@ -269,10 +302,10 @@ export function requireTradable(engine, resource) {
 /**
  * 账户腿 lot 的规整（卷三乙 :287–:290）：只有入账腿可带（出账腿带即 E-DIM-STRUCT-FIELD）；须恰为 {attrs} 或 {splitFrom} 之一（别的形状、{splitFrom, project} 未建即 E-DIM-STRUCT-FIELD）；
  * attrs 须是对象、键只许本卡已建的批次属性（qty、lotSeq 与其余字段即 E-DIM-STRUCT-FIELD），costBasis 须是非负安全整数（E-DIM-DOMAIN-RANGE）；splitFrom 须是非空串（E-DIM-ID-FORMAT）。
- * @param {LedgerEngine} engine @param {string} text @param {number} delta @param {unknown} lot @returns {LotSpec}
+ * @param {LedgerEngine} engine @param {string} text @param {bigint} delta @param {unknown} lot @returns {LotSpec}
  */
 function normalizeLot(engine, text, delta, lot) {
-  if (delta < 0) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `post: outbound leg ${text} cannot carry ${LOT.field}`);
+  if (delta < 0n) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `post: outbound leg ${text} cannot carry ${LOT.field}`);
   const keys = isObj(lot) ? Object.keys(Object(lot)) : [];
   const withSpot = [LOT.splitFrom, LOT.spot].every((k) => keys.includes(k)) && keys.every((k) => k === LOT.splitFrom || k === LOT.spot);
   if (!withSpot && (keys.length !== 1 || !(keys[0] === LOT.attrs || keys[0] === LOT.splitFrom))) {
@@ -287,10 +320,10 @@ function normalizeLot(engine, text, delta, lot) {
   const attrs = Object(l.attrs);
   const extra = Object.keys(attrs).filter((k) => !LOT_ATTR_FIELDS.includes(k));
   if (extra.length > 0) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `post: leg ${text} lot attrs ${extra.join(', ')} not accepted (wait for ${UNBUILT.lotFields})`);
-  if (Object.hasOwn(attrs, LOT_ATTR.costBasis) && !(Number.isSafeInteger(attrs.costBasis) && attrs.costBasis >= 0)) {
-    throw new KernelError('E-DIM-DOMAIN-RANGE', {}, `post: leg ${text} ${LOT_ATTR.costBasis} must be a non-negative safe integer`);
-  }
-  return { attrs: { ...attrs } };
+  if (!Object.hasOwn(attrs, LOT_ATTR.costBasis)) return { attrs: { ...attrs } };
+  const cost = qtyOf(attrs.costBasis);
+  if (cost === null || cost < 0n) throw new KernelError('E-DIM-DOMAIN-RANGE', {}, `post: leg ${text} ${LOT_ATTR.costBasis} must be a non-negative integer`);
+  return { attrs: { ...attrs, [LOT_ATTR.costBasis]: String(cost) } };
 }
 
 /**
@@ -327,7 +360,7 @@ function lotAttrsOf(engine, state, a) {
  */
 function mergeAttrs(a, b) {
   const out = { ...a, ...b };
-  if (Number.isSafeInteger(a[LOT_ATTR.costBasis]) && Number.isSafeInteger(b[LOT_ATTR.costBasis])) out[LOT_ATTR.costBasis] = Number(a[LOT_ATTR.costBasis]) + Number(b[LOT_ATTR.costBasis]);
+  if (typeof a[LOT_ATTR.costBasis] === 'string' && typeof b[LOT_ATTR.costBasis] === 'string') out[LOT_ATTR.costBasis] = String(readQty(a[LOT_ATTR.costBasis], LOT_ATTR.costBasis) + readQty(b[LOT_ATTR.costBasis], LOT_ATTR.costBasis));
   else delete out[LOT_ATTR.costBasis];
   return out;
 }
@@ -342,7 +375,7 @@ function mergeAttrs(a, b) {
  * ③ 落点 spot（卷三乙 §2.3 :285、K-3）：{splitFrom, spot} 的入账份落点取 spot（null 清掉，不存键），只写 splitFrom 的落点随拆出份照原批次；批次没有属性记录（成本未知）的也照样写落点、成本仍未知；
  *    出账后余额为 0 的账户不留落点（不然后来并进去的货会带上旧落点）；入账会并进本笔出账后仍有正余额的账户、而落点不同（空算一个值）即 E-DIM-STRUCT-FIELD，落点不同的批次不合并，须另开批次。
  * 返回要写的 持有人 → 批次属性表；没有任何批次属性要动即空表。
- * @param {LedgerEngine} engine @param {LedgerState} state @param {Array<{account: Account, text: string, delta: number, lot: LotSpec | undefined}>} legs
+ * @param {LedgerEngine} engine @param {LedgerState} state @param {Array<{account: Account, text: string, delta: bigint, lot: LotSpec | undefined}>} legs
  * @returns {Map<string, HolderLots>}
  */
 function settleLots(engine, state, legs) {
@@ -371,11 +404,11 @@ function settleLots(engine, state, legs) {
     const v = rows.has(a.holder) ? Object(Object(Object(rows.get(a.holder))[a.purpose])[a.resource])[a.key] : lotAttrsOf(engine, state, a);
     return isObj(v) ? Object(v) : undefined;
   };
-  /** @type {Map<string, {account: Account, out: number, splits: Array<{leg: object, delta: number, spotForm: boolean}>}>} */
+  /** @type {Map<string, {account: Account, out: bigint, splits: Array<{leg: object, delta: bigint, spotForm: boolean}>}>} */
   const sources = new Map();
   for (const leg of legs) {
-    if (leg.delta >= 0) continue;
-    const s = sources.get(leg.text) || sources.set(leg.text, { account: leg.account, out: 0, splits: [] }).get(leg.text);
+    if (leg.delta >= 0n) continue;
+    const s = sources.get(leg.text) || sources.set(leg.text, { account: leg.account, out: 0n, splits: [] }).get(leg.text);
     Object(s).out -= leg.delta;
   }
   for (const leg of legs) {
@@ -392,10 +425,10 @@ function settleLots(engine, state, legs) {
   const pieces = new Map();
   for (const text of [...sources.keys()].sort(cmp)) {
     const s = Object(sources.get(text));
-    const split = s.splits.reduce((/** @type {number} */ acc, /** @type {{delta: number}} */ x) => acc + x.delta, 0);
+    const split = s.splits.reduce((/** @type {bigint} */ acc, /** @type {{delta: bigint}} */ x) => acc + x.delta, 0n);
     if (split > s.out) throw new KernelError('E-LEDGER-UNBALANCED', {}, `post: lot ${text} splits ${split} but only ${s.out} goes out`);
     // 本笔出账总量不能超过出账前余额：超出的部分动用的是同一笔里先入账的货，成本与落点没法按原批次算（先出后入、整户改落点是相等，不受影响）。
-    const q = Number(balanceOf(engine, state, s.account));
+    const q = balanceOf(engine, state, s.account) ?? 0n;
     if (s.out > q) throw new KernelError('E-LEDGER-NEGATIVE', {}, `post: ${text} held ${q} before this post but ${s.out} goes out; goods that come in within one post cannot go out in it`);
     const attrs = current(s.account);
     // 批次没有属性记录（成本未知）：只有写落点的入账份需要一份空属性来承载落点；别的不动（不凭空建记录）。
@@ -404,18 +437,18 @@ function settleLots(engine, state, legs) {
       continue;
     }
     // 出账后一件不剩：账户不留落点。
-    const empties = q - s.out === 0 && LOT.spot in attrs;
+    const empties = q - s.out === 0n && LOT.spot in attrs;
     const cb = lotCostBasis(engine, state, text);
     if (!cb.known || cb.value === null) {
       for (const x of s.splits) pieces.set(x.leg, { ...attrs });
       if (empties) put(s.account, withoutSpot(attrs));
       continue;
     }
-    const sizes = [...s.splits.map((/** @type {{delta: number}} */ x) => x.delta), s.out - split, q - s.out];
-    const live = sizes.map((n, i) => ({ n, i })).filter((p) => p.n > 0);
-    const parts = splitLastRemainder(BigInt(cb.value), live.slice(0, -1).map((p) => BigInt(p.n)), BigInt(q));
-    const costs = sizes.map(() => 0);
-    live.forEach((p, j) => { costs[p.i] = Number(parts[j]); });
+    const sizes = [...s.splits.map((/** @type {{delta: bigint}} */ x) => x.delta), s.out - split, q - s.out];
+    const live = sizes.map((n, i) => ({ n, i })).filter((p) => p.n > 0n);
+    const parts = splitLastRemainder(cb.value, live.slice(0, -1).map((p) => p.n), q);
+    const costs = sizes.map(() => '0');
+    live.forEach((p, j) => { costs[p.i] = String(parts[j]); });
     s.splits.forEach((/** @type {{leg: object}} */ x, /** @type {number} */ i) => pieces.set(x.leg, { ...attrs, [LOT_ATTR.costBasis]: costs[i] }));
     const left = { ...attrs, [LOT_ATTR.costBasis]: costs[costs.length - 1] };
     put(s.account, empties ? withoutSpot(left) : left);
@@ -423,7 +456,7 @@ function settleLots(engine, state, legs) {
   /** @type {Map<string, string>} 本笔已落进「出账后为空」账户的落点（同一账户两条入账腿落点不同也拒）。 */
   const landed = new Map();
   for (const leg of legs) {
-    if (leg.delta <= 0) continue;
+    if (leg.delta <= 0n) continue;
     /** @type {Record<string, unknown> | undefined} */
     let piece;
     if (leg.lot !== undefined && LOT.attrs in leg.lot) piece = leg.lot.attrs;
@@ -435,12 +468,12 @@ function settleLots(engine, state, legs) {
       }
     }
     // 出账后账户里还剩的件数；剩着的并进来落点不同即拒（K-3），一件不剩的不留旧落点。
-    const remaining = Number(balanceOf(engine, state, leg.account)) - Number(Object(sources.get(leg.text)).out || 0);
+    const remaining = (balanceOf(engine, state, leg.account) ?? 0n) - (sources.get(leg.text)?.out ?? 0n);
     // 账户里此刻有没有要合并的货：出账后还剩的，或本笔前面的入账腿已落进来的。只有残留记录、没有货的不算。
-    const prior = remaining > 0 || landed.has(leg.text);
+    const prior = remaining > 0n || landed.has(leg.text);
     const had = current(leg.account);
     const mine = piece === undefined ? undefined : piece[LOT.spot];
-    if (remaining > 0) {
+    if (remaining > 0n) {
       if (!sameSpot(had === undefined ? undefined : had[LOT.spot], mine)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `post: leg ${leg.text} would merge goods at a different spot into the ${remaining} already there; open a new lot`);
     } else {
       const sig = canonical(mine ?? null);
@@ -458,7 +491,7 @@ function settleLots(engine, state, legs) {
  * 腿的规整（按腿序）：账户腿核账户串与已开户、增减量为非零安全整数；来源去处腿核代号在该族、在资源种类行的 sources/sinks 之内（否则 E-LEDGER-CODE-UNREGISTERED）、数量为正。
  * 账户腿、来源去处腿分两张表返回（各保腿序），另给按原腿序的事件载荷。
  * @param {LedgerEngine} engine @param {LedgerState} state @param {unknown[]} legs
- * @returns {{accounts: Array<{account: Account, text: string, delta: number, lot: LotSpec | undefined}>, flows: Array<{field: string, family: string, code: string, resource: string, qty: number, sign: number}>, payload: Array<Record<string, unknown>>}}
+ * @returns {{accounts: Array<{account: Account, text: string, delta: bigint, lot: LotSpec | undefined}>, flows: Array<{field: string, family: string, code: string, resource: string, qty: bigint, sign: number}>, payload: Array<Record<string, unknown>>}}
  */
 function normalizeLegs(engine, state, legs) {
   /** @type {ReturnType<typeof normalizeLegs>} */
@@ -470,21 +503,23 @@ function normalizeLegs(engine, state, legs) {
     if (flow.length + (isAccount ? 1 : 0) !== 1) throw new KernelError('E-EFF-PARAM', {}, 'post: each leg needs exactly one of account, source, sink');
     if (isAccount) {
       const account = parseAccount(engine, l.account);
-      if (!Number.isSafeInteger(l.delta) || l.delta === 0) throw new KernelError('E-EFF-PARAM', {}, `post: leg ${l.account} delta must be a non-zero safe integer`);
+      const delta = qtyOf(l.delta);
+      if (delta === null || delta === 0n) throw new KernelError('E-EFF-PARAM', {}, `post: leg ${l.account} delta must be a non-zero integer`);
       if (balanceOf(engine, state, account) === undefined) throw new KernelError('E-DIM-REF-MISSING', {}, `post: account ${l.account} is not open`);
-      const lot = Object.hasOwn(l, LOT.field) ? normalizeLot(engine, String(l.account), Number(l.delta), l[LOT.field]) : undefined;
-      out.accounts.push({ account, text: String(l.account), delta: Number(l.delta), lot });
-      out.payload.push({ account: String(l.account), delta: Number(l.delta), ...(lot === undefined ? {} : { [LOT.field]: clone(lot) }) });
+      const lot = Object.hasOwn(l, LOT.field) ? normalizeLot(engine, String(l.account), delta, l[LOT.field]) : undefined;
+      out.accounts.push({ account, text: String(l.account), delta, lot });
+      out.payload.push({ account: String(l.account), delta: String(delta), ...(lot === undefined ? {} : { [LOT.field]: clone(lot) }) });
       continue;
     }
     const f = flow[0];
     const code = l[f.field];
     vocabEntry(engine, f.family, code);
-    if (!isQty(l.qty)) throw new KernelError('E-EFF-PARAM', {}, `post: ${f.field} leg qty must be a positive safe integer`);
+    const qty = qtyOf(l.qty);
+    if (qty === null || qty <= 0n) throw new KernelError('E-EFF-PARAM', {}, `post: ${f.field} leg qty must be a positive integer`);
     const row = resourceRow(engine, l.resource);
     if (!codesOf(row, f.rowSet).includes(code)) throw new KernelError('E-LEDGER-CODE-UNREGISTERED', {}, `post: ${code} is not in ${l.resource}.${f.rowSet}`);
-    out.flows.push({ field: f.field, family: f.family, code: String(code), resource: String(l.resource), qty: Number(l.qty), sign: f.sign });
-    out.payload.push({ [f.field]: String(code), resource: String(l.resource), qty: Number(l.qty) });
+    out.flows.push({ field: f.field, family: f.family, code: String(code), resource: String(l.resource), qty, sign: f.sign });
+    out.payload.push({ [f.field]: String(code), resource: String(l.resource), qty: String(qty) });
   }
   return out;
 }
@@ -510,10 +545,10 @@ export function post(engine, state, entry, tx) {
 export function postMaterialized(engine, state, entry, tx) {
   const listed = Object(entry).legs;
   const legs = (Array.isArray(listed) ? listed : []).map((l) => Object(l));
-  const out = legs.filter((l) => l.delta < 0);
-  const into = legs.filter((l) => l.delta > 0);
+  const out = legs.filter((l) => (qtyOf(l.delta) ?? 0n) < 0n);
+  const into = legs.filter((l) => (qtyOf(l.delta) ?? 0n) > 0n);
   const { purpose } = Object(ruleValue(engine.docData, LEDGER, RULE.unmaterialized));
-  const shaped = legs.length === 2 && out.length === 1 && into.length === 1 && out[0].delta + into[0].delta === 0;
+  const shaped = legs.length === 2 && out.length === 1 && into.length === 1 && qtyOf(out[0].delta) === -(qtyOf(into[0].delta) ?? 0n);
   const from = shaped ? parseAccount(engine, out[0].account) : undefined;
   const to = shaped ? parseAccount(engine, into[0].account) : undefined;
   if (from === undefined || to === undefined || from.purpose !== purpose || to.purpose === purpose || to.resource !== from.resource) {
@@ -531,14 +566,14 @@ export function postMaterialized(engine, state, entry, tx) {
 export function postPickup(engine, state, entry, tx) {
   const listed = Object(entry).legs;
   const legs = (Array.isArray(listed) ? listed : []).map((l) => Object(l));
-  const outs = legs.filter((l) => l.delta < 0);
-  const ins = legs.filter((l) => l.delta > 0);
+  const outs = legs.filter((l) => (qtyOf(l.delta) ?? 0n) < 0n);
+  const ins = legs.filter((l) => (qtyOf(l.delta) ?? 0n) > 0n);
   const refused = (/** @type {string} */ why) => new KernelError('E-EFF-PARAM', {}, `postPickup: ${why}`);
-  if (!(outs.length === 1 && ins.length === 1 && legs.every((l) => Number.isSafeInteger(l.delta) && l.delta !== 0))) throw refused('want exactly one outbound and one inbound account leg');
+  if (!(outs.length === 1 && ins.length === 1 && legs.length === 2)) throw refused('want exactly one outbound and one inbound account leg');
   const [out] = outs;
   const [into] = ins;
   const from = parseAccount(engine, out.account);
-  if (out.delta + into.delta !== 0 || parseAccount(engine, into.account).resource !== from.resource) throw refused('legs must move the same quantity of one resource');
+  if (qtyOf(out.delta) !== -(qtyOf(into.delta) ?? 0n) || parseAccount(engine, into.account).resource !== from.resource) throw refused('legs must move the same quantity of one resource');
   if (physicalItemOf(engine, from.resource) === null) throw refused(`${from.resource} is not a physical thing`);
   if (!isSpendable(engine, from.purpose)) throw refused(`${out.account} is set aside (${from.purpose})`);
   if (lotSpot(engine, state, out.account) === null || Object(into.lot).spot !== null) throw refused('want a put-down lot out and the spot cleared');
@@ -557,18 +592,18 @@ function writePost(engine, state, entry, checkTransfer, tx) {
   const refs = e.refs === undefined ? {} : e.refs;
   if (!isObj(refs)) throw new KernelError('E-EFF-PARAM', {}, 'post: refs must be a plain object');
   const { accounts, flows, payload } = normalizeLegs(engine, state, e.legs);
-  /** @type {Map<string, {l: number, f: number, holders: Set<string>}>} */
+  /** @type {Map<string, {l: bigint, f: bigint, holders: Set<string>}>} */
   const byResource = new Map();
   const tally = (/** @type {string} */ r) => {
     const had = byResource.get(r);
     if (had !== undefined) return had;
-    /** @type {{l: number, f: number, holders: Set<string>}} */
-    const fresh = { l: 0, f: 0, holders: new Set() };
+    /** @type {{l: bigint, f: bigint, holders: Set<string>}} */
+    const fresh = { l: 0n, f: 0n, holders: new Set() };
     byResource.set(r, fresh);
     return fresh;
   };
   for (const leg of accounts) { const t = tally(leg.account.resource); t.l += leg.delta; t.holders.add(leg.account.holder); }
-  for (const leg of flows) tally(leg.resource).f += leg.sign * leg.qty;
+  for (const leg of flows) tally(leg.resource).f += BigInt(leg.sign) * leg.qty;
   for (const [resource, t] of byResource) {
     if (t.l !== t.f) throw new KernelError('E-LEDGER-UNBALANCED', {}, `post: ${resource} accounts net ${t.l} but sources minus sinks ${t.f}`);
   }
@@ -591,15 +626,15 @@ function writePost(engine, state, entry, checkTransfer, tx) {
     const a = leg.account;
     const book = books.get(a.holder) || books.set(a.holder, clone(holderAccounts(engine, state, a.holder))).get(a.holder);
     const cell = Object(Object(book)[a.purpose])[a.resource];
-    const next = Number(cell[a.key]) + leg.delta;
-    if (next < 0) throw new KernelError('E-LEDGER-NEGATIVE', {}, `post: account ${leg.text} would go negative`);
-    cell[a.key] = next;
-    if (leg.delta < 0 && vocabEntry(engine, FAM.purpose, a.purpose)[ENTRY.trackOutflow] === true) {
+    const next = readQty(cell[a.key], leg.text) + leg.delta;
+    if (next < 0n) throw new KernelError('E-LEDGER-NEGATIVE', {}, `post: account ${leg.text} would go negative`);
+    cell[a.key] = String(next);
+    if (leg.delta < 0n && vocabEntry(engine, FAM.purpose, a.purpose)[ENTRY.trackOutflow] === true) {
       const cur = readPath(state, P.outflowTotals(a.holder));
       const out = outflows.get(a.holder) || outflows.set(a.holder, clone(isObj(cur) ? cur : {})).get(a.holder);
       const byRes = { ...Object(Object(out)[a.purpose]) };
       const byKey = { ...Object(byRes[a.resource]) };
-      byKey[a.key] = { cumulative: Number(Object(byKey[a.key]).cumulative || 0) - leg.delta };
+      byKey[a.key] = { cumulative: String(cumulativeOf(Object(byKey[a.key]).cumulative, leg.text) - leg.delta) };
       byRes[a.resource] = byKey;
       Object(out)[a.purpose] = byRes;
     }
@@ -624,9 +659,9 @@ function writePost(engine, state, entry, checkTransfer, tx) {
       const used = Array.isArray(c.usedByDay) ? [...c.usedByDay] : [];
       const last = used.length > 0 ? Object(used[used.length - 1]) : undefined;
       if (last !== undefined && last.day > day) throw new KernelError('E-LEDGER-USEDBYDAY-ORDER', {}, `post: ${leg.resource} ${leg.code} usedByDay already has day ${last.day} after ${day}`);
-      if (last !== undefined && last.day === day) used[used.length - 1] = { day, used: last.used + leg.qty };
-      else used.push({ day, used: leg.qty });
-      byCode[leg.code] = { cumulative: Number(c.cumulative || 0) + leg.qty, usedByDay: used };
+      if (last !== undefined && last.day === day) used[used.length - 1] = { day, used: String(readQty(last.used, leg.code) + leg.qty) };
+      else used.push({ day, used: String(leg.qty) });
+      byCode[leg.code] = { cumulative: String(cumulativeOf(c.cumulative, leg.code) + leg.qty), usedByDay: used };
     }
     writePath(state, P.ledgerTotals(), totals, tx);
   }
@@ -679,18 +714,19 @@ const PLACED_MEMO = 'rules/economy/ledger.mjs#placedLots';
  * 落点有值的批次（放在某处的货，lotSpot）一律不经本入口转手（防隔空取物；落点的改动只经 post 的 {splitFrom, spot}），两端任一有落点即 E-ACT-PRECONDITION。
  * 转出账户的用途分区须可支配（isSpendable；未物化储备、托管、存量储备等专用分区谁都不能经转让挪走），否则 E-LEDGER-TRANSFER-RESTRICTED。
  * 这些分区的钱物只经各自的专用入口动（物化兑现 postMaterialized、取用 post 等），不经本入口。
- * @param {LedgerEngine} engine @param {LedgerState} state @param {{from: string, to: string, resource: string, qty: number, reason: string}} t @param {unknown} tx
+ * @param {LedgerEngine} engine @param {LedgerState} state @param {{from: string, to: string, resource: string, qty: unknown, reason: string}} t @param {unknown} tx
  */
 export function transfer(engine, state, t, tx) {
   const from = parseAccount(engine, t.from);
   const to = parseAccount(engine, t.to);
   if (from.resource !== t.resource || to.resource !== t.resource) throw new KernelError('E-EFF-PARAM', {}, `transfer: ${t.from} and ${t.to} must both hold ${t.resource}`);
-  if (!isQty(t.qty)) throw new KernelError('E-EFF-PARAM', {}, 'transfer: qty must be a positive safe integer');
+  const qty = qtyOf(t.qty);
+  if (qty === null || qty <= 0n) throw new KernelError('E-EFF-PARAM', {}, 'transfer: qty must be a positive integer');
   requireSpendable(engine, from, t.from);
   for (const end of [t.from, t.to]) {
     if (lotSpot(engine, state, end) !== null) throw new KernelError('E-ACT-PRECONDITION', {}, `transfer: ${end} is put down somewhere, it cannot be handed over from here`);
   }
-  post(engine, state, { legs: [{ account: t.from, delta: -t.qty }, { account: t.to, delta: t.qty }], reason: t.reason }, tx);
+  post(engine, state, { legs: [{ account: t.from, delta: -qty }, { account: t.to, delta: qty }], reason: t.reason }, tx);
 }
 
 /** 转出账户的用途分区不可支配即 E-LEDGER-TRANSFER-RESTRICTED（transfer 与原语写者同用这一处）。 @param {LedgerEngine} engine @param {Account} from @param {string} text */
@@ -742,7 +778,7 @@ function checkTogether(engine, state, from, to) {
  * transfer 原语的写者（卷九 :629；草案 §3 R0，经 state-owners systems.ledger.primitiveWriter 登记、内核 resolve 回落调用）：
  * 解析期核账户串与转出权（requireCommandable），事由取 rules.economyLedger.primitiveReason；写入阶段再核一遍转出权（同一提案前面的效果可能已改了状态）后调 transfer，
  * 账目成立后再核两人在不在一处（实物须当面交，不在即抛，整笔撤回）。规则层内部的划拨（开局入账、物化兑现、取用、存放）不经本写者，直接调 post / postMaterialized。
- * @param {LedgerEngine & import('../place/zone.mjs').ZoneEngine} engine @param {LedgerState} state @param {{from: string, to: string, qty: number}} effect
+ * @param {LedgerEngine & import('../place/zone.mjs').ZoneEngine} engine @param {LedgerState} state @param {{from: string, to: string, qty: unknown}} effect
  */
 export function transferWriter(engine, state, effect) {
   const from = parseAccount(engine, effect.from);
@@ -891,42 +927,33 @@ function soleAccount(engine, state, holder, resource) {
 
 /**
  * 存量单元某水源资源的取水累计（整存量单位）：储备分区下该资源各批次键的 outflowTotals 累计之和。账本里唯一的一份扣水累计（post 对 trackOutflow 分区的减量腿自动记），取用与守恒核对共读这里。
- * @param {LedgerEngine} engine @param {LedgerState} state @param {string} unit @param {string} resource @returns {number}
+ * @param {LedgerEngine} engine @param {LedgerState} state @param {string} unit @param {string} resource @returns {bigint}
  */
 export function stockWithdrawnOf(engine, state, unit, resource) {
   const { reserve } = stockTakeRule(engine);
   const byKey = Object(Object(Object(readPath(state, engine.P.outflowTotals(unit)))[reserve])[resource]);
-  return Object.values(byKey).reduce((/** @type {number} */ sum, c) => sum + Number(Object(c).cumulative || 0), 0);
-}
-
-/** 一格非负安全整数状态（没写过即 undefined）；写了不合即 E-DIM-DOMAIN-RANGE。 @param {unknown} v @param {string} what @returns {number | undefined} */
-function countOf(v, what) {
-  if (v === undefined) return undefined;
-  if (!Number.isSafeInteger(v) || Number(v) < 0) throw new KernelError('E-DIM-DOMAIN-RANGE', {}, `${what}: must be a non-negative safe integer`);
-  return Number(v);
+  return Object.values(byKey).reduce((/** @type {bigint} */ sum, c) => sum + cumulativeOf(Object(c).cumulative, `outflowTotals.${unit}`), 0n);
 }
 
 /**
- * 取用计划（只读；stockTakeAvailable 与 postStockTake 共用这一份计算）：换算比、水源账户、当前余数、可取件数 = 水源余额 × D − 余数（BigInt 算，超出安全整数即 E-DIM-DOMAIN-RANGE）。
+ * 取用计划（只读；stockTakeAvailable 与 postStockTake 共用这一份计算）：换算比、水源账户、当前余数、可取件数 = 水源余额 × D − 余数（BigInt）。
  * 余额与余数都读本事务里的最新状态（writePath 原地写、可回滚，同一事务里连取两次第二次读到第一次的写入）。
  * @param {LedgerEngine} engine @param {LedgerState} state @param {{unit: string, stockResource: string, product: string}} t
- * @returns {{ratio: number, stockAccount: string, rem: number, available: number}}
+ * @returns {{ratio: number, stockAccount: string, rem: bigint, available: bigint}}
  */
 function takePlan(engine, state, t) {
   if (typeof t.unit !== 'string' || t.unit.length === 0) throw new KernelError('E-EFF-PARAM', {}, 'take: unit must be a non-empty string');
   const ratio = stockTakeRatio(engine, t.stockResource, t.product);
   const stockAccount = soleAccount(engine, state, t.unit, t.stockResource);
-  const bal = Number(balanceOf(engine, state, parseAccount(engine, stockAccount)));
-  const rem = countOf(readPath(state, engine.P.stockRemainders(t.unit, t.product)), `stockRemainders.${t.unit}.${t.product}`) ?? 0;
-  if (rem >= ratio) throw new KernelError('E-DIM-DOMAIN-RANGE', {}, `stockRemainders.${t.unit}.${t.product}: ${rem} must be below ${ratio}`);
-  const available = BigInt(bal) * BigInt(ratio) - BigInt(rem);
-  if (available > MAX_SAFE) throw new KernelError('E-DIM-DOMAIN-RANGE', {}, `${t.unit} ${t.stockResource}: takeable pieces ${available} exceed the safe integer range`);
-  return { ratio, stockAccount, rem, available: Number(available) };
+  const bal = balanceOf(engine, state, parseAccount(engine, stockAccount)) ?? 0n;
+  const rem = cumulativeOf(readPath(state, engine.P.stockRemainders(t.unit, t.product)), `stockRemainders.${t.unit}.${t.product}`);
+  if (rem < 0n || rem >= BigInt(ratio)) throw new KernelError('E-DIM-DOMAIN-RANGE', {}, `stockRemainders.${t.unit}.${t.product}: ${rem} must be in [0, ${ratio})`);
+  return { ratio, stockAccount, rem, available: bal * BigInt(ratio) - rem };
 }
 
 /**
  * 当前可取件数 = 水源余额 × D − 余数（只读；取用者装得下多少、够不够工时由调用方再取小）。水源账户（存量单元名下该资源恰一户）、资源配对读不到即抛（E-DIM-REF-MISSING、E-EFF-PARAM）。
- * @param {LedgerEngine} engine @param {LedgerState} state @param {{unit: string, stockResource: string, product: string}} t @returns {number}
+ * @param {LedgerEngine} engine @param {LedgerState} state @param {{unit: string, stockResource: string, product: string}} t @returns {bigint}
  */
 export function stockTakeAvailable(engine, state, t) {
   return takePlan(engine, state, t).available;
@@ -1017,7 +1044,7 @@ function stockTakeTableMemo(engine) {
  * @param {LedgerEngine} engine @param {LedgerState} state @param {string} holder @param {string} resource @param {string} purpose @returns {string | null}
  */
 function emptied(engine, state, holder, resource, purpose) {
-  return accountsOf(engine, state, holder).find((a) => a.balance === 0 && a.resource === resource && a.purpose === purpose && lotAttrsOf(engine, state, parseAccount(engine, a.account)) === undefined)?.account ?? null;
+  return accountsOf(engine, state, holder).find((a) => a.balance === 0n && a.resource === resource && a.purpose === purpose && lotAttrsOf(engine, state, parseAccount(engine, a.account)) === undefined)?.account ?? null;
 }
 
 /**
@@ -1026,34 +1053,34 @@ function emptied(engine, state, holder, resource, purpose) {
  * 同一笔 post：holder 名下 stockTake.purpose 分区新开一个批次的产物账户 +qty 并记取水来源；whole > 0 时水源账户 −whole 并记取水去处；再写 stockRemainders（余数为 0 也写记录）。扣水累计由 post 记入 outflowTotals。
  * 任一步被拒即抛，须由调用方的事务整笔撤回（不要吞掉错误）。返回 {qty, whole, remainder, account}（account 是产物入账的账户串）。
  * 带 useUp（去处代号）即取出当场用掉（就地饮用）：产物不入账户，同一笔里记取水来源与这个去处，account 为 null；水源一侧照旧。
- * @param {LedgerEngine} engine @param {LedgerState} state @param {{unit: string, stockResource: string, product: string, qty: number, holder: string, reason: string, useUp?: string}} take @param {unknown} tx
- * @returns {{qty: number, whole: number, remainder: number, account: string | null}}
+ * @param {LedgerEngine} engine @param {LedgerState} state @param {{unit: string, stockResource: string, product: string, qty: unknown, holder: string, reason: string, useUp?: string}} take @param {unknown} tx
+ * @returns {{qty: bigint, whole: bigint, remainder: bigint, account: string | null}}
  */
 export function postStockTake(engine, state, take, tx) {
   const t = Object(take);
-  if (!isQty(t.qty)) throw new KernelError('E-EFF-PARAM', {}, 'take: qty must be a positive safe integer');
+  const qty = qtyOf(t.qty);
+  if (qty === null || qty <= 0n) throw new KernelError('E-EFF-PARAM', {}, 'take: qty must be a positive integer');
   if (typeof t.holder !== 'string' || t.holder.length === 0) throw new KernelError('E-EFF-PARAM', {}, 'take: holder must be a non-empty string');
   const plan = takePlan(engine, state, t);
-  if (t.qty > plan.available) throw new KernelError('E-LEDGER-NEGATIVE', {}, `take: ${t.qty} pieces asked, only ${plan.available} left in ${t.unit} ${t.stockResource}`);
+  if (qty > plan.available) throw new KernelError('E-LEDGER-NEGATIVE', {}, `take: ${qty} pieces asked, only ${plan.available} left in ${t.unit} ${t.stockResource}`);
   const rule = stockTakeRule(engine);
-  // 余数加件数可能超出安全整数，用 BigInt 算；whole、remainder 本身都在安全整数内。
-  const acc = BigInt(plan.rem) + BigInt(t.qty);
-  const whole = Number(acc / BigInt(plan.ratio));
-  const remainder = Number(acc % BigInt(plan.ratio));
+  const acc = plan.rem + qty;
+  const whole = acc / BigInt(plan.ratio);
+  const remainder = acc % BigInt(plan.ratio);
   // 取来的水每次新开批次（不并进已有账户）：账本没有公共的可合并判定（卷三乙 K-3 未建），不合并总是合规；自己不写一套判定。
   const account = t.useUp === undefined ? emptied(engine, state, t.holder, t.product, rule.purpose) ?? openAccount(engine, state, t.holder, { kind: t.product }, rule.purpose, tx) : null;
   /** @type {unknown[]} */
-  const legs = [{ source: rule.source, resource: t.product, qty: t.qty }, account === null ? { sink: t.useUp, resource: t.product, qty: t.qty } : { account, delta: t.qty }];
-  if (whole > 0) legs.push({ account: plan.stockAccount, delta: -whole }, { sink: rule.sink, resource: t.stockResource, qty: whole });
+  const legs = [{ source: rule.source, resource: t.product, qty }, account === null ? { sink: t.useUp, resource: t.product, qty } : { account, delta: qty }];
+  if (whole > 0n) legs.push({ account: plan.stockAccount, delta: -whole }, { sink: rule.sink, resource: t.stockResource, qty: whole });
   post(engine, state, { legs, reason: t.reason, refs: { holder: t.holder, unit: t.unit } }, tx);
   const { P } = engine;
-  writePath(state, P.stockRemainders(t.unit, t.product), remainder, tx);
-  return { qty: t.qty, whole, remainder, account };
+  writePath(state, P.stockRemainders(t.unit, t.product), String(remainder), tx);
+  return { qty, whole, remainder, account };
 }
 
 /**
  * kernelApi balance（卷六 :354）：账户串所指账户的余额；没开户即 E-DIM-REF-MISSING。只读。
- * @param {LedgerEngine} engine @param {LedgerState} state @param {string} accountKey @returns {number}
+ * @param {LedgerEngine} engine @param {LedgerState} state @param {string} accountKey @returns {bigint}
  */
 export function balance(engine, state, accountKey) {
   const v = balanceOf(engine, state, parseAccount(engine, accountKey));
@@ -1064,7 +1091,7 @@ export function balance(engine, state, accountKey) {
 /**
  * kernelApi accountsOf（卷六 :354）：持有人名下全部账户，按账户串排序，冻结。只读。按持有人缓存，只随他自己的账户作废。
  * @param {LedgerEngine} engine @param {LedgerState} state @param {string} holderId
- * @returns {ReadonlyArray<Readonly<{account: string, purpose: string, resource: string, key: string, balance: number}>>}
+ * @returns {ReadonlyArray<Readonly<{account: string, purpose: string, resource: string, key: string, balance: bigint}>>}
  */
 export function accountsOf(engine, state, holderId) {
   return stateMemo(state, engine, [ACCOUNTS_MEMO], () => listAccounts(engine, state, holderId), inputsFor(ACCOUNTS_INPUTS, holderId));
@@ -1074,13 +1101,13 @@ const ACCOUNTS_INPUTS = Object.freeze([Object.freeze(['accounts', GRAMMAR_TOKENS
 
 /** accountsOf 的取值（不缓存）。 @param {LedgerEngine} engine @param {LedgerState} state @param {string} holderId @returns {ReturnType<typeof accountsOf>} */
 function listAccounts(engine, state, holderId) {
-  /** @type {Array<Readonly<{account: string, purpose: string, resource: string, key: string, balance: number}>>} */
+  /** @type {Array<Readonly<{account: string, purpose: string, resource: string, key: string, balance: bigint}>>} */
   const out = [];
   const { sep } = accountRule(engine);
   for (const [purpose, byRes] of Object.entries(holderAccounts(engine, state, holderId))) {
     for (const [resource, byKey] of Object.entries(Object(byRes))) {
       for (const [key, v] of Object.entries(Object(byKey))) {
-        out.push(Object.freeze({ account: joinAccount(sep, { holder: holderId, purpose, resource, key }), purpose, resource, key, balance: Number(v) }));
+        out.push(Object.freeze({ account: joinAccount(sep, { holder: holderId, purpose, resource, key }), purpose, resource, key, balance: readQty(v, `accounts.${holderId}`) }));
       }
     }
   }
@@ -1091,14 +1118,14 @@ function listAccounts(engine, state, holderId) {
  * kernelApi lotCostBasis（卷六 §4.2 规则 5 :421；S2-M1a）：账户串所指批次的 costBasis（整批总成本原值，价值单位的最小记账单位）。没开户即 E-DIM-REF-MISSING；
  * 批次没有属性或属性里没有 costBasis 即未知、缺口 costBasis（不当作零）。单价不存储，由调用方按余额读时现算。只读。
  * @param {LedgerEngine} engine @param {LedgerState} state @param {string} accountKey
- * @returns {Readonly<{known: boolean, value: number | null, gaps: readonly string[]}>}
+ * @returns {Readonly<{known: boolean, value: bigint | null, gaps: readonly string[]}>}
  */
 export function lotCostBasis(engine, state, accountKey) {
   const a = parseAccount(engine, accountKey);
   if (balanceOf(engine, state, a) === undefined) throw new KernelError('E-DIM-REF-MISSING', {}, `lotCostBasis: account ${accountKey} is not open`);
   const v = Object(lotAttrsOf(engine, state, a))[LOT_ATTR.costBasis];
-  if (!Number.isSafeInteger(v)) return Object.freeze({ known: false, value: null, gaps: Object.freeze([LOT_ATTR.costBasis]) });
-  return Object.freeze({ known: true, value: Number(v), gaps: Object.freeze([]) });
+  if (v === undefined) return Object.freeze({ known: false, value: null, gaps: Object.freeze([LOT_ATTR.costBasis]) });
+  return Object.freeze({ known: true, value: readQty(v, `${accountKey} ${LOT_ATTR.costBasis}`), gaps: Object.freeze([]) });
 }
 
 /**
@@ -1150,7 +1177,7 @@ export function settleAccountsOnTerminate(engine, state, info, tx) {
   /** @type {Array<Record<string, unknown>>} */
   const stays = [];
   for (const a of accountsOf(engine, state, info.id)) {
-    if (a.balance === 0) continue;
+    if (a.balance === 0n) continue;
     const row = resourceRow(engine, a.resource);
     const how = String(row[ROW.onTerminate]);
     if (how === T.code_enum.term_account.retain) continue; // 留在本人名下（长生元核不随遗产分流）
@@ -1165,7 +1192,7 @@ export function settleAccountsOnTerminate(engine, state, info, tx) {
   const reason = String(ruleValue(engine.docData, LEDGER, RULE.terminateReason));
   if (legs.length > 0) post(engine, state, { legs, reason }, tx);
   if (stays.length > 0) writePost(engine, state, { legs: stays, reason }, false, tx);
-  const left = accountsOf(engine, state, info.id).filter((a) => a.balance !== 0 && resourceRow(engine, a.resource)[ROW.onTerminate] !== T.code_enum.term_account.retain).map((a) => a.account);
+  const left = accountsOf(engine, state, info.id).filter((a) => a.balance !== 0n && resourceRow(engine, a.resource)[ROW.onTerminate] !== T.code_enum.term_account.retain).map((a) => a.account);
   if (left.length > 0) throw new KernelError('E-TERM-RESIDUE', {}, `terminate: ${info.id} still holds ${left.join(', ')}`);
 }
 

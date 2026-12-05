@@ -85,7 +85,7 @@ test('首片网页闭环：休息、移动、吃喝、挂单买卖、做工练�
     assert.equal(r.result, 'ok', `${act}: ${JSON.stringify(r)}`);
     return r;
   };
-  const total = (/** @type {any} */ v, /** @type {string} */ res) => v.self.accounts.filter((/** @type {any} */ a) => a.resource === res).reduce((/** @type {number} */ s, /** @type {any} */ a) => s + a.balance, 0);
+  const total = (/** @type {any} */ v, /** @type {string} */ res) => v.self.accounts.filter((/** @type {any} */ a) => a.resource === res).reduce((/** @type {number} */ s, /** @type {any} */ a) => s + Number(a.balance), 0);
   const severity = (/** @type {any} */ v) => new Map(v.self.needs.map((/** @type {any} */ n) => [n.status, n.severity]));
   const eased = (/** @type {any} */ a, /** @type {any} */ b) => [...severity(b)].some(([k, s]) => s < Number(severity(a).get(k)));
 
@@ -151,7 +151,7 @@ test('首片网页闭环：休息、移动、吃喝、挂单买卖、做工练�
     assert.ok(st, '导出包应有带账本键的状态');
     return st;
   };
-  const coinsOf = (/** @type {any} */ st, /** @type {string} */ who) => Object.values(st.accounts[who] ?? {}).reduce((/** @type {number} */ s, /** @type {any} */ byRes) => s + Object.values(byRes[money] ?? {}).reduce((/** @type {number} */ t, /** @type {any} */ n) => t + n, 0), 0);
+  const coinsOf = (/** @type {any} */ st, /** @type {string} */ who) => Object.values(st.accounts[who] ?? {}).reduce((/** @type {number} */ s, /** @type {any} */ byRes) => s + Object.values(byRes[money] ?? {}).reduce((/** @type {number} */ t, /** @type {any} */ n) => t + Number(n), 0), 0);
   const unpaid = await ledger(1);
   await bid();
 

@@ -7,7 +7,7 @@
 import { KernelError } from '../../kernel/errors.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { unitOfPlace } from '../sim/sim-tiers.mjs';
-import { LEDGER, accountsOf, openAccount, post, postMaterialized } from './ledger.mjs';
+import { LEDGER, accountsOf, openAccount, post, postMaterialized, qtyOf } from './ledger.mjs';
 
 const UNMATERIALIZED = 'unmaterialized';
 
@@ -67,7 +67,7 @@ export function claimShare(engine, state, beneficiary, tx) {
   const open = newcomerShare(engine);
   const mine = { holder: open.holder, key: `${r.claimPrefix}${beneficiary}` };
   if (accountsIn(engine, state, mine).length > 0) return mine;
-  const left = accountsIn(engine, state, open).filter((a) => a.balance > 0);
+  const left = accountsIn(engine, state, open).filter((a) => a.balance > 0n);
   if (left.length === 0) return null;
   const legs = left.flatMap((a) => [
     { account: a.account, delta: -a.balance },
@@ -80,13 +80,14 @@ export function claimShare(engine, state, beneficiary, tx) {
 /**
  * 发放一笔：份额里这种资源够这一整笔，就经 postMaterialized 从份额划到目标账户（兑现份额，不算转让）；没有份额或不够，就走 source 入账（窗口外由账本拒，整笔回滚）。
  * @param {PoolEngine} engine @param {object} state @param {Share | null} share
- * @param {{account: string, resource: string, qty: number, lot?: object, source: unknown, reason: string, refs: Record<string, unknown>}} g @param {unknown} tx
+ * @param {{account: string, resource: string, qty: unknown, lot?: object, source: unknown, reason: string, refs: Record<string, unknown>}} g @param {unknown} tx
  */
 export function grantFromShare(engine, state, share, g, tx) {
-  if (!Number.isSafeInteger(g.qty) || g.qty <= 0) throw new KernelError('E-EFF-PARAM', {}, 'grantFromShare: qty must be a positive safe integer');
-  const held = share === null ? undefined : accountsIn(engine, state, share).find((a) => a.resource === g.resource && a.balance >= g.qty);
-  const to = { account: g.account, delta: g.qty, ...(g.lot === undefined ? {} : { lot: g.lot }) };
+  const qty = qtyOf(g.qty);
+  if (qty === null || qty <= 0n) throw new KernelError('E-EFF-PARAM', {}, 'grantFromShare: qty must be a positive integer');
+  const held = share === null ? undefined : accountsIn(engine, state, share).find((a) => a.resource === g.resource && a.balance >= qty);
+  const to = { account: g.account, delta: qty, ...(g.lot === undefined ? {} : { lot: g.lot }) };
   const { reason, refs } = g;
-  if (held === undefined) post(engine, state, { legs: [{ source: g.source, resource: g.resource, qty: g.qty }, to], reason, refs }, tx);
-  else postMaterialized(engine, state, { legs: [{ account: held.account, delta: -g.qty }, to], reason, refs }, tx);
+  if (held === undefined) post(engine, state, { legs: [{ source: g.source, resource: g.resource, qty }, to], reason, refs }, tx);
+  else postMaterialized(engine, state, { legs: [{ account: held.account, delta: -qty }, to], reason, refs }, tx);
 }

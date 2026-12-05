@@ -8,7 +8,7 @@ import { init, saveSlot, loadSlot, replay_apply } from '../../server-plugin/inde
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
-import { accountsOf, openAccount } from '../../server-plugin/rules/economy/ledger.mjs';
+import { openAccount } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { moveSpeedOf, loadOf } from '../../server-plugin/rules/body/load.mjs';
 import { localTrip } from '../../server-plugin/rules/travel/trip.mjs';
@@ -18,6 +18,7 @@ import { express } from '../support/express.mjs';
 import { bootRaw, tableOfKind } from '../support/raw-boot.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { newcomerReserve, reserveLeft, homeKitReserve } from '../support/newcomer-reserve.mjs';
+import { accountsOf } from '../support/ledger-num.mjs';
 
 const ROOTS = [];
 const root = (tag) => { const r = testTempRoot(tag); ROOTS.push(r); return r; };
@@ -53,7 +54,7 @@ const prop = (who, over = {}) => ({ effects: [{ op: 'take', actor: who, place: o
 const pieces = (g, who) => accountsOf(g.engine, g.state, who).filter((a) => a.resource === PRODUCT).reduce((s, a) => s + a.balance, 0);
 const snap = (g) => JSON.stringify({ s: g.state, c: clockMinute(g.engine, g.state) });
 const unitOf = (g, point) => dim(g.engine, g.state, 'place', point, 'accessStock').value;
-const stockOf = (g, unit) => Object.values(g.state.accounts[unit].purpose_stock_reserve.res_mat_water).reduce((a, b) => a + b, 0);
+const stockOf = (g, unit) => Object.values(g.state.accounts[unit].purpose_stock_reserve.res_mat_water).reduce((a, b) => a + Number(b), 0);
 /** 手算往返分钟：⌈2 d ÷ 速度⌉，d 是起点到离它最近的足迹格的直线距离（米，cellM 1），去回速度都取 82.02（负重比低于 0.5，速度系数 1）。 */
 function tripMinutes(pos, cells) {
   const d = Math.min(...cells.map((c) => Math.hypot(c.x - pos.x, c.y - pos.y)));
@@ -78,13 +79,13 @@ test('1. 真实流程：选来历 → 菜单打水（候选 6/1/1）：取 24 �
   const r = act(g, point, 1);
   assert.equal(r.ok, true, JSON.stringify(r));
   // 取量：min(8000×4000 件可取, 1 分钟 × 10 kg ÷ 0.25 kg = 40 件, 容器 12 + 6 + 6 = 24 件) = 24。
-  assert.equal(pieces(g, who), 24);
+  assert.equal(pieces(g, who), 6000);
   const trip = tripMinutes(pos, g.engine.bake.footprints.cellsOf(point));
   assert.equal(r.advancedMinutes, 1 + trip, '时间 = 投入 1 分钟 + 往返');
   assert.equal(clockMinute(g.engine, g.state) - t0, 1 + trip);
   const unit = unitOf(g, point);
-  assert.equal(g.state.stockRemainders[unit][PRODUCT], 24, '24 件不足 1 m3：余数 24');
-  assert.equal(stockOf(g, unit), 8000, '不足一整单位不扣水源');
+  assert.equal(g.state.stockRemainders[unit][PRODUCT], '0', '水按毫升 1:1 扣水源，没有余数');
+  assert.equal(stockOf(g, unit), 8000000000 - 6000, '取多少毫升扣多少毫升');
   for (const other of ['loc_water_aquifer_liquan', 'loc_water_aquifer_sangban', 'loc_water_aquifer_weiting', 'loc_water_aquifer_yupo', 'loc_water_river_dahe']) assert.equal(g.state.stockRemainders[other], undefined, `${other} 没被动过`);
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
   // 装满后再取：容器没地方 E-ACT-PRECONDITION，状态不变。
@@ -95,7 +96,7 @@ test('1. 真实流程：选来历 → 菜单打水（候选 6/1/1）：取 24 �
   const saved = saveSlot(g);
   const rep = replay_apply(loadSlot(saved, { saveRoot: dir }));
   assert.equal(rep.saveDigest, saved.saveDigest);
-  assert.equal(rep.state.stockRemainders[unit][PRODUCT], 24);
+  assert.equal(rep.state.stockRemainders[unit][PRODUCT], '0');
 });
 
 /** 世界里某 kind 的数据行（来自引擎登记的表）。 */
@@ -108,11 +109,11 @@ test('2. 五处水源与河湾：每个聚落的化身从自己那口井（河�
     assert.equal(pointOf(g, who), point);
     const r = act(g, point, 1);
     assert.equal(r.ok, true, `${point} ${JSON.stringify(r)}`);
-    assert.equal(pieces(g, who), 24);
+    assert.equal(pieces(g, who), 6000);
     const unit = unitOf(g, point);
     const touched = Object.keys(g.state.stockRemainders);
     assert.deepEqual(touched, [unit], `${point}: 只有 ${unit} 记了余数`);
-    assert.equal(g.state.stockRemainders[unit][PRODUCT], 24);
+    assert.equal(g.state.stockRemainders[unit][PRODUCT], '0');
     assert.equal(r.advancedMinutes >= 1 + (idx === '5' ? 0 : 1), true);
     if (idx === '5') assert.equal(unit, 'loc_water_river_dahe');
     assert.deepEqual(conservationCheck(g.engine, g.state), []);
@@ -140,7 +141,7 @@ test('3. 直接提案同样走 take：跨聚落（在白石取桑坂的井）被
   assert.equal(code(prop(who, { place: 'bld_well_bs', p: { effortMinutes: 1, maxMinutes: trip } })), 'E-ACT-PRECONDITION', '自带上限不够走这趟');
   assert.equal(code(prop(who, { place: 'bld_well_bs', p: { maxMinutes: 1441 } })), 'E-EFF-PARAM');
   assert.equal(g.submitProposal(prop(who, { place: 'bld_well_bs', p: { effortMinutes: 1440 - trip } })).ok, true);
-  assert.equal(pieces(g, who), 24);
+  assert.equal(pieces(g, who), 6000);
 });
 
 test('4. 同一提案连续两个 take：第二个按本事务的最新状态重算，容器已满即整笔拒绝（不超装、不超取），第一个也不落地，时间也不推进', async () => {
@@ -151,7 +152,7 @@ test('4. 同一提案连续两个 take：第二个按本事务的最新状态重
   assert.equal(snap(g), before, '整笔回滚：件数、余数、时钟都没动');
   // 对照：单个 take 同一状态下成功，取 24 件。
   assert.equal(g.submitProposal(prop(who, { place: 'bld_well_bs' })).ok, true);
-  assert.equal(pieces(g, who), 24);
+  assert.equal(pieces(g, who), 6000);
   // 还剩地方、但不够原计划：副本里速率改成 4 kg/min，1 分钟取 16 件（4 ÷ 0.25）；两个 take 各计划 16 件，第二个写入时只剩 24 − 16 = 8 件的地方，整笔拒绝。
   const g2 = bootRaw((raw) => { raw.tableDocs.harvestMethods.rows[0].value.rateKgPerMinute = 4; }, root('take-two-part-'));
   const who2 = spawn(g2, 0);
@@ -161,7 +162,7 @@ test('4. 同一提案连续两个 take：第二个按本事务的最新状态重
   assert.deepEqual([r2.ok, r2.code, r2.advancedMinutes], [false, 'E-ACT-PRECONDITION', 0]);
   assert.equal(snap(g2), before2, '整笔回滚');
   assert.equal(g2.submitProposal({ effects: [one] }).ok, true);
-  assert.equal(pieces(g2, who2), 16, '前提：单个 take 取 16 件，之后还剩 8 件的地方');
+  assert.equal(pieces(g2, who2), 4000, '前提：单个 take 取 4000 件，之后还剩 2000 件的地方');
   // 写入阶段才发现不够：解析按提案时的状态各算 24，所以两个都过解析；证明靠上面整笔拒绝而不是解析拒绝（件数与时间同源，见 resource-field.mjs 文件头）。
 });
 
@@ -174,7 +175,7 @@ test('5. 带背包的出身：布袋盛不了液体（holdsLiquid 假）被跳�
   const { g, who } = await boot('take-bag-', 0, idx);
   assert.ok(accountsOf(g.engine, g.state, who).some((a) => a.resource === 'res_bag'));
   assert.equal(g.submitProposal(prop(who, { place: 'bld_well_bs' })).ok, true);
-  assert.equal(pieces(g, who), 24, '背包不算盛水容量');
+  assert.equal(pieces(g, who), 6000, '背包不算盛水容量');
 });
 
 test('6. 缺容器数据：用到的字段（maxLoadKg）读不到即 E-DIM-UNKNOWN-READ，不跳过这件容器；步态缺 drivenBy、缺行走能力同样报读不到；状态都不变', async () => {
@@ -251,8 +252,8 @@ test('10. 化身器具走通用起始物流程：1 锅 + 2 陶罐记在化身名
     const R = newcomerReserve();
     const home = homeKitReserve();
     assert.ok(home.res_cooking_pot > 0 && home.res_clay_pot > 0);
-    assert.equal(g.state.ledgerTotals.res_cooking_pot.src_genesis.cumulative, R.res_cooking_pot + home.res_cooking_pot);
-    assert.equal(g.state.ledgerTotals.res_clay_pot.src_genesis.cumulative, R.res_clay_pot + home.res_clay_pot);
+    assert.equal(Number(g.state.ledgerTotals.res_cooking_pot.src_genesis.cumulative), R.res_cooking_pot + home.res_cooking_pot);
+    assert.equal(Number(g.state.ledgerTotals.res_clay_pot.src_genesis.cumulative), R.res_clay_pot + home.res_clay_pot);
     assert.equal(reserveLeft(g.state, 'res_cooking_pot'), R.res_cooking_pot - 1);
     assert.equal(reserveLeft(g.state, 'res_clay_pot'), R.res_clay_pot - 2);
   }
@@ -277,7 +278,7 @@ test('11. 回程带水重：副本里把速度曲线改陡（负重比 0.25 到 
 test('12. 转走的容器不再盛水：经 transfer 原语把锅、罐的实例批次转给别人（名下余额归 0、账户键还在），能装的件数按剩下的容器手算（锅 12、罐各 6）；全部转走后打水被拒 E-ACT-PRECONDITION，状态不变', async () => {
   const POT = 'res_cooking_pot';
   const JAR = 'res_clay_pot';
-  for (const { gone, want } of [{ gone: [POT], want: 12 }, { gone: [JAR], want: 18 }, { gone: [POT, JAR], want: 6 }, { gone: [POT, JAR, JAR], want: 0 }]) {
+  for (const { gone, want } of [{ gone: [POT], want: 3000 }, { gone: [JAR], want: 4500 }, { gone: [POT, JAR], want: 1500 }, { gone: [POT, JAR, JAR], want: 0 }]) {
     const { g, who } = await boot(`take-moved-${gone.length}-${want}-`);
     // 移交实物要同处（ALIVE-1，李白 12-01 批乙6）：挑一个已落地的真实居民，用正式 move 走到化身这里。
     const other = [...g.engine.registry.idIndex].find(([id, k]) => k === 'person' && id !== who && g.state.created[id]?.props?.pos !== undefined)[0];

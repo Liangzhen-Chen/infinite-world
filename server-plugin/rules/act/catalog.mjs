@@ -707,12 +707,12 @@ export function menuOf(engine, state, subjectId) {
 function selfOf(engine, state, subject) {
   if (subject === null) return null;
   const all = accountsOf(engine, state, subject);
-  const accounts = all.map((a) => Object.freeze({ resource: a.resource, purpose: a.purpose, balance: a.balance }));
+  const accounts = all.map((a) => Object.freeze({ resource: a.resource, purpose: a.purpose, balance: String(a.balance) }));
   // 随身与存放（PLAY1）：同一批账户按批次落点（ledger.mjs#lotSpot）分两表；存放的另给落点所在最深的地点 id（不在任何地点为 null）。accounts 照旧全列。
   const spotted = all.map((a) => ({ a, lot: lotSpot(engine, state, a.account) }));
   // 随身只列实物：不是物品的账户（份额、元核）不在身上拿着，全账仍看 accounts。
-  const carried = spotted.filter((x) => x.a.balance > 0 && x.lot === null && physicalItemOf(engine, x.a.resource) !== null).map(({ a }) => Object.freeze({ resource: a.resource, purpose: a.purpose, balance: a.balance }));
-  const stored = spotted.filter((x) => x.a.balance > 0 && x.lot !== null).map(({ a, lot }) => Object.freeze({ resource: a.resource, purpose: a.purpose, balance: a.balance, place: zoneAt(engine, state, lot) }));
+  const carried = spotted.filter((x) => x.a.balance > 0 && x.lot === null && physicalItemOf(engine, x.a.resource) !== null).map(({ a }) => Object.freeze({ resource: a.resource, purpose: a.purpose, balance: String(a.balance) }));
+  const stored = spotted.filter((x) => x.a.balance > 0 && x.lot !== null).map(({ a, lot }) => Object.freeze({ resource: a.resource, purpose: a.purpose, balance: String(a.balance), place: zoneAt(engine, state, lot) }));
   // 需要（PLAY1）：need.mjs#needCourses 全列（需要表的行 id、所挂状态与此刻严重度 0–1），不点名任何一项生理读数；不适用的条目本来就不列。
   const needs = terminated(engine, state, subject).ok ? [] : needCourses(engine, state, subject, clockMinute(engine, state)).map((c) => Object.freeze({ need: c.row.id, status: c.row.status, severity: fixedToNumber8(c.s) }));
   const holdings = holdingsOf(engine, state, subject).map((e) => Object.freeze({ kind: e.kind, subject: e.subject, template: kindOfEntity(engine, state, e.subject) === 'item' ? templateOf(state, e.subject) : null }));

@@ -9,13 +9,12 @@ import { saveSlot, loadSlot, replay_apply } from '../../server-plugin/index.mjs'
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { postOffer } from '../../server-plugin/rules/economy/offers.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
-import { accountsOf, isSpendable, openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
+import { isSpendable, openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
 import { bidTotal, sellSurplus } from '../../server-plugin/rules/economy/trade-mind.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
 import { kindOfEntity } from '../../server-plugin/kernel/storage.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { valuation } from '../../server-plugin/rules/economy/valuation.mjs';
-import { tradeRecords } from '../../server-plugin/rules/economy/trade.mjs';
 import { needCourses } from '../../server-plugin/rules/status/need.mjs';
 import { pieceRelief } from '../../server-plugin/rules/status/ingest.mjs';
 import { perceivedAt8 } from '../../server-plugin/rules/status/urge.mjs';
@@ -23,6 +22,7 @@ import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
 import { householdOf, pantryOf } from '../../server-plugin/rules/economy/surplus.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld, rowsOf, held, loseStaple, lifeLog, dead } from '../support/alive1-world.mjs';
+import { accountsOf, tradeRecords } from '../support/ledger-num.mjs';
 
 const ROOTS = [];
 after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });
@@ -31,8 +31,10 @@ const open = (tag) => { const root = testTempRoot(tag); ROOTS.push(root); return
 const COIN = 'res_coin_civic';
 const OATS = 'res_oats';
 const ONE8 = 100000000n;
-const ok = (r) => assert.equal(r.ok, true, JSON.stringify(r));
-const offers = (g) => [...(g.state.tradeOffers?.offers ?? []), ...Object.values(g.state.tradeOffersClosed ?? {})].sort((a, b) => a.seq - b.seq);
+const ok = (r) => assert.equal(r.ok, true, JSON.stringify(r, (k, v) => (typeof v === 'bigint' ? String(v) : v)));
+// 账簿里两腿 qty 记十进制串：读进来按数比对。
+const num = (o) => ({ ...o, give: { ...o.give, qty: Number(o.give.qty) }, want: { ...o.want, qty: Number(o.want.qty) } });
+const offers = (g) => [...(g.state.tradeOffers?.offers ?? []), ...Object.values(g.state.tradeOffersClosed ?? {})].map(num).sort((a, b) => a.seq - b.seq);
 const openBids = (g, who) => offers(g).filter((o) => o.maker === who && o.status === 'open' && (o.expiresAtMinute === null || o.expiresAtMinute > clockMinute(g.engine, g.state)));
 const worth = (g, place) => valuation(g.engine, g.state, g.engine.vocab.families.resource.entries[OATS].item, { place, basis: COIN });
 
@@ -108,9 +110,13 @@ function expectedBid(g, who, w, each = null) {
     const last = ceil((c.awake * days) / ONE8, piece);
     if (last > n) n = last;
   }
+  // 李白 12-05 裁定 #121 甲：一枚钱换多件，q = max(填平亏空, min(n, ⌊n ÷ w⌋))。
+  const perCoin = n / BigInt(w) < n ? n / BigInt(w) : n;
+  if (perCoin > q) q = perCoin;
   const share = ceil(BigInt(w) * q, n);
   const cap = share < BigInt(w) ? share : BigInt(w);
-  const ref = each === null ? null : BigInt(each) * q;
+  // each 是每 500 件（一份 0.5 kg）的价，按每克比率折到 q 件、向上取整。
+  const ref = each === null ? null : ceil(BigInt(each) * q, 500n);
   // 无参照价从 1 到 cap；参照价不高于 cap 从参照价到 cap；高于 cap 从 cap 到 min(W, 参照价)。
   const [low, high] = ref === null ? [1n, cap] : ref <= cap ? [ref, cap] : [cap, ref < BigInt(w) ? ref : BigInt(w)];
   return { bid: Number(low + ceil((high - low) * (s > ONE8 ? ONE8 : s), ONE8)), q: Number(q), cap: Number(cap), ref: ref === null ? null : Number(ref) };
@@ -191,7 +197,7 @@ test('2. 挂单那一分钟的数量与出价等于规则手算（同一局面�
 test('3. 余粮的人自发应单：同地两张单价不同的求购单，卖方先卖每件出价高的；成交守恒、要约 filled；估值从未知涌现为真实成交价、随下一笔成交按量加权变动；买方吃上；存读档复演逐字节一致', async () => {
   const { g, who, root, house, members, b1, b2 } = await scene('npc-trade-fill-');
   // 化身第 0 日领到随身的粮（开局来源只在第 0 日）；等两张求购单挂在同一处、那儿有一位不饿的外户居民（自己名下没有燕麦）时，经真实 transfer 原语把粮送给他（随身、没有落点），他就是卖方。
-  const gift = grant(g, who, OATS, 20);
+  const gift = grant(g, who, OATS, 10000);
   const sellerThere = () => {
     const [p1, p2] = [b1, b2].map((b) => openBids(g, b)[0]?.place);
     return p1 === undefined || p1 !== p2 ? undefined : Object.keys(g.state.minds).sort()
@@ -207,7 +213,7 @@ test('3. 余粮的人自发应单：同地两张单价不同的求购单，卖�
   if (placeOf(g.engine, g.state, who) !== place) ok(g.submitProposal({ effects: [{ op: 'move', subject: who, to: place }] }));
   let to = '';
   ok(runTransaction(g.engine, g.state, (tx) => { to = openAccount(g.engine, g.state, seller, { kind: OATS, key: gift.split('/')[3] }, 'purpose_general', tx); }));
-  ok(g.submitProposal({ effects: [{ op: 'transfer', from: gift, to, qty: 20 }] }));
+  ok(g.submitProposal({ effects: [{ op: 'transfer', from: gift, to, qty: 10000 }] }));
   const coins = [held(g, b1, COIN), held(g, b2, COIN)];
   const sellerCoins = held(g, seller, COIN);
   until(g, () => tradeRecords(g.engine, g.state).length >= 1, 2 * 1440, 1);
@@ -256,7 +262,7 @@ test('4. 玩家与居民同一原语：化身 offer.accept 应居民的求购单
   const [bid] = openBids(g, b2);
   ok(g.submitProposal({ effects: [{ op: 'move', subject: who, to: bid.place }] }));
   assert.equal(placeOf(g.engine, g.state, who), bid.place, '前提：化身到了求购单挂的地方');
-  const mine = grant(g, who, OATS, 5);
+  const mine = grant(g, who, OATS, 2500);
   const before = [held(g, who, OATS), held(g, who, COIN), held(g, b2, OATS), held(g, b2, COIN)];
   ok(g.submitProposal({ effects: [{ op: 'offer.accept', offer: bid.id, from: mine }] }));
   assert.deepEqual([held(g, who, OATS), held(g, who, COIN), held(g, b2, OATS), held(g, b2, COIN)],
@@ -268,11 +274,11 @@ test('4. 玩家与居民同一原语：化身 offer.accept 应居民的求购单
   const there = openBids(g, b1)[0].place;
   if (placeOf(g.engine, g.state, who) !== there) ok(g.submitProposal({ effects: [{ op: 'move', subject: who, to: there }] }));
   const coin = accountsOf(g.engine, g.state, who).find((a) => a.resource === COIN && a.balance > 0).account;
-  ok(g.submitProposal({ effects: [{ op: 'offer.post', from: mine, qty: 1, wantTo: coin, wantQty: 1 }] }));
+  ok(g.submitProposal({ effects: [{ op: 'offer.post', from: mine, qty: 500, wantTo: coin, wantQty: 1 }] }));
   const ask = offers(g).filter((o) => o.maker === who).at(-1);
   until(g, () => offers(g).find((o) => o.id === ask.id).status === 'filled', 2 * 1440, 10);
   const rec = tradeRecords(g.engine, g.state).at(-1);
-  assert.deepEqual([rec.parties, rec.legs.map((l) => [l.resource, l.qty])], [[who, b1], [[OATS, 1], [COIN, 1]]]);
+  assert.deepEqual([rec.parties, rec.legs.map((l) => [l.resource, l.qty])], [[who, b1], [[OATS, 500], [COIN, 1]]]);
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
 });
 
@@ -322,17 +328,17 @@ test('5. 在家断粮、还没出门扑空就挂求购单；守在扑空过的�
 
 test('6. 眼前有粮、只是这会儿吃不下：不挂求购单（手上的旧单在下一次拿主意时撤掉）', async () => {
   const { g, who, b2 } = await scene('npc-trade-full-');
-  const gift = grant(g, who, OATS, 20);
+  const gift = grant(g, who, OATS, 10000);
   until(g, () => openBids(g, b2).length > 0, 3 * 1440, 1);
   const there = placeOf(g.engine, g.state, b2);
   if (placeOf(g.engine, g.state, who) !== there) ok(g.submitProposal({ effects: [{ op: 'move', subject: who, to: there }] }));
   let to = '';
   ok(runTransaction(g.engine, g.state, (tx) => { to = openAccount(g.engine, g.state, b2, { kind: OATS, key: gift.split('/')[3] }, 'purpose_general', tx); }));
-  ok(g.submitProposal({ effects: [{ op: 'transfer', from: gift, to, qty: 20 }] }));
+  ok(g.submitProposal({ effects: [{ op: 'transfer', from: gift, to, qty: 10000 }] }));
   until(g, () => openBids(g, b2).length === 0, 1440, 1);
   // 在家拿到的粮会归户放下（李白 12-04 裁定）：手上的与家里的一起算眼前的粮（这一户开头已断粮，家里的就是这批）。
   const oatsOf = () => held(g, b2, OATS) + held(g, rowsOf(g)[b2].household, OATS);
-  assert.equal(oatsOf(), 20, '前提：这 20 件还在他手上或家里');
+  assert.equal(oatsOf(), 10000, '前提：这 10000 件还在他手上或家里');
   let felt = 0;
   for (let t = 0; t < 1440 && oatsOf() > 0; t += 1) {
     ok(g.advance(1));
@@ -372,15 +378,17 @@ test('7. 出价方向：同一买方越饿出价越不降；同样饿时钱多�
 });
 
 const FAR_PRICE = 20;
+/** 参照价按一份 0.5 kg（500 件）报：price 枚换 LOT 件。 */
+const LOT = 500;
 
 /** 化身（没有居民记录，单子不会被自己撤）在 place 挂一张燕麦求购单和一张卖单，每件都要 price 枚；counterparty 给了即定向。 */
 function quote(g, avatar, place, counterparty, price = FAR_PRICE) {
   if (placeOf(g.engine, g.state, avatar) !== place) ok(g.submitProposal({ effects: [{ op: 'move', subject: avatar, to: place }] }));
   const coin = grant(g, avatar, COIN, price);
-  const oats = grant(g, avatar, OATS, 1);
+  const oats = grant(g, avatar, OATS, LOT);
   ok(runTransaction(g.engine, g.state, (tx) => {
-    postOffer(g.engine, g.state, { from: coin, qty: price, wantTo: oats, wantQty: 1, counterparty }, tx);
-    postOffer(g.engine, g.state, { from: oats, qty: 1, wantTo: coin, wantQty: price, counterparty }, tx);
+    postOffer(g.engine, g.state, { from: coin, qty: price, wantTo: oats, wantQty: LOT, counterparty }, tx);
+    postOffer(g.engine, g.state, { from: oats, qty: LOT, wantTo: coin, wantQty: price, counterparty }, tx);
   }));
 }
 
@@ -425,8 +433,8 @@ test('10. 别处的单、定向给别人的单不当参照价', async () => {
 test('11. 没有钱出不了价：直接拒，不给一个超过余额的 1', async () => {
   // 定点常数随引擎加载装入：自己开一局，单跑本条也成立。
   await open('npc-trade-nofunds-');
-  assert.throws(() => bidTotal(0, 1, 1, null, ONE8), (e) => Object(e).code === 'E-EFF-PARAM');
-  assert.equal(bidTotal(1, 1, 1, null, ONE8), 1);
+  assert.throws(() => bidTotal(0n, 1n, 1n, null, ONE8), (e) => Object(e).code === 'E-EFF-PARAM');
+  assert.equal(bidTotal(1n, 1n, 1n, null, ONE8), 1n);
 });
 
 test('12. 没有卖家时两个买方各出各的价，不互相抬', async () => {
@@ -483,9 +491,9 @@ test('13. 参照价不高于 cap：出价随紧迫度从参照价递进到 cap',
   grant(g, buyer, COIN, 800); // W = 800：cap 高出参照价一截，两端分得开。
   // 化身整批卖 50 件、每件 20 枚：整批要价超过 W，买方应不下来，单子一直摆着当参照。
   if (placeOf(g.engine, g.state, who) !== home) ok(g.submitProposal({ effects: [{ op: 'move', subject: who, to: home }] }));
-  const oats = grant(g, who, OATS, 50);
+  const oats = grant(g, who, OATS, 25000);
   const coin = grant(g, who, COIN, 1);
-  ok(runTransaction(g.engine, g.state, (tx) => { postOffer(g.engine, g.state, { from: oats, qty: 50, wantTo: coin, wantQty: 1000 }, tx); }));
+  ok(runTransaction(g.engine, g.state, (tx) => { postOffer(g.engine, g.state, { from: oats, qty: 25000, wantTo: coin, wantQty: 1000 }, tx); }));
   const seen = bidsAgainst(g, buyer, home, 20, 800);
   assert.ok(seen.every((x) => x.ref > 1 && x.ref < x.cap && x.give >= x.ref && x.give <= x.cap), JSON.stringify(seen));
   assert.ok(seen.some((x) => x.give > x.ref), `确实从参照价往上递进了：${JSON.stringify(seen)}`);
@@ -494,7 +502,7 @@ test('13. 参照价不高于 cap：出价随紧迫度从参照价递进到 cap',
 
 test('8. 卖方安全底线：自己正感觉到这种货能补的需要、卖后手边归零、卖后自家不够吃到本人安全边际，都不应单；条件都满足才卖', async () => {
   const { g, who, home, members, b1, b2 } = await scene('npc-trade-floor-');
-  const gift = grant(g, who, OATS, 200);
+  const gift = grant(g, who, OATS, 100000);
   const key = gift.split('/')[3];
   const goTo = (place) => { if (placeOf(g.engine, g.state, who) !== place) ok(g.submitProposal({ effects: [{ op: 'move', subject: who, to: place }] })); };
   const give = (to, qty) => ok(g.submitProposal({ effects: [{ op: 'transfer', from: gift, to, qty }] }));
@@ -506,7 +514,7 @@ test('8. 卖方安全底线：自己正感觉到这种货能补的需要、卖�
   until(g, () => hungry() !== undefined, 3 * 1440, 1);
   const h = hungry();
   goTo(home);
-  give(ownAccount(g, h, OATS, key), 20);
+  give(ownAccount(g, h, OATS, key), 10000);
   assert.deepEqual(sell(h), [], '自己正饿着的人不卖口粮');
   assert.equal(tradeRecords(g.engine, g.state).length, 0);
   keepOats(g, h, 0);
@@ -538,12 +546,12 @@ test('8. 卖方安全底线：自己正感觉到这种货能补的需要、卖�
   give(xs, n - 1);
   assert.deepEqual(sell(x), [], '卖后自家不够吃到安全边际，不卖');
   const theirs = ownAccount(g, o.maker, OATS, key);
-  give(theirs, 30);
+  give(theirs, 15000);
   assert.deepEqual(sell(x), [], '买方手上多了粮，卖方照样不卖');
   keepOats(g, o.maker, 0);
   assert.deepEqual(sell(x), [], '买方一件不剩，卖方照样不卖');
   assert.equal(tradeRecords(g.engine, g.state).length, 0);
-  give(theirs, 30);
+  give(theirs, 15000);
   give(xs, 1);
   assert.equal(clockMinute(g.engine, g.state), at);
   assert.deepEqual(sell(x), [o.maker], '自家够了就卖，与买方手上有多少粮无关');

@@ -9,11 +9,11 @@ import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { canonical } from '../../server-plugin/kernel/storage.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
-import { accountsOf, openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
+import { openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { valuation } from '../../server-plugin/rules/economy/valuation.mjs';
 import { priceFor } from '../../server-plugin/rules/economy/price.mjs';
-import { bilateralTrade, tradeRecords } from '../../server-plugin/rules/economy/trade.mjs';
+import { bilateralTrade } from '../../server-plugin/rules/economy/trade.mjs';
 import { zoneAt } from '../../server-plugin/rules/place/zone.mjs';
 import { simUnitOf } from '../../server-plugin/rules/sim/sim-tiers.mjs';
 import { residentsOf } from '../../server-plugin/rules/gen/residents.mjs';
@@ -22,6 +22,7 @@ import { controlledEntities } from '../../server-plugin/rules/social/control.mjs
 import { express } from '../support/express.mjs';
 import { bootRaw } from '../support/raw-boot.mjs';
 import { testTempRoot, removeTempRoot } from '../support/temp-root.mjs';
+import { accountsOf, tradeRecords } from '../support/ledger-num.mjs';
 
 const ROOTS = [];
 const root = (tag) => { const r = testTempRoot(tag); ROOTS.push(r); return r; };
@@ -47,7 +48,7 @@ const sumOf = (g, who, res) => accountsOf(g.engine, g.state, who).filter((a) => 
 // 该资源余额最多的那个账户（同额取账户串序在前者）。
 const acct = (g, who, res) => accountsOf(g.engine, g.state, who).filter((a) => a.resource === res && a.balance > 0).reduce((x, y) => (y.balance > x.balance ? y : x)).account;
 const worth = (g, place, subject = ITEM) => valuation(g.engine, g.state, subject, { place, basis: COIN });
-const ok = (r) => assert.equal(r.ok, true, JSON.stringify(r));
+const ok = (r) => assert.equal(r.ok, true, JSON.stringify(r, (k, v) => (typeof v === 'bigint' ? String(v) : v)));
 
 function spawn(g) {
   const a = g.menu(null).affordances.find((x) => x.act === 'act_choose_origin');
@@ -149,7 +150,7 @@ test('3. 整笔回滚：余额不足、专用分区、异地交实物、同人�
   for (const { name, d, code } of cases) {
     const r = tryDeal(d);
     assert.equal(r.ok, false, name);
-    assert.equal(r.code, code, `${name}: ${JSON.stringify(r)}`);
+    assert.equal(r.code, code, `${name}: ${JSON.stringify(r, (k, v) => (typeof v === 'bigint' ? String(v) : v))}`);
     assert.equal(canonical(g.state), snap, `${name}：不留脏账、不记成交`);
   }
 });
@@ -248,7 +249,7 @@ test('8. 玩家不能替 NPC 定一腿：提案里任一腿转出方不受玩家
     { op: 'trade', from: theirs, qty: 20, counterFrom: mine, counterQty: 1 },
   ]) {
     const r = g.submitProposal({ effects: [effect] });
-    assert.deepEqual([r.ok, r.code], [false, 'E-ACT-PRECONDITION'], JSON.stringify(r));
+    assert.deepEqual([r.ok, r.code], [false, 'E-ACT-PRECONDITION'], JSON.stringify(r, (k, v) => (typeof v === 'bigint' ? String(v) : v)));
   }
   const s = JSON.parse(snap);
   const now = JSON.parse(canonical(g.state));

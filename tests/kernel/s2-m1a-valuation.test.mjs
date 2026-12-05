@@ -16,9 +16,10 @@ import { fixedUnits, fixedScale } from '../../server-plugin/kernel/det-math.mjs'
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
 import { valuation } from '../../server-plugin/rules/economy/valuation.mjs';
 import { priceFor } from '../../server-plugin/rules/economy/price.mjs';
-import { post, openAccount, lotCostBasis } from '../../server-plugin/rules/economy/ledger.mjs';
+import { post, openAccount } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { createDigestCap } from '../../server-plugin/textcore/digest.mjs';
+import { lotCostBasis } from '../support/ledger-num.mjs';
 
 const W = new URL('../../world/', import.meta.url);
 const json = (rel) => JSON.parse(readFileSync(new URL(rel, W), 'utf8'));
@@ -207,7 +208,7 @@ test('6 开局起始物批次 costBasis：估得出 = floor(估值角色的值 �
   const a = spawn(g, 0);
   const all = g.views.accountsOf(a).filter((x) => x.key.startsWith(ACCOUNT.lotPrefix) || x.key.startsWith(ACCOUNT.instanceLotPrefix));
   // 化身另持恰 1 枚长生元核（不是物品，没有起始物成本）。
-  assert.deepEqual(all.filter((x) => x.resource === 'res_ln').map((x) => x.balance), [1]);
+  assert.deepEqual(all.filter((x) => x.resource === 'res_ln').map((x) => Number(x.balance)), [1]);
   const lots = all.filter((x) => x.resource !== 'res_ln');
   assert.ok(lots.length > 0);
   for (const x of lots) {
@@ -234,6 +235,6 @@ test('6 开局起始物批次 costBasis：估得出 = floor(估值角色的值 �
   const a1 = spawn(g1, 0);
   const res = Object.keys(VOCAB.resource.entries).find((k) => VOCAB.resource.entries[k][OUTFIT.resourceItemField] === bulk.item);
   const acct = g1.views.accountsOf(a1).find((x) => x.resource === res && x.key.startsWith(ACCOUNT.lotPrefix));
-  assert.equal(g1.views.accountsOf(a1).find((x) => x.account === acct.account).balance, bulk.n, '起始散货照常入账');
+  assert.equal(Number(g1.views.accountsOf(a1).find((x) => x.account === acct.account).balance), bulk.n, '起始散货照常入账');
   assert.deepEqual(lotCostBasis(g1.engine, g1.state, acct.account), { known: false, value: null, gaps: ['costBasis'] });
 });

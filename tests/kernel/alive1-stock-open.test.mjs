@@ -34,9 +34,9 @@ test('1. 开局开户：6 处水源（大河 + 5 个含水层）各开一户，�
   const holders = [...aquifers, RIVER].sort();
   const holdersWithStock = Object.keys(w.state.accounts).filter((h) => Object.values(w.state.accounts[h]).some((byRes) => STOCK_RES in byRes)).sort();
   assert.deepEqual(holdersWithStock, holders, '水源账户只开在 ledgerHolder 为真的存量单元上，且恰 6 处（P14）');
-  for (const id of aquifers) assert.deepEqual(Object.values(w.state.accounts[id].purpose_stock_reserve[STOCK_RES]), [AQUIFER_M3], `${id}：8,000 stock_m3（P2，1 单位 = 1 m3）`);
-  assert.deepEqual(Object.values(w.state.accounts[RIVER].purpose_stock_reserve[STOCK_RES]), [RIVER_CAPACITY_M3], '大河一户，余额 = capacityM3（P1）');
-  assert.equal(w.state.ledgerTotals[STOCK_RES].src_genesis.cumulative, RIVER_CAPACITY_M3 + 5 * AQUIFER_M3, 'src_genesis 累计 = 6 处余额之和');
+  for (const id of aquifers) assert.deepEqual(Object.values(w.state.accounts[id].purpose_stock_reserve[STOCK_RES]), [String(AQUIFER_M3 * 1000000)], `${id}：8,000 m3 按毫升记（1 单位 = 1 mL）`);
+  assert.deepEqual(Object.values(w.state.accounts[RIVER].purpose_stock_reserve[STOCK_RES]), [String(BigInt(RIVER_CAPACITY_M3) * 1000000n)], '大河一户，余额 = capacityM3（P1）');
+  assert.equal(w.state.ledgerTotals[STOCK_RES].src_genesis.cumulative, String(BigInt(RIVER_CAPACITY_M3 + 5 * AQUIFER_M3) * 1000000n), 'src_genesis 累计 = 6 处余额之和');
   assert.deepEqual(conservationCheck(w.engine, w.state), []);
 });
 

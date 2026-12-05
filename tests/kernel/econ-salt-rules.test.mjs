@@ -2,6 +2,7 @@
 // 真实开局与原语；身体亏空与记忆这类前提经正式写者在事务里造。
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { readPath, writePath } from '../../server-plugin/kernel/storage.mjs';
@@ -9,7 +10,7 @@ import { decide } from '../../server-plugin/rules/act/mind.mjs';
 import { pickDirection } from '../../server-plugin/rules/act/work-mind.mjs';
 import { reconcileBids } from '../../server-plugin/rules/economy/trade-mind.mjs';
 import { marketOf } from '../../server-plugin/rules/economy/surplus.mjs';
-import { accountsOf, lotSpot, post } from '../../server-plugin/rules/economy/ledger.mjs';
+import { lotSpot, post } from '../../server-plugin/rules/economy/ledger.mjs';
 import { pantryOf } from '../../server-plugin/rules/economy/surplus.mjs';
 import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
 import { drawnAt } from '../../server-plugin/rules/place/resource-field.mjs';
@@ -20,7 +21,10 @@ import { needCourses } from '../../server-plugin/rules/status/need.mjs';
 import { perceivedAt8 } from '../../server-plugin/rules/status/urge.mjs';
 import { addStatus, setSeverity } from '../../server-plugin/rules/status/status.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
-import { openWorld, rowsOf, townOf, loseStaple } from '../support/alive1-world.mjs';
+import { openWorld, rowsOf, townOf, loseStaple, severity } from '../support/alive1-world.mjs';
+import { accountsOf } from '../support/ledger-num.mjs';
+import { bodyOf, bodyView } from '../../server-plugin/rules/body/body.mjs';
+import { householdOf } from '../../server-plugin/rules/economy/surplus.mjs';
 
 const ROOTS = [];
 after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });
@@ -80,6 +84,8 @@ async function brokeSellerReaches(tag, reserve) {
   const { g, residents } = await open(tag);
   // 身上没背水和粮的人（背满了就拿不起余货，看不出守卫）。
   const id = pick(g, residents, (r) => townOf(g, r) !== 'org_town_bs' && pantryOf(g.engine, g.state, r, now(g)).spare('res_oats') > 0
+    // 前提：全户没有这样货的扑空记录（有的话按规矩不挑去卖）。
+    && householdOf(g.engine, g.state, r).members.every((m) => g.state.minds[m]?.stall?.res_oats === undefined)
     && !accountsOf(g.engine, g.state, r).some((x) => ['res_water', 'res_oats'].includes(x.resource) && x.balance > 0));
   const market = marketOf(g.engine, g.state, id);
   tx(g, (t) => {
@@ -127,11 +133,26 @@ test('打水不绕远：记得的取用点只剩别的聚落里比市集还远�
   const home = placeOf(g.engine, g.state, id);
   const toMarket = walkMinutes(g.engine, g.state, id, market);
   const toFar = walkMinutes(g.engine, g.state, id, far);
-  const water = () => accountsOf(g.engine, g.state, id).filter((a) => a.resource === 'res_water').reduce((s, a) => s + a.balance, 0);
-  const had = water();
+  const carried = () => accountsOf(g.engine, g.state, id).filter((a) => a.resource === 'res_water').reduce((s, a) => s + a.balance, 0);
+  const had = carried();
+  // 手算首步饮水件数，只读数据表与身体事实，不经生产的缓解量与需要计划：
+  // 缺水 kg（1 L ≈ 1 kg，水不转存下级）= 记下的严重度 × 体重 × 词表 bneed_water 的储备系数 + 上次结算到此刻又耗掉的日需水量（下手喝时先结算）；
+  // 一件水供水 kg = 件质量 × 水的含水率 × 本物种食性对水这种本源成分的利用比例；件数向下取整。
+  const json = (path) => JSON.parse(readFileSync(new URL(`../../world/ontology/dimensions/${path}`, import.meta.url), 'utf8'));
+  const families = json('_vocab.json').families;
+  const reserve = Object.values(families).map((f) => f.entries?.bneed_water).find(Boolean).reserveDaysRX;
+  const perKg = Number(/^subject\.massKg \* ([0-9.]+) \/ need0$/.exec(reserve)[1]);
+  const water1 = json('item.json').rows.item_water;
+  const water = json('material.json').rows[water1.material[0].materialRef];
+  const diets = json('species.json').rows[bodyOf(g.engine, g.state, id).speciesId].diet;
+  const taken = Math.max(...diets.map((d) => families.diet.entries[d].assimilation.bySubstance[water.substance] ?? families.diet.entries[d].assimilation.other));
+  const days = (now(g) - g.state.needSettled[id]) / 1440;
+  const need = severity(g, id, 'status_thirsty') * bodyView(g.engine, g.state, id).massKg.value * perKg + g.views.metabolismOf(id).water.base * days;
+  const sip = Math.floor(need / (water1.massKg * water.moisture * taken));
+  assert.ok(sip >= 1 && sip <= had, `前提：身上的水够喝这一口 ${sip} / ${had}`);
   decide(g.engine, g.state, id, now(g));
   const first = g.state.activities[id];
-  assert.deepEqual(first.effects.map((e) => [e.op, e.qty]), [['ingest', 1]]);
+  assert.deepEqual(first.effects.map((e) => [e.op, e.qty]), [['ingest', sip]]);
   const drink = first.due - first.start;
   const seen = [placeOf(g.engine, g.state, id)];
   let spent = 0;
@@ -139,7 +160,7 @@ test('打水不绕远：记得的取用点只剩别的聚落里比市集还远�
     assert.equal(g.advance(1).ok, true);
     spent += 1;
     seen.push(placeOf(g.engine, g.state, id));
-    if (spent === drink) assert.deepEqual([placeOf(g.engine, g.state, id), water()], [home, had - 1], '在家喝了一口');
+    if (spent === drink) assert.deepEqual([placeOf(g.engine, g.state, id), carried()], [home, had - sip], '在家喝了一口');
   }
   assert.equal(seen.includes(far), false, `沿途落点 ${[...new Set(seen)].join()}`);
   assert.ok(spent <= toMarket + drink && spent < toFar, `用了 ${spent} 分钟（到市集 ${toMarket}、喝水 ${drink}、到远处 ${toFar}）`);

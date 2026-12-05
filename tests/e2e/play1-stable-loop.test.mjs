@@ -67,7 +67,7 @@ test('PLAY1 稳定线端到端：基础生存循环全程走 actionId + targets 
   for (const m of v.menu) assert.equal(m.group, ROWS[m.act].menu.group, `${m.act} 的菜单组应取自动作行`);
   assert.equal(new Set(v.menu.map((/** @type {any} */ m) => m.actionId)).size, v.menu.length, 'actionId 在一页菜单里唯一');
   // 化身另记恰 1 枚长生元核：在账户里，不是实物，不算随身也不算存放。
-  assert.deepEqual(v.self.accounts.filter((/** @type {any} */ x) => x.resource === 'res_ln').map((/** @type {any} */ x) => x.balance), [1]);
+  assert.deepEqual(v.self.accounts.filter((/** @type {any} */ x) => x.resource === 'res_ln').map((/** @type {any} */ x) => x.balance), ['1']);
   assert.deepEqual(resourcesOf([...v.self.carried, ...v.self.stored]), resourcesOf(v.self.accounts.filter((/** @type {any} */ x) => x.resource !== 'res_ln')));
   assert.ok(v.self.stored.length > 0, '出身应在落脚处放着东西');
   for (const s of v.self.stored) assert.equal(s.place, v.here.place, '开局存放的东西在落脚处');
@@ -109,7 +109,7 @@ test('PLAY1 稳定线端到端：基础生存循环全程走 actionId + targets 
   const [goodsSlot] = Object.keys(ingest.slots);
   const [qtySlot] = Object.keys(ingest.numbers);
   const thirsty = v;
-  const drank = await A(v, ingest, { [goodsSlot]: got.resource }, { [qtySlot]: 1 });
+  const drank = await A(v, ingest, { [goodsSlot]: got.resource }, { [qtySlot]: 250 });
   assert.equal(drank.result, 'ok', JSON.stringify(drank));
   v = await V();
   assert.ok(v.self.needs.some((/** @type {any} */ n) => n.severity < thirsty.self.needs.find((/** @type {any} */ o) => o.need === n.need).severity), '喝了之后至少一项需要应变小');
