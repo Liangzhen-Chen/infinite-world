@@ -2,6 +2,7 @@
 // 前提都由真实入口造：开局与选来历走 g.act，居民经真实物化（residentsOf）建出，起始之外的货经真实 post（src_genesis）入账，化身走位经 submitProposal({op: 'move'})。
 // NPC 经规则层 postOffer / acceptOffer 挂单应单（无化身锁）；玩家经 submitProposal({op: 'offer.*'})。
 // 期望值按规则手算：余额按两腿加减、观测单价 = 计价腿数量 ÷ 物品腿数量；不抄引擎读数。
+import { saltCushion } from '../support/alive1-world.mjs';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readWorld, init, saveSlot, loadSlot, replay_apply } from '../../server-plugin/index.mjs';
@@ -83,7 +84,7 @@ async function world(tag, opts = {}) {
   const p = pairAt(g, zoneOf(g, avatar));
   for (const who of [p.a, p.b, avatar]) { grant(g, who, COIN, 40); grant(g, who, RATION, 20); }
   // 开局存盐按户错峰（李白 12-04 裁定）：口粮也含盐，居民家里盐少时守卫会不许卖口粮；前提补足存盐，让他们手上的口粮确有富余。
-  for (const who of [p.a, p.b]) grant(g, who, 'res_salt', 200);
+  for (const who of [p.a, p.b]) grant(g, who, 'res_salt', saltCushion(g, who));
   return { g, avatar, ...p };
 }
 /** 化身走到 place（真实 move 原语）。 */

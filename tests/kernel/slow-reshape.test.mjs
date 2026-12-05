@@ -199,9 +199,11 @@ test('同地活人拿走凝质批次：进度当场倒退，下一拍只按底�
   assert.equal(sold.code, 'E-LEDGER-TRANSFER-RESTRICTED');
   // 挂单阶段就拒，账簿里不留单。
   const coin = `${other}/purpose_general/res_coin_civic/lot_want`;
+  const offersBefore = g.state.tradeOffers?.offers?.length ?? 0;
   const listed = offer(g, { from: mine.account, qty: 1, wantTo: coin, wantQty: 1 });
   assert.equal(listed.code, 'E-LEDGER-TRANSFER-RESTRICTED');
-  assert.equal(g.state.tradeOffers?.offers?.length ?? 0, 0);
+  assert.equal(g.state.tradeOffers?.offers?.length ?? 0, offersBefore);
+  assert.equal((g.state.tradeOffers?.offers ?? []).filter((o) => o.maker === other).length, 0);
   kill(g, other);
   assert.equal(held(g, other, 'res_reshape_water'), 0);
 

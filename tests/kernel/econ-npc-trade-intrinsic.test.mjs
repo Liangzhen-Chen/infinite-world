@@ -1,7 +1,7 @@
 // 居民凭客观余缺自发挂单、应单、撤单（ALIVE-1 经济内在驱动 v1；统一底层设计总纲 5.3 第 5 条、6.3；李白 12-02 批）。
 // 真实开局、真实居民自己拿主意（act/mind.mjs#decide），不 mock、不替居民下指令。前提只经账本正式入口造：断粮走 loseStaple（记损耗去处），
 // 给钱给粮走 post(src_genesis)；化身走位与挂单应单走 submitProposal。期望出价按规则手算：此处没人成交过、也没有别人的单（无参照价）时 1 + ⌈(cap − 1) × s⌉，
-// cap = min(W, q × ⌈W ÷ n⌉)，n = 撑过本人安全边际要几件，q = ⌈s ÷ 每件能减的严重度⌉，
+// cap = min(W, ⌈W × q ÷ n⌉)，n = 撑过本人安全边际要几件，q = ⌈s ÷ 每件能减的严重度⌉，
 // s 取同一局面复演到挂单那一分钟的身体读数（needCourses），不抄引擎写下的价。
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -95,7 +95,7 @@ function expectedBid(g, who, w, each = null) {
     const last = ceil((c.awake * days) / ONE8, piece);
     if (last > n) n = last;
   }
-  const share = q * ceil(BigInt(w), n);
+  const share = ceil(BigInt(w) * q, n);
   const cap = share < BigInt(w) ? share : BigInt(w);
   const ref = each === null ? null : BigInt(each) * q;
   // 无参照价从 1 到 cap；参照价不高于 cap 从参照价到 cap；高于 cap 从 cap 到 min(W, 参照价)。

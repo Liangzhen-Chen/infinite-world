@@ -123,7 +123,27 @@ test('打水不绕远：记得的取用点只剩别的聚落里比市集还远�
   const known = Object.fromEntries(Object.entries(g.state.minds[id].known).filter(([, needs]) => needs.bneed_water === undefined));
   known[far] = { bneed_water: { item: 'item_water', won: 1, lost: 0 } };
   tx(g, (t) => writePath(g.state, g.engine.P.minds_known(id), known, t));
-  assert.equal(after1(g, id, market), market);
+  // 第一步是在家喝掉身上的一口水（李白 12-04 批复），然后直接走向市集：逐分钟看着，不到别处取水。
+  const home = placeOf(g.engine, g.state, id);
+  const toMarket = walkMinutes(g.engine, g.state, id, market);
+  const toFar = walkMinutes(g.engine, g.state, id, far);
+  const water = () => accountsOf(g.engine, g.state, id).filter((a) => a.resource === 'res_water').reduce((s, a) => s + a.balance, 0);
+  const had = water();
+  decide(g.engine, g.state, id, now(g));
+  const first = g.state.activities[id];
+  assert.deepEqual(first.effects.map((e) => [e.op, e.qty]), [['ingest', 1]]);
+  const drink = first.due - first.start;
+  const seen = [placeOf(g.engine, g.state, id)];
+  let spent = 0;
+  while (placeOf(g.engine, g.state, id) !== market && spent < toMarket + drink) {
+    assert.equal(g.advance(1).ok, true);
+    spent += 1;
+    seen.push(placeOf(g.engine, g.state, id));
+    if (spent === drink) assert.deepEqual([placeOf(g.engine, g.state, id), water()], [home, had - 1], '在家喝了一口');
+  }
+  assert.equal(seen.includes(far), false, `沿途落点 ${[...new Set(seen)].join()}`);
+  assert.ok(spent <= toMarket + drink && spent < toFar, `用了 ${spent} 分钟（到市集 ${toMarket}、喝水 ${drink}、到远处 ${toFar}）`);
+  assert.equal(placeOf(g.engine, g.state, id), market);
 });
 
 test('一种货既填肚子又带盐：求购单整组按填肚子那条出，加上缺盐也一字不变', async () => {

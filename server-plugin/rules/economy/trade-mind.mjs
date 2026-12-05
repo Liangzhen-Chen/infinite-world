@@ -243,8 +243,8 @@ export function needsToBuy(engine, state, id, unmet, courses, known) {
 
 /**
  * 这条需要这一次能动用多少钱（purse）、一次要几件（q）。致死的需要照旧：整户余额、刚好填平亏空的件数。
- * 不致死的需要不得把整个钱包按自己一项瓜分（李白 12-03 第二轮裁定 3a）：按安全边际总件数分摊，分母里加上本人要花钱买的致死口粮件数
- * （记得哪儿能白取的不算）；分到的钱少、不够一件一枚时，一次多要几件（一枚钱换多件，最多到安全边际件数 n）。
+ * 不致死的需要不得把整个钱包按自己一项瓜分（李白 12-03 第二轮裁定 3a）：钱包按“要花钱的几样”均分，本条一份，加本人要花钱买的致死口粮每样一份
+ * （记得哪儿能白取的不算，同一样东西补两条致死需要只算一份）。各条的安全边际是同一个天数，按天数归一化即均分；不拿不同物品的件数相加，结果与计量单位无关（李白 12-04）；分到的钱少、不够一件一枚时，一次多要几件（一枚钱换多件，最多到安全边际件数 n）。
  * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {ReadonlyArray<Course>} courses @param {Course} c @param {bigint} piece @param {number} w
  * @param {Record<string, Record<string, {item: string}>>} known @returns {{purse: number, q: number, n: number}}
  */
@@ -254,13 +254,13 @@ function allowance(engine, state, id, courses, c, piece, w, known) {
   if (deadly(courses, c)) return { purse: w, q, n };
   const places = Object.keys(known).sort();
   const free = freeItems(engine, state, known);
-  const food = courses.filter((x) => deadly(courses, x)).reduce((sum, x) => {
+  const paid = new Set(courses.filter((x) => deadly(courses, x)).flatMap((x) => {
     const item = places.map((p) => known[p][x.row.id]?.item).find((i) => i !== undefined);
-    const each = item === undefined || free.has(item) ? 0n : pieceRelief(engine, state, id, item, x);
-    return each > 0n ? sum + piecesToLast(engine, state, id, x, each) : sum;
-  }, 0);
-  const purse = Number(ceilDiv(BigInt(w) * BigInt(n), BigInt(n + food)));
-  return { purse, q: Math.max(q, Math.min(n, Math.ceil(n / purse))), n };
+    return item === undefined || free.has(item) || pieceRelief(engine, state, id, item, x) <= 0n ? [] : [item];
+  }));
+  const purse = Number(ceilDiv(BigInt(w), BigInt(paid.size + 1)));
+  // 一枚钱换几件向下取整：多要一件，按比例的上限就会进位成两枚。
+  return { purse, q: Math.max(q, Math.min(n, Math.floor(n / purse))), n };
 }
 
 /**
@@ -278,14 +278,14 @@ function referenceTotal(engine, state, id, at, resource, coin, q) {
 }
 
 /**
- * q 件的出价上限（求购单与应卖单同一处判；李白 12-03 裁定 A）。W 是出价账户余额；cap = min(W, q × ⌈W ÷ n⌉)：钱要匀给撑过安全边际的 n 件，不为眼前这一口全押。
+ * q 件的出价上限（求购单与应卖单同一处判；李白 12-03 裁定 A、12-04 单位无关裁定）。W 是出价账户余额；cap = min(W, ⌈W × q ÷ n⌉)（q、n 同比例缩放结果不变）：钱要匀给撑过安全边际的 n 件，不为眼前这一口全押。
  * 随严重度 s（0 到 1）线性递进、向上取整：没有参照价从 1 到 cap；参照价不高于 cap 从参照价到 cap；参照价高于 cap 从 cap 追到 min(W, 参照价)。
  * 没有钱（W 不是正整数）出不了价，直接拒（总纲 1.3.4：不静默给一个超过 W 的 1）。
  * @param {number} w @param {number} q @param {number} n @param {number | null} ref @param {bigint} s @returns {number}
  */
 export function bidTotal(w, q, n, ref, s) {
   if (!Number.isSafeInteger(w) || w < 1) throw new KernelError('E-EFF-PARAM', {}, `bidTotal: balance ${w} cannot back a bid`);
-  const cap = Math.min(w, q * Number(ceilDiv(BigInt(w), BigInt(n))));
+  const cap = Math.min(w, Number(ceilDiv(BigInt(w) * BigInt(q), BigInt(n))));
   const lo = Math.max(1, Math.min(cap, ref ?? 1));
   const hi = Math.max(cap, Math.min(w, ref ?? cap));
   const one = BigInt(fixedUnits8(1));
