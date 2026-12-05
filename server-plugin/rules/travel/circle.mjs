@@ -10,7 +10,7 @@ import { evaluateRX } from '../../kernel/rx.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { rxScopeOf, compileRuleRX } from '../load/rx-compile.mjs';
 import { openHolding, holdingsOfKind } from '../social/holdings.mjs';
-import { accountsOf, countNumber, vocabEntry } from '../economy/ledger.mjs';
+import { accountsOf, factQty, vocabEntry } from '../economy/ledger.mjs';
 import { governorOf, settlementOrgsOf, ORG_KIND } from '../polity/govern.mjs';
 
 /** @typedef {import('../polity/govern.mjs').PolityEngine} CircleEngine */
@@ -80,18 +80,18 @@ function intendedTypeOf(engine, state, id) {
   return fact === null ? null : fact.value;
 }
 
-/** 组织公库缺省分区里该资源的余额合计（账本 accountsOf）。 @param {CircleEngine} engine @param {object} state @param {string} orgId @param {unknown} resource @returns {number} */
+/** 组织公库缺省分区里该资源的余额合计（账本 accountsOf）。 @param {CircleEngine} engine @param {object} state @param {string} orgId @param {unknown} resource @returns {number | string} */
 function fundsOf(engine, state, orgId, resource) {
   const general = Object(ruleValue(engine.docData, POLITY, PURPOSES))[GENERAL];
-  // 站点规矩条件式按数比较（决策读数）：超出安全整数即抛。
-  return countNumber(accountsOf(engine, state, orgId).filter((a) => a.purpose === general && a.resource === resource).reduce((s, a) => s + a.balance, 0n));
+  // 读数口径同拒收事实（#121 b）：安全整数内给数，超出给十进制整数串。
+  return factQty(accountsOf(engine, state, orgId).filter((a) => a.purpose === general && a.resource === resource).reduce((s, a) => s + a.balance, 0n));
 }
 
 /**
  * siteView：聚落组织的站点读数 {rule, host, houses, funds}。rule 是生效规矩（circleRuleOf）；host 是组织行 seatBuilding（空为 null）；
  * houses 是统治归本组织（governorOf）且用途落在规矩 houseTypes 里的地点数；funds 是公库缺省分区里规矩 currency 的余额。没有规矩时 houses、funds 为 null（无从算起）。
  * @param {CircleEngine} engine @param {object} state @param {string} orgId
- * @returns {Readonly<{rule: string | null, host: string | null, houses: number | null, funds: number | null}>}
+ * @returns {Readonly<{rule: string | null, host: string | null, houses: number | null, funds: number | string | null}>}
  */
 export function siteView(engine, state, orgId) {
   const rule = circleRuleOf(engine, state, orgId);
@@ -137,7 +137,7 @@ export function runOpeningCircles(engine, state, tx) {
     const row = ruleRowOf(engine, site.rule);
     const tier = String(row[RULE_ROW.tier]);
     /** @type {Record<string, unknown>} */
-    const reads = { [NS.houses]: site.houses, [NS.funds]: site.funds };
+    const reads = { [NS.houses]: site.houses, [NS.funds]: site.funds === null ? null : Number(site.funds) };
     scalarReads(NS.rule, row, reads);
     scalarReads(NS.tier, Object(vocabEntry(engine, FAM.tier, tier)), reads);
     if (!trees.has(site.rule)) trees.set(site.rule, compileRuleRX(scope, row[RULE_ROW.buildRX], new Map(), `${FAM.rule}.${site.rule}.${RULE_ROW.buildRX}`, 'E-MOD-RX'));

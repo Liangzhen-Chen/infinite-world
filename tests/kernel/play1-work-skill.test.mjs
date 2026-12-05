@@ -135,7 +135,12 @@ test('1. 菜单与一批：住处不列做工，灶房列出；缺料带原因�
   assert.equal(r.advancedMinutes, minutes);
   assert.equal(sumOf(g, who, OATS), oats - 2000);
   assert.equal(sumOf(g, who, FLOUR), 2000);
-  assert.equal(accts(g, who, FLOUR).filter((a) => lotSpot(g.engine, g.state, a.account) !== null).length, 0, '⌊5 × 0.1⌋ = 0，不洒');
+  // 同一洒落公式：产出 2000 件（2 kg），⌊2000 × 0.1⌋ = 200 件洒在脚下新批次，手里剩 1800。
+  const dropped = accts(g, who, FLOUR).filter((a) => lotSpot(g.engine, g.state, a.account) !== null);
+  assert.deepEqual(dropped.map((a) => a.balance), [200]);
+  assert.deepEqual({ ...lotSpot(g.engine, g.state, dropped[0].account) }, { ...dim(g.engine, g.state, 'person', who, 'pos').value });
+  assert.equal(accts(g, who, FLOUR).filter((a) => lotSpot(g.engine, g.state, a.account) === null).reduce((s, a) => s + a.balance, 0), 1800);
+  assert.equal(sumOf(g, who, FLOUR), 2000);
   assert.equal(massOf(g, who), mass, '质量守恒');
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
   near(g.state.skills[who][SKILL].stored, expectAfter(from, minutes), '练习增长');

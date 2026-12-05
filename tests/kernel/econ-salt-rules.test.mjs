@@ -22,6 +22,8 @@ import { addStatus, setSeverity } from '../../server-plugin/rules/status/status.
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld, rowsOf, townOf, loseStaple } from '../support/alive1-world.mjs';
 import { accountsOf } from '../support/ledger-num.mjs';
+import { pieceRelief } from '../../server-plugin/rules/status/ingest.mjs';
+import { householdOf } from '../../server-plugin/rules/economy/surplus.mjs';
 
 const ROOTS = [];
 after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });
@@ -81,6 +83,8 @@ async function brokeSellerReaches(tag, reserve) {
   const { g, residents } = await open(tag);
   // 身上没背水和粮的人（背满了就拿不起余货，看不出守卫）。
   const id = pick(g, residents, (r) => townOf(g, r) !== 'org_town_bs' && pantryOf(g.engine, g.state, r, now(g)).spare('res_oats') > 0
+    // 前提：全户没有这样货的扑空记录（有的话按规矩不挑去卖）。
+    && householdOf(g.engine, g.state, r).members.every((m) => g.state.minds[m]?.stall?.res_oats === undefined)
     && !accountsOf(g.engine, g.state, r).some((x) => ['res_water', 'res_oats'].includes(x.resource) && x.balance > 0));
   const market = marketOf(g.engine, g.state, id);
   tx(g, (t) => {
@@ -130,9 +134,13 @@ test('打水不绕远：记得的取用点只剩别的聚落里比市集还远�
   const toFar = walkMinutes(g.engine, g.state, id, far);
   const water = () => accountsOf(g.engine, g.state, id).filter((a) => a.resource === 'res_water').reduce((s, a) => s + a.balance, 0);
   const had = water();
+  // 手算首步饮水件数（毫升）：身体这会儿收得下的量 ÷ 一件水能减的严重度，向下取整。
+  const parched = needCourses(g.engine, g.state, id, now(g)).find((c) => c.row.status === 'status_thirsty');
+  const sip = Number(parched.takes / pieceRelief(g.engine, g.state, id, 'item_water', parched));
+  assert.ok(sip >= 1 && sip <= had, `前提：身上的水够喝这一口 ${sip} / ${had}`);
   decide(g.engine, g.state, id, now(g));
   const first = g.state.activities[id];
-  assert.deepEqual(first.effects.map((e) => [e.op, e.qty]), [['ingest', 1]]);
+  assert.deepEqual(first.effects.map((e) => [e.op, e.qty]), [['ingest', sip]]);
   const drink = first.due - first.start;
   const seen = [placeOf(g.engine, g.state, id)];
   let spent = 0;
@@ -140,7 +148,7 @@ test('打水不绕远：记得的取用点只剩别的聚落里比市集还远�
     assert.equal(g.advance(1).ok, true);
     spent += 1;
     seen.push(placeOf(g.engine, g.state, id));
-    if (spent === drink) assert.deepEqual([placeOf(g.engine, g.state, id), water()], [home, had - 1], '在家喝了一口');
+    if (spent === drink) assert.deepEqual([placeOf(g.engine, g.state, id), water()], [home, had - sip], '在家喝了一口');
   }
   assert.equal(seen.includes(far), false, `沿途落点 ${[...new Set(seen)].join()}`);
   assert.ok(spent <= toMarket + drink && spent < toFar, `用了 ${spent} 分钟（到市集 ${toMarket}、喝水 ${drink}、到远处 ${toFar}）`);

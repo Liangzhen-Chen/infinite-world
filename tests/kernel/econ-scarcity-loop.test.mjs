@@ -79,10 +79,10 @@ test('亲见求购 → 回家取余粮 → 赶市应单 → 照成交价挂卖�
   assert.equal(placeOf(g.engine, g.state, who), market);
   assert.ok(clockMinute(g.engine, g.state) > setOut, '步行花了时间');
   const coin = accountsOf(g.engine, g.state, who).find((x) => x.resource === COIN && x.balance > 0).account;
-  ok(g.submitProposal({ effects: [{ op: 'offer.post', from: coin, qty: 2, wantResource: OATS, wantQty: 2 }] }));
+  ok(g.submitProposal({ effects: [{ op: 'offer.post', from: coin, qty: 2, wantResource: OATS, wantQty: 1000 }] }));
   const bid = open().at(-1).id;
   const stored = held(g, a, OATS);
-  const seller = as.find((id) => idle(g, id) && pantryOf(g.engine, g.state, id, clockMinute(g.engine, g.state)).spare(OATS) >= 4);
+  const seller = as.find((id) => idle(g, id) && pantryOf(g.engine, g.state, id, clockMinute(g.engine, g.state)).spare(OATS) >= 2000);
   assert.ok(seller, '前提：余粮户里有闲着、余粮够两回的人');
   const sellerOut = clockMinute(g.engine, g.state);
   walkTo(g, seller, market);
@@ -98,7 +98,7 @@ test('亲见求购 → 回家取余粮 → 赶市应单 → 照成交价挂卖�
   assert.equal(g.state.minds[seller].demand, market, '卖方亲眼见过市集有人求购');
   const ask = asks();
   assert.ok(ask, '照观察价挂了卖单');
-  assert.deepEqual([ask.give.resource, Number(ask.give.qty), ask.want.resource, Number(ask.want.qty), ask.place], [OATS, 2, COIN, 2, market], '价照亲历的那一笔');
+  assert.deepEqual([ask.give.resource, Number(ask.give.qty), ask.want.resource, Number(ask.want.qty), ask.place], [OATS, 1000, COIN, 2, market], '价照亲历的那一笔');
   // 卖单挂着的时候，那位缺粮的人走过市集——只这一个触发动作，买不买由他自己。
   for (let m = 0; m < 600 && !idle(g, buyer); m += 1) ok(g.advance(1));
   assert.equal(find(ask.id).status, 'open', '前提：卖单还开着');
@@ -110,7 +110,7 @@ test('亲见求购 → 回家取余粮 → 赶市应单 → 照成交价挂卖�
   for (let m = 0; m < 600 && find(ask.id).status === 'open'; m += 1) ok(g.advance(1));
   assert.equal(find(ask.id).status, 'filled', JSON.stringify(find(ask.id)));
   const second = tradeRecords(g.engine, g.state).at(-1);
-  assert.deepEqual([second.parties, second.legs.map((l) => [l.resource, l.qty])], [[seller, buyer], [[OATS, 2], [COIN, 2]]], '成交双方就是挂单的卖方与这位缺粮户');
+  assert.deepEqual([second.parties, second.legs.map((l) => [l.resource, l.qty])], [[seller, buyer], [[OATS, 1000], [COIN, 2]]], '成交双方就是挂单的卖方与这位缺粮户');
   assert.equal(held(g, buyer, COIN), purse - 2);
   const reason = g.engine.docData.tableDocs.economyLedger.rows.find((r) => r.key === 'primitiveReason').value;
   // 两笔成交各两条交割事件（两个不同持有人之间的转移；同一持有人换批次的认领不算）。
