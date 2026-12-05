@@ -20,6 +20,7 @@ import { needCourses } from '../../server-plugin/rules/status/need.mjs';
 import { pieceRelief } from '../../server-plugin/rules/status/ingest.mjs';
 import { perceivedAt8 } from '../../server-plugin/rules/status/urge.mjs';
 import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
+import { householdOf, pantryOf } from '../../server-plugin/rules/economy/surplus.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld, rowsOf, held, loseStaple, lifeLog, dead } from '../support/alive1-world.mjs';
 
@@ -87,11 +88,23 @@ function expectedBid(g, who, w, each = null) {
   let s = 0n;
   let q = 0n;
   let n = 1n;
+  // 同户代买（李白 12-04 裁定）：同户没钱的人感觉到、能由燕麦补而全户没有这样东西时，他要的件数按本人每件顶的分量折进本人这条需要。
+  const felt = (m, c) => c.s > 0n && c.s >= (perceivedAt8(g.engine, g.state, m, c.row) ?? 0n);
+  const kin = householdOf(g.engine, g.state, who).members.filter((m) => m !== who && !dead(g, m) && held(g, m, COIN) === 0);
+  const stock = [...pantryOf(g.engine, g.state, who, at).stock.keys()].flatMap((r) => g.engine.vocab.families.resource.entries[r].item ?? []);
   for (const c of needCourses(g.engine, g.state, who, at)) {
     const piece = pieceRelief(g.engine, g.state, who, item, c);
-    if (c.s <= 0n || c.s < (perceivedAt8(g.engine, g.state, who, c.row) ?? 0n) || piece <= 0n) continue;
-    if (c.s > s) s = c.s;
-    if (ceil(c.s, piece) > q) q = ceil(c.s, piece);
+    if (piece <= 0n) continue;
+    let total = felt(who, c) ? c.s : 0n;
+    for (const m of kin) {
+      const theirs = needCourses(g.engine, g.state, m, at).find((x) => x.row.id === c.row.id);
+      if (theirs === undefined || !felt(m, theirs) || stock.some((i) => pieceRelief(g.engine, g.state, m, i, theirs) > 0n)) continue;
+      const each = pieceRelief(g.engine, g.state, m, item, theirs);
+      if (each > 0n) total += ceil(theirs.s, each) * piece;
+    }
+    if (total <= 0n) continue;
+    if (total > s) s = total;
+    if (ceil(total, piece) > q) q = ceil(total, piece);
     const last = ceil((c.awake * days) / ONE8, piece);
     if (last > n) n = last;
   }

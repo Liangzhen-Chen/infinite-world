@@ -3,6 +3,7 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
+import { writePath } from '../../server-plugin/kernel/storage.mjs';
 import { decide } from '../../server-plugin/rules/act/mind.mjs';
 import { accountsOf, lotSpot, openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
@@ -84,4 +85,40 @@ test('同户代买：没钱的家里人缺盐、全户没盐，有钱的人自�
     const bids = (g.state.tradeOffers?.offers ?? []).filter((o) => o.maker === id && o.status === 'open' && o.want.resource === 'res_salt');
     assert.equal(bids.length, deficit > 0 ? 1 : 0, JSON.stringify(bids));
   }
+});
+
+/** 把这个人对某处某条需要记成扑空过。 */
+const stick = (g, id, place, need) => tx(g, (t) => {
+  const known = structuredClone(g.state.minds[id].known);
+  known[place] = { ...known[place], [need]: { item: 'item_salt', won: 0, lost: 1, stuck: 2 } };
+  writePath(g.state, g.engine.P.minds_known(id), known, t);
+});
+const stuck = (g, id, place) => g.state.minds[id].known[place]?.bneed_salt?.stuck;
+
+test('睡下就忘掉扑空：缺着盐又困的人，对家记着扑空，睡下之后那条扑空没了', async () => {
+  const { g, residents } = await open('share-sleep-');
+  const id = payerOf(g, residents, (r) => placeOf(g.engine, g.state, r) === homeOf(g, r));
+  lose(g, id, 'res_salt');
+  body(g, id, { status_salt_deficit: 0.6, status_sleepy: 1 });
+  tx(g, (t) => writePath(g.state, g.engine.P.minds_known(id), { [homeOf(g, id)]: {} }, t));
+  stick(g, id, homeOf(g, id), 'bneed_salt');
+  decide(g.engine, g.state, id, now(g));
+  assert.deepEqual(g.state.activities?.[id]?.effects.map((e) => e.op), ['sleep']);
+  assert.equal(stuck(g, id, homeOf(g, id)), undefined);
+});
+
+test('当面看见拿回盐：在家的家里人忘掉对家的扑空；不在家的不清', async () => {
+  const { g, residents } = await open('share-saw-');
+  const together = (r) => householdOf(g.engine, g.state, r).members.filter((m) => m !== r && placeOf(g.engine, g.state, m) === homeOf(g, r));
+  const id = payerOf(g, residents, (r) => placeOf(g.engine, g.state, r) === homeOf(g, r) && together(r).length >= 2);
+  const home = homeOf(g, id);
+  const [near, away] = together(id);
+  move(g, away, marketOf(g.engine, g.state, id));
+  for (const m of [near, away]) { body(g, m, { status_salt_deficit: 0.8 }); stick(g, m, home, 'bneed_salt'); }
+  lose(g, id, 'res_salt');
+  body(g, id);
+  grant(g, id, 'res_salt', 5);
+  decide(g.engine, g.state, id, now(g));
+  assert.equal(stuck(g, near, home), undefined, '在场的看见了');
+  assert.equal(stuck(g, away, home), 2, '不在场的照旧记着');
 });

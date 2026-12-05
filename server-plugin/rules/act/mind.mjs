@@ -208,7 +208,9 @@ export function decide(engine, state, id, at) {
   // 同地有人求购、本人手边相对富余的货，先应单（economy/trade-mind.mjs；卖了之后手边的货现读）。买到货的人是当面拿到的，下一分钟就会再想（手上正忙的做完再想）。
   /** @type {import('../economy/trade-mind.mjs').TradeEvent[]} 买卖事务发出的事件 */
   const events = [];
-  heard(engine, state, bringHome(engine, state, id, at), at + 1);
+  const seeing = bringHome(engine, state, id, at);
+  sawAtHome(engine, state, seeing, placeOf(engine, state, id));
+  heard(engine, state, seeing, at + 1);
   const market = marketOf(engine, state, id);
   if (market !== null) notice(engine, state, id, at, market, courses);
   const orders = market === null ? {} : noteOrders(engine, state, id, at, market, courses);
@@ -283,8 +285,11 @@ export function decide(engine, state, id, at) {
       if (terminated(engine, state, id).ok) return [...events, ...started.events];
       continue;
     }
+    // 睡下就翻篇：昨天扑空的地方、市集上没人买，醒来是新的一天，可以再去试（扑空与 stall 同口径，李白 12-05 裁定）。
+    if (o.effects[0].op === 'sleep') {
+      for (const [place, needs] of Object.entries(known)) for (const need of Object.keys(needs)) if (needs[need].stuck !== undefined) delete revise(place, need).stuck;
+    }
     remember(engine, state, id, { known, goal: o.goal, wake: null, job });
-    // 睡下就翻篇：昨天市集上没人买，醒来是新的一天，可以再去试。
     if (o.effects[0].op === 'sleep') forget(engine, state, id);
     // 求购单只在本人还在这儿的时候作数：这件事做完（走路到了才换位置）会再想，续期或撤掉。
     trade(Number(readPath(state, P.activities_due(id)) ?? at));
@@ -371,6 +376,20 @@ function bringHome(engine, state, id, at) {
   return members.filter((m) => m !== id && placeOf(engine, state, m) === here);
 }
 
+/** 家里人当面看见有东西拿回来了：忘掉各自对这一处的扑空（李白 12-05 裁定；只限在场的人，不隔空清）。 @param {MindEngine} engine @param {object} state @param {readonly string[]} ids @param {string | null} here */
+function sawAtHome(engine, state, ids, here) {
+  const stale = ids.flatMap((m) => {
+    const stored = readPath(state, engine.P.minds_known(m));
+    if (here === null || stored === undefined || !Object.values(Object(stored)[here] ?? {}).some((seen) => Object(seen).stuck !== undefined)) return [];
+    const known = clone(stored);
+    for (const seen of Object.values(Object(known)[here])) delete Object(seen).stuck;
+    return [{ m, known }];
+  });
+  if (stale.length === 0) return;
+  const r = runTransaction(engine, state, (tx) => { for (const { m, known } of stale) writePath(state, engine.P.minds_known(m), known, tx); });
+  if (!r.ok) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `memories of ${stale.map((x) => x.m).join()} cannot be written: ${String(r.code)}`);
+}
+
 /** 身上带着该归户的货而人在外头、别的事都没有了：回家（买完东西的自然收尾）。走不起或走不到即 null。 @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @param {ReadonlyArray<Course>} courses @returns {Array<Record<string, unknown>> | null} */
 function homeTrip(engine, state, id, at, courses) {
   if (atOwnHome(engine, state, id) || forHome(engine, state, id, at).length === 0) return null;
@@ -400,7 +419,8 @@ function withDependents(engine, state, id, at, courses, known, own) {
       const each = pieceRelief(engine, state, m, item, theirs);
       const piece = pieceRelief(engine, state, id, item, mine);
       if (each <= 0n || piece <= 0n) continue;
-      const had = wanted.get(mine.row.id);
+      // 替家人去买时，本人感觉到的同一条一并算上（全户都没有，自己那份也得买）。
+      const had = wanted.get(mine.row.id) ?? (mine.s > 0n && mine.s >= (perceivedAt8(engine, state, id, mine.row) ?? 0n) ? mine : undefined);
       wanted.set(mine.row.id, { ...mine, s: (had?.s ?? 0n) + ((theirs.s + each - 1n) / each) * piece });
     }
   }

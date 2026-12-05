@@ -82,15 +82,19 @@ test('3. 没粮又要喝水的人不在家和井之间来回空跑：饿着也�
     assert.ok(started.get(id).length < 40, `${id} 半天做了 ${started.get(id).length} 件事：${started.get(id).slice(0, 12).join(' ')}`);
     assert.ok(log.get(id).drank > 0 && severity(g, id, 'status_thirsty') < 0.15, `${id} 照样喝水`);
   }
-  // 再过两天：每越过一个登记的档（饱腹各档加储备各档）才值得再回家找一次，另加第一次；扑空次数不会比这更多。
+  // 再过两天：越过一个登记的档（饱腹各档加储备各档）或睡醒翻篇才允许再回家找一次，另加第一次；醒着时同一档内不越档，绝不重跑（李白 12-05 裁定：入睡遗忘扑空）。
   assert.equal(g.advance(2880).ok, true);
+  const lived = lifeLog(g);
   for (const id of family) {
     const crossed = ['bneed_satiety', 'bneed_reserve'].reduce((sum, need) => {
       const row = g.engine.needs.rows.find((r) => r.id === need);
       return sum + stageMarks8(g.engine, g.state, row).filter((m) => Number(m) / 1e8 <= severity(g, id, row.status)).length;
     }, 0);
     const home = g.state.minds[id].known[rows[id].homePlace].bneed_satiety;
-    assert.ok(home.lost >= 1 && home.lost <= crossed + 1, `${id} 为找吃的扑空 ${home.lost} 次，只越过 ${crossed} 档`);
+    // 入睡次数从本次实跑的日志里数（与扑空次数同一段时间）。
+    const sleeps = lived.get(id).slept;
+    assert.ok(sleeps >= 1, `${id} 三天里睡过觉`);
+    assert.ok(home.lost >= 1 && home.lost <= crossed + 1 + sleeps, `${id} 为找吃的扑空 ${home.lost} 次，只越过 ${crossed} 档、睡了 ${sleeps} 次`);
   }
 });
 

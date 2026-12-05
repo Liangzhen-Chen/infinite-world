@@ -6,7 +6,10 @@ import { readFileSync } from 'node:fs';
 import { bidTotal, reconcileBids } from '../../server-plugin/rules/economy/trade-mind.mjs';
 import { needCourses } from '../../server-plugin/rules/status/need.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
-import { accountsOf } from '../../server-plugin/rules/economy/ledger.mjs';
+import { accountsOf, openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
+import { postOffer } from '../../server-plugin/rules/economy/offers.mjs';
+import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
+import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld, rowsOf, townOf } from '../support/alive1-world.mjs';
 import { bootRaw, tableOfKind } from '../support/raw-boot.mjs';
@@ -26,29 +29,52 @@ test('出价上限只看比例：件数 q 与安全边际件数 n 同乘 20，�
   assert.equal(bidTotal(15, 80, 360, null, ONE8), 4, '15 × 80 ÷ 360 = 3.33，向上取整');
 });
 
-test('盐按 1 克或按 20 克计量：同一缺盐缺粮的买方，盐单出的钱与要的质量同一量级', async () => {
-  const unit = massKg('item_salt');
-  const bids = [];
-  for (const mass of [unit, unit * 20]) {
-    const root = testTempRoot('bid-units-');
-    ROOTS.push(root);
-    const g = await bootRaw((raw) => { tableOfKind(raw, 'item').rows.item_salt.massKg = mass; }, root);
-    const a = g.menu(null).affordances.find((x) => x.act === 'act_choose_origin');
-    assert.ok(a.slots.lodge.some((_, i) => g.act({ act: a.act, slots: { species: 0, origin: 0, place: 0, lodge: i } }).ok), '有一个落脚处被接受');
-    const residents = Object.keys(g.state.minds).sort();
-    const buyer = residents.find((id) => townOf(g, id) === 'org_town_bs' && accountsOf(g.engine, g.state, id).some((a) => a.resource.startsWith('res_coin') && a.balance >= 10));
-    const now = clockMinute(g.engine, g.state);
-    const courses = needCourses(g.engine, g.state, buyer, now);
-    const lacking = (id) => ({ ...courses.find((c) => c.row.id === id), s: ONE8 });
-    const home = rowsOf(g)[buyer].homePlace;
-    const known = { [home]: { bneed_salt: { item: 'item_salt', won: 1, lost: 0 }, bneed_satiety: { item: 'item_oats', won: 1, lost: 0 } } };
-    reconcileBids(g.engine, g.state, buyer, now, [lacking('bneed_salt')], courses, known, now + 600, []);
-    const offer = g.state.tradeOffers.offers.find((o) => o.maker === buyer && o.status === 'open' && o.want.resource === 'res_salt');
-    assert.ok(offer, '挂出了求购单');
-    bids.push({ coins: offer.give.qty, kg: offer.want.qty * mass });
+/** 同一缺盐缺粮的买方挂盐单；priced 时同地先有人挂着盐与燕麦的卖单（两样都有参照价，按花钱成本分；否则按物理质量分）。 */
+async function saltBid(mass, priced) {
+  const root = testTempRoot(`bid-units-${priced ? 'priced' : 'blind'}-`);
+  ROOTS.push(root);
+  const g = await bootRaw((raw) => { tableOfKind(raw, 'item').rows.item_salt.massKg = mass; }, root);
+  const a = g.menu(null).affordances.find((x) => x.act === 'act_choose_origin');
+  assert.ok(a.slots.lodge.some((_, i) => g.act({ act: a.act, slots: { species: 0, origin: 0, place: 0, lodge: i } }).ok), '有一个落脚处被接受');
+  const residents = Object.keys(g.state.minds).sort();
+  const buyer = residents.find((id) => townOf(g, id) === 'org_town_bs' && accountsOf(g.engine, g.state, id).some((x) => x.resource.startsWith('res_coin') && x.balance >= 10));
+  const now = clockMinute(g.engine, g.state);
+  if (priced) {
+    const seller = residents.find((id) => id !== buyer && townOf(g, id) === 'org_town_bs');
+    assert.equal(g.submitProposal({ effects: [{ op: 'move', subject: seller, to: placeOf(g.engine, g.state, buyer) }] }).ok, true);
+    const coin = accountsOf(g.engine, g.state, buyer).find((x) => x.resource.startsWith('res_coin')).resource;
+    const r = runTransaction(g.engine, g.state, (tx) => {
+      const wantTo = openAccount(g.engine, g.state, seller, { kind: coin }, 'purpose_general', tx);
+      // 盐故意标得很贵（100 克 40 铜），燕麦 2 件（1 千克）3 铜：花钱成本里盐占一大份，和按质量分明显不同。盐的件数按单件质量折。
+      /** @type {Array<[string, number, number]>} 资源、件数、要价 */
+      const asks = [['res_salt', Math.round(0.1 / mass), 40], ['res_oats', 2, 3]];
+      for (const [resource, qty, price] of asks) {
+        const from = openAccount(g.engine, g.state, seller, { kind: resource }, 'purpose_general', tx);
+        post(g.engine, g.state, { legs: [{ source: 'src_genesis', resource, qty }, { account: from, delta: qty }], reason: 'verb_grant' }, tx);
+        postOffer(g.engine, g.state, { from, qty, wantTo, wantQty: price, expiresAtMinute: null }, tx);
+      }
+    });
+    assert.equal(r.ok, true, JSON.stringify(r.code));
   }
-  const [small, big] = bids;
-  // 大单位下件数向上取整（要得多一点），钱与质量各至多差这点零头：钱差一枚、质量差一件大单位。
-  assert.ok(Math.abs(small.coins - big.coins) <= 1, JSON.stringify(bids));
-  assert.ok(Math.abs(small.kg - big.kg) <= unit * 20, JSON.stringify(bids));
-});
+  const courses = needCourses(g.engine, g.state, buyer, now);
+  const lacking = (id) => ({ ...courses.find((c) => c.row.id === id), s: ONE8 });
+  const home = rowsOf(g)[buyer].homePlace;
+  const known = { [home]: { bneed_salt: { item: 'item_salt', won: 1, lost: 0 }, bneed_satiety: { item: 'item_oats', won: 1, lost: 0 } } };
+  reconcileBids(g.engine, g.state, buyer, now, [lacking('bneed_salt')], courses, known, now + 600, []);
+  const offer = g.state.tradeOffers.offers.find((o) => o.maker === buyer && o.status === 'open' && o.want.resource === 'res_salt');
+  assert.ok(offer, '挂出了求购单');
+  return { coins: offer.give.qty, kg: offer.want.qty * mass };
+}
+
+for (const priced of [false, true]) {
+  test(`盐按 1 克或按 20 克计量（${priced ? '有参照价：按花钱成本分' : '无参照价：按物理质量分'}）：盐单出的钱与要的质量同一量级`, async (t) => {
+    const unit = massKg('item_salt');
+    const small = await saltBid(unit, priced);
+    const big = await saltBid(unit * 20, priced);
+    t.diagnostic(JSON.stringify([small, big]));
+    if (priced) assert.ok(small.coins > 1, `贵盐按成本分到的钱多于一枚 ${JSON.stringify(small)}`);
+    // 大单位下件数向上取整（要得多一点），钱与质量各至多差这点零头：钱差一枚、质量差一件大单位。
+    assert.ok(Math.abs(small.coins - big.coins) <= 1, JSON.stringify([small, big]));
+    assert.ok(Math.abs(small.kg - big.kg) <= unit * 20, JSON.stringify([small, big]));
+  });
+}
