@@ -12,7 +12,8 @@ import { clockMinute, registerCadenceHook } from '../../kernel/scheduler.mjs';
 import { GRAMMAR_TOKENS } from '../../kernel/handles.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { registerTerminationCleanup, revive } from '../lifecycle/terminate.mjs';
-import { accountsOf, openAccount, post, lotSpot, parseAccount, physicalItemOf, postStockTake, stockTakeAvailable, takePairs, isSpendable } from '../economy/ledger.mjs';
+import { accountsOf, openAccount, post, lotSpot, parseAccount, physicalItemOf, postStockTake, stockTakeAvailable, takePairs, isSpendable, countNumber, minQty } from '../economy/ledger.mjs';
+import { fixedUnits8 } from '../../kernel/det-math.mjs';
 import { zoneAt } from '../place/zone.mjs';
 import { holdingsOf } from '../social/holdings.mjs';
 import { minutesPerDay } from '../time_env/calendar.mjs';
@@ -22,6 +23,7 @@ import { bodyView } from './body.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { holdsCore, RESHAPE } from './core.mjs';
 
+/** 一件货两部分的克数（各乘 whole 的定点）。 @typedef {{water: bigint, dry: bigint, whole: bigint}} Yield */
 /** @typedef {import('../status/need.mjs').NeedEngine & import('../place/stow.mjs').StowEngine & import('../body/edible.mjs').IntakeEngine & import('../time_env/calendar.mjs').CalendarEngine & {bake: {placeTree: {byLevel: readonly string[]}}}} ReshapeEngine */
 /** @typedef {{water: number, dry: number}} Pair */
 /** @typedef {{since: number, settled: number, target: Pair, rem: Pair, floorRem: Pair, credit: Pair}} Record_ */
@@ -73,7 +75,7 @@ export function beginReshape(engine, state, info, tx) {
   if (spot === null) return;
   const reason = String(rule(engine, 'matter').reason);
   for (const a of info.successorId === null ? [] : accountsOf(engine, state, info.successorId)) {
-    if (a.balance === 0 || physicalItemOf(engine, a.resource) === null || lotSpot(engine, state, a.account) !== null) continue;
+    if (a.balance === 0n || physicalItemOf(engine, a.resource) === null || lotSpot(engine, state, a.account) !== null) continue;
     post(engine, state, { legs: [{ account: a.account, delta: -a.balance }, { account: a.account, delta: a.balance, lot: { splitFrom: a.key, spot } }], reason, refs: { holder: info.id } }, tx);
   }
   if (!holdsCore(engine, state, info.id)) return;
@@ -90,26 +92,42 @@ export function beginReshape(engine, state, info, tx) {
   writePath(state, recordPath(engine, info.id), { subject: info.id, own, since: now, settled: now, spot, target: { water, dry: grams - water }, rem: zero(), floorRem: zero(), credit: zero() }, tx);
 }
 
-/** 一件货能转出的水与干物质（克）：按物品成分与材料 moisture；成分读不全即 null。 @param {ReshapeEngine} engine @param {object} state @param {string} item @returns {Pair | null} */
+/**
+ * 一件货的质量（整克）与含水比例（10⁸ 定点）：按物品成分与材料 moisture；成分读不全即 null。水与干物质按整批件数一次折算（splitOf），
+ * 不逐件取整：一件 1 g 的湿货逐件取整会把水全抹掉。
+ * @param {ReshapeEngine} engine @param {object} state @param {string} item @returns {Yield | null}
+ */
 function yieldOf(engine, state, item) {
   const mass = dimOrNull(engine, state, 'item', item, 'massKg')?.value;
   const parts = dimOrNull(engine, state, 'item', item, 'material')?.value;
   if (typeof mass !== 'number' || !Array.isArray(parts)) return null;
-  const grams = Math.floor(mass * Number(rule(engine, 'matter').gramsPerKg));
+  const grams = BigInt(Math.floor(mass * Number(rule(engine, 'matter').gramsPerKg)));
   let wet = 0;
   for (const p of parts) {
     const moisture = dimOrNull(engine, state, 'material', String(Object(p).materialRef), 'moisture')?.value;
     if (typeof moisture !== 'number') return null;
     wet += Number(Object(p).share) * moisture;
   }
-  const water = Math.floor(grams * wet);
-  return { water, dry: grams - water };
+  const whole = fixedUnits8(1);
+  const wet8 = fixedUnits8(wet);
+  return { water: grams * wet8, dry: grams * (whole - wet8), whole };
 }
+
+/** n 件的水与干物质克数（水向下取整，余下归干物质）。 @param {Yield} y @param {bigint} n @returns {{water: bigint, dry: bigint}} */
+const splitOf = (y, n) => {
+  const water = (n * y.water) / y.whole;
+  return { water, dry: n * (y.water + y.dry) / y.whole - water };
+};
+
+/** 凑够 grams 克 p 部分最少几件。 @param {Yield} y @param {'water' | 'dry'} p @param {bigint} grams */
+const atLeast = (y, p, grams) => (p === 'water' ? (grams * y.whole + y.water - 1n) / y.water : ((grams - 1n) * y.whole) / y.dry + 1n);
+/** p 部分不超过 grams 克最多几件。 @param {Yield} y @param {'water' | 'dry'} p @param {bigint} grams */
+const atMost = (y, p, grams) => (p === 'water' ? ((grams + 1n) * y.whole + y.water - 1n) / y.water - 1n : (grams * y.whole) / y.dry);
 
 /** 此刻在死亡地点放着、本人与本户名下、本人身体吃喝得下的货。 @param {ReshapeEngine} engine @param {object} state @param {string} id @param {ReadonlyArray<string>} own @param {string} zone */
 function stockAt(engine, state, id, own, zone) {
   return own.flatMap((holder) => accountsOf(engine, state, holder)).filter((a) => {
-    if (a.balance === 0 || !isSpendable(engine, a.purpose)) return false;
+    if (a.balance === 0n || !isSpendable(engine, a.purpose)) return false;
     const spot = lotSpot(engine, state, a.account);
     return spot !== null && zoneAt(engine, state, spot) === zone && ingestible(engine, state, id, a.account);
   });
@@ -132,22 +150,22 @@ function drawWater(/** @type {ReshapeEngine} */ engine, /** @type {object} */ st
   let left = grams;
   for (const unit of waterUnits(engine, state, zone)) {
     for (const { stockResource, product } of takePairs(engine)) {
-      if (!accountsOf(engine, state, unit).some((a) => a.resource === stockResource && a.balance > 0)) continue;
+      if (!accountsOf(engine, state, unit).some((a) => a.resource === stockResource && a.balance > 0n)) continue;
       const item = physicalItemOf(engine, product);
       const y = item === null ? null : yieldOf(engine, state, item);
-      if (y === null || y.water <= 0) continue;
-      const n = Math.min(Math.floor(left / y.water), stockTakeAvailable(engine, state, { unit, stockResource, product }));
+      if (y === null || y.water <= 0n) continue;
+      const n = countNumber(minQty(atMost(y, 'water', BigInt(left)), stockTakeAvailable(engine, state, { unit, stockResource, product })));
       if (n <= 0) continue;
       const out = postStockTake(engine, state, { unit, stockResource, product, qty: n, holder: rootOf(engine), reason: String(rule(engine, 'matter').reason) }, tx);
       if (out.account !== null) drawn.push(out.account);
-      left -= n * y.water;
+      left -= Number(splitOf(y, BigInt(n)).water);
     }
   }
   return drawn;
 }
 
 /** 此地是否还有可舀的水体。 @param {ReshapeEngine} engine @param {object} state @param {string} zone */
-const hasWaterBody = (engine, state, zone) => waterUnits(engine, state, zone).some((unit) => takePairs(engine).some((p) => accountsOf(engine, state, unit).some((a) => a.resource === p.stockResource && a.balance > 0)));
+const hasWaterBody = (engine, state, zone) => waterUnits(engine, state, zone).some((unit) => takePairs(engine).some((p) => accountsOf(engine, state, unit).some((a) => a.resource === p.stockResource && a.balance > 0n)));
 
 /**
  * 把新得的凝质并进本人落在原地的批次。来源腿不能带落点：先进暂存批次（实物转出与两部分产出同一笔，转化去处与来源成对），再带落点挪进主批次。
@@ -171,7 +189,7 @@ function supplyAt(engine, state, id, rec) {
   const lots = zone === null ? [] : stockAt(engine, state, id, rec.own, zone);
   const usable = (/** @type {'water' | 'dry'} */ p) => lots.some((a) => {
     const item = physicalItemOf(engine, a.resource);
-    return (item === null ? 0 : yieldOf(engine, state, item)?.[p] ?? 0) > 0;
+    return (item === null ? 0n : yieldOf(engine, state, item)?.[p] ?? 0n) > 0n;
   });
   return { zone, lots, has: { water: usable('water') || (zone !== null && hasWaterBody(engine, state, zone)), dry: usable('dry') } };
 }
@@ -184,7 +202,7 @@ function settle(engine, state, id, at, tx) {
   const res = resourcesOf(engine);
   const flows = rule(engine, 'flows');
   const spot = Object(rec.spot);
-  const have = (/** @type {'water' | 'dry'} */ p) => lotOf(engine, state, id, res[p])?.balance ?? 0;
+  const have = (/** @type {'water' | 'dry'} */ p) => countNumber(lotOf(engine, state, id, res[p])?.balance ?? 0n);
   const need = (/** @type {'water' | 'dry'} */ p) => Math.max(0, Number(rec.target[p]) - have(p));
   const next = { ...rec, settled: at, rem: { ...rec.rem }, floorRem: { ...rec.floorRem }, credit: { ...rec.credit } };
   const perDay = minutesPerDay(engine);
@@ -202,18 +220,30 @@ function settle(engine, state, id, at, tx) {
   for (const p of PARTS) next.credit[p] = stocked[p] ? rec.credit[p] + fast[p] - floor[p] : 0;
   if (stocked.water || stocked.dry) {
     // 整件整件地转进来：额度攒够一件用得上的量才动它，用不上的部分随转化去处走掉。
-    /** 一个账户整件整件转，直到余额、还缺的量或额度不够。 @param {string} account */
+    /** 一个账户一次算出整件转几件（O(1)）：到余额、还缺的量或额度为限。 @param {string} account */
     const convert = (account) => {
       const a = accountsOf(engine, state, parseAccount(engine, account).holder).find((x) => x.account === account);
       const item = a === undefined ? null : physicalItemOf(engine, a.resource);
       const y = item === null ? null : yieldOf(engine, state, item);
       if (a === undefined || y === null) return;
-      for (let left = a.balance; left > 0; left--) {
-        const use = { water: Math.min(y.water, need('water')), dry: Math.min(y.dry, need('dry')) };
-        if (use.water + use.dry === 0 || use.water > next.credit.water || use.dry > next.credit.dry) return;
-        gain(engine, state, id, use, [{ account, delta: -1 }, { sink: String(flows.stockSink), resource: a.resource, qty: 1 }], String(flows.stockSource), spot, tx);
-        for (const p of PARTS) next.credit[p] -= use[p];
+      const lacking = { water: need('water'), dry: need('dry') };
+      let fit = a.balance;
+      let useful = 0n;
+      // 件里没有的部分不构成约束；还缺的量超过额度的部分，件数不得超出额度。
+      for (const p of PARTS.filter((part) => y[part] > 0n)) {
+        if (lacking[p] > next.credit[p]) fit = minQty(fit, atMost(y, p, BigInt(next.credit[p])));
+        if (lacking[p] > 0) {
+          const wanted = atLeast(y, p, BigInt(lacking[p]));
+          if (wanted > useful) useful = wanted;
+        }
       }
+      const n = minQty(fit, useful);
+      if (n <= 0n) return;
+      const got = splitOf(y, n);
+      const use = { water: Number(minQty(got.water, BigInt(lacking.water))), dry: Number(minQty(got.dry, BigInt(lacking.dry))) };
+      if (use.water + use.dry === 0) return;
+      gain(engine, state, id, use, [{ account, delta: -n }, { sink: String(flows.stockSink), resource: a.resource, qty: n }], String(flows.stockSource), spot, tx);
+      for (const p of PARTS) next.credit[p] -= use[p];
     };
     for (const a of lots) convert(a.account);
     // 水体最后舀：只舀这一段额度里整件用得掉的，当场转完，不在账上留舀出来没用的水。
@@ -226,7 +256,7 @@ function settle(engine, state, id, at, tx) {
   }
   for (const p of PARTS) {
     const lot = lotOf(engine, state, id, res[p]);
-    if (lot && lot.balance > 0) post(engine, state, { legs: [{ account: lot.account, delta: -lot.balance }, { sink: String(flows.assembleSink), resource: res[p], qty: lot.balance }], reason: String(rule(engine, 'matter').reason), refs: { holder: id } }, tx);
+    if (lot && lot.balance > 0n) post(engine, state, { legs: [{ account: lot.account, delta: -lot.balance }, { sink: String(flows.assembleSink), resource: res[p], qty: lot.balance }], reason: String(rule(engine, 'matter').reason), refs: { holder: id } }, tx);
   }
   const path = recordPath(engine, id);
   deleteMatch(engine, state, path.pattern, path.segs, tx);
@@ -255,7 +285,7 @@ export function reshapingOf(engine, state, id) {
   const place = zoneAt(engine, state, Object(r.spot));
   return Object.freeze({
     since: Number(r.since), place,
-    parts: Object.freeze(PARTS.map((p) => Object.freeze({ resource: res[p], have: lotOf(engine, state, id, res[p])?.balance ?? 0, need: Number(r.target[p]), place }))),
+    parts: Object.freeze(PARTS.map((p) => Object.freeze({ resource: res[p], have: String(lotOf(engine, state, id, res[p])?.balance ?? 0n), need: String(r.target[p]), place }))),
   });
 }
 
@@ -268,7 +298,7 @@ function watchOf(engine, state, id) {
     const rec = readPath(st, recordPath(engine, id));
     if (rec === undefined) return null;
     const res = resourcesOf(engine);
-    const have = PARTS.map((p) => lotOf(engine, st, id, res[p])?.balance ?? 0);
+    const have = PARTS.map((p) => countNumber(lotOf(engine, st, id, res[p])?.balance ?? 0n));
     return { have, short: PARTS.map((p, i) => have[i] < Number(Object(rec).target[p])), has: supplyAt(engine, st, id, Object(rec)).has };
   };
   let last = see(state);
@@ -292,7 +322,7 @@ export function awaitWriter(engine, state, effect) {
   const minutes = Math.max(...PARTS.map((p, i) => {
     const rate = Number(rule(engine, 'ambientGramsPerDay')[p]);
     if (!(rate > 0)) throw new KernelError('E-DIM-DOMAIN-RANGE', {}, `reshape.ambientGramsPerDay.${p} must be positive`);
-    return Math.ceil((progress.parts[i].need - progress.parts[i].have) * perDay / rate);
+    return Math.ceil((Number(progress.parts[i].need) - Number(progress.parts[i].have)) * perDay / rate);
   }));
   return { advanceMinutes: (Math.floor((now + minutes) / perDay) + 1) * perDay - now, stopWhen: watchOf(engine, state, id) };
 }

@@ -8,12 +8,12 @@ import { readWorld, saveSlot } from '../../server-plugin/index.mjs';
 import { mountKernel, slotReader } from '../../server-plugin/rules/load/mount.mjs';
 import { readSlot } from '../../server-plugin/kernel/load/save.mjs';
 import { createDigestCap } from '../../server-plugin/textcore/digest.mjs';
-import { accountsOf } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { controlledEntities } from '../../server-plugin/rules/social/control.mjs';
 import { tableOfKind } from '../support/raw-boot.mjs';
 import { kitOfOrigin, reserveLeft, homeKitOf, stapleResource, pantryOfPeople } from '../support/newcomer-reserve.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
+import { accountsOf } from '../support/ledger-num.mjs';
 
 const ROOTS = [];
 after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });

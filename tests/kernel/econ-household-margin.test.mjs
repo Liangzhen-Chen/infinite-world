@@ -6,16 +6,16 @@ import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
 import { die } from '../../server-plugin/rules/body/death.mjs';
-import { accountsOf, openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
+import { openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { postOffer } from '../../server-plugin/rules/economy/offers.mjs';
 import { pantryOf } from '../../server-plugin/rules/economy/surplus.mjs';
-import { tradeRecords } from '../../server-plugin/rules/economy/trade.mjs';
 import { needCourses } from '../../server-plugin/rules/status/need.mjs';
 import { pieceRelief } from '../../server-plugin/rules/status/ingest.mjs';
 import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld, rowsOf, held } from '../support/alive1-world.mjs';
+import { accountsOf, tradeRecords } from '../support/ledger-num.mjs';
 
 const ROOTS = [];
 after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });
@@ -47,13 +47,13 @@ function reserve(g, x, living) {
 test('同户有人死亡：要留的粮按在世的人重算，可卖的件数随之变多', async () => {
   const { g, house, members } = await household('econ-margin-die-');
   const [x, , dead] = members;
-  const stock = () => [house, ...members.filter((m) => g.state.terminated?.[m] === undefined)].reduce((s, h) => s + held(g, h, OATS), 0);
+  const stock = () => [house, ...members.filter((m) => g.state.terminated?.[m] === undefined)].reduce((s, h) => s + Number(held(g, h, OATS)), 0);
   const before = pantryOf(g.engine, g.state, x, now(g)).spare(OATS);
-  assert.equal(before, Math.floor(stock() - reserve(g, x, members)));
+  assert.equal(Number(before), Math.floor(stock() - reserve(g, x, members)));
   ok(runTransaction(g.engine, g.state, (tx) => die(g.engine, g.state, dead, { cause: 'verb_death_status', source: null }, tx)));
   const living = members.filter((m) => m !== dead);
   const after = pantryOf(g.engine, g.state, x, now(g)).spare(OATS);
-  assert.equal(after, Math.floor(stock() - reserve(g, x, living)));
+  assert.equal(Number(after), Math.floor(stock() - reserve(g, x, living)));
   assert.ok(after > before, `少一张嘴，可卖的更多：${before} → ${after}`);
 });
 
@@ -95,7 +95,7 @@ test('同户两人同一分钟各卖一单：第二单成交时复核不过被�
   assert.equal(now(g), minute, '两单在同一分钟');
   assert.equal(tradeRecords(g.engine, g.state).length, 1);
   assert.equal(held(g, who, OATS), had + q, '总共只卖出一单');
-  const left = [house, ...members].reduce((s, h) => s + held(g, h, OATS), 0);
+  const left = [house, ...members].reduce((s, h) => s + Number(held(g, h, OATS)), 0);
   assert.ok(left >= Math.min(...need), `全户剩 ${left} 件，守得住 ${need}`);
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
 });

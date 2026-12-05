@@ -6,14 +6,14 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { runTransaction, startActivity } from '../../server-plugin/kernel/transaction.mjs';
 import { die } from '../../server-plugin/rules/body/death.mjs';
-import { accountsOf, post } from '../../server-plugin/rules/economy/ledger.mjs';
+import { post } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { marketOf, pantryOf } from '../../server-plugin/rules/economy/surplus.mjs';
 import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
-import { tradeRecords } from '../../server-plugin/rules/economy/trade.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld, rowsOf, held, townOf } from '../support/alive1-world.mjs';
+import { accountsOf, tradeRecords } from '../support/ledger-num.mjs';
 
 const ROOTS = [];
 after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });
@@ -98,7 +98,7 @@ test('亲见求购 → 回家取余粮 → 赶市应单 → 照成交价挂卖�
   assert.equal(g.state.minds[seller].demand, market, '卖方亲眼见过市集有人求购');
   const ask = asks();
   assert.ok(ask, '照观察价挂了卖单');
-  assert.deepEqual([ask.give.resource, ask.give.qty, ask.want.resource, ask.want.qty, ask.place], [OATS, 2, COIN, 2, market], '价照亲历的那一笔');
+  assert.deepEqual([ask.give.resource, Number(ask.give.qty), ask.want.resource, Number(ask.want.qty), ask.place], [OATS, 2, COIN, 2, market], '价照亲历的那一笔');
   // 卖单挂着的时候，那位缺粮的人走过市集——只这一个触发动作，买不买由他自己。
   for (let m = 0; m < 600 && !idle(g, buyer); m += 1) ok(g.advance(1));
   assert.equal(find(ask.id).status, 'open', '前提：卖单还开着');

@@ -6,12 +6,12 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { saveSlot, loadSlot, replay_apply } from '../../../server-plugin/index.mjs';
 import { conservationCheck } from '../../../server-plugin/rules/economy/ledger-check.mjs';
-import { tradeRecords } from '../../../server-plugin/rules/economy/trade.mjs';
 import { householdOf } from '../../../server-plugin/rules/economy/surplus.mjs';
 import { lifeStageOf } from '../../../server-plugin/rules/body/body.mjs';
 import { vocabEntry } from '../../../server-plugin/rules/economy/ledger.mjs';
 import { testTempRoot, removeTempRoot } from '../../accept/temp-root.mjs';
 import { openWorld, rowsOf, townOf, dead, severity } from '../../support/alive1-world.mjs';
+import { tradeRecords } from '../../support/ledger-num.mjs';
 
 const ROOT = testTempRoot('urban-rural-');
 after(() => removeTempRoot(ROOT));

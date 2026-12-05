@@ -9,7 +9,7 @@ import { decide } from '../../server-plugin/rules/act/mind.mjs';
 import { pickDirection } from '../../server-plugin/rules/act/work-mind.mjs';
 import { reconcileBids } from '../../server-plugin/rules/economy/trade-mind.mjs';
 import { marketOf } from '../../server-plugin/rules/economy/surplus.mjs';
-import { accountsOf, lotSpot, post } from '../../server-plugin/rules/economy/ledger.mjs';
+import { lotSpot, post } from '../../server-plugin/rules/economy/ledger.mjs';
 import { pantryOf } from '../../server-plugin/rules/economy/surplus.mjs';
 import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
 import { drawnAt } from '../../server-plugin/rules/place/resource-field.mjs';
@@ -21,6 +21,7 @@ import { perceivedAt8 } from '../../server-plugin/rules/status/urge.mjs';
 import { addStatus, setSeverity } from '../../server-plugin/rules/status/status.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld, rowsOf, townOf, loseStaple } from '../support/alive1-world.mjs';
+import { accountsOf } from '../support/ledger-num.mjs';
 
 const ROOTS = [];
 after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });

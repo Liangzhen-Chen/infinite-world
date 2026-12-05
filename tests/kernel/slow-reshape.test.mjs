@@ -8,13 +8,14 @@ import { runTransaction, startActivity } from '../../server-plugin/kernel/transa
 import { terminated } from '../../server-plugin/rules/body/action-capacity.mjs';
 import { reshapingOf } from '../../server-plugin/rules/body/reshape.mjs';
 import { controlledEntities } from '../../server-plugin/rules/social/control.mjs';
-import { accountsOf, openAccount, post, lotSpot, transfer, isSpendable, postPickup, takePairs, stockTakeAvailable } from '../../server-plugin/rules/economy/ledger.mjs';
+import { openAccount, post, lotSpot, transfer, isSpendable, postPickup, takePairs } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { bootRaw, replayRaw, tableOfKind } from '../support/raw-boot.mjs';
 import { postOffer } from '../../server-plugin/rules/economy/offers.mjs';
 import { dimOrNull } from '../../server-plugin/kernel/dimensions.mjs';
 import { zoneAt } from '../../server-plugin/rules/place/zone.mjs';
+import { accountsOf, stockTakeAvailable } from '../support/ledger-num.mjs';
 
 const STATUSES = JSON.parse(readFileSync(new URL('../../world/ontology/dimensions/status.json', import.meta.url), 'utf8')).rows;
 const ROOTS = [];
@@ -44,7 +45,7 @@ const kill = (g, id) => {
 };
 const held = (g, id, res) => accountsOf(g.engine, g.state, id).filter((a) => a.resource === res).reduce((n, a) => n + a.balance, 0);
 const dead = (g, id) => terminated(g.engine, g.state, id).ok;
-const progress = (g, id) => reshapingOf(g.engine, g.state, id);
+const progress = (g, id) => { const r = reshapingOf(g.engine, g.state, id); return r === null ? r : Object({ ...r, parts: r.parts.map((p) => ({ ...p, have: Number(p.have), need: Number(p.need) })) }); };
 const waitDays = (g, n) => { for (let i = 0; i < n; i++) assert.equal(g.advance(DAY).ok, true); };
 const RIVER = 'loc_water_river_dahe';
 const move = (g, subject, to) => g.submitProposal({ effects: [{ op: 'move', subject, to }] }).ok;

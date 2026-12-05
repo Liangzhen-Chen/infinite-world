@@ -6,13 +6,14 @@ import { readFileSync } from 'node:fs';
 import { bidTotal, reconcileBids } from '../../server-plugin/rules/economy/trade-mind.mjs';
 import { needCourses } from '../../server-plugin/rules/status/need.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
-import { accountsOf, openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
+import { openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
 import { postOffer } from '../../server-plugin/rules/economy/offers.mjs';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld, rowsOf, townOf } from '../support/alive1-world.mjs';
 import { bootRaw, tableOfKind } from '../support/raw-boot.mjs';
+import { accountsOf } from '../support/ledger-num.mjs';
 
 const ROOTS = [];
 after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });
@@ -23,17 +24,19 @@ test('出价上限只看比例：件数 q 与安全边际件数 n 同乘 20，�
   const root = testTempRoot('bid-units-pure-');
   ROOTS.push(root);
   await openWorld(root);
-  for (const [w, q, n] of [[15, 4, 18], [5, 1, 6], [40, 7, 9], [800, 3, 14]]) {
-    for (const s of [ONE8 / 100n, ONE8 / 2n, ONE8]) assert.equal(bidTotal(w, q * 20, n * 20, null, s), bidTotal(w, q, n, null, s), `W=${w} q=${q} n=${n} s=${s}`);
+  for (const [w, q, n] of [[15n, 4n, 18n], [5n, 1n, 6n], [40n, 7n, 9n], [800n, 3n, 14n]]) {
+    for (const s of [ONE8 / 100n, ONE8 / 2n, ONE8]) assert.equal(bidTotal(w, q * 20n, n * 20n, null, s), bidTotal(w, q, n, null, s), `W=${w} q=${q} n=${n} s=${s}`);
   }
-  assert.equal(bidTotal(15, 80, 360, null, ONE8), 4, '15 × 80 ÷ 360 = 3.33，向上取整');
+  assert.equal(bidTotal(15n, 80n, 360n, null, ONE8), 4n, '15 × 80 ÷ 360 = 3.33，向上取整');
 });
 
-/** 同一缺盐缺粮的买方挂盐单；priced 时同地先有人挂着盐与燕麦的卖单（两样都有参照价，按花钱成本分；否则按物理质量分）。 */
-async function saltBid(mass, priced) {
+/** 同一缺盐缺粮的买方挂一张单（缺哪条、买哪样、哪样改单件质量由参数定）；priced 时同地先有人挂着盐与燕麦的卖单（两样都有参照价，按花钱成本分；否则按物理质量分）。 */
+async function bidFor({ need, resource, measured }, mass, priced) {
   const root = testTempRoot(`bid-units-${priced ? 'priced' : 'blind'}-`);
   ROOTS.push(root);
-  const g = await bootRaw((raw) => { tableOfKind(raw, 'item').rows.item_salt.massKg = mass; }, root);
+  const g = await bootRaw((raw) => { tableOfKind(raw, 'item').rows[measured].massKg = mass;
+    // 改燕麦单件质量时配方的原料件数按同一质量（2 kg）折算，否则加载期质量守恒拒收。
+    if (measured === 'item_oats') tableOfKind(raw, 'recipe').rows.recipe_pound_oat_meal.inputs.groups[0][0].qty = Math.round(2 / mass); }, root);
   const a = g.menu(null).affordances.find((x) => x.act === 'act_choose_origin');
   assert.ok(a.slots.lodge.some((_, i) => g.act({ act: a.act, slots: { species: 0, origin: 0, place: 0, lodge: i } }).ok), '有一个落脚处被接受');
   const residents = Object.keys(g.state.minds).sort();
@@ -45,12 +48,12 @@ async function saltBid(mass, priced) {
     const coin = accountsOf(g.engine, g.state, buyer).find((x) => x.resource.startsWith('res_coin')).resource;
     const r = runTransaction(g.engine, g.state, (tx) => {
       const wantTo = openAccount(g.engine, g.state, seller, { kind: coin }, 'purpose_general', tx);
-      // 盐故意标得很贵（100 克 40 铜），燕麦 2 件（1 千克）3 铜：花钱成本里盐占一大份，和按质量分明显不同。盐的件数按单件质量折。
+      // 盐故意标得很贵（100 克 40 铜），燕麦 1 千克 3 铜：花钱成本里盐占一大份，和按质量分明显不同。两样的件数都按单件质量折。
       /** @type {Array<[string, number, number]>} 资源、件数、要价 */
-      const asks = [['res_salt', Math.round(0.1 / mass), 40], ['res_oats', 2, 3]];
-      for (const [resource, qty, price] of asks) {
-        const from = openAccount(g.engine, g.state, seller, { kind: resource }, 'purpose_general', tx);
-        post(g.engine, g.state, { legs: [{ source: 'src_genesis', resource, qty }, { account: from, delta: qty }], reason: 'verb_grant' }, tx);
+      const asks = [['res_salt', Math.round(0.1 / (measured === 'item_salt' ? mass : massKg('item_salt'))), 40], ['res_oats', Math.round(1 / (measured === 'item_oats' ? mass : massKg('item_oats'))), 3]];
+      for (const [goods, qty, price] of asks) {
+        const from = openAccount(g.engine, g.state, seller, { kind: goods }, 'purpose_general', tx);
+        post(g.engine, g.state, { legs: [{ source: 'src_genesis', resource: goods, qty }, { account: from, delta: qty }], reason: 'verb_grant' }, tx);
         postOffer(g.engine, g.state, { from, qty, wantTo, wantQty: price, expiresAtMinute: null }, tx);
       }
     });
@@ -60,21 +63,35 @@ async function saltBid(mass, priced) {
   const lacking = (id) => ({ ...courses.find((c) => c.row.id === id), s: ONE8 });
   const home = rowsOf(g)[buyer].homePlace;
   const known = { [home]: { bneed_salt: { item: 'item_salt', won: 1, lost: 0 }, bneed_satiety: { item: 'item_oats', won: 1, lost: 0 } } };
-  reconcileBids(g.engine, g.state, buyer, now, [lacking('bneed_salt')], courses, known, now + 600, []);
-  const offer = g.state.tradeOffers.offers.find((o) => o.maker === buyer && o.status === 'open' && o.want.resource === 'res_salt');
+  reconcileBids(g.engine, g.state, buyer, now, [lacking(need)], courses, known, now + 600, []);
+  const offer = g.state.tradeOffers.offers.find((o) => o.maker === buyer && o.status === 'open' && o.want.resource === resource);
   assert.ok(offer, '挂出了求购单');
-  return { coins: offer.give.qty, kg: offer.want.qty * mass };
+  return { coins: Number(offer.give.qty), kg: Number(offer.want.qty) * mass };
 }
 
+const SALT = { need: 'bneed_salt', resource: 'res_salt', measured: 'item_salt' };
 for (const priced of [false, true]) {
   test(`盐按 1 克或按 20 克计量（${priced ? '有参照价：按花钱成本分' : '无参照价：按物理质量分'}）：盐单出的钱与要的质量同一量级`, async (t) => {
     const unit = massKg('item_salt');
-    const small = await saltBid(unit, priced);
-    const big = await saltBid(unit * 20, priced);
+    const small = await bidFor(SALT, unit, priced);
+    const big = await bidFor(SALT, unit * 20, priced);
     t.diagnostic(JSON.stringify([small, big]));
     if (priced) assert.ok(small.coins > 1, `贵盐按成本分到的钱多于一枚 ${JSON.stringify(small)}`);
     // 大单位下件数向上取整（要得多一点），钱与质量各至多差这点零头：钱差一枚、质量差一件大单位。
     assert.ok(Math.abs(small.coins - big.coins) <= 1, JSON.stringify([small, big]));
     assert.ok(Math.abs(small.kg - big.kg) <= unit * 20, JSON.stringify([small, big]));
+  });
+}
+
+// 致死口粮（李白 12-05 裁定 #121 甲）：燕麦按 1 克与按 500 克计量，求购单的钱与质量同一量级；成交批量不随单位变细。
+const OATS = { need: 'bneed_satiety', resource: 'res_oats', measured: 'item_oats' };
+for (const priced of [false, true]) {
+  test(`致死口粮按 1 克或按 500 克计量（${priced ? '有参照价' : '无参照价'}）：出的钱与要的质量同一量级`, async (t) => {
+    const unit = massKg('item_oats');
+    const small = await bidFor(OATS, unit, priced);
+    const big = await bidFor(OATS, unit * 500, priced);
+    t.diagnostic(JSON.stringify([small, big]));
+    assert.ok(Math.abs(small.coins - big.coins) <= 1, JSON.stringify([small, big]));
+    assert.ok(Math.abs(small.kg - big.kg) <= unit * 500, JSON.stringify([small, big]));
   });
 }

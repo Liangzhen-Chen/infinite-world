@@ -115,13 +115,13 @@ test('2 起始物逐件/散货分界：每个来历——逐件物实例数 = lo
     const accts = g.views.accountsOf(a);
     const instAccts = accts.filter((x) => x.key.startsWith('lot_i_'));
     assert.equal(instAccts.length, wantInst, `origin ${i}`);
-    assert.ok(instAccts.every((x) => x.balance === 1));
+    assert.ok(instAccts.every((x) => Number(x.balance) === 1));
     const instIds = instAccts.map((x) => x.key.slice('lot_i_'.length)).sort();
     const placed = avatarEdges(g).filter((e) => e.kind !== SEAT).map((e) => e.subject).sort();
     assert.deepEqual(placed, instIds, `origin ${i}: every instance placed exactly once`);
     for (const x of list.filter((y) => !isInst(y.item))) {
       const res = Object.keys(VOCAB.resource.entries).find((k) => VOCAB.resource.entries[k][OUTFIT.resourceItemField] === x.item);
-      assert.equal(accts.filter((y) => y.resource === res).reduce((s, y) => s + y.balance, 0), x.n);
+      assert.equal(accts.filter((y) => y.resource === res).reduce((s, y) => s + Number(y.balance), 0), x.n);
     }
     const total = list.reduce((s, x) => s + x.n, 0);
     // 起始物从外来者储备划拨（李白 12-01 裁定，msg_a03e2621465d）：累计 = 清单所涉各资源的储备全额之和，余额之和 = 全额 − 总件数。
@@ -130,7 +130,7 @@ test('2 起始物逐件/散货分界：每个来历——逐件物实例数 = lo
     const full = kinds.reduce((s, r) => s + reserve[r], 0);
     assert.equal(kinds.reduce((s, r) => s + reserveLeft(g.state, r), 0), full - total);
     const genesis = Object.entries(g.state.ledgerTotals).filter(([r]) => list.some((x) => VOCAB.resource.entries[r] && VOCAB.resource.entries[r][OUTFIT.resourceItemField] === x.item))
-      .reduce((s, [, byCode]) => s + byCode[OUTFIT.source].cumulative, 0);
+      .reduce((s, [, byCode]) => s + Number(byCode[OUTFIT.source].cumulative), 0);
     // 常住居民住处器具（ALIVE-1 × 未物化储备，李白 12-02 批甲）第 0 日也经开局来源存进各县储备：累计另加清单所涉资源的住处器具全额（住处份数 × 每份件数，从人物表与 starter_kit 推）。
     const home = homeKitReserve();
     const homeFull = Object.keys(home).filter((r) => list.some((x) => VOCAB.resource.entries[r][OUTFIT.resourceItemField] === x.item)).reduce((s, r) => s + home[r], 0);

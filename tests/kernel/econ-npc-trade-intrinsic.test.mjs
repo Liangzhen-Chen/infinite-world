@@ -9,13 +9,12 @@ import { saveSlot, loadSlot, replay_apply } from '../../server-plugin/index.mjs'
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { postOffer } from '../../server-plugin/rules/economy/offers.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
-import { accountsOf, isSpendable, openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
+import { isSpendable, openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
 import { bidTotal, sellSurplus } from '../../server-plugin/rules/economy/trade-mind.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
 import { kindOfEntity } from '../../server-plugin/kernel/storage.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { valuation } from '../../server-plugin/rules/economy/valuation.mjs';
-import { tradeRecords } from '../../server-plugin/rules/economy/trade.mjs';
 import { needCourses } from '../../server-plugin/rules/status/need.mjs';
 import { pieceRelief } from '../../server-plugin/rules/status/ingest.mjs';
 import { perceivedAt8 } from '../../server-plugin/rules/status/urge.mjs';
@@ -23,6 +22,7 @@ import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
 import { householdOf, pantryOf } from '../../server-plugin/rules/economy/surplus.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld, rowsOf, held, loseStaple, lifeLog, dead } from '../support/alive1-world.mjs';
+import { accountsOf, tradeRecords } from '../support/ledger-num.mjs';
 
 const ROOTS = [];
 after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });
@@ -31,8 +31,10 @@ const open = (tag) => { const root = testTempRoot(tag); ROOTS.push(root); return
 const COIN = 'res_coin_civic';
 const OATS = 'res_oats';
 const ONE8 = 100000000n;
-const ok = (r) => assert.equal(r.ok, true, JSON.stringify(r));
-const offers = (g) => [...(g.state.tradeOffers?.offers ?? []), ...Object.values(g.state.tradeOffersClosed ?? {})].sort((a, b) => a.seq - b.seq);
+const ok = (r) => assert.equal(r.ok, true, JSON.stringify(r, (k, v) => (typeof v === 'bigint' ? String(v) : v)));
+// 账簿里两腿 qty 记十进制串：读进来按数比对。
+const num = (o) => ({ ...o, give: { ...o.give, qty: Number(o.give.qty) }, want: { ...o.want, qty: Number(o.want.qty) } });
+const offers = (g) => [...(g.state.tradeOffers?.offers ?? []), ...Object.values(g.state.tradeOffersClosed ?? {})].map(num).sort((a, b) => a.seq - b.seq);
 const openBids = (g, who) => offers(g).filter((o) => o.maker === who && o.status === 'open' && (o.expiresAtMinute === null || o.expiresAtMinute > clockMinute(g.engine, g.state)));
 const worth = (g, place) => valuation(g.engine, g.state, g.engine.vocab.families.resource.entries[OATS].item, { place, basis: COIN });
 
@@ -108,6 +110,9 @@ function expectedBid(g, who, w, each = null) {
     const last = ceil((c.awake * days) / ONE8, piece);
     if (last > n) n = last;
   }
+  // 李白 12-05 裁定 #121 甲：一枚钱换多件，q = max(填平亏空, min(n, ⌊n ÷ w⌋))。
+  const perCoin = n / BigInt(w) < n ? n / BigInt(w) : n;
+  if (perCoin > q) q = perCoin;
   const share = ceil(BigInt(w) * q, n);
   const cap = share < BigInt(w) ? share : BigInt(w);
   const ref = each === null ? null : BigInt(each) * q;
@@ -425,8 +430,8 @@ test('10. 别处的单、定向给别人的单不当参照价', async () => {
 test('11. 没有钱出不了价：直接拒，不给一个超过余额的 1', async () => {
   // 定点常数随引擎加载装入：自己开一局，单跑本条也成立。
   await open('npc-trade-nofunds-');
-  assert.throws(() => bidTotal(0, 1, 1, null, ONE8), (e) => Object(e).code === 'E-EFF-PARAM');
-  assert.equal(bidTotal(1, 1, 1, null, ONE8), 1);
+  assert.throws(() => bidTotal(0n, 1n, 1n, null, ONE8), (e) => Object(e).code === 'E-EFF-PARAM');
+  assert.equal(bidTotal(1n, 1n, 1n, null, ONE8), 1n);
 });
 
 test('12. 没有卖家时两个买方各出各的价，不互相抬', async () => {

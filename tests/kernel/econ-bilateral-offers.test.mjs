@@ -10,10 +10,10 @@ import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { canonical } from '../../server-plugin/kernel/storage.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
-import { accountsOf, openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
+import { openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { valuation } from '../../server-plugin/rules/economy/valuation.mjs';
-import { bilateralTrade, tradeRecords } from '../../server-plugin/rules/economy/trade.mjs';
+import { bilateralTrade } from '../../server-plugin/rules/economy/trade.mjs';
 import { postOffer, acceptOffer, cancelOffer } from '../../server-plugin/rules/economy/offers.mjs';
 import { zoneAt } from '../../server-plugin/rules/place/zone.mjs';
 import { residentsOf } from '../../server-plugin/rules/gen/residents.mjs';
@@ -22,6 +22,7 @@ import { controlledEntities } from '../../server-plugin/rules/social/control.mjs
 import { express } from '../support/express.mjs';
 import { bootRaw } from '../support/raw-boot.mjs';
 import { testTempRoot, removeTempRoot } from '../support/temp-root.mjs';
+import { accountsOf, tradeRecords } from '../support/ledger-num.mjs';
 
 const ROOTS = [];
 const root = (tag) => { const r = testTempRoot(tag); ROOTS.push(r); return r; };
@@ -43,8 +44,8 @@ const balOf = (g, account) => accountsOf(g.engine, g.state, account.split(SEP)[0
 const acct = (g, who, res) => accountsOf(g.engine, g.state, who).filter((a) => a.resource === res && a.balance > 0).reduce((x, y) => (y.balance > x.balance ? y : x)).account;
 const recv = (who, from) => [who, ...from.split(SEP).slice(1)].join(SEP);
 const worth = (g, place) => valuation(g.engine, g.state, ITEM, { place, basis: COIN });
-const ok = (r) => assert.equal(r.ok, true, JSON.stringify(r));
-const refused = (r, code, name) => assert.deepEqual([r.ok, r.code], [false, code], `${name}: ${JSON.stringify(r)}`);
+const ok = (r) => assert.equal(r.ok, true, JSON.stringify(r, (k, v) => (typeof v === 'bigint' ? String(v) : v)));
+const refused = (r, code, name) => assert.deepEqual([r.ok, r.code], [false, code], `${name}: ${JSON.stringify(r, (k, v) => (typeof v === 'bigint' ? String(v) : v))}`);
 const ledgerOf = (g) => { const s = JSON.parse(canonical(g.state)); return LEDGER_KEYS.map((k) => s[k]); };
 const offer = (g, id) => [...g.state.tradeOffers.offers, ...Object.values(g.state.tradeOffersClosed ?? {})].find((o) => o.id === id);
 
@@ -102,7 +103,7 @@ test('1. 玩家 ↔ NPC：NPC 经规则层挂公开要约，玩家 submitProposa
   const now = clockMinute(g.engine, g.state);
   assert.deepEqual(posted.out, {
     id: 'offer_0', seq: 0, maker: a, counterparty: null, place,
-    give: { account: give, resource: RATION, qty: 2 }, want: { toAccount: wantTo, resource: COIN, qty: 6 },
+    give: { account: give, resource: RATION, qty: 2n }, want: { toAccount: wantTo, resource: COIN, qty: 6n },
     createdAtMinute: now, expiresAtMinute: null, closedAtMinute: null, status: 'open',
   });
   assert.equal(sumOf(g, a, RATION), 20, '挂单不扣、不锁');

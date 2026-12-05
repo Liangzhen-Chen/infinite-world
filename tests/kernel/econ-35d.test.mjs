@@ -5,9 +5,9 @@ import assert from 'node:assert/strict';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { die } from '../../server-plugin/rules/body/death.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
-import { tradeRecords } from '../../server-plugin/rules/economy/trade.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld, dead, townOf } from '../support/alive1-world.mjs';
+import { tradeRecords } from '../support/ledger-num.mjs';
 
 const ROOT = testTempRoot('econ-35d-');
 after(() => removeTempRoot(ROOT));

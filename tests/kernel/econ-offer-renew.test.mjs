@@ -48,7 +48,7 @@ test('renewOffer 只延到期时刻：号、账户、数量不变；别人、不
   const renew = (by, expiresAtMinute) => tx(g, (t) => renewOffer(g.engine, g.state, { offer: posted.id, by, expiresAtMinute }, t));
   const next = g.state.tradeOffers.next;
   assert.equal(renew(a, now + 9).ok, true);
-  assert.deepEqual(g.state.tradeOffers.offers.find((o) => o.id === posted.id), { ...posted, expiresAtMinute: now + 9 });
+  assert.deepEqual(g.state.tradeOffers.offers.find((o) => o.id === posted.id), { ...posted, give: { ...posted.give, qty: String(posted.give.qty) }, want: { ...posted.want, qty: String(posted.want.qty) }, expiresAtMinute: now + 9 });
   assert.equal(g.state.tradeOffers.next, next, '没有开新号');
   assert.equal(renew(b, now + 20).code, 'E-ACT-PRECONDITION', '别人续不了');
   assert.equal(renew(a, now + 9).code, 'E-EFF-PARAM', '到期时刻没往后');

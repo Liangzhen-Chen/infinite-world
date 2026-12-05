@@ -9,7 +9,7 @@ import { init, saveSlot, loadSlot, replay_apply } from '../../server-plugin/inde
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
-import { accountsOf, openAccount, post, lotSpot, lotCostBasis, transfer } from '../../server-plugin/rules/economy/ledger.mjs';
+import { openAccount, post, lotSpot, transfer } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { loadOf, moveSpeedOf } from '../../server-plugin/rules/body/load.mjs';
 import { holdingsOf, holdersOf, openHolding } from '../../server-plugin/rules/social/holdings.mjs';
@@ -18,6 +18,7 @@ import { zoneAt } from '../../server-plugin/rules/place/zone.mjs';
 import { express } from '../support/express.mjs';
 import { bootRaw, tableOfKind } from '../support/raw-boot.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
+import { accountsOf, lotCostBasis } from '../support/ledger-num.mjs';
 
 const ROOTS = [];
 const root = (tag) => { const r = testTempRoot(tag); ROOTS.push(r); return r; };
@@ -230,7 +231,7 @@ test('5. 放下的容器不再盛水（take 没地方）：只放锅则取量 = 
   assert.equal(stow(g, who, 'put', POT).ok, true);
   let r = takeIt();
   assert.equal(r.ok, true, JSON.stringify(r));
-  assert.equal(sumOf(g, who, WATER), 12, '锅放下了：两只罐各 6 件');
+  assert.equal(sumOf(g, who, WATER), 3000, '锅放下了：两只罐各 1500 件');
   // 罐装着水，不能放下；水账户本身不能散放。
   const before = snap(g);
   refused(stow(g, who, 'put', JAR, 1, 0), 'E-ACT-PRECONDITION');
@@ -241,7 +242,7 @@ test('5. 放下的容器不再盛水（take 没地方）：只放锅则取量 = 
   assert.equal(stow(g, who, 'pick', POT).ok, true);
   r = takeIt();
   assert.equal(r.ok, true, JSON.stringify(r));
-  assert.equal(sumOf(g, who, WATER), 24);
+  assert.equal(sumOf(g, who, WATER), 6000);
   refused(stow(g, who, 'put', POT), 'E-ACT-PRECONDITION'); // 24 件装满：锅里也有水
   // 重开一局：三件容器全放下后取水被拒。
   const b = await boot('stow-take2-');
@@ -257,7 +258,7 @@ test('5. 放下的容器不再盛水（take 没地方）：只放锅则取量 = 
   const jars = grant(full.g, full.who, JAR, 2);
   const fm = full.g.menu(full.who).affordances.find((a) => a.act === 'act_take_stock');
   assert.equal(full.g.act({ act: 'act_take_stock', slots: { point: fm.slots.point.indexOf(point), stock: 0, method: 0 }, numbers: { minutes: 1 } }).ok, true);
-  assert.equal(sumOf(full.g, full.who, WATER), 12, '两只散货罐各 6 件');
+  assert.equal(sumOf(full.g, full.who, WATER), 3000, '两只散货罐各 1500 件');
   const fullBefore = snap(full.g);
   refused(full.g.submitProposal({ effects: [stowFx(full.who, jars, 1, 'stowdir_put')] }), 'E-ACT-PRECONDITION');
   refused(full.g.submitProposal({ effects: [stowFx(full.who, jars, 2, 'stowdir_put')] }), 'E-ACT-PRECONDITION');

@@ -35,7 +35,7 @@ export function newcomerReserve() {
 /** 某个地点名下某资源的未物化储备余额（各批次合计）。 */
 export function reserveLeft(state, res, place = 'loc_world') {
   const { purpose } = ruleOf('economy/ledger.json', 'unmaterialized');
-  return Object.values(state.accounts?.[place]?.[purpose]?.[res] ?? {}).reduce((s, n) => s + n, 0);
+  return Object.values(state.accounts?.[place]?.[purpose]?.[res] ?? {}).reduce((s, n) => s + Number(n), 0);
 }
 
 // 开局住处那份（rules.gen.homeProvision 所指 starter_kit 条目；ALIVE-1）：器具按住处份数精确可算，口粮按物种上界存、按真实身体实发，测试只核守恒与不铸新。

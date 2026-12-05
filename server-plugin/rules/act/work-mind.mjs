@@ -10,7 +10,7 @@
 import { KernelError } from '../../kernel/errors.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { craftCost, fixedToolsAt, hasTool, inputGroups, outputRows, reachable } from '../item/craft.mjs';
-import { accountsOf, isHeapProduct, isPiece, isSpendable, lotSpot, parseAccount, physicalItemOf, vocabEntry } from '../economy/ledger.mjs';
+import { accountsOf, isHeapProduct, isPiece, isSpendable, lotSpot, parseAccount, physicalItemOf, vocabEntry, countNumber, minQty } from '../economy/ledger.mjs';
 import { offerHere, offerOrNull, offersFacing } from '../economy/offers.mjs';
 import { demandAt, goodsSpare, maySell, wantsOf } from '../economy/trade-mind.mjs';
 import { marketDay, ownedCount } from '../economy/surplus.mjs';
@@ -27,7 +27,7 @@ import { unslowedPieces } from '../travel/trip.mjs';
 /** @typedef {import('../economy/trade-mind.mjs').TradeMindEngine & import('../item/craft.mjs').CraftEngine} WorkEngine */
 /** @typedef {import('../economy/offers.mjs').Offer} Offer */
 /** @typedef {import('../status/need.mjs').NeedCourse} Course */
-/** 一步：做哪张单、原语、做完整张单预计还要几分钟、报价件数。 @typedef {{offer: string, effects: Array<Record<string, unknown>>, minutes: number, pay: number, seq: number}} Step */
+/** 一步：做哪张单、原语、做完整张单预计还要几分钟、报价件数。 @typedef {{offer: string, effects: Array<Record<string, unknown>>, minutes: number, pay: bigint, seq: number}} Step */
 
 /** 拿起的方向条目代号（stow_direction 里 handler 为 pick 的那条）。 @param {WorkEngine} engine @returns {string} */
 export function pickDirection(engine) {
@@ -50,25 +50,25 @@ function minutesTo(engine, state, id, place) {
   }
 }
 
-/** 这些账户里某物品的件数。 @param {ReadonlyArray<{item: string, balance: number}>} xs @param {string} item */
-const countOf = (xs, item) => xs.filter((a) => a.item === item).reduce((n, a) => n + a.balance, 0);
+/** 这些账户里某物品的件数。 @param {ReadonlyArray<{item: string, balance: bigint}>} xs @param {string} item */
+const countOf = (xs, item) => xs.filter((a) => a.item === item).reduce((n, a) => n + a.balance, 0n);
 
 /** 账户串 → 物品与余额（非实物略去）。 @param {WorkEngine} engine @param {object} state @param {readonly string[]} accounts */
 function lotsOf(engine, state, accounts) {
   return accounts.flatMap((account) => {
     const { holder, resource } = parseAccount(engine, account);
     const item = physicalItemOf(engine, resource);
-    const balance = accountsOf(engine, state, holder).find((a) => a.account === account)?.balance ?? 0;
-    return item === null || balance < 1 ? [] : [{ account, item, balance }];
+    const balance = accountsOf(engine, state, holder).find((a) => a.account === account)?.balance ?? 0n;
+    return item === null || balance < 1n ? [] : [{ account, item, balance }];
   });
 }
 
 /** 本人名下可支配的账户串。 @param {WorkEngine} engine @param {object} state @param {string} id */
-const ownAccounts = (engine, state, id) => accountsOf(engine, state, id).filter((a) => a.balance > 0 && isSpendable(engine, a.purpose)).map((a) => a.account);
+const ownAccounts = (engine, state, id) => accountsOf(engine, state, id).filter((a) => a.balance > 0n && isSpendable(engine, a.purpose)).map((a) => a.account);
 
-/** 去哪儿做：眼前工具齐就在这儿；否则聚落 town 里固定配齐工具、走得到的地点中最近的。 @param {WorkEngine} engine @param {object} state @param {string} id @param {string | undefined} town @param {ReturnType<typeof inputGroups>} tools @param {ReadonlyArray<{item: string, balance: number}>} pool @param {ReadonlyArray<{item: string, balance: number}>} carried */
+/** 去哪儿做：眼前工具齐就在这儿；否则聚落 town 里固定配齐工具、走得到的地点中最近的。 @param {WorkEngine} engine @param {object} state @param {string} id @param {string | undefined} town @param {ReturnType<typeof inputGroups>} tools @param {ReadonlyArray<{item: string, balance: bigint}>} pool @param {ReadonlyArray<{item: string, balance: bigint}>} carried */
 function workplace(engine, state, id, town, tools, pool, carried) {
-  const fits = (/** @type {ReadonlyArray<{item: string, balance: number}>} */ have, /** @type {readonly string[]} */ fixed) => tools.every((g) => g.some((t) => t.items.some((it) => hasTool(have, fixed, it, t.qty))));
+  const fits = (/** @type {ReadonlyArray<{item: string, balance: bigint}>} */ have, /** @type {readonly string[]} */ fixed) => tools.every((g) => g.some((t) => t.items.some((it) => hasTool(have, fixed, it, t.qty))));
   const here = placeOf(engine, state, id);
   if (here !== null && fits(pool, fixedToolsAt(engine, state, here))) return { place: here, minutes: 0 };
   if (town === undefined) return null;
@@ -104,12 +104,12 @@ function craftStep(engine, state, id, o, recipe, courses, at) {
       need.push(hit);
     }
     const out = cost.outputs.find((x) => x.item === goods);
-    const kept = out === undefined ? 0 : out.made - out.spilled;
+    const kept = BigInt(out === undefined ? 0 : out.made - out.spilled);
     const rest = countOf(carried, goods) + kept - o.want.qty;
-    if (kept < o.want.qty || rest < 1) continue;
-    /** 耗料、出货、交割合起来的增减。 @type {Map<string, number>} */
+    if (kept < o.want.qty || rest < 1n) continue;
+    /** 耗料、出货、交割合起来的增减。 @type {Map<string, bigint>} */
     const change = new Map([[o.want.resource, kept - o.want.qty]]);
-    for (const { item, qty } of need) { const r = resourceOfItem(engine, item); change.set(r, (change.get(r) ?? 0) - qty); }
+    for (const { item, qty } of need) { const r = resourceOfItem(engine, item); change.set(r, (change.get(r) ?? 0n) - BigInt(qty)); }
     if (!maySell(engine, state, id, o, change, courses, at)) return null;
     const tools = groups.filter((g) => g.every((x) => !x.consumed));
     const spot = workplace(engine, state, id, governorOf(engine, state, String(o.place))?.org, tools, pool, carried);
@@ -124,7 +124,7 @@ function craftStep(engine, state, id, o, recipe, courses, at) {
     if (short !== undefined) {
       const from = pool.find((a) => a.item === short.item && lotSpot(engine, state, a.account) !== null);
       if (from === undefined) return null;
-      const qty = Math.min(from.balance, short.qty - countOf(carried, short.item));
+      const qty = countNumber(minQty(from.balance, BigInt(short.qty) - countOf(carried, short.item)));
       return step([{ op: 'stow', actor: id, account: from.account, qty, direction: pickDirection(engine) }, { op: 'time', minutes: Number(stow) }]);
     }
     if (away) return step([{ op: 'walk', actor: id, place: spot.place }]);
@@ -138,7 +138,7 @@ function stepFor(engine, state, id, o, courses, at, taken) {
   if (goods === null || o.place === null) return null;
   const carried = lotsOf(engine, state, ownAccounts(engine, state, id).filter((a) => lotSpot(engine, state, a) === null));
   const rest = countOf(carried, goods) - o.want.qty;
-  if (rest >= 1 && carried.some((a) => a.item === goods && a.balance >= o.want.qty)) {
+  if (rest >= 1n && carried.some((a) => a.item === goods && a.balance >= o.want.qty)) {
     // 已在挂单处还没交割掉（买主不在等），不再守着。
     const minutes = taken && maySell(engine, state, id, o, new Map([[o.want.resource, -o.want.qty]]), courses, at) ? minutesTo(engine, state, id, o.place) : null;
     return minutes === null || minutes === 0 ? null : { offer: o.id, effects: [{ op: 'walk', actor: id, place: o.place }], minutes, pay: o.give.qty, seq: o.seq };
@@ -166,8 +166,8 @@ export function workStep(engine, state, id, job, courses, at) {
     .filter((o) => o.maker !== id && offerHere(engine, state, id, o) && offerHere(engine, state, o.maker, o))
     .flatMap((o) => inTime(o, stepFor(engine, state, id, o, courses, at, false)) ?? [])
     .sort((a, b) => {
-      const x = BigInt(a.pay) * BigInt(b.minutes);
-      const y = BigInt(b.pay) * BigInt(a.minutes);
+      const x = a.pay * BigInt(b.minutes);
+      const y = b.pay * BigInt(a.minutes);
       return x > y ? -1 : x < y ? 1 : a.seq - b.seq;
     })[0] ?? null;
 }
@@ -222,37 +222,37 @@ function skilled(engine, state, id) {
 /** 本人是不是有手艺可接活的人（做得出某张要从原料堆取料的配方）：集日值得去市集看看有没有人要。 @param {WorkEngine} engine @param {object} state @param {string} id @returns {boolean} */
 export const hasCraft = (engine, state, id) => skilled(engine, state, id).some((recipe) => outputRows(engine, recipe).some((x) => recipeFor(engine, state, id, resourceOfItem(engine, x.item)) !== null));
 
-/** 随身的这种货够不够交这么多：散货够数、交出后手上还剩、自家仍不缺。 @param {WorkEngine} engine @param {object} state @param {string} id @param {string} resource @param {number} qty */
+/** 随身的这种货够不够交这么多：散货够数、交出后手上还剩、自家仍不缺。 @param {WorkEngine} engine @param {object} state @param {string} id @param {string} resource @param {bigint} qty */
 function stocked(engine, state, id, resource, qty) {
-  const carried = accountsOf(engine, state, id).filter((a) => a.resource === resource && a.balance > 0 && isSpendable(engine, a.purpose) && lotSpot(engine, state, a.account) === null);
-  const all = carried.reduce((n, a) => n + a.balance, 0);
-  const bulk = carried.filter((a) => !isPiece(engine, a.account)).reduce((n, a) => n + a.balance, 0);
+  const carried = accountsOf(engine, state, id).filter((a) => a.resource === resource && a.balance > 0n && isSpendable(engine, a.purpose) && lotSpot(engine, state, a.account) === null);
+  const all = carried.reduce((n, a) => n + a.balance, 0n);
+  const bulk = carried.filter((a) => !isPiece(engine, a.account)).reduce((n, a) => n + a.balance, 0n);
   return bulk >= qty && all > qty && ownedCount(engine, state, id, resource) - qty >= wantsOf(engine, state, id, String(physicalItemOf(engine, resource)));
 }
 
 /**
  * 看过市集之后本人记着的未满足求购（见文件头）。不在市集上原样返回。
- * @param {WorkEngine} engine @param {object} state @param {string} id @param {string} market @param {number} at @param {ReadonlyArray<Course>} courses @param {Readonly<Record<string, number>>} before @returns {Record<string, number>}
+ * @param {WorkEngine} engine @param {object} state @param {string} id @param {string} market @param {number} at @param {ReadonlyArray<Course>} courses @param {Readonly<Record<string, string>>} before @returns {Record<string, string>}
  */
 export function ordersSeen(engine, state, id, market, at, courses, before) {
-  /** @type {Record<string, number>} */
+  /** @type {Record<string, string>} */
   const next = { ...before };
   const seen = demandAt(engine, state, id, market, at);
   if (seen === null) return next;
   if (marketDay(engine, at).open) {
-    for (const resource of Object.keys(before)) if (!seen.has(resource) && goodsSpare(engine, state, id, resource, courses) > 0) delete next[resource];
+    for (const resource of Object.keys(before)) if (!seen.has(resource) && goodsSpare(engine, state, id, resource, courses) > 0n) delete next[resource];
   }
-  for (const [resource, qty] of seen) if (recipeFor(engine, state, id, resource) !== null) next[resource] = qty;
+  for (const [resource, qty] of seen) if (recipeFor(engine, state, id, resource) !== null) next[resource] = String(qty);
   return next;
 }
 
 /**
  * 为记着的求购备货的下一步（见文件头）；够了、做不了或背不动为 null。
- * @param {WorkEngine} engine @param {object} state @param {string} id @param {Readonly<Record<string, number>>} orders @returns {Array<Record<string, unknown>> | null}
+ * @param {WorkEngine} engine @param {object} state @param {string} id @param {Readonly<Record<string, string>>} orders @returns {Array<Record<string, unknown>> | null}
  */
 export function supplyStep(engine, state, id, orders) {
   for (const resource of Object.keys(orders).sort()) {
-    if (stocked(engine, state, id, resource, orders[resource])) continue;
+    if (stocked(engine, state, id, resource, BigInt(orders[resource]))) continue;
     const goods = String(physicalItemOf(engine, resource));
     if (unslowedPieces(engine, state, id, Number(dim(engine, null, 'item', goods, 'massKg').value), 1) < 1) continue;
     const recipe = recipeFor(engine, state, id, resource);
@@ -272,16 +272,16 @@ function batchStep(engine, state, id, recipe) {
     if (g.some((x) => x.items.some((item) => countOf(carried, item) >= x.qty))) continue;
     for (const { items, qty } of g) {
       for (const item of items) {
-        const short = qty - countOf(carried, item);
+        const short = BigInt(qty) - countOf(carried, item);
         const stored = pool.find((a) => a.item === item && lotSpot(engine, state, a.account) !== null);
         if (stored !== undefined) {
           const { minutes } = Object(ruleValue(engine.docData, 'social', 'stow'));
-          return [{ op: 'stow', actor: id, account: stored.account, qty: Math.min(stored.balance, short), direction: pickDirection(engine) }, { op: 'time', minutes: Number(minutes) }];
+          return [{ op: 'stow', actor: id, account: stored.account, qty: countNumber(minQty(stored.balance, short)), direction: pickDirection(engine) }, { op: 'time', minutes: Number(minutes) }];
         }
         const from = sourcesOf(engine, state, id, town, item)[0];
         if (from === undefined) continue;
         if (from.minutes > 0) return [{ op: 'walk', actor: id, place: from.place }];
-        const take = gatherHere(engine, state, id, from.place, from.d, short);
+        const take = gatherHere(engine, state, id, from.place, from.d, countNumber(short));
         if (take !== null) return [take.effect];
       }
     }

@@ -23,13 +23,13 @@ import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { awake, can } from '../body/action-capacity.mjs';
 import { outfitRule } from '../social/outfit.mjs';
 import { SOCIAL, holdingsOf, holdersOf, openHolding, closeHolding } from '../social/holdings.mjs';
-import { LEDGER, accountsOf, isSpendable, lotSpot, openAccount, parseAccount, physicalItemOf, post, postPickup, takePairs } from '../economy/ledger.mjs';
+import { LEDGER, accountsOf, isSpendable, lotSpot, openAccount, parseAccount, physicalItemOf, post, postPickup, takePairs, qtyOf, factQty } from '../economy/ledger.mjs';
 import { zoneAt } from './zone.mjs';
 import { withinReach } from './reach.mjs';
 import { drawnContainers, containerKey } from './resource-field.mjs';
 
 /** 本文件读的 engine 字段：取用与装载要的（StockEngine）加持有写者要的（SocialEngine）。 @typedef {import('./resource-field.mjs').StockEngine & import('../social/holdings.mjs').SocialEngine} StowEngine */
-/** 一次存放的计划：谁、哪个账户（解析后）、几件、落点（放下是行动者此刻的格，拿起是 null）、要关或要开的持有边。 @typedef {{actor: string, holder: string, account: string, key: string, resource: string, purpose: string, balance: number, qty: number, spot: import('../economy/ledger.mjs').Spot | null, closeEdge: string | null, openCarry: {subject: string, kind: string} | null, move: boolean, reason: string, handler: string}} StowPlan */
+/** 一次存放的计划：谁、哪个账户（解析后）、几件、落点（放下是行动者此刻的格，拿起是 null）、要关或要开的持有边。 @typedef {{actor: string, holder: string, account: string, key: string, resource: string, purpose: string, balance: bigint, qty: bigint, spot: import('../economy/ledger.mjs').Spot | null, closeEdge: string | null, openCarry: {subject: string, kind: string} | null, move: boolean, reason: string, handler: string}} StowPlan */
 
 const STOW = 'stow';
 const STOW_FAMILY = 'stow_direction';
@@ -68,8 +68,10 @@ function requireEmptyContainer(engine, state, p, instance) {
     if (loaded.has(containerKey(instance, 0))) throw refuse(`${instance} is holding what was drawn into it, empty it before putting it down`, { reason: 'why_container_not_empty' });
     return;
   }
-  for (let i = p.balance - p.qty; i < p.balance; i++) {
-    if (loaded.has(containerKey(p.account, i))) throw refuse(`${p.resource}: the ones to put down hold what was drawn into them, empty them first`, { reason: 'why_container_not_empty' });
+  // 只看装着东西的那几件（与账户件数无关）：序号落在要放下的末尾 qty 件里即拒。
+  for (const key of loaded) {
+    const [sort, idx] = JSON.parse(key);
+    if (sort === p.account && BigInt(idx) >= p.balance - p.qty && BigInt(idx) < p.balance) throw refuse(`${p.resource}: the ones to put down hold what was drawn into them, empty them first`, { reason: 'why_container_not_empty' });
   }
 }
 
@@ -151,8 +153,8 @@ const HANDLERS = {
  */
 function planStow(engine, state, effect) {
   const actor = String(effect.actor);
-  const qty = effect.qty;
-  if (typeof qty !== 'number' || !Number.isSafeInteger(qty) || qty < 1) throw new KernelError('E-EFF-PARAM', {}, 'stow.qty must be a positive safe integer');
+  const qty = qtyOf(effect.qty);
+  if (qty === null || qty < 1n) throw new KernelError('E-EFF-PARAM', {}, 'stow.qty must be a positive integer');
   const { holder, purpose, resource, key } = parseAccount(engine, effect.account);
   const text = String(effect.account);
   const entries = Object(Object(Object(engine.vocab).families)[STOW_FAMILY]).entries;
@@ -169,7 +171,7 @@ function planStow(engine, state, effect) {
   }
   const mine = holder === actor || (handler === TAKES_OTHERS && withinReach(engine, state, actor, text)) ? accountsOf(engine, state, holder).find((a) => a.account === text) : undefined;
   if (mine === undefined) throw refuse(`${text} is neither an open account of ${actor} nor lying within reach`, { reason: 'why_not_within_reach' });
-  if (qty > mine.balance) throw refuse(`${String(effect.account)} holds ${mine.balance}, not ${qty}`, { reason: 'why_not_enough', have: mine.balance, want: qty });
+  if (qty > mine.balance) throw refuse(`${String(effect.account)} holds ${mine.balance}, not ${qty}`, { reason: 'why_not_enough', have: factQty(mine.balance), want: factQty(qty) });
   if (!isSpendable(engine, purpose)) throw refuse(`${String(effect.account)} is set aside (${purpose}), its owner cannot move it`, { reason: 'why_set_aside' });
   if (physicalItemOf(engine, resource) === null) throw refuse(`${resource} is not a physical thing, it cannot be put down or picked up`, { reason: 'why_not_physical' });
   const here = posOf(engine, state, actor);

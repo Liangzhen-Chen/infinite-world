@@ -76,7 +76,7 @@ test('身毁慢重塑网页端到端：可观测进度、不重选来历、苏�
   };
   // 住处的口粮全背上，走到水井边。
   const grain = view.self.stored.find((/** @type {any} */ a) => a.resource === 'res_oats');
-  await act('act_stow_pick', { goods: grain.resource }, { qty: grain.balance });
+  await act('act_stow_pick', { goods: grain.resource }, { qty: Number(grain.balance) });
   await act('act_walk', { place: WELL }, {});
   for (let i = 0; view.self.reshape === null; i++) {
     assert.ok(i < MAX_DAYS, '不吃不喝应当身毁');
@@ -99,7 +99,7 @@ test('身毁慢重塑网页端到端：可观测进度、不重选来历、苏�
   assert.ok(shown.place, '应有重塑地点');
   for (const part of shown.parts) {
     const row = self.locator(`ul[data-code="uitok_fld_reshape"] li[data-code="${part.resource}"]`);
-    assert.deepEqual(await row.locator('[data-value]').evaluateAll((els) => els.map((e) => Number(e.getAttribute('data-value')))), [part.have, part.need]);
+    assert.deepEqual(await row.locator('[data-value]').evaluateAll((els) => els.map((e) => Number(e.getAttribute('data-value')))), [Number(part.have), Number(part.need)]);
     assert.equal(await row.locator(`[data-code="${shown.place}"]`).count(), 1, '页面显示重塑地点');
   }
   assert.ok((await self.innerText()).includes(LABELS.labels?.uitok_fld_reshape?.label ?? '身毁重塑'));

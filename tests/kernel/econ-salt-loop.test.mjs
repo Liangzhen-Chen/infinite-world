@@ -8,13 +8,13 @@ import { supplyOf } from '../../server-plugin/rules/body/edible.mjs';
 import { ratesOf } from '../../server-plugin/rules/body/metabolism.mjs';
 import { bodyView } from '../../server-plugin/rules/body/body.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
-import { accountsOf, lotSpot, parseAccount } from '../../server-plugin/rules/economy/ledger.mjs';
+import { lotSpot, parseAccount } from '../../server-plugin/rules/economy/ledger.mjs';
 import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
 import { reconcileBids } from '../../server-plugin/rules/economy/trade-mind.mjs';
-import { tradeRecords } from '../../server-plugin/rules/economy/trade.mjs';
 import { needCourses } from '../../server-plugin/rules/status/need.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld, rowsOf, townOf, dead, severity } from '../support/alive1-world.mjs';
+import { accountsOf, tradeRecords } from '../support/ledger-num.mjs';
 
 const ROOT = testTempRoot('econ-salt-');
 after(() => removeTempRoot(ROOT));
@@ -55,7 +55,7 @@ test('小件廉价货一铜多件：钱不多的人缺一件的盐量，求购�
   reconcileBids(g.engine, g.state, buyer, now, [{ ...salt, s: one - 1000n }], courses, known, now + 600, []);
   const offer = g.state.tradeOffers.offers.find((o) => o.maker === buyer && o.want.resource === SALT);
   assert.ok(offer, '挂出了求购单');
-  assert.equal(offer.give.qty, 1, JSON.stringify([offer.give, offer.want]));
+  assert.equal(Number(offer.give.qty), 1, JSON.stringify([offer.give, offer.want]));
   assert.ok(offer.want.qty >= 2, `一枚钱要 ${offer.want.qty} 件`);
 });
 

@@ -13,7 +13,7 @@ import { holdersOf } from '../social/holdings.mjs';
 import { governorOf, placesOf, ORG_KIND } from '../polity/govern.mjs';
 import { minutesPerDay, systemTimeView } from '../time_env/calendar.mjs';
 import { placeOf } from '../place/zone.mjs';
-import { LEDGER, accountsOf, isSpendable, physicalItemOf } from './ledger.mjs';
+import { LEDGER, accountsOf, isSpendable, physicalItemOf, minQty } from './ledger.mjs';
 
 /** @typedef {import('./trade-mind.mjs').TradeMindEngine} SurplusEngine */
 /** @typedef {import('../status/need.mjs').NeedCourse} Course */
@@ -40,21 +40,21 @@ export function householdOf(engine, state, id) {
   return { house, members: [...new Set([id, ...members])].sort() };
 }
 
-/** 一户（家户加在世成员；没有家户即本人）可支配的各资源件数。 @param {SurplusEngine} engine @param {object} state @param {string} id @returns {Map<string, number>} */
+/** 一户（家户加在世成员；没有家户即本人）可支配的各资源件数。 @param {SurplusEngine} engine @param {object} state @param {string} id @returns {Map<string, bigint>} */
 function householdStock(engine, state, id) {
   const { house, members } = householdOf(engine, state, id);
-  /** @type {Map<string, number>} */
+  /** @type {Map<string, bigint>} */
   const stock = new Map();
   for (const holder of house === null ? members : [house, ...members]) {
     for (const a of accountsOf(engine, state, holder)) {
-      if (a.balance > 0 && isSpendable(engine, a.purpose)) stock.set(a.resource, (stock.get(a.resource) ?? 0) + a.balance);
+      if (a.balance > 0n && isSpendable(engine, a.purpose)) stock.set(a.resource, (stock.get(a.resource) ?? 0n) + a.balance);
     }
   }
   return stock;
 }
 
-/** 自家这种资源现有几件（"本来有几件""现在有几件"同一口径：rules/item/wear.mjs 记缺、economy/trade-mind.mjs 算缺）。 @param {SurplusEngine} engine @param {object} state @param {string} id @param {string} resource @returns {number} */
-export const ownedCount = (engine, state, id, resource) => householdStock(engine, state, id).get(resource) ?? 0;
+/** 自家这种资源现有几件（"本来有几件""现在有几件"同一口径：rules/item/wear.mjs 记缺、economy/trade-mind.mjs 算缺）。 @param {SurplusEngine} engine @param {object} state @param {string} id @param {string} resource @returns {bigint} */
+export const ownedCount = (engine, state, id, resource) => householdStock(engine, state, id).get(resource) ?? 0n;
 
 /**
  * 一户的账：每种实物资源的存量，与它补的每条需要"现有多少、要留多少"。
@@ -77,28 +77,28 @@ export function pantryOf(engine, state, id, at) {
   };
   /** 这条需要上，家户现有的超出要留的多少（可为负）。 @param {Course} c @returns {bigint} */
   const over = (c) => {
-    const have = [...stock].reduce((sum, [resource, n]) => sum + reliefs(resource).filter((r) => r.c.row.id === c.row.id).reduce((s, r) => s + r.piece * BigInt(n), 0n), 0n);
+    const have = [...stock].reduce((sum, [resource, n]) => sum + reliefs(resource).filter((r) => r.c.row.id === c.row.id).reduce((s, r) => s + r.piece * n, 0n), 0n);
     const daily = others.filter((o) => o.row.id === c.row.id).reduce((s, o) => s + o.awake, c.awake);
     return have - fixedMultiply8(daily, days);
   };
   return {
     stock,
-    /** 照 change（资源 → 增减件数）变动之后，凡是变少了的需要，家户仍留得够。 @param {ReadonlyMap<string, number>} change @returns {boolean} */
+    /** 照 change（资源 → 增减件数）变动之后，凡是变少了的需要，家户仍留得够。 @param {ReadonlyMap<string, bigint>} change @returns {boolean} */
     keeps(change) {
       /** @type {Map<string, {c: Course, delta: bigint}>} */
       const net = new Map();
       for (const [resource, n] of change) {
-        for (const { c, piece } of reliefs(resource)) net.set(c.row.id, { c, delta: (net.get(c.row.id)?.delta ?? 0n) + piece * BigInt(n) });
+        for (const { c, piece } of reliefs(resource)) net.set(c.row.id, { c, delta: (net.get(c.row.id)?.delta ?? 0n) + piece * n });
       }
       return [...net.values()].every(({ c, delta }) => delta >= 0n || over(c) + delta >= 0n);
     },
-    /** 这种资源超出安全边际的件数（不是能吃用的东西为 0）。 @param {string} resource @returns {number} */
+    /** 这种资源超出安全边际的件数（不是能吃用的东西为 0）。 @param {string} resource @returns {bigint} */
     spare(resource) {
       const fits = reliefs(resource).map(({ c, piece }) => {
         const left = over(c);
-        return left > 0n ? Number(left / piece) : 0;
+        return left > 0n ? left / piece : 0n;
       });
-      return fits.length === 0 ? 0 : Math.min(stock.get(resource) ?? 0, ...fits);
+      return fits.length === 0 ? 0n : fits.reduce(minQty, stock.get(resource) ?? 0n);
     },
   };
 }
@@ -106,7 +106,7 @@ export function pantryOf(engine, state, id, at) {
 /**
  * 自己拿主意的居民（有 minds 记录）交出这一腿之后，自家是否仍留得够：成交那一刻按账本实时余额核，同户两人各挂的单不会把同一份余粮卖两遍。
  * 没有这份记录的（玩家的化身、组织）自己做主，不核；交出去的不是吃用之物（如铜钱）自然通过。
- * @param {SurplusEngine} engine @param {object} state @param {string} maker @param {string} resource @param {number} qty @param {number} at @returns {boolean}
+ * @param {SurplusEngine} engine @param {object} state @param {string} maker @param {string} resource @param {bigint} qty @param {number} at @returns {boolean}
  */
 export function sellerKeeps(engine, state, maker, resource, qty, at) {
   if (physicalItemOf(engine, resource) === null || kindOfEntity(engine, state, maker) !== PERSON || readPath(state, engine.P.minds_known(maker)) === undefined) return true;

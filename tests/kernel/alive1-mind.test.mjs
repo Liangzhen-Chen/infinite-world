@@ -167,20 +167,20 @@ test('5. 就地饮用：站在井边不用容器就能喝，不留账户，水�
   const walk = g.menu(null).affordances.find((x) => x.act === 'act_walk');
   assert.equal(g.act({ act: 'act_walk', slots: { place: walk.slots.place.indexOf(WELL) } }).ok, true);
   const accounts = JSON.stringify(g.state.accounts[who]);
-  const totals = () => [g.state.ledgerTotals.res_water?.src_take?.cumulative ?? 0, g.state.ledgerTotals.res_water?.sink_consume?.cumulative ?? 0];
+  const totals = () => [Number(g.state.ledgerTotals.res_water?.src_take?.cumulative ?? 0), Number(g.state.ledgerTotals.res_water?.sink_consume?.cumulative ?? 0)];
   const before = totals();
   const t = clockMinute(g.engine, g.state);
   const mark = g.logBook.entries.length;
-  assert.equal(sip(who, 4).ok, true);
-  assert.equal(clockMinute(g.engine, g.state) - t, Math.ceil((4 * 0.25) / 0.3));
+  assert.equal(sip(who, 1000).ok, true);
+  assert.equal(clockMinute(g.engine, g.state) - t, Math.ceil((1000 * 0.001) / 0.3));
   assert.equal(JSON.stringify(g.state.accounts[who]), accounts, '不经本人账户');
   // 这几分钟里居民也可能在喝：只数自己的那一笔，总账的增加不小于它且来源去处都记了。
   const mineNow = g.logBook.entries.slice(mark).filter((e) => e.verb === 'verb_take' && e.payload.refs?.holder === who);
   assert.equal(mineNow.length, 1);
-  assert.ok(mineNow[0].payload.legs.some((l) => l.source === 'src_take' && l.qty === 4) && mineNow[0].payload.legs.some((l) => l.sink === 'sink_consume' && l.qty === 4));
-  assert.ok(totals().every((v, i) => v - before[i] >= 4));
+  assert.ok(mineNow[0].payload.legs.some((l) => l.source === 'src_take' && l.qty === '1000') && mineNow[0].payload.legs.some((l) => l.sink === 'sink_consume' && l.qty === '1000'));
+  assert.ok(totals().every((v, i) => v - before[i] >= 1000));
   assert.equal(held(g, who, 'res_water'), 0);
-  refused(sip(who, 12), 'E-ACT-PRECONDITION');
+  refused(sip(who, 3000), 'E-ACT-PRECONDITION');
   assert.equal(g.advance(60).ok, true);
   drain(g, AQUIFER, 'org_town_bs');
   refused(sip(who, 1), 'E-ACT-PRECONDITION');

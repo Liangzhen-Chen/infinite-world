@@ -245,6 +245,9 @@ export const REGISTERED_CODES = new Set(ERROR_CODES.map((e) => e.code));
 /** @typedef {null | boolean | number | string} FieldValue 代号（实体 id、句柄值、错误码）或数值；文字收不进来。 */
 /** @typedef {{code: import('./types.d.ts').ErrorCode, fields: Readonly<Record<string, FieldValue>>}} ReportRecord */
 
+// 超过安全整数的账本数量以规范十进制整数串报（李白 2026-12-05 裁定 #121 b）；只认这一种数字串，不放开自然语言文案。
+const INTEGER_TEXT_RE = /^(?:0|-?[1-9][0-9]*)$/;
+
 /**
  * 字段核对：键是代号文法；值只许 null、布尔、有限数、代号（§1.9 :278 文法）或登记错误码。不合即 E-DIM-ID-FORMAT（非有限数 E-DET-NONFINITE）。
  * @param {unknown} fields
@@ -262,7 +265,7 @@ export function checkFields(fields) {
       if (!Number.isFinite(v)) throw new HandleError('E-DET-NONFINITE', `report field ${k}: non-finite number`);
       out[k] = v; continue;
     }
-    if (typeof v === 'string' && (CODE_RE.test(v) || REGISTERED_CODES.has(v))) { out[k] = v; continue; }
+    if (typeof v === 'string' && (CODE_RE.test(v) || REGISTERED_CODES.has(v) || INTEGER_TEXT_RE.test(v))) { out[k] = v; continue; }
     throw new HandleError('E-DIM-ID-FORMAT', `report field ${k}: value must be null, boolean, finite number, code or error code`);
   }
   return out;

@@ -77,7 +77,7 @@ test('做工练艺网页端到端：拿起原料、走到有工具的地方、�
     await page.waitForFunction(() => document.body.dataset.state !== 'waiting');
     return reply;
   };
-  const count = (/** @type {any[]} */ rows, /** @type {string} */ res) => rows.filter((a) => a.resource === res).reduce((s, a) => s + a.balance, 0);
+  const count = (/** @type {any[]} */ rows, /** @type {string} */ res) => rows.filter((a) => a.resource === res).reduce((s, a) => s + Number(a.balance), 0);
 
   await page.goto(ready);
   await page.locator('form').first().waitFor();

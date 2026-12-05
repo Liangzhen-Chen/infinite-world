@@ -10,7 +10,7 @@ import { evaluateRX } from '../../kernel/rx.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { rxScopeOf, compileRuleRX } from '../load/rx-compile.mjs';
 import { openHolding, holdingsOfKind } from '../social/holdings.mjs';
-import { accountsOf, vocabEntry } from '../economy/ledger.mjs';
+import { accountsOf, countNumber, vocabEntry } from '../economy/ledger.mjs';
 import { governorOf, settlementOrgsOf, ORG_KIND } from '../polity/govern.mjs';
 
 /** @typedef {import('../polity/govern.mjs').PolityEngine} CircleEngine */
@@ -83,7 +83,8 @@ function intendedTypeOf(engine, state, id) {
 /** 组织公库缺省分区里该资源的余额合计（账本 accountsOf）。 @param {CircleEngine} engine @param {object} state @param {string} orgId @param {unknown} resource @returns {number} */
 function fundsOf(engine, state, orgId, resource) {
   const general = Object(ruleValue(engine.docData, POLITY, PURPOSES))[GENERAL];
-  return accountsOf(engine, state, orgId).filter((a) => a.purpose === general && a.resource === resource).reduce((s, a) => s + a.balance, 0);
+  // 站点规矩条件式按数比较（决策读数）：超出安全整数即抛。
+  return countNumber(accountsOf(engine, state, orgId).filter((a) => a.purpose === general && a.resource === resource).reduce((s, a) => s + a.balance, 0n));
 }
 
 /**

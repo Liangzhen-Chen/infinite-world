@@ -7,7 +7,7 @@ import { init } from '../../server-plugin/index.mjs';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { isMedium } from '../../server-plugin/rules/economy/trade-mind.mjs';
-import { accountsOf, lotSpot, openAccount, post, physicalItemOf } from '../../server-plugin/rules/economy/ledger.mjs';
+import { lotSpot, openAccount, post, physicalItemOf } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { resourceOfItem } from '../../server-plugin/rules/social/outfit.mjs';
 import { holdingsOf } from '../../server-plugin/rules/social/holdings.mjs';
@@ -25,6 +25,7 @@ import { dim } from '../../server-plugin/kernel/dimensions.mjs';
 import { createRouterCaps } from '../../server-plugin/rules/transport/router-caps.mjs';
 import { express } from '../support/express.mjs';
 import { testTempRoot, removeTempRoot } from '../support/temp-root.mjs';
+import { accountsOf } from '../support/ledger-num.mjs';
 
 const ROOTS = [];
 after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });
@@ -93,7 +94,7 @@ test('做工中途读数下降：开工时准入的活照原计划结算，按�
   ok(g.submitProposal({ effects: [{ op: 'move', subject: who, to: 'bld_lq_kitchen' }] }));
   ok(runTransaction(g.engine, g.state, (tx) => {
     const account = openAccount(g.engine, g.state, who, { kind: 'res_oats' }, 'purpose_general', tx);
-    post(g.engine, g.state, { legs: [{ source: 'src_genesis', resource: 'res_oats', qty: 32 }, { account, delta: 32 }], reason: 'verb_grant' }, tx);
+    post(g.engine, g.state, { legs: [{ source: 'src_genesis', resource: 'res_oats', qty: 16000 }, { account, delta: 16000 }], reason: 'verb_grant' }, tx);
   }));
   // 不喝水等到快要掉档的时候开工。
   const parched = () => g.state.statuses?.[who]?.status_thirsty?.severity ?? 0;
@@ -110,7 +111,7 @@ test('做工中途读数下降：开工时准入的活照原计划结算，按�
   assert.equal(r.advancedMinutes, minutesOf(batches), '按开工时的计划走完');
   assert.ok(parched() >= 0.5 && read() < before, `前提：做工期间掉了档、读数下降 ${before} -> ${read()} ${parched()}`);
   assert.ok(craftCost(g.engine, 'recipe_pound_oat_meal', read(), batches).minutes > r.advancedMinutes, '前提：按到期读数重算会更久');
-  assert.equal(accountsOf(g.engine, g.state, who).filter((a) => a.resource === 'res_oat_flour').reduce((s, a) => s + a.balance, 0), 5 * batches);
+  assert.equal(accountsOf(g.engine, g.state, who).filter((a) => a.resource === 'res_oat_flour').reduce((s, a) => s + a.balance, 0), 2000 * batches);
   const expected = afterPractice(trained, r.advancedMinutes);
   assert.ok(Math.abs(Number(g.state.skills[who][SKILL].stored) - expected) < 0.05, `练习按实际分钟 ${g.state.skills[who][SKILL].stored} vs ${expected}`);
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
@@ -171,7 +172,7 @@ test('身上与存放只列有余额的账户；持有物带模板行；需要�
   const now = g.menu(who).self;
   assert.ok(self.carried.some((a) => a.resource === 'res_ration'));
   assert.equal(now.carried.some((a) => a.resource === 'res_ration'), false);
-  assert.ok([...now.carried, ...now.stored].every((a) => a.balance > 0));
+  assert.ok([...now.carried, ...now.stored].every((a) => Number(a.balance) > 0));
   assert.ok(now.holdings.some((h) => h.kind === 'hk_wearing' && h.template === 'item_clothes'), JSON.stringify(now.holdings));
   assert.ok(now.needs.length > 0);
   for (const n of now.needs) assert.ok(LABELS[n.need]?.label, n.need);

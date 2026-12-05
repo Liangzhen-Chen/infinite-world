@@ -1335,10 +1335,10 @@
    "origin": "bld_hw_forge"
   },
   "item_butter": {
-   "basis": "旧 world/meta/items.json：旧 id item_butter；massKg 取旧 weight（单件，kg）；material 取 mat_butter（单组主体、份额 1；旧数据无成分，basis_kind migrated-from-tags，来源 docs/审查/6-22-材料候选清单.md）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "计量单位约定 2026-12-05（亮圳 12-04 21:06 拍板方案一；李白 12-05 裁定）：一件即 1 g 散料，massKg 0.001（design_spec）；原单位一份 0.1 kg。旧 world/meta/items.json：旧 id item_butter；massKg 取旧 weight（单件，kg）；material 取 mat_butter（单组主体、份额 1；旧数据无成分，basis_kind migrated-from-tags，来源 docs/审查/6-22-材料候选清单.md）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "bulkForm": "bform_granule",
    "classes": [],
-   "massKg": 0.1,
+   "massKg": 0.001,
    "material": [
     {
      "group": "mgroup_body",
@@ -1368,10 +1368,10 @@
    "wearPerUse": 0.0048
   },
   "item_cabbage": {
-   "basis": "旧 world/meta/items.json：旧 id item_cabbage；massKg 取旧 weight（单件，kg）；material 取 mat_fresh_greens（单组主体、份额 1；按旧说明核定为单一料物品，design_spec 卷三乙:2064 M3b-10、:920 I-5）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "计量单位约定 2026-12-05（亮圳 12-04 21:06 拍板方案一；李白 12-05 裁定）：一件即 1 g 散料，massKg 0.001（design_spec）；原单位一份 0.5 kg。旧 world/meta/items.json：旧 id item_cabbage；massKg 取旧 weight（单件，kg）；material 取 mat_fresh_greens（单组主体、份额 1；按旧说明核定为单一料物品，design_spec 卷三乙:2064 M3b-10、:920 I-5）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "bulkForm": "bform_granule",
    "classes": [],
-   "massKg": 0.5,
+   "massKg": 0.001,
    "material": [
     {
      "group": "mgroup_body",
@@ -1853,10 +1853,10 @@
    "origin": "bld_hw_forge"
   },
   "item_fish": {
-   "basis": "旧 world/meta/items.json：旧 id item_fish；massKg 取旧 weight（单件，kg）；material 取 mat_raw_river_fish（单组主体、份额 1；按旧说明核定为单一料物品，design_spec 卷三乙:2064 M3b-10、:920 I-5）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "计量单位约定 2026-12-05（亮圳 12-04 21:06 拍板方案一；李白 12-05 裁定）：一件即 1 g 散料，massKg 0.001（design_spec）；原单位一份 0.3 kg。旧 world/meta/items.json：旧 id item_fish；massKg 取旧 weight（单件，kg）；material 取 mat_raw_river_fish（单组主体、份额 1；按旧说明核定为单一料物品，design_spec 卷三乙:2064 M3b-10、:920 I-5）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "bulkForm": "bform_granule",
    "classes": [],
-   "massKg": 0.3,
+   "massKg": 0.001,
    "material": [
     {
      "group": "mgroup_body",
@@ -2026,10 +2026,10 @@
    "origin": "bld_hw_qingdeng"
   },
   "item_fruit_vinegar": {
-   "basis": "旧 world/meta/items.json：旧 id item_fruit_vinegar；massKg 取旧 weight（单件，kg）；material 取 mat_vinegar（单组主体、份额 1；旧数据无成分，basis_kind migrated-from-tags，来源 docs/审查/6-22-材料候选清单.md）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "计量单位约定 2026-12-05（亮圳 12-04 21:06 拍板方案一；李白 12-05 裁定）：一件即 1 g 散料，massKg 0.001（design_spec）；原单位一份 0.05 kg。旧 world/meta/items.json：旧 id item_fruit_vinegar；massKg 取旧 weight（单件，kg）；material 取 mat_vinegar（单组主体、份额 1；旧数据无成分，basis_kind migrated-from-tags，来源 docs/审查/6-22-材料候选清单.md）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "bulkForm": "bform_granule",
    "classes": [],
-   "massKg": 0.05,
+   "massKg": 0.001,
    "material": [
     {
      "group": "mgroup_body",
@@ -2082,10 +2082,10 @@
    "wearPerUse": 0.0045
   },
   "item_goat_milk": {
-   "basis": "旧 world/meta/items.json：旧 id item_goat_milk；massKg 取旧 weight（单件，kg）；旧 unit「份」已并入（weight 本就是该单位一份的质量）；material 取 mat_goat_milk（单组主体、份额 1；旧数据无成分，basis_kind migrated-from-tags，来源 docs/审查/6-22-材料候选清单.md）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "计量单位约定 2026-12-05（亮圳 12-04 21:06 拍板方案一；李白 12-05 裁定）：一件即 1 g 散料，massKg 0.001（design_spec）；原单位一份 0.3 kg。旧 world/meta/items.json：旧 id item_goat_milk；massKg 取旧 weight（单件，kg）；旧 unit「份」已并入（weight 本就是该单位一份的质量）；material 取 mat_goat_milk（单组主体、份额 1；旧数据无成分，basis_kind migrated-from-tags，来源 docs/审查/6-22-材料候选清单.md）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "bulkForm": "bform_granule",
    "classes": [],
-   "massKg": 0.3,
+   "massKg": 0.001,
    "material": [
     {
      "group": "mgroup_body",
@@ -2158,10 +2158,10 @@
    "wearPerUse": 0.0063
   },
   "item_hard_cheese": {
-   "basis": "旧 world/meta/items.json：旧 id item_hard_cheese；massKg 取旧 weight（单件，kg）；material 取 mat_cheese（单组主体、份额 1；按旧说明核定为单一料物品，design_spec 卷三乙:2064 M3b-10、:920 I-5）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "计量单位约定 2026-12-05（亮圳 12-04 21:06 拍板方案一；李白 12-05 裁定）：一件即 1 g 散料，massKg 0.001（design_spec）；原单位一份 0.2 kg。旧 world/meta/items.json：旧 id item_hard_cheese；massKg 取旧 weight（单件，kg）；material 取 mat_cheese（单组主体、份额 1；按旧说明核定为单一料物品，design_spec 卷三乙:2064 M3b-10、:920 I-5）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "bulkForm": "bform_granule",
    "classes": [],
-   "massKg": 0.2,
+   "massKg": 0.001,
    "material": [
     {
      "group": "mgroup_body",
@@ -2295,10 +2295,10 @@
    "wearPerUse": 0.0045
   },
   "item_honey": {
-   "basis": "旧 world/meta/items.json：旧 id item_honey；massKg 取旧 weight（单件，kg）；material 取 mat_honey（单组主体、份额 1；旧数据无成分，basis_kind migrated-from-tags，来源 docs/审查/6-22-材料候选清单.md）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "计量单位约定 2026-12-05（亮圳 12-04 21:06 拍板方案一；李白 12-05 裁定）：一件即 1 g 散料，massKg 0.001（design_spec）；原单位一份 0.1 kg。旧 world/meta/items.json：旧 id item_honey；massKg 取旧 weight（单件，kg）；material 取 mat_honey（单组主体、份额 1；旧数据无成分，basis_kind migrated-from-tags，来源 docs/审查/6-22-材料候选清单.md）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "bulkForm": "bform_granule",
    "classes": [],
-   "massKg": 0.1,
+   "massKg": 0.001,
    "material": [
     {
      "group": "mgroup_body",
@@ -2895,10 +2895,10 @@
    "origin": "loc_bs"
   },
   "item_mutton": {
-   "basis": "旧 world/meta/items.json：旧 id item_mutton；massKg 取旧 weight（单件，kg）；material 取 mat_flesh（单组主体、份额 1；按旧说明核定为单一料物品，design_spec 卷三乙:2064 M3b-10、:920 I-5）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "计量单位约定 2026-12-05（亮圳 12-04 21:06 拍板方案一；李白 12-05 裁定）：一件即 1 g 散料，massKg 0.001（design_spec）；原单位一份 0.4 kg。旧 world/meta/items.json：旧 id item_mutton；massKg 取旧 weight（单件，kg）；material 取 mat_flesh（单组主体、份额 1；按旧说明核定为单一料物品，design_spec 卷三乙:2064 M3b-10、:920 I-5）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "bulkForm": "bform_granule",
    "classes": [],
-   "massKg": 0.4,
+   "massKg": 0.001,
    "material": [
     {
      "group": "mgroup_body",
@@ -2964,10 +2964,10 @@
    "origin": "bld_hw_qingdeng"
   },
   "item_oat_flour": {
-   "basis": "旧 world/meta/items.json：旧 id item_oat_flour；massKg 取旧 weight（单件，kg）；material 取 mat_oat（单组主体、份额 1；旧数据无成分，basis_kind migrated-from-tags，来源 docs/审查/6-22-材料候选清单.md）；bulkForm bform_powder（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "计量单位约定 2026-12-05（亮圳 12-04 21:06 拍板方案一；李白 12-05 裁定）：一件即 1 g 散料，massKg 0.001（design_spec）；原单位一份 0.4 kg。旧 world/meta/items.json：旧 id item_oat_flour；massKg 取旧 weight（单件，kg）；material 取 mat_oat（单组主体、份额 1；旧数据无成分，basis_kind migrated-from-tags，来源 docs/审查/6-22-材料候选清单.md）；bulkForm bform_powder（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "bulkForm": "bform_powder",
    "classes": [],
-   "massKg": 0.4,
+   "massKg": 0.001,
    "material": [
     {
      "group": "mgroup_body",
@@ -2978,10 +2978,10 @@
    "origin": "bld_hw_mill"
   },
   "item_oats": {
-   "basis": "旧 world/meta/items.json：旧 id item_oats；massKg 取旧 weight（单件，kg）；material 取 mat_oat（单组主体、份额 1；旧数据无成分，basis_kind migrated-from-tags，来源 docs/审查/6-22-材料候选清单.md）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "计量单位约定 2026-12-05（亮圳 12-04 21:06 拍板方案一；李白 12-05 裁定）：一件即 1 g 散料，massKg 0.001（design_spec）；原单位一份 0.5 kg。旧 world/meta/items.json：旧 id item_oats；massKg 取旧 weight（单件，kg）；material 取 mat_oat（单组主体、份额 1；旧数据无成分，basis_kind migrated-from-tags，来源 docs/审查/6-22-材料候选清单.md）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "bulkForm": "bform_granule",
    "classes": [],
-   "massKg": 0.5,
+   "massKg": 0.001,
    "material": [
     {
      "group": "mgroup_body",
@@ -3103,10 +3103,10 @@
    "origin": "bld_hw_qingdeng"
   },
   "item_pearl_barley": {
-   "basis": "旧 world/meta/items.json：旧 id item_pearl_barley；massKg 取旧 weight（单件，kg）；material 取 mat_barley（单组主体、份额 1；旧数据无成分，basis_kind migrated-from-tags，来源 docs/审查/6-22-材料候选清单.md）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "计量单位约定 2026-12-05（亮圳 12-04 21:06 拍板方案一；李白 12-05 裁定）：一件即 1 g 散料，massKg 0.001（design_spec）；原单位一份 0.5 kg。旧 world/meta/items.json：旧 id item_pearl_barley；massKg 取旧 weight（单件，kg）；material 取 mat_barley（单组主体、份额 1；旧数据无成分，basis_kind migrated-from-tags，来源 docs/审查/6-22-材料候选清单.md）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "bulkForm": "bform_granule",
    "classes": [],
-   "massKg": 0.5,
+   "massKg": 0.001,
    "material": [
     {
      "group": "mgroup_body",
@@ -3194,10 +3194,10 @@
    "origin": "loc_bs"
   },
   "item_pork_fat": {
-   "basis": "旧 world/meta/items.json：旧 id item_pork_fat；massKg 取旧 weight（单件，kg）；material 取 mat_fat（单组主体、份额 1；按旧说明核定为单一料物品，design_spec 卷三乙:2064 M3b-10、:920 I-5）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "计量单位约定 2026-12-05（亮圳 12-04 21:06 拍板方案一；李白 12-05 裁定）：一件即 1 g 散料，massKg 0.001（design_spec）；原单位一份 0.2 kg。旧 world/meta/items.json：旧 id item_pork_fat；massKg 取旧 weight（单件，kg）；material 取 mat_fat（单组主体、份额 1；按旧说明核定为单一料物品，design_spec 卷三乙:2064 M3b-10、:920 I-5）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "bulkForm": "bform_granule",
    "classes": [],
-   "massKg": 0.2,
+   "massKg": 0.001,
    "material": [
     {
      "group": "mgroup_body",
@@ -3284,10 +3284,10 @@
    "origin": "bld_hw_school"
   },
   "item_rapeseed_oil": {
-   "basis": "旧 world/meta/items.json：旧 id item_rapeseed_oil；massKg 取旧 weight（单件，kg）；material 取 mat_rapeseed_oil（单组主体、份额 1；旧数据无成分，basis_kind migrated-from-tags，来源 docs/审查/6-22-材料候选清单.md）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "计量单位约定 2026-12-05（亮圳 12-04 21:06 拍板方案一；李白 12-05 裁定）：一件即 1 g 散料，massKg 0.001（design_spec）；原单位一份 0.1 kg。旧 world/meta/items.json：旧 id item_rapeseed_oil；massKg 取旧 weight（单件，kg）；material 取 mat_rapeseed_oil（单组主体、份额 1；旧数据无成分，basis_kind migrated-from-tags，来源 docs/审查/6-22-材料候选清单.md）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "bulkForm": "bform_granule",
    "classes": [],
-   "massKg": 0.1,
+   "massKg": 0.001,
    "material": [
     {
      "group": "mgroup_body",
@@ -3329,10 +3329,10 @@
    "origin": "loc_hw"
   },
   "item_raw_meat": {
-   "basis": "旧 world/meta/items.json：旧 id item_raw_meat；massKg 取旧 weight（单件，kg）；旧 unit「份」已并入（weight 本就是该单位一份的质量）；material 取 mat_flesh（单组主体、份额 1；旧数据无成分，basis_kind migrated-from-tags，来源 docs/审查/6-22-材料候选清单.md）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "计量单位约定 2026-12-05（亮圳 12-04 21:06 拍板方案一；李白 12-05 裁定）：一件即 1 g 散料，massKg 0.001（design_spec）；原单位一份 0.4 kg。旧 world/meta/items.json：旧 id item_raw_meat；massKg 取旧 weight（单件，kg）；旧 unit「份」已并入（weight 本就是该单位一份的质量）；material 取 mat_flesh（单组主体、份额 1；旧数据无成分，basis_kind migrated-from-tags，来源 docs/审查/6-22-材料候选清单.md）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "bulkForm": "bform_granule",
    "classes": [],
-   "massKg": 0.4,
+   "massKg": 0.001,
    "material": [
     {
      "group": "mgroup_body",
@@ -3466,10 +3466,10 @@
    "wearPerUse": 0.0071
   },
   "item_rye_flour": {
-   "basis": "旧 world/meta/items.json：旧 id item_rye_flour；massKg 取旧 weight（单件，kg）；material 取 mat_rye（单组主体、份额 1；旧数据无成分，basis_kind migrated-from-tags，来源 docs/审查/6-22-材料候选清单.md）；bulkForm bform_powder（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "计量单位约定 2026-12-05（亮圳 12-04 21:06 拍板方案一；李白 12-05 裁定）：一件即 1 g 散料，massKg 0.001（design_spec）；原单位一份 0.4 kg。旧 world/meta/items.json：旧 id item_rye_flour；massKg 取旧 weight（单件，kg）；material 取 mat_rye（单组主体、份额 1；旧数据无成分，basis_kind migrated-from-tags，来源 docs/审查/6-22-材料候选清单.md）；bulkForm bform_powder（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "bulkForm": "bform_powder",
    "classes": [],
-   "massKg": 0.4,
+   "massKg": 0.001,
    "material": [
     {
      "group": "mgroup_body",
@@ -4152,10 +4152,10 @@
    "origin": "bld_hw_qingdeng"
   },
   "item_water": {
-   "basis": "旧 world/meta/items.json：旧 id item_water；massKg 取旧 weight（单件，kg）；material 取 mat_water（单组主体、份额 1；按旧说明核定为单一料物品，design_spec 卷三乙:2064 M3b-10、:920 I-5）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "计量单位约定 2026-12-05（亮圳 12-04 21:06 拍板方案一；李白 12-05 裁定）：一件即 1 mL（水密度 1 g/mL） 散料，massKg 0.001（design_spec）；原单位一份 0.25 kg。旧 world/meta/items.json：旧 id item_water；massKg 取旧 weight（单件，kg）；material 取 mat_water（单组主体、份额 1；按旧说明核定为单一料物品，design_spec 卷三乙:2064 M3b-10、:920 I-5）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "bulkForm": "bform_granule",
    "classes": [],
-   "massKg": 0.25,
+   "massKg": 0.001,
    "material": [
     {
      "group": "mgroup_body",
@@ -4190,10 +4190,10 @@
    "origin": "bld_hw_mill"
   },
   "item_wheat_grain": {
-   "basis": "旧 world/meta/items.json：旧 id item_wheat_grain；massKg 取旧 weight（单件，kg）；material 取 mat_wheat（单组主体、份额 1；旧数据无成分，basis_kind migrated-from-tags，来源 docs/审查/6-22-材料候选清单.md）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "计量单位约定 2026-12-05（亮圳 12-04 21:06 拍板方案一；李白 12-05 裁定）：一件即 1 g 散料，massKg 0.001（design_spec）；原单位一份 0.5 kg。旧 world/meta/items.json：旧 id item_wheat_grain；massKg 取旧 weight（单件，kg）；material 取 mat_wheat（单组主体、份额 1；旧数据无成分，basis_kind migrated-from-tags，来源 docs/审查/6-22-材料候选清单.md）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "bulkForm": "bform_granule",
    "classes": [],
-   "massKg": 0.5,
+   "massKg": 0.001,
    "material": [
     {
      "group": "mgroup_body",
@@ -4204,10 +4204,10 @@
    "origin": "loc_bs"
   },
   "item_wheat_seed": {
-   "basis": "旧 world/meta/items.json：旧 id item_wheat_seed；massKg 取旧 weight（单件，kg）；旧 unit「斤」已并入（weight 本就是该单位一份的质量）；material 取 mat_wheat（单组主体、份额 1；旧数据无成分，basis_kind migrated-from-tags，来源 docs/审查/6-22-材料候选清单.md）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "计量单位约定 2026-12-05（亮圳 12-04 21:06 拍板方案一；李白 12-05 裁定）：一件即 1 g 散料，massKg 0.001（design_spec）；原单位一份 0.5 kg。旧 world/meta/items.json：旧 id item_wheat_seed；massKg 取旧 weight（单件，kg）；旧 unit「斤」已并入（weight 本就是该单位一份的质量）；material 取 mat_wheat（单组主体、份额 1；旧数据无成分，basis_kind migrated-from-tags，来源 docs/审查/6-22-材料候选清单.md）；bulkForm bform_granule（按材料与物品形制核定，设计值待调）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "bulkForm": "bform_granule",
    "classes": [],
-   "massKg": 0.5,
+   "massKg": 0.001,
    "material": [
     {
      "group": "mgroup_body",

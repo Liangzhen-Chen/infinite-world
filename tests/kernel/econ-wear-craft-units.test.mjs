@@ -5,13 +5,14 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
-import { accountsOf, lotSpot, openAccount, post, stockTakeAvailable, takePairs } from '../../server-plugin/rules/economy/ledger.mjs';
+import { lotSpot, openAccount, post, takePairs } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { ownedCount } from '../../server-plugin/rules/economy/surplus.mjs';
 import { unslowedPieces } from '../../server-plugin/rules/travel/trip.mjs';
 import { wearOnce } from '../../server-plugin/rules/item/wear.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld } from '../support/alive1-world.mjs';
+import { accountsOf, stockTakeAvailable } from '../support/ledger-num.mjs';
 
 const ROOTS = [];
 const root = (tag) => { const r = testTempRoot(tag); ROOTS.push(r); return r; };
@@ -46,18 +47,18 @@ test('磨损：散货头一次用分出一件建实例；用满次数碎成 12 �
   assert.equal(made.length, 1, '分出一件实例');
   const piece = made[0];
   const instance = piece.split('/').at(-1).replace(/^lot_i_/, '');
-  assert.equal(g.state.accounts[who].purpose_general.res_clay_pot[account.split('/').at(-1)], 1, '散货剩一件没用过');
+  assert.equal(g.state.accounts[who].purpose_general.res_clay_pot[account.split('/').at(-1)], '1', '散货剩一件没用过');
   assert.equal(g.state.created[instance].props.durability, after_(1));
   for (let n = 2; n < USES; n += 1) assert.equal(use(piece), false, `第 ${n} 次`);
   assert.equal(g.state.created[instance].props.durability, after_(USES - 1));
   assert.equal(total(g, who, 'res_potsherd'), 0);
   assert.equal(use(piece), true, `第 ${USES} 次碎`);
   assert.equal(lots(g, who, 'res_clay_pot').some((a) => a.account === piece), false);
-  assert.equal(ownedCount(g.engine, g.state, who, 'res_clay_pot'), had - 1);
+  assert.equal(Number(ownedCount(g.engine, g.state, who, 'res_clay_pot')), Number(had) - 1);
   const shards = lots(g, who, 'res_potsherd');
   assert.equal(shards.reduce((s, a) => s + a.balance, 0), 12, '0.6 kg ÷ 0.05 kg');
   assert.ok(shards.every((a) => lotSpot(g.engine, g.state, a.account) !== null), '碎片落在脚下');
-  assert.equal(g.state.wants[who][POT], had);
+  assert.equal(g.state.wants[who][POT], Number(had));
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
 });
 

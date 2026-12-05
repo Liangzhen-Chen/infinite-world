@@ -6,9 +6,9 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { saveSlot, loadSlot, replay_apply } from '../../../server-plugin/index.mjs';
 import { conservationCheck } from '../../../server-plugin/rules/economy/ledger-check.mjs';
-import { tradeRecords } from '../../../server-plugin/rules/economy/trade.mjs';
 import { testTempRoot, removeTempRoot } from '../../accept/temp-root.mjs';
 import { openWorld, dead, townOf } from '../../support/alive1-world.mjs';
+import { tradeRecords } from '../../support/ledger-num.mjs';
 
 const ROOT = testTempRoot('pot-chain-');
 after(() => removeTempRoot(ROOT));

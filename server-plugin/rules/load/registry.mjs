@@ -284,6 +284,12 @@ function unitSiOf(raw, unit) {
   /** @type {unknown[]} */
   const units = Array.isArray(Object(Object(raw).unitsDoc).units) ? Object(Object(raw).unitsDoc).units : [];
   const row = Object(units.find((u) => Object(u).id === unit));
+  // si 写数值或有理数 {num, den}（小于定点标度的单位只能写后者，写数值会被截成 0）。
+  if (typeof row.si === 'object' && row.si !== null) {
+    const { num, den } = Object(row.si);
+    if (!(Number.isSafeInteger(num) && num > 0 && Number.isSafeInteger(den) && den > 0)) throw new KernelError('E-DIM-UNIT-UNKNOWN', {}, `unit ${JSON.stringify(unit)}: si {num, den} must be positive safe integers`);
+    return [BigInt(num), BigInt(den)];
+  }
   if (row.si !== undefined) return fixedRatio(Number(row.si));
   const rule = Object(row.siFromRule);
   const m = typeof rule.key === 'string' ? RULE_KEY_RE.exec(rule.key) : null;

@@ -40,7 +40,7 @@
   "outflowTotals.*": "struct:holderOutflow",
   "stockLots.*": "struct:holderLots",
   "ledgerCounters.lotNext": "integer:count",
-  "stockRemainders.*.*": "integer:count",
+  "stockRemainders.*.*": "string",
   "tradeLog": "struct:tradeLog",
   "tradeOffers": "struct:tradeOffers",
     "tradeOffersClosed.*": "opaque:已终结（filled / cancelled / expired）的要约，行同 struct:tradeOffers 的 offers；按要约代号分键，超出观测窗口即删"

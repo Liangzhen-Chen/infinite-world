@@ -9,12 +9,12 @@
 // 已终结（filled / cancelled / expired）的移到 tradeOffersClosed.<要约代号>（一条一次写入，不整本复制），按成交记录同一观测窗口（rules.valuation.tradeWindowMinutes）在终结后滚动清掉。挂单者终止时他的未结单自动撤销。
 import { KernelError } from '../../kernel/errors.mjs';
 import { readPath, writePath, deleteMatch, kindOfEntity } from '../../kernel/storage.mjs';
-import { stateIndex } from '../../kernel/memo.mjs';
+import { stateIndex, stateMemo } from '../../kernel/memo.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { controlledByPlayer } from '../social/control.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { registerTerminationCleanup } from '../lifecycle/terminate.mjs';
-import { accountsOf, parseAccount, isSpendable, openAccount, lotSpot, vocabEntry, FAM, requireTradable, isPiece } from './ledger.mjs';
+import { accountsOf, parseAccount, isSpendable, openAccount, lotSpot, vocabEntry, FAM, requireTradable, isPiece, qtyOf, readQty, factQty } from './ledger.mjs';
 import { sellerKeeps } from './surplus.mjs';
 import { zoneAt } from '../place/zone.mjs';
 import { bilateralTrade, tradeWindow, whereOf, requireCommandable, receivingAccount } from './trade.mjs';
@@ -22,16 +22,28 @@ import { bilateralTrade, tradeWindow, whereOf, requireCommandable, receivingAcco
 const STATUS = Object.freeze({ open: 'open', filled: 'filled', cancelled: 'cancelled', expired: 'expired' });
 const refuse = (/** @type {string} */ why, /** @type {Record<string, string | number>} */ facts = {}) => new KernelError('E-ACT-PRECONDITION', facts, why);
 const param = (/** @type {string} */ why) => new KernelError('E-EFF-PARAM', {}, why);
-const isQty = (/** @type {unknown} */ v) => Number.isSafeInteger(v) && Number(v) > 0;
+const isQty = (/** @type {unknown} */ v) => (qtyOf(v) ?? 0n) > 0n;
 
 /** 要约读写用到的 engine 字段。 @typedef {import('./trade.mjs').TradeEngine} OfferEngine */
-/** 一条要约（struct:tradeOffers.offers）。
+/** 一条要约（内存形；账簿里 qty 记十进制串，只经 decode / encode 互换）。
  * @typedef {{id: string, seq: number, maker: string, counterparty: string | null, place: string | null,
- *   give: {account: string, resource: string, qty: number}, want: {toAccount: string, resource: string, qty: number},
+ *   give: {account: string, resource: string, qty: bigint}, want: {toAccount: string, resource: string, qty: bigint},
  *   createdAtMinute: number, expiresAtMinute: number | null, closedAtMinute: number | null, status: string}} Offer */
 /** 要约账簿（struct:tradeOffers）。 @typedef {{next: number, offers: Offer[]}} OfferBook */
 
-/** 要约账簿（没写过即空）。只读。 @param {OfferEngine} engine @param {object} state @returns {Readonly<OfferBook>} */
+/** 账簿行 → 内存形（账簿里两腿 qty 记十进制串）。 @param {object} row @returns {Offer} */
+const decode = (row) => { const o = Object(row); return { ...o, give: { ...o.give, qty: readQty(o.give.qty, `offer ${o.id}`) }, want: { ...o.want, qty: readQty(o.want.qty, `offer ${o.id}`) } }; };
+/** 内存形 → 账簿行。 @param {Offer} o */
+const encode = (o) => Object({ ...o, give: { ...o.give, qty: String(o.give.qty) }, want: { ...o.want, qty: String(o.want.qty) } });
+
+/** 账簿里的未结要约（内存形，按序号；账簿没变就只解一次）。只读。 @param {OfferEngine} engine @param {object} state @returns {readonly Offer[]} */
+export function openBook(engine, state) {
+  return stateMemo(state, engine, [OPEN_BOOK], () => Object.freeze(bookOf(engine, state).offers.map(decode)), OPEN_BOOK_INPUTS);
+}
+const OPEN_BOOK = 'rules/economy/offers.mjs#openBook';
+const OPEN_BOOK_INPUTS = Object.freeze([Object.freeze(['tradeOffers'])]);
+
+/** 要约账簿原行（没写过即空）。只读。 @param {OfferEngine} engine @param {object} state @returns {Readonly<OfferBook>} */
 function bookOf(engine, state) {
   const v = Object(readPath(state, engine.P.tradeOffers()));
   return { next: Number.isSafeInteger(v.next) ? v.next : 0, offers: Array.isArray(v.offers) ? v.offers : [] };
@@ -39,9 +51,10 @@ function bookOf(engine, state) {
 
 /**
  * 按此刻整理账簿后写回：到期仍 open 的标 expired（终结时刻取到期时刻）；终结已出观测窗口的清掉；patch 换掉或追加要约。
- * @param {OfferEngine} engine @param {object} state @param {OfferBook} book @param {Offer} patch @param {unknown} tx
+ * @param {OfferEngine} engine @param {object} state @param {OfferBook} book @param {Offer} changed @param {unknown} tx
  */
-function writeBook(engine, state, book, patch, tx) {
+function writeBook(engine, state, book, changed, tx) {
+  const patch = encode(changed);
   const now = clockMinute(engine, state);
   const from = now - tradeWindow(engine);
   const replaced = book.offers.some((o) => o.id === patch.id);
@@ -102,9 +115,10 @@ const CLOSED_ENDS = 'rules/economy/offers.mjs#closedEnds';
 function findOffer(engine, state, id) {
   const open = bookOf(engine, state).offers.find((o) => o.id === id);
   // 只认已终结分键里实有的代号（别的值一概当没有这张单），代号长什么样只由 postOffer 定。
-  if (open !== undefined || typeof id !== 'string' || !Object.hasOwn(Object(Reflect.get(state, 'tradeOffersClosed')), id)) return open;
+  if (open !== undefined) return decode(open);
+  if (typeof id !== 'string' || !Object.hasOwn(Object(Reflect.get(state, 'tradeOffersClosed')), id)) return undefined;
   const done = readPath(state, engine.P.tradeOffersClosed(id));
-  return done === undefined ? undefined : Object(done);
+  return done === undefined ? undefined : decode(done);
 }
 
 /** 按 id 找要约（没有即 E-EFF-PARAM）。 @param {OfferEngine} engine @param {object} state @param {unknown} id @returns {Offer} */
@@ -140,7 +154,7 @@ export function postOffer(engine, state, args, tx) {
   if (want.resource === give.resource) throw param('postOffer: an offer must exchange different resources');
   for (const resource of [give.resource, want.resource]) requireTradable(engine, resource);
   const held = accountsOf(engine, state, maker).find((e) => e.account === fromText);
-  if (held === undefined || held.balance < Number(args.qty)) throw refuse(`postOffer: ${fromText} does not hold ${args.qty}`);
+  if (held === undefined || held.balance < BigInt(String(args.qty))) throw refuse(`postOffer: ${fromText} does not hold ${args.qty}`);
   const counterparty = args.counterparty === undefined || args.counterparty === null ? null : String(args.counterparty);
   if (counterparty !== null) {
     kindOfEntity(engine, state, counterparty);
@@ -157,8 +171,8 @@ export function postOffer(engine, state, args, tx) {
     maker,
     counterparty,
     place: whereOf(engine, state, maker)?.[0] ?? null,
-    give: { account: fromText, resource: give.resource, qty: Number(args.qty) },
-    want: { toAccount: wantText, resource: want.resource, qty: Number(args.wantQty) },
+    give: { account: fromText, resource: give.resource, qty: BigInt(String(args.qty)) },
+    want: { toAccount: wantText, resource: want.resource, qty: BigInt(String(args.wantQty)) },
     createdAtMinute: now,
     expiresAtMinute: expires === null ? null : Number(expires),
     closedAtMinute: null,
@@ -230,7 +244,7 @@ export function acceptOffer(engine, state, args, tx) {
 export function offersFacing(engine, state, who) {
   if (who === null) return [];
   const now = clockMinute(engine, state);
-  return bookOf(engine, state).offers.filter((o) => o.status === STATUS.open && (o.expiresAtMinute === null || now < o.expiresAtMinute)
+  return openBook(engine, state).filter((o) => o.status === STATUS.open && (o.expiresAtMinute === null || now < o.expiresAtMinute)
     && (o.counterparty === null || o.counterparty === who || o.maker === who));
 }
 
@@ -250,7 +264,7 @@ export function offersInView(engine, state, who) {
   if (who === null) return null;
   return Object.freeze(offersFacing(engine, state, who).filter((o) => o.maker === who || offerHere(engine, state, who, o)).map((o) => Object.freeze({
     id: o.id, mine: o.maker === who, place: o.place,
-    give: Object.freeze({ resource: o.give.resource, qty: o.give.qty }), want: Object.freeze({ resource: o.want.resource, qty: o.want.qty }),
+    give: Object.freeze({ resource: o.give.resource, qty: String(o.give.qty) }), want: Object.freeze({ resource: o.want.resource, qty: String(o.want.qty) }),
     expiresAtMinute: o.expiresAtMinute,
   })));
 }
@@ -293,8 +307,8 @@ function requirePayable(engine, state, effect) {
   const o = offerOf(engine, state, effect.offer);
   const from = String(effect.from);
   if (lotSpot(engine, state, from) !== null) throw refuse(`offer.accept: ${from} is put down somewhere, pick it up first`, { reason: 'why_already_put_down' });
-  const have = accountsOf(engine, state, parseAccount(engine, from).holder).find((a) => a.account === from)?.balance ?? 0;
-  if (have < o.want.qty) throw refuse(`offer.accept: ${from} holds ${have}, ${o.id} wants ${o.want.qty}`, { reason: 'why_not_enough', have, want: o.want.qty });
+  const have = accountsOf(engine, state, parseAccount(engine, from).holder).find((a) => a.account === from)?.balance ?? 0n;
+  if (have < o.want.qty) throw refuse(`offer.accept: ${from} holds ${have}, ${o.id} wants ${o.want.qty}`, { reason: 'why_not_enough', have: factQty(have), want: factQty(o.want.qty) });
 }
 
 /** 写入期的写者：解析期与写入期各跑一遍 check（同一提案前面的效果可能已改了状态），再调规则函数。 @param {() => void} check @param {(tx: unknown) => unknown} run */
@@ -333,7 +347,7 @@ export function offerWriter(engine, state, effect) {
  * @param {OfferEngine} e @param {object} state @param {{id: string}} info @param {unknown} tx
  */
 export function cancelOffersOnTerminate(e, state, info, tx) {
-  for (const o of bookOf(e, state).offers.filter((x) => x.maker === info.id)) {
+  for (const o of openBook(e, state).filter((x) => x.maker === info.id)) {
     writeBook(e, state, bookOf(e, state), { ...o, status: STATUS.cancelled, closedAtMinute: clockMinute(e, state) }, tx);
   }
 }

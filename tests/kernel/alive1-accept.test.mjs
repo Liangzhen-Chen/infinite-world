@@ -10,7 +10,7 @@ import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
 import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
 import { holdingsOf, holdersOf } from '../../server-plugin/rules/social/holdings.mjs';
-import { accountsOf, postStockTake, stockTakeAvailable, stockTakeRule, lotSpot } from '../../server-plugin/rules/economy/ledger.mjs';
+import { stockTakeRule, lotSpot } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { awake, can } from '../../server-plugin/rules/body/action-capacity.mjs';
 import { bodyView } from '../../server-plugin/rules/body/body.mjs';
@@ -22,6 +22,7 @@ import { landCell, placeChainOf } from '../../server-plugin/rules/place/zone.mjs
 import { express } from '../support/express.mjs';
 import { bootRaw, tableOfKind } from '../support/raw-boot.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
+import { accountsOf, postStockTake, stockTakeAvailable } from '../support/ledger-num.mjs';
 
 const ROOTS = [];
 const root = (tag) => { const r = testTempRoot(tag); ROOTS.push(r); return r; };
@@ -50,7 +51,7 @@ const takeMenu = (g) => g.menu(null).affordances.find((a) => a.act === 'act_take
 const act = (g, minutes, point = WELL) => g.act({ act: 'act_take_stock', slots: { point: takeMenu(g).slots.point.indexOf(point), stock: 0, method: 0 }, numbers: { minutes } });
 const prop = (who, minutes) => ({ effects: [{ op: 'take', actor: who, place: WELL, stock: STOCK, method: 'hmethod_draw_liquid', effortMinutes: minutes }] });
 const pieces = (g, who) => accountsOf(g.engine, g.state, who).filter((a) => a.resource === PRODUCT).reduce((s, a) => s + a.balance, 0);
-const stockOf = (g, unit) => Object.values(g.state.accounts[unit].purpose_stock_reserve.res_mat_water).reduce((a, b) => a + b, 0);
+const stockOf = (g, unit) => Object.values(g.state.accounts[unit].purpose_stock_reserve.res_mat_water).reduce((a, b) => a + Number(b), 0);
 /** 手算往返分钟：⌈2d ÷ 82.02⌉，d 是起点到最近一格的直线距离（米，cellM 1）。 */
 function tripMinutes(pos, cells) {
   const d = Math.min(...cells.map((c) => Math.hypot(c.x - pos.x, c.y - pos.y)));
@@ -122,8 +123,8 @@ test('2. 负重：没背包的来历，carriedKg = 名下各账户余额 × 物�
   assert.ok(placed[0].balance * massOf('item_oats') > 1 && Math.abs(carried() - (sum() + placed[0].balance * massOf('item_oats'))) > 1, '放在住处的燕麦不计入随身重量');
   const before = carried();
   assert.equal(act(g, 1).ok, true);
-  assert.equal(pieces(g, who), 24);
-  assert.ok(Math.abs(carried() - before - 24 * massOf('item_water')) < 1e-6, '多出来的正是 24 件水');
+  assert.equal(pieces(g, who), 6000);
+  assert.ok(Math.abs(carried() - before - 6000 * massOf('item_water')) < 1e-6, '多出来的正是 24 件水');
 });
 
 /** 菜单总时间上限的一组检查：cap 是 acls_work 上限；trip 手算往返（24 件水，回程比值 < 0.5）。每一步都在新开的一局里做，被拒时状态与时钟不变。 */
@@ -148,7 +149,7 @@ async function capChecks(mk, cap) {
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r.advancedMinutes, cap, '投入 + 往返恰好等于上限');
   assert.equal(clockMinute(g.engine, g.state) - t0, cap);
-  assert.equal(pieces(g, who), 24);
+  assert.equal(pieces(g, who), 6000);
   return trip;
 }
 

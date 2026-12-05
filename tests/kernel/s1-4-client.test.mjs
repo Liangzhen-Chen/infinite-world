@@ -5,9 +5,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { mountClient } from '../../server-plugin/rules/transport/client-route.mjs';
 import { init } from '../../server-plugin/index.mjs';
-import { accountsOf } from '../../server-plugin/rules/economy/ledger.mjs';
 import { holdingsOf } from '../../server-plugin/rules/social/holdings.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
+import { accountsOf } from '../support/ledger-num.mjs';
 
 const REPO = new URL('../../', import.meta.url);
 const json = (/** @type {string} */ rel) => JSON.parse(readFileSync(new URL(rel, REPO), 'utf8'));
@@ -119,7 +119,7 @@ test('menuOf 的 self：无化身为 null；有化身时账户与持有取自公
     assert.equal(w.act({ act: opening.act, slots, numbers: {} }).ok, true);
     const self = w.menu(null).self;
     assert.ok(self !== null && typeof self.subject === 'string');
-    const want = accountsOf(w.engine, w.state, self.subject).map((a) => ({ resource: a.resource, purpose: a.purpose, balance: a.balance }));
+    const want = accountsOf(w.engine, w.state, self.subject).map((a) => ({ resource: a.resource, purpose: a.purpose, balance: String(a.balance) }));
     assert.deepEqual(self.accounts.map((/** @type {any} */ a) => ({ ...a })), want);
     assert.ok(want.length > 0, 'endowment should open at least one account');
     const edges = holdingsOf(w.engine, w.state, self.subject).map((e) => ({ kind: e.kind, subject: e.subject, template: w.state.created[e.subject]?.kind === 'item' ? w.state.created[e.subject].template : null }));

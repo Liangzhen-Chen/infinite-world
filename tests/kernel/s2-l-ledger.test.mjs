@@ -94,7 +94,7 @@ function expectedOf(g, id) {
 /** 个体名下开局随身钱的账户（用途、钱种取 endowment 与出身条目，从数据读；S2-H 起化身名下另有起始物账户，不再是唯一账户）。须恰一个。 */
 function moneyAccounts(g, id) {
   const { coin } = expectedOf(g, id);
-  return g.views.accountsOf(id).filter((a) => a.purpose === ENDOW.purpose && a.resource === coin);
+  return g.views.accountsOf(id).filter((a) => a.purpose === ENDOW.purpose && a.resource === coin).map((a) => ({ ...a, balance: Number(a.balance) }));
 }
 function moneyOf(g, id) {
   const list = moneyAccounts(g, id);
@@ -131,12 +131,12 @@ test('1 开局入账：选不同来历，化身名下各有一个钱账户，余
     assert.equal(accts[0].balance, want.n);
     assert.equal(accts[0].resource, want.coin);
     assert.equal(accts[0].purpose, ENDOW.purpose);
-    assert.equal(g.views.balance(accts[0].account), want.n);
+    assert.equal(Number(g.views.balance(accts[0].account)), want.n);
     // S2-TP1（主会话授权）：开局一步另把各组织开局公库经同一来源入账；世界累计 = 外来者储备（化身起始钱从中划拨，李白 12-01 裁定，msg_a03e2621465d）+ 各组织该钱种开局公库之和（组织行 orgEndowment.fundsDimension，缺写取表默认）。
     const fundsDim = LEDGER_RULES.find((r) => r.key === 'orgEndowment').value.fundsDimension;
     const orgDoc = rawWorld().dimensionDocs.find((d) => d.kind === 'org');
     const orgFunds = Object.values(orgDoc.rows).reduce((s, r) => s + ((r[fundsDim] ?? orgDoc.dimensions[fundsDim].default)[want.coin] ?? 0), 0);
-    assert.equal(g.state.ledgerTotals[want.coin][ENDOW.source].cumulative, newcomerReserve()[want.coin] + orgFunds + residentMoney(g, want.coin));
+    assert.equal(Number(g.state.ledgerTotals[want.coin][ENDOW.source].cumulative), newcomerReserve()[want.coin] + orgFunds + residentMoney(g, want.coin));
     assert.equal(reserveLeft(g.state, want.coin), newcomerReserve()[want.coin] - want.n);
     const ev = g.logBook.entries.find((e) => e.verb === ENDOW.reason);
     assert.ok(ev, '缺开局入账事件');
@@ -161,8 +161,8 @@ test('2 transfer 原语经 submitProposal：两边一减一增、ledgerTotals �
   const totals = clone(g.state.ledgerTotals);
   const r = g.submitProposal({ effects: [{ op: 'transfer', from: from.account, to: to.account, qty: 3 }] });
   assert.equal(r.ok, true, JSON.stringify(r));
-  assert.equal(g.views.balance(from.account), from.balance - 3);
-  assert.equal(g.views.balance(to.account), to.balance + 3);
+  assert.equal(Number(g.views.balance(from.account)), from.balance - 3);
+  assert.equal(Number(g.views.balance(to.account)), to.balance + 3);
   assert.deepEqual(g.state.ledgerTotals, totals);
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
   assert.ok(g.logBook.entries.some((e) => e.seq === r.seq && e.verb === LEDGER_RULES.find((x) => x.key === 'primitiveReason').value));
@@ -312,7 +312,7 @@ test('11 readPathIn 通用按段取值：账本 accounts.*（struct:holderAccoun
   const id = spawn(g, 0);
   const { P } = g.engine;
   const acc = moneyOf(g, id);
-  assert.equal(readPathIn(g.state, P.accounts(id), [acc.purpose, acc.resource, acc.key]), acc.balance);
+  assert.equal(readPathIn(g.state, P.accounts(id), [acc.purpose, acc.resource, acc.key]), String(acc.balance));
   assert.equal(readPathIn(g.state, P.accounts(id), [acc.purpose, acc.resource, 'nope']), undefined);
   assert.equal(readPathIn(g.state, P.accounts(id), [acc.purpose, acc.resource, acc.key, 'deeper']), undefined);
   const attrs = readPath(g.state, P.created_props(id, 'attributes'));

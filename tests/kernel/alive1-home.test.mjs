@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { init, saveSlot, loadSlot, replay_apply } from '../../server-plugin/index.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { runTransaction, startActivity } from '../../server-plugin/kernel/transaction.mjs';
-import { accountsOf, lotSpot, openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
+import { lotSpot, openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
 import { walkMinutes } from '../../server-plugin/rules/travel/walk.mjs';
@@ -15,6 +15,7 @@ import { supplyOf } from '../../server-plugin/rules/body/edible.mjs';
 import { holdersOf } from '../../server-plugin/rules/social/holdings.mjs';
 import { express } from '../support/express.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
+import { accountsOf } from '../support/ledger-num.mjs';
 
 const ROOTS = [];
 after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });
@@ -153,7 +154,7 @@ test('4. 移交实物要当面：不在一处、对方没有位置都拒，状�
 
 test('5. 开局口粮：每户件数 = ⌈天数（农庄 60、其余 30）× Σ 成员（基准日需 ÷ 每件供给）⌉，放在住处；1 锅 2 罐；化身同发主食、不重复发器具；第 0 日之后不能再发', async () => {
   const { g, who } = await boot('home-food-');
-  const perDay = (id) => g.views.metabolismOf(id).food.base / supplyOf(g.engine, g.state, id, 'item_oats', 0.5).get('bneed_satiety');
+  const perDay = (id) => g.views.metabolismOf(id).food.base / supplyOf(g.engine, g.state, id, 'item_oats', Object(g.engine.registry.tables.get('item').rows).item_oats.massKg).get('bneed_satiety');
   const rows = people(g);
   const here = Object.keys(rows).filter((id) => rows[id].homePlace && g.state.created[id]?.props?.pos);
   const homes = new Map();

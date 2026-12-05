@@ -7,12 +7,13 @@ import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { init, loadSlot, replay_apply } from '../../server-plugin/index.mjs';
 import { express } from '../support/express.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
-import { accountsOf, openAccount, post, postMaterialized, transfer } from '../../server-plugin/rules/economy/ledger.mjs';
+import { openAccount, post, postMaterialized, transfer } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { controlledEntities } from '../../server-plugin/rules/social/control.mjs';
 import { bootRaw, tableOfKind } from '../support/raw-boot.mjs';
 import { kitOfOrigin, newcomerReserve, reserveLeft, homeKitOf, stapleResource, pantryOfPeople, pantryResources } from '../support/newcomer-reserve.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
+import { accountsOf } from '../support/ledger-num.mjs';
 
 const ROOTS = [];
 after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });

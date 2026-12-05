@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { saveSlot, loadSlot, replay_apply } from '../../server-plugin/index.mjs';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
-import { accountsOf, openAccount, parseAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
+import { openAccount, parseAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { postOffer, cancelOffer } from '../../server-plugin/rules/economy/offers.mjs';
 import { decide } from '../../server-plugin/rules/act/mind.mjs';
@@ -20,6 +20,7 @@ import { walkMinutes } from '../../server-plugin/rules/travel/walk.mjs';
 import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld, rowsOf, held, loseStaple, dead } from '../support/alive1-world.mjs';
+import { accountsOf } from '../support/ledger-num.mjs';
 
 const ROOTS = [];
 after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });
@@ -58,7 +59,7 @@ async function scene(tag, { grantCoin = true, raw = undefined } = {}) {
     post(g.engine, g.state, { legs: [{ source: 'src_genesis', resource: COIN, qty: 10 }, { account: coin, delta: 10 }], reason: 'verb_grant' }, tx);
   }));
   /** 化身经要约正式入口挂一张出钱收面粉的单（网页挂单同样不过期）；返回要约号。 */
-  const bid = (qty = 1, expiresAtMinute = null) => {
+  const bid = (qty = 400, expiresAtMinute = null) => {
     ok(runTransaction(g.engine, g.state, (tx) => {
       const wantTo = accountsOf(g.engine, g.state, who).find((a) => a.resource === FLOUR)?.account ?? openAccount(g.engine, g.state, who, { kind: FLOUR }, 'purpose_general', tx);
       postOffer(g.engine, g.state, { from: coin, qty: 2, wantTo, wantQty: qty, expiresAtMinute }, tx);
@@ -84,13 +85,13 @@ const idle = (g, id) => g.state.activities?.[id]?.due === undefined;
 test('玩家挂单收面粉：居民接单、拿燕麦去舂、走回交割；货款进本人账户，单清则忘', async () => {
   const { g, who, npc, bid } = await scene('npc-work-done-');
   const coins = held(g, npc, COIN);
-  const offer = bid(1);
+  const offer = bid(400);
   think(g, npc);
   assert.equal(jobOf(g, npc), offer);
   assert.equal(idle(g, npc), false, '接单即开始第一步');
   until(g, () => offerRow(g, offer).status !== 'open');
   assert.equal(offerRow(g, offer).status, 'filled');
-  assert.equal(held(g, who, FLOUR), 1);
+  assert.equal(held(g, who, FLOUR), 400);
   assert.ok(!dead(g, npc));
   assert.equal(held(g, npc, COIN), coins + 2, '货款进卖方个人账户');
   until(g, () => jobOf(g, npc) === undefined, 1440);
@@ -102,7 +103,7 @@ test('接单中途存档，读档接着做完交割；两条线 saveDigest 一�
   const { g, who, root } = await scene('npc-work-save-', { grantCoin: false });
   const menu = g.menu(who).affordances.find((x) => x.act === 'act_offer_post');
   const money = accountsOf(g.engine, g.state, who).filter((a) => menu.slots.goods.includes(a.resource)).sort((a, b) => b.balance - a.balance)[0].resource;
-  ok(g.act({ act: menu.act, slots: { goods: menu.slots.goods.indexOf(money), want: menu.slots.want.indexOf(FLOUR) }, numbers: { qty: 2, wantQty: 1 } }));
+  ok(g.act({ act: menu.act, slots: { goods: menu.slots.goods.indexOf(money), want: menu.slots.want.indexOf(FLOUR) }, numbers: { qty: 2, wantQty: 400 } }));
   const offer = g.state.tradeOffers.offers.at(-1).id;
   const worker = () => Object.keys(g.state.minds).find((id) => jobOf(g, id) === offer);
   until(g, () => worker() !== undefined);
@@ -120,7 +121,7 @@ test('接单中途存档，读档接着做完交割；两条线 saveDigest 一�
 
 test('中途撤单：下一次拿主意即忘掉这张单', async () => {
   const { g, who, npc, bid } = await scene('npc-work-cancel-');
-  const offer = bid(1);
+  const offer = bid(400);
   think(g, npc);
   assert.equal(jobOf(g, npc), offer);
   ok(runTransaction(g.engine, g.state, (tx) => { cancelOffer(g.engine, g.state, { offer, by: who }, tx); }));
@@ -130,7 +131,7 @@ test('中途撤单：下一次拿主意即忘掉这张单', async () => {
 
 test('同一张单两个人都接了：先交割的拿到钱，另一个下一次拿主意即忘掉', async () => {
   const { g, who, npc, home, bid } = await scene('npc-work-taken-');
-  const offer = bid(1);
+  const offer = bid(400);
   think(g, npc);
   const other = Object.keys(g.state.minds).sort().find((id) => {
     if (id === npc || placeOf(g.engine, g.state, id) !== home || felt(g, id).length > 0) return false;
@@ -141,13 +142,13 @@ test('同一张单两个人都接了：先交割的拿到钱，另一个下一�
   assert.equal(jobOf(g, npc), offer);
   until(g, () => offerRow(g, offer).status === 'filled');
   until(g, () => jobOf(g, npc) === undefined && jobOf(g, other) === undefined, 1440);
-  assert.equal(held(g, who, FLOUR), 1, '只交割一份');
+  assert.equal(held(g, who, FLOUR), 400, '只交割一份');
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
 });
 
 test('记忆随人终止清掉：minds.<人>.job 登记在终止即清的记录类', async () => {
   const { g, npc, bid } = await scene('npc-work-end-');
-  bid(1);
+  bid(400);
   think(g, npc);
   const row = subjectRecordPaths(g.engine, g.state, npc).find((r) => r.pattern === 'minds.*.job');
   assert.ok(row, '前提：这个人此刻有接下的单');
@@ -164,21 +165,21 @@ test('无单不做', async () => {
 test('缺料不做', async () => {
   const { g, npc, bid } = await scene('npc-work-nooats-');
   assert.ok(loseStaple(g, [npc, ...householdOf(g, npc)]) > 0);
-  bid(1);
+  bid(400);
   think(g, npc);
   assert.equal(jobOf(g, npc), undefined);
 });
 
 test('缺工具不做：世界里没有一处配石臼、本人也没带', async () => {
   const { g, npc, bid } = await scene('npc-work-notool-', { raw: (raw) => { for (const row of Object.values(tableOfKind(raw, 'facility_type').rows)) delete row.tools; } });
-  bid(1);
+  bid(400);
   think(g, npc);
   assert.equal(jobOf(g, npc), undefined);
 });
 
 test('要的量大到一次提案时长上限内做不出：不做', async () => {
   const { g, npc, bid } = await scene('npc-work-toomany-');
-  bid(10000);
+  bid(4000000);
   think(g, npc);
   assert.equal(jobOf(g, npc), undefined);
 });
@@ -189,9 +190,9 @@ test('会挨饿不做：自家燕麦只够舂这一批', async () => {
   loseStaple(g, [npc, ...house]);
   ok(runTransaction(g.engine, g.state, (tx) => {
     const account = openAccount(g.engine, g.state, npc, { kind: OATS }, 'purpose_general', tx);
-    post(g.engine, g.state, { legs: [{ source: 'src_genesis', resource: OATS, qty: 4 }, { account, delta: 4 }], reason: 'verb_grant' }, tx);
+    post(g.engine, g.state, { legs: [{ source: 'src_genesis', resource: OATS, qty: 2000 }, { account, delta: 2000 }], reason: 'verb_grant' }, tx);
   }));
-  bid(1);
+  bid(400);
   think(g, npc);
   assert.equal(jobOf(g, npc), undefined);
 });
@@ -199,11 +200,11 @@ test('会挨饿不做：自家燕麦只够舂这一批', async () => {
 test('单期不够不做；足够长的限期单照接', async () => {
   const short = await scene('npc-work-short-');
   // 一批的名义时长是 120 分钟，30 分钟的单子无论手艺都来不及。
-  short.bid(1, now(short.g) + 30);
+  short.bid(400, now(short.g) + 30);
   think(short.g, short.npc);
   assert.equal(jobOf(short.g, short.npc), undefined);
   const long = await scene('npc-work-long-');
-  const offer = long.bid(1, now(long.g) + 3 * 1440);
+  const offer = long.bid(400, now(long.g) + 3 * 1440);
   think(long.g, long.npc);
   assert.equal(jobOf(long.g, long.npc), offer);
 });
@@ -215,7 +216,7 @@ function householdOf(g, npc) {
 
 test('接了单的人死亡：minds.<人>.job 经真实终止清掉', async () => {
   const { g, npc, bid } = await scene('npc-work-die-');
-  bid(1);
+  bid(400);
   think(g, npc);
   assert.ok(jobOf(g, npc), '前提：这个人此刻有接下的单');
   ok(runTransaction(g.engine, g.state, (tx) => die(g.engine, g.state, npc, { cause: 'verb_death_status', source: null }, tx)));

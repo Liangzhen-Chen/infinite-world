@@ -8,7 +8,7 @@
    "required": {
     "from": "account",
     "to": "account",
-    "qty": "integer"
+    "qty": "quantity"
    }
   },
   {
@@ -269,7 +269,7 @@
    "required": {
     "actor": "id",
     "account": "account",
-    "qty": "integer",
+    "qty": "quantity",
     "direction": "ref"
    }
   },
@@ -279,9 +279,9 @@
    "channel": "ledger",
    "required": {
     "from": "account",
-    "qty": "integer",
+    "qty": "quantity",
     "counterFrom": "account",
-    "counterQty": "integer"
+    "counterQty": "quantity"
    }
   },
   {
@@ -290,8 +290,8 @@
    "channel": "ledger",
    "required": {
     "from": "account",
-    "qty": "integer",
-    "wantQty": "integer"
+    "qty": "quantity",
+    "wantQty": "quantity"
    },
    "oneOf": [
     [
@@ -328,7 +328,7 @@
    "required": {
     "actor": "id",
     "account": "account",
-    "qty": "integer"
+    "qty": "quantity"
    },
    "optional": {
     "route": "ref"
@@ -342,7 +342,7 @@
     "actor": "id",
     "place": "id",
     "stock": "ref",
-    "qty": "integer"
+    "qty": "quantity"
    }
   },
   {

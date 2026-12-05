@@ -13,9 +13,10 @@ import { mountKernel } from '../../server-plugin/rules/load/mount.mjs';
 import { mergeOwners } from '../../server-plugin/rules/load/registry-shards.mjs';
 import { holdingsOf, holdersOf } from '../../server-plugin/rules/social/holdings.mjs';
 import { controlledEntities } from '../../server-plugin/rules/social/control.mjs';
-import { accountsOf, allHolders } from '../../server-plugin/rules/economy/ledger.mjs';
+import { allHolders } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { createDigestCap } from '../../server-plugin/textcore/digest.mjs';
+import { accountsOf } from '../support/ledger-num.mjs';
 // 区域足迹烘焙产物（S2-G4a：mountKernel 的 caps.bakes 必填，同 index.mjs#capsOf 读 world/bake/grid-w0.json）。
 const BAKES = Object.freeze({ grid: JSON.parse(readFileSync(new URL('../../world/bake/grid-w0.json', import.meta.url), 'utf8')) });
 
@@ -72,7 +73,7 @@ function totals(g) {
   /** @type {Record<string, number>} */
   const out = {};
   for (const { book } of allHolders(g.engine, g.state)) {
-    for (const byRes of Object.values(book)) for (const [res, byKey] of Object.entries(byRes)) for (const v of Object.values(byKey)) out[res] = (out[res] || 0) + v;
+    for (const byRes of Object.values(book)) for (const [res, byKey] of Object.entries(byRes)) for (const v of Object.values(byKey)) out[res] = (out[res] || 0) + Number(v);
   }
   return out;
 }
