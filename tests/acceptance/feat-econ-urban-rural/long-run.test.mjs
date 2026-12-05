@@ -11,7 +11,7 @@ import { lifeStageOf } from '../../../server-plugin/rules/body/body.mjs';
 import { vocabEntry } from '../../../server-plugin/rules/economy/ledger.mjs';
 import { testTempRoot, removeTempRoot } from '../../accept/temp-root.mjs';
 import { openWorld, rowsOf, townOf, dead, severity } from '../../support/alive1-world.mjs';
-import { tradeRecords } from '../../support/ledger-num.mjs';
+import { tradeRecords, accountsOf } from '../../support/ledger-num.mjs';
 
 const ROOT = testTempRoot('urban-rural-');
 after(() => removeTempRoot(ROOT));
@@ -19,6 +19,14 @@ after(() => removeTempRoot(ROOT));
 const DAYS = 90;
 /** 硬指标覆盖到第几天。 */
 const HARD = 45;
+// 亮圳 12-05 16:17 拍板方案一：幼儿缺盐三条门槛（缺盐人日率）。
+/** 全体幼儿上限。亮圳 12-05 16:17 拍板方案一。 */
+const KID_LACK_MAX = 0.15;
+/** 有钱户（全户铜钱 > 0）幼儿上限。亮圳 12-05 16:17 拍板方案一。 */
+const KID_MONEYED_LACK_MAX = 0.02;
+/** 全体幼儿相对成人：不超过 max(成人 × 倍数, 成人 + 加量)。亮圳 12-05 16:17 拍板方案一。 */
+const KID_VS_ADULT_TIMES = 1.5;
+const KID_VS_ADULT_MARGIN = 0.03;
 const SALT = 'res_salt';
 const POT = 'res_clay_pot';
 const coin = (r) => r.startsWith('res_coin');
@@ -36,12 +44,16 @@ const world = () => (run ??= (async () => {
   const records = new Map();
   const days = [];
   const broken = [];
+  // 全户铜钱：家户与在世同户成员名下各种铜钱之和。
+  const purse = (id) => { const { house, members } = householdOf(g.engine, g.state, id); return [house, ...members].filter(Boolean).reduce((n, h) => n + accountsOf(g.engine, g.state, h).filter((a) => coin(a.resource)).reduce((s, a) => s + a.balance, 0), 0); };
   for (let day = 1; day <= DAYS; day += 1) {
     assert.equal(g.advance(1440).ok, true, `第 ${day} 天`);
     broken.push(...conservationCheck(g.engine, g.state).map((x) => ({ day, x })));
     for (const r of tradeRecords(g.engine, g.state)) if (!records.has(r.seq)) records.set(r.seq, { ...r, day });
     const lacking = residents.filter((id) => !dead(g, id) && severity(g, id, 'status_salt_deficit') >= 0.5);
-    days.push({ day, pots: brokenPots(), dead: residents.filter((id) => dead(g, id)).length, lackKid: lacking.filter((id) => kids.has(id)).length, lackAdult: lacking.filter((id) => !kids.has(id)).length });
+    // 逐人日数有钱户里的幼儿与其中缺盐的。
+    const moneyed = [...kids].filter((id) => !dead(g, id) && purse(id) > 0);
+    days.push({ day, moneyedKid: moneyed.length, moneyedLackKid: moneyed.filter((id) => lacking.includes(id)).length, pots: brokenPots(), dead: residents.filter((id) => dead(g, id)).length, lackKid: lacking.filter((id) => kids.has(id)).length, lackAdult: lacking.filter((id) => !kids.has(id)).length });
   }
   const trades = [...records.values()];
   const legOf = (r, resource) => r.legs.find((l) => l.resource === resource);
@@ -122,14 +134,19 @@ test('周期：第 20 天以后，盐商每周卖出量约等于非盐商户每�
   assert.deepEqual(ratios.filter((r) => !(r.ratio >= 0.6 && r.ratio <= 1.4)), []);
 });
 
-test('周期：幼儿缺盐率不高于成人的 1.5 倍', async (t) => {
+test('周期：幼儿缺盐率（全体、有钱户、相对成人三条同时成立）', async (t) => {
   const { days, kids, residents } = await world();
   // 缺盐率 = 前 45 天缺盐（≥ 0.5）的人日 ÷ 该组人日。
-  const rate = (key, n) => days.slice(0, HARD).reduce((s, d) => s + d[key], 0) / (n * HARD);
+  const total = (key) => days.slice(0, HARD).reduce((s, d) => s + d[key], 0);
+  const rate = (key, n) => total(key) / (n * HARD);
   const kid = rate('lackKid', kids.size);
   const grown = rate('lackAdult', residents.length - kids.size);
-  t.diagnostic(`缺盐人日率：幼 ${kid.toFixed(3)}、成 ${grown.toFixed(3)}`);
-  assert.ok(kid <= grown * 1.5, `幼 ${kid} 成 ${grown}`);
+  assert.ok(total('moneyedKid') > 0, '前提：有钱户里有幼儿人日');
+  const moneyed = total('moneyedLackKid') / total('moneyedKid');
+  const versus = Math.max(grown * KID_VS_ADULT_TIMES, grown + KID_VS_ADULT_MARGIN);
+  const report = `幼 ${kid.toFixed(4)}（门槛 ≤ ${KID_LACK_MAX}、≤ ${versus.toFixed(4)}）、有钱户幼 ${moneyed.toFixed(4)}（门槛 ≤ ${KID_MONEYED_LACK_MAX}）、成 ${grown.toFixed(4)}`;
+  t.diagnostic(`缺盐人日率：${report}`);
+  assert.ok(kid <= KID_LACK_MAX && moneyed <= KID_MONEYED_LACK_MAX && kid <= versus, report);
 });
 
 test('诊断：粮食与成交体量（只报量）', async (t) => {
