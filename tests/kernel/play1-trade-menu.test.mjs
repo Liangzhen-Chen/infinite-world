@@ -1,6 +1,7 @@
 // PLAY1 买卖入口（李白 12-02 批）：挂单 / 应单 / 撤单经通用菜单动作（core.json 行 + 效果族 + 原语 offer.*），候选从自己账户、资源词表与要约账簿派生。
 // 真实引擎、真实世界数据，不 mock。前提由真实入口造：开局走 g.act，居民经真实物化（residentsOf）建出，起始之外的货经真实 post（src_genesis）入账，
 // 居民经规则层 postOffer 挂单（NPC 入口，无化身锁）；玩家一律走 g.act（同网页上行的意图形状）。期望值按规则手算，不抄引擎读数。
+import { saltCushion } from '../support/alive1-world.mjs';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readWorld, init, saveSlot, loadSlot, replay_apply } from '../../server-plugin/index.mjs';
@@ -68,6 +69,8 @@ async function world(tag) {
   const npc = residentAt(g, zoneOf(g, avatar));
   const place = zoneOf(g, npc);
   for (const res of [COIN, RATION]) grant(g, npc, res, 20);
+  // 开局存盐按户错峰（李白 12-04 裁定）：口粮也含盐，居民家里盐少时守卫会不许卖口粮；前提补足存盐，让他们手上的口粮确有富余。
+  grant(g, npc, 'res_salt', saltCushion(g, npc));
   ok(g.submitProposal({ effects: [{ op: 'move', subject: avatar, to: place }] }));
   assert.equal(zoneOf(g, avatar), place, '前提：化身走到居民所在');
   return { g, avatar, npc, place };

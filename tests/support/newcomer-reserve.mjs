@@ -1,6 +1,7 @@
 // 外来者开局储备的期望量，以及从存档状态读储备余额（只读 world/ 数据与状态，不调任何实现）。
 // 下面按天备的存货同样只读 world/ 数据与状态：体重、阶段按原始曲线与表手算。
 // 储备 R：来历模板行（person 表里有 origin、没有 homePlace 的行）各自的起始钱、起始物加通用器具，按资源合计，再逐资源取各模板的最大值。
+import { drawByKey } from '../../server-plugin/rules/gen/sample.mjs';
 import { readFileSync } from 'node:fs';
 
 const json = (rel) => JSON.parse(readFileSync(new URL(`../../world/${rel}`, import.meta.url), 'utf8'));
@@ -107,10 +108,18 @@ export function pantryResources() {
   return pantryEntries().map((p) => resourceOfItem(p.item)).sort();
 }
 
-/** 这些已物化的人按各自身体应领的存货：资源 → 件数。 */
-export function pantryOfPeople(g, ids) {
+/** 这一户这种存货实发几件：上界件数按抽到的天数折算向上取整。抽取键照 rules.seedKeys 登记（provision / pantry_days，对象 持有人 | 物品，第 0 日）。 */
+function drawnPieces(g, holder, p, perDay) {
+  if (p.daysMin === undefined) return piecesFor(p, perDay);
+  const { worldSeed, genesisMinute } = g.state.genesis;
+  const days = Number(drawByKey('provision', 'pantry_days', g.engine, worldSeed, [holder, p.item], genesisMinute, { dist: 'uniform', min: p.daysMin, max: p.days }));
+  return Math.ceil((piecesFor(p, perDay) * days) / p.days);
+}
+
+/** 这些已物化的人按各自身体应领的存货：资源 → 件数（0 件的不列）。holder 是领这份的住处持有人（家户，或没有家户的本人）。 */
+export function pantryOfPeople(g, ids, holder = ids[0]) {
   const perDay = ids.reduce((sum, id) => sum + saltNeedOf(g, id), 0);
-  return Object.fromEntries(pantryEntries().map((p) => [resourceOfItem(p.item), piecesFor(p, perDay)]));
+  return Object.fromEntries(pantryEntries().map((p) => [resourceOfItem(p.item), drawnPieces(g, holder, p, perDay)]).filter(([, n]) => n > 0));
 }
 
 /** 开局按物种上界预存的存货全额：常住居民每个住处一份，另加外来者一份；资源 → 件数。 */

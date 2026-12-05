@@ -3,6 +3,7 @@
 // 走一遍：网页看到同地居民的挂单 → 应单成交（两腿手算、全局守恒、此地估值从未知变成成交价）→ 自己挂单、看到、撤单 →
 // 另一页拿过期画面再点被 stateSeq 拒（页头亮过期提示，世界不动）→ 按已成交要约的 id 再应被拒并带拒因事实。
 // 动作按 view 回复的结构与菜单组挑选，物品与地点不写死；页面不露代号、没有未译节点、控制台零报错。
+import { saltCushion } from '../support/alive1-world.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -107,6 +108,12 @@ test('PLAY1 买卖：网页里看到同地居民挂单并应单成交、自己�
   assert.ok(grant(money), '前提：居民入账钱');
   const goods = carried.map((/** @type {any} */ a) => a.resource).filter((r) => r !== money && postEntry.slots[Object.keys(postEntry.slots)[1]].includes(r)).find(grant);
   assert.ok(goods, '前提：化身随身有居民也能有的另一种实物');
+  // 开局存盐按户错峰（李白 12-04 裁定）：货里可能含盐，卖方家里盐少时守卫会不许卖；按户日需与安全边际补足存盐（走开局来源入账）。
+  assert.ok(runTransaction(g.engine, g.state, (tx) => {
+    const account = openAccount(g.engine, g.state, seller, { kind: 'res_salt' }, 'purpose_general', tx);
+    const qty = saltCushion(g, seller);
+    post(g.engine, g.state, { legs: [{ source: 'src_genesis', resource: 'res_salt', qty }, { account, delta: qty }], reason: 'verb_grant' }, tx);
+  }).ok, '前提：卖方家里补足存盐');
   const own = (/** @type {string} */ res) => accountsOf(g.engine, g.state, seller).filter((a) => a.resource === res).reduce((x, y) => (y.balance > x.balance ? y : x)).account;
   const ITEM = VOCAB.resource.entries[goods].item;
   const worth = () => valuation(g.engine, g.state, ITEM, { place: here, basis: money }).value;

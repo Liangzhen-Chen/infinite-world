@@ -1,4 +1,7 @@
 // ALIVE-1 居民行为测试共用：真实开局（化身选来历后居民落地），不 mock、不改数据。
+import { bufferDays8, householdOf } from '../../server-plugin/rules/economy/surplus.mjs';
+import { needCourses } from '../../server-plugin/rules/status/need.mjs';
+import { pieceRelief } from '../../server-plugin/rules/status/ingest.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { init } from '../../server-plugin/index.mjs';
@@ -67,4 +70,14 @@ export function lifeLog(g) {
     } else if (e.verb === 'verb_status_onset' && e.payload.status === 'status_asleep') of(e.payload.subject).slept += 1;
   }
   return out;
+}
+
+/** 让 id 这一户的存盐够过本人安全边际要几件盐（按户内各人日需与本人安全边际天数现算）：补进这么多，id 手上含盐的别的货就确有富余。 */
+export function saltCushion(g, id) {
+  const at = g.state.clock?.minute ?? 0;
+  const salt = (who) => needCourses(g.engine, g.state, who, at).find((c) => c.row.id === 'bneed_salt');
+  const daily = householdOf(g.engine, g.state, id).members.reduce((s, m) => s + (salt(m)?.awake ?? 0n), 0n);
+  const piece = pieceRelief(g.engine, g.state, id, 'item_salt', salt(id));
+  const need = (daily * bufferDays8(g.engine, g.state, id)) / 10n ** 8n;
+  return Number((need + piece - 1n) / piece);
 }

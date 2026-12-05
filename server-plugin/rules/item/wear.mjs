@@ -63,6 +63,17 @@ function shatter(engine, state, holder, piece, item, had, tx) {
 }
 
 /**
+ * 开局器具已经用过一阵：会磨的物品，耐久在 [单次磨损, 1] 里由 draw 给（下界保证开局至少还能用一次），锚点日为今天；不会磨的不动。
+ * @param {WearEngine} engine @param {object} state @param {{instance: string, item: string, draw: (min: number) => number}} piece @param {unknown} tx
+ */
+export function ageStartingPiece(engine, state, { instance, item, draw }, tx) {
+  const per = read(engine, state, item, ITEM.wearPerUse);
+  if (per === null || read(engine, state, item, ITEM.breaksInto) === null) return;
+  setEntityProp(state, instance, ITEM.durability, fixedToNumber(fixedUnits(draw(Number(per)))), tx);
+  setEntityProp(state, instance, ITEM.anchor, Math.floor(clockMinute(engine, state) / minutesPerDay(engine)), tx);
+}
+
+/**
  * 持有人把账户里的一件器物用了一次（取水装进去等）。不磨的物品什么也不做。返回这一件是否碎了。
  * had = 用之前自家这种器物有几件（调用方按 economy/surplus.mjs#ownedCount 数）。
  * @param {WearEngine} engine @param {object} state @param {{holder: string, account: string, item: string, had: number}} use @param {unknown} tx @returns {boolean}

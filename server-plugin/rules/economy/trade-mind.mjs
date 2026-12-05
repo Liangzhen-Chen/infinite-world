@@ -243,49 +243,75 @@ export function needsToBuy(engine, state, id, unmet, courses, known) {
 
 /**
  * 这条需要这一次能动用多少钱（purse）、一次要几件（q）。致死的需要照旧：整户余额、刚好填平亏空的件数。
- * 不致死的需要不得把整个钱包按自己一项瓜分（李白 12-03 第二轮裁定 3a）：按安全边际总件数分摊，分母里加上本人要花钱买的致死口粮件数
- * （记得哪儿能白取的不算）；分到的钱少、不够一件一枚时，一次多要几件（一枚钱换多件，最多到安全边际件数 n）。
- * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {ReadonlyArray<Course>} courses @param {Course} c @param {bigint} piece @param {number} w
+ * 不致死的需要不得把整个钱包按自己一项瓜分（李白 12-03 第二轮裁定 3a；权重 12-05 裁定）：本条要买的东西与每样要花钱买的致死口粮
+ * （记得哪儿能白取的不算；同一样东西只算一份，取件数多的）各算撑过安全边际的件数 n_i，钱按权重分。
+ * 每样都有参照价（referencePrice）时按各自撑过安全边际要花的钱 price × n_i ÷ qty 分（原始比率通分，不先把单价进位）；
+ * 只要有一样没有参照价，整组改按撑过安全边际的物理总质量 n_i × massKg 分（钱和质量不混加）。两种权重都与计量单位无关。
+ * 至少分到 1 枚；分到的钱少、不够一件一枚时，一次多要几件（一枚钱换多件，最多到安全边际件数 n）。
+ * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {ReadonlyArray<Course>} courses @param {Course} c @param {string} own 本条要买的物品 @param {bigint} piece @param {{account: string, balance: number}} pay
  * @param {Record<string, Record<string, {item: string}>>} known @returns {{purse: number, q: number, n: number}}
  */
-function allowance(engine, state, id, courses, c, piece, w, known) {
+function allowance(engine, state, id, at, courses, c, own, piece, pay, known) {
+  const w = pay.balance;
   const q = Number(ceilDiv(c.s, piece));
   const n = piecesToLast(engine, state, id, c, piece);
   if (deadly(courses, c)) return { purse: w, q, n };
   const places = Object.keys(known).sort();
   const free = freeItems(engine, state, known);
-  const food = courses.filter((x) => deadly(courses, x)).reduce((sum, x) => {
+  /** @type {Map<string, number>} 物品 → 撑过安全边际要几件 */
+  const basket = new Map([[own, n]]);
+  for (const x of courses.filter((y) => deadly(courses, y))) {
     const item = places.map((p) => known[p][x.row.id]?.item).find((i) => i !== undefined);
-    const each = item === undefined || free.has(item) ? 0n : pieceRelief(engine, state, id, item, x);
-    return each > 0n ? sum + piecesToLast(engine, state, id, x, each) : sum;
-  }, 0);
-  const purse = Number(ceilDiv(BigInt(w) * BigInt(n), BigInt(n + food)));
-  return { purse, q: Math.max(q, Math.min(n, Math.ceil(n / purse))), n };
+    if (item === undefined || free.has(item)) continue;
+    const each = pieceRelief(engine, state, id, item, x);
+    if (each > 0n) basket.set(item, Math.max(basket.get(item) ?? 0, piecesToLast(engine, state, id, x, each)));
+  }
+  const coin = parseAccount(engine, pay.account).resource;
+  const rows = [...basket].map(([item, pieces]) => ({ item, pieces: BigInt(pieces), price: referencePrice(engine, state, id, at, resourceOfItem(engine, item), coin) }));
+  const priced = rows.every((r) => r.price !== null);
+  const scale = priced ? rows.reduce((p, r) => p * BigInt(Object(r.price).qty), 1n) : 1n;
+  const weights = rows.map((r) => ({ item: r.item, weight: priced
+    ? r.pieces * BigInt(Object(r.price).price) * (scale / BigInt(Object(r.price).qty))
+    : r.pieces * BigInt(fixedUnits8(Number(Object(dimOrNull(engine, state, kindOfEntity(engine, state, r.item), r.item, 'massKg')).value))) }));
+  const total = weights.reduce((sum, r) => sum + r.weight, 0n);
+  const mine = Object(weights.find((r) => r.item === own)).weight;
+  const purse = Math.max(1, Number(ceilDiv(BigInt(w) * mine, total)));
+  // 一枚钱换几件向下取整：多要一件，按比例的上限就会进位成两枚。
+  return { purse, q: Math.max(q, Math.min(n, Math.floor(n / purse))), n };
 }
 
 /**
- * 参照价（本人拿 coin 换 q 件 resource 大约要多少钱；没有即 null），依次取：本人亲历的最近一笔、此地别人卖单里最低的每件要价。别人没成交的求购单不算市价（李白 12-03：否则同处买方互相抬价）。
+ * 参照价的原始比率（qty 件要 price 枚；没有即 null），依次取：本人亲历的最近一笔、此地别人卖单里每件要价最低的一张。别人没成交的求购单不算市价（李白 12-03：否则同处买方互相抬价）。
  * 阶段性简化（总纲 1.3.3）：参照价只取亲历与眼前、不含传闻；原因与前置依赖：传闻传播系统未建；退场里程碑：传闻传播落地后接入听闻市价。
- * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {string} resource @param {string} coin @param {number} q @returns {number | null}
+ * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {string} resource @param {string} coin @returns {{qty: number, price: number} | null}
  */
-function referenceTotal(engine, state, id, at, resource, coin, q) {
-  const total = (/** @type {{qty: number, price: number}} */ x) => Number(ceilDiv(BigInt(x.price) * BigInt(q), BigInt(x.qty)));
+function referencePrice(engine, state, id, at, resource, coin) {
   const seen = seenPrice(engine, state, id, null, resource, (r) => r === coin);
-  if (seen !== null) return total(seen);
+  if (seen !== null) return { qty: seen.qty, price: seen.price };
   const here = openAt(engine, state, whereOf(engine, state, id)?.[0] ?? null, at).filter((o) => o.maker !== id && (o.counterparty === null || o.counterparty === id));
-  const asks = here.filter((o) => o.give.resource === resource && o.want.resource === coin).map((o) => total({ qty: o.give.qty, price: o.want.qty }));
-  return asks.length > 0 ? Math.min(...asks) : null;
+  const asks = here.filter((o) => o.give.resource === resource && o.want.resource === coin).map((o) => ({ qty: o.give.qty, price: o.want.qty }));
+  return asks.sort((a, b) => {
+    const x = BigInt(a.price) * BigInt(b.qty);
+    const y = BigInt(b.price) * BigInt(a.qty);
+    return x < y ? -1 : x > y ? 1 : 0;
+  })[0] ?? null;
+}
+
+/** 本人拿 coin 换 q 件 resource 大约要多少钱（referencePrice 折到 q 件，向上取整；没有即 null）。 @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {string} resource @param {string} coin @param {number} q @returns {number | null} */
+function referenceTotal(engine, state, id, at, resource, coin, q) {
+  const ref = referencePrice(engine, state, id, at, resource, coin);
+  return ref === null ? null : Number(ceilDiv(BigInt(ref.price) * BigInt(q), BigInt(ref.qty)));
 }
 
 /**
- * q 件的出价上限（求购单与应卖单同一处判；李白 12-03 裁定 A）。W 是出价账户余额；cap = min(W, q × ⌈W ÷ n⌉)：钱要匀给撑过安全边际的 n 件，不为眼前这一口全押。
+ * q 件的出价上限（求购单与应卖单同一处判；李白 12-03 裁定 A、12-04 单位无关裁定）。W 是出价账户余额；cap = min(W, ⌈W × q ÷ n⌉)（q、n 同比例缩放结果不变）：钱要匀给撑过安全边际的 n 件，不为眼前这一口全押。
  * 随严重度 s（0 到 1）线性递进、向上取整：没有参照价从 1 到 cap；参照价不高于 cap 从参照价到 cap；参照价高于 cap 从 cap 追到 min(W, 参照价)。
  * 没有钱（W 不是正整数）出不了价，直接拒（总纲 1.3.4：不静默给一个超过 W 的 1）。
  * @param {number} w @param {number} q @param {number} n @param {number | null} ref @param {bigint} s @returns {number}
  */
 export function bidTotal(w, q, n, ref, s) {
   if (!Number.isSafeInteger(w) || w < 1) throw new KernelError('E-EFF-PARAM', {}, `bidTotal: balance ${w} cannot back a bid`);
-  const cap = Math.min(w, q * Number(ceilDiv(BigInt(w), BigInt(n))));
+  const cap = Math.min(w, Number(ceilDiv(BigInt(w) * BigInt(q), BigInt(n))));
   const lo = Math.max(1, Math.min(cap, ref ?? 1));
   const hi = Math.max(cap, Math.min(w, ref ?? cap));
   const one = BigInt(fixedUnits8(1));
@@ -311,7 +337,7 @@ function bidsFor(engine, state, id, at, unmet, courses, known) {
     if (resource === null || piece <= 0n) continue;
     const pay = payingAccount(engine, state, id, resource);
     if (pay === null) continue;
-    const { purse, q, n } = allowance(engine, state, id, courses, c, piece, pay.balance, known);
+    const { purse, q, n } = allowance(engine, state, id, at, courses, c, item, piece, pay, known);
     if (q < 1) continue;
     // 同一种货补得了几条需要时，整张单子取其中一条的 (件数, 严重度, 件数基数, 可动用的钱)，不跨条拼字段（李白 12-04 裁定 3）：
     // 致死的优先；同级取出价总额高的那条。
@@ -355,7 +381,7 @@ export function buyFromAsks(engine, state, id, at, unmet, courses, known, events
     // 出价与求购单同一处判（bidTotal），W 是选定那一户随身账户的余额。每件要价 want.qty ÷ give.qty 不高于本人每件出价 bid ÷ q（取各条里出价最高的一条）。
     const willing = reasons.some((r) => {
       // 需要按本人能动用的钱与件数（allowance）；缺件照整户余额。
-      const { purse, q, n, s } = 'c' in r ? { ...allowance(engine, state, id, courses, r.c, r.piece, pay.balance, known), s: r.c.s } : { ...r, purse: pay.balance };
+      const { purse, q, n, s } = 'c' in r ? { ...allowance(engine, state, id, at, courses, r.c, String(item), r.piece, pay, known), s: r.c.s } : { ...r, purse: pay.balance };
       const bid = bidTotal(purse, q, n, referenceTotal(engine, state, id, at, o.give.resource, o.want.resource, q), s);
       return BigInt(o.want.qty) * BigInt(q) <= BigInt(bid) * BigInt(o.give.qty);
     });

@@ -1,12 +1,15 @@
 // 开局住处的口粮与器具（ALIVE-1；亮圳已批每户、无家户者 1 锅 2 罐与 30 天基础口粮存住处，李白 12-01 批 L3c）。
 // 【客观历史初始锚点】只在第 0 日经 src_genesis 按上界存进未物化储备一次（opening-reserve.mjs），个体物化时（哪天都行）按真实身体从储备划到住处；之后吃完就没有了，不补发；拆除条件写在 starter_kit 条目 basis：农产与交易闭环跑通，或开局改为历史预跑。
+// 错峰（李白 12-04）：器具不是人人全新、存盐不是家家一样多——器具耐久与存货天数按户确定性抽取（总纲 2.6），账只经 src_genesis。
 // 东西放在住处地上（批次落点），记在家户名下；没有家户的人记在本人名下。口粮件数 = ⌈天数 × Σ 成员（基准日需 ÷ 每件实得供给）⌉，按成员各自的身体算，不是人均配额。
 // 发什么、几天在词表 starter_kit 的条目里（规则表不放实体代号），由 rules.gen.homeProvision 指名；不认任何物品、家户或来历代号。
 import { KernelError } from '../../kernel/errors.mjs';
 import { dim, dimOrNull } from '../../kernel/dimensions.mjs';
 import { governorOf, ORG_KIND } from '../polity/govern.mjs';
-import { kindOfEntity } from '../../kernel/storage.mjs';
+import { kindOfEntity, readPath } from '../../kernel/storage.mjs';
 import { fixedUnits8, fixedDivide8 } from '../../kernel/det-math.mjs';
+import { drawByKey } from './sample.mjs';
+import { ageStartingPiece } from '../item/wear.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { idStem } from '../lifecycle/terminate.mjs';
@@ -23,10 +26,10 @@ const KIT_FAMILY = 'starter_kit';
 const INSTANCE_LOT = 'instanceLotPrefix';
 const PERSON = 'person';
 
-/** rules.gen.homeProvision 所指条目：{items 器具, staple 主食物品, stapleDays 天数, pantry 其它按天数备的存货}。 @param {ProvisionEngine} engine */
+/** rules.gen.homeProvision 所指条目：{items 器具, staple 主食物品, stapleDays 天数, pantry 其它按天数备的存货（每户在 daysMin–days 天之间抽；没写 daysMin 即固定 days 天）}。 @param {ProvisionEngine} engine */
 function kitOf(engine) {
   const kit = vocabEntry(engine, KIT_FAMILY, String(ruleValue(engine.docData, 'gen', 'homeProvision')));
-  const pantry = (Array.isArray(kit.pantry) ? kit.pantry : []).map((x) => ({ item: String(Object(x).item), days: Number(Object(x).days) }));
+  const pantry = (Array.isArray(kit.pantry) ? kit.pantry : []).map((x) => ({ item: String(Object(x).item), days: Number(Object(x).days), daysMin: Number(Object(x).daysMin ?? Object(x).days) }));
   return { items: Array.isArray(kit.items) ? kit.items : [], staple: String(kit.staple), days: Number(kit.stapleDays), pantry };
 }
 
@@ -97,6 +100,9 @@ export function genesisStockOf(engine, state, members) {
   return out;
 }
 
+/** 开局抽取键的种子、对象、时刻三段（时刻固定取第 0 日，晚实体化的人抽到的一样）。 @param {ProvisionEngine} engine @param {object} state @param {string | string[]} subject @returns {[number, string | string[], number]} */
+const genesisKey = (engine, state, subject) => [Number(readPath(state, engine.P.genesis_worldSeed())), subject, Number(readPath(state, engine.P.genesis_genesisMinute()))];
+
 /**
  * 给一个住处入账：主食、按天备的存货、成员开局手上的存货，以及 withKit 时的器具。spot 是住处里的一格。
  * 件数按成员此刻的真实身体算（stapleCount）。东西第 0 日已按上界存进未物化储备（opening-reserve.mjs#provisionCeiling），这里从成员的份额划出（unmaterialized-pool.mjs#grantFromShare），哪天物化都一样，不新铸；
@@ -126,6 +132,7 @@ export function provisionHome(engine, state, { holder, members, spot, withKit },
     for (const x of plan.instances) {
       const id = startingInstance(engine, state, x, stem, tx);
       give(resourceOfItem(engine, x.item), `${lotPrefix}${id}`, id, 1);
+      ageStartingPiece(engine, state, { instance: id, item: x.item, draw: (min) => Number(drawByKey('provision', 'worn_durability', engine, ...genesisKey(engine, state, id), { dist: 'uniform', min, max: 1 })) }, tx);
     }
     for (const b of plan.bulk) give(resourceOfItem(engine, b.item), undefined, b.item, b.n);
   }
@@ -135,7 +142,11 @@ export function provisionHome(engine, state, { holder, members, spot, withKit },
   const stores = new Map();
   const store = (/** @type {string} */ resource, /** @type {string} */ item, /** @type {number} */ n) => stores.set(resource, { item, n: n + (stores.get(resource)?.n ?? 0) });
   store(resourceOfItem(engine, kit.staple), kit.staple, stapleCount(engine, state, members, kit.staple, days));
-  for (const p of kit.pantry) store(resourceOfItem(engine, p.item), p.item, stapleCount(engine, state, members, p.item, p.days));
+  for (const p of kit.pantry) {
+    // 按户错峰：天数在 [daysMin, days] 均匀抽，件数按上界件数折算、向上取整（不超过 provisionCeiling 预存的）。
+    const drawn = p.daysMin < p.days ? Number(drawByKey('provision', 'pantry_days', engine, ...genesisKey(engine, state, [holder, p.item]), { dist: 'uniform', min: p.daysMin, max: p.days })) : p.days;
+    store(resourceOfItem(engine, p.item), p.item, Math.ceil((stapleCount(engine, state, members, p.item, p.days) * drawn) / p.days));
+  }
   for (const [resource, n] of genesisStockOf(engine, state, members)) store(resource, String(physicalItemOf(engine, resource)), n);
   for (const [resource, { item, n }] of stores) give(resource, undefined, item, n);
   if (places.length > 0) post(engine, state, { legs: places, reason: String(o.reason), refs: { holder } }, tx);
