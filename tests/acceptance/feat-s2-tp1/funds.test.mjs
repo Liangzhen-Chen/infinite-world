@@ -1,5 +1,6 @@
 // S2-TP1 黑盒验收：组织开局公库守恒（卷六 §4.22 开局入账）、不落「已解锁」状态（卷十五 A15-15.1）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-tp1。
 // 依据与每条测的是什么见 docs/卡档案/feat-s2-tp1/出题.md。
+import { decimalQty } from '../../support/ledger-num.mjs';
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -11,18 +12,19 @@ import { residentMoneyReserve } from '../../support/resident-money.mjs';
 
 after(S.cleanup);
 
-// 账户book：accounts.<持有人>.<用途>.<资源>.<键> = 整数。返回 资源 → 合计。
+// 账户book：accounts.<持有人>.<用途>.<资源>.<键> = 规范十进制整数串。返回 资源 → 合计。
 function sumByResource(book) {
   const out = {};
   const walk = (v, path) => {
-    if (Number.isSafeInteger(v)) { const res = path[1]; out[res] = (out[res] ?? 0) + v; return; }
+    if (typeof v === 'string') { const res = path[1]; out[res] = (out[res] ?? 0) + decimalQty(v, '账户余额'); return; }
     if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, [...path, k]);
   };
   walk(book, []);
   return out;
 }
+// 跨资源总量可能超过安全整数（水按毫升记），用 BigInt 累加。
 const allAccountTotal = (state) => Object.values(state.accounts ?? {})
-  .reduce((s, book) => s + Object.values(sumByResource(book)).reduce((a, b) => a + b, 0), 0);
+  .reduce((s, book) => s + Object.values(sumByResource(book)).reduce((a, b) => a + BigInt(b), 0n), 0n);
 // 键名扫描：任何层级的键名含「解锁／传送标记」一律算违例（A15-15.1 要求的字段数为 0）。
 function keysDeep(v, out = []) {
   if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { out.push(k); keysDeep(x, out); }
@@ -56,7 +58,7 @@ test('4b. 守恒：把某组织的 genesisFunds 加 D（只改副本），开局
   const before = sumByResource(base.world.state.accounts?.[target] ?? {})[res] ?? 0;
   S.editJson(fx, 'world/ontology/dimensions/org.json', (doc) => { bumpGenesisFunds(doc.rows[target], D); });
   const fixed = await S.bootFixture(fx);
-  assert.equal(allAccountTotal(fixed.world.state) - baseTotal, D, '全体账户合计应多 D');
+  assert.equal(allAccountTotal(fixed.world.state) - baseTotal, BigInt(D), '全体账户合计应多 D');
   assert.equal((sumByResource(fixed.world.state.accounts?.[target] ?? {})[res] ?? 0) - before, D, '该组织该资源应多 D');
 });
 
@@ -95,7 +97,7 @@ test('4c. 账本总表有开局来源：逐资源核对，开局来源累计 = �
   // 账本总表按资源分：每个资源的 src_genesis 累计（cumulative，与 S2-L 的 cumOf 同口径）。
   const totals = world.state.ledgerTotals ?? {};
   const got = Object.fromEntries(Object.entries(totals).filter(([, t]) => t?.src_genesis !== undefined)
-    .map(([res, t]) => [res, typeof t.src_genesis === 'number' ? t.src_genesis : t.src_genesis.cumulative]));
+    .map(([res, t]) => [res, decimalQty(t.src_genesis.cumulative, `${res} 开局来源累计`)]));
   assert.ok(Object.keys(got).length > 0, '开局后账本总表应有 src_genesis 记录');
   assert.deepEqual(got, want, '每种资源的 src_genesis 累计应等于该资源的组织 genesisFunds、水源开局水量、外来者储备、住处储备与居民铜钱预存之和，资源不多不少');
 });

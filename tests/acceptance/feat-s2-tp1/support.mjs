@@ -38,6 +38,12 @@ export const fundsOfOrg = (org, currency) => genesisEntriesOf(org)
 
 // 水源开局水量（卷六 §4.22 规则 3、卷五 §4.7；亮圳 2026-11-30 14:33 批）：资源 → capacityM3 之和。
 // 取挂存量单元与水体组件类（规则表句柄 rules.gen.roleTract、roleWaterbody）、ledgerHolder 为真的地点，按 liquid 找 material 等于它的唯一资源条目；只读数据。
+// 账目件数 = 立方米数 ÷ 该资源账目单位的 si（资源表 unit → 单位表 si，可写 {num, den}；#121 Q4 水源按毫升记）。
+function perM3(root, res) {
+  const unit = tableRowsOf(root, 'economy/resources.json')[res].unit;
+  const { si } = loadJson(join(root, 'world/ontology/dimensions/_units.json')).units.find((u) => u.id === unit);
+  return typeof si === 'number' ? 1 / si : si.den / si.num;
+}
 export function stockOpeningOf(root) {
   const doc = loadJson(join(root, 'world/ontology/dimensions/place.json'));
   const gen = tableRowsOf(root, 'worldgen.json');
@@ -49,7 +55,7 @@ export function stockOpeningOf(root) {
     const hits = resources.filter(([, e]) => e.material === row.liquid);
     assert.equal(hits.length, 1, `${id} 的液体 ${row.liquid} 应恰对应一条资源`);
     assert.ok(Number.isSafeInteger(row.capacityM3) && row.capacityM3 > 0, `${id} 应有正整数 capacityM3`);
-    out[hits[0][0]] = (out[hits[0][0]] ?? 0) + row.capacityM3;
+    out[hits[0][0]] = (out[hits[0][0]] ?? 0) + row.capacityM3 * perM3(root, hits[0][0]);
   }
   // 固体堆开局量：stock_kind 里带 amountField 的种类，地点行的 unitField 写了材料且 ledgerHolder 为真的，按 amountField 的体积记。
   for (const kind of Object.values(vocabOf(root).stock_kind.entries)) {
@@ -60,7 +66,7 @@ export function stockOpeningOf(root) {
       const hits = resources.filter(([, e]) => e.material === row[kind.unitField]);
       assert.equal(hits.length, 1, `${id} 的 ${row[kind.unitField]} 应恰对应一条资源`);
       assert.ok(Number.isSafeInteger(row[kind.amountField]) && row[kind.amountField] > 0, `${id} 应有正整数 ${kind.amountField}`);
-      out[hits[0][0]] = (out[hits[0][0]] ?? 0) + row[kind.amountField];
+      out[hits[0][0]] = (out[hits[0][0]] ?? 0) + row[kind.amountField] * perM3(root, hits[0][0]);
     }
   }
   return out;

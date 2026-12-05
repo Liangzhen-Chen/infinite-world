@@ -4,6 +4,9 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { bidTotal, reconcileBids } from '../../server-plugin/rules/economy/trade-mind.mjs';
+import { pieceRelief } from '../../server-plugin/rules/status/ingest.mjs';
+import { dim } from '../../server-plugin/kernel/dimensions.mjs';
+import { kindOfEntity } from '../../server-plugin/kernel/storage.mjs';
 import { needCourses } from '../../server-plugin/rules/status/need.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
@@ -31,7 +34,7 @@ test('出价上限只看比例：件数 q 与安全边际件数 n 同乘 20，�
 });
 
 /** 同一缺盐缺粮的买方挂一张单（缺哪条、买哪样、哪样改单件质量由参数定）；priced 时同地先有人挂着盐与燕麦的卖单（两样都有参照价，按花钱成本分；否则按物理质量分）。 */
-async function bidFor({ need, resource, measured }, mass, priced) {
+async function bidFor({ need, resource, measured }, mass, priced, deficit8 = ONE8) {
   const root = testTempRoot(`bid-units-${priced ? 'priced' : 'blind'}-`);
   ROOTS.push(root);
   const g = await bootRaw((raw) => { tableOfKind(raw, 'item').rows[measured].massKg = mass;
@@ -60,14 +63,16 @@ async function bidFor({ need, resource, measured }, mass, priced) {
     assert.equal(r.ok, true, JSON.stringify(r.code));
   }
   const courses = needCourses(g.engine, g.state, buyer, now);
-  const lacking = (id) => ({ ...courses.find((c) => c.row.id === id), s: ONE8 });
+  const lacking = (id) => ({ ...courses.find((c) => c.row.id === id), s: deficit8 });
   const home = rowsOf(g)[buyer].homePlace;
   const known = { [home]: { bneed_salt: { item: 'item_salt', won: 1, lost: 0 }, bneed_satiety: { item: 'item_oats', won: 1, lost: 0 } } };
   reconcileBids(g.engine, g.state, buyer, now, [lacking(need)], courses, known, now + 600, []);
   const offer = g.state.tradeOffers.offers.find((o) => o.maker === buyer && o.status === 'open' && o.want.resource === resource);
   assert.ok(offer, '挂出了求购单');
-  return { coins: Number(offer.give.qty), kg: Number(offer.want.qty) * mass };
+  return { coins: Number(offer.give.qty), kg: Number(offer.want.qty) * mass, pieces: BigInt(offer.want.qty), g, buyer, now, course: courses.find((c) => c.row.id === need) };
 }
+
+const view = ({ coins, kg }) => ({ coins, kg });
 
 const SALT = { need: 'bneed_salt', resource: 'res_salt', measured: 'item_salt' };
 for (const priced of [false, true]) {
@@ -75,11 +80,11 @@ for (const priced of [false, true]) {
     const unit = massKg('item_salt');
     const small = await bidFor(SALT, unit, priced);
     const big = await bidFor(SALT, unit * 20, priced);
-    t.diagnostic(JSON.stringify([small, big]));
-    if (priced) assert.ok(small.coins > 1, `贵盐按成本分到的钱多于一枚 ${JSON.stringify(small)}`);
+    t.diagnostic(JSON.stringify([view(small), view(big)]));
+    if (priced) assert.ok(small.coins > 1, `贵盐按成本分到的钱多于一枚 ${JSON.stringify(view(small))}`);
     // 大单位下件数向上取整（要得多一点），钱与质量各至多差这点零头：钱差一枚、质量差一件大单位。
-    assert.ok(Math.abs(small.coins - big.coins) <= 1, JSON.stringify([small, big]));
-    assert.ok(Math.abs(small.kg - big.kg) <= unit * 20, JSON.stringify([small, big]));
+    assert.ok(Math.abs(small.coins - big.coins) <= 1, JSON.stringify([view(small), view(big)]));
+    assert.ok(Math.abs(small.kg - big.kg) <= unit * 20, JSON.stringify([view(small), view(big)]));
   });
 }
 
@@ -90,8 +95,24 @@ for (const priced of [false, true]) {
     const unit = massKg('item_oats');
     const small = await bidFor(OATS, unit, priced);
     const big = await bidFor(OATS, unit * 500, priced);
-    t.diagnostic(JSON.stringify([small, big]));
-    assert.ok(Math.abs(small.coins - big.coins) <= 1, JSON.stringify([small, big]));
-    assert.ok(Math.abs(small.kg - big.kg) <= unit * 500, JSON.stringify([small, big]));
+    t.diagnostic(JSON.stringify([view(small), view(big)]));
+    assert.ok(Math.abs(small.coins - big.coins) <= 1, JSON.stringify([view(small), view(big)]));
+    assert.ok(Math.abs(small.kg - big.kg) <= unit * 500, JSON.stringify([view(small), view(big)]));
   });
 }
+
+// 致死需要的收尾（李白 12-05 裁定 #121 甲）：亏空小到一件就填平时，仍按一枚钱在安全边际内换得到的件数 ⌊n ÷ w⌋ 要货。
+// n、w 手算：安全边际天数按规则表 economyLedger.sellBuffer 由本人属性线性取值；n = ⌈醒着的日耗严重度 × 天数 ÷ 一件减的严重度⌉；w = 本人余额最多的一户铜钱。
+test('致死口粮亏空只差一件时，求购单仍按一铜多件要货：件数 = ⌊n ÷ w⌋', async () => {
+  const { g, buyer, course, pieces, now } = await bidFor(OATS, massKg('item_oats'), false, 1n);
+  const rule = g.engine.docData.tableDocs.economyLedger.rows.find((r) => r.key === 'sellBuffer').value;
+  const attr = Number(dim(g.engine, g.state, kindOfEntity(g.engine, g.state, buyer), buyer, 'attributes').value[rule.attr]);
+  const [lo, hi] = rule.attrRange;
+  const days = rule.days[0] + (rule.days[1] - rule.days[0]) * (Math.min(hi, Math.max(lo, attr)) - lo) / (hi - lo);
+  const piece = pieceRelief(g.engine, g.state, buyer, 'item_oats', course);
+  const n = BigInt(Math.ceil(Number(course.awake) * days / Number(piece)));
+  const w = accountsOf(g.engine, g.state, buyer).filter((a) => a.resource.startsWith('res_coin')).reduce((m, a) => Math.max(m, a.balance), 0);
+  const each = n / BigInt(w);
+  assert.ok(each > 1n, `前提：一枚钱换得到多件（n=${n} w=${w}）`);
+  assert.equal(pieces, each, `n=${n} w=${w} now=${now}`);
+});

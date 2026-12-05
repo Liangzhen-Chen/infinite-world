@@ -302,7 +302,7 @@ test('零 mock 补充：开局 → 以来历建 NPC → destroy → 每种资源
     assert.equal(afterTotals[res] ?? 0, before[res] ?? 0, `资源 ${res} 的世界总量 destroy 前后应相同`);
   }
   const npcAccounts = Object.values(world.state.accounts?.[npc] ?? {}).flatMap((byRes) => Object.values(byRes).flatMap((byKey) => Object.values(byKey)));
-  assert.ok(npcAccounts.every((v) => Number(v) === 0), '死者名下账户应全为零或无');
+  assert.ok(npcAccounts.every((v) => v === '0'), '死者名下账户应全为零或无');
   const liveHolds = [...world.logBook.entries.reduce((m, e) => {
     if (e.kind !== 'event' || e.ok !== true || e.verb !== 'verb_holding_changed') return m;
     const p = e.payload ?? {};

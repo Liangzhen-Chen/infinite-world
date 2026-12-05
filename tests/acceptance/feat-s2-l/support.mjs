@@ -2,6 +2,7 @@
 // 只提供四类东西：临时根与仓库副本（夹具）、产品入口的薄包装（开局、选来历、提案、推进）、
 // 从状态读账户与台账（形状取自 named-structs.json 的 struct:holderAccounts，分隔符取自 ledger.json）、从 world/ 数据读期望值。
 // 不 mock 任何内核、规则或入口；前提全部由真实动作造；期望值的 id、数额、单位都从 world/ 读，不写死。
+import { decimalQty } from '../../support/ledger-num.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
@@ -176,7 +177,7 @@ export function accountSep() {
   return rule.value.sep;
 }
 // 余额形状取自 world/ontology/named-structs.json 的 struct:holderAccounts（卷二 §1.5 :245）：
-// state.accounts.<持有人>.<用途>.<资源种类>.<资源键> = integer；账户串为 [持有人, 用途, 资源种类, 资源键] 以分隔符连接（卷二 :249）。
+// state.accounts.<持有人>.<用途>.<资源种类>.<资源键> = 规范十进制整数串（#121 Q1；此前为 integer）；账户串为 [持有人, 用途, 资源种类, 资源键] 以分隔符连接（卷二 :249）。
 export function accountEntries(state) {
   const out = [];
   const sep = accountSep();
@@ -184,8 +185,8 @@ export function accountEntries(state) {
     for (const [purpose, byRes] of Object.entries(byPurpose ?? {})) {
       for (const [res, byKey] of Object.entries(byRes ?? {})) {
         for (const [key, v] of Object.entries(byKey ?? {})) {
-          assert.equal(typeof v, 'number', '账户余额应为 integer（struct:holderAccounts）');
-          out.push({ str: [holder, purpose, res, key].join(sep), amount: v, holder, res });
+          const amount = decimalQty(v, '账户余额');
+          out.push({ str: [holder, purpose, res, key].join(sep), amount, holder, res });
         }
       }
     }
@@ -204,7 +205,7 @@ export const balance = (state, holder, res) => {
 };
 export const sumBalances = (state, res) => accountEntries(state)
   .filter((e) => e.res === res).reduce((s, e) => s + e.amount, 0);
-export const cumOf = (v) => (typeof v === 'number' ? v : v?.cumulative);
+export const cumOf = (v) => (v === undefined ? undefined : decimalQty(v.cumulative, '来源去处累计'));
 export const totalsOf = (state, res) => state.ledgerTotals?.[res] ?? {};
 // 守恒式（卷六 :365）：该资源全部普通账户余额之和 = 各来源累计 − 各去处累计。
 export function assertConserved(state, res) {

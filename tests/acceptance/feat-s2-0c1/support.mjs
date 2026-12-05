@@ -2,6 +2,7 @@
 // 只提供：临时根与仓库副本（夹具）、产品入口的薄包装（开局、选来历、建 NPC、destroy、推进、存读档）、
 // 从日志与状态读持有边、账户与残骸（形状取自卷二:721、卷二:556–:558、卷六:103 账户串、卷十八:528 持有变化事件）、从 world/ 读期望值。
 // 不 mock 任何内核、规则或入口；前提全部由真实动作造；期望值的 id、数额、单位、种类都从 world/ 读，不写死。
+import { decimalQty } from '../../support/ledger-num.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
@@ -175,8 +176,7 @@ export function accountEntries(state) {
     for (const [purpose, byRes] of Object.entries(byPurpose ?? {})) {
       for (const [res, byKey] of Object.entries(byRes ?? {})) {
         for (const [key, v] of Object.entries(byKey ?? {})) {
-          assert.equal(typeof v, 'number', '账户余额应为 integer（struct:holderAccounts）');
-          out.push({ holder, purpose, res, key, amount: v });
+          out.push({ holder, purpose, res, key, amount: decimalQty(v, '账户余额') });
         }
       }
     }
@@ -196,7 +196,7 @@ export function assertConserved(state, res) {
   let inflow = 0;
   let outflow = 0;
   for (const [code, v] of Object.entries(t)) {
-    const cum = typeof v === 'number' ? v : v?.cumulative;
+    const cum = decimalQty(v.cumulative, '来源去处累计');
     if (code.startsWith('src_')) inflow += cum;
     else if (code.startsWith('sink_')) outflow += cum;
   }

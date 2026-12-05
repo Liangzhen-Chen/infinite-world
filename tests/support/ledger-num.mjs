@@ -29,3 +29,6 @@ export const offersFacing = (...args) => offers.offersFacing(...args).map(offer)
 export const offerOrNull = (...args) => offer(offers.offerOrNull(...args));
 /** @param {Parameters<typeof offers.openBook>} args */
 export const openBook = (...args) => offers.openBook(...args).map(offer);
+
+/** 状态里记的账本数量：必须是规范十进制整数串；超出安全整数即抛，不丢精度。 @param {unknown} v @param {string} [what] @returns {number} */
+export const decimalQty = (v, what = 'ledger quantity') => ledger.countNumber(ledger.readQty(v, what));

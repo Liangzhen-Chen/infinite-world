@@ -10,7 +10,7 @@
 import { KernelError } from '../../kernel/errors.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { craftCost, fixedToolsAt, hasTool, inputGroups, outputRows, reachable } from '../item/craft.mjs';
-import { accountsOf, isHeapProduct, isPiece, isSpendable, lotSpot, parseAccount, physicalItemOf, vocabEntry, countNumber, minQty } from '../economy/ledger.mjs';
+import { accountsOf, isHeapProduct, isPiece, isSpendable, lotSpot, parseAccount, physicalItemOf, vocabEntry, countNumber, minQty, readQty } from '../economy/ledger.mjs';
 import { offerHere, offerOrNull, offersFacing } from '../economy/offers.mjs';
 import { demandAt, goodsSpare, maySell, wantsOf } from '../economy/trade-mind.mjs';
 import { marketDay, ownedCount } from '../economy/surplus.mjs';
@@ -252,7 +252,7 @@ export function ordersSeen(engine, state, id, market, at, courses, before) {
  */
 export function supplyStep(engine, state, id, orders) {
   for (const resource of Object.keys(orders).sort()) {
-    if (stocked(engine, state, id, resource, BigInt(orders[resource]))) continue;
+    if (stocked(engine, state, id, resource, readQty(orders[resource], `minds.orders.${resource}`))) continue;
     const goods = String(physicalItemOf(engine, resource));
     if (unslowedPieces(engine, state, id, Number(dim(engine, null, 'item', goods, 'massKg').value), 1) < 1) continue;
     const recipe = recipeFor(engine, state, id, resource);

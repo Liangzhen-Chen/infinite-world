@@ -49,6 +49,6 @@ test('3b. 类别行写了公库维度时，extends 它的组织行经公开入�
   const mod = await import(pathToFileURL(join(repo, 'server-plugin', 'index.mjs')).href);
   const world = await mod.init(express.Router(), { saveRoot: root });
   const accounts = world.views.accountsOf(inheritor);
-  const sum = accounts.filter((a) => a.resource === RES).reduce((s, a) => s + a.balance, 0);
-  assert.equal(sum, AMOUNT, `组织 ${inheritor} 应读到继承自 ${cls} 的 ${FUNDS}.${RES} = ${AMOUNT}，实得 ${sum}`);
+  const sum = accounts.filter((a) => a.resource === RES).reduce((s, a) => s + a.balance, 0n);
+  assert.equal(sum, BigInt(AMOUNT), `组织 ${inheritor} 应读到继承自 ${cls} 的 ${FUNDS}.${RES} = ${AMOUNT}，实得 ${sum}`);
 });

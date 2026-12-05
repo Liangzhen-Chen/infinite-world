@@ -10,7 +10,7 @@ import { evaluateRX } from '../../kernel/rx.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { rxScopeOf, compileRuleRX } from '../load/rx-compile.mjs';
 import { openHolding, holdingsOfKind } from '../social/holdings.mjs';
-import { accountsOf, factQty, vocabEntry } from '../economy/ledger.mjs';
+import { accountsOf, countNumber, factQty, vocabEntry } from '../economy/ledger.mjs';
 import { governorOf, settlementOrgsOf, ORG_KIND } from '../polity/govern.mjs';
 
 /** @typedef {import('../polity/govern.mjs').PolityEngine} CircleEngine */
@@ -137,7 +137,7 @@ export function runOpeningCircles(engine, state, tx) {
     const row = ruleRowOf(engine, site.rule);
     const tier = String(row[RULE_ROW.tier]);
     /** @type {Record<string, unknown>} */
-    const reads = { [NS.houses]: site.houses, [NS.funds]: site.funds === null ? null : Number(site.funds) };
+    const reads = { [NS.houses]: site.houses, [NS.funds]: site.funds === null ? null : countNumber(BigInt(site.funds)) };
     scalarReads(NS.rule, row, reads);
     scalarReads(NS.tier, Object(vocabEntry(engine, FAM.tier, tier)), reads);
     if (!trees.has(site.rule)) trees.set(site.rule, compileRuleRX(scope, row[RULE_ROW.buildRX], new Map(), `${FAM.rule}.${site.rule}.${RULE_ROW.buildRX}`, 'E-MOD-RX'));

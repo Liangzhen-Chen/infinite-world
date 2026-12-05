@@ -28,7 +28,7 @@ import { fixedDivide8, fixedMultiply8, fixedUnits8 } from '../../kernel/det-math
 import { ruleValue } from '../load/registry.mjs';
 import { terminated } from '../body/action-capacity.mjs';
 import { supplyOf } from '../body/edible.mjs';
-import { accountsOf, isPiece, isSpendable, lotSpot, openAccount, parseAccount, physicalItemOf, post, takePairs, transfer, countNumber, minQty } from '../economy/ledger.mjs';
+import { accountsOf, isPiece, isSpendable, lotSpot, openAccount, parseAccount, physicalItemOf, post, takePairs, transfer, countNumber, minQty, readQty } from '../economy/ledger.mjs';
 import { governorOf } from '../polity/govern.mjs';
 import { placeChainOf, placeOf } from '../place/zone.mjs';
 import { atHand } from '../place/reach.mjs';
@@ -485,7 +485,7 @@ function sellTrip(engine, state, id, at, market, orders, courses, known, chain) 
   }
   // 扑空按资源分记（李白 12-05 裁定 #121 甲）：不同资源的件数不能相加。只排除自家有人记着扑空且余量没再多出来的那一样。
   const stalls = householdOf(engine, state, id).members.map((m) => Object(readPath(state, engine.P.minds_stall(m))));
-  const open = goods.filter((g) => !stalls.some((s) => Object.hasOwn(s, g.resource) && BigInt(s[g.resource]) >= g.spare));
+  const open = goods.filter((g) => !stalls.some((s) => Object.hasOwn(s, g.resource) && readQty(s[g.resource], `minds.stall.${g.resource}`) >= g.spare));
   if (open.length === 0) return null;
   const hand = atHand(engine, state, id).map((account) => ({ account, ...parseAccount(engine, account), spot: lotSpot(engine, state, account), balance: accountsOf(engine, state, parseAccount(engine, account).holder).find((a) => a.account === account)?.balance ?? 0n }));
   const brought = open.filter((g) => hand.some((a) => a.holder === id && a.spot === null && a.balance > 0n && a.resource === g.resource));
