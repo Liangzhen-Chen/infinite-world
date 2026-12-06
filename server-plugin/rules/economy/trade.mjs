@@ -14,7 +14,7 @@ import { simUnitOf } from '../sim/sim-tiers.mjs';
 import { holdersOf } from '../social/holdings.mjs';
 import { controlledByPlayer } from '../social/control.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
-import { LEDGER, accountsOf, openAccount, parseAccount, isSpendable, physicalItemOf, resourceRow, transfer, qtyOf, readQty } from './ledger.mjs';
+import { LEDGER, accountsOf, openAccount, parseAccount, isSpendable, physicalItemOf, resourceRow, transfer, qtyOf, readQty, carriedBulk, isPiece } from './ledger.mjs';
 
 // 规则表键：观测窗口在 rules.valuation；交割事由与实例批次前缀在 rules.economyLedger。
 const VALUATION = 'valuation';
@@ -91,6 +91,8 @@ function meetingPlace(engine, state, a, b, physical) {
   return together ? (aPlace ? wb[0] : wa[0]) : null;
 }
 
+const PERSON = 'person';
+
 /**
  * 逐件物批次（键带实例批次前缀）的实例若有持有边（随身、穿戴、装在容器里），所有权随边走；边的转手不在本入口，先拒（缺口：持有边随成交转手未建）。
  * @param {TradeEngine} engine @param {object} state @param {{key: string}} a @param {string} text
@@ -99,6 +101,13 @@ function requireLooseLot(engine, state, a, text) {
   const prefix = String(Object(ruleValue(engine.docData, LEDGER, RULE.account))[RULE.instanceLotPrefix]);
   if (!a.key.startsWith(prefix)) return;
   if (holdersOf(engine, state, a.key.slice(prefix.length)).length > 0) throw refuse(`trade: ${text} is a single item held by holding edges, handing it over with the edges is not built yet`);
+}
+
+/** 这个人手上正做着的活动是不是步行（在途）。 @param {TradeEngine} engine @param {object} state @param {string} id @returns {boolean} */
+export function walking(engine, state, id) {
+  if (!Object.hasOwn(engine.P, 'activities_effects') || kindOfEntity(engine, state, id) !== PERSON) return false;
+  const effects = readPath(state, engine.P.activities_effects(id));
+  return Array.isArray(effects) && effects.some((e) => Object(e).op === 'walk');
 }
 
 /**
@@ -131,6 +140,9 @@ export function bilateralTrade(engine, state, deal, tx) {
   if (x.to.holder !== b || y.to.holder !== a) throw new KernelError('E-EFF-PARAM', {}, 'bilateralTrade: the first leg goes from one party to the other, the second leg back');
   if (x.from.resource === y.from.resource || y.fromText === x.toText || x.fromText === y.toText) throw new KernelError('E-EFF-PARAM', {}, 'bilateralTrade: the two legs must exchange different resources, not hand the same goods back and forth');
   const physical = parsed.some((l) => physicalItemOf(engine, l.from.resource) !== null);
+  // 步行在途的人位置还记在出发处（rules/travel/walk.mjs），实物不能与他隔空交割。
+  const away = physical ? [a, b].find((who) => walking(engine, state, who)) : undefined;
+  if (away !== undefined) throw refuse(`trade: ${away} is on the road, goods cannot change hands`);
   const place = meetingPlace(engine, state, a, b, physical);
   const reason = String(ruleValue(engine.docData, LEDGER, RULE.primitiveReason));
   for (const l of parsed) {
@@ -184,10 +196,19 @@ export function requireCommandable(engine, state, text) {
   if (!controlledByPlayer(engine, state, a.holder)) throw refuse(`trade: ${text} belongs to ${a.holder}, who is not under the player's control`);
 }
 
-/** 对方收货的账户：同对方持有人，用途、资源、键同转出账户（同终止清理的同键转入）。 @param {TradeEngine} engine @param {string} fromText @param {string} receiver @returns {string} */
-export function receivingAccount(engine, fromText, receiver) {
+/**
+ * 对方收货的账户：单件实例同用途、资源、键（键就是那一件）。散货与货币并进收方随身的同用途同资源户（ledger.mjs#carriedBulk）；
+ * 收方没有这样一户时按同键给出，同键那一户放在别处（有落点）就另开新批次（要带 tx；只读调用不开户）。
+ * @param {TradeEngine} engine @param {object} state @param {string} fromText @param {string} receiver @param {unknown} [tx] @returns {string}
+ */
+export function receivingAccount(engine, state, fromText, receiver, tx) {
   const a = parseAccount(engine, fromText);
-  return [receiver, a.purpose, a.resource, a.key].join(String(Object(ruleValue(engine.docData, LEDGER, RULE.account)).sep));
+  const same = [receiver, a.purpose, a.resource, a.key].join(String(Object(ruleValue(engine.docData, LEDGER, RULE.account)).sep));
+  if (isPiece(engine, fromText)) return same;
+  const carried = carriedBulk(engine, state, receiver, a.resource, a.purpose);
+  if (carried !== undefined) return carried;
+  const taken = accountsOf(engine, state, receiver).some((x) => x.account === same);
+  return taken && tx !== undefined ? openAccount(engine, state, receiver, { kind: a.resource }, a.purpose, tx) : same;
 }
 
 /**
@@ -203,11 +224,11 @@ export function tradeWriter(engine, state, effect) {
   check();
   const a = parseAccount(engine, from).holder;
   const b = parseAccount(engine, counterFrom).holder;
-  const deal = { legs: [
-    { from, to: receivingAccount(engine, from, b), qty: effect.qty },
-    { from: counterFrom, to: receivingAccount(engine, counterFrom, a), qty: effect.counterQty },
-  ] };
-  return { write: (/** @type {unknown} */ tx) => { check(); bilateralTrade(engine, state, deal, tx); } };
+  const deal = (/** @type {unknown} */ tx) => ({ legs: [
+    { from, to: receivingAccount(engine, state, from, b, tx), qty: effect.qty },
+    { from: counterFrom, to: receivingAccount(engine, state, counterFrom, a, tx), qty: effect.counterQty },
+  ] });
+  return { write: (/** @type {unknown} */ tx) => { check(); bilateralTrade(engine, state, deal(tx), tx); } };
 }
 
 /** trade 原语写者的登记项（systems.trade.primitiveWriter；economy 域 manifest 收齐）。 */

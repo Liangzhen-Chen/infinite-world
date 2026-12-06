@@ -23,9 +23,10 @@
 // 先判清醒（awake）不够即 E-ACT-CAPACITY；世界状态上的拒绝 E-ACT-PRECONDITION（带给玩家看的 reason）；参数不合 E-EFF-PARAM。解析阶段与写入阶段各核一遍，计划不同即拒。
 import { KernelError } from '../../kernel/errors.mjs';
 import { dim, dimOrNull, lookupCurve } from '../../kernel/dimensions.mjs';
-import { kindOfEntity, readPath, writePath } from '../../kernel/storage.mjs';
+import { deleteMatch, kindOfEntity, readPath, writePath } from '../../kernel/storage.mjs';
 import { fixedUnits, fixedMultiply, fixedScale, fixedToNumber } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
+import { handlerEntry } from '../lifecycle/terminate.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { awake } from '../body/action-capacity.mjs';
 import { LEDGER, accountsOf, lotSpot, minQty, openAccount, parseAccount, physicalItemOf, post } from '../economy/ledger.mjs';
@@ -279,7 +280,8 @@ function writeCraft(engine, state, p, tx) {
     const { key } = parseAccount(engine, o.account);
     post(engine, state, { legs: [{ account: o.account, delta: -o.spilled }, { account: spill, delta: o.spilled, lot: { splitFrom: key, spot: here } }], reason: rule.reason, refs: { holder: p.actor, recipe: p.recipe } }, tx);
   }
-  practice(engine, state, { subject: p.actor, skill: p.skill, source: String(ruleValue(engine.docData, CRAFTING, RULE.practiceSource)), minutes: p.minutes, difficulty: p.skillMin }, tx);
+  // 练习按配方标准工时算（不按熟练度或减益拉长的实际耗时）。
+  practice(engine, state, { subject: p.actor, skill: p.skill, source: String(ruleValue(engine.docData, CRAFTING, RULE.practiceSource)), minutes: Number(recipeCol(engine, p.recipe, COL.minutes)) * p.batches, difficulty: p.skillMin }, tx);
 }
 
 /** craft 的写者（见文件头）。 @param {CraftEngine} engine @param {object} state @param {Record<string, unknown>} effect */
@@ -300,6 +302,15 @@ export function craftWriter(engine, state, effect) {
     },
   };
 }
+
+/** 活动结束（做成或做不成）清掉开工时记的熟练度。 @param {CraftEngine} engine @param {object} state @param {string} actor @param {unknown} tx */
+export function clearCrafting(engine, state, actor, tx) {
+  const path = engine.P.crafting(actor);
+  if (readPath(state, path) !== undefined) deleteMatch(engine, state, path.pattern, path.segs, tx);
+}
+
+/** 活动收尾的登记项（item 域 manifest 收齐）。 */
+export const CRAFTING_CLEANUP = handlerEntry('rules/item/craft.mjs#clearCrafting', clearCrafting);
 
 /** craft 原语写者的登记项（systems.craft.primitiveWriter；item 域 manifest 收齐）。 */
 export const CRAFT_WRITER = registerPrimitiveWriter('rules/item/craft.mjs#craftWriter', craftWriter);

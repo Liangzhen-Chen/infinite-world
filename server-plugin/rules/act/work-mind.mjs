@@ -1,6 +1,6 @@
 // 居民应单做工 v1（李白 12-02 裁定及“意图记忆选甲”）。只在本人一条需要都没感觉到时由 act/mind.mjs#decide 调。
 // 接单：同地 open 求购单要的货，是某张配方的产出；原料随身或就在眼前，工具随身、眼前有或同聚落某处固定配着；买主此刻在场；
-//   单子不过期，或剩下的时间严格多于预计往返加做工；耗料、出货、交割合起来之后卖得掉（trade-mind.mjs#maySell，与应单同一守卫：自家仍够本人的安全边际）。合条件的几张里，每分钟报价最高的一张（同应单排序，不折价）。
+//   单子不过期，或剩下的时间严格多于预计往返加做工；耗料、出货、交割合起来之后卖得掉（trade-mind.mjs#maySell，与应单同一守卫：自家仍够本人的安全边际）。合条件的几张里，折成同一种媒介后每分钟报酬最高的一张（同应单排序，trade-mind.mjs#byWorth）。
 // 做单：每次只走一步（拿起原料、走到有工具处、做工、走回挂单处），下一步按当时的状态重新推；交割就是 sellSurplus 应单。
 //   记忆只有 minds.<本人>.job = 要约 id；单子不在了或任一条件不再满足即忘掉。
 // 备货赶集（李白 12-03 城乡回流①追加裁定）：人在市集上亲眼见到别人求购、本人又做得出的货（有配方、技能够、本聚落有原料堆与配齐器具的地点），
@@ -12,7 +12,7 @@ import { ruleValue } from '../load/registry.mjs';
 import { craftCost, fixedToolsAt, hasTool, inputGroups, outputRows, reachable } from '../item/craft.mjs';
 import { accountsOf, isHeapProduct, isPiece, isSpendable, lotSpot, parseAccount, physicalItemOf, vocabEntry, countNumber, minQty, readQty } from '../economy/ledger.mjs';
 import { offerHere, offerOrNull, offersFacing } from '../economy/offers.mjs';
-import { demandAt, goodsSpare, maySell, wantsOf } from '../economy/trade-mind.mjs';
+import { byWorth, demandAt, goodsSpare, maySell, wantsOf } from '../economy/trade-mind.mjs';
 import { marketDay, ownedCount } from '../economy/surplus.mjs';
 import { governorOf, placesOf } from '../polity/govern.mjs';
 import { householdAccounts } from '../place/reach.mjs';
@@ -27,7 +27,7 @@ import { unslowedPieces } from '../travel/trip.mjs';
 /** @typedef {import('../economy/trade-mind.mjs').TradeMindEngine & import('../item/craft.mjs').CraftEngine} WorkEngine */
 /** @typedef {import('../economy/offers.mjs').Offer} Offer */
 /** @typedef {import('../status/need.mjs').NeedCourse} Course */
-/** 一步：做哪张单、原语、做完整张单预计还要几分钟、报价件数。 @typedef {{offer: string, effects: Array<Record<string, unknown>>, minutes: number, pay: bigint, seq: number}} Step */
+/** 一步：做哪张单、原语、做完整张单预计还要几分钟、报价。 @typedef {{offer: string, effects: Array<Record<string, unknown>>, minutes: number, give: {resource: string, qty: bigint}, seq: number}} Step */
 
 /** 拿起的方向条目代号（stow_direction 里 handler 为 pick 的那条）。 @param {WorkEngine} engine @returns {string} */
 export function pickDirection(engine) {
@@ -110,7 +110,7 @@ function craftStep(engine, state, id, o, recipe, courses, at) {
     /** 耗料、出货、交割合起来的增减。 @type {Map<string, bigint>} */
     const change = new Map([[o.want.resource, kept - o.want.qty]]);
     for (const { item, qty } of need) { const r = resourceOfItem(engine, item); change.set(r, (change.get(r) ?? 0n) - BigInt(qty)); }
-    if (!maySell(engine, state, id, o, change, courses, at)) return null;
+    if (!maySell(engine, state, id, o, change, courses, at, cost.minutes)) return null;
     const tools = groups.filter((g) => g.every((x) => !x.consumed));
     const spot = workplace(engine, state, id, governorOf(engine, state, String(o.place))?.org, tools, pool, carried);
     if (spot === null) return null;
@@ -120,11 +120,11 @@ function craftStep(engine, state, id, o, recipe, courses, at) {
     if (back === null) return null;
     const { minutes: stow } = Object(ruleValue(engine.docData, 'social', 'stow'));
     const short = away ? need.find(({ item, qty }) => countOf(carried, item) < qty) : undefined;
-    const step = (/** @type {Array<Record<string, unknown>>} */ effects) => ({ offer: o.id, effects, minutes: spot.minutes + cost.minutes + back + (short === undefined ? 0 : Number(stow)), pay: o.give.qty, seq: o.seq });
+    const step = (/** @type {Array<Record<string, unknown>>} */ effects) => ({ offer: o.id, effects, minutes: spot.minutes + cost.minutes + back + (short === undefined ? 0 : Number(stow)), give: o.give, seq: o.seq });
     if (short !== undefined) {
       const from = pool.find((a) => a.item === short.item && lotSpot(engine, state, a.account) !== null);
       if (from === undefined) return null;
-      const qty = countNumber(minQty(from.balance, BigInt(short.qty) - countOf(carried, short.item)));
+      const qty = countNumber(minQty(from.balance, readQty(String(short.qty), 'recipe input qty') - countOf(carried, short.item)));
       return step([{ op: 'stow', actor: id, account: from.account, qty, direction: pickDirection(engine) }, { op: 'time', minutes: Number(stow) }]);
     }
     if (away) return step([{ op: 'walk', actor: id, place: spot.place }]);
@@ -141,7 +141,7 @@ function stepFor(engine, state, id, o, courses, at, taken) {
   if (rest >= 1n && carried.some((a) => a.item === goods && a.balance >= o.want.qty)) {
     // 已在挂单处还没交割掉（买主不在等），不再守着。
     const minutes = taken && maySell(engine, state, id, o, new Map([[o.want.resource, -o.want.qty]]), courses, at) ? minutesTo(engine, state, id, o.place) : null;
-    return minutes === null || minutes === 0 ? null : { offer: o.id, effects: [{ op: 'walk', actor: id, place: o.place }], minutes, pay: o.give.qty, seq: o.seq };
+    return minutes === null || minutes === 0 ? null : { offer: o.id, effects: [{ op: 'walk', actor: id, place: o.place }], minutes, give: o.give, seq: o.seq };
   }
   const recipes = Object.keys(Object(Object(engine.registry.tables.get('recipe')).rows)).sort();
   for (const recipe of recipes) {
@@ -162,14 +162,11 @@ export function workStep(engine, state, id, job, courses, at) {
     const o = offerOrNull(engine, state, job);
     return o === null ? null : inTime(o, stepFor(engine, state, id, o, courses, at, true));
   }
-  return offersFacing(engine, state, id)
+  const able = offersFacing(engine, state, id)
     .filter((o) => o.maker !== id && offerHere(engine, state, id, o) && offerHere(engine, state, o.maker, o))
     .flatMap((o) => inTime(o, stepFor(engine, state, id, o, courses, at, false)) ?? [])
-    .sort((a, b) => {
-      const x = a.pay * BigInt(b.minutes);
-      const y = b.pay * BigInt(a.minutes);
-      return x > y ? -1 : x < y ? 1 : a.seq - b.seq;
-    })[0] ?? null;
+    .map((step) => ({ step, give: step.give, per: BigInt(step.minutes), seq: step.seq }));
+  return able.sort(byWorth(engine, state, id, at, able))[0]?.step ?? null;
 }
 
 /** 本人常住聚落的组织（常住的人知道本地的原料堆与作坊，同开局记得水源）。 @param {WorkEngine} engine @param {object} state @param {string} id @returns {string | undefined} */

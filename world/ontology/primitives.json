@@ -259,6 +259,7 @@
    "optional": {
     "intent": "map",
     "maxMinutes": "integer",
+    "maxQty": "quantity",
     "spot": "map"
    }
   },

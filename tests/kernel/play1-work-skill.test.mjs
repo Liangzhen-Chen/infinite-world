@@ -143,7 +143,7 @@ test('1. 菜单与一批：住处不列做工，灶房列出；缺料带原因�
   assert.equal(sumOf(g, who, FLOUR), 2000);
   assert.equal(massOf(g, who), mass, '质量守恒');
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
-  near(g.state.skills[who][SKILL].stored, expectAfter(from, minutes), '练习增长');
+  near(g.state.skills[who][SKILL].stored, expectAfter(from, 120), '练习增长按配方标准工时（120 分钟 × 1 批）');
 });
 
 test('2. 两批新手洒 1 件落在脚下新批次，总件数与质量守恒；超时限拒；同版本存读档一致', async () => {

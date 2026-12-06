@@ -107,7 +107,10 @@ function expectedBid(g, who, w, each = null) {
     if (total <= 0n) continue;
     if (total > s) s = total;
     if (ceil(total, piece) > q) q = ceil(total, piece);
-    const last = ceil((c.awake * days) / ONE8, piece);
+    // 全户日耗（本人的 awake 加别人的实物日耗折成本人的 r），直接从 needCourses 手算，不调生产函数。
+    const daily = householdOf(g.engine, g.state, who).members.filter((m) => m !== who).flatMap((m) => needCourses(g.engine, g.state, m, at))
+      .filter((o) => o.row.id === c.row.id).reduce((sum, o) => sum + (o.awake * o.r) / c.r, c.awake);
+    const last = ceil((daily * days) / ONE8, piece);
     if (last > n) n = last;
   }
   // 李白 12-05 裁定 #121 甲：一枚钱换多件，q = max(填平亏空, min(n, ⌊n ÷ w⌋))。
@@ -234,7 +237,7 @@ test('3. 余粮的人自发应单：同地两张单价不同的求购单，卖�
   assert.equal(worth(g, first.place).value.value, sofar.reduce((n, r) => n + r.legs[0].qty, 0) / sofar.reduce((n, r) => n + r.legs[1].qty, 0), '估值 = 真实成交的 钱 ÷ 件（同处成交量加权）');
   if (sofar.length >= 2 && sofar[1].atMinute === first.atMinute) assert.ok(sofar[1].legs[0].qty * first.legs[1].qty <= first.legs[0].qty * sofar[1].legs[1].qty, '同一刻连卖两笔：先卖每件出价高的');
   // 第二笔（另一个买方或同一买方再买）：估值按窗口内成交量加权，随成交变动。
-  until(g, () => tradeRecords(g.engine, g.state).length >= 2, 2 * 1440, 10);
+  until(g, () => tradeRecords(g.engine, g.state).length >= 2, 3 * 1440, 10);
   const recs = tradeRecords(g.engine, g.state).filter((r) => r.place === first.place);
   const paid = recs.reduce((n, r) => n + r.legs[0].qty, 0);
   const got = recs.reduce((n, r) => n + r.legs[1].qty, 0);
@@ -481,20 +484,20 @@ function leastToSell(g, x, members, q) {
   const spirit = dim(g.engine, g.state, 'person', x, 'attributes').value.attr_spirit;
   const days = 10 + (18 * Math.min(99, spirit)) / 99;
   const satiety = (who) => needCourses(g.engine, g.state, who, at).find((c) => c.row.id === 'bneed_satiety');
-  const daily = members.reduce((sum, m) => sum + Number(satiety(m).awake), 0);
+  const daily = members.reduce((sum, m) => sum + (Number(satiety(m).awake) * Number(satiety(m).r)) / Number(satiety(x).r), 0);
   const piece = Number(pieceRelief(g.engine, g.state, x, oatsItem(g), satiety(x)));
   return q + Math.ceil((daily * days) / piece);
 }
 
 test('13. 参照价不高于 cap：出价随紧迫度从参照价递进到 cap', async () => {
   const { g, who, home, buyer } = await lone('npc-trade-ref-low-', 'b1');
-  grant(g, buyer, COIN, 800); // W = 800：cap 高出参照价一截，两端分得开。
+  grant(g, buyer, COIN, 1800); // W = 1800：cap 高出参照价一截，两端分得开。
   // 化身整批卖 50 件、每件 20 枚：整批要价超过 W，买方应不下来，单子一直摆着当参照。
   if (placeOf(g.engine, g.state, who) !== home) ok(g.submitProposal({ effects: [{ op: 'move', subject: who, to: home }] }));
-  const oats = grant(g, who, OATS, 25000);
+  const oats = grant(g, who, OATS, 100000);
   const coin = grant(g, who, COIN, 1);
-  ok(runTransaction(g.engine, g.state, (tx) => { postOffer(g.engine, g.state, { from: oats, qty: 25000, wantTo: coin, wantQty: 1000 }, tx); }));
-  const seen = bidsAgainst(g, buyer, home, 20, 800);
+  ok(runTransaction(g.engine, g.state, (tx) => { postOffer(g.engine, g.state, { from: oats, qty: 100000, wantTo: coin, wantQty: 4000 }, tx); }));
+  const seen = bidsAgainst(g, buyer, home, 20, 1800);
   assert.ok(seen.every((x) => x.ref > 1 && x.ref < x.cap && x.give >= x.ref && x.give <= x.cap), JSON.stringify(seen));
   assert.ok(seen.some((x) => x.give > x.ref), `确实从参照价往上递进了：${JSON.stringify(seen)}`);
   assert.equal(tradeRecords(g.engine, g.state).length, 0);
@@ -532,11 +535,13 @@ test('8. 卖方安全底线：自己正感觉到这种货能补的需要、卖�
   const at = clockMinute(g.engine, g.state);
   goTo(o.place);
   const xs = ownAccount(g, x, OATS, key);
-  // ② 手上恰好是这张单要的件数：卖了就一件不剩，不卖。
+  // ② 自家清空后手上恰好是这张单要的件数：卖了全户一件不剩、守不住安全边际，不卖。
+  const kin = rowsOf(g)[x].household;
+  for (const m of [kin, ...Object.keys(g.state.minds).filter((m) => m === x || (kin && rowsOf(g)[m].household === kin))].filter(Boolean)) keepOats(g, m, 0);
   give(xs, o.want.qty);
   assert.equal(clockMinute(g.engine, g.state), at, '前提：布置前提没有过时间，单子还是那一张');
   assert.ok(oatsHunger(g, x) === 0n, '前提：卖方不饿');
-  assert.deepEqual(sell(x), [], '卖后手边归零，不卖');
+  assert.deepEqual(sell(x), [], '卖后全户归零，不卖');
   // ③ 卖方只看自家够不够吃到本人的安全边际：自家（在世成员连同家户）清空后只给他 n 件，n 取手算的最少够卖件数少一件就不卖；
   //    买方手上多少粮都不改变这个决定；再给一件才卖。
   const row = rowsOf(g)[x];

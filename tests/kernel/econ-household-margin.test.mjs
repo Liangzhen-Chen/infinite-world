@@ -8,7 +8,8 @@ import { dim } from '../../server-plugin/kernel/dimensions.mjs';
 import { die } from '../../server-plugin/rules/body/death.mjs';
 import { openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
-import { postOffer } from '../../server-plugin/rules/economy/offers.mjs';
+import { postOffer, cancelOffer } from '../../server-plugin/rules/economy/offers.mjs';
+import { maySell, sellSurplus } from '../../server-plugin/rules/economy/trade-mind.mjs';
 import { pantryOf } from '../../server-plugin/rules/economy/surplus.mjs';
 import { needCourses } from '../../server-plugin/rules/status/need.mjs';
 import { pieceRelief } from '../../server-plugin/rules/status/ingest.mjs';
@@ -38,10 +39,10 @@ async function household(tag) {
 
 const satiety = (g, id) => needCourses(g.engine, g.state, id, now(g)).find((c) => c.row.id === 'bneed_satiety');
 const pieceOf = (g, id) => Number(pieceRelief(g.engine, g.state, id, g.engine.vocab.families.resource.entries[OATS].item, satiety(g, id)));
-/** 手算：x 眼里这些在世的人要留几件（未取整）。 */
+/** 手算：x 眼里这些在世的人要留几件（未取整）。各人 awake 按各自的 r 归一，乘回他的 r（实物日耗）再除以 x 的 r。 */
 function reserve(g, x, living) {
   const days = 10 + (18 * Math.min(99, dim(g.engine, g.state, 'person', x, 'attributes').value.attr_spirit)) / 99;
-  return (living.reduce((s, m) => s + Number(satiety(g, m).awake), 0) * days) / pieceOf(g, x);
+  return (living.reduce((s, m) => s + (Number(satiety(g, m).awake) * Number(satiety(g, m).r)) / Number(satiety(g, x).r), 0) * days) / pieceOf(g, x);
 }
 
 test('同户有人死亡：要留的粮按在世的人重算，可卖的件数随之变多', async () => {
@@ -57,14 +58,13 @@ test('同户有人死亡：要留的粮按在世的人重算，可卖的件数�
   assert.ok(after > before, `少一张嘴，可卖的更多：${before} → ${after}`);
 });
 
-test('同户两人同一分钟各卖一单：第二单成交时复核不过被拒，全户不卖穿安全边际', async () => {
+test('同户两人各有一份余粮：一人挂着卖单未成交，另一人的卖方决策扣掉那一单，全户不卖穿安全边际', async () => {
   const { g, who, house, members, home } = await household('econ-margin-two-');
   const [a, b] = members;
   const need = [a, b].map((x) => reserve(g, x, members));
   // 每单 q 件，大于两人眼里要留量之差：两人单独看都卖得起一单，卖掉任一单后另一人就卖不起了。
   const q = Math.ceil(Math.abs(need[0] - need[1])) + 2;
   const total = Math.ceil(Math.max(...need)) + q;
-  const offers = [];
   ok(runTransaction(g.engine, g.state, (tx) => {
     for (const h of [house, ...members]) {
       for (const acc of accountsOf(g.engine, g.state, h).filter((y) => y.resource === OATS && y.balance > 0)) post(g.engine, g.state, { legs: [{ account: acc.account, delta: -acc.balance }, { sink: 'sink_loss', resource: OATS, qty: acc.balance }], reason: 'verb_take' }, tx);
@@ -77,25 +77,56 @@ test('同户两人同一分钟各卖一单：第二单成交时复核不过被�
   }));
   assert.ok(total >= 2 * q, `前提：两人随身的粮不超过全户存量（${total} / ${q}）`);
   for (const x of [a, b]) assert.ok(pantryOf(g.engine, g.state, x, now(g)).spare(OATS) >= q, '前提：单独看两人都卖得起');
+  if (placeOf(g.engine, g.state, who) !== home) ok(g.submitProposal({ effects: [{ op: 'move', subject: who, to: home }] }));
+  const account = (x, res) => accountsOf(g.engine, g.state, x).find((y) => y.resource === res && y.balance > 0)?.account;
+  let ask;
+  let bid;
+  ok(runTransaction(g.engine, g.state, (tx) => {
+    const wantTo = openAccount(g.engine, g.state, who, { kind: OATS }, 'purpose_general', tx);
+    bid = postOffer(g.engine, g.state, { from: account(who, COIN), qty: 2, wantTo, wantQty: q }, tx);
+    ask = postOffer(g.engine, g.state, { from: account(a, OATS), qty: q, wantTo: openAccount(g.engine, g.state, a, { kind: COIN }, 'purpose_general', tx), wantQty: 1 }, tx);
+  }));
+  const may = () => maySell(g.engine, g.state, b, bid, new Map([[OATS, BigInt(-q)]]), needCourses(g.engine, g.state, b, now(g)), now(g));
+  assert.equal(may(), false, '同户 a 挂着的那一单已占掉余量');
+  assert.deepEqual(sellSurplus(g.engine, g.state, b, now(g), () => [account(b, OATS)], needCourses(g.engine, g.state, b, now(g))), []);
+  assert.equal(tradeRecords(g.engine, g.state).length, 0);
+  assert.equal(runTransaction(g.engine, g.state, (tx) => { cancelOffer(g.engine, g.state, { offer: ask.id, by: a }, tx); }).ok, true);
+  assert.equal(may(), true, '对照：撤掉那一单 b 就卖得起');
+  const left = [house, ...members].reduce((s, h) => s + Number(held(g, h, OATS)), 0) - q;
+  assert.ok(left >= Math.min(...need), `卖一单后全户剩 ${left} 件，守得住 ${need}`);
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+});
+
+test('通用撮合原语不看卖方家里够不够吃：只核持有余额与同处', async () => {
+  const { g, who, house, members, home } = await household('econ-margin-raw-');
+  const [a, b] = members;
+  const need = [a, b].map((x) => reserve(g, x, members));
+  // 每单 q 件，大于两人眼里要留量之差：两人单独看都卖得起一单，卖掉任一单后另一人就卖不起了。
+  const q = Math.ceil(Math.abs(need[0] - need[1])) + 2;
+  const total = Math.ceil(Math.max(...need)) + q;
+  ok(runTransaction(g.engine, g.state, (tx) => {
+    for (const h of [house, ...members]) {
+      for (const acc of accountsOf(g.engine, g.state, h).filter((y) => y.resource === OATS && y.balance > 0)) post(g.engine, g.state, { legs: [{ account: acc.account, delta: -acc.balance }, { sink: 'sink_loss', resource: OATS, qty: acc.balance }], reason: 'verb_take' }, tx);
+    }
+    // 全户只剩 total 件：两人随身各 q 件，其余记在家户名下。
+    for (const [h, n] of [[a, q], [b, q], [house, total - 2 * q]]) {
+      const account = openAccount(g.engine, g.state, h, { kind: OATS }, 'purpose_general', tx);
+      post(g.engine, g.state, { legs: [{ source: 'src_genesis', resource: OATS, qty: n }, { account, delta: n }], reason: 'verb_grant' }, tx);
+    }
+  }));
+  assert.ok(total >= 2 * q, `前提：两人随身的粮不超过全户存量（${total} / ${q}）`);
+  for (const x of [a, b]) assert.ok(pantryOf(g.engine, g.state, x, now(g)).spare(OATS) >= q, '前提：单独看两人都卖得起');
+  const offers = [];
   ok(runTransaction(g.engine, g.state, (tx) => {
     for (const x of [a, b]) {
       const from = accountsOf(g.engine, g.state, x).find((y) => y.resource === OATS && y.balance > 0).account;
-      const wantTo = accountsOf(g.engine, g.state, x).find((y) => y.resource === COIN)?.account ?? openAccount(g.engine, g.state, x, { kind: COIN }, 'purpose_general', tx);
-      offers.push(postOffer(g.engine, g.state, { from, qty: q, wantTo, wantQty: 1 }, tx).id);
+      offers.push(postOffer(g.engine, g.state, { from, qty: q, wantTo: openAccount(g.engine, g.state, x, { kind: COIN }, 'purpose_general', tx), wantQty: 1 }, tx).id);
     }
   }));
   if (placeOf(g.engine, g.state, who) !== home) ok(g.submitProposal({ effects: [{ op: 'move', subject: who, to: home }] }));
   const coin = accountsOf(g.engine, g.state, who).find((y) => y.resource === COIN && y.balance >= 2).account;
-  const minute = now(g);
   const had = held(g, who, OATS);
-  const take = (offer) => g.submitProposal({ effects: [{ op: 'offer.accept', offer, from: coin }] });
-  ok(take(offers[0]));
-  const second = take(offers[1]);
-  assert.deepEqual([second.ok, second.code], [false, 'E-ACT-PRECONDITION']);
-  assert.equal(now(g), minute, '两单在同一分钟');
-  assert.equal(tradeRecords(g.engine, g.state).length, 1);
-  assert.equal(held(g, who, OATS), had + q, '总共只卖出一单');
-  const left = [house, ...members].reduce((s, h) => s + Number(held(g, h, OATS)), 0);
-  assert.ok(left >= Math.min(...need), `全户剩 ${left} 件，守得住 ${need}`);
+  for (const offer of offers) ok(g.submitProposal({ effects: [{ op: 'offer.accept', offer, from: coin }] }));
+  assert.equal(held(g, who, OATS), had + 2 * q);
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
 });

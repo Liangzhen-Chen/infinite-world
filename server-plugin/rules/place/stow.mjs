@@ -23,7 +23,7 @@ import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { awake, can } from '../body/action-capacity.mjs';
 import { outfitRule } from '../social/outfit.mjs';
 import { SOCIAL, holdingsOf, holdersOf, openHolding, closeHolding } from '../social/holdings.mjs';
-import { LEDGER, accountsOf, isSpendable, lotSpot, openAccount, parseAccount, physicalItemOf, post, postPickup, takePairs, qtyOf, factQty } from '../economy/ledger.mjs';
+import { LEDGER, accountsOf, isSpendable, lotSpot, openAccount, parseAccount, physicalItemOf, post, postPickup, takePairs, qtyOf, factQty, carriedBulk, lotCostBasis } from '../economy/ledger.mjs';
 import { zoneAt } from './zone.mjs';
 import { withinReach } from './reach.mjs';
 import { drawnContainers, containerKey } from './resource-field.mjs';
@@ -184,9 +184,15 @@ function planStow(engine, state, effect) {
  * @param {StowEngine} engine @param {object} state @param {StowPlan} p @param {boolean} instanced @param {unknown} tx @returns {string}
  */
 function receiving(engine, state, p, instanced, tx) {
-  if (!instanced) return openAccount(engine, state, p.actor, { kind: p.resource }, p.purpose, tx);
+  if (!instanced) return carriedBulk(engine, state, p.actor, p.resource, p.purpose) ?? openAccount(engine, state, p.actor, { kind: p.resource }, p.purpose, tx);
   const open = accountsOf(engine, state, p.actor).find((a) => a.purpose === p.purpose && a.resource === p.resource && a.key === p.key);
   return open === undefined ? openAccount(engine, state, p.actor, { kind: p.resource, key: p.key }, p.purpose, tx) : open.account;
+}
+
+/** 自己拿起放着的散货时并进哪一户：随身的同用途同资源户，且两批成本知与不知一致（并了会把已知成本抹成未知的不并）。 @param {StowEngine} engine @param {object} state @param {StowPlan} p @returns {string | undefined} */
+function alike(engine, state, p) {
+  const to = carriedBulk(engine, state, p.actor, p.resource, p.purpose);
+  return to !== undefined && lotCostBasis(engine, state, to).known === lotCostBasis(engine, state, p.account).known ? to : undefined;
 }
 
 /**
@@ -199,7 +205,8 @@ function writePlan(engine, state, p, tx) {
     // 别人的货拿到自己名下：逐件物的键就是实例，照用；散货开自己的新批次。
     const instanced = p.key.startsWith(String(Object(ruleValue(engine.docData, LEDGER, ACCOUNT))[INSTANCE_LOT]));
     const to = p.holder !== p.actor ? receiving(engine, state, p, instanced, tx)
-      : p.qty === p.balance ? p.account : openAccount(engine, state, p.actor, { kind: p.resource }, p.purpose, tx);
+      : (p.spot === null && !instanced ? alike(engine, state, p) : undefined)
+        ?? (p.qty === p.balance ? p.account : openAccount(engine, state, p.actor, { kind: p.resource }, p.purpose, tx));
     // 拿别人放着的货是物理拿取（不核转让性）；自己的放下、拿起是同一持有人。
     const write = p.holder === p.actor ? post : postPickup;
     write(engine, state, { legs: [{ account: p.account, delta: -p.qty }, { account: to, delta: p.qty, lot: { splitFrom: p.key, spot: p.spot } }], reason: p.reason, refs: { holder: p.actor, stow: p.handler } }, tx);

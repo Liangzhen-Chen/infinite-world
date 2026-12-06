@@ -423,6 +423,8 @@ export function settleActivity(engine, state, actor) {
   const { P } = engine;
   const clear = (/** @type {WriteScope} */ tx) => {
     for (const path of [P.activities_effects(actor), P.activities_start(actor), P.activities_due(actor)]) deleteMatch(engine, state, path.pattern, path.segs, tx);
+    // 规则层为进行中活动记的临时状态随活动一起收尾（做成、做不成同一处）。
+    for (const cleanup of Reflect.get(engine, 'activityCleanups') ?? []) cleanup.handler(engine, state, actor, tx);
   };
   let code;
   let facts;

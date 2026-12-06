@@ -4,7 +4,7 @@
 // 家户存量 = 家户名下加在世成员各自名下可支配的实物（谁拿在手上都还是这一户的，按账本实时余额读，同户两人不会把同一份算两遍）；
 // 家户要留的量 = 在世成员各自醒着每天涨的严重度之和 × 边际天数。不认任何资源、物品或需要代号。
 import { dim, dimOrNull } from '../../kernel/dimensions.mjs';
-import { kindOfEntity, readPath } from '../../kernel/storage.mjs';
+import { kindOfEntity } from '../../kernel/storage.mjs';
 import { fixedDivide8, fixedMultiply8, fixedUnits8 } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { needCourses } from '../status/need.mjs';
@@ -57,6 +57,16 @@ function householdStock(engine, state, id) {
 export const ownedCount = (engine, state, id, resource) => householdStock(engine, state, id).get(resource) ?? 0n;
 
 /**
+ * 全户每天醒着耗掉的量，折成本人这条需要的严重度（10⁸ 定点；全书一处，pantryOf 与买货件数 trade-mind.mjs#piecesToLast 同用）。
+ * 别人的 awake 是按他自己的 r 归一的：乘回他的 r 得实物日耗，再除以本人这条需要的 r。本人这条需要的 r 为 0（本人不耗、没法折算）的，别人那份不计入。
+ * @param {ReadonlyArray<Course>} others 同户别的在世成员的各条需要 @param {Course} c 本人这条需要 @returns {bigint}
+ */
+export function householdDaily(others, c) {
+  if (c.r === 0n) return c.awake;
+  return others.filter((o) => o.row.id === c.row.id).reduce((s, o) => s + fixedDivide8(fixedMultiply8(o.awake, o.r), c.r), c.awake);
+}
+
+/**
  * 一户的账：每种实物资源的存量，与它补的每条需要"现有多少、要留多少"。
  * @param {SurplusEngine} engine @param {object} state @param {string} id @param {number} at
  */
@@ -64,8 +74,11 @@ export function pantryOf(engine, state, id, at) {
   const { members } = householdOf(engine, state, id);
   const stock = householdStock(engine, state, id);
   const days = bufferDays8(engine, state, id);
-  const courses = needCourses(engine, state, id, at).filter((c) => c.awake > 0n);
   const others = members.filter((m) => m !== id).flatMap((m) => needCourses(engine, state, m, at));
+  /** 全户每天醒着耗掉的量折成本人这条需要的严重度（见 householdDaily）。 @param {Course} c @returns {bigint} */
+  const dailyOf = (c) => householdDaily(others, c);
+  // 本人不耗、家里别人耗的需要也要留。
+  const courses = needCourses(engine, state, id, at).filter((c) => dailyOf(c) > 0n);
   /** 这种资源每件能减本人各条需要多少。 @param {string} resource @returns {Array<{c: Course, piece: bigint}>} */
   const reliefs = (resource) => {
     const item = physicalItemOf(engine, resource);
@@ -78,11 +91,18 @@ export function pantryOf(engine, state, id, at) {
   /** 这条需要上，家户现有的超出要留的多少（可为负）。 @param {Course} c @returns {bigint} */
   const over = (c) => {
     const have = [...stock].reduce((sum, [resource, n]) => sum + reliefs(resource).filter((r) => r.c.row.id === c.row.id).reduce((s, r) => s + r.piece * n, 0n), 0n);
-    const daily = others.filter((o) => o.row.id === c.row.id).reduce((s, o) => s + o.awake, c.awake);
-    return have - fixedMultiply8(daily, days);
+    return have - fixedMultiply8(dailyOf(c), days);
   };
   return {
     stock,
+    days,
+    /** 这种资源补得了的需要里，有没有全户存量还够不到安全边际的。 @param {string} resource @returns {boolean} */
+    short: (resource) => reliefs(resource).some(({ c }) => over(c) < 0n),
+    /** 这些件够全户几天（10⁸ 定点天；补几条需要的取最多的一条；不补需要的为 0）。 @param {string} resource @param {bigint} qty @returns {bigint} */
+    lasts: (resource, qty) => reliefs(resource).reduce((most, { c, piece }) => {
+      const d = fixedDivide8(piece * qty, dailyOf(c));
+      return d > most ? d : most;
+    }, 0n),
     /** 照 change（资源 → 增减件数）变动之后，凡是变少了的需要，家户仍留得够。 @param {ReadonlyMap<string, bigint>} change @returns {boolean} */
     keeps(change) {
       /** @type {Map<string, {c: Course, delta: bigint}>} */
@@ -101,16 +121,6 @@ export function pantryOf(engine, state, id, at) {
       return fits.length === 0 ? 0n : fits.reduce(minQty, stock.get(resource) ?? 0n);
     },
   };
-}
-
-/**
- * 自己拿主意的居民（有 minds 记录）交出这一腿之后，自家是否仍留得够：成交那一刻按账本实时余额核，同户两人各挂的单不会把同一份余粮卖两遍。
- * 没有这份记录的（玩家的化身、组织）自己做主，不核；交出去的不是吃用之物（如铜钱）自然通过。
- * @param {SurplusEngine} engine @param {object} state @param {string} maker @param {string} resource @param {bigint} qty @param {number} at @returns {boolean}
- */
-export function sellerKeeps(engine, state, maker, resource, qty, at) {
-  if (physicalItemOf(engine, resource) === null || kindOfEntity(engine, state, maker) !== PERSON || readPath(state, engine.P.minds_known(maker)) === undefined) return true;
-  return pantryOf(engine, state, maker, at).keeps(new Map([[resource, -qty]]));
 }
 
 /**
