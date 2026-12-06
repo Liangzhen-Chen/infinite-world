@@ -6,21 +6,22 @@ import { runTransaction, startActivity } from '../../server-plugin/kernel/transa
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { writePath } from '../../server-plugin/kernel/storage.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
-import { lotSpot, openAccount, parseAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
+import { carriedBulk, lotSpot, openAccount, parseAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { acceptOffer, cancelOffer, offerOrNull, payingAccount, postOffer } from '../../server-plugin/rules/economy/offers.mjs';
 import { bilateralTrade, receivingAccount, whereOf } from '../../server-plugin/rules/economy/trade.mjs';
 import { bufferDays8, householdDaily, householdOf, marketOf, pantryOf } from '../../server-plugin/rules/economy/surplus.mjs';
-import { maySell, sellSurplus } from '../../server-plugin/rules/economy/trade-mind.mjs';
+import { byWorth, maySell, sellSurplus } from '../../server-plugin/rules/economy/trade-mind.mjs';
 import { workStep } from '../../server-plugin/rules/act/work-mind.mjs';
 import { decide } from '../../server-plugin/rules/act/mind.mjs';
 import { addStatus, setSeverity } from '../../server-plugin/rules/status/status.mjs';
 import { pieceRelief } from '../../server-plugin/rules/status/ingest.mjs';
 import { needCourses } from '../../server-plugin/rules/status/need.mjs';
 import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
-import { drawHere, drawnAt, drawnRoom } from '../../server-plugin/rules/place/resource-field.mjs';
+import { containerKey, drawHere, drawnAt, drawnContainers, drawnRoom } from '../../server-plugin/rules/place/resource-field.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld, rowsOf, townOf } from '../support/alive1-world.mjs';
+import { bootRaw, tableOfKind } from '../support/raw-boot.mjs';
 import { accountsOf, postStockTake, tradeRecords } from '../support/ledger-num.mjs';
 
 const ROOTS = [];
@@ -312,4 +313,115 @@ test('全户日耗：本人这条需要的 r 为 0 时不除零，别人那份�
   const others = householdOf(g.engine, g.state, id).members.filter((m) => m !== id).flatMap((m) => needCourses(g.engine, g.state, m, now(g)));
   assert.ok(householdDaily(others, mine) > mine.awake, '前提：别人也耗，合计大于本人');
   assert.equal(householdDaily(others, { ...mine, r: 0n }), mine.awake);
+});
+
+test('保留价的耗材硬底：做得出这种货、耗材有参照价时，1 钱买不走一只罐，够耗材成本才卖', async () => {
+  const { g, residents } = await open('fixa-material-');
+  const [seller, buyer] = strangers(g, residents);
+  grant(g, seller, 'res_clay_pot', 2);
+  // 眼前别人挂着耗材的卖单：陶土 4 件 40 铜、薪柴 1 件 5 铜（配方一批 4 土 + 1 柴出 5 只罐）。
+  const take = (stockResource, product, qty) => tx(g, (t) => postStockTake(g.engine, g.state, { unit: 'loc_bs', stockResource, product, qty, holder: buyer, reason: 'verb_take' }, t));
+  take('res_mat_potter_clay', 'res_clay', 4);
+  take('res_mat_oak', 'res_wood', 1);
+  for (const [resource, price] of [['res_clay', 40], ['res_wood', 5]]) {
+    const from = accountsOf(g.engine, g.state, buyer).find((a) => a.resource === resource && a.balance > 0).account;
+    tx(g, (t) => postOffer(g.engine, g.state, { from, qty: resource === 'res_clay' ? 4 : 1, wantTo: openAccount(g.engine, g.state, buyer, { kind: COIN }, 'purpose_general', t), wantQty: price }, t));
+  }
+  // 手算：一批耗材 40 + 5 = 45 铜，出 5 只；1 只至少 ⌈45 × 1 ÷ 5⌉ = 9 铜。
+  assert.equal(may(g, seller, bid(g, buyer, COIN, 8, 'res_clay_pot', 1)), false, '8 铜不够耗材');
+  assert.equal(may(g, seller, bid(g, buyer, COIN, 1, 'res_clay_pot', 1)), false, '1 铜洗劫');
+  assert.equal(may(g, seller, bid(g, buyer, COIN, 9, 'res_clay_pot', 1)), true, '够耗材成本');
+});
+
+test('收货并户只并散货：收方只有逐件器具的账户时，不并进去，另开新批次', async () => {
+  const { g, who, residents } = await open('fixa-piece-');
+  const [a] = strangers(g, residents);
+  const pots = accountsOf(g.engine, g.state, who).filter((x) => x.resource === 'res_clay_pot' && x.balance > 0);
+  assert.ok(pots.length > 0 && pots.every((x) => parseAccount(g.engine, x.account).key.startsWith('lot_i_')), '前提：化身手里的陶罐都是逐件器具');
+  const from = grant(g, a, 'res_clay_pot', 2);
+  assert.equal(carriedBulk(g.engine, g.state, who, 'res_clay_pot', parseAccount(g.engine, from).purpose), undefined);
+  const to = tx(g, (t) => receivingAccount(g.engine, g.state, from, who, t));
+  assert.ok(!pots.some((x) => x.account === to), `收进了逐件器具户 ${to}`);
+  assert.ok(!parseAccount(g.engine, to).key.startsWith('lot_i_'));
+});
+
+test('做工完工：开工记下的熟练度随活动结束清掉；开工被拒也不留', async () => {
+  const { g, residents } = await open('fixa-craft-done-');
+  const potter = residents.find((r) => g.state.skills?.[r]?.skill_craft_pottery !== undefined);
+  const take = (stockResource, product, qty) => tx(g, (t) => postStockTake(g.engine, g.state, { unit: 'loc_bs', stockResource, product, qty, holder: potter, reason: 'verb_take' }, t));
+  assert.equal(g.submitProposal({ effects: [{ op: 'walk', actor: potter, place: 'bld_bs_potter' }] }).ok, true);
+  const craft = { actor: potter, effects: [{ op: 'craft', actor: potter, recipe: 'recipe_fire_clay_pot', batches: 1 }] };
+  const bare = startActivity(g.engine, g.state, craft, potter);
+  assert.equal(bare.ok, false, '没有原料，开工被拒');
+  assert.equal(g.state.crafting?.[potter], undefined, '被拒开工不留熟练度记录');
+  take('res_mat_potter_clay', 'res_clay', 4);
+  take('res_mat_oak', 'res_wood', 1);
+  const pots = total(g, potter, 'res_clay_pot');
+  const started = startActivity(g.engine, g.state, craft, potter);
+  assert.equal(started.ok, true, JSON.stringify(started));
+  assert.notEqual(g.state.crafting?.[potter], undefined, '前提：开工记下了');
+  assert.equal(g.advance(started.minutes).ok, true);
+  assert.ok(total(g, potter, 'res_clay_pot') > pots, '前提：做成了');
+  assert.equal(g.state.crafting?.[potter], undefined, '完工路径也清掉');
+});
+
+test('>= 边界：全户安全边际已留足，随身账户恰好等于单子件数时照卖，卖后该账户归零', async () => {
+  const { g, residents } = await open('fixa-boundary-');
+  const [seller, buyer] = strangers(g, residents);
+  const exact = grant(g, seller, OATS, 1000);
+  const o = bid(g, buyer, COIN, 5, OATS, 1000);
+  assert.ok(pantryOf(g.engine, g.state, seller, now(g)).spare(OATS) >= 1000n, '前提：全户存粮远超安全边际，卖 1000 g 不碍事');
+  assert.deepEqual(sellSurplus(g.engine, g.state, seller, now(g), () => [exact], courses(g, seller)), [buyer]);
+  assert.equal(Number(accountsOf(g.engine, g.state, seller).find((a) => a.account === exact).balance), 0, '卖后随身账户归零');
+  assert.equal(offerOrNull(g.engine, g.state, o.id).status, 'filled');
+});
+
+test('取水装载次序：用过的逐件容器先装，没用过的散货容器后装', async () => {
+  const { g, who } = await open('fixa-order-');
+  const rows = rowsOf(g);
+  const there = Object.keys(rows).map((r) => rows[r].homePlace).find((p) => drawnAt(g.engine, g.state, p).some((x) => x.product === WATER));
+  assert.equal(g.submitProposal({ effects: [{ op: 'move', subject: who, to: there }] }).ok, true);
+  const bulk = grant(g, who, 'res_cooking_pot', 1);
+  const d = drawnAt(g.engine, g.state, there).find((x) => x.product === WATER);
+  const fill = drawHere(g.engine, g.state, who, there, d);
+  assert.equal(g.submitProposal({ effects: [{ ...fill.effect, maxQty: '1' }] }).ok, true);
+  const loaded = [...drawnContainers(g.engine, g.state, who)];
+  assert.ok(loaded.length > 0 && loaded.every((k) => JSON.parse(k)[0].startsWith('item_')), `装进了用过的逐件容器：${loaded}`);
+  assert.ok(!loaded.includes(containerKey(bulk, 0)), '没用过的散货容器没动');
+});
+
+test('装载次序不靠账户串字典序：持有人 id 排在器具 id 前面时，用过的逐件容器照样先装', async () => {
+  // 默认世界里人都叫 npc_*，排在 item_* 后面；内存里把人的 id 前缀换成 creature_ 优先，造出一个 id 排在逐件器具前面的持有人。
+  const root = testTempRoot('fixa-order-creature-');
+  ROOTS.push(root);
+  const g = await bootRaw((raw) => { tableOfKind(raw, 'person').entity.idPrefix = ['creature_', 'npc_']; }, root);
+  const origin = g.menu(null).affordances.find((x) => x.act === 'act_choose_origin');
+  assert.ok(origin.slots.lodge.some((_, i) => g.act({ act: origin.act, slots: { species: 0, origin: 0, place: 0, lodge: i } }).ok));
+  const avatar = g.menu(null).self.subject;
+  const born = g.state.created[avatar];
+  assert.equal(g.submitProposal({ effects: [{ op: 'create', kind: 'person', template: born.template, facts: { birthplace: born.props.birthplace ?? 'loc_bs', species: born.props.species } }] }).ok, true);
+  const holder = Object.keys(g.state.created).find((k) => k.startsWith('creature_'));
+  assert.ok(holder, '前提：造出一个 creature_ 持有人，自带用过的逐件器具');
+  const instance = accountsOf(g.engine, g.state, holder).find((a) => parseAccount(g.engine, a.account).key.startsWith('lot_i_item_kit_1_1'));
+  assert.ok(instance, '前提：持有人有逐件容器');
+  const bulk = grant(g, holder, 'res_cooking_pot', 1);
+  assert.ok(bulk.startsWith('creature_') && bulk < 'item_', '前提：散货容器账户串排在逐件容器 id 前面');
+  tx(g, (t) => postStockTake(g.engine, g.state, { unit: 'loc_water_aquifer_bs', stockResource: 'res_mat_water', product: WATER, qty: 1, holder, reason: 'verb_take' }, t));
+  assert.deepEqual([...drawnContainers(g.engine, g.state, holder)], [containerKey('item_kit_1_1', 0)], '水装进了用过的逐件容器，散货容器没动');
+});
+
+test('挂单排序按折成铜后的报酬：5000 g 盐（折不到 1 铜）排在 1 铜后面，不按裸数量', async () => {
+  const { g, residents } = await open('fixa-order-bids-');
+  const [seller, buyer] = strangers(g, residents);
+  // 卖方亲历：20000 g 盐卖得 1 铜，所以 5000 g 盐折 0.25 铜。
+  const salt = grant(g, seller, SALT, 20000);
+  const one = grant(g, buyer, COIN, 1);
+  tx(g, (t) => bilateralTrade(g.engine, g.state, { legs: [
+    { from: salt, to: receivingAccount(g.engine, g.state, salt, buyer, t), qty: 20000 },
+    { from: one, to: receivingAccount(g.engine, g.state, one, seller, t), qty: 1 },
+  ] }, t));
+  const viaSalt = bid(g, buyer, SALT, 5000, OATS, 1000);
+  const viaCoin = bid(g, buyer, COIN, 1, OATS, 1000);
+  const xs = [viaSalt, viaCoin].map((x) => offerOrNull(g.engine, g.state, x.id)).map((o) => ({ id: o.id, give: o.give, per: o.want.qty, seq: o.seq }));
+  assert.deepEqual([...xs].sort(byWorth(g.engine, g.state, seller, now(g), xs)).map((x) => x.id), [viaCoin.id, viaSalt.id]);
 });

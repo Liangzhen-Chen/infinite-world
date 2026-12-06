@@ -492,7 +492,7 @@ function leastToSell(g, x, members, q) {
 test('13. 参照价不高于 cap：出价随紧迫度从参照价递进到 cap', async () => {
   const { g, who, home, buyer } = await lone('npc-trade-ref-low-', 'b1');
   grant(g, buyer, COIN, 1800); // W = 1800：cap 高出参照价一截，两端分得开。
-  // 化身整批卖 50 件、每件 20 枚：整批要价超过 W，买方应不下来，单子一直摆着当参照。
+  // 化身整批卖 100000 g、要 4000 铜（每 500 g 20 铜）：整批要价超过 W（1800），买方应不下来，单子一直摆着当参照。
   if (placeOf(g.engine, g.state, who) !== home) ok(g.submitProposal({ effects: [{ op: 'move', subject: who, to: home }] }));
   const oats = grant(g, who, OATS, 100000);
   const coin = grant(g, who, COIN, 1);
