@@ -414,6 +414,16 @@ export function startActivity(engine, state, proposal, actor, seq = NO_SEQ) {
 }
 
 /**
+ * 规则层登记的活动收尾函数（装配层 engine.activityCleanups，可为空数组）；没有这个字段即装配不全，直接拒（不当作没有收尾）。
+ * @param {Parameters<typeof writeScope>[0]} engine @returns {ReadonlyArray<{handler: Function}>}
+ */
+function activityCleanupsOf(engine) {
+  const list = Reflect.get(engine, 'activityCleanups');
+  if (!Array.isArray(list)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'engine.activityCleanups must be an array (assembly incomplete)');
+  return list;
+}
+
+/**
  * 活动到期：按此刻的状态重新校验并落账，与删去活动记录同一事务；过不了即只删记录（时间已经花掉，什么也没做成）。
  * 落账时行动者没了（如先结算亏空到此刻，恰到致死线）：死是真发生的，照样提交，这件事没做成，报 E-ACT-CAPACITY（同 startActivity）。
  * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {string} actor
@@ -423,6 +433,8 @@ export function settleActivity(engine, state, actor) {
   const { P } = engine;
   const clear = (/** @type {WriteScope} */ tx) => {
     for (const path of [P.activities_effects(actor), P.activities_start(actor), P.activities_due(actor)]) deleteMatch(engine, state, path.pattern, path.segs, tx);
+    // 规则层为进行中活动记的临时状态随活动一起收尾（做成、做不成同一处）。
+    for (const cleanup of activityCleanupsOf(engine)) cleanup.handler(engine, state, actor, tx);
   };
   let code;
   let facts;

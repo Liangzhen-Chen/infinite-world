@@ -77,7 +77,8 @@ export function lifeLog(g) {
 export function saltCushion(g, id) {
   const at = g.state.clock?.minute ?? 0;
   const salt = (who) => needCourses(g.engine, g.state, who, at).find((c) => c.row.id === 'bneed_salt');
-  const daily = householdOf(g.engine, g.state, id).members.reduce((s, m) => s + (salt(m)?.awake ?? 0n), 0n);
+  // 各人 awake 按各自的 r 归一：乘回他的 r（实物日耗）再除以本人的 r。
+  const daily = householdOf(g.engine, g.state, id).members.reduce((s, m) => { const c = salt(m); return s + (c === undefined ? 0n : (c.awake * c.r) / salt(id).r); }, 0n);
   const piece = pieceRelief(g.engine, g.state, id, 'item_salt', salt(id));
   const need = (daily * bufferDays8(g.engine, g.state, id)) / 10n ** 8n;
   return Number((need + piece - 1n) / piece);

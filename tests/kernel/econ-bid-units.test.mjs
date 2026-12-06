@@ -9,6 +9,7 @@ import { dim } from '../../server-plugin/kernel/dimensions.mjs';
 import { kindOfEntity } from '../../server-plugin/kernel/storage.mjs';
 import { needCourses } from '../../server-plugin/rules/status/need.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
+import { householdOf } from '../../server-plugin/rules/economy/surplus.mjs';
 import { openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
 import { postOffer } from '../../server-plugin/rules/economy/offers.mjs';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
@@ -34,7 +35,7 @@ test('出价上限只看比例：件数 q 与安全边际件数 n 同乘 20，�
 });
 
 /** 同一缺盐缺粮的买方挂一张单（缺哪条、买哪样、哪样改单件质量由参数定）；priced 时同地先有人挂着盐与燕麦的卖单（两样都有参照价，按花钱成本分；否则按物理质量分）。 */
-async function bidFor({ need, resource, measured }, mass, priced, deficit8 = ONE8) {
+async function bidFor({ need, resource, measured }, mass, priced, deficit8 = ONE8, bare = false) {
   const root = testTempRoot(`bid-units-${priced ? 'priced' : 'blind'}-`);
   ROOTS.push(root);
   const g = await bootRaw((raw) => { tableOfKind(raw, 'item').rows[measured].massKg = mass;
@@ -59,6 +60,14 @@ async function bidFor({ need, resource, measured }, mass, priced, deficit8 = ONE
         post(g.engine, g.state, { legs: [{ source: 'src_genesis', resource: goods, qty }, { account: from, delta: qty }], reason: 'verb_grant' }, tx);
         postOffer(g.engine, g.state, { from, qty, wantTo, wantQty: price, expiresAtMinute: null }, tx);
       }
+    });
+    assert.equal(r.ok, true, JSON.stringify(r.code));
+  }
+  if (bare) {
+    // 全户这种货经账本记入损耗（同户有存粮时只补本人亏空，不再备全户的量）。
+    const { house, members } = householdOf(g.engine, g.state, buyer);
+    const r = runTransaction(g.engine, g.state, (tx) => {
+      for (const holder of [house, ...members]) for (const x of accountsOf(g.engine, g.state, holder).filter((y) => y.resource === resource && y.balance > 0)) post(g.engine, g.state, { legs: [{ account: x.account, delta: -x.balance }, { sink: 'sink_loss', resource, qty: x.balance }], reason: 'verb_take' }, tx);
     });
     assert.equal(r.ok, true, JSON.stringify(r.code));
   }
@@ -104,13 +113,16 @@ for (const priced of [false, true]) {
 // 致死需要的收尾（李白 12-05 裁定 #121 甲）：亏空小到一件就填平时，仍按一枚钱在安全边际内换得到的件数 ⌊n ÷ w⌋ 要货。
 // n、w 手算：安全边际天数按规则表 economyLedger.sellBuffer 由本人属性线性取值；n = ⌈醒着的日耗严重度 × 天数 ÷ 一件减的严重度⌉；w = 本人余额最多的一户铜钱。
 test('致死口粮亏空只差一件时，求购单仍按一铜多件要货：件数 = ⌊n ÷ w⌋', async () => {
-  const { g, buyer, course, pieces, now } = await bidFor(OATS, massKg('item_oats'), false, 1n);
+  const { g, buyer, course, pieces, now } = await bidFor(OATS, massKg('item_oats'), false, 1n, true);
   const rule = g.engine.docData.tableDocs.economyLedger.rows.find((r) => r.key === 'sellBuffer').value;
   const attr = Number(dim(g.engine, g.state, kindOfEntity(g.engine, g.state, buyer), buyer, 'attributes').value[rule.attr]);
   const [lo, hi] = rule.attrRange;
   const days = rule.days[0] + (rule.days[1] - rule.days[0]) * (Math.min(hi, Math.max(lo, attr)) - lo) / (hi - lo);
   const piece = pieceRelief(g.engine, g.state, buyer, 'item_oats', course);
-  const n = BigInt(Math.ceil(Number(course.awake) * days / Number(piece)));
+  const others = householdOf(g.engine, g.state, buyer).members.filter((m) => m !== buyer).flatMap((m) => needCourses(g.engine, g.state, m, now));
+  // 全户日耗直接从 needCourses 手算（本人 awake + 各人 awake × r ÷ 本人 r，向下取整），不调生产函数。
+  const daily = others.filter((o) => o.row.id === course.row.id).reduce((sum, o) => sum + (o.awake * o.r) / course.r, course.awake);
+  const n = BigInt(Math.ceil(Number(daily) * days / Number(piece)));
   const w = accountsOf(g.engine, g.state, buyer).filter((a) => a.resource.startsWith('res_coin')).reduce((m, a) => Math.max(m, a.balance), 0);
   const each = n / BigInt(w);
   assert.ok(each > 1n, `前提：一枚钱换得到多件（n=${n} w=${w}）`);

@@ -18,7 +18,7 @@ import { outfitRule } from '../social/outfit.mjs';
 import { localTrip, unslowedPieces } from '../travel/trip.mjs';
 import { wearOnce } from '../item/wear.mjs';
 import { ownedCount } from '../economy/surplus.mjs';
-import { LEDGER, FAM, openAccount, post, resourceRow, accountsOf, lotSpot, parseAccount, postStockTake, stockTakeAvailable, stockTakePiece, stockTakeRule, takeableMaterials, takePairOfMaterial, takePairs, vocabEntry, countNumber, minQty } from '../economy/ledger.mjs';
+import { LEDGER, FAM, openAccount, post, resourceRow, accountsOf, lotSpot, parseAccount, postStockTake, stockTakeAvailable, stockTakePiece, stockTakeRule, takeableMaterials, takePairOfMaterial, takePairs, vocabEntry, countNumber, minQty, qtyOf } from '../economy/ledger.mjs';
 import { placeChainOf, zoneAt } from './zone.mjs';
 
 /** 本文件读的 engine 字段：账本要的（LedgerEngine）、位置与往返要的（TripEngine）加烘焙层地点树。 @typedef {import('../economy/ledger.mjs').LedgerEngine & import('../travel/trip.mjs').TripEngine & {bake: {placeTree: {kind: string, byLevel: readonly string[], parentOf: ReadonlyMap<string, string | null>}}}} StockEngine */
@@ -168,19 +168,18 @@ function owningStockUnit(engine, state, placeId) {
 
 /**
  * 取用者名下随身的容器件（落点 spot 有值的批次不算，放在某处的容器不在身上；只认账户：账户件数与实例是同一件东西，持有边不另算，同 rules/body/load.mjs#carriedKgOf 的口径，所以不会重复算）：
- * 账户资源对应的物品行挂 outfit.containerClass 的才算；本人记着有人求购的货（minds.<本人>.orders，rules/act/work-mind.mjs）且自己已有用过的同种器具时，没用过的散货是备给买主的，不拿来装东西；实例批次（账户键 = instanceLotPrefix + 实例 id）读实例本身的维度，散货读物品行并按件数展开。
- * @param {StockEngine} engine @param {object} state @param {string} holder @returns {Array<{id: string, kind: string, sort: string, idx: number}>} 按 (sort 码点序, idx)
+ * 账户资源对应的物品行挂 outfit.containerClass 的才算；实例批次（账户键 = instanceLotPrefix + 实例 id）读实例本身的维度，散货读物品行并按件数展开。
+ * 次序是纯物理规则（李白 12-05 #122 裁定）：用过的逐件器具在前，没用过的散货在后；各按 (sort 码点序, idx)。
+ * @param {StockEngine} engine @param {object} state @param {string} holder @returns {Array<{id: string, kind: string, sort: string, idx: number, resource: string, used: boolean}>}
  */
 function containersOf(engine, state, holder) {
   const o = outfitRule(engine);
   const lotPrefix = String(Object(ruleValue(engine.docData, LEDGER, ACCOUNT))[INSTANCE_LOT]);
-  /** @type {Map<string, {id: string, kind: string, sort: string, idx: number}>} */
+  /** @type {Map<string, {id: string, kind: string, sort: string, idx: number, resource: string, used: boolean}>} */
   const instances = new Map();
-  /** @type {Array<{id: string, kind: string, sort: string, idx: number}>} */
+  /** @type {Array<{id: string, kind: string, sort: string, idx: number, resource: string, used: boolean}>} */
   const bulk = [];
-  const forSale = Object(readPath(state, engine.P.minds_orders(holder)));
-  const mine = accountsOf(engine, state, holder);
-  for (const a of mine) {
+  for (const a of accountsOf(engine, state, holder)) {
     if (a.balance <= 0) continue; // 账户扣到 0 仍保留（ledger.mjs#post），已转走的容器不算
     if (lotSpot(engine, state, a.account) !== null) continue; // 放在某处的容器（落点有值）不在身上，装不了随身取来的东西（ALIVE-1 PR-B0）
     const item = vocabEntry(engine, FAM.resource, a.resource)[String(o.resourceItemField)];
@@ -188,24 +187,24 @@ function containersOf(engine, state, holder) {
     const kind = kindOfEntity(engine, state, item);
     const classes = dimOrNull(engine, state, kind, item, CLASSES)?.value;
     if (!Array.isArray(classes) || !classes.includes(o.containerClass)) continue;
-    if (a.key.startsWith(lotPrefix)) { const id = a.key.slice(lotPrefix.length); instances.set(id, { id, kind: kindOfEntity(engine, state, id), sort: id, idx: 0 }); continue; }
-    if (Object.hasOwn(forSale, a.resource) && mine.some((x) => x.resource === a.resource && x.balance > 0 && x.key.startsWith(lotPrefix) && lotSpot(engine, state, x.account) === null)) continue;
-    for (let i = 0; i < a.balance; i++) bulk.push({ id: item, kind, sort: a.account, idx: i });
+    if (a.key.startsWith(lotPrefix)) { const id = a.key.slice(lotPrefix.length); instances.set(id, { id, kind: kindOfEntity(engine, state, id), sort: id, idx: 0, resource: a.resource, used: true }); continue; }
+    for (let i = 0; i < a.balance; i++) bulk.push({ id: item, kind, sort: a.account, idx: i, resource: a.resource, used: false });
   }
-  return [...instances.values(), ...bulk].sort((a, b) => cmp(a.sort, b.sort) || a.idx - b.idx);
+  const order = (/** @type {{sort: string, idx: number}} */ a, /** @type {{sort: string, idx: number}} */ b) => cmp(a.sort, b.sort) || a.idx - b.idx;
+  return [...[...instances.values()].sort(order), ...bulk.sort(order)];
 }
 
 /**
  * 固定装载规则（全书只此一处，roomFor 与存放原语 stow 同用）：取用者随身的容器按 containersOf 次序，物态要求的容器筛过（matter），
  * 已持有的取用产物（只数落点为空的批次）按资源代号升序、容器按序，逐个容器先装满再下一个，装不下的不再占。返回每个容器装完后的余量与装了几件。
  * @param {StockEngine} engine @param {object} state @param {string} holder @param {{needsHolds: boolean, needsSealed: boolean}} matter
- * @returns {Array<{c: {id: string, kind: string, sort: string, idx: number}, vol: Rat, mass: Rat, loaded: bigint}>}
+ * @returns {Array<{c: ReturnType<typeof containersOf>[number], vol: Rat, mass: Rat, loaded: bigint}>}
  */
 function loadedSpace(engine, state, holder, matter) {
   const pairs = takePairs(engine);
   const accounts = accountsOf(engine, state, holder).filter((a) => lotSpot(engine, state, a.account) === null);
   const held = [...new Set(pairs.map((p) => p.product))].sort(cmp).map((p) => ({ product: p, pieces: BigInt(accounts.filter((a) => a.resource === p).reduce((s, a) => s + a.balance, 0n)) })).filter((b) => b.pieces > 0n);
-  /** @type {Array<{c: {id: string, kind: string, sort: string, idx: number}, vol: Rat, mass: Rat, loaded: bigint}>} */
+  /** @type {Array<{c: ReturnType<typeof containersOf>[number], vol: Rat, mass: Rat, loaded: bigint}>} */
   const space = [];
   for (const c of containersOf(engine, state, holder)) {
     if (matter.needsHolds && dimOrNull(engine, state, c.kind, c.id, ITEM.holds)?.value !== true) continue;
@@ -233,17 +232,22 @@ const pieceOf = (engine, pairs, p) => stockTakePiece(engine, String(Object(pairs
 /**
  * 取用者的容器还能再装多少件取用产物 product（见文件头装载规则）。
  * @param {StockEngine} engine @param {object} state @param {string} holder @param {string} product @param {{needsHolds: boolean, needsSealed: boolean}} matter 取出来的东西的物态条目（K-1）
- * @returns {bigint}
+ * @param {readonly string[]} [skip] @returns {bigint}
  */
-function roomFor(engine, state, holder, product, matter) {
-  return stateMemo(state, engine, [ROOM_MEMO, holder, product, matter.needsHolds, matter.needsSealed], () => computeRoom(engine, state, holder, product, matter), WHOLE_STATE);
+function roomFor(engine, state, holder, product, matter, skip = []) {
+  return stateMemo(state, engine, [ROOM_MEMO, holder, product, matter.needsHolds, matter.needsSealed, skip.join()], () => computeRoom(engine, state, holder, product, matter, skip), WHOLE_STATE);
 }
 const ROOM_MEMO = 'rules/place/resource-field.mjs#roomFor';
 
-/** roomFor 的取值（不缓存；估算、计划、校验在状态没变时共用）。 @param {StockEngine} engine @param {object} state @param {string} holder @param {string} product @param {{needsHolds: boolean, needsSealed: boolean}} matter @returns {bigint} */
-function computeRoom(engine, state, holder, product, matter) {
+/**
+ * roomFor 的取值（不缓存；估算、计划、校验在状态没变时共用）。skip = 决策层打算留空的容器资源：手上另有同种用过的器具时，这些没用过的件不计余量（装载本身仍按 containersOf 的物理次序）。
+ * @param {StockEngine} engine @param {object} state @param {string} holder @param {string} product @param {{needsHolds: boolean, needsSealed: boolean}} matter @param {readonly string[]} skip @returns {bigint}
+ */
+function computeRoom(engine, state, holder, product, matter, skip) {
   const piece = pieceOf(engine, takePairs(engine), product);
-  return loadedSpace(engine, state, holder, matter).reduce((sum, s) => sum + minB(floorDivR(s.vol, piece.volumeSi), floorDivR(s.mass, piece.massSi)), 0n);
+  const space = loadedSpace(engine, state, holder, matter);
+  const spare = new Set(space.filter((s) => s.c.used && skip.includes(s.c.resource)).map((s) => s.c.resource));
+  return space.filter((s) => s.c.used || !spare.has(s.c.resource)).reduce((sum, s) => sum + minB(floorDivR(s.vol, piece.volumeSi), floorDivR(s.mass, piece.massSi)), 0n);
 }
 
 /**
@@ -357,7 +361,9 @@ function planTake(engine, state, effect) {
   const matter = Object(vocabEntry(engine, MATTER_FAMILY, kind.entry.matter));
   const t = TAKERS[taker](engine, state, { actor, unit, stock, matter: matterFlags(matter) });
   const byEffort = floorDivR([BigInt(effort) * fixedUnits(Number(method.rateKgPerMinute)), fixedScale()], t.pieceMass);
-  const qty = minB(minB(t.available, byEffort), t.room);
+  const cap = Object.hasOwn(effect, 'maxQty') ? qtyOf(effect.maxQty) : t.room;
+  if (Object.hasOwn(effect, 'maxQty') && (cap === null || cap < 1n)) throw new KernelError('E-EFF-PARAM', {}, 'take.maxQty must be a positive integer');
+  const qty = minB(minB(minB(t.available, byEffort), t.room), cap ?? t.room);
   if (qty < 1n) {
     if (t.available < 1n) throw refuse(`${unit} has run dry of ${stock}`, { reason: 'why_source_dry' });
     if (t.room < 1n && matter.needsContainer === false) throw refuse(`${actor} cannot carry any more ${t.product}`, { reason: 'why_too_heavy' });
@@ -469,17 +475,18 @@ export function sourceHere(engine, state, actor, place, stock) {
   return Object.freeze({ unit, stockResource: pair.stockResource, product: pair.product, available: stockTakeAvailable(engine, state, { unit, stockResource: pair.stockResource, product: pair.product }) });
 }
 
-/** 随身的容器还装得下几件取用点取出的这种东西。 @param {StockEngine} engine @param {object} state @param {string} actor @param {ReturnType<typeof drawnAt>[number]} d @returns {number} */
-export const drawnRoom = (engine, state, actor, d) => Number(roomFor(engine, state, actor, d.product, d.matter));
+/** 随身的容器还装得下几件取用点取出的这种东西（skip 见 computeRoom）。 @param {StockEngine} engine @param {object} state @param {string} actor @param {ReturnType<typeof drawnAt>[number]} d @param {readonly string[]} [skip] @returns {number} */
+export const drawnRoom = (engine, state, actor, d, skip) => Number(roomFor(engine, state, actor, d.product, d.matter, skip));
 
 /**
  * 站在取用点上把随身容器装满的 take 原语（各方法里第一个做得成的；投入分钟按方法速率算，至少 1）；人不在那儿、枯了、装不下、做不了都为 null。
  * 与写者同一份 planTake，所以说得出就做得成。只读。
- * @param {StockEngine} engine @param {object} state @param {string} actor @param {string} place @param {ReturnType<typeof drawnAt>[number]} d
+ * @param {StockEngine} engine @param {object} state @param {string} actor @param {string} place @param {ReturnType<typeof drawnAt>[number]} d @param {readonly string[]} [skip] 打算留空的容器资源（见 computeRoom），少装的量写进 take.maxQty
  * @returns {Readonly<{effect: Record<string, unknown>, minutes: number, qty: number}> | null}
  */
-export function drawHere(engine, state, actor, place, d) {
-  return takeHere(engine, state, actor, place, d, roomFor(engine, state, actor, d.product, d.matter));
+export function drawHere(engine, state, actor, place, d, skip) {
+  const room = roomFor(engine, state, actor, d.product, d.matter, skip);
+  return takeHere(engine, state, actor, place, d, room, room < roomFor(engine, state, actor, d.product, d.matter));
 }
 
 /**
@@ -491,15 +498,16 @@ export function gatherHere(engine, state, actor, place, d, want) {
   return pair === null ? null : takeHere(engine, state, actor, place, d, BigInt(carryable(engine, state, actor, pair.item, want)));
 }
 
-/** 取 room 件要投入的分钟与原语（各方法里第一个做得成、不用往返的）。 @param {StockEngine} engine @param {object} state @param {string} actor @param {string} place @param {ReturnType<typeof drawnAt>[number]} d @param {bigint} room @returns {ReturnType<typeof drawHere>} */
-function takeHere(engine, state, actor, place, d, room) {
+/** 取 room 件要投入的分钟与原语（各方法里第一个做得成、不用往返的）。 @param {StockEngine} engine @param {object} state @param {string} actor @param {string} place @param {ReturnType<typeof drawnAt>[number]} d @param {bigint} room @param {boolean} [capped] 取量以 room 为上限（容器余量没打算全用）
+ * @returns {ReturnType<typeof drawHere>} */
+function takeHere(engine, state, actor, place, d, room, capped = false) {
   const pair = takePairOfMaterial(engine, d.stock);
   if (room < 1n || pair === null) return null;
   const mass = mulR([room, 1n], stockTakePiece(engine, pair.stockResource, d.product).massSi);
   for (const method of Object.keys(Object(Object(Object(engine.vocab).families).hmethod).entries).sort(cmp)) {
     const rate = fixedUnits(Number(Object(ruleRow(engine.docData, METHODS, method)).rateKgPerMinute));
     const effort = Math.max(1, Number((mass[0] * fixedScale() + mass[1] * rate - 1n) / (mass[1] * rate)));
-    const effect = { op: 'take', actor, place, stock: d.stock, method, effortMinutes: effort };
+    const effect = { op: 'take', actor, place, stock: d.stock, method, effortMinutes: effort, ...(capped ? { maxQty: String(room) } : {}) };
     try {
       const plan = planTake(engine, state, effect);
       if (plan.tripMinutes === 0) return Object.freeze({ effect, minutes: plan.advanceMinutes, qty: plan.qty });

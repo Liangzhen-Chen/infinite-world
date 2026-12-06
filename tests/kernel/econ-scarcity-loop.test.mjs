@@ -9,10 +9,11 @@ import { die } from '../../server-plugin/rules/body/death.mjs';
 import { post } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
+import { needCourses } from '../../server-plugin/rules/status/need.mjs';
 import { marketOf, pantryOf } from '../../server-plugin/rules/economy/surplus.mjs';
 import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
-import { openWorld, rowsOf, held, townOf } from '../support/alive1-world.mjs';
+import { openWorld, rowsOf, held, townOf, dead } from '../support/alive1-world.mjs';
 import { accountsOf, tradeRecords } from '../support/ledger-num.mjs';
 
 const ROOTS = [];
@@ -71,6 +72,11 @@ test('亲见求购 → 回家取余粮 → 赶市应单 → 照成交价挂卖�
   assert.ok(buyer, '前提：缺粮户有人扑过空、挂着求购单');
   const purse = held(g, buyer, COIN);
   assert.equal(purse, 15, '只有开局发的集镇成人铜钱');
+  // 买方出价随饥饿递进（trade-mind.mjs#bidTotal）：一铜换整户用量时，要饿到严重度 ≥ 0.8（> 0.75）才出得起卖单这个价；世界时钟自然推进到那一步，不改任何内部状态。
+  const hunger = () => needCourses(g.engine, g.state, buyer, clockMinute(g.engine, g.state)).find((c) => c.row.id === 'bneed_satiety').s;
+  const sellerFree = () => as.some((id) => idle(g, id) && pantryOf(g.engine, g.state, id, clockMinute(g.engine, g.state)).spare(OATS) >= 2000);
+  for (let m = 0; m < 3 * 1440 && (hunger() < 80000000n || !sellerFree()); m += 10) ok(g.advance(10));
+  assert.ok(hunger() >= 80000000n && !dead(g, buyer), `前提：缺粮户自然饿到 ≥ 0.8 且还活着（${hunger()}）`);
   // 化身在市集挂单收两件燕麦。
   // 化身经菜单的步行动作走过去：耗时按步速，时钟照走。
   const walk = g.menu(who).affordances.find((x) => x.act === 'act_walk');

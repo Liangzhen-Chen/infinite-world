@@ -14,8 +14,7 @@ import { clockMinute } from '../../kernel/scheduler.mjs';
 import { controlledByPlayer } from '../social/control.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { registerTerminationCleanup } from '../lifecycle/terminate.mjs';
-import { accountsOf, parseAccount, isSpendable, openAccount, lotSpot, vocabEntry, FAM, requireTradable, isPiece, qtyOf, readQty, factQty } from './ledger.mjs';
-import { sellerKeeps } from './surplus.mjs';
+import { accountsOf, parseAccount, isSpendable, openAccount, lotSpot, vocabEntry, FAM, requireTradable, carriedBulk, qtyOf, readQty, factQty } from './ledger.mjs';
 import { zoneAt } from '../place/zone.mjs';
 import { bilateralTrade, tradeWindow, whereOf, requireCommandable, receivingAccount } from './trade.mjs';
 
@@ -226,11 +225,12 @@ export function acceptOffer(engine, state, args, tx) {
   const fromText = String(args.from);
   const taker = parseAccount(engine, fromText).holder;
   if (o.counterparty !== null && taker !== o.counterparty) throw refuse(`acceptOffer: ${o.id} is directed at ${o.counterparty}, not ${taker}`);
-  // 挂单时看过的余粮到成交时可能已经没了：交割前再核一次卖方的留粮边际。
-  if (!sellerKeeps(Object(engine), state, o.maker, o.give.resource, o.give.qty, clockMinute(engine, state))) throw refuse(`acceptOffer: ${o.maker} cannot spare ${o.give.qty} ${o.give.resource} any more`);
+  // 通用撮合只核持有、余额、同处与在途；卖不卖、留不留够由挂单人自己的决策层管（trade-mind.mjs）。
+  // 挂单方的收货账户若已放到别处，改收进随身的那一户。
+  const wantTo = lotSpot(engine, state, o.want.toAccount) === null ? o.want.toAccount : receivingAccount(engine, state, fromText, o.maker, tx);
   const record = bilateralTrade(engine, state, { legs: [
-    { from: o.give.account, to: receivingAccount(engine, o.give.account, taker), qty: o.give.qty },
-    { from: fromText, to: o.want.toAccount, qty: o.want.qty },
+    { from: o.give.account, to: receivingAccount(engine, state, o.give.account, taker, tx), qty: o.give.qty },
+    { from: fromText, to: wantTo, qty: o.want.qty },
   ] }, tx);
   if (o.place !== null && record.place !== o.place) throw refuse(`acceptOffer: ${o.id} was posted at ${o.place}, the parties now meet at ${record.place}`);
   writeBook(engine, state, bookOf(engine, state), { ...o, status: STATUS.filled, closedAtMinute: clockMinute(engine, state) }, tx);
@@ -286,7 +286,7 @@ export function payingAccount(engine, state, taker, o) {
     .sort((x, y) => Number(x.spot !== null) - Number(y.spot !== null))
     .map(({ a }) => a);
   const pick = near.find((a) => a.balance >= o.want.qty) ?? near[0];
-  return pick === undefined ? receivingAccount(engine, o.want.toAccount, taker) : pick.account;
+  return pick === undefined ? receivingAccount(engine, state, o.want.toAccount, taker) : pick.account;
 }
 
 /**
@@ -295,8 +295,7 @@ export function payingAccount(engine, state, taker, o) {
  */
 function wantAccount(engine, state, fromText, resource, tx) {
   const give = parseAccount(engine, fromText);
-  const mine = accountsOf(engine, state, give.holder).find((a) => a.resource === resource && isSpendable(engine, a.purpose) && lotSpot(engine, state, a.account) === null && !isPiece(engine, a.account));
-  return mine === undefined ? openAccount(engine, state, give.holder, { kind: resource }, give.purpose, tx) : mine.account;
+  return carriedBulk(engine, state, give.holder, resource, give.purpose) ?? openAccount(engine, state, give.holder, { kind: resource }, give.purpose, tx);
 }
 
 /**
