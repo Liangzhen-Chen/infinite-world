@@ -25,6 +25,7 @@
    {"export": "rules/social/holdings.mjs#holderEnded", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/social/holdings.mjs#subjectEnded", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/social/holdings.mjs#holdingsOf", "callers": ["rules"], "acceptsState": true},
+   {"export": "rules/social/holdings.mjs#containingKinds", "callerFiles": ["rules/place/stow.mjs"], "acceptsState": false},
    {"export": "rules/social/holdings.mjs#holdersOf", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/social/holdings.mjs#holdingsOfKind", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/social/control.mjs#controlledByPlayer", "callers": ["rules"], "acceptsState": true},

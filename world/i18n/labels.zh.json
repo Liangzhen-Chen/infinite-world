@@ -5706,6 +5706,9 @@
  "act_stow_doff": {
   "label": "脱下"
  },
+ "act_stow_takeout": {
+  "label": "取出"
+ },
  "act_stow_pick": {
   "label": "拿起"
  },
@@ -5724,6 +5727,9 @@
  "stowdir_doff": {
   "label": "脱下"
  },
+ "stowdir_takeout": {
+  "label": "取出"
+ },
  "stowdir_pick": {
   "label": "拿起"
  },
@@ -5738,6 +5744,9 @@
  },
  "tf_account_wearable": {
   "label": "能穿的东西"
+ },
+ "tf_account_contained": {
+  "label": "装在容器里的东西"
  },
  "tf_account_worn": {
   "label": "穿着的东西"

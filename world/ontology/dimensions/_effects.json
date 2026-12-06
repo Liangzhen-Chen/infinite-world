@@ -171,6 +171,21 @@
   "cooldownDays": 0,
   "basis": "脱下一件逐件物：输出原语 stow 与 time，同拿起一族；件数恒 1（逐件物账户只有那一件）。数值参数为空，显式声明 {}。李白 12-04 批，design_spec"
  },
+ "eff_stow_takeout": {
+  "family": "eff_stow_takeout",
+  "targetSelector": {"scope": "self"},
+  "requirement": null,
+  "magnitudeRX": null,
+  "outputs": [
+   {"kind": "primitive", "op": "stow", "idParams": {"actor": "target"}, "paramsRX": {"account": "slot.goods", "qty": "1", "direction": "stowdir_takeout"}},
+   {"kind": "primitive", "op": "time", "paramsRX": {"minutes": "rules.social.stow.minutes"}}
+  ],
+  "consent": {"mode": "none", "power": null},
+  "cost": null,
+  "params": {},
+  "cooldownDays": 0,
+  "basis": "从随身容器里取出一件逐件物：输出原语 stow 与 time，同拿起一族；件数恒 1（逐件物账户只有那一件）。数值参数为空，显式声明 {}。李白 12-04 批，design_spec"
+ },
  "eff_offer_post": {
   "family": "eff_offer_post",
   "targetSelector": {"scope": "self"},
