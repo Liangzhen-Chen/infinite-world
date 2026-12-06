@@ -498,12 +498,22 @@ export function drawHere(engine, state, actor, place, d, skip) {
 }
 
 /**
+ * 站在取用点上看，这处的这种存量现有几件（件数，BigInt；没有配对为 0）。只读，不算负重与取用计划。
+ * @param {StockEngine} engine @param {object} state @param {string} place @param {ReturnType<typeof drawnAt>[number]} d @returns {bigint}
+ */
+export function heapAvailable(engine, state, place, d) {
+  const pair = takePairOfMaterial(engine, d.stock);
+  return pair === null ? 0n : stockTakeAvailable(engine, state, { unit: stockUnitOf(engine, state, place).unit, stockResource: pair.stockResource, product: pair.product });
+}
+
+/**
  * 站在堆旁取最多 want 件散装固体的 take 原语（背得动的以内；做不成为 null）。只读。
  * @param {StockEngine} engine @param {object} state @param {string} actor @param {string} place @param {ReturnType<typeof drawnAt>[number]} d @param {number} want @returns {ReturnType<typeof drawHere>}
  */
 export function gatherHere(engine, state, actor, place, d, want) {
   const pair = takePairOfMaterial(engine, d.stock);
-  return pair === null ? null : takeHere(engine, state, actor, place, d, BigInt(carryable(engine, state, actor, pair.item, want)));
+  if (pair === null || heapAvailable(engine, state, place, d) < 1n) return null; // 堆已空（或还没熟）：不必再算负重与取用计划（每次拿主意都会问，算了也只是拒收）
+  return takeHere(engine, state, actor, place, d, BigInt(carryable(engine, state, actor, pair.item, want)));
 }
 
 /** 取 room 件要投入的分钟与原语（各方法里第一个做得成、不用往返的）。 @param {StockEngine} engine @param {object} state @param {string} actor @param {string} place @param {ReturnType<typeof drawnAt>[number]} d @param {bigint} room @param {boolean} [capped] 取量以 room 为上限（容器余量没打算全用）

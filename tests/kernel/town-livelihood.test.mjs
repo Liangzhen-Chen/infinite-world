@@ -144,9 +144,7 @@ test('零技能直取：本聚落田里熟了粮，没手艺的村民在市集�
   assert.ok(worker !== undefined && buyer !== undefined && rows[worker] !== undefined, '前提：有一个没手艺的村民和一个带钱的买主');
   // 备货量大过手上已有的（村民随身本就带着自家口粮）：备到够交货、交出后手上还剩、自家仍不缺才停。
   const orders = { res_oats: '20000' };
-  assert.equal(supplyStep(g.engine, g.state, worker, orders)?.[0]?.op, 'walk', '堆在本聚落，没熟也要走到现场才知道');
-  walk(g, worker, FIELD);
-  assert.equal(supplyStep(g.engine, g.state, worker, orders), null, '到了现场，田里没熟取不出，没有下一步');
+  assert.equal(supplyStep(g.engine, g.state, worker, orders), null, '田里庄稼没熟是看得见的：不白跑一趟，也没有下一步');
   // 见闻：买主在市集挂单，村民到了市集才记得下。
   const market = marketOf(g.engine, g.state, worker);
   walk(g, worker, market);
@@ -158,12 +156,13 @@ test('零技能直取：本聚落田里熟了粮，没手艺的村民在市集�
   });
   assert.equal(placeOf(g.engine, g.state, worker), market, '前提：村民此刻在市集上');
   const now = clockMinute(g.engine, g.state);
-  assert.deepEqual(ordersSeen(g.engine, g.state, worker, market, now, needCourses(g.engine, g.state, worker, now), {}), { res_oats: '30' }, '没配方、零技能，照样记下见到的求购');
-  // 田熟了：取到 30 + 1 件。
+  assert.deepEqual(ordersSeen(g.engine, g.state, worker, market, now, needCourses(g.engine, g.state, worker, now), {}), {}, '田没熟：见到求购也备不了货，不记');
+  // 田熟了：没配方、零技能，照样记下见到的求购，去取到够交货。
   let sum = 0;
   let ripeDay = 0;
   while ((sum += milli(g, ripeDay)) < OAT.maturityGdd * 1000) ripeDay += 1;
   ticks(g, 0, ripeDay + 1);
+  assert.deepEqual(ordersSeen(g.engine, g.state, worker, market, now, needCourses(g.engine, g.state, worker, now), {}), { res_oats: '30' });
   const step = supplyStep(g.engine, g.state, worker, orders);
   assert.deepEqual(step, [{ op: 'walk', actor: worker, place: FIELD }]);
   walk(g, worker, FIELD);

@@ -18,8 +18,9 @@ import { byWorth, demandAt, goodsSpare, hasMedium, maySell, wantsOf } from '../e
 import { marketDay, ownedCount } from '../economy/surplus.mjs';
 import { governorOf, placesOf } from '../polity/govern.mjs';
 import { householdAccounts } from '../place/reach.mjs';
-import { advanceCeiling, drawnAt, gatherHere } from '../place/resource-field.mjs';
+import { advanceCeiling, drawnAt, gatherHere, heapAvailable } from '../place/resource-field.mjs';
 import { placeOf } from '../place/zone.mjs';
+import { isCropPlot } from '../place/regrowth.mjs';
 import { dim } from '../../kernel/dimensions.mjs';
 import { resourceOfItem } from '../social/outfit.mjs';
 import { skillValue } from '../skill/skill.mjs';
@@ -178,13 +179,15 @@ function homeTown(engine, state, id) {
 }
 
 /**
- * 本聚落里能取到这种物品的原料堆（走得到的，按路上分钟、地点代号排）。只限本人常住聚落，只看哪儿有哪种材料，不读还剩多少（枯没枯走到现场取了才知道）。
+ * 本聚落里能取到这种物品的原料堆（走得到的，按路上分钟、地点代号排）。只限本人常住聚落，只看哪儿有哪种材料，不读还剩多少（野生堆枯没枯走到现场取了才知道；农田里的庄稼熟没熟、剩多少看得见，没熟或收光的田不算）。
  * 阶段性简化（总纲 1.3.3；李白 12-03 裁定）：常住即知本聚落的原料堆。原因与前置依赖：居民初始记忆、传闻、外来者探索系统未建；退场里程碑：建成后改为建档时把本聚落公共地标写进本人记忆。
  * @param {WorkEngine} engine @param {object} state @param {string} id @param {string} town @param {string} item */
 function sourcesOf(engine, state, id, town, item) {
   const product = resourceOfItem(engine, item);
   return placesOf(engine, state, town).flatMap((place) => {
     const d = drawnAt(engine, state, place).find((x) => x.product === product && !x.matter.needsContainer);
+    // 农田里庄稼熟没熟、还剩多少是看得见的：没熟或收光的田不去（不白跑）；野生堆枯没枯仍走到现场才知道。
+    if (d !== undefined && isCropPlot(engine, state, place) && heapAvailable(engine, state, place, d) < 1n) return [];
     const minutes = d === undefined ? null : minutesTo(engine, state, id, place);
     return d === undefined || minutes === null ? [] : [{ place, d, minutes }];
   }).sort((a, b) => a.minutes - b.minutes || (a.place < b.place ? -1 : 1));
@@ -198,8 +201,8 @@ function recipeFor(engine, state, id, resource) {
   const goods = physicalItemOf(engine, resource);
   const town = homeTown(engine, state, id);
   if (goods === null || town === undefined) return null;
-  return skilled(engine, state, id).find((recipe) => {
-    if (!outputRows(engine, recipe).some((x) => x.item === goods)) return false;
+  // 先按配方数据筛出产这种货的（便宜），再核本人技能（贵，每张都要读技能与身体）。
+  return allRecipes(engine).filter((recipe) => outputRows(engine, recipe).some((x) => x.item === goods)).filter((recipe) => isSkilled(engine, state, id, recipe)).find((recipe) => {
     const groups = inputGroups(engine, recipe);
     const used = groups.filter((g) => g.every((x) => x.consumed));
     // 先按登记数据筛（原料得是能从堆上取的货），再去本聚落找堆：大多数配方一步就排除了，不必逐地点找。
@@ -210,13 +213,17 @@ function recipeFor(engine, state, id, resource) {
   }) ?? null;
 }
 
-/** 本人技能够做的配方（代号序）。 @param {WorkEngine} engine @param {object} state @param {string} id @returns {string[]} */
-function skilled(engine, state, id) {
-  return Object.keys(Object(Object(engine.registry.tables.get('recipe')).rows)).sort().filter((recipe) => {
-    const read = skillValue(engine, state, id, String(dim(engine, null, 'recipe', recipe, 'skill').value));
-    return read.known && Number(read.value) >= Number(dim(engine, null, 'recipe', recipe, 'skillMin').value);
-  });
+/** 全部配方代号（代号序）。 @param {WorkEngine} engine @returns {string[]} */
+const allRecipes = (engine) => Object.keys(Object(Object(engine.registry.tables.get('recipe')).rows)).sort();
+
+/** 本人技能够不够做这张配方。 @param {WorkEngine} engine @param {object} state @param {string} id @param {string} recipe @returns {boolean} */
+function isSkilled(engine, state, id, recipe) {
+  const read = skillValue(engine, state, id, String(dim(engine, null, 'recipe', recipe, 'skill').value));
+  return read.known && Number(read.value) >= Number(dim(engine, null, 'recipe', recipe, 'skillMin').value);
 }
+
+/** 本人技能够做的配方（代号序）。 @param {WorkEngine} engine @param {object} state @param {string} id @returns {string[]} */
+const skilled = (engine, state, id) => allRecipes(engine).filter((recipe) => isSkilled(engine, state, id, recipe));
 
 /** 本人是不是有手艺可接活的人（做得出某张要从原料堆取料的配方）：集日值得去市集看看有没有人要。 @param {WorkEngine} engine @param {object} state @param {string} id @returns {boolean} */
 export const hasCraft = (engine, state, id) => skilled(engine, state, id).some((recipe) => outputRows(engine, recipe).some((x) => recipeFor(engine, state, id, resourceOfItem(engine, x.item)) !== null)) || canGather(engine, state, id);
@@ -245,6 +252,7 @@ function gatherStep(engine, state, id, resource, qty) {
   const from = sourcesOf(engine, state, id, town, goods)[0];
   if (from === undefined) return null;
   if (from.minutes > 0) return [{ op: 'walk', actor: id, place: from.place }];
+  if (heapAvailable(engine, state, from.place, from.d) < 1n) return null; // 到了现场堆是空的（没熟或已取空）：不再算还差几件
   const want = shortOf(engine, state, id, resource, qty);
   const take = want < 1n ? null : gatherHere(engine, state, id, from.place, from.d, countNumber(want));
   return take === null ? null : [take.effect];

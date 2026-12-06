@@ -1,6 +1,6 @@
 // 存量单元的天然再生与农田作物成熟周期（李白 12-06 线 2「城镇日常生计与初级资源再生」裁定；总纲 4.4、G-09）。每天日界一拍（rules.growth.tickMinutes，节拍钩子）结算前一整天。
 // ① 野生资源（stock_kind 在 rules.growth.wild 里登记的类，如薪柴）：逻辑斯蒂再生。当天增量 = 存量 × 年增长率 × 当日 growth ÷ 全年 growth 均值 × (1 − 存量 ÷ 承载量) ÷ 一年天数的份额，
-//    承载量 = 开局装满的量（amountField）。growth 是 season 词表里太原 1991–2020 实测 ≥5℃ 积温曲线（卷二十，env.mjs 的 envAt env.season）；一年之和就是年增长率。
+//    承载量 = 开局装满的量（amountField）。growth 是 season 词表里太原 1991–2020 实测 ≥5℃ 积温曲线（卷二十，经 env.mjs 转出的 seasonAt）；一年之和就是年增长率。
 //    存量为 0 时增量恒为 0（总纲 G-09：采到 0 后没有迁入就永远不会凭空重生，迁入未建）。不足一个存量单位的增量记在 growth.<地点>.rem（分母 = 承载量 × 标度，精确整数），不丢不重。
 // ② 农田作物（rules.growth.crop.kind 所指的类，单元行 unitField 维度写作物材料）：按 growth 逐日累积积温；日增量不到该作物发育下限（activeMinGdd）时当天不发育（低温与非生长季停滞）。
 //    休眠 → 日增量达到发育下限当天播种、开始累积 → 累积达成熟积温当天一次性把整季产量入存量账户（来源 rules.growth.flow.source，物理上是光合固定的生物量），成熟后才允许收割（take 只取账上存量）；
@@ -20,14 +20,12 @@ import { ruleValue, unitSi } from '../load/registry.mjs';
 import { headerOf } from '../body/body-plan.mjs';
 import { accountsOf, openAccount, post, resourceRow, stockTakeRatio, stockTakeRule, takePairOfMaterial } from '../economy/ledger.mjs';
 import { minutesPerDay, yearLengthDays } from '../time_env/calendar.mjs';
-import { envAt, yearMeanGrowth } from '../time_env/env.mjs';
+import { seasonAt, yearMeanGrowth } from '../time_env/env.mjs';
 
 /** @typedef {import('../economy/ledger.mjs').LedgerEngine & import('../time_env/season.mjs').SeasonEngine & import('../time_env/weather.mjs').WeatherEngine & {bake: {placeTree: {kind: string, byLevel: readonly string[]}}}} GrowthEngine */
 /** 一块存量单元：地点、材料、所属 stock_kind 条目的 unitField 与 amountField、对应的存量资源与产物。 @typedef {{id: string, kind: string, material: string, amountField: string | null, stockResource: string, product: string, item: string}} Plot */
 
 const GROWTH = 'growth';
-/** envAt 的季节键（卷二十 §2.7）。 */
-const SEASON_KEY = 'env.season';
 const KIND_FAMILY = 'stock_kind';
 /** 年增长率折每日份额用的整数标度。 */
 const SCALE = 1000000000n;
@@ -88,9 +86,9 @@ function credit(engine, state, plot, account, qty, tx) {
 
 /** 当日 growth（地点所在天气单元的季节行）；读不到即报错，不当作 0。 @param {GrowthEngine} engine @param {object} state @param {string} place @param {number} minute @returns {number} */
 function growthOn(engine, state, place, minute) {
-  const s = envAt(engine, state, place, minute)[SEASON_KEY];
+  const s = seasonAt(engine, state, place, minute);
   if (!s.known || s.value === null) throw new KernelError('E-DIM-REF-MISSING', {}, `${place}: season is unknown (${s.gaps.join(',')}), growth cannot be settled`);
-  return Object(s.value).growth;
+  return s.value.growth;
 }
 
 /** 作物这一天的积温（毫度日，整数）。 @param {{gddPerGrowth: unknown}} p @param {number} growth */
@@ -221,4 +219,13 @@ export function openGrowth(engine, state, tx) {
 export function growthUnits(engine, state) {
   if (!Object.hasOwn(engine.P, GROWTH)) return [];
   return matchPaths(engine, state, engine.P.growth(GRAMMAR_TOKENS.wildcard).pattern, {}).map((m) => String(m.keys[0])).sort(cmp);
+}
+
+/**
+ * 这处是不是农田作物单元（rules.growth.crop.kind 的 unitField 维度写了作物材料）。庄稼熟没熟、田里还剩多少，常住的人看得见，不必走到现场才知道（rules/act/work-mind.mjs#sourcesOf 读它）。
+ * @param {GrowthEngine} engine @param {object} state @param {string} place @returns {boolean}
+ */
+export function isCropPlot(engine, state, place) {
+  const { unitField } = kindEntry(engine, String(rule(engine, 'crop').kind));
+  return typeof dimOrNull(engine, state, engine.bake.placeTree.kind, place, String(unitField))?.value === 'string';
 }
