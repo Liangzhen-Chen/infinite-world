@@ -18,6 +18,7 @@
    {"export": "rules/place/resource-field.mjs#advanceCeiling", "callers": ["rules"], "acceptsState": false},
    {"export": "rules/place/stow.mjs#wearSwap", "callerFiles": ["rules/act/catalog.mjs"], "acceptsState": true},
    {"export": "rules/place/stow.mjs#takeoutSwap", "callerFiles": ["rules/act/catalog.mjs"], "acceptsState": true},
+   {"export": "rules/place/stow.mjs#mayTakeFrom", "callerFiles": ["rules/act/catalog.mjs"], "acceptsState": true},
    {"export": "rules/place/zone.mjs#zoneAt", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/place/reach.mjs#atHand", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/place/zone.mjs#landCell", "callers": ["rules"], "acceptsState": true},

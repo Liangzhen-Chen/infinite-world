@@ -168,17 +168,21 @@ const HANDLERS = {
 };
 
 /**
- * 能不能拿别人名下放着的货：物主本人（不走这里）、行动者是物主家户的当家或成员（物主本人是该户成员时同户亦然）、物主以授权类持有边（rules.social.stow.grantKinds）授权给行动者、物主已终止（遗落无主）。其余一律 why_not_yours。
+ * 能不能拿别人名下放着的货：物主本人（不走这里）、行动者是物主家户的当家或成员（物主本人是该户成员时同户亦然）、物主以授权类持有边（rules.social.stow.grantKinds）授权给行动者、物主已终止或不是人与组织（残骸、地点名下的遗落物，无主）。其余一律 why_not_yours。
  * 阶段性简化（总纲 1.3.3）：目击、盗窃判定、锁门、官府追责都没建，先在物权上拦住“进邻居家顺手全拿走”；前置依赖：目击与盗窃事件、门锁与进入权、官府追责落地；
  * 退场里程碑：这些落地后撤掉此处的拦截，改回“物理上拿得起”，拿他人之物触发盗窃目击与追责（李白 2026-12-06 批，12-01 L3d 原口径随之恢复）。
  * @param {StowEngine} engine @param {object} state @param {string} actor @param {string} holder @returns {boolean}
  */
-function mayTakeFrom(engine, state, actor, holder) {
+export function mayTakeFrom(engine, state, actor, holder) {
   const house = [HOUSE.head, HOUSE.member].map((k) => String(ruleValue(engine.docData, 'gen', k)));
   const housesOf = (/** @type {string} */ id) => holdingsOf(engine, state, id).filter((e) => house.includes(e.kind)).map((e) => e.subject);
   const mine = housesOf(actor).some((h) => h === holder || housesOf(holder).includes(h));
   const granted = holdersOf(engine, state, actor).some((e) => e.holder === holder && stowRule(engine).grantKinds.includes(e.kind));
-  return mine || granted || terminated(engine, state, holder).ok;
+  // 无主：物主已终止，或物主不是能有所属的主体（人、组织以外的实体，如残骸、地点）——旧身遗下的东西记在残骸名下，谁都不是它的“别人”。
+  const ends = Object(ruleValue(engine.docData, SOCIAL, 'endKinds'));
+  const owners = ['agent', 'collective'].flatMap((t) => (Array.isArray(ends[t]) ? ends[t] : []));
+  const ownerless = terminated(engine, state, holder).ok || !owners.includes(kindOfEntity(engine, state, holder));
+  return mine || granted || ownerless;
 }
 
 /**

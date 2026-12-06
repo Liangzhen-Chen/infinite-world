@@ -26,7 +26,7 @@ import { OFFER_RECORD, offersFacing, offerOrNull, offerHere, offersInView, payin
 import { walkMinutes } from '../travel/walk.mjs';
 import { ingestible } from '../status/ingest.mjs';
 import { stationHere } from '../item/craft.mjs';
-import { wearSwap, takeoutSwap } from '../place/stow.mjs';
+import { wearSwap, takeoutSwap, mayTakeFrom } from '../place/stow.mjs';
 import { terminated } from '../body/action-capacity.mjs';
 import { reshapingOf } from '../body/reshape.mjs';
 import { playableRow } from '../body/species.mjs';
@@ -546,7 +546,7 @@ function candidatesOf(engine, state, actId, slotName, actor) {
   if (!slot) throw new KernelError('E-ACT-SLOT', {}, `${actId}: no code slot ${slotName}`);
   // 自己账户：行动者名下余额为正、用途可支配的账户，按 accountsOf 次序（账户串序）；后面接放在同一地点、够得着的别人的账户（ALIVE-1，place/reach.mjs）；没有行动者即没有候选。
   const ids = Object.hasOwn(slot, OWN_ACCOUNT)
-    ? (actor === null ? [] : [...accountsOf(engine, state, actor).filter((a) => a.balance > 0 && isSpendable(engine, a.purpose)).map((a) => a.account), ...othersWithinReach(engine, state, actor)])
+    ? (actor === null ? [] : [...accountsOf(engine, state, actor).filter((a) => a.balance > 0 && isSpendable(engine, a.purpose)).map((a) => a.account), ...othersWithinReach(engine, state, actor).filter((a) => mayTakeFrom(engine, state, actor, parseAccount(engine, a).holder))])
     : Object.hasOwn(slot, RECORD_KIND) ? RECORD_SOURCES[slot[RECORD_KIND]](engine, state, actor)
     : Object.keys(Object.hasOwn(slot, 'table') ? engine.registry.tables.get(slot.table).rows : Object(Object(engine.vocab.families[slot.vocab]).entries)).sort();
   return ids.filter((id) => passes(engine, state, slot, id, actor));
@@ -632,7 +632,7 @@ function affordances(engine, state, actor) {
 
 /**
  * 自己账户候选的旁注（李白 12-06 批；同名的多批货、多件器物在下拉里分不清）：与槽的线上候选逐项对应，给该批的件数与逐件物的耐久（没磨过或不是逐件物为 null）。界面只给重名的几项加注。
- * @param {object} engine @param {object} state @param {{id: string, slots: ReadonlyArray<{name: string}>}} row @param {string | null} actor
+ * @param {{id: string, slots: ReadonlyArray<{name: string}>}} row @param {string | null} actor
  * @returns {Record<string, Array<{qty: string, durability: number | null}>> | null}
  */
 function notesOf(engine, state, row, actor) {
@@ -666,7 +666,7 @@ function slotReadBy(tree) {
 /**
  * 级联（李白 12-06 批 F）：某槽的筛选依赖另一个槽的所选值（如落脚处依赖所选出生地）时，菜单给出对应关系 {子槽: {by: 父槽, allow: [对每个父候选，子候选里合格的下标…]}}，
  * 前端据此随父槽的选择只列合格的子候选。服务端 resolve 照旧完整核对（shapeOf 带已选槽再过一遍筛选），这里只是把同一份判断提前给界面。没有依赖即 null。
- * @param {object} engine @param {object} state @param {{slots: ReadonlyArray<{name: string, filters?: ReadonlyArray<{tree: unknown}>}>}} row @param {Record<string, readonly string[]>} slots @param {string | null} actor
+ * @param {{slots: ReadonlyArray<{name: string, filters?: ReadonlyArray<{tree: unknown}>}>}} row @param {Record<string, readonly string[]>} slots @param {string | null} actor
  * @returns {Record<string, {by: string, allow: number[][]}> | null}
  */
 function cascadeOf(engine, state, row, slots, actor) {

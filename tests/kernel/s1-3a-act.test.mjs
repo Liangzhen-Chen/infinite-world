@@ -16,6 +16,8 @@ import { handlesOp } from '../../server-plugin/kernel/transaction.mjs';
 import { createDigestCap } from '../../server-plugin/textcore/digest.mjs';
 import { mergeOwners, shardDirOf } from '../../server-plugin/rules/load/registry-shards.mjs';
 import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
+import { holdersOf } from '../../server-plugin/rules/social/holdings.mjs';
+import { accountsOf } from '../support/ledger-num.mjs';
 // 区域足迹烘焙产物（S2-G4a：mountKernel 的 caps.bakes 必填，同 index.mjs#capsOf 读 world/bake/grid-w0.json）。
 const BAKES = Object.freeze({ grid: JSON.parse(readFileSync(new URL('../../world/bake/grid-w0.json', import.meta.url), 'utf8')) });
 
@@ -128,9 +130,25 @@ function heldAtAccess(raw) {
   });
 }
 /** 菜单能列的取用对象：能取用的材料里，某个取用点的存量单元实际装着的。 */
-const accessStocks = (raw) => takeableMaterials(raw).filter((m) => heldAtAccess(raw).some((h) => h.material === m));
+const accessStocks = (raw) => takeableMaterials(raw).filter((m) => heldAtAccess(raw).concat(heldGround(raw)).some((h) => h.material === m));
+/** 地表存量单元里的散装固体（李白 12-06 批 G）：挂 rules.gen.roleTract 组件类的单元行，stock_kind 的物态不需容器（needsContainer 为假）、单元行写了该种类的材料。 */
+function heldGround(raw) {
+  const doc = raw.dimensionDocs.find((d) => d.kind === 'place');
+  const tract = raw.tableDocs.gen.rows.find((r) => r.key === 'roleTract').value;
+  const rowOf = (id) => ({ ...doc.rows[id], ...((doc.generated || {})[id] || {}) });
+  const kinds = Object.entries(raw.vocabDoc.families.stock_kind.entries).filter(([, k]) => raw.vocabDoc.families.matter.entries[k.matter]?.needsContainer === false);
+  return Object.keys(doc.rows).filter((id) => (rowOf(id).classes || []).includes(tract)).flatMap((unit) => kinds.filter(([, k]) => typeof rowOf(unit)[k.unitField] === 'string').map(([kind, k]) => ({ unit, kind, material: rowOf(unit)[k.unitField] })));
+}
+/** 装在化身随身容器里的逐件物（起始物放置：装入边；取出动作的候选，李白 12-06 批）：账户的实例键对应的实例有一条装入边，资源代号升序。 */
+function containedGoods(g) {
+  const who = g.menu(null).self?.subject;
+  if (who === undefined || who === null) return [];
+  return accountsOf(g.engine, g.state, who).filter((a) => a.balance > 0 && a.key.startsWith('lot_i_') && holdersOf(g.engine, g.state, a.key.slice('lot_i_'.length), 'hk_containing').length > 0).map((a) => a.resource).sort();
+}
+/** 取用点候选：带取用设施的点，加上人此刻所在链上有散装固体的存量单元。 */
+const drawablePlaces = (raw, g) => [...new Set([...accessPlaces(raw), ...heldGround(raw).map((h) => h.unit).filter((u) => (g.menu(null).here?.chain ?? []).includes(u))])].sort();
 /** 菜单能列的取用方法：harvest-methods 行的 stockKinds 里有某个取用点接着的存量种类。 */
-const usableMethods = (raw) => raw.tableDocs.harvestMethods.rows.filter((r) => r.value.stockKinds.some((k) => heldAtAccess(raw).some((h) => h.kind === k))).map((r) => r.key).sort();
+const usableMethods = (raw) => raw.tableDocs.harvestMethods.rows.filter((r) => r.value.stockKinds.some((k) => heldAtAccess(raw).concat(heldGround(raw)).some((h) => h.kind === k))).map((r) => r.key).sort();
 /** 开局化身随身实物的资源代号（来历取第 0 个候选；起始物加通用器具，逐件物一件一户、散货一种一户，起始钱一户；同一用途分区，账户串序即资源代号序；开局没有放下的东西）。 */
 function carriedGoods(raw) {
   const fam = (f) => raw.vocabDoc.families[f].entries;
@@ -210,7 +228,7 @@ function avatarMenu(raw, g) {
   const openOffers = (g.state.tradeOffers?.offers ?? []).filter((o) => o.status === 'open').map((o) => o.id);
   assert.deepEqual(openOffers, [], '测试没有推法的要约：本文件的世界里不应有人挂单');
   const resources = raw.vocabDoc.families.resource.entries;
-  const byRX = { ...candidatesByRX(raw), 'known(accessStock)': accessPlaces(raw), 'stock.takeable': accessStocks(raw), 'method.usable': usableMethods(raw), 'account.physical && !account.putDown': carriedGoods(raw), 'account.physical && account.putDown': homeStaple(raw), 'account.wearable': wearableGoods(raw).unworn, 'account.worn': wearableGoods(raw).worn, 'account.ingestible': [...ingestibleGoods(raw), ...homeStaple(raw)], 'place.walkable': walkablePlaces(raw, g),
+  const byRX = { ...candidatesByRX(raw), 'known(accessStock)': accessPlaces(raw), 'place.drawable': drawablePlaces(raw, g), 'stock.takeable': accessStocks(raw), 'method.usable': usableMethods(raw), 'account.physical && !account.putDown': carriedGoods(raw), 'account.physical && account.putDown': homeStaple(raw), 'account.wearable': wearableGoods(raw).unworn, 'account.worn': wearableGoods(raw).worn, 'account.contained': containedGoods(g), 'account.ingestible': [...ingestibleGoods(raw), ...homeStaple(raw)], 'place.walkable': walkablePlaces(raw, g),
     'resource.physical': Object.keys(resources).filter((k) => typeof resources[k].item === 'string'), 'offer.here && !offer.mine': [], 'offer.mine': [], 'recipe.station': equippedRecipes(raw) };
   const candidates = (slot) => {
     const all = slot.ownAccount ? [...carriedGoods(raw), ...homeStaple(raw)] : slot.recordKind ? openOffers : slot.vocab ? Object.keys(raw.vocabDoc.families[slot.vocab].entries) : Object.keys(raw.dimensionDocs.find((d) => d.kind === slot.tableRow).rows);
