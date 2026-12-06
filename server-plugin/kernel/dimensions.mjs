@@ -7,7 +7,7 @@
 
 import { KernelError } from './errors.mjs';
 import { T, GRAMMAR_TOKENS } from './handles.mjs';
-import { stateMemo, inputsFor, inputsOf, frozenTable } from './memo.mjs';
+import { stateMemo, inputsFor, inputsOf, frozenTable, noteRead } from './memo.mjs';
 import { fixedUnits, fixedCurveAt } from './det-math.mjs';
 
 const DIM_MEMO = 'kernel/dimensions.mjs#dim';
@@ -41,12 +41,14 @@ function tableDoc(engine, kind) {
 
 // 偏离行（state.created[id].props）；没有即 undefined。
 function createdProps(state, id) {
+  noteRead('created', id);
   const row = state !== null && typeof state === 'object' && state.created !== null && typeof state.created === 'object' ? state.created[id] : undefined;
   return row !== null && typeof row === 'object' && row.props !== null && typeof row.props === 'object' ? row.props : undefined;
 }
 
 // 实例的实体行 id：运行期新建实体记了 template 就取模板实体行（卷二:131），否则就是它自己。
 function rowId(state, id) {
+  noteRead('created', id);
   const rec = state !== null && typeof state === 'object' && state.created !== null && typeof state.created === 'object' && Object.hasOwn(state.created, id) ? state.created[id] : undefined;
   return rec !== null && typeof rec === 'object' && typeof rec.template === 'string' ? rec.template : id;
 }
@@ -124,6 +126,7 @@ export function dimOrNull(engine, state, kind, id, dimension) {
   };
   // 这个实体在 state 里没有记录时，读到的全是加载期数据（实体行、类别行、表默认值），按装配期冻结的登记表记，不随 state 变；一有记录就改按 state 记。
   const created = state !== null && typeof state === 'object' ? state.created : undefined;
+  noteRead('created', id);
   const registry = engine && engine.registry;
   if (created !== null && typeof created === 'object' && !Object.hasOwn(created, id) && Object.isFrozen(registry)) return loadedDim(registry, kind, id, dimension, build);
   // 实体 id 已在依赖里（dimInputsOf），同一格只属于这个实体，键里不必再写一遍。

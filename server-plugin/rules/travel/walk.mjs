@@ -2,7 +2,7 @@
 // 途中的位置没有逐段记，到达前仍算在出发处（欠着）。跨聚落的路没建，同 localTrip 拒。玩家与居民同一条规则。
 import { KernelError } from '../../kernel/errors.mjs';
 import { dim } from '../../kernel/dimensions.mjs';
-import { stateMemo, WHOLE_STATE } from '../../kernel/memo.mjs';
+import { stateMemo, TRACKED_READS } from '../../kernel/memo.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { awake } from '../body/action-capacity.mjs';
@@ -17,7 +17,7 @@ import { localWalk } from './trip.mjs';
  * @param {WalkEngine} engine @param {object} state @param {string} subject @param {string} place @returns {number}
  */
 export function walkMinutes(engine, state, subject, place) {
-  return stateMemo(state, engine, [WALK_MEMO, subject, place], () => computeWalk(engine, state, subject, place), WHOLE_STATE);
+  return stateMemo(state, engine, [WALK_MEMO, subject, place], () => computeWalk(engine, state, subject, place), TRACKED_READS);
 }
 const WALK_MEMO = 'rules/travel/walk.mjs#walkMinutes';
 

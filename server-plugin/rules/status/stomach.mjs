@@ -3,7 +3,7 @@
 // 上限只管装不装得下：供给仍在吃下时补（延迟吸收不做）。不认任何物品、材料代号，不分玩家与居民。
 import { KernelError } from '../../kernel/errors.mjs';
 import { dim } from '../../kernel/dimensions.mjs';
-import { stateMemo, WHOLE_STATE } from '../../kernel/memo.mjs';
+import { stateMemo, TRACKED_READS } from '../../kernel/memo.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { kindOfEntity, readPath, writePath } from '../../kernel/storage.mjs';
 import { fixedUnits, fixedUnits8, fixedMultiply8, fixedToNumber, fixedToNumber8, fixedScale, fixedCurveAt } from '../../kernel/det-math.mjs';
@@ -51,7 +51,9 @@ function capacity8(engine, state, id) {
  * @param {StomachEngine} engine @param {unknown} state @param {string} id @param {number} at @returns {bigint}
  */
 export function stomachRoom8(engine, state, id, at) {
-  return stateMemo(state, engine, [ROOM_MEMO, id, at === clockMinute(engine, state) ? NOW : at], () => computeRoom8(engine, state, id, at), WHOLE_STATE);
+  const now = at === clockMinute(engine, state);
+  // 键里记「此刻」的，值就随时钟走：时钟也读进依赖（按实际读到的位置失效，别人的写入、别处的写入都不作废它）。
+  return stateMemo(state, engine, [ROOM_MEMO, id, now ? NOW : at], () => { if (now) clockMinute(engine, state); return computeRoom8(engine, state, id, at); }, TRACKED_READS);
 }
 const ROOM_MEMO = 'rules/status/stomach.mjs#stomachRoom8';
 // 问的多是此刻：此刻共用一格（时钟一走整份状态的代号就变），不必每分钟各占一格。

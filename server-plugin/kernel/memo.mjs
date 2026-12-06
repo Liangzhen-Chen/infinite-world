@@ -18,7 +18,7 @@ import { GRAMMAR_TOKENS } from './handles.mjs';
  *   root: Node, order: Set<Cell>, indexes: Map<unknown, Map<string, Index>>}} MemoRecord
  */
 /** 树上的一段。 @typedef {{up: Node | null, part: unknown, kids: Map<unknown, Node> | null, cell: Cell | null}} Node */
-/** 一个缓存格：依赖、各依赖的代号快照、上次核对通过时整份状态的代号、值、所在的段。 @typedef {{deps: Dep[], snapshot: number[], checked: number, value: any, node: Node}} Cell */
+/** 一个缓存格：依赖、各依赖的代号快照、上次核对通过时整份状态的代号、值、所在的段。 @typedef {{deps: Dep[], snapshot: number[], checked: number, value: any, node: Node, valids?: Array<() => boolean>}} Cell */
 /** @type {WeakMap<object, MemoRecord>} */
 let memos = new WeakMap();
 
@@ -141,8 +141,117 @@ function isCurrent(rec, cell, valid) {
   const { deps, snapshot } = cell;
   for (let i = 0; i < deps.length; i += 1) if (stampOf(rec, deps[i]) !== snapshot[i]) return false;
   if (valid !== undefined && valid(cell.value) !== true) return false;
+  if (cell.valids !== undefined) for (const v of cell.valids) if (v() !== true) return false;
   cell.checked = rec.latest;
   return true;
+}
+
+// ---- 读取追踪（依赖声明 TRACKED_READS）：建格时由内核读状态的几处统一出口记下实际读到的 (顶层键, 二级键)，格的依赖就是这批，不另靠人写。----
+// 一格建的时候读到的每处状态（readPath 等出口调 noteRead），加上它读到的别的缓存格的依赖（命中或新建都并入），就是它此刻的依赖全集：
+// 之后写到其中任何一处才作废，别处写入不动它。读到「某顶层键下有没有这个键」「枚举顶层键」按整个顶层键记。不读墙钟、不认任何具体键名。
+
+/** 依赖整份状态之外，按建格时实际读到的位置声明依赖（只许单独作 inputs 用，见 stateMemo）。 @type {ReadonlyArray<ReadonlyArray<string>>} */
+export const TRACKED_READS = Object.freeze([Object.freeze(['#tracked'])]);
+
+/** 正在收集读取的一帧：tops 顶层键 → 读到的二级键集合；whole 是整个顶层键都读了的；kids 是并入的别的格的依赖；valids 是并入的别的格带的核对（见 mergeCell）。 @typedef {{tops: Map<unknown, Set<unknown>>, whole: Set<unknown>, kids: Array<ReadonlyArray<Dep>>, valids: Array<() => boolean>}} Frame */
+/** @type {Frame | null} */
+let frame = null;
+
+/** @returns {Frame} */
+const newFrame = () => ({ tops: new Map(), whole: new Set(), kids: [], valids: [] });
+
+/**
+ * 记一笔读取：建格帧开着时把 (顶层键, 二级键) 记进去；二级键省略即读了整个顶层键。没有帧时什么也不做。读状态的出口（storage.mjs、dimensions.mjs）调，规则层只在绕开出口直读时调。
+ * @param {unknown} top @param {unknown} [sub] @returns {void}
+ */
+export function noteRead(top, sub) {
+  const f = frame;
+  if (f === null) return;
+  if (sub === undefined) { f.whole.add(top); return; }
+  let subs = f.tops.get(top);
+  if (subs === undefined) f.tops.set(top, (subs = new Set()));
+  subs.add(sub);
+}
+
+/** 一帧收成依赖数组：整个读了的顶层键一条，其余按二级键各一条；并入的格依赖逐条并入。 @param {Frame} f @returns {Dep[]} */
+function depsOfFrame(f) {
+  /** @type {Map<unknown, Set<unknown>>} */
+  const tops = new Map();
+  for (const [top, subs] of f.tops) tops.set(top, new Set(subs));
+  const whole = new Set(f.whole);
+  for (const kid of f.kids) {
+    for (const { top, sub } of kid) {
+      if (top === GRAMMAR_TOKENS.wildcard) return [{ top, sub: undefined }];
+      if (sub === undefined) whole.add(top);
+      else (tops.get(top) ?? tops.set(top, new Set()).get(top))?.add(sub);
+    }
+  }
+  /** @type {Dep[]} */
+  const out = [];
+  for (const top of whole) out.push({ top, sub: undefined });
+  for (const [top, subs] of tops) if (!whole.has(top)) for (const sub of subs) out.push({ top, sub });
+  return out;
+}
+
+/** 在一帧里跑 fn，返回结果、帧里收到的依赖与并入的核对；fn 抛出时帧照样还原。 @template T @param {() => T} fn @returns {{value: T, deps: Dep[], valids: Array<() => boolean>}} */
+function collecting(fn) {
+  const outer = frame;
+  const mine = newFrame();
+  frame = mine;
+  try {
+    const value = fn();
+    return { value, deps: depsOfFrame(mine), valids: mine.valids };
+  } finally {
+    frame = outer;
+  }
+}
+
+/**
+ * 一个被读到的格并入当前帧：它的依赖并进来；它带的 valid（依赖代号没变时还要核一次，如年龄有效窗）与它自己并入过的核对，也照读到的那份值记进帧里，
+ * 建好的格每次核对依赖通过后把这些核对再跑一遍，任何一个不过即重建（不把 valid 读到的位置并成依赖：那样每过一分钟就全作废，窗内本不会变）。
+ * @param {Cell} cell @param {((value: any) => boolean) | undefined} valid @returns {void}
+ */
+function mergeCell(cell, valid) {
+  const f = frame;
+  if (f === null) return;
+  f.kids.push(cell.deps);
+  const value = cell.value;
+  if (valid !== undefined) f.valids.push(() => valid(value));
+  if (cell.valids !== undefined) for (const v of cell.valids) f.valids.push(v);
+}
+
+// ---- 冻结对象上的读数（世界数据副本、烘焙层、登记表等装载后深冻结的对象）：它不可能再被写，依赖代号永远不变，直接按 key 逐段查，不拆依赖、不核代号 ----
+// 冻结对象上的格只认 key（缓存名 + 参数），不认依赖文本：同一对象上同一个 key 不得配两套依赖（stateMemo 的契约本就是「key 决定读什么」）。
+// 每个冻结对象的格数以 memoMaxCells 为限，满了清空重记（只影响快慢）。抛出的 build 不记。
+
+/** 冻结对象上的一段：kids 往下一段，has/value 是这一段上的格。 @typedef {{kids: Map<unknown, StaticNode> | null, has: boolean, value: unknown}} StaticNode */
+/** 一个冻结对象的格树根与格数。 @typedef {{root: StaticNode, size: number}} StaticTree */
+/** @type {WeakMap<object, StaticTree>} */
+const staticTrees = new WeakMap();
+
+/** @param {object} owner @param {ReadonlyArray<unknown>} key @param {(also: (path: ReadonlyArray<unknown>) => void) => unknown} build @param {ReadonlyArray<ReadonlyArray<unknown>>} inputs @returns {any} */
+function frozenCell(owner, key, build, inputs) {
+  let tree = staticTrees.get(owner);
+  if (tree === undefined) staticTrees.set(owner, (tree = { root: { kids: null, has: false, value: undefined }, size: 0 }));
+  let node = tree.root;
+  for (let i = 0; i < key.length; i += 1) {
+    const part = key[i];
+    let next = node.kids?.get(part);
+    if (next === undefined) {
+      if (typeof part === 'object' && part !== null) throw new Error('kernel/memo.mjs: stateMemo key parts must be primitive values');
+      if (node.kids === null) node.kids = new Map();
+      node.kids.set(part, (next = { kids: null, has: false, value: undefined }));
+    }
+    node = next;
+  }
+  if (node.has) return node.value;
+  parsedInputs(inputs);
+  const value = build(() => {});
+  if (maxCells !== null && tree.size >= maxCells) { tree.root = { kids: null, has: false, value: undefined }; tree.size = 0; return value; }
+  node.has = true;
+  node.value = value;
+  tree.size += 1;
+  return value;
 }
 
 /**
@@ -169,15 +278,33 @@ function isCurrent(rec, cell, valid) {
  */
 export function stateMemo(state, engine, key, build, inputs, opts) {
   requireKey(key);
-  const { deps, text } = parsedInputs(inputs);
-  if (state === null || typeof state !== 'object') return build(() => {});
+  if (state === null || typeof state !== 'object') { parsedInputs(inputs); return build(() => {}); }
+  if (opts === undefined && Object.isFrozen(state)) return frozenCell(state, key, build, inputs);
+  const tracked = inputs === TRACKED_READS;
+  const { deps, text } = tracked ? TRACKED_PARSED : parsedInputs(inputs);
   const rec = recordOf(state);
   const cell = findNode(rec.root, text, key)?.cell;
-  if (cell && isCurrent(rec, cell, opts?.valid)) return cell.value;
+  if (cell && isCurrent(rec, cell, opts?.valid)) { if (frame !== null) mergeCell(cell, opts?.valid); return cell.value; }
   const checked = rec.latest;
-  const read = [...deps];
-  const snapshot = read.map((d) => stampOf(rec, d));
-  let value = build((path) => { const d = depOf(path); read.push(d); snapshot.push(stampOf(rec, d)); });
+  const read = tracked ? [] : [...deps];
+  const snapshot = tracked ? [] : read.map((d) => stampOf(rec, d));
+  const also = (/** @type {ReadonlyArray<unknown>} */ path) => { const d = depOf(path); if (tracked) noteRead(d.top, d.sub); else { read.push(d); snapshot.push(stampOf(rec, d)); } };
+  let value;
+  /** @type {Array<() => boolean> | undefined} */
+  let valids;
+  if (tracked) {
+    const got = collecting(() => build(also));
+    value = got.value;
+    if (got.valids.length > 0) valids = got.valids;
+    for (const d of got.deps) { read.push(d); snapshot.push(stampOf(rec, d)); }
+    // 建的时候状态被写过：读到的是中间状态，这格不存（只读的 build 不会走到这里）。
+    if (rec.latest !== checked) { if (frame !== null) { frame.kids.push(read); if (valids !== undefined) frame.valids.push(...valids); } return value; }
+  } else {
+    // 按声明依赖建的格，读了什么由它自己的声明与 valid 管，不往外层的读取追踪里漏（外层只并入它的依赖与核对）。
+    const outer = frame;
+    frame = null;
+    try { value = build(also); } finally { frame = outer; }
+  }
   // 重建的格算新格：先删旧位置再插到队尾，淘汰按插入顺序（FIFO）。快照取自 build 之前：build 期间若又写了状态，这格下次读就当过期重算。
   const old = findNode(rec.root, text, key)?.cell;
   if (old && opts?.same !== undefined && opts.same(old.value, value) === true) value = old.value;
@@ -185,10 +312,15 @@ export function stateMemo(state, engine, key, build, inputs, opts) {
   if (maxCells !== null) while (rec.order.size >= maxCells) dropCell(rec, /** @type {Cell} */ (rec.order.values().next().value));
   let node = childOf(rec.root, text);
   for (const part of key) node = childOf(node, part);
-  node.cell = { deps: read, snapshot, checked, value, node };
-  rec.order.add(node.cell);
+  /** @type {Cell} */
+  const made = { deps: read, snapshot, checked, value, node, ...(valids === undefined ? {} : { valids }) };
+  node.cell = made;
+  rec.order.add(made);
+  if (frame !== null) mergeCell(made, opts?.valid);
   return value;
 }
+// 读取追踪格的依赖文本与占位依赖（只用来拼缓存键；格的真实依赖在建完之后才有）。
+const TRACKED_PARSED = Object.freeze({ deps: Object.freeze([]), text: JSON.stringify(TRACKED_READS) });
 
 /**
  * 按顶层键建的增量派生索引（不进存档，可随时由 state 从头重建）：第一次取、或整个顶层键失效过，build() 从头建；否则只对上次取用之后写过的二级键各调一次 patch(索引, 二级键)，
@@ -198,6 +330,7 @@ export function stateMemo(state, engine, key, build, inputs, opts) {
  * @param {object} state @param {string} name 索引名 @param {unknown} top 顶层键 @param {() => T} build @param {(index: T, sub: string) => void} patch @returns {T}
  */
 export function stateIndex(state, name, top, build, patch) {
+  noteRead(top);
   const rec = recordOf(state);
   let table = rec.indexes.get(top);
   if (!table) rec.indexes.set(top, (table = new Map()));

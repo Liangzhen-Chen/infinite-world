@@ -10,7 +10,7 @@
 
 import { KernelError } from './errors.mjs';
 import { CODE_RE, T, GRAMMAR_TOKENS } from './handles.mjs';
-import { requireScope, txSet, txDelete, txTouch } from './memo.mjs';
+import { requireScope, txSet, txDelete, txTouch, noteRead } from './memo.mjs';
 import { checkValue } from './validate/types.mjs';
 import { dimOrNull } from './dimensions.mjs';
 
@@ -175,6 +175,7 @@ export function matchPaths(engine, state, pattern, fixed) {
     const next = !wild ? [parts[i]] : Object.hasOwn(fixed, keys.length) ? [fixed[keys.length]] : Object.keys(cur).sort();
     for (const k of next) if (Object.hasOwn(cur, k)) walk(cur[k], i + 1, [...segs, k], wild ? [...keys, k] : keys);
   };
+  noteRead(parts[0], parts[1] === undefined || parts[1] === GRAMMAR_TOKENS.wildcard ? (Object.hasOwn(fixed, 0) ? fixed[0] : undefined) : parts[1]);
   walk(state, 0, [], []);
   return Object.freeze(out);
 }
@@ -239,6 +240,7 @@ function findKind(engine, state, id) {
   if (!reg || typeof reg.kindOfLoaded !== 'function') throw new KernelError('E-DIM-REF-MISSING', {}, 'registry.kindOfLoaded is required');
   const known = reg.kindOfLoaded(id);
   if (known !== undefined) return known;
+  noteRead('created', id);
   const made = state.created !== null && typeof state.created === 'object' && Object.hasOwn(state.created, id);
   if (made && reg && reg.kindIds instanceof Map) {
     for (const [kind, rec] of reg.kindIds) {
@@ -259,7 +261,9 @@ function findKind(engine, state, id) {
  */
 export function readPath(state, path) {
   requireState(state);
-  return getAt(state, requirePath(path));
+  const segs = requirePath(path);
+  noteRead(segs[0], segs[1]);
+  return getAt(state, segs);
 }
 
 /**

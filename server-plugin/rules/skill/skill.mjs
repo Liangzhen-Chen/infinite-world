@@ -10,6 +10,7 @@ import { dim, modifiedWith, presentEntries, lookupCurve } from '../../kernel/dim
 import { kindOfEntity, readPath, writePath, matchPaths } from '../../kernel/storage.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { GRAMMAR_TOKENS } from '../../kernel/handles.mjs';
+import { stateMemo, TRACKED_READS } from '../../kernel/memo.mjs';
 import { fixedUnits, fixedAdd, fixedSub, fixedMultiply, fixedToNumber, truncateTo } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { minutesPerDay } from '../time_env/calendar.mjs';
@@ -140,6 +141,12 @@ export function skillValue(engine, state, personId, skillRef, ctx) {
     return members.map((m) => skillValue(engine, state, personId, m)).reduce((best, f) => (f.known && (!best.known || Number(f.value) > Number(best.value)) ? f : best));
   }
   if (!isSkill(engine, skillRef)) throw new KernelError('E-DIM-REF-MISSING', {}, `${JSON.stringify(skillRef)}: not a skill row or skill class`);
+  return stateMemo(state, engine, [SKILL_MEMO, personId, skillRef], () => skillFactOf(engine, state, personId, skillRef), TRACKED_READS);
+}
+const SKILL_MEMO = 'rules/skill/skill.mjs#skillValue';
+
+/** skillValue 对单个技能行的取值（不缓存；按实际读到的位置记依赖，同一刻对同一人同一技能反复问共用一次）。 @param {SkillEngine} engine @param {unknown} state @param {string} personId @param {string} skillRef */
+function skillFactOf(engine, state, personId, skillRef) {
   const kind = kindOfEntity(engine, state, personId);
   const { stored, rusted, base } = baseOf(engine, state, personId, skillRef);
   const prereqs = colOf(engine, skillRef, COL.prereqs);
