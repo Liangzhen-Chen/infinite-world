@@ -11,8 +11,7 @@ import { fixedUnits, fixedScale } from '../../kernel/det-math.mjs';
 import { ruleValue, worldMemo } from '../load/registry.mjs';
 import { stateMemo } from '../../kernel/memo.mjs';
 import { vocabEntry } from '../economy/ledger.mjs';
-import { envAt } from '../time_env/env.mjs';
-import { cellOf } from '../time_env/season.mjs';
+import { envAt, weatherCellOf as cellOf } from '../time_env/env.mjs';
 
 /** @typedef {import('../time_env/env.mjs').EnvEngine & import('../economy/ledger.mjs').LedgerEngine & {bake: {placeTree: {parentOf: ReadonlyMap<string, string | null>}}}} RouteEngine */
 /** 一条边：去向、加权长度（定点平方标度下的"长度单位"）、封路季序号。 @typedef {Readonly<{to: string, length: bigint, closed: readonly number[]}>} Edge */
@@ -75,7 +74,7 @@ function seasonOrders(engine, state) {
 /**
  * kernelApi checkRouteSeasons：装配期（rules/load/mount.mjs）核路网里写了封路季的边——端点已落在某个天气单元之内的，那个单元必须填了 seasonScheme，否则开局即拒（数据缺口在加载期暴露，不留到寻路时）。
  * “已建”指单元填了气候数据（有 phaseOffset 或 termScheme）；端点没有天气单元、或单元还是空壳（外省尚未建气象数据）的不在此核，寻路时按未知处理（roadBetween 返回 {unknown}）。
- * @param {RouteEngine & import('../time_env/season.mjs').SeasonEngine} engine
+ * @param {RouteEngine & import('../time_env/env.mjs').EnvEngine} engine
  */
 export function checkRouteSeasons(engine) {
   const rows = Object(Object(engine.registry.tables.get(engine.bake.placeTree.kind)).rows);
