@@ -12,6 +12,7 @@ import { conservationCheck } from '../../server-plugin/rules/economy/ledger-chec
 import { postOffer } from '../../server-plugin/rules/economy/offers.mjs';
 import { marketOf } from '../../server-plugin/rules/economy/surplus.mjs';
 import { ordersSeen, supplyStep } from '../../server-plugin/rules/act/work-mind.mjs';
+import { drawnAt, vesselHolds, drawnRoom } from '../../server-plugin/rules/place/resource-field.mjs';
 import { growthTick, growthUnits } from '../../server-plugin/rules/place/regrowth.mjs';
 import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
 import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
@@ -185,4 +186,13 @@ test('存档：推进几天后存档、读档、复演，状态摘要逐字节�
   assert.equal(g.advance(DAY * 3).ok, true);
   const saved = saveSlot(g, 0);
   assert.equal(replay_apply(loadSlot(saved, { saveRoot: dir })).saveDigest, saved.saveDigest);
+});
+
+test('饿了的人把熟粮田当取用点算：不装容器、背着走——空容器装 0 件，余量按负重算（不抛错）', async () => {
+  const { g, who } = await openWorld(root('solid-'));
+  const d = drawnAt(g.engine, g.state, FIELD).find((x) => x.product === 'res_oats');
+  assert.ok(d !== undefined && d.matter.needsContainer === false, '前提：粮田的熟粮是散装固体');
+  const vessel = { id: 'item_clay_pot', kind: 'item' };
+  assert.equal(vesselHolds(g.engine, g.state, vessel, d), 0, '散装固体不进容器');
+  assert.ok(drawnRoom(g.engine, g.state, who, d) > 1000, '余量看负重：一个人背得动好几公斤');
 });

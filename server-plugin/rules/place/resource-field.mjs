@@ -433,6 +433,7 @@ export function vesselOf(engine, state, account) {
  * @param {StockEngine} engine @param {object} state @param {{id: string, kind: string}} vessel @param {ReturnType<typeof drawnAt>[number]} d @returns {number}
  */
 export function vesselHolds(engine, state, { id, kind }, d) {
+  if (!d.matter.needsContainer) return 0; // 散装固体（柴、陶土、熟粮）不装容器，背着走（computeRoom）
   if (d.matter.needsHolds && dimOrNull(engine, state, kind, id, ITEM.holds)?.value !== true) return 0;
   if (d.matter.needsSealed && dimOrNull(engine, state, kind, id, ITEM.sealed)?.value !== true) return 0;
   const piece = pieceOf(engine, takePairs(engine), d.product);
