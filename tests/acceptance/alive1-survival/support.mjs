@@ -25,8 +25,10 @@ export function playAvatarDay(g, who) {
   const { cup, meal } = servings(g);
   goTo(WELL);
   for (let round = 0; round < 3; round += 1) {
-    const point = find('act_ingest_stock').slots.point.indexOf(WELL);
-    const qty = [8, 5, 3, 1].map((cups) => cups * cup).find((n) => g.act({ act: 'act_ingest_stock', slots: { point, stock: 0 }, numbers: { qty: n } }).ok);
+    const sip = find('act_ingest_stock');
+    const point = sip.slots.point.indexOf(WELL);
+    const stock = sip.slots.stock.indexOf('mat_water');
+    const qty = [8, 5, 3, 1].map((cups) => cups * cup).find((n) => g.act({ act: 'act_ingest_stock', slots: { point, stock }, numbers: { qty: n } }).ok);
     assert.ok(qty !== undefined || round > 0, '第一轮喝得到水');
     assert.equal(g.advance(45).ok, true);
   }

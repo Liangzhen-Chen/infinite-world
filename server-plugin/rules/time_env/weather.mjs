@@ -24,6 +24,8 @@ const FULL_TURN_DEG = 'fullTurnDeg';
 // 天气单元行的维度（卷二十 §2.7 :359–:364；climateProto 李白 11-19 15:5x ⑤）。
 const DIM = Object.freeze({ commonality: 'weatherCommonality', proto: 'climateProto', wind: 'prevailingWindDeg' });
 // 天气行字段（卷二十 §2.5）与原型行字段。
+/** 降水相态来源取此值即该状态不降水（_vocab.json weather 族 precipPhaseFrom）。 */
+const NO_PRECIP = 'none';
 const ROW = Object.freeze({ rx: 'weightRX', persistence: 'persistence', precip: 'precipMm', windSpeed: 'windMps', spread: 'windDirSpreadDeg' });
 const SEASON_CURVE = 'seasonCurve';
 // 规则表 weather 的键（卷二十 §2.9 :395）。
@@ -186,7 +188,8 @@ export function weatherAt(engine, state, cellId, day) {
   const t = day * perDay;
   /** @type {string[]} */
   const gaps = [];
-  const precipMm = drawQty(row[ROW.precip], () => drawByKey('weather', 'weather_precip', engine, seed, cellId, t, row[ROW.precip]));
+  // 状态行没有降水量分布、且降水相态来源为 none（晴、阴、雾：不降水的天气）：当日降水就是 0 mm，不是缺口；别的没分布的行仍是未知（李白 12-06 批）。
+  const precipMm = isObj(row[ROW.precip]) ? drawQty(row[ROW.precip], () => drawByKey('weather', 'weather_precip', engine, seed, cellId, t, row[ROW.precip])) : row.precipPhaseFrom === NO_PRECIP ? 0 : null;
   if (precipMm === null) gaps.push(GAP.precip);
   const windMps = drawQty(row[ROW.windSpeed], () => drawByKey('weather', 'weather_windSpeed', engine, seed, cellId, t, row[ROW.windSpeed]));
   if (windMps === null) gaps.push(GAP.windSpeed);

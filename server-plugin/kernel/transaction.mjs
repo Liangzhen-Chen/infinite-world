@@ -397,12 +397,12 @@ export function startActivity(engine, state, proposal, actor, seq = NO_SEQ) {
   const r = runTransaction(engine, state, (tx) => {
     if (minutes === 0) { for (const w of writes) w(tx); return; }
     for (const b of begins) b(tx);
+    // 开始时的写入里行动者没了（如入睡前结算到致死线）：那是真发生的，照样提交；活动不再开始，也不再试写（人没了，到期写入必败，会连开始时的致死一起误回滚）。
+    if (readPath(state, P.terminated(actor)) !== undefined) return;
     // 试写：到期时的写入接着开始时的写入做一遍，过不了即整笔拒（连同开始时的写入）；过得了只撤回试写这一段，状态、缓存代号与事件都回到开始时的写入之后。
     const mark = markOf(tx);
     for (const w of writes) w(tx);
     undoSince(tx, mark);
-    // 开始时的写入里行动者没了（如入睡前结算到致死线）：那是真发生的，照样提交，活动不再开始。
-    if (readPath(state, P.terminated(actor)) !== undefined) return;
     const start = readPath(state, P.clock_minute());
     writePath(state, P.activities_effects(actor), clone(proposal.effects), tx);
     writePath(state, P.activities_start(actor), start, tx);
