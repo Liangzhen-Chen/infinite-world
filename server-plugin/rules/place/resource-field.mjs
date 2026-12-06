@@ -231,7 +231,7 @@ const pieceOf = (engine, pairs, p) => stockTakePiece(engine, String(Object(pairs
 
 /**
  * 取用者的容器还能再装多少件取用产物 product（见文件头装载规则）。
- * @param {StockEngine} engine @param {object} state @param {string} holder @param {string} product @param {{needsHolds: boolean, needsSealed: boolean}} matter 取出来的东西的物态条目（K-1）
+ * @param {StockEngine} engine @param {object} state @param {string} holder @param {string} product @param {{needsContainer: boolean, needsHolds: boolean, needsSealed: boolean}} matter 取出来的东西的物态条目（K-1）
  * @returns {bigint}
  */
 function roomFor(engine, state, holder, product, matter) {
@@ -239,7 +239,7 @@ function roomFor(engine, state, holder, product, matter) {
 }
 const ROOM_MEMO = 'rules/place/resource-field.mjs#roomFor';
 
-/** roomFor 的取值（不缓存；估算、计划、校验在状态没变时共用）。 @param {StockEngine} engine @param {object} state @param {string} holder @param {string} product @param {{needsHolds: boolean, needsSealed: boolean}} matter @returns {bigint} */
+/** roomFor 的取值（不缓存；估算、计划、校验在状态没变时共用）。 @param {StockEngine} engine @param {object} state @param {string} holder @param {string} product @param {{needsContainer: boolean, needsHolds: boolean, needsSealed: boolean}} matter @returns {bigint} */
 function computeRoom(engine, state, holder, product, matter) {
   // 散装固体（柴、陶土、熟粮）不用容器装，背着走：还能再背几件看负重（同 gatherHere），不看容器容积。
   if (!matter.needsContainer) {
@@ -298,7 +298,7 @@ function stockKindOf(engine, state, unit, stock) {
 
 /**
  * 液体的取法（stock_kind 条目 taker 为 liquid）：材料配成取用水源 → 水源可取件数、容器还能装的件数、一件的质量（SI 千克，有理数，不先截断）。
- * @param {StockEngine} engine @param {object} state @param {{actor: string, unit: string, stock: string, matter: {needsHolds: boolean, needsSealed: boolean}}} t
+ * @param {StockEngine} engine @param {object} state @param {{actor: string, unit: string, stock: string, matter: {needsContainer: boolean, needsHolds: boolean, needsSealed: boolean}}} t
  * @returns {{stockResource: string, product: string, available: bigint, room: bigint, pieceMass: Rat}}
  */
 function takeLiquid(engine, state, t) {
