@@ -7,14 +7,14 @@
 //     consumed 为假的是工具，不消耗：行动者够得着 qty 件，或此刻所在地点的设施类型固定配着它（facility_type.tools，每样算 1 件）即满足。
 //   技能：读数 s = skillValue(行动者, 配方 skill)（已含身体折算），s < skillMin 即拒。
 //   耗时：⌈配方 minutes × batches × lookup(rules.crafting.masteryTimeCurve, s)⌉ 分钟，如数推进；带 maxMinutes 时超出即拒。
-//   maxMinutes 与技能下限只在开工时查（准入）；开工把读到的熟练度记在 crafting.<行动者>，到期按它结算：耗时、产出即开工时的计划，练习分钟即实际推进的分钟，
+//   maxMinutes 与技能下限只在开工时查（准入）；开工把读到的熟练度记在 crafting.<行动者>，到期按它结算：耗时、产出即开工时的计划，练习分钟按配方标准工时 × 批数（不按熟练度或减益拉长的实际耗时），
 //   中途身体状态让读数降了不作废；到期仍现核人清醒、原料与工具够得着。
 //   产出：每个产出行 qty（fixed 分布）× batches 件；洒落 = ⌊产出件数 × lookup(rules.crafting.skillYieldCurve, s)⌋ 件，落在行动者脚下这一格（同物品新批次，
 //     记在行动者名下，可再拾），其余是成品（行动者名下新批次，随身）。成品 + 洒落 = 产出件数，一件不丢。
 //     取整向下：件数 × 比例不足 1 即不洒（例：新手比例 0.1，一批 5 件洒 0 件，两批 10 件洒 1 件；李白 12-02 裁定 5）。
 //   守恒：一笔 post 里原料各件入加工去处 rules.economyLedger.craft.sink、产出各件出加工来源 .source（两者在词表里成对，账本强制同笔），
 //     质量 Σ 消耗原料件数 × 件质量 × yield 须逐位等于 Σ 产出件数 × 件质量（定点比较），不等即拒（E-DIM-STRUCT-FIELD），不凑零头。
-//   练习：写入阶段在同一事务里调 rules/skill/learn.mjs#practice（技能 = 配方 skill，分钟 = 本次耗时，难度 = 配方 skillMin，来源 = rules.crafting.practiceSource）。
+//   练习：写入阶段在同一事务里调 rules/skill/learn.mjs#practice（技能 = 配方 skill，分钟 = 配方 minutes × batches（标准工时），难度 = 配方 skillMin，来源 = rules.crafting.practiceSource）。
 // v1 没有读法的配方字段（inputs 为需求块引用、备选里 classes/matcats/abilities/where/req/times/per、产出的 materialFrom/templateFrom/attachTo/reaction、
 // 非 fixed 的产出分布、wasteFraction ≠ 0、workstation 非空、toolWear 非空非 0、逐件物原料）一律 E-ACT-WRITER-NOT-READY，不静默忽略。
 // 缺口：工具磨损（item.wearPerUse、配方 toolWear）v1 不做，石臼无限并用、不磨损（李白 12-02 裁定 6）。居民经同一原语做工，何时做见 rules/act/work-mind.mjs。
@@ -23,9 +23,10 @@
 // 先判清醒（awake）不够即 E-ACT-CAPACITY；世界状态上的拒绝 E-ACT-PRECONDITION（带给玩家看的 reason）；参数不合 E-EFF-PARAM。解析阶段与写入阶段各核一遍，计划不同即拒。
 import { KernelError } from '../../kernel/errors.mjs';
 import { dim, dimOrNull, lookupCurve } from '../../kernel/dimensions.mjs';
-import { kindOfEntity, readPath, writePath } from '../../kernel/storage.mjs';
+import { deleteMatch, kindOfEntity, readPath, writePath } from '../../kernel/storage.mjs';
 import { fixedUnits, fixedMultiply, fixedScale, fixedToNumber } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
+import { handlerEntry } from '../lifecycle/terminate.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { awake } from '../body/action-capacity.mjs';
 import { LEDGER, accountsOf, lotSpot, minQty, openAccount, parseAccount, physicalItemOf, post } from '../economy/ledger.mjs';
@@ -279,7 +280,8 @@ function writeCraft(engine, state, p, tx) {
     const { key } = parseAccount(engine, o.account);
     post(engine, state, { legs: [{ account: o.account, delta: -o.spilled }, { account: spill, delta: o.spilled, lot: { splitFrom: key, spot: here } }], reason: rule.reason, refs: { holder: p.actor, recipe: p.recipe } }, tx);
   }
-  practice(engine, state, { subject: p.actor, skill: p.skill, source: String(ruleValue(engine.docData, CRAFTING, RULE.practiceSource)), minutes: p.minutes, difficulty: p.skillMin }, tx);
+  // 练习按配方标准工时算（不按熟练度或减益拉长的实际耗时）。
+  practice(engine, state, { subject: p.actor, skill: p.skill, source: String(ruleValue(engine.docData, CRAFTING, RULE.practiceSource)), minutes: Number(recipeCol(engine, p.recipe, COL.minutes)) * p.batches, difficulty: p.skillMin }, tx);
 }
 
 /** craft 的写者（见文件头）。 @param {CraftEngine} engine @param {object} state @param {Record<string, unknown>} effect */
@@ -300,6 +302,15 @@ export function craftWriter(engine, state, effect) {
     },
   };
 }
+
+/** 活动结束（做成或做不成）清掉开工时记的熟练度。 @param {CraftEngine} engine @param {object} state @param {string} actor @param {unknown} tx */
+export function clearCrafting(engine, state, actor, tx) {
+  const path = engine.P.crafting(actor);
+  if (readPath(state, path) !== undefined) deleteMatch(engine, state, path.pattern, path.segs, tx);
+}
+
+/** 活动收尾的登记项（item 域 manifest 收齐）。 */
+export const CRAFTING_CLEANUP = handlerEntry('rules/item/craft.mjs#clearCrafting', clearCrafting);
 
 /** craft 原语写者的登记项（systems.craft.primitiveWriter；item 域 manifest 收齐）。 */
 export const CRAFT_WRITER = registerPrimitiveWriter('rules/item/craft.mjs#craftWriter', craftWriter);

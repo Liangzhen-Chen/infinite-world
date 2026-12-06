@@ -139,6 +139,9 @@ function goThere(engine, state, id, known, c, weight) {
   });
 }
 
+/** 本人记着有人求购、打算留着卖的货（minds.<本人>.orders）：取水时这些没用过的器具留空。 @param {MindEngine} engine @param {object} state @param {string} id @returns {string[]} */
+const forSale = (engine, state, id) => Object.keys(Object(readPath(state, engine.P.minds_orders(id)))).sort();
+
 /**
  * 为一条感觉到的需要，此刻能走的第一步（见文件头倒推次序）。courses 是本人此刻全部需要的去向。
  * @param {MindEngine} engine @param {object} state @param {string} id @param {Known} known @param {ReadonlyArray<Course>} courses @param {Course} c @param {string[]} hand @param {readonly string[]} chain @param {number} weight @returns {Option[]}
@@ -157,14 +160,14 @@ function stepsFor(engine, state, id, known, courses, c, hand, chain, weight) {
     for (const d of drawnAt(engine, state, place).filter((x) => supplies(engine, state, id, x.product, c.row.id))) {
       const sip = ingestStockFor(engine, state, id, place, d, c);
       if (sip !== null) direct.push({ effects: [sip.effect], minutes: sip.minutes, relief: sip.relief, odds: SURE, goal: null });
-      const fill = drawHere(engine, state, id, place, d);
+      const fill = drawHere(engine, state, id, place, d, forSale(engine, state, id));
       const item = physicalItemOf(engine, d.product);
       if (fill !== null && item !== null) direct.push({ effects: [fill.effect], minutes: fill.minutes, relief: pieceRelief(engine, state, id, item, c) * BigInt(fill.qty), odds: SURE, goal: null });
     }
   }
   if (direct.length > 0) return direct;
   const trips = goThere(engine, state, id, known, c, weight);
-  const go = trips(0, (d) => drawnRoom(engine, state, id, d));
+  const go = trips(0, (d) => drawnRoom(engine, state, id, d, forSale(engine, state, id)));
   if (go.length === 0) return [];
   // 先拿一件自家放着的空容器再去：同一套算法，多一步的分钟，多装一件容器的量；拿了之后去哪儿到时再定。
   const { minutes } = Object(ruleValue(engine.docData, 'social', 'stow'));
@@ -173,7 +176,7 @@ function stepsFor(engine, state, id, known, courses, c, hand, chain, weight) {
     if (vessel === null) return [];
     return trips(Number(minutes), (d) => {
       const holds = vesselHolds(engine, state, vessel, d);
-      return holds === 0 ? 0 : holds + drawnRoom(engine, state, id, d);
+      return holds === 0 ? 0 : holds + drawnRoom(engine, state, id, d, forSale(engine, state, id));
     }).map((o) => ({ ...o, effects: [{ op: 'stow', actor: id, account, qty: 1, direction: pickDirection(engine) }, { op: 'time', minutes: Number(minutes) }], goal: null }));
   });
   return [...go, ...withVessel];
@@ -550,14 +553,14 @@ function fillFirst(engine, state, id, known, courses, chain, market) {
       .flatMap((place) => drawnAt(engine, state, place).filter((d) => supplies(engine, state, id, d.product, c.row.id)).map((d) => ({ place, d })));
     if (points.length === 0) continue;
     for (const { place, d } of points.filter((p) => chain.includes(p.place))) {
-      const fill = drawHere(engine, state, id, place, d);
+      const fill = drawHere(engine, state, id, place, d, forSale(engine, state, id));
       if (fill !== null) return [fill.effect];
     }
     // 不绕远打水（李白 12-04 裁定 2）：别处的取用点须比目的地近，或与此刻所在地同属一个聚落。
     const here = placeOf(engine, state, id);
     const org = here === null ? undefined : governorOf(engine, state, here)?.org;
     const away = points.filter((p) => !chain.includes(p.place) && ((possible(() => walkMinutes(engine, state, id, p.place)) ?? Infinity) < trip || (org !== undefined && governorOf(engine, state, p.place)?.org === org)));
-    const to = away.find((p) => drawnRoom(engine, state, id, p.d) > 0 && possible(() => walkMinutes(engine, state, id, p.place)) !== null);
+    const to = away.find((p) => drawnRoom(engine, state, id, p.d, forSale(engine, state, id)) > 0 && possible(() => walkMinutes(engine, state, id, p.place)) !== null);
     if (to !== undefined) return [{ op: 'walk', actor: id, place: to.place }];
     const hand = atHand(engine, state, id).map((account) => ({ account, spot: lotSpot(engine, state, account), vessel: vesselOf(engine, state, account) }));
     if (hand.some((a) => a.vessel !== null && a.spot === null)) continue;

@@ -677,6 +677,17 @@ export function isSpendable(engine, purpose) {
 }
 
 /**
+ * 持有人收同质散货、货币的那一户：同用途、同资源、随身（没有落点）、不是单件实例的第一个账户（按账户串序）；没有即 undefined。
+ * 收货（成交、要约收货、拾取）都并进这一户，免得一笔一户碎到付不出钱。只读。
+ * @param {LedgerEngine} engine @param {LedgerState} state @param {string} holder @param {string} resource @param {string} purpose @returns {string | undefined}
+ */
+export function carriedBulk(engine, state, holder, resource, purpose) {
+  return accountsOf(engine, state, holder)
+    .filter((a) => a.resource === resource && a.purpose === purpose && !isPiece(engine, a.account) && lotSpot(engine, state, a.account) === null)
+    .map((a) => a.account).sort(cmp)[0];
+}
+
+/**
  * kernelApi lotSpot（卷三乙 §2.3 :285 落点；ALIVE-1 PR-B0）：账户串所指批次落在哪一格（struct:pos）；批次没有落点（随身或在容器里）或没有属性记录为 null。只读。
  * 全书「这批货是不是放在某处」只读这一个入口（负重、容器统计、转账拒绝、存取原语都经它）。
  * @param {LedgerEngine} engine @param {LedgerState} state @param {string} accountKey @returns {Readonly<Spot> | null}
