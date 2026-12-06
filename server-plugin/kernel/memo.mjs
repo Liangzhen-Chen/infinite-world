@@ -145,40 +145,6 @@ function isCurrent(rec, cell, valid) {
   return true;
 }
 
-// ---- 冻结对象上的读数（世界数据副本、烘焙层、登记表等装载后深冻结的对象）：它不可能再被写，依赖代号永远不变，直接按 key 逐段查，不拆依赖、不核代号 ----
-// 冻结对象上的格只认 key（缓存名 + 参数），不认依赖文本：同一对象上同一个 key 不得配两套依赖（stateMemo 的契约本就是「key 决定读什么」）。
-// 每个冻结对象的格数以 memoMaxCells 为限，满了清空重记（只影响快慢）。抛出的 build 不记。
-
-/** 冻结对象上的一段：kids 往下一段，has/value 是这一段上的格。 @typedef {{kids: Map<unknown, StaticNode> | null, has: boolean, value: unknown}} StaticNode */
-/** 一个冻结对象的格树根与格数。 @typedef {{root: StaticNode, size: number}} StaticTree */
-/** @type {WeakMap<object, StaticTree>} */
-const staticTrees = new WeakMap();
-
-/** @param {object} owner @param {ReadonlyArray<unknown>} key @param {(also: (path: ReadonlyArray<unknown>) => void) => unknown} build @param {ReadonlyArray<ReadonlyArray<unknown>>} inputs @returns {any} */
-function frozenCell(owner, key, build, inputs) {
-  let tree = staticTrees.get(owner);
-  if (tree === undefined) staticTrees.set(owner, (tree = { root: { kids: null, has: false, value: undefined }, size: 0 }));
-  let node = tree.root;
-  for (let i = 0; i < key.length; i += 1) {
-    const part = key[i];
-    let next = node.kids?.get(part);
-    if (next === undefined) {
-      if (typeof part === 'object' && part !== null) throw new Error('kernel/memo.mjs: stateMemo key parts must be primitive values');
-      if (node.kids === null) node.kids = new Map();
-      node.kids.set(part, (next = { kids: null, has: false, value: undefined }));
-    }
-    node = next;
-  }
-  if (node.has) return node.value;
-  parsedInputs(inputs);
-  const value = build(() => {});
-  if (maxCells !== null && tree.size >= maxCells) { tree.root = { kids: null, has: false, value: undefined }; tree.size = 0; return value; }
-  node.has = true;
-  node.value = value;
-  tree.size += 1;
-  return value;
-}
-
 /**
  * 按 (state, key, inputs) 缓存 build() 的结果：命中条件是各依赖的代号与缓存时相同。
  * inputs 是非空的路径数组，每项是路径数组：取 path[0] 为顶层键（如 `[['created']]`）；path[1] 存在且不是通配符时，这条依赖只在整个顶层键失效或该二级键失效时作废
@@ -205,7 +171,6 @@ export function stateMemo(state, engine, key, build, inputs, opts) {
   requireKey(key);
   const { deps, text } = parsedInputs(inputs);
   if (state === null || typeof state !== 'object') return build(() => {});
-  if (opts === undefined && Object.isFrozen(state)) return frozenCell(state, key, build, inputs);
   const rec = recordOf(state);
   const cell = findNode(rec.root, text, key)?.cell;
   if (cell && isCurrent(rec, cell, opts?.valid)) return cell.value;

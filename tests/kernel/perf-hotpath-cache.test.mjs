@@ -1,19 +1,16 @@
 // 模拟热路径提速（零行为改动）的正确性：每处改动都配两种单测——等价（新读法与旧读法逐项相同）与失效（会变的地方写入后读到新值；破坏后能打红）。
-// 覆盖：冻结对象上的直查格（kernel/memo.mjs#frozenCell）、能力因子直读单项能力（body/work.mjs 不再建整份身体视图）。
-// 真实开局、真实写入口，不 mock；期望值按旧读法（bodyView 整份视图）现算。
+// 覆盖：能力因子直读单项能力（body/work.mjs 不再建整份身体视图）：读数、变化后的读数、未知读的拒绝。
+// 真实开局、真实写入口，不 mock；期望值一律从世界数据手算（身体图部位贡献之和按表头上下界钳位、状态档的修正系数），不经任何身体读入口。
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { stateMemo, invalidateTop, installMemoConstants } from '../../server-plugin/kernel/memo.mjs';
+import { readFileSync } from 'node:fs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
-import { fixedUnits, fixedAdd, fixedMultiply, fixedToNumber, fixedScale } from '../../server-plugin/kernel/det-math.mjs';
-import { presentEntries } from '../../server-plugin/kernel/dimensions.mjs';
-import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
-import { bodyView, capabilityFact } from '../../server-plugin/rules/body/body.mjs';
+import { fixedUnits, fixedAdd, fixedMultiply, fixedToNumber } from '../../server-plugin/kernel/det-math.mjs';
+import { capabilityFact } from '../../server-plugin/rules/body/body.mjs';
 import { workInputs } from '../../server-plugin/rules/body/work.mjs';
-import { capabilityFamilyOf } from '../../server-plugin/rules/body/body-plan.mjs';
+import { capabilityFamilyOf, fixedZero as zero8 } from '../../server-plugin/rules/body/body-plan.mjs';
 import { addStatus, setSeverity } from '../../server-plugin/rules/status/status.mjs';
-import { skillTable } from '../../server-plugin/rules/skill/table.mjs';
 import { testTempRoot, removeTempRoot } from '../support/temp-root.mjs';
 import { openWorld } from '../support/alive1-world.mjs';
 
@@ -21,100 +18,51 @@ const ROOTS = [];
 after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });
 const open = async (tag) => { const root = testTempRoot(tag); ROOTS.push(root); return { root, ...(await openWorld(root)) }; };
 
-test('1. 冻结对象上的直查格：同 key 同值、不同 key 不串、抛出不记、满额清空后照常重算；非冻结对象与带 valid 的调用仍走依赖核对', () => {
-  const frozen = Object.freeze({ a: 1 });
-  let builds = 0;
-  const read = (k1, k2) => stateMemo(frozen, undefined, ['t', k1, k2], () => { builds += 1; return `${k1}/${k2}`; }, [['a']]);
-  assert.equal(read('x', 1), 'x/1');
-  assert.equal(read('x', 1), 'x/1');
-  assert.equal(builds, 1, '同 key 只建一次');
-  assert.equal(read('x', '1'), 'x/1');
-  assert.equal(builds, 2, '1 与 "1" 不撞键');
-  assert.equal(read('y', 1), 'y/1');
-  assert.equal(builds, 3, '不同 key 各建各的');
-  let boom = 0;
-  const bad = () => stateMemo(frozen, undefined, ['bad'], () => { boom += 1; throw new Error('E-X'); }, [['a']]);
-  assert.throws(bad, /E-X/);
-  assert.throws(bad, /E-X/);
-  assert.equal(boom, 2, '抛出的不记');
-  assert.throws(() => stateMemo(frozen, undefined, ['obj', {}], () => 1, [['a']]), /primitive/, 'key 项须是原始值');
-  assert.throws(() => stateMemo(frozen, undefined, ['t'], () => 1, []), /non-empty/, '坏的依赖声明照拒');
-  // 满额：每个冻结对象最多记 memoMaxCells 格，满了清空重记，读数不变。
-  installMemoConstants({ memoMaxCells: 2 });
-  try {
-    const small = Object.freeze({ b: 1 });
-    let made = 0;
-    const readSmall = (k) => stateMemo(small, undefined, ['s', k], () => { made += 1; return k * 2; }, [['b']]);
-    for (const k of [1, 2, 3, 1, 2, 3]) assert.equal(readSmall(k), k * 2);
-    assert.ok(made > 3, '满额后旧格被清掉，读数仍对');
-  } finally {
-    installMemoConstants({ memoMaxCells: 65536 });
-  }
-  // 非冻结对象：依赖变了就重建（依赖核对没被快路径绕开）。
-  const live = { a: { x: 1 } };
-  let liveBuilds = 0;
-  const readLive = () => stateMemo(live, undefined, ['t'], () => { liveBuilds += 1; return live.a.x; }, [['a']]);
-  assert.equal(readLive(), 1);
-  live.a.x = 2;
-  invalidateTop(live, 'a');
-  assert.equal(readLive(), 2);
-  assert.equal(liveBuilds, 2);
-  // 带 valid 的调用不走快路径：状态写过之后仍照核 valid（整份状态没变时不调 valid，是 stateMemo 本来的口径）。
-  let gate = true;
-  let validBuilds = 0;
-  const readValid = () => stateMemo(live, undefined, ['v'], () => { validBuilds += 1; return validBuilds; }, [['a']], { valid: () => gate });
-  assert.equal(readValid(), 1);
-  gate = false;
-  invalidateTop(live, 'other');
-  assert.equal(readValid(), 2, '别处写过后 valid 不过即重建');
-});
+const BODY_PLANS = JSON.parse(readFileSync(new URL('../../world/ontology/dimensions/body_plan.json', import.meta.url), 'utf8'));
+const SPECIES = JSON.parse(readFileSync(new URL('../../world/ontology/dimensions/species.json', import.meta.url), 'utf8')).rows;
+/** 某人某项能力（能力族条目代号）在完好、无任何状态修正时的值：部位贡献之和（定点），再按身体图表头声明的上下界钳位。只读世界数据，不经任何身体读入口。 */
+function healthyCapability(g, id, capCode) {
+  const plan = Object(SPECIES[String(dim(g.engine, g.state, 'person', id, 'species').value)]).bodyPlan;
+  const sum = BODY_PLANS.rows[plan].parts.reduce((acc, p) => (Object.hasOwn(p.contributes, capCode) ? fixedAdd(acc, fixedUnits(p.contributes[capCode])) : acc), zero8());
+  const key = Object(Object(Object(g.engine.vocab).families)[capabilityFamilyOf(g.engine)].entries[capCode]).dimKey;
+  const [lo, hi] = BODY_PLANS.capabilities[key].bounds;
+  return { key, value: Math.min(Math.max(fixedToNumber(sum), lo), hi) };
+}
+/** 开局无任何状态实例的居民（身上没有任何修正来源可读）。 */
+const untouched = (g, residents) => residents.filter((id) => Object.keys(g.state.statuses?.[id] ?? {}).length === 0);
 
-test('2. 能力因子：直读单项能力与整份身体视图的同一项逐项相同；推进、身体变化后仍相同', async () => {
+test('1. 能力因子：直读单项能力 = 身体图数据手算的完好值（部位贡献之和按表头上下界钳位），每个居民每项能力逐项相同', async () => {
   const { g, residents } = await open('perf-cap-');
-  const same = (where) => {
-    for (const id of residents.slice(0, 8)) {
-      const dims = Object(bodyView(g.engine, g.state, id).dims);
-      for (const [key, fact] of Object.entries(dims)) {
-        if (key === 'partIntegrity') continue;
-        assert.deepEqual(capabilityFact(g.engine, g.state, id, key), fact, `${where}: ${id}.${key}`);
-      }
+  const ids = untouched(g, residents).slice(0, 12);
+  assert.ok(ids.length >= 6, '前提：开局有足够多无状态的居民');
+  const caps = Object.keys(Object(Object(Object(g.engine.vocab).families)[capabilityFamilyOf(g.engine)].entries));
+  for (const id of ids) {
+    for (const cap of caps) {
+      const { key, value } = healthyCapability(g, id, cap);
+      const fact = capabilityFact(g.engine, g.state, id, key);
+      assert.equal(fact?.known, true, `${id}.${cap}`);
+      assert.equal(fact.value, value, `${id}.${cap}`);
     }
-  };
-  same('开局');
-  assert.equal(g.advance(60).ok, true);
-  same('推进 1 小时后');
-  assert.equal(g.advance(1440).ok, true);
-  same('推进一天后');
+  }
 });
 
-test('3. workInputs：按真实技能行的能力权重，读数等于按整份身体视图旧读法算的 Σ 权重 × 能力当前值；身体变后（饥饿升到高档）两者仍相等且随之变', async () => {
+test('2. workInputs：能力因子 = Σ 权重 × 能力完好值（数据手算）；身体变后（缺水升到第二档：操作、移动各 ×0.5，数据 status.json）读数精确变为手算值；未知能力代号照抛', async () => {
   const { g, residents } = await open('perf-work-');
-  assert.equal(g.advance(120).ok, true);
-  const rows = Object.keys(Object(skillTable(g.engine)?.rows ?? {}));
-  const weighted = rows.map((skill) => ({ skill, w: dim(g.engine, null, 'skill', skill, 'capabilityWeights').value })).filter((x) => presentEntries(x.w).length > 0);
-  assert.ok(weighted.length > 0, '前提：有带能力权重的技能行');
-  const entries = Object(Object(Object(g.engine.vocab).families)[capabilityFamilyOf(g.engine)]).entries;
-  /** 旧读法：从整份身体视图的 dims 按权重求和（定点）。 */
-  const legacy = (id, weights) => {
-    const dims = Object(bodyView(g.engine, g.state, id).dims);
-    let sum = fixedUnits(0);
-    for (const [cap, w] of presentEntries(weights)) sum = fixedAdd(sum, fixedMultiply(fixedUnits(Number(w)), fixedUnits(Number(Object(dims[Object(entries[cap]).dimKey]).value))));
-    return fixedToNumber(sum);
-  };
-  const check = (where) => {
-    for (const id of residents.slice(0, 6)) for (const { skill, w } of weighted) {
-      const got = workInputs(g.engine, g.state, id, { capabilityWeights: w, attrWeights: {} }).capabilityFactor;
-      assert.equal(got.known, true, `${where}: ${id}/${skill}`);
-      assert.equal(got.value, legacy(id, w), `${where}: ${id}/${skill}`);
-    }
-  };
-  check('开局后');
-  const id = residents[0];
-  const { w } = weighted[0];
-  const before = workInputs(g.engine, g.state, id, { capabilityWeights: w, attrWeights: {} }).capabilityFactor.value;
-  const r = runTransaction(g.engine, g.state, (tx) => { addStatus(g.engine, g.state, id, 'status_thirsty', 'status_thirsty', tx, null); setSeverity(g.engine, g.state, id, 'status_thirsty', fixedScale() - 1n, tx); });
+  const id = untouched(g, residents)[0];
+  const factor = (weights) => workInputs(g.engine, g.state, id, { capabilityWeights: weights, attrWeights: {} }).capabilityFactor;
+  const hand = (weights) => fixedToNumber(Object.entries(weights).reduce((acc, [cap, w]) => fixedAdd(acc, fixedMultiply(fixedUnits(w), fixedUnits(healthyCapability(g, id, cap).value))), zero8()));
+  const caps = Object.keys(Object(Object(Object(g.engine.vocab).families)[capabilityFamilyOf(g.engine)].entries));
+  const mixed = { cap_manipulation: 0.25, cap_moving: 0.75 };
+  assert.ok(caps.includes('cap_manipulation') && caps.includes('cap_moving'), '前提：能力族有操作与移动');
+  assert.equal(factor(mixed).known, true);
+  assert.equal(factor(mixed).value, hand(mixed), '完好时 = Σ 权重 × 完好值');
+  assert.equal(factor({}).value, 1, '权重为空恒为 1');
+  // 缺水升到 0.6（status.json：stage_parched 起点 0.5，body.moving、body.manipulation 各 mul −0.5）：两项能力减半，因子随之精确变，且不是变前的缓存值。
+  const r = runTransaction(g.engine, g.state, (tx) => { addStatus(g.engine, g.state, id, 'status_thirsty', 'status_thirsty', tx, null); setSeverity(g.engine, g.state, id, 'status_thirsty', 60_000_000n, tx); });
   assert.equal(r.ok, true, JSON.stringify(r.code));
-  check('身体变后');
-  assert.ok(workInputs(g.engine, g.state, id, { capabilityWeights: w, attrWeights: {} }).capabilityFactor.value <= before, '读数没被缓存成变前的值（不增）');
-  assert.ok(typeof ruleValue === 'function');
+  const halved = hand({ cap_manipulation: 0.25 * 0.5, cap_moving: 0.75 * 0.5 });
+  assert.equal(factor(mixed).value, halved, '缺水第二档后 = 手算的一半');
+  assert.ok(halved < hand(mixed));
+  // 未知读照抛：能力代号不在能力族里。
+  assert.throws(() => factor({ cap_no_such_capability: 1 }), (e) => Object(e).code === 'E-DIM-REF-MISSING');
 });
