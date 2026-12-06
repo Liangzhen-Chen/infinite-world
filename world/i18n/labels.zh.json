@@ -462,12 +462,6 @@
  "hmethod_draw_liquid": {
   "label": "提水"
  },
- "hmethod_excavate": {
-  "label": "挖掘"
- },
- "hmethod_gather_wood": {
-  "label": "拾柴"
- },
  "mat_oak": {
   "label": "橡木柴"
  },
