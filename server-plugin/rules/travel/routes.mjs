@@ -1,5 +1,6 @@
 // 步行路网（李白 12-03 裁定 Q1 甲）：地理单一数据源 world/geo/routes.json（在 world/rules/registry.json 登记为 routes，随登记表读进 doc_data）。两端都是地点行、通行方式含步行步态所列方式的边才进图，路是双向的；
-// 加权长度 = lengthKm × terrainMultiplier（rules.travel.routeLengthUnitM 把长度单位换成米）；封路季（closedSeasons 是季节行的 order）只判候选最短路上实际经过、写了封路季的边：边两端当日的季节任一落在封路季即不可通行，任一端季节读不出即报 E-DIM-UNKNOWN-READ，不猜通断；封着的剔掉后重找绕行路。
+// 加权长度 = lengthKm × terrainMultiplier（rules.travel.routeLengthUnitM 把长度单位换成米）；封路季（closedSeasons 是季节行的 order）只判候选最短路上实际经过、写了封路季的边：边两端当日的季节任一落在封路季即不可通行，任一端季节读不出（没有气象单元）即返回 {unknown}、不猜通断（见下一段）；封着的剔掉后重找绕行路。
+// 阶段性简化（总纲 1.3.3；李白 2026-12-06 裁定，取代 #112「读不出季节就显式报错、walkable 不吞」的口径）：封路边的端点读不出季节（外省还没建气象单元）时，roadBetween 返回 {unknown}，trip.mjs 显式拒行 why_road_season_unknown，walkable 为假；已建气象单元（填了气候数据）的郡，封路边端点缺 seasonScheme 由 checkRouteSeasons 在装配期拦截。原因与前置依赖：外省气象单元与气候数据还没建（需真实气候文献，不编造）；退场里程碑：外省气象单元建成后，未知分支改为按实际季节判通断，并删去此段。
 // 端点不在地点树里的边是外郡或未入 place 维度的地理边：现在不进图。
 // 阶段性简化（李白 12-03 第三轮裁定，总纲 1.3.3）：C 聚落间按驻地到驻地的抽象边走（trip.mjs#acrossRoad）——原因：只有聚落内部有 1 米足迹格，野外连续立体格网与分层寻路未建；
 //   退场：野外连续地形格网与分层跨区寻路验收落地时拆除抽象边拼接。D 端点未导入 place 维度的边不进图——原因：指向 world/geo/locations.json 里尚未导入本郡 place.json 的外郡与遗迹地点；

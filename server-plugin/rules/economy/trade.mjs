@@ -10,6 +10,7 @@ import { dimOrNull } from '../../kernel/dimensions.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { zoneAt } from '../place/zone.mjs';
+import { vesselOf, vesselHoldsDrawn } from '../place/resource-field.mjs';
 import { simUnitOf } from '../sim/sim-tiers.mjs';
 import { holdersOf } from '../social/holdings.mjs';
 import { controlledByPlayer } from '../social/control.mjs';
@@ -111,6 +112,20 @@ export function walking(engine, state, id) {
 }
 
 /**
+ * 转出的是容器时，里面不能还装着取来的东西（水、散装固体）：容器一走，东西没了容器就浮在空中（物理上无处安放）。显式守卫，不靠 requireLooseLot 顺带拦；
+ * 与 stow 放下同一判（resource-field.mjs#vesselHoldsDrawn）。
+ * @param {TradeEngine} engine @param {object} state @param {ReturnType<typeof parseAccount>} from @param {string} text @param {bigint} qty
+ */
+function requireNoDrawnInside(engine, state, from, text, qty) {
+  if (vesselOf(engine, state, text) === null) return;
+  const row = accountsOf(engine, state, from.holder).find((e) => e.account === text);
+  if (row === undefined) return;
+  const prefix = String(Object(ruleValue(engine.docData, LEDGER, RULE.account))[RULE.instanceLotPrefix]);
+  const instance = from.key.startsWith(prefix) ? from.key.slice(prefix.length) : null;
+  if (vesselHoldsDrawn(engine, state, { holder: from.holder, account: text, balance: row.balance, qty, instance })) throw refuse(`trade: ${text} still holds what was drawn into it, empty it before handing the vessel over`);
+}
+
+/**
  * kernelApi bilateralTrade：一笔双边成交。deal.legs 恰两腿，第一腿甲给乙、第二腿乙给甲（甲 = 第一腿转出账户的持有人）；
  * 每腿的转出、转入账户须是同一资源、数量为正整数、两端用途分区都可支配（isSpendable），甲乙须不同；交实物（资源条目有物品）须同处一地。
  * 转入账户没开即按其四段（同持有人、用途、资源、键）开户（买方第一次收这种货）。
@@ -132,6 +147,7 @@ export function bilateralTrade(engine, state, deal, tx) {
       if (!isSpendable(engine, a.purpose)) throw new KernelError('E-LEDGER-TRANSFER-RESTRICTED', {}, `bilateralTrade: ${text} is set aside (${a.purpose})`);
       requireLooseLot(engine, state, a, text);
     }
+    requireNoDrawnInside(engine, state, from, String(leg.from), qty);
     return { from, to, qty, fromText: String(leg.from), toText: String(leg.to) };
   });
   const [x, y] = parsed;

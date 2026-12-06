@@ -69,9 +69,10 @@ test('1. 真实流程：选来历 → 菜单打水（候选 7/3/3）：取 24 �
   const withAccess = Object.keys(tableOfKindRows(g, 'place')).filter((id) => tableOfKindRows(g, 'place')[id].accessStock !== undefined).sort();
   assert.deepEqual([m.slots.point.length, m.slots.stock.length, m.slots.method.length], [7, 3, 3]);
   // 李白 12-06 批 G：带 accessStock 的行（5 口井 + 河湾码头）照列，另加人此刻站在其中的存量单元（开局落脚处所在的镇地面，有土、柴可取）。
-  assert.deepEqual(m.slots.point.filter((p) => withAccess.includes(p)), withAccess);
-  assert.deepEqual(m.slots.point.filter((p) => !withAccess.includes(p)), ['loc_bs']);
-  assert.ok(m.slots.stock.includes(STOCK) && m.slots.method.includes(METHOD), '水与取水法在列（另有地表的土、柴与对应取法，李白 12-06 批 G）');
+  assert.deepEqual([...m.slots.point], [...withAccess, 'loc_bs'].sort());
+  // 李白 12-06 批 G：取用对象与取用法按代号序精确列出——水，另加地表的橡木柴、陶土；取水法，另加挖掘、拾柴。
+  assert.deepEqual([...m.slots.stock], ['mat_oak', 'mat_potter_clay', STOCK]);
+  assert.deepEqual([...m.slots.method], [METHOD, 'hmethod_excavate', 'hmethod_gather_wood']);
   assert.deepEqual({ ...m.numbers.minutes }, { min: 1, max: 480, unit: 'minute' });
   const point = pointOf(g, who);
   assert.equal(point, 'bld_well_bs');

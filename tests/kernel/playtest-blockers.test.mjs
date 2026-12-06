@@ -36,6 +36,16 @@ test('1 汇入格：足迹零相接时与逐格暴力结果一致（含平局取
   }
 });
 
+test('1c 汇入格：前向、后向剪枝都不丢 |Δx| 恰比当前最小距离小 1 的候选（剪枝线放宽到 m-1、m-2 即错）', () => {
+  // 两个 D 格（表序 0 在 x=0，表序 1 在 x=100，都在 y=0）。D0 到最近 X 的距离 6；D1 的最近距离应是 5，严格小于 D0，所以汇入格是表序 1。
+  // 前向：X 在 D1 右侧，先遇到 (101,5)（距离 6），|Δx|=5 的 (105,0) 距离 5 须仍被扫到；后向同理（(99,5) 距离 6，(95,0) 距离 5）。
+  const d = [[0, 0], [100, 0]];
+  for (const x of [[[1, 5], [101, 5], [105, 0]], [[1, 5], [95, 0], [99, 5]]]) {
+    assert.equal(junctionBrute(x, d), 1, '手算：D1 更近');
+    assert.equal(junctionByBed(x, d), 1);
+  }
+});
+
 test('1b 汇入格：大河量级足迹零相接不再卡死（旧算法 10⁹ 次以上比较）', () => {
   const n = 100000;
   const xCells = Array.from({ length: n }, (_, i) => [i * 2, 0]);
@@ -55,22 +65,22 @@ import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { runTransaction, startActivity } from '../../server-plugin/kernel/transaction.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
 import { openAccount, post, lotSpot } from '../../server-plugin/rules/economy/ledger.mjs';
-import { holdersOf, holdingsOf, openHolding } from '../../server-plugin/rules/social/holdings.mjs';
+import { holdersOf, holdingsOf, openHolding, closeHolding } from '../../server-plugin/rules/social/holdings.mjs';
 import { terminated } from '../../server-plugin/rules/body/action-capacity.mjs';
 import { die } from '../../server-plugin/rules/body/death.mjs';
 import { controlledEntities, controlledByPlayer } from '../../server-plugin/rules/social/control.mjs';
 import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
 import { zoneAt } from '../../server-plugin/rules/place/zone.mjs';
 import { accountsOf } from '../support/ledger-num.mjs';
-import { readPath, writePath } from '../../server-plugin/kernel/storage.mjs';
-import { needCourses, minutesToReach } from '../../server-plugin/rules/status/need.mjs';
+import { readPath, writePath, setEntityProp } from '../../server-plugin/kernel/storage.mjs';
+import { needCourses } from '../../server-plugin/rules/status/need.mjs';
 import { sleepMinutes } from '../../server-plugin/rules/status/sleep.mjs';
-import { fixedDivide8, fixedMultiply8 } from '../../server-plugin/kernel/det-math.mjs';
 import { dimOrNull } from '../../server-plugin/kernel/dimensions.mjs';
 import { weatherAt } from '../../server-plugin/rules/time_env/weather.mjs';
 import { cellOf } from '../../server-plugin/rules/time_env/season.mjs';
+import { walkMinutes } from '../../server-plugin/rules/travel/walk.mjs';
 import { roadBetween } from '../../server-plugin/rules/travel/routes.mjs';
-import { drawnAt } from '../../server-plugin/rules/place/resource-field.mjs';
+import { drawnAt, vesselOf, vesselHoldsDrawn } from '../../server-plugin/rules/place/resource-field.mjs';
 import { bootRaw, tableOfKind } from '../support/raw-boot.mjs';
 
 const ROOTS = [];
@@ -143,30 +153,46 @@ function addPartner(x) {
 }
 const partner = (x, coins) => grant(x.g, addPartner(x), COIN, coins);
 
-test('3 卖容器：装着取来的水的容器不许卖出（水不会浮空）；没装水时同样的容器照卖', async () => {
-  const VESSELS = ['res_cooking_pot', JAR];
-  const carried = (x) => accountsOf(x.g.engine, x.g.state, x.who).filter((a) => VESSELS.includes(a.resource) && a.balance > 0 && lotSpot(x.g.engine, x.g.state, a.account) === null);
-  const water = (x) => accountsOf(x.g.engine, x.g.state, x.who).filter((a) => a.resource === WATER).reduce((n, a) => n + a.balance, 0);
-  /** 把随身的每件容器各卖一件给第二个人，返回每笔的结果。 */
-  const sellAll = (x, coin) => carried(x).map((v) => x.g.submitProposal({ effects: [{ op: 'trade', from: coin, qty: 1, counterFrom: v.account, counterQty: 1 }] }));
-  // 取水：随身容器装上水。
-  const wet = await boot('pb-wet-');
-  const tm = wet.g.menu(wet.who).affordances.find((a) => a.act === 'act_take_stock');
-  assert.equal(wet.g.act({ act: 'act_take_stock', slots: { point: tm.slots.point.indexOf('bld_well_bs'), stock: tm.slots.stock.indexOf('mat_water'), method: 0 }, numbers: { minutes: 1 } }).ok, true);
-  const filled = water(wet);
-  assert.ok(filled > 0, '前提：取到了水');
-  const coin = partner(wet, 20);
-  const results = sellAll(wet, coin);
-  const refusals = results.filter((r) => !r.ok);
-  assert.ok(refusals.length >= 1, '装着水的容器卖不掉');
-  assert.ok(refusals.every((r) => r.code === 'E-ACT-PRECONDITION'), JSON.stringify(refusals));
-  assert.equal(water(wet), filled, '水还在自己名下，没浮空');
-  assert.ok(carried(wet).length >= 1, '装水的容器还在身上');
-  // 对照：没取水、没有持有边的散货罐，同样的交易卖得掉（前提：交易路径本身通畅，上面的拒绝是因为装着水）。
+test('2b 包不在身上不能取：容器没人持有（离身）时，里面的东西不在取出的候选里，直接提案也被拒', async () => {
+  const { g, who, inBag } = await bootWithBag();
+  const instance = inBag.key.slice(INSTANCE.length);
+  const bag = holdersOf(g.engine, g.state, instance, 'hk_containing')[0].holder;
+  assert.ok(g.menu(who).affordances.find((a) => a.act === 'act_stow_takeout')?.slots.goods.includes(inBag.resource), '前提：包在身上时能取');
+  // 包离身：关掉持有它的边（随身或穿戴）。
+  assert.equal(runTransaction(g.engine, g.state, (tx) => { for (const e of holdersOf(g.engine, g.state, bag)) closeHolding(g.engine, g.state, e.id, tx); }).ok, true);
+  assert.equal(holdersOf(g.engine, g.state, bag).length, 0);
+  const listed = g.menu(who).affordances.find((a) => a.act === 'act_stow_takeout')?.slots.goods ?? [];
+  assert.equal(listed.includes(inBag.resource), false, '包不在身上，菜单不列');
+  const before = JSON.stringify(g.state);
+  const r = g.submitProposal({ effects: [{ op: 'stow', actor: who, account: inBag.account, qty: 1, direction: 'stowdir_takeout' }] });
+  refused(r, 'E-ACT-PRECONDITION');
+  assert.equal(r.facts?.reason, 'why_not_in_container');
+  assert.equal(JSON.stringify(g.state), before);
+});
+
+test('3 卖容器：里面装着水的散货容器不许卖出（水不会浮空）；空的同样容器照卖', async () => {
+  // 卖家是第二个受控实体：名下一只散货罐（没有持有边，requireLooseLot 拦不住），另有一份水装在罐里；买家是化身，带铜钱。
+  const x = await boot('pb-wet-');
+  const seller = addPartner(x);
+  const jar = grant(x.g, seller, JAR, 1);
+  // 取来的水（来源 src_take，同取用原语入账的口径）：50000 件，先装满化身起始的锅与两只罐（逐件器具在前），最后一只散货罐也装上。
+  const drawn = runTransaction(x.g.engine, x.g.state, (tx) => {
+    const account = openAccount(x.g.engine, x.g.state, seller, { kind: WATER }, 'purpose_general', tx);
+    post(x.g.engine, x.g.state, { legs: [{ source: 'src_take', resource: WATER, qty: 50000 }, { account, delta: 50000 }], reason: 'verb_take' }, tx);
+  });
+  assert.equal(drawn.ok, true, JSON.stringify(drawn));
+  const coin = accountsOf(x.g.engine, x.g.state, x.who).find((a) => a.resource === COIN).account;
+  const sell = () => x.g.submitProposal({ effects: [{ op: 'trade', from: coin, qty: 1, counterFrom: jar, counterQty: 1 }] });
+  assert.ok(vesselOf(x.g.engine, x.g.state, jar) !== null, '前提：罐是容器');
+  assert.equal(vesselHoldsDrawn(x.g.engine, x.g.state, { holder: seller, account: jar, balance: 1n, qty: 1n, instance: null }), true, '前提：水装在罐里');
+  const before = JSON.stringify(x.g.state);
+  refused(sell(), 'E-ACT-PRECONDITION');
+  assert.equal(JSON.stringify(x.g.state), before, '被拒不留痕');
+  // 对照：同样的罐里没有水，同一笔交易放行。
   const dry = await boot('pb-dry-');
-  const loose = grant(dry.g, dry.who, JAR, 2);
-  const coinDry = partner(dry, 2);
-  const sold = dry.g.submitProposal({ effects: [{ op: 'trade', from: coinDry, qty: 1, counterFrom: loose, counterQty: 1 }] });
+  const dryJar = grant(dry.g, addPartner(dry), JAR, 1);
+  const dryCoin = accountsOf(dry.g.engine, dry.g.state, dry.who).find((a) => a.resource === COIN).account;
+  const sold = dry.g.submitProposal({ effects: [{ op: 'trade', from: dryCoin, qty: 1, counterFrom: dryJar, counterQty: 1 }] });
   assert.equal(sold.ok, true, JSON.stringify(sold));
 });
 
@@ -182,21 +208,26 @@ test('4 死后清理：死者随身的包连同里面装的东西一起留下，
   assert.equal(holdersOf(g.engine, g.state, bag).length, 0, '包也没人持有');
 });
 
-test('5 时钟只进不退：逾期的活动落账时钟不倒流、不重复触发节拍', async () => {
-  const { g, actor } = await bootActivity();
-  const t = clockMinute(g.engine, g.state);
-  assert.equal(startActivity(g.engine, g.state, drawOf(actor, 5), actor).ok, true);
-  // 把到期时刻改成已过去 3 分钟（读档异常、历史数据等造出的逾期活动）。
-  g.state.activities[actor].due = t - 3;
-  // 记下时钟每一次被写成什么值：只进不退。
-  const writes = [];
-  let value = g.state.clock.minute;
-  Object.defineProperty(g.state.clock, 'minute', { enumerable: true, configurable: true, get: () => value, set: (n) => { writes.push(n); value = n; } });
-  const r = g.advance(10);
-  assert.equal(r.ok, true, JSON.stringify(r));
-  assert.ok(writes.length > 0 && writes.every((n, i) => n >= (i === 0 ? t : writes[i - 1])), `时钟写入序列只许不降：${writes.join(',')}`);
-  assert.equal(clockMinute(g.engine, g.state), t + 10);
-  assert.equal(g.state.activities?.[actor], undefined, '逾期活动已落账');
+test('5 时钟只进不退：逾期的、恰到期的活动落账，时钟不倒流、不重复写同一刻（也就不重复触发节拍）', async () => {
+  // 记下时钟每一次被写成什么值；严格递增：倒流（<）与同刻重写（=）都不许。
+  const track = (g) => {
+    const writes = [];
+    let value = g.state.clock.minute;
+    Object.defineProperty(g.state.clock, 'minute', { enumerable: true, configurable: true, get: () => value, set: (n) => { writes.push(n); value = n; } });
+    return writes;
+  };
+  for (const { label, dueAt } of [{ label: '逾期 3 分钟', dueAt: (/** @type {number} */ t) => t - 3 }, { label: '恰在此刻到期', dueAt: (/** @type {number} */ t) => t }]) {
+    const { g, actor } = await bootActivity();
+    const t = clockMinute(g.engine, g.state);
+    assert.equal(startActivity(g.engine, g.state, drawOf(actor, 5), actor).ok, true);
+    g.state.activities[actor].due = dueAt(t);
+    const writes = track(g);
+    const r = g.advance(10);
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.ok(writes.length > 0 && writes.every((n, i) => n > (i === 0 ? t : writes[i - 1])), `${label}：时钟写入序列须严格递增：${writes.join(',')}`);
+    assert.equal(clockMinute(g.engine, g.state), t + 10);
+    assert.equal(g.state.activities?.[actor], undefined, `${label}：活动已落账`);
+  }
 });
 
 const WELL = 'bld_well_bs';
@@ -251,21 +282,21 @@ test('8 睡梦中的饥饿：上级还没涨满时下级储备的警报按两段
   const by = (id) => cs.find((c) => c.row.id === id);
   const sat = by('bneed_satiety');
   const res = by('bneed_reserve');
+  const sleep = by('bneed_sleep');
   assert.equal(sat.row.overflowTo, 'bneed_reserve', '前提：储备是饱腹的溢出下级');
-  // 睡眠债 0.9、饱腹 0.6（已过 0.5 档，之后没有更重的档）、储备 0.59（下一档 0.6）。
-  const one = 100000000n;
-  const set = (c, s) => ({ ...c, s });
-  const sleep = set(by('bneed_sleep'), 90000000n);
-  // 只留这三条（渴、盐的警报与本例无关，不让它们先响）。
-  const courses = [set(sat, 60000000n), set(res, 59000000n), sleep];
   assert.ok(sat.asleep > 0n && res.asleep === 0n, '前提：储备此刻速率为 0（上级没满）');
-  // 手算：饱腹涨满 (1 − 0.6) 按睡着速度要几分钟，加上储备 0.59 → 0.6 按折叠速率要几分钟（各自向上取整）。
-  const lead = minutesToReach(g.engine, 60000000n, one, sat.asleep);
-  const fold = fixedDivide8(fixedMultiply8(sat.asleep, sat.r), res.r);
-  const tail = minutesToReach(g.engine, 59000000n, 60000000n, fold);
-  const rest = minutesToReach(g.engine, 90000000n, 0n, sleep.asleep);
+  // 睡眠债 0.9、饱腹 0.6（已过 0.5 档，之后没有更重的档）、储备 0.59（下一档 0.6）；渴、盐的警报与本例无关，不让它们先响。
+  const courses = [{ ...sat, s: 60000000n }, { ...res, s: 59000000n }, { ...sleep, s: 90000000n }];
+  // 手算（定点 10⁸ 标度，一日 1440 分钟，向上取整、至少 1 分钟；速率取需要表读数，见下）：
+  //   饱腹涨满：(1.0 − 0.6) ÷ 饱腹睡着时每日增速；储备按折叠速率 = 增速 × 饱腹储备量 ÷ 储备储备量 走 (0.6 − 0.59)。
+  const E8 = 10n ** 8n;
+  const ceil = (n, d) => (n + d - 1n) / d;
+  const lead = ceil((E8 - 60000000n) * 1440n, sat.asleep);
+  const fold = (sat.asleep * sat.r / E8) * E8 / res.r;
+  const tail = ceil((60000000n - 59000000n) * 1440n, fold);
+  const rest = ceil(90000000n * 1440n, -sleep.asleep);
   assert.ok(lead + tail < rest, '前提：警报比睡完债早');
-  assert.equal(sleepMinutes(g.engine, g.state, who, courses), lead + tail);
+  assert.equal(BigInt(sleepMinutes(g.engine, g.state, who, courses)), lead + tail);
 });
 
 const stowFx = (who, account, qty, direction) => ({ op: 'stow', actor: who, account, qty, direction });
@@ -293,18 +324,56 @@ test('9b 非同户的邻居拿不走别人放着的东西；物主授权（持�
   const { g, who } = x;
   const stick = accountsOf(g.engine, g.state, who).find((a) => a.resource === 'res_ration').account;
   move(g, who, WELL);
-  assert.equal(g.submitProposal({ effects: [stowFx(who, stick, 1, 'stowdir_put')] }).ok, true);
+  assert.equal(g.submitProposal({ effects: [stowFx(who, stick, 2, 'stowdir_put')] }).ok, true);
   const placed = accountsOf(g.engine, g.state, who).filter((a) => a.resource === 'res_ration' && lotSpot(g.engine, g.state, a.account) !== null)[0].account;
   const neighbour = addPartner(x);
   const snap = JSON.stringify(g.state);
   const steal = g.submitProposal({ effects: [stowFx(neighbour, placed, 1, 'stowdir_pick')] });
   refused(steal, 'E-ACT-PRECONDITION');
+  assert.equal(steal.facts?.reason, 'why_not_yours');
+  assert.equal(JSON.stringify(g.state), snap, '被拒不动账');
+  // 吃喝同一判断：邻居也不能把别人放下的口粮现场吃掉（Q1-7「现场吃光」）。
+  const eat = g.submitProposal({ effects: [{ op: 'ingest', actor: neighbour, account: placed, qty: 1 }] });
+  refused(eat, 'E-ACT-PRECONDITION');
+  assert.equal(eat.facts?.reason, 'why_not_yours');
   assert.equal(JSON.stringify(g.state), snap, '被拒不动账');
   // 物主以授权类持有边授权给他，就拿得走。
   const opened = runTransaction(g.engine, g.state, (tx) => openHolding(g.engine, g.state, { kind: 'hk_permit', holder: who, subject: neighbour, terms: {} }, tx));
   assert.equal(opened.ok, true, JSON.stringify(opened));
+  const eatNow = g.submitProposal({ effects: [{ op: 'ingest', actor: neighbour, account: placed, qty: 1 }] });
+  assert.notEqual(eatNow.facts?.reason, 'why_not_yours', '授权后不再因物权被拒（吃不吃得下是另一回事）');
   const taken = g.submitProposal({ effects: [stowFx(neighbour, placed, 1, 'stowdir_pick')] });
   assert.equal(taken.ok, true, JSON.stringify(taken));
+});
+
+/** 白石镇一户：户、成员、住处（同 alive1-home 的夹具写法）。 */
+function townHouse(g) {
+  const rows = g.engine.registry.tables.get('person').rows;
+  const town = governorOf(g.engine, g.state, WELL).org;
+  const id = Object.keys(rows).sort().find((k) => rows[k].household && rows[k].homePlace && g.state.created[k]?.props?.pos && governorOf(g.engine, g.state, rows[k].homePlace)?.org === town);
+  const house = rows[id].household;
+  return { house, members: Object.keys(rows).filter((k) => rows[k].household === house && g.state.created[k]?.props?.pos).sort(), home: rows[id].homePlace };
+}
+
+test('15 同户成员拿得走、吃得了本户放在住处的东西；非成员（化身）拿不走也吃不了（反例③）', async () => {
+  const { g, who } = await boot('pb-house-');
+  const { house, members: [a, b], home } = townHouse(g);
+  assert.ok(b !== undefined, '前提：这一户至少两人');
+  const lying = (res) => accountsOf(g.engine, g.state, house).find((e) => e.resource === res && e.balance > 0 && lotSpot(g.engine, g.state, e.account) !== null);
+  const oats = lying('res_oats');
+  const pot = lying('res_cooking_pot');
+  assert.ok(oats && pot, '前提：户里放在住处的口粮与锅');
+  move(g, who, home);
+  const snap = JSON.stringify(g.state);
+  for (const effect of [stowFx(who, pot.account, 1, 'stowdir_pick'), { op: 'ingest', actor: who, account: oats.account, qty: 1 }]) {
+    const r = g.submitProposal({ effects: [effect] });
+    refused(r, 'E-ACT-PRECONDITION');
+    assert.equal(r.facts?.reason, 'why_not_yours');
+  }
+  assert.equal(JSON.stringify(g.state), snap, '非成员被拒不动账');
+  // 成员：同一户的东西，拿得走、吃得了。
+  assert.equal(g.submitProposal({ effects: [stowFx(b, pot.account, 1, 'stowdir_pick')] }).ok, true, '同户成员拿得走');
+  assert.equal(g.submitProposal({ effects: [{ op: 'ingest', actor: a, account: oats.account, qty: 1 }] }).ok, true, '同户成员吃得了');
 });
 
 test('10 晴、阴、雾天降水为 0 mm（不是缺口）；下雨天仍按分布抽、为正', async () => {
@@ -338,10 +407,41 @@ test('11 季节封路：端点没有气候数据时寻路返回结构化的未�
   assert.ok(second !== null && second.unknown !== undefined);
   // 不封路的路照走（同一聚落内的路不受影响）：随便取一条无封路季的边验证有米数。
   const cell = cellOf(g.engine, 'loc_capital');
-  assert.ok(cell !== null && cell !== 'cpr_taiyuan', '前提：王都有天气单元，但还没填气候数据');
+  const row = Object(g.engine.registry.tables.get(g.engine.bake.placeTree.kind).rows[cell]);
+  assert.ok(cell !== null && row.phaseOffset === undefined && row.termScheme === undefined && row.seasonScheme === undefined, '前提：王都挂着天气单元，但那个单元还是空壳（没填任何气候数据）');
   const root = testTempRoot('pb-route-mut-');
   ROOTS.push(root);
   assert.throws(() => bootRaw((raw) => { tableOfKind(raw, 'place').rows[cell].phaseOffset = 0.25; }, root), (e) => Object(e).code === 'E-DIM-STRUCT-FIELD' && /seasonScheme/.test(String(Object(e).message)));
+});
+
+test('11b 步行经过封路边而端点季节未知：显式拒行 why_road_season_unknown（李白 12-06 批，取代 #112「读不出即报错」；不崩、不当走不到）', async () => {
+  // 取别的聚落里一处可站的地点（同 alive1-home 用例 2 的取法）；另开一局：把通到它聚落驻地的边都写上封路季，并把驻地所在天气单元还原成空壳（未建气象）。
+  const { g, who } = await boot('pb-trip-');
+  const town = (id) => governorOf(g.engine, g.state, id)?.org;
+  const here = zoneAt(g.engine, g.state, dim(g.engine, g.state, 'person', who, 'pos').value);
+  const there = g.engine.bake.placeTree.byLevel.find((id) => g.engine.bake.footprints.cellsOf(id).length > 0 && town(id) !== undefined && town(id) !== town(here));
+  assert.ok(there, '前提：别的聚落有可站的地点');
+  assert.ok(walkMinutes(g.engine, g.state, who, there) > 0, '前提：路通且不封时走得到');
+  const seat = g.engine.registry.tables.get('org').rows[town(there)].seat;
+  const cell = cellOf(g.engine, seat);
+  assert.ok(cell !== null, '前提：驻地挂着天气单元');
+  const root = testTempRoot('pb-trip-mut-');
+  ROOTS.push(root);
+  const shut = bootRaw((raw) => {
+    for (const r of raw.tableDocs.routes) if (r.from === seat || r.to === seat) r.closedSeasons = [0];
+    const row = tableOfKind(raw, 'place').rows[cell];
+    for (const d of ['phaseOffset', 'termScheme', 'seasonScheme']) delete row[d];
+  }, root);
+  const a = shut.menu(null).affordances.find((x) => x.act === 'act_choose_origin');
+  assert.ok(a.slots.lodge.some((_, i) => shut.act({ act: a.act, slots: { species: 0, origin: 0, place: 0, lodge: i } }).ok));
+  const who2 = shut.menu(null).self.subject;
+  const before = JSON.stringify(shut.state);
+  const r = shut.submitProposal({ effects: [{ op: 'walk', actor: who2, place: there }] });
+  refused(r, 'E-ACT-PRECONDITION');
+  assert.equal(r.facts?.reason, 'why_road_season_unknown');
+  assert.equal(JSON.stringify(shut.state), before, '被拒不动账');
+  const listed = shut.menu(who2).affordances.find((x) => x.act === 'act_walk')?.slots.place ?? []; // 菜单投影不抛
+  assert.equal(listed.includes(there), false, 'walkable 为假：不列进目的地');
 });
 
 test('12 玩家能采陶土、柴火：人在含散装固体的存量单元之内，菜单列出该点，取用成功、东西入账', async () => {
@@ -384,6 +484,14 @@ test('14 同名多批货：菜单给出逐项旁注（件数、耐久），与�
   const jars = a.slots.goods.flatMap((r, i) => (r === JAR ? [i] : []));
   assert.ok(jars.length >= 2, '前提：开局随身有不止一只陶罐（同名）');
   for (const i of jars) assert.equal(notes[i].qty, '1', '逐件物每件 1');
-  // 开局的器物没用过，耐久没写：为 null；用过的才有数。
-  assert.ok(notes.every((n) => n.durability === null || (n.durability > 0 && n.durability <= 1)));
+  // 开局的器物没用过，耐久没写：为 null。
+  assert.ok(notes.every((n) => n.durability === null));
+  // 用过的逐件物：把第一只陶罐的耐久写成 0.6（同磨损写者落盘的字段），旁注给 0.6，另一只仍是 null。
+  const jarAccounts = accountsOf(g.engine, g.state, who).filter((e) => e.resource === JAR && e.balance > 0 && e.key.startsWith(INSTANCE));
+  assert.ok(jarAccounts.length >= 2);
+  const worn = jarAccounts[0].key.slice(INSTANCE.length);
+  assert.equal(runTransaction(g.engine, g.state, (tx) => setEntityProp(g.state, worn, 'durability', 0.6, tx)).ok, true);
+  const b = g.menu(who).affordances.find((x) => x.act === 'act_stow_put');
+  const at = b.slots.goods.flatMap((r, i) => (r === JAR ? [i] : []));
+  assert.deepEqual(at.map((i) => b.notes.goods[i].durability), [0.6, null, ...at.slice(2).map(() => null)]);
 });

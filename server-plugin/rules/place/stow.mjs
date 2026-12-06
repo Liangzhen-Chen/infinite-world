@@ -25,8 +25,8 @@ import { outfitRule } from '../social/outfit.mjs';
 import { SOCIAL, holdingsOf, holdersOf, openHolding, closeHolding, containingKinds } from '../social/holdings.mjs';
 import { LEDGER, accountsOf, isSpendable, lotSpot, openAccount, parseAccount, physicalItemOf, post, postPickup, takePairs, qtyOf, factQty, carriedBulk, lotCostBasis } from '../economy/ledger.mjs';
 import { zoneAt } from './zone.mjs';
-import { withinReach } from './reach.mjs';
-import { drawnContainers, containerKey } from './resource-field.mjs';
+import { withinReach, mayTakeFrom } from './reach.mjs';
+import { vesselHoldsDrawn } from './resource-field.mjs';
 
 /** 本文件读的 engine 字段：取用与装载要的（StockEngine）加持有写者要的（SocialEngine）。 @typedef {import('./resource-field.mjs').StockEngine & import('../social/holdings.mjs').SocialEngine} StowEngine */
 /** 一次存放的计划：谁、哪个账户（解析后）、几件、落点（放下是行动者此刻的格，拿起是 null）、要关或要开的持有边。 @typedef {{actor: string, holder: string, account: string, key: string, resource: string, purpose: string, balance: bigint, qty: bigint, spot: import('../economy/ledger.mjs').Spot | null, closeEdge: string | null, openCarry: {subject: string, kind: string} | null, move: boolean, reason: string, handler: string}} StowPlan */
@@ -38,8 +38,6 @@ const INSTANCE_LOT = 'instanceLotPrefix';
 const POS = 'pos';
 // 能动别人的货的处理项：只有拿起（放下只放自己的）。
 const TAKES_OTHERS = 'pick';
-// 本户的持有种类（rules.gen 指名：当家与成员）。
-const HOUSE = Object.freeze({ head: 'householdHeadKind', member: 'householdMemberKind' });
 /** 拒收（E-ACT-PRECONDITION）：why 给开发者看；facts 是给玩家看的客观事实（reason 代号与数，PLAY1 李白 12-02 全甲），经 errors.mjs#factsOf 回到回包。 */
 const refuse = (/** @type {string} */ why, /** @type {Record<string, string | number>} */ facts = {}) => new KernelError('E-ACT-PRECONDITION', facts, why);
 
@@ -64,17 +62,8 @@ function isContainer(engine, state, item) {
  * @param {StowEngine} engine @param {object} state @param {StowPlan} p @param {string | null} instance 逐件物的实例 id；散货为 null
  */
 function requireEmptyContainer(engine, state, p, instance) {
-  const loaded = drawnContainers(engine, state, p.actor);
-  if (instance !== null) {
-    if (holdingsOf(engine, state, instance).length > 0) throw refuse(`${instance} still has things inside it, empty it before putting it down`, { reason: 'why_container_not_empty' });
-    if (loaded.has(containerKey(instance, 0))) throw refuse(`${instance} is holding what was drawn into it, empty it before putting it down`, { reason: 'why_container_not_empty' });
-    return;
-  }
-  // 只看装着东西的那几件（与账户件数无关）：序号落在要放下的末尾 qty 件里即拒。
-  for (const key of loaded) {
-    const [sort, idx] = JSON.parse(key);
-    if (sort === p.account && BigInt(idx) >= p.balance - p.qty && BigInt(idx) < p.balance) throw refuse(`${p.resource}: the ones to put down hold what was drawn into them, empty them first`, { reason: 'why_container_not_empty' });
-  }
+  if (instance !== null && holdingsOf(engine, state, instance).length > 0) throw refuse(`${instance} still has things inside it, empty it before putting it down`, { reason: 'why_container_not_empty' });
+  if (vesselHoldsDrawn(engine, state, { holder: p.actor, account: p.account, balance: p.balance, qty: p.qty, instance })) throw refuse(`${instance ?? p.resource}: holds what was drawn into it, empty it before putting it down`, { reason: 'why_container_not_empty' });
 }
 
 /** 这类物品穿在身上开哪种持有边（rules.social.outfit.placement 里 holder=self 且带 whenClass、且物品行挂该类的那一条）；穿不了即 null。 @param {StowEngine} engine @param {object} state @param {string} item @returns {string | null} */
@@ -166,24 +155,6 @@ const HANDLERS = {
   wear: swapHandler(false, 'why_not_wearable'),
   doff: swapHandler(true, 'why_not_worn'),
 };
-
-/**
- * 能不能拿别人名下放着的货：物主本人（不走这里）、行动者是物主家户的当家或成员（物主本人是该户成员时同户亦然）、物主以授权类持有边（rules.social.stow.grantKinds）授权给行动者、物主已终止或不是人与组织（残骸、地点名下的遗落物，无主）。其余一律 why_not_yours。
- * 阶段性简化（总纲 1.3.3）：目击、盗窃判定、锁门、官府追责都没建，先在物权上拦住“进邻居家顺手全拿走”；前置依赖：目击与盗窃事件、门锁与进入权、官府追责落地；
- * 退场里程碑：这些落地后撤掉此处的拦截，改回“物理上拿得起”，拿他人之物触发盗窃目击与追责（李白 2026-12-06 批，12-01 L3d 原口径随之恢复）。
- * @param {StowEngine} engine @param {object} state @param {string} actor @param {string} holder @returns {boolean}
- */
-export function mayTakeFrom(engine, state, actor, holder) {
-  const house = [HOUSE.head, HOUSE.member].map((k) => String(ruleValue(engine.docData, 'gen', k)));
-  const housesOf = (/** @type {string} */ id) => holdingsOf(engine, state, id).filter((e) => house.includes(e.kind)).map((e) => e.subject);
-  const mine = housesOf(actor).some((h) => h === holder || housesOf(holder).includes(h));
-  const granted = holdersOf(engine, state, actor).some((e) => e.holder === holder && stowRule(engine).grantKinds.includes(e.kind));
-  // 无主：物主已终止，或物主不是能有所属的主体（人、组织以外的实体，如残骸、地点）——旧身遗下的东西记在残骸名下，谁都不是它的“别人”。
-  const ends = Object(ruleValue(engine.docData, SOCIAL, 'endKinds'));
-  const owners = ['agent', 'collective'].flatMap((t) => (Array.isArray(ends[t]) ? ends[t] : []));
-  const ownerless = terminated(engine, state, holder).ok || !owners.includes(kindOfEntity(engine, state, holder));
-  return mine || granted || ownerless;
-}
 
 /**
  * 存放的计划（解析阶段与写入阶段同一份纯读核对，见文件头）。

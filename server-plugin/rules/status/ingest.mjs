@@ -20,7 +20,7 @@ import { awake, can, terminated } from '../body/action-capacity.mjs';
 import { bodyOf } from '../body/body.mjs';
 import { onItem, supplyOf, intakeMinutes, intakeVolumes } from '../body/edible.mjs';
 import { accountsOf, isSpendable, lotSpot, parseAccount, physicalItemOf, post, postStockTake, stockTakeRule, countNumber, qtyOf, factQty } from '../economy/ledger.mjs';
-import { withinReach } from '../place/reach.mjs';
+import { withinReach, mayTakeFrom } from '../place/reach.mjs';
 import { sourceHere } from '../place/resource-field.mjs';
 import { onConsumed } from './intake.mjs';
 import { settleNeeds } from './need.mjs';
@@ -54,7 +54,7 @@ export function ingestible(engine, state, subject, account) {
 }
 
 /**
- * ingest 的计划（解析阶段与写入阶段同一份纯读核对，见文件头）：账户须是行动者名下已开的，或是放在同一地点的别人的（reach.mjs，李白 12-01 批 L3d；别人随身带的不行），用途可支配、件数够；放在某处的货（落点有值）要人就在那个地点才吃得到。
+ * ingest 的计划（解析阶段与写入阶段同一份纯读核对，见文件头）：账户须是行动者名下已开的，或是放在同一地点、行动者有权拿的别人的（reach.mjs#mayTakeFrom；别人随身带的不行），用途可支配、件数够；放在某处的货（落点有值）要人就在那个地点才吃得到。
  * @param {IngestEngine} engine @param {object} state @param {Record<string, unknown>} effect @returns {{subject: string, account: string, item: string, qty: number, massKg: number, minutes: number, volumes: ReadonlyMap<string, bigint>}}
  */
 function planIngest(engine, state, effect) {
@@ -67,6 +67,8 @@ function planIngest(engine, state, effect) {
   checkAble(engine, state, subject);
   const mine = holder === subject || withinReach(engine, state, subject, account) ? accountsOf(engine, state, holder).find((a) => a.account === account) : undefined;
   if (mine === undefined) throw refuse(`${account} is neither an open account of ${subject} nor lying within reach`, { reason: 'why_not_within_reach' });
+  // 别人名下放着的货：同一物权判断（reach.mjs#mayTakeFrom，与拿起、菜单候选同一处）；吃喝也不是进邻居家顺手吃光的理由。
+  if (holder !== subject && !mayTakeFrom(engine, state, subject, holder)) throw refuse(`${account} belongs to ${holder}, ${subject} has no standing to eat or drink it`, { reason: 'why_not_yours' });
   if (!isSpendable(engine, purpose)) throw refuse(`${account} is set aside (${purpose}), it cannot be eaten or drunk`, { reason: 'why_set_aside' });
   if (asked > mine.balance) throw refuse(`${account} holds ${mine.balance}, not ${asked}`, { reason: 'why_not_enough', have: factQty(mine.balance), want: factQty(asked) });
   const qty = countNumber(asked);

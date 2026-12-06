@@ -272,6 +272,22 @@ export function drawnContainers(engine, state, holder) {
   return out;
 }
 
+/**
+ * 这批货里要转出或放下的 qty 件容器（排在最后的那几件）是否装着取来的东西（水、散装固体；stow 放下、trade 卖出同用，同一判断只写这一处）：
+ * 逐件的容器（instance 非 null）看它自己，散货容器看序号落在末尾 qty 件里的。只读。
+ * @param {StockEngine} engine @param {object} state @param {{holder: string, account: string, balance: bigint, qty: bigint, instance: string | null}} q
+ * @returns {boolean}
+ */
+export function vesselHoldsDrawn(engine, state, q) {
+  const loaded = drawnContainers(engine, state, q.holder);
+  if (q.instance !== null) return loaded.has(containerKey(q.instance, 0));
+  for (const key of loaded) {
+    const [sort, idx] = JSON.parse(key);
+    if (sort === q.account && BigInt(idx) >= q.balance - q.qty && BigInt(idx) < q.balance) return true;
+  }
+  return false;
+}
+
 /** 容器键（drawnContainers 与 stow 同用）。 @param {string} sort @param {number} idx @returns {string} */
 export const containerKey = (sort, idx) => JSON.stringify([sort, idx]);
 
