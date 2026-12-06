@@ -37,7 +37,7 @@ test('1 汇入格：足迹零相接时与逐格暴力结果一致（含平局取
 });
 
 test('1b 汇入格：大河量级足迹零相接不再卡死（旧算法 10⁹ 次以上比较）', () => {
-  const n = 40000;
+  const n = 100000;
   const xCells = Array.from({ length: n }, (_, i) => [i * 2, 0]);
   const dCells = Array.from({ length: n }, (_, i) => [i * 2, 10]);
   const t0 = Date.now();
