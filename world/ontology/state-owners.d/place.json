@@ -6,10 +6,16 @@
   ,{"ns": "stock.takeable", "type": "boolean", "args": 0, "setFields": [], "entry": "被筛的材料候选可否作取用水源：某条资源条目的 material 字段指向它，且该资源去处含 rules.economyLedger.stockTake.sink（rules/economy/ledger.mjs#takeableMaterials，从资源条目推出；对象筛选 tf_takeable_stock 读它；动作 act_take_stock 的存量对象槽只列这些）", "shape": "boolean", "volume": "卷五 §4.8.2（存量对象）；ALIVE-1 PR-A，主会话定读数"}
   ,{"ns": "act.maxMinutes", "type": "number", "args": 0, "setFields": [], "entry": "本次动作所属动作类一次推进的上限分钟数（rules.act.advanceMaxMinutes 里该类的值；rules/act/catalog.mjs 读数；效果族 eff_take_stock 把它作为 take 的总时间上限 maxMinutes）", "shape": "minute", "volume": "卷九 §2.5 :324；ALIVE-1 PR-A，李白 11-30 裁定总时间（投入加往返）不得超过上限，并批准本读数"}
  ],
+ "stateKeys": {
+  "growth": {"writers": {"*": {"create": ["rules/place/regrowth.mjs"], "rewrite": "rules/place/regrowth.mjs", "rewriteRows": "all", "viaRelocate": false}}}
+ },
+ "pathTypes": {"growth.*": "opaque:存量单元的再生记录（rules/place/regrowth.mjs）：野生类 {rem 再生不足一个存量单位的整数余数（分母 = 承载量 × 标度，十进制串）}；农田作物 {phase 休眠/生长/成熟, milli 已累积积温（毫度日整数）}；总纲 4.4、G-09"},
+ "keyKinds": {"growth.*": [["place"]]},
  "systems": {
   "take": {"primitiveWriter": {"ops": ["take"], "handler": "rules/place/resource-field.mjs#takeWriter"}},
   "stow": {"primitiveWriter": {"ops": ["stow"], "handler": "rules/place/stow.mjs#stowWriter"}},
-  "provision": {"primitiveWriter": {"ops": ["provision"], "handler": "rules/gen/provision.mjs#provisionWriter"}}
+  "provision": {"primitiveWriter": {"ops": ["provision"], "handler": "rules/gen/provision.mjs#provisionWriter"}},
+  "growth": {"cadenceHook": {"handler": "rules/place/regrowth.mjs#growthTick", "cadenceTable": "growth", "cadenceKey": "tickMinutes", "phaseOffset": 0, "phase": "world", "sortKey": 0}}
  },
  "kernelApi": {
   "exports": [

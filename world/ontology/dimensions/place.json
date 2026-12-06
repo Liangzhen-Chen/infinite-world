@@ -561,6 +561,15 @@
    "type": "integer",
    "unit": "m3"
   },
+  "crop": {
+   "kind": "material",
+   "modifiable": false,
+   "onUnknown": "skip",
+   "owner": "rules/place/regrowth.mjs",
+   "required": "never",
+   "source": "李白 12-06 线 2 裁定：农田里种的作物材料（stock_kind stk_crop 的 unitField）；成熟周期与单产见 rules.growth.crop，面积读 targetAreaM2",
+   "type": "ref"
+  },
   "materialKg": {
    "combine": "sum",
    "domain": {},
@@ -21442,6 +21451,8 @@
     "x": 0,
     "y": -1000
    },
+   "crop": "mat_oat",
+   "ledgerHolder": true,
    "originSite": "loc_hw",
    "parent": "loc_county_xichui_longqu",
    "targetAreaM2": 500000,
@@ -21494,6 +21505,8 @@
     "x": 33820,
     "y": 10420
    },
+   "crop": "mat_oat",
+   "ledgerHolder": true,
    "originSite": "loc_bs_liquan",
    "parent": "loc_county_xichui_longqu",
    "targetAreaM2": 600000,
@@ -26115,6 +26128,8 @@
     "x": 14180,
     "y": -9860
    },
+   "crop": "mat_oat",
+   "ledgerHolder": true,
    "originSite": "loc_bs_sangban",
    "parent": "loc_county_xichui_longqu",
    "targetAreaM2": 650000,
@@ -328904,6 +328919,8 @@
     "x": 18000,
     "y": 8140
    },
+   "crop": "mat_oat",
+   "ledgerHolder": true,
    "originSite": "loc_bs_yupo",
    "parent": "loc_county_xichui_longqu",
    "targetAreaM2": 550000,

@@ -1,0 +1,49 @@
+{
+ "rows": [
+  {
+   "key": "tickMinutes",
+   "value": 1440,
+   "grade": "designed",
+   "source": "总纲 4.4；李白 12-06 线 2 裁定",
+   "basis": "design_spec。日界一拍结算前一整天（growth 曲线是按日的季节行，更细没有读数）。"
+  },
+  {
+   "key": "flow",
+   "value": {
+    "source": "src_regrow",
+    "reason": "verb_grow"
+   },
+   "grade": "designed",
+   "source": "总纲 4.4；李白 12-06 线 2 裁定",
+   "basis": "design_spec。自然再生与作物成熟都是光合固定的生物量入存量账户：来源 src_regrow（物理来源，非货币发行），事由 verb_grow。"
+  },
+  {
+   "key": "wild",
+   "value": {
+    "stk_flora": {
+     "yearFraction": 0.04
+    }
+   },
+   "grade": "designed",
+   "source": "总纲 4.4、G-09；李白 12-06 线 2 裁定",
+   "basis": "design_spec，暂定·待试玩标定。年增长率 = 存量未满时一年内按承载量逻辑斯蒂增长的相对量，量级取温带林分年净蓄积增长约占蓄积 2%–4%（上限取 4%，出处待核）；逐日按 season 的 growth 曲线折，一年之和就是它。存量为 0 时不再生（G-09）。"
+  },
+  {
+   "key": "crop",
+   "value": {
+    "kind": "stk_crop",
+    "byMaterial": {
+     "mat_oat": {
+      "maturityGdd": 1400,
+      "gddPerGrowth": 18.5,
+      "activeMinGdd": 3,
+      "yieldKgPerHa": 750
+     }
+    }
+   },
+   "grade": "designed",
+   "source": "总纲 4.4；李白 12-06 线 2 裁定",
+   "basis": "design_spec，暂定·待试玩标定（出处待核）：maturityGdd 春燕麦出苗到成熟 ≥5℃ 有效积温约 1200–1600 ℃·d，取 1400；gddPerGrowth 把 season 的 growth（月积温占最暖月之比）折回日积温：太原 7 月平均气温约 23.5℃，减发育起点 5℃ 得 18.5 ℃·d/日；activeMinGdd 日积温低于 3 ℃·d（日均温约 8℃ 以下）当天不发育、休眠田不播种；yieldKgPerHa 传统北方燕麦（莜麦）单产约 0.75 t/ha。"
+  }
+ ]
+}

@@ -16,10 +16,12 @@ import { headerOf } from '../body/body-plan.mjs';
 import { awake, can } from '../body/action-capacity.mjs';
 import { outfitRule } from '../social/outfit.mjs';
 import { localTrip, unslowedPieces } from '../travel/trip.mjs';
+import { loadOf } from '../body/load.mjs';
 import { wearOnce } from '../item/wear.mjs';
 import { ownedCount } from '../economy/surplus.mjs';
-import { LEDGER, FAM, openAccount, post, resourceRow, accountsOf, lotSpot, parseAccount, postStockTake, stockTakeAvailable, stockTakePiece, stockTakeRule, takeableMaterials, takePairOfMaterial, takePairs, vocabEntry, countNumber, minQty } from '../economy/ledger.mjs';
+import { LEDGER, FAM, openAccount, post, resourceRow, accountsOf, lotSpot, parseAccount, physicalItemOf, postStockTake, stockTakeAvailable, stockTakePiece, stockTakeRule, takeableMaterials, takePairOfMaterial, takePairs, vocabEntry, countNumber, minQty } from '../economy/ledger.mjs';
 import { placeChainOf, zoneAt } from './zone.mjs';
+import { heapQuantity, openGrowth } from './regrowth.mjs';
 
 /** 本文件读的 engine 字段：账本要的（LedgerEngine）、位置与往返要的（TripEngine）加烘焙层地点树。 @typedef {import('../economy/ledger.mjs').LedgerEngine & import('../travel/trip.mjs').TripEngine & {bake: {placeTree: {kind: string, byLevel: readonly string[], parentOf: ReadonlyMap<string, string | null>}}}} StockEngine */
 
@@ -62,6 +64,7 @@ export function openStocks(engine, state, tx) {
     post(engine, state, { legs: [{ source: e.source, resource: hits[0], qty }, { account, delta: qty }], reason: e.reason, refs: { holder: id } }, tx);
   }
   openHeaps(engine, state, tx);
+  openGrowth(engine, state, tx);
 }
 
 /**
@@ -84,11 +87,7 @@ function openHeaps(engine, state, tx) {
       if (!isStockUnit(engine, state, id) || dimOrNull(engine, state, kind, id, flag)?.value !== true) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${id}: ${String(unitField)} needs a stock unit that can hold accounts`);
       const hits = Object.keys(Object(resources)).filter((r) => Object(resources[r])[String(e.resourceField)] === material);
       if (hits.length !== 1) throw new KernelError('E-DIM-REF-MISSING', {}, `${id}: ${String(unitField)} ${material} must match exactly one resource entry by ${String(e.resourceField)}, found ${hits.length}`);
-      const [vn, vd] = unitSi(engine.docData, headerOf(engine, kind, amountField).unit);
-      const [an, ad] = unitSi(engine.docData, resourceRow(engine, hits[0]).unit);
-      const scaled = BigInt(Number(dim(engine, state, kind, id, amountField).value)) * vn * ad;
-      if (scaled <= 0n || scaled % (vd * an) !== 0n) throw new KernelError('E-DIM-DOMAIN-RANGE', {}, `${id}: ${amountField} must convert to a positive integer of ${hits[0]} units`);
-      const qty = scaled / (vd * an);
+      const qty = heapQuantity(engine, state, id, amountField, hits[0]);
       const account = openAccount(engine, state, id, { kind: hits[0] }, String(e.purpose), tx);
       post(engine, state, { legs: [{ source: e.source, resource: hits[0], qty }, { account, delta: qty }], reason: e.reason, refs: { holder: id } }, tx);
     }
@@ -242,6 +241,14 @@ const ROOM_MEMO = 'rules/place/resource-field.mjs#roomFor';
 
 /** roomFor 的取值（不缓存；估算、计划、校验在状态没变时共用）。 @param {StockEngine} engine @param {object} state @param {string} holder @param {string} product @param {{needsHolds: boolean, needsSealed: boolean}} matter @returns {bigint} */
 function computeRoom(engine, state, holder, product, matter) {
+  // 散装固体（柴、陶土、熟粮）不用容器装，背着走：还能再背几件看负重（同 gatherHere），不看容器容积。
+  if (!matter.needsContainer) {
+    const item = String(physicalItemOf(engine, product));
+    // 上限：背到承载能力（千克）为止必已走不快（再多的件数没有意义，也不让定点负重溢出）；承载能力读不到即报错，不当作没上限。
+    const capacity = loadOf(engine, state, holder).loadCapacityKg;
+    if (!capacity.known || capacity.value === null) throw new KernelError('E-DIM-UNKNOWN-READ', {}, `${holder}: load capacity unknown (${capacity.gaps.join(', ')}), cannot tell how much it can carry`);
+    return BigInt(carryable(engine, state, holder, item, Math.ceil(Number(capacity.value) / Number(dim(engine, state, kindOfEntity(engine, state, item), item, 'massKg').value)) + 1));
+  }
   const piece = pieceOf(engine, takePairs(engine), product);
   return loadedSpace(engine, state, holder, matter).reduce((sum, s) => sum + minB(floorDivR(s.vol, piece.volumeSi), floorDivR(s.mass, piece.massSi)), 0n);
 }
