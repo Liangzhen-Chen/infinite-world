@@ -137,6 +137,7 @@ function acrossRoad(engine, state, subject, place) {
   if (home === null || there === null || home.org === there.org || !isSettlementOrg(engine, state, home.org) || !isSettlementOrg(engine, state, there.org)) return null;
   const [start, end] = [home.org, there.org].map((org) => String(dim(engine, state, ORG_KIND, org, SEAT_DIM).value));
   const road = roadBetween(engine, state, start, end);
+  if (road !== null && road.unknown !== undefined) throw refuse(`${subject} at ${here} and ${place}: the road from ${start} to ${end} is closed in some seasons and the season there is not known (${road.unknown.join(', ')})`, { reason: 'why_road_season_unknown' });
   if (road === null) throw refuse(`${subject} at ${here} and ${place}: no walkable road from ${start} to ${end}`, { reason: 'why_road_uncharted' });
   const gate = (/** @type {string} */ seat) => landCell(engine, state, { place: seat, kind: engine.bake.placeTree.kind, seedKey: landSeedKey(engine, state, seat, SITE_MINUTE), coarse: true });
   const out = squaredCellsTo(engine, state, subject, start, pos);

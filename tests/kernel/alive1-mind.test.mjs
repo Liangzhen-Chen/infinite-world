@@ -54,7 +54,7 @@ test('2. 分段等价与存读档：一次推一天与零碎分段，权威状�
   const walk = g.menu(null).affordances.find((x) => x.act === 'act_walk');
   assert.equal(g.act({ act: 'act_walk', slots: { place: walk.slots.place.indexOf(WELL) } }).ok, true);
   const sip = g.menu(null).affordances.find((x) => x.act === 'act_ingest_stock');
-  assert.equal(g.act({ act: 'act_ingest_stock', slots: { point: sip.slots.point.indexOf(WELL), stock: 0 }, numbers: { qty: 2 } }).ok, true);
+  assert.equal(g.act({ act: 'act_ingest_stock', slots: { point: sip.slots.point.indexOf(WELL), stock: sip.slots.stock.indexOf('mat_water') }, numbers: { qty: 2 } }).ok, true);
   const saved = saveSlot(g, 0);
   assert.equal(replay_apply(loadSlot(saved, { saveRoot: root })).saveDigest, saved.saveDigest);
 });

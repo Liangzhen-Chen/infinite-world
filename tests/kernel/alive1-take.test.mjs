@@ -49,7 +49,7 @@ const pointOf = (g, who) => {
   const org = governorOf(g.engine, g.state, zoneAt(g.engine, g.state, dim(g.engine, g.state, 'person', who, 'pos').value)).org;
   return takeMenu(g).slots.point.find((p) => governorOf(g.engine, g.state, p)?.org === org);
 };
-const act = (g, point, minutes) => { const m = takeMenu(g); return g.act({ act: 'act_take_stock', slots: { point: m.slots.point.indexOf(point), stock: 0, method: 0 }, numbers: { minutes } }); };
+const act = (g, point, minutes) => { const m = takeMenu(g); return g.act({ act: 'act_take_stock', slots: { point: m.slots.point.indexOf(point), stock: m.slots.stock.indexOf('mat_water'), method: 0 }, numbers: { minutes } }); };
 const prop = (who, over = {}) => ({ effects: [{ op: 'take', actor: who, place: over.place, stock: STOCK, method: METHOD, effortMinutes: 1, ...over.p }] });
 const pieces = (g, who) => accountsOf(g.engine, g.state, who).filter((a) => a.resource === PRODUCT).reduce((s, a) => s + a.balance, 0);
 const snap = (g) => JSON.stringify({ s: g.state, c: clockMinute(g.engine, g.state) });
@@ -63,14 +63,15 @@ function tripMinutes(pos, cells) {
   return Math.ceil(t);
 }
 
-test('1. 真实流程：选来历 → 菜单打水（候选 6/1/1）：取 24 件（容器装满）、水源余数 24、时间 = 1 + 手算往返；再取被拒（装满）且状态不变；存读档复演 saveDigest 一致；守恒', async () => {
+test('1. 真实流程：选来历 → 菜单打水（候选 7/3/3）：取 24 件（容器装满）、水源余数 24、时间 = 1 + 手算往返；再取被拒（装满）且状态不变；存读档复演 saveDigest 一致；守恒', async () => {
   const { g, who, dir } = await boot('take-flow-');
   const m = takeMenu(g);
   const withAccess = Object.keys(tableOfKindRows(g, 'place')).filter((id) => tableOfKindRows(g, 'place')[id].accessStock !== undefined).sort();
-  assert.deepEqual([m.slots.point.length, m.slots.stock.length, m.slots.method.length], [6, 1, 1]);
-  assert.deepEqual([...m.slots.point], withAccess, '取用点只列带 accessStock 的行（5 口井 + 河湾码头）');
-  assert.deepEqual([...m.slots.stock], [STOCK]);
-  assert.deepEqual([...m.slots.method], [METHOD]);
+  assert.deepEqual([m.slots.point.length, m.slots.stock.length, m.slots.method.length], [7, 3, 3]);
+  // 李白 12-06 批 G：带 accessStock 的行（5 口井 + 河湾码头）照列，另加人此刻站在其中的存量单元（开局落脚处所在的镇地面，有土、柴可取）。
+  assert.deepEqual(m.slots.point.filter((p) => withAccess.includes(p)), withAccess);
+  assert.deepEqual(m.slots.point.filter((p) => !withAccess.includes(p)), ['loc_bs']);
+  assert.ok(m.slots.stock.includes(STOCK) && m.slots.method.includes(METHOD), '水与取水法在列（另有地表的土、柴与对应取法，李白 12-06 批 G）');
   assert.deepEqual({ ...m.numbers.minutes }, { min: 1, max: 480, unit: 'minute' });
   const point = pointOf(g, who);
   assert.equal(point, 'bld_well_bs');

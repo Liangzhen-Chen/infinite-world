@@ -114,7 +114,7 @@ test('5. 分段等价：一次推一天与零碎分段推进，权威状态逐�
 test('6. 玩家打水也是到期落账；存读档复演逐字节一致', async () => {
   const { g, root, avatar } = await boot('act-save-', 0);
   const m = g.menu(null).affordances.find((x) => x.act === 'act_take_stock');
-  const r = g.act({ act: m.act, slots: { point: m.slots.point.indexOf(WELL), stock: 0, method: 0 }, numbers: { minutes: 5 } });
+  const r = g.act({ act: m.act, slots: { point: m.slots.point.indexOf(WELL), stock: m.slots.stock.indexOf('mat_water'), method: 0 }, numbers: { minutes: 5 } });
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.ok(water(g, avatar) > 0);
   const saved = saveSlot(g, 0);

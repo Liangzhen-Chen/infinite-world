@@ -5,6 +5,7 @@
 // 本文件不读盘（rules 层不许引 node:fs，world 数据由装配层 index.mjs 读入后传入），状态只经登记写者的初始化函数在一笔事务里建，或经复演重建。
 import { loadWorld, checkMaterials, ruleValue } from './registry.mjs';
 import { bakeFootprints, footprintsDigest, checkFootprints, checkBuildingRegions } from '../place/footprint.mjs';
+import { checkRouteSeasons } from '../travel/routes.mjs';
 import { bakeRegions, regionsDigest } from '../place/region-bake.mjs';
 import { bakeHeightfield, heightfieldDigest, groundStoreyAt, checkWorldSeed } from '../place/heightfield.mjs';
 import { makePathHandles } from '../../kernel/handles.mjs';
@@ -336,6 +337,8 @@ export function mountKernel(raw, caps, resume) {
   checkRecipeTable(engine);
   // 装配期核建筑与区域足迹（卷五 §4.1 规则 3、11；S2-G4a）：建筑须在父区域行足迹内、不与同父区域兄弟相交。
   checkBuildingRegions(engine);
+  // 装配期核路网封路季（12-04 盲审 Q1-11）：端点已在天气单元里的封路边，单元须有 seasonScheme。
+  checkRouteSeasons(engine);
   // 装配期核模拟分层表（S2-A1；卷二十七 §2.2 加载失败栏）。
   checkSimTiers(engine);
   // 开局：世界创建事务（genesisMinute 与时钟）→ 开局一步事务（openingMinute 与开放范围），都在 0 号快照之前、不进日志输入（卷十 R10-11.4、卷二十七 :742）；

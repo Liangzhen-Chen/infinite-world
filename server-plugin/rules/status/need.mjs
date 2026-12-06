@@ -185,6 +185,16 @@ function settledAt(engine, state, id, at) {
 }
 
 /**
+ * 新建的主体把亏空结算锚在建档这一刻（整拍之间建的，否则 settledAt 回退到上一整拍，出生就被整拍多扣一截）；恰在整拍上不用记，默认即对。
+ * @param {NeedEngine} engine @param {unknown} state @param {string} id @param {unknown} tx @param {number} at
+ */
+export function anchorNeedSettled(engine, state, id, tx, at) {
+  if (engine.needs.rows.length === 0) return;
+  const tick = Number(ruleValue(engine.docData, HEALTH.table, HEALTH.tickMinutes));
+  if (at % tick !== 0 && readPath(state, engine.P.needSettled(id)) === undefined) writePath(state, engine.P.needSettled(id), at, tx);
+}
+
+/**
  * 把一个主体的亏空结算到 at 这一刻（吃喝、睡眠起止之前调，使补的是此刻真实的亏空，不是上一整拍的）。已终止即不动；结算到致死线的当刻就死（commit 调 die）。
  * @param {NeedEngine} engine @param {unknown} state @param {string} id @param {unknown} tx @param {number} at
  */

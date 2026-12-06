@@ -135,8 +135,11 @@
  "why_plan_changed": {
   "label": "原料或条件变了，这次没做成"
  },
- "why_not_at_home": {
-  "label": "不在自己的住处，放不下"
+ "why_not_yours": {
+  "label": "这是别人的东西，你没有资格拿"
+ },
+ "why_not_in_container": {
+  "label": "不在你随身带的容器里，取不出"
  },
  "why_not_enough": {
   "label": "数量不够"
@@ -176,6 +179,9 @@
  },
  "why_overloaded": {
   "label": "背的东西太重，走不动"
+ },
+ "why_road_season_unknown": {
+  "label": "这条路有封路的季节，而那里的季节还没人记载，说不准能不能走"
  },
  "why_road_uncharted": {
   "label": "去那里的路还不知道"
@@ -5747,6 +5753,9 @@
  },
  "tf_account_contained": {
   "label": "装在容器里的东西"
+ },
+ "tf_take_point": {
+  "label": "能取用的地方"
  },
  "tf_account_worn": {
   "label": "穿着的东西"

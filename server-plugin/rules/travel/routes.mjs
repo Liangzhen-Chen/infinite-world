@@ -12,6 +12,7 @@ import { ruleValue, worldMemo } from '../load/registry.mjs';
 import { stateMemo } from '../../kernel/memo.mjs';
 import { vocabEntry } from '../economy/ledger.mjs';
 import { envAt } from '../time_env/env.mjs';
+import { cellOf } from '../time_env/season.mjs';
 
 /** @typedef {import('../time_env/env.mjs').EnvEngine & import('../economy/ledger.mjs').LedgerEngine & {bake: {placeTree: {parentOf: ReadonlyMap<string, string | null>}}}} RouteEngine */
 /** 一条边：去向、加权长度（定点平方标度下的"长度单位"）、封路季序号。 @typedef {Readonly<{to: string, length: bigint, closed: readonly number[]}>} Edge */
@@ -21,7 +22,12 @@ const MODE = 'routeMode';
 const UNIT_M = 'routeLengthUnitM';
 const SEASON_FAMILY = 'season';
 const SEASON_KEY = 'env.season';
-const UNKNOWN_SEASON = 'E-DIM-UNKNOWN-READ';
+
+/** 封路季的边端点读不出季节（那里没有气象单元）：不猜通断，由 roadBetween 收成结构化的「未知」，不当崩溃抛出。 */
+class SeasonUnknown extends Error {
+  /** @param {string} place @param {readonly string[]} gaps */
+  constructor(place, gaps) { super(`season at ${place} unknown, cannot tell whether a seasonally closed route is open: ${gaps.join(', ')}`); this.place = place; this.gaps = gaps; }
+}
 const GRAPH_MEMO = 'rules/travel/routes.mjs#graph';
 const DIST_MEMO = 'rules/travel/routes.mjs#distances';
 
@@ -58,12 +64,30 @@ function seasonOrders(engine, state) {
     let order = seen.get(place);
     if (order === undefined) {
       const fact = envAt(engine, state, place, minute)[SEASON_KEY];
-      if (fact?.known !== true) throw new KernelError(UNKNOWN_SEASON, {}, `season at ${place} unknown, cannot tell whether a seasonally closed route is open: ${String(fact?.gaps.join(', '))}`);
+      if (fact?.known !== true) throw new SeasonUnknown(place, fact === undefined ? [] : [...fact.gaps]);
       order = Number(Object(vocabEntry(engine, SEASON_FAMILY, String(Object(fact.value).season))).order);
       seen.set(place, order);
     }
     return order;
   };
+}
+
+/**
+ * kernelApi checkRouteSeasons：装配期（rules/load/mount.mjs）核路网里写了封路季的边——端点已落在某个天气单元之内的，那个单元必须填了 seasonScheme，否则开局即拒（数据缺口在加载期暴露，不留到寻路时）。
+ * “已建”指单元填了气候数据（有 phaseOffset 或 termScheme）；端点没有天气单元、或单元还是空壳（外省尚未建气象数据）的不在此核，寻路时按未知处理（roadBetween 返回 {unknown}）。
+ * @param {RouteEngine & import('../time_env/season.mjs').SeasonEngine} engine
+ */
+export function checkRouteSeasons(engine) {
+  const rows = Object(Object(engine.registry.tables.get(engine.bake.placeTree.kind)).rows);
+  for (const [from, edges] of graphOf(engine)) {
+    for (const e of edges.filter((x) => x.closed.length > 0)) {
+      for (const place of [from, e.to]) {
+        const cell = cellOf(engine, place);
+        const built = cell !== null && ['phaseOffset', 'termScheme'].some((d) => Object(rows[cell])[d] !== undefined);
+        if (cell !== null && built && typeof Object(rows[cell]).seasonScheme !== 'string') throw new KernelError('E-DIM-STRUCT-FIELD', {}, `route ${from} - ${e.to} is closed in some seasons, but its weather cell ${cell} (covering ${place}) has no seasonScheme`);
+      }
+    }
+  }
 }
 
 /**
@@ -125,18 +149,27 @@ export const adjacentByRoad = (engine, place) => (graphOf(engine).get(place) ?? 
 
 /**
  * from 走路网到 to 的最短路（按此刻各地季节）：metres 是米数（定点标度 fixedScale），path 是途经地点（含两端）；走不到为 null。只读。
+ * 最短路经过的封路季边，端点读不出季节（没有气象单元）时不猜通断，返回 {unknown: 缺口}，调用方当「暂时说不准能不能走」处理，不是崩溃也不是走不到。
  * 结果按两端记在本份状态里（stateMemo），连同这次寻路读过的各地季节序号；复用前逐地重读，季节（即封路与否）一样才复用——按状态建键，不随日数增长。
- * @param {RouteEngine} engine @param {object} state @param {string} from @param {string} to @returns {{metres: bigint, path: string[]} | null}
+ * @param {RouteEngine} engine @param {object} state @param {string} from @param {string} to @returns {{metres: bigint, path: string[], unknown?: undefined} | {unknown: readonly string[], metres?: undefined, path?: undefined} | null}
  */
 export function roadBetween(engine, state, from, to) {
   const graph = graphOf(engine);
-  const { found } = stateMemo(state, engine, [DIST_MEMO, from, to], () => {
-    const orderAt = seasonOrders(engine, state);
-    /** @type {Map<string, number>} */
-    const read = new Map();
-    const path = shortest(graph, from, to, (place) => { const order = orderAt(place); read.set(place, order); return order; });
-    return { found: path, read };
-  }, [['genesis']], { valid: ({ read }) => { const orderAt = seasonOrders(engine, state); return [...read].every(([place, order]) => orderAt(place) === order); } });
+  /** @type {{found: {length: bigint, path: string[]} | null, read: Map<string, number>}} */
+  let memo;
+  try {
+    memo = stateMemo(state, engine, [DIST_MEMO, from, to], () => {
+      const orderAt = seasonOrders(engine, state);
+      /** @type {Map<string, number>} */
+      const read = new Map();
+      const path = shortest(graph, from, to, (place) => { const order = orderAt(place); read.set(place, order); return order; });
+      return { found: path, read };
+    }, [['genesis']], { valid: ({ read }) => { const orderAt = seasonOrders(engine, state); return [...read].every(([place, order]) => orderAt(place) === order); } });
+  } catch (e) {
+    if (e instanceof SeasonUnknown) return { unknown: e.gaps };
+    throw e;
+  }
+  const { found } = memo;
   if (found === null) return null;
   const unitM = fixedUnits(Number(ruleValue(engine.docData, TRAVEL, UNIT_M)));
   const scale = fixedScale();
