@@ -21,7 +21,7 @@ import { wearOnce } from '../item/wear.mjs';
 import { ownedCount } from '../economy/surplus.mjs';
 import { LEDGER, FAM, openAccount, post, resourceRow, accountsOf, lotSpot, parseAccount, physicalItemOf, postStockTake, stockTakeAvailable, stockTakePiece, stockTakeRule, takeableMaterials, takePairOfMaterial, takePairs, vocabEntry, countNumber, minQty, qtyOf } from '../economy/ledger.mjs';
 import { placeChainOf, zoneAt } from './zone.mjs';
-import { heapQuantity, openGrowth } from './regrowth.mjs';
+import { heapQuantity, isCropPlot, openGrowth } from './regrowth.mjs';
 
 /** 本文件读的 engine 字段：账本要的（LedgerEngine）、位置与往返要的（TripEngine）加烘焙层地点树。 @typedef {import('../economy/ledger.mjs').LedgerEngine & import('../travel/trip.mjs').TripEngine & {bake: {placeTree: {kind: string, byLevel: readonly string[], parentOf: ReadonlyMap<string, string | null>}}}} StockEngine */
 
@@ -496,6 +496,21 @@ export function drawHere(engine, state, actor, place, d, skip) {
   const room = roomFor(engine, state, actor, d.product, d.matter, skip);
   return takeHere(engine, state, actor, place, d, room, room < roomFor(engine, state, actor, d.product, d.matter));
 }
+
+/**
+ * 居民看得见、值得当作取用点的存量（drawnAt 去掉庄稼没熟或收光的田）：农田里庄稼熟没熟、剩多少是看得见的，不能当作白取得到的去处（决策层算去处、白取品、绕路都读它）；野生堆枯没枯仍走到现场才知道。
+ * @param {StockEngine} engine @param {object} state @param {string} place @returns {ReadonlyArray<ReturnType<typeof drawnAt>[number]>}
+ */
+export function drawnVisible(engine, state, place) {
+  const draws = drawnAt(engine, state, place);
+  return draws.length === 0 || !isCropPlot(engine, state, place) ? draws : draws.filter((d) => heapAvailable(engine, state, place, d) >= 1n);
+}
+
+/**
+ * 这处取用点此刻看不作去路：有取用物但全是庄稼没熟或收光的田（drawnVisible 空）。记忆里记着这处能补某条需要时，决策层用它判断那条记忆是不是真有去路。
+ * @param {StockEngine} engine @param {object} state @param {string} place @returns {boolean}
+ */
+export const drawnHidden = (engine, state, place) => drawnAt(engine, state, place).length > 0 && drawnVisible(engine, state, place).length === 0;
 
 /**
  * 站在取用点上看，这处的这种存量现有几件（件数，BigInt；没有配对为 0）。只读，不算负重与取用计划。

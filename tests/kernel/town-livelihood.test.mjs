@@ -50,8 +50,10 @@ const available = (g) => stockTakeAvailable(g.engine, g.state, OATS);
 const reap = (g, actor, minutes) => g.submitProposal({ effects: [{ op: 'take', actor, place: FIELD, stock: 'mat_oat', method: 'hmethod_reap', effortMinutes: minutes }] });
 /** 走到 place；居民自己拿主意时手上可能有事（E-ACT-BUSY），等他忙完再走。 */
 const walk = (g, who, place) => {
+  if (placeOf(g.engine, g.state, who) === place) return;
   let r = g.submitProposal({ effects: [{ op: 'walk', actor: who, place }] });
   for (let i = 0; i < 100 && r.code === 'E-ACT-BUSY'; i += 1) { g.advance(30); r = g.submitProposal({ effects: [{ op: 'walk', actor: who, place }] }); }
+  if (r.ok !== true && placeOf(g.engine, g.state, who) === place) return; // 等的时候他自己已经走到了
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(placeOf(g.engine, g.state, who), place);
 };
