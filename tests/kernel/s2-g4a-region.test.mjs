@@ -225,3 +225,51 @@ test('7 加载核对：建筑格落在同父区域兄弟上即 E-GRID-SIBLING-OV
   const outside = regions.rows.find((id) => id !== parent && !placeTree.ancestorsOf(id).includes(parent));
   assert.throws(() => mountKernel(clone(raw), caps('s2g4a-sib2-', { bakes: { grid: reassign(outside) } })), code('E-GRID-FOOTPRINT-OUTSIDE-PARENT'));
 });
+
+test('8 父足迹先包住子孙（线 10 方案乙）：子区域的种子在父行目标面积之外时，父行按最近优先接着长到盖住它，不报出父足迹；子孙建筑所占格同样要包住；只长到盖住为止', () => {
+  // a 目标 1 格、种子 (1,1)；它的子行 a1 种子在 (4,1)，离 a 种子 3 格（距离平方 9）。去掉这条规则，a 只有 1 格，a1 即 E-GRID-FOOTPRINT-OUTSIDE-PARENT。
+  const rows = [row('a', 'r', { coord: at(1, 1), targetAreaM2: CELL * CELL }), row('a1', 'a', { coord: at(4, 1), targetAreaM2: CELL * CELL }), row('b', 'r', { coord: at(8, 6) })];
+  const plan = planRegions(fixture(rows));
+  assert.deepEqual(plan.errors, []);
+  const fp = footprints(plan);
+  const all = new Set([...fp.get('a'), ...fp.get('a1')]);
+  assert.ok(fp.get('a1').has('4,1'), '子行占自己的种子格');
+  // 最近优先只长到盖住为止：a 的每一格到 a 种子的距离平方都不超过 9；距离平方小于 9 的格一个不缺（盘内先满）。
+  const d2 = (k) => { const [x, y] = k.split(',').map(Number); return (x - 1) ** 2 + (y - 1) ** 2; };
+  for (const k of all) assert.ok(d2(k) <= 9, `${k} 超出最近优先该到的范围`);
+  for (let x = 0; x < BOX.cellsX; x += 1) for (let y = 0; y < BOX.cellsY; y += 1) if (d2(`${x},${y}`) < 9) assert.ok(all.has(`${x},${y}`), `${x},${y} 应在 a 里`);
+  // 打乱存放顺序逐格相同。
+  assert.deepEqual(planRegions(fixture([rows[2], rows[1], rows[0]])), plan);
+  // 子孙的建筑所占格（孙行 a1 的建筑压着 (5,1)）也要包住：a 长到含 (5,1)，那格留给 a1 的建筑（a1 自己的足迹里）。
+  const withBld = planRegions(fixture([rows[0], { ...rows[1], occupied: [[0, 5, 1]] }, rows[2]]));
+  assert.deepEqual(withBld.errors, []);
+  const fb = footprints(withBld);
+  assert.ok(new Set([...fb.get('a'), ...fb.get('a1')]).has('5,1'));
+});
+
+test('8b 父足迹包不住子孙即报错：要包的格是兄弟的种子、出了祖父足迹、或被兄弟的作者 boundary 隔开长不到', () => {
+  const errs = (rows) => planRegions(fixture(rows)).errors.map((e) => `${e.code}:${e.id}`);
+  const a = row('a', 'r', { coord: at(1, 1), targetAreaM2: CELL * CELL });
+  assert.ok(errs([a, row('a1', 'a', { coord: at(4, 1) }), row('b', 'r', { coord: at(4, 1) })]).includes('E-GRID-SIBLING-OVERLAP:a'));
+  assert.ok(errs([a, row('a1', 'a', { coord: at(40, 40) })]).includes('E-GRID-FOOTPRINT-OUTSIDE-PARENT:a'));
+  // b 的作者 boundary 是整列 x=3 的墙，a 在西、a1 的种子 (6,1) 在东：a 长不过去。
+  assert.ok(errs([a, row('a1', 'a', { coord: at(6, 1) }), row('b', 'r', { boundary: [{ x0: 3, x1: 4, y0: 0, y1: BOX.cellsY }] })]).includes('E-GRID-FOOTPRINT-OUTSIDE-PARENT:a'));
+});
+
+test('8c 真实世界：带建筑的区域行可以挂在带建筑的区域行下（坊在镇下），烘焙几何里每个区域行的外包框都在其区域父行的外包框内', () => {
+  const raw = rawWorld();
+  const { engine } = mountKernel(clone(raw), caps('s2g4a-ward-'));
+  const { placeTree, footprints: fps, regions } = engine.bake;
+  const geo = (id) => regions.geometryOf(id) ?? undefined;
+  const hasBuildings = (id) => (placeTree.childrenOf.get(id) || []).some((c) => fps.cellsOf(c).length > 0);
+  const regionIds = Object.keys(placeDoc(raw).rows).filter((id) => geo(id) !== undefined);
+  // 前提：数据里有这种两层（不认具体 id）。
+  assert.ok(regionIds.some((id) => hasBuildings(id) && geo(String(placeTree.parentOf.get(id))) !== undefined && hasBuildings(String(placeTree.parentOf.get(id)))), '前提：有带建筑的区域行挂在带建筑的区域行下');
+  for (const id of regionIds) {
+    const p = placeTree.parentOf.get(id);
+    if (typeof p !== 'string' || geo(p) === undefined) continue;
+    const [ax0, ay0, ax1, ay1] = geo(id).bbox;
+    const [bx0, by0, bx1, by1] = geo(p).bbox;
+    assert.ok(ax0 >= bx0 && ay0 >= by0 && ax1 <= bx1 && ay1 <= by1, `${id} 的外包框在父行 ${p} 之内`);
+  }
+});
