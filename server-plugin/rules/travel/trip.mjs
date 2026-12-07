@@ -54,6 +54,19 @@ function squaredCellsTo(engine, state, subject, place, a) {
 }
 
 /**
+ * subject 此刻站的地点与 place 是否在同一聚落（两端都有统治组织、同一个、且是聚落组织）；subject 没站在任何已知地点即拒（读不出位置不当作不在）。
+ * 菜单候选（取用点只列走得到的）与往返算法共用这一处判据，所以菜单说得出的就是 localTrip 不会以「不在同一聚落」拒的。
+ * @param {TripEngine} engine @param {object} state @param {string} subject @param {string} place @returns {boolean}
+ */
+export function withinSettlement(engine, state, subject, place) {
+  const here = zoneAt(engine, state, dim(engine, state, kindOfEntity(engine, state, subject), subject, POS_DIM).value);
+  if (here === null) throw refuse(`${subject} is not standing in any known place`, { reason: 'why_no_place' });
+  const home = governorOf(engine, state, here);
+  const there = governorOf(engine, state, place);
+  return home !== null && there !== null && home.org === there.org && isSettlementOrg(engine, state, home.org);
+}
+
+/**
  * 同一聚落内从 subject 此刻的位置到 place 的平方格距；两端无主、不同聚落即拒（不瞬移）；已在 place 里为 null。往返与单程同用这一处。
  * @param {TripEngine} engine @param {object} state @param {string} subject @param {string} place @returns {bigint | null}
  */
@@ -64,7 +77,7 @@ function cellsWithinSettlement(engine, state, subject, place) {
   const home = governorOf(engine, state, here);
   const there = governorOf(engine, state, place);
   if (home === null || there === null) throw refuse(`${subject} at ${here} and ${place}: no governing settlement on one side, the road between is not charted`, { reason: 'why_road_uncharted' });
-  if (home.org !== there.org || !isSettlementOrg(engine, state, home.org)) throw refuse(`${subject} at ${here} and ${place}: not in the same settlement, too far to fetch and return`, { reason: 'why_too_far' });
+  if (!withinSettlement(engine, state, subject, place)) throw refuse(`${subject} at ${here} and ${place}: not in the same settlement, too far to fetch and return`, { reason: 'why_too_far' });
   if (placeChainOf(engine, state, pos).includes(place)) return null;
   return squaredCellsTo(engine, state, subject, place, pos);
 }

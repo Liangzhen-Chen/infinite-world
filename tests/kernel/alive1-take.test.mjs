@@ -63,13 +63,19 @@ function tripMinutes(pos, cells) {
   return Math.ceil(t);
 }
 
-test('1. 真实流程：选来历 → 菜单打水（候选 7/3/3）：取 24 件（容器装满）、水源余数 24、时间 = 1 + 手算往返；再取被拒（装满）且状态不变；存读档复演 saveDigest 一致；守恒', async () => {
+test('1. 真实流程：选来历 → 菜单打水（候选 = 本聚落取用点 + 脚下存量单元 / 3 / 3）：取 24 件（容器装满）、水源余数 24、时间 = 1 + 手算往返；再取被拒（装满）且状态不变；存读档复演 saveDigest 一致；守恒', async () => {
   const { g, who, dir } = await boot('take-flow-');
   const m = takeMenu(g);
   const withAccess = Object.keys(tableOfKindRows(g, 'place')).filter((id) => tableOfKindRows(g, 'place')[id].accessStock !== undefined).sort();
-  assert.deepEqual([m.slots.point.length, m.slots.stock.length, m.slots.method.length], [7, 3, 3]);
-  // 李白 12-06 批 G：带 accessStock 的行（5 口井 + 河湾码头）照列，另加人此刻站在其中的存量单元（开局落脚处所在的镇地面，有土、柴可取）。
-  assert.deepEqual([...m.slots.point], [...withAccess, 'loc_bs'].sort());
+  // 李白 12-06 批（线 5 B3）：带 accessStock 的点只列人走得到一趟往返的——人所在聚落（governorOf 同一个聚落组织）的；别的聚落的井不列（planTake 的 localTrip 本来就拒）。
+  const org = governorOf(g.engine, g.state, zoneAt(g.engine, g.state, dim(g.engine, g.state, 'person', who, 'pos').value)).org;
+  const local = withAccess.filter((id) => governorOf(g.engine, g.state, id)?.org === org);
+  const foreign = withAccess.filter((id) => !local.includes(id));
+  assert.ok(local.length > 0 && foreign.length > 0, '前提：世界里既有本聚落的取用点，也有别的聚落的');
+  assert.deepEqual([m.slots.point.length, m.slots.stock.length, m.slots.method.length], [local.length + 1, 3, 3]);
+  // 带设施的本聚落取用点，另加人此刻站在其中的存量单元（开局落脚处所在的镇地面，有土、柴可取）。
+  assert.deepEqual([...m.slots.point], [...local, 'loc_bs'].sort());
+  assert.deepEqual(foreign.filter((id) => m.slots.point.includes(id)), [], '别的聚落的井不得出现在菜单里');
   // 李白 12-06 批 G：取用对象与取用法按代号序精确列出——水，另加地表的橡木柴、陶土；取水法，另加挖掘、拾柴。
   assert.deepEqual([...m.slots.stock], ['mat_oak', 'mat_potter_clay', STOCK]);
   assert.deepEqual([...m.slots.method], [METHOD, 'hmethod_excavate', 'hmethod_gather_wood']);

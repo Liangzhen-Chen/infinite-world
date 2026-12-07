@@ -18,6 +18,7 @@
    {"export": "rules/travel/circle.mjs#circleRuleOf", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/travel/circle.mjs#circlesOf", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/travel/trip.mjs#localTrip", "callerFiles": ["rules/place/resource-field.mjs"], "acceptsState": true},
+   {"export": "rules/travel/trip.mjs#withinSettlement", "callerFiles": ["rules/act/catalog.mjs"], "acceptsState": true},
    {"export": "rules/travel/position.mjs#landSeedKey", "callerFiles": ["rules/travel/trip.mjs"], "acceptsState": true},
    {"export": "kernel/det-math.mjs#fixedSqrtInt", "callers": ["rules"], "acceptsState": false}
   ]

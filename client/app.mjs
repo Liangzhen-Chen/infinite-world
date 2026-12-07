@@ -116,6 +116,34 @@ export async function mount(caps) {
     }
     main.append(c);
   }
+  /** @type {Map<string, {kind: string, grams: number}>} 本次 view 回复给的物理资源计量（resource → 种类与每件克数；每次重画前换成这一次的） */
+  let measures = new Map();
+  /** @type {Set<string>} 正在自动续跑的动作（actionId）；点「停止」即移出，续跑循环见到就收手 */
+  const looping = new Set();
+  /**
+   * 一个资源的数量按其计量显示（layout.measures 给各计量种类的单位词与换算）：散料数量 × 每件克数换成总量、够一个大单位就换大单位（两位小数），成件的就是件数；
+   * 没有计量（不是物品的份额、权益）或 layout 没有该种类的写法时原样显示数。 @param {string} resource @param {string | number} v
+   * @returns {{text: string, unit: string | null}}
+   */
+  const amountOf = (resource, v) => {
+    const m = measures.get(resource);
+    const spec = m === undefined ? undefined : layout.measures?.[m.kind];
+    if (m === undefined || spec === undefined || !isCount(v)) return { text: String(v), unit: null };
+    const total = spec.scaled === true ? Number(v) * m.grams : Number(v);
+    if (spec.large !== undefined && total >= spec.per) return { text: String(Math.round((total / spec.per) * 100) / 100), unit: spec.large };
+    return { text: String(Math.round(total * 100) / 100), unit: spec.small };
+  };
+  /** 数量节点：data-value 是原数（测试与脚本读它），文字按计量显示，单位词经语言包。 @param {string} resource @param {string | number} v */
+  const amountNode = (resource, v) => {
+    const out = el('span');
+    const n = num('span', /** @type {any} */ (v));
+    const shown = amountOf(resource, v);
+    n.textContent = shown.text;
+    out.append(n);
+    if (shown.unit !== null) out.append(' ', named('span', shown.unit));
+    return out;
+  };
+
   // 最近一次操作的反馈（成败、原因、用时），样式上固定在窗口底部。
   const feedback = el('div', { cls: 'feedback' });
   feedback.setAttribute('role', 'status');
@@ -198,6 +226,8 @@ export async function mount(caps) {
       n.textContent = format[col.kind](v, col);
       return n;
     }
+    // 物理资源的数量（col.by 指同一行里资源代号的路径）：按计量显示。
+    if (col.kind === 'amount' && isCount(v)) return amountNode(String(at(r, col.by)), v);
     if (col.kind === 'code' && typeof v === 'string') return named('span', v);
     if (col.kind === 'flag' && v === true) return named('span', col.token);
     return null;
@@ -314,10 +344,13 @@ export async function mount(caps) {
         const indexReads = [];
         /** @type {Map<string, any>} */
         const selects = new Map();
+        /** @type {Array<() => void>} 所选候选变了要跟着变的东西（默认量、数量的单位提示） */
+        const picked = [];
         for (const [slot, cands] of Object.entries(a.slots)) {
           const label = el('label', { code: slot });
           const select = el('select', { code: slot });
           selects.set(slot, select);
+          select.addEventListener('change', () => { for (const f of picked) f(); });
           cands.forEach((/** @type {string} */ id, /** @type {number} */ i) => {
             const text = described.get(id);
             const opt = text === undefined ? named('option', id) : el('option', { code: id });
@@ -329,8 +362,35 @@ export async function mount(caps) {
             opt.dataset.value = String(i);
             select.append(opt);
           });
+          // 候选很多（如想要的货全部物理资源）：旁注里有 pin 的（手边有的、此地有人挂的）按 layout.pins 的次序归到各自的分组置前，下拉前加搜索框按显示名筛；
+          // 只是整理与收窄显示，服务端候选与核对不变，不限制想要什么。
+          const pinned = a.notes?.[slot]?.map((/** @type {any} */ n) => n.pin ?? null);
+          if (pinned?.some((/** @type {unknown} */ p) => p !== null)) {
+            const options = Array.from(select.options);
+            const grouped = Object.entries(layout.pins ?? {}).flatMap(([kind, token]) => {
+              const mine = options.filter((o, i) => pinned[i] === kind);
+              if (mine.length === 0) return [];
+              const grp = el('optgroup', { code: String(token) });
+              grp.label = labels.labelOf(String(token)).text;
+              grp.append(...mine);
+              return [grp];
+            });
+            select.prepend(...grouped);
+          }
           restoreChoice(select, drafts.get(a.act)?.get(slot));
-          label.append(named('span', slot), select);
+          label.append(named('span', slot));
+          if (cands.length >= (layout.searchFrom ?? Infinity)) {
+            const search = el('input', { code: layout.searchToken });
+            search.type = 'search';
+            search.addEventListener('input', () => {
+              const q = search.value.trim().toLowerCase();
+              for (const opt of Array.from(select.options)) opt.hidden = opt.disabled || (q !== '' && !String(opt.textContent).toLowerCase().includes(q));
+              if (select.selectedOptions[0]?.hidden) select.value = String(Array.from(select.options).find((o) => !o.hidden)?.value ?? select.value);
+              for (const f of picked) f();
+            });
+            label.append(search);
+          }
+          label.append(select);
           card.append(label);
           slotReads.push(() => [slot, String(select.selectedOptions[0]?.dataset.code)]);
           indexReads.push(() => [slot, Number(select.value)]);
@@ -360,21 +420,63 @@ export async function mount(caps) {
           const typed = Number(drafts.get(a.act)?.get(name)?.value ?? spec.min);
           input.value = String(typed >= spec.min && typed <= spec.max ? typed : spec.min);
           label.append(named('span', name), input, named('span', spec.unit));
+          // 这个数是所选资源的件数（spec.of）：旁边按该资源的计量显示总量（g / kg / 件）；数据说的件数不变。
+          const hint = spec.of === undefined ? null : el('span', { cls: 'amount' });
+          if (hint !== null) label.append(hint);
+          const showHint = () => {
+            if (hint === null) return;
+            const resource = a.slots[spec.of]?.[Number(selects.get(spec.of)?.value)];
+            const shown = resource === undefined ? null : amountOf(String(resource), input.value);
+            if (shown === null || shown.unit === null) { hint.replaceChildren(); return; }
+            const amount = el('span');
+            amount.textContent = `${shown.text} `;
+            hint.replaceChildren(amount, named('span', shown.unit));
+          };
+          // 服务端给的默认量（a.suggest：随所选候选变）：一餐的量，不是最小的 1；给不出的退回槽的下限或上次填的。
+          const sg = a.suggest?.[name];
+          const suggested = () => {
+            if (sg === undefined) return;
+            const v = sg.values[Number(selects.get(sg.by[0])?.value)]?.[sg.by.length > 1 ? Number(selects.get(sg.by[1])?.value) : 0];
+            if (typeof v === 'number' && v >= spec.min && v <= spec.max) input.value = String(v);
+          };
+          picked.push(() => { suggested(); showHint(); });
+          input.addEventListener('input', showHint);
+          suggested();
+          showHint();
           card.append(label);
           numReads.push(() => [name, Number(input.value)]);
         }
         const submit = named('button', block.submit);
         submit.type = 'submit';
         card.append(submit);
+        // 续跑中的动作（a.resumable，如静待重塑）：一次请求只推进一段，界面在还没完时自己接着再发，玩家点一次即可；旁边给「停止」，每段之间都能打断、看记录栏。
+        if (looping.has(a.actionId)) {
+          const stop = named('button', layout.stop);
+          stop.type = 'button';
+          stop.addEventListener('click', () => { looping.delete(a.actionId); stop.remove(); });
+          card.append(stop);
+        }
         card.addEventListener('submit', async (/** @type {any} */ ev) => {
           ev.preventDefault();
-          const body = { payload: 'act', act: a.act, actionId: a.actionId, ...(stateSeq === undefined ? {} : { stateSeq }), targets: Object.fromEntries(slotReads.map((f) => f())), slots: Object.fromEntries(indexReads.map((f) => f())), numbers: Object.fromEntries(numReads.map((f) => f())) };
-          const raw = await send('menu', body);
-          if (raw === null) return;
-          const reply = json(raw);
-          record(a.act, reply);
-          await refresh();
-          if (reply.code === STALE) setNotice('stale');
+          if (a.resumable === true) looping.add(a.actionId);
+          try {
+            for (;;) {
+              const body = { payload: 'act', act: a.act, actionId: a.actionId, ...(stateSeq === undefined ? {} : { stateSeq }), targets: Object.fromEntries(slotReads.map((f) => f())), slots: Object.fromEntries(indexReads.map((f) => f())), numbers: Object.fromEntries(numReads.map((f) => f())) };
+              const raw = await send('menu', body);
+              if (raw === null) return;
+              const reply = json(raw);
+              record(a.act, reply);
+              const view = await refresh();
+              if (reply.code === STALE) { setNotice('stale'); return; }
+              // 续：还在跑（动作还在菜单里）、这一段确实推进了（没推进就停，防空转）、没被点停止。
+              const again = a.resumable === true && reply.result === RESULT_OK && reply.advancedMinutes > 0 && looping.has(a.actionId)
+                && Array.isArray(view?.menu) && view.menu.some((/** @type {any} */ m) => m.actionId === a.actionId);
+              if (!again) return;
+            }
+          } finally {
+            // 自然收尾（动作不在菜单了、没推进、出错）：重画一次，卡片上不再留「停止」键；是玩家点的停止则键已摘掉。
+            if (looping.delete(a.actionId)) await refresh();
+          }
         });
         group.append(card);
       }
@@ -464,14 +566,16 @@ export async function mount(caps) {
   /** 重发 view，按 layout 整页重画（不缓存上一次的回复）。 */
   const refresh = async () => {
     const raw = await send('menu', { payload: 'ui', command: 'view' });
-    if (raw === null) return;
+    if (raw === null) return null;
     const view = json(raw);
     if (view.result !== 'ok') {
       record(layout.title, view);
-      return;
+      return null;
     }
     stateSeq = typeof view.stateSeq === 'number' ? view.stateSeq : undefined;
+    measures = new Map((Array.isArray(view.measures) ? view.measures : []).map((/** @type {any} */ m) => [m.resource, m]));
     for (const b of layout.blocks) draw[b.kind](b, view);
+    return view;
   };
 
   for (const b of layout.blocks) if (b.kind === 'save') draw.save(b, null);

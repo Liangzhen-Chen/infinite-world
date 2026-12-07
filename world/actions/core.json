@@ -30,7 +30,7 @@
   "shapeFrom": null, "sourceStrength": {},
   "basis": "等待：卷二 :1024–:1028（等待/推进走 menu，分钟数在数值参数）；上限照卷九 :324 rules.act.advanceMaxMinutes（主会话 11-26 裁定）；baseMinutes 0（瞬时，耗时由 time 原语给，活动记录 R9-1.3 本阶段未建）；可用条件只问行动者在不在世界里（actor.present：在世且有位置），玩家与居民一样（亮圳 2026-12-01 11:46 拆锁）；只给玩家看菜单由 menuOf 管"
  },
- "act_await_reshape": {"class": "acls_rest", "slots": {}, "capability": null, "requirement": null, "whenRX": "actor.reshaping", "consent": [], "answer": null, "intimate": false, "baseMinutes": 0, "workFromEdge": null, "stages": [], "resumable": false, "check": null, "effects": {"critical_failure": null, "failure": null, "partial": null, "success": [{"family": "eff_await_reshape", "params": {}}], "critical_success": null}, "backlash": [], "costRows": [], "skillGain": null, "decision": null, "menu": {"group": "menu_time", "order": 2}, "shapeFrom": null, "sourceStrength": {}, "basis": "总纲 §7.8.2 守恒慢重塑；李白 12-02 裁定 slow-reshape Q1–Q7 Q6：身毁期间只能等时间过去；亮圳 12-03 10:07：一次等待推进到苏醒，被外界打断即停（效果族 eff_await_reshape，没有时长槽、不受单次等待上限）"},
+ "act_await_reshape": {"class": "acls_rest", "slots": {}, "capability": null, "requirement": null, "whenRX": "actor.reshaping", "consent": [], "answer": null, "intimate": false, "baseMinutes": 0, "workFromEdge": null, "stages": [], "resumable": true, "check": null, "effects": {"critical_failure": null, "failure": null, "partial": null, "success": [{"family": "eff_await_reshape", "params": {}}], "critical_success": null}, "backlash": [], "costRows": [], "skillGain": null, "decision": null, "menu": {"group": "menu_time", "order": 2}, "shapeFrom": null, "sourceStrength": {}, "basis": "总纲 §7.8.2 守恒慢重塑；李白 12-02 裁定 slow-reshape Q1–Q7 Q6：身毁期间只能等时间过去；亮圳 12-03 10:07：一次等待推进到苏醒，被外界打断即停（效果族 eff_await_reshape，没有时长槽、不受单次等待上限）；12-06 盲审 Q1-1 李白批：玩家仍是点一次等到苏醒，但服务端每次请求只推进到下一个日界（resumable 为真：界面在还没醒时自动续发，旁有停止键），避免阻塞宿主主线程、浏览器超时"},
  "act_sleep": {
   "class": "acls_rest",
   "slots": {},
@@ -46,9 +46,9 @@
  "act_ingest_stock": {
   "class": "acls_consume",
   "slots": {
-   "point": {"kind": "code", "multi": false, "tableRow": "place", "filter": ["tf_stock_access"], "required": true},
+   "point": {"kind": "code", "multi": false, "tableRow": "place", "filter": ["tf_stock_here"], "required": true},
    "stock": {"kind": "code", "multi": false, "tableRow": "material", "filter": ["tf_takeable_stock"], "required": true},
-   "qty": {"kind": "number", "multi": false, "min": 1, "max": 9007199254740991, "unit": "count", "required": true}
+   "qty": {"kind": "number", "multi": false, "min": 1, "max": 9007199254740991, "unit": "count", "required": true, "suggest": {"kind": "serving", "from": ["point", "stock"]}}
   },
   "capability": null, "requirement": null,
   "whenRX": "actor.present",
@@ -109,7 +109,7 @@
   "class": "acls_work",
   "slots": {
    "goods": {"kind": "code", "multi": false, "ownAccount": true, "filter": ["tf_account_carried"], "required": true},
-   "qty": {"kind": "number", "multi": false, "min": 1, "max": 9007199254740991, "unit": "count", "required": true}
+   "qty": {"kind": "number", "multi": false, "min": 1, "max": 9007199254740991, "unit": "count", "required": true, "of": "goods"}
   },
   "capability": null, "requirement": null,
   "whenRX": "actor.present",
@@ -124,7 +124,7 @@
   "class": "acls_consume",
   "slots": {
    "goods": {"kind": "code", "multi": false, "ownAccount": true, "filter": ["tf_account_ingestible"], "required": true},
-   "qty": {"kind": "number", "multi": false, "min": 1, "max": 9007199254740991, "unit": "count", "required": true}
+   "qty": {"kind": "number", "multi": false, "min": 1, "max": 9007199254740991, "unit": "count", "required": true, "of": "goods", "suggest": {"kind": "serving", "from": ["goods"]}}
   },
   "capability": null, "requirement": null,
   "whenRX": "actor.present",
@@ -139,7 +139,7 @@
   "class": "acls_work",
   "slots": {
    "goods": {"kind": "code", "multi": false, "ownAccount": true, "filter": ["tf_account_put_down"], "required": true},
-   "qty": {"kind": "number", "multi": false, "min": 1, "max": 9007199254740991, "unit": "count", "required": true}
+   "qty": {"kind": "number", "multi": false, "min": 1, "max": 9007199254740991, "unit": "count", "required": true, "of": "goods"}
   },
   "capability": null, "requirement": null,
   "whenRX": "actor.present",
@@ -196,9 +196,9 @@
   "class": "acls_work",
   "slots": {
    "goods": {"kind": "code", "multi": false, "ownAccount": true, "filter": ["tf_account_carried"], "required": true},
-   "qty": {"kind": "number", "multi": false, "min": 1, "max": 9007199254740991, "unit": "count", "required": true},
+   "qty": {"kind": "number", "multi": false, "min": 1, "max": 9007199254740991, "unit": "count", "required": true, "of": "goods"},
    "want": {"kind": "code", "multi": false, "vocab": "resource", "filter": ["tf_resource_physical"], "required": true},
-   "wantQty": {"kind": "number", "multi": false, "min": 1, "max": 9007199254740991, "unit": "count", "required": true}
+   "wantQty": {"kind": "number", "multi": false, "min": 1, "max": 9007199254740991, "unit": "count", "required": true, "of": "want"}
   },
   "capability": null, "requirement": null,
   "whenRX": "actor.present",

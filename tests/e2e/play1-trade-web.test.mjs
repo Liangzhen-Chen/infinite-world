@@ -128,12 +128,19 @@ test('PLAY1 买卖：网页里看到同地居民挂单并应单成交、自己�
   assert.deepEqual(v.offers.map((/** @type {any} */ o) => [o.mine, o.give, o.want]), [[false, { resource: goods, qty: '2' }, { resource: money, qty: '1' }]]);
   const offerId = v.offers[0].id;
   const row = page.locator(`ul[data-code="${offersDef.token}"] li[data-code="${offerId}"]`);
-  assert.deepEqual(await row.locator('[data-code], [data-value]').evaluateAll((xs) => xs.map((x) => /** @type {HTMLElement} */ (x).dataset.code ?? /** @type {HTMLElement} */ (x).dataset.value)), [goods, '2', money, '1']);
+  // 数量按物理资源的计量显示（12-06 盲审 Q1-2，李白批）：每个数后跟一个单位词。单位按 layout.measures 与 view.measures 手算：散料乘每件克数、够一个大单位换大单位，成件的按件。
+  const unitOf = (/** @type {string} */ res, /** @type {number} */ n) => {
+    const m = v.measures.find((/** @type {any} */ x) => x.resource === res);
+    const spec = LAYOUT.measures[m.kind];
+    const total = spec.scaled ? n * m.grams : n;
+    return spec.large !== undefined && total >= spec.per ? spec.large : spec.small;
+  };
+  assert.deepEqual(await row.locator('[data-code], [data-value]').evaluateAll((xs) => xs.map((x) => /** @type {HTMLElement} */ (x).dataset.code ?? /** @type {HTMLElement} */ (x).dataset.value)), [goods, '2', unitOf(goods, 2), money, '1', unitOf(money, 1)]);
   const accept = tradeOf(v, (m) => Object.values(m.slots).some((c) => /** @type {string[]} */ (c).includes(offerId)));
   assert.ok(accept, '同地有别人的挂单即出应单');
   const [offerSlot] = Object.keys(accept.slots);
   const option = formOf(page, accept.act).locator(`select[data-code="${offerSlot}"] option[data-code="${offerId}"]`);
-  assert.equal(await option.textContent(), `${LABELS[goods].label} 2 ${LABELS[money].label} 1`);
+  assert.equal(await option.textContent(), `${LABELS[goods].label} 2 ${LABELS[unitOf(goods, 2)].label} ${LABELS[money].label} 1 ${LABELS[unitOf(money, 1)].label}`);
   await noCodes(page, '看到挂单后');
 
   // 4 应单：两腿按要约手算、全局守恒、要约成交，此地估值从未知变成 1 ÷ 2；挂单表空、应单卡消失。
@@ -162,8 +169,9 @@ test('PLAY1 买卖：网页里看到同地居民挂单并应单成交、自己�
   const card = formOf(page, postEntry.act);
   const [goodsSlot, wantSlot] = Object.keys(postEntry.slots);
   const [qtyName, wantQtyName] = Object.keys(postEntry.numbers);
-  await card.locator(`select[data-code="${goodsSlot}"]`).selectOption({ index: postEntry.slots[goodsSlot].indexOf(money) });
-  await card.locator(`select[data-code="${wantSlot}"]`).selectOption({ index: postEntry.slots[wantSlot].indexOf(goods) });
+  // 按候选编号（option 的 value）选，不按页面里的次序：想要的货里手边有的、此地有人挂的置前分组，页面次序与候选次序不再相同。
+  await card.locator(`select[data-code="${goodsSlot}"]`).selectOption({ value: String(postEntry.slots[goodsSlot].indexOf(money)) });
+  await card.locator(`select[data-code="${wantSlot}"]`).selectOption({ value: String(postEntry.slots[wantSlot].indexOf(goods)) });
   await card.locator(`input[data-code="${qtyName}"]`).fill('1');
   await card.locator(`input[data-code="${wantQtyName}"]`).fill('3');
   const posted = await submit(page, postEntry.act);
