@@ -66,7 +66,7 @@ const RAW = rawWorld();
 const BASE = mountKernel(clone(RAW), caps('s2g4b1-base-'));
 const SIDE = ruleOf(RAW, 'grid', 'regionCellM') / ruleOf(RAW, 'grid', 'cellM');
 const center = (r) => Math.floor(((r + r + 1) * SIDE) / 2); // 区格中心列（cellM 为 1 的世界数据，区格边长按细格数算）
-const colOf = (rx, ry) => ({ w: BASE.engine.bake.regions.w, x: center(rx), y: center(ry) });
+const colOf = (rx, ry) => ({ w: BASE.engine.bake.heightfield.w, x: center(rx), y: center(ry) });
 // 控制点由数据推出：区域行（层根除外）的形心与 anchorElevationM（卷五 :659）。
 const ROOT = placeDoc(RAW).gridSpaces[0].root;
 const controlRows = () => BASE.engine.bake.regions.rows.filter((id) => id !== ROOT && BASE.engine.bake.regions.geometryOf(id) !== null);

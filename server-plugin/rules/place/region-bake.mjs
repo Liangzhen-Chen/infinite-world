@@ -1,6 +1,6 @@
 // 区域足迹烘焙产物的读法（卷五 §4.1 规则 12、13 :499–:500；卷二十七 R27-4.13 :570 区格派生缓存不进存档与存档摘要、R27-5.9 :634 缓存从空重建结果相同；
 // S2-G4a 草案 §2.3，主会话 Q1 甲与产物公开格式）。产物 world/bake/grid-w0.json 由离线工具 tools/bake/build-grid.mjs 用 region-plan.mjs#planRegions 烘出、随仓库提交，
-// 装配层 index.mjs#capsOf 读入经 caps.bakes.grid 交 mountKernel；本文件只读它：核头里的输入摘要与算法版本（不符即拒绝开局 E-REPLAY-DIVERGE {bake: 'grid'}），
+// 装配层 index.mjs#capsOf 读入经 caps.bakes.grid 交 mountKernel（每个格空间一份 grid-w<w>.json，12-06 盲审 Q2-7 起可多份）；本文件只读它：核头里的输入摘要与算法版本（不符即拒绝开局 E-REPLAY-DIVERGE {bake: 'grid'}），
 // 核游程逐行铺满外包框、各行几何与游程算出的一致，再建只读索引挂 engine.bake.regions。不进 state、不进 doc_*、不进 saveDigest 与 dataPacksDigest。
 // 「某区格归哪行」全书只经本索引的 ownerAt（zone.mjs#zoneAt 是唯一对外入口）；面积、形心、外包矩形只经 geometryOf（regionGeometry 是唯一算法，工具写产物时也调它）。
 // 全程整数；常数只读 rules.grid；不认任何地点 id。
@@ -23,7 +23,7 @@ const isInt = (/** @type {unknown} */ v) => Number.isSafeInteger(v);
 const diverge = (/** @type {string} */ why) => new KernelError('E-REPLAY-DIVERGE', { bake: BAKE }, `region bake ${why}; rebuild with \`${REBUILD}\``);
 
 /** @typedef {{cells: number, bbox: readonly [number, number, number, number], centroid: readonly [number, number], areaM2: number}} RegionGeometry 区格数、外包矩形 [x0, y0, x1, y1]（区格序号，左闭右开）、形心（米）、面积（平方米） */
-/** @typedef {Readonly<{w: number, rows: readonly string[], ownerAt: (pos: unknown) => string | null, geometryOf: (id: string) => RegionGeometry | null}>} Regions */
+/** @typedef {Readonly<{spaces: readonly number[], rows: readonly string[], rowsOf: (w: number) => readonly string[], spaceOf: (id: string) => number | null, ownerAt: (pos: unknown) => string | null, geometryOf: (id: string) => RegionGeometry | null}>} Regions 各格空间号（升序）、全部区域行、某格空间的行、某行所在格空间、位置归属、几何 */
 
 /** @typedef {{n: bigint, sx: bigint, sy: bigint, x0: number, y0: number, x1: number, y1: number}} Acc 格数、各格中心以区格边长计的坐标之和的两倍（Σ(2x + 1)，即各格左右两边序号之和）、外包矩形 */
 /** 把矩形 [x0, x1) × [y0, y1) 并进累加器的外包矩形（累加器还没有格时直接取它）。 @param {Acc} a @param {number} x0 @param {number} y0 @param {number} x1 @param {number} y1 */
@@ -84,23 +84,71 @@ export function regionGeometry(regionCellM, rows, runs, parentOf) {
 }
 
 /**
- * 读产物、核摘要、建只读索引（开局与读档复演同样从空重建）。头里的 inputDigest 须等于当前世界数据划分输入（region-plan.mjs#regionInputOf，已含算法版本号与 regionCellM）的摘要，space 须是世界数据唯一的格空间；
- * 游程须逐行按 xStart 升序、首尾相接铺满外包框、行序号有效；regions 节须与游程算出的几何（regionGeometry）逐项相同。任一不合即 E-REPLAY-DIVERGE {bake: 'grid'}，提示重建命令。
- * ownerAt(pos)：位置（细格序号）所在区格归属的最深区域行；格空间不是产物所记的、位置不是格、或在外包框外为 null。
+ * 读产物、核摘要、建只读索引（开局与读档复演同样从空重建）。每个格空间一份产物（bakeDocs 是一份或一组；一份即只有一个格空间）：
+ * 头里的 inputDigest 须等于当前世界数据划分输入（region-plan.mjs#regionInputOf，已含算法版本号与 regionCellM）的摘要，header.space 须与世界数据同号格空间的外包框相同，
+ * 产物与世界数据的格空间一一对应（不多不少、w 不重）；游程须逐行按 xStart 升序、首尾相接铺满外包框、行序号有效；regions 节须与游程算出的几何（regionGeometry）逐项相同。
+ * 任一不合即 E-REPLAY-DIVERGE {bake: 'grid'}，提示重建命令。
+ * ownerAt(pos)：按 pos.w 找该格空间的索引，位置（细格序号）所在区格归属的最深区域行；格空间不是产物所记的、位置不是格、或在外包框外为 null。
+ * spaces 是各格空间号（升序）；rowsOf(w) 是该格空间的行表；spaceOf(id) 是区域行所在格空间号（不是区域行为 null）。
  * @param {{tables: Map<string, unknown>}} registry @param {Parameters<typeof regionInputOf>[1]} docData @param {Parameters<typeof regionInputOf>[2] & {parentOf: ReadonlyMap<string, string | null>}} placeTree
- * @param {{sha256Hex: (data: string, encoding: 'utf8') => string}} digestCap @param {unknown} bakeDoc caps.bakes.grid
+ * @param {{sha256Hex: (data: string, encoding: 'utf8') => string}} digestCap @param {unknown} bakeDocs caps.bakes.grid：一份产物或产物数组
  * @param {Parameters<typeof regionInputOf>[3]} footprints 建筑足迹（所占区格是划分输入的一部分）
  * @returns {Regions}
  */
-export function bakeRegions(registry, docData, placeTree, digestCap, bakeDoc, footprints) {
+export function bakeRegions(registry, docData, placeTree, digestCap, bakeDocs, footprints) {
   const input = regionInputOf(registry, docData, placeTree, footprints);
-  const doc = Object(bakeDoc);
+  const docs = (Array.isArray(bakeDocs) ? bakeDocs : [bakeDocs]).map(Object);
+  const inputDigest = regionInputDigest(digestCap, input);
+  const regionIds = new Set(input.rows.map((r) => r.id));
+  const cellF = fixedUnits(Number(ruleValue(docData, GRID, CELL_M)));
+  const sideF = fixedUnits(input.regionCellM);
+  if (docs.some((d) => Object(d.header).inputDigest !== inputDigest)) throw diverge('inputDigest does not match the current world data');
+  if (docs.length !== input.spaces.length || input.spaces.length === 0) throw diverge(`has ${docs.length} grid space file(s) but the world data has ${input.spaces.length} grid space(s)`);
+  /** @type {Map<number, {rows: readonly string[], ownerAt: (rx: number, ry: number) => string | null}>} */
+  const bySpace = new Map();
+  /** @type {Map<string, Readonly<RegionGeometry>>} */
+  const frozen = new Map();
+  /** @type {Map<string, number>} */
+  const spaceOfId = new Map();
+  for (const sp of input.spaces) {
+    const doc = docs.find((d) => Object(Object(d.header).space).w === sp.w);
+    if (doc === undefined || bySpace.has(sp.w)) throw diverge(`has no bake file for grid space ${sp.w}`);
+    const one = bakeSpace(sp, doc, regionIds, input.regionCellM, placeTree);
+    bySpace.set(sp.w, one);
+    for (const id of one.rows) {
+      if (spaceOfId.has(id)) throw diverge(`row ${id} appears in more than one grid space`);
+      spaceOfId.set(id, sp.w);
+    }
+    for (const [id, g] of Object.entries(one.geometry)) frozen.set(id, Object.freeze({ ...g, bbox: Object.freeze(g.bbox), centroid: Object.freeze(g.centroid) }));
+  }
+  const spaces = Object.freeze([...bySpace.keys()].sort((a, b) => a - b));
+  const rows = Object.freeze(spaces.flatMap((w) => bySpace.get(w)?.rows ?? []));
+  return Object.freeze({
+    spaces,
+    rows,
+    rowsOf: (/** @type {number} */ w) => bySpace.get(w)?.rows ?? Object.freeze([]),
+    spaceOf: (/** @type {string} */ id) => spaceOfId.get(id) ?? null,
+    ownerAt: (/** @type {unknown} */ pos) => {
+      const p = Object(pos);
+      const one = isObj(pos) && isInt(p.w) && isInt(p.x) && isInt(p.y) ? bySpace.get(p.w) : undefined;
+      if (one === undefined) return null;
+      const { x: rx, y: ry } = regionCellOf(cellF, sideF, p);
+      return one.ownerAt(rx, ry);
+    },
+    geometryOf: (/** @type {string} */ id) => frozen.get(id) || null,
+  });
+}
+
+/**
+ * 一个格空间的产物：核头、游程与几何，建按区格查归属的索引。
+ * @param {{w: number, box: {x0: number, y0: number, cellsX: number, cellsY: number}}} sp 世界数据里的格空间 @param {{header?: unknown, rows?: unknown, runs?: unknown, regions?: unknown}} doc 该格空间的产物
+ * @param {Set<string>} regionIds 全部区域行 @param {number} regionCellM
+ * @param {{parentOf: ReadonlyMap<string, string | null>}} placeTree
+ */
+function bakeSpace(sp, doc, regionIds, regionCellM, placeTree) {
   const header = Object(doc.header);
   const space = Object(header.space);
-  if (header.inputDigest !== regionInputDigest(digestCap, input)) throw diverge('inputDigest does not match the current world data');
-  const sp = input.spaces.length === 1 ? input.spaces[0] : null;
-  if (sp === null || space.w !== sp.w || space.x0 !== sp.box.x0 || space.y0 !== sp.box.y0 || space.cellsX !== sp.box.cellsX || space.cellsY !== sp.box.cellsY) throw diverge('header.space does not match the only grid space of the world data');
-  const regionIds = new Set(input.rows.map((r) => r.id));
+  if (space.w !== sp.w || space.x0 !== sp.box.x0 || space.y0 !== sp.box.y0 || space.cellsX !== sp.box.cellsX || space.cellsY !== sp.box.cellsY) throw diverge(`header.space does not match grid space ${sp.w} of the world data`);
   const rows = doc.rows;
   if (!Array.isArray(rows) || !rows.every((id) => typeof id === 'string' && regionIds.has(id)) || new Set(rows).size !== rows.length) throw diverge('rows must be distinct region-footprint row ids');
   const runs = doc.runs;
@@ -129,19 +177,13 @@ export function bakeRegions(registry, docData, placeTree, digestCap, bakeDoc, fo
   });
   if (runs.length === 0 || y !== y0 + cellsY - 1 || x !== x0 + cellsX) throw diverge('runs do not cover the grid space box');
   rowStart[cellsY] = runs.length;
-  const geometry = regionGeometry(input.regionCellM, rows, runs, (id) => placeTree.parentOf.get(id));
+  const geometry = regionGeometry(regionCellM, rows, runs, (id) => placeTree.parentOf.get(id));
   if (canonical(geometry) !== canonical(Object(doc.regions))) throw diverge('regions geometry does not match its runs');
-  const cellF = fixedUnits(Number(ruleValue(docData, GRID, CELL_M)));
-  const sideF = fixedUnits(input.regionCellM);
-  const frozen = new Map(Object.entries(geometry).map(([id, g]) => [id, Object.freeze({ ...g, bbox: Object.freeze(g.bbox), centroid: Object.freeze(g.centroid) })]));
   const ids = Object.freeze([...rows]);
-  return Object.freeze({
-    w: sp.w,
+  return {
     rows: ids,
-    ownerAt: (/** @type {unknown} */ pos) => {
-      const p = Object(pos);
-      if (!isObj(pos) || p.w !== sp.w || !isInt(p.x) || !isInt(p.y)) return null;
-      const { x: rx, y: ry } = regionCellOf(cellF, sideF, p);
+    geometry,
+    ownerAt: (/** @type {number} */ rx, /** @type {number} */ ry) => {
       if (rx < x0 || rx >= x0 + cellsX || ry < y0 || ry >= y0 + cellsY) return null;
       // 该行游程里 xStart ≤ rx 的最后一段（二分）。
       let lo = rowStart[ry - y0];
@@ -152,8 +194,7 @@ export function bakeRegions(registry, docData, placeTree, digestCap, bakeDoc, fo
       }
       return ids[owners[lo]];
     },
-    geometryOf: (/** @type {string} */ id) => frozen.get(id) || null,
-  });
+  };
 }
 
 /**
@@ -161,5 +202,5 @@ export function bakeRegions(registry, docData, placeTree, digestCap, bakeDoc, fo
  * @param {{digestCap: {sha256Hex: (data: string, encoding: 'utf8') => string}}} engine @param {Regions} regions @returns {string}
  */
 export function regionsDigest(engine, regions) {
-  return engine.digestCap.sha256Hex(canonical({ w: regions.w, rows: regions.rows.map((id) => [id, regions.geometryOf(id)]) }), 'utf8');
+  return engine.digestCap.sha256Hex(canonical({ spaces: regions.spaces.map((w) => [w, regions.rowsOf(w).map((id) => [id, regions.geometryOf(id)])]) }), 'utf8');
 }

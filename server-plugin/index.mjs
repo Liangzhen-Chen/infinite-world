@@ -124,11 +124,16 @@ function saveRootOf(root) {
 }
 
 // 区域足迹烘焙产物（S2-G4a，主会话 Q1 甲：离线烘成随仓库提交，不进 doc_data；由 tools/bake/build-grid.mjs 重建）。
-const BAKE_GRID = new URL('world/bake/grid-w0.json', REPO);
+// 每个格空间一份 world/bake/grid-w<w>.json（12-06 盲审 Q2-7 起可多份），按 w 升序交出；与世界数据格空间是否一一对应由 region-bake.mjs#bakeRegions 核。
+const BAKE_DIR = new URL('world/bake/', REPO);
+const BAKE_GRID_FILE = /^grid-w(0|[1-9][0-9]*)\.json$/;
 
-/** 烘焙产物（caps.bakes）：文件不在即不给该项，由 mountKernel 的启动断言拒开局（E-DIM-STRUCT-FIELD），提示重建。 @returns {{grid?: unknown}} */
+/** 烘焙产物（caps.bakes）：一份格空间产物都没有即不给该项，由 mountKernel 的启动断言拒开局（E-DIM-STRUCT-FIELD），提示重建。 @returns {{grid?: unknown[]}} */
 function readBakes() {
-  return existsSync(BAKE_GRID) ? { grid: JSON.parse(readFileSync(BAKE_GRID, 'utf8')) } : {};
+  const names = existsSync(BAKE_DIR) ? readdirSync(BAKE_DIR).filter((n) => BAKE_GRID_FILE.test(n)) : [];
+  const w = (/** @type {string} */ n) => Number(String(BAKE_GRID_FILE.exec(n)?.[1]));
+  names.sort((a, b) => w(a) - w(b));
+  return names.length === 0 ? {} : { grid: names.map((n) => JSON.parse(readFileSync(new URL(n, BAKE_DIR), 'utf8'))) };
 }
 
 /**

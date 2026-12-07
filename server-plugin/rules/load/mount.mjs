@@ -85,8 +85,8 @@ const CAPS_SHAPE = Object.freeze([
   ['modifierSources', 'an array of functions', (v) => Array.isArray(v) && v.every((x) => typeof x === 'function')],
   ['unitOfPath', 'undefined or a function', (v) => v === undefined || typeof v === 'function'],
   ['verifyBake', 'undefined or a boolean', (v) => v === undefined || typeof v === 'boolean'],
-  // 烘焙产物（S2-G4a 主会话 Q1 甲、李白裁甲：必填）：区域足迹 world/bake/grid-w0.json，由 node tools/bake/build-grid.mjs 重建；内容由 rules/place/region-bake.mjs 核。
-  ['bakes', 'an object whose grid is the region bake object (world/bake/grid-w0.json; rebuild with node tools/bake/build-grid.mjs)', (v) => v !== null && typeof v === 'object' && 'grid' in v && v.grid !== null && typeof v.grid === 'object'],
+  // 烘焙产物（S2-G4a 主会话 Q1 甲、李白裁甲：必填）：区域足迹 world/bake/grid-w<w>.json（每个格空间一份，Q2-7），由 node tools/bake/build-grid.mjs 重建；内容由 rules/place/region-bake.mjs 核。
+  ['bakes', 'an object whose grid is the region bake object or an array of them, one per grid space (world/bake/grid-w<w>.json; rebuild with node tools/bake/build-grid.mjs)', (v) => v !== null && typeof v === 'object' && 'grid' in v && v.grid !== null && typeof v.grid === 'object'],
 ]);
 
 /** 启动断言（唯一一处，建 engine 之前）：caps 逐字段按 CAPS_SHAPE 判，不合即 E-DIM-STRUCT-FIELD，消息带字段名。 @param {unknown} caps */
