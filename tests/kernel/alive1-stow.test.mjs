@@ -145,37 +145,30 @@ test('2. 放下锅与陶罐：随身重量恰降它们的质量（1.5、1.2 kg�
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
 });
 
-test('3. 住处判定：放下只能在自己住处那一格（严格相等，不看祖先）；拿起只能在放着的那一格。建筑级住处与镇级住处（loc_bs）都测，镇里别的建筑不算 loc_bs 的住处', async () => {
+test('3. 放下与拿起的地点（李白 12-06 批）：放下在任意可达的所在地点，落点记当前格、物主不变；拿起只能在放着的那一格', async () => {
   const { g, who, lodge } = await boot('stow-home-');
-  const town = 'loc_bs';
-  assert.ok(g.engine.bake.placeTree.ancestorsOf(lodge).includes(town), '前提：落脚处在 loc_bs 之内');
   const well = 'bld_well_bs';
-  assert.ok(g.engine.bake.placeTree.ancestorsOf(well).includes(town), '前提：水井也在 loc_bs 之内');
-  // 在落脚处：建筑级住处，放下成功。
+  assert.ok(g.engine.bake.placeTree.ancestorsOf(well).includes('loc_bs'), '前提：水井在 loc_bs 之内');
+  // 在落脚处放下锅。
   assert.equal(stow(g, who, 'put', POT).ok, true);
-  // 离开去镇里的水井：既不是住处（放不下），也拿不起锅。
+  // 去水井（既不是住处，旧口径放不下）：罐放得下，落点是水井这一格，物主仍是自己；锅放在落脚处，这里拿不起。
   move(g, who, well);
   assert.equal(zoneOfWho(g, who), well);
   let before = snap(g);
-  refused(stow(g, who, 'put', JAR), 'E-ACT-PRECONDITION');
   refused(stow(g, who, 'pick', POT), 'E-ACT-PRECONDITION');
   assert.equal(snap(g), before);
-  // 给化身再开一条镇级常住边：水井（loc_bs 里的建筑）仍不是住处；镇里不属于任何建筑的地面才是。
-  const open = runTransaction(g.engine, g.state, (tx) => openHolding(g.engine, g.state, { kind: 'hk_resides', holder: who, subject: town, terms: {} }, tx));
-  assert.equal(open.ok, true, JSON.stringify(open));
-  refused(stow(g, who, 'put', JAR), 'E-ACT-PRECONDITION');
-  move(g, who, town);
-  assert.equal(zoneOfWho(g, who), town, '前提：此刻 zoneAt 恰是 loc_bs（镇里无建筑的地面）');
-  assert.equal(stow(g, who, 'put', JAR).ok, true, '镇级住处：在镇地面上放得下');
-  refused(stow(g, who, 'pick', POT), 'E-ACT-PRECONDITION'); // 锅放在落脚处，不在这里
-  assert.equal(stow(g, who, 'pick', JAR).ok, true, '陶罐放在镇地面上，在这里拿得起');
-  assert.equal(stow(g, who, 'put', JAR).ok, true);
-  // 回落脚处：镇地面上放着的罐拿不起，自己的锅拿得起。
+  assert.equal(stow(g, who, 'put', JAR).ok, true, '任意可达地点都能放下');
+  const placed = accts(g, who, JAR).filter((a) => lotSpot(g.engine, g.state, a.account) !== null);
+  assert.equal(placed.length, 1);
+  assert.equal(zoneAt(g.engine, g.state, lotSpot(g.engine, g.state, placed[0].account)), well);
+  // 回落脚处：水井放着的罐拿不起，自己的锅拿得起；回水井罐拿得起。
   move(g, who, lodge);
   before = snap(g);
   refused(stow(g, who, 'pick', JAR), 'E-ACT-PRECONDITION');
   assert.equal(snap(g), before);
   assert.equal(stow(g, who, 'pick', POT).ok, true);
+  move(g, who, well);
+  assert.equal(stow(g, who, 'pick', JAR).ok, true, '陶罐放在水井这一格，在这里拿得起');
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
 });
 
@@ -227,7 +220,7 @@ test('4. 睡着、能力不够、别人的账户、数量超过余额、空账�
 test('5. 放下的容器不再盛水（take 没地方）：只放锅则取量 = 两罐 6 + 6 = 12 件；全放下则被拒；装了水的容器不能放下，取来的水本身也不能散放；拿起后又能装', async () => {
   const { g, who } = await boot('stow-take-');
   const point = 'bld_well_bs';
-  const takeIt = () => { const m = g.menu(who).affordances.find((a) => a.act === 'act_take_stock'); return g.act({ act: 'act_take_stock', slots: { point: m.slots.point.indexOf(point), stock: 0, method: 0 }, numbers: { minutes: 1 } }); };
+  const takeIt = () => { const m = g.menu(who).affordances.find((a) => a.act === 'act_take_stock'); return g.act({ act: 'act_take_stock', slots: { point: m.slots.point.indexOf(point), stock: m.slots.stock.indexOf('mat_water'), method: 0 }, numbers: { minutes: 1 } }); };
   assert.equal(stow(g, who, 'put', POT).ok, true);
   let r = takeIt();
   assert.equal(r.ok, true, JSON.stringify(r));
@@ -249,7 +242,7 @@ test('5. 放下的容器不再盛水（take 没地方）：只放锅则取量 = 
   for (const res of [POT, JAR, JAR]) assert.equal(stow(b.g, b.who, 'put', res).ok, true);
   const mm = b.g.menu(b.who).affordances.find((a) => a.act === 'act_take_stock');
   const snapBefore = snap(b.g);
-  refused(b.g.act({ act: 'act_take_stock', slots: { point: mm.slots.point.indexOf(point), stock: 0, method: 0 }, numbers: { minutes: 1 } }), 'E-ACT-PRECONDITION');
+  refused(b.g.act({ act: 'act_take_stock', slots: { point: mm.slots.point.indexOf(point), stock: mm.slots.stock.indexOf('mat_water'), method: 0 }, numbers: { minutes: 1 } }), 'E-ACT-PRECONDITION');
   assert.equal(snap(b.g), snapBefore);
   assert.deepEqual(conservationCheck(b.g.engine, b.g.state), []);
   // 散货容器走同一装载规则：逐件容器都放下后，另给 2 只散货罐，取水 6 + 6 = 12 件，两只都有水，一只也不能放下；没装水的散货罐放得下。
@@ -257,7 +250,7 @@ test('5. 放下的容器不再盛水（take 没地方）：只放锅则取量 = 
   for (const res of [POT, JAR, JAR]) assert.equal(stow(full.g, full.who, 'put', res).ok, true);
   const jars = grant(full.g, full.who, JAR, 2);
   const fm = full.g.menu(full.who).affordances.find((a) => a.act === 'act_take_stock');
-  assert.equal(full.g.act({ act: 'act_take_stock', slots: { point: fm.slots.point.indexOf(point), stock: 0, method: 0 }, numbers: { minutes: 1 } }).ok, true);
+  assert.equal(full.g.act({ act: 'act_take_stock', slots: { point: fm.slots.point.indexOf(point), stock: fm.slots.stock.indexOf('mat_water'), method: 0 }, numbers: { minutes: 1 } }).ok, true);
   assert.equal(sumOf(full.g, full.who, WATER), 3000, '两只散货罐各 1500 件');
   const fullBefore = snap(full.g);
   refused(full.g.submitProposal({ effects: [stowFx(full.who, jars, 1, 'stowdir_put')] }), 'E-ACT-PRECONDITION');

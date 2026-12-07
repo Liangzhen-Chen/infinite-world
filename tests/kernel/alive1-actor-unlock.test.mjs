@@ -75,8 +75,9 @@ test('1. 普通居民经同一条管线打水、喝水：水进自己账户、�
   assert.ok(npc, '前提：第 0 日内有这样一名居民');
   grant(g, npc, 'res_cooking_pot', 1);
   const mine = JSON.stringify(accountsOf(g.engine, g.state, avatar));
-  const point = g.menu(null).affordances.find((x) => x.act === 'act_take_stock').slots.point.indexOf(WELL);
-  const take = { act: 'act_take_stock', actor: npc, slots: { point, stock: 0, method: 0 }, numbers: { minutes: 5 } };
+  const takeSlots = g.menu(null).affordances.find((x) => x.act === 'act_take_stock').slots;
+  const point = takeSlots.point.indexOf(WELL);
+  const take = { act: 'act_take_stock', actor: npc, slots: { point, stock: takeSlots.stock.indexOf('mat_water'), method: 0 }, numbers: { minutes: 5 } };
   const plan = g.engine.resolveIntent(g.state, take);
   assert.equal(plan.ok, true, JSON.stringify(plan));
   assert.deepEqual(plan.proposal.effects.map((e) => [e.op, e.actor]), [['take', npc]]);

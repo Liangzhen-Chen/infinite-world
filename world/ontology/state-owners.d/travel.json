@@ -12,6 +12,7 @@
  "kernelApi": {
   "exports": [
    {"export": "rules/travel/position.mjs#placeSubject", "callers": ["rules"], "acceptsState": true},
+   {"export": "rules/travel/routes.mjs#checkRouteSeasons", "callerFiles": ["rules/load/mount.mjs"], "acceptsState": false},
    {"export": "rules/gen/sample.mjs#seedKeyHex", "callers": ["rules"], "acceptsState": false},
    {"export": "rules/gen/sample.mjs#keyedHex", "callers": ["rules"], "acceptsState": false},
    {"export": "rules/travel/circle.mjs#circleRuleOf", "callers": ["rules"], "acceptsState": true},

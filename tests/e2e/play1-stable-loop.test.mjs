@@ -94,7 +94,7 @@ test('PLAY1 稳定线端到端：基础生存循环全程走 actionId + targets 
   let drew = null;
   for (const p of take.slots[pointSlot]) {
     v = await V();
-    const r = await A(v, take, { ...firstTargets(take), [pointSlot]: p }, { [Object.keys(take.numbers)[0]]: 10 });
+    const r = await A(v, take, { ...firstTargets(take), stock: 'mat_water', method: 'hmethod_draw_liquid', [pointSlot]: p }, { [Object.keys(take.numbers)[0]]: 10 });
     if (r.result === 'ok') { drew = r; break; }
     factsReadable(r);
   }

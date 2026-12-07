@@ -76,7 +76,7 @@
  "act_take_stock": {
   "class": "acls_work",
   "slots": {
-   "point": {"kind": "code", "multi": false, "tableRow": "place", "filter": ["tf_stock_access"], "required": true},
+   "point": {"kind": "code", "multi": false, "tableRow": "place", "filter": ["tf_take_point"], "required": true},
    "stock": {"kind": "code", "multi": false, "tableRow": "material", "filter": ["tf_takeable_stock"], "required": true},
    "method": {"kind": "code", "multi": false, "vocab": "hmethod", "filter": ["tf_usable_method"], "required": true},
    "minutes": {"kind": "number", "multi": false, "min": 1, "max": "rules.act.advanceMaxMinutes.acls_work", "unit": "minute", "required": true}
@@ -177,6 +177,20 @@
   "menu": {"group": "menu_work", "order": 6},
   "shapeFrom": null, "sourceStrength": {},
   "basis": "脱下（李白 12-04 批，design_spec）：经 core.json + 效果族 + 通用原语 stow，玩家与居民同一条规则，不为任何物品或持有种类写专属分支；能不能穿由 rules.social.outfit.placement 与物品组件类决定。耗时 rules.social.stow.minutes"
+ },
+ "act_stow_takeout": {
+  "class": "acls_work",
+  "slots": {
+   "goods": {"kind": "code", "multi": false, "ownAccount": true, "filter": ["tf_account_contained"], "required": true}
+  },
+  "capability": null, "requirement": null,
+  "whenRX": "actor.present",
+  "consent": [], "answer": null, "intimate": false, "baseMinutes": 0, "workFromEdge": null, "stages": [], "resumable": false, "check": null,
+  "effects": {"critical_failure": null, "failure": null, "partial": null, "success": [{"family": "eff_stow_takeout", "params": {}}], "critical_success": null},
+  "backlash": [], "costRows": [], "skillGain": null, "decision": null,
+  "menu": {"group": "menu_work", "order": 7},
+  "shapeFrom": null, "sourceStrength": {},
+  "basis": "取出（12-04 盲审 Q1-8，李白 12-06 批，design_spec）：把装在随身容器里的逐件物取出来放在身上：经 core.json + 效果族 + 通用原语 stow，玩家与居民同一条规则，不为任何物品或持有种类写专属分支；能不能穿由 rules.social.outfit.placement 与物品组件类决定。耗时 rules.social.stow.minutes"
  },
  "act_offer_post": {
   "class": "acls_work",

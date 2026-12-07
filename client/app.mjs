@@ -312,13 +312,19 @@ export async function mount(caps) {
         const slotReads = [];
         /** @type {Array<() => [string, number]>} 槽 → 所选编号（同样的东西有几份时 id 不唯一，靠编号区分） */
         const indexReads = [];
+        /** @type {Map<string, any>} */
+        const selects = new Map();
         for (const [slot, cands] of Object.entries(a.slots)) {
           const label = el('label', { code: slot });
           const select = el('select', { code: slot });
+          selects.set(slot, select);
           cands.forEach((/** @type {string} */ id, /** @type {number} */ i) => {
             const text = described.get(id);
             const opt = text === undefined ? named('option', id) : el('option', { code: id });
             if (text !== undefined) opt.textContent = text;
+            // 同名的几批货、几件器物：加注件数与耐久，下拉里才分得清（服务端 notes 与候选逐项对应）。
+            const note = a.notes?.[slot]?.[i];
+            if (note !== undefined && cands.filter((/** @type {string} */ c) => c === id).length > 1) opt.textContent = `${opt.textContent} ×${note.qty}${note.durability === null ? '' : ` ${Math.round(note.durability * 100)}%`}`;
             opt.value = String(i);
             opt.dataset.value = String(i);
             select.append(opt);
@@ -328,6 +334,19 @@ export async function mount(caps) {
           card.append(label);
           slotReads.push(() => [slot, String(select.selectedOptions[0]?.dataset.code)]);
           indexReads.push(() => [slot, Number(select.value)]);
+        }
+        // 级联（服务端 cascade：子槽的候选依赖父槽所选）：父槽一变，子槽只留合格的候选；服务端 resolve 仍完整核对。
+        for (const [child, { by, allow }] of Object.entries(a.cascade ?? {})) {
+          const parent = selects.get(by);
+          const target = selects.get(child);
+          if (parent === undefined || target === undefined) continue;
+          const apply = () => {
+            const ok = new Set(allow[Number(parent.value)] ?? []);
+            for (const opt of Array.from(target.options)) { const off = !ok.has(Number(opt.value)); opt.hidden = off; opt.disabled = off; }
+            if (target.selectedOptions[0]?.disabled) target.value = String(Array.from(target.options).find((o) => !o.disabled)?.value ?? target.value);
+          };
+          parent.addEventListener('change', apply);
+          apply();
         }
         /** @type {Array<() => [string, number]>} */
         const numReads = [];

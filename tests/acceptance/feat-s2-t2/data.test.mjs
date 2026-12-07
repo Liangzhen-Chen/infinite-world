@@ -89,8 +89,14 @@ test('4. 当日量：有降水分布的行，降水量在该行 clamp 内；无�
       assert.ok(typeof v.precipMm === 'number' && v.precipMm >= lo && v.precipMm <= hi, `第 ${d} 日降水 ${v.precipMm} 应在 [${lo}, ${hi}] 内`);
     } else {
       nullPrecipSeen += 1;
-      assert.equal(v.precipMm, null, `第 ${d} 日（${v.state}）无降水分布，降水应为 null`);
-      assert.ok(S.gapsOfFact(f).length > 0, `第 ${d} 日（${v.state}）降水为 null 时应有缺口`);
+      if (row.precipPhaseFrom === 'none') {
+        // 李白 12-06 批 E（改 Q2 甲“不给 0”）：不降水的天气（晴、阴、雾）降水就是 0 mm，不是缺口。
+        assert.equal(v.precipMm, 0, `第 ${d} 日（${v.state}）不降水，降水应为 0`);
+        assert.equal(v.gaps.includes('weather_precip'), false, `第 ${d} 日（${v.state}）降水为 0 不该有缺口`);
+      } else {
+        assert.equal(v.precipMm, null, `第 ${d} 日（${v.state}）无降水分布，降水应为 null`);
+        assert.ok(S.gapsOfFact(f).length > 0, `第 ${d} 日（${v.state}）降水为 null 时应有缺口`);
+      }
     }
     const [wlo, whi] = row.windMps.clamp;
     assert.ok(typeof v.windMps === 'number' && v.windMps >= wlo && v.windMps <= whi, `第 ${d} 日风速应在 [${wlo}, ${whi}] 内`);

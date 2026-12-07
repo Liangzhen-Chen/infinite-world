@@ -146,6 +146,10 @@ test('4 当日量：降水在该行分布 clamp 内或 null 带缺口；风向�
     seen.add(v.state);
     if (row.precipMm) {
       assert.ok(v.precipMm >= row.precipMm.clamp[0] && v.precipMm <= row.precipMm.clamp[1], `precip ${v.precipMm}`);
+    } else if (row.precipPhaseFrom === 'none') {
+      // 不降水的天气（晴、阴、雾）：降水是 0 mm，不是缺口（李白 12-06 批 E）。
+      assert.equal(v.precipMm, 0);
+      assert.equal(v.gaps.includes('weather_precip'), false);
     } else {
       assert.equal(v.precipMm, null);
       assert.ok(v.gaps.includes('weather_precip'));

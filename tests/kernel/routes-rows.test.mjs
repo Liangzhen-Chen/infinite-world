@@ -38,7 +38,8 @@ for (const [name, spoil] of [
   ['封路季是小数', (r) => { r.closedSeasons = [0.5]; }],
 ]) {
   test(`坏行即报：${name}`, () => {
-    assert.throws(reading(spoil), (e) => Object(e).code === 'E-DIM-STRUCT-FIELD');
+    // 坏行在装配期（路网封路季核对读全表）就报，不等到第一次寻路（12-06：加载期报错）。
+    assert.throws(() => reading(spoil)(), (e) => Object(e).code === 'E-DIM-STRUCT-FIELD');
   });
 }
 
@@ -51,7 +52,7 @@ function net(edges) {
   ROOTS.push(root);
   const g = bootRaw((world) => { world.tableDocs.routes = edges; }, root);
   const road = (from, to) => roadBetween(g.engine, g.state, from, to);
-  return { g, metres: (from, to) => road(from, to)?.metres ?? null, path: (from, to) => road(from, to)?.path ?? null };
+  return { g, road, metres: (from, to) => road(from, to)?.metres ?? null, path: (from, to) => road(from, to)?.path ?? null };
 }
 
 test('按加权长度选路：公里数短而地形难的直路让给绕行', () => {
@@ -95,10 +96,11 @@ test('端点不在 place 维度的边：不抛错、不进图', () => {
 
 const FAR = 'loc_far_tongji';
 
-test('写了封路季的边，端点季节读不出即报错；没写封路季照走', () => {
+test('写了封路季的边，端点季节读不出即返回结构化的未知（不猜通断、不崩）；没写封路季照走', () => {
   assert.equal(net([edge(A, FAR, 1)]).metres(A, FAR), fixedUnits(1000));
-  const { metres } = net([edge(A, FAR, 1, 1, [0])]);
-  assert.throws(() => metres(A, FAR), (e) => Object(e).code === 'E-DIM-UNKNOWN-READ');
+  const { road } = net([edge(A, FAR, 1, 1, [0])]);
+  const r = road(A, FAR);
+  assert.ok(r !== null && r.unknown !== undefined && r.unknown.length > 0 && r.metres === undefined, JSON.stringify(r, (_k, v) => (typeof v === 'bigint' ? String(v) : v)));
 });
 
 /**

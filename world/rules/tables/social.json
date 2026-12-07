@@ -118,6 +118,7 @@
    "value": {
     "homeKinds": ["hk_lodges", "hk_resides"],
     "lodgeKind": "hk_lodges",
+    "grantKinds": ["hk_permit"],
     "carryKind": "hk_carrying",
     "capabilities": ["cap_manipulation"],
     "reason": "verb_stow",

@@ -4,29 +4,29 @@
 // 放下哪一类、拿起哪一类，由 direction 指的 stow_direction 词表条目的 handler 字段选处理项（HANDLERS 表，代码不认条目代号）；规则参数全在 rules.social.stow：
 // homeKinds（算作「住处」的持有种类）、lodgeKind（化身落脚处开的边）、carryKind（逐件物随身携带的边）、capabilities（行动要的能力）、reason（账本事由）、minutes（每次耗时，由效果族的 time 输出读，本文件不推进时间）。
 // 穿上（wear）：随身的逐件物（恰一条 (行动者, carryKind) 边），物品类命中 rules.social.outfit.placement 里 holder=self 且带 whenClass 的那一条，换开该条的 holdingKind 边；批次不动。
+// 取出（takeout）：随身（或穿着）的容器里装着的逐件物，装入边换回随身携带边；批次不动，容器不在身上不能取。
 // 脱下（doff）：行动者持着该 holdingKind 边的那一件，换回 carryKind 边。不认任何物品、组件类或持有种类代号（李白 12-04 批）。
 // 先判清醒（awake）再判能力（can），不够即 E-ACT-CAPACITY（同 take）；账户不是自己的、数量超过余额、不在住处、放着的东西不在这里等世界状态上的拒绝是 E-ACT-PRECONDITION；参数不合是 E-EFF-PARAM。
 // 解析阶段与写入阶段各把整套核对做一遍（同一提案里前面的效果可能已改了状态，同 takeWriter）；全过才写。
 //
-// 放下（put）：落点现在为空；行动者此刻所在地点 zoneAt(位置) 须恰等于他某条住处边（种类在 homeKinds）的标的——严格相等，不看祖先链：zoneAt 取最深的地点，
-// 镇级住处（如整个镇）只匹配镇里不属于任何建筑的地面，不会匹配邻居的屋子；物须是实物（资源条目有 outfit.resourceItemField）。
+// 放下（put）：落点现在为空；行动者此刻任意可达的所在地点都能放（李白 12-06 批：超重在野外也要能放下才能再走），落点记为 zoneAt(位置)，物主不变；物须是实物（资源条目有 outfit.resourceItemField）。
 //   逐件物（实例批次）：其位置边须恰是 (行动者, carryKind) 一条，放下时把它关掉；穿在身上（先脱下）或装在别的容器里的（还没有取出的动作，勘误欠着）拒。
 //   容器：非空的不放（持有边里它是持有者的、或固定装载规则把取来的水装进了它，见 resource-field.mjs#drawnContainers，欠着）；散货容器同一规则按件。
 //   取用产物（takePairs 里的产物，如取来的水）不能散着放下（欠着）。
 // 拿起（pick）：落点非空；行动者所在地点 zoneAt 须等于落点的 zoneAt；逐件物重开 (行动者, carryKind) 边。
-//   放在同一地点的别人的货也拿得起（reach.mjs，李白 12-01 批 L3d），拿起即转到拿的人名下；别人随身带的拿不到。归属与追责以后由持有边管。
+//   放在同一地点的别人的货，只有对物主有持有边的（同户、授权）或物主已终止的才拿得起，其余 why_not_yours（mayTakeFrom 写明退场条件）；拿起即转到拿的人名下；别人随身带的拿不到。
 import { KernelError } from '../../kernel/errors.mjs';
 import { dimOrNull } from '../../kernel/dimensions.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
-import { awake, can } from '../body/action-capacity.mjs';
+import { awake, can, terminated } from '../body/action-capacity.mjs';
 import { outfitRule } from '../social/outfit.mjs';
-import { SOCIAL, holdingsOf, holdersOf, openHolding, closeHolding } from '../social/holdings.mjs';
+import { SOCIAL, holdingsOf, holdersOf, openHolding, closeHolding, containingKinds } from '../social/holdings.mjs';
 import { LEDGER, accountsOf, isSpendable, lotSpot, openAccount, parseAccount, physicalItemOf, post, postPickup, takePairs, qtyOf, factQty, carriedBulk, lotCostBasis } from '../economy/ledger.mjs';
 import { zoneAt } from './zone.mjs';
-import { withinReach } from './reach.mjs';
-import { drawnContainers, containerKey } from './resource-field.mjs';
+import { withinReach, mayTakeFrom } from './reach.mjs';
+import { vesselHoldsDrawn } from './resource-field.mjs';
 
 /** 本文件读的 engine 字段：取用与装载要的（StockEngine）加持有写者要的（SocialEngine）。 @typedef {import('./resource-field.mjs').StockEngine & import('../social/holdings.mjs').SocialEngine} StowEngine */
 /** 一次存放的计划：谁、哪个账户（解析后）、几件、落点（放下是行动者此刻的格，拿起是 null）、要关或要开的持有边。 @typedef {{actor: string, holder: string, account: string, key: string, resource: string, purpose: string, balance: bigint, qty: bigint, spot: import('../economy/ledger.mjs').Spot | null, closeEdge: string | null, openCarry: {subject: string, kind: string} | null, move: boolean, reason: string, handler: string}} StowPlan */
@@ -41,7 +41,7 @@ const TAKES_OTHERS = 'pick';
 /** 拒收（E-ACT-PRECONDITION）：why 给开发者看；facts 是给玩家看的客观事实（reason 代号与数，PLAY1 李白 12-02 全甲），经 errors.mjs#factsOf 回到回包。 */
 const refuse = (/** @type {string} */ why, /** @type {Record<string, string | number>} */ facts = {}) => new KernelError('E-ACT-PRECONDITION', facts, why);
 
-/** rules.social.stow。 @param {StowEngine} engine @returns {{homeKinds: string[], lodgeKind: string, carryKind: string, capabilities: string[], reason: string, minutes: number}} */
+/** rules.social.stow。 @param {StowEngine} engine @returns {{homeKinds: string[], grantKinds: string[], lodgeKind: string, carryKind: string, capabilities: string[], reason: string, minutes: number}} */
 const stowRule = (engine) => Object(ruleValue(engine.docData, SOCIAL, STOW));
 
 /** 行动者此刻的位置值（struct:pos；写入时由账本按登记的字段表核）；读不到即 null。 @param {StowEngine} engine @param {object} state @param {string} actor */
@@ -62,17 +62,8 @@ function isContainer(engine, state, item) {
  * @param {StowEngine} engine @param {object} state @param {StowPlan} p @param {string | null} instance 逐件物的实例 id；散货为 null
  */
 function requireEmptyContainer(engine, state, p, instance) {
-  const loaded = drawnContainers(engine, state, p.actor);
-  if (instance !== null) {
-    if (holdingsOf(engine, state, instance).length > 0) throw refuse(`${instance} still has things inside it, empty it before putting it down`, { reason: 'why_container_not_empty' });
-    if (loaded.has(containerKey(instance, 0))) throw refuse(`${instance} is holding what was drawn into it, empty it before putting it down`, { reason: 'why_container_not_empty' });
-    return;
-  }
-  // 只看装着东西的那几件（与账户件数无关）：序号落在要放下的末尾 qty 件里即拒。
-  for (const key of loaded) {
-    const [sort, idx] = JSON.parse(key);
-    if (sort === p.account && BigInt(idx) >= p.balance - p.qty && BigInt(idx) < p.balance) throw refuse(`${p.resource}: the ones to put down hold what was drawn into them, empty them first`, { reason: 'why_container_not_empty' });
-  }
+  if (instance !== null && holdingsOf(engine, state, instance).length > 0) throw refuse(`${instance} still has things inside it, empty it before putting it down`, { reason: 'why_container_not_empty' });
+  if (vesselHoldsDrawn(engine, state, { holder: p.actor, account: p.account, balance: p.balance, qty: p.qty, instance })) throw refuse(`${instance ?? p.resource}: holds what was drawn into it, empty it before putting it down`, { reason: 'why_container_not_empty' });
 }
 
 /** 这类物品穿在身上开哪种持有边（rules.social.outfit.placement 里 holder=self 且带 whenClass、且物品行挂该类的那一条）；穿不了即 null。 @param {StowEngine} engine @param {object} state @param {string} item @returns {string | null} */
@@ -102,6 +93,22 @@ export function wearSwap(engine, state, actor, account, worn) {
   return { instance, close: held[0].id, open: worn ? carryKind : wornKind };
 }
 
+/**
+ * 账户里那一件装在行动者随身的容器里时，取出要换的持有边：关装入边、开随身边。不是逐件物、不在容器里、容器不在行动者身上（随身或穿戴）、账户已放下即 null。
+ * kernelApi takeoutSwap（存放写者与菜单候选筛选 account.contained 同一处判）。
+ * @param {StowEngine} engine @param {object} state @param {string} actor @param {string} account @returns {{instance: string, close: string, open: string} | null}
+ */
+export function takeoutSwap(engine, state, actor, account) {
+  const { holder, resource, key } = parseAccount(engine, account);
+  const prefix = String(Object(ruleValue(engine.docData, LEDGER, ACCOUNT))[INSTANCE_LOT]);
+  if (holder !== actor || physicalItemOf(engine, resource) === null || !key.startsWith(prefix) || lotSpot(engine, state, account) !== null) return null;
+  const instance = key.slice(prefix.length);
+  const held = holdersOf(engine, state, instance);
+  if (held.length !== 1 || !containingKinds(engine).includes(held[0].kind)) return null;
+  const onMe = holdersOf(engine, state, held[0].holder).some((e) => e.holder === actor);
+  return onMe ? { instance, close: held[0].id, open: stowRule(engine).carryKind } : null;
+}
+
 /** 穿上与脱下同一套：只换持有边。 @param {boolean} worn @param {string} reason */
 const swapHandler = (worn, reason) => (/** @type {StowEngine} */ engine, /** @type {object} */ state, /** @type {StowPlan} */ p) => {
   const swap = wearSwap(engine, state, p.actor, p.account, worn);
@@ -117,9 +124,6 @@ const HANDLERS = {
   put: (engine, state, p, here) => {
     if (lotSpot(engine, state, p.account) !== null) throw refuse(`${p.account} is already put down somewhere`, { reason: 'why_already_put_down' });
     const rule = stowRule(engine);
-    const zone = zoneAt(engine, state, here);
-    const homes = holdingsOf(engine, state, p.actor).filter((e) => rule.homeKinds.includes(e.kind));
-    if (!homes.some((e) => e.subject === zone)) throw refuse(`${p.actor} is not at home here (${String(zone)}), nothing can be put down`, { reason: 'why_not_at_home' });
     const item = String(physicalItemOf(engine, p.resource));
     if (takePairs(engine).some((t) => t.product === p.resource)) throw refuse(`${p.resource} was drawn from a source, it cannot be set down loose yet`, { reason: 'why_drawn_goods_loose' });
     const prefix = String(Object(ruleValue(engine.docData, LEDGER, ACCOUNT))[INSTANCE_LOT]);
@@ -142,6 +146,11 @@ const HANDLERS = {
     const instance = p.key.startsWith(prefix) ? p.key.slice(prefix.length) : null;
     if (instance !== null && holdersOf(engine, state, instance).length > 0) throw refuse(`${instance} is already held by someone`, { reason: 'why_held_by_other' });
     return { ...p, spot: null, closeEdge: null, openCarry: instance === null ? null : { subject: instance, kind: rule.carryKind } };
+  },
+  takeout: (engine, state, p) => {
+    const out = takeoutSwap(engine, state, p.actor, p.account);
+    if (out === null) throw refuse(`${p.account}: not inside a container you carry`, { reason: 'why_not_in_container' });
+    return { ...p, move: false, closeEdge: out.close, openCarry: { subject: out.instance, kind: out.open } };
   },
   wear: swapHandler(false, 'why_not_wearable'),
   doff: swapHandler(true, 'why_not_worn'),
@@ -171,6 +180,7 @@ function planStow(engine, state, effect) {
   }
   const mine = holder === actor || (handler === TAKES_OTHERS && withinReach(engine, state, actor, text)) ? accountsOf(engine, state, holder).find((a) => a.account === text) : undefined;
   if (mine === undefined) throw refuse(`${text} is neither an open account of ${actor} nor lying within reach`, { reason: 'why_not_within_reach' });
+  if (holder !== actor && !mayTakeFrom(engine, state, actor, holder)) throw refuse(`${text} belongs to ${holder}, ${actor} has no standing to take it`, { reason: 'why_not_yours' });
   if (qty > mine.balance) throw refuse(`${String(effect.account)} holds ${mine.balance}, not ${qty}`, { reason: 'why_not_enough', have: factQty(mine.balance), want: factQty(qty) });
   if (!isSpendable(engine, purpose)) throw refuse(`${String(effect.account)} is set aside (${purpose}), its owner cannot move it`, { reason: 'why_set_aside' });
   if (physicalItemOf(engine, resource) === null) throw refuse(`${resource} is not a physical thing, it cannot be put down or picked up`, { reason: 'why_not_physical' });
