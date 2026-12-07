@@ -44,6 +44,12 @@ const known = (value) => Object.freeze({ known: true, value, gaps: Object.freeze
 const placeKind = (/** @type {SeasonEngine} */ engine) => engine.bake.placeTree.kind;
 
 /**
+ * 缺口是不是只因这个单元没配气候（没有天气单元、相位偏移或季节方案）：这是“未建”，读者可以当作季节未知处理；别的缺口（配了方案却没有可用的季节行等）是坏数据。
+ * @param {readonly string[]} gaps @returns {boolean}
+ */
+export const unconfigured = (gaps) => gaps.length > 0 && gaps.every((g) => g === GAP.cell || g === GAP.offset || g === GAP.scheme);
+
+/**
  * 天气单元（卷二十 :335 nearest(rel_contains, 挂单元组件类)）：[地点, …祖先] 中第一个挂 rules.season.cellClass 所指组件类的；没有即 null。
  * @param {SeasonEngine} engine @param {string} placeId @returns {string | null}
  */
