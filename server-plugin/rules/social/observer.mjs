@@ -110,16 +110,20 @@ const COMMON_MEMO = 'rules/social/observer.mjs#commonOf';
  * 那个聚落的公共地标（取用点与各类公共设施，含驻地与市集）、以及大路直通的邻近聚落驻地。只知道“有这么个地方、那里接着什么”，不知道此刻剩多少、谁在卖什么（动态状态须亲见或听说）。
  * 玩家化身与开局居民同一条规则（化身的落脚处即住处）。按住处派生、不逐人存进知情库。
  * 阶段性简化（总纲 1.3.3）：群体先验不随个人遗忘、不随岁月淡忘；原因：群体公共知情 publicKnowing 的固定槽位滑动窗口未建；退场条件：publicKnowing 落地后改读它（含淡忘）。
- * @param {ObserverEngine} engine @param {object} state @param {string} who @returns {string[]}
+ * @param {ObserverEngine} engine @param {object} state @param {string} who @returns {readonly string[]}
  */
 export function commonKnowledge(engine, state, who) {
-  const { homeKinds } = Object(ruleValue(engine.docData, 'social', 'stow'));
-  const homes = holdingsOf(engine, state, who).filter((e) => homeKinds.includes(e.kind)).map((e) => e.subject).filter((p) => engine.bake.placeTree.parentOf.has(p));
-  return [...new Set(homes.flatMap((home) => {
-    const town = governorOf(engine, state, home);
-    return town === null ? [home] : [home, ...commonOf(engine, state, town.org)];
-  }))].sort();
+  // 只取决于持有边（住处、统治边）与只读的地点数据：持有边没变就不重算。
+  return stateMemo(state, engine, [COMMON_KNOWLEDGE_MEMO, who], () => {
+    const { homeKinds } = Object(ruleValue(engine.docData, 'social', 'stow'));
+    const homes = holdingsOf(engine, state, who).filter((e) => homeKinds.includes(e.kind)).map((e) => e.subject).filter((p) => engine.bake.placeTree.parentOf.has(p));
+    return Object.freeze([...new Set(homes.flatMap((home) => {
+      const town = governorOf(engine, state, home);
+      return town === null ? [home] : [home, ...commonOf(engine, state, town.org)];
+    }))].sort());
+  }, HOLDING_INPUTS);
 }
+const COMMON_KNOWLEDGE_MEMO = 'rules/social/observer.mjs#commonKnowledge';
 
 /**
  * 本人认为这处的这种存量已经取空：站在那儿的照现看；别处是亲见或听说是 0 件、而且还记得。不知道的不算空（不知道就去看）。

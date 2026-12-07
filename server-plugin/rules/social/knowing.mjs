@@ -14,7 +14,7 @@ import { ruleValue, worldMemo } from '../load/registry.mjs';
 import { stateMemo } from '../../kernel/memo.mjs';
 
 /** @typedef {import('../economy/ledger.mjs').LedgerEngine} KnowingEngine */
-/** 一条知情。 @typedef {Readonly<{v: unknown, at: number, got: number, via: string, n: number, from?: string}>} Fact */
+/** 一条知情（读出形；存档里是 pack 的紧凑形）。 @typedef {Readonly<{v: unknown, at: number, got: number, via: string, n: number, from?: string}>} Fact */
 
 const TABLE = 'knowing';
 
@@ -85,7 +85,16 @@ export function fresh(engine, f, at) {
   return age <= stability(engine, f.n, age);
 }
 
-/** 本人记着的关于 subject 的全部面（含已忘未清的原样；没有即空）。 @param {KnowingEngine} engine @param {object} state @param {string} who @param {string} subject @returns {Readonly<Record<string, Fact>>} */
+/**
+ * 存档里一条知情的紧凑形（无损）：事实时刻与得知时刻相同的不另记 at，没重温过的不记 n，不是转述的不记 from。读出时还原（unpack）。
+ * @param {Fact} f @returns {Record<string, unknown>}
+ */
+const pack = (f) => ({ v: f.v, got: f.got, via: f.via, ...(f.at === f.got ? {} : { at: f.at }), ...(f.n === 0 ? {} : { n: f.n }), ...(f.from === undefined ? {} : { from: f.from }) });
+
+/** 紧凑形还原成一条知情。 @param {any} r @returns {Fact} */
+const unpack = (r) => Object.freeze({ v: r.v, at: r.at ?? r.got, got: r.got, via: r.via, n: r.n ?? 0, ...(r.from === undefined ? {} : { from: r.from }) });
+
+/** 本人记着的关于 subject 的全部面（紧凑形原样，含已忘未清的；没有即空）。 @param {KnowingEngine} engine @param {object} state @param {string} who @param {string} subject @returns {Readonly<Record<string, Fact>>} */
 const stored = (engine, state, who, subject) => Object(readPath(state, engine.P.knowing(who, subject)) ?? {});
 
 /**
@@ -93,8 +102,10 @@ const stored = (engine, state, who, subject) => Object(readPath(state, engine.P.
  * @param {KnowingEngine} engine @param {object} state @param {string} who @param {string} subject @param {string} aspect @param {number} at @returns {Fact | null}
  */
 export function recall(engine, state, who, subject, aspect, at) {
-  const f = stored(engine, state, who, subject)[aspect];
-  return f !== undefined && fresh(engine, f, at) ? f : null;
+  const r = stored(engine, state, who, subject)[aspect];
+  if (r === undefined) return null;
+  const f = unpack(r);
+  return fresh(engine, f, at) ? f : null;
 }
 
 /**
@@ -103,7 +114,7 @@ export function recall(engine, state, who, subject, aspect, at) {
  */
 export function recallAll(engine, state, who, aspect, at) {
   return entriesOf(engine, state, who).flatMap(({ subject, facts }) => {
-    const f = facts[aspect];
+    const f = facts[aspect] === undefined ? undefined : unpack(facts[aspect]);
     return f !== undefined && fresh(engine, f, at) ? [{ subject, fact: f }] : [];
   });
 }
@@ -114,7 +125,10 @@ export function recallAll(engine, state, who, aspect, at) {
  */
 export function recallEvery(engine, state, who, at) {
   return entriesOf(engine, state, who).flatMap(({ subject, facts }) => Object.keys(facts).sort()
-    .flatMap((aspect) => (fresh(engine, facts[aspect], at) ? [{ subject, aspect, fact: facts[aspect] }] : [])));
+    .flatMap((aspect) => {
+      const f = unpack(facts[aspect]);
+      return fresh(engine, f, at) ? [{ subject, aspect, fact: f }] : [];
+    }));
 }
 
 /**
@@ -123,9 +137,10 @@ export function recallEvery(engine, state, who, at) {
  */
 export function learn(engine, state, who, subject, aspect, fact, tx) {
   const path = engine.P.knowing(who, subject);
+  /** @type {Record<string, unknown>} */
   const next = { ...stored(engine, state, who, subject) };
   if (fact === null) delete next[aspect];
-  else next[aspect] = fact;
+  else next[aspect] = pack(fact);
   if (Object.keys(next).length === 0) deleteMatch(engine, state, path.pattern, path.segs, tx);
   else writePath(state, path, next, tx);
 }
@@ -172,7 +187,7 @@ export function sweep(engine, state, who, at, tx) {
   let any = false;
   for (const { keys, value, segs } of matchPaths(engine, state, engine.P.knowing(who, who).pattern, { 0: who })) {
     const had = Object(value);
-    const keep = Object.keys(had).filter((a) => fresh(engine, had[a], at));
+    const keep = Object.keys(had).filter((a) => fresh(engine, unpack(had[a]), at));
     if (keep.length === Object.keys(had).length) continue;
     any = true;
     const path = engine.P.knowing(who, String(keys[1]));

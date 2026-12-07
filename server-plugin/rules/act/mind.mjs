@@ -49,7 +49,7 @@ import { walkMinutes } from '../travel/walk.mjs';
 import { unslowedPieces } from '../travel/trip.mjs';
 import { openBook } from '../economy/offers.mjs';
 import { buyFromAsks, goodsSpare, hasMedium, isMedium, lacksOf, needsToBuy, reconcileAsks, reconcileBids, sellSurplus, stallsOf, tradedAt } from '../economy/trade-mind.mjs';
-import { householdOf, householdView, marketDay, marketOf, meetAtHome, pantryOf, reportedCourses } from '../economy/surplus.mjs';
+import { homeGoods, householdOf, householdView, marketDay, marketOf, meetAtHome, pantryOf, reportedCourses } from '../economy/surplus.mjs';
 
 /** @typedef {import('../status/ingest.mjs').IngestEngine & import('../status/sleep.mjs').SleepEngine & import('../travel/walk.mjs').WalkEngine} MindEngine */
 /** @typedef {import('../status/need.mjs').NeedCourse} Course */
@@ -306,7 +306,7 @@ function decideOnce(engine, state, id, at, bank) {
   if (work !== null) {
     const started = begin(engine, state, id, work.effects, at);
     if (started.ok) {
-      remember(engine, state, id, { known, goal: null, wake: null, job });
+      remember(engine, state, id, stored, { known, goal: null, wake: null, job });
       trade(Number(readPath(state, P.activities_due(id)) ?? at));
       return [...events, ...started.events];
     }
@@ -323,7 +323,7 @@ function decideOnce(engine, state, id, at, bank) {
     if (o.effects[0].op === 'sleep') {
       for (const [place, needs] of Object.entries(known)) for (const need of Object.keys(needs)) if (needs[need].stuck !== undefined) delete revise(place, need).stuck;
     }
-    remember(engine, state, id, { known, goal: o.goal, wake: null, job });
+    remember(engine, state, id, stored, { known, goal: o.goal, wake: null, job });
     if (o.effects[0].op === 'sleep') {
       forget(engine, state, id, at);
       write(engine, state, id, (tx) => sweep(engine, state, id, at, tx));
@@ -341,7 +341,7 @@ function decideOnce(engine, state, id, at, bank) {
   if (errand !== null) {
     const started = begin(engine, state, id, errand, at);
     if (started.ok) {
-      remember(engine, state, id, { known, goal: null, wake: null, job });
+      remember(engine, state, id, stored, { known, goal: null, wake: null, job });
       trade(Number(readPath(state, P.activities_due(id)) ?? at));
       return [...events, ...started.events];
     }
@@ -356,7 +356,7 @@ function decideOnce(engine, state, id, at, bank) {
   // 集日是人人知道的日子：没别的事也在开集时想一想。
   const times = [...waits, ...(marks === null ? [] : [marks]), ...(market === null ? [] : [marketDay(engine, at).next])];
   const wake = times.length === 0 ? null : Math.min(...times);
-  remember(engine, state, id, { known, goal: null, wake, job });
+  remember(engine, state, id, stored, { known, goal: null, wake, job });
   trade(wake);
   return events;
 }
@@ -450,14 +450,24 @@ function knownOf(engine, state, id, at) {
 }
 
 /**
- * 自己住处放着的东西能补哪些需要（都还没试过）：本人随身与名下的（自知），加上本人知道的家里放着的（economy/surplus.mjs#householdView：在家现看，否则离家前看见的）。
+ * 自己住处放着的东西能补哪些需要（都还没试过）：本人随身与名下的（自知），加上本人知道的家里放着的（economy/surplus.mjs#homeGoods：在家现看，否则离家前看见的）。
  * @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @returns {Known}
  */
 function homeKnown(engine, state, id, at) {
+  // 精确依赖：本人的账户与实体（在不在家）、持有边、本人知情库（记得的家里），家户的账户（在家时现看）。
+  return stateMemo(state, engine, [HOME_MEMO, id, at], (also) => {
+    const house = householdOf(engine, state, id).house;
+    if (house !== null) also(['accounts', house]);
+    return Object.freeze(buildHomeKnown(engine, state, id, at));
+  }, [...HOLDING_INPUTS, ['accounts', id], ['created', id], ['knowing', id]]);
+}
+const HOME_MEMO = 'rules/act/mind.mjs#homeKnown';
+
+/** homeKnown 的取值（不缓存）。 @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @returns {Known} */
+function buildHomeKnown(engine, state, id, at) {
   const home = homePlaceOf(engine, state, id);
   if (home === null) return {};
-  const view = householdView(engine, state, id, at);
-  const resources = [...new Set([...accountsOf(engine, state, id).filter((a) => a.balance > 0n && isSpendable(engine, a.purpose)).map((a) => a.resource), ...Object.keys(view.goods ?? {})])].sort();
+  const resources = [...new Set([...accountsOf(engine, state, id).filter((a) => a.balance > 0n && isSpendable(engine, a.purpose)).map((a) => a.resource), ...Object.keys(homeGoods(engine, state, id, at) ?? {})])].sort();
   /** @type {Record<string, Memory>} */
   const here = {};
   for (const r of engine.needs.rows) {
@@ -724,10 +734,11 @@ function heard(engine, state, ids, at) {
   if (!r.ok) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `wakes cannot be moved up: ${String(r.code)}`);
 }
 
-/** 写本人的记录：只写变了的项，空的项删去；都没变就不开事务。 @param {MindEngine} engine @param {object} state @param {string} id @param {{known: Known, goal: Option['goal'], wake: number | null, job: string | null}} m */
-function remember(engine, state, id, m) {
+/** 写本人的记录：只写变了的项，空的项删去；都没变就不开事务。base 是这一回拿主意开头读出的记忆（knownOf），记忆的改动按它比。 @param {MindEngine} engine @param {object} state @param {string} id @param {Known} base @param {{known: Known, goal: Option['goal'], wake: number | null, job: string | null}} m */
+function remember(engine, state, id, base, m) {
   const at = clockOf(engine, state);
-  const tries = triesChanges(engine, state, id, m.known, at);
+  // 这一回没改记忆（revise 没被调过，仍是开头读出的那一份）即不必再比。
+  const tries = m.known === base ? [] : triesChanges(m.known, base);
   if (changesOf(engine, state, id, m).length === 0 && tries.length === 0) return;
   const r = runTransaction(engine, state, (tx) => {
     if (terminated(engine, state, id).ok) return;
@@ -759,9 +770,8 @@ function writeMind(engine, state, id, m, tx) {
   }
 }
 
-/** 记得的地方里和存着的（含群体先验，knownOf）不一样的几处（v 为 null 即那一处整面忘掉）。 @param {MindEngine} engine @param {object} state @param {string} id @param {Known} known @param {number} at @returns {Array<{place: string, v: Record<string, Memory> | null}>} */
-function triesChanges(engine, state, id, known, at) {
-  const stored = knownOf(engine, state, id, at);
+/** 记得的地方里和这一回开头读出的（含群体先验，knownOf）不一样的几处（v 为 null 即那一处整面忘掉）。 @param {Known} known @param {Known} stored @returns {Array<{place: string, v: Record<string, Memory> | null}>} */
+function triesChanges(known, stored) {
   return [...new Set([...Object.keys(stored), ...Object.keys(known)])].sort().flatMap((place) => {
     const v = known[place] ?? null;
     return canonical(v) === canonical(stored[place] ?? null) ? [] : [{ place, v }];

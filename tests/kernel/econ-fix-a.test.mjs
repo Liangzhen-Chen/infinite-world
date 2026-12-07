@@ -267,7 +267,7 @@ function saltShopper(g, residents) {
     for (const [place, facts] of Object.entries(g.state.knowing?.[id] ?? {})) {
       const v = facts.tries?.v;
       if (v?.bneed_salt === undefined) continue;
-      learn(g.engine, g.state, id, place, ASPECT.tries, { ...facts.tries, v: { ...v, bneed_salt: { ...v.bneed_salt, lost: 1, stuck: 2 } } }, t);
+      learn(g.engine, g.state, id, place, ASPECT.tries, { v: { ...v, bneed_salt: { ...v.bneed_salt, lost: 1, stuck: 2 } }, at: now(g), got: now(g), via: VIA.did, n: 0 }, t);
     }
     meetAtHome(g.engine, g.state, id, now(g), true, t);
   });

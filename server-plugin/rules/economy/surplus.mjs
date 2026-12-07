@@ -6,6 +6,7 @@
 // 家里的事只凭本人知道的（G-08，李白 12-07 线 6 裁定 4 拆同户“心灵感应”）：本人自知照现读；家里放着的东西、家人的近况（随身货、饥渴、钱、挂着的单、扑空、缺件），
 //   人在家、家人也在家时当面看得见照现读，否则只凭本人知情库里记着的（上次在家碰面时家人当面说的、离家前看见的；见 householdView、meetAtHome）。不知道的不算。
 import { dim, dimOrNull } from '../../kernel/dimensions.mjs';
+import { KernelError } from '../../kernel/errors.mjs';
 import { fixedDivide8, fixedMultiply8, fixedUnits8 } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { needCourses } from '../status/need.mjs';
@@ -14,10 +15,11 @@ import { holdersOf } from '../social/holdings.mjs';
 import { governorOf, placesOf, ORG_KIND } from '../polity/govern.mjs';
 import { minutesPerDay, systemTimeView } from '../time_env/calendar.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
-import { stateMemo, WHOLE_STATE } from '../../kernel/memo.mjs';
+import { stateMemo } from '../../kernel/memo.mjs';
+import { HOLDING_INPUTS } from '../social/holdings.mjs';
 import { placeOf } from '../place/zone.mjs';
 import { LEDGER, accountsOf, isMedium, isSpendable, lotSpot, physicalItemOf, minQty, readQty } from './ledger.mjs';
-import { kindOfEntity, matchPaths } from '../../kernel/storage.mjs';
+import { canonical, kindOfEntity, matchPaths } from '../../kernel/storage.mjs';
 import { liveIndex } from './offers.mjs';
 import { atOwnHome } from '../place/reach.mjs';
 import { ASPECT, TALK, VIA, learn, mayKnow, recall, recallAll, tell, witness } from '../social/knowing.mjs';
@@ -70,7 +72,7 @@ function offersText(engine, state, m, at, side) {
  */
 const PARTS = Object.freeze({
   carried: (engine, state, m) => holdingsText(engine, state, m),
-  needs: (engine, state, m, at) => Object.fromEntries(needCourses(engine, state, m, at).filter((c) => c.s > 0n || c.awake > 0n).map((c) => [c.row.id, [String(c.s), String(c.r), String(c.awake)]])),
+  needs: (engine, state, m, at) => Object.fromEntries(needCourses(engine, state, m, at).filter((c) => c.s > 0n || c.awake > 0n).map((c) => [c.row.id, [c.s, c.r, c.awake].map(exact)])),
   medium: (engine, state, m) => accountsOf(engine, state, m).some((a) => a.balance > 0n && isSpendable(engine, a.purpose) && lotSpot(engine, state, a.account) === null && isMedium(engine, a.resource)),
   give: (engine, state, m, at) => offersText(engine, state, m, at, 'give'),
   want: (engine, state, m, at) => offersText(engine, state, m, at, 'want'),
@@ -88,20 +90,30 @@ const PARTS = Object.freeze({
   wants: (engine, state, m) => Object.fromEntries(matchPaths(engine, state, engine.P.wants(m, m).pattern, { 0: m }).map(({ keys, value }) => [String(keys[1]), Number(value)])),
 });
 
-/** @typedef {{carried: Record<string, string>, needs: Record<string, [string, string, string]>, medium: boolean, give: Record<string, string>, want: Record<string, string>, stall: Record<string, string>, wants: Record<string, number>}} Report */
+/** 10⁸ 定点数按 JSON 整数记（安全整数以内无损；超出即数据坏，报错不截断）。 @param {bigint} x @returns {number} */
+function exact(x) {
+  const n = Number(x);
+  if (!Number.isSafeInteger(n)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `selfReport: ${String(x)} is not a safe integer`);
+  return n;
+}
+
+/** @typedef {{carried: Record<string, string>, needs: Record<string, [number, number, number]>, medium: boolean, give: Record<string, string>, want: Record<string, string>, stall: Record<string, string>, wants: Record<string, number>}} Report */
 
 /** 一个人此刻的近况（写进家人知情库用，见 PARTS）。 @param {SurplusEngine} engine @param {object} state @param {string} m @param {number} at @returns {Report} */
-export const selfReport = (engine, state, m, at) => /** @type {Report} */ (Object.fromEntries(Object.entries(PARTS).map(([k, f]) => [k, f(engine, state, m, at)])));
+export const selfReport = (engine, state, m, at) => /** @type {Report} */ (Object.fromEntries(Object.entries(PARTS).flatMap(([k, f]) => {
+  const v = f(engine, state, m, at);
+  // 没什么可说的项（空的单子、扑空、缺件）不说，读的一方按空兜底（reportOf）。
+  return v !== null && typeof v === 'object' && Object.keys(v).length === 0 ? [] : [[k, v]];
+})));
 
-/** 当面看得见的家人近况：哪一项用到才现读那一项（同 selfReport 的各项）。 @param {SurplusEngine} engine @param {object} state @param {string} m @param {number} at @returns {Report} */
+/** 记着的家人近况补齐没说的空项（与 selfReport 省略的同一组）。 @param {Record<string, unknown>} v @returns {Report} */
+const reportOf = (v) => /** @type {Report} */ ({ carried: {}, needs: {}, give: {}, want: {}, stall: {}, wants: {}, ...v });
+
+/** 当面看得见的家人近况：哪一项用到才现读那一项（同 selfReport 的各项；每次读都现读，视图缓存着也不会过时）。 @param {SurplusEngine} engine @param {object} state @param {string} m @param {number} at @returns {Report} */
 function liveReport(engine, state, m, at) {
   /** @type {Record<string, unknown>} */
   const out = {};
-  for (const [k, f] of Object.entries(PARTS)) {
-    /** @type {{v?: unknown}} */
-    const got = {};
-    Object.defineProperty(out, k, { enumerable: true, get: () => (Object.hasOwn(got, 'v') ? got.v : (got.v = f(engine, state, m, at))) });
-  }
+  for (const [k, f] of Object.entries(PARTS)) Object.defineProperty(out, k, { enumerable: true, get: () => f(engine, state, m, at) });
   return /** @type {Report} */ (/** @type {unknown} */ (out));
 }
 
@@ -124,7 +136,27 @@ const bothHome = (engine, state, id, m) => atOwnHome(engine, state, id) && atOwn
  * @returns {{house: string | null, members: string[], kin: Array<{id: string, report: Report | null}>, goods: Record<string, string> | null}}
  */
 export function householdView(engine, state, id, at) {
-  return stateMemo(state, engine, [VIEW_MEMO, id, at], () => buildView(engine, state, id, at), WHOLE_STATE);
+  // 精确依赖：持有边（家户、住处）、本人知情库、各成员与家户的实体与账户（位置、家里放着的）；别人写盘不作废。家人近况的各项在用到时现读（liveReport），不随视图缓存。
+  return stateMemo(state, engine, [VIEW_MEMO, id, at], (also) => {
+    const { house, members } = householdOf(engine, state, id);
+    for (const m of members) also([CREATED, m]);
+    if (house !== null) also([ACCOUNTS, house]);
+    return buildView(engine, state, id, at);
+  }, [...HOLDING_INPUTS, [KNOWING, id]]);
+}
+const CREATED = 'created';
+const ACCOUNTS = 'accounts';
+const KNOWING = 'knowing';
+
+/**
+ * 本人知道的家里放着的东西（资源 → 件数串）：人在家照现看，否则是离家前看见的、家人在家碰面时说的（知情库 goods 面）；没有家户或不知道为 null。
+ * @param {SurplusEngine} engine @param {object} state @param {string} id @param {number} at @returns {Record<string, string> | null}
+ */
+export function homeGoods(engine, state, id, at) {
+  const { house } = householdOf(engine, state, id);
+  if (house === null) return null;
+  if (atOwnHome(engine, state, id)) return holdingsText(engine, state, house);
+  return /** @type {Record<string, string> | null} */ (recall(engine, state, id, house, ASPECT.goods, at)?.v ?? null);
 }
 const VIEW_MEMO = 'rules/economy/surplus.mjs#householdView';
 
@@ -134,15 +166,9 @@ function buildView(engine, state, id, at) {
   const kin = members.filter((m) => m !== id).map((m) => {
     if (bothHome(engine, state, id, m)) return { id: m, report: liveReport(engine, state, m, at) };
     const f = recall(engine, state, id, m, ASPECT.self, at);
-    return { id: m, report: f === null ? null : /** @type {Report} */ (f.v) };
+    return { id: m, report: f === null ? null : reportOf(Object(f.v)) };
   });
-  /** @type {Record<string, string> | null} */
-  let goods = null;
-  if (house !== null) {
-    if (atOwnHome(engine, state, id)) goods = holdingsText(engine, state, house);
-    else goods = /** @type {Record<string, string> | null} */ (recall(engine, state, id, house, ASPECT.goods, at)?.v ?? null);
-  }
-  return { house, members, kin, goods };
+  return { house, members, kin, goods: homeGoods(engine, state, id, at) };
 }
 
 /**
@@ -155,16 +181,28 @@ export function meetAtHome(engine, state, who, at, parting, tx) {
   if (!mayKnow(engine, state, who) || !atOwnHome(engine, state, who)) return;
   const { house, members } = householdOf(engine, state, who);
   if (house !== null) witness(engine, state, who, house, ASPECT.goods, holdingsText(engine, state, house), at, VIA.saw, true, tx);
+  /** @type {Report | undefined} 本人的近况，碰见第一位家人时才现读、只读一次 */
+  let mine;
   for (const m of members) {
     if (m === who || !mayKnow(engine, state, m) || !bothHome(engine, state, who, m)) continue;
     if (parting) {
-      learn(engine, state, who, m, ASPECT.self, { v: selfReport(engine, state, m, at), at, got: at, via: VIA.told, n: 0, from: m }, tx);
-      learn(engine, state, m, who, ASPECT.self, { v: selfReport(engine, state, who, at), at, got: at, via: VIA.told, n: 0, from: who }, tx);
+      hear(engine, state, who, m, selfReport(engine, state, m, at), at, tx);
+      hear(engine, state, m, who, mine ??= selfReport(engine, state, who, at), at, tx);
       continue;
     }
     tell(engine, state, who, m, at, TALK.kin, tx);
     tell(engine, state, m, who, at, TALK.kin, tx);
   }
+}
+
+/**
+ * listener 当面听 teller 说了自己的近况（记作转述）：内容和记着的一样即不重写（knowing.mjs#witness 的同值不动）。
+ * @param {SurplusEngine} engine @param {object} state @param {string} listener @param {string} teller @param {Report} report @param {number} at @param {unknown} tx
+ */
+function hear(engine, state, listener, teller, report, at, tx) {
+  const had = recall(engine, state, listener, teller, ASPECT.self, at);
+  if (had !== null && had.from === teller && canonical(had.v) === canonical(report)) return;
+  learn(engine, state, listener, teller, ASPECT.self, { v: report, at, got: at, via: VIA.told, n: 0, from: teller }, tx);
 }
 
 /** 一户（家户放在家里的加在世成员；没有家户即本人）此刻本人知道的可支配各资源件数（见文件头）。 @param {SurplusEngine} engine @param {object} state @param {string} id @returns {Map<string, bigint>} */

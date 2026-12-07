@@ -96,7 +96,7 @@ test('没见过就不知道 → 亲眼见过才知道 → 世界变了仍按旧�
   // 听说：家人去田里看见熟了，回到家与村民碰面，原样转述（事实时刻是家人看见的那一刻）。
   walk(g, kin, FIELD);
   const kinSaw = recall(g.engine, g.state, kin, FIELD, ASPECT.stock, now(g));
-  assert.ok(Number(kinSaw?.v.mat_oat) > 0, '家人亲眼看见熟了');
+  assert.ok(Number(Object(kinSaw?.v).mat_oat) > 0, '家人亲眼看见熟了');
   walk(g, worker, homeOf(g, worker));
   walk(g, kin, homeOf(g, kin));
   const heard = recall(g.engine, g.state, worker, FIELD, ASPECT.stock, now(g));
@@ -144,7 +144,7 @@ test('当面成交的双方：亲历的成交记进各自知情库，各自记�
   assert.equal(told?.via, VIA.told, '成交时当面说了见闻');
   assert.equal(told?.from, seller);
   assert.deepEqual(told?.v, sellerSaw?.v);
-  assert.throws(() => priceBeliefs(g.engine, g.state, buyer, coin.resource, coin.resource, now(g)), (e) => e.code === 'E-EFF-PARAM');
+  assert.throws(() => priceBeliefs(g.engine, g.state, buyer, coin.resource, coin.resource, now(g)), (e) => Object(e).code === 'E-EFF-PARAM');
 });
 
 test('玩家视图只给知道的：开局知道出身聚落的公共地标与大路，别处的地点与挂单不列；走到挂单处才看得见', async () => {
