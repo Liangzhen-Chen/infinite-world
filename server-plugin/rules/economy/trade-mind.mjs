@@ -33,7 +33,7 @@ import { inputGroups, outputRows } from '../item/craft.mjs';
 import { minutesPerDay } from '../time_env/calendar.mjs';
 import { bufferDays8, householdDaily, householdOf, ownedCount, pantryOf } from './surplus.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
-import { postOffer, cancelOffer, renewOffer, acceptOffer, openBook } from './offers.mjs';
+import { postOffer, cancelOffer, renewOffer, acceptOffer, openBook, deliverable } from './offers.mjs';
 
 /** @typedef {import('../act/mind.mjs').MindEngine & import('./offers.mjs').OfferEngine} TradeMindEngine */
 /** @typedef {import('../status/need.mjs').NeedCourse} Course */
@@ -291,7 +291,7 @@ export function sellSurplus(engine, state, id, at, handOf, courses, events = [])
   const sold = [];
   for (;;) {
     const hand = balancesOf(engine, state, handOf());
-    const asks = openAt(engine, state, place, at).filter((o) => o.maker !== id && (o.counterparty === null || o.counterparty === id) && stockOf(engine, hand, o.want.resource) >= o.want.qty);
+    const asks = openAt(engine, state, place, at).filter((o) => deliverable(engine, state, o) && o.maker !== id && (o.counterparty === null || o.counterparty === id) && stockOf(engine, hand, o.want.resource) >= o.want.qty);
     const able = asks.filter((o) => maySell(engine, state, id, o, new Map([[o.want.resource, -o.want.qty]]), courses, at)).map((o) => ({ o, give: o.give, per: o.want.qty, seq: o.seq }));
     const fits = able.sort(byWorth(engine, state, id, at, able)).map((x) => x.o);
     const done = fits.find((o) => {
@@ -504,7 +504,7 @@ export function buyFromAsks(engine, state, id, at, unmet, courses, known, events
   const place = whereOf(engine, state, id)?.[0] ?? null;
   const mine = accountsOf(engine, state, id).filter((a) => a.balance > 0n && isSpendable(engine, a.purpose) && lotSpot(engine, state, a.account) === null);
   const fits = openAt(engine, state, place, at).flatMap((o) => {
-    if (o.maker === id || (o.counterparty !== null && o.counterparty !== id)) return [];
+    if (!deliverable(engine, state, o) || o.maker === id || (o.counterparty !== null && o.counterparty !== id)) return [];
     const item = physicalItemOf(engine, o.give.resource);
     const helps = item === null ? [] : unmet.flatMap((c) => {
       const piece = pieceRelief(engine, state, id, item, c);

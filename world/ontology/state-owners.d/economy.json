@@ -78,6 +78,8 @@
    {"export": "rules/economy/offers.mjs#postOffer", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/economy/offers.mjs#cancelOffer", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/economy/offers.mjs#renewOffer", "callers": ["rules"], "acceptsState": true},
+   {"export": "rules/economy/offers.mjs#deliverable", "callerFiles": ["rules/economy/trade-mind.mjs"], "acceptsState": true},
+   {"export": "rules/economy/trade.mjs#onTheRoad", "callerFiles": ["rules/economy/offers.mjs"], "acceptsState": true},
    {"export": "rules/economy/offers.mjs#acceptOffer", "callers": ["rules"], "acceptsState": true}
   ]
  }

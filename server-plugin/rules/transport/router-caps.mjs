@@ -2,7 +2,7 @@
 // 落位勘误（主会话裁定，S1-3 接口草案 §1 kernel 落位 A）：卷二 kernel/transport/router-caps.mjs、reply-channel.mjs → rules/transport/router-caps.mjs（kernel 15/15）。
 // 阶段性缺环（裁定 Q4）：outputGate（第 3–5 环）未迁回，postReply 直接经本文件的 send 发 ReplyResult（无文字，不需筛查）；迁回时 postReply 改交 onReply 订阅者，入口文件不动。
 // 句柄表与 responseId 计数都是 createRouterCaps 的闭包局部，不放模块顶层。
-// 合同（contract，可选，requestCap.on 的第三参数）：每次请求开始时调用一次，从当前这一局取 {wire, maxBodyBytes}；有合同的路由，请求体读流时按字节数限长（超限 E-SAVE-IMPORT-SIZE），
+// 合同（contract，可选，requestCap.on 的第三参数）：每次请求调用两次（读体前一次，只取读体上限；读完体后一次，回包与入口处理按换局后的这一局），从当前这一局取 {wire, maxBodyBytes}；有合同的路由，请求体读流时按字节数限长（超限 E-SAVE-IMPORT-SIZE），
 // 回应发出前按 schema:reply-result-v1 核一遍（不合 E-WIRE-ENVELOPE，坏内容不发出）。不传合同的路由（测试探针）不核、不限长。
 
 import { KernelError, reportError, codeOf } from '../../kernel/errors.mjs';
@@ -189,11 +189,14 @@ export function createRouterCaps(router) {
     const entry = { res, contract: null };
     pending.set(reply, entry);
     try {
-      entry.contract = contractOf === undefined ? null : contractOf();
+      // 读体前取的合同只管读体上限；读体要等网络，其间读档或导入可能换了一局，所以读完体后重取，回包与入口处理都按换局后的这一局。
+      const early = contractOf === undefined ? null : contractOf();
+      entry.contract = early;
       /** @type {string} */
       let raw;
       try {
-        raw = await readBody(req, entry.contract === null ? undefined : entry.contract.maxBodyBytes);
+        raw = await readBody(req, early === null ? undefined : early.maxBodyBytes);
+        entry.contract = contractOf === undefined ? null : contractOf();
       } catch (e) {
         if (!(e instanceof KernelError) || e.code !== SIZE_CODE) throw e;
         // 读体阶段超限：流已停读；响应带 Connection: close，发完即关连接，不等客户端发完。

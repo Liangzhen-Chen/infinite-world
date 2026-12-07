@@ -7,6 +7,8 @@ import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
+import { loadSlot, replay_apply } from '../../server-plugin/index.mjs';
+import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 
 const REPO = new URL('../../', import.meta.url);
 const json = (/** @type {string} */ rel) => JSON.parse(readFileSync(new URL(rel, REPO), 'utf8'));
@@ -105,12 +107,34 @@ test('身毁慢重塑网页端到端：可观测进度、不重选来历、苏�
   assert.ok((await self.innerText()).includes(LABELS.labels?.uitok_fld_reshape?.label ?? '身毁重塑'));
   assert.equal(shown.place, WELL);
   assert.ok(LAYOUT.blocks.some((/** @type {any} */ b) => b.kind === 'quick' && b.groups.includes('menu_time')));
-  // 现场有水有干料：点一次静待，推进多日直到苏醒。
+  // 现场有水有干料：玩家只点一次静待；服务端每次请求只推进到下一个日界（≤ 1440 分钟），页面自己接着续发直到苏醒（12-06 盲审 Q1-1，李白批）。
+  /** @type {number[]} 每一段的推进分钟 */
+  const steps = [];
+  page.on('response', async (r) => {
+    if (r.url() !== menuUrl || r.request().postDataJSON()?.act !== 'act_await_reshape') return;
+    steps.push((await r.json()).advancedMinutes);
+  });
+  // 质量守恒（李白 12-06 线5 裁定②）：静待前后各经网页入口存一槽，读回真实存档复演、核账本守恒（每种资源的账户合计 = 来源 − 去处）。
+  const audit = async (/** @type {number} */ slot) => {
+    const saved = await post({ payload: 'act', save: 'save', saveSlot: slot });
+    assert.equal(saved.result, 'ok', JSON.stringify(saved));
+    const back = replay_apply(loadSlot({ slot }, { saveRoot: root }));
+    assert.deepEqual(conservationCheck(back.engine, back.state), [], `存槽 ${slot} 账本守恒`);
+    return back;
+  };
+  const before = await audit(1);
+  assert.ok(Object.keys(before.state.reshape ?? {}).length > 0, '前提：静待前正在重塑');
   const reply = await click('act_await_reshape');
   assert.equal(reply.result, 'ok');
-  assert.ok(reply.advancedMinutes > 1440, `不按一日截断：${reply.advancedMinutes}`);
+  assert.ok(reply.advancedMinutes > 0 && reply.advancedMinutes <= 1440, `单次请求推进不超过一日：${reply.advancedMinutes}`);
+  // 页面续发到苏醒：等到服务端报身体醒了。
+  for (let i = 0; i < MAX_DAYS && (await V()).self.reshape !== null; i++) await page.waitForTimeout(500);
   view = await V();
-  assert.equal(view.self.reshape, null, '一次静待到苏醒');
+  assert.equal(view.self.reshape, null, '点一次，页面续发到苏醒');
+  assert.ok(steps.length > 1 && steps.every((m) => m > 0 && m <= 1440), `分成多段、每段不超过一日：${steps.join()}`);
+  assert.ok(steps.reduce((n, m) => n + m, 0) > 1440, '总共超过一日，完整走完重塑');
+  const woke = await audit(2);
+  assert.equal(Object.keys(woke.state.reshape ?? {}).length, 0, '重塑走完，聚拢记录已清');
   await page.reload();
   await page.locator('form[data-action]').first().waitFor();
   assert.equal(await rows.count(), 0);

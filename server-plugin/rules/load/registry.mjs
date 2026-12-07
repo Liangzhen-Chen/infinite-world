@@ -279,6 +279,16 @@ export function unitMultiple(raw, unit, base) {
 }
 const MULTIPLE_MEMO = 'rules/load/registry.mjs#unitMultiple';
 
+/**
+ * unitMultiple 的报错版：不是正整数倍即 E-DIM-UNIT-UNKNOWN（单位缺行由 unitSi 报同一个码）。要拿倍率做换算的调用方用它——拿不到 null，也就不会被 Number() 悄悄当成 0。
+ * @param {Parameters<typeof unitSi>[0]} raw @param {unknown} unit @param {unknown} base @returns {number}
+ */
+export function requireUnitMultiple(raw, unit, base) {
+  const times = unitMultiple(raw, unit, base);
+  if (times === null) throw new KernelError('E-DIM-UNIT-UNKNOWN', {}, `unit ${String(unit)} is not a whole multiple of ${String(base)}`);
+  return times;
+}
+
 /** unitSi 的取值（不缓存）。 @param {Parameters<typeof unitSi>[0]} raw @param {unknown} unit @returns {[bigint, bigint]} */
 function unitSiOf(raw, unit) {
   /** @type {unknown[]} */
