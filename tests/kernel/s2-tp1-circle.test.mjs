@@ -15,7 +15,7 @@ import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { createDigestCap } from '../../server-plugin/textcore/digest.mjs';
 import { controlledEntities } from '../../server-plugin/rules/social/control.mjs';
 import { holdersOf } from '../../server-plugin/rules/social/holdings.mjs';
-import { governorOf, setGovernor } from '../../server-plugin/rules/polity/govern.mjs';
+import { governorOf, setGovernor, placesOf } from '../../server-plugin/rules/polity/govern.mjs';
 import { endowOrgs } from '../../server-plugin/rules/economy/org-endow.mjs';
 import { circleRuleOf, circlesOf, siteView } from '../../server-plugin/rules/travel/circle.mjs';
 import { accountsOf } from '../support/ledger-num.mjs';
@@ -99,10 +99,22 @@ test('1 governorOf 沿包含树：建筑无自身统治边时取最近祖先的�
   const wards = Object.keys(places).filter((id) => places[id].originSite === townSeat && !seats.has(id));
   assert.ok(wards.length > 0);
   for (const w of wards) assert.deepEqual(governorOf(g.engine, g.state, w), { org: town, direct: true, eligible: null });
-  // 坊下的建筑：自身无边，继承坊的。坊有两种挂法：按坐标改挂、写 originSite 指镇的（上面的 wards），与足迹在镇内、直接挂在镇驻地下的（线 10：父足迹先包住子孙种子）。
-  const quarters = new Set([...wards, ...Object.keys(places).filter((id) => places[id].parent === townSeat && !seats.has(id))]);
-  const inWard = Object.keys(places).find((id) => quarters.has(places[id].parent));
-  assert.deepEqual(governorOf(g.engine, g.state, inWard), { org: town, direct: false, eligible: null });
+  // 镇 → 坊 → 建筑（线 10，李白 12-07 批）：足迹在镇内、直接挂在镇驻地下、自身不是驻地、下面还挂着地点行的坊（从数据推出，不认 id）。
+  // 坊不写 originSite，开局统治边不开在坊上（只给 originSite 行开，govern.mjs runOpeningGovern），坊与坊下建筑沿包含树继承镇驻地的边。逐坊、逐栋核治理链路。
+  const childrenOf = (id) => Object.keys(places).filter((x) => places[x].parent === id);
+  const quarters = childrenOf(townSeat).filter((id) => !seats.has(id) && childrenOf(id).length > 0);
+  assert.ok(quarters.length > 0, '前提：镇驻地下挂着带子行的坊');
+  const governed = new Set(placesOf(g.engine, g.state, town));
+  for (const q of quarters) {
+    assert.deepEqual(governorOf(g.engine, g.state, q), { org: town, direct: false, eligible: null }, `坊 ${q} 归镇衙署（继承镇驻地的统治边）`);
+    assert.equal(holdersOf(g.engine, g.state, q, governsKind(raw)).length, 0, `坊 ${q} 自身没有统治边`);
+    assert.ok(governed.has(q), `镇衙署管辖的地点含坊 ${q}`);
+    for (const b of childrenOf(q)) {
+      // 坊下的建筑：自身无边，继承镇的。
+      assert.deepEqual(governorOf(g.engine, g.state, b), { org: town, direct: false, eligible: null }, `${b} 归镇衙署`);
+      assert.ok(governed.has(b), `镇衙署管辖的地点含 ${b}`);
+    }
+  }
   // 每个聚落组织驻地恰有一条统治边，归该组织。
   for (const o of settlements(raw)) {
     const edges = holdersOf(g.engine, g.state, orgDim(raw, o, 'seat'), governsKind(raw));

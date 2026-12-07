@@ -31,12 +31,14 @@ const METHOD = 'hmethod_draw_liquid';
 const PRODUCT = 'res_water';
 const clone = (v) => JSON.parse(JSON.stringify(v));
 
-/** 选来历：place 槽取第 placeIdx 个出生地，落脚处取第一个被接受的；返回化身 id。 */
+/** 选来历时本测试自己选中、服务端接受的落脚处（world 实例 → 地点 id）；选来历的落位效果把化身放到所选落脚处（_effects.json eff_place_avatar 的 to = slot.lodge）。 */
+const LODGE = new WeakMap();
+/** 选来历：place 槽取第 placeIdx 个出生地，落脚处取第一个被接受的（记进 LODGE）；返回化身 id。 */
 function spawn(g, placeIdx, originIdx = 0) {
   const a = g.menu(null).affordances.find((x) => x.act === 'act_choose_origin');
   for (let lodge = 0; lodge < a.slots.lodge.length; lodge++) {
     const r = g.act({ act: a.act, slots: { species: 0, origin: originIdx, place: placeIdx, lodge } });
-    if (r.ok) return Object.keys(g.state.created).find((id) => g.state.created[id].kind === 'person');
+    if (r.ok) { LODGE.set(g, a.slots.lodge[lodge]); return Object.keys(g.state.created).find((id) => g.state.created[id].kind === 'person'); }
   }
   throw new Error(`no lodge accepted for place ${placeIdx}`);
 }
@@ -247,9 +249,7 @@ test('9. localTrip：同一聚落内往返 = ⌈2 d ÷ 82.02⌉（手算）；�
   const pos = dim(g.engine, g.state, 'person', who, 'pos').value;
   const cells = g.engine.bake.footprints.cellsOf('bld_well_bs');
   assert.equal(localTrip(g.engine, g.state, { subject: who, place: 'bld_well_bs', returnExtraKg: 6 }), tripMinutes(pos, cells));
-  const lodge = zoneAt(g.engine, g.state, pos);
-  assert.ok(g.engine.bake.footprints.cellsOf(lodge).length > 0, '前提：化身落在一座建筑里');
-  assert.equal(localTrip(g.engine, g.state, { subject: who, place: lodge, returnExtraKg: 6 }), 0, '化身就在那座建筑里：距离按 0（泡外位置格内落点未结算，所在地点以 zoneAt 为准）');
+  assert.equal(localTrip(g.engine, g.state, { subject: who, place: LODGE.get(g), returnExtraKg: 6 }), 0, '化身就在那座建筑里：距离按 0（泡外位置格内落点未结算，所在地点以 zoneAt 为准）');
   assert.throws(() => localTrip(g.engine, g.state, { subject: who, place: 'bld_well_sangban', returnExtraKg: 6 }), { code: 'E-ACT-PRECONDITION' });
   assert.throws(() => localTrip(g.engine, g.state, { subject: who, place: 'loc_world', returnExtraKg: 6 }), { code: 'E-ACT-PRECONDITION' }, '世界根没有统治组织');
   assert.throws(() => localTrip(g.engine, g.state, { subject: who, place: 'bld_well_bs', returnExtraKg: 100 }), { code: 'E-ACT-PRECONDITION' }, '回程 100 kg 走不动');

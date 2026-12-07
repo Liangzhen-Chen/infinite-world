@@ -73,13 +73,14 @@ const choose = (g, lodge = 0) => {
 };
 const lodgeCandidates = (g) => g.menu(null).affordances.find((a) => a.act === 'act_choose_origin').slots.lodge;
 
-// 卷十九 §4.5 规则 7 第 2 点手算：(x, y) = (u, −v)，顺时针转 floor(facing ÷ 2) 个四分之一圈（每次 (x, y) → (y, −x)），层号 anchor.z + 1 + storeyBase + ℓ。
-function expectCells(anchor, facing, W0, D0, storeys, storeyBase) {
+// 卷十九 §4.5 规则 7 第 2 点手算：(x, y) = (u, −v)，顺时针转 floor(facing ÷ 2) 个四分之一圈（每次 (x, y) → (y, −x)），层号 ground + 1 + storeyBase + ℓ。
+// ground = 锚点所在列地表层号 + groundOffsetStoreys（卷五:496；footprint.mjs:79、heightfield.mjs:393：anchor.z 不再作权威高度读），由调用方显式传入。
+function expectCells(anchor, ground, facing, W0, D0, storeys, storeyBase) {
   const out = [];
   for (let u = 0; u < W0; u += 1) for (let v = 0; v < D0; v += 1) {
     let [x, y] = [u, -v];
     for (let k = 0; k < Math.floor(facing / 2) % 4; k += 1) [x, y] = [y, -x];
-    for (let l = 0; l < storeys; l += 1) out.push(`${anchor.w},${anchor.x + x},${anchor.y + y},${anchor.z + 1 + storeyBase + l}`);
+    for (let l = 0; l < storeys; l += 1) out.push(`${anchor.w},${anchor.x + x},${anchor.y + y},${ground + 1 + storeyBase + l}`);
   }
   return out.sort();
 }
@@ -105,7 +106,7 @@ test('2 建筑足迹 = 外包盒按卷十九规则 7 旋转：世界数据里每
   assert.ok(buildings.length > 0);
   for (const id of buildings) {
     const r = rowOf(raw, id);
-    assert.deepEqual(keys(g.engine.bake.footprints.cellsOf(id)), expectCells(r.anchor, r.facing, r.planCells.widthCells, r.planCells.depthCells, r.storeys, forms[r.form].storeyBase), id);
+    assert.deepEqual(keys(g.engine.bake.footprints.cellsOf(id)), expectCells(r.anchor, Number(groundStoreyAt(g.engine, r.anchor)) + r.groundOffsetStoreys, r.facing, r.planCells.widthCells, r.planCells.depthCells, r.storeys, forms[r.form].storeyBase), id);
   }
   // 夹具：把一栋挪到它原锚点所在区格的中心列、高出原锚点 1000 层（仍在父村区域足迹内、不与任何兄弟相交；所占区格不变，区域产物照用），
   // 朝向 3（奇数，取 2 即东）、2 层、宽 3 深 2。S2-G4a 前提失效改：原夹具挪到 (100000, 200000)，区域足迹建成后越出父行（卷五:462 规则 3、:496），加载即拒。
