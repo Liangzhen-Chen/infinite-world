@@ -16,10 +16,12 @@ import { headerOf } from '../body/body-plan.mjs';
 import { awake, can } from '../body/action-capacity.mjs';
 import { outfitRule } from '../social/outfit.mjs';
 import { localTrip, unslowedPieces } from '../travel/trip.mjs';
+import { loadOf } from '../body/load.mjs';
 import { wearOnce } from '../item/wear.mjs';
 import { ownedCount } from '../economy/surplus.mjs';
-import { LEDGER, FAM, openAccount, post, resourceRow, accountsOf, lotSpot, parseAccount, postStockTake, stockTakeAvailable, stockTakePiece, stockTakeRule, takeableMaterials, takePairOfMaterial, takePairs, vocabEntry, countNumber, minQty, qtyOf } from '../economy/ledger.mjs';
+import { LEDGER, FAM, openAccount, post, resourceRow, accountsOf, lotSpot, parseAccount, physicalItemOf, postStockTake, stockTakeAvailable, stockTakePiece, stockTakeRule, takeableMaterials, takePairOfMaterial, takePairs, vocabEntry, countNumber, minQty, qtyOf } from '../economy/ledger.mjs';
 import { placeChainOf, zoneAt } from './zone.mjs';
+import { heapQuantity, isCropPlot, openGrowth } from './regrowth.mjs';
 
 /** 本文件读的 engine 字段：账本要的（LedgerEngine）、位置与往返要的（TripEngine）加烘焙层地点树。 @typedef {import('../economy/ledger.mjs').LedgerEngine & import('../travel/trip.mjs').TripEngine & {bake: {placeTree: {kind: string, byLevel: readonly string[], parentOf: ReadonlyMap<string, string | null>}}}} StockEngine */
 
@@ -62,6 +64,7 @@ export function openStocks(engine, state, tx) {
     post(engine, state, { legs: [{ source: e.source, resource: hits[0], qty }, { account, delta: qty }], reason: e.reason, refs: { holder: id } }, tx);
   }
   openHeaps(engine, state, tx);
+  openGrowth(engine, state, tx);
 }
 
 /**
@@ -84,11 +87,7 @@ function openHeaps(engine, state, tx) {
       if (!isStockUnit(engine, state, id) || dimOrNull(engine, state, kind, id, flag)?.value !== true) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${id}: ${String(unitField)} needs a stock unit that can hold accounts`);
       const hits = Object.keys(Object(resources)).filter((r) => Object(resources[r])[String(e.resourceField)] === material);
       if (hits.length !== 1) throw new KernelError('E-DIM-REF-MISSING', {}, `${id}: ${String(unitField)} ${material} must match exactly one resource entry by ${String(e.resourceField)}, found ${hits.length}`);
-      const [vn, vd] = unitSi(engine.docData, headerOf(engine, kind, amountField).unit);
-      const [an, ad] = unitSi(engine.docData, resourceRow(engine, hits[0]).unit);
-      const scaled = BigInt(Number(dim(engine, state, kind, id, amountField).value)) * vn * ad;
-      if (scaled <= 0n || scaled % (vd * an) !== 0n) throw new KernelError('E-DIM-DOMAIN-RANGE', {}, `${id}: ${amountField} must convert to a positive integer of ${hits[0]} units`);
-      const qty = scaled / (vd * an);
+      const qty = heapQuantity(engine, state, id, amountField, hits[0]);
       const account = openAccount(engine, state, id, { kind: hits[0] }, String(e.purpose), tx);
       post(engine, state, { legs: [{ source: e.source, resource: hits[0], qty }, { account, delta: qty }], reason: e.reason, refs: { holder: id } }, tx);
     }
@@ -231,7 +230,7 @@ const pieceOf = (engine, pairs, p) => stockTakePiece(engine, String(Object(pairs
 
 /**
  * 取用者的容器还能再装多少件取用产物 product（见文件头装载规则）。
- * @param {StockEngine} engine @param {object} state @param {string} holder @param {string} product @param {{needsHolds: boolean, needsSealed: boolean}} matter 取出来的东西的物态条目（K-1）
+ * @param {StockEngine} engine @param {object} state @param {string} holder @param {string} product @param {{needsContainer: boolean, needsHolds: boolean, needsSealed: boolean}} matter 取出来的东西的物态条目（K-1）
  * @param {readonly string[]} [skip] @returns {bigint}
  */
 function roomFor(engine, state, holder, product, matter, skip = []) {
@@ -241,9 +240,17 @@ const ROOM_MEMO = 'rules/place/resource-field.mjs#roomFor';
 
 /**
  * roomFor 的取值（不缓存；估算、计划、校验在状态没变时共用）。skip = 决策层打算留空的容器资源：手上另有同种用过的器具时，这些没用过的件不计余量（装载本身仍按 containersOf 的物理次序）。
- * @param {StockEngine} engine @param {object} state @param {string} holder @param {string} product @param {{needsHolds: boolean, needsSealed: boolean}} matter @param {readonly string[]} skip @returns {bigint}
+ * @param {StockEngine} engine @param {object} state @param {string} holder @param {string} product @param {{needsContainer: boolean, needsHolds: boolean, needsSealed: boolean}} matter @param {readonly string[]} skip @returns {bigint}
  */
 function computeRoom(engine, state, holder, product, matter, skip) {
+  // 散装固体（柴、陶土、熟粮）不用容器装，背着走：还能再背几件看负重（同 gatherHere），不看容器容积。
+  if (!matter.needsContainer) {
+    const item = String(physicalItemOf(engine, product));
+    // 上限：背到承载能力（千克）为止必已走不快（再多的件数没有意义，也不让定点负重溢出）；承载能力读不到即报错，不当作没上限。
+    const capacity = loadOf(engine, state, holder).loadCapacityKg;
+    if (!capacity.known || capacity.value === null) throw new KernelError('E-DIM-UNKNOWN-READ', {}, `${holder}: load capacity unknown (${capacity.gaps.join(', ')}), cannot tell how much it can carry`);
+    return BigInt(carryable(engine, state, holder, item, Math.ceil(Number(capacity.value) / Number(dim(engine, state, kindOfEntity(engine, state, item), item, 'massKg').value)) + 1));
+  }
   const piece = pieceOf(engine, takePairs(engine), product);
   const space = loadedSpace(engine, state, holder, matter);
   const spare = new Set(space.filter((s) => s.c.used && skip.includes(s.c.resource)).map((s) => s.c.resource));
@@ -311,7 +318,7 @@ function stockKindOf(engine, state, unit, stock) {
 
 /**
  * 液体的取法（stock_kind 条目 taker 为 liquid）：材料配成取用水源 → 水源可取件数、容器还能装的件数、一件的质量（SI 千克，有理数，不先截断）。
- * @param {StockEngine} engine @param {object} state @param {{actor: string, unit: string, stock: string, matter: {needsHolds: boolean, needsSealed: boolean}}} t
+ * @param {StockEngine} engine @param {object} state @param {{actor: string, unit: string, stock: string, matter: {needsContainer: boolean, needsHolds: boolean, needsSealed: boolean}}} t
  * @returns {{stockResource: string, product: string, available: bigint, room: bigint, pieceMass: Rat}}
  */
 function takeLiquid(engine, state, t) {
@@ -442,6 +449,7 @@ export function vesselOf(engine, state, account) {
  * @param {StockEngine} engine @param {object} state @param {{id: string, kind: string}} vessel @param {ReturnType<typeof drawnAt>[number]} d @returns {number}
  */
 export function vesselHolds(engine, state, { id, kind }, d) {
+  if (!d.matter.needsContainer) return 0; // 散装固体（柴、陶土、熟粮）不装容器，背着走（computeRoom）
   if (d.matter.needsHolds && dimOrNull(engine, state, kind, id, ITEM.holds)?.value !== true) return 0;
   if (d.matter.needsSealed && dimOrNull(engine, state, kind, id, ITEM.sealed)?.value !== true) return 0;
   const piece = pieceOf(engine, takePairs(engine), d.product);
@@ -516,12 +524,38 @@ export function drawHere(engine, state, actor, place, d, skip) {
 }
 
 /**
+ * 居民看得见、值得当作取用点的存量（drawnAt 去掉庄稼没熟或收光的田）：不能把没熟的田当作白取得到的去处（决策层算去处、白取品、绕路都读它）；野生堆枯没枯仍走到现场才知道。
+ * 阶段性简化（总纲 1.3.3；李白 12-07 裁定）：庄稼熟没熟、剩多少按真值直读（常住居民「看得见」），没熟或收光的田不去、不记作去路、不当白取品；野生堆仍须到场探查。原因：现无主观知情系统，反复白跑没熟的田使单日耗时退化约 7 倍。退场条件（总纲 6.1 黄金原语五、阶段三、G-08）：单一去全知的主观知情库 state.knowing 与 observer 主观过滤投影落地时，拆除借 isCropPlot 直读田块客观成熟度与余量的旁路，改为只凭亲眼目击、路过观察或邻里转述写入的主观知情决策（含遗忘与时滞）。
+ * @param {StockEngine} engine @param {object} state @param {string} place @returns {ReadonlyArray<ReturnType<typeof drawnAt>[number]>}
+ */
+export function drawnVisible(engine, state, place) {
+  const draws = drawnAt(engine, state, place);
+  return draws.length === 0 || !isCropPlot(engine, state, place) ? draws : draws.filter((d) => heapAvailable(engine, state, place, d) >= 1n);
+}
+
+/**
+ * 这处取用点此刻看不作去路：有取用物但全是庄稼没熟或收光的田（drawnVisible 空）。记忆里记着这处能补某条需要时，决策层用它判断那条记忆是不是真有去路。
+ * @param {StockEngine} engine @param {object} state @param {string} place @returns {boolean}
+ */
+export const drawnHidden = (engine, state, place) => drawnAt(engine, state, place).length > 0 && drawnVisible(engine, state, place).length === 0;
+
+/**
+ * 站在取用点上看，这处的这种存量现有几件（件数，BigInt；没有配对为 0）。只读，不算负重与取用计划。
+ * @param {StockEngine} engine @param {object} state @param {string} place @param {ReturnType<typeof drawnAt>[number]} d @returns {bigint}
+ */
+export function heapAvailable(engine, state, place, d) {
+  const pair = takePairOfMaterial(engine, d.stock);
+  return pair === null ? 0n : stockTakeAvailable(engine, state, { unit: stockUnitOf(engine, state, place).unit, stockResource: pair.stockResource, product: pair.product });
+}
+
+/**
  * 站在堆旁取最多 want 件散装固体的 take 原语（背得动的以内；做不成为 null）。只读。
  * @param {StockEngine} engine @param {object} state @param {string} actor @param {string} place @param {ReturnType<typeof drawnAt>[number]} d @param {number} want @returns {ReturnType<typeof drawHere>}
  */
 export function gatherHere(engine, state, actor, place, d, want) {
   const pair = takePairOfMaterial(engine, d.stock);
-  return pair === null ? null : takeHere(engine, state, actor, place, d, BigInt(carryable(engine, state, actor, pair.item, want)));
+  if (pair === null || heapAvailable(engine, state, place, d) < 1n) return null; // 堆已空（或还没熟）：不必再算负重与取用计划（每次拿主意都会问，算了也只是拒收）
+  return takeHere(engine, state, actor, place, d, BigInt(carryable(engine, state, actor, pair.item, want)));
 }
 
 /** 取 room 件要投入的分钟与原语（各方法里第一个做得成、不用往返的）。 @param {StockEngine} engine @param {object} state @param {string} actor @param {string} place @param {ReturnType<typeof drawnAt>[number]} d @param {bigint} room @param {boolean} [capped] 取量以 room 为上限（容器余量没打算全用）

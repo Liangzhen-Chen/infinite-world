@@ -93,6 +93,9 @@
  "hmethod_gather_wood": {
   "label": "拾柴"
  },
+ "hmethod_reap": {
+  "label": "收割"
+ },
  "recipe_fire_clay_pot": {
   "label": "烧素面陶罐"
  },
@@ -464,6 +467,9 @@
  },
  "mat_oak": {
   "label": "橡木柴"
+ },
+ "mat_oat": {
+  "label": "燕麦粒"
  },
  "mat_potter_clay": {
   "label": "陶土"
@@ -2492,6 +2498,9 @@
  },
  "verb_reshape": {
   "label": "重塑"
+ },
+ "verb_grow": {
+  "label": "生长"
  },
  "act_await_reshape": {
   "label": "静待重塑"
