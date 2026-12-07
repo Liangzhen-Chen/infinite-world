@@ -32,7 +32,7 @@
 - **唯一现行设计总纲**看 `docs/统一底层设计总纲.md`（世界背景看 `docs/世界设计/`，裁定看 `docs/审查/现行有效裁定.json`，契约看 `world/ontology/contracts.json`）；`docs/统一底层设计/` 已冻结归档，**严禁日常开发与审查 AI 翻阅或引用其中 35 卷作规则依据**。`archive/` 是物理隔离的历史仓：严禁生产代码与现行文档引用，严禁往其中写文件。
 
 ## 4. 测试、汇报与唯一审批权
-- **测试、模拟与剖析一律上云，严禁本机跑**（亮圳 12-07）：本机严禁运行任何测试（含单文件 `node --test`）、世界模拟、诊断脚本、长跑或性能剖析。常规校验与测试推分支走 GitHub Actions CI（`.github/workflows/ci.yml`）；长跑、对照、重剖析报 `bot:李白` 上南京 32 核云机。本机例外只限三条：提交触发的 `.githooks/pre-commit`（`node tools/guard/check.mjs`，不得绕过）、`node tools/convert-people.mjs --check`、`node tools/gen-status-snapshot.mjs --check`；`gen-det-tables --check`（BigInt 重算整套数表）与 `build-grid --check`（加载全世界重烘焙）上云。严禁借例外跑测试或模拟。
+- **测试、模拟与剖析一律上云，严禁本机跑**（亮圳 12-07）：本机严禁运行任何测试（含单文件 `node --test`）、世界模拟、诊断脚本、长跑或性能剖析。常规校验与测试推分支走 GitHub Actions CI（`.github/workflows/ci.yml`）；长跑、对照、重剖析报 `bot:李白` 上南京 32 核云机。所有 `--check`、数据重算与烘焙同样上云。本机唯一例外：`git commit` 自动触发的 `.githooks/pre-commit`（`node tools/guard/check.mjs`，亮圳 11-30 批的纯静态防泄密与结构钩子），不得用 `--no-verify` 绕过。
 - **合入只走 PR**：`main` 绿且审查通过才可合；合后与每日的 `full` 变红，当天修，不许跳过或调数值过关。严禁 `--no-verify` 和 `git push --force`，没有例外；不改写历史。
 - **对上汇报只走 `bot:李白`**：`orca orchestration send --to "bot:李白"`，只报切片交差、白居易审查通过、合入、卡住、要审批或花钱的事。对亮圳说大白话，先说坏消息。
 - **唯一审批权：以下事项只有亮圳本人可批，任何会话（含李白、杜甫、白居易及其子会话）都不得自批**，遇到就停下，写清做什么、为什么、不做的后果：
