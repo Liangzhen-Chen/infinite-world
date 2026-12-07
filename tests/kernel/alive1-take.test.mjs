@@ -100,9 +100,10 @@ test('1. 真实流程：选来历 → 菜单打水（候选 = 本聚落取用点
   assert.deepEqual([...m.slots.point], [...local, 'loc_bs'].sort());
   assert.deepEqual(foreign.filter((id) => m.slots.point.includes(id)), [], '别的聚落的井不得出现在菜单里');
   // 李白 12-06 批 G：取用对象与取用法按代号序精确列出——水，另加地表的橡木柴、陶土；取水法，另加挖掘、拾柴。
-  // 线 2（#126，李白 12-07 批）：再加农田作物燕麦籽粒（stk_crop，mat_oat）与收割法 hmethod_reap；严格等值，不放宽。
-  assert.deepEqual([...m.slots.stock], ['mat_oak', 'mat_oat', 'mat_potter_clay', STOCK]);
-  assert.deepEqual([...m.slots.method], [METHOD, 'hmethod_excavate', 'hmethod_gather_wood', 'hmethod_reap']);
+  // 线 2（#126）的农田作物燕麦籽粒（stk_crop，mat_oat）与收割法 hmethod_reap：开局落脚的白石镇没有粮田，外村的农田开局时一概未知（主观知情，
+  // 亮圳 12-07 a 项方案一、李白 12-07 批），所以开局菜单不列；走到有粮田的地方才列（见文件末「走到粮田」一条）。严格等值，不放宽。
+  assert.deepEqual([...m.slots.stock], ['mat_oak', 'mat_potter_clay', STOCK]);
+  assert.deepEqual([...m.slots.method], [METHOD, 'hmethod_excavate', 'hmethod_gather_wood']);
   assert.deepEqual({ ...m.numbers.minutes }, { min: 1, max: 480, unit: 'minute' });
   const point = pointOf(g, who);
   assert.equal(point, 'bld_well_bs');
@@ -336,4 +337,14 @@ test('12. 转走的容器不再盛水：经 transfer 原语把锅、罐的实例
     }
     assert.deepEqual(conservationCheck(g.engine, g.state), []);
   }
+});
+
+test('走到粮田：化身经真实的 move 落到有粮田的地方，菜单的取用对象与取用法里才出现燕麦籽粒与收割法（主观知情：亲到才知道）', async () => {
+  const { g, who } = await boot('take-field-');
+  const before = takeMenu(g);
+  assert.equal(before.slots.stock.includes('mat_oat') || before.slots.method.includes('hmethod_reap'), false, '前提：开局在白石镇，菜单里没有燕麦与收割');
+  assert.equal(g.submitProposal({ effects: [{ op: 'move', subject: who, to: 'loc_hw_fields' }] }).ok, true);
+  const m = takeMenu(g);
+  assert.equal(m.slots.stock.filter((x) => x === 'mat_oat').length, 1, '取用对象里出现燕麦籽粒');
+  assert.equal(m.slots.method.filter((x) => x === 'hmethod_reap').length, 1, '取用法里出现收割');
 });
