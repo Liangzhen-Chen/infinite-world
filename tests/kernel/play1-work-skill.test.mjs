@@ -12,8 +12,10 @@ import { residentsOf } from '../../server-plugin/rules/gen/residents.mjs';
 import { siteOf } from '../../server-plugin/rules/gen/materialize.mjs';
 import { controlledEntities } from '../../server-plugin/rules/social/control.mjs';
 import { rustedStored, skillValue } from '../../server-plugin/rules/skill/skill.mjs';
+import { drawByKey } from '../../server-plugin/rules/gen/sample.mjs';
+import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { express } from '../support/express.mjs';
-import { bootRaw, tableOfKind } from '../support/raw-boot.mjs';
+import { bootRaw, replayRaw, tableOfKind } from '../support/raw-boot.mjs';
 import { testTempRoot, removeTempRoot } from '../support/temp-root.mjs';
 import { accountsOf } from '../support/ledger-num.mjs';
 
@@ -31,6 +33,8 @@ const ruleRow = (doc, key) => RAW.tableDocs[doc].rows.find((r) => r.key === key)
 const CURVE = ruleRow('skill', 'practiceCurve');
 const TIME_CURVE = ruleRow('crafting', 'masteryTimeCurve');
 const SOURCE = RAW.vocabDoc.families.learn_source.entries.lsrc_practice;
+const FAIL_CURVE = ruleRow('crafting', 'gapFailCurve');
+const SPILL_CURVE = ruleRow('crafting', 'skillYieldCurve');
 const kgOf = (item) => tableOfKind(RAW, 'item').rows[item].massKg;
 const ok = (r) => assert.equal(r.ok, true, JSON.stringify(r));
 
@@ -42,6 +46,8 @@ function lerp(pts, x) {
 }
 /** 手算练习后的存储值：曲线反查已练小时 → 加 分钟 ÷ 60 × rate × 难度折扣（难度 = 配方 skillMin 0）→ 新存储值。 */
 const expectAfter = (from, minutes) => lerp(CURVE, lerp(CURVE.map(([h, s]) => [s, h]), from) + (minutes / 60) * SOURCE.rate * lerp(SOURCE.gapCurve, from));
+/** 同上，难度 = diff（技能分）：难度折扣按 起点 − 难度 查来源 gapCurve。 */
+const expectAfterAt = (from, minutes, diff) => lerp(CURVE, lerp(CURVE.map(([h, s]) => [s, h]), from) + (minutes / 60) * SOURCE.rate * lerp(SOURCE.gapCurve, from - diff));
 const near = (a, b, what, eps = 0.05) => assert.ok(Math.abs(a - b) < eps, `${what}: ${a} vs ${b}`);
 
 const accts = (g, who, res) => accountsOf(g.engine, g.state, who).filter((a) => a.resource === res && a.balance > 0);
@@ -224,10 +230,101 @@ test('6. 坏配方开局即拒：产出多一件（质量不守恒）、填了�
   assert.throws(() => bootRaw((raw) => { row(raw).toolWear = 0.1; }, root('work-craft-wear-')), { code: 'E-ACT-WRITER-NOT-READY' });
 });
 
-test('7. 技能不足照列，提交时带原因拒（内存副本里把门槛调到 100）', () => {
-  const g = bootRaw((raw) => { tableOfKind(raw, 'recipe').rows[RECIPE].skillMin = 100; }, root('work-craft-skill-'));
+/**
+ * 手算做坏几批（线 9）：失败率 p = 失败曲线(读数 − 门槛)；第 i 批取规则登记的确定性抽签（流 craft、点 craft_batch、对象 [人, 配方]、时刻 = 开工分钟 + i、[0,1] 均匀），
+ * 均匀数 < p 即坏。抽签原语按登记口径调用，判定式在这里手写，不读引擎的计划。
+ */
+function expectFailed(g, who, recipe, s, skillMin, batches, minute) {
+  const p = lerp(FAIL_CURVE, s - skillMin);
+  const seed = Number(g.state.genesis.worldSeed);
+  let failed = 0;
+  for (let i = 0; i < batches; i++) if (Number(drawByKey('craft', 'craft_batch', g.engine, seed, [who, recipe], minute + i, { dist: 'uniform', min: 0, max: 1 })) < p) failed++;
+  return { p, failed };
+}
+/** 内存副本：出身起始物加一只石臼（不按场所判工具），燕麦配方门槛改成 skillMin；开局第 0 日给 batches 批燕麦。 */
+function mortarWorld(tag, skillMin, batches) {
+  const MORTAR = 'item_stone_mortar';
+  const g = bootRaw((raw) => {
+    for (const o of Object.values(raw.vocabDoc.families.origin.entries)) o.startingItems.push({ item: MORTAR, n: 1 });
+    raw.tableDocs.economyLedger.rows.find((r) => r.key === 'budget').value.res_stone_mortar = { src_genesis: { activeFromDay: 0, activeToDay: 0, limit: null } };
+    tableOfKind(raw, 'recipe').rows[RECIPE].skillMin = skillMin;
+  }, root(tag));
   const who = spawnFirst(g);
-  assert.ok(skillNow(g, who) < 100, '前提：开局读数不到 100');
-  const out = g.submitProposal(craftFx(who));
-  assert.deepEqual([out.ok, out.facts?.reason, out.facts?.want], [false, 'why_below_skill', 100], JSON.stringify(out));
+  grant(g, who, OATS, 2000 * batches);
+  return { g, who };
+}
+
+test('7. 低于门槛也许动手（线 9 去硬门槛）：逐批按失败曲线与确定性抽签成败；坏批原料整批损耗（产物无残料）、账本守恒；做坏照样按标准工时涨熟练度', () => {
+  const BATCHES = 8;
+  const SKILL_MIN = 150;
+  const { g, who } = mortarWorld('work-craft-low-', SKILL_MIN, BATCHES);
+  const s = skillNow(g, who);
+  assert.ok(s < SKILL_MIN, `前提：读数 ${s} 低于门槛 ${SKILL_MIN}`);
+  const { p, failed } = expectFailed(g, who, RECIPE, s, SKILL_MIN, BATCHES, clockMinute(g.engine, g.state));
+  assert.ok(p > 0 && failed > 0 && failed < BATCHES, `前提：失败率 ${p}，${BATCHES} 批里有坏有成（坏 ${failed}）`);
+  const oats = sumOf(g, who, OATS);
+  const flour = sumOf(g, who, FLOUR);
+  const mass = massOf(g, who);
+  const from = rustedStored(g.engine, g.state, who, SKILL);
+  ok(g.submitProposal(craftFx(who, BATCHES)));
+  assert.equal(sumOf(g, who, OATS), oats - 2000 * BATCHES, '做坏的批次原料照扣');
+  const made = 2000 * (BATCHES - failed);
+  assert.equal(sumOf(g, who, FLOUR) - flour, made, '只有做成的批次出粉');
+  const spilled = Math.floor(made * lerp(SPILL_CURVE, s));
+  const dropped = accts(g, who, FLOUR).filter((a) => lotSpot(g.engine, g.state, a.account) !== null).reduce((t, a) => t + a.balance, 0);
+  assert.equal(dropped, spilled, '洒落只按做成的件数算');
+  assert.equal(mass - massOf(g, who), Math.round(2000 * failed * kgOf('item_oats') * 1e4), '手上少掉的质量恰是坏批的原料（整批损耗）');
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+  near(g.state.skills[who][SKILL].stored, expectAfterAt(from, 120 * BATCHES, SKILL_MIN), '练习按全部批次的标准工时算（做坏也练），难度 = 门槛');
+});
+
+test('8. 达到门槛失败率归零：同样多批一批不坏、全数出粉（与去门槛前一致）', () => {
+  const BATCHES = 8;
+  const { g, who } = mortarWorld('work-craft-at-min-', 0, BATCHES);
+  const s = skillNow(g, who);
+  assert.ok(s >= 0, '前提：读数不低于门槛 0');
+  assert.equal(expectFailed(g, who, RECIPE, s, 0, BATCHES, clockMinute(g.engine, g.state)).p, 0, '前提：曲线在差距 ≥ 0 处为 0');
+  const flour = sumOf(g, who, FLOUR);
+  ok(g.submitProposal(craftFx(who, BATCHES)));
+  assert.equal(sumOf(g, who, FLOUR) - flour, 2000 * BATCHES);
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+});
+
+test('9. 产物有 breaksInto 的配方做坏碎成残料落在脚下，按质量守恒（真实烧陶配方）；同版本存读档复演一致', () => {
+  const POT = 'recipe_fire_clay_pot';
+  const BATCHES = 10;
+  const dir = root('work-craft-pot-');
+  const budget = (raw, res) => { raw.tableDocs.economyLedger.rows.find((r) => r.key === 'budget').value[res] = { src_genesis: { activeFromDay: 0, activeToDay: 0, limit: null } }; };
+  const mutate = (raw) => { for (const res of ['res_clay', 'res_wood', 'res_pottery_wheel']) budget(raw, res); };
+  const g = bootRaw(mutate, dir);
+  const who = spawnFirst(g);
+  const row = tableOfKind(RAW, 'recipe').rows[POT];
+  const pot = tableOfKind(RAW, 'item').rows.item_clay_pot;
+  const sherds = Math.round(pot.massKg / kgOf(pot.breaksInto));
+  assert.equal(Math.round(sherds * kgOf(pot.breaksInto) * 1e4), Math.round(pot.massKg * 1e4), '前提：一只罐整碎成残片');
+  const s = Number(skillValue(g.engine, g.state, who, row.skill).value);
+  assert.ok(s < row.skillMin, `前提：制陶读数 ${s} 低于门槛 ${row.skillMin}`);
+  grant(g, who, 'res_clay', 4 * BATCHES);
+  grant(g, who, 'res_wood', BATCHES);
+  grant(g, who, 'res_pottery_wheel', 1);
+  const { failed } = expectFailed(g, who, POT, s, row.skillMin, BATCHES, clockMinute(g.engine, g.state));
+  assert.ok(failed > 0, '前提：至少坏一批');
+  const before = { clay: sumOf(g, who, 'res_clay'), wood: sumOf(g, who, 'res_wood'), pots: sumOf(g, who, 'res_clay_pot'), bits: sumOf(g, who, 'res_potsherd') };
+  ok(g.submitProposal({ effects: [{ op: 'craft', actor: who, recipe: POT, batches: BATCHES }] }));
+  assert.equal(before.clay - sumOf(g, who, 'res_clay'), 4 * BATCHES);
+  assert.equal(before.wood - sumOf(g, who, 'res_wood'), BATCHES);
+  const pots = sumOf(g, who, 'res_clay_pot') - before.pots;
+  const bits = sumOf(g, who, 'res_potsherd') - before.bits;
+  assert.equal(pots, 5 * (BATCHES - failed), '做成的批次每批 5 只');
+  assert.equal(bits, 5 * failed * sherds, '坏批每只罐碎成整数片');
+  const down = accts(g, who, 'res_potsherd').filter((a) => lotSpot(g.engine, g.state, a.account) !== null);
+  assert.equal(down.reduce((t, a) => t + a.balance, 0), bits, '残片全落在脚下');
+  assert.deepEqual({ ...lotSpot(g.engine, g.state, down[0].account) }, { ...dim(g.engine, g.state, 'person', who, 'pos').value });
+  // 质量账：每批投入 (4 × 陶土 + 1 × 柴) × yield 0.5，做成与做坏同样出这么重（成罐或碎片）。
+  const kept = Math.round((4 * kgOf('item_clay') + kgOf('item_wood')) * row.yield * BATCHES * 1e4);
+  assert.equal(Math.round((pots * pot.massKg + bits * kgOf(pot.breaksInto)) * 1e4), kept);
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+  const saved = g.save(0);
+  const rep = replayRaw(mutate, dir, 0);
+  assert.equal(rep.saveDigest, saved.saveDigest, '复演里同一时刻抽签，成败与残料逐位一致');
 });

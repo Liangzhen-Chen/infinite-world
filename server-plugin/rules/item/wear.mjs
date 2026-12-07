@@ -42,13 +42,24 @@ function unpack(engine, state, holder, account, item, tx) {
   return { instance, account: to };
 }
 
+/**
+ * 一件物品碎了变成几件什么（物品行 breaksInto 的残料，按质量守恒整除）：没写 breaksInto 即 null；除不尽即 E-DIM-STRUCT-FIELD。
+ * 质量读 whole（实例或物品行，缺省即物品行）。器物用到碎（本文件）与做工失败的坏件（rules/item/craft.mjs）同用这一处。
+ * @param {WearEngine} engine @param {object} state @param {string} item @param {string} [whole] @returns {{residue: string, qty: number} | null}
+ */
+export function breakPieces(engine, state, item, whole = item) {
+  const into = read(engine, state, item, ITEM.breaksInto);
+  if (into === null) return null;
+  const residue = String(into);
+  const mass = fixedUnits(Number(read(engine, state, whole, ITEM.mass)));
+  const one = fixedUnits(Number(read(engine, state, residue, ITEM.mass)));
+  if (one <= 0n || mass % one !== 0n) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${item} cannot break into whole pieces of ${residue}: masses do not divide`);
+  return { residue, qty: Number(mass / one) };
+}
+
 /** 碎裂：见文件头。 @param {WearEngine} engine @param {object} state @param {string} holder @param {{instance: string, account: string}} piece @param {string} item @param {bigint} had 碎之前自家有几件 @param {unknown} tx */
 function shatter(engine, state, holder, piece, item, had, tx) {
-  const residue = String(read(engine, state, item, ITEM.breaksInto));
-  const whole = fixedUnits(Number(read(engine, state, piece.instance, ITEM.mass)));
-  const one = fixedUnits(Number(read(engine, state, residue, ITEM.mass)));
-  if (one <= 0n || whole % one !== 0n) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${item} cannot break into whole pieces of ${residue}: masses do not divide`);
-  const qty = Number(whole / one);
+  const { residue, qty } = Object(breakPieces(engine, state, item, piece.instance));
   const { resource, purpose } = parseAccount(engine, piece.account);
   const into = resourceOfItem(engine, residue);
   const rule = Object(ruleValue(engine.docData, LEDGER, 'craft'));

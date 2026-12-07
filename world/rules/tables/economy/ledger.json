@@ -9,10 +9,10 @@
   },
   {
    "key": "craft",
-   "value": {"source": "src_transform", "sink": "sink_transform", "purpose": "purpose_general", "reason": "verb_craft"},
+   "value": {"source": "src_transform", "sink": "sink_transform", "lossSink": "sink_loss", "purpose": "purpose_general", "reason": "verb_craft"},
    "source": "卷六 §4.22.1（加工：sink_transform 与 src_transform 成对）；做工练艺 v1",
    "grade": "designed",
-   "basis": "design_spec。按配方加工（rules/item/craft.mjs）：原料各件入 sink、产物各件出 source，同一笔 post（词表里两者成对，账本强制同笔）；产物记 purpose 分区新批次，事由 reason"
+   "basis": "design_spec。按配方加工（rules/item/craft.mjs）：原料各件入 sink、产物各件出 source，同一笔 post（词表里两者成对，账本强制同笔）；产物记 purpose 分区新批次，事由 reason。lossSink（线 9）：做坏的批次产物没有 breaksInto 残料时，这几批的原料整批损耗入 sink_loss（不配对来源，无产物可出）；有残料的坏批照常走 sink/source 成对加工。阶段性简化：退场条件 = 实例化品质档或原料可回收属性建成后改为次品或退回部分原料"
   },
   {
    "key": "terminateReason",
