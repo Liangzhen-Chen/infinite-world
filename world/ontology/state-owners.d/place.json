@@ -10,7 +10,7 @@
  "stateKeys": {
   "growth": {"writers": {"*": {"create": ["rules/place/regrowth.mjs"], "rewrite": "rules/place/regrowth.mjs", "rewriteRows": "all", "viaRelocate": false}}}
  },
- "pathTypes": {"growth.*": "opaque:存量单元的再生记录（rules/place/regrowth.mjs）：野生类 {rem 再生不足一个存量单位的整数余数（分母 = 承载量 × 标度，十进制串）}；农田作物 {phase 休眠/生长/成熟, milli 已累积积温（毫度日整数）}；总纲 4.4、G-09"},
+ "pathTypes": {"growth.*": "opaque:存量单元的再生记录（rules/place/regrowth.mjs）：野生类 {rem 再生不足一个存量单位的整数余数（分母 = 承载量 × 标度，十进制串）}；农田作物 {stage 发育阶段 休眠/生长/成熟, milli 已累积积温（毫度日整数）}；总纲 4.4、G-09"},
  "keyKinds": {"growth.*": [["place"]]},
  "systems": {
   "take": {"primitiveWriter": {"ops": ["take"], "handler": "rules/place/resource-field.mjs#takeWriter"}},
