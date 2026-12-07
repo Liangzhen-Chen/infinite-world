@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
+import { readFileSync } from 'node:fs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 
 const require = createRequire(import.meta.url);
@@ -16,6 +17,10 @@ const { chromium } = require(PW);
 const SERVE = fileURLToPath(new URL('../../tools/host/serve.mjs', import.meta.url));
 const STEPS = 6;
 const READY_MS = 10000;
+// 地点表（rows 与 generated 两节的 parent），只用来手算「我在哪」该列几级。
+const PLACE = JSON.parse(readFileSync(new URL('../../world/ontology/dimensions/place.json', import.meta.url), 'utf8'));
+const parentOf = (/** @type {string} */ id) => PLACE.rows[id]?.parent ?? PLACE.generated?.[id]?.parent ?? null;
+const chainLength = (/** @type {string} */ id) => { let n = 0; for (let at = id; at; at = parentOf(at)) n += 1; return n; };
 
 /** 起宿主子进程，等 ready 行（10 秒内）。 @param {string} saveRoot */
 async function startServe(saveRoot) {
@@ -73,10 +78,13 @@ test('浏览器菜单前端：开局 → 选来历 → 等待 → 存档 → 再
     assert.equal(await card.locator('select').count(), 4, 'opening card should have 4 slot selects');
   });
 
-  await step(2, '选来历（各槽第一项）后，我在哪 5 级、身上至少 1 行、菜单换成带数字框的卡片', async () => {
-    await submitCard(page.locator('[data-code="uitok_blk_menu"] form').first());
+  await step(2, '选来历（各槽第一项）后，我在哪逐级列到世界根（落脚处及其全部祖先，按地点表手算）、身上至少 1 行、菜单换成带数字框的卡片', async () => {
+    const opening = page.locator('[data-code="uitok_blk_menu"] form').first();
+    // 落脚处是第 4 个槽（第 1 步已核四个槽）当前选中的那一项；期望级数 = 它沿地点表 parent 上溯到根的地点个数（含自身）。
+    const lodge = await opening.locator('select').nth(3).evaluate((/** @type {any} */ s) => s.selectedOptions[0]?.dataset.code);
+    await submitCard(opening);
     await page.locator('[data-code="uitok_blk_menu"] form input[type="number"]').first().waitFor();
-    assert.equal(await page.locator('[data-code="uitok_blk_here"] li').count(), 5, 'here chain length');
+    assert.equal(await page.locator('[data-code="uitok_blk_here"] li').count(), chainLength(String(lodge)), `here chain length (lodge ${lodge})`);
     assert.ok(await page.locator('[data-code="uitok_blk_self"] li').count() >= 1, 'self rows');
   });
 
