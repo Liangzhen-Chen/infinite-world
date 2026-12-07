@@ -2,9 +2,11 @@
 // knowing.<谁>.<主体> = { <面>: 一条知情 }；一条知情 = {v 知道的内容, at 这件事成立的时刻, got 本人得知的时刻, via 从哪得知, n 重温次数, from 转述人（只有转述才有）}。
 // 事实时刻 at 与得知时刻 got 分开：世界变了而本人没再看见，记着的仍是旧的（过时认知自然成立）；别人转述的内容原样带着原来的 at。
 // 从哪得知：saw 亲见（到场或站在那儿看见）、did 亲历（自己做的事的结果）、told 他人当面转述。常住者共知的本地公共地标是群体先验，按住处派生、不逐人存（social/observer.mjs#commonKnowledge）。
-// 遗忘（rules.knowing，单一闭式）：一条知情的稳定度 S = stabilityMinutes × reinforce^n（n = 记着时又重温的次数），离得知已过 S 分钟即忘（保持率 e^(−t/S) 降到 1/e）；
+// 遗忘（rules.knowing，单一闭式）：一条知情的稳定度 S = stabilityMinutes × reinforce^n（n = 记着时又重温的次数），亲见、亲历的离得知已过 S 分钟即忘（保持率 e^(−t/S) 降到 1/e）；
+//   转述来的从事情本身发生的时刻 at 起算（李白 12-07 裁定甲）：传闻最多活到事发后一个稳定度，一再转述也不续命；已过的旧事不记、不转。
 //   读时惰性判（recall 只给还记得的），本人睡下时把忘掉的清出存档（sweep）。没有逐刻扫描。
-// 转述（tell）只转可转述的面，内容原样、不失真；谁跟谁说、什么时候说由调用方定（observer.mjs：同住家人在家碰面、当面成交的双方）。
+// 转述（tell）只转可转述的面，内容原样、不失真；谁跟谁说、什么时候说由调用方定（economy/surplus.mjs 家人在家碰面、economy/trade.mjs 当面成交的双方）。
+//   「这处没人挂单了」（market 面为空）只更正以为这处还有挂单的人，不向没听说过这处有买卖的人广播（李白 12-07 裁定 3b）。
 // 阶段性简化（总纲 1.3.3）：① 原样转述，不含误传与谎言；原因：谎言系统未建（谎言 = 转述内容与本人所知之差，届时在 tell 里按说话人意图改写 v）；退场条件：谎言系统上线。
 //   ② 不做路过观察，只在到场与站着拿主意时看见；原因：步行没有途中位置（travel/walk.mjs 到了才写位置）；退场条件：步进格上的行路落地，沿途逐格落位即逐格看见。
 // 不认任何地点、人、物品、需要代号；面名只是本库的字段名。
@@ -40,6 +42,9 @@ export const ASPECT = Object.freeze({
   /** 本人亲历的一笔成交（面名 trade.<成交序号>；主体 = 成交地点） */
   trade: 'trade',
 });
+
+/** 一处的 market 面是不是空的（没有别人挂着的求购，也没有卖单）。观察与转述同用这一处判。 @param {unknown} v @returns {boolean} */
+export const quietMarket = (v) => Object.keys(Object(Object(v).bids)).length === 0 && Object.keys(Object(Object(v).asks)).length === 0;
 
 /** 当面说话时转哪些面（李白 12-07 裁定 2：同住家人在家碰面、当面成交的双方）：家人之间连家里与家人近况一起说；成交双方只说各处的客观见闻。 */
 export const TALK = Object.freeze({
@@ -81,7 +86,9 @@ const KNOWING = 'knowing';
 
 /** 这条知情到 at 还记得：离得知还没过稳定度。 @param {KnowingEngine} engine @param {Fact} f @param {number} at @returns {boolean} */
 export function fresh(engine, f, at) {
-  const age = BigInt(at - f.got);
+  // 转述来的按事情本身发生的时刻起算（传闻不因一再转述而续命，李白 12-07 裁定甲）；亲见、亲历按得知时刻与重温次数算。
+  const since = f.via === VIA.told ? f.at : f.got;
+  const age = BigInt(at - since);
   return age <= stability(engine, f.n, age);
 }
 
@@ -180,7 +187,13 @@ export function tell(engine, state, from, to, at, aspects, tx) {
     if (!aspects.has(aspect) || subject === to) continue;
     const had = recall(engine, state, to, subject, aspect, at);
     if (had !== null && had.at >= fact.at) continue;
-    learn(engine, state, to, subject, aspect, { v: fact.v, at: fact.at, got: at, via: VIA.told, n: 0, from }, tx);
+    /** @type {Fact} */
+    const told = { v: fact.v, at: fact.at, got: at, via: VIA.told, n: 0, from };
+    // 旧事（事发已过一个稳定度）听了也随即忘掉，不记、不转。
+    if (!fresh(engine, told, at)) continue;
+    // 「这处没人挂单了」只用来更正以为这处还有挂单的人，不向没听说过这处有买卖的人广播。
+    if (aspect === ASPECT.market && quietMarket(fact.v) && (had === null || quietMarket(had.v))) continue;
+    learn(engine, state, to, subject, aspect, told, tx);
     n += 1;
   }
   return n;

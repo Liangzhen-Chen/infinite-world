@@ -7,8 +7,8 @@ import { readFileSync } from 'node:fs';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { saveSlot, loadSlot, replay_apply } from '../../server-plugin/index.mjs';
-import { ASPECT, VIA, recall, witness } from '../../server-plugin/rules/social/knowing.mjs';
-import { believedEmpty, knownPlaces, priceBeliefs } from '../../server-plugin/rules/social/observer.mjs';
+import { ASPECT, TALK, VIA, learn, recall, tell, witness } from '../../server-plugin/rules/social/knowing.mjs';
+import { believedEmpty, knownPlaces, observe, priceBeliefs } from '../../server-plugin/rules/social/observer.mjs';
 import { supplyStep } from '../../server-plugin/rules/act/work-mind.mjs';
 import { growthTick } from '../../server-plugin/rules/place/regrowth.mjs';
 import { householdOf, householdView, marketOf, meetAtHome, selfReport } from '../../server-plugin/rules/economy/surplus.mjs';
@@ -274,4 +274,52 @@ test('家户视图缓存不过时：家里放着的东西变了，在家的人�
     post(g.engine, g.state, { legs: [{ source: 'src_genesis', resource: 'res_salt', qty: 5 }, { account, delta: 5 }], reason: 'verb_grant' }, t);
   });
   assert.equal(salt(), had + 7, '不在家：仍是离家前看见的（G-08）');
+});
+
+test('传闻按事发时刻遗忘：一条见闻在人与人之间反复转述，过了事发时刻 + stabilityMinutes 必然被忘，不能靠转述续命', async () => {
+  const { g, residents } = await openWorld(root('rumor-'));
+  const [x, y, z] = residents;
+  const S0 = KNOW.stabilityMinutes;
+  const t0 = now(g);
+  const talk = new Set([ASPECT.stock]);
+  tx(g, (t) => witness(g.engine, g.state, x, FIELD, ASPECT.stock, { probe: '1' }, t0, VIA.saw, false, t));
+  // 快到期时 x 告诉 y，y 又告诉 z、z 再告诉 y：每次听到都是“刚听说”，但事情本身发生在 t0。
+  tx(g, (t) => tell(g.engine, g.state, x, y, t0 + S0 - 20, talk, t));
+  tx(g, (t) => tell(g.engine, g.state, y, z, t0 + S0 - 10, talk, t));
+  const heard = recall(g.engine, g.state, z, FIELD, ASPECT.stock, t0 + S0 - 10);
+  assert.equal(heard?.via, VIA.told);
+  assert.equal(heard?.at, t0, '转述带着原来的事发时刻');
+  assert.equal(recall(g.engine, g.state, y, FIELD, ASPECT.stock, t0 + S0 + 1), null, '过了事发时刻 + S0：y 忘了（不按听说的时刻续命）');
+  assert.equal(recall(g.engine, g.state, z, FIELD, ASPECT.stock, t0 + S0 + 1), null, 'z 也忘了');
+  // 过期之后再转：不记、不转。
+  const before = JSON.stringify(g.state.knowing?.[residents[3]] ?? null);
+  tx(g, (t) => tell(g.engine, g.state, z, residents[3], t0 + S0 + 1, talk, t));
+  assert.equal(JSON.stringify(g.state.knowing?.[residents[3]] ?? null), before, '旧事不再转出去');
+  // 说话人自己看得牢（亲见、重温过两次，稳定度 S0 × reinforce²）还记得，可事情已过一个稳定度：听的人随即就忘，不记。
+  const w = residents[4];
+  tx(g, (t) => learn(g.engine, g.state, x, 'loc_hw', ASPECT.stock, { v: { probe: '2' }, at: t0, got: t0, via: VIA.saw, n: 2 }, t));
+  assert.notEqual(recall(g.engine, g.state, x, 'loc_hw', ASPECT.stock, t0 + S0 + 1), null, '前提：说话人还记得');
+  tx(g, (t) => tell(g.engine, g.state, x, w, t0 + S0 + 1, talk, t));
+  assert.equal(g.state.knowing?.[w]?.loc_hw, undefined, '事发已过一个稳定度的旧事：听的人不记');
+});
+
+test('空市集：原来就记着“没人挂单”的地方，再到场不刷新、不重温；“没人挂单了”只更正以为那里还有挂单的人，不向没听说过的人广播', async () => {
+  const { g, residents } = await openWorld(root('quiet-'));
+  const [s, stale, stranger] = residents;
+  const spot = String(placeOf(g.engine, g.state, s));
+  const quiet = { bids: {}, asks: {} };
+  const t0 = now(g);
+  assert.equal((g.state.tradeOffers?.offers ?? []).some((o) => o.status === 'open' && o.place === spot), false, '前提：这处此刻没人挂单');
+  tx(g, (t) => witness(g.engine, g.state, s, spot, ASPECT.market, quiet, t0, VIA.saw, false, t));
+  const record = g.state.knowing[s][spot];
+  tx(g, (t) => observe(g.engine, g.state, s, t0 + 30, true, t));
+  assert.equal(g.state.knowing[s][spot], record, '原来就记着没人挂单：到场不刷新 at、不叠 n');
+  // stale 以为这处有人求购（旧消息），stranger 从没听说这处有买卖。
+  tx(g, (t) => witness(g.engine, g.state, stale, spot, ASPECT.market, { bids: { res_oats: '1' }, asks: {} }, t0 - 10, VIA.saw, false, t));
+  tx(g, (t) => {
+    tell(g.engine, g.state, s, stale, t0 + 40, TALK.trade, t);
+    tell(g.engine, g.state, s, stranger, t0 + 40, TALK.trade, t);
+  });
+  assert.deepEqual(recall(g.engine, g.state, stale, spot, ASPECT.market, t0 + 40)?.v, quiet, '更正了以为这处还有挂单的人');
+  assert.equal(recall(g.engine, g.state, stranger, spot, ASPECT.market, t0 + 40), null, '没听说过的路人不被告知“这里没人卖货”');
 });

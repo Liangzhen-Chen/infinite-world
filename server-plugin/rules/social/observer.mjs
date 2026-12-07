@@ -7,7 +7,7 @@ import { KernelError } from '../../kernel/errors.mjs';
 import { dimOrNull } from '../../kernel/dimensions.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
-import { ASPECT, VIA, mayKnow, recall, recallEvery, witness } from './knowing.mjs';
+import { ASPECT, VIA, mayKnow, quietMarket, recall, recallEvery, witness } from './knowing.mjs';
 import { registerPlacedHandler } from '../lifecycle/terminate.mjs';
 import { needsGrant, placeChainOf } from '../place/zone.mjs';
 import { drawnAt, heapAvailable } from '../place/resource-field.mjs';
@@ -58,7 +58,7 @@ function marketSeen(engine, state, who, spot, at) {
 
 /**
  * 本人看一眼所在处（见文件头 ①②）：地点链上的取用点各存量还剩几件、此处别人挂着的买卖；encounter 为真（刚到场）时内容没变也算重温一次（knowing.mjs#witness）。
- * 内容没变不重写；此处原来记着有买卖、现在一张都没有了，也记下“没有了”。没有知情库的实体（组织、物品）不看。
+ * 内容没变不重写；此处原来记着有买卖、现在一张都没有了，记一次“没有了”（原来就记着没有的不刷新）。没有知情库的实体（组织、物品）不看。
  * @param {ObserverEngine} engine @param {object} state @param {string} who @param {number} at @param {boolean} encounter @param {unknown} tx
  */
 export function observe(engine, state, who, at, encounter, tx) {
@@ -70,7 +70,10 @@ export function observe(engine, state, who, at, encounter, tx) {
   const spot = whereOf(engine, state, who)?.[0] ?? null;
   if (spot === null) return;
   const seen = marketSeen(engine, state, who, spot, at);
-  if (seen !== null || recall(engine, state, who, spot, ASPECT.market, at) !== null) witness(engine, state, who, spot, ASPECT.market, seen ?? { bids: {}, asks: {} }, at, VIA.saw, encounter, tx);
+  if (seen !== null) { witness(engine, state, who, spot, ASPECT.market, seen, at, VIA.saw, encounter, tx); return; }
+  // 一张都没有了：只有原来记着这处有挂单，才改记一次「没有了」；原来记着的就已经是空的，不刷新、不重温，任它到时忘掉（李白 12-07 裁定 3a）。
+  const had = recall(engine, state, who, spot, ASPECT.market, at);
+  if (had !== null && !quietMarket(had.v)) witness(engine, state, who, spot, ASPECT.market, { bids: {}, asks: {} }, at, VIA.saw, false, tx);
 }
 
 /**

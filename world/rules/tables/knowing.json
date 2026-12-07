@@ -5,7 +5,7 @@
    "value": 10080,
    "grade": "designed",
    "source": "总纲 6.1 黄金原语五（单一闭式遗忘/显著度锚点）；李白 12-07 线 6 裁定 6；遗忘曲线：Ebbinghaus, H. (1885) Über das Gedächtnis；Murre, J. M. J. & Dros, J. (2015) Replication and Analysis of Ebbinghaus' Forgetting Curve, PLoS ONE 10(7): e0120644；Wixted, J. T. & Ebbesen, E. B. (1991) On the form of forgetting, Psychological Science 2(6): 409–415",
-   "basis": "design_spec，暂定·待试玩标定。只见过一次、此后没再重温的一条知情的稳定度 S（分钟）：保持率按 e^(−t/S) 衰减，降到 1/e 即视作忘却。取 7 天：Ebbinghaus 与 Murre & Dros 复现的保持（节省）曲线在 6 天到 31 天之间已降到平台期附近（约 25% 到 21%）；居民记的是有意义的日常地点与见闻，比无意义音节忘得慢，取平台起点的一周作单次见闻的量级。"
+   "basis": "design_spec，暂定·待试玩标定。只见过一次、此后没再重温的一条知情的稳定度 S（分钟）：保持率按 e^(−t/S) 衰减，降到 1/e 即视作忘却。取 7 天：Ebbinghaus 与 Murre & Dros 复现的保持（节省）曲线在 6 天到 31 天之间已降到平台期附近（约 25% 到 21%）；居民记的是有意义的日常地点与见闻，比无意义音节忘得慢，取平台起点的一周作单次见闻的量级。亲见、亲历的从得知时刻起算；转述来的从事情本身发生的时刻起算（李白 12-07 裁定甲：传闻最多活到事发后一个稳定度，一再转述也不续命）。"
   },
   {
    "key": "reinforce",
