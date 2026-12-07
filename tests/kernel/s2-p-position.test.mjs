@@ -187,8 +187,10 @@ test('6 落脚处候选从数据推出：开放地点子树内的建筑、去掉
   // 夹具：另一个有建筑的村设 genOpen。
   const fx = clone(raw);
   const open = Object.keys(placeDoc(fx).rows).filter((id) => placeDoc(fx).rows[id].genOpen === true);
+  // 取开放后真能多出落脚处的那个（有有顶、不要许可的建筑）；只看数据推出的 want，不认 id。
+  const opened = (p) => { const w = clone(fx); placeDoc(w).rows[p].genOpen = true; return w; };
   const other = [...new Set(Object.keys(placeDoc(fx).rows).filter((id) => isBuilding(fx, id)).map((id) => placeDoc(fx).rows[id].parent))]
-    .find((p) => !open.includes(p) && !ancestors(fx, p).some((x) => open.includes(x)));
+    .find((p) => !open.includes(p) && !ancestors(fx, p).some((x) => open.includes(x)) && want(opened(p)).length > want(fx).length);
   placeDoc(fx).rows[other].genOpen = true;
   const g2 = mountKernel(fx, caps('s2p-lodge2-'));
   assert.deepEqual([...lodgeCandidates(g2)], want(fx));
