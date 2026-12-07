@@ -79,10 +79,13 @@ test('同户代买：没钱的家里人缺盐、全户没盐，有钱的人自�
     const id = payerOf(g, residents, (r) => broke(r) !== undefined);
     const kin = broke(id);
     for (const m of householdOf(g.engine, g.state, id).members) body(g, m);
-    body(g, kin, { status_salt_deficit: deficit });
     lose(g, id, 'res_salt');
     const bids = () => (g.state.tradeOffers?.offers ?? []).filter((o) => o.maker === id && o.status === 'open' && o.want.resource === 'res_salt');
-    // 主观知情（G-08，李白 12-07 线 6 裁定 4）：家里人缺盐是在家碰面时才知道的；没碰面就出门，不知道，不替家人买。
+    // 主观知情（G-08，李白 12-07 线 6 裁定 4）：在家碰面看见家里没盐了、家里人那时还不缺；出门之后家里人才缺盐，本人不知道，不替家人买。
+    move(g, id, homeOf(g, id));
+    assert.equal(placeOf(g.engine, g.state, kin), homeOf(g, id), '前提：家里人在家');
+    tx(g, (t) => meetAtHome(g.engine, g.state, id, now(g), true, t));
+    body(g, kin, { status_salt_deficit: deficit });
     move(g, id, marketOf(g.engine, g.state, id));
     decide(g.engine, g.state, id, now(g));
     assert.equal(bids().length, 0, `没碰面不知道家里人缺盐：${JSON.stringify(bids())}`);

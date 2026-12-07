@@ -11,7 +11,7 @@ import { ASPECT, VIA, recall, witness } from '../../server-plugin/rules/social/k
 import { believedEmpty, knownPlaces, priceBeliefs } from '../../server-plugin/rules/social/observer.mjs';
 import { supplyStep } from '../../server-plugin/rules/act/work-mind.mjs';
 import { growthTick } from '../../server-plugin/rules/place/regrowth.mjs';
-import { householdOf, marketOf } from '../../server-plugin/rules/economy/surplus.mjs';
+import { householdOf, householdView, marketOf, meetAtHome, selfReport } from '../../server-plugin/rules/economy/surplus.mjs';
 import { acceptOffer, offersInView, postOffer } from '../../server-plugin/rules/economy/offers.mjs';
 import { openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
 import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
@@ -221,4 +221,57 @@ test('G-08 孪生世界：远处的田被人收光，村民在到场之前的每
   assert.deepEqual(sb.slice(0, arrived), sa.slice(0, arrived), '到场之前：两局的每一步逐条相同（b 局村民不知道田被收光了）');
   assert.equal(sb[arrived], null, '到了才发现：b 局田里没粮，不取');
   assert.equal(believedEmpty(b.g.engine, b.g.state, b.worker, FIELD, 'mat_oat', now(b.g)), true, '看见了就改记');
+});
+
+test('紧凑编码无损：事实时刻等于得知时刻、没重温、不是转述的，存档里不另存 at、n、from，读出还原成完整的一条', async () => {
+  const { g, residents } = await openWorld(root('pack-'));
+  const who = residents[0];
+  const t = now(g);
+  tx(g, (x) => witness(g.engine, g.state, who, FIELD, ASPECT.stock, { probe: '7' }, t, VIA.saw, false, x));
+  const raw = g.state.knowing[who][FIELD].stock;
+  assert.deepEqual(Object.keys(raw).sort(), ['got', 'v', 'via'], '存档里只有内容、得知时刻与来路');
+  assert.deepEqual({ ...recall(g.engine, g.state, who, FIELD, ASPECT.stock, t) }, { v: { probe: '7' }, at: t, got: t, via: VIA.saw, n: 0 });
+  tx(g, (x) => witness(g.engine, g.state, who, FIELD, ASPECT.stock, { probe: '7' }, t + 5, VIA.saw, true, x));
+  assert.deepEqual({ ...recall(g.engine, g.state, who, FIELD, ASPECT.stock, t + 5) }, { v: { probe: '7' }, at: t + 5, got: t + 5, via: VIA.saw, n: 1 }, '重温一次：n 存下、读出为 1');
+});
+
+test('离家碰面：家人近况里空着的单子、扑空、缺件不写；同一刻再碰一次内容没变即不重写；家里人此刻的近况与记下的一致', async () => {
+  const { g, residents } = await openWorld(root('meet-'));
+  const { worker, kin } = villagers(g, residents);
+  walk(g, worker, homeOf(g, worker));
+  walk(g, kin, homeOf(g, kin));
+  const at = now(g);
+  tx(g, (t) => meetAtHome(g.engine, g.state, worker, at, true, t));
+  const raw = g.state.knowing[worker][kin].self;
+  assert.equal(raw.from, kin);
+  for (const k of ['give', 'want', 'stall', 'wants']) if (Object.keys(selfReport(g.engine, g.state, kin, at)[k] ?? {}).length === 0) assert.equal(Object.hasOwn(raw.v, k), false, `空的 ${k} 不写`);
+  assert.deepEqual(raw.v, selfReport(g.engine, g.state, kin, at), '记下的就是家里人此刻说的');
+  const before = JSON.stringify(g.state.knowing);
+  const record = g.state.knowing[worker][kin];
+  tx(g, (t) => meetAtHome(g.engine, g.state, worker, at, true, t));
+  assert.equal(JSON.stringify(g.state.knowing), before, '内容没变');
+  assert.equal(g.state.knowing[worker][kin], record, '内容没变：这条记录没被重写（仍是同一份）');
+});
+
+test('家户视图缓存不过时：家里放着的东西变了，在家的人立刻看见；不在家的人仍是离家前看见的', async () => {
+  const { g, residents } = await openWorld(root('view-cache-'));
+  const { worker, kin } = villagers(g, residents);
+  walk(g, worker, homeOf(g, worker));
+  walk(g, kin, homeOf(g, kin));
+  const house = String(householdOf(g.engine, g.state, worker).house);
+  const salt = () => Number(householdView(g.engine, g.state, worker, now(g)).goods?.res_salt ?? 0);
+  const had = salt();
+  tx(g, (t) => {
+    const account = openAccount(g.engine, g.state, house, { kind: 'res_salt' }, 'purpose_general', t);
+    post(g.engine, g.state, { legs: [{ source: 'src_genesis', resource: 'res_salt', qty: 7 }, { account, delta: 7 }], reason: 'verb_grant' }, t);
+  });
+  assert.equal(salt(), had + 7, '在家：家里多了 7 件盐，视图立刻看见（缓存随家户账户作废）');
+  // 离家前碰面记下家里，出门后家里又变了：离家的人不知道。
+  tx(g, (t) => meetAtHome(g.engine, g.state, worker, now(g), true, t));
+  assert.equal(g.submitProposal({ effects: [{ op: 'move', subject: worker, to: FIELD }] }).ok, true);
+  tx(g, (t) => {
+    const account = openAccount(g.engine, g.state, house, { kind: 'res_salt' }, 'purpose_general', t);
+    post(g.engine, g.state, { legs: [{ source: 'src_genesis', resource: 'res_salt', qty: 5 }, { account, delta: 5 }], reason: 'verb_grant' }, t);
+  });
+  assert.equal(salt(), had + 7, '不在家：仍是离家前看见的（G-08）');
 });

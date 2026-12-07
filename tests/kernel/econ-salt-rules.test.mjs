@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
-import { readPath, writePath } from '../../server-plugin/kernel/storage.mjs';
+import { readPath } from '../../server-plugin/kernel/storage.mjs';
 import { decide } from '../../server-plugin/rules/act/mind.mjs';
 import { pickDirection } from '../../server-plugin/rules/act/work-mind.mjs';
 import { reconcileBids } from '../../server-plugin/rules/economy/trade-mind.mjs';
@@ -24,6 +24,8 @@ import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld, rowsOf, townOf, loseStaple, severity } from '../support/alive1-world.mjs';
 import { accountsOf } from '../support/ledger-num.mjs';
 import { bodyOf, bodyView } from '../../server-plugin/rules/body/body.mjs';
+import { ASPECT, VIA, learn, witness } from '../../server-plugin/rules/social/knowing.mjs';
+import { commonKnowledge } from '../../server-plugin/rules/social/observer.mjs';
 import { householdOf } from '../../server-plugin/rules/economy/surplus.mjs';
 
 const ROOTS = [];
@@ -84,8 +86,8 @@ async function brokeSellerReaches(tag, reserve) {
   const { g, residents } = await open(tag);
   // 身上没背水和粮的人（背满了就拿不起余货，看不出守卫）。
   const id = pick(g, residents, (r) => townOf(g, r) !== 'org_town_bs' && pantryOf(g.engine, g.state, r, now(g)).spare('res_oats') > 0
-    // 前提：全户没有这样货的扑空记录（有的话按规矩不挑去卖）。
-    && householdOf(g.engine, g.state, r).members.every((m) => g.state.minds[m]?.stall?.res_oats === undefined)
+    // 前提：全户没有这样货的扑空记录（有的话按规矩不挑去卖；扑空记在主观知情库 knowing.<本人>.<市集>.stall，李白 12-07 线 6 迁入）。
+    && householdOf(g.engine, g.state, r).members.every((m) => Object.values(g.state.knowing?.[m] ?? {}).every((f) => f.stall?.v?.res_oats === undefined))
     && !accountsOf(g.engine, g.state, r).some((x) => ['res_water', 'res_oats'].includes(x.resource) && x.balance > 0));
   const market = marketOf(g.engine, g.state, id);
   tx(g, (t) => {
@@ -126,9 +128,21 @@ test('打水不绕远：记得的取用点只剩别的聚落里比市集还远�
   const thirst = needCourses(g.engine, g.state, id, now(g)).find((c) => c.row.status === 'status_thirsty');
   // 差一点到本人的感知点：去市集这一路会渴起来，够得上出门前装水。
   deficit(g, id, 'status_thirsty', Number(perceivedAt8(g.engine, g.state, id, thirst.row)) / 1e8 * 0.999);
-  const known = Object.fromEntries(Object.entries(g.state.minds[id].known).filter(([, needs]) => needs.bneed_water === undefined));
-  known[far] = { bneed_water: { item: 'item_water', won: 1, lost: 0 } };
-  tx(g, (t) => writePath(g.state, g.engine.P.minds_known(id), known, t));
+  // 记得的取用点只剩远处那一口（李白 12-07 批 b）：本聚落可出水的取用点都记作亲眼看过是 0 件，远处那口记作去过、打到过水（经知情库唯一写者）。
+  tx(g, (t) => {
+    for (const p of commonKnowledge(g.engine, g.state, id)) {
+      const draws = drawnAt(g.engine, g.state, p).filter((d) => d.product === 'res_water');
+      if (draws.length > 0) witness(g.engine, g.state, id, p, ASPECT.stock, Object.fromEntries(draws.map((d) => [d.stock, '0'])), now(g), VIA.saw, false, t);
+    }
+    for (const [place, facts] of Object.entries(g.state.knowing?.[id] ?? {})) {
+      const v = facts.tries?.v;
+      if (v?.bneed_water !== undefined) {
+        const { bneed_water: _water, ...rest } = v;
+        learn(g.engine, g.state, id, place, ASPECT.tries, Object.keys(rest).length === 0 ? null : { v: rest, at: now(g), got: now(g), via: VIA.did, n: 0 }, t);
+      }
+    }
+    learn(g.engine, g.state, id, far, ASPECT.tries, { v: { bneed_water: { item: 'item_water', won: 1, lost: 0 } }, at: now(g), got: now(g), via: VIA.did, n: 0 }, t);
+  });
   // 第一步是在家喝掉身上的一口水（李白 12-04 批复），然后直接走向市集：逐分钟看着，不到别处取水。
   const home = placeOf(g.engine, g.state, id);
   const toMarket = walkMinutes(g.engine, g.state, id, market);
