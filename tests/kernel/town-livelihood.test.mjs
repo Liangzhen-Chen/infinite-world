@@ -184,11 +184,12 @@ test('零技能直取：本聚落田里熟了粮，没手艺的村民在市集�
   const held = total(g, worker, 'res_oats');
   const mark = g.logBook.entries.length;
   let gathered = 0;
-  for (let step = supplyStep(g.engine, g.state, worker, orders); step !== null && gathered < 20; step = supplyStep(g.engine, g.state, worker, orders)) {
+  // 村民到了田里自己拿主意（饿了先吃、困了就睡）：等他手上的事做完再看下一步。
+  const idleNow = () => { for (let i = 0; i < 100 && g.state.activities?.[worker]?.due !== undefined; i += 1) assert.equal(g.advance(30).ok, true); };
+  idleNow();
+  for (let step = supplyStep(g.engine, g.state, worker, orders); step !== null && gathered < 20; idleNow(), step = supplyStep(g.engine, g.state, worker, orders)) {
     assert.equal(step[0].op, 'take', `人已在田里，下一步就是取：${JSON.stringify(step)}`);
     const r = g.submitProposal({ effects: step });
-    // 村民到了田里自己拿主意、手上正忙（同 walk 的等法）：等他忙完再取。
-    if (r.code === 'E-ACT-BUSY') { assert.equal(g.advance(30).ok, true); continue; }
     assert.equal(r.ok, true, JSON.stringify(r));
     gathered += 1;
   }
@@ -198,8 +199,9 @@ test('零技能直取：本聚落田里熟了粮，没手艺的村民在市集�
   assert.ok(total(g, worker, 'res_oats') > held, '手上的粮多了');
   assert.equal(supplyStep(g.engine, g.state, worker, orders), null, '够了就停');
   // 应单成交：带着采来的粮回市集，买主挂 30 件、出 3 枚铜钱的新单；村民自己拿主意（生产的应单路径）就把粮卖给买主，工钱恰是买主出的数。
-  walk(g, worker, market);
-  walk(g, buyer, market);
+  // 两人同时站在市集上（等村民手上的事做完，再用 move 原语即刻落位，免得一人走路时另一人自己拿主意走开）。
+  idleNow();
+  for (const x of [worker, buyer]) assert.equal(g.submitProposal({ effects: [{ op: 'move', subject: x, to: market }] }).ok, true);
   const coins = (id) => accountsOf(g.engine, g.state, id).filter((a) => a.resource.startsWith('res_coin')).reduce((n, a) => n + a.balance, 0);
   const bid = 3;
   const before = { oats: total(g, buyer, 'res_oats'), earned: coins(worker), paid: coins(buyer) };
