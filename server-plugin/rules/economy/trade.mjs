@@ -15,6 +15,7 @@ import { simUnitOf } from '../sim/sim-tiers.mjs';
 import { holdersOf } from '../social/holdings.mjs';
 import { controlledByPlayer } from '../social/control.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
+import { recordTrade, tradeTalk } from '../social/knowing.mjs';
 import { LEDGER, accountsOf, openAccount, parseAccount, isSpendable, physicalItemOf, resourceRow, transfer, qtyOf, readQty, carriedBulk, isPiece } from './ledger.mjs';
 
 // 规则表键：观测窗口在 rules.valuation；交割事由与实例批次前缀在 rules.economyLedger。
@@ -188,6 +189,9 @@ export function bilateralTrade(engine, state, deal, tx) {
   const from = now - tradeWindow(engine);
   const kept = log.records.filter((r) => r.atMinute > from);
   writePath(state, engine.P.tradeLog(), { next: log.next + 1, records: [...kept, record].map((r) => ({ ...r, parties: [...r.parties], legs: r.legs.map((l) => ({ ...l })) })) }, tx);
+  // 双方亲历这笔成交，当面说了话（主观知情库，social/knowing.mjs）。
+  recordTrade(engine, state, record, tx);
+  tradeTalk(engine, state, record.parties, now, tx);
   return decode({ ...record, parties: Object.freeze([...record.parties]) });
 }
 

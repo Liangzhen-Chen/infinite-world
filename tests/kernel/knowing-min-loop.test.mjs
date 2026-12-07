@@ -1,0 +1,224 @@
+// 主观知情库 state.knowing 最小闭环（李白 12-07 线 6 裁定；总纲 6.1 黄金原语五、阶段三、G-08）。真实开局，不 mock、不改数据。
+// 因果链：没见过就不知道 → 亲眼见过或听说过才知道 → 世界变了而没再看见，仍按旧的认知跑过去，到了才发现变化。
+// 遗忘参数手算自 world/rules/tables/knowing.json（不调生产的稳定度函数）；田块成熟用生产的日界钩子 growthTick（同 town-livelihood.test.mjs 的做法）。
+import test, { after } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
+import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
+import { saveSlot, loadSlot, replay_apply } from '../../server-plugin/index.mjs';
+import { ASPECT, VIA, recall, witness } from '../../server-plugin/rules/social/knowing.mjs';
+import { believedEmpty, knownPlaces, priceBeliefs } from '../../server-plugin/rules/social/observer.mjs';
+import { supplyStep } from '../../server-plugin/rules/act/work-mind.mjs';
+import { growthTick } from '../../server-plugin/rules/place/regrowth.mjs';
+import { householdOf, marketOf } from '../../server-plugin/rules/economy/surplus.mjs';
+import { acceptOffer, offersInView, postOffer } from '../../server-plugin/rules/economy/offers.mjs';
+import { openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
+import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
+import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
+import { dim } from '../../server-plugin/kernel/dimensions.mjs';
+import { openWorld, townOf } from '../support/alive1-world.mjs';
+import { accountsOf, postStockTake, stockTakeAvailable } from '../support/ledger-num.mjs';
+import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
+
+const ROOTS = [];
+const root = (tag) => { const r = testTempRoot(tag); ROOTS.push(r); return r; };
+after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });
+
+const read = (rel) => JSON.parse(readFileSync(new URL(`../../world/${rel}`, import.meta.url), 'utf8'));
+const KNOW = Object.fromEntries(read('rules/tables/knowing.json').rows.map((r) => [r.key, r.value]));
+const FIELD = 'loc_hw_fields';
+const OATS = { unit: FIELD, stockResource: 'res_mat_oat', product: 'res_oats' };
+const DAY = 1440;
+
+const tx = (g, f) => { let out; const r = runTransaction(g.engine, g.state, (t) => { out = f(t); }); assert.equal(r.ok, true, JSON.stringify(r.code)); return out; };
+const now = (g) => clockMinute(g.engine, g.state);
+const homeOf = (g, id) => String(dim(g.engine, g.state, 'person', id, 'homePlace').value);
+/** 走到 place（submitProposal 与玩家同一入口）；居民自己拿主意时手上可能有事（E-ACT-BUSY），等他忙完再走。 */
+const walk = (g, who, place) => {
+  if (placeOf(g.engine, g.state, who) === place) return;
+  let r = g.submitProposal({ effects: [{ op: 'walk', actor: who, place }] });
+  for (let i = 0; i < 100 && r.code === 'E-ACT-BUSY'; i += 1) { g.advance(30); r = g.submitProposal({ effects: [{ op: 'walk', actor: who, place }] }); }
+  if (r.ok !== true && placeOf(g.engine, g.state, who) === place) return;
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(placeOf(g.engine, g.state, who), place);
+};
+/** 生产的日界钩子把田推到成熟（不推世界时钟，只让田里真的有了熟粮）。 */
+const ripen = (g) => { for (let d = 0; stockTakeAvailable(g.engine, g.state, OATS) === 0 && d < 400; d += 1) tx(g, (t) => growthTick(g.engine, g.state, t, (d + 1) * DAY)); };
+/** 本聚落没手艺、家里还有别的居民的一个村民和他的一位家人。 */
+function villagers(g, residents) {
+  const hw = governorOf(g.engine, g.state, 'loc_hw').org;
+  const worker = residents.find((r) => townOf(g, r) === hw && g.state.skills?.[r] === undefined && householdOf(g.engine, g.state, r).members.some((m) => m !== r && residents.includes(m) && homeOf(g, m) === homeOf(g, r)));
+  assert.ok(worker !== undefined, '前提：有一个没手艺、家里还有别的居民的村民');
+  const kin = householdOf(g.engine, g.state, worker).members.find((m) => m !== worker && residents.includes(m) && homeOf(g, m) === homeOf(g, worker));
+  return { worker, kin: String(kin) };
+}
+
+test('遗忘闭式：只见过一次的知情稳定度 = stabilityMinutes，过了即忘；还记得时重温一次，稳定度乘 reinforce', async () => {
+  const { g, residents } = await openWorld(root('forget-'));
+  const who = residents[0];
+  const t = now(g);
+  tx(g, (x) => witness(g.engine, g.state, who, FIELD, ASPECT.stock, { probe: '1' }, t, VIA.saw, false, x));
+  const S0 = KNOW.stabilityMinutes;
+  assert.notEqual(recall(g.engine, g.state, who, FIELD, ASPECT.stock, t + S0), null, '离得知恰好 S0 分钟：还记得');
+  assert.equal(recall(g.engine, g.state, who, FIELD, ASPECT.stock, t + S0 + 1), null, '过了 S0：忘了');
+  // 还记得时又看见一样的：算重温一次（n = 1），稳定度 = S0 × reinforce（手算，向下取整到分钟）。
+  const t2 = t + 10;
+  tx(g, (x) => witness(g.engine, g.state, who, FIELD, ASPECT.stock, { probe: '1' }, t2, VIA.saw, true, x));
+  const S1 = Math.floor(S0 * KNOW.reinforce);
+  assert.equal(recall(g.engine, g.state, who, FIELD, ASPECT.stock, t2 + S1)?.n, 1);
+  assert.equal(recall(g.engine, g.state, who, FIELD, ASPECT.stock, t2 + S1 + 1), null);
+  // 看见的变了：按新内容重记，n 归 0。
+  tx(g, (x) => witness(g.engine, g.state, who, FIELD, ASPECT.stock, { probe: '2' }, t2 + 1, VIA.saw, true, x));
+  assert.equal(recall(g.engine, g.state, who, FIELD, ASPECT.stock, t2 + 1 + S0 + 1), null);
+});
+
+test('没见过就不知道 → 亲眼见过才知道 → 世界变了仍按旧的认知 → 家人在家碰面原样转述 → 照听来的去取', async () => {
+  const { g, residents } = await openWorld(root('field-'));
+  const { worker, kin } = villagers(g, residents);
+  const orders = { res_oats: '20000' };
+  assert.equal(stockTakeAvailable(g.engine, g.state, OATS), 0, '前提：开局田里没有熟粮');
+  assert.equal(recall(g.engine, g.state, worker, FIELD, ASPECT.stock, now(g)), null, '没见过：不知道田里有没有粮');
+  assert.deepEqual(supplyStep(g.engine, g.state, worker, orders), [{ op: 'walk', actor: worker, place: FIELD }], '不知道就去看一眼（不读田里的真值）');
+  walk(g, worker, FIELD);
+  const seen = recall(g.engine, g.state, worker, FIELD, ASPECT.stock, now(g));
+  assert.deepEqual(seen?.v, { mat_oat: '0' }, '到场即看见：田里 0 件');
+  assert.equal(seen?.via, VIA.saw);
+  assert.equal(supplyStep(g.engine, g.state, worker, orders), null, '亲眼看见没熟：不取');
+  walk(g, worker, homeOf(g, worker));
+  assert.equal(supplyStep(g.engine, g.state, worker, orders), null, '记得田是空的：不白跑');
+  // 世界变了：田熟了。村民没再去看，仍按旧的认知。
+  ripen(g);
+  assert.ok(stockTakeAvailable(g.engine, g.state, OATS) > 0, '前提：田熟了');
+  assert.equal(believedEmpty(g.engine, g.state, worker, FIELD, 'mat_oat', now(g)), true, '认知过时：还当田是空的');
+  assert.equal(supplyStep(g.engine, g.state, worker, orders), null, '没看见、没听说：照旧不去');
+  assert.equal(believedEmpty(g.engine, g.state, worker, FIELD, 'mat_oat', Number(seen?.got) + KNOW.stabilityMinutes + 1), false, '过了稳定度就忘了：忘了就不再当它是空的（会再去看）');
+  // 听说：家人去田里看见熟了，回到家与村民碰面，原样转述（事实时刻是家人看见的那一刻）。
+  walk(g, kin, FIELD);
+  const kinSaw = recall(g.engine, g.state, kin, FIELD, ASPECT.stock, now(g));
+  assert.ok(Number(kinSaw?.v.mat_oat) > 0, '家人亲眼看见熟了');
+  walk(g, worker, homeOf(g, worker));
+  walk(g, kin, homeOf(g, kin));
+  const heard = recall(g.engine, g.state, worker, FIELD, ASPECT.stock, now(g));
+  assert.equal(heard?.via, VIA.told, '村民是听说的');
+  assert.equal(heard?.from, kin);
+  assert.equal(heard?.at, kinSaw?.at, '转述带着原来的事实时刻');
+  assert.deepEqual(heard?.v, kinSaw?.v, '原样转述，不失真');
+  assert.deepEqual(supplyStep(g.engine, g.state, worker, orders), [{ op: 'walk', actor: worker, place: FIELD }], '听说熟了：去取');
+});
+
+test('当面成交的双方：亲历的成交记进各自知情库，各自记得的见闻原样转给对方；priceBeliefs 只给事实', async () => {
+  const { g, residents } = await openWorld(root('trade-'));
+  const { worker, kin } = villagers(g, residents);
+  const seller = worker;
+  const hw = governorOf(g.engine, g.state, 'loc_hw').org;
+  const buyer = residents.find((r) => r !== seller && r !== kin && townOf(g, r) === hw && householdOf(g.engine, g.state, r).house !== householdOf(g.engine, g.state, seller).house
+    && accountsOf(g.engine, g.state, r).some((a) => a.resource.startsWith('res_coin') && a.balance > 1));
+  assert.ok(buyer !== undefined, '前提：有一个别家、带钱的买主');
+  walk(g, seller, FIELD);
+  const sellerSaw = recall(g.engine, g.state, seller, FIELD, ASPECT.stock, now(g));
+  assert.equal(recall(g.engine, g.state, buyer, FIELD, ASPECT.stock, now(g)), null, '前提：买主没见过这块田');
+  const market = String(marketOf(g.engine, g.state, seller));
+  // 两人同时站在市集上（move 原语即刻落位，免得一人走路时另一人自己拿主意走开）。
+  for (const x of [seller, buyer]) assert.equal(g.submitProposal({ effects: [{ op: 'move', subject: x, to: market }] }).ok, true);
+  // 卖方随身的一批燕麦（账本正式入口 src_genesis 入账）。
+  const goods = { resource: 'res_oats', account: tx(g, (t) => {
+    const account = openAccount(g.engine, g.state, seller, { kind: 'res_oats' }, 'purpose_general', t);
+    post(g.engine, g.state, { legs: [{ source: 'src_genesis', resource: 'res_oats', qty: 10 }, { account, delta: 10 }], reason: 'verb_grant' }, t);
+    return account;
+  }) };
+  const coin = accountsOf(g.engine, g.state, buyer).find((a) => a.resource.startsWith('res_coin') && a.balance > 1);
+  const offer = tx(g, (t) => {
+    const wantTo = openAccount(g.engine, g.state, seller, { kind: coin.resource }, 'purpose_general', t);
+    return postOffer(g.engine, g.state, { from: goods.account, qty: 1, wantTo, wantQty: 1, expiresAtMinute: now(g) + 1000 }, t);
+  });
+  const before = priceBeliefs(g.engine, g.state, buyer, goods.resource, coin.resource, now(g));
+  assert.deepEqual(before.asks.map((x) => x.offer), [offer.id], '买主眼前看得见这张卖单');
+  assert.deepEqual(before.trades, [], '还没成交');
+  const record = tx(g, (t) => acceptOffer(g.engine, g.state, { offer: offer.id, from: coin.account }, t));
+  const facts = priceBeliefs(g.engine, g.state, buyer, goods.resource, coin.resource, now(g));
+  assert.deepEqual(facts.asks, [], '成交了的卖单不再列');
+  assert.deepEqual(facts.trades.map((x) => ({ seq: x.seq, side: x.side, qty: x.qty, price: x.price })), [{ seq: record.seq, side: 'bought', qty: 1n, price: 1n }], '亲历的成交，只给事实');
+  assert.deepEqual(priceBeliefs(g.engine, g.state, seller, goods.resource, coin.resource, now(g)).trades.map((x) => x.side), ['sold']);
+  const told = recall(g.engine, g.state, buyer, FIELD, ASPECT.stock, now(g));
+  assert.equal(told?.via, VIA.told, '成交时当面说了见闻');
+  assert.equal(told?.from, seller);
+  assert.deepEqual(told?.v, sellerSaw?.v);
+  assert.throws(() => priceBeliefs(g.engine, g.state, buyer, coin.resource, coin.resource, now(g)), (e) => e.code === 'E-EFF-PARAM');
+});
+
+test('玩家视图只给知道的：开局知道出身聚落的公共地标与大路，别处的地点与挂单不列；走到挂单处才看得见', async () => {
+  const { g, who, residents } = await openWorld(root('view-'));
+  const town = governorOf(g.engine, g.state, String(placeOf(g.engine, g.state, who))).org;
+  const visible = new Set(g.menu(who).visible);
+  const known = knownPlaces(g.engine, g.state, who, now(g));
+  for (const p of known) assert.ok(visible.has(p), `知道的 ${p} 在可见集里`);
+  const chain = g.menu(who).here?.chain ?? [];
+  const far = g.engine.bake.placeTree.byLevel.filter((p) => !known.includes(p) && !chain.includes(p) && governorOf(g.engine, g.state, p)?.org !== town);
+  assert.ok(far.length > 0 && far.every((p) => !visible.has(p)), '没去过也没听说的外地地点不在可见集里');
+  const market = String(marketOf(g.engine, g.state, who));
+  assert.ok(known.includes(market), '本聚落的市集是公共地标，开局就知道');
+  const seller = residents.find((r) => townOf(g, r) === town && accountsOf(g.engine, g.state, r).some((a) => a.balance > 0 && a.resource.startsWith('res_coin')));
+  assert.ok(seller !== undefined);
+  walk(g, seller, market);
+  const coin = accountsOf(g.engine, g.state, seller).find((a) => a.balance > 0 && a.resource.startsWith('res_coin'));
+  tx(g, (t) => postOffer(g.engine, g.state, { from: coin.account, qty: 1, wantTo: openAccount(g.engine, g.state, seller, { kind: 'res_oats' }, 'purpose_general', t), wantQty: 1, expiresAtMinute: now(g) + 10000 }, t));
+  if (placeOf(g.engine, g.state, who) !== market) {
+    assert.deepEqual(offersInView(g.engine, g.state, who), [], '人不在市集：别人挂的单看不见');
+    walk(g, who, market);
+  }
+  assert.ok(Number(offersInView(g.engine, g.state, who)?.length) > 0, '走到市集才看得见');
+});
+
+test('存档：知情库完整进存档、读档复演逐字节一致', async () => {
+  const saveRoot = root('save-');
+  const { g, residents } = await openWorld(saveRoot);
+  const { worker } = villagers(g, residents);
+  walk(g, worker, FIELD);
+  assert.equal(g.advance(DAY).ok, true);
+  assert.ok(Object.keys(g.state.knowing ?? {}).length > 0, '前提：有人知道了些什么');
+  const saved = saveSlot(g, 0);
+  const loaded = replay_apply(loadSlot(saved, { saveRoot }));
+  assert.equal(loaded.saveDigest, saved.saveDigest);
+  assert.deepEqual(loaded.state.knowing, g.state.knowing);
+});
+
+test('G-08 孪生世界：远处的田被人收光，村民在到场之前的每一步与没被收的那一局逐条相同，到了才分叉', async () => {
+  const worlds = [];
+  for (const tag of ['g08a-', 'g08b-']) {
+    const { g, residents } = await openWorld(root(tag));
+    const { worker } = villagers(g, residents);
+    ripen(g);
+    walk(g, worker, FIELD);
+    walk(g, worker, homeOf(g, worker));
+    worlds.push({ g, worker, residents });
+  }
+  const [a, b] = worlds;
+  assert.equal(a.worker, b.worker, '同一开局：同一个村民');
+  // 只在 b 局：田里的熟粮经账本唯一取用入口被另一户收走（世界真的变了，村民没看见、也没人告诉他）。
+  const reaper = String(b.residents.find((r) => r !== b.worker && townOf(b.g, r) === townOf(b.g, b.worker) && !householdOf(b.g.engine, b.g.state, b.worker).members.includes(r)));
+  tx(b.g, (t) => postStockTake(b.g.engine, b.g.state, { ...OATS, qty: stockTakeAvailable(b.g.engine, b.g.state, OATS), holder: reaper, reason: 'verb_take' }, t));
+  assert.equal(stockTakeAvailable(b.g.engine, b.g.state, OATS), 0, '前提：b 局的田已收光');
+  assert.ok(stockTakeAvailable(a.g.engine, a.g.state, OATS) > 0, '前提：a 局的田还熟着');
+  // 两局里村民各照自己的打算一步步走（与玩家同一入口），记下每一步，直到走到田里。
+  const orders = { res_oats: '20000' };
+  /** @param {{g: any, worker: string}} w */
+  const run = (w) => {
+    const steps = [];
+    for (let i = 0; i < 20; i += 1) {
+      const step = supplyStep(w.g.engine, w.g.state, w.worker, orders);
+      steps.push(step);
+      if (step === null || placeOf(w.g.engine, w.g.state, w.worker) === FIELD) break;
+      if (step[0].op === 'walk') walk(w.g, w.worker, step[0].place);
+      else assert.equal(w.g.submitProposal({ effects: step }).ok, true);
+    }
+    return steps;
+  };
+  const sa = run(a);
+  const sb = run(b);
+  const arrived = sa.findIndex((s) => s !== null && s[0].op !== 'walk');
+  assert.ok(arrived > 0, `a 局村民走到田里后才开始取（${JSON.stringify(sa)}）`);
+  assert.deepEqual(sb.slice(0, arrived), sa.slice(0, arrived), '到场之前：两局的每一步逐条相同（b 局村民不知道田被收光了）');
+  assert.equal(sb[arrived], null, '到了才发现：b 局田里没粮，不取');
+  assert.equal(believedEmpty(b.g.engine, b.g.state, b.worker, FIELD, 'mat_oat', now(b.g)), true, '看见了就改记');
+});

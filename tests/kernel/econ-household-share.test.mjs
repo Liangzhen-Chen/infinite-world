@@ -3,11 +3,11 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
-import { writePath } from '../../server-plugin/kernel/storage.mjs';
 import { decide } from '../../server-plugin/rules/act/mind.mjs';
 import { lotSpot, openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
-import { householdOf, marketOf } from '../../server-plugin/rules/economy/surplus.mjs';
+import { householdOf, marketOf, meetAtHome } from '../../server-plugin/rules/economy/surplus.mjs';
+import { ASPECT, VIA, learn } from '../../server-plugin/rules/social/knowing.mjs';
 import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
 import { addStatus, setSeverity } from '../../server-plugin/rules/status/status.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
@@ -81,27 +81,34 @@ test('同户代买：没钱的家里人缺盐、全户没盐，有钱的人自�
     for (const m of householdOf(g.engine, g.state, id).members) body(g, m);
     body(g, kin, { status_salt_deficit: deficit });
     lose(g, id, 'res_salt');
+    const bids = () => (g.state.tradeOffers?.offers ?? []).filter((o) => o.maker === id && o.status === 'open' && o.want.resource === 'res_salt');
+    // 主观知情（G-08，李白 12-07 线 6 裁定 4）：家里人缺盐是在家碰面时才知道的；没碰面就出门，不知道，不替家人买。
     move(g, id, marketOf(g.engine, g.state, id));
     decide(g.engine, g.state, id, now(g));
-    const bids = (g.state.tradeOffers?.offers ?? []).filter((o) => o.maker === id && o.status === 'open' && o.want.resource === 'res_salt');
-    assert.equal(bids.length, deficit > 0 ? 1 : 0, JSON.stringify(bids));
+    assert.equal(bids().length, 0, `没碰面不知道家里人缺盐：${JSON.stringify(bids())}`);
+    // 回家与家里人碰面（出门前互相说了近况），再去市集。
+    move(g, id, homeOf(g, id));
+    assert.equal(placeOf(g.engine, g.state, kin), homeOf(g, id), '前提：家里人在家');
+    tx(g, (t) => meetAtHome(g.engine, g.state, id, now(g), true, t));
+    move(g, id, marketOf(g.engine, g.state, id));
+    decide(g.engine, g.state, id, now(g));
+    assert.equal(bids().length, deficit > 0 ? 1 : 0, JSON.stringify(bids()));
   }
 });
 
 /** 把这个人对某处某条需要记成扑空过。 */
 const stick = (g, id, place, need) => tx(g, (t) => {
-  const known = structuredClone(g.state.minds[id].known);
-  known[place] = { ...known[place], [need]: { item: 'item_salt', won: 0, lost: 1, stuck: 2 } };
-  writePath(g.state, g.engine.P.minds_known(id), known, t);
+  const had = g.state.knowing?.[id]?.[place]?.tries?.v ?? {};
+  learn(g.engine, g.state, id, place, ASPECT.tries, { v: { ...had, [need]: { item: 'item_salt', won: 0, lost: 1, stuck: 2 } }, at: now(g), got: now(g), via: VIA.did, n: 0 }, t);
 });
-const stuck = (g, id, place) => g.state.minds[id].known[place]?.bneed_salt?.stuck;
+/** 记得的扑空在主观知情库 knowing.<本人>.<地点>.tries（李白 12-07 线 6 迁入）。 */
+const stuck = (g, id, place) => g.state.knowing?.[id]?.[place]?.tries?.v?.bneed_salt?.stuck;
 
 test('睡下就忘掉扑空：缺着盐又困的人，对家记着扑空，睡下之后那条扑空没了', async () => {
   const { g, residents } = await open('share-sleep-');
   const id = payerOf(g, residents, (r) => placeOf(g.engine, g.state, r) === homeOf(g, r));
   lose(g, id, 'res_salt');
   body(g, id, { status_salt_deficit: 0.6, status_sleepy: 1 });
-  tx(g, (t) => writePath(g.state, g.engine.P.minds_known(id), { [homeOf(g, id)]: {} }, t));
   stick(g, id, homeOf(g, id), 'bneed_salt');
   decide(g.engine, g.state, id, now(g));
   assert.deepEqual(g.state.activities?.[id]?.effects.map((e) => e.op), ['sleep']);

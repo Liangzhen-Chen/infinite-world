@@ -264,3 +264,12 @@
 - 机制：① 野生存量（薪柴）逻辑斯蒂再生，逐日按 season 的 growth 曲线折（一年之和 = rules.growth.wild 的年增长率），承载量 = 开局装满量，存量取到 0 后永不再生（总纲 G-09）；② 农田作物按 growth 折的日积温累积，达成熟积温当日整季入账，成熟后才能收割，入冬休眠、次年再播，账上最多一季产量；开局按开局季节定初始进度；③ 零技能直取：work-mind 的备货赶集在本聚落堆上直接取成品（柴、陶土、熟粮），工钱仍是买主出价，不设工价；④ 来源 src_regrow、事由 verb_grow，守恒照核；生长记录 growth.<地点> 进 saveDigest。代码：rules/place/regrowth.mjs；参数：world/rules/tables/growth.json（暂定·待试玩标定，出处待核）。
 - 阶段性简化（总纲 1.3.3）：① 粮田与林野暂作无主公地，退场里程碑 = 地权落地（持有关系接上地块）；② 不扣土壤肥力、不模拟播种与田间管理，退场里程碑 = 总纲 4.4 立体格肥力账落地；③ 作物发育与野生再生只读 season.growth（出处 _vocab.json season 词表，太原 1991–2020，growth 已含 ≥5℃ 积温；warmth 同源不叠加，wetness 无土壤水分账本），退场条件 = envTemp 与土壤含水量账本建成（总纲 4.4 第 1 条）；④ 开局回溯在 at>=0 截断（春分开局进度 0 客观正确），退场条件 = 开局历史预跑（总纲 8.3 historyYears>0）或 time_env 支持负分钟；⑤ 没熟或收光的田居民按真值看得见、不去，退场条件 = state.knowing 主观知情库与 observer 投影落地（总纲 6.1、阶段三、G-08）。
 - 已知后果（实跑数据待补）：开局即春分，首季粮约第 4 个月才熟；开局 30 天口粮之后到成熟前的缺口，由其他野生食源（鱼、野菜；未接入）补，本单不凑参数。白石镇与 wt 无粮田，要向有田的村子买粮（城乡分工，不造田）。
+
+## 主观知情库 state.knowing 最小闭环（分支 feat/knowing-min-loop，李白 12-07 线 6 裁定，亮圳 a 方案一）
+
+- [ ] 步1 offers.mjs 收「open 且未到期」为一个共用函数，trade-mind / work-mind 各处改调；行为不变。
+- [ ] 步2 rules/social/knowing.mjs 唯一写者 + knowing.json 遗忘参数 + state-owners 分片；落位即记（placed）、拿主意补记、读时惰性遗忘、睡下清扫。
+- [ ] 步3 minds.known/demand/supply/orders/stall 全量迁入 knowing 后删除；拆 isCropPlot / drawnVisible / drawnHidden 直读旁路。
+- [ ] 步4 拆同户 8 处心灵感应：家户视图 = 本人自知 + 同在家时当面可见 + 知情库里家人碰面转述与离家前所见。
+- [ ] 步5 转述（同住家人在家碰面、当面成交双方，原样）；jobStands 远读改知情；玩家开局先验与菜单可见集、要约候选、目的地改经知情库；priceBeliefs 读口。
+- [ ] 步6 改旧测试、补破坏用例与 G-08 孪生世界反证；耗时对照与 90 天长跑；开 PR 盯 CI。

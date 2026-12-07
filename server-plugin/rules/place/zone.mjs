@@ -74,6 +74,20 @@ export function placeChainOf(engine, state, pos) {
 }
 
 /** 位置 pos 是不是在地点 place 里（所在地点或其祖先是它）。就地取用、就地吃喝的写者与菜单候选同用这一处。 @param {ZoneEngine} engine @param {object} state @param {unknown} pos @param {string} place @returns {boolean} */
+/**
+ * 进这处地点要不要许可（accessClass 所指 access 条目的 needsGrant；卷五 §4.13）。读不到 accessClass 为 null（不知道，不当作要或不要）。
+ * 菜单落脚处判据（act/catalog.mjs）与常住者知道的公共地标（social/observer.mjs）同一处判。
+ * @param {{bake: {placeTree: {kind: string}}, registry: {tables: Map<string, unknown>}, vocab: unknown}} engine @param {object} state @param {string} place @returns {boolean | null}
+ */
+export function needsGrant(engine, state, place) {
+  const kind = engine.bake.placeTree.kind;
+  const fact = dimOrNull(engine, state, kind, place, ACCESS_DIM);
+  if (fact === null) return null;
+  const fam = Object(Object(Object(engine.registry.tables.get(kind)).dimensions)[ACCESS_DIM]).vocab;
+  return Object(Object(Object(Object(Object(engine.vocab).families)[fam]).entries)[String(fact.value)]).needsGrant === true;
+}
+const ACCESS_DIM = 'accessClass';
+
 export const inPlace = (engine, state, pos, place) => placeChainOf(engine, state, pos).includes(place);
 
 /**

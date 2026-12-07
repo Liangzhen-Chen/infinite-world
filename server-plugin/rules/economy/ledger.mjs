@@ -765,7 +765,18 @@ export const isPiece = (engine, account) => parseAccount(engine, account).key.st
 export function physicalItemOf(engine, resource) {
   return worldMemo(engine.docData, [PHYSICAL_MEMO, resource], () => itemOfResource(engine, resource));
 }
+
 const PHYSICAL_MEMO = 'rules/economy/ledger.mjs#physicalItemOf';
+
+/**
+ * 交换媒介：实物且资源种类行 unitOfAccount 为 true（world/rules/tables/economy/resources.json）。不认任何资源或物品代号。trade-mind、知情观察（social/observer.mjs）与家户自述（surplus.mjs）同一处判。
+ * 阶段性简化（总纲 1.3.3，李白 12-04 批）：原因是以物易物与地方结算媒介的涌现系统还没建；现在静态认 unitOfAccount。
+ * 前置依赖：以物易物与结算媒介涌现系统；退场里程碑：该系统建成后改读自然涌现出的货币，本字段退为初始史实锚点或删除。
+ * @param {LedgerEngine} engine @param {string} resource @returns {boolean}
+ */
+export function isMedium(engine, resource) {
+  return physicalItemOf(engine, resource) !== null && resourceRow(engine, resource).unitOfAccount === true;
+}
 
 /** physicalItemOf 的取值（不缓存）。 @param {LedgerEngine} engine @param {string} resource @returns {string | null} */
 function itemOfResource(engine, resource) {

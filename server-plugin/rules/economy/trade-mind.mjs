@@ -22,18 +22,18 @@ import { runTransaction } from '../../kernel/transaction.mjs';
 import { fixedDivide8, fixedMultiply8, fixedUnits8 } from '../../kernel/det-math.mjs';
 import { ruleValue, worldMemo } from '../load/registry.mjs';
 import { terminated } from '../body/action-capacity.mjs';
-import { needCourses } from '../status/need.mjs';
 import { pieceRelief } from '../status/ingest.mjs';
 import { perceivedAt8 } from '../status/urge.mjs';
 import { resourceOfItem } from '../social/outfit.mjs';
-import { drawnVisible } from '../place/resource-field.mjs';
-import { accountsOf, carriedBulk, isPiece, isSpendable, lotSpot, openAccount, parseAccount, physicalItemOf, resourceRow, minQty, countNumber } from './ledger.mjs';
+import { believedDraws } from '../social/observer.mjs';
+import { ASPECT, recallAll } from '../social/knowing.mjs';
+import { accountsOf, carriedBulk, isMedium, isPiece, isSpendable, lotSpot, openAccount, parseAccount, physicalItemOf, minQty, countNumber, readQty } from './ledger.mjs';
 import { tradeRecords, tradeWindow, whereOf } from './trade.mjs';
 import { inputGroups, outputRows } from '../item/craft.mjs';
 import { minutesPerDay } from '../time_env/calendar.mjs';
-import { bufferDays8, householdDaily, householdOf, ownedCount, pantryOf } from './surplus.mjs';
+import { bufferDays8, householdDaily, householdView, kinCourses, ownedCount, pantryOf } from './surplus.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
-import { postOffer, cancelOffer, renewOffer, acceptOffer, openBook, deliverable } from './offers.mjs';
+import { postOffer, cancelOffer, renewOffer, acceptOffer, openBook, deliverable, liveOffers } from './offers.mjs';
 
 /** @typedef {import('../act/mind.mjs').MindEngine & import('./offers.mjs').OfferEngine} TradeMindEngine */
 /** @typedef {import('../status/need.mjs').NeedCourse} Course */
@@ -61,9 +61,7 @@ const bookOffers = (engine, state) => openBook(engine, state);
 
 /** 此刻还能应的 open 要约（在 place、未到期），按序号。 @param {TradeMindEngine} engine @param {object} state @param {string | null} place @param {number} at @returns {readonly Offer[]} */
 function openAt(engine, state, place, at) {
-  const offers = bookOffers(engine, state);
-  if (place === null) return [];
-  return offers.filter((/** @type {Offer} */ o) => o.status === OPEN && o.place === place && (o.expiresAtMinute === null || o.expiresAtMinute > at));
+  return place === null ? [] : liveOffers(engine, state, at).filter((o) => o.place === place);
 }
 
 /** 这种货对这个人能补的各条需要（每件能减的严重度 > 0）与每件的量。 @param {TradeMindEngine} engine @param {object} state @param {string} who @param {string} resource @param {ReadonlyArray<Course>} courses */
@@ -76,22 +74,17 @@ function reliefOf(engine, state, who, resource, courses) {
   });
 }
 
-/**
- * 交换媒介：实物且资源种类行 unitOfAccount 为 true（world/rules/tables/economy/resources.json）。不认任何资源或物品代号。kernelApi 无，测试与本文件共用。
- * 阶段性简化（总纲 1.3.3，李白 12-04 批）：原因是以物易物与地方结算媒介的涌现系统还没建；现在静态认 unitOfAccount。
- * 前置依赖：以物易物与结算媒介涌现系统；退场里程碑：该系统建成后改读自然涌现出的货币，本字段退为初始史实锚点或删除。
- * @param {TradeMindEngine} engine @param {string} resource @returns {boolean}
- */
-export function isMedium(engine, resource) {
-  return physicalItemOf(engine, resource) !== null && resourceRow(engine, resource).unitOfAccount === true;
-}
+/** 交换媒介判定在 ledger.mjs#isMedium（知情观察与家户自述也用，放在账本一处）。 */
+export { isMedium };
 
-/** 这几个人挂着、还没成交的卖单里要交出几件 resource（卖单 = 交出的不是交换媒介）。 @param {TradeMindEngine} engine @param {object} state @param {readonly string[]} makers @param {string} resource @param {number} at @returns {bigint} */
-function committed(engine, state, makers, resource, at) {
+/**
+ * 本人知道的自家挂着、还没成交的卖单里要交出几件 resource（卖单 = 交出的不是交换媒介）：withSelf 为真连本人自己的（现读）；家人的只凭本人知道的（surplus.mjs#householdView）。
+ * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {string} resource @param {number} at @param {boolean} withSelf @returns {bigint}
+ */
+function committed(engine, state, id, resource, at, withSelf) {
   if (isMedium(engine, resource)) return 0n;
-  return bookOffers(engine, state)
-    .filter((o) => makers.includes(o.maker) && o.status === OPEN && o.give.resource === resource && (o.expiresAtMinute === null || o.expiresAtMinute > at))
-    .reduce((n, o) => n + o.give.qty, 0n);
+  const own = withSelf ? liveOffers(engine, state, at).filter((o) => o.maker === id && o.give.resource === resource).reduce((n, o) => n + o.give.qty, 0n) : 0n;
+  return householdView(engine, state, id, at).kin.reduce((n, k) => n + readQty(k.report?.give[resource] ?? '0', `${k.id}.give`), own);
 }
 
 /**
@@ -138,7 +131,7 @@ function materialCost(engine, state, id, at, resource, qty, coin) {
  * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {string} resource @param {bigint} qty @param {string} coin @returns {bigint}
  */
 function reserveTotal(engine, state, id, at, resource, qty, coin) {
-  const stalled = householdOf(engine, state, id).members.some((m) => Object.hasOwn(Object(readPath(state, engine.P.minds_stall(m))), resource));
+  const stalled = stallsOf(engine, state, id, at).some((s) => Object.hasOwn(s, resource));
   const asks = openAt(engine, state, whereOf(engine, state, id)?.[0] ?? null, at)
     .filter((o) => o.maker !== id && o.give.resource === resource && o.want.resource === coin).map((o) => ({ qty: o.give.qty, price: o.want.qty }));
   const own = ownSales(engine, state, id, at, resource, coin);
@@ -161,7 +154,7 @@ function worthTaking(engine, state, id, o, change, at, minutes) {
   if (item === null) return false;
   if (lacksOf(engine, state, id).some((l) => l.resource === pay)) return true;
   const pantry = pantryOf(engine, state, id, at);
-  if (!pantry.short(pay) || freeItems(engine, state, Object(readPath(state, engine.P.minds_known(id)))).has(item)) return false;
+  if (!pantry.short(pay) || freeItems(engine, state, id, at, recallAll(engine, state, id, ASPECT.tries, at).map((x) => x.subject)).has(item)) return false;
   const work = fixedDivide8(BigInt(fixedUnits8(minutes)), BigInt(fixedUnits8(minutesPerDay(engine))));
   const spent = [...change].reduce((most, [resource, n]) => {
     const d = n < 0n ? pantry.lasts(resource, -n) : 0n;
@@ -203,8 +196,7 @@ export function byWorth(engine, state, id, at, xs) {
 export function maySell(engine, state, id, o, change, courses, at, minutes = 0) {
   const mine = reliefOf(engine, state, id, o.want.resource, courses);
   if (terminated(engine, state, o.maker).ok || !worthTaking(engine, state, id, o, change, at, minutes)) return false;
-  const { members } = householdOf(engine, state, id);
-  const net = new Map([...change].map(([resource, n]) => [resource, n < 0n ? n - committed(engine, state, members, resource, at) : n]));
+  const net = new Map([...change].map(([resource, n]) => [resource, n < 0n ? n - committed(engine, state, id, resource, at, true) : n]));
   if (mine.length > 0) {
     if (mine.some(({ c }) => c.s >= (perceivedAt8(engine, state, id, c.row) ?? 0n) && c.s > 0n)) return false;
   } else {
@@ -216,15 +208,22 @@ export function maySell(engine, state, id, o, change, courses, at, minutes = 0) 
   return pantryOf(engine, state, id, at).keeps(net);
 }
 
-/** 本户记着这种器物原有几件：坏的事按各人亲历记（wants.<本人>），原有件数是一户一份，取在世成员记得的最大数（都没坏过即 0）。 @param {TradeMindEngine} engine @param {object} state @param {string} id @param {string} item @returns {bigint} */
-export const wantsOf = (engine, state, id, item) => BigInt(Math.max(...householdOf(engine, state, id).members.map((m) => Number(readPath(state, engine.P.wants(m, item)) ?? 0))));
+/**
+ * 本户记着这种器物原有几件：坏的事按各人亲历记（wants.<本人>），原有件数是一户一份，取本人与本人知道的家人记得的最大数（都没坏过即 0；家人的见 surplus.mjs#householdView）。
+ * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {string} item @returns {bigint}
+ */
+export const wantsOf = (engine, state, id, item) => BigInt(Math.max(Number(readPath(state, engine.P.wants(id, item)) ?? 0),
+  ...householdView(engine, state, id, clockMinute(engine, state)).kin.map((k) => Number(k.report?.wants[item] ?? 0))));
 
-/** 同户别人还开着的求购单里要这种货几件（自家人去买着的，不再重复缺）。 @param {TradeMindEngine} engine @param {object} state @param {readonly string[]} others @param {string} resource @returns {bigint} */
-function sought(engine, state, others, resource) {
-  const at = clockMinute(engine, state);
-  return bookOffers(engine, state)
-    .filter((o) => others.includes(o.maker) && o.status === OPEN && o.want.resource === resource && (o.expiresAtMinute === null || o.expiresAtMinute > at))
-    .reduce((n, o) => n + o.want.qty, 0n);
+/** 本人知道的同户别人还开着的求购单里要这种货几件（自家人去买着的，不再重复缺；见 householdView）。 @param {TradeMindEngine} engine @param {object} state @param {string} id @param {string} resource @returns {bigint} */
+function sought(engine, state, id, resource) {
+  return householdView(engine, state, id, clockMinute(engine, state)).kin.reduce((n, k) => n + readQty(k.report?.want[resource] ?? '0', `${k.id}.want`), 0n);
+}
+
+/** 本人与本人知道的家人记着的扑空（挑去没卖掉的货：资源 → 余量串），各一份。 @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @returns {Array<Record<string, string>>} */
+export function stallsOf(engine, state, id, at) {
+  const own = recallAll(engine, state, id, ASPECT.stall, at).map((x) => /** @type {Record<string, string>} */ (Object(x.fact.v)));
+  return [...own, ...householdView(engine, state, id, at).kin.flatMap((k) => (k.report === null ? [] : [k.report.stall]))];
 }
 
 /**
@@ -232,13 +231,12 @@ function sought(engine, state, others, resource) {
  * @param {TradeMindEngine} engine @param {object} state @param {string} id @returns {Lack[]}
  */
 export function lacksOf(engine, state, id) {
-  const { members } = householdOf(engine, state, id);
-  const items = new Set(members.flatMap((m) => matchPaths(engine, state, engine.P.wants(m, m).pattern, { 0: m }).map(({ keys }) => keys[1])));
-  const others = members.filter((m) => m !== id);
+  const kin = householdView(engine, state, id, clockMinute(engine, state)).kin;
+  const items = new Set([...matchPaths(engine, state, engine.P.wants(id, id).pattern, { 0: id }).map(({ keys }) => String(keys[1])), ...kin.flatMap((k) => Object.keys(k.report?.wants ?? {}))]);
   return [...items].sort().flatMap((item) => {
     const resource = resourceOfItem(engine, item);
     const keep = wantsOf(engine, state, id, item);
-    const q = keep - ownedCount(engine, state, id, resource) - sought(engine, state, others, resource);
+    const q = keep - ownedCount(engine, state, id, resource) - sought(engine, state, id, resource);
     if (q <= 0n) return [];
     const days = ceilDiv(bufferDays8(engine, state, id), BigInt(fixedUnits8(1)));
     return [{ resource, q, s: fixedDivide8(BigInt(fixedUnits8(countNumber(q))), BigInt(fixedUnits8(countNumber(keep)))), n: q > days ? q : days }];
@@ -326,7 +324,7 @@ export const hasMedium = (engine, state, id) => payingAccount(engine, state, id,
  * 退场里程碑：总纲 4.1 醒睡与活动代谢差异化落地后，householdDaily 改为全天折算日耗，本函数与 pantryOf 同步。
  * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {Course} c @param {bigint} piece @returns {bigint} */
 function piecesToLast(engine, state, id, c, piece) {
-  const others = householdOf(engine, state, id).members.filter((m) => m !== id).flatMap((m) => needCourses(engine, state, m, clockMinute(engine, state)));
+  const others = kinCourses(engine, state, id, clockMinute(engine, state));
   const n = ceilDiv(fixedMultiply8(householdDaily(others, c), bufferDays8(engine, state, id)), piece);
   return n > 1n ? n : 1n;
 }
@@ -337,15 +335,15 @@ function deadly(courses, c) {
   return c.row.lethal8 !== null || (to !== undefined && deadly(courses, to));
 }
 
-/** 记得的取用点上能白取到的物品。 @param {TradeMindEngine} engine @param {object} state @param {Record<string, Record<string, {item: string}>>} known */
-const freeItems = (engine, state, known) => new Set(Object.keys(known).flatMap((p) => drawnVisible(engine, state, p).map((d) => physicalItemOf(engine, d.product))));
+/** 记得的这几处取用点上本人认为白取得到的物品（认为已取空的不算，social/observer.mjs#believedDraws）。 @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {readonly string[]} places */
+const freeItems = (engine, state, id, at, places) => new Set(places.flatMap((p) => believedDraws(engine, state, id, p, at).map((d) => physicalItemOf(engine, d.product))));
 
 /**
  * 补不了的需要里，这趟赶集打算花钱买来解决的那些：选货、付款账户与出价（bidsFor）同一套，记得哪儿能白取的（如水）不算去买。
  * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {ReadonlyArray<Course>} unmet @param {ReadonlyArray<Course>} courses @param {Record<string, Record<string, {item: string}>>} known @returns {Course[]}
  */
 export function needsToBuy(engine, state, id, unmet, courses, known) {
-  const free = freeItems(engine, state, known);
+  const free = freeItems(engine, state, id, clockMinute(engine, state), Object.keys(known));
   return unmet.filter((c) => {
     const place = Object.keys(known).sort().find((p) => known[p][c.row.id] !== undefined);
     if (place === undefined || free.has(known[place][c.row.id].item)) return false;
@@ -376,8 +374,7 @@ function allowance(engine, state, id, at, courses, c, own, piece, pay, known) {
   // 阶段性简化（总纲 1.3.3）：盐是开局零成本存货，没有耗材成本与机会成本，卖方保留价只能跟成交均价走，盐价随买方件数跌到约 9 铜/kg（#121 约 24）；
   // 同户成员随身带的盐，别的成员此刻拿不到，会有约 5% 的零星户间转售。退场里程碑：产盐或进货的真实成本链与镇民日常收入落地后复校盐价；家户共享优化后收敛转售。
   const resource = resourceOfItem(engine, own);
-  const kin = householdOf(engine, state, id).members.filter((m) => m !== id);
-  const room = n - ownedCount(engine, state, id, resource) - sought(engine, state, kin, resource);
+  const room = n - ownedCount(engine, state, id, resource) - sought(engine, state, id, resource);
   const each = minQty(minQty(n, n / purse), room > 0n ? room : 0n);
   return { purse, q: q > each ? q : each, n };
 }
@@ -390,7 +387,7 @@ function allowance(engine, state, id, at, courses, c, own, piece, pay, known) {
 function weightedShare(engine, state, id, at, courses, own, n, pay, known) {
   const w = pay.balance;
   const places = Object.keys(known).sort();
-  const free = freeItems(engine, state, known);
+  const free = freeItems(engine, state, id, at, places);
   /** @type {Map<string, bigint>} 物品 → 撑过安全边际要几件 */
   const basket = new Map([[own, n]]);
   for (const x of courses.filter((y) => deadly(courses, y))) {
@@ -547,7 +544,7 @@ const keep = (engine, state, o, until, events) => covers(o.expiresAtMinute, unti
  * @param {Record<string, Record<string, {item: string}>>} known @param {number | null} expires @param {TradeEvent[]} events @param {ReadonlyArray<Lack>} [lacks]
  */
 export function reconcileBids(engine, state, id, at, unmet, courses, known, expires, events, lacks = []) {
-  const mine = bookOffers(engine, state).filter((/** @type {Offer} */ o) => o.maker === id && o.status === OPEN && (o.expiresAtMinute === null || o.expiresAtMinute > at) && isMedium(engine, o.give.resource));
+  const mine = liveOffers(engine, state, at).filter((o) => o.maker === id && isMedium(engine, o.give.resource));
   if (unmet.length === 0 && lacks.length === 0 && mine.length === 0) return;
   const wanted = withLacks(engine, state, id, bidsFor(engine, state, id, at, unmet, courses, known), lacks, courses);
   const here = whereOf(engine, state, id)?.[0] ?? null;
@@ -593,18 +590,17 @@ function seenPrice(engine, state, id, market, resource, coinOk) {
  * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {string | null} market @param {ReadonlyArray<Course>} courses @param {number | null} expires @param {TradeEvent[]} events
  */
 export function reconcileAsks(engine, state, id, at, market, courses, expires, events) {
-  const mine = bookOffers(engine, state).filter((o) => o.maker === id && o.status === OPEN && (o.expiresAtMinute === null || o.expiresAtMinute > at) && !isMedium(engine, o.give.resource));
+  const mine = liveOffers(engine, state, at).filter((o) => o.maker === id && !isMedium(engine, o.give.resource));
   const here = whereOf(engine, state, id)?.[0] ?? null;
   const carried = market === null || here !== market ? [] : accountsOf(engine, state, id).filter((a) => a.balance > 0n && isSpendable(engine, a.purpose) && lotSpot(engine, state, a.account) === null);
   const pantry = carried.length === 0 ? null : pantryOf(engine, state, id, at);
-  const kin = householdOf(engine, state, id).members.filter((m) => m !== id);
   /** @type {Set<string>} */
   const wanted = new Set();
   const until = lapse(expires);
   for (const a of carried) {
     if (pantry === null || wanted.has(a.resource)) continue;
     const seen = seenPrice(engine, state, id, String(market), a.resource, (coin) => isMedium(engine, coin));
-    if (seen === null || a.balance < seen.qty || isPiece(engine, a.account) || (pantry.spare(a.resource) || goodsSpare(engine, state, id, a.resource, courses)) - committed(engine, state, kin, a.resource, at) < seen.qty) continue;
+    if (seen === null || a.balance < seen.qty || isPiece(engine, a.account) || (pantry.spare(a.resource) || goodsSpare(engine, state, id, a.resource, courses)) - committed(engine, state, id, a.resource, at, false) < seen.qty) continue;
     wanted.add(a.resource);
     const old = mine.find((o) => o.give.account === a.account && o.place === here && o.give.qty === seen.qty && o.want.toAccount === carriedBulk(engine, state, id, seen.coin, a.purpose) && o.want.resource === seen.coin && o.want.qty === seen.price);
     if (old !== undefined && keep(engine, state, old, until, events)) { mine.splice(mine.indexOf(old), 1); continue; }
