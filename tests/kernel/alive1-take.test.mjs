@@ -65,7 +65,7 @@ function tripMinutes(pos, cells) {
   return Math.ceil(t);
 }
 
-test('1. 真实流程：选来历 → 菜单打水（候选 = 本聚落取用点 + 脚下存量单元 / 4 / 4）：取 24 件（容器装满）、水源余数 24、时间 = 1 + 手算往返；再取被拒（装满）且状态不变；存读档复演 saveDigest 一致；守恒', async () => {
+test('1. 真实流程：选来历 → 菜单打水（候选 = 本聚落取用点 + 脚下存量单元 / 知道的取用点接着的材料与方法）：取 24 件（容器装满）、水源余数 24、时间 = 1 + 手算往返；再取被拒（装满）且状态不变；存读档复演 saveDigest 一致；守恒', async () => {
   const { g, who, dir } = await boot('take-flow-');
   const m = takeMenu(g);
   const withAccess = Object.keys(tableOfKindRows(g, 'place')).filter((id) => tableOfKindRows(g, 'place')[id].accessStock !== undefined).sort();
@@ -77,7 +77,25 @@ test('1. 真实流程：选来历 → 菜单打水（候选 = 本聚落取用点
   const local = withAccess.filter((id) => ownerOfPlace(DATA_ROOT, id) === town);
   const foreign = withAccess.filter((id) => !local.includes(id));
   assert.ok(local.length > 0 && foreign.length > 0, '前提：世界里既有本聚落的取用点，也有别的聚落的');
-  assert.deepEqual([m.slots.point.length, m.slots.stock.length, m.slots.method.length], [local.length + 1, 4, 4]);
+  // 取用对象与方法只按化身知道的、菜单列出的这几处取用点手算（主观知情：不知道的地方接着什么不列，亮圳 12-07 a 项方案一、李白 12-07 线 6 裁定）：
+  // 带设施的点看它接的存量单元，脚下的镇地面看它装着的散装固体；材料须能取用（资源条目 material + 去处含 stockTake.sink），方法须做得了其中某个存量种类。
+  const doc = g.engine.docData;
+  const placeRow = (id) => tableOfKindRows(g, 'place')[id];
+  const kinds = Object.entries(doc.vocabDoc.families.stock_kind.entries);
+  const loose = (k) => doc.vocabDoc.families.matter.entries[k.matter]?.needsContainer === false;
+  const tract = doc.tableDocs.gen.rows.find((r) => r.key === 'roleTract').value;
+  const held = [...m.slots.point].flatMap((p) => {
+    const row = placeRow(p);
+    if (row.accessStock !== undefined) return kinds.filter(([, k]) => typeof placeRow(row.accessStock)[k.unitField] === 'string').map(([kind, k]) => ({ kind, material: placeRow(row.accessStock)[k.unitField] }));
+    return (row.classes ?? []).includes(tract) ? kinds.filter(([, k]) => loose(k) && typeof row[k.unitField] === 'string').map(([kind, k]) => ({ kind, material: row[k.unitField] })) : [];
+  });
+  const { sink } = doc.tableDocs.economyLedger.rows.find((r) => r.key === 'stockTake').value;
+  const res = doc.vocabDoc.families.resource.entries;
+  const takeable = new Set(doc.tableDocs.economyResources.rows.filter((r) => res[r.key]?.material && (r.value.sinks ?? []).includes(sink)).map((r) => res[r.key].material));
+  const stocks = [...new Set(held.map((h) => h.material).filter((x) => takeable.has(x)))];
+  const methods = doc.tableDocs.harvestMethods.rows.filter((r) => r.value.stockKinds.some((k) => held.some((h) => h.kind === k)));
+  assert.deepEqual([m.slots.point.length, m.slots.stock.length, m.slots.method.length], [local.length + 1, stocks.length, methods.length]);
+  assert.deepEqual([...m.slots.stock].sort(), stocks.sort(), '取用对象 = 知道的这几处取用点接着的可取材料');
   // 带设施的本聚落取用点，另加人此刻站在其中的存量单元（开局落脚处所在的镇地面，有土、柴可取）。
   assert.deepEqual([...m.slots.point], [...local, 'loc_bs'].sort());
   assert.deepEqual(foreign.filter((id) => m.slots.point.includes(id)), [], '别的聚落的井不得出现在菜单里');
