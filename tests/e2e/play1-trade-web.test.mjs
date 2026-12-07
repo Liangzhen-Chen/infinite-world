@@ -133,7 +133,7 @@ test('PLAY1 买卖：网页里看到同地居民挂单并应单成交、自己�
     const m = v.measures.find((/** @type {any} */ x) => x.resource === res);
     const spec = LAYOUT.measures[m.kind];
     const total = n * m.perUnit;
-    return spec.large !== undefined && total >= spec.per ? spec.large : spec.small;
+    return spec.large !== undefined && total >= m.per ? spec.large : spec.small;
   };
   assert.deepEqual(await row.locator('[data-code], [data-value]').evaluateAll((xs) => xs.map((x) => /** @type {HTMLElement} */ (x).dataset.code ?? /** @type {HTMLElement} */ (x).dataset.value)), [goods, '2', unitOf(goods, 2), money, '1', unitOf(money, 1)]);
   const accept = tradeOf(v, (m) => Object.values(m.slots).some((c) => /** @type {string[]} */ (c).includes(offerId)));

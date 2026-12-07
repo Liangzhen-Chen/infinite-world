@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld } from '../support/alive1-world.mjs';
+import { bootRaw } from '../support/raw-boot.mjs';
+import { requireUnitMultiple } from '../../server-plugin/rules/load/registry.mjs';
 
 const ROOTS = [];
 after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });
@@ -40,6 +42,7 @@ test('物理资源计量 {kind, perUnit}：液体取用产物按体积（mL）�
   const materials = world('ontology/dimensions/material.json').rows;
   const units = new Map(world('ontology/dimensions/_units.json').units.map((u) => [u.id, u.si]));
   const si = (id) => { const v = units.get(id); return typeof v === 'number' ? v : v.num / v.den; };
+  const shown = world('rules/tables/act.json').rows.find((r) => r.key === 'measureUnits').value;
   const resources = world('ontology/dimensions/_vocab.json').families.resource.entries;
   const byResource = new Map(measures.map((m) => [m.resource, m]));
   assert.equal(byResource.size, measures.length, '资源不重复');
@@ -54,7 +57,9 @@ test('物理资源计量 {kind, perUnit}：液体取用产物按体积（mL）�
     if (typeof r.item !== 'string') { assert.equal(byResource.has(id), false, `${id} 不是物品，不给计量`); continue; }
     const m = byResource.get(id);
     assert.ok(m, `${id} 应有计量`);
-    assert.deepEqual(Object.keys(m).sort(), ['kind', 'perUnit', 'resource']);
+    assert.deepEqual(Object.keys(m).sort(), ['kind', 'per', 'perUnit', 'resource']);
+    // 大小单位代号在规则数据里，倍率按单位表手算；成件的没有大单位。
+    assert.equal(m.per, m.kind === 'piece' ? 1 : Math.round(si(shown[m.kind].large) / si(shown[m.kind].small)), id);
     if (m.kind === 'volume') continue;
     const row = items[r.item];
     const isBulk = row.bulkForm !== undefined && row.bulkForm !== null;
@@ -79,4 +84,27 @@ test('想要的货旁注：候选仍全开（不限议价），只给手边有�
     assert.deepEqual(notes[i], { qty: String(total(res)), durability: null, pin: held.has(res) ? 'held' : null }, res);
   });
   assert.ok(notes.some((n) => n.pin === 'held') && notes.some((n) => n.pin === null));
+});
+
+test('界面用的换算倍率来自单位表与规则数据，不是写死的：数据副本里换一个单位，下发的 per 与 perUnit 跟着变', () => {
+  const root = testTempRoot('polish-units-'); ROOTS.push(root);
+  const g = bootRaw((raw) => {
+    raw.unitsDoc.units.push({ id: 'dag', dimension: 'mass', si: 0.01 });
+    raw.tableDocs.act.rows.find((r) => r.key === 'measureUnits').value.mass.small = 'dag';
+  }, root);
+  const a = g.menu(null).affordances.find((x) => x.act === 'act_choose_origin');
+  assert.ok(a.slots.lodge.some((_, i) => g.act({ act: a.act, slots: { species: 0, origin: 0, place: 0, lodge: i } }).ok));
+  const oats = g.menu(null).measures.find((m) => m.resource === 'res_oats');
+  // 手算：1 kg = 100 dag ⇒ per = 100；一件燕麦 0.001 kg ⇒ 0.1 dag。
+  assert.deepEqual({ kind: oats.kind, per: oats.per }, { kind: 'mass', per: 100 });
+  assert.ok(Math.abs(oats.perUnit - 0.1) < 1e-9, String(oats.perUnit));
+  assert.deepEqual(Object.values(JSON.parse(readFileSync(new URL('../../client/layout.json', import.meta.url), 'utf8')).measures).flatMap((x) => Object.keys(x)).filter((k) => k !== 'small' && k !== 'large'), [], '界面表只写单位词键名');
+});
+
+test('换算倍率拿不到就报错：不是整数倍、单位缺行都是 E-DIM-UNIT-UNKNOWN，不当成 0', async () => {
+  const { g } = await open('polish-unit-error-');
+  const doc = g.engine.docData;
+  assert.equal(requireUnitMultiple(doc, 'kg', 'g'), 1000);
+  assert.throws(() => requireUnitMultiple(doc, 'g', 'kg'), { code: 'E-DIM-UNIT-UNKNOWN' });
+  assert.throws(() => requireUnitMultiple(doc, 'no_such_unit', 'g'), { code: 'E-DIM-UNIT-UNKNOWN' });
 });

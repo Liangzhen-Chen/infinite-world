@@ -15,6 +15,7 @@ import { whereOf } from '../../server-plugin/rules/economy/trade.mjs';
 import { householdOf, marketOf } from '../../server-plugin/rules/economy/surplus.mjs';
 import { addStatus, setSeverity } from '../../server-plugin/rules/status/status.mjs';
 import { needCourses } from '../../server-plugin/rules/status/need.mjs';
+import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld, rowsOf, townOf } from '../support/alive1-world.mjs';
 import { bootRaw, tableOfKind } from '../support/raw-boot.mjs';
@@ -97,18 +98,38 @@ test('买成后从头再想（循环）：同一次拿主意里买下盐、接�
   assert.deepEqual(g.state.activities?.[id]?.effects?.map((e) => [e.op, e.account?.includes(`/${SALT}/`)]), [['ingest', true]], '买成后这一次拿主意接着想：把刚到手的盐吃上');
 });
 
-test('没有常住处的人拿主意不崩，也不回家（数据副本：来历模板行带家户、没有 homePlace）', async () => {
+/** 数据副本开一局没有常住处、但有家户的化身（来历模板行本来就没有 homePlace，副本里给它们挂一个家户）。 */
+function homeless(tag) {
   const g = bootRaw((raw) => {
     for (const row of Object.values(tableOfKind(raw, 'person').rows)) if (typeof row.origin === 'string' && row.homePlace === undefined) row.household = 'org_house_bs_001';
-  }, tmp('mind-homeless-'));
+  }, tmp(tag));
   const a = g.menu(null).affordances.find((x) => x.act === 'act_choose_origin');
   assert.ok(a.slots.lodge.some((_, i) => g.act({ act: a.act, slots: { species: 0, origin: 0, place: 0, lodge: i } }).ok));
   const who = g.menu(null).self.subject;
   assert.equal(dimOrNull(g.engine, g.state, 'person', who, 'homePlace'), null, '前提：这人没有常住处');
-  assert.equal(householdOf(g.engine, g.state, who).house, 'org_house_bs_001', '前提：有家户，身上的货要归户');
+  assert.equal(householdOf(g.engine, g.state, who).house, 'org_house_bs_001', '前提：有家户');
+  return { g, who };
+}
+
+test('没有常住处的人拿主意不崩，也不回家（数据副本：来历模板行带家户、没有 homePlace）', async () => {
+  const { g, who } = homeless('mind-homeless-');
   grant(g, who, SALT, 5);
   // 人不在落脚处（在落脚处即视作到家），身上有该归户的货：回家分支要读常住处。
   move(g, who, 'loc_bs');
   assert.doesNotThrow(() => decide(g.engine, g.state, who, now(g)));
   assert.equal(g.state.activities?.[who]?.effects?.some((e) => e.op === 'walk') ?? false, false, '没处可回，不走');
+});
+
+test('没有常住处的人挑余粮上市（第二处回家分支）：没处可回去取，就地把放着的货拿起来', async () => {
+  const { g, who } = homeless('mind-homeless-sell-');
+  const here = placeOf(g.engine, g.state, who);
+  const market = marketOf(g.engine, g.state, who);
+  assert.ok(market !== null && market !== here, '前提：本地有市集、人不在市集上');
+  // 手上一大批燕麦就地放下（远超全户安全边际，是余粮）；记着市集有人收，这才会挑去。
+  const oats = grant(g, who, 'res_oats', 400000);
+  assert.equal(g.submitProposal({ effects: [{ op: 'stow', actor: who, account: oats, qty: 400000, direction: 'stowdir_put' }] }).ok, true);
+  tx(g, (t) => writePath(g.state, g.engine.P.minds_demand(who), market, t));
+  assert.doesNotThrow(() => decide(g.engine, g.state, who, now(g)));
+  const effects = g.state.activities?.[who]?.effects;
+  assert.deepEqual(effects?.map((e) => [e.op, e.direction]).slice(0, 1), [['stow', 'stowdir_pick']], `应就地拿起放着的货去卖，实际 ${JSON.stringify(effects)}`);
 });

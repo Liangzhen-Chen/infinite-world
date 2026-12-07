@@ -9,7 +9,7 @@ import { T } from '../../kernel/handles.mjs';
 import { dim, dimOrNull, templateOf } from '../../kernel/dimensions.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
 import { handlesOp } from '../../kernel/transaction.mjs';
-import { ruleValue, ruleRow, worldMemo, unitMultiple } from '../load/registry.mjs';
+import { ruleValue, ruleRow, worldMemo, requireUnitMultiple } from '../load/registry.mjs';
 import { headerOf } from '../body/body-plan.mjs';
 import { rxScopeOf, rulesViewOf, compileRuleRX } from '../load/rx-compile.mjs';
 import { openPlacesOf, placeOpen } from '../gen/worldgen-writeback.mjs';
@@ -832,31 +832,33 @@ export function menuOf(engine, state, subjectId) {
 }
 
 /**
- * 物理资源的计量（李白 12-06 批 B1）：账本里一件就是一个计量单位，界面不能把 24005 当 24005 件显示。每个资源给 {kind, perUnit}：perUnit = 账本一件合多少个显示基本单位，
- * 换算一律读单位表（_units.json），不写换算数。不认任何物品代号：
- * volume（基本单位 mL，单位表 stock_mL）：液体取用的产物（ledger.mjs#liquidStockOf）——一件合「一个存量单位的体积 ÷ 折几件」；
- * mass（基本单位 g）：物品行有 bulkForm 的散料——一件的 massKg 按单位表换成克；
- * piece：成件的东西，一件就是一件。
+ * 物理资源的计量（李白 12-06 批 B1，12-07 终裁）：账本里一件就是一个计量单位，界面不能把 24005 当 24005 件显示。每个资源给 {kind, perUnit, per}：
+ * perUnit = 账本一件合多少个小单位，per = 一个大单位合几个小单位。展示用的大小单位代号在规则数据（rules.act.measureUnits），换算倍率一律由单位表 _units.json 派生
+ * （requireUnitMultiple，不是整数倍即报错），代码与界面都不写换算数。不认任何物品代号：
+ * volume：液体取用的产物（ledger.mjs#liquidStockOf）——一件合「一个存量单位折成的小单位数 ÷ 一个存量单位折几件」；
+ * mass：物品行有 bulkForm 的散料——一件的 massKg（单位取维度表头）换成质量小单位；
+ * piece：成件的东西，一件就是一件（没有大单位，per 为 1）。
  * 阶段性简化：取用配对之外的液体（油、蜜、奶、醋）还按质量显示——物品行没有常态物态（item.json 的 possibleMatterStates 489 行全空，材料同时列固态与液态密度，推不出常态）；
  * 退场条件：物品行填了常态物态后，按它与材料密度给 volume。不是物品的资源（份额、权益）不列。按资源代号升序，世界数据不变即不变（memo）。
- * @returns {ReadonlyArray<Readonly<{resource: string, kind: string, perUnit: number}>>}
+ * @returns {ReadonlyArray<Readonly<{resource: string, kind: string, perUnit: number, per: number}>>}
  */
 function measuresOf(engine) {
-  return worldMemo(engine.docData, [MEASURE_MEMO], () => Object.freeze(Object.keys(Object(Object(engine.vocab.families[RESOURCE_FAMILY]).entries)).sort().flatMap((resource) => {
-    const item = physicalItemOf(engine, resource);
-    if (item === null) return [];
-    const measure = (/** @type {string} */ kind, /** @type {number} */ perUnit) => [Object.freeze({ resource, kind, perUnit })];
-    const liquid = liquidStockOf(engine, resource);
-    if (liquid !== null) return measure('volume', Number(unitMultiple(engine.docData, liquid.unit, VOLUME_BASE)) / liquid.ratio);
-    if (dimOrNull(engine, null, 'item', item, 'bulkForm') === null) return measure('piece', 1);
-    const massUnit = String(headerOf(engine, 'item', 'massKg').unit);
-    return measure('mass', Number(dim(engine, null, 'item', item, 'massKg').value) * Number(unitMultiple(engine.docData, massUnit, MASS_BASE)));
-  })));
+  return worldMemo(engine.docData, [MEASURE_MEMO], () => {
+    const units = Object(ruleValue(engine.docData, 'act', 'measureUnits'));
+    const times = (/** @type {unknown} */ unit, /** @type {unknown} */ base) => requireUnitMultiple(engine.docData, unit, base);
+    const per = Object.freeze({ mass: times(units.mass.large, units.mass.small), volume: times(units.volume.large, units.volume.small) });
+    return Object.freeze(Object.keys(Object(Object(engine.vocab.families[RESOURCE_FAMILY]).entries)).sort().flatMap((resource) => {
+      const item = physicalItemOf(engine, resource);
+      if (item === null) return [];
+      const measure = (/** @type {string} */ kind, /** @type {number} */ perUnit, /** @type {number} */ big) => [Object.freeze({ resource, kind, perUnit, per: big })];
+      const liquid = liquidStockOf(engine, resource);
+      if (liquid !== null) return measure('volume', times(liquid.unit, units.volume.small) / liquid.ratio, per.volume);
+      if (dimOrNull(engine, null, 'item', item, 'bulkForm') === null) return measure('piece', 1, 1);
+      const massKg = Number(dim(engine, null, 'item', item, 'massKg').value);
+      return measure('mass', massKg * times(headerOf(engine, 'item', 'massKg').unit, units.mass.small), per.mass);
+    }));
+  });
 }
-
-// 显示基本单位（单位表行代号）。
-const MASS_BASE = 'g';
-const VOLUME_BASE = 'stock_mL';
 const MEASURE_MEMO = 'rules/act/catalog.mjs#measures';
 
 /**

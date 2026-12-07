@@ -116,12 +116,12 @@ export async function mount(caps) {
     }
     main.append(c);
   }
-  /** @type {Map<string, {kind: string, perUnit: number}>} 本次 view 回复给的物理资源计量（resource → 种类与账本一件合几个基本单位；每次重画前换成这一次的） */
+  /** @type {Map<string, {kind: string, perUnit: number, per: number}>} 本次 view 回复给的物理资源计量（resource → 种类与账本一件合几个基本单位；每次重画前换成这一次的） */
   let measures = new Map();
   /** @type {Set<string>} 正在自动续跑的动作（actionId）；点「停止」即移出，续跑循环见到就收手 */
   const looping = new Set();
   /**
-   * 一个资源的数量按其计量显示（layout.measures 给各计量种类的单位词与大单位换算）：数量 × perUnit 换成基本单位总量（散料 g、液体 mL、成件的就是件数）、够一个大单位就换大单位（两位小数）；
+   * 一个资源的数量按其计量显示（layout.measures 给各计量种类的单位词键名，换算倍率 perUnit、per 由服务端随计量下发）：数量 × perUnit 换成基本单位总量（散料 g、液体 mL、成件的就是件数）、够一个大单位就换大单位（两位小数）；
    * 没有计量（不是物品的份额、权益）或 layout 没有该种类的写法时原样显示数。 @param {string} resource @param {string | number} v
    * @returns {{text: string, unit: string | null}}
    */
@@ -130,7 +130,7 @@ export async function mount(caps) {
     const spec = m === undefined ? undefined : layout.measures?.[m.kind];
     if (m === undefined || spec === undefined || !isCount(v)) return { text: String(v), unit: null };
     const total = Number(v) * m.perUnit;
-    if (spec.large !== undefined && total >= spec.per) return { text: String(Math.round((total / spec.per) * 100) / 100), unit: spec.large };
+    if (spec.large !== undefined && total >= m.per) return { text: String(Math.round((total / m.per) * 100) / 100), unit: spec.large };
     return { text: String(Math.round(total * 100) / 100), unit: spec.small };
   };
   /** 数量节点：data-value 是原数（测试与脚本读它），文字按计量显示，单位词经语言包。 @param {string} resource @param {string | number} v */

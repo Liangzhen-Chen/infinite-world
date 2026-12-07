@@ -8,7 +8,7 @@
  "enumKeys": {"result": "reply_result", "save": "save_op"},
  "timeUnit": "minute",
  "saveSlot": "uitok_fld_slot",
- "measures": {"mass": {"small": "uitok_unit_g", "large": "uitok_unit_kg", "per": 1000}, "volume": {"small": "uitok_unit_ml", "large": "uitok_unit_l", "per": 1000}, "piece": {"small": "uitok_unit_piece"}},
+ "measures": {"mass": {"small": "uitok_unit_g", "large": "uitok_unit_kg"}, "volume": {"small": "uitok_unit_ml", "large": "uitok_unit_l"}, "piece": {"small": "uitok_unit_piece"}},
  "pins": {"held": "uitok_pin_held", "offered": "uitok_pin_offered"},
  "searchFrom": 12,
  "searchToken": "uitok_fld_search",
