@@ -256,6 +256,17 @@ test('8b 父足迹包不住子孙即报错：要包的格是兄弟的种子、�
   assert.ok(errs([a, row('a1', 'a', { coord: at(6, 1) }), row('b', 'r', { boundary: [{ x0: 3, x1: 4, y0: 0, y1: BOX.cellsY }] })]).includes('E-GRID-FOOTPRINT-OUTSIDE-PARENT:a'));
 });
 
+test('8d 兄弟不得占用别人预留的格：b 种子离 a 的预留格 (4,1) 比 a 近，有规则时 (4,1) 仍归 a（给它的子行 a1），b 的足迹不含它；去掉这条约束 b 先取走它，a 包不住即报错', () => {
+  // 手算：b 种子 (6,1) 到 (4,1) 距离平方 4，排在 b 的第 9 轮（距离平方 1、2 共 8 格先取）；a 种子 (1,1) 到 (3,1) 距离平方 4，第 10 轮才取到 (3,1)，之后才够得着 (4,1)。
+  const rows = [row('a', 'r', { coord: at(1, 1), targetAreaM2: CELL * CELL }), row('a1', 'a', { coord: at(4, 1), targetAreaM2: CELL * CELL }), row('b', 'r', { coord: at(6, 1) })];
+  const plan = planRegions(fixture(rows));
+  assert.deepEqual(plan.errors, []);
+  const fp = footprints(plan);
+  assert.ok(fp.get('a1').has('4,1'), '预留格归 a 的子行');
+  assert.ok(!fp.get('b').has('4,1'), '反例：兄弟 b 不得占 a 的预留格');
+  assert.ok(fp.get('b').has('5,1'), '前提：b 紧挨着预留格长');
+});
+
 test('8c 真实世界：带建筑的区域行可以挂在带建筑的区域行下（坊在镇下），烘焙几何里每个区域行的外包框都在其区域父行的外包框内', () => {
   const raw = rawWorld();
   const { engine } = mountKernel(clone(raw), caps('s2g4a-ward-'));
