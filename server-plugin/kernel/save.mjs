@@ -41,8 +41,8 @@ export function createLogBook() {
   return { entries: [], base: 0, inputs: [], segments: [], snapshots: [] };
 }
 
-/** 派生事件条目的 kind（其余 kind 都是外来输入，卷二十七 :742）。 */
-const EVENT_KIND = 'event';
+/** 派生事件条目的 kind（其余 kind 都是外来输入，卷二十七 :742）；写日志的 transaction.mjs、scheduler.mjs 与本文件都只用这一处。 */
+export const EVENT_KIND = 'event';
 /** @param {{kind?: unknown}} e @returns {boolean} */
 const isInput = (e) => e.kind !== EVENT_KIND;
 
@@ -89,9 +89,12 @@ export function isInputEntry(e) {
   return isInput(e);
 }
 
-/** 链式摘要的下一环。 @param {{digestCap: {sha256Hex: (text: string, encoding: string) => string}}} engine @param {string | null} prev @param {string} digest @param {string | null} inputs @returns {string} */
-function chainNext(engine, prev, digest, inputs) {
-  return engine.digestCap.sha256Hex(canonical([prev, digest, inputs]), UTF8);
+/**
+ * 链式摘要的下一环：上段链、本段内容摘要、段内输入摘要，连同段的位置（末尾、到段末的输入条数、起止编号）一起入链——裁去正文的段，位置与输入也由链核。
+ * @param {{digestCap: {sha256Hex: (text: string, encoding: string) => string}}} engine @param {string | null} prev @param {Omit<LogSegment, 'chain'>} s @returns {string}
+ */
+function chainNext(engine, prev, s) {
+  return engine.digestCap.sha256Hex(canonical([prev, s.digest, s.inputs, s.end, s.inputEnd, s.fromSeq, s.toSeq]), UTF8);
 }
 
 /**
@@ -126,20 +129,21 @@ function sealUpTo(engine, book, at) {
     const prev = segments.at(-1);
     const digest = shaText(engine, canonical(seg));
     const inputs = ins.length === 0 ? null : shaText(engine, canonical(ins));
-    segments.push({ end, inputEnd: (prev?.inputEnd ?? 0) + ins.length, fromSeq: seg[0].seq, toSeq: seg[seg.length - 1].seq, digest, inputs, chain: chainNext(engine, prev?.chain ?? null, digest, inputs) });
+    const s = { end, inputEnd: (prev?.inputEnd ?? 0) + ins.length, fromSeq: seg[0].seq, toSeq: seg[seg.length - 1].seq, digest, inputs };
+    segments.push({ ...s, chain: chainNext(engine, prev?.chain ?? null, s) });
     from = end;
   }
 }
 
 /**
- * 按窗口裁去旧段正文：末尾在最近快照点之前、且距日志末尾超出 logWindowEntries 条的已封段，从内存里删去条目（base 前移到段边界），只留段的摘要与链；段内输入仍在 inputs。
- * 快照点之后的条目一律留着（复演从最近快照起逐条核）。
+ * 按窗口裁去旧段正文：末尾不晚于留着的最早快照点、且距日志末尾超出 logWindowEntries 条的已封段，从内存里删去条目（base 前移到段边界），只留段的摘要与链；段内输入仍在 inputs。
+ * 留着的每份快照（keepSnapshots 份，最近的坏了回退上一份，卷二十七 R27-4.8）之后的条目一律留着，从哪一份起复演都能逐条核。
  * @param {{saveLayout: {logWindowEntries: number}}} engine @param {LogBook} book
  */
 function trimLog(engine, book) {
   const { logWindowEntries } = engine.saveLayout;
   const end = logEnd(book);
-  const snapAt = book.snapshots.at(-1)?.atEntry ?? 0;
+  const snapAt = book.snapshots[0]?.atEntry ?? 0;
   let cut = book.base;
   for (const s of book.segments) {
     if (s.end <= cut) continue;
@@ -381,9 +385,10 @@ export function shardDigestsOf(manifest) {
 }
 
 /**
- * 把窗口内各已封段与活跃尾段接回窗口日志、把各段输入与输入尾段接回全部输入；不合即抛（调用方按片摘要不符论）：
- * 段末尾位置与输入条数递增、起止编号是整数且不倒挂，链式摘要逐环重算相符；正文还在（kept）的段是一段后缀，每段条目数与位置相符、起止编号与内容相符、
- * 段内输入与输入片相同；最后一段末尾恰是最近快照点；输入编号严格递增；尾段里的输入恰是输入尾段。
+ * 把窗口内各已封段与活跃尾段接回窗口日志、把各段输入与输入尾段接回全部输入；不合即抛（调用方按片摘要不符论）。结构核验（不放宽到复演时才发现）：
+ * 段末尾位置严格递增、输入条数不减；请求编号首段从 1 起，其后每段起号是上段止号或止号 + 1，止号不小于起号；每个请求恰有一条输入（在它的第一条），
+ * 故段内输入条数 = 本段止号 − 上段止号；链式摘要（含段位置）逐环重算相符；正文还在（kept）的段是一段后缀，条目数与位置相符，逐条编号只在输入处加 1、其余同号，
+ * 段内输入与输入片相同；最后一段末尾恰是最近快照点；尾段同样逐条接续；全部输入的编号从 1 起连续。
  * @param {Pick<SaveEngine, 'digestCap'>} engine @param {SaveManifest} manifest @param {(digest: string) => SeqEntry[]} part 按摘要取片（已核摘要；是否数组由本函数核） @param {number} atEntry 最近快照点
  * @returns {{entries: SeqEntry[], base: number, inputs: SeqEntry[]}}
  */
@@ -396,15 +401,24 @@ function joinLog(engine, manifest, part, atEntry) {
   const entries = [];
   /** @type {SeqEntry[]} */
   const inputs = [];
+  // 逐条接续：输入条目编号 = 上一条编号 + 1，派生事件与上一条同号（首条之前视为 0 号）。
+  let lastSeq = 0;
+  const follow = (/** @type {SeqEntry[]} */ list) => {
+    for (const e of list) {
+      if (e === null || typeof e !== 'object' || e.seq !== (isInput(e) ? lastSeq + 1 : lastSeq) || lastSeq + (isInput(e) ? 1 : 0) === 0) throw bad();
+      lastSeq = e.seq;
+    }
+  };
   let prev = { end: 0, inputEnd: 0, toSeq: 0, kept: false };
   /** @type {string | null} */
   let chain = null;
   let base = 0;
   for (const s of logSegments) {
     const ok = [s.end, s.inputEnd, s.fromSeq, s.toSeq].every(Number.isInteger) && s.end > prev.end && s.inputEnd >= prev.inputEnd
-      && s.toSeq >= s.fromSeq && s.fromSeq >= prev.toSeq && typeof s.kept === 'boolean' && (s.inputs === null) === (s.inputEnd === prev.inputEnd);
+      && (prev.end === 0 ? s.fromSeq === 1 : s.fromSeq === prev.toSeq || s.fromSeq === prev.toSeq + 1) && s.toSeq >= s.fromSeq
+      && s.inputEnd - prev.inputEnd === s.toSeq - prev.toSeq && typeof s.kept === 'boolean' && (s.inputs === null) === (s.inputEnd === prev.inputEnd);
     if (!ok || (prev.kept && !s.kept)) throw bad();
-    chain = chainNext(engine, chain, s.digest, s.inputs);
+    chain = chainNext(engine, chain, s);
     if (chain !== s.chain) throw bad();
     const ins = s.inputs === null ? [] : part(s.inputs);
     if (!Array.isArray(ins) || ins.length !== s.inputEnd - prev.inputEnd) throw bad();
@@ -412,6 +426,8 @@ function joinLog(engine, manifest, part, atEntry) {
     if (s.kept) {
       const seg = part(s.digest);
       if (!Array.isArray(seg) || seg.length !== s.end - prev.end || seg[0].seq !== s.fromSeq || seg[seg.length - 1].seq !== s.toSeq || !same(seg.filter(isInput), ins)) throw bad();
+      lastSeq = prev.toSeq;
+      follow(seg);
       for (const e of seg) entries.push(e);
     } else {
       base = s.end;
@@ -421,10 +437,12 @@ function joinLog(engine, manifest, part, atEntry) {
   if (prev.end !== atEntry) throw bad();
   const tail = part(String(manifest.shardDigests.doc_log));
   const inputTail = part(String(manifest.shardDigests.doc_input));
-  if (!Array.isArray(tail) || !Array.isArray(inputTail) || (tail.length > 0 && tail[0].seq < prev.toSeq) || !same(tail.filter(isInput), inputTail)) throw bad();
+  if (!Array.isArray(tail) || !Array.isArray(inputTail) || !same(tail.filter(isInput), inputTail)) throw bad();
+  lastSeq = prev.toSeq;
+  follow(tail);
   for (const e of tail) entries.push(e);
   for (const e of inputTail) inputs.push(e);
-  if (!inputs.every((e, i) => Number.isInteger(e.seq) && (i === 0 || e.seq > inputs[i - 1].seq))) throw bad();
+  if (!inputs.every((e, i) => e.seq === i + 1)) throw bad();
   return { entries, base, inputs };
 }
 

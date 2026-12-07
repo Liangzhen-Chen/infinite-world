@@ -211,10 +211,16 @@ test('多轮封段：每轮存、重开读档、复演、接着玩；段不可�
     assert.ok(Buffer.byteLength(tailText(live.engine, m)) * 2 < Buffer.byteLength(whole), '活跃尾段不到整份日志的一半');
     // 存档摘要的整份重算（线 8 Q2-1：各部分摘要的摘要，已封段经链计入）：链由各段正文逐段重算，不读清单里的链。
     let chain = null;
+    let end = 0;
+    let inputEnd = 0;
     for (const [i, text] of texts.entries()) {
       const ins = JSON.parse(text).filter((/** @type {any} */ e) => e.kind !== 'event');
       assert.equal(m.logSegments[i].inputs, ins.length === 0 ? null : sha(canonical(ins)));
-      chain = sha(canonical([chain, sha(text), m.logSegments[i].inputs]));
+      // 链的一环含段位置（线 8 第 1 轮退修）：末尾与输入条数按各段正文累计现算，起止编号读正文。
+      const seg = JSON.parse(text);
+      end += seg.length;
+      inputEnd += ins.length;
+      chain = sha(canonical([chain, sha(text), m.logSegments[i].inputs, end, inputEnd, seg[0].seq, seg.at(-1).seq]));
     }
     const parts = Object.fromEntries(['doc_data', 'doc_state', 'doc_holdings', 'doc_ledger'].map((k) => [k, sha(canonical(doc[k]))]));
     const want = sha(canonical({ ...parts, doc_input: sha(canonical(tail.filter((/** @type {any} */ e) => e.kind !== 'event'))), doc_log: { chain, tail: sha(canonical(tail)) } }));

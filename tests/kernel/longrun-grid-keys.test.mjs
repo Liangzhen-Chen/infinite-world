@@ -1,6 +1,6 @@
 // 线 8（12-06 盲审 Q2-7，李白裁定）：区域划分生长堆改双数组 (d², 次序号) 字典序、区域烘焙按格空间 w 分派。写码方自补，不作验收依据。
 // 1 堆随机对拍参照排序；2 旧打包键装不下（(maxD²+1)×区格数 > 2⁵³）的外包框照常划分且结果按规则算得出；3 两个格空间各一份产物，ownerAt 按 pos.w 分派。
-// 破坏即红：堆只比 d² → 1 红；恢复旧打包键上限 → 2 红；恢复单格空间断言或不按 w 分派 → 3 红。
+// 破坏即红：堆只比 d² → 1 红；恢复旧打包键上限 → 2 红；恢复单格空间断言或不按 w 分派 → 3 红；高度场查询不核 pos.w（非地表格空间也给地表值）→ 4 红。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readWorld } from '../../server-plugin/index.mjs';
@@ -10,6 +10,7 @@ import { installFixedConstants } from '../../server-plugin/kernel/det-math.mjs';
 import { bakePlaceTree } from '../../server-plugin/rules/bake/place-tree.mjs';
 import { PairHeap, planRegions, regionInputOf, regionInputDigest } from '../../server-plugin/rules/place/region-plan.mjs';
 import { bakeRegions, regionGeometry } from '../../server-plugin/rules/place/region-bake.mjs';
+import { bakeHeightfield, surfaceAt, cellClassAt, groundStoreyAt } from '../../server-plugin/rules/place/heightfield.mjs';
 import { createDigestCap } from '../../server-plugin/textcore/digest.mjs';
 
 const RAW = structuredClone(readWorld());
@@ -68,7 +69,7 @@ test('2 旧打包键装不下的长条外包框（(maxD²+1)×区格数 > 2⁵³
 
 // ---------- 两个格空间：在真实世界数据的规则与词表上换一张小地点表（w0、w1 各一个根与两个区域子行） ----------
 const placeDoc = registry.tables.get('place');
-const regionRow = (parent, coord) => ({ classes: ['comp_region'], parent, terrain: 'terrain_plain', coord });
+const regionRow = (parent, coord) => ({ classes: ['comp_region'], parent, terrain: 'terrain_plain', anchorElevationM: 120, coord });
 const BOX0 = { x0: 0, y0: 0, cellsX: 6, cellsY: 4 };
 const BOX1 = { x0: 0, y0: 0, cellsX: 3, cellsY: 2 };
 const tinyPlaces = {
@@ -120,7 +121,24 @@ test('3 两个格空间各一份产物：ownerAt 按 pos.w 分派到各自索引
   const reversed = bakeRegions(tinyRegistry, RAW, tree, cap, [...docs].reverse(), NO_BUILDINGS);
   assert.equal(reversed.ownerAt({ w: 1, ...at(2, 1) }), regions.ownerAt({ w: 1, ...at(2, 1) }));
   const diverge = (e) => e.code === 'E-REPLAY-DIVERGE' && e.fields.bake === 'grid';
-  assert.throws(() => bakeRegions(tinyRegistry, RAW, tree, cap, docs[0], NO_BUILDINGS), diverge, '缺 w1 的产物');
+  assert.throws(() => bakeRegions(tinyRegistry, RAW, tree, cap, [docs[0]], NO_BUILDINGS), diverge, '缺 w1 的产物');
   assert.throws(() => bakeRegions(tinyRegistry, RAW, tree, cap, [...docs, docs[1]], NO_BUILDINGS), diverge, '多一份');
   assert.throws(() => bakeRegions(tinyRegistry, RAW, tree, cap, [docs[0], docs[0]], NO_BUILDINGS), diverge, '两份都是 w0');
+});
+
+test('4 高度场只建地表格空间（号最小的 w0）：w0 的位置查得到地表高、层号与地类，同一 x、y 落在 w1 一律 null（阶段性简化，退场条件：阶段 4a 立体格立卡）', () => {
+  const regions = bakeRegions(tinyRegistry, RAW, tree, cap, bakeDocs(), NO_BUILDINGS);
+  const heightfield = bakeHeightfield(tinyRegistry, RAW, tree, regions);
+  assert.equal(heightfield.w, 0);
+  const engine = { bake: { heightfield, regions, placeTree: tree }, docData: RAW, digestCap: cap };
+  const state = {};
+  for (const [x, y] of [[0, 0], [2, 1]]) {
+    assert.notEqual(surfaceAt(engine, state, { w: 0, ...at(x, y) }), null, `w0 (${x},${y}) 有地表高`);
+    assert.notEqual(groundStoreyAt(engine, { w: 0, ...at(x, y) }), null);
+    assert.notEqual(cellClassAt(engine, state, { w: 0, ...at(x, y) }), null, `w0 (${x},${y}) 有地类`);
+    assert.equal(regions.ownerAt({ w: 1, ...at(x, y) }) === null, false, `前提：w1 (${x},${y}) 在 w1 的外包框里`);
+    assert.equal(surfaceAt(engine, state, { w: 1, ...at(x, y) }), null, `w1 (${x},${y}) 没有地形，地表高为 null`);
+    assert.equal(groundStoreyAt(engine, { w: 1, ...at(x, y) }), null);
+    assert.equal(cellClassAt(engine, state, { w: 1, ...at(x, y) }), null, `w1 (${x},${y}) 地类为 null`);
+  }
 });

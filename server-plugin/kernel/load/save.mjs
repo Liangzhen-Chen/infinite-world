@@ -87,6 +87,9 @@ export function replayApply(engine, loaded) {
     }
   }
   if (logEnd(book) !== total) throw diverge(logEnd(book), -1);
+  // 定位边界（PR #128 第 1 轮李白裁定）：只改某一段而不重算链，读档时链逐环重算即报 E-SAVE-SHARD-DIGEST；快照点之后的条目逐条核、复演新封的段按段核，都定位到条或段。
+  // 窗口外的段没有正文，若篡改者改完后把链全量重算，单凭存档自身无法定位到具体段：只能由下面与外部可信的 saveDigest 比对拒绝（entry、seq 取 -1），
+  // 要定位须另从 inputs 从头重演比对。
   const digest = saveDigest(engine, restored, book);
   if (digest !== loaded.manifest.saveDigest) throw diverge(-1, -1);
   return { engine, state: restored, logBook: book, saveDigest: digest };

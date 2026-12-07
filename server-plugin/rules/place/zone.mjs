@@ -123,7 +123,8 @@ function landRegion(engine, state, place, seedKey) {
   const [x0, y0, x1, y1] = geo.bbox;
   /** @type {{h: string, pos: {w: number, x: number, y: number}}[]} */
   const order = [];
-  const w = Number(regions.spaceOf(place)); // 有几何即是区域行，必有格空间
+  const w = regions.spaceOf(place);
+  if (w === null) throw notReady(`landCell ${place}: region row has no grid space`, UNBUILT.footprint);
   for (let ry = y0; ry < y1; ry += 1) for (let rx = x0; rx < x1; rx += 1) {
     const inCell = { ...regionCellCenter(engine, rx, ry), w };
     if (regions.ownerAt(inCell) !== place) continue;

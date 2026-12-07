@@ -23,7 +23,9 @@ function fullDigest(docData, state, book) {
   for (const s of book.segments) {
     const seg = book.entries.slice(prev.end, s.end);
     const ins = seg.filter((/** @type {any} */ e) => e.kind !== 'event');
-    chain = sha([chain, sha(seg), ins.length === 0 ? null : sha(ins)]);
+    // 链的一环含段位置（末尾、到段末的输入条数、起止编号；线 8 第 1 轮退修）：位置按条目现算，不读段表。
+    const inputEnd = book.entries.slice(0, s.end).filter((/** @type {any} */ e) => e.kind !== 'event').length;
+    chain = sha([chain, sha(seg), ins.length === 0 ? null : sha(ins), s.end, inputEnd, seg[0].seq, seg.at(-1).seq]);
     prev = s;
   }
   const tail = book.entries.slice(prev.end);

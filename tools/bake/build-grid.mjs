@@ -15,14 +15,12 @@ import { installFixedConstants } from '../../server-plugin/kernel/det-math.mjs';
 import { bakePlaceTree } from '../../server-plugin/rules/bake/place-tree.mjs';
 import { bakeFootprints } from '../../server-plugin/rules/place/footprint.mjs';
 import { regionInputOf, regionInputDigest, planRegions } from '../../server-plugin/rules/place/region-plan.mjs';
-import { regionGeometry } from '../../server-plugin/rules/place/region-bake.mjs';
+import { regionGeometry, gridBakeFileName, gridBakeSpaceOf } from '../../server-plugin/rules/place/region-bake.mjs';
 import { createDigestCap } from '../../server-plugin/textcore/digest.mjs';
 
 // 产物文件（主会话定的公开位置）：每个格空间一份 grid-w<w>.json（12-06 盲审 Q2-7 起可多份，region-bake 按 w 对应）。
 // 写路径照离线写路径设施 tools/path-segment.mjs：join(repoRoot(), 常量前导段, safeSegment(文件名))。
-const OUT_FILE = /^grid-w(0|[1-9][0-9]*)\.json$/;
-const outName = (/** @type {number} */ w) => `grid-w${w}.json`;
-const outPath = (/** @type {number} */ w) => join(repoRoot(), 'world', 'bake', safeSegment(outName(w)));
+const outPath = (/** @type {number} */ w) => join(repoRoot(), 'world', 'bake', safeSegment(gridBakeFileName(w)));
 
 /** 重算产物文本（每格空间一份）。 @returns {{w: number, text: string, runs: number}[]} */
 function build() {
@@ -68,9 +66,9 @@ for (const o of outs) {
   }
 }
 // 世界数据里已没有的格空间留下的产物：开局会因产物与格空间不一一对应被拒，这里报出（不替人删文件）。
-const known = new Set(outs.map((o) => outName(o.w)));
+const known = new Set(outs.map((o) => gridBakeFileName(o.w)));
 const bakeDir = join(repoRoot(), 'world', 'bake');
 for (const name of existsSync(bakeDir) ? readdirSync(bakeDir) : []) {
-  if (OUT_FILE.test(name) && !known.has(name)) { bad += 1; console.error(`grid bake ${name} has no grid space in the world data; remove it`); }
+  if (gridBakeSpaceOf(name) !== null && !known.has(name)) { bad += 1; console.error(`grid bake ${name} has no grid space in the world data; remove it`); }
 }
 if (bad > 0) process.exitCode = 1;

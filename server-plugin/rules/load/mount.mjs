@@ -262,7 +262,9 @@ export function mountKernel(raw, caps, resume) {
   const planFootprints = bakeFootprints(registry, docData, placeTree, null);
   // 建筑之间的兄弟相交（卷五 §4.1 规则 3）先于区域烘焙核：建筑所占区格是区域划分输入的一部分，建筑数据坏时先报足迹码，不先报产物失配。
   checkFootprints({ bake: { footprints: planFootprints, placeTree } });
-  const regions = bakeRegions(registry, docData, placeTree, digestCap, Object(bakes).grid, planFootprints);
+  // caps.bakes.grid 的形态只在这里规整成数组（一份产物即只有一个格空间）；bakeRegions 只收数组。
+  const gridDocs = [Object(bakes).grid].flat();
+  const regions = bakeRegions(registry, docData, placeTree, digestCap, gridDocs, planFootprints);
   // 高度场与区格地形类（卷五 §4.3 规则 8、9；S2-G4b1）：控制点、行信息与地形类判据挂烘焙层，加载期核 cellclass 兜底；与世界种子有关的部分按需求值、备忘挂在它上面。
   const heightfield = bakeHeightfield(registry, docData, placeTree, regions);
   const ground = { docData, digestCap, bake: { placeTree, regions, heightfield } };
@@ -280,7 +282,7 @@ export function mountKernel(raw, caps, resume) {
   if (verifyBake === true && residentsDigest({ digestCap }, bakeResidents(registry, docData, placeTree)) !== residentsDigest({ digestCap }, bake.residents)) {
     throw new KernelError('E-REPLAY-DIVERGE', { bake: 'residents' }, 'baked residents index differs between two builds of the same doc_data');
   }
-  if (verifyBake === true && regionsDigest({ digestCap }, bakeRegions(registry, docData, placeTree, digestCap, Object(bakes).grid, planFootprints)) !== regionsDigest({ digestCap }, bake.regions)) {
+  if (verifyBake === true && regionsDigest({ digestCap }, bakeRegions(registry, docData, placeTree, digestCap, gridDocs, planFootprints)) !== regionsDigest({ digestCap }, bake.regions)) {
     throw new KernelError('E-REPLAY-DIVERGE', { bake: 'grid' }, 'baked regions differ between two builds of the same doc_data');
   }
   if (verifyBake === true && heightfieldDigest({ digestCap }, bakeHeightfield(registry, docData, placeTree, regions)) !== heightfieldDigest({ digestCap }, bake.heightfield)) {

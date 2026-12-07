@@ -20,6 +20,16 @@ const REBUILD = 'node tools/bake/build-grid.mjs';
 
 const isObj = (/** @type {unknown} */ v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isInt = (/** @type {unknown} */ v) => Number.isSafeInteger(v);
+/** 区域足迹产物文件名（每个格空间一份，world/bake/ 下）：装配层 index.mjs 读、离线工具 build-grid.mjs 写，都只经这里。 */
+export const GRID_BAKE_FILE = /^grid-w(0|[1-9][0-9]*)\.json$/;
+/** 格空间 w 的产物文件名。 @param {number} w @returns {string} */
+export const gridBakeFileName = (w) => `grid-w${w}.json`;
+/** 产物文件名里的格空间号；不是产物文件名为 null。 @param {string} name @returns {number | null} */
+export function gridBakeSpaceOf(name) {
+  const m = GRID_BAKE_FILE.exec(name);
+  return m === null ? null : Number(m[1]);
+}
+
 const diverge = (/** @type {string} */ why) => new KernelError('E-REPLAY-DIVERGE', { bake: BAKE }, `region bake ${why}; rebuild with \`${REBUILD}\``);
 
 /** @typedef {{cells: number, bbox: readonly [number, number, number, number], centroid: readonly [number, number], areaM2: number}} RegionGeometry 区格数、外包矩形 [x0, y0, x1, y1]（区格序号，左闭右开）、形心（米）、面积（平方米） */
@@ -84,20 +94,20 @@ export function regionGeometry(regionCellM, rows, runs, parentOf) {
 }
 
 /**
- * 读产物、核摘要、建只读索引（开局与读档复演同样从空重建）。每个格空间一份产物（bakeDocs 是一份或一组；一份即只有一个格空间）：
+ * 读产物、核摘要、建只读索引（开局与读档复演同样从空重建）。每个格空间一份产物，bakeDocs 是它们的数组（顺序不论）：
  * 头里的 inputDigest 须等于当前世界数据划分输入（region-plan.mjs#regionInputOf，已含算法版本号与 regionCellM）的摘要，header.space 须与世界数据同号格空间的外包框相同，
  * 产物与世界数据的格空间一一对应（不多不少、w 不重）；游程须逐行按 xStart 升序、首尾相接铺满外包框、行序号有效；regions 节须与游程算出的几何（regionGeometry）逐项相同。
  * 任一不合即 E-REPLAY-DIVERGE {bake: 'grid'}，提示重建命令。
  * ownerAt(pos)：按 pos.w 找该格空间的索引，位置（细格序号）所在区格归属的最深区域行；格空间不是产物所记的、位置不是格、或在外包框外为 null。
  * spaces 是各格空间号（升序）；rowsOf(w) 是该格空间的行表；spaceOf(id) 是区域行所在格空间号（不是区域行为 null）。
  * @param {{tables: Map<string, unknown>}} registry @param {Parameters<typeof regionInputOf>[1]} docData @param {Parameters<typeof regionInputOf>[2] & {parentOf: ReadonlyMap<string, string | null>}} placeTree
- * @param {{sha256Hex: (data: string, encoding: 'utf8') => string}} digestCap @param {unknown} bakeDocs caps.bakes.grid：一份产物或产物数组
+ * @param {{sha256Hex: (data: string, encoding: 'utf8') => string}} digestCap @param {readonly unknown[]} bakeDocs 各格空间的产物
  * @param {Parameters<typeof regionInputOf>[3]} footprints 建筑足迹（所占区格是划分输入的一部分）
  * @returns {Regions}
  */
 export function bakeRegions(registry, docData, placeTree, digestCap, bakeDocs, footprints) {
   const input = regionInputOf(registry, docData, placeTree, footprints);
-  const docs = (Array.isArray(bakeDocs) ? bakeDocs : [bakeDocs]).map(Object);
+  const docs = bakeDocs.map(Object);
   const inputDigest = regionInputDigest(digestCap, input);
   const regionIds = new Set(input.rows.map((r) => r.id));
   const cellF = fixedUnits(Number(ruleValue(docData, GRID, CELL_M)));

@@ -1,7 +1,7 @@
 // 线 8（12-06 盲审 Q2-1，李白裁定甲）：输入与派生事件分离、派生事件按段封存加链式摘要、按窗口裁去旧段正文、存档摘要改各片摘要的摘要。写码方自补，不作验收依据。
 // 合成长局：真实开局的 engine 副本挂一个只发大事件的推进钩子（不写状态），累计事件文本超过 V8 单个字串上限（buffer.constants.MAX_STRING_LENGTH），
 // 存档、读档、复演、导出导入都不撞字串上限，内存里的日志条目与存档引用的片总量有上界。
-// 破坏即红：关掉裁剪（窗口无穷大）→ 1 的存档体积上界与内存条目数上界红；摘要计入窗口内正文 → 2 的「窗口不同摘要相同」红；篡改窗口内条目 / 链头 / 输入 → 3 各报 E-REPLAY-DIVERGE 或 E-SAVE-SHARD-DIGEST。
+// 破坏即红：关掉裁剪（窗口无穷大）→ 1 的存档体积上界与内存条目数上界红；摘要计入窗口内正文 → 2 的「窗口不同摘要相同」红；篡改窗口内条目 / 链头 / 输入 → 3 各报 E-REPLAY-DIVERGE 或 E-SAVE-SHARD-DIGEST；读档编号核验放宽回「不小于上段止号」→ 4 红。
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { constants as BUFFER_LIMITS } from 'node:buffer';
@@ -108,17 +108,19 @@ test('2 存档摘要与窗口大小无关；复演途中按窗口裁去的条目
   assert.ok(none.book.base > 0, '前提：窗口 0 的局裁去了旧段正文');
   assert.deepEqual(none.book.segments, wide.book.segments);
   assert.equal(saveDigest(none.engine, none.state, none.book), saveDigest(wide.engine, wide.state, wide.book));
-  // 窗口 0 的存档：最近快照之前的段正文全裁，快照点落在窗口之外的读法即拒。
+  // 窗口 0 的存档：留着的最早快照（keepSnapshots 份里最旧那份，最近的坏了回退用）之前的段正文全裁，两份快照都能起复演；快照点落在窗口之外即拒。
   const m = writeSlot(none.engine, { state: none.state, logBook: none.book }, 0);
   const loaded = readSlot(none.engine, 0);
-  assert.equal(replayApply(none.engine, loaded).saveDigest, m.saveDigest);
-  assert.throws(() => replayApply(none.engine, { ...loaded, snapshot: loaded.book.snapshots[0] }), { code: 'E-REPLAY-DIVERGE' }, '快照点在窗口之外（正文已裁，无从逐条核）');
-  // 宽窗口的存档从较早的快照起、用窗口 0 的 engine 复演：复演途中旧段即被裁去，逐条比不到的由段摘要与链核，摘要照样一致。
+  assert.equal(loaded.book.snapshots.length, none.engine.saveLayout.keepSnapshots);
+  assert.equal(loaded.book.base, loaded.book.snapshots[0].atEntry, '窗口 0 恰裁到最早快照点');
+  for (const snapshot of loaded.book.snapshots) assert.equal(replayApply(none.engine, { ...loaded, snapshot }).saveDigest, m.saveDigest);
+  assert.throws(() => replayApply(none.engine, { ...loaded, snapshot: { atEntry: loaded.book.base - 1, state: loaded.snapshot.state } }), { code: 'E-REPLAY-DIVERGE' }, '快照点在窗口之外（正文已裁，无从逐条核）');
+  // 宽窗口的存档从较早的快照起、用只留一份快照且窗口 0 的 engine 复演：复演途中旧段即被裁去，逐条比不到的由段摘要与链核，摘要照样一致。
   const mw = writeSlot(wide.engine, { state: wide.state, logBook: wide.book }, 0);
   const lw = readSlot(wide.engine, 0);
   const early = { ...lw, snapshot: lw.book.snapshots[0] };
   assert.ok(early.snapshot.atEntry < lw.snapshot.atEntry);
-  const back = replayApply(none.engine, early);
+  const back = replayApply({ ...none.engine, saveLayout: { ...none.engine.saveLayout, keepSnapshots: 1 } }, early);
   assert.ok(back.logBook.base > early.snapshot.atEntry, '前提：复演途中确已裁去');
   assert.equal(back.saveDigest, mw.saveDigest);
 });
@@ -166,5 +168,45 @@ test('3 篡改即拒：窗口内一条事件被改 → E-REPLAY-DIVERGE；清单
     // 原样写回即可读、复演摘要一致。
     writeFileSync(paths.current, text, 'utf8');
     assert.equal(replayApply(w.engine, readSlot(w.engine, 0)).saveDigest, m.saveDigest);
+  } finally { useReportSink(prev); }
+});
+
+test('4 请求编号有缺口即读档拒绝（不拖到复演）：尾段整体错一号、某个已裁段起号跳一号（链按改后全量重算），读档都报 E-SAVE-SHARD-DIGEST', async () => {
+  const w = await synthetic(2 * EVENTS_PER_STEP);
+  const prev = useReportSink(() => {});
+  try {
+    for (const n of [30, 30, 30, 2]) w.push(n);
+    writeSlot(w.engine, { state: w.state, logBook: w.book }, 0);
+    const paths = slotPaths(w.engine, 0);
+    const text = readFileSync(paths.current, 'utf8');
+    const sha = (/** @type {string} */ body) => w.engine.digestCap.sha256Hex(body, 'utf8');
+    /** 写一片，返回摘要。 @param {unknown} content */
+    const put = (content) => { const body = canonical(content); const d = sha(body); writeFileSync(paths.shard(d), body, 'utf8'); return d; };
+    /** 链按改后的段位置全量重算（同 kernel/save.mjs 的链式摘要口径），只留结构核验能拦。 @param {any} x */
+    const rechain = (x) => { let chain = null; for (const s of x.logSegments) { chain = sha(canonical([chain, s.digest, s.inputs, s.end, s.inputEnd, s.fromSeq, s.toSeq])); s.chain = chain; } };
+    const reject = (/** @type {any} */ bad, /** @type {string} */ why) => {
+      writeFileSync(paths.current, JSON.stringify(bad), 'utf8');
+      writeFileSync(paths.prev, JSON.stringify(bad), 'utf8');
+      assert.throws(() => readSlot(w.engine, 0), { code: 'E-SAVE-SHARD-DIGEST' }, why);
+    };
+    // 尾段（快照点之后的 2 步）整体错一号：尾段内部自洽，与最后一段止号之间缺一号。
+    const tailGap = JSON.parse(text);
+    const tail = JSON.parse(readFileSync(paths.shard(tailGap.shardDigests.doc_log), 'utf8'));
+    assert.ok(tail.length > 0, '前提：尾段非空');
+    const shifted = tail.map((/** @type {any} */ e) => ({ ...e, seq: e.seq + 1 }));
+    tailGap.shardDigests.doc_log = put(shifted);
+    tailGap.shardDigests.doc_input = put(shifted.filter((/** @type {any} */ e) => e.kind !== 'event'));
+    reject(tailGap, '尾段起号与最后一段止号之间有缺口');
+    // 某个已裁段（不是第一段、起号承接上段止号 + 1 的那种）起号再跳一号，链按改后位置全量重算。
+    const segGap = JSON.parse(text);
+    const k = segGap.logSegments.findIndex((/** @type {any} */ s, /** @type {number} */ i) => i > 0 && !s.kept && s.fromSeq === segGap.logSegments[i - 1].toSeq + 1);
+    assert.ok(k > 0, '前提：有已裁段以新请求起头');
+    segGap.logSegments[k].fromSeq += 1;
+    segGap.logSegments[k].toSeq = Math.max(segGap.logSegments[k].toSeq, segGap.logSegments[k].fromSeq);
+    rechain(segGap);
+    reject(segGap, '已裁段起号跳号');
+    writeFileSync(paths.current, text, 'utf8');
+    writeFileSync(paths.prev, text, 'utf8');
+    assert.ok(readSlot(w.engine, 0).book.inputs.every((/** @type {any} */ e, /** @type {number} */ i) => e.seq === i + 1), '原样写回可读，输入编号从 1 起连续');
   } finally { useReportSink(prev); }
 });
