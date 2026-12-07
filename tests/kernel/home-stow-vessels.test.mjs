@@ -14,6 +14,8 @@ import { loadOf } from '../../server-plugin/rules/body/load.mjs';
 import { atHand } from '../../server-plugin/rules/place/reach.mjs';
 import { placeOf, zoneAt } from '../../server-plugin/rules/place/zone.mjs';
 import { unslowedPieces } from '../../server-plugin/rules/travel/trip.mjs';
+import { needCourses } from '../../server-plugin/rules/status/need.mjs';
+import { perceivedAt8 } from '../../server-plugin/rules/status/urge.mjs';
 import { addStatus, setSeverity } from '../../server-plugin/rules/status/status.mjs';
 import { openWorld, rowsOf } from '../support/alive1-world.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
@@ -122,6 +124,43 @@ test('人在外头不放下', async () => {
   assert.equal(r.ok, true, JSON.stringify(r));
   decide(g.engine, g.state, who, now(g));
   assert.deepEqual([onBody(g, who, POT), onBody(g, who, JAR)], [pots, jars]);
+});
+
+/** 要挑一小批余粮上市、一路上会渴起来的人：渴到离本人感知点只差一点；锅罐都在家里放着，water 件水在其中。 */
+async function leaving(tag, water) {
+  const { g, who } = await boot(tag);
+  const home = placeOf(g.engine, g.state, who);
+  if (water > 0) give(g, who, WATER, water);
+  for (const a of [POT, JAR].flatMap((r) => lots(g, who, r))) {
+    const r = g.submitProposal({ effects: [{ op: 'stow', actor: who, account: a.account, qty: a.balance, direction: 'stowdir_put' }] });
+    assert.equal(r.ok, true, JSON.stringify(r));
+  }
+  assert.deepEqual([onBody(g, who, POT), onBody(g, who, JAR), onBody(g, who, WATER), downAt(g, who, WATER, home)], [0, 0, 0, water], '前提：都放在家里');
+  const market = marketOf(g.engine, g.state, who);
+  give(g, who, OATS, 1000);
+  tx(g, (t) => writePath(g.state, g.engine.P.minds_demand(who), market, t));
+  const thirst = needCourses(g.engine, g.state, who, now(g)).find((c) => c.row.status === 'status_thirsty');
+  severity(g, who, 'status_thirsty', (Number(perceivedAt8(g.engine, g.state, who, thirst.row)) / 1e8) * 0.999);
+  return { g, who, market };
+}
+const first = (g, who) => g.state.activities?.[who]?.effects?.[0] ?? {};
+
+test('身上的水撑得到回来：直接上路，不为没装满的罐绕去打水', async () => {
+  const { g, who, market } = await leaving('home-stow-covered-', 0);
+  const jar = atHand(g.engine, g.state, who).find((a) => a.startsWith(`${who}/`) && a.includes(`/${JAR}/`));
+  assert.equal(g.submitProposal({ effects: [{ op: 'stow', actor: who, account: jar, qty: 1, direction: 'stowdir_pick' }] }).ok, true);
+  give(g, who, WATER, 1000);
+  decide(g.engine, g.state, who, now(g));
+  assert.deepEqual([first(g, who).op, first(g, who).place], ['walk', market]);
+});
+
+test('缺水而家里有盛着水的容器：先提盛水的那件（不是账户序在前的空罐），提完直接上路、不打水', async () => {
+  const { g, who, market } = await leaving('home-stow-filled-', 1000);
+  decide(g.engine, g.state, who, now(g));
+  assert.deepEqual([first(g, who).op, first(g, who).account?.split('/')[2]], ['stow', POT], '1000 件按装载次序都在锅里');
+  assert.equal(g.advance(1).ok, true);
+  assert.equal(onBody(g, who, WATER), 1000);
+  assert.deepEqual([first(g, who).op, first(g, who).place], ['walk', market]);
 });
 
 test('背着锅罐和水挑不动余粮的人：放下以后接着就拿起粮去卖', async () => {

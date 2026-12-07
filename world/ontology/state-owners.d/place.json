@@ -25,7 +25,7 @@
    {"export": "rules/place/resource-field.mjs#advanceCeiling", "callers": ["rules"], "acceptsState": false},
    {"export": "rules/place/stow.mjs#wearSwap", "callerFiles": ["rules/act/catalog.mjs"], "acceptsState": true},
    {"export": "rules/place/resource-field.mjs#vesselHoldsDrawn", "callerFiles": ["rules/economy/trade.mjs"], "acceptsState": true},
-   {"export": "rules/place/resource-field.mjs#vesselContents", "callerFiles": ["rules/place/stow.mjs"], "acceptsState": true},
+   {"export": "rules/place/resource-field.mjs#vesselContents", "callerFiles": ["rules/place/stow.mjs", "rules/act/mind.mjs"], "acceptsState": true},
    {"export": "rules/place/resource-field.mjs#lotAt", "callerFiles": ["rules/place/stow.mjs"], "acceptsState": true},
    {"export": "rules/place/resource-field.mjs#roomOnPerson", "callerFiles": ["rules/place/stow.mjs"], "acceptsState": true},
    {"export": "rules/place/stow.mjs#putAway", "callerFiles": ["rules/act/mind.mjs"], "acceptsState": true},

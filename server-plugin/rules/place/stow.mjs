@@ -12,7 +12,7 @@
 // 放下（put）：落点现在为空；行动者此刻任意可达的所在地点都能放（李白 12-06 批：超重在野外也要能放下才能再走），落点记为 zoneAt(位置)，物主不变；物须是实物（资源条目有 outfit.resourceItemField）。
 //   逐件物（实例批次）：其位置边须恰是 (行动者, carryKind) 一条，放下时把它关掉；穿在身上（先脱下）或装在别的容器里的（还没有取出的动作，勘误欠着）拒。
 //   容器：里面装着逐件物（持有边里它是持有者）的不放（欠着）；盛着取用产物的连内容物一起放下、一起拿起，同一事务、同一落点（盛了什么由 resource-field.mjs#vesselContents 现算，与装载同一规则）。
-//   取用产物（takePairs 里的产物，如取来的水）不能单独散着放下；单独拿起须随身容器还装得下。拿起放着的容器时它先装，同处同一物主的水装得下多少带走多少。
+//   取用产物（takePairs 里的产物，如取来的水）不能单独散着放下；单独拿起须随身容器还装得下。拿起放着的容器只带它按装载次序分到的那份。
 // 拿起（pick）：落点非空；行动者所在地点 zoneAt 须等于落点的 zoneAt；逐件物重开 (行动者, carryKind) 边。
 //   放在同一地点的别人的货，只有对物主有持有边的（同户、授权）或物主已终止的才拿得起，其余 why_not_yours（mayTakeFrom 写明退场条件）；拿起即转到拿的人名下；别人随身带的拿不到。
 import { KernelError } from '../../kernel/errors.mjs';
@@ -67,7 +67,7 @@ function contentsOf(engine, state, p, instance) {
   const spot = lotSpot(engine, state, p.account);
   const where = spot === null ? null : zoneAt(engine, state, spot);
   const accounts = accountsOf(engine, state, p.holder).filter((a) => a.balance > 0n && lotAt(engine, state, a.account, where)).sort((a, b) => (a.account < b.account ? -1 : 1));
-  return [...vesselContents(engine, state, { holder: p.holder, account: p.account, balance: p.balance, qty: p.qty, instance }, spot !== null)].flatMap(([product, pieces]) => {
+  return [...vesselContents(engine, state, { holder: p.holder, account: p.account, balance: p.balance, qty: p.qty, instance })].flatMap(([product, pieces]) => {
     let left = pieces;
     return accounts.filter((a) => a.resource === product).flatMap((a) => {
       const qty = minQty(a.balance, left);

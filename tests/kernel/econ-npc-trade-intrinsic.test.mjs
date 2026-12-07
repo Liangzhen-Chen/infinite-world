@@ -19,6 +19,7 @@ import { needCourses } from '../../server-plugin/rules/status/need.mjs';
 import { pieceRelief } from '../../server-plugin/rules/status/ingest.mjs';
 import { perceivedAt8 } from '../../server-plugin/rules/status/urge.mjs';
 import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
+import { addStatus, setSeverity } from '../../server-plugin/rules/status/status.mjs';
 import { householdOf, pantryOf } from '../../server-plugin/rules/economy/surplus.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld, rowsOf, held, loseStaple, lifeLog, dead } from '../support/alive1-world.mjs';
@@ -68,6 +69,12 @@ function until(g, pred, limit, step = 30) {
 }
 
 const ceil = (a, b) => (a + b - 1n) / b;
+
+const PUBLIC = 'bld_well_bs';
+/** 前提：用真实 move 原语把买方留在公共地点（走在路上的不打断），好碰得到外户。 */
+const stay = (g, ids) => {
+  for (const id of ids) if (placeOf(g.engine, g.state, id) !== PUBLIC && g.state.activities?.[id]?.effects?.[0]?.op !== 'walk') ok(g.submitProposal({ effects: [{ op: 'move', subject: id, to: PUBLIC }] }));
+};
 
 /** 本人的安全边际天数（10⁸ 定点）：规则表 sellBuffer 的属性区间线性映射到天数区间。 */
 function marginDays8(g, who) {
@@ -164,6 +171,13 @@ test('1. 冷启动：断粮有钱的人自己挂求购单，数量与出价按�
     assert.ok(o.give.qty >= 1 && o.give.qty <= w && o.want.qty >= 1, JSON.stringify(o));
     assert.ok(o.expiresAtMinute === null || o.expiresAtMinute > o.createdAtMinute);
   }
+  // 前提：两人的储备亏空涨到超过一枚铜钱换的件数（经正式状态写者），要买的量确实变了。
+  ok(runTransaction(g.engine, g.state, (tx) => {
+    for (const who of [b1, b2]) {
+      if (g.state.statuses?.[who]?.status_starving === undefined) addStatus(g.engine, g.state, who, 'status_starving', 'status_starving', tx, clockMinute(g.engine, g.state));
+      setSeverity(g.engine, g.state, who, 'status_starving', ONE8 / 2n, tx);
+    }
+  }));
   // 再饿一天：单子只在 (q, 出价) 变了时撤旧挂新，任何时刻每人至多一张 open；没有卖方就没有成交。
   for (let t = 0; t < 1440; t += 60) {
     ok(g.advance(60));
@@ -206,7 +220,7 @@ test('3. 余粮的人自发应单：同地两张单价不同的求购单，卖�
     return p1 === undefined || p1 !== p2 ? undefined : Object.keys(g.state.minds).sort()
       .find((x) => !members.includes(x) && !dead(g, x) && placeOf(g.engine, g.state, x) === p1 && oatsHunger(g, x) === 0n && held(g, x, OATS) === 0);
   };
-  until(g, () => sellerThere() !== undefined, 4 * 1440, 1);
+  until(g, () => { stay(g, [b1, b2]); return sellerThere() !== undefined; }, 4 * 1440, 1);
   const seller = sellerThere();
   const place = placeOf(g.engine, g.state, seller);
   assert.deepEqual(worth(g, place).value.gaps, ['bilateral_trade_unbuilt'], '成交之前估值如实未知');
@@ -530,7 +544,7 @@ test('8. 卖方安全底线：自己正感觉到这种货能补的需要、卖�
     const x = Object.keys(g.state.minds).sort().find((r) => !members.includes(r) && !dead(g, r) && placeOf(g.engine, g.state, r) === bids[0].place && oatsHunger(g, r) === 0n && held(g, r, OATS) === 0);
     return x === undefined ? undefined : { x, o: bids[0] };
   };
-  until(g, () => lone() !== undefined, 3 * 1440, 1);
+  until(g, () => { stay(g, [b1]); return lone() !== undefined; }, 3 * 1440, 1);
   const { x, o } = lone();
   const at = clockMinute(g.engine, g.state);
   goTo(o.place);

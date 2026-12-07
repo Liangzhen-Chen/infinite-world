@@ -242,8 +242,11 @@ test('5. 放下的容器不再盛水（take 没地方）：只放锅则取量 = 
   // 身上剩的一只罐是满的：单拿地上的水没处装。
   refused(g.submitProposal({ effects: [stowFx(who, placedWater(g, who), 1, 'stowdir_pick')] }), 'E-ACT-PRECONDITION');
   assert.equal(snap(g), before);
+  // 按装载次序这 1500 件算在先放下的锅里（锅排在罐前）：拿起罐是空的，水留在原处；再单独拿水装得进。
   assert.equal(g.submitProposal({ effects: [stowFx(who, jar, 1, 'stowdir_pick')] }).ok, true);
-  assert.deepEqual(waterAt(g, who), { carried: 3000, placed: 0 }, '拿起罐，水跟着回到身上');
+  assert.deepEqual(waterAt(g, who), { carried: 1500, placed: 1500 }, '空罐拿起来，水还在原处');
+  assert.equal(g.submitProposal({ effects: [stowFx(who, placedWater(g, who), 1500, 'stowdir_pick')] }).ok, true);
+  assert.deepEqual(waterAt(g, who), { carried: 3000, placed: 0 });
   assert.ok(near(carriedKg(g, who), kg));
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
   // 锅拿起来：又有 12 件的地方。
@@ -251,7 +254,7 @@ test('5. 放下的容器不再盛水（take 没地方）：只放锅则取量 = 
   r = takeIt();
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(sumOf(g, who, WATER), 6000);
-  // 装满的锅：连锅里的 3000 件一起放下、再拿起。
+  // 装满的锅：连锅里的 3000 件一起放下、再拿起（按装载次序水本来就在锅里，拿锅连水带起）。
   assert.equal(stow(g, who, 'put', POT).ok, true);
   assert.deepEqual(waterAt(g, who), { carried: 3000, placed: 3000 });
   assert.equal(stow(g, who, 'pick', POT).ok, true);
@@ -283,7 +286,11 @@ test('5. 放下的容器不再盛水（take 没地方）：只放锅则取量 = 
   const bare = snap(full.g);
   refused(full.g.submitProposal({ effects: [stowFx(full.who, placedWater(full.g, full.who), 1, 'stowdir_pick')] }), 'E-ACT-PRECONDITION');
   assert.equal(snap(full.g), bare);
+  // 同处还放着先前的空锅空罐，按装载次序水算在它们里面：拿起后放下的那只是空的，水再单独拿。
   assert.equal(full.g.submitProposal({ effects: [stowFx(full.who, used[0], 1, 'stowdir_pick')] }).ok, true);
+  assert.deepEqual(waterAt(full.g, full.who), { carried: 0, placed: 3000 });
+  const lot = waterLots(full.g, full.who).find((x) => x.balance >= 1500).account;
+  assert.equal(full.g.submitProposal({ effects: [stowFx(full.who, lot, 1500, 'stowdir_pick')] }).ok, true);
   assert.deepEqual(waterAt(full.g, full.who), { carried: 1500, placed: 1500 });
   assert.deepEqual(conservationCheck(full.g.engine, full.g.state), []);
   // 还没用过的散货罐（一户两只）：真实 post 直接给水，装进两只里，放一只带走一只的水。

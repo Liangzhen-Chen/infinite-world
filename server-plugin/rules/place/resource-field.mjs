@@ -106,7 +106,7 @@ function openHeaps(engine, state, tx) {
 // 物态要求容器盛液体而物品行没有 holdsLiquid 或为假的，不算盛得住，跳过且不报错（布袋之类）。已装着的取用产物没有位置边（卷三乙 K-2 未建），按固定装载规则占容量：
 // 已持有的取用产物按资源代号升序、容器按序，逐个容器先装满再下一个（同卷三乙 K-9 次序），装不下的不再占；装完剩下的容量才是还能再取的件数。全程 BigInt 有理数（SI 换算经单位表），向下取整，不经浮点。
 // 装载按「持有人 + 在哪儿」分开算（where：null 即随身，地点即放在那一处的批次；李白线 11 裁定方案 A）：放下、拿起容器时按同一规则算出它盛的那一份，一起挪（stow.mjs），不另记状态。
-// 放着的东西没有固定绑定，伸手拿的那件先装（lead）：出门提一只罐，家里的水灌进它里面带走，装不下的留在原处的容器里。
+// 拿起与放下同一规则：这件容器按装载次序分到什么就带什么，分不到的拿起来是空的，要水再单独拿（李白线 11 裁定）。
 // 阶段性简化（总纲 1.3.3）：内容物与容器没有固定绑定，哪件盛着什么由装载次序现算；原因：卷三乙 K-2 的装载边未建。退场条件：K-2 容器与内容物的显式装载边落地，改读那条边、撤掉现算。
 
 const ACCESS_STOCK = 'accessStock';
@@ -210,17 +210,15 @@ function containersOf(engine, state, holder, where) {
  * 固定装载规则（全书只此一处，roomFor 与存放原语 stow 同用）：持有人在 where 的容器按 containersOf 次序，物态要求的容器筛过（matter），
  * 同在 where 的取用产物按资源代号升序、容器按序，逐个容器先装满再下一个，装不下的不再占。返回每个容器装完后的余量与装了什么、几件。
  * @param {StockEngine} engine @param {object} state @param {string} holder @param {{needsHolds: boolean, needsSealed: boolean}} matter @param {string | null} where
- * @param {(c: {sort: string, idx: number}) => boolean} [lead] 排到最前面先装的容器
  * @returns {Array<{c: ReturnType<typeof containersOf>[number], vol: Rat, mass: Rat, holds: Map<string, bigint>}>}
  */
-function loadedSpace(engine, state, holder, matter, where, lead) {
+function loadedSpace(engine, state, holder, matter, where) {
   const pairs = takePairs(engine);
   const accounts = accountsOf(engine, state, holder).filter((a) => lotAt(engine, state, a.account, where));
   const held = [...new Set(pairs.map((p) => p.product))].sort(cmp).map((p) => ({ product: p, pieces: BigInt(accounts.filter((a) => a.resource === p).reduce((s, a) => s + a.balance, 0n)) })).filter((b) => b.pieces > 0n);
   /** @type {Array<{c: ReturnType<typeof containersOf>[number], vol: Rat, mass: Rat, holds: Map<string, bigint>}>} */
   const space = [];
-  const all = containersOf(engine, state, holder, where);
-  for (const c of lead === undefined ? all : [...all.filter(lead), ...all.filter((x) => !lead(x))]) {
+  for (const c of containersOf(engine, state, holder, where)) {
     if (matter.needsHolds && dimOrNull(engine, state, c.kind, c.id, ITEM.holds)?.value !== true) continue;
     if (matter.needsSealed && dim(engine, state, c.kind, c.id, ITEM.sealed).value !== true) continue;
     space.push({ c, vol: siOf(engine, c.kind, ITEM.volume, dim(engine, state, c.kind, c.id, ITEM.volume).value), mass: siOf(engine, c.kind, ITEM.maxLoad, dim(engine, state, c.kind, c.id, ITEM.maxLoad).value), holds: new Map() });
@@ -293,12 +291,12 @@ function drawnMatters(engine) {
 
 /**
  * 持有人在 where 的容器里哪些装着东西、各装了什么（对每种取出物态各按装载规则装一遍，任一种装下了就算）。键 = 容器的 sort 与 idx（containersOf 的次序键；实例容器 sort 是实例 id，散货容器 sort 是账户串、idx 是第几件）。
- * @param {StockEngine} engine @param {object} state @param {string} holder @param {string | null} where @param {Parameters<typeof loadedSpace>[5]} [lead] @returns {Map<string, Map<string, bigint>>}
+ * @param {StockEngine} engine @param {object} state @param {string} holder @param {string | null} where @returns {Map<string, Map<string, bigint>>}
  */
-function loadedContainers(engine, state, holder, where, lead) {
+function loadedContainers(engine, state, holder, where) {
   /** @type {Map<string, Map<string, bigint>>} */
   const out = new Map();
-  for (const matter of drawnMatters(engine)) for (const s of loadedSpace(engine, state, holder, matter, where, lead)) if (s.holds.size > 0) out.set(containerKey(s.c.sort, s.c.idx), s.holds);
+  for (const matter of drawnMatters(engine)) for (const s of loadedSpace(engine, state, holder, matter, where)) if (s.holds.size > 0) out.set(containerKey(s.c.sort, s.c.idx), s.holds);
   return out;
 }
 
@@ -309,19 +307,18 @@ export function drawnContainers(engine, state, holder) {
 
 /**
  * 这批货里要放下、拿起或转出的 qty 件容器（排在最后的那几件）此刻盛着什么：资源 → 件数。按这批货现在所在处（随身，或放着的那一处）的装载规则算；
- * 逐件的容器（instance 非 null）看它自己，散货容器看序号落在末尾 qty 件里的。stow 搬内容物、trade 拒卖盛着东西的容器同用这一处。只读。
+ * 逐件的容器（instance 非 null）看它自己，散货容器看序号落在末尾 qty 件里的。stow 搬内容物、trade 拒卖盛着东西的容器、居民挑哪件盛着水的提出门（act/mind.mjs）同用这一处。只读。
  * @param {StockEngine} engine @param {object} state @param {{holder: string, account: string, balance: bigint, qty: bigint, instance: string | null}} q
- * @param {boolean} [taking] 正要拿起放着的这几件：它们先装
  * @returns {Map<string, bigint>}
  */
-export function vesselContents(engine, state, q, taking = false) {
+export function vesselContents(engine, state, q) {
   const spot = lotSpot(engine, state, q.account);
   const where = spot === null ? null : zoneAt(engine, state, spot);
   /** @type {Map<string, bigint>} */
   const out = new Map();
   if (spot !== null && where === null) return out;
   const picked = (/** @type {{sort: string, idx: number}} */ c) => (q.instance !== null ? c.sort === q.instance : c.sort === q.account && BigInt(c.idx) >= q.balance - q.qty && BigInt(c.idx) < q.balance);
-  for (const [key, holds] of loadedContainers(engine, state, q.holder, where, taking ? picked : undefined)) {
+  for (const [key, holds] of loadedContainers(engine, state, q.holder, where)) {
     const [sort, idx] = JSON.parse(key);
     if (picked({ sort, idx })) for (const [product, n] of holds) out.set(product, (out.get(product) ?? 0n) + n);
   }

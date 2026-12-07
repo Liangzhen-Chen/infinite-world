@@ -66,6 +66,8 @@ test('3. 没粮又要喝水的人不在家和井之间来回空跑：饿着也�
   const house = rows[residents.find((id) => townOf(g, id) === town && rows[id].household && residents.filter((x) => rows[x].household === rows[id].household).length === 4)].household;
   const family = residents.filter((id) => rows[id].household === house);
   assert.ok(loseStaple(g, [house]) > 0);
+  // 前提：全户先在井边（家里存着水，不挪出去有人整几天不出门、谈不上回家找吃的）。
+  for (const id of family) assert.equal(g.submitProposal({ effects: [{ op: 'move', subject: id, to: WELL }] }).ok, true);
   assert.equal(g.advance(1440).ok, true);
   for (const id of family) assert.ok(severity(g, id, 'status_hungry') >= 0.5, '前提：都饿了');
   const started = new Map(family.map((id) => [id, []]));
