@@ -57,34 +57,45 @@ async function synthetic(window) {
 /** 一条合成事件的规范文本长度下界（填充本身）。 */
 const charsPerEvent = PAD;
 
+/**
+ * 活跃窗口上界（save-layout.json logWindowEntries 的 basis；trimLog 刚裁过时成立）：已封段末尾不晚于留着的最早快照点、且距日志末尾超出窗口才裁，
+ * 故留下的条目数 ≤ max(窗口 + segmentEvents − 1, 日志末尾 − 最早快照点)。
+ * @param {{engine: any, book: any}} w
+ */
+const windowBound = (w) => Math.max(w.engine.saveLayout.logWindowEntries + w.engine.saveLayout.segmentEvents - 1, logEnd(w.book) - w.book.snapshots[0].atEntry);
+
 test('1 合成长局：累计事件文本超过 V8 字串上限，内存里的日志条目与存档引用的片总量有上界；存档、读档、复演摘要一致', { timeout: 30 * 60 * 1000 }, async (t) => {
   const w = await synthetic(WINDOW);
   const perRequest = 60; // 每笔请求 60 步 = 2400 条事件 ≥ snapshotEveryEvents，请求末拍快照、封段、裁窗口
   const target = BUFFER_LIMITS.MAX_STRING_LENGTH + 64 * 1024 * 1024;
   let emitted = 0;
-  let maxEntries = 0;
-  let perRequestEntries = 0;
+  let maxBound = 0;
+  let tailEntries = 0;
   const prev = useReportSink(() => {});
   try {
     while (emitted < target) {
-      const before = logEnd(w.book);
+      const shots = w.book.snapshots.at(-1);
       w.push(perRequest);
-      perRequestEntries = Math.max(perRequestEntries, logEnd(w.book) - before);
+      assert.notEqual(w.book.snapshots.at(-1), shots, '前提：每笔请求都拍快照、裁窗口');
+      const bound = windowBound(w);
+      assert.ok(w.book.entries.length <= bound, `窗口 ${w.book.entries.length} 条超过上界 ${bound}`);
+      maxBound = Math.max(maxBound, bound);
       emitted = w.count.events * charsPerEvent;
-      maxEntries = Math.max(maxEntries, w.book.entries.length);
     }
+    const before = logEnd(w.book);
     w.push(1); // 尾段：不足一个快照间隔，复演要从最近快照重跑它
+    tailEntries = logEnd(w.book) - before;
+    assert.ok(w.book.entries.length <= windowBound(w) + tailEntries, '尾段只加尾段本身的条目');
   } finally { useReportSink(prev); }
-  t.diagnostic(`events ${w.count.events} entries ${logEnd(w.book)} base ${w.book.base} segments ${w.book.segments.length} maxEntries ${maxEntries} perRequest ${perRequestEntries}`);
+  t.diagnostic(`events ${w.count.events} entries ${logEnd(w.book)} base ${w.book.base} segments ${w.book.segments.length} window ${w.book.entries.length} maxBound ${maxBound} tail ${tailEntries}`);
   assert.ok(emitted > BUFFER_LIMITS.MAX_STRING_LENGTH, `累计事件文本 ${emitted} 字符超过 ${BUFFER_LIMITS.MAX_STRING_LENGTH}`);
   const m = writeSlot(w.engine, { state: w.state, logBook: w.book }, 0);
   const paths = slotPaths(w.engine, 0);
   const bytes = [...new Set(shardDigestsOf(m))].reduce((n, d) => n + statSync(paths.shard(d)).size, 0);
-  // 存档体积上界：窗口加至多两笔请求的条目（每条填充 PAD，另计 1 KB 结构余量），加世界数据、状态与两份快照的余量 32 MB；与累计事件量（已超 5 亿字符）无关。
-  const cap = (WINDOW + 2 * perRequestEntries) * (PAD + 1024) + 32 * 1024 * 1024;
+  // 存档体积上界：窗口上界加尾段的条目（每条填充 PAD，另计 1 KB 结构余量），加世界数据、状态与两份快照的余量 32 MB；与累计事件量（已超 5 亿字符）无关。
+  const cap = (maxBound + tailEntries) * (PAD + 1024) + 32 * 1024 * 1024;
   t.diagnostic(`saved ${bytes} bytes, cap ${cap}`);
   assert.ok(bytes < cap, `存档引用的片总量 ${bytes} 字节超过上界 ${cap}`);
-  assert.ok(maxEntries <= WINDOW + 2 * perRequestEntries, `内存里的条目数上界：最多 ${maxEntries}`);
   assert.ok(w.book.base > 0 && w.book.segments.length > 0);
   assert.ok(m.logSegments.some((/** @type {any} */ s) => !s.kept), '前提：确有段已裁去正文');
   const loaded = readSlot(w.engine, 0);
@@ -171,11 +182,13 @@ test('3 篡改即拒：窗口内一条事件被改 → E-REPLAY-DIVERGE；清单
   } finally { useReportSink(prev); }
 });
 
-test('4 请求编号有缺口即读档拒绝（不拖到复演）：尾段整体错一号、某个已裁段起号跳一号（链按改后全量重算），读档都报 E-SAVE-SHARD-DIGEST', async () => {
+test('4 请求编号有缺口即读档拒绝（不拖到复演）：尾段整体错一号；已裁段起号跳一号、相邻已裁段止号与起号同挪一号（链都按改后全量重算），读档都报 E-SAVE-SHARD-DIGEST', async () => {
   const w = await synthetic(2 * EVENTS_PER_STEP);
   const prev = useReportSink(() => {});
   try {
-    for (const n of [30, 30, 30, 2]) w.push(n);
+    // 多笔小请求：每笔约 42 条，满 snapshotEveryEvents 才拍快照封段，故已裁段里有含多笔请求的段（止号 > 起号）；拍过三次以上快照，最早几段确已裁去。
+    for (let i = 0; i < 80; i++) w.push(1);
+    w.push(2);
     writeSlot(w.engine, { state: w.state, logBook: w.book }, 0);
     const paths = slotPaths(w.engine, 0);
     const text = readFileSync(paths.current, 'utf8');
@@ -197,16 +210,41 @@ test('4 请求编号有缺口即读档拒绝（不拖到复演）：尾段整体
     tailGap.shardDigests.doc_log = put(shifted);
     tailGap.shardDigests.doc_input = put(shifted.filter((/** @type {any} */ e) => e.kind !== 'event'));
     reject(tailGap, '尾段起号与最后一段止号之间有缺口');
-    // 某个已裁段（不是第一段、起号承接上段止号 + 1 的那种）起号再跳一号，链按改后位置全量重算。
-    const segGap = JSON.parse(text);
-    const k = segGap.logSegments.findIndex((/** @type {any} */ s, /** @type {number} */ i) => i > 0 && !s.kept && s.fromSeq === segGap.logSegments[i - 1].toSeq + 1);
-    assert.ok(k > 0, '前提：有已裁段以新请求起头');
-    segGap.logSegments[k].fromSeq += 1;
-    segGap.logSegments[k].toSeq = Math.max(segGap.logSegments[k].toSeq, segGap.logSegments[k].fromSeq);
-    rechain(segGap);
-    reject(segGap, '已裁段起号跳号');
+    // 已裁段 s：不是第一段、以新请求起头（起号 = 上段止号 + 1）、含多笔请求（止号 > 起号）。
+    const segs = JSON.parse(text).logSegments;
+    const k = segs.findIndex((/** @type {any} */ s, /** @type {number} */ i) => i > 0 && !s.kept && s.fromSeq === segs[i - 1].toSeq + 1 && s.toSeq > s.fromSeq);
+    assert.ok(k > 0, '前提：有含多笔请求、以新请求起头的已裁段');
+    // (a) 只把 s 的起号加一，止号不动：只有「起号 ∈ {上段止号, 上段止号 + 1}」这条能拦（输入条数照旧对得上止号）。
+    const fromGap = JSON.parse(text);
+    fromGap.logSegments[k].fromSeq += 1;
+    rechain(fromGap);
+    reject(fromGap, '已裁段起号跳号');
+    // (b) 相邻两段 k−1、k：k−1 的止号与 k 的起号同挪一号，输入条数不动：起号承接照旧成立，只有「段内输入条数 = 止号 − 上段止号」这条能拦。
+    const countGap = JSON.parse(text);
+    countGap.logSegments[k - 1].toSeq += 1;
+    countGap.logSegments[k].fromSeq += 1;
+    rechain(countGap);
+    reject(countGap, '段内输入条数与编号跨度对不上');
     writeFileSync(paths.current, text, 'utf8');
     writeFileSync(paths.prev, text, 'utf8');
     assert.ok(readSlot(w.engine, 0).book.inputs.every((/** @type {any} */ e, /** @type {number} */ i) => e.seq === i + 1), '原样写回可读，输入编号从 1 起连续');
+  } finally { useReportSink(prev); }
+});
+
+test('5 单笔请求的条目多于窗口：窗口按「日志末尾 − 最早快照点」贴齐（裁到最早快照点为止），两份快照都能复演，摘要一致', async () => {
+  const w = await synthetic(2 * EVENTS_PER_STEP);
+  const prev = useReportSink(() => {});
+  try {
+    for (const n of [30, 30, 30]) {
+      w.push(n);
+      const { atEntry } = w.book.snapshots[0];
+      assert.ok(logEnd(w.book) - atEntry > w.engine.saveLayout.logWindowEntries + w.engine.saveLayout.segmentEvents - 1, '前提：最早快照以来的条目多于窗口');
+      assert.equal(w.book.base, atEntry, '裁到最早快照点为止');
+      assert.equal(w.book.entries.length, logEnd(w.book) - atEntry);
+    }
+    const m = writeSlot(w.engine, { state: w.state, logBook: w.book }, 0);
+    const loaded = readSlot(w.engine, 0);
+    assert.equal(loaded.book.snapshots.length, 2);
+    for (const snapshot of loaded.book.snapshots) assert.equal(replayApply(w.engine, { ...loaded, snapshot }).saveDigest, m.saveDigest);
   } finally { useReportSink(prev); }
 });
