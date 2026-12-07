@@ -99,8 +99,9 @@ test('1 governorOf 沿包含树：建筑无自身统治边时取最近祖先的�
   const wards = Object.keys(places).filter((id) => places[id].originSite === townSeat && !seats.has(id));
   assert.ok(wards.length > 0);
   for (const w of wards) assert.deepEqual(governorOf(g.engine, g.state, w), { org: town, direct: true, eligible: null });
-  // 坊下的建筑：自身无边，继承坊的。
-  const inWard = Object.keys(places).find((id) => wards.includes(places[id].parent));
+  // 坊下的建筑：自身无边，继承坊的。坊有两种挂法：按坐标改挂、写 originSite 指镇的（上面的 wards），与足迹在镇内、直接挂在镇驻地下的（线 10：父足迹先包住子孙种子）。
+  const quarters = new Set([...wards, ...Object.keys(places).filter((id) => places[id].parent === townSeat && !seats.has(id))]);
+  const inWard = Object.keys(places).find((id) => quarters.has(places[id].parent));
   assert.deepEqual(governorOf(g.engine, g.state, inWard), { org: town, direct: false, eligible: null });
   // 每个聚落组织驻地恰有一条统治边，归该组织。
   for (const o of settlements(raw)) {

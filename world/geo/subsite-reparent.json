@@ -1,17 +1,11 @@
 {
  "version": 1,
- "note": "子站点改挂清单（李白 11-23 事件 47df4cc8 G5b-D 选甲；事件 08673f69 第 2、4 条）：旧父站点的区域足迹不含本行种子的地点行，坐标不动，按坐标改挂所在郡（包含其种子的最深政区或存量单元足迹行）；parent 是新挂处，originSite 是原父站点 id（作者字段 originSite，卷八 R8-18.9 ③ 开局统治边据此把原村的聚落组织连到本行，'属于某村'不靠 parent 包含表达），distanceM 是种子点到原父站点足迹最近区格方块的距离（米，四舍五入）。清单由 tools/convert-geo-g5b.mjs 读入（convertGeo），生成补缺后逐层核划分，逐轮收敛（3 轮：64、22、0 行违规）得出；来源'生成推导'，随种子与站点面积补缺变化时须重推，不手改单行。",
+ "note": "子站点改挂清单（李白 11-23 事件 47df4cc8 G5b-D 选甲；事件 08673f69 第 2、4 条）：旧父站点的区域足迹不含本行种子的地点行，坐标不动，按坐标改挂所在郡（包含其种子的最深政区或存量单元足迹行）；parent 是新挂处，originSite 是原父站点 id（作者字段 originSite，卷八 R8-18.9 ③ 开局统治边据此把原村的聚落组织连到本行，'属于某村'不靠 parent 包含表达），distanceM 是种子点到原父站点足迹最近区格方块的距离（米，四舍五入）。清单由 tools/convert-geo-g5b.mjs 读入（convertGeo），生成补缺后逐层核划分，逐轮收敛（3 轮：64、22、0 行违规）得出；来源'生成推导'，随种子与站点面积补缺变化时须重推，不手改单行。李白 12-07 线 10 方案乙：区域划分改为父足迹先包住全部子孙种子格（rules/place/region-plan.mjs#mustCover），白石镇六坊挂回 loc_bs、撤出本清单。",
  "rows": {
-  "loc_bs_dongxue": {"distanceM": 250, "originSite": "loc_bs", "parent": "loc_county_xichui_longqu"},
-  "loc_bs_guanqian": {"distanceM": 150, "originSite": "loc_bs", "parent": "loc_county_xichui_longqu"},
-  "loc_bs_hebu": {"distanceM": 424, "originSite": "loc_bs", "parent": "loc_county_xichui_longqu"},
   "loc_bs_liquan": {"distanceM": 14001, "originSite": "loc_bs", "parent": "loc_county_xichui_longqu"},
-  "loc_bs_luxiang": {"distanceM": 320, "originSite": "loc_bs", "parent": "loc_county_xichui_longqu"},
-  "loc_bs_nanshi": {"distanceM": 250, "originSite": "loc_bs", "parent": "loc_county_xichui_longqu"},
   "loc_bs_sangban": {"distanceM": 14142, "originSite": "loc_bs", "parent": "loc_county_xichui_longqu"},
   "loc_bs_weiting": {"distanceM": 11323, "originSite": "loc_bs", "parent": "loc_county_xichui_longqu"},
   "loc_bs_yupo": {"distanceM": 9920, "originSite": "loc_bs", "parent": "loc_county_xichui_longqu"},
-  "loc_bs_zhanxi": {"distanceM": 300, "originSite": "loc_bs", "parent": "loc_county_xichui_longqu"},
   "loc_hw_apiary": {"distanceM": 2000, "originSite": "loc_hw", "parent": "loc_county_xichui_longqu"},
   "loc_hw_dock": {"distanceM": 200, "originSite": "loc_hw", "parent": "loc_county_xichui_longqu"},
   "loc_hw_fields": {"distanceM": 1000, "originSite": "loc_hw", "parent": "loc_county_xichui_longqu"},
