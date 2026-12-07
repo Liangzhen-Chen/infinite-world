@@ -1,7 +1,7 @@
 // 线 8（12-06 盲审 Q2-1，李白裁定甲）：输入与派生事件分离、派生事件按段封存加链式摘要、按窗口裁去旧段正文、存档摘要改各片摘要的摘要。写码方自补，不作验收依据。
 // 合成长局：真实开局的 engine 副本挂一个只发大事件的推进钩子（不写状态），累计事件文本超过 V8 单个字串上限（buffer.constants.MAX_STRING_LENGTH），
 // 存档、读档、复演、导出导入都不撞字串上限，内存里的日志条目与存档引用的片总量有上界。
-// 破坏即红：关掉裁剪（窗口无穷大）→ 1 的条目数与片总量上界红；摘要计入窗口内正文 → 2 的「窗口不同摘要相同」红；篡改窗口内条目 / 链头 / 输入 → 3 各报 E-REPLAY-DIVERGE 或 E-SAVE-SHARD-DIGEST。
+// 破坏即红：关掉裁剪（窗口无穷大）→ 1 的存档体积上界与内存条目数上界红；摘要计入窗口内正文 → 2 的「窗口不同摘要相同」红；篡改窗口内条目 / 链头 / 输入 → 3 各报 E-REPLAY-DIVERGE 或 E-SAVE-SHARD-DIGEST。
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { constants as BUFFER_LIMITS } from 'node:buffer';
@@ -77,12 +77,15 @@ test('1 合成长局：累计事件文本超过 V8 字串上限，内存里的�
   } finally { useReportSink(prev); }
   t.diagnostic(`events ${w.count.events} entries ${logEnd(w.book)} base ${w.book.base} segments ${w.book.segments.length} maxEntries ${maxEntries} perRequest ${perRequestEntries}`);
   assert.ok(emitted > BUFFER_LIMITS.MAX_STRING_LENGTH, `累计事件文本 ${emitted} 字符超过 ${BUFFER_LIMITS.MAX_STRING_LENGTH}`);
-  assert.ok(maxEntries <= WINDOW + 2 * perRequestEntries, `内存里的条目数上界：最多 ${maxEntries}`);
-  assert.ok(w.book.base > 0 && w.book.segments.length > 0);
   const m = writeSlot(w.engine, { state: w.state, logBook: w.book }, 0);
   const paths = slotPaths(w.engine, 0);
   const bytes = [...new Set(shardDigestsOf(m))].reduce((n, d) => n + statSync(paths.shard(d)).size, 0);
-  assert.ok(bytes < 4 * (WINDOW + 2 * perRequestEntries) * (PAD + 1024) + 64 * 1024 * 1024, `存档引用的片总量 ${bytes} 字节有上界`);
+  // 存档体积上界：窗口加至多两笔请求的条目（每条填充 PAD，另计 1 KB 结构余量），加世界数据、状态与两份快照的余量 32 MB；与累计事件量（已超 5 亿字符）无关。
+  const cap = (WINDOW + 2 * perRequestEntries) * (PAD + 1024) + 32 * 1024 * 1024;
+  t.diagnostic(`saved ${bytes} bytes, cap ${cap}`);
+  assert.ok(bytes < cap, `存档引用的片总量 ${bytes} 字节超过上界 ${cap}`);
+  assert.ok(maxEntries <= WINDOW + 2 * perRequestEntries, `内存里的条目数上界：最多 ${maxEntries}`);
+  assert.ok(w.book.base > 0 && w.book.segments.length > 0);
   assert.ok(m.logSegments.some((/** @type {any} */ s) => !s.kept), '前提：确有段已裁去正文');
   const loaded = readSlot(w.engine, 0);
   assert.equal(logEnd(loaded.book), logEnd(w.book));
