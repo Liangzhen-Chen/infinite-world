@@ -9,7 +9,9 @@
 // 阶段性简化（总纲 1.3.3；李白 12-06 裁定，须在此与文档写明）：
 //   ① 粮田与林野暂作无主公地（谁到场谁取，先例同 loc_bs 陶土坑）。前置依赖：地权落地（持有关系接上地块）；退场里程碑：地块有主后改为雇工/分成收割，删去无主取用。
 //   ② 不扣土壤肥力、不模拟播种与田间管理（成熟周期之外的农事视为村里人已做）。前置依赖：总纲 4.4 立体格肥力账与农事动作；退场里程碑：肥力账落地时，产量改读地力并扣减。
-//   ③ 作物发育只读 growth 一条曲线（它本身是积温，已含温暖），不另读 wetness（旱涝）与日照长度。前置依赖：天气单元温度/降水日序列（envTemp 未建）；退场里程碑：建成后改按日积温、含水量与霜冻判定。
+//   ③ 作物发育与野生再生只读 season.growth，暂不读 warmth 与 wetness。出处：world/ontology/dimensions/_vocab.json season 词表（约 L2698–2720，数据源太原站 1991–2020 实测，换算方法见 docs/卡回报/ds-b6-29.md「换算方法 F」）；growth = 月积温(≥5℃) ÷ 年最大月积温，本身已表达积温热量，warmth 只是月均温归一化、与 growth 同源，叠加即重复计算；wetness 暂不读，因为还没有地块土壤含水量的物理账本，也没有日温度与霜冻序列。退场条件（总纲 4.4 第 1 条）：天气单元真实的日温度与霜冻序列（envTemp）与地块土壤含水量物理账本建成后，regrowth.mjs 改由真实的日有效积温、土壤含水量、霜冻低温和地区日照曲线连续决定发育、成熟与旱涝绝收。
+//   ④ 开局回溯截断：openGrowth 的回溯受 calendar.mjs#systemTimeView 的非负分钟约束，在 at >= 0 处截断。现开局为春分（相位 0，前一日冬季休眠），开局进度为 0 是客观正确，不是造假；若日后改夏天或秋天开局，会漏算此前的发育（夏天进度偏小、秋天本该已熟却当刚播种）。退场条件：开局历史预跑落地（总纲 8.3，historyYears > 0，开局落在 minute > 0，自然养出田块状态），或 time_env 支持负分钟、能按太阳相位回溯季节积温；满足其一即拆掉这个截断。
+//   ⑤ 庄稼熟没熟、剩多少按真值直读（常住居民「看得见」），没熟或收光的田不去、不记作去路、不当白取品；野生堆仍须到场探查。原因：现无主观知情系统，反复白跑没熟的田使单日耗时退化约 7 倍。退场条件（总纲 6.1 黄金原语五、阶段三、G-08）：单一去全知的主观知情库 state.knowing 与 observer 主观过滤投影落地时，拆除借 isCropPlot 直读田块客观成熟度与余量的旁路，改为只凭亲眼目击、路过观察或邻里转述写入的主观知情决策（含遗忘与时滞）。（读它：work-mind.mjs#sourcesOf、resource-field.mjs#drawnVisible/drawnHidden）
 // 不认任何地点、材料、物品代号：全按词表与 rules.growth 读。
 import { KernelError } from '../../kernel/errors.mjs';
 import { dim, dimOrNull } from '../../kernel/dimensions.mjs';
@@ -127,7 +129,9 @@ function wildDay(engine, state, plot, dayStart, tx) {
   const rec = Object(readPath(state, path));
   const a = stockAccount(engine, state, plot);
   const cap = heapQuantity(engine, state, plot.id, String(plot.amountField), plot.stockResource);
-  if (a.balance <= 0n || a.balance >= cap) return;
+  // 存量 ≥ 承载量不再长（上限）。存量为 0 时不另写守卫：逻辑斯蒂增量 = 存量 × 比例 × (承载量 − 存量) 在 0 处本来就恒为 0——G-09（采到 0 不凭空重生）由公式结构保证，不靠额外判断；
+  // 有迁入的存量（别处迁来的种群，迁入未建）从种子起照常长，由 town-livelihood 测试里「种子再长」与「0 不长」成对验证。
+  if (a.balance >= cap) return;
   const yearFraction = Number(Object(rule(engine, 'wild')[plot.kind]).yearFraction);
   const mean = yearMeanGrowth(engine, state, plot.id);
   if (!mean.known || mean.value === null || !(mean.value > 0)) throw new KernelError('E-DIM-REF-MISSING', {}, `${plot.id}: year mean growth is unknown, regrowth cannot be settled`);
@@ -222,7 +226,8 @@ export function growthUnits(engine, state) {
 }
 
 /**
- * 这处是不是农田作物单元（rules.growth.crop.kind 的 unitField 维度写了作物材料）。庄稼熟没熟、田里还剩多少，常住的人看得见，不必走到现场才知道（rules/act/work-mind.mjs#sourcesOf 读它）。
+ * 这处是不是农田作物单元（rules.growth.crop.kind 的 unitField 维度写了作物材料）。
+ * 阶段性简化（总纲 1.3.3；李白 12-07 裁定）：庄稼熟没熟、剩多少按真值直读（常住居民「看得见」），没熟或收光的田不去、不记作去路、不当白取品；野生堆仍须到场探查。原因：现无主观知情系统，反复白跑没熟的田使单日耗时退化约 7 倍。退场条件（总纲 6.1 黄金原语五、阶段三、G-08）：单一去全知的主观知情库 state.knowing 与 observer 主观过滤投影落地时，拆除借 isCropPlot 直读田块客观成熟度与余量的旁路，改为只凭亲眼目击、路过观察或邻里转述写入的主观知情决策（含遗忘与时滞）。读它的地方：rules/act/work-mind.mjs#sourcesOf、rules/place/resource-field.mjs#drawnVisible/drawnHidden。
  * @param {GrowthEngine} engine @param {object} state @param {string} place @returns {boolean}
  */
 export function isCropPlot(engine, state, place) {

@@ -498,7 +498,8 @@ export function drawHere(engine, state, actor, place, d, skip) {
 }
 
 /**
- * 居民看得见、值得当作取用点的存量（drawnAt 去掉庄稼没熟或收光的田）：农田里庄稼熟没熟、剩多少是看得见的，不能当作白取得到的去处（决策层算去处、白取品、绕路都读它）；野生堆枯没枯仍走到现场才知道。
+ * 居民看得见、值得当作取用点的存量（drawnAt 去掉庄稼没熟或收光的田）：不能把没熟的田当作白取得到的去处（决策层算去处、白取品、绕路都读它）；野生堆枯没枯仍走到现场才知道。
+ * 阶段性简化（总纲 1.3.3；李白 12-07 裁定）：庄稼熟没熟、剩多少按真值直读（常住居民「看得见」），没熟或收光的田不去、不记作去路、不当白取品；野生堆仍须到场探查。原因：现无主观知情系统，反复白跑没熟的田使单日耗时退化约 7 倍。退场条件（总纲 6.1 黄金原语五、阶段三、G-08）：单一去全知的主观知情库 state.knowing 与 observer 主观过滤投影落地时，拆除借 isCropPlot 直读田块客观成熟度与余量的旁路，改为只凭亲眼目击、路过观察或邻里转述写入的主观知情决策（含遗忘与时滞）。
  * @param {StockEngine} engine @param {object} state @param {string} place @returns {ReadonlyArray<ReturnType<typeof drawnAt>[number]>}
  */
 export function drawnVisible(engine, state, place) {

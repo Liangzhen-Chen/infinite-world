@@ -5,9 +5,10 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
-import { readPath } from '../../server-plugin/kernel/storage.mjs';
+import { readPath, writePath } from '../../server-plugin/kernel/storage.mjs';
 import { saveSlot, loadSlot, replay_apply } from '../../server-plugin/index.mjs';
-import { openAccount } from '../../server-plugin/rules/economy/ledger.mjs';
+import { openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
+import { decide } from '../../server-plugin/rules/act/mind.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { postOffer } from '../../server-plugin/rules/economy/offers.mjs';
 import { marketOf } from '../../server-plugin/rules/economy/surplus.mjs';
@@ -16,12 +17,11 @@ import { drawnAt, vesselHolds, drawnRoom } from '../../server-plugin/rules/place
 import { growthTick, growthUnits } from '../../server-plugin/rules/place/regrowth.mjs';
 import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
 import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
-import { seasonAt } from '../../server-plugin/rules/time_env/season.mjs';
 import { needCourses } from '../../server-plugin/rules/status/need.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld, townOf } from '../support/alive1-world.mjs';
-import { accountsOf, postStockTake, stockTakeAvailable } from '../support/ledger-num.mjs';
+import { accountsOf, postStockTake, stockTakeAvailable, tradeRecords } from '../support/ledger-num.mjs';
 
 const ROOTS = [];
 const root = (tag) => { const r = testTempRoot(tag); ROOTS.push(r); return r; };
@@ -33,6 +33,11 @@ const OAT = GROWTH.crop.byMaterial.mat_oat;
 const PLACE = read('ontology/dimensions/place.json').rows;
 const KG_PER_M3 = read('ontology/dimensions/material.json').rows.mat_oat.density.solid * 1000;
 const DAY = 1440;
+// 季节 growth 从数据手算：全世界只有一个天气单元（place.json 里 phaseOffset 唯一一行，0）；相位 0 = 春分（astro.json phaseEpochMinute 0）；
+// 第 d 天的相位 = d ÷ 年长天数，四季各占相位 1/4（_vocab.json 季节词表 order 0..3）。不调生产的季节函数。
+const YEAR_DAYS = (({ num, den }) => num / den)(read('rules/tables/astro.json').rows.find((r) => r.key === 'yearDays').value);
+const SEASON_GROWTH = Object.values(read('ontology/dimensions/_vocab.json').families.season.entries).sort((a, b) => a.order - b.order).map((e) => e.growth);
+const growthOn = (d) => SEASON_GROWTH[Math.floor((4 * d) / YEAR_DAYS)];
 const FIELD = 'loc_hw_fields';
 const OATS = { unit: FIELD, stockResource: 'res_mat_oat', product: 'res_oats' };
 const WOOD = { unit: 'loc_bs', stockResource: 'res_mat_oak', product: 'res_wood' };
@@ -44,7 +49,7 @@ const total = (g, who, resource) => accountsOf(g.engine, g.state, who).filter((a
 /** 从第 from 天到第 to 天（含 from、不含 to）逐日跑一遍生产的日界钩子；天序是从开局起的天数，第 d 天的钩子在第 d+1 个日界触发。 */
 const ticks = (g, from, to) => { for (let d = from; d < to; d += 30) tx(g, (t) => { for (let i = d; i < Math.min(d + 30, to); i += 1) growthTick(g.engine, g.state, t, (i + 1) * DAY); }); };
 /** 第 d 天的积温（毫度日）：数据里的日积温折算，和生产同一取整。 */
-const milli = (g, d) => Math.round(OAT.gddPerGrowth * seasonAt(g.engine, g.state, FIELD, d * DAY).value.growth * 1000);
+const milli = (g, d) => Math.round(OAT.gddPerGrowth * growthOn(d) * 1000);
 const record = (g, unit) => readPath(g.state, g.engine.P.growth(unit));
 const available = (g) => stockTakeAvailable(g.engine, g.state, OATS);
 const reap = (g, actor, minutes) => g.submitProposal({ effects: [{ op: 'take', actor, place: FIELD, stock: 'mat_oat', method: 'hmethod_reap', effortMinutes: minutes }] });
@@ -114,7 +119,7 @@ test('野生柴堆：取走一半后按季节逻辑斯蒂再生（夏远多于�
   const g1 = remOf();
   ticks(g, 280, 310);
   const winter = remOf() - g1;
-  const gr = (d) => seasonAt(g.engine, g.state, 'loc_bs', d * DAY).value.growth;
+  const gr = growthOn;
   const ratio = Number(summer) / Number(winter);
   assert.ok(Math.abs(ratio / (gr(115) / gr(295)) - 1) < 0.01, `夏冬增量比 ${ratio}，两季 growth 比 ${gr(115) / gr(295)}`);
   // 逐年：增量 ≈ 年增长率 × 存量 × (1 − 存量 ÷ 承载量)，十年内只增不减、不超承载量。
@@ -134,6 +139,7 @@ test('野生柴堆取到 0：之后推进十年仍是 0，没有迁入就不会�
   ticks(g, 0, 3600);
   assert.equal(total(g, 'loc_bs', 'res_mat_oak'), 0);
   assert.equal(stockTakeAvailable(g.engine, g.state, WOOD), 0);
+  assert.equal(record(g, 'loc_bs').rem, '0', '连零头也没攒：0 处没有任何增量（整数余数恒为 0）');
 });
 
 test('零技能直取：本聚落田里熟了粮，没手艺的村民在市集见到求购后去田里取到够交货，应单卖给买主；田没熟不取', async () => {
@@ -178,6 +184,24 @@ test('零技能直取：本聚落田里熟了粮，没手艺的村民在市集�
   assert.ok(gathered >= 1 && gathered < 20, `取了 ${gathered} 次后停下`);
   assert.ok(total(g, worker, 'res_oats') > held, '手上的粮多了');
   assert.equal(supplyStep(g.engine, g.state, worker, orders), null, '够了就停');
+  // 应单成交：带着采来的粮回市集，买主挂 30 件、出 3 枚铜钱的新单；村民自己拿主意（生产的应单路径）就把粮卖给买主，工钱恰是买主出的数。
+  walk(g, worker, market);
+  walk(g, buyer, market);
+  const coins = (id) => accountsOf(g.engine, g.state, id).filter((a) => a.resource.startsWith('res_coin')).reduce((n, a) => n + a.balance, 0);
+  const bid = 3;
+  const before = { oats: total(g, buyer, 'res_oats'), earned: coins(worker), paid: coins(buyer) };
+  tx(g, (t) => {
+    const from = accountsOf(g.engine, g.state, buyer).find((a) => a.resource.startsWith('res_coin') && a.balance >= bid).account;
+    const wantTo = accountsOf(g.engine, g.state, buyer).find((a) => a.resource === 'res_oats' && a.purpose === 'purpose_general')?.account ?? openAccount(g.engine, g.state, buyer, { kind: 'res_oats' }, 'purpose_general', t);
+    postOffer(g.engine, g.state, { from, qty: bid, wantTo, wantQty: 30, expiresAtMinute: clockMinute(g.engine, g.state) + 1000 }, t);
+  });
+  const sales = tradeRecords(g.engine, g.state).length;
+  decide(g.engine, g.state, worker, clockMinute(g.engine, g.state));
+  const sold = tradeRecords(g.engine, g.state).slice(sales);
+  assert.equal(sold.length, 1, '成交了一笔');
+  assert.equal(total(g, buyer, 'res_oats') - before.oats, 30, '买主拿到 30 件粮');
+  assert.equal(coins(worker) - before.earned, bid, '工钱就是买主出的数，没有别的来源');
+  assert.equal(before.paid - coins(buyer), bid, '钱从买主出');
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
 });
 
@@ -196,4 +220,28 @@ test('饿了的人把熟粮田当取用点算：不装容器、背着走——�
   const vessel = { id: 'item_clay_pot', kind: 'item' };
   assert.equal(vesselHolds(g.engine, g.state, vessel, d), 0, '散装固体不进容器');
   assert.ok(drawnRoom(g.engine, g.state, who, d) > 1000, '余量看负重：一个人背得动好几公斤');
+});
+
+test('生长记录进 saveDigest：改动一块田的生长记录或野生再生余数，摘要就变（排除出摘要则此条变红）', async () => {
+  const dir = root('digest-');
+  const { g } = await openWorld(dir);
+  assert.equal(g.advance(DAY).ok, true);
+  const d0 = saveSlot(g, 0).saveDigest;
+  tx(g, (t) => writePath(g.state, g.engine.P.growth(FIELD), { phase: 'growing', milli: record(g, FIELD).milli + 1 }, t));
+  const d1 = saveSlot(g, 0).saveDigest;
+  assert.notEqual(d1, d0, '农田生长进度进摘要');
+  tx(g, (t) => writePath(g.state, g.engine.P.growth('loc_bs'), { rem: String(BigInt(record(g, 'loc_bs').rem) + 1n) }, t));
+  assert.notEqual(saveSlot(g, 0).saveDigest, d1, '野生再生余数进摘要');
+});
+
+test('野生再生：有种子（别处迁来的少量存量，迁入未建，这里用账本来源 src_regrow 入一笔代替）从种子起照常长；没有种子就是 0 不长', async () => {
+  const { g } = await openWorld(root('seed-'));
+  tx(g, (t) => postStockTake(g.engine, g.state, { ...WOOD, qty: stockTakeAvailable(g.engine, g.state, WOOD), holder: 'loc_bs', reason: 'verb_take' }, t));
+  assert.equal(total(g, 'loc_bs', 'res_mat_oak'), 0);
+  const account = accountsOf(g.engine, g.state, 'loc_bs').find((a) => a.resource === 'res_mat_oak').account;
+  const SEED = 10;
+  tx(g, (t) => post(g.engine, g.state, { legs: [{ source: 'src_regrow', resource: 'res_mat_oak', qty: BigInt(SEED) }, { account, delta: BigInt(SEED) }], reason: 'verb_grow' }, t));
+  ticks(g, 0, 3600);
+  const end = total(g, 'loc_bs', 'res_mat_oak');
+  assert.ok(end > SEED && end <= PLACE.loc_bs.floraM3, `十年后 ${end}（种子 ${SEED}）`);
 });

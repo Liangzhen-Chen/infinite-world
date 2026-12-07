@@ -7,7 +7,7 @@
 //   记进 minds.<本人>.orders（资源 → 见到的未满足件数）；集日带着这种货到了市集、已经没人求购即忘掉。只在没有感觉到的需要时备货：缺料先拿自家放着的，
 //   再去原料堆取（take），到作坊一批一批做（craft），够交货且自家仍不缺就停；背不动即停。赶集与成交走 mind.mjs 的上市与 trade-mind.mjs 的应单。
 // 零技能直取（李白 12-06 线 2 裁定）：没有配方也行——本聚落的原料堆上直接取得到的货（柴火、陶土、熟了的田里的粮食等，按堆与 take 的取用方法读，不要技能）就算成品，备货赶集同一条路径：
-//   记下见到的求购、去堆上取到够交货再多一件、集日带去应单；工钱仍是买主的出价（trade-mind.mjs#bidTotal），这里不设任何价与工时。田里还没熟、堆已空，走到现场才知道（同 sourcesOf）。
+//   记下见到的求购、去堆上取到够交货、集日带去应单；工钱仍是买主的出价（trade-mind.mjs#bidTotal），这里不设任何价与工时。野生堆空没空走到现场才知道；农田里庄稼没熟或收光的不去（阶段性简化，见 sourcesOf 与 regrowth.mjs#isCropPlot）。
 // 不认任何配方、物品、工具、场所代号：全按配方表与设施类型表读。
 import { KernelError } from '../../kernel/errors.mjs';
 import { ruleValue } from '../load/registry.mjs';
@@ -179,14 +179,14 @@ function homeTown(engine, state, id) {
 }
 
 /**
- * 本聚落里能取到这种物品的原料堆（走得到的，按路上分钟、地点代号排）。只限本人常住聚落，只看哪儿有哪种材料，不读还剩多少（野生堆枯没枯走到现场取了才知道；农田里的庄稼熟没熟、剩多少看得见，没熟或收光的田不算）。
+ * 本聚落里能取到这种物品的原料堆（走得到的，按路上分钟、地点代号排）。只限本人常住聚落，只看哪儿有哪种材料，不读还剩多少（野生堆枯没枯走到现场取了才知道；农田里的庄稼熟没熟、剩多少按真值直读，没熟或收光的田不算——阶段性简化，退场条件见 regrowth.mjs#isCropPlot）。
  * 阶段性简化（总纲 1.3.3；李白 12-03 裁定）：常住即知本聚落的原料堆。原因与前置依赖：居民初始记忆、传闻、外来者探索系统未建；退场里程碑：建成后改为建档时把本聚落公共地标写进本人记忆。
  * @param {WorkEngine} engine @param {object} state @param {string} id @param {string} town @param {string} item */
 function sourcesOf(engine, state, id, town, item) {
   const product = resourceOfItem(engine, item);
   return placesOf(engine, state, town).flatMap((place) => {
     const d = drawnAt(engine, state, place).find((x) => x.product === product && !x.matter.needsContainer);
-    // 农田里庄稼熟没熟、还剩多少是看得见的：没熟或收光的田不去（不白跑）；野生堆枯没枯仍走到现场才知道。
+    // 农田：庄稼熟没熟、剩多少按真值直读，没熟或收光的田不算（阶段性简化，退场条件见 regrowth.mjs 头注 ⑤ 与 #isCropPlot）；野生堆枯没枯仍走到现场才知道。
     if (d !== undefined && isCropPlot(engine, state, place) && heapAvailable(engine, state, place, d) < 1n) return [];
     const minutes = d === undefined ? null : minutesTo(engine, state, id, place);
     return d === undefined || minutes === null ? [] : [{ place, d, minutes }];
