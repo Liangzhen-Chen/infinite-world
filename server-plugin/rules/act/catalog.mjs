@@ -693,7 +693,7 @@ function notesOf(engine, state, row, actor) {
  * 默认量（李白 12-06 批 B2）：数值槽声明了 suggest 时，按所依赖的 code 槽的每个候选给一个合理的一次量（物品与存量的「一餐」「一饮」：身体吸收得了的、胃装得下的、现有的取最少，
  * 压得最重的需要优先；ingest.mjs#servingFor，与居民自己拿主意用的同一份），界面据所选候选预填。给不出（不对任何需要有用、人不在场）的为 null，界面退回槽的下限。
  * 依赖一个自己账户槽：每个候选一项；依赖（地点表槽，存量表槽）：每个地点候选 × 存量候选。值总是整数矩阵 values[第一个槽的候选下标][第二个槽的候选下标 | 0]。
- * @param {{id: string, slots: ReadonlyArray<any>}} row @param {string | null} actor
+ * @param {{id: string, slots: ReadonlyArray<{name: string, suggest?: {kind: string, from: readonly string[]}}>}} row @param {string | null} actor
  * @returns {Record<string, {by: string[], values: Array<Array<number | null>>}> | null}
  */
 function suggestOf(engine, state, row, actor) {
