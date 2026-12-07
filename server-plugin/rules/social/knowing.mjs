@@ -70,11 +70,11 @@ const PARAMS_MEMO = 'rules/social/knowing.mjs#params';
 
 /**
  * 本人知情库的全部条目（主体 → 各面原样，按主体代号排；含已忘未清的）。只在 knowing.<本人> 被写时重算。
- * @param {KnowingEngine} engine @param {object} state @param {string} who @returns {ReadonlyArray<{subject: string, facts: Readonly<Record<string, Fact>>}>}
+ * @param {KnowingEngine} engine @param {object} state @param {string} who @returns {ReadonlyArray<{subject: string, facts: Readonly<Record<string, unknown>>}>}
  */
 function entriesOf(engine, state, who) {
   return stateMemo(state, engine, [ENTRIES_MEMO, who], () => Object.freeze(matchPaths(engine, state, engine.P.knowing(who, who).pattern, { 0: who })
-    .map(({ keys, value }) => Object.freeze({ subject: String(keys[1]), facts: /** @type {Readonly<Record<string, Fact>>} */ (value) }))), [[KNOWING, who]]);
+    .map(({ keys, value }) => Object.freeze({ subject: String(keys[1]), facts: Object(value) }))), [[KNOWING, who]]);
 }
 const ENTRIES_MEMO = 'rules/social/knowing.mjs#entriesOf';
 const KNOWING = 'knowing';
@@ -91,10 +91,17 @@ export function fresh(engine, f, at) {
  */
 const pack = (f) => ({ v: f.v, got: f.got, via: f.via, ...(f.at === f.got ? {} : { at: f.at }), ...(f.n === 0 ? {} : { n: f.n }), ...(f.from === undefined ? {} : { from: f.from }) });
 
-/** 紧凑形还原成一条知情。 @param {any} r @returns {Fact} */
-const unpack = (r) => Object.freeze({ v: r.v, at: r.at ?? r.got, got: r.got, via: r.via, n: r.n ?? 0, ...(r.from === undefined ? {} : { from: r.from }) });
+/** 紧凑形还原成一条知情。 @param {unknown} raw @returns {Fact} */
+function unpack(raw) {
+  const r = Object(raw);
+  const got = Number(r.got);
+  return Object.freeze({ v: r.v, at: r.at === undefined ? got : Number(r.at), got, via: String(r.via), n: r.n === undefined ? 0 : Number(r.n), ...(r.from === undefined ? {} : { from: String(r.from) }) });
+}
 
-/** 本人记着的关于 subject 的全部面（紧凑形原样，含已忘未清的；没有即空）。 @param {KnowingEngine} engine @param {object} state @param {string} who @param {string} subject @returns {Readonly<Record<string, Fact>>} */
+/** 知情内容里的一张表（键 → 串，如资源 → 件数串）。读的一方按串用，不强转类型。 @param {unknown} v @returns {Record<string, string>} */
+export const textsOf = (v) => Object.fromEntries(Object.entries(Object(v)).map(([k, x]) => [k, String(x)]));
+
+/** 本人记着的关于 subject 的全部面（紧凑形原样，含已忘未清的；没有即空）。 @param {KnowingEngine} engine @param {object} state @param {string} who @param {string} subject @returns {Readonly<Record<string, unknown>>} */
 const stored = (engine, state, who, subject) => Object(readPath(state, engine.P.knowing(who, subject)) ?? {});
 
 /**

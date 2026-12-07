@@ -26,7 +26,7 @@ import { pieceRelief } from '../status/ingest.mjs';
 import { perceivedAt8 } from '../status/urge.mjs';
 import { resourceOfItem } from '../social/outfit.mjs';
 import { believedDraws } from '../social/observer.mjs';
-import { ASPECT, recallAll } from '../social/knowing.mjs';
+import { ASPECT, recallAll, textsOf } from '../social/knowing.mjs';
 import { accountsOf, carriedBulk, isMedium, isPiece, isSpendable, lotSpot, openAccount, parseAccount, physicalItemOf, minQty, countNumber, readQty } from './ledger.mjs';
 import { tradeRecords, tradeWindow, whereOf } from './trade.mjs';
 import { inputGroups, outputRows } from '../item/craft.mjs';
@@ -222,7 +222,7 @@ function sought(engine, state, id, resource) {
 
 /** 本人与本人知道的家人记着的扑空（挑去没卖掉的货：资源 → 余量串），各一份。 @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @returns {Array<Record<string, string>>} */
 export function stallsOf(engine, state, id, at) {
-  const own = recallAll(engine, state, id, ASPECT.stall, at).map((x) => /** @type {Record<string, string>} */ (Object(x.fact.v)));
+  const own = recallAll(engine, state, id, ASPECT.stall, at).map((x) => textsOf(x.fact.v));
   return [...own, ...householdView(engine, state, id, at).kin.flatMap((k) => (k.report === null ? [] : [k.report.stall]))];
 }
 

@@ -1131,6 +1131,9 @@ export function accountsOf(engine, state, holderId) {
 const ACCOUNTS_MEMO = 'rules/economy/ledger.mjs#accountsOf';
 const ACCOUNTS_INPUTS = Object.freeze([Object.freeze(['accounts', GRAMMAR_TOKENS.wildcard])]);
 
+/** 一个持有人账户的缓存依赖（别的模块按某人的账户缓存派生值时用；账户键只在本模块里点名）。 @param {string} holderId @returns {ReadonlyArray<ReadonlyArray<string>>} */
+export const accountInputs = (holderId) => inputsFor(ACCOUNTS_INPUTS, holderId);
+
 /** accountsOf 的取值（不缓存）。 @param {LedgerEngine} engine @param {LedgerState} state @param {string} holderId @returns {ReturnType<typeof accountsOf>} */
 function listAccounts(engine, state, holderId) {
   /** @type {Array<Readonly<{account: string, purpose: string, resource: string, key: string, balance: bigint}>>} */

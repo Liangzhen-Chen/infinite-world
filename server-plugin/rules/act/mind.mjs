@@ -30,11 +30,11 @@ import { fixedDivide8, fixedMultiply8, fixedUnits8 } from '../../kernel/det-math
 import { ruleValue } from '../load/registry.mjs';
 import { terminated } from '../body/action-capacity.mjs';
 import { supplyOf } from '../body/edible.mjs';
-import { accountsOf, isPiece, isSpendable, lotSpot, openAccount, parseAccount, physicalItemOf, post, takePairs, transfer, countNumber, minQty, readQty } from '../economy/ledger.mjs';
+import { accountInputs, accountsOf, isPiece, isSpendable, lotSpot, openAccount, parseAccount, physicalItemOf, post, takePairs, transfer, countNumber, minQty, readQty } from '../economy/ledger.mjs';
 import { governorOf } from '../polity/govern.mjs';
 import { placeChainOf, placeOf } from '../place/zone.mjs';
 import { atHand, atOwnHome } from '../place/reach.mjs';
-import { ASPECT, VIA, learn, recall, recallAll, sweep, witness } from '../social/knowing.mjs';
+import { ASPECT, VIA, learn, recall, recallAll, sweep, textsOf, witness } from '../social/knowing.mjs';
 import { believedDraws, commonKnowledge, marketBelief, observe } from '../social/observer.mjs';
 import { HOLDING_INPUTS } from '../social/holdings.mjs';
 import { stateMemo } from '../../kernel/memo.mjs';
@@ -445,7 +445,7 @@ function begin(engine, state, id, effects, at) {
 function knownOf(engine, state, id, at) {
   /** @type {Known} */
   const known = { ...tapsKnown(engine, state, id), ...homeKnown(engine, state, id, at) };
-  for (const { subject, fact } of recallAll(engine, state, id, ASPECT.tries, at)) known[subject] = { ...known[subject], .../** @type {Record<string, Memory>} */ (fact.v) };
+  for (const { subject, fact } of recallAll(engine, state, id, ASPECT.tries, at)) known[subject] = { ...known[subject], ...memoriesOf(fact.v) };
   return known;
 }
 
@@ -457,9 +457,9 @@ function homeKnown(engine, state, id, at) {
   // 精确依赖：本人的账户与实体（在不在家）、持有边、本人知情库（记得的家里），家户的账户（在家时现看）。
   return stateMemo(state, engine, [HOME_MEMO, id, at], (also) => {
     const house = householdOf(engine, state, id).house;
-    if (house !== null) also(['accounts', house]);
+    if (house !== null) for (const path of accountInputs(house)) also(path);
     return Object.freeze(buildHomeKnown(engine, state, id, at));
-  }, [...HOLDING_INPUTS, ['accounts', id], ['created', id], ['knowing', id]]);
+  }, [...HOLDING_INPUTS, ...accountInputs(id), ['created', id], ['knowing', id]]);
 }
 const HOME_MEMO = 'rules/act/mind.mjs#homeKnown';
 
@@ -554,7 +554,7 @@ function heardOf(engine, state, id, market, at) {
 /** 照本人此刻在市集上看到的更新记着的求购（work-mind.mjs#ordersSeen，记进知情库 orders 面），返回最新的。 @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @param {string} market @param {ReadonlyArray<Course>} courses @returns {Record<string, string>} */
 function noteOrders(engine, state, id, at, market, courses) {
   const had = recall(engine, state, id, market, ASPECT.orders, at);
-  const before = /** @type {Record<string, string>} */ (had?.v ?? {});
+  const before = had === null ? {} : textsOf(had.v);
   const next = ordersSeen(engine, state, id, market, at, courses, before);
   if (canonical(next) === canonical(before)) return next;
   write(engine, state, id, (tx) => {
@@ -778,6 +778,12 @@ function triesChanges(known, stored) {
   });
 }
 
+/** 知情库里记着的 tries 面还原成需要 → 成败（逐项转型，不强转）。 @param {unknown} v @returns {Record<string, Memory>} */
+const memoriesOf = (v) => Object.fromEntries(Object.entries(Object(v)).map(([need, raw]) => {
+  const m = Object(raw);
+  return [need, { item: String(m.item), won: Number(m.won), lost: Number(m.lost), ...(m.stuck === undefined ? {} : { stuck: Number(m.stuck) }) }];
+}));
+
 /** 去过几回（成 + 没成）。 @param {Record<string, Memory> | null | undefined} v */
 const visits = (v) => Object.values(v ?? {}).reduce((n, x) => n + x.won + x.lost, 0);
 
@@ -789,7 +795,7 @@ function writeTries(engine, state, id, changes, at, tx) {
   for (const { place, v } of changes) {
     if (v === null) { learn(engine, state, id, place, ASPECT.tries, null, tx); continue; }
     const had = recall(engine, state, id, place, ASPECT.tries, at);
-    const went = had === null || visits(v) !== visits(/** @type {Record<string, Memory>} */ (had.v));
+    const went = had === null || visits(v) !== visits(memoriesOf(had.v));
     learn(engine, state, id, place, ASPECT.tries, went ? { v, at, got: at, via: VIA.did, n: had === null ? 0 : had.n + 1 } : { ...had, v }, tx);
   }
 }

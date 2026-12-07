@@ -190,7 +190,7 @@ export function priceBeliefs(engine, state, who, resource, medium, at) {
   const trades = recallEvery(engine, state, who, at).filter((x) => x.aspect.startsWith(`${ASPECT.trade}.`)).flatMap(({ fact }) => {
     const v = Object(fact.v);
     if (v.atMinute <= from) return [];
-    const legs = /** @type {Array<{giver: string, resource: string, qty: string}>} */ (v.legs);
+    const legs = Array.from(Object(v.legs), (l) => ({ giver: String(Object(l).giver), resource: String(Object(l).resource), qty: String(Object(l).qty) }));
     const goods = legs.find((l) => l.resource === resource);
     const money = legs.find((l) => l.resource === medium);
     if (goods === undefined || money === undefined) return [];
