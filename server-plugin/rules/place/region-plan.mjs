@@ -130,43 +130,48 @@ function rectsConnected(rs) {
   return rs.every((_, i) => find(i) === find(0));
 }
 
-// 二叉最小堆（类型化数组）：元素是打包整数 d2 × 区格数 + 次序号（次序号 = (x − x0) × cellsY + (y − y0)，即按 (x, y) 字典序的区格序），
-// 按整数大小小者先出，等价于按 (到种子距离平方, x, y) 字典序；打包值须落在 2⁵³ 内（planRegions 入口核外包框，超限拒收）。空堆 pop 得 −1。
-class PackedHeap {
-  constructor() { this.a = new Float64Array(1); this.n = 0; }
-  /** @param {number} v */
-  push(v) {
-    let a = this.a;
-    if (this.n === a.length) { const b = new Float64Array(a.length + a.length); b.set(a); this.a = b; a = b; }
+// 二叉最小堆（两条类型化数组并排）：元素是 (d2, order) 两个安全整数，d2 = 到种子距离平方，order = 次序号 (x − x0) × cellsY + (y − y0)（按 (x, y) 字典序的区格序）；
+// 按 (d2, order) 字典序小者先出，即按 (到种子距离平方, x, y) 字典序。两项分开存、逐项比，不再打成一个整数（旧打包键 d2 × 区格数 + 次序号 已占 2⁵³ 的 68%，
+// 外包框边长再扩约一成即溢出；12-06 盲审 Q2-7）。两项各自只须是安全整数（planRegions 入口核）。空堆 pop 得 −1，否则得出堆元素的 order。
+export class PairHeap {
+  constructor() { this.d = new Float64Array(1); this.o = new Float64Array(1); this.n = 0; }
+  /** @param {number} d2 @param {number} order */
+  push(d2, order) {
+    if (this.n === this.d.length) {
+      const d = new Float64Array(this.n + this.n); d.set(this.d); this.d = d;
+      const o = new Float64Array(this.n + this.n); o.set(this.o); this.o = o;
+    }
+    const { d, o } = this;
     let i = this.n;
     this.n += 1;
     while (i > 0) {
       const p = (i - 1) >> 1;
-      if (a[p] <= v) break;
-      a[i] = a[p];
+      if (d[p] < d2 || (d[p] === d2 && o[p] <= order)) break;
+      d[i] = d[p]; o[i] = o[p];
       i = p;
     }
-    a[i] = v;
+    d[i] = d2; o[i] = order;
   }
   /** @returns {number} */
   pop() {
     if (this.n === 0) return NONE;
-    const a = this.a;
-    const top = a[0];
+    const { d, o } = this;
+    const top = o[0];
     this.n -= 1;
     const n = this.n;
     if (n > 0) {
-      const v = a[n];
+      const vd = d[n];
+      const vo = o[n];
       let i = 0;
       for (;;) {
         let c = i + i + 1;
         if (c >= n) break;
-        if (c + 1 < n && a[c + 1] < a[c]) c += 1;
-        if (a[c] >= v) break;
-        a[i] = a[c];
+        if (c + 1 < n && (d[c + 1] < d[c] || (d[c + 1] === d[c] && o[c + 1] < o[c]))) c += 1;
+        if (d[c] > vd || (d[c] === vd && o[c] >= vo)) break;
+        d[i] = d[c]; o[i] = o[c];
         i = c;
       }
-      a[i] = v;
+      d[i] = vd; o[i] = vo;
     }
     return top;
   }
@@ -206,8 +211,8 @@ export function planRegions(input) {
     const okBox = [box.x0, box.y0, box.cellsX, box.cellsY].every(isInt) && box.cellsX >= 1 && box.cellsY >= 1;
     const total = okBox ? box.cellsX * box.cellsY : 0;
     const maxD2 = (box.cellsX - 1) * (box.cellsX - 1) + (box.cellsY - 1) * (box.cellsY - 1);
-    // 生长堆的打包键 = 到种子的距离平方 × 区格数 + 次序号，须是安全整数；外包框大到装不下即拒收（不降级、不静默放过）。
-    if (!okBox || !isInt(total) || !isInt((maxD2 + 1) * total)) { err('E-DIM-DOMAIN-RANGE', sp.root, `grid space ${sp.w} box must be integers and small enough for the partition heap keys (squared distance x cell count within 2^53)`); continue; }
+    // 生长堆的两项（到种子的距离平方、次序号 < 区格数）各须是安全整数；外包框大到装不下即拒收（不降级、不静默放过）。
+    if (!okBox || !isInt(total) || !isInt(maxD2)) { err('E-DIM-DOMAIN-RANGE', sp.root, `grid space ${sp.w} box must be integers and small enough for the partition heap (squared distance and cell count each within 2^53)`); continue; }
     /** @type {string[]} */
     const ids = [sp.root];
     const plan = { w: sp.w, box, total, ids, owner: new Int32Array(total) };
@@ -347,19 +352,19 @@ export function planRegions(input) {
       targets.set(id, share > 0n ? share : 1n);
     }
     // 多源同步生长。堆里同一格可能被同一生长者从不同邻格各推一次（键相同），出堆时已被占的一律跳过，结果与只推一次相同。
-    /** @type {{id: string, sx: number, sy: number, me: number, heap: PackedHeap, target: bigint}[]} */
+    /** @type {{id: string, sx: number, sy: number, me: number, heap: PairHeap, target: bigint}[]} */
     const growers = [];
     for (const id of derived) {
       const s = seedOf.get(id);
       const target = targets.get(id);
-      if (s !== undefined && target !== undefined) growers.push({ id, sx: s.x, sy: s.y, me: Number(idx.get(id)), heap: new PackedHeap(), target });
+      if (s !== undefined && target !== undefined) growers.push({ id, sx: s.x, sy: s.y, me: Number(idx.get(id)), heap: new PairHeap(), target });
     }
     const queueNeighbors = (/** @type {typeof growers[0]} */ g, /** @type {number} */ x, /** @type {number} */ y) => {
       for (const [dx, dy] of NEIGHBORS_4) {
         const nx = x + dx;
         const ny = y + dy;
         if (!inBox(nx, ny) || owner[keyOf(nx, ny)] !== parentIndex || blocked.has(keyOf(nx, ny))) continue;
-        g.heap.push(((nx - g.sx) * (nx - g.sx) + (ny - g.sy) * (ny - g.sy)) * total + (nx - x0) * cellsY + (ny - y0));
+        g.heap.push((nx - g.sx) * (nx - g.sx) + (ny - g.sy) * (ny - g.sy), (nx - x0) * cellsY + (ny - y0));
       }
     };
     for (const g of growers) queueNeighbors(g, g.sx, g.sy);
@@ -367,8 +372,7 @@ export function planRegions(input) {
       moved = false;
       for (const g of growers) {
         if (BigInt(Number(count.get(g.id))) >= g.target) continue;
-        for (let top = g.heap.pop(); top !== NONE; top = g.heap.pop()) {
-          const m = top % total;
+        for (let m = g.heap.pop(); m !== NONE; m = g.heap.pop()) {
           const x = x0 + (m - (m % cellsY)) / cellsY;
           const y = y0 + (m % cellsY);
           const k = keyOf(x, y);

@@ -265,11 +265,17 @@
 - 阶段性简化（总纲 1.3.3）：① 粮田与林野暂作无主公地，退场里程碑 = 地权落地（持有关系接上地块）；② 不扣土壤肥力、不模拟播种与田间管理，退场里程碑 = 总纲 4.4 立体格肥力账落地；③ 作物发育与野生再生只读 season.growth（出处 _vocab.json season 词表，太原 1991–2020，growth 已含 ≥5℃ 积温；warmth 同源不叠加，wetness 无土壤水分账本），退场条件 = envTemp 与土壤含水量账本建成（总纲 4.4 第 1 条）；④ 开局回溯在 at>=0 截断（春分开局进度 0 客观正确），退场条件 = 开局历史预跑（总纲 8.3 historyYears>0）或 time_env 支持负分钟；⑤ 没熟或收光的田居民按真值看得见、不去，退场条件 = state.knowing 主观知情库与 observer 投影落地（总纲 6.1、阶段三、G-08）。
 - 已知后果（实跑数据待补）：开局即春分，首季粮约第 4 个月才熟；开局 30 天口粮之后到成熟前的缺口，由其他野生食源（鱼、野菜；未接入）补，本单不凑参数。白石镇与 wt 无粮田，要向有田的村子买粮（城乡分工，不造田）。
 
+## 长局与扩图基础设施加固（分支 feat/longrun-infra，PR #128，12-06 盲审 Q2-1、Q2-7，李白裁定甲）
+
+- 机制：Q2-7 区域划分生长堆改双数组 (d², 次序号) 字典序、区域烘焙按格空间 w 分派；Q2-1 输入永久保留、派生事件按段封存加链式摘要、按 rules.saveLayout.logWindowEntries 裁去旧段正文、存档摘要改各片摘要的摘要。
+- 阶段性简化（总纲 1.3.3）：① 地表格空间暂取号最小的那个（rules/place/heightfield.mjs#bakeHeightfield 的 regions.spaces[0]），高度场只建它，其余格空间（地下、室内）的地表高、层号、地类一律 null；原因 = 当前只有单一地表格空间；退场条件 = 阶段 4a 立体格、多空间立卡时改由 gridSpaces 数据显式声明地表空间并拆掉 spaces[0]，按格空间各建地形；② 超限导出包仍 gzip（kernel/save.mjs#packExport），退场条件 = 分片流式导出导入落地，或实测整包稳定小于 rules.host.saveImportMaxBytes。
+- 后续小收口（PR #128 第 1 轮审查建议，李白裁定不在本单做）：① 「地表 = 号最小的格空间」改由 world/ontology/dimensions/place.json 的 gridSpaces 行声明（冲突敏感文件，串行改）；② caps.bakes.grid 统一只收数组（需改约 28 个测试的 caps 写法，含 4 个验收目录，按 CLAUDE.md §4.2 须审批；李白裁定维持现状），现由 rules/load/mount.mjs 入口规整成数组、bakeRegions 只收数组。
+
 ## 主观知情库 state.knowing 最小闭环（分支 feat/knowing-min-loop，李白 12-07 线 6 裁定，亮圳 a 方案一）
 
-- [ ] 步1 offers.mjs 收「open 且未到期」为一个共用函数，trade-mind / work-mind 各处改调；行为不变。
-- [ ] 步2 rules/social/knowing.mjs 唯一写者 + knowing.json 遗忘参数 + state-owners 分片；落位即记（placed）、拿主意补记、读时惰性遗忘、睡下清扫。
-- [ ] 步3 minds.known/demand/supply/orders/stall 全量迁入 knowing 后删除；拆 isCropPlot / drawnVisible / drawnHidden 直读旁路。
-- [ ] 步4 拆同户 8 处心灵感应：家户视图 = 本人自知 + 同在家时当面可见 + 知情库里家人碰面转述与离家前所见。
-- [ ] 步5 转述（同住家人在家碰面、当面成交双方，原样）；jobStands 远读改知情；玩家开局先验与菜单可见集、要约候选、目的地改经知情库；priceBeliefs 读口。
+- [x] 步1 offers.mjs 收「open 且未到期」为一个共用函数，trade-mind / work-mind 各处改调；行为不变。
+- [x] 步2 rules/social/knowing.mjs 唯一写者 + knowing.json 遗忘参数 + state-owners 分片；落位即记（placed）、拿主意补记、读时惰性遗忘、睡下清扫。
+- [x] 步3 minds.known/demand/supply/orders/stall 全量迁入 knowing 后删除；拆 isCropPlot / drawnVisible / drawnHidden 直读旁路。
+- [x] 步4 拆同户 8 处心灵感应：家户视图 = 本人自知 + 同在家时当面可见 + 知情库里家人碰面转述与离家前所见。
+- [x] 步5 转述（同住家人在家碰面、当面成交双方，原样）；jobStands 远读改知情；玩家开局先验与菜单可见集、要约候选、目的地改经知情库；priceBeliefs 读口。
 - [ ] 步6 改旧测试、补破坏用例与 G-08 孪生世界反证；耗时对照与 90 天长跑；开 PR 盯 CI。

@@ -13,7 +13,7 @@ import { runTransaction, txEmit, processInput } from '../../server-plugin/kernel
 import { canonical, setEntityProp, createEntity } from '../../server-plugin/kernel/storage.mjs';
 import { advance } from '../../server-plugin/kernel/scheduler.mjs';
 import { dim, dimOrNull, classRowsOf } from '../../server-plugin/kernel/dimensions.mjs';
-import { createLogBook, docOf, saveDigest } from '../../server-plugin/kernel/save.mjs';
+import { createLogBook, saveDigest } from '../../server-plugin/kernel/save.mjs';
 import { replayApply } from '../../server-plugin/kernel/load/save.mjs';
 import { clone } from '../../server-plugin/kernel/bytes.mjs';
 import { controlledEntities } from '../../server-plugin/rules/social/control.mjs';
@@ -157,7 +157,7 @@ test('推进事件：advance 各步钩子经 txEmit 发出的事件随该步提�
   assert.equal(r.ok, true, JSON.stringify(r));
   const ticks = book.entries.filter((e) => e.verb === 'verb_fix0b_tick');
   assert.deepEqual(ticks.map((e) => [e.seq, e.ok, e.payload.minutes]), [[r.seq, true, step], [r.seq, true, step], [r.seq, true, 1]]);
-  const loaded = { manifest: { saveDigest: saveDigest(engine, docOf(engine, g.state, book)) }, snapshot: { atEntry: 0, state: start }, book };
+  const loaded = { manifest: { saveDigest: saveDigest(engine, g.state, book) }, snapshot: { atEntry: 0, state: start }, book };
   const back = replayApply(engine, loaded);
   assert.equal(canonical(back.logBook.entries), canonical(book.entries));
 });
