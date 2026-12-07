@@ -15,6 +15,7 @@
 //   到了市集没卖出去，按带去的每样货记下当时的余量（minds.<本人>.stall：资源 → 件数），自家有人记着某样不低于此刻余量的扑空，那一样就先不挑去（那人下一次睡下即忘）。补不了需要、手上有钱又无事可做的，走去市集挂求购单。
 // 归户（李白 12-04）：回到自己住处，随身的吃用货（留下要挑去卖的富余）转给家户放在家里（bringHome），否则买来的盐只有买主自己够得着；
 // 带着这样的货在外头又没别的事就回家（homeTrip）。家里没钱的人缺着、全户没有的，有钱的家里人算进自己要买的（withDependents）。
+// 安顿（李白线 11）：在自己住处、定下的是去睡或没事可做时，把随身的容器连盛着的东西放下（unload）；出门要用时照打水、做工、赶集前那几步再拿起。
 // 缺件与备货（李白 12-03 城乡回流①）：缺着器物（trade-mind.mjs#lacksOf）又没有感觉到的需要时，集日去市集挂求购单；有手艺的人集日去市集看看，
 //   见到的求购记在 minds.<本人>.orders，照它备货（work-mind.mjs），集日带去应单。吃喝睡永远排在前面。
 // 只有开局安置的居民有这份记录；玩家的化身由玩家拿主意，没有记录，不按“是不是玩家”分支。代码不认任何动作、物品、地点、需要或材料代号。
@@ -43,6 +44,7 @@ import { perceivedAt8, stageMarks8 } from '../status/urge.mjs';
 import { walkMinutes } from '../travel/walk.mjs';
 import { unslowedPieces } from '../travel/trip.mjs';
 import { openBook } from '../economy/offers.mjs';
+import { putAway } from '../place/stow.mjs';
 import { buyFromAsks, goodsSpare, hasMedium, isMedium, lacksOf, needsToBuy, reconcileAsks, reconcileBids, sellSurplus, sightedAt, tradedAt } from '../economy/trade-mind.mjs';
 import { householdOf, marketDay, marketOf, pantryOf } from '../economy/surplus.mjs';
 
@@ -304,6 +306,7 @@ function decideOnce(engine, state, id, at, bank) {
     job = null;
   }
   for (const { o } of ranked) {
+    if (o.effects[0].op === 'sleep') unload(engine, state, id, job);
     const started = startActivity(engine, state, { actor: id, effects: o.effects }, id);
     if (!started.ok) {
       if (terminated(engine, state, id).ok) return [...events, ...started.events];
@@ -327,6 +330,18 @@ function decideOnce(engine, state, id, at, bank) {
     ?? homeTrip(engine, state, id, at, courses);
   if (errand !== null) {
     const started = startActivity(engine, state, { actor: id, effects: errand }, id);
+    if (started.ok) {
+      remember(engine, state, id, { known, goal: null, wake: null, job });
+      trade(Number(readPath(state, P.activities_due(id)) ?? at));
+      return [...events, ...started.events];
+    }
+    if (terminated(engine, state, id).ok) return [...events, ...started.events];
+  }
+  // 没事可做而人在家：先把锅罐放下，放完再想（背着它们挑不动的货这时才挑得动）。
+  const put = unload(engine, state, id, job);
+  if (put > 0) {
+    const { minutes } = Object(ruleValue(engine.docData, 'social', 'stow'));
+    const started = startActivity(engine, state, { actor: id, effects: [{ op: 'time', minutes: Number(minutes) * put }] }, id);
     if (started.ok) {
       remember(engine, state, id, { known, goal: null, wake: null, job });
       trade(Number(readPath(state, P.activities_due(id)) ?? at));
@@ -412,6 +427,31 @@ function sawAtHome(engine, state, ids, here) {
   if (stale.length === 0) return;
   const r = runTransaction(engine, state, (tx) => { for (const { m, known } of stale) writePath(state, engine.P.minds_known(m), known, tx); });
   if (!r.ok) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `memories of ${stale.map((x) => x.m).join()} cannot be written: ${String(r.code)}`);
+}
+
+/**
+ * 在自己住处安顿下来：随身的容器（认物品的容器组件类，锅、罐、袋一视同仁）连里面盛的放在脚下，有家户的交给家户，家里人都用得上。
+ * 穿戴着的、装着逐件物的放不了（stow 同一判）；记着有人求购、留着卖或接了单要交的散货器具不放。返回放下了几批。
+ * @param {MindEngine} engine @param {object} state @param {string} id @param {string | null} job @returns {number}
+ */
+function unload(engine, state, id, job) {
+  if (!atOwnHome(engine, state, id)) return 0;
+  const owner = householdOf(engine, state, id).house ?? id;
+  const keep = new Set([...forSale(engine, state, id), ...openBook(engine, state).filter((o) => o.id === job).map((o) => o.want.resource)]);
+  const vessels = accountsOf(engine, state, id).filter((a) => a.balance > 0n && isSpendable(engine, a.purpose) && lotSpot(engine, state, a.account) === null
+    && vesselOf(engine, state, a.account) !== null && (isPiece(engine, a.account) || !keep.has(a.resource)));
+  if (vessels.length === 0) return 0;
+  let put = 0;
+  const r = runTransaction(engine, state, (tx) => {
+    for (const a of vessels) {
+      const write = possible(() => putAway(engine, state, { actor: id, account: a.account, qty: a.balance, owner: String(owner) }));
+      if (write === null) continue;
+      write(tx);
+      put += 1;
+    }
+  });
+  if (!r.ok) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${id} cannot put things away at home: ${String(r.code)}`);
+  return put;
 }
 
 /** 常住处（homePlace 缺省即 null：无家可归者不当作出错）。 @param {MindEngine} engine @param {object} state @param {string} id @returns {string | null} */

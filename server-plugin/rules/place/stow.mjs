@@ -11,8 +11,8 @@
 //
 // 放下（put）：落点现在为空；行动者此刻任意可达的所在地点都能放（李白 12-06 批：超重在野外也要能放下才能再走），落点记为 zoneAt(位置)，物主不变；物须是实物（资源条目有 outfit.resourceItemField）。
 //   逐件物（实例批次）：其位置边须恰是 (行动者, carryKind) 一条，放下时把它关掉；穿在身上（先脱下）或装在别的容器里的（还没有取出的动作，勘误欠着）拒。
-//   容器：非空的不放（持有边里它是持有者的、或固定装载规则把取来的水装进了它，见 resource-field.mjs#drawnContainers，欠着）；散货容器同一规则按件。
-//   取用产物（takePairs 里的产物，如取来的水）不能散着放下（欠着）。
+//   容器：里面装着逐件物（持有边里它是持有者）的不放（欠着）；盛着取用产物的连内容物一起放下、一起拿起，同一事务、同一落点（盛了什么由 resource-field.mjs#vesselContents 现算，与装载同一规则）。
+//   取用产物（takePairs 里的产物，如取来的水）不能单独散着放下；单独拿起须随身容器还装得下。拿起放着的容器时它先装，同处同一物主的水装得下多少带走多少。
 // 拿起（pick）：落点非空；行动者所在地点 zoneAt 须等于落点的 zoneAt；逐件物重开 (行动者, carryKind) 边。
 //   放在同一地点的别人的货，只有对物主有持有边的（同户、授权）或物主已终止的才拿得起，其余 why_not_yours（mayTakeFrom 写明退场条件）；拿起即转到拿的人名下；别人随身带的拿不到。
 import { KernelError } from '../../kernel/errors.mjs';
@@ -23,13 +23,14 @@ import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { awake, can, terminated } from '../body/action-capacity.mjs';
 import { outfitRule } from '../social/outfit.mjs';
 import { SOCIAL, holdingsOf, holdersOf, openHolding, closeHolding, containingKinds } from '../social/holdings.mjs';
-import { LEDGER, accountsOf, isSpendable, lotSpot, openAccount, parseAccount, physicalItemOf, post, postPickup, takePairs, qtyOf, factQty, carriedBulk, lotCostBasis } from '../economy/ledger.mjs';
+import { LEDGER, accountsOf, isSpendable, isPiece, lotSpot, openAccount, parseAccount, physicalItemOf, post, postPickup, takePairs, transfer, qtyOf, factQty, carriedBulk, lotCostBasis, minQty } from '../economy/ledger.mjs';
 import { zoneAt } from './zone.mjs';
 import { withinReach, mayTakeFrom } from './reach.mjs';
-import { vesselHoldsDrawn } from './resource-field.mjs';
+import { lotAt, roomOnPerson, vesselContents } from './resource-field.mjs';
 
 /** 本文件读的 engine 字段：取用与装载要的（StockEngine）加持有写者要的（SocialEngine）。 @typedef {import('./resource-field.mjs').StockEngine & import('../social/holdings.mjs').SocialEngine} StowEngine */
-/** 一次存放的计划：谁、哪个账户（解析后）、几件、落点（放下是行动者此刻的格，拿起是 null）、要关或要开的持有边。 @typedef {{actor: string, holder: string, account: string, key: string, resource: string, purpose: string, balance: bigint, qty: bigint, spot: import('../economy/ledger.mjs').Spot | null, closeEdge: string | null, openCarry: {subject: string, kind: string} | null, move: boolean, reason: string, handler: string}} StowPlan */
+/** 要挪的一批货。 @typedef {{account: string, key: string, resource: string, purpose: string, balance: bigint, qty: bigint}} Lot */
+/** 一次存放的计划：谁、哪个账户（解析后）、几件、落点（放下是行动者此刻的格，拿起是 null）、要关或要开的持有边、容器里一起挪的内容物、放下后记在谁名下（缺省即本人）。 @typedef {Lot & {actor: string, holder: string, owner: string, contents: Lot[], spot: import('../economy/ledger.mjs').Spot | null, closeEdge: string | null, openCarry: {subject: string, kind: string} | null, move: boolean, reason: string, handler: string}} StowPlan */
 
 const STOW = 'stow';
 const STOW_FAMILY = 'stow_direction';
@@ -58,12 +59,22 @@ function isContainer(engine, state, item) {
 }
 
 /**
- * 放下一个容器件前核它是空的（见文件头）：逐件的容器看持有边与固定装载规则，散货容器这一批里要放的那几件（排在最后的 qty 件，其余件的装载次序不受影响）看固定装载规则。
+ * 这批容器盛着的取用产物具体是哪几批、各挪几件（盛了什么按装载规则现算，批次取同一处的、按账户串序扣）。
  * @param {StowEngine} engine @param {object} state @param {StowPlan} p @param {string | null} instance 逐件物的实例 id；散货为 null
+ * @returns {Lot[]}
  */
-function requireEmptyContainer(engine, state, p, instance) {
-  if (instance !== null && holdingsOf(engine, state, instance).length > 0) throw refuse(`${instance} still has things inside it, empty it before putting it down`, { reason: 'why_container_not_empty' });
-  if (vesselHoldsDrawn(engine, state, { holder: p.actor, account: p.account, balance: p.balance, qty: p.qty, instance })) throw refuse(`${instance ?? p.resource}: holds what was drawn into it, empty it before putting it down`, { reason: 'why_container_not_empty' });
+function contentsOf(engine, state, p, instance) {
+  const spot = lotSpot(engine, state, p.account);
+  const where = spot === null ? null : zoneAt(engine, state, spot);
+  const accounts = accountsOf(engine, state, p.holder).filter((a) => a.balance > 0n && lotAt(engine, state, a.account, where)).sort((a, b) => (a.account < b.account ? -1 : 1));
+  return [...vesselContents(engine, state, { holder: p.holder, account: p.account, balance: p.balance, qty: p.qty, instance }, spot !== null)].flatMap(([product, pieces]) => {
+    let left = pieces;
+    return accounts.filter((a) => a.resource === product).flatMap((a) => {
+      const qty = minQty(a.balance, left);
+      left -= qty;
+      return qty > 0n ? [{ account: a.account, key: a.key, resource: product, purpose: a.purpose, balance: a.balance, qty }] : [];
+    });
+  });
 }
 
 /** 这类物品穿在身上开哪种持有边（rules.social.outfit.placement 里 holder=self 且带 whenClass、且物品行挂该类的那一条）；穿不了即 null。 @param {StowEngine} engine @param {object} state @param {string} item @returns {string | null} */
@@ -135,8 +146,9 @@ const HANDLERS = {
       if (mine.length !== 1 || held.length !== 1) throw refuse(`${instance} is not simply carried (worn, or inside something), there is no way to take it off or out yet`, { reason: 'why_not_simply_carried' });
       closeEdge = mine[0].id;
     }
-    if (isContainer(engine, state, item)) requireEmptyContainer(engine, state, p, instance);
-    return { ...p, spot: here, closeEdge, openCarry: null };
+    const container = isContainer(engine, state, item);
+    if (container && instance !== null && holdingsOf(engine, state, instance).length > 0) throw refuse(`${instance} still has things inside it, empty it before putting it down`, { reason: 'why_container_not_empty' });
+    return { ...p, contents: container ? contentsOf(engine, state, p, instance) : [], spot: here, closeEdge, openCarry: null };
   },
   pick: (engine, state, p) => {
     if (lotSpot(engine, state, p.account) === null) throw refuse(`${p.account} is not put down anywhere`, { reason: 'why_not_put_down' });
@@ -145,7 +157,10 @@ const HANDLERS = {
     const prefix = String(Object(ruleValue(engine.docData, LEDGER, ACCOUNT))[INSTANCE_LOT]);
     const instance = p.key.startsWith(prefix) ? p.key.slice(prefix.length) : null;
     if (instance !== null && holdersOf(engine, state, instance).length > 0) throw refuse(`${instance} is already held by someone`, { reason: 'why_held_by_other' });
-    return { ...p, spot: null, closeEdge: null, openCarry: instance === null ? null : { subject: instance, kind: rule.carryKind } };
+    // 单独拿起要容器装的东西（水）：随身容器装得下才拿，不然它没处待。
+    if (takePairs(engine).some((t) => t.product === p.resource) && roomOnPerson(engine, state, p.actor, p.resource) < p.qty) throw refuse(`${p.actor} has no container with room for ${p.qty} of ${p.resource}`, { reason: 'why_no_container' });
+    const contents = isContainer(engine, state, String(physicalItemOf(engine, p.resource))) ? contentsOf(engine, state, p, instance) : [];
+    return { ...p, contents, spot: null, closeEdge: null, openCarry: instance === null ? null : { subject: instance, kind: rule.carryKind } };
   },
   takeout: (engine, state, p) => {
     const out = takeoutSwap(engine, state, p.actor, p.account);
@@ -186,43 +201,74 @@ function planStow(engine, state, effect) {
   if (physicalItemOf(engine, resource) === null) throw refuse(`${resource} is not a physical thing, it cannot be put down or picked up`, { reason: 'why_not_physical' });
   const here = posOf(engine, state, actor);
   if (here === null || zoneAt(engine, state, here) === null) throw refuse(`${actor} has no known place to do this in`, { reason: 'why_no_place' });
-  return HANDLERS[handler](engine, state, { actor, holder, account: text, key, resource, purpose, balance: mine.balance, qty, spot: null, closeEdge: null, openCarry: null, move: true, reason: rule.reason, handler }, here);
+  return HANDLERS[handler](engine, state, { actor, holder, owner: actor, contents: [], account: text, key, resource, purpose, balance: mine.balance, qty, spot: null, closeEdge: null, openCarry: null, move: true, reason: rule.reason, handler }, here);
 }
 
 /**
  * 拿别人的货时自己名下收货的账户：逐件物用同一个实例键（以前拿过又放回别人名下的，账户还开着，直接用），散货新开批次。
- * @param {StowEngine} engine @param {object} state @param {StowPlan} p @param {boolean} instanced @param {unknown} tx @returns {string}
+ * @param {StowEngine} engine @param {object} state @param {StowPlan} p @param {Lot} lot @param {boolean} instanced @param {unknown} tx @returns {string}
  */
-function receiving(engine, state, p, instanced, tx) {
-  if (!instanced) return carriedBulk(engine, state, p.actor, p.resource, p.purpose) ?? openAccount(engine, state, p.actor, { kind: p.resource }, p.purpose, tx);
-  const open = accountsOf(engine, state, p.actor).find((a) => a.purpose === p.purpose && a.resource === p.resource && a.key === p.key);
-  return open === undefined ? openAccount(engine, state, p.actor, { kind: p.resource, key: p.key }, p.purpose, tx) : open.account;
+function receiving(engine, state, p, lot, instanced, tx) {
+  if (!instanced) return carriedBulk(engine, state, p.actor, lot.resource, lot.purpose) ?? openAccount(engine, state, p.actor, { kind: lot.resource }, lot.purpose, tx);
+  const open = accountsOf(engine, state, p.actor).find((a) => a.purpose === lot.purpose && a.resource === lot.resource && a.key === lot.key);
+  return open === undefined ? openAccount(engine, state, p.actor, { kind: lot.resource, key: lot.key }, lot.purpose, tx) : open.account;
 }
 
-/** 自己拿起放着的散货时并进哪一户：随身的同用途同资源户，且两批成本知与不知一致（并了会把已知成本抹成未知的不并）。 @param {StowEngine} engine @param {object} state @param {StowPlan} p @returns {string | undefined} */
-function alike(engine, state, p) {
-  const to = carriedBulk(engine, state, p.actor, p.resource, p.purpose);
-  return to !== undefined && lotCostBasis(engine, state, to).known === lotCostBasis(engine, state, p.account).known ? to : undefined;
+/** 交给别的持有人（家户）放下时对方的收货账户：同一实例键或腾空了的散货户直接用，没有才开。 @param {StowEngine} engine @param {object} state @param {string} owner @param {Lot} lot @param {boolean} instanced @param {unknown} tx @returns {string} */
+function handed(engine, state, owner, lot, instanced, tx) {
+  const open = accountsOf(engine, state, owner).find((a) => a.purpose === lot.purpose && a.resource === lot.resource && (instanced ? a.key === lot.key : a.balance === 0n && !isPiece(engine, a.account)));
+  return open === undefined ? openAccount(engine, state, owner, instanced ? { kind: lot.resource, key: lot.key } : { kind: lot.resource }, lot.purpose, tx) : open.account;
+}
+
+/** 自己拿起放着的散货时并进哪一户：随身的同用途同资源户，且两批成本知与不知一致（并了会把已知成本抹成未知的不并）。 @param {StowEngine} engine @param {object} state @param {string} actor @param {Lot} lot @returns {string | undefined} */
+function alike(engine, state, actor, lot) {
+  const to = carriedBulk(engine, state, actor, lot.resource, lot.purpose);
+  return to !== undefined && lotCostBasis(engine, state, to).known === lotCostBasis(engine, state, lot.account).known ? to : undefined;
 }
 
 /**
- * 写入一份计划：账本一笔 post（整个账户在原账户上扣一腿再加一腿，只改落点；一部分则新开批次），再动持有边。
+ * 挪一批货到计划的落点（容器本身与它盛着的各批同走这里）：账本一笔 post（整个账户在原账户上扣一腿再加一腿，只改落点；一部分则新开批次）。
+ * 放下后记到别人（家户）名下的：先按账本转手，再给对方那批写落点（落点只能经批次腿写，不能与划拨同笔）。
+ * @param {StowEngine} engine @param {object} state @param {StowPlan} p @param {Lot} lot @param {unknown} tx
+ */
+function moveLot(engine, state, p, lot, tx) {
+  // 别人的货拿到自己名下：逐件物的键就是实例，照用；散货开自己的新批次。
+  const instanced = isPiece(engine, lot.account);
+  const refs = { holder: p.actor, stow: p.handler };
+  if (p.owner !== p.actor) {
+    const to = handed(engine, state, p.owner, lot, instanced, tx);
+    transfer(engine, state, { from: lot.account, to, resource: lot.resource, qty: lot.qty, reason: p.reason }, tx);
+    post(engine, state, { legs: [{ account: to, delta: -lot.qty }, { account: to, delta: lot.qty, lot: { splitFrom: parseAccount(engine, to).key, spot: p.spot } }], reason: p.reason, refs }, tx);
+    return;
+  }
+  const to = p.holder !== p.actor ? receiving(engine, state, p, lot, instanced, tx)
+    : (p.spot === null && !instanced ? alike(engine, state, p.actor, lot) : undefined)
+      ?? (lot.qty === lot.balance ? lot.account : openAccount(engine, state, p.actor, { kind: lot.resource }, lot.purpose, tx));
+  // 拿别人放着的货是物理拿取（不核转让性）；自己的放下、拿起是同一持有人。
+  const write = p.holder === p.actor ? post : postPickup;
+  write(engine, state, { legs: [{ account: lot.account, delta: -lot.qty }, { account: to, delta: lot.qty, lot: { splitFrom: lot.key, spot: p.spot } }], reason: p.reason, refs }, tx);
+}
+
+/**
+ * 写入一份计划：先挪货（容器连同盛着的），再动持有边。
  * @param {StowEngine} engine @param {object} state @param {StowPlan} p @param {unknown} tx
  */
 function writePlan(engine, state, p, tx) {
   // 穿脱只换持有边，批次不动。
-  if (p.move) {
-    // 别人的货拿到自己名下：逐件物的键就是实例，照用；散货开自己的新批次。
-    const instanced = p.key.startsWith(String(Object(ruleValue(engine.docData, LEDGER, ACCOUNT))[INSTANCE_LOT]));
-    const to = p.holder !== p.actor ? receiving(engine, state, p, instanced, tx)
-      : (p.spot === null && !instanced ? alike(engine, state, p) : undefined)
-        ?? (p.qty === p.balance ? p.account : openAccount(engine, state, p.actor, { kind: p.resource }, p.purpose, tx));
-    // 拿别人放着的货是物理拿取（不核转让性）；自己的放下、拿起是同一持有人。
-    const write = p.holder === p.actor ? post : postPickup;
-    write(engine, state, { legs: [{ account: p.account, delta: -p.qty }, { account: to, delta: p.qty, lot: { splitFrom: p.key, spot: p.spot } }], reason: p.reason, refs: { holder: p.actor, stow: p.handler } }, tx);
-  }
+  if (p.move) for (const lot of [p, ...p.contents]) moveLot(engine, state, p, lot, tx);
   if (p.closeEdge !== null) closeHolding(engine, state, p.closeEdge, tx);
   if (p.openCarry !== null) openHolding(engine, state, { kind: p.openCarry.kind, holder: p.actor, subject: p.openCarry.subject, terms: {} }, tx);
+}
+
+/**
+ * kernelApi putAway（居民到家安顿用，rules/act/mind.mjs）：把本人一个账户整批放在脚下、记到 owner（本人或自己的家户）名下；与 stow 放下同一份核对与写法，不合即抛。返回写入函数，在事务里调。
+ * @param {StowEngine} engine @param {object} state @param {{actor: string, account: string, qty: bigint, owner: string}} q @returns {(tx: unknown) => void}
+ */
+export function putAway(engine, state, q) {
+  const entries = Object(Object(Object(engine.vocab).families)[STOW_FAMILY]).entries;
+  const direction = Object.keys(entries).sort().find((k) => Object(entries)[k].handler === 'put');
+  const p = planStow(engine, state, { actor: q.actor, account: q.account, qty: q.qty, direction });
+  return (tx) => writePlan(engine, state, { ...p, owner: q.owner }, tx);
 }
 
 /** stow 的写者（见文件头）。 @param {StowEngine} engine @param {object} state @param {Record<string, unknown>} effect */
