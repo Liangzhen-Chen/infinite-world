@@ -28,7 +28,7 @@ import { perceivedAt8 } from '../status/urge.mjs';
 import { resourceOfItem } from '../social/outfit.mjs';
 import { drawnAt } from '../place/resource-field.mjs';
 import { accountsOf, carriedBulk, isPiece, isSpendable, lotSpot, openAccount, parseAccount, physicalItemOf, resourceRow, minQty, countNumber } from './ledger.mjs';
-import { tradeRecords, tradeWindow, whereOf } from './trade.mjs';
+import { tradeRecords, tradeWindow, walking, whereOf } from './trade.mjs';
 import { inputGroups, outputRows } from '../item/craft.mjs';
 import { minutesPerDay } from '../time_env/calendar.mjs';
 import { bufferDays8, householdDaily, householdOf, ownedCount, pantryOf } from './surplus.mjs';
@@ -64,6 +64,18 @@ function openAt(engine, state, place, at) {
   const offers = bookOffers(engine, state);
   if (place === null) return [];
   return offers.filter((/** @type {Offer} */ o) => o.status === OPEN && o.place === place && (o.expiresAtMinute === null || o.expiresAtMinute > at));
+}
+
+/**
+ * 要约此刻能不能当面成交（只读；与 offers.mjs#acceptOffer、trade.mjs#bilateralTrade 的前置同口径，免得应单白白回滚）：挂单人仍在挂单处、交实物时不在途（步行在途的人位置还记在出发处）、出物账户余额仍够。
+ * 「看得见」（openAt）不受它限制：挂着的单子仍摆在那儿，只是此刻成不了交。
+ * @param {TradeMindEngine} engine @param {object} state @param {Offer} o
+ */
+function dealable(engine, state, o) {
+  if ((whereOf(engine, state, o.maker)?.[0] ?? null) !== o.place) return false;
+  if ((physicalItemOf(engine, o.give.resource) !== null || physicalItemOf(engine, o.want.resource) !== null) && walking(engine, state, o.maker)) return false;
+  const held = accountsOf(engine, state, o.maker).find((e) => e.account === o.give.account);
+  return held !== undefined && held.balance >= o.give.qty;
 }
 
 /** 这种货对这个人能补的各条需要（每件能减的严重度 > 0）与每件的量。 @param {TradeMindEngine} engine @param {object} state @param {string} who @param {string} resource @param {ReadonlyArray<Course>} courses */
@@ -291,7 +303,7 @@ export function sellSurplus(engine, state, id, at, handOf, courses, events = [])
   const sold = [];
   for (;;) {
     const hand = balancesOf(engine, state, handOf());
-    const asks = openAt(engine, state, place, at).filter((o) => o.maker !== id && (o.counterparty === null || o.counterparty === id) && stockOf(engine, hand, o.want.resource) >= o.want.qty);
+    const asks = openAt(engine, state, place, at).filter((o) => dealable(engine, state, o) && o.maker !== id && (o.counterparty === null || o.counterparty === id) && stockOf(engine, hand, o.want.resource) >= o.want.qty);
     const able = asks.filter((o) => maySell(engine, state, id, o, new Map([[o.want.resource, -o.want.qty]]), courses, at)).map((o) => ({ o, give: o.give, per: o.want.qty, seq: o.seq }));
     const fits = able.sort(byWorth(engine, state, id, at, able)).map((x) => x.o);
     const done = fits.find((o) => {
@@ -504,7 +516,7 @@ export function buyFromAsks(engine, state, id, at, unmet, courses, known, events
   const place = whereOf(engine, state, id)?.[0] ?? null;
   const mine = accountsOf(engine, state, id).filter((a) => a.balance > 0n && isSpendable(engine, a.purpose) && lotSpot(engine, state, a.account) === null);
   const fits = openAt(engine, state, place, at).flatMap((o) => {
-    if (o.maker === id || (o.counterparty !== null && o.counterparty !== id)) return [];
+    if (!dealable(engine, state, o) || o.maker === id || (o.counterparty !== null && o.counterparty !== id)) return [];
     const item = physicalItemOf(engine, o.give.resource);
     const helps = item === null ? [] : unmet.flatMap((c) => {
       const piece = pieceRelief(engine, state, id, item, c);
