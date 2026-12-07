@@ -126,10 +126,12 @@ function landRegion(engine, state, place, seedKey) {
   const [x0, y0, x1, y1] = geo.bbox;
   /** @type {{h: string, pos: {w: number, x: number, y: number}}[]} */
   const order = [];
+  const w = regions.spaceOf(place);
+  if (w === null) throw notReady(`landCell ${place}: region row has no grid space`, UNBUILT.footprint);
   for (let ry = y0; ry < y1; ry += 1) for (let rx = x0; rx < x1; rx += 1) {
-    const inCell = regionCellCenter(engine, rx, ry);
+    const inCell = { ...regionCellCenter(engine, rx, ry), w };
     if (regions.ownerAt(inCell) !== place) continue;
-    order.push({ h: keyedHex(engine, seedKey, canonical([regions.w, rx, ry])), pos: inCell });
+    order.push({ h: keyedHex(engine, seedKey, canonical([w, rx, ry])), pos: inCell });
   }
   order.sort((a, b) => (a.h < b.h ? -1 : a.h > b.h ? 1 : 0));
   for (const { pos } of order) {

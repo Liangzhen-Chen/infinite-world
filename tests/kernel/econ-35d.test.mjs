@@ -6,7 +6,7 @@ import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { die } from '../../server-plugin/rules/body/death.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
-import { openWorld, dead, townOf } from '../support/alive1-world.mjs';
+import { openWorld, dead, townOf, logTap } from '../support/alive1-world.mjs';
 import { tradeRecords } from '../support/ledger-num.mjs';
 
 const ROOT = testTempRoot('econ-35d-');
@@ -21,6 +21,10 @@ test('35 天实跑：账平、成交事件不丢、没有僵尸单', async (t) =
   let renewed = 0;
   /** 见过的全部要约（终结的过了观测窗口会清掉，逐拍收齐）。 */
   const seen = new Map();
+  const reason = g.engine.docData.tableDocs.economyLedger.rows.find((r) => r.key === 'primitiveReason').value;
+  // 交割事件 = 两个不同持有人之间的转移（同一持有人换批次的认领不算）。日志簿只在内存留最近的窗口（线 8 Q2-1），逐日收齐。
+  let legs = 0;
+  const tap = logTap(g);
   for (let day = 1; day <= 35; day += 1) {
     for (let t = 0; t < 1440; t += 10) {
       assert.equal(g.advance(10).ok, true, `第 ${day} 天`);
@@ -37,10 +41,8 @@ test('35 天实跑：账平、成交事件不丢、没有僵尸单', async (t) =
       if (o.status === 'filled') filled.add(o.id);
     }
     for (const o of book?.offers ?? []) assert.equal(dead(g, o.maker), false, `${o.id} 的挂单人已终止`);
+    legs += tap().filter((e) => e.verb === reason && new Set(e.payload.legs.map((l) => l.account.split('/')[0])).size > 1).length;
   }
-  const reason = g.engine.docData.tableDocs.economyLedger.rows.find((r) => r.key === 'primitiveReason').value;
-  // 交割事件 = 两个不同持有人之间的转移（同一持有人换批次的认领不算）。
-  const legs = g.logBook.entries.filter((e) => e.verb === reason && new Set(e.payload.legs.map((l) => l.account.split('/')[0])).size > 1).length;
   assert.equal(legs, filled.size * 2, '成交一张要约，日志里两条交割');
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
   const deaths = residents.filter((id) => dead(g, id)).length;

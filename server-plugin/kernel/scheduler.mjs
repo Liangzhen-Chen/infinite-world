@@ -6,7 +6,7 @@ import { matchPaths, readPath, writePath } from './storage.mjs';
 import { stateIndex } from './memo.mjs';
 import { GRAMMAR_TOKENS } from './handles.mjs';
 import { processInput, runTransaction, settleActivity } from './transaction.mjs';
-import { appendEntry, nextRequestSeq } from './save.mjs';
+import { EVENT_KIND, appendEntry, nextRequestSeq } from './save.mjs';
 
 /** 时钟分钟（卷二 :1014）。 @param {any} engine @param {any} state @returns {number} */
 export function clockMinute(engine, state) {
@@ -187,7 +187,7 @@ export function advance(engine, state, book, minutes, watch, stopWhen) {
     });
     if (!r.ok) return { ok: false, code: r.code, advancedMinutes: done, settled };
     const seq = nextRequestSeq(book) - 1;
-    for (const ev of r.events || []) appendEntry(book, { seq, kind: 'event', ok: true, verb: ev.verb, payload: ev.payload, targets: ev.targets });
+    for (const ev of r.events || []) appendEntry(book, { seq, kind: EVENT_KIND, ok: true, verb: ev.verb, payload: ev.payload, targets: ev.targets });
     done += step;
     const stopAtBeat = stopWhen !== undefined && stopWhen(state, at);
     const ended = inTieOrder(engine, state, tracked ? dueBy(engine, state, P.activities_due, at) : [], at);
@@ -195,14 +195,14 @@ export function advance(engine, state, book, minutes, watch, stopWhen) {
       // 前面的落账可能让后面的人没了（活动记录随终止删去），落账前再看一眼。
       if (readPath(state, P.activities_due(actor)) === undefined) continue;
       const out = settleActivity(engine, state, actor);
-      for (const ev of out.events) appendEntry(book, { seq, kind: 'event', ok: true, verb: ev.verb, payload: ev.payload, targets: ev.targets });
-      if (!out.ok) appendEntry(book, { seq, kind: 'event', ok: false, code: out.code, actor });
+      for (const ev of out.events) appendEntry(book, { seq, kind: EVENT_KIND, ok: true, verb: ev.verb, payload: ev.payload, targets: ev.targets });
+      if (!out.ok) appendEntry(book, { seq, kind: EVENT_KIND, ok: false, code: out.code, actor });
       if (actor === watch) settled = out;
     }
     // 落账都做完，再让此刻该拿主意的行动者（到了决策时刻的、活动刚结束的）逐个决定：看到的都是同一刻落完账的世界。
     if (engine.agenda !== undefined) {
       for (const actor of inTieOrder(engine, state, engine.agenda.dueAt(state, at, ended), at)) {
-        for (const ev of engine.agenda.decide(state, actor, at)) appendEntry(book, { seq, kind: 'event', ok: true, verb: ev.verb, payload: ev.payload, targets: ev.targets });
+        for (const ev of engine.agenda.decide(state, actor, at)) appendEntry(book, { seq, kind: EVENT_KIND, ok: true, verb: ev.verb, payload: ev.payload, targets: ev.targets });
       }
     }
     if (stopWhen !== undefined && (stopWhen(state, at) || stopAtBeat)) break;

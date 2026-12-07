@@ -1,5 +1,8 @@
 // 存档写侧与公共序列化（S1-1 卡 B2；卷二十七 R27-4.1–4.11 :542–:563、R27-7.3 :742；卷二 :1012、:1212）。
 // 日志簿（logBook）即卷二十七的事件日志 `doc_log`：与 state 并列、只追加，不随事务回滚（卷二十七 :742 条目先单独提交）。
+// 输入与派生事件分离（12-06 盲审 Q2-1，李白裁定甲）：外来输入另记一份 doc_input，永久保留并进存档摘要；日志（输入与派生事件交错）按 segmentEvents 封段，
+// 每段记内容摘要与链式摘要（本段链 = sha(canonical([上段链, 本段摘要]))），存档摘要只含链头与未封尾段的摘要；已封段的正文在快照点之前、且距末尾超出
+// logWindowEntries 条即从内存与存档裁去（只留段的摘要与链），存档与内存不再随天数增长。复演从最近快照起，其后条目全在窗口内逐条核，窗口外由链头经存档摘要核。
 // 序列化只有 storage.mjs 的 canonical 一种（:545；卷一:643 指 storage）；摘要只经注入的 engine.digestCap.sha256Hex（卷二 :1054，kernel 不 import node:crypto）。
 // 布局名、分片方式、快照间隔、封段条数与保留数都读 engine.saveLayout（rules.saveLayout），槽位数读 engine.host.saveSlotCount（rules.host）。
 // 不读墙钟（:562）；不放模块级状态，日志簿与 state 一律显式传参。
@@ -16,16 +19,36 @@ import { canonical, readPath } from './storage.mjs';
 
 const UTF8 = 'utf8';
 
-/** sealedEnds：各已封日志段的末尾位置（不含），递增、只追加。 @typedef {{entries: any[], snapshots: Array<{atEntry: number, state: any}>, sealedEnds: number[]}} LogBook */
-/** 清单里的一个已封日志段：起止请求编号（含两端）与片摘要。 @typedef {{fromSeq: number, toSeq: number, digest: string}} LogSegment */
-/** 校验与导入读到的清单字段。 @typedef {{slot: number, clockMinute: number, engineRulesDigest: string, dataPacksDigest: string, shardDigests: Record<string, string>, snapshotIndex: Array<{atEntry: number, state: string}>, logSegments: LogSegment[]}} SaveManifest */
+/**
+ * 一个已封日志段：末尾位置（全程绝对位置，不含）、到段末为止的输入条数、起止请求编号（含两端）、内容摘要、段内输入条目的摘要（段内没有输入为 null）、
+ * 链式摘要（本段链 = sha(canonical([上段链, 内容摘要, 输入摘要]))）。
+ * @typedef {{end: number, inputEnd: number, fromSeq: number, toSeq: number, digest: string, inputs: string | null, chain: string}} LogSegment
+ */
+/** 清单里的日志段：另记正文是否还在（kept；窗口外的段只有摘要与链、输入片，没有正文片）。 @typedef {LogSegment & {kept: boolean}} ManifestSegment */
+/**
+ * 日志簿。entries 是窗口内的日志条目（输入与派生事件交错），entries[0] 的全程绝对位置是 base（之前的已裁去）；inputs 是全部输入条目（永久，即 doc_input）；
+ * segments 是全部已封日志段（含已裁去正文的）；snapshots 的 atEntry 是绝对位置。
+ * @typedef {{entries: LogEntry[], base: number, inputs: LogEntry[], segments: LogSegment[], snapshots: Array<{atEntry: number, state: any}>}} LogBook
+ */
+/** 日志条目（输入或派生事件；形状由各写者定，内核只读 seq 与 kind）。 @typedef {any} LogEntry */
+/** 校验与导入读到的清单字段。 @typedef {{slot: number, clockMinute: number, engineRulesDigest: string, dataPacksDigest: string, shardDigests: Record<string, string>, snapshotIndex: Array<{atEntry: number, state: string}>, logSegments: ManifestSegment[]}} SaveManifest */
 /** 校验与导入用到的 engine 字段。 @typedef {{digestCap: {sha256Hex: (text: string, encoding: string) => string}, engineRulesDigest: string, dataPacksDigest: string, host: {saveImportMaxBytes: number, saveSlotCount: number}, docData: {wire: {exportFormat: string}}}} SaveEngine */
 
-/** 接回日志时只看条目的请求编号。 @typedef {{seq: number}} SeqEntry */
+/** 接回日志时只看条目的请求编号与 kind。 @typedef {{seq: number, kind?: unknown}} SeqEntry */
 
 /** 新建空日志簿（doc_log）。 @returns {LogBook} */
 export function createLogBook() {
-  return { entries: [], snapshots: [], sealedEnds: [] };
+  return { entries: [], base: 0, inputs: [], segments: [], snapshots: [] };
+}
+
+/** 派生事件条目的 kind（其余 kind 都是外来输入，卷二十七 :742）；写日志的 transaction.mjs、scheduler.mjs 与本文件都只用这一处。 */
+export const EVENT_KIND = 'event';
+/** @param {{kind?: unknown}} e @returns {boolean} */
+const isInput = (e) => e.kind !== EVENT_KIND;
+
+/** 日志全程的末尾位置（已裁去的也计）。 @param {LogBook} book @returns {number} */
+export function logEnd(book) {
+  return book.base + book.entries.length;
 }
 
 /** @param {any} v @returns {any} */
@@ -34,54 +57,110 @@ function freezeDeep(v) {
   return v;
 }
 
-/** 只追加一条（深拷贝后冻结）；无删改接口（卷二十七 :551）。 @param {LogBook} book @param {Record<string, any>} entry @returns {void} */
+/** 只追加一条（深拷贝后冻结）；输入条目同一对象另记进 inputs。无删改接口（卷二十七 :551）。 @param {LogBook} book @param {Record<string, any>} entry @returns {void} */
 export function appendEntry(book, entry) {
-  book.entries.push(freezeDeep(clone(entry)));
+  const e = freezeDeep(clone(entry));
+  book.entries.push(e);
+  if (isInput(e)) book.inputs.push(e);
 }
 
-/** 下一个请求编号 = 最后一条条目的编号 + 1（从日志派生，不另存计数器）；空簿从 1 起。 @param {LogBook} book @returns {number} */
+/** 下一个请求编号 = 最后一条输入的编号 + 1（从日志派生，不另存计数器；派生事件与它的输入同号）；空簿从 1 起。 @param {LogBook} book @returns {number} */
 export function nextRequestSeq(book) {
-  const n = book.entries.length;
-  return n === 0 ? 1 : book.entries[n - 1].seq + 1;
+  const n = book.inputs.length;
+  return n === 0 ? 1 : book.inputs[n - 1].seq + 1;
+}
+
+/**
+ * 从存档或另一本日志簿的一段恢复日志簿：条目与输入原样冻结、不再深拷贝（读档时它们刚由 JSON 解出，复演时来自已冻结的原簿），段表与快照表另起数组。
+ * @param {Pick<LogBook, 'entries' | 'base' | 'inputs' | 'segments' | 'snapshots'>} from @returns {LogBook}
+ */
+export function restoreLogBook(from) {
+  return {
+    entries: from.entries.map(freezeDeep),
+    base: from.base,
+    inputs: from.inputs.map(freezeDeep),
+    segments: from.segments.map(({ end, inputEnd, fromSeq, toSeq, digest, inputs, chain }) => ({ end, inputEnd, fromSeq, toSeq, digest, inputs, chain })),
+    snapshots: [...from.snapshots],
+  };
+}
+
+/** 是否外来输入条目（派生事件以外的 kind）。 @param {{kind?: unknown}} e @returns {boolean} */
+export function isInputEntry(e) {
+  return isInput(e);
+}
+
+/**
+ * 链式摘要的下一环：上段链、本段内容摘要、段内输入摘要，连同段的位置（末尾、到段末的输入条数、起止编号）一起入链——裁去正文的段，位置与输入也由链核。
+ * @param {{digestCap: {sha256Hex: (text: string, encoding: string) => string}}} engine @param {string | null} prev @param {Omit<LogSegment, 'chain'>} s @returns {string}
+ */
+function chainNext(engine, prev, s) {
+  return engine.digestCap.sha256Hex(canonical([prev, s.digest, s.inputs, s.end, s.inputEnd, s.fromSeq, s.toSeq]), UTF8);
 }
 
 /**
  * 一笔请求处理完（刻边界）时调（卷二十七 :551 快照只在刻边界）：还没有快照、或距上个快照的条目数达 snapshotEveryEvents 即拍一个
- * {atEntry, state}；只留最近 keepSnapshots 个。拍下快照即把快照点之前还没封的条目封段（sealUpTo）。
+ * {atEntry, state}；只留最近 keepSnapshots 个。拍下快照即把快照点之前还没封的条目封段（sealUpTo），再按窗口裁去旧段正文（trimLog）。
  * @param {any} engine @param {any} state @param {LogBook} book @returns {void}
  */
 export function tickEnd(engine, state, book) {
   const { snapshotEveryEvents, keepSnapshots } = engine.saveLayout;
   const shots = book.snapshots;
   const last = shots.length === 0 ? null : shots[shots.length - 1];
-  if (last !== null && book.entries.length - last.atEntry < snapshotEveryEvents) return;
-  shots.push({ atEntry: book.entries.length, state: clone(state) });
+  const end = logEnd(book);
+  if (last !== null && end - last.atEntry < snapshotEveryEvents) return;
+  shots.push({ atEntry: end, state: clone(state) });
   while (shots.length > keepSnapshots) shots.shift();
-  sealUpTo(engine, book, book.entries.length);
+  sealUpTo(engine, book, end);
+  trimLog(engine, book);
 }
 
 /**
- * 把 [上一段末尾, at) 封成若干段：每满 segmentEvents 条就在下一个请求边界切一刀（同一请求的条目不拆到两段），余下的到快照点 at 为一段。
- * 只记位置，已封的位置不再变；条目本身只追加且冻结，所以各段内容不变。
- * @param {{saveLayout: {segmentEvents: number}}} engine @param {LogBook} book @param {number} at 快照点（请求边界）
+ * 把 [上一段末尾, at) 每满 segmentEvents 条封成一段，余下的到快照点 at 为一段（同一请求的条目可分在两段，12-06 盲审 Q2-1：一次长推进不再是一个巨片）。
+ * 封段即记内容摘要与链；已封的不再变，条目只追加且冻结，所以各段内容不变。
+ * @param {{saveLayout: {segmentEvents: number}, digestCap: {sha256Hex: (text: string, encoding: string) => string}}} engine @param {LogBook} book @param {number} at 快照点（请求边界，绝对位置）
  */
 function sealUpTo(engine, book, at) {
   const { segmentEvents } = engine.saveLayout;
-  const { entries, sealedEnds } = book;
-  let from = sealedEnds.at(-1) ?? 0;
-  for (let i = from + 1; i <= at; i++) {
-    if (i < at && (i - from < segmentEvents || entries[i].seq === entries[i - 1].seq)) continue;
-    sealedEnds.push(i);
-    from = i;
+  const { entries, base, segments } = book;
+  for (let from = segments.at(-1)?.end ?? 0; from < at;) {
+    const end = Math.min(from + segmentEvents, at);
+    const seg = entries.slice(from - base, end - base);
+    const ins = seg.filter(isInput);
+    const prev = segments.at(-1);
+    const digest = shaText(engine, canonical(seg));
+    const inputs = ins.length === 0 ? null : shaText(engine, canonical(ins));
+    const s = { end, inputEnd: (prev?.inputEnd ?? 0) + ins.length, fromSeq: seg[0].seq, toSeq: seg[seg.length - 1].seq, digest, inputs };
+    segments.push({ ...s, chain: chainNext(engine, prev?.chain ?? null, s) });
+    from = end;
   }
 }
 
 /**
- * 组装逻辑文档五部分（卷二十七 :542；持有与账本尚无，留空对象）。分片表覆盖的核对在装配期（rules/load/mount.mjs）。
+ * 按窗口裁去旧段正文：末尾不晚于留着的最早快照点、且距日志末尾超出 logWindowEntries 条的已封段，从内存里删去条目（base 前移到段边界），只留段的摘要与链；段内输入仍在 inputs。
+ * 留着的每份快照（keepSnapshots 份，最近的坏了回退上一份，卷二十七 R27-4.8）之后的条目一律留着，从哪一份起复演都能逐条核。
+ * @param {{saveLayout: {logWindowEntries: number}}} engine @param {LogBook} book
+ */
+function trimLog(engine, book) {
+  const { logWindowEntries } = engine.saveLayout;
+  const end = logEnd(book);
+  const snapAt = book.snapshots[0]?.atEntry ?? 0;
+  let cut = book.base;
+  for (const s of book.segments) {
+    if (s.end <= cut) continue;
+    if (s.end > snapAt || end - s.end < logWindowEntries) break;
+    cut = s.end;
+  }
+  if (cut === book.base) return;
+  book.entries.splice(0, cut - book.base);
+  book.base = cut;
+}
+
+/**
+ * 组装逻辑文档各部分（卷二十七 :542；持有与账本尚无，留空对象；doc_input 是全部输入，doc_log 是窗口内的日志条目）。分片表覆盖的核对在装配期（rules/load/mount.mjs）。
  * @param {any} engine @param {any} state @param {LogBook} book @returns {Record<string, any>}
  */
 export function docOf(engine, state, book) {
-  return { doc_data: engine.docData, doc_state: state, doc_holdings: {}, doc_ledger: {}, doc_log: book.entries };
+  return { doc_data: engine.docData, doc_state: state, doc_holdings: {}, doc_ledger: {}, doc_input: book.inputs, doc_log: book.entries };
 }
 
 /** 按排除表剔除子树（卷二 :1212；模式按 `.` 分段、`*` 恰配一段）：返回新对象，不改原值。 @param {any} v @param {string[][]} pats @returns {any} */
@@ -114,13 +193,29 @@ function staticText(docData) {
 }
 
 /**
- * 存档摘要（卷二十七 :542 只此一种）：对逻辑文档（doc_state 剔除排除表后）取 canonical 的 sha256。
- * known 是调用方同一时刻已算好的各部分规范文本（canonical 的 known）；不给就只复用世界数据副本那一份。
- * @param {any} engine @param {Record<string, any>} doc @param {ReadonlyMap<unknown, string>} [known] @returns {string}
+ * 存档摘要（卷二十七 :542 只此一种；12-06 盲审 Q2-1 李白裁定改为各片摘要的摘要，不再把整份文档拼成一个字串）：
+ * sha256(canonical({doc_data、doc_state（剔除排除表后）、doc_holdings、doc_ledger 各自的摘要, doc_input: 未封尾段里输入的摘要, doc_log: {chain: 链头, tail: 未封尾段摘要}}))。
+ * 已封段的条目与输入都由链头计入，与窗口大小无关（裁去正文的段同样计入）。known 是调用方同一时刻已算好的各部分规范文本（canonical 的 known），可省一次序列化。
+ * @param {any} engine @param {any} state @param {LogBook} book @param {ReadonlyMap<unknown, string>} [known] @returns {string}
  */
-export function saveDigest(engine, doc, known = new Map([[doc.doc_data, staticText(doc.doc_data)]])) {
+export function saveDigest(engine, state, book, known = new Map()) {
   const pats = engine.digestExclude.map((/** @type {string} */ p) => p.split(GRAMMAR_TOKENS.pathSep));
-  return shaText(engine, canonical({ ...doc, doc_state: prune(doc.doc_state, pats) }, known));
+  const digestOf = (/** @type {unknown} */ v) => shaText(engine, known.get(v) ?? canonical(v, known));
+  const { tail, inputTail } = tailsOf(book);
+  return shaText(engine, canonical({
+    doc_data: shaText(engine, staticText(engine.docData)),
+    doc_state: digestOf(prune(state, pats)),
+    doc_holdings: digestOf({}),
+    doc_ledger: digestOf({}),
+    doc_input: digestOf(inputTail),
+    doc_log: { chain: book.segments.at(-1)?.chain ?? null, tail: digestOf(tail) },
+  }));
+}
+
+/** 未封尾段：日志尾段条目与其中的输入（同一批对象）。 @param {LogBook} book */
+function tailsOf(book) {
+  const last = book.segments.at(-1);
+  return { tail: book.entries.slice((last?.end ?? 0) - book.base), inputTail: book.inputs.slice(last?.inputEnd ?? 0) };
 }
 
 /** 世界数据副本摘要（卷二十七 :543 的 dataDigest，清单字段 dataPacksDigest）。 @param {any} engine @param {any} docData @returns {string} */
@@ -240,7 +335,8 @@ export function commitSlot(engine, n, texts, manifest) {
  */
 export function writeSlot(engine, world, slot) {
   const n = checkSlot(engine, slot);
-  const doc = docOf(engine, world.state, world.logBook);
+  const book = world.logBook;
+  const doc = docOf(engine, world.state, book);
   /** @type {Map<string, string>} */
   const texts = new Map();
   /** @type {Map<unknown, string>} 各部分的规范文本：写片与存档摘要共用，只序列化一次（本函数同步，其间内容不变） */
@@ -252,65 +348,106 @@ export function writeSlot(engine, world, slot) {
     texts.set(digest, text);
     return digest;
   };
-  // 日志落盘分两处：已封段各一片（logSegments），其后的活跃尾段在 shardDigests.doc_log。
-  // 存档摘要仍对整份日志算，封不封段都一样；整份日志的规范文本由各片文本拼成，不再序列化一遍。
-  const { entries, sealedEnds } = world.logBook;
-  const sealed = sealedEnds.map((end, i) => entries.slice(sealedEnds[i - 1] ?? 0, end));
-  const tail = entries.slice(sealedEnds.at(-1) ?? 0);
-  const logSegments = sealed.map((seg) => ({ fromSeq: seg[0].seq, toSeq: seg[seg.length - 1].seq, digest: put(seg) }));
+  // 日志落盘：窗口内的已封段各一片正文（片名即封段时记的摘要），段内有输入的另一片输入（窗口外的段只剩这一片，doc_input 永久保留）；
+  // 未封尾段的条目在 shardDigests.doc_log，其中的输入在 shardDigests.doc_input。
+  const { entries, base, inputs, segments } = book;
+  let prev = { end: 0, inputEnd: 0 };
+  for (const s of segments) {
+    if (s.end > base) texts.set(s.digest, canonical(entries.slice(prev.end - base, s.end - base)));
+    if (s.inputs !== null) texts.set(s.inputs, canonical(inputs.slice(prev.inputEnd, s.inputEnd)));
+    prev = s;
+  }
+  const { tail, inputTail } = tailsOf(book);
   /** @type {Record<string, string>} */
   const shardDigests = {};
-  for (const [part, content] of Object.entries({ ...doc, doc_log: tail })) shardDigests[part] = put(content);
-  known.set(entries, `[${[...sealed, tail].filter((p) => p.length > 0).map((p) => String(known.get(p)).slice(1, -1)).join(',')}]`);
+  for (const [part, content] of Object.entries({ ...doc, doc_input: inputTail, doc_log: tail })) shardDigests[part] = put(content);
   const manifest = {
     slot: n,
     clockMinute: readPath(world.state, engine.P.clock_minute()),
     engineRulesDigest: engine.engineRulesDigest,
     dataPacksDigest: engine.dataPacksDigest,
-    snapshotIndex: world.logBook.snapshots.map((s) => ({ atEntry: s.atEntry, state: put(s.state) })),
+    snapshotIndex: book.snapshots.map((s) => ({ atEntry: s.atEntry, state: put(s.state) })),
     shardDigests,
-    logSegments,
-    saveDigest: saveDigest(engine, doc, known),
+    logSegments: segments.map(({ end, inputEnd, fromSeq, toSeq, digest, inputs, chain }) => ({ end, inputEnd, fromSeq, toSeq, digest, inputs, chain, kept: end > base })),
+    saveDigest: saveDigest(engine, world.state, book, known),
   };
   commitSlot(engine, n, texts, manifest);
   return manifest;
 }
 
-/** 清单引用的全部片摘要（各部分、各快照与各已封日志段）。 @param {any} manifest @returns {string[]} */
+/** 清单引用的全部片摘要（各部分、各快照、窗口内的已封日志段正文与各段的输入片）。 @param {any} manifest @returns {string[]} */
 export function shardDigestsOf(manifest) {
   return [
     ...Object.values(manifest.shardDigests),
     ...manifest.snapshotIndex.map((/** @type {any} */ s) => s.state),
-    ...manifest.logSegments.map((/** @type {LogSegment} */ s) => s.digest),
+    ...manifest.logSegments.flatMap((/** @type {ManifestSegment} */ s) => [...(s.kept ? [s.digest] : []), ...(s.inputs === null ? [] : [s.inputs])]),
   ];
 }
 
 /**
- * 把各已封段与活跃尾段接回整份日志：各段须是非空数组、尾段须是数组，起止编号为整数且不倒挂；每段起止编号须与内容相符、首尾相接（从 1 起），尾段紧接最后一段，且封到的位置恰是最近快照点；不合即抛。
- * @param {LogSegment[]} logSegments @param {SeqEntry[][]} sealed 各段条目 @param {SeqEntry[] | undefined} tail @param {number} atEntry 最近快照点
+ * 把窗口内各已封段与活跃尾段接回窗口日志、把各段输入与输入尾段接回全部输入；不合即抛（调用方按片摘要不符论）。结构核验（不放宽到复演时才发现）：
+ * 段末尾位置严格递增、输入条数不减；请求编号首段从 1 起，其后每段起号是上段止号或止号 + 1，止号不小于起号；每个请求恰有一条输入（在它的第一条），
+ * 故段内输入条数 = 本段止号 − 上段止号；链式摘要（含段位置）逐环重算相符；正文还在（kept）的段是一段后缀，条目数与位置相符，逐条编号只在输入处加 1、其余同号，
+ * 段内输入与输入片相同；最后一段末尾恰是最近快照点；尾段同样逐条接续；全部输入的编号从 1 起连续。
+ * @param {Pick<SaveEngine, 'digestCap'>} engine @param {SaveManifest} manifest @param {(digest: string) => SeqEntry[]} part 按摘要取片（已核摘要；是否数组由本函数核） @param {number} atEntry 最近快照点
+ * @returns {{entries: SeqEntry[], base: number, inputs: SeqEntry[]}}
  */
-function joinLog(logSegments, sealed, tail, atEntry) {
-  if (!Array.isArray(tail)) throw new KernelError('E-SAVE-SHARD-DIGEST');
+function joinLog(engine, manifest, part, atEntry) {
+  const bad = () => new KernelError('E-SAVE-SHARD-DIGEST');
+  const same = (/** @type {unknown} */ a, /** @type {unknown} */ b) => canonical(a) === canonical(b);
+  const { logSegments } = manifest;
+  if (!Array.isArray(logSegments)) throw bad();
   /** @type {SeqEntry[]} */
   const entries = [];
-  /** @type {number[]} */
-  const sealedEnds = [];
-  let next = 1;
-  for (const [i, { fromSeq, toSeq }] of logSegments.entries()) {
-    const seg = sealed[i];
-    if (!Array.isArray(seg) || seg.length === 0 || !Number.isInteger(toSeq) || toSeq < fromSeq) throw new KernelError('E-SAVE-SHARD-DIGEST');
-    if (fromSeq !== next || seg[0].seq !== fromSeq || seg[seg.length - 1].seq !== toSeq) throw new KernelError('E-SAVE-SHARD-DIGEST');
-    for (const e of seg) entries.push(e);
-    sealedEnds.push(entries.length);
-    next = toSeq + 1;
+  /** @type {SeqEntry[]} */
+  const inputs = [];
+  // 逐条接续：输入条目编号 = 上一条编号 + 1，派生事件与上一条同号（首条之前视为 0 号）。
+  let lastSeq = 0;
+  const follow = (/** @type {SeqEntry[]} */ list) => {
+    for (const e of list) {
+      if (e === null || typeof e !== 'object' || e.seq !== (isInput(e) ? lastSeq + 1 : lastSeq) || lastSeq + (isInput(e) ? 1 : 0) === 0) throw bad();
+      lastSeq = e.seq;
+    }
+  };
+  let prev = { end: 0, inputEnd: 0, toSeq: 0, kept: false };
+  /** @type {string | null} */
+  let chain = null;
+  let base = 0;
+  for (const s of logSegments) {
+    const ok = [s.end, s.inputEnd, s.fromSeq, s.toSeq].every(Number.isInteger) && s.end > prev.end && s.inputEnd >= prev.inputEnd
+      && (prev.end === 0 ? s.fromSeq === 1 : s.fromSeq === prev.toSeq || s.fromSeq === prev.toSeq + 1) && s.toSeq >= s.fromSeq
+      && s.inputEnd - prev.inputEnd === s.toSeq - prev.toSeq && typeof s.kept === 'boolean' && (s.inputs === null) === (s.inputEnd === prev.inputEnd);
+    if (!ok || (prev.kept && !s.kept)) throw bad();
+    chain = chainNext(engine, chain, s);
+    if (chain !== s.chain) throw bad();
+    const ins = s.inputs === null ? [] : part(s.inputs);
+    if (!Array.isArray(ins) || ins.length !== s.inputEnd - prev.inputEnd) throw bad();
+    for (const e of ins) inputs.push(e);
+    if (s.kept) {
+      const seg = part(s.digest);
+      if (!Array.isArray(seg) || seg.length !== s.end - prev.end || seg[0].seq !== s.fromSeq || seg[seg.length - 1].seq !== s.toSeq || !same(seg.filter(isInput), ins)) throw bad();
+      lastSeq = prev.toSeq;
+      follow(seg);
+      for (const e of seg) entries.push(e);
+    } else {
+      base = s.end;
+    }
+    prev = { ...s };
   }
-  if (entries.length !== atEntry || (tail.length > 0 && tail[0].seq !== next)) throw new KernelError('E-SAVE-SHARD-DIGEST');
+  if (prev.end !== atEntry) throw bad();
+  const tail = part(String(manifest.shardDigests.doc_log));
+  const inputTail = part(String(manifest.shardDigests.doc_input));
+  if (!Array.isArray(tail) || !Array.isArray(inputTail) || !same(tail.filter(isInput), inputTail)) throw bad();
+  lastSeq = prev.toSeq;
+  follow(tail);
   for (const e of tail) entries.push(e);
-  return { entries, sealedEnds };
+  for (const e of inputTail) inputs.push(e);
+  if (!inputs.every((e, i) => e.seq === i + 1)) throw bad();
+  return { entries, base, inputs };
 }
 
 /**
- * 核一份清单与它引用的每一片（按内容摘要寻址），并把日志各段接回整份（parts.doc_log 是完整日志，sealedEnds 是各段末尾位置）：清单文本与片文本都经 read 取（磁盘或导入包，同一套校验，卷二 :1016）；不完好返回 null。
+ * 核一份清单与它引用的每一片（按内容摘要寻址），并接回窗口日志与全部输入（parts.doc_log、parts.doc_input，base 是窗口起点）：清单文本与片文本都经 read 取（磁盘或导入包，同一套校验，卷二 :1016）；不完好返回 null。
  * @param {Pick<SaveEngine, 'digestCap'>} engine @param {() => string} readManifestText @param {(digest: string) => string} readShard
  */
 export function verifyManifest(engine, readManifestText, readShard) {
@@ -322,14 +459,14 @@ export function verifyManifest(engine, readManifestText, readShard) {
       if (engine.digestCap.sha256Hex(text, UTF8) !== digest) throw new KernelError('E-SAVE-SHARD-DIGEST');
       return JSON.parse(text);
     };
-    /** @type {{doc_log?: SeqEntry[], doc_data?: object}} */
+    /** @type {{doc_log?: SeqEntry[], doc_input?: SeqEntry[], doc_data?: object}} */
     const parts = {};
-    for (const [name, digest] of Object.entries(manifest.shardDigests)) parts[name] = part(/** @type {string} */ (digest));
+    for (const [name, digest] of Object.entries(manifest.shardDigests)) if (name !== 'doc_log' && name !== 'doc_input') parts[name] = part(/** @type {string} */ (digest));
     const snapshots = manifest.snapshotIndex.map((/** @type {SaveManifest['snapshotIndex'][number]} */ s) => ({ atEntry: s.atEntry, state: part(s.state) }));
-    const sealed = manifest.logSegments.map((/** @type {LogSegment} */ s) => part(s.digest));
-    const { entries, sealedEnds } = joinLog(manifest.logSegments, sealed, parts.doc_log, snapshots[snapshots.length - 1].atEntry);
+    const { entries, base, inputs } = joinLog(engine, manifest, part, snapshots[snapshots.length - 1].atEntry);
     parts.doc_log = entries;
-    return { manifest, parts, snapshots, sealedEnds };
+    parts.doc_input = inputs;
+    return { manifest, parts, snapshots, base };
   } catch {
     reportError(new KernelError('E-SAVE-SHARD-DIGEST'));
     return null;
@@ -346,8 +483,9 @@ export function checkFingerprints(engine, manifest) {
 // 超限导出包 gzip（总纲 §1.3.3 阶段性简化，李白 2026-12-03 裁定选 A）。
 // 原因：日志只追加且逐拍记过程事件，约三十天长局的明文导出包经 base64 后超过 rules.host.saveImportMaxBytes，自己导出的档导不回去。
 // 只改传输形态：盘上分片、日志、saveDigest、复演都不变。装得下的包仍发明文，字节与从前相同。
-// 前置依赖：整包仍须拼成单个字串，解压后不能超过 Node 的 MAX_STRING_LENGTH（按实测增速约 130 天撞上）。
-// 退场里程碑：分片流式导出导入，或过程事件在源头治理使整包不再随天数线性膨胀；任一落地即删本段与 packExport、unpackImport。
+// 前置依赖：整包仍须拼成单个字串，解压后不能超过 Node 的 MAX_STRING_LENGTH。线 8（12-06 盲审 Q2-1）起窗口外的段不落正文片，整包只含世界数据、快照、
+// 窗口内日志与全部输入，不再随天数线性膨胀（不再有约 130 天的墙）；但窗口内日志加两份快照仍可能超过 saveImportMaxBytes，故 gzip 仍留。
+// 退场里程碑：分片流式导出导入落地，或整包稳定小于 saveImportMaxBytes（实测证明）；任一落地即删本段与 packExport、unpackImport。
 
 /**
  * 导出字节：明文包装进导入请求体（信封里的槽位取位数最多的 saveSlotCount）不超 saveImportMaxBytes 即原样发，否则发它的 gzip。

@@ -72,14 +72,20 @@ export function bakeHeightfield(registry, docData, placeTree, regions) {
   const entriesOf = (/** @type {string} */ family) => Object(Object(families[family]).entries);
   const terrainEntries = entriesOf(Object(dims[DIM.terrain]).vocab);
   const waterEntries = entriesOf(Object(dims[DIM.waterKind]).vocab);
-  const space = (Array.isArray(doc[GRID_SPACES]) ? doc[GRID_SPACES] : []).map(Object).find((s) => s.w === regions.w);
-  if (space === undefined || typeof space.root !== 'string') throw new KernelError('E-DIM-STRUCT-FIELD', {}, `heightfield: grid space ${regions.w} has no root place in ${GRID_SPACES}`);
+  // 阶段性简化（总纲 1.3.3；12-06 盲审 Q2-7、PR #128 第 1 轮李白裁定）：地表格空间取号最小的那个（regions.spaces[0]），高度场只建它；
+  // 别的格空间（地下、室内等）没有地形，地表高、层号、地类一律 null。
+  // 原因：当前世界数据只有单一的地表格空间，其余格空间的地形规则（立体格、层高）尚无设计。
+  // 退场条件：阶段 4a 立体格、多空间立卡时，改由 gridSpaces 数据显式声明地表空间，拆掉这里按 spaces[0] 取地表的约定，按格空间各建地形。
+  const surfaceW = regions.spaces[0];
+  const space = (Array.isArray(doc[GRID_SPACES]) ? doc[GRID_SPACES] : []).map(Object).find((s) => s.w === surfaceW);
+  if (space === undefined || typeof space.root !== 'string') throw new KernelError('E-DIM-STRUCT-FIELD', {}, `heightfield: grid space ${surfaceW} has no root place in ${GRID_SPACES}`);
+  const surfaceRows = regions.rowsOf(surfaceW);
   const rowOf = (/** @type {string} */ id) => Object(rows[id]);
-  const regionIds = new Set(regions.rows);
+  const regionIds = new Set(surfaceRows);
   // 控制点（规则 8 控制面）：码点序，层根除外，没有区格的行没有形心、不作控制点；anchorElevationM 不是数即该点海拔未知（未知往下传，不顶替）。
   /** @type {ControlPoint[]} */
   const controlPoints = [];
-  for (const id of [...regions.rows].sort(byCodePoint)) {
+  for (const id of [...surfaceRows].sort(byCodePoint)) {
     const geo = regions.geometryOf(id);
     if (id === space.root || geo === null) continue;
     const a = rowOf(id)[DIM.anchor];
@@ -92,7 +98,7 @@ export function bakeHeightfield(registry, docData, placeTree, regions) {
   const upstream = new Map();
   /** @type {Map<string, {xs: Int32Array, ys: Int32Array}>} */
   const ordered = new Map();
-  for (const id of [...regions.rows].sort(byCodePoint)) {
+  for (const id of [...surfaceRows].sort(byCodePoint)) {
     if (!isWater(id)) continue;
     const r = rowOf(id);
     if (typeof r[DIM.downstream] === 'string') upstream.set(r[DIM.downstream], [...(upstream.get(r[DIM.downstream]) || []), id]);
@@ -112,7 +118,7 @@ export function bakeHeightfield(registry, docData, placeTree, regions) {
   const terrainById = new Map();
   /** @type {Map<string, {amp: bigint, rough: bigint}>} */
   const reliefByTerrain = new Map();
-  for (const id of [...regions.rows].sort(byCodePoint)) {
+  for (const id of [...surfaceRows].sort(byCodePoint)) {
     const t = rowOf(id)[DIM.terrain];
     const e = Object(terrainEntries[String(t)]);
     if (typeof t !== 'string' || !isNum(e[TERRAIN.relief]) || !isNum(e[TERRAIN.rough])) {
@@ -134,7 +140,7 @@ export function bakeHeightfield(registry, docData, placeTree, regions) {
   };
   const cellClasses = cellClassRules(entriesOf(CELLCLASS_FAMILY));
   const hf = Object.freeze({
-    w: regions.w, root: String(space.root),
+    w: surfaceW, root: String(space.root),
     cellF: fixedUnits(positiveInt(docData, KEY.cellM)), sideF: fixedUnits(positiveInt(docData, KEY.regionCellM)), storeyF: fixedUnits(positiveInt(docData, KEY.storeyM)),
     ctrlK: positiveInt(docData, KEY.ctrlK), octaves: positiveInt(docData, KEY.octaves),
     minF: fixedUnits(Number(ruleValue(docData, GRID, KEY.min))), maxF: fixedUnits(Number(ruleValue(docData, GRID, KEY.max))),
@@ -142,7 +148,7 @@ export function bakeHeightfield(registry, docData, placeTree, regions) {
     upstreamsOf: (/** @type {string} */ id) => upstream.get(id) || [], orderedOf: (/** @type {string} */ id) => ordered.get(id) || null, cellClasses,
   });
   // 规则 9 兜底核对：每个有区格的区域行，按它的地形与所在水体的 waterKind，成立条目的坡度区间之并须盖住 [0, 1]。
-  for (const id of regions.rows) {
+  for (const id of surfaceRows) {
     const t = terrainOf(id);
     if (regions.geometryOf(id) === null) continue;
     const ranges = cellClasses.filter(([, r]) => classMatches(r, t, waterKindOf(id))).map(([, r]) => r.slope || [0n, fixedScale()]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));

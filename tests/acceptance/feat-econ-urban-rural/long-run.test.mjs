@@ -10,7 +10,7 @@ import { householdOf } from '../../../server-plugin/rules/economy/surplus.mjs';
 import { lifeStageOf } from '../../../server-plugin/rules/body/body.mjs';
 import { vocabEntry } from '../../../server-plugin/rules/economy/ledger.mjs';
 import { testTempRoot, removeTempRoot } from '../../accept/temp-root.mjs';
-import { openWorld, rowsOf, townOf, dead, severity } from '../../support/alive1-world.mjs';
+import { openWorld, rowsOf, townOf, dead, severity, logTap } from '../../support/alive1-world.mjs';
 import { tradeRecords, accountsOf } from '../../support/ledger-num.mjs';
 
 const ROOT = testTempRoot('urban-rural-');
@@ -46,8 +46,12 @@ const world = () => (run ??= (async () => {
   const broken = [];
   // 全户铜钱：家户与在世同户成员名下各种铜钱之和。
   const purse = (id) => { const { house, members } = householdOf(g.engine, g.state, id); return [house, ...members].filter(Boolean).reduce((n, h) => n + accountsOf(g.engine, g.state, h).filter((a) => coin(a.resource)).reduce((s, a) => s + a.balance, 0), 0); };
+  // 盐的进食事件逐天收：日志簿只在内存留最近的窗口（rules.saveLayout.logWindowEntries，线 8 Q2-1），90 天的事件不会一直都在 g.logBook.entries 里。
+  const saltEaten = [];
+  const tap = logTap(g);
   for (let day = 1; day <= DAYS; day += 1) {
     assert.equal(g.advance(1440).ok, true, `第 ${day} 天`);
+    for (const e of tap()) if (e.verb === 'verb_consume' && e.payload.item === 'item_salt') saltEaten.push(e);
     broken.push(...conservationCheck(g.engine, g.state).map((x) => ({ day, x })));
     for (const r of tradeRecords(g.engine, g.state)) if (!records.has(r.seq)) records.set(r.seq, { ...r, day });
     const lacking = residents.filter((id) => !dead(g, id) && severity(g, id, 'status_salt_deficit') >= 0.5);
@@ -59,7 +63,7 @@ const world = () => (run ??= (async () => {
   const legOf = (r, resource) => r.legs.find((l) => l.resource === resource);
   const saltTrades = trades.filter((r) => legOf(r, SALT));
   const potTrades = trades.filter((r) => legOf(r, POT));
-  return { g, residents, merchantHomes, homes, kids, home, days, broken, trades, saltTrades, potTrades, legOf };
+  return { g, residents, merchantHomes, homes, kids, home, days, broken, trades, saltTrades, potTrades, legOf, saltEaten };
 })());
 
 // ── 机制联通 ──
@@ -120,8 +124,7 @@ test('周期：陶罐日均碎 0.6–1.3 只，没有哪一天超过 5% 的户�
 });
 
 test('周期：第 20 天以后，盐商每周卖出量约等于非盐商户每周吃掉的量（±40%）', async (t) => {
-  const { g, merchantHomes, home, saltTrades, legOf } = await world();
-  const massKg = g.logBook.entries.filter((e) => e.verb === 'verb_consume' && e.payload.item === 'item_salt');
+  const { merchantHomes, home, saltTrades, legOf, saltEaten: massKg } = await world();
   const pieceKg = Math.min(...massKg.map((e) => e.payload.massKg));
   const ratios = [];
   for (let from = 21; from + 6 <= HARD; from += 7) {
