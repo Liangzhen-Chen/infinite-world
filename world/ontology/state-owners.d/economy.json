@@ -7,6 +7,7 @@
   {"ns": "account.physical", "type": "boolean", "args": 0, "setFields": [], "entry": "被筛的账户候选是不是实物：账户的资源条目有 outfit.resourceItemField 指向的物品（份额、债权不是；铜钱有物品字段，算实物；rules/economy/ledger.mjs#physicalItemOf，存放原语 stow 同用这一处判；rules/act/catalog.mjs 读数，对象筛选 tf_account_carried 读它）", "shape": "boolean", "volume": "卷六 §2.1（资源条目 item 字段）；ALIVE-1 PR-B0，主会话定读数"},
   {"ns": "account.putDown", "type": "boolean", "args": 0, "setFields": [], "entry": "被筛的账户候选是不是放在某处（批次落点 spot 有值，rules/economy/ledger.mjs#lotSpot；rules/act/catalog.mjs 读数，对象筛选 tf_account_carried、tf_account_put_down 读它）", "shape": "boolean", "volume": "卷三乙 §2.3 :285（批次落点 spot）、K-3；ALIVE-1 PR-B0，主会话定读数"},
   {"ns": "account.wearable", "type": "boolean", "args": 0, "setFields": [], "entry": "被筛的账户候选里那一件行动者此刻能不能穿上（随身的穿戴类逐件物；rules/place/stow.mjs#wearSwap，与 stow 写者同一处判；对象筛选 tf_account_wearable 读它）", "shape": "boolean", "volume": "卷十八 R18-1.1 hk_wearing；李白 12-04 批穿脱"},
+  {"ns": "account.contained", "type": "boolean", "args": 0, "setFields": [], "entry": "被筛的账户候选里那一件行动者此刻是否装在自己随身的容器里（同上；对象筛选 tf_account_contained 读它）", "shape": "boolean", "volume": "卷十八 R18-1.1 hk_containing；12-04 盲审 Q1-8"},
   {"ns": "account.worn", "type": "boolean", "args": 0, "setFields": [], "entry": "被筛的账户候选里那一件行动者此刻是否正穿着（同上；对象筛选 tf_account_worn 读它）", "shape": "boolean", "volume": "卷十八 R18-1.1 hk_wearing；李白 12-04 批穿脱"}
  ],
  "stateKeys": {

@@ -38,7 +38,7 @@ async function boot(tag, mutate) {
   return { g, who: Object.keys(g.state.created).find((id) => g.state.created[id].kind === 'person') };
 }
 const menuOf = (g, act) => g.menu(null).affordances.find((x) => x.act === act);
-const draw = (g, minutes) => g.act({ act: 'act_take_stock', slots: { point: menuOf(g, 'act_take_stock').slots.point.indexOf(WELL), stock: 0, method: 0 }, numbers: { minutes } });
+const draw = (g, minutes) => g.act({ act: 'act_take_stock', slots: { point: menuOf(g, 'act_take_stock').slots.point.indexOf(WELL), stock: menuOf(g, 'act_take_stock').slots.stock.indexOf('mat_water'), method: 0 }, numbers: { minutes } });
 const eat = (g, resource, qty) => g.act({ act: 'act_ingest', slots: { goods: menuOf(g, 'act_ingest').slots.goods.indexOf(resource) }, numbers: { qty } });
 const acct = (g, who, resource) => accountsOf(g.engine, g.state, who).find((a) => a.resource === resource && a.balance > 0);
 const propose = (g, who, account, qty, more = {}) => g.submitProposal({ effects: [{ op: 'ingest', actor: who, account, qty, ...more }] });

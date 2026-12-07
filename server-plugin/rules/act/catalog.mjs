@@ -19,14 +19,14 @@ import { postOf } from '../economy/surplus.mjs';
 import { controlledByPlayer, controlledEntities } from '../social/control.mjs';
 import { placeChainOf } from '../place/zone.mjs';
 import { nowOf } from '../time_env/env.mjs';
-import { accountsOf, isSpendable, parseAccount, physicalItemOf, lotSpot, takeableMaterials, FAM as LEDGER_FAM } from '../economy/ledger.mjs';
-import { accessible } from '../place/resource-field.mjs';
-import { othersWithinReach } from '../place/reach.mjs';
+import { LEDGER, accountsOf, isSpendable, parseAccount, physicalItemOf, lotSpot, takeableMaterials, FAM as LEDGER_FAM } from '../economy/ledger.mjs';
+import { accessible, drawablePoint } from '../place/resource-field.mjs';
+import { othersWithinReach, mayTakeFrom } from '../place/reach.mjs';
 import { OFFER_RECORD, offersFacing, offerOrNull, offerHere, offersInView, payingAccount } from '../economy/offers.mjs';
 import { walkMinutes } from '../travel/walk.mjs';
 import { ingestible } from '../status/ingest.mjs';
 import { stationHere } from '../item/craft.mjs';
-import { wearSwap } from '../place/stow.mjs';
+import { wearSwap, takeoutSwap } from '../place/stow.mjs';
 import { terminated } from '../body/action-capacity.mjs';
 import { reshapingOf } from '../body/reshape.mjs';
 import { playableRow } from '../body/species.mjs';
@@ -83,7 +83,7 @@ const ACT_RULES = 'act';
 const ADVANCE_MAX = 'advanceMaxMinutes';
 const ORIGINS = 'playerOrigins';
 // 本模块提供读数的命名空间（登记行在 state-owners.json rxNamespaces；读数含义见那里的 entry 列）。
-const NS = Object.freeze({ walkable: 'place.walkable', slot: 'slot', avatarCount: 'player.avatarCount', present: 'actor.present', reshaping: 'actor.reshaping', originOpen: 'origin.open', speciesPlayable: 'species.playable', lodgeable: 'place.lodgeable', sameGovernor: 'place.sameGovernor', takeable: 'stock.takeable', methodUsable: 'method.usable', actMax: 'act.maxMinutes', physical: 'account.physical', putDown: 'account.putDown', wearable: 'account.wearable', worn: 'account.worn', ingestible: 'account.ingestible', resPhysical: 'resource.physical', offerHere: 'offer.here', offerMine: 'offer.mine', payFrom: 'offer.payFrom', station: 'recipe.station' });
+const NS = Object.freeze({ walkable: 'place.walkable', slot: 'slot', avatarCount: 'player.avatarCount', present: 'actor.present', reshaping: 'actor.reshaping', originOpen: 'origin.open', speciesPlayable: 'species.playable', lodgeable: 'place.lodgeable', sameGovernor: 'place.sameGovernor', takeable: 'stock.takeable', drawable: 'place.drawable', methodUsable: 'method.usable', actMax: 'act.maxMinutes', physical: 'account.physical', putDown: 'account.putDown', wearable: 'account.wearable', worn: 'account.worn', contained: 'account.contained', ingestible: 'account.ingestible', resPhysical: 'resource.physical', offerHere: 'offer.here', offerMine: 'offer.mine', payFrom: 'offer.payFrom', station: 'recipe.station' });
 // 读数依赖别的槽位已选值的命名空间（菜单投影时槽位未选，缺这些读数不算不过，到 resolve 再判；同 whenHolds 的 slot.* 口径）。依赖槽位的判据只在此一处列。
 const SLOT_DEPENDENT = Object.freeze([NS.slot, NS.sameGovernor]);
 const slotDependent = (/** @type {string} */ key) => SLOT_DEPENDENT.some((ns) => key.startsWith(`${ns}${PATH_SEP}`));
@@ -364,6 +364,8 @@ export function nsReadsFor(engine, state, at) {
     Object.defineProperty(reads, NS.lodgeable, { enumerable: true, get: () => lodgeable(engine, state, String(at.candidate)) });
     // 候选材料可否作取用水源（ALIVE-1 PR-A）：被登记成取用水源资源的材料（rules/economy/ledger.mjs#takeableMaterials，从资源条目的 material 字段与去处推出，不认材料代号）。
     Object.defineProperty(reads, NS.takeable, { enumerable: true, get: () => takeableMaterials(engine).includes(String(at.candidate)) && accessible(engine, state).stocks.has(String(at.candidate)) });
+    // 候选地点能不能作取用点（resource-field.mjs#drawablePoint）：带取用设施的，或人就站在其中的存量单元里有散装固体；没有行动者即假。
+    Object.defineProperty(reads, NS.drawable, { enumerable: true, get: () => typeof at.actor === 'string' && placeTreeHas(engine, String(at.candidate)) && drawablePoint(engine, state, at.actor, String(at.candidate)) });
     // 候选取用方法做得了某个取用点接着的存量（harvest-methods 行的 stockKinds）。
     Object.defineProperty(reads, NS.methodUsable, { enumerable: true, get: () => {
       const { kinds } = accessible(engine, state);
@@ -374,6 +376,7 @@ export function nsReadsFor(engine, state, at) {
     Object.defineProperty(reads, NS.putDown, { enumerable: true, get: () => lotSpot(engine, state, String(at.candidate)) !== null });
     // 候选账户里那一件行动者能不能穿上、是不是正穿着（place/stow.mjs#wearSwap，与存放写者同一处判）；没有行动者即假。
     Object.defineProperty(reads, NS.wearable, { enumerable: true, get: () => typeof at.actor === 'string' && wearSwap(engine, state, at.actor, String(at.candidate), false) !== null });
+    Object.defineProperty(reads, NS.contained, { enumerable: true, get: () => typeof at.actor === 'string' && takeoutSwap(engine, state, at.actor, String(at.candidate)) !== null });
     Object.defineProperty(reads, NS.worn, { enumerable: true, get: () => typeof at.actor === 'string' && wearSwap(engine, state, at.actor, String(at.candidate), true) !== null });
     // 候选账户里的货对行动者有没有供给（能吃或能喝；ingest.mjs#ingestible 与摄入写者同一处判）；没有行动者即假。
     // 候选地点走不走得过去（同一聚落、不在原地、走得动；travel/walk.mjs#walkMinutes 与步行写者同一处判）；没有行动者即假。
@@ -543,7 +546,7 @@ function candidatesOf(engine, state, actId, slotName, actor) {
   if (!slot) throw new KernelError('E-ACT-SLOT', {}, `${actId}: no code slot ${slotName}`);
   // 自己账户：行动者名下余额为正、用途可支配的账户，按 accountsOf 次序（账户串序）；后面接放在同一地点、够得着的别人的账户（ALIVE-1，place/reach.mjs）；没有行动者即没有候选。
   const ids = Object.hasOwn(slot, OWN_ACCOUNT)
-    ? (actor === null ? [] : [...accountsOf(engine, state, actor).filter((a) => a.balance > 0 && isSpendable(engine, a.purpose)).map((a) => a.account), ...othersWithinReach(engine, state, actor)])
+    ? (actor === null ? [] : [...accountsOf(engine, state, actor).filter((a) => a.balance > 0 && isSpendable(engine, a.purpose)).map((a) => a.account), ...othersWithinReach(engine, state, actor).filter((a) => mayTakeFrom(engine, state, actor, parseAccount(engine, a).holder))])
     : Object.hasOwn(slot, RECORD_KIND) ? RECORD_SOURCES[slot[RECORD_KIND]](engine, state, actor)
     : Object.keys(Object.hasOwn(slot, 'table') ? engine.registry.tables.get(slot.table).rows : Object(Object(engine.vocab.families[slot.vocab]).entries)).sort();
   return ids.filter((id) => passes(engine, state, slot, id, actor));
@@ -620,9 +623,63 @@ function affordances(engine, state, actor) {
         if (s.required && offered.candidates.length === 0) ok = false;
       }
     }
-    if (ok) out.push(Object.freeze({ act: id, actionId: actionIdOf(row), group: row.group, slots: Object.freeze(slots), numbers: Object.freeze(numbers) }));
+    const cascade = cascadeOf(engine, state, row, slots, actor);
+    const notes = ok ? notesOf(engine, state, row, actor) : null;
+    if (ok) out.push(Object.freeze({ act: id, actionId: actionIdOf(row), group: row.group, slots: Object.freeze(slots), numbers: Object.freeze(numbers), ...(cascade === null ? {} : { cascade }), ...(notes === null ? {} : { notes }) }));
   }
   return Object.freeze(out);
+}
+
+/**
+ * 自己账户候选的旁注（李白 12-06 批；同名的多批货、多件器物在下拉里分不清）：与槽的线上候选逐项对应，给该批的件数与逐件物的耐久（没磨过或不是逐件物为 null）。界面只给重名的几项加注。
+ * @param {{id: string, slots: ReadonlyArray<{name: string}>}} row @param {string | null} actor
+ * @returns {Record<string, Array<{qty: string, durability: number | null}>> | null}
+ */
+function notesOf(engine, state, row, actor) {
+  /** @type {Record<string, Array<{qty: string, durability: number | null}>>} */
+  const out = {};
+  const prefix = String(Object(ruleValue(engine.docData, LEDGER, 'account')).instanceLotPrefix);
+  for (const s of row.slots) {
+    if (!Object.hasOwn(s, OWN_ACCOUNT) || actor === null) continue;
+    const mine = accountsOf(engine, state, actor);
+    out[s.name] = candidatesOf(engine, state, row.id, s.name, actor).map((account) => {
+      const { key } = parseAccount(engine, account);
+      const instance = key.startsWith(prefix) ? key.slice(prefix.length) : null;
+      const durability = instance === null ? null : dimOrNull(engine, state, kindOfEntity(engine, state, instance), instance, 'durability')?.value;
+      return { qty: String(mine.find((a) => a.account === account)?.balance ?? 0n), durability: typeof durability === 'number' ? durability : null };
+    });
+  }
+  return Object.keys(out).length === 0 ? null : out;
+}
+
+/** 筛选树里读了哪个槽（slot.<槽> 或 place.sameGovernor.<槽>）；没有为 null。 @param {unknown} tree @returns {string | null} */
+function slotReadBy(tree) {
+  const t = Object(tree);
+  if (t.op === 'ns' && SLOT_DEPENDENT.includes(t.ns) && Array.isArray(t.arg) && typeof t.arg[0] === 'string') return t.arg[0];
+  for (const child of [...(Array.isArray(t.items) ? t.items : []), ...(Array.isArray(t.args) ? t.args : []), t.left, t.right, t.arg0].filter((x) => x !== undefined && x !== null && typeof x === 'object')) {
+    const hit = slotReadBy(child);
+    if (hit !== null) return hit;
+  }
+  return null;
+}
+
+/**
+ * 级联（李白 12-06 批 F）：某槽的筛选依赖另一个槽的所选值（如落脚处依赖所选出生地）时，菜单给出对应关系 {子槽: {by: 父槽, allow: [对每个父候选，子候选里合格的下标…]}}，
+ * 前端据此随父槽的选择只列合格的子候选。服务端 resolve 照旧完整核对（shapeOf 带已选槽再过一遍筛选），这里只是把同一份判断提前给界面。没有依赖即 null。
+ * @param {{slots: ReadonlyArray<{name: string, filters?: ReadonlyArray<{tree: unknown}>}>}} row @param {Record<string, readonly string[]>} slots @param {string | null} actor
+ * @returns {Record<string, {by: string, allow: number[][]}> | null}
+ */
+function cascadeOf(engine, state, row, slots, actor) {
+  /** @type {Record<string, {by: string, allow: number[][]}>} */
+  const out = {};
+  for (const s of row.slots) {
+    if (!hasCandidates(s) || Object.hasOwn(s, OWN_ACCOUNT) || Object.hasOwn(s, RECORD_KIND)) continue;
+    const by = (s.filters ?? []).map((f) => slotReadBy(f.tree)).find((x) => x !== null && x !== undefined);
+    if (by === undefined || by === null || slots[by] === undefined || slots[s.name] === undefined) continue;
+    const children = slots[s.name];
+    out[s.name] = { by, allow: slots[by].map((parent) => children.flatMap((child, i) => (passes(engine, state, s, child, actor, { [by]: parent }) ? [i] : []))) };
+  }
+  return Object.keys(out).length === 0 ? null : out;
 }
 
 /**

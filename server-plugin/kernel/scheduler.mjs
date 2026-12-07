@@ -176,10 +176,11 @@ export function advance(engine, state, book, minutes, watch, stopWhen) {
     const now = readPath(state, P.clock_minute());
     const next = tracked ? firstDue(engine, state, P.activities_due) : null;
     const wake = engine.agenda === undefined ? null : engine.agenda.nextAt(state);
-    const span = Math.min(minutes - done, next === null ? Infinity : next - now, wake === null ? Infinity : Math.max(1, wake - now));
+    const span = Math.min(minutes - done, next === null ? Infinity : Math.max(0, next - now), wake === null ? Infinity : Math.max(1, wake - now));
     const step = beats.reduce((m, h) => Math.min(m, toNextBeat(h, now)), Math.min(stepMax, span));
     const at = now + step;
-    const r = runTransaction(engine, state, (tx) => {
+    // 到期或已逾期的活动（next <= now）这一步不走时间：时钟不动、节拍钩子不重复触发，只落账（时钟不许倒流）。
+    const r = step === 0 ? { ok: true, events: [] } : runTransaction(engine, state, (tx) => {
       for (const hook of engine.advanceHooks) hook(engine, state, tx, step);
       writePath(state, P.clock_minute(), at, tx);
       for (const h of beats) if (toNextBeat(h, at) === h.cadence) h.fn(engine, state, tx, at);

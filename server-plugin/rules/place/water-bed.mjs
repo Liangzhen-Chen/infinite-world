@@ -64,7 +64,7 @@ export function createWaterBeds(src) {
   }
 
   // 汇入格下标：D 表序里到 X 足迹曼哈顿距离最小者中最前的一个。两足迹不相交，最小距离至少 1；D 有格与 X 四邻相接时即表序里第一个相接格（O(|D| log|X|)），
-  // 一格都不相接才逐格求距离（O(|D|·|X|)，作者手画不相接的 boundary 才会走到）。
+  // 一格都不相接才按 x 排序剪枝求最近（见 junction 内）。
   function junction(/** @type {CellList} */ x, /** @type {CellList} */ d) {
     if (x.xs.length === 0) return 0;
     const has = memberOf(x);
@@ -73,14 +73,22 @@ export function createWaterBeds(src) {
       const cy = d.ys[i];
       if (has(cx + 1, cy) || has(cx - 1, cy) || has(cx, cy + 1) || has(cx, cy - 1)) return i;
     }
+    // 一格都不相接：X 按 (x, y) 排序后，对 D 每一格从二分位置向两侧扩，|Δx| 已不小于当前最小距离即停（O(|D|·k)，k 为剪枝后实际扫的格数）；
+    // 距离最小者中取表序最前（严格小于才更新）。
+    const order = Array.from({ length: x.xs.length }, (_, j) => j).sort((p, q) => x.xs[p] - x.xs[q] || x.ys[p] - x.ys[q]);
+    const sx = order.map((j) => x.xs[j]);
+    const sy = order.map((j) => x.ys[j]);
     let best = -1;
     let bestD = Infinity;
     for (let i = 0; i < d.xs.length; i += 1) {
+      const cx = d.xs[i];
+      const cy = d.ys[i];
+      let lo = 0;
+      let hi = sx.length;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (sx[mid] < cx) lo = mid + 1; else hi = mid; }
       let m = Infinity;
-      for (let j = 0; j < x.xs.length; j += 1) {
-        const dd = Math.abs(x.xs[j] - d.xs[i]) + Math.abs(x.ys[j] - d.ys[i]);
-        if (dd < m) m = dd;
-      }
+      for (let j = lo; j < sx.length && sx[j] - cx < m; j += 1) m = Math.min(m, sx[j] - cx + Math.abs(sy[j] - cy));
+      for (let j = lo - 1; j >= 0 && cx - sx[j] < m; j -= 1) m = Math.min(m, cx - sx[j] + Math.abs(sy[j] - cy));
       if (m < bestD) { bestD = m; best = i; }
     }
     return best;

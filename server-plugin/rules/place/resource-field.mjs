@@ -279,6 +279,22 @@ export function drawnContainers(engine, state, holder) {
   return out;
 }
 
+/**
+ * 这批货里要转出或放下的 qty 件容器（排在最后的那几件）是否装着取来的东西（水、散装固体；stow 放下、trade 卖出同用，同一判断只写这一处）：
+ * 逐件的容器（instance 非 null）看它自己，散货容器看序号落在末尾 qty 件里的。只读。
+ * @param {StockEngine} engine @param {object} state @param {{holder: string, account: string, balance: bigint, qty: bigint, instance: string | null}} q
+ * @returns {boolean}
+ */
+export function vesselHoldsDrawn(engine, state, q) {
+  const loaded = drawnContainers(engine, state, q.holder);
+  if (q.instance !== null) return loaded.has(containerKey(q.instance, 0));
+  for (const key of loaded) {
+    const [sort, idx] = JSON.parse(key);
+    if (sort === q.account && BigInt(idx) >= q.balance - q.qty && BigInt(idx) < q.balance) return true;
+  }
+  return false;
+}
+
 /** 容器键（drawnContainers 与 stow 同用）。 @param {string} sort @param {number} idx @returns {string} */
 export const containerKey = (sort, idx) => JSON.stringify([sort, idx]);
 
@@ -443,8 +459,7 @@ export function vesselHolds(engine, state, { id, kind }, d) {
 
 /**
  * 菜单列得出的取用对象与方法：只看带 accessStock 的取用点实际接着哪几类存量。
- * 阶段性简化（总纲 1.3.3；李白 12-03 裁定）：散装固体堆不列，走原语提案。原因与前置依赖：act_take_stock 的 point 槽只覆盖带取用设施的点，放进来会产出必拒的候选；
- * 退场里程碑：玩家野外采集或菜单支持选地表存量单元后，拆掉只限 accessStock 设施的限制。
+ * 取用对象含脚下地表存量单元里的散装固体（土、柴；李白 12-06 批 G，12-03 的“固体堆不列”退场）：计入哪些存量与种类，取用点候选另由 drawablePoint 按人是否就在那个单元里筛。
  * @param {StockEngine} engine @param {object} state @returns {{stocks: Set<string>, kinds: Set<string>}}
  */
 export function accessible(engine, state) {
@@ -459,7 +474,7 @@ function computeAccessible(engine, state) {
   /** @type {Set<string>} */
   const kinds = new Set();
   for (const place of engine.bake.placeTree.byLevel) {
-    if (typeof dimOrNull(engine, state, engine.bake.placeTree.kind, place, ACCESS_STOCK)?.value !== 'string') continue;
+    if (typeof dimOrNull(engine, state, engine.bake.placeTree.kind, place, ACCESS_STOCK)?.value !== 'string' && !isStockUnit(engine, state, place)) continue;
     for (const d of drawnAt(engine, state, place)) {
       stocks.add(d.stock);
       const kind = stockKindOf(engine, state, stockUnitOf(engine, state, place).unit, d.stock);
@@ -467,6 +482,17 @@ function computeAccessible(engine, state) {
     }
   }
   return { stocks, kinds };
+}
+
+/**
+ * 这个地点此刻能不能作取用点候选：带取用设施的（accessStock 读得到）一直列；否则它是存量单元、有散装固体可取、而且人此刻就在这个单元之内（走到了才列，同 planTake 对无设施单元的要求）。只读。
+ * @param {StockEngine} engine @param {object} state @param {string} actor @param {string} place @returns {boolean}
+ */
+export function drawablePoint(engine, state, actor, place) {
+  if (typeof dimOrNull(engine, state, engine.bake.placeTree.kind, place, ACCESS_STOCK)?.value === 'string') return true;
+  if (!isStockUnit(engine, state, place) || drawnAt(engine, state, place).length === 0) return false;
+  const here = zoneAt(engine, state, dim(engine, state, kindOfEntity(engine, state, actor), actor, POS).value);
+  return here !== null && owningStockUnit(engine, state, here) === place;
 }
 
 /**

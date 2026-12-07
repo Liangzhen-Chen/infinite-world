@@ -869,8 +869,9 @@
      }}},
      "baseKit": {"type": "ref", "vocab": "starter_kit"}
     }},
-    "stow": {"type": "struct", "required": ["homeKinds", "lodgeKind", "carryKind", "capabilities", "reason", "minutes"], "fields": {
+    "stow": {"type": "struct", "required": ["homeKinds", "grantKinds", "lodgeKind", "carryKind", "capabilities", "reason", "minutes"], "fields": {
      "homeKinds": {"type": "set", "of": {"type": "ref", "vocab": "holding_kind"}},
+     "grantKinds": {"type": "set", "of": {"type": "ref", "vocab": "holding_kind"}},
      "lodgeKind": {"type": "ref", "vocab": "holding_kind"},
      "carryKind": {"type": "ref", "vocab": "holding_kind"},
      "capabilities": {"type": "set", "of": {"type": "ref", "vocab": "capability"}},

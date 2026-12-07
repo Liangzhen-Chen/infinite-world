@@ -74,6 +74,9 @@ test('PLAY-1：环境读数、拒绝原因、填写保留、无名持有计数�
   v = await view();
   const draw = [...v.menu].sort((a, b) => Object.keys(b.slots).length - Object.keys(a.slots).length)[0];
   const numName = Object.keys(draw.numbers)[0];
+  // 取用对象与取用法现在还有土、柴（李白 12-06 批 G）：这条要的是打水，下拉里选水与提水。
+  await formOf(draw.act).locator('select[data-code="stock"]').selectOption(String(draw.slots.stock.indexOf('mat_water')));
+  await formOf(draw.act).locator('select[data-code="method"]').selectOption(String(draw.slots.method.indexOf('hmethod_draw_liquid')));
   await formOf(draw.act).locator('input').fill('60');
   const drew = await submit(draw.act);
   assert.equal(drew.result, 'ok', JSON.stringify(drew));

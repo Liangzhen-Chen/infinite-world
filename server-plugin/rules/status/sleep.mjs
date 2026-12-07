@@ -10,10 +10,36 @@ import { ruleValue } from '../load/registry.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { awake, terminated } from '../body/action-capacity.mjs';
 import { addStatus, removeStatus, statusView } from './status.mjs';
+import { fixedUnits8, fixedMultiply8, fixedDivide8 } from '../../kernel/det-math.mjs';
 import { minutesToReach, needCourses, settleNeeds } from './need.mjs';
 import { stageMarks8 } from './urge.mjs';
 
 /** @typedef {import('./urge.mjs').UrgeEngine} SleepEngine */
+
+/**
+ * 溢出链上还没轮到的下级的警报（上级没涨满时下级速率为 0，needCourses 不给它速率）：先把上级涨满（按睡着的速度），再按折叠后的速率走到下级下一个登记的档或致死点，两段时间相加；链再往下同理。
+ * 上级已满的下级本身就有速率，不在此处。只读。
+ * @param {SleepEngine} engine @param {object} state @param {ReturnType<typeof needCourses>} courses @param {ReturnType<typeof needCourses>[number]} c
+ * @returns {number[]}
+ */
+function chainAlarms(engine, state, courses, c) {
+  /** @type {number[]} */
+  const out = [];
+  const one = fixedUnits8(1);
+  let cur = c;
+  let rate = c.asleep;
+  let lead = 0;
+  for (;;) {
+    const to = courses.find((x) => x.row.id === cur.row.overflowTo);
+    if (to === undefined || rate <= 0n) return out;
+    if (cur.s < one) lead += minutesToReach(engine, cur.s, one, rate) ?? 0;
+    rate = fixedDivide8(fixedMultiply8(rate, cur.r), to.r);
+    const next = stageMarks8(engine, state, to.row).find((m) => m > to.s);
+    const m = next === undefined ? null : minutesToReach(engine, to.s, next, rate);
+    if (m !== null) out.push(lead + m);
+    cur = to;
+  }
+}
 
 /**
  * 现在睡下要睡几分钟（见文件头）；没有能靠睡眠减轻的亏空即 null。只读。courses 是本人此刻的 needCourses，调用方已经算过的可以交进来。
@@ -25,7 +51,7 @@ export function sleepMinutes(engine, state, id, courses = needCourses(engine, st
   const alarms = courses.filter((c) => c.asleep > 0n).flatMap((c) => {
     const next = stageMarks8(engine, state, c.row).find((m) => m > c.s);
     const minutes = next === undefined ? null : minutesToReach(engine, c.s, next, c.asleep);
-    return minutes === null ? [] : [minutes];
+    return [...(minutes === null ? [] : [minutes]), ...(c.s < fixedUnits8(1) ? chainAlarms(engine, state, courses, c) : [])];
   });
   return Math.min(Math.max(...rest), ...alarms);
 }

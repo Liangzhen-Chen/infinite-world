@@ -447,6 +447,12 @@ export function subjectEnded(engine, state, subjectId, tx) {
   for (const edge of holdersOf(engine, state, subjectId)) closeHolding(engine, state, edge.id, tx);
 }
 
+/** 装入类持有种类（rules.social.outfit.placement 里 holder 为 worn_container 的那些行的 holdingKind）。 @param {SocialEngine} engine @returns {string[]} */
+export function containingKinds(engine) {
+  const list = Object(rule(engine, 'outfit')).placement;
+  return Array.isArray(list) ? list.filter((r) => Object(r).holder === 'worn_container').map((r) => String(Object(r).holdingKind)) : [];
+}
+
 /**
  * 终止清理（卷二 §2.6 :557 第 4 步、:561 handler(engine, state, info, tx)；state-owners systems.holdings.terminationCleanup）：
  * 被终止实体作持有者的边按种类行「终止」格经协议甲处置（承接实体取 info.successorId，S2-0c1），作标的的边经协议乙关闭（S2-H 主会话 Q9 甲）。
@@ -459,7 +465,18 @@ export function subjectEndCleanup(engine, state, info, tx) {
   // 住处边（rules.social.stow.homeKinds 所列种类）同样不关：醒来的是同一权利主体，住处不随旧身消失；随身与穿戴照旧关，衣物留在尸地（总纲 §7.8.2 阶段一；李白 12-04 批）。
   const homes = Object(engine).holdsCore(state, info.id) ? Object(rule(engine, 'stow')).homeKinds : [];
   const kept = (/** @type {Edge} */ e) => e.holder === info.id && ((e.kind === seat && e.subject === info.id) || homes.includes(e.kind));
-  for (const edge of holdingsOf(engine, state, info.id)) if (!kept(edge)) dispose(engine, state, edge, TRIGGER.gone, info.successorId, tx);
+  /** @type {string[]} */
+  const dropped = [];
+  for (const edge of holdingsOf(engine, state, info.id)) if (!kept(edge)) { dropped.push(edge.subject); dispose(engine, state, edge, TRIGGER.gone, info.successorId, tx); }
+  // 死者身上的容器连同里面装的东西一起留在原地：容器内的装入边随之关闭（东西成了地上的散物，能被拾起），不留“装在没人持有的容器里”拿不出来的边；容器里的容器同理。
+  const inside = containingKinds(engine);
+  for (const subject of dropped) {
+    for (const edge of holdingsOf(engine, state, subject)) {
+      if (!inside.includes(edge.kind)) continue;
+      dropped.push(edge.subject);
+      dispose(engine, state, edge, TRIGGER.vacated, null, tx);
+    }
+  }
   for (const edge of holdersOf(engine, state, info.id)) if (!kept(edge)) closeHolding(engine, state, edge.id, tx);
   const left = [...holdingsOf(engine, state, info.id), ...holdersOf(engine, state, info.id)].filter((e) => !kept(e)).map((e) => e.id);
   if (left.length > 0) throw new KernelError('E-TERM-RESIDUE', {}, `terminate: ${info.id} still on edges ${left.join(', ')}`);
