@@ -160,27 +160,29 @@ test('清理只删认得的片：写盘残留一并清掉，别的文件与子�
   assert.ok(readdirSync(outside).includes(orphan));
 });
 
-test('封段切点：每满 segmentEvents 条在请求边界切，同一请求不跨段；到快照点为止；已封的切点不再变', () => {
-  const engine = { saveLayout: { snapshotEveryEvents: 10, segmentEvents: 4, keepSnapshots: 2 } };
+test('封段切点：每满 segmentEvents 条切一刀（可切在同一请求内，一次长推进不成一个巨片）；到快照点为止；已封的切点不再变', () => {
+  const engine = { digestCap: createDigestCap(), saveLayout: { snapshotEveryEvents: 10, segmentEvents: 4, keepSnapshots: 2, logWindowEntries: Number.MAX_SAFE_INTEGER } };
   const book = createLogBook();
+  const ends = () => book.segments.map((s) => s.end);
   tickEnd(engine, {}, book);
-  assert.deepEqual(book.sealedEnds, [], '开局 0 号快照之前没有条目');
+  assert.deepEqual(ends(), [], '开局 0 号快照之前没有条目');
   const request = (/** @type {number} */ n) => {
     const seq = (book.entries.at(-1)?.seq ?? 0) + 1;
     for (let i = 0; i < n; i++) book.entries.push({ seq });
     tickEnd(engine, {}, book);
   };
-  // 每个请求 3 条：请求边界 3、6、9、12；满 4 条后的边界是 6、12，快照在首个不少于 10 的边界 12。
+  // 每个请求 3 条：请求边界 3、6、9、12，快照在首个不少于 10 的边界 12；从 0 起每 4 条一刀：4、8、12。
   for (let i = 0; i < 3; i++) request(3);
-  assert.deepEqual(book.sealedEnds, [], '没到快照点不封');
+  assert.deepEqual(ends(), [], '没到快照点不封');
   request(3);
-  assert.deepEqual(book.sealedEnds, [6, 12]);
-  // 再来 2+7+2 条：边界 14、21、23；从 12 起满 4 条后的边界是 21，快照点 23 收尾。
+  assert.deepEqual(ends(), [4, 8, 12]);
+  // 再来 2+7+2 条：边界 14、21、23，快照点 23；从 12 起每 4 条一刀：16、20，快照点 23 收尾。7 条的那个请求跨了 16、20 两刀。
   for (const n of [2, 7, 2]) request(n);
-  assert.deepEqual(book.sealedEnds, [6, 12, 21, 23]);
+  assert.deepEqual(ends(), [4, 8, 12, 16, 20, 23]);
+  assert.deepEqual(book.segments.map((s) => [s.fromSeq, s.toSeq]), [[1, 2], [2, 3], [3, 4], [5, 6], [6, 6], [6, 7]]);
 });
 
-test('多轮封段：每轮存、重开读档、复演、接着玩；段不可变、尾段受控、守恒成立，摘要与不封段的对照局逐字节相同', async (t) => {
+test('多轮封段：每轮存、重开读档、复演、接着玩；段不可变、尾段受控、守恒成立，摘要与窗口为 0 的对照局逐字节相同', async (t) => {
   const { root, g } = await boot('seg-rounds-');
   const { snapshotEveryEvents: every, segmentEvents } = g.engine.saveLayout;
   let live = /** @type {any} */ (g);
@@ -207,11 +209,20 @@ test('多轮封段：每轮存、重开读档、复演、接着玩；段不可�
     const whole = canonical(doc.doc_log);
     t.diagnostic(`round ${round}: full log ${doc.doc_log.length} entries / ${Buffer.byteLength(whole)} bytes; doc_log tail ${tail.length} entries / ${Buffer.byteLength(tailText(live.engine, m))} bytes; ${m.logSegments.length} segments (segmentEvents ${segmentEvents}); ${namesIn(slotPaths(live.engine, 0).shardDir).length} shards on disk`);
     assert.ok(Buffer.byteLength(tailText(live.engine, m)) * 2 < Buffer.byteLength(whole), '活跃尾段不到整份日志的一半');
-    assert.equal(m.saveDigest, sha(canonical(doc)), '存档摘要等于不走封段的整份重算');
+    // 存档摘要的整份重算（线 8 Q2-1：各部分摘要的摘要，已封段经链计入）：链由各段正文逐段重算，不读清单里的链。
+    let chain = null;
+    for (const [i, text] of texts.entries()) {
+      const ins = JSON.parse(text).filter((/** @type {any} */ e) => e.kind !== 'event');
+      assert.equal(m.logSegments[i].inputs, ins.length === 0 ? null : sha(canonical(ins)));
+      chain = sha(canonical([chain, sha(text), m.logSegments[i].inputs]));
+    }
+    const parts = Object.fromEntries(['doc_data', 'doc_state', 'doc_holdings', 'doc_ledger'].map((k) => [k, sha(canonical(doc[k]))]));
+    const want = sha(canonical({ ...parts, doc_input: sha(canonical(tail.filter((/** @type {any} */ e) => e.kind !== 'event'))), doc_log: { chain, tail: sha(canonical(tail)) } }));
+    assert.equal(m.saveDigest, want, '存档摘要等于各部分与逐段重算的链的整份重算');
 
     const back = /** @type {any} */ (replay_apply(loadSlot(m, { saveRoot: root })));
     assert.equal(back.saveDigest, m.saveDigest);
-    assert.deepEqual(back.logBook.sealedEnds, live.logBook.sealedEnds);
+    assert.deepEqual(back.logBook.segments, live.logBook.segments);
     assert.deepEqual(conservationCheck(back.engine, back.state), []);
     const before = readFileSync(slotPaths(live.engine, 0).current, 'utf8');
     saveSlot(back, 0);
@@ -219,9 +230,9 @@ test('多轮封段：每轮存、重开读档、复演、接着玩；段不可�
     live = back;
   }
 
-  // 对照局：同一批输入，快照间隔设到够不着，因此从不封段。
+  // 对照局：同一批输入，窗口设为 0（快照点之前的已封段正文全部裁去）：状态、段表与存档摘要都与原局相同，摘要与窗口大小无关（线 8 Q2-1）。
   const { g: control } = await boot('seg-control-');
-  const engine = { ...control.engine, saveLayout: { ...control.engine.saveLayout, snapshotEveryEvents: Number.MAX_SAFE_INTEGER } };
+  const engine = { ...control.engine, saveLayout: { ...control.engine.saveLayout, logWindowEntries: 0 } };
   captureReports(() => {
     let last = 0;
     for (const { seq, ...input } of live.logBook.entries) {
@@ -231,10 +242,15 @@ test('多轮封段：每轮存、重开读档、复演、接着玩；段不可�
     }
   });
   const plain = writeSlot(engine, control, 0);
-  assert.deepEqual(plain.logSegments, []);
+  assert.ok(control.logBook.base > 0 && control.logBook.entries.length < live.logBook.entries.length, '前提：对照局确已裁去旧段正文');
+  assert.ok(plain.logSegments.some((/** @type {any} */ s) => !s.kept));
   assert.equal(canonical(control.state), canonical(live.state));
-  assert.equal(canonical(control.logBook.entries), canonical(live.logBook.entries));
+  assert.equal(canonical(control.logBook.entries), canonical(live.logBook.entries.slice(control.logBook.base - live.logBook.base)));
+  assert.deepEqual(control.logBook.segments, live.logBook.segments);
   assert.equal(plain.saveDigest, saveSlot(live, 0).saveDigest);
+  // 裁过窗口的存档照样读档复演，摘要一致。
+  const reread = /** @type {any} */ (replay_apply(loadSlot(plain, { saveRoot: control.engine.saveRoot })));
+  assert.equal(reread.saveDigest, plain.saveDigest);
 });
 
 test('带封段的存档：经真路由导出、导入，读档接着玩与原局逐字节一致；缺一段即拒；坏段回退不了就报错，再存一次即补好', async () => {

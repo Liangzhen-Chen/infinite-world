@@ -6,12 +6,33 @@ import { express } from '../support/express.mjs';
 import { testTempRoot } from '../support/temp-root.mjs';
 import { init } from '../../server-plugin/index.mjs';
 import { base64ToBytes, utf8Length, utf8ToText } from '../../server-plugin/kernel/bytes.mjs';
-import { dataPacksDigestOf, docOf, saveDigest } from '../../server-plugin/kernel/save.mjs';
+import { createLogBook, dataPacksDigestOf, docOf, saveDigest } from '../../server-plugin/kernel/save.mjs';
 import { canonical } from '../../server-plugin/kernel/storage.mjs';
 import { createDigestCap } from '../../server-plugin/textcore/digest.mjs';
 
 const digestCap = createDigestCap();
 const sha = (/** @type {unknown} */ v) => digestCap.sha256Hex(canonical(v), 'utf8');
+/**
+ * 存档摘要的整份重算（线 8 Q2-1 起摘要是各部分摘要的摘要）：不走任何缓存，链从窗口内条目逐段重算（本文件的局不裁窗口，条目从 0 起全在）。
+ * @param {any} docData @param {any} state @param {any} book
+ */
+function fullDigest(docData, state, book) {
+  assert.equal(book.base, 0);
+  let chain = null;
+  let prev = { end: 0 };
+  for (const s of book.segments) {
+    const seg = book.entries.slice(prev.end, s.end);
+    const ins = seg.filter((/** @type {any} */ e) => e.kind !== 'event');
+    chain = sha([chain, sha(seg), ins.length === 0 ? null : sha(ins)]);
+    prev = s;
+  }
+  const tail = book.entries.slice(prev.end);
+  return sha({
+    doc_data: sha(docData), doc_state: sha(state), doc_holdings: sha({}), doc_ledger: sha({}),
+    doc_input: sha(tail.filter((/** @type {any} */ e) => e.kind !== 'event')),
+    doc_log: { chain, tail: sha(tail) },
+  });
+}
 /** @type {any} */
 let g;
 before(async () => { g = await init(express.Router(), { saveRoot: pathToFileURL(`${testTempRoot('b4-perf-')}/`) }); });
@@ -52,13 +73,14 @@ test('存档摘要与各片摘要等于不走缓存的整份重算；状态变�
     const doc = docOf(g.engine, g.state, g.logBook);
     // 排除表所列显示字段本局没有，整份文档即摘要的输入。
     for (const p of g.engine.digestExclude) assert.equal(Object.hasOwn(doc.doc_state, p.split('.')[0]), false, p);
-    return { doc, digest: sha(doc) };
+    return { doc, digest: fullDigest(doc.doc_data, doc.doc_state, g.logBook) };
   };
   const first = g.save(0);
   const a = full();
   assert.equal(first.saveDigest, a.digest);
-  assert.equal(saveDigest(g.engine, a.doc), a.digest);
-  for (const part of Object.keys(a.doc)) assert.equal(first.shardDigests[part], sha(a.doc[part]), part);
+  assert.equal(saveDigest(g.engine, g.state, g.logBook), a.digest);
+  // 日志与输入两片只含未封尾段（开局即拍快照封段，此刻尾段为空）；其余各部分即整份。
+  for (const part of Object.keys(a.doc)) assert.equal(first.shardDigests[part], sha(part === 'doc_log' || part === 'doc_input' ? [] : a.doc[part]), part);
   assert.equal(g.engine.dataPacksDigest, first.shardDigests.doc_data);
   assert.equal(g.advance(10).ok, true);
   const second = g.save(0);
@@ -75,7 +97,7 @@ test('世界数据文本只对每层都冻结的对象缓存：只冻顶层的�
     assert.equal(dataPacksDigestOf(engine, top), sha({ t: { n: 1 } }));
     top.t.n = 2;
     assert.equal(dataPacksDigestOf(engine, top), sha({ t: { n: 2 } }));
-    assert.equal(saveDigest(engine, { doc_data: top, doc_state: {} }), sha({ doc_data: { t: { n: 2 } }, doc_state: {} }));
+    assert.equal(saveDigest({ ...engine, docData: top }, {}, createLogBook()), fullDigest({ t: { n: 2 } }, {}, createLogBook()));
     // 记过「没冻透」的对象之后才冻透，结果仍对。
     Object.freeze(top.t); Object.freeze(top);
     assert.equal(dataPacksDigestOf(engine, top), sha({ t: { n: 2 } }));

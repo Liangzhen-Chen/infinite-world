@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { saveSlot, loadSlot, replay_apply } from '../../../server-plugin/index.mjs';
 import { conservationCheck } from '../../../server-plugin/rules/economy/ledger-check.mjs';
 import { testTempRoot, removeTempRoot } from '../../accept/temp-root.mjs';
-import { openWorld, dead, townOf } from '../../support/alive1-world.mjs';
+import { openWorld, dead, townOf, logTap } from '../../support/alive1-world.mjs';
 import { tradeRecords } from '../../support/ledger-num.mjs';
 
 const ROOT = testTempRoot('pot-chain-');
@@ -19,14 +19,18 @@ test('45 天零注水：陶罐用坏、镇上烧新罐、村民拿铜钱买走�
   const { g, residents } = await openWorld(ROOT);
   // 成交记录只留最近一段观测窗口，逐日按序号收齐。
   const records = new Map();
+  const legsOf = (e) => (Array.isArray(e.payload?.legs) ? e.payload.legs : []);
+  // 带账腿的事件逐日收：日志簿只在内存留最近的窗口（线 8 Q2-1），45 天的事件不会一直都在。
+  const legged = [];
+  const tap = logTap(g);
   for (let day = 1; day <= DAYS; day += 1) {
     assert.equal(g.advance(1440).ok, true, `第 ${day} 天`);
     assert.deepEqual(conservationCheck(g.engine, g.state), [], `第 ${day} 天守恒`);
     for (const r of tradeRecords(g.engine, g.state)) records.set(r.seq, r);
+    for (const e of tap()) if (legsOf(e).length > 0) legged.push(e);
   }
   assert.deepEqual(residents.filter((id) => dead(g, id)), []);
-  const legsOf = (e) => (Array.isArray(e.payload?.legs) ? e.payload.legs : []);
-  const sum = (pick) => g.logBook.entries.reduce((n, e) => n + legsOf(e).filter(pick).reduce((s, l) => s + BigInt(l.qty), 0n), 0n);
+  const sum = (pick) => legged.reduce((n, e) => n + legsOf(e).filter(pick).reduce((s, l) => s + BigInt(l.qty), 0n), 0n);
   // 磨毁：残片只从碎裂来（加工来源出残料）。
   const shards = sum((l) => l.source !== undefined && l.resource === 'res_potsherd');
   // 烧制：成品罐从加工来源出，原料陶土、薪柴入加工去处，且都先从有限堆里取来。

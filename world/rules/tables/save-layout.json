@@ -22,11 +22,18 @@
    "basis": "全书无值（R27-4.5 :504、R27-4.8 :512：回读失败回退上一份完好快照，至少留 2 份）；待试玩调"
   },
   {
+   "key": "logWindowEntries",
+   "value": 50000,
+   "source": "线 8（12-06 盲审 Q2-1）李白裁定甲：活跃内存与存档只留快照之后的活跃窗口，窗口参数登 save-layout；暂定 50000，待试玩调",
+   "grade": "designed",
+   "basis": "全书无值。实测单郡每天约 1.39 万条日志、3.45 MB（feat/longrun-infra 摸底，2026-12-07）；50000 条约 3.5 天、内存约 0.2 GB，短局读日志的测试不受裁剪影响；已封段末尾在最近快照点之前且距日志末尾超出此数即裁去正文，只留段摘要与链"
+  },
+  {
    "key": "shards",
-   "value": {"doc_data": "part_single", "doc_state": "part_single", "doc_holdings": "part_single", "doc_ledger": "part_single", "doc_log": "part_single"},
+   "value": {"doc_data": "part_single", "doc_state": "part_single", "doc_holdings": "part_single", "doc_ledger": "part_single", "doc_input": "part_single", "doc_log": "part_single"},
    "source": "卷二十七 R27-4.6 :556（shards 覆盖逻辑文档全部五个部分，族 docpart；分片方式族 partition）；S1-1 卡 B2",
    "grade": "designed",
-   "basis": "五个部分各一个文件（part_single）；doc_log 的文件只含活跃尾段，快照点之前的条目按 segmentEvents 封成不可变片，记在清单 logSegments；part_by_unit/part_by_segment/part_by_chunk 未实现，表里出现即装配期 E-SAVE-SHARD-UNCOVERED"
+   "basis": "各部分各一个文件（part_single）；doc_log 的文件只含活跃尾段，快照点之前的条目按 segmentEvents 封成不可变片，记在清单 logSegments（含内容摘要、段内输入摘要与链式摘要）；doc_input（全部外来输入，线 8 Q2-1）的文件只含尾段里的输入，各已封段里的输入另落一片（段的 inputs），永久保留；窗口外的段（kept 为假）不落正文片；part_by_unit/part_by_segment/part_by_chunk 未实现，表里出现即装配期 E-SAVE-SHARD-UNCOVERED"
   },
   {
    "key": "files",
