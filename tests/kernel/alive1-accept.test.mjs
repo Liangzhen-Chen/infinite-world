@@ -48,7 +48,7 @@ async function boot(tag, placeIdx = 0, originIdx = 0) {
   return { g, who: spawn(g, placeIdx, originIdx) };
 }
 const takeMenu = (g) => g.menu(null).affordances.find((a) => a.act === 'act_take_stock');
-const act = (g, minutes, point = WELL) => g.act({ act: 'act_take_stock', slots: { point: takeMenu(g).slots.point.indexOf(point), stock: 0, method: 0 }, numbers: { minutes } });
+const act = (g, minutes, point = WELL) => g.act({ act: 'act_take_stock', slots: { point: takeMenu(g).slots.point.indexOf(point), stock: takeMenu(g).slots.stock.indexOf('mat_water'), method: 0 }, numbers: { minutes } });
 const prop = (who, minutes) => ({ effects: [{ op: 'take', actor: who, place: WELL, stock: STOCK, method: 'hmethod_draw_liquid', effortMinutes: minutes }] });
 const pieces = (g, who) => accountsOf(g.engine, g.state, who).filter((a) => a.resource === PRODUCT).reduce((s, a) => s + a.balance, 0);
 const stockOf = (g, unit) => Object.values(g.state.accounts[unit].purpose_stock_reserve.res_mat_water).reduce((a, b) => a + Number(b), 0);

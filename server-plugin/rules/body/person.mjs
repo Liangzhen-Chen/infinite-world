@@ -15,8 +15,9 @@ import { ruleValue, unitSi } from '../load/registry.mjs';
 import { registerInstantiator } from '../lifecycle/terminate.mjs';
 import { headerOf } from './body-plan.mjs';
 import { seedSkills, skillsOf } from '../skill/skill.mjs';
+import { anchorNeedSettled } from '../status/need.mjs';
 
-/** @typedef {import('./body-plan.mjs').BodyEngine & import('../gen/sample.mjs').SampleEngine & import('../social/holdings.mjs').SocialEngine} PersonEngine */
+/** @typedef {import('./body-plan.mjs').BodyEngine & import('../gen/sample.mjs').SampleEngine & import('../social/holdings.mjs').SocialEngine & import('../status/need.mjs').NeedEngine} PersonEngine */
 
 // rules.person 的键（world/rules/tables/person.json）与 rules.life 的阶段表（卷四 §4.4 L-1）。
 const PERSON = 'person';
@@ -162,6 +163,7 @@ export function instantiatePerson(engine, state, id, tx) {
     const minutes = num / den + (num % den === 0n ? 0n : 1n);
     setEntityProp(state, id, DIM.birthMinute, minute - Number(minutes), tx);
   }
+  anchorNeedSettled(engine, state, id, tx, minute);
   // 技能初值（卷十四 :502：seedSkills 只在本函数的同一事务内调）：出身条目的 startingSkills 与本人行写的 skills（手写居民的开局手艺）合在一起建档，同名以本人行为准；
   // 两处都没写即未知，不写记录（卷十四 §2.3 skills onUnknown gap；其余来历由 S2-O 补数据）。
   const origin = tryDim(engine, state, kind, id, ORIGIN_DIM);

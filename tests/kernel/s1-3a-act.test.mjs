@@ -128,9 +128,46 @@ function heldAtAccess(raw) {
   });
 }
 /** 菜单能列的取用对象：能取用的材料里，某个取用点的存量单元实际装着的。 */
-const accessStocks = (raw) => takeableMaterials(raw).filter((m) => heldAtAccess(raw).some((h) => h.material === m));
+const accessStocks = (raw) => takeableMaterials(raw).filter((m) => heldAtAccess(raw).concat(heldGround(raw)).some((h) => h.material === m));
+/** 地表存量单元里的散装固体（李白 12-06 批 G）：挂 rules.gen.roleTract 组件类的单元行，stock_kind 的物态不需容器（needsContainer 为假）、单元行写了该种类的材料。 */
+function heldGround(raw) {
+  const doc = raw.dimensionDocs.find((d) => d.kind === 'place');
+  const tract = raw.tableDocs.gen.rows.find((r) => r.key === 'roleTract').value;
+  const rowOf = (id) => ({ ...doc.rows[id], ...((doc.generated || {})[id] || {}) });
+  const kinds = Object.entries(raw.vocabDoc.families.stock_kind.entries).filter(([, k]) => raw.vocabDoc.families.matter.entries[k.matter]?.needsContainer === false);
+  return Object.keys(doc.rows).filter((id) => (rowOf(id).classes || []).includes(tract)).flatMap((unit) => kinds.filter(([, k]) => typeof rowOf(unit)[k.unitField] === 'string').map(([kind, k]) => ({ unit, kind, material: rowOf(unit)[k.unitField] })));
+}
+/**
+ * 装在化身随身容器里的逐件物（取出动作的候选，李白 12-06 批）：不读状态里的边，按数据手推起始物放置——逐件物按起始物次序，依次套 rules.social.outfit.placement 的行
+ * （带组件类的行只收挂该类的；holder 为 self 即本人，worn_container 即已放在本人身上、挂容器类的第一件），落在 worn_container 行上的就是装在容器里的；资源代号升序。
+ */
+function containedGoods(raw, g) {
+  if ((g.menu(null).self ?? null) === null) return [];
+  const fam = (f) => raw.vocabDoc.families[f].entries;
+  const val = (t, k) => raw.tableDocs[t].rows.find((r) => r.key === k).value;
+  const items = raw.dimensionDocs.find((d) => d.kind === 'item').rows;
+  const origin = fam('origin')[raw.dimensionDocs.find((d) => d.kind === 'person').rows[openTemplates(raw)[0]].origin];
+  const outfit = val('social', 'outfit');
+  const resOf = (item) => Object.keys(fam('resource')).find((r) => fam('resource')[r].item === item);
+  const instanced = val('items', 'instancedComponents');
+  const list = [];
+  for (const { item, n } of [...origin.startingItems, ...fam('starter_kit')[outfit.baseKit].items]) {
+    const classes = items[item].classes || [];
+    if (classes.some((c) => instanced.includes(c))) for (let i = 0; i < n; i++) list.push({ res: resOf(item), classes, holder: null });
+  }
+  for (const rule of outfit.placement) {
+    for (const x of list) {
+      if (x.holder !== null || (rule.whenClass !== null && !x.classes.includes(rule.whenClass))) continue;
+      const holder = rule.holder === 'self' ? 'self' : list.find((y) => y.holder === 'self' && y.classes.includes(outfit.containerClass));
+      if (holder !== undefined && holder !== x) x.holder = holder;
+    }
+  }
+  return list.filter((x) => x.holder !== null && x.holder !== 'self').map((x) => x.res).sort();
+}
+/** 取用点候选：带取用设施的点，加上人此刻所在链上有散装固体的存量单元。 */
+const drawablePlaces = (raw, g) => [...new Set([...accessPlaces(raw), ...heldGround(raw).map((h) => h.unit).filter((u) => (g.menu(null).here?.chain ?? []).includes(u))])].sort();
 /** 菜单能列的取用方法：harvest-methods 行的 stockKinds 里有某个取用点接着的存量种类。 */
-const usableMethods = (raw) => raw.tableDocs.harvestMethods.rows.filter((r) => r.value.stockKinds.some((k) => heldAtAccess(raw).some((h) => h.kind === k))).map((r) => r.key).sort();
+const usableMethods = (raw) => raw.tableDocs.harvestMethods.rows.filter((r) => r.value.stockKinds.some((k) => heldAtAccess(raw).concat(heldGround(raw)).some((h) => h.kind === k))).map((r) => r.key).sort();
 /** 开局化身随身实物的资源代号（来历取第 0 个候选；起始物加通用器具，逐件物一件一户、散货一种一户，起始钱一户；同一用途分区，账户串序即资源代号序；开局没有放下的东西）。 */
 function carriedGoods(raw) {
   const fam = (f) => raw.vocabDoc.families[f].entries;
@@ -210,7 +247,7 @@ function avatarMenu(raw, g) {
   const openOffers = (g.state.tradeOffers?.offers ?? []).filter((o) => o.status === 'open').map((o) => o.id);
   assert.deepEqual(openOffers, [], '测试没有推法的要约：本文件的世界里不应有人挂单');
   const resources = raw.vocabDoc.families.resource.entries;
-  const byRX = { ...candidatesByRX(raw), 'known(accessStock)': accessPlaces(raw), 'stock.takeable': accessStocks(raw), 'method.usable': usableMethods(raw), 'account.physical && !account.putDown': carriedGoods(raw), 'account.physical && account.putDown': homeStaple(raw), 'account.wearable': wearableGoods(raw).unworn, 'account.worn': wearableGoods(raw).worn, 'account.ingestible': [...ingestibleGoods(raw), ...homeStaple(raw)], 'place.walkable': walkablePlaces(raw, g),
+  const byRX = { ...candidatesByRX(raw), 'known(accessStock)': accessPlaces(raw), 'place.drawable': drawablePlaces(raw, g), 'stock.takeable': accessStocks(raw), 'method.usable': usableMethods(raw), 'account.physical && !account.putDown': carriedGoods(raw), 'account.physical && account.putDown': homeStaple(raw), 'account.wearable': wearableGoods(raw).unworn, 'account.worn': wearableGoods(raw).worn, 'account.contained': containedGoods(raw, g), 'account.ingestible': [...ingestibleGoods(raw), ...homeStaple(raw)], 'place.walkable': walkablePlaces(raw, g),
     'resource.physical': Object.keys(resources).filter((k) => typeof resources[k].item === 'string'), 'offer.here && !offer.mine': [], 'offer.mine': [], 'recipe.station': equippedRecipes(raw) };
   const candidates = (slot) => {
     const all = slot.ownAccount ? [...carriedGoods(raw), ...homeStaple(raw)] : slot.recordKind ? openOffers : slot.vocab ? Object.keys(raw.vocabDoc.families[slot.vocab].entries) : Object.keys(raw.dimensionDocs.find((d) => d.kind === slot.tableRow).rows);

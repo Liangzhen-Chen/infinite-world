@@ -14,6 +14,9 @@ import { localPhase, seasonAt, solarTermAt, cellOf, daylightAt } from './season.
 import { loadOf } from '../body/load.mjs';
 import { weatherAt } from './weather.mjs';
 
+/** 地点所在的天气单元（season.mjs#cellOf 的出口；季节与天气模型只经本文件引入，路网封路季核对读它）。 */
+export const weatherCellOf = cellOf;
+
 // 天气权重式的装配期编译经本文件转出给 rules/load/mount.mjs（季节与天气模型只由本文件 import，门禁 pp_envat_import；S2-T2 修改轮一）。
 export { compileWeather } from './weather.mjs';
 
