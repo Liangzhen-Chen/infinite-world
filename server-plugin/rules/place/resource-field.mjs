@@ -20,7 +20,7 @@ import { loadOf } from '../body/load.mjs';
 import { wearOnce } from '../item/wear.mjs';
 import { ownedCount } from '../economy/surplus.mjs';
 import { LEDGER, FAM, openAccount, post, resourceRow, accountsOf, lotSpot, parseAccount, physicalItemOf, postStockTake, stockTakeAvailable, stockTakePiece, stockTakeRule, takeableMaterials, takePairOfMaterial, takePairs, vocabEntry, countNumber, minQty, qtyOf } from '../economy/ledger.mjs';
-import { placeChainOf, zoneAt } from './zone.mjs';
+import { zoneAt, inPlace } from './zone.mjs';
 import { heapQuantity, isCropPlot, openGrowth } from './regrowth.mjs';
 
 /** 本文件读的 engine 字段：账本要的（LedgerEngine）、位置与往返要的（TripEngine）加烘焙层地点树。 @typedef {import('../economy/ledger.mjs').LedgerEngine & import('../travel/trip.mjs').TripEngine & {bake: {placeTree: {kind: string, byLevel: readonly string[], parentOf: ReadonlyMap<string, string | null>}}}} StockEngine */
@@ -503,7 +503,7 @@ export function drawablePoint(engine, state, actor, place) {
 export function sourceHere(engine, state, actor, place, stock) {
   const { unit, facility } = stockUnitOf(engine, state, place);
   const pos = dim(engine, state, kindOfEntity(engine, state, actor), actor, POS).value;
-  if (!facility || !placeChainOf(engine, state, pos).includes(place)) throw refuse(`${actor} is not at ${place}`, { reason: 'why_not_same_place' });
+  if (!facility || !inPlace(engine, state, pos, place)) throw refuse(`${actor} is not at ${place}`, { reason: 'why_not_same_place' });
   const pair = drawnAt(engine, state, place).some((d) => d.stock === stock) ? takePairOfMaterial(engine, stock) : null;
   if (pair === null) throw refuse(`${unit} holds no ${stock} that can be drawn`, { reason: 'why_cannot_draw' });
   return Object.freeze({ unit, stockResource: pair.stockResource, product: pair.product, available: stockTakeAvailable(engine, state, { unit, stockResource: pair.stockResource, product: pair.product }) });

@@ -33,24 +33,36 @@ test('默认进食量：饿了以后菜单给的一餐远大于 1 件，按它�
   assert.ok(afterOne - severityOf(g, 'bneed_satiety') > 0.2, '一餐明显解饿');
 });
 
-test('物理资源计量：散料按克（物品行 massKg × 1000）、成件的按件；不认任何物品代号；数量没变（1 件 = 1 个计量单位）', async () => {
+test('物理资源计量 {kind, perUnit}：液体取用产物按体积（mL）、散料按克、成件的按件；换算与单位表、物品行手算一致', async () => {
   const { g } = await open('polish-measure-');
   const measures = g.menu(null).measures;
   const items = world('ontology/dimensions/item.json').rows;
+  const materials = world('ontology/dimensions/material.json').rows;
+  const units = new Map(world('ontology/dimensions/_units.json').units.map((u) => [u.id, u.si]));
+  const si = (id) => { const v = units.get(id); return typeof v === 'number' ? v : v.num / v.den; };
   const resources = world('ontology/dimensions/_vocab.json').families.resource.entries;
   const byResource = new Map(measures.map((m) => [m.resource, m]));
   assert.equal(byResource.size, measures.length, '资源不重复');
+  const volume = measures.filter((m) => m.kind === 'volume').map((m) => m.resource);
+  // 水：一件 1 g 散料、密度 1 kg/L ⇒ 一件 1 mL（stock_mL 单位 = 1e-6 m³）。
+  assert.deepEqual(volume, ['res_water'], '登记成取用配对的液体只有水');
+  const water = items[resources.res_water.item];
+  const mL = (water.massKg / materials[water.material[0].materialRef].density.liquid) * si('L') / si('stock_mL');
+  assert.ok(Math.abs(byResource.get('res_water').perUnit - mL) < 1e-9 && Math.abs(mL - 1) < 1e-9);
   let bulk = 0;
   for (const [id, r] of Object.entries(resources)) {
     if (typeof r.item !== 'string') { assert.equal(byResource.has(id), false, `${id} 不是物品，不给计量`); continue; }
     const m = byResource.get(id);
     assert.ok(m, `${id} 应有计量`);
+    assert.deepEqual(Object.keys(m).sort(), ['kind', 'perUnit', 'resource']);
+    if (m.kind === 'volume') continue;
     const row = items[r.item];
-    assert.equal(m.kind, row.bulkForm === undefined || row.bulkForm === null ? 'piece' : 'mass', id);
-    assert.ok(Math.abs(m.grams - row.massKg * 1000) < 1e-9, id);
-    if (m.kind === 'mass') bulk += 1;
+    const isBulk = row.bulkForm !== undefined && row.bulkForm !== null;
+    assert.equal(m.kind, isBulk ? 'mass' : 'piece', id);
+    assert.ok(Math.abs(m.perUnit - (isBulk ? (row.massKg * si('kg')) / si('g') : 1)) < 1e-9, id);
+    if (isBulk) bulk += 1;
   }
-  assert.ok(bulk > 0 && bulk < measures.length, '前提：数据里既有散料也有成件的');
+  assert.ok(bulk > 0 && bulk < measures.length - volume.length, '前提：数据里既有散料也有成件的');
 });
 
 test('想要的货旁注：候选仍全开（不限议价），只给手边有的与此地有人挂的加 pin，别的 null', async () => {
@@ -61,6 +73,10 @@ test('想要的货旁注：候选仍全开（不限议价），只给手边有�
   const notes = post.notes.want;
   assert.equal(notes.length, post.slots.want.length);
   const held = new Set(g.menu(null).self.accounts.filter((a) => BigInt(a.balance) > 0n).map((a) => a.resource));
-  post.slots.want.forEach((res, i) => { if (held.has(res)) assert.equal(notes[i].pin, 'held', res); else assert.equal(notes[i].pin, null, res); });
+  const accounts = g.menu(null).self.accounts;
+  const total = (res) => accounts.filter((a) => a.resource === res).reduce((n, a) => n + BigInt(a.balance), 0n);
+  post.slots.want.forEach((res, i) => {
+    assert.deepEqual(notes[i], { qty: String(total(res)), durability: null, pin: held.has(res) ? 'held' : null }, res);
+  });
   assert.ok(notes.some((n) => n.pin === 'held') && notes.some((n) => n.pin === null));
 });

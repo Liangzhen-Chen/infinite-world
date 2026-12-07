@@ -990,6 +990,16 @@ export function takePairs(engine) {
   return worldMemo(engine.docData, [TAKE_MEMO.pairs], () => Object.freeze(allPairs(engine).filter((p) => needsContainer(engine, p.stockResource))));
 }
 
+/**
+ * 这种货是不是液体取用的产物（取用配对里存量的物态 = rules.economyLedger.stockTake.phase，即液体）：是即给出存量单位与一个存量单位折几件，不是为 null。
+ * 界面把液体按体积显示用它（act/catalog.mjs#measuresOf）；只认取用配对这份登记数据，不认任何资源或物品代号。
+ * @param {LedgerEngine} engine @param {string} product @returns {Readonly<{unit: string, ratio: number}> | null}
+ */
+export function liquidStockOf(engine, product) {
+  const pair = allPairs(engine).find((p) => p.product === product && phaseOf(engine, p.stockResource) === stockTakeRule(engine).phase);
+  return pair === undefined ? null : Object.freeze({ unit: String(resourceRow(engine, pair.stockResource).unit), ratio: pair.ratio });
+}
+
 /** 这种货能不能从散装固体堆直接取到（某条取用配对的产物、且不用容器装）。 @param {LedgerEngine} engine @param {string} product @returns {boolean} */
 export const isHeapProduct = (engine, product) => allPairs(engine).some((p) => p.product === product && !needsContainer(engine, p.stockResource));
 

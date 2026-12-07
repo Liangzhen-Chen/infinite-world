@@ -2,6 +2,8 @@
 // 真实引擎、真实事务，不 mock；期望值按规则手算（旁注），不抄仓库此刻的输出。数据夹具：raw-boot 在内存里改世界数据副本，仓库文件不动。
 // 手算前提（P6–P12、数据行）：一件水 0.25 kg、水 1 kg/L；锅 3 L / 4.5 kg、陶罐 1.5 L / 2.25 kg（每件 min(⌊L ÷ 0.25⌋, ⌊kg ÷ 0.25⌋)）：锅 12、陶罐 6，化身 1 锅 + 2 罐 = 24 件；
 // 取量速率 10 kg/min = 40 件/分钟；D = 4000 件/m3；含水层各 8,000 m3，河 2,384,304,000 m3；行走 82.02 m/min（species_human speedBase 82.02 × gaits.walk 1 × 行走能力 1 × 负重系数）。
+import { fileURLToPath } from 'node:url';
+import { ownerOfPlace } from '../support/governor-of-data.mjs';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { init, saveSlot, loadSlot, replay_apply } from '../../server-plugin/index.mjs';
@@ -67,9 +69,12 @@ test('1. 真实流程：选来历 → 菜单打水（候选 = 本聚落取用点
   const { g, who, dir } = await boot('take-flow-');
   const m = takeMenu(g);
   const withAccess = Object.keys(tableOfKindRows(g, 'place')).filter((id) => tableOfKindRows(g, 'place')[id].accessStock !== undefined).sort();
-  // 李白 12-06 批（线 5 B3）：带 accessStock 的点只列人走得到一趟往返的——人所在聚落（governorOf 同一个聚落组织）的；别的聚落的井不列（planTake 的 localTrip 本来就拒）。
-  const org = governorOf(g.engine, g.state, zoneAt(g.engine, g.state, dim(g.engine, g.state, 'person', who, 'pos').value)).org;
-  const local = withAccess.filter((id) => governorOf(g.engine, g.state, id)?.org === org);
+  // 李白 12-06 批（线 5 B3）：带 accessStock 的点只列人走得到一趟往返的——人所在聚落的；别的聚落的井不列（planTake 的 localTrip 本来就拒）。
+  // 归属从 world/ 数据手算（governor-of-data.mjs#ownerOfPlace），开局人在白石镇（loc_bs），不调实现。
+  const DATA_ROOT = fileURLToPath(new URL('../../', import.meta.url));
+  const town = ownerOfPlace(DATA_ROOT, 'loc_bs');
+  assert.ok(town !== null && g.menu(null).here.chain.includes('loc_bs'), '前提：开局人在白石镇');
+  const local = withAccess.filter((id) => ownerOfPlace(DATA_ROOT, id) === town);
   const foreign = withAccess.filter((id) => !local.includes(id));
   assert.ok(local.length > 0 && foreign.length > 0, '前提：世界里既有本聚落的取用点，也有别的聚落的');
   assert.deepEqual([m.slots.point.length, m.slots.stock.length, m.slots.method.length], [local.length + 1, 4, 4]);

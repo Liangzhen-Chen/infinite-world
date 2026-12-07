@@ -1,5 +1,5 @@
 // 12-06 盲审 Q1-4：挂单人在途、已离开挂单处、出物账户余额不够的单，买卖两处不去应（免得事务白白回滚刷屏）；单子仍摆着，「看得见」的读法不变。
-// 真实开局，不 mock、不改数据；前提经账本、要约、行走的正式入口造。破坏试验：dealable 改成恒真，下面三条「不应」就红。
+// 真实开局，不 mock、不改数据；前提经账本、要约、行走的正式入口造。破坏试验：offers.mjs#deliverable 改成恒真，下面三条「不应」就红。
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { runTransaction, startActivity } from '../../server-plugin/kernel/transaction.mjs';

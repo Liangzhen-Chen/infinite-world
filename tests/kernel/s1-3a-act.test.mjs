@@ -15,7 +15,9 @@ import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { handlesOp } from '../../server-plugin/kernel/transaction.mjs';
 import { createDigestCap } from '../../server-plugin/textcore/digest.mjs';
 import { mergeOwners, shardDirOf } from '../../server-plugin/rules/load/registry-shards.mjs';
-import { governorOf, isSettlementOrg } from '../../server-plugin/rules/polity/govern.mjs';
+import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
+import { fileURLToPath } from 'node:url';
+import { ownerOfPlace } from '../support/governor-of-data.mjs';
 // 区域足迹烘焙产物（S2-G4a：mountKernel 的 caps.bakes 必填，同 index.mjs#capsOf 读 world/bake/grid-w0.json）。
 const BAKES = Object.freeze({ grid: JSON.parse(readFileSync(new URL('../../world/bake/grid-w0.json', import.meta.url), 'utf8')) });
 
@@ -164,12 +166,14 @@ function containedGoods(raw, g) {
   }
   return list.filter((x) => x.holder !== null && x.holder !== 'self').map((x) => x.res).sort();
 }
-/** 两处同属一个聚落（统治组织相同且是聚落组织）：取用点走得到一趟往返的判据（李白 12-06 线5 B3）。 */
-const sameTown = (g, a, b) => { const x = governorOf(g.engine, g.state, a); const y = governorOf(g.engine, g.state, b); return x !== null && y !== null && x.org === y.org && isSettlementOrg(g.engine, g.state, x.org); };
+/** 两处同属一个聚落：从 world/ 数据手算（governor-of-data.mjs#ownerOfPlace：地点沿 originSite / parent 上溯到某个聚落组织的驻地），不调实现（李白 12-06 线5 B3）。 */
+const DATA_ROOT = fileURLToPath(new URL('../../', import.meta.url));
+const townOfPlace = (id) => ownerOfPlace(DATA_ROOT, id);
+const sameTown = (a, b) => townOfPlace(a) !== null && townOfPlace(a) === townOfPlace(b);
 /** 人此刻所在的地点链（没有化身为空）。 */
 const hereChain = (g) => g.menu(null).here?.chain ?? [];
 /** 取用点候选：同一聚落（或人就在那里）的带取用设施的点，加上人此刻所在链上有散装固体的存量单元；别的聚落的井走不了一趟打水，不列。 */
-const drawablePlaces = (raw, g) => [...new Set([...accessPlaces(raw).filter((p) => hereChain(g).includes(p) || (hereChain(g).length > 0 && sameTown(g, hereChain(g)[0], p))), ...heldGround(raw).map((h) => h.unit).filter((u) => hereChain(g).includes(u))])].sort();
+const drawablePlaces = (raw, g) => [...new Set([...accessPlaces(raw).filter((p) => hereChain(g).includes(p) || (hereChain(g).length > 0 && sameTown(hereChain(g)[0], p))), ...heldGround(raw).map((h) => h.unit).filter((u) => hereChain(g).includes(u))])].sort();
 /** 就地吃喝的取用点候选：带取用设施、且人就在那里的点（写者不替人走路）。 */
 const stockHerePlaces = (raw, g) => accessPlaces(raw).filter((p) => hereChain(g).includes(p)).sort();
 /** 菜单能列的取用方法：harvest-methods 行的 stockKinds 里有某个取用点接着的存量种类。 */
@@ -571,13 +575,12 @@ test('13 取用点只列够得着的：别的聚落的井不进 act_take_stock�
   const g = await init(express.Router(), { saveRoot: testTempRoot('s3a-reach-') });
   const a = g.menu(null).affordances[0];
   const pick = Object.fromEntries(Object.keys(a.slots).map((n) => [n, a.slots[n].length - 1]));
-  const ruler = (id) => governorOf(g.engine, g.state, id)?.org;
-  pick.lodge = a.slots.lodge.map((l, i) => [l, i]).filter(([l]) => ruler(l) !== undefined && ruler(l) === ruler(a.slots.place[pick.place])).pop()[1];
+  pick.lodge = a.slots.lodge.map((l, i) => [l, i]).filter(([l]) => sameTown(l, a.slots.place[pick.place])).pop()[1];
   assert.equal(g.act({ act: spawn, slots: pick }).ok, true);
   const chain = hereChain(g);
   assert.ok(chain.length > 0);
-  const foreign = accessPlaces(raw).filter((p) => !chain.includes(p) && !sameTown(g, chain[0], p));
-  const own = accessPlaces(raw).filter((p) => chain.includes(p) || sameTown(g, chain[0], p));
+  const foreign = accessPlaces(raw).filter((p) => !chain.includes(p) && !sameTown(chain[0], p));
+  const own = accessPlaces(raw).filter((p) => chain.includes(p) || sameTown(chain[0], p));
   assert.ok(foreign.length > 0 && own.length > 0, '前提：世界里既有本聚落的取用点，也有别的聚落的');
   const take = g.menu(null).affordances.find((x) => x.act === 'act_take_stock');
   assert.ok(take, '本聚落有取用点，取用动作在菜单里');

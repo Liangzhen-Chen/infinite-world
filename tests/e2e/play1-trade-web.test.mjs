@@ -128,11 +128,11 @@ test('PLAY1 买卖：网页里看到同地居民挂单并应单成交、自己�
   assert.deepEqual(v.offers.map((/** @type {any} */ o) => [o.mine, o.give, o.want]), [[false, { resource: goods, qty: '2' }, { resource: money, qty: '1' }]]);
   const offerId = v.offers[0].id;
   const row = page.locator(`ul[data-code="${offersDef.token}"] li[data-code="${offerId}"]`);
-  // 数量按物理资源的计量显示（12-06 盲审 Q1-2，李白批）：每个数后跟一个单位词。单位按 layout.measures 与 view.measures 手算：散料乘每件克数、够一个大单位换大单位，成件的按件。
+  // 数量按物理资源的计量显示（12-06 盲审 Q1-2，李白批）：每个数后跟一个单位词。单位按 layout.measures 与 view.measures 手算：数量乘 perUnit 得基本单位总量，够一个大单位换大单位。
   const unitOf = (/** @type {string} */ res, /** @type {number} */ n) => {
     const m = v.measures.find((/** @type {any} */ x) => x.resource === res);
     const spec = LAYOUT.measures[m.kind];
-    const total = spec.scaled ? n * m.grams : n;
+    const total = n * m.perUnit;
     return spec.large !== undefined && total >= spec.per ? spec.large : spec.small;
   };
   assert.deepEqual(await row.locator('[data-code], [data-value]').evaluateAll((xs) => xs.map((x) => /** @type {HTMLElement} */ (x).dataset.code ?? /** @type {HTMLElement} */ (x).dataset.value)), [goods, '2', unitOf(goods, 2), money, '1', unitOf(money, 1)]);

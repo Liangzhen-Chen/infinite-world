@@ -73,6 +73,9 @@ export function placeChainOf(engine, state, pos) {
   return here === null ? Object.freeze([]) : Object.freeze([here, ...engine.bake.placeTree.ancestorsOf(here)]);
 }
 
+/** 位置 pos 是不是在地点 place 里（所在地点或其祖先是它）。就地取用、就地吃喝的写者与菜单候选同用这一处。 @param {ZoneEngine} engine @param {object} state @param {unknown} pos @param {string} place @returns {boolean} */
+export const inPlace = (engine, state, pos, place) => placeChainOf(engine, state, pos).includes(place);
+
 /**
  * landCell（卷五 §4.1 规则 14 落格 :501）：只在 place 的足迹里、且 zoneAt 恰为 place 的格中取；coarse 为真时：建筑足迹按 hash(seedKey, 格序号) 取最小者；
  * 区域足迹按 hash(seedKey, 区格序号) 依次看各区格（区格序号 = [w, 区格 x, 区格 y]），取该区格中心列地表层那一格（heightfield.mjs#regionCellRep），第一个 zoneAt 恰为 place 的即是。

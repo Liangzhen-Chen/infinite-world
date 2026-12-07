@@ -9,7 +9,8 @@ import { T } from '../../kernel/handles.mjs';
 import { dim, dimOrNull, templateOf } from '../../kernel/dimensions.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
 import { handlesOp } from '../../kernel/transaction.mjs';
-import { ruleValue, ruleRow, worldMemo } from '../load/registry.mjs';
+import { ruleValue, ruleRow, worldMemo, unitMultiple } from '../load/registry.mjs';
+import { headerOf } from '../body/body-plan.mjs';
 import { rxScopeOf, rulesViewOf, compileRuleRX } from '../load/rx-compile.mjs';
 import { openPlacesOf, placeOpen } from '../gen/worldgen-writeback.mjs';
 import { circlesOf } from '../travel/circle.mjs';
@@ -17,10 +18,10 @@ import { governorOf, isSettlementOrg, ORG_KIND } from '../polity/govern.mjs';
 import { adjacentByRoad } from '../travel/routes.mjs';
 import { postOf } from '../economy/surplus.mjs';
 import { controlledByPlayer, controlledEntities } from '../social/control.mjs';
-import { placeChainOf } from '../place/zone.mjs';
+import { placeChainOf, inPlace } from '../place/zone.mjs';
 import { withinSettlement } from '../travel/trip.mjs';
 import { nowOf } from '../time_env/env.mjs';
-import { LEDGER, accountsOf, isSpendable, parseAccount, physicalItemOf, lotSpot, takeableMaterials, FAM as LEDGER_FAM } from '../economy/ledger.mjs';
+import { LEDGER, accountsOf, isSpendable, parseAccount, physicalItemOf, liquidStockOf, lotSpot, takeableMaterials, FAM as LEDGER_FAM } from '../economy/ledger.mjs';
 import { accessible, drawablePoint, drawnAt } from '../place/resource-field.mjs';
 import { ingestFor, ingestStockFor } from '../status/ingest.mjs';
 import { othersWithinReach, mayTakeFrom } from '../place/reach.mjs';
@@ -493,7 +494,7 @@ function lodgeable(engine, state, id) {
 /** 行动者此刻站的地点或其祖先是不是 place（读不到位置为假）。  @param {string} actor @param {string} place @returns {boolean} */
 function standsIn(engine, state, actor, place) {
   const pos = dimOrNull(engine, state, kindOfEntity(engine, state, actor), actor, POS_DIM)?.value;
-  return pos !== undefined && placeChainOf(engine, state, pos).includes(place);
+  return pos !== undefined && inPlace(engine, state, pos, place);
 }
 
 /** 行动者此刻够不够得着 place：人就在那儿，或与它同一聚落（trip.mjs#withinSettlement，往返取用的判据）；读不到位置为假。  @param {string} actor @param {string} place @returns {boolean} */
@@ -661,13 +662,13 @@ function affordances(engine, state, actor) {
 
 /**
  * 候选的旁注（李白 12-06 批；同名的多批货、多件器物在下拉里分不清；想要的货太多要把手边的排前面）：与槽的线上候选逐项对应。
- * 自己账户槽：该批的件数 qty 与逐件物的耐久 durability（没磨过或不是逐件物为 null）。资源词表槽（候选是资源代号）：pin = 'held'（本人名下有）、
+ * 自己账户槽：该批的件数 qty 与逐件物的耐久 durability（没磨过或不是逐件物为 null）。资源词表槽（候选是资源代号）：qty 是本人名下这种资源的总件数，durability 恒 null，pin = 'held'（本人名下有）、
  * 'offered'（此地有人挂着拿它换东西的单）或 null；服务端候选仍然全开（不限议价），pin 只供界面排序与分组，不参与任何判定。界面只给重名的几项加注、把 pin 的置前。
  * @param {{id: string, slots: ReadonlyArray<{name: string}>}} row @param {string | null} actor
- * @returns {Record<string, Array<{qty?: string, durability?: number | null, pin?: string | null}>> | null}
+ * @returns {Record<string, Array<{qty: string, durability: number | null, pin?: string | null}>> | null}
  */
 function notesOf(engine, state, row, actor) {
-  /** @type {Record<string, Array<{qty?: string, durability?: number | null, pin?: string | null}>>} */
+  /** @type {Record<string, Array<{qty: string, durability: number | null, pin?: string | null}>>} */
   const out = {};
   const prefix = String(Object(ruleValue(engine.docData, LEDGER, 'account')).instanceLotPrefix);
   for (const s of row.slots) {
@@ -683,7 +684,9 @@ function notesOf(engine, state, row, actor) {
     } else if (Object.hasOwn(s, VOCAB) && s[VOCAB] === RESOURCE_FAMILY) {
       const held = new Set(mine.filter((a) => a.balance > 0n).map((a) => a.resource));
       const offered = new Set((offersInView(engine, state, actor) ?? []).filter((o) => !o.mine).map((o) => o.give.resource));
-      out[s.name] = candidatesOf(engine, state, row.id, s.name, actor).map((resource) => ({ pin: held.has(resource) ? 'held' : offered.has(resource) ? 'offered' : null }));
+      out[s.name] = candidatesOf(engine, state, row.id, s.name, actor).map((resource) => ({
+        qty: String(mine.filter((a) => a.resource === resource).reduce((n, a) => n + a.balance, 0n)), durability: null, pin: held.has(resource) ? 'held' : offered.has(resource) ? 'offered' : null,
+      }));
     }
   }
   return Object.keys(out).length === 0 ? null : out;
@@ -829,21 +832,31 @@ export function menuOf(engine, state, subjectId) {
 }
 
 /**
- * 物理资源的计量（李白 12-06 批 B1）：账本里一件就是一个计量单位（散料 1 g，逐件物 1 件），界面不能把 24005 当 24005 件显示。
- * 从物品行导出，不认任何物品代号：kind = mass（物品行有 bulkForm 即散料，一件的质量 massKg 换成克 grams 随行给出，界面按量级换 g / kg）；
- * 否则 piece（成件的东西，按件数）。液体按体积（mL / L）显示要物品行有物态字段（possibleMatterStates 等现在全空），这一档待数据补上后加 volume；
- * 退场条件：物品行填了物态后，液体改给 volume。不是物品的资源（份额、权益）不列。按资源代号升序，世界数据不变即不变（memo）。
- * @returns {ReadonlyArray<Readonly<{resource: string, kind: string, grams: number}>>}
+ * 物理资源的计量（李白 12-06 批 B1）：账本里一件就是一个计量单位，界面不能把 24005 当 24005 件显示。每个资源给 {kind, perUnit}：perUnit = 账本一件合多少个显示基本单位，
+ * 换算一律读单位表（_units.json），不写换算数。不认任何物品代号：
+ * volume（基本单位 mL，单位表 stock_mL）：液体取用的产物（ledger.mjs#liquidStockOf）——一件合「一个存量单位的体积 ÷ 折几件」；
+ * mass（基本单位 g）：物品行有 bulkForm 的散料——一件的 massKg 按单位表换成克；
+ * piece：成件的东西，一件就是一件。
+ * 阶段性简化：取用配对之外的液体（油、蜜、奶、醋）还按质量显示——物品行没有常态物态（item.json 的 possibleMatterStates 489 行全空，材料同时列固态与液态密度，推不出常态）；
+ * 退场条件：物品行填了常态物态后，按它与材料密度给 volume。不是物品的资源（份额、权益）不列。按资源代号升序，世界数据不变即不变（memo）。
+ * @returns {ReadonlyArray<Readonly<{resource: string, kind: string, perUnit: number}>>}
  */
 function measuresOf(engine) {
   return worldMemo(engine.docData, [MEASURE_MEMO], () => Object.freeze(Object.keys(Object(Object(engine.vocab.families[RESOURCE_FAMILY]).entries)).sort().flatMap((resource) => {
     const item = physicalItemOf(engine, resource);
     if (item === null) return [];
-    const massKg = dim(engine, null, 'item', item, 'massKg').value;
-    const bulk = dimOrNull(engine, null, 'item', item, 'bulkForm') !== null;
-    return [Object.freeze({ resource, kind: bulk ? 'mass' : 'piece', grams: Number(massKg) * 1000 })];
+    const measure = (/** @type {string} */ kind, /** @type {number} */ perUnit) => [Object.freeze({ resource, kind, perUnit })];
+    const liquid = liquidStockOf(engine, resource);
+    if (liquid !== null) return measure('volume', Number(unitMultiple(engine.docData, liquid.unit, VOLUME_BASE)) / liquid.ratio);
+    if (dimOrNull(engine, null, 'item', item, 'bulkForm') === null) return measure('piece', 1);
+    const massUnit = String(headerOf(engine, 'item', 'massKg').unit);
+    return measure('mass', Number(dim(engine, null, 'item', item, 'massKg').value) * Number(unitMultiple(engine.docData, massUnit, MASS_BASE)));
   })));
 }
+
+// 显示基本单位（单位表行代号）。
+const MASS_BASE = 'g';
+const VOLUME_BASE = 'stock_mL';
 const MEASURE_MEMO = 'rules/act/catalog.mjs#measures';
 
 /**

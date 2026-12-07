@@ -32,6 +32,7 @@
    {"export": "rules/place/zone.mjs#landCell", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/place/zone.mjs#bearingView", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/place/zone.mjs#placeChainOf", "callers": ["rules"], "acceptsState": true},
+   {"export": "rules/place/zone.mjs#inPlace", "callers": ["rules"], "acceptsState": true},
    {"export": "kernel/det-math.mjs#installDetTables", "callerFiles": ["rules/load/mount.mjs"], "acceptsState": false},
    {"export": "rules/place/footprint.mjs#bakeFootprints", "callerFiles": ["rules/load/mount.mjs"]},
    {"export": "rules/place/footprint.mjs#footprintsDigest", "callerFiles": ["rules/load/mount.mjs"]},

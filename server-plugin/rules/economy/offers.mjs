@@ -16,7 +16,7 @@ import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { registerTerminationCleanup } from '../lifecycle/terminate.mjs';
 import { accountsOf, parseAccount, isSpendable, openAccount, lotSpot, vocabEntry, FAM, requireTradable, carriedBulk, qtyOf, readQty, factQty } from './ledger.mjs';
 import { zoneAt } from '../place/zone.mjs';
-import { bilateralTrade, tradeWindow, whereOf, requireCommandable, receivingAccount } from './trade.mjs';
+import { bilateralTrade, tradeWindow, whereOf, requireCommandable, receivingAccount, onTheRoad } from './trade.mjs';
 
 const STATUS = Object.freeze({ open: 'open', filled: 'filled', cancelled: 'cancelled', expired: 'expired' });
 const refuse = (/** @type {string} */ why, /** @type {Record<string, string | number>} */ facts = {}) => new KernelError('E-ACT-PRECONDITION', facts, why);
@@ -194,6 +194,24 @@ export function cancelOffer(engine, state, args, tx) {
   return done;
 }
 
+/** 挂单人此刻是不是还在挂单处。 @param {OfferEngine} engine @param {object} state @param {Offer} o */
+const makerPresent = (engine, state, o) => (whereOf(engine, state, o.maker)?.[0] ?? null) === o.place;
+
+/** 挂单人的出物账户余额是不是仍够这张单。 @param {OfferEngine} engine @param {object} state @param {Offer} o */
+const makerHolds = (engine, state, o) => {
+  const held = accountsOf(engine, state, o.maker).find((e) => e.account === o.give.account);
+  return held !== undefined && held.balance >= o.give.qty;
+};
+
+/**
+ * 要约此刻能不能当面交割（只读）：挂单人仍在挂单处、交实物时不在途、出物账户余额仍够。决策层应单前问它，免得注定被写者拒的单白白起事务回滚；
+ * 与续期（renewOffer）、成交（trade.mjs#bilateralTrade）同用这几处判据。挂着的单子仍摆在那儿，「看得见」不受它限制。
+ * @param {OfferEngine} engine @param {object} state @param {Offer} o @returns {boolean}
+ */
+export function deliverable(engine, state, o) {
+  return makerPresent(engine, state, o) && onTheRoad(engine, state, [o.give.resource, o.want.resource], [o.maker]) === undefined && makerHolds(engine, state, o);
+}
+
 /**
  * kernelApi renewOffer：原号续期。args = {offer, by, expiresAtMinute}：只把本人仍 open、未到期的要约的到期时刻往后延，账户、数量、地点、对象一概不动（改价改量只能撤旧挂新）。
  * 核：by 是挂单方且仍在挂单处、出物账户余额仍够、新到期晚于旧到期。已终结的单不复活。返回续期后的要约。
@@ -205,9 +223,8 @@ export function renewOffer(engine, state, args, tx) {
   requireOpen(engine, state, o);
   const expires = args.expiresAtMinute;
   if (o.expiresAtMinute === null || !Number.isSafeInteger(expires) || Number(expires) <= o.expiresAtMinute) throw param('renewOffer: expiresAtMinute must be an integer minute after the current expiry');
-  if ((whereOf(engine, state, o.maker)?.[0] ?? null) !== o.place) throw refuse(`renewOffer: ${o.maker} has left ${o.place}`);
-  const held = accountsOf(engine, state, o.maker).find((e) => e.account === o.give.account);
-  if (held === undefined || held.balance < o.give.qty) throw refuse(`renewOffer: ${o.give.account} does not hold ${o.give.qty}`);
+  if (!makerPresent(engine, state, o)) throw refuse(`renewOffer: ${o.maker} has left ${o.place}`);
+  if (!makerHolds(engine, state, o)) throw refuse(`renewOffer: ${o.give.account} does not hold ${o.give.qty}`);
   const done = { ...o, expiresAtMinute: Number(expires) };
   writeBook(engine, state, bookOf(engine, state), done, tx);
   return done;

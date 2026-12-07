@@ -42,6 +42,7 @@ import { stomachEasesAt } from '../status/stomach.mjs';
 import { perceivedAt8, stageMarks8 } from '../status/urge.mjs';
 import { walkMinutes } from '../travel/walk.mjs';
 import { unslowedPieces } from '../travel/trip.mjs';
+import { openBook } from '../economy/offers.mjs';
 import { buyFromAsks, goodsSpare, hasMedium, isMedium, lacksOf, needsToBuy, reconcileAsks, reconcileBids, sellSurplus, sightedAt, tradedAt } from '../economy/trade-mind.mjs';
 import { householdOf, marketDay, marketOf, pantryOf } from '../economy/surplus.mjs';
 
@@ -194,16 +195,19 @@ function better(a, b) {
 
 /**
  * 到了这一刻，本人先核对上次为之去的地方成没成（记进 known），再选一件事做；没有可做的就等到下一个要紧点。返回开始时就发生的事件（如入睡；通常为空）。
- * 买成了一单就从头再想（手边有了就吃上）：用循环而不是自己调自己；每一轮买成都使一张 open 单变 filled，open 单有限，所以必然收口。
+ * 买成了一单就从头再想（手边有了就吃上）：用循环而不是自己调自己。轮数上限由账簿推出：每一轮买成都使一张未结单成交离开账簿，本人这次拿主意期间不挂新单
+ * （求购单、卖单在选定做什么之后才对账），所以买成的轮数不超过进来时账簿里的未结单数，加上最后做决定的一轮；超出即某处说成交了却没成交，报错不空转。
  * @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @returns {ReadonlyArray<Readonly<{verb: string, payload: object, targets: readonly string[]}>>}
  */
 export function decide(engine, state, id, at) {
   /** @type {import('../economy/trade-mind.mjs').TradeEvent[]} 前几轮买成的事务发出的事件 */
   const bank = [];
-  for (;;) {
+  const offers = openBook(engine, state).length;
+  for (let round = 0; round <= offers; round += 1) {
     const out = decideOnce(engine, state, id, at, bank);
     if (out !== null) return [...bank, ...out];
   }
+  throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${id} kept buying past the ${offers} open offer(s) on the book`);
 }
 
 /**

@@ -88,7 +88,7 @@
   "backlash": [], "costRows": [], "skillGain": null, "decision": null,
   "menu": {"group": "menu_work", "order": 0},
   "shapeFrom": null, "sourceStrength": {},
-  "basis": "取用（打水）：从取用点（设施或地点，place 表 accessStock 指向存量单元）按方法取存量对象，装进自己的容器（卷五 §4.8.2、§4.8.3 规则 1、4；李白裁定 K1：take 是第 21 条原语，动作经效果族 eff_take_stock 展开；亮圳 11-30 11:05 批 F10 甲：动作走 core.json + 效果族 + 通用原语，不为打水写专属函数）。槽位：取用点候选只列带 accessStock 的行（tf_stock_access）；存量对象只列能取用的材料（tf_takeable_stock）；方法列 hmethod 族条目（卷九 §2.2 vocab 槽）；投入分钟数上限取 rules.act.advanceMaxMinutes.acls_work（480；李白 11-30 裁定归劳作类，design_spec 待试玩标定），投入加往返的总时间由写者按同一上限核。baseMinutes 0（耗时由写者给：投入分钟加往返时间，卷九 :647 time 原语同一推进通道）；可用条件只问行动者在不在世界里（actor.present：在世且有位置），玩家与居民一样（亮圳 2026-12-01 11:46 拆锁）；只给玩家看菜单由 menuOf 管。主会话定"
+  "basis": "取用（打水）：从取用点（设施或地点，place 表 accessStock 指向存量单元）按方法取存量对象，装进自己的容器（卷五 §4.8.2、§4.8.3 规则 1、4；李白裁定 K1：take 是第 21 条原语，动作经效果族 eff_take_stock 展开；亮圳 11-30 11:05 批 F10 甲：动作走 core.json + 效果族 + 通用原语，不为打水写专属函数）。槽位：取用点候选是够得着的取用点（tf_take_point：人在那里或同一聚落的带 accessStock 的设施，另加脚下有散装固体的存量单元）；存量对象只列能取用的材料（tf_takeable_stock）；方法列 hmethod 族条目（卷九 §2.2 vocab 槽）；投入分钟数上限取 rules.act.advanceMaxMinutes.acls_work（480；李白 11-30 裁定归劳作类，design_spec 待试玩标定），投入加往返的总时间由写者按同一上限核。baseMinutes 0（耗时由写者给：投入分钟加往返时间，卷九 :647 time 原语同一推进通道）；可用条件只问行动者在不在世界里（actor.present：在世且有位置），玩家与居民一样（亮圳 2026-12-01 11:46 拆锁）；只给玩家看菜单由 menuOf 管。主会话定"
  },
  "act_craft": {
   "class": "acls_work",

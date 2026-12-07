@@ -5664,6 +5664,12 @@
  "uitok_unit_kg": {
   "label": "kg"
  },
+ "uitok_unit_l": {
+  "label": "L"
+ },
+ "uitok_unit_ml": {
+  "label": "mL"
+ },
  "uitok_unit_piece": {
   "label": "件"
  },
