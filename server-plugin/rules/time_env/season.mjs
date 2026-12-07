@@ -125,6 +125,31 @@ export function seasonAt(engine, state, placeId, minute) {
 }
 
 /**
+ * 一年里 growth 的时间加权均值（各季 growth × 区间宽度之和）：把“某日 growth ÷ 均值”当作当日占全年生长量的权重（rules/place/regrowth.mjs 的年增长率逐日折算用它）。
+ * 取地点所在单元 seasonScheme 下全部季节行；单元、方案读不到或没有季节行即未知。growth 先取到 1e-4 定点整数再加权，最后一次除法折成 Number。
+ * @param {SeasonEngine} engine @param {TimeState} state @param {string} placeId @returns {Fact<number>}
+ */
+export function yearMeanGrowth(engine, state, placeId) {
+  const cell = cellOf(engine, placeId);
+  if (cell === null) return unknown([GAP.cell]);
+  const scheme = cellDim(engine, state, cell, SCHEME_DIM, GAP.scheme);
+  if (!scheme.known) return unknown(scheme.gaps);
+  const entries = Object(Object(Object(engine.vocab).families)[SEASON_FAMILY]).entries;
+  const rows = Object.keys(entries).sort().map((id) => entries[id]).filter((e) => isObj(e) && e.scheme === scheme.value && isObj(e.phaseFrom) && isObj(e.phaseTo));
+  if (rows.length === 0) return unknown([GAP.seasonRow]);
+  // 区间宽度 = phaseTo − phaseFrom（分数），按 1/公分母 通分后整数加权，避免浮点累加。
+  const den = rows.reduce((d, e) => d * BigInt(Object(e.phaseFrom).den) * BigInt(Object(e.phaseTo).den), 1n);
+  let weighted = 0n;
+  for (const e of rows) {
+    const from = Object(e.phaseFrom);
+    const to = Object(e.phaseTo);
+    const width = (BigInt(to.num) * BigInt(from.den) - BigInt(from.num) * BigInt(to.den)) * (den / (BigInt(from.den) * BigInt(to.den)));
+    weighted += BigInt(Math.round(Number(e.growth) * 10000)) * width;
+  }
+  return known(Number(weighted) / (10000 * Number(den)));
+}
+
+/**
  * solarTermAt（主会话 Q3 甲，卷二十勘误；S2-T1b）：地点所在单元 termScheme 下，词表族 solar_term 中区间 [phaseFrom, phaseTo) 含当日起始分钟本地相位的行代号
  * （与 seasonAt 同一写法按方案过滤）。单元、方案、偏移读不到或没有行覆盖即未知。
  * @param {SeasonEngine} engine @param {TimeState} state @param {string} placeId @param {number} minute @returns {Fact<string>}

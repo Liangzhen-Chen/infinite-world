@@ -5409,14 +5409,33 @@
     "onTerminate": "successor",
     "salvageFraction": 0,
     "sinks": ["sink_take"],
-    "sources": ["src_genesis"],
+    "sources": ["src_genesis", "src_regrow"],
     "transferable": "tr_free",
     "unit": "stock_m3",
     "unitOfAccount": false
    },
    "source": "卷五 §4.7 规则 1（存量单元开账）；卷六 §4.22 规则 3（开局 src_genesis 只在第 0 日）",
    "grade": "designed",
-   "basis": "design_spec。柞木薪柴的有限堆：开局一次入账，没有补给，只会越取越少；其余各栏同水源行 res_mat_water。暂定·待试玩标定"
+   "basis": "design_spec。柞木薪柴的有限堆：开局一次入账，不取则满；取后按 rules.growth.wild 逻辑斯蒂再生（总纲 G-09：取到 0 不再生）；其余各栏同水源行 res_mat_water。暂定·待试玩标定"
+  },
+  {
+   "key": "res_mat_oat",
+   "value": {
+    "counterpartRX": null,
+    "countsAsWealth": false,
+    "family": "resfam_stock",
+    "issuerBacked": false,
+    "onTerminate": "successor",
+    "salvageFraction": 0,
+    "sinks": ["sink_take"],
+    "sources": ["src_regrow"],
+    "transferable": "tr_free",
+    "unit": "stock_m3",
+    "unitOfAccount": false
+   },
+   "source": "总纲 4.4、G-09；李白 12-06 线 2 裁定",
+   "grade": "designed",
+   "basis": "design_spec。农田作物成熟后的存量（燕麦籽粒，材料 mat_oat）：来源只有 src_regrow（作物按 rules.growth.crop 成熟，成熟后才入账），去处只有 sink_take（收割）；与 res_oats 成对取用，没有开局存量"
   },
   {
    "key": "res_mat_water",
@@ -5865,7 +5884,7 @@
     "onTerminate": "successor",
     "salvageFraction": 0,
     "sinks": ["sink_boundary", "sink_consume", "sink_decay", "sink_depart", "sink_loss", "sink_seized", "sink_transform"],
-    "sources": ["src_boundary", "src_genesis", "src_transform"],
+    "sources": ["src_boundary", "src_genesis", "src_take", "src_transform"],
     "transferable": "tr_free",
     "unit": "piece",
     "unitOfAccount": false

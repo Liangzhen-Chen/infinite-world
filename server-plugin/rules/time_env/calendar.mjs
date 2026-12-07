@@ -43,6 +43,12 @@ export function minutesPerDay(engine) {
 }
 const DAY_MEMO = 'rules/time_env/calendar.mjs#minutesPerDay';
 
+/** 一年的天数（把“年”量折成日量用，如年增长率逐日折算）：rules.astro 的年长有理数折成 Number。 @param {CalendarEngine} engine @returns {number} */
+export function yearLengthDays(engine) {
+  const y = Object(ruleValue(engine.docData, ASTRO, YEAR_DAYS));
+  return Number(y.num) / Number(y.den);
+}
+
 /** minutesPerDay 的取值（不缓存）。 @param {CalendarEngine} engine @returns {number} */
 function dayMinutes(engine) {
   const doc = Object(engine.docData);

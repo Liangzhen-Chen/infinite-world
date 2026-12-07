@@ -425,12 +425,15 @@ test('11b 步行经过封路边而端点季节未知：显式拒行 why_road_sea
   const seat = g.engine.registry.tables.get('org').rows[town(there)].seat;
   const cell = cellOf(g.engine, seat);
   assert.ok(cell !== null, '前提：驻地挂着天气单元');
+  // 白石县这个天气单元是全县共用的（农田的作物生长开局就要读它的季节，openGrowth 缺季节即拒、不放宽），不能清空；
+  // 改为只让目的地驻地自己成为一个没填气候数据的空壳天气单元（驻地行加天气单元组件类），白石县单元原样不动；不动包含树，区域烘焙输入不变。
   const root = testTempRoot('pb-trip-mut-');
   ROOTS.push(root);
   const shut = bootRaw((raw) => {
     for (const r of raw.tableDocs.routes) if (r.from === seat || r.to === seat) r.closedSeasons = [0];
-    const row = tableOfKind(raw, 'place').rows[cell];
-    for (const d of ['phaseOffset', 'termScheme', 'seasonScheme']) delete row[d];
+    const row = tableOfKind(raw, 'place').rows[seat];
+    assert.ok(['phaseOffset', 'termScheme', 'seasonScheme'].every((d) => row[d] === undefined), '前提：驻地行本身没有气候数据');
+    row.classes = [...(row.classes ?? []), 'comp_weather_cell'];
   }, root);
   const a = shut.menu(null).affordances.find((x) => x.act === 'act_choose_origin');
   assert.ok(a.slots.lodge.some((_, i) => shut.act({ act: a.act, slots: { species: 0, origin: 0, place: 0, lodge: i } }).ok));

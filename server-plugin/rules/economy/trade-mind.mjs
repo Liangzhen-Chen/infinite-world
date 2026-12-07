@@ -26,7 +26,7 @@ import { needCourses } from '../status/need.mjs';
 import { pieceRelief } from '../status/ingest.mjs';
 import { perceivedAt8 } from '../status/urge.mjs';
 import { resourceOfItem } from '../social/outfit.mjs';
-import { drawnAt } from '../place/resource-field.mjs';
+import { drawnVisible } from '../place/resource-field.mjs';
 import { accountsOf, carriedBulk, isPiece, isSpendable, lotSpot, openAccount, parseAccount, physicalItemOf, resourceRow, minQty, countNumber } from './ledger.mjs';
 import { tradeRecords, tradeWindow, walking, whereOf } from './trade.mjs';
 import { inputGroups, outputRows } from '../item/craft.mjs';
@@ -350,7 +350,7 @@ function deadly(courses, c) {
 }
 
 /** 记得的取用点上能白取到的物品。 @param {TradeMindEngine} engine @param {object} state @param {Record<string, Record<string, {item: string}>>} known */
-const freeItems = (engine, state, known) => new Set(Object.keys(known).flatMap((p) => drawnAt(engine, state, p).map((d) => physicalItemOf(engine, d.product))));
+const freeItems = (engine, state, known) => new Set(Object.keys(known).flatMap((p) => drawnVisible(engine, state, p).map((d) => physicalItemOf(engine, d.product))));
 
 /**
  * 补不了的需要里，这趟赶集打算花钱买来解决的那些：选货、付款账户与出价（bidsFor）同一套，记得哪儿能白取的（如水）不算去买。

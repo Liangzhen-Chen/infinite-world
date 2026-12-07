@@ -6,7 +6,7 @@ import { presentEntries } from '../../kernel/dimensions.mjs';
 import { KernelError } from '../../kernel/errors.mjs';
 import { fixedUnits, fixedAdd, fixedMultiply, fixedScale, fixedToNumber } from '../../kernel/det-math.mjs';
 import { capabilityFamilyOf, fixedZero } from './body-plan.mjs';
-import { bodyView } from './body.mjs';
+import { bodyView, capabilityFact } from './body.mjs';
 import { UNKNOWN } from './species.mjs';
 
 /** @typedef {import('./body-plan.mjs').BodyEngine} BodyEngine */
@@ -41,12 +41,16 @@ export function workInputs(engine, state, subjectId, weights) {
  */
 function capabilityFactorOf(engine, state, subjectId, caps) {
   const entries = Object(Object(Object(Object(engine.vocab).families)[capabilityFamilyOf(engine)]).entries);
-  const dims = Object(bodyView(engine, state, subjectId).dims);
+  // 单项能力读 capabilityFact（与 bodyView.dims[键] 同一取法，不建整份部位视图）；部位完整度那一项不是能力，仍走整份视图。
+  /** @type {Record<string, unknown> | undefined} */
+  let dims;
   let sum = fixedZero();
   for (const [cap, w] of caps) {
     const key = Object.hasOwn(entries, cap) ? Object(entries[cap])[DIM_KEY] : undefined;
-    if (typeof key !== 'string' || !Object.hasOwn(dims, key)) throw new KernelError('E-DIM-REF-MISSING', {}, `workInputs: capability ${JSON.stringify(cap)} is not a capability entry with a body dimension`);
-    const fact = Object(dims[key]);
+    const direct = typeof key === 'string' ? capabilityFact(engine, state, subjectId, key) : undefined;
+    if (direct === undefined) dims ??= Object(bodyView(engine, state, subjectId).dims);
+    if (typeof key !== 'string' || (direct === undefined && !Object.hasOwn(Object(dims), key))) throw new KernelError('E-DIM-REF-MISSING', {}, `workInputs: capability ${JSON.stringify(cap)} is not a capability entry with a body dimension`);
+    const fact = Object(direct ?? Object(dims)[key]);
     if (fact.known !== true) return UNKNOWN;
     sum = fixedAdd(sum, fixedMultiply(fixedUnits(Number(w)), fixedUnits(Number(fact.value))));
   }

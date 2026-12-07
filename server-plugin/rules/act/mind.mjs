@@ -33,7 +33,7 @@ import { governorOf } from '../polity/govern.mjs';
 import { placeChainOf, placeOf } from '../place/zone.mjs';
 import { atHand } from '../place/reach.mjs';
 import { hasCraft, jobStands, ordersSeen, pickDirection, supplyStep, workStep } from './work-mind.mjs';
-import { drawHere, drawnAt, drawnRoom, sourceHere, vesselHolds, vesselOf } from '../place/resource-field.mjs';
+import { drawHere, drawnAt, drawnHidden, drawnRoom, drawnVisible, sourceHere, vesselHolds, vesselOf } from '../place/resource-field.mjs';
 import { holdingsOf } from '../social/holdings.mjs';
 import { minutesToReach, needCourses } from '../status/need.mjs';
 import { ingestFor, ingestStockFor, mealAhead, pieceRelief } from '../status/ingest.mjs';
@@ -126,7 +126,10 @@ function goThere(engine, state, id, known, c, weight) {
     const meal = mealAhead(engine, state, id, seen.item, c);
     const walk = meal === null ? null : possible(() => walkMinutes(engine, state, id, place));
     if (meal === null || walk === null) return [];
-    return [{ place, seen, meal, walk, draws: drawnAt(engine, state, place).filter((d) => physicalItemOf(engine, d.product) === seen.item) }];
+    // 庄稼没熟或收光的田看不作取用点（drawnVisible）：不白跑，也不让这条假去路压过别的去处。
+    if (drawnHidden(engine, state, place)) return []; // 庄稼没熟或收光的田看不作去路（drawnVisible）：不白跑，也不让这条假去路压过别的去处
+    const draws = drawnVisible(engine, state, place).filter((d) => physicalItemOf(engine, d.product) === seen.item);
+    return [{ place, seen, meal, walk, draws }];
   });
   return (extra, carry) => trips.map(({ place, seen, meal, walk, draws }) => {
     const spare = Math.max(0, ...draws.map(carry));
@@ -264,7 +267,7 @@ function decideOnce(engine, state, id, at, bank) {
     const left = minutesLeft(engine, state, courses, c);
     const weight = gravity(engine, state, courses, c);
     const steps = stepsFor(engine, state, id, known, courses, c, hand, chain, weight);
-    if (steps.length === 0 && !anyHere(engine, state, id, c.row.id, hand, chain) && !Object.entries(known).some(([p, needs]) => p !== atPlace && needs[c.row.id] !== undefined && worthTrying(needs[c.row.id], weight))) unmet.push(c);
+    if (steps.length === 0 && !anyHere(engine, state, id, c.row.id, hand, chain) && !Object.entries(known).some(([p, needs]) => p !== atPlace && needs[c.row.id] !== undefined && worthTrying(needs[c.row.id], weight) && !drawnHidden(engine, state, p))) unmet.push(c);
     return steps.map((o) => ({ need: c.row.id, o, left }));
   });
   // 缺着的器物只在市集上求购、应卖单。
@@ -572,7 +575,7 @@ function fillFirst(engine, state, id, known, courses, chain, market) {
     const until = c.s >= felt ? 0 : minutesToReach(engine, c.s, felt, c.awake);
     if (until === null || until > 2 * trip) continue;
     const points = [...new Set([...chain, ...Object.keys(known).filter((p) => known[p][c.row.id] !== undefined).sort()])]
-      .flatMap((place) => drawnAt(engine, state, place).filter((d) => supplies(engine, state, id, d.product, c.row.id)).map((d) => ({ place, d })));
+      .flatMap((place) => drawnVisible(engine, state, place).filter((d) => supplies(engine, state, id, d.product, c.row.id)).map((d) => ({ place, d })));
     if (points.length === 0) continue;
     for (const { place, d } of points.filter((p) => chain.includes(p.place))) {
       const fill = drawHere(engine, state, id, place, d, forSale(engine, state, id));

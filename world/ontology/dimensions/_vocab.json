@@ -30,11 +30,13 @@
   "hmethod": {"closed": false, "entries": {
    "hmethod_excavate": {"basis": "取用方法：手工挖取矿土（速率见 world/rules/tables/harvest-methods.json）；李白 12-03 城乡回流①裁定第 3 问；design_spec，暂定·待试玩标定"},
    "hmethod_gather_wood": {"basis": "取用方法：徒手拾取、掰折薪柴（速率见 world/rules/tables/harvest-methods.json）；李白 12-03 城乡回流①裁定第 3 问；design_spec，暂定·待试玩标定"},
+   "hmethod_reap": {"basis": "取用方法：徒手镰割收获成熟的作物（农田里熟粮的收割，含脱粒），规则字段见 world/rules/tables/harvest-methods.json；李白 12-06 线 2 裁定，design_spec，暂定·待试玩标定"},
    "hmethod_draw_liquid": {"basis": "取用方法行的词表代号（卷五 §2.5 :256 hmethod 族，行的规则字段在 world/rules/tables/harvest-methods.json）：取液体的通用方法，井和河边共用一行，不按井或河分行（ALIVE-1 PR-A P6、P7，李白依亮圳 2026-11-30 11:05 授权批复）"}
   }, "prefix": "hmethod_"},
   "stock_kind": {"closed": false, "entries": {
    "stk_mineral": {"unitField": "mineral", "amountField": "mineralM3", "taker": "solid", "matter": "matter_solid", "basis": "存量对象种类：矿土石等固体堆。unitField 是存量单元行里列出这一类材料的维度，amountField 是开局有限堆的体积维度（rules/place/resource-field.mjs#openHeaps 开户入账，没有补给）；taker solid 散着背走。李白 12-03 城乡回流①裁定第 3 问；design_spec，暂定·待试玩标定"},
    "stk_flora": {"unitField": "flora", "amountField": "floraM3", "taker": "solid", "matter": "matter_solid", "basis": "存量对象种类：薪柴等植物性固体堆（再生未建，只会越取越少），字段含义同 stk_mineral。李白 12-03 城乡回流①裁定第 3 问；design_spec，暂定·待试玩标定"},
+   "stk_crop": {"unitField": "crop", "taker": "solid", "matter": "matter_solid", "basis": "存量对象种类：农田里成熟后的作物（籽粒），没有开局存量；成熟周期与产量在 rules.growth.crop（rules/place/regrowth.mjs 日界钩子成熟时入账，成熟后才能收）；unitField 是存量单元行里写作物材料的维度，taker solid 散着背走。李白 12-06 线 2 裁定，design_spec，暂定·待试玩标定"},
    "stk_liquid": {"unitField": "liquid", "taker": "liquid", "matter": "matter_liquid", "basis": "存量对象种类（卷五 §4.8.3 规则 4：液体、植物、动物、矿物、回补类材料五类）之一：液体；另四类没有取法，不登记占位，不在本族里的种类由写者照常拒绝（李白 11-30 裁定）。unitField 是存量单元行里列出这一类存量对象的维度（水体行的 liquid 维度装的就是它的液体材料）；taker 是 take 写者里实现这一类取法的处理项；matter 是取出来的东西装容器时按 K-1 看的物态条目（水体里的液体取出来仍是液态；当时物温 T-1 未建，不按温度判，水面冻结未建，欠着）。ALIVE-1 PR-A，李白裁定 K1（只做液体），字段形主会话定"}
   }, "prefix": "stk_"},
   "stow_direction": {"closed": false, "entries": {
@@ -2060,6 +2062,10 @@
      "material": "mat_oak",
      "matter": "matter_solid"
     },
+    "res_mat_oat": {
+     "material": "mat_oat",
+     "matter": "matter_solid"
+    },
     "res_milk": {
      "item": "item_milk"
     },
@@ -3150,6 +3156,7 @@
      "visibilityAllowed": ["private", "public", "witnessed"],
      "worthSlots": {"destroyed": [], "moved": [], "stake": []}
     },
+    "verb_grow": {"calendarBound": false, "headSlot": null, "kindFrom": null, "kindOnly": true, "parent": null, "payloadShape": {}, "perceivable": false, "scandal": false, "senses": [], "sigBase": 0, "tallies": [], "visibilityAllowed": ["private", "public", "witnessed"], "source": "总纲 4.4、G-09；李白 12-06 线 2 裁定，design_spec", "worthSlots": {"destroyed": [], "moved": [], "stake": []}},
     "verb_grant": {
      "calendarBound": false,
      "headSlot": null,

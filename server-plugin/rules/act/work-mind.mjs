@@ -6,18 +6,21 @@
 // 备货赶集（李白 12-03 城乡回流①追加裁定）：人在市集上亲眼见到别人求购、本人又做得出的货（有配方、技能够、本聚落有原料堆与配齐器具的地点），
 //   记进 minds.<本人>.orders（资源 → 见到的未满足件数）；集日带着这种货到了市集、已经没人求购即忘掉。只在没有感觉到的需要时备货：缺料先拿自家放着的，
 //   再去原料堆取（take），到作坊一批一批做（craft），够交货且自家仍不缺就停；背不动即停。赶集与成交走 mind.mjs 的上市与 trade-mind.mjs 的应单。
+// 零技能直取（李白 12-06 线 2 裁定）：没有配方也行——本聚落的原料堆上直接取得到的货（柴火、陶土、熟了的田里的粮食等，按堆与 take 的取用方法读，不要技能）就算成品，备货赶集同一条路径：
+//   记下见到的求购、去堆上取到够交货、集日带去应单；工钱仍是买主的出价（trade-mind.mjs#bidTotal），这里不设任何价与工时。野生堆空没空走到现场才知道；农田里庄稼没熟或收光的不去（阶段性简化，见 sourcesOf 与 regrowth.mjs#isCropPlot）。
 // 不认任何配方、物品、工具、场所代号：全按配方表与设施类型表读。
 import { KernelError } from '../../kernel/errors.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { craftCost, fixedToolsAt, hasTool, inputGroups, outputRows, reachable } from '../item/craft.mjs';
 import { accountsOf, isHeapProduct, isPiece, isSpendable, lotSpot, parseAccount, physicalItemOf, vocabEntry, countNumber, minQty, readQty } from '../economy/ledger.mjs';
 import { offerHere, offerOrNull, offersFacing } from '../economy/offers.mjs';
-import { byWorth, demandAt, goodsSpare, maySell, wantsOf } from '../economy/trade-mind.mjs';
+import { byWorth, demandAt, goodsSpare, hasMedium, maySell, wantsOf } from '../economy/trade-mind.mjs';
 import { marketDay, ownedCount } from '../economy/surplus.mjs';
 import { governorOf, placesOf } from '../polity/govern.mjs';
 import { householdAccounts } from '../place/reach.mjs';
-import { advanceCeiling, drawnAt, gatherHere } from '../place/resource-field.mjs';
+import { advanceCeiling, drawnAt, gatherHere, heapAvailable } from '../place/resource-field.mjs';
 import { placeOf } from '../place/zone.mjs';
+import { isCropPlot } from '../place/regrowth.mjs';
 import { dim } from '../../kernel/dimensions.mjs';
 import { resourceOfItem } from '../social/outfit.mjs';
 import { skillValue } from '../skill/skill.mjs';
@@ -176,13 +179,15 @@ function homeTown(engine, state, id) {
 }
 
 /**
- * 本聚落里能取到这种物品的原料堆（走得到的，按路上分钟、地点代号排）。只限本人常住聚落，只看哪儿有哪种材料，不读还剩多少（枯没枯走到现场取了才知道）。
+ * 本聚落里能取到这种物品的原料堆（走得到的，按路上分钟、地点代号排）。只限本人常住聚落，只看哪儿有哪种材料，不读还剩多少（野生堆枯没枯走到现场取了才知道；农田里的庄稼熟没熟、剩多少按真值直读，没熟或收光的田不算——阶段性简化，退场条件见 regrowth.mjs#isCropPlot）。
  * 阶段性简化（总纲 1.3.3；李白 12-03 裁定）：常住即知本聚落的原料堆。原因与前置依赖：居民初始记忆、传闻、外来者探索系统未建；退场里程碑：建成后改为建档时把本聚落公共地标写进本人记忆。
  * @param {WorkEngine} engine @param {object} state @param {string} id @param {string} town @param {string} item */
 function sourcesOf(engine, state, id, town, item) {
   const product = resourceOfItem(engine, item);
   return placesOf(engine, state, town).flatMap((place) => {
     const d = drawnAt(engine, state, place).find((x) => x.product === product && !x.matter.needsContainer);
+    // 农田：庄稼熟没熟、剩多少按真值直读，没熟或收光的田不算（阶段性简化，退场条件见 regrowth.mjs 头注 ⑤ 与 #isCropPlot）；野生堆枯没枯仍走到现场才知道。
+    if (d !== undefined && isCropPlot(engine, state, place) && heapAvailable(engine, state, place, d) < 1n) return [];
     const minutes = d === undefined ? null : minutesTo(engine, state, id, place);
     return d === undefined || minutes === null ? [] : [{ place, d, minutes }];
   }).sort((a, b) => a.minutes - b.minutes || (a.place < b.place ? -1 : 1));
@@ -196,8 +201,8 @@ function recipeFor(engine, state, id, resource) {
   const goods = physicalItemOf(engine, resource);
   const town = homeTown(engine, state, id);
   if (goods === null || town === undefined) return null;
-  return skilled(engine, state, id).find((recipe) => {
-    if (!outputRows(engine, recipe).some((x) => x.item === goods)) return false;
+  // 先按配方数据筛出产这种货的（便宜），再核本人技能（贵，每张都要读技能与身体）。
+  return allRecipes(engine).filter((recipe) => outputRows(engine, recipe).some((x) => x.item === goods)).filter((recipe) => isSkilled(engine, state, id, recipe)).find((recipe) => {
     const groups = inputGroups(engine, recipe);
     const used = groups.filter((g) => g.every((x) => x.consumed));
     // 先按登记数据筛（原料得是能从堆上取的货），再去本聚落找堆：大多数配方一步就排除了，不必逐地点找。
@@ -208,24 +213,62 @@ function recipeFor(engine, state, id, resource) {
   }) ?? null;
 }
 
-/** 本人技能够做的配方（代号序）。 @param {WorkEngine} engine @param {object} state @param {string} id @returns {string[]} */
-function skilled(engine, state, id) {
-  return Object.keys(Object(Object(engine.registry.tables.get('recipe')).rows)).sort().filter((recipe) => {
-    const read = skillValue(engine, state, id, String(dim(engine, null, 'recipe', recipe, 'skill').value));
-    return read.known && Number(read.value) >= Number(dim(engine, null, 'recipe', recipe, 'skillMin').value);
-  });
+/** 全部配方代号（代号序）。 @param {WorkEngine} engine @returns {string[]} */
+const allRecipes = (engine) => Object.keys(Object(Object(engine.registry.tables.get('recipe')).rows)).sort();
+
+/** 本人技能够不够做这张配方。 @param {WorkEngine} engine @param {object} state @param {string} id @param {string} recipe @returns {boolean} */
+function isSkilled(engine, state, id, recipe) {
+  const read = skillValue(engine, state, id, String(dim(engine, null, 'recipe', recipe, 'skill').value));
+  return read.known && Number(read.value) >= Number(dim(engine, null, 'recipe', recipe, 'skillMin').value);
 }
 
-/** 本人是不是有手艺可接活的人（做得出某张要从原料堆取料的配方）：集日值得去市集看看有没有人要。 @param {WorkEngine} engine @param {object} state @param {string} id @returns {boolean} */
-export const hasCraft = (engine, state, id) => skilled(engine, state, id).some((recipe) => outputRows(engine, recipe).some((x) => recipeFor(engine, state, id, resourceOfItem(engine, x.item)) !== null));
+/** 本人技能够做的配方（代号序）。 @param {WorkEngine} engine @param {object} state @param {string} id @returns {string[]} */
+const skilled = (engine, state, id) => allRecipes(engine).filter((recipe) => isSkilled(engine, state, id, recipe));
 
-/** 随身的这种货够不够交这么多：散货够数、交出后手上还剩、自家仍不缺。 @param {WorkEngine} engine @param {object} state @param {string} id @param {string} resource @param {bigint} qty */
-function stocked(engine, state, id, resource, qty) {
+/** 本人是不是有手艺可接活的人（做得出某张要从原料堆取料的配方）：集日值得去市集看看有没有人要。 @param {WorkEngine} engine @param {object} state @param {string} id @returns {boolean} */
+export const hasCraft = (engine, state, id) => skilled(engine, state, id).some((recipe) => outputRows(engine, recipe).some((x) => recipeFor(engine, state, id, resourceOfItem(engine, x.item)) !== null)) || canGather(engine, state, id);
+
+/** 本聚落堆上直接取得到的这种货（零技能直取，见文件头）：登记的取用产物、散装固体、本聚落有这样的堆。只读，不读还剩多少。 @param {WorkEngine} engine @param {object} state @param {string} id @param {string} resource @returns {boolean} */
+function gatherable(engine, state, id, resource) {
+  const goods = physicalItemOf(engine, resource);
+  const town = homeTown(engine, state, id);
+  return goods !== null && town !== undefined && isHeapProduct(engine, resource) && sourcesOf(engine, state, id, town, goods).length > 0;
+}
+
+/** 手上没钱、又在本人常住聚落里有可直取的堆：集日值得去市集看看有没有人要（有钱的人没这个缺口，不为找活赶集）。 @param {WorkEngine} engine @param {object} state @param {string} id @returns {boolean} */
+function canGather(engine, state, id) {
+  const town = homeTown(engine, state, id);
+  return town !== undefined && !hasMedium(engine, state, id) && placesOf(engine, state, town).some((place) => drawnAt(engine, state, place).some((d) => !d.matter.needsContainer));
+}
+
+/**
+ * 零技能直取的下一步：去本聚落最近的堆（走不到、没有堆即 null），到了就取到够交货（shortOf：够数、交出后还剩、自家仍不缺）。堆空了取不出即 null。只读。
+ * @param {WorkEngine} engine @param {object} state @param {string} id @param {string} resource @param {bigint} qty @returns {Array<Record<string, unknown>> | null}
+ */
+function gatherStep(engine, state, id, resource, qty) {
+  const goods = physicalItemOf(engine, resource);
+  const town = homeTown(engine, state, id);
+  if (goods === null || town === undefined || !isHeapProduct(engine, resource)) return null;
+  const from = sourcesOf(engine, state, id, town, goods)[0];
+  if (from === undefined) return null;
+  if (from.minutes > 0) return [{ op: 'walk', actor: id, place: from.place }];
+  if (heapAvailable(engine, state, from.place, from.d) < 1n) return null; // 到了现场堆是空的（没熟或已取空）：不再算还差几件
+  const want = shortOf(engine, state, id, resource, qty);
+  const take = want < 1n ? null : gatherHere(engine, state, id, from.place, from.d, countNumber(want));
+  return take === null ? null : [take.effect];
+}
+
+/** 要交 qty 件这种货还差几件：散货够数、交出后手上还剩、自家仍不缺三条各差多少里最大的一个；不大于 0 即够。 @param {WorkEngine} engine @param {object} state @param {string} id @param {string} resource @param {bigint} qty @returns {bigint} */
+function shortOf(engine, state, id, resource, qty) {
   const carried = accountsOf(engine, state, id).filter((a) => a.resource === resource && a.balance > 0n && isSpendable(engine, a.purpose) && lotSpot(engine, state, a.account) === null);
   const all = carried.reduce((n, a) => n + a.balance, 0n);
   const bulk = carried.filter((a) => !isPiece(engine, a.account)).reduce((n, a) => n + a.balance, 0n);
-  return bulk >= qty && all > qty && ownedCount(engine, state, id, resource) - qty >= wantsOf(engine, state, id, String(physicalItemOf(engine, resource)));
+  const own = qty + wantsOf(engine, state, id, String(physicalItemOf(engine, resource))) - ownedCount(engine, state, id, resource);
+  return [qty - bulk, qty + 1n - all, own].reduce((m, x) => (x > m ? x : m));
 }
+
+/** 随身的这种货够不够交这么多（见 shortOf）。 @param {WorkEngine} engine @param {object} state @param {string} id @param {string} resource @param {bigint} qty */
+const stocked = (engine, state, id, resource, qty) => shortOf(engine, state, id, resource, qty) <= 0n;
 
 /**
  * 看过市集之后本人记着的未满足求购（见文件头）。不在市集上原样返回。
@@ -239,7 +282,7 @@ export function ordersSeen(engine, state, id, market, at, courses, before) {
   if (marketDay(engine, at).open) {
     for (const resource of Object.keys(before)) if (!seen.has(resource) && goodsSpare(engine, state, id, resource, courses) > 0n) delete next[resource];
   }
-  for (const [resource, qty] of seen) if (recipeFor(engine, state, id, resource) !== null) next[resource] = String(qty);
+  for (const [resource, qty] of seen) if (recipeFor(engine, state, id, resource) !== null || gatherable(engine, state, id, resource)) next[resource] = String(qty);
   return next;
 }
 
@@ -253,7 +296,7 @@ export function supplyStep(engine, state, id, orders) {
     const goods = String(physicalItemOf(engine, resource));
     if (unslowedPieces(engine, state, id, Number(dim(engine, null, 'item', goods, 'massKg').value), 1) < 1) continue;
     const recipe = recipeFor(engine, state, id, resource);
-    const effects = recipe === null ? null : batchStep(engine, state, id, recipe);
+    const effects = recipe === null ? gatherStep(engine, state, id, resource, readQty(orders[resource], `minds.orders.${resource}`)) : batchStep(engine, state, id, recipe);
     if (effects !== null) return effects;
   }
   return null;
