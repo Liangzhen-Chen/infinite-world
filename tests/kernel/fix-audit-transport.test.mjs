@@ -134,9 +134,9 @@ test('合同指向真 wire 的真 Router：带未声明字段的回应（顶层�
       assert.ok(!r.text.includes(leak), '未声明字段的内容不得出现在响应里');
     }
     assert.deepEqual(log, ['E-WIRE-ENVELOPE', 'E-WIRE-ENVELOPE']);
-    // 合法回应照常发出；合同每次请求只取一次。
+    // 合法回应照常发出；合同每次请求取两次（读体前一次定读体上限，读完体后一次定回包用的合同，李白 12-06 裁定 E1）。
     assert.deepEqual((await postJson(h.base, '{}')).json, { result: 'ok', events: { from: 1, to: 1 } });
-    assert.equal(contractCalls, 3, '合同每次请求开始时调一次');
+    assert.equal(contractCalls, 6, '合同每次请求调两次：读体前、读体后');
   } finally { await h.close(); }
 });
 
@@ -388,3 +388,24 @@ function readWorldCopy(/** @type {number} */ limit = -1) {
   const doc = raw.tableDocs[hostCode];
   return { ...raw, tableDocs: { ...raw.tableDocs, [hostCode]: { ...doc, rows: doc.rows.map((/** @type {any} */ r) => (r.key === 'saveImportMaxBytes' ? { ...r, value: limit } : r)) } } };
 }
+
+test('读体期间换局：回包按读完体之后取的合同，不用读体前取的旧合同', async () => {
+  // 读体要等网络：体收完之前只取过读体前那一次合同，收完后再取一次，入口处理看到的是第二次之后的状态（破坏试验：删掉读体后重取，两处断言都红）。
+  let calls = 0;
+  let handlerSawCalls = -1;
+  const h = await probe((_raw, reply, caps) => { handlerSawCalls = calls; caps.replyCap.postReply(reply, { result: 'ok' }); }, { onContract: () => { calls += 1; } });
+  try {
+    const url = new URL('/menu', h.base);
+    const req = http.request(url, { method: 'POST', headers: { 'content-length': '2' } });
+    const done = once(req, 'response');
+    req.write('{');
+    await sleep(150);
+    assert.equal(calls, 1, '体还没收完，只取过读体前那一次合同');
+    req.end('}');
+    const [res] = await done;
+    res.resume();
+    await once(res, 'end');
+    assert.equal(calls, 2);
+    assert.equal(handlerSawCalls, 2, '入口处理时读体后的合同已取过');
+  } finally { await h.close(); }
+});

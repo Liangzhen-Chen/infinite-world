@@ -126,6 +126,14 @@ function requireNoDrawnInside(engine, state, from, text, qty) {
 }
 
 /**
+ * 这笔交割里有实物时，ids 里第一个步行在途的人（位置还记在出发处，实物不能隔空交割）；没有实物或没人在途为 undefined。成交写者与应单前的预判（offers.mjs#deliverable）同用这一处。
+ * @param {TradeEngine} engine @param {object} state @param {readonly string[]} resources @param {readonly string[]} ids @returns {string | undefined}
+ */
+export function onTheRoad(engine, state, resources, ids) {
+  return resources.some((r) => physicalItemOf(engine, r) !== null) ? ids.find((id) => walking(engine, state, id)) : undefined;
+}
+
+/**
  * kernelApi bilateralTrade：一笔双边成交。deal.legs 恰两腿，第一腿甲给乙、第二腿乙给甲（甲 = 第一腿转出账户的持有人）；
  * 每腿的转出、转入账户须是同一资源、数量为正整数、两端用途分区都可支配（isSpendable），甲乙须不同；交实物（资源条目有物品）须同处一地。
  * 转入账户没开即按其四段（同持有人、用途、资源、键）开户（买方第一次收这种货）。
@@ -157,7 +165,7 @@ export function bilateralTrade(engine, state, deal, tx) {
   if (x.from.resource === y.from.resource || y.fromText === x.toText || x.fromText === y.toText) throw new KernelError('E-EFF-PARAM', {}, 'bilateralTrade: the two legs must exchange different resources, not hand the same goods back and forth');
   const physical = parsed.some((l) => physicalItemOf(engine, l.from.resource) !== null);
   // 步行在途的人位置还记在出发处（rules/travel/walk.mjs），实物不能与他隔空交割。
-  const away = physical ? [a, b].find((who) => walking(engine, state, who)) : undefined;
+  const away = onTheRoad(engine, state, parsed.map((l) => l.from.resource), [a, b]);
   if (away !== undefined) throw refuse(`trade: ${away} is on the road, goods cannot change hands`);
   const place = meetingPlace(engine, state, a, b, physical);
   const reason = String(ruleValue(engine.docData, LEDGER, RULE.primitiveReason));

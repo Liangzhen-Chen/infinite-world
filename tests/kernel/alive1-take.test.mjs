@@ -2,6 +2,8 @@
 // 真实引擎、真实事务，不 mock；期望值按规则手算（旁注），不抄仓库此刻的输出。数据夹具：raw-boot 在内存里改世界数据副本，仓库文件不动。
 // 手算前提（P6–P12、数据行）：一件水 0.25 kg、水 1 kg/L；锅 3 L / 4.5 kg、陶罐 1.5 L / 2.25 kg（每件 min(⌊L ÷ 0.25⌋, ⌊kg ÷ 0.25⌋)）：锅 12、陶罐 6，化身 1 锅 + 2 罐 = 24 件；
 // 取量速率 10 kg/min = 40 件/分钟；D = 4000 件/m3；含水层各 8,000 m3，河 2,384,304,000 m3；行走 82.02 m/min（species_human speedBase 82.02 × gaits.walk 1 × 行走能力 1 × 负重系数）。
+import { fileURLToPath } from 'node:url';
+import { ownerOfPlace } from '../support/governor-of-data.mjs';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { init, saveSlot, loadSlot, replay_apply } from '../../server-plugin/index.mjs';
@@ -63,13 +65,22 @@ function tripMinutes(pos, cells) {
   return Math.ceil(t);
 }
 
-test('1. 真实流程：选来历 → 菜单打水（候选 7/4/4）：取 24 件（容器装满）、水源余数 24、时间 = 1 + 手算往返；再取被拒（装满）且状态不变；存读档复演 saveDigest 一致；守恒', async () => {
+test('1. 真实流程：选来历 → 菜单打水（候选 = 本聚落取用点 + 脚下存量单元 / 4 / 4）：取 24 件（容器装满）、水源余数 24、时间 = 1 + 手算往返；再取被拒（装满）且状态不变；存读档复演 saveDigest 一致；守恒', async () => {
   const { g, who, dir } = await boot('take-flow-');
   const m = takeMenu(g);
   const withAccess = Object.keys(tableOfKindRows(g, 'place')).filter((id) => tableOfKindRows(g, 'place')[id].accessStock !== undefined).sort();
-  assert.deepEqual([m.slots.point.length, m.slots.stock.length, m.slots.method.length], [7, 4, 4]);
-  // 李白 12-06 批 G：带 accessStock 的行（5 口井 + 河湾码头）照列，另加人此刻站在其中的存量单元（开局落脚处所在的镇地面，有土、柴可取）。
-  assert.deepEqual([...m.slots.point], [...withAccess, 'loc_bs'].sort());
+  // 李白 12-06 批（线 5 B3）：带 accessStock 的点只列人走得到一趟往返的——人所在聚落的；别的聚落的井不列（planTake 的 localTrip 本来就拒）。
+  // 归属从 world/ 数据手算（governor-of-data.mjs#ownerOfPlace），开局人在白石镇（loc_bs），不调实现。
+  const DATA_ROOT = fileURLToPath(new URL('../../', import.meta.url));
+  const town = ownerOfPlace(DATA_ROOT, 'loc_bs');
+  assert.ok(town !== null && g.menu(null).here.chain.includes('loc_bs'), '前提：开局人在白石镇');
+  const local = withAccess.filter((id) => ownerOfPlace(DATA_ROOT, id) === town);
+  const foreign = withAccess.filter((id) => !local.includes(id));
+  assert.ok(local.length > 0 && foreign.length > 0, '前提：世界里既有本聚落的取用点，也有别的聚落的');
+  assert.deepEqual([m.slots.point.length, m.slots.stock.length, m.slots.method.length], [local.length + 1, 4, 4]);
+  // 带设施的本聚落取用点，另加人此刻站在其中的存量单元（开局落脚处所在的镇地面，有土、柴可取）。
+  assert.deepEqual([...m.slots.point], [...local, 'loc_bs'].sort());
+  assert.deepEqual(foreign.filter((id) => m.slots.point.includes(id)), [], '别的聚落的井不得出现在菜单里');
   // 李白 12-06 批 G：取用对象与取用法按代号序精确列出——水，另加地表的橡木柴、陶土；取水法，另加挖掘、拾柴。
   // 线 2（#126，李白 12-07 批）：再加农田作物燕麦籽粒（stk_crop，mat_oat）与收割法 hmethod_reap；严格等值，不放宽。
   assert.deepEqual([...m.slots.stock], ['mat_oak', 'mat_oat', 'mat_potter_clay', STOCK]);

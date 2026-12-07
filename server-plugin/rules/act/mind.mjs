@@ -23,7 +23,7 @@ import { dueBy, firstDue } from '../../kernel/scheduler.mjs';
 import { runTransaction, startActivity } from '../../kernel/transaction.mjs';
 import { clone } from '../../kernel/bytes.mjs';
 import { KernelError } from '../../kernel/errors.mjs';
-import { dim } from '../../kernel/dimensions.mjs';
+import { dim, dimOrNull } from '../../kernel/dimensions.mjs';
 import { fixedDivide8, fixedMultiply8, fixedUnits8 } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { terminated } from '../body/action-capacity.mjs';
@@ -42,6 +42,7 @@ import { stomachEasesAt } from '../status/stomach.mjs';
 import { perceivedAt8, stageMarks8 } from '../status/urge.mjs';
 import { walkMinutes } from '../travel/walk.mjs';
 import { unslowedPieces } from '../travel/trip.mjs';
+import { openBook } from '../economy/offers.mjs';
 import { buyFromAsks, goodsSpare, hasMedium, isMedium, lacksOf, needsToBuy, reconcileAsks, reconcileBids, sellSurplus, sightedAt, tradedAt } from '../economy/trade-mind.mjs';
 import { householdOf, marketDay, marketOf, pantryOf } from '../economy/surplus.mjs';
 
@@ -194,9 +195,26 @@ function better(a, b) {
 
 /**
  * 到了这一刻，本人先核对上次为之去的地方成没成（记进 known），再选一件事做；没有可做的就等到下一个要紧点。返回开始时就发生的事件（如入睡；通常为空）。
+ * 买成了一单就从头再想（手边有了就吃上）：用循环而不是自己调自己。轮数上限由账簿推出：每一轮买成都使一张未结单成交离开账簿，本人这次拿主意期间不挂新单
+ * （求购单、卖单在选定做什么之后才对账），所以买成的轮数不超过进来时账簿里的未结单数，加上最后做决定的一轮；超出即某处说成交了却没成交，报错不空转。
  * @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @returns {ReadonlyArray<Readonly<{verb: string, payload: object, targets: readonly string[]}>>}
  */
 export function decide(engine, state, id, at) {
+  /** @type {import('../economy/trade-mind.mjs').TradeEvent[]} 前几轮买成的事务发出的事件 */
+  const bank = [];
+  const offers = openBook(engine, state).length;
+  for (let round = 0; round <= offers; round += 1) {
+    const out = decideOnce(engine, state, id, at, bank);
+    if (out !== null) return [...bank, ...out];
+  }
+  throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${id} kept buying past the ${offers} open offer(s) on the book`);
+}
+
+/**
+ * decide 的一轮。同地卖单买成了一张即把这一轮的事件存进 bank 并返回 null（外层从头再来一轮）；否则返回这一轮的事件。
+ * @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @param {import('../economy/trade-mind.mjs').TradeEvent[]} bank
+ */
+function decideOnce(engine, state, id, at, bank) {
   const { P } = engine;
   if (terminated(engine, state, id).ok || readPath(state, P.activities_due(id)) !== undefined) return [];
   const courses = needCourses(engine, state, id, at);
@@ -262,7 +280,7 @@ export function decide(engine, state, id, at) {
   // 补不了的：同地有合适的卖单就买下，买到了从头再想（手边有了就吃上）。求购单在选定这一刻做什么之后再对账（见下）。
   // 自己补不了的，加上家里没钱的人缺着、全户又没有的（同户代买）。
   const toBuy = withDependents(engine, state, id, at, courses, known, unmet);
-  if (buyFromAsks(engine, state, id, at, toBuy, courses, known, events, lacksHere)) return [...events, ...decide(engine, state, id, at)];
+  if (buyFromAsks(engine, state, id, at, toBuy, courses, known, events, lacksHere)) { bank.push(...events); return null; }
   ranked.sort((a, b) => better(a, b));
   // 缺钱：有补不了的需要而手上没有可出价的钱，这时也要拿余货换钱，不然永远感觉着、永远没钱（总纲 5.3 做工交换）。
   const broke = unmet.length > 0 && !hasMedium(engine, state, id);
@@ -396,10 +414,18 @@ function sawAtHome(engine, state, ids, here) {
   if (!r.ok) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `memories of ${stale.map((x) => x.m).join()} cannot be written: ${String(r.code)}`);
 }
 
+/** 常住处（homePlace 缺省即 null：无家可归者不当作出错）。 @param {MindEngine} engine @param {object} state @param {string} id @returns {string | null} */
+function homePlaceOf(engine, state, id) {
+  const v = dimOrNull(engine, state, kindOfEntity(engine, state, id), id, 'homePlace')?.value;
+  return v === undefined || v === null ? null : String(v);
+}
+
 /** 身上带着该归户的货而人在外头、别的事都没有了：回家（买完东西的自然收尾）。走不起或走不到即 null。 @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @param {ReadonlyArray<Course>} courses @returns {Array<Record<string, unknown>> | null} */
 function homeTrip(engine, state, id, at, courses) {
   if (atOwnHome(engine, state, id) || forHome(engine, state, id, at).length === 0) return null;
-  const home = String(dim(engine, state, kindOfEntity(engine, state, id), id, 'homePlace').value);
+  // 没有常住处（homePlace 缺省）的人没处可回，不当作出错。
+  const home = homePlaceOf(engine, state, id);
+  if (home === null) return null;
   return affordsTrip(engine, state, id, courses, home) ? [{ op: 'walk', actor: id, place: home }] : null;
 }
 
@@ -506,9 +532,9 @@ function sellTrip(engine, state, id, at, market, orders, courses, known, chain) 
   }
   if (!there && !affordsTrip(engine, state, id, courses, market)) return null;
   if (carried) return fillFirst(engine, state, id, known, courses, chain, market) ?? [{ op: 'walk', actor: id, place: market }];
-  const home = String(dim(engine, state, kindOfEntity(engine, state, id), id, 'homePlace').value);
-  // 余粮放在住处、人在外头：先回去取。
-  if (placeOf(engine, state, id) !== home) return possible(() => walkMinutes(engine, state, id, home)) === null ? null : [{ op: 'walk', actor: id, place: home }];
+  const home = homePlaceOf(engine, state, id);
+  // 余粮放在住处、人在外头：先回去取（没有常住处的人没处可取，跳过）。
+  if (home !== null && placeOf(engine, state, id) !== home) return possible(() => walkMinutes(engine, state, id, home)) === null ? null : [{ op: 'walk', actor: id, place: home }];
   for (const g of open) {
     const stored = hand.find((a) => a.resource === g.resource && a.spot !== null);
     if (stored === undefined) continue;

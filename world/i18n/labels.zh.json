@@ -5646,6 +5646,33 @@
  "uitok_btn_submit": {
   "label": "去做"
  },
+ "uitok_btn_stop": {
+  "label": "停止"
+ },
+ "uitok_fld_search": {
+  "label": "搜索"
+ },
+ "uitok_pin_held": {
+  "label": "手边有的"
+ },
+ "uitok_pin_offered": {
+  "label": "此地有人挂着的"
+ },
+ "uitok_unit_g": {
+  "label": "g"
+ },
+ "uitok_unit_kg": {
+  "label": "kg"
+ },
+ "uitok_unit_l": {
+  "label": "L"
+ },
+ "uitok_unit_ml": {
+  "label": "mL"
+ },
+ "uitok_unit_piece": {
+  "label": "件"
+ },
  "uitok_fld_accounts": {
   "label": "钱与物"
  },

@@ -224,7 +224,7 @@ test('5. 清醒检查：意识 0（低于清醒线 0.5）、睡着（can 仍可�
 test('6. 词表槽不借同名数据表的维度：method 槽指向与数据表 place 同名的词表族并带读 accessStock 的筛选，加载即被拒（E-ACT-ROW，词表条目没有维度）；去掉筛选则正常加载并列出词表条目', async () => {
   const slot = (filter) => (raw) => {
     raw.vocabDoc.families.place = { closed: false, entries: { pl_a: {}, pl_b: {} }, prefix: 'pl_' };
-    raw.actionDocs.find((d) => d.act_take_stock).act_take_stock.slots.method = { kind: 'code', multi: false, vocab: 'place', ...(filter ? { filter: ['tf_stock_access'] } : {}), required: true };
+    raw.actionDocs.find((d) => d.act_take_stock).act_take_stock.slots.method = { kind: 'code', multi: false, vocab: 'place', ...(filter ? { filter: ['tf_stock_here'] } : {}), required: true };
   };
   assert.ok(Object(tableOfKind(readWorld(), 'place').dimensions).accessStock !== undefined, '前提：数据表 place 确有 accessStock 维度');
   assert.throws(() => bootRaw(slot(true), root('acc-vocab1-')), (e) => Object(e).code === 'E-ACT-ROW' && /accessStock/.test(Object(e).message));

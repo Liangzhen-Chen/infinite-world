@@ -20,7 +20,7 @@ export const weatherCellOf = cellOf;
 // 天气权重式的装配期编译经本文件转出给 rules/load/mount.mjs（季节与天气模型只由本文件 import，门禁 pp_envat_import；S2-T2 修改轮一）。
 export { compileWeather } from './weather.mjs';
 // 一年 growth 的时间加权均值与当日季节行 seasonAt（rules/place/regrowth.mjs 每日结算只要季节 growth，不要天气六键，envAt 每次都递推天气太贵；季节模型只经本文件转出）。
-export { yearMeanGrowth, seasonAt } from './season.mjs';
+export { yearMeanGrowth, seasonAt, unconfigured } from './season.mjs';
 
 // env 键（卷二十 §2.7）。
 const KEY = Object.freeze({ solarPhase: 'env.solarPhase', season: 'env.season', weather: 'env.weather', daylightMinutes: 'env.daylightMinutes' });
