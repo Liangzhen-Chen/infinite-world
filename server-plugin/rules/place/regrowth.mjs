@@ -22,7 +22,7 @@ import { ruleValue, unitSi } from '../load/registry.mjs';
 import { headerOf } from '../body/body-plan.mjs';
 import { accountsOf, openAccount, post, resourceRow, stockTakeRatio, stockTakeRule, takePairOfMaterial } from '../economy/ledger.mjs';
 import { minutesPerDay, yearLengthDays } from '../time_env/calendar.mjs';
-import { seasonAt, yearMeanGrowth } from '../time_env/env.mjs';
+import { seasonAt, unconfigured, yearMeanGrowth } from '../time_env/env.mjs';
 
 /** @typedef {import('../economy/ledger.mjs').LedgerEngine & import('../time_env/season.mjs').SeasonEngine & import('../time_env/weather.mjs').WeatherEngine & {bake: {placeTree: {kind: string, byLevel: readonly string[]}}}} GrowthEngine */
 /** 一块存量单元：地点、材料、所属 stock_kind 条目的 unitField 与 amountField、对应的存量资源与产物。 @typedef {{id: string, kind: string, material: string, amountField: string | null, stockResource: string, product: string, item: string}} Plot */
@@ -86,11 +86,20 @@ function credit(engine, state, plot, account, qty, tx) {
   post(engine, state, { legs: [{ source: String(flow.source), resource: plot.stockResource, qty }, { account, delta: qty }], reason: String(flow.reason), refs: { holder: plot.id } }, tx);
 }
 
-/** 当日 growth（地点所在天气单元的季节行）；读不到即报错，不当作 0。 @param {GrowthEngine} engine @param {object} state @param {string} place @param {number} minute @returns {number} */
+/**
+ * 季节读数：单元没配气候（天气单元、相位偏移、季节方案缺）即 null——季节未知，调用方当天不结算、不编默认值；配了方案却读不出（坏数据）报错，不吞。
+ * @template T @param {string} place @param {Readonly<{known: boolean, value: T | null, gaps: readonly string[]}>} fact @returns {T | null}
+ */
+function climate(place, fact) {
+  if (fact.known && fact.value !== null) return fact.value;
+  if (unconfigured(fact.gaps)) return null;
+  throw new KernelError('E-DIM-REF-MISSING', {}, `${place}: climate data is configured but unreadable (${fact.gaps.join(',')}), growth cannot be settled`);
+}
+
+/** 当日 growth（地点所在天气单元的季节行）；季节未知为 null。 @param {GrowthEngine} engine @param {object} state @param {string} place @param {number} minute @returns {number | null} */
 function growthOn(engine, state, place, minute) {
-  const s = seasonAt(engine, state, place, minute);
-  if (!s.known || s.value === null) throw new KernelError('E-DIM-REF-MISSING', {}, `${place}: season is unknown (${s.gaps.join(',')}), growth cannot be settled`);
-  return s.value.growth;
+  const value = climate(place, seasonAt(engine, state, place, minute));
+  return value === null ? null : value.growth;
 }
 
 /** 作物这一天的积温（毫度日，整数）。 @param {{gddPerGrowth: unknown}} p @param {number} growth */
@@ -133,9 +142,11 @@ function wildDay(engine, state, plot, dayStart, tx) {
   // 有迁入的存量（别处迁来的种群，迁入未建）从种子起照常长，由 town-livelihood 测试里「种子再长」与「0 不长」成对验证。
   if (a.balance >= cap) return;
   const yearFraction = Number(Object(rule(engine, 'wild')[plot.kind]).yearFraction);
-  const mean = yearMeanGrowth(engine, state, plot.id);
-  if (!mean.known || mean.value === null || !(mean.value > 0)) throw new KernelError('E-DIM-REF-MISSING', {}, `${plot.id}: year mean growth is unknown, regrowth cannot be settled`);
-  const perDay = BigInt(Math.round((yearFraction * growthOn(engine, state, plot.id, dayStart) / mean.value / yearLengthDays(engine)) * Number(SCALE)));
+  const mean = climate(plot.id, yearMeanGrowth(engine, state, plot.id));
+  const growth = growthOn(engine, state, plot.id, dayStart);
+  if (mean === null || growth === null) return; // 季节未知：当天不结算
+  if (!(mean > 0)) throw new KernelError('E-DIM-DOMAIN-RANGE', {}, `${plot.id}: year mean growth ${mean} must be positive`);
+  const perDay = BigInt(Math.round((yearFraction * growth / mean / yearLengthDays(engine)) * Number(SCALE)));
   const den = cap * SCALE;
   const total = BigInt(String(rec.rem)) + a.balance * perDay * (cap - a.balance);
   const add = total / den;
@@ -151,22 +162,24 @@ function cropDay(engine, state, plot, dayStart, tx) {
   const p = cropParams(engine, plot);
   const path = engine.P.growth(plot.id);
   const rec = Object(readPath(state, path));
-  const today = milliGdd(p, growthOn(engine, state, plot.id, dayStart));
+  const growth = growthOn(engine, state, plot.id, dayStart);
+  if (growth === null) return; // 季节未知：当天不结算
+  const today = milliGdd(p, growth);
   const floor = Number(p.activeMinGdd) * MILLI;
   const ripeAt = Number(p.maturityGdd) * MILLI;
-  let phase = String(rec.phase);
+  let stage = String(rec.stage);
   let acc = Number(rec.milli);
-  if (phase === 'dormant') {
-    if (today >= floor) { phase = 'growing'; acc = today; }
-  } else if (phase === 'growing') {
+  if (stage === 'dormant') {
+    if (today >= floor) { stage = 'growing'; acc = today; }
+  } else if (stage === 'growing') {
     if (today >= floor) acc += today;
-  } else if (phase === 'ripe') {
-    if (today < floor) { phase = 'dormant'; acc = 0; }
+  } else if (stage === 'ripe') {
+    if (today < floor) { stage = 'dormant'; acc = 0; }
   } else {
-    throw new KernelError('E-DIM-DOMAIN-RANGE', {}, `growth.${plot.id}.phase ${phase} is not a known crop phase`);
+    throw new KernelError('E-DIM-DOMAIN-RANGE', {}, `growth.${plot.id}.stage ${stage} is not a known crop stage`);
   }
-  if (phase === 'growing' && acc >= ripeAt) { phase = 'ripe'; ripen(engine, state, plot, tx); }
-  writePath(state, path, { phase, milli: acc }, tx);
+  if (stage === 'growing' && acc >= ripeAt) { stage = 'ripe'; ripen(engine, state, plot, tx); }
+  writePath(state, path, { stage, milli: acc }, tx);
 }
 
 /**
@@ -202,18 +215,18 @@ export function openGrowth(engine, state, tx) {
     const p = cropParams(engine, plot);
     openAccount(engine, state, plot.id, { kind: plot.stockResource }, reserve, tx);
     const floor = Number(p.activeMinGdd) * MILLI;
+    const todayGrowth = growthOn(engine, state, plot.id, now);
     let acc = 0;
-    // 开局当天之前连续达到发育下限的天数（世界起点之前没有天数）：这些天已经在发育，当天的日增量等当天结束时由节拍钩子计入。
-    for (let at = now - perDay; at >= 0; at -= perDay) {
-      const today = milliGdd(p, growthOn(engine, state, plot.id, at));
-      if (today < floor) break;
-      acc += today;
+    // 开局当天之前连续达到发育下限的天数（世界起点之前没有天数）：这些天已经在发育，当天的日增量等当天结束时由节拍钩子计入。季节未知的田不回溯，从休眠起。
+    for (let at = now - perDay; todayGrowth !== null && at >= 0; at -= perDay) {
+      const growth = growthOn(engine, state, plot.id, at);
+      if (growth === null || milliGdd(p, growth) < floor) break;
+      acc += milliGdd(p, growth);
     }
-    const sownToday = milliGdd(p, growthOn(engine, state, plot.id, now)) >= floor;
-    const phase = sownToday ? 'growing' : 'dormant';
-    writePath(state, engine.P.growth(plot.id), { phase, milli: phase === 'growing' ? acc : 0 }, tx);
-    if (phase === 'growing' && acc >= Number(p.maturityGdd) * MILLI) {
-      writePath(state, engine.P.growth(plot.id), { phase: 'ripe', milli: acc }, tx);
+    const stage = todayGrowth !== null && milliGdd(p, todayGrowth) >= floor ? 'growing' : 'dormant';
+    writePath(state, engine.P.growth(plot.id), { stage, milli: stage === 'growing' ? acc : 0 }, tx);
+    if (stage === 'growing' && acc >= Number(p.maturityGdd) * MILLI) {
+      writePath(state, engine.P.growth(plot.id), { stage: 'ripe', milli: acc }, tx);
       ripen(engine, state, plot, tx);
     }
   }
