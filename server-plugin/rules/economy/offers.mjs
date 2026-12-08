@@ -16,7 +16,7 @@ import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { registerTerminationCleanup } from '../lifecycle/terminate.mjs';
 import { accountsOf, parseAccount, isSpendable, openAccount, lotSpot, vocabEntry, FAM, requireTradable, carriedBulk, qtyOf, readQty, factQty } from './ledger.mjs';
 import { zoneAt } from '../place/zone.mjs';
-import { bilateralTrade, tradeWindow, whereOf, requireCommandable, receivingAccount, onTheRoad } from './trade.mjs';
+import { bilateralTrade, tradeWindow, whereOf, requireCommandable, receivingAccount, onTheRoad, requireHandOver, requireLooseLot } from './trade.mjs';
 
 const STATUS = Object.freeze({ open: 'open', filled: 'filled', cancelled: 'cancelled', expired: 'expired' });
 const refuse = (/** @type {string} */ why, /** @type {Record<string, string | number>} */ facts = {}) => new KernelError('E-ACT-PRECONDITION', facts, why);
@@ -162,7 +162,7 @@ function requireOpen(engine, state, o) {
 
 /**
  * kernelApi postOffer：挂一条要约。args = {from, qty, wantTo, wantQty, counterparty?, expiresAtMinute?}；挂单方 = from 的持有人。
- * 核：数量为正整数；from 可支配且此刻余额够 qty（不扣、不锁）；wantTo 是挂单方自己的可支配账户（可尚未开户，成交时开）、资源不同于 from；
+ * 核：数量为正整数；from 可支配、此刻余额够 qty 且交得了手（trade.mjs#requireHandOver；不扣、不锁）；wantTo 是挂单方自己的可支配账户（可尚未开户，成交时开）、资源不同于 from；
  * 定向对象须是已有实体且不是挂单方；到期时刻（给了的话）须晚于此刻。地点取挂单方此刻所在地。返回写下的要约。
  * @param {OfferEngine} engine @param {object} state @param {Record<string, unknown>} args @param {unknown} tx @returns {Offer}
  */
@@ -181,6 +181,8 @@ export function postOffer(engine, state, args, tx) {
   for (const resource of [give.resource, want.resource]) requireTradable(engine, resource);
   const held = accountsOf(engine, state, maker).find((e) => e.account === fromText);
   if (held === undefined || held.balance < BigInt(String(args.qty))) throw refuse(`postOffer: ${fromText} does not hold ${args.qty}`);
+  requireHandOver(engine, state, fromText, BigInt(String(args.qty)));
+  requireLooseLot(engine, state, want, wantText);
   const counterparty = args.counterparty === undefined || args.counterparty === null ? null : String(args.counterparty);
   if (counterparty !== null) {
     kindOfEntity(engine, state, counterparty);
@@ -231,17 +233,28 @@ const makerHolds = (engine, state, o) => {
 };
 
 /**
- * 要约此刻能不能当面交割（只读）：挂单人仍在挂单处、交实物时不在途、出物账户余额仍够。决策层应单前问它，免得注定被写者拒的单白白起事务回滚；
+ * 要约此刻能不能当面交割（只读）：挂单人仍在挂单处、交实物时不在途、出物账户余额仍够且交得了手。决策层应单前问它，免得注定被写者拒的单白白起事务回滚；
  * 与续期（renewOffer）、成交（trade.mjs#bilateralTrade）同用这几处判据。挂着的单子仍摆在那儿，「看得见」不受它限制。
  * @param {OfferEngine} engine @param {object} state @param {Offer} o @returns {boolean}
  */
 export function deliverable(engine, state, o) {
-  return makerPresent(engine, state, o) && onTheRoad(engine, state, [o.give.resource, o.want.resource], [o.maker]) === undefined && makerHolds(engine, state, o);
+  return makerPresent(engine, state, o) && onTheRoad(engine, state, [o.give.resource, o.want.resource], [o.maker]) === undefined && makerHolds(engine, state, o) && handsOver(engine, state, o);
+}
+
+/** requireHandOver 的是非问法（只把「现在交不了手」答成 false，别的错照抛）。 @param {OfferEngine} engine @param {object} state @param {Offer} o @returns {boolean} */
+function handsOver(engine, state, o) {
+  try {
+    requireHandOver(engine, state, o.give.account, o.give.qty);
+    return true;
+  } catch (e) {
+    if (e instanceof KernelError && e.code === 'E-ACT-PRECONDITION') return false;
+    throw e;
+  }
 }
 
 /**
  * kernelApi renewOffer：原号续期。args = {offer, by, expiresAtMinute}：只把本人仍 open、未到期的要约的到期时刻往后延，账户、数量、地点、对象一概不动（改价改量只能撤旧挂新）。
- * 核：by 是挂单方且仍在挂单处、出物账户余额仍够、新到期晚于旧到期。已终结的单不复活。返回续期后的要约。
+ * 核：by 是挂单方且仍在挂单处、出物账户余额仍够且交得了手、新到期晚于旧到期。已终结的单不复活。返回续期后的要约。
  * @param {OfferEngine} engine @param {object} state @param {Record<string, unknown>} args @param {unknown} tx @returns {Offer}
  */
 export function renewOffer(engine, state, args, tx) {
@@ -252,6 +265,7 @@ export function renewOffer(engine, state, args, tx) {
   if (o.expiresAtMinute === null || !Number.isSafeInteger(expires) || Number(expires) <= o.expiresAtMinute) throw param('renewOffer: expiresAtMinute must be an integer minute after the current expiry');
   if (!makerPresent(engine, state, o)) throw refuse(`renewOffer: ${o.maker} has left ${o.place}`);
   if (!makerHolds(engine, state, o)) throw refuse(`renewOffer: ${o.give.account} does not hold ${o.give.qty}`);
+  requireHandOver(engine, state, o.give.account, o.give.qty);
   const done = { ...o, expiresAtMinute: Number(expires) };
   writeBook(engine, state, bookOf(engine, state), done, tx);
   return done;
