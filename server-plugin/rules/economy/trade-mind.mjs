@@ -615,19 +615,6 @@ export function reconcileAsks(engine, state, id, at, market, courses, expires, e
 }
 
 /**
- * 本人此刻站在 market 上亲眼看到的：别人挂着求购单（demand）、别人挂着卖单（supply）。不在场什么也看不到。
- * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {string} market @param {number} at @returns {{demand: boolean, supply: boolean}}
- */
-export function sightedAt(engine, state, id, market, at) {
-  const here = whereOf(engine, state, id)?.[0] ?? null;
-  const open = here === market ? openAt(engine, state, market, at).filter((o) => o.maker !== id) : [];
-  return {
-    demand: open.some((o) => isMedium(engine, o.give.resource)),
-    supply: open.some((o) => isMedium(engine, o.want.resource)),
-  };
-}
-
-/**
  * 本人站在 market 上亲眼看到别人挂着求购的货与件数（拿交换媒介出价的单）。不在场什么也看不到。
  * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {string} market @param {number} at @param {ReadonlyArray<Course>} [_courses] 现在判交换媒介不读需要，保留位置不改调用面 @returns {Map<string, bigint> | null} 不在场为 null
  */

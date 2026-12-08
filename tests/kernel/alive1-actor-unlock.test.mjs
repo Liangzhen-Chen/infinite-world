@@ -73,6 +73,8 @@ test('1. 普通居民经同一条管线打水、喝水：水进自己账户、�
     if (npc === undefined) assert.equal(g.advance(1).ok, true);
   }
   assert.ok(npc, '前提：第 0 日内有这样一名居民');
+  // 前提：先挪出住处（在家做完事的人会把锅罐和水放下交给家户）。
+  assert.equal(g.submitProposal({ effects: [{ op: 'move', subject: npc, to: WELL }] }).ok, true);
   grant(g, npc, 'res_cooking_pot', 1);
   const mine = JSON.stringify(accountsOf(g.engine, g.state, avatar));
   const takeSlots = g.menu(null).affordances.find((x) => x.act === 'act_take_stock').slots;
@@ -100,6 +102,7 @@ test('1. 普通居民经同一条管线打水、喝水：水进自己账户、�
 
 test('2. 普通居民经同一条管线放下再拿起、等待：落点写上又清空，货始终在自己名下', async () => {
   const { g, npc } = await boot('unl-stow-');
+  assert.equal(g.submitProposal({ effects: [{ op: 'move', subject: npc, to: 'bld_well_bs' }] }).ok, true); // 前提：不在自己住处
   grant(g, npc, 'res_clay_pot', 2);
   const pots = () => accountsOf(g.engine, g.state, npc).filter((a) => a.resource === 'res_clay_pot' && a.balance > 0);
   const spots = () => pots().map((a) => lotSpot(g.engine, g.state, a.account));

@@ -69,6 +69,12 @@ function until(g, pred, limit, step = 30) {
 
 const ceil = (a, b) => (a + b - 1n) / b;
 
+const PUBLIC = 'bld_well_bs';
+/** 前提（李白线 11 第 1 轮裁定，line11-r1-ruling.md）：只维持碰面的空间前提，手上没事的参与者用真实 move 原语挪回碰头地点。 */
+const stay = (g, ids, to = PUBLIC) => {
+  for (const id of ids) if (g.state.activities?.[id] === undefined && placeOf(g.engine, g.state, id) !== to) ok(g.submitProposal({ effects: [{ op: 'move', subject: id, to }] }));
+};
+
 /** 本人的安全边际天数（10⁸ 定点）：规则表 sellBuffer 的属性区间线性映射到天数区间。 */
 function marginDays8(g, who) {
   const rule = g.engine.docData.tableDocs.economyLedger.rows.find((r) => r.key === 'sellBuffer').value;
@@ -159,9 +165,12 @@ async function scene(tag) {
 test('1. 冷启动：断粮有钱的人自己挂求购单，数量与出价按身体读数手算；没人能卖时单子随饥饿加重撤旧挂新、每人至多一张、不应单不成交、估值如实未知', async () => {
   const { g, home, b1, b2 } = await scene('npc-trade-cold-');
   assert.deepEqual(worth(g, home).value.gaps, ['bilateral_trade_unbuilt'], '开局零成交：估值未知');
+  // 前提：本金开足，一枚铜钱换的件数低于一个人饱腹亏空装得下的件数，人不挪地方时要买的量和出价也随饥饿变。
+  grant(g, b1, COIN, 400);
+  grant(g, b2, COIN, 500);
   until(g, () => openBids(g, b1).length > 0 && openBids(g, b2).length > 0, 3 * 1440);
   // 每张求购单：出钱、要燕麦、挂在本人所在处、到期在后。
-  for (const [who, w] of [[b1, 40], [b2, 80]]) {
+  for (const [who, w] of [[b1, 400], [b2, 500]]) {
     const [o] = openBids(g, who);
     assert.deepEqual([o.give.resource, o.want.resource, o.place, o.counterparty], [COIN, OATS, placeOf(g.engine, g.state, who), null], '挂在本人此刻所在处');
     assert.ok(o.give.qty >= 1 && o.give.qty <= w && o.want.qty >= 1, JSON.stringify(o));
@@ -209,7 +218,7 @@ test('3. 余粮的人自发应单：同地两张单价不同的求购单，卖�
     return p1 === undefined || p1 !== p2 ? undefined : Object.keys(g.state.minds).sort()
       .find((x) => !members.includes(x) && !dead(g, x) && placeOf(g.engine, g.state, x) === p1 && oatsHunger(g, x) === 0n && held(g, x, OATS) === 0);
   };
-  until(g, () => sellerThere() !== undefined, 4 * 1440, 1);
+  until(g, () => { stay(g, [b1, b2]); return sellerThere() !== undefined; }, 4 * 1440, 1);
   const seller = sellerThere();
   const place = placeOf(g.engine, g.state, seller);
   assert.deepEqual(worth(g, place).value.gaps, ['bilateral_trade_unbuilt'], '成交之前估值如实未知');
@@ -240,7 +249,7 @@ test('3. 余粮的人自发应单：同地两张单价不同的求购单，卖�
   assert.equal(worth(g, first.place).value.value, sofar.reduce((n, r) => n + r.legs[0].qty, 0) / sofar.reduce((n, r) => n + r.legs[1].qty, 0), '估值 = 真实成交的 钱 ÷ 件（同处成交量加权）');
   if (sofar.length >= 2 && sofar[1].atMinute === first.atMinute) assert.ok(sofar[1].legs[0].qty * first.legs[1].qty <= first.legs[0].qty * sofar[1].legs[1].qty, '同一刻连卖两笔：先卖每件出价高的');
   // 第二笔（另一个买方或同一买方再买）：估值按窗口内成交量加权，随成交变动。
-  until(g, () => tradeRecords(g.engine, g.state).length >= 2, 3 * 1440, 10);
+  until(g, () => { stay(g, [b1, b2, seller], first.place); return tradeRecords(g.engine, g.state).length >= 2; }, 3 * 1440, 10);
   const recs = tradeRecords(g.engine, g.state).filter((r) => r.place === first.place);
   const paid = recs.reduce((n, r) => n + r.legs[0].qty, 0);
   const got = recs.reduce((n, r) => n + r.legs[1].qty, 0);
@@ -533,7 +542,7 @@ test('8. 卖方安全底线：自己正感觉到这种货能补的需要、卖�
     const x = Object.keys(g.state.minds).sort().find((r) => !members.includes(r) && !dead(g, r) && placeOf(g.engine, g.state, r) === bids[0].place && oatsHunger(g, r) === 0n && held(g, r, OATS) === 0);
     return x === undefined ? undefined : { x, o: bids[0] };
   };
-  until(g, () => lone() !== undefined, 3 * 1440, 1);
+  until(g, () => { stay(g, [b1]); return lone() !== undefined; }, 3 * 1440, 1);
   const { x, o } = lone();
   const at = clockMinute(g.engine, g.state);
   goTo(o.place);

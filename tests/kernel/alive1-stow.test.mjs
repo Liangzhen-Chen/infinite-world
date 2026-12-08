@@ -96,6 +96,11 @@ function slowSpeed(kg, capKg) {
   const factor = 10000 - Math.floor(((ratio - 5000) * 3000) / 5000);
   return Math.floor((820200 * factor) / 1e4) / 1e4;
 }
+const waterLots = (g, who) => accts(g, who, WATER).filter((a) => a.balance > 0);
+const carriedWater = (g, who) => waterLots(g, who).find((a) => lotSpot(g.engine, g.state, a.account) === null).account;
+const placedWater = (g, who) => waterLots(g, who).find((a) => lotSpot(g.engine, g.state, a.account) !== null).account;
+/** 水分两处合计：身上的、放着的。 */
+const waterAt = (g, who) => waterLots(g, who).reduce((n, a) => { n[lotSpot(g.engine, g.state, a.account) === null ? 'carried' : 'placed'] += a.balance; return n; }, { carried: 0, placed: 0 });
 const refused = (r, code) => assert.deepEqual([r.ok, r.code], [false, code], JSON.stringify(r));
 
 test('1. 化身选落脚处即得一条 hk_lodges 住处边：恰一条、标的是所选落脚处、条款里没有 rate（不写 0）；开局随身的东西都没有落点', async () => {
@@ -217,7 +222,7 @@ test('4. 睡着、能力不够、别人的账户、数量超过余额、空账�
   assert.equal(snap(g), before);
 });
 
-test('5. 放下的容器不再盛水（take 没地方）：只放锅则取量 = 两罐 6 + 6 = 12 件；全放下则被拒；装了水的容器不能放下，取来的水本身也不能散放；拿起后又能装', async () => {
+test('5. 放下的容器不再盛水（take 没地方）：只放锅则取量 = 两罐 6 + 6 = 12 件；全放下则被拒；装了水的容器连水放下、拿起，取来的水本身不能散放、没处装时单独拿不起；拿起后又能装', async () => {
   const { g, who } = await boot('stow-take-');
   const point = 'bld_well_bs';
   const takeIt = () => { const m = g.menu(who).affordances.find((a) => a.act === 'act_take_stock'); return g.act({ act: 'act_take_stock', slots: { point: m.slots.point.indexOf(point), stock: m.slots.stock.indexOf('mat_water'), method: 0 }, numbers: { minutes: 1 } }); };
@@ -225,18 +230,36 @@ test('5. 放下的容器不再盛水（take 没地方）：只放锅则取量 = 
   let r = takeIt();
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(sumOf(g, who, WATER), 3000, '锅放下了：两只罐各 1500 件');
-  // 罐装着水，不能放下；水账户本身不能散放。
+  // 装着水的逐件罐连水一起放下：同一落点、不计随身负重；水账户本身不能散放。
+  const kg = carriedKg(g, who);
+  const jar = acctOf(g, who, JAR);
+  assert.equal(g.submitProposal({ effects: [stowFx(who, jar, 1, 'stowdir_put')] }).ok, true);
+  assert.deepEqual(waterAt(g, who), { carried: 1500, placed: 1500 }, '罐里的 1500 件跟着罐走');
+  assert.equal(zoneAt(g.engine, g.state, lotSpot(g.engine, g.state, placedWater(g, who))), zoneAt(g.engine, g.state, lotSpot(g.engine, g.state, jar)), '水与罐同一落点');
+  assert.ok(near(carriedKg(g, who), kg - 0.6 - 1.5), '罐 0.6 kg、水 1.5 kg 都不再算随身');
   const before = snap(g);
-  refused(stow(g, who, 'put', JAR, 1, 0), 'E-ACT-PRECONDITION');
-  refused(stow(g, who, 'put', JAR, 1, 1), 'E-ACT-PRECONDITION');
-  refused(stow(g, who, 'put', WATER, 12), 'E-ACT-PRECONDITION');
+  refused(g.submitProposal({ effects: [stowFx(who, carriedWater(g, who), 12, 'stowdir_put')] }), 'E-ACT-PRECONDITION');
+  // 身上剩的一只罐是满的：单拿地上的水没处装。
+  refused(g.submitProposal({ effects: [stowFx(who, placedWater(g, who), 1, 'stowdir_pick')] }), 'E-ACT-PRECONDITION');
   assert.equal(snap(g), before);
+  // 按装载次序这 1500 件算在先放下的锅里（锅排在罐前）：拿起罐是空的，水留在原处；再单独拿水装得进。
+  assert.equal(g.submitProposal({ effects: [stowFx(who, jar, 1, 'stowdir_pick')] }).ok, true);
+  assert.deepEqual(waterAt(g, who), { carried: 1500, placed: 1500 }, '空罐拿起来，水还在原处');
+  assert.equal(g.submitProposal({ effects: [stowFx(who, placedWater(g, who), 1500, 'stowdir_pick')] }).ok, true);
+  assert.deepEqual(waterAt(g, who), { carried: 3000, placed: 0 });
+  assert.ok(near(carriedKg(g, who), kg));
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
   // 锅拿起来：又有 12 件的地方。
   assert.equal(stow(g, who, 'pick', POT).ok, true);
   r = takeIt();
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(sumOf(g, who, WATER), 6000);
-  refused(stow(g, who, 'put', POT), 'E-ACT-PRECONDITION'); // 24 件装满：锅里也有水
+  // 装满的锅：连锅里的 3000 件一起放下、再拿起（按装载次序水本来就在锅里，拿锅连水带起）。
+  assert.equal(stow(g, who, 'put', POT).ok, true);
+  assert.deepEqual(waterAt(g, who), { carried: 3000, placed: 3000 });
+  assert.equal(stow(g, who, 'pick', POT).ok, true);
+  assert.deepEqual(waterAt(g, who), { carried: 6000, placed: 0 });
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
   // 重开一局：三件容器全放下后取水被拒。
   const b = await boot('stow-take2-');
   for (const res of [POT, JAR, JAR]) assert.equal(stow(b.g, b.who, 'put', res).ok, true);
@@ -245,17 +268,46 @@ test('5. 放下的容器不再盛水（take 没地方）：只放锅则取量 = 
   refused(b.g.act({ act: 'act_take_stock', slots: { point: mm.slots.point.indexOf(point), stock: mm.slots.stock.indexOf('mat_water'), method: 0 }, numbers: { minutes: 1 } }), 'E-ACT-PRECONDITION');
   assert.equal(snap(b.g), snapBefore);
   assert.deepEqual(conservationCheck(b.g.engine, b.g.state), []);
-  // 散货容器走同一装载规则：逐件容器都放下后，另给 2 只散货罐，取水 6 + 6 = 12 件，两只都有水，一只也不能放下；没装水的散货罐放得下。
+  // 散货容器走同一装载规则：逐件容器都放下后，另给 2 只散货罐取水 1500 × 2，两只都有水：放一只带走一只的水，放两只水全走；没装水的散货罐放得下。
   const full = await boot('stow-bulk-full-');
   for (const res of [POT, JAR, JAR]) assert.equal(stow(full.g, full.who, 'put', res).ok, true);
-  const jars = grant(full.g, full.who, JAR, 2);
+  grant(full.g, full.who, JAR, 2);
   const fm = full.g.menu(full.who).affordances.find((a) => a.act === 'act_take_stock');
   assert.equal(full.g.act({ act: 'act_take_stock', slots: { point: fm.slots.point.indexOf(point), stock: fm.slots.stock.indexOf('mat_water'), method: 0 }, numbers: { minutes: 1 } }).ok, true);
   assert.equal(sumOf(full.g, full.who, WATER), 3000, '两只散货罐各 1500 件');
-  const fullBefore = snap(full.g);
-  refused(full.g.submitProposal({ effects: [stowFx(full.who, jars, 1, 'stowdir_put')] }), 'E-ACT-PRECONDITION');
-  refused(full.g.submitProposal({ effects: [stowFx(full.who, jars, 2, 'stowdir_put')] }), 'E-ACT-PRECONDITION');
-  assert.equal(snap(full.g), fullBefore);
+  // 装过一次水的散货罐成了用过的单件（rules/item/wear.mjs）。
+  const used = accts(full.g, full.who, JAR).filter((x) => x.balance > 0 && lotSpot(full.g.engine, full.g.state, x.account) === null).map((x) => x.account);
+  assert.equal(used.length, 2);
+  assert.equal(full.g.submitProposal({ effects: [stowFx(full.who, used[0], 1, 'stowdir_put')] }).ok, true);
+  assert.deepEqual(waterAt(full.g, full.who), { carried: 1500, placed: 1500 });
+  assert.equal(full.g.submitProposal({ effects: [stowFx(full.who, used[1], 1, 'stowdir_put')] }).ok, true);
+  assert.deepEqual(waterAt(full.g, full.who), { carried: 0, placed: 3000 });
+  // 手上没有容器了：地上的水单独拿不起。
+  const bare = snap(full.g);
+  refused(full.g.submitProposal({ effects: [stowFx(full.who, placedWater(full.g, full.who), 1, 'stowdir_pick')] }), 'E-ACT-PRECONDITION');
+  assert.equal(snap(full.g), bare);
+  // 同处还放着先前的空锅空罐，按装载次序水算在它们里面：拿起后放下的那只是空的，水再单独拿。
+  assert.equal(full.g.submitProposal({ effects: [stowFx(full.who, used[0], 1, 'stowdir_pick')] }).ok, true);
+  assert.deepEqual(waterAt(full.g, full.who), { carried: 0, placed: 3000 });
+  const lot = waterLots(full.g, full.who).find((x) => x.balance >= 1500).account;
+  assert.equal(full.g.submitProposal({ effects: [stowFx(full.who, lot, 1500, 'stowdir_pick')] }).ok, true);
+  assert.deepEqual(waterAt(full.g, full.who), { carried: 1500, placed: 1500 });
+  assert.deepEqual(conservationCheck(full.g.engine, full.g.state), []);
+  // 还没用过的散货罐（一户两只）：真实 post 直接给水，装进两只里，放一只带走一只的水。
+  const bulk = await boot('stow-bulk-new-');
+  for (const res of [POT, JAR, JAR]) assert.equal(stow(bulk.g, bulk.who, 'put', res).ok, true);
+  const jars = grant(bulk.g, bulk.who, JAR, 2);
+  assert.equal(runTransaction(bulk.g.engine, bulk.g.state, (tx) => {
+    const account = openAccount(bulk.g.engine, bulk.g.state, bulk.who, { kind: WATER }, 'purpose_general', tx);
+    post(bulk.g.engine, bulk.g.state, { legs: [{ source: 'src_take', resource: WATER, qty: 3000 }, { account, delta: 3000 }], reason: 'verb_take' }, tx);
+  }).ok, true);
+  // 直给的水没有取用记录，守恒检查对它的结论放下前后一字不变。
+  const issued = conservationCheck(bulk.g.engine, bulk.g.state);
+  assert.equal(bulk.g.submitProposal({ effects: [stowFx(bulk.who, jars, 1, 'stowdir_put')] }).ok, true);
+  assert.deepEqual(waterAt(bulk.g, bulk.who), { carried: 1500, placed: 1500 });
+  assert.equal(bulk.g.submitProposal({ effects: [stowFx(bulk.who, jars, 1, 'stowdir_put')] }).ok, true);
+  assert.deepEqual(waterAt(bulk.g, bulk.who), { carried: 0, placed: 3000 });
+  assert.deepEqual(conservationCheck(bulk.g.engine, bulk.g.state), issued);
   const dry = await boot('stow-bulk-dry-');
   assert.equal(dry.g.submitProposal({ effects: [stowFx(dry.who, grant(dry.g, dry.who, JAR, 2), 1, 'stowdir_put')] }).ok, true);
 });

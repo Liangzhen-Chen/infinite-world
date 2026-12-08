@@ -20582,33 +20582,30 @@
    "terrain": "terrain_plain"
   },
   "loc_bs_dongxue": {
-   "basis": "旧 world/geo/locations.json（旧 id loc_bs_dongxue）；terrain 取旧文本\"平地\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；子站点按坐标改挂 loc_county_xichui_longqu（原属站点 loc_bs，种子到原父站点足迹 250 米；李白 11-23 事件 47df4cc8 选甲，world/geo/subsite-reparent.json）",
+   "basis": "旧 world/geo/locations.json（旧 id loc_bs_dongxue）；terrain 取旧文本\"平地\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；坊是白石镇的一部分，挂在 loc_bs 之下（区域划分先让父足迹包住全部子孙种子格，镇足迹因此包住各坊；李白 12-07 线 10 方案乙，取代 11-23 选甲对本行的改挂）",
    "coord": {
     "x": 24300,
     "y": 250
    },
-   "originSite": "loc_bs",
-   "parent": "loc_county_xichui_longqu",
+   "parent": "loc_bs",
    "terrain": "terrain_plain"
   },
   "loc_bs_guanqian": {
-   "basis": "旧 world/geo/locations.json（旧 id loc_bs_guanqian）；terrain 取旧文本\"平地\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；子站点按坐标改挂 loc_county_xichui_longqu（原属站点 loc_bs，种子到原父站点足迹 150 米；李白 11-23 事件 47df4cc8 选甲，world/geo/subsite-reparent.json）",
+   "basis": "旧 world/geo/locations.json（旧 id loc_bs_guanqian）；terrain 取旧文本\"平地\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；坊是白石镇的一部分，挂在 loc_bs 之下（区域划分先让父足迹包住全部子孙种子格，镇足迹因此包住各坊；李白 12-07 线 10 方案乙，取代 11-23 选甲对本行的改挂）",
    "coord": {
     "x": 24000,
     "y": 250
    },
-   "originSite": "loc_bs",
-   "parent": "loc_county_xichui_longqu",
+   "parent": "loc_bs",
    "terrain": "terrain_plain"
   },
   "loc_bs_hebu": {
-   "basis": "旧 world/geo/locations.json（旧 id loc_bs_hebu）；terrain 取旧文本\"平地\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；子站点按坐标改挂 loc_county_xichui_longqu（原属站点 loc_bs，种子到原父站点足迹 424 米；李白 11-23 事件 47df4cc8 选甲，world/geo/subsite-reparent.json）",
+   "basis": "旧 world/geo/locations.json（旧 id loc_bs_hebu）；terrain 取旧文本\"平地\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；坊是白石镇的一部分，挂在 loc_bs 之下（区域划分先让父足迹包住全部子孙种子格，镇足迹因此包住各坊；李白 12-07 线 10 方案乙，取代 11-23 选甲对本行的改挂）",
    "coord": {
     "x": 23700,
     "y": -300
    },
-   "originSite": "loc_bs",
-   "parent": "loc_county_xichui_longqu",
+   "parent": "loc_bs",
    "terrain": "terrain_plain"
   },
   "loc_bs_liquan": {
@@ -20626,23 +20623,21 @@
    "terrain": "terrain_hill"
   },
   "loc_bs_luxiang": {
-   "basis": "旧 world/geo/locations.json（旧 id loc_bs_luxiang）；terrain 取旧文本\"平地\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；子站点按坐标改挂 loc_county_xichui_longqu（原属站点 loc_bs，种子到原父站点足迹 320 米；李白 11-23 事件 47df4cc8 选甲，world/geo/subsite-reparent.json）",
+   "basis": "旧 world/geo/locations.json（旧 id loc_bs_luxiang）；terrain 取旧文本\"平地\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；坊是白石镇的一部分，挂在 loc_bs 之下（区域划分先让父足迹包住全部子孙种子格，镇足迹因此包住各坊；李白 12-07 线 10 方案乙，取代 11-23 选甲对本行的改挂）",
    "coord": {
     "x": 24300,
     "y": -250
    },
-   "originSite": "loc_bs",
-   "parent": "loc_county_xichui_longqu",
+   "parent": "loc_bs",
    "terrain": "terrain_plain"
   },
   "loc_bs_nanshi": {
-   "basis": "旧 world/geo/locations.json（旧 id loc_bs_nanshi）；terrain 取旧文本\"平地\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；子站点按坐标改挂 loc_county_xichui_longqu（原属站点 loc_bs，种子到原父站点足迹 250 米；李白 11-23 事件 47df4cc8 选甲，world/geo/subsite-reparent.json）",
+   "basis": "旧 world/geo/locations.json（旧 id loc_bs_nanshi）；terrain 取旧文本\"平地\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；坊是白石镇的一部分，挂在 loc_bs 之下（区域划分先让父足迹包住全部子孙种子格，镇足迹因此包住各坊；李白 12-07 线 10 方案乙，取代 11-23 选甲对本行的改挂）",
    "coord": {
     "x": 24000,
     "y": -250
    },
-   "originSite": "loc_bs",
-   "parent": "loc_county_xichui_longqu",
+   "parent": "loc_bs",
    "terrain": "terrain_plain"
   },
   "loc_bs_sangban": {
@@ -20688,13 +20683,12 @@
    "terrain": "terrain_hill"
   },
   "loc_bs_zhanxi": {
-   "basis": "旧 world/geo/locations.json（旧 id loc_bs_zhanxi）；terrain 取旧文本\"平地\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；子站点按坐标改挂 loc_county_xichui_longqu（原属站点 loc_bs，种子到原父站点足迹 300 米；李白 11-23 事件 47df4cc8 选甲，world/geo/subsite-reparent.json）",
+   "basis": "旧 world/geo/locations.json（旧 id loc_bs_zhanxi）；terrain 取旧文本\"平地\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；坊是白石镇的一部分，挂在 loc_bs 之下（区域划分先让父足迹包住全部子孙种子格，镇足迹因此包住各坊；李白 12-07 线 10 方案乙，取代 11-23 选甲对本行的改挂）",
    "coord": {
     "x": 23700,
     "y": 100
    },
-   "originSite": "loc_bs",
-   "parent": "loc_county_xichui_longqu",
+   "parent": "loc_bs",
    "terrain": "terrain_plain"
   },
   "loc_capital": {
