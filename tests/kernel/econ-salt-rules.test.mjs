@@ -103,13 +103,17 @@ async function brokeSellerReaches(tag, reserve) {
   });
   for (const status of ['status_hungry', 'status_salt_deficit', 'status_sleepy', 'status_thirsty']) deficit(g, id, status, 0);
   deficit(g, id, 'status_starving', reserve);
-  const minutes = walkMinutes(g.engine, g.state, id, market) + 60;
+  // 观察窗口：基准 = 跨入开集那一分钟 + 单程步行分钟 + 60。人若已启程去市集（手上这件事是走向市集），等这一趟走完再判定
+  // （李白 12-08 裁定、云机实证 F:/dnd-tmp/line6-diag-8beeca008/：背着燕麦与盛水陶罐时负重拖慢步速，真实单程超过基准窗口）。
+  let until = now(g) + 1 + walkMinutes(g.engine, g.state, id, market) + 60;
   // 跨入开集那一分钟，照原口径本人拿一次主意，再按 5 分钟步进看走没走到市集。
   assert.equal(g.advance(1).ok, true);
   decide(g.engine, g.state, id, now(g));
-  for (let passed = 0; passed < minutes; passed += 5) {
+  while (now(g) < until) {
     assert.equal(g.advance(5).ok, true);
     if (placeOf(g.engine, g.state, id) === market) return true;
+    const act = g.state.activities?.[id];
+    if (act?.effects?.[0]?.op === 'walk' && act.effects[0].place === market) until = Math.max(until, Number(readPath(g.state, g.engine.P.activities_due(id)) ?? 0));
   }
   return false;
 }
