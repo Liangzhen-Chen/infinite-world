@@ -117,7 +117,8 @@ test('打水不绕远：记得的取用点只剩别的聚落里比市集还远�
     && (() => { try { return walkMinutes(g.engine, g.state, r, p) > walkMinutes(g.engine, g.state, r, market); } catch { return false; } })());
   // 手上要有一只空罐（有空容器，别处的取用点才走得成）：身上拿着的、或住处放着能拿起的。
   const potOf = (r) => atHand(g.engine, g.state, r).find((a) => a.includes('res_clay_pot'));
-  const id = pick(g, residents, (r, market) => townOf(g, r) !== 'org_town_bs' && potOf(r) !== undefined && farWater(r, market) !== undefined);
+  const waterAtHand = (r) => atHand(g.engine, g.state, r).filter((a) => a.includes('/res_water/'));
+  const id = pick(g, residents, (r, market) => townOf(g, r) !== 'org_town_bs' && potOf(r) !== undefined && waterAtHand(r).length > 0 && farWater(r, market) !== undefined);
   const market = marketOf(g.engine, g.state, id);
   const far = farWater(id, market);
   const pot = potOf(id);
@@ -134,7 +135,6 @@ test('打水不绕远：记得的取用点只剩别的聚落里比市集还远�
   const toMarket = walkMinutes(g.engine, g.state, id, market);
   const toFar = walkMinutes(g.engine, g.state, id, far);
   const carried = () => accountsOf(g.engine, g.state, id).filter((a) => a.resource === 'res_water').reduce((s, a) => s + a.balance, 0);
-  const had = carried();
   // 手算首步饮水件数，只读数据表与身体事实，不经生产的缓解量与需要计划：
   // 缺水 kg（1 L ≈ 1 kg，水不转存下级）= 记下的严重度 × 体重 × 词表 bneed_water 的储备系数 + 上次结算到此刻又耗掉的日需水量（下手喝时先结算）；
   // 一件水供水 kg = 件质量 × 水的含水率 × 本物种食性对水这种本源成分的利用比例；件数向下取整。
@@ -146,9 +146,27 @@ test('打水不绕远：记得的取用点只剩别的聚落里比市集还远�
   const water = json('material.json').rows[water1.material[0].materialRef];
   const diets = json('species.json').rows[bodyOf(g.engine, g.state, id).speciesId].diet;
   const taken = Math.max(...diets.map((d) => families.diet.entries[d].assimilation.bySubstance[water.substance] ?? families.diet.entries[d].assimilation.other));
-  const days = (now(g) - g.state.needSettled[id]) / 1440;
-  const need = severity(g, id, 'status_thirsty') * bodyView(g.engine, g.state, id).massKg.value * perKg + g.views.metabolismOf(id).water.base * days;
-  const sip = Math.floor(need / (water1.massKg * water.moisture * taken));
+  const sipNow = () => {
+    const days = (now(g) - g.state.needSettled[id]) / 1440;
+    const need = severity(g, id, 'status_thirsty') * bodyView(g.engine, g.state, id).massKg.value * perKg + g.views.metabolismOf(id).water.base * days;
+    return Math.floor(need / (water1.massKg * water.moisture * taken));
+  };
+  // 前提：身上恰好带这一口水、家里一滴不剩（多带一点就走不到“绕不绕远”那一步，家里还有水就先回头提罐）。
+  const lots = (holder) => accountsOf(g.engine, g.state, holder).filter((a) => a.resource === 'res_water' && a.balance > 0);
+  const house = householdOf(g.engine, g.state, id).house;
+  const holders = [id, house].filter(Boolean);
+  const down = () => holders.flatMap(lots).filter((a) => lotSpot(g.engine, g.state, a.account) !== null);
+  while (carried() < sipNow() && down().length > 0) {
+    const from = down()[0];
+    const r = g.submitProposal({ effects: [{ op: 'stow', actor: id, account: from.account, qty: Math.min(from.balance, sipNow() - carried()), direction: pickDirection(g.engine) }] });
+    assert.equal(r.ok, true, JSON.stringify(r));
+  }
+  const sip = sipNow();
+  const drop = (a, n) => tx(g, (t) => post(g.engine, g.state, { legs: [{ account: a.account, delta: -n }, { sink: 'sink_loss', resource: 'res_water', qty: n }], reason: 'verb_take' }, t));
+  for (const a of down()) drop(a, a.balance);
+  for (const a of lots(id)) if (carried() > sip) drop(a, Math.min(a.balance, carried() - sip));
+  const had = carried();
+  assert.equal(had, sip, '前提：身上恰好一口');
   assert.ok(sip >= 1 && sip <= had, `前提：身上的水够喝这一口 ${sip} / ${had}`);
   decide(g.engine, g.state, id, now(g));
   const first = g.state.activities[id];

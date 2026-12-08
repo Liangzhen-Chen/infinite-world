@@ -19,7 +19,6 @@ import { needCourses } from '../../server-plugin/rules/status/need.mjs';
 import { pieceRelief } from '../../server-plugin/rules/status/ingest.mjs';
 import { perceivedAt8 } from '../../server-plugin/rules/status/urge.mjs';
 import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
-import { addStatus, setSeverity } from '../../server-plugin/rules/status/status.mjs';
 import { householdOf, pantryOf } from '../../server-plugin/rules/economy/surplus.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld, rowsOf, held, loseStaple, lifeLog, dead } from '../support/alive1-world.mjs';
@@ -163,21 +162,17 @@ async function scene(tag) {
 test('1. 冷启动：断粮有钱的人自己挂求购单，数量与出价按身体读数手算；没人能卖时单子随饥饿加重撤旧挂新、每人至多一张、不应单不成交、估值如实未知', async () => {
   const { g, home, b1, b2 } = await scene('npc-trade-cold-');
   assert.deepEqual(worth(g, home).value.gaps, ['bilateral_trade_unbuilt'], '开局零成交：估值未知');
+  // 前提：本金开足，一枚铜钱换的件数低于一个人饱腹亏空装得下的件数，人不挪地方时要买的量和出价也随饥饿变。
+  grant(g, b1, COIN, 400);
+  grant(g, b2, COIN, 500);
   until(g, () => openBids(g, b1).length > 0 && openBids(g, b2).length > 0, 3 * 1440);
   // 每张求购单：出钱、要燕麦、挂在本人所在处、到期在后。
-  for (const [who, w] of [[b1, 40], [b2, 80]]) {
+  for (const [who, w] of [[b1, 400], [b2, 500]]) {
     const [o] = openBids(g, who);
     assert.deepEqual([o.give.resource, o.want.resource, o.place, o.counterparty], [COIN, OATS, placeOf(g.engine, g.state, who), null], '挂在本人此刻所在处');
     assert.ok(o.give.qty >= 1 && o.give.qty <= w && o.want.qty >= 1, JSON.stringify(o));
     assert.ok(o.expiresAtMinute === null || o.expiresAtMinute > o.createdAtMinute);
   }
-  // 前提：两人的储备亏空涨到超过一枚铜钱换的件数（经正式状态写者），要买的量确实变了。
-  ok(runTransaction(g.engine, g.state, (tx) => {
-    for (const who of [b1, b2]) {
-      if (g.state.statuses?.[who]?.status_starving === undefined) addStatus(g.engine, g.state, who, 'status_starving', 'status_starving', tx, clockMinute(g.engine, g.state));
-      setSeverity(g.engine, g.state, who, 'status_starving', ONE8 / 2n, tx);
-    }
-  }));
   // 再饿一天：单子只在 (q, 出价) 变了时撤旧挂新，任何时刻每人至多一张 open；没有卖方就没有成交。
   for (let t = 0; t < 1440; t += 60) {
     ok(g.advance(60));
