@@ -392,10 +392,11 @@ const matterFlags = (m) => ({ needsContainer: m.needsContainer !== false, needsH
 
 /**
  * take 的计划（解析阶段与写入阶段同一份纯读计算，见文件头）。
- * @param {StockEngine} engine @param {object} state @param {Record<string, unknown>} effect
+ * 一趟出门的时限（maxMinutes）只在开工时查（准入，与 craft 同口径）：到期结算时人已经出去了，往返变长不作废这一趟。
+ * @param {StockEngine} engine @param {object} state @param {Record<string, unknown>} effect @param {boolean} [admitting] 开工准入（到期结算给 false）
  * @returns {{unit: string, stockResource: string, product: string, qty: number, tripMinutes: number, advanceMinutes: number, actor: string, matter: ReturnType<typeof matterFlags>}}
  */
-function planTake(engine, state, effect) {
+function planTake(engine, state, effect, admitting = true) {
   for (const k of ['intent', 'spot']) if (Object.hasOwn(effect, k)) throw new KernelError('E-EFF-PARAM', {}, `take.${k}: not supported yet (intent parts and cell taking are owed), not silently ignored`);
   const actor = String(effect.actor);
   const place = String(effect.place);
@@ -436,7 +437,7 @@ function planTake(engine, state, effect) {
   }
   const k = countNumber(qty);
   const tripMinutes = facility ? localTrip(engine, state, { subject: actor, place, returnExtraKg: fixedToNumber((qty * t.pieceMass[0] * fixedScale()) / t.pieceMass[1]) }) : 0;
-  if (effort + tripMinutes > limit) throw refuse(`${effort} minute(s) of work plus a ${tripMinutes} minute round trip is more than one outing allows (${limit})`, { reason: 'why_outing_too_long', minutes: effort + tripMinutes, limit });
+  if (admitting && effort + tripMinutes > limit) throw refuse(`${effort} minute(s) of work plus a ${tripMinutes} minute round trip is more than one outing allows (${limit})`, { reason: 'why_outing_too_long', minutes: effort + tripMinutes, limit });
   return { unit, stockResource: t.stockResource, product: t.product, qty: k, tripMinutes, advanceMinutes: effort + tripMinutes, actor, matter: matterFlags(matter) };
 }
 
@@ -651,11 +652,13 @@ function spill(engine, state, actor, product, matter, tx) {
 
 /** take 的写者（见文件头）。 @param {StockEngine} engine @param {object} state @param {Record<string, unknown>} effect */
 export function takeWriter(engine, state, effect) {
-  const plan = planTake(engine, state, effect);
+  // 行动者有进行中活动即是到期结算（开工时没有：startActivity 对已有活动直接拒）；写入时活动记录已删，所以在这里定下。
+  const admitting = readPath(state, engine.P.activities_due(String(effect.actor))) === undefined;
+  const plan = planTake(engine, state, effect, admitting);
   return {
     advanceMinutes: plan.advanceMinutes,
     write: (/** @type {unknown} */ tx) => {
-      const now = planTake(engine, state, effect);
+      const now = planTake(engine, state, effect, admitting);
       if (now.qty < plan.qty) throw refuse(`take: ${plan.qty} pieces were planned, only ${now.qty} can be had now`, { reason: 'why_source_short', have: now.qty, want: plan.qty });
       if (now.tripMinutes !== plan.tripMinutes) throw refuse(`take: the round trip was planned as ${plan.tripMinutes} minute(s), now ${now.tripMinutes}`, { reason: 'why_trip_changed', minutes: now.tripMinutes });
       const { matter } = plan;
