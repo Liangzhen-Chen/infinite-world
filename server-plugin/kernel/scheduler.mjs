@@ -5,7 +5,7 @@ import { KernelError } from './errors.mjs';
 import { matchPaths, readPath, writePath } from './storage.mjs';
 import { stateIndex } from './memo.mjs';
 import { GRAMMAR_TOKENS } from './handles.mjs';
-import { processInput, runTransaction, settleActivity } from './transaction.mjs';
+import { collectEvents, processInput, runTransaction, settleActivity } from './transaction.mjs';
 import { EVENT_KIND, appendEntry, nextRequestSeq } from './save.mjs';
 
 /** 时钟分钟（卷二 :1014）。 @param {any} engine @param {any} state @returns {number} */
@@ -202,7 +202,9 @@ export function advance(engine, state, book, minutes, watch, stopWhen) {
     // 落账都做完，再让此刻该拿主意的行动者（到了决策时刻的、活动刚结束的）逐个决定：看到的都是同一刻落完账的世界。
     if (engine.agenda !== undefined) {
       for (const actor of inTieOrder(engine, state, engine.agenda.dueAt(state, at, ended), at)) {
-        for (const ev of engine.agenda.decide(state, actor, at)) appendEntry(book, { seq, kind: EVENT_KIND, ok: true, verb: ev.verb, payload: ev.payload, targets: ev.targets });
+        // 决定过程里提交成功的事务事件全部落簿（按提交次序）；不靠决策层自己回传，漏不掉。
+        const events = collectEvents(engine, state, () => { engine.agenda.decide(state, actor, at); });
+        for (const ev of events) appendEntry(book, { seq, kind: EVENT_KIND, ok: true, verb: ev.verb, payload: ev.payload, targets: ev.targets });
       }
     }
     if (stopWhen !== undefined && (stopWhen(state, at) || stopAtBeat)) break;

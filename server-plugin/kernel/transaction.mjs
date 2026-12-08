@@ -80,6 +80,27 @@ export function txEmit(tx, record) {
 // ---- 卡 B1：事务与提案（卷二 :539–:545、卷二十七 :742；存档与重放是卡 B2）----
 
 // 「事务已开」登记：engine.openStates（装配层建的 WeakSet，不放模块级、不挂在 state 上）。
+// 事件收集簿：engine.eventSinks（装配层建的 WeakMap，state → 本次收集到的事件；同样不放模块级、不挂在 state 上）。
+
+/**
+ * 收齐 fn 执行期间这个 state 上提交成功的全部事务事件，按提交次序返回（回滚的事务不进）。事件要不要记日志由调用方定；fn 里的代码不用各自回传。
+ * 同一 state 不嵌套收集；fn 抛错照抛，收集簿一并撤掉。
+ * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {() => void} fn
+ * @returns {ReadonlyArray<Readonly<{verb: string, payload: object, targets: readonly string[]}>>}
+ */
+export function collectEvents(engine, state, fn) {
+  const sinks = engine.eventSinks;
+  if (sinks.has(state)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'nested event collection');
+  /** @type {Array<Readonly<{verb: string, payload: object, targets: readonly string[]}>>} */
+  const sink = [];
+  sinks.set(state, sink);
+  try {
+    fn();
+  } finally {
+    sinks.delete(state);
+  }
+  return sink;
+}
 
 /**
  * 开一笔事务执行 fn(tx)：成功返回 {ok:true, value, events}（events 是本事务经 txEmit 发出的事件，按发出次序）；fn 抛错整笔撤回，带登记码的错误经 report 记被拒码并返回 {ok:false, code}；
@@ -98,6 +119,7 @@ export function runTransaction(engine, state, fn) {
     /** @type {ReadonlyArray<Readonly<{verb: string, payload: any, targets: readonly string[]}>>} */
     let events = [];
     const value = writeScope(engine, state, (tx) => { const v = fn(tx); events = Object.freeze([...tx.events]); return v; });
+    engine.eventSinks.get(state)?.push(...events);
     return { ok: true, value, events };
   } catch (e) {
     return { ok: false, code: reportError(e), facts: factsOf(e) };

@@ -144,6 +144,9 @@
  "why_not_in_container": {
   "label": "不在你随身带的容器里，取不出"
  },
+ "why_held_piece": {
+  "label": "单件东西带在身上或装着，眼下还没法当面转手"
+ },
  "why_not_enough": {
   "label": "数量不够"
  },
@@ -212,6 +215,9 @@
  },
  "why_trip_changed": {
   "label": "往返时间变了，这次没做成"
+ },
+ "why_vessel_not_empty": {
+  "label": "容器里还装着东西，倒空了才能交给别人"
  },
  "E-ACT-BUSY": {
   "label": "正忙",
