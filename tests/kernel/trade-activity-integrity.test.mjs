@@ -203,14 +203,17 @@ test('7. 出门时限只在开工时查：路上背重了、往返变长，这�
   assert.ok(limit > 5, '前提：要走一段往返');
   const early = startActivity(g.engine, g.state, { actor: who, effects: [drawOf(who, { maxMinutes: limit - 1 })] }, who);
   refusedFor(early, 'why_outing_too_long');
-  const had = sumOf(g, who, WATER);
   ok(startActivity(g.engine, g.state, { actor: who, effects: [drawOf(who, { maxMinutes: limit })] }, who));
   const massKg = Number(dim(g.engine, g.state, 'item', 'item_oats', 'massKg').value);
   give(g, who, OATS, unslowedPieces(g.engine, g.state, who, massKg, 1000000) + Math.round(10 / massKg));
   assert.ok(takeWriter(g.engine, g.state, drawOf(who)).advanceMinutes > limit, '前提：背重了，往返超过开工时的时限');
+  const mark = g.logBook.entries.length;
   finish(g, who);
-  assert.ok(sumOf(g, who, WATER) > had, '水照样打到了');
   assert.deepEqual(failures(g, who), []);
+  // 人在自己住处的会随手把打来的水放下交给家户，所以核取水这笔账本事件，不核身上还剩多少。
+  const drawn = g.logBook.entries.slice(mark).filter((e) => e.verb === 'verb_take').flatMap((e) => e.payload.legs)
+    .filter((l) => l.account?.startsWith(`${who}/`) && l.account.includes(`/${WATER}/`)).reduce((n, l) => n + Number(l.delta), 0);
+  assert.ok(drawn > 0, '水照样打到了');
 });
 
 test('8. 做工途中原料换了批次：到期按手上实有的账户取料，照样做成', async () => {
