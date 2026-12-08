@@ -16,6 +16,7 @@ import { placeOf, zoneAt } from '../../server-plugin/rules/place/zone.mjs';
 import { unslowedPieces } from '../../server-plugin/rules/travel/trip.mjs';
 import { needCourses } from '../../server-plugin/rules/status/need.mjs';
 import { perceivedAt8 } from '../../server-plugin/rules/status/urge.mjs';
+import { walkMinutes } from '../../server-plugin/rules/travel/walk.mjs';
 import { addStatus, setSeverity } from '../../server-plugin/rules/status/status.mjs';
 import { openWorld, rowsOf } from '../support/alive1-world.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
@@ -126,7 +127,7 @@ test('人在外头不放下', async () => {
   assert.deepEqual([onBody(g, who, POT), onBody(g, who, JAR)], [pots, jars]);
 });
 
-/** 要挑一小批余粮上市、一路上会渴起来的人：渴到离本人感知点只差一点；锅罐都在家里放着，water 件水在其中。 */
+/** 要挑一小批余粮上市、一路上会渴起来的人：再过去市集一趟的工夫就渴到本人感知点；锅罐都在家里放着，water 件水在其中。 */
 async function leaving(tag, water) {
   const { g, who } = await boot(tag);
   const home = placeOf(g.engine, g.state, who);
@@ -140,7 +141,9 @@ async function leaving(tag, water) {
   give(g, who, OATS, 1000);
   tx(g, (t) => writePath(g.state, g.engine.P.minds_demand(who), market, t));
   const thirst = needCourses(g.engine, g.state, who, now(g)).find((c) => c.row.status === 'status_thirsty');
-  severity(g, who, 'status_thirsty', (Number(perceivedAt8(g.engine, g.state, who, thirst.row)) / 1e8) * 0.98);
+  const trip = walkMinutes(g.engine, g.state, who, market);
+  assert.ok(trip >= 2, `前提：去程 ${trip} 分钟，拿容器那一分钟过后还没渴起来`);
+  severity(g, who, 'status_thirsty', Number(perceivedAt8(g.engine, g.state, who, thirst.row) - (thirst.awake * BigInt(trip)) / 1440n) / 1e8);
   return { g, who, market };
 }
 const first = (g, who) => g.state.activities?.[who]?.effects?.[0] ?? {};
