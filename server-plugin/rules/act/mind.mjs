@@ -15,6 +15,7 @@
 //   到了市集没卖出去，按带去的每样货记下当时的余量（minds.<本人>.stall：资源 → 件数），自家有人记着某样不低于此刻余量的扑空，那一样就先不挑去（那人下一次睡下即忘）。补不了需要、手上有钱又无事可做的，走去市集挂求购单。
 // 归户（李白 12-04）：回到自己住处，随身的吃用货（留下要挑去卖的富余）转给家户放在家里（bringHome），否则买来的盐只有买主自己够得着；
 // 带着这样的货在外头又没别的事就回家（homeTrip）。家里没钱的人缺着、全户没有的，有钱的家里人算进自己要买的（withDependents）。
+// 安顿（李白线 11）：在自己住处、定下的是去睡或没事可做时，把随身的容器连盛着的东西放下（unload）；出门要用时照打水、做工、赶集前那几步再拿起。
 // 缺件与备货（李白 12-03 城乡回流①）：缺着器物（trade-mind.mjs#lacksOf）又没有感觉到的需要时，集日去市集挂求购单；有手艺的人集日去市集看看，
 //   见到的求购记在 minds.<本人>.orders，照它备货（work-mind.mjs），集日带去应单。吃喝睡永远排在前面。
 // 只有开局安置的居民有这份记录；玩家的化身由玩家拿主意，没有记录，不按“是不是玩家”分支。代码不认任何动作、物品、地点、需要或材料代号。
@@ -31,9 +32,9 @@ import { supplyOf } from '../body/edible.mjs';
 import { accountsOf, isPiece, isSpendable, lotSpot, openAccount, parseAccount, physicalItemOf, post, takePairs, transfer, countNumber, minQty, readQty } from '../economy/ledger.mjs';
 import { governorOf } from '../polity/govern.mjs';
 import { placeChainOf, placeOf } from '../place/zone.mjs';
-import { atHand } from '../place/reach.mjs';
-import { hasCraft, jobStands, ordersSeen, pickDirection, supplyStep, workStep } from './work-mind.mjs';
-import { drawHere, drawnAt, drawnHidden, drawnRoom, drawnVisible, sourceHere, vesselHolds, vesselOf } from '../place/resource-field.mjs';
+import { atHand, withinReach } from '../place/reach.mjs';
+import { hasCraft, jobStands, ordersSeen, pickDirection, pickingInPlace, supplyStep, workStep } from './work-mind.mjs';
+import { drawHere, drawnAt, drawnHidden, drawnRoom, drawnVisible, sourceHere, vesselContents, vesselHolds, vesselOf } from '../place/resource-field.mjs';
 import { holdingsOf } from '../social/holdings.mjs';
 import { minutesToReach, needCourses } from '../status/need.mjs';
 import { ingestFor, ingestStockFor, mealAhead, pieceRelief } from '../status/ingest.mjs';
@@ -43,6 +44,7 @@ import { perceivedAt8, stageMarks8 } from '../status/urge.mjs';
 import { walkMinutes } from '../travel/walk.mjs';
 import { unslowedPieces } from '../travel/trip.mjs';
 import { openBook } from '../economy/offers.mjs';
+import { putAway } from '../place/stow.mjs';
 import { buyFromAsks, goodsSpare, hasMedium, isMedium, lacksOf, needsToBuy, reconcileAsks, reconcileBids, sellSurplus, sightedAt, tradedAt } from '../economy/trade-mind.mjs';
 import { householdOf, marketDay, marketOf, pantryOf } from '../economy/surplus.mjs';
 
@@ -175,7 +177,9 @@ function stepsFor(engine, state, id, known, courses, c, hand, chain, weight) {
   if (go.length === 0) return [];
   // 先拿一件自家放着的空容器再去：同一套算法，多一步的分钟，多装一件容器的量；拿了之后去哪儿到时再定。
   const { minutes } = Object(ruleValue(engine.docData, 'social', 'stow'));
-  const withVessel = hand.filter((account) => lotSpot(engine, state, account) !== null).flatMap((account) => {
+  const lying = hand.filter((account) => lotSpot(engine, state, account) !== null);
+  const reached = lying.length === 0 ? new Map() : pickingInPlace(engine, state, id);
+  const withVessel = lying.filter((account) => leftOf(engine, state, account, reached) > 0n).flatMap((account) => {
     const vessel = vesselOf(engine, state, account);
     if (vessel === null) return [];
     return trips(Number(minutes), (d) => {
@@ -304,6 +308,7 @@ function decideOnce(engine, state, id, at, bank) {
     job = null;
   }
   for (const { o } of ranked) {
+    if (o.effects[0].op === 'sleep') unload(engine, state, id, job);
     const started = startActivity(engine, state, { actor: id, effects: o.effects }, id);
     if (!started.ok) {
       if (terminated(engine, state, id).ok) return [...events, ...started.events];
@@ -327,6 +332,18 @@ function decideOnce(engine, state, id, at, bank) {
     ?? homeTrip(engine, state, id, at, courses);
   if (errand !== null) {
     const started = startActivity(engine, state, { actor: id, effects: errand }, id);
+    if (started.ok) {
+      remember(engine, state, id, { known, goal: null, wake: null, job });
+      trade(Number(readPath(state, P.activities_due(id)) ?? at));
+      return [...events, ...started.events];
+    }
+    if (terminated(engine, state, id).ok) return [...events, ...started.events];
+  }
+  // 没事可做而人在家：先把锅罐放下，放完再想（背着它们挑不动的货这时才挑得动）。
+  const put = unload(engine, state, id, job);
+  if (put > 0) {
+    const { minutes } = Object(ruleValue(engine.docData, 'social', 'stow'));
+    const started = startActivity(engine, state, { actor: id, effects: [{ op: 'time', minutes: Number(minutes) * put }] }, id);
     if (started.ok) {
       remember(engine, state, id, { known, goal: null, wake: null, job });
       trade(Number(readPath(state, P.activities_due(id)) ?? at));
@@ -412,6 +429,31 @@ function sawAtHome(engine, state, ids, here) {
   if (stale.length === 0) return;
   const r = runTransaction(engine, state, (tx) => { for (const { m, known } of stale) writePath(state, engine.P.minds_known(m), known, tx); });
   if (!r.ok) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `memories of ${stale.map((x) => x.m).join()} cannot be written: ${String(r.code)}`);
+}
+
+/**
+ * 在自己住处安顿下来：随身的容器（认物品的容器组件类，锅、罐、袋一视同仁）连里面盛的放在脚下，有家户的交给家户，家里人都用得上。
+ * 穿戴着的、装着逐件物的放不了（stow 同一判）；记着有人求购、留着卖或接了单要交的散货器具不放。返回放下了几批。
+ * @param {MindEngine} engine @param {object} state @param {string} id @param {string | null} job @returns {number}
+ */
+function unload(engine, state, id, job) {
+  if (!atOwnHome(engine, state, id)) return 0;
+  const owner = householdOf(engine, state, id).house ?? id;
+  const keep = new Set([...forSale(engine, state, id), ...openBook(engine, state).filter((o) => o.id === job).map((o) => o.want.resource)]);
+  const vessels = accountsOf(engine, state, id).filter((a) => a.balance > 0n && isSpendable(engine, a.purpose) && lotSpot(engine, state, a.account) === null
+    && vesselOf(engine, state, a.account) !== null && (isPiece(engine, a.account) || !keep.has(a.resource)));
+  if (vessels.length === 0) return 0;
+  let put = 0;
+  const r = runTransaction(engine, state, (tx) => {
+    for (const a of vessels) {
+      const write = possible(() => putAway(engine, state, { actor: id, account: a.account, qty: a.balance, owner: String(owner) }));
+      if (write === null) continue;
+      write(tx);
+      put += 1;
+    }
+  });
+  if (!r.ok) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${id} cannot put things away at home: ${String(r.code)}`);
+  return put;
 }
 
 /** 常住处（homePlace 缺省即 null：无家可归者不当作出错）。 @param {MindEngine} engine @param {object} state @param {string} id @returns {string | null} */
@@ -536,12 +578,14 @@ function sellTrip(engine, state, id, at, market, orders, courses, known, chain) 
   // 余粮放在住处、人在外头：先回去取（没有常住处的人没处可取，跳过）。
   if (home !== null && placeOf(engine, state, id) !== home) return possible(() => walkMinutes(engine, state, id, home)) === null ? null : [{ op: 'walk', actor: id, place: home }];
   for (const g of open) {
-    const stored = hand.find((a) => a.resource === g.resource && a.spot !== null);
+    const lying = hand.filter((a) => a.resource === g.resource && a.spot !== null);
+    const reached = lying.length === 0 ? new Map() : pickingInPlace(engine, state, id);
+    const stored = lying.map((a) => ({ account: a.account, rem: a.balance - (reached.get(a.account) ?? 0n) })).find((a) => a.rem > 0n);
     if (stored === undefined) continue;
     const { minutes } = Object(ruleValue(engine.docData, 'social', 'stow'));
     const item = String(physicalItemOf(engine, g.resource));
     const massKg = Number(dim(engine, state, kindOfEntity(engine, state, item), item, 'massKg').value);
-    const qty = unslowedPieces(engine, state, id, massKg, countNumber(minQty(g.spare, stored.balance)));
+    const qty = unslowedPieces(engine, state, id, massKg, countNumber(minQty(g.spare, stored.rem)));
     if (qty < 1) continue;
     return [{ op: 'stow', actor: id, account: stored.account, qty, direction: pickDirection(engine) }, { op: 'time', minutes: Number(minutes) }];
   }
@@ -565,8 +609,8 @@ function affordsTrip(engine, state, id, courses, place, saving) {
 }
 
 /**
- * 出远门前先把随身容器装满（李白 12-03 第二轮裁定 2）：往返步行会让某条会致死、能从取用点装走的需要走到本人感知点的，
- * 先拿上自家放着的一件空容器、走到记得的取用点、装满；返回这一步，不用做或做不了为 null。
+ * 出远门前备水（李白 12-03 第二轮裁定 2）：往返步行会让某条会致死、能从取用点装走的需要走到本人感知点，而身上带的又撑不到回来的，
+ * 先提自家放着、正盛着它的容器；没有才走到记得的取用点装满（手上没容器先拿一件空的）。返回这一步，不用做或做不了为 null。
  * @param {MindEngine} engine @param {object} state @param {string} id @param {Known} known @param {ReadonlyArray<Course>} courses @param {readonly string[]} chain @param {string} market
  * @returns {Array<Record<string, unknown>> | null}
  */
@@ -578,6 +622,11 @@ function fillFirst(engine, state, id, known, courses, chain, market) {
     if (c.row.lethal8 === null || felt === null) continue;
     const until = c.s >= felt ? 0 : minutesToReach(engine, c.s, felt, c.awake);
     if (until === null || until > 2 * trip) continue;
+    // 身上带的撑得到回来就直接走，不为没装满的半罐专程跑一趟（李白线 11）。
+    if (carriedCovers(engine, state, id, c, 2 * trip - until)) continue;
+    const { minutes } = Object(ruleValue(engine.docData, 'social', 'stow'));
+    const filled = filledVessel(engine, state, id, c.row.id);
+    if (filled !== undefined) return [{ op: 'stow', actor: id, account: filled, qty: 1, direction: pickDirection(engine) }, { op: 'time', minutes: Number(minutes) }];
     const points = [...new Set([...chain, ...Object.keys(known).filter((p) => known[p][c.row.id] !== undefined).sort()])]
       .flatMap((place) => drawnVisible(engine, state, place).filter((d) => supplies(engine, state, id, d.product, c.row.id)).map((d) => ({ place, d })));
     if (points.length === 0) continue;
@@ -593,12 +642,43 @@ function fillFirst(engine, state, id, known, courses, chain, market) {
     if (to !== undefined) return [{ op: 'walk', actor: id, place: to.place }];
     const hand = atHand(engine, state, id).map((account) => ({ account, spot: lotSpot(engine, state, account), vessel: vesselOf(engine, state, account) }));
     if (hand.some((a) => a.vessel !== null && a.spot === null)) continue;
-    const spare = hand.find((a) => a.spot !== null && a.vessel !== null && [...points.filter((p) => chain.includes(p.place)), ...away].some((p) => vesselHolds(engine, state, a.vessel, p.d) > 0));
+    const lying = hand.filter((a) => a.spot !== null && a.vessel !== null);
+    const reached = lying.length === 0 ? new Map() : pickingInPlace(engine, state, id);
+    const spare = lying.find((a) => leftOf(engine, state, a.account, reached) > 0n && [...points.filter((p) => chain.includes(p.place)), ...away].some((p) => vesselHolds(engine, state, Object(a.vessel), p.d) > 0));
     if (spare === undefined) continue;
-    const { minutes } = Object(ruleValue(engine.docData, 'social', 'stow'));
     return [{ op: 'stow', actor: id, account: spare.account, qty: 1, direction: pickDirection(engine) }, { op: 'time', minutes: Number(minutes) }];
   }
   return null;
+}
+
+/** 身上带着的能把这条需要往后顶多少分钟，够不够 minutes。 @param {MindEngine} engine @param {object} state @param {string} id @param {Course} c @param {number} minutes @returns {boolean} */
+function carriedCovers(engine, state, id, c, minutes) {
+  const relief = accountsOf(engine, state, id).filter((a) => a.balance > 0n && isSpendable(engine, a.purpose) && lotSpot(engine, state, a.account) === null).reduce((sum, a) => {
+    const item = physicalItemOf(engine, a.resource);
+    return item === null ? sum : sum + pieceRelief(engine, state, id, item, c) * a.balance;
+  }, 0n);
+  const covered = minutesToReach(engine, 0n, relief, c.awake);
+  return covered !== null && covered >= minutes;
+}
+
+/** 账户此刻的余额（没有即 0）。 @param {MindEngine} engine @param {object} state @param {string} account @returns {bigint} */
+const balanceIn = (engine, state, account) => accountsOf(engine, state, parseAccount(engine, account).holder).find((a) => a.account === account)?.balance ?? 0n;
+
+/** 除掉家里人正伸手拿的，这个账户还剩几件可拿。 @param {MindEngine} engine @param {object} state @param {string} account @param {ReadonlyMap<string, bigint>} reached @returns {bigint} */
+const leftOf = (engine, state, account, reached) => balanceIn(engine, state, account) - (reached.get(account) ?? 0n);
+
+/** 够得着的、拿一件起来就带得走能补这条需要的东西的容器账户（带什么与 stow 拿起同一判）。 @param {MindEngine} engine @param {object} state @param {string} id @param {string} need @returns {string | undefined} */
+function filledVessel(engine, state, id, need) {
+  const lying = atHand(engine, state, id).filter((account) => withinReach(engine, state, id, account));
+  const reached = lying.length === 0 ? new Map() : pickingInPlace(engine, state, id);
+  return lying.find((account) => {
+    const vessel = leftOf(engine, state, account, reached) > 0n ? vesselOf(engine, state, account) : null;
+    if (vessel === null) return false;
+    const { holder } = parseAccount(engine, account);
+    const balance = balanceIn(engine, state, account);
+    const held = vesselContents(engine, state, { holder, account, balance, qty: 1n, instance: isPiece(engine, account) ? vessel.id : null });
+    return [...held.keys()].some((product) => supplies(engine, state, id, product, need));
+  });
 }
 
 /** 出门去市集的这一步：身体撑不住往返即不去（saving 里的需要正是这一趟要去解决的，不拦）；该先装水的先装水。 @param {MindEngine} engine @param {object} state @param {string} id @param {Known} known @param {ReadonlyArray<Course>} courses @param {readonly string[]} chain @param {string} market @param {ReadonlySet<string>} [saving] @returns {Array<Record<string, unknown>> | null} */
