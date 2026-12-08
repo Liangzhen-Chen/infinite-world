@@ -13,7 +13,7 @@ import { KernelError } from '../../kernel/errors.mjs';
 import { readPath } from '../../kernel/storage.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { craftCost, fixedToolsAt, hasTool, inputGroups, outputRows, reachable } from '../item/craft.mjs';
-import { accountsOf, isHeapProduct, isPiece, isSpendable, lotSpot, parseAccount, physicalItemOf, vocabEntry, countNumber, minQty, readQty } from '../economy/ledger.mjs';
+import { accountsOf, isHeapProduct, isPiece, isSpendable, lotSpot, parseAccount, physicalItemOf, vocabEntry, countNumber, minQty, qtyOf, readQty } from '../economy/ledger.mjs';
 import { offerHere, offerOrNull, offersFacing } from '../economy/offers.mjs';
 import { byWorth, demandAt, goodsSpare, hasMedium, maySell, wantsOf } from '../economy/trade-mind.mjs';
 import { householdOf, marketDay, ownedCount } from '../economy/surplus.mjs';
@@ -40,17 +40,24 @@ export function pickDirection(engine) {
 }
 
 /**
- * 同在一处的家里人这会儿正伸手去拿的账户（当面看得见）：挑拿起目标时让开，免得几个人抢同一件。拿不拿得到仍由 stow 核。只在有放着的候选时调。
+ * 同在一处的家里人这会儿正伸手去拿的货（当面看得见）：账户 → 他们合起来要拿几件。挑拿起目标时按剩下的算（一堆粮各舀各的，单件的锅罐让给先伸手的）；拿不拿得到仍由 stow 核。只在有放着的候选时调。
  * 阶段性简化（总纲 1.3.3）：只看同户成员，因为放着的货目前只有同户能互拿（reach.mjs#mayTakeFrom）；退场条件：开放非同户的公共拾取时改查「同处人物索引」，不退回扫全部活动表。
- * @param {WorkEngine} engine @param {object} state @param {string} id @returns {Set<string>}
+ * @param {WorkEngine} engine @param {object} state @param {string} id @returns {Map<string, bigint>}
  */
 export function pickingInPlace(engine, state, id) {
   const here = placeOf(engine, state, id);
   const direction = pickDirection(engine);
-  return new Set(householdOf(engine, state, id).members.filter((m) => m !== id && placeOf(engine, state, m) === here).flatMap((m) => {
+  /** @type {Map<string, bigint>} */
+  const out = new Map();
+  for (const m of householdOf(engine, state, id).members.filter((x) => x !== id && placeOf(engine, state, x) === here)) {
     const effects = readPath(state, engine.P.activities_effects(m));
-    return (Array.isArray(effects) ? effects : []).filter((e) => Object(e).op === 'stow' && Object(e).direction === direction).map((e) => String(Object(e).account));
-  }));
+    for (const e of Array.isArray(effects) ? effects : []) {
+      if (Object(e).op !== 'stow' || Object(e).direction !== direction) continue;
+      const account = String(Object(e).account);
+      out.set(account, (out.get(account) ?? 0n) + (qtyOf(Object(e).qty) ?? 0n));
+    }
+  }
+  return out;
 }
 
 /** 这张单对本人还作数：open、未到期、别人挂的、公开或定向给本人。 @param {WorkEngine} engine @param {object} state @param {string} id @param {string} offer @param {number} at @returns {boolean} */
@@ -141,10 +148,10 @@ function craftStep(engine, state, id, o, recipe, courses, at) {
     const step = (/** @type {Array<Record<string, unknown>>} */ effects) => ({ offer: o.id, effects, minutes: spot.minutes + cost.minutes + back + (short === undefined ? 0 : Number(stow)), give: o.give, seq: o.seq });
     if (short !== undefined) {
       const lying = pool.filter((a) => a.item === short.item && lotSpot(engine, state, a.account) !== null);
-      const reached = lying.length === 0 ? new Set() : pickingInPlace(engine, state, id);
-      const from = lying.find((a) => !reached.has(a.account));
+      const reached = lying.length === 0 ? new Map() : pickingInPlace(engine, state, id);
+      const from = lying.map((a) => ({ account: a.account, rem: a.balance - (reached.get(a.account) ?? 0n) })).find((a) => a.rem > 0n);
       if (from === undefined) return null;
-      const qty = countNumber(minQty(from.balance, readQty(String(short.qty), 'recipe input qty') - countOf(carried, short.item)));
+      const qty = countNumber(minQty(from.rem, readQty(String(short.qty), 'recipe input qty') - countOf(carried, short.item)));
       return step([{ op: 'stow', actor: id, account: from.account, qty, direction: pickDirection(engine) }, { op: 'time', minutes: Number(stow) }]);
     }
     if (away) return step([{ op: 'walk', actor: id, place: spot.place }]);
@@ -331,11 +338,11 @@ function batchStep(engine, state, id, recipe) {
       for (const item of items) {
         const short = BigInt(qty) - countOf(carried, item);
         const lying = pool.filter((a) => a.item === item && lotSpot(engine, state, a.account) !== null);
-        const reached = lying.length === 0 ? new Set() : pickingInPlace(engine, state, id);
-        const stored = lying.find((a) => !reached.has(a.account));
+        const reached = lying.length === 0 ? new Map() : pickingInPlace(engine, state, id);
+        const stored = lying.map((a) => ({ account: a.account, rem: a.balance - (reached.get(a.account) ?? 0n) })).find((a) => a.rem > 0n);
         if (stored !== undefined) {
           const { minutes } = Object(ruleValue(engine.docData, 'social', 'stow'));
-          return [{ op: 'stow', actor: id, account: stored.account, qty: countNumber(minQty(stored.balance, short)), direction: pickDirection(engine) }, { op: 'time', minutes: Number(minutes) }];
+          return [{ op: 'stow', actor: id, account: stored.account, qty: countNumber(minQty(stored.rem, short)), direction: pickDirection(engine) }, { op: 'time', minutes: Number(minutes) }];
         }
         const from = sourcesOf(engine, state, id, town, item)[0];
         if (from === undefined) continue;

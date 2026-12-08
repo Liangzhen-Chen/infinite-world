@@ -178,8 +178,8 @@ function stepsFor(engine, state, id, known, courses, c, hand, chain, weight) {
   // 先拿一件自家放着的空容器再去：同一套算法，多一步的分钟，多装一件容器的量；拿了之后去哪儿到时再定。
   const { minutes } = Object(ruleValue(engine.docData, 'social', 'stow'));
   const lying = hand.filter((account) => lotSpot(engine, state, account) !== null);
-  const reached = lying.length === 0 ? new Set() : pickingInPlace(engine, state, id);
-  const withVessel = lying.filter((account) => !reached.has(account)).flatMap((account) => {
+  const reached = lying.length === 0 ? new Map() : pickingInPlace(engine, state, id);
+  const withVessel = lying.filter((account) => leftOf(engine, state, account, reached) > 0n).flatMap((account) => {
     const vessel = vesselOf(engine, state, account);
     if (vessel === null) return [];
     return trips(Number(minutes), (d) => {
@@ -579,13 +579,13 @@ function sellTrip(engine, state, id, at, market, orders, courses, known, chain) 
   if (home !== null && placeOf(engine, state, id) !== home) return possible(() => walkMinutes(engine, state, id, home)) === null ? null : [{ op: 'walk', actor: id, place: home }];
   for (const g of open) {
     const lying = hand.filter((a) => a.resource === g.resource && a.spot !== null);
-    const reached = lying.length === 0 ? new Set() : pickingInPlace(engine, state, id);
-    const stored = lying.find((a) => !reached.has(a.account));
+    const reached = lying.length === 0 ? new Map() : pickingInPlace(engine, state, id);
+    const stored = lying.map((a) => ({ account: a.account, rem: a.balance - (reached.get(a.account) ?? 0n) })).find((a) => a.rem > 0n);
     if (stored === undefined) continue;
     const { minutes } = Object(ruleValue(engine.docData, 'social', 'stow'));
     const item = String(physicalItemOf(engine, g.resource));
     const massKg = Number(dim(engine, state, kindOfEntity(engine, state, item), item, 'massKg').value);
-    const qty = unslowedPieces(engine, state, id, massKg, countNumber(minQty(g.spare, stored.balance)));
+    const qty = unslowedPieces(engine, state, id, massKg, countNumber(minQty(g.spare, stored.rem)));
     if (qty < 1) continue;
     return [{ op: 'stow', actor: id, account: stored.account, qty, direction: pickDirection(engine) }, { op: 'time', minutes: Number(minutes) }];
   }
@@ -643,8 +643,8 @@ function fillFirst(engine, state, id, known, courses, chain, market) {
     const hand = atHand(engine, state, id).map((account) => ({ account, spot: lotSpot(engine, state, account), vessel: vesselOf(engine, state, account) }));
     if (hand.some((a) => a.vessel !== null && a.spot === null)) continue;
     const lying = hand.filter((a) => a.spot !== null && a.vessel !== null);
-    const reached = lying.length === 0 ? new Set() : pickingInPlace(engine, state, id);
-    const spare = lying.find((a) => !reached.has(a.account) && [...points.filter((p) => chain.includes(p.place)), ...away].some((p) => vesselHolds(engine, state, Object(a.vessel), p.d) > 0));
+    const reached = lying.length === 0 ? new Map() : pickingInPlace(engine, state, id);
+    const spare = lying.find((a) => leftOf(engine, state, a.account, reached) > 0n && [...points.filter((p) => chain.includes(p.place)), ...away].some((p) => vesselHolds(engine, state, Object(a.vessel), p.d) > 0));
     if (spare === undefined) continue;
     return [{ op: 'stow', actor: id, account: spare.account, qty: 1, direction: pickDirection(engine) }, { op: 'time', minutes: Number(minutes) }];
   }
@@ -661,15 +661,21 @@ function carriedCovers(engine, state, id, c, minutes) {
   return covered !== null && covered >= minutes;
 }
 
+/** 账户此刻的余额（没有即 0）。 @param {MindEngine} engine @param {object} state @param {string} account @returns {bigint} */
+const balanceIn = (engine, state, account) => accountsOf(engine, state, parseAccount(engine, account).holder).find((a) => a.account === account)?.balance ?? 0n;
+
+/** 除掉家里人正伸手拿的，这个账户还剩几件可拿。 @param {MindEngine} engine @param {object} state @param {string} account @param {ReadonlyMap<string, bigint>} reached @returns {bigint} */
+const leftOf = (engine, state, account, reached) => balanceIn(engine, state, account) - (reached.get(account) ?? 0n);
+
 /** 够得着的、拿一件起来就带得走能补这条需要的东西的容器账户（带什么与 stow 拿起同一判）。 @param {MindEngine} engine @param {object} state @param {string} id @param {string} need @returns {string | undefined} */
 function filledVessel(engine, state, id, need) {
   const lying = atHand(engine, state, id).filter((account) => withinReach(engine, state, id, account));
-  const reached = lying.length === 0 ? new Set() : pickingInPlace(engine, state, id);
+  const reached = lying.length === 0 ? new Map() : pickingInPlace(engine, state, id);
   return lying.find((account) => {
-    const vessel = !reached.has(account) ? vesselOf(engine, state, account) : null;
+    const vessel = leftOf(engine, state, account, reached) > 0n ? vesselOf(engine, state, account) : null;
     if (vessel === null) return false;
     const { holder } = parseAccount(engine, account);
-    const balance = accountsOf(engine, state, holder).find((a) => a.account === account)?.balance ?? 0n;
+    const balance = balanceIn(engine, state, account);
     const held = vesselContents(engine, state, { holder, account, balance, qty: 1n, instance: isPiece(engine, account) ? vessel.id : null });
     return [...held.keys()].some((product) => supplies(engine, state, id, product, need));
   });
