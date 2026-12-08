@@ -19,7 +19,7 @@
 // 缺件与备货（李白 12-03 城乡回流①）：缺着器物（trade-mind.mjs#lacksOf）又没有感觉到的需要时，集日去市集挂求购单；有手艺的人集日去市集看看，
 //   见到的求购记在 minds.<本人>.orders，照它备货（work-mind.mjs），集日带去应单。吃喝睡永远排在前面。
 // 只有开局安置的居民有这份记录；玩家的化身由玩家拿主意，没有记录，不按“是不是玩家”分支。代码不认任何动作、物品、地点、需要或材料代号。
-import { canonical, kindOfEntity, readPath, writePath, deleteMatch, matchPaths } from '../../kernel/storage.mjs';
+import { canonical, kindOfEntity, readPath, writePath, deleteMatch } from '../../kernel/storage.mjs';
 import { dueBy, firstDue } from '../../kernel/scheduler.mjs';
 import { runTransaction, startActivity } from '../../kernel/transaction.mjs';
 import { clone } from '../../kernel/bytes.mjs';
@@ -33,7 +33,7 @@ import { accountsOf, isPiece, isSpendable, lotSpot, openAccount, parseAccount, p
 import { governorOf } from '../polity/govern.mjs';
 import { placeChainOf, placeOf } from '../place/zone.mjs';
 import { atHand, withinReach } from '../place/reach.mjs';
-import { hasCraft, jobStands, ordersSeen, pickDirection, supplyStep, workStep } from './work-mind.mjs';
+import { hasCraft, jobStands, ordersSeen, pickDirection, pickingInPlace, supplyStep, workStep } from './work-mind.mjs';
 import { drawHere, drawnAt, drawnHidden, drawnRoom, drawnVisible, sourceHere, vesselContents, vesselHolds, vesselOf } from '../place/resource-field.mjs';
 import { holdingsOf } from '../social/holdings.mjs';
 import { minutesToReach, needCourses } from '../status/need.mjs';
@@ -177,8 +177,9 @@ function stepsFor(engine, state, id, known, courses, c, hand, chain, weight) {
   if (go.length === 0) return [];
   // 先拿一件自家放着的空容器再去：同一套算法，多一步的分钟，多装一件容器的量；拿了之后去哪儿到时再定。
   const { minutes } = Object(ruleValue(engine.docData, 'social', 'stow'));
-  const reached = pickingInPlace(engine, state, id);
-  const withVessel = hand.filter((account) => lotSpot(engine, state, account) !== null && !reached.has(account)).flatMap((account) => {
+  const lying = hand.filter((account) => lotSpot(engine, state, account) !== null);
+  const reached = lying.length === 0 ? new Set() : pickingInPlace(engine, state, id);
+  const withVessel = lying.filter((account) => !reached.has(account)).flatMap((account) => {
     const vessel = vesselOf(engine, state, account);
     if (vessel === null) return [];
     return trips(Number(minutes), (d) => {
@@ -576,9 +577,10 @@ function sellTrip(engine, state, id, at, market, orders, courses, known, chain) 
   const home = homePlaceOf(engine, state, id);
   // 余粮放在住处、人在外头：先回去取（没有常住处的人没处可取，跳过）。
   if (home !== null && placeOf(engine, state, id) !== home) return possible(() => walkMinutes(engine, state, id, home)) === null ? null : [{ op: 'walk', actor: id, place: home }];
-  const reached = pickingInPlace(engine, state, id);
   for (const g of open) {
-    const stored = hand.find((a) => a.resource === g.resource && a.spot !== null && !reached.has(a.account));
+    const lying = hand.filter((a) => a.resource === g.resource && a.spot !== null);
+    const reached = lying.length === 0 ? new Set() : pickingInPlace(engine, state, id);
+    const stored = lying.find((a) => !reached.has(a.account));
     if (stored === undefined) continue;
     const { minutes } = Object(ruleValue(engine.docData, 'social', 'stow'));
     const item = String(physicalItemOf(engine, g.resource));
@@ -640,25 +642,13 @@ function fillFirst(engine, state, id, known, courses, chain, market) {
     if (to !== undefined) return [{ op: 'walk', actor: id, place: to.place }];
     const hand = atHand(engine, state, id).map((account) => ({ account, spot: lotSpot(engine, state, account), vessel: vesselOf(engine, state, account) }));
     if (hand.some((a) => a.vessel !== null && a.spot === null)) continue;
-    const reached = pickingInPlace(engine, state, id);
-    const spare = hand.find((a) => a.spot !== null && a.vessel !== null && !reached.has(a.account) && [...points.filter((p) => chain.includes(p.place)), ...away].some((p) => vesselHolds(engine, state, a.vessel, p.d) > 0));
+    const lying = hand.filter((a) => a.spot !== null && a.vessel !== null);
+    const reached = lying.length === 0 ? new Set() : pickingInPlace(engine, state, id);
+    const spare = lying.find((a) => !reached.has(a.account) && [...points.filter((p) => chain.includes(p.place)), ...away].some((p) => vesselHolds(engine, state, Object(a.vessel), p.d) > 0));
     if (spare === undefined) continue;
     return [{ op: 'stow', actor: id, account: spare.account, qty: 1, direction: pickDirection(engine) }, { op: 'time', minutes: Number(minutes) }];
   }
   return null;
-}
-
-/**
- * 同在一处的别人这会儿正伸手去拿的账户（当面看得见）：挑拿起目标时让开，免得几个人抢同一件。拿不拿得到仍由 stow 核。
- * @param {MindEngine} engine @param {object} state @param {string} id @returns {Set<string>}
- */
-function pickingInPlace(engine, state, id) {
-  const here = placeOf(engine, state, id);
-  const direction = pickDirection(engine);
-  return new Set(matchPaths(engine, state, engine.P.activities_effects(id).pattern, {}).flatMap(({ keys, value }) => {
-    const picks = keys[0] === id || !Array.isArray(value) ? [] : value.filter((e) => Object(e).op === 'stow' && Object(e).direction === direction);
-    return picks.length > 0 && placeOf(engine, state, keys[0]) === here ? picks.map((e) => String(Object(e).account)) : [];
-  }));
 }
 
 /** 身上带着的能把这条需要往后顶多少分钟，够不够 minutes。 @param {MindEngine} engine @param {object} state @param {string} id @param {Course} c @param {number} minutes @returns {boolean} */
@@ -673,9 +663,10 @@ function carriedCovers(engine, state, id, c, minutes) {
 
 /** 够得着的、拿一件起来就带得走能补这条需要的东西的容器账户（带什么与 stow 拿起同一判）。 @param {MindEngine} engine @param {object} state @param {string} id @param {string} need @returns {string | undefined} */
 function filledVessel(engine, state, id, need) {
-  const reached = pickingInPlace(engine, state, id);
-  return atHand(engine, state, id).find((account) => {
-    const vessel = !reached.has(account) && withinReach(engine, state, id, account) ? vesselOf(engine, state, account) : null;
+  const lying = atHand(engine, state, id).filter((account) => withinReach(engine, state, id, account));
+  const reached = lying.length === 0 ? new Set() : pickingInPlace(engine, state, id);
+  return lying.find((account) => {
+    const vessel = !reached.has(account) ? vesselOf(engine, state, account) : null;
     if (vessel === null) return false;
     const { holder } = parseAccount(engine, account);
     const balance = accountsOf(engine, state, holder).find((a) => a.account === account)?.balance ?? 0n;
