@@ -9,7 +9,7 @@ import { readPath } from '../../server-plugin/kernel/storage.mjs';
 import { decide } from '../../server-plugin/rules/act/mind.mjs';
 import { pickDirection } from '../../server-plugin/rules/act/work-mind.mjs';
 import { reconcileBids } from '../../server-plugin/rules/economy/trade-mind.mjs';
-import { marketOf } from '../../server-plugin/rules/economy/surplus.mjs';
+import { marketDay, marketOf } from '../../server-plugin/rules/economy/surplus.mjs';
 import { lotSpot, post } from '../../server-plugin/rules/economy/ledger.mjs';
 import { pantryOf } from '../../server-plugin/rules/economy/surplus.mjs';
 import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
@@ -40,13 +40,15 @@ const deficit = (g, id, status, value) => tx(g, (t) => {
   setSeverity(g.engine, g.state, id, status, BigInt(Math.round(value * 1e8)), t);
 });
 /** 第 5 天（集日）早上，一个此刻在自己住处、手上没事、有钱、能走到本聚落市集的人。 */
+/** 此刻在自己住处、手上没事、有钱、能走到本聚落市集，且合 accept 的人（pick 与开集前挑人同一组前提）。 */
+const ready = (g, r, accept) => {
+  const market = marketOf(g.engine, g.state, r);
+  return readPath(g.state, g.engine.P.activities_due(r)) === undefined && coins(g, r) > 0 && market !== null
+    && placeOf(g.engine, g.state, r) === rowsOf(g)[r].homePlace && placeOf(g.engine, g.state, r) !== market && accept(r, market);
+};
 function pick(g, residents, accept) {
   assert.equal(g.advance(5 * 1440 + 420 - now(g)).ok, true);
-  const fits = (r) => {
-    const market = marketOf(g.engine, g.state, r);
-    return readPath(g.state, g.engine.P.activities_due(r)) === undefined && coins(g, r) > 0 && market !== null
-      && placeOf(g.engine, g.state, r) === rowsOf(g)[r].homePlace && placeOf(g.engine, g.state, r) !== market && accept(r, market);
-  };
+  const fits = (r) => ready(g, r, accept);
   // 手上没事的人随时刻变：集日白天里每十分钟看一次。
   let id = residents.find(fits);
   while (id === undefined && now(g) < 5 * 1440 + 960) {
@@ -84,11 +86,15 @@ test('重度饥饿、口渴正常、手上有钱的人仍会出门去市集买�
 /** 新开一局：手上没钱、只缺储备的农庄居民（补不了又没钱，唯一的路是挑余货去卖）；拿主意后够走一趟单程的时间里到没到过市集。 */
 async function brokeSellerReaches(tag, reserve) {
   const { g, residents } = await open(tag);
+  // 挑人时机（李白 12-08 裁定方案丁；亮圳 11-30 19:56 授权改准过时前提、不降门槛、不动断言）：首个集日开集前 1 分钟，按与 pick 完全相同的前提（ready）挑人。
+  // 开集那一刻居民按 marketDay.next 被叫醒（mind.mjs），合条件的农户同时出门赶集；开集后再挑只剩扑空回家的人（云机实证 F:/dnd-tmp/line6-diag-99da85811/）。
+  assert.equal(g.advance(marketDay(g.engine, 0).next - 1 - now(g)).ok, true);
   // 身上没背水和粮的人（背满了就拿不起余货，看不出守卫）。
-  const id = pick(g, residents, (r) => townOf(g, r) !== 'org_town_bs' && pantryOf(g.engine, g.state, r, now(g)).spare('res_oats') > 0
+  const id = residents.find((who) => ready(g, who, (r) => townOf(g, r) !== 'org_town_bs' && pantryOf(g.engine, g.state, r, now(g)).spare('res_oats') > 0
     // 前提：全户没有这样货的扑空记录（有的话按规矩不挑去卖；扑空记在主观知情库 knowing.<本人>.<市集>.stall，李白 12-07 线 6 迁入）。
     && householdOf(g.engine, g.state, r).members.every((m) => Object.values(g.state.knowing?.[m] ?? {}).every((f) => f.stall?.v?.res_oats === undefined))
-    && !accountsOf(g.engine, g.state, r).some((x) => ['res_water', 'res_oats'].includes(x.resource) && x.balance > 0));
+    && !accountsOf(g.engine, g.state, r).some((x) => ['res_water', 'res_oats'].includes(x.resource) && x.balance > 0)));
+  assert.ok(id, '前提：找得到这样的人');
   const market = marketOf(g.engine, g.state, id);
   tx(g, (t) => {
     for (const a of accountsOf(g.engine, g.state, id).filter((x) => x.resource.startsWith('res_coin') && x.balance > 0)) {
@@ -98,6 +104,8 @@ async function brokeSellerReaches(tag, reserve) {
   for (const status of ['status_hungry', 'status_salt_deficit', 'status_sleepy', 'status_thirsty']) deficit(g, id, status, 0);
   deficit(g, id, 'status_starving', reserve);
   const minutes = walkMinutes(g.engine, g.state, id, market) + 60;
+  // 跨入开集那一分钟，照原口径本人拿一次主意，再按 5 分钟步进看走没走到市集。
+  assert.equal(g.advance(1).ok, true);
   decide(g.engine, g.state, id, now(g));
   for (let passed = 0; passed < minutes; passed += 5) {
     assert.equal(g.advance(5).ok, true);
