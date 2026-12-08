@@ -251,7 +251,7 @@ test('3. 余粮的人自发应单：同地两张单价不同的求购单，卖�
   assert.equal(worth(g, first.place).value.value, sofar.reduce((n, r) => n + r.legs[0].qty, 0) / sofar.reduce((n, r) => n + r.legs[1].qty, 0), '估值 = 真实成交的 钱 ÷ 件（同处成交量加权）');
   if (sofar.length >= 2 && sofar[1].atMinute === first.atMinute) assert.ok(sofar[1].legs[0].qty * first.legs[1].qty <= first.legs[0].qty * sofar[1].legs[1].qty, '同一刻连卖两笔：先卖每件出价高的');
   // 第二笔（另一个买方或同一买方再买）：估值按窗口内成交量加权，随成交变动。
-  until(g, () => tradeRecords(g.engine, g.state).length >= 2, 3 * 1440, 10);
+  until(g, () => { stay(g, [b1, b2, seller]); return tradeRecords(g.engine, g.state).length >= 2; }, 3 * 1440, 10);
   const recs = tradeRecords(g.engine, g.state).filter((r) => r.place === first.place);
   const paid = recs.reduce((n, r) => n + r.legs[0].qty, 0);
   const got = recs.reduce((n, r) => n + r.legs[1].qty, 0);

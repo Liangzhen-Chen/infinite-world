@@ -140,7 +140,7 @@ async function leaving(tag, water) {
   give(g, who, OATS, 1000);
   tx(g, (t) => writePath(g.state, g.engine.P.minds_demand(who), market, t));
   const thirst = needCourses(g.engine, g.state, who, now(g)).find((c) => c.row.status === 'status_thirsty');
-  severity(g, who, 'status_thirsty', (Number(perceivedAt8(g.engine, g.state, who, thirst.row)) / 1e8) * 0.999);
+  severity(g, who, 'status_thirsty', (Number(perceivedAt8(g.engine, g.state, who, thirst.row)) / 1e8) * 0.98);
   return { g, who, market };
 }
 const first = (g, who) => g.state.activities?.[who]?.effects?.[0] ?? {};
