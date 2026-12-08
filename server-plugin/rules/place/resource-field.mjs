@@ -283,6 +283,7 @@ function drawnMatters(engine) {
     if (typeof code !== 'string') continue;
     const m = Object(vocabEntry(engine, MATTER_FAMILY, code));
     if (m.needsContainer === false) continue;
+    /** @type {{needsContainer: true, needsHolds: boolean, needsSealed: boolean}} */
     const matter = { needsContainer: true, needsHolds: m.needsHolds === true, needsSealed: m.needsSealed === true };
     matters.set(`${matter.needsHolds}/${matter.needsSealed}`, matter);
   }

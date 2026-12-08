@@ -70,9 +70,9 @@ function until(g, pred, limit, step = 30) {
 const ceil = (a, b) => (a + b - 1n) / b;
 
 const PUBLIC = 'bld_well_bs';
-/** 前提：用真实 move 原语把买方留在公共地点（走在路上的不打断），好碰得到外户。 */
-const stay = (g, ids) => {
-  for (const id of ids) if (placeOf(g.engine, g.state, id) !== PUBLIC && g.state.activities?.[id]?.effects?.[0]?.op !== 'walk') ok(g.submitProposal({ effects: [{ op: 'move', subject: id, to: PUBLIC }] }));
+/** 前提（李白线 11 第 1 轮裁定，line11-r1-ruling.md）：只维持碰面的空间前提，手上没事的参与者用真实 move 原语挪回碰头地点。 */
+const stay = (g, ids, to = PUBLIC) => {
+  for (const id of ids) if (g.state.activities?.[id] === undefined && placeOf(g.engine, g.state, id) !== to) ok(g.submitProposal({ effects: [{ op: 'move', subject: id, to }] }));
 };
 
 /** 本人的安全边际天数（10⁸ 定点）：规则表 sellBuffer 的属性区间线性映射到天数区间。 */
@@ -246,7 +246,7 @@ test('3. 余粮的人自发应单：同地两张单价不同的求购单，卖�
   assert.equal(worth(g, first.place).value.value, sofar.reduce((n, r) => n + r.legs[0].qty, 0) / sofar.reduce((n, r) => n + r.legs[1].qty, 0), '估值 = 真实成交的 钱 ÷ 件（同处成交量加权）');
   if (sofar.length >= 2 && sofar[1].atMinute === first.atMinute) assert.ok(sofar[1].legs[0].qty * first.legs[1].qty <= first.legs[0].qty * sofar[1].legs[1].qty, '同一刻连卖两笔：先卖每件出价高的');
   // 第二笔（另一个买方或同一买方再买）：估值按窗口内成交量加权，随成交变动。
-  until(g, () => { stay(g, [b1, b2, seller]); return tradeRecords(g.engine, g.state).length >= 2; }, 3 * 1440, 10);
+  until(g, () => { stay(g, [b1, b2, seller], first.place); return tradeRecords(g.engine, g.state).length >= 2; }, 3 * 1440, 10);
   const recs = tradeRecords(g.engine, g.state).filter((r) => r.place === first.place);
   const paid = recs.reduce((n, r) => n + r.legs[0].qty, 0);
   const got = recs.reduce((n, r) => n + r.legs[1].qty, 0);

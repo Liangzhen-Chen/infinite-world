@@ -3,10 +3,11 @@
 // 手算：锅 1.5 kg、陶罐 0.6 kg、水 1 件 1 g；锅装 3000 件、罐装 1500 件。
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
+import { runTransaction, startActivity } from '../../server-plugin/kernel/transaction.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { writePath } from '../../server-plugin/kernel/storage.mjs';
 import { decide } from '../../server-plugin/rules/act/mind.mjs';
+import { putAway } from '../../server-plugin/rules/place/stow.mjs';
 import { lotSpot, openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { householdOf, marketOf } from '../../server-plugin/rules/economy/surplus.mjs';
@@ -35,11 +36,11 @@ const tx = (g, f) => { const r = runTransaction(g.engine, g.state, f); assert.eq
 
 const open = async (tag) => { const root = testTempRoot(tag); ROOTS.push(root); return openWorld(root); };
 /** 开局挑一个在自己住处、手上没事、家里放着锅罐的居民；一锅两罐拿上身，各条需要清零。 */
-async function boot(tag) {
+async function boot(tag, accept = (/** @type {any} */ _g, /** @type {string} */ _r) => true) {
   const { g, residents } = await open(tag);
   const stored = (r, resource) => atHand(g.engine, g.state, r).filter((x) => x.includes(`/${resource}/`) && !x.startsWith(`${r}/`));
   const who = residents.find((r) => g.state.activities?.[r] === undefined && placeOf(g.engine, g.state, r) === rowsOf(g)[r].homePlace
-    && householdOf(g.engine, g.state, r).house !== null && stored(r, POT).length > 0 && stored(r, JAR).length > 0 && marketOf(g.engine, g.state, r) !== null);
+    && householdOf(g.engine, g.state, r).house !== null && stored(r, POT).length > 0 && stored(r, JAR).length > 0 && marketOf(g.engine, g.state, r) !== null && accept(g, r));
   assert.ok(who, '前提：找得到这样的居民');
   const house = householdOf(g.engine, g.state, who).house;
   for (const account of [...stored(who, POT), ...stored(who, JAR)]) {
@@ -164,6 +165,32 @@ test('缺水而家里有盛着水的容器：先提盛水的那件（不是账�
   assert.equal(g.advance(1).ok, true);
   assert.equal(onBody(g, who, WATER), 1000);
   assert.deepEqual([first(g, who).op, first(g, who).place], ['walk', market]);
+});
+
+/** 同户、同在一处、手上没事的另一个人。 */
+const mateOf = (g, who) => householdOf(g.engine, g.state, who).members.find((m) => m !== who && g.state.activities?.[m] === undefined && placeOf(g.engine, g.state, m) === placeOf(g.engine, g.state, who));
+
+test('同屋的人正伸手拿的那件让开：缺水的人不跟着去抢家里盛水的锅', async () => {
+  const { g, who, house } = await boot('home-stow-reached-', (w, r) => mateOf(w, r) !== undefined);
+  give(g, who, WATER, 1000);
+  // 经生产的安顿写法把锅罐连水交给家户（不过时间）。
+  for (const resource of [POT, JAR]) {
+    for (const a of lots(g, who, resource)) tx(g, (t) => putAway(g.engine, g.state, { actor: who, account: a.account, qty: BigInt(a.balance), owner: house })(t));
+  }
+  const pot = lots(g, house, POT).find((a) => lotSpot(g.engine, g.state, a.account) !== null).account;
+  assert.equal(downAt(g, house, WATER, placeOf(g.engine, g.state, who)), 1000, '前提：水在家户的锅里');
+  const mate = mateOf(g, who);
+  assert.equal(startActivity(g.engine, g.state, { actor: mate, effects: [{ op: 'stow', actor: mate, account: pot, qty: 1, direction: 'stowdir_pick' }, { op: 'time', minutes: 1 }] }, mate).ok, true);
+  const market = marketOf(g.engine, g.state, who);
+  give(g, who, OATS, 1000);
+  tx(g, (t) => writePath(g.state, g.engine.P.minds_demand(who), market, t));
+  const thirst = needCourses(g.engine, g.state, who, now(g)).find((c) => c.row.status === 'status_thirsty');
+  const trip = walkMinutes(g.engine, g.state, who, market);
+  assert.ok(trip >= 2, `前提：去程 ${trip} 分钟`);
+  severity(g, who, 'status_thirsty', Number(perceivedAt8(g.engine, g.state, who, thirst.row) - (thirst.awake * BigInt(trip)) / 1440n) / 1e8);
+  decide(g.engine, g.state, who, now(g));
+  assert.equal(first(g, who).op, 'stow', `缺水，要先提一件容器：${JSON.stringify(first(g, who))}`);
+  assert.notEqual(first(g, who).account, pot, '同屋的人正在拿这口锅，换一件');
 });
 
 test('背着锅罐和水挑不动余粮的人：放下以后接着就拿起粮去卖', async () => {
