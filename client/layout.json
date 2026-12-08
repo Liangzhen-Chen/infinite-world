@@ -52,6 +52,6 @@
   {"block": "uitok_blk_save", "kind": "save", "slotToken": "uitok_fld_slot", "slots": [1, 2, 3],
    "buttons": {"save": "uitok_btn_save", "load": "uitok_btn_load", "export": "uitok_btn_export", "import": "uitok_btn_import"},
    "exportName": {"prefix": "if-save-slot-", "suffix": ".json"}},
-  {"block": "uitok_blk_log", "kind": "log"}
+  {"block": "uitok_blk_log", "kind": "log", "keep": 200}
  ]
 }
