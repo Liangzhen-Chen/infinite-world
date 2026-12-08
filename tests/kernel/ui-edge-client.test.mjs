@@ -24,7 +24,9 @@ async function mount(views, ongoing = 0) {
   const page = await browser.newPage();
   await page.route(`${ORIGIN}**`, (route) => {
     const name = route.request().url().slice(ORIGIN.length);
-    return name === '' ? route.fulfill({ contentType: 'text/html', body: '<!doctype html><meta charset="utf-8"><body></body>' }) : route.fulfill({ contentType: 'text/javascript', body: source(name) });
+    if (name === '') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><meta charset="utf-8"><body></body>' });
+    // 页头图标之类的静态资源与行为无关。
+    return name.endsWith('.mjs') ? route.fulfill({ contentType: 'text/javascript', body: source(name) }) : route.fulfill({ status: 404 });
   });
   await page.goto(ORIGIN);
   await page.evaluate(async ({ layout, menus, going }) => {
