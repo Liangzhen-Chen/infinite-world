@@ -50,7 +50,7 @@ import { walkMinutes } from '../travel/walk.mjs';
 import { unslowedPieces } from '../travel/trip.mjs';
 import { openBook } from '../economy/offers.mjs';
 import { putAway } from '../place/stow.mjs';
-import { buyFromAsks, goodsSpare, hasMedium, isMedium, lacksOf, needsToBuy, reconcileAsks, reconcileBids, sellSurplus, stallsOf, tradedAt } from '../economy/trade-mind.mjs';
+import { buyFromAsks, goodsSpare, hasMedium, isMedium, lacksOf, needsToBuy, reconcileAsks, reconcileBids, sellSurplus, stallsOf, tradedAt, withoutFree } from '../economy/trade-mind.mjs';
 import { homeGoods, householdOf, householdView, marketDay, marketOf, meetAtHome, pantryOf, reportedCourses } from '../economy/surplus.mjs';
 
 /** @typedef {import('../status/ingest.mjs').IngestEngine & import('../status/sleep.mjs').SleepEngine & import('../travel/walk.mjs').WalkEngine} MindEngine */
@@ -293,7 +293,8 @@ function decideOnce(engine, state, id, at, bank) {
   const lacksHere = market !== null && atPlace === market ? lacks : [];
   // 补不了的：同地有合适的卖单就买下，买到了从头再想（手边有了就吃上）。求购单在选定这一刻做什么之后再对账（见下）。
   // 自己补不了的，加上家里没钱的人缺着、全户又没有的（同户代买）。
-  const toBuy = withDependents(engine, state, id, at, courses, known, unmet);
+  // 记得哪儿能白取的（如没枯的井里的水）不花钱买、不挂求购，自己的与替家人的同一处筛（trade-mind.mjs#withoutFree）。
+  const toBuy = withoutFree(engine, state, id, at, withDependents(engine, state, id, at, courses, known, unmet), known);
   if (buyFromAsks(engine, state, id, at, toBuy, courses, known, events, lacksHere)) { bank.push(...events); return null; }
   ranked.sort((a, b) => better(a, b));
   // 缺钱：有补不了的需要而手上没有可出价的钱，这时也要拿余货换钱，不然永远感觉着、永远没钱（总纲 5.3 做工交换）。

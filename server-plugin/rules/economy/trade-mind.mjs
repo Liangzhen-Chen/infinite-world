@@ -338,16 +338,33 @@ function deadly(courses, c) {
 /** 记得的这几处取用点上本人认为白取得到的物品（认为已取空的不算，social/observer.mjs#believedDraws）。 @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {readonly string[]} places */
 const freeItems = (engine, state, id, at, places) => new Set(places.flatMap((p) => believedDraws(engine, state, id, p, at).map((d) => physicalItemOf(engine, d.product))));
 
+/** 记得的地方里能补这条需要的东西（按地点代号序第一处）；不知道即 undefined。求购选货（bidsFor）与白取判据同一处取。 @param {Record<string, Record<string, {item: string}>>} known @param {Course} c @returns {string | undefined} */
+const knownItemFor = (known, c) => {
+  const place = Object.keys(known).sort().find((p) => known[p][c.row.id] !== undefined);
+  return place === undefined ? undefined : known[place][c.row.id].item;
+};
+
 /**
- * 补不了的需要里，这趟赶集打算花钱买来解决的那些：选货、付款账户与出价（bidsFor）同一套，记得哪儿能白取的（如水）不算去买。
+ * 补不了的需要里去掉本人记得哪儿能白取到的（那处取用点本人还没认为已取空，social/observer.mjs#believedDraws）：这些不花钱买、不挂求购，
+ * 给自己补的与替家人补的（act/mind.mjs#withDependents）同一处判；记得的白取处都认为枯了，自然又算进要买的。不知道能补什么的不在此处筛。
+ * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {ReadonlyArray<Course>} unmet @param {Record<string, Record<string, {item: string}>>} known @returns {Course[]}
+ */
+export function withoutFree(engine, state, id, at, unmet, known) {
+  const free = freeItems(engine, state, id, at, Object.keys(known));
+  return unmet.filter((c) => {
+    const item = knownItemFor(known, c);
+    return item === undefined || !free.has(item);
+  });
+}
+
+/**
+ * 补不了的需要里，这趟赶集打算花钱买来解决的那些：选货、付款账户与出价（bidsFor）同一套，记得哪儿能白取的（如水）不算去买（withoutFree）。
  * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {ReadonlyArray<Course>} unmet @param {ReadonlyArray<Course>} courses @param {Record<string, Record<string, {item: string}>>} known @returns {Course[]}
  */
 export function needsToBuy(engine, state, id, unmet, courses, known) {
-  const free = freeItems(engine, state, id, clockMinute(engine, state), Object.keys(known));
-  return unmet.filter((c) => {
-    const place = Object.keys(known).sort().find((p) => known[p][c.row.id] !== undefined);
-    if (place === undefined || free.has(known[place][c.row.id].item)) return false;
-    const item = known[place][c.row.id].item;
+  return withoutFree(engine, state, id, clockMinute(engine, state), unmet, known).filter((c) => {
+    const item = knownItemFor(known, c);
+    if (item === undefined) return false;
     const resource = readable(() => resourceOfItem(engine, item));
     return resource !== null && pieceRelief(engine, state, id, item, c) > 0n && payingAccount(engine, state, id, resource) !== null;
   });

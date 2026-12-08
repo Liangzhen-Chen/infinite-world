@@ -8,7 +8,7 @@ import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { saveSlot, loadSlot, replay_apply } from '../../server-plugin/index.mjs';
 import { ASPECT, TALK, VIA, learn, recall, tell, witness } from '../../server-plugin/rules/social/knowing.mjs';
-import { believedEmpty, knownPlaces, observe, priceBeliefs } from '../../server-plugin/rules/social/observer.mjs';
+import { believedEmpty, commonKnowledge, knownPlaces, observe, priceBeliefs } from '../../server-plugin/rules/social/observer.mjs';
 import { supplyStep } from '../../server-plugin/rules/act/work-mind.mjs';
 import { growthTick } from '../../server-plugin/rules/place/regrowth.mjs';
 import { householdOf, householdView, marketOf, meetAtHome, selfReport } from '../../server-plugin/rules/economy/surplus.mjs';
@@ -19,6 +19,9 @@ import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
 import { openWorld, townOf } from '../support/alive1-world.mjs';
 import { accountsOf, postStockTake, stockTakeAvailable } from '../support/ledger-num.mjs';
+import { decide } from '../../server-plugin/rules/act/mind.mjs';
+import { drawnAt } from '../../server-plugin/rules/place/resource-field.mjs';
+import { addStatus, setSeverity } from '../../server-plugin/rules/status/status.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 
 const ROOTS = [];
@@ -322,4 +325,48 @@ test('空市集：原来就记着“没人挂单”的地方，再到场不刷�
   });
   assert.deepEqual(recall(g.engine, g.state, stale, spot, ASPECT.market, t0 + 40)?.v, quiet, '更正了以为这处还有挂单的人');
   assert.equal(recall(g.engine, g.state, stranger, spot, ASPECT.market, t0 + 40), null, '没听说过的路人不被告知“这里没人卖货”');
+});
+
+test('记得哪儿能白取就不花钱买：家里人口渴、家里没水，家长记得井没枯，站在井边也不挂买水单；记得的出水处都枯了才挂（自己与替家人同一处筛）', async () => {
+  const { g, residents } = await openWorld(root('free-water-'));
+  const coins = (id) => accountsOf(g.engine, g.state, id).filter((a) => a.resource.startsWith('res_coin')).reduce((n, a) => n + a.balance, 0);
+  const sink = (holder, pred) => tx(g, (t) => {
+    for (const a of accountsOf(g.engine, g.state, holder).filter((x) => x.balance > 0 && pred(x))) post(g.engine, g.state, { legs: [{ account: a.account, delta: -a.balance }, { sink: 'sink_loss', resource: a.resource, qty: a.balance }], reason: 'verb_take' }, t);
+  });
+  const body = (who, thirst) => tx(g, (t) => {
+    for (const status of ['status_hungry', 'status_starving', 'status_thirsty', 'status_sleepy', 'status_salt_deficit']) {
+      if (g.state.statuses?.[who]?.[status] === undefined) addStatus(g.engine, g.state, who, status, status, t, now(g));
+      setSeverity(g.engine, g.state, who, status, status === 'status_thirsty' ? BigInt(Math.round(thirst * 1e8)) : 0n, t);
+    }
+  });
+  const payer = residents.find((r) => householdOf(g.engine, g.state, r).house !== null && coins(r) > 0 && townOf(g, r) === 'org_town_bs'
+    && householdOf(g.engine, g.state, r).members.some((m) => m !== r && residents.includes(m) && homeOf(g, m) === homeOf(g, r)));
+  assert.ok(payer !== undefined, '前提：白石镇有钱、家里还有别的居民的人');
+  const kin = String(householdOf(g.engine, g.state, payer).members.find((m) => m !== payer && residents.includes(m) && homeOf(g, m) === homeOf(g, payer)));
+  const house = String(householdOf(g.engine, g.state, payer).house);
+  const home = homeOf(g, payer);
+  // 家里人没钱、口渴；全户（家里放着的、各人随身的）一滴水都没有；家长自己不渴。
+  sink(kin, (a) => a.resource.startsWith('res_coin'));
+  for (const h of [house, ...householdOf(g.engine, g.state, payer).members]) sink(h, (a) => a.resource === 'res_water');
+  for (const m of householdOf(g.engine, g.state, payer).members) body(m, 0);
+  body(kin, 0.8);
+  for (const x of [payer, kin]) assert.equal(g.submitProposal({ effects: [{ op: 'move', subject: x, to: home }] }).ok, true);
+  tx(g, (t) => meetAtHome(g.engine, g.state, payer, now(g), true, t));
+  const waterBids = () => (g.state.tradeOffers?.offers ?? []).filter((o) => o.maker === payer && o.status === 'open' && o.want.resource === 'res_water');
+  // 家长到了井边：记得这口井没枯（站在井边照现看），不为家里人掏钱买水。
+  const well = 'bld_well_bs';
+  assert.equal(g.submitProposal({ effects: [{ op: 'move', subject: payer, to: well }] }).ok, true);
+  assert.equal(believedEmpty(g.engine, g.state, payer, well, Object(drawnAt(g.engine, g.state, well)[0]).stock, now(g)), false, '前提：井没枯');
+  decide(g.engine, g.state, payer, now(g));
+  assert.deepEqual(waterBids(), [], '记得哪儿能白取水，不挂买水单');
+  // 记得的出水处都枯了（亲眼看过是 0 件），走到市集：替口渴的家里人挂买水单。
+  tx(g, (t) => {
+    for (const p of commonKnowledge(g.engine, g.state, payer)) {
+      const draws = drawnAt(g.engine, g.state, p).filter((d) => d.product === 'res_water');
+      if (draws.length > 0) witness(g.engine, g.state, payer, p, ASPECT.stock, Object.fromEntries(draws.map((d) => [d.stock, '0'])), now(g), VIA.saw, false, t);
+    }
+  });
+  assert.equal(g.submitProposal({ effects: [{ op: 'move', subject: payer, to: String(marketOf(g.engine, g.state, payer)) }] }).ok, true);
+  decide(g.engine, g.state, payer, now(g));
+  assert.equal(waterBids().length, 1, '记得的白取处都枯了：替家里人挂一张买水单');
 });
