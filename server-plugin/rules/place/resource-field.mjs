@@ -273,17 +273,17 @@ function computeRoom(engine, state, holder, product, matter, skip) {
   return space.filter((s) => s.c.used || !spare.has(s.c.resource)).reduce((sum, s) => sum + minB(floorDivR(s.vol, piece.volumeSi), floorDivR(s.mass, piece.massSi)), 0n);
 }
 
-/** 要容器装的取出物态（stock_kind 族各条的 matter 去重）。 @param {StockEngine} engine @returns {Array<{needsContainer: true, needsHolds: boolean, needsSealed: boolean}>} */
+/** 要容器装的取出物态（stock_kind 族各条的 matter 去重）。 @param {StockEngine} engine @returns {Array<{needsContainer: boolean, needsHolds: boolean, needsSealed: boolean}>} */
 function drawnMatters(engine) {
   const entries = Object(Object(Object(engine.vocab).families)[KIND_FAMILY]).entries;
-  /** @type {Map<string, {needsContainer: true, needsHolds: boolean, needsSealed: boolean}>} */
+  /** @type {Map<string, {needsContainer: boolean, needsHolds: boolean, needsSealed: boolean}>} */
   const matters = new Map();
   for (const id of Object.keys(entries).sort(cmp)) {
     const code = Object(entries[id]).matter;
     if (typeof code !== 'string') continue;
     const m = Object(vocabEntry(engine, MATTER_FAMILY, code));
     if (m.needsContainer === false) continue;
-    const matter = { needsContainer: /** @type {const} */ (true), needsHolds: m.needsHolds === true, needsSealed: m.needsSealed === true };
+    const matter = { needsContainer: true, needsHolds: m.needsHolds === true, needsSealed: m.needsSealed === true };
     matters.set(`${matter.needsHolds}/${matter.needsSealed}`, matter);
   }
   return [...matters.values()];
