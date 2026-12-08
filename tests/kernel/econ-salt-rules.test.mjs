@@ -146,8 +146,11 @@ test('打水不绕远：记得的取用点只剩别的聚落里比市集还远�
   const water = json('material.json').rows[water1.material[0].materialRef];
   const diets = json('species.json').rows[bodyOf(g.engine, g.state, id).speciesId].diet;
   const taken = Math.max(...diets.map((d) => families.diet.entries[d].assimilation.bySubstance[water.substance] ?? families.diet.entries[d].assimilation.other));
+  // 整拍结算后不留 needSettled 记录，没有记录即结算到最近那个整拍（李白线 11 裁定，同 need.mjs#needCourses）。
+  const tick = JSON.parse(readFileSync(new URL('../../world/rules/tables/health.json', import.meta.url), 'utf8')).rows.find((r) => r.key === 'tickMinutes').value;
   const sipNow = () => {
-    const days = (now(g) - g.state.needSettled[id]) / 1440;
+    const settled = g.state.needSettled[id] ?? Math.floor(now(g) / tick) * tick;
+    const days = (now(g) - settled) / 1440;
     const need = severity(g, id, 'status_thirsty') * bodyView(g.engine, g.state, id).massKg.value * perKg + g.views.metabolismOf(id).water.base * days;
     return Math.floor(need / (water1.massKg * water.moisture * taken));
   };
