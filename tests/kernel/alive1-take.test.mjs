@@ -249,7 +249,7 @@ test('9. localTrip：同一聚落内往返 = ⌈2 d ÷ 82.02⌉（手算）；�
   const pos = dim(g.engine, g.state, 'person', who, 'pos').value;
   const cells = g.engine.bake.footprints.cellsOf('bld_well_bs');
   assert.equal(localTrip(g.engine, g.state, { subject: who, place: 'bld_well_bs', returnExtraKg: 6 }), tripMinutes(pos, cells));
-  assert.equal(localTrip(g.engine, g.state, { subject: who, place: LODGE.get(g), returnExtraKg: 6 }), 0, '化身就在那座建筑里：距离按 0（泡外位置格内落点未结算，所在地点以 zoneAt 为准）');
+  assert.equal(localTrip(g.engine, g.state, { subject: who, place: LODGE.get(g), returnExtraKg: 6 }), 0, '化身就在选定的落脚建筑里：距离按 0');
   assert.throws(() => localTrip(g.engine, g.state, { subject: who, place: 'bld_well_sangban', returnExtraKg: 6 }), { code: 'E-ACT-PRECONDITION' });
   assert.throws(() => localTrip(g.engine, g.state, { subject: who, place: 'loc_world', returnExtraKg: 6 }), { code: 'E-ACT-PRECONDITION' }, '世界根没有统治组织');
   assert.throws(() => localTrip(g.engine, g.state, { subject: who, place: 'bld_well_bs', returnExtraKg: 100 }), { code: 'E-ACT-PRECONDITION' }, '回程 100 kg 走不动');

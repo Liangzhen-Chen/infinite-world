@@ -99,6 +99,7 @@ test('1 governorOf 沿包含树：建筑无自身统治边时取最近祖先的�
   const wards = Object.keys(places).filter((id) => places[id].originSite === townSeat && !seats.has(id));
   assert.ok(wards.length > 0);
   for (const w of wards) assert.deepEqual(governorOf(g.engine, g.state, w), { org: town, direct: true, eligible: null });
+  // 六坊挂回镇下以后，其余非驻地的 originSite 站点都没有子行；坊下建筑的继承由下方 quarters 段逐栋核验。
   // 镇 → 坊 → 建筑（线 10，李白 12-07 批）：足迹在镇内、直接挂在镇驻地下、自身不是驻地、下面还挂着地点行的坊（从数据推出，不认 id）。
   // 坊不写 originSite，开局统治边不开在坊上（只给 originSite 行开，govern.mjs runOpeningGovern），坊与坊下建筑沿包含树继承镇驻地的边。逐坊、逐栋核治理链路。
   const childrenOf = (id) => Object.keys(places).filter((x) => places[x].parent === id);
