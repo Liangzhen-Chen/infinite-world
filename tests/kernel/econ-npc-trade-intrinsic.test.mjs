@@ -19,7 +19,7 @@ import { needCourses } from '../../server-plugin/rules/status/need.mjs';
 import { pieceRelief } from '../../server-plugin/rules/status/ingest.mjs';
 import { perceivedAt8 } from '../../server-plugin/rules/status/urge.mjs';
 import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
-import { householdOf, householdView, meetAtHome, pantryOf, reportedCourses } from '../../server-plugin/rules/economy/surplus.mjs';
+import { householdOf, meetAtHome, pantryOf } from '../../server-plugin/rules/economy/surplus.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld, rowsOf, held, loseStaple, lifeLog, dead } from '../support/alive1-world.mjs';
 import { accountsOf, tradeRecords } from '../support/ledger-num.mjs';
@@ -98,10 +98,27 @@ function expectedBid(g, who, w, each = null) {
   let n = 1n;
   // 同户代买（李白 12-04 裁定）：同户没钱的人感觉到、能由燕麦补而全户没有这样东西时，他要的件数按本人每件顶的分量折进本人这条需要。
   const felt = (m, c) => c.s > 0n && c.s >= (perceivedAt8(g.engine, g.state, m, c.row) ?? 0n);
-  // 家里人的近况只按本人知道的算（G-08，李白 12-07 线 6 裁定 4）：同在家当面看得见，否则是上次在家碰面时说的（surplus.mjs#householdView 给出本人知道的近况作前提数据，公式仍在这里手算）。
-  const view = householdView(g.engine, g.state, who, at).kin.filter((k) => k.report !== null);
-  const kin = view.filter((k) => !k.report.medium).map((k) => k.id);
-  const coursesOf = (m) => reportedCourses(g.engine, view.find((k) => k.id === m).report);
+  // 家里人的近况只按本人知道的算（G-08，李白 12-07 线 6 裁定 4），从测试自己布置的前提手算、不调被测实现（白居易第 1 轮第 4 条）：
+  // 本人与家里人此刻都在自己住处 → 当面看得见，读家里人身体与钱的真值；否则读本人知情库里那份家人自述的原样（knowing.<本人>.<家人>.self.v：needs 为 需要 → [严重度, 每件折算, 醒着日涨]，medium 为有没有可出价的钱）；都没有即不知道、不算。
+  const homeOf = (x) => rowsOf(g)[x].homePlace;
+  const together = (m) => placeOf(g.engine, g.state, who) === homeOf(who) && placeOf(g.engine, g.state, m) === homeOf(who);
+  const infoOf = (m) => {
+    if (dead(g, m)) return null;
+    if (together(m)) return { medium: held(g, m, COIN) > 0, courses: needCourses(g.engine, g.state, m, at) };
+    const told = g.state.knowing?.[who]?.[m]?.self?.v;
+    if (told === undefined) return null;
+    const courses = Object.entries(told.needs ?? {}).flatMap(([need, [sv, rv, awake]]) => {
+      const row = g.engine.needs.rows.find((x) => x.id === need);
+      return row === undefined ? [] : [{ row, s: BigInt(sv), r: BigInt(rv), takes: BigInt(sv), awake: BigInt(awake), asleep: 0n }];
+    });
+    return { medium: told.medium === true, courses };
+  };
+  const view = householdOf(g.engine, g.state, who).members.filter((m) => m !== who).flatMap((m) => {
+    const info = infoOf(m);
+    return info === null ? [] : [{ id: m, ...info }];
+  });
+  const kin = view.filter((k) => !k.medium).map((k) => k.id);
+  const coursesOf = (m) => view.find((k) => k.id === m).courses;
   const stock = [...pantryOf(g.engine, g.state, who, at).stock.keys()].flatMap((r) => g.engine.vocab.families.resource.entries[r].item ?? []);
   for (const c of needCourses(g.engine, g.state, who, at)) {
     const piece = pieceRelief(g.engine, g.state, who, item, c);
@@ -117,7 +134,7 @@ function expectedBid(g, who, w, each = null) {
     if (total > s) s = total;
     if (ceil(total, piece) > q) q = ceil(total, piece);
     // 全户日耗（本人的 awake 加别人的实物日耗折成本人的 r），直接从 needCourses 手算，不调生产函数。
-    const daily = view.flatMap((k) => reportedCourses(g.engine, k.report))
+    const daily = view.flatMap((k) => k.courses)
       .filter((o) => o.row.id === c.row.id).reduce((sum, o) => sum + (o.awake * o.r) / c.r, c.awake);
     const last = ceil((daily * days) / ONE8, piece);
     if (last > n) n = last;

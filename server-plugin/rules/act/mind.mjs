@@ -30,15 +30,12 @@ import { dim, dimOrNull } from '../../kernel/dimensions.mjs';
 import { fixedDivide8, fixedMultiply8, fixedUnits8 } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { terminated } from '../body/action-capacity.mjs';
-import { supplyOf } from '../body/edible.mjs';
-import { accountInputs, accountsOf, isPiece, isSpendable, lotSpot, openAccount, parseAccount, physicalItemOf, post, takePairs, transfer, countNumber, minQty, readQty } from '../economy/ledger.mjs';
+import { accountsOf, isPiece, isSpendable, lotSpot, openAccount, parseAccount, physicalItemOf, post, takePairs, transfer, countNumber, minQty, readQty } from '../economy/ledger.mjs';
 import { governorOf } from '../polity/govern.mjs';
 import { placeChainOf, placeOf } from '../place/zone.mjs';
 import { atHand, atOwnHome, withinReach } from '../place/reach.mjs';
 import { ASPECT, VIA, learn, recall, recallAll, sweep, textsOf, witness } from '../social/knowing.mjs';
-import { believedDraws, commonKnowledge, marketBelief, observe } from '../social/observer.mjs';
-import { HOLDING_INPUTS } from '../social/holdings.mjs';
-import { stateMemo } from '../../kernel/memo.mjs';
+import { believedDraws, homeKnown, homePlaceOf, knownSupplies, marketBelief, memoriesOf, observe, supplies } from '../social/observer.mjs';
 import { hasCraft, jobStands, ordersSeen, pickDirection, pickingInPlace, supplyStep, workStep } from './work-mind.mjs';
 import { drawHere, drawnAt, drawnRoom, sourceHere, vesselContents, vesselHolds, vesselOf } from '../place/resource-field.mjs';
 import { minutesToReach, needCourses } from '../status/need.mjs';
@@ -51,12 +48,12 @@ import { unslowedPieces } from '../travel/trip.mjs';
 import { openBook } from '../economy/offers.mjs';
 import { putAway } from '../place/stow.mjs';
 import { buyFromAsks, goodsSpare, hasMedium, isMedium, lacksOf, needsToBuy, reconcileAsks, reconcileBids, sellSurplus, stallsOf, tradedAt, withoutFree } from '../economy/trade-mind.mjs';
-import { homeGoods, householdOf, householdView, marketDay, marketOf, meetAtHome, pantryOf, reportedCourses } from '../economy/surplus.mjs';
+import { householdOf, householdView, marketDay, marketOf, meetAtHome, pantryOf, reportedCourses } from '../economy/surplus.mjs';
 
 /** @typedef {import('../status/ingest.mjs').IngestEngine & import('../status/sleep.mjs').SleepEngine & import('../travel/walk.mjs').WalkEngine} MindEngine */
 /** @typedef {import('../status/need.mjs').NeedCourse} Course */
-/** 记得一处能补某条需要的东西。 @typedef {{item: string, won: number, lost: number, stuck?: number}} Memory */
-/** 记得的地方：地点 → 需要 → Memory。 @typedef {Record<string, Record<string, Memory>>} Known */
+/** @typedef {import('../social/observer.mjs').Memory} Memory */
+/** @typedef {import('../social/observer.mjs').Known} Known */
 /** 一件可做的事：原语、分钟、（做完后）能减多少严重度、成的可能（分子、分母）、去的地方（为它去的那条需要）。 @typedef {{effects: Array<Record<string, unknown>>, minutes: number, relief: bigint, odds: [number, number], goal: {place: string, need: string} | null}} Option */
 
 /** 眼前就做得成。 @type {[number, number]} */
@@ -108,13 +105,6 @@ function minutesLeft(engine, state, courses, c) {
 function gravity(engine, state, courses, c) {
   const to = below(courses, c);
   return stageMarks8(engine, state, c.row).filter((m) => m <= c.s).length + (to === undefined ? 0 : gravity(engine, state, courses, to));
-}
-
-/** 一件取用产物能不能补这条需要。 @param {MindEngine} engine @param {object} state @param {string} id @param {string} product @param {string} need @returns {boolean} */
-function supplies(engine, state, id, product, need) {
-  const item = physicalItemOf(engine, product);
-  if (item === null) return false;
-  return supplyOf(engine, state, id, item, Number(dim(engine, state, kindOfEntity(engine, state, item), item, 'massKg').value)).has(need);
 }
 
 /** 还值得去：没扑空过，或扑空后身体又重了。 @param {Memory} seen @param {number} weight */
@@ -234,7 +224,7 @@ function decideOnce(engine, state, id, at, bank) {
   if (terminated(engine, state, id).ok || readPath(state, P.activities_due(id)) !== undefined) return [];
   const courses = needCourses(engine, state, id, at);
   /** @type {Known} */
-  const stored = knownOf(engine, state, id, at);
+  const stored = knownSupplies(engine, state, id, at);
   let known = stored;
   // 要改哪条记忆：头一次改才整份复制，没改过就还是存着的那份，也不重写。
   const revise = (/** @type {string} */ place, /** @type {string} */ need) => {
@@ -456,66 +446,6 @@ function begin(engine, state, id, effects, at) {
   return startActivity(engine, state, { actor: id, effects: [...effects] }, id);
 }
 
-/**
- * 本人记得的各地点能补哪些需要：群体先验里本聚落取用点取得出的东西能补的需要（都还没试过，tapsKnown），叠上知情库各地点的 tries 面（亲历的成败，还记得的）。
- * @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @returns {Known}
- */
-function knownOf(engine, state, id, at) {
-  /** @type {Known} */
-  const known = { ...tapsKnown(engine, state, id), ...homeKnown(engine, state, id, at) };
-  for (const { subject, fact } of recallAll(engine, state, id, ASPECT.tries, at)) known[subject] = { ...known[subject], ...memoriesOf(fact.v) };
-  return known;
-}
-
-/**
- * 自己住处放着的东西能补哪些需要（都还没试过）：本人随身与名下的（自知），加上本人知道的家里放着的（economy/surplus.mjs#homeGoods：在家现看，否则离家前看见的）。
- * @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @returns {Known}
- */
-function homeKnown(engine, state, id, at) {
-  // 精确依赖：本人的账户与实体（在不在家）、持有边、本人知情库（记得的家里），家户的账户（在家时现看）。
-  return stateMemo(state, engine, [HOME_MEMO, id, at], (also) => {
-    const house = householdOf(engine, state, id).house;
-    if (house !== null) for (const path of accountInputs(house)) also(path);
-    return Object.freeze(buildHomeKnown(engine, state, id, at));
-  }, [...HOLDING_INPUTS, ...accountInputs(id), ['created', id], ['knowing', id]]);
-}
-const HOME_MEMO = 'rules/act/mind.mjs#homeKnown';
-
-/** homeKnown 的取值（不缓存）。 @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @returns {Known} */
-function buildHomeKnown(engine, state, id, at) {
-  const home = homePlaceOf(engine, state, id);
-  if (home === null) return {};
-  const resources = [...new Set([...accountsOf(engine, state, id).filter((a) => a.balance > 0n && isSpendable(engine, a.purpose)).map((a) => a.resource), ...Object.keys(homeGoods(engine, state, id, at) ?? {})])].sort();
-  /** @type {Record<string, Memory>} */
-  const here = {};
-  for (const r of engine.needs.rows) {
-    const hit = resources.find((resource) => supplies(engine, state, id, resource, r.id));
-    if (hit !== undefined) here[r.id] = { item: String(physicalItemOf(engine, hit)), won: 0, lost: 0 };
-  }
-  return Object.keys(here).length === 0 ? {} : { [home]: here };
-}
-
-/**
- * 常住者共知的取用点（observer.mjs#commonKnowledge 里接着存量的地点）上取得出的东西各能补本人哪些需要（都还没试过）。按住处与统治边派生、不逐人存。
- * 【客观初始锚点】常住的人本来就知道村里的水源；拆除条件：建成探索与传闻，开局记忆改由真实经历得来。
- * @param {MindEngine} engine @param {object} state @param {string} id @returns {Known}
- */
-function tapsKnown(engine, state, id) {
-  return stateMemo(state, engine, [TAPS_MEMO, id], () => {
-    const needs = engine.needs.rows.map((r) => r.id);
-    /** @type {Known} */
-    const known = {};
-    for (const place of commonKnowledge(engine, state, id)) {
-      const resources = drawnAt(engine, state, place).map((d) => d.product);
-      for (const need of needs) {
-        const hit = resources.find((resource) => supplies(engine, state, id, resource, need));
-        if (hit !== undefined) known[place] = { ...known[place], [need]: { item: String(physicalItemOf(engine, hit)), won: 0, lost: 0 } };
-      }
-    }
-    return Object.freeze(known);
-  }, HOLDING_INPUTS);
-}
-const TAPS_MEMO = 'rules/act/mind.mjs#tapsKnown';
 
 /**
  * 在自己住处安顿下来：随身的容器（认物品的容器组件类，锅、罐、袋一视同仁）连里面盛的放在脚下，有家户的交给家户，家里人都用得上。
@@ -540,12 +470,6 @@ function unload(engine, state, id, job) {
   });
   if (!r.ok) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${id} cannot put things away at home: ${String(r.code)}`);
   return put;
-}
-
-/** 常住处（homePlace 缺省即 null：无家可归者不当作出错）。 @param {MindEngine} engine @param {object} state @param {string} id @returns {string | null} */
-function homePlaceOf(engine, state, id) {
-  const v = dimOrNull(engine, state, kindOfEntity(engine, state, id), id, 'homePlace')?.value;
-  return v === undefined || v === null ? null : String(v);
 }
 
 /** 身上带着该归户的货而人在外头、别的事都没有了：回家（买完东西的自然收尾）。走不起或走不到即 null。 @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @param {ReadonlyArray<Course>} courses @returns {Array<Record<string, unknown>> | null} */
@@ -815,7 +739,7 @@ function heard(engine, state, ids, at) {
   if (!r.ok) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `wakes cannot be moved up: ${String(r.code)}`);
 }
 
-/** 写本人的记录：只写变了的项，空的项删去；都没变就不开事务。base 是这一回拿主意开头读出的记忆（knownOf），记忆的改动按它比。 @param {MindEngine} engine @param {object} state @param {string} id @param {Known} base @param {{known: Known, goal: Option['goal'], wake: number | null, job: string | null}} m */
+/** 写本人的记录：只写变了的项，空的项删去；都没变就不开事务。base 是这一回拿主意开头读出的记忆（observer.mjs#knownSupplies），记忆的改动按它比。 @param {MindEngine} engine @param {object} state @param {string} id @param {Known} base @param {{known: Known, goal: Option['goal'], wake: number | null, job: string | null}} m */
 function remember(engine, state, id, base, m) {
   const at = clockOf(engine, state);
   // 这一回没改记忆（revise 没被调过，仍是开头读出的那一份）即不必再比。
@@ -851,19 +775,13 @@ function writeMind(engine, state, id, m, tx) {
   }
 }
 
-/** 记得的地方里和这一回开头读出的（含群体先验，knownOf）不一样的几处（v 为 null 即那一处整面忘掉）。 @param {Known} known @param {Known} stored @returns {Array<{place: string, v: Record<string, Memory> | null}>} */
+/** 记得的地方里和这一回开头读出的（含群体先验，observer.mjs#knownSupplies）不一样的几处（v 为 null 即那一处整面忘掉）。 @param {Known} known @param {Known} stored @returns {Array<{place: string, v: Record<string, Memory> | null}>} */
 function triesChanges(known, stored) {
   return [...new Set([...Object.keys(stored), ...Object.keys(known)])].sort().flatMap((place) => {
     const v = known[place] ?? null;
     return canonical(v) === canonical(stored[place] ?? null) ? [] : [{ place, v }];
   });
 }
-
-/** 知情库里记着的 tries 面还原成需要 → 成败（逐项转型，不强转）。 @param {unknown} v @returns {Record<string, Memory>} */
-const memoriesOf = (v) => Object.fromEntries(Object.entries(Object(v)).map(([need, raw]) => {
-  const m = Object(raw);
-  return [need, { item: String(m.item), won: Number(m.won), lost: Number(m.lost), ...(m.stuck === undefined ? {} : { stuck: Number(m.stuck) }) }];
-}));
 
 /** 去过几回（成 + 没成）。 @param {Record<string, Memory> | null | undefined} v */
 const visits = (v) => Object.values(v ?? {}).reduce((n, x) => n + x.won + x.lost, 0);

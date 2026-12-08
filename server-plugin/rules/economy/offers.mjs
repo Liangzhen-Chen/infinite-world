@@ -11,6 +11,7 @@ import { KernelError } from '../../kernel/errors.mjs';
 import { readPath, writePath, deleteMatch, kindOfEntity } from '../../kernel/storage.mjs';
 import { stateIndex, stateMemo } from '../../kernel/memo.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
+import { minuteMemo } from '../time_env/calendar.mjs';
 import { controlledByPlayer } from '../social/control.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { registerTerminationCleanup } from '../lifecycle/terminate.mjs';
@@ -54,7 +55,7 @@ export const liveOffers = (engine, state, at) => liveIndex(engine, state, at).al
  * @returns {{all: readonly Offer[], byMaker: ReadonlyMap<string, readonly Offer[]>, byPlace: ReadonlyMap<string, readonly Offer[]>}}
  */
 export function liveIndex(engine, state, at) {
-  return stateMemo(state, engine, [LIVE_MEMO, at], () => {
+  return minuteMemo(engine, state, [LIVE_MEMO], at, () => {
     const all = Object.freeze(openBook(engine, state).filter((o) => isLive(o, at)));
     /** @type {Map<string, Offer[]>} */
     const byMaker = new Map();

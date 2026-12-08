@@ -15,9 +15,8 @@ import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { handlesOp } from '../../server-plugin/kernel/transaction.mjs';
 import { createDigestCap } from '../../server-plugin/textcore/digest.mjs';
 import { mergeOwners, shardDirOf } from '../../server-plugin/rules/load/registry-shards.mjs';
-import { governorOf, placesOf } from '../../server-plugin/rules/polity/govern.mjs';
+import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
 import { fileURLToPath } from 'node:url';
-import { adjacentByRoad } from '../../server-plugin/rules/travel/routes.mjs';
 import { ownerOfPlace } from '../support/governor-of-data.mjs';
 // 区域足迹烘焙产物（S2-G4a：mountKernel 的 caps.bakes 必填，同 index.mjs#capsOf 读 world/bake/grid-w0.json）。
 const BAKES = Object.freeze({ grid: JSON.parse(readFileSync(new URL('../../world/bake/grid-w0.json', import.meta.url), 'utf8')) });
@@ -179,17 +178,20 @@ const hereChain = (g) => g.menu(null).here?.chain ?? [];
  */
 function knownAtLodge0(raw, g) {
   const home = hereAtLodge0(raw).place;
-  const town = governorOf(g.engine, g.state, home).org;
+  // 归属与路网都从 world/ 数据手算，不调被测实现（白居易第 1 轮第 3 条）：聚落归属取 governor-of-data.mjs#ownerOfPlace（沿 originSite / parent 上溯到聚落驻地）。
+  const town = townOfPlace(home);
   const doc = raw.dimensionDocs.find((d) => d.kind === 'place');
   const rowOf = (id) => ({ ...doc.rows[id], ...((doc.generated || {})[id] || {}) });
   const access = raw.vocabDoc.families.access.entries;
   const drawn = new Set([...accessPlaces(raw), ...heldGround(raw).map((h) => h.unit)]);
   const landmark = (id) => access[rowOf(id).accessClass]?.needsGrant !== true && (drawn.has(id) || rowOf(id).intendedType !== undefined);
   const seat = raw.dimensionDocs.find((d) => d.kind === 'org').rows[town].seat;
-  // 大路直通的邻近地点取步行路网（travel/routes.mjs#adjacentByRoad，路网本身不是被测的知情函数）。
-  const roads = adjacentByRoad(g.engine, seat);
-  // 本聚落管辖的地点取统治边（polity/govern.mjs#placesOf，与市集、原料堆同一份管辖范围；不是被测的知情函数）。
-  return [...new Set([home, ...placesOf(g.engine, g.state, town).filter(landmark), seat, ...roads])].sort();
+  // 大路直通的邻近地点：routes 表里通行方式含 rules.travel.routeMode、两端都是地点行的边，与驻地相连的那一头（同文件 walkablePlaces 的 joined 同一推法）。
+  const mode = raw.tableDocs.travel.rows.find((r) => r.key === 'routeMode').value;
+  const isPlace = (id) => Object.hasOwn(doc.rows, id) || Object.hasOwn(doc.generated || {}, id);
+  const roads = raw.tableDocs.routes.filter((r) => r.modes.includes(mode) && isPlace(r.from) && isPlace(r.to)).flatMap((r) => (r.from === seat ? [r.to] : r.to === seat ? [r.from] : []));
+  const mine = Object.keys({ ...doc.rows, ...(doc.generated || {}) }).filter((id) => townOfPlace(id) === town && landmark(id));
+  return [...new Set([home, ...mine, seat, ...roads])].sort();
 }
 /** 化身此刻看得见、记得的地点：知道的（按代号排）加此刻所在地点链（菜单可见集与候选只列这些）。 */
 const seenAtLodge0 = (raw, g) => [...new Set([...knownAtLodge0(raw, g), ...hereAtLodge0(raw).chain])];

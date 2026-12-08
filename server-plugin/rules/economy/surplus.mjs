@@ -16,6 +16,7 @@ import { governorOf, placesOf, ORG_KIND } from '../polity/govern.mjs';
 import { minutesPerDay, systemTimeView } from '../time_env/calendar.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { stateMemo } from '../../kernel/memo.mjs';
+import { minuteMemo } from '../time_env/calendar.mjs';
 import { HOLDING_INPUTS } from '../social/holdings.mjs';
 import { placeOf } from '../place/zone.mjs';
 import { LEDGER, accountInputs, accountsOf, isMedium, isSpendable, lotSpot, physicalItemOf, minQty, readQty } from './ledger.mjs';
@@ -158,7 +159,7 @@ const bothHome = (engine, state, id, m) => atOwnHome(engine, state, id) && atOwn
  */
 export function householdView(engine, state, id, at) {
   // 精确依赖：持有边（家户、住处）、本人知情库、各成员与家户的实体与账户（位置、家里放着的）；别人写盘不作废。家人近况的各项在用到时现读（liveReport），不随视图缓存。
-  return stateMemo(state, engine, [VIEW_MEMO, id, at], (also) => {
+  return minuteMemo(engine, state, [VIEW_MEMO, id], at, (also) => {
     const { house, members } = householdOf(engine, state, id);
     for (const m of members) also([CREATED, m]);
     if (house !== null) for (const path of accountInputs(house)) also(path);

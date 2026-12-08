@@ -20,6 +20,7 @@ import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld, rowsOf, townOf } from '../support/alive1-world.mjs';
 import { bootRaw, tableOfKind } from '../support/raw-boot.mjs';
 import { ASPECT, VIA, learn, witness } from '../../server-plugin/rules/social/knowing.mjs';
+import { knownSupplies } from '../../server-plugin/rules/social/observer.mjs';
 import { accountsOf, tradeRecords } from '../support/ledger-num.mjs';
 
 const ROOTS = [];
@@ -78,7 +79,7 @@ async function saltMarket(tag) {
   const buy = () => {
     const codes = [];
     const prev = useReportSink((rec) => codes.push(rec.code));
-    try { return { bought: buyFromAsks(g.engine, g.state, id, now(g), unmet(), needCourses(g.engine, g.state, id, now(g)), Object.fromEntries(Object.entries(g.state.knowing?.[id] ?? {}).flatMap(([p, f]) => (f.tries === undefined ? [] : [[p, f.tries.v]]))), []), codes }; } finally { useReportSink(prev); }
+    try { return { bought: buyFromAsks(g.engine, g.state, id, now(g), unmet(), needCourses(g.engine, g.state, id, now(g)), knownSupplies(g.engine, g.state, id, now(g)), []), codes }; } finally { useReportSink(prev); }
   };
   return { g, id, seller, market, home, buy };
 }

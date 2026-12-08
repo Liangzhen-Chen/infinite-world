@@ -25,7 +25,7 @@ import { terminated } from '../body/action-capacity.mjs';
 import { pieceRelief } from '../status/ingest.mjs';
 import { perceivedAt8 } from '../status/urge.mjs';
 import { resourceOfItem } from '../social/outfit.mjs';
-import { believedDraws } from '../social/observer.mjs';
+import { believedDraws, knownPlaces } from '../social/observer.mjs';
 import { ASPECT, recallAll, textsOf } from '../social/knowing.mjs';
 import { accountsOf, carriedBulk, isMedium, isPiece, isSpendable, lotSpot, openAccount, parseAccount, physicalItemOf, minQty, countNumber, readQty } from './ledger.mjs';
 import { tradeRecords, tradeWindow, whereOf } from './trade.mjs';
@@ -154,7 +154,7 @@ function worthTaking(engine, state, id, o, change, at, minutes) {
   if (item === null) return false;
   if (lacksOf(engine, state, id).some((l) => l.resource === pay)) return true;
   const pantry = pantryOf(engine, state, id, at);
-  if (!pantry.short(pay) || freeItems(engine, state, id, at, recallAll(engine, state, id, ASPECT.tries, at).map((x) => x.subject)).has(item)) return false;
+  if (!pantry.short(pay) || freeFor(engine, state, id, at).has(item)) return false;
   const work = fixedDivide8(BigInt(fixedUnits8(minutes)), BigInt(fixedUnits8(minutesPerDay(engine))));
   const spent = [...change].reduce((most, [resource, n]) => {
     const d = n < 0n ? pantry.lasts(resource, -n) : 0n;
@@ -335,8 +335,12 @@ function deadly(courses, c) {
   return c.row.lethal8 !== null || (to !== undefined && deadly(courses, to));
 }
 
-/** 记得的这几处取用点上本人认为白取得到的物品（认为已取空的不算，social/observer.mjs#believedDraws）。 @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {readonly string[]} places */
-const freeItems = (engine, state, id, at, places) => new Set(places.flatMap((p) => believedDraws(engine, state, id, p, at).map((d) => physicalItemOf(engine, d.product))));
+/**
+ * 本人知道的地点（social/observer.mjs#knownPlaces：群体先验加还记得的）里本人认为白取得到的物品（认为已取空的不算，observer.mjs#believedDraws）。
+ * 白取判据只此一处（白居易第 1 轮第 5 条）：不买白取的（withoutFree、needsToBuy）、分钱时不算白取的（weightedShare）、应单时不收白取的（worthTaking）同用。
+ * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @returns {Set<string | null>}
+ */
+const freeFor = (engine, state, id, at) => new Set(knownPlaces(engine, state, id, at).flatMap((p) => believedDraws(engine, state, id, p, at).map((d) => physicalItemOf(engine, d.product))));
 
 /** 记得的地方里能补这条需要的东西（按地点代号序第一处）；不知道即 undefined。求购选货（bidsFor）与白取判据同一处取。 @param {Record<string, Record<string, {item: string}>>} known @param {Course} c @returns {string | undefined} */
 const knownItemFor = (known, c) => {
@@ -350,7 +354,7 @@ const knownItemFor = (known, c) => {
  * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {ReadonlyArray<Course>} unmet @param {Record<string, Record<string, {item: string}>>} known @returns {Course[]}
  */
 export function withoutFree(engine, state, id, at, unmet, known) {
-  const free = freeItems(engine, state, id, at, Object.keys(known));
+  const free = freeFor(engine, state, id, at);
   return unmet.filter((c) => {
     const item = knownItemFor(known, c);
     return item === undefined || !free.has(item);
@@ -404,7 +408,7 @@ function allowance(engine, state, id, at, courses, c, own, piece, pay, known) {
 function weightedShare(engine, state, id, at, courses, own, n, pay, known) {
   const w = pay.balance;
   const places = Object.keys(known).sort();
-  const free = freeItems(engine, state, id, at, places);
+  const free = freeFor(engine, state, id, at);
   /** @type {Map<string, bigint>} 物品 → 撑过安全边际要几件 */
   const basket = new Map([[own, n]]);
   for (const x of courses.filter((y) => deadly(courses, y))) {

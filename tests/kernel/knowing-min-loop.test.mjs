@@ -7,8 +7,11 @@ import { readFileSync } from 'node:fs';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { saveSlot, loadSlot, replay_apply } from '../../server-plugin/index.mjs';
-import { ASPECT, TALK, VIA, learn, recall, tell, witness } from '../../server-plugin/rules/social/knowing.mjs';
-import { believedEmpty, commonKnowledge, knownPlaces, observe, priceBeliefs } from '../../server-plugin/rules/social/observer.mjs';
+import { ASPECT, TALK, VIA, learn, recall, sweep, tell, witness } from '../../server-plugin/rules/social/knowing.mjs';
+import { believedDraws, believedEmpty, commonKnowledge, knownPlaces, observe, priceBeliefs } from '../../server-plugin/rules/social/observer.mjs';
+import { maySell } from '../../server-plugin/rules/economy/trade-mind.mjs';
+import { needCourses } from '../../server-plugin/rules/status/need.mjs';
+import { minuteMemo } from '../../server-plugin/rules/time_env/calendar.mjs';
 import { supplyStep } from '../../server-plugin/rules/act/work-mind.mjs';
 import { growthTick } from '../../server-plugin/rules/place/regrowth.mjs';
 import { householdOf, householdView, marketOf, meetAtHome, selfReport } from '../../server-plugin/rules/economy/surplus.mjs';
@@ -48,6 +51,17 @@ const walk = (g, who, place) => {
 };
 /** 生产的日界钩子把田推到成熟（不推世界时钟，只让田里真的有了熟粮）。 */
 const ripen = (g) => { for (let d = 0; stockTakeAvailable(g.engine, g.state, OATS) === 0 && d < 400; d += 1) tx(g, (t) => growthTick(g.engine, g.state, t, (d + 1) * DAY)); };
+/** 把 holder 名下合 pred 的账户清空（账本正式出口 sink_loss）。 */
+const sinkOf = (g, holder, pred) => tx(g, (t) => {
+  for (const a of accountsOf(g.engine, g.state, holder).filter((x) => x.balance > 0 && pred(x))) post(g.engine, g.state, { legs: [{ account: a.account, delta: -a.balance }, { sink: 'sink_loss', resource: a.resource, qty: a.balance }], reason: 'verb_take' }, t);
+});
+/** 把 who 的饥、渴、困、缺盐设成：只有口渴为 thirst（0–1），其余为 0（生产的状态入口）。 */
+const bodyAt = (g, who, thirst) => tx(g, (t) => {
+  for (const status of ['status_hungry', 'status_starving', 'status_thirsty', 'status_sleepy', 'status_salt_deficit']) {
+    if (g.state.statuses?.[who]?.[status] === undefined) addStatus(g.engine, g.state, who, status, status, t, now(g));
+    setSeverity(g.engine, g.state, who, status, status === 'status_thirsty' ? BigInt(Math.round(thirst * 1e8)) : 0n, t);
+  }
+});
 /** 本聚落没手艺、家里还有别的居民的一个村民和他的一位家人。 */
 function villagers(g, residents) {
   const hw = governorOf(g.engine, g.state, 'loc_hw').org;
@@ -74,6 +88,33 @@ test('遗忘闭式：只见过一次的知情稳定度 = stabilityMinutes，过�
   // 看见的变了：按新内容重记，n 归 0。
   tx(g, (x) => witness(g.engine, g.state, who, FIELD, ASPECT.stock, { probe: '2' }, t2 + 1, VIA.saw, true, x));
   assert.equal(recall(g.engine, g.state, who, FIELD, ASPECT.stock, t2 + 1 + S0 + 1), null);
+});
+
+test('入睡清理：过了稳定度的知情从存档里真删掉（sweep），还在稳定度内的留着', async () => {
+  const { g, residents } = await openWorld(root('sweep-'));
+  const who = residents[0];
+  const t = now(g);
+  tx(g, (x) => witness(g.engine, g.state, who, FIELD, ASPECT.stock, { probe: '1' }, t, VIA.saw, false, x));
+  const S0 = KNOW.stabilityMinutes;
+  tx(g, (x) => sweep(g.engine, g.state, who, t + S0, x));
+  assert.notEqual(g.state.knowing?.[who]?.[FIELD]?.[ASPECT.stock], undefined, '离得知恰好 S0 分钟：还记得，留着');
+  tx(g, (x) => sweep(g.engine, g.state, who, t + S0 + 1, x));
+  assert.equal(g.state.knowing?.[who]?.[FIELD]?.[ASPECT.stock], undefined, '过了 S0：从存档里删掉，不只是读不出');
+});
+
+test('按分钟的读数缓存：同一分钟只建一次；时钟走了就不读上一分钟建的（calendar.mjs#minuteMemo，李白 12-08 第 1 轮裁定二.3）', async () => {
+  const { g } = await openWorld(root('minute-memo-'));
+  let built = 0;
+  // 依赖一条没人写的知情路径：时钟走了依赖也没变，只靠分钟核对重建。
+  const read = () => minuteMemo(g.engine, g.state, ['tests/kernel/knowing-min-loop#probe'], now(g), () => { built += 1; return now(g); }, [['knowing', 'probe_nobody']]);
+  const t = now(g);
+  assert.equal(read(), t);
+  assert.equal(read(), t);
+  assert.equal(built, 1, '同一分钟共用一格');
+  assert.equal(g.advance(1).ok, true);
+  assert.equal(now(g), t + 1, '前提：时钟走了一分钟');
+  assert.equal(read(), t + 1, '跨了分钟不读上一分钟建的');
+  assert.equal(built, 2);
 });
 
 test('没见过就不知道 → 亲眼见过才知道 → 世界变了仍按旧的认知 → 家人在家碰面原样转述 → 照听来的去取', async () => {
@@ -138,6 +179,7 @@ test('当面成交的双方：亲历的成交记进各自知情库，各自记�
   const before = priceBeliefs(g.engine, g.state, buyer, goods.resource, coin.resource, now(g));
   assert.deepEqual(before.asks.map((x) => x.offer), [offer.id], '买主眼前看得见这张卖单');
   assert.deepEqual(before.trades, [], '还没成交');
+  assert.deepEqual(priceBeliefs(g.engine, g.state, seller, goods.resource, coin.resource, now(g)).asks, [], '自己挂的卖单不进自己的比价');
   const record = tx(g, (t) => acceptOffer(g.engine, g.state, { offer: offer.id, from: coin.account }, t));
   const facts = priceBeliefs(g.engine, g.state, buyer, goods.resource, coin.resource, now(g));
   assert.deepEqual(facts.asks, [], '成交了的卖单不再列');
@@ -199,6 +241,7 @@ test('G-08 孪生世界：远处的田被人收光，村民在到场之前的每
   const [a, b] = worlds;
   assert.equal(a.worker, b.worker, '同一开局：同一个村民');
   // 只在 b 局：田里的熟粮经账本唯一取用入口被另一户收走（世界真的变了，村民没看见、也没人告诉他）。
+  // 用账本受控取用入口 postStockTake 在同一分钟一次收光，不让收割的人走路去收：a、b 两局的时钟与受试村民的生理保持完全同步，两局只差田里有没有粮（李白 12-08 第 1 轮裁定一.4）。
   const reaper = String(b.residents.find((r) => r !== b.worker && townOf(b.g, r) === townOf(b.g, b.worker) && !householdOf(b.g.engine, b.g.state, b.worker).members.includes(r)));
   tx(b.g, (t) => postStockTake(b.g.engine, b.g.state, { ...OATS, qty: stockTakeAvailable(b.g.engine, b.g.state, OATS), holder: reaper, reason: 'verb_take' }, t));
   assert.equal(stockTakeAvailable(b.g.engine, b.g.state, OATS), 0, '前提：b 局的田已收光');
@@ -330,15 +373,8 @@ test('空市集：原来就记着“没人挂单”的地方，再到场不刷�
 test('记得哪儿能白取就不花钱买：家里人口渴、家里没水，家长记得井没枯，站在井边也不挂买水单；记得的出水处都枯了才挂（自己与替家人同一处筛）', async () => {
   const { g, residents } = await openWorld(root('free-water-'));
   const coins = (id) => accountsOf(g.engine, g.state, id).filter((a) => a.resource.startsWith('res_coin')).reduce((n, a) => n + a.balance, 0);
-  const sink = (holder, pred) => tx(g, (t) => {
-    for (const a of accountsOf(g.engine, g.state, holder).filter((x) => x.balance > 0 && pred(x))) post(g.engine, g.state, { legs: [{ account: a.account, delta: -a.balance }, { sink: 'sink_loss', resource: a.resource, qty: a.balance }], reason: 'verb_take' }, t);
-  });
-  const body = (who, thirst) => tx(g, (t) => {
-    for (const status of ['status_hungry', 'status_starving', 'status_thirsty', 'status_sleepy', 'status_salt_deficit']) {
-      if (g.state.statuses?.[who]?.[status] === undefined) addStatus(g.engine, g.state, who, status, status, t, now(g));
-      setSeverity(g.engine, g.state, who, status, status === 'status_thirsty' ? BigInt(Math.round(thirst * 1e8)) : 0n, t);
-    }
-  });
+  const sink = (holder, pred) => sinkOf(g, holder, pred);
+  const body = (who, thirst) => bodyAt(g, who, thirst);
   const payer = residents.find((r) => householdOf(g.engine, g.state, r).house !== null && coins(r) > 0 && townOf(g, r) === 'org_town_bs'
     && householdOf(g.engine, g.state, r).members.some((m) => m !== r && residents.includes(m) && homeOf(g, m) === homeOf(g, r)));
   assert.ok(payer !== undefined, '前提：白石镇有钱、家里还有别的居民的人');
@@ -369,4 +405,30 @@ test('记得哪儿能白取就不花钱买：家里人口渴、家里没水，�
   assert.equal(g.submitProposal({ effects: [{ op: 'move', subject: payer, to: String(marketOf(g.engine, g.state, payer)) }] }).ok, true);
   decide(g.engine, g.state, payer, now(g));
   assert.equal(waterBids().length, 1, '记得的白取处都枯了：替家里人挂一张买水单');
+});
+
+test('应单与不买同一白取判据：家里断了水、记得本聚落的井没枯，多给水也不拿口粮换；记得的出水处都枯了才换（worthTaking 与 withoutFree 同用 trade-mind.mjs#freeFor）', async () => {
+  const { g, residents } = await openWorld(root('free-pay-'));
+  const seller = residents.find((r) => townOf(g, r) === 'org_town_bs' && householdOf(g.engine, g.state, r).house !== null);
+  assert.ok(seller !== undefined, '前提：白石镇有家户的人');
+  const { house, members } = householdOf(g.engine, g.state, seller);
+  const buyer = residents.find((r) => r !== seller && !members.includes(r));
+  // 全户都在家（家人近况当面看得见）、全户一滴水都没有、谁都不饿不渴；卖方手上有口粮。
+  for (const m of members) assert.equal(g.submitProposal({ effects: [{ op: 'move', subject: m, to: homeOf(g, seller) }] }).ok, true);
+  for (const h of [String(house), ...members]) sinkOf(g, h, (a) => a.resource === 'res_water');
+  for (const m of members) bodyAt(g, m, 0);
+  tx(g, (t) => {
+    const account = openAccount(g.engine, g.state, seller, { kind: 'res_oats' }, 'purpose_general', t);
+    post(g.engine, g.state, { legs: [{ source: 'src_genesis', resource: 'res_oats', qty: 200000 }, { account, delta: 200000 }], reason: 'verb_grant' }, t);
+  });
+  const wet = /** @type {never} */ ({ maker: buyer, give: { resource: 'res_water', qty: 10000n }, want: { resource: 'res_oats', qty: 1n } });
+  const sell = () => maySell(g.engine, g.state, seller, wet, new Map([['res_oats', -1n]]), needCourses(g.engine, g.state, seller, now(g)), now(g));
+  const wells = knownPlaces(g.engine, g.state, seller, now(g)).filter((p) => believedDraws(g.engine, g.state, seller, p, now(g)).some((d) => d.product === 'res_water'));
+  assert.ok(wells.length > 0, '前提：记得本聚落有没枯的出水处');
+  assert.equal(sell(), false, '记得哪儿能白打水：多给水也不拿口粮换');
+  // 记得的出水处都枯了（亲眼看过是 0 件）：同一张单子就值得换了。
+  tx(g, (t) => {
+    for (const p of wells) witness(g.engine, g.state, seller, p, ASPECT.stock, Object.fromEntries(drawnAt(g.engine, g.state, p).filter((d) => d.product === 'res_water').map((d) => [d.stock, '0'])), now(g), VIA.saw, false, t);
+  });
+  assert.equal(sell(), true, '记得的出水处都枯了：拿口粮换水');
 });

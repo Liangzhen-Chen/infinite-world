@@ -4,22 +4,24 @@
 // 读口：决策层与视图层只经这里与 knowing.mjs#recall 读主观知情——believedDraws（认为取得到的）、marketBelief（记得的买卖）、knownPlaces（知道的地点）、priceBeliefs（线 7 读口）。
 // 当下可观测（本人此刻站着的地方）照现读；远处只凭记得的，记得的可能已经过时。不认任何地点、物品、资源代号。
 import { KernelError } from '../../kernel/errors.mjs';
-import { dimOrNull } from '../../kernel/dimensions.mjs';
+import { dim, dimOrNull } from '../../kernel/dimensions.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
-import { ASPECT, VIA, mayKnow, quietMarket, recall, recallEvery, witness } from './knowing.mjs';
+import { ASPECT, VIA, mayKnow, quietMarket, recall, recallAll, recallEvery, witness } from './knowing.mjs';
 import { registerPlacedHandler } from '../lifecycle/terminate.mjs';
 import { needsGrant } from '../place/zone.mjs';
 import { drawnAt, heapAvailable } from '../place/resource-field.mjs';
 import { isLive, liveIndex, liveOffers } from '../economy/offers.mjs';
-import { FAM, isMedium, readQty, vocabEntry } from '../economy/ledger.mjs';
+import { FAM, accountInputs, accountsOf, isMedium, isSpendable, physicalItemOf, readQty, vocabEntry } from '../economy/ledger.mjs';
 import { tradeWindow, whereOf } from '../economy/trade.mjs';
 import { governorOf, placesOf, ORG_KIND } from '../polity/govern.mjs';
 import { holdingsOf, HOLDING_INPUTS } from './holdings.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { stateMemo } from '../../kernel/memo.mjs';
+import { minuteMemo } from '../time_env/calendar.mjs';
 import { adjacentByRoad } from '../travel/routes.mjs';
-import { meetAtHome } from '../economy/surplus.mjs';
+import { supplyOf } from '../body/edible.mjs';
+import { homeGoods, householdOf, meetAtHome } from '../economy/surplus.mjs';
 
 /** @typedef {import('./knowing.mjs').KnowingEngine & import('../place/resource-field.mjs').StockEngine & import('../economy/surplus.mjs').SurplusEngine} ObserverEngine */
 /** @typedef {import('./knowing.mjs').Fact} Fact */
@@ -177,6 +179,8 @@ const unitCmp = (a, b) => {
  * trades：本人亲历、在成交观测窗口内（rules.valuation.tradeWindowMinutes）、还记得的真实成交（读本人知情库的 trade.* 面），按时刻、序号由近到远；
  * asks / bids：本人此刻所在处、此刻作数、公开或定向给本人、不是本人挂的卖单 / 求购单（当下可观测），asks 每件要价从低到高、bids 从高到低，平手按序号。
  * 被拒、被还价覆盖、撤销、过期的出价都不是 open，一律不收。没有依据三项都是空数组。
+ * 阶段性简化（总纲 1.3.3；李白 12-08 线 6 第 1 轮裁定一.1）：本单冻结契约、暂无生产调用者。原因：避免与线 7 抢改 trade-mind.mjs（议价由线 7 开码消费）；
+ * 前置依赖：线 7 双边议价；退场条件：线 7 双边议价 PR 合入时接上 trade-mind.mjs，若线 7 取消则当场删除本读口（「消费 priceBeliefs」是线 7 验收必过项）。
  * @param {ObserverEngine} engine @param {object} state @param {string} who @param {string} resource @param {string} medium @param {number} at
  */
 export function priceBeliefs(engine, state, who, resource, medium, at) {
@@ -205,3 +209,86 @@ export function priceBeliefs(engine, state, who, resource, medium, at) {
   const strip = (/** @type {{offer: string, place: string, qty: bigint, price: bigint, expiresAtMinute: number | null, seq: number}} */ x) => Object.freeze({ offer: x.offer, place: x.place, qty: x.qty, price: x.price, expiresAtMinute: x.expiresAtMinute });
   return Object.freeze({ trades: Object.freeze(trades), asks: Object.freeze(asks.map(strip)), bids: Object.freeze(bids.map(strip)) });
 }
+
+/** 记得一处能补某条需要的东西。 @typedef {{item: string, won: number, lost: number, stuck?: number}} Memory */
+/** 记得的地方：地点 → 需要 → Memory。 @typedef {Record<string, Record<string, Memory>>} Known */
+
+/** 一件取用产物能不能补这条需要（物种供给，edible.mjs#supplyOf）。记得哪儿能补什么与决策层同用这一处。 @param {ObserverEngine} engine @param {object} state @param {string} id @param {string} product @param {string} need @returns {boolean} */
+export function supplies(engine, state, id, product, need) {
+  const item = physicalItemOf(engine, product);
+  if (item === null) return false;
+  return supplyOf(engine, state, id, item, Number(dim(engine, state, kindOfEntity(engine, state, item), item, 'massKg').value)).has(need);
+}
+
+/** 常住处（homePlace 缺省即 null：无家可归者不当作出错）。 @param {ObserverEngine} engine @param {object} state @param {string} id @returns {string | null} */
+export function homePlaceOf(engine, state, id) {
+  const v = dimOrNull(engine, state, kindOfEntity(engine, state, id), id, 'homePlace')?.value;
+  return v === undefined || v === null ? null : String(v);
+}
+
+/** 知情库里记着的 tries 面还原成需要 → 成败（逐项转型，不强转）。 @param {unknown} v @returns {Record<string, Memory>} */
+export const memoriesOf = (v) => Object.fromEntries(Object.entries(Object(v)).map(([need, raw]) => {
+  const m = Object(raw);
+  return [need, { item: String(m.item), won: Number(m.won), lost: Number(m.lost), ...(m.stuck === undefined ? {} : { stuck: Number(m.stuck) }) }];
+}));
+
+/**
+ * 本人记得的各地点能补哪些需要：群体先验里本聚落取用点取得出的东西能补的需要（都还没试过，tapsKnown），叠上知情库各地点的 tries 面（亲历的成败，还记得的）。
+ * @param {ObserverEngine} engine @param {object} state @param {string} id @param {number} at @returns {Known}
+ */
+export function knownSupplies(engine, state, id, at) {
+  /** @type {Known} */
+  const known = { ...tapsKnown(engine, state, id), ...homeKnown(engine, state, id, at) };
+  for (const { subject, fact } of recallAll(engine, state, id, ASPECT.tries, at)) known[subject] = { ...known[subject], ...memoriesOf(fact.v) };
+  return known;
+}
+
+/**
+ * 自己住处放着的东西能补哪些需要（都还没试过）：本人随身与名下的（自知），加上本人知道的家里放着的（economy/surplus.mjs#homeGoods：在家现看，否则离家前看见的）。
+ * @param {ObserverEngine} engine @param {object} state @param {string} id @param {number} at @returns {Known}
+ */
+export function homeKnown(engine, state, id, at) {
+  // 精确依赖：本人的账户与实体（在不在家）、持有边、本人知情库（记得的家里），家户的账户（在家时现看）。
+  return minuteMemo(engine, state, [HOME_MEMO, id], at, (also) => {
+    const house = householdOf(engine, state, id).house;
+    if (house !== null) for (const path of accountInputs(house)) also(path);
+    return Object.freeze(buildHomeKnown(engine, state, id, at));
+  }, [...HOLDING_INPUTS, ...accountInputs(id), ['created', id], ['knowing', id]]);
+}
+const HOME_MEMO = 'rules/social/observer.mjs#homeKnown';
+
+/** homeKnown 的取值（不缓存）。 @param {ObserverEngine} engine @param {object} state @param {string} id @param {number} at @returns {Known} */
+function buildHomeKnown(engine, state, id, at) {
+  const home = homePlaceOf(engine, state, id);
+  if (home === null) return {};
+  const resources = [...new Set([...accountsOf(engine, state, id).filter((a) => a.balance > 0n && isSpendable(engine, a.purpose)).map((a) => a.resource), ...Object.keys(homeGoods(engine, state, id, at) ?? {})])].sort();
+  /** @type {Record<string, Memory>} */
+  const here = {};
+  for (const r of engine.needs.rows) {
+    const hit = resources.find((resource) => supplies(engine, state, id, resource, r.id));
+    if (hit !== undefined) here[r.id] = { item: String(physicalItemOf(engine, hit)), won: 0, lost: 0 };
+  }
+  return Object.keys(here).length === 0 ? {} : { [home]: here };
+}
+
+/**
+ * 常住者共知的取用点（observer.mjs#commonKnowledge 里接着存量的地点）上取得出的东西各能补本人哪些需要（都还没试过）。按住处与统治边派生、不逐人存。
+ * 【客观初始锚点】常住的人本来就知道村里的水源；拆除条件：建成探索与传闻，开局记忆改由真实经历得来。
+ * @param {ObserverEngine} engine @param {object} state @param {string} id @returns {Known}
+ */
+function tapsKnown(engine, state, id) {
+  return stateMemo(state, engine, [TAPS_MEMO, id], () => {
+    const needs = engine.needs.rows.map((r) => r.id);
+    /** @type {Known} */
+    const known = {};
+    for (const place of commonKnowledge(engine, state, id)) {
+      const resources = drawnAt(engine, state, place).map((d) => d.product);
+      for (const need of needs) {
+        const hit = resources.find((resource) => supplies(engine, state, id, resource, need));
+        if (hit !== undefined) known[place] = { ...known[place], [need]: { item: String(physicalItemOf(engine, hit)), won: 0, lost: 0 } };
+      }
+    }
+    return Object.freeze(known);
+  }, HOLDING_INPUTS);
+}
+const TAPS_MEMO = 'rules/social/observer.mjs#tapsKnown';
