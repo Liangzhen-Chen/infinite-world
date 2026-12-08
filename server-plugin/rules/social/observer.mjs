@@ -1,5 +1,5 @@
 // 看见什么、记成什么（observer 主观过滤投影的写入侧与读口；总纲 6.1 黄金原语五、阶段三、G-08；李白 12-07 线 6 裁定）。
-// 写入（都经 knowing.mjs 唯一写者，同一事务）：① 人一落位（到场）就看见所在地点链上取用点各存量还剩几件、此处别人挂着的买卖，并重温记着的这几处（落位通知 onPlaced）；
+// 写入（都经 knowing.mjs 唯一写者，同一事务）：① 人一落位（到场）就看见此刻站着的那一处（trade.mjs#whereOf 的最具体地点，不看祖先地点）取用点各存量还剩几件、别人挂着的买卖（落位通知 onPlaced）；
 //   ② 离开一处之前再看一眼（act/mind.mjs 出门那一刻调 observe，内容没变不重写）；站着的地方照现看（believedEmpty 等）。常住者共知的本聚落公共地标与大路是群体先验（commonKnowledge），按住处派生、不逐人存。
 // 读口：决策层与视图层只经这里与 knowing.mjs#recall 读主观知情——believedDraws（认为取得到的）、marketBelief（记得的买卖）、knownPlaces（知道的地点）、priceBeliefs（线 7 读口）。
 // 当下可观测（本人此刻站着的地方）照现读；远处只凭记得的，记得的可能已经过时。不认任何地点、物品、资源代号。
@@ -9,7 +9,7 @@ import { kindOfEntity } from '../../kernel/storage.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { ASPECT, VIA, mayKnow, quietMarket, recall, recallEvery, witness } from './knowing.mjs';
 import { registerPlacedHandler } from '../lifecycle/terminate.mjs';
-import { needsGrant, placeChainOf } from '../place/zone.mjs';
+import { needsGrant } from '../place/zone.mjs';
 import { drawnAt, heapAvailable } from '../place/resource-field.mjs';
 import { isLive, liveIndex, liveOffers } from '../economy/offers.mjs';
 import { FAM, isMedium, readQty, vocabEntry } from '../economy/ledger.mjs';
@@ -24,15 +24,11 @@ import { meetAtHome } from '../economy/surplus.mjs';
 /** @typedef {import('./knowing.mjs').KnowingEngine & import('../place/resource-field.mjs').StockEngine & import('../economy/surplus.mjs').SurplusEngine} ObserverEngine */
 /** @typedef {import('./knowing.mjs').Fact} Fact */
 
-const POS = 'pos';
 const INTENDED = 'intendedType';
 const SEAT = 'seat';
 
-/** 本人此刻的地点链（读不到位置为空）。 @param {ObserverEngine} engine @param {object} state @param {string} who @returns {readonly string[]} */
-function chainOf(engine, state, who) {
-  const pos = dimOrNull(engine, state, kindOfEntity(engine, state, who), who, POS)?.value;
-  return pos === undefined || pos === null ? [] : placeChainOf(engine, state, pos);
-}
+/** 本人此刻站着的那一处（trade.mjs#whereOf 的第一项：最具体的所在地点；读不到位置为 null）。看存量、看买卖同一处判，不隔墙看祖先地点。 @param {ObserverEngine} engine @param {object} state @param {string} who @returns {string | null} */
+const spotOf = (engine, state, who) => whereOf(engine, state, who)?.[0] ?? null;
 
 /** 站在 place 上看见的各存量件数（存量 → 件数串）。 @param {ObserverEngine} engine @param {object} state @param {string} place @param {ReturnType<typeof drawnAt>} draws */
 const stockSeen = (engine, state, place, draws) => Object.fromEntries(draws.map((d) => [d.stock, String(heapAvailable(engine, state, place, d))]));
@@ -57,18 +53,17 @@ function marketSeen(engine, state, who, spot, at) {
 }
 
 /**
- * 本人看一眼所在处（见文件头 ①②）：地点链上的取用点各存量还剩几件、此处别人挂着的买卖；encounter 为真（刚到场）时内容没变也算重温一次（knowing.mjs#witness）。
+ * 本人看一眼此刻站着的那一处（见文件头 ①②）：那里的取用点各存量还剩几件、别人挂着的买卖；encounter 为真（刚到场）时内容没变也算重温一次（knowing.mjs#witness）。
+ * 只看站着的那一处，不看它的祖先地点（人在镇上某间屋里，看不到整片镇地面的存量；李白 12-08 裁定）。
  * 内容没变不重写；此处原来记着有买卖、现在一张都没有了，记一次“没有了”（原来就记着没有的不刷新）。没有知情库的实体（组织、物品）不看。
  * @param {ObserverEngine} engine @param {object} state @param {string} who @param {number} at @param {boolean} encounter @param {unknown} tx
  */
 export function observe(engine, state, who, at, encounter, tx) {
   if (!mayKnow(engine, state, who)) return;
-  for (const place of chainOf(engine, state, who)) {
-    const draws = drawnAt(engine, state, place);
-    if (draws.length > 0) witness(engine, state, who, place, ASPECT.stock, stockSeen(engine, state, place, draws), at, VIA.saw, encounter, tx);
-  }
-  const spot = whereOf(engine, state, who)?.[0] ?? null;
+  const spot = spotOf(engine, state, who);
   if (spot === null) return;
+  const draws = drawnAt(engine, state, spot);
+  if (draws.length > 0) witness(engine, state, who, spot, ASPECT.stock, stockSeen(engine, state, spot, draws), at, VIA.saw, encounter, tx);
   const seen = marketSeen(engine, state, who, spot, at);
   if (seen !== null) { witness(engine, state, who, spot, ASPECT.market, seen, at, VIA.saw, encounter, tx); return; }
   // 一张都没有了：只有原来记着这处有挂单，才改记一次「没有了」；原来记着的就已经是空的，不刷新、不重温，任它到时忘掉（李白 12-07 裁定 3a）。
@@ -133,8 +128,8 @@ const COMMON_KNOWLEDGE_MEMO = 'rules/social/observer.mjs#commonKnowledge';
  * @param {ObserverEngine} engine @param {object} state @param {string} who @param {string} place @param {string} stock @param {number} at @returns {boolean}
  */
 export function believedEmpty(engine, state, who, place, stock, at) {
-  // 站在那儿的照现看（当下可观测）。
-  if (chainOf(engine, state, who).includes(place)) {
+  // 站在那儿的照现看（当下可观测，与 observe 同一处判：只认此刻站着的那一处）。
+  if (spotOf(engine, state, who) === place) {
     const d = drawnAt(engine, state, place).find((x) => x.stock === stock);
     return d !== undefined && heapAvailable(engine, state, place, d) < 1n;
   }
