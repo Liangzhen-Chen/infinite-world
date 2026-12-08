@@ -169,7 +169,7 @@ test('5. 事件收集：只收提交成功的事务、按提交次序；同一�
     assert.equal(rolled.ok, false, '前提：第二笔整笔撤回');
     ok(grant(2));
   });
-  assert.deepEqual(events.map((e) => e.payload.legs.find((l) => l.account !== undefined).delta), ['1', '2']);
+  assert.deepEqual(events.map((e) => Object(e.payload).legs.find((l) => l.account !== undefined).delta), ['1', '2']);
   assert.throws(() => collectEvents(g.engine, g.state, () => { collectEvents(g.engine, g.state, () => {}); }), /nested event collection/);
   assert.throws(() => collectEvents(g.engine, g.state, () => { throw new Error('boom'); }), /boom/);
   assert.deepEqual(collectEvents(g.engine, g.state, () => {}), [], '抛错之后还能照常收集');
