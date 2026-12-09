@@ -25,12 +25,14 @@ import { terminated } from '../body/action-capacity.mjs';
 import { pieceRelief } from '../status/ingest.mjs';
 import { perceivedAt8 } from '../status/urge.mjs';
 import { resourceOfItem } from '../social/outfit.mjs';
-import { believedDraws, knownPlaces } from '../social/observer.mjs';
+import { believedDraws, knownPlaces, spotOf } from '../social/observer.mjs';
+import { HOLDING_INPUTS } from '../social/holdings.mjs';
+import { drawInputs } from '../place/resource-field.mjs';
 import { ASPECT, recallAll, textsOf } from '../social/knowing.mjs';
 import { accountsOf, carriedBulk, isMedium, isPiece, isSpendable, lotSpot, openAccount, parseAccount, physicalItemOf, minQty, countNumber, readQty } from './ledger.mjs';
 import { tradeRecords, tradeWindow, whereOf } from './trade.mjs';
 import { inputGroups, outputRows } from '../item/craft.mjs';
-import { minutesPerDay } from '../time_env/calendar.mjs';
+import { minuteMemo, minutesPerDay } from '../time_env/calendar.mjs';
 import { bufferDays8, householdDaily, householdView, kinCourses, ownedCount, pantryOf } from './surplus.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { postOffer, cancelOffer, renewOffer, acceptOffer, openBook, deliverable, liveOffers } from './offers.mjs';
@@ -340,7 +342,19 @@ function deadly(courses, c) {
  * 白取判据只此一处（白居易第 1 轮第 5 条）：不买白取的（withoutFree、needsToBuy）、分钱时不算白取的（weightedShare）、应单时不收白取的（worthTaking）同用。
  * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @returns {Set<string | null>}
  */
-const freeFor = (engine, state, id, at) => new Set(knownPlaces(engine, state, id, at).flatMap((p) => believedDraws(engine, state, id, p, at).map((d) => physicalItemOf(engine, d.product))));
+function freeFor(engine, state, id, at) {
+  // 依赖：持有边与本人知情库（知道哪些地点、记得哪儿空了）、本人实体（站在哪儿）；build 里再登记各地点取得出什么所依的维度，
+  // 站着的那一处照现看剩几件，另登记它的存量账户与取用余数（resource-field.mjs#drawInputs）——当场取空即同一分钟失效。此刻共用一格（calendar.mjs#minuteMemo）。
+  return minuteMemo(engine, state, [FREE_MEMO, id], at, (also) => {
+    const places = knownPlaces(engine, state, id, at);
+    const here = spotOf(engine, state, id);
+    for (const p of places) for (const path of drawInputs(engine, state, p, p === here)) also(path);
+    return new Set(places.flatMap((p) => believedDraws(engine, state, id, p, at).map((d) => physicalItemOf(engine, d.product))));
+  }, [...HOLDING_INPUTS, [CREATED, id], [KNOWING, id]]);
+}
+const FREE_MEMO = 'rules/economy/trade-mind.mjs#freeFor';
+const CREATED = 'created';
+const KNOWING = 'knowing';
 
 /** 记得的地方里能补这条需要的东西（按地点代号序第一处）；不知道即 undefined。求购选货（bidsFor）与白取判据同一处取。 @param {Record<string, Record<string, {item: string}>>} known @param {Course} c @returns {string | undefined} */
 const knownItemFor = (known, c) => {

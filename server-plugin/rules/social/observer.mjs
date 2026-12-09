@@ -30,7 +30,7 @@ const INTENDED = 'intendedType';
 const SEAT = 'seat';
 
 /** 本人此刻站着的那一处（trade.mjs#whereOf 的第一项：最具体的所在地点；读不到位置为 null）。看存量、看买卖同一处判，不隔墙看祖先地点。 @param {ObserverEngine} engine @param {object} state @param {string} who @returns {string | null} */
-const spotOf = (engine, state, who) => whereOf(engine, state, who)?.[0] ?? null;
+export const spotOf = (engine, state, who) => whereOf(engine, state, who)?.[0] ?? null;
 
 /** 站在 place 上看见的各存量件数（存量 → 件数串）。 @param {ObserverEngine} engine @param {object} state @param {string} place @param {ReturnType<typeof drawnAt>} draws */
 const stockSeen = (engine, state, place, draws) => Object.fromEntries(draws.map((d) => [d.stock, String(heapAvailable(engine, state, place, d))]));
@@ -160,12 +160,17 @@ export function marketBelief(engine, state, who, place, at) {
 
 /**
  * 本人知道的地点（群体先验 commonKnowledge，加还记得任何一面的主体里是地点的），按代号排。菜单可见集、目的地与开局先验同一口径。
- * @param {ObserverEngine} engine @param {object} state @param {string} who @param {number} at @returns {string[]}
+ * @param {ObserverEngine} engine @param {object} state @param {string} who @param {number} at @returns {readonly string[]}
  */
 export function knownPlaces(engine, state, who, at) {
-  const tree = engine.bake.placeTree;
-  return [...new Set([...commonKnowledge(engine, state, who), ...recallEvery(engine, state, who, at).map((x) => x.subject).filter((s) => tree.parentOf.has(s))])].sort();
+  // 只取决于持有边（群体先验）与本人知情库：此刻共用一格（time_env/calendar.mjs#minuteMemo）。
+  return minuteMemo(engine, state, [KNOWN_PLACES_MEMO, who], at, () => {
+    const tree = engine.bake.placeTree;
+    return Object.freeze([...new Set([...commonKnowledge(engine, state, who), ...recallEvery(engine, state, who, at).map((x) => x.subject).filter((s) => tree.parentOf.has(s))])].sort());
+  }, [...HOLDING_INPUTS, [KNOWING, who]]);
 }
+const KNOWN_PLACES_MEMO = 'rules/social/observer.mjs#knownPlaces';
+const KNOWING = 'knowing';
 
 /** 按每件价（price ÷ qty）比，交叉相乘。 @param {{qty: bigint, price: bigint}} a @param {{qty: bigint, price: bigint}} b */
 const unitCmp = (a, b) => {

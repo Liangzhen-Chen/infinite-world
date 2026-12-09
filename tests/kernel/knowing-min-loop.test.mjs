@@ -16,7 +16,7 @@ import { supplyStep } from '../../server-plugin/rules/act/work-mind.mjs';
 import { growthTick } from '../../server-plugin/rules/place/regrowth.mjs';
 import { householdOf, householdView, marketOf, meetAtHome, selfReport } from '../../server-plugin/rules/economy/surplus.mjs';
 import { acceptOffer, offersInView, postOffer } from '../../server-plugin/rules/economy/offers.mjs';
-import { openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
+import { openAccount, post, takePairOfMaterial, postStockTake as ledgerTake, stockTakeAvailable as ledgerAvailable } from '../../server-plugin/rules/economy/ledger.mjs';
 import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
 import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
@@ -431,4 +431,46 @@ test('应单与不买同一白取判据：家里断了水、记得本聚落的�
     for (const p of wells) witness(g.engine, g.state, seller, p, ASPECT.stock, Object.fromEntries(drawnAt(g.engine, g.state, p).filter((d) => d.product === 'res_water').map((d) => [d.stock, '0'])), now(g), VIA.saw, false, t);
   });
   assert.equal(sell(), true, '记得的出水处都枯了：拿口粮换水');
+});
+
+test('白取判据的缓存不读脏：站在出水处，同一分钟里这口出水处当场被取空，立刻不再当水能白取（trade-mind.mjs#freeFor 登记站着那处的存量，李白 12-09 裁定）', async () => {
+  const { g, residents } = await openWorld(root('free-drain-'));
+  const seller = residents.find((r) => townOf(g, r) === 'org_town_bs' && householdOf(g.engine, g.state, r).house !== null);
+  assert.ok(seller !== undefined, '前提：白石镇有家户的人');
+  const { house, members } = householdOf(g.engine, g.state, seller);
+  const buyer = String(residents.find((r) => r !== seller && !members.includes(r)));
+  // 全户在家、一滴水都没有、谁都不饿不渴；离家前互相说了近况（卖方记着家里人此刻也没水）；卖方手上有口粮。
+  for (const m of members) assert.equal(g.submitProposal({ effects: [{ op: 'move', subject: m, to: homeOf(g, seller) }] }).ok, true);
+  for (const h of [String(house), ...members]) sinkOf(g, h, (a) => a.resource === 'res_water');
+  for (const m of members) bodyAt(g, m, 0);
+  tx(g, (t) => {
+    const account = openAccount(g.engine, g.state, seller, { kind: 'res_oats' }, 'purpose_general', t);
+    post(g.engine, g.state, { legs: [{ source: 'src_genesis', resource: 'res_oats', qty: 200000 }, { account, delta: 200000 }], reason: 'verb_grant' }, t);
+  });
+  tx(g, (t) => meetAtHome(g.engine, g.state, seller, now(g), true, t));
+  const water = (p) => drawnAt(g.engine, g.state, p).filter((d) => d.product === 'res_water');
+  const wells = knownPlaces(g.engine, g.state, seller, now(g)).filter((p) => water(p).length > 0);
+  assert.ok(wells.length > 0, '前提：记得本聚落有出水处');
+  const [well, ...others] = wells;
+  // 别处的出水处都记得是枯的（亲眼看过是 0 件）；卖方站到剩下这一处旁边。
+  tx(g, (t) => {
+    for (const p of others) witness(g.engine, g.state, seller, p, ASPECT.stock, Object.fromEntries(water(p).map((d) => [d.stock, '0'])), now(g), VIA.saw, false, t);
+  });
+  assert.equal(g.submitProposal({ effects: [{ op: 'move', subject: seller, to: well }] }).ok, true);
+  const wet = /** @type {never} */ ({ maker: buyer, give: { resource: 'res_water', qty: 10000n }, want: { resource: 'res_oats', qty: 1n } });
+  const sell = () => maySell(g.engine, g.state, seller, wet, new Map([['res_oats', -1n]]), needCourses(g.engine, g.state, seller, now(g)), now(g));
+  const t0 = now(g);
+  assert.equal(sell(), false, '站在没枯的出水处旁：水能白打，不拿口粮换');
+  // 同一分钟里，这口出水处的水经账本唯一取用入口被别人取光（件数可能超出安全整数，直接用账本的 bigint 入口）。
+  const unit = String(dim(g.engine, g.state, g.engine.bake.placeTree.kind, well, 'accessStock').value);
+  tx(g, (t) => {
+    for (const d of water(well)) {
+      const pair = takePairOfMaterial(g.engine, d.stock);
+      const take = { unit, stockResource: String(pair?.stockResource), product: String(pair?.product) };
+      const left = ledgerAvailable(g.engine, g.state, take);
+      if (left > 0n) ledgerTake(g.engine, g.state, { ...take, qty: left, holder: buyer, reason: 'verb_take' }, t);
+    }
+  });
+  assert.equal(now(g), t0, '前提：还是同一分钟');
+  assert.equal(sell(), true, '眼看着取空了：同一分钟里立刻不再当水能白取，拿口粮换水');
 });

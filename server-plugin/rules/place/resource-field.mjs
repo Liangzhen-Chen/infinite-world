@@ -19,7 +19,7 @@ import { localTrip, unslowedPieces } from '../travel/trip.mjs';
 import { loadOf } from '../body/load.mjs';
 import { wearOnce } from '../item/wear.mjs';
 import { ownedCount } from '../economy/surplus.mjs';
-import { LEDGER, FAM, openAccount, post, resourceRow, accountsOf, lotSpot, parseAccount, physicalItemOf, postStockTake, stockTakeAvailable, stockTakePiece, stockTakeRule, takeableMaterials, takePairOfMaterial, takePairs, vocabEntry, countNumber, minQty, qtyOf } from '../economy/ledger.mjs';
+import { LEDGER, FAM, accountInputs, openAccount, post, resourceRow, accountsOf, lotSpot, parseAccount, physicalItemOf, postStockTake, stockTakeAvailable, stockTakePiece, stockTakeRule, takeableMaterials, takePairOfMaterial, takePairs, vocabEntry, countNumber, minQty, qtyOf } from '../economy/ledger.mjs';
 import { zoneAt, inPlace } from './zone.mjs';
 import { heapQuantity, openGrowth } from './regrowth.mjs';
 
@@ -458,6 +458,20 @@ export function drawnAt(engine, state, place) {
   }, dimInputsOf(Object(engine), place));
 }
 const DRAWN_MEMO = 'rules/place/resource-field.mjs#drawnAt';
+
+/**
+ * 读一处取用点取得出什么（drawnAt）所依的状态路径：地点与它指向的存量单元的维度；live 为真（读的人正站在那儿、照现看剩几件，heapAvailable）且取得出东西时，
+ * 再加存量单元的账户与取用余数（ledger.mjs#stockTakeAvailable 实际读的两处）。缓存了“认为哪儿取得到”的调用方经 also 登记它（trade-mind.mjs#freeFor），存量当场被取空即同一分钟失效。
+ * @param {StockEngine} engine @param {object} state @param {string} place @param {boolean} live @returns {ReadonlyArray<ReadonlyArray<unknown>>}
+ */
+export function drawInputs(engine, state, place, live) {
+  const unit = dimOrNull(engine, state, engine.bake.placeTree.kind, place, ACCESS_STOCK)?.value;
+  const dims = [...dimInputsOf(Object(engine), place), ...(typeof unit === 'string' ? dimInputsOf(Object(engine), unit) : [])];
+  if (!live || drawnAt(engine, state, place).length === 0) return dims;
+  const stock = stockUnitOf(engine, state, place).unit;
+  return [...dims, ...accountInputs(stock), [STOCK_REMAINDERS, stock]];
+}
+const STOCK_REMAINDERS = 'stockRemainders';
 
 /** 一个存量单元取得出什么（不缓存；drawnAt 按地点与存量单元的记录缓存）。 @param {StockEngine} engine @param {object} state @param {string} unit @returns {Array<ReturnType<typeof drawnAt>[number]>} */
 function listDrawn(engine, state, unit) {
