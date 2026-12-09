@@ -81,7 +81,7 @@ export function beginReshape(engine, state, info, tx) {
   if (!holdsCore(engine, state, info.id)) return;
   const mass = bodyView(engine, state, info.id).massKg;
   // 体重读不到就算不出目标量：整笔拒，不拿默认值顶。
-  if (!mass.known) throw new Error(`reshape: body mass of ${info.id} is unknown`);
+  if (!mass.known) throw new KernelError('E-DIM-UNKNOWN-READ', {}, `reshape: body mass of ${info.id} is unknown`);
   const grams = Math.round(Number(mass.value) * Number(rule(engine, 'matter').gramsPerKg));
   const water = Math.round(grams * Number(ruleValue(engine.docData, RESHAPE, 'waterFraction')));
   const now = clockMinute(engine, state);

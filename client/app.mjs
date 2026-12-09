@@ -25,12 +25,12 @@ function at(obj, path) {
   return path.split(ENUM_SEP).reduce((v, k) => (v !== null && v !== undefined && typeof v === 'object' ? v[k] : undefined), obj);
 }
 
-/** 一块菜单里各卡片此刻的填写：动作 → 槽位 → {value, code}（下拉框另记所选候选的代号）。 @param {any} body @returns {Map<string, Map<string, {value: string, code?: string}>>} */
+/** 一块菜单里各卡片此刻的填写：动作 → 槽位 → {value, code, typed}（下拉框另记所选候选的代号；数值框另记是不是玩家亲手填的）。 @param {any} body @returns {Map<string, Map<string, {value: string, code?: string, typed?: boolean}>>} */
 function draftsOf(body) {
   const out = new Map();
   for (const card of body.querySelectorAll('form')) {
     const fields = new Map();
-    for (const f of card.querySelectorAll('select, input')) fields.set(f.dataset.code, { value: f.value, code: f.selectedOptions?.[0]?.dataset.code });
+    for (const f of card.querySelectorAll('select, input')) fields.set(f.dataset.code, { value: f.value, code: f.selectedOptions?.[0]?.dataset.code, typed: f.dataset.typed !== undefined });
     out.set(card.dataset.code, fields);
   }
   return out;
@@ -120,6 +120,8 @@ export async function mount(caps) {
   let measures = new Map();
   /** @type {Set<string>} 正在自动续跑的动作（actionId）；点「停止」即移出，续跑循环见到就收手 */
   const looping = new Set();
+  /** @type {Map<string, () => Record<string, unknown>>} actionId → 照当前画面上那张卡的选择与数拼上行载荷；每次画菜单整表换新，续跑的下一段从这里取，不读已经换掉的旧卡 */
+  const intents = new Map();
   /**
    * 一个资源的数量按其计量显示（layout.measures 给各计量种类的单位词键名，换算倍率 perUnit、per 由服务端随计量下发）：数量 × perUnit 换成基本单位总量（散料 g、液体 mL、成件的就是件数）、够一个大单位就换大单位（两位小数）；
    * 没有计量（不是物品的份额、权益）或 layout 没有该种类的写法时原样显示数。 @param {string} resource @param {string | number} v
@@ -209,6 +211,8 @@ export async function mount(caps) {
   /** 记一条回复（结果码、拒收码、事件区间、推进分钟数、存档）并重画记录栏。 @param {string} op 发起的动作或操作代号 @param {any} reply */
   const record = (op, reply) => {
     log.unshift({ op, ...reply });
+    // 只留最近的若干条（layout 记录块 keep）：长时间续跑时记录栏不无限变长。
+    if (log.length > logBlock?.keep) log.pop();
     feedback.dataset.result = String(reply.result);
     feedback.replaceChildren(...outcome(log[0]));
     renderLog();
@@ -329,6 +333,7 @@ export async function mount(caps) {
       let group = null;
       const rows = at(view, block.path);
       const described = describedOf(block, view);
+      intents.clear();
       for (const a of Array.isArray(rows) ? rows : []) {
         if (group === null || group.dataset.code !== a.group) {
           group = el('fieldset', { cls: 'group', code: a.group });
@@ -346,11 +351,18 @@ export async function mount(caps) {
         const selects = new Map();
         /** @type {Array<() => void>} 所选候选变了要跟着变的东西（默认量、数量的单位提示） */
         const picked = [];
+        /** @type {Array<{by: string, apply: () => void}>} 级联：父槽 by 变了先收窄子槽 */
+        const cascades = [];
+        /** 某槽的所选变了：先让依赖它的子槽收窄到合格候选，再让跟着所选走的东西读最后的结果。 @param {string} slot */
+        const chose = (slot) => {
+          for (const c of cascades) if (c.by === slot) c.apply();
+          for (const f of picked) f();
+        };
         for (const [slot, cands] of Object.entries(a.slots)) {
           const label = el('label', { code: slot });
           const select = el('select', { code: slot });
           selects.set(slot, select);
-          select.addEventListener('change', () => { for (const f of picked) f(); });
+          select.addEventListener('change', () => chose(slot));
           cands.forEach((/** @type {string} */ id, /** @type {number} */ i) => {
             const text = described.get(id);
             const opt = text === undefined ? named('option', id) : el('option', { code: id });
@@ -386,7 +398,7 @@ export async function mount(caps) {
               const q = search.value.trim().toLowerCase();
               for (const opt of Array.from(select.options)) opt.hidden = opt.disabled || (q !== '' && !String(opt.textContent).toLowerCase().includes(q));
               if (select.selectedOptions[0]?.hidden) select.value = String(Array.from(select.options).find((o) => !o.hidden)?.value ?? select.value);
-              for (const f of picked) f();
+              chose(slot);
             });
             label.append(search);
           }
@@ -405,7 +417,7 @@ export async function mount(caps) {
             for (const opt of Array.from(target.options)) { const off = !ok.has(Number(opt.value)); opt.hidden = off; opt.disabled = off; }
             if (target.selectedOptions[0]?.disabled) target.value = String(Array.from(target.options).find((o) => !o.disabled)?.value ?? target.value);
           };
-          parent.addEventListener('change', apply);
+          cascades.push({ by, apply });
           apply();
         }
         /** @type {Array<() => [string, number]>} */
@@ -417,8 +429,10 @@ export async function mount(caps) {
           input.min = String(spec.min);
           input.max = String(spec.max);
           input.step = String(1);
-          const typed = Number(drafts.get(a.act)?.get(name)?.value ?? spec.min);
-          input.value = String(typed >= spec.min && typed <= spec.max ? typed : spec.min);
+          const draft = drafts.get(a.act)?.get(name);
+          const before = Number(draft?.value ?? spec.min);
+          const fits = before >= spec.min && before <= spec.max;
+          input.value = String(fits ? before : spec.min);
           label.append(named('span', name), input, named('span', spec.unit));
           // 这个数是所选资源的件数（spec.of）：旁边按该资源的计量显示总量（g / kg / 件）；数据说的件数不变。
           const hint = spec.of === undefined ? null : el('span', { cls: 'amount' });
@@ -434,14 +448,26 @@ export async function mount(caps) {
           };
           // 服务端给的默认量（a.suggest：随所选候选变）：一餐的量，不是最小的 1；给不出的退回槽的下限或上次填的。
           const sg = a.suggest?.[name];
+          // 玩家亲手填的数重画后仍是他的（data-typed 随草稿带过去），不被默认量盖掉；但默认量所依的那几样换了东西（如吃完了，下拉落到别的上），那个数就不再算数。
+          if (fits && draft?.typed && (sg?.by ?? []).every((/** @type {string} */ s) => drafts.get(a.act)?.get(s)?.code === selects.get(s)?.selectedOptions[0]?.dataset.code)) input.dataset.typed = '';
           const suggested = () => {
             if (sg === undefined) return;
             const v = sg.values[Number(selects.get(sg.by[0])?.value)]?.[sg.by.length > 1 ? Number(selects.get(sg.by[1])?.value) : 0];
             if (typeof v === 'number' && v >= spec.min && v <= spec.max) input.value = String(v);
           };
-          picked.push(() => { suggested(); showHint(); });
-          input.addEventListener('input', showHint);
-          suggested();
+          // 默认量按哪几样算的：只有玩家换了其中一样，手填的数才作废、换成新那样的默认量（搜索框敲字、别的槽变动不算）。
+          const basis = () => (sg?.by ?? []).map((/** @type {string} */ s) => selects.get(s)?.value).join();
+          let shownFor = basis();
+          picked.push(() => {
+            if (basis() !== shownFor) {
+              shownFor = basis();
+              delete input.dataset.typed;
+              suggested();
+            }
+            showHint();
+          });
+          input.addEventListener('input', () => { input.dataset.typed = ''; showHint(); });
+          if (input.dataset.typed === undefined) suggested();
           showHint();
           card.append(label);
           numReads.push(() => [name, Number(input.value)]);
@@ -449,6 +475,7 @@ export async function mount(caps) {
         const submit = named('button', block.submit);
         submit.type = 'submit';
         card.append(submit);
+        intents.set(a.actionId, () => ({ payload: 'act', act: a.act, actionId: a.actionId, ...(stateSeq === undefined ? {} : { stateSeq }), targets: Object.fromEntries(slotReads.map((f) => f())), slots: Object.fromEntries(indexReads.map((f) => f())), numbers: Object.fromEntries(numReads.map((f) => f())) }));
         // 续跑中的动作（a.resumable，如静待重塑）：一次请求只推进一段，界面在还没完时自己接着再发，玩家点一次即可；旁边给「停止」，每段之间都能打断、看记录栏。
         if (looping.has(a.actionId)) {
           const stop = named('button', layout.stop);
@@ -461,8 +488,9 @@ export async function mount(caps) {
           if (a.resumable === true) looping.add(a.actionId);
           try {
             for (;;) {
-              const body = { payload: 'act', act: a.act, actionId: a.actionId, ...(stateSeq === undefined ? {} : { stateSeq }), targets: Object.fromEntries(slotReads.map((f) => f())), slots: Object.fromEntries(indexReads.map((f) => f())), numbers: Object.fromEntries(numReads.map((f) => f())) };
-              const raw = await send('menu', body);
+              const intent = intents.get(a.actionId);
+              if (intent === undefined) return;
+              const raw = await send('menu', intent());
               if (raw === null) return;
               const reply = json(raw);
               record(a.act, reply);
