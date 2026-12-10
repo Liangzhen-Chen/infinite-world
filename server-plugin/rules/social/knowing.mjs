@@ -25,6 +25,8 @@ export const VIA = Object.freeze({ saw: 'saw', did: 'did', told: 'told' });
 
 /** 面名（本库的字段名，不是世界代号）。 */
 export const ASPECT = Object.freeze({
+  /** 亲眼见过有这么个公共去处（主体 = 地点；到访聚落时记，observer.mjs#seeTown） */
+  place: 'place',
   /** 取用点上各存量还剩几件：存量 → 件数串（主体 = 地点） */
   stock: 'stock',
   /** 一处别人挂着的买卖：{bids: 资源 → 件数串, asks: 资源 → 件数串}（主体 = 地点） */

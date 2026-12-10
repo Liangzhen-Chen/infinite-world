@@ -1,11 +1,13 @@
 // 天气单元的当日天气（卷二十 §4.3.3 第 2–4 条 :636–:642、§2.5 :276–:288、§2.7 comp_weather_cell；S2-T2 草案 §2）。
-// 单元 c 第 d 日的天气是（世界种子, c, d, 单元值）的纯函数：不写 state、不进 saveDigest、不缓存、不发事件（卷二十 :462、:636、:652；主会话 Q10 甲）。
+// 单元 c 第 d 日的天气是（世界种子, c, d, 单元值）的纯函数：不写 state、不进 saveDigest、不发事件（卷二十 :462、:636、:652；主会话 Q10 甲）。
+// 只在内存里按（本份状态, 世界种子, 单元, 日）缓存（kernel/memo.mjs#stateMemo，有界、随时可重算）：当日结果与递推的前一日状态各一格，年末逐日回算不再每日重递推整段。
 // 只读词表族 weather 各行字段、规则表 weather 与 climateProto、单元行维度；规则层不认任何天气行、单元、原型代号。读不到即 null 加缺口，不兜底。
 // 相位只调 season.mjs#localPhase，季节曲线取值只调 kernel/dimensions.mjs#lookupCurve（插值在 det-math#fixedCurveAt），抽样只调 rules/gen/sample.mjs#drawByKey。
 // 降水相态、气温、积雪、现象、干预、地点一级覆盖不在本卡（主会话 Q7）。
 
 import { KernelError } from '../../kernel/errors.mjs';
-import { dimOrNull, presentEntries, lookupCurve } from '../../kernel/dimensions.mjs';
+import { dimOrNull, dimInputsOf, presentEntries, lookupCurve } from '../../kernel/dimensions.mjs';
+import { stateMemo } from '../../kernel/memo.mjs';
 import { readPath } from '../../kernel/storage.mjs';
 import { evaluateRX } from '../../kernel/rx.mjs';
 import { GRAMMAR_TOKENS } from '../../kernel/handles.mjs';
@@ -14,7 +16,7 @@ import { ruleValue, ruleRow } from '../load/registry.mjs';
 import { drawByKey } from '../gen/sample.mjs';
 import { rxScopeOf, compileRuleRX } from '../load/rx-compile.mjs';
 import { minutesPerDay } from './calendar.mjs';
-import { localPhase } from './season.mjs';
+import { cellOf as weatherCell, localPhase } from './season.mjs';
 
 const FAMILY = 'weather';
 const RULES = 'weather';
@@ -160,6 +162,20 @@ function drawQty(/** @type {unknown} */ d, /** @type {() => number | string} */ 
  */
 export function weatherAt(engine, state, cellId, day) {
   if (!Number.isSafeInteger(day) || day < 0) throw new KernelError('E-DIM-DOMAIN-RANGE', {}, 'weatherAt: day must be a non-negative integer');
+  const seed = Number(readPath(state, engine.P.genesis_worldSeed()));
+  return stateMemo(state, engine, [DAY_MEMO, seed, cellId, day], () => weatherOn(engine, state, seed, cellId, day), inputsAt(engine, cellId));
+}
+const DAY_MEMO = 'rules/time_env/weather.mjs#weatherAt';
+const STATE_MEMO = 'rules/time_env/weather.mjs#stateOn';
+
+/** 天气读的状态：本单元与它的天气单元（相位偏移）两处地点的记录。 @param {WeatherEngine} engine @param {string} cellId */
+function inputsAt(engine, cellId) {
+  const phaseCell = weatherCell(engine, cellId);
+  return [...dimInputsOf(Object(engine), cellId), ...(phaseCell === null || phaseCell === cellId ? [] : dimInputsOf(Object(engine), phaseCell))];
+}
+
+/** weatherAt 的取值（不缓存）。 @param {WeatherEngine} engine @param {TimeState} state @param {number} seed @param {string} cellId @param {number} day @returns {Fact<WeatherDay>} */
+function weatherOn(engine, state, seed, cellId, day) {
   const common = cellDim(engine, state, cellId, DIM.commonality);
   if (!isObj(common)) return unknown([GAP.commonality]);
   const curves = seasonCurvesOf(engine, state, cellId);
@@ -167,21 +183,25 @@ export function weatherAt(engine, state, cellId, day) {
   const anchor = Number(ruleValue(engine.docData, RULES, RULE.anchorDays));
   const persistBase = BigInt(Number(ruleValue(engine.docData, RULES, RULE.persistBase)));
   const perDay = minutesPerDay(engine);
-  const seed = Number(readPath(state, engine.P.genesis_worldSeed()));
   const rows = rowsOf(engine);
   /** @type {Record<string, unknown>} */
   const commonMap = Object.fromEntries(presentEntries(common));
   let prev = '';
+  const inputs = inputsAt(engine, cellId);
   for (let k = day - (day % anchor); k <= day; k += 1) {
-    const w = weightsOn(engine, state, cellId, commonMap, curves, k * perDay);
-    if (!('weights' in w)) return unknown(w.gaps);
-    if (k > day - (day % anchor)) {
-      for (const id of Object.keys(w.weights)) {
-        const p = id === prev ? BigInt(Number(rows[id][ROW.persistence])) : persistBase;
-        w.weights[id] *= p;
+    const step = stateMemo(state, engine, [STATE_MEMO, seed, cellId, k], () => {
+      const w = weightsOn(engine, state, cellId, commonMap, curves, k * perDay);
+      if (!('weights' in w)) return w;
+      if (k > day - (day % anchor)) {
+        for (const id of Object.keys(w.weights)) {
+          const p = id === prev ? BigInt(Number(rows[id][ROW.persistence])) : persistBase;
+          w.weights[id] *= p;
+        }
       }
-    }
-    prev = String(drawByKey('weather', 'weather_state', engine, seed, cellId, k * perDay, categorical(w.weights)));
+      return { state: String(drawByKey('weather', 'weather_state', engine, seed, cellId, k * perDay, categorical(w.weights))) };
+    }, inputs);
+    if (!('state' in step)) return unknown(step.gaps);
+    prev = step.state;
   }
   const s = prev;
   const row = rows[s];
