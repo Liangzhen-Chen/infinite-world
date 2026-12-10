@@ -3,7 +3,7 @@
 //   单子不过期，或剩下的时间严格多于预计往返加做工；耗料、出货、交割合起来之后卖得掉（trade-mind.mjs#maySell，与应单同一守卫：自家仍够本人的安全边际）。合条件的几张里，折成同一种媒介后每分钟报酬最高的一张（同应单排序，trade-mind.mjs#byWorth）。
 // 做单：每次只走一步（拿起原料、走到有工具处、做工、走回挂单处），下一步按当时的状态重新推；交割就是 sellSurplus 应单。
 //   记忆只有 minds.<本人>.job = 要约 id；单子不在了或任一条件不再满足即忘掉。
-// 备货赶集（李白 12-03 城乡回流①追加裁定）：人在市集上亲眼见到别人求购、本人又做得出的货（有配方、技能够、本聚落有原料堆与配齐器具的地点），
+// 备货赶集（李白 12-03 城乡回流①追加裁定）：人在市集上亲眼见到别人求购、本人又做得出的货（有配方且值得试（期望良品为正）、本聚落有原料堆与配齐器具的地点），
 //   记进 minds.<本人>.orders（资源 → 见到的未满足件数）；集日带着这种货到了市集、已经没人求购即忘掉。只在没有感觉到的需要时备货：缺料先拿自家放着的，
 //   再去原料堆取（take），到作坊一批一批做（craft），够交货且自家仍不缺就停；背不动即停。赶集与成交走 mind.mjs 的上市与 trade-mind.mjs 的应单。
 // 零技能直取（李白 12-06 线 2 裁定）：没有配方也行——本聚落的原料堆上直接取得到的货（柴火、陶土、熟了的田里的粮食等，按堆与 take 的取用方法读，不要技能）就算成品，备货赶集同一条路径：
@@ -11,8 +11,12 @@
 //   原料堆（野生的柴、农田里的庄稼同一条规则）只凭本人知道的：知道有哪些堆是开局先验与去过的（知情库，social/observer.mjs），空没空、熟没熟、剩多少都是到场看见或听说的，
 //   记得已取空（没熟、收光）且还没忘的不去，忘了就再去看一眼（李白 12-07 线 6 裁定 3）；走到了才发现变了，再改记。
 // 接下的单（minds.<本人>.job）还作不作数：站在挂单处才看得见成没成交、撤没撤；不在场只按接单时记得的到期判（G-08）。
+// 手艺不到门槛也可以试（线 9，李白 12-07）：值不值得试只看本人按此刻读数做一批的期望良品（item/craft.mjs#craftCost 的 expected，定点）——
+//   期望良品 = 全做成时的成品件数 × (1 − 失败率)，按整件向下取；不大于 0（失败率到 1，或扣掉洒落、按成算后一批期望不足 1 件）即不试，不空跑。接单按期望良品凑够交货的批数，做坏了下一步按手上实有的再推。
+//   不另设风险偏好：赔料与否由耗料、出货、交割合起来的守卫（trade-mind.mjs#maySell）判，与熟手同一条。
 // 不认任何配方、物品、工具、场所代号：全按配方表与设施类型表读。
 import { KernelError } from '../../kernel/errors.mjs';
+import { fixedScale } from '../../kernel/det-math.mjs';
 import { readPath } from '../../kernel/storage.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { craftCost, fixedToolsAt, hasTool, inputGroups, outputRows, reachable } from '../item/craft.mjs';
@@ -116,18 +120,17 @@ function workplace(engine, state, id, town, tools, pool, carried) {
 
 /** 按这张配方做这张单的下一步；做不成即 null。 @param {WorkEngine} engine @param {object} state @param {string} id @param {Offer} o @param {string} recipe @param {ReadonlyArray<Course>} courses @param {number} at @returns {Step | null} */
 function craftStep(engine, state, id, o, recipe, courses, at) {
-  const skill = String(dim(engine, null, 'recipe', recipe, 'skill').value);
-  const read = skillValue(engine, state, id, skill);
-  if (!read.known || Number(read.value) < Number(dim(engine, null, 'recipe', recipe, 'skillMin').value)) return null;
+  const goods = String(physicalItemOf(engine, o.want.resource));
+  const s = skillOf(engine, state, id, recipe);
+  if (s === null || goodPerBatch(engine, recipe, s, goods) <= 0n) return null;
   const pool = reachable(engine, state, id);
   const carried = pool.filter((a) => lotSpot(engine, state, a.account) === null);
-  const goods = String(physicalItemOf(engine, o.want.resource));
   const groups = inputGroups(engine, recipe);
   const used = groups.filter((g) => g.every((x) => x.consumed));
   if (used.length === 0) return null;
-  // 从一批起往上找：交得出（一个账户够数、卖后还剩）且守卫过的最少批数；原料不够或超过一次提案的时长上限即做不成。
+  // 从一批起往上找：按期望良品交得出（一个账户够数、卖后还剩）且守卫过的最少批数；原料不够或超过一次提案的时长上限即做不成。
   for (let batches = 1; ; batches += 1) {
-    const cost = craftCost(engine, recipe, Number(read.value), batches);
+    const cost = craftCost(engine, recipe, s, batches);
     if (cost.minutes > advanceCeiling(engine)) return null;
     /** @type {Array<{item: string, qty: number}>} */
     const need = [];
@@ -137,7 +140,7 @@ function craftStep(engine, state, id, o, recipe, courses, at) {
       need.push(hit);
     }
     const out = cost.outputs.find((x) => x.item === goods);
-    const kept = BigInt(out === undefined ? 0 : out.made - out.spilled);
+    const kept = out === undefined ? 0n : out.expected / fixedScale();
     const rest = countOf(carried, goods) + kept - o.want.qty;
     if (kept < o.want.qty || rest < 1n) continue;
     /** 耗料、出货、交割合起来的增减。 @type {Map<string, bigint>} */
@@ -230,15 +233,15 @@ function sourcesOf(engine, state, id, town, item) {
 }
 
 /**
- * 本人做得出这种货的配方：技能够、消耗的每组原料在本聚落有堆可取、要的器具本聚落有地方配齐或手边就有。没有即 null。只读。
+ * 本人做得出这种货的配方：值得试（期望良品为正，见文件头）、消耗的每组原料在本聚落有堆可取、要的器具本聚落有地方配齐或手边就有。没有即 null。只读。
  * @param {WorkEngine} engine @param {object} state @param {string} id @param {string} resource @returns {string | null}
  */
 function recipeFor(engine, state, id, resource) {
   const goods = physicalItemOf(engine, resource);
   const town = homeTown(engine, state, id);
   if (goods === null || town === undefined) return null;
-  // 先按配方数据筛出产这种货的（便宜），再核本人技能（贵，每张都要读技能与身体）。
-  return allRecipes(engine).filter((recipe) => outputRows(engine, recipe).some((x) => x.item === goods)).filter((recipe) => isSkilled(engine, state, id, recipe)).find((recipe) => {
+  // 先按配方数据筛出产这种货的（便宜），再核本人值不值得试（贵，每张都要读技能与身体）。
+  return allRecipes(engine).filter((recipe) => outputRows(engine, recipe).some((x) => x.item === goods)).filter((recipe) => mayTry(engine, state, id, recipe, goods)).find((recipe) => {
     const groups = inputGroups(engine, recipe);
     const used = groups.filter((g) => g.every((x) => x.consumed));
     // 先按登记数据筛（原料得是能从堆上取的货），再去本聚落找堆：大多数配方一步就排除了，不必逐地点找。
@@ -252,14 +255,23 @@ function recipeFor(engine, state, id, resource) {
 /** 全部配方代号（代号序）。 @param {WorkEngine} engine @returns {string[]} */
 const allRecipes = (engine) => Object.keys(Object(Object(engine.registry.tables.get('recipe')).rows)).sort();
 
-/** 本人技能够不够做这张配方。 @param {WorkEngine} engine @param {object} state @param {string} id @param {string} recipe @returns {boolean} */
-function isSkilled(engine, state, id, recipe) {
+/** 本人此刻在这张配方所要技能上的读数；读不出即 null。 @param {WorkEngine} engine @param {object} state @param {string} id @param {string} recipe @returns {number | null} */
+function skillOf(engine, state, id, recipe) {
   const read = skillValue(engine, state, id, String(dim(engine, null, 'recipe', recipe, 'skill').value));
-  return read.known && Number(read.value) >= Number(dim(engine, null, 'recipe', recipe, 'skillMin').value);
+  return read.known ? Number(read.value) : null;
 }
 
-/** 本人技能够做的配方（代号序）。 @param {WorkEngine} engine @param {object} state @param {string} id @returns {string[]} */
-const skilled = (engine, state, id) => allRecipes(engine).filter((recipe) => isSkilled(engine, state, id, recipe));
+/** 读数 s 的人做一批、这种产物的期望良品整件数（craft.mjs#craftCost 的定点 expected 向下取整，同一处算）；配方不出这种货为 0。 @param {WorkEngine} engine @param {string} recipe @param {number} s @param {string} item @returns {bigint} */
+const goodPerBatch = (engine, recipe, s, item) => (craftCost(engine, recipe, s, 1).outputs.find((x) => x.item === item)?.expected ?? 0n) / fixedScale();
+
+/** 本人值不值得试这张配方（见文件头）：读得出技能，且做一批某样产物的期望良品为正。 @param {WorkEngine} engine @param {object} state @param {string} id @param {string} recipe @param {string} [item] 只看这种产物；缺省看任一产物 @returns {boolean} */
+function mayTry(engine, state, id, recipe, item) {
+  const s = skillOf(engine, state, id, recipe);
+  return s !== null && outputRows(engine, recipe).some((x) => (item === undefined || x.item === item) && goodPerBatch(engine, recipe, s, x.item) > 0n);
+}
+
+/** 本人值得试的配方（代号序）。 @param {WorkEngine} engine @param {object} state @param {string} id @returns {string[]} */
+const skilled = (engine, state, id) => allRecipes(engine).filter((recipe) => mayTry(engine, state, id, recipe));
 
 /** 本人是不是有手艺可接活的人（做得出某张要从原料堆取料的配方）：集日值得去市集看看有没有人要。 @param {WorkEngine} engine @param {object} state @param {string} id @returns {boolean} */
 export const hasCraft = (engine, state, id) => skilled(engine, state, id).some((recipe) => outputRows(engine, recipe).some((x) => recipeFor(engine, state, id, resourceOfItem(engine, x.item)) !== null)) || canGather(engine, state, id);

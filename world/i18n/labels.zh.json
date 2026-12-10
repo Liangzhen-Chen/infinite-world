@@ -132,6 +132,18 @@
  "why_below_skill": {
   "label": "手艺还不够"
  },
+ "craftsure_steady": {
+  "label": "稳妥"
+ },
+ "craftsure_confident": {
+  "label": "有把握"
+ },
+ "craftsure_shaky": {
+  "label": "勉强"
+ },
+ "craftsure_raw": {
+  "label": "生疏"
+ },
  "why_too_long": {
   "label": "一次做不了这么久，少做几批"
  },

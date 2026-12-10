@@ -3,6 +3,7 @@
   {
    "key": "entries",
    "value": [
+    {"file": "rules/item/craft.mjs", "stream": "craft", "site": "craft_batch", "role": "role_seed", "prefix": "craft_batch", "purpose": "做工逐批成败（线 9 全配方通用低技能制作）：对象段为复合「行动者 id | 配方 id」，第 i 批（从 0 数）时刻取活动开工分钟 + i（kernel activities_start，到期结算与开工试写同一时刻；骰值键成分只收代号与整数，批序放进时刻段），在 [0, 1] 均匀抽，小于 rules.crafting.gapFailCurve 给的失败率即这一批做坏"},
     {"file": "rules/gen/provision.mjs", "stream": "provision", "site": "pantry_days", "role": "role_seed", "prefix": "provision_pantry", "purpose": "开局住处按天备的存货这一户存几天（李白 12-04 错峰裁定）：对象段为复合「持有人 id | 物品 id」，时刻取第 0 日时刻，在条目的 daysMin–days 区间均匀抽一次"},
     {"file": "rules/gen/provision.mjs", "stream": "provision", "site": "worn_durability", "role": "role_seed", "prefix": "provision_worn", "purpose": "开局住处器具已经用到哪儿（李白 12-04 错峰裁定）：对象段为器具实例 id，时刻取第 0 日时刻，耐久在 [单次磨损, 1] 均匀抽一次"},
     {"file": "rules/status/urge.mjs", "stream": "response", "site": "response_tendency", "role": "role_seed", "prefix": "response_tendency", "purpose": "个体多早响应身体信号（ALIVE-1）：对象段为本人 id，时刻取第 0 日时刻，从 rules.health.response 的区间连续均匀抽一次"},
