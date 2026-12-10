@@ -391,10 +391,12 @@ test('12 没见过价的卖方（李白 12-10 裁定 3）：一口价守 buyBack
     return price;
   };
   const calm = talk(0n);
-  assert.ok(calm > 1, `不急时开在 buyBack（${calm}）`);
-  // 迫切度满格：开价直接到议价底价 max(耗材价, 1)，比不急时低（没见过价，底价不是 buyBack）。
-  const urgent = talk(one);
-  assert.ok(urgent < calm && urgent >= 1, `越急开得越低：开价朝 max(耗材价, 1) 让了（${calm} → ${urgent}）`);
+  // 前提：不急时的开价（buyBack）至少 3 枚，与议价底价 1 之间留得出整数步：迫切度一半时开价 = calm − ⌊(calm − 1) ÷ 2⌋，落在 2 与 calm 之间。
+  // （迫切度满格时开价到底价 1 = 化身出的 1 枚，那就是接下这张单而不是还价，不在本条要看的还价里。）
+  assert.ok(calm >= 3, `前提：不急时开在 buyBack，至少 3 枚（${calm}）`);
+  const half = talk(one / 2n);
+  assert.equal(half, calm - Math.floor((calm - 1) / 2), `迫切度一半：开价朝 max(耗材价, 1) 让了一半，卖方往上取整（${calm} → ${half}）`);
+  assert.ok(half < calm, '越急开得越低');
 });
 
 test('13 器物的买回价与缺件同口径（李白 12-10 裁定 1）：n = max(现有件数, ⌈安全边际天数⌉)，一口价不低于 min(W, ⌈W × 件数 ÷ n⌉)', async () => {
