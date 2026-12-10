@@ -71,7 +71,7 @@ const bookOffers = (engine, state) => openBook(engine, state);
 
 /** 此刻摆在 place 上、还能应的 open 要约（未到期），按序号。议价串里的还价是两人当面说的话，不算摆着的单（另由 haggle 答）。 @param {TradeMindEngine} engine @param {object} state @param {string | null} place @param {number} at @returns {readonly Offer[]} */
 function openAt(engine, state, place, at) {
-  return place === null ? [] : (liveIndex(engine, state, at).byPlace.get(place) ?? []).filter((o) => o.replyTo === null);
+  return place === null ? [] : liveIndex(engine, state, at).publicAt.get(place) ?? [];
 }
 
 /** 这种货对这个人能补的各条需要（每件能减的严重度 > 0）与每件的量。 @param {TradeMindEngine} engine @param {object} state @param {string} who @param {string} resource @param {ReadonlyArray<Course>} courses */
@@ -615,11 +615,11 @@ const keep = (engine, state, o, until, events) => covers(o.expiresAtMinute, unti
 
 /**
  * 对账本人的求购单：补不了的需要想挂的单与本人仍 open、未到期的单比，(地点, 付款账户, 收货账户, 出价, 件数) 都一样的原号续到 lapse(expires)，不一样或不再想要的撤掉，缺的挂上。
- * 已到期的旧单不撤（账簿下一次写入时自会标 expired）。
+ * 已到期的旧单不撤（账簿下一次写入时自会标 expired）。hold 为真（本人此刻正在当面议价）时，还作数、还在这儿、还要这种货的旧单原号留着，不比出价与件数。
  * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {ReadonlyArray<Course>} unmet @param {ReadonlyArray<Course>} courses
- * @param {Record<string, Record<string, {item: string}>>} known @param {number | null} expires @param {TradeEvent[]} events @param {ReadonlyArray<Lack>} [lacks]
+ * @param {Record<string, Record<string, {item: string}>>} known @param {number | null} expires @param {TradeEvent[]} events @param {ReadonlyArray<Lack>} [lacks] @param {boolean} [hold]
  */
-export function reconcileBids(engine, state, id, at, unmet, courses, known, expires, events, lacks = []) {
+export function reconcileBids(engine, state, id, at, unmet, courses, known, expires, events, lacks = [], hold = false) {
   const mine = liveOffers(engine, state, at).filter((o) => o.maker === id && o.replyTo === null && isMedium(engine, o.give.resource));
   if (unmet.length === 0 && lacks.length === 0 && mine.length === 0) return;
   const wanted = withLacks(engine, state, id, bidsFor(engine, state, id, at, unmet, courses, known), lacks, courses);
@@ -633,7 +633,9 @@ export function reconcileBids(engine, state, id, at, unmet, courses, known, expi
   };
   for (const o of mine) {
     const b = wanted.get(o.want.resource);
-    if (b !== undefined && !kept.has(b.resource) && o.place === here && o.give.account === b.pay.account && o.want.toAccount === carriedBulk(engine, state, id, b.resource, parseAccount(engine, b.pay.account).purpose) && o.give.qty === priceOf(b) && o.want.qty === b.q && keep(engine, state, o, until, events)) { kept.add(b.resource); continue; }
+    // 正在当面议价（hold）：这张单还作数、还在这儿、还要这种货，就原号留着，不为出价或件数的微小漂移撤旧挂新（换号会让别人把它当新单重新开谈）。
+    const same = hold || (o.give.account === b?.pay.account && o.want.toAccount === carriedBulk(engine, state, id, b.resource, parseAccount(engine, b.pay.account).purpose) && o.give.qty === priceOf(b) && o.want.qty === b.q);
+    if (b !== undefined && !kept.has(b.resource) && o.place === here && same && keep(engine, state, o, until, events)) { kept.add(b.resource); continue; }
     attempt(engine, state, events, (tx) => { cancelOffer(engine, state, { offer: o.id, by: id }, tx); });
   }
   for (const b of wanted.values()) {
@@ -720,7 +722,7 @@ export const tradedAt = (engine, state, id, market, at) => tradesRecalled(engine
 /** 议价时决策层给的本人此刻的情形（买的缘由同 buyFromAsks，手边账户同 sellSurplus；sellAt 同 reconcileAsks 的 market：本人此刻出来挣钱时所在的市集，否则 null）。
  * @typedef {{courses: ReadonlyArray<Course>, unmet: ReadonlyArray<Course>, lacks: ReadonlyArray<Lack>, known: Record<string, Record<string, {item: string}>>, pace: Pace, hand: () => string[], sellAt: string | null}} Haggle */
 /** 对一句话拿的主意：接（accept）、还一句（counter）或走开（walk，什么也不写，任对方那句到期）。 @typedef {{kind: 'accept' | 'counter' | 'walk', o: Offer, run: (tx: unknown) => Offer | null}} Plan */
-/** 议价这一回的结果：bought 本人买到了货（随即再想）；sold 买到本人货的人；waiting 本人说出、等对方答的那句（没有为 null）。 @typedef {{bought: boolean, sold: string[], waiting: Offer | null}} HaggleOut */
+/** 议价这一回的结果：bought 本人买到了货（随即再想）；sold 买到本人货的人；waiting 本人说出、等对方答的那句（没有为 null）；spoke 本人此刻正在当面议价（有人对本人还价、或本人在等答话）。 @typedef {{bought: boolean, sold: string[], waiting: Offer | null, spoke: boolean}} HaggleOut */
 
 /** 走开：什么也不写。 @param {Offer} o @returns {Plan} */
 const walk = (o) => ({ kind: 'walk', o, run: () => null });
@@ -853,34 +855,48 @@ function planFor(engine, state, id, at, o, h) {
  */
 export function haggle(engine, state, id, at, h, events) {
   const pending = pendingCounter(engine, state, id, at);
-  if (pending !== null) return { bought: false, sold: [], waiting: pending };
+  if (pending !== null) return { bought: false, sold: [], waiting: pending, spoke: true };
   const heardNow = counterHeard(engine, state, at).filter((o) => o.counterparty === id);
-  const plans = heardNow.length > 0 ? heardNow.map((o) => planFor(engine, state, id, at, o, h)) : opening(engine, state, id, at, h);
+  const spoke = heardNow.length > 0;
+  const plans = spoke ? heardNow.map((o) => planFor(engine, state, id, at, o, h)) : opening(engine, state, id, at, h);
   for (const kind of ['accept', 'counter']) {
     for (const plan of plans.filter((x) => x.kind === kind)) {
       /** @type {Offer | null} */
       let said = null;
       if (!attempt(engine, state, events, (tx) => { said = plan.run(tx); })) continue;
       const buying = isMedium(engine, plan.o.want.resource) && !isMedium(engine, plan.o.give.resource);
-      if (kind === 'counter') return { bought: false, sold: [], waiting: said };
-      return buying ? { bought: true, sold: [], waiting: null } : { bought: false, sold: [plan.o.maker], waiting: null };
+      if (kind === 'counter') return { bought: false, sold: [], waiting: said, spoke: true };
+      return buying ? { bought: true, sold: [], waiting: null, spoke } : { bought: false, sold: [plan.o.maker], waiting: null, spoke };
     }
   }
-  return { bought: false, sold: [], waiting: null };
+  return { bought: false, sold: [], waiting: null, spoke };
 }
 
 /**
  * 开谈（haggle）：此地对本人摆着、一口价接不下来的单里挑一张，拿主意只会是还价或走开（能一口接的 buyFromAsks / sellSurplus 已接了）。
- * 买：有补不了的需要或缺件时，按每件要价从低到高看卖单；卖：只在本人出来挣钱、站在市集上时（同 reconcileAsks 挂卖单的口径），按报酬从高到低看求购单。
- * 逐张看、看到头一句还得动的就开口，后面的不再算（一人一串，开了口就站着等答）。
+ * 不对正忙着（手上有活动）或正跟别人当面议价的人开口（offers.mjs#liveIndex 的 inTalk）：人家顾不上听，说了也白说。
+ * 买：有补不了的需要或缺件时，只看交出的货补得了这些需要或正是缺件的卖单，按每件要价从低到高；
+ * 卖：只在本人出来挣钱、站在市集上时（同 reconcileAsks 挂卖单的口径），只看要的是本人随身有的散货的求购单，按报酬从高到低。
+ * 逐张看、看到头一句还得动的就开口，后面的不再算（一人一串，开了口就站着等答）。先按手上的货与所缺筛、再排序再细算，筛掉的单本来也只会走开，不改结果。
  * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {Haggle} h @returns {Plan[]}
  */
 function opening(engine, state, id, at, h) {
   const spot = whereOf(engine, state, id)?.[0] ?? null;
-  const here = openAt(engine, state, spot, at).filter((o) => o.maker !== id && (o.counterparty === null || o.counterparty === id));
+  const { inTalk } = liveIndex(engine, state, at);
+  const free = (/** @type {Offer} */ o) => !inTalk.has(o.maker) && readPath(state, engine.P.activities_due(o.maker)) === undefined;
+  const here = openAt(engine, state, spot, at).filter((o) => o.maker !== id && (o.counterparty === null || o.counterparty === id) && free(o));
   if (here.length === 0) return [];
   if (h.unmet.length > 0 || h.lacks.length > 0) {
-    const asks = here.filter((o) => isMedium(engine, o.want.resource) && !isMedium(engine, o.give.resource)).sort((a, b) => {
+    /** @type {Map<string, boolean>} 这种货补不补得了本人补不了的需要或所缺（一种货只判一次） */
+    const wanted = new Map();
+    const helps = (/** @type {string} */ resource) => {
+      if (!wanted.has(resource)) {
+        const item = physicalItemOf(engine, resource);
+        wanted.set(resource, h.lacks.some((l) => l.resource === resource) || (item !== null && h.unmet.some((c) => pieceRelief(engine, state, id, item, c) > 0n)));
+      }
+      return wanted.get(resource) === true;
+    };
+    const asks = here.filter((o) => isMedium(engine, o.want.resource) && !isMedium(engine, o.give.resource) && helps(o.give.resource)).sort((a, b) => {
       const x = a.want.qty * b.give.qty;
       const y = b.want.qty * a.give.qty;
       return x < y ? -1 : x > y ? 1 : a.seq - b.seq;
@@ -891,7 +907,9 @@ function opening(engine, state, id, at, h) {
     }
   }
   if (spot === null || spot !== h.sellAt) return [];
-  const bids = here.filter((o) => isMedium(engine, o.give.resource) && !isMedium(engine, o.want.resource)).map((o) => ({ o, give: o.give, per: o.want.qty, seq: o.seq }));
+  // 手上随身有余额的散货种类（同 asSeller 取出货批次的口径）。
+  const carried = new Set(balancesOf(engine, state, h.hand()).filter((x) => !isPiece(engine, x.account) && lotSpot(engine, state, x.account) === null).map((x) => parseAccount(engine, x.account).resource));
+  const bids = here.filter((o) => isMedium(engine, o.give.resource) && !isMedium(engine, o.want.resource) && carried.has(o.want.resource)).map((o) => ({ o, give: o.give, per: o.want.qty, seq: o.seq }));
   for (const x of bids.sort(byWorth(engine, state, id, at, bids))) {
     const plan = asSeller(engine, state, id, at, x.o, h);
     if (plan.kind === 'counter') return [plan];

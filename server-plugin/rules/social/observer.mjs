@@ -193,24 +193,31 @@ export function priceBeliefs(engine, state, who, resource, medium, at) {
   vocabEntry(engine, FAM.resource, resource);
   vocabEntry(engine, FAM.resource, medium);
   if (resource === medium) throw new KernelError('E-EFF-PARAM', {}, `priceBeliefs: resource and medium are both ${resource}`);
-  const trades = tradesRecalled(engine, state, who, at).flatMap((v) => {
-    const legs = v.legs;
-    const goods = legs.find((l) => l.resource === resource);
-    const money = legs.find((l) => l.resource === medium);
-    if (goods === undefined || money === undefined) return [];
-    return [Object.freeze({ seq: Number(v.seq), atMinute: Number(v.atMinute), place: String(v.place), qty: readQty(goods.qty, 'trade'), price: readQty(money.qty, 'trade'), side: goods.giver === who ? 'sold' : 'bought' })];
-  }).sort((a, b) => b.atMinute - a.atMinute || b.seq - a.seq);
-  const spot = whereOf(engine, state, who)?.[0] ?? null;
-  const here = spot === null ? [] : (liveIndex(engine, state, at).byPlace.get(spot) ?? []).filter((o) => o.replyTo === null && o.maker !== who && (o.counterparty === null || o.counterparty === who));
-  const asks = here.filter((o) => o.give.resource === resource && o.want.resource === medium)
-    .map((o) => ({ offer: o.id, place: String(o.place), qty: o.give.qty, price: o.want.qty, expiresAtMinute: o.expiresAtMinute, seq: o.seq }))
-    .sort((a, b) => unitCmp(a, b) || a.seq - b.seq);
-  const bids = here.filter((o) => o.give.resource === medium && o.want.resource === resource)
-    .map((o) => ({ offer: o.id, place: String(o.place), qty: o.want.qty, price: o.give.qty, expiresAtMinute: o.expiresAtMinute, seq: o.seq }))
-    .sort((a, b) => unitCmp(b, a) || a.seq - b.seq);
-  const strip = (/** @type {{offer: string, place: string, qty: bigint, price: bigint, expiresAtMinute: number | null, seq: number}} */ x) => Object.freeze({ offer: x.offer, place: x.place, qty: x.qty, price: x.price, expiresAtMinute: x.expiresAtMinute });
-  return Object.freeze({ trades: Object.freeze(trades), asks: Object.freeze(asks.map(strip)), bids: Object.freeze(bids.map(strip)) });
+  // 同一分钟、同一人、同一对（货, 钱种）只算一次（李白 12-10 性能裁定 (b)）。读到的状态只有：本人知情库（亲历成交）、本人实体（站在哪儿）、要约账簿（眼前的单）；
+  // 三者任一被写即作废重算（minuteMemo 的依赖），不会读到脏值。
+  return minuteMemo(engine, state, [PRICE_MEMO, who, resource, medium], at, () => {
+    const trades = tradesRecalled(engine, state, who, at).flatMap((v) => {
+      const legs = v.legs;
+      const goods = legs.find((l) => l.resource === resource);
+      const money = legs.find((l) => l.resource === medium);
+      if (goods === undefined || money === undefined) return [];
+      return [Object.freeze({ seq: Number(v.seq), atMinute: Number(v.atMinute), place: String(v.place), qty: readQty(goods.qty, 'trade'), price: readQty(money.qty, 'trade'), side: goods.giver === who ? 'sold' : 'bought' })];
+    }).sort((a, b) => b.atMinute - a.atMinute || b.seq - a.seq);
+    const spot = whereOf(engine, state, who)?.[0] ?? null;
+    const here = spot === null ? [] : (liveIndex(engine, state, at).publicAt.get(spot) ?? []).filter((o) => o.maker !== who && (o.counterparty === null || o.counterparty === who));
+    const asks = here.filter((o) => o.give.resource === resource && o.want.resource === medium)
+      .map((o) => ({ offer: o.id, place: String(o.place), qty: o.give.qty, price: o.want.qty, expiresAtMinute: o.expiresAtMinute, seq: o.seq }))
+      .sort((a, b) => unitCmp(a, b) || a.seq - b.seq);
+    const bids = here.filter((o) => o.give.resource === medium && o.want.resource === resource)
+      .map((o) => ({ offer: o.id, place: String(o.place), qty: o.want.qty, price: o.give.qty, expiresAtMinute: o.expiresAtMinute, seq: o.seq }))
+      .sort((a, b) => unitCmp(b, a) || a.seq - b.seq);
+    const strip = (/** @type {{offer: string, place: string, qty: bigint, price: bigint, expiresAtMinute: number | null, seq: number}} */ x) => Object.freeze({ offer: x.offer, place: x.place, qty: x.qty, price: x.price, expiresAtMinute: x.expiresAtMinute });
+    return Object.freeze({ trades: Object.freeze(trades), asks: Object.freeze(asks.map(strip)), bids: Object.freeze(bids.map(strip)) });
+  }, [[KNOWING, who], [CREATED, who], [OFFERS]]);
 }
+const PRICE_MEMO = 'rules/social/observer.mjs#priceBeliefs';
+const CREATED = 'created';
+const OFFERS = 'tradeOffers';
 
 /**
  * 本人还记得、在成交观测窗口内的亲历成交（知情库 trade.* 面原样，腿的件数仍是串）。只读；本人知情库没变、同一分钟只读一次（priceBeliefs 一次拿主意里按货、按钱种要读很多回）。

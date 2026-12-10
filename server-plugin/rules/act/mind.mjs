@@ -291,13 +291,14 @@ function decideOnce(engine, state, id, at, bank) {
   // 缺钱：有补不了的需要而手上没有可出价的钱，这时也要拿余货换钱，不然永远感觉着、永远没钱（总纲 5.3 做工交换）。
   const broke = unmet.length > 0 && !hasMedium(engine, state, id);
   const mayEarn = felt.length === 0 || broke;
-  /** 对账本人在这儿的买卖单（下一次拿主意时刻传进去，到期见 trade-mind.mjs#lapse）。 @param {number | null} expires */
+  /** 对账本人在这儿的买卖单（下一次拿主意时刻传进去，到期见 trade-mind.mjs#lapse）。正在当面议价时（hold）求购单不为出价的微小漂移撤旧挂新（李白 12-10 性能裁定）。 @param {number | null} expires */
   const trade = (expires) => {
-    reconcileBids(engine, state, id, at, toBuy, courses, known, expires, events, lacksHere);
+    reconcileBids(engine, state, id, at, toBuy, courses, known, expires, events, lacksHere, talk.spoke);
     reconcileAsks(engine, state, id, at, mayEarn ? market : null, courses, expires, events);
   };
   // 讨价还价（trade-mind.mjs#haggle，线 7）：一口价接不下来的当面还价，对方还回来就答。必须走开的时刻 = 身体下一次变重一档与集日散场取早者；
-  // 卖方的迫切度 = 缺钱时补不了的需要里最重的严重度。买到了从头再想；还了价就站着等对方答（等到这句到期），不走开。
+  // 卖方的迫切度 = 缺钱时补不了的需要里最重的严重度。买到了从头再想；还了价就站着等对方答（等到这句到期，对方答了会在听到时叫醒，不另多醒），不走开。
+  // 等答话与摆出来的买卖单彻底分开（李白 12-10 性能裁定 ②、(c)）：等答话这一回不对账买卖单，已摆着的单照原来的常规到期留着，不被两分钟的等答话带短、反复重挂。
   const closes = marketDay(engine, at).closes;
   const marksAt = nextWake(engine, state, id, at, courses);
   const horizon = marksAt === null ? closes : closes === null ? marksAt : Math.min(marksAt, closes);
@@ -308,7 +309,6 @@ function decideOnce(engine, state, id, at, bank) {
   if (talk.bought) { bank.push(...events); return null; }
   if (talk.waiting !== null) {
     remember(engine, state, id, stored, { known, goal: null, wake: talk.waiting.expiresAtMinute, job });
-    trade(talk.waiting.expiresAtMinute);
     return events;
   }
   // 一条需要都没感觉到：接着做接下的单，或看同地有没有可接的。做不下去即忘掉那张单。

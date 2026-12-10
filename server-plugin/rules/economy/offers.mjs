@@ -10,7 +10,7 @@
 //   一人同一时刻只谈一串（同一时刻只能跟一个人当面说话）；每句话耗真实的说话时长（rules.economyLedger.bargainTurnMinutes），对方说完这句才听得到（hearAt），听到后到期前答话。
 //   串里谁说了什么只记在本账簿（replyTo / thread 链），不另设状态；中途的还价不是挂给大家的单，不进比价读口（social/observer.mjs#priceBeliefs）。
 // 要约账簿 tradeOffers（唯一写者本文件，state-owners.d/economy.json）：tradeOffers.offers 只放未结的单；过期的 open 要约在下一次写入时标 expired，
-// 已终结（filled / cancelled / expired / countered）的移到 tradeOffersClosed.<要约代号>（一条一次写入，不整本复制），按成交记录同一观测窗口（rules.valuation.tradeWindowMinutes）在终结后滚动清掉。挂单者终止时他的未结单自动撤销。
+// 已终结（filled / cancelled / expired / countered）的移到 tradeOffersClosed.<要约代号>（一条一次写入，不整本复制），按成交记录同一观测窗口（rules.valuation.tradeWindowMinutes）在终结后滚动清掉；串里的还价在那一串收场（头一张已终结、串里没有还作数的话）时随即清掉（见 writeBook）。挂单者终止时他的未结单自动撤销。
 import { KernelError } from '../../kernel/errors.mjs';
 import { readPath, writePath, deleteMatch, kindOfEntity } from '../../kernel/storage.mjs';
 import { stateIndex, stateMemo } from '../../kernel/memo.mjs';
@@ -55,9 +55,10 @@ export const isLive = (o, at) => o.status === STATUS.open && (o.expiresAtMinute 
 export const liveOffers = (engine, state, at) => liveIndex(engine, state, at).all;
 
 /**
- * at 这一分钟还作数的要约，另按挂单人、挂单地点分好（各组按序号），replies 是其中串里的还价（replyTo 非空）。只读；账簿没变、同一分钟只建一次。
+ * at 这一分钟还作数的要约，另按挂单人、挂单地点分好（各组按序号）；publicAt 是各地点摆给大家的单（不含还价），replies 是串里的还价（replyTo 非空），
+ * inTalk 是此刻正在当面议价的人（作数还价的说话人与听话人）。只读；账簿没变、同一分钟只建一次。
  * @param {OfferEngine} engine @param {object} state @param {number} at
- * @returns {{all: readonly Offer[], byMaker: ReadonlyMap<string, readonly Offer[]>, byPlace: ReadonlyMap<string, readonly Offer[]>, replies: readonly Offer[]}}
+ * @returns {{all: readonly Offer[], byMaker: ReadonlyMap<string, readonly Offer[]>, byPlace: ReadonlyMap<string, readonly Offer[]>, publicAt: ReadonlyMap<string, readonly Offer[]>, inTalk: ReadonlySet<string>, replies: readonly Offer[]}}
  */
 export function liveIndex(engine, state, at) {
   return minuteMemo(engine, state, [LIVE_MEMO], at, () => {
@@ -66,11 +67,20 @@ export function liveIndex(engine, state, at) {
     const byMaker = new Map();
     /** @type {Map<string, Offer[]>} */
     const byPlace = new Map();
+    /** @type {Map<string, Offer[]>} */
+    const publicAt = new Map();
+    /** @type {Set<string>} */
+    const inTalk = new Set();
     for (const o of all) {
       byMaker.set(o.maker, [...(byMaker.get(o.maker) ?? []), o]);
       if (o.place !== null) byPlace.set(o.place, [...(byPlace.get(o.place) ?? []), o]);
+      if (o.replyTo === null && o.place !== null) publicAt.set(o.place, [...(publicAt.get(o.place) ?? []), o]);
+      if (o.replyTo !== null) {
+        inTalk.add(o.maker);
+        if (o.counterparty !== null) inTalk.add(o.counterparty);
+      }
     }
-    return { all, byMaker, byPlace, replies: Object.freeze(all.filter((o) => o.replyTo !== null)) };
+    return { all, byMaker, byPlace, publicAt, inTalk, replies: Object.freeze(all.filter((o) => o.replyTo !== null)) };
   }, OPEN_BOOK_INPUTS);
 }
 const LIVE_MEMO = 'rules/economy/offers.mjs#liveIndex';
@@ -95,8 +105,19 @@ function writeBook(engine, state, book, changed, tx) {
   // 账簿里的行只经本函数整行替换、从不原地改，没动过的行照原对象写回；只复制交回给调用方的这一张。
   const copy = (/** @type {Offer} */ o) => ({ ...o, give: { ...o.give }, want: { ...o.want } });
   writePath(state, engine.P.tradeOffers(), { next: replaced ? book.next : book.next + 1, offers: all.filter((o) => o.status === STATUS.open).map((o) => (o.id === patch.id ? copy(o) : o)) }, tx);
+  // 还价收场即清（李白 12-10）：一串的头一张已终结、串里也没有还作数的话，这一串的还价再没有生产读者（成交已进 tradeLog；priceBeliefs 不收还价；
+  // lastSaid / lastWords / talkStart 只读头一张还摆着或还在谈的串），不留到观测窗口才清，免得长局存档与内存膨胀。摆出来的单（头一张）照旧留满观测窗口。
+  const alive = new Set(all.filter((o) => o.status === STATUS.open).map((o) => o.thread ?? o.id));
+  const over = (/** @type {Offer} */ o) => !alive.has(o.thread ?? o.id);
   for (const o of all) {
-    if (o.status !== STATUS.open && Number(o.closedAtMinute) > from) writePath(state, engine.P.tradeOffersClosed(o.id), copy(o), tx);
+    if (o.status !== STATUS.open && Number(o.closedAtMinute) > from && !(o.replyTo !== null && over(o))) writePath(state, engine.P.tradeOffersClosed(o.id), copy(o), tx);
+  }
+  const ended = new Set(all.filter((o) => o.status !== STATUS.open && over(o)).map((o) => o.thread ?? o.id));
+  for (const thread of ended) {
+    for (const id of [...(threadIndex(engine, state).ids.get(thread) ?? [])]) {
+      const path = engine.P.tradeOffersClosed(id);
+      deleteMatch(engine, state, path.pattern, path.segs, tx);
+    }
   }
   for (const id of endedBy(engine, state, from)) {
     const path = engine.P.tradeOffersClosed(id);
@@ -161,20 +182,27 @@ function fileThread(index, id, row) {
  * @param {OfferEngine} engine @param {object} state @param {string} thread @param {string} who @returns {Offer | null}
  */
 export function lastSaid(engine, state, thread, who) {
-  const index = stateIndex(state, THREAD_INDEX, 'tradeOffersClosed', () => {
+  const open = openBook(engine, state).filter((o) => o.thread === thread && o.maker === who);
+  // 已终结的直读分键（不绕 findOffer 扫账簿）。
+  const closed = [...(threadIndex(engine, state).ids.get(thread) ?? [])].flatMap((id) => {
+    const row = readPath(state, engine.P.tradeOffersClosed(id));
+    if (row === undefined) return [];
+    const o = decode(row);
+    return o.maker === who ? [o] : [];
+  });
+  return [...open, ...closed].reduce((/** @type {Offer | null} */ best, o) => (best === null || o.seq > best.seq ? o : best), null);
+}
+const THREAD_INDEX = 'rules/economy/offers.mjs#threadIndex';
+
+/** 已终结还价的串索引（不进存档；只在取用时按 tradeOffersClosed 改好）。 @param {OfferEngine} engine @param {object} state @returns {ThreadIndex} */
+function threadIndex(engine, state) {
+  return stateIndex(state, THREAD_INDEX, 'tradeOffersClosed', () => {
     /** @type {ThreadIndex} */
     const built = { ids: new Map(), of: new Map() };
     for (const id of Object.keys(Object(Reflect.get(state, 'tradeOffersClosed')))) fileThread(built, id, readPath(state, engine.P.tradeOffersClosed(id)));
     return built;
   }, (built, id) => fileThread(built, id, readPath(state, engine.P.tradeOffersClosed(id))));
-  const open = openBook(engine, state).filter((o) => o.thread === thread && o.maker === who);
-  const closed = [...(index.ids.get(thread) ?? [])].flatMap((id) => {
-    const o = findOffer(engine, state, id);
-    return o !== undefined && o.maker === who ? [o] : [];
-  });
-  return [...open, ...closed].reduce((/** @type {Offer | null} */ best, o) => (best === null || o.seq > best.seq ? o : best), null);
 }
-const THREAD_INDEX = 'rules/economy/offers.mjs#threadIndex';
 
 /** 按代号找要约：未结的在账簿里，已终结的按代号分键；没有即 undefined。 @param {OfferEngine} engine @param {object} state @param {unknown} id @returns {Offer | undefined} */
 function findOffer(engine, state, id) {
