@@ -426,3 +426,25 @@ test('14 认识的钱花光了不等于不认识（李白 12-10 裁定 2）：�
   const at = now(g);
   assert.equal(maySell(g.engine, g.state, npc, bid.out, new Map([[RATION, -1n]]), needCourses(g.engine, g.state, npc, at), at), true, '兜里没钱的本地卖家照收本地钱');
 });
+
+test('15 不致死的货按买方同口径分钱（李白 12-10 裁定 1）：钱包鼓的卖家卖一整份撑过安全边际的盐，要价不是整只钱包', async () => {
+  const { g, avatar, npc } = await world('bargain-15-');
+  const SALT = 'res_salt';
+  const at = now(g);
+  const salt = needCourses(g.engine, g.state, npc, at).find((c) => c.row.id === 'bneed_salt');
+  assert.ok(salt, '前提：居民有盐的需要');
+  assert.equal(salt.row.lethal8, null, '前提：缺盐本身不致死（不致死的需要不动用整只钱包）');
+  // k = 撑过本人安全边际要几件盐（与 piecesToLast 同一口径，见 alive1-world.mjs#saltCushion）。卖整整 k 件时：
+  // 整只钱包口径的买回价 = min(W, ⌈W × k ÷ k⌉) = W；对称口径 = 买方按 weightedShare 分到的那份钱，不超过 W − 1（钱包里还要留给别的致死所需）。
+  const k = saltCushion(g, npc);
+  assert.ok(k >= 1, '前提：盐的安全边际至少一件');
+  grant(g, npc, SALT, k * 3);
+  const w = sumOf(g, npc, COIN);
+  assert.ok(w >= 2, `前提：居民钱包够鼓（${w}）`);
+  assert.equal(priceBeliefs(g.engine, g.state, npc, SALT, COIN, at).trades.length + priceBeliefs(g.engine, g.state, npc, SALT, COIN, at).asks.length, 0, '前提：没见过盐价');
+  grant(g, avatar, COIN, w);
+  const bid = rule(g, postOffer, { from: acct(g, avatar, COIN), qty: w - 1, wantTo: acct(g, avatar, SALT), wantQty: k });
+  ok(bid);
+  assert.equal(maySell(g.engine, g.state, npc, bid.out, new Map([[SALT, -BigInt(k)]]), needCourses(g.engine, g.state, npc, at), at), true,
+    `出 W − 1 = ${w - 1} 枚买 ${k} 件盐即卖：不致死的货只按买方同口径分到的那份钱要价，不要整只钱包`);
+});
