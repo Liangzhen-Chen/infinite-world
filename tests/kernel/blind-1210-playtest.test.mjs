@@ -10,7 +10,8 @@ import { adjacentByRoad } from '../../server-plugin/rules/travel/routes.mjs';
 import { walkMinutes } from '../../server-plugin/rules/travel/walk.mjs';
 import { drawnAt } from '../../server-plugin/rules/place/resource-field.mjs';
 import { postOf } from '../../server-plugin/rules/economy/surplus.mjs';
-import { openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
+import { openAccount, post, postStockTake as takeStock } from '../../server-plugin/rules/economy/ledger.mjs';
+import { postOffer } from '../../server-plugin/rules/economy/offers.mjs';
 import { needCourses } from '../../server-plugin/rules/status/need.mjs';
 import { ingestStockFor, pieceRelief } from '../../server-plugin/rules/status/ingest.mjs';
 import { addStatus, setSeverity } from '../../server-plugin/rules/status/status.mjs';
@@ -129,4 +130,15 @@ test('天气缓存：同一份状态同日读到同一份值；与无缓存重�
   assert.deepStrictEqual(days.map((d) => weatherAt(engine, state, cell, d)), forward, '另一份状态读过之后，本份不变');
   other(state);
   assert.deepStrictEqual(days.map((d) => weatherAt(engine, state, cell, d)), reseeded, '本份状态换了种子，不能读到旧种子的缓存');
+});
+
+test('散装固体分两次取：并在随身一户里，整单挂得出去', async () => {
+  const { g, who } = await open('blind-1210-bulk-');
+  const { engine } = g;
+  const clay = { unit: 'loc_bs', stockResource: 'res_mat_potter_clay', product: 'res_clay', holder: who, reason: 'verb_take' };
+  const first = tx(g, (t) => takeStock(engine, g.state, { ...clay, qty: 3 }, t));
+  const second = tx(g, (t) => takeStock(engine, g.state, { ...clay, qty: 2 }, t));
+  assert.equal(second.account, first.account);
+  const offer = tx(g, (t) => postOffer(engine, g.state, { from: first.account, qty: 5, wantTo: openAccount(engine, g.state, who, { kind: 'res_oats' }, 'purpose_general', t), wantQty: 1, expiresAtMinute: clockMinute(engine, g.state) + 1000 }, t));
+  assert.equal(offer.give.qty, 5n);
 });
