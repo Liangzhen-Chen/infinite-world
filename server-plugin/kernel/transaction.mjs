@@ -7,7 +7,7 @@ import { KernelError, reportError, factsOf } from './errors.mjs';
 import { requireScope, undoTouches } from './memo.mjs';
 import { clone } from './bytes.mjs';
 import { checkValue } from './validate/types.mjs';
-import { appendEntry, nextRequestSeq, tickEnd } from './save.mjs';
+import { EVENT_KIND, appendEntry, nextRequestSeq, tickEnd } from './save.mjs';
 import { newState, kindOfEntity, createEntity, setEntityProp, rewriteOf, readPath, writePath, deleteMatch } from './storage.mjs';
 import { dim } from './dimensions.mjs';
 import { GRAMMAR_TOKENS } from './handles.mjs';
@@ -80,6 +80,27 @@ export function txEmit(tx, record) {
 // ---- 卡 B1：事务与提案（卷二 :539–:545、卷二十七 :742；存档与重放是卡 B2）----
 
 // 「事务已开」登记：engine.openStates（装配层建的 WeakSet，不放模块级、不挂在 state 上）。
+// 事件收集簿：engine.eventSinks（装配层建的 WeakMap，state → 本次收集到的事件；同样不放模块级、不挂在 state 上）。
+
+/**
+ * 收齐 fn 执行期间这个 state 上提交成功的全部事务事件，按提交次序返回（回滚的事务不进）。事件要不要记日志由调用方定；fn 里的代码不用各自回传。
+ * 同一 state 不嵌套收集；fn 抛错照抛，收集簿一并撤掉。
+ * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {() => void} fn
+ * @returns {ReadonlyArray<Readonly<{verb: string, payload: object, targets: readonly string[]}>>}
+ */
+export function collectEvents(engine, state, fn) {
+  const sinks = engine.eventSinks;
+  if (sinks.has(state)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'nested event collection');
+  /** @type {Array<Readonly<{verb: string, payload: object, targets: readonly string[]}>>} */
+  const sink = [];
+  sinks.set(state, sink);
+  try {
+    fn();
+  } finally {
+    sinks.delete(state);
+  }
+  return sink;
+}
 
 /**
  * 开一笔事务执行 fn(tx)：成功返回 {ok:true, value, events}（events 是本事务经 txEmit 发出的事件，按发出次序）；fn 抛错整笔撤回，带登记码的错误经 report 记被拒码并返回 {ok:false, code}；
@@ -98,6 +119,7 @@ export function runTransaction(engine, state, fn) {
     /** @type {ReadonlyArray<Readonly<{verb: string, payload: any, targets: readonly string[]}>>} */
     let events = [];
     const value = writeScope(engine, state, (tx) => { const v = fn(tx); events = Object.freeze([...tx.events]); return v; });
+    engine.eventSinks.get(state)?.push(...events);
     return { ok: true, value, events };
   } catch (e) {
     return { ok: false, code: reportError(e), facts: factsOf(e) };
@@ -326,7 +348,7 @@ export function processInput(engine, state, book, input) {
     if (!Object.hasOwn(input, 'intent')) return processProposal(engine, state, book, input.proposal, seq);
     const plan = typeof engine.resolveIntent === 'function' ? engine.resolveIntent(state, input.intent) : { ok: false, code: 'E-ACT-UNKNOWN' };
     if (!plan.ok) {
-      appendEntry(book, { seq, kind: 'event', ok: false, code: plan.code });
+      appendEntry(book, { seq, kind: EVENT_KIND, ok: false, code: plan.code });
       return { ok: false, code: plan.code, seq, advancedMinutes: 0, ...factsField(plan.facts) };
     }
     return processProposal(engine, state, book, plan.proposal, seq);
@@ -466,26 +488,26 @@ function processProposal(engine, state, book, proposal, seq) {
     plan = resolve(engine, state, proposal, seq);
   } catch (e) {
     const code = reportError(e);
-    appendEntry(book, { seq, kind: 'event', ok: false, code });
+    appendEntry(book, { seq, kind: EVENT_KIND, ok: false, code });
     return { ok: false, code, seq, advancedMinutes: 0, ...factsField(factsOf(e)) };
   }
   if (plan.advanceMinutes > 0 && typeof engine.advance !== 'function') {
-    appendEntry(book, { seq, kind: 'event', ok: false, code: 'E-EFF-PARAM' });
+    appendEntry(book, { seq, kind: EVENT_KIND, ok: false, code: 'E-EFF-PARAM' });
     return { ok: false, code: 'E-EFF-PARAM', seq, advancedMinutes: 0 };
   }
   const r = runTransaction(engine, state, (tx) => { for (const w of plan.writes) w(tx); });
   if (!r.ok) {
-    appendEntry(book, { seq, kind: 'event', ok: false, code: r.code });
+    appendEntry(book, { seq, kind: EVENT_KIND, ok: false, code: r.code });
     return { ok: false, code: r.code, seq, advancedMinutes: 0, ...factsField(r.facts) };
   }
-  appendEntry(book, { seq, kind: 'event', ok: true, advanceMinutes: plan.advanceMinutes });
+  appendEntry(book, { seq, kind: EVENT_KIND, ok: true, advanceMinutes: plan.advanceMinutes });
   // 事务内经 txEmit 发出的事件随提交按序记进日志簿（卷二 :557；回滚的事务没有这一步）。
-  for (const ev of r.events || []) appendEntry(book, { seq, kind: 'event', ok: true, verb: ev.verb, payload: ev.payload, targets: ev.targets });
+  for (const ev of r.events || []) appendEntry(book, { seq, kind: EVENT_KIND, ok: true, verb: ev.verb, payload: ev.payload, targets: ev.targets });
   if (plan.advanceMinutes > 0) {
     const a = engine.advance(state, book, plan.advanceMinutes, undefined, plan.stopWhen);
     if (a.ok) return { ok: true, seq, advancedMinutes: a.advancedMinutes };
     // 推进中途被拒：上面那条 ok:true 已提交，另追加一条如实的失败事件（产品原则一.4、二.4）。
-    appendEntry(book, { seq, kind: 'event', ok: false, code: a.code, advancedMinutes: a.advancedMinutes });
+    appendEntry(book, { seq, kind: EVENT_KIND, ok: false, code: a.code, advancedMinutes: a.advancedMinutes });
     return { ok: false, code: a.code, seq, advancedMinutes: a.advancedMinutes };
   }
   return { ok: true, seq, advancedMinutes: 0 };
@@ -501,17 +523,17 @@ function processProposal(engine, state, book, proposal, seq) {
 function processActed(engine, state, book, proposal, actor, seq) {
   const s = startActivity(engine, state, proposal, actor, seq);
   if (!s.ok) {
-    appendEntry(book, { seq, kind: 'event', ok: false, code: s.code });
-    for (const ev of s.events) appendEntry(book, { seq, kind: 'event', ok: true, verb: ev.verb, payload: ev.payload, targets: ev.targets });
+    appendEntry(book, { seq, kind: EVENT_KIND, ok: false, code: s.code });
+    for (const ev of s.events) appendEntry(book, { seq, kind: EVENT_KIND, ok: true, verb: ev.verb, payload: ev.payload, targets: ev.targets });
     return { ok: false, code: s.code, seq, advancedMinutes: 0, ...factsField(s.facts) };
   }
-  appendEntry(book, { seq, kind: 'event', ok: true, advanceMinutes: s.minutes });
-  for (const ev of s.events) appendEntry(book, { seq, kind: 'event', ok: true, verb: ev.verb, payload: ev.payload, targets: ev.targets });
+  appendEntry(book, { seq, kind: EVENT_KIND, ok: true, advanceMinutes: s.minutes });
+  for (const ev of s.events) appendEntry(book, { seq, kind: EVENT_KIND, ok: true, verb: ev.verb, payload: ev.payload, targets: ev.targets });
   if (s.minutes === 0) return { ok: true, seq, advancedMinutes: 0 };
   const a = engine.advance(state, book, s.minutes, actor);
   if (a.ok && a.settled !== undefined && a.settled.ok) return { ok: true, seq, advancedMinutes: a.advancedMinutes };
   const code = !a.ok ? a.code : a.settled === undefined ? 'E-ACT-CAPACITY' : a.settled.code;
   // 到期落账被拒的失败事件已由 advance 记；推进中途被拒、到期前人没了的在这里记。
-  if (!a.ok || a.settled === undefined) appendEntry(book, { seq, kind: 'event', ok: false, code, advancedMinutes: a.advancedMinutes });
+  if (!a.ok || a.settled === undefined) appendEntry(book, { seq, kind: EVENT_KIND, ok: false, code, advancedMinutes: a.advancedMinutes });
   return { ok: false, code, seq, advancedMinutes: a.advancedMinutes, ...factsField(a.ok ? a.settled?.facts : undefined) };
 }

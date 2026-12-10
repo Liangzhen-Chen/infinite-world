@@ -5,11 +5,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
-import { readPath, writePath } from '../../server-plugin/kernel/storage.mjs';
+import { readPath } from '../../server-plugin/kernel/storage.mjs';
 import { decide } from '../../server-plugin/rules/act/mind.mjs';
 import { pickDirection } from '../../server-plugin/rules/act/work-mind.mjs';
 import { reconcileBids } from '../../server-plugin/rules/economy/trade-mind.mjs';
-import { marketOf } from '../../server-plugin/rules/economy/surplus.mjs';
+import { marketDay, marketOf } from '../../server-plugin/rules/economy/surplus.mjs';
 import { lotSpot, post } from '../../server-plugin/rules/economy/ledger.mjs';
 import { pantryOf } from '../../server-plugin/rules/economy/surplus.mjs';
 import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
@@ -24,6 +24,8 @@ import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld, rowsOf, townOf, loseStaple, severity } from '../support/alive1-world.mjs';
 import { accountsOf } from '../support/ledger-num.mjs';
 import { bodyOf, bodyView } from '../../server-plugin/rules/body/body.mjs';
+import { ASPECT, VIA, learn, witness } from '../../server-plugin/rules/social/knowing.mjs';
+import { commonKnowledge } from '../../server-plugin/rules/social/observer.mjs';
 import { householdOf } from '../../server-plugin/rules/economy/surplus.mjs';
 
 const ROOTS = [];
@@ -38,13 +40,15 @@ const deficit = (g, id, status, value) => tx(g, (t) => {
   setSeverity(g.engine, g.state, id, status, BigInt(Math.round(value * 1e8)), t);
 });
 /** 第 5 天（集日）早上，一个此刻在自己住处、手上没事、有钱、能走到本聚落市集的人。 */
+/** 此刻在自己住处、手上没事、有钱、能走到本聚落市集，且合 accept 的人（pick 与开集前挑人同一组前提）。 */
+const ready = (g, r, accept) => {
+  const market = marketOf(g.engine, g.state, r);
+  return readPath(g.state, g.engine.P.activities_due(r)) === undefined && coins(g, r) > 0 && market !== null
+    && placeOf(g.engine, g.state, r) === rowsOf(g)[r].homePlace && placeOf(g.engine, g.state, r) !== market && accept(r, market);
+};
 function pick(g, residents, accept) {
   assert.equal(g.advance(5 * 1440 + 420 - now(g)).ok, true);
-  const fits = (r) => {
-    const market = marketOf(g.engine, g.state, r);
-    return readPath(g.state, g.engine.P.activities_due(r)) === undefined && coins(g, r) > 0 && market !== null
-      && placeOf(g.engine, g.state, r) === rowsOf(g)[r].homePlace && placeOf(g.engine, g.state, r) !== market && accept(r, market);
-  };
+  const fits = (r) => ready(g, r, accept);
   // 手上没事的人随时刻变：集日白天里每十分钟看一次。
   let id = residents.find(fits);
   while (id === undefined && now(g) < 5 * 1440 + 960) {
@@ -82,11 +86,15 @@ test('重度饥饿、口渴正常、手上有钱的人仍会出门去市集买�
 /** 新开一局：手上没钱、只缺储备的农庄居民（补不了又没钱，唯一的路是挑余货去卖）；拿主意后够走一趟单程的时间里到没到过市集。 */
 async function brokeSellerReaches(tag, reserve) {
   const { g, residents } = await open(tag);
+  // 挑人时机（李白 12-08 裁定方案丁；亮圳 11-30 19:56 授权改准过时前提、不降门槛、不动断言）：首个集日开集前 1 分钟，按与 pick 完全相同的前提（ready）挑人。
+  // 开集那一刻居民按 marketDay.next 被叫醒（mind.mjs），合条件的农户同时出门赶集；开集后再挑只剩扑空回家的人（云机实证 F:/dnd-tmp/line6-diag-99da85811/）。
+  assert.equal(g.advance(marketDay(g.engine, 0).next - 1 - now(g)).ok, true);
   // 身上没背水和粮的人（背满了就拿不起余货，看不出守卫）。
-  const id = pick(g, residents, (r) => townOf(g, r) !== 'org_town_bs' && pantryOf(g.engine, g.state, r, now(g)).spare('res_oats') > 0
-    // 前提：全户没有这样货的扑空记录（有的话按规矩不挑去卖）。
-    && householdOf(g.engine, g.state, r).members.every((m) => g.state.minds[m]?.stall?.res_oats === undefined)
-    && !accountsOf(g.engine, g.state, r).some((x) => ['res_water', 'res_oats'].includes(x.resource) && x.balance > 0));
+  const id = residents.find((who) => ready(g, who, (r) => townOf(g, r) !== 'org_town_bs' && pantryOf(g.engine, g.state, r, now(g)).spare('res_oats') > 0
+    // 前提：全户没有这样货的扑空记录（有的话按规矩不挑去卖；扑空记在主观知情库 knowing.<本人>.<市集>.stall，李白 12-07 线 6 迁入）。
+    && householdOf(g.engine, g.state, r).members.every((m) => Object.values(g.state.knowing?.[m] ?? {}).every((f) => f.stall?.v?.res_oats === undefined))
+    && !accountsOf(g.engine, g.state, r).some((x) => ['res_water', 'res_oats'].includes(x.resource) && x.balance > 0)));
+  assert.ok(id, '前提：找得到这样的人');
   const market = marketOf(g.engine, g.state, id);
   tx(g, (t) => {
     for (const a of accountsOf(g.engine, g.state, id).filter((x) => x.resource.startsWith('res_coin') && x.balance > 0)) {
@@ -95,11 +103,17 @@ async function brokeSellerReaches(tag, reserve) {
   });
   for (const status of ['status_hungry', 'status_salt_deficit', 'status_sleepy', 'status_thirsty']) deficit(g, id, status, 0);
   deficit(g, id, 'status_starving', reserve);
-  const minutes = walkMinutes(g.engine, g.state, id, market) + 60;
+  // 观察窗口：基准 = 跨入开集那一分钟 + 单程步行分钟 + 60。人若已启程去市集（手上这件事是走向市集），等这一趟走完再判定
+  // （李白 12-08 裁定、云机实证 F:/dnd-tmp/line6-diag-8beeca008/：背着燕麦与盛水陶罐时负重拖慢步速，真实单程超过基准窗口）。
+  let until = now(g) + 1 + walkMinutes(g.engine, g.state, id, market) + 60;
+  // 跨入开集那一分钟，照原口径本人拿一次主意，再按 5 分钟步进看走没走到市集。
+  assert.equal(g.advance(1).ok, true);
   decide(g.engine, g.state, id, now(g));
-  for (let passed = 0; passed < minutes; passed += 5) {
+  while (now(g) < until) {
     assert.equal(g.advance(5).ok, true);
     if (placeOf(g.engine, g.state, id) === market) return true;
+    const act = g.state.activities?.[id];
+    if (act?.effects?.[0]?.op === 'walk' && act.effects[0].place === market) until = Math.max(until, Number(readPath(g.state, g.engine.P.activities_due(id)) ?? 0));
   }
   return false;
 }
@@ -117,7 +131,8 @@ test('打水不绕远：记得的取用点只剩别的聚落里比市集还远�
     && (() => { try { return walkMinutes(g.engine, g.state, r, p) > walkMinutes(g.engine, g.state, r, market); } catch { return false; } })());
   // 手上要有一只空罐（有空容器，别处的取用点才走得成）：身上拿着的、或住处放着能拿起的。
   const potOf = (r) => atHand(g.engine, g.state, r).find((a) => a.includes('res_clay_pot'));
-  const id = pick(g, residents, (r, market) => townOf(g, r) !== 'org_town_bs' && potOf(r) !== undefined && farWater(r, market) !== undefined);
+  const waterAtHand = (r) => atHand(g.engine, g.state, r).filter((a) => a.includes('/res_water/'));
+  const id = pick(g, residents, (r, market) => townOf(g, r) !== 'org_town_bs' && potOf(r) !== undefined && waterAtHand(r).length > 0 && farWater(r, market) !== undefined);
   const market = marketOf(g.engine, g.state, id);
   const far = farWater(id, market);
   const pot = potOf(id);
@@ -126,15 +141,26 @@ test('打水不绕远：记得的取用点只剩别的聚落里比市集还远�
   const thirst = needCourses(g.engine, g.state, id, now(g)).find((c) => c.row.status === 'status_thirsty');
   // 差一点到本人的感知点：去市集这一路会渴起来，够得上出门前装水。
   deficit(g, id, 'status_thirsty', Number(perceivedAt8(g.engine, g.state, id, thirst.row)) / 1e8 * 0.999);
-  const known = Object.fromEntries(Object.entries(g.state.minds[id].known).filter(([, needs]) => needs.bneed_water === undefined));
-  known[far] = { bneed_water: { item: 'item_water', won: 1, lost: 0 } };
-  tx(g, (t) => writePath(g.state, g.engine.P.minds_known(id), known, t));
+  // 记得的取用点只剩远处那一口（李白 12-07 批 b）：本聚落可出水的取用点都记作亲眼看过是 0 件，远处那口记作去过、打到过水（经知情库唯一写者）。
+  tx(g, (t) => {
+    for (const p of commonKnowledge(g.engine, g.state, id)) {
+      const draws = drawnAt(g.engine, g.state, p).filter((d) => d.product === 'res_water');
+      if (draws.length > 0) witness(g.engine, g.state, id, p, ASPECT.stock, Object.fromEntries(draws.map((d) => [d.stock, '0'])), now(g), VIA.saw, false, t);
+    }
+    for (const [place, facts] of Object.entries(g.state.knowing?.[id] ?? {})) {
+      const v = facts.tries?.v;
+      if (v?.bneed_water !== undefined) {
+        const { bneed_water: _water, ...rest } = v;
+        learn(g.engine, g.state, id, place, ASPECT.tries, Object.keys(rest).length === 0 ? null : { v: rest, at: now(g), got: now(g), via: VIA.did, n: 0 }, t);
+      }
+    }
+    learn(g.engine, g.state, id, far, ASPECT.tries, { v: { bneed_water: { item: 'item_water', won: 1, lost: 0 } }, at: now(g), got: now(g), via: VIA.did, n: 0 }, t);
+  });
   // 第一步是在家喝掉身上的一口水（李白 12-04 批复），然后直接走向市集：逐分钟看着，不到别处取水。
   const home = placeOf(g.engine, g.state, id);
   const toMarket = walkMinutes(g.engine, g.state, id, market);
   const toFar = walkMinutes(g.engine, g.state, id, far);
   const carried = () => accountsOf(g.engine, g.state, id).filter((a) => a.resource === 'res_water').reduce((s, a) => s + a.balance, 0);
-  const had = carried();
   // 手算首步饮水件数，只读数据表与身体事实，不经生产的缓解量与需要计划：
   // 缺水 kg（1 L ≈ 1 kg，水不转存下级）= 记下的严重度 × 体重 × 词表 bneed_water 的储备系数 + 上次结算到此刻又耗掉的日需水量（下手喝时先结算）；
   // 一件水供水 kg = 件质量 × 水的含水率 × 本物种食性对水这种本源成分的利用比例；件数向下取整。
@@ -146,9 +172,30 @@ test('打水不绕远：记得的取用点只剩别的聚落里比市集还远�
   const water = json('material.json').rows[water1.material[0].materialRef];
   const diets = json('species.json').rows[bodyOf(g.engine, g.state, id).speciesId].diet;
   const taken = Math.max(...diets.map((d) => families.diet.entries[d].assimilation.bySubstance[water.substance] ?? families.diet.entries[d].assimilation.other));
-  const days = (now(g) - g.state.needSettled[id]) / 1440;
-  const need = severity(g, id, 'status_thirsty') * bodyView(g.engine, g.state, id).massKg.value * perKg + g.views.metabolismOf(id).water.base * days;
-  const sip = Math.floor(need / (water1.massKg * water.moisture * taken));
+  // 整拍结算后不留 needSettled 记录，没有记录即结算到最近那个整拍（李白线 11 裁定，同 need.mjs#needCourses）。
+  const tick = JSON.parse(readFileSync(new URL('../../world/rules/tables/health.json', import.meta.url), 'utf8')).rows.find((r) => r.key === 'tickMinutes').value;
+  const sipNow = () => {
+    const settled = g.state.needSettled[id] ?? Math.floor(now(g) / tick) * tick;
+    const days = (now(g) - settled) / 1440;
+    const need = severity(g, id, 'status_thirsty') * bodyView(g.engine, g.state, id).massKg.value * perKg + g.views.metabolismOf(id).water.base * days;
+    return Math.floor(need / (water1.massKg * water.moisture * taken));
+  };
+  // 前提：身上恰好带这一口水、家里一滴不剩（多带一点就走不到“绕不绕远”那一步，家里还有水就先回头提罐）。
+  const lots = (holder) => accountsOf(g.engine, g.state, holder).filter((a) => a.resource === 'res_water' && a.balance > 0);
+  const house = householdOf(g.engine, g.state, id).house;
+  const holders = [id, house].filter(Boolean);
+  const down = () => holders.flatMap(lots).filter((a) => lotSpot(g.engine, g.state, a.account) !== null);
+  while (carried() < sipNow() && down().length > 0) {
+    const from = down()[0];
+    const r = g.submitProposal({ effects: [{ op: 'stow', actor: id, account: from.account, qty: Math.min(from.balance, sipNow() - carried()), direction: pickDirection(g.engine) }] });
+    assert.equal(r.ok, true, JSON.stringify(r));
+  }
+  const sip = sipNow();
+  const drop = (a, n) => tx(g, (t) => post(g.engine, g.state, { legs: [{ account: a.account, delta: -n }, { sink: 'sink_loss', resource: 'res_water', qty: n }], reason: 'verb_take' }, t));
+  for (const a of down()) drop(a, a.balance);
+  for (const a of lots(id)) if (carried() > sip) drop(a, Math.min(a.balance, carried() - sip));
+  const had = carried();
+  assert.equal(had, sip, '前提：身上恰好一口');
   assert.ok(sip >= 1 && sip <= had, `前提：身上的水够喝这一口 ${sip} / ${had}`);
   decide(g.engine, g.state, id, now(g));
   const first = g.state.activities[id];

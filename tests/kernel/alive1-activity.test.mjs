@@ -33,6 +33,8 @@ async function boot(tag, n) {
     return governorOf(g.engine, g.state, zoneAt(g.engine, g.state, pos))?.org === town;
   }).slice(0, n);
   assert.equal(npcs.length, n);
+  // 前提：受测居民先挪出住处（在家做完事的人会把锅罐和水放下交给家户）。
+  for (const id of npcs) assert.equal(g.submitProposal({ effects: [{ op: 'move', subject: id, to: WELL }] }).ok, true);
   const r = runTransaction(g.engine, g.state, (tx) => {
     for (const id of npcs) {
       const account = openAccount(g.engine, g.state, id, { kind: 'res_cooking_pot' }, 'purpose_general', tx);

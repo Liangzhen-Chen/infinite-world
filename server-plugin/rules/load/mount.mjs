@@ -85,8 +85,8 @@ const CAPS_SHAPE = Object.freeze([
   ['modifierSources', 'an array of functions', (v) => Array.isArray(v) && v.every((x) => typeof x === 'function')],
   ['unitOfPath', 'undefined or a function', (v) => v === undefined || typeof v === 'function'],
   ['verifyBake', 'undefined or a boolean', (v) => v === undefined || typeof v === 'boolean'],
-  // 烘焙产物（S2-G4a 主会话 Q1 甲、李白裁甲：必填）：区域足迹 world/bake/grid-w0.json，由 node tools/bake/build-grid.mjs 重建；内容由 rules/place/region-bake.mjs 核。
-  ['bakes', 'an object whose grid is the region bake object (world/bake/grid-w0.json; rebuild with node tools/bake/build-grid.mjs)', (v) => v !== null && typeof v === 'object' && 'grid' in v && v.grid !== null && typeof v.grid === 'object'],
+  // 烘焙产物（S2-G4a 主会话 Q1 甲、李白裁甲：必填）：区域足迹 world/bake/grid-w<w>.json（每个格空间一份，Q2-7），由 node tools/bake/build-grid.mjs 重建；内容由 rules/place/region-bake.mjs 核。
+  ['bakes', 'an object whose grid is the region bake object or an array of them, one per grid space (world/bake/grid-w<w>.json; rebuild with node tools/bake/build-grid.mjs)', (v) => v !== null && typeof v === 'object' && 'grid' in v && v.grid !== null && typeof v.grid === 'object'],
 ]);
 
 /** 启动断言（唯一一处，建 engine 之前）：caps 逐字段按 CAPS_SHAPE 判，不合即 E-DIM-STRUCT-FIELD，消息带字段名。 @param {unknown} caps */
@@ -262,7 +262,9 @@ export function mountKernel(raw, caps, resume) {
   const planFootprints = bakeFootprints(registry, docData, placeTree, null);
   // 建筑之间的兄弟相交（卷五 §4.1 规则 3）先于区域烘焙核：建筑所占区格是区域划分输入的一部分，建筑数据坏时先报足迹码，不先报产物失配。
   checkFootprints({ bake: { footprints: planFootprints, placeTree } });
-  const regions = bakeRegions(registry, docData, placeTree, digestCap, Object(bakes).grid, planFootprints);
+  // caps.bakes.grid 的形态只在这里规整成数组（一份产物即只有一个格空间）；bakeRegions 只收数组。
+  const gridDocs = [Object(bakes).grid].flat();
+  const regions = bakeRegions(registry, docData, placeTree, digestCap, gridDocs, planFootprints);
   // 高度场与区格地形类（卷五 §4.3 规则 8、9；S2-G4b1）：控制点、行信息与地形类判据挂烘焙层，加载期核 cellclass 兜底；与世界种子有关的部分按需求值、备忘挂在它上面。
   const heightfield = bakeHeightfield(registry, docData, placeTree, regions);
   const ground = { docData, digestCap, bake: { placeTree, regions, heightfield } };
@@ -280,7 +282,7 @@ export function mountKernel(raw, caps, resume) {
   if (verifyBake === true && residentsDigest({ digestCap }, bakeResidents(registry, docData, placeTree)) !== residentsDigest({ digestCap }, bake.residents)) {
     throw new KernelError('E-REPLAY-DIVERGE', { bake: 'residents' }, 'baked residents index differs between two builds of the same doc_data');
   }
-  if (verifyBake === true && regionsDigest({ digestCap }, bakeRegions(registry, docData, placeTree, digestCap, Object(bakes).grid, planFootprints)) !== regionsDigest({ digestCap }, bake.regions)) {
+  if (verifyBake === true && regionsDigest({ digestCap }, bakeRegions(registry, docData, placeTree, digestCap, gridDocs, planFootprints)) !== regionsDigest({ digestCap }, bake.regions)) {
     throw new KernelError('E-REPLAY-DIVERGE', { bake: 'grid' }, 'baked regions differ between two builds of the same doc_data');
   }
   if (verifyBake === true && heightfieldDigest({ digestCap }, bakeHeightfield(registry, docData, placeTree, regions)) !== heightfieldDigest({ digestCap }, bake.heightfield)) {
@@ -305,7 +307,7 @@ export function mountKernel(raw, caps, resume) {
     registry, structs, modifierSources: Object.freeze([...modifierSources]), unitOfPath, inputs: closeInputs(INPUT_DECLS),
     ...slotFields(rules, docData, caps),
     stateKeys, P, primitives, primitiveWriters, bake, vocab: vocabDoc, vocabIndex: vocabIndexOf(vocabDoc), actions, weather, needs, intake, life, metabolism,
-    advanceHooks: ADVANCE_HOOKS, cadenceHooks, terminationCleanups: TERMINATION_CLEANUPS, terminationTriggers: TERMINATION_TRIGGERS, instantiators: INSTANTIATORS, placedHandlers: PLACED_HANDLERS, materializers: MATERIALIZERS, successionOrders: SUCCESSION_ORDERS, activityCleanups: collect('activityCleanups'), lifecycle: LIFECYCLE, openStates: new WeakSet(),
+    advanceHooks: ADVANCE_HOOKS, cadenceHooks, terminationCleanups: TERMINATION_CLEANUPS, terminationTriggers: TERMINATION_TRIGGERS, instantiators: INSTANTIATORS, placedHandlers: PLACED_HANDLERS, materializers: MATERIALIZERS, successionOrders: SUCCESSION_ORDERS, activityCleanups: collect('activityCleanups'), lifecycle: LIFECYCLE, openStates: new WeakSet(), eventSinks: new WeakMap(),
     advance: (/** @type {object} */ st, /** @type {import('../../kernel/save.mjs').LogBook} */ book, /** @type {number} */ m, /** @type {string | undefined} */ watch, /** @type {((s: object, at: number) => boolean) | undefined} */ stopWhen) => advance(engine, st, book, m, watch, stopWhen),
     // 同刻到期的活动谁先落账：五段抽取键的散列（总纲 2.6 第 2 条），由本层注入（内核不 import 规则层）。
     tieOrder: (/** @type {object} */ st, /** @type {string} */ subject, /** @type {number} */ minute) => activityTie(engine, st, subject, minute),

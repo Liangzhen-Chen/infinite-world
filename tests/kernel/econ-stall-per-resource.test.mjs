@@ -27,8 +27,10 @@ test('燕麦扑空记在燕麦名下；同户之后照样有人把盐取上路',
   for (let hour = 1; hour <= DAYS * 24 && thenCarriedSalt.size === 0; hour += 1) {
     assert.equal(g.advance(60).ok, true);
     for (const id of residents) {
-      const stall = g.state.minds[id]?.stall;
-      if (stall === undefined) continue;
+      // 扑空记在主观知情库 knowing.<本人>.<市集>.stall（李白 12-07 线 6 迁入）。
+      const stalls = Object.values(g.state.knowing?.[id] ?? {}).flatMap((f) => (f.stall === undefined ? [] : [f.stall.v]));
+      if (stalls.length === 0) continue;
+      const stall = Object.assign({}, ...stalls);
       assert.deepEqual(Object.keys(stall).filter((r) => !r.startsWith('res_')), [], '按资源分键');
       for (const v of Object.values(stall)) assert.match(v, /^[1-9]\d*$/);
       if (stall[OATS] !== undefined && stall[SALT] === undefined && !trader(id)) for (const m of kin(id)) stalledOnOats.add(m);

@@ -7,20 +7,25 @@
 //   记进 minds.<本人>.orders（资源 → 见到的未满足件数）；集日带着这种货到了市集、已经没人求购即忘掉。只在没有感觉到的需要时备货：缺料先拿自家放着的，
 //   再去原料堆取（take），到作坊一批一批做（craft），够交货且自家仍不缺就停；背不动即停。赶集与成交走 mind.mjs 的上市与 trade-mind.mjs 的应单。
 // 零技能直取（李白 12-06 线 2 裁定）：没有配方也行——本聚落的原料堆上直接取得到的货（柴火、陶土、熟了的田里的粮食等，按堆与 take 的取用方法读，不要技能）就算成品，备货赶集同一条路径：
-//   记下见到的求购、去堆上取到够交货、集日带去应单；工钱仍是买主的出价（trade-mind.mjs#bidTotal），这里不设任何价与工时。野生堆空没空走到现场才知道；农田里庄稼没熟或收光的不去（阶段性简化，见 sourcesOf 与 regrowth.mjs#isCropPlot）。
+//   记下见到的求购、去堆上取到够交货、集日带去应单；工钱仍是买主的出价（trade-mind.mjs#bidTotal），这里不设任何价与工时。
+//   原料堆（野生的柴、农田里的庄稼同一条规则）只凭本人知道的：知道有哪些堆是开局先验与去过的（知情库，social/observer.mjs），空没空、熟没熟、剩多少都是到场看见或听说的，
+//   记得已取空（没熟、收光）且还没忘的不去，忘了就再去看一眼（李白 12-07 线 6 裁定 3）；走到了才发现变了，再改记。
+// 接下的单（minds.<本人>.job）还作不作数：站在挂单处才看得见成没成交、撤没撤；不在场只按接单时记得的到期判（G-08）。
 // 不认任何配方、物品、工具、场所代号：全按配方表与设施类型表读。
 import { KernelError } from '../../kernel/errors.mjs';
+import { readPath } from '../../kernel/storage.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { craftCost, fixedToolsAt, hasTool, inputGroups, outputRows, reachable } from '../item/craft.mjs';
-import { accountsOf, isHeapProduct, isPiece, isSpendable, lotSpot, parseAccount, physicalItemOf, vocabEntry, countNumber, minQty, readQty } from '../economy/ledger.mjs';
-import { offerHere, offerOrNull, offersFacing } from '../economy/offers.mjs';
+import { accountsOf, isHeapProduct, isPiece, isSpendable, lotSpot, parseAccount, physicalItemOf, vocabEntry, countNumber, minQty, qtyOf, readQty } from '../economy/ledger.mjs';
+import { isLive, offerHere, offerOrNull, offersFacing } from '../economy/offers.mjs';
 import { byWorth, demandAt, goodsSpare, hasMedium, maySell, wantsOf } from '../economy/trade-mind.mjs';
-import { marketDay, ownedCount } from '../economy/surplus.mjs';
+import { householdOf, marketDay, ownedCount } from '../economy/surplus.mjs';
 import { governorOf, placesOf } from '../polity/govern.mjs';
 import { householdAccounts } from '../place/reach.mjs';
 import { advanceCeiling, drawnAt, gatherHere, heapAvailable } from '../place/resource-field.mjs';
 import { placeOf } from '../place/zone.mjs';
-import { isCropPlot } from '../place/regrowth.mjs';
+import { believedDraws, knownPlaces } from '../social/observer.mjs';
+import { clockMinute } from '../../kernel/scheduler.mjs';
 import { dim } from '../../kernel/dimensions.mjs';
 import { resourceOfItem } from '../social/outfit.mjs';
 import { skillValue } from '../skill/skill.mjs';
@@ -38,10 +43,35 @@ export function pickDirection(engine) {
   return String(Object.keys(entries).sort().find((k) => Object(vocabEntry(engine, 'stow_direction', k)).handler === 'pick'));
 }
 
-/** 这张单对本人还作数：open、未到期、别人挂的、公开或定向给本人。 @param {WorkEngine} engine @param {object} state @param {string} id @param {string} offer @param {number} at @returns {boolean} */
+/**
+ * 同在一处的家里人这会儿正伸手去拿的货（当面看得见）：账户 → 他们合起来要拿几件。挑拿起目标时按剩下的算（一堆粮各舀各的，单件的锅罐让给先伸手的）；拿不拿得到仍由 stow 核。只在有放着的候选时调。
+ * 阶段性简化（总纲 1.3.3）：只看同户成员，因为放着的货目前只有同户能互拿（reach.mjs#mayTakeFrom）；退场条件：开放非同户的公共拾取时改查「同处人物索引」，不退回扫全部活动表。
+ * @param {WorkEngine} engine @param {object} state @param {string} id @returns {Map<string, bigint>}
+ */
+export function pickingInPlace(engine, state, id) {
+  const here = placeOf(engine, state, id);
+  const direction = pickDirection(engine);
+  /** @type {Map<string, bigint>} */
+  const out = new Map();
+  for (const m of householdOf(engine, state, id).members.filter((x) => x !== id && placeOf(engine, state, x) === here)) {
+    const effects = readPath(state, engine.P.activities_effects(m));
+    for (const e of Array.isArray(effects) ? effects : []) {
+      if (Object(e).op !== 'stow' || Object(e).direction !== direction) continue;
+      const account = String(Object(e).account);
+      out.set(account, (out.get(account) ?? 0n) + (qtyOf(Object(e).qty) ?? 0n));
+    }
+  }
+  return out;
+}
+
+/**
+ * 这张单对本人还作数：别人挂的、公开或定向给本人；站在挂单处时现看是否还 open、未到期（offers.mjs#isLive），不在场只按接单时看见的到期判（成没成交、撤没撤看不见，G-08）。
+ * @param {WorkEngine} engine @param {object} state @param {string} id @param {string} offer @param {number} at @returns {boolean}
+ */
 export function jobStands(engine, state, id, offer, at) {
   const o = offerOrNull(engine, state, offer);
-  return o !== null && o.status === 'open' && o.maker !== id && (o.counterparty === null || o.counterparty === id) && (o.expiresAtMinute === null || o.expiresAtMinute > at);
+  if (o === null || o.maker === id || (o.counterparty !== null && o.counterparty !== id)) return false;
+  return offerHere(engine, state, id, o) ? isLive(o, at) : o.expiresAtMinute === null || o.expiresAtMinute > at;
 }
 
 /** 走到 place 要几分钟：已在那儿 0，走不过去 null。 @param {WorkEngine} engine @param {object} state @param {string} id @param {string} place @returns {number | null} */
@@ -69,13 +99,13 @@ function lotsOf(engine, state, accounts) {
 /** 本人名下可支配的账户串。 @param {WorkEngine} engine @param {object} state @param {string} id */
 const ownAccounts = (engine, state, id) => accountsOf(engine, state, id).filter((a) => a.balance > 0n && isSpendable(engine, a.purpose)).map((a) => a.account);
 
-/** 去哪儿做：眼前工具齐就在这儿；否则聚落 town 里固定配齐工具、走得到的地点中最近的。 @param {WorkEngine} engine @param {object} state @param {string} id @param {string | undefined} town @param {ReturnType<typeof inputGroups>} tools @param {ReadonlyArray<{item: string, balance: bigint}>} pool @param {ReadonlyArray<{item: string, balance: bigint}>} carried */
+/** 去哪儿做：眼前工具齐就在这儿；否则聚落 town 里本人知道的、固定配齐工具、走得到的地点中最近的。 @param {WorkEngine} engine @param {object} state @param {string} id @param {string | undefined} town @param {ReturnType<typeof inputGroups>} tools @param {ReadonlyArray<{item: string, balance: bigint}>} pool @param {ReadonlyArray<{item: string, balance: bigint}>} carried */
 function workplace(engine, state, id, town, tools, pool, carried) {
   const fits = (/** @type {ReadonlyArray<{item: string, balance: bigint}>} */ have, /** @type {readonly string[]} */ fixed) => tools.every((g) => g.some((t) => t.items.some((it) => hasTool(have, fixed, it, t.qty))));
   const here = placeOf(engine, state, id);
   if (here !== null && fits(pool, fixedToolsAt(engine, state, here))) return { place: here, minutes: 0 };
   if (town === undefined) return null;
-  return placesOf(engine, state, town)
+  return knownIn(engine, state, id, town)
     .filter((p) => fits(carried, fixedToolsAt(engine, state, p)))
     .flatMap((place) => {
       const minutes = minutesTo(engine, state, id, place);
@@ -125,9 +155,11 @@ function craftStep(engine, state, id, o, recipe, courses, at) {
     const short = away ? need.find(({ item, qty }) => countOf(carried, item) < qty) : undefined;
     const step = (/** @type {Array<Record<string, unknown>>} */ effects) => ({ offer: o.id, effects, minutes: spot.minutes + cost.minutes + back + (short === undefined ? 0 : Number(stow)), give: o.give, seq: o.seq });
     if (short !== undefined) {
-      const from = pool.find((a) => a.item === short.item && lotSpot(engine, state, a.account) !== null);
+      const lying = pool.filter((a) => a.item === short.item && lotSpot(engine, state, a.account) !== null);
+      const reached = lying.length === 0 ? new Map() : pickingInPlace(engine, state, id);
+      const from = lying.map((a) => ({ account: a.account, rem: a.balance - (reached.get(a.account) ?? 0n) })).find((a) => a.rem > 0n);
       if (from === undefined) return null;
-      const qty = countNumber(minQty(from.balance, readQty(String(short.qty), 'recipe input qty') - countOf(carried, short.item)));
+      const qty = countNumber(minQty(from.rem, readQty(String(short.qty), 'recipe input qty') - countOf(carried, short.item)));
       return step([{ op: 'stow', actor: id, account: from.account, qty, direction: pickDirection(engine) }, { op: 'time', minutes: Number(stow) }]);
     }
     if (away) return step([{ op: 'walk', actor: id, place: spot.place }]);
@@ -178,16 +210,20 @@ function homeTown(engine, state, id) {
   return governorOf(engine, state, String(home))?.org;
 }
 
+/** 本人知道的本聚落地点（知情库里还记得的，见 social/observer.mjs#knownPlaces；开局先验含本聚落公共地标）。 @param {WorkEngine} engine @param {object} state @param {string} id @param {string} town @returns {string[]} */
+function knownIn(engine, state, id, town) {
+  const mine = new Set(placesOf(engine, state, town));
+  return knownPlaces(engine, state, id, clockMinute(engine, state)).filter((p) => mine.has(p));
+}
+
 /**
- * 本聚落里能取到这种物品的原料堆（走得到的，按路上分钟、地点代号排）。只限本人常住聚落，只看哪儿有哪种材料，不读还剩多少（野生堆枯没枯走到现场取了才知道；农田里的庄稼熟没熟、剩多少按真值直读，没熟或收光的田不算——阶段性简化，退场条件见 regrowth.mjs#isCropPlot）。
- * 阶段性简化（总纲 1.3.3；李白 12-03 裁定）：常住即知本聚落的原料堆。原因与前置依赖：居民初始记忆、传闻、外来者探索系统未建；退场里程碑：建成后改为建档时把本聚落公共地标写进本人记忆。
+ * 本聚落里本人知道、认为取得到这种物品的原料堆（走得到的，按路上分钟、地点代号排）。只限本人常住聚落；记得已取空（没熟、收光）且还没忘的不算（见文件头）。
  * @param {WorkEngine} engine @param {object} state @param {string} id @param {string} town @param {string} item */
 function sourcesOf(engine, state, id, town, item) {
   const product = resourceOfItem(engine, item);
-  return placesOf(engine, state, town).flatMap((place) => {
-    const d = drawnAt(engine, state, place).find((x) => x.product === product && !x.matter.needsContainer);
-    // 农田：庄稼熟没熟、剩多少按真值直读，没熟或收光的田不算（阶段性简化，退场条件见 regrowth.mjs 头注 ⑤ 与 #isCropPlot）；野生堆枯没枯仍走到现场才知道。
-    if (d !== undefined && isCropPlot(engine, state, place) && heapAvailable(engine, state, place, d) < 1n) return [];
+  const at = clockMinute(engine, state);
+  return knownIn(engine, state, id, town).flatMap((place) => {
+    const d = believedDraws(engine, state, id, place, at).find((x) => x.product === product && !x.matter.needsContainer);
     const minutes = d === undefined ? null : minutesTo(engine, state, id, place);
     return d === undefined || minutes === null ? [] : [{ place, d, minutes }];
   }).sort((a, b) => a.minutes - b.minutes || (a.place < b.place ? -1 : 1));
@@ -238,7 +274,7 @@ function gatherable(engine, state, id, resource) {
 /** 手上没钱、又在本人常住聚落里有可直取的堆：集日值得去市集看看有没有人要（有钱的人没这个缺口，不为找活赶集）。 @param {WorkEngine} engine @param {object} state @param {string} id @returns {boolean} */
 function canGather(engine, state, id) {
   const town = homeTown(engine, state, id);
-  return town !== undefined && !hasMedium(engine, state, id) && placesOf(engine, state, town).some((place) => drawnAt(engine, state, place).some((d) => !d.matter.needsContainer));
+  return town !== undefined && !hasMedium(engine, state, id) && knownIn(engine, state, id, town).some((place) => drawnAt(engine, state, place).some((d) => !d.matter.needsContainer));
 }
 
 /**
@@ -313,10 +349,12 @@ function batchStep(engine, state, id, recipe) {
     for (const { items, qty } of g) {
       for (const item of items) {
         const short = BigInt(qty) - countOf(carried, item);
-        const stored = pool.find((a) => a.item === item && lotSpot(engine, state, a.account) !== null);
+        const lying = pool.filter((a) => a.item === item && lotSpot(engine, state, a.account) !== null);
+        const reached = lying.length === 0 ? new Map() : pickingInPlace(engine, state, id);
+        const stored = lying.map((a) => ({ account: a.account, rem: a.balance - (reached.get(a.account) ?? 0n) })).find((a) => a.rem > 0n);
         if (stored !== undefined) {
           const { minutes } = Object(ruleValue(engine.docData, 'social', 'stow'));
-          return [{ op: 'stow', actor: id, account: stored.account, qty: countNumber(minQty(stored.balance, short)), direction: pickDirection(engine) }, { op: 'time', minutes: Number(minutes) }];
+          return [{ op: 'stow', actor: id, account: stored.account, qty: countNumber(minQty(stored.rem, short)), direction: pickDirection(engine) }, { op: 'time', minutes: Number(minutes) }];
         }
         const from = sourcesOf(engine, state, id, town, item)[0];
         if (from === undefined) continue;

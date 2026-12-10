@@ -73,6 +73,23 @@ export function placeChainOf(engine, state, pos) {
   return here === null ? Object.freeze([]) : Object.freeze([here, ...engine.bake.placeTree.ancestorsOf(here)]);
 }
 
+/** 位置 pos 是不是在地点 place 里（所在地点或其祖先是它）。就地取用、就地吃喝的写者与菜单候选同用这一处。 @param {ZoneEngine} engine @param {object} state @param {unknown} pos @param {string} place @returns {boolean} */
+/**
+ * 进这处地点要不要许可（accessClass 所指 access 条目的 needsGrant；卷五 §4.13）。读不到 accessClass 为 null（不知道，不当作要或不要）。
+ * 菜单落脚处判据（act/catalog.mjs）与常住者知道的公共地标（social/observer.mjs）同一处判。
+ * @param {{bake: {placeTree: {kind: string}}, registry: {tables: Map<string, unknown>}, vocab: unknown}} engine @param {object} state @param {string} place @returns {boolean | null}
+ */
+export function needsGrant(engine, state, place) {
+  const kind = engine.bake.placeTree.kind;
+  const fact = dimOrNull(engine, state, kind, place, ACCESS_DIM);
+  if (fact === null) return null;
+  const fam = Object(Object(Object(engine.registry.tables.get(kind)).dimensions)[ACCESS_DIM]).vocab;
+  return Object(Object(Object(Object(Object(engine.vocab).families)[fam]).entries)[String(fact.value)]).needsGrant === true;
+}
+const ACCESS_DIM = 'accessClass';
+
+export const inPlace = (engine, state, pos, place) => placeChainOf(engine, state, pos).includes(place);
+
 /**
  * landCell（卷五 §4.1 规则 14 落格 :501）：只在 place 的足迹里、且 zoneAt 恰为 place 的格中取；coarse 为真时：建筑足迹按 hash(seedKey, 格序号) 取最小者；
  * 区域足迹按 hash(seedKey, 区格序号) 依次看各区格（区格序号 = [w, 区格 x, 区格 y]），取该区格中心列地表层那一格（heightfield.mjs#regionCellRep），第一个 zoneAt 恰为 place 的即是。
@@ -123,10 +140,12 @@ function landRegion(engine, state, place, seedKey) {
   const [x0, y0, x1, y1] = geo.bbox;
   /** @type {{h: string, pos: {w: number, x: number, y: number}}[]} */
   const order = [];
+  const w = regions.spaceOf(place);
+  if (w === null) throw notReady(`landCell ${place}: region row has no grid space`, UNBUILT.footprint);
   for (let ry = y0; ry < y1; ry += 1) for (let rx = x0; rx < x1; rx += 1) {
-    const inCell = regionCellCenter(engine, rx, ry);
+    const inCell = { ...regionCellCenter(engine, rx, ry), w };
     if (regions.ownerAt(inCell) !== place) continue;
-    order.push({ h: keyedHex(engine, seedKey, canonical([regions.w, rx, ry])), pos: inCell });
+    order.push({ h: keyedHex(engine, seedKey, canonical([w, rx, ry])), pos: inCell });
   }
   order.sort((a, b) => (a.h < b.h ? -1 : a.h > b.h ? 1 : 0));
   for (const { pos } of order) {

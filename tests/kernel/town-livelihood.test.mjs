@@ -19,6 +19,7 @@ import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
 import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
 import { needCourses } from '../../server-plugin/rules/status/need.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
+import { bootRaw, tableOfKind } from '../support/raw-boot.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld, townOf } from '../support/alive1-world.mjs';
 import { accountsOf, postStockTake, stockTakeAvailable, tradeRecords } from '../support/ledger-num.mjs';
@@ -67,10 +68,10 @@ test('开局：每块粮田有生长记录，按开局季节从零长起，账�
   const { g } = await openWorld(root('open-'));
   const fields = growthUnits(g.engine, g.state).filter((u) => PLACE[u].crop === 'mat_oat');
   assert.deepEqual(fields, ['loc_hw_fields', 'loc_lq_fields', 'loc_sb_fields', 'loc_yp_fields']);
-  for (const f of fields) assert.deepEqual(record(g, f), { phase: 'growing', milli: 0 }, f);
+  for (const f of fields) assert.deepEqual(record(g, f), { stage: 'growing', milli: 0 }, f);
   assert.equal(available(g), 0, '前提：开局田里没有熟粮');
   assert.equal(g.advance(DAY * 2).ok, true);
-  assert.deepEqual(record(g, FIELD), { phase: 'growing', milli: milli(g, 0) + milli(g, 1) }, '钩子接在时间推进上，逐日累积');
+  assert.deepEqual(record(g, FIELD), { stage: 'growing', milli: milli(g, 0) + milli(g, 1) }, '钩子接在时间推进上，逐日累积');
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
 });
 
@@ -85,7 +86,7 @@ test('成熟前不能收割、成熟当日整季入账、收割扣账；成熟�
   assert.equal(available(g), 0, `第 ${ripeDay} 天之前田里没有熟粮`);
   assert.equal(reap(g, who, 1).ok, false, '没熟不能收');
   ticks(g, ripeDay, ripeDay + 1);
-  assert.equal(record(g, FIELD).phase, 'ripe');
+  assert.equal(record(g, FIELD).stage, 'ripe');
   const season = yieldOf(FIELD);
   assert.ok(season > 1, '前提：一季产量不止一个存量单位');
   assert.equal(total(g, FIELD, 'res_mat_oat'), season, '成熟当日整季产量入账');
@@ -100,7 +101,7 @@ test('成熟前不能收割、成熟当日整季入账、收割扣账；成熟�
   // 只收了一点：入冬休眠，次年再播再熟时账上补到一季产量，不叠成两季。
   let day = ripeDay + 1;
   const phases = new Set();
-  while (day < ripeDay + 1 + 400) { ticks(g, day, day + 10); day += 10; phases.add(record(g, FIELD).phase); }
+  while (day < ripeDay + 1 + 400) { ticks(g, day, day + 10); day += 10; phases.add(record(g, FIELD).stage); }
   assert.ok(phases.has('dormant') && phases.has('growing'), `一年里经过休眠和再播：${[...phases]}`);
   assert.equal(total(g, FIELD, 'res_mat_oat'), season, '次年又熟：账上就是一季产量，没有叠加');
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
@@ -152,7 +153,10 @@ test('零技能直取：本聚落田里熟了粮，没手艺的村民在市集�
   assert.ok(worker !== undefined && buyer !== undefined && rows[worker] !== undefined, '前提：有一个没手艺的村民和一个带钱的买主');
   // 备货量大过手上已有的（村民随身本就带着自家口粮）：备到够交货、交出后手上还剩、自家仍不缺才停。
   const orders = { res_oats: '20000' };
-  assert.equal(supplyStep(g.engine, g.state, worker, orders), null, '田里庄稼没熟是看得见的：不白跑一趟，也没有下一步');
+  // 主观知情（李白 12-07 线 6 裁定）：没见过这块田就不知道熟没熟，去看一眼；亲眼看见没熟才不去。
+  assert.deepEqual(supplyStep(g.engine, g.state, worker, orders), [{ op: 'walk', actor: worker, place: FIELD }], '没见过这块田：去看一眼（不读田里的真值）');
+  walk(g, worker, FIELD);
+  assert.equal(supplyStep(g.engine, g.state, worker, orders), null, '亲眼看见庄稼没熟：不白跑一趟，也没有下一步');
   // 见闻：买主在市集挂单，村民到了市集才记得下。
   const market = marketOf(g.engine, g.state, worker);
   walk(g, worker, market);
@@ -170,23 +174,34 @@ test('零技能直取：本聚落田里熟了粮，没手艺的村民在市集�
   let ripeDay = 0;
   while ((sum += milli(g, ripeDay)) < OAT.maturityGdd * 1000) ripeDay += 1;
   ticks(g, 0, ripeDay + 1);
-  assert.deepEqual(ordersSeen(g.engine, g.state, worker, market, now, needCourses(g.engine, g.state, worker, now), {}), { res_oats: '30' });
+  assert.deepEqual(ordersSeen(g.engine, g.state, worker, market, now, needCourses(g.engine, g.state, worker, now), {}), {}, '田熟了但没看见：仍记着田是空的（认知过时），见到求购也不记');
+  // 再去看一眼，看见熟了，回到市集（move 原语即刻落位、到场即看见；不过时间，买主的单还是那一张）。
+  for (const to of [FIELD, market]) assert.equal(g.submitProposal({ effects: [{ op: 'move', subject: worker, to }] }).ok, true);
+  assert.deepEqual(ordersSeen(g.engine, g.state, worker, market, clockMinute(g.engine, g.state), needCourses(g.engine, g.state, worker, clockMinute(g.engine, g.state)), {}), { res_oats: '30' });
   const step = supplyStep(g.engine, g.state, worker, orders);
   assert.deepEqual(step, [{ op: 'walk', actor: worker, place: FIELD }]);
   walk(g, worker, FIELD);
   const held = total(g, worker, 'res_oats');
+  const mark = g.logBook.entries.length;
   let gathered = 0;
-  for (let step = supplyStep(g.engine, g.state, worker, orders); step !== null && gathered < 20; step = supplyStep(g.engine, g.state, worker, orders)) {
-    assert.equal(step[0].op, 'take', '人已在田里，下一步就是取');
-    assert.equal(g.submitProposal({ effects: step }).ok, true);
+  // 村民到了田里自己拿主意（饿了先吃、困了就睡）：等他手上的事做完再看下一步。
+  const idleNow = () => { for (let i = 0; i < 100 && g.state.activities?.[worker]?.due !== undefined; i += 1) assert.equal(g.advance(30).ok, true); };
+  idleNow();
+  for (let step = supplyStep(g.engine, g.state, worker, orders); step !== null && gathered < 20; idleNow(), step = supplyStep(g.engine, g.state, worker, orders)) {
+    assert.equal(step[0].op, 'take', `人已在田里，下一步就是取：${JSON.stringify(step)}`);
+    const r = g.submitProposal({ effects: step });
+    assert.equal(r.ok, true, JSON.stringify(r));
     gathered += 1;
   }
-  assert.ok(gathered >= 1 && gathered < 20, `取了 ${gathered} 次后停下`);
+  // 取的次数按日志里本人的取用事件数（等他忙完的那会儿，他也可能照同一步自己取了）。
+  const takes = g.logBook.entries.slice(mark).filter((e) => e.verb === 'verb_take' && e.payload.refs?.holder === worker).length;
+  assert.ok(takes >= 1 && takes < 20 && gathered <= takes, `取了 ${takes} 次后停下`);
   assert.ok(total(g, worker, 'res_oats') > held, '手上的粮多了');
   assert.equal(supplyStep(g.engine, g.state, worker, orders), null, '够了就停');
   // 应单成交：带着采来的粮回市集，买主挂 30 件、出 3 枚铜钱的新单；村民自己拿主意（生产的应单路径）就把粮卖给买主，工钱恰是买主出的数。
-  walk(g, worker, market);
-  walk(g, buyer, market);
+  // 两人同时站在市集上（等村民手上的事做完，再用 move 原语即刻落位，免得一人走路时另一人自己拿主意走开）。
+  idleNow();
+  for (const x of [worker, buyer]) assert.equal(g.submitProposal({ effects: [{ op: 'move', subject: x, to: market }] }).ok, true);
   const coins = (id) => accountsOf(g.engine, g.state, id).filter((a) => a.resource.startsWith('res_coin')).reduce((n, a) => n + a.balance, 0);
   const bid = 3;
   const before = { oats: total(g, buyer, 'res_oats'), earned: coins(worker), paid: coins(buyer) };
@@ -227,7 +242,7 @@ test('生长记录进 saveDigest：改动一块田的生长记录或野生再生
   const { g } = await openWorld(dir);
   assert.equal(g.advance(DAY).ok, true);
   const d0 = saveSlot(g, 0).saveDigest;
-  tx(g, (t) => writePath(g.state, g.engine.P.growth(FIELD), { phase: 'growing', milli: record(g, FIELD).milli + 1 }, t));
+  tx(g, (t) => writePath(g.state, g.engine.P.growth(FIELD), { stage: 'growing', milli: record(g, FIELD).milli + 1 }, t));
   const d1 = saveSlot(g, 0).saveDigest;
   assert.notEqual(d1, d0, '农田生长进度进摘要');
   tx(g, (t) => writePath(g.state, g.engine.P.growth('loc_bs'), { rem: String(BigInt(record(g, 'loc_bs').rem) + 1n) }, t));
@@ -244,4 +259,40 @@ test('野生再生：有种子（别处迁来的少量存量，迁入未建，�
   ticks(g, 0, 3600);
   const end = total(g, 'loc_bs', 'res_mat_oak');
   assert.ok(end > SEED && end <= PLACE.loc_bs.floraM3, `十年后 ${end}（种子 ${SEED}）`);
+});
+
+/** 内存里改世界数据后真实开一局（选来历让居民落地），不写盘。 */
+function openMutated(tag, mutate) {
+  const g = bootRaw(mutate, root(tag));
+  const a = g.menu(null).affordances.find((x) => x.act === 'act_choose_origin');
+  assert.ok(a.slots.lodge.some((_, i) => g.act({ act: a.act, slots: { species: 0, origin: 0, place: 0, lodge: i } }).ok));
+  return { g, who: g.menu(null).self.subject };
+}
+const CELL = 'loc_county_xichui_longqu';
+const noScheme = (raw) => { delete tableOfKind(raw, 'place').rows[CELL].seasonScheme; };
+
+test('单元没配季节方案：开局与逐日推进都不崩，田停在休眠、进度 0、账上没粮，柴堆取走后也不凭空长（季节未知不编默认值）', async () => {
+  const { g, who } = openMutated('nosea-', noScheme);
+  const fields = growthUnits(g.engine, g.state).filter((u) => PLACE[u].crop === 'mat_oat');
+  assert.equal(fields.length, 4);
+  for (const f of fields) assert.deepEqual(record(g, f), { stage: 'dormant', milli: 0 }, f);
+  assert.equal(g.advance(DAY * 2).ok, true);
+  tx(g, (t) => postStockTake(g.engine, g.state, { ...WOOD, qty: stockTakeAvailable(g.engine, g.state, WOOD) / 2, holder: who, reason: 'verb_take' }, t));
+  const wood = total(g, 'loc_bs', 'res_mat_oak');
+  ticks(g, 0, 400);
+  for (const f of fields) assert.deepEqual(record(g, f), { stage: 'dormant', milli: 0 }, f);
+  assert.equal(available(g), 0, '田里没长出粮');
+  assert.equal(total(g, 'loc_bs', 'res_mat_oak'), wood, '柴堆没长');
+  assert.equal(record(g, 'loc_bs').rem, '0', '连零头也没攒');
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+});
+
+test('配了季节方案却是坏数据：缺 growth 的季节行开局即报错；全年 growth 为 0 时结算野生再生报错，不吞坏数据', async () => {
+  const seasons = (raw) => Object.values(raw.vocabDoc.families.season.entries);
+  assert.throws(() => openMutated('badrow-', (raw) => { for (const e of seasons(raw)) delete e.growth; }), (e) => Object(e).code === 'E-DIM-REF-MISSING');
+  const { g, who } = openMutated('zero-', (raw) => { for (const e of seasons(raw)) e.growth = 0; });
+  tx(g, (t) => postStockTake(g.engine, g.state, { ...WOOD, qty: stockTakeAvailable(g.engine, g.state, WOOD) / 2, holder: who, reason: 'verb_take' }, t));
+  const r = runTransaction(g.engine, g.state, (t) => growthTick(g.engine, g.state, t, DAY));
+  assert.equal(r.ok, false);
+  assert.equal(r.code, 'E-DIM-DOMAIN-RANGE');
 });

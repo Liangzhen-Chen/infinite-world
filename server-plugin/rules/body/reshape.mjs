@@ -81,7 +81,7 @@ export function beginReshape(engine, state, info, tx) {
   if (!holdsCore(engine, state, info.id)) return;
   const mass = bodyView(engine, state, info.id).massKg;
   // 体重读不到就算不出目标量：整笔拒，不拿默认值顶。
-  if (!mass.known) throw new Error(`reshape: body mass of ${info.id} is unknown`);
+  if (!mass.known) throw new KernelError('E-DIM-UNKNOWN-READ', {}, `reshape: body mass of ${info.id} is unknown`);
   const grams = Math.round(Number(mass.value) * Number(rule(engine, 'matter').gramsPerKg));
   const water = Math.round(grams * Number(ruleValue(engine.docData, RESHAPE, 'waterFraction')));
   const now = clockMinute(engine, state);
@@ -310,21 +310,18 @@ function watchOf(engine, state, id) {
 }
 
 /**
- * await 原语写者：推进上界 = 缺量按天然底线速率走完所需时间，对齐到其后的下一个日界（实际多半提前停）。没在重塑即拒。
+ * await 原语写者：一次只推进到下一个日界（上界，实际多半提前停：苏醒、被人拿走聚拢批次、现场原料用尽即停），没在重塑即拒。
+ * 分段原因（12-06 盲审 Q1-1，李白批）：一次推完重塑要同步跑二十多天，阻塞宿主主线程并让浏览器请求超时；分段后每次请求只跑到下一个日界，
+ * 前端在还在重塑时接着再发一次（client/app.mjs）。每段都是一条普通日志条目，守恒、存档、复演与一次推完逐字节同口径（停点不变，只是切成几条）。
+ * 阶段性简化：分段步长取日界（与等待动作的单次上限同口径），不做离散事件跳步；退场里程碑：世界仿真有离散事件跳步后改为直接跳到下一件事。
  * @param {ReshapeEngine} engine @param {object} state @param {{subject: string}} effect
  */
 export function awaitWriter(engine, state, effect) {
   const id = String(effect.subject);
   const now = clockMinute(engine, state);
-  const progress = reshapingOf(engine, state, id);
-  if (progress === null) throw new KernelError('E-ACT-PRECONDITION', {}, `${id} is not reshaping, there is nothing to wait out`);
+  if (reshapingOf(engine, state, id) === null) throw new KernelError('E-ACT-PRECONDITION', {}, `${id} is not reshaping, there is nothing to wait out`);
   const perDay = minutesPerDay(engine);
-  const minutes = Math.max(...PARTS.map((p, i) => {
-    const rate = Number(rule(engine, 'ambientGramsPerDay')[p]);
-    if (!(rate > 0)) throw new KernelError('E-DIM-DOMAIN-RANGE', {}, `reshape.ambientGramsPerDay.${p} must be positive`);
-    return Math.ceil((Number(progress.parts[i].need) - Number(progress.parts[i].have)) * perDay / rate);
-  }));
-  return { advanceMinutes: (Math.floor((now + minutes) / perDay) + 1) * perDay - now, stopWhen: watchOf(engine, state, id) };
+  return { advanceMinutes: (Math.floor(now / perDay) + 1) * perDay - now, stopWhen: watchOf(engine, state, id) };
 }
 
 export const AWAIT_WRITER = registerPrimitiveWriter('rules/body/reshape.mjs#awaitWriter', awaitWriter);

@@ -16,6 +16,8 @@ import { handlesOp } from '../../server-plugin/kernel/transaction.mjs';
 import { createDigestCap } from '../../server-plugin/textcore/digest.mjs';
 import { mergeOwners, shardDirOf } from '../../server-plugin/rules/load/registry-shards.mjs';
 import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
+import { fileURLToPath } from 'node:url';
+import { ownerOfPlace } from '../support/governor-of-data.mjs';
 // 区域足迹烘焙产物（S2-G4a：mountKernel 的 caps.bakes 必填，同 index.mjs#capsOf 读 world/bake/grid-w0.json）。
 const BAKES = Object.freeze({ grid: JSON.parse(readFileSync(new URL('../../world/bake/grid-w0.json', import.meta.url), 'utf8')) });
 
@@ -118,17 +120,17 @@ function takeableMaterials(raw) {
   return [...new Set(raw.tableDocs.economyResources.rows.filter((r) => entries[r.key]?.material && (r.value.sinks || []).includes(sink)).map((r) => entries[r.key].material))].sort();
 }
 /** 取用点接着的存量单元实际装着什么：[{kind, material}]（各 stock_kind 条目 unitField 指的维度在单元行上写的材料）。 */
-function heldAtAccess(raw) {
+function heldAtAccess(raw, places = accessPlaces(raw)) {
   const doc = raw.dimensionDocs.find((d) => d.kind === 'place');
   const rowOf = (id) => ({ ...doc.rows[id], ...((doc.generated || {})[id] || {}) });
   const kinds = Object.entries(raw.vocabDoc.families.stock_kind.entries);
-  return accessPlaces(raw).flatMap((place) => {
+  return accessPlaces(raw).filter((place) => places.includes(place)).flatMap((place) => {
     const unit = rowOf(rowOf(place).accessStock);
     return kinds.filter(([, k]) => typeof unit[k.unitField] === 'string').map(([kind, k]) => ({ kind, material: unit[k.unitField] }));
   });
 }
 /** 菜单能列的取用对象：能取用的材料里，某个取用点的存量单元实际装着的。 */
-const accessStocks = (raw) => takeableMaterials(raw).filter((m) => heldAtAccess(raw).concat(heldGround(raw)).some((h) => h.material === m));
+const accessStocks = (raw, places) => takeableMaterials(raw).filter((m) => heldAtAccess(raw, places).concat(heldGround(raw).filter((h) => places.includes(h.unit))).some((h) => h.material === m));
 /** 地表存量单元里的散装固体（李白 12-06 批 G）：挂 rules.gen.roleTract 组件类的单元行，stock_kind 的物态不需容器（needsContainer 为假）、单元行写了该种类的材料。 */
 function heldGround(raw) {
   const doc = raw.dimensionDocs.find((d) => d.kind === 'place');
@@ -164,10 +166,41 @@ function containedGoods(raw, g) {
   }
   return list.filter((x) => x.holder !== null && x.holder !== 'self').map((x) => x.res).sort();
 }
-/** 取用点候选：带取用设施的点，加上人此刻所在链上有散装固体的存量单元。 */
-const drawablePlaces = (raw, g) => [...new Set([...accessPlaces(raw), ...heldGround(raw).map((h) => h.unit).filter((u) => (g.menu(null).here?.chain ?? []).includes(u))])].sort();
-/** 菜单能列的取用方法：harvest-methods 行的 stockKinds 里有某个取用点接着的存量种类。 */
-const usableMethods = (raw) => raw.tableDocs.harvestMethods.rows.filter((r) => r.value.stockKinds.some((k) => heldAtAccess(raw).concat(heldGround(raw)).some((h) => h.kind === k))).map((r) => r.key).sort();
+/** 两处同属一个聚落：从 world/ 数据手算（governor-of-data.mjs#ownerOfPlace：地点沿 originSite / parent 上溯到某个聚落组织的驻地），不调实现（李白 12-06 线5 B3）。 */
+const DATA_ROOT = fileURLToPath(new URL('../../', import.meta.url));
+const townOfPlace = (id) => ownerOfPlace(DATA_ROOT, id);
+const sameTown = (a, b) => townOfPlace(a) !== null && townOfPlace(a) === townOfPlace(b);
+/** 人此刻所在的地点链（没有化身为空）。 */
+const hereChain = (g) => g.menu(null).here?.chain ?? [];
+/**
+ * 化身知道的地点（主观知情，李白 12-07 线 6 裁定、亮圳 12-07 a 项方案一），从数据手算、不调被测函数：落脚处（住处）、落脚处所在聚落的公共地标
+ * （同一统治组织、进入权词表条目不要许可或没写进入权、且是取用点或有设施类型）、驻地与步行路网直连的邻近驻地；开局还没去过别处、也没人告诉过。
+ */
+function knownAtLodge0(raw, g) {
+  const home = hereAtLodge0(raw).place;
+  // 归属与路网都从 world/ 数据手算，不调被测实现（白居易第 1 轮第 3 条）：聚落归属取 governor-of-data.mjs#ownerOfPlace（沿 originSite / parent 上溯到聚落驻地）。
+  const town = townOfPlace(home);
+  const doc = raw.dimensionDocs.find((d) => d.kind === 'place');
+  const rowOf = (id) => ({ ...doc.rows[id], ...((doc.generated || {})[id] || {}) });
+  const access = raw.vocabDoc.families.access.entries;
+  const drawn = new Set([...accessPlaces(raw), ...heldGround(raw).map((h) => h.unit)]);
+  const landmark = (id) => access[rowOf(id).accessClass]?.needsGrant !== true && (drawn.has(id) || rowOf(id).intendedType !== undefined);
+  const seat = raw.dimensionDocs.find((d) => d.kind === 'org').rows[town].seat;
+  // 大路直通的邻近地点：routes 表里通行方式含 rules.travel.routeMode、两端都是地点行的边，与驻地相连的那一头（同文件 walkablePlaces 的 joined 同一推法）。
+  const mode = raw.tableDocs.travel.rows.find((r) => r.key === 'routeMode').value;
+  const isPlace = (id) => Object.hasOwn(doc.rows, id) || Object.hasOwn(doc.generated || {}, id);
+  const roads = raw.tableDocs.routes.filter((r) => r.modes.includes(mode) && isPlace(r.from) && isPlace(r.to)).flatMap((r) => (r.from === seat ? [r.to] : r.to === seat ? [r.from] : []));
+  const mine = Object.keys({ ...doc.rows, ...(doc.generated || {}) }).filter((id) => townOfPlace(id) === town && landmark(id));
+  return [...new Set([home, ...mine, seat, ...roads])].sort();
+}
+/** 化身此刻看得见、记得的地点：知道的（按代号排）加此刻所在地点链（菜单可见集与候选只列这些）。 */
+const seenAtLodge0 = (raw, g) => [...new Set([...knownAtLodge0(raw, g), ...hereAtLodge0(raw).chain])];
+/** 取用点候选：同一聚落（或人就在那里）的带取用设施的点，加上人此刻所在链上有散装固体的存量单元；别的聚落的井走不了一趟打水，不列；不知道的不列。 */
+const drawablePlaces = (raw, g) => [...new Set([...accessPlaces(raw).filter((p) => hereChain(g).includes(p) || (hereChain(g).length > 0 && sameTown(hereChain(g)[0], p))), ...heldGround(raw).map((h) => h.unit).filter((u) => hereChain(g).includes(u))])].filter((p) => seenAtLodge0(raw, g).includes(p)).sort();
+/** 就地吃喝的取用点候选：带取用设施、且人就在那里的点（写者不替人走路）。 */
+const stockHerePlaces = (raw, g) => accessPlaces(raw).filter((p) => hereChain(g).includes(p)).sort();
+/** 菜单能列的取用方法：harvest-methods 行的 stockKinds 里有某个化身知道的取用点（places）接着的存量种类。 */
+const usableMethods = (raw, places) => raw.tableDocs.harvestMethods.rows.filter((r) => r.value.stockKinds.some((k) => heldAtAccess(raw, places).concat(heldGround(raw).filter((h) => places.includes(h.unit))).some((h) => h.kind === k))).map((r) => r.key).sort();
 /** 开局化身随身实物的资源代号（来历取第 0 个候选；起始物加通用器具，逐件物一件一户、散货一种一户，起始钱一户；同一用途分区，账户串序即资源代号序；开局没有放下的东西）。 */
 function carriedGoods(raw) {
   const fam = (f) => raw.vocabDoc.families[f].entries;
@@ -222,8 +255,9 @@ function walkablePlaces(raw, g) {
   const joined = new Set(raw.tableDocs.routes.filter((r) => r.modes.includes('walk')).flatMap((r) => (r.from === seat ? [r.to] : r.to === seat ? [r.from] : [])));
   const near = Object.keys(orgs).filter((org) => org !== town && settled(org) && joined.has(orgs[org].seat)).flatMap((org) => [orgs[org].seat, postOfOrg(org)]);
   const stand = (id) => footprints.cellsOf(id).length > 0 || regions.rows.includes(id);
+  // 只列化身知道的（seenAtLodge0）。
   return [...g.engine.bake.placeTree.byLevel.filter((id) => id !== here && governorOf(g.engine, g.state, id)?.org === town && stand(id)),
-    ...(settled(town) ? near.filter((id) => id !== undefined) : [])].sort();
+    ...(settled(town) ? near.filter((id) => id !== undefined) : [])].filter((id) => seenAtLodge0(raw, g).includes(id)).sort();
 }
 /**
  * 做工的配方候选（做工练艺 v1，李白 12-02 裁定 7）：配方里只用不消耗的每一组工具，都有一样在化身身上或住处放着、或是落脚处设施类型固定配着的。
@@ -247,7 +281,7 @@ function avatarMenu(raw, g) {
   const openOffers = (g.state.tradeOffers?.offers ?? []).filter((o) => o.status === 'open').map((o) => o.id);
   assert.deepEqual(openOffers, [], '测试没有推法的要约：本文件的世界里不应有人挂单');
   const resources = raw.vocabDoc.families.resource.entries;
-  const byRX = { ...candidatesByRX(raw), 'known(accessStock)': accessPlaces(raw), 'place.drawable': drawablePlaces(raw, g), 'stock.takeable': accessStocks(raw), 'method.usable': usableMethods(raw), 'account.physical && !account.putDown': carriedGoods(raw), 'account.physical && account.putDown': homeStaple(raw), 'account.wearable': wearableGoods(raw).unworn, 'account.worn': wearableGoods(raw).worn, 'account.contained': containedGoods(raw, g), 'account.ingestible': [...ingestibleGoods(raw), ...homeStaple(raw)], 'place.walkable': walkablePlaces(raw, g),
+  const byRX = { ...candidatesByRX(raw), 'known(accessStock) && place.here': stockHerePlaces(raw, g), 'place.drawable': drawablePlaces(raw, g), 'stock.takeable': accessStocks(raw, seenAtLodge0(raw, g)), 'method.usable': usableMethods(raw, seenAtLodge0(raw, g)), 'account.physical && !account.putDown': carriedGoods(raw), 'account.physical && account.putDown': homeStaple(raw), 'account.wearable': wearableGoods(raw).unworn, 'account.worn': wearableGoods(raw).worn, 'account.contained': containedGoods(raw, g), 'account.ingestible': [...ingestibleGoods(raw), ...homeStaple(raw)], 'place.walkable': walkablePlaces(raw, g),
     'resource.physical': Object.keys(resources).filter((k) => typeof resources[k].item === 'string'), 'offer.here && !offer.mine': [], 'offer.mine': [], 'recipe.station': equippedRecipes(raw) };
   const candidates = (slot) => {
     const all = slot.ownAccount ? [...carriedGoods(raw), ...homeStaple(raw)] : slot.recordKind ? openOffers : slot.vocab ? Object.keys(raw.vocabDoc.families[slot.vocab].entries) : Object.keys(raw.dimensionDocs.find((d) => d.kind === slot.tableRow).rows);
@@ -334,7 +368,8 @@ test('3 等待：化身菜单给数值范围（上限取 rules.act.advanceMaxMin
   // S2-TP1（主会话授权）：here 在所属聚落有法阵时另带 circle（对错归本卡单测与验收题）；本条只比 place、chain，且 here 的键只许 place、chain、circle。
   assert.deepEqual({ place: m.here.place, chain: m.here.chain }, hereAtLodge0(raw));
   assert.ok(Object.keys(m.here).every((k) => ['place', 'chain', 'circle'].includes(k)), `here 有未知键：${Object.keys(m.here)}`);
-  assert.deepEqual([...m.visible], [...new Set([avatar, ...openPlaces(raw), ...hereAtLodge0(raw).chain])]);
+  // 可见集只给化身知道的与所在链（主观知情，李白 12-07 线 6 裁定、亮圳 a 项方案一）。
+  assert.deepEqual([...m.visible], [...new Set([avatar, ...seenAtLodge0(raw, g)])]);
   const slotName = Object.keys(rows[pass].slots)[0];
   const max = raw.tableDocs.act.rows.find((r) => r.key === 'advanceMaxMinutes').value[rows[pass].class];
   assert.deepEqual({ ...m.affordances.find((a) => a.act === pass).numbers[slotName] }, { min: rows[pass].slots[slotName].min, max, unit: rows[pass].slots[slotName].unit });
@@ -503,7 +538,8 @@ test('10 不带 actor 的意图（S1-3b wire 形状）：选来历后再等待�
   // S2-TP1（主会话授权）：here 在所属聚落有法阵时另带 circle（对错归本卡单测与验收题）；本条只比 place、chain，且 here 的键只许 place、chain、circle。
   assert.deepEqual({ place: m.here.place, chain: m.here.chain }, hereAtLodge0(raw));
   assert.ok(Object.keys(m.here).every((k) => ['place', 'chain', 'circle'].includes(k)), `here 有未知键：${Object.keys(m.here)}`);
-  assert.deepEqual([...m.visible], [...new Set([avatar, ...openPlaces(raw), ...hereAtLodge0(raw).chain])]);
+  // 可见集只给化身知道的与所在链（主观知情，李白 12-07 线 6 裁定、亮圳 a 项方案一）。
+  assert.deepEqual([...m.visible], [...new Set([avatar, ...seenAtLodge0(raw, g)])]);
   const t0 = clockMinute(g.engine, g.state);
   const r = g.act({ act: pass, numbers: { minutes: 15 } });
   assert.equal(r.ok, true, JSON.stringify(r));
@@ -557,4 +593,26 @@ test('12 缺种族槽或下标越界：E-ACT-SLOT，state 不变', async () => {
     assert.equal(g.act({ act: spawn, slots }).code, 'E-ACT-SLOT', JSON.stringify(slots));
     assert.equal(JSON.stringify(g.state.created ?? {}), created);
   }
+});
+
+test('13 取用点只列够得着的：别的聚落的井不进 act_take_stock，就地吃喝只列人就在那里的点（12-06 盲审 Q1-2；菜单判据对齐 planTake / ingest.stock）', async () => {
+  const raw = rawWorld();
+  const { spawn } = rowsOf(raw);
+  const g = await init(express.Router(), { saveRoot: testTempRoot('s3a-reach-') });
+  const a = g.menu(null).affordances[0];
+  const pick = Object.fromEntries(Object.keys(a.slots).map((n) => [n, a.slots[n].length - 1]));
+  pick.lodge = a.slots.lodge.map((l, i) => [l, i]).filter(([l]) => sameTown(l, a.slots.place[pick.place])).pop()[1];
+  assert.equal(g.act({ act: spawn, slots: pick }).ok, true);
+  const chain = hereChain(g);
+  assert.ok(chain.length > 0);
+  const foreign = accessPlaces(raw).filter((p) => !chain.includes(p) && !sameTown(chain[0], p));
+  const own = accessPlaces(raw).filter((p) => chain.includes(p) || sameTown(chain[0], p));
+  assert.ok(foreign.length > 0 && own.length > 0, '前提：世界里既有本聚落的取用点，也有别的聚落的');
+  const take = g.menu(null).affordances.find((x) => x.act === 'act_take_stock');
+  assert.ok(take, '本聚落有取用点，取用动作在菜单里');
+  const pointOf = (act) => g.menu(null).affordances.find((x) => x.act === act)?.slots.point ?? [];
+  assert.deepEqual(foreign.filter((p) => pointOf('act_take_stock').includes(p)), [], '别的聚落的井不得出现在取用候选里');
+  assert.deepEqual(foreign.filter((p) => pointOf('act_ingest_stock').includes(p)), [], '别的聚落的井不得出现在就地吃喝候选里');
+  assert.deepEqual(pointOf('act_ingest_stock').filter((p) => !chain.includes(p)), [], '就地吃喝的取用点都是人就在那里的');
+  assert.deepEqual(pointOf('act_take_stock').filter((p) => accessPlaces(raw).includes(p)).sort(), own.sort(), '带设施的取用点恰是本聚落的');
 });

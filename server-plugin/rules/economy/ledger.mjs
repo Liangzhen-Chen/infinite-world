@@ -765,7 +765,18 @@ export const isPiece = (engine, account) => parseAccount(engine, account).key.st
 export function physicalItemOf(engine, resource) {
   return worldMemo(engine.docData, [PHYSICAL_MEMO, resource], () => itemOfResource(engine, resource));
 }
+
 const PHYSICAL_MEMO = 'rules/economy/ledger.mjs#physicalItemOf';
+
+/**
+ * 交换媒介：实物且资源种类行 unitOfAccount 为 true（world/rules/tables/economy/resources.json）。不认任何资源或物品代号。trade-mind、知情观察（social/observer.mjs）与家户自述（surplus.mjs）同一处判。
+ * 阶段性简化（总纲 1.3.3，李白 12-04 批）：原因是以物易物与地方结算媒介的涌现系统还没建；现在静态认 unitOfAccount。
+ * 前置依赖：以物易物与结算媒介涌现系统；退场里程碑：该系统建成后改读自然涌现出的货币，本字段退为初始史实锚点或删除。
+ * @param {LedgerEngine} engine @param {string} resource @returns {boolean}
+ */
+export function isMedium(engine, resource) {
+  return physicalItemOf(engine, resource) !== null && resourceRow(engine, resource).unitOfAccount === true;
+}
 
 /** physicalItemOf 的取值（不缓存）。 @param {LedgerEngine} engine @param {string} resource @returns {string | null} */
 function itemOfResource(engine, resource) {
@@ -990,6 +1001,16 @@ export function takePairs(engine) {
   return worldMemo(engine.docData, [TAKE_MEMO.pairs], () => Object.freeze(allPairs(engine).filter((p) => needsContainer(engine, p.stockResource))));
 }
 
+/**
+ * 这种货是不是液体取用的产物（取用配对里存量的物态 = rules.economyLedger.stockTake.phase，即液体）：是即给出存量单位与一个存量单位折几件，不是为 null。
+ * 界面把液体按体积显示用它（act/catalog.mjs#measuresOf）；只认取用配对这份登记数据，不认任何资源或物品代号。
+ * @param {LedgerEngine} engine @param {string} product @returns {Readonly<{unit: string, ratio: number}> | null}
+ */
+export function liquidStockOf(engine, product) {
+  const pair = allPairs(engine).find((p) => p.product === product && phaseOf(engine, p.stockResource) === stockTakeRule(engine).phase);
+  return pair === undefined ? null : Object.freeze({ unit: String(resourceRow(engine, pair.stockResource).unit), ratio: pair.ratio });
+}
+
 /** 这种货能不能从散装固体堆直接取到（某条取用配对的产物、且不用容器装）。 @param {LedgerEngine} engine @param {string} product @returns {boolean} */
 export const isHeapProduct = (engine, product) => allPairs(engine).some((p) => p.product === product && !needsContainer(engine, p.stockResource));
 
@@ -1109,6 +1130,9 @@ export function accountsOf(engine, state, holderId) {
 }
 const ACCOUNTS_MEMO = 'rules/economy/ledger.mjs#accountsOf';
 const ACCOUNTS_INPUTS = Object.freeze([Object.freeze(['accounts', GRAMMAR_TOKENS.wildcard])]);
+
+/** 一个持有人账户的缓存依赖（别的模块按某人的账户缓存派生值时用；账户键只在本模块里点名）。 @param {string} holderId @returns {ReadonlyArray<ReadonlyArray<string>>} */
+export const accountInputs = (holderId) => inputsFor(ACCOUNTS_INPUTS, holderId);
 
 /** accountsOf 的取值（不缓存）。 @param {LedgerEngine} engine @param {LedgerState} state @param {string} holderId @returns {ReturnType<typeof accountsOf>} */
 function listAccounts(engine, state, holderId) {

@@ -10,6 +10,8 @@ import { dim } from '../../kernel/dimensions.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
 import { parseNumberType } from '../../kernel/validate/types.mjs';
 import { ruleValue, unitMultiple, worldMemo } from '../load/registry.mjs';
+import { stateMemo } from '../../kernel/memo.mjs';
+import { clockMinute } from '../../kernel/scheduler.mjs';
 
 const FAMILY = 'calendar';
 const ASTRO = 'astro';
@@ -227,3 +229,18 @@ export function astroView(engine) {
     },
   });
 }
+
+/**
+ * 按分钟的读数缓存（李白 12-08 线 6 第 1 轮裁定二.3；同 status/stomach.mjs#stomachRoom8 的“此刻共用一格”）：问的是此刻（at 等于时钟）就用固定的 NOW 槽，
+ * 不把递增的分钟塞进长期键——时钟走了原地覆盖，过期分钟的大对象不占 memoMaxCells；格里记着建它时的分钟，读时核对（memo.mjs#stateMemo 的 valid），分钟不符即重建。
+ * 问别的分钟照旧按分钟各占一格。依赖与 stateMemo 相同。
+ * @template T
+ * @param {Parameters<typeof clockMinute>[0]} engine @param {object} state @param {ReadonlyArray<unknown>} key @param {number} at
+ * @param {(also: (path: ReadonlyArray<unknown>) => void) => T} build @param {ReadonlyArray<ReadonlyArray<unknown>>} inputs
+ * @returns {T}
+ */
+export function minuteMemo(engine, state, key, at, build, inputs) {
+  const now = at === clockMinute(engine, state);
+  return stateMemo(state, engine, [...key, now ? NOW : at], (also) => ({ at, value: build(also) }), inputs, now ? { valid: (cell) => cell.at === at } : undefined).value;
+}
+const NOW = 'now';

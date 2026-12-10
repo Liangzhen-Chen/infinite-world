@@ -19,7 +19,7 @@ import { needCourses } from '../../server-plugin/rules/status/need.mjs';
 import { pieceRelief } from '../../server-plugin/rules/status/ingest.mjs';
 import { perceivedAt8 } from '../../server-plugin/rules/status/urge.mjs';
 import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
-import { householdOf, pantryOf } from '../../server-plugin/rules/economy/surplus.mjs';
+import { householdOf, meetAtHome, pantryOf } from '../../server-plugin/rules/economy/surplus.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld, rowsOf, held, loseStaple, lifeLog, dead } from '../support/alive1-world.mjs';
 import { accountsOf, tradeRecords } from '../support/ledger-num.mjs';
@@ -69,6 +69,12 @@ function until(g, pred, limit, step = 30) {
 
 const ceil = (a, b) => (a + b - 1n) / b;
 
+const PUBLIC = 'bld_well_bs';
+/** 前提（李白线 11 第 1 轮裁定，line11-r1-ruling.md）：只维持碰面的空间前提，手上没事的参与者用真实 move 原语挪回碰头地点。 */
+const stay = (g, ids, to = PUBLIC) => {
+  for (const id of ids) if (g.state.activities?.[id] === undefined && placeOf(g.engine, g.state, id) !== to) ok(g.submitProposal({ effects: [{ op: 'move', subject: id, to }] }));
+};
+
 /** 本人的安全边际天数（10⁸ 定点）：规则表 sellBuffer 的属性区间线性映射到天数区间。 */
 function marginDays8(g, who) {
   const rule = g.engine.docData.tableDocs.economyLedger.rows.find((r) => r.key === 'sellBuffer').value;
@@ -92,14 +98,34 @@ function expectedBid(g, who, w, each = null) {
   let n = 1n;
   // 同户代买（李白 12-04 裁定）：同户没钱的人感觉到、能由燕麦补而全户没有这样东西时，他要的件数按本人每件顶的分量折进本人这条需要。
   const felt = (m, c) => c.s > 0n && c.s >= (perceivedAt8(g.engine, g.state, m, c.row) ?? 0n);
-  const kin = householdOf(g.engine, g.state, who).members.filter((m) => m !== who && !dead(g, m) && held(g, m, COIN) === 0);
+  // 家里人的近况只按本人知道的算（G-08，李白 12-07 线 6 裁定 4），从测试自己布置的前提手算、不调被测实现（白居易第 1 轮第 4 条）：
+  // 本人与家里人此刻都在自己住处 → 当面看得见，读家里人身体与钱的真值；否则读本人知情库里那份家人自述的原样（knowing.<本人>.<家人>.self.v：needs 为 需要 → [严重度, 每件折算, 醒着日涨]，medium 为有没有可出价的钱）；都没有即不知道、不算。
+  const homeOf = (x) => rowsOf(g)[x].homePlace;
+  const together = (m) => placeOf(g.engine, g.state, who) === homeOf(who) && placeOf(g.engine, g.state, m) === homeOf(who);
+  const infoOf = (m) => {
+    if (dead(g, m)) return null;
+    if (together(m)) return { medium: held(g, m, COIN) > 0, courses: needCourses(g.engine, g.state, m, at) };
+    const told = g.state.knowing?.[who]?.[m]?.self?.v;
+    if (told === undefined) return null;
+    const courses = Object.entries(told.needs ?? {}).flatMap(([need, [sv, rv, awake]]) => {
+      const row = g.engine.needs.rows.find((x) => x.id === need);
+      return row === undefined ? [] : [{ row, s: BigInt(sv), r: BigInt(rv), takes: BigInt(sv), awake: BigInt(awake), asleep: 0n }];
+    });
+    return { medium: told.medium === true, courses };
+  };
+  const view = householdOf(g.engine, g.state, who).members.filter((m) => m !== who).flatMap((m) => {
+    const info = infoOf(m);
+    return info === null ? [] : [{ id: m, ...info }];
+  });
+  const kin = view.filter((k) => !k.medium).map((k) => k.id);
+  const coursesOf = (m) => view.find((k) => k.id === m).courses;
   const stock = [...pantryOf(g.engine, g.state, who, at).stock.keys()].flatMap((r) => g.engine.vocab.families.resource.entries[r].item ?? []);
   for (const c of needCourses(g.engine, g.state, who, at)) {
     const piece = pieceRelief(g.engine, g.state, who, item, c);
     if (piece <= 0n) continue;
     let total = felt(who, c) ? c.s : 0n;
     for (const m of kin) {
-      const theirs = needCourses(g.engine, g.state, m, at).find((x) => x.row.id === c.row.id);
+      const theirs = coursesOf(m).find((x) => x.row.id === c.row.id);
       if (theirs === undefined || !felt(m, theirs) || stock.some((i) => pieceRelief(g.engine, g.state, m, i, theirs) > 0n)) continue;
       const each = pieceRelief(g.engine, g.state, m, item, theirs);
       if (each > 0n) total += ceil(theirs.s, each) * piece;
@@ -108,7 +134,7 @@ function expectedBid(g, who, w, each = null) {
     if (total > s) s = total;
     if (ceil(total, piece) > q) q = ceil(total, piece);
     // 全户日耗（本人的 awake 加别人的实物日耗折成本人的 r），直接从 needCourses 手算，不调生产函数。
-    const daily = householdOf(g.engine, g.state, who).members.filter((m) => m !== who).flatMap((m) => needCourses(g.engine, g.state, m, at))
+    const daily = view.flatMap((k) => k.courses)
       .filter((o) => o.row.id === c.row.id).reduce((sum, o) => sum + (o.awake * o.r) / c.r, c.awake);
     const last = ceil((daily * days) / ONE8, piece);
     if (last > n) n = last;
@@ -156,9 +182,12 @@ async function scene(tag) {
 test('1. 冷启动：断粮有钱的人自己挂求购单，数量与出价按身体读数手算；没人能卖时单子随饥饿加重撤旧挂新、每人至多一张、不应单不成交、估值如实未知', async () => {
   const { g, home, b1, b2 } = await scene('npc-trade-cold-');
   assert.deepEqual(worth(g, home).value.gaps, ['bilateral_trade_unbuilt'], '开局零成交：估值未知');
+  // 前提：本金开足，一枚铜钱换的件数低于一个人饱腹亏空装得下的件数，人不挪地方时要买的量和出价也随饥饿变。
+  grant(g, b1, COIN, 400);
+  grant(g, b2, COIN, 500);
   until(g, () => openBids(g, b1).length > 0 && openBids(g, b2).length > 0, 3 * 1440);
   // 每张求购单：出钱、要燕麦、挂在本人所在处、到期在后。
-  for (const [who, w] of [[b1, 40], [b2, 80]]) {
+  for (const [who, w] of [[b1, 400], [b2, 500]]) {
     const [o] = openBids(g, who);
     assert.deepEqual([o.give.resource, o.want.resource, o.place, o.counterparty], [COIN, OATS, placeOf(g.engine, g.state, who), null], '挂在本人此刻所在处');
     assert.ok(o.give.qty >= 1 && o.give.qty <= w && o.want.qty >= 1, JSON.stringify(o));
@@ -206,7 +235,7 @@ test('3. 余粮的人自发应单：同地两张单价不同的求购单，卖�
     return p1 === undefined || p1 !== p2 ? undefined : Object.keys(g.state.minds).sort()
       .find((x) => !members.includes(x) && !dead(g, x) && placeOf(g.engine, g.state, x) === p1 && oatsHunger(g, x) === 0n && held(g, x, OATS) === 0);
   };
-  until(g, () => sellerThere() !== undefined, 4 * 1440, 1);
+  until(g, () => { stay(g, [b1, b2]); return sellerThere() !== undefined; }, 4 * 1440, 1);
   const seller = sellerThere();
   const place = placeOf(g.engine, g.state, seller);
   assert.deepEqual(worth(g, place).value.gaps, ['bilateral_trade_unbuilt'], '成交之前估值如实未知');
@@ -237,7 +266,7 @@ test('3. 余粮的人自发应单：同地两张单价不同的求购单，卖�
   assert.equal(worth(g, first.place).value.value, sofar.reduce((n, r) => n + r.legs[0].qty, 0) / sofar.reduce((n, r) => n + r.legs[1].qty, 0), '估值 = 真实成交的 钱 ÷ 件（同处成交量加权）');
   if (sofar.length >= 2 && sofar[1].atMinute === first.atMinute) assert.ok(sofar[1].legs[0].qty * first.legs[1].qty <= first.legs[0].qty * sofar[1].legs[1].qty, '同一刻连卖两笔：先卖每件出价高的');
   // 第二笔（另一个买方或同一买方再买）：估值按窗口内成交量加权，随成交变动。
-  until(g, () => tradeRecords(g.engine, g.state).length >= 2, 3 * 1440, 10);
+  until(g, () => { stay(g, [b1, b2, seller], first.place); return tradeRecords(g.engine, g.state).length >= 2; }, 3 * 1440, 10);
   const recs = tradeRecords(g.engine, g.state).filter((r) => r.place === first.place);
   const paid = recs.reduce((n, r) => n + r.legs[0].qty, 0);
   const got = recs.reduce((n, r) => n + r.legs[1].qty, 0);
@@ -307,7 +336,7 @@ test('5. 在家断粮、还没出门扑空就挂求购单；守在扑空过的�
   assert.equal(left, false, '挂单之前没出过门');
   assert.equal(o.place, home, '就挂在家里');
   // 本人站着的家在记忆里“值得一试”（没扑空过，等同于饿过了上次扑空那一档）：这一处不算别处能补，所以照样挂单。
-  const memory = Object.values(g.state.minds[b2].known[home]).filter((m) => m.item === oats);
+  const memory = Object.values(g.state.knowing?.[b2]?.[home]?.tries?.v ?? {}).filter((m) => m.item === oats);
   assert.ok(memory.length > 0 && memory.every((m) => m.lost === 0 && m.stuck === undefined), `家里还没扑空过：${JSON.stringify(memory)}`);
   // 之后两天（三人都断粮有钱）：人没挪窝、手上没粮、为燕麦能补的需要在这儿扑空过、上一分钟挂着单、身体又更饿了——这一分钟也得挂着（撤了也是同一分钟换挂）。
   let guarded = 0;
@@ -317,7 +346,7 @@ test('5. 在家断粮、还没出门扑空就挂求购单；守在扑空过的�
     for (const b of buyers) {
       const now = { place: placeOf(g.engine, g.state, b), bid: openBids(g, b).length > 0, s: oatsHunger(g, b) };
       const p = prev.get(b);
-      const stuckHere = Object.values(g.state.minds[b].known[now.place] ?? {}).some((m) => m.stuck !== undefined && m.item === oats);
+      const stuckHere = Object.values(g.state.knowing?.[b]?.[now.place]?.tries?.v ?? {}).some((m) => m.stuck !== undefined && m.item === oats);
       if (p.place === now.place && p.bid && held(g, b, OATS) === 0 && stuckHere && now.s > p.s) {
         assert.ok(now.bid, `${b} 守在 ${now.place}、饥饿 ${p.s}→${now.s} 时求购单断了`);
         guarded += 1;
@@ -530,14 +559,22 @@ test('8. 卖方安全底线：自己正感觉到这种货能补的需要、卖�
     const x = Object.keys(g.state.minds).sort().find((r) => !members.includes(r) && !dead(g, r) && placeOf(g.engine, g.state, r) === bids[0].place && oatsHunger(g, r) === 0n && held(g, r, OATS) === 0);
     return x === undefined ? undefined : { x, o: bids[0] };
   };
-  until(g, () => lone() !== undefined, 3 * 1440, 1);
+  until(g, () => { stay(g, [b1]); return lone() !== undefined; }, 3 * 1440, 1);
   const { x, o } = lone();
   const at = clockMinute(g.engine, g.state);
   goTo(o.place);
   const xs = ownAccount(g, x, OATS, key);
   // ② 自家清空后手上恰好是这张单要的件数：卖了全户一件不剩、守不住安全边际，不卖。
   const kin = rowsOf(g)[x].household;
-  for (const m of [kin, ...Object.keys(g.state.minds).filter((m) => m === x || (kin && rowsOf(g)[m].household === kin))].filter(Boolean)) keepOats(g, m, 0);
+  const housemates = Object.keys(g.state.minds).filter((m) => m === x || (kin && rowsOf(g)[m].household === kin));
+  for (const m of [kin, ...housemates].filter(Boolean)) keepOats(g, m, 0);
+  // 卖方只凭自己知道的判断自家够不够（G-08，李白 12-07 线 6 裁定 4）：让他回家与家里人碰面、看见家里清空了，再回到挂单处。
+  if (kin) {
+    const xHome = rowsOf(g)[x].homePlace;
+    for (const m of housemates) if (placeOf(g.engine, g.state, m) !== xHome) ok(g.submitProposal({ effects: [{ op: 'move', subject: m, to: xHome }] }));
+    ok(runTransaction(g.engine, g.state, (t) => meetAtHome(g.engine, g.state, x, clockMinute(g.engine, g.state), true, t)));
+    ok(g.submitProposal({ effects: [{ op: 'move', subject: x, to: o.place }] }));
+  }
   give(xs, o.want.qty);
   assert.equal(clockMinute(g.engine, g.state), at, '前提：布置前提没有过时间，单子还是那一张');
   assert.ok(oatsHunger(g, x) === 0n, '前提：卖方不饿');

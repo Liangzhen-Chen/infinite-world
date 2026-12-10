@@ -2,6 +2,8 @@
 // 真实引擎、真实事务，不 mock；期望值按规则手算（旁注），不抄仓库此刻的输出。数据夹具：raw-boot 在内存里改世界数据副本，仓库文件不动。
 // 手算前提（P6–P12、数据行）：一件水 0.25 kg、水 1 kg/L；锅 3 L / 4.5 kg、陶罐 1.5 L / 2.25 kg（每件 min(⌊L ÷ 0.25⌋, ⌊kg ÷ 0.25⌋)）：锅 12、陶罐 6，化身 1 锅 + 2 罐 = 24 件；
 // 取量速率 10 kg/min = 40 件/分钟；D = 4000 件/m3；含水层各 8,000 m3，河 2,384,304,000 m3；行走 82.02 m/min（species_human speedBase 82.02 × gaits.walk 1 × 行走能力 1 × 负重系数）。
+import { fileURLToPath } from 'node:url';
+import { ownerOfPlace } from '../support/governor-of-data.mjs';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { init, saveSlot, loadSlot, replay_apply } from '../../server-plugin/index.mjs';
@@ -29,12 +31,14 @@ const METHOD = 'hmethod_draw_liquid';
 const PRODUCT = 'res_water';
 const clone = (v) => JSON.parse(JSON.stringify(v));
 
-/** 选来历：place 槽取第 placeIdx 个出生地，落脚处取第一个被接受的；返回化身 id。 */
+/** 选来历时本测试自己选中、服务端接受的落脚处（world 实例 → 地点 id）；选来历的落位效果把化身放到所选落脚处（_effects.json eff_place_avatar 的 to = slot.lodge）。 */
+const LODGE = new WeakMap();
+/** 选来历：place 槽取第 placeIdx 个出生地，落脚处取第一个被接受的（记进 LODGE）；返回化身 id。 */
 function spawn(g, placeIdx, originIdx = 0) {
   const a = g.menu(null).affordances.find((x) => x.act === 'act_choose_origin');
   for (let lodge = 0; lodge < a.slots.lodge.length; lodge++) {
     const r = g.act({ act: a.act, slots: { species: 0, origin: originIdx, place: placeIdx, lodge } });
-    if (r.ok) return Object.keys(g.state.created).find((id) => g.state.created[id].kind === 'person');
+    if (r.ok) { LODGE.set(g, a.slots.lodge[lodge]); return Object.keys(g.state.created).find((id) => g.state.created[id].kind === 'person'); }
   }
   throw new Error(`no lodge accepted for place ${placeIdx}`);
 }
@@ -63,17 +67,45 @@ function tripMinutes(pos, cells) {
   return Math.ceil(t);
 }
 
-test('1. 真实流程：选来历 → 菜单打水（候选 7/4/4）：取 24 件（容器装满）、水源余数 24、时间 = 1 + 手算往返；再取被拒（装满）且状态不变；存读档复演 saveDigest 一致；守恒', async () => {
+test('1. 真实流程：选来历 → 菜单打水（候选 = 本聚落取用点 + 脚下存量单元 / 知道的取用点接着的材料与方法）：取 24 件（容器装满）、水源余数 24、时间 = 1 + 手算往返；再取被拒（装满）且状态不变；存读档复演 saveDigest 一致；守恒', async () => {
   const { g, who, dir } = await boot('take-flow-');
   const m = takeMenu(g);
   const withAccess = Object.keys(tableOfKindRows(g, 'place')).filter((id) => tableOfKindRows(g, 'place')[id].accessStock !== undefined).sort();
-  assert.deepEqual([m.slots.point.length, m.slots.stock.length, m.slots.method.length], [7, 4, 4]);
-  // 李白 12-06 批 G：带 accessStock 的行（5 口井 + 河湾码头）照列，另加人此刻站在其中的存量单元（开局落脚处所在的镇地面，有土、柴可取）。
-  assert.deepEqual([...m.slots.point], [...withAccess, 'loc_bs'].sort());
+  // 李白 12-06 批（线 5 B3）：带 accessStock 的点只列人走得到一趟往返的——人所在聚落的；别的聚落的井不列（planTake 的 localTrip 本来就拒）。
+  // 归属从 world/ 数据手算（governor-of-data.mjs#ownerOfPlace），开局人在白石镇（loc_bs），不调实现。
+  const DATA_ROOT = fileURLToPath(new URL('../../', import.meta.url));
+  const town = ownerOfPlace(DATA_ROOT, 'loc_bs');
+  assert.ok(town !== null && g.menu(null).here.chain.includes('loc_bs'), '前提：开局人在白石镇');
+  const local = withAccess.filter((id) => ownerOfPlace(DATA_ROOT, id) === town);
+  const foreign = withAccess.filter((id) => !local.includes(id));
+  assert.ok(local.length > 0 && foreign.length > 0, '前提：世界里既有本聚落的取用点，也有别的聚落的');
+  // 取用对象与方法只按化身知道的、菜单列出的这几处取用点手算（主观知情：不知道的地方接着什么不列，亮圳 12-07 a 项方案一、李白 12-07 线 6 裁定）：
+  // 带设施的点看它接的存量单元，脚下的镇地面看它装着的散装固体；材料须能取用（资源条目 material + 去处含 stockTake.sink），方法须做得了其中某个存量种类。
+  const doc = g.engine.docData;
+  const placeRow = (id) => tableOfKindRows(g, 'place')[id];
+  const kinds = Object.entries(doc.vocabDoc.families.stock_kind.entries);
+  const loose = (k) => doc.vocabDoc.families.matter.entries[k.matter]?.needsContainer === false;
+  const tract = doc.tableDocs.gen.rows.find((r) => r.key === 'roleTract').value;
+  const held = [...m.slots.point].flatMap((p) => {
+    const row = placeRow(p);
+    if (row.accessStock !== undefined) return kinds.filter(([, k]) => typeof placeRow(row.accessStock)[k.unitField] === 'string').map(([kind, k]) => ({ kind, material: placeRow(row.accessStock)[k.unitField] }));
+    return (row.classes ?? []).includes(tract) ? kinds.filter(([, k]) => loose(k) && typeof row[k.unitField] === 'string').map(([kind, k]) => ({ kind, material: row[k.unitField] })) : [];
+  });
+  const { sink } = doc.tableDocs.economyLedger.rows.find((r) => r.key === 'stockTake').value;
+  const res = doc.vocabDoc.families.resource.entries;
+  const takeable = new Set(doc.tableDocs.economyResources.rows.filter((r) => res[r.key]?.material && (r.value.sinks ?? []).includes(sink)).map((r) => res[r.key].material));
+  const stocks = [...new Set(held.map((h) => h.material).filter((x) => takeable.has(x)))];
+  const methods = doc.tableDocs.harvestMethods.rows.filter((r) => r.value.stockKinds.some((k) => held.some((h) => h.kind === k)));
+  assert.deepEqual([m.slots.point.length, m.slots.stock.length, m.slots.method.length], [local.length + 1, stocks.length, methods.length]);
+  assert.deepEqual([...m.slots.stock].sort(), stocks.sort(), '取用对象 = 知道的这几处取用点接着的可取材料');
+  // 带设施的本聚落取用点，另加人此刻站在其中的存量单元（开局落脚处所在的镇地面，有土、柴可取）。
+  assert.deepEqual([...m.slots.point], [...local, 'loc_bs'].sort());
+  assert.deepEqual(foreign.filter((id) => m.slots.point.includes(id)), [], '别的聚落的井不得出现在菜单里');
   // 李白 12-06 批 G：取用对象与取用法按代号序精确列出——水，另加地表的橡木柴、陶土；取水法，另加挖掘、拾柴。
-  // 线 2（#126，李白 12-07 批）：再加农田作物燕麦籽粒（stk_crop，mat_oat）与收割法 hmethod_reap；严格等值，不放宽。
-  assert.deepEqual([...m.slots.stock], ['mat_oak', 'mat_oat', 'mat_potter_clay', STOCK]);
-  assert.deepEqual([...m.slots.method], [METHOD, 'hmethod_excavate', 'hmethod_gather_wood', 'hmethod_reap']);
+  // 线 2（#126）的农田作物燕麦籽粒（stk_crop，mat_oat）与收割法 hmethod_reap：开局落脚的白石镇没有粮田，外村的农田开局时一概未知（主观知情，
+  // 亮圳 12-07 a 项方案一、李白 12-07 批），所以开局菜单不列；走到有粮田的地方才列（见文件末「走到粮田」一条）。严格等值，不放宽。
+  assert.deepEqual([...m.slots.stock], ['mat_oak', 'mat_potter_clay', STOCK]);
+  assert.deepEqual([...m.slots.method], [METHOD, 'hmethod_excavate', 'hmethod_gather_wood']);
   assert.deepEqual({ ...m.numbers.minutes }, { min: 1, max: 480, unit: 'minute' });
   const point = pointOf(g, who);
   assert.equal(point, 'bld_well_bs');
@@ -236,7 +268,7 @@ test('9. localTrip：同一聚落内往返 = ⌈2 d ÷ 82.02⌉（手算）；�
   const pos = dim(g.engine, g.state, 'person', who, 'pos').value;
   const cells = g.engine.bake.footprints.cellsOf('bld_well_bs');
   assert.equal(localTrip(g.engine, g.state, { subject: who, place: 'bld_well_bs', returnExtraKg: 6 }), tripMinutes(pos, cells));
-  assert.equal(localTrip(g.engine, g.state, { subject: who, place: 'bld_bs_shrine', returnExtraKg: 6 }), 0, '化身就在那座建筑里：距离按 0（泡外位置格内落点未结算，所在地点以 zoneAt 为准）');
+  assert.equal(localTrip(g.engine, g.state, { subject: who, place: LODGE.get(g), returnExtraKg: 6 }), 0, '化身就在选定的落脚建筑里：距离按 0');
   assert.throws(() => localTrip(g.engine, g.state, { subject: who, place: 'bld_well_sangban', returnExtraKg: 6 }), { code: 'E-ACT-PRECONDITION' });
   assert.throws(() => localTrip(g.engine, g.state, { subject: who, place: 'loc_world', returnExtraKg: 6 }), { code: 'E-ACT-PRECONDITION' }, '世界根没有统治组织');
   assert.throws(() => localTrip(g.engine, g.state, { subject: who, place: 'bld_well_bs', returnExtraKg: 100 }), { code: 'E-ACT-PRECONDITION' }, '回程 100 kg 走不动');
@@ -307,4 +339,14 @@ test('12. 转走的容器不再盛水：经 transfer 原语把锅、罐的实例
     }
     assert.deepEqual(conservationCheck(g.engine, g.state), []);
   }
+});
+
+test('走到粮田：化身经真实的 move 落到有粮田的地方，菜单的取用对象与取用法里才出现燕麦籽粒与收割法（主观知情：亲到才知道）', async () => {
+  const { g, who } = await boot('take-field-');
+  const before = takeMenu(g);
+  assert.equal(before.slots.stock.includes('mat_oat') || before.slots.method.includes('hmethod_reap'), false, '前提：开局在白石镇，菜单里没有燕麦与收割');
+  assert.equal(g.submitProposal({ effects: [{ op: 'move', subject: who, to: 'loc_hw_fields' }] }).ok, true);
+  const m = takeMenu(g);
+  assert.equal(m.slots.stock.filter((x) => x === 'mat_oat').length, 1, '取用对象里出现燕麦籽粒');
+  assert.equal(m.slots.method.filter((x) => x === 'hmethod_reap').length, 1, '取用法里出现收割');
 });

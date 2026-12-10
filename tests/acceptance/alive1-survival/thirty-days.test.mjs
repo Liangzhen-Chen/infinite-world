@@ -8,7 +8,7 @@ import { conservationCheck } from '../../../server-plugin/rules/economy/ledger-c
 import { bodyView } from '../../../server-plugin/rules/body/body.mjs';
 import { supplyOf } from '../../../server-plugin/rules/body/edible.mjs';
 import { testTempRoot, removeTempRoot } from '../../accept/temp-root.mjs';
-import { openWorld, dead, severity, lifeLog } from '../../support/alive1-world.mjs';
+import { openWorld, dead, severity, addLife, logTap } from '../../support/alive1-world.mjs';
 import { playAvatarDay, foodlessLedger } from './support.mjs';
 
 const ROOT = testTempRoot('alive1-30d-');
@@ -26,13 +26,16 @@ test('753 人真实过 30 天：人人吃喝睡、没人死、储备没动多少
   const mass0 = new Map(residents.map((id) => [id, bodyView(g.engine, g.state, id).massKg.value]));
   const perKg = new Map(residents.map((id) => [id, supplyOf(g.engine, g.state, id, 'item_water', 1).get('bneed_water')]));
   const foodless = foodlessLedger(g, residents);
+  // 吃喝睡逐日累计：日志簿只在内存留最近的窗口（线 8 Q2-1），30 天的事件不会一直都在。
+  const log = new Map();
+  const tap = logTap(g);
   for (let day = 1; day <= DAYS; day += 1) {
     foodless.day();
     playAvatarDay(g, who);
     assert.equal(g.advance(day * 1440 - clockMinute(g.engine, g.state)).ok, true);
     assert.deepEqual(conservationCheck(g.engine, g.state), [], `第 ${day} 天守恒`);
+    addLife(log, tap());
   }
-  const log = lifeLog(g);
   for (const id of [...residents, who]) {
     assert.equal(dead(g, id), false, `${id} 活着`);
     const x = log.get(id);

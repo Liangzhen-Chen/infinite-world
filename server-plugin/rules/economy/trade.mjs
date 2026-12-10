@@ -15,7 +15,8 @@ import { simUnitOf } from '../sim/sim-tiers.mjs';
 import { holdersOf } from '../social/holdings.mjs';
 import { controlledByPlayer } from '../social/control.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
-import { LEDGER, accountsOf, openAccount, parseAccount, isSpendable, physicalItemOf, resourceRow, transfer, qtyOf, readQty, carriedBulk, isPiece } from './ledger.mjs';
+import { recordTrade, tradeTalk } from '../social/knowing.mjs';
+import { LEDGER, accountsOf, openAccount, parseAccount, isSpendable, lotSpot, physicalItemOf, resourceRow, transfer, qtyOf, readQty, carriedBulk, isPiece } from './ledger.mjs';
 
 // 规则表键：观测窗口在 rules.valuation；交割事由与实例批次前缀在 rules.economyLedger。
 const VALUATION = 'valuation';
@@ -24,7 +25,7 @@ const RULE = Object.freeze({ primitiveReason: 'primitiveReason', account: 'accou
 // 资源种类行的计量单位字段（记进成交腿，读者据此知道数量的口径）。
 const UNIT_FIELD = 'unit';
 const POS = 'pos';
-const refuse = (/** @type {string} */ why) => new KernelError('E-ACT-PRECONDITION', {}, why);
+const refuse = (/** @type {string} */ why, /** @type {Record<string, string>} */ facts = {}) => new KernelError('E-ACT-PRECONDITION', facts, why);
 
 /** 只读成交记录用到的 engine 字段。 @typedef {import('./ledger.mjs').LedgerEngine} RecordEngine */
 /** 成交入口读的 engine 字段。 @typedef {import('./ledger.mjs').LedgerEngine & import('../sim/sim-tiers.mjs').SimEngine & import('../place/stow.mjs').StowEngine} TradeEngine */
@@ -98,10 +99,10 @@ const PERSON = 'person';
  * 逐件物批次（键带实例批次前缀）的实例若有持有边（随身、穿戴、装在容器里），所有权随边走；边的转手不在本入口，先拒（缺口：持有边随成交转手未建）。
  * @param {TradeEngine} engine @param {object} state @param {{key: string}} a @param {string} text
  */
-function requireLooseLot(engine, state, a, text) {
+export function requireLooseLot(engine, state, a, text) {
   const prefix = String(Object(ruleValue(engine.docData, LEDGER, RULE.account))[RULE.instanceLotPrefix]);
   if (!a.key.startsWith(prefix)) return;
-  if (holdersOf(engine, state, a.key.slice(prefix.length)).length > 0) throw refuse(`trade: ${text} is a single item held by holding edges, handing it over with the edges is not built yet`);
+  if (holdersOf(engine, state, a.key.slice(prefix.length)).length > 0) throw refuse(`trade: ${text} is a single item held by holding edges, handing it over with the edges is not built yet`, { reason: 'why_held_piece' });
 }
 
 /** 这个人手上正做着的活动是不是步行（在途）。 @param {TradeEngine} engine @param {object} state @param {string} id @returns {boolean} */
@@ -122,7 +123,28 @@ function requireNoDrawnInside(engine, state, from, text, qty) {
   if (row === undefined) return;
   const prefix = String(Object(ruleValue(engine.docData, LEDGER, RULE.account))[RULE.instanceLotPrefix]);
   const instance = from.key.startsWith(prefix) ? from.key.slice(prefix.length) : null;
-  if (vesselHoldsDrawn(engine, state, { holder: from.holder, account: text, balance: row.balance, qty, instance })) throw refuse(`trade: ${text} still holds what was drawn into it, empty it before handing the vessel over`);
+  if (vesselHoldsDrawn(engine, state, { holder: from.holder, account: text, balance: row.balance, qty, instance })) throw refuse(`trade: ${text} still holds what was drawn into it, empty it before handing the vessel over`, { reason: 'why_vessel_not_empty' });
+}
+
+/**
+ * 这个账户里的 qty 件此刻能不能当面交出手（不能即 E-ACT-PRECONDITION，带拒因）：没放在某处、逐件物不挂着持有边、容器里没装着取来的东西。
+ * 成交（bilateralTrade）、挂单与续期、应单前预判（offers.mjs 的 postOffer / renewOffer / deliverable）同用这一处，挂得出的单就交得了货。
+ * 阶段性简化（总纲 1.3.3；李白 12-08 裁定）：挂着持有边的逐件物暂不能挂单、不能转手；原因与前置依赖：持有边随成交一并转手的机制未建；退场里程碑：该机制落地时拆掉 requireLooseLot。
+ * @param {TradeEngine} engine @param {object} state @param {string} text @param {bigint} qty
+ */
+export function requireHandOver(engine, state, text, qty) {
+  const a = parseAccount(engine, text);
+  if (lotSpot(engine, state, text) !== null) throw refuse(`trade: ${text} is put down somewhere, pick it up before handing it over`, { reason: 'why_already_put_down' });
+  requireLooseLot(engine, state, a, text);
+  requireNoDrawnInside(engine, state, a, text, qty);
+}
+
+/**
+ * 这笔交割里有实物时，ids 里第一个步行在途的人（位置还记在出发处，实物不能隔空交割）；没有实物或没人在途为 undefined。成交写者与应单前的预判（offers.mjs#deliverable）同用这一处。
+ * @param {TradeEngine} engine @param {object} state @param {readonly string[]} resources @param {readonly string[]} ids @returns {string | undefined}
+ */
+export function onTheRoad(engine, state, resources, ids) {
+  return resources.some((r) => physicalItemOf(engine, r) !== null) ? ids.find((id) => walking(engine, state, id)) : undefined;
 }
 
 /**
@@ -145,9 +167,9 @@ export function bilateralTrade(engine, state, deal, tx) {
     if (from.resource !== to.resource) throw new KernelError('E-EFF-PARAM', {}, `bilateralTrade: ${leg.from} and ${leg.to} must hold the same resource`);
     for (const { a, text } of [{ a: from, text: String(leg.from) }, { a: to, text: String(leg.to) }]) {
       if (!isSpendable(engine, a.purpose)) throw new KernelError('E-LEDGER-TRANSFER-RESTRICTED', {}, `bilateralTrade: ${text} is set aside (${a.purpose})`);
-      requireLooseLot(engine, state, a, text);
     }
-    requireNoDrawnInside(engine, state, from, String(leg.from), qty);
+    requireHandOver(engine, state, String(leg.from), qty);
+    requireLooseLot(engine, state, to, String(leg.to));
     return { from, to, qty, fromText: String(leg.from), toText: String(leg.to) };
   });
   const [x, y] = parsed;
@@ -157,7 +179,7 @@ export function bilateralTrade(engine, state, deal, tx) {
   if (x.from.resource === y.from.resource || y.fromText === x.toText || x.fromText === y.toText) throw new KernelError('E-EFF-PARAM', {}, 'bilateralTrade: the two legs must exchange different resources, not hand the same goods back and forth');
   const physical = parsed.some((l) => physicalItemOf(engine, l.from.resource) !== null);
   // 步行在途的人位置还记在出发处（rules/travel/walk.mjs），实物不能与他隔空交割。
-  const away = physical ? [a, b].find((who) => walking(engine, state, who)) : undefined;
+  const away = onTheRoad(engine, state, parsed.map((l) => l.from.resource), [a, b]);
   if (away !== undefined) throw refuse(`trade: ${away} is on the road, goods cannot change hands`);
   const place = meetingPlace(engine, state, a, b, physical);
   const reason = String(ruleValue(engine.docData, LEDGER, RULE.primitiveReason));
@@ -180,6 +202,9 @@ export function bilateralTrade(engine, state, deal, tx) {
   const from = now - tradeWindow(engine);
   const kept = log.records.filter((r) => r.atMinute > from);
   writePath(state, engine.P.tradeLog(), { next: log.next + 1, records: [...kept, record].map((r) => ({ ...r, parties: [...r.parties], legs: r.legs.map((l) => ({ ...l })) })) }, tx);
+  // 双方亲历这笔成交，当面说了话（主观知情库，social/knowing.mjs）。
+  recordTrade(engine, state, record, tx);
+  tradeTalk(engine, state, record.parties, now, tx);
   return decode({ ...record, parties: Object.freeze([...record.parties]) });
 }
 

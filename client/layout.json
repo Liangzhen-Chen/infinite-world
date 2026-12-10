@@ -8,6 +8,11 @@
  "enumKeys": {"result": "reply_result", "save": "save_op"},
  "timeUnit": "minute",
  "saveSlot": "uitok_fld_slot",
+ "measures": {"mass": {"small": "uitok_unit_g", "large": "uitok_unit_kg"}, "volume": {"small": "uitok_unit_ml", "large": "uitok_unit_l"}, "piece": {"small": "uitok_unit_piece"}},
+ "pins": {"held": "uitok_pin_held", "offered": "uitok_pin_offered"},
+ "searchFrom": 12,
+ "searchToken": "uitok_fld_search",
+ "stop": "uitok_btn_stop",
  "facts": {"have": "uitok_fact_have", "want": "uitok_fact_want", "room_l": "uitok_fact_room_l", "want_l": "uitok_fact_want_l", "minutes": "uitok_fact_minutes", "limit": "uitok_fact_limit"},
  "columns": [
   ["uitok_blk_now", "uitok_blk_here", "uitok_blk_self"],
@@ -32,21 +37,21 @@
   ]},
   {"block": "uitok_blk_here", "kind": "chain", "path": "here.chain"},
   {"block": "uitok_blk_self", "kind": "table", "tables": [
-   {"token": "uitok_fld_reshape", "path": "self.reshape.parts", "key": ["resource"], "cols": [{"paths": ["resource"], "kind": "code"}, {"paths": ["have"], "kind": "int"}, {"paths": ["need"], "kind": "int"}, {"paths": ["place"], "kind": "code"}]},
+   {"token": "uitok_fld_reshape", "path": "self.reshape.parts", "key": ["resource"], "cols": [{"paths": ["resource"], "kind": "code"}, {"paths": ["have"], "kind": "amount", "by": "resource"}, {"paths": ["need"], "kind": "amount", "by": "resource"}, {"paths": ["place"], "kind": "code"}]},
    {"token": "uitok_fld_needs", "path": "self.needs", "key": ["status"], "cols": [{"paths": ["status"], "kind": "code"}, {"paths": ["severity"], "kind": "percent"}]},
-   {"token": "uitok_fld_carried", "path": "self.carried", "key": ["resource"], "cols": [{"paths": ["resource"], "kind": "code"}, {"paths": ["balance"], "kind": "int"}]},
-   {"token": "uitok_fld_stored", "path": "self.stored", "key": ["resource"], "cols": [{"paths": ["resource"], "kind": "code"}, {"paths": ["balance"], "kind": "int"}, {"paths": ["place"], "kind": "code"}]},
+   {"token": "uitok_fld_carried", "path": "self.carried", "key": ["resource"], "cols": [{"paths": ["resource"], "kind": "code"}, {"paths": ["balance"], "kind": "amount", "by": "resource"}]},
+   {"token": "uitok_fld_stored", "path": "self.stored", "key": ["resource"], "cols": [{"paths": ["resource"], "kind": "code"}, {"paths": ["balance"], "kind": "amount", "by": "resource"}, {"paths": ["place"], "kind": "code"}]},
    {"token": "uitok_fld_holdings", "path": "self.holdings", "key": ["kind"], "countUnnamed": true, "selfPath": "self.subject", "cols": [{"paths": ["kind"], "kind": "code"}, {"paths": ["template", "subject"], "kind": "code"}]},
    {"token": "uitok_fld_skills", "path": "self.skills", "key": ["skill"], "cols": [{"paths": ["skill"], "kind": "code"}, {"paths": ["value"], "kind": "int"}, {"paths": ["band"], "kind": "code"}]}
   ]},
   {"block": "uitok_blk_quick", "kind": "quick", "path": "menu", "menu": "uitok_blk_menu", "groups": ["menu_consume", "menu_work", "menu_time"]},
   {"block": "uitok_blk_offers", "kind": "table", "tables": [
-   {"token": "uitok_fld_offers", "path": "offers", "key": ["id"], "cols": [{"paths": ["give.resource"], "kind": "code"}, {"paths": ["give.qty"], "kind": "int"}, {"paths": ["want.resource"], "kind": "code"}, {"paths": ["want.qty"], "kind": "int"}, {"paths": ["mine"], "kind": "flag", "token": "uitok_fld_mine"}]}
+   {"token": "uitok_fld_offers", "path": "offers", "key": ["id"], "cols": [{"paths": ["give.resource"], "kind": "code"}, {"paths": ["give.qty"], "kind": "amount", "by": "give.resource"}, {"paths": ["want.resource"], "kind": "code"}, {"paths": ["want.qty"], "kind": "amount", "by": "want.resource"}, {"paths": ["mine"], "kind": "flag", "token": "uitok_fld_mine"}]}
   ]},
   {"block": "uitok_blk_menu", "kind": "menu", "path": "menu", "submit": "uitok_btn_submit", "describe": [{"block": "uitok_blk_offers", "table": "uitok_fld_offers"}]},
   {"block": "uitok_blk_save", "kind": "save", "slotToken": "uitok_fld_slot", "slots": [1, 2, 3],
    "buttons": {"save": "uitok_btn_save", "load": "uitok_btn_load", "export": "uitok_btn_export", "import": "uitok_btn_import"},
    "exportName": {"prefix": "if-save-slot-", "suffix": ".json"}},
-  {"block": "uitok_blk_log", "kind": "log"}
+  {"block": "uitok_blk_log", "kind": "log", "keep": 200}
  ]
 }

@@ -9,7 +9,8 @@ import { T } from '../../kernel/handles.mjs';
 import { dim, dimOrNull, templateOf } from '../../kernel/dimensions.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
 import { handlesOp } from '../../kernel/transaction.mjs';
-import { ruleValue, ruleRow } from '../load/registry.mjs';
+import { ruleValue, ruleRow, worldMemo, requireUnitMultiple } from '../load/registry.mjs';
+import { headerOf } from '../body/body-plan.mjs';
 import { rxScopeOf, rulesViewOf, compileRuleRX } from '../load/rx-compile.mjs';
 import { openPlacesOf, placeOpen } from '../gen/worldgen-writeback.mjs';
 import { circlesOf } from '../travel/circle.mjs';
@@ -17,12 +18,15 @@ import { governorOf, isSettlementOrg, ORG_KIND } from '../polity/govern.mjs';
 import { adjacentByRoad } from '../travel/routes.mjs';
 import { postOf } from '../economy/surplus.mjs';
 import { controlledByPlayer, controlledEntities } from '../social/control.mjs';
-import { placeChainOf } from '../place/zone.mjs';
+import { placeChainOf, inPlace } from '../place/zone.mjs';
+import { withinSettlement } from '../travel/trip.mjs';
 import { nowOf } from '../time_env/env.mjs';
-import { LEDGER, accountsOf, isSpendable, parseAccount, physicalItemOf, lotSpot, takeableMaterials, FAM as LEDGER_FAM } from '../economy/ledger.mjs';
-import { accessible, drawablePoint } from '../place/resource-field.mjs';
+import { LEDGER, accountsOf, balance, isSpendable, parseAccount, physicalItemOf, liquidStockOf, lotSpot, takeableMaterials, FAM as LEDGER_FAM } from '../economy/ledger.mjs';
+import { accessible, drawablePoint, drawnAt } from '../place/resource-field.mjs';
+import { ingestFor, ingestStockFor } from '../status/ingest.mjs';
 import { othersWithinReach, mayTakeFrom } from '../place/reach.mjs';
-import { OFFER_RECORD, offersFacing, offerOrNull, offerHere, offersInView, payingAccount } from '../economy/offers.mjs';
+import { OFFER_RECORD, offersSeen, offerOrNull, offerHere, offersInView, payingAccount } from '../economy/offers.mjs';
+import { knownPlaces } from '../social/observer.mjs';
 import { walkMinutes } from '../travel/walk.mjs';
 import { ingestible } from '../status/ingest.mjs';
 import { stationHere } from '../item/craft.mjs';
@@ -33,7 +37,7 @@ import { playableRow } from '../body/species.mjs';
 import { holdingsOf } from '../social/holdings.mjs';
 import { skillsOf, skillBand } from '../skill/skill.mjs';
 import { needCourses } from '../status/need.mjs';
-import { zoneAt } from '../place/zone.mjs';
+import { needsGrant, zoneAt } from '../place/zone.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { fixedToNumber8 } from '../../kernel/det-math.mjs';
 
@@ -55,10 +59,13 @@ const CODE_TARGETS = Object.freeze(['entityKind', 'vocab', 'recordKind', 'tableR
 const TABLE_ROW = 'tableRow';
 const VOCAB = 'vocab';
 const OWN_ACCOUNT = 'ownAccount';
+// 资源词表族名（槽的 vocab 指它时候选是资源代号；数据表 resources.json 的族），与默认量种类表。
+const RESOURCE_FAMILY = 'resource';
+const SUGGESTERS = Object.freeze({ serving: true });
 const RECORD_KIND = 'recordKind';
 /** 记录来源：记录种类 → (engine, state, 行动者) → 此刻对行动者摆着的记录 id（次序即候选次序）。加一种只添一项。 */
 const RECORD_SOURCES = Object.freeze({
-  [OFFER_RECORD]: (/** @type {Parameters<typeof offersFacing>[0]} */ engine, /** @type {object} */ state, /** @type {string | null} */ actor) => offersFacing(engine, state, actor).map((o) => o.id),
+  [OFFER_RECORD]: (/** @type {Parameters<typeof offersSeen>[0]} */ engine, /** @type {object} */ state, /** @type {string | null} */ actor) => offersSeen(engine, state, actor).map((o) => o.id),
 });
 /** 槽位是不是候选来自数据表、词表族或自己账户的 code 槽（三种指向都有候选，同一套筛选与下标）。 */
 const hasCandidates = (slot) => Object.hasOwn(slot, 'table') || Object.hasOwn(slot, VOCAB) || Object.hasOwn(slot, OWN_ACCOUNT) || Object.hasOwn(slot, RECORD_KIND);
@@ -83,13 +90,11 @@ const ACT_RULES = 'act';
 const ADVANCE_MAX = 'advanceMaxMinutes';
 const ORIGINS = 'playerOrigins';
 // 本模块提供读数的命名空间（登记行在 state-owners.json rxNamespaces；读数含义见那里的 entry 列）。
-const NS = Object.freeze({ walkable: 'place.walkable', slot: 'slot', avatarCount: 'player.avatarCount', present: 'actor.present', reshaping: 'actor.reshaping', originOpen: 'origin.open', speciesPlayable: 'species.playable', lodgeable: 'place.lodgeable', sameGovernor: 'place.sameGovernor', takeable: 'stock.takeable', drawable: 'place.drawable', methodUsable: 'method.usable', actMax: 'act.maxMinutes', physical: 'account.physical', putDown: 'account.putDown', wearable: 'account.wearable', worn: 'account.worn', contained: 'account.contained', ingestible: 'account.ingestible', resPhysical: 'resource.physical', offerHere: 'offer.here', offerMine: 'offer.mine', payFrom: 'offer.payFrom', station: 'recipe.station' });
+const NS = Object.freeze({ walkable: 'place.walkable', slot: 'slot', avatarCount: 'player.avatarCount', present: 'actor.present', reshaping: 'actor.reshaping', originOpen: 'origin.open', speciesPlayable: 'species.playable', lodgeable: 'place.lodgeable', sameGovernor: 'place.sameGovernor', takeable: 'stock.takeable', drawable: 'place.drawable', here: 'place.here', methodUsable: 'method.usable', actMax: 'act.maxMinutes', physical: 'account.physical', putDown: 'account.putDown', wearable: 'account.wearable', worn: 'account.worn', contained: 'account.contained', ingestible: 'account.ingestible', resPhysical: 'resource.physical', offerHere: 'offer.here', offerMine: 'offer.mine', payFrom: 'offer.payFrom', station: 'recipe.station' });
 // 读数依赖别的槽位已选值的命名空间（菜单投影时槽位未选，缺这些读数不算不过，到 resolve 再判；同 whenHolds 的 slot.* 口径）。依赖槽位的判据只在此一处列。
 const SLOT_DEPENDENT = Object.freeze([NS.slot, NS.sameGovernor]);
 const slotDependent = (/** @type {string} */ key) => SLOT_DEPENDENT.some((ns) => key.startsWith(`${ns}${PATH_SEP}`));
 // 落脚处判据读的维度（卷五 §2.1 :144 accessClass；access 族条目字段 needsGrant，卷五 :1171）与化身位置维度（卷五 §4.1 规则 14）。
-const ACCESS_DIM = 'accessClass';
-const NEEDS_GRANT = 'needsGrant';
 // 形制维度（卷十九 §2.1 :107，词表族取表头）与形制条目字段 roofed（卷十九 §2.4 :203）：露天形制（roofed 非真）不作落脚处。
 const FORM_DIM = 'form';
 const ROOFED = 'roofed';
@@ -131,8 +136,8 @@ const SLOT_KINDS = Object.freeze({
     },
     offer(engine, state, row, slot, actor) {
       const ids = candidatesOf(engine, state, row.id, slot.name, actor);
-      // 自己账户的候选线上只给资源代号（账户串、批次键不上线）；别的指向候选本身就是代号。
-      return { candidates: Object.hasOwn(slot, OWN_ACCOUNT) ? ids.map((id) => parseAccount(engine, id).resource) : ids };
+      // 自己账户的候选线上只给资源代号（账户串、批次键不上线）；别的指向候选本身就是代号。ids 是同一份候选的原值，菜单的旁注与默认量接着用它，不再筛一遍。
+      return { candidates: Object.hasOwn(slot, OWN_ACCOUNT) ? ids.map((id) => parseAccount(engine, id).resource) : ids, ids };
     },
     pick(engine, state, row, slot, v, actor) {
       const ids = candidatesOf(engine, state, row.id, slot.name, actor);
@@ -147,10 +152,17 @@ const SLOT_KINDS = Object.freeze({
       const min = ctx.boundOf(s.min, `${at} min`);
       const max = ctx.boundOf(s.max, `${at} max`);
       if (min > max || typeof s.unit !== 'string') throw new KernelError('E-ACT-ROW', {}, `${at}: needs min <= max and a unit`);
-      return { min, max, unit: s.unit };
+      // 默认量（可选）：suggest = {kind, from: [所依赖的 code 槽名…]}；kind 见 SUGGESTERS，所依赖的槽种类在建菜单时核。
+      const suggest = s.suggest === undefined ? null : s.suggest;
+      if (suggest !== null && (!isObj(suggest) || !Object.hasOwn(SUGGESTERS, String(suggest.kind)) || !Array.isArray(suggest.from) || suggest.from.length < 1 || suggest.from.some((/** @type {unknown} */ n) => typeof n !== 'string'))) throw new KernelError('E-ACT-ROW', {}, `${at}: suggest must be {kind in ${Object.keys(SUGGESTERS).join('/')}, from: [slot names]}`);
+      // 这个数是哪个 code 槽所选资源的件数（of）：界面据此按所选资源的计量显示（measuresOf），不认哪个槽、哪种资源。
+      if (s.of !== undefined && typeof s.of !== 'string') throw new KernelError('E-ACT-ROW', {}, `${at}: of must be a slot name`);
+      return { min, max, unit: s.unit, ...(s.of === undefined ? {} : { of: s.of }), ...(suggest === null ? {} : { suggest: Object.freeze({ kind: suggest.kind, from: Object.freeze([...suggest.from]) }) }) };
     },
     offer(engine, state, row, slot) {
-      return { range: Object.freeze({ min: slot.min, max: slot.max, unit: slot.unit }) };
+      const of = row.slots.find((/** @type {{name: string}} */ x) => x.name === slot.of);
+      if (slot.of !== undefined && (of === undefined || !(Object.hasOwn(of, OWN_ACCOUNT) || of[VOCAB] === RESOURCE_FAMILY))) throw new KernelError('E-ACT-ROW', {}, `${row.id}.${slot.name}: of must name an own-account or resource slot of the same action`);
+      return { range: Object.freeze({ min: slot.min, max: slot.max, unit: slot.unit, ...(slot.of === undefined ? {} : { of: slot.of }) }) };
     },
     pick(engine, state, row, slot, v) {
       if (!Number.isInteger(v) || v < slot.min || v > slot.max) throw new KernelError('E-ACT-SLOT', {}, `${row.id}: slot ${slot.name} must be an integer in [${slot.min}, ${slot.max}]`);
@@ -294,7 +306,7 @@ function loadRow(ctx, id, row, entriesOf, effectFamilies) {
     for (const out of fam.outputs) if (!ctx.handled(out.op)) throw rowErr(id, `${call.family} outputs ${out.op}, which has no handler`);
     return Object.freeze({ family: call.family, params: Object.freeze({ ...call.params }) });
   });
-  return Object.freeze({ id, cls: row.class, slots: Object.freeze(slots), when, calls: Object.freeze(calls), group: row.menu.group, order: row.menu.order });
+  return Object.freeze({ id, cls: row.class, slots: Object.freeze(slots), when, calls: Object.freeze(calls), group: row.menu.group, order: row.menu.order, resumable: row.resumable });
 }
 
 /**
@@ -363,12 +375,16 @@ export function nsReadsFor(engine, state, at) {
     // （accessClass 读得到且所指 access 条目 needsGrant 为真即筛掉，卷五 §4.13；读不到不筛，进入权判定待 S2-R2）。落脚处判据只在此一处。
     Object.defineProperty(reads, NS.lodgeable, { enumerable: true, get: () => lodgeable(engine, state, String(at.candidate)) });
     // 候选材料可否作取用水源（ALIVE-1 PR-A）：被登记成取用水源资源的材料（rules/economy/ledger.mjs#takeableMaterials，从资源条目的 material 字段与去处推出，不认材料代号）。
-    Object.defineProperty(reads, NS.takeable, { enumerable: true, get: () => takeableMaterials(engine).includes(String(at.candidate)) && accessible(engine, state).stocks.has(String(at.candidate)) });
-    // 候选地点能不能作取用点（resource-field.mjs#drawablePoint）：带取用设施的，或人就站在其中的存量单元里有散装固体；没有行动者即假。
-    Object.defineProperty(reads, NS.drawable, { enumerable: true, get: () => typeof at.actor === 'string' && placeTreeHas(engine, String(at.candidate)) && drawablePoint(engine, state, at.actor, String(at.candidate)) });
+    Object.defineProperty(reads, NS.takeable, { enumerable: true, get: () => typeof at.actor === 'string' && takeableMaterials(engine).includes(String(at.candidate)) && accessible(engine, state, sightOf(engine, state, at.actor)).stocks.has(String(at.candidate)) });
+    // 候选地点能不能作取用点：是取用点（resource-field.mjs#drawablePoint：带取用设施的，或人就站在其中的存量单元里有散装固体），且人此刻够得着——
+    // 菜单判据与写者 planTake 同口径：带设施的点人在那儿或同一聚落（localTrip 自会算往返）才列，别的聚落的井走不了一趟打水，不列；没有行动者即假。
+    Object.defineProperty(reads, NS.drawable, { enumerable: true, get: () => typeof at.actor === 'string' && placeTreeHas(engine, String(at.candidate)) && sightOf(engine, state, at.actor).includes(String(at.candidate)) && drawablePoint(engine, state, at.actor, String(at.candidate)) && reachableNow(engine, state, at.actor, String(at.candidate)) });
+    // 候选地点是不是行动者此刻所在的地点或其祖先（人就在那里）：就地吃喝取用点的存量（ingest.stock 要人在取用点上，不替人走路）；没有行动者即假。
+    Object.defineProperty(reads, NS.here, { enumerable: true, get: () => typeof at.actor === 'string' && placeTreeHas(engine, String(at.candidate)) && standsIn(engine, state, at.actor, String(at.candidate)) });
     // 候选取用方法做得了某个取用点接着的存量（harvest-methods 行的 stockKinds）。
     Object.defineProperty(reads, NS.methodUsable, { enumerable: true, get: () => {
-      const { kinds } = accessible(engine, state);
+      if (typeof at.actor !== 'string') return false;
+      const { kinds } = accessible(engine, state, sightOf(engine, state, at.actor));
       return Object(ruleRow(engine.docData, 'harvestMethods', String(at.candidate))).stockKinds.some((/** @type {string} */ k) => kinds.has(k));
     } });
     // 候选账户是不是实物（资源条目有物品字段，ledger.mjs#physicalItemOf 与存放写者同一处判）、是不是已放下（落点有值，ledger.mjs#lotSpot；ALIVE-1 PR-B0）。只有账户候选读，别的候选不碰。
@@ -438,10 +454,21 @@ function listedDestination(engine, state, actor, place) {
   return adjacentByRoad(engine, seatOf(home.org)).includes(seat) && (place === seat || place === postOf(engine, state, there.org));
 }
 
-/** 走不走得到（place.walkable 读数）：不在菜单列的范围内、或上面两种即假，别的错照抛。 @param {string} actor @param {string} place @returns {boolean} */
+/**
+ * 行动者知道的地点与此刻所在地点链（菜单的可见集、目的地、取用点与取用对象只列这些；G-08，李白 12-07 线 6 裁定，亮圳 12-07 a 项方案一：开局只知道出身聚落的公共地标与通往邻近聚落的大路，
+ * 别处须走过去亲见或听人说；social/observer.mjs#knownPlaces）。
+ * @param {string} actor @returns {string[]}
+ */
+function sightOf(engine, state, actor) {
+  const pos = dimOrNull(engine, state, kindOfEntity(engine, state, actor), actor, POS_DIM)?.value;
+  const chain = pos === undefined || pos === null ? [] : placeChainOf(engine, state, pos);
+  return [...new Set([...knownPlaces(engine, state, actor, clockMinute(engine, state)), ...chain])];
+}
+
+/** 走不走得到（place.walkable 读数）：不知道的地方、不在菜单列的范围内、或上面两种即假，别的错照抛。 @param {string} actor @param {string} place @returns {boolean} */
 function walkable(engine, state, actor, place) {
   try {
-    if (!listedDestination(engine, state, actor, place)) return false; return walkMinutes(engine, state, actor, place) > 0; } catch (e) {
+    if (!sightOf(engine, state, actor).includes(place) || !listedDestination(engine, state, actor, place)) return false; return walkMinutes(engine, state, actor, place) > 0; } catch (e) {
     if (e instanceof KernelError && NOT_WALKABLE.includes(e.code)) return false;
     throw e;
   }
@@ -468,11 +495,20 @@ function lodgeable(engine, state, id) {
   if (form === null) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `lodgeable: ${placeTree.kind} ${id} has a footprint but no ${FORM_DIM}`);
   const formFam = Object(Object(engine.registry.tables.get(placeTree.kind).dimensions)[FORM_DIM]).vocab;
   if (Object(Object(Object(engine.vocab.families[formFam]).entries)[form.value])[ROOFED] !== true) return false;
-  const fact = dimOrNull(engine, state, placeTree.kind, id, ACCESS_DIM);
-  if (fact === null) return true;
-  const access = fact.value;
-  const fam = Object(Object(engine.registry.tables.get(placeTree.kind).dimensions)[ACCESS_DIM]).vocab;
-  return Object(Object(Object(engine.vocab.families[fam]).entries)[access])[NEEDS_GRANT] !== true;
+  return needsGrant(engine, state, id) !== true;
+}
+
+/** 行动者此刻站的地点或其祖先是不是 place（读不到位置为假）。  @param {string} actor @param {string} place @returns {boolean} */
+function standsIn(engine, state, actor, place) {
+  const pos = dimOrNull(engine, state, kindOfEntity(engine, state, actor), actor, POS_DIM)?.value;
+  return pos !== undefined && inPlace(engine, state, pos, place);
+}
+
+/** 行动者此刻够不够得着 place：人就在那儿，或与它同一聚落（trip.mjs#withinSettlement，往返取用的判据）；读不到位置为假。  @param {string} actor @param {string} place @returns {boolean} */
+function reachableNow(engine, state, actor, place) {
+  if (standsIn(engine, state, actor, place)) return true;
+  const pos = dimOrNull(engine, state, kindOfEntity(engine, state, actor), actor, POS_DIM)?.value;
+  return pos !== undefined && zoneAt(engine, state, pos) !== null && withinSettlement(engine, state, actor, place);
 }
 
 /**
@@ -614,40 +650,90 @@ function affordances(engine, state, actor) {
     const row = cat.rows.get(id);
     const slots = {};
     const numbers = {};
+    /** @type {Record<string, string[]>} 槽 → 候选原值（自己账户槽是账户串），与 slots 逐项对应、不上线 */
+    const ids = {};
     let ok = true;
     for (const s of row.slots) {
       const offered = SLOT_KINDS[s.kind].offer(engine, state, row, s, actor);
       if (offered.range) numbers[s.name] = offered.range;
       if (offered.candidates) {
         slots[s.name] = Object.freeze(offered.candidates);
+        ids[s.name] = offered.ids;
         if (s.required && offered.candidates.length === 0) ok = false;
       }
     }
     const cascade = cascadeOf(engine, state, row, slots, actor);
-    const notes = ok ? notesOf(engine, state, row, actor) : null;
-    if (ok) out.push(Object.freeze({ act: id, actionId: actionIdOf(row), group: row.group, slots: Object.freeze(slots), numbers: Object.freeze(numbers), ...(cascade === null ? {} : { cascade }), ...(notes === null ? {} : { notes }) }));
+    const notes = ok ? notesOf(engine, state, row, actor, ids) : null;
+    const suggest = ok ? suggestOf(engine, state, row, actor, ids) : null;
+    if (ok) out.push(Object.freeze({ act: id, actionId: actionIdOf(row), group: row.group, slots: Object.freeze(slots), numbers: Object.freeze(numbers), ...(cascade === null ? {} : { cascade }), ...(notes === null ? {} : { notes }), ...(suggest === null ? {} : { suggest }), ...(row.resumable === true ? { resumable: true } : {}) }));
   }
   return Object.freeze(out);
 }
 
 /**
- * 自己账户候选的旁注（李白 12-06 批；同名的多批货、多件器物在下拉里分不清）：与槽的线上候选逐项对应，给该批的件数与逐件物的耐久（没磨过或不是逐件物为 null）。界面只给重名的几项加注。
- * @param {{id: string, slots: ReadonlyArray<{name: string}>}} row @param {string | null} actor
- * @returns {Record<string, Array<{qty: string, durability: number | null}>> | null}
+ * 候选的旁注（李白 12-06 批；同名的多批货、多件器物在下拉里分不清；想要的货太多要把手边的排前面）：与槽的线上候选逐项对应。
+ * 自己账户槽：该批的件数 qty（按账户串里的持有人读余额，家户的、无主的批次照实给）与逐件物的耐久 durability（没磨过或不是逐件物为 null）。资源词表槽（候选是资源代号）：qty 是本人名下这种资源的总件数，durability 恒 null，pin = 'held'（本人名下有）、
+ * 'offered'（此地有人挂着拿它换东西的单）或 null；服务端候选仍然全开（不限议价），pin 只供界面排序与分组，不参与任何判定。界面只给重名的几项加注、把 pin 的置前。
+ * @param {{id: string, slots: ReadonlyArray<{name: string}>}} row @param {string | null} actor @param {Record<string, string[]>} ids 本次菜单各槽的候选原值
+ * @returns {Record<string, Array<{qty: string, durability: number | null, pin?: string | null}>> | null}
  */
-function notesOf(engine, state, row, actor) {
-  /** @type {Record<string, Array<{qty: string, durability: number | null}>>} */
+function notesOf(engine, state, row, actor, ids) {
+  /** @type {Record<string, Array<{qty: string, durability: number | null, pin?: string | null}>>} */
   const out = {};
   const prefix = String(Object(ruleValue(engine.docData, LEDGER, 'account')).instanceLotPrefix);
   for (const s of row.slots) {
-    if (!Object.hasOwn(s, OWN_ACCOUNT) || actor === null) continue;
+    if (actor === null) continue;
     const mine = accountsOf(engine, state, actor);
-    out[s.name] = candidatesOf(engine, state, row.id, s.name, actor).map((account) => {
-      const { key } = parseAccount(engine, account);
-      const instance = key.startsWith(prefix) ? key.slice(prefix.length) : null;
-      const durability = instance === null ? null : dimOrNull(engine, state, kindOfEntity(engine, state, instance), instance, 'durability')?.value;
-      return { qty: String(mine.find((a) => a.account === account)?.balance ?? 0n), durability: typeof durability === 'number' ? durability : null };
-    });
+    if (Object.hasOwn(s, OWN_ACCOUNT)) {
+      out[s.name] = ids[s.name].map((account) => {
+        const { key } = parseAccount(engine, account);
+        const instance = key.startsWith(prefix) ? key.slice(prefix.length) : null;
+        const durability = instance === null ? null : dimOrNull(engine, state, kindOfEntity(engine, state, instance), instance, 'durability')?.value;
+        return { qty: String(balance(engine, state, account)), durability: typeof durability === 'number' ? durability : null };
+      });
+    } else if (Object.hasOwn(s, VOCAB) && s[VOCAB] === RESOURCE_FAMILY) {
+      const held = new Set(mine.filter((a) => a.balance > 0n).map((a) => a.resource));
+      const offered = new Set((offersInView(engine, state, actor) ?? []).filter((o) => !o.mine).map((o) => o.give.resource));
+      out[s.name] = ids[s.name].map((resource) => ({
+        qty: String(mine.filter((a) => a.resource === resource).reduce((n, a) => n + a.balance, 0n)), durability: null, pin: held.has(resource) ? 'held' : offered.has(resource) ? 'offered' : null,
+      }));
+    }
+  }
+  return Object.keys(out).length === 0 ? null : out;
+}
+
+/**
+ * 默认量（李白 12-06 批 B2）：数值槽声明了 suggest 时，按所依赖的 code 槽的每个候选给一个合理的一次量（物品与存量的「一餐」「一饮」：身体吸收得了的、胃装得下的、现有的取最少，
+ * 压得最重的需要优先；ingest.mjs#servingFor，与居民自己拿主意用的同一份），界面据所选候选预填。给不出（不对任何需要有用、人不在场）的为 null，界面退回槽的下限。
+ * 依赖一个自己账户槽：每个候选一项；依赖（地点表槽，存量表槽）：每个地点候选 × 存量候选。值总是整数矩阵 values[第一个槽的候选下标][第二个槽的候选下标 | 0]。
+ * @param {{id: string, slots: ReadonlyArray<{name: string, suggest?: {kind: string, from: readonly string[]}}>}} row @param {string | null} actor @param {Record<string, string[]>} ids 本次菜单各槽的候选原值
+ * @returns {Record<string, {by: string[], values: Array<Array<number | null>>}> | null}
+ */
+function suggestOf(engine, state, row, actor, ids) {
+  if (actor === null) return null;
+  /** @type {Record<string, {by: string[], values: Array<Array<number | null>>}>} */
+  const out = {};
+  for (const s of row.slots) {
+    if (s.suggest === undefined) continue;
+    if (s.suggest.from.some((/** @type {string} */ n) => ids[n] === undefined)) throw new KernelError('E-ACT-ROW', {}, `${row.id}.${s.name}: suggest.from names a slot the action offers no candidates for`);
+    const deps = s.suggest.from.map((/** @type {string} */ n) => row.slots.find((x) => x.name === n));
+    const lists = s.suggest.from.map((/** @type {string} */ n) => ids[n]);
+    const courses = needCourses(engine, state, actor, clockMinute(engine, state)).filter((c) => c.s > 0n).sort((a, b) => (a.s > b.s ? -1 : a.s < b.s ? 1 : 0));
+    const first = (/** @type {(c: (typeof courses)[number]) => {effect: Record<string, unknown>} | null} */ serve) => {
+      for (const c of courses) {
+        const got = serve(c);
+        if (got !== null) return Number(got.effect.qty);
+      }
+      return null;
+    };
+    if (deps.length === 1 && Object.hasOwn(deps[0], OWN_ACCOUNT)) {
+      out[s.name] = { by: [...s.suggest.from], values: lists[0].map((/** @type {string} */ account) => [first((c) => ingestFor(engine, state, actor, account, c))]) };
+    } else if (deps.length === 2 && lists[0].every((/** @type {string} */ p) => placeTreeHas(engine, p))) {
+      out[s.name] = { by: [...s.suggest.from], values: lists[0].map((/** @type {string} */ place) => lists[1].map((/** @type {string} */ stock) => {
+        const d = drawnAt(engine, state, place).find((x) => x.stock === stock);
+        return d === undefined ? null : first((c) => ingestStockFor(engine, state, actor, place, d, c));
+      })) };
+    } else throw new KernelError('E-ACT-ROW', {}, `${row.id}.${s.name}: suggest.from must be one own-account slot or (place slot, stock slot)`);
   }
   return Object.keys(out).length === 0 ? null : out;
 }
@@ -749,11 +835,42 @@ export function menuOf(engine, state, subjectId) {
   if (subject !== null && !controlledByPlayer(engine, state, subject)) throw new KernelError('E-DISPLAY-SUBJECT', {}, 'menu subject must be null or a player avatar');
   // 我在哪（S2-P 主会话 Q12 甲）：化身 pos 所在地点与祖先链，只给 id；没有化身或没有 pos 为 null。链并入可见集。
   const here = subject === null ? null : hereOf(engine, state, subject);
-  const visible = [...new Set([...(subject === null ? [] : [subject]), ...openPlacesOf(engine, state), ...(here === null ? [] : here.chain)])];
+  // 可见集：有化身即化身与 TA 知道的地点（含所在地点链，sightOf）；还没有化身的开局菜单列已开放地点（选出生地用，不是世界内的知情）。
+  const visible = subject === null ? [...openPlacesOf(engine, state)] : [...new Set([subject, ...sightOf(engine, state, subject)])];
   // 此刻（S2-T1 草案 §5）：第几天、日内分钟、历法、季节、节气、天气，纯派生；没有化身只给系统时间。
   // 要约（PLAY1 买卖入口）：此地对我摆着的与我自己挂的（economy/offers.mjs#offersInView），没有化身为 null。
-  return Object.freeze({ affordances: affordances(engine, state, subject), visible: Object.freeze(visible), here, now: nowOf(engine, state, subject), self: selfOf(engine, state, subject), offers: offersInView(engine, state, subject) });
+  return Object.freeze({ affordances: affordances(engine, state, subject), visible: Object.freeze(visible), here, now: nowOf(engine, state, subject), self: selfOf(engine, state, subject), offers: offersInView(engine, state, subject), measures: measuresOf(engine) });
 }
+
+/**
+ * 物理资源的计量（李白 12-06 批 B1，12-07 终裁）：账本里一件就是一个计量单位，界面不能把 24005 当 24005 件显示。每个资源给 {kind, perUnit, per}：
+ * perUnit = 账本一件合多少个小单位，per = 一个大单位合几个小单位。展示用的大小单位代号在规则数据（rules.act.measureUnits），换算倍率一律由单位表 _units.json 派生
+ * （requireUnitMultiple，不是整数倍即报错），代码与界面都不写换算数。不认任何物品代号：
+ * volume：液体取用的产物（ledger.mjs#liquidStockOf）——一件合「一个存量单位折成的小单位数 ÷ 一个存量单位折几件」；
+ * mass：物品行有 bulkForm 的散料——一件的 massKg（单位取维度表头）换成质量小单位；
+ * piece：成件的东西，一件就是一件（没有大单位，per 为 1）。
+ * 阶段性简化：取用配对之外的液体（油、蜜、奶、醋）还按质量显示——物品行没有常态物态（item.json 的 possibleMatterStates 489 行全空，材料同时列固态与液态密度，推不出常态）；
+ * 退场条件：物品行填了常态物态后，按它与材料密度给 volume。不是物品的资源（份额、权益）不列。按资源代号升序，世界数据不变即不变（memo）。
+ * @returns {ReadonlyArray<Readonly<{resource: string, kind: string, perUnit: number, per: number}>>}
+ */
+function measuresOf(engine) {
+  return worldMemo(engine.docData, [MEASURE_MEMO], () => {
+    const units = Object(ruleValue(engine.docData, 'act', 'measureUnits'));
+    const times = (/** @type {unknown} */ unit, /** @type {unknown} */ base) => requireUnitMultiple(engine.docData, unit, base);
+    const per = Object.freeze({ mass: times(units.mass.large, units.mass.small), volume: times(units.volume.large, units.volume.small) });
+    return Object.freeze(Object.keys(Object(Object(engine.vocab.families[RESOURCE_FAMILY]).entries)).sort().flatMap((resource) => {
+      const item = physicalItemOf(engine, resource);
+      if (item === null) return [];
+      const measure = (/** @type {string} */ kind, /** @type {number} */ perUnit, /** @type {number} */ big) => [Object.freeze({ resource, kind, perUnit, per: big })];
+      const liquid = liquidStockOf(engine, resource);
+      if (liquid !== null) return measure('volume', times(liquid.unit, units.volume.small) / liquid.ratio, per.volume);
+      if (dimOrNull(engine, null, 'item', item, 'bulkForm') === null) return measure('piece', 1, 1);
+      const massKg = Number(dim(engine, null, 'item', item, 'massKg').value);
+      return measure('mass', massKg * times(headerOf(engine, 'item', 'massKg').unit, units.mass.small), per.mass);
+    }));
+  });
+}
+const MEASURE_MEMO = 'rules/act/catalog.mjs#measures';
 
 /**
  * 身上（S1-4 主会话 Q2 甲；S2-K1a 加 skills）：化身名下的账户（ledger.mjs#accountsOf，去掉账户串与批次键）与持有边（holdings.mjs#holdingsOf 全列，不按种类筛），只给代号、id 与数。

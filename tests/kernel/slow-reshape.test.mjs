@@ -336,8 +336,24 @@ test('同地他人放着的吃食不被重塑动用：扣账只出自本人遗�
 });
 
 const awaitReshape = (g) => g.act({ act: 'act_await_reshape', slots: {}, numbers: {} });
+/**
+ * 静待到苏醒（12-06 盲审 Q1-1 分段后）：每次请求只推进到下一个日界或更早被打断，前端在还没醒时接着再发；这里同样循环到身体醒来。
+ * 每段都核：成功、推进为正且不超过距下一个日界的分钟数。返回各段 {minutes, toBoundary}。
+ */
+function awaitAll(g, me) {
+  const steps = [];
+  while (dead(g, me)) {
+    assert.ok(steps.length < 200, '静待应在有限段内苏醒');
+    const toBoundary = DAY - (g.state.clock.minute % DAY);
+    const r = awaitReshape(g);
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.ok(r.advancedMinutes > 0 && r.advancedMinutes <= toBoundary, `单次请求不超过下一个日界：${r.advancedMinutes} > ${toBoundary}`);
+    steps.push({ minutes: r.advancedMinutes, toBoundary });
+  }
+  return steps;
+}
 
-test('无料天然聚拢：一次静待推进到苏醒，恰停在聚够的那一拍；身上不留活动记录；活着时静待被拒', async () => {
+test('无料天然聚拢：分段静待直到苏醒，恰停在聚够的那一拍；身上不留活动记录；活着时静待被拒', async () => {
   const { g } = await boot();
   const me = choose(g);
   assert.equal(g.submitProposal({ effects: [{ op: 'await', subject: me }] }).code, 'E-ACT-PRECONDITION');
@@ -348,12 +364,11 @@ test('无料天然聚拢：一次静待推进到苏醒，恰停在聚够的那�
   // 手算：两部分各按天然速率走完的分钟数取大，进位到整拍。
   const full = Math.max(need[0] * DAY / AMBIENT.water, need[1] * DAY / AMBIENT.dry);
   const due = Math.ceil((since + full) / TICK) * TICK;
-  const r = awaitReshape(g);
-  assert.equal(r.ok, true, JSON.stringify(r));
+  const steps = awaitAll(g, me);
   assert.equal(dead(g, me), false);
   assert.equal(g.state.clock.minute, due);
-  assert.equal(r.advancedMinutes, due - since);
-  assert.ok(r.advancedMinutes > DAY, '不按一日截断');
+  assert.equal(steps.reduce((n, x) => n + x.minutes, 0), due - since, '分段合计与一次推完的总分钟相同');
+  assert.ok(due - since > DAY && steps.length > 1, '总共超过一日，却分成多段（每段不超过一日）');
   assert.equal(g.state.activities?.due?.[me], undefined);
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
   assert.equal(awaitReshape(g).ok, false);
@@ -411,7 +426,7 @@ test('死在接水地点：从连通水体守恒抽水加速，含水层账户�
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
 });
 
-test('静待中仍缺的现场原料用尽即停；存读档复演停在同一分钟、摘要一致；再静待一次苏醒', async () => {
+test('静待中仍缺的现场原料用尽即停；存读档复演停在同一分钟、摘要一致；再静待到苏醒', async () => {
   // 数据副本：快照间隔调到极大，只留开局那一张。一次静待的日志远超常规间隔，否则快照落在静待之后，读档根本不重跑它。
   const saveRoot = testTempRoot('reshape-replay-'); ROOTS.push(saveRoot);
   const sparse = (raw) => { raw.tableDocs.saveLayout.rows.find((r) => r.key === 'snapshotEveryEvents').value = Number.MAX_SAFE_INTEGER; };
@@ -423,24 +438,31 @@ test('静待中仍缺的现场原料用尽即停；存读档复演停在同一�
   const since = g.state.clock.minute;
   const [water, dry] = progress(g, me).parts.map((p) => p.need);
   const logged = g.logBook.entries.length;
-  const r = awaitReshape(g);
-  assert.equal(r.ok, true, JSON.stringify(r));
+  // 分段静待到「提前停」的那一段：用尽现场原料时这一段比距下一个日界的分钟数短。
+  let r;
+  let toBoundary;
+  do {
+    toBoundary = DAY - (g.state.clock.minute % DAY);
+    r = awaitReshape(g);
+    assert.equal(r.ok, true, JSON.stringify(r));
+  } while (r.advancedMinutes === toBoundary && dead(g, me));
+  assert.ok(r.advancedMinutes < toBoundary, '这一段是被断料打断的，不是走满到日界');
   assert.equal(dead(g, me), true, '断料时还没聚够');
-  assert.ok(r.advancedMinutes > 0 && r.advancedMinutes < Math.max(water / STOCK.water, dry / STOCK.dry) * DAY);
+  assert.ok(g.state.clock.minute - since > 0 && g.state.clock.minute - since < Math.max(water / STOCK.water, dry / STOCK.dry) * DAY);
   assert.ok(progress(g, me).parts[1].have < dry);
-  assert.equal((since + r.advancedMinutes) % TICK, 0, '断料发生在结算那一拍');
+  assert.equal(g.state.clock.minute % TICK, 0, '断料发生在结算那一拍');
   const saved = g.save(0);
   assert.ok(saved.snapshotIndex.at(-1).atEntry <= logged, '前提：读档从静待之前的快照起复演');
   const back = replayRaw(sparse, saveRoot, 0);
   assert.equal(back.state.clock.minute, g.state.clock.minute);
   assert.equal(back.saveDigest, saved.saveDigest);
   assert.deepEqual(back.state.reshape, g.state.reshape);
-  assert.equal(awaitReshape(g).ok, true);
+  awaitAll(g, me);
   assert.equal(dead(g, me), false, '已经断过的料不再打断');
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
 });
 
-test('已聚满那部分的现场料没了不打断：干料聚满后口粮被人拿走，照样一次静待到苏醒', async () => {
+test('已聚满那部分的现场料没了不打断：干料聚满后口粮被人拿走，照样静待到苏醒', async () => {
   const root = testTempRoot('reshape-full-'); ROOTS.push(root);
   // 数据副本：干物质天然聚拢调快，让干料远早于水聚满。
   const g = bootRaw((raw) => { raw.tableDocs.reshape.rows.find((r) => r.key === 'ambientGramsPerDay').value = { water: AMBIENT.water, dry: AMBIENT.dry * 40 }; }, root);
@@ -465,10 +487,10 @@ test('已聚满那部分的现场料没了不打断：干料聚满后口粮被�
   const other = [...g.engine.bake.residents.homeOf.keys()].find((id) => move(g, id, WELL)
     && startActivity(g.engine, g.state, { effects: [{ op: 'stow', actor: id, account: oats[0].account, qty: oats[0].balance, direction: 'stowdir_pick' }, { op: 'time', minutes: TICK - 7 }] }, id).ok);
   assert.ok(other, '前提：有另一个活人能到场动手');
-  const r = awaitReshape(g);
-  assert.equal(r.ok, true, JSON.stringify(r));
+  const steps = awaitAll(g, me);
   assert.equal(accountsOfZone(g, WELL).length, 0, '前提：口粮确实被拿走了');
   assert.equal(dead(g, me), false);
+  assert.ok(steps.slice(0, -1).every((x) => x.minutes === x.toBoundary), '没有被打断：除最后一段（停在苏醒那一拍）外，每段都走满到日界');
 });
 
 test('accessStock 指不到地点即报错，不当成没接水', () => {
