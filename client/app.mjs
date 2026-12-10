@@ -496,6 +496,13 @@ export async function mount(caps) {
               record(a.act, reply);
               const view = await refresh();
               if (reply.code === STALE) { setNotice('stale'); return; }
+              // 服务端说是中途被打断（现场有变）且事还没完：交回给玩家，不续发。提示放在最后一次重画之后，免得被它清掉。
+              if (a.resumable === true && reply.stoppedByWatch === true && view?.menu?.some((/** @type {any} */ m) => m.actionId === a.actionId)) {
+                looping.delete(a.actionId);
+                await refresh();
+                setNotice('interrupted');
+                return;
+              }
               // 续：还在跑（动作还在菜单里）、这一段确实推进了（没推进就停，防空转）、没被点停止。
               const again = a.resumable === true && reply.result === RESULT_OK && reply.advancedMinutes > 0 && looping.has(a.actionId)
                 && Array.isArray(view?.menu) && view.menu.some((/** @type {any} */ m) => m.actionId === a.actionId);

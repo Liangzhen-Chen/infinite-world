@@ -2,6 +2,7 @@
 // 落位勘误（主会话裁定，S1-3 接口草案 §1 kernel 落位 A）：卷二 kernel/transport/router-caps.mjs、reply-channel.mjs → rules/transport/router-caps.mjs（kernel 15/15）。
 // 阶段性缺环（裁定 Q4）：outputGate（第 3–5 环）未迁回，postReply 直接经本文件的 send 发 ReplyResult（无文字，不需筛查）；迁回时 postReply 改交 onReply 订阅者，入口文件不动。
 // 句柄表与 responseId 计数都是 createRouterCaps 的闭包局部，不放模块顶层。
+// 串行：同一个 router（一个宿主会话）上的各路由，读完请求体后排一条队，前一个处理函数（连同它返回的 Promise）结束才起下一个——处理函数读写共享的当前世界，不许交错。读体在队外，慢请求体不堵别人。
 // 合同（contract，可选，requestCap.on 的第三参数）：每次请求调用两次（读体前一次，只取读体上限；读完体后一次，回包与入口处理按换局后的这一局），从当前这一局取 {wire, maxBodyBytes}；有合同的路由，请求体读流时按字节数限长（超限 E-SAVE-IMPORT-SIZE），
 // 回应发出前按 schema:reply-result-v1 核一遍（不合 E-WIRE-ENVELOPE，坏内容不发出）。不传合同的路由（测试探针）不核、不限长。
 
@@ -146,6 +147,14 @@ export function createRouterCaps(router) {
   let responseId = 0;
   const R = T.code_enum.reply_result;
   const BODY = T.code_enum.wire_body;
+  /** 队尾：只增长的一条 Promise 链；前一个失败不拖累后一个。 @type {Promise<unknown>} */
+  let tail = Promise.resolve();
+  /** @param {() => Promise<void>} task @returns {Promise<void>} */
+  const inTurn = (task) => {
+    const done = tail.then(task);
+    tail = done.catch(() => undefined);
+    return done;
+  };
 
   /** 句柄还在待回应表里才返回其项（不取出）；已用过或不认识 E-WIRE-REPLY。 @param {ReplyHandle} reply */
   const peek = (reply) => {
@@ -196,7 +205,6 @@ export function createRouterCaps(router) {
       let raw;
       try {
         raw = await readBody(req, early === null ? undefined : early.maxBodyBytes);
-        entry.contract = contractOf === undefined ? null : contractOf();
       } catch (e) {
         if (!(e instanceof KernelError) || e.code !== SIZE_CODE) throw e;
         // 读体阶段超限：流已停读；响应带 Connection: close，发完即关连接，不等客户端发完。
@@ -204,7 +212,11 @@ export function createRouterCaps(router) {
         postReply(reply, { result: R.rejected, code: e.code });
         return;
       }
-      await handler(raw, reply);
+      // 合同在轮到自己时才重取：排队期间前一个请求可能换了一局。
+      await inTurn(async () => {
+        entry.contract = contractOf === undefined ? null : contractOf();
+        await handler(raw, reply);
+      });
     } catch (e) {
       if (pending.has(reply)) postReply(reply, failed(e));
       else if (codeOf(e) !== null) reportError(e);
