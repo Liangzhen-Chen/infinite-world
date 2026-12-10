@@ -21,7 +21,7 @@ import { controlledByPlayer, controlledEntities } from '../social/control.mjs';
 import { placeChainOf, inPlace } from '../place/zone.mjs';
 import { withinSettlement } from '../travel/trip.mjs';
 import { nowOf } from '../time_env/env.mjs';
-import { LEDGER, accountsOf, isSpendable, parseAccount, physicalItemOf, liquidStockOf, lotSpot, takeableMaterials, FAM as LEDGER_FAM } from '../economy/ledger.mjs';
+import { LEDGER, accountsOf, balance, isSpendable, parseAccount, physicalItemOf, liquidStockOf, lotSpot, takeableMaterials, FAM as LEDGER_FAM } from '../economy/ledger.mjs';
 import { accessible, drawablePoint, drawnAt } from '../place/resource-field.mjs';
 import { ingestFor, ingestStockFor } from '../status/ingest.mjs';
 import { othersWithinReach, mayTakeFrom } from '../place/reach.mjs';
@@ -136,8 +136,8 @@ const SLOT_KINDS = Object.freeze({
     },
     offer(engine, state, row, slot, actor) {
       const ids = candidatesOf(engine, state, row.id, slot.name, actor);
-      // 自己账户的候选线上只给资源代号（账户串、批次键不上线）；别的指向候选本身就是代号。
-      return { candidates: Object.hasOwn(slot, OWN_ACCOUNT) ? ids.map((id) => parseAccount(engine, id).resource) : ids };
+      // 自己账户的候选线上只给资源代号（账户串、批次键不上线）；别的指向候选本身就是代号。ids 是同一份候选的原值，菜单的旁注与默认量接着用它，不再筛一遍。
+      return { candidates: Object.hasOwn(slot, OWN_ACCOUNT) ? ids.map((id) => parseAccount(engine, id).resource) : ids, ids };
     },
     pick(engine, state, row, slot, v, actor) {
       const ids = candidatesOf(engine, state, row.id, slot.name, actor);
@@ -650,18 +650,21 @@ function affordances(engine, state, actor) {
     const row = cat.rows.get(id);
     const slots = {};
     const numbers = {};
+    /** @type {Record<string, string[]>} 槽 → 候选原值（自己账户槽是账户串），与 slots 逐项对应、不上线 */
+    const ids = {};
     let ok = true;
     for (const s of row.slots) {
       const offered = SLOT_KINDS[s.kind].offer(engine, state, row, s, actor);
       if (offered.range) numbers[s.name] = offered.range;
       if (offered.candidates) {
         slots[s.name] = Object.freeze(offered.candidates);
+        ids[s.name] = offered.ids;
         if (s.required && offered.candidates.length === 0) ok = false;
       }
     }
     const cascade = cascadeOf(engine, state, row, slots, actor);
-    const notes = ok ? notesOf(engine, state, row, actor) : null;
-    const suggest = ok ? suggestOf(engine, state, row, actor) : null;
+    const notes = ok ? notesOf(engine, state, row, actor, ids) : null;
+    const suggest = ok ? suggestOf(engine, state, row, actor, ids) : null;
     if (ok) out.push(Object.freeze({ act: id, actionId: actionIdOf(row), group: row.group, slots: Object.freeze(slots), numbers: Object.freeze(numbers), ...(cascade === null ? {} : { cascade }), ...(notes === null ? {} : { notes }), ...(suggest === null ? {} : { suggest }), ...(row.resumable === true ? { resumable: true } : {}) }));
   }
   return Object.freeze(out);
@@ -669,12 +672,12 @@ function affordances(engine, state, actor) {
 
 /**
  * 候选的旁注（李白 12-06 批；同名的多批货、多件器物在下拉里分不清；想要的货太多要把手边的排前面）：与槽的线上候选逐项对应。
- * 自己账户槽：该批的件数 qty 与逐件物的耐久 durability（没磨过或不是逐件物为 null）。资源词表槽（候选是资源代号）：qty 是本人名下这种资源的总件数，durability 恒 null，pin = 'held'（本人名下有）、
+ * 自己账户槽：该批的件数 qty（按账户串里的持有人读余额，家户的、无主的批次照实给）与逐件物的耐久 durability（没磨过或不是逐件物为 null）。资源词表槽（候选是资源代号）：qty 是本人名下这种资源的总件数，durability 恒 null，pin = 'held'（本人名下有）、
  * 'offered'（此地有人挂着拿它换东西的单）或 null；服务端候选仍然全开（不限议价），pin 只供界面排序与分组，不参与任何判定。界面只给重名的几项加注、把 pin 的置前。
- * @param {{id: string, slots: ReadonlyArray<{name: string}>}} row @param {string | null} actor
+ * @param {{id: string, slots: ReadonlyArray<{name: string}>}} row @param {string | null} actor @param {Record<string, string[]>} ids 本次菜单各槽的候选原值
  * @returns {Record<string, Array<{qty: string, durability: number | null, pin?: string | null}>> | null}
  */
-function notesOf(engine, state, row, actor) {
+function notesOf(engine, state, row, actor, ids) {
   /** @type {Record<string, Array<{qty: string, durability: number | null, pin?: string | null}>>} */
   const out = {};
   const prefix = String(Object(ruleValue(engine.docData, LEDGER, 'account')).instanceLotPrefix);
@@ -682,16 +685,16 @@ function notesOf(engine, state, row, actor) {
     if (actor === null) continue;
     const mine = accountsOf(engine, state, actor);
     if (Object.hasOwn(s, OWN_ACCOUNT)) {
-      out[s.name] = candidatesOf(engine, state, row.id, s.name, actor).map((account) => {
+      out[s.name] = ids[s.name].map((account) => {
         const { key } = parseAccount(engine, account);
         const instance = key.startsWith(prefix) ? key.slice(prefix.length) : null;
         const durability = instance === null ? null : dimOrNull(engine, state, kindOfEntity(engine, state, instance), instance, 'durability')?.value;
-        return { qty: String(mine.find((a) => a.account === account)?.balance ?? 0n), durability: typeof durability === 'number' ? durability : null };
+        return { qty: String(balance(engine, state, account)), durability: typeof durability === 'number' ? durability : null };
       });
     } else if (Object.hasOwn(s, VOCAB) && s[VOCAB] === RESOURCE_FAMILY) {
       const held = new Set(mine.filter((a) => a.balance > 0n).map((a) => a.resource));
       const offered = new Set((offersInView(engine, state, actor) ?? []).filter((o) => !o.mine).map((o) => o.give.resource));
-      out[s.name] = candidatesOf(engine, state, row.id, s.name, actor).map((resource) => ({
+      out[s.name] = ids[s.name].map((resource) => ({
         qty: String(mine.filter((a) => a.resource === resource).reduce((n, a) => n + a.balance, 0n)), durability: null, pin: held.has(resource) ? 'held' : offered.has(resource) ? 'offered' : null,
       }));
     }
@@ -703,18 +706,18 @@ function notesOf(engine, state, row, actor) {
  * 默认量（李白 12-06 批 B2）：数值槽声明了 suggest 时，按所依赖的 code 槽的每个候选给一个合理的一次量（物品与存量的「一餐」「一饮」：身体吸收得了的、胃装得下的、现有的取最少，
  * 压得最重的需要优先；ingest.mjs#servingFor，与居民自己拿主意用的同一份），界面据所选候选预填。给不出（不对任何需要有用、人不在场）的为 null，界面退回槽的下限。
  * 依赖一个自己账户槽：每个候选一项；依赖（地点表槽，存量表槽）：每个地点候选 × 存量候选。值总是整数矩阵 values[第一个槽的候选下标][第二个槽的候选下标 | 0]。
- * @param {{id: string, slots: ReadonlyArray<{name: string, suggest?: {kind: string, from: readonly string[]}}>}} row @param {string | null} actor
+ * @param {{id: string, slots: ReadonlyArray<{name: string, suggest?: {kind: string, from: readonly string[]}}>}} row @param {string | null} actor @param {Record<string, string[]>} ids 本次菜单各槽的候选原值
  * @returns {Record<string, {by: string[], values: Array<Array<number | null>>}> | null}
  */
-function suggestOf(engine, state, row, actor) {
+function suggestOf(engine, state, row, actor, ids) {
   if (actor === null) return null;
   /** @type {Record<string, {by: string[], values: Array<Array<number | null>>}>} */
   const out = {};
   for (const s of row.slots) {
     if (s.suggest === undefined) continue;
+    if (s.suggest.from.some((/** @type {string} */ n) => ids[n] === undefined)) throw new KernelError('E-ACT-ROW', {}, `${row.id}.${s.name}: suggest.from names a slot the action offers no candidates for`);
     const deps = s.suggest.from.map((/** @type {string} */ n) => row.slots.find((x) => x.name === n));
-    if (deps.some((/** @type {unknown} */ d) => d === undefined)) throw new KernelError('E-ACT-ROW', {}, `${row.id}.${s.name}: suggest.from names a slot the action does not have`);
-    const lists = deps.map((/** @type {{name: string}} */ d) => candidatesOf(engine, state, row.id, d.name, actor));
+    const lists = s.suggest.from.map((/** @type {string} */ n) => ids[n]);
     const courses = needCourses(engine, state, actor, clockMinute(engine, state)).filter((c) => c.s > 0n).sort((a, b) => (a.s > b.s ? -1 : a.s < b.s ? 1 : 0));
     const first = (/** @type {(c: (typeof courses)[number]) => {effect: Record<string, unknown>} | null} */ serve) => {
       for (const c of courses) {
