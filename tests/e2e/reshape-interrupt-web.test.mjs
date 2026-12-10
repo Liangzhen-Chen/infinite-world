@@ -55,8 +55,15 @@ test('静待重塑中途现场断料：页面停止续发并提示，再点才�
   await act('act_walk', { place: WELL });
   for (let i = 0; view.self.reshape === null; i++) {
     assert.ok(i < MAX_DAYS, '不吃不喝应当身毁');
-    await act('act_wait', {}, { minutes: entryOf(view, 'act_wait').numbers.minutes.max });
+    const wait = entryOf(view, 'act_wait');
+    assert.ok(wait, '活着时有等待');
+    const reply = await post({ payload: 'act', act: 'act_wait', actionId: wait.actionId, stateSeq: view.stateSeq, targets: {}, slots: {}, numbers: { minutes: wait.numbers.minutes.max } });
+    // 身毁那一次等待：到期前人没了，回应按引擎语义是 E-ACT-CAPACITY。
+    assert.ok(reply.result === 'ok' || reply.code === 'E-ACT-CAPACITY', JSON.stringify(reply));
+    view = await V();
   }
+  assert.notEqual(view.self.reshape, null, '前提：已经身毁、正在重塑');
+  assert.equal(entryOf(view, 'act_wait'), undefined, '前提：身毁后没有等待');
 
   browser = await chromium.launch({ channel: process.env.IF_BROWSER_CHANNEL || 'chrome' });
   const page = await browser.newPage();
