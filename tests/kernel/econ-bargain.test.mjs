@@ -248,14 +248,18 @@ test('7 让步：开口 A = 自己最近的卖价、底价 L = 保留价；t = m
   ok(sold);
   ok(rule(g, acceptOffer, { offer: sold.out.id, from: acct(g, avatar, COIN) }));
   ok(rule(g, postOffer, { from: acct(g, avatar, RATION), qty: 5, wantTo: acct(g, avatar, COIN), wantQty: 10 }));
-  const bid = rule(g, postOffer, { from: acct(g, avatar, COIN), qty: 1, wantTo: acct(g, avatar, RATION), wantQty: 5 });
-  ok(bid);
   const at = now(g);
+  // 每条公式探针各用一张新挂的求购单（各自一串），探完连单带还价一起撤掉：不让前一条探针说过的话（lastSaid）挡住后一条。
+  /** 化身新挂一张 1 枚求 5 件（接不下）。 */
+  const freshBid = () => { const b = rule(g, postOffer, { from: acct(g, avatar, COIN), qty: 1, wantTo: acct(g, avatar, RATION), wantQty: 5 }); ok(b); return b.out; };
   const talk = (press, horizon) => {
+    const bid = freshBid();
     const out = haggle(g.engine, g.state, npc, at, { courses: needCourses(g.engine, g.state, npc, at), unmet: [], lacks: [], known: {}, pace: { press, horizon }, hand: () => atHand(g.engine, g.state, npc), sellAt: zoneOf(g, npc) }, []);
     assert.ok(out.waiting, '一口价接不下，开口还价');
+    assert.equal(out.waiting.replyTo, bid.id, '还的是这条探针新挂的单');
     const price = Number(out.waiting.want.qty);
     ok(rule(g, cancelOffer, { offer: out.waiting.id, by: npc }));
+    ok(rule(g, cancelOffer, { offer: bid.id, by: avatar }));
     return price;
   };
   assert.equal(talk(0n, null), 20, '不急、没时限：开在自己最近的卖价');
@@ -263,6 +267,7 @@ test('7 让步：开口 A = 自己最近的卖价、底价 L = 保留价；t = m
   assert.equal(talk(0n, at), 10, '必须走开的时刻已到：最后价 = 底价');
   assert.equal(talk(one / 4n, null), 18, '迫切度四分之一：A − (A − L) × ¼ = 20 − 2.5，卖方往上取整为 18');
   // 对方还了 12（在底价 10 以内）：居民听到时自己开价若已让不动就接，让得动就再还一句、只朝对方挪。
+  freshBid();
   const out = haggle(g.engine, g.state, npc, at, { courses: needCourses(g.engine, g.state, npc, at), unmet: [], lacks: [], known: {}, pace: { press: 0n, horizon: null }, hand: () => atHand(g.engine, g.state, npc), sellAt: zoneOf(g, npc) }, []);
   const first = out.waiting;
   ok(g.act({ act: 'act_offer_counter', targets: { offer: first.id, goods: COIN }, numbers: { qty: 12, wantQty: 5 } }));
@@ -287,11 +292,13 @@ test('8 不对正在跟别人谈的人开口（inTalk）：同一张求购单，
   grant(g, two, RATION, 20);
   grant(g, two, COIN, 20);
   grant(g, two, 'res_salt', saltCushion(g, two));
-  const bid = rule(g, postOffer, { from: acct(g, avatar, COIN), qty: 1, wantTo: acct(g, avatar, RATION), wantQty: 5 });
+  // 1 枚求 10 件（同 Q1-1 用例 5 ①的件数）：先断言这张单对 two 是一口价接不下的（maySell 为假），开谈才是还价而不是直接成交。
+  const bid = rule(g, postOffer, { from: acct(g, avatar, COIN), qty: 1, wantTo: acct(g, avatar, RATION), wantQty: 10 });
   ok(bid);
-  const first = rule(g, counterOffer, { offer: bid.out.id, from: acct(g, npc, RATION), qty: 5, wantTo: acct(g, npc, COIN), wantQty: 20 });
-  ok(first);
   const at = now(g);
+  assert.equal(maySell(g.engine, g.state, two, bid.out, new Map([[RATION, -10n]]), needCourses(g.engine, g.state, two, at), at), false, '前提：这张单对 two 一口价接不下');
+  const first = rule(g, counterOffer, { offer: bid.out.id, from: acct(g, npc, RATION), qty: 10, wantTo: acct(g, npc, COIN), wantQty: 20 });
+  ok(first);
   const ctx = () => ({ courses: needCourses(g.engine, g.state, two, at), unmet: [], lacks: [], known: {}, pace: { press: 0n, horizon: null }, hand: () => atHand(g.engine, g.state, two), sellAt: place });
   const busy = haggle(g.engine, g.state, two, at, ctx(), []);
   assert.equal(busy.waiting, null, '化身正跟别人谈，不去插嘴');
@@ -370,18 +377,24 @@ test('12 没见过价的卖方（李白 12-10 裁定 3）：一口价守 buyBack
   const at = now(g);
   const courses = needCourses(g.engine, g.state, npc, at);
   assert.equal(maySell(g.engine, g.state, npc, bid.out, new Map([[RATION, -10n]]), courses, at), false, '一口价：1 枚不卖（守 buyBack）');
+  ok(rule(g, cancelOffer, { offer: bid.out.id, by: avatar }));
+  // 每条探针各用一张新挂的同样的求购单（各自一串），探完连单带还价撤掉，不让前一条说过的话（lastSaid）挡住后一条。
   const talk = (press) => {
+    const fresh = rule(g, postOffer, { from: acct(g, avatar, COIN), qty: 1, wantTo: acct(g, avatar, RATION), wantQty: 10 });
+    ok(fresh);
     const out = haggle(g.engine, g.state, npc, at, { courses, unmet: [], lacks: [], known: {}, pace: { press, horizon: null }, hand: () => atHand(g.engine, g.state, npc), sellAt: zoneOf(g, npc) }, []);
     assert.ok(out.waiting, '一口价接不下，开口还价');
+    assert.equal(out.waiting.replyTo, fresh.out.id, '还的是这条探针新挂的单');
     const price = Number(out.waiting.want.qty);
     ok(rule(g, cancelOffer, { offer: out.waiting.id, by: npc }));
+    ok(rule(g, cancelOffer, { offer: fresh.out.id, by: avatar }));
     return price;
   };
   const calm = talk(0n);
   assert.ok(calm > 1, `不急时开在 buyBack（${calm}）`);
-  // 撤回过的那句算本人上一句（lastSaid）：再开口只能更低，正合本条要看的「越急越低」。
-  const half = talk(one / 2n);
-  assert.ok(half < calm && half >= 1, `迫切度一半：开价朝 max(耗材价, 1) 让了（${calm} → ${half}）`);
+  // 迫切度满格：开价直接到议价底价 max(耗材价, 1)，比不急时低（没见过价，底价不是 buyBack）。
+  const urgent = talk(one);
+  assert.ok(urgent < calm && urgent >= 1, `越急开得越低：开价朝 max(耗材价, 1) 让了（${calm} → ${urgent}）`);
 });
 
 test('13 器物的买回价与缺件同口径（李白 12-10 裁定 1）：n = max(现有件数, ⌈安全边际天数⌉)，一口价不低于 min(W, ⌈W × 件数 ÷ n⌉)', async () => {
@@ -448,7 +461,10 @@ test('15 不致死的货按买方同口径分钱（李白 12-10 裁定 1）：�
   assert.ok(w >= 2, `前提：居民钱包够鼓（${w}）`);
   assert.equal(priceBeliefs(g.engine, g.state, npc, SALT, COIN, at).trades.length + priceBeliefs(g.engine, g.state, npc, SALT, COIN, at).asks.length, 0, '前提：没见过盐价');
   grant(g, avatar, COIN, w);
-  const bid = rule(g, postOffer, { from: acct(g, avatar, COIN), qty: w - 1, wantTo: acct(g, avatar, SALT), wantQty: k });
+  // 化身收盐的账户另开一个散货批次（他身上原本没有盐）。
+  let saltTo = '';
+  ok(runTransaction(g.engine, g.state, (tx) => { saltTo = openAccount(g.engine, g.state, avatar, { kind: SALT }, 'purpose_general', tx); }));
+  const bid = rule(g, postOffer, { from: acct(g, avatar, COIN), qty: w - 1, wantTo: saltTo, wantQty: k });
   ok(bid);
   assert.equal(maySell(g.engine, g.state, npc, bid.out, new Map([[SALT, -BigInt(k)]]), needCourses(g.engine, g.state, npc, at), at), true,
     `出 W − 1 = ${w - 1} 枚买 ${k} 件盐即卖：不致死的货只按买方同口径分到的那份钱要价，不要整只钱包`);
