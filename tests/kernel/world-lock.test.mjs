@@ -7,7 +7,15 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { createRouterCaps } from '../../server-plugin/rules/transport/router-caps.mjs';
 import { express } from '../support/express.mjs';
 
-/** 两条路由挂在同一个 router 上。 */
+/** 外面能放行的 Promise。 */
+function deferred() {
+  /** @type {(v?: unknown) => void} */
+  let resolve = () => {};
+  const promise = new Promise((r) => { resolve = r; });
+  return { promise, resolve };
+}
+
+/** 几条路由挂在同一个 router 上。 */
 async function host(/** @type {Record<string, (raw: unknown, reply: object, caps: any) => unknown>} */ routes, /** @type {() => any} */ contract) {
   const router = express.Router();
   const caps = createRouterCaps(router);
@@ -24,8 +32,8 @@ async function host(/** @type {Record<string, (raw: unknown, reply: object, caps
 test('前一个处理函数没结束，别的路由的处理函数不起；抛错也不堵队；排队的请求取轮到它时的合同', async () => {
   /** @type {string[]} */
   const log = [];
-  const entered = Promise.withResolvers();
-  const gate = Promise.withResolvers();
+  const entered = deferred();
+  const gate = deferred();
   const wire = { enums: { reply_result: ['ok', 'rejected', 'error', 'received'] }, exportFormat: '', schemas: { 'reply-result-v1': { type: 'struct', fields: { result: { type: 'enum', vocab: 'reply_result' }, code: { type: 'string', maxLength: 48 } }, required: ['result'] } } };
   let world = 'old';
   /** @type {string[]} 每次取合同时看到的局 */
