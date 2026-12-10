@@ -394,16 +394,19 @@ test('10b. 到期一批的料都不够即作废：不扣料、不出货、不练
 
 test('11. 两次做工的粉并进同一户随身散货（ledger.mjs#carriedBulk，李白 12-08 Q1-1），凑得够一张比一批多的求购单并成交', () => {
   const { g, who } = mortarWorld('work-craft-bulk-', 0, 2);
-  const s = skillNow(g, who);
   const npc = neighbour(g, who);
   const coin = grant(g, npc, 'res_coin_civic', 1);
   const had = accts(g, who, FLOUR).filter((a) => lotSpot(g.engine, g.state, a.account) === null).reduce((t, a) => t + a.balance, 0);
-  ok(g.submitProposal(craftFx(who, 1)));
-  ok(g.submitProposal(craftFx(who, 1)));
-  const kept = 2000 - Math.floor(2000 * lerp(SPILL_CURVE, s));
+  // 每次做工按开工时的读数洒落（第一次练过之后读数会涨，第二次洒得少些）。
+  const each = [];
+  for (let i = 0; i < 2; i++) {
+    each.push(2000 - Math.floor(2000 * lerp(SPILL_CURVE, skillNow(g, who))));
+    ok(g.submitProposal(craftFx(who, 1)));
+  }
+  const made = each[0] + each[1];
   const carried = accts(g, who, FLOUR).filter((a) => lotSpot(g.engine, g.state, a.account) === null);
-  assert.deepEqual(carried.map((a) => a.balance), [had + kept * 2], '随身的粉只有一户（原有的加两次做成的）');
-  const want = kept + 1;
+  assert.deepEqual(carried.map((a) => a.balance), [had + made], '随身的粉只有一户（原有的加两次做成的）');
+  const want = Math.max(...each) + 1;
   let offer;
   ok(runTransaction(g.engine, g.state, (tx) => {
     const wantTo = openAccount(g.engine, g.state, npc, { kind: FLOUR }, 'purpose_general', tx);
