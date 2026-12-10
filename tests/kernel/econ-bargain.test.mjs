@@ -20,6 +20,7 @@ import { cancelOffer } from '../../server-plugin/rules/economy/offers.mjs';
 import { priceBeliefs } from '../../server-plugin/rules/social/observer.mjs';
 import { learn, ASPECT, VIA } from '../../server-plugin/rules/social/knowing.mjs';
 import { needCourses } from '../../server-plugin/rules/status/need.mjs';
+import { perceivedAt8 } from '../../server-plugin/rules/status/urge.mjs';
 import { zoneAt } from '../../server-plugin/rules/place/zone.mjs';
 import { residentsOf } from '../../server-plugin/rules/gen/residents.mjs';
 import { siteOf } from '../../server-plugin/rules/gen/materialize.mjs';
@@ -358,9 +359,14 @@ test('11 等答话与摆出来的单分开：居民开口还价、站着等答�
   ok(rule(g, acceptOffer, { offer: sold.out.id, from: acct(g, avatar, COIN) }));
   ok(rule(g, postOffer, { from: acct(g, avatar, COIN), qty: 1, wantTo: acct(g, avatar, RATION), wantQty: 5 }));
   const at = now(g);
+  // 前提断言（不满足即红，不空跑）：居民此刻手上没在忙、一条需要都没感觉到（出来挣钱，mind.mjs 的 mayEarn），站在本聚落市集上。
+  assert.equal(g.state.activities?.[npc]?.due, undefined, '前提：居民此刻没在忙');
+  const felt = needCourses(g.engine, g.state, npc, at).filter((c) => c.s > 0n && c.s >= (perceivedAt8(g.engine, g.state, npc, c.row) ?? 0n));
+  assert.deepEqual(felt.map((c) => c.row.id), [], '前提：居民此刻没感觉到任何需要，出来挣钱');
+  assert.equal(zoneOf(g, npc), market, '前提：居民站在市集上');
   decide(g.engine, g.state, npc, at);
   const waiting = offers(g).find((o) => o.maker === npc && o.replyTo !== null && o.status === 'open');
-  if (waiting === undefined) return; // 居民这一刻有感觉到的需要、不出来挣钱即不开口；那一回不在等答话，与本条无关。
+  assert.ok(waiting, '居民对接不下的求购单开口还价，站着等答话（被测路径确实走到）');
   const short = offers(g).filter((o) => o.maker === npc && o.replyTo === null && o.status === 'open' && o.expiresAtMinute !== null && o.expiresAtMinute <= Number(waiting.expiresAtMinute) + 1);
   assert.deepEqual(short.map((o) => o.id), [], '等答话那一回没有挂出跟着等答话到期的短单');
 });
