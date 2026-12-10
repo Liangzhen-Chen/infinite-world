@@ -353,16 +353,19 @@ test('10. 到期少了料按手上实有的做最多的批数（开工须全额�
   const flour = sumOf(g, who, FLOUR);
   const from = rustedStored(g.engine, g.state, who, SKILL);
   ok(startActivity(g.engine, g.state, { actor: who, effects: [craftFx(who, 4).effects[0]] }, who));
-  // 途中别人拿走 5000 件（开工给的那户 8000 件里），手边剩多少按同一口径数，能做几批手算。
-  const mine = accts(g, who, OATS).find((a) => a.balance >= 5000);
-  assert.ok(mine !== undefined, '前提：有一批够 5000 件');
+  // 途中别人把手边（本人及本户，与取料同一口径）的燕麦拿走到只剩 3000 件：够 1 批（每批 2000）不够 2 批。
   ok(runTransaction(g.engine, g.state, (tx) => {
     const to = openAccount(g.engine, g.state, npc, { kind: OATS }, 'purpose_general', tx);
-    post(g.engine, g.state, { legs: [{ account: mine.account, delta: -5000 }, { account: to, delta: 5000 }], reason: 'verb_stow' }, tx);
+    let extra = BigInt(oatsAtHand(g, who) - 3000);
+    for (const a of reachable(g.engine, g.state, who).filter((x) => x.item === 'item_oats')) {
+      const q = a.balance < extra ? a.balance : extra;
+      if (q > 0n) post(g.engine, g.state, { legs: [{ account: a.account, delta: -q }, { account: to, delta: q }], reason: 'verb_stow' }, tx);
+      extra -= q;
+    }
   }));
   const left = oatsAtHand(g, who);
-  const n = Math.min(4, Math.floor(left / 2000));
-  assert.ok(n >= 1 && n < 4, `前提：剩 ${left} 件，够做的批数 ${n} 在 1 到 3 之间`);
+  assert.equal(left, 3000, '前提：手边剩 3000 件');
+  const n = 1;
   ok(g.advance(g.state.activities[who].due - clockMinute(g.engine, g.state)));
   assert.equal(left - oatsAtHand(g, who), 2000 * n, '只扣做得成的批数的料');
   assert.equal(sumOf(g, who, FLOUR) - flour, 2000 * n, '出这几批的粉');
@@ -394,11 +397,12 @@ test('11. 两次做工的粉并进同一户随身散货（ledger.mjs#carriedBulk
   const s = skillNow(g, who);
   const npc = neighbour(g, who);
   const coin = grant(g, npc, 'res_coin_civic', 1);
+  const had = accts(g, who, FLOUR).filter((a) => lotSpot(g.engine, g.state, a.account) === null).reduce((t, a) => t + a.balance, 0);
   ok(g.submitProposal(craftFx(who, 1)));
   ok(g.submitProposal(craftFx(who, 1)));
   const kept = 2000 - Math.floor(2000 * lerp(SPILL_CURVE, s));
   const carried = accts(g, who, FLOUR).filter((a) => lotSpot(g.engine, g.state, a.account) === null);
-  assert.deepEqual(carried.map((a) => a.balance), [kept * 2], '随身的粉只有一户');
+  assert.deepEqual(carried.map((a) => a.balance), [had + kept * 2], '随身的粉只有一户（原有的加两次做成的）');
   const want = kept + 1;
   let offer;
   ok(runTransaction(g.engine, g.state, (tx) => {

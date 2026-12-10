@@ -684,7 +684,8 @@ function notesOf(engine, state, row, actor, ids) {
   const prefix = String(Object(ruleValue(engine.docData, LEDGER, 'account')).instanceLotPrefix);
   for (const s of row.slots) {
     if (actor === null) continue;
-    if (Object.hasOwn(s, TABLE_ROW) && ids[s.name].some((id) => engine.registry.kindOfLoaded(id) === 'recipe')) {
+    // 数据表槽装配后存成 table 键（见上 load）。
+    if (Object.hasOwn(s, 'table') && ids[s.name] !== undefined && ids[s.name].some((id) => engine.registry.kindOfLoaded(id) === 'recipe')) {
       out[s.name] = ids[s.name].map((recipe) => (engine.registry.kindOfLoaded(recipe) === 'recipe' ? craftHint(engine, state, actor, recipe) : null));
       continue;
     }
