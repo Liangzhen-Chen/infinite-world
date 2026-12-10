@@ -105,16 +105,18 @@ function writeBook(engine, state, book, changed, tx) {
   // 账簿里的行只经本函数整行替换、从不原地改，没动过的行照原对象写回；只复制交回给调用方的这一张。
   const copy = (/** @type {Offer} */ o) => ({ ...o, give: { ...o.give }, want: { ...o.want } });
   writePath(state, engine.P.tradeOffers(), { next: replaced ? book.next : book.next + 1, offers: all.filter((o) => o.status === STATUS.open).map((o) => (o.id === patch.id ? copy(o) : o)) }, tx);
-  // 还价收场即清（李白 12-10）：一串的头一张已终结、串里也没有还作数的话，这一串的还价再没有生产读者（成交已进 tradeLog；priceBeliefs 不收还价；
-  // lastSaid / lastWords / talkStart 只读头一张还摆着或还在谈的串），不留到观测窗口才清，免得长局存档与内存膨胀。摆出来的单（头一张）照旧留满观测窗口。
+  // 还价收场即清（李白 12-10）：一串的头一张已终结、串里也没有还作数的话，这一串没谈成的还价（过期、被还掉、撤回）再没有生产读者（priceBeliefs 不收还价；
+  // lastSaid / lastWords / talkStart 只读头一张还摆着或还在谈的串），不留到观测窗口才清，免得长局存档与内存膨胀。
+  // 谈成了的那句（filled）是成交凭据（与 tradeLog 的成交一一对应），同摆出来的单（头一张）一样留满观测窗口。
   const alive = new Set(all.filter((o) => o.status === STATUS.open).map((o) => o.thread ?? o.id));
-  const over = (/** @type {Offer} */ o) => !alive.has(o.thread ?? o.id);
+  const over = (/** @type {Offer} */ o) => o.status !== STATUS.filled && !alive.has(o.thread ?? o.id);
   for (const o of all) {
     if (o.status !== STATUS.open && Number(o.closedAtMinute) > from && !(o.replyTo !== null && over(o))) writePath(state, engine.P.tradeOffersClosed(o.id), copy(o), tx);
   }
-  const ended = new Set(all.filter((o) => o.status !== STATUS.open && over(o)).map((o) => o.thread ?? o.id));
+  const ended = new Set(all.filter((o) => o.status !== STATUS.open && !alive.has(o.thread ?? o.id)).map((o) => o.thread ?? o.id));
   for (const thread of ended) {
     for (const id of [...(threadIndex(engine, state).ids.get(thread) ?? [])]) {
+      if (Object(readPath(state, engine.P.tradeOffersClosed(id))).status === STATUS.filled) continue;
       const path = engine.P.tradeOffersClosed(id);
       deleteMatch(engine, state, path.pattern, path.segs, tx);
     }

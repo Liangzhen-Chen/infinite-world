@@ -922,7 +922,11 @@ export function haggle(engine, state, id, at, h, events) {
 function opening(engine, state, id, at, h) {
   const spot = whereOf(engine, state, id)?.[0] ?? null;
   const { inTalk } = liveIndex(engine, state, at);
-  const free = (/** @type {Offer} */ o) => !inTalk.has(o.maker) && readPath(state, engine.P.activities_due(o.maker)) === undefined;
+  // 手上的事还没做完（活动的结束时刻晚于此刻）才算正忙；结束时刻已到、只是还没收尾的不算。
+  const free = (/** @type {Offer} */ o) => {
+    const due = readPath(state, engine.P.activities_due(o.maker));
+    return !inTalk.has(o.maker) && (due === undefined || Number(due) <= at);
+  };
   const here = openAt(engine, state, spot, at).filter((o) => o.maker !== id && (o.counterparty === null || o.counterparty === id) && free(o));
   if (here.length === 0) return [];
   if (h.unmet.length > 0 || h.lacks.length > 0) {

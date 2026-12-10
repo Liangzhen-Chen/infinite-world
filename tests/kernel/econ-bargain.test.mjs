@@ -4,12 +4,12 @@
 import { saltCushion } from '../support/alive1-world.mjs';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { init, saveSlot, loadSlot, replay_apply } from '../../server-plugin/index.mjs';
+import { init, saveSlot } from '../../server-plugin/index.mjs';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { canonical, readPath } from '../../server-plugin/kernel/storage.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
-import { openAccount, post, lotSpot, physicalItemOf } from '../../server-plugin/rules/economy/ledger.mjs';
+import { openAccount, post, lotSpot, physicalItemOf, isPiece } from '../../server-plugin/rules/economy/ledger.mjs';
 import { bufferDays8, ownedCount } from '../../server-plugin/rules/economy/surplus.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { postOffer, counterOffer, acceptOffer, turnMinutes } from '../../server-plugin/rules/economy/offers.mjs';
@@ -66,7 +66,7 @@ function residentAt(g, place) {
 /** 经开局来源给 who 记 qty 件 res（真实 post）：记进他随身已有的这种货的那一户（菜单按资源选账户，一种货只一户才不含糊），没有才开新批次；返回账户串。 */
 function grant(g, who, res, qty) {
   let account = '';
-  const carried = accountsOf(g.engine, g.state, who).find((a) => a.resource === res && lotSpot(g.engine, g.state, a.account) === null);
+  const carried = accountsOf(g.engine, g.state, who).find((a) => a.resource === res && lotSpot(g.engine, g.state, a.account) === null && !isPiece(g.engine, a.account));
   ok(runTransaction(g.engine, g.state, (tx) => {
     account = carried?.account ?? openAccount(g.engine, g.state, who, { kind: res }, 'purpose_general', tx);
     post(g.engine, g.state, { legs: [{ source: 'src_genesis', resource: res, qty }, { account, delta: qty }], reason: 'verb_grant' }, tx);
@@ -238,18 +238,24 @@ test('5 Q1-1 保留价不塌成 1：没成交史、扑空之后、外地钱，�
   assert.equal(sells(COIN, 10, 5), true, '到见过的价就卖');
 });
 
-test('6 存读档复演：居民卖单、玩家还价、居民听到即接之后存槽复演，saveDigest、要约账簿、成交与知情库逐字节一致', async () => {
-  const { g, dir, avatar, npc } = await world('bargain-6-');
-  const ask = rule(g, postOffer, { from: acct(g, npc, RATION), qty: 5, wantTo: acct(g, npc, COIN), wantQty: 99 });
-  ok(ask);
-  ok(g.submitProposal({ effects: [{ op: 'offer.counter', offer: ask.out.id, from: acct(g, avatar, COIN), qty: sumOf(g, npc, COIN), wantQty: 5 }] }));
-  ok(g.advance(turnMinutes(g.engine) + 5));
-  const saved = saveSlot(g);
-  const back = replay_apply(loadSlot(saved, { saveRoot: dir }));
-  assert.equal(back.saveDigest, saved.saveDigest);
-  assert.deepEqual(back.state.tradeOffers, g.state.tradeOffers);
-  assert.equal(canonical(back.state.knowing ?? null), canonical(g.state.knowing ?? null));
-  assert.equal(canonical(back.state), canonical(g.state));
+test('6 复演一致：同一开局、同一串动作（居民卖单、玩家还价、居民听到即接）跑两遍，saveDigest、要约账簿、成交与知情库逐字节一致', async () => {
+  // 居民的卖单经规则层挂出（不是录进存档的玩家动作），存槽复演回放不出它；所以用同一开局跑两遍比逐字节，验的是议价全程确定、可复演。
+  const once = async (tag) => {
+    const { g, avatar, npc } = await world(tag);
+    const ask = rule(g, postOffer, { from: acct(g, npc, RATION), qty: 5, wantTo: acct(g, npc, COIN), wantQty: 99 });
+    ok(ask);
+    ok(g.submitProposal({ effects: [{ op: 'offer.counter', offer: ask.out.id, from: acct(g, avatar, COIN), qty: sumOf(g, npc, COIN), wantQty: 5 }] }));
+    ok(g.advance(turnMinutes(g.engine) + 5));
+    return g;
+  };
+  const a = await once('bargain-6a-');
+  const b = await once('bargain-6b-');
+  assert.ok(tradeRecords(a.engine, a.state).length > 0, '前提：这一遍里谈成了');
+  assert.equal(saveSlot(a).saveDigest, saveSlot(b).saveDigest);
+  assert.equal(canonical(a.state.tradeOffers), canonical(b.state.tradeOffers));
+  assert.equal(canonical(a.state.tradeOffersClosed ?? null), canonical(b.state.tradeOffersClosed ?? null));
+  assert.equal(canonical(a.state.knowing ?? null), canonical(b.state.knowing ?? null));
+  assert.equal(canonical(a.state), canonical(b.state));
 });
 
 test('7 让步：开口 A = 自己最近的卖价、底价 L = 保留价；t = max(迫切度, 已谈 ÷ 可谈)，开价 A − (A − L) × t；对方不再让、已在底价以内即接', async () => {
@@ -376,11 +382,12 @@ test('12 没见过价的卖方（李白 12-10 裁定 3）：一口价守 buyBack
   const { g, avatar, npc } = await world('bargain-12-');
   const one = 100000000n;
   assert.equal(priceBeliefs(g.engine, g.state, npc, RATION, COIN, now(g)).trades.length, 0, '前提：居民没卖过口粮');
-  const bid = rule(g, postOffer, { from: acct(g, avatar, COIN), qty: 1, wantTo: acct(g, avatar, RATION), wantQty: 5 });
+  // 件数同 Q1-1 用例 5 ①（1 枚要 10 件不卖）：同一位居民、同一开局，买回价超过 1 枚。
+  const bid = rule(g, postOffer, { from: acct(g, avatar, COIN), qty: 1, wantTo: acct(g, avatar, RATION), wantQty: 10 });
   ok(bid);
   const at = now(g);
   const courses = needCourses(g.engine, g.state, npc, at);
-  assert.equal(maySell(g.engine, g.state, npc, bid.out, new Map([[RATION, -5n]]), courses, at), false, '一口价：1 枚不卖（守 buyBack）');
+  assert.equal(maySell(g.engine, g.state, npc, bid.out, new Map([[RATION, -10n]]), courses, at), false, '一口价：1 枚不卖（守 buyBack）');
   const talk = (press) => {
     const out = haggle(g.engine, g.state, npc, at, { courses, unmet: [], lacks: [], known: {}, pace: { press, horizon: null }, hand: () => atHand(g.engine, g.state, npc), sellAt: zoneOf(g, npc) }, []);
     assert.ok(out.waiting, '一口价接不下，开口还价');
@@ -407,8 +414,11 @@ test('13 器物的买回价与缺件同口径（李白 12-10 裁定 1）：n = m
   const expect = w < (w + n - 1n) / n ? w : (w + n - 1n) / n;
   assert.ok(days > held, `前提：安全边际天数（${days}）多于现有件数（${held}），旧口径 n = 现有件数会把价抬高`);
   grant(g, avatar, COIN, Number(expect) + 1);
+  // 化身收罐的账户另开一个散货批次（他手上若已有一只用着的罐，是逐件实例，不能当收货户）。
+  let potTo = '';
+  ok(runTransaction(g.engine, g.state, (tx) => { potTo = openAccount(g.engine, g.state, avatar, { kind: POT }, 'purpose_general', tx); }));
   const ask = (give) => {
-    const bid = rule(g, postOffer, { from: acct(g, avatar, COIN), qty: give, wantTo: acct(g, avatar, POT), wantQty: 1 });
+    const bid = rule(g, postOffer, { from: acct(g, avatar, COIN), qty: give, wantTo: potTo, wantQty: 1 });
     ok(bid);
     return maySell(g.engine, g.state, npc, bid.out, new Map([[POT, -1n]]), needCourses(g.engine, g.state, npc, at), at);
   };
@@ -435,7 +445,10 @@ test('15 不致死的货按买方同口径分钱（李白 12-10 裁定 1）：�
   const at = now(g);
   const salt = needCourses(g.engine, g.state, npc, at).find((c) => c.row.id === 'bneed_salt');
   assert.ok(salt, '前提：居民有盐的需要');
-  assert.equal(salt.row.lethal8, null, '前提：缺盐本身不致死（不致死的需要不动用整只钱包）');
+  // 致死：本条或它溢出链的下级有致死点（同 trade-mind.mjs#deadly 的口径）。
+  const lethal = (courses, c) => c.row.lethal8 !== null || (c.row.overflowTo !== null && c.row.overflowTo !== undefined && courses.some((x) => x.row.id === c.row.overflowTo && lethal(courses, x)));
+  const all0 = needCourses(g.engine, g.state, npc, at);
+  assert.equal(lethal(all0, salt), false, '前提：缺盐不致死、溢出下去也不致死（不致死的需要不动用整只钱包）');
   // k = 撑过本人安全边际要几件盐（与 piecesToLast 同一口径，见 alive1-world.mjs#saltCushion）。卖整整 k 件时：
   // 整只钱包口径的买回价 = min(W, ⌈W × k ÷ k⌉) = W；对称口径 = 买方按 weightedShare 分到的那份钱，不超过 W − 1（钱包里还要留给别的致死所需）。
   const k = saltCushion(g, npc);
@@ -444,7 +457,7 @@ test('15 不致死的货按买方同口径分钱（李白 12-10 裁定 1）：�
   // 口粮不是哪儿都能白取的东西（取用点出的是原料，不出口粮），于是 weightedShare 的篮子里除了盐还有它，盐只分到钱包的一部分。
   const rationItem = String(physicalItemOf(g.engine, RATION));
   const courses0 = needCourses(g.engine, g.state, npc, at);
-  assert.ok(courses0.some((c) => c.row.lethal8 !== null && pieceRelief(g.engine, g.state, npc, rationItem, c) > 0n), '前提：口粮能补居民一条致死的需要');
+  assert.ok(courses0.some((c) => lethal(courses0, c) && pieceRelief(g.engine, g.state, npc, rationItem, c) > 0n), '前提：口粮能补居民一条致死的需要（本条或溢出下去致死）');
   assert.ok(sumOf(g, npc, RATION) > 0 && homePlaceOf(g.engine, g.state, npc) !== null, '前提：居民有家、手上有口粮（记得它补什么）');
   const drawable = new Set(knownPlaces(g.engine, g.state, npc, at).flatMap((p) => drawnAt(g.engine, g.state, p).map((d) => d.product)));
   assert.equal(drawable.has(RATION), false, '前提：口粮不能白取（要花钱买）');
