@@ -9,7 +9,7 @@ import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { canonical, readPath } from '../../server-plugin/kernel/storage.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
-import { openAccount, post, lotSpot } from '../../server-plugin/rules/economy/ledger.mjs';
+import { openAccount, post, lotSpot, physicalItemOf } from '../../server-plugin/rules/economy/ledger.mjs';
 import { bufferDays8, ownedCount } from '../../server-plugin/rules/economy/surplus.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { postOffer, counterOffer, acceptOffer, turnMinutes } from '../../server-plugin/rules/economy/offers.mjs';
@@ -18,7 +18,9 @@ import { nextDecisionAt, decide } from '../../server-plugin/rules/act/mind.mjs';
 import { marketOf } from '../../server-plugin/rules/economy/surplus.mjs';
 import { atHand } from '../../server-plugin/rules/place/reach.mjs';
 import { cancelOffer } from '../../server-plugin/rules/economy/offers.mjs';
-import { priceBeliefs } from '../../server-plugin/rules/social/observer.mjs';
+import { priceBeliefs, homePlaceOf, knownPlaces } from '../../server-plugin/rules/social/observer.mjs';
+import { pieceRelief } from '../../server-plugin/rules/status/ingest.mjs';
+import { drawnAt } from '../../server-plugin/rules/place/resource-field.mjs';
 import { learn, ASPECT, VIA } from '../../server-plugin/rules/social/knowing.mjs';
 import { needCourses } from '../../server-plugin/rules/status/need.mjs';
 import { perceivedAt8 } from '../../server-plugin/rules/status/urge.mjs';
@@ -438,6 +440,14 @@ test('15 不致死的货按买方同口径分钱（李白 12-10 裁定 1）：�
   // 整只钱包口径的买回价 = min(W, ⌈W × k ÷ k⌉) = W；对称口径 = 买方按 weightedShare 分到的那份钱，不超过 W − 1（钱包里还要留给别的致死所需）。
   const k = saltCushion(g, npc);
   assert.ok(k >= 1, '前提：盐的安全边际至少一件');
+  // 前提（对称口径分到的盐预算 < W）：居民确有一样要花钱买的致死所需——口粮（world 已给他随身 20 件，住处记得有它）能补一条致死的需要，
+  // 口粮不是哪儿都能白取的东西（取用点出的是原料，不出口粮），于是 weightedShare 的篮子里除了盐还有它，盐只分到钱包的一部分。
+  const rationItem = String(physicalItemOf(g.engine, RATION));
+  const courses0 = needCourses(g.engine, g.state, npc, at);
+  assert.ok(courses0.some((c) => c.row.lethal8 !== null && pieceRelief(g.engine, g.state, npc, rationItem, c) > 0n), '前提：口粮能补居民一条致死的需要');
+  assert.ok(sumOf(g, npc, RATION) > 0 && homePlaceOf(g.engine, g.state, npc) !== null, '前提：居民有家、手上有口粮（记得它补什么）');
+  const drawable = new Set(knownPlaces(g.engine, g.state, npc, at).flatMap((p) => drawnAt(g.engine, g.state, p).map((d) => d.product)));
+  assert.equal(drawable.has(RATION), false, '前提：口粮不能白取（要花钱买）');
   grant(g, npc, SALT, k * 3);
   const w = sumOf(g, npc, COIN);
   assert.ok(w >= 2, `前提：居民钱包够鼓（${w}）`);
