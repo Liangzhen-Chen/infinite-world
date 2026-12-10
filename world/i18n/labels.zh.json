@@ -129,6 +129,9 @@
  "why_missing_tool": {
   "label": "手边没有要用的工具"
  },
+ "why_below_skill": {
+  "label": "手艺还不够"
+ },
  "craftsure_steady": {
   "label": "稳妥"
  },

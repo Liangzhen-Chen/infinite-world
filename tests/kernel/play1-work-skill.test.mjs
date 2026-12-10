@@ -346,6 +346,19 @@ function neighbour(g, who) {
 
 /** who 手边够得着的燕麦（本人及本户手边，与做工取料同一口径）。 */
 const oatsAtHand = (g, who) => reachable(g.engine, g.state, who).filter((a) => a.item === 'item_oats').reduce((t, a) => t + Number(a.balance), 0);
+/** 别人（to）把 who 手边的燕麦拿走到只剩 keep 件（真实 post，账本守恒）。 */
+function leaveOats(g, who, to, keep) {
+  ok(runTransaction(g.engine, g.state, (tx) => {
+    const into = openAccount(g.engine, g.state, to, { kind: OATS }, 'purpose_general', tx);
+    let extra = BigInt(oatsAtHand(g, who) - keep);
+    for (const a of reachable(g.engine, g.state, who).filter((x) => x.item === 'item_oats')) {
+      const q = a.balance < extra ? a.balance : extra;
+      if (q > 0n) post(g.engine, g.state, { legs: [{ account: a.account, delta: -q }, { account: into, delta: q }], reason: 'verb_stow' }, tx);
+      extra -= q;
+    }
+  }));
+  assert.equal(oatsAtHand(g, who), keep, `前提：手边剩 ${keep} 件`);
+}
 
 test('10. 到期少了料按手上实有的做最多的批数（开工须全额；李白 12-08 Q1-4）：4 批开工、途中被拿走一批燕麦，到期只做得成的批数；练习按做了的批数', () => {
   const { g, who } = mortarWorld('work-craft-partial-', 0, 4);
@@ -354,17 +367,8 @@ test('10. 到期少了料按手上实有的做最多的批数（开工须全额�
   const from = rustedStored(g.engine, g.state, who, SKILL);
   ok(startActivity(g.engine, g.state, { actor: who, effects: [craftFx(who, 4).effects[0]] }, who));
   // 途中别人把手边（本人及本户，与取料同一口径）的燕麦拿走到只剩 3000 件：够 1 批（每批 2000）不够 2 批。
-  ok(runTransaction(g.engine, g.state, (tx) => {
-    const to = openAccount(g.engine, g.state, npc, { kind: OATS }, 'purpose_general', tx);
-    let extra = BigInt(oatsAtHand(g, who) - 3000);
-    for (const a of reachable(g.engine, g.state, who).filter((x) => x.item === 'item_oats')) {
-      const q = a.balance < extra ? a.balance : extra;
-      if (q > 0n) post(g.engine, g.state, { legs: [{ account: a.account, delta: -q }, { account: to, delta: q }], reason: 'verb_stow' }, tx);
-      extra -= q;
-    }
-  }));
-  const left = oatsAtHand(g, who);
-  assert.equal(left, 3000, '前提：手边剩 3000 件');
+  leaveOats(g, who, npc, 3000);
+  const left = 3000;
   const n = 1;
   ok(g.advance(g.state.activities[who].due - clockMinute(g.engine, g.state)));
   assert.equal(left - oatsAtHand(g, who), 2000 * n, '只扣做得成的批数的料');
@@ -428,4 +432,18 @@ test('12. 菜单给配方候选附做一批的预计分钟与把握档（本人�
     const band = BANDS.find((b) => p <= b.upTo + 1e-9);
     assert.deepEqual(entry.notes.recipe[at], { minutes: Math.ceil(120 * lerp(TIME_CURVE, s)), sure: band.label }, `门槛 ${skillMin}，读数 ${s}，失败率 ${p}`);
   }
+});
+
+test('13. 开工须备齐全部批数的料：2 批只够 1 批（3000 件）即带原因拒、什么都不动；同样的料开 1 批照做', () => {
+  const { g, who } = mortarWorld('work-craft-short-', 0, 1);
+  leaveOats(g, who, neighbour(g, who), 3000);
+  const flour = sumOf(g, who, FLOUR);
+  const before = JSON.stringify(g.state.accounts);
+  const short = g.submitProposal(craftFx(who, 2));
+  assert.deepEqual([short.ok, short.facts?.reason, short.facts?.want], [false, 'why_missing_input', 4000], JSON.stringify(short));
+  assert.equal(JSON.stringify(g.state.accounts), before, '被拒不动账');
+  assert.equal(g.state.activities?.[who], undefined, '没有开工');
+  ok(g.submitProposal(craftFx(who, 1)));
+  assert.equal(oatsAtHand(g, who), 1000);
+  assert.equal(sumOf(g, who, FLOUR) - flour, 2000);
 });
