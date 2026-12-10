@@ -50,12 +50,14 @@
     "unbuilt": {"type": "set", "of": {"type": "string"}},
     "masteryTimeCurve": {"type": "curve", "x": "dimensionless", "y": "dimensionless"},
     "skillYieldCurve": {"type": "curve", "x": "dimensionless", "y": "fraction"},
+    "gapFailCurve": {"type": "curve", "x": "dimensionless", "y": "fraction"},
+    "confidenceBands": {"type": "list", "of": {"type": "struct", "required": ["upTo", "label"], "fields": {"upTo": {"type": "number", "unit": "fraction", "domain": [0, 1], "precision": 4}, "label": {"type": "string"}}}},
     "practiceSource": {"type": "ref", "vocab": "learn_source"}
    },
-   "domain": {"unbuilt": {}, "masteryTimeCurve": {}, "skillYieldCurve": {}, "practiceSource": {}},
+   "domain": {"unbuilt": {}, "masteryTimeCurve": {}, "skillYieldCurve": {}, "gapFailCurve": {}, "confidenceBands": {}, "practiceSource": {}},
    "volume": "做工练艺 v1 登记 masteryTimeCurve、skillYieldCurve、practiceSource（读者 rules/item/craft.mjs）。rules.crafting 各键（现只登缺口 unbuilt）。固定工价与固定加工增值率已拆除（统一底层设计总纲 6.3 第 1 条：不设全局固定工价、固定加工增值率；亮圳 2026-12-01 批准），工钱与加工增值只能从真实雇佣与成交里产生",
    "multiSourceMerge": "own_key_only",
-   "packOverridable": {"unbuilt": false, "masteryTimeCurve": false, "skillYieldCurve": false, "practiceSource": false}
+   "packOverridable": {"unbuilt": false, "masteryTimeCurve": false, "skillYieldCurve": false, "gapFailCurve": false, "confidenceBands": false, "practiceSource": false}
   },
   {
    "code": "demand",
@@ -141,9 +143,10 @@
      "activeToDay": {"type": "integer", "unit": "day", "domain": [0, null]}
     }}}},
     "alert": {"type": "map", "key": {"type": "ref", "vocab": "resource"}, "value": {"type": "map", "key": {"type": "ref", "refs": [{"vocab": "src"}, {"vocab": "sink"}]}, "value": {"type": "integer", "unit": "count", "domain": [0, null], "nullable": true}}},
-    "craft": {"type": "struct", "required": ["source", "sink", "purpose", "reason"], "fields": {
+    "craft": {"type": "struct", "required": ["source", "sink", "lossSink", "purpose", "reason"], "fields": {
      "source": {"type": "ref", "vocab": "src"},
      "sink": {"type": "ref", "vocab": "sink"},
+     "lossSink": {"type": "ref", "vocab": "sink"},
      "purpose": {"type": "ref", "vocab": "purpose"},
      "reason": {"type": "ref", "vocab": "verb"}
     }},

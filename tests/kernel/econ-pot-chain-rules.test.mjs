@@ -7,11 +7,11 @@ import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { openAccount, post, physicalItemOf } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
-import { acceptOffer, postOffer } from '../../server-plugin/rules/economy/offers.mjs';
+import { acceptOffer, cancelOffer, postOffer } from '../../server-plugin/rules/economy/offers.mjs';
 import { marketOf, meetAtHome, ownedCount } from '../../server-plugin/rules/economy/surplus.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
 import { demandAt, lacksOf, reconcileBids } from '../../server-plugin/rules/economy/trade-mind.mjs';
-import { ordersSeen, pickDirection, supplyStep } from '../../server-plugin/rules/act/work-mind.mjs';
+import { ordersSeen, pickDirection, supplyStep, workStep } from '../../server-plugin/rules/act/work-mind.mjs';
 import { decide } from '../../server-plugin/rules/act/mind.mjs';
 import { wearOnce } from '../../server-plugin/rules/item/wear.mjs';
 import { atHand } from '../../server-plugin/rules/place/reach.mjs';
@@ -19,7 +19,7 @@ import { needCourses } from '../../server-plugin/rules/status/need.mjs';
 import { unslowedPieces } from '../../server-plugin/rules/travel/trip.mjs';
 import { walkMinutes } from '../../server-plugin/rules/travel/walk.mjs';
 import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
-import { recordPractice } from '../../server-plugin/rules/skill/skill.mjs';
+import { recordPractice, skillValue } from '../../server-plugin/rules/skill/skill.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld, rowsOf, townOf, dead, severity, lifeLog } from '../support/alive1-world.mjs';
 import { accountsOf, postStockTake, stockTakeAvailable } from '../support/ledger-num.mjs';
@@ -244,4 +244,68 @@ test('容器全坏：居民没有任何容器和存水，仍走到水源直接�
   assert.equal(dead(g, one), false);
   assert.ok((lifeLog(g).get(one)?.drank ?? 0) > 0, '喝过水');
   assert.ok(severity(g, one, 'status_thirsty') < 0.5, `缺水 ${severity(g, one, 'status_thirsty')}`);
+});
+
+/** 手算（线 9）：读数 s 的人烧一批陶罐的期望良品整件数 = ⌊(一批件数 − ⌊一批件数 × 洒落比例⌋) × (1 − 失败率)⌋，两条曲线与配方行都读数据表。 */
+const DATA = (file) => JSON.parse(readFileSync(new URL(`../../world/${file}`, import.meta.url), 'utf8'));
+const CRAFTING = DATA('rules/tables/crafting.json').rows;
+const POT_RECIPE = DATA('ontology/dimensions/recipe.json').rows.recipe_fire_clay_pot;
+const curveAt = (pts, x) => {
+  if (x <= pts[0][0]) return pts[0][1];
+  for (let i = 1; i < pts.length; i++) if (x <= pts[i][0]) return pts[i - 1][1] + ((pts[i][1] - pts[i - 1][1]) * (x - pts[i - 1][0])) / (pts[i][0] - pts[i - 1][0]);
+  return pts[pts.length - 1][1];
+};
+/** 读数 s 的人烧 b 批的全产成品件数（扣洒落）与期望良品整件数。 */
+const potsOf = (s, b) => {
+  const made = POT_RECIPE.outputs[0].qty.value * b;
+  const kept = made - Math.floor(made * curveAt(CRAFTING.find((r) => r.key === 'skillYieldCurve').value, s));
+  return { kept, good: Math.floor(kept * (1 - curveAt(CRAFTING.find((r) => r.key === 'gapFailCurve').value, s - POT_RECIPE.skillMin))) };
+};
+const goodPots = (s) => potsOf(s, 1).good;
+
+test('线 9：没到门槛也能试做，但一批期望良品不足一件的不去备货（不空跑）；练到一批期望够一件就去取料', async () => {
+  const { g, residents } = await openWorld(root('try-'));
+  const villager = residents.find((r) => townOf(g, r) === 'org_town_bs' && g.state.skills?.[r]?.skill_craft_pottery === undefined && g.state.activities?.[r]?.due === undefined);
+  assert.ok(villager !== undefined, '前提：镇上有个不会烧陶、手上没事的人');
+  const read = () => Number(skillValue(g.engine, g.state, villager, POT_RECIPE.skill).value);
+  assert.equal(goodPots(read()), 0, `前提：读数 ${read()} 一批期望不足一件`);
+  assert.equal(supplyStep(g.engine, g.state, villager, { [POTS]: '2' }), null, '不试');
+  tx(g, (t) => recordPractice(g.engine, g.state, villager, POT_RECIPE.skill, POT_RECIPE.skillMin / 2, t));
+  assert.ok(goodPots(read()) >= 1, `前提：读数 ${read()} 一批期望至少一件`);
+  assert.notEqual(supplyStep(g.engine, g.state, villager, { [POTS]: '2' }), null, '门槛没到也去备货试做（同一个人、同一张单，只差手艺）');
+});
+
+test('线 9：低技能接单按期望良品（不是全产）凑够交货的批数；一批期望不足 1 件不接单', async () => {
+  const { g, residents } = await openWorld(root('expect-'));
+  const buyer = buyerOf(g, residents);
+  const maker = residents.find((r) => townOf(g, r) === 'org_town_bs' && r !== buyer && g.state.skills?.[r]?.skill_craft_pottery === undefined && g.state.activities?.[r]?.due === undefined);
+  assert.ok(maker !== undefined, '前提：镇上有个不会烧陶、手上没事的人');
+  for (const who of [buyer, maker]) if (placeOf(g.engine, g.state, who) !== WORKSHOP) walk(g, who, WORKSHOP);
+  const take = (heap, qty) => tx(g, (t) => postStockTake(g.engine, g.state, { ...heap, qty, holder: maker, reason: 'verb_take' }, t));
+  take(CLAY, 4 * 4);
+  take(WOOD, 4);
+  const order = (wantQty) => tx(g, (t) => {
+    const from = accountsOf(g.engine, g.state, buyer).find((a) => a.resource === 'res_coin_civic' && a.balance > 0).account;
+    return postOffer(g.engine, g.state, { from, qty: 1, wantTo: openAccount(g.engine, g.state, buyer, { kind: POTS }, 'purpose_general', t), wantQty, expiresAtMinute: now(g) + 5000 }, t);
+  });
+  const step = () => workStep(g.engine, g.state, maker, null, needCourses(g.engine, g.state, maker, now(g)), now(g));
+  const read = () => Number(skillValue(g.engine, g.state, maker, POT_RECIPE.skill).value);
+  // 一批期望不足 1 件：同地有单、料与工具都齐，也不接。
+  assert.equal(goodPots(read()), 0, `前提：读数 ${read()} 一批期望不足一件`);
+  const early = order(1);
+  assert.equal(step(), null, '不接');
+  tx(g, (t) => cancelOffer(g.engine, g.state, { offer: early.id, by: buyer }, t));
+  // 练到门槛的一半（失败率约一半）：要的件数 = 一批期望 + 1，全产一批就够，按期望要多批。
+  tx(g, (t) => recordPractice(g.engine, g.state, maker, POT_RECIPE.skill, POT_RECIPE.skillMin / 2, t));
+  const s = read();
+  const want = potsOf(s, 1).good + 1;
+  assert.ok(potsOf(s, 1).good >= 1 && potsOf(s, 1).kept >= want, `前提：读数 ${s}，全产一批 ${potsOf(s, 1).kept} 件就够 ${want}，期望一批只有 ${potsOf(s, 1).good}`);
+  let n = 1;
+  while (potsOf(s, n).good < want + 1) n += 1;
+  assert.ok(n >= 2 && n <= 4 && potsOf(s, n - 1).good < want, `前提：按期望要 ${n} 批，前一批数凑不够`);
+  const paid = order(want);
+  const ceiling = Math.max(...Object.values(DATA('rules/tables/act.json').rows.find((r) => r.key === 'advanceMaxMinutes').value));
+  const got = step();
+  assert.equal(got?.offer, paid.id, '接这张单');
+  assert.deepEqual(got.effects, [{ op: 'craft', actor: maker, recipe: 'recipe_fire_clay_pot', batches: n, maxMinutes: ceiling }], '按期望良品凑够的批数开工');
 });

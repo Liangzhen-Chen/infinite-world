@@ -29,7 +29,7 @@ import { OFFER_RECORD, offersSeen, offerOrNull, offerHere, offersInView, payingA
 import { knownPlaces } from '../social/observer.mjs';
 import { walkMinutes } from '../travel/walk.mjs';
 import { ingestible } from '../status/ingest.mjs';
-import { stationHere } from '../item/craft.mjs';
+import { craftHint, stationHere } from '../item/craft.mjs';
 import { wearSwap, takeoutSwap } from '../place/stow.mjs';
 import { terminated } from '../body/action-capacity.mjs';
 import { reshapingOf } from '../body/reshape.mjs';
@@ -675,14 +675,20 @@ function affordances(engine, state, actor) {
  * 自己账户槽：该批的件数 qty（按账户串里的持有人读余额，家户的、无主的批次照实给）与逐件物的耐久 durability（没磨过或不是逐件物为 null）。资源词表槽（候选是资源代号）：qty 是本人名下这种资源的总件数，durability 恒 null，pin = 'held'（本人名下有）、
  * 'offered'（此地有人挂着拿它换东西的单）或 null；服务端候选仍然全开（不限议价），pin 只供界面排序与分组，不参与任何判定。界面只给重名的几项加注、把 pin 的置前。
  * @param {{id: string, slots: ReadonlyArray<{name: string}>}} row @param {string | null} actor @param {Record<string, string[]>} ids 本次菜单各槽的候选原值
- * @returns {Record<string, Array<{qty: string, durability: number | null, pin?: string | null}>> | null}
+ * 表行槽候选是配方行（线 9，李白 12-07 裁定④）：做一批的预计分钟 minutes 与把握档 sure（item/craft.mjs#craftHint，本人读数，只给档不给百分比；读不出技能为 null）。
+ * @returns {Record<string, Array<{qty: string, durability: number | null, pin?: string | null} | {minutes: number, sure: string} | null>> | null}
  */
 function notesOf(engine, state, row, actor, ids) {
-  /** @type {Record<string, Array<{qty: string, durability: number | null, pin?: string | null}>>} */
+  /** @type {Record<string, Array<{qty: string, durability: number | null, pin?: string | null} | {minutes: number, sure: string} | null>>} */
   const out = {};
   const prefix = String(Object(ruleValue(engine.docData, LEDGER, 'account')).instanceLotPrefix);
   for (const s of row.slots) {
     if (actor === null) continue;
+    // 数据表槽装配后存成 table 键（见上 load）。
+    if (Object.hasOwn(s, 'table') && ids[s.name] !== undefined && ids[s.name].some((id) => engine.registry.kindOfLoaded(id) === 'recipe')) {
+      out[s.name] = ids[s.name].map((recipe) => (engine.registry.kindOfLoaded(recipe) === 'recipe' ? craftHint(engine, state, actor, recipe) : null));
+      continue;
+    }
     const mine = accountsOf(engine, state, actor);
     if (Object.hasOwn(s, OWN_ACCOUNT)) {
       out[s.name] = ids[s.name].map((account) => {
