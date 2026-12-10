@@ -43,7 +43,7 @@ import { inputGroups, outputRows } from '../item/craft.mjs';
 import { minuteMemo, minutesPerDay } from '../time_env/calendar.mjs';
 import { bufferDays8, householdDaily, householdView, kinCourses, ownedCount, pantryOf } from './surplus.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
-import { postOffer, cancelOffer, renewOffer, acceptOffer, counterOffer, openBook, deliverable, liveOffers, liveIndex, offerOrNull, pendingCounter, counterHeard } from './offers.mjs';
+import { postOffer, cancelOffer, renewOffer, acceptOffer, counterOffer, openBook, deliverable, liveOffers, liveIndex, offerOrNull, pendingCounter, counterHeard, lastSaid } from './offers.mjs';
 import { needCourses } from '../status/need.mjs';
 
 /** @typedef {import('../act/mind.mjs').MindEngine & import('./offers.mjs').OfferEngine} TradeMindEngine */
@@ -749,8 +749,13 @@ function talkStart(engine, state, o, at) {
   }
 }
 
-/** 串里对方这句 o 回的那句（本人上一句）与对方再上一句；没有为 null。只沿账簿的 replyTo 链读，不另记。 @param {TradeMindEngine} engine @param {object} state @param {Offer} o @param {string} id */
+/**
+ * 串里对方这句 o 回的那句（本人上一句）与对方再上一句；没有为 null。只沿账簿的 replyTo 链读，不另记。
+ * o 是摆着的单（本人要开谈）时，本人上一句是本人在这一串里说过、对方没答或已走开的最后一句（offers.mjs#lastSaid）：再开口只能朝对方挪。
+ * @param {TradeMindEngine} engine @param {object} state @param {Offer} o @param {string} id
+ */
 function lastWords(engine, state, o, id) {
+  if (o.replyTo === null) return { own: lastSaid(engine, state, o.id, id), theirs: null };
   const prev = o.replyTo === null ? null : offerOrNull(engine, state, o.replyTo);
   const own = prev !== null && prev.maker === id ? prev : null;
   const before = own === null || own.replyTo === null ? null : offerOrNull(engine, state, own.replyTo);

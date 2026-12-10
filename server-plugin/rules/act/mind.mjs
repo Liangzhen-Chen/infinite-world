@@ -255,7 +255,8 @@ function decideOnce(engine, state, id, at, bank) {
     if (seen.stuck !== undefined && !felt.some((c) => c.row.id === need)) delete revise(place, need).stuck;
   }
   // 为某条需要来到某地：那里有能补它的东西算成（这会儿吃不吃得下另说），没有算扑空。走开了（没到）不算。先记下再排选项，免得刚扑空又去。
-  const here = goal !== undefined && placeOf(engine, state, id) === goal.place;
+  // 为之而去的那条记忆到了已经忘了（知情库遗忘，或住处那样东西已不在、开头读出的记忆里没有它）：没有可改的那条，不记成败。
+  const here = goal !== undefined && placeOf(engine, state, id) === goal.place && stored[goal.place]?.[goal.need] !== undefined;
   const sought = here ? felt.find((c) => c.row.id === goal.need) : undefined;
   if (sought !== undefined) {
     const seen = revise(goal.place, goal.need);

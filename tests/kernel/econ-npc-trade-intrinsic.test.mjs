@@ -35,7 +35,8 @@ const ok = (r) => assert.equal(r.ok, true, JSON.stringify(r, (k, v) => (typeof v
 // 账簿里两腿 qty 记十进制串：读进来按数比对。
 const num = (o) => ({ ...o, give: { ...o.give, qty: Number(o.give.qty) }, want: { ...o.want, qty: Number(o.want.qty) } });
 const offers = (g) => [...(g.state.tradeOffers?.offers ?? []), ...Object.values(g.state.tradeOffersClosed ?? {})].map(num).sort((a, b) => a.seq - b.seq);
-const openBids = (g, who) => offers(g).filter((o) => o.maker === who && o.status === 'open' && (o.expiresAtMinute === null || o.expiresAtMinute > clockMinute(g.engine, g.state)));
+// 求购单 = 本人摆出来的单；议价串里对某张卖单当面说的还价（replyTo 非空，线 7）不是摆出来的求购单。
+const openBids = (g, who) => offers(g).filter((o) => o.maker === who && o.replyTo === null && o.status === 'open' && (o.expiresAtMinute === null || o.expiresAtMinute > clockMinute(g.engine, g.state)));
 const worth = (g, place) => valuation(g.engine, g.state, g.engine.vocab.families.resource.entries[OATS].item, { place, basis: COIN });
 
 /** 经账本正式入口（src_genesis）给某人自己名下记 qty 件 res（新批次、随身，没有落点）；返回账户串。 */

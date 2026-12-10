@@ -9,7 +9,7 @@ import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { canonical, readPath } from '../../server-plugin/kernel/storage.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
-import { openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
+import { openAccount, post, lotSpot } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { postOffer, counterOffer, acceptOffer, turnMinutes } from '../../server-plugin/rules/economy/offers.mjs';
 import { maySell, haggle } from '../../server-plugin/rules/economy/trade-mind.mjs';
@@ -37,7 +37,8 @@ const RATION = 'res_ration';
 
 const zoneOf = (g, id) => zoneAt(g.engine, g.state, dim(g.engine, g.state, 'person', id, 'pos').value);
 const sumOf = (g, who, res) => accountsOf(g.engine, g.state, who).filter((a) => a.resource === res).reduce((s, a) => s + a.balance, 0);
-const acct = (g, who, res) => accountsOf(g.engine, g.state, who).filter((a) => a.resource === res && a.balance > 0).reduce((x, y) => (y.balance > x.balance ? y : x)).account;
+/** who 随身（没放下）、余额最多的那一户 res。 */
+const acct = (g, who, res) => accountsOf(g.engine, g.state, who).filter((a) => a.resource === res && a.balance > 0 && lotSpot(g.engine, g.state, a.account) === null).reduce((x, y) => (y.balance > x.balance ? y : x)).account;
 const ok = (r) => assert.equal(r.ok, true, JSON.stringify(r, (k, v) => (typeof v === 'bigint' ? String(v) : v)));
 const offers = (g) => [...(g.state.tradeOffers?.offers ?? []), ...Object.values(g.state.tradeOffersClosed ?? {})].sort((a, b) => a.seq - b.seq);
 const offer = (g, id) => offers(g).find((o) => o.id === id);
@@ -57,11 +58,12 @@ function residentAt(g, place) {
   assert.ok(a, `前提：${place} 一带有物化出来、有位置的居民`);
   return a;
 }
-/** 经开局来源给 who 记 qty 件 res（真实 post，新批次随身）；返回账户串。 */
+/** 经开局来源给 who 记 qty 件 res（真实 post）：记进他随身已有的这种货的那一户（菜单按资源选账户，一种货只一户才不含糊），没有才开新批次；返回账户串。 */
 function grant(g, who, res, qty) {
   let account = '';
+  const carried = accountsOf(g.engine, g.state, who).find((a) => a.resource === res && lotSpot(g.engine, g.state, a.account) === null);
   ok(runTransaction(g.engine, g.state, (tx) => {
-    account = openAccount(g.engine, g.state, who, { kind: res }, 'purpose_general', tx);
+    account = carried?.account ?? openAccount(g.engine, g.state, who, { kind: res }, 'purpose_general', tx);
     post(g.engine, g.state, { legs: [{ source: 'src_genesis', resource: res, qty }, { account, delta: qty }], reason: 'verb_grant' }, tx);
   }));
   return account;

@@ -143,6 +143,39 @@ function endedBy(engine, state, from) {
 }
 const CLOSED_ENDS = 'rules/economy/offers.mjs#closedEnds';
 
+/** 已终结的还价按所在串分好的派生索引（不进存档，可随时从 state 重建）：串 → 代号集，代号 → 串。 @typedef {{ids: Map<string, Set<string>>, of: Map<string, string>}} ThreadIndex */
+
+/** 在索引里记下（行没了即去掉）一张已终结要约。 @param {ThreadIndex} index @param {string} id @param {unknown} row */
+function fileThread(index, id, row) {
+  const had = index.of.get(id);
+  if (had !== undefined) { index.ids.get(had)?.delete(id); index.of.delete(id); }
+  const thread = row === undefined ? null : Object(row).thread;
+  if (typeof thread !== 'string') return;
+  index.of.set(id, thread);
+  index.ids.set(thread, (index.ids.get(thread) ?? new Set()).add(id));
+}
+
+/**
+ * who 在这一串里说过的最后一句（作数的或已终结的，按序号最大；没有即 null）。只沿账簿派生，不另记：开谈前问它，对方没答、走开了的那句仍算本人上一句，
+ * 再开口只能朝对方挪（trade-mind.mjs#haggle），不对同一张单原价反复开口。
+ * @param {OfferEngine} engine @param {object} state @param {string} thread @param {string} who @returns {Offer | null}
+ */
+export function lastSaid(engine, state, thread, who) {
+  const index = stateIndex(state, THREAD_INDEX, 'tradeOffersClosed', () => {
+    /** @type {ThreadIndex} */
+    const built = { ids: new Map(), of: new Map() };
+    for (const id of Object.keys(Object(Reflect.get(state, 'tradeOffersClosed')))) fileThread(built, id, readPath(state, engine.P.tradeOffersClosed(id)));
+    return built;
+  }, (built, id) => fileThread(built, id, readPath(state, engine.P.tradeOffersClosed(id))));
+  const open = openBook(engine, state).filter((o) => o.thread === thread && o.maker === who);
+  const closed = [...(index.ids.get(thread) ?? [])].flatMap((id) => {
+    const o = findOffer(engine, state, id);
+    return o !== undefined && o.maker === who ? [o] : [];
+  });
+  return [...open, ...closed].reduce((/** @type {Offer | null} */ best, o) => (best === null || o.seq > best.seq ? o : best), null);
+}
+const THREAD_INDEX = 'rules/economy/offers.mjs#threadIndex';
+
 /** 按代号找要约：未结的在账簿里，已终结的按代号分键；没有即 undefined。 @param {OfferEngine} engine @param {object} state @param {unknown} id @returns {Offer | undefined} */
 function findOffer(engine, state, id) {
   const open = bookOf(engine, state).offers.find((o) => o.id === id);
