@@ -11,7 +11,7 @@ import { ASPECT, VIA, mayKnow, quietMarket, recall, recallAll, recallEvery, witn
 import { registerPlacedHandler } from '../lifecycle/terminate.mjs';
 import { needsGrant } from '../place/zone.mjs';
 import { drawnAt, heapAvailable } from '../place/resource-field.mjs';
-import { isLive, liveIndex, liveOffers } from '../economy/offers.mjs';
+import { liveIndex } from '../economy/offers.mjs';
 import { FAM, accountInputs, accountsOf, isMedium, isSpendable, physicalItemOf, readQty, vocabEntry } from '../economy/ledger.mjs';
 import { tradeWindow, whereOf } from '../economy/trade.mjs';
 import { governorOf, placesOf, ORG_KIND } from '../polity/govern.mjs';
@@ -201,7 +201,7 @@ export function priceBeliefs(engine, state, who, resource, medium, at) {
     return [Object.freeze({ seq: Number(v.seq), atMinute: Number(v.atMinute), place: String(v.place), qty: readQty(goods.qty, 'trade'), price: readQty(money.qty, 'trade'), side: goods.giver === who ? 'sold' : 'bought' })];
   }).sort((a, b) => b.atMinute - a.atMinute || b.seq - a.seq);
   const spot = whereOf(engine, state, who)?.[0] ?? null;
-  const here = spot === null ? [] : liveOffers(engine, state, at).filter((o) => isLive(o, at) && o.replyTo === null && o.place === spot && o.maker !== who && (o.counterparty === null || o.counterparty === who));
+  const here = spot === null ? [] : (liveIndex(engine, state, at).byPlace.get(spot) ?? []).filter((o) => o.replyTo === null && o.maker !== who && (o.counterparty === null || o.counterparty === who));
   const asks = here.filter((o) => o.give.resource === resource && o.want.resource === medium)
     .map((o) => ({ offer: o.id, place: String(o.place), qty: o.give.qty, price: o.want.qty, expiresAtMinute: o.expiresAtMinute, seq: o.seq }))
     .sort((a, b) => unitCmp(a, b) || a.seq - b.seq);

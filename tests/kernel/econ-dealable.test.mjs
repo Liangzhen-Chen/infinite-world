@@ -38,7 +38,9 @@ async function market(tag) {
   const rows = rowsOf(g);
   const at = (x) => whereOf(g.engine, g.state, x)?.[0];
   const idle = residents.filter((r) => g.state.activities?.[r]?.due === undefined);
-  const seller = idle.find((a) => idle.some((b) => b !== a && rows[b].household !== rows[a].household && at(b) === at(a)));
+  // 卖方取手上有铜钱的人（12-07 盲审 Q1-1：没见过价时保留价按本人手上的钱折，手上没钱即不知道铜钱值多少、不卖）。
+  const coins = (x) => accountsOf(g.engine, g.state, x).filter((a) => a.resource === COIN).reduce((s, a) => s + Number(a.balance), 0);
+  const seller = idle.find((a) => coins(a) > 0 && idle.some((b) => b !== a && rows[b].household !== rows[a].household && at(b) === at(a)));
   const buyer = idle.find((b) => b !== seller && rows[b].household !== rows[seller].household && at(b) === at(seller));
   const hand = grant(g, seller, OATS, 200000);
   const w = accountsOf(g.engine, g.state, seller).filter((a) => a.resource === COIN).reduce((s, a) => s + Number(a.balance), 0);

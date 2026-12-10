@@ -302,7 +302,7 @@ function decideOnce(engine, state, id, at, bank) {
   const marksAt = nextWake(engine, state, id, at, courses);
   const horizon = marksAt === null ? closes : closes === null ? marksAt : Math.min(marksAt, closes);
   const press = broke ? unmet.reduce((most, c) => (c.s > most ? c.s : most), 0n) : 0n;
-  const talk = haggle(engine, state, id, at, { courses, unmet: toBuy, lacks: lacksHere, known, pace: { press, horizon }, hand: () => atHand(engine, state, id) }, events);
+  const talk = haggle(engine, state, id, at, { courses, unmet: toBuy, lacks: lacksHere, known, pace: { press, horizon }, hand: () => atHand(engine, state, id), sellAt: mayEarn ? market : null }, events);
   heard(engine, state, talk.sold, at + 1);
   if (talk.sold.length > 0) forget(engine, state, id, at);
   if (talk.bought) { bank.push(...events); return null; }

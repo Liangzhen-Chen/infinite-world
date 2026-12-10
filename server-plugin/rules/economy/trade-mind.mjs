@@ -44,7 +44,6 @@ import { minuteMemo, minutesPerDay } from '../time_env/calendar.mjs';
 import { bufferDays8, householdDaily, householdView, kinCourses, ownedCount, pantryOf } from './surplus.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { postOffer, cancelOffer, renewOffer, acceptOffer, counterOffer, openBook, deliverable, liveOffers, liveIndex, offerOrNull, pendingCounter, counterHeard, lastSaid } from './offers.mjs';
-import { needCourses } from '../status/need.mjs';
 
 /** @typedef {import('../act/mind.mjs').MindEngine & import('./offers.mjs').OfferEngine} TradeMindEngine */
 /** @typedef {import('../status/need.mjs').NeedCourse} Course */
@@ -135,14 +134,14 @@ function materialCost(engine, state, id, at, resource, qty, coin) {
  * ② 没见过这种货换这种钱的价：按本人自己要把这批货买回来肯掏多少——本人手上这种钱的余额 W，按这批货占本人撑过安全边际所需（吃用之物，piecesToLast）或本人现有件数（别的实物）的比例
  *    折成 bidTotal 在严重度满格时的上限（与求购出价同一处算）。手上没有这种钱（外地钱、从没见过的钱）即不知道它值多少，null。
  * 有耗材的不低于有参照价的耗材合计（不随天数折让）。不设任何价格常数、不设地板价。
- * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {string} resource @param {bigint} qty @param {string} coin @returns {bigint | null}
+ * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {string} resource @param {bigint} qty @param {string} coin @param {ReadonlyArray<Course>} courses 本人此刻各条需要 @returns {bigint | null}
  */
-function reserveTotal(engine, state, id, at, resource, qty, coin) {
+function reserveTotal(engine, state, id, at, resource, qty, coin, courses) {
   const facts = priceBeliefs(engine, state, id, resource, coin, at);
   const own = ownSales(facts);
   const age = own === null ? 0 : Math.floor((at - own.last) / minutesPerDay(engine));
   const seen = [...facts.asks.map((a) => ({ qty: a.qty, price: a.price })), ...(own === null ? [] : [{ qty: own.qty * BigInt(1 + age), price: own.price }])];
-  const base = seen.length > 0 ? seen.map((r) => ceilDiv(r.price * qty, r.qty)).reduce(minQty) : buyBack(engine, state, id, at, resource, qty, coin);
+  const base = seen.length > 0 ? seen.map((r) => ceilDiv(r.price * qty, r.qty)).reduce(minQty) : buyBack(engine, state, id, resource, qty, coin, courses);
   const material = materialCost(engine, state, id, at, resource, qty, coin);
   if (base === null) return material > 0n ? material : null;
   return base > material ? base : material;
@@ -151,12 +150,11 @@ function reserveTotal(engine, state, id, at, resource, qty, coin) {
 /**
  * 没见过价时本人把 qty 件 resource 买回来肯掏几枚 coin（reserveTotal ②）：W = 本人名下可支配的这种钱合计；n = 本人撑过安全边际要这种货几件（能补本人需要的，各条取最多）或本人现有几件（别的实物）；
  * 即 bidTotal(W, qty, n, 无参照价, 严重度满格) = min(W, ⌈W × qty ÷ n⌉)。W 为 0（手上没有这种钱）即 null。
- * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {string} resource @param {bigint} qty @param {string} coin @returns {bigint | null}
+ * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {string} resource @param {bigint} qty @param {string} coin @param {ReadonlyArray<Course>} courses @returns {bigint | null}
  */
-function buyBack(engine, state, id, at, resource, qty, coin) {
+function buyBack(engine, state, id, resource, qty, coin, courses) {
   const w = accountsOf(engine, state, id).filter((a) => a.resource === coin && isSpendable(engine, a.purpose)).reduce((n, a) => n + a.balance, 0n);
   if (w < 1n) return null;
-  const courses = needCourses(engine, state, id, at);
   const lasts = reliefOf(engine, state, id, resource, courses).map(({ c, piece }) => piecesToLast(engine, state, id, c, piece));
   const held = ownedCount(engine, state, id, resource);
   const n = lasts.length > 0 ? lasts.reduce((a, b) => (a > b ? a : b)) : held;
@@ -166,12 +164,12 @@ function buyBack(engine, state, id, at, resource, qty, coin) {
 /**
  * 对方给的东西值不值得收（见文件头 ②）：交换媒介要够本人的最低保留价；别的东西须是本人缺着的器物，或本户存量够不到安全边际、
  * 本人又不能在记得的取用点白取的吃用之物，且换进的够吃天数不少于换出的天数与做工要花的天数。
- * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {Offer} o @param {ReadonlyMap<string, bigint>} change @param {number} at @param {number} minutes @returns {boolean}
+ * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {Offer} o @param {ReadonlyMap<string, bigint>} change @param {number} at @param {number} minutes @param {ReadonlyArray<Course>} courses @returns {boolean}
  */
-function worthTaking(engine, state, id, o, change, at, minutes) {
+function worthTaking(engine, state, id, o, change, at, minutes, courses) {
   const pay = o.give.resource;
   if (isMedium(engine, pay)) {
-    const floor = reserveTotal(engine, state, id, at, o.want.resource, o.want.qty, pay);
+    const floor = reserveTotal(engine, state, id, at, o.want.resource, o.want.qty, pay, courses);
     return floor !== null && o.give.qty >= floor;
   }
   const item = physicalItemOf(engine, pay);
@@ -218,7 +216,7 @@ export function byWorth(engine, state, id, at, xs) {
  * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {Offer} o @param {ReadonlyMap<string, bigint>} change @param {ReadonlyArray<Course>} courses @param {number} at @param {number} [minutes] @returns {boolean}
  */
 export function maySell(engine, state, id, o, change, courses, at, minutes = 0) {
-  if (terminated(engine, state, o.maker).ok || !worthTaking(engine, state, id, o, change, at, minutes)) return false;
+  if (terminated(engine, state, o.maker).ok || !worthTaking(engine, state, id, o, change, at, minutes, courses)) return false;
   return spareFor(engine, state, id, o, change, courses, at);
 }
 
@@ -719,8 +717,8 @@ export const tradedAt = (engine, state, id, market, at) => tradesRecalled(engine
  * horizon 是本人必须走开的时刻（身体下一次变重一档、集日散场，取早者；都没有为 null）。
  * @typedef {{press: bigint, horizon: number | null}} Pace
  */
-/** 议价时决策层给的本人此刻的情形（买的缘由同 buyFromAsks，手边账户同 sellSurplus）。
- * @typedef {{courses: ReadonlyArray<Course>, unmet: ReadonlyArray<Course>, lacks: ReadonlyArray<Lack>, known: Record<string, Record<string, {item: string}>>, pace: Pace, hand: () => string[]}} Haggle */
+/** 议价时决策层给的本人此刻的情形（买的缘由同 buyFromAsks，手边账户同 sellSurplus；sellAt 同 reconcileAsks 的 market：本人此刻出来挣钱时所在的市集，否则 null）。
+ * @typedef {{courses: ReadonlyArray<Course>, unmet: ReadonlyArray<Course>, lacks: ReadonlyArray<Lack>, known: Record<string, Record<string, {item: string}>>, pace: Pace, hand: () => string[], sellAt: string | null}} Haggle */
 /** 对一句话拿的主意：接（accept）、还一句（counter）或走开（walk，什么也不写，任对方那句到期）。 @typedef {{kind: 'accept' | 'counter' | 'walk', o: Offer, run: (tx: unknown) => Offer | null}} Plan */
 /** 议价这一回的结果：bought 本人买到了货（随即再想）；sold 买到本人货的人；waiting 本人说出、等对方答的那句（没有为 null）。 @typedef {{bought: boolean, sold: string[], waiting: Offer | null}} HaggleOut */
 
@@ -777,7 +775,7 @@ function asSeller(engine, state, id, at, o, h) {
   if (!deliverable(engine, state, o)) return walk(o);
   const from = balancesOf(engine, state, h.hand()).filter((x) => parseAccount(engine, x.account).resource === goods && x.balance >= k && !isPiece(engine, x.account) && lotSpot(engine, state, x.account) === null).sort(richer)[0];
   if (from === undefined || !spareFor(engine, state, id, o, new Map([[goods, -k]]), h.courses, at)) return walk(o);
-  const floor = reserveTotal(engine, state, id, at, goods, k, coin);
+  const floor = reserveTotal(engine, state, id, at, goods, k, coin, h.courses);
   if (floor === null) return walk(o);
   const sold = priceBeliefs(engine, state, id, goods, coin, at).trades.find((x) => x.side === SOLD);
   const seen = sold === undefined ? floor : ceilDiv(sold.price * k, sold.qty);
@@ -872,11 +870,14 @@ export function haggle(engine, state, id, at, h, events) {
 }
 
 /**
- * 开谈（haggle）：此地对本人摆着、交得了货、一口价接不下来的单里挑一张，拿主意只会是还价或走开（能一口接的 buyFromAsks / sellSurplus 已接了）。
+ * 开谈（haggle）：此地对本人摆着、一口价接不下来的单里挑一张，拿主意只会是还价或走开（能一口接的 buyFromAsks / sellSurplus 已接了）。
+ * 买：有补不了的需要或缺件时，按每件要价从低到高看卖单；卖：只在本人出来挣钱、站在市集上时（同 reconcileAsks 挂卖单的口径），按报酬从高到低看求购单。
+ * 逐张看、看到头一句还得动的就开口，后面的不再算（一人一串，开了口就站着等答）。
  * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {Haggle} h @returns {Plan[]}
  */
 function opening(engine, state, id, at, h) {
-  const here = openAt(engine, state, whereOf(engine, state, id)?.[0] ?? null, at).filter((o) => o.maker !== id && (o.counterparty === null || o.counterparty === id));
+  const spot = whereOf(engine, state, id)?.[0] ?? null;
+  const here = openAt(engine, state, spot, at).filter((o) => o.maker !== id && (o.counterparty === null || o.counterparty === id));
   if (here.length === 0) return [];
   if (h.unmet.length > 0 || h.lacks.length > 0) {
     const asks = here.filter((o) => isMedium(engine, o.want.resource) && !isMedium(engine, o.give.resource)).sort((a, b) => {
@@ -884,10 +885,16 @@ function opening(engine, state, id, at, h) {
       const y = b.want.qty * a.give.qty;
       return x < y ? -1 : x > y ? 1 : a.seq - b.seq;
     });
-    const plan = asks.map((o) => asBuyer(engine, state, id, at, o, h)).find((x) => x.kind === 'counter');
-    if (plan !== undefined) return [plan];
+    for (const o of asks) {
+      const plan = asBuyer(engine, state, id, at, o, h);
+      if (plan.kind === 'counter') return [plan];
+    }
   }
+  if (spot === null || spot !== h.sellAt) return [];
   const bids = here.filter((o) => isMedium(engine, o.give.resource) && !isMedium(engine, o.want.resource)).map((o) => ({ o, give: o.give, per: o.want.qty, seq: o.seq }));
-  const plan = bids.sort(byWorth(engine, state, id, at, bids)).map((x) => asSeller(engine, state, id, at, x.o, h)).find((x) => x.kind === 'counter');
-  return plan === undefined ? [] : [plan];
+  for (const x of bids.sort(byWorth(engine, state, id, at, bids))) {
+    const plan = asSeller(engine, state, id, at, x.o, h);
+    if (plan.kind === 'counter') return [plan];
+  }
+  return [];
 }
