@@ -13,7 +13,8 @@
    {"export": "rules/item/craft.mjs#fixedToolsAt", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/item/craft.mjs#hasTool", "callers": ["rules"], "acceptsState": false},
    {"export": "rules/item/craft.mjs#checkRecipeTable", "callerFiles": ["rules/load/mount.mjs"], "acceptsState": false},
-   {"export": "rules/item/craft.mjs#stationHere", "callerFiles": ["rules/act/catalog.mjs"], "acceptsState": true}
+   {"export": "rules/item/craft.mjs#stationHere", "callerFiles": ["rules/act/catalog.mjs"], "acceptsState": true},
+   {"export": "rules/item/craft.mjs#craftHint", "callerFiles": ["rules/act/catalog.mjs"], "acceptsState": true}
   ]
  },
  "stateKeys": {

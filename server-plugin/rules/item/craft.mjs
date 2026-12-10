@@ -16,7 +16,7 @@
 //   maxMinutes 只在开工时查（准入）；开工把读到的熟练度记在 crafting.<行动者>，到期按它结算：耗时、成败、产出即开工时的计划，练习分钟按配方标准工时 × 批数（不按熟练度或减益拉长的实际耗时，做坏也照练），
 //   中途身体状态让读数降了不作废；到期仍现核人清醒、原料与工具够得着。
 //   产出：做成的批次里每个产出行 qty（fixed 分布）× 成批数 件；洒落 = ⌊产出件数 × lookup(rules.crafting.skillYieldCurve, s)⌋ 件，落在行动者脚下这一格（同物品新批次，
-//     记在行动者名下，可再拾），其余是成品（行动者名下新批次，随身）。成品 + 洒落 = 产出件数，一件不丢。
+//     记在行动者名下，可再拾），其余是成品（并进行动者随身同用途的那一户散货，ledger.mjs#carriedBulk，没有才开新户）。成品 + 洒落 = 产出件数，一件不丢。
 //     取整向下：件数 × 比例不足 1 即不洒（例：新手比例 0.1，一批 5 件洒 0 件，两批 10 件洒 1 件；李白 12-02 裁定 5）。
 //   守恒：一笔 post 里原料各件入加工去处 rules.economyLedger.craft.sink、产出各件出加工来源 .source（两者在词表里成对，账本强制同笔），
 //     质量 Σ 消耗原料件数 × 件质量 × yield 须逐位等于 Σ 产出件数 × 件质量（定点比较），不等即拒（E-DIM-STRUCT-FIELD），不凑零头。
@@ -35,7 +35,7 @@ import { ruleValue } from '../load/registry.mjs';
 import { handlerEntry } from '../lifecycle/terminate.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { awake } from '../body/action-capacity.mjs';
-import { LEDGER, accountsOf, lotSpot, minQty, openAccount, parseAccount, physicalItemOf, post } from '../economy/ledger.mjs';
+import { LEDGER, accountsOf, carriedBulk, lotSpot, minQty, openAccount, parseAccount, physicalItemOf, post } from '../economy/ledger.mjs';
 import { distributionMax, drawByKey } from '../gen/sample.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { breakPieces } from './wear.mjs';
@@ -65,7 +65,7 @@ const POS = 'pos';
 const INTENDED_TYPE = 'intendedType';
 const TOOLS = 'tools';
 const CRAFTING = 'crafting';
-const RULE = Object.freeze({ masteryTimeCurve: 'masteryTimeCurve', skillYieldCurve: 'skillYieldCurve', gapFailCurve: 'gapFailCurve', practiceSource: 'practiceSource' });
+const RULE = Object.freeze({ masteryTimeCurve: 'masteryTimeCurve', skillYieldCurve: 'skillYieldCurve', gapFailCurve: 'gapFailCurve', confidenceBands: 'confidenceBands', practiceSource: 'practiceSource' });
 // 逐批成败抽签的分布：[0, 1] 均匀。
 const BATCH_DRAW = Object.freeze({ dist: 'uniform', min: 0, max: 1 });
 const LEDGER_CRAFT = 'craft';
@@ -145,10 +145,36 @@ export function checkRecipeMass(engine, recipe) {
   if (kept !== made) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `craft ${recipe}: inputs keep ${fixedToNumber(kept)} kg, outputs weigh ${fixedToNumber(made)} kg`);
 }
 
-/** kernelApi checkRecipeTable：装配期（rules/load/mount.mjs）核全部配方行，坏配方开局即拒。 @param {CraftEngine} engine */
+/** kernelApi checkRecipeTable：装配期（rules/load/mount.mjs）核全部配方行与把握档表，坏配方、坏档表开局即拒。 @param {CraftEngine} engine */
 export function checkRecipeTable(engine) {
   const doc = engine.registry.tables.get(RECIPE_KIND);
   for (const id of Object.keys(Object(Object(doc).rows)).sort(cmp)) checkRecipeMass(engine, id);
+  confidenceBands(engine);
+}
+
+/**
+ * rules.crafting.confidenceBands（见 craftHint）：边界严格升序、最后一档到 1，否则 E-DIM-STRUCT-FIELD。
+ * @param {CraftEngine} engine @returns {ReadonlyArray<{upTo: bigint, label: string}>}
+ */
+function confidenceBands(engine) {
+  const raw = ruleValue(engine.docData, CRAFTING, RULE.confidenceBands);
+  const bands = (Array.isArray(raw) ? raw : []).map((b) => ({ upTo: fixedUnits(Number(Object(b).upTo)), label: String(Object(b).label) }));
+  const rising = bands.every((b, i) => i === 0 || b.upTo > bands[i - 1].upTo);
+  if (bands.length === 0 || !rising || bands[bands.length - 1].upTo !== fixedScale()) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `rules.${CRAFTING}.${RULE.confidenceBands} must rise strictly and end at 1`);
+  return bands;
+}
+
+/**
+ * kernelApi craftHint：菜单给本人看的做一批这张配方的预计分钟与把握档（李白 12-07 裁定④：只给档不给百分比）。
+ * 读本人此刻的技能读数（本人对自己手艺的感觉），与写者、居民同用 craftCost；把握档 = rules.crafting.confidenceBands 里 upTo 不小于失败率的第一档的显示代号。读不出技能即 null。只读。
+ * @param {CraftEngine} engine @param {object} state @param {string} actor @param {string} recipe @returns {{minutes: number, sure: string} | null}
+ */
+export function craftHint(engine, state, actor, recipe) {
+  const read = skillValue(engine, state, actor, String(recipeCol(engine, recipe, COL.skill)));
+  if (!read.known) return null;
+  const { minutes, failRate } = craftCost(engine, recipe, Number(read.value), 1);
+  const band = confidenceBands(engine).find((b) => failRate <= b.upTo);
+  return band === undefined ? null : { minutes, sure: band.label };
 }
 
 /**
@@ -246,9 +272,42 @@ function planCraft(engine, state, effect, minute, locked) {
   const read = locked === undefined ? skillValue(engine, state, actor, skill) : { known: true, value: locked };
   if (!read.known) throw new KernelError('E-ACT-CAPACITY', {}, `${actor}: ${skill} cannot be read now`);
   const s = Number(read.value);
-  // 原料：逐组找第一个满足的备选；消耗的按账户串升序取够。
+  // 原料：开工须够全部批数；到期少了按手上实有的料做最多的批数（1..batches，逐批抽签只看前 n 批），一批也做不成或缺工具才作废（李白 12-08 Q1-4）。
+  // 阶段性简化：开工不占料、做到一半不能中断，所以到期才按实有结算；退场条件 = 开工即占料 + 可中断的活动。
   const pool = reachable(engine, state, actor);
   const tools = fixedToolsAt(engine, state, placeOf(engine, state, actor));
+  let pick = pickInputs(engine, recipe, actor, pool, tools, batches);
+  if ('error' in pick && !pick.tool && locked !== undefined) {
+    // 能做的批数单调（少做几批要的料只少不多）：在 [1, batches) 里二分找最多的一个。
+    let lo = 0;
+    let hi = batches;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >>> 1;
+      if (pickInputs(engine, recipe, actor, pool, tools, mid).ok) lo = mid; else hi = mid;
+    }
+    if (lo > 0) pick = pickInputs(engine, recipe, actor, pool, tools, lo);
+  }
+  if ('error' in pick) throw pick.error;
+  const { draws, used, n } = pick;
+  const { minutes, failRate } = craftCost(engine, recipe, s, batches);
+  if (locked === undefined && effect.maxMinutes !== undefined && minutes > Number(effect.maxMinutes)) throw refuse(`${recipe} × ${batches} takes ${minutes} minutes, more than ${Number(effect.maxMinutes)}`, { reason: 'why_too_long', minutes, limit: Number(effect.maxMinutes) });
+  const failed = failedBatches(engine, state, actor, recipe, failRate, n, minute);
+  const outputs = craftCost(engine, recipe, s, n, failed).outputs.map((o) => ({ resource: resourceOfItem(engine, o.item), made: o.made, spilled: o.spilled }));
+  // 坏件碎成的残料：整批落在脚下（made = spilled）。
+  const broken = failed === 0 ? [] : outputRows(engine, recipe).flatMap((o) => {
+    const b = breakPieces(engine, state, o.item);
+    return b === null ? [] : [{ resource: resourceOfItem(engine, b.residue), made: o.qty * failed * b.qty, spilled: o.qty * failed * b.qty }];
+  });
+  return { actor, recipe, batches: n, failed, skill, skillMin, s, minutes, draws, used, outputs: [...outputs, ...broken], lost: failed > 0 && broken.length === 0 };
+}
+
+/**
+ * 做 n 批要取的原料（见文件头）：逐组找第一个满足的备选，消耗的按账户串升序取够。够即 {ok, draws, used, n}；
+ * 不够即 {ok: false, tool, error}（tool 为真是缺工具，与批数无关）。只读。
+ * @param {CraftEngine} engine @param {string} recipe @param {string} actor @param {ReadonlyArray<{account: string, item: string, balance: bigint, instanced: boolean}>} pool @param {readonly string[]} tools @param {number} n
+ * @returns {{ok: true, n: number, draws: Array<{account: string, resource: string, qty: bigint}>, used: Array<{resource: string, perBatch: number}>} | {ok: false, tool: boolean, error: KernelError}}
+ */
+function pickInputs(engine, recipe, actor, pool, tools, n) {
   /** @type {Map<string, bigint>} */
   const taken = new Map();
   /** @type {Array<{account: string, resource: string, qty: bigint}>} */
@@ -257,15 +316,16 @@ function planCraft(engine, state, effect, minute, locked) {
   const used = [];
   for (const group of inputGroups(engine, recipe)) {
     const free = (/** @type {string} */ item) => pool.filter((a) => a.item === item).reduce((sum, a) => sum + a.balance - (taken.get(a.account) ?? 0n), 0n);
-    const hit = group.find((opt) => opt.items.some((item) => (opt.consumed ? free(item) >= opt.qty * batches : hasTool(pool, tools, item, opt.qty))));
+    const hit = group.find((opt) => opt.items.some((item) => (opt.consumed ? free(item) >= opt.qty * n : hasTool(pool, tools, item, opt.qty))));
     if (hit === undefined) {
       const want = group[0];
-      throw refuse(`${actor} cannot reach ${want.consumed ? want.qty * batches : want.qty} of ${want.items.join(' / ')} for ${recipe}`, { reason: want.consumed ? 'why_missing_input' : 'why_missing_tool', item: want.items[0], want: want.consumed ? want.qty * batches : want.qty });
+      const error = refuse(`${actor} cannot reach ${want.consumed ? want.qty * n : want.qty} of ${want.items.join(' / ')} for ${recipe}`, { reason: want.consumed ? 'why_missing_input' : 'why_missing_tool', item: want.items[0], want: want.consumed ? want.qty * n : want.qty });
+      return { ok: false, tool: !want.consumed, error };
     }
     if (!hit.consumed) continue;
-    const item = String(hit.items.find((it) => free(it) >= hit.qty * batches));
+    const item = String(hit.items.find((it) => free(it) >= hit.qty * n));
     used.push({ resource: resourceOfItem(engine, item), perBatch: hit.qty });
-    let left = BigInt(hit.qty * batches);
+    let left = BigInt(hit.qty * n);
     for (const a of pool.filter((x) => x.item === item)) {
       if (left === 0n) break;
       const spare = a.balance - (taken.get(a.account) ?? 0n);
@@ -277,16 +337,7 @@ function planCraft(engine, state, effect, minute, locked) {
       left -= q;
     }
   }
-  const { minutes, failRate } = craftCost(engine, recipe, s, batches);
-  if (locked === undefined && effect.maxMinutes !== undefined && minutes > Number(effect.maxMinutes)) throw refuse(`${recipe} × ${batches} takes ${minutes} minutes, more than ${Number(effect.maxMinutes)}`, { reason: 'why_too_long', minutes, limit: Number(effect.maxMinutes) });
-  const failed = failedBatches(engine, state, actor, recipe, failRate, batches, minute);
-  const outputs = craftCost(engine, recipe, s, batches, failed).outputs.map((o) => ({ resource: resourceOfItem(engine, o.item), made: o.made, spilled: o.spilled }));
-  // 坏件碎成的残料：整批落在脚下（made = spilled）。
-  const broken = failed === 0 ? [] : outputRows(engine, recipe).flatMap((o) => {
-    const b = breakPieces(engine, state, o.item);
-    return b === null ? [] : [{ resource: resourceOfItem(engine, b.residue), made: o.qty * failed * b.qty, spilled: o.qty * failed * b.qty }];
-  });
-  return { actor, recipe, batches, failed, skill, skillMin, s, minutes, draws, used, outputs: [...outputs, ...broken], lost: failed > 0 && broken.length === 0 };
+  return { ok: true, n, draws, used };
 }
 
 /** 一份计划的比较串（解析与写入两次计划须相同）。 @param {ReturnType<typeof planCraft>} p */
@@ -315,7 +366,8 @@ function writeCraft(engine, state, p, tx) {
     if (done > 0n) legs.push({ sink: rule.sink, resource: u.resource, qty: done });
     if (bad > 0n) legs.push({ sink: p.lost ? rule.lossSink : rule.sink, resource: u.resource, qty: bad });
   }
-  const made = p.outputs.filter((o) => o.made > 0).map((o) => ({ ...o, account: openAccount(engine, state, p.actor, { kind: o.resource }, rule.purpose, tx) }));
+  // 产物并进本人随身同用途的那一户散货（ledger.mjs#carriedBulk，与成交、要约收货、拾取同一口径；李白 12-08 Q1-1），没有才开新户：一批一户会碎到凑不够一张单。
+  const made = p.outputs.filter((o) => o.made > 0).map((o) => ({ ...o, account: carriedBulk(engine, state, p.actor, o.resource, rule.purpose) ?? openAccount(engine, state, p.actor, { kind: o.resource }, rule.purpose, tx) }));
   for (const o of made) legs.push({ source: rule.source, resource: o.resource, qty: o.made }, { account: o.account, delta: o.made });
   post(engine, state, { legs, reason: rule.reason, refs: { holder: p.actor, recipe: p.recipe } }, tx);
   for (const o of made) {

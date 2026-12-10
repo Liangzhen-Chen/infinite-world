@@ -369,7 +369,9 @@ export async function mount(caps) {
             if (text !== undefined) opt.textContent = text;
             // 同名的几批货、几件器物：加注件数与耐久，下拉里才分得清（服务端 notes 与候选逐项对应）。
             const note = a.notes?.[slot]?.[i];
-            if (note !== undefined && cands.filter((/** @type {string} */ c) => c === id).length > 1) opt.textContent = `${opt.textContent} ×${note.qty}${note.durability === null ? '' : ` ${Math.round(note.durability * 100)}%`}`;
+            // 配方：做一批的预计分钟与把握档（服务端只给档代号，不给百分比）。
+            if (note?.sure !== undefined) opt.textContent = `${opt.textContent} · ${note.minutes} ${labels.labelOf(layout.timeUnit).text} · ${labels.labelOf(note.sure).text}`;
+            else if (note !== undefined && note !== null && cands.filter((/** @type {string} */ c) => c === id).length > 1) opt.textContent = `${opt.textContent} ×${note.qty}${note.durability === null ? '' : ` ${Math.round(note.durability * 100)}%`}`;
             opt.value = String(i);
             opt.dataset.value = String(i);
             select.append(opt);

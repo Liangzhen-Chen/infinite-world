@@ -19,7 +19,7 @@ import { needCourses } from '../../server-plugin/rules/status/need.mjs';
 import { unslowedPieces } from '../../server-plugin/rules/travel/trip.mjs';
 import { walkMinutes } from '../../server-plugin/rules/travel/walk.mjs';
 import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
-import { recordPractice } from '../../server-plugin/rules/skill/skill.mjs';
+import { recordPractice, skillValue } from '../../server-plugin/rules/skill/skill.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld, rowsOf, townOf, dead, severity, lifeLog } from '../support/alive1-world.mjs';
 import { accountsOf, postStockTake, stockTakeAvailable } from '../support/ledger-num.mjs';
@@ -244,4 +244,31 @@ test('容器全坏：居民没有任何容器和存水，仍走到水源直接�
   assert.equal(dead(g, one), false);
   assert.ok((lifeLog(g).get(one)?.drank ?? 0) > 0, '喝过水');
   assert.ok(severity(g, one, 'status_thirsty') < 0.5, `缺水 ${severity(g, one, 'status_thirsty')}`);
+});
+
+/** 手算（线 9）：读数 s 的人烧一批陶罐的期望良品整件数 = ⌊(一批件数 − ⌊一批件数 × 洒落比例⌋) × (1 − 失败率)⌋，两条曲线与配方行都读数据表。 */
+const DATA = (file) => JSON.parse(readFileSync(new URL(`../../world/${file}`, import.meta.url), 'utf8'));
+const CRAFTING = DATA('rules/tables/crafting.json').rows;
+const POT_RECIPE = DATA('ontology/dimensions/recipe.json').rows.recipe_fire_clay_pot;
+const curveAt = (pts, x) => {
+  if (x <= pts[0][0]) return pts[0][1];
+  for (let i = 1; i < pts.length; i++) if (x <= pts[i][0]) return pts[i - 1][1] + ((pts[i][1] - pts[i - 1][1]) * (x - pts[i - 1][0])) / (pts[i][0] - pts[i - 1][0]);
+  return pts[pts.length - 1][1];
+};
+const goodPots = (s) => {
+  const made = POT_RECIPE.outputs[0].qty.value;
+  const kept = made - Math.floor(made * curveAt(CRAFTING.find((r) => r.key === 'skillYieldCurve').value, s));
+  return Math.floor(kept * (1 - curveAt(CRAFTING.find((r) => r.key === 'gapFailCurve').value, s - POT_RECIPE.skillMin)));
+};
+
+test('线 9：没到门槛也能试做，但一批期望良品不足一件的不去备货（不空跑）；练到一批期望够一件就去取料', async () => {
+  const { g, residents } = await openWorld(root('try-'));
+  const villager = residents.find((r) => townOf(g, r) === 'org_town_bs' && g.state.skills?.[r]?.skill_craft_pottery === undefined && g.state.activities?.[r]?.due === undefined);
+  assert.ok(villager !== undefined, '前提：镇上有个不会烧陶、手上没事的人');
+  const read = () => Number(skillValue(g.engine, g.state, villager, POT_RECIPE.skill).value);
+  assert.equal(goodPots(read()), 0, `前提：读数 ${read()} 一批期望不足一件`);
+  assert.equal(supplyStep(g.engine, g.state, villager, { [POTS]: '2' }), null, '不试');
+  tx(g, (t) => recordPractice(g.engine, g.state, villager, POT_RECIPE.skill, POT_RECIPE.skillMin / 2, t));
+  assert.ok(goodPots(read()) >= 1, `前提：读数 ${read()} 一批期望至少一件`);
+  assert.notEqual(supplyStep(g.engine, g.state, villager, { [POTS]: '2' }), null, '门槛没到也去备货试做（同一个人、同一张单，只差手艺）');
 });

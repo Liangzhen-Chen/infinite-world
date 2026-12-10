@@ -37,6 +37,15 @@
    "basis": "技能差距 → 一批做坏的概率。键 = 开工时技能读数 − 配方 skillMin（与练习律 gapCurve 同口径），低于门槛也许动手，逐批确定性抽签。形状取 Rasch 模型（Rasch 1960，项目反应理论）：成功概率 = logistic(能力 − 难度)，即失败率 1/(1+e^((差距+150)/58))，中点 −150、尺度约 58 由李白给的三个参考点反解；−450、−300、−200、−100 四点按同式取整。差距 0 处按定义归 0（skillMin 即能稳定做成的门槛，logistic 尾巴 0.07 不保留），差距 ≥ 0 夹在 0，与去门槛前行为一致。暂定·待试玩标定"
   },
   {
+   "key": "confidenceBands",
+   "value": [{"upTo": 0, "label": "craftsure_steady"}, {"upTo": 0.15, "label": "craftsure_confident"}, {"upTo": 0.5, "label": "craftsure_shaky"}, {"upTo": 1, "label": "craftsure_raw"}],
+   "file": "server-plugin/rules/item/craft.mjs",
+   "grade": "designed",
+   "basisKind": "design_spec",
+   "source": "线 9 接线（李白 12-07 裁定④：菜单不显示精确百分比，按 gapFailCurve 粗分 3–4 档定性把握提示）",
+   "basis": "做一批的失败率（rules.crafting.gapFailCurve 按本人读数查）→ 菜单上的把握档：取 upTo 不小于失败率的第一档，档名代号的显示文字在 world/i18n/labels.zh.json。四档边界：0（稳妥，达到门槛）、0.15（有把握，约差 50 分以内）、0.5（勉强，约差 150 分以内）、1（生疏）。只给档不给百分比：人对自己手艺只有大致的感觉。边界须升序且最后一档到 1（装配期 checkRecipeTable 核）。暂定·待试玩标定"
+  },
+  {
    "key": "practiceSource",
    "value": "lsrc_practice",
    "file": "server-plugin/rules/item/craft.mjs",

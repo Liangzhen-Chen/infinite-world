@@ -4,8 +4,10 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readWorld, init, saveSlot, loadSlot, replay_apply } from '../../server-plugin/index.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
-import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
+import { runTransaction, startActivity } from '../../server-plugin/kernel/transaction.mjs';
 import { openAccount, parseAccount, post, lotSpot } from '../../server-plugin/rules/economy/ledger.mjs';
+import { postOffer } from '../../server-plugin/rules/economy/offers.mjs';
+import { reachable } from '../../server-plugin/rules/item/craft.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { zoneAt } from '../../server-plugin/rules/place/zone.mjs';
 import { residentsOf } from '../../server-plugin/rules/gen/residents.mjs';
@@ -35,6 +37,7 @@ const TIME_CURVE = ruleRow('crafting', 'masteryTimeCurve');
 const SOURCE = RAW.vocabDoc.families.learn_source.entries.lsrc_practice;
 const FAIL_CURVE = ruleRow('crafting', 'gapFailCurve');
 const SPILL_CURVE = ruleRow('crafting', 'skillYieldCurve');
+const BANDS = ruleRow('crafting', 'confidenceBands');
 const kgOf = (item) => tableOfKind(RAW, 'item').rows[item].massKg;
 const ok = (r) => assert.equal(r.ok, true, JSON.stringify(r));
 
@@ -327,4 +330,95 @@ test('9. 产物有 breaksInto 的配方做坏碎成残料落在脚下，按质�
   const saved = g.save(0);
   const rep = replayRaw(mutate, dir, 0);
   assert.equal(rep.saveDigest, saved.saveDigest, '复演里同一时刻抽签，成败与残料逐位一致');
+});
+
+/** 拉一个本站点的居民到 who 身边（真实 move 原语）。 */
+function neighbour(g, who) {
+  const here = zoneOfWho(g, who);
+  /** @type {readonly string[]} */
+  let residents = [];
+  ok(runTransaction(g.engine, g.state, (tx) => { residents = residentsOf(g.engine, g.state, siteOf(g.engine, g.state, here), tx); }));
+  const [npc] = residents;
+  assert.ok(npc !== undefined, '前提：本站点有居民');
+  ok(g.submitProposal({ effects: [{ op: 'move', subject: npc, to: here }] }));
+  return npc;
+}
+
+/** who 手边够得着的燕麦（本人及本户手边，与做工取料同一口径）。 */
+const oatsAtHand = (g, who) => reachable(g.engine, g.state, who).filter((a) => a.item === 'item_oats').reduce((t, a) => t + Number(a.balance), 0);
+
+test('10. 到期少了料按手上实有的做最多的批数（开工须全额；李白 12-08 Q1-4）：4 批开工、途中被拿走一批燕麦，到期只做得成的批数；练习按做了的批数', () => {
+  const { g, who } = mortarWorld('work-craft-partial-', 0, 4);
+  const npc = neighbour(g, who);
+  const flour = sumOf(g, who, FLOUR);
+  const from = rustedStored(g.engine, g.state, who, SKILL);
+  ok(startActivity(g.engine, g.state, { actor: who, effects: [craftFx(who, 4).effects[0]] }, who));
+  // 途中别人拿走 5000 件（开工给的那户 8000 件里），手边剩多少按同一口径数，能做几批手算。
+  const mine = accts(g, who, OATS).find((a) => a.balance >= 5000);
+  assert.ok(mine !== undefined, '前提：有一批够 5000 件');
+  ok(runTransaction(g.engine, g.state, (tx) => {
+    const to = openAccount(g.engine, g.state, npc, { kind: OATS }, 'purpose_general', tx);
+    post(g.engine, g.state, { legs: [{ account: mine.account, delta: -5000 }, { account: to, delta: 5000 }], reason: 'verb_stow' }, tx);
+  }));
+  const left = oatsAtHand(g, who);
+  const n = Math.min(4, Math.floor(left / 2000));
+  assert.ok(n >= 1 && n < 4, `前提：剩 ${left} 件，够做的批数 ${n} 在 1 到 3 之间`);
+  ok(g.advance(g.state.activities[who].due - clockMinute(g.engine, g.state)));
+  assert.equal(left - oatsAtHand(g, who), 2000 * n, '只扣做得成的批数的料');
+  assert.equal(sumOf(g, who, FLOUR) - flour, 2000 * n, '出这几批的粉');
+  near(g.state.skills[who][SKILL].stored, expectAfterAt(from, 120 * n, 0), '练习按做成的批数的标准工时');
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+});
+
+test('10b. 到期一批的料都不够即作废：不扣料、不出货、不练', () => {
+  const { g, who } = mortarWorld('work-craft-none-', 0, 1);
+  const npc = neighbour(g, who);
+  const flour = sumOf(g, who, FLOUR);
+  const skill = JSON.stringify(g.state.skills?.[who] ?? null);
+  ok(startActivity(g.engine, g.state, { actor: who, effects: [craftFx(who, 1).effects[0]] }, who));
+  ok(runTransaction(g.engine, g.state, (tx) => {
+    const to = openAccount(g.engine, g.state, npc, { kind: OATS }, 'purpose_general', tx);
+    for (const a of reachable(g.engine, g.state, who).filter((x) => x.item === 'item_oats')) post(g.engine, g.state, { legs: [{ account: a.account, delta: -a.balance }, { account: to, delta: a.balance }], reason: 'verb_stow' }, tx);
+  }));
+  const left = oatsAtHand(g, who);
+  assert.equal(left, 0, '前提：手边的燕麦全被拿走');
+  g.advance(g.state.activities[who].due - clockMinute(g.engine, g.state));
+  assert.equal(oatsAtHand(g, who), left);
+  assert.equal(sumOf(g, who, FLOUR), flour);
+  assert.equal(JSON.stringify(g.state.skills?.[who] ?? null), skill);
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+});
+
+test('11. 两次做工的粉并进同一户随身散货（ledger.mjs#carriedBulk，李白 12-08 Q1-1），凑得够一张比一批多的求购单并成交', () => {
+  const { g, who } = mortarWorld('work-craft-bulk-', 0, 2);
+  const s = skillNow(g, who);
+  const npc = neighbour(g, who);
+  const coin = grant(g, npc, 'res_coin_civic', 1);
+  ok(g.submitProposal(craftFx(who, 1)));
+  ok(g.submitProposal(craftFx(who, 1)));
+  const kept = 2000 - Math.floor(2000 * lerp(SPILL_CURVE, s));
+  const carried = accts(g, who, FLOUR).filter((a) => lotSpot(g.engine, g.state, a.account) === null);
+  assert.deepEqual(carried.map((a) => a.balance), [kept * 2], '随身的粉只有一户');
+  const want = kept + 1;
+  let offer;
+  ok(runTransaction(g.engine, g.state, (tx) => {
+    const wantTo = openAccount(g.engine, g.state, npc, { kind: FLOUR }, 'purpose_general', tx);
+    offer = postOffer(g.engine, g.state, { from: coin, qty: 1, wantTo, wantQty: want }, tx);
+  }));
+  const before = [sumOf(g, who, FLOUR), sumOf(g, npc, FLOUR)];
+  ok(g.submitProposal({ effects: [{ op: 'offer.accept', offer: offer.id, from: carried[0].account }] }));
+  assert.deepEqual([sumOf(g, who, FLOUR), sumOf(g, npc, FLOUR)], [before[0] - want, before[1] + want], '比一批多的单当面交得出');
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+});
+
+test('12. 菜单给配方候选附做一批的预计分钟与把握档（本人读数；只给档代号，不给百分比）', () => {
+  for (const { skillMin, tag } of [{ skillMin: 0, tag: 'work-craft-hint-a-' }, { skillMin: 150, tag: 'work-craft-hint-b-' }]) {
+    const { g, who } = mortarWorld(tag, skillMin, 1);
+    const s = skillNow(g, who);
+    const entry = menuEntry(g, who, 'act_craft');
+    const at = [...entry.slots.recipe].indexOf(RECIPE);
+    const p = lerp(FAIL_CURVE, s - skillMin);
+    const band = BANDS.find((b) => p <= b.upTo + 1e-9);
+    assert.deepEqual(entry.notes.recipe[at], { minutes: Math.ceil(120 * lerp(TIME_CURVE, s)), sure: band.label }, `门槛 ${skillMin}，读数 ${s}，失败率 ${p}`);
+  }
 });
