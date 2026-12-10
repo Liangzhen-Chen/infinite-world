@@ -40,7 +40,7 @@ test('身毁慢重塑网页端到端：可观测进度、不重选来历、苏�
     child.on('exit', (c) => reject(new Error(`宿主提前退出 ${c}`)));
   });
   const menuUrl = new URL('../menu', ready).href;
-  const post = async (/** @type {unknown} */ body) => (await fetch(menuUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json();
+  const post = async (/** @type {unknown} */ body) => (await fetch(menuUrl, { method: 'POST', headers: { 'content-type': 'application/json', connection: 'close' }, body: JSON.stringify(body) })).json();
   const V = () => post({ payload: 'ui', command: 'view' });
   const entryOf = (/** @type {any} */ view, /** @type {string} */ act) => view.menu.find((/** @type {any} */ m) => m.act === act);
 
@@ -51,15 +51,15 @@ test('身毁慢重塑网页端到端：可观测进度、不重选来历、苏�
   const errors = [];
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push(e.message));
-  /** 点页面上该动作卡片的提交按钮（槽用默认选中项），返回回包。 @param {string} act */
-  const click = async (act) => {
+  /** 点页面上该动作卡片的提交按钮（槽用默认选中项），返回回包。settle=false 只等第一个回包，给页面自己续发的动作用（段与段之间页面不出渲染帧，等不到空闲）。 @param {string} act */
+  const click = async (act, settle = true) => {
     const entry = entryOf(await V(), act);
     assert.ok(entry, `菜单应有 ${act}`);
     const card = page.locator(`form[data-action="${entry.actionId}"]`);
     const replied = page.waitForResponse((r) => r.url() === menuUrl && r.request().postDataJSON().payload === 'act');
     await card.locator('button[type="submit"]').click();
     const reply = await (await replied).json();
-    await page.waitForFunction(() => document.body.dataset.state !== 'waiting');
+    if (settle) await page.waitForFunction(() => document.body.dataset.state !== 'waiting');
     return reply;
   };
 
@@ -124,13 +124,14 @@ test('身毁慢重塑网页端到端：可观测进度、不重选来历、苏�
   };
   const before = await audit(1);
   assert.ok(Object.keys(before.state.reshape ?? {}).length > 0, '前提：静待前正在重塑');
-  const reply = await click('act_await_reshape');
+  const reply = await click('act_await_reshape', false);
   assert.equal(reply.result, 'ok');
   assert.ok(reply.advancedMinutes > 0 && reply.advancedMinutes <= 1440, `单次请求推进不超过一日：${reply.advancedMinutes}`);
   // 页面续发到苏醒：等到服务端报身体醒了。
   for (let i = 0; i < MAX_DAYS && (await V()).self.reshape !== null; i++) await page.waitForTimeout(500);
   view = await V();
   assert.equal(view.self.reshape, null, '点一次，页面续发到苏醒');
+  await page.waitForFunction(() => document.body.dataset.state !== 'waiting');
   assert.ok(steps.length > 1 && steps.every((m) => m > 0 && m <= 1440), `分成多段、每段不超过一日：${steps.join()}`);
   assert.ok(steps.reduce((n, m) => n + m, 0) > 1440, '总共超过一日，完整走完重塑');
   const woke = await audit(2);
