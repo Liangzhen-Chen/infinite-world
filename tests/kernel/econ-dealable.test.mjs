@@ -52,7 +52,7 @@ async function market(tag) {
     const prev = useReportSink((rec) => codes.push(rec.code));
     try { return { sold: sellSurplus(g.engine, g.state, seller, now(g), () => [hand], needCourses(g.engine, g.state, seller, now(g))), codes }; } finally { useReportSink(prev); }
   };
-  return { g, seller, buyer, offer, from, sell, at, home: at(seller) };
+  return { g, seller, buyer, offer, from, sell, at, home: at(seller), w };
 }
 
 test('对照：挂单人在场、不在途、余额够，求购单照卖', async () => {
@@ -89,8 +89,9 @@ test('挂单人已走到别处：单子还摆在原地，但不去应', async ()
 });
 
 test('挂单人出物账户余额已不够：不去应', async () => {
-  const { g, offer, from, sell, buyer } = await market('dealable-broke-');
-  tx(g, (t) => post(g.engine, g.state, { legs: [{ account: from, delta: -5 }, { sink: 'sink_loss', resource: COIN, qty: 5 }], reason: 'verb_grant' }, t));
+  const { g, offer, from, sell, buyer, w } = await market('dealable-broke-');
+  // 出价账户里原有 w 枚（market 按卖方手上的钱出价），整数扣光（李白 12-10 裁定改准：原先硬扣 5 是跟着旧的 5 枚出价写的）。
+  tx(g, (t) => post(g.engine, g.state, { legs: [{ account: from, delta: -w }, { sink: 'sink_loss', resource: COIN, qty: w }], reason: 'verb_grant' }, t));
   assert.equal(Number(accountsOf(g.engine, g.state, buyer).find((a) => a.account === from)?.balance ?? 0), 0);
   const r = sell();
   assert.deepEqual(r.sold, []);

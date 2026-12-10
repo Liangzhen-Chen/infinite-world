@@ -10,6 +10,7 @@ import { canonical, readPath } from '../../server-plugin/kernel/storage.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { openAccount, post, lotSpot } from '../../server-plugin/rules/economy/ledger.mjs';
+import { bufferDays8, ownedCount } from '../../server-plugin/rules/economy/surplus.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { postOffer, counterOffer, acceptOffer, turnMinutes } from '../../server-plugin/rules/economy/offers.mjs';
 import { maySell, haggle } from '../../server-plugin/rules/economy/trade-mind.mjs';
@@ -260,10 +261,6 @@ test('7 让步：开口 A = 自己最近的卖价、底价 L = 保留价；t = m
   const bid = rule(g, postOffer, { from: acct(g, avatar, COIN), qty: 1, wantTo: acct(g, avatar, RATION), wantQty: 5 });
   ok(bid);
   const at = now(g);
-  // 前提：居民当面还得了这张单（经规则层同一入口试还一句再撤回；还不了即把拒因打出来）。
-  const probe = rule(g, counterOffer, { offer: bid.out.id, from: acct(g, npc, RATION), qty: 5, wantTo: acct(g, npc, COIN), wantQty: 20 });
-  ok(probe);
-  ok(rule(g, cancelOffer, { offer: probe.out.id, by: npc }));
   const talk = (press, horizon) => {
     const out = haggle(g.engine, g.state, npc, at, { courses: needCourses(g.engine, g.state, npc, at), unmet: [], lacks: [], known: {}, pace: { press, horizon }, hand: () => atHand(g.engine, g.state, npc), sellAt: zoneOf(g, npc) }, []);
     assert.ok(out.waiting, '一口价接不下，开口还价');
@@ -293,8 +290,10 @@ test('8 不对正在跟别人谈的人开口（inTalk）：同一张求购单，
   /** @type {readonly string[]} */
   let others = [];
   ok(runTransaction(g.engine, g.state, (tx) => { others = residentsOf(g.engine, g.state, siteOf(g.engine, g.state, place), tx); }));
-  const two = others.find((x) => x !== npc && zoneOf(g, x) === place);
-  assert.ok(two, '前提：此地还有一个居民');
+  // 另一个卖家：此地、不是那位居民、此刻一条需要都没感觉到（感觉到需要的人不卖能补它的货，spareFor）、手上没在忙。
+  const calm = (x) => needCourses(g.engine, g.state, x, now(g)).every((c) => !(c.s > 0n && c.s >= (perceivedAt8(g.engine, g.state, x, c.row) ?? 0n)));
+  const two = others.find((x) => x !== npc && zoneOf(g, x) === place && calm(x) && g.state.activities?.[x]?.due === undefined);
+  assert.ok(two, '前提：此地还有一个没感觉到需要、没在忙的居民');
   grant(g, two, RATION, 20);
   grant(g, two, COIN, 20);
   grant(g, two, 'res_salt', saltCushion(g, two));
@@ -369,4 +368,61 @@ test('11 等答话与摆出来的单分开：居民开口还价、站着等答�
   assert.ok(waiting, '居民对接不下的求购单开口还价，站着等答话（被测路径确实走到）');
   const short = offers(g).filter((o) => o.maker === npc && o.replyTo === null && o.status === 'open' && o.expiresAtMinute !== null && o.expiresAtMinute <= Number(waiting.expiresAtMinute) + 1);
   assert.deepEqual(short.map((o) => o.id), [], '等答话那一回没有挂出跟着等答话到期的短单');
+});
+
+test('12 没见过价的卖方（李白 12-10 裁定 3）：一口价守 buyBack，当面议价时底价朝 max(耗材价, 1) 让，越急开得越低', async () => {
+  const { g, avatar, npc } = await world('bargain-12-');
+  const one = 100000000n;
+  assert.equal(priceBeliefs(g.engine, g.state, npc, RATION, COIN, now(g)).trades.length, 0, '前提：居民没卖过口粮');
+  const bid = rule(g, postOffer, { from: acct(g, avatar, COIN), qty: 1, wantTo: acct(g, avatar, RATION), wantQty: 5 });
+  ok(bid);
+  const at = now(g);
+  const courses = needCourses(g.engine, g.state, npc, at);
+  assert.equal(maySell(g.engine, g.state, npc, bid.out, new Map([[RATION, -5n]]), courses, at), false, '一口价：1 枚不卖（守 buyBack）');
+  const talk = (press) => {
+    const out = haggle(g.engine, g.state, npc, at, { courses, unmet: [], lacks: [], known: {}, pace: { press, horizon: null }, hand: () => atHand(g.engine, g.state, npc), sellAt: zoneOf(g, npc) }, []);
+    assert.ok(out.waiting, '一口价接不下，开口还价');
+    const price = Number(out.waiting.want.qty);
+    ok(rule(g, cancelOffer, { offer: out.waiting.id, by: npc }));
+    return price;
+  };
+  const calm = talk(0n);
+  assert.ok(calm > 1, `不急时开在 buyBack（${calm}）`);
+  // 撤回过的那句算本人上一句（lastSaid）：再开口只能更低，正合本条要看的「越急越低」。
+  const half = talk(one / 2n);
+  assert.ok(half < calm && half >= 1, `迫切度一半：开价朝 max(耗材价, 1) 让了（${calm} → ${half}）`);
+});
+
+test('13 器物的买回价与缺件同口径（李白 12-10 裁定 1）：n = max(现有件数, ⌈安全边际天数⌉)，一口价不低于 min(W, ⌈W × 件数 ÷ n⌉)', async () => {
+  const { g, avatar, npc } = await world('bargain-13-');
+  const POT = 'res_clay_pot';
+  grant(g, npc, POT, 2);
+  const at = now(g);
+  const w = BigInt(sumOf(g, npc, COIN));
+  const held = ownedCount(g.engine, g.state, npc, POT);
+  const days = (bufferDays8(g.engine, g.state, npc) + 100000000n - 1n) / 100000000n;
+  const n = held > days ? held : days;
+  const expect = w < (w + n - 1n) / n ? w : (w + n - 1n) / n;
+  assert.ok(days > held, `前提：安全边际天数（${days}）多于现有件数（${held}），旧口径 n = 现有件数会把价抬高`);
+  grant(g, avatar, COIN, Number(expect) + 1);
+  const ask = (give) => {
+    const bid = rule(g, postOffer, { from: acct(g, avatar, COIN), qty: give, wantTo: acct(g, avatar, POT), wantQty: 1 });
+    ok(bid);
+    return maySell(g.engine, g.state, npc, bid.out, new Map([[POT, -1n]]), needCourses(g.engine, g.state, npc, at), at);
+  };
+  if (expect > 1n) assert.equal(ask(Number(expect) - 1), false, '低于买回价不卖');
+  assert.equal(ask(Number(expect)), true, `到买回价 ${expect} 就卖`);
+});
+
+test('14 认识的钱花光了不等于不认识（李白 12-10 裁定 2）：本地钱账户还在、余额为 0 的卖方，没见过价时一口价按 max(耗材价, 1) 起底', async () => {
+  const { g, avatar, npc } = await world('bargain-14-');
+  ok(runTransaction(g.engine, g.state, (tx) => {
+    for (const a of accountsOf(g.engine, g.state, npc).filter((x) => x.resource === COIN && x.balance > 0)) post(g.engine, g.state, { legs: [{ account: a.account, delta: -a.balance }, { sink: 'sink_loss', resource: COIN, qty: a.balance }], reason: 'verb_take' }, tx);
+  }));
+  assert.equal(sumOf(g, npc, COIN), 0, '前提：居民的铜钱花光了');
+  assert.ok(accountsOf(g.engine, g.state, npc).some((a) => a.resource === COIN), '前提：铜钱账户还在（认识铜钱）');
+  const bid = rule(g, postOffer, { from: acct(g, avatar, COIN), qty: 1, wantTo: acct(g, avatar, RATION), wantQty: 1 });
+  ok(bid);
+  const at = now(g);
+  assert.equal(maySell(g.engine, g.state, npc, bid.out, new Map([[RATION, -1n]]), needCourses(g.engine, g.state, npc, at), at), true, '兜里没钱的本地卖家照收本地钱');
 });

@@ -16,7 +16,8 @@
 //    紧迫度 s = 缺的件数 ÷ 原有件数，预算分摊基数 n = max(缺的件数, ⌈本人安全边际天数⌉)，出价仍是 bidTotal。
 // ⑥ 非食用实物也能卖：不是交换媒介、卖后自家仍不缺（不少于记着的原有件数）的散货批次；用过的逐件器具（实例批次）不卖。
 // ⑦ 讨价还价（线 7，总纲 6.3 第 2 条；李白 12-07 方案 A、12-10 开码令）：一口价接不下来时当面还价（offers.mjs#counterOffer），对方还回来再决定接、还还是走（haggle）。
-//    每人有自己的底价 L（买方 = 出价上限 bidTotal 在严重度满格时的值，卖方 = 保留价 reserveTotal）与开口 A（买方 = bidTotal 在严重度 0 时的值，卖方 = 本人亲历卖价，没卖过即 A = L、不虚抬），
+//    每人有自己的底价 L（买方 = 出价上限 bidTotal 在严重度满格时的值，卖方 = 保留价 reserveTotal）与开口 A（买方 = bidTotal 在严重度 0 时的值，卖方 = 本人亲历卖价，不低于 L）；
+//    卖方没见过这种货换这种钱的价时（李白 12-10 裁定 3），开口 A = 买回来肯掏的钱（buyBack），议价底价 L = max(耗材价, 1)，第一笔成交价由谈出来（一口价应单仍守 buyBack），
 //    此刻开到 p = A + (L − A) × t，t = max(严重度, 已谈分钟 ÷ 从开谈到本人必须走开的分钟)；买方往下取整、卖方往上取整，只朝对方挪、不往回退。
 //    对方开到本人此刻的 p 就接；对方已到本人底价以内，而对方这句没再让、或本人这句也让不动了，也接（谈不拢不如成交）；本人还挪得动就还一句；都不动就走开（任对方那句到期）。
 //    本串里只认对方此刻说的这句与本人上一句（offers.mjs 的 replyTo 链），被拒、流产的出价不进任何跨交易的参照价（priceBeliefs 不收还价）。
@@ -33,7 +34,7 @@ import { terminated } from '../body/action-capacity.mjs';
 import { pieceRelief } from '../status/ingest.mjs';
 import { perceivedAt8 } from '../status/urge.mjs';
 import { resourceOfItem } from '../social/outfit.mjs';
-import { believedDraws, knownPlaces, priceBeliefs, spotOf, tradesRecalled } from '../social/observer.mjs';
+import { believedDraws, knownPlaces, knownSupplies, priceBeliefs, spotOf, tradesRecalled } from '../social/observer.mjs';
 import { HOLDING_INPUTS } from '../social/holdings.mjs';
 import { drawInputs } from '../place/resource-field.mjs';
 import { ASPECT, recallAll, textsOf } from '../social/knowing.mjs';
@@ -128,37 +129,72 @@ function materialCost(engine, state, id, at, resource, qty, coin) {
 }
 
 /**
- * 本人卖 qty 件 resource 至少要收几枚 coin（李白 #122 裁定；12-07 盲审 Q1-1 根治）；不知道这种钱值多少即 null（不收这种钱，三态之「不知道」）。依据都只读本人知道的（priceBeliefs）：
- * ① 见过的价：本人还记得的卖出成交量加权均价（总钱数 ÷ 总件数），距最近一次卖出每过满一天按 1 / (1 + 天数) 折让（有新成交即归零；只看真实成交，不看拒过几次、扑空几回），
- *    与此刻眼前别人同货卖单里的最低价两者取低。扑空不再清掉见过的价（Q1-1）：没卖出去照实按天折让。
- * ② 没见过这种货换这种钱的价：按本人自己要把这批货买回来肯掏多少——本人手上这种钱的余额 W，按这批货占本人撑过安全边际所需（吃用之物，piecesToLast）或本人现有件数（别的实物）的比例
- *    折成 bidTotal 在严重度满格时的上限（与求购出价同一处算）。手上没有这种钱（外地钱、从没见过的钱）即不知道它值多少，null。
- * 有耗材的不低于有参照价的耗材合计（不随天数折让）。不设任何价格常数、不设地板价。
+ * 本人卖 qty 件 resource 至少要收几枚 coin（李白 #122 裁定；12-07 盲审 Q1-1 根治；12-10 buyBack 裁定）；不知道这种钱值多少即 null（不收这种钱，三态之「不知道」）。即 reserveOf 的 floor。
  * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {string} resource @param {bigint} qty @param {string} coin @param {ReadonlyArray<Course>} courses 本人此刻各条需要 @returns {bigint | null}
  */
 function reserveTotal(engine, state, id, at, resource, qty, coin, courses) {
+  return reserveOf(engine, state, id, at, resource, qty, coin, courses).floor;
+}
+
+/**
+ * 卖方的保留价及其来历。依据都只读本人知道的（priceBeliefs）：
+ * ① 见过的价（seen 为真）：本人还记得的卖出成交量加权均价（总钱数 ÷ 总件数），距最近一次卖出每过满一天按 1 / (1 + 天数) 折让（有新成交即归零；只看真实成交，不看拒过几次、扑空几回），
+ *    与此刻眼前别人同货卖单里的最低价两者取低。扑空不再清掉见过的价（Q1-1）：没卖出去照实按天折让。
+ * ② 没见过这种货换这种钱的价（seen 为假）：本人自己要把这批货买回来肯掏多少（buyBack，与买方同一出价口径）；不认识这种钱即 null。
+ * 有耗材的不低于有参照价的耗材合计（不随天数折让）。least = max(耗材合计, 1)：没见过价时当面议价最低可让到的地方（asSeller；一口价应单仍守 floor）。不设任何价格常数。
+ * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {string} resource @param {bigint} qty @param {string} coin @param {ReadonlyArray<Course>} courses
+ * @returns {{floor: bigint | null, seen: boolean, least: bigint}}
+ */
+function reserveOf(engine, state, id, at, resource, qty, coin, courses) {
   const facts = priceBeliefs(engine, state, id, resource, coin, at);
   const own = ownSales(facts);
   const age = own === null ? 0 : Math.floor((at - own.last) / minutesPerDay(engine));
   const seen = [...facts.asks.map((a) => ({ qty: a.qty, price: a.price })), ...(own === null ? [] : [{ qty: own.qty * BigInt(1 + age), price: own.price }])];
-  const base = seen.length > 0 ? seen.map((r) => ceilDiv(r.price * qty, r.qty)).reduce(minQty) : buyBack(engine, state, id, resource, qty, coin, courses);
+  const base = seen.length > 0 ? seen.map((r) => ceilDiv(r.price * qty, r.qty)).reduce(minQty) : buyBack(engine, state, id, at, resource, qty, coin, courses);
   const material = materialCost(engine, state, id, at, resource, qty, coin);
-  if (base === null) return material > 0n ? material : null;
-  return base > material ? base : material;
+  const least = material > 1n ? material : 1n;
+  if (base === null) return { floor: null, seen: false, least };
+  return { floor: base > material ? base : material, seen: seen.length > 0, least };
 }
 
 /**
- * 没见过价时本人把 qty 件 resource 买回来肯掏几枚 coin（reserveTotal ②）：W = 本人名下可支配的这种钱合计；n = 本人撑过安全边际要这种货几件（能补本人需要的，各条取最多）或本人现有几件（别的实物）；
- * 即 bidTotal(W, qty, n, 无参照价, 严重度满格) = min(W, ⌈W × qty ÷ n⌉)。W 为 0（手上没有这种钱）即 null。
- * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {string} resource @param {bigint} qty @param {string} coin @param {ReadonlyArray<Course>} courses @returns {bigint | null}
+ * 本人认不认识这种钱（李白 12-10 裁定 2）：名下开过这种钱的账户（哪怕已花成 0）、还记得拿这种钱成交过、或此刻眼前有人要这种钱卖货，即认识；三样都没有（如从没见过的外地钱）即不认识。
+ * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {string} coin @param {number} at @returns {boolean}
  */
-function buyBack(engine, state, id, resource, qty, coin, courses) {
-  const w = accountsOf(engine, state, id).filter((a) => a.resource === coin && isSpendable(engine, a.purpose)).reduce((n, a) => n + a.balance, 0n);
-  if (w < 1n) return null;
-  const lasts = reliefOf(engine, state, id, resource, courses).map(({ c, piece }) => piecesToLast(engine, state, id, c, piece));
+function knowsCoin(engine, state, id, coin, at) {
+  if (accountsOf(engine, state, id).some((a) => a.resource === coin)) return true;
+  if (tradesRecalled(engine, state, id, at).some((t) => t.legs.some((l) => l.resource === coin))) return true;
+  return openAt(engine, state, whereOf(engine, state, id)?.[0] ?? null, at).some((o) => o.want.resource === coin && !isMedium(engine, o.give.resource));
+}
+
+/**
+ * 没见过价时本人把 qty 件 resource 买回来肯掏几枚 coin（reserveOf ②；李白 12-10 裁定 1：与买方出价同一口径）：
+ * W = 本人名下可支配的这种钱合计；能补本人需要的货，按每条需要撑过安全边际的件数 n（piecesToLast），可动用的钱同求购（allowance：致死的动用整只钱包，不致死的按 weightedShare 分），
+ * 各条取最高；别的实物，n = max(本人现有件数, ⌈安全边际天数⌉)（同缺件 lacksOf 的基数），动用整只钱包。即 bidTotal(钱, qty, max(n, qty), 无参照价, 严重度满格)。
+ * 不认识这种钱（knowsCoin）即 null；认识、只是兜里此刻没有，即 1（再与耗材价取高，见 reserveOf）。
+ * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {string} resource @param {bigint} qty @param {string} coin @param {ReadonlyArray<Course>} courses @returns {bigint | null}
+ */
+function buyBack(engine, state, id, at, resource, qty, coin, courses) {
+  if (!knowsCoin(engine, state, id, coin, at)) return null;
+  const coins = accountsOf(engine, state, id).filter((a) => a.resource === coin && isSpendable(engine, a.purpose));
+  const w = coins.reduce((n, a) => n + a.balance, 0n);
+  if (w < 1n) return 1n;
+  const one = BigInt(fixedUnits8(1));
+  const pay = { account: coins.map((a) => ({ account: a.account, balance: a.balance })).sort(richer)[0].account, balance: w };
+  const item = physicalItemOf(engine, resource);
+  const relief = reliefOf(engine, state, id, resource, courses);
+  if (relief.length > 0 && item !== null) {
+    const known = knownSupplies(engine, state, id, at);
+    return relief.map(({ c, piece }) => {
+      const n = piecesToLast(engine, state, id, c, piece);
+      const purse = deadly(courses, c) ? w : weightedShare(engine, state, id, at, courses, item, n, pay, known);
+      return bidTotal(purse, qty, n > qty ? n : qty, null, one);
+    }).reduce((a, b) => (a > b ? a : b));
+  }
+  const days = ceilDiv(bufferDays8(engine, state, id), one);
   const held = ownedCount(engine, state, id, resource);
-  const n = lasts.length > 0 ? lasts.reduce((a, b) => (a > b ? a : b)) : held;
-  return bidTotal(w, qty, n > qty ? n : qty, null, BigInt(fixedUnits8(1)));
+  const n = held > days ? held : days;
+  return bidTotal(w, qty, n > qty ? n : qty, null, one);
 }
 
 /**
@@ -766,8 +802,9 @@ function lastWords(engine, state, o, id) {
 const intoHand = (engine, state, id, resource, purpose, tx) => carriedBulk(engine, state, id, resource, purpose) ?? openAccount(engine, state, id, { kind: resource }, purpose, tx);
 
 /**
- * 卖方答一张拿交换媒介求购本人货的单或还价 o（见文件头 ⑦）：给出货的随身批次、货肯不肯出手（spareFor）、保留价 L 都得有，否则走开。
- * 开口 A = 本人还记得的最近一笔卖价折到这次的件数（不低于 L），没卖过即 A = L；此刻开价 p = A − (A − L) × t，往上取整，不高于本人上一句。
+ * 卖方答一张拿交换媒介求购本人货的单或还价 o（见文件头 ⑦）：给出货的随身批次、货肯不肯出手（spareFor）、认识这种钱（保留价不是 null）都得有，否则走开。
+ * 见过价：底价 L = 保留价，开口 A = 本人还记得的最近一笔卖价折到这次的件数（不低于 L），没卖过即 A = L。没见过价：A = buyBack，L = max(耗材价, 1)（reserveOf 的 least）。
+ * 此刻开价 p = A − (A − L) × t，往上取整，不高于本人上一句。
  * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {Offer} o @param {Haggle} h @returns {Plan}
  */
 function asSeller(engine, state, id, at, o, h) {
@@ -777,10 +814,12 @@ function asSeller(engine, state, id, at, o, h) {
   if (!deliverable(engine, state, o)) return walk(o);
   const from = balancesOf(engine, state, h.hand()).filter((x) => parseAccount(engine, x.account).resource === goods && x.balance >= k && !isPiece(engine, x.account) && lotSpot(engine, state, x.account) === null).sort(richer)[0];
   if (from === undefined || !spareFor(engine, state, id, o, new Map([[goods, -k]]), h.courses, at)) return walk(o);
-  const floor = reserveTotal(engine, state, id, at, goods, k, coin, h.courses);
-  if (floor === null) return walk(o);
+  const reserve = reserveOf(engine, state, id, at, goods, k, coin, h.courses);
+  if (reserve.floor === null) return walk(o);
+  // 见过价：底价是保留价，开口是最近卖价（不低于底价）。没见过价（李白 12-10 裁定 3）：开口是买回来肯掏的钱（buyBack），当面议价时底价随让步朝 max(耗材价, 1) 走，第一笔成交价由谈出来。
   const sold = priceBeliefs(engine, state, id, goods, coin, at).trades.find((x) => x.side === SOLD);
-  const seen = sold === undefined ? floor : ceilDiv(sold.price * k, sold.qty);
+  const floor = reserve.seen ? reserve.floor : reserve.least;
+  const seen = !reserve.seen || sold === undefined ? reserve.floor : ceilDiv(sold.price * k, sold.qty);
   const open = seen > floor ? seen : floor;
   const one = BigInt(fixedUnits8(1));
   const t = concede(h.pace.press, talkStart(engine, state, o, at), at, h.pace.horizon);
