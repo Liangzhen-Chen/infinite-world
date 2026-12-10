@@ -5733,6 +5733,9 @@
  "uitok_notice_envelope_dropped": {
   "label": "有内容被丢弃"
  },
+ "uitok_notice_interrupted": {
+  "label": "现场有变，已停下"
+ },
  "uitok_notice_offline": {
   "label": "连不上"
  },

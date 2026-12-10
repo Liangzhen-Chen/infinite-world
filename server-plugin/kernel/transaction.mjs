@@ -340,7 +340,7 @@ function resolve(engine, state, proposal, seq) {
  * 复演对每条输入条目也走这里，意图在复演时按同一目录重新收窄。
  * @param {any} engine @param {any} state @param {import('./save.mjs').LogBook} book
  * @param {{kind: string, proposal?: {effects: Array<Record<string, any>>}, intent?: unknown}} input 不含 seq 的输入条目
- * @returns {{ok: boolean, code?: string, seq: number, advancedMinutes: number, facts?: Readonly<Record<string, unknown>>}}
+ * @returns {{ok: boolean, code?: string, seq: number, advancedMinutes: number, stoppedByWatch?: boolean, facts?: Readonly<Record<string, unknown>>}}
  */
 export function processInput(engine, state, book, input) {
   const seq = recordInput(engine, book, input);
@@ -360,7 +360,7 @@ export function processInput(engine, state, book, input) {
 /**
  * 提交意图（菜单动作，S1-3a）：输入条目 {kind: command, intent} 先单独记进日志（卷二十七 :742），再走 processInput 的意图分支。
  * @param {any} engine @param {any} state @param {import('./save.mjs').LogBook} book @param {unknown} intent
- * @returns {{ok: boolean, code?: string, seq: number, advancedMinutes: number, facts?: Readonly<Record<string, unknown>>}}
+ * @returns {{ok: boolean, code?: string, seq: number, advancedMinutes: number, stoppedByWatch?: boolean, facts?: Readonly<Record<string, unknown>>}}
  */
 export function submitIntent(engine, state, book, intent) {
   return processInput(engine, state, book, { kind: 'command', intent });
@@ -369,7 +369,7 @@ export function submitIntent(engine, state, book, intent) {
 /**
  * 提交提案（玩家指令）：输入条目标签 command，走 processInput。
  * @param {any} engine @param {any} state @param {import('./save.mjs').LogBook} book @param {{effects: Array<Record<string, any>>}} proposal
- * @returns {{ok: boolean, code?: string, seq: number, advancedMinutes: number, facts?: Readonly<Record<string, unknown>>}}
+ * @returns {{ok: boolean, code?: string, seq: number, advancedMinutes: number, stoppedByWatch?: boolean, facts?: Readonly<Record<string, unknown>>}}
  */
 export function submitProposal(engine, state, book, proposal) {
   return processInput(engine, state, book, { kind: 'command', proposal });
@@ -505,7 +505,7 @@ function processProposal(engine, state, book, proposal, seq) {
   for (const ev of r.events || []) appendEntry(book, { seq, kind: EVENT_KIND, ok: true, verb: ev.verb, payload: ev.payload, targets: ev.targets });
   if (plan.advanceMinutes > 0) {
     const a = engine.advance(state, book, plan.advanceMinutes, undefined, plan.stopWhen);
-    if (a.ok) return { ok: true, seq, advancedMinutes: a.advancedMinutes };
+    if (a.ok) return { ok: true, seq, advancedMinutes: a.advancedMinutes, ...(a.stoppedByWatch === true ? { stoppedByWatch: true } : {}) };
     // 推进中途被拒：上面那条 ok:true 已提交，另追加一条如实的失败事件（产品原则一.4、二.4）。
     appendEntry(book, { seq, kind: EVENT_KIND, ok: false, code: a.code, advancedMinutes: a.advancedMinutes });
     return { ok: false, code: a.code, seq, advancedMinutes: a.advancedMinutes };

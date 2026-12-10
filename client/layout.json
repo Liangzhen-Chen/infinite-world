@@ -4,7 +4,7 @@
  "routes": {"menu": "../menu", "export": "../save_export", "import": "../save_import"},
  "i18n": {"locales": "i18n/locales.json", "labels": {"zh": "i18n/labels.zh.json"}},
  "logo": "assets/visual/logo.svg",
- "notices": {"offline": "uitok_notice_offline", "waiting": "uitok_notice_waiting", "envelopeDropped": "uitok_notice_envelope_dropped", "stale": "uitok_notice_stale"},
+ "notices": {"offline": "uitok_notice_offline", "waiting": "uitok_notice_waiting", "envelopeDropped": "uitok_notice_envelope_dropped", "stale": "uitok_notice_stale", "interrupted": "uitok_notice_interrupted"},
  "enumKeys": {"result": "reply_result", "save": "save_op"},
  "timeUnit": "minute",
  "saveSlot": "uitok_fld_slot",
