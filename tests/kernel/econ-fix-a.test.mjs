@@ -86,6 +86,12 @@ test('废品换不走粮：1 根手杖、可白打的水换 50 kg 燕麦都被�
   assert.equal(maySell(g.engine, g.state, seller, wet, new Map([[OATS, -50000n]]), courses(g, seller), now(g)), false, '水');
   assert.deepEqual(sellSurplus(g.engine, g.state, seller, now(g), () => [hand], courses(g, seller)), []);
   assert.equal(total(g, seller, OATS), had);
+  // 对照前提（12-07 盲审 Q1-1，李白 12-10 裁定改准）：卖方先真实卖过一笔 1000 g 换 5 钱，见过这个价；没见过价时不再按 1 钱塌价收钱。
+  const paid = grant(g, buyer, COIN, 5);
+  tx(g, (t) => bilateralTrade(g.engine, g.state, { legs: [
+    { from: hand, to: receivingAccount(g.engine, g.state, hand, buyer, t), qty: 1000 },
+    { from: paid, to: receivingAccount(g.engine, g.state, paid, seller, t), qty: 5 },
+  ] }, t));
   assert.equal(may(g, seller, bid(g, buyer, COIN, 5, OATS, 1000)), true, '对照：铜钱单照卖');
 });
 
@@ -98,9 +104,14 @@ test('废品叫不动工匠：同一张求罐单，出手杖没人接，出铜�
   take('res_mat_oak', 'res_wood', 1);
   const market = marketOf(g.engine, g.state, potter);
   for (const who of [potter, buyer]) if (placeOf(g.engine, g.state, who) !== market) assert.equal(g.submitProposal({ effects: [{ op: 'walk', actor: who, place: market }] }).ok, true);
+  // 对照出价（12-07 盲审 Q1-1，李白 12-10 裁定改准前提）：陶工没卖过罐、泥是白取的（没有有价的耗材），保留价 = 本人买回来肯掏的钱 min(W, ⌈W × 2 ÷ max(n, 2)⌉)，
+  // 陶工手上没罐（n = 0）即 W；出 W 枚恰在规则上限。手杖照出 1 根。
+  const w = total(g, potter, COIN);
+  assert.ok(w >= 1, `前提：陶工手上有铜钱（${w}）`);
   const offered = (give) => {
-    const from = grant(g, buyer, give, 1);
-    return tx(g, (t) => postOffer(g.engine, g.state, { from, qty: 1, wantTo: openAccount(g.engine, g.state, buyer, { kind: 'res_clay_pot' }, 'purpose_general', t), wantQty: 2 }, t));
+    const qty = give === COIN ? w : 1;
+    const from = grant(g, buyer, give, qty);
+    return tx(g, (t) => postOffer(g.engine, g.state, { from, qty, wantTo: openAccount(g.engine, g.state, buyer, { kind: 'res_clay_pot' }, 'purpose_general', t), wantQty: 2 }, t));
   };
   const step = () => workStep(g.engine, g.state, potter, null, courses(g, potter), now(g));
   const junk = offered(STICK);
@@ -110,7 +121,7 @@ test('废品叫不动工匠：同一张求罐单，出手杖没人接，出铜�
   assert.equal(step()?.offer, paid.id);
 });
 
-test('保留价：卖过 5 钱的货不肯 1 钱出手；扑空过就不再守旧价', async () => {
+test('保留价：卖过 5 钱的货不肯 1 钱出手；扑空过仍守见过的价（12-07 盲审 Q1-1）', async () => {
   const { g, residents } = await open('fixa-floor-');
   const [seller, buyer] = strangers(g, residents);
   const oats = grant(g, seller, OATS, 200000);
@@ -123,8 +134,9 @@ test('保留价：卖过 5 钱的货不肯 1 钱出手；扑空过就不再守�
   assert.equal(may(g, seller, low), false, '1 钱低于本人刚卖过的 5 钱');
   assert.equal(may(g, seller, bid(g, buyer, COIN, 5, OATS, 1000)), true);
   // 扑空记在本人主观知情库 knowing.<本人>.<市集>.stall（李白 12-07 线 6 迁入）。
+  // 12-07 盲审 Q1-1（李白 12-10 裁定）：扑空不再把见过的价一刀清零（旧口径会让保留价塌成 1 钱），没卖出去只按天折让；按天折让由下一条用例守门。
   tx(g, (t) => learn(g.engine, g.state, seller, String(marketOf(g.engine, g.state, seller)), ASPECT.stall, { v: { [OATS]: '1000' }, at: now(g), got: now(g), via: VIA.did, n: 0 }, t));
-  assert.equal(may(g, seller, low), true, '扑空后降价');
+  assert.equal(may(g, seller, low), false, '扑空后仍守见过的价，不塌成 1 钱');
 });
 
 test('价格不锁死：高价首单之后隔天，较低的正常求购可以成交；1 钱洗劫仍拦得住', async () => {
@@ -380,6 +392,13 @@ test('>= 边界：全户安全边际已留足，随身账户恰好等于单子�
   const { g, residents } = await open('fixa-boundary-');
   const [seller, buyer] = strangers(g, residents);
   const exact = grant(g, seller, OATS, 1000);
+  // 前提（12-07 盲审 Q1-1，李白 12-10 裁定改准）：卖方先从另一批真实卖过 1000 g 换 5 钱，见过这个价；没见过价时不再按 1 钱塌价收钱。
+  const seen = grant(g, seller, OATS, 1000);
+  const paid = grant(g, buyer, COIN, 5);
+  tx(g, (t) => bilateralTrade(g.engine, g.state, { legs: [
+    { from: seen, to: receivingAccount(g.engine, g.state, seen, buyer, t), qty: 1000 },
+    { from: paid, to: receivingAccount(g.engine, g.state, paid, seller, t), qty: 5 },
+  ] }, t));
   const o = bid(g, buyer, COIN, 5, OATS, 1000);
   assert.ok(pantryOf(g.engine, g.state, seller, now(g)).spare(OATS) >= 1000n, '前提：全户存粮远超安全边际，卖 1000 g 不碍事');
   assert.deepEqual(sellSurplus(g.engine, g.state, seller, now(g), () => [exact], courses(g, seller)), [buyer]);

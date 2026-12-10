@@ -27,7 +27,10 @@ const grant = (g, who, resource, qty) => tx(g, (t) => {
   return account;
 });
 
-/** 同处两户：seller 手上有燕麦，buyer 挂「5 铜换 1000 燕麦」的求购单。 */
+/**
+ * 同处两户：seller 手上有燕麦，buyer 挂「W 铜换 1000 燕麦」的求购单，W = seller 名下可支配铜钱合计。
+ * 出价依据（12-07 盲审 Q1-1，李白 12-10 裁定改准前提）：卖方没卖过燕麦时保留价 = 本人买回来肯掏的钱 min(W, ⌈W × 件数 ÷ n⌉) ≤ W，出 W 枚恰在规则上限、必够；W 为 0 即不知道铜钱值多少、不卖（前提要求 W ≥ 1）。
+ */
 async function market(tag) {
   const root = testTempRoot(tag);
   ROOTS.push(root);
@@ -38,8 +41,10 @@ async function market(tag) {
   const seller = idle.find((a) => idle.some((b) => b !== a && rows[b].household !== rows[a].household && at(b) === at(a)));
   const buyer = idle.find((b) => b !== seller && rows[b].household !== rows[seller].household && at(b) === at(seller));
   const hand = grant(g, seller, OATS, 200000);
-  const from = grant(g, buyer, COIN, 5);
-  const offer = tx(g, (t) => postOffer(g.engine, g.state, { from, qty: 5, wantTo: openAccount(g.engine, g.state, buyer, { kind: OATS }, 'purpose_general', t), wantQty: 1000 }, t));
+  const w = accountsOf(g.engine, g.state, seller).filter((a) => a.resource === COIN).reduce((s, a) => s + Number(a.balance), 0);
+  assert.ok(w >= 1, `前提：卖方手上有铜钱（${w}），知道铜钱值多少`);
+  const from = grant(g, buyer, COIN, w);
+  const offer = tx(g, (t) => postOffer(g.engine, g.state, { from, qty: w, wantTo: openAccount(g.engine, g.state, buyer, { kind: OATS }, 'purpose_general', t), wantQty: 1000 }, t));
   const sell = () => {
     const codes = [];
     const prev = useReportSink((rec) => codes.push(rec.code));
