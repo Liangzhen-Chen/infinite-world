@@ -153,7 +153,10 @@ test('零技能直取：本聚落田里熟了粮，没手艺的村民在市集�
   assert.ok(worker !== undefined && buyer !== undefined && rows[worker] !== undefined, '前提：有一个没手艺的村民和一个带钱的买主');
   // 备货量大过手上已有的（村民随身本就带着自家口粮）：备到够交货、交出后手上还剩、自家仍不缺才停。
   const orders = { res_oats: '20000' };
-  assert.equal(supplyStep(g.engine, g.state, worker, orders), null, '田里庄稼没熟是看得见的：不白跑一趟，也没有下一步');
+  // 主观知情（李白 12-07 线 6 裁定）：没见过这块田就不知道熟没熟，去看一眼；亲眼看见没熟才不去。
+  assert.deepEqual(supplyStep(g.engine, g.state, worker, orders), [{ op: 'walk', actor: worker, place: FIELD }], '没见过这块田：去看一眼（不读田里的真值）');
+  walk(g, worker, FIELD);
+  assert.equal(supplyStep(g.engine, g.state, worker, orders), null, '亲眼看见庄稼没熟：不白跑一趟，也没有下一步');
   // 见闻：买主在市集挂单，村民到了市集才记得下。
   const market = marketOf(g.engine, g.state, worker);
   walk(g, worker, market);
@@ -171,23 +174,34 @@ test('零技能直取：本聚落田里熟了粮，没手艺的村民在市集�
   let ripeDay = 0;
   while ((sum += milli(g, ripeDay)) < OAT.maturityGdd * 1000) ripeDay += 1;
   ticks(g, 0, ripeDay + 1);
-  assert.deepEqual(ordersSeen(g.engine, g.state, worker, market, now, needCourses(g.engine, g.state, worker, now), {}), { res_oats: '30' });
+  assert.deepEqual(ordersSeen(g.engine, g.state, worker, market, now, needCourses(g.engine, g.state, worker, now), {}), {}, '田熟了但没看见：仍记着田是空的（认知过时），见到求购也不记');
+  // 再去看一眼，看见熟了，回到市集（move 原语即刻落位、到场即看见；不过时间，买主的单还是那一张）。
+  for (const to of [FIELD, market]) assert.equal(g.submitProposal({ effects: [{ op: 'move', subject: worker, to }] }).ok, true);
+  assert.deepEqual(ordersSeen(g.engine, g.state, worker, market, clockMinute(g.engine, g.state), needCourses(g.engine, g.state, worker, clockMinute(g.engine, g.state)), {}), { res_oats: '30' });
   const step = supplyStep(g.engine, g.state, worker, orders);
   assert.deepEqual(step, [{ op: 'walk', actor: worker, place: FIELD }]);
   walk(g, worker, FIELD);
   const held = total(g, worker, 'res_oats');
+  const mark = g.logBook.entries.length;
   let gathered = 0;
-  for (let step = supplyStep(g.engine, g.state, worker, orders); step !== null && gathered < 20; step = supplyStep(g.engine, g.state, worker, orders)) {
-    assert.equal(step[0].op, 'take', '人已在田里，下一步就是取');
-    assert.equal(g.submitProposal({ effects: step }).ok, true);
+  // 村民到了田里自己拿主意（饿了先吃、困了就睡）：等他手上的事做完再看下一步。
+  const idleNow = () => { for (let i = 0; i < 100 && g.state.activities?.[worker]?.due !== undefined; i += 1) assert.equal(g.advance(30).ok, true); };
+  idleNow();
+  for (let step = supplyStep(g.engine, g.state, worker, orders); step !== null && gathered < 20; idleNow(), step = supplyStep(g.engine, g.state, worker, orders)) {
+    assert.equal(step[0].op, 'take', `人已在田里，下一步就是取：${JSON.stringify(step)}`);
+    const r = g.submitProposal({ effects: step });
+    assert.equal(r.ok, true, JSON.stringify(r));
     gathered += 1;
   }
-  assert.ok(gathered >= 1 && gathered < 20, `取了 ${gathered} 次后停下`);
+  // 取的次数按日志里本人的取用事件数（等他忙完的那会儿，他也可能照同一步自己取了）。
+  const takes = g.logBook.entries.slice(mark).filter((e) => e.verb === 'verb_take' && e.payload.refs?.holder === worker).length;
+  assert.ok(takes >= 1 && takes < 20 && gathered <= takes, `取了 ${takes} 次后停下`);
   assert.ok(total(g, worker, 'res_oats') > held, '手上的粮多了');
   assert.equal(supplyStep(g.engine, g.state, worker, orders), null, '够了就停');
   // 应单成交：带着采来的粮回市集，买主挂 30 件、出 3 枚铜钱的新单；村民自己拿主意（生产的应单路径）就把粮卖给买主，工钱恰是买主出的数。
-  walk(g, worker, market);
-  walk(g, buyer, market);
+  // 两人同时站在市集上（等村民手上的事做完，再用 move 原语即刻落位，免得一人走路时另一人自己拿主意走开）。
+  idleNow();
+  for (const x of [worker, buyer]) assert.equal(g.submitProposal({ effects: [{ op: 'move', subject: x, to: market }] }).ok, true);
   const coins = (id) => accountsOf(g.engine, g.state, id).filter((a) => a.resource.startsWith('res_coin')).reduce((n, a) => n + a.balance, 0);
   const bid = 3;
   const before = { oats: total(g, buyer, 'res_oats'), earned: coins(worker), paid: coins(buyer) };

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { saveSlot, loadSlot, replay_apply } from '../../server-plugin/index.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
+import { ASPECT, recall } from '../../server-plugin/rules/social/knowing.mjs';
 import { perceivedAt8, stageMarks8 } from '../../server-plugin/rules/status/urge.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld, rowsOf, townOf, dead, severity, held, drain, loseStaple, lifeLog } from '../support/alive1-world.mjs';
@@ -13,6 +14,9 @@ after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });
 const open = (tag) => { const root = testTempRoot(tag); ROOTS.push(root); return openWorld(root).then((w) => ({ ...w, root })); };
 const WELL = 'bld_well_bs';
 const AQUIFER = 'loc_water_aquifer_bs';
+
+/** 本人为各条需要去某处的成败（主观知情库 knowing.<本人>.<地点>.tries，李白 12-07 线 6 迁入；没去过的需要按没试过算）。 */
+const tries = (g, id, place) => new Proxy(Object(g.state.knowing?.[id]?.[place]?.tries?.v), { get: (o, k) => o[k] ?? { won: 0, lost: 0 } });
 
 test('1. 两天里人人自己喝过、吃过、睡够过；没人死；守恒零违例；粮只吃自己家户的；不按整点扎堆', async () => {
   const { g, residents } = await open('mind-two-days-');
@@ -92,11 +96,18 @@ test('3. 没粮又要喝水的人不在家和井之间来回空跑：饿着也�
       const row = g.engine.needs.rows.find((r) => r.id === need);
       return sum + stageMarks8(g.engine, g.state, row).filter((m) => Number(m) / 1e8 <= severity(g, id, row.status)).length;
     }, 0);
-    const home = g.state.minds[id].known[rows[id].homePlace].bneed_satiety;
+    const home = tries(g, id, rows[id].homePlace).bneed_satiety;
     // 入睡次数从本次实跑的日志里数（与扑空次数同一段时间）。
     const sleeps = lived.get(id).slept;
     assert.ok(sleeps >= 1, `${id} 三天里睡过觉`);
-    assert.ok(home.lost >= 1 && home.lost <= crossed + 1 + sleeps, `${id} 为找吃的扑空 ${home.lost} 次，只越过 ${crossed} 档、睡了 ${sleeps} 次`);
+    // 主观知情（李白 12-07 线 6 裁定 5）：家里的粮没了，要么回家扑空才知道，要么在家亲眼看见（或家人在家碰面时说了）家里已没有燕麦，就不再为它白跑。
+    // 没回家扑空过的，必须真记得家里放着什么（经知情库读口，不靠缺省的空表），而且记得的里头没有燕麦（白居易第 1 轮第 2 条）。
+    if (home.lost < 1) {
+      const goods = recall(g.engine, g.state, id, house, ASPECT.goods, clockMinute(g.engine, g.state));
+      assert.ok(goods !== null, `${id} 没回家扑空过，却不记得家里放着什么`);
+      assert.equal(Object.hasOwn(Object(goods.v), 'res_oats'), false, `${id} 没回家扑空过，记得的家里却还有燕麦`);
+    }
+    assert.ok(home.lost <= crossed + 1 + sleeps, `${id} 为找吃的扑空 ${home.lost} 次，只越过 ${crossed} 档、睡了 ${sleeps} 次`);
   }
 });
 
@@ -141,11 +152,14 @@ test('4. 白石断水：抽干含水层后，人走到井边才知道没水，�
   drain(g, AQUIFER, who);
   assert.equal(g.advance(1440).ok, true);
   for (const id of mine) {
-    const memory = g.state.minds[id].known[WELL].bneed_water;
+    const memory = tries(g, id, WELL).bneed_water;
     const felt = Number(perceivedAt8(g.engine, g.state, id, g.engine.needs.rows.find((r) => r.id === 'bneed_water'))) / 1e8;
-    if (severity(g, id, 'status_thirsty') > felt + 0.06) assert.ok(memory.lost > 0 && memory.won === 0, `${id} 去过井边扑空：${JSON.stringify(memory)}`);
+    // 渴了的人要么走到井边扑空才知道没水，要么听家人或成交对手说了井里没水（原样转述，主观知情库）；没有人凭空知道。
+    const heard = g.state.knowing?.[id]?.[WELL]?.stock;
+    const toldDry = heard?.via === 'told' && Object.values(heard.v).every((q) => q === '0');
+    if (severity(g, id, 'status_thirsty') > felt + 0.06) assert.ok((memory.lost > 0 || toldDry) && memory.won === 0, `${id} 去过井边扑空或听说井干了：${JSON.stringify(memory)} ${JSON.stringify(heard)}`);
   }
-  assert.ok(mine.filter((id) => g.state.minds[id].known[WELL].bneed_water.lost > 0).length > mine.length / 2);
+  assert.ok(mine.filter((id) => tries(g, id, WELL).bneed_water.lost > 0).length > mine.length / 2);
   assert.equal(g.advance(6 * 1440).ok, true);
   const ends = new Map(g.logBook.entries.filter((e) => e.verb === 'verb_entity_terminated').map((e) => [e.payload.id, e.payload.source]));
   for (const id of mine) assert.equal(ends.get(id), 'status_thirsty', id);

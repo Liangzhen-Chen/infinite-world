@@ -4,13 +4,13 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { runTransaction, startActivity } from '../../server-plugin/kernel/transaction.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
-import { writePath } from '../../server-plugin/kernel/storage.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
 import { carriedBulk, lotSpot, openAccount, parseAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { acceptOffer, cancelOffer, offerOrNull, payingAccount, postOffer } from '../../server-plugin/rules/economy/offers.mjs';
 import { bilateralTrade, receivingAccount, whereOf } from '../../server-plugin/rules/economy/trade.mjs';
-import { bufferDays8, householdDaily, householdOf, marketOf, pantryOf } from '../../server-plugin/rules/economy/surplus.mjs';
+import { bufferDays8, householdDaily, householdOf, marketOf, meetAtHome, pantryOf } from '../../server-plugin/rules/economy/surplus.mjs';
+import { ASPECT, VIA, learn } from '../../server-plugin/rules/social/knowing.mjs';
 import { byWorth, maySell, sellSurplus } from '../../server-plugin/rules/economy/trade-mind.mjs';
 import { workStep } from '../../server-plugin/rules/act/work-mind.mjs';
 import { decide } from '../../server-plugin/rules/act/mind.mjs';
@@ -122,7 +122,8 @@ test('保留价：卖过 5 钱的货不肯 1 钱出手；扑空过就不再守�
   const low = bid(g, buyer, COIN, 1, OATS, 1000);
   assert.equal(may(g, seller, low), false, '1 钱低于本人刚卖过的 5 钱');
   assert.equal(may(g, seller, bid(g, buyer, COIN, 5, OATS, 1000)), true);
-  tx(g, (t) => writePath(g.state, g.engine.P.minds_stall(seller), { [OATS]: '1000' }, t));
+  // 扑空记在本人主观知情库 knowing.<本人>.<市集>.stall（李白 12-07 线 6 迁入）。
+  tx(g, (t) => learn(g.engine, g.state, seller, String(marketOf(g.engine, g.state, seller)), ASPECT.stall, { v: { [OATS]: '1000' }, at: now(g), got: now(g), via: VIA.did, n: 0 }, t));
   assert.equal(may(g, seller, low), true, '扑空后降价');
 });
 
@@ -261,10 +262,14 @@ function saltShopper(g, residents) {
     }
   });
   // 记得的地方（住处）对盐都扑过空：只剩去市集买这条路。
+  // 记得的成败在主观知情库 knowing.<本人>.<地点>.tries（李白 12-07 线 6 迁入）；出门前与在家的家人碰面（互相知道近况）。
   tx(g, (t) => {
-    const known = structuredClone(g.state.minds[id].known);
-    for (const needs of Object.values(known)) if (needs.bneed_salt !== undefined) needs.bneed_salt = { ...needs.bneed_salt, lost: 1, stuck: 2 };
-    writePath(g.state, g.engine.P.minds_known(id), known, t);
+    for (const [place, facts] of Object.entries(g.state.knowing?.[id] ?? {})) {
+      const v = facts.tries?.v;
+      if (v?.bneed_salt === undefined) continue;
+      learn(g.engine, g.state, id, place, ASPECT.tries, { v: { ...v, bneed_salt: { ...v.bneed_salt, lost: 1, stuck: 2 } }, at: now(g), got: now(g), via: VIA.did, n: 0 }, t);
+    }
+    meetAtHome(g.engine, g.state, id, now(g), true, t);
   });
   assert.equal(g.submitProposal({ effects: [{ op: 'move', subject: id, to: marketOf(g.engine, g.state, id) }] }).ok, true);
   return { id, house, members };
@@ -299,6 +304,12 @@ test('买盐去重：全户已有的盐（在别的成员身上）算进去，�
   const { id, members } = saltShopper(g, residents);
   const holder = members.find((m) => m !== id);
   grant(g, holder, SALT, 100000);
+  // 家里人身上有盐，本人要在家碰面时才知道（G-08，李白 12-07 线 6 裁定 4）：回家碰面再去市集。
+  const home = rowsOf(g)[id].homePlace;
+  assert.equal(g.submitProposal({ effects: [{ op: 'move', subject: id, to: home }] }).ok, true);
+  assert.equal(placeOf(g.engine, g.state, holder), home, '前提：家里人在家');
+  tx(g, (t) => meetAtHome(g.engine, g.state, id, now(g), true, t));
+  assert.equal(g.submitProposal({ effects: [{ op: 'move', subject: id, to: marketOf(g.engine, g.state, id) }] }).ok, true);
   decide(g.engine, g.state, id, now(g));
   const course = needCourses(g.engine, g.state, id, now(g)).find((c) => c.row.id === 'bneed_salt');
   const [bid] = saltBid(g, id);

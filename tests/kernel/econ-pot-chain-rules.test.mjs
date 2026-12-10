@@ -8,7 +8,8 @@ import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { openAccount, post, physicalItemOf } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { acceptOffer, postOffer } from '../../server-plugin/rules/economy/offers.mjs';
-import { marketOf, ownedCount } from '../../server-plugin/rules/economy/surplus.mjs';
+import { marketOf, meetAtHome, ownedCount } from '../../server-plugin/rules/economy/surplus.mjs';
+import { dim } from '../../server-plugin/kernel/dimensions.mjs';
 import { demandAt, lacksOf, reconcileBids } from '../../server-plugin/rules/economy/trade-mind.mjs';
 import { ordersSeen, pickDirection, supplyStep } from '../../server-plugin/rules/act/work-mind.mjs';
 import { decide } from '../../server-plugin/rules/act/mind.mjs';
@@ -161,6 +162,40 @@ test('同户两人各碎一只罐：缺件按户算两只；一人挂了单，�
   const wanted = (g.state.tradeOffers?.offers ?? []).filter((o) => o.status === 'open' && o.want.resource === POTS && [a, b].includes(o.maker));
   assert.equal(wanted.reduce((s, o) => s + Number(o.want.qty), 0), 2, '两人合起来只求购两只');
   assert.deepEqual([qty(a), qty(b)], [2, 0]);
+});
+
+test('家人离家后挂的求购单，在家的人没听说就不当已有人去买：缺件照算；同在家当面看得见才不重复缺（sought 只读本人知道的家人近况，李白 12-07 线 6）', async () => {
+  const { g, residents } = await openWorld(root('sought-'));
+  const rows = rowsOf(g);
+  const homeOf = (who) => String(dim(g.engine, g.state, 'person', who, 'homePlace').value);
+  const a = residents.find((r) => townOf(g, r) === 'org_town_bs' && total(g, r, 'res_coin_civic') > 1
+    && residents.some((x) => x !== r && rows[x].household === rows[r].household && homeOf(x) === homeOf(r)));
+  assert.ok(a !== undefined, '前提：白石镇有钱、同住处还有家人的人');
+  const b = residents.find((x) => x !== a && rows[x].household === rows[a].household && homeOf(x) === homeOf(a));
+  for (const who of [a, b]) assert.equal(g.submitProposal({ effects: [{ op: 'move', subject: who, to: homeOf(a) }] }).ok, true);
+  // a 的一只新罐用到碎（与上一条同一入口）。
+  let account = tx(g, (t) => {
+    const acct = openAccount(g.engine, g.state, a, { kind: POTS }, 'purpose_general', t);
+    post(g.engine, g.state, { legs: [{ source: 'src_genesis', resource: POTS, qty: 1 }, { account: acct, delta: 1 }], reason: 'verb_grant' }, t);
+    return acct;
+  });
+  const had0 = new Set(accountsOf(g.engine, g.state, a).map((x) => x.account));
+  for (let n = 1; n <= USES; n += 1) {
+    const count = ownedCount(g.engine, g.state, a, POTS);
+    assert.equal(tx(g, (t) => wearOnce(g.engine, g.state, { holder: a, account, item: 'item_clay_pot', had: count }, t)), n === USES);
+    if (n === 1) account = accountsOf(g.engine, g.state, a).find((x) => x.resource === POTS && x.balance > 0 && x.key.startsWith('lot_i_') && !had0.has(x.account) && g.state.created[x.key.slice('lot_i_'.length)]?.props.durability < 1).account;
+  }
+  const qty = (who) => lacksOf(g.engine, g.state, who).filter((l) => l.resource === POTS).reduce((s, l) => s + Number(l.q), 0);
+  assert.equal(qty(b), 1, '前提：同在家，b 看得见 a 碎了一只，一户缺一只');
+  // a 出门前两人互相说了近况（生产出门那一刻同一入口），然后 a 去市集挂了求购单。
+  tx(g, (t) => meetAtHome(g.engine, g.state, a, now(g), true, t));
+  assert.equal(g.submitProposal({ effects: [{ op: 'move', subject: a, to: String(marketOf(g.engine, g.state, a)) }] }).ok, true);
+  reconcileBids(g.engine, g.state, a, now(g), [], needCourses(g.engine, g.state, a, now(g)), {}, now(g) + 600, [], lacksOf(g.engine, g.state, a));
+  const wanted = (g.state.tradeOffers?.offers ?? []).filter((o) => o.status === 'open' && o.want.resource === POTS && o.maker === a);
+  assert.equal(wanted.reduce((s, o) => s + Number(o.want.qty), 0), 1, '前提：a 离家后挂了一只罐的求购单');
+  assert.equal(qty(b), 1, 'b 在家没听说 a 已挂单：仍算一户缺一只');
+  assert.equal(g.submitProposal({ effects: [{ op: 'move', subject: a, to: homeOf(a) }] }).ok, true);
+  assert.equal(qty(b), 0, 'a 回到家、当面看得见已挂单：不再重复缺');
 });
 
 test('手里还有用过的单件罐也收得到货：求购单的收货账户不挑单件账户，对方当面交得出', async () => {

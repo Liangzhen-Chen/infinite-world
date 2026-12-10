@@ -51,6 +51,13 @@ export function othersWithinReach(engine, state, subject) {
   });
 }
 
+/** 本人此刻是不是在自己住处（住处种类同存放原语 rules.social.stow.homeKinds）。手边、归户、家人碰面同一处判。 @param {Parameters<typeof holdingsOf>[0] & ReachEngine} engine @param {object} state @param {string} id @returns {boolean} */
+export function atOwnHome(engine, state, id) {
+  const here = placeOf(engine, state, id);
+  const { homeKinds } = Object(ruleValue(engine.docData, 'social', 'stow'));
+  return here !== null && holdingsOf(engine, state, id).some((e) => e.subject === here && homeKinds.includes(e.kind));
+}
+
 /**
  * 拿主意时看得到的货：随身的，加上人在自己住处时那里放着的（住处的种类同存放原语 rules.social.stow.homeKinds），
  * 而且只算本人的和自己家户的：几户合住一处时不动别家的粮（李白 12-01 批）。
@@ -60,10 +67,7 @@ export function othersWithinReach(engine, state, subject) {
  */
 export function atHand(engine, state, id) {
   const own = accountsOf(engine, state, id).filter((a) => a.balance > 0 && isSpendable(engine, a.purpose)).map((a) => a.account);
-  const here = placeOf(engine, state, id);
-  const { homeKinds } = Object(ruleValue(engine.docData, 'social', 'stow'));
-  const athome = holdingsOf(engine, state, id).some((e) => e.subject === here && homeKinds.includes(e.kind));
-  if (!athome) return own;
+  if (!atOwnHome(engine, state, id)) return own;
   return [...own, ...householdAccounts(engine, state, id).filter((a) => withinReach(engine, state, id, a))];
 }
 

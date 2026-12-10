@@ -284,3 +284,12 @@
 - 另案：做工到期少料按现有料做得出的最多批数结算，并入线 9 收口阶段；步行逐段位置另案。
 - 备注：线 6 合入后清掉 mind.mjs、trade-mind.mjs 里调度已不读的 events 手传数组与 decide 返回值。
 - [x] 步1 摸底与裁定；[x] 步2 实现与单测（本机不跑，走 CI）；[ ] 步3 CI main 绿；[ ] 步4 云机复测与破坏补丁；[ ] 步5 盲审。
+
+## 主观知情库 state.knowing 最小闭环（分支 feat/knowing-min-loop，李白 12-07 线 6 裁定，亮圳 a 方案一）
+
+- [x] 步1 offers.mjs 收「open 且未到期」为一个共用函数，trade-mind / work-mind 各处改调；行为不变。
+- [x] 步2 rules/social/knowing.mjs 唯一写者 + knowing.json 遗忘参数 + state-owners 分片；落位即记（placed）、拿主意补记、读时惰性遗忘、睡下清扫。
+- [x] 步3 minds.known/demand/supply/orders/stall 全量迁入 knowing 后删除；拆 isCropPlot / drawnVisible / drawnHidden 直读旁路。
+- [x] 步4 拆同户 8 处心灵感应：家户视图 = 本人自知 + 同在家时当面可见 + 知情库里家人碰面转述与离家前所见。
+- [x] 步5 转述（同住家人在家碰面、当面成交双方，原样）；jobStands 远读改知情；玩家开局先验与菜单可见集、要约候选、目的地改经知情库；priceBeliefs 读口。
+- [ ] 步6 改旧测试、补破坏用例与 G-08 孪生世界反证；耗时对照与 90 天长跑；开 PR 盯 CI。

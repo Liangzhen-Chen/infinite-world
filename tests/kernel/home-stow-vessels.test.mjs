@@ -5,12 +5,12 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { runTransaction, startActivity } from '../../server-plugin/kernel/transaction.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
-import { writePath } from '../../server-plugin/kernel/storage.mjs';
 import { decide } from '../../server-plugin/rules/act/mind.mjs';
 import { putAway } from '../../server-plugin/rules/place/stow.mjs';
 import { lotSpot, openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { householdOf, marketOf } from '../../server-plugin/rules/economy/surplus.mjs';
+import { ASPECT, VIA, witness } from '../../server-plugin/rules/social/knowing.mjs';
 import { loadOf } from '../../server-plugin/rules/body/load.mjs';
 import { atHand } from '../../server-plugin/rules/place/reach.mjs';
 import { placeOf, zoneAt } from '../../server-plugin/rules/place/zone.mjs';
@@ -140,7 +140,8 @@ async function leaving(tag, water) {
   assert.deepEqual([onBody(g, who, POT), onBody(g, who, JAR), onBody(g, who, WATER), downAt(g, who, WATER, home)], [0, 0, 0, water], '前提：都放在家里');
   const market = marketOf(g.engine, g.state, who);
   give(g, who, OATS, 1000);
-  tx(g, (t) => writePath(g.state, g.engine.P.minds_demand(who), market, t));
+  // 记着市集有人收燕麦（主观知情库 market 面，亲见；李白 12-07 线 6 迁入 minds.demand）。
+  tx(g, (t) => witness(g.engine, g.state, who, String(market), ASPECT.market, { bids: { [OATS]: '1' }, asks: {} }, now(g), VIA.saw, false, t));
   const thirst = needCourses(g.engine, g.state, who, now(g)).find((c) => c.row.status === 'status_thirsty');
   const trip = walkMinutes(g.engine, g.state, who, market);
   assert.ok(trip >= 2, `前提：去程 ${trip} 分钟，拿容器那一分钟过后还没渴起来`);
@@ -183,7 +184,8 @@ test('同屋的人正伸手拿的那件让开：缺水的人不跟着去抢家�
   assert.equal(startActivity(g.engine, g.state, { actor: mate, effects: [{ op: 'stow', actor: mate, account: pot, qty: 1, direction: 'stowdir_pick' }, { op: 'time', minutes: 1 }] }, mate).ok, true);
   const market = marketOf(g.engine, g.state, who);
   give(g, who, OATS, 1000);
-  tx(g, (t) => writePath(g.state, g.engine.P.minds_demand(who), market, t));
+  // 记着市集有人收燕麦（主观知情库 market 面，亲见；李白 12-07 线 6 迁入 minds.demand）。
+  tx(g, (t) => witness(g.engine, g.state, who, String(market), ASPECT.market, { bids: { [OATS]: '1' }, asks: {} }, now(g), VIA.saw, false, t));
   const thirst = needCourses(g.engine, g.state, who, now(g)).find((c) => c.row.status === 'status_thirsty');
   const trip = walkMinutes(g.engine, g.state, who, market);
   assert.ok(trip >= 2, `前提：去程 ${trip} 分钟`);
@@ -199,7 +201,8 @@ test('背着锅罐和水挑不动余粮的人：放下以后接着就拿起粮�
   const oats = give(g, who, OATS, 400000);
   assert.equal(g.submitProposal({ effects: [{ op: 'stow', actor: who, account: oats, qty: 400000, direction: 'stowdir_put' }] }).ok, true);
   give(g, who, WATER, 6000);
-  tx(g, (t) => writePath(g.state, g.engine.P.minds_demand(who), market, t));
+  // 记着市集有人收燕麦（主观知情库 market 面，亲见；李白 12-07 线 6 迁入 minds.demand）。
+  tx(g, (t) => witness(g.engine, g.state, who, String(market), ASPECT.market, { bids: { [OATS]: '1' }, asks: {} }, now(g), VIA.saw, false, t));
   assert.equal(unslowedPieces(g.engine, g.state, who, 0.001, 1), 0, `前提：背着这些一件粮也挑不动（${loadOf(g.engine, g.state, who).carriedKg.value} / ${loadOf(g.engine, g.state, who).loadCapacityKg.value}）`);
   decide(g.engine, g.state, who, now(g));
   assert.deepEqual(doing(g, who), ['time'], '先放下');
