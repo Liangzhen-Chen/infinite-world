@@ -19,9 +19,9 @@ import { localTrip, unslowedPieces } from '../travel/trip.mjs';
 import { loadOf } from '../body/load.mjs';
 import { wearOnce } from '../item/wear.mjs';
 import { ownedCount } from '../economy/surplus.mjs';
-import { LEDGER, FAM, openAccount, post, resourceRow, accountsOf, lotSpot, parseAccount, physicalItemOf, postStockTake, stockTakeAvailable, stockTakePiece, stockTakeRule, takeableMaterials, takePairOfMaterial, takePairs, vocabEntry, countNumber, minQty, qtyOf } from '../economy/ledger.mjs';
+import { LEDGER, FAM, accountInputs, openAccount, post, resourceRow, accountsOf, lotSpot, parseAccount, physicalItemOf, postStockTake, stockTakeAvailable, stockTakePiece, stockTakeRule, takeableMaterials, takePairOfMaterial, takePairs, vocabEntry, countNumber, minQty, qtyOf } from '../economy/ledger.mjs';
 import { zoneAt, inPlace } from './zone.mjs';
-import { heapQuantity, isCropPlot, openGrowth } from './regrowth.mjs';
+import { heapQuantity, openGrowth } from './regrowth.mjs';
 
 /** 本文件读的 engine 字段：账本要的（LedgerEngine）、位置与往返要的（TripEngine）加烘焙层地点树。 @typedef {import('../economy/ledger.mjs').LedgerEngine & import('../travel/trip.mjs').TripEngine & {bake: {placeTree: {kind: string, byLevel: readonly string[], parentOf: ReadonlyMap<string, string | null>}}}} StockEngine */
 
@@ -459,6 +459,20 @@ export function drawnAt(engine, state, place) {
 }
 const DRAWN_MEMO = 'rules/place/resource-field.mjs#drawnAt';
 
+/**
+ * 读一处取用点取得出什么（drawnAt）所依的状态路径：地点与它指向的存量单元的维度；live 为真（读的人正站在那儿、照现看剩几件，heapAvailable）且取得出东西时，
+ * 再加存量单元的账户与取用余数（ledger.mjs#stockTakeAvailable 实际读的两处）。缓存了“认为哪儿取得到”的调用方经 also 登记它（trade-mind.mjs#freeFor），存量当场被取空即同一分钟失效。
+ * @param {StockEngine} engine @param {object} state @param {string} place @param {boolean} live @returns {ReadonlyArray<ReadonlyArray<unknown>>}
+ */
+export function drawInputs(engine, state, place, live) {
+  const unit = dimOrNull(engine, state, engine.bake.placeTree.kind, place, ACCESS_STOCK)?.value;
+  const dims = [...dimInputsOf(Object(engine), place), ...(typeof unit === 'string' ? dimInputsOf(Object(engine), unit) : [])];
+  if (!live || drawnAt(engine, state, place).length === 0) return dims;
+  const stock = stockUnitOf(engine, state, place).unit;
+  return [...dims, ...accountInputs(stock), [STOCK_REMAINDERS, stock]];
+}
+const STOCK_REMAINDERS = 'stockRemainders';
+
 /** 一个存量单元取得出什么（不缓存；drawnAt 按地点与存量单元的记录缓存）。 @param {StockEngine} engine @param {object} state @param {string} unit @returns {Array<ReturnType<typeof drawnAt>[number]>} */
 function listDrawn(engine, state, unit) {
   return takeableMaterials(engine).flatMap((stock) => {
@@ -500,22 +514,17 @@ export function vesselHolds(engine, state, { id, kind }, d) {
 }
 
 /**
- * 菜单列得出的取用对象与方法：只看带 accessStock 的取用点实际接着哪几类存量。
+ * 菜单列得出的取用对象与方法：只看 places（行动者知道的地点与所在地点链，由调用方给）里带 accessStock 的取用点、或本身是存量单元的地点，实际接着哪几类存量。
  * 取用对象含脚下地表存量单元里的散装固体（土、柴；李白 12-06 批 G，12-03 的“固体堆不列”退场）：计入哪些存量与种类，取用点候选另由 drawablePoint 按人是否就在那个单元里筛。
- * @param {StockEngine} engine @param {object} state @returns {{stocks: Set<string>, kinds: Set<string>}}
+ * 不知道的地方接着什么不列（G-08；李白 12-07 线 6 裁定）。
+ * @param {StockEngine} engine @param {object} state @param {readonly string[]} places @returns {{stocks: Set<string>, kinds: Set<string>}}
  */
-export function accessible(engine, state) {
-  return stateMemo(state, engine, [ACCESSIBLE_MEMO], () => computeAccessible(engine, state), WHOLE_STATE);
-}
-const ACCESSIBLE_MEMO = 'rules/place/resource-field.mjs#accessible';
-
-/** accessible 的取值（不缓存）。 @param {StockEngine} engine @param {object} state @returns {ReturnType<typeof accessible>} */
-function computeAccessible(engine, state) {
+export function accessible(engine, state, places) {
   /** @type {Set<string>} */
   const stocks = new Set();
   /** @type {Set<string>} */
   const kinds = new Set();
-  for (const place of engine.bake.placeTree.byLevel) {
+  for (const place of places) {
     if (typeof dimOrNull(engine, state, engine.bake.placeTree.kind, place, ACCESS_STOCK)?.value !== 'string' && !isStockUnit(engine, state, place)) continue;
     for (const d of drawnAt(engine, state, place)) {
       stocks.add(d.stock);
@@ -564,22 +573,6 @@ export function drawHere(engine, state, actor, place, d, skip) {
   const room = roomFor(engine, state, actor, d.product, d.matter, skip);
   return takeHere(engine, state, actor, place, d, room, room < roomFor(engine, state, actor, d.product, d.matter));
 }
-
-/**
- * 居民看得见、值得当作取用点的存量（drawnAt 去掉庄稼没熟或收光的田）：不能把没熟的田当作白取得到的去处（决策层算去处、白取品、绕路都读它）；野生堆枯没枯仍走到现场才知道。
- * 阶段性简化（总纲 1.3.3；李白 12-07 裁定）：庄稼熟没熟、剩多少按真值直读（常住居民「看得见」），没熟或收光的田不去、不记作去路、不当白取品；野生堆仍须到场探查。原因：现无主观知情系统，反复白跑没熟的田使单日耗时退化约 7 倍。退场条件（总纲 6.1 黄金原语五、阶段三、G-08）：单一去全知的主观知情库 state.knowing 与 observer 主观过滤投影落地时，拆除借 isCropPlot 直读田块客观成熟度与余量的旁路，改为只凭亲眼目击、路过观察或邻里转述写入的主观知情决策（含遗忘与时滞）。
- * @param {StockEngine} engine @param {object} state @param {string} place @returns {ReadonlyArray<ReturnType<typeof drawnAt>[number]>}
- */
-export function drawnVisible(engine, state, place) {
-  const draws = drawnAt(engine, state, place);
-  return draws.length === 0 || !isCropPlot(engine, state, place) ? draws : draws.filter((d) => heapAvailable(engine, state, place, d) >= 1n);
-}
-
-/**
- * 这处取用点此刻看不作去路：有取用物但全是庄稼没熟或收光的田（drawnVisible 空）。记忆里记着这处能补某条需要时，决策层用它判断那条记忆是不是真有去路。
- * @param {StockEngine} engine @param {object} state @param {string} place @returns {boolean}
- */
-export const drawnHidden = (engine, state, place) => drawnAt(engine, state, place).length > 0 && drawnVisible(engine, state, place).length === 0;
 
 /**
  * 站在取用点上看，这处的这种存量现有几件（件数，BigInt；没有配对为 0）。只读，不算负重与取用计划。

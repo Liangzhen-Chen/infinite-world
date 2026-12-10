@@ -11,6 +11,7 @@ import { KernelError } from '../../kernel/errors.mjs';
 import { readPath, writePath, deleteMatch, kindOfEntity } from '../../kernel/storage.mjs';
 import { stateIndex, stateMemo } from '../../kernel/memo.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
+import { minuteMemo } from '../time_env/calendar.mjs';
 import { controlledByPlayer } from '../social/control.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { registerTerminationCleanup } from '../lifecycle/terminate.mjs';
@@ -41,6 +42,33 @@ export function openBook(engine, state) {
 }
 const OPEN_BOOK = 'rules/economy/offers.mjs#openBook';
 const OPEN_BOOK_INPUTS = Object.freeze([Object.freeze(['tradeOffers'])]);
+
+/** 要约在 at 这一分钟还作数：open 且未到期（到期分钟严格晚于 at）。应单、对账、做工、菜单与知情各处同一处判。 @param {Offer} o @param {number} at @returns {boolean} */
+export const isLive = (o, at) => o.status === STATUS.open && (o.expiresAtMinute === null || o.expiresAtMinute > at);
+
+/** 账簿里 at 这一分钟还作数的要约（按序号）。只读；账簿没变、同一分钟只筛一次。 @param {OfferEngine} engine @param {object} state @param {number} at @returns {readonly Offer[]} */
+export const liveOffers = (engine, state, at) => liveIndex(engine, state, at).all;
+
+/**
+ * at 这一分钟还作数的要约，另按挂单人、挂单地点分好（各组按序号）。只读；账簿没变、同一分钟只建一次。
+ * @param {OfferEngine} engine @param {object} state @param {number} at
+ * @returns {{all: readonly Offer[], byMaker: ReadonlyMap<string, readonly Offer[]>, byPlace: ReadonlyMap<string, readonly Offer[]>}}
+ */
+export function liveIndex(engine, state, at) {
+  return minuteMemo(engine, state, [LIVE_MEMO], at, () => {
+    const all = Object.freeze(openBook(engine, state).filter((o) => isLive(o, at)));
+    /** @type {Map<string, Offer[]>} */
+    const byMaker = new Map();
+    /** @type {Map<string, Offer[]>} */
+    const byPlace = new Map();
+    for (const o of all) {
+      byMaker.set(o.maker, [...(byMaker.get(o.maker) ?? []), o]);
+      if (o.place !== null) byPlace.set(o.place, [...(byPlace.get(o.place) ?? []), o]);
+    }
+    return { all, byMaker, byPlace };
+  }, OPEN_BOOK_INPUTS);
+}
+const LIVE_MEMO = 'rules/economy/offers.mjs#liveIndex';
 
 /** 要约账簿原行（没写过即空）。只读。 @param {OfferEngine} engine @param {object} state @returns {Readonly<OfferBook>} */
 function bookOf(engine, state) {
@@ -129,8 +157,8 @@ function offerOf(engine, state, id) {
 
 /** 要约此刻还能不能应：open 且未到期。 @param {OfferEngine} engine @param {object} state @param {Offer} o */
 function requireOpen(engine, state, o) {
-  if (o.status !== STATUS.open) throw refuse(`offer ${o.id} is ${o.status}`);
-  if (o.expiresAtMinute !== null && clockMinute(engine, state) >= o.expiresAtMinute) throw refuse(`offer ${o.id} expired at minute ${o.expiresAtMinute}`);
+  if (isLive(o, clockMinute(engine, state))) return;
+  throw refuse(o.status === STATUS.open ? `offer ${o.id} expired at minute ${o.expiresAtMinute}` : `offer ${o.id} is ${o.status}`);
 }
 
 /**
@@ -274,10 +302,14 @@ export function acceptOffer(engine, state, args, tx) {
  */
 export function offersFacing(engine, state, who) {
   if (who === null) return [];
-  const now = clockMinute(engine, state);
-  return openBook(engine, state).filter((o) => o.status === STATUS.open && (o.expiresAtMinute === null || now < o.expiresAtMinute)
-    && (o.counterparty === null || o.counterparty === who || o.maker === who));
+  return liveOffers(engine, state, clockMinute(engine, state)).filter((o) => o.counterparty === null || o.counterparty === who || o.maker === who);
 }
+
+/**
+ * who 此刻看得见的要约：对 who 摆着的里面，挂在 who 此刻所在处的与 who 自己挂的（当下可观测；别处的单子看不见，G-08）。菜单候选（act/catalog.mjs 的记录来源 tradeOffer）与视图 offersInView 同用这一处。
+ * @param {OfferEngine} engine @param {object} state @param {string | null} who @returns {readonly Offer[]}
+ */
+export const offersSeen = (engine, state, who) => (who === null ? [] : offersFacing(engine, state, who).filter((o) => o.maker === who || offerHere(engine, state, who, o)));
 
 /** 动作槽位记录来源的名字（动作行 recordKind 写它，act/catalog.mjs 按它取 offersFacing 的 id）。 */
 export const OFFER_RECORD = 'tradeOffer';
@@ -293,7 +325,7 @@ export function offerHere(engine, state, who, o) {
  */
 export function offersInView(engine, state, who) {
   if (who === null) return null;
-  return Object.freeze(offersFacing(engine, state, who).filter((o) => o.maker === who || offerHere(engine, state, who, o)).map((o) => Object.freeze({
+  return Object.freeze(offersSeen(engine, state, who).map((o) => Object.freeze({
     id: o.id, mine: o.maker === who, place: o.place,
     give: Object.freeze({ resource: o.give.resource, qty: String(o.give.qty) }), want: Object.freeze({ resource: o.want.resource, qty: String(o.want.qty) }),
     expiresAtMinute: o.expiresAtMinute,

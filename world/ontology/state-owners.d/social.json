@@ -1,21 +1,28 @@
 {
  "stateKeys": {
   "holdings": {"writers": {"*": {"create": ["rules/social/holdings.mjs"], "rewrite": "rules/social/holdings.mjs", "rewriteRows": "all", "viaRelocate": false}}},
-  "holdingCounters": {"writers": {"edgeNext": {"create": ["rules/social/holdings.mjs"], "rewrite": "rules/social/holdings.mjs", "rewriteRows": "all", "viaRelocate": false}}}
+  "holdingCounters": {"writers": {"edgeNext": {"create": ["rules/social/holdings.mjs"], "rewrite": "rules/social/holdings.mjs", "rewriteRows": "all", "viaRelocate": false}}},
+  "knowing": {
+   "writers": {"*.*": {"create": ["rules/social/knowing.mjs"], "rewrite": "rules/social/knowing.mjs", "rewriteRows": "all", "viaRelocate": false}},
+   "subjectRecords": {"knowing.*.*": {"recordClass": "rcls_activity", "subjectSegments": [1, 2]}}
+  }
  },
  "systems": {
   "holdings": {
    "primitiveWriter": {"ops": ["holding.close", "holding.open", "holding.transfer"], "handler": "rules/social/holdings.mjs#holdingWriter"},
    "terminationCleanup": {"kinds": ["org", "person"], "handler": "rules/social/holdings.mjs#subjectEndCleanup", "sortKey": 3}
   },
-  "outfit": {"instantiate": {"kinds": ["person"], "handler": "rules/social/outfit.mjs#outfitFromOrigin", "sortKey": 2}}
+  "outfit": {"instantiate": {"kinds": ["person"], "handler": "rules/social/outfit.mjs#outfitFromOrigin", "sortKey": 2}},
+  "knowing": {"placed": {"kinds": ["person"], "handler": "rules/social/observer.mjs#onPlaced"}}
  },
  "pathTypes": {
   "holdings.*": "struct:holderHoldings",
-  "holdingCounters.edgeNext": "integer:count"
+  "holdingCounters.edgeNext": "integer:count",
+  "knowing.*.*": "opaque:主观知情库：谁 → 主体 → 面 → {v, at, got, via, n, from?}（rules/social/knowing.mjs 唯一写者；总纲 6.1 黄金原语五）"
  },
  "keyKinds": {
-  "holdings.*": [["item", "org", "person", "place"]]
+  "holdings.*": [["item", "org", "person", "place"]],
+  "knowing.*.*": [["person"], ["org", "person", "place"]]
  },
  "kernelApi": {
   "exports": [

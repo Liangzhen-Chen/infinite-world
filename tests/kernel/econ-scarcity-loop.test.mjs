@@ -52,7 +52,9 @@ const walkTo = (g, id, place) => ok(startActivity(g.engine, g.state, { actor: id
 test('没见过市集有人要：余粮户不空跑市集', async () => {
   const { g, a, as } = await scene('econ-nosight-');
   ok(g.advance(2 * 1440));
-  assert.ok(as.every((id) => g.state.minds[id].demand === undefined && g.state.minds[id].stall === undefined), '没有见闻，也没有扑空');
+  // 见闻与扑空在主观知情库 knowing.<本人>（李白 12-07 线 6 迁入）：市集上没见过有人求购（市集的 market 面 bids），没记扑空（stall 面）。
+  const seenAt = (id) => g.state.knowing?.[id]?.[marketOf(g.engine, g.state, id)] ?? {};
+  assert.ok(as.every((id) => seenAt(id).stall === undefined && Object.keys(seenAt(id).market?.v?.bids ?? {}).length === 0), '没有见闻（市集上的求购），也没有扑空');
   assert.deepEqual(as.map((id) => held(g, id, OATS)), as.map(() => 0), '家里的粮没人挑出门');
   assert.ok(held(g, a, OATS) > 0);
 });
@@ -66,7 +68,7 @@ test('亲见求购 → 回家取余粮 → 赶市应单 → 照成交价挂卖�
   const find = (id) => offers(g).find((o) => o.id === id);
   // 缺粮户自己回家找过吃的、扑了空（记得家里没有了），又挂出了求购单：确实缺粮、手上有开局的铜钱。
   const home = rowsOf(g)[bs[0]].homePlace;
-  const hungry = () => open().find((o) => bs.includes(o.maker) && o.give.resource === COIN && g.state.minds[o.maker].known[home]?.bneed_satiety?.stuck !== undefined)?.maker;
+  const hungry = () => open().find((o) => bs.includes(o.maker) && o.give.resource === COIN && g.state.knowing?.[o.maker]?.[home]?.tries?.v?.bneed_satiety?.stuck !== undefined)?.maker;
   for (let m = 0; m < 3 * 1440 && hungry() === undefined; m += 10) ok(g.advance(10));
   const buyer = hungry();
   assert.ok(buyer, '前提：缺粮户有人扑过空、挂着求购单');
@@ -101,7 +103,7 @@ test('亲见求购 → 回家取余粮 → 赶市应单 → 照成交价挂卖�
   assert.ok(g.logBook.entries.some((e) => e.verb === 'verb_stow' && JSON.stringify(e.payload).includes(a)), '拿起家里存粮进了事件日志');
   assert.ok(held(g, a, OATS) < stored);
   assert.deepEqual(tradeRecords(g.engine, g.state)[0].parties, [who, seller]);
-  assert.equal(g.state.minds[seller].demand, market, '卖方亲眼见过市集有人求购');
+  assert.ok(Object.keys(g.state.knowing?.[seller]?.[market]?.market?.v?.bids ?? {}).length > 0, '卖方记得市集有人求购（知情库 market 面）');
   const ask = asks();
   assert.ok(ask, '照观察价挂了卖单');
   assert.deepEqual([ask.give.resource, Number(ask.give.qty), ask.want.resource, Number(ask.want.qty), ask.place], [OATS, 1000, COIN, 2, market], '价照亲历的那一笔');

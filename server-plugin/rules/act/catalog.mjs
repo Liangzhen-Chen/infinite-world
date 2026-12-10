@@ -25,7 +25,8 @@ import { LEDGER, accountsOf, balance, isSpendable, parseAccount, physicalItemOf,
 import { accessible, drawablePoint, drawnAt } from '../place/resource-field.mjs';
 import { ingestFor, ingestStockFor } from '../status/ingest.mjs';
 import { othersWithinReach, mayTakeFrom } from '../place/reach.mjs';
-import { OFFER_RECORD, offersFacing, offerOrNull, offerHere, offersInView, payingAccount } from '../economy/offers.mjs';
+import { OFFER_RECORD, offersSeen, offerOrNull, offerHere, offersInView, payingAccount } from '../economy/offers.mjs';
+import { knownPlaces } from '../social/observer.mjs';
 import { walkMinutes } from '../travel/walk.mjs';
 import { ingestible } from '../status/ingest.mjs';
 import { stationHere } from '../item/craft.mjs';
@@ -36,7 +37,7 @@ import { playableRow } from '../body/species.mjs';
 import { holdingsOf } from '../social/holdings.mjs';
 import { skillsOf, skillBand } from '../skill/skill.mjs';
 import { needCourses } from '../status/need.mjs';
-import { zoneAt } from '../place/zone.mjs';
+import { needsGrant, zoneAt } from '../place/zone.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { fixedToNumber8 } from '../../kernel/det-math.mjs';
 
@@ -64,7 +65,7 @@ const SUGGESTERS = Object.freeze({ serving: true });
 const RECORD_KIND = 'recordKind';
 /** 记录来源：记录种类 → (engine, state, 行动者) → 此刻对行动者摆着的记录 id（次序即候选次序）。加一种只添一项。 */
 const RECORD_SOURCES = Object.freeze({
-  [OFFER_RECORD]: (/** @type {Parameters<typeof offersFacing>[0]} */ engine, /** @type {object} */ state, /** @type {string | null} */ actor) => offersFacing(engine, state, actor).map((o) => o.id),
+  [OFFER_RECORD]: (/** @type {Parameters<typeof offersSeen>[0]} */ engine, /** @type {object} */ state, /** @type {string | null} */ actor) => offersSeen(engine, state, actor).map((o) => o.id),
 });
 /** 槽位是不是候选来自数据表、词表族或自己账户的 code 槽（三种指向都有候选，同一套筛选与下标）。 */
 const hasCandidates = (slot) => Object.hasOwn(slot, 'table') || Object.hasOwn(slot, VOCAB) || Object.hasOwn(slot, OWN_ACCOUNT) || Object.hasOwn(slot, RECORD_KIND);
@@ -94,8 +95,6 @@ const NS = Object.freeze({ walkable: 'place.walkable', slot: 'slot', avatarCount
 const SLOT_DEPENDENT = Object.freeze([NS.slot, NS.sameGovernor]);
 const slotDependent = (/** @type {string} */ key) => SLOT_DEPENDENT.some((ns) => key.startsWith(`${ns}${PATH_SEP}`));
 // 落脚处判据读的维度（卷五 §2.1 :144 accessClass；access 族条目字段 needsGrant，卷五 :1171）与化身位置维度（卷五 §4.1 规则 14）。
-const ACCESS_DIM = 'accessClass';
-const NEEDS_GRANT = 'needsGrant';
 // 形制维度（卷十九 §2.1 :107，词表族取表头）与形制条目字段 roofed（卷十九 §2.4 :203）：露天形制（roofed 非真）不作落脚处。
 const FORM_DIM = 'form';
 const ROOFED = 'roofed';
@@ -376,15 +375,16 @@ export function nsReadsFor(engine, state, at) {
     // （accessClass 读得到且所指 access 条目 needsGrant 为真即筛掉，卷五 §4.13；读不到不筛，进入权判定待 S2-R2）。落脚处判据只在此一处。
     Object.defineProperty(reads, NS.lodgeable, { enumerable: true, get: () => lodgeable(engine, state, String(at.candidate)) });
     // 候选材料可否作取用水源（ALIVE-1 PR-A）：被登记成取用水源资源的材料（rules/economy/ledger.mjs#takeableMaterials，从资源条目的 material 字段与去处推出，不认材料代号）。
-    Object.defineProperty(reads, NS.takeable, { enumerable: true, get: () => takeableMaterials(engine).includes(String(at.candidate)) && accessible(engine, state).stocks.has(String(at.candidate)) });
+    Object.defineProperty(reads, NS.takeable, { enumerable: true, get: () => typeof at.actor === 'string' && takeableMaterials(engine).includes(String(at.candidate)) && accessible(engine, state, sightOf(engine, state, at.actor)).stocks.has(String(at.candidate)) });
     // 候选地点能不能作取用点：是取用点（resource-field.mjs#drawablePoint：带取用设施的，或人就站在其中的存量单元里有散装固体），且人此刻够得着——
     // 菜单判据与写者 planTake 同口径：带设施的点人在那儿或同一聚落（localTrip 自会算往返）才列，别的聚落的井走不了一趟打水，不列；没有行动者即假。
-    Object.defineProperty(reads, NS.drawable, { enumerable: true, get: () => typeof at.actor === 'string' && placeTreeHas(engine, String(at.candidate)) && drawablePoint(engine, state, at.actor, String(at.candidate)) && reachableNow(engine, state, at.actor, String(at.candidate)) });
+    Object.defineProperty(reads, NS.drawable, { enumerable: true, get: () => typeof at.actor === 'string' && placeTreeHas(engine, String(at.candidate)) && sightOf(engine, state, at.actor).includes(String(at.candidate)) && drawablePoint(engine, state, at.actor, String(at.candidate)) && reachableNow(engine, state, at.actor, String(at.candidate)) });
     // 候选地点是不是行动者此刻所在的地点或其祖先（人就在那里）：就地吃喝取用点的存量（ingest.stock 要人在取用点上，不替人走路）；没有行动者即假。
     Object.defineProperty(reads, NS.here, { enumerable: true, get: () => typeof at.actor === 'string' && placeTreeHas(engine, String(at.candidate)) && standsIn(engine, state, at.actor, String(at.candidate)) });
     // 候选取用方法做得了某个取用点接着的存量（harvest-methods 行的 stockKinds）。
     Object.defineProperty(reads, NS.methodUsable, { enumerable: true, get: () => {
-      const { kinds } = accessible(engine, state);
+      if (typeof at.actor !== 'string') return false;
+      const { kinds } = accessible(engine, state, sightOf(engine, state, at.actor));
       return Object(ruleRow(engine.docData, 'harvestMethods', String(at.candidate))).stockKinds.some((/** @type {string} */ k) => kinds.has(k));
     } });
     // 候选账户是不是实物（资源条目有物品字段，ledger.mjs#physicalItemOf 与存放写者同一处判）、是不是已放下（落点有值，ledger.mjs#lotSpot；ALIVE-1 PR-B0）。只有账户候选读，别的候选不碰。
@@ -454,10 +454,21 @@ function listedDestination(engine, state, actor, place) {
   return adjacentByRoad(engine, seatOf(home.org)).includes(seat) && (place === seat || place === postOf(engine, state, there.org));
 }
 
-/** 走不走得到（place.walkable 读数）：不在菜单列的范围内、或上面两种即假，别的错照抛。 @param {string} actor @param {string} place @returns {boolean} */
+/**
+ * 行动者知道的地点与此刻所在地点链（菜单的可见集、目的地、取用点与取用对象只列这些；G-08，李白 12-07 线 6 裁定，亮圳 12-07 a 项方案一：开局只知道出身聚落的公共地标与通往邻近聚落的大路，
+ * 别处须走过去亲见或听人说；social/observer.mjs#knownPlaces）。
+ * @param {string} actor @returns {string[]}
+ */
+function sightOf(engine, state, actor) {
+  const pos = dimOrNull(engine, state, kindOfEntity(engine, state, actor), actor, POS_DIM)?.value;
+  const chain = pos === undefined || pos === null ? [] : placeChainOf(engine, state, pos);
+  return [...new Set([...knownPlaces(engine, state, actor, clockMinute(engine, state)), ...chain])];
+}
+
+/** 走不走得到（place.walkable 读数）：不知道的地方、不在菜单列的范围内、或上面两种即假，别的错照抛。 @param {string} actor @param {string} place @returns {boolean} */
 function walkable(engine, state, actor, place) {
   try {
-    if (!listedDestination(engine, state, actor, place)) return false; return walkMinutes(engine, state, actor, place) > 0; } catch (e) {
+    if (!sightOf(engine, state, actor).includes(place) || !listedDestination(engine, state, actor, place)) return false; return walkMinutes(engine, state, actor, place) > 0; } catch (e) {
     if (e instanceof KernelError && NOT_WALKABLE.includes(e.code)) return false;
     throw e;
   }
@@ -484,11 +495,7 @@ function lodgeable(engine, state, id) {
   if (form === null) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `lodgeable: ${placeTree.kind} ${id} has a footprint but no ${FORM_DIM}`);
   const formFam = Object(Object(engine.registry.tables.get(placeTree.kind).dimensions)[FORM_DIM]).vocab;
   if (Object(Object(Object(engine.vocab.families[formFam]).entries)[form.value])[ROOFED] !== true) return false;
-  const fact = dimOrNull(engine, state, placeTree.kind, id, ACCESS_DIM);
-  if (fact === null) return true;
-  const access = fact.value;
-  const fam = Object(Object(engine.registry.tables.get(placeTree.kind).dimensions)[ACCESS_DIM]).vocab;
-  return Object(Object(Object(engine.vocab.families[fam]).entries)[access])[NEEDS_GRANT] !== true;
+  return needsGrant(engine, state, id) !== true;
 }
 
 /** 行动者此刻站的地点或其祖先是不是 place（读不到位置为假）。  @param {string} actor @param {string} place @returns {boolean} */
@@ -828,7 +835,8 @@ export function menuOf(engine, state, subjectId) {
   if (subject !== null && !controlledByPlayer(engine, state, subject)) throw new KernelError('E-DISPLAY-SUBJECT', {}, 'menu subject must be null or a player avatar');
   // 我在哪（S2-P 主会话 Q12 甲）：化身 pos 所在地点与祖先链，只给 id；没有化身或没有 pos 为 null。链并入可见集。
   const here = subject === null ? null : hereOf(engine, state, subject);
-  const visible = [...new Set([...(subject === null ? [] : [subject]), ...openPlacesOf(engine, state), ...(here === null ? [] : here.chain)])];
+  // 可见集：有化身即化身与 TA 知道的地点（含所在地点链，sightOf）；还没有化身的开局菜单列已开放地点（选出生地用，不是世界内的知情）。
+  const visible = subject === null ? [...openPlacesOf(engine, state)] : [...new Set([subject, ...sightOf(engine, state, subject)])];
   // 此刻（S2-T1 草案 §5）：第几天、日内分钟、历法、季节、节气、天气，纯派生；没有化身只给系统时间。
   // 要约（PLAY1 买卖入口）：此地对我摆着的与我自己挂的（economy/offers.mjs#offersInView），没有化身为 null。
   return Object.freeze({ affordances: affordances(engine, state, subject), visible: Object.freeze(visible), here, now: nowOf(engine, state, subject), self: selfOf(engine, state, subject), offers: offersInView(engine, state, subject), measures: measuresOf(engine) });

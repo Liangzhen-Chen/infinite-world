@@ -19,6 +19,8 @@ import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld, rowsOf, townOf } from '../support/alive1-world.mjs';
 import { bootRaw, tableOfKind } from '../support/raw-boot.mjs';
+import { ASPECT, VIA, learn, witness } from '../../server-plugin/rules/social/knowing.mjs';
+import { knownSupplies } from '../../server-plugin/rules/social/observer.mjs';
 import { accountsOf, tradeRecords } from '../support/ledger-num.mjs';
 
 const ROOTS = [];
@@ -59,10 +61,12 @@ async function saltMarket(tag) {
       }
     }
   });
+  // 记得的成败在主观知情库 knowing.<本人>.<地点>.tries（李白 12-07 线 6 迁入）。
   tx(g, (t) => {
-    const known = structuredClone(g.state.minds[id].known);
-    for (const needs of Object.values(known)) if (needs.bneed_salt !== undefined) needs.bneed_salt = { ...needs.bneed_salt, lost: 1, stuck: 2 };
-    writePath(g.state, g.engine.P.minds_known(id), known, t);
+    for (const [place, facts] of Object.entries(g.state.knowing?.[id] ?? {})) {
+      const v = facts.tries?.v;
+      if (v?.bneed_salt !== undefined) learn(g.engine, g.state, id, place, ASPECT.tries, { v: { ...v, bneed_salt: { ...v.bneed_salt, lost: 1, stuck: 2 } }, at: now(g), got: now(g), via: VIA.did, n: 0 }, t);
+    }
   });
   move(g, id, market);
   const seller = residents.find((r) => r !== id && !members.includes(r) && townOf(g, r) === 'org_town_bs' && g.state.activities?.[r] === undefined);
@@ -75,7 +79,7 @@ async function saltMarket(tag) {
   const buy = () => {
     const codes = [];
     const prev = useReportSink((rec) => codes.push(rec.code));
-    try { return { bought: buyFromAsks(g.engine, g.state, id, now(g), unmet(), needCourses(g.engine, g.state, id, now(g)), g.state.minds[id].known, []), codes }; } finally { useReportSink(prev); }
+    try { return { bought: buyFromAsks(g.engine, g.state, id, now(g), unmet(), needCourses(g.engine, g.state, id, now(g)), knownSupplies(g.engine, g.state, id, now(g)), []), codes }; } finally { useReportSink(prev); }
   };
   return { g, id, seller, market, home, buy };
 }
@@ -128,7 +132,8 @@ test('没有常住处的人挑余粮上市（第二处回家分支）：没处�
   // 手上一大批燕麦就地放下（远超全户安全边际，是余粮）；记着市集有人收，这才会挑去。
   const oats = grant(g, who, 'res_oats', 400000);
   assert.equal(g.submitProposal({ effects: [{ op: 'stow', actor: who, account: oats, qty: 400000, direction: 'stowdir_put' }] }).ok, true);
-  tx(g, (t) => writePath(g.state, g.engine.P.minds_demand(who), market, t));
+  // 记着市集有人收（知情库 market 面，亲见）。
+  tx(g, (t) => witness(g.engine, g.state, who, market, ASPECT.market, { bids: { res_oats: '1' }, asks: {} }, now(g), VIA.saw, false, t));
   assert.doesNotThrow(() => decide(g.engine, g.state, who, now(g)));
   const effects = g.state.activities?.[who]?.effects;
   assert.deepEqual(effects?.map((e) => [e.op, e.direction]).slice(0, 1), [['stow', 'stowdir_pick']], `应就地拿起放着的货去卖，实际 ${JSON.stringify(effects)}`);
