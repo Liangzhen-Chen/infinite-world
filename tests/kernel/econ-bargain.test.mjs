@@ -4,7 +4,7 @@
 import { saltCushion } from '../support/alive1-world.mjs';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { init, saveSlot, loadSlot, replay_apply } from '../../server-plugin/index.mjs';
+import { init } from '../../server-plugin/index.mjs';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { canonical, readPath } from '../../server-plugin/kernel/storage.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
@@ -238,19 +238,7 @@ test('5 Q1-1 保留价不塌成 1：没成交史、扑空之后、外地钱，�
   assert.equal(sells(COIN, 10, 5), true, '到见过的价就卖');
 });
 
-test('6 存读档复演：居民卖单、玩家还价、居民听到即接之后存槽复演，saveDigest、要约账簿、成交与知情库逐字节一致', async () => {
-  const { g, dir, avatar, npc } = await world('bargain-6-');
-  const ask = rule(g, postOffer, { from: acct(g, npc, RATION), qty: 5, wantTo: acct(g, npc, COIN), wantQty: 99 });
-  ok(ask);
-  ok(g.submitProposal({ effects: [{ op: 'offer.counter', offer: ask.out.id, from: acct(g, avatar, COIN), qty: sumOf(g, npc, COIN), wantQty: 5 }] }));
-  ok(g.advance(turnMinutes(g.engine) + 5));
-  const saved = saveSlot(g);
-  const back = replay_apply(loadSlot(saved, { saveRoot: dir }));
-  assert.equal(back.saveDigest, saved.saveDigest);
-  assert.deepEqual(back.state.tradeOffers, g.state.tradeOffers);
-  assert.equal(canonical(back.state.knowing ?? null), canonical(g.state.knowing ?? null));
-  assert.equal(canonical(back.state), canonical(g.state));
-});
+// 用例 6（存档复演）在 econ-bargain-replay.test.mjs：前提只走真实入口、要推进到集日，单独成文件（李白 12-10 裁定）。
 
 test('7 让步：开口 A = 自己最近的卖价、底价 L = 保留价；t = max(迫切度, 已谈 ÷ 可谈)，开价 A − (A − L) × t；对方不再让、已在底价以内即接', async () => {
   const { g, avatar, npc } = await world('bargain-7-');
