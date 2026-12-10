@@ -16,7 +16,7 @@ import { actOfActionId } from '../act/catalog.mjs';
 
 /** @typedef {{affordances: unknown, visible: readonly string[], here?: unknown, now?: unknown, self?: unknown, offers?: unknown, measures?: unknown}} MenuView 菜单投影与观察者可见集（S1-3a 的 world.menu；offers 是此地与自己的挂单，PLAY1 买卖入口） */
 /** @typedef {{slot: number} & Record<string, unknown>} SaveInfo 存档清单（回应只取 slot 与 clockMinute，卷二 :1014） */
-/** @typedef {{ok: boolean, seq?: number, advancedMinutes?: number, code?: string, facts?: Readonly<Record<string, unknown>>}} ActResult 动作执行入口的结果（S1-3 接口草案 §2.2；facts 是拒收事实，PLAY1） */
+/** @typedef {{ok: boolean, seq?: number, advancedMinutes?: number, stoppedByWatch?: boolean, code?: string, facts?: Readonly<Record<string, unknown>>}} ActResult 动作执行入口的结果（S1-3 接口草案 §2.2；facts 是拒收事实，PLAY1） */
 /** @typedef {{act: string, slots: Record<string, number>, numbers: Record<string, number>, targets?: Record<string, string>}} ActIntent 交动作执行入口的意图（槽位与数值已按 wire schema 收窄；targets 是按候选 id 选的槽，PLAY1） */
 /** @typedef {{engine: {docData: {wire: import('./router-caps.mjs').WireDoc}, host: Readonly<Record<string, unknown>>}, logBook: import('../../kernel/save.mjs').LogBook, save: (slot: number) => SaveInfo, act: (intent: ActIntent) => ActResult, menu: (subjectId: string | null) => MenuView}} World 一局（mountKernel 的返回值；act、menu 由 S1-3a 加） */
 /** @typedef {{world: World, caps: Parameters<typeof mountKernel>[1]}} Session 菜单会话（可变，装配层只建这一个）：当前这一局（init 或读档复演的结果）与装配层注入能力（读档复演 mountKernel(docData, caps, loaded) 用同一份 caps） */
@@ -58,7 +58,7 @@ export function handleAct(session, body) {
     return { result: R.rejected, code, stateSeq: stateSeqOf(session.world) };
   }
   if (!r.ok) return { result: R.rejected, code: r.code, ...(r.facts === undefined ? {} : { facts: r.facts }), stateSeq: stateSeqOf(session.world) };
-  return { result: R.ok, events: { from: r.seq, to: r.seq }, advancedMinutes: r.advancedMinutes, stateSeq: stateSeqOf(session.world) };
+  return { result: R.ok, events: { from: r.seq, to: r.seq }, advancedMinutes: r.advancedMinutes, ...(r.stoppedByWatch === true ? { stoppedByWatch: true } : {}), stateSeq: stateSeqOf(session.world) };
 }
 
 /**
