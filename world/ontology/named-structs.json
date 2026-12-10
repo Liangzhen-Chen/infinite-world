@@ -560,7 +560,9 @@
      "createdAtMinute": "integer:minute",
      "expiresAtMinute": "integer:minute nullable",
      "closedAtMinute": "integer:minute nullable",
-     "status": "要约状态代号（open / filled / cancelled / expired）"
+     "status": "要约状态代号（open / filled / cancelled / expired / countered）",
+     "replyTo": "要约代号 nullable（还价回的那张；摆着的单为 null）",
+     "thread": "要约代号 nullable（还价所在那一串的头一张；摆着的单为 null）"
     }}}
    }}
   },

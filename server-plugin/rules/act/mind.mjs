@@ -45,9 +45,9 @@ import { stomachEasesAt } from '../status/stomach.mjs';
 import { perceivedAt8, stageMarks8 } from '../status/urge.mjs';
 import { walkMinutes } from '../travel/walk.mjs';
 import { unslowedPieces } from '../travel/trip.mjs';
-import { openBook } from '../economy/offers.mjs';
+import { counterHeard, nextHearing, openBook } from '../economy/offers.mjs';
 import { putAway } from '../place/stow.mjs';
-import { buyFromAsks, goodsSpare, hasMedium, isMedium, lacksOf, needsToBuy, reconcileAsks, reconcileBids, sellSurplus, stallsOf, tradedAt, withoutFree } from '../economy/trade-mind.mjs';
+import { buyFromAsks, goodsSpare, haggle, hasMedium, isMedium, lacksOf, needsToBuy, reconcileAsks, reconcileBids, sellSurplus, stallsOf, tradedAt, withoutFree } from '../economy/trade-mind.mjs';
 import { householdOf, householdView, marketDay, marketOf, meetAtHome, pantryOf, reportedCourses } from '../economy/surplus.mjs';
 
 /** @typedef {import('../status/ingest.mjs').IngestEngine & import('../status/sleep.mjs').SleepEngine & import('../travel/walk.mjs').WalkEngine} MindEngine */
@@ -295,6 +295,21 @@ function decideOnce(engine, state, id, at, bank) {
     reconcileBids(engine, state, id, at, toBuy, courses, known, expires, events, lacksHere);
     reconcileAsks(engine, state, id, at, mayEarn ? market : null, courses, expires, events);
   };
+  // 讨价还价（trade-mind.mjs#haggle，线 7）：一口价接不下来的当面还价，对方还回来就答。必须走开的时刻 = 身体下一次变重一档与集日散场取早者；
+  // 卖方的迫切度 = 缺钱时补不了的需要里最重的严重度。买到了从头再想；还了价就站着等对方答（等到这句到期），不走开。
+  const closes = marketDay(engine, at).closes;
+  const marksAt = nextWake(engine, state, id, at, courses);
+  const horizon = marksAt === null ? closes : closes === null ? marksAt : Math.min(marksAt, closes);
+  const press = broke ? unmet.reduce((most, c) => (c.s > most ? c.s : most), 0n) : 0n;
+  const talk = haggle(engine, state, id, at, { courses, unmet: toBuy, lacks: lacksHere, known, pace: { press, horizon }, hand: () => atHand(engine, state, id) }, events);
+  heard(engine, state, talk.sold, at + 1);
+  if (talk.sold.length > 0) forget(engine, state, id, at);
+  if (talk.bought) { bank.push(...events); return null; }
+  if (talk.waiting !== null) {
+    remember(engine, state, id, stored, { known, goal: null, wake: talk.waiting.expiresAtMinute, job });
+    trade(talk.waiting.expiresAtMinute);
+    return events;
+  }
   // 一条需要都没感觉到：接着做接下的单，或看同地有没有可接的。做不下去即忘掉那张单。
   const work = felt.length === 0 ? workStep(engine, state, id, job, courses, at) : null;
   if (felt.length === 0) job = work?.offer ?? null;
@@ -549,7 +564,7 @@ function forget(engine, state, id, at) {
  * @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @param {string | null} market @param {Readonly<Record<string, string>>} orders @param {ReadonlyArray<Course>} courses @param {Known} known @param {readonly string[]} chain @returns {Array<Record<string, unknown>> | null}
  */
 function sellTrip(engine, state, id, at, market, orders, courses, known, chain) {
-  if (market === null || (!marketDay(engine, at).open && !heardOf(engine, state, id, market, at).demand && !tradedAt(engine, state, id, market))) return null;
+  if (market === null || (!marketDay(engine, at).open && !heardOf(engine, state, id, market, at).demand && !tradedAt(engine, state, id, market, at))) return null;
   const pantry = pantryOf(engine, state, id, at);
   const goods = [...pantry.stock.keys()].sort().flatMap((resource) => {
     const spare = pantry.spare(resource);
@@ -693,7 +708,7 @@ function setOut(engine, state, id, known, courses, chain, market, saving) {
 /** 有补不了的需要、手上有可出价的钱、不在市集上：走去市集（集日直接去，平日要在那儿见过卖货或成交过）。 @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @param {string | null} market @param {ReadonlyArray<Course>} unmet @param {ReadonlyArray<Course>} courses @param {ReadonlyArray<unknown>} lacks 缺着的器物（只等集日去） @param {Known} known @param {readonly string[]} chain @returns {Array<Record<string, unknown>> | null} */
 function buyTrip(engine, state, id, at, market, unmet, courses, lacks, known, chain) {
   if (market === null || (unmet.length === 0 && lacks.length === 0) || placeOf(engine, state, id) === market || !hasMedium(engine, state, id)) return null;
-  if (!marketDay(engine, at).open && (unmet.length === 0 || (!heardOf(engine, state, id, market, at).supply && !tradedAt(engine, state, id, market)))) return null;
+  if (!marketDay(engine, at).open && (unmet.length === 0 || (!heardOf(engine, state, id, market, at).supply && !tradedAt(engine, state, id, market, at)))) return null;
   // 这趟确实去买的需要（含它们的溢出下级，如饿到动用储备）不拦，否则快饿死的人反而不去买粮；不去买的（如缺水）照拦。
   const saving = new Set();
   for (const c of needsToBuy(engine, state, id, unmet, courses, known)) for (let x = c; x !== undefined; x = below(courses, x)) saving.add(x.row.id);
@@ -818,11 +833,14 @@ export function openMinds(engine, state, residents, at, tx) {
 
 /** 最近一次决策时刻；没有为 null。 @param {MindEngine} engine @param {object} state @returns {number | null} */
 export function nextDecisionAt(engine, state) {
-  return firstDue(engine, state, engine.P.minds_wake);
+  const wake = firstDue(engine, state, engine.P.minds_wake);
+  // 有人对拿主意的居民还了价：那句说完、他听到的那一刻他也要想（offers.mjs#nextHearing；不另记状态）。
+  const hear = nextHearing(engine, state, clockMinute(engine, state), (who) => readPath(state, engine.P.minds_since(who)) !== undefined);
+  return wake === null ? hear : hear === null ? wake : Math.min(wake, hear);
 }
 
 /**
- * 此刻该拿主意的人：到了决策时刻的，和活动刚结束、有这份记录的。正忙着的不打断（那件事做完会再想），它的时刻已过，去掉。
+ * 此刻该拿主意的人：到了决策时刻的，活动刚结束、有这份记录的，和听到了对自己的还价的。正忙着的不打断（那件事做完会再想），它的时刻已过，去掉。
  * @param {MindEngine} engine @param {object} state @param {number} at @param {ReadonlyArray<string>} ended @returns {string[]}
  */
 export function decidersAt(engine, state, at, ended) {
@@ -836,5 +854,7 @@ export function decidersAt(engine, state, at, ended) {
     if (!r.ok) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `busy wakes cannot be cleared: ${String(r.code)}`);
   }
   const done = ended.filter((id) => readPath(state, P.minds_since(id)) !== undefined);
-  return [...new Set([...up.filter((id) => !busy.includes(id)), ...done])].sort();
+  // 听到了对自己的还价、手上没在忙的居民（同 heard 的口径：正忙的不打断，那句到期即算对方走开）。
+  const spoken = counterHeard(engine, state, at).flatMap((o) => (o.counterparty !== null && readPath(state, P.minds_since(o.counterparty)) !== undefined && readPath(state, P.activities_due(o.counterparty)) === undefined ? [o.counterparty] : []));
+  return [...new Set([...up.filter((id) => !busy.includes(id)), ...done, ...spoken])].sort();
 }

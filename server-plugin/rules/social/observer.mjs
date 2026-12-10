@@ -40,7 +40,8 @@ const stockSeen = (engine, state, place, draws) => Object.fromEntries(draws.map(
  * @param {ObserverEngine} engine @param {object} state @param {string} who @param {string} spot @param {number} at @returns {{bids: Record<string, string>, asks: Record<string, string>} | null}
  */
 function marketSeen(engine, state, who, spot, at) {
-  const open = (liveIndex(engine, state, at).byPlace.get(spot) ?? []).filter((o) => o.maker !== who && (o.counterparty === null || o.counterparty === who));
+  // 议价串里当面说的还价（replyTo 非空）是两个人之间的话，不是摆给大家看的买卖（offers.mjs 文件头「还价」）。
+  const open = (liveIndex(engine, state, at).byPlace.get(spot) ?? []).filter((o) => o.replyTo === null && o.maker !== who && (o.counterparty === null || o.counterparty === who));
   if (open.length === 0) return null;
   /** @type {Map<string, bigint>} */
   const bids = new Map();
@@ -183,9 +184,8 @@ const unitCmp = (a, b) => {
  * 比价读口（线 7 双边议价契约 F:/dnd-tmp/priceBeliefs-contract.md；李白 12-07 方案 A ③）。只读、只给事实，不做任何价格计算。
  * trades：本人亲历、在成交观测窗口内（rules.valuation.tradeWindowMinutes）、还记得的真实成交（读本人知情库的 trade.* 面），按时刻、序号由近到远；
  * asks / bids：本人此刻所在处、此刻作数、公开或定向给本人、不是本人挂的卖单 / 求购单（当下可观测），asks 每件要价从低到高、bids 从高到低，平手按序号。
- * 被拒、被还价覆盖、撤销、过期的出价都不是 open，一律不收。没有依据三项都是空数组。
- * 阶段性简化（总纲 1.3.3；李白 12-08 线 6 第 1 轮裁定一.1）：本单冻结契约、暂无生产调用者。原因：避免与线 7 抢改 trade-mind.mjs（议价由线 7 开码消费）；
- * 前置依赖：线 7 双边议价；退场条件：线 7 双边议价 PR 合入时接上 trade-mind.mjs，若线 7 取消则当场删除本读口（「消费 priceBeliefs」是线 7 验收必过项）。
+ * 被拒、被还价覆盖（countered）、撤销、过期的出价都不是 open，一律不收；议价串里对方当面说的还价（replyTo 非空）也不收（李白 12-07 裁定 ③：只在本串里用，绝不进跨交易的参照）。没有依据三项都是空数组。
+ * 生产调用者：economy/trade-mind.mjs（参照价、卖方保留价与开价、亲历成交）。原线 6 的 1.3.3 阶段性简化（冻结契约、暂无调用者）随线 7 双边议价接上而退场。
  * @param {ObserverEngine} engine @param {object} state @param {string} who @param {string} resource @param {string} medium @param {number} at
  */
 export function priceBeliefs(engine, state, who, resource, medium, at) {
@@ -193,18 +193,15 @@ export function priceBeliefs(engine, state, who, resource, medium, at) {
   vocabEntry(engine, FAM.resource, resource);
   vocabEntry(engine, FAM.resource, medium);
   if (resource === medium) throw new KernelError('E-EFF-PARAM', {}, `priceBeliefs: resource and medium are both ${resource}`);
-  const from = at - tradeWindow(engine);
-  const trades = recallEvery(engine, state, who, at).filter((x) => x.aspect.startsWith(`${ASPECT.trade}.`)).flatMap(({ fact }) => {
-    const v = Object(fact.v);
-    if (v.atMinute <= from) return [];
-    const legs = Array.from(Object(v.legs), (l) => ({ giver: String(Object(l).giver), resource: String(Object(l).resource), qty: String(Object(l).qty) }));
+  const trades = tradesRecalled(engine, state, who, at).flatMap((v) => {
+    const legs = v.legs;
     const goods = legs.find((l) => l.resource === resource);
     const money = legs.find((l) => l.resource === medium);
     if (goods === undefined || money === undefined) return [];
     return [Object.freeze({ seq: Number(v.seq), atMinute: Number(v.atMinute), place: String(v.place), qty: readQty(goods.qty, 'trade'), price: readQty(money.qty, 'trade'), side: goods.giver === who ? 'sold' : 'bought' })];
   }).sort((a, b) => b.atMinute - a.atMinute || b.seq - a.seq);
   const spot = whereOf(engine, state, who)?.[0] ?? null;
-  const here = spot === null ? [] : liveOffers(engine, state, at).filter((o) => isLive(o, at) && o.place === spot && o.maker !== who && (o.counterparty === null || o.counterparty === who));
+  const here = spot === null ? [] : liveOffers(engine, state, at).filter((o) => isLive(o, at) && o.replyTo === null && o.place === spot && o.maker !== who && (o.counterparty === null || o.counterparty === who));
   const asks = here.filter((o) => o.give.resource === resource && o.want.resource === medium)
     .map((o) => ({ offer: o.id, place: String(o.place), qty: o.give.qty, price: o.want.qty, expiresAtMinute: o.expiresAtMinute, seq: o.seq }))
     .sort((a, b) => unitCmp(a, b) || a.seq - b.seq);
@@ -214,6 +211,24 @@ export function priceBeliefs(engine, state, who, resource, medium, at) {
   const strip = (/** @type {{offer: string, place: string, qty: bigint, price: bigint, expiresAtMinute: number | null, seq: number}} */ x) => Object.freeze({ offer: x.offer, place: x.place, qty: x.qty, price: x.price, expiresAtMinute: x.expiresAtMinute });
   return Object.freeze({ trades: Object.freeze(trades), asks: Object.freeze(asks.map(strip)), bids: Object.freeze(bids.map(strip)) });
 }
+
+/**
+ * 本人还记得、在成交观测窗口内的亲历成交（知情库 trade.* 面原样，腿的件数仍是串）。只读；本人知情库没变、同一分钟只读一次（priceBeliefs 一次拿主意里按货、按钱种要读很多回）。
+ * priceBeliefs 与「本人在某处成交过没有」（economy/trade-mind.mjs#tradedAt）同读这一处。
+ * @param {ObserverEngine} engine @param {object} state @param {string} who @param {number} at
+ * @returns {ReadonlyArray<{seq: unknown, atMinute: number, place: unknown, legs: ReadonlyArray<{giver: string, resource: string, qty: string}>}>}
+ */
+export function tradesRecalled(engine, state, who, at) {
+  return minuteMemo(engine, state, [TRADE_FACTS_MEMO, who], at, () => {
+    const from = at - tradeWindow(engine);
+    return Object.freeze(recallEvery(engine, state, who, at).filter((x) => x.aspect.startsWith(`${ASPECT.trade}.`)).flatMap(({ fact }) => {
+      const v = Object(fact.v);
+      if (v.atMinute <= from) return [];
+      return [Object.freeze({ seq: v.seq, atMinute: Number(v.atMinute), place: v.place, legs: Object.freeze(Array.from(Object(v.legs), (l) => ({ giver: String(Object(l).giver), resource: String(Object(l).resource), qty: String(Object(l).qty) }))) })];
+    }));
+  }, [[KNOWING, who]]);
+}
+const TRADE_FACTS_MEMO = 'rules/social/observer.mjs#tradesRecalled';
 
 /** 记得一处能补某条需要的东西。 @typedef {{item: string, won: number, lost: number, stuck?: number}} Memory */
 /** 记得的地方：地点 → 需要 → Memory。 @typedef {Record<string, Record<string, Memory>>} Known */
