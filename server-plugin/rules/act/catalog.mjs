@@ -26,7 +26,7 @@ import { accessible, drawablePoint, drawnAt } from '../place/resource-field.mjs'
 import { ingestFor, ingestStockFor } from '../status/ingest.mjs';
 import { othersWithinReach, mayTakeFrom } from '../place/reach.mjs';
 import { OFFER_RECORD, offersSeen, offerOrNull, offerHere, offersInView, payingAccount } from '../economy/offers.mjs';
-import { knownPlaces } from '../social/observer.mjs';
+import { knownPlaces, sceneAt } from '../social/observer.mjs';
 import { walkMinutes } from '../travel/walk.mjs';
 import { ingestible } from '../status/ingest.mjs';
 import { craftHint, stationHere } from '../item/craft.mjs';
@@ -845,7 +845,8 @@ export function menuOf(engine, state, subjectId) {
   const visible = subject === null ? [...openPlacesOf(engine, state)] : [...new Set([subject, ...sightOf(engine, state, subject)])];
   // 此刻（S2-T1 草案 §5）：第几天、日内分钟、历法、季节、节气、天气，纯派生；没有化身只给系统时间。
   // 要约（PLAY1 买卖入口）：此地对我摆着的与我自己挂的（economy/offers.mjs#offersInView），没有化身为 null。
-  return Object.freeze({ affordances: affordances(engine, state, subject), visible: Object.freeze(visible), here, now: nowOf(engine, state, subject), self: selfOf(engine, state, subject), offers: offersInView(engine, state, subject), measures: measuresOf(engine) });
+  // 眼前（scene）：同处的人、地上的实物、取用点余量（social/observer.mjs#sceneAt），没有化身为 null。
+  return Object.freeze({ affordances: affordances(engine, state, subject), visible: Object.freeze(visible), here, now: nowOf(engine, state, subject), self: selfOf(engine, state, subject), offers: offersInView(engine, state, subject), scene: subject === null ? null : sceneAt(engine, state, subject), measures: measuresOf(engine) });
 }
 
 /**

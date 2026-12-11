@@ -4,8 +4,8 @@
 // 读口：决策层与视图层只经这里与 knowing.mjs#recall 读主观知情——believedDraws（认为取得到的）、marketBelief（记得的买卖）、knownPlaces（知道的地点）、priceBeliefs（线 7 读口）。
 // 当下可观测（本人此刻站着的地方）照现读；远处只凭记得的，记得的可能已经过时。不认任何地点、物品、资源代号。
 import { KernelError } from '../../kernel/errors.mjs';
-import { dim, dimOrNull } from '../../kernel/dimensions.mjs';
-import { kindOfEntity } from '../../kernel/storage.mjs';
+import { dim, dimOrNull, templateOf } from '../../kernel/dimensions.mjs';
+import { kindOfEntity, matchPaths } from '../../kernel/storage.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { ASPECT, VIA, mayKnow, quietMarket, recall, recallAll, recallEvery, witness } from './knowing.mjs';
 import { registerPlacedHandler } from '../lifecycle/terminate.mjs';
@@ -22,6 +22,9 @@ import { minuteMemo } from '../time_env/calendar.mjs';
 import { adjacentByRoad } from '../travel/routes.mjs';
 import { supplyOf } from '../body/edible.mjs';
 import { homeGoods, householdOf, meetAtHome } from '../economy/surplus.mjs';
+import { goodsAt } from '../place/reach.mjs';
+import { terminated } from '../body/action-capacity.mjs';
+import { GRAMMAR_TOKENS } from '../../kernel/handles.mjs';
 
 /** @typedef {import('./knowing.mjs').KnowingEngine & import('../place/resource-field.mjs').StockEngine & import('../economy/surplus.mjs').SurplusEngine} ObserverEngine */
 /** @typedef {import('./knowing.mjs').Fact} Fact */
@@ -297,3 +300,44 @@ function tapsKnown(engine, state, id) {
   }, HOLDING_INPUTS);
 }
 const TAPS_MEMO = 'rules/social/observer.mjs#tapsKnown';
+
+const PERSON = 'person';
+
+/** 地点 → 此刻站在那儿的人（spotOf 同一处判，id 升序）。只随 created（位置所在）变。 @param {ObserverEngine} engine @param {object} state @returns {ReadonlyMap<string, readonly string[]>} */
+function peopleByPlace(engine, state) {
+  const pattern = engine.P.created_props(GRAMMAR_TOKENS.wildcard, GRAMMAR_TOKENS.wildcard);
+  return stateMemo(state, engine, [PEOPLE_MEMO], () => {
+    /** @type {Map<string, string[]>} */
+    const out = new Map();
+    for (const { keys } of matchPaths(engine, state, pattern.pattern, { 1: POS })) {
+      const id = String(keys[0]);
+      const spot = kindOfEntity(engine, state, id) === PERSON ? spotOf(engine, state, id) : null;
+      if (spot === null) continue;
+      const list = out.get(spot);
+      if (list) list.push(id); else out.set(spot, [id]);
+    }
+    for (const list of out.values()) list.sort();
+    return out;
+  }, [[pattern.segs[0]]]);
+}
+const PEOPLE_MEMO = 'rules/social/observer.mjs#peopleByPlace';
+const POS = 'pos';
+
+/**
+ * 眼前的人、物、余量（总纲 G-08；李白 12-11 可见投影裁定）：只认本人此刻站着的那一处（spotOf，与 observe 同一处判），别处一概不读；纯读，不写知情库。只给视图（act/catalog.mjs#menuOf）。
+ * people 同处的人（不含本人与已终止的）；goods 地上放着的实物；sources 取用点各存量现有几件（observe 记下的同一个数，stockSeen）。读不到所在为 null。
+ * 阶段性简化（总纲 1.3.3）：步行途中的人仍算在起点（与 spotOf、够得着、要约同一个真值）。原因：途中位置状态未建（travel/walk.mjs 到了才写位置）。
+ * 退场条件：路网与途中位置落地后 spotOf 自然反映在途状态，本读口不用改。
+ * @param {ObserverEngine} engine @param {object} state @param {string} who
+ */
+export function sceneAt(engine, state, who) {
+  const spot = spotOf(engine, state, who);
+  if (spot === null) return null;
+  const people = (peopleByPlace(engine, state).get(spot) ?? []).filter((id) => id !== who && !terminated(engine, state, id).ok)
+    .map((id) => Object.freeze({ id, kind: PERSON, template: templateOf(state, id) }));
+  const goods = goodsAt(engine, state, spot).map((g) => Object.freeze({ resource: g.resource, qty: String(g.qty) }));
+  const draws = drawnAt(engine, state, spot);
+  const seen = stockSeen(engine, state, spot, draws);
+  const sources = draws.map((d) => Object.freeze({ stock: d.stock, product: d.product, qty: seen[d.stock] }));
+  return Object.freeze({ people: Object.freeze(people), goods: Object.freeze(goods), sources: Object.freeze(sources) });
+}

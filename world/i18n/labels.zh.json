@@ -1,4 +1,7 @@
 {
+ "person": {
+  "label": "人"
+ },
  "uitok_blk_quick": {
   "label": "快捷"
  },
@@ -5646,6 +5649,9 @@
  "uitok_blk_save": {
   "label": "存档"
  },
+ "uitok_blk_scene": {
+  "label": "眼前"
+ },
  "uitok_blk_self": {
   "label": "身上"
  },
@@ -5705,6 +5711,15 @@
  },
  "uitok_fld_gaps": {
   "label": "尚不知道"
+ },
+ "uitok_fld_people": {
+  "label": "人"
+ },
+ "uitok_fld_ground": {
+  "label": "地上的东西"
+ },
+ "uitok_fld_sources": {
+  "label": "可取用"
  },
  "uitok_fld_holdings": {
   "label": "持有"

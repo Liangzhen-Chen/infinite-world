@@ -2,7 +2,7 @@
 // 这里只判物理上够不够得着；归谁、拿了要不要负责，归持有边与事后追责，不在这里拦（总纲 1.4）。不认任何物品、地点代号，不分玩家与居民。
 import { GRAMMAR_TOKENS } from '../../kernel/handles.mjs';
 import { stateMemo } from '../../kernel/memo.mjs';
-import { accountsOf, balance, isSpendable, lotSpot, parseAccount, placedLots } from '../economy/ledger.mjs';
+import { accountsOf, balance, isSpendable, lotSpot, parseAccount, physicalItemOf, placedLots } from '../economy/ledger.mjs';
 import { placeOf, zoneAt } from './zone.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { holdingsOf, holdersOf } from '../social/holdings.mjs';
@@ -38,6 +38,21 @@ function lotsByPlace(engine, state) {
   }, [[engine.P.stockLots(GRAMMAR_TOKENS.wildcard).segs[0]]]);
 }
 const PLACE_MEMO = 'rules/place/reach.mjs#lotsByPlace';
+
+/**
+ * 一处地上放着的实物按资源合计（资源 → 件数，按资源代号升序）：不分是谁的，容器与里面盛着的东西落点相同、各计各的。只给视图（social/observer.mjs#sceneAt）。
+ * @param {ReachEngine} engine @param {object} state @param {string} place @returns {ReadonlyArray<Readonly<{resource: string, qty: bigint}>>}
+ */
+export function goodsAt(engine, state, place) {
+  /** @type {Map<string, bigint>} */
+  const sum = new Map();
+  for (const account of lotsByPlace(engine, state).get(place) ?? []) {
+    const { resource } = parseAccount(engine, account);
+    const qty = balance(engine, state, account);
+    if (qty > 0n && physicalItemOf(engine, resource) !== null) sum.set(resource, (sum.get(resource) ?? 0n) + qty);
+  }
+  return Object.freeze([...sum].sort(([a], [b]) => (a < b ? -1 : 1)).map(([resource, qty]) => Object.freeze({ resource, qty })));
+}
 
 /**
  * 主体此刻够得着的、别人名下的账户（有余额、用途可支配），按账户串升序。只读。
