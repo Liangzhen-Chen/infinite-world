@@ -65,12 +65,17 @@ test('走到邻镇驻地：菜单立刻列出邻镇的公共地标与二跳邻�
   const before = destinations(g);
   assert.ok(before.includes(seat), '开局知道大路方向：邻镇驻地可去');
   for (const p of [post, ...inside, ...beyond]) assert.ok(!before.includes(p), `没走到之前不知道 ${p}`);
+  const start = String(placeOf(engine, state, who));
   walk(g, who, seat);
   const there = destinations(g);
   assert.ok(there.includes(post), `到了就看得见邻镇集市：${there}`);
   const wells = inside.filter((p) => drawnAt(engine, state, p).length > 0);
   for (const p of wells) assert.ok(there.includes(p), `到了就看得见邻镇的取用点 ${p}：${there}`);
   for (const p of beyond) assert.ok(there.includes(p), `到了就看得见二跳大路 ${p}：${there}`);
+  walk(g, who, start);
+  const back = destinations(g);
+  for (const p of [seat, post]) assert.ok(back.includes(p), `走回家后仍认得邻镇驻地与集市 ${p}：${back}`);
+  walk(g, who, seat);
   walk(g, who, beyond[0]);
 });
 
@@ -99,6 +104,13 @@ test('水源余量不到一口：就地喝的默认量是剩下的那几件，�
   const r = g.submitProposal({ effects: [sip.effect] });
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(stockTakeAvailable(engine, g.state, water), 0);
+  // 喝光以后：不再给默认量，硬要再喝一件也按“水不够”拒，什么都不记。
+  assert.equal(ingestStockFor(engine, g.state, who, well, d, course), null);
+  const dry = g.menu(null).affordances.find((a) => a.act === 'act_ingest_stock');
+  assert.equal(dry?.suggest?.qty.values[dry.slots.point.indexOf(well)]?.[dry.slots.stock.indexOf(d.stock)] ?? null, null, '界面不再给喝多少');
+  const more = g.submitProposal({ effects: [{ ...sip.effect, qty: 1 }] });
+  assert.equal(more.ok, false);
+  assert.equal(more.facts?.reason, 'why_source_short');
 });
 
 test('步行启程后负重变得超限：走完的路照常到期落位，不退回原点；超限时启程仍被拒', async () => {
@@ -120,6 +132,20 @@ test('步行启程后负重变得超限：走完的路照常到期落位，不�
   assert.equal(placeOf(engine, g.state, who), place);
   const again = startActivity(engine, g.state, { effects: [{ op: 'walk', actor: who, place: from }] }, who);
   assert.equal(again.ok, false, '启程准入照旧核负重');
+});
+
+test('走到半路睡过去了：到点不落位，人留在原处', async () => {
+  const { g, who } = await open('blind-1210-asleep-');
+  const { engine } = g;
+  const from = placeOf(engine, g.state, who);
+  const place = destinations(g)[0];
+  assert.ok(place !== undefined && place !== from, '前提：有地方可走');
+  assert.equal(startActivity(engine, g.state, { effects: [{ op: 'walk', actor: who, place }] }, who).ok, true);
+  tx(g, (t) => addStatus(engine, g.state, who, 'status_asleep', 'status_asleep', t, clockMinute(engine, g.state)));
+  const settled = settleActivity(engine, g.state, who);
+  assert.equal(settled.ok, false);
+  assert.equal(settled.code, 'E-ACT-CAPACITY');
+  assert.equal(placeOf(engine, g.state, who), from);
 });
 
 test('天气缓存：同一份状态同日读到同一份值；与无缓存重算逐字段一致；换种子、另一份状态都不串味', async () => {
@@ -150,6 +176,8 @@ test('散装固体分两次取：并在随身一户里，整单挂得出去', as
   const first = tx(g, (t) => takeStock(engine, g.state, { ...clay, qty: 3 }, t));
   const second = tx(g, (t) => takeStock(engine, g.state, { ...clay, qty: 2 }, t));
   assert.equal(second.account, first.account);
+  const shown = g.menu(who).self.carried.filter((x) => x.resource === 'res_clay');
+  assert.deepEqual(shown.map((x) => x.balance), ['5'], '身上这一样只列一行');
   const offer = tx(g, (t) => postOffer(engine, g.state, { from: first.account, qty: 5, wantTo: openAccount(engine, g.state, who, { kind: 'res_oats' }, 'purpose_general', t), wantQty: 1, expiresAtMinute: clockMinute(engine, g.state) + 1000 }, t));
   assert.equal(offer.give.qty, 5n);
 });
