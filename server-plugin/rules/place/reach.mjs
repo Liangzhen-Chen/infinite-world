@@ -49,6 +49,8 @@ function fileLots(engine, state, index, holder) {
  * @param {ReachEngine} engine @param {object} state @param {string} place @returns {string[]}
  */
 export function lotsAt(engine, state, place) {
+  // 批次属性没登记的世界里没有落点（ledger.mjs#lotSpot 同一判）：没有放着的货。
+  if (!Object.hasOwn(engine.P, 'stockLots')) return [];
   const path = engine.P.stockLots(GRAMMAR_TOKENS.wildcard);
   const index = stateIndex(state, LOTS_INDEX, path.segs[0], () => {
     /** @type {LotIndex} */

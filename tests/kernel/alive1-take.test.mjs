@@ -49,8 +49,8 @@ async function boot(tag, placeIdx = 0, originIdx = 0) {
   return { g, who: spawn(g, placeIdx, originIdx), dir };
 }
 const takeMenu = (g) => g.menu(null).affordances.find((a) => a.act === 'act_take_stock');
-/** 菜单此刻列出的、带取用设施的取用点（人就在跟前才列）。 */
-const pointOf = (g) => takeMenu(g).slots.point.filter((p) => tableOfKindRows(g, 'place')[p].accessStock !== undefined);
+/** 菜单此刻列出的、带取用设施的取用点（人就在跟前才列；脚下没有任何可取的东西时取用动作不在菜单里，即空）。 */
+const pointOf = (g) => (takeMenu(g)?.slots.point ?? []).filter((p) => tableOfKindRows(g, 'place')[p].accessStock !== undefined);
 /** 用真实的步行原语走到 place（花真实的步行分钟）；返回走了几分钟。 */
 const walkTo = (g, who, place) => { const r = g.submitProposal({ effects: [{ op: 'walk', actor: who, place }] }); assert.equal(r.ok, true, `${place} ${JSON.stringify(r)}`); return r.advancedMinutes; };
 /** 人不在取用点跟前（菜单没列它）就走过去，已在跟前不走；返回走了几分钟。 */
