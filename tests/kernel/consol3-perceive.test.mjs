@@ -15,7 +15,7 @@ import { postOffer } from '../../server-plugin/rules/economy/offers.mjs';
 import { householdOf } from '../../server-plugin/rules/economy/surplus.mjs';
 import { placeOf, zoneAt } from '../../server-plugin/rules/place/zone.mjs';
 import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
-import { perceive } from '../../server-plugin/rules/social/observer.mjs';
+import { marketBelief, observe, perceive } from '../../server-plugin/rules/social/observer.mjs';
 import { adjacentByRoad } from '../../server-plugin/rules/travel/routes.mjs';
 import { terminate } from '../../server-plugin/rules/lifecycle/terminate.mjs';
 import { startHost, view, saveAt, loadAt } from '../support/wire-host.mjs';
@@ -203,7 +203,7 @@ test('2. 走到邻镇：眼前的人和物换成邻镇的；家里的粮在我�
   } finally { await h.done(); }
 });
 
-test('3. 人走了、单还摆着：回包标明挂单人不在场；人回来即不标；此处投影带真实的在场标记', async () => {
+test('3. 人走了、单还摆着：回包标明挂单人不在场；人回来即不标；此处投影带真实的在场标记；记行情只算挂单人在场的单', async () => {
   const h = await opened('p3-offer-');
   try {
     const { g, who, residents: [a] } = h;
@@ -218,11 +218,19 @@ test('3. 人走了、单还摆着：回包标明挂单人不在场；人回来�
     assert.ok(rowOf(), '同处的人摆的单看得见');
     assert.equal(Object.hasOwn(rowOf(), 'makerAway'), false, '挂单人在场：不标');
     assert.deepEqual(perceive(g.engine, g.state, who, now(g)).offers.map((x) => [x.offer.id, x.makerHere]), [[offer.id, true]]);
+    // 看一眼记行情（写知情的同一个入口）：挂单人在场，记下这张卖单（一只罐）。
+    const look = () => ok(runTransaction(g.engine, g.state, (tx) => observe(g.engine, g.state, who, now(g), false, tx)));
+    const asks = () => [...(marketBelief(g.engine, g.state, who, home, now(g))?.asks ?? [])].map(([resource, n]) => [resource, String(n)]);
+    look();
+    assert.deepEqual(asks(), [[JAR, '1']], '挂单人在场：这张卖单记进行情');
     // 挂单人被挪走（只写位置的 move 原语不经离场通知，单还摆着）：标明不在场。
     move(g, a, away);
     assert.equal(rowOf()?.makerAway, true, '人走了单还在：标明挂单人不在场');
     assert.deepEqual(perceive(g.engine, g.state, who, now(g)).offers.map((x) => [x.offer.id, x.makerHere]), [[offer.id, false]]);
     assert.equal(peopleIds(scene(g)).includes(a), false, '眼前的人里没有他');
+    // 再看一眼：摊前没人的单不算行情（原来记着有、现在没有在场的了，改记一次「没有了」）。
+    look();
+    assert.deepEqual(asks(), [], '挂单人不在场：不记进行情');
     move(g, a, home);
     assert.equal(Object.hasOwn(rowOf(), 'makerAway'), false, '人回来了：不标');
   } finally { await h.done(); }
