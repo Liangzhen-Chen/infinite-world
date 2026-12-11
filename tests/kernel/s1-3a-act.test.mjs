@@ -195,8 +195,8 @@ function knownAtLodge0(raw, g) {
 }
 /** 化身此刻看得见、记得的地点：知道的（按代号排）加此刻所在地点链（菜单可见集与候选只列这些）。 */
 const seenAtLodge0 = (raw, g) => [...new Set([...knownAtLodge0(raw, g), ...hereAtLodge0(raw).chain])];
-/** 取用点候选：同一聚落（或人就在那里）的带取用设施的点，加上人此刻所在链上有散装固体的存量单元；别的聚落的井走不了一趟打水，不列；不知道的不列。 */
-const drawablePlaces = (raw, g) => [...new Set([...accessPlaces(raw).filter((p) => hereChain(g).includes(p) || (hereChain(g).length > 0 && sameTown(hereChain(g)[0], p))), ...heldGround(raw).map((h) => h.unit).filter((u) => hereChain(g).includes(u))])].filter((p) => seenAtLodge0(raw, g).includes(p)).sort();
+/** 取用点候选（取用必须到场，李白 12-11 收口三裁定 a）：人此刻就在其中的带取用设施的点，加上人此刻站在其中、有散装固体的存量单元；不在跟前的井（本聚落的也一样）不列；不知道的不列。 */
+const drawablePlaces = (raw, g) => [...new Set([...accessPlaces(raw).filter((p) => hereChain(g).includes(p)), ...heldGround(raw).map((h) => h.unit).filter((u) => hereChain(g).includes(u))])].filter((p) => seenAtLodge0(raw, g).includes(p)).sort();
 /** 就地吃喝的取用点候选：带取用设施、且人就在那里的点（写者不替人走路）。 */
 const stockHerePlaces = (raw, g) => accessPlaces(raw).filter((p) => hereChain(g).includes(p)).sort();
 /** 菜单能列的取用方法：harvest-methods 行的 stockKinds 里有某个化身知道的取用点（places）接着的存量种类。 */

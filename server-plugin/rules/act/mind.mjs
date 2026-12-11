@@ -36,7 +36,7 @@ import { placeChainOf, placeOf } from '../place/zone.mjs';
 import { atHand, atOwnHome, withinReach } from '../place/reach.mjs';
 import { ASPECT, VIA, forgetAspect, learn, recall, recallAll, sweep, textsOf, witness } from '../social/knowing.mjs';
 import { controlledByPlayer } from '../social/control.mjs';
-import { believedDraws, homeKnown, homePlaceOf, knownSupplies, marketBelief, memoriesOf, observe, perceive, supplies } from '../social/observer.mjs';
+import { believedDraws, homeKnown, homePlaceOf, knownSupplies, marketBelief, memoriesOf, perceive, supplies } from '../social/observer.mjs';
 import { hasCraft, jobStands, ordersSeen, pickDirection, pickingInPlace, supplyStep, workStep } from './work-mind.mjs';
 import { drawHere, drawnAt, drawnRoom, sourceHere, vesselContents, vesselHolds, vesselOf } from '../place/resource-field.mjs';
 import { minutesToReach, needCourses } from '../status/need.mjs';
@@ -469,7 +469,7 @@ function write(engine, state, id, f) {
 }
 
 /**
- * 开始一件事；是出门（含走路），人此刻在自己住处的先与在家的家人碰面（离家前说一声，economy/surplus.mjs#meetAtHome）。
+ * 开始一件事；是出门（含走路），人此刻在自己住处的先与在家的家人碰面（离家前说一声、看一眼家里，economy/surplus.mjs#meetAtHome）。
  * 走之前再看一眼所在处由走路原语在启程那一刻统一做（离场通知，social/observer.mjs#onAway：玩家与居民同一条路），不在这里另看。
  * @param {MindEngine} engine @param {object} state @param {string} id @param {ReadonlyArray<Record<string, unknown>>} effects @param {number} at
  */
@@ -837,7 +837,7 @@ function writeTries(engine, state, id, changes, at, tx) {
 
 /**
  * 给安置好的居民各建一份记录（gen/residents.mjs 在口粮器具入账之后调）：从此自己拿主意（minds.<本人>.since）；记下住处此刻放着的东西能补哪些需要（亲见，还没试过）；
- * 口粮器具入账之后再看一眼眼前（到场那一眼在入账之前；看见家里放着什么，observer.mjs#observe），再与在家的家人碰面（互相知道近况，surplus.mjs#meetAtHome）。本聚落的取用点是群体先验（tapsKnown、observer.mjs#commonKnowledge），不逐人写；
+ * 再与在家的家人碰面（看见家里放着什么、互相知道近况，surplus.mjs#meetAtHome）。本聚落的取用点是群体先验（tapsKnown、observer.mjs#commonKnowledge），不逐人写；
  * 住处后来又放了什么由本人知道的家里放着的东西推出（homeKnown）。
  * @param {MindEngine} engine @param {object} state @param {ReadonlyArray<Readonly<{id: string, home: string}>>} residents @param {number} at @param {unknown} tx
  */
@@ -849,10 +849,7 @@ export function openMinds(engine, state, residents, at, tx) {
     writePath(state, engine.P.minds_since(id), at, tx);
     writeMind(engine, state, id, { goal: null, wake: nextWake(engine, state, id, at, needCourses(engine, state, id, at)), job: null }, tx);
   }
-  for (const { id } of residents) {
-    observe(engine, state, id, at, true, tx);
-    meetAtHome(engine, state, id, at, true, tx);
-  }
+  for (const { id } of residents) meetAtHome(engine, state, id, at, true, tx);
 }
 
 /** 最近一次决策时刻；没有为 null。 @param {MindEngine} engine @param {object} state @returns {number | null} */

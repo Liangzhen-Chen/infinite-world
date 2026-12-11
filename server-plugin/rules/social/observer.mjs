@@ -195,6 +195,15 @@ function noteGoods(engine, state, who, seen, at, encounter, tx) {
 }
 
 /**
+ * 本人看一眼眼前自己与自家放着的货并记下（observe 记货的那一半，算重温一次）。在家碰面时看的就是这一眼（economy/surplus.mjs#meetAtHome：到家、离家、开局安置好之后）。
+ * @param {ObserverEngine} engine @param {object} state @param {string} who @param {number} at @param {unknown} tx
+ */
+export function seeGoods(engine, state, who, at, tx) {
+  const seen = perceive(engine, state, who, at);
+  if (seen !== null) noteGoods(engine, state, who, seen, at, true, tx);
+}
+
+/**
  * 本人看一眼此刻站着的那一处，把眼前的（perceive）记进知情库（见文件头 ①）：取用点各存量还剩几件、挂单人在场的买卖、本人与本户放在这儿的货；
  * encounter 为真（刚到场）时内容没变也算重温一次（knowing.mjs#witness）。
  * 只看站着的那一处，不看它的祖先地点（人在镇上某间屋里，看不到整片镇地面的存量；李白 12-08 裁定）。

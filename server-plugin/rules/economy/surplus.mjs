@@ -24,7 +24,7 @@ import { canonical, kindOfEntity, matchPaths } from '../../kernel/storage.mjs';
 import { liveIndex } from './offers.mjs';
 import { atOwnHome } from '../place/reach.mjs';
 import { ASPECT, TALK, VIA, learn, mayKnow, recall, recallAll, tell, textsOf } from '../social/knowing.mjs';
-import { goodsInputs, goodsKnown, perceive } from '../social/observer.mjs';
+import { goodsInputs, goodsKnown, perceive, seeGoods } from '../social/observer.mjs';
 
 /** @typedef {import('./trade-mind.mjs').TradeMindEngine} SurplusEngine */
 /** @typedef {import('../status/need.mjs').NeedCourse} Course */
@@ -200,7 +200,7 @@ function buildView(engine, state, id, at) {
 }
 
 /**
- * 在家碰面（李白 12-07 裁定 2）：who 此刻在自己住处时，与此刻也在家的每位家人当面说话（家里放着的东西由到场、离场时看的那一眼记下，social/observer.mjs#observe）。
+ * 在家碰面（李白 12-07 裁定 2）：who 此刻在自己住处时，看见家里放着的东西（social/observer.mjs#seeGoods：此处投影的同一眼，记在住处这一处的 goods.<持有人> 面），并与此刻也在家的每位家人当面说话。
  * 人到家（落位通知，parting 为假）：把各自记得的见闻原样转给对方（knowing.mjs#tell，TALK.kin）；离家前（决策层出门那一刻，parting 为真）：互相说自己此刻的近况（selfReport，记作对方转述）。
  * 同在家时家人的近况当面看得见（householdView 现读），所以近况只在分开那一刻记下：离家的人记着家里人，家里人记着离家的人。
  * @param {SurplusEngine} engine @param {object} state @param {string} who @param {number} at @param {boolean} parting @param {unknown} tx
@@ -208,6 +208,7 @@ function buildView(engine, state, id, at) {
 export function meetAtHome(engine, state, who, at, parting, tx) {
   if (!mayKnow(engine, state, who) || !atOwnHome(engine, state, who)) return;
   const { members } = householdOf(engine, state, who);
+  seeGoods(engine, state, who, at, tx);
   /** @type {Record<string, unknown> | undefined} 本人的近况，碰见第一位家人时才现读、只读一次 */
   let mine;
   for (const m of kinAtHome(engine, state, who, members, at)) {

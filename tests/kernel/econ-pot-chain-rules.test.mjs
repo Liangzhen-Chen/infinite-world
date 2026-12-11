@@ -76,16 +76,16 @@ test('匠人只记亲眼见过的求购：人不在市集，别人挂的单不�
 test('原料堆有限：挖一件扣一件、挖空即拒、没料烧不成；堆枯没枯要走到现场才知道；守恒', async () => {
   const { g, who, residents } = await openWorld(root('dry-'));
   const potter = potterOf(g, residents);
-  tx(g, (t) => postStockTake(g.engine, g.state, { ...CLAY, qty: 72000 - 4, holder: who, reason: 'verb_take' }, t));
-  assert.equal(stockTakeAvailable(g.engine, g.state, CLAY), 4);
+  tx(g, (t) => postStockTake(g.engine, g.state, { ...CLAY, qty: 72000 - 8, holder: who, reason: 'verb_take' }, t));
+  assert.equal(stockTakeAvailable(g.engine, g.state, CLAY), 8);
   walk(g, potter, CLAY.unit);
-  const dig = (stock, method, effortMinutes) => g.submitProposal({ effects: [{ op: 'take', actor: potter, place: CLAY.unit, stock, method, effortMinutes }] });
-  assert.equal(dig('mat_potter_clay', 'hmethod_excavate', 1).ok, true);
-  assert.equal(total(g, potter, 'res_clay'), 4, '堆里只剩 4 件');
-  assert.equal(stockTakeAvailable(g.engine, g.state, CLAY), 0);
-  assert.equal(total(g, CLAY.unit, CLAY.stockResource), 0, '40 m³ 全部扣完');
-  assert.equal(dig('mat_potter_clay', 'hmethod_excavate', 1).ok, false, '挖空了');
+  const dig = (stock, method, effortMinutes, more = {}) => g.submitProposal({ effects: [{ op: 'take', actor: potter, place: CLAY.unit, stock, method, effortMinutes, ...more }] });
+  // 挖一件扣一件：堆里 8 件，陶匠只挖 4 件，堆里还剩 4 件。
+  assert.equal(dig('mat_potter_clay', 'hmethod_excavate', 1, { maxQty: '4' }).ok, true);
+  assert.equal(total(g, potter, 'res_clay'), 4, '挖了 4 件');
+  assert.equal(stockTakeAvailable(g.engine, g.state, CLAY), 4, '堆里只剩 4 件');
   assert.equal(dig('mat_oak', 'hmethod_gather_wood', 4).ok, true);
+  // 陶匠走开（走开前看了一眼：堆里还有土）。
   walk(g, potter, WORKSHOP);
   const craft = () => g.submitProposal({ effects: [{ op: 'craft', actor: potter, recipe: 'recipe_fire_clay_pot', batches: 1 }] });
   const pots = total(g, potter, POTS);
@@ -93,11 +93,17 @@ test('原料堆有限：挖一件扣一件、挖空即拒、没料烧不成；�
   assert.equal(total(g, potter, 'res_clay'), 0);
   assert.ok(total(g, potter, POTS) > pots);
   assert.equal(craft().ok, false, '没有陶土了');
+  // 他不在场时别人把堆里剩下的挖空了（账本唯一取用入口）。
+  tx(g, (t) => postStockTake(g.engine, g.state, { ...CLAY, qty: 4, holder: who, reason: 'verb_take' }, t));
+  assert.equal(stockTakeAvailable(g.engine, g.state, CLAY), 0);
+  assert.equal(total(g, CLAY.unit, CLAY.stockResource), 0, '40 m³ 全部扣完');
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
-  // 人在作坊：不知道堆已经空了，照样往堆那儿走；到了现场取不出才没有下一步。
+  // 人在作坊：不知道堆已经空了（离开时亲见还有土，之后的变化没看见），照样往堆那儿走；到了现场取不出才没有下一步。
   assert.deepEqual(supplyStep(g.engine, g.state, potter, { [POTS]: '20' }), [{ op: 'walk', actor: potter, place: CLAY.unit }]);
   walk(g, potter, CLAY.unit);
   assert.equal(supplyStep(g.engine, g.state, potter, { [POTS]: '20' }), null);
+  assert.equal(dig('mat_potter_clay', 'hmethod_excavate', 1).ok, false, '挖空了');
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
 });
 
 test('备货受负重约束：料已齐、人还走得动，但再背一只成品步速就变慢，不接着做', async () => {
