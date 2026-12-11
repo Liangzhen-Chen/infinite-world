@@ -214,7 +214,26 @@ test('6. 归户：居民两次把随身的粮交给家户放在家里，家里�
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
 });
 
-test('7. 不变量二：开局即成立；全世界照常过三天，每两小时一个检查点，任何持有人名下都没有分裂成几批的散货；守恒', async () => {
+test('7. 身毁留物：生前放在这儿的一堆与随身的同种货，落地后在残骸名下是一堆，落点还是原来那堆的，件数不变', async () => {
+  const { g, who } = await open('consol-wreck-');
+  const RATION = 'res_ration';
+  const total = sum(g, who, RATION);
+  assert.deepEqual(shape(g, who, RATION), [`carried:${total}`], '前提：开局干粮都在身上一批');
+  assert.ok(total >= 2, '前提：干粮至少 2 件，放得下一件、身上还留着');
+  ok(stow(g, who, lots(g, who, RATION)[0].account, 1, PUT));
+  const down = lots(g, who, RATION).find((a) => a.placed);
+  const spot = lotSpot(g.engine, g.state, down.account);
+  assert.deepEqual(shape(g, who, RATION), [`carried:${total - 1}`, 'placed:1']);
+  ok(g.submitProposal({ effects: [{ op: 'destroy', entity: who }] }));
+  const wreck = Object.keys(g.state.created).find((id) => g.state.created[id].kind === 'item' && g.state.created[id].props.ofPerson === who);
+  assert.ok(wreck, '前提：留下了残骸');
+  assert.deepEqual(shape(g, wreck, RATION), [`placed:${total}`], '随身的落地后并进生前放着的那一堆');
+  assert.deepEqual(lotSpot(g.engine, g.state, lots(g, wreck, RATION)[0].account), spot, '落点是原来那堆的');
+  assert.deepEqual(splitLots(g.engine, g.state, [wreck]), []);
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+});
+
+test('8. 不变量二：开局即成立；全世界照常过三天，每两小时一个检查点，任何持有人名下都没有分裂成几批的散货；守恒', async () => {
   const { g, who } = await open('consol-invariant-');
   assert.deepEqual(splitLots(g.engine, g.state), [], '开局（第 0 日入账之后）');
   // 化身也照常过日子：打水、拾柴、放下一部分，夹在居民的日常里一起核。
