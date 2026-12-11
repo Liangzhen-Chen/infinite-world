@@ -1,7 +1,7 @@
 // 收口二：唯一资源入账与合堆（ledger.mjs#lotFor；李白 12-11 裁定）。不变量二：同持有人、同种、同用途、同落点（随身，或同一地点）的散货恒为一批。
 // 真实开局、真实写者，不 mock、不改世界数据；玩家一侧只经正式原语提案与菜单动作，居民一侧经他们自己用的规则入口（应单 acceptOffer、到家安顿 putAway）。
 // 手算前提（数据行）：一件水 1 g；一件木头 2 kg，拾柴 0.5 kg/分钟（4 分钟恰 1 件）；一次取用带 maxQty 即恰取这么多件。
-// 每条配一个故意改坏的补丁（卡档案 consol2-breaks/），改坏后对应用例必须变红。
+// 每条配一个故意改坏核心规则的补丁（随 PR 交云机核对），改坏后对应用例必须变红。
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { saveSlot, loadSlot, replay_apply } from '../../server-plugin/index.mjs';
