@@ -4,6 +4,10 @@
 import { mount } from './app.mjs';
 
 const JSON_TYPE = 'application/json';
+// 存档导出是不透明字节（压缩包），不按 JSON 报类型。
+const SAVE_TYPE = 'application/octet-stream';
+// 一次交给 fromCharCode 的字节数（实参个数有上限，整份存档须分块）。
+const CHUNK = 0x8000;
 const WIRE_BODY = 'wire_body';
 const utf8 = new TextDecoder();
 
@@ -36,7 +40,7 @@ const dom = {
 const files = {
   /** @param {string} name @param {Uint8Array} bytes */
   download(name, bytes) {
-    const url = URL.createObjectURL(new Blob([bytes], { type: JSON_TYPE }));
+    const url = URL.createObjectURL(new Blob([bytes], { type: SAVE_TYPE }));
     const a = document.createElement('a');
     a.href = url;
     a.download = name;
@@ -52,9 +56,9 @@ const files = {
         const f = input.files?.[0];
         if (!f) { resolve(null); return; }
         const buf = new Uint8Array(await f.arrayBuffer());
-        let bin = '';
-        for (const b of buf) bin += String.fromCharCode(b);
-        resolve(btoa(bin));
+        const parts = [];
+        for (let i = 0; i < buf.length; i += CHUNK) parts.push(String.fromCharCode(...buf.subarray(i, i + CHUNK)));
+        resolve(btoa(parts.join('')));
       });
       input.addEventListener('cancel', () => resolve(null));
       input.click();

@@ -1072,17 +1072,9 @@ function stockTakeTableMemo(engine) {
 }
 
 /**
- * 名下已经用空、也没有留下批次属性的同类账户（账户串最小的）：里面没有货，接着装不会和任何批次混，免得每次取用都留下一个空账户。没有为 null。
- * @param {LedgerEngine} engine @param {LedgerState} state @param {string} holder @param {string} resource @param {string} purpose @returns {string | null}
- */
-function emptied(engine, state, holder, resource, purpose) {
-  return accountsOf(engine, state, holder).find((a) => a.balance === 0n && a.resource === resource && a.purpose === purpose && lotAttrsOf(engine, state, parseAccount(engine, a.account)) === undefined)?.account ?? null;
-}
-
-/**
  * kernelApi postStockTake（接口稿 §3；take 原语写者在写入阶段调，不在解析阶段）：存量单元 unit 储备分区的水源资源 stockResource 被 holder 取走 qty 件 product。
  * qty 须是正安全整数（E-EFF-PARAM）、不得超过 stockTakeAvailable（E-LEDGER-NEGATIVE，什么都不写）。acc = 余数 + qty，whole = ⌊acc ÷ D⌋，新余数 = acc − whole × D；
- * 同一笔 post：holder 名下 stockTake.purpose 分区新开一个批次的产物账户 +qty 并记取水来源；whole > 0 时水源账户 −whole 并记取水去处；再写 stockRemainders（余数为 0 也写记录）。扣水累计由 post 记入 outflowTotals。
+ * 同一笔 post：holder 随身的同类散货账户（carriedBulk，没有即新开；放下的批次不并）+qty 并记取水来源；whole > 0 时水源账户 −whole 并记取水去处；再写 stockRemainders（余数为 0 也写记录）。扣水累计由 post 记入 outflowTotals。
  * 任一步被拒即抛，须由调用方的事务整笔撤回（不要吞掉错误）。返回 {qty, whole, remainder, account}（account 是产物入账的账户串）。
  * 带 useUp（去处代号）即取出当场用掉（就地饮用）：产物不入账户，同一笔里记取水来源与这个去处，account 为 null；水源一侧照旧。
  * @param {LedgerEngine} engine @param {LedgerState} state @param {{unit: string, stockResource: string, product: string, qty: unknown, holder: string, reason: string, useUp?: string}} take @param {unknown} tx
@@ -1099,8 +1091,8 @@ export function postStockTake(engine, state, take, tx) {
   const acc = plan.rem + qty;
   const whole = acc / BigInt(plan.ratio);
   const remainder = acc % BigInt(plan.ratio);
-  // 取来的水每次新开批次（不并进已有账户）：账本没有公共的可合并判定（卷三乙 K-3 未建），不合并总是合规；自己不写一套判定。
-  const account = t.useUp === undefined ? emptied(engine, state, t.holder, t.product, rule.purpose) ?? openAccount(engine, state, t.holder, { kind: t.product }, rule.purpose, tx) : null;
+  // 取来的货并进随身那一户（与做工、成交、拾取同一口径 carriedBulk）：分几次取不碎成几户，卖和挂单才凑得齐。
+  const account = t.useUp === undefined ? carriedBulk(engine, state, t.holder, t.product, rule.purpose) ?? openAccount(engine, state, t.holder, { kind: t.product }, rule.purpose, tx) : null;
   /** @type {unknown[]} */
   const legs = [{ source: rule.source, resource: t.product, qty }, account === null ? { sink: t.useUp, resource: t.product, qty } : { account, delta: qty }];
   if (whole > 0n) legs.push({ account: plan.stockAccount, delta: -whole }, { sink: rule.sink, resource: t.stockResource, qty: whole });

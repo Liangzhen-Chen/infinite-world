@@ -447,7 +447,7 @@ function planTake(engine, state, effect, admitting = true) {
  * @returns {ReadonlyArray<Readonly<{stock: string, product: string, matter: ReturnType<typeof matterFlags>}>>}
  */
 export function drawnAt(engine, state, place) {
-  return stateMemo(state, engine, [DRAWN_MEMO], (also) => {
+  return stateMemo(state, engine, [DRAWN_MEMO, place], (also) => {
     const unit = dimOrNull(engine, state, engine.bake.placeTree.kind, place, ACCESS_STOCK)?.value;
     if (typeof unit === 'string') {
       dimInputsOf(Object(engine), unit).forEach((path) => also(path));

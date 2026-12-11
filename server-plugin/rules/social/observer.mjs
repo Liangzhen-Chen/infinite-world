@@ -1,5 +1,6 @@
 // 看见什么、记成什么（observer 主观过滤投影的写入侧与读口；总纲 6.1 黄金原语五、阶段三、G-08；李白 12-07 线 6 裁定）。
 // 写入（都经 knowing.mjs 唯一写者，同一事务）：① 人一落位（到场）就看见此刻站着的那一处（trade.mjs#whereOf 的最具体地点，不看祖先地点）取用点各存量还剩几件、别人挂着的买卖（落位通知 onPlaced）；
+//   到了一个聚落的驻地或公开区域，顺带认得那个聚落摆在明处的公共地标与大路（群体先验里本来就知道的不另记）；
 //   ② 离开一处之前再看一眼（act/mind.mjs 出门那一刻调 observe，内容没变不重写）；站着的地方照现看（believedEmpty 等）。常住者共知的本聚落公共地标与大路是群体先验（commonKnowledge），按住处派生、不逐人存。
 // 读口：决策层与视图层只经这里与 knowing.mjs#recall 读主观知情——believedDraws（认为取得到的）、marketBelief（记得的买卖）、knownPlaces（知道的地点）、priceBeliefs（线 7 读口）。
 // 当下可观测（本人此刻站着的地方）照现读；远处只凭记得的，记得的可能已经过时。不认任何地点、物品、资源代号。
@@ -14,7 +15,7 @@ import { drawnAt, heapAvailable } from '../place/resource-field.mjs';
 import { liveIndex } from '../economy/offers.mjs';
 import { FAM, accountInputs, accountsOf, isMedium, isSpendable, physicalItemOf, readQty, vocabEntry } from '../economy/ledger.mjs';
 import { tradeWindow, whereOf } from '../economy/trade.mjs';
-import { governorOf, placesOf, ORG_KIND } from '../polity/govern.mjs';
+import { governorOf, isSettlementOrg, placesOf, ORG_KIND } from '../polity/govern.mjs';
 import { holdingsOf, HOLDING_INPUTS } from './holdings.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { stateMemo } from '../../kernel/memo.mjs';
@@ -58,6 +59,7 @@ function marketSeen(engine, state, who, spot, at) {
 /**
  * 本人看一眼此刻站着的那一处（见文件头 ①②）：那里的取用点各存量还剩几件、别人挂着的买卖；encounter 为真（刚到场）时内容没变也算重温一次（knowing.mjs#witness）。
  * 只看站着的那一处，不看它的祖先地点（人在镇上某间屋里，看不到整片镇地面的存量；李白 12-08 裁定）。
+ * 人在某个聚落的驻地或公开区域时，另记下该聚落的公共地标与大路（seeTown）。
  * 内容没变不重写；此处原来记着有买卖、现在一张都没有了，记一次“没有了”（原来就记着没有的不刷新）。没有知情库的实体（组织、物品）不看。
  * @param {ObserverEngine} engine @param {object} state @param {string} who @param {number} at @param {boolean} encounter @param {unknown} tx
  */
@@ -67,11 +69,26 @@ export function observe(engine, state, who, at, encounter, tx) {
   if (spot === null) return;
   const draws = drawnAt(engine, state, spot);
   if (draws.length > 0) witness(engine, state, who, spot, ASPECT.stock, stockSeen(engine, state, spot, draws), at, VIA.saw, encounter, tx);
+  seeTown(engine, state, who, spot, at, encounter, tx);
   const seen = marketSeen(engine, state, who, spot, at);
   if (seen !== null) { witness(engine, state, who, spot, ASPECT.market, seen, at, VIA.saw, encounter, tx); return; }
   // 一张都没有了：只有原来记着这处有挂单，才改记一次「没有了」；原来记着的就已经是空的，不刷新、不重温，任它到时忘掉（李白 12-07 裁定 3a）。
   const had = recall(engine, state, who, spot, ASPECT.market, at);
   if (had !== null && !quietMarket(had.v)) witness(engine, state, who, spot, ASPECT.market, { bids: {}, asks: {} }, at, VIA.saw, false, tx);
+}
+
+/**
+ * 走到了就看得见：人在某聚落的公开处（commonOf 里的地点或其内部）时，把那个聚落摆在明处的公共地标、驻地与大路方向记进本人知情库（VIA.saw，同样会淡忘）。
+ * 口径与常住者的群体先验同一个 commonOf；本人群体先验里已经有的不重复记（常住者在本聚落一条都不写）。邻镇的集市（surplus.mjs#postOf）是它的公共地标之一，到了才认得（亮圳 12-07 a 项方案一）。
+ * @param {ObserverEngine} engine @param {object} state @param {string} who @param {string} spot @param {number} at @param {boolean} encounter @param {unknown} tx
+ */
+function seeTown(engine, state, who, spot, at, encounter, tx) {
+  const town = governorOf(engine, state, spot);
+  if (town === null || !isSettlementOrg(engine, state, town.org)) return;
+  const common = commonOf(engine, state, town.org);
+  if (!(whereOf(engine, state, who) ?? []).some((p) => common.includes(p))) return;
+  const own = commonKnowledge(engine, state, who);
+  for (const place of common) if (!own.includes(place)) witness(engine, state, who, place, ASPECT.place, true, at, VIA.saw, encounter, tx);
 }
 
 /**
