@@ -51,7 +51,7 @@ import { checkSkillTable, skillValue } from '../skill/skill.mjs';
 import { checkRecipeTable } from '../item/craft.mjs';
 
 // 各域装配登记按 domains.mjs 的次序收齐（S2-SH 草案 §3）：一个字段名收一张冻结表。
-const collect = (/** @type {'terminationCleanups' | 'terminationTriggers' | 'instantiators' | 'advanceHooks' | 'cadenceHooks' | 'primitiveWriters' | 'placedHandlers' | 'materializers' | 'successionOrders' | 'activityCleanups'} */ field) => Object.freeze(DOMAINS.flatMap((d) => d[field] || []));
+const collect = (/** @type {'terminationCleanups' | 'terminationTriggers' | 'instantiators' | 'advanceHooks' | 'cadenceHooks' | 'primitiveWriters' | 'placedHandlers' | 'materializers' | 'successionOrders' | 'activityCleanups' | 'awayHandlers'} */ field) => Object.freeze(DOMAINS.flatMap((d) => d[field] || []));
 // 终止清理函数的登记项（卷二 :561；各系统模块经 registerTerminationCleanup 产出、在其域 manifest 收齐）。
 const TERMINATION_CLEANUPS = collect('terminationCleanups');
 // 终止发起方的登记项（草案 §4.1；各系统模块经 registerTerminationTrigger 产出，destroy 原语按 systems.*.terminationTrigger 路由）。
@@ -307,7 +307,7 @@ export function mountKernel(raw, caps, resume) {
     registry, structs, modifierSources: Object.freeze([...modifierSources]), unitOfPath, inputs: closeInputs(INPUT_DECLS),
     ...slotFields(rules, docData, caps),
     stateKeys, P, primitives, primitiveWriters, bake, vocab: vocabDoc, vocabIndex: vocabIndexOf(vocabDoc), actions, weather, needs, intake, life, metabolism,
-    advanceHooks: ADVANCE_HOOKS, cadenceHooks, terminationCleanups: TERMINATION_CLEANUPS, terminationTriggers: TERMINATION_TRIGGERS, instantiators: INSTANTIATORS, placedHandlers: PLACED_HANDLERS, materializers: MATERIALIZERS, successionOrders: SUCCESSION_ORDERS, activityCleanups: collect('activityCleanups'), lifecycle: LIFECYCLE, openStates: new WeakSet(), eventSinks: new WeakMap(),
+    advanceHooks: ADVANCE_HOOKS, cadenceHooks, terminationCleanups: TERMINATION_CLEANUPS, terminationTriggers: TERMINATION_TRIGGERS, instantiators: INSTANTIATORS, placedHandlers: PLACED_HANDLERS, materializers: MATERIALIZERS, successionOrders: SUCCESSION_ORDERS, activityCleanups: collect('activityCleanups'), awayHandlers: collect('awayHandlers'), lifecycle: LIFECYCLE, openStates: new WeakSet(), eventSinks: new WeakMap(),
     advance: (/** @type {object} */ st, /** @type {import('../../kernel/save.mjs').LogBook} */ book, /** @type {number} */ m, /** @type {string | undefined} */ watch, /** @type {((s: object, at: number) => boolean) | undefined} */ stopWhen) => advance(engine, st, book, m, watch, stopWhen),
     // 同刻到期的活动谁先落账：五段抽取键的散列（总纲 2.6 第 2 条），由本层注入（内核不 import 规则层）。
     tieOrder: (/** @type {object} */ st, /** @type {string} */ subject, /** @type {number} */ minute) => activityTie(engine, st, subject, minute),

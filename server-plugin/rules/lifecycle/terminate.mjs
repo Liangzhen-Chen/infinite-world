@@ -259,6 +259,26 @@ export function notifyPlaced(engine, state, subjectId, tx) {
 }
 
 /**
+ * 离场收尾函数的登记项（李白 12-11 裁定 r6；与落位通知同形）：由声明它的模块导出、在其域 manifest 的 awayHandlers 收齐、装配层收进 engine.awayHandlers，签名 handler(engine, state, subjectId, tx)。
+ * @param {string} handlerRef @param {Function} handler @returns {Readonly<{handlerRef: string, handler: Function}>}
+ */
+export function registerAwayHandler(handlerRef, handler) {
+  return handlerEntry(handlerRef, handler);
+}
+
+/**
+ * 离场通知：一个主体动身走开（travel/walk.mjs 启程）或躺下睡着（status/sleep.mjs 入睡）的那一刻，在同一事务里依次调各域登记的离场收尾（如撤掉他摆着的买卖单）。
+ * 玩家与居民同一条路（原语里调，不认是谁在动）。走登记而不直接 import，是让 travel、status 域不认识买卖（免 walk / sleep → 要约 → 成交 → 位置成环）。
+ * 没有 engine.awayHandlers 即装配不全，直接拒（不当作没有收尾）。
+ * @param {object} engine @param {unknown} state @param {string} subjectId @param {unknown} tx
+ */
+export function notifyAway(engine, state, subjectId, tx) {
+  const list = Object(engine).awayHandlers;
+  if (!Array.isArray(list)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'engine.awayHandlers must be an array (assembly incomplete)');
+  for (const entry of list) entry.handler(engine, state, subjectId, tx);
+}
+
+/**
  * 主体 id 去掉其表前缀的部分（单例 id 没有前缀，原样）。残骸 id 与起始物实例 id（rules/social/outfit.mjs）同用。
  * @param {LifeEngine} engine @param {string} kind @param {string} id @returns {string}
  */

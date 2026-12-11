@@ -224,17 +224,24 @@ export async function mount(caps) {
     renderLog();
   };
 
+  /** 数的一格：列带 token 时在数前画它的显示名（如「剩余分钟 2」），不带的只画数。 @param {any} col @param {any} n 数值节点 */
+  const titled = (col, n) => {
+    if (typeof col.token !== 'string') return n;
+    const out = el('span');
+    out.append(named('span', col.token), ' ', n);
+    return out;
+  };
   /**
-   * 表格一格（layout 表格列）：按列的 paths 取第一个有值的，int 与 format 里的种类画数，code 画显示名，flag 为真时画列的 token 名；取不到或种类对不上为 null。
+   * 表格一格（layout 表格列）：按列的 paths 取第一个有值的，int 与 format 里的种类画数（列带 token 即先画它的显示名），code 画显示名，flag 为真时画列的 token 名；取不到或种类对不上为 null。
    * @param {any} col @param {any} r @returns {any}
    */
   const cellOf = (col, r) => {
     const v = col.paths.map((/** @type {string} */ p) => at(r, p)).find((/** @type {unknown} */ x) => x !== null && x !== undefined);
-    if (col.kind === 'int' && isCount(v)) return num('span', v);
+    if (col.kind === 'int' && isCount(v)) return titled(col, num('span', v));
     if (Object.hasOwn(format, col.kind) && typeof v === 'number') {
       const n = num('span', v);
       n.textContent = format[col.kind](v, col);
-      return n;
+      return titled(col, n);
     }
     // 物理资源的数量（col.by 指同一行里资源代号的路径）：按计量显示。
     if (col.kind === 'amount' && isCount(v)) return amountNode(String(at(r, col.by)), v);

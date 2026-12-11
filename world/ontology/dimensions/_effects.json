@@ -214,6 +214,20 @@
   "cooldownDays": 0,
   "basis": "应单：输出通用原语 offer.accept（PLAY1 买卖入口，李白 12-02 批）。要约读动作槽 slot.offer（要约候选）；付款账户读 offer.payFrom.offer（行动者名下同资源、可支配、随身或放在要约所在地点、随身优先、余额够的优先，rules/economy/offers.mjs#payingAccount）。成交经 bilateralTrade 原子交割。数值参数为空，显式声明 {}"
  },
+ "eff_offer_counter": {
+  "family": "eff_offer_counter",
+  "targetSelector": {"scope": "self"},
+  "requirement": null,
+  "magnitudeRX": null,
+  "outputs": [
+   {"kind": "primitive", "op": "offer.counter", "paramsRX": {"offer": "slot.offer", "from": "slot.goods", "qty": "slot.qty", "wantQty": "slot.wantQty"}}
+  ],
+  "consent": {"mode": "none", "power": null},
+  "cost": null,
+  "params": {},
+  "cooldownDays": 0,
+  "basis": "还价：输出通用原语 offer.counter（线 7 双边议价，李白 12-07 方案 A 与裁定 ①）。被回的要约读动作槽 slot.offer（此地别人的要约候选，含定向给自己的还价）；出物账户与件数读 slot.goods（自己账户候选）、slot.qty；要那张单交出的那种货 slot.wantQty 件，收货账户由写者取已有随身同资源账户或开新批次（rules/economy/offers.mjs#offerWriter）。不扣不锁、不定价，价格只由玩家填的两个数定。数值参数为空，显式声明 {}"
+ },
  "eff_offer_cancel": {
   "family": "eff_offer_cancel",
   "targetSelector": {"scope": "self"},

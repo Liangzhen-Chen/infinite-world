@@ -140,6 +140,13 @@
    "basis": "design_spec。第 5、10、15……天为集日，06:00–18:00（日出日落律未建，取固定时辰）可以不凭亲见直接赶集（rules/economy/surplus.mjs#marketDay 读）；非集日仍只凭亲见。阶段性简化 E：集日时段固定 06:00–18:00，按昼夜均值标定；原因：本地日出日落与光照感知未接入居民集市作息（前置依赖）；退场里程碑：接入后拆除 openMinute / closeMinute 固定锚点，改由真实日照窗口与人流自然集散驱动"
   },
   {
+   "key": "bargainTurnMinutes",
+   "value": 1,
+   "source": "Yuan, Liberman & Cieri (2006), Towards an Integrated Understanding of Speaking Rate in Conversation, Interspeech：会话语速约 2.6–3.0 词/秒；汉语自然口语约 4–6 音节/秒（Chen 1999 等普通话语速测量同量级）。一句讨价还价（报货、报件数、报钱数）约 10–30 音节，连同听完、心算、开口不足 1 分钟；世界时钟最小粒度 1 分钟（rules/time_env）",
+   "grade": "literature",
+   "basis": "literature。当面议价一句话说完要几分钟（rules/economy/offers.mjs#turnMinutes）：还价挂出后对方说完这一句的时刻才听到（hearAt），听到后再一句的时长内答话（还价到期 = 说完 + 一句）。取世界时钟最小粒度 1 分钟：实测一句不足 1 分钟，向上取到时钟粒度；改这里即改议价每一轮耗的分钟，规则代码不认任何时长常数"
+  },
+  {
    "key": "residentMoney",
    "value": {"byOrgKind": {"orgkind_town": 15, "orgkind_village": 5}, "waterAccess": "water_navigable", "waterAccessCount": 15, "fundsDimension": "genesisFunds"},
    "source": "李白 2026-12-02 裁定 Q2 与第二轮裁定（集镇、码头成人 15，农庄成人 5）；量级同 origin 族 wanderer startingMoney 15",

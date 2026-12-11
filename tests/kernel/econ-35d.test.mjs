@@ -60,7 +60,10 @@ test('35 天实跑：账平、成交事件不丢、没有僵尸单', async (t) =
   const total = g.state.tradeOffers.next;
   t.diagnostic(`开号 ${total}、续期（下界）${renewed}`);
   // 李白 2026-12-05 批复（#121）：三条同时成立。同条件原样另开 = 同一挂单人、地点、两腿账户资源与件数都一样的单，在旧单撤掉或到点的那一刻又开了新号。
-  const terms = (o) => JSON.stringify([o.maker, o.place, o.give.account, o.give.resource, o.give.qty, o.want.toAccount, o.want.resource, o.want.qty]);
+  // 线 7 双边议价（李白 12-11 裁定精修版丙）：条件键加上谈判对象 counterparty，还价再加所在的串 thread（公开根单这一项恒为 null）。
+  // 零放水：公开根单（replyTo 为 null）第三项恒为 null，与 #121 原始校验逐位等价——对方撤旧挂新而条件没变，对方自己的根单就被这条拦下，所以同一分钟能合法另挂的新根单，条件必然已变；
+  // 同一串里到期或撤回后原价复读，照样拦。放行的只有：对不同买家各自的议价、对方改了条件另挂新根单后我方对新单照常报自己的心理价（那是正常讨价还价，不该逼我方因对方换牌子就让步）。
+  const terms = (o) => JSON.stringify([o.maker, o.counterparty, o.replyTo === null ? null : o.thread, o.place, o.give.account, o.give.resource, o.give.qty, o.want.toAccount, o.want.resource, o.want.qty]);
   const ended = new Map();
   for (const o of seen.values()) {
     const at = o.status === 'cancelled' ? [o.closedAtMinute] : o.status === 'filled' ? [] : o.expiresAtMinute === null ? [] : [o.expiresAtMinute - 1, o.expiresAtMinute];
