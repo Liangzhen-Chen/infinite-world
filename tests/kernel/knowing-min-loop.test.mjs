@@ -358,10 +358,12 @@ test('空市集：原来就记着“没人挂单”的地方，再到场不刷�
   const t0 = now(g);
   assert.equal((g.state.tradeOffers?.offers ?? []).some((o) => o.status === 'open' && o.place === spot), false, '前提：这处此刻没人挂单');
   tx(g, (t) => witness(g.engine, g.state, s, spot, ASPECT.market, quiet, t0, VIA.saw, false, t));
-  // 货的知情也挂在这一处（goods.<持有人> 面，李白 12-11 收口三裁定 b），到场重温自家存货会重写这条地点记录，所以只核 market 这一面仍是原来那一份。
-  const record = g.state.knowing[s][spot].market;
+  // 货的知情也挂在这一处（goods.<持有人> 面，李白 12-11 收口三裁定 b）：到场重温自家存货会换掉这条地点记录的外壳，所以逐面核——除自家存货那一面外，各面（含 market）都仍是原来那一份。
+  const record = { ...g.state.knowing[s][spot] };
+  const kept = Object.keys(record).filter((aspect) => !aspect.startsWith(`${ASPECT.goods}.`));
+  assert.ok(kept.includes(ASPECT.market), '前提：这处记着 market 面');
   tx(g, (t) => observe(g.engine, g.state, s, t0 + 30, true, t));
-  assert.equal(g.state.knowing[s][spot].market, record, '原来就记着没人挂单：到场不刷新 at、不叠 n');
+  for (const aspect of kept) assert.equal(g.state.knowing[s][spot][aspect], record[aspect], `原来就记着没人挂单：到场不刷新 at、不叠 n（${aspect} 面仍是同一份）`);
   // stale 以为这处有人求购（旧消息），stranger 从没听说这处有买卖。
   tx(g, (t) => witness(g.engine, g.state, stale, spot, ASPECT.market, { bids: { res_oats: '1' }, asks: {} }, t0 - 10, VIA.saw, false, t));
   tx(g, (t) => {
