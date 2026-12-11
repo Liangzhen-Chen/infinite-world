@@ -46,7 +46,7 @@
   ]},
   {"block": "uitok_blk_quick", "kind": "quick", "path": "menu", "menu": "uitok_blk_menu", "groups": ["menu_consume", "menu_work", "menu_time"]},
   {"block": "uitok_blk_offers", "kind": "table", "tables": [
-   {"token": "uitok_fld_offers", "path": "offers", "key": ["id"], "cols": [{"paths": ["give.resource"], "kind": "code"}, {"paths": ["give.qty"], "kind": "amount", "by": "give.resource"}, {"paths": ["want.resource"], "kind": "code"}, {"paths": ["want.qty"], "kind": "amount", "by": "want.resource"}, {"paths": ["mine"], "kind": "flag", "token": "uitok_fld_mine"}]}
+   {"token": "uitok_fld_offers", "path": "offers", "key": ["id"], "cols": [{"paths": ["give.resource"], "kind": "code"}, {"paths": ["give.qty"], "kind": "amount", "by": "give.resource"}, {"paths": ["want.resource"], "kind": "code"}, {"paths": ["want.qty"], "kind": "amount", "by": "want.resource"}, {"paths": ["mine"], "kind": "flag", "token": "uitok_fld_mine"}, {"paths": ["counter"], "kind": "flag", "token": "uitok_fld_counter"}, {"paths": ["expiresIn"], "kind": "int", "token": "uitok_fld_expires_in"}]}
   ]},
   {"block": "uitok_blk_menu", "kind": "menu", "path": "menu", "submit": "uitok_btn_submit", "describe": [{"block": "uitok_blk_offers", "table": "uitok_fld_offers"}]},
   {"block": "uitok_blk_save", "kind": "save", "slotToken": "uitok_fld_slot", "slots": [1, 2, 3],

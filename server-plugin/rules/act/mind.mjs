@@ -35,6 +35,7 @@ import { governorOf } from '../polity/govern.mjs';
 import { placeChainOf, placeOf } from '../place/zone.mjs';
 import { atHand, atOwnHome, withinReach } from '../place/reach.mjs';
 import { ASPECT, VIA, forgetAspect, learn, recall, recallAll, sweep, textsOf, witness } from '../social/knowing.mjs';
+import { controlledByPlayer } from '../social/control.mjs';
 import { believedDraws, homeKnown, homePlaceOf, knownSupplies, marketBelief, memoriesOf, observe, supplies } from '../social/observer.mjs';
 import { hasCraft, jobStands, ordersSeen, pickDirection, pickingInPlace, supplyStep, workStep } from './work-mind.mjs';
 import { drawHere, drawnAt, drawnRoom, sourceHere, vesselContents, vesselHolds, vesselOf } from '../place/resource-field.mjs';
@@ -47,7 +48,7 @@ import { walkMinutes } from '../travel/walk.mjs';
 import { unslowedPieces } from '../travel/trip.mjs';
 import { counterHeard, nextHearing, openBook } from '../economy/offers.mjs';
 import { putAway } from '../place/stow.mjs';
-import { buyFromAsks, goodsSpare, haggle, hasMedium, holdListings, isMedium, lacksOf, needsToBuy, reconcileAsks, reconcileBids, sellSurplus, stallsOf, tradedAt, withdrawListings, withoutFree } from '../economy/trade-mind.mjs';
+import { buyFromAsks, goodsSpare, haggle, hasMedium, holdListings, isMedium, lacksOf, needsToBuy, reconcileAsks, reconcileBids, sellSurplus, stallsOf, tradedAt, withoutFree } from '../economy/trade-mind.mjs';
 import { householdOf, householdView, marketDay, marketOf, meetAtHome, pantryOf, reportedCourses } from '../economy/surplus.mjs';
 
 /** @typedef {import('../status/ingest.mjs').IngestEngine & import('../status/sleep.mjs').SleepEngine & import('../travel/walk.mjs').WalkEngine} MindEngine */
@@ -297,13 +298,14 @@ function decideOnce(engine, state, id, at, bank) {
     reconcileAsks(engine, state, id, at, mayEarn ? market : null, courses, expires, events);
   };
   /**
-   * 开始了一件事之后安顿本人摆着的买卖单（李白 12-11 裁定 r4）：这件事是动身走路（要离开此地）或躺下睡觉，即收摊（trade-mind.mjs#withdrawListings：撤掉摆着的单，不在原地新挂走到就撤的单、不把单挂着过夜）；
+   * 开始了一件事之后对账本人摆着的买卖单（李白 12-11 裁定 r4、r6）：这件事是动身走路（要离开此地）或躺下睡觉，就不对账——
+   * 他摆着的单已在启程、入睡的那一刻由 walk、sleep 原语撤掉（lifecycle/terminate.mjs#notifyAway → economy/offers.mjs#withdrawOffersAway，玩家与居民同一条路），这里再对账只会在原地新挂一张走到就撤、睡醒才管的单；
    * 在原地醒着做的事照常对账，单子留到这件事做完（做完会再想，续期或撤掉）。
    * @param {ReadonlyArray<Record<string, unknown>>} effects 刚开始的那件事
    */
   const settle = (effects) => {
-    if (effects[0].op === 'walk' || effects[0].op === 'sleep') withdrawListings(engine, state, id, at, events);
-    else trade(Number(readPath(state, P.activities_due(id)) ?? at));
+    if (effects[0].op === 'walk' || effects[0].op === 'sleep') return;
+    trade(Number(readPath(state, P.activities_due(id)) ?? at));
   };
   // 讨价还价（trade-mind.mjs#haggle，线 7）：一口价接不下来的当面还价，对方还回来就答。必须走开的时刻 = 身体下一次变重一档与集日散场取早者；
   // 卖方的迫切度 = 缺钱时补不了的需要里最重的严重度。买到了从头再想；还了价就站着等对方答（等到这句到期，对方答了会在听到时叫醒，不另多醒），不走开。
@@ -354,7 +356,7 @@ function decideOnce(engine, state, id, at, bank) {
       forget(engine, state, id, at);
       write(engine, state, id, (tx) => sweep(engine, state, id, at, tx));
     }
-    // 摆着的单只在本人还在这儿、醒着的时候作数：要走、要睡即收摊；原地做的事做完会再想，续期或撤掉（settle）。
+    // 摆着的单只在本人还在这儿、醒着的时候作数：要走、要睡时已由原语收摊，不再对账；原地做的事做完会再想，续期或撤掉（settle）。
     settle(o.effects);
     return [...events, ...started.events];
   }
@@ -854,7 +856,8 @@ export function openMinds(engine, state, residents, at, tx) {
 export function nextDecisionAt(engine, state) {
   const wake = firstDue(engine, state, engine.P.minds_wake);
   // 有人对拿主意的居民还了价：那句说完、他听到的那一刻他也要想（offers.mjs#nextHearing；不另记状态）。
-  const hear = nextHearing(engine, state, clockMinute(engine, state), (who) => readPath(state, engine.P.minds_since(who)) !== undefined);
+  // 对玩家控制的角色还的价同样算（李白 12-11 裁定 r6）：他不由这里拿主意，但推进须停在他听到的那一分钟，等着的玩家才来得及在这句到期前看到、答话（等待的提前收住见 act/resolve.mjs）。
+  const hear = nextHearing(engine, state, clockMinute(engine, state), (who) => readPath(state, engine.P.minds_since(who)) !== undefined || controlledByPlayer(engine, state, who));
   return wake === null ? hear : hear === null ? wake : Math.min(wake, hear);
 }
 

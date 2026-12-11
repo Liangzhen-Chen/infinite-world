@@ -1,4 +1,4 @@
-// 线 7 裁定 r4（李白 12-11）：人动身走路或躺下睡觉即收摊（act/mind.mjs#decideOnce 的 settle、economy/trade-mind.mjs#withdrawListings）。
+// 线 7 裁定 r4、r6（李白 12-11）：人动身走路或躺下睡觉即收摊（walk、sleep 原语经离场通知撤单：lifecycle/terminate.mjs#notifyAway → economy/offers.mjs#withdrawOffersAway；act/mind.mjs#decideOnce 的 settle 那一回不再对账）。
 // 全区零注水实跑 6 天（跨过第 5 天头一个集日，赶集的人来回走），逐 10 分钟核一条不变量：正在走路或睡觉的居民名下没有还作数的摆着的单——
 // 不在出门走去市集的那几分钟里往原地挂一张走到就撤的单，也不把单挂在床上过夜。真实开局、只推进时间，不 mock、不注水。
 import test, { after } from 'node:test';

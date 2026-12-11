@@ -5895,6 +5895,12 @@
  "uitok_fld_mine": {
   "label": "自己的"
  },
+ "uitok_fld_counter": {
+  "label": "还价"
+ },
+ "uitok_fld_expires_in": {
+  "label": "剩余分钟"
+ },
  "bneed_reserve": {
   "label": "身体储备"
  },

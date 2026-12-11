@@ -12,7 +12,7 @@ import { ASPECT, VIA, mayKnow, quietMarket, recall, recallAll, recallEvery, witn
 import { registerPlacedHandler } from '../lifecycle/terminate.mjs';
 import { needsGrant } from '../place/zone.mjs';
 import { drawnAt, heapAvailable } from '../place/resource-field.mjs';
-import { liveIndex } from '../economy/offers.mjs';
+import { liveIndex, makerPresent } from '../economy/offers.mjs';
 import { FAM, accountInputs, accountsOf, isMedium, isSpendable, physicalItemOf, readQty, vocabEntry } from '../economy/ledger.mjs';
 import { tradeWindow, whereOf } from '../economy/trade.mjs';
 import { governorOf, isSettlementOrg, placesOf, ORG_KIND } from '../polity/govern.mjs';
@@ -200,7 +200,7 @@ const unitCmp = (a, b) => {
 /**
  * 比价读口（线 7 双边议价契约 F:/dnd-tmp/priceBeliefs-contract.md；李白 12-07 方案 A ③）。只读、只给事实，不做任何价格计算。
  * trades：本人亲历、在成交观测窗口内（rules.valuation.tradeWindowMinutes）、还记得的真实成交（读本人知情库的 trade.* 面），按时刻、序号由近到远；
- * asks / bids：本人此刻所在处、此刻作数、公开或定向给本人、不是本人挂的卖单 / 求购单（当下可观测），asks 每件要价从低到高、bids 从高到低，平手按序号。
+ * asks / bids：本人此刻所在处、此刻作数、公开或定向给本人、不是本人挂的、挂单人此刻还在场（offers.mjs#makerPresent；人不在摊前的单不算眼前的价，李白 12-11 裁定 r6）的卖单 / 求购单（当下可观测），asks 每件要价从低到高、bids 从高到低，平手按序号。
  * 被拒、被还价覆盖（countered）、撤销、过期的出价都不是 open，一律不收；议价串里对方当面说的还价（replyTo 非空）也不收（李白 12-07 裁定 ③：只在本串里用，绝不进跨交易的参照）。没有依据三项都是空数组。
  * 生产调用者：economy/trade-mind.mjs（参照价、卖方保留价与开价、亲历成交）。原线 6 的 1.3.3 阶段性简化（冻结契约、暂无调用者）随线 7 双边议价接上而退场。
  * @param {ObserverEngine} engine @param {object} state @param {string} who @param {string} resource @param {string} medium @param {number} at
@@ -210,9 +210,9 @@ export function priceBeliefs(engine, state, who, resource, medium, at) {
   vocabEntry(engine, FAM.resource, resource);
   vocabEntry(engine, FAM.resource, medium);
   if (resource === medium) throw new KernelError('E-EFF-PARAM', {}, `priceBeliefs: resource and medium are both ${resource}`);
-  // 同一分钟、同一人、同一对（货, 钱种）只算一次（李白 12-10 性能裁定 (b)）。读到的状态只有：本人知情库（亲历成交）、本人实体（站在哪儿）、要约账簿（眼前的单）；
-  // 三者任一被写即作废重算（minuteMemo 的依赖），不会读到脏值。
-  return minuteMemo(engine, state, [PRICE_MEMO, who, resource, medium], at, () => {
+  // 同一分钟、同一人、同一对（货, 钱种）只算一次（李白 12-10 性能裁定 (b)）。读到的状态只有：本人知情库（亲历成交）、本人实体（站在哪儿）、要约账簿（眼前的单）、
+  // 眼前各张单的挂单人实体（他还在不在场；逐个经 also 补记依赖）；任一被写即作废重算（minuteMemo 的依赖），不会读到脏值——挂单人同一分钟里挪了位置（账簿没变）也一样。
+  return minuteMemo(engine, state, [PRICE_MEMO, who, resource, medium], at, (also) => {
     const trades = tradesRecalled(engine, state, who, at).flatMap((v) => {
       const legs = v.legs;
       const goods = legs.find((l) => l.resource === resource);
@@ -221,7 +221,9 @@ export function priceBeliefs(engine, state, who, resource, medium, at) {
       return [Object.freeze({ seq: Number(v.seq), atMinute: Number(v.atMinute), place: String(v.place), qty: readQty(goods.qty, 'trade'), price: readQty(money.qty, 'trade'), side: goods.giver === who ? 'sold' : 'bought' })];
     }).sort((a, b) => b.atMinute - a.atMinute || b.seq - a.seq);
     const spot = whereOf(engine, state, who)?.[0] ?? null;
-    const here = spot === null ? [] : (liveIndex(engine, state, at).publicAt.get(spot) ?? []).filter((o) => o.maker !== who && (o.counterparty === null || o.counterparty === who));
+    const posted = spot === null ? [] : (liveIndex(engine, state, at).publicAt.get(spot) ?? []).filter((o) => o.maker !== who && (o.counterparty === null || o.counterparty === who));
+    for (const maker of new Set(posted.map((o) => o.maker))) also([CREATED, maker]);
+    const here = posted.filter((o) => makerPresent(engine, state, o));
     const asks = here.filter((o) => o.give.resource === resource && o.want.resource === medium)
       .map((o) => ({ offer: o.id, place: String(o.place), qty: o.give.qty, price: o.want.qty, expiresAtMinute: o.expiresAtMinute, seq: o.seq }))
       .sort((a, b) => unitCmp(a, b) || a.seq - b.seq);

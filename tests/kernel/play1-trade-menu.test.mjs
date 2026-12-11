@@ -97,7 +97,7 @@ test('2 应单：居民挂公开要约，同地化身菜单与视图都看到它
   assert.equal(worth(g, place).value.known, false, '前提：此地口粮尚无成交行情');
   ok(rule(g, postOffer, { from: acct(g, npc, RATION), qty: 2, wantTo: acct(g, npc, COIN), wantQty: 1 }));
   const m = g.menu(null);
-  assert.deepEqual(m.offers, [{ id: 'offer_0', mine: false, place, give: { resource: RATION, qty: '2' }, want: { resource: COIN, qty: '1' }, expiresAtMinute: null }]);
+  assert.deepEqual(m.offers, [{ id: 'offer_0', mine: false, place, give: { resource: RATION, qty: '2' }, want: { resource: COIN, qty: '1' }, counter: false, expiresAtMinute: null, expiresIn: null }]);
   assert.deepEqual([...entry(g, 'act_offer_accept').slots.offer], ['offer_0']);
   assert.equal(entry(g, 'act_offer_cancel'), undefined, '别人的单不能撤');
   const before = [sumOf(g, npc, RATION), sumOf(g, npc, COIN), sumOf(g, avatar, RATION), coin];

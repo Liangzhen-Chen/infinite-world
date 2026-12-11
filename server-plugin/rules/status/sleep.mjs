@@ -8,6 +8,7 @@ import { clockMinute } from '../../kernel/scheduler.mjs';
 import { txEmit } from '../../kernel/transaction.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
+import { notifyAway } from '../lifecycle/terminate.mjs';
 import { awake, terminated } from '../body/action-capacity.mjs';
 import { addStatus, removeStatus, statusView } from './status.mjs';
 import { fixedUnits8, fixedMultiply8, fixedDivide8 } from '../../kernel/det-math.mjs';
@@ -80,6 +81,8 @@ export function sleepWriter(engine, state, effect) {
     if (terminated(engine, state, id).ok) return;
     addStatus(engine, state, id, status, status, tx, at());
     tell(tx, verbs.onset, {});
+    // 入睡那一刻通知离场：人睡着了，各域做各自的收尾（如撤掉他摆着的买卖单，lifecycle/terminate.mjs#notifyAway；李白 12-11 裁定 r6）。玩家与居民同一条路。
+    notifyAway(engine, state, id, tx);
   };
   return { advanceMinutes: minutes, begin, write };
 }

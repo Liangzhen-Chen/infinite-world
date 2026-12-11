@@ -3,11 +3,13 @@
 import { ENDOW_INSTANTIATOR } from './endow.mjs';
 import { TRANSFER_WRITER, SETTLE_ACCOUNTS_CLEANUP } from './ledger.mjs';
 import { TRADE_WRITER } from './trade.mjs';
-import { OFFER_WRITER, CANCEL_OFFERS_CLEANUP } from './offers.mjs';
+import { OFFER_WRITER, CANCEL_OFFERS_CLEANUP, WITHDRAW_OFFERS_AWAY } from './offers.mjs';
 
 export const ECONOMY_MANIFEST = Object.freeze({
   domain: 'economy',
   terminationCleanups: Object.freeze([CANCEL_OFFERS_CLEANUP, SETTLE_ACCOUNTS_CLEANUP]),
   instantiators: Object.freeze([ENDOW_INSTANTIATOR]),
   primitiveWriters: Object.freeze([TRANSFER_WRITER, TRADE_WRITER, OFFER_WRITER]),
+  // 离场收尾（李白 12-11 裁定 r6）：人动身走开或睡着时撤掉他名下还作数的要约（lifecycle/terminate.mjs#notifyAway 由 walk、sleep 原语调）。
+  awayHandlers: Object.freeze([WITHDRAW_OFFERS_AWAY]),
 });

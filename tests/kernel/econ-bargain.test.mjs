@@ -5,14 +5,14 @@ import { saltCushion } from '../support/alive1-world.mjs';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { init } from '../../server-plugin/index.mjs';
-import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
+import { runTransaction, startActivity } from '../../server-plugin/kernel/transaction.mjs';
 import { canonical, readPath } from '../../server-plugin/kernel/storage.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { openAccount, post, lotSpot, physicalItemOf, isPiece, carriedBulk } from '../../server-plugin/rules/economy/ledger.mjs';
 import { bufferDays8, ownedCount } from '../../server-plugin/rules/economy/surplus.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
-import { postOffer, counterOffer, acceptOffer, turnMinutes } from '../../server-plugin/rules/economy/offers.mjs';
+import { postOffer, counterOffer, acceptOffer, turnMinutes, offersInView } from '../../server-plugin/rules/economy/offers.mjs';
 import { maySell, haggle, buyFromAsks } from '../../server-plugin/rules/economy/trade-mind.mjs';
 import { bilateralTrade, receivingAccount } from '../../server-plugin/rules/economy/trade.mjs';
 import { nextDecisionAt, decide } from '../../server-plugin/rules/act/mind.mjs';
@@ -884,4 +884,125 @@ test('26 小预算买家不被截顶锁死（李白 12-11 裁定 r5）：钱不�
   const out = haggle(g.engine, g.state, npc, at, { courses, unmet: [], lacks: [lack(9n)], known: {}, pace: { press: 0n, horizon: null }, hand: () => atHand(g.engine, g.state, npc), sellAt: null }, []);
   assert.ok(out.waiting, '不算出 0 走开，开口还价');
   assert.deepEqual([out.waiting.replyTo, out.waiting.give.resource, Number(out.waiting.give.qty), out.waiting.want.resource, Number(out.waiting.want.qty)], [askG.out.id, COIN, 2, POT, 1], '出 2 枚要那 1 只');
+});
+
+// ── 玩家完整体验（李白 12-11 裁定 r6）：等得到还价、看得清、接得住；走开或睡下即收摊 ──
+
+/**
+ * 玩家等还价的场面：化身与居民都在居民的市集上，居民在这儿真实卖过口粮（5 件 10 枚）、此刻没感觉到任何需要；化身经菜单挂一张 1 枚求 5 件的求购单（居民接不下，会开口还价）。
+ * 居民手上有一件 busy 分钟的事（像放下器物那样只占时间），做完那一刻他才拿主意——于是他的还价落在化身等待的途中。
+ */
+async function waitingScene(tag, busy) {
+  const { g, avatar, npc } = await world(tag);
+  const market = marketOf(g.engine, g.state, npc);
+  assert.ok(market, '前提：居民有本聚落的市集');
+  grant(g, avatar, COIN, 100);
+  grant(g, npc, RATION, 40);
+  for (const who of [avatar, npc]) if (zoneOf(g, who) !== market) ok(g.submitProposal({ effects: [{ op: 'move', subject: who, to: market }] }));
+  const sold = rule(g, postOffer, { from: acct(g, npc, RATION), qty: 5, wantTo: acct(g, npc, COIN), wantQty: 10 });
+  ok(sold);
+  ok(rule(g, acceptOffer, { offer: sold.out.id, from: acct(g, avatar, COIN) }));
+  ok(g.act({ act: 'act_offer_post', targets: { goods: COIN, want: RATION }, numbers: { qty: 1, wantQty: 5 } }));
+  const bid = offers(g).find((o) => o.maker === avatar && o.status === 'open' && o.replyTo === null);
+  assert.ok(bid, '前提：化身的求购单挂出');
+  const t0 = now(g);
+  const felt = needCourses(g.engine, g.state, npc, t0).filter((c) => c.s > 0n && c.s >= (perceivedAt8(g.engine, g.state, npc, c.row) ?? 0n));
+  assert.deepEqual(felt.map((c) => c.row.id), [], '前提：居民此刻没感觉到任何需要，出来挣钱');
+  assert.equal(zoneOf(g, npc), market, '前提：居民站在市集上');
+  assert.equal(g.state.activities?.[npc]?.due, undefined, '前提：居民此刻没在忙');
+  ok(startActivity(g.engine, g.state, { effects: [{ op: 'time', minutes: busy }] }, npc));
+  assert.equal(g.state.activities?.[npc]?.due, t0 + busy, '前提：居民手上的事 busy 分钟后做完');
+  return { g, avatar, npc, bid, t0 };
+}
+
+test('27 玩家等得到还价（李白 12-11 裁定 r6）：等待在听到还价的那一分钟提前收住，界面标出这是还价、还剩几分钟，当场接下即成交', async () => {
+  const busy = 3;
+  const { g, avatar, npc, bid, t0 } = await waitingScene('bargain-27-', busy);
+  const turn = turnMinutes(g.engine);
+  // 化身经菜单等 10 分钟。居民第 busy 分钟做完手上的事、开口还价，化身再过一句话的工夫（turn 分钟）听到：等待就在这一刻收住。
+  const r = g.act({ act: 'act_wait', numbers: { minutes: 10 } });
+  ok(r);
+  assert.deepEqual([r.stoppedByWatch, r.advancedMinutes], [true, busy + turn], '听到还价的那一分钟提前收住，没等满 10 分钟');
+  assert.equal(now(g), t0 + busy + turn);
+  assert.equal(g.state.activities?.[avatar], undefined, '等着的人手上没有在做的事（别人才好对他开口）');
+  // 界面：视图里看得见这句还价，标着是还价，带到期时刻与还剩几分钟；化身自己那张单标着自己的、不是还价。
+  const shown = g.menu(null).offers;
+  const said = shown.find((o) => o.counter === true);
+  assert.ok(said, '视图里有一句还价');
+  const row = offer(g, said.id);
+  assert.deepEqual([row.maker, row.counterparty, row.replyTo], [npc, avatar, bid.id], '是居民对化身那张求购单还的价');
+  assert.deepEqual([said.mine, said.give.resource, said.give.qty, said.want.resource, said.expiresAtMinute, said.expiresIn], [false, RATION, '5', COIN, t0 + busy + turn + turn, turn], '交出什么、要什么、几时到期、还剩几分钟照实给出');
+  const mine = shown.find((o) => o.id === bid.id);
+  assert.deepEqual([mine.mine, mine.counter, mine.expiresAtMinute, mine.expiresIn], [true, false, null, null], '自己摆着的单不是还价，没有期限');
+  // 当场接下：成交，两边守恒。
+  const price = Number(said.want.qty);
+  const before = [sumOf(g, avatar, COIN), sumOf(g, avatar, RATION), sumOf(g, npc, COIN), sumOf(g, npc, RATION)];
+  const deals = tradeRecords(g.engine, g.state).length;
+  ok(g.act({ act: 'act_offer_accept', targets: { offer: said.id } }));
+  assert.equal(offer(g, said.id).status, 'filled');
+  assert.deepEqual([sumOf(g, avatar, COIN), sumOf(g, avatar, RATION), sumOf(g, npc, COIN), sumOf(g, npc, RATION)], [before[0] - price, before[1] + 5, before[2] + price, before[3] - 5]);
+  assert.equal(tradeRecords(g.engine, g.state).length, deals + 1);
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+});
+
+test('28 玩家不理那句还价、接着再等（李白 12-11 裁定 r6）：不会立刻又被同一句打断', async () => {
+  const busy = 3;
+  const { g, npc, bid } = await waitingScene('bargain-28-', busy);
+  const turn = turnMinutes(g.engine);
+  const first = g.act({ act: 'act_wait', numbers: { minutes: 10 } });
+  ok(first);
+  assert.deepEqual([first.stoppedByWatch, first.advancedMinutes], [true, busy + turn], '前提：头一回等待被这句还价收住');
+  const said = g.menu(null).offers.find((o) => o.counter === true);
+  assert.ok(said, '前提：视图里有这句还价');
+  // 不接，再等一句话的工夫：这句已经听到过了，不再打断；它到期后居民也不会对同一张单再喊（被晾过）。
+  const again = g.act({ act: 'act_wait', numbers: { minutes: turn } });
+  ok(again);
+  assert.deepEqual([again.stoppedByWatch === true, again.advancedMinutes], [false, turn], '同一句还价不会立刻再打断等待');
+  assert.equal(offers(g).filter((o) => o.maker === npc && o.replyTo === bid.id).length, 1, '居民对这张单只说过这一句');
+});
+
+test('29 玩家走开或睡下即收摊（李白 12-11 裁定 r6）：摆着的单在启程、入睡那一刻撤掉，在场的人看不到、不当眼前的价；瞬间挪走的人留下的单也不算眼前的价', async () => {
+  const { g, avatar, npc, place } = await world('bargain-29-');
+  const mineOpen = () => offers(g).find((o) => o.maker === avatar && o.status === 'open' && o.replyTo === null);
+  const postAsk = () => { ok(g.act({ act: 'act_offer_post', targets: { goods: RATION, want: COIN }, numbers: { qty: 5, wantQty: 9 } })); const o = mineOpen(); assert.ok(o, '前提：化身的卖单挂出'); return o; };
+  /** 居民眼里：视图里对他摆着的单、比价读口里眼前的卖单。 */
+  const seenBy = (id) => (offersInView(g.engine, g.state, npc) ?? []).some((o) => o.id === id);
+  const pricedBy = (id) => priceBeliefs(g.engine, g.state, npc, RATION, COIN, now(g)).asks.some((a) => a.offer === id);
+  const npcHere = () => assert.equal(zoneOf(g, npc), place, '前提：居民还在原地看着');
+  // ① 瞬间挪走（move，不经走路）：单子没撤，但挂单人不在摊前，居民不把它当眼前的价；同一分钟里先读过一次也不读到旧值。挪回来又算。
+  const m = postAsk();
+  npcHere();
+  assert.deepEqual([seenBy(m.id), pricedBy(m.id)], [true, true], '前提：化身在场时居民看得见这张卖单、当眼前的价');
+  const market = marketOf(g.engine, g.state, avatar);
+  const elsewhere = market !== null && market !== place ? market : String(homePlaceOf(g.engine, g.state, avatar));
+  assert.notEqual(elsewhere, place, '前提：有别处可去');
+  ok(g.submitProposal({ effects: [{ op: 'move', subject: avatar, to: elsewhere }] }));
+  assert.equal(offer(g, m.id).status, 'open', '前提：瞬间挪走不经走路，单子还记着 open');
+  assert.equal(pricedBy(m.id), false, '挂单人不在场：不进居民的比价读口（同一分钟也不读旧值）');
+  ok(g.submitProposal({ effects: [{ op: 'move', subject: avatar, to: place }] }));
+  assert.equal(pricedBy(m.id), true, '挪回来又算');
+  // ② 睡下：入睡那一刻撤单。先过一阵攒出一点睡意。
+  ok(g.advance(20));
+  npcHere();
+  assert.equal(offer(g, m.id).status, 'open', '前提：那张卖单还摆着');
+  const bed = now(g);
+  const slept = g.act({ act: 'act_sleep' });
+  ok(slept);
+  assert.ok(slept.advancedMinutes > 0, '前提：真的睡了一觉');
+  assert.deepEqual([offer(g, m.id).status, offer(g, m.id).closedAtMinute], ['cancelled', bed], '入睡那一刻（不是醒来时）撤掉');
+  npcHere();
+  assert.deepEqual([seenBy(m.id), pricedBy(m.id)], [false, false], '居民看不到、也不当眼前的价');
+  // ③ 走开：启程那一刻撤单。
+  const w = postAsk();
+  npcHere();
+  assert.deepEqual([seenBy(w.id), pricedBy(w.id)], [true, true], '前提：新挂的卖单居民看得见');
+  const dest = g.menu(null).affordances.find((a) => a.act === 'act_walk')?.slots.place ?? [];
+  assert.ok(dest.length > 0 && dest[0] !== place, '前提：有地方可走');
+  const start = now(g);
+  const walked = g.act({ act: 'act_walk', slots: { place: 0 } });
+  ok(walked);
+  assert.ok(walked.advancedMinutes > 0 && zoneOf(g, avatar) !== place, '前提：真的走了一段、离开了原地');
+  assert.deepEqual([offer(g, w.id).status, offer(g, w.id).closedAtMinute], ['cancelled', start], '启程那一刻（不是走到时）撤掉');
+  assert.deepEqual([seenBy(w.id), pricedBy(w.id)], [false, false], '居民看不到、也不当眼前的价');
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
 });
