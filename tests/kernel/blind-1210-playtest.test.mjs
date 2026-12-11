@@ -47,8 +47,10 @@ test('走到邻镇驻地：菜单立刻列出邻镇的公共地标与二跳邻�
     return town !== null && town !== org && seatOf(g, town) === seat && adjacentByRoad(engine, seat).some((x) => { const o = settled(x); return o !== null && o !== org && o !== town && seatOf(g, o) === x; });
   });
   const choose = g.menu(null).affordances.find((a) => a.act === 'act_choose_origin');
-  const picked = choose.slots.lodge.findIndex((p, i) => settled(p) !== null && onward(settled(p)).length > 0 && g.act({ act: choose.act, slots: { species: 0, origin: 0, place: 0, lodge: i } }).ok);
-  assert.ok(picked >= 0, '前提：有一个这样的落脚处被接受');
+  // 落脚处须与所选来历地点同属一个聚落，两个槽一起挑。
+  const picked = choose.slots.lodge.some((p, i) => settled(p) !== null && onward(settled(p)).length > 0
+    && choose.slots.place.some((_, j) => g.act({ act: choose.act, slots: { species: 0, origin: 0, place: j, lodge: i } }).ok));
+  assert.ok(picked, '前提：有一个这样的落脚处被接受');
   const who = g.menu(null).self.subject;
   const home = settled(String(placeOf(engine, state, who)));
   const placed = Object.values(state.knowing ?? {}).flatMap((subjects) => Object.values(subjects)).filter((facts) => facts.place !== undefined);
