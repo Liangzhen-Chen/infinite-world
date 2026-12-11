@@ -2,6 +2,7 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { runTransaction, settleActivity, startActivity } from '../../server-plugin/kernel/transaction.mjs';
+import { init } from '../../server-plugin/index.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { dim, dimOrNull } from '../../server-plugin/kernel/dimensions.mjs';
 import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
@@ -17,6 +18,7 @@ import { ingestStockFor, pieceRelief } from '../../server-plugin/rules/status/in
 import { addStatus, setSeverity } from '../../server-plugin/rules/status/status.mjs';
 import { weatherAt } from '../../server-plugin/rules/time_env/weather.mjs';
 import { openWorld, townOf } from '../support/alive1-world.mjs';
+import { express } from '../support/express.mjs';
 import { postStockTake, stockTakeAvailable } from '../support/ledger-num.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 
@@ -34,22 +36,29 @@ const walk = (g, who, place) => {
 };
 
 test('走到邻镇驻地：菜单立刻列出邻镇的公共地标与二跳邻镇驻地，并能继续走过去；没到之前不列', async () => {
-  const { g, who } = await open('blind-1210-neighbor-');
+  const root = testTempRoot('blind-1210-neighbor-');
+  ROOTS.push(root);
+  const g = await init(express.Router(), { saveRoot: root });
   const { engine, state } = g;
-  const home = governorOf(engine, state, String(placeOf(engine, state, who))).org;
-  const landmark = (p) => engine.bake.footprints.cellsOf(p).length > 0 && (drawnAt(engine, state, p).length > 0 || dimOrNull(engine, state, engine.bake.placeTree.kind, p, 'intendedType') !== null);
-  const options = adjacentByRoad(engine, seatOf(g, home)).flatMap((seat) => {
-    const town = governorOf(engine, state, seat)?.org;
-    if (town === undefined || town === home || !isSettlementOrg(engine, state, town) || seatOf(g, town) !== seat) return [];
-    const post = postOf(engine, state, town);
-    const beyond = adjacentByRoad(engine, seat).filter((x) => {
-      const other = governorOf(engine, state, x)?.org;
-      return other !== undefined && other !== home && other !== town && isSettlementOrg(engine, state, other) && seatOf(g, other) === x && !adjacentByRoad(engine, seatOf(g, home)).includes(x);
-    });
-    return post === null || post === seat || beyond.length === 0 ? [] : [{ seat, town, post, beyond }];
+  // 落脚在“邻镇那头还接着别的聚落”的村里（只按路网与统治边挑，不写地名）。
+  const settled = (p) => { const org = governorOf(engine, state, p)?.org; return org !== undefined && isSettlementOrg(engine, state, org) ? org : null; };
+  const onward = (org) => adjacentByRoad(engine, seatOf(g, org)).filter((seat) => {
+    const town = settled(seat);
+    return town !== null && town !== org && seatOf(g, town) === seat && adjacentByRoad(engine, seat).some((x) => { const o = settled(x); return o !== null && o !== org && o !== town && seatOf(g, o) === x; });
   });
-  assert.ok(options.length > 0, '前提：有一个邻镇带集市，且它那头还接着二跳聚落');
-  const { seat, town, post, beyond } = options[0];
+  const choose = g.menu(null).affordances.find((a) => a.act === 'act_choose_origin');
+  const picked = choose.slots.lodge.findIndex((p, i) => settled(p) !== null && onward(settled(p)).length > 0 && g.act({ act: choose.act, slots: { species: 0, origin: 0, place: 0, lodge: i } }).ok);
+  assert.ok(picked >= 0, '前提：有一个这样的落脚处被接受');
+  const who = g.menu(null).self.subject;
+  const home = settled(String(placeOf(engine, state, who)));
+  const placed = Object.values(state.knowing ?? {}).flatMap((subjects) => Object.values(subjects)).filter((facts) => facts.place !== undefined);
+  assert.equal(placed.length, 0, '开局落位不是到访：住户与化身都不为本聚落另记地点');
+  const landmark = (p) => engine.bake.footprints.cellsOf(p).length > 0 && (drawnAt(engine, state, p).length > 0 || dimOrNull(engine, state, engine.bake.placeTree.kind, p, 'intendedType') !== null);
+  const seat = onward(home)[0];
+  const town = settled(seat);
+  const post = postOf(engine, state, town);
+  assert.ok(post !== null && post !== seat, '前提：邻镇另有一处集市');
+  const beyond = adjacentByRoad(engine, seat).filter((x) => { const o = settled(x); return o !== null && o !== home && o !== town && seatOf(g, o) === x; });
   const inside = placesOf(engine, state, town).filter((p) => p !== seat && landmark(p));
   const before = destinations(g);
   assert.ok(before.includes(seat), '开局知道大路方向：邻镇驻地可去');
@@ -103,7 +112,7 @@ test('步行启程后负重变得超限：走完的路照常到期落位，不�
     const account = openAccount(engine, g.state, who, { kind: 'res_oats' }, 'purpose_general', t);
     post(engine, g.state, { legs: [{ source: 'src_genesis', resource: 'res_oats', qty: 1000000 }, { account, delta: 1000000 }], reason: 'verb_grant' }, t);
   });
-  assert.throws(() => walkMinutes(engine, g.state, who, place), (e) => Object(Object(e).facts).reason === 'why_overloaded', '前提：此刻这份负重已经走不动了');
+  assert.throws(() => walkMinutes(engine, g.state, who, place), (e) => Object(Object(e).fields).reason === 'why_overloaded', '前提：此刻这份负重已经走不动了');
   const settled = settleActivity(engine, g.state, who);
   assert.equal(settled.ok, true, JSON.stringify(settled));
   assert.equal(placeOf(engine, g.state, who), place);
