@@ -14,6 +14,7 @@ import { bufferDays8, ownedCount } from '../../server-plugin/rules/economy/surpl
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { postOffer, counterOffer, acceptOffer, turnMinutes } from '../../server-plugin/rules/economy/offers.mjs';
 import { maySell, haggle } from '../../server-plugin/rules/economy/trade-mind.mjs';
+import { bilateralTrade, receivingAccount } from '../../server-plugin/rules/economy/trade.mjs';
 import { nextDecisionAt, decide } from '../../server-plugin/rules/act/mind.mjs';
 import { marketOf } from '../../server-plugin/rules/economy/surplus.mjs';
 import { atHand } from '../../server-plugin/rules/place/reach.mjs';
@@ -320,6 +321,19 @@ test('9 比价读口按分钟缓存但不读脏值：同一分钟新挂的卖单
   const t = read().trades;
   assert.deepEqual([t.length, t[0]?.side, Number(t[0]?.price)], [1, 'bought', 9], '同一分钟新成交的价看得到（本人知情库作依赖）');
   assert.equal(read().asks.length, 0, '成交了的单不再摆着');
+  // 只写知情库、不动要约账簿的成交（双方当面直接交割，不经挂单）：同一分钟再读，第 2 笔立刻看得到（缓存以本人知情库作依赖，不靠账簿的写入顺带作废）。
+  const book = canonical(g.state.tradeOffers);
+  ok(runTransaction(g.engine, g.state, (tx) => {
+    const goods = acct(g, avatar, RATION);
+    const pay = acct(g, npc, COIN);
+    bilateralTrade(g.engine, g.state, { legs: [
+      { from: goods, to: receivingAccount(g.engine, g.state, goods, npc, tx), qty: 3 },
+      { from: pay, to: receivingAccount(g.engine, g.state, pay, avatar, tx), qty: 4 },
+    ] }, tx);
+  }));
+  assert.equal(canonical(g.state.tradeOffers), book, '前提：这一笔没动要约账簿');
+  const t2 = read().trades;
+  assert.deepEqual([t2.length, t2[0]?.side, Number(t2[0]?.qty), Number(t2[0]?.price)], [2, 'bought', 3, 4], '同一分钟只写知情库的成交也看得到');
 });
 
 test('10 还价收场即清：摆着的单还在或串里还有作数的话时留着；摆着的单撤了、串里的话也到期了，这一串的还价清出账簿，摆着的单照旧留档', async () => {
