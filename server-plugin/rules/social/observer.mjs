@@ -532,21 +532,25 @@ function goodsRecalled(engine, state, who, holder, at, except) {
  * 本人名下的账户，按本人此刻知道的（李白 12-11 收口三裁定 d；只给视图，act/catalog.mjs#menuOf）：随身的与不是实物的（没有落点）是自知，照现读；
  * 放在脚下的眼前看得见，照现读（perceive 地上的货里本人的那几批）；放在别处的只凭上次亲见记得的（知情库 goods.<本人> 面：一处一种资源一个用途合成一行，带看见的时刻）——
  * 本人走后那里的变化没看见就不反映，忘了就不列。put 为真即放着的（place 是所在地点），seenAt 为 null 即此刻现看。
- * @param {ObserverEngine} engine @param {object} state @param {string} who @param {number} at
- * @returns {ReadonlyArray<Readonly<{resource: string, purpose: string, balance: bigint, put: boolean, place: string | null, seenAt: number | null}>>}
+ * @param {ObserverEngine} engine @param {object} state @param {string} who @param {number} at @returns {ReadonlyArray<Holding>}
  */
 export function holdingsKnown(engine, state, who, at) {
   const seen = perceive(engine, state, who, at);
+  const spot = seen?.spot ?? null;
   const lying = new Map((seen?.goods ?? []).filter((g) => g.holder === who).map((g) => [g.account, g]));
-  const here = accountsOf(engine, state, who).flatMap((a) => {
-    if (lotSpot(engine, state, a.account) === null) return [Object.freeze({ resource: a.resource, purpose: a.purpose, balance: a.balance, put: false, place: null, seenAt: null })];
+  /** @type {Holding[]} */
+  const known = [];
+  for (const a of accountsOf(engine, state, who)) {
     const g = lying.get(a.account);
-    return g === undefined ? [] : [Object.freeze({ resource: g.resource, purpose: g.purpose, balance: g.qty, put: true, place: seen?.spot ?? null, seenAt: null })];
-  });
-  const away = goodsRecalled(engine, state, who, who, at, seen?.spot ?? null)
-    .flatMap(({ place, seenAt, rows }) => rows.map((r) => Object.freeze({ resource: r.resource, purpose: r.purpose, balance: r.qty, put: true, place, seenAt })));
-  return Object.freeze([...here, ...away]);
+    if (lotSpot(engine, state, a.account) === null) known.push(Object.freeze({ resource: a.resource, purpose: a.purpose, balance: a.balance, put: false, place: null, seenAt: null }));
+    else if (g !== undefined) known.push(Object.freeze({ resource: g.resource, purpose: g.purpose, balance: g.qty, put: true, place: spot, seenAt: null }));
+  }
+  for (const { place, seenAt, rows } of goodsRecalled(engine, state, who, who, at, spot)) {
+    for (const r of rows) known.push(Object.freeze({ resource: r.resource, purpose: r.purpose, balance: r.qty, put: true, place, seenAt }));
+  }
+  return Object.freeze(known);
 }
+/** 本人名下的一行（见 holdingsKnown）。 @typedef {Readonly<{resource: string, purpose: string, balance: bigint, put: boolean, place: string | null, seenAt: number | null}>} Holding */
 
 /**
  * 本人此刻知道的、对本人摆着的要约（按序号）：眼前的（perceive 摆在这儿的单，带挂单人在不在场），加本人自己挂在别处、还作数的（自知：自己挂的单自己知道）。
