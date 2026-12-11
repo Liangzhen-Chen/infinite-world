@@ -16,7 +16,7 @@ import { holdersOf } from '../social/holdings.mjs';
 import { controlledByPlayer } from '../social/control.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { recordTrade, tradeTalk } from '../social/knowing.mjs';
-import { LEDGER, accountsOf, openAccount, parseAccount, isSpendable, lotSpot, physicalItemOf, resourceRow, transfer, qtyOf, readQty, carriedBulk, isPiece } from './ledger.mjs';
+import { LEDGER, accountsOf, openAccount, parseAccount, isSpendable, lotFor, lotSpot, physicalItemOf, resourceRow, transfer, qtyOf, readQty, carriedBulk, isPiece } from './ledger.mjs';
 
 // 规则表键：观测窗口在 rules.valuation；交割事由与实例批次前缀在 rules.economyLedger。
 const VALUATION = 'valuation';
@@ -238,18 +238,15 @@ export function requireCommandable(engine, state, text) {
 }
 
 /**
- * 对方收货的账户：单件实例同用途、资源、键（键就是那一件）。散货与货币并进收方随身的同用途同资源户（ledger.mjs#carriedBulk）；
- * 收方没有这样一户时按同键给出，同键那一户放在别处（有落点）就另开新批次（要带 tx；只读调用不开户）。
+ * 对方收货的账户。带 tx（写入期）：问账本的唯一入账点（ledger.mjs#lotFor）——单件实例同用途、资源、键（键就是那一件）；散货与货币并进收方随身的那一批，
+ * 收方随身没有时沿用来货的键，同键那一户放在别处（有落点）就另记一批。不带 tx（只读预判，不开户）：收方随身那一户（carriedBulk），没有即按同键给出。
  * @param {TradeEngine} engine @param {object} state @param {string} fromText @param {string} receiver @param {unknown} [tx] @returns {string}
  */
 export function receivingAccount(engine, state, fromText, receiver, tx) {
   const a = parseAccount(engine, fromText);
+  if (tx !== undefined) return lotFor(engine, state, { holder: receiver, resource: a.resource, purpose: a.purpose, spot: null, from: fromText }, tx).account;
   const same = [receiver, a.purpose, a.resource, a.key].join(String(Object(ruleValue(engine.docData, LEDGER, RULE.account)).sep));
-  if (isPiece(engine, fromText)) return same;
-  const carried = carriedBulk(engine, state, receiver, a.resource, a.purpose);
-  if (carried !== undefined) return carried;
-  const taken = accountsOf(engine, state, receiver).some((x) => x.account === same);
-  return taken && tx !== undefined ? openAccount(engine, state, receiver, { kind: a.resource }, a.purpose, tx) : same;
+  return isPiece(engine, fromText) ? same : carriedBulk(engine, state, receiver, a.resource, a.purpose) ?? same;
 }
 
 /**

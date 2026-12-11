@@ -42,13 +42,13 @@ import { believedDraws, knownPlaces, knownSupplies, priceBeliefs, spotOf, trades
 import { HOLDING_INPUTS } from '../social/holdings.mjs';
 import { drawInputs } from '../place/resource-field.mjs';
 import { ASPECT, VIA, mayKnow, recall, recallAll, textsOf, witness } from '../social/knowing.mjs';
-import { FAM, accountsOf, carriedBulk, isMedium, isPiece, isSpendable, lotSpot, openAccount, parseAccount, physicalItemOf, minQty, countNumber, readQty } from './ledger.mjs';
+import { FAM, accountsOf, carriedBulk, isMedium, isPiece, isSpendable, lotSpot, parseAccount, physicalItemOf, minQty, countNumber, readQty } from './ledger.mjs';
 import { whereOf } from './trade.mjs';
 import { inputGroups, outputRows } from '../item/craft.mjs';
 import { minuteMemo, minutesPerDay } from '../time_env/calendar.mjs';
 import { bufferDays8, householdDaily, householdView, kinCourses, ownedCount, pantryOf } from './surplus.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
-import { postOffer, cancelOffer, renewOffer, acceptOffer, counterOffer, openBook, deliverable, liveOffers, liveIndex, offerOrNull, pendingCounter, counterHeard, lastSaid, talkBegan, talkPaused } from './offers.mjs';
+import { postOffer, cancelOffer, renewOffer, acceptOffer, counterOffer, openBook, deliverable, liveOffers, liveIndex, offerOrNull, pendingCounter, counterHeard, lastSaid, talkBegan, talkPaused, giveLot, wantLot, intoHand } from './offers.mjs';
 
 /** @typedef {import('../act/mind.mjs').MindEngine & import('./offers.mjs').OfferEngine} TradeMindEngine */
 /** @typedef {import('../status/need.mjs').NeedCourse} Course */
@@ -691,7 +691,8 @@ export function reconcileBids(engine, state, id, at, unmet, courses, known, expi
   for (const o of mine) {
     const b = wanted.get(o.want.resource);
     // 正在当面议价（hold）：这张单还作数、还在这儿、还要这种货，就原号留着，不为出价或件数的微小漂移撤旧挂新（换号会让别人把它当新单重新开谈）。
-    const same = hold || (o.give.account === b?.pay.account && o.want.toAccount === carriedBulk(engine, state, id, b.resource, parseAccount(engine, b.pay.account).purpose) && o.give.qty === priceOf(b) && o.want.qty === b.q);
+    // 单上的账户串用时解析到此刻随身的那一户（offers.mjs#giveLot / wantLot）：合堆换了户不算条件变了。
+    const same = hold || (giveLot(engine, state, o) === b?.pay.account && wantLot(engine, state, o) === carriedBulk(engine, state, id, b.resource, parseAccount(engine, b.pay.account).purpose) && o.give.qty === priceOf(b) && o.want.qty === b.q);
     if (b !== undefined && !kept.has(b.resource) && o.place === here && same && keep(engine, state, o, until, events)) { kept.add(b.resource); continue; }
     attempt(engine, state, events, (tx) => { cancelOffer(engine, state, { offer: o.id, by: id }, tx); });
   }
@@ -699,9 +700,7 @@ export function reconcileBids(engine, state, id, at, unmet, courses, known, expi
     if (kept.has(b.resource) || (expires !== null && expires <= at)) continue;
     const purpose = parseAccount(engine, b.pay.account).purpose;
     attempt(engine, state, events, (tx) => {
-      const have = carriedBulk(engine, state, id, b.resource, purpose);
-      const wantTo = have ?? openAccount(engine, state, id, { kind: b.resource }, purpose, tx);
-      postOffer(engine, state, { from: b.pay.account, qty: priceOf(b), wantTo, wantQty: b.q, expiresAtMinute: until }, tx);
+      postOffer(engine, state, { from: b.pay.account, qty: priceOf(b), wantTo: intoHand(engine, state, id, b.resource, purpose, tx), wantQty: b.q, expiresAtMinute: until }, tx);
     });
   }
 }
@@ -742,13 +741,11 @@ export function reconcileAsks(engine, state, id, at, market, courses, expires, e
     const seen = seenPrice(engine, state, id, String(market), a.resource, at);
     if (seen === null || a.balance < seen.qty || isPiece(engine, a.account) || (pantry.spare(a.resource) || goodsSpare(engine, state, id, a.resource, courses)) - committed(engine, state, id, a.resource, at, false) < seen.qty) continue;
     wanted.add(a.resource);
-    const old = mine.find((o) => o.give.account === a.account && o.place === here && o.give.qty === seen.qty && o.want.toAccount === carriedBulk(engine, state, id, seen.coin, a.purpose) && o.want.resource === seen.coin && o.want.qty === seen.price);
+    const old = mine.find((o) => giveLot(engine, state, o) === a.account && o.place === here && o.give.qty === seen.qty && wantLot(engine, state, o) === carriedBulk(engine, state, id, seen.coin, a.purpose) && o.want.resource === seen.coin && o.want.qty === seen.price);
     if (old !== undefined && keep(engine, state, old, until, events)) { mine.splice(mine.indexOf(old), 1); continue; }
     if (expires !== null && expires <= at) continue;
     attempt(engine, state, events, (tx) => {
-      const have = carriedBulk(engine, state, id, seen.coin, a.purpose);
-      const wantTo = have ?? openAccount(engine, state, id, { kind: seen.coin }, a.purpose, tx);
-      postOffer(engine, state, { from: a.account, qty: seen.qty, wantTo, wantQty: seen.price, expiresAtMinute: until }, tx);
+      postOffer(engine, state, { from: a.account, qty: seen.qty, wantTo: intoHand(engine, state, id, seen.coin, a.purpose, tx), wantQty: seen.price, expiresAtMinute: until }, tx);
     });
   }
   for (const o of mine) attempt(engine, state, events, (tx) => { cancelOffer(engine, state, { offer: o.id, by: id }, tx); });
@@ -819,9 +816,6 @@ function lastWords(engine, state, o, id) {
   const before = own === null || own.replyTo === null ? null : offerOrNull(engine, state, own.replyTo);
   return { own, theirs: before !== null && before.maker === o.maker ? before : null };
 }
-
-/** 本人收 resource 的随身账户（已有随身同用途散货户，没有即开新批次，要在事务里）。 @param {TradeMindEngine} engine @param {object} state @param {string} id @param {string} resource @param {string} purpose @param {unknown} tx */
-const intoHand = (engine, state, id, resource, purpose, tx) => carriedBulk(engine, state, id, resource, purpose) ?? openAccount(engine, state, id, { kind: resource }, purpose, tx);
 
 /**
  * 卖方答一张拿交换媒介求购本人货的单或还价 o（见文件头 ⑦）：给出货的随身批次、货肯不肯出手（spareFor）、认识这种钱（保留价不是 null）都得有，否则走开。

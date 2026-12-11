@@ -9,7 +9,7 @@ import { dim, dimOrNull } from '../../kernel/dimensions.mjs';
 import { kindOfEntity, readPath, writePath, setEntityProp } from '../../kernel/storage.mjs';
 import { fixedUnits, fixedScale, fixedToNumber } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
-import { LEDGER, accountsOf, countNumber, openAccount, parseAccount, post } from '../economy/ledger.mjs';
+import { LEDGER, accountsOf, countNumber, lotFor, openAccount, parseAccount, post } from '../economy/ledger.mjs';
 import { startingInstance, resourceOfItem } from '../social/outfit.mjs';
 import { holdersOf, openHolding, closeHolding } from '../social/holdings.mjs';
 import { idStem } from '../lifecycle/terminate.mjs';
@@ -64,10 +64,11 @@ function shatter(engine, state, holder, piece, item, had, tx) {
   const into = resourceOfItem(engine, residue);
   const rule = Object(ruleValue(engine.docData, LEDGER, 'craft'));
   const here = { ...Object(dim(engine, state, kindOfEntity(engine, state, holder), holder, 'pos').value) };
+  // 残料先记进一个过手的空批次（来源腿不能带落点；不并进随身的货，当笔清空），再整份落到脚下：脚下这一处已有同种的堆即并进去（账本的唯一入账点），没有就在这一批上写落点。
   const heap = openAccount(engine, state, holder, { kind: into }, purpose, tx);
   post(engine, state, { legs: [{ account: piece.account, delta: -1 }, { sink: rule.sink, resource, qty: 1 }, { source: rule.source, resource: into, qty }, { account: heap, delta: qty }], reason: rule.reason, refs: { holder, instance: piece.instance } }, tx);
-  const down = openAccount(engine, state, holder, { kind: into }, purpose, tx);
-  post(engine, state, { legs: [{ account: heap, delta: -qty }, { account: down, delta: qty, lot: { splitFrom: parseAccount(engine, heap).key, spot: here } }], reason: rule.reason, refs: { holder } }, tx);
+  const down = lotFor(engine, state, { holder, resource: into, purpose, spot: here, from: heap, whole: true }, tx);
+  post(engine, state, { legs: [{ account: heap, delta: -qty }, { account: down.account, delta: qty, lot: { splitFrom: parseAccount(engine, heap).key, spot: down.spot } }], reason: rule.reason, refs: { holder } }, tx);
   for (const edge of holdersOf(engine, state, piece.instance)) closeHolding(engine, state, edge.id, tx);
   const path = engine.P.wants(holder, item);
   writePath(state, path, Math.max(countNumber(had), Number(readPath(state, path) ?? 0)), tx);

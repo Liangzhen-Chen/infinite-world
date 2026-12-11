@@ -8,7 +8,7 @@ import { dim, dimOrNull } from '../../kernel/dimensions.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { headerOf } from '../body/body-plan.mjs';
 import { registerInstantiator } from '../lifecycle/terminate.mjs';
-import { LEDGER, openAccount, accountsOf, vocabEntry } from './ledger.mjs';
+import { LEDGER, openAccount, accountsOf, lotFor, vocabEntry } from './ledger.mjs';
 import { claimShare, grantFromShare } from './unmaterialized-pool.mjs';
 import { governorOf } from '../polity/govern.mjs';
 import { lifeStageOf } from '../body/body.mjs';
@@ -71,7 +71,8 @@ export function endowFromOrigin(engine, state, personId, tx) {
   if (money === null || (money.origin === null && Object(vocabEntry(engine, 'life_stage', lifeStageOf(Object(engine), state, personId))).adult !== true)) { grantCore(engine, state, personId, tx); return; }
   const { origin, coin, n } = money;
   const share = claimShare(engine, state, personId, tx);
-  const account = openAccount(engine, state, personId, { kind: coin }, e.purpose, tx);
+  // 起始钱记进本人随身的那一批（账本的唯一入账点；第 0 日起同种散货就只一批）。
+  const account = lotFor(engine, state, { holder: personId, resource: coin, purpose: e.purpose, spot: null }, tx).account;
   try {
     grantFromShare(engine, state, share, { account, resource: coin, qty: n, source: e.source, reason: e.reason, refs: origin === null ? { holder: personId } : { origin, holder: personId } }, tx);
   } catch (err) {

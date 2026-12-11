@@ -1,6 +1,7 @@
 // stow 原语写者（ALIVE-1 PR-B0；卷三乙 §2.3 :285 落点 spot、K-2；卷五 :503 放在某处的物；卷九原语 22；卷十八 §4.1.1 hk_lodges；李白依亮圳 2026-11-30 21:14 选丙批 E2 甲、E3）：
 // 把自己名下一个账户里的 qty 件货「放在」当前所在的一格（放下 put），或把放着的货「拿回」身上（拿起 pick）。数量始终记在物主名下（K-2），只给批次写落点 spot，经账本唯一写入口 post 的
-// {splitFrom, spot} 批次腿（整个账户挪就在同一账户上扣一腿再加一腿，只改落点；一部分则新开一个批次），所以守恒、事件、成本拆分都走账本现成的路。
+// {splitFrom, spot} 批次腿，所以守恒、事件、成本拆分都走账本现成的路。货记进哪一户只问账本的唯一入账点（ledger.mjs#lotFor）：落点那一处已有同种的批次即并进去
+// （放回同一地点并进原来那一堆、落点不变；拿起并进随身那一批），没有时整个账户挪就在原账户上改落点，挪一部分才另记一批。
 // 放下哪一类、拿起哪一类，由 direction 指的 stow_direction 词表条目的 handler 字段选处理项（HANDLERS 表，代码不认条目代号）；规则参数全在 rules.social.stow：
 // homeKinds（算作「住处」的持有种类）、lodgeKind（化身落脚处开的边）、carryKind（逐件物随身携带的边）、capabilities（行动要的能力）、reason（账本事由）、minutes（每次耗时，由效果族的 time 输出读，本文件不推进时间）。
 // 穿上（wear）：随身的逐件物（恰一条 (行动者, carryKind) 边），物品类命中 rules.social.outfit.placement 里 holder=self 且带 whenClass 的那一条，换开该条的 holdingKind 边；批次不动。
@@ -23,7 +24,7 @@ import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { awake, can, terminated } from '../body/action-capacity.mjs';
 import { outfitRule } from '../social/outfit.mjs';
 import { SOCIAL, holdingsOf, holdersOf, openHolding, closeHolding, containingKinds } from '../social/holdings.mjs';
-import { LEDGER, accountsOf, isSpendable, isPiece, lotSpot, openAccount, parseAccount, physicalItemOf, post, postPickup, takePairs, transfer, qtyOf, factQty, carriedBulk, lotCostBasis, minQty } from '../economy/ledger.mjs';
+import { LEDGER, accountsOf, isSpendable, lotFor, lotSpot, parseAccount, physicalItemOf, post, postPickup, takePairs, qtyOf, factQty, minQty } from '../economy/ledger.mjs';
 import { zoneAt } from './zone.mjs';
 import { withinReach, mayTakeFrom } from './reach.mjs';
 import { lotAt, roomOnPerson, vesselContents } from './resource-field.mjs';
@@ -205,48 +206,32 @@ function planStow(engine, state, effect) {
 }
 
 /**
- * 拿别人的货时自己名下收货的账户：逐件物用同一个实例键（以前拿过又放回别人名下的，账户还开着，直接用），散货新开批次。
- * @param {StowEngine} engine @param {object} state @param {StowPlan} p @param {Lot} lot @param {boolean} instanced @param {unknown} tx @returns {string}
+ * 交给别的持有人放下（存放写者交家户放下、居民归户 rules/act/mind.mjs 同用这一处）：把 from 账户里随身的 qty 件交给 owner、放在 spot 那一格。
+ * 记进 owner 的哪一户由唯一入账点定（ledger.mjs#lotFor：那一处已有同种的堆即并进去、落点沿用那一堆的，没有才另记一批）；换主与写落点同一笔 post，照核转让性。
+ * @param {StowEngine} engine @param {object} state @param {{from: string, qty: bigint, owner: string, spot: import('../economy/ledger.mjs').Spot, reason: string, refs: Record<string, unknown>}} h @param {unknown} tx
  */
-function receiving(engine, state, p, lot, instanced, tx) {
-  if (!instanced) return carriedBulk(engine, state, p.actor, lot.resource, lot.purpose) ?? openAccount(engine, state, p.actor, { kind: lot.resource }, lot.purpose, tx);
-  const open = accountsOf(engine, state, p.actor).find((a) => a.purpose === lot.purpose && a.resource === lot.resource && a.key === lot.key);
-  return open === undefined ? openAccount(engine, state, p.actor, { kind: lot.resource, key: lot.key }, lot.purpose, tx) : open.account;
-}
-
-/** 交给别的持有人（家户）放下时对方的收货账户：同一实例键或腾空了的散货户直接用，没有才开。 @param {StowEngine} engine @param {object} state @param {string} owner @param {Lot} lot @param {boolean} instanced @param {unknown} tx @returns {string} */
-function handed(engine, state, owner, lot, instanced, tx) {
-  const open = accountsOf(engine, state, owner).find((a) => a.purpose === lot.purpose && a.resource === lot.resource && (instanced ? a.key === lot.key : a.balance === 0n && !isPiece(engine, a.account)));
-  return open === undefined ? openAccount(engine, state, owner, instanced ? { kind: lot.resource, key: lot.key } : { kind: lot.resource }, lot.purpose, tx) : open.account;
-}
-
-/** 自己拿起放着的散货时并进哪一户：随身的同用途同资源户，且两批成本知与不知一致（并了会把已知成本抹成未知的不并）。 @param {StowEngine} engine @param {object} state @param {string} actor @param {Lot} lot @returns {string | undefined} */
-function alike(engine, state, actor, lot) {
-  const to = carriedBulk(engine, state, actor, lot.resource, lot.purpose);
-  return to !== undefined && lotCostBasis(engine, state, to).known === lotCostBasis(engine, state, lot.account).known ? to : undefined;
+export function handOver(engine, state, h, tx) {
+  const { resource, purpose, key } = parseAccount(engine, h.from);
+  const landing = lotFor(engine, state, { holder: h.owner, resource, purpose, spot: h.spot, from: h.from }, tx);
+  post(engine, state, { legs: [{ account: h.from, delta: -h.qty }, { account: landing.account, delta: h.qty, lot: { splitFrom: key, spot: landing.spot } }], reason: h.reason, refs: h.refs }, tx);
 }
 
 /**
- * 挪一批货到计划的落点（容器本身与它盛着的各批同走这里）：账本一笔 post（整个账户在原账户上扣一腿再加一腿，只改落点；一部分则新开批次）。
- * 放下后记到别人（家户）名下的：先按账本转手，再给对方那批写落点（落点只能经批次腿写，不能与划拨同笔）。
+ * 挪一批货到计划的落点（容器本身与它盛着的各批同走这里）：账本一笔 post，记进哪一户由唯一入账点定（ledger.mjs#lotFor）——
+ * 落点那一处（拿起即随身）已有同种的批次即并进去，没有时整户挪动就在原账户上改落点、挪一部分才另记一批；逐件物的键就是那一件，照用。
+ * 放下后记到别人（家户）名下的走 handOver。
  * @param {StowEngine} engine @param {object} state @param {StowPlan} p @param {Lot} lot @param {unknown} tx
  */
 function moveLot(engine, state, p, lot, tx) {
-  // 别人的货拿到自己名下：逐件物的键就是实例，照用；散货开自己的新批次。
-  const instanced = isPiece(engine, lot.account);
   const refs = { holder: p.actor, stow: p.handler };
   if (p.owner !== p.actor) {
-    const to = handed(engine, state, p.owner, lot, instanced, tx);
-    transfer(engine, state, { from: lot.account, to, resource: lot.resource, qty: lot.qty, reason: p.reason }, tx);
-    post(engine, state, { legs: [{ account: to, delta: -lot.qty }, { account: to, delta: lot.qty, lot: { splitFrom: parseAccount(engine, to).key, spot: p.spot } }], reason: p.reason, refs }, tx);
+    handOver(engine, state, { from: lot.account, qty: lot.qty, owner: p.owner, spot: Object(p.spot), reason: p.reason, refs }, tx);
     return;
   }
-  const to = p.holder !== p.actor ? receiving(engine, state, p, lot, instanced, tx)
-    : (p.spot === null && !instanced ? alike(engine, state, p.actor, lot) : undefined)
-      ?? (lot.qty === lot.balance ? lot.account : openAccount(engine, state, p.actor, { kind: lot.resource }, lot.purpose, tx));
+  const landing = lotFor(engine, state, { holder: p.actor, resource: lot.resource, purpose: lot.purpose, spot: p.spot, from: lot.account, whole: lot.qty === lot.balance }, tx);
   // 拿别人放着的货是物理拿取（不核转让性）；自己的放下、拿起是同一持有人。
   const write = p.holder === p.actor ? post : postPickup;
-  write(engine, state, { legs: [{ account: lot.account, delta: -lot.qty }, { account: to, delta: lot.qty, lot: { splitFrom: lot.key, spot: p.spot } }], reason: p.reason, refs }, tx);
+  write(engine, state, { legs: [{ account: lot.account, delta: -lot.qty }, { account: landing.account, delta: lot.qty, lot: { splitFrom: lot.key, spot: landing.spot } }], reason: p.reason, refs }, tx);
 }
 
 /**

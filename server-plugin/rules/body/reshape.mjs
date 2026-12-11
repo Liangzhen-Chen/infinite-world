@@ -12,7 +12,7 @@ import { clockMinute, registerCadenceHook } from '../../kernel/scheduler.mjs';
 import { GRAMMAR_TOKENS } from '../../kernel/handles.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { registerTerminationCleanup, revive } from '../lifecycle/terminate.mjs';
-import { accountsOf, openAccount, post, lotSpot, parseAccount, physicalItemOf, postStockTake, stockTakeAvailable, takePairs, isSpendable, countNumber, minQty } from '../economy/ledger.mjs';
+import { accountsOf, openAccount, post, lotFor, lotSpot, parseAccount, physicalItemOf, postStockTake, stockTakeAvailable, takePairs, isSpendable, countNumber, minQty } from '../economy/ledger.mjs';
 import { fixedUnits8 } from '../../kernel/det-math.mjs';
 import { zoneAt } from '../place/zone.mjs';
 import { holdingsOf } from '../social/holdings.mjs';
@@ -76,7 +76,9 @@ export function beginReshape(engine, state, info, tx) {
   const reason = String(rule(engine, 'matter').reason);
   for (const a of info.successorId === null ? [] : accountsOf(engine, state, info.successorId)) {
     if (a.balance === 0n || physicalItemOf(engine, a.resource) === null || lotSpot(engine, state, a.account) !== null) continue;
-    post(engine, state, { legs: [{ account: a.account, delta: -a.balance }, { account: a.account, delta: a.balance, lot: { splitFrom: a.key, spot } }], reason, refs: { holder: info.id } }, tx);
+    // 遗物落地：那一处已有残骸名下同种的堆（死者生前放在这儿的）即并进去，不并列成两堆（账本的唯一入账点）；没有就在原批次上写落点。
+    const down = lotFor(engine, state, { holder: info.successorId, resource: a.resource, purpose: a.purpose, spot, from: a.account, whole: true }, tx);
+    post(engine, state, { legs: [{ account: a.account, delta: -a.balance }, { account: down.account, delta: a.balance, lot: { splitFrom: a.key, spot: down.spot } }], reason, refs: { holder: info.id } }, tx);
   }
   if (!holdsCore(engine, state, info.id)) return;
   const mass = bodyView(engine, state, info.id).massKg;

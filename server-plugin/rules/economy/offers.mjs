@@ -20,7 +20,7 @@ import { ruleValue } from '../load/registry.mjs';
 import { controlledByPlayer } from '../social/control.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { registerTerminationCleanup, registerAwayHandler } from '../lifecycle/terminate.mjs';
-import { LEDGER, accountsOf, parseAccount, isSpendable, openAccount, lotSpot, vocabEntry, FAM, requireTradable, carriedBulk, qtyOf, readQty, factQty } from './ledger.mjs';
+import { LEDGER, accountsOf, parseAccount, isSpendable, isPiece, lotFor, lotSpot, vocabEntry, FAM, requireTradable, carriedNow, qtyOf, readQty, factQty } from './ledger.mjs';
 import { zoneAt } from '../place/zone.mjs';
 import { bilateralTrade, tradeWindow, whereOf, requireCommandable, receivingAccount, onTheRoad, requireHandOver, requireLooseLot } from './trade.mjs';
 
@@ -419,9 +419,20 @@ export function cancelOffer(engine, state, args, tx) {
 /** 挂单人此刻是不是还在挂单处（交割、续期、还价与比价读口 social/observer.mjs#priceBeliefs 同用这一处判）。 @param {OfferEngine} engine @param {object} state @param {Offer} o */
 export const makerPresent = (engine, state, o) => (whereOf(engine, state, o.maker)?.[0] ?? null) === o.place;
 
+/**
+ * 这张单的出物此刻从哪一户交（只读）：单上记的账户串不改，用时解析（ledger.mjs#carriedNow）——散货只认（挂单人、资源、用途），实际账户是他此刻随身的那一户；
+ * 挂单后合堆、放下又拿起换了户，单子照样交得了；货全放下了随身没有，照样交不出。交割、续期、应单前预判与居民对账（trade-mind.mjs）同用这一处。
+ * @param {OfferEngine} engine @param {object} state @param {Offer} o @returns {string}
+ */
+export const giveLot = (engine, state, o) => carriedNow(engine, state, o.give.account);
+
+/** 这张单的收货此刻进挂单人的哪一户（只读，同 giveLot 的解析；写入期交割另问唯一入账点）。 @param {OfferEngine} engine @param {object} state @param {Offer} o @returns {string} */
+export const wantLot = (engine, state, o) => carriedNow(engine, state, o.want.toAccount);
+
 /** 挂单人的出物账户余额是不是仍够这张单。 @param {OfferEngine} engine @param {object} state @param {Offer} o */
 const makerHolds = (engine, state, o) => {
-  const held = accountsOf(engine, state, o.maker).find((e) => e.account === o.give.account);
+  const give = giveLot(engine, state, o);
+  const held = accountsOf(engine, state, o.maker).find((e) => e.account === give);
   return held !== undefined && held.balance >= o.give.qty;
 };
 
@@ -437,7 +448,7 @@ export function deliverable(engine, state, o) {
 /** requireHandOver 的是非问法（只把「现在交不了手」答成 false，别的错照抛）。 @param {OfferEngine} engine @param {object} state @param {Offer} o @returns {boolean} */
 function handsOver(engine, state, o) {
   try {
-    requireHandOver(engine, state, o.give.account, o.give.qty);
+    requireHandOver(engine, state, giveLot(engine, state, o), o.give.qty);
     return true;
   } catch (e) {
     if (e instanceof KernelError && e.code === 'E-ACT-PRECONDITION') return false;
@@ -457,8 +468,8 @@ export function renewOffer(engine, state, args, tx) {
   const expires = args.expiresAtMinute;
   if (o.expiresAtMinute === null || !Number.isSafeInteger(expires) || Number(expires) <= o.expiresAtMinute) throw param('renewOffer: expiresAtMinute must be an integer minute after the current expiry');
   if (!makerPresent(engine, state, o)) throw refuse(`renewOffer: ${o.maker} has left ${o.place}`);
-  if (!makerHolds(engine, state, o)) throw refuse(`renewOffer: ${o.give.account} does not hold ${o.give.qty}`);
-  requireHandOver(engine, state, o.give.account, o.give.qty);
+  if (!makerHolds(engine, state, o)) throw refuse(`renewOffer: ${giveLot(engine, state, o)} does not hold ${o.give.qty}`);
+  requireHandOver(engine, state, giveLot(engine, state, o), o.give.qty);
   const done = { ...o, expiresAtMinute: Number(expires) };
   writeBook(engine, state, bookOf(engine, state), done, tx);
   return done;
@@ -477,10 +488,12 @@ export function acceptOffer(engine, state, args, tx) {
   const taker = parseAccount(engine, fromText).holder;
   if (o.counterparty !== null && taker !== o.counterparty) throw refuse(`acceptOffer: ${o.id} is directed at ${o.counterparty}, not ${taker}`);
   // 通用撮合只核持有、余额、同处与在途；卖不卖、留不留够由挂单人自己的决策层管（trade-mind.mjs）。
-  // 挂单方的收货账户若已放到别处，改收进随身的那一户。
-  const wantTo = lotSpot(engine, state, o.want.toAccount) === null ? o.want.toAccount : receivingAccount(engine, state, fromText, o.maker, tx);
+  // 单上的两个账户串用时解析：出物从挂单方此刻随身的那一户交（giveLot）；收货照单上记的用途进他随身的那一批（唯一入账点；逐件物的键就是那一件）。
+  const give = giveLot(engine, state, o);
+  const want = parseAccount(engine, o.want.toAccount);
+  const wantTo = isPiece(engine, o.want.toAccount) ? o.want.toAccount : lotFor(engine, state, { holder: o.maker, resource: want.resource, purpose: want.purpose, spot: null, into: wantLot(engine, state, o) }, tx).account;
   const record = bilateralTrade(engine, state, { legs: [
-    { from: o.give.account, to: receivingAccount(engine, state, o.give.account, taker, tx), qty: o.give.qty },
+    { from: give, to: receivingAccount(engine, state, give, taker, tx), qty: o.give.qty },
     { from: fromText, to: wantTo, qty: o.want.qty },
   ] }, tx);
   if (o.place !== null && record.place !== o.place) throw refuse(`acceptOffer: ${o.id} was posted at ${o.place}, the parties now meet at ${record.place}`);
@@ -547,13 +560,10 @@ export function payingAccount(engine, state, taker, o) {
 }
 
 /**
- * 挂单方收 wantResource 的账户（写入期）：名下同资源、可支配、随身（没放下）、不是单件实例的第一个账户；没有即按出物账户的用途开一个零余额新批次。
- * @param {OfferEngine} engine @param {object} state @param {string} fromText @param {string} resource @param {unknown} tx @returns {string}
+ * holder 收 resource 的随身那一户（写入期；挂单、还价写明收货户时用，玩家写者与居民 trade-mind.mjs 同用这一处）。只问账本的唯一入账点，不自己挑户、开户。
+ * @param {OfferEngine} engine @param {object} state @param {string} holder @param {string} resource @param {string} purpose @param {unknown} tx @returns {string}
  */
-function wantAccount(engine, state, fromText, resource, tx) {
-  const give = parseAccount(engine, fromText);
-  return carriedBulk(engine, state, give.holder, resource, give.purpose) ?? openAccount(engine, state, give.holder, { kind: resource }, give.purpose, tx);
-}
+export const intoHand = (engine, state, holder, resource, purpose, tx) => lotFor(engine, state, { holder, resource, purpose, spot: null }, tx).account;
 
 /**
  * 应单方那一腿此刻付不付得出（写者层，给玩家可读的拒因）：放下了的货不能当面交出；余额不够即「数量不够」并带实有与所需。
@@ -586,13 +596,15 @@ export function offerWriter(engine, state, effect) {
       if (byResource) vocabEntry(engine, FAM.resource, effect.wantResource);
     }, (tx) => {
       const { wantResource, ...rest } = effect;
-      postOffer(engine, state, byResource ? { ...rest, wantTo: wantAccount(engine, state, String(effect.from), String(wantResource), tx) } : rest, tx);
+      const give = parseAccount(engine, String(effect.from));
+      postOffer(engine, state, byResource ? { ...rest, wantTo: intoHand(engine, state, give.holder, String(wantResource), give.purpose, tx) } : rest, tx);
     });
   }
   if (effect.op === 'offer.counter') {
     // 还价：本人拿 from 出 qty 件，要被回的那张单交出的那种货 wantQty 件；收货账户同 offer.post 的 wantResource（本人已有随身同资源账户或开新批次）。
     return guarded(() => { requireCommandable(engine, state, String(effect.from)); offerOf(engine, state, effect.offer); }, (tx) => {
-      const wantTo = wantAccount(engine, state, String(effect.from), offerOf(engine, state, effect.offer).give.resource, tx);
+      const give = parseAccount(engine, String(effect.from));
+      const wantTo = intoHand(engine, state, give.holder, offerOf(engine, state, effect.offer).give.resource, give.purpose, tx);
       counterOffer(engine, state, { offer: effect.offer, from: effect.from, qty: effect.qty, wantTo, wantQty: effect.wantQty }, tx);
     });
   }

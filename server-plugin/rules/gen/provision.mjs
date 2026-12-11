@@ -16,7 +16,7 @@ import { idStem } from '../lifecycle/terminate.mjs';
 import { supplyOfSpecies } from '../body/edible.mjs';
 import { ratesOf, ratesCeilingOf } from '../body/metabolism.mjs';
 import { bodyOf } from '../body/body.mjs';
-import { LEDGER, openAccount, parseAccount, physicalItemOf, post, vocabEntry } from '../economy/ledger.mjs';
+import { LEDGER, lotFor, openAccount, parseAccount, physicalItemOf, post, vocabEntry } from '../economy/ledger.mjs';
 import { outfitPlan, outfitRule, resourceOfItem, genesisLot, startingInstance } from '../social/outfit.mjs';
 import { claimShare, grantFromShare } from '../economy/unmaterialized-pool.mjs';
 
@@ -121,11 +121,15 @@ export function provisionHome(engine, state, { holder, members, spot, withKit },
   // 客观算出 0 件（如不进食的物种、零代谢）即这一项本就没有东西可发：不开户、不估值、不向账本提交 0 数量（与 provisionCeiling 只存正数同口径）。
   const give = (/** @type {string} */ resource, /** @type {string | undefined} */ key, /** @type {string} */ item, /** @type {number} */ n) => {
     if (n <= 0) return;
-    const account = openAccount(engine, state, holder, key === undefined ? { kind: resource } : { kind: resource, key }, String(o.purpose), tx);
+    // 逐件物一件一户（键即那一件）；散货记进住处这一处的那一批（账本的唯一入账点，按要落的这一格问：不与随身的货混堆，现成的空户先用）。
+    const landing = key === undefined ? lotFor(engine, state, { holder, resource, purpose: String(o.purpose), spot }, tx) : { account: openAccount(engine, state, holder, { kind: resource, key }, String(o.purpose), tx), spot };
     const { attrs } = genesisLot(engine, state, String(o.costPurpose), item, n);
-    grantFromShare(engine, state, share, { account, resource, qty: n, lot: { attrs }, source: o.source, reason: String(o.reason), refs: { holder } }, tx);
-    places.push({ account, delta: -n }, { account, delta: n, lot: { splitFrom: parseAccount(engine, account).key, spot } });
+    grantFromShare(engine, state, share, { account: landing.account, resource, qty: n, lot: { attrs }, source: o.source, reason: String(o.reason), refs: { holder } }, tx);
+    places.push({ account: landing.account, delta: -n }, { account: landing.account, delta: n, lot: { splitFrom: parseAccount(engine, landing.account).key, spot: landing.spot } });
   };
+  /** 资源 → {item, n}：同一资源（散装器具、按天备的与成员开局手上的）一户只开一笔。 @type {Map<string, {item: string, n: number}>} */
+  const stores = new Map();
+  const store = (/** @type {string} */ resource, /** @type {string} */ item, /** @type {number} */ n) => stores.set(resource, { item, n: n + (stores.get(resource)?.n ?? 0) });
   if (withKit) {
     const plan = outfitPlan(engine, kit.items);
     const stem = idStem(engine, kindOfEntity(engine, state, holder), holder);
@@ -134,13 +138,10 @@ export function provisionHome(engine, state, { holder, members, spot, withKit },
       give(resourceOfItem(engine, x.item), `${lotPrefix}${id}`, id, 1);
       ageStartingPiece(engine, state, { instance: id, item: x.item, draw: (min) => Number(drawByKey('provision', 'worn_durability', engine, ...genesisKey(engine, state, id), { dist: 'uniform', min, max: 1 })) }, tx);
     }
-    for (const b of plan.bulk) give(resourceOfItem(engine, b.item), undefined, b.item, b.n);
+    for (const b of plan.bulk) store(resourceOfItem(engine, b.item), b.item, b.n);
   }
   const home = dimOrNull(engine, state, kindOfEntity(engine, state, members[0]), members[0], 'homePlace')?.value;
   const days = withKit ? stapleDaysOf(engine, state, typeof home === 'string' ? home : null, kit.days) : kit.days;
-  /** 资源 → {item, n}：同一资源（按天备的与成员开局手上的）一户只开一笔。 @type {Map<string, {item: string, n: number}>} */
-  const stores = new Map();
-  const store = (/** @type {string} */ resource, /** @type {string} */ item, /** @type {number} */ n) => stores.set(resource, { item, n: n + (stores.get(resource)?.n ?? 0) });
   store(resourceOfItem(engine, kit.staple), kit.staple, stapleCount(engine, state, members, kit.staple, days));
   for (const p of kit.pantry) {
     // 按户错峰：天数在 [daysMin, days] 均匀抽，件数按上界件数折算、向上取整（不超过 provisionCeiling 预存的）。

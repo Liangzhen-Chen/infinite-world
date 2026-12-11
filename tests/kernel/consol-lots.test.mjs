@@ -1,0 +1,232 @@
+// 收口二：唯一资源入账与合堆（ledger.mjs#lotFor；李白 12-11 裁定）。不变量二：同持有人、同种、同用途、同落点（随身，或同一地点）的散货恒为一批。
+// 真实开局、真实写者，不 mock、不改世界数据；玩家一侧只经正式原语提案与菜单动作，居民一侧经他们自己用的规则入口（应单 acceptOffer、到家安顿 putAway）。
+// 手算前提（数据行）：一件水 1 g；一件木头 2 kg，拾柴 0.5 kg/分钟（4 分钟恰 1 件）；一次取用带 maxQty 即恰取这么多件。
+// 每条配一个故意改坏的补丁（卡档案 consol2-breaks/），改坏后对应用例必须变红。
+import test, { after } from 'node:test';
+import assert from 'node:assert/strict';
+import { saveSlot, loadSlot, replay_apply } from '../../server-plugin/index.mjs';
+import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
+import { awake } from '../../server-plugin/rules/body/action-capacity.mjs';
+import { lotSpot, openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
+import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
+import { acceptOffer } from '../../server-plugin/rules/economy/offers.mjs';
+import { householdOf } from '../../server-plugin/rules/economy/surplus.mjs';
+import { putAway } from '../../server-plugin/rules/place/stow.mjs';
+import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
+import { openWorld, rowsOf } from '../support/alive1-world.mjs';
+import { accountsOf } from '../support/ledger-num.mjs';
+import { splitLots } from '../support/lot-invariant.mjs';
+import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
+
+const ROOTS = [];
+after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });
+const open = async (tag) => { const dir = testTempRoot(tag); ROOTS.push(dir); return { dir, ...(await openWorld(dir)) }; };
+
+const WELL = 'bld_well_bs';
+const TOWN = 'loc_bs';
+const WATER = 'res_water';
+const WOOD = 'res_wood';
+const OATS = 'res_oats';
+const COIN = 'res_coin_civic';
+const VESSELS = ['res_cooking_pot', 'res_clay_pot'];
+const PUT = 'stowdir_put';
+const PICK = 'stowdir_pick';
+
+const ok = (r) => assert.equal(r.ok, true, JSON.stringify(r, (_k, v) => (typeof v === 'bigint' ? String(v) : v)));
+const tx = (g, f) => { const r = runTransaction(g.engine, g.state, f); assert.equal(r.ok, true, JSON.stringify(r.code)); };
+const take = (g, who, place, stock, method, effortMinutes, more = {}) => g.submitProposal({ effects: [{ op: 'take', actor: who, place, stock, method, effortMinutes, ...more }] });
+/** 在井上打恰 maxQty 件水（10 kg/分钟，一分钟远多于这几件）。 */
+const draw = (g, who, maxQty) => take(g, who, WELL, 'mat_water', 'hmethod_draw_liquid', 1, { maxQty });
+/** 在镇地面拾 4 分钟柴：0.5 kg/分钟 × 4 ÷ 2 kg = 1 件。 */
+const gather = (g, who) => take(g, who, TOWN, 'mat_oak', 'hmethod_gather_wood', 4);
+const stow = (g, who, account, qty, direction) => g.submitProposal({ effects: [{ op: 'stow', actor: who, account, qty, direction }] });
+const drink = (g, who, account, qty) => g.submitProposal({ effects: [{ op: 'ingest', actor: who, account, qty }] });
+/** 某人这种货有余额的批次（按账户串序）：账户串、件数、是不是放下了。 */
+const lots = (g, holder, resource) => accountsOf(g.engine, g.state, holder).filter((a) => a.resource === resource && a.balance > 0)
+  .map((a) => ({ account: a.account, balance: a.balance, placed: lotSpot(g.engine, g.state, a.account) !== null }));
+/** 各批的样子：「carried:件数」或「placed:件数」，排好序。 */
+const shape = (g, holder, resource) => lots(g, holder, resource).map((a) => `${a.placed ? 'placed' : 'carried'}:${a.balance}`).sort();
+const sum = (g, holder, resource) => lots(g, holder, resource).reduce((n, a) => n + a.balance, 0);
+const carriedSum = (g, holder, resource) => lots(g, holder, resource).filter((a) => !a.placed).reduce((n, a) => n + a.balance, 0);
+/** 造前提：以开局来源多给一批货（账本唯一写入口，第 0 日窗口内；与各测试的 grant 同一写法）。 */
+function grant(g, who, resource, qty) {
+  let account = '';
+  tx(g, (t) => {
+    account = openAccount(g.engine, g.state, who, { kind: resource }, 'purpose_general', t);
+    post(g.engine, g.state, { legs: [{ source: 'src_genesis', resource, qty }, { account, delta: qty }], reason: 'verb_grant' }, t);
+  });
+  return account;
+}
+/** 找一个此刻随身带着铜钱、不在走路的居民，用正式 move 原语请到 place，返回 {id, pay（他随身那批铜钱）}。 */
+function buyerAt(g, residents, place) {
+  const id = residents.find((r) => placeOf(g.engine, g.state, r) !== null && carriedSum(g, r, COIN) >= 1 && (g.state.activities?.[r]?.effects ?? []).every((e) => e.op !== 'walk'));
+  assert.ok(id, '前提：有随身带着铜钱、不在路上的居民');
+  ok(g.submitProposal({ effects: [{ op: 'move', subject: id, to: place }] }));
+  return { id, pay: lots(g, id, COIN).find((a) => !a.placed).account };
+}
+
+test('1. 分两次打水、分两次拾柴：身上各只一批、界面只列一行；整批挂出去，一张单就成交', async () => {
+  const { g, who, residents } = await open('consol-take-');
+  for (const maxQty of [300, 200]) ok(draw(g, who, maxQty));
+  assert.deepEqual(shape(g, who, WATER), ['carried:500'], '两次打的水并在随身一批');
+  for (let i = 0; i < 2; i += 1) ok(gather(g, who));
+  assert.deepEqual(shape(g, who, WOOD), ['carried:2'], '两次拾的柴并在随身一批');
+  assert.deepEqual(g.menu(who).self.carried.filter((x) => x.resource === WOOD).map((x) => x.balance), ['2'], '身上这一样只列一行');
+  // 整批 2 件挂卖换 1 枚铜钱：从身上这一批挂得出整单（碎成两批各 1 件就挂不出 2 件）。
+  const coins = sum(g, who, COIN);
+  ok(g.submitProposal({ effects: [{ op: 'offer.post', from: lots(g, who, WOOD)[0].account, qty: 2, wantResource: COIN, wantQty: 1 }] }));
+  const offer = g.state.tradeOffers.offers.find((o) => o.maker === who);
+  assert.deepEqual([offer.give.resource, offer.give.qty, offer.want.resource, offer.want.qty], [WOOD, '2', COIN, '1']);
+  const buyer = buyerAt(g, residents, placeOf(g.engine, g.state, who));
+  const before = [sum(g, buyer.id, WOOD), sum(g, buyer.id, COIN)];
+  tx(g, (t) => acceptOffer(g.engine, g.state, { offer: offer.id, from: buyer.pay }, t));
+  assert.deepEqual([sum(g, who, WOOD), sum(g, who, COIN), sum(g, buyer.id, WOOD), sum(g, buyer.id, COIN)], [0, coins + 1, before[0] + 2, before[1] - 1]);
+  assert.deepEqual(shape(g, who, COIN), [`carried:${coins + 1}`], '收来的钱并进随身那一批');
+  assert.deepEqual(splitLots(g.engine, g.state, [who, buyer.id]), []);
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+});
+
+test('2. 放下一堆再取同样的货：放下的那堆不并进身上；放回同一处并进原来那堆，落点不变；拿起一部分再放回还是那一堆', async () => {
+  const { g, who } = await open('consol-put-');
+  for (let i = 0; i < 2; i += 1) ok(gather(g, who));
+  const [first] = lots(g, who, WOOD);
+  ok(stow(g, who, first.account, 2, PUT));
+  const spot = lotSpot(g.engine, g.state, first.account);
+  assert.notEqual(spot, null, '整批放下：原批次写上落点');
+  ok(gather(g, who));
+  assert.deepEqual(shape(g, who, WOOD), ['carried:1', 'placed:2'], '放下的那堆不被并进身上，新拾的另是随身一批');
+  ok(stow(g, who, lots(g, who, WOOD).find((a) => !a.placed).account, 1, PUT));
+  assert.deepEqual(lots(g, who, WOOD), [{ account: first.account, balance: 3, placed: true }], '放回同一处：并进原来那堆');
+  assert.deepEqual(lotSpot(g.engine, g.state, first.account), spot, '落点不变');
+  ok(stow(g, who, first.account, 1, PICK));
+  assert.deepEqual(shape(g, who, WOOD), ['carried:1', 'placed:2']);
+  ok(stow(g, who, lots(g, who, WOOD).find((a) => !a.placed).account, 1, PUT));
+  assert.deepEqual(lots(g, who, WOOD), [{ account: first.account, balance: 3, placed: true }], '拿起一件再放回，还是那一堆');
+  assert.deepEqual(lotSpot(g.engine, g.state, first.account), spot);
+  assert.deepEqual(splitLots(g.engine, g.state, [who]), []);
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+});
+
+test('3. 喝到见底：身上 5 件、脚下罐里 10 件，一口 12 件喝得成（先喝身上的、不够再喝脚下的）；合计不够即拒；剩下 3 件一口喝干', async () => {
+  const { g, who } = await open('consol-drink-');
+  const vessels = () => accountsOf(g.engine, g.state, who).filter((a) => VESSELS.includes(a.resource) && a.balance > 0);
+  const placedVessels = () => vessels().filter((a) => lotSpot(g.engine, g.state, a.account) !== null);
+  // 前提全用正式动作造：三只空容器放在落脚处，拿一只去打 10 件水，连水放回地上。
+  for (const v of vessels()) ok(stow(g, who, v.account, 1, PUT));
+  const [vessel] = placedVessels();
+  ok(stow(g, who, vessel.account, 1, PICK));
+  ok(draw(g, who, 10));
+  ok(stow(g, who, vessel.account, 1, PUT));
+  assert.deepEqual(shape(g, who, WATER), ['placed:10'], '水跟着容器放在脚下');
+  // 再拿起一只空的（地上的水盛在哪只里由装载规则定：拿起来带着水的就放回去，换一只）。
+  const empty = placedVessels().find((v) => {
+    ok(stow(g, who, v.account, 1, PICK));
+    if (carriedSum(g, who, WATER) === 0) return true;
+    ok(stow(g, who, v.account, 1, PUT));
+    return false;
+  });
+  assert.ok(empty, '前提：地上有一只没盛水的容器');
+  ok(draw(g, who, 5));
+  assert.deepEqual(shape(g, who, WATER), ['carried:5', 'placed:10'], '前提：身上 5 件、脚下 10 件');
+  const mine = lots(g, who, WATER).find((a) => !a.placed).account;
+  // 16 件：身上加脚下只有 15 件，拒。
+  const short = drink(g, who, mine, 16);
+  assert.deepEqual([short.ok, short.code], [false, 'E-ACT-PRECONDITION']);
+  assert.deepEqual(shape(g, who, WATER), ['carried:5', 'placed:10'], '被拒时一件不动');
+  // 12 件：身上的 5 件喝完，再喝脚下的 7 件。
+  ok(drink(g, who, mine, 12));
+  assert.deepEqual(shape(g, who, WATER), ['placed:3']);
+  // 点的还是身上那一批（已见底）：脚下还有 3 件，照样喝得成，喝干。
+  ok(drink(g, who, mine, 3));
+  assert.deepEqual(shape(g, who, WATER), []);
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+});
+
+test('4. 存档读档之后：堆数不变、各堆件数与落点不变、守恒；saveDigest 逐字节一致', async () => {
+  const { g, who, dir } = await open('consol-save-');
+  for (let i = 0; i < 2; i += 1) ok(gather(g, who));
+  ok(stow(g, who, lots(g, who, WOOD)[0].account, 2, PUT));
+  ok(gather(g, who));
+  ok(stow(g, who, lots(g, who, WOOD).find((a) => !a.placed).account, 1, PUT));
+  for (const maxQty of [300, 200]) ok(draw(g, who, maxQty));
+  // 手算：柴 2 + 1 件并成落脚处一堆；水 300 + 200 件并成随身一批。
+  assert.deepEqual([shape(g, who, WOOD), shape(g, who, WATER)], [['placed:3'], ['carried:500']]);
+  const saved = saveSlot(g);
+  const rep = replay_apply(loadSlot(saved, { saveRoot: dir }));
+  assert.equal(rep.saveDigest, saved.saveDigest);
+  assert.deepEqual([shape(rep, who, WOOD), shape(rep, who, WATER)], [['placed:3'], ['carried:500']], '读档后堆数与件数不变');
+  for (const resource of [WOOD, WATER]) {
+    assert.deepEqual(lots(rep, who, resource), lots(g, who, resource), resource);
+    for (const a of lots(g, who, resource)) assert.deepEqual(lotSpot(rep.engine, rep.state, a.account), lotSpot(g.engine, g.state, a.account), a.account);
+  }
+  assert.deepEqual(splitLots(rep.engine, rep.state, [who]), []);
+  assert.deepEqual(conservationCheck(rep.engine, rep.state), []);
+});
+
+test('5. 挂单之后合堆：挂单的那批整批并进脚下的堆、再全拿起，账户换了，单子照样交割；货全放下时交不出，单子原样留着', async () => {
+  const { g, who, residents } = await open('consol-offer-');
+  ok(gather(g, who));
+  const [floor] = lots(g, who, WOOD);
+  ok(stow(g, who, floor.account, 1, PUT));
+  for (let i = 0; i < 2; i += 1) ok(gather(g, who));
+  const hand = lots(g, who, WOOD).find((a) => !a.placed);
+  assert.deepEqual([hand.balance, hand.account === floor.account], [2, false], '前提：脚下一堆 1 件，随身另一批 2 件');
+  ok(g.submitProposal({ effects: [{ op: 'offer.post', from: hand.account, qty: 2, wantResource: COIN, wantQty: 1 }] }));
+  const offer = g.state.tradeOffers.offers.find((o) => o.maker === who);
+  assert.equal(offer.give.account, hand.account, '单上记的是挂单时随身的那一批');
+  // 挂单的那批整批放下：并进脚下原来那堆，随身一件不剩。
+  ok(stow(g, who, hand.account, 2, PUT));
+  assert.deepEqual(lots(g, who, WOOD), [{ account: floor.account, balance: 3, placed: true }]);
+  const early = buyerAt(g, residents, placeOf(g.engine, g.state, who));
+  const down = runTransaction(g.engine, g.state, (t) => acceptOffer(g.engine, g.state, { offer: offer.id, from: early.pay }, t));
+  assert.equal(down.ok, false, '货全放下了：当面交不出');
+  assert.equal(g.state.tradeOffers.offers.find((o) => o.id === offer.id).status, 'open', '交不出时单子原样留着');
+  // 全拿起：货回到身上，账户已不是单上记的那一户，单子仍可应。
+  ok(stow(g, who, floor.account, 3, PICK));
+  assert.deepEqual(shape(g, who, WOOD), ['carried:3']);
+  assert.notEqual(lots(g, who, WOOD)[0].account, offer.give.account, '前提：货现在记在另一户');
+  // 拿起花了工夫，居民各有各的事：重新请一位此刻有空的到跟前。
+  const buyer = buyerAt(g, residents, placeOf(g.engine, g.state, who));
+  const before = [sum(g, who, COIN), sum(g, buyer.id, WOOD), sum(g, buyer.id, COIN)];
+  tx(g, (t) => acceptOffer(g.engine, g.state, { offer: offer.id, from: buyer.pay }, t));
+  assert.deepEqual([sum(g, who, WOOD), sum(g, who, COIN), sum(g, buyer.id, WOOD), sum(g, buyer.id, COIN)], [1, before[0] + 1, before[1] + 2, before[2] - 1]);
+  assert.equal(g.state.tradeOffers.offers.some((o) => o.id === offer.id), false, '成交后不再是未结的单');
+  assert.deepEqual(splitLots(g.engine, g.state, [who, buyer.id]), []);
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+});
+
+test('6. 归户：居民两次把随身的粮交给家户放在家里，家里这一样还是原来那一堆、落点不变', async () => {
+  const { g, residents } = await open('consol-home-');
+  const houseOf = (r) => householdOf(g.engine, g.state, r).house;
+  const who = residents.find((r) => placeOf(g.engine, g.state, r) !== null && placeOf(g.engine, g.state, r) === rowsOf(g)[r].homePlace && houseOf(r) !== null
+    && awake(g.engine, g.state, r).ok && shape(g, houseOf(r), OATS).length === 1 && lots(g, houseOf(r), OATS)[0].placed);
+  assert.ok(who, '前提：有在自己家里、醒着、家户存粮放在家里一堆的居民');
+  const house = String(houseOf(who));
+  const [heap] = lots(g, house, OATS);
+  const spot = lotSpot(g.engine, g.state, heap.account);
+  for (const qty of [300, 500]) {
+    const account = grant(g, who, OATS, qty);
+    tx(g, (t) => putAway(g.engine, g.state, { actor: who, account, qty: BigInt(qty), owner: house })(t));
+  }
+  assert.deepEqual(lots(g, house, OATS), [{ account: heap.account, balance: heap.balance + 800, placed: true }], '两趟都并进家里原来那堆');
+  assert.deepEqual(lotSpot(g.engine, g.state, heap.account), spot);
+  assert.deepEqual(splitLots(g.engine, g.state, [house]), []);
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+});
+
+test('7. 不变量二：开局即成立；全世界照常过三天，每两小时一个检查点，任何持有人名下都没有分裂成几批的散货；守恒', async () => {
+  const { g, who } = await open('consol-invariant-');
+  assert.deepEqual(splitLots(g.engine, g.state), [], '开局（第 0 日入账之后）');
+  // 化身也照常过日子：打水、拾柴、放下一部分，夹在居民的日常里一起核。
+  ok(draw(g, who, 300));
+  ok(gather(g, who));
+  ok(stow(g, who, lots(g, who, WOOD)[0].account, 1, PUT));
+  ok(gather(g, who));
+  const step = 120;
+  const days = 3;
+  for (let t = 0; t < days * 1440; t += step) {
+    ok(g.advance(step));
+    assert.deepEqual(splitLots(g.engine, g.state), [], `第 ${t + step} 分钟`);
+  }
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+});
