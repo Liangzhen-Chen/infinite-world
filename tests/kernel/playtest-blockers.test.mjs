@@ -241,6 +241,8 @@ async function bootActivity() {
     return pos !== undefined && id !== who && !controlledByPlayer(g.engine, g.state, id) && governorOf(g.engine, g.state, zoneAt(g.engine, g.state, pos))?.org === town;
   });
   assert.ok(actor, '前提：同聚落有居民');
+  // 取用必须到场（李白 12-11 收口三裁定 a）：受测居民先挪到井边（同 alive1-activity 的夹具）。
+  assert.equal(g.submitProposal({ effects: [{ op: 'move', subject: actor, to: WELL }] }).ok, true);
   const r = runTransaction(g.engine, g.state, (tx) => {
     const account = openAccount(g.engine, g.state, actor, { kind: 'res_cooking_pot' }, 'purpose_general', tx);
     post(g.engine, g.state, { legs: [{ source: 'src_genesis', resource: 'res_cooking_pot', qty: 1 }, { account, delta: 1 }], reason: 'verb_grant' }, tx);

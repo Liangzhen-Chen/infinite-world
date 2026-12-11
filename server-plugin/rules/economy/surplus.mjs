@@ -4,7 +4,7 @@
 // 家户存量 = 家户名下放在家里的、加上在世成员各自名下可支配的实物（谁拿在手上都还是这一户的，同户两人不会把同一份算两遍）；
 // 家户要留的量 = 在世成员各自醒着每天涨的严重度之和 × 边际天数。不认任何资源、物品或需要代号。
 // 家里的事只凭本人知道的（G-08，李白 12-07 线 6 裁定 4 拆同户“心灵感应”）：本人自知照现读；家里放着的东西、家人的近况（随身货、饥渴、钱、挂着的单、扑空、缺件），
-//   人在家、家人也在家时当面看得见照现读，否则只凭本人知情库里记着的（上次在家碰面时家人当面说的、离家前看见的；见 householdView、meetAtHome）。不知道的不算。
+//   眼前的照现读（social/observer.mjs#perceive 此处投影：同处的家人、地上放着的自家的货），否则只凭本人知情库里记着的（上次在家碰面时家人当面说的、到场或离开时看见的；见 householdView、meetAtHome）。不知道的不算。
 import { dim, dimOrNull } from '../../kernel/dimensions.mjs';
 import { KernelError } from '../../kernel/errors.mjs';
 import { fixedDivide8, fixedMultiply8, fixedUnits8 } from '../../kernel/det-math.mjs';
@@ -19,11 +19,12 @@ import { stateMemo } from '../../kernel/memo.mjs';
 import { minuteMemo } from '../time_env/calendar.mjs';
 import { HOLDING_INPUTS } from '../social/holdings.mjs';
 import { placeOf } from '../place/zone.mjs';
-import { LEDGER, accountInputs, accountsOf, isMedium, isSpendable, lotSpot, physicalItemOf, minQty, readQty } from './ledger.mjs';
+import { LEDGER, accountsOf, isMedium, isSpendable, lotSpot, physicalItemOf, minQty, readQty } from './ledger.mjs';
 import { canonical, kindOfEntity, matchPaths } from '../../kernel/storage.mjs';
 import { liveIndex } from './offers.mjs';
 import { atOwnHome } from '../place/reach.mjs';
-import { ASPECT, TALK, VIA, learn, mayKnow, recall, recallAll, tell, textsOf, witness } from '../social/knowing.mjs';
+import { ASPECT, TALK, VIA, learn, mayKnow, recall, recallAll, tell, textsOf } from '../social/knowing.mjs';
+import { goodsInputs, goodsKnown, perceive } from '../social/observer.mjs';
 
 /** @typedef {import('./trade-mind.mjs').TradeMindEngine} SurplusEngine */
 /** @typedef {import('../status/need.mjs').NeedCourse} Course */
@@ -148,8 +149,15 @@ export function reportedCourses(engine, r) {
   });
 }
 
-/** 本人与 m 此刻是不是都在自己家里（同一处住处）。 @param {SurplusEngine} engine @param {object} state @param {string} id @param {string} m */
-const bothHome = (engine, state, id, m) => atOwnHome(engine, state, id) && atOwnHome(engine, state, m) && placeOf(engine, state, id) === placeOf(engine, state, m);
+/**
+ * 此刻与本人同在家里的家人：本人在自己住处，眼前同处的人（social/observer.mjs#perceive）里，这一处也是其住处的那几位。不在家即空。
+ * @param {SurplusEngine} engine @param {object} state @param {string} id @param {readonly string[]} members @param {number} at @returns {string[]}
+ */
+function kinAtHome(engine, state, id, members, at) {
+  if (!atOwnHome(engine, state, id)) return [];
+  const here = perceive(engine, state, id, at)?.people ?? [];
+  return members.filter((m) => m !== id && here.includes(m) && atOwnHome(engine, state, m));
+}
 
 /**
  * 本人此刻知道的这一户（见文件头）：家户、在世成员、各家人的近况（同在家照现读 selfReport，否则本人记得的家人自述，不知道为 null）、
@@ -162,7 +170,7 @@ export function householdView(engine, state, id, at) {
   return minuteMemo(engine, state, [VIEW_MEMO, id], at, (also) => {
     const { house, members } = householdOf(engine, state, id);
     for (const m of members) also([CREATED, m]);
-    if (house !== null) for (const path of accountInputs(house)) also(path);
+    if (house !== null) for (const path of goodsInputs(engine, house)) also(path);
     return buildView(engine, state, id, at);
   }, [...HOLDING_INPUTS, [KNOWING, id]]);
 }
@@ -170,23 +178,21 @@ const CREATED = 'created';
 const KNOWING = 'knowing';
 
 /**
- * 本人知道的家里放着的东西（资源 → 件数串）：人在家照现看，否则是离家前看见的、家人在家碰面时说的（知情库 goods 面）；没有家户或不知道为 null。
+ * 本人知道的自家放着的东西（资源 → 件数串）：眼前的照现看，别处是到场或离开时看见的、家人在家碰面时说的（social/observer.mjs#goodsKnown）；没有家户或不知道为 null。
  * @param {SurplusEngine} engine @param {object} state @param {string} id @param {number} at @returns {Record<string, string> | null}
  */
 export function homeGoods(engine, state, id, at) {
   const { house } = householdOf(engine, state, id);
-  if (house === null) return null;
-  if (atOwnHome(engine, state, id)) return holdingsText(engine, state, house);
-  const f = recall(engine, state, id, house, ASPECT.goods, at);
-  return f === null ? null : textsOf(f.v);
+  return house === null ? null : goodsKnown(engine, state, id, house, at);
 }
 const VIEW_MEMO = 'rules/economy/surplus.mjs#householdView';
 
 /** householdView 的取值（不缓存）。 @param {SurplusEngine} engine @param {object} state @param {string} id @param {number} at */
 function buildView(engine, state, id, at) {
   const { house, members } = householdOf(engine, state, id);
+  const near = kinAtHome(engine, state, id, members, at);
   const kin = members.filter((m) => m !== id).map((m) => {
-    if (bothHome(engine, state, id, m)) return { id: m, report: liveReport(engine, state, m, at) };
+    if (near.includes(m)) return { id: m, report: liveReport(engine, state, m, at) };
     const f = recall(engine, state, id, m, ASPECT.self, at);
     return { id: m, report: f === null ? null : reportOf(f.v) };
   });
@@ -194,19 +200,18 @@ function buildView(engine, state, id, at) {
 }
 
 /**
- * 在家碰面（李白 12-07 裁定 2）：who 此刻在自己住处时，看见家里放着的东西，并与此刻也在家的每位家人当面说话。
+ * 在家碰面（李白 12-07 裁定 2）：who 此刻在自己住处时，与此刻也在家的每位家人当面说话（家里放着的东西由到场、离场时看的那一眼记下，social/observer.mjs#observe）。
  * 人到家（落位通知，parting 为假）：把各自记得的见闻原样转给对方（knowing.mjs#tell，TALK.kin）；离家前（决策层出门那一刻，parting 为真）：互相说自己此刻的近况（selfReport，记作对方转述）。
  * 同在家时家人的近况当面看得见（householdView 现读），所以近况只在分开那一刻记下：离家的人记着家里人，家里人记着离家的人。
  * @param {SurplusEngine} engine @param {object} state @param {string} who @param {number} at @param {boolean} parting @param {unknown} tx
  */
 export function meetAtHome(engine, state, who, at, parting, tx) {
   if (!mayKnow(engine, state, who) || !atOwnHome(engine, state, who)) return;
-  const { house, members } = householdOf(engine, state, who);
-  if (house !== null) witness(engine, state, who, house, ASPECT.goods, holdingsText(engine, state, house), at, VIA.saw, true, tx);
+  const { members } = householdOf(engine, state, who);
   /** @type {Record<string, unknown> | undefined} 本人的近况，碰见第一位家人时才现读、只读一次 */
   let mine;
-  for (const m of members) {
-    if (m === who || !mayKnow(engine, state, m) || !bothHome(engine, state, who, m)) continue;
+  for (const m of kinAtHome(engine, state, who, members, at)) {
+    if (!mayKnow(engine, state, m)) continue;
     if (parting) {
       hear(engine, state, who, m, selfReport(engine, state, m, at), at, tx);
       hear(engine, state, m, who, mine ??= selfReport(engine, state, who, at), at, tx);

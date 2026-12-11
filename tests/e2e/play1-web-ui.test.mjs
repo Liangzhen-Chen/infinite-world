@@ -70,6 +70,11 @@ test('PLAY-1：环境读数、拒绝原因、填写保留、无名持有计数�
   let v = await view();
   assert.equal((await submit(v.menu[0].act)).result, 'ok');
 
+  // 取用必须到场（李白 12-11 收口三裁定 a）：先在页面上走到井边（移动卡的目的地下拉选水井）。
+  v = await view();
+  const walk = v.menu.find((/** @type {any} */ a) => a.act === 'act_walk');
+  await formOf(walk.act).locator('select[data-code="place"]').selectOption(String(walk.slots.place.indexOf('bld_well_bs')));
+  assert.equal((await submit(walk.act)).result, 'ok');
   // 取用类动作：view 里槽位最多的那张卡；投入一小时应能取到。
   v = await view();
   const draw = [...v.menu].sort((a, b) => Object.keys(b.slots).length - Object.keys(a.slots).length)[0];

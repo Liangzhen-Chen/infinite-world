@@ -31,7 +31,7 @@ export const ASPECT = Object.freeze({
   stock: 'stock',
   /** 一处别人挂着的买卖：{bids: 资源 → 件数串, asks: 资源 → 件数串}（主体 = 地点） */
   market: 'market',
-  /** 家户放在家里的东西：资源 → 件数串（主体 = 家户） */
+  /** 一个持有人放在这一处的货（面名 goods.<持有人>，keyedAspect；主体 = 地点）：资源 → 用途 → 件数串；空表即亲见那里已经没有了。只记本人与本户的（social/observer.mjs#observe；李白 12-11 收口三裁定 b） */
   goods: 'goods',
   /** 家人的自述（主体 = 那位家人；内容见 economy/surplus.mjs#selfReport） */
   self: 'self',
@@ -47,10 +47,17 @@ export const ASPECT = Object.freeze({
   haggle: 'haggle',
 });
 
+/** 带键的面名：面名.键（一处某个持有人的货 goods.<持有人>、一笔成交 trade.<序号>）。 @param {string} aspect @param {string | number} key @returns {string} */
+export const keyedAspect = (aspect, key) => `${aspect}${KEY_SEP}${key}`;
+const KEY_SEP = '.';
+
+/** 面名属于哪一面（带键的取键之前的那一段）。转述按它认（TALK 里列的是面，不是逐个带键的面名）。 @param {string} aspect @returns {string} */
+const aspectOf = (aspect) => aspect.split(KEY_SEP)[0];
+
 /** 一处的 market 面是不是空的（没有别人挂着的求购，也没有卖单）。观察与转述同用这一处判。 @param {unknown} v @returns {boolean} */
 export const quietMarket = (v) => Object.keys(Object(Object(v).bids)).length === 0 && Object.keys(Object(Object(v).asks)).length === 0;
 
-/** 当面说话时转哪些面（李白 12-07 裁定 2：同住家人在家碰面、当面成交的双方）：家人之间连家里与家人近况一起说；成交双方只说各处的客观见闻。 */
+/** 当面说话时转哪些面（李白 12-07 裁定 2：同住家人在家碰面、当面成交的双方）：家人之间连各处放着的货（goods.<持有人>）与家人近况一起说；成交双方只说各处的客观见闻。 */
 export const TALK = Object.freeze({
   kin: Object.freeze(new Set([ASPECT.stock, ASPECT.market, ASPECT.goods, ASPECT.self])),
   trade: Object.freeze(new Set([ASPECT.stock, ASPECT.market])),
@@ -181,14 +188,14 @@ export function witness(engine, state, who, subject, aspect, v, at, via, encount
 }
 
 /**
- * 当面转述（原样，见文件头简化 ①）：from 记得的、aspects 里列出的面，听者没有、已忘或记着的事实时刻更早的，照说话人的内容与事实时刻记给听者（via told，n 归 0）。
+ * 当面转述（原样，见文件头简化 ①）：from 记得的、aspects 里列出的面（带键的面名按所属的面认，aspectOf），听者没有、已忘或记着的事实时刻更早的，照说话人的内容与事实时刻记给听者（via told，n 归 0）。
  * 关于听者自己的不转（本人自知）。返回转了几条。
  * @param {KnowingEngine} engine @param {object} state @param {string} from @param {string} to @param {number} at @param {ReadonlySet<string>} aspects @param {unknown} tx @returns {number}
  */
 export function tell(engine, state, from, to, at, aspects, tx) {
   let n = 0;
   for (const { subject, aspect, fact } of recallEvery(engine, state, from, at)) {
-    if (!aspects.has(aspect) || subject === to) continue;
+    if (!aspects.has(aspectOf(aspect)) || subject === to) continue;
     const had = recall(engine, state, to, subject, aspect, at);
     if (had !== null && had.at >= fact.at) continue;
     /** @type {Fact} */
@@ -240,7 +247,7 @@ export function recordTrade(engine, state, record, tx) {
   for (const who of record.parties.filter((p) => mayKnow(engine, state, p))) forgetAspect(engine, state, who, ASPECT.haggle, tx);
   if (record.place === null) return;
   const v = { seq: record.seq, atMinute: record.atMinute, place: record.place, legs: record.legs.map((l) => ({ giver: l.giver, resource: l.resource, qty: String(l.qty) })) };
-  for (const who of record.parties.filter((p) => mayKnow(engine, state, p))) learn(engine, state, who, record.place, `${ASPECT.trade}.${record.seq}`, { v, at: record.atMinute, got: record.atMinute, via: VIA.did, n: 0 }, tx);
+  for (const who of record.parties.filter((p) => mayKnow(engine, state, p))) learn(engine, state, who, record.place, keyedAspect(ASPECT.trade, record.seq), { v, at: record.atMinute, got: record.atMinute, via: VIA.did, n: 0 }, tx);
 }
 
 /**

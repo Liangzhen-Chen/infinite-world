@@ -77,9 +77,8 @@ test('1. 普通居民经同一条管线打水、喝水：水进自己账户、�
   assert.equal(g.submitProposal({ effects: [{ op: 'move', subject: npc, to: WELL }] }).ok, true);
   grant(g, npc, 'res_cooking_pot', 1);
   const mine = JSON.stringify(accountsOf(g.engine, g.state, avatar));
-  const takeSlots = g.menu(null).affordances.find((x) => x.act === 'act_take_stock').slots;
-  const point = takeSlots.point.indexOf(WELL);
-  const take = { act: 'act_take_stock', actor: npc, slots: { point, stock: takeSlots.stock.indexOf('mat_water'), method: 0 }, numbers: { minutes: 5 } };
+  // 取用点候选按行动者本人在不在场列（取用必须到场，李白 12-11 收口三裁定 a）：居民在井边、化身不在，所以按候选 id 选槽（居民自己的候选），不借化身菜单的下标。
+  const take = { act: 'act_take_stock', actor: npc, targets: { point: WELL, stock: 'mat_water', method: 'hmethod_draw_liquid' }, numbers: { minutes: 5 } };
   const plan = g.engine.resolveIntent(g.state, take);
   assert.equal(plan.ok, true, JSON.stringify(plan));
   assert.deepEqual(plan.proposal.effects.map((e) => [e.op, e.actor]), [['take', npc]]);

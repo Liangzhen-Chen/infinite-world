@@ -14,7 +14,7 @@ import { nextRequestSeq } from '../../kernel/save.mjs';
 import { mountKernel } from '../load/mount.mjs';
 import { actOfActionId } from '../act/catalog.mjs';
 
-/** @typedef {{affordances: unknown, visible: readonly string[], here?: unknown, now?: unknown, self?: unknown, offers?: unknown, scene?: unknown, measures?: unknown}} MenuView 菜单投影与观察者可见集（S1-3a 的 world.menu；offers 是此地与自己的挂单，PLAY1 买卖入口；scene 是眼前的人、物、余量） */
+/** @typedef {{affordances: unknown, visible: readonly string[], here?: unknown, now?: unknown, self?: unknown, offers?: unknown, scene?: unknown, recalled?: unknown, measures?: unknown}} MenuView 菜单投影与观察者可见集（S1-3a 的 world.menu；offers 是此地与自己的挂单，PLAY1 买卖入口；scene 是眼前的人、物、余量） */
 /** @typedef {{slot: number} & Record<string, unknown>} SaveInfo 存档清单（回应只取 slot 与 clockMinute，卷二 :1014） */
 /** @typedef {{ok: boolean, seq?: number, advancedMinutes?: number, stoppedByWatch?: boolean, code?: string, facts?: Readonly<Record<string, unknown>>}} ActResult 动作执行入口的结果（S1-3 接口草案 §2.2；facts 是拒收事实，PLAY1） */
 /** @typedef {{act: string, slots: Record<string, number>, numbers: Record<string, number>, targets?: Record<string, string>}} ActIntent 交动作执行入口的意图（槽位与数值已按 wire schema 收窄；targets 是按候选 id 选的槽，PLAY1） */
@@ -127,9 +127,9 @@ export function mountMenuEntry(requestCap, replyCap, session) {
     if (body.subject !== undefined && !view.visible.includes(body.subject)) return { result: R.rejected, code: 'E-DISPLAY-SUBJECT' };
     const screen = { ...(body.panel === undefined ? {} : { panel: body.panel }), ...(body.subject === undefined ? {} : { subject: body.subject }) };
     // 我在哪（S2-P 主会话 Q12 甲）：{place, chain} 只给 id，显示名交显示层；没有化身或没有位置为 null。此刻 now（S2-T1）只给数与代号。身上 self（S1-4）只给代号、id 与数。
-    // 眼前 scene：同处的人、地上的实物、取用点余量，只给 id、代号与数；没有化身或没有位置为 null。
+    // 眼前 scene：同处的人、地上的实物、取用点余量、设施与集日，只给 id、代号与数；记得的别处 recalled：上次亲见的别处取用点余量（不读别处的真值）；没有化身为 null。
     // 挂单 offers（PLAY1 买卖入口）：此地对我摆着的与我自己挂的，只给 id、代号与数；没有化身为 null。
-    return { result: R.ok, screen, menu: view.affordances, here: view.here ?? null, now: view.now ?? null, self: view.self ?? null, offers: view.offers ?? null, scene: view.scene ?? null, measures: view.measures ?? null, stateSeq: stateSeqOf(session.world) };
+    return { result: R.ok, screen, menu: view.affordances, here: view.here ?? null, now: view.now ?? null, self: view.self ?? null, offers: view.offers ?? null, scene: view.scene ?? null, recalled: view.recalled ?? null, measures: view.measures ?? null, stateSeq: stateSeqOf(session.world) };
   };
   /** @type {Record<string, (body: Body) => Reply>} */
   const byPayload = { [payload.act]: onAct, [payload.report]: onReport, [payload.ui]: onUi };

@@ -24,6 +24,7 @@ const NEED_STATUSES = Object.values(VOCAB).flatMap((fam) => Object.values(fam.en
 const WAIT_MS = 120000;
 
 /** @param {any[]} xs */
+const WELL = 'bld_well_bs';
 const resourcesOf = (xs) => xs.map((a) => `${a.resource}:${a.purpose}:${a.balance}`).sort();
 /** code 槽各取第一个候选的 id。 @param {any} entry */
 const firstTargets = (entry) => Object.fromEntries(Object.entries(entry.slots).map(([k, c]) => [k, /** @type {string[]} */ (c)[0]]));
@@ -87,7 +88,14 @@ test('PLAY1 稳定线端到端：基础生存循环全程走 actionId + targets 
   assert.equal(v.now.minute, before.now.minute + minutes);
   assert.ok(needSum(v) > needSum(before), '过了几个钟头，身体的需要应变大');
 
-  // 4 取水：code 槽最多的那条（取用点 × 存量 × 方法）；取用点逐个试，够不着的被拒并说明为什么，够得着的取到，随身多了东西。
+  // 4 取水：取用必须到场（李白 12-11 收口三裁定 a）。人还在落脚处时眼前没有取用点；先走到井边（移动那条），到了眼前才有取用点的余量、取用卡才列出这口井。
+  const walkOf = (/** @type {any} */ vv) => vv.menu.find((/** @type {any} */ m) => Object.keys(m.slots).length === 1 && Object.keys(m.numbers).length === 0);
+  assert.deepEqual(v.scene.sources, [], '人还在落脚处：眼前没有取用点');
+  assert.equal((await A(v, walkOf(v), { [Object.keys(walkOf(v).slots)[0]]: WELL })).result, 'ok');
+  v = await V();
+  assert.equal(v.here.place, WELL);
+  assert.ok(v.scene.sources.length > 0, '到了井边：眼前有取用点的余量');
+  //   取用卡：code 槽最多的那条（取用点 × 存量 × 方法）；取用点逐个试，够不着的被拒并说明为什么，够得着的取到，随身多了东西。
   const take = [...v.menu].sort((a, b) => Object.keys(b.slots).length - Object.keys(a.slots).length)[0];
   const [pointSlot] = Object.keys(take.slots).filter((k) => take.slots[k].length > 1);
   const carriedBefore = v.self.carried;

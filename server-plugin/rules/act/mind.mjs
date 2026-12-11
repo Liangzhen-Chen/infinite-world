@@ -9,7 +9,7 @@
 // 记得什么（主观知情库 state.knowing，social/knowing.mjs；李白 12-07 线 6 裁定）：各地点的 tries 面 = 需要 → {item 那里有什么, won 成, lost 没成, stuck 扑空时的轻重（没有扑空过就没有）}。
 //   开局只记得自己的住处（那里放着什么能补哪些需要）和本聚落的取用点（开局先验）；去过之后按结果改。成的可能 = (成 + 1) ÷ (成 + 没成 + 2)（拉普拉斯法则：没试过是一半）。
 //   远处有没有、枯没枯，不读世界真值：只凭到场看见、家人或成交对手转述而记得的（social/observer.mjs#believedDraws；记得已取空且还没忘的不去，忘了就再去看一眼），到了才知道。
-//   到场即看见（落位通知），出门前再看一眼所在处（observer.mjs#observe）；睡下时把忘掉的清出存档（knowing.mjs#sweep）；从家里出门前与在家的家人碰面（economy/surplus.mjs#meetAtHome）。
+//   到场即看见（落位通知），动身走开、躺下睡着之前再看一眼所在处（离场通知，observer.mjs#onAway）；睡下时把忘掉的清出存档（knowing.mjs#sweep）；从家里出门前与在家的家人碰面（economy/surplus.mjs#meetAtHome）。
 // 买卖（economy/trade-mind.mjs）：拿主意时先应同地合条件的求购单；补不了的需要（手边、眼前、记得的地方都没有）先应同地合适的卖单，再对账自己的求购单。
 // 应单做工（rules/act/work-mind.mjs）：本人一条需要都没感觉到时，接同地求购单做工交割；接了的单记在 minds.<本人>.job。
 // 赶集（李白 12-03 裁定 Q3）：五日一集的集日白天可以直接去；非集日赶市只凭见闻：记得市集上有人求购、卖货（知情库 market 面，亲见或听说），或自己在那儿成交过；没见闻不空跑，饿了照旧原地挂单。
@@ -36,7 +36,7 @@ import { placeChainOf, placeOf } from '../place/zone.mjs';
 import { atHand, atOwnHome, withinReach } from '../place/reach.mjs';
 import { ASPECT, VIA, forgetAspect, learn, recall, recallAll, sweep, textsOf, witness } from '../social/knowing.mjs';
 import { controlledByPlayer } from '../social/control.mjs';
-import { believedDraws, homeKnown, homePlaceOf, knownSupplies, marketBelief, memoriesOf, observe, supplies } from '../social/observer.mjs';
+import { believedDraws, homeKnown, homePlaceOf, knownSupplies, marketBelief, memoriesOf, perceive, supplies } from '../social/observer.mjs';
 import { hasCraft, jobStands, ordersSeen, pickDirection, pickingInPlace, supplyStep, workStep } from './work-mind.mjs';
 import { drawHere, drawnAt, drawnRoom, sourceHere, vesselContents, vesselHolds, vesselOf } from '../place/resource-field.mjs';
 import { minutesToReach, needCourses } from '../status/need.mjs';
@@ -432,7 +432,6 @@ function bringHome(engine, state, id, at) {
   const goods = forHome(engine, state, id, at);
   if (goods.length === 0) return [];
   const { house, members } = householdOf(engine, state, id);
-  const here = placeOf(engine, state, id);
   const { reason } = Object(ruleValue(engine.docData, 'social', 'stow'));
   const spot = Object(dim(engine, state, kindOfEntity(engine, state, id), id, 'pos').value);
   const r = runTransaction(engine, state, (tx) => {
@@ -443,7 +442,9 @@ function bringHome(engine, state, id, at) {
     }
   });
   if (!r.ok) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${id} cannot bring goods home: ${String(r.code)}`);
-  return members.filter((m) => m !== id && placeOf(engine, state, m) === here);
+  // 此刻在家的家里人：眼前同处的人（此处投影 social/observer.mjs#perceive）。
+  const here = perceive(engine, state, id, at)?.people ?? [];
+  return members.filter((m) => m !== id && here.includes(m));
 }
 
 /** 家里人当面看见有东西拿回来了：忘掉各自对这一处的扑空（李白 12-05 裁定；只限在场的人，不隔空清）。 @param {MindEngine} engine @param {object} state @param {readonly string[]} ids @param {string | null} here @param {number} at */
@@ -467,14 +468,13 @@ function write(engine, state, id, f) {
   if (!r.ok) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `knowing of ${id} cannot be written: ${String(r.code)}`);
 }
 
-/** 开始一件事；是出门（含走路），走之前再看一眼所在处（observer.mjs#observe），人此刻在自己住处的再与在家的家人碰面（离家前说一声、看一眼家里，economy/surplus.mjs#meetAtHome）。 @param {MindEngine} engine @param {object} state @param {string} id @param {ReadonlyArray<Record<string, unknown>>} effects @param {number} at */
+/**
+ * 开始一件事；是出门（含走路），人此刻在自己住处的先与在家的家人碰面（离家前说一声，economy/surplus.mjs#meetAtHome）。
+ * 走之前再看一眼所在处由走路原语在启程那一刻统一做（离场通知，social/observer.mjs#onAway：玩家与居民同一条路），不在这里另看。
+ * @param {MindEngine} engine @param {object} state @param {string} id @param {ReadonlyArray<Record<string, unknown>>} effects @param {number} at
+ */
 function begin(engine, state, id, effects, at) {
-  if (effects.some((e) => e.op === 'walk')) {
-    write(engine, state, id, (tx) => {
-      observe(engine, state, id, at, false, tx);
-      if (atOwnHome(engine, state, id)) meetAtHome(engine, state, id, at, true, tx);
-    });
-  }
+  if (effects.some((e) => e.op === 'walk') && atOwnHome(engine, state, id)) write(engine, state, id, (tx) => meetAtHome(engine, state, id, at, true, tx));
   return startActivity(engine, state, { actor: id, effects: [...effects] }, id);
 }
 

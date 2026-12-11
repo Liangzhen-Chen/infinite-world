@@ -641,7 +641,7 @@ function writePost(engine, state, entry, checkTransfer, tx) {
   }
   const lots = settleLots(engine, state, accounts);
   for (const holder of [...books.keys()].sort(cmp)) writePath(state, P.accounts(holder), books.get(holder), tx);
-  // 内容没变就不写：免得只动余额的一笔也让按批次属性建的索引（placedLots）作废。
+  // 内容没变就不写：免得只动余额的一笔也让按批次属性建的索引（placedLotsOf）作废。
   for (const holder of [...lots.keys()].sort(cmp)) {
     const path = P.stockLots(holder);
     const had = readPath(state, path);
@@ -698,27 +698,27 @@ export function lotSpot(engine, state, accountKey) {
 }
 
 /**
- * 全部放在某处的批次（落点有值）：[{account 账户串, spot}]，同一持有人内按账户串升序（ALIVE-1 同处可取的索引用）。只随批次属性变；按持有人各缓存一份，一个人的货变了不用重拼别人的。只读。
- * @param {LedgerEngine} engine @param {LedgerState} state @returns {ReadonlyArray<Readonly<{account: string, spot: Readonly<Spot>}>>}
+ * 一个持有人名下放在某处的批次（落点有值）：[{account 账户串, spot}]，按账户串升序；没有批次属性记录即空（ALIVE-1 同处可取的索引用）。
+ * 只随这个持有人的批次属性变，按持有人各缓存一份：按处索引（place/reach.mjs#lotsAt）只重拼货变了的那个持有人，不用重拼别人的。只读。
+ * @param {LedgerEngine} engine @param {LedgerState} state @param {string} holder @returns {ReadonlyArray<Readonly<{account: string, spot: Readonly<Spot>}>>}
  */
-export function placedLots(engine, state) {
-  const path = engine.P.stockLots(GRAMMAR_TOKENS.wildcard);
-  const top = path.segs[0];
-  return matchPaths(engine, state, path.pattern, {}).flatMap(({ keys, value }) => stateMemo(state, engine, [PLACED_MEMO, keys[0]], () => {
+export function placedLotsOf(engine, state, holder) {
+  const path = engine.P.stockLots(holder);
+  return stateMemo(state, engine, [PLACED_MEMO, holder], () => {
     /** @type {Array<Readonly<{account: string, spot: Readonly<Spot>}>>} */
     const out = [];
-    for (const [purpose, byRes] of Object.entries(Object(value))) {
+    for (const [purpose, byRes] of Object.entries(Object(readPath(state, path)))) {
       for (const [resource, byKey] of Object.entries(Object(byRes))) {
         for (const [key, attrs] of Object.entries(Object(byKey))) {
           const spot = Object(attrs)[LOT.spot];
-          if (isObj(spot)) out.push(Object.freeze({ account: accountText(engine, { holder: keys[0], purpose, resource, key }), spot: Object.freeze({ ...spot }) }));
+          if (isObj(spot)) out.push(Object.freeze({ account: accountText(engine, { holder, purpose, resource, key }), spot: Object.freeze({ ...spot }) }));
         }
       }
     }
-    return out.sort((a, b) => cmp(a.account, b.account));
-  }, [[top, keys[0]]]));
+    return Object.freeze(out.sort((a, b) => cmp(a.account, b.account)));
+  }, [[path.segs[0], holder]]);
 }
-const PLACED_MEMO = 'rules/economy/ledger.mjs#placedLots';
+const PLACED_MEMO = 'rules/economy/ledger.mjs#placedLotsOf';
 
 /**
  * kernelApi transfer（卷六 :290，post 的两腿简写）：from 减 qty、to 加 qty，两账户须是同一资源种类 resource。

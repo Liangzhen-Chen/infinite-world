@@ -21,14 +21,14 @@ import { readPath } from '../../kernel/storage.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { craftCost, fixedToolsAt, hasTool, inputGroups, outputRows, reachable } from '../item/craft.mjs';
 import { accountsOf, isHeapProduct, isPiece, isSpendable, lotSpot, parseAccount, physicalItemOf, vocabEntry, countNumber, minQty, qtyOf, readQty } from '../economy/ledger.mjs';
-import { isLive, offerHere, offerOrNull, offersFacing } from '../economy/offers.mjs';
+import { isLive, offerHere, offerOrNull } from '../economy/offers.mjs';
 import { byWorth, demandAt, goodsSpare, hasMedium, maySell, wantsOf } from '../economy/trade-mind.mjs';
 import { householdOf, marketDay, ownedCount } from '../economy/surplus.mjs';
 import { governorOf, placesOf } from '../polity/govern.mjs';
 import { householdAccounts } from '../place/reach.mjs';
 import { advanceCeiling, drawnAt, gatherHere, heapAvailable } from '../place/resource-field.mjs';
 import { placeOf } from '../place/zone.mjs';
-import { believedDraws, knownPlaces } from '../social/observer.mjs';
+import { believedDraws, knownPlaces, perceive } from '../social/observer.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { dim } from '../../kernel/dimensions.mjs';
 import { resourceOfItem } from '../social/outfit.mjs';
@@ -200,8 +200,8 @@ export function workStep(engine, state, id, job, courses, at) {
     const o = offerOrNull(engine, state, job);
     return o === null ? null : inTime(o, stepFor(engine, state, id, o, courses, at, true));
   }
-  const able = offersFacing(engine, state, id)
-    .filter((o) => o.maker !== id && offerHere(engine, state, id, o) && offerHere(engine, state, o.maker, o))
+  // 眼前的单（此处投影 social/observer.mjs#perceive）：摆在这儿、对本人摆着、不是本人挂的、挂单人在场的。
+  const able = (perceive(engine, state, id, at)?.offers ?? []).filter((x) => x.makerHere && x.offer.maker !== id).map((x) => x.offer)
     .flatMap((o) => inTime(o, stepFor(engine, state, id, o, courses, at, false)) ?? [])
     .map((step) => ({ step, give: step.give, per: BigInt(step.minutes), seq: step.seq }));
   return able.sort(byWorth(engine, state, id, at, able))[0]?.step ?? null;
