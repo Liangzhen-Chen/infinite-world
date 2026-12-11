@@ -21,6 +21,7 @@
 //    此刻开到 p = A + (L − A) × t，t = max(严重度, 已谈分钟 ÷ 从开谈到本人必须走开的分钟)；买方往下取整、卖方往上取整，只朝对方挪、不往回退。
 //    对方开到本人此刻的 p 就接；对方已到本人底价以内，而对方这句没再让、或本人这句也让不动了，也接（谈不拢不如成交）；本人还挪得动就还一句；都不动就走开（任对方那句到期）。
 //    本串里只认对方此刻说的这句与本人上一句（offers.mjs 的 replyTo 链），被拒、流产的出价不进任何跨交易的参照价（priceBeliefs 不收还价）。
+//    对一张摆着的单开过口、对方没答、任那句到期了（offers.mjs#leftUnanswered；李白 12-11 裁定）：单子没变就不再对它重开口，不追着不理人的人反复喊；对方答过话、本人自己撤回、对方换了新单的照旧可以再谈。
 //    以物易物的还价按「够吃几天」比（worthTaking），只接或走、不再还；交换媒介以外不还价。
 //    阶段性简化（总纲 1.3.3；李白 12-07 裁定 ②）：让步只由严重度与时间窗口驱动，人人同一条让步规则；原因：性格系统未建；退场条件：性格系统落地后接入耐心、风险偏好对 t 的修正。
 // 比价只经 social/observer.mjs#priceBeliefs（本人亲历、还记得的成交与此刻眼前作数的挂单），不直读成交记录真值。
@@ -44,7 +45,7 @@ import { inputGroups, outputRows } from '../item/craft.mjs';
 import { minuteMemo, minutesPerDay } from '../time_env/calendar.mjs';
 import { bufferDays8, householdDaily, householdView, kinCourses, ownedCount, pantryOf } from './surplus.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
-import { postOffer, cancelOffer, renewOffer, acceptOffer, counterOffer, openBook, deliverable, liveOffers, liveIndex, offerOrNull, pendingCounter, counterHeard, lastSaid, talkBegan } from './offers.mjs';
+import { postOffer, cancelOffer, renewOffer, acceptOffer, counterOffer, openBook, deliverable, liveOffers, liveIndex, offerOrNull, pendingCounter, counterHeard, lastSaid, leftUnanswered, talkBegan } from './offers.mjs';
 
 /** @typedef {import('../act/mind.mjs').MindEngine & import('./offers.mjs').OfferEngine} TradeMindEngine */
 /** @typedef {import('../status/need.mjs').NeedCourse} Course */
@@ -914,6 +915,7 @@ export function haggle(engine, state, id, at, h, events) {
  * 不对正忙着（手上有活动）或正跟别人当面议价的人开口（offers.mjs#liveIndex 的 inTalk）：人家顾不上听，说了也白说。
  * 买：有补不了的需要或缺件时，只看交出的货补得了这些需要或正是缺件的卖单，按每件要价从低到高；
  * 卖：只在本人出来挣钱、站在市集上时（同 reconcileAsks 挂卖单的口径），只看要的是本人随身有的散货的求购单，按报酬从高到低。
+ * 本人对某张单开过口、对方没答、任那句到期了（offers.mjs#leftUnanswered）：单子没变，再说一遍也是白说，不再对它开口；对方还过话的、本人自己撤回的照旧可以再谈（已谈的时间照算，talkStart），对方撤旧挂新的是另一张单。
  * 逐张看、看到头一句还得动的就开口，后面的不再算（一人一串，开了口就站着等答）。先按手上的货与所缺筛、再排序再细算，筛掉的单本来也只会走开，不改结果。
  * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {Haggle} h @returns {Plan[]}
  */
@@ -927,6 +929,8 @@ function opening(engine, state, id, at, h) {
   };
   const here = openAt(engine, state, spot, at).filter((o) => o.maker !== id && (o.counterparty === null || o.counterparty === id) && free(o));
   if (here.length === 0) return [];
+  // 只对按货筛剩的候选问（串索引直读，不扫整本账簿）。
+  const snubbed = (/** @type {Offer} */ o) => leftUnanswered(engine, state, o.id, id, at);
   if (h.unmet.length > 0 || h.lacks.length > 0) {
     /** @type {Map<string, boolean>} 这种货补不补得了本人补不了的需要或所缺（一种货只判一次） */
     const wanted = new Map();
@@ -937,7 +941,7 @@ function opening(engine, state, id, at, h) {
       }
       return wanted.get(resource) === true;
     };
-    const asks = here.filter((o) => isMedium(engine, o.want.resource) && !isMedium(engine, o.give.resource) && helps(o.give.resource)).sort((a, b) => {
+    const asks = here.filter((o) => isMedium(engine, o.want.resource) && !isMedium(engine, o.give.resource) && helps(o.give.resource) && !snubbed(o)).sort((a, b) => {
       const x = a.want.qty * b.give.qty;
       const y = b.want.qty * a.give.qty;
       return x < y ? -1 : x > y ? 1 : a.seq - b.seq;
@@ -950,7 +954,7 @@ function opening(engine, state, id, at, h) {
   if (spot === null || spot !== h.sellAt) return [];
   // 手上随身有余额的散货种类（同 asSeller 取出货批次的口径）。
   const carried = new Set(balancesOf(engine, state, h.hand()).filter((x) => !isPiece(engine, x.account) && lotSpot(engine, state, x.account) === null).map((x) => parseAccount(engine, x.account).resource));
-  const bids = here.filter((o) => isMedium(engine, o.give.resource) && !isMedium(engine, o.want.resource) && carried.has(o.want.resource)).map((o) => ({ o, give: o.give, per: o.want.qty, seq: o.seq }));
+  const bids = here.filter((o) => isMedium(engine, o.give.resource) && !isMedium(engine, o.want.resource) && carried.has(o.want.resource) && !snubbed(o)).map((o) => ({ o, give: o.give, per: o.want.qty, seq: o.seq }));
   for (const x of bids.sort(byWorth(engine, state, id, at, bids))) {
     const plan = asSeller(engine, state, id, at, x.o, h);
     if (plan.kind === 'counter') return [plan];

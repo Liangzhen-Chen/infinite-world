@@ -106,7 +106,7 @@ function writeBook(engine, state, book, changed, tx) {
   const copy = (/** @type {Offer} */ o) => ({ ...o, give: { ...o.give }, want: { ...o.want } });
   writePath(state, engine.P.tradeOffers(), { next: replaced ? book.next : book.next + 1, offers: all.filter((o) => o.status === STATUS.open).map((o) => (o.id === patch.id ? copy(o) : o)) }, tx);
   // 还价收场即清（李白 12-10）：一串的头一张已终结、串里也没有还作数的话，这一串没谈成的还价（过期、被还掉、撤回）再没有生产读者（priceBeliefs 不收还价；
-  // lastSaid / lastWords / talkStart 只读头一张还摆着或还在谈的串），不留到观测窗口才清，免得长局存档与内存膨胀。
+  // lastSaid / leftUnanswered / lastWords / talkStart 只读头一张还摆着或还在谈的串），不留到观测窗口才清，免得长局存档与内存膨胀。
   // 谈成了的那句（filled）是成交凭据（与 tradeLog 的成交一一对应），同摆出来的单（头一张）一样留满观测窗口。
   const alive = new Set(all.filter((o) => o.status === STATUS.open).map((o) => o.thread ?? o.id));
   const over = (/** @type {Offer} */ o) => o.status !== STATUS.filled && !alive.has(o.thread ?? o.id);
@@ -183,7 +183,7 @@ function fileThread(index, id, row) {
  * @param {OfferEngine} engine @param {object} state @param {string} thread @returns {Offer[]}
  */
 function threadWords(engine, state, thread) {
-  const open = openBook(engine, state).filter((o) => o.thread === thread);
+  const open = openReplies(engine, state).get(thread) ?? [];
   const closed = [...(threadIndex(engine, state).ids.get(thread) ?? [])].flatMap((id) => {
     const row = readPath(state, engine.P.tradeOffersClosed(id));
     return row === undefined ? [] : [decode(row)];
@@ -192,12 +192,41 @@ function threadWords(engine, state, thread) {
 }
 
 /**
- * who 在这一串里说过的最后一句（作数的或已终结的，按序号最大；没有即 null）。开谈前问它，对方没答、走开了的那句仍算本人上一句，
+ * 账簿里未结的还价按所在串分好（各串按序号；到期了、还没被下一次写入标成 expired 的也在内）。只读；账簿没变只分一次，问一串不必扫整本账簿。
+ * @param {OfferEngine} engine @param {object} state @returns {ReadonlyMap<string, readonly Offer[]>}
+ */
+function openReplies(engine, state) {
+  return stateMemo(state, engine, [OPEN_REPLIES], () => {
+    /** @type {Map<string, Offer[]>} */
+    const by = new Map();
+    for (const o of openBook(engine, state)) {
+      if (o.thread === null) continue;
+      const said = by.get(o.thread);
+      if (said === undefined) by.set(o.thread, [o]); else said.push(o);
+    }
+    return by;
+  }, OPEN_BOOK_INPUTS);
+}
+const OPEN_REPLIES = 'rules/economy/offers.mjs#openReplies';
+
+/**
+ * who 在这一串里说过的最后一句（作数的或已终结的，按序号最大；没有即 null）。开谈前问它，本人撤回的、对方还过话的那句仍算本人上一句，
  * 再开口只能朝对方挪（trade-mind.mjs#haggle），不对同一张单原价反复开口。
  * @param {OfferEngine} engine @param {object} state @param {string} thread @param {string} who @returns {Offer | null}
  */
 export function lastSaid(engine, state, thread, who) {
   return threadWords(engine, state, thread).filter((o) => o.maker === who).at(-1) ?? null;
+}
+
+/**
+ * who 在这一串里说的最后一句是不是到期了也没人答（对方没接、没还，任它过了期）。已被写入标成 expired 的，与账簿里还记着 open、但在 at 已不作数
+ *（到期后还没有下一次写入来标）的同样算；对方还回来过（countered）、本人自己撤回（cancelled）、谈成（filled）、还在等答话的都不算。
+ * 开谈前问它（trade-mind.mjs#opening）：对一张没变过的单开过口没人理，就不再对它重开口。
+ * @param {OfferEngine} engine @param {object} state @param {string} thread @param {string} who @param {number} at @returns {boolean}
+ */
+export function leftUnanswered(engine, state, thread, who, at) {
+  const last = lastSaid(engine, state, thread, who);
+  return last !== null && !isLive(last, at) && (last.status === STATUS.open || last.status === STATUS.expired);
 }
 
 /**
