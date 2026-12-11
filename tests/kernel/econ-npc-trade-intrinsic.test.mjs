@@ -414,14 +414,17 @@ const FAR_PRICE = 20;
 /** 参照价按一份 0.5 kg（500 件）报：price 枚换 LOT 件。 */
 const LOT = 500;
 
-/** 化身（没有居民记录，单子不会被自己撤）在 place 挂一张燕麦求购单和一张卖单，每件都要 price 枚；counterparty 给了即定向。 */
-function quote(g, avatar, place, counterparty, price = FAR_PRICE) {
+/**
+ * 化身（没有居民记录，单子不会被自己撤）在 place 挂一张燕麦求购单和一张卖单，每件都要 price 枚；counterparty 给了即定向。
+ * mult 把两张单的件数与钱数同乘（每份 LOT 件的价不变）：整批要价超过买方手上的钱时，买方应不下来，单子一直摆着只当参照价（同用例 13 的布置）。
+ */
+function quote(g, avatar, place, counterparty, price = FAR_PRICE, mult = 1) {
   if (placeOf(g.engine, g.state, avatar) !== place) ok(g.submitProposal({ effects: [{ op: 'move', subject: avatar, to: place }] }));
-  const coin = grant(g, avatar, COIN, price);
-  const oats = grant(g, avatar, OATS, LOT);
+  const coin = grant(g, avatar, COIN, price * mult);
+  const oats = grant(g, avatar, OATS, LOT * mult);
   ok(runTransaction(g.engine, g.state, (tx) => {
-    postOffer(g.engine, g.state, { from: coin, qty: price, wantTo: oats, wantQty: LOT, counterparty }, tx);
-    postOffer(g.engine, g.state, { from: oats, qty: LOT, wantTo: coin, wantQty: price, counterparty }, tx);
+    postOffer(g.engine, g.state, { from: coin, qty: price * mult, wantTo: oats, wantQty: LOT * mult, counterparty }, tx);
+    postOffer(g.engine, g.state, { from: oats, qty: LOT * mult, wantTo: coin, wantQty: price * mult, counterparty }, tx);
   }));
 }
 
@@ -446,7 +449,9 @@ test('9. 参照价高于 cap：出价随紧迫度从 cap 递进到 min(W, 参照
   // W = 40：参照价低于 W（30）时上端是参照价，高于 W（60）时上端是 W。
   for (const price of [30, 60]) {
     const { g, who, home, buyer } = await lone(`npc-trade-ref-high-${price}-`, 'b1');
-    quote(g, who, home, null, price);
+    // 参照单按 10 份整批摆（5000 件要 300 或 600 枚，每 500 件仍是 30 或 60 枚）：整批要价超过买方的 W = 40，他应不下来，这张单只当参照价。
+    // 线 7 裁定 r5 之前，一份 500 件 30 枚的单没被买走只是因为出价先被预算截顶；修好后手握 40 枚的饿着的买方会如实买下，就不再是「只当参照」的前提了（李白 12-11 裁定，依亮圳 11-30 授权；断言未动）。
+    quote(g, who, home, null, price, 10);
     const seen = bidsAgainst(g, buyer, home, price);
     assert.ok(seen.every((x) => x.ref > x.cap && x.give >= x.cap && x.give <= Math.min(40, x.ref)), JSON.stringify(seen));
     assert.ok(seen.some((x) => x.give > x.cap), `确实追过了 cap：${JSON.stringify(seen)}`);
