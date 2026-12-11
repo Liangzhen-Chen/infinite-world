@@ -371,16 +371,17 @@ test('12 没见过价的卖方（李白 12-10 裁定 3）：一口价守 buyBack
   const { g, avatar, npc } = await world('bargain-12-');
   const one = 100000000n;
   assert.equal(priceBeliefs(g.engine, g.state, npc, RATION, COIN, now(g)).trades.length, 0, '前提：居民没卖过口粮');
-  // 件数同 Q1-1 用例 5 ①（1 枚要 10 件不卖）：同一位居民、同一开局，买回价超过 1 枚。
-  const bid = rule(g, postOffer, { from: acct(g, avatar, COIN), qty: 1, wantTo: acct(g, avatar, RATION), wantQty: 10 });
+  // 1 枚要 30 件：买回价随件数增长（min(W, ⌈W × 件数 ÷ n⌉)），30 件时不急的开价留得出与底价 1 之间的整数步（见下方前提）。居民多备 40 件口粮，卖得出 30 件。
+  grant(g, npc, RATION, 40);
+  const bid = rule(g, postOffer, { from: acct(g, avatar, COIN), qty: 1, wantTo: acct(g, avatar, RATION), wantQty: 30 });
   ok(bid);
   const at = now(g);
   const courses = needCourses(g.engine, g.state, npc, at);
-  assert.equal(maySell(g.engine, g.state, npc, bid.out, new Map([[RATION, -10n]]), courses, at), false, '一口价：1 枚不卖（守 buyBack）');
+  assert.equal(maySell(g.engine, g.state, npc, bid.out, new Map([[RATION, -30n]]), courses, at), false, '一口价：1 枚不卖（守 buyBack）');
   ok(rule(g, cancelOffer, { offer: bid.out.id, by: avatar }));
   // 每条探针各用一张新挂的同样的求购单（各自一串），探完连单带还价撤掉，不让前一条说过的话（lastSaid）挡住后一条。
   const talk = (press) => {
-    const fresh = rule(g, postOffer, { from: acct(g, avatar, COIN), qty: 1, wantTo: acct(g, avatar, RATION), wantQty: 10 });
+    const fresh = rule(g, postOffer, { from: acct(g, avatar, COIN), qty: 1, wantTo: acct(g, avatar, RATION), wantQty: 30 });
     ok(fresh);
     const out = haggle(g.engine, g.state, npc, at, { courses, unmet: [], lacks: [], known: {}, pace: { press, horizon: null }, hand: () => atHand(g.engine, g.state, npc), sellAt: zoneOf(g, npc) }, []);
     assert.ok(out.waiting, '一口价接不下，开口还价');
