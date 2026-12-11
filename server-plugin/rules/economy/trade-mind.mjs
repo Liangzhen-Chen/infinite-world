@@ -21,7 +21,10 @@
 //    此刻开到 p = A + (L − A) × t，t = max(严重度, 已谈分钟 ÷ 从开谈到本人必须走开的分钟)；买方往下取整、卖方往上取整，只朝对方挪、不往回退。
 //    对方开到本人此刻的 p 就接；对方已到本人底价以内，而对方这句没再让、或本人这句也让不动了，也接（谈不拢不如成交）；本人还挪得动就还一句；都不动就走开（任对方那句到期）。
 //    本串里只认对方此刻说的这句与本人上一句（offers.mjs 的 replyTo 链），被拒、流产的出价不进任何跨交易的参照价（priceBeliefs 不收还价）。
-//    对一张摆着的单开过口、对方没答、任那句到期了（offers.mjs#leftUnanswered；李白 12-11 裁定）：单子没变就不再对它重开口，不追着不理人的人反复喊；对方答过话、本人自己撤回、对方换了新单的照旧可以再谈。
+//    开谈有记性（李白 12-11 整体裁定 1）：本人在这儿当面开口谈过的摆着的单，按「对方交出的资源->对方要的资源」记下对本人最划算的那一档（知情库 haggle 面，主体 = 这处，只是本人的记性、不转述）；
+//    之后只对比它严格更划算的单开口：同价或更差的，不管是原单、对方原价撤旧挂新的，还是别人更差的单，都不再问（问过出价最高的没谈成，更低的不必挨个去问）。
+//    话头还在的单不受此限（offers.mjs#talkPaused：本人自己撤回的、对方还过话的），照旧接着谈；成交（卖出、买到、还价被对方接下，knowing.mjs#recordTrade）或睡下（act/mind.mjs#forget）即翻篇，都经 knowing.mjs#forgetAspect。
+//    根单方（摆单的人）被搭话时，已谈的时间从他摆出这张单起算（裁定 2）：牌子晾了多久就是等了多久，照算进让步进度。
 //    以物易物的还价按「够吃几天」比（worthTaking），只接或走、不再还；交换媒介以外不还价。
 //    阶段性简化（总纲 1.3.3；李白 12-07 裁定 ②）：让步只由严重度与时间窗口驱动，人人同一条让步规则；原因：性格系统未建；退场条件：性格系统落地后接入耐心、风险偏好对 t 的修正。
 // 比价只经 social/observer.mjs#priceBeliefs（本人亲历、还记得的成交与此刻眼前作数的挂单），不直读成交记录真值。
@@ -38,14 +41,14 @@ import { resourceOfItem } from '../social/outfit.mjs';
 import { believedDraws, knownPlaces, knownSupplies, priceBeliefs, spotOf, tradesRecalled } from '../social/observer.mjs';
 import { HOLDING_INPUTS } from '../social/holdings.mjs';
 import { drawInputs } from '../place/resource-field.mjs';
-import { ASPECT, recallAll, textsOf } from '../social/knowing.mjs';
+import { ASPECT, VIA, mayKnow, recall, recallAll, textsOf, witness } from '../social/knowing.mjs';
 import { FAM, accountsOf, carriedBulk, isMedium, isPiece, isSpendable, lotSpot, openAccount, parseAccount, physicalItemOf, minQty, countNumber, readQty } from './ledger.mjs';
 import { whereOf } from './trade.mjs';
 import { inputGroups, outputRows } from '../item/craft.mjs';
 import { minuteMemo, minutesPerDay } from '../time_env/calendar.mjs';
 import { bufferDays8, householdDaily, householdView, kinCourses, ownedCount, pantryOf } from './surplus.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
-import { postOffer, cancelOffer, renewOffer, acceptOffer, counterOffer, openBook, deliverable, liveOffers, liveIndex, offerOrNull, pendingCounter, counterHeard, lastSaid, leftUnanswered, talkBegan } from './offers.mjs';
+import { postOffer, cancelOffer, renewOffer, acceptOffer, counterOffer, openBook, deliverable, liveOffers, liveIndex, offerOrNull, pendingCounter, counterHeard, lastSaid, talkBegan, talkPaused } from './offers.mjs';
 
 /** @typedef {import('../act/mind.mjs').MindEngine & import('./offers.mjs').OfferEngine} TradeMindEngine */
 /** @typedef {import('../status/need.mjs').NeedCourse} Course */
@@ -776,11 +779,14 @@ function concede(s, start, at, horizon) {
 }
 
 /**
- * 本人就 o 所在这一串开谈的时刻（李白 12-10 裁定甲）：本人在这一串里头一回开口或被搭话的那句说出的时刻（offers.mjs#talkBegan）；还没谈过即此刻。
+ * 本人就 o 所在这一串开谈的时刻。摆出头一张单的人（根单方）：从他摆出那张单的时刻起算（李白 12-11 整体裁定 2），牌子摆了多久就是等了多久，被搭话时照算进让步进度。
+ * 来搭话的人（李白 12-10 裁定甲）：本人在这一串里头一回开口或被搭话的那句说出的时刻（offers.mjs#talkBegan）；还没谈过即此刻。
  * 谈崩走开后对同一张单再开口，已谈的时间照算、不归零，与「本人上一句」（lastSaid）同口径跨次保留，于是越拖越肯让，不会在同一张长挂单上永远挪不动。
  * @param {TradeMindEngine} engine @param {object} state @param {Offer} o @param {string} id @param {number} at @returns {number}
  */
 function talkStart(engine, state, o, id, at) {
+  const root = o.replyTo === null ? o : offerOrNull(engine, state, o.thread ?? o.id);
+  if (root !== null && root.maker === id) return root.createdAtMinute;
   return talkBegan(engine, state, o.thread ?? o.id, id) ?? at;
 }
 
@@ -885,6 +891,51 @@ function planFor(engine, state, id, at, o, h) {
   return asTrader(engine, state, id, at, o, h);
 }
 
+/** 摆着的单 o 属于哪一对交换：对方交出的资源->对方要的资源（haggle 面里的键）。 @param {Offer} o @returns {string} */
+const pairOf = (o) => `${o.give.resource}->${o.want.resource}`;
+
+/** 本人在这儿谈过、没谈成的那一档：一张单两腿的件数串（对方交出 give 件、要 want 件）。 @typedef {{give: string, want: string}} HaggleMark */
+
+/**
+ * 本人还记得的、在 spot 当面谈过的各对交换里最划算的那一档（知情库 haggle 面；没有即空）。只读。
+ * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {string | null} spot @param {number} at @returns {Readonly<Record<string, HaggleMark>>}
+ */
+function haggleMarks(engine, state, id, spot, at) {
+  const f = spot === null ? null : recall(engine, state, id, spot, ASPECT.haggle, at);
+  return f === null ? {} : Object(f.v);
+}
+
+/**
+ * 摆着的单 o 比记着的那一档 mark 对本人严格更划算：对方每要一件、肯交出的更多（卖方看求购单即每件出价更高，买方看卖单即每件要价更低；交叉相乘，不做除法）。没有记着的即算更划算。
+ * @param {Offer} o @param {HaggleMark | undefined} mark @returns {boolean}
+ */
+const beats = (o, mark) => mark === undefined || o.give.qty * readQty(mark.want, 'knowing.haggle.want') > readQty(mark.give, 'knowing.haggle.give') * o.want.qty;
+
+/**
+ * 记下本人在这儿对摆着的单 o 当面开了口（知情库 haggle 面，主体 = 这处；经 knowing.mjs#witness 写，亲历）：同一对交换只留对本人最划算的那一档。
+ * 之后比它不严格更划算的单不再开口（opening）；成交或睡下即翻篇（knowing.mjs#forgetAspect）。没有知情库的实体不记。
+ * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {Offer} o @param {unknown} tx
+ */
+function noteHaggle(engine, state, id, at, o, tx) {
+  if (o.place === null || !mayKnow(engine, state, id)) return;
+  const marks = haggleMarks(engine, state, id, o.place, at);
+  if (!beats(o, marks[pairOf(o)])) return;
+  witness(engine, state, id, o.place, ASPECT.haggle, { ...marks, [pairOf(o)]: { give: String(o.give.qty), want: String(o.want.qty) } }, at, VIA.did, false, tx);
+}
+
+/**
+ * 站着等答话时保住自己摆着的单（act/mind.mjs#decideOnce 等答话那一回调；李白 12-11 整体裁定 3）：本人在这儿还作数、不晚于 by（等的那句到期的时刻）就到期的摆着的单，
+ * 原号续到 next 的后一分钟（lapse，同对账时的到期口径），不比价、不撤、不新挂、不缩短。不续的话它们会在等答话的两句话工夫里到期，回头同样的条件只能另开新号，别人又把它当新单来谈。
+ * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {number} by @param {number} next 本人照常下一次拿主意的时刻（须晚于 by） @param {TradeEvent[]} events
+ */
+export function holdListings(engine, state, id, at, by, next, events) {
+  const here = whereOf(engine, state, id)?.[0] ?? null;
+  for (const o of liveIndex(engine, state, at).byMaker.get(id) ?? []) {
+    if (o.replyTo !== null || o.place !== here || o.expiresAtMinute === null || o.expiresAtMinute > by) continue;
+    attempt(engine, state, events, (tx) => { renewOffer(engine, state, { offer: o.id, by: id, expiresAtMinute: lapse(next) }, tx); });
+  }
+}
+
 /**
  * 讨价还价（见文件头 ⑦；act/mind.mjs#decideOnce 在应单、买单之后调）。先答已听到的、定向给本人的还价（能接的先接，按序号；都接不了就还第一句还得动的），
  * 本人没在谈、也没人对本人还价时，再对此地一张一口价接不下来的单开谈：有补不了的需要或缺件的按买方挑每件要价最低的卖单，否则按卖方挑报酬最高的求购单（byWorth）。
@@ -901,7 +952,8 @@ export function haggle(engine, state, id, at, h, events) {
     for (const plan of plans.filter((x) => x.kind === kind)) {
       /** @type {Offer | null} */
       let said = null;
-      if (!attempt(engine, state, events, (tx) => { said = plan.run(tx); })) continue;
+      // 对摆着的单开了口（不是答别人的话）：同一笔里记下谈过这一档（noteHaggle）。
+      if (!attempt(engine, state, events, (tx) => { said = plan.run(tx); if (!spoke && kind === 'counter') noteHaggle(engine, state, id, at, plan.o, tx); })) continue;
       const buying = isMedium(engine, plan.o.want.resource) && !isMedium(engine, plan.o.give.resource);
       if (kind === 'counter') return { bought: false, sold: [], waiting: said, spoke: true };
       return buying ? { bought: true, sold: [], waiting: null, spoke } : { bought: false, sold: [plan.o.maker], waiting: null, spoke };
@@ -915,7 +967,7 @@ export function haggle(engine, state, id, at, h, events) {
  * 不对正忙着（手上有活动）或正跟别人当面议价的人开口（offers.mjs#liveIndex 的 inTalk）：人家顾不上听，说了也白说。
  * 买：有补不了的需要或缺件时，只看交出的货补得了这些需要或正是缺件的卖单，按每件要价从低到高；
  * 卖：只在本人出来挣钱、站在市集上时（同 reconcileAsks 挂卖单的口径），只看要的是本人随身有的散货的求购单，按报酬从高到低。
- * 本人对某张单开过口、对方没答、任那句到期了（offers.mjs#leftUnanswered）：单子没变，再说一遍也是白说，不再对它开口；对方还过话的、本人自己撤回的照旧可以再谈（已谈的时间照算，talkStart），对方撤旧挂新的是另一张单。
+ * 只对比本人在这儿谈过的那一档严格更划算的单开口（haggleMarks / beats，见文件头 ⑦）；话头还在的单（本人自己撤回的、对方还过话的，offers.mjs#talkPaused）照旧接着谈，已谈的时间照算（talkStart）。
  * 逐张看、看到头一句还得动的就开口，后面的不再算（一人一串，开了口就站着等答）。先按手上的货与所缺筛、再排序再细算，筛掉的单本来也只会走开，不改结果。
  * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {Haggle} h @returns {Plan[]}
  */
@@ -929,8 +981,9 @@ function opening(engine, state, id, at, h) {
   };
   const here = openAt(engine, state, spot, at).filter((o) => o.maker !== id && (o.counterparty === null || o.counterparty === id) && free(o));
   if (here.length === 0) return [];
-  // 只对按货筛剩的候选问（串索引直读，不扫整本账簿）。
-  const snubbed = (/** @type {Offer} */ o) => leftUnanswered(engine, state, o.id, id, at);
+  // 只对按货筛剩的候选问：先比记着的那一档（一次读出），比不过的才查话头还在不在（串索引直读，不扫整本账簿）。
+  const marks = haggleMarks(engine, state, id, spot, at);
+  const worthAsking = (/** @type {Offer} */ o) => beats(o, marks[pairOf(o)]) || talkPaused(engine, state, o.id, id);
   if (h.unmet.length > 0 || h.lacks.length > 0) {
     /** @type {Map<string, boolean>} 这种货补不补得了本人补不了的需要或所缺（一种货只判一次） */
     const wanted = new Map();
@@ -941,7 +994,7 @@ function opening(engine, state, id, at, h) {
       }
       return wanted.get(resource) === true;
     };
-    const asks = here.filter((o) => isMedium(engine, o.want.resource) && !isMedium(engine, o.give.resource) && helps(o.give.resource) && !snubbed(o)).sort((a, b) => {
+    const asks = here.filter((o) => isMedium(engine, o.want.resource) && !isMedium(engine, o.give.resource) && helps(o.give.resource) && worthAsking(o)).sort((a, b) => {
       const x = a.want.qty * b.give.qty;
       const y = b.want.qty * a.give.qty;
       return x < y ? -1 : x > y ? 1 : a.seq - b.seq;
@@ -954,7 +1007,7 @@ function opening(engine, state, id, at, h) {
   if (spot === null || spot !== h.sellAt) return [];
   // 手上随身有余额的散货种类（同 asSeller 取出货批次的口径）。
   const carried = new Set(balancesOf(engine, state, h.hand()).filter((x) => !isPiece(engine, x.account) && lotSpot(engine, state, x.account) === null).map((x) => parseAccount(engine, x.account).resource));
-  const bids = here.filter((o) => isMedium(engine, o.give.resource) && !isMedium(engine, o.want.resource) && carried.has(o.want.resource) && !snubbed(o)).map((o) => ({ o, give: o.give, per: o.want.qty, seq: o.seq }));
+  const bids = here.filter((o) => isMedium(engine, o.give.resource) && !isMedium(engine, o.want.resource) && carried.has(o.want.resource) && worthAsking(o)).map((o) => ({ o, give: o.give, per: o.want.qty, seq: o.seq }));
   for (const x of bids.sort(byWorth(engine, state, id, at, bids))) {
     const plan = asSeller(engine, state, id, at, x.o, h);
     if (plan.kind === 'counter') return [plan];

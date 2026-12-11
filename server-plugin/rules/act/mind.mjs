@@ -34,7 +34,7 @@ import { accountsOf, isPiece, isSpendable, lotSpot, openAccount, parseAccount, p
 import { governorOf } from '../polity/govern.mjs';
 import { placeChainOf, placeOf } from '../place/zone.mjs';
 import { atHand, atOwnHome, withinReach } from '../place/reach.mjs';
-import { ASPECT, VIA, learn, recall, recallAll, sweep, textsOf, witness } from '../social/knowing.mjs';
+import { ASPECT, VIA, forgetAspect, learn, recall, recallAll, sweep, textsOf, witness } from '../social/knowing.mjs';
 import { believedDraws, homeKnown, homePlaceOf, knownSupplies, marketBelief, memoriesOf, observe, supplies } from '../social/observer.mjs';
 import { hasCraft, jobStands, ordersSeen, pickDirection, pickingInPlace, supplyStep, workStep } from './work-mind.mjs';
 import { drawHere, drawnAt, drawnRoom, sourceHere, vesselContents, vesselHolds, vesselOf } from '../place/resource-field.mjs';
@@ -47,7 +47,7 @@ import { walkMinutes } from '../travel/walk.mjs';
 import { unslowedPieces } from '../travel/trip.mjs';
 import { counterHeard, nextHearing, openBook } from '../economy/offers.mjs';
 import { putAway } from '../place/stow.mjs';
-import { buyFromAsks, goodsSpare, haggle, hasMedium, isMedium, lacksOf, needsToBuy, reconcileAsks, reconcileBids, sellSurplus, stallsOf, tradedAt, withoutFree } from '../economy/trade-mind.mjs';
+import { buyFromAsks, goodsSpare, haggle, hasMedium, holdListings, isMedium, lacksOf, needsToBuy, reconcileAsks, reconcileBids, sellSurplus, stallsOf, tradedAt, withoutFree } from '../economy/trade-mind.mjs';
 import { householdOf, householdView, marketDay, marketOf, meetAtHome, pantryOf, reportedCourses } from '../economy/surplus.mjs';
 
 /** @typedef {import('../status/ingest.mjs').IngestEngine & import('../status/sleep.mjs').SleepEngine & import('../travel/walk.mjs').WalkEngine} MindEngine */
@@ -308,6 +308,11 @@ function decideOnce(engine, state, id, at, bank) {
   if (talk.sold.length > 0) forget(engine, state, id, at);
   if (talk.bought) { bank.push(...events); return null; }
   if (talk.waiting !== null) {
+    // 等答话的两句话工夫里，自己摆着的单不能到期换号（李白 12-11 整体裁定 3）：快到期的原号续到照常的下一次拿主意（身体下一次变重一档、下一个集日，取晚于这句到期后一分钟的最早者）之后，
+    // 只续、不比价、不新挂、不缩短（trade-mind.mjs#holdListings）；照常的时刻一个都没有就不动，绝不续出跟着等答话到期的短单。
+    const till = Number(talk.waiting.expiresAtMinute);
+    const later = [...(marksAt === null ? [] : [marksAt]), ...(market === null ? [] : [marketDay(engine, at).next])].filter((m) => m > till + 1);
+    if (later.length > 0) holdListings(engine, state, id, at, till, Math.min(...later), events);
     remember(engine, state, id, stored, { known, goal: null, wake: talk.waiting.expiresAtMinute, job });
     return events;
   }
@@ -331,7 +336,7 @@ function decideOnce(engine, state, id, at, bank) {
       if (terminated(engine, state, id).ok) return [...events, ...started.events];
       continue;
     }
-    // 睡下就翻篇：昨天扑空的地方、市集上没人买，醒来是新的一天，可以再去试（扑空与 stall 同口径，李白 12-05 裁定）。
+    // 睡下就翻篇：昨天扑空的地方、市集上没人买、当面谈过没谈成的单，醒来是新的一天，可以再去试、再去谈（扑空、stall 与 haggle 同口径，李白 12-05、12-11 裁定）。
     if (o.effects[0].op === 'sleep') {
       for (const [place, needs] of Object.entries(known)) for (const need of Object.keys(needs)) if (needs[need].stuck !== undefined) delete revise(place, need).stuck;
     }
@@ -553,11 +558,15 @@ function craftVisit(engine, state, id, at, market, courses, known, chain) {
   return setOut(engine, state, id, known, courses, chain, market);
 }
 
-/** 扑空记录（知情库 stall 面）清掉。 @param {MindEngine} engine @param {object} state @param {string} id @param {number} at */
+/**
+ * 翻篇（睡下、卖出时调）：扑空记录（知情库 stall 面）与当面谈过没谈成的那一档（haggle 面，trade-mind.mjs#noteHaggle）整面忘掉（knowing.mjs#forgetAspect），可以再去试、再去谈。
+ * haggle 面在成交那一笔里已由 knowing.mjs#recordTrade 忘掉（卖出、买到、还价被接下同一处），这里管的是睡下；扑空的清理时机不变（卖出、睡下）。
+ * @param {MindEngine} engine @param {object} state @param {string} id @param {number} at
+ */
 function forget(engine, state, id, at) {
-  const had = recallAll(engine, state, id, ASPECT.stall, at);
+  const had = [ASPECT.stall, ASPECT.haggle].filter((aspect) => recallAll(engine, state, id, aspect, at).length > 0);
   if (had.length === 0) return;
-  write(engine, state, id, (tx) => { for (const { subject } of had) learn(engine, state, id, subject, ASPECT.stall, null, tx); });
+  write(engine, state, id, (tx) => { for (const aspect of had) forgetAspect(engine, state, id, aspect, tx); });
 }
 
 /**

@@ -9,7 +9,7 @@ import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { canonical, readPath } from '../../server-plugin/kernel/storage.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
-import { openAccount, post, lotSpot, physicalItemOf, isPiece } from '../../server-plugin/rules/economy/ledger.mjs';
+import { openAccount, post, lotSpot, physicalItemOf, isPiece, carriedBulk } from '../../server-plugin/rules/economy/ledger.mjs';
 import { bufferDays8, ownedCount } from '../../server-plugin/rules/economy/surplus.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { postOffer, counterOffer, acceptOffer, turnMinutes } from '../../server-plugin/rules/economy/offers.mjs';
@@ -22,7 +22,7 @@ import { cancelOffer } from '../../server-plugin/rules/economy/offers.mjs';
 import { priceBeliefs, homePlaceOf, knownPlaces } from '../../server-plugin/rules/social/observer.mjs';
 import { pieceRelief } from '../../server-plugin/rules/status/ingest.mjs';
 import { drawnAt } from '../../server-plugin/rules/place/resource-field.mjs';
-import { learn, ASPECT, VIA } from '../../server-plugin/rules/social/knowing.mjs';
+import { learn, recall, ASPECT, VIA } from '../../server-plugin/rules/social/knowing.mjs';
 import { needCourses } from '../../server-plugin/rules/status/need.mjs';
 import { perceivedAt8 } from '../../server-plugin/rules/status/urge.mjs';
 import { zoneAt } from '../../server-plugin/rules/place/zone.mjs';
@@ -244,15 +244,17 @@ test('5 Q1-1 保留价不塌成 1：没成交史、扑空之后、外地钱，�
 test('7 让步：开口 A = 自己最近的卖价、底价 L = 保留价；t = max(迫切度, 已谈 ÷ 可谈)，开价 A − (A − L) × t；对方不再让、已在底价以内即接', async () => {
   const { g, avatar, npc } = await world('bargain-7-');
   const one = 100000000n;
-  // 前提：居民 5 件口粮卖过 20 枚（A = 20）；此刻化身摆着 5 件 10 枚的口粮卖单（眼前最低，L = min(20, 10) = 10）；化身再挂 1 枚求 5 件（接不下）。
+  // 前提：居民 5 件口粮卖过 20 枚（A = 20）；此刻化身摆着 5 件 10 枚的口粮卖单（眼前最低，L = min(20, 10) = 10）；化身再挂几枚求 5 件（接不下）。
   const sold = rule(g, postOffer, { from: acct(g, npc, RATION), qty: 5, wantTo: acct(g, npc, COIN), wantQty: 20 });
   ok(sold);
   ok(rule(g, acceptOffer, { offer: sold.out.id, from: acct(g, avatar, COIN) }));
   ok(rule(g, postOffer, { from: acct(g, avatar, RATION), qty: 5, wantTo: acct(g, avatar, COIN), wantQty: 10 }));
   const at = now(g);
   // 每条公式探针各用一张新挂的求购单（各自一串），探完连单带还价一起撤掉：不让前一条探针说过的话（lastSaid）挡住后一条。
-  /** 化身新挂一张 1 枚求 5 件（接不下）。 */
-  const freshBid = () => { const b = rule(g, postOffer, { from: acct(g, avatar, COIN), qty: 1, wantTo: acct(g, avatar, RATION), wantQty: 5 }); ok(b); return b.out; };
+  // 居民只对比自己在这儿谈过的那一档更划算的单开口（李白 12-11 整体裁定 1），所以每张新单的出价比上一张多 1 枚（1、2、3……都远低于底价 10，照样接不下，不影响开价）。
+  let coins = 0;
+  /** 化身新挂一张求 5 件的单（接不下），出价比上一张多 1 枚。 */
+  const freshBid = () => { coins += 1; const b = rule(g, postOffer, { from: acct(g, avatar, COIN), qty: coins, wantTo: acct(g, avatar, RATION), wantQty: 5 }); ok(b); return b.out; };
   const talk = (press, horizon) => {
     const bid = freshBid();
     const out = haggle(g.engine, g.state, npc, at, { courses: needCourses(g.engine, g.state, npc, at), unmet: [], lacks: [], known: {}, pace: { press, horizon }, hand: () => atHand(g.engine, g.state, npc), sellAt: zoneOf(g, npc) }, []);
@@ -392,17 +394,14 @@ test('12 没见过价的卖方（李白 12-10 裁定 3）：一口价守 buyBack
   const at = now(g);
   const courses = needCourses(g.engine, g.state, npc, at);
   assert.equal(maySell(g.engine, g.state, npc, bid.out, new Map([[RATION, -30n]]), courses, at), false, '一口价：1 枚不卖（守 buyBack）');
-  ok(rule(g, cancelOffer, { offer: bid.out.id, by: avatar }));
-  // 每条探针各用一张新挂的同样的求购单（各自一串），探完连单带还价撤掉，不让前一条说过的话（lastSaid）挡住后一条。
+  // 两条探针都对这同一张求购单开口：居民探完撤回自己那句（话头还在，回头接着谈；李白 12-11 整体裁定 1：同价另挂的新单他不会再问）。
+  // 后一条比前一条更急、开得更低，不会被「只朝对方挪」挡住。
   const talk = (press) => {
-    const fresh = rule(g, postOffer, { from: acct(g, avatar, COIN), qty: 1, wantTo: acct(g, avatar, RATION), wantQty: 30 });
-    ok(fresh);
     const out = haggle(g.engine, g.state, npc, at, { courses, unmet: [], lacks: [], known: {}, pace: { press, horizon: null }, hand: () => atHand(g.engine, g.state, npc), sellAt: zoneOf(g, npc) }, []);
     assert.ok(out.waiting, '一口价接不下，开口还价');
-    assert.equal(out.waiting.replyTo, fresh.out.id, '还的是这条探针新挂的单');
+    assert.equal(out.waiting.replyTo, bid.out.id, '还的是那张求购单');
     const price = Number(out.waiting.want.qty);
     ok(rule(g, cancelOffer, { offer: out.waiting.id, by: npc }));
-    ok(rule(g, cancelOffer, { offer: fresh.out.id, by: avatar }));
     return price;
   };
   const calm = talk(0n);
@@ -610,60 +609,225 @@ test('20 界面可见：玩家视图里看得见居民对自己的还价（交�
   if (privateTalk.ok) assert.equal((g.menu(null).offers ?? []).some((o) => o.id === privateTalk.out.id), false, '居民之间私下的还价看不见');
 });
 
-test('21 对方不答、那句到期了，就不再对同一张没变过的单重开口（李白 12-11 裁定）：不每两分钟追着喊；对方换了新单、或答过话，照样谈', async () => {
-  const { g, avatar, npc } = await world('bargain-21-');
+test('21 开谈有记性（李白 12-11 整体裁定 1）：被晾过的单、对方原价撤旧挂新的单当天不再喊；更优的单立即谈；对方答过话的接着谈；卖出即翻篇，长挂单可以再谈', async () => {
+  const { g, avatar, npc, place } = await world('bargain-21-');
   const turn = turnMinutes(g.engine);
+  // 化身多备铜钱（最后要挂一张 20 枚的求购单），居民多备口粮（先后要卖出、再谈几个 5 件）。
+  grant(g, avatar, COIN, 100);
+  grant(g, npc, RATION, 40);
   // 前提同用例 16：居民 5 件口粮卖过 20 枚（A = 20），此刻化身摆着 5 件 10 枚的卖单（L = 10）；化身挂一张 1 枚求 5 件的长挂单（不过期）。
   const sold = rule(g, postOffer, { from: acct(g, npc, RATION), qty: 5, wantTo: acct(g, npc, COIN), wantQty: 20 });
   ok(sold);
   ok(rule(g, acceptOffer, { offer: sold.out.id, from: acct(g, avatar, COIN) }));
   ok(rule(g, postOffer, { from: acct(g, avatar, RATION), qty: 5, wantTo: acct(g, avatar, COIN), wantQty: 10 }));
-  const postBid = () => { const b = rule(g, postOffer, { from: acct(g, avatar, COIN), qty: 1, wantTo: acct(g, avatar, RATION), wantQty: 5 }); ok(b); return b.out; };
-  const bid = postBid();
+  const postBid = (coins) => { const b = rule(g, postOffer, { from: acct(g, avatar, COIN), qty: coins, wantTo: acct(g, avatar, RATION), wantQty: 5 }); ok(b); return b.out; };
+  const bid = postBid(1);
   const t0 = now(g);
   const span = 20;
   const talk = (horizon) => {
     const at = now(g);
     return haggle(g.engine, g.state, npc, at, { courses: needCourses(g.engine, g.state, npc, at), unmet: [], lacks: [], known: {}, pace: { press: 0n, horizon }, hand: () => atHand(g.engine, g.state, npc), sellAt: zoneOf(g, npc) }, []).waiting;
   };
+  /** 居民记着的、在这儿谈过的那一档（拿铜钱求口粮的单）。 */
+  const mark = () => Object(recall(g.engine, g.state, npc, place, ASPECT.haggle, now(g))?.v)[`${COIN}->${RATION}`] ?? null;
+  assert.equal(mark(), null, '前提：还没在这儿谈过');
   const first = talk(t0 + span);
   assert.ok(first, '头一回开口');
   assert.deepEqual([first.replyTo, Number(first.want.qty), first.expiresAtMinute], [bid.id, 20, t0 + turn + turn], '开在 A = 20，等对方听完再答一句');
-  // 化身一个字不回。到这句到期的那一分钟（居民等答话就醒在这一刻，mind.mjs 记的 wake）：
+  assert.deepEqual(mark(), { give: '1', want: '5' }, '开口那一笔里记下谈过这一档（1 枚求 5 件）');
+  // ① 化身一个字不回，那句到期（居民等答话就醒在这一刻）。照算此刻价格挪得动（turn = 1 时 t = 2 ÷ 20，开价 19 < 上一句 20），不拦就会再喊一句。
   ok(g.advance(turn + turn));
   assert.equal(now(g), first.expiresAtMinute);
-  // 前提（被测的正是这一刻）：到期后还没有任何写入整理过账簿，那句在账簿里还记着 open，只是已不作数。
-  assert.equal(offer(g, first.id).status, 'open', '前提：那句到期了、还没被下一次写入标成 expired');
   assert.equal(offer(g, bid.id).status, 'open', '前提：那张长挂单没变、还摆着');
-  // 若照算，此刻已谈 2 × turn 分钟、价格挪得动（turn = 1 时 t = 2 ÷ 20，开价 20 − ⌊10 × 1/10⌋ = 19 < 上一句 20），不拦就会再喊一句。
-  assert.equal(talk(t0 + span), null, '对方没答、那句到期了：不再对这张单开口');
-  // 再过一个来回的工夫（照算又能挪一步）：仍不对它开口。
-  ok(g.advance(turn + turn));
-  assert.equal(talk(t0 + span), null, '再过两句话的工夫：仍不对它开口');
-  // 账簿有了下一次写入（化身另挂一张单随即撤掉），那句被标成 expired：同样算没人答，仍不开口。
-  const probe = rule(g, postOffer, { from: acct(g, avatar, COIN), qty: 1, wantTo: acct(g, avatar, RATION), wantQty: 1 });
-  ok(probe);
-  ok(rule(g, cancelOffer, { offer: probe.out.id, by: avatar }));
-  assert.equal(offer(g, first.id).status, 'expired', '前提：那句已被标成 expired（摆着的单还在，留着）');
-  assert.equal(talk(t0 + span), null, '标成 expired 之后也一样');
-  assert.equal(offers(g).filter((o) => o.maker === npc && o.replyTo === bid.id).length, 1, '对这张单从头到尾只说过一句');
-  // 对方撤旧挂新：是另一张单，照样开口，从头谈起（开在 A = 20）。
+  assert.equal(talk(t0 + span), null, '被晾过的单：当天不再对它开口');
+  assert.equal(offers(g).filter((o) => o.maker === npc && o.replyTo === bid.id).length, 1, '对这张单只说过一句');
+  // ② 对方原价撤旧挂新（换了个号，条件没变）：不比谈过的那一档更划算，仍不开口。
   ok(rule(g, cancelOffer, { offer: bid.id, by: avatar }));
-  const bid2 = postBid();
+  const bid2 = postBid(1);
+  assert.equal(talk(t0 + span), null, '原价撤旧挂新：当天仍不开口');
+  assert.equal(offers(g).some((o) => o.maker === npc && o.replyTo === bid2.id), false);
+  // ③ 对方改成更优的价重挂（2 枚求 5 件）：立即开谈，从头谈起（开在 A = 20），记着的那一档跟着抬高。
+  ok(rule(g, cancelOffer, { offer: bid2.id, by: avatar }));
+  const bid3 = postBid(2);
   const s0 = now(g);
   const span2 = 8;
   const again = talk(s0 + span2);
-  assert.ok(again, '换了新单：照样开口');
-  assert.deepEqual([again.replyTo, Number(again.want.qty)], [bid2.id, 20]);
-  // 对方答过话（还了一句又走开）：不算没人理。过一半的可谈时间，居民对这张单再开口，已谈的时间照算、只朝对方挪。
-  ok(g.act({ act: 'act_offer_counter', targets: { offer: again.id, goods: COIN }, numbers: { qty: 2, wantQty: 5 } }));
+  assert.ok(again, '更优的单：立即开谈');
+  assert.deepEqual([again.replyTo, Number(again.want.qty)], [bid3.id, 20]);
+  assert.deepEqual(mark(), { give: '2', want: '5' }, '记着的那一档抬到 2 枚求 5 件');
+  // ④ 对方答过话（还了一句又走开）：话头还在，不算被晾。过一半的可谈时间，居民对这张单接着谈，已谈的时间照算、只朝对方挪。
+  ok(g.act({ act: 'act_offer_counter', targets: { offer: again.id, goods: COIN }, numbers: { qty: 3, wantQty: 5 } }));
   assert.equal(offer(g, again.id).status, 'countered', '前提：居民那句被化身还过');
   const mine = offers(g).find((o) => o.maker === avatar && o.replyTo === again.id);
   ok(g.act({ act: 'act_offer_cancel', targets: { offer: mine.id } }));
   ok(g.advance(span2 / 2));
-  assert.equal(offer(g, bid2.id).status, 'open', '前提：新挂的单还摆着');
+  assert.equal(offer(g, bid3.id).status, 'open', '前提：那张单还摆着');
   const more = talk(s0 + span2);
-  assert.ok(more, '对方答过话：照样再开口');
+  assert.ok(more, '对方答过话：接着谈');
   // t = (已谈 4 分钟) ÷ (从头一回开口到必须走开 8 分钟) = 1/2：p = 20 − (20 − 10) × 1/2 = 15。
-  assert.deepEqual([more.replyTo, Number(more.want.qty)], [bid2.id, 15]);
+  assert.deepEqual([more.replyTo, Number(more.want.qty)], [bid3.id, 15]);
+  // ⑤ 这句化身又没答、到期了：这回是被晾，当天不再对它开口（照算挪得动：t = 6 ÷ 8，开价 13 < 上一句 15）。
+  ok(g.advance(turn + turn));
+  assert.equal(talk(s0 + span2), null, '又被晾：当天不再开口');
+  // ⑥ 翻篇：居民卖出一笔（化身另挂一张他肯一口接的求购单，居民经真实的拿主意入口应单）即忘掉谈过的那一档，那张长挂单可以再谈。
+  const deals = tradeRecords(g.engine, g.state).length;
+  const good = postBid(20);
+  decide(g.engine, g.state, npc, now(g));
+  assert.equal(tradeRecords(g.engine, g.state).length, deals + 1, '前提：居民应了那张 20 枚求 5 件的单（真实成交）');
+  assert.equal(offer(g, good.id).status, 'filled');
+  const anew = talk(s0 + span2);
+  assert.ok(anew, '卖出即翻篇：对那张长挂单可以再谈');
+  assert.equal(anew.replyTo, bid3.id);
+});
+
+test('22 真实的来回（李白 12-11 整体裁定 2）：摆了一阵的卖单被还价，摆单的人按「摆出以来」的时间让一步、真的还回一句，对方接下即成交', async () => {
+  const { g, avatar, npc } = await world('bargain-22-');
+  const turn = turnMinutes(g.engine);
+  grant(g, avatar, COIN, 100);
+  grant(g, npc, RATION, 40);
+  // 前提同用例 7：居民 5 件口粮卖过 20 枚（A = 20）；化身摆着 5 件 10 枚的口粮卖单（眼前最低，L = 10）。
+  const sold = rule(g, postOffer, { from: acct(g, npc, RATION), qty: 5, wantTo: acct(g, npc, COIN), wantQty: 20 });
+  ok(sold);
+  ok(rule(g, acceptOffer, { offer: sold.out.id, from: acct(g, avatar, COIN) }));
+  ok(rule(g, postOffer, { from: acct(g, avatar, RATION), qty: 5, wantTo: acct(g, avatar, COIN), wantQty: 10 }));
+  // 居民摆出一张卖单：5 件 20 枚（照他最近的卖价）。牌子摆了一阵没人理。
+  const ask = rule(g, postOffer, { from: acct(g, npc, RATION), qty: 5, wantTo: acct(g, npc, COIN), wantQty: 20 });
+  ok(ask);
+  const posted = now(g);
+  const stood = 2;
+  ok(g.advance(stood));
+  assert.equal(offer(g, ask.out.id).status, 'open', '前提：那张卖单还摆着');
+  // 化身还价：出 8 枚要那 5 件（低于居民的底价 10，接不下）。
+  ok(g.act({ act: 'act_offer_counter', targets: { offer: ask.out.id, goods: COIN }, numbers: { qty: 8, wantQty: 5 } }));
+  const mine = offers(g).find((o) => o.maker === avatar && o.replyTo === ask.out.id);
+  assert.ok(mine, '前提：化身的还价挂出');
+  const deals = tradeRecords(g.engine, g.state).length;
+  // 居民听完这句（turn 分钟）。
+  ok(g.advance(turn));
+  const at = now(g);
+  // 前提：照居民自己真实的节奏（离必须走开还远），这一分钟挪不到一枚，他自己没答也没接；下面按给定的节奏手算核对。
+  assert.equal(offers(g).some((o) => o.maker === npc && o.replyTo === mine.id), false, '前提：真实节奏下居民这一分钟没答');
+  assert.equal(tradeRecords(g.engine, g.state).length, deals, '前提：也没接');
+  assert.equal(offer(g, mine.id).status, 'open', '前提：化身那句还作数');
+  // 给定节奏：必须走开的时刻 = 摆出后 2 × (stood + turn) 分钟。从摆出那张单算起已过 stood + turn 分钟，t = 1/2：开价 20 − (20 − 10) × 1/2 = 15。
+  // （若只从被搭话那一刻算起，才谈了 turn 分钟，turn = 1 时 t = 1/4，开价会是 18。）
+  const out = haggle(g.engine, g.state, npc, at, { courses: needCourses(g.engine, g.state, npc, at), unmet: [], lacks: [], known: {}, pace: { press: 0n, horizon: posted + 2 * (stood + turn) }, hand: () => atHand(g.engine, g.state, npc), sellAt: zoneOf(g, npc) }, []);
+  const reply = out.waiting;
+  assert.ok(reply, '摆单的人真的还回一句');
+  assert.deepEqual([reply.replyTo, reply.thread, reply.counterparty, Number(reply.give.qty), Number(reply.want.qty)], [mine.id, ask.out.id, avatar, 5, 15], '还的是化身那句，5 件要 15 枚');
+  assert.equal(offer(g, mine.id).status, 'countered', '化身那句被还过（真实的一来一回）');
+  // 化身接下居民这句：成交，两边守恒，成交价回写。
+  const before = { a: [sumOf(g, avatar, COIN), sumOf(g, avatar, RATION)], n: [sumOf(g, npc, COIN), sumOf(g, npc, RATION)] };
+  ok(g.act({ act: 'act_offer_accept', targets: { offer: reply.id } }));
+  assert.equal(offer(g, reply.id).status, 'filled');
+  assert.deepEqual([sumOf(g, avatar, COIN), sumOf(g, avatar, RATION)], [before.a[0] - 15, before.a[1] + 5]);
+  assert.deepEqual([sumOf(g, npc, COIN), sumOf(g, npc, RATION)], [before.n[0] + 15, before.n[1] - 5]);
+  assert.equal(tradeRecords(g.engine, g.state).length, deals + 1);
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+  const t = priceBeliefs(g.engine, g.state, npc, RATION, COIN, now(g)).trades[0];
+  assert.deepEqual([t.side, Number(t.qty), Number(t.price)], ['sold', 5, 15], '谈出来的价回写居民的知情库');
+});
+
+test('23 站着等答话时自己摆着的单原号留着（李白 12-11 整体裁定 3）：快到期的卖单不在两句话的工夫里到期换号，也不续成跟着等答话到期的短单', async () => {
+  const { g, avatar, npc } = await world('bargain-23-');
+  const turn = turnMinutes(g.engine);
+  const market = marketOf(g.engine, g.state, npc);
+  assert.ok(market, '前提：居民有本聚落的市集');
+  grant(g, npc, RATION, 40);
+  for (const who of [avatar, npc]) if (zoneOf(g, who) !== market) ok(g.submitProposal({ effects: [{ op: 'move', subject: who, to: market }] }));
+  // 前提同用例 11：居民在市集上真实卖过口粮（5 件 10 枚）；化身挂一张 1 枚要 5 件的求购单（接不下，居民会开口还价）。
+  const from = acct(g, npc, RATION);
+  const sold = rule(g, postOffer, { from, qty: 5, wantTo: acct(g, npc, COIN), wantQty: 10 });
+  ok(sold);
+  ok(rule(g, acceptOffer, { offer: sold.out.id, from: acct(g, avatar, COIN) }));
+  const at = now(g);
+  // 居民自己在这儿摆着一张卖单：照他卖过的价（5 件 10 枚，出货户是随身那一户口粮，收钱进随身的铜钱户），再过 1 分钟就到期。
+  const wantTo = carriedBulk(g.engine, g.state, npc, COIN, from.split('/')[1]);
+  assert.ok(wantTo, '前提：居民随身有铜钱户');
+  const own = rule(g, postOffer, { from, qty: 5, wantTo, wantQty: 10, expiresAtMinute: at + 1 });
+  ok(own);
+  ok(rule(g, postOffer, { from: acct(g, avatar, COIN), qty: 1, wantTo: acct(g, avatar, RATION), wantQty: 5 }));
+  assert.equal(g.state.activities?.[npc]?.due, undefined, '前提：居民此刻没在忙');
+  const felt = needCourses(g.engine, g.state, npc, at).filter((c) => c.s > 0n && c.s >= (perceivedAt8(g.engine, g.state, npc, c.row) ?? 0n));
+  assert.deepEqual(felt.map((c) => c.row.id), [], '前提：居民此刻没感觉到任何需要，出来挣钱');
+  assert.equal(zoneOf(g, npc), market, '前提：居民站在市集上');
+  decide(g.engine, g.state, npc, at);
+  const waiting = offers(g).find((o) => o.maker === npc && o.replyTo !== null && o.status === 'open');
+  assert.ok(waiting, '居民对接不下的求购单开口还价，站着等答话（被测路径确实走到）');
+  assert.ok(own.out.expiresAtMinute <= waiting.expiresAtMinute, '前提：那张卖单本来会在等答话的工夫里到期');
+  const held = offer(g, own.out.id);
+  assert.equal(held.status, 'open', '那张卖单原号还摆着');
+  assert.ok(held.expiresAtMinute > waiting.expiresAtMinute + 1, `到期续到等答话之后（${held.expiresAtMinute}），不是跟着等答话到期的短单（等到 ${waiting.expiresAtMinute}）`);
+  // 两句话的工夫过去（化身不答）：那张卖单原号仍作数，没有同样条件另开的新号。
+  ok(g.advance(turn + turn));
+  const after = offer(g, own.out.id);
+  assert.ok(after !== undefined && after.status === 'open' && after.expiresAtMinute > now(g), `原号仍作数（${after?.status} ${after?.expiresAtMinute}）`);
+  assert.ok(after.expiresAtMinute > waiting.expiresAtMinute + 1);
+  const twins = offers(g).filter((o) => o.maker === npc && o.replyTo === null && o.id !== sold.out.id && o.give.resource === RATION && String(o.give.qty) === '5' && o.want.resource === COIN && String(o.want.qty) === '10');
+  assert.deepEqual(twins.map((o) => o.id), [own.out.id], '同样条件的卖单只有原来那一张，没换号');
+});
+
+test('24 成交即翻篇（李白 12-11 整体裁定 1）：买到一笔、或自己那句还价被对方接下，居民都忘掉谈过的那一档，被晾过的长挂单可以再谈', async () => {
+  const { g, avatar, npc, place } = await world('bargain-24-');
+  const turn = turnMinutes(g.engine);
+  grant(g, avatar, COIN, 100);
+  grant(g, npc, RATION, 40);
+  // 前提同用例 16：居民 5 件口粮卖过 20 枚（A = 20）；化身摆着两张 5 件 10 枚的卖单（居民买走一张后眼前仍有一张，L = 10 不变）；化身挂一张 1 枚求 5 件的长挂单。
+  const sold = rule(g, postOffer, { from: acct(g, npc, RATION), qty: 5, wantTo: acct(g, npc, COIN), wantQty: 20 });
+  ok(sold);
+  ok(rule(g, acceptOffer, { offer: sold.out.id, from: acct(g, avatar, COIN) }));
+  const askA = rule(g, postOffer, { from: acct(g, avatar, RATION), qty: 5, wantTo: acct(g, avatar, COIN), wantQty: 10 });
+  ok(askA);
+  ok(rule(g, postOffer, { from: acct(g, avatar, RATION), qty: 5, wantTo: acct(g, avatar, COIN), wantQty: 10 }));
+  const bid = rule(g, postOffer, { from: acct(g, avatar, COIN), qty: 1, wantTo: acct(g, avatar, RATION), wantQty: 5 });
+  ok(bid);
+  const t0 = now(g);
+  const horizon = t0 + 4 * (turn + turn);
+  const talk = () => {
+    const at = now(g);
+    return haggle(g.engine, g.state, npc, at, { courses: needCourses(g.engine, g.state, npc, at), unmet: [], lacks: [], known: {}, pace: { press: 0n, horizon }, hand: () => atHand(g.engine, g.state, npc), sellAt: zoneOf(g, npc) }, []).waiting;
+  };
+  const mark = () => Object(recall(g.engine, g.state, npc, place, ASPECT.haggle, now(g))?.v)[`${COIN}->${RATION}`] ?? null;
+  const first = talk();
+  assert.ok(first, '头一回开口');
+  assert.deepEqual(mark(), { give: '1', want: '5' }, '前提：记下谈过这一档');
+  ok(g.advance(turn + turn));
+  assert.equal(talk(), null, '前提：被晾过，不再对它开口');
+  // ① 买到：居民买下化身的一张卖单（真实成交，居民是买方）。成交那一笔里就忘掉谈过的那一档。
+  ok(rule(g, acceptOffer, { offer: askA.out.id, from: acct(g, npc, COIN) }));
+  assert.equal(mark(), null, '买到即翻篇');
+  // 翻了篇，那张长挂单可以再谈：已谈 2 × turn 分钟 ÷ 可谈 8 × turn 分钟 = 1/4，开价 20 − ⌊(20 − 10) × 1/4⌋ = 18（只朝对方挪：低于上一句 20）。
+  const re = talk();
+  assert.ok(re, '翻篇后对那张长挂单再开口');
+  assert.deepEqual([re.replyTo, Number(re.want.qty)], [bid.out.id, 18]);
+  assert.deepEqual(mark(), { give: '1', want: '5' }, '再开口又记下这一档');
+  // ② 自己那句还价被对方接下：化身接下居民这句（真实成交，居民是卖方、成交发生在化身这一步里）。居民同样翻篇。
+  ok(g.act({ act: 'act_offer_accept', targets: { offer: re.id } }));
+  assert.equal(offer(g, re.id).status, 'filled', '前提：居民那句被接下，成交');
+  assert.equal(mark(), null, '还价被对方接下即翻篇');
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+});
+
+test('25 睡一觉翻篇（李白 12-05、12-11 裁定）：被晾过的那一档，居民自己睡下时同扑空一起忘掉，玩家的长挂单不会被一直晾着', async () => {
+  const { g, avatar, npc, place } = await world('bargain-25-');
+  // 前提同用例 16：A = 20、L = 10；化身挂一张 1 枚求 5 件的长挂单（不过期）。
+  const sold = rule(g, postOffer, { from: acct(g, npc, RATION), qty: 5, wantTo: acct(g, npc, COIN), wantQty: 20 });
+  ok(sold);
+  ok(rule(g, acceptOffer, { offer: sold.out.id, from: acct(g, avatar, COIN) }));
+  ok(rule(g, postOffer, { from: acct(g, avatar, RATION), qty: 5, wantTo: acct(g, avatar, COIN), wantQty: 10 }));
+  const bid = rule(g, postOffer, { from: acct(g, avatar, COIN), qty: 1, wantTo: acct(g, avatar, RATION), wantQty: 5 });
+  ok(bid);
+  const t0 = now(g);
+  const first = haggle(g.engine, g.state, npc, t0, { courses: needCourses(g.engine, g.state, npc, t0), unmet: [], lacks: [], known: {}, pace: { press: 0n, horizon: null }, hand: () => atHand(g.engine, g.state, npc), sellAt: zoneOf(g, npc) }, []).waiting;
+  assert.ok(first, '居民对长挂单开口');
+  const mark = () => Object(recall(g.engine, g.state, npc, place, ASPECT.haggle, now(g))?.v)[`${COIN}->${RATION}`] ?? null;
+  assert.deepEqual(mark(), { give: '1', want: '5' }, '前提：记下谈过这一档');
+  // 化身一直不答。推进到居民自己睡下（真实的拿主意；半小时一步，最多 30 小时）。
+  const deals = () => tradeRecords(g.engine, g.state).filter((r) => r.parties.includes(npc)).length;
+  const before = deals();
+  const asleep = () => g.state.activities?.[npc]?.effects?.[0]?.op === 'sleep';
+  for (let i = 0; i < 60 && !asleep(); i += 1) ok(g.advance(30));
+  assert.ok(asleep(), '前提：居民自己睡下了');
+  assert.equal(deals(), before, '前提：这期间居民没有成交（否则是成交翻的篇，不是睡觉）');
+  assert.equal(mark(), null, '睡下即忘掉谈过的那一档');
 });
