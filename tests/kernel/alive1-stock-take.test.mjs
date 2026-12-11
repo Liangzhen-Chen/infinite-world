@@ -8,6 +8,7 @@ import { init } from '../../server-plugin/index.mjs';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { writePath } from '../../server-plugin/kernel/storage.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
+import { lotSpot } from '../../server-plugin/rules/economy/ledger.mjs';
 import { express } from '../support/express.mjs';
 import { bootRaw, tableOfKind } from '../support/raw-boot.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
@@ -235,17 +236,25 @@ test('7. 破坏守恒必红：正常取用后在状态副本里分别改坏，�
   assert.equal(bad((s) => { s.stockRemainders.loc_hw = { [PRODUCT]: '0' }; }).some((v) => v.problem === 'stock-account' && v.unit === 'loc_hw'), true);
 });
 
-test('7b. 产物批次：取来的水每次新开批次，不并进持有人已有的产物账户', async () => {
+test('7b. 产物批次：随身连续取用并进同一户；放下的批次不再并进去，另开随身的一户', async () => {
   const { g, who } = await boot('take-lot-');
   const unit = CLAY;
+  const lots = (product) => accountsOf(g.engine, g.state, who).filter((a) => a.resource === product);
   assert.equal(take(g, who, unit, 10).ok, true);
-  const first = Object.keys(g.state.accounts[who].purpose_general[PRODUCT]);
-  assert.equal(first.length, 1);
   assert.equal(take(g, who, unit, 5).ok, true);
-  const all = g.state.accounts[who].purpose_general[PRODUCT];
-  assert.equal(Object.keys(all).length, 2, '已有一个账户时再取，新开第二个批次');
-  assert.equal(all[first[0]], '10', '旧批次余额不变');
-  assert.equal(piecesOf(g, who), 15);
+  assert.deepEqual(lots(PRODUCT).map((a) => a.balance), [15], '陶土两次取并在一户');
+  const water = { stockResource: 'res_mat_water', product: 'res_water' };
+  for (const q of [300, 200]) assert.equal(take(g, who, AQUIFERS[0], q, water).ok, true);
+  assert.deepEqual(lots(water.product).map((a) => a.balance), [500], '水两次取同样并在一户');
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+  const put = g.submitProposal({ effects: [{ op: 'stow', actor: who, account: lots(PRODUCT)[0].account, qty: 15, direction: 'stowdir_put' }] });
+  assert.equal(put.ok, true, JSON.stringify(put));
+  assert.equal(take(g, who, unit, 4).ok, true);
+  const all = lots(PRODUCT);
+  assert.equal(all.length, 2, '放下的一户之外另开随身的一户');
+  assert.deepEqual(all.filter((a) => lotSpot(g.engine, g.state, a.account) !== null).map((a) => a.balance), [15], '放下的批次余额不变');
+  assert.deepEqual(all.filter((a) => lotSpot(g.engine, g.state, a.account) === null).map((a) => a.balance), [4]);
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
 });
 
 test('8. 坏数据加载失败：换算比 D 不是正整数（物品质量、材料密度）、取水来源的产物没有配对水源，开局即抛', async () => {

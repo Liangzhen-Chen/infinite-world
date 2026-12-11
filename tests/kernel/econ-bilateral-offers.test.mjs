@@ -104,7 +104,7 @@ test('1. 玩家 ↔ NPC：NPC 经规则层挂公开要约，玩家 submitProposa
   assert.deepEqual(posted.out, {
     id: 'offer_0', seq: 0, maker: a, counterparty: null, place,
     give: { account: give, resource: RATION, qty: 2n }, want: { toAccount: wantTo, resource: COIN, qty: 6n },
-    createdAtMinute: now, expiresAtMinute: null, closedAtMinute: null, status: 'open',
+    createdAtMinute: now, expiresAtMinute: null, closedAtMinute: null, status: 'open', replyTo: null, thread: null,
   });
   assert.equal(sumOf(g, a, RATION), 20, '挂单不扣、不锁');
   walk(g, avatar, place);

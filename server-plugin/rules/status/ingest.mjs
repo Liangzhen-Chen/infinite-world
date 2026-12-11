@@ -144,7 +144,14 @@ export function ingestStockFor(engine, state, subject, place, d, course) {
   const item = physicalItemOf(engine, d.product);
   if (item === null) return null;
   const effect = (/** @type {number} */ qty) => ({ op: 'ingest.stock', actor: subject, place, stock: d.stock, qty });
-  return servingFor(engine, state, subject, { item, have: () => Number.MAX_SAFE_INTEGER, effect, plan: (qty) => planIngestStock(engine, state, effect(qty)) }, course);
+  // 就地吃喝按那里真实剩下的件数定量（不够一满口就吃剩下的）；人不在那儿、取不出即没有。
+  const have = () => {
+    try { return sourceHere(engine, state, subject, place, d.stock).available; } catch (e) {
+      if (e instanceof KernelError && REFUSALS.includes(e.code)) return 0n;
+      throw e;
+    }
+  };
+  return servingFor(engine, state, subject, { item, have, effect, plan: (qty) => planIngestStock(engine, state, effect(qty)) }, course);
 }
 const REFUSALS = Object.freeze(['E-ACT-PRECONDITION', 'E-ACT-CAPACITY']);
 

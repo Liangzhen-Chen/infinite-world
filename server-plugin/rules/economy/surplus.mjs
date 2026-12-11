@@ -341,9 +341,9 @@ export function postOf(engine, state, org) {
 
 /**
  * 集日（李白 12-03 裁定 Q3：五日一集，rules.economyLedger.marketDay）：第 periodDays 天起每逢整数倍的日子，openMinute 至 closeMinute 之间。
- * 返回此刻是否在集上、下一次开集的世界分钟。周期与时辰全读规则表。
+ * 返回此刻是否在集上、下一次开集的世界分钟、此刻在集上时今天散场的世界分钟（不在集上为 null）。周期与时辰全读规则表。
  * 阶段性简化 E：集日时段固定 06:00–18:00，按昼夜均值标定；原因：本地日出日落与光照感知未接入居民集市作息（前置依赖）；退场里程碑：接入后拆除 openMinute / closeMinute 固定锚点，改由真实日照窗口与人流自然集散驱动。
- * @param {SurplusEngine} engine @param {number} at @returns {{open: boolean, next: number}}
+ * @param {SurplusEngine} engine @param {number} at @returns {{open: boolean, next: number, closes: number | null}}
  */
 export function marketDay(engine, at) {
   const { periodDays, openMinute, closeMinute } = Object(ruleValue(engine.docData, LEDGER, 'marketDay'));
@@ -351,5 +351,5 @@ export function marketDay(engine, at) {
   const held = day >= periodDays && day % periodDays === 0;
   const open = held && minuteOfDay >= openMinute && minuteOfDay < closeMinute;
   const nextDay = held && minuteOfDay < openMinute ? day : (Math.floor(day / periodDays) + 1) * periodDays;
-  return { open, next: nextDay * minutesPerDay(engine) + openMinute };
+  return { open, next: nextDay * minutesPerDay(engine) + openMinute, closes: open ? at - minuteOfDay + closeMinute : null };
 }

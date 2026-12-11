@@ -158,11 +158,19 @@ export async function mount(caps) {
   };
 
   /** 发一条上行并解出回复；连不上返回 null 并亮「连不上」。 @param {string} route @param {unknown} body */
-  // 一次只发一个请求（SLIM-1A 防连点）：上一个请求未回前再点任何按钮即忽略（返回 null，同未发出）。
+  // 一次只做一件事（SLIM-1A 防连点）：一次操作从发请求到整页重画完才算完，其间再点任何按钮即忽略（返回 null，同未发出）。
   let inFlight = false;
-  const send = async (route, body) => {
+  /** @template T @param {() => Promise<T>} work @returns {Promise<T | null>} */
+  const exclusive = async (work) => {
     if (inFlight) return null;
     inFlight = true;
+    try {
+      return await work();
+    } finally {
+      inFlight = false;
+    }
+  };
+  const send = async (route, body) => {
     setNotice('waiting');
     try {
       const raw = await net.post(layout.routes[route], body);
@@ -171,8 +179,6 @@ export async function mount(caps) {
     } catch {
       setNotice('offline');
       return null;
-    } finally {
-      inFlight = false;
     }
   };
   /** 信封回复（JSON 文本）→ 对象。 @param {RawReply} raw */
@@ -218,17 +224,24 @@ export async function mount(caps) {
     renderLog();
   };
 
+  /** 数的一格：列带 token 时在数前画它的显示名（如「剩余分钟 2」），不带的只画数。 @param {any} col @param {any} n 数值节点 */
+  const titled = (col, n) => {
+    if (typeof col.token !== 'string') return n;
+    const out = el('span');
+    out.append(named('span', col.token), ' ', n);
+    return out;
+  };
   /**
-   * 表格一格（layout 表格列）：按列的 paths 取第一个有值的，int 与 format 里的种类画数，code 画显示名，flag 为真时画列的 token 名；取不到或种类对不上为 null。
+   * 表格一格（layout 表格列）：按列的 paths 取第一个有值的，int 与 format 里的种类画数（列带 token 即先画它的显示名），code 画显示名，flag 为真时画列的 token 名；取不到或种类对不上为 null。
    * @param {any} col @param {any} r @returns {any}
    */
   const cellOf = (col, r) => {
     const v = col.paths.map((/** @type {string} */ p) => at(r, p)).find((/** @type {unknown} */ x) => x !== null && x !== undefined);
-    if (col.kind === 'int' && isCount(v)) return num('span', v);
+    if (col.kind === 'int' && isCount(v)) return titled(col, num('span', v));
     if (Object.hasOwn(format, col.kind) && typeof v === 'number') {
       const n = num('span', v);
       n.textContent = format[col.kind](v, col);
-      return n;
+      return titled(col, n);
     }
     // 物理资源的数量（col.by 指同一行里资源代号的路径）：按计量显示。
     if (col.kind === 'amount' && isCount(v)) return amountNode(String(at(r, col.by)), v);
@@ -252,6 +265,15 @@ export async function mount(caps) {
       }
     }
     return out;
+  };
+
+  /** 给续跑中的卡片挂「停止」（已有则不重挂）：点了移出续跑集合，续跑循环见到就收手。 @param {any} card @param {string} actionId */
+  const addStop = (card, actionId) => {
+    if (card.querySelector(`button[data-code="${layout.stop}"]`) !== null) return;
+    const stop = named('button', layout.stop);
+    stop.type = 'button';
+    stop.addEventListener('click', () => { looping.delete(actionId); stop.remove(); });
+    card.append(stop);
   };
 
   // ---- 各种块的画法（kind 来自 layout.json） ----
@@ -417,7 +439,8 @@ export async function mount(caps) {
           const apply = () => {
             const ok = new Set(allow[Number(parent.value)] ?? []);
             for (const opt of Array.from(target.options)) { const off = !ok.has(Number(opt.value)); opt.hidden = off; opt.disabled = off; }
-            if (target.selectedOptions[0]?.disabled) target.value = String(Array.from(target.options).find((o) => !o.disabled)?.value ?? target.value);
+            // 原来选着的不合格了（或原来就没得选）：换成第一个合格的；一个合格的也没有就空着。
+            if (target.selectedOptions[0]?.disabled !== false) target.selectedIndex = Array.from(target.options).findIndex((o) => !o.disabled);
           };
           cascades.push({ by, apply });
           apply();
@@ -477,43 +500,47 @@ export async function mount(caps) {
         const submit = named('button', block.submit);
         submit.type = 'submit';
         card.append(submit);
-        intents.set(a.actionId, () => ({ payload: 'act', act: a.act, actionId: a.actionId, ...(stateSeq === undefined ? {} : { stateSeq }), targets: Object.fromEntries(slotReads.map((f) => f())), slots: Object.fromEntries(indexReads.map((f) => f())), numbers: Object.fromEntries(numReads.map((f) => f())) }));
+        /** 有哪个槽没得选（没有候选，或级联收窄后一个不剩）：这张卡交不出去。 */
+        const blocked = () => Array.from(selects.values()).some((s) => s.selectedOptions[0] === undefined);
+        const gate = () => { submit.disabled = blocked(); };
+        picked.push(gate);
+        gate();
+        intents.set(a.actionId, () => blocked() ? undefined : ({ payload: 'act', act: a.act, actionId: a.actionId, ...(stateSeq === undefined ? {} : { stateSeq }), targets: Object.fromEntries(slotReads.map((f) => f())), slots: Object.fromEntries(indexReads.map((f) => f())), numbers: Object.fromEntries(numReads.map((f) => f())) }));
         // 续跑中的动作（a.resumable，如静待重塑）：一次请求只推进一段，界面在还没完时自己接着再发，玩家点一次即可；旁边给「停止」，每段之间都能打断、看记录栏。
-        if (looping.has(a.actionId)) {
-          const stop = named('button', layout.stop);
-          stop.type = 'button';
-          stop.addEventListener('click', () => { looping.delete(a.actionId); stop.remove(); });
-          card.append(stop);
-        }
+        if (looping.has(a.actionId)) addStop(card, a.actionId);
         card.addEventListener('submit', async (/** @type {any} */ ev) => {
           ev.preventDefault();
-          if (a.resumable === true) looping.add(a.actionId);
-          try {
-            for (;;) {
-              const intent = intents.get(a.actionId);
-              if (intent === undefined) return;
-              const raw = await send('menu', intent());
-              if (raw === null) return;
-              const reply = json(raw);
-              record(a.act, reply);
-              const view = await refresh();
-              if (reply.code === STALE) { setNotice('stale'); return; }
-              // 服务端说是中途被打断（现场有变）且事还没完：交回给玩家，不续发。提示放在最后一次重画之后，免得被它清掉。
-              if (a.resumable === true && reply.stoppedByWatch === true && view?.menu?.some((/** @type {any} */ m) => m.actionId === a.actionId)) {
-                looping.delete(a.actionId);
-                await refresh();
-                setNotice('interrupted');
-                return;
+          await exclusive(async () => {
+            if (intents.get(a.actionId)?.() === undefined) return;
+            // 续跑的动作第一段发出前就给「停止」：第一段还没回也能叫停。
+            if (a.resumable === true) { looping.add(a.actionId); addStop(card, a.actionId); }
+            try {
+              for (;;) {
+                const intent = intents.get(a.actionId)?.();
+                if (intent === undefined) return;
+                const raw = await send('menu', intent);
+                if (raw === null) return;
+                const reply = json(raw);
+                record(a.act, reply);
+                const view = await refresh();
+                if (reply.code === STALE) { setNotice('stale'); return; }
+                // 服务端说是中途被打断（现场有变）且事还没完：交回给玩家，不续发。提示放在最后一次重画之后，免得被它清掉。
+                if (a.resumable === true && reply.stoppedByWatch === true && view?.menu?.some((/** @type {any} */ m) => m.actionId === a.actionId)) {
+                  looping.delete(a.actionId);
+                  await refresh();
+                  setNotice('interrupted');
+                  return;
+                }
+                // 续：还在跑（动作还在菜单里）、这一段确实推进了（没推进就停，防空转）、没被点停止。
+                const again = a.resumable === true && reply.result === RESULT_OK && reply.advancedMinutes > 0 && looping.has(a.actionId)
+                  && Array.isArray(view?.menu) && view.menu.some((/** @type {any} */ m) => m.actionId === a.actionId);
+                if (!again) return;
               }
-              // 续：还在跑（动作还在菜单里）、这一段确实推进了（没推进就停，防空转）、没被点停止。
-              const again = a.resumable === true && reply.result === RESULT_OK && reply.advancedMinutes > 0 && looping.has(a.actionId)
-                && Array.isArray(view?.menu) && view.menu.some((/** @type {any} */ m) => m.actionId === a.actionId);
-              if (!again) return;
+            } finally {
+              // 自然收尾（动作不在菜单了、没推进、出错）：重画一次，卡片上不再留「停止」键；是玩家点的停止则键已摘掉。
+              if (looping.delete(a.actionId)) await refresh();
             }
-          } finally {
-            // 自然收尾（动作不在菜单了、没推进、出错）：重画一次，卡片上不再留「停止」键；是玩家点的停止则键已摘掉。
-            if (looping.delete(a.actionId)) await refresh();
-          }
+          });
         });
         group.append(card);
       }
@@ -559,27 +586,30 @@ export async function mount(caps) {
         return b;
       };
       /** 存档、读档走 menu 路由的 act 载荷（卷二 :1012），按钮键即 save_op 值。 @param {string} op */
-      const saveOp = (op) => async () => {
+      const saveOp = (op) => () => exclusive(async () => {
         const raw = await send('menu', { payload: 'act', save: op, saveSlot: slot() });
         if (raw === null) return;
         record(enumCode('save', op), json(raw));
         await refresh();
-      };
-      const doExport = async () => {
+      });
+      const doExport = () => exclusive(async () => {
         const raw = await send('export', { slot: slot() });
         if (raw === null) return;
         if (raw.wireBody === WIRE_BODY_BYTES) {
           files.download([block.exportName.prefix, slot(), block.exportName.suffix].join(''), raw.bytes);
           record(block.buttons.export, { result: null, save: { slot: slot() } });
         } else record(block.buttons.export, json(raw));
-      };
+      });
       const doImport = async () => {
+        // 挑文件不占着请求锁（对话框开着多久都行），挑好了才发。
         const bytes = await files.pick();
         if (bytes === null) return;
-        const raw = await send('import', { slot: slot(), bytes });
-        if (raw === null) return;
-        record(block.buttons.import, json(raw));
-        await refresh();
+        await exclusive(async () => {
+          const raw = await send('import', { slot: slot(), bytes });
+          if (raw === null) return;
+          record(block.buttons.import, json(raw));
+          await refresh();
+        });
       };
       const b = block.buttons;
       bodies[block.block].replaceChildren(label, button(b.save, saveOp('save')), button(b.load, saveOp('load')), button(b.export, doExport), button(b.import, doImport));
@@ -616,5 +646,5 @@ export async function mount(caps) {
   };
 
   for (const b of layout.blocks) if (b.kind === 'save') draw.save(b, null);
-  await refresh();
+  await exclusive(refresh);
 }

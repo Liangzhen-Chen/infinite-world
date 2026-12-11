@@ -25,6 +25,8 @@ export const VIA = Object.freeze({ saw: 'saw', did: 'did', told: 'told' });
 
 /** 面名（本库的字段名，不是世界代号）。 */
 export const ASPECT = Object.freeze({
+  /** 亲眼见过有这么个公共去处（主体 = 地点；到访聚落时记，observer.mjs#seeTown） */
+  place: 'place',
   /** 取用点上各存量还剩几件：存量 → 件数串（主体 = 地点） */
   stock: 'stock',
   /** 一处别人挂着的买卖：{bids: 资源 → 件数串, asks: 资源 → 件数串}（主体 = 地点） */
@@ -41,6 +43,8 @@ export const ASPECT = Object.freeze({
   stall: 'stall',
   /** 本人亲历的一笔成交（面名 trade.<成交序号>；主体 = 成交地点） */
   trade: 'trade',
+  /** 本人在这儿当面开口谈过、还没谈成的摆着的单里，对本人最划算的那一档：「对方交出的资源->对方要的资源」→ {give, want}（那张单两腿的件数串；主体 = 地点）。只是本人自己的记性，不转述（不在 TALK 里）；本人成交（recordTrade）或睡下（act/mind.mjs#forget）即翻篇，经 forgetAspect 整面忘掉 */
+  haggle: 'haggle',
 });
 
 /** 一处的 market 面是不是空的（没有别人挂着的求购，也没有卖单）。观察与转述同用这一处判。 @param {unknown} v @returns {boolean} */
@@ -200,6 +204,16 @@ export function tell(engine, state, from, to, at, aspects, tx) {
 }
 
 /**
+ * 本人把某一面整个忘掉（各主体上的这一面都删去；翻篇用：成交后谈过没谈成的那一档、睡下后的扑空）。返回忘了没有。在调用方的事务里写。
+ * @param {KnowingEngine} engine @param {object} state @param {string} who @param {string} aspect @param {unknown} tx @returns {boolean}
+ */
+export function forgetAspect(engine, state, who, aspect, tx) {
+  const subjects = entriesOf(engine, state, who).filter(({ facts }) => facts[aspect] !== undefined).map(({ subject }) => subject);
+  for (const subject of subjects) learn(engine, state, who, subject, aspect, null, tx);
+  return subjects.length > 0;
+}
+
+/**
  * 把本人已经忘掉的知情清出存档（本人睡下时由决策层调）。返回清了没有。
  * @param {KnowingEngine} engine @param {object} state @param {string} who @param {number} at @param {unknown} tx @returns {boolean}
  */
@@ -219,9 +233,11 @@ export function sweep(engine, state, who, at, tx) {
 
 /**
  * 一笔成交记进双方的知情库（亲历；trade.mjs#bilateralTrade 在同一事务里调）：面名 trade.<序号>，内容是这笔成交的地点、时刻与两腿。
+ * 成交即翻篇（李白 12-11 整体裁定 1）：双方各自忘掉当面谈过、没谈成的那一档（haggle 面），卖出、买到、自己那句还价被对方接下都经这一处。
  * @param {KnowingEngine} engine @param {object} state @param {Readonly<{seq: number, atMinute: number, place: string | null, parties: readonly string[], legs: ReadonlyArray<{giver: string, resource: string, qty: unknown}>}>} record @param {unknown} tx
  */
 export function recordTrade(engine, state, record, tx) {
+  for (const who of record.parties.filter((p) => mayKnow(engine, state, p))) forgetAspect(engine, state, who, ASPECT.haggle, tx);
   if (record.place === null) return;
   const v = { seq: record.seq, atMinute: record.atMinute, place: record.place, legs: record.legs.map((l) => ({ giver: l.giver, resource: l.resource, qty: String(l.qty) })) };
   for (const who of record.parties.filter((p) => mayKnow(engine, state, p))) learn(engine, state, who, record.place, `${ASPECT.trade}.${record.seq}`, { v, at: record.atMinute, got: record.atMinute, via: VIA.did, n: 0 }, tx);

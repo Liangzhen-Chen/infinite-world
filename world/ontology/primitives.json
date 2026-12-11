@@ -306,6 +306,17 @@
    }
   },
   {
+   "op": "offer.counter",
+   "family": "offer",
+   "channel": "ledger",
+   "required": {
+    "offer": "id",
+    "from": "account",
+    "qty": "quantity",
+    "wantQty": "quantity"
+   }
+  },
+  {
    "op": "offer.cancel",
    "family": "offer",
    "channel": "ledger",

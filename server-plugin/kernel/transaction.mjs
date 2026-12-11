@@ -336,7 +336,7 @@ function resolve(engine, state, proposal, seq) {
  * 外来输入的唯一处理管线（卷二十七 :742）：先把输入条目单独记进日志簿 → resolve → 单事务 execute → 事务提交后记结果事件
  * （日志簿不随事务回滚）→ 事务外按 advanceMinutes 纯推进 → tickEnd（刻边界）。条目的 kind 只作标签留在日志，这里不按它分支；
  * 玩家指令与推进请求都以效果原语提案 input.proposal 处理；带意图 input.intent 的条目（菜单动作，S1-3a）先经装配层注入的
- * engine.resolveIntent 收窄成提案，收窄被拒即记拒绝事件（卷二:545 被拒请求按请求编号留在输入序列，复演时同处同样被拒）。
+ * engine.resolveIntent 收窄成提案（可另带一个停止判据 stopWhen，只读状态，复演时按同一状态重新得出），收窄被拒即记拒绝事件（卷二:545 被拒请求按请求编号留在输入序列，复演时同处同样被拒）。
  * 复演对每条输入条目也走这里，意图在复演时按同一目录重新收窄。
  * @param {any} engine @param {any} state @param {import('./save.mjs').LogBook} book
  * @param {{kind: string, proposal?: {effects: Array<Record<string, any>>}, intent?: unknown}} input 不含 seq 的输入条目
@@ -351,7 +351,8 @@ export function processInput(engine, state, book, input) {
       appendEntry(book, { seq, kind: EVENT_KIND, ok: false, code: plan.code });
       return { ok: false, code: plan.code, seq, advancedMinutes: 0, ...factsField(plan.facts) };
     }
-    return processProposal(engine, state, book, plan.proposal, seq);
+    // 意图收窄另交回的停止判据（可没有）：只随没有行动者的提案交给推进，由 processProposal 核。
+    return processProposal(engine, state, book, plan.proposal, seq, typeof plan.stopWhen === 'function' ? plan.stopWhen : undefined);
   } finally {
     tickEnd(engine, state, book);
   }
@@ -478,10 +479,18 @@ export function settleActivity(engine, state, actor) {
   return { ok: false, code: String(code), events: [], ...factsField(facts) };
 }
 
-/** submitProposal 的处理段（条目已记）。 @param {any} engine @param {any} state @param {any} book @param {any} proposal @param {number} seq */
-function processProposal(engine, state, book, proposal, seq) {
+/**
+ * submitProposal 的处理段（条目已记）。watch 是调用方另给的停止判据（意图收窄交回的）：与各原语自己给的判据一起交给推进，任一成立即停；
+ * 带行动者的提案是活动，活动不带停止判据（同 startActivity），给了即拒。
+ * @param {any} engine @param {any} state @param {any} book @param {any} proposal @param {number} seq @param {StopWhen} [watch]
+ */
+function processProposal(engine, state, book, proposal, seq, watch) {
   const actor = proposal !== null && typeof proposal === 'object' && Array.isArray(proposal.effects) && Object.hasOwn(engine.P, ACTIVITIES)
     && proposal.effects.every((/** @type {unknown} */ e) => e !== null && typeof e === 'object') ? actorOf(proposal) : null;
+  if (actor !== null && watch !== undefined) {
+    appendEntry(book, { seq, kind: EVENT_KIND, ok: false, code: 'E-EFF-PARAM' });
+    return { ok: false, code: 'E-EFF-PARAM', seq, advancedMinutes: 0 };
+  }
   if (actor !== null) return processActed(engine, state, book, proposal, actor, seq);
   let plan;
   try {
@@ -504,7 +513,13 @@ function processProposal(engine, state, book, proposal, seq) {
   // 事务内经 txEmit 发出的事件随提交按序记进日志簿（卷二 :557；回滚的事务没有这一步）。
   for (const ev of r.events || []) appendEntry(book, { seq, kind: EVENT_KIND, ok: true, verb: ev.verb, payload: ev.payload, targets: ev.targets });
   if (plan.advanceMinutes > 0) {
-    const a = engine.advance(state, book, plan.advanceMinutes, undefined, plan.stopWhen);
+    /** @type {StopWhen[]} */
+    const stops = [];
+    if (plan.stopWhen !== undefined) stops.push(plan.stopWhen);
+    if (watch !== undefined) stops.push(watch);
+    // 任一判据成立即停；都答完再判（判据可能记着上次看到的量）。
+    const stop = stops.length === 0 ? undefined : (/** @type {object} */ st, /** @type {number} */ at) => stops.map((s) => s(st, at)).includes(true);
+    const a = engine.advance(state, book, plan.advanceMinutes, undefined, stop);
     if (a.ok) return { ok: true, seq, advancedMinutes: a.advancedMinutes, ...(a.stoppedByWatch === true ? { stoppedByWatch: true } : {}) };
     // 推进中途被拒：上面那条 ok:true 已提交，另追加一条如实的失败事件（产品原则一.4、二.4）。
     appendEntry(book, { seq, kind: EVENT_KIND, ok: false, code: a.code, advancedMinutes: a.advancedMinutes });

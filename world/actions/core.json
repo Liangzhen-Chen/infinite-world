@@ -10,7 +10,7 @@
   "capability": null, "requirement": null,
   "whenRX": "player.avatarCount == 0",
   "consent": [], "answer": null, "intimate": false, "baseMinutes": 0, "workFromEdge": null, "stages": [], "resumable": false, "check": null,
-  "effects": {"critical_failure": null, "failure": null, "partial": null, "success": [{"family": "eff_spawn_from_template", "params": {}}, {"family": "eff_take_seat", "params": {}}, {"family": "eff_place_avatar", "params": {}}, {"family": "eff_lodge_avatar", "params": {}}, {"family": "eff_home_provision", "params": {}}], "critical_success": null},
+  "effects": {"critical_failure": null, "failure": null, "partial": null, "success": [{"family": "eff_spawn_from_template", "params": {}}, {"family": "eff_take_seat", "params": {}}, {"family": "eff_lodge_avatar", "params": {}}, {"family": "eff_place_avatar", "params": {}}, {"family": "eff_home_provision", "params": {}}], "critical_success": null},
   "backlash": [], "costRows": [], "skillGain": null, "decision": null,
   "menu": {"group": "menu_chargen", "order": 0},
   "shapeFrom": null, "sourceStrength": {},
@@ -222,6 +222,23 @@
   "menu": {"group": "menu_trade", "order": 1},
   "shapeFrom": null, "sourceStrength": {},
   "basis": "应单（PLAY1 买卖入口，李白 12-02 批，design_spec）：选此地别人挂着的一条要约成交。槽位 offer 是要约记录候选（此地、不是自己的），没有即不出这条；付款账户由读数派生，余额不够由写者带实有与所需拒"
+ },
+ "act_offer_counter": {
+  "class": "acls_work",
+  "slots": {
+   "offer": {"kind": "code", "multi": false, "recordKind": "tradeOffer", "filter": ["tf_offer_here_others"], "required": true},
+   "goods": {"kind": "code", "multi": false, "ownAccount": true, "filter": ["tf_account_carried"], "required": true},
+   "qty": {"kind": "number", "multi": false, "min": 1, "max": 9007199254740991, "unit": "count", "required": true, "of": "goods"},
+   "wantQty": {"kind": "number", "multi": false, "min": 1, "max": 9007199254740991, "unit": "count", "required": true}
+  },
+  "capability": null, "requirement": null,
+  "whenRX": "actor.present",
+  "consent": [], "answer": null, "intimate": false, "baseMinutes": 0, "workFromEdge": null, "stages": [], "resumable": false, "check": null,
+  "effects": {"critical_failure": null, "failure": null, "partial": null, "success": [{"family": "eff_offer_counter", "params": {}}], "critical_success": null},
+  "backlash": [], "costRows": [], "skillGain": null, "decision": null,
+  "menu": {"group": "menu_trade", "order": 3},
+  "shapeFrom": null, "sourceStrength": {},
+  "basis": "还价（线 7 双边议价，李白 12-07 裁定 ①：极简通用操作台，数字与槽位输入，不做自然语言议价；design_spec）：对此地别人的一张挂单或对自己的还价当面回一句——拿随身的一种货出 qty 件，要那张单交出的那种货 wantQty 件（钱、以物易物同构）。槽位 offer 同应单的要约候选，goods、qty 同挂单；wantQty 是那张单交出的货的件数。对方听完这一句（rules.economyLedger.bargainTurnMinutes）再答：接、再还或走开。不定价、不按物品或地点分支；动作本身不推进时钟，这一句的说话时长由还价的到期与对方听到的时刻体现（rules/economy/offers.mjs#counterOffer）"
  },
  "act_offer_cancel": {
   "class": "acls_work",

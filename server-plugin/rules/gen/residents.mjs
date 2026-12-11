@@ -1,6 +1,6 @@
 // 居民安置阶段（卷十 R10-4.10 :558 状态类阶段；R10-3.6 :493 首批四阶段之一；S2-A1 接口稿 §0「怎么物化」、§3.1）。
 // 手写居民是 person 表作者行（卷十 R10-1.7 :383、R10-9.3 :775）：本阶段不建行，只写状态部分——经与化身同一套写者：
-//   instantiateEntity（路由到 instantiatePerson，卷四 P-4 :984）→ placeSubject（落到住处的泡外代表格，卷十七 :288）→ openHolding（常住边、家户户主与成员边，卷十八）。
+//   instantiateEntity（路由到 instantiatePerson，卷四 P-4 :984）→ openHolding（常住边）→ placeSubject（落到住处的泡外代表格，卷十七 :288）→ openHolding（家户户主与成员边，卷十八）。
 // 户主取家户成员按卷十八 R18-2.9 :712 全序的第一位（householdOrder 一处）；住处读作者维度 homePlace、家户读 household（勘误 C2）。规则层不按手写或生成分支（卷十 :775）。
 // 住处不是建筑的居民（区域足迹未建，卷五 §4.1 规则 14）落位走未建数据门：照常实体化、开边，不写 pos，记进返回的缺口（主会话 S2-A1 问2）；区域落格卡（G4b）合入后补。
 // 烘焙层「单元 → 手写居民」索引（bakeResidents）加载时建一次，不进存档、可重建核对（CLAUDE.md §2 确定性边界）。换居民安置只改本文件。
@@ -106,13 +106,18 @@ export function residentsStage(engine, state, siteId, tx) {
   for (const id of mine) {
     instantiateEntity(state, id, tx);
     const home = String(homes.get(id));
+    openHolding(engine, state, { kind: handle(engine, KEY.resides), holder: id, subject: home }, tx);
+  }
+  // 住处边全站开完再逐个落位：落位那一刻他已经是这儿的住户，不当作初次到访（social/observer.mjs#seeTown）；
+  // 两趟之间持有边不再变，按持有边缓存的聚落公共地标每个聚落只算一次。
+  for (const id of mine) {
+    const home = String(homes.get(id));
     try {
       placeSubject(engine, state, id, { place: home }, null, null, tx);
     } catch (e) {
       if (!(e instanceof KernelError && e.code === NOT_READY)) throw e;
       gaps.push({ id, code: e.code });
     }
-    openHolding(engine, state, { kind: handle(engine, KEY.resides), holder: id, subject: home }, tx);
   }
   /** @type {Map<string, string[]>} */
   const houses = new Map();

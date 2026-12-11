@@ -3,8 +3,9 @@
 import { KernelError } from '../../kernel/errors.mjs';
 import { dim } from '../../kernel/dimensions.mjs';
 import { stateMemo, WHOLE_STATE } from '../../kernel/memo.mjs';
-import { kindOfEntity } from '../../kernel/storage.mjs';
+import { kindOfEntity, readPath } from '../../kernel/storage.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
+import { notifyAway } from '../lifecycle/terminate.mjs';
 import { awake } from '../body/action-capacity.mjs';
 import { zoneAt } from '../place/zone.mjs';
 import { placeSubject } from './position.mjs';
@@ -28,17 +29,21 @@ function computeWalk(engine, state, subject, place) {
   return Math.max(1, localWalk(engine, state, { subject, place }));
 }
 
-/** walk 的写者（见文件头）。 @param {WalkEngine} engine @param {object} state @param {{actor: string, place: string}} effect */
+/**
+ * walk 的写者（见文件头）。启程准入与到期结算分开（同 item/craft.mjs 按 activities_due 判）：启程时走完整的 walkMinutes 校验（走得通、背得动）并定下耗时；
+ * 到期落位时路已经走完，只核人还清醒、目的地仍是地点，不因途中负重上限下降或换季封路把走完的路作废。启程时另通知离场（李白 12-11 裁定 r6）。
+ * @param {WalkEngine} engine @param {object} state @param {{actor: string, place: string}} effect */
 export function walkWriter(engine, state, effect) {
   const actor = String(effect.actor);
   const place = String(effect.place);
   if (!engine.bake.placeTree.parentOf.has(place)) throw new KernelError('E-DIM-REF-MISSING', {}, `walk.place ${JSON.stringify(place)}: not a ${engine.bake.placeTree.kind} row`);
   const up = awake(engine, state, actor);
   if (!up.ok) throw new KernelError('E-ACT-CAPACITY', {}, `${actor} is not awake (${up.reason})`);
-  return {
-    advanceMinutes: walkMinutes(engine, state, actor, place),
-    write: (/** @type {unknown} */ tx) => placeSubject(engine, state, actor, { place }, null, null, tx),
-  };
+  const settling = readPath(state, engine.P.activities_due(actor)) !== undefined;
+  const write = (/** @type {unknown} */ tx) => placeSubject(engine, state, actor, { place }, null, null, tx);
+  if (settling) return { advanceMinutes: 0, write };
+  // 启程那一刻（与占住行动者同一事务）通知离场：人动身走开了，各域做各自的收尾（如撤掉他摆着的买卖单，lifecycle/terminate.mjs#notifyAway）。玩家与居民同一条路。
+  return { advanceMinutes: walkMinutes(engine, state, actor, place), begin: (/** @type {unknown} */ tx) => notifyAway(engine, state, actor, tx), write };
 }
 
 /** walk 原语写者的登记项（systems.walk.primitiveWriter；travel 域 manifest 收齐）。 */

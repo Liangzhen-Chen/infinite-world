@@ -2,24 +2,29 @@
 // 一条要约是挂单方对自己那一腿的客观承诺：「我从 give.account 交出 give.qty，换 want.qty 单位的 want.resource 进我的 want.toAccount」，
 // 可对同地任何人（counterparty 为 null）或只对某一实体（定向）。挂单不锁、不扣钱物：应单时按世界当时的真实余额、位置与时刻经 bilateralTrade 交割，
 // 任一条件不满足整笔回滚、要约原样留着。应单方只对自己那一腿签字，挂单方的一腿由他挂单时已签。
-// 不认谁是化身：postOffer / cancelOffer / acceptOffer 玩家与 NPC 同一入口；玩家原语写者（offer.post / offer.cancel / offer.accept）另在解析期与写入期各核一遍玩家只动自己受控实体的一腿。
+// 不认谁是化身：postOffer / counterOffer / cancelOffer / acceptOffer 玩家与 NPC 同一入口；玩家原语写者（offer.post / offer.counter / offer.cancel / offer.accept）另在解析期与写入期各核一遍玩家只动自己受控实体的一腿。
 // 菜单入口（PLAY1 买卖入口）：offersFacing / offersInView / offerHere / payingAccount 是只读派生，供动作候选、视图与付款账户读数；
 // offer.post 可给 wantResource 代替 wantTo（写者取已有随身同资源账户或开新批次），offer.accept 写者先核付款腿付不付得出、给可读拒因。三个规则函数的成交语义不变。
+// 还价（线 7 双边议价，总纲 6.3 第 2 条；李白 12-07 方案 A）：counterOffer 对一张此刻作数、对本人摆着的要约当面回一张定向给它挂单方的新要约（replyTo 指被回的那张，thread 指这一串的头一张），
+//   要的仍是对方摆出来的那种货，数量、拿什么换都可改（钱、以物易物同构）；被回的若本是定向给本人的（串里对方上一句）即标 countered 收起。接受 = acceptOffer，走开 = cancelOffer 撤自己那句或任它到期。
+//   一人同一时刻只谈一串（同一时刻只能跟一个人当面说话）；每句话耗真实的说话时长（rules.economyLedger.bargainTurnMinutes），对方说完这句才听得到（hearAt），听到后到期前答话。
+//   串里谁说了什么只记在本账簿（replyTo / thread 链），不另设状态；中途的还价不是挂给大家的单，不进比价读口（social/observer.mjs#priceBeliefs）。
 // 要约账簿 tradeOffers（唯一写者本文件，state-owners.d/economy.json）：tradeOffers.offers 只放未结的单；过期的 open 要约在下一次写入时标 expired，
-// 已终结（filled / cancelled / expired）的移到 tradeOffersClosed.<要约代号>（一条一次写入，不整本复制），按成交记录同一观测窗口（rules.valuation.tradeWindowMinutes）在终结后滚动清掉。挂单者终止时他的未结单自动撤销。
+// 已终结（filled / cancelled / expired / countered）的移到 tradeOffersClosed.<要约代号>（一条一次写入，不整本复制），按成交记录同一观测窗口（rules.valuation.tradeWindowMinutes）在终结后滚动清掉；串里的还价在那一串收场（头一张已终结、串里没有还作数的话）时随即清掉（见 writeBook）。挂单者终止时他的未结单自动撤销。
 import { KernelError } from '../../kernel/errors.mjs';
 import { readPath, writePath, deleteMatch, kindOfEntity } from '../../kernel/storage.mjs';
 import { stateIndex, stateMemo } from '../../kernel/memo.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { minuteMemo } from '../time_env/calendar.mjs';
+import { ruleValue } from '../load/registry.mjs';
 import { controlledByPlayer } from '../social/control.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
-import { registerTerminationCleanup } from '../lifecycle/terminate.mjs';
-import { accountsOf, parseAccount, isSpendable, openAccount, lotSpot, vocabEntry, FAM, requireTradable, carriedBulk, qtyOf, readQty, factQty } from './ledger.mjs';
+import { registerTerminationCleanup, registerAwayHandler } from '../lifecycle/terminate.mjs';
+import { LEDGER, accountsOf, parseAccount, isSpendable, openAccount, lotSpot, vocabEntry, FAM, requireTradable, carriedBulk, qtyOf, readQty, factQty } from './ledger.mjs';
 import { zoneAt } from '../place/zone.mjs';
 import { bilateralTrade, tradeWindow, whereOf, requireCommandable, receivingAccount, onTheRoad, requireHandOver, requireLooseLot } from './trade.mjs';
 
-const STATUS = Object.freeze({ open: 'open', filled: 'filled', cancelled: 'cancelled', expired: 'expired' });
+const STATUS = Object.freeze({ open: 'open', filled: 'filled', cancelled: 'cancelled', expired: 'expired', countered: 'countered' });
 const refuse = (/** @type {string} */ why, /** @type {Record<string, string | number>} */ facts = {}) => new KernelError('E-ACT-PRECONDITION', facts, why);
 const param = (/** @type {string} */ why) => new KernelError('E-EFF-PARAM', {}, why);
 const isQty = (/** @type {unknown} */ v) => (qtyOf(v) ?? 0n) > 0n;
@@ -28,7 +33,7 @@ const isQty = (/** @type {unknown} */ v) => (qtyOf(v) ?? 0n) > 0n;
 /** 一条要约（内存形；账簿里 qty 记十进制串，只经 decode / encode 互换）。
  * @typedef {{id: string, seq: number, maker: string, counterparty: string | null, place: string | null,
  *   give: {account: string, resource: string, qty: bigint}, want: {toAccount: string, resource: string, qty: bigint},
- *   createdAtMinute: number, expiresAtMinute: number | null, closedAtMinute: number | null, status: string}} Offer */
+ *   createdAtMinute: number, expiresAtMinute: number | null, closedAtMinute: number | null, status: string, replyTo: string | null, thread: string | null}} Offer */
 /** 要约账簿（struct:tradeOffers）。 @typedef {{next: number, offers: Offer[]}} OfferBook */
 
 /** 账簿行 → 内存形（账簿里两腿 qty 记十进制串）。 @param {object} row @returns {Offer} */
@@ -50,9 +55,10 @@ export const isLive = (o, at) => o.status === STATUS.open && (o.expiresAtMinute 
 export const liveOffers = (engine, state, at) => liveIndex(engine, state, at).all;
 
 /**
- * at 这一分钟还作数的要约，另按挂单人、挂单地点分好（各组按序号）。只读；账簿没变、同一分钟只建一次。
+ * at 这一分钟还作数的要约，另按挂单人、挂单地点分好（各组按序号）；publicAt 是各地点摆给大家的单（不含还价），replies 是串里的还价（replyTo 非空），
+ * inTalk 是此刻正在当面议价的人（作数还价的说话人与听话人）。只读；账簿没变、同一分钟只建一次。
  * @param {OfferEngine} engine @param {object} state @param {number} at
- * @returns {{all: readonly Offer[], byMaker: ReadonlyMap<string, readonly Offer[]>, byPlace: ReadonlyMap<string, readonly Offer[]>}}
+ * @returns {{all: readonly Offer[], byMaker: ReadonlyMap<string, readonly Offer[]>, byPlace: ReadonlyMap<string, readonly Offer[]>, publicAt: ReadonlyMap<string, readonly Offer[]>, inTalk: ReadonlySet<string>, replies: readonly Offer[]}}
  */
 export function liveIndex(engine, state, at) {
   return minuteMemo(engine, state, [LIVE_MEMO], at, () => {
@@ -61,11 +67,20 @@ export function liveIndex(engine, state, at) {
     const byMaker = new Map();
     /** @type {Map<string, Offer[]>} */
     const byPlace = new Map();
+    /** @type {Map<string, Offer[]>} */
+    const publicAt = new Map();
+    /** @type {Set<string>} */
+    const inTalk = new Set();
     for (const o of all) {
       byMaker.set(o.maker, [...(byMaker.get(o.maker) ?? []), o]);
       if (o.place !== null) byPlace.set(o.place, [...(byPlace.get(o.place) ?? []), o]);
+      if (o.replyTo === null && o.place !== null) publicAt.set(o.place, [...(publicAt.get(o.place) ?? []), o]);
+      if (o.replyTo !== null) {
+        inTalk.add(o.maker);
+        if (o.counterparty !== null) inTalk.add(o.counterparty);
+      }
     }
-    return { all, byMaker, byPlace };
+    return { all, byMaker, byPlace, publicAt, inTalk, replies: Object.freeze(all.filter((o) => o.replyTo !== null)) };
   }, OPEN_BOOK_INPUTS);
 }
 const LIVE_MEMO = 'rules/economy/offers.mjs#liveIndex';
@@ -90,8 +105,21 @@ function writeBook(engine, state, book, changed, tx) {
   // 账簿里的行只经本函数整行替换、从不原地改，没动过的行照原对象写回；只复制交回给调用方的这一张。
   const copy = (/** @type {Offer} */ o) => ({ ...o, give: { ...o.give }, want: { ...o.want } });
   writePath(state, engine.P.tradeOffers(), { next: replaced ? book.next : book.next + 1, offers: all.filter((o) => o.status === STATUS.open).map((o) => (o.id === patch.id ? copy(o) : o)) }, tx);
+  // 还价收场即清（李白 12-10）：一串的头一张已终结、串里也没有还作数的话，这一串没谈成的还价（过期、被还掉、撤回）再没有生产读者（priceBeliefs 不收还价；
+  // lastSaid / lastWords / talkStart 只读头一张还摆着或还在谈的串），不留到观测窗口才清，免得长局存档与内存膨胀。
+  // 谈成了的那句（filled）是成交凭据（与 tradeLog 的成交一一对应），同摆出来的单（头一张）一样留满观测窗口。
+  const alive = new Set(all.filter((o) => o.status === STATUS.open).map((o) => o.thread ?? o.id));
+  const over = (/** @type {Offer} */ o) => o.status !== STATUS.filled && !alive.has(o.thread ?? o.id);
   for (const o of all) {
-    if (o.status !== STATUS.open && Number(o.closedAtMinute) > from) writePath(state, engine.P.tradeOffersClosed(o.id), copy(o), tx);
+    if (o.status !== STATUS.open && Number(o.closedAtMinute) > from && !(o.replyTo !== null && over(o))) writePath(state, engine.P.tradeOffersClosed(o.id), copy(o), tx);
+  }
+  const ended = new Set(all.filter((o) => o.status !== STATUS.open && !alive.has(o.thread ?? o.id)).map((o) => o.thread ?? o.id));
+  for (const thread of ended) {
+    for (const id of [...(threadIndex(engine, state).ids.get(thread) ?? [])]) {
+      if (Object(readPath(state, engine.P.tradeOffersClosed(id))).status === STATUS.filled) continue;
+      const path = engine.P.tradeOffersClosed(id);
+      deleteMatch(engine, state, path.pattern, path.segs, tx);
+    }
   }
   for (const id of endedBy(engine, state, from)) {
     const path = engine.P.tradeOffersClosed(id);
@@ -138,6 +166,88 @@ function endedBy(engine, state, from) {
 }
 const CLOSED_ENDS = 'rules/economy/offers.mjs#closedEnds';
 
+/** 已终结的还价按所在串分好的派生索引（不进存档，可随时从 state 重建）：串 → 代号集，代号 → 串。 @typedef {{ids: Map<string, Set<string>>, of: Map<string, string>}} ThreadIndex */
+
+/** 在索引里记下（行没了即去掉）一张已终结要约。 @param {ThreadIndex} index @param {string} id @param {unknown} row */
+function fileThread(index, id, row) {
+  const had = index.of.get(id);
+  if (had !== undefined) { index.ids.get(had)?.delete(id); index.of.delete(id); }
+  const thread = row === undefined ? null : Object(row).thread;
+  if (typeof thread !== 'string') return;
+  index.of.set(id, thread);
+  index.ids.set(thread, (index.ids.get(thread) ?? new Set()).add(id));
+}
+
+/**
+ * 一串里的全部还价（作数的在账簿里，已终结的经串索引直读分键，不绕 findOffer 扫账簿），按序号。只沿账簿派生，不另记。
+ * @param {OfferEngine} engine @param {object} state @param {string} thread @returns {Offer[]}
+ */
+function threadWords(engine, state, thread) {
+  const open = openReplies(engine, state).get(thread) ?? [];
+  const closed = [...(threadIndex(engine, state).ids.get(thread) ?? [])].flatMap((id) => {
+    const row = readPath(state, engine.P.tradeOffersClosed(id));
+    return row === undefined ? [] : [decode(row)];
+  });
+  return [...open, ...closed].sort((x, y) => x.seq - y.seq);
+}
+
+/**
+ * 账簿里未结的还价按所在串分好（各串按序号；到期了、还没被下一次写入标成 expired 的也在内）。只读；账簿没变只分一次，问一串不必扫整本账簿。
+ * @param {OfferEngine} engine @param {object} state @returns {ReadonlyMap<string, readonly Offer[]>}
+ */
+function openReplies(engine, state) {
+  return stateMemo(state, engine, [OPEN_REPLIES], () => {
+    /** @type {Map<string, Offer[]>} */
+    const by = new Map();
+    for (const o of openBook(engine, state)) {
+      if (o.thread === null) continue;
+      const said = by.get(o.thread);
+      if (said === undefined) by.set(o.thread, [o]); else said.push(o);
+    }
+    return by;
+  }, OPEN_BOOK_INPUTS);
+}
+const OPEN_REPLIES = 'rules/economy/offers.mjs#openReplies';
+
+/**
+ * who 在这一串里说过的最后一句（作数的或已终结的，按序号最大；没有即 null）。开谈前问它，本人撤回的、对方还过话的那句仍算本人上一句，
+ * 再开口只能朝对方挪（trade-mind.mjs#haggle），不对同一张单原价反复开口；这一句是本人撤回的（cancelled）还是对方还过的（countered），开谈时据此接着谈（trade-mind.mjs#opening）。
+ * @param {OfferEngine} engine @param {object} state @param {string} thread @param {string} who @returns {Offer | null}
+ */
+export function lastSaid(engine, state, thread, who) {
+  return threadWords(engine, state, thread).filter((o) => o.maker === who).at(-1) ?? null;
+}
+
+/**
+ * who 对这一串的话头还在不在：本人在这一串里的最后一句是本人自己撤回的（cancelled：自己中断，回头再说），或对方还过的（countered：对方答过话后走开）。
+ * 没说过、还在等答话、对方没答任它过期、已谈成的都不算。开谈前问它（trade-mind.mjs#opening）：话头还在的单接着谈，不当作被晾过的单。
+ * @param {OfferEngine} engine @param {object} state @param {string} thread @param {string} who @returns {boolean}
+ */
+export function talkPaused(engine, state, thread, who) {
+  const last = lastSaid(engine, state, thread, who);
+  return last !== null && (last.status === STATUS.cancelled || last.status === STATUS.countered);
+}
+
+/**
+ * who 在这一串里头一回开口或被搭话的时刻（本人说的或对本人说的还价里最早的那句；没有即 null）。
+ * 让步的「已谈分钟」从这里起算（李白 12-10 裁定甲）：谈崩走开、过一阵对同一张单再开口，前面谈过的时间照算，不归零。
+ * @param {OfferEngine} engine @param {object} state @param {string} thread @param {string} who @returns {number | null}
+ */
+export function talkBegan(engine, state, thread, who) {
+  return threadWords(engine, state, thread).find((o) => o.maker === who || o.counterparty === who)?.createdAtMinute ?? null;
+}
+const THREAD_INDEX = 'rules/economy/offers.mjs#threadIndex';
+
+/** 已终结还价的串索引（不进存档；只在取用时按 tradeOffersClosed 改好）。 @param {OfferEngine} engine @param {object} state @returns {ThreadIndex} */
+function threadIndex(engine, state) {
+  return stateIndex(state, THREAD_INDEX, 'tradeOffersClosed', () => {
+    /** @type {ThreadIndex} */
+    const built = { ids: new Map(), of: new Map() };
+    for (const id of Object.keys(Object(Reflect.get(state, 'tradeOffersClosed')))) fileThread(built, id, readPath(state, engine.P.tradeOffersClosed(id)));
+    return built;
+  }, (built, id) => fileThread(built, id, readPath(state, engine.P.tradeOffersClosed(id))));
+}
+
 /** 按代号找要约：未结的在账簿里，已终结的按代号分键；没有即 undefined。 @param {OfferEngine} engine @param {object} state @param {unknown} id @returns {Offer | undefined} */
 function findOffer(engine, state, id) {
   const open = bookOf(engine, state).offers.find((o) => o.id === id);
@@ -168,6 +278,17 @@ function requireOpen(engine, state, o) {
  * @param {OfferEngine} engine @param {object} state @param {Record<string, unknown>} args @param {unknown} tx @returns {Offer}
  */
 export function postOffer(engine, state, args, tx) {
+  return postRow(engine, state, args, ROOT, tx);
+}
+
+/** 挂单头一张（不回任何人）。 */
+const ROOT = Object.freeze({ replyTo: null, thread: null });
+
+/**
+ * 挂一张要约（postOffer 与 counterOffer 同用，核法见 postOffer）；link 是它在串里的位置（头一张两项都是 null）。
+ * @param {OfferEngine} engine @param {object} state @param {Record<string, unknown>} args @param {{replyTo: string | null, thread: string | null}} link @param {unknown} tx @returns {Offer}
+ */
+function postRow(engine, state, args, link, tx) {
   const fromText = String(args.from);
   const wantText = String(args.wantTo);
   if (!isQty(args.qty) || !isQty(args.wantQty)) throw param('postOffer: qty and wantQty must be positive safe integers');
@@ -206,9 +327,80 @@ export function postOffer(engine, state, args, tx) {
     expiresAtMinute: expires === null ? null : Number(expires),
     closedAtMinute: null,
     status: STATUS.open,
+    replyTo: link.replyTo,
+    thread: link.thread,
   };
   writeBook(engine, state, book, offer, tx);
   return offer;
+}
+
+/** 一句话说完要几分钟（rules.economyLedger.bargainTurnMinutes，登记声明核正整数）。 @param {OfferEngine} engine @returns {number} */
+export function turnMinutes(engine) {
+  return Number(ruleValue(engine.docData, LEDGER, TURN_KEY));
+}
+const TURN_KEY = 'bargainTurnMinutes';
+
+/** 这一句还价对方什么时候听完（说话的人从挂出那一刻说起，说完一句话的时长）。 @param {OfferEngine} engine @param {Offer} o @returns {number} */
+export const hearAt = (engine, o) => o.createdAtMinute + turnMinutes(engine);
+
+/** 要约所在的那一串的头一张代号（头一张就是它自己）。 @param {Offer} o @returns {string} */
+export const threadOf = (o) => o.thread ?? o.id;
+
+/**
+ * who 此刻挂着、还在等对方答的还价（作数、replyTo 非空）。一人同一时刻至多一串（counterOffer 核），所以至多一张；没有即 null。
+ * @param {OfferEngine} engine @param {object} state @param {string} who @param {number} at @returns {Offer | null}
+ */
+export function pendingCounter(engine, state, who, at) {
+  return liveIndex(engine, state, at).replies.find((o) => o.maker === who) ?? null;
+}
+
+/**
+ * at 这一分钟已经听到、还没过期、定向给某人的还价（等着这人答话），按序号。决策层据此叫醒被还价的人（act/mind.mjs#decidersAt），不另记状态。
+ * @param {OfferEngine} engine @param {object} state @param {number} at @returns {readonly Offer[]}
+ */
+export const counterHeard = (engine, state, at) => liveIndex(engine, state, at).replies.filter((o) => hearAt(engine, o) <= at);
+
+/**
+ * 「从此刻起有没有新传到 who 耳朵里的还价」的只读判据（李白 12-11 裁定 r6）：记下此刻已经听到、定向给 who 的还价，之后只认不在其中的；
+ * 所以同一句还价只打断一回，听到了不理、接着再等，不会立刻又被它打断。等时间过去的意图据此提前收住（act/resolve.mjs；推进按它停在听到的那一分钟，kernel/scheduler.mjs#advance）。
+ * @param {OfferEngine} engine @param {object} state @param {string} who @returns {(state: object, at: number) => boolean}
+ */
+export function newWordsFor(engine, state, who) {
+  const heard = (/** @type {object} */ st, /** @type {number} */ at) => counterHeard(engine, st, at).filter((o) => o.counterparty === who);
+  const seen = new Set(heard(state, clockMinute(engine, state)).map((o) => o.id));
+  return (st, at) => heard(st, at).some((o) => !seen.has(o.id));
+}
+
+/**
+ * 定向给 listens 认的人、还没听完的还价里最早什么时候听完（严格晚于 at）；没有即 null。决策层据此排下一次拿主意的时刻（act/mind.mjs#nextDecisionAt）。
+ * @param {OfferEngine} engine @param {object} state @param {number} at @param {(who: string) => boolean} listens @returns {number | null}
+ */
+export function nextHearing(engine, state, at, listens) {
+  const times = liveIndex(engine, state, at).replies.filter((o) => o.counterparty !== null && listens(o.counterparty)).map((o) => hearAt(engine, o)).filter((m) => m > at);
+  return times.length === 0 ? null : Math.min(...times);
+}
+
+/**
+ * kernelApi counterOffer：当面还价（见文件头「还价」）。args = {offer, from, qty, wantTo, wantQty}；还价人 = from 的持有人。
+ * 核：被回的那张此刻作数、不是本人挂的、公开或定向给本人；双方此刻都在那张单的挂单处；wantTo 要的就是那张单交出的那种货；本人没有别的串还在等答话，
+ * 也没有这一串里已说出、对方还没答的话（一句一句来）。新要约定向给被回的挂单人，到期 = 对方听完这句再说完一句的时刻；被回的若本是定向给本人的即标 countered。返回新要约。
+ * @param {OfferEngine} engine @param {object} state @param {Record<string, unknown>} args @param {unknown} tx @returns {Offer}
+ */
+export function counterOffer(engine, state, args, tx) {
+  const o = offerOf(engine, state, args.offer);
+  requireOpen(engine, state, o);
+  const by = parseAccount(engine, String(args.from)).holder;
+  if (by === o.maker) throw param(`counterOffer: ${by} cannot answer its own ${o.id}`);
+  if (o.counterparty !== null && o.counterparty !== by) throw refuse(`counterOffer: ${o.id} is directed at ${o.counterparty}, not ${by}`);
+  if (o.place === null || (whereOf(engine, state, by)?.[0] ?? null) !== o.place || !makerPresent(engine, state, o)) throw refuse(`counterOffer: ${by} and ${o.maker} are not both at ${o.place}`);
+  if (parseAccount(engine, String(args.wantTo)).resource !== o.give.resource) throw param(`counterOffer: an answer to ${o.id} must ask for ${o.give.resource}`);
+  const now = clockMinute(engine, state);
+  const busy = pendingCounter(engine, state, by, now);
+  if (busy !== null) throw refuse(`counterOffer: ${by} is still waiting for an answer to ${busy.id}`);
+  const turn = turnMinutes(engine);
+  const made = postRow(engine, state, { ...args, counterparty: o.maker, expiresAtMinute: now + turn + turn }, { replyTo: o.id, thread: threadOf(o) }, tx);
+  if (o.counterparty === by) writeBook(engine, state, bookOf(engine, state), { ...o, status: STATUS.countered, closedAtMinute: now }, tx);
+  return made;
 }
 
 /**
@@ -224,8 +416,8 @@ export function cancelOffer(engine, state, args, tx) {
   return done;
 }
 
-/** 挂单人此刻是不是还在挂单处。 @param {OfferEngine} engine @param {object} state @param {Offer} o */
-const makerPresent = (engine, state, o) => (whereOf(engine, state, o.maker)?.[0] ?? null) === o.place;
+/** 挂单人此刻是不是还在挂单处（交割、续期、还价与比价读口 social/observer.mjs#priceBeliefs 同用这一处判）。 @param {OfferEngine} engine @param {object} state @param {Offer} o */
+export const makerPresent = (engine, state, o) => (whereOf(engine, state, o.maker)?.[0] ?? null) === o.place;
 
 /** 挂单人的出物账户余额是不是仍够这张单。 @param {OfferEngine} engine @param {object} state @param {Offer} o */
 const makerHolds = (engine, state, o) => {
@@ -320,15 +512,17 @@ export function offerHere(engine, state, who, o) {
 }
 
 /**
- * 菜单视图里的要约（只读）：对 who 摆着的要约里挂在此地的与 who 自己挂的；只给 id、是否自己挂的、地点、两腿的资源与数量、到期时刻，不出挂单人与账户串。
+ * 菜单视图里的要约（只读）：对 who 摆着的要约里挂在此地的与 who 自己挂的；只给 id、是否自己挂的、地点、两腿的资源与数量、是不是还价、到期时刻与离到期的分钟数，不出挂单人与账户串。
  * @param {OfferEngine} engine @param {object} state @param {string | null} who
  */
 export function offersInView(engine, state, who) {
   if (who === null) return null;
+  const now = clockMinute(engine, state);
   return Object.freeze(offersSeen(engine, state, who).map((o) => Object.freeze({
     id: o.id, mine: o.maker === who, place: o.place,
     give: Object.freeze({ resource: o.give.resource, qty: String(o.give.qty) }), want: Object.freeze({ resource: o.want.resource, qty: String(o.want.qty) }),
-    expiresAtMinute: o.expiresAtMinute,
+    // counter：这是议价串里当面说的一句还价（不是摆给大家的单）；expiresIn：离到期还有几分钟（不过期为 null），界面据此标出冲自己来的还价与它还作数多久。
+    counter: o.replyTo !== null, expiresAtMinute: o.expiresAtMinute, expiresIn: o.expiresAtMinute === null ? null : o.expiresAtMinute - now,
   })));
 }
 
@@ -377,8 +571,8 @@ function requirePayable(engine, state, effect) {
 const guarded = (check, run) => { check(); return { write: (/** @type {unknown} */ tx) => { check(); run(tx); } }; };
 
 /**
- * offer.* 原语的写者（primitives.json op offer.post / offer.cancel / offer.accept；state-owners systems.offers.primitiveWriter 登记）。
- * 玩家只动自己受控实体那一腿：offer.post 的 from、offer.accept 的 from 须受控可支配（requireCommandable，同 trade 原语）；offer.cancel 须挂单方受控。
+ * offer.* 原语的写者（primitives.json op offer.post / offer.counter / offer.cancel / offer.accept；state-owners systems.offers.primitiveWriter 登记）。
+ * 玩家只动自己受控实体那一腿：offer.post、offer.counter、offer.accept 的 from 须受控可支配（requireCommandable，同 trade 原语）；offer.cancel 须挂单方受控。
  * 挂单方可以是 NPC（他经规则层自己挂的单），玩家应单只签自己那一腿。
  * @param {OfferEngine} engine @param {object} state @param {Record<string, unknown>} effect
  */
@@ -395,6 +589,13 @@ export function offerWriter(engine, state, effect) {
       postOffer(engine, state, byResource ? { ...rest, wantTo: wantAccount(engine, state, String(effect.from), String(wantResource), tx) } : rest, tx);
     });
   }
+  if (effect.op === 'offer.counter') {
+    // 还价：本人拿 from 出 qty 件，要被回的那张单交出的那种货 wantQty 件；收货账户同 offer.post 的 wantResource（本人已有随身同资源账户或开新批次）。
+    return guarded(() => { requireCommandable(engine, state, String(effect.from)); offerOf(engine, state, effect.offer); }, (tx) => {
+      const wantTo = wantAccount(engine, state, String(effect.from), offerOf(engine, state, effect.offer).give.resource, tx);
+      counterOffer(engine, state, { offer: effect.offer, from: effect.from, qty: effect.qty, wantTo, wantQty: effect.wantQty }, tx);
+    });
+  }
   if (effect.op === 'offer.accept') return guarded(() => { requireCommandable(engine, state, String(effect.from)); requirePayable(engine, state, effect); }, (tx) => acceptOffer(engine, state, effect, tx));
   const maker = () => offerOf(engine, state, effect.offer).maker;
   return guarded(() => {
@@ -409,10 +610,25 @@ export function offerWriter(engine, state, effect) {
  * @param {OfferEngine} e @param {object} state @param {{id: string}} info @param {unknown} tx
  */
 export function cancelOffersOnTerminate(e, state, info, tx) {
-  for (const o of openBook(e, state).filter((x) => x.maker === info.id)) {
-    writeBook(e, state, bookOf(e, state), { ...o, status: STATUS.cancelled, closedAtMinute: clockMinute(e, state) }, tx);
-  }
+  withdraw(e, state, openBook(e, state).filter((x) => x.maker === info.id), tx);
 }
+
+/** 把这些要约逐张标成撤回（cancelled，此刻）。终止清理与离场收尾同用。 @param {OfferEngine} engine @param {object} state @param {readonly Offer[]} offers @param {unknown} tx */
+function withdraw(engine, state, offers, tx) {
+  for (const o of offers) writeBook(engine, state, bookOf(engine, state), { ...o, status: STATUS.cancelled, closedAtMinute: clockMinute(engine, state) }, tx);
+}
+
+/**
+ * 离场收尾（李白 12-11 裁定 r6；lifecycle/terminate.mjs#notifyAway 在 walk 启程、sleep 入睡的那一刻调，玩家与居民同一条路）：撤回 who 名下此刻还作数的全部要约，
+ * 摆着的单与议价串里当面说出的话都算——人走了、睡着了，应不了单也答不了话，不该留在场上给人接；不新挂。已经到期、只是还没被写入标出来的不动（下一次写入照实标成 expired）。
+ * @param {OfferEngine} engine @param {object} state @param {string} who @param {unknown} tx
+ */
+export function withdrawOffersAway(engine, state, who, tx) {
+  withdraw(engine, state, liveIndex(engine, state, clockMinute(engine, state)).byMaker.get(who) ?? [], tx);
+}
+
+/** 离场撤单的登记项（economy 域 manifest 的 awayHandlers 收齐）。 */
+export const WITHDRAW_OFFERS_AWAY = registerAwayHandler('rules/economy/offers.mjs#withdrawOffersAway', withdrawOffersAway);
 
 /** 撤单清理函数的登记项（economy 域 manifest 收齐）。 */
 export const CANCEL_OFFERS_CLEANUP = registerTerminationCleanup('rules/economy/offers.mjs#cancelOffersOnTerminate', cancelOffersOnTerminate);

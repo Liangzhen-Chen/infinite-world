@@ -284,10 +284,17 @@ test('线 9：低技能接单按期望良品（不是全产）凑够交货的批
   const take = (heap, qty) => tx(g, (t) => postStockTake(g.engine, g.state, { ...heap, qty, holder: maker, reason: 'verb_take' }, t));
   take(CLAY, 4 * 4);
   take(WOOD, 4);
-  const order = (wantQty) => tx(g, (t) => {
-    const from = accountsOf(g.engine, g.state, buyer).find((a) => a.resource === 'res_coin_civic' && a.balance > 0).account;
-    return postOffer(g.engine, g.state, { from, qty: 1, wantTo: openAccount(g.engine, g.state, buyer, { kind: POTS }, 'purpose_general', t), wantQty, expiresAtMinute: now(g) + 5000 }, t);
+  // 出价（12-07 盲审 Q1-1，李白 12-10 批准改准前提，依据亮圳 11-30 授权）：陶工没卖过罐、泥是白取的，保留价 = 买回价 min(W, ⌈W × 件数 ÷ max(现有件数, ⌈边际天数⌉)⌉) ≤ W，
+  // 出陶工手上本地铜钱合计 W 恰在规则上限、必够（旧的 1 枚是照「保留价至少 1 枚」的旧地板写的）。买方铜钱不够即在第 0 日经开局来源补齐到一户里。
+  const coinsOf = (who) => accountsOf(g.engine, g.state, who).filter((a) => a.resource === 'res_coin_civic').reduce((n, a) => n + a.balance, 0);
+  const w = coinsOf(maker);
+  assert.ok(w >= 1, `前提：陶工手上有本地铜钱（${w}）`);
+  const purse = tx(g, (t) => {
+    const account = openAccount(g.engine, g.state, buyer, { kind: 'res_coin_civic' }, 'purpose_general', t);
+    post(g.engine, g.state, { legs: [{ source: 'src_genesis', resource: 'res_coin_civic', qty: w }, { account, delta: w }], reason: 'verb_grant' }, t);
+    return account;
   });
+  const order = (wantQty) => tx(g, (t) => postOffer(g.engine, g.state, { from: purse, qty: w, wantTo: openAccount(g.engine, g.state, buyer, { kind: POTS }, 'purpose_general', t), wantQty, expiresAtMinute: now(g) + 5000 }, t));
   const step = () => workStep(g.engine, g.state, maker, null, needCourses(g.engine, g.state, maker, now(g)), now(g));
   const read = () => Number(skillValue(g.engine, g.state, maker, POT_RECIPE.skill).value);
   // 一批期望不足 1 件：同地有单、料与工具都齐，也不接。

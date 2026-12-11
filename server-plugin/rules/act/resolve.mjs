@@ -2,17 +2,23 @@
 // resolveIntent(engine, state, intent)：意图 {act, actor?, slots?: {槽位: 候选编号}, numbers?: {槽位: 整数}} → 效果原语提案 {effects, intent}；
 // 候选编号经 candidatesOf 换成 id（与菜单投影同一函数，R9-1.2）；效果经效果族求值（effects.mjs），提案由调用方交 submitProposal 落事务。
 // 只认行字段，不按动作、槽位或族代号分支。纯函数：被拒返回 {ok:false, code}，不写状态；日志由调用方 transaction.mjs#processInput 记（被拒也记）。
+// 收窄出的提案只让时间过去时（全是 time 原语），另交回一个提前收住的判据 stopWhen（见 resolveIntent 末尾）。
 
 import { terminated } from '../body/action-capacity.mjs';
 import { KernelError, reportError, factsOf } from '../../kernel/errors.mjs';
+import { readPath } from '../../kernel/storage.mjs';
 import { shapeOf, whenHolds, defaultActor, slotsOfTargets } from './catalog.mjs';
 import { effects } from './effects.mjs';
+import { newWordsFor } from '../economy/offers.mjs';
+
+/** 只让时间过去的原语（kernel/transaction.mjs HANDLERS.time）。 */
+const TIME = 'time';
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 /**
  * @param intent 意图：act、actor（可缺省或空即无行动者，开局建档）、slots、numbers
- * @returns {{ok: true, proposal: {actor?: string, effects: Array<Record<string, unknown>>}} | {ok: false, code: string, facts?: Readonly<Record<string, unknown>>}}
+ * @returns {{ok: true, proposal: {actor?: string, effects: Array<Record<string, unknown>>}, stopWhen?: (state: object, at: number) => boolean} | {ok: false, code: string, facts?: Readonly<Record<string, unknown>>}}
  */
 export function resolveIntent(engine, state, intent) {
   try {
@@ -34,6 +40,16 @@ export function resolveIntent(engine, state, intent) {
     // 意图本身已作输入条目记进日志（transaction.mjs#submitIntent），提案只带原语与行动者（有耗时即由它占着活动，kernel/transaction.mjs#startActivity）。
     // 身毁的行动者占不了活动（对它的写入一律拒）：只有可用条件允许它做的事（等时间过去）走得到这里，按无行动者落账。
     const body = actor !== null && !terminated(engine, state, actor).ok ? actor : null;
+    // 只是等时间过去（提案里全是 time 原语；李白 12-11 裁定 r6）：行动者手上没有在做的事，不占活动（别人照样可以对他开口）；
+    // 有人对他新还了一句价、他听到的那一刻，就提前收住这次等待（economy/offers.mjs#newWordsFor：此刻已经听到的不算，所以不理它接着再等不会立刻又被打断）。
+    // 判据随提案一起交回，由 kernel/transaction.mjs#processInput 交给推进；只有意图（菜单动作）走得到这里，裸的推进请求与直接提交的提案不受影响。
+    // 手上正有一件事没做完的人不在此列：照旧带着行动者交回，由 startActivity 按「正忙」拒。
+    // 等着的人中途身毁了也收住（李白 12-11 批复）：人没了就在那一步交还控制权，不把剩下的时间空转完。
+    const idle = body !== null && readPath(state, engine.P.activities_due(body)) === undefined;
+    if (body !== null && idle && prims.length > 0 && prims.every((p) => p.op === TIME)) {
+      const hears = newWordsFor(engine, state, body);
+      return { ok: true, proposal: { effects: prims }, stopWhen: (/** @type {object} */ st, /** @type {number} */ at) => terminated(engine, st, body).ok || hears(st, at) };
+    }
     return { ok: true, proposal: body === null ? { effects: prims } : { actor: body, effects: prims } };
   } catch (e) {
     const facts = factsOf(e);

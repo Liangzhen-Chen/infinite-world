@@ -31,7 +31,7 @@
   "endow": {"instantiate": {"kinds": ["person"], "handler": "rules/economy/endow.mjs#endowFromOrigin", "sortKey": 1}},
   "ledger": {"primitiveWriter": {"ops": ["transfer"], "handler": "rules/economy/ledger.mjs#transferWriter"}},
   "trade": {"primitiveWriter": {"ops": ["trade"], "handler": "rules/economy/trade.mjs#tradeWriter"}},
-  "offers": {"primitiveWriter": {"ops": ["offer.post", "offer.cancel", "offer.accept"], "handler": "rules/economy/offers.mjs#offerWriter"}},
+  "offers": {"primitiveWriter": {"ops": ["offer.post", "offer.counter", "offer.cancel", "offer.accept"], "handler": "rules/economy/offers.mjs#offerWriter"}},
   "offersTerminate": {"terminationCleanup": {"kinds": ["org", "person"], "handler": "rules/economy/offers.mjs#cancelOffersOnTerminate", "sortKey": 1}},
   "ledgerTerminate": {"terminationCleanup": {"kinds": ["org", "person"], "handler": "rules/economy/ledger.mjs#settleAccountsOnTerminate", "sortKey": 2}}
  },
@@ -44,7 +44,7 @@
   "stockRemainders.*.*": "string",
   "tradeLog": "struct:tradeLog",
   "tradeOffers": "struct:tradeOffers",
-    "tradeOffersClosed.*": "opaque:已终结（filled / cancelled / expired）的要约，行同 struct:tradeOffers 的 offers；按要约代号分键，超出观测窗口即删"
+    "tradeOffersClosed.*": "opaque:已终结（filled / cancelled / expired / countered）的要约，行同 struct:tradeOffers 的 offers；按要约代号分键，超出观测窗口即删"
  },
  "keyKinds": {
   "accounts.*": [["item", "org", "person", "place"]],

@@ -1,5 +1,6 @@
 // 看见什么、记成什么（observer 主观过滤投影的写入侧与读口；总纲 6.1 黄金原语五、阶段三、G-08；李白 12-07 线 6 裁定）。
 // 写入（都经 knowing.mjs 唯一写者，同一事务）：① 人一落位（到场）就看见此刻站着的那一处（trade.mjs#whereOf 的最具体地点，不看祖先地点）取用点各存量还剩几件、别人挂着的买卖（落位通知 onPlaced）；
+//   到了一个聚落的驻地或公开区域，顺带认得那个聚落摆在明处的公共地标与大路（群体先验里本来就知道的不另记）；
 //   ② 离开一处之前再看一眼（act/mind.mjs 出门那一刻调 observe，内容没变不重写）；站着的地方照现看（believedEmpty 等）。常住者共知的本聚落公共地标与大路是群体先验（commonKnowledge），按住处派生、不逐人存。
 // 读口：决策层与视图层只经这里与 knowing.mjs#recall 读主观知情——believedDraws（认为取得到的）、marketBelief（记得的买卖）、knownPlaces（知道的地点）、priceBeliefs（线 7 读口）。
 // 当下可观测（本人此刻站着的地方）照现读；远处只凭记得的，记得的可能已经过时。不认任何地点、物品、资源代号。
@@ -11,10 +12,10 @@ import { ASPECT, VIA, mayKnow, quietMarket, recall, recallAll, recallEvery, witn
 import { registerPlacedHandler } from '../lifecycle/terminate.mjs';
 import { needsGrant } from '../place/zone.mjs';
 import { drawnAt, heapAvailable } from '../place/resource-field.mjs';
-import { isLive, liveIndex, liveOffers } from '../economy/offers.mjs';
+import { liveIndex, makerPresent } from '../economy/offers.mjs';
 import { FAM, accountInputs, accountsOf, isMedium, isSpendable, physicalItemOf, readQty, vocabEntry } from '../economy/ledger.mjs';
 import { tradeWindow, whereOf } from '../economy/trade.mjs';
-import { governorOf, placesOf, ORG_KIND } from '../polity/govern.mjs';
+import { governorOf, isSettlementOrg, placesOf, ORG_KIND } from '../polity/govern.mjs';
 import { holdingsOf, HOLDING_INPUTS } from './holdings.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { stateMemo } from '../../kernel/memo.mjs';
@@ -43,7 +44,8 @@ const stockSeen = (engine, state, place, draws) => Object.fromEntries(draws.map(
  * @param {ObserverEngine} engine @param {object} state @param {string} who @param {string} spot @param {number} at @returns {{bids: Record<string, string>, asks: Record<string, string>} | null}
  */
 function marketSeen(engine, state, who, spot, at) {
-  const open = (liveIndex(engine, state, at).byPlace.get(spot) ?? []).filter((o) => o.maker !== who && (o.counterparty === null || o.counterparty === who));
+  // 议价串里当面说的还价（replyTo 非空）是两个人之间的话，不是摆给大家看的买卖（offers.mjs 文件头「还价」）。
+  const open = (liveIndex(engine, state, at).byPlace.get(spot) ?? []).filter((o) => o.replyTo === null && o.maker !== who && (o.counterparty === null || o.counterparty === who));
   if (open.length === 0) return null;
   /** @type {Map<string, bigint>} */
   const bids = new Map();
@@ -60,6 +62,7 @@ function marketSeen(engine, state, who, spot, at) {
 /**
  * 本人看一眼此刻站着的那一处（见文件头 ①②）：那里的取用点各存量还剩几件、别人挂着的买卖；encounter 为真（刚到场）时内容没变也算重温一次（knowing.mjs#witness）。
  * 只看站着的那一处，不看它的祖先地点（人在镇上某间屋里，看不到整片镇地面的存量；李白 12-08 裁定）。
+ * 人在某个聚落的驻地或公开区域时，另记下该聚落的公共地标与大路（seeTown）。
  * 内容没变不重写；此处原来记着有买卖、现在一张都没有了，记一次“没有了”（原来就记着没有的不刷新）。没有知情库的实体（组织、物品）不看。
  * @param {ObserverEngine} engine @param {object} state @param {string} who @param {number} at @param {boolean} encounter @param {unknown} tx
  */
@@ -69,11 +72,26 @@ export function observe(engine, state, who, at, encounter, tx) {
   if (spot === null) return;
   const draws = drawnAt(engine, state, spot);
   if (draws.length > 0) witness(engine, state, who, spot, ASPECT.stock, stockSeen(engine, state, spot, draws), at, VIA.saw, encounter, tx);
+  seeTown(engine, state, who, spot, at, encounter, tx);
   const seen = marketSeen(engine, state, who, spot, at);
   if (seen !== null) { witness(engine, state, who, spot, ASPECT.market, seen, at, VIA.saw, encounter, tx); return; }
   // 一张都没有了：只有原来记着这处有挂单，才改记一次「没有了」；原来记着的就已经是空的，不刷新、不重温，任它到时忘掉（李白 12-07 裁定 3a）。
   const had = recall(engine, state, who, spot, ASPECT.market, at);
   if (had !== null && !quietMarket(had.v)) witness(engine, state, who, spot, ASPECT.market, { bids: {}, asks: {} }, at, VIA.saw, false, tx);
+}
+
+/**
+ * 走到了就看得见：人在某聚落的公开处（commonOf 里的地点或其内部）时，把那个聚落摆在明处的公共地标、驻地与大路方向记进本人知情库（VIA.saw，同样会淡忘）。
+ * 口径与常住者的群体先验同一个 commonOf；本人群体先验里已经有的不重复记（常住者在本聚落一条都不写）。邻镇的集市（surplus.mjs#postOf）是它的公共地标之一，到了才认得（亮圳 12-07 a 项方案一）。
+ * @param {ObserverEngine} engine @param {object} state @param {string} who @param {string} spot @param {number} at @param {boolean} encounter @param {unknown} tx
+ */
+function seeTown(engine, state, who, spot, at, encounter, tx) {
+  const town = governorOf(engine, state, spot);
+  if (town === null || !isSettlementOrg(engine, state, town.org)) return;
+  const common = commonOf(engine, state, town.org);
+  if (!(whereOf(engine, state, who) ?? []).some((p) => common.includes(p))) return;
+  const own = commonKnowledge(engine, state, who);
+  for (const place of common) if (!own.includes(place)) witness(engine, state, who, place, ASPECT.place, true, at, VIA.saw, encounter, tx);
 }
 
 /**
@@ -185,10 +203,9 @@ const unitCmp = (a, b) => {
 /**
  * 比价读口（线 7 双边议价契约 F:/dnd-tmp/priceBeliefs-contract.md；李白 12-07 方案 A ③）。只读、只给事实，不做任何价格计算。
  * trades：本人亲历、在成交观测窗口内（rules.valuation.tradeWindowMinutes）、还记得的真实成交（读本人知情库的 trade.* 面），按时刻、序号由近到远；
- * asks / bids：本人此刻所在处、此刻作数、公开或定向给本人、不是本人挂的卖单 / 求购单（当下可观测），asks 每件要价从低到高、bids 从高到低，平手按序号。
- * 被拒、被还价覆盖、撤销、过期的出价都不是 open，一律不收。没有依据三项都是空数组。
- * 阶段性简化（总纲 1.3.3；李白 12-08 线 6 第 1 轮裁定一.1）：本单冻结契约、暂无生产调用者。原因：避免与线 7 抢改 trade-mind.mjs（议价由线 7 开码消费）；
- * 前置依赖：线 7 双边议价；退场条件：线 7 双边议价 PR 合入时接上 trade-mind.mjs，若线 7 取消则当场删除本读口（「消费 priceBeliefs」是线 7 验收必过项）。
+ * asks / bids：本人此刻所在处、此刻作数、公开或定向给本人、不是本人挂的、挂单人此刻还在场（offers.mjs#makerPresent；人不在摊前的单不算眼前的价，李白 12-11 裁定 r6）的卖单 / 求购单（当下可观测），asks 每件要价从低到高、bids 从高到低，平手按序号。
+ * 被拒、被还价覆盖（countered）、撤销、过期的出价都不是 open，一律不收；议价串里对方当面说的还价（replyTo 非空）也不收（李白 12-07 裁定 ③：只在本串里用，绝不进跨交易的参照）。没有依据三项都是空数组。
+ * 生产调用者：economy/trade-mind.mjs（参照价、卖方保留价与开价、亲历成交）。原线 6 的 1.3.3 阶段性简化（冻结契约、暂无调用者）随线 7 双边议价接上而退场。
  * @param {ObserverEngine} engine @param {object} state @param {string} who @param {string} resource @param {string} medium @param {number} at
  */
 export function priceBeliefs(engine, state, who, resource, medium, at) {
@@ -196,27 +213,51 @@ export function priceBeliefs(engine, state, who, resource, medium, at) {
   vocabEntry(engine, FAM.resource, resource);
   vocabEntry(engine, FAM.resource, medium);
   if (resource === medium) throw new KernelError('E-EFF-PARAM', {}, `priceBeliefs: resource and medium are both ${resource}`);
-  const from = at - tradeWindow(engine);
-  const trades = recallEvery(engine, state, who, at).filter((x) => x.aspect.startsWith(`${ASPECT.trade}.`)).flatMap(({ fact }) => {
-    const v = Object(fact.v);
-    if (v.atMinute <= from) return [];
-    const legs = Array.from(Object(v.legs), (l) => ({ giver: String(Object(l).giver), resource: String(Object(l).resource), qty: String(Object(l).qty) }));
-    const goods = legs.find((l) => l.resource === resource);
-    const money = legs.find((l) => l.resource === medium);
-    if (goods === undefined || money === undefined) return [];
-    return [Object.freeze({ seq: Number(v.seq), atMinute: Number(v.atMinute), place: String(v.place), qty: readQty(goods.qty, 'trade'), price: readQty(money.qty, 'trade'), side: goods.giver === who ? 'sold' : 'bought' })];
-  }).sort((a, b) => b.atMinute - a.atMinute || b.seq - a.seq);
-  const spot = whereOf(engine, state, who)?.[0] ?? null;
-  const here = spot === null ? [] : liveOffers(engine, state, at).filter((o) => isLive(o, at) && o.place === spot && o.maker !== who && (o.counterparty === null || o.counterparty === who));
-  const asks = here.filter((o) => o.give.resource === resource && o.want.resource === medium)
-    .map((o) => ({ offer: o.id, place: String(o.place), qty: o.give.qty, price: o.want.qty, expiresAtMinute: o.expiresAtMinute, seq: o.seq }))
-    .sort((a, b) => unitCmp(a, b) || a.seq - b.seq);
-  const bids = here.filter((o) => o.give.resource === medium && o.want.resource === resource)
-    .map((o) => ({ offer: o.id, place: String(o.place), qty: o.want.qty, price: o.give.qty, expiresAtMinute: o.expiresAtMinute, seq: o.seq }))
-    .sort((a, b) => unitCmp(b, a) || a.seq - b.seq);
-  const strip = (/** @type {{offer: string, place: string, qty: bigint, price: bigint, expiresAtMinute: number | null, seq: number}} */ x) => Object.freeze({ offer: x.offer, place: x.place, qty: x.qty, price: x.price, expiresAtMinute: x.expiresAtMinute });
-  return Object.freeze({ trades: Object.freeze(trades), asks: Object.freeze(asks.map(strip)), bids: Object.freeze(bids.map(strip)) });
+  // 同一分钟、同一人、同一对（货, 钱种）只算一次（李白 12-10 性能裁定 (b)）。读到的状态只有：本人知情库（亲历成交）、本人实体（站在哪儿）、要约账簿（眼前的单）、
+  // 眼前各张单的挂单人实体（他还在不在场；逐个经 also 补记依赖）；任一被写即作废重算（minuteMemo 的依赖），不会读到脏值——挂单人同一分钟里挪了位置（账簿没变）也一样。
+  return minuteMemo(engine, state, [PRICE_MEMO, who, resource, medium], at, (also) => {
+    const trades = tradesRecalled(engine, state, who, at).flatMap((v) => {
+      const legs = v.legs;
+      const goods = legs.find((l) => l.resource === resource);
+      const money = legs.find((l) => l.resource === medium);
+      if (goods === undefined || money === undefined) return [];
+      return [Object.freeze({ seq: Number(v.seq), atMinute: Number(v.atMinute), place: String(v.place), qty: readQty(goods.qty, 'trade'), price: readQty(money.qty, 'trade'), side: goods.giver === who ? 'sold' : 'bought' })];
+    }).sort((a, b) => b.atMinute - a.atMinute || b.seq - a.seq);
+    const spot = whereOf(engine, state, who)?.[0] ?? null;
+    const posted = spot === null ? [] : (liveIndex(engine, state, at).publicAt.get(spot) ?? []).filter((o) => o.maker !== who && (o.counterparty === null || o.counterparty === who));
+    for (const maker of new Set(posted.map((o) => o.maker))) also([CREATED, maker]);
+    const here = posted.filter((o) => makerPresent(engine, state, o));
+    const asks = here.filter((o) => o.give.resource === resource && o.want.resource === medium)
+      .map((o) => ({ offer: o.id, place: String(o.place), qty: o.give.qty, price: o.want.qty, expiresAtMinute: o.expiresAtMinute, seq: o.seq }))
+      .sort((a, b) => unitCmp(a, b) || a.seq - b.seq);
+    const bids = here.filter((o) => o.give.resource === medium && o.want.resource === resource)
+      .map((o) => ({ offer: o.id, place: String(o.place), qty: o.want.qty, price: o.give.qty, expiresAtMinute: o.expiresAtMinute, seq: o.seq }))
+      .sort((a, b) => unitCmp(b, a) || a.seq - b.seq);
+    const strip = (/** @type {{offer: string, place: string, qty: bigint, price: bigint, expiresAtMinute: number | null, seq: number}} */ x) => Object.freeze({ offer: x.offer, place: x.place, qty: x.qty, price: x.price, expiresAtMinute: x.expiresAtMinute });
+    return Object.freeze({ trades: Object.freeze(trades), asks: Object.freeze(asks.map(strip)), bids: Object.freeze(bids.map(strip)) });
+  }, [[KNOWING, who], [CREATED, who], [OFFERS]]);
 }
+const PRICE_MEMO = 'rules/social/observer.mjs#priceBeliefs';
+const CREATED = 'created';
+const OFFERS = 'tradeOffers';
+
+/**
+ * 本人还记得、在成交观测窗口内的亲历成交（知情库 trade.* 面原样，腿的件数仍是串）。只读；本人知情库没变、同一分钟只读一次（priceBeliefs 一次拿主意里按货、按钱种要读很多回）。
+ * priceBeliefs 与「本人在某处成交过没有」（economy/trade-mind.mjs#tradedAt）同读这一处。
+ * @param {ObserverEngine} engine @param {object} state @param {string} who @param {number} at
+ * @returns {ReadonlyArray<{seq: unknown, atMinute: number, place: unknown, legs: ReadonlyArray<{giver: string, resource: string, qty: string}>}>}
+ */
+export function tradesRecalled(engine, state, who, at) {
+  return minuteMemo(engine, state, [TRADE_FACTS_MEMO, who], at, () => {
+    const from = at - tradeWindow(engine);
+    return Object.freeze(recallEvery(engine, state, who, at).filter((x) => x.aspect.startsWith(`${ASPECT.trade}.`)).flatMap(({ fact }) => {
+      const v = Object(fact.v);
+      if (v.atMinute <= from) return [];
+      return [Object.freeze({ seq: v.seq, atMinute: Number(v.atMinute), place: v.place, legs: Object.freeze(Array.from(Object(v.legs), (l) => ({ giver: String(Object(l).giver), resource: String(Object(l).resource), qty: String(Object(l).qty) }))) })];
+    }));
+  }, [[KNOWING, who]]);
+}
+const TRADE_FACTS_MEMO = 'rules/social/observer.mjs#tradesRecalled';
 
 /** 记得一处能补某条需要的东西。 @typedef {{item: string, won: number, lost: number, stuck?: number}} Memory */
 /** 记得的地方：地点 → 需要 → Memory。 @typedef {Record<string, Record<string, Memory>>} Known */
