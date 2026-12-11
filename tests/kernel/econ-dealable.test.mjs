@@ -63,7 +63,7 @@ test('对照：挂单人在场、不在途、余额够，求购单照卖', async
   assert.equal(tradeRecords(g.engine, g.state).length, 1);
 });
 
-test('挂单人步行在途：不去应，没有回滚报错，单子仍 open', async () => {
+test('挂单人步行在途：启程即撤单，不去应，没有回滚报错', async () => {
   const { g, buyer, offer, sell, at, home } = await market('dealable-walk-');
   const there = ['loc_bs', 'bld_bs_potter'].find((p) => p !== home);
   assert.equal(startActivity(g.engine, g.state, { actor: buyer, effects: [{ op: 'walk', actor: buyer, place: there }] }, buyer).ok, true);
@@ -72,7 +72,8 @@ test('挂单人步行在途：不去应，没有回滚报错，单子仍 open', 
   assert.deepEqual(r.sold, []);
   assert.deepEqual(r.codes, [], '没有 E-ACT-PRECONDITION 回滚');
   assert.equal(tradeRecords(g.engine, g.state).length, 0);
-  assert.equal(offerOrNull(g.engine, g.state, offer.id)?.status, 'open');
+  // 线 7 裁定 r6（李白 12-11 批，依亮圳 11-30 授权改准）：步行启程那一刻撤掉本人未闭的单（原先断言 'open'）。在途而单子还开着的情形见文件末尾那条。
+  assert.equal(offerOrNull(g.engine, g.state, offer.id)?.status, 'cancelled');
 });
 
 test('挂单人已走到别处：单子还摆在原地，但不去应', async () => {
@@ -97,4 +98,19 @@ test('挂单人出物账户余额已不够：不去应', async () => {
   assert.deepEqual(r.sold, []);
   assert.deepEqual(r.codes, []);
   assert.equal(offerOrNull(g.engine, g.state, offer.id)?.status, 'open');
+});
+
+test('挂单人步行在途、名下还有一张开着的单（启程之后才挂出的）：单子仍 open，不去应，没有回滚报错', async () => {
+  // 保住原先「在途的人的单不去应」这条覆盖：启程时撤掉的是启程那一刻已有的单；途中经要约入口又挂出的（位置还记在出发处）照旧摆着，卖方按 deliverable 判出他在途、不去应。
+  const { g, buyer, offer, from, sell, at, home, w } = await market('dealable-road-');
+  const there = ['loc_bs', 'bld_bs_potter'].find((p) => p !== home);
+  assert.equal(startActivity(g.engine, g.state, { actor: buyer, effects: [{ op: 'walk', actor: buyer, place: there }] }, buyer).ok, true);
+  assert.equal(offerOrNull(g.engine, g.state, offer.id)?.status, 'cancelled', '前提：启程那一刻原来那张单已撤');
+  const again = tx(g, (t) => postOffer(g.engine, g.state, { from, qty: w, wantTo: offer.want.toAccount, wantQty: 1000 }, t));
+  assert.equal(at(buyer), home, '在途的人位置还记在出发处');
+  const r = sell();
+  assert.deepEqual(r.sold, []);
+  assert.deepEqual(r.codes, [], '没有 E-ACT-PRECONDITION 回滚');
+  assert.equal(tradeRecords(g.engine, g.state).length, 0);
+  assert.equal(offerOrNull(g.engine, g.state, again.id)?.status, 'open');
 });

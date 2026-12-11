@@ -153,6 +153,19 @@ test('5. 到期落账那一刻先结算到致死线：死照样提交，但这�
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
 });
 
+test('5c. 等着的人中途渴死：这次等待在死亡结算出来的那一步收住、交还控制权，不把剩下的时间空转完（线 7 裁定 r6）', async () => {
+  const { g, who } = await open('perf-wait-');
+  assert.equal(g.advance(420 - clockMinute(g.engine, g.state)).ok, true);
+  nearDeath(g, who);
+  const from = g.logBook.entries.length;
+  const r = g.act({ act: 'act_wait', numbers: { minutes: 600 } });
+  assert.notEqual(g.state.terminated?.[who], undefined, '前提：等的途中渴死了，死已提交');
+  assert.deepEqual([r.ok, r.stoppedByWatch], [true, true], JSON.stringify(r));
+  assert.ok(r.advancedMinutes > 0 && r.advancedMinutes < 600, `没等满 600 分钟（走了 ${r.advancedMinutes}）`);
+  assert.equal(g.logBook.entries.slice(from).filter((e) => e.verb === 'verb_entity_terminated' && e.payload.id === who).length, 1, '死亡事件恰一条');
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+});
+
 test('5b. 落账入口自己的返回：人没了给 E-ACT-CAPACITY 并带上死亡事件；人还在照旧成功', async () => {
   const { g, residents } = await open('perf-settle-direct-');
   const { engine, state } = g;
