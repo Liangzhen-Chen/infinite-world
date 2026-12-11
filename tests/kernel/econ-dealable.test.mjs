@@ -90,9 +90,14 @@ test('挂单人已走到别处：单子还摆在原地，但不去应', async ()
 });
 
 test('挂单人出物账户余额已不够：不去应', async () => {
-  const { g, offer, from, sell, buyer, w } = await market('dealable-broke-');
-  // 出价账户里原有 w 枚（market 按卖方手上的钱出价），整数扣光（李白 12-10 裁定改准：原先硬扣 5 是跟着旧的 5 枚出价写的）。
-  tx(g, (t) => post(g.engine, g.state, { legs: [{ account: from, delta: -w }, { sink: 'sink_loss', resource: COIN, qty: w }], reason: 'verb_grant' }, t));
+  const { g, offer, from, sell, buyer } = await market('dealable-broke-');
+  // 买方名下的铜钱整数扣光（李白 12-10 裁定改准：原先硬扣 5 是跟着旧的 5 枚出价写的）。
+  // 收口二：单上的出物户用时解析到挂单人随身的那一批，只扣光挂单时另开的那一户，他自己那批铜钱还付得起；「余额已不够」须是他这种钱全没了。
+  tx(g, (t) => {
+    for (const a of accountsOf(g.engine, g.state, buyer).filter((x) => x.resource === COIN && x.balance > 0)) {
+      post(g.engine, g.state, { legs: [{ account: a.account, delta: -a.balance }, { sink: 'sink_loss', resource: COIN, qty: a.balance }], reason: 'verb_grant' }, t);
+    }
+  });
   assert.equal(Number(accountsOf(g.engine, g.state, buyer).find((a) => a.account === from)?.balance ?? 0), 0);
   const r = sell();
   assert.deepEqual(r.sold, []);
