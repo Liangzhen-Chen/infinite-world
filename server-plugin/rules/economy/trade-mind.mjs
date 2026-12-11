@@ -44,7 +44,7 @@ import { inputGroups, outputRows } from '../item/craft.mjs';
 import { minuteMemo, minutesPerDay } from '../time_env/calendar.mjs';
 import { bufferDays8, householdDaily, householdView, kinCourses, ownedCount, pantryOf } from './surplus.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
-import { postOffer, cancelOffer, renewOffer, acceptOffer, counterOffer, openBook, deliverable, liveOffers, liveIndex, offerOrNull, pendingCounter, counterHeard, lastSaid } from './offers.mjs';
+import { postOffer, cancelOffer, renewOffer, acceptOffer, counterOffer, openBook, deliverable, liveOffers, liveIndex, offerOrNull, pendingCounter, counterHeard, lastSaid, talkBegan } from './offers.mjs';
 
 /** @typedef {import('../act/mind.mjs').MindEngine & import('./offers.mjs').OfferEngine} TradeMindEngine */
 /** @typedef {import('../status/need.mjs').NeedCourse} Course */
@@ -774,15 +774,13 @@ function concede(s, start, at, horizon) {
   return t < 0n ? 0n : t > one ? one : t;
 }
 
-/** 这一串开谈的时刻：沿 replyTo 回到头一句还价（回的是摆着的那张单的那句）说出的时刻；o 本身就是摆着的单即此刻开谈。 @param {TradeMindEngine} engine @param {object} state @param {Offer} o @param {number} at @returns {number} */
-function talkStart(engine, state, o, at) {
-  if (o.replyTo === null) return at;
-  let x = o;
-  for (;;) {
-    const prev = x.replyTo === null ? null : offerOrNull(engine, state, x.replyTo);
-    if (prev === null || prev.replyTo === null) return x.createdAtMinute;
-    x = prev;
-  }
+/**
+ * 本人就 o 所在这一串开谈的时刻（李白 12-10 裁定甲）：本人在这一串里头一回开口或被搭话的那句说出的时刻（offers.mjs#talkBegan）；还没谈过即此刻。
+ * 谈崩走开后对同一张单再开口，已谈的时间照算、不归零，与「本人上一句」（lastSaid）同口径跨次保留，于是越拖越肯让，不会在同一张长挂单上永远挪不动。
+ * @param {TradeMindEngine} engine @param {object} state @param {Offer} o @param {string} id @param {number} at @returns {number}
+ */
+function talkStart(engine, state, o, id, at) {
+  return talkBegan(engine, state, o.thread ?? o.id, id) ?? at;
 }
 
 /**
@@ -822,7 +820,7 @@ function asSeller(engine, state, id, at, o, h) {
   const seen = !reserve.seen || sold === undefined ? reserve.floor : ceilDiv(sold.price * k, sold.qty);
   const open = seen > floor ? seen : floor;
   const one = BigInt(fixedUnits8(1));
-  const t = concede(h.pace.press, talkStart(engine, state, o, at), at, h.pace.horizon);
+  const t = concede(h.pace.press, talkStart(engine, state, o, id, at), at, h.pace.horizon);
   const { own, theirs } = lastWords(engine, state, o, id);
   const last = own === null ? null : ceilDiv(own.want.qty * k, own.give.qty);
   const want = open - ((open - floor) * t) / one;
@@ -851,7 +849,7 @@ function asBuyer(engine, state, id, at, o, h) {
   const terms = buyTerms(engine, state, id, at, o, h.unmet, h.courses, h.known, h.lacks, pay);
   if (terms === null) return walk(o);
   const one = BigInt(fixedUnits8(1));
-  const t = concede(terms.s, talkStart(engine, state, o, at), at, h.pace.horizon);
+  const t = concede(terms.s, talkStart(engine, state, o, id, at), at, h.pace.horizon);
   const { own, theirs } = lastWords(engine, state, o, id);
   const last = own === null ? null : (own.give.qty * g) / own.want.qty;
   const offer = (bidAt(terms, t) * g) / terms.q;

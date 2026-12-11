@@ -179,20 +179,34 @@ function fileThread(index, id, row) {
 }
 
 /**
- * who 在这一串里说过的最后一句（作数的或已终结的，按序号最大；没有即 null）。只沿账簿派生，不另记：开谈前问它，对方没答、走开了的那句仍算本人上一句，
+ * 一串里的全部还价（作数的在账簿里，已终结的经串索引直读分键，不绕 findOffer 扫账簿），按序号。只沿账簿派生，不另记。
+ * @param {OfferEngine} engine @param {object} state @param {string} thread @returns {Offer[]}
+ */
+function threadWords(engine, state, thread) {
+  const open = openBook(engine, state).filter((o) => o.thread === thread);
+  const closed = [...(threadIndex(engine, state).ids.get(thread) ?? [])].flatMap((id) => {
+    const row = readPath(state, engine.P.tradeOffersClosed(id));
+    return row === undefined ? [] : [decode(row)];
+  });
+  return [...open, ...closed].sort((x, y) => x.seq - y.seq);
+}
+
+/**
+ * who 在这一串里说过的最后一句（作数的或已终结的，按序号最大；没有即 null）。开谈前问它，对方没答、走开了的那句仍算本人上一句，
  * 再开口只能朝对方挪（trade-mind.mjs#haggle），不对同一张单原价反复开口。
  * @param {OfferEngine} engine @param {object} state @param {string} thread @param {string} who @returns {Offer | null}
  */
 export function lastSaid(engine, state, thread, who) {
-  const open = openBook(engine, state).filter((o) => o.thread === thread && o.maker === who);
-  // 已终结的直读分键（不绕 findOffer 扫账簿）。
-  const closed = [...(threadIndex(engine, state).ids.get(thread) ?? [])].flatMap((id) => {
-    const row = readPath(state, engine.P.tradeOffersClosed(id));
-    if (row === undefined) return [];
-    const o = decode(row);
-    return o.maker === who ? [o] : [];
-  });
-  return [...open, ...closed].reduce((/** @type {Offer | null} */ best, o) => (best === null || o.seq > best.seq ? o : best), null);
+  return threadWords(engine, state, thread).filter((o) => o.maker === who).at(-1) ?? null;
+}
+
+/**
+ * who 在这一串里头一回开口或被搭话的时刻（本人说的或对本人说的还价里最早的那句；没有即 null）。
+ * 让步的「已谈分钟」从这里起算（李白 12-10 裁定甲）：谈崩走开、过一阵对同一张单再开口，前面谈过的时间照算，不归零。
+ * @param {OfferEngine} engine @param {object} state @param {string} thread @param {string} who @returns {number | null}
+ */
+export function talkBegan(engine, state, thread, who) {
+  return threadWords(engine, state, thread).find((o) => o.maker === who || o.counterparty === who)?.createdAtMinute ?? null;
 }
 const THREAD_INDEX = 'rules/economy/offers.mjs#threadIndex';
 

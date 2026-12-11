@@ -29,7 +29,7 @@ const grant = (g, who, resource, qty) => tx(g, (t) => {
 
 /**
  * 同处两户：seller 手上有燕麦，buyer 挂「W 铜换 1000 燕麦」的求购单，W = seller 名下可支配铜钱合计。
- * 出价依据（12-07 盲审 Q1-1，李白 12-10 裁定改准前提）：卖方没卖过燕麦时保留价 = 本人买回来肯掏的钱 min(W, ⌈W × 件数 ÷ n⌉) ≤ W，出 W 枚恰在规则上限、必够；W 为 0 即不知道铜钱值多少、不卖（前提要求 W ≥ 1）。
+ * 出价依据（12-07 盲审 Q1-1，李白 12-10 裁定改准前提）：卖方没卖过燕麦时保留价 = 本人买回来肯掏的钱 min(W, ⌈W × 件数 ÷ n⌉) ≤ W，出 W 枚恰在规则上限、必够。W 为 0 时卖方仍认识铜钱（铜钱户还在，只是花光了），保留价按 max(耗材价, 1) 起底（李白 12-10 buyBack 裁定 2），但出 0 枚的求购单挂不出来，所以前提要求 W ≥ 1。
  */
 async function market(tag) {
   const root = testTempRoot(tag);
@@ -38,13 +38,13 @@ async function market(tag) {
   const rows = rowsOf(g);
   const at = (x) => whereOf(g.engine, g.state, x)?.[0];
   const idle = residents.filter((r) => g.state.activities?.[r]?.due === undefined);
-  // 卖方取手上有铜钱的人（12-07 盲审 Q1-1：没见过价时保留价按本人手上的钱折，手上没钱即不知道铜钱值多少、不卖）。
+  // 卖方取手上有铜钱的人：没见过价时保留价按本人手上的钱折（Q1-1、buyBack 裁定 1），出价取 W 才挂得出单；手上没钱的卖方仍认识铜钱（buyBack 裁定 2），只是本用例的出价法用不上。
   const coins = (x) => accountsOf(g.engine, g.state, x).filter((a) => a.resource === COIN).reduce((s, a) => s + Number(a.balance), 0);
   const seller = idle.find((a) => coins(a) > 0 && idle.some((b) => b !== a && rows[b].household !== rows[a].household && at(b) === at(a)));
   const buyer = idle.find((b) => b !== seller && rows[b].household !== rows[seller].household && at(b) === at(seller));
   const hand = grant(g, seller, OATS, 200000);
   const w = accountsOf(g.engine, g.state, seller).filter((a) => a.resource === COIN).reduce((s, a) => s + Number(a.balance), 0);
-  assert.ok(w >= 1, `前提：卖方手上有铜钱（${w}），知道铜钱值多少`);
+  assert.ok(w >= 1, `前提：卖方手上有铜钱（${w}），出价 W 挂得出单`);
   const from = grant(g, buyer, COIN, w);
   const offer = tx(g, (t) => postOffer(g.engine, g.state, { from, qty: w, wantTo: openAccount(g.engine, g.state, buyer, { kind: OATS }, 'purpose_general', t), wantQty: 1000 }, t));
   const sell = () => {

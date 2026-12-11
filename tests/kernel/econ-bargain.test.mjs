@@ -486,3 +486,33 @@ test('15 不致死的货按买方同口径分钱（李白 12-10 裁定 1）：�
   assert.equal(maySell(g.engine, g.state, npc, bid.out, new Map([[SALT, -BigInt(k)]]), needCourses(g.engine, g.state, npc, at), at), true,
     `出 W − 1 = ${w - 1} 枚买 ${k} 件盐即卖：不致死的货只按买方同口径分到的那份钱要价，不要整只钱包`);
 });
+
+test('16 同一张长挂单谈崩后再开口，已谈的时间照算（李白 12-10 裁定甲）：价格接着朝对方挪，不会永远挪不动', async () => {
+  const { g, avatar, npc } = await world('bargain-16-');
+  // 前提同用例 7：居民 5 件口粮卖过 20 枚（A = 20），此刻化身摆着 5 件 10 枚的卖单（L = 10）；化身挂一张 1 枚求 5 件的长挂单（不过期）。
+  const sold = rule(g, postOffer, { from: acct(g, npc, RATION), qty: 5, wantTo: acct(g, npc, COIN), wantQty: 20 });
+  ok(sold);
+  ok(rule(g, acceptOffer, { offer: sold.out.id, from: acct(g, avatar, COIN) }));
+  ok(rule(g, postOffer, { from: acct(g, avatar, RATION), qty: 5, wantTo: acct(g, avatar, COIN), wantQty: 10 }));
+  const bid = rule(g, postOffer, { from: acct(g, avatar, COIN), qty: 1, wantTo: acct(g, avatar, RATION), wantQty: 5 });
+  ok(bid);
+  const t0 = now(g);
+  const span = 20;
+  const talk = () => {
+    const at = now(g);
+    const out = haggle(g.engine, g.state, npc, at, { courses: needCourses(g.engine, g.state, npc, at), unmet: [], lacks: [], known: {}, pace: { press: 0n, horizon: t0 + span }, hand: () => atHand(g.engine, g.state, npc), sellAt: zoneOf(g, npc) }, []);
+    return out.waiting;
+  };
+  const first = talk();
+  assert.ok(first, '头一回开口');
+  assert.equal(Number(first.want.qty), 20, '开谈那一刻已谈 0 分钟：开在 A = 20');
+  // 化身不答，居民走开（撤回那句）；过一半的可谈时间，再看到同一张单。
+  ok(rule(g, cancelOffer, { offer: first.id, by: npc }));
+  ok(g.advance(span / 2));
+  assert.equal(offer(g, bid.out.id).status, 'open', '前提：那张长挂单还摆着');
+  const again = talk();
+  assert.ok(again, '再开口：已谈时间照算，价格挪得动');
+  assert.equal(again.replyTo, bid.out.id);
+  // t = (已谈 10 分钟) ÷ (从头一回开口到必须走开 20 分钟) = 1/2：p = 20 − (20 − 10) × 1/2 = 15。
+  assert.equal(Number(again.want.qty), 15, '已谈一半的时间：开价 A − (A − L) × ½ = 15');
+});
