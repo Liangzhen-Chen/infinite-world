@@ -4,7 +4,7 @@
 // ① 求购：某条感觉到的需要手边与记得的地方都补不了，就挂一张求购单：要 q 件 = 刚好填平此刻亏空的件数（严重度 ÷ 每件能减的严重度，向上取整），
 //    钱从本人一个可支配的交换媒介账户出（见 isMedium；自己名下余额最多的那一户），出多少见 bidTotal：参照亲历与眼前的价，随这条需要此刻的严重度 s（致死线为 1）递进。
 //    v1 只拿交换媒介出价，不拿锅、罐、衣物等有物理用途的器物以物易物（李白 12-02：免得把生存器具换掉）。
-//    到期 = 本人下一次拿主意的后一分钟（手上的事做完或下一次醒来；拿主意那一刻单子还开着，好续期；走路到了就换了位置，那时撤掉）。
+//    到期 = 本人下一次拿主意的后一分钟（手上的事做完或下一次醒来；拿主意那一刻单子还开着，好续期）。动身走路或躺下睡觉那一刻收摊（withdrawListings：撤掉摆着的单、不在原地新挂），到了地方、醒来再对账。
 //    再拿主意时 (地点, 付款账户, q, 出价) 没变就原号续期、不重挂（李白守卫 1；卖单同），变了先撤再挂；需要缓过来就撤。每人每种所需物至多一张。
 // ② 应求购单（卖）：本人此刻感觉不到这种货能补的任何一条需要（严重度严格低于本人的感知点 urge.mjs#perceivedAt8；李白 12-02 批），且扣掉同户已挂出的卖单量后自家仍够吃到本人的安全边际（surplus.mjs；不读买方任何私事）；
 //    对方给的须值得收（worthTaking：交换媒介够最低保留价，别的东西须是本户真缺的），多张单子按折成同一种媒介后的每件报酬从高到低（byWorth），平手按要约序号。
@@ -933,6 +933,18 @@ export function holdListings(engine, state, id, at, by, next, events) {
   for (const o of liveIndex(engine, state, at).byMaker.get(id) ?? []) {
     if (o.replyTo !== null || o.place !== here || o.expiresAtMinute === null || o.expiresAtMinute > by) continue;
     attempt(engine, state, events, (tx) => { renewOffer(engine, state, { offer: o.id, by: id, expiresAtMinute: lapse(next) }, tx); });
+  }
+}
+
+/**
+ * 收摊（act/mind.mjs#decideOnce 在本人动身走路或躺下睡觉那一刻调；李白 12-11 裁定 r4）：撤回本人此刻还作数的全部摆着的单（议价串里的话不算），不新挂。
+ * 人走了、睡着了，单子应不了也答不了话；这时照常对账只会在原地挂出一张走到就撤、睡醒才管的单，别人还把它当新单来谈。到了地方、醒来再拿主意时照常对账重挂。
+ * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {TradeEvent[]} events
+ */
+export function withdrawListings(engine, state, id, at, events) {
+  for (const o of liveIndex(engine, state, at).byMaker.get(id) ?? []) {
+    if (o.replyTo !== null) continue;
+    attempt(engine, state, events, (tx) => { cancelOffer(engine, state, { offer: o.id, by: id }, tx); });
   }
 }
 

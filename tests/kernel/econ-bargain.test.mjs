@@ -591,11 +591,12 @@ test('20 界面可见：玩家视图里看得见居民对自己的还价（交�
   const two = others.find((x) => x !== npc && zoneOf(g, x) === place);
   assert.ok(two, '前提：此地还有一个居民');
   grant(g, two, COIN, 5);
+  grant(g, two, RATION, 5);
   const bid = rule(g, postOffer, { from: acct(g, avatar, COIN), qty: 1, wantTo: acct(g, avatar, RATION), wantQty: 5 });
   ok(bid);
   const back = rule(g, counterOffer, { offer: bid.out.id, from: acct(g, npc, RATION), qty: 5, wantTo: acct(g, npc, COIN), wantQty: 3 });
   ok(back);
-  // 居民之间的一串：two 挂求购，npc 对 two 还价（定向给 two，与玩家无关）。
+  // two 另摆一张给大家的求购单（公开单，玩家看得见）。
   let twoTo = '';
   ok(runTransaction(g.engine, g.state, (tx) => { twoTo = openAccount(g.engine, g.state, two, { kind: RATION }, 'purpose_general', tx); }));
   const twoBid = rule(g, postOffer, { from: acct(g, two, COIN), qty: 1, wantTo: twoTo, wantQty: 1 });
@@ -605,8 +606,14 @@ test('20 界面可见：玩家视图里看得见居民对自己的还价（交�
   assert.ok(mine, '看得见对自己的还价');
   assert.deepEqual([mine.mine, mine.give.resource, mine.give.qty, mine.want.resource, mine.want.qty], [false, RATION, '5', COIN, '3'], '交出什么、要什么照实给出');
   assert.equal(shown.some((o) => o.id === twoBid.out.id), true, '居民摆给大家的求购单看得见（公开单）');
-  const privateTalk = rule(g, counterOffer, { offer: twoBid.out.id, from: acct(g, npc, RATION), qty: 1, wantTo: acct(g, npc, COIN), wantQty: 1 });
-  if (privateTalk.ok) assert.equal((g.menu(null).offers ?? []).some((o) => o.id === privateTalk.out.id), false, '居民之间私下的还价看不见');
+  // 居民之间的一串：居民（他正等着化身答话，但照样可以摆单）摆一张求购单，two（没在跟谁谈）对它还价——这句定向给居民，与玩家无关。
+  const npcBid = rule(g, postOffer, { from: acct(g, npc, COIN), qty: 1, wantTo: acct(g, npc, RATION), wantQty: 1 });
+  ok(npcBid);
+  const privateTalk = rule(g, counterOffer, { offer: npcBid.out.id, from: acct(g, two, RATION), qty: 1, wantTo: acct(g, two, COIN), wantQty: 2 });
+  ok(privateTalk);
+  assert.deepEqual([privateTalk.out.counterparty, privateTalk.out.status], [npc, 'open'], '前提：居民之间确有一句作数的私下还价');
+  assert.equal((g.menu(null).offers ?? []).some((o) => o.id === privateTalk.out.id), false, '居民之间私下的还价看不见');
+  assert.equal((entry(g, 'act_offer_accept')?.slots.offer ?? []).includes(privateTalk.out.id), false, '应单菜单里也不列');
 });
 
 test('21 开谈有记性（李白 12-11 整体裁定 1）：被晾过的单、对方原价撤旧挂新的单当天不再喊；更优的单立即谈；对方答过话的接着谈；卖出即翻篇，长挂单可以再谈', async () => {
@@ -758,13 +765,18 @@ test('23 站着等答话时自己摆着的单原号留着（李白 12-11 整体�
   const held = offer(g, own.out.id);
   assert.equal(held.status, 'open', '那张卖单原号还摆着');
   assert.ok(held.expiresAtMinute > waiting.expiresAtMinute + 1, `到期续到等答话之后（${held.expiresAtMinute}），不是跟着等答话到期的短单（等到 ${waiting.expiresAtMinute}）`);
-  // 两句话的工夫过去（化身不答）：那张卖单原号仍作数，没有同样条件另开的新号。
-  ok(g.advance(turn + turn));
+  // 等答话的头一句话工夫过去：那张卖单本来此刻到期，现在原号仍作数（居民还站着等，没再拿主意）。
+  ok(g.advance(turn));
+  const mid = offer(g, own.out.id);
+  assert.ok(mid !== undefined && mid.status === 'open' && mid.expiresAtMinute > now(g), `本来到期的这一分钟，原号仍作数（${mid?.status} ${mid?.expiresAtMinute}）`);
+  // 等的那句到期（化身不答），居民再拿主意。没有同样条件另开的新号；原号还摆不摆着，只看他是不是动身离开了（裁定 r4：走路、睡觉即收摊，否则照常留着）。
+  ok(g.advance(turn));
+  const twins = offers(g).filter((o) => o.maker === npc && o.replyTo === null && o.id !== sold.out.id && o.id !== own.out.id && o.give.resource === RATION && String(o.give.qty) === '5' && o.want.resource === COIN && String(o.want.qty) === '10');
+  assert.deepEqual(twins.map((o) => o.id), [], '没有同样条件另开的新号');
   const after = offer(g, own.out.id);
-  assert.ok(after !== undefined && after.status === 'open' && after.expiresAtMinute > now(g), `原号仍作数（${after?.status} ${after?.expiresAtMinute}）`);
-  assert.ok(after.expiresAtMinute > waiting.expiresAtMinute + 1);
-  const twins = offers(g).filter((o) => o.maker === npc && o.replyTo === null && o.id !== sold.out.id && o.give.resource === RATION && String(o.give.qty) === '5' && o.want.resource === COIN && String(o.want.qty) === '10');
-  assert.deepEqual(twins.map((o) => o.id), [own.out.id], '同样条件的卖单只有原来那一张，没换号');
+  const standing = after !== undefined && after.status === 'open' && after.expiresAtMinute > now(g);
+  const doing = g.state.activities?.[npc]?.effects?.[0]?.op;
+  assert.equal(standing, doing !== 'walk' && doing !== 'sleep', `原号仍摆着 = 他没动身离开（${after?.status}；手上的事 ${doing}）`);
 });
 
 test('24 成交即翻篇（李白 12-11 整体裁定 1）：买到一笔、或自己那句还价被对方接下，居民都忘掉谈过的那一档，被晾过的长挂单可以再谈', async () => {

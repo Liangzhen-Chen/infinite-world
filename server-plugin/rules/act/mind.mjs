@@ -47,7 +47,7 @@ import { walkMinutes } from '../travel/walk.mjs';
 import { unslowedPieces } from '../travel/trip.mjs';
 import { counterHeard, nextHearing, openBook } from '../economy/offers.mjs';
 import { putAway } from '../place/stow.mjs';
-import { buyFromAsks, goodsSpare, haggle, hasMedium, holdListings, isMedium, lacksOf, needsToBuy, reconcileAsks, reconcileBids, sellSurplus, stallsOf, tradedAt, withoutFree } from '../economy/trade-mind.mjs';
+import { buyFromAsks, goodsSpare, haggle, hasMedium, holdListings, isMedium, lacksOf, needsToBuy, reconcileAsks, reconcileBids, sellSurplus, stallsOf, tradedAt, withdrawListings, withoutFree } from '../economy/trade-mind.mjs';
 import { householdOf, householdView, marketDay, marketOf, meetAtHome, pantryOf, reportedCourses } from '../economy/surplus.mjs';
 
 /** @typedef {import('../status/ingest.mjs').IngestEngine & import('../status/sleep.mjs').SleepEngine & import('../travel/walk.mjs').WalkEngine} MindEngine */
@@ -296,6 +296,15 @@ function decideOnce(engine, state, id, at, bank) {
     reconcileBids(engine, state, id, at, toBuy, courses, known, expires, events, lacksHere, talk.spoke);
     reconcileAsks(engine, state, id, at, mayEarn ? market : null, courses, expires, events);
   };
+  /**
+   * 开始了一件事之后安顿本人摆着的买卖单（李白 12-11 裁定 r4）：这件事是动身走路（要离开此地）或躺下睡觉，即收摊（trade-mind.mjs#withdrawListings：撤掉摆着的单，不在原地新挂走到就撤的单、不把单挂着过夜）；
+   * 在原地醒着做的事照常对账，单子留到这件事做完（做完会再想，续期或撤掉）。
+   * @param {ReadonlyArray<Record<string, unknown>>} effects 刚开始的那件事
+   */
+  const settle = (effects) => {
+    if (effects[0].op === 'walk' || effects[0].op === 'sleep') withdrawListings(engine, state, id, at, events);
+    else trade(Number(readPath(state, P.activities_due(id)) ?? at));
+  };
   // 讨价还价（trade-mind.mjs#haggle，线 7）：一口价接不下来的当面还价，对方还回来就答。必须走开的时刻 = 身体下一次变重一档与集日散场取早者；
   // 卖方的迫切度 = 缺钱时补不了的需要里最重的严重度。买到了从头再想；还了价就站着等对方答（等到这句到期，对方答了会在听到时叫醒，不另多醒），不走开。
   // 等答话与摆出来的买卖单彻底分开（李白 12-10 性能裁定 ②、(c)）：等答话这一回不对账买卖单，已摆着的单照原来的常规到期留着，不被两分钟的等答话带短、反复重挂。
@@ -323,7 +332,7 @@ function decideOnce(engine, state, id, at, bank) {
     const started = begin(engine, state, id, work.effects, at);
     if (started.ok) {
       remember(engine, state, id, stored, { known, goal: null, wake: null, job });
-      trade(Number(readPath(state, P.activities_due(id)) ?? at));
+      settle(work.effects);
       return [...events, ...started.events];
     }
     if (terminated(engine, state, id).ok) return [...events, ...started.events];
@@ -345,8 +354,8 @@ function decideOnce(engine, state, id, at, bank) {
       forget(engine, state, id, at);
       write(engine, state, id, (tx) => sweep(engine, state, id, at, tx));
     }
-    // 求购单只在本人还在这儿的时候作数：这件事做完（走路到了才换位置）会再想，续期或撤掉。
-    trade(Number(readPath(state, P.activities_due(id)) ?? at));
+    // 摆着的单只在本人还在这儿、醒着的时候作数：要走、要睡即收摊；原地做的事做完会再想，续期或撤掉（settle）。
+    settle(o.effects);
     return [...events, ...started.events];
   }
   // 没别的可做：没感觉到需要的照记着的求购备货、挑余货上市、缺件赶集、有手艺的集日去看看；缺钱买不了所需的挑余粮上市；有补不了的需要、手上有钱的走去市集。
@@ -359,7 +368,7 @@ function decideOnce(engine, state, id, at, bank) {
     const started = begin(engine, state, id, errand, at);
     if (started.ok) {
       remember(engine, state, id, stored, { known, goal: null, wake: null, job });
-      trade(Number(readPath(state, P.activities_due(id)) ?? at));
+      settle(errand);
       return [...events, ...started.events];
     }
     if (terminated(engine, state, id).ok) return [...events, ...started.events];
