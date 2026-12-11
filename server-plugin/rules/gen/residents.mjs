@@ -106,8 +106,12 @@ export function residentsStage(engine, state, siteId, tx) {
   for (const id of mine) {
     instantiateEntity(state, id, tx);
     const home = String(homes.get(id));
-    // 住处边先开、人再落位：落位那一刻他已经是这儿的住户，不当作初次到访（social/observer.mjs#seeTown）。
     openHolding(engine, state, { kind: handle(engine, KEY.resides), holder: id, subject: home }, tx);
+  }
+  // 住处边全站开完再逐个落位：落位那一刻他已经是这儿的住户，不当作初次到访（social/observer.mjs#seeTown）；
+  // 两趟之间持有边不再变，按持有边缓存的聚落公共地标每个聚落只算一次。
+  for (const id of mine) {
+    const home = String(homes.get(id));
     try {
       placeSubject(engine, state, id, { place: home }, null, null, tx);
     } catch (e) {

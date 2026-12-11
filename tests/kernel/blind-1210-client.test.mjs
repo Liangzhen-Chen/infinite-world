@@ -14,7 +14,7 @@ const SAVE = LAYOUT.blocks.find((/** @type {any} */ b) => b.kind === 'save');
 /** @type {import('playwright-core').Browser} */
 let browser;
 before(async () => { browser = await chromium.launch({ channel: process.env.IF_BROWSER_CHANNEL || 'chrome' }); });
-after(async () => { await browser.close(); });
+after(async () => { await browser?.close(); });
 
 /**
  * 开一页挂上 app.mjs；每个上行请求都先挂起，由测试用 reply() 逐个放行。
