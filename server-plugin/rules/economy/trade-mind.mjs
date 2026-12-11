@@ -603,9 +603,9 @@ export function buyFromAsks(engine, state, id, at, unmet, courses, known, events
     if (!deliverable(engine, state, o) || o.maker === id || (o.counterparty !== null && o.counterparty !== id)) return [];
     const pay = mine.filter((a) => a.resource === o.want.resource && a.balance >= o.want.qty).sort(richer)[0];
     if (pay === undefined) return [];
-    // 每件要价 want.qty ÷ give.qty 不高于本人每件出价 bid ÷ q（取各条里每件出价最高的一条，buyTerms）。
+    // 每件要价 want.qty ÷ give.qty 不高于本人每件出价 bid ÷ q（取各条里每件出价最高的一条，buyTerms；出价照这张单的件数读，willingAt）。付不付得出由上面的付款账户余额管。
     const terms = buyTerms(engine, state, id, at, o, unmet, courses, known, lacks, pay);
-    return terms !== null && o.want.qty * terms.q <= bidAt(terms, terms.s) * o.give.qty ? [{ o, from: pay.account }] : [];
+    return terms !== null && o.want.qty * terms.q <= willingAt(terms, o.give.qty, terms.s) * o.give.qty ? [{ o, from: pay.account }] : [];
   }).sort((a, b) => {
     const x = a.o.want.qty * b.o.give.qty;
     const y = b.o.want.qty * a.o.give.qty;
@@ -618,7 +618,7 @@ export function buyFromAsks(engine, state, id, at, unmet, courses, known, events
 
 /**
  * 本人为什么想买 o 交出的货、肯出多少（买卖单与议价同一处判）：想买的缘由是补得了哪条补不了的需要（q = 填平亏空的件数，钱按 allowance 分）或缺着这种器物（q = 缺的件数，照整户余额）；
- * 出价与求购单同一处算（bidTotal），W 是付款那一户随身账户的余额。几条缘由取此刻每件出价最高的一条（平手取先列的）；o 要的不是交换媒介、交出的货本人用不上即 null。
+ * 出价与求购单同一处算（bidTotal），照 o 交出的件数读（willingAt），W 是付款那一户随身账户的余额。几条缘由取此刻每件出价最高的一条（平手取先列的）；o 要的不是交换媒介、交出的货本人用不上即 null。
  * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {Offer} o @param {ReadonlyArray<Course>} unmet @param {ReadonlyArray<Course>} courses
  * @param {Record<string, Record<string, {item: string}>>} known @param {ReadonlyArray<Lack>} lacks @param {{account: string, balance: bigint}} pay @returns {BuyTerms | null}
  */
@@ -635,13 +635,30 @@ function buyTerms(engine, state, id, at, o, unmet, courses, known, lacks, pay) {
   for (const r of reasons) {
     const { purse, q, n, s } = 'c' in r ? { ...allowance(engine, state, id, at, courses, r.c, String(item), r.piece, pay, known), s: r.c.s } : { ...r, purse: pay.balance };
     const t = { q, purse, n, s, ref: referenceTotal(engine, state, id, at, o.give.resource, o.want.resource, q) };
-    if (best === null || bidAt(t, t.s) * best.q > bidAt(best, best.s) * q) best = t;
+    if (best === null || willingAt(t, o.give.qty, t.s) * best.q > willingAt(best, o.give.qty, best.s) * q) best = t;
   }
   return best;
 }
 
 /** 买方按让步进度 t（定点 0 到 1）此刻对 q 件肯出的钱（bidTotal；t = 严重度即一口价时的出价）。 @param {BuyTerms} b @param {bigint} t */
 const bidAt = (b, t) => bidTotal(b.purse, b.q, b.n, b.ref, t);
+
+/**
+ * 买方按让步进度 t 对 q 件肯出的钱，照眼前这张卖单交出的件数 g 读（挑缘由、应卖单、当面议价三处同一个读口；李白 12-11 裁定 r5）。
+ * 卖单不超过本人这次要的量（g ≤ q，拆批买）且有参照价：上限取参照价本身（不低于 bidAt 的上限），不先被这次能动用的钱 purse 截住再去折单价——
+ *   钱不够一次买齐所缺的人，照参照价买一小批是买得起的；下限与递进同 bidTotal（从 bidAt 的下限按 t 线性递进、向上取整）。真付不付得出由付款账户的余额管（buyFromAsks、asBuyer 各自核），贵于参照价的单照样不接。
+ * 卖单超过要的量、或没有参照价：照 bidAt（上限不超过 purse），不拿别处的钱去买超量的货。
+ * @param {BuyTerms} b @param {bigint} g @param {bigint} t @returns {bigint}
+ */
+function willingAt(b, g, t) {
+  if (g > b.q || b.ref === null) return bidAt(b, t);
+  const one = BigInt(fixedUnits8(1));
+  const lo = bidAt(b, 0n);
+  const capped = bidAt(b, one);
+  const hi = b.ref > capped ? b.ref : capped;
+  const c = t < 0n ? 0n : t > one ? one : t;
+  return lo + ceilDiv((hi - lo) * c, one);
+}
 
 /** 旧单的到期盖得住新到期（不会先于本人下一次拿主意过期、留出无单空窗）。null = 不过期。 @param {number | null} old @param {number | null} expires */
 const covers = (old, expires) => old === null || (expires !== null && old >= expires);
@@ -844,7 +861,7 @@ function asSeller(engine, state, id, at, o, h) {
 
 /**
  * 买方答一张要交换媒介的卖单或还价 o（见文件头 ⑦）：想买的缘由与出价条件同 buyFromAsks（buyTerms），付款取随身这种钱余额最多的一户。
- * 此刻肯出 p = bidTotal 在让步进度 t 时的值、底价 L = 严重度满格时的值，都折到 o 交出的件数、往下取整；不低于本人上一句。
+ * 此刻肯出 p = 出价（willingAt：照 o 交出的件数读的 bidTotal）在让步进度 t 时的值、底价 L = 严重度满格时的值，都折到 o 交出的件数、往下取整；不低于本人上一句。
  * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {Offer} o @param {Haggle} h @returns {Plan}
  */
 function asBuyer(engine, state, id, at, o, h) {
@@ -859,8 +876,8 @@ function asBuyer(engine, state, id, at, o, h) {
   const t = concede(terms.s, talkStart(engine, state, o, id, at), at, h.pace.horizon);
   const { own, theirs } = lastWords(engine, state, o, id);
   const last = own === null ? null : (own.give.qty * g) / own.want.qty;
-  const offer = (bidAt(terms, t) * g) / terms.q;
-  const ceiling = (bidAt(terms, one) * g) / terms.q;
+  const offer = (willingAt(terms, g, t) * g) / terms.q;
+  const ceiling = (willingAt(terms, g, one) * g) / terms.q;
   const p = last !== null && offer < last ? last : offer;
   const x = o.want.qty;
   // 对方这句每件要的钱比他上一句少了才算还在让。

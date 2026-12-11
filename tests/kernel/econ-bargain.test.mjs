@@ -13,7 +13,7 @@ import { openAccount, post, lotSpot, physicalItemOf, isPiece, carriedBulk } from
 import { bufferDays8, ownedCount } from '../../server-plugin/rules/economy/surplus.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { postOffer, counterOffer, acceptOffer, turnMinutes } from '../../server-plugin/rules/economy/offers.mjs';
-import { maySell, haggle } from '../../server-plugin/rules/economy/trade-mind.mjs';
+import { maySell, haggle, buyFromAsks } from '../../server-plugin/rules/economy/trade-mind.mjs';
 import { bilateralTrade, receivingAccount } from '../../server-plugin/rules/economy/trade.mjs';
 import { nextDecisionAt, decide } from '../../server-plugin/rules/act/mind.mjs';
 import { marketOf } from '../../server-plugin/rules/economy/surplus.mjs';
@@ -842,4 +842,46 @@ test('25 睡一觉翻篇（李白 12-05、12-11 裁定）：被晾过的那一�
   assert.ok(asleep(), '前提：居民自己睡下了');
   assert.equal(deals(), before, '前提：这期间居民没有成交（否则是成交翻的篇，不是睡觉）');
   assert.equal(mark(), null, '睡下即忘掉谈过的那一档');
+});
+
+test('26 小预算买家不被截顶锁死（李白 12-11 裁定 r5）：钱不够一次买齐所缺，照参照价卖的小批卖单照样买下；远贵于参照价的宰客单不接，只照自己的价还一句', async () => {
+  const { g, avatar, npc } = await world('bargain-26-');
+  const POT = 'res_clay_pot';
+  const one = 100000000n;
+  // 买方（居民）手上只剩 9 枚铜钱；卖方（化身）有 3 只散装的陶罐。
+  ok(runTransaction(g.engine, g.state, (tx) => {
+    for (const a of accountsOf(g.engine, g.state, npc).filter((x) => x.resource === COIN && x.balance > 0)) post(g.engine, g.state, { legs: [{ account: a.account, delta: -a.balance }, { sink: 'sink_loss', resource: COIN, qty: a.balance }], reason: 'verb_take' }, tx);
+  }));
+  grant(g, npc, COIN, 9);
+  grant(g, avatar, POT, 3);
+  assert.equal(sumOf(g, npc, COIN), 9, '前提：居民只有 9 枚铜钱');
+  // 化身摆一张小批卖单：1 只罐 2 枚。居民没买卖过罐，眼前这张单就是他的参照价（每只 2 枚）。
+  const askA = rule(g, postOffer, { from: acct(g, avatar, POT), qty: 1, wantTo: acct(g, avatar, COIN), wantQty: 2 });
+  ok(askA);
+  const at = now(g);
+  const facts = priceBeliefs(g.engine, g.state, npc, POT, COIN, at);
+  assert.deepEqual([facts.trades.length, facts.asks.map((a) => a.offer)], [0, [askA.out.id]], '前提：没成交过罐，眼前只有这一张卖单');
+  // 居民缺 10 只罐（原有的全坏了，紧迫度满格）；预算基数 n 同 lacksOf 的口径 max(缺的件数, ⌈安全边际天数⌉)。
+  const days = (bufferDays8(g.engine, g.state, npc) + one - 1n) / one;
+  const lack = (q) => ({ resource: POT, q, s: one, n: q > days ? q : days });
+  const courses = needCourses(g.engine, g.state, npc, at);
+  // 10 只照参照价要 20 枚，他只有 9 枚：一次买不齐。旧算法先把 10 只的出价上限截成 min(9, 20) = 9 再折单价，2 × 10 > 9 × 1，连 1 只 2 枚也「买不起」；
+  // 照这张单的件数读：1 只不超过要的 10 只，上限取参照价 20，2 × 10 ≤ 20 × 1，买下。
+  const coins = sumOf(g, npc, COIN);
+  const pots = sumOf(g, npc, POT);
+  assert.equal(buyFromAsks(g.engine, g.state, npc, at, [], courses, {}, [], [lack(10n)]), true, '照参照价卖的小批卖单：买下');
+  assert.equal(offer(g, askA.out.id).status, 'filled');
+  assert.deepEqual([sumOf(g, npc, COIN), sumOf(g, npc, POT)], [coins - 2, pots + 1], '付 2 枚，得 1 只');
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+  // 反例：化身再摆一张宰客单，1 只 7 枚（居民此刻正好付得出 7 枚）。参照价是他刚买的每只 2 枚，还缺 9 只照参照价 18 枚：7 × 9 > 18 × 1，不接。
+  const askG = rule(g, postOffer, { from: acct(g, avatar, POT), qty: 1, wantTo: acct(g, avatar, COIN), wantQty: 7 });
+  ok(askG);
+  assert.equal(sumOf(g, npc, COIN), 7, '前提：居民付得出 7 枚（不是因为没钱才不接）');
+  assert.equal(buyFromAsks(g.engine, g.state, npc, at, [], courses, {}, [], [lack(9n)]), false, '远贵于参照价的宰客单：不接');
+  assert.equal(offer(g, askG.out.id).status, 'open');
+  assert.equal(sumOf(g, npc, COIN), 7, '钱一文不动');
+  // 当面只照自己的价还一句：这 1 只肯出 ⌊18 × 1 ÷ 9⌋ = 2 枚（旧算法这里是 ⌊min(7, 18) × 1 ÷ 9⌋ = 0，直接走开）。
+  const out = haggle(g.engine, g.state, npc, at, { courses, unmet: [], lacks: [lack(9n)], known: {}, pace: { press: 0n, horizon: null }, hand: () => atHand(g.engine, g.state, npc), sellAt: null }, []);
+  assert.ok(out.waiting, '不算出 0 走开，开口还价');
+  assert.deepEqual([out.waiting.replyTo, out.waiting.give.resource, Number(out.waiting.give.qty), out.waiting.want.resource, Number(out.waiting.want.qty)], [askG.out.id, COIN, 2, POT, 1], '出 2 枚要那 1 只');
 });
