@@ -516,3 +516,96 @@ test('16 同一张长挂单谈崩后再开口，已谈的时间照算（李白 1
   // t = (已谈 10 分钟) ÷ (从头一回开口到必须走开 20 分钟) = 1/2：p = 20 − (20 − 10) × 1/2 = 15。
   assert.equal(Number(again.want.qty), 15, '已谈一半的时间：开价 A − (A − L) × ½ = 15');
 });
+
+// ── 玩家常识场景（亮圳 12-11 硬红线：见底归零、跨地视野、动作中途、连续操作、界面可见）──
+
+test('17 见底：居民还价说要交出的货，到玩家应单时已经卖光，应单被拒、账一文不动、还价不算成交', async () => {
+  const { g, avatar, npc } = await world('bargain-17-');
+  const bid = rule(g, postOffer, { from: acct(g, avatar, COIN), qty: 1, wantTo: acct(g, avatar, RATION), wantQty: 5 });
+  ok(bid);
+  const back = rule(g, counterOffer, { offer: bid.out.id, from: acct(g, npc, RATION), qty: 5, wantTo: acct(g, npc, COIN), wantQty: 3 });
+  ok(back);
+  // 居民随身的口粮见底（经账本损耗去处）。
+  ok(runTransaction(g.engine, g.state, (tx) => {
+    for (const a of accountsOf(g.engine, g.state, npc).filter((x) => x.resource === RATION && x.balance > 0 && lotSpot(g.engine, g.state, x.account) === null)) {
+      post(g.engine, g.state, { legs: [{ account: a.account, delta: -a.balance }, { sink: 'sink_loss', resource: RATION, qty: a.balance }], reason: 'verb_take' }, tx);
+    }
+  }));
+  const before = [sumOf(g, avatar, COIN), sumOf(g, avatar, RATION), sumOf(g, npc, COIN), sumOf(g, npc, RATION)];
+  const trades = tradeRecords(g.engine, g.state).length;
+  const r = g.act({ act: 'act_offer_accept', targets: { offer: back.out.id } });
+  assert.equal(r.ok, false, '货已见底，应单被拒');
+  assert.deepEqual([sumOf(g, avatar, COIN), sumOf(g, avatar, RATION), sumOf(g, npc, COIN), sumOf(g, npc, RATION)], before, '两边账一文不动');
+  assert.equal(tradeRecords(g.engine, g.state).length, trades, '没有记成交');
+  assert.notEqual(offer(g, back.out.id).status, 'filled');
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+});
+
+test('18 跨地视野：玩家走到别处，原地居民对他的还价菜单里不再列、视图里看不见、应单与还价都被拒；比价读口只看此刻站着的地方', async () => {
+  const { g, avatar, npc, place } = await world('bargain-18-');
+  const ask = rule(g, postOffer, { from: acct(g, npc, RATION), qty: 5, wantTo: acct(g, npc, COIN), wantQty: 9 });
+  ok(ask);
+  const bid = rule(g, postOffer, { from: acct(g, avatar, COIN), qty: 1, wantTo: acct(g, avatar, RATION), wantQty: 5 });
+  ok(bid);
+  const back = rule(g, counterOffer, { offer: bid.out.id, from: acct(g, npc, RATION), qty: 5, wantTo: acct(g, npc, COIN), wantQty: 3 });
+  ok(back);
+  assert.ok(entry(g, 'act_offer_accept')?.slots.offer.includes(back.out.id), '前提：在场时菜单里列着居民的还价');
+  // 玩家走到本聚落另一处（不是居民所在处）。
+  const market = marketOf(g.engine, g.state, avatar);
+  const elsewhere = market !== null && market !== place ? market : String(homePlaceOf(g.engine, g.state, avatar));
+  assert.notEqual(elsewhere, place, '前提：有别处可去');
+  ok(g.submitProposal({ effects: [{ op: 'move', subject: avatar, to: elsewhere }] }));
+  assert.notEqual(zoneOf(g, avatar), place, '前提：玩家已不在原地');
+  assert.equal((entry(g, 'act_offer_accept')?.slots.offer ?? []).includes(back.out.id), false, '菜单不再列原地的还价');
+  assert.equal((entry(g, 'act_offer_counter')?.slots.offer ?? []).includes(back.out.id), false, '还价菜单也不列');
+  assert.equal((g.menu(null).offers ?? []).some((o) => o.id === back.out.id), false, '视图里看不见原地的还价');
+  const coins = sumOf(g, avatar, COIN);
+  const r = g.submitProposal({ effects: [{ op: 'offer.accept', offer: back.out.id, from: acct(g, avatar, COIN) }] });
+  assert.equal(r.ok, false, '人不在，应单被拒');
+  assert.equal(sumOf(g, avatar, COIN), coins);
+  assert.deepEqual(priceBeliefs(g.engine, g.state, avatar, RATION, COIN, now(g)).asks.map((a) => a.offer).includes(ask.out.id), false, '比价读口不看原地的卖单');
+});
+
+test('19 动作中途：居民刚还了价就起身走路（在途），玩家这时应单被拒、账一文不动', async () => {
+  const { g, avatar, npc, place } = await world('bargain-19-');
+  const bid = rule(g, postOffer, { from: acct(g, avatar, COIN), qty: 1, wantTo: acct(g, avatar, RATION), wantQty: 5 });
+  ok(bid);
+  const back = rule(g, counterOffer, { offer: bid.out.id, from: acct(g, npc, RATION), qty: 5, wantTo: acct(g, npc, COIN), wantQty: 3 });
+  ok(back);
+  // 居民起身走去本聚落市集（步行是活动：在途时位置还记在出发处）。
+  const market = marketOf(g.engine, g.state, npc);
+  assert.ok(market !== null && market !== place, '前提：居民有别处的市集可去');
+  ok(g.submitProposal({ effects: [{ op: 'walk', actor: npc, place: market }] }));
+  assert.ok(g.state.activities?.[npc]?.due > now(g), '前提：居民在途');
+  const before = [sumOf(g, avatar, COIN), sumOf(g, npc, RATION)];
+  const r = g.act({ act: 'act_offer_accept', targets: { offer: back.out.id } });
+  assert.equal(r.ok, false, '对方在途，实物不能隔空交割');
+  assert.deepEqual([sumOf(g, avatar, COIN), sumOf(g, npc, RATION)], before, '账一文不动');
+  assert.notEqual(offer(g, back.out.id).status, 'filled', '还价没有成交');
+});
+
+test('20 界面可见：玩家视图里看得见居民对自己的还价（交出什么、要什么），看不见居民之间私下的还价', async () => {
+  const { g, avatar, npc, place } = await world('bargain-20-');
+  /** @type {readonly string[]} */
+  let others = [];
+  ok(runTransaction(g.engine, g.state, (tx) => { others = residentsOf(g.engine, g.state, siteOf(g.engine, g.state, place), tx); }));
+  const two = others.find((x) => x !== npc && zoneOf(g, x) === place);
+  assert.ok(two, '前提：此地还有一个居民');
+  grant(g, two, COIN, 5);
+  const bid = rule(g, postOffer, { from: acct(g, avatar, COIN), qty: 1, wantTo: acct(g, avatar, RATION), wantQty: 5 });
+  ok(bid);
+  const back = rule(g, counterOffer, { offer: bid.out.id, from: acct(g, npc, RATION), qty: 5, wantTo: acct(g, npc, COIN), wantQty: 3 });
+  ok(back);
+  // 居民之间的一串：two 挂求购，npc 对 two 还价（定向给 two，与玩家无关）。
+  let twoTo = '';
+  ok(runTransaction(g.engine, g.state, (tx) => { twoTo = openAccount(g.engine, g.state, two, { kind: RATION }, 'purpose_general', tx); }));
+  const twoBid = rule(g, postOffer, { from: acct(g, two, COIN), qty: 1, wantTo: twoTo, wantQty: 1 });
+  ok(twoBid);
+  const shown = g.menu(null).offers ?? [];
+  const mine = shown.find((o) => o.id === back.out.id);
+  assert.ok(mine, '看得见对自己的还价');
+  assert.deepEqual([mine.mine, mine.give.resource, mine.give.qty, mine.want.resource, mine.want.qty], [false, RATION, '5', COIN, '3'], '交出什么、要什么照实给出');
+  assert.equal(shown.some((o) => o.id === twoBid.out.id), true, '居民摆给大家的求购单看得见（公开单）');
+  const privateTalk = rule(g, counterOffer, { offer: twoBid.out.id, from: acct(g, npc, RATION), qty: 1, wantTo: acct(g, npc, COIN), wantQty: 1 });
+  if (privateTalk.ok) assert.equal((g.menu(null).offers ?? []).some((o) => o.id === privateTalk.out.id), false, '居民之间私下的还价看不见');
+});
