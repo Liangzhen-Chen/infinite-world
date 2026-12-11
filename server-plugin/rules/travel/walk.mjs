@@ -3,7 +3,7 @@
 import { KernelError } from '../../kernel/errors.mjs';
 import { dim } from '../../kernel/dimensions.mjs';
 import { stateMemo, WHOLE_STATE } from '../../kernel/memo.mjs';
-import { kindOfEntity } from '../../kernel/storage.mjs';
+import { kindOfEntity, readPath } from '../../kernel/storage.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { awake } from '../body/action-capacity.mjs';
 import { zoneAt } from '../place/zone.mjs';
@@ -28,15 +28,19 @@ function computeWalk(engine, state, subject, place) {
   return Math.max(1, localWalk(engine, state, { subject, place }));
 }
 
-/** walk 的写者（见文件头）。 @param {WalkEngine} engine @param {object} state @param {{actor: string, place: string}} effect */
+/**
+ * walk 的写者（见文件头）。启程准入与到期结算分开（同 item/craft.mjs 按 activities_due 判）：启程时走完整的 walkMinutes 校验（走得通、背得动）并定下耗时；
+ * 到期落位时路已经走完，只核人还清醒、目的地仍是地点，不因途中负重上限下降或换季封路把走完的路作废。
+ * @param {WalkEngine} engine @param {object} state @param {{actor: string, place: string}} effect */
 export function walkWriter(engine, state, effect) {
   const actor = String(effect.actor);
   const place = String(effect.place);
   if (!engine.bake.placeTree.parentOf.has(place)) throw new KernelError('E-DIM-REF-MISSING', {}, `walk.place ${JSON.stringify(place)}: not a ${engine.bake.placeTree.kind} row`);
   const up = awake(engine, state, actor);
   if (!up.ok) throw new KernelError('E-ACT-CAPACITY', {}, `${actor} is not awake (${up.reason})`);
+  const settling = readPath(state, engine.P.activities_due(actor)) !== undefined;
   return {
-    advanceMinutes: walkMinutes(engine, state, actor, place),
+    advanceMinutes: settling ? 0 : walkMinutes(engine, state, actor, place),
     write: (/** @type {unknown} */ tx) => placeSubject(engine, state, actor, { place }, null, null, tx),
   };
 }

@@ -439,6 +439,7 @@ const NOT_WALKABLE = Object.freeze(['E-ACT-PRECONDITION', 'E-ACT-WRITER-NOT-READ
 /**
  * 菜单列不列这处目的地（李白 12-03 第二轮裁定 Q7）：本聚落（或无主地）的地点照旧交步行读法判；别的聚落只列步行路网与本聚落驻地直连的邻近聚落的驻地与公共交易点。
  * 只管菜单列什么，走不走得动仍由步行读法与写者判。
+ * 邻镇的公共交易点（postOf）不进开局的群体先验（commonOf 只带邻镇驻地）：走到邻镇亲眼见了才认得（social/observer.mjs#seeTown），认得之后这里才列得出（菜单先按 sightOf 收）。
  * 阶段性简化 H：act_walk 菜单只列本聚落地点与一跳邻聚落驻地、市集；原因：多跳长途行程规划（宿营、补给、分段中断、地图点选）未建（前置依赖；底层 walk 原语已支持多跳）；退场里程碑：多跳旅途规划与地图导航界面落地后拆除一跳限制，改按主观已知地图自由选点。
  * @param {string} actor @param {string} place @returns {boolean}
  */
