@@ -11,6 +11,7 @@ import { runTransaction, settleActivity, startActivity } from '../../server-plug
 import { bodyView } from '../../server-plugin/rules/body/body.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { lotSpot, openAccount, post, takePairOfMaterial } from '../../server-plugin/rules/economy/ledger.mjs';
+import { decide } from '../../server-plugin/rules/act/mind.mjs';
 import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
 import { drawHere, drawnAt } from '../../server-plugin/rules/place/resource-field.mjs';
 import { onWaterAt } from '../../server-plugin/rules/place/heightfield.mjs';
@@ -513,4 +514,48 @@ test('14. 半路落位逐步细扫（同聚落每一处、每条线切成二十�
     }
   }
   assert.ok(landings > 0, '前提：扫到了半路的落点');
+});
+
+test('15. 到家放下锅罐与玩家存放同一个耗时原语：拿主意那一刻货不动，工夫花完才挪；放到一半失去清醒就此打断、货还在身上；醒来重放，到期落在家里', async () => {
+  const { g, who } = await open('c1-home-tidy-');
+  const { engine } = g;
+  const home = placeOf(engine, g.state, who);
+  const vessels = () => accountsOf(engine, g.state, who).filter((x) => x.balance > 0 && Object(g.state.activities?.[who]?.effects ?? []).some((e) => e.account === x.account));
+  const onBody = () => accountsOf(engine, g.state, who).filter((x) => x.balance > 0 && lotSpot(engine, g.state, x.account) === null).map((x) => `${x.account}:${x.balance}`).sort();
+  const atHome = () => accountsOf(engine, g.state, who).filter((x) => x.balance > 0 && lotSpot(engine, g.state, x.account) !== null && zoneAt(engine, g.state, lotSpot(engine, g.state, x.account)) === home).reduce((n, x) => n + x.balance, 0);
+  const before = onBody();
+  decide(engine, g.state, who, now(g));
+  const effects = g.state.activities?.[who]?.effects ?? [];
+  assert.ok(effects.length > 1 && effects.at(-1).op === 'time' && effects.slice(0, -1).every((e) => e.op === 'stow' && e.actor === who && e.direction === PUT),
+    `前提：开局在自己住处、随身带着锅罐的人先放下（一条条 stow 加工夫）：${JSON.stringify(effects)}`);
+  const { minutes } = Object(ruleValue(engine.docData, 'social', 'stow'));
+  const planned = g.state.activities[who].due - now(g);
+  assert.equal(planned, Number(minutes) * (effects.length - 1), '工夫 = 每件的存放分钟 × 件数（与玩家存放同一条规则值）');
+  assert.deepEqual(onBody(), before, '拿主意那一刻货一件没动');
+  const putting = vessels().map((x) => x.account);
+  const qty = vessels().reduce((n, x) => n + x.balance, 0);
+  assert.ok(qty > 0);
+  const lying = atHome();
+  // 放到一半失去清醒：这件事就此打断，货还在身上。
+  const cut = tx(g, (t) => addStatus(engine, g.state, who, ASLEEP, ASLEEP, t, now(g)));
+  ok(cut);
+  assert.deepEqual(cut.ended, [{ actor: who, code: 'E-ACT-CAPACITY', facts: { cause: ASLEEP, elapsed: 0, planned } }]);
+  assert.equal(g.state.activities?.[who], undefined);
+  assert.deepEqual(onBody(), before, '被打断，货还在身上');
+  decide(engine, g.state, who, now(g));
+  assert.equal(g.state.activities?.[who], undefined, '不清醒的人不拿主意，也不会趁机把货挪了');
+  assert.deepEqual(onBody(), before);
+  // 醒来重放：到期那一分钟才落在家里。
+  ok(tx(g, (t) => removeStatus(engine, g.state, who, ASLEEP, t)));
+  decide(engine, g.state, who, now(g));
+  const due = g.state.activities?.[who]?.due;
+  assert.equal(due, now(g) + planned, '重新放，工夫照旧');
+  if (planned > 1) {
+    ok(g.advance(planned - 1));
+    assert.deepEqual(onBody(), before, '差一分钟没到，货还在身上');
+    ok(g.advance(1));
+  } else ok(g.advance(planned));
+  assert.deepEqual(onBody().filter((x) => putting.some((account) => x.startsWith(`${account}:`))), [], '放下的几件不在身上了');
+  assert.equal(atHome(), lying + qty, '一件不少地落在家里');
+  assert.deepEqual(conservationCheck(engine, g.state), []);
 });

@@ -47,6 +47,12 @@ export function pickDirection(engine) {
   return String(Object.keys(entries).sort().find((k) => Object(vocabEntry(engine, 'stow_direction', k)).handler === 'pick'));
 }
 
+/** 放下的方向条目代号（stow_direction 里 handler 为 put 的那条）。 @param {WorkEngine} engine @returns {string} */
+export function putDirection(engine) {
+  const entries = Object(Object(Object(Object(engine.vocab).families).stow_direction).entries);
+  return String(Object.keys(entries).sort().find((k) => Object(vocabEntry(engine, 'stow_direction', k)).handler === 'put'));
+}
+
 /**
  * 同在一处的家里人这会儿正伸手去拿的货（当面看得见）：账户 → 他们合起来要拿几件。挑拿起目标时按剩下的算（一堆粮各舀各的，单件的锅罐让给先伸手的）；拿不拿得到仍由 stow 核。只在有放着的候选时调。
  * 阶段性简化（总纲 1.3.3）：只看同户成员，因为放着的货目前只有同户能互拿（reach.mjs#mayTakeFrom）；退场条件：开放非同户的公共拾取时改查「同处人物索引」，不退回扫全部活动表。

@@ -1,5 +1,5 @@
 // 收口二：唯一资源入账与合堆（ledger.mjs#lotFor；李白 12-11 裁定）。不变量二：同持有人、同种、同用途、同落点（随身，或同一地点）的散货恒为一批。
-// 真实开局、真实写者，不 mock、不改世界数据；玩家一侧只经正式原语提案与菜单动作，居民一侧经他们自己用的规则入口（应单 acceptOffer、到家安顿 putAway）。
+// 真实开局、真实写者，不 mock、不改世界数据；玩家一侧只经正式原语提案与菜单动作，居民一侧经他们自己用的规则入口（应单 acceptOffer）与同一个 stow 原语（到家安顿交给家户用它的 to 参数）。
 // 手算前提（数据行）：一件水 1 g；一件木头 2 kg，拾柴 0.5 kg/分钟（4 分钟恰 1 件）；一次取用带 maxQty 即恰取这么多件。
 // 每条配一个故意改坏核心规则的补丁（随 PR 交云机核对），改坏后对应用例必须变红。
 import test, { after } from 'node:test';
@@ -18,7 +18,6 @@ import { householdOf } from '../../server-plugin/rules/economy/surplus.mjs';
 import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
 import { orgIdsOf, ORG_KIND } from '../../server-plugin/rules/polity/govern.mjs';
 import { drawnAt } from '../../server-plugin/rules/place/resource-field.mjs';
-import { putAway } from '../../server-plugin/rules/place/stow.mjs';
 import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
 import { openWorld, rowsOf } from '../support/alive1-world.mjs';
 import { accountsOf, postStockTake, stockTakeAvailable } from '../support/ledger-num.mjs';
@@ -223,7 +222,7 @@ test('6. 归户：居民两次把随身的粮交给家户放在家里，家里�
   const spot = lotSpot(g.engine, g.state, heap.account);
   for (const qty of [300, 500]) {
     const account = grant(g, who, OATS, qty);
-    tx(g, (t) => putAway(g.engine, g.state, { actor: who, account, qty: BigInt(qty), owner: house })(t));
+    ok(g.submitProposal({ effects: [{ op: 'stow', actor: who, account, qty, direction: PUT, to: house }] }));
   }
   assert.deepEqual(lots(g, house, OATS), [{ account: heap.account, balance: heap.balance + 800, placed: true }], '两趟都并进家里原来那堆');
   assert.deepEqual(lotSpot(g.engine, g.state, heap.account), spot);
@@ -477,7 +476,7 @@ test('14. 挂单之后货少了再被应单：两条腿同一处预核——挂�
   const two = bid(2, 1);
   const lying = () => lots(g, buyer, COIN).filter((a) => a.placed).map((a) => a.account);
   const elsewhere = lying();
-  tx(g, (t) => putAway(g.engine, g.state, { actor: buyer, account: till, qty: 2n, owner: buyer })(t));
+  ok(g.submitProposal({ effects: [{ op: 'stow', actor: buyer, account: till, qty: 2, direction: PUT }] }));
   const [floor] = lying().filter((a) => !elsewhere.includes(a));
   assert.deepEqual([carriedSum(g, buyer, COIN), lots(g, buyer, COIN).find((a) => a.account === floor)?.balance], [1, 2], '前提：挂单方随身 1 枚、脚下 2 枚');
   refusedFor(accept(two), 'why_already_put_down');

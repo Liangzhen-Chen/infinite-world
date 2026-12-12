@@ -6,7 +6,6 @@ import assert from 'node:assert/strict';
 import { runTransaction, startActivity } from '../../server-plugin/kernel/transaction.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { decide } from '../../server-plugin/rules/act/mind.mjs';
-import { putAway } from '../../server-plugin/rules/place/stow.mjs';
 import { lotSpot, openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { householdOf, marketOf } from '../../server-plugin/rules/economy/surplus.mjs';
@@ -64,6 +63,14 @@ const lots = (g, holder, resource) => accountsOf(g.engine, g.state, holder).filt
 const onBody = (g, holder, resource) => lots(g, holder, resource).filter((a) => lotSpot(g.engine, g.state, a.account) === null).reduce((n, a) => n + a.balance, 0);
 const downAt = (g, holder, resource, place) => lots(g, holder, resource).filter((a) => lotSpot(g.engine, g.state, a.account) !== null && zoneAt(g.engine, g.state, lotSpot(g.engine, g.state, a.account)) === place).reduce((n, a) => n + a.balance, 0);
 const doing = (g, who) => (g.state.activities?.[who]?.effects ?? []).map((e) => e.op);
+/** 正在放东西：一条条 stow（与玩家放下同一个原语），末尾是放这几件的工夫。 */
+const tidying = (g, who) => { const ops = doing(g, who); return ops.length > 1 && ops.at(-1) === 'time' && ops.slice(0, -1).every((op) => op === 'stow'); };
+/** 把手上这件事做到到期那一分钟。 */
+const finish = (g, who) => {
+  const due = g.state.activities?.[who]?.due;
+  assert.ok(due > now(g), `前提：${who} 手上有一件没到期的事`);
+  assert.equal(g.advance(due - now(g)).ok, true);
+};
 const severity = (g, who, status, value) => tx(g, (t) => {
   if (g.state.statuses?.[who]?.[status] === undefined) addStatus(g.engine, g.state, who, status, status, t, now(g));
   setSeverity(g.engine, g.state, who, status, BigInt(Math.round(value * 1e8)), t);
@@ -76,12 +83,15 @@ test('没事可做的人到家把锅罐连水放下、交给家户；水不再�
   const kg = loadOf(g.engine, g.state, who).carriedKg.value;
   const before = conservationCheck(g.engine, g.state);
   decide(g.engine, g.state, who, now(g));
+  assert.equal(tidying(g, who), true, `放东西占一会儿工夫，放完再想：${doing(g, who)}`);
+  assert.deepEqual([onBody(g, who, POT), onBody(g, who, JAR), onBody(g, who, WATER)], [pots, jars, 6000], '工夫没花完，货还在身上（与玩家放下一样先花工夫）');
+  assert.equal(loadOf(g.engine, g.state, who).carriedKg.value, kg, '还背着');
+  finish(g, who);
   assert.deepEqual([onBody(g, who, POT), onBody(g, who, JAR), onBody(g, who, WATER)], [0, 0, 0], '身上不留锅罐和水');
   assert.deepEqual([downAt(g, house, POT, home), downAt(g, house, JAR, home), downAt(g, house, WATER, home)], [pots, jars, 6000], '同一事务归家户、落在家里');
   const gone = kg - loadOf(g.engine, g.state, who).carriedKg.value;
   assert.ok(Math.abs(gone - 1.5 * pots - 0.6 * jars - 6) < 1e-6, `${gone}`);
   assert.deepEqual(conservationCheck(g.engine, g.state), before);
-  assert.deepEqual(doing(g, who), ['time'], '放东西占一会儿工夫，放完再想');
   assert.ok(atHand(g.engine, g.state, who).some((a) => a.includes(`/${WATER}/`) && a.startsWith(`${house}/`)), '在家照常喝得着');
   const stows = () => g.logBook.entries.filter((e) => e.verb === 'verb_stow').length;
   assert.equal(g.advance(10).ok, true);
@@ -107,7 +117,10 @@ test('定下去睡的人在家先放下锅罐，照常入睡', async () => {
   const home = placeOf(g.engine, g.state, who);
   severity(g, who, 'status_sleepy', 1);
   decide(g.engine, g.state, who, now(g));
-  assert.deepEqual(doing(g, who), ['sleep']);
+  assert.equal(tidying(g, who), true, `先放下（要花工夫），还没睡：${doing(g, who)}`);
+  assert.deepEqual([onBody(g, who, POT), onBody(g, who, JAR)], [pots, jars], '工夫没花完，货还在身上');
+  finish(g, who);
+  assert.deepEqual(doing(g, who), ['sleep'], '放完再拿主意，去睡');
   assert.deepEqual([onBody(g, who, POT), onBody(g, who, JAR), downAt(g, house, POT, home), downAt(g, house, JAR, home)], [0, 0, pots, jars]);
 });
 
@@ -117,6 +130,8 @@ test('没有家户的人（化身）放在自己名下的住处地面上', async
   const home = placeOf(g.engine, g.state, who);
   give(g, who, WATER, 1500);
   decide(g.engine, g.state, who, now(g));
+  assert.equal(tidying(g, who), true, `${doing(g, who)}`);
+  finish(g, who);
   assert.deepEqual([downAt(g, who, POT, home), downAt(g, who, JAR, home), downAt(g, who, WATER, home), onBody(g, who, WATER)], [1, 2, 1500, 0]);
 });
 
@@ -174,9 +189,12 @@ const mateOf = (g, who) => householdOf(g.engine, g.state, who).members.find((m) 
 test('同屋的人正伸手拿的那件让开：缺水的人不跟着去抢家里盛水的锅', async () => {
   const { g, who, house } = await boot('home-stow-reached-', (w, r) => mateOf(w, r) !== undefined);
   give(g, who, WATER, 1000);
-  // 经生产的安顿写法把锅罐连水交给家户（不过时间）。
+  // 经居民到家安顿用的同一个 stow 原语把锅罐连水交给家户（to 参数；这里不带工夫，不过时间）。
   for (const resource of [POT, JAR]) {
-    for (const a of lots(g, who, resource)) tx(g, (t) => putAway(g.engine, g.state, { actor: who, account: a.account, qty: BigInt(a.balance), owner: house })(t));
+    for (const a of lots(g, who, resource)) {
+      const r = g.submitProposal({ effects: [{ op: 'stow', actor: who, account: a.account, qty: a.balance, direction: 'stowdir_put', to: house }] });
+      assert.equal(r.ok, true, JSON.stringify(r));
+    }
   }
   const pot = lots(g, house, POT).find((a) => lotSpot(g.engine, g.state, a.account) !== null).account;
   assert.equal(downAt(g, house, WATER, placeOf(g.engine, g.state, who)), 1000, '前提：水在家户的锅里');
@@ -205,7 +223,7 @@ test('背着锅罐和水挑不动余粮的人：放下以后接着就拿起粮�
   tx(g, (t) => witness(g.engine, g.state, who, String(market), ASPECT.market, { bids: { [OATS]: '1' }, asks: {} }, now(g), VIA.saw, false, t));
   assert.equal(unslowedPieces(g.engine, g.state, who, 0.001, 1), 0, `前提：背着这些一件粮也挑不动（${loadOf(g.engine, g.state, who).carriedKg.value} / ${loadOf(g.engine, g.state, who).loadCapacityKg.value}）`);
   decide(g.engine, g.state, who, now(g));
-  assert.deepEqual(doing(g, who), ['time'], '先放下');
+  assert.equal(tidying(g, who), true, `先放下：${doing(g, who)}`);
   assert.equal(g.advance(5).ok, true);
   assert.ok(onBody(g, who, OATS) > 0, '放完就拿起了粮');
 });
