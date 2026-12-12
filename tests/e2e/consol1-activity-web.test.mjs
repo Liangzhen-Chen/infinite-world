@@ -10,13 +10,14 @@ import { readFileSync } from 'node:fs';
 import { chromium } from 'playwright-core';
 import { startHost, view } from '../support/wire-host.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
+import { dimOrNull } from '../../server-plugin/kernel/dimensions.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { runTransaction, startActivity } from '../../server-plugin/kernel/transaction.mjs';
 import { awake } from '../../server-plugin/rules/body/action-capacity.mjs';
 import { bodyView } from '../../server-plugin/rules/body/body.mjs';
-import { postStockTake, stockTakeRule } from '../../server-plugin/rules/economy/ledger.mjs';
+import { postStockTake, stockTakeRule, takePairOfMaterial } from '../../server-plugin/rules/economy/ledger.mjs';
 import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
-import { drawnAt, gatherHere, heapAvailable, sourceHere } from '../../server-plugin/rules/place/resource-field.mjs';
+import { drawnAt, gatherHere, heapAvailable } from '../../server-plugin/rules/place/resource-field.mjs';
 import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
 import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
 import { setSeverity, severityOf } from '../../server-plugin/rules/status/status.mjs';
@@ -115,8 +116,11 @@ test('少取：网页上取一堆散料，取到一半被同处的居民先取�
   assert.ok(first !== null && first.qty >= 1, '前提：那位居民背得动至少一件');
   // 把这堆减到只剩「居民要取的 + 1」件（账本唯一取用入口，记到另一位居民名下）：居民取完只剩 1 件。
   const keep = first.qty + 1;
-  const source = sourceHere(engine, g.state, who, place, stock);
-  const r = runTransaction(engine, g.state, (tx) => postStockTake(engine, g.state, { unit: source.unit, stockResource: source.stockResource, product: source.product, qty: Number(source.available) - keep, holder: keeper, reason: stockTakeRule(engine).reason }, tx));
+  // 这堆料所在的存量单元：取用设施读它接着的那个单元（place 表 accessStock），脚下的地面就是单元本身。
+  const access = dimOrNull(engine, g.state, 'place', place, 'accessStock')?.value;
+  const pair = takePairOfMaterial(engine, stock);
+  const whole = Number(heapAvailable(engine, g.state, place, d));
+  const r = runTransaction(engine, g.state, (tx) => postStockTake(engine, g.state, { unit: typeof access === 'string' ? access : place, stockResource: pair.stockResource, product: pair.product, qty: whole - keep, holder: keeper, reason: stockTakeRule(engine).reason }, tx));
   ok(r);
   assert.equal(heapAvailable(engine, g.state, place, d), BigInt(keep));
   const mine = gatherHere(engine, g.state, who, place, d, keep);
