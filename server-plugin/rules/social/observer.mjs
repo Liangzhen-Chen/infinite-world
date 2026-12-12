@@ -17,7 +17,7 @@ import { clockMinute } from '../../kernel/scheduler.mjs';
 import { ASPECT, VIA, keyedAspect, mayKnow, quietMarket, recall, recallAll, recallEvery, witness } from './knowing.mjs';
 import { registerAwayHandler, registerPlacedHandler } from '../lifecycle/terminate.mjs';
 import { needsGrant } from '../place/zone.mjs';
-import { drawPointsAt, drawnAt, heapAvailable } from '../place/resource-field.mjs';
+import { drawPointsAt, drawnAt, drawsFromHere, heapAvailable } from '../place/resource-field.mjs';
 import { liveIndex, makerPresent } from '../economy/offers.mjs';
 import { FAM, accountInputs, accountsOf, balance, isMedium, isSpendable, lotSpot, parseAccount, physicalItemOf, readQty, vocabEntry } from '../economy/ledger.mjs';
 import { tradeWindow, whereOf } from '../economy/trade.mjs';
@@ -368,8 +368,9 @@ const COMMON_KNOWLEDGE_MEMO = 'rules/social/observer.mjs#commonKnowledge';
  * @param {ObserverEngine} engine @param {object} state @param {string} who @param {string} place @param {string} stock @param {number} at @returns {boolean}
  */
 export function believedEmpty(engine, state, who, place, stock, at) {
-  // 就在眼前的取用点照现看（当下可观测：perceive 眼前的取用点余量，与 observe 记下的同一个数；在不在眼前按唯一判法 hereDrawn）。
-  if (hereDrawn(engine, state, who).includes(place)) {
+  // 就在眼前的取用点照现看（当下可观测：perceive 眼前的取用点余量，与 observe 记下的同一个数；在不在眼前按唯一判法，resource-field.mjs#drawsFromHere）。
+  const spot = spotOf(engine, state, who);
+  if (spot !== null && drawsFromHere(engine, state, spot, place)) {
     const s = perceive(engine, state, who, at)?.sources.find((x) => x.place === place && x.stock === stock);
     return s !== undefined && s.qty < 1n;
   }

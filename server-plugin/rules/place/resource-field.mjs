@@ -189,6 +189,15 @@ export function drawPointsAt(engine, state, spot) {
 const POINTS_MEMO = 'rules/place/resource-field.mjs#drawPointsAt';
 
 /**
+ * place 是不是站在 spot 的人的此处取用点之一（drawPointsAt 的成员判定，同一处判）。此处取用点都在 spot 的地点链上：不在链上的一步排除，不必取整张表
+ * （居民一回拿主意里要对很多别处的点问这一句，social/observer.mjs#believedEmpty）。
+ * @param {StockEngine} engine @param {object} state @param {string} spot @param {string} place @returns {boolean}
+ */
+export function drawsFromHere(engine, state, spot, place) {
+  return (place === spot || engine.bake.placeTree.ancestorsOf(spot).includes(place)) && drawPointsAt(engine, state, spot).includes(place);
+}
+
+/**
  * 这批货是不是在 where：null 即随身（没有落点），地点即落点在那一处。
  * @param {StockEngine} engine @param {object} state @param {string} account @param {string | null} where @returns {boolean}
  */
@@ -463,7 +472,7 @@ function planTake(engine, state, effect) {
  */
 function standsAt(engine, state, actor, place) {
   const here = zoneAt(engine, state, dim(engine, state, kindOfEntity(engine, state, actor), actor, POS).value);
-  return here !== null && drawPointsAt(engine, state, here).includes(place);
+  return here !== null && drawsFromHere(engine, state, here, place);
 }
 
 /**
