@@ -1,0 +1,197 @@
+// 收口一界面闭环端到端：真宿主（express + init，零 mock）加真浏览器，玩家只在网页上点选。
+// 前提由引擎的真实入口造（同 play1-trade-web 的做法）：居民的活动经 startActivity 开始（居民拿主意走的同一入口），料堆经账本唯一取用入口减少，亏空经状态写者定到致死线前。
+// 两件事：
+//   ① 少取——玩家在网页上取一堆散料，取到一半被同处的居民先取走大半：页面先说用时，再画出「实得」与「原本要」的显示名与数。
+//   ② 打断——玩家在网页上动身走路，路上跨过亏空的整拍渴死：页面显示做不了的提示、原因的显示名、已过分钟与原定分钟，时间停在死的那一分钟。
+// 地点、存量、取法都从世界数据与当时的菜单读，不写死；页面不露代号、没有未译节点、控制台零报错。
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { chromium } from 'playwright-core';
+import { startHost, view } from '../support/wire-host.mjs';
+import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
+import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
+import { runTransaction, startActivity } from '../../server-plugin/kernel/transaction.mjs';
+import { awake } from '../../server-plugin/rules/body/action-capacity.mjs';
+import { bodyView } from '../../server-plugin/rules/body/body.mjs';
+import { postStockTake, stockTakeRule } from '../../server-plugin/rules/economy/ledger.mjs';
+import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
+import { drawnAt, gatherHere, heapAvailable, sourceHere } from '../../server-plugin/rules/place/resource-field.mjs';
+import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
+import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
+import { setSeverity, severityOf } from '../../server-plugin/rules/status/status.mjs';
+import { walkMinutes } from '../../server-plugin/rules/travel/walk.mjs';
+
+const REPO = new URL('../../', import.meta.url);
+const json = (/** @type {string} */ rel) => JSON.parse(readFileSync(new URL(rel, REPO), 'utf8'));
+const LAYOUT = json('client/layout.json');
+const LABELS = json('world/i18n/labels.zh.json');
+const CLIENT = json('world/display/client-route.json');
+const WAIT_MS = 120000;
+const CODE = /[A-Za-z0-9]+_[A-Za-z0-9_]+|\bE-[A-Z]/g;
+
+// 口渴的亏空行（同 tests/kernel/alive1-perf 的手算前提：按日需水量把它定到致死线前）。
+const THIRST = 'status_thirsty';
+
+const ok = (/** @type {any} */ r) => assert.equal(r.ok, true, JSON.stringify(r, (_k, v) => (typeof v === 'bigint' ? String(v) : v)));
+
+/**
+ * 起宿主、选来历（真实的开局动作）、开浏览器。load() 按此刻的世界重新打开页面（引擎那头造完前提之后调，画面才不是过期的）；
+ * submit(act) 点那张卡的提交钮，等回复与重画，返回回包。
+ * @param {{after: (fn: () => Promise<void>) => void}} t @param {string} tag
+ */
+async function opened(t, tag) {
+  const root = testTempRoot(tag);
+  const { base, world: g, close } = await startHost({ saveRoot: root });
+  /** @type {import('playwright-core').Browser | null} */
+  let browser = null;
+  t.after(async () => { if (browser) await browser.close(); await close(); removeTempRoot(root); });
+  const pick = g.menu(null).affordances.find((/** @type {any} */ x) => Object.hasOwn(x.slots, 'lodge'));
+  assert.ok(pick.slots.lodge.some((/** @type {unknown} */ _, /** @type {number} */ i) => g.act({ act: pick.act, slots: { species: 0, origin: 0, place: 0, lodge: i } }).ok), '有一个落脚处被接受');
+  const who = String(g.menu(null).self.subject);
+  browser = await chromium.launch({ channel: process.env.IF_BROWSER_CHANNEL || 'chrome' });
+  const page = await browser.newPage();
+  page.setDefaultTimeout(WAIT_MS);
+  /** @type {string[]} */
+  const errors = [];
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('requestfailed', (r) => errors.push(r.url()));
+  const menuUrl = `${base}/menu`;
+  const logBlock = LAYOUT.blocks.find((/** @type {any} */ b) => b.kind === 'log').block;
+  const formOf = (/** @type {string} */ act) => page.locator(`form[data-code="${act}"]`);
+  const load = async () => {
+    await page.goto(`${base}/${CLIENT.mount}/`);
+    await page.locator('form').first().waitFor();
+  };
+  const submit = async (/** @type {string} */ act) => {
+    const rows = page.locator(`[data-code="${logBlock}"] li`);
+    const before = await rows.count();
+    const replied = page.waitForResponse((r) => r.url() === menuUrl && r.request().postDataJSON().payload === 'act');
+    await formOf(act).locator('button[type="submit"]').click();
+    const res = await replied;
+    await rows.nth(before).waitFor();
+    await page.waitForFunction(() => document.body.dataset.state !== 'waiting');
+    return res.json();
+  };
+  const V = async () => { const r = (await view(base)).json; assert.equal(r.result, 'ok'); return r; };
+  /** 页面收尾：不露代号、没有未译节点、控制台零报错。 */
+  const clean = async () => {
+    assert.deepEqual((await page.locator('body').textContent() ?? '').match(CODE) ?? [], [], '页面文字里不应有代号');
+    assert.equal(await page.locator('.untranslated').count(), 0, '不应有未译的节点');
+    assert.deepEqual(errors, []);
+  };
+  return { g, who, page, formOf, load, submit, V, clean, feedback: page.locator('.feedback') };
+}
+
+/** 反馈区里某个事实的那一格：显示名节点的文字，与紧跟着的数。 @param {import('playwright-core').Locator} feedback @param {string} key layout.facts 的键 */
+async function factShown(feedback, key) {
+  const token = LAYOUT.facts[key];
+  assert.equal(typeof LABELS[token]?.label, 'string', `${key} 应有显示名`);
+  return {
+    label: await feedback.locator(`[data-code="${token}"]`).textContent(),
+    value: await feedback.locator(`span:has(> [data-code="${token}"]) > [data-value]`).getAttribute('data-value'),
+    want: LABELS[token].label,
+  };
+}
+
+test('少取：网页上取一堆散料，取到一半被同处的居民先取走大半——页面先说用时，再画出实得与原本要的显示名与数', async (t) => {
+  const h = await opened(t, 'c1-web-short-');
+  const { g, who, page } = h;
+  const { engine } = g;
+  const here = String(placeOf(engine, g.state, who));
+  // 眼前一堆不用容器的散料（此处投影给的取用点里按世界数据挑），够多。
+  const heap = g.menu(null).scene.sources
+    .map((/** @type {any} */ s) => ({ place: String(s.place), stock: String(s.stock), d: drawnAt(engine, g.state, s.place).find((x) => x.stock === s.stock) }))
+    .find((/** @type {any} */ x) => x.d !== undefined && x.d.matter.needsContainer === false && heapAvailable(engine, g.state, x.place, x.d) > 6n);
+  assert.ok(heap !== undefined, '前提：眼前有一堆散着的东西');
+  const { place, stock, d } = heap;
+  // 两位闲着的居民：一位请到玩家这一处来一起取，一位只管收下多出来的料。
+  const idle = Object.keys(g.state.minds).sort().filter((r) => g.state.activities?.[r] === undefined && awake(engine, g.state, r).ok);
+  const [other, keeper] = idle;
+  assert.ok(keeper !== undefined, '前提：有两位闲着的居民');
+  ok(g.submitProposal({ effects: [{ op: 'move', subject: other, to: here }] }));
+  const first = gatherHere(engine, g.state, other, place, d, 5);
+  assert.ok(first !== null && first.qty >= 1, '前提：那位居民背得动至少一件');
+  // 把这堆减到只剩「居民要取的 + 1」件（账本唯一取用入口，记到另一位居民名下）：居民取完只剩 1 件。
+  const keep = first.qty + 1;
+  const source = sourceHere(engine, g.state, who, place, stock);
+  const r = runTransaction(engine, g.state, (tx) => postStockTake(engine, g.state, { unit: source.unit, stockResource: source.stockResource, product: source.product, qty: Number(source.available) - keep, holder: keeper, reason: stockTakeRule(engine).reason }, tx));
+  ok(r);
+  assert.equal(heapAvailable(engine, g.state, place, d), BigInt(keep));
+  const mine = gatherHere(engine, g.state, who, place, d, keep);
+  assert.ok(mine !== null && mine.qty >= 2, `前提：玩家背得动两件以上（${mine?.qty}）`);
+  const theirs = gatherHere(engine, g.state, other, place, d, first.qty);
+  assert.equal(theirs?.qty, first.qty, '前提：居民这一趟取的件数没变');
+  ok(startActivity(engine, g.state, { effects: [theirs.effect] }, other));
+  // 网页：玩家在同一堆上取，投入的分钟比那位居民长（居民先取完），也够取完自己背得动的。
+  await h.load();
+  const v = await h.V();
+  const card = v.menu.find((/** @type {any} */ a) => Object.hasOwn(a.slots, 'point') && Object.hasOwn(a.slots, 'method'));
+  assert.ok(card !== undefined, '菜单里有取用那张卡');
+  const pickOption = (/** @type {string} */ slot, /** @type {string} */ id) => h.formOf(card.act).locator(`select[data-code="${slot}"]`).selectOption(String(card.slots[slot].indexOf(id)));
+  await pickOption('point', place);
+  await pickOption('stock', stock);
+  await pickOption('method', String(mine.effect.method));
+  const [numName] = Object.keys(card.numbers);
+  const minutes = theirs.minutes + mine.minutes;
+  assert.ok(minutes <= card.numbers[numName].max, '前提：投入的分钟不超过这张卡的上限');
+  await h.formOf(card.act).locator('input').fill(String(minutes));
+  const reply = await h.submit(card.act);
+  assert.equal(reply.result, 'ok', JSON.stringify(reply));
+  assert.deepEqual(reply.facts, { qty: 1, asked: mine.qty }, '居民先取走了，只剩一件：实得 1 件，原本要的是背得动的件数');
+  // 页面：先说用时，再说实得与原本要。
+  assert.equal(await h.feedback.getAttribute('data-result'), 'ok');
+  assert.equal(await h.feedback.locator('[data-value]').first().getAttribute('data-value'), String(reply.advancedMinutes), '反馈区先显示用时');
+  for (const key of ['qty', 'asked']) {
+    const shown = await factShown(h.feedback, key);
+    assert.equal(shown.label, shown.want, `${key} 的显示名画出来了`);
+    assert.equal(shown.value, String(reply.facts[key]), `${key} 的数画出来了`);
+  }
+  assert.notEqual((await factShown(h.feedback, 'qty')).value, (await factShown(h.feedback, 'asked')).value, '少取：两个数不一样');
+  await page.waitForFunction(() => document.body.dataset.state === '');
+  await h.clean();
+});
+
+test('打断：网页上动身走路，路上跨过整拍渴死——页面显示做不了的提示、原因、已过分钟与原定分钟，时间停在那一分钟', async (t) => {
+  const h = await opened(t, 'c1-web-cut-');
+  const { g, who, page } = h;
+  const { engine } = g;
+  const now = () => clockMinute(engine, g.state);
+  const tick = Number(ruleValue(engine.docData, 'health', 'tickMinutes'));
+  // 同 tests/kernel/consol1-activity-lifecycle 用例 1：走到下下个整拍前 25 分钟，按日需水量手算把口渴定到 10.5 分钟后到致死线；再等 23 分钟，离整拍还有 2 分钟。
+  // 亏空只在整拍与本人吃喝睡时结算，所以此刻人还在，跨过整拍的那一分钟才死。
+  ok(g.advance((Math.floor(now() / tick) + 2) * tick - 25 - now()));
+  const thirst = THIRST;
+  assert.ok(severityOf(engine, g.state, who, thirst) > 0n, '前提：身上有口渴');
+  const perMinute = g.views.metabolismOf(who).water.base / (bodyView(engine, g.state, who).massKg.value * 0.2) / 1440;
+  ok(runTransaction(engine, g.state, (tx) => setSeverity(engine, g.state, who, thirst, BigInt(Math.round((1 - perMinute * ((now() % tick) + 10.5)) * 1e8)), tx)));
+  ok(g.advance(23));
+  assert.equal(g.state.terminated?.[who], undefined, '前提：整拍之前人还在');
+  // 同聚落里走得最久的一处。
+  const org = governorOf(engine, g.state, String(placeOf(engine, g.state, who)))?.org;
+  const minutesTo = (/** @type {string} */ p) => { try { return walkMinutes(engine, g.state, who, p); } catch { return 0; } };
+  const v0 = await h.V();
+  const walk = v0.menu.find((/** @type {any} */ a) => Object.keys(a.slots).length === 1 && Object.hasOwn(a.slots, 'place') && Object.keys(a.numbers).length === 0);
+  assert.ok(walk !== undefined, '菜单里有走路那张卡');
+  const far = walk.slots.place.filter((/** @type {string} */ p) => governorOf(engine, g.state, p)?.org === org).map((/** @type {string} */ p) => ({ place: p, planned: minutesTo(p) })).sort((/** @type {any} */ a, /** @type {any} */ b) => b.planned - a.planned)[0];
+  assert.ok(far !== undefined && far.planned >= 3, `前提：同聚落里有一处要走 3 分钟以上（最远 ${far?.planned}）`);
+  const start = now();
+  await h.load();
+  await h.formOf(walk.act).locator('select[data-code="place"]').selectOption(String(walk.slots.place.indexOf(far.place)));
+  const reply = await h.submit(walk.act);
+  assert.deepEqual([reply.result, reply.code], ['rejected', 'E-ACT-CAPACITY'], JSON.stringify(reply));
+  assert.deepEqual(reply.facts, { cause: String(ruleValue(engine.docData, 'death', 'terminalStatus')), elapsed: 2, planned: far.planned });
+  assert.equal(now(), start + 2, '时间停在死的那一分钟');
+  // 页面：做不了的提示、原因的显示名、已过分钟与原定分钟。
+  assert.equal(await h.feedback.getAttribute('data-result'), 'rejected');
+  assert.equal(await h.feedback.locator(`[data-code="${reply.code}"]`).textContent(), LABELS[reply.code].hint, '做不了的提示');
+  assert.equal(await h.feedback.locator(`[data-code="${reply.facts.cause}"]`).textContent(), LABELS[reply.facts.cause].label, '原因的显示名');
+  for (const key of ['elapsed', 'planned']) {
+    const shown = await factShown(h.feedback, key);
+    assert.equal(shown.label, shown.want, `${key} 的显示名画出来了`);
+    assert.equal(shown.value, String(reply.facts[key]), `${key} 的数画出来了`);
+  }
+  await page.waitForFunction(() => document.body.dataset.state === '');
+  await h.clean();
+});
