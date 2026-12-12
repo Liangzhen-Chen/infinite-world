@@ -115,6 +115,9 @@ test('5. 分段等价：一次推一天与零碎分段推进，权威状态逐�
 
 test('6. 玩家打水也是到期落账；存读档复演逐字节一致', async () => {
   const { g, root, avatar } = await boot('act-save-', 0);
+  // 取用必须到场（李白 12-11 收口三裁定 a）：先用真实的步行原语走到井边。
+  const walked = g.submitProposal({ effects: [{ op: 'walk', actor: avatar, place: WELL }] });
+  assert.equal(walked.ok, true, JSON.stringify(walked));
   const m = g.menu(null).affordances.find((x) => x.act === 'act_take_stock');
   const r = g.act({ act: m.act, slots: { point: m.slots.point.indexOf(WELL), stock: m.slots.stock.indexOf('mat_water'), method: 0 }, numbers: { minutes: 5 } });
   assert.equal(r.ok, true, JSON.stringify(r));

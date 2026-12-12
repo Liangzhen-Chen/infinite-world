@@ -195,8 +195,8 @@ function knownAtLodge0(raw, g) {
 }
 /** 化身此刻看得见、记得的地点：知道的（按代号排）加此刻所在地点链（菜单可见集与候选只列这些）。 */
 const seenAtLodge0 = (raw, g) => [...new Set([...knownAtLodge0(raw, g), ...hereAtLodge0(raw).chain])];
-/** 取用点候选：同一聚落（或人就在那里）的带取用设施的点，加上人此刻所在链上有散装固体的存量单元；别的聚落的井走不了一趟打水，不列；不知道的不列。 */
-const drawablePlaces = (raw, g) => [...new Set([...accessPlaces(raw).filter((p) => hereChain(g).includes(p) || (hereChain(g).length > 0 && sameTown(hereChain(g)[0], p))), ...heldGround(raw).map((h) => h.unit).filter((u) => hereChain(g).includes(u))])].filter((p) => seenAtLodge0(raw, g).includes(p)).sort();
+/** 取用点候选（取用必须到场，李白 12-11 收口三裁定 a）：人此刻就在其中的带取用设施的点，加上人此刻站在其中、有散装固体的存量单元；不在跟前的井（本聚落的也一样）不列；不知道的不列。 */
+const drawablePlaces = (raw, g) => [...new Set([...accessPlaces(raw).filter((p) => hereChain(g).includes(p)), ...heldGround(raw).map((h) => h.unit).filter((u) => hereChain(g).includes(u))])].filter((p) => seenAtLodge0(raw, g).includes(p)).sort();
 /** 就地吃喝的取用点候选：带取用设施、且人就在那里的点（写者不替人走路）。 */
 const stockHerePlaces = (raw, g) => accessPlaces(raw).filter((p) => hereChain(g).includes(p)).sort();
 /** 菜单能列的取用方法：harvest-methods 行的 stockKinds 里有某个化身知道的取用点（places）接着的存量种类。 */
@@ -595,7 +595,7 @@ test('12 缺种族槽或下标越界：E-ACT-SLOT，state 不变', async () => {
   }
 });
 
-test('13 取用点只列够得着的：别的聚落的井不进 act_take_stock，就地吃喝只列人就在那里的点（12-06 盲审 Q1-2；菜单判据对齐 planTake / ingest.stock）', async () => {
+test('13 取用点只列人在跟前的：别的聚落的井不进 act_take_stock，本聚落的井走到跟前才列，就地吃喝只列人就在那里的点（12-06 盲审 Q1-2；12-11 收口三：取用必须到场；菜单判据对齐 planTake / ingest.stock）', async () => {
   const raw = rawWorld();
   const { spawn } = rowsOf(raw);
   const g = await init(express.Router(), { saveRoot: testTempRoot('s3a-reach-') });
@@ -608,11 +608,20 @@ test('13 取用点只列够得着的：别的聚落的井不进 act_take_stock�
   const foreign = accessPlaces(raw).filter((p) => !chain.includes(p) && !sameTown(chain[0], p));
   const own = accessPlaces(raw).filter((p) => chain.includes(p) || sameTown(chain[0], p));
   assert.ok(foreign.length > 0 && own.length > 0, '前提：世界里既有本聚落的取用点，也有别的聚落的');
-  const take = g.menu(null).affordances.find((x) => x.act === 'act_take_stock');
-  assert.ok(take, '本聚落有取用点，取用动作在菜单里');
   const pointOf = (act) => g.menu(null).affordances.find((x) => x.act === act)?.slots.point ?? [];
+  const facilityPoints = () => pointOf('act_take_stock').filter((p) => accessPlaces(raw).includes(p)).sort();
   assert.deepEqual(foreign.filter((p) => pointOf('act_take_stock').includes(p)), [], '别的聚落的井不得出现在取用候选里');
   assert.deepEqual(foreign.filter((p) => pointOf('act_ingest_stock').includes(p)), [], '别的聚落的井不得出现在就地吃喝候选里');
   assert.deepEqual(pointOf('act_ingest_stock').filter((p) => !chain.includes(p)), [], '就地吃喝的取用点都是人就在那里的');
-  assert.deepEqual(pointOf('act_take_stock').filter((p) => accessPlaces(raw).includes(p)).sort(), own.sort(), '带设施的取用点恰是本聚落的');
+  // 取用必须到场（李白 12-11 收口三裁定 a）：带设施的取用点只列人此刻就在其中的；本聚落的也要走到跟前才列。
+  assert.deepEqual(facilityPoints(), own.filter((p) => chain.includes(p)).sort(), '带设施的取用点恰是人此刻就在其中的');
+  const well = own.find((p) => !chain.includes(p));
+  assert.ok(well, '前提：本聚落有一处人还没走到的取用点');
+  const walked = g.submitProposal({ effects: [{ op: 'walk', actor: g.menu(null).self.subject, place: well }] });
+  assert.equal(walked.ok, true, JSON.stringify(walked));
+  const take = g.menu(null).affordances.find((x) => x.act === 'act_take_stock');
+  assert.ok(take, '走到本聚落的取用点跟前，取用动作在菜单里');
+  assert.ok(facilityPoints().includes(well), '走到跟前才列出这一处');
+  assert.deepEqual(facilityPoints(), own.filter((p) => hereChain(g).includes(p)).sort(), '带设施的取用点恰是人此刻就在其中的（本聚落别的井没走到不列）');
+  assert.deepEqual(foreign.filter((p) => pointOf('act_take_stock').includes(p)), [], '走到本聚落的取用点后，别的聚落的井仍不列');
 });

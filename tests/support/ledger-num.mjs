@@ -23,8 +23,6 @@ export const lotCostBasis = (...args) => { const r = ledger.lotCostBasis(...args
 /** @param {Parameters<typeof ledger.postStockTake>} args */
 export const postStockTake = (...args) => { const r = ledger.postStockTake(...args); return { ...r, qty: n(r.qty), whole: n(r.whole), remainder: n(r.remainder) }; };
 export const tradeRecords = (engine, state) => trade.tradeRecords(engine, state).map((r) => ({ ...r, legs: r.legs.map(leg) }));
-/** @param {Parameters<typeof offers.offersFacing>} args */
-export const offersFacing = (...args) => offers.offersFacing(...args).map(offer);
 /** @param {Parameters<typeof offers.offerOrNull>} args */
 export const offerOrNull = (...args) => offer(offers.offerOrNull(...args));
 /** @param {Parameters<typeof offers.openBook>} args */

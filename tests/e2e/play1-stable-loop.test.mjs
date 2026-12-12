@@ -24,6 +24,7 @@ const NEED_STATUSES = Object.values(VOCAB).flatMap((fam) => Object.values(fam.en
 const WAIT_MS = 120000;
 
 /** @param {any[]} xs */
+const WELL = 'bld_well_bs';
 const resourcesOf = (xs) => xs.map((a) => `${a.resource}:${a.purpose}:${a.balance}`).sort();
 /** code 槽各取第一个候选的 id。 @param {any} entry */
 const firstTargets = (entry) => Object.fromEntries(Object.entries(entry.slots).map(([k, c]) => [k, /** @type {string[]} */ (c)[0]]));
@@ -87,7 +88,21 @@ test('PLAY1 稳定线端到端：基础生存循环全程走 actionId + targets 
   assert.equal(v.now.minute, before.now.minute + minutes);
   assert.ok(needSum(v) > needSum(before), '过了几个钟头，身体的需要应变大');
 
-  // 4 取水：code 槽最多的那条（取用点 × 存量 × 方法）；取用点逐个试，够不着的被拒并说明为什么，够得着的取到，随身多了东西。
+  // 4 取水：取用必须到场（李白 12-11 收口三裁定 a）。人还在落脚处时，眼前看得到脚下这片地的柴、土还剩多少（脚下所属的存量单元，站在屋里就够得着；李白 12-12 裁定），
+  //   看不到远处的水井；先走到井边（移动那条），到了眼前才多出井水的余量、取用卡才列出这口井。
+  const walkOf = (/** @type {any} */ vv) => vv.menu.find((/** @type {any} */ m) => Object.keys(m.slots).length === 1 && Object.keys(m.numbers).length === 0);
+  const underfoot = v.scene.sources;
+  assert.ok(underfoot.length > 0, '人还在落脚处：眼前有脚下这片地的柴、土余量');
+  for (const s of underfoot) {
+    assert.ok(s.place !== WELL && s.place !== home && v.here.chain.includes(s.place), `取用点是脚下所属的那片地，不是远处的井：${s.place}`);
+    assert.ok(BigInt(s.qty) > 0n, `余量看得见：${s.stock} ${s.qty}`);
+  }
+  assert.equal((await A(v, walkOf(v), { [Object.keys(walkOf(v).slots)[0]]: WELL })).result, 'ok');
+  v = await V();
+  assert.equal(v.here.place, WELL);
+  assert.ok(v.scene.sources.some((/** @type {any} */ s) => s.place === WELL && BigInt(s.qty) > 0n), '到了井边：眼前多出井水的余量');
+  assert.deepEqual(v.scene.sources.filter((/** @type {any} */ s) => s.place !== WELL).map((/** @type {any} */ s) => [s.place, s.stock, s.product]), underfoot.map((/** @type {any} */ s) => [s.place, s.stock, s.product]), '井就在这片地上：脚下的柴、土照旧看得见');
+  //   取用卡：code 槽最多的那条（取用点 × 存量 × 方法）；取用点逐个试，够不着的被拒并说明为什么，够得着的取到，随身多了东西。
   const take = [...v.menu].sort((a, b) => Object.keys(b.slots).length - Object.keys(a.slots).length)[0];
   const [pointSlot] = Object.keys(take.slots).filter((k) => take.slots[k].length > 1);
   const carriedBefore = v.self.carried;

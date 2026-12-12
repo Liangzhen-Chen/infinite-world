@@ -42,7 +42,7 @@ function checkedFacing(engine, f, what) {
 
 /**
  * 个体按地点落位的默认种子键（卷十七 :298 五段：世界种子、travel、个体 id、事务时刻、抽取点）。placeSubject 落格用它（时刻缺省为当前事务时刻）。
- * rules/travel/trip.mjs#localTrip 给没有建筑足迹的固定地点取代表格也用这一处：个体段传地点 id、时刻传 0，同一地点的代表格不随人和时刻变（李白 11-30 裁定）。
+ * rules/travel/trip.mjs#localWalk 给没有建筑足迹的固定地点取代表格也用这一处：个体段传地点 id、时刻传 0，同一地点的代表格不随人和时刻变（李白 11-30 裁定）。
  * @param {PositionEngine} engine @param {object} state @param {string} subjectId @param {number} [minute] @returns {string}
  */
 export function landSeedKey(engine, state, subjectId, minute = clockMinute(engine, state)) {

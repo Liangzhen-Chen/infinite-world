@@ -69,10 +69,11 @@ test('同户两人各有一份余粮：一人挂着卖单未成交，另一人�
     for (const h of [house, ...members]) {
       for (const acc of accountsOf(g.engine, g.state, h).filter((y) => y.resource === OATS && y.balance > 0)) post(g.engine, g.state, { legs: [{ account: acc.account, delta: -acc.balance }, { sink: 'sink_loss', resource: OATS, qty: acc.balance }], reason: 'verb_take' }, tx);
     }
-    // 全户只剩 total 件：两人随身各 q 件，其余记在家户名下。
+    // 全户只剩 total 件：两人随身各 q 件，其余记在家户名下、放在家里（家户的货都带落点：归户、安顿、开局发放都是放在住处的一格；眼前看得见的才算数，收口三）。
     for (const [h, n] of [[a, q], [b, q], [house, total - 2 * q]]) {
       const account = openAccount(g.engine, g.state, h, { kind: OATS }, 'purpose_general', tx);
       post(g.engine, g.state, { legs: [{ source: 'src_genesis', resource: OATS, qty: n }, { account, delta: n }], reason: 'verb_grant' }, tx);
+      if (h === house && n > 0) post(g.engine, g.state, { legs: [{ account, delta: -n }, { account, delta: n, lot: { splitFrom: account.slice(account.lastIndexOf('/') + 1), spot: dim(g.engine, g.state, 'person', a, 'pos').value } }], reason: 'verb_stow' }, tx);
     }
   }));
   assert.ok(total >= 2 * q, `前提：两人随身的粮不超过全户存量（${total} / ${q}）`);
@@ -108,10 +109,11 @@ test('通用撮合原语不看卖方家里够不够吃：只核持有余额与�
     for (const h of [house, ...members]) {
       for (const acc of accountsOf(g.engine, g.state, h).filter((y) => y.resource === OATS && y.balance > 0)) post(g.engine, g.state, { legs: [{ account: acc.account, delta: -acc.balance }, { sink: 'sink_loss', resource: OATS, qty: acc.balance }], reason: 'verb_take' }, tx);
     }
-    // 全户只剩 total 件：两人随身各 q 件，其余记在家户名下。
+    // 全户只剩 total 件：两人随身各 q 件，其余记在家户名下、放在家里（家户的货都带落点：归户、安顿、开局发放都是放在住处的一格；眼前看得见的才算数，收口三）。
     for (const [h, n] of [[a, q], [b, q], [house, total - 2 * q]]) {
       const account = openAccount(g.engine, g.state, h, { kind: OATS }, 'purpose_general', tx);
       post(g.engine, g.state, { legs: [{ source: 'src_genesis', resource: OATS, qty: n }, { account, delta: n }], reason: 'verb_grant' }, tx);
+      if (h === house && n > 0) post(g.engine, g.state, { legs: [{ account, delta: -n }, { account, delta: n, lot: { splitFrom: account.slice(account.lastIndexOf('/') + 1), spot: dim(g.engine, g.state, 'person', a, 'pos').value } }], reason: 'verb_stow' }, tx);
     }
   }));
   assert.ok(total >= 2 * q, `前提：两人随身的粮不超过全户存量（${total} / ${q}）`);

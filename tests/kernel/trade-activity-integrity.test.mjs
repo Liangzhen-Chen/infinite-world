@@ -14,7 +14,7 @@ import { householdOf, marketOf } from '../../server-plugin/rules/economy/surplus
 import { putAway } from '../../server-plugin/rules/place/stow.mjs';
 import { atHand } from '../../server-plugin/rules/place/reach.mjs';
 import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
-import { sourceHere, takeWriter, vesselHoldsDrawn } from '../../server-plugin/rules/place/resource-field.mjs';
+import { sourceHere, vesselHoldsDrawn } from '../../server-plugin/rules/place/resource-field.mjs';
 import { holdersOf } from '../../server-plugin/rules/social/holdings.mjs';
 import { controlledEntities } from '../../server-plugin/rules/social/control.mjs';
 import { addStatus, setSeverity } from '../../server-plugin/rules/status/status.mjs';
@@ -193,27 +193,50 @@ test('6. 打水途中井水少了：到期按剩下的取到，不整笔作废',
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
 });
 
-test('7. 出门时限只在开工时查：路上背重了、往返变长，这一趟照样做成；开工时就超时限的照拒', async () => {
+test('7. 时限与耗时只在开工时定：取用的投入超过时限开工即拒、恰好等于就开工并取到水；走路的耗时开工时算定，路上背重了（按此刻算要走更久）到期照样走到', async () => {
   const { g, residents } = await openWorld(root('trade-trip-'));
   const away = (r) => { try { return walkMinutes(g.engine, g.state, r, WELL); } catch { return 0; } };
   const town = governorOf(g.engine, g.state, WELL).org;
-  const who = residents.filter((r) => g.state.activities?.[r] === undefined && townOf(g, r) === town).sort((x, y) => away(y) - away(x))[0];
-  give(g, who, POT, 1);
-  const limit = takeWriter(g.engine, g.state, drawOf(who)).advanceMinutes;
-  assert.ok(limit > 5, '前提：要走一段往返');
-  const early = startActivity(g.engine, g.state, { actor: who, effects: [drawOf(who, { maxMinutes: limit - 1 })] }, who);
+  const free = residents.filter((r) => g.state.activities?.[r] === undefined && townOf(g, r) === town).sort((x, y) => away(y) - away(x));
+  assert.ok(free.length >= 2, '前提：本聚落有两位手上没事的居民');
+  const [walker, drawer] = [free[0], free.at(-1)];
+  // (一) 走路：耗时在开工那一刻按当时的负重算定（取用必须到场，不再替人算往返；李白 12-11 收口三裁定 a）。
+  const planned = walkMinutes(g.engine, g.state, walker, WELL);
+  assert.ok(planned > 1, '前提：离井有一段路');
+  const t0 = now(g);
+  ok(startActivity(g.engine, g.state, { actor: walker, effects: [{ op: 'walk', actor: walker, place: WELL }] }, walker));
+  assert.equal(due(g, walker) - t0, planned, '到期时刻 = 开工时算定的步行分钟');
+  // (二) 纯劳作的时限：另一位居民已在井边，取用时间 = 投入的 5 分钟；时限少一分钟开工即拒，恰好等于就开工。
+  move(g, drawer, WELL);
+  give(g, drawer, POT, 1);
+  const early = startActivity(g.engine, g.state, { actor: drawer, effects: [drawOf(drawer, { maxMinutes: 4 })] }, drawer);
   refusedFor(early, 'why_outing_too_long');
-  ok(startActivity(g.engine, g.state, { actor: who, effects: [drawOf(who, { maxMinutes: limit })] }, who));
+  ok(startActivity(g.engine, g.state, { actor: drawer, effects: [drawOf(drawer, { maxMinutes: 5 })] }, drawer));
+  assert.equal(due(g, drawer) - t0, 5, '取用时间 = 投入的分钟（不含走路）');
+  // 路上背重了：按此刻的负重再算，这段路要走更久（或根本走不动）。
   const massKg = Number(dim(g.engine, g.state, 'item', 'item_oats', 'massKg').value);
-  give(g, who, OATS, unslowedPieces(g.engine, g.state, who, massKg, 1000000) + Math.round(10 / massKg));
-  assert.ok(takeWriter(g.engine, g.state, drawOf(who)).advanceMinutes > limit, '前提：背重了，往返超过开工时的时限');
+  give(g, walker, OATS, unslowedPieces(g.engine, g.state, walker, massKg, 1000000) + Math.round(20 / massKg));
+  const slower = (() => { try { return walkMinutes(g.engine, g.state, walker, WELL); } catch { return Infinity; } })();
+  assert.ok(slower > planned, `前提：背重了，按此刻算要走 ${slower} 分钟，超过开工时算定的 ${planned}`);
   const mark = g.logBook.entries.length;
-  finish(g, who);
-  assert.deepEqual(failures(g, who), []);
-  // 人在自己住处的会随手把打来的水放下交给家户，所以核取水这笔账本事件，不核身上还剩多少。
-  const drawn = g.logBook.entries.slice(mark).filter((e) => e.verb === 'verb_take').flatMap((e) => e.payload.legs)
-    .filter((l) => l.account?.startsWith(`${who}/`) && l.account.includes(`/${WATER}/`)).reduce((n, l) => n + Number(l.delta), 0);
-  assert.ok(drawn > 0, '水照样打到了');
+  const dueOf = { [walker]: due(g, walker), [drawer]: due(g, drawer) };
+  const settled = {
+    [walker]: () => {
+      assert.equal(now(g) - t0, planned, '照开工时算定的分钟到期');
+      assert.equal(placeOf(g.engine, g.state, walker), WELL, '路照样走到了');
+    },
+    [drawer]: () => {
+      // 人在自己住处的会随手把打来的水放下交给家户，所以核取水这笔账本事件，不核身上还剩多少。
+      const drawn = g.logBook.entries.slice(mark).filter((e) => e.verb === 'verb_take').flatMap((e) => e.payload.legs)
+        .filter((l) => l.account?.startsWith(`${drawer}/`) && l.account.includes(`/${WATER}/`)).reduce((n, l) => n + Number(l.delta), 0);
+      assert.ok(drawn > 0, '水照样打到了');
+    },
+  };
+  for (const id of [walker, drawer].sort((x, y) => dueOf[x] - dueOf[y])) {
+    if (dueOf[id] > now(g)) ok(g.advance(dueOf[id] - now(g)));
+    assert.deepEqual(failures(g, id), []);
+    settled[id]();
+  }
 });
 
 test('8. 做工途中原料换了批次：到期按手上实有的账户取料，照样做成', async () => {
