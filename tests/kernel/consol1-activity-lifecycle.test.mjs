@@ -32,7 +32,6 @@ const open = (tag) => openWorld(root(tag));
 const KITCHEN = 'bld_lq_kitchen';
 const OATS = 'res_oats';
 const FLOUR = 'res_oat_flour';
-const WATER = 'res_water';
 const POUND = 'recipe_pound_oat_meal';
 const PER_BATCH = 2000;
 const THIRST = 'status_thirsty';
@@ -239,19 +238,25 @@ test('7. 手上的事没做完再做别的：被拒「正忙」，不花时间�
   assert.equal(JSON.stringify(g.state), before, '状态与时钟都没动');
 });
 
-test('8. 打水到一半水被别人取走一部分：到期按实有的取，交回实取与原定件数；不留活动记录', async () => {
-  const { g, who, residents } = await open('c1-take-short-');
+/**
+ * 用真实的步行原语走到一处取用设施跟前：走得到的取用设施里，头一处随身容器装得下两件以上的（按世界数据挑，不写地名物名）。
+ * 返回 {point 取用点, d 取得出的那种存量, take 把容器装满的取用原语与件数}。
+ */
+function atDrawPoint(g, who) {
   const { engine } = g;
-  // 走得到的取用设施里，头一处随身容器装得下两件以上的（按世界数据挑，不写地名物名）。
   const places = (g.menu(null).affordances.find((a) => a.act === 'act_walk')?.slots.place ?? []).filter((p) => dimOrNull(engine, g.state, 'place', p, 'accessStock') !== null);
-  let found = null;
   for (const point of places) {
     ok(g.submitProposal({ effects: [{ op: 'walk', actor: who, place: point }] }));
     const hit = drawnAt(engine, g.state, point).map((d) => ({ d, take: drawHere(engine, g.state, who, point, d) })).find((x) => x.take !== null && x.take.qty >= 2);
-    if (hit !== undefined) { found = { point, ...hit }; break; }
+    if (hit !== undefined) return { point, ...hit };
   }
-  assert.ok(found !== null, '前提：走得到一处取用设施，随身容器装得下两件以上');
-  const { point, d, take } = found;
+  return assert.fail('前提：走得到一处取用设施，随身容器装得下两件以上');
+}
+
+test('8. 打水到一半水被别人取走一部分：到期按实有的取，交回实取与原定件数；不留活动记录', async () => {
+  const { g, who, residents } = await open('c1-take-short-');
+  const { engine } = g;
+  const { point, d, take } = atDrawPoint(g, who);
   const pair = takePairOfMaterial(engine, d.stock);
   const source = { unit: String(dim(engine, g.state, 'place', point, 'accessStock').value), stockResource: pair.stockResource, product: pair.product };
   const had = sumOf(g, who, pair.product);
@@ -288,32 +293,32 @@ test('9. 经真宿主路由做工：成功回包按 wire-v1 带上结算事实�
 test('10. 喝到一半水少了：到期按剩下的喝，结算事实交回实际喝下与原本要的件数；玩家一口气喝完的成功回包同样带上（PR #144 移交的少喝少吃界面回传）', async () => {
   const { g, who } = await open('c1-sip-');
   const { engine } = g;
-  /** 经账本给一批水（取水来源），返回账户串。 */
-  const giveWater = (qty) => {
-    let account = '';
-    ok(tx(g, (t) => {
-      account = openAccount(engine, g.state, who, { kind: WATER }, 'purpose_general', t);
-      post(engine, g.state, { legs: [{ source: 'src_take', resource: WATER, qty }, { account, delta: qty }], reason: 'verb_take' }, t);
-    }));
-    return account;
-  };
-  const lose = (account, qty) => ok(tx(g, (t) => post(engine, g.state, { legs: [{ account, delta: -qty }, { sink: 'sink_loss', resource: WATER, qty }], reason: 'verb_take' }, t)));
-  // 前提：名下别无存水（有就记入损耗去处），喝到的只能是下面给的这一批。
-  for (const a of lots(g, who, WATER)) lose(a.account, a.balance);
-  const water = giveWater(10);
-  const started = startActivity(engine, g.state, { effects: [{ op: 'ingest', actor: who, account: water, qty: 10 }] }, who);
+  const { d, take } = atDrawPoint(g, who);
+  const drink = takePairOfMaterial(engine, d.stock).product;
+  /** 用真实的取用原语打 qty 件（取用点上的东西经账本的取用入口到手，守恒有据）。 */
+  const fetch = (qty) => ok(g.submitProposal({ effects: [{ ...take.effect, maxQty: qty }] }));
+  const lose = (account, qty) => ok(tx(g, (t) => post(engine, g.state, { legs: [{ account, delta: -qty }, { sink: 'sink_loss', resource: drink, qty }], reason: 'verb_take' }, t)));
+  // 前提：名下别无这种东西（有就记入损耗去处），喝到的只能是下面打来的。
+  for (const a of lots(g, who, drink)) lose(a.account, a.balance);
+  fetch(10);
+  const asked = sumOf(g, who, drink);
+  const named = lots(g, who, drink).find((a) => a.balance >= 4);
+  assert.ok(asked >= 5 && named !== undefined, `前提：打到了 5 件以上（${asked}），其中一批不少于 4 件`);
+  const started = startActivity(engine, g.state, { effects: [{ op: 'ingest', actor: who, account: named.account, qty: asked }] }, who);
   ok(started);
-  assert.ok(started.minutes > 0, '前提：喝水要花时间');
-  lose(water, 4);
+  assert.ok(started.minutes > 0, '前提：喝要花时间');
+  lose(named.account, 4);
   const out = settleNow(g, who);
   ok(out);
-  assert.deepEqual(out.facts, { qty: 6, asked: 10 }, '要喝 10 件、中途少了 4 件：喝下 6 件，并说明原本要 10 件');
-  assert.equal(sumOf(g, who, WATER), 0);
+  assert.deepEqual(out.facts, { qty: asked - 4, asked }, '中途少了 4 件：喝下剩下的，并说明原本要几件');
+  assert.equal(sumOf(g, who, drink), 0);
   assert.equal(g.state.activities?.[who], undefined);
   // 玩家真实入口一口气喝完：成功回包带上同一份事实。
-  const more = giveWater(3);
-  const r = g.submitProposal({ effects: [{ op: 'ingest', actor: who, account: more, qty: 3 }] });
+  fetch(3);
+  const again = sumOf(g, who, drink);
+  assert.ok(again > 0, '前提：又打到了');
+  const r = g.submitProposal({ effects: [{ op: 'ingest', actor: who, account: lots(g, who, drink)[0].account, qty: again }] });
   ok(r);
-  assert.deepEqual(r.facts, { qty: 3, asked: 3 });
+  assert.deepEqual(r.facts, { qty: again, asked: again });
   assert.deepEqual(conservationCheck(engine, g.state), []);
 });
