@@ -17,10 +17,11 @@ import { endowOrgs } from '../../server-plugin/rules/economy/org-endow.mjs';
 import { householdOf } from '../../server-plugin/rules/economy/surplus.mjs';
 import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
 import { orgIdsOf, ORG_KIND } from '../../server-plugin/rules/polity/govern.mjs';
+import { drawnAt } from '../../server-plugin/rules/place/resource-field.mjs';
 import { putAway } from '../../server-plugin/rules/place/stow.mjs';
 import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
 import { openWorld, rowsOf } from '../support/alive1-world.mjs';
-import { accountsOf } from '../support/ledger-num.mjs';
+import { accountsOf, postStockTake, stockTakeAvailable } from '../support/ledger-num.mjs';
 import { splitLots } from '../support/lot-invariant.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 
@@ -269,6 +270,8 @@ const beginDrink = (g, who, account, qty) => startActivity(g.engine, g.state, { 
 const lose = (g, account, n) => tx(g, (t) => post(g.engine, g.state, { legs: [{ account, delta: -n }, { sink: 'sink_loss', resource: WATER, qty: n }], reason: 'verb_take' }, t));
 /** 到期结算里实际喝下的克数（摄入事件记的质量；一件水 1 g）。 */
 const grams = (settled, who) => settled.events.map((e) => Object(e.payload)).filter((p) => p.subject === who && typeof p.massKg === 'number').map((p) => Math.round(p.massKg * 1000));
+/** 到期结算的摄入事件里记的 [实际吃喝的件数, 原请求的件数]。 */
+const sips = (settled, who) => settled.events.map((e) => Object(e.payload)).filter((p) => p.subject === who && typeof p.massKg === 'number').map((p) => [p.qty, p.asked]);
 const refusedFor = (r, reason) => assert.deepEqual([r.ok, r.code, r.facts?.reason], [false, 'E-ACT-PRECONDITION', reason], JSON.stringify(r.facts));
 
 test('9. 喝到一半脚下的水少了：到期按还拿得到的喝——脚下剩 2 件喝到 7 件，脚下全没了喝到身上的 5 件；一件也拿不到才算没喝成，活动照常收尾', async () => {
@@ -283,6 +286,7 @@ test('9. 喝到一半脚下的水少了：到期按还拿得到的喝——脚�
     assert.deepEqual(shape(g, who, WATER), left, `前提：脚下少了 ${gone} 件`);
     const settled = settleActivity(g.engine, g.state, who);
     ok(settled);
+    assert.deepEqual(sips(settled, who), [[drunk, 12]]);
     assert.deepEqual(grams(settled, who), [drunk], `喝到 ${drunk} 件`);
     assert.deepEqual(shape(g, who, WATER), [], '还拿得到的都喝了');
     assert.equal(g.state.activities?.[who]?.due, undefined, '活动收了尾');
@@ -395,4 +399,34 @@ test('12. 开局公库：同一入口在第 0 日再入一次账，钱并进公�
   assert.deepEqual(funded.map(treasury), funded.map((f, i) => [{ account: before[i][0].account, balance: before[i][0].balance + f.n }]), '再入的钱并进原来那一批');
   assert.deepEqual(splitLots(engine, g.state, orgs), []);
   assert.deepEqual(conservationCheck(engine, g.state), []);
+});
+
+test('13. 在井边就地喝到一半井水被打走：到期按井里还剩的喝——剩 7 件喝到 7 件，事件里记着实际 7 件、原要 12 件；一件不剩才算没喝成，带「来源剩得不够」', async () => {
+  // 手算：开喝 12 件（开工时井里远多于 12 件）。到期：井里只剩 7 件，喝 7 件、井见底；井里一件不剩，这一口没喝成（实有 0、所需 12）。
+  for (const left of [7, 0]) {
+    const { g, who, residents } = await open('consol-well-');
+    const { engine } = g;
+    ok(g.submitProposal({ effects: [{ op: 'walk', actor: who, place: WELL }] }));
+    const d = drawnAt(engine, g.state, WELL).find((x) => x.product === WATER);
+    assert.ok(d, '前提：这口井出水');
+    const water = { unit: String(dim(engine, g.state, engine.bake.placeTree.kind, WELL, 'accessStock').value), stockResource: 'res_mat_water', product: WATER };
+    const started = startActivity(engine, g.state, { effects: [{ op: 'ingest.stock', actor: who, place: WELL, stock: d.stock, qty: 12 }] }, who);
+    ok(started);
+    assert.ok(started.minutes > 0, '前提：喝水要花时间');
+    // 中途别人把井水打走，只剩 left 件（账本的唯一取用入口）。
+    const other = residents.find((r) => g.state.terminated?.[r] === undefined);
+    tx(g, (t) => { postStockTake(engine, g.state, { ...water, qty: stockTakeAvailable(engine, g.state, water) - left, holder: other, reason: 'verb_take' }, t); });
+    assert.equal(stockTakeAvailable(engine, g.state, water), left, `前提：井里只剩 ${left} 件`);
+    const settled = Object(settleActivity(engine, g.state, who));
+    if (left > 0) {
+      ok(settled);
+      assert.deepEqual(sips(settled, who), [[left, 12]], '事件里记着实际喝下的件数与原要的件数');
+      assert.deepEqual(grams(settled, who), [left]);
+      assert.equal(stockTakeAvailable(engine, g.state, water), 0, '井里剩的都喝了');
+    } else {
+      assert.deepEqual([settled.ok, settled.code, settled.facts], [false, 'E-ACT-PRECONDITION', { reason: 'why_source_short', have: 0, want: 12 }]);
+    }
+    assert.equal(g.state.activities?.[who]?.due, undefined, '活动收了尾');
+    assert.deepEqual(conservationCheck(engine, g.state), []);
+  }
 });
