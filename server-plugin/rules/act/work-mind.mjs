@@ -28,7 +28,7 @@ import { governorOf, placesOf } from '../polity/govern.mjs';
 import { householdAccounts } from '../place/reach.mjs';
 import { advanceCeiling, drawnAt, gatherHere, heapAvailable } from '../place/resource-field.mjs';
 import { placeOf } from '../place/zone.mjs';
-import { believedDraws, knownPlaces, perceive } from '../social/observer.mjs';
+import { believedDraws, knownPlaces, offersStanding } from '../social/observer.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { dim } from '../../kernel/dimensions.mjs';
 import { resourceOfItem } from '../social/outfit.mjs';
@@ -200,8 +200,8 @@ export function workStep(engine, state, id, job, courses, at) {
     const o = offerOrNull(engine, state, job);
     return o === null ? null : inTime(o, stepFor(engine, state, id, o, courses, at, true));
   }
-  // 眼前的单（此处投影 social/observer.mjs#perceive）：摆在这儿、对本人摆着、不是本人挂的、挂单人在场的。
-  const able = (perceive(engine, state, id, at)?.offers ?? []).filter((x) => x.makerHere && x.offer.maker !== id).map((x) => x.offer)
+  // 眼前作数的单（social/observer.mjs#offersStanding，与应单、看有人要什么同一处判）：对本人摆着、别人摆给大家看的、挂单人在场的。
+  const able = offersStanding(engine, state, id, at)
     .flatMap((o) => inTime(o, stepFor(engine, state, id, o, courses, at, false)) ?? [])
     .map((step) => ({ step, give: step.give, per: BigInt(step.minutes), seq: step.seq }));
   return able.sort(byWorth(engine, state, id, at, able))[0]?.step ?? null;

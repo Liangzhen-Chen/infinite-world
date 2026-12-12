@@ -6,6 +6,7 @@
 //      （群体先验里本来就知道的不另记）。常住者共知的本聚落公共地标与大路是群体先验（commonKnowledge），按住处派生、不逐人存。
 //   ② 给玩家看（sceneView、holdingsKnown、sourcesRecalled 只由 act/catalog.mjs#menuOf 调；要约经 offersKnown 给 economy/offers.mjs#offersInView）：眼前的照现给；别处的只给记得的（上次亲见的数与时刻），不读别处的真值。
 //   ③ 居民拿主意：站着的地方照现看的读口（believedEmpty、priceBeliefs、goodsKnown，以及 economy/surplus.mjs、act/mind.mjs、act/work-mind.mjs 里问「眼前有谁、有什么」的地方）都读 perceive。
+//      眼前的单哪些作数（对本人摆着、别人摆给大家看的、挂单人在场）只在 offersStanding 一处判：记行情、眼前的行情（marketHere）、比价，与 economy/trade-mind.mjs、act/work-mind.mjs 的应单、买单、开谈、接活、看有人要什么同读它（李白 12-12 裁定）。
 // 读口：决策层与视图层只经这里与 knowing.mjs#recall 读主观知情——believedDraws（认为取得到的）、marketBelief（记得的买卖）、knownPlaces（知道的地点）、priceBeliefs（线 7 读口）、goodsKnown（知道的一户存货）。
 // 当下可观测（本人此刻站着的地方）照现读；远处只凭记得的，记得的可能已经过时。不认任何地点、物品、资源代号，不分玩家与居民。
 import { KernelError } from '../../kernel/errors.mjs';
@@ -135,13 +136,37 @@ export function perceive(engine, state, who, at) {
 }
 
 /**
- * 眼前别人挂着、对本人摆着、挂单人在场的买卖（李白 12-11 收口三裁定 c：人不在摊前的单不算行情，与 priceBeliefs 同口径）：bids 别人拿交换媒介求购的货与件数，
- * asks 别人要交换媒介卖出的货与件数。都没有为 null。议价串里当面说的还价（replyTo 非空）是两个人之间的话，不是摆给大家看的买卖（offers.mjs 文件头「还价」）。
- * @param {ObserverEngine} engine @param {string} who @param {readonly OfferSeen[]} offers @returns {{bids: Record<string, string>, asks: Record<string, string>} | null}
+ * 眼前（seen）别人摆给大家看的单，带挂单人在不在场：不含议价串里当面说的还价（replyTo 非空，是两个人之间的话，不是摆着的买卖；offers.mjs 文件头「还价」）、不含本人自己挂的。
+ * 定向给别人的单本人本来就看不见（perceive 已筛）。
+ * @param {Scene | null} seen @param {string} who @returns {readonly OfferSeen[]}
  */
-function marketSeen(engine, who, offers) {
-  const open = offers.filter((x) => x.makerHere && x.offer.replyTo === null && x.offer.maker !== who).map((x) => x.offer);
-  if (open.length === 0) return null;
+const postedByOthers = (seen, who) => (seen?.offers ?? []).filter((x) => x.offer.replyTo === null && x.offer.maker !== who);
+
+/** 摆着的单里作数的：挂单人此刻在场（人不在摊前的单应不了、也不算行情；李白 12-11 收口三裁定 c）。 @param {readonly OfferSeen[]} posted @returns {Offer[]} */
+const tended = (posted) => posted.filter((x) => x.makerHere).map((x) => x.offer);
+
+/**
+ * 眼前作数的单（李白 12-12 裁定）：本人站着的这一处、对本人摆着（公开的与定向给本人的）、别人摆给大家看的、挂单人此刻在场的，按序号；读不到所在即空。
+ * 「眼前有哪些单算数」全书只此一处判：记行情（observe）、眼前的行情（marketHere）、比价（priceBeliefs），与居民应单、买单、开谈、接活、认钱（economy/trade-mind.mjs、act/work-mind.mjs）同读它，不各筛各的；
+ * 给玩家看的是同一份投影（offersKnown），挂单人不在场的照列、另标 makerAway。
+ * 同一分钟、同一人只筛一次（居民一回拿主意里要问好几遍；李白 12-10 性能裁定 (b)，依赖与 priceBeliefs 同一套）：读到的状态只有本人实体（站在哪儿）、要约账簿、
+ * 摆着的每张单的挂单人实体（在不在场，逐个经 also 补记）；任一被写即作废重算——同一分钟里有人挂单、撤单、成交，或挂单人挪了位置，下一次问就是新的。
+ * @param {ObserverEngine} engine @param {object} state @param {string} who @param {number} at @returns {readonly Offer[]}
+ */
+export function offersStanding(engine, state, who, at) {
+  return minuteMemo(engine, state, [STANDING_MEMO, who], at, (also) => {
+    const posted = postedByOthers(perceive(engine, state, who, at), who);
+    for (const maker of new Set(posted.map((x) => x.offer.maker))) also([CREATED, maker]);
+    return Object.freeze(tended(posted));
+  }, [[CREATED, who], [OFFERS]]);
+}
+const STANDING_MEMO = 'rules/social/observer.mjs#offersStanding';
+
+/**
+ * 一批作数的单合成的行情：bids 别人拿交换媒介求购的货与件数，asks 别人要交换媒介卖出的货与件数。
+ * @param {ObserverEngine} engine @param {readonly Offer[]} open @returns {{bids: Map<string, bigint>, asks: Map<string, bigint>}}
+ */
+function marketTally(engine, open) {
   /** @type {Map<string, bigint>} */
   const bids = new Map();
   /** @type {Map<string, bigint>} */
@@ -150,7 +175,25 @@ function marketSeen(engine, who, offers) {
     if (isMedium(engine, o.give.resource)) bids.set(o.want.resource, (bids.get(o.want.resource) ?? 0n) + o.want.qty);
     if (isMedium(engine, o.want.resource)) asks.set(o.give.resource, (asks.get(o.give.resource) ?? 0n) + o.give.qty);
   }
-  const text = (/** @type {Map<string, bigint>} */ m) => Object.fromEntries([...m].sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => [k, String(v)]));
+  return { bids, asks };
+}
+
+/**
+ * 本人此刻眼前的行情（照现看；记下来的那一份见 marketBelief）：眼前作数的单（offersStanding）合成的求购与卖货件数。居民在市集上看有人要什么（economy/trade-mind.mjs#demandAt）读它，
+ * 与 observe 记进知情库 market 面的是同一份。
+ * @param {ObserverEngine} engine @param {object} state @param {string} who @param {number} at @returns {{bids: Map<string, bigint>, asks: Map<string, bigint>}}
+ */
+export const marketHere = (engine, state, who, at) => marketTally(engine, offersStanding(engine, state, who, at));
+
+/**
+ * 眼前的行情记成的知情内容（market 面；与 marketHere 同一份，件数记成串、键按代号排）；眼前一张作数的单都没有为 null。
+ * @param {ObserverEngine} engine @param {string} who @param {Scene} seen @returns {{bids: Record<string, string>, asks: Record<string, string>} | null}
+ */
+function marketSeen(engine, who, seen) {
+  const open = tended(postedByOthers(seen, who));
+  if (open.length === 0) return null;
+  const { bids, asks } = marketTally(engine, open);
+  const text = (/** @type {Map<string, bigint>} */ m) => Object.fromEntries(byCode(m).map(([k, v]) => [k, String(v)]));
   return { bids: text(bids), asks: text(asks) };
 }
 
@@ -219,7 +262,7 @@ export function observe(engine, state, who, at, encounter, tx) {
   if (seen.sources.length > 0) witness(engine, state, who, spot, ASPECT.stock, Object.fromEntries(seen.sources.map((s) => [s.stock, String(s.qty)])), at, VIA.saw, encounter, tx);
   seeTown(engine, state, who, spot, at, encounter, tx);
   noteGoods(engine, state, who, seen, at, encounter, tx);
-  const market = marketSeen(engine, who, seen.offers);
+  const market = marketSeen(engine, who, seen);
   if (market !== null) { witness(engine, state, who, spot, ASPECT.market, market, at, VIA.saw, encounter, tx); return; }
   // 一张都没有了：只有原来记着这处有挂单，才改记一次「没有了」；原来记着的就已经是空的，不刷新、不重温，任它到时忘掉（李白 12-07 裁定 3a）。
   const had = recall(engine, state, who, spot, ASPECT.market, at);
@@ -381,10 +424,10 @@ export function priceBeliefs(engine, state, who, resource, medium, at) {
       if (goods === undefined || money === undefined) return [];
       return [Object.freeze({ seq: Number(v.seq), atMinute: Number(v.atMinute), place: String(v.place), qty: readQty(goods.qty, 'trade'), price: readQty(money.qty, 'trade'), side: goods.giver === who ? 'sold' : 'bought' })];
     }).sort((a, b) => b.atMinute - a.atMinute || b.seq - a.seq);
-    // 眼前的单读此处投影（perceive）：摆给大家的（不含还价）、不是本人挂的、挂单人在场的。
-    const posted = (perceive(engine, state, who, at)?.offers ?? []).filter((x) => x.offer.replyTo === null && x.offer.maker !== who);
+    // 眼前作数的单（与 offersStanding 同一处判）：别人摆给大家的、挂单人在场的；摆着的每张单的挂单人（在不在场都算）补记依赖。
+    const posted = postedByOthers(perceive(engine, state, who, at), who);
     for (const maker of new Set(posted.map((x) => x.offer.maker))) also([CREATED, maker]);
-    const here = posted.filter((x) => x.makerHere).map((x) => x.offer);
+    const here = tended(posted);
     const asks = here.filter((o) => o.give.resource === resource && o.want.resource === medium)
       .map((o) => ({ offer: o.id, place: String(o.place), qty: o.give.qty, price: o.want.qty, expiresAtMinute: o.expiresAtMinute, seq: o.seq }))
       .sort((a, b) => unitCmp(a, b) || a.seq - b.seq);

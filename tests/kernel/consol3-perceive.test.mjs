@@ -11,8 +11,13 @@ import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
 import { lotSpot, openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
-import { postOffer } from '../../server-plugin/rules/economy/offers.mjs';
-import { householdOf } from '../../server-plugin/rules/economy/surplus.mjs';
+import { cancelOffer, postOffer } from '../../server-plugin/rules/economy/offers.mjs';
+import { householdOf, marketOf } from '../../server-plugin/rules/economy/surplus.mjs';
+import { demandAt } from '../../server-plugin/rules/economy/trade-mind.mjs';
+import { decide } from '../../server-plugin/rules/act/mind.mjs';
+import { ordersSeen } from '../../server-plugin/rules/act/work-mind.mjs';
+import { needCourses } from '../../server-plugin/rules/status/need.mjs';
+import { ASPECT, recall } from '../../server-plugin/rules/social/knowing.mjs';
 import { placeOf, zoneAt } from '../../server-plugin/rules/place/zone.mjs';
 import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
 import { marketBelief, observe, perceive } from '../../server-plugin/rules/social/observer.mjs';
@@ -85,6 +90,35 @@ const putDown = (g, who, skip = []) => {
     if (r.ok === true) return a.resource;
   }
   throw new Error('前提：本人随身应有放得下的东西');
+};
+/** who 当场拿一枚铜钱求购 qty 只陶罐（真实的挂单入口 postOffer）；to 给了就只向那一个人求购（定向单），不给就是摆给大家的。返回挂出的单。 */
+const bidJars = (g, who, coin, qty, to = null) => {
+  let offer;
+  ok(runTransaction(g.engine, g.state, (tx) => {
+    const wantTo = openAccount(g.engine, g.state, who, { kind: JAR }, 'purpose_general', tx);
+    offer = postOffer(g.engine, g.state, { from: coin, qty: 1, wantTo, wantQty: qty, counterparty: to, expiresAtMinute: now(g) + 1000 }, tx);
+  }));
+  return offer;
+};
+/** 居民 id 站在 market 上看见有人求购几只陶罐（居民看市集的生产读口 trade-mind.mjs#demandAt）。 */
+const jarsWanted = (g, id, market) => {
+  const seen = demandAt(g.engine, g.state, id, market, now(g));
+  assert.notEqual(seen, null, `前提：${id} 站在市集上`);
+  return seen.get(JAR) ?? 0n;
+};
+/** 居民 id 看过市集之后记着有人要几只陶罐（备货的输入，生产读口 work-mind.mjs#ordersSeen；原来什么都不记着）；没记即 undefined。 */
+const jarsNoted = (g, id, market) => ordersSeen(g.engine, g.state, id, market, now(g), needCourses(g.engine, g.state, id, now(g)), {})[JAR];
+/** 此处投影里 id 眼前摆着的单：[代号, 挂单人在不在场]。 */
+const offersBefore = (g, id) => perceive(g.engine, g.state, id, now(g)).offers.map((x) => [x.offer.id, x.makerHere]);
+/** 手上没事的居民里的一位陶匠与两位别的居民（都挪到 market 上）。 */
+const marketCast = (g, residents, market) => {
+  const idle = residents.filter((r) => g.state.activities?.[r] === undefined);
+  const crafty = (/** @type {string} */ r) => g.state.skills?.[r]?.skill_craft_pottery !== undefined;
+  const potter = idle.find(crafty);
+  const [buyer, friend] = idle.filter((r) => !crafty(r));
+  assert.ok(potter !== undefined && buyer !== undefined && friend !== undefined, '前提：有一位手上没事的陶匠和两位手上没事的别的居民');
+  for (const id of [buyer, friend, potter]) move(g, id, market);
+  return { potter, buyer, friend };
 };
 /** 本聚落驻地大路直通的邻近聚落驻地。 */
 const neighbourSeat = (g, from) => {
@@ -380,6 +414,106 @@ test('7. 眼前的设施与集日：站在井边看得出这是水井；集日�
     const open = held && minuteOfDay >= openMinute && minuteOfDay < closeMinute;
     const nextDay = held && minuteOfDay < openMinute ? day : (Math.floor(day / periodDays) + 1) * periodDays;
     assert.deepEqual(v.scene.marketDay, { open, opensIn: open ? null : nextDay * 1440 + openMinute - minute, closesIn: open ? closeMinute - minuteOfDay : null });
+  } finally { await h.done(); }
+});
+
+test('8. 定向求购的旁观者：甲只向乙求购陶罐，在场的丙（陶匠）和玩家都看不见这张单——眼前的投影、回包、看有人要什么、记着的求购里都没有它，丙拿主意也不据此备货；乙看得见。甲再挂一张公开的，旁观的人才看见、才记下', async () => {
+  const h = await opened('p3-directed-');
+  try {
+    const { g, who, residents } = h;
+    const market = marketOf(g.engine, g.state, who);
+    assert.ok(market !== null, '前提：本镇有市集');
+    walk(g, who, market);
+    const { potter, buyer, friend } = marketCast(g, residents, market);
+    assert.equal(jarsWanted(g, potter, market), 0n, '前提：市集上还没有人求购陶罐');
+    const coin = give(g, buyer, COIN, 5);
+    // 甲只向乙求购 2 只陶罐。
+    const directed = bidJars(g, buyer, coin, 2, friend);
+    assert.deepEqual(offersBefore(g, friend).filter(([id]) => id === directed.id), [[directed.id, true]], '乙：冲他来的单看得见');
+    assert.deepEqual(offersBefore(g, potter).filter(([id]) => id === directed.id), [], '丙：定向给别人的单不在眼前的投影里');
+    assert.equal(seen(g).offers.some((/** @type {any} */ o) => o.id === directed.id), false, '玩家同是旁观的第三者：回包里也没有这张单');
+    assert.equal(jarsWanted(g, friend, market), 2n, '乙看见有人要 2 只');
+    assert.equal(jarsWanted(g, potter, market), 0n, '丙看不见这张单：不算有人要陶罐');
+    assert.equal(jarsWanted(g, buyer, market), 0n, '甲自己挂的单不算「别人要」');
+    assert.equal(jarsNoted(g, potter, market), undefined, '丙记着的求购里没有它');
+    // 丙真的拿一回主意（生产入口）：知情库里不记这笔求购（备货只照记着的求购做），也没把这张单接下来做。
+    decide(g.engine, g.state, potter, now(g));
+    const noted = recall(g.engine, g.state, potter, market, ASPECT.orders, now(g));
+    assert.equal(noted === null ? undefined : Object(noted.v)[JAR], undefined, '丙拿过主意：没记下有人要陶罐');
+    assert.notEqual(g.state.minds?.[potter]?.job, directed.id, '也没把看不见的单接下来做');
+    // 对照：同一个人再挂一张摆给大家的（连挂两次），旁观的人只看见公开的这一张；乙两张都看得见。
+    move(g, potter, market);
+    const open = bidJars(g, buyer, coin, 3);
+    assert.deepEqual(offersBefore(g, potter).filter(([id]) => id === directed.id || id === open.id), [[open.id, true]]);
+    assert.equal(seen(g).offers.some((/** @type {any} */ o) => o.id === open.id), true, '玩家看得见公开的这张');
+    assert.equal(seen(g).offers.some((/** @type {any} */ o) => o.id === directed.id), false);
+    assert.equal(jarsWanted(g, potter, market), 3n, '丙只算公开的 3 只');
+    assert.equal(jarsWanted(g, friend, market), 5n, '乙两张都算：2 + 3');
+    assert.equal(jarsNoted(g, potter, market), '3', '看得见的求购才记下来备货');
+    assert.deepEqual(conservationCheck(g.engine, g.state), []);
+  } finally { await h.done(); }
+});
+
+test('9. 挂单人走开、单没撤：摊前没人的求购不算有人要——在场的人看有人要什么、记着的求购都不算它；人回来了才又算；连挂两张、撤掉一张，件数跟着变', async () => {
+  const h = await opened('p3-absent-');
+  try {
+    const { g, who, residents } = h;
+    const market = marketOf(g.engine, g.state, who);
+    assert.ok(market !== null, '前提：本镇有市集');
+    const away = neighbourSeat(g, spot(g, who));
+    const { potter, buyer } = marketCast(g, residents, market);
+    assert.equal(jarsWanted(g, potter, market), 0n, '前提：市集上还没有人求购陶罐');
+    const coin = give(g, buyer, COIN, 5);
+    // 连挂两张摆给大家的求购：2 只、3 只。
+    const first = bidJars(g, buyer, coin, 2);
+    const second = bidJars(g, buyer, coin, 3);
+    assert.equal(jarsWanted(g, potter, market), 5n, '挂单人在场：两张都算，2 + 3');
+    assert.equal(jarsNoted(g, potter, market), '5', '陶匠记下有人要 5 只');
+    // 挂单人被挪走（只写位置的 move 原语不经离场通知，两张单都还摆着）。
+    move(g, buyer, away);
+    assert.deepEqual(offersBefore(g, potter).filter(([id]) => id === first.id || id === second.id), [[first.id, false], [second.id, false]], '前提：单还摆着，挂单人不在场');
+    assert.equal(jarsWanted(g, potter, market), 0n, '摊前没人：不算有人要');
+    assert.equal(jarsNoted(g, potter, market), undefined, '也不记下来备货');
+    // 人回来了：又算；当面撤掉一张，只剩另一张的件数。
+    move(g, buyer, market);
+    assert.equal(jarsWanted(g, potter, market), 5n, '人回来了：照旧算');
+    ok(runTransaction(g.engine, g.state, (tx) => { cancelOffer(g.engine, g.state, { offer: first.id, by: buyer }, tx); }));
+    assert.equal(jarsWanted(g, potter, market), 3n, '撤掉 2 只的那张：只剩 3 只');
+    assert.equal(jarsNoted(g, potter, market), '3');
+    assert.deepEqual(conservationCheck(g.engine, g.state), []);
+  } finally { await h.done(); }
+});
+
+test('10. 井里只剩半份水时打水：取到的就是剩下的那些（不是整份、不被拒），井见底归零，眼前与身上的数一致；再打被拒（井干了）且状态不变；走开后记得井是空的', async () => {
+  const h = await opened('p3-half-');
+  try {
+    const { g, who, residents } = h;
+    const home = spot(g, who);
+    walk(g, who, WELL);
+    // 手算：这个来历随身 1 口锅（盛 12 件水）加 2 只陶罐（各 6 件），装满是 24 件（同 alive1-take 用例 1）；井里只留半份 12 件。
+    const half = 12;
+    draw(g, residents[0], wellLeft(g) - half);
+    assert.equal(wellLeft(g), half, '前提：井里只剩半份');
+    assert.deepEqual(scene(g).sources, [{ stock: 'mat_water', product: 'res_water', qty: String(half) }], '眼前看得见只剩这些');
+    const had = heldInLedger(g, who, 'res_water');
+    const t0 = now(g);
+    ok(takeWater(g));
+    assert.equal(heldInLedger(g, who, 'res_water') - had, BigInt(half), '取到的恰是剩下的半份');
+    assert.equal(now(g) - t0, 1, '人就在井边：只花投入的 1 分钟');
+    assert.equal(wellLeft(g), 0, '井见底');
+    const v = seen(g);
+    assert.deepEqual(v.scene.sources, [{ stock: 'mat_water', product: 'res_water', qty: '0' }], '眼前的余量归零，不出负数、不留旧值');
+    consistent(v, '半份水打完');
+    assert.equal(heldInView(v, 'res_water'), heldInLedger(g, who, 'res_water'), '回包里身上的水 = 账上的水');
+    // 再打一次：井干了，被拒，不动账、不走时钟。
+    const snap = JSON.stringify(g.state);
+    const r = g.submitProposal({ effects: [{ op: 'take', actor: who, place: WELL, stock: 'mat_water', method: 'hmethod_draw_liquid', effortMinutes: 1 }] });
+    assert.deepEqual([r.ok, r.code, r.facts?.reason, r.advancedMinutes], [false, 'E-ACT-PRECONDITION', 'why_source_dry', 0]);
+    assert.equal(JSON.stringify(g.state), snap, '被拒不动账、不走时钟');
+    // 走开后：记得的是 0，不是走之前某个旧数。
+    walk(g, who, home);
+    assert.deepEqual(seen(g).recalled.sources.filter((/** @type {any} */ x) => x.place === WELL).map((/** @type {any} */ x) => [x.stock, x.qty]), [['mat_water', '0']], '走开后记得井已经空了');
+    assert.deepEqual(conservationCheck(g.engine, g.state), []);
   } finally { await h.done(); }
 });
 

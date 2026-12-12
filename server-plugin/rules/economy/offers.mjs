@@ -56,10 +56,11 @@ export const isLive = (o, at) => o.status === STATUS.open && (o.expiresAtMinute 
 export const liveOffers = (engine, state, at) => liveIndex(engine, state, at).all;
 
 /**
- * at 这一分钟还作数的要约，另按挂单人、挂单地点分好（各组按序号）；publicAt 是各地点摆给大家的单（不含还价），replies 是串里的还价（replyTo 非空），
+ * at 这一分钟还作数的要约，另按挂单人、挂单地点分好（各组按序号）；replies 是串里的还价（replyTo 非空），
  * inTalk 是此刻正在当面议价的人（作数还价的说话人与听话人）。只读；账簿没变、同一分钟只建一次。
+ * 一个人站在某处看得见哪些单、哪些作数，不在这里判，只经此处投影（social/observer.mjs#perceive、offersStanding）。
  * @param {OfferEngine} engine @param {object} state @param {number} at
- * @returns {{all: readonly Offer[], byMaker: ReadonlyMap<string, readonly Offer[]>, byPlace: ReadonlyMap<string, readonly Offer[]>, publicAt: ReadonlyMap<string, readonly Offer[]>, inTalk: ReadonlySet<string>, replies: readonly Offer[]}}
+ * @returns {{all: readonly Offer[], byMaker: ReadonlyMap<string, readonly Offer[]>, byPlace: ReadonlyMap<string, readonly Offer[]>, inTalk: ReadonlySet<string>, replies: readonly Offer[]}}
  */
 export function liveIndex(engine, state, at) {
   return minuteMemo(engine, state, [LIVE_MEMO], at, () => {
@@ -68,20 +69,17 @@ export function liveIndex(engine, state, at) {
     const byMaker = new Map();
     /** @type {Map<string, Offer[]>} */
     const byPlace = new Map();
-    /** @type {Map<string, Offer[]>} */
-    const publicAt = new Map();
     /** @type {Set<string>} */
     const inTalk = new Set();
     for (const o of all) {
       byMaker.set(o.maker, [...(byMaker.get(o.maker) ?? []), o]);
       if (o.place !== null) byPlace.set(o.place, [...(byPlace.get(o.place) ?? []), o]);
-      if (o.replyTo === null && o.place !== null) publicAt.set(o.place, [...(publicAt.get(o.place) ?? []), o]);
       if (o.replyTo !== null) {
         inTalk.add(o.maker);
         if (o.counterparty !== null) inTalk.add(o.counterparty);
       }
     }
-    return { all, byMaker, byPlace, publicAt, inTalk, replies: Object.freeze(all.filter((o) => o.replyTo !== null)) };
+    return { all, byMaker, byPlace, inTalk, replies: Object.freeze(all.filter((o) => o.replyTo !== null)) };
   }, OPEN_BOOK_INPUTS);
 }
 const LIVE_MEMO = 'rules/economy/offers.mjs#liveIndex';
