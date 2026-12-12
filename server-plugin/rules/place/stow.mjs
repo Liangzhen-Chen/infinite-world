@@ -7,8 +7,10 @@
 // 穿上（wear）：随身的逐件物（恰一条 (行动者, carryKind) 边），物品类命中 rules.social.outfit.placement 里 holder=self 且带 whenClass 的那一条，换开该条的 holdingKind 边；批次不动。
 // 取出（takeout）：随身（或穿着）的容器里装着的逐件物，装入边换回随身携带边；批次不动，容器不在身上不能取。
 // 脱下（doff）：行动者持着该 holdingKind 边的那一件，换回 carryKind 边。不认任何物品、组件类或持有种类代号（李白 12-04 批）。
-// 先判清醒（awake）再判能力（can），不够即 E-ACT-CAPACITY（同 take）；账户不是自己的、数量超过余额、不在住处、放着的东西不在这里等世界状态上的拒绝是 E-ACT-PRECONDITION；参数不合是 E-EFF-PARAM。
+// 开工先判清醒（awake）再判能力（can），不够即 E-ACT-CAPACITY（同 take）；账户不是自己的、数量超过余额、不在住处、放着的东西不在这里等世界状态上的拒绝是 E-ACT-PRECONDITION；参数不合是 E-EFF-PARAM。
 // 解析阶段与写入阶段各把整套核对做一遍（同一提案里前面的效果可能已改了状态，同 takeWriter）；全过才写。
+// 开工准入与到期结算由内核明说（ctx.phase，kernel/transaction.mjs#PHASE）：存放花的工夫由同一提案里的 time 给，到期才挪货。到期不重核人清醒与能力（做到一半做不下去的由内核打断，货没动）；
+// 只按此刻实有的挪——这批货中途少了就挪剩下的，一件不剩才拒（带实有与所需）——并交回事实 {qty 实际挪的件数, asked 原本要挪的件数}。
 //
 // 放下（put）：落点现在为空；行动者此刻任意可达的所在地点都能放（李白 12-06 批：超重在野外也要能放下才能再走），落点记为 zoneAt(位置)，物主不变；物须是实物（资源条目有 outfit.resourceItemField）。
 //   逐件物（实例批次）：其位置边须恰是 (行动者, carryKind) 一条，放下时把它关掉；穿在身上（先脱下）或装在别的容器里的（还没有取出的动作，勘误欠着）拒。
@@ -20,11 +22,12 @@ import { KernelError } from '../../kernel/errors.mjs';
 import { dimOrNull } from '../../kernel/dimensions.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
 import { ruleValue } from '../load/registry.mjs';
+import { PHASE } from '../../kernel/transaction.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { awake, can, terminated } from '../body/action-capacity.mjs';
 import { outfitRule } from '../social/outfit.mjs';
 import { SOCIAL, holdingsOf, holdersOf, openHolding, closeHolding, containingKinds } from '../social/holdings.mjs';
-import { LEDGER, accountsOf, isSpendable, lotFor, lotSpot, parseAccount, physicalItemOf, post, postPickup, takePairs, qtyOf, factQty, minQty } from '../economy/ledger.mjs';
+import { LEDGER, accountsOf, isSpendable, lotFor, lotSpot, parseAccount, physicalItemOf, post, postPickup, takePairs, qtyOf, factQty, minQty, countNumber } from '../economy/ledger.mjs';
 import { zoneAt } from './zone.mjs';
 import { withinReach, mayTakeFrom } from './reach.mjs';
 import { lotAt, roomOnPerson, vesselContents } from './resource-field.mjs';
@@ -173,13 +176,13 @@ const HANDLERS = {
 };
 
 /**
- * 存放的计划（解析阶段与写入阶段同一份纯读核对，见文件头）。
- * @param {StowEngine} engine @param {object} state @param {Record<string, unknown>} effect @returns {StowPlan}
+ * 存放的计划（解析阶段与写入阶段同一份纯读核对，见文件头）。settling 为真即到期结算：人清醒、做得了只在开工核，件数按此刻实有的（要的与实有里小的那个）。
+ * @param {StowEngine} engine @param {object} state @param {Record<string, unknown>} effect @param {boolean} [settling] @returns {StowPlan}
  */
-function planStow(engine, state, effect) {
+function planStow(engine, state, effect, settling = false) {
   const actor = String(effect.actor);
-  const qty = qtyOf(effect.qty);
-  if (qty === null || qty < 1n) throw new KernelError('E-EFF-PARAM', {}, 'stow.qty must be a positive integer');
+  const asked = qtyOf(effect.qty);
+  if (asked === null || asked < 1n) throw new KernelError('E-EFF-PARAM', {}, 'stow.qty must be a positive integer');
   const { holder, purpose, resource, key } = parseAccount(engine, effect.account);
   const text = String(effect.account);
   const entries = Object(Object(Object(engine.vocab).families)[STOW_FAMILY]).entries;
@@ -188,16 +191,20 @@ function planStow(engine, state, effect) {
   const handler = Object(entry).handler;
   if (typeof handler !== 'string' || !Object.hasOwn(HANDLERS, handler)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${STOW_FAMILY} ${String(effect.direction)}: handler ${JSON.stringify(handler)} has no rule`);
   const rule = stowRule(engine);
-  const up = awake(engine, state, actor);
-  if (!up.ok) throw new KernelError('E-ACT-CAPACITY', {}, `${actor} is not awake (${up.reason})`);
-  for (const cap of rule.capabilities) {
-    const c = can(engine, state, actor, cap);
-    if (!c.ok) throw new KernelError('E-ACT-CAPACITY', {}, `${actor} cannot do this: ${cap} not enough (${c.reason})`);
+  if (!settling) {
+    const up = awake(engine, state, actor);
+    if (!up.ok) throw new KernelError('E-ACT-CAPACITY', {}, `${actor} is not awake (${up.reason})`);
+    for (const cap of rule.capabilities) {
+      const c = can(engine, state, actor, cap);
+      if (!c.ok) throw new KernelError('E-ACT-CAPACITY', {}, `${actor} cannot do this: ${cap} not enough (${c.reason})`);
+    }
   }
   const mine = holder === actor || (handler === TAKES_OTHERS && withinReach(engine, state, actor, text)) ? accountsOf(engine, state, holder).find((a) => a.account === text) : undefined;
   if (mine === undefined) throw refuse(`${text} is neither an open account of ${actor} nor lying within reach`, { reason: 'why_not_within_reach' });
   if (holder !== actor && !mayTakeFrom(engine, state, actor, holder)) throw refuse(`${text} belongs to ${holder}, ${actor} has no standing to take it`, { reason: 'why_not_yours' });
-  if (qty > mine.balance) throw refuse(`${String(effect.account)} holds ${mine.balance}, not ${qty}`, { reason: 'why_not_enough', have: factQty(mine.balance), want: factQty(qty) });
+  // 开工须够要的件数；到期时间已经花了，挪此刻实有的，一件不剩才拒。
+  const qty = settling ? minQty(asked, mine.balance) : asked;
+  if (qty < 1n || qty > mine.balance) throw refuse(`${String(effect.account)} holds ${mine.balance}, not ${asked}`, { reason: 'why_not_enough', have: factQty(mine.balance), want: factQty(asked) });
   if (!isSpendable(engine, purpose)) throw refuse(`${String(effect.account)} is set aside (${purpose}), its owner cannot move it`, { reason: 'why_set_aside' });
   if (physicalItemOf(engine, resource) === null) throw refuse(`${resource} is not a physical thing, it cannot be put down or picked up`, { reason: 'why_not_physical' });
   const here = posOf(engine, state, actor);
@@ -256,10 +263,17 @@ export function putAway(engine, state, q) {
   return (tx) => writePlan(engine, state, { ...p, owner: q.owner }, tx);
 }
 
-/** stow 的写者（见文件头）。 @param {StowEngine} engine @param {object} state @param {Record<string, unknown>} effect */
-export function stowWriter(engine, state, effect) {
-  planStow(engine, state, effect);
-  return { write: (/** @type {unknown} */ tx) => writePlan(engine, state, planStow(engine, state, effect), tx) };
+/** stow 的写者（见文件头）。 @param {StowEngine} engine @param {object} state @param {Record<string, unknown>} effect @param {{phase: string}} ctx */
+export function stowWriter(engine, state, effect, ctx) {
+  const settling = ctx.phase === PHASE.settle;
+  planStow(engine, state, effect, settling);
+  return {
+    write: (/** @type {unknown} */ tx) => {
+      const p = planStow(engine, state, effect, settling);
+      writePlan(engine, state, p, tx);
+      return { qty: countNumber(p.qty), asked: countNumber(qtyOf(effect.qty) ?? p.qty) };
+    },
+  };
 }
 
 /** stow 原语写者的登记项（systems.stow.primitiveWriter；place 域 manifest 收齐）。 */

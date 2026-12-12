@@ -438,7 +438,7 @@ export function submitProposal(engine, state, book, proposal) {
 //   结算（settleActivity）：到 due 那一刻由 scheduler.mjs#advance 调，以 PHASE.settle 问写者，写者只按此刻实有的结算（不重跑开工准入），可交回一份事实；
 //     落账与删去活动记录同一事务，过不了即只删记录（时间已经花掉，什么也没做成）。
 //   打断（interruptActivity）：行动者做不下去了——人没了（终止协议调），或能不能自主行动的答案变了（行动者状况的写者经 acrossChange 调）。
-//     在引起它的那笔事务里问各原语登记的打断写者（engine.interruptWriters，没登记的原语没有要收的尾）、删活动记录，并记进本事务的 ended；
+//     在引起它的那笔事务里、赶在那笔状况写入之前，问各原语登记的打断写者（engine.interruptWriters，没登记的原语没有要收的尾）、删活动记录，并记进本事务的 ended；
 //     等着这件活动的推进（scheduler.mjs#advance 的 watch）就停在这一分钟。
 // 只认行动者与时间，不认原语、动作、实体种类或是不是玩家。没有行动者的提案（外来推进请求等）照旧先落账再推进。
 // 活动里的提案没有请求编号（NO_SEQ）：同一件活动在一次推进还是分段推进里到期，结果须相同。
@@ -599,6 +599,8 @@ export function interruptActivity(engine, state, actor, cause, tx) {
 /**
  * 做一笔会改变行动者身体状况的写入 change()，并核它有没有让行动者手上的活动做不下去：写入前后各问一次 engine.ableNow(state, actor)
  * （规则层注入：此刻能不能自主行动，{ok, reason}），答案变了即打断（走着走着失去清醒；睡着的人被弄醒也是变了），原因取让他不能自主行动的那一条。
+ * 次序：先把 change() 试写一遍看答案变不变；变了就撤回这次试写，按写入之前的世界打断（各原语的打断写者看到的是「这件事做到此刻为止」的世界：
+ * 睡着的人还睡着，亏空按睡着结算到这一刻；走着的人还醒着），收完尾再把 change() 真做上。所以 change() 须是可以重做的纯写入。
  * 手上没有活动的不问，直接写。行动者状况的写者都经这里写，打断与引起它的写入同一事务。
  * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {string} actor @param {Parameters<typeof txEmit>[0]} tx @param {() => void} change
  */
@@ -608,11 +610,15 @@ export function acrossChange(engine, state, actor, tx, change) {
   if (!busy()) { change(); return; }
   const ableNow = Reflect.get(engine, 'ableNow');
   if (typeof ableNow !== 'function') throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'engine.ableNow must be a function (assembly incomplete)');
+  const scope = requireScope(state, tx);
   const before = ableNow(state, actor);
+  const mark = markOf(scope);
   change();
-  if (!busy()) return;
   const after = ableNow(state, actor);
-  if (after.ok !== before.ok) interruptActivity(engine, state, actor, String(after.ok ? before.reason : after.reason), tx);
+  if (after.ok === before.ok || !busy()) return;
+  undoSince(scope, mark);
+  interruptActivity(engine, state, actor, String(after.ok ? before.reason : after.reason), tx);
+  change();
 }
 
 /**

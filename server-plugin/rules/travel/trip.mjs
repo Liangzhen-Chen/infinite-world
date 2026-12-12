@@ -16,7 +16,7 @@ import { ruleValue } from '../load/registry.mjs';
 import { moveSpeedOf } from '../body/load.mjs';
 import { governorOf, isSettlementOrg, ORG_KIND } from '../polity/govern.mjs';
 import { zoneAt, landCell, inPlace } from '../place/zone.mjs';
-import { groundStoreyAt } from '../place/heightfield.mjs';
+import { groundStoreyAt, onWaterAt } from '../place/heightfield.mjs';
 import { roadBetween } from './routes.mjs';
 import { landSeedKey } from './position.mjs';
 
@@ -175,7 +175,8 @@ function lineMetres(engine, n) {
 
 /**
  * 直线段上走了 walked 米（全长 line.metres）时落在哪一格：线上按比例那一点（向线头取整，永不前移）那一列地表层的格（heightfield.mjs#groundStoreyAt）。
- * 这一格须是露天的（不在任何建筑足迹里）、仍在本聚落地界内（醒来能接着走）、还没进目的地 place（没走到的不算到）；不合就沿线一格一格往回退，退到线头也没有即 null。
+ * 这一格须是露天的（不在任何建筑足迹里）、不在水体里（走的是直线，线可以跨河，人不能倒在河里）、仍在本聚落地界内（醒来能接着走）、还没进目的地 place（没走到的不算到）；
+ * 不合就沿线一格一格往回退，退到线头也没有即 null。
  * @param {TripEngine} engine @param {object} state @param {Line} line @param {bigint} walked @param {string} place @returns {{pos: import('../place/zone.mjs').Pos} | null}
  */
 function spotOnLine(engine, state, line, walked, place) {
@@ -192,7 +193,7 @@ function spotOnLine(engine, state, line, walked, place) {
     if (z === null) continue;
     const pos = { ...column, z, coarse: true };
     const zone = zoneAt(engine, state, pos);
-    if (engine.bake.footprints.claimantsAt(pos).length === 0 && zone !== null && governorOf(engine, state, zone)?.org === line.org && !inPlace(engine, state, pos, place)) return { pos };
+    if (engine.bake.footprints.claimantsAt(pos).length === 0 && onWaterAt(engine, state, pos) === false && zone !== null && governorOf(engine, state, zone)?.org === line.org && !inPlace(engine, state, pos, place)) return { pos };
   }
   return null;
 }

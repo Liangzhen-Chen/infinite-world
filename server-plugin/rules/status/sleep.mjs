@@ -1,6 +1,7 @@
 // sleep 原语写者（ALIVE-1；李白 12-01 批 Q2、L3e：睡 1 小时还 1 小时，不写死几点睡、睡多久）。
 // 开始时结算亏空并挂上睡眠状态（rules.health.sleep.status，族 suppressesAwake，清醒判定与还债都认它），到期时再结算一次、去掉状态；
-// 睡到一半睡不下去了（睡眠状态没了、人没了）由打断写者 sleepInterrupted 收尾：同样是醒来，亏空结算到那一刻。
+// 睡到一半睡不下去了（睡眠状态要被拿掉、人要没了）由打断写者 sleepInterrupted 收尾：同样是醒来，亏空结算到那一刻。
+// 内核赶在那笔状况写入之前调它（kernel/transaction.mjs#acrossChange）：这时人还睡着，这一段照睡着的速率结算，睡了多久就还多久的债。
 // 睡多久开始时解出：睡眠债还清，或别的需要恶化到下一个登记的档或致死点（urge.mjs#stageMarks8）就醒，取最早的；已经过了的点不算，所以又渴又没水的人也睡得着。
 // 感知点只管醒着时，有一点渴或饿不会把人叫醒（李白 12-01 批 R2）。
 // 没有睡眠债即拒。昼夜节律（过程 C）没建，入睡时刻不跟着天黑走。玩家与居民同一条规则。
@@ -103,7 +104,7 @@ export function sleepWriter(engine, state, effect, ctx) {
 }
 
 /**
- * sleep 的打断写者（kernel/transaction.mjs#interruptActivity）：睡到一半睡不下去了，就在这一刻醒来（见 wakeUp；人没了的只结算不动状态）。
+ * sleep 的打断写者（kernel/transaction.mjs#interruptActivity）：睡到一半睡不下去了，就在这一刻醒来（见 wakeUp）。
  * @param {SleepEngine} engine @param {object} state @param {{actor: string}} effect @returns {(tx: unknown) => void}
  */
 export function sleepInterrupted(engine, state, effect) {

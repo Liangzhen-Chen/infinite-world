@@ -13,10 +13,13 @@ import { conservationCheck } from '../../server-plugin/rules/economy/ledger-chec
 import { lotSpot, openAccount, post, takePairOfMaterial } from '../../server-plugin/rules/economy/ledger.mjs';
 import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
 import { drawHere, drawnAt } from '../../server-plugin/rules/place/resource-field.mjs';
-import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
-import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
+import { onWaterAt } from '../../server-plugin/rules/place/heightfield.mjs';
+import { inPlace, placeOf, zoneAt } from '../../server-plugin/rules/place/zone.mjs';
+import { governorOf, isSettlementOrg, placesOf, ORG_KIND } from '../../server-plugin/rules/polity/govern.mjs';
 import { sleepMinutes } from '../../server-plugin/rules/status/sleep.mjs';
 import { addStatus, removeStatus, setSeverity, severityOf } from '../../server-plugin/rules/status/status.mjs';
+import { adjacentByRoad, roadBetween } from '../../server-plugin/rules/travel/routes.mjs';
+import { walkedTo } from '../../server-plugin/rules/travel/trip.mjs';
 import { walkMinutes } from '../../server-plugin/rules/travel/walk.mjs';
 import { openWorld } from '../support/alive1-world.mjs';
 import { express } from '../support/express.mjs';
@@ -36,6 +39,9 @@ const POUND = 'recipe_pound_oat_meal';
 const PER_BATCH = 2000;
 const THIRST = 'status_thirsty';
 const ASLEEP = 'status_asleep';
+const SLEEPY = 'status_sleepy';
+const PUT = 'stowdir_put';
+const PICK = 'stowdir_pick';
 
 const now = (g) => clockMinute(g.engine, g.state);
 const ok = (r) => assert.equal(r.ok, true, JSON.stringify(r, (_k, v) => (typeof v === 'bigint' ? String(v) : v)));
@@ -188,6 +194,9 @@ test('5. 睡到一半睡眠状态没了：就在这一刻醒来，亏空结算�
   assert.ok(who !== undefined, '前提：有闲着又欠觉的居民');
   const started = startActivity(engine, state, { effects: [{ op: 'sleep', actor: who }] }, who);
   ok(started);
+  // 入睡那一刻亏空已结算到此刻：这就是睡前欠的睡眠债（占储备的比例）。
+  const debt = () => Number(severityOf(engine, state, who, SLEEPY)) / 1e8;
+  const owed = debt();
   ok(g.advance(5));
   assert.equal(state.statuses[who][ASLEEP].status, ASLEEP, '前提：还睡着');
   const r = tx(g, (t) => removeStatus(engine, state, who, ASLEEP, t));
@@ -196,6 +205,12 @@ test('5. 睡到一半睡眠状态没了：就在这一刻醒来，亏空结算�
   assert.equal(state.activities?.[who], undefined);
   assert.equal(state.statuses?.[who]?.[ASLEEP], undefined);
   assert.equal(state.needSettled[who], now(g), '亏空结算到醒来这一刻');
+  // 手算（同 alive1-sleep 的规则）：睡着时睡眠债每天的净变化 =（日需睡眠 − 24）÷（日需睡眠 × 3），睡了 5 分钟就还 5 分钟的债；
+  // 这 5 分钟若被当成醒着算，债反而每天涨 1 ÷ 3。
+  const need = g.views.metabolismOf(who).sleep.base;
+  const asleep = owed + (5 / 1440) * ((need - 24) / (3 * need));
+  assert.ok(Math.abs(debt() - asleep) < 1e-6, `睡眠债 ${debt()}，按睡着 5 分钟手算应为 ${asleep}（睡前 ${owed}）`);
+  assert.ok(debt() < owed, '睡了一会儿，债只会少不会多');
 });
 
 test('6. 做工进行到一半存读档：随活动存着的进行中数据原样回来；读档后接着做完，与不存读一口气做完的世界内容相同', async () => {
@@ -321,4 +336,181 @@ test('10. 喝到一半水少了：到期按剩下的喝，结算事实交回实�
   ok(r);
   assert.deepEqual(r.facts, { qty: again, asked: again });
   assert.deepEqual(conservationCheck(engine, g.state), []);
+});
+
+test('11. 存放到期时这批货少了或人不在了：放下剩下的并说明原本要放几件；一件不剩、人被挪走都清楚地拒；都不留活动记录', async () => {
+  const { g, who } = await miller('c1-stow-due-', PER_BATCH);
+  const { engine } = g;
+  const minutes = Number(Object(ruleValue(engine.docData, 'social', 'stow')).minutes);
+  const stowOf = (account, qty, direction) => ({ actor: who, effects: [{ op: 'stow', actor: who, account, qty, direction }, { op: 'time', minutes }] });
+  const placed = () => lots(g, who, OATS).filter((a) => lotSpot(engine, g.state, a.account) !== null);
+  const onBody = () => carried(g, who, OATS).reduce((n, a) => n + a.balance, 0);
+  // 放下 2000 件，花工夫的当口被拿走 1500 件：到期放下剩下的 500 件。
+  const [lot] = carried(g, who, OATS);
+  const started = startActivity(engine, g.state, stowOf(lot.account, PER_BATCH, PUT), who);
+  ok(started);
+  assert.equal(started.minutes, minutes, '前提：存放要花工夫');
+  leaveOats(g, who, 500);
+  const part = settleNow(g, who);
+  ok(part);
+  assert.deepEqual(part.facts, { qty: 500, asked: PER_BATCH });
+  assert.deepEqual([onBody(), placed().reduce((n, a) => n + a.balance, 0)], [0, 500], '剩下的 500 件放在了脚下');
+  assert.equal(g.state.activities?.[who], undefined);
+  // 再放一批，中途一件不剩：没放成，拒因说得清，活动照常收尾。
+  giveOats(g, who, 300);
+  const [second] = carried(g, who, OATS);
+  ok(startActivity(engine, g.state, stowOf(second.account, 300, PUT), who));
+  leaveOats(g, who, 0);
+  const none = settleNow(g, who);
+  assert.deepEqual([none.ok, none.code, typeof none.facts?.reason], [false, 'E-ACT-PRECONDITION', 'string'], JSON.stringify(none));
+  assert.equal(g.state.activities?.[who], undefined);
+  // 拿起脚下那 500 件，伸手的当口人被挪走了：到期拿不到，货还在原处。
+  const [down] = placed();
+  ok(startActivity(engine, g.state, stowOf(down.account, 500, PICK), who));
+  const elsewhere = placesOf(engine, g.state, String(governorOf(engine, g.state, KITCHEN)?.org)).find((p) => p !== KITCHEN && !inPlace(engine, g.state, cellOf(g, who), p) && engine.bake.footprints.cellsOf(p).length > 0);
+  assert.ok(elsewhere !== undefined, '前提：同聚落另有一处屋子');
+  move(g, who, elsewhere);
+  const away = settleNow(g, who);
+  assert.deepEqual([away.ok, away.code, typeof away.facts?.reason], [false, 'E-ACT-PRECONDITION', 'string'], JSON.stringify(away));
+  assert.deepEqual([onBody(), placed().reduce((n, a) => n + a.balance, 0)], [0, 500], '没拿成，货还在原处');
+  assert.equal(g.state.activities?.[who], undefined);
+  assert.deepEqual(conservationCheck(engine, g.state), []);
+});
+
+test('12. 等待中失去清醒就该停表：等待不占人，停止判据与打断活动读同一个谓词（开等那一刻能不能自主行动，之后一变就停）', async () => {
+  const { g, who } = await open('c1-wait-');
+  const { engine } = g;
+  // 等待那一条：没有槽、只有一个数（分钟）。
+  const wait = g.menu(null).affordances.find((a) => Object.keys(a.slots).length === 0 && Object.keys(a.numbers).length === 1);
+  assert.ok(wait !== undefined, '菜单里有等待');
+  const [minutes] = Object.keys(wait.numbers);
+  /** @type {any} */
+  const plan = engine.resolveIntent(g.state, { act: wait.act, slots: {}, numbers: { [minutes]: 60 } });
+  ok(plan);
+  assert.equal(plan.proposal.actor, undefined, '只是等时间过去的人不占活动（李白 12-11 裁定 r6）');
+  assert.equal(typeof plan.stopWhen, 'function');
+  assert.equal(plan.stopWhen(g.state, now(g)), false, '醒着、没人找：不停');
+  ok(tx(g, (t) => addStatus(engine, g.state, who, ASLEEP, ASLEEP, t, now(g))));
+  assert.equal(plan.stopWhen(g.state, now(g)), true, '失去清醒：该停表');
+  ok(tx(g, (t) => removeStatus(engine, g.state, who, ASLEEP, t)));
+  assert.equal(plan.stopWhen(g.state, now(g)), false, '又清醒了：与开等时一样，不停');
+  // 昏着开始等的人：醒过来的那一刻停。
+  ok(tx(g, (t) => addStatus(engine, g.state, who, ASLEEP, ASLEEP, t, now(g))));
+  /** @type {any} */
+  const dozing = engine.resolveIntent(g.state, { act: wait.act, slots: {}, numbers: { [minutes]: 60 } });
+  ok(dozing);
+  assert.equal(dozing.stopWhen(g.state, now(g)), false);
+  ok(tx(g, (t) => removeStatus(engine, g.state, who, ASLEEP, t)));
+  assert.equal(dozing.stopWhen(g.state, now(g)), true, '醒了：停表');
+});
+
+/**
+ * 跨聚落的一趟：把 who 挪到本聚落里离驻地要走 2 分钟以上的一处，目的地取路网上直接相邻的另一个聚落里、离它的驻地要走 2 分钟以上的一处屋子。
+ * 返回各段的分钟数（head 起点到本聚落驻地，toFar 到对方驻地，planned 全程，tail = planned − toFar）与两头的聚落、驻地。只按统治边、路网与步行分钟挑，不写地名。
+ */
+function crossTrip(g, who) {
+  const { engine } = g;
+  const settled = (p) => { const org = governorOf(engine, g.state, p)?.org; return org !== undefined && isSettlementOrg(engine, g.state, org) ? org : null; };
+  const seatOf = (org) => String(dim(engine, g.state, ORG_KIND, org, 'seat').value);
+  const minutesTo = (p) => { try { return walkMinutes(engine, g.state, who, p); } catch { return 0; } };
+  const home = settled(String(placeOf(engine, g.state, who)));
+  assert.ok(home !== null, '前提：人在一个聚落里');
+  const seat = seatOf(home);
+  const farSeat = adjacentByRoad(engine, seat).find((x) => { const o = settled(x); return o !== null && o !== home && seatOf(o) === x; });
+  assert.ok(farSeat !== undefined, '前提：路网上有直接相邻的另一个聚落');
+  const far = String(settled(farSeat));
+  const houses = (org) => placesOf(engine, g.state, org).filter((p) => engine.bake.footprints.cellsOf(p).length > 0);
+  // 起点：挪到本聚落里离驻地够远的一处屋子。
+  const from = houses(home).find((p) => { move(g, who, p); return minutesTo(seat) >= 2; });
+  assert.ok(from !== undefined, '前提：本聚落里有一处离驻地要走 2 分钟以上');
+  const head = minutesTo(seat);
+  const toFar = minutesTo(farSeat);
+  const place = houses(far).map((p) => ({ p, m: minutesTo(p) })).sort((a, b) => b.m - a.m)[0];
+  assert.ok(place !== undefined && place.m - toFar >= 2 && toFar - head >= 2, `前提：对方聚落里有一处离它的驻地要走 2 分钟以上（全程 ${place?.m}，到对方驻地 ${toFar}，出本聚落 ${head}）`);
+  return { home, far, seat, farSeat, place: place.p, planned: place.m, head, toFar, tail: place.m - toFar };
+}
+
+/** 走向 place 走了 elapsed 分钟时失去清醒（真实的步行原语开始、时间真的过去、状态写者挂上睡着）；返回打断记录与落点格。 */
+function collapseAfter(g, who, place, elapsed) {
+  ok(startActivity(g.engine, g.state, { effects: [{ op: 'walk', actor: who, place }] }, who));
+  ok(g.advance(elapsed));
+  assert.notEqual(g.state.activities?.[who], undefined, '前提：还在路上');
+  const r = tx(g, (t) => addStatus(g.engine, g.state, who, ASLEEP, ASLEEP, t, now(g)));
+  ok(r);
+  ok(tx(g, (t) => removeStatus(g.engine, g.state, who, ASLEEP, t)));
+  return { ended: r.ended, landed: cellOf(g, who) };
+}
+
+test('13. 跨聚落赶路的头、中、尾三段各倒下一次：头段落在本聚落地界里的露天格，路网段落在已走过的路网节点，尾段落在对方聚落地界里的露天格；都不前移、不落水、不进屋', async () => {
+  const openAir = (g, pos, org, what) => {
+    assert.deepEqual(g.engine.bake.footprints.claimantsAt(pos), [], `${what}：不在谁的屋子里`);
+    assert.equal(onWaterAt(g.engine, g.state, pos), false, `${what}：不在水面上`);
+    assert.equal(governorOf(g.engine, g.state, String(zoneAt(g.engine, g.state, pos)))?.org, org, `${what}：在该在的聚落地界里`);
+  };
+  // 头段：出本聚落的路走到一半。
+  {
+    const { g, who } = await open('c1-cross-head-');
+    const t = crossTrip(g, who);
+    const from = cellOf(g, who);
+    const elapsed = Math.floor(t.head / 2);
+    const { ended, landed } = collapseAfter(g, who, t.place, elapsed);
+    assert.deepEqual(ended, [{ actor: who, code: 'E-ACT-CAPACITY', facts: { cause: ASLEEP, elapsed, planned: t.planned } }]);
+    assert.equal(sameCell(landed, from), false, '头段：不在起点那一格');
+    openAir(g, landed, t.home, '头段');
+    const rest = walkMinutes(g.engine, g.state, who, t.place);
+    assert.ok(rest >= t.planned - elapsed && rest <= t.planned, `头段：剩 ${rest} 分钟，应在 [${t.planned - elapsed}, ${t.planned}]`);
+  }
+  // 路网段：两个驻地之间走到一半，落在已走过的路网节点上（没到对面）。
+  {
+    const { g, who } = await open('c1-cross-road-');
+    const t = crossTrip(g, who);
+    const elapsed = t.head + Math.floor((t.toFar - t.head) / 2);
+    const { ended } = collapseAfter(g, who, t.place, elapsed);
+    assert.equal(ended[0].facts.elapsed, elapsed);
+    const road = roadBetween(g.engine, g.state, t.seat, t.farSeat);
+    const at = String(placeOf(g.engine, g.state, who));
+    assert.ok(road !== null && road.path !== undefined && road.path.includes(at) && at !== t.farSeat, `路网段：落在路网节点上且没到对面（落在 ${at}，路 ${road?.path}）`);
+    const rest = walkMinutes(g.engine, g.state, who, t.place);
+    assert.ok(rest >= t.planned - elapsed, `路网段：剩 ${rest} 分钟，不少于 ${t.planned - elapsed}（没有白送路）`);
+  }
+  // 尾段：进了对方聚落、离目的地还有一半路。
+  {
+    const { g, who } = await open('c1-cross-tail-');
+    const t = crossTrip(g, who);
+    const elapsed = t.planned - Math.max(1, Math.floor(t.tail / 2));
+    const { ended, landed } = collapseAfter(g, who, t.place, elapsed);
+    assert.equal(ended[0].facts.elapsed, elapsed);
+    openAir(g, landed, t.far, '尾段');
+    assert.equal(inPlace(g.engine, g.state, landed, t.place), false, '尾段：没走到的不算到');
+    const rest = walkMinutes(g.engine, g.state, who, t.place);
+    assert.ok(rest >= t.planned - elapsed && rest <= t.tail, `尾段：剩 ${rest} 分钟，应在 [${t.planned - elapsed}, ${t.tail}]`);
+  }
+});
+
+test('14. 半路落位逐步细扫（同聚落每一处、每条线切成二十步）：落点不在屋里、不在水面上、仍在本聚落地界里、没进目的地，越走越远不回头', async () => {
+  const { g, who } = await open('c1-line-scan-');
+  const { engine } = g;
+  const org = String(governorOf(engine, g.state, String(placeOf(engine, g.state, who)))?.org);
+  const from = cellOf(g, who);
+  const far2 = (pos) => (pos.x - from.x) ** 2 + (pos.y - from.y) ** 2;
+  const STEPS = 20;
+  let landings = 0;
+  for (const place of placesOf(engine, g.state, org)) {
+    if (inPlace(engine, g.state, from, place)) continue;
+    let reached = 0;
+    for (let k = 1; k < STEPS; k += 1) {
+      const spot = walkedTo(engine, g.state, { subject: who, place, start: now(g), elapsed: k, planned: STEPS });
+      if (spot === null) { assert.equal(reached, 0, `${place} 第 ${k} 步：走出去之后不会又退回起点`); continue; }
+      const pos = Object(spot).pos;
+      assert.ok(pos !== undefined, `${place} 第 ${k} 步：同聚落的线上落的是格`);
+      landings += 1;
+      assert.deepEqual(engine.bake.footprints.claimantsAt(pos), [], `${place} 第 ${k} 步：不在屋里`);
+      assert.equal(onWaterAt(engine, g.state, pos), false, `${place} 第 ${k} 步：不在水面上`);
+      assert.equal(governorOf(engine, g.state, String(zoneAt(engine, g.state, pos)))?.org, org, `${place} 第 ${k} 步：仍在本聚落地界里`);
+      assert.equal(inPlace(engine, g.state, pos, place), false, `${place} 第 ${k} 步：没进目的地`);
+      assert.ok(far2(pos) >= reached, `${place} 第 ${k} 步：不比上一步离起点更近`);
+      reached = far2(pos);
+    }
+  }
+  assert.ok(landings > 0, '前提：扫到了半路的落点');
 });
