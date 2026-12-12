@@ -1,5 +1,5 @@
 // 居民凭自身客观余缺挂单、应单、撤单（ALIVE-1 经济内在驱动 v1；统一底层设计总纲 5.3 第 5 条、6.3；李白 12-02 批方案全甲与三条守卫）。
-// 只在本人拿主意那一刻（act/mind.mjs#decide）看同一地点（whereOf 的所在地点）上的 open 要约，经 offers.mjs 的 postOffer / acceptOffer / cancelOffer 在本人事务里做，
+// 只在本人拿主意那一刻（act/mind.mjs#decide）看眼前作数的单（social/observer.mjs#offersStanding：本人站着的这一处、对本人摆着、挂单人在场的 open 要约；与记行情、比价、给玩家看的同一份此处投影），经 offers.mjs 的 postOffer / acceptOffer / cancelOffer 在本人事务里做，
 // 与玩家的 offer.* 原语同一本账簿、同一交割入口（bilateralTrade），不认谁是化身。不设任何价格、加成、配额或天数常数：
 // ① 求购：某条感觉到的需要手边与记得的地方都补不了，就挂一张求购单：要 q 件 = 刚好填平此刻亏空的件数（严重度 ÷ 每件能减的严重度，向上取整），
 //    钱从本人一个可支配的交换媒介账户出（见 isMedium；自己名下余额最多的那一户），出多少见 bidTotal：参照亲历与眼前的价，随这条需要此刻的严重度 s（致死线为 1）递进。
@@ -38,7 +38,7 @@ import { terminated } from '../body/action-capacity.mjs';
 import { pieceRelief } from '../status/ingest.mjs';
 import { perceivedAt8 } from '../status/urge.mjs';
 import { resourceOfItem } from '../social/outfit.mjs';
-import { believedDraws, knownPlaces, knownSupplies, priceBeliefs, spotOf, tradesRecalled } from '../social/observer.mjs';
+import { believedDraws, hereDrawn, knownPlaces, knownSupplies, marketHere, offersStanding, priceBeliefs, spotOf, tradesRecalled } from '../social/observer.mjs';
 import { HOLDING_INPUTS } from '../social/holdings.mjs';
 import { drawInputs } from '../place/resource-field.mjs';
 import { ASPECT, VIA, mayKnow, recall, recallAll, textsOf, witness } from '../social/knowing.mjs';
@@ -73,11 +73,6 @@ const ceilDiv = (a, b) => (a + b - 1n) / b;
 
 /** 账簿里的全部要约（没写过即空）。 @param {TradeMindEngine} engine @param {object} state @returns {readonly Offer[]} */
 const bookOffers = (engine, state) => openBook(engine, state);
-
-/** 此刻摆在 place 上、还能应的 open 要约（未到期），按序号。议价串里的还价是两人当面说的话，不算摆着的单（另由 haggle 答）。 @param {TradeMindEngine} engine @param {object} state @param {string | null} place @param {number} at @returns {readonly Offer[]} */
-function openAt(engine, state, place, at) {
-  return place === null ? [] : liveIndex(engine, state, at).publicAt.get(place) ?? [];
-}
 
 /** 这种货对这个人能补的各条需要（每件能减的严重度 > 0）与每件的量。 @param {TradeMindEngine} engine @param {object} state @param {string} who @param {string} resource @param {ReadonlyArray<Course>} courses */
 function reliefOf(engine, state, who, resource, courses) {
@@ -168,7 +163,7 @@ function reserveOf(engine, state, id, at, resource, qty, coin, courses) {
 function knowsCoin(engine, state, id, coin, at) {
   if (accountsOf(engine, state, id).some((a) => a.resource === coin)) return true;
   if (tradesRecalled(engine, state, id, at).some((t) => t.legs.some((l) => l.resource === coin))) return true;
-  return openAt(engine, state, whereOf(engine, state, id)?.[0] ?? null, at).some((o) => o.want.resource === coin && !isMedium(engine, o.give.resource));
+  return offersStanding(engine, state, id, at).some((o) => o.want.resource === coin && !isMedium(engine, o.give.resource));
 }
 
 /**
@@ -355,12 +350,11 @@ function attempt(engine, state, events, f) {
  */
 export function sellSurplus(engine, state, id, at, handOf, courses, events = []) {
   if (!bookOffers(engine, state).some((o) => o.status === OPEN && o.maker !== id)) return [];
-  const place = whereOf(engine, state, id)?.[0] ?? null;
   /** @type {string[]} */
   const sold = [];
   for (;;) {
     const hand = balancesOf(engine, state, handOf());
-    const asks = openAt(engine, state, place, at).filter((o) => deliverable(engine, state, o) && o.maker !== id && (o.counterparty === null || o.counterparty === id) && stockOf(engine, hand, o.want.resource) >= o.want.qty);
+    const asks = offersStanding(engine, state, id, at).filter((o) => deliverable(engine, state, o) && stockOf(engine, hand, o.want.resource) >= o.want.qty);
     const able = asks.filter((o) => maySell(engine, state, id, o, new Map([[o.want.resource, -o.want.qty]]), courses, at)).map((o) => ({ o, give: o.give, per: o.want.qty, seq: o.seq }));
     const fits = able.sort(byWorth(engine, state, id, at, able)).map((x) => x.o);
     const done = fits.find((o) => {
@@ -413,11 +407,11 @@ function deadly(courses, c) {
  */
 function freeFor(engine, state, id, at) {
   // 依赖：持有边与本人知情库（知道哪些地点、记得哪儿空了）、本人实体（站在哪儿）；build 里再登记各地点取得出什么所依的维度，
-  // 站着的那一处照现看剩几件，另登记它的存量账户与取用余数（resource-field.mjs#drawInputs）——当场取空即同一分钟失效。此刻共用一格（calendar.mjs#minuteMemo）。
+  // 此处取用点（observer.mjs#hereDrawn，与 believedEmpty 现看的同一处判）照现看剩几件，另登记它们的存量账户与取用余数（resource-field.mjs#drawInputs）——当场取空即同一分钟失效。此刻共用一格（calendar.mjs#minuteMemo）。
   return minuteMemo(engine, state, [FREE_MEMO, id], at, (also) => {
     const places = knownPlaces(engine, state, id, at);
-    const here = spotOf(engine, state, id);
-    for (const p of places) for (const path of drawInputs(engine, state, p, p === here)) also(path);
+    const here = hereDrawn(engine, state, id);
+    for (const p of places) for (const path of drawInputs(engine, state, p, here.includes(p))) also(path);
     return new Set(places.flatMap((p) => believedDraws(engine, state, id, p, at).map((d) => physicalItemOf(engine, d.product))));
   }, [...HOLDING_INPUTS, [CREATED, id], [KNOWING, id]]);
 }
@@ -597,10 +591,9 @@ function withLacks(engine, state, id, out, lacks, courses) {
  */
 export function buyFromAsks(engine, state, id, at, unmet, courses, known, events, lacks = []) {
   if ((unmet.length === 0 && lacks.length === 0) || !bookOffers(engine, state).some((o) => o.status === OPEN && o.maker !== id)) return false;
-  const place = whereOf(engine, state, id)?.[0] ?? null;
   const mine = accountsOf(engine, state, id).filter((a) => a.balance > 0n && isSpendable(engine, a.purpose) && lotSpot(engine, state, a.account) === null);
-  const fits = openAt(engine, state, place, at).flatMap((o) => {
-    if (!deliverable(engine, state, o) || o.maker === id || (o.counterparty !== null && o.counterparty !== id)) return [];
+  const fits = offersStanding(engine, state, id, at).flatMap((o) => {
+    if (!deliverable(engine, state, o)) return [];
     const pay = mine.filter((a) => a.resource === o.want.resource && a.balance >= o.want.qty).sort(richer)[0];
     if (pay === undefined) return [];
     // 每件要价 want.qty ÷ give.qty 不高于本人每件出价 bid ÷ q（取各条里每件出价最高的一条，buyTerms；出价照这张单的件数读，willingAt）。付不付得出由上面的付款账户余额管。
@@ -756,16 +749,11 @@ export function reconcileAsks(engine, state, id, at, market, courses, expires, e
 
 /**
  * 本人站在 market 上亲眼看到别人挂着求购的货与件数（拿交换媒介出价的单）。不在场什么也看不到。
+ * 读的是眼前的行情（social/observer.mjs#marketHere，与到场记进知情库的同一份）：定向给别人的单本人看不见、挂单人走开了的单不算有人要（李白 12-12 裁定）。
  * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {string} market @param {number} at @param {ReadonlyArray<Course>} [_courses] 现在判交换媒介不读需要，保留位置不改调用面 @returns {Map<string, bigint> | null} 不在场为 null
  */
 export function demandAt(engine, state, id, market, at, _courses) {
-  if ((whereOf(engine, state, id)?.[0] ?? null) !== market) return null;
-  /** @type {Map<string, bigint>} */
-  const out = new Map();
-  for (const o of openAt(engine, state, market, at)) {
-    if (o.maker !== id && isMedium(engine, o.give.resource)) out.set(o.want.resource, (out.get(o.want.resource) ?? 0n) + o.want.qty);
-  }
-  return out;
+  return spotOf(engine, state, id) === market ? marketHere(engine, state, id, at).bids : null;
 }
 
 /** 本人还记得自己在 market 亲自成交过没有（知情库亲历成交，social/observer.mjs#tradesRecalled）。 @param {TradeMindEngine} engine @param {object} state @param {string} id @param {string} market @param {number} at */
@@ -989,14 +977,14 @@ export function haggle(engine, state, id, at, h, events) {
  * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {Haggle} h @returns {Plan[]}
  */
 function opening(engine, state, id, at, h) {
-  const spot = whereOf(engine, state, id)?.[0] ?? null;
+  const spot = spotOf(engine, state, id);
   const { inTalk } = liveIndex(engine, state, at);
   // 手上的事还没做完（活动的结束时刻晚于此刻）才算正忙；结束时刻已到、只是还没收尾的不算。
   const free = (/** @type {Offer} */ o) => {
     const due = readPath(state, engine.P.activities_due(o.maker));
     return !inTalk.has(o.maker) && (due === undefined || Number(due) <= at);
   };
-  const here = openAt(engine, state, spot, at).filter((o) => o.maker !== id && (o.counterparty === null || o.counterparty === id) && free(o));
+  const here = offersStanding(engine, state, id, at).filter(free);
   if (here.length === 0) return [];
   // 只对按货筛剩的候选问：先比记着的那一档（一次读出），比不过的才查话头还在不在（串索引直读，不扫整本账簿）。
   const marks = haggleMarks(engine, state, id, spot, at);

@@ -9,7 +9,7 @@ import { writePath } from '../../server-plugin/kernel/storage.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { post } from '../../server-plugin/rules/economy/ledger.mjs';
 import { householdOf } from '../../server-plugin/rules/economy/surplus.mjs';
-import { ASPECT, learn, recall } from '../../server-plugin/rules/social/knowing.mjs';
+import { ASPECT, keyedAspect, learn, recall } from '../../server-plugin/rules/social/knowing.mjs';
 import { homePlaceOf, knownSupplies } from '../../server-plugin/rules/social/observer.mjs';
 import { addStatus, setSeverity } from '../../server-plugin/rules/status/status.mjs';
 import { needCourses } from '../../server-plugin/rules/status/need.mjs';
@@ -56,7 +56,7 @@ test('为之而去的那条记忆到场时已忘：不崩、不记成败', async
       }
     }
     learn(g.engine, g.state, who, home, ASPECT.tries, null, tx);
-    learn(g.engine, g.state, who, house, ASPECT.goods, null, tx);
+    learn(g.engine, g.state, who, home, keyedAspect(ASPECT.goods, house), null, tx);
     // 他是为缺盐回的住处（decide 自己写的去处记录形状）。
     writePath(g.state, g.engine.P.minds_goal(who), { place: home, need: NEED }, tx);
   }));

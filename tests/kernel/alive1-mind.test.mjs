@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { saveSlot, loadSlot, replay_apply } from '../../server-plugin/index.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
-import { ASPECT, recall } from '../../server-plugin/rules/social/knowing.mjs';
+import { ASPECT, keyedAspect, recall } from '../../server-plugin/rules/social/knowing.mjs';
 import { perceivedAt8, stageMarks8 } from '../../server-plugin/rules/status/urge.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld, rowsOf, townOf, dead, severity, held, drain, loseStaple, lifeLog } from '../support/alive1-world.mjs';
@@ -103,7 +103,8 @@ test('3. 没粮又要喝水的人不在家和井之间来回空跑：饿着也�
     // 主观知情（李白 12-07 线 6 裁定 5）：家里的粮没了，要么回家扑空才知道，要么在家亲眼看见（或家人在家碰面时说了）家里已没有燕麦，就不再为它白跑。
     // 没回家扑空过的，必须真记得家里放着什么（经知情库读口，不靠缺省的空表），而且记得的里头没有燕麦（白居易第 1 轮第 2 条）。
     if (home.lost < 1) {
-      const goods = recall(g.engine, g.state, id, house, ASPECT.goods, clockMinute(g.engine, g.state));
+      // 知情挂在地点上（李白 12-11 收口三裁定 b）：住处这一处、家户放着的货（goods.<家户> 面）。
+      const goods = recall(g.engine, g.state, id, rows[id].homePlace, keyedAspect(ASPECT.goods, house), clockMinute(g.engine, g.state));
       assert.ok(goods !== null, `${id} 没回家扑空过，却不记得家里放着什么`);
       assert.equal(Object.hasOwn(Object(goods.v), 'res_oats'), false, `${id} 没回家扑空过，记得的家里却还有燕麦`);
     }

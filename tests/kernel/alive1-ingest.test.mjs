@@ -38,7 +38,14 @@ async function boot(tag, mutate) {
   return { g, who: Object.keys(g.state.created).find((id) => g.state.created[id].kind === 'person') };
 }
 const menuOf = (g, act) => g.menu(null).affordances.find((x) => x.act === act);
-const draw = (g, minutes) => g.act({ act: 'act_take_stock', slots: { point: menuOf(g, 'act_take_stock').slots.point.indexOf(WELL), stock: menuOf(g, 'act_take_stock').slots.stock.indexOf('mat_water'), method: 0 }, numbers: { minutes } });
+/** 打水必须到场（李白 12-11 收口三裁定 a）：人不在井边（菜单没列这口井）就先用真实的步行原语走过去（花真实的步行分钟），再经菜单取水。 */
+const draw = (g, minutes) => {
+  if (!menuOf(g, 'act_take_stock').slots.point.includes(WELL)) {
+    const walked = g.submitProposal({ effects: [{ op: 'walk', actor: g.menu(null).self.subject, place: WELL }] });
+    assert.equal(walked.ok, true, JSON.stringify(walked));
+  }
+  return g.act({ act: 'act_take_stock', slots: { point: menuOf(g, 'act_take_stock').slots.point.indexOf(WELL), stock: menuOf(g, 'act_take_stock').slots.stock.indexOf('mat_water'), method: 0 }, numbers: { minutes } });
+};
 const eat = (g, resource, qty) => g.act({ act: 'act_ingest', slots: { goods: menuOf(g, 'act_ingest').slots.goods.indexOf(resource) }, numbers: { qty } });
 const acct = (g, who, resource) => accountsOf(g.engine, g.state, who).find((a) => a.resource === resource && a.balance > 0);
 const propose = (g, who, account, qty, more = {}) => g.submitProposal({ effects: [{ op: 'ingest', actor: who, account, qty, ...more }] });

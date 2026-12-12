@@ -9,7 +9,7 @@
 // 记得什么（主观知情库 state.knowing，social/knowing.mjs；李白 12-07 线 6 裁定）：各地点的 tries 面 = 需要 → {item 那里有什么, won 成, lost 没成, stuck 扑空时的轻重（没有扑空过就没有）}。
 //   开局只记得自己的住处（那里放着什么能补哪些需要）和本聚落的取用点（开局先验）；去过之后按结果改。成的可能 = (成 + 1) ÷ (成 + 没成 + 2)（拉普拉斯法则：没试过是一半）。
 //   远处有没有、枯没枯，不读世界真值：只凭到场看见、家人或成交对手转述而记得的（social/observer.mjs#believedDraws；记得已取空且还没忘的不去，忘了就再去看一眼），到了才知道。
-//   到场即看见（落位通知），出门前再看一眼所在处（observer.mjs#observe）；睡下时把忘掉的清出存档（knowing.mjs#sweep）；从家里出门前与在家的家人碰面（economy/surplus.mjs#meetAtHome）。
+//   到场即看见（落位通知），动身走开、躺下睡着之前再看一眼所在处（离场通知，observer.mjs#onAway）；睡下时把忘掉的清出存档（knowing.mjs#sweep）；从家里出门前与在家的家人碰面（economy/surplus.mjs#meetAtHome）。
 // 买卖（economy/trade-mind.mjs）：拿主意时先应同地合条件的求购单；补不了的需要（手边、眼前、记得的地方都没有）先应同地合适的卖单，再对账自己的求购单。
 // 应单做工（rules/act/work-mind.mjs）：本人一条需要都没感觉到时，接同地求购单做工交割；接了的单记在 minds.<本人>.job。
 // 赶集（李白 12-03 裁定 Q3）：五日一集的集日白天可以直接去；非集日赶市只凭见闻：记得市集上有人求购、卖货（知情库 market 面，亲见或听说），或自己在那儿成交过；没见闻不空跑，饿了照旧原地挂单。
@@ -36,9 +36,9 @@ import { placeChainOf, placeOf } from '../place/zone.mjs';
 import { atHand, atOwnHome, withinReach } from '../place/reach.mjs';
 import { ASPECT, VIA, forgetAspect, learn, recall, recallAll, sweep, textsOf, witness } from '../social/knowing.mjs';
 import { controlledByPlayer } from '../social/control.mjs';
-import { believedDraws, homeKnown, homePlaceOf, knownSupplies, marketBelief, memoriesOf, observe, supplies } from '../social/observer.mjs';
+import { believedDraws, homeKnown, homePlaceOf, knownSupplies, marketBelief, memoriesOf, perceive, supplies } from '../social/observer.mjs';
 import { hasCraft, jobStands, ordersSeen, pickDirection, pickingInPlace, supplyStep, workStep } from './work-mind.mjs';
-import { drawHere, drawnAt, drawnRoom, sourceHere, vesselContents, vesselHolds, vesselOf } from '../place/resource-field.mjs';
+import { drawHere, drawPointsAt, drawnAt, drawnRoom, vesselContents, vesselHolds, vesselOf } from '../place/resource-field.mjs';
 import { minutesToReach, needCourses } from '../status/need.mjs';
 import { ingestFor, ingestStockFor, mealAhead, pieceRelief } from '../status/ingest.mjs';
 import { sleepMinutes } from '../status/sleep.mjs';
@@ -152,9 +152,9 @@ const clockOf = (engine, state) => clockMinute(engine, state);
 
 /**
  * 为一条感觉到的需要，此刻能走的第一步（见文件头倒推次序）。courses 是本人此刻全部需要的去向。
- * @param {MindEngine} engine @param {object} state @param {string} id @param {Known} known @param {ReadonlyArray<Course>} courses @param {Course} c @param {string[]} hand @param {readonly string[]} chain @param {number} weight @returns {Option[]}
+ * @param {MindEngine} engine @param {object} state @param {string} id @param {Known} known @param {ReadonlyArray<Course>} courses @param {Course} c @param {string[]} hand @param {readonly string[]} taps @param {number} weight @returns {Option[]}
  */
-function stepsFor(engine, state, id, known, courses, c, hand, chain, weight, at) {
+function stepsFor(engine, state, id, known, courses, c, hand, taps, weight, at) {
   /** @type {Option[]} */
   const direct = hand.flatMap((account) => {
     const plan = ingestFor(engine, state, id, account, c);
@@ -164,7 +164,7 @@ function stepsFor(engine, state, id, known, courses, c, hand, chain, weight, at)
     const minutes = possible(() => sleepMinutes(engine, state, id, courses));
     if (minutes !== null) direct.push({ effects: [{ op: 'sleep', actor: id }], minutes, relief: c.s, odds: SURE, goal: null });
   }
-  for (const place of chain) {
+  for (const place of taps) {
     for (const d of drawnAt(engine, state, place).filter((x) => supplies(engine, state, id, x.product, c.row.id))) {
       const sip = ingestStockFor(engine, state, id, place, d, c);
       if (sip !== null) direct.push({ effects: [sip.effect], minutes: sip.minutes, relief: sip.relief, odds: SURE, goal: null });
@@ -233,8 +233,9 @@ function decideOnce(engine, state, id, at, bank) {
     return known[place][need];
   };
   const goal = readPath(state, P.minds_goal(id));
-  const pos = dim(engine, state, kindOfEntity(engine, state, id), id, 'pos').value;
-  const chain = placeChainOf(engine, state, pos);
+  // 此处取用点：本人站着的这一处够得着的取用点（place/resource-field.mjs#drawPointsAt，全书唯一判法：人在其中的取用设施与脚下所属的存量单元；与取用写者、菜单、此处投影同一处判）。
+  const [standing] = placeChainOf(engine, state, dim(engine, state, kindOfEntity(engine, state, id), id, 'pos').value);
+  const taps = standing === undefined ? [] : drawPointsAt(engine, state, standing);
   // 同地有人求购、本人手边相对富余的货，先应单（economy/trade-mind.mjs；卖了之后手边的货现读）。买到货的人是当面拿到的，下一分钟就会再想（手上正忙的做完再想）。
   /** @type {import('../economy/trade-mind.mjs').TradeEvent[]} 买卖事务发出的事件 */
   const events = [];
@@ -261,7 +262,7 @@ function decideOnce(engine, state, id, at, bank) {
   const sought = here ? felt.find((c) => c.row.id === goal.need) : undefined;
   if (sought !== undefined) {
     const seen = revise(goal.place, goal.need);
-    if (!anyHere(engine, state, id, goal.need, hand, chain)) {
+    if (!anyHere(engine, state, id, goal.need, hand)) {
       seen.lost += 1;
       seen.stuck = gravity(engine, state, courses, sought);
     } else {
@@ -276,8 +277,8 @@ function decideOnce(engine, state, id, at, bank) {
   const ranked = felt.flatMap((c) => {
     const left = minutesLeft(engine, state, courses, c);
     const weight = gravity(engine, state, courses, c);
-    const steps = stepsFor(engine, state, id, known, courses, c, hand, chain, weight, at);
-    if (steps.length === 0 && !anyHere(engine, state, id, c.row.id, hand, chain) && !Object.entries(known).some(([p, needs]) => p !== atPlace && needs[c.row.id] !== undefined && worthTrying(needs[c.row.id], weight) && !believedHidden(engine, state, id, p, at))) unmet.push(c);
+    const steps = stepsFor(engine, state, id, known, courses, c, hand, taps, weight, at);
+    if (steps.length === 0 && !anyHere(engine, state, id, c.row.id, hand) && !Object.entries(known).some(([p, needs]) => p !== atPlace && needs[c.row.id] !== undefined && worthTrying(needs[c.row.id], weight) && !believedHidden(engine, state, id, p, at))) unmet.push(c);
     return steps.map((o) => ({ need: c.row.id, o, left }));
   });
   // 缺着的器物只在市集上求购、应卖单。
@@ -361,10 +362,10 @@ function decideOnce(engine, state, id, at, bank) {
     return [...events, ...started.events];
   }
   // 没别的可做：没感觉到需要的照记着的求购备货、挑余货上市、缺件赶集、有手艺的集日去看看；缺钱买不了所需的挑余粮上市；有补不了的需要、手上有钱的走去市集。
-  const sell = () => sellTrip(engine, state, id, at, market, orders, courses, known, chain);
+  const sell = () => sellTrip(engine, state, id, at, market, orders, courses, known, taps);
   const errand = (felt.length === 0
-    ? supplyStep(engine, state, id, orders) ?? sell() ?? buyTrip(engine, state, id, at, market, toBuy, courses, lacks, known, chain) ?? craftVisit(engine, state, id, at, market, courses, known, chain)
-    : broke ? sell() : buyTrip(engine, state, id, at, market, toBuy, courses, [], known, chain))
+    ? supplyStep(engine, state, id, orders) ?? sell() ?? buyTrip(engine, state, id, at, market, toBuy, courses, lacks, known, taps) ?? craftVisit(engine, state, id, at, market, courses, known, taps)
+    : broke ? sell() : buyTrip(engine, state, id, at, market, toBuy, courses, [], known, taps))
     ?? homeTrip(engine, state, id, at, courses);
   if (errand !== null) {
     const started = begin(engine, state, id, errand, at);
@@ -389,7 +390,7 @@ function decideOnce(engine, state, id, at, bank) {
   }
   // 眼前有、只是这会儿吃不下：等到身体收得了一件，或胃里腾出地方再想。
   const waits = felt.flatMap((c) => usableAt(engine, state, id, at, c, [
-    ...suppliesHere(engine, state, id, c.row.id, hand, chain),
+    ...suppliesHere(engine, state, id, c.row.id, hand),
     ...Object.values(known).flatMap((needs) => (needs[c.row.id] !== undefined && worthTrying(needs[c.row.id], gravity(engine, state, courses, c)) ? [needs[c.row.id].item] : [])),
   ]));
   const marks = nextWake(engine, state, id, at, courses);
@@ -432,7 +433,6 @@ function bringHome(engine, state, id, at) {
   const goods = forHome(engine, state, id, at);
   if (goods.length === 0) return [];
   const { house, members } = householdOf(engine, state, id);
-  const here = placeOf(engine, state, id);
   const { reason } = Object(ruleValue(engine.docData, 'social', 'stow'));
   const spot = Object(dim(engine, state, kindOfEntity(engine, state, id), id, 'pos').value);
   const r = runTransaction(engine, state, (tx) => {
@@ -443,7 +443,9 @@ function bringHome(engine, state, id, at) {
     }
   });
   if (!r.ok) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${id} cannot bring goods home: ${String(r.code)}`);
-  return members.filter((m) => m !== id && placeOf(engine, state, m) === here);
+  // 此刻在家的家里人：眼前同处的人（此处投影 social/observer.mjs#perceive）。
+  const here = perceive(engine, state, id, at)?.people ?? [];
+  return members.filter((m) => m !== id && here.includes(m));
 }
 
 /** 家里人当面看见有东西拿回来了：忘掉各自对这一处的扑空（李白 12-05 裁定；只限在场的人，不隔空清）。 @param {MindEngine} engine @param {object} state @param {readonly string[]} ids @param {string | null} here @param {number} at */
@@ -467,14 +469,13 @@ function write(engine, state, id, f) {
   if (!r.ok) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `knowing of ${id} cannot be written: ${String(r.code)}`);
 }
 
-/** 开始一件事；是出门（含走路），走之前再看一眼所在处（observer.mjs#observe），人此刻在自己住处的再与在家的家人碰面（离家前说一声、看一眼家里，economy/surplus.mjs#meetAtHome）。 @param {MindEngine} engine @param {object} state @param {string} id @param {ReadonlyArray<Record<string, unknown>>} effects @param {number} at */
+/**
+ * 开始一件事；是出门（含走路），人此刻在自己住处的先与在家的家人碰面（离家前说一声、看一眼家里，economy/surplus.mjs#meetAtHome）。
+ * 走之前再看一眼所在处由走路原语在启程那一刻统一做（离场通知，social/observer.mjs#onAway：玩家与居民同一条路），不在这里另看。
+ * @param {MindEngine} engine @param {object} state @param {string} id @param {ReadonlyArray<Record<string, unknown>>} effects @param {number} at
+ */
 function begin(engine, state, id, effects, at) {
-  if (effects.some((e) => e.op === 'walk')) {
-    write(engine, state, id, (tx) => {
-      observe(engine, state, id, at, false, tx);
-      if (atOwnHome(engine, state, id)) meetAtHome(engine, state, id, at, true, tx);
-    });
-  }
+  if (effects.some((e) => e.op === 'walk') && atOwnHome(engine, state, id)) write(engine, state, id, (tx) => meetAtHome(engine, state, id, at, true, tx));
   return startActivity(engine, state, { actor: id, effects: [...effects] }, id);
 }
 
@@ -563,10 +564,10 @@ function noteOrders(engine, state, id, at, market, courses) {
   return next;
 }
 
-/** 有手艺的人集日没事做：走去市集看看有没有人要。 @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @param {string | null} market @param {ReadonlyArray<Course>} courses @param {Known} known @param {readonly string[]} chain @returns {Array<Record<string, unknown>> | null} */
-function craftVisit(engine, state, id, at, market, courses, known, chain) {
+/** 有手艺的人集日没事做：走去市集看看有没有人要。 @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @param {string | null} market @param {ReadonlyArray<Course>} courses @param {Known} known @param {readonly string[]} taps @returns {Array<Record<string, unknown>> | null} */
+function craftVisit(engine, state, id, at, market, courses, known, taps) {
   if (market === null || !marketDay(engine, at).open || placeOf(engine, state, id) === market || !hasCraft(engine, state, id)) return null;
-  return setOut(engine, state, id, known, courses, chain, market);
+  return setOut(engine, state, id, known, courses, taps, market);
 }
 
 /**
@@ -582,9 +583,9 @@ function forget(engine, state, id, at) {
 
 /**
  * 挑余粮上市的下一步（见文件头）：随身已经带着超出自家边际的货就走去市集；还放在眼前的住处就先拿起来。到了市集没卖掉的记下余量。没有可做的为 null。
- * @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @param {string | null} market @param {Readonly<Record<string, string>>} orders @param {ReadonlyArray<Course>} courses @param {Known} known @param {readonly string[]} chain @returns {Array<Record<string, unknown>> | null}
+ * @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @param {string | null} market @param {Readonly<Record<string, string>>} orders @param {ReadonlyArray<Course>} courses @param {Known} known @param {readonly string[]} taps @returns {Array<Record<string, unknown>> | null}
  */
-function sellTrip(engine, state, id, at, market, orders, courses, known, chain) {
+function sellTrip(engine, state, id, at, market, orders, courses, known, taps) {
   if (market === null || (!marketDay(engine, at).open && !heardOf(engine, state, id, market, at).demand && !tradedAt(engine, state, id, market, at))) return null;
   const pantry = pantryOf(engine, state, id, at);
   const goods = [...pantry.stock.keys()].sort().flatMap((resource) => {
@@ -613,7 +614,7 @@ function sellTrip(engine, state, id, at, market, orders, courses, known, chain) 
     return null;
   }
   if (!there && !affordsTrip(engine, state, id, courses, market)) return null;
-  if (carried) return fillFirst(engine, state, id, known, courses, chain, market) ?? [{ op: 'walk', actor: id, place: market }];
+  if (carried) return fillFirst(engine, state, id, known, courses, taps, market) ?? [{ op: 'walk', actor: id, place: market }];
   const home = homePlaceOf(engine, state, id);
   // 余粮放在住处、人在外头：先回去取（没有常住处的人没处可取，跳过）。
   if (home !== null && placeOf(engine, state, id) !== home) return possible(() => walkMinutes(engine, state, id, home)) === null ? null : [{ op: 'walk', actor: id, place: home }];
@@ -651,10 +652,10 @@ function affordsTrip(engine, state, id, courses, place, saving) {
 /**
  * 出远门前备水（李白 12-03 第二轮裁定 2）：往返步行会让某条会致死、能从取用点装走的需要走到本人感知点，而身上带的又撑不到回来的，
  * 先提自家放着、正盛着它的容器；没有才走到记得的取用点装满（手上没容器先拿一件空的）。返回这一步，不用做或做不了为 null。
- * @param {MindEngine} engine @param {object} state @param {string} id @param {Known} known @param {ReadonlyArray<Course>} courses @param {readonly string[]} chain @param {string} market
+ * @param {MindEngine} engine @param {object} state @param {string} id @param {Known} known @param {ReadonlyArray<Course>} courses @param {readonly string[]} taps @param {string} market
  * @returns {Array<Record<string, unknown>> | null}
  */
-function fillFirst(engine, state, id, known, courses, chain, market) {
+function fillFirst(engine, state, id, known, courses, taps, market) {
   const trip = possible(() => walkMinutes(engine, state, id, market));
   if (trip === null) return null;
   for (const c of courses) {
@@ -667,24 +668,24 @@ function fillFirst(engine, state, id, known, courses, chain, market) {
     const { minutes } = Object(ruleValue(engine.docData, 'social', 'stow'));
     const filled = filledVessel(engine, state, id, c.row.id);
     if (filled !== undefined) return [{ op: 'stow', actor: id, account: filled, qty: 1, direction: pickDirection(engine) }, { op: 'time', minutes: Number(minutes) }];
-    const points = [...new Set([...chain, ...Object.keys(known).filter((p) => known[p][c.row.id] !== undefined).sort()])]
+    const points = [...new Set([...taps, ...Object.keys(known).filter((p) => known[p][c.row.id] !== undefined).sort()])]
       .flatMap((place) => believedDraws(engine, state, id, place, clockOf(engine, state)).filter((d) => supplies(engine, state, id, d.product, c.row.id)).map((d) => ({ place, d })));
     if (points.length === 0) continue;
-    for (const { place, d } of points.filter((p) => chain.includes(p.place))) {
+    for (const { place, d } of points.filter((p) => taps.includes(p.place))) {
       const fill = drawHere(engine, state, id, place, d, forSale(engine, state, id));
       if (fill !== null) return [fill.effect];
     }
     // 不绕远打水（李白 12-04 裁定 2）：别处的取用点须比目的地近，或与此刻所在地同属一个聚落。
     const here = placeOf(engine, state, id);
     const org = here === null ? undefined : governorOf(engine, state, here)?.org;
-    const away = points.filter((p) => !chain.includes(p.place) && ((possible(() => walkMinutes(engine, state, id, p.place)) ?? Infinity) < trip || (org !== undefined && governorOf(engine, state, p.place)?.org === org)));
+    const away = points.filter((p) => !taps.includes(p.place) && ((possible(() => walkMinutes(engine, state, id, p.place)) ?? Infinity) < trip || (org !== undefined && governorOf(engine, state, p.place)?.org === org)));
     const to = away.find((p) => drawnRoom(engine, state, id, p.d, forSale(engine, state, id)) > 0 && possible(() => walkMinutes(engine, state, id, p.place)) !== null);
     if (to !== undefined) return [{ op: 'walk', actor: id, place: to.place }];
     const hand = atHand(engine, state, id).map((account) => ({ account, spot: lotSpot(engine, state, account), vessel: vesselOf(engine, state, account) }));
     if (hand.some((a) => a.vessel !== null && a.spot === null)) continue;
     const lying = hand.filter((a) => a.spot !== null && a.vessel !== null);
     const reached = lying.length === 0 ? new Map() : pickingInPlace(engine, state, id);
-    const spare = lying.find((a) => leftOf(engine, state, a.account, reached) > 0n && [...points.filter((p) => chain.includes(p.place)), ...away].some((p) => vesselHolds(engine, state, Object(a.vessel), p.d) > 0));
+    const spare = lying.find((a) => leftOf(engine, state, a.account, reached) > 0n && [...points.filter((p) => taps.includes(p.place)), ...away].some((p) => vesselHolds(engine, state, Object(a.vessel), p.d) > 0));
     if (spare === undefined) continue;
     return [{ op: 'stow', actor: id, account: spare.account, qty: 1, direction: pickDirection(engine) }, { op: 'time', minutes: Number(minutes) }];
   }
@@ -721,30 +722,30 @@ function filledVessel(engine, state, id, need) {
   });
 }
 
-/** 出门去市集的这一步：身体撑不住往返即不去（saving 里的需要正是这一趟要去解决的，不拦）；该先装水的先装水。 @param {MindEngine} engine @param {object} state @param {string} id @param {Known} known @param {ReadonlyArray<Course>} courses @param {readonly string[]} chain @param {string} market @param {ReadonlySet<string>} [saving] @returns {Array<Record<string, unknown>> | null} */
-function setOut(engine, state, id, known, courses, chain, market, saving) {
-  return affordsTrip(engine, state, id, courses, market, saving) ? fillFirst(engine, state, id, known, courses, chain, market) ?? [{ op: 'walk', actor: id, place: market }] : null;
+/** 出门去市集的这一步：身体撑不住往返即不去（saving 里的需要正是这一趟要去解决的，不拦）；该先装水的先装水。 @param {MindEngine} engine @param {object} state @param {string} id @param {Known} known @param {ReadonlyArray<Course>} courses @param {readonly string[]} taps @param {string} market @param {ReadonlySet<string>} [saving] @returns {Array<Record<string, unknown>> | null} */
+function setOut(engine, state, id, known, courses, taps, market, saving) {
+  return affordsTrip(engine, state, id, courses, market, saving) ? fillFirst(engine, state, id, known, courses, taps, market) ?? [{ op: 'walk', actor: id, place: market }] : null;
 }
 
-/** 有补不了的需要、手上有可出价的钱、不在市集上：走去市集（集日直接去，平日要在那儿见过卖货或成交过）。 @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @param {string | null} market @param {ReadonlyArray<Course>} unmet @param {ReadonlyArray<Course>} courses @param {ReadonlyArray<unknown>} lacks 缺着的器物（只等集日去） @param {Known} known @param {readonly string[]} chain @returns {Array<Record<string, unknown>> | null} */
-function buyTrip(engine, state, id, at, market, unmet, courses, lacks, known, chain) {
+/** 有补不了的需要、手上有可出价的钱、不在市集上：走去市集（集日直接去，平日要在那儿见过卖货或成交过）。 @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @param {string | null} market @param {ReadonlyArray<Course>} unmet @param {ReadonlyArray<Course>} courses @param {ReadonlyArray<unknown>} lacks 缺着的器物（只等集日去） @param {Known} known @param {readonly string[]} taps @returns {Array<Record<string, unknown>> | null} */
+function buyTrip(engine, state, id, at, market, unmet, courses, lacks, known, taps) {
   if (market === null || (unmet.length === 0 && lacks.length === 0) || placeOf(engine, state, id) === market || !hasMedium(engine, state, id)) return null;
   if (!marketDay(engine, at).open && (unmet.length === 0 || (!heardOf(engine, state, id, market, at).supply && !tradedAt(engine, state, id, market, at)))) return null;
   // 这趟确实去买的需要（含它们的溢出下级，如饿到动用储备）不拦，否则快饿死的人反而不去买粮；不去买的（如缺水）照拦。
   const saving = new Set();
   for (const c of needsToBuy(engine, state, id, unmet, courses, known)) for (let x = c; x !== undefined; x = below(courses, x)) saving.add(x.row.id);
-  return setOut(engine, state, id, known, courses, chain, market, saving);
+  return setOut(engine, state, id, known, courses, taps, market, saving);
 }
 
-/** 眼前（随身、自己住处、所在取用点）能补这条需要的物品。 @param {MindEngine} engine @param {object} state @param {string} id @param {string} need @param {string[]} hand @param {readonly string[]} chain @returns {string[]} */
-function suppliesHere(engine, state, id, need, hand, chain) {
+/** 眼前（随身、自己住处、此处取用点）能补这条需要的物品：取用点的看此处投影里还有余量的（social/observer.mjs#perceive 的 sources，与给玩家看的眼前同一份）。 @param {MindEngine} engine @param {object} state @param {string} id @param {string} need @param {string[]} hand @returns {string[]} */
+function suppliesHere(engine, state, id, need, hand) {
   const held = hand.map((account) => parseAccount(engine, account).resource);
-  const drawn = chain.flatMap((place) => drawnAt(engine, state, place).filter((d) => (possible(() => sourceHere(engine, state, id, place, d.stock))?.available ?? 0) > 0).map((d) => d.product));
+  const drawn = (perceive(engine, state, id, clockOf(engine, state))?.sources ?? []).filter((x) => x.qty > 0n).map((x) => x.product);
   return [...new Set([...held, ...drawn])].filter((resource) => supplies(engine, state, id, resource, need)).map((resource) => String(physicalItemOf(engine, resource)));
 }
 
-/** 眼前有没有能补这条需要的东西（吃不吃得下另说）。 @param {MindEngine} engine @param {object} state @param {string} id @param {string} need @param {string[]} hand @param {readonly string[]} chain @returns {boolean} */
-const anyHere = (engine, state, id, need, hand, chain) => suppliesHere(engine, state, id, need, hand, chain).length > 0;
+/** 眼前有没有能补这条需要的东西（吃不吃得下另说）。 @param {MindEngine} engine @param {object} state @param {string} id @param {string} need @param {string[]} hand @returns {boolean} */
+const anyHere = (engine, state, id, need, hand) => suppliesHere(engine, state, id, need, hand).length > 0;
 
 /**
  * 眼前有或记得哪儿有、这会儿吃不下的，什么时候再想：身体还收不了一件的，等到收得了；收得了而没吃成的（胃满），等胃里腾出地方。

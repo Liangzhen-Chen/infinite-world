@@ -21,14 +21,14 @@ import { readPath } from '../../kernel/storage.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { craftCost, fixedToolsAt, hasTool, inputGroups, outputRows, reachable } from '../item/craft.mjs';
 import { accountsOf, isHeapProduct, isPiece, isSpendable, lotSpot, parseAccount, physicalItemOf, vocabEntry, countNumber, minQty, qtyOf, readQty } from '../economy/ledger.mjs';
-import { isLive, offerHere, offerOrNull, offersFacing } from '../economy/offers.mjs';
+import { isLive, offerHere, offerOrNull } from '../economy/offers.mjs';
 import { byWorth, demandAt, goodsSpare, hasMedium, maySell, wantsOf } from '../economy/trade-mind.mjs';
 import { householdOf, marketDay, ownedCount } from '../economy/surplus.mjs';
 import { governorOf, placesOf } from '../polity/govern.mjs';
 import { householdAccounts } from '../place/reach.mjs';
-import { advanceCeiling, drawnAt, gatherHere, heapAvailable } from '../place/resource-field.mjs';
+import { advanceCeiling, drawnAt, gatherHere } from '../place/resource-field.mjs';
 import { placeOf } from '../place/zone.mjs';
-import { believedDraws, knownPlaces } from '../social/observer.mjs';
+import { believedDraws, hereDrawn, knownPlaces, offersStanding, perceive } from '../social/observer.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { dim } from '../../kernel/dimensions.mjs';
 import { resourceOfItem } from '../social/outfit.mjs';
@@ -53,11 +53,12 @@ export function pickDirection(engine) {
  * @param {WorkEngine} engine @param {object} state @param {string} id @returns {Map<string, bigint>}
  */
 export function pickingInPlace(engine, state, id) {
-  const here = placeOf(engine, state, id);
+  // 同在一处的人：此处投影里眼前的人（social/observer.mjs#perceive，与给玩家看的同一份）。
+  const here = perceive(engine, state, id, clockMinute(engine, state))?.people ?? [];
   const direction = pickDirection(engine);
   /** @type {Map<string, bigint>} */
   const out = new Map();
-  for (const m of householdOf(engine, state, id).members.filter((x) => x !== id && placeOf(engine, state, x) === here)) {
+  for (const m of householdOf(engine, state, id).members.filter((x) => here.includes(x))) {
     const effects = readPath(state, engine.P.activities_effects(m));
     for (const e of Array.isArray(effects) ? effects : []) {
       if (Object(e).op !== 'stow' || Object(e).direction !== direction) continue;
@@ -200,8 +201,8 @@ export function workStep(engine, state, id, job, courses, at) {
     const o = offerOrNull(engine, state, job);
     return o === null ? null : inTime(o, stepFor(engine, state, id, o, courses, at, true));
   }
-  const able = offersFacing(engine, state, id)
-    .filter((o) => o.maker !== id && offerHere(engine, state, id, o) && offerHere(engine, state, o.maker, o))
+  // 眼前作数的单（social/observer.mjs#offersStanding，与应单、看有人要什么同一处判）：对本人摆着、别人摆给大家看的、挂单人在场的。
+  const able = offersStanding(engine, state, id, at)
     .flatMap((o) => inTime(o, stepFor(engine, state, id, o, courses, at, false)) ?? [])
     .map((step) => ({ step, give: step.give, per: BigInt(step.minutes), seq: step.seq }));
   return able.sort(byWorth(engine, state, id, at, able))[0]?.step ?? null;
@@ -221,13 +222,15 @@ function knownIn(engine, state, id, town) {
 
 /**
  * 本聚落里本人知道、认为取得到这种物品的原料堆（走得到的，按路上分钟、地点代号排）。只限本人常住聚落；记得已取空（没熟、收光）且还没忘的不算（见文件头）。
+ * 堆是本人此刻的此处取用点之一（social/observer.mjs#hereDrawn，唯一判法：脚下所属的存量单元）即已经够得着，路上 0 分钟，不必先挪到那片地的某一格再取（与玩家的取用卡同一处判；李白 12-12 裁定）。
  * @param {WorkEngine} engine @param {object} state @param {string} id @param {string} town @param {string} item */
 function sourcesOf(engine, state, id, town, item) {
   const product = resourceOfItem(engine, item);
   const at = clockMinute(engine, state);
+  const here = hereDrawn(engine, state, id);
   return knownIn(engine, state, id, town).flatMap((place) => {
     const d = believedDraws(engine, state, id, place, at).find((x) => x.product === product && !x.matter.needsContainer);
-    const minutes = d === undefined ? null : minutesTo(engine, state, id, place);
+    const minutes = d === undefined ? null : here.includes(place) ? 0 : minutesTo(engine, state, id, place);
     return d === undefined || minutes === null ? [] : [{ place, d, minutes }];
   }).sort((a, b) => a.minutes - b.minutes || (a.place < b.place ? -1 : 1));
 }
@@ -300,7 +303,9 @@ function gatherStep(engine, state, id, resource, qty) {
   const from = sourcesOf(engine, state, id, town, goods)[0];
   if (from === undefined) return null;
   if (from.minutes > 0) return [{ op: 'walk', actor: id, place: from.place }];
-  if (heapAvailable(engine, state, from.place, from.d) < 1n) return null; // 到了现场堆是空的（没熟或已取空）：不再算还差几件
+  // 堆就在眼前（此处取用点）：看此处投影里它还剩几件（social/observer.mjs#perceive 的 sources），空了（没熟或已取空）不再算还差几件。
+  const left = perceive(engine, state, id, clockMinute(engine, state))?.sources.find((x) => x.place === from.place && x.stock === from.d.stock)?.qty ?? 0n;
+  if (left < 1n) return null;
   const want = shortOf(engine, state, id, resource, qty);
   const take = want < 1n ? null : gatherHere(engine, state, id, from.place, from.d, countNumber(want));
   return take === null ? null : [take.effect];

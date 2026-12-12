@@ -222,9 +222,12 @@ test('4. 睡着、能力不够、别人的账户、数量超过余额、空账�
   assert.equal(snap(g), before);
 });
 
-test('5. 放下的容器不再盛水（take 没地方）：只放锅则取量 = 两罐 6 + 6 = 12 件；全放下则被拒；装了水的容器连水放下、拿起，取来的水本身不能散放、没处装时单独拿不起；拿起后又能装', async () => {
+test('5. 放下的容器不再盛水（take 没地方；人在井边）：只放锅则取量 = 两罐 6 + 6 = 12 件；全放下则被拒；装了水的容器连水放下、拿起，取来的水本身不能散放、没处装时单独拿不起；拿起后又能装', async () => {
   const { g, who } = await boot('stow-take-');
   const point = 'bld_well_bs';
+  // 取用必须到场（李白 12-11 收口三裁定 a）：先用真实的步行原语走到井边，下面的放下、取水、拿起都在井边做（放下拿起不挑地点）。
+  const walkToWell = (/** @type {any} */ world, /** @type {string} */ id) => { const walked = world.submitProposal({ effects: [{ op: 'walk', actor: id, place: point }] }); assert.equal(walked.ok, true, JSON.stringify(walked)); };
+  walkToWell(g, who);
   const takeIt = () => { const m = g.menu(who).affordances.find((a) => a.act === 'act_take_stock'); return g.act({ act: 'act_take_stock', slots: { point: m.slots.point.indexOf(point), stock: m.slots.stock.indexOf('mat_water'), method: 0 }, numbers: { minutes: 1 } }); };
   assert.equal(stow(g, who, 'put', POT).ok, true);
   let r = takeIt();
@@ -262,6 +265,7 @@ test('5. 放下的容器不再盛水（take 没地方）：只放锅则取量 = 
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
   // 重开一局：三件容器全放下后取水被拒。
   const b = await boot('stow-take2-');
+  walkToWell(b.g, b.who);
   for (const res of [POT, JAR, JAR]) assert.equal(stow(b.g, b.who, 'put', res).ok, true);
   const mm = b.g.menu(b.who).affordances.find((a) => a.act === 'act_take_stock');
   const snapBefore = snap(b.g);
@@ -270,6 +274,7 @@ test('5. 放下的容器不再盛水（take 没地方）：只放锅则取量 = 
   assert.deepEqual(conservationCheck(b.g.engine, b.g.state), []);
   // 散货容器走同一装载规则：逐件容器都放下后，另给 2 只散货罐取水 1500 × 2，两只都有水：放一只带走一只的水，放两只水全走；没装水的散货罐放得下。
   const full = await boot('stow-bulk-full-');
+  walkToWell(full.g, full.who);
   for (const res of [POT, JAR, JAR]) assert.equal(stow(full.g, full.who, 'put', res).ok, true);
   grant(full.g, full.who, JAR, 2);
   const fm = full.g.menu(full.who).affordances.find((a) => a.act === 'act_take_stock');
