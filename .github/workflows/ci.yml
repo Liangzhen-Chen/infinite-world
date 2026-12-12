@@ -1,5 +1,6 @@
-# 远端 CI：干净 Linux 容器跑类型检查、4 条结构底线、核心测试与零 mock 烟测。
-# PR 上跑 job main（合入闸门，分支保护必需检查名，不改名）；合入 master 后与每日定时跑 job full（另加数据核对与历史验收全量）。
+# 远端 CI：干净 Linux 容器跑类型检查、结构底线、核心测试与零 mock 烟测。测试文件由 tools/ci/shard.mjs 分给多台机器并行跑（一个不漏、一个不重）。
+# PR 上 job main 是合入闸门（分支保护必需检查名，不改名）：先逐一核对前置 job 全部 success，再跑烟测与拔线验证。
+# 合入 master 后、每日定时与手动触发跑全量（另加数据核对与历史验收全量），由 job full 汇总。
 name: CI
 
 on:
@@ -8,13 +9,20 @@ on:
   pull_request:
   schedule:
     - cron: '0 18 * * *'
+  # 手动跑全量：gh workflow run ci.yml --ref <分支>
+  workflow_dispatch:
+
+env:
+  # pr：tests/kernel 全部，加本 PR 改到的 tests/acceptance/<卡>/；full：tests/kernel 加 tests/acceptance 全部。
+  MODE: ${{ github.event_name == 'pull_request' && 'pr' || 'full' }}
+  BASE_SHA: ${{ github.event.pull_request.base.sha }}
 
 jobs:
-  main:
-    if: github.event_name == 'pull_request'
+  # 定分片：输出 matrix 用的分片名；分配明细打在日志里。脚本自检并集与互斥，不过即红。
+  plan:
     runs-on: ubuntu-latest
-    env:
-      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,28 +31,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-          cache: npm
-      - run: npm ci
-      - run: npm run typecheck
-      - run: node tools/guard/check.mjs
-      # 计时测试名单只在 tests/timing-tests.txt 一处（main 与 full 共读）。
-      - name: 计时测试（串行，不与其他测试并发）
+      - id: plan
         run: |
-          grep -v '^#' tests/timing-tests.txt | sed '/^$/d' > "$RUNNER_TEMP/timing.txt"
-          xargs -a "$RUNNER_TEMP/timing.txt" -d '\n' node --test --test-concurrency=1
-      - name: 核心测试（tests/kernel 全部，加本 PR 改到的 tests/acceptance/<卡>/）
-        run: |
-          ls tests/kernel/*.test.mjs > "$RUNNER_TEMP/all.txt"
-          for d in $(git diff --name-only "$BASE_SHA" HEAD -- tests/acceptance/ | cut -d/ -f1-3 | sort -u); do
-            if [ -d "$d" ]; then find "$d" -name '*.test.mjs' >> "$RUNNER_TEMP/all.txt"; fi
-          done
-          grep -v -x -F -f "$RUNNER_TEMP/timing.txt" "$RUNNER_TEMP/all.txt" > "$RUNNER_TEMP/rest.txt"
-          xargs -a "$RUNNER_TEMP/rest.txt" -d '\n' node --test
-      - run: npm run test:e2e
-      - run: node tools/guard/wire-cut.mjs
+          matrix=$(node tools/ci/shard.mjs plan "$MODE")
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
-  full:
-    if: github.event_name != 'pull_request'
+  # 类型检查与结构底线；全量另加数据核对与状态快照生成。
+  checks:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -58,17 +51,110 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: node tools/guard/check.mjs
-      - run: node tools/bake/build-grid.mjs --check
-      - run: node tools/convert-people.mjs --check
-      - run: node tools/gen-status-snapshot.mjs
-      - name: 计时测试（串行，不与其他测试并发）
+      - if: env.MODE == 'full'
+        run: node tools/bake/build-grid.mjs --check
+      - if: env.MODE == 'full'
+        run: node tools/convert-people.mjs --check
+      - if: env.MODE == 'full'
+        run: node tools/gen-status-snapshot.mjs
+
+  # 计时测试名单只在 tests/timing-tests.txt 一处；独占一台机器串行跑，不与其他测试抢 CPU。
+  timing:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: 计时测试（串行）
         run: |
-          grep -v '^#' tests/timing-tests.txt | sed '/^$/d' > "$RUNNER_TEMP/timing.txt"
-          xargs -a "$RUNNER_TEMP/timing.txt" -d '\n' node --test --test-concurrency=1
-      - name: 全量（test:all 同范围，去掉上一步已串行跑过的计时测试）
+          node tools/ci/shard.mjs files "$MODE" timing > "$RUNNER_TEMP/files.txt"
+          xargs -a "$RUNNER_TEMP/files.txt" -d '\n' node --test --test-concurrency=1
+
+  # 其余测试：超重文件各占一台（heavy-n），别的轮流分到通用分片（rest-n）。一片红不取消别的片，一轮看全。
+  shard:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ubuntu-latest
+    env:
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # 分片脚本要读 git 历史，口径与 plan 一致。
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: 本分片的测试
         run: |
-          { find tests/kernel -maxdepth 1 -name '*.test.mjs'; find tests/acceptance -name '*.test.mjs'; } | sort > "$RUNNER_TEMP/all.txt"
-          grep -v -x -F -f "$RUNNER_TEMP/timing.txt" "$RUNNER_TEMP/all.txt" > "$RUNNER_TEMP/rest.txt"
-          xargs -a "$RUNNER_TEMP/rest.txt" -d '\n' node --test
+          node tools/ci/shard.mjs files "$MODE" "$SHARD" > "$RUNNER_TEMP/files.txt"
+          xargs -a "$RUNNER_TEMP/files.txt" -d '\n' node --test
+
+  # 全量的烟测与拔线验证：与分片并行。
+  e2e:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
       - run: npm run test:e2e
       - run: node tools/guard/wire-cut.mjs
+
+  # PR 合入闸门。always()：前置 job 失败、取消或被跳过时本 job 照样起来并判红，不会被当成「没跑即通过」。
+  main:
+    if: always() && github.event_name == 'pull_request'
+    needs: [plan, checks, timing, shard]
+    runs-on: ubuntu-latest
+    steps:
+      - name: 前置 job 逐一核对（必须全部 success）
+        shell: bash
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key)\t\(.value.result)"' <<< "$NEEDS"
+          if ! jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$NEEDS" > /dev/null; then
+            echo "::error::前置 job 没有全部 success"
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run test:e2e
+      - run: node tools/guard/wire-cut.mjs
+
+  # 全量汇总：合入 master 后、每日定时与手动触发的总结果。
+  full:
+    if: always() && github.event_name != 'pull_request'
+    needs: [plan, checks, timing, shard, e2e]
+    runs-on: ubuntu-latest
+    steps:
+      - name: 前置 job 逐一核对（必须全部 success）
+        shell: bash
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key)\t\(.value.result)"' <<< "$NEEDS"
+          if ! jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$NEEDS" > /dev/null; then
+            echo "::error::前置 job 没有全部 success"
+            exit 1
+          fi
