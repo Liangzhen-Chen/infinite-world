@@ -20,7 +20,7 @@ import { loadOf } from '../body/load.mjs';
 import { wearOnce } from '../item/wear.mjs';
 import { ownedCount } from '../economy/surplus.mjs';
 import { LEDGER, FAM, accountInputs, openAccount, post, resourceRow, accountsOf, lotSpot, parseAccount, physicalItemOf, postStockTake, stockTakeAvailable, stockTakePiece, stockTakeRule, takeableMaterials, takePairOfMaterial, takePairs, vocabEntry, countNumber, minQty, qtyOf } from '../economy/ledger.mjs';
-import { zoneAt, inPlace } from './zone.mjs';
+import { zoneAt } from './zone.mjs';
 import { heapQuantity, openGrowth } from './regrowth.mjs';
 
 /** 本文件读的 engine 字段：账本要的（LedgerEngine）、位置与步速要的（TripEngine）加烘焙层地点树。 @typedef {import('../economy/ledger.mjs').LedgerEngine & import('../travel/trip.mjs').TripEngine & {bake: {placeTree: {kind: string, byLevel: readonly string[], parentOf: ReadonlyMap<string, string | null>}}}} StockEngine */
@@ -168,6 +168,25 @@ function isStockUnit(engine, state, id) {
 function owningStockUnit(engine, state, placeId) {
   return [placeId, ...engine.bake.placeTree.ancestorsOf(placeId)].find((p) => isStockUnit(engine, state, p)) ?? null;
 }
+
+/**
+ * 此处取用点（「人站在这儿够得着哪些取用点」全书唯一判法；李白 12-12 裁定）：人站在 spot 这一处时，
+ * ① 所在地点链上带取用设施的点（accessStock 读得到：人就在那个设施里面），由近及远；② 脚下所属的存量单元（owningStockUnit：这片地上的散装固体，土、柴、庄稼，站在其中任何一处都够得着）。
+ * 同一个点只列一次。取用写者的在场核对（planTake → standsAt）、菜单取用点候选（drawablePoint）、此处投影的取用点余量（social/observer.mjs#perceive 的 sources：给玩家看的眼前、
+ * 写知情、居民判断堆空没空是同一份）、居民探眼前的取用点（act/mind.mjs、act/work-mind.mjs）都读这一处，不各判各的。不认任何地点代号。只读。
+ * 只取决于这条地点链上各行的维度（取用设施、组件类）：这些没变就不重算。
+ * @param {StockEngine} engine @param {object} state @param {string} spot 人所在的地点（zone.mjs#zoneAt） @returns {readonly string[]}
+ */
+export function drawPointsAt(engine, state, spot) {
+  const tree = engine.bake.placeTree;
+  const chain = [spot, ...tree.ancestorsOf(spot)];
+  return stateMemo(state, engine, [POINTS_MEMO, spot], () => {
+    const facilities = chain.filter((p) => typeof dimOrNull(engine, state, tree.kind, p, ACCESS_STOCK)?.value === 'string');
+    const unit = owningStockUnit(engine, state, spot);
+    return Object.freeze(unit === null || facilities.includes(unit) ? facilities : [...facilities, unit]);
+  }, chain.flatMap((p) => dimInputsOf(Object(engine), p)));
+}
+const POINTS_MEMO = 'rules/place/resource-field.mjs#drawPointsAt';
 
 /**
  * 这批货是不是在 where：null 即随身（没有落点），地点即落点在那一处。
@@ -414,8 +433,8 @@ function planTake(engine, state, effect) {
     const c = can(engine, state, actor, cap);
     if (!c.ok) throw new KernelError('E-ACT-CAPACITY', {}, `${actor} cannot ${String(effect.method)}: ${cap} not enough (${c.reason})`);
   }
-  const { unit, facility } = stockUnitOf(engine, state, place);
-  if (!standsAt(engine, state, actor, place, facility)) throw refuse(`${actor} is not at ${place}, cannot draw from it from here`, { reason: 'why_not_same_place' });
+  const { unit } = stockUnitOf(engine, state, place);
+  if (!standsAt(engine, state, actor, place)) throw refuse(`${actor} is not at ${place}, cannot draw from it from here`, { reason: 'why_not_same_place' });
   const kind = stockKindOf(engine, state, unit, stock);
   if (kind === null) throw refuse(`${unit} holds no ${stock} that can be drawn (only liquids can be drawn so far)`, { reason: 'why_cannot_draw' });
   if (!method.stockKinds.includes(kind.id)) throw refuse(`${String(effect.method)} cannot work ${kind.id} stock`, { reason: 'why_method_unfit' });
@@ -438,15 +457,13 @@ function planTake(engine, state, effect) {
 }
 
 /**
- * 取用者此刻是不是就在取用点上（planTake 与菜单候选 drawablePoint 同一处判）：带取用设施的点，人须在这个点里（所在地点或其祖先是它，zone.mjs#inPlace）；
- * 本身是存量单元的，人所在地点的所属存量单元须是它（站在这片地里）。读不到所在为假。
- * @param {StockEngine} engine @param {object} state @param {string} actor @param {string} place @param {boolean} facility @returns {boolean}
+ * 取用者此刻是不是就在取用点上（planTake、sourceHere 与菜单候选 drawablePoint 同一处判）：place 是他所站那一处的此处取用点之一（drawPointsAt：
+ * 人在其中的取用设施，或脚下所属的存量单元）。读不到所在为假。
+ * @param {StockEngine} engine @param {object} state @param {string} actor @param {string} place @returns {boolean}
  */
-function standsAt(engine, state, actor, place, facility) {
-  const pos = dim(engine, state, kindOfEntity(engine, state, actor), actor, POS).value;
-  if (facility) return inPlace(engine, state, pos, place);
-  const here = zoneAt(engine, state, pos);
-  return here !== null && owningStockUnit(engine, state, here) === place;
+function standsAt(engine, state, actor, place) {
+  const here = zoneAt(engine, state, dim(engine, state, kindOfEntity(engine, state, actor), actor, POS).value);
+  return here !== null && drawPointsAt(engine, state, here).includes(place);
 }
 
 /**
@@ -544,14 +561,13 @@ export function accessible(engine, state, places) {
 }
 
 /**
- * 这个地点此刻能不能作取用点候选（走到了才列，与 planTake 同一处判在场，standsAt）：带取用设施的（accessStock 读得到），人须就在这个点上；
- * 否则它是存量单元、有散装固体可取，人须就在这个单元之内。只读。
+ * 这个地点此刻能不能作取用点候选（走到了才列，与 planTake 同一处判在场，standsAt → drawPointsAt）：人在其中的取用设施，或脚下所属、有散装固体可取的存量单元。只读。
  * @param {StockEngine} engine @param {object} state @param {string} actor @param {string} place @returns {boolean}
  */
 export function drawablePoint(engine, state, actor, place) {
   const facility = typeof dimOrNull(engine, state, engine.bake.placeTree.kind, place, ACCESS_STOCK)?.value === 'string';
   if (!facility && (!isStockUnit(engine, state, place) || drawnAt(engine, state, place).length === 0)) return false;
-  return standsAt(engine, state, actor, place, facility);
+  return standsAt(engine, state, actor, place);
 }
 
 /**
@@ -561,7 +577,7 @@ export function drawablePoint(engine, state, actor, place) {
  */
 export function sourceHere(engine, state, actor, place, stock) {
   const { unit, facility } = stockUnitOf(engine, state, place);
-  if (!facility || !standsAt(engine, state, actor, place, facility)) throw refuse(`${actor} is not at ${place}`, { reason: 'why_not_same_place' });
+  if (!facility || !standsAt(engine, state, actor, place)) throw refuse(`${actor} is not at ${place}`, { reason: 'why_not_same_place' });
   const pair = drawnAt(engine, state, place).some((d) => d.stock === stock) ? takePairOfMaterial(engine, stock) : null;
   if (pair === null) throw refuse(`${unit} holds no ${stock} that can be drawn`, { reason: 'why_cannot_draw' });
   return Object.freeze({ unit, stockResource: pair.stockResource, product: pair.product, available: stockTakeAvailable(engine, state, { unit, stockResource: pair.stockResource, product: pair.product }) });

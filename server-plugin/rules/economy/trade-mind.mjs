@@ -38,7 +38,7 @@ import { terminated } from '../body/action-capacity.mjs';
 import { pieceRelief } from '../status/ingest.mjs';
 import { perceivedAt8 } from '../status/urge.mjs';
 import { resourceOfItem } from '../social/outfit.mjs';
-import { believedDraws, knownPlaces, knownSupplies, marketHere, offersStanding, priceBeliefs, spotOf, tradesRecalled } from '../social/observer.mjs';
+import { believedDraws, hereDrawn, knownPlaces, knownSupplies, marketHere, offersStanding, priceBeliefs, spotOf, tradesRecalled } from '../social/observer.mjs';
 import { HOLDING_INPUTS } from '../social/holdings.mjs';
 import { drawInputs } from '../place/resource-field.mjs';
 import { ASPECT, VIA, mayKnow, recall, recallAll, textsOf, witness } from '../social/knowing.mjs';
@@ -407,11 +407,11 @@ function deadly(courses, c) {
  */
 function freeFor(engine, state, id, at) {
   // 依赖：持有边与本人知情库（知道哪些地点、记得哪儿空了）、本人实体（站在哪儿）；build 里再登记各地点取得出什么所依的维度，
-  // 站着的那一处照现看剩几件，另登记它的存量账户与取用余数（resource-field.mjs#drawInputs）——当场取空即同一分钟失效。此刻共用一格（calendar.mjs#minuteMemo）。
+  // 此处取用点（observer.mjs#hereDrawn，与 believedEmpty 现看的同一处判）照现看剩几件，另登记它们的存量账户与取用余数（resource-field.mjs#drawInputs）——当场取空即同一分钟失效。此刻共用一格（calendar.mjs#minuteMemo）。
   return minuteMemo(engine, state, [FREE_MEMO, id], at, (also) => {
     const places = knownPlaces(engine, state, id, at);
-    const here = spotOf(engine, state, id);
-    for (const p of places) for (const path of drawInputs(engine, state, p, p === here)) also(path);
+    const here = hereDrawn(engine, state, id);
+    for (const p of places) for (const path of drawInputs(engine, state, p, here.includes(p))) also(path);
     return new Set(places.flatMap((p) => believedDraws(engine, state, id, p, at).map((d) => physicalItemOf(engine, d.product))));
   }, [...HOLDING_INPUTS, [CREATED, id], [KNOWING, id]]);
 }

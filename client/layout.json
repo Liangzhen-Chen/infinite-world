@@ -42,7 +42,7 @@
   {"block": "uitok_blk_scene", "kind": "table", "tables": [
    {"token": "uitok_fld_people", "path": "scene.people", "key": ["kind"], "countUnnamed": true, "selfPath": "self.subject", "cols": [{"paths": ["template", "id"], "kind": "code"}]},
    {"token": "uitok_fld_ground", "path": "scene.goods", "key": ["resource"], "cols": [{"paths": ["resource"], "kind": "code"}, {"paths": ["qty"], "kind": "amount", "by": "resource"}, {"paths": ["mine"], "kind": "flag", "token": "uitok_fld_mine"}]},
-   {"token": "uitok_fld_sources", "path": "scene.sources", "key": ["stock"], "cols": [{"paths": ["product"], "kind": "code"}, {"paths": ["qty"], "kind": "amount", "by": "product"}]},
+   {"token": "uitok_fld_sources", "path": "scene.sources", "key": ["stock"], "cols": [{"paths": ["place"], "kind": "code"}, {"paths": ["product"], "kind": "code"}, {"paths": ["qty"], "kind": "amount", "by": "product"}]},
    {"token": "uitok_fld_recalled_sources", "path": "recalled.sources", "key": ["place"], "cols": [{"paths": ["place"], "kind": "code"}, {"paths": ["product"], "kind": "code"}, {"paths": ["qty"], "kind": "amount", "by": "product"}, {"paths": ["seenAgo"], "kind": "int", "token": "uitok_fld_seen_ago"}]}
   ]},
   {"block": "uitok_blk_self", "kind": "table", "tables": [

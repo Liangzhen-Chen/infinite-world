@@ -1,8 +1,9 @@
 // 看见什么、记成什么（observer 主观过滤投影的唯一出口、写入侧与读口；总纲 6.1 黄金原语五、阶段三、G-08；李白 12-07 线 6 裁定、12-11 收口三裁定）。
-// 此处投影 perceive(谁, 此刻)：本人此刻站着的那一处（trade.mjs#whereOf 的最具体地点，不看祖先地点）眼前的六样——同处的人、地上放着的货（带真实持有人）、取用点各存量现有几件、
+// 此处投影 perceive(谁, 此刻)：本人此刻站着的那一处（trade.mjs#whereOf 的最具体地点）眼前的六样——同处的人、地上放着的货（带真实持有人）、此处取用点各存量现有几件
+//   （取用点按 place/resource-field.mjs#drawPointsAt 唯一判法：人在其中的取用设施，加脚下所属的存量单元——站在屋里也看得见这片地上的柴、土还剩多少；与取用写者、菜单候选同一处判，李白 12-12 裁定）、
 //   摆着的单（挂单人在不在场）、这一处是什么设施、集日。纯读、不另设总缓存（各项用到才算，沿用各自的索引与缓存）。全书「站在这里看得见什么」只此一处算，三处用同一份：
 //   ① 写知情（observe，都经 knowing.mjs 唯一写者，同一事务）：人一落位（到场，落位通知 onPlaced）就把眼前的记下；动身走开或躺下睡着之前再看一眼（离场通知 onAway，玩家与居民同一条路；内容没变不重写）。
-//      记下的是：取用点存量（stock 面）、挂单人在场的买卖（market 面）、本人与本户放在这儿的货（goods.<持有人> 面）。到了一个聚落的驻地或公开区域，顺带认得那个聚落摆在明处的公共地标与大路
+//      记下的是：此处各取用点的存量（stock 面，主体 = 那个取用点）、挂单人在场的买卖（market 面）、本人与本户放在这儿的货（goods.<持有人> 面）。到了一个聚落的驻地或公开区域，顺带认得那个聚落摆在明处的公共地标与大路
 //      （群体先验里本来就知道的不另记）。常住者共知的本聚落公共地标与大路是群体先验（commonKnowledge），按住处派生、不逐人存。
 //   ② 给玩家看（sceneView、holdingsKnown、sourcesRecalled 只由 act/catalog.mjs#menuOf 调；要约经 offersKnown 给 economy/offers.mjs#offersInView）：眼前的照现给；别处的只给记得的（上次亲见的数与时刻），不读别处的真值。
 //   ③ 居民拿主意：站着的地方照现看的读口（believedEmpty、priceBeliefs、goodsKnown，以及 economy/surplus.mjs、act/mind.mjs、act/work-mind.mjs 里问「眼前有谁、有什么」的地方）都读 perceive。
@@ -16,7 +17,7 @@ import { clockMinute } from '../../kernel/scheduler.mjs';
 import { ASPECT, VIA, keyedAspect, mayKnow, quietMarket, recall, recallAll, recallEvery, witness } from './knowing.mjs';
 import { registerAwayHandler, registerPlacedHandler } from '../lifecycle/terminate.mjs';
 import { needsGrant } from '../place/zone.mjs';
-import { drawnAt, heapAvailable } from '../place/resource-field.mjs';
+import { drawPointsAt, drawnAt, heapAvailable } from '../place/resource-field.mjs';
 import { liveIndex, makerPresent } from '../economy/offers.mjs';
 import { FAM, accountInputs, accountsOf, balance, isMedium, isSpendable, lotSpot, parseAccount, physicalItemOf, readQty, vocabEntry } from '../economy/ledger.mjs';
 import { tradeWindow, whereOf } from '../economy/trade.mjs';
@@ -37,11 +38,11 @@ import { GRAMMAR_TOKENS } from '../../kernel/handles.mjs';
 
 /** @typedef {import('../economy/offers.mjs').Offer} Offer */
 /** 地上放着的一批货：哪个账户、谁的、什么用途、哪种资源、几件。 @typedef {Readonly<{account: string, holder: string, purpose: string, resource: string, qty: bigint}>} GroundLot */
-/** 取用点上的一种存量现有几件。 @typedef {Readonly<{stock: string, product: string, qty: bigint}>} SourceSeen */
+/** 此处一个取用点（place）上的一种存量现有几件。 @typedef {Readonly<{place: string, stock: string, product: string, qty: bigint}>} SourceSeen */
 /** 摆在这儿、对本人摆着的一张单，与挂单人此刻在不在场。 @typedef {Readonly<{offer: Offer, makerHere: boolean}>} OfferSeen */
 /**
  * 此处投影（见文件头）：spot 本人站着的那一处；people 同处的人（不含本人与已终止的，id 升序）；goods 地上放着的实物（一批一行，账户串升序）；
- * sources 取用点各存量现有几件；offers 摆在这儿、对本人摆着的单（公开的、定向给本人的、本人自己挂的，含当面的还价；按序号）；facility 这一处的设施类型（没有为 null）；marketDay 集日（群体先验，surplus.mjs#marketDay）。
+ * sources 此处各取用点（resource-field.mjs#drawPointsAt）各存量现有几件，按取用点、存量排；offers 摆在这儿、对本人摆着的单（公开的、定向给本人的、本人自己挂的，含当面的还价；按序号）；facility 这一处的设施类型（没有为 null）；marketDay 集日（群体先验，surplus.mjs#marketDay）。
  * @typedef {Readonly<{spot: string, people: readonly string[], goods: readonly GroundLot[], sources: readonly SourceSeen[], offers: readonly OfferSeen[], facility: string | null, marketDay: ReturnType<typeof marketDay>}>} Scene
  */
 
@@ -52,6 +53,18 @@ const POS = 'pos';
 
 /** 本人此刻站着的那一处（trade.mjs#whereOf 的第一项：最具体的所在地点；读不到位置为 null）。看存量、看买卖同一处判，不隔墙看祖先地点。 @param {ObserverEngine} engine @param {object} state @param {string} who @returns {string | null} */
 export const spotOf = (engine, state, who) => whereOf(engine, state, who)?.[0] ?? null;
+
+/**
+ * 本人此刻的此处取用点（站着的那一处够得着的取用点；读不到所在即空）。在不在眼前只此一处问，判法在 place/resource-field.mjs#drawPointsAt（与取用写者、菜单候选同一处）。
+ * 居民问「堆就在脚下吗」（act/work-mind.mjs）与本文件的现看、记得的别处同用它。
+ * @param {ObserverEngine} engine @param {object} state @param {string} who @returns {readonly string[]}
+ */
+export function hereDrawn(engine, state, who) {
+  const spot = spotOf(engine, state, who);
+  return spot === null ? NO_POINTS : drawPointsAt(engine, state, spot);
+}
+/** @type {readonly string[]} */
+const NO_POINTS = Object.freeze([]);
 
 /** 按处索引人：地点 → 此刻站在那儿的人，人 → 他站在哪一处。 @typedef {{at: Map<string, Set<string>>, of: Map<string, string>}} PeopleIndex */
 
@@ -102,8 +115,9 @@ function lazy(read) {
 
 /**
  * 此处投影（见文件头与 Scene）：本人此刻站着的那一处眼前的六样；读不到所在为 null。纯读，不写知情库、不另设总缓存：各项用到才算，沿用各自的索引与缓存
- * （人 peopleAt、货 place/reach.mjs#lotsAt、取用点 resource-field.mjs#drawnAt、单 offers.mjs#liveIndex）。别处一概不读。
- * 阶段性简化（总纲 1.3.3）：不看祖先地点、不隔墙、不分远近明暗，同处即全看得见。原因：立体格视线、遮蔽与感知距离未建。退场条件：立体格感知管线（perceiveEvent）落地后，各项按视线与距离筛，调用方不用改。
+ * （人 peopleAt、货 place/reach.mjs#lotsAt、取用点 resource-field.mjs#drawPointsAt 与 drawnAt、单 offers.mjs#liveIndex）。别处一概不读。
+ * 阶段性简化（总纲 1.3.3）：人、货、单只看站着的那一处，不隔墙、不分远近明暗，同处即全看得见；取用点另算脚下所属的存量单元（那片地上的散装固体本来就是在这片地上任何一处都取得到的）。
+ * 原因：立体格视线、遮蔽与感知距离未建。退场条件：立体格感知管线（perceiveEvent）落地后，各项按视线与距离筛，调用方不用改。
  * @param {ObserverEngine} engine @param {object} state @param {string} who @param {number} at @returns {Scene | null}
  */
 export function perceive(engine, state, who, at) {
@@ -115,7 +129,7 @@ export function perceive(engine, state, who, at) {
     const qty = balance(engine, state, account);
     return qty > 0n && physicalItemOf(engine, resource) !== null ? [Object.freeze({ account, holder, purpose, resource, qty })] : [];
   })));
-  const sources = lazy(() => Object.freeze(drawnAt(engine, state, spot).map((d) => Object.freeze({ stock: d.stock, product: d.product, qty: heapAvailable(engine, state, spot, d) }))));
+  const sources = lazy(() => Object.freeze(drawPointsAt(engine, state, spot).flatMap((place) => drawnAt(engine, state, place).map((d) => Object.freeze({ place, stock: d.stock, product: d.product, qty: heapAvailable(engine, state, place, d) })))));
   const offers = lazy(() => Object.freeze((liveIndex(engine, state, at).byPlace.get(spot) ?? [])
     .filter((o) => o.counterparty === null || o.counterparty === who || o.maker === who)
     .map((o) => Object.freeze({ offer: o, makerHere: makerPresent(engine, state, o) }))));
@@ -247,9 +261,9 @@ export function seeGoods(engine, state, who, at, tx) {
 }
 
 /**
- * 本人看一眼此刻站着的那一处，把眼前的（perceive）记进知情库（见文件头 ①）：取用点各存量还剩几件、挂单人在场的买卖、本人与本户放在这儿的货；
+ * 本人看一眼此刻站着的那一处，把眼前的（perceive）记进知情库（见文件头 ①）：此处各取用点各存量还剩几件（一个取用点一条，主体 = 那个取用点）、挂单人在场的买卖、本人与本户放在这儿的货；
  * encounter 为真（刚到场）时内容没变也算重温一次（knowing.mjs#witness）。
- * 只看站着的那一处，不看它的祖先地点（人在镇上某间屋里，看不到整片镇地面的存量；李白 12-08 裁定）。
+ * 取用点按唯一判法（resource-field.mjs#drawPointsAt）：人在镇上某间屋里，脚下这片镇地面的柴、土看得见、也取得到（李白 12-12 裁定，取代 12-08「屋里看不到镇地面存量」的口径）；隔着路的井不在眼前。
  * 人在某个聚落的驻地或公开区域时，另记下该聚落的公共地标与大路（seeTown）。
  * 内容没变不重写；此处原来记着有买卖、现在一张都没有了，记一次“没有了”（原来就记着没有的不刷新）。没有知情库的实体（组织、物品）不看。
  * @param {ObserverEngine} engine @param {object} state @param {string} who @param {number} at @param {boolean} encounter @param {unknown} tx
@@ -259,7 +273,9 @@ export function observe(engine, state, who, at, encounter, tx) {
   const seen = perceive(engine, state, who, at);
   if (seen === null) return;
   const { spot } = seen;
-  if (seen.sources.length > 0) witness(engine, state, who, spot, ASPECT.stock, Object.fromEntries(seen.sources.map((s) => [s.stock, String(s.qty)])), at, VIA.saw, encounter, tx);
+  for (const place of new Set(seen.sources.map((s) => s.place))) {
+    witness(engine, state, who, place, ASPECT.stock, Object.fromEntries(seen.sources.filter((s) => s.place === place).map((s) => [s.stock, String(s.qty)])), at, VIA.saw, encounter, tx);
+  }
   seeTown(engine, state, who, spot, at, encounter, tx);
   noteGoods(engine, state, who, seen, at, encounter, tx);
   const market = marketSeen(engine, who, seen);
@@ -348,13 +364,13 @@ export function commonKnowledge(engine, state, who) {
 const COMMON_KNOWLEDGE_MEMO = 'rules/social/observer.mjs#commonKnowledge';
 
 /**
- * 本人认为这处的这种存量已经取空：站在那儿的照现看；别处是亲见或听说是 0 件、而且还记得。不知道的不算空（不知道就去看）。
+ * 本人认为这处的这种存量已经取空：它是本人此刻的此处取用点之一的照现看；别处是亲见或听说是 0 件、而且还记得。不知道的不算空（不知道就去看）。
  * @param {ObserverEngine} engine @param {object} state @param {string} who @param {string} place @param {string} stock @param {number} at @returns {boolean}
  */
 export function believedEmpty(engine, state, who, place, stock, at) {
-  // 站在那儿的照现看（当下可观测：perceive 眼前的取用点余量，与 observe 记下的同一个数）。
-  if (spotOf(engine, state, who) === place) {
-    const s = perceive(engine, state, who, at)?.sources.find((x) => x.stock === stock);
+  // 就在眼前的取用点照现看（当下可观测：perceive 眼前的取用点余量，与 observe 记下的同一个数；在不在眼前按唯一判法 hereDrawn）。
+  if (hereDrawn(engine, state, who).includes(place)) {
+    const s = perceive(engine, state, who, at)?.sources.find((x) => x.place === place && x.stock === stock);
     return s !== undefined && s.qty < 1n;
   }
   const f = recall(engine, state, who, place, ASPECT.stock, at);
@@ -619,7 +635,7 @@ export function offersKnown(engine, state, who, at) {
 
 /**
  * 眼前（给玩家的视图；总纲 G-08、8.5.1；只由 act/catalog.mjs#menuOf 调）：此处投影 perceive 的同一份，换成线上形状——people 同处的人（id、种类、模板）；
- * goods 地上的实物按（资源，是不是本人的）合计，不出别人的归属代号（李白 12-11 收口三裁定 c）；sources 取用点各存量现有几件；facility 这一处的设施类型；
+ * goods 地上的实物按（资源，是不是本人的）合计，不出别人的归属代号（李白 12-11 收口三裁定 c）；sources 此处各取用点（place：人在其中的取用设施、脚下所属的存量单元）各存量现有几件；facility 这一处的设施类型；
  * marketDay 集日（open 此刻在不在集上，opensIn 离下一次开集几分钟（在集上为 null），closesIn 离散场几分钟（不在集上为 null））。件数都是十进制串。读不到所在为 null。
  * @param {ObserverEngine} engine @param {object} state @param {string} who @param {number} at
  */
@@ -640,20 +656,20 @@ export function sceneView(engine, state, who, at) {
   return Object.freeze({
     people: Object.freeze(seen.people.map((id) => Object.freeze({ id, kind: PERSON, template: templateOf(state, id) }))),
     goods: Object.freeze(goods),
-    sources: Object.freeze(seen.sources.map((s) => Object.freeze({ stock: s.stock, product: s.product, qty: String(s.qty) }))),
+    sources: Object.freeze(seen.sources.map((s) => Object.freeze({ place: s.place, stock: s.stock, product: s.product, qty: String(s.qty) }))),
     facility: seen.facility,
     marketDay: Object.freeze({ open, opensIn: open ? null : next - at, closesIn: closes === null ? null : closes - at }),
   });
 }
 
 /**
- * 本人记得的别处取用点余量（给玩家的视图；只由 act/catalog.mjs#menuOf 调）：知情库 stock 面里、不是此刻站着那一处的（站着的在 sceneView 里现看），
+ * 本人记得的别处取用点余量（给玩家的视图；只由 act/catalog.mjs#menuOf 调）：知情库 stock 面里、不是此处取用点的（眼前的在 sceneView 里现看），
  * 一处一种存量一行：上次亲见或听说的件数（十进制串）与那是多少分钟之前的事。记得的可能已经过时；那里取得出什么东西按地点数据给（drawnAt，只是它接着什么，不是余量）。
  * @param {ObserverEngine} engine @param {object} state @param {string} who @param {number} at
  */
 export function sourcesRecalled(engine, state, who, at) {
-  const here = spotOf(engine, state, who);
-  return Object.freeze(recallAll(engine, state, who, ASPECT.stock, at).filter((x) => x.subject !== here).flatMap(({ subject, fact }) => {
+  const here = hereDrawn(engine, state, who);
+  return Object.freeze(recallAll(engine, state, who, ASPECT.stock, at).filter((x) => !here.includes(x.subject)).flatMap(({ subject, fact }) => {
     const draws = drawnAt(engine, state, subject);
     return Object.keys(Object(fact.v)).sort().flatMap((stock) => {
       const d = draws.find((x) => x.stock === stock);

@@ -18,14 +18,14 @@ import { governorOf, isSettlementOrg, ORG_KIND } from '../polity/govern.mjs';
 import { adjacentByRoad } from '../travel/routes.mjs';
 import { postOf } from '../economy/surplus.mjs';
 import { controlledByPlayer, controlledEntities } from '../social/control.mjs';
-import { placeChainOf, inPlace } from '../place/zone.mjs';
+import { placeChainOf } from '../place/zone.mjs';
 import { nowOf } from '../time_env/env.mjs';
 import { LEDGER, accountsOf, balance, isSpendable, parseAccount, physicalItemOf, liquidStockOf, lotSpot, takeableMaterials, FAM as LEDGER_FAM } from '../economy/ledger.mjs';
 import { accessible, drawablePoint, drawnAt } from '../place/resource-field.mjs';
 import { ingestFor, ingestStockFor } from '../status/ingest.mjs';
 import { othersWithinReach, mayTakeFrom } from '../place/reach.mjs';
 import { OFFER_RECORD, offerOrNull, offerHere, offersInView, payingAccount } from '../economy/offers.mjs';
-import { holdingsKnown, knownPlaces, offersKnown, sceneView, sourcesRecalled } from '../social/observer.mjs';
+import { hereDrawn, holdingsKnown, knownPlaces, offersKnown, sceneView, sourcesRecalled } from '../social/observer.mjs';
 import { walkMinutes } from '../travel/walk.mjs';
 import { ingestible } from '../status/ingest.mjs';
 import { craftHint, stationHere } from '../item/craft.mjs';
@@ -378,7 +378,7 @@ export function nsReadsFor(engine, state, at) {
     // 候选地点能不能作取用点（resource-field.mjs#drawablePoint，与写者 planTake 同一处判在场）：人此刻就在那儿的取用设施，或人就站在其中、有散装固体可取的存量单元。
     // 取用必须到场（李白 12-11 收口三裁定 a）：不在跟前的井不列，要打水先走过去；没有行动者即假。
     Object.defineProperty(reads, NS.drawable, { enumerable: true, get: () => typeof at.actor === 'string' && placeTreeHas(engine, String(at.candidate)) && sightOf(engine, state, at.actor).includes(String(at.candidate)) && drawablePoint(engine, state, at.actor, String(at.candidate)) });
-    // 候选地点是不是行动者此刻所在的地点或其祖先（人就在那里）：就地吃喝取用点的存量（ingest.stock 要人在取用点上，不替人走路）；没有行动者即假。
+    // 候选地点是不是行动者此刻的此处取用点（人就在那个取用点上，standsIn）：就地吃喝取用点的存量（ingest.stock 要人在取用点上，不替人走路）；没有行动者即假。
     Object.defineProperty(reads, NS.here, { enumerable: true, get: () => typeof at.actor === 'string' && placeTreeHas(engine, String(at.candidate)) && standsIn(engine, state, at.actor, String(at.candidate)) });
     // 候选取用方法做得了某个取用点接着的存量（harvest-methods 行的 stockKinds）。
     Object.defineProperty(reads, NS.methodUsable, { enumerable: true, get: () => {
@@ -498,10 +498,13 @@ function lodgeable(engine, state, id) {
   return needsGrant(engine, state, id) !== true;
 }
 
-/** 行动者此刻站的地点或其祖先是不是 place（读不到位置为假）。  @param {string} actor @param {string} place @returns {boolean} */
+/**
+ * 行动者此刻是不是就在 place 这个取用点上（place.here 读数；读不到位置为假）：place 是他的此处取用点之一（social/observer.mjs#hereDrawn →
+ * place/resource-field.mjs#drawPointsAt 唯一判法，与就地吃喝写者的 sourceHere、取用写者的在场核对、眼前的取用点余量同一处判）。
+ * @param {string} actor @param {string} place @returns {boolean}
+ */
 function standsIn(engine, state, actor, place) {
-  const pos = dimOrNull(engine, state, kindOfEntity(engine, state, actor), actor, POS_DIM)?.value;
-  return pos !== undefined && inPlace(engine, state, pos, place);
+  return hereDrawn(engine, state, actor).includes(place);
 }
 
 /**

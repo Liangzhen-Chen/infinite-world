@@ -19,6 +19,8 @@ import { needCourses } from '../../server-plugin/rules/status/need.mjs';
 import { unslowedPieces } from '../../server-plugin/rules/travel/trip.mjs';
 import { walkMinutes } from '../../server-plugin/rules/travel/walk.mjs';
 import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
+import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
+import { adjacentByRoad } from '../../server-plugin/rules/travel/routes.mjs';
 import { recordPractice, skillValue } from '../../server-plugin/rules/skill/skill.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld, rowsOf, townOf, dead, severity, lifeLog } from '../support/alive1-world.mjs';
@@ -93,12 +95,19 @@ test('原料堆有限：挖一件扣一件、挖空即拒、没料烧不成；�
   assert.equal(total(g, potter, 'res_clay'), 0);
   assert.ok(total(g, potter, POTS) > pots);
   assert.equal(craft().ok, false, '没有陶土了');
+  // 烧完陶，他走出这片镇地面，到大路直通的邻近聚落驻地（那儿不在这堆土所属的存量单元里；从世界数据挑，不认地名）。作坊就在这片地上，脚下的堆抬眼看得见
+  // （此处取用点唯一判法，李白 12-12 裁定），所以「不在场」要真的走出这片地；动身那一刻他看见堆里还有 4 件土。（李白 12-12 批准改准。）
+  const seat = String(dim(g.engine, g.state, 'org', governorOf(g.engine, g.state, CLAY.unit).org, 'seat').value);
+  const outside = adjacentByRoad(g.engine, seat).map(String).find((p) => ![p, ...g.engine.bake.placeTree.ancestorsOf(p)].includes(CLAY.unit));
+  assert.ok(outside !== undefined, '前提：有大路直通、不在这片镇地面上的邻近聚落驻地');
+  assert.equal(stockTakeAvailable(g.engine, g.state, CLAY), 4, '前提：他动身时堆里还有 4 件土');
+  walk(g, potter, outside);
   // 他不在场时别人把堆里剩下的挖空了（账本唯一取用入口）。
   tx(g, (t) => postStockTake(g.engine, g.state, { ...CLAY, qty: 4, holder: who, reason: 'verb_take' }, t));
   assert.equal(stockTakeAvailable(g.engine, g.state, CLAY), 0);
   assert.equal(total(g, CLAY.unit, CLAY.stockResource), 0, '40 m³ 全部扣完');
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
-  // 人在作坊：不知道堆已经空了（离开时亲见还有土，之后的变化没看见），照样往堆那儿走；到了现场取不出才没有下一步。
+  // 人在镇外：不知道堆已经空了（离开时亲见还有土，之后的变化没看见），照样往堆那儿走；到了现场取不出才没有下一步。
   assert.deepEqual(supplyStep(g.engine, g.state, potter, { [POTS]: '20' }), [{ op: 'walk', actor: potter, place: CLAY.unit }]);
   walk(g, potter, CLAY.unit);
   assert.equal(supplyStep(g.engine, g.state, potter, { [POTS]: '20' }), null);

@@ -54,10 +54,16 @@ const KEY_SEP = '.';
 /** 面名属于哪一面（带键的取键之前的那一段）。转述按它认（TALK 里列的是面，不是逐个带键的面名）。 @param {string} aspect @returns {string} */
 const aspectOf = (aspect) => aspect.split(KEY_SEP)[0];
 
+/** 带键的面名里的键（面名之后的那一段；不带键为 null）。 @param {string} aspect @returns {string | null} */
+const keyOfAspect = (aspect) => (aspect.includes(KEY_SEP) ? aspect.slice(aspect.indexOf(KEY_SEP) + KEY_SEP.length) : null);
+
 /** 一处的 market 面是不是空的（没有别人挂着的求购，也没有卖单）。观察与转述同用这一处判。 @param {unknown} v @returns {boolean} */
 export const quietMarket = (v) => Object.keys(Object(Object(v).bids)).length === 0 && Object.keys(Object(Object(v).asks)).length === 0;
 
-/** 当面说话时转哪些面（李白 12-07 裁定 2：同住家人在家碰面、当面成交的双方）：家人之间连各处放着的货（goods.<持有人>）与家人近况一起说；成交双方只说各处的客观见闻。 */
+/**
+ * 当面说话时转哪些面（李白 12-07 裁定 2：同住家人在家碰面、当面成交的双方）：家人之间连各处放着的家户存货（goods.<持有人>，只转没有知情库的持有人即家户、组织名下的，见 tell）与家人近况一起说；
+ * 成交双方只说各处的客观见闻。
+ */
 export const TALK = Object.freeze({
   kin: Object.freeze(new Set([ASPECT.stock, ASPECT.market, ASPECT.goods, ASPECT.self])),
   trade: Object.freeze(new Set([ASPECT.stock, ASPECT.market])),
@@ -189,13 +195,15 @@ export function witness(engine, state, who, subject, aspect, v, at, via, encount
 
 /**
  * 当面转述（原样，见文件头简化 ①）：from 记得的、aspects 里列出的面（带键的面名按所属的面认，aspectOf），听者没有、已忘或记着的事实时刻更早的，照说话人的内容与事实时刻记给听者（via told，n 归 0）。
- * 关于听者自己的不转（本人自知）。返回转了几条。
+ * 关于听者自己的不转（本人自知）。某个持有人放着的货（goods.<持有人>）只转没有知情库的持有人的（家户、组织：它们的存货靠成员互相说）；有知情库的持有人（人）名下的货是他自己亲见、自己记的，
+ * 别人不替他记一份（李白 12-12 裁定：只记本人本户，家人之间不互抄个人存货面，防长局存档膨胀）。返回转了几条。
  * @param {KnowingEngine} engine @param {object} state @param {string} from @param {string} to @param {number} at @param {ReadonlySet<string>} aspects @param {unknown} tx @returns {number}
  */
 export function tell(engine, state, from, to, at, aspects, tx) {
   let n = 0;
   for (const { subject, aspect, fact } of recallEvery(engine, state, from, at)) {
     if (!aspects.has(aspectOf(aspect)) || subject === to) continue;
+    if (aspectOf(aspect) === ASPECT.goods && mayKnow(engine, state, String(keyOfAspect(aspect)))) continue;
     const had = recall(engine, state, to, subject, aspect, at);
     if (had !== null && had.at >= fact.at) continue;
     /** @type {Fact} */

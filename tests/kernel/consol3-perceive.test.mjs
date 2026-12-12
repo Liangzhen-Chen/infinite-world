@@ -1,6 +1,7 @@
 // 收口三：统一此处投影 perceive（盲审 12-10 Q1-1b、系统性根因 12-11 病根 1；总纲 6.1 黄金原语五、G-08；李白 12-11 收口三裁定）。
 // 「站在这里看得见什么」只由 social/observer.mjs#perceive 一处算：view 的 scene 现给眼前的；别处只给上次亲见的（recalled、self.stored 的 seenAgo），不读别处的真值。
 // 真实宿主与真实开局，不 mock、不改数据。前提用生产入口造（walk / move / stow / take 提案、账本取用与损耗、要约、终止协议），期望值按造出来的前提手算，不抄实现的输出。
+// 眼前的取用点（scene.sources）按唯一判法列（place/resource-field.mjs#drawPointsAt；李白 12-12 裁定）：人在其中的取用设施，加脚下所属的存量单元（镇地面的柴、土）；每行带取用点 place。
 // 约定：玩家的移动一律用真实的 walk 原语（启程那一刻看一眼、到场看一眼）；居民的摆位用只写位置的 move 原语（它不经离场通知，所以不撤单、不看最后一眼）。
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
@@ -12,15 +13,15 @@ import { dim } from '../../server-plugin/kernel/dimensions.mjs';
 import { lotSpot, openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { cancelOffer, postOffer } from '../../server-plugin/rules/economy/offers.mjs';
-import { householdOf, marketOf } from '../../server-plugin/rules/economy/surplus.mjs';
+import { householdOf, marketOf, meetAtHome } from '../../server-plugin/rules/economy/surplus.mjs';
 import { demandAt } from '../../server-plugin/rules/economy/trade-mind.mjs';
 import { decide } from '../../server-plugin/rules/act/mind.mjs';
 import { ordersSeen } from '../../server-plugin/rules/act/work-mind.mjs';
 import { needCourses } from '../../server-plugin/rules/status/need.mjs';
-import { ASPECT, recall } from '../../server-plugin/rules/social/knowing.mjs';
+import { ASPECT, TALK, VIA, keyedAspect, recall, witness } from '../../server-plugin/rules/social/knowing.mjs';
 import { placeOf, zoneAt } from '../../server-plugin/rules/place/zone.mjs';
 import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
-import { marketBelief, observe, perceive } from '../../server-plugin/rules/social/observer.mjs';
+import { believedEmpty, marketBelief, observe, perceive } from '../../server-plugin/rules/social/observer.mjs';
 import { adjacentByRoad } from '../../server-plugin/rules/travel/routes.mjs';
 import { terminate } from '../../server-plugin/rules/lifecycle/terminate.mjs';
 import { startHost, view, saveAt, loadAt } from '../support/wire-host.mjs';
@@ -33,6 +34,9 @@ const POT = 'res_cooking_pot';
 const JAR = 'res_clay_pot';
 const COIN = 'res_coin_civic';
 const OATS = 'res_oats';
+/** 镇地面上的两种散装固体存量（存量代号、账上的存量资源、取出来的产物）。 */
+const CLAY = { stock: 'mat_potter_clay', stockResource: 'res_mat_potter_clay', product: 'res_clay' };
+const OAK = { stock: 'mat_oak', stockResource: 'res_mat_oak', product: 'res_wood' };
 
 /** @type {import('playwright-core').Browser} */
 let browser;
@@ -70,6 +74,10 @@ const scene = (g) => seen(g).scene;
 const peopleIds = (s) => s.people.map((/** @type {any} */ p) => p.id);
 /** 一张（资源，件数串）表里某种资源的件数合计。 */
 const qtyOf = (rows, resource, field = 'qty') => rows.filter((/** @type {any} */ r) => r.resource === resource).reduce((/** @type {bigint} */ n, /** @type {any} */ r) => n + BigInt(r[field]), 0n);
+/** 眼前的取用点余量里这口井的那几行。 */
+const atWell = (g) => scene(g).sources.filter((/** @type {any} */ s) => s.place === WELL);
+/** 井水的一行（眼前的取用点余量）。 */
+const waterRow = (qty) => ({ place: WELL, stock: 'mat_water', product: 'res_water', qty: String(qty) });
 const waterAt = (g) => ({ unit: String(dim(g.engine, g.state, 'place', WELL, 'accessStock').value), ...WATER });
 const wellLeft = (g) => stockTakeAvailable(g.engine, g.state, waterAt(g));
 /** 账本唯一取用入口从井里取 qty 件记到 holder 名下（不推时钟）。 */
@@ -148,17 +156,17 @@ test('1. 井快见底时离开：别处只给上次亲见的余量（带多久�
   try {
     const { g, who, residents } = h;
     const home = spot(g, who);
-    assert.deepEqual(scene(g).sources, [], '人在落脚处：眼前没有取用点');
+    assert.deepEqual(atWell(g), [], '人在落脚处：远处的井不在眼前');
     assert.deepEqual(seen(g).recalled.sources, [], '还没去过井边：不记得任何余量（常住的人只知道那里有井）');
     walk(g, who, WELL);
     draw(g, residents[0], wellLeft(g) - 50000);
     // 离开前的那一刻亲见的数（启程即看一眼）。
     const left = wellLeft(g);
-    assert.deepEqual(scene(g).sources, [{ stock: 'mat_water', product: 'res_water', qty: String(left) }]);
+    assert.deepEqual(atWell(g), [waterRow(left)]);
     assert.deepEqual(seen(g).recalled.sources, [], '人就在井边：这口井在眼前，不在「记得的别处」里');
     const leftAt = walk(g, who, home);
     const recalled = () => seen(g).recalled.sources.filter((/** @type {any} */ r) => r.place === WELL);
-    assert.deepEqual(scene(g).sources, [], '回到落脚处：眼前没有取用点');
+    assert.deepEqual(atWell(g), [], '回到落脚处：井不在眼前');
     assert.deepEqual(recalled(), [{ place: WELL, stock: 'mat_water', product: 'res_water', qty: String(left), seenAgo: now(g) - leftAt }], '别处的井：上次亲见的余量与那是多久之前');
     // 人不在场时别人把井取到只剩两件：本人没看见，记得的不变。
     draw(g, residents[0], wellLeft(g) - 2);
@@ -169,11 +177,11 @@ test('1. 井快见底时离开：别处只给上次亲见的余量（带多久�
     const backAt = now(g);
     const real = wellLeft(g);
     assert.notEqual(real, left, '前提：真值与离开时不同');
-    assert.deepEqual(scene(g).sources, [{ stock: 'mat_water', product: 'res_water', qty: String(real) }], '到场即现看');
+    assert.deepEqual(atWell(g), [waterRow(real)], '到场即现看');
     assert.deepEqual(recalled(), []);
     // 取空（见底）后离开：记得的是 0。
     if (real > 0) draw(g, residents[0], real);
-    assert.deepEqual(scene(g).sources, [{ stock: 'mat_water', product: 'res_water', qty: '0' }], '见底归零，不出负数不留旧值');
+    assert.deepEqual(atWell(g), [waterRow(0)], '见底归零，不出负数不留旧值');
     const dryAt = walk(g, who, home);
     const dry = recalled();
     assert.deepEqual(dry.map((/** @type {any} */ r) => [r.place, r.stock, r.product, r.qty]), [[WELL, 'mat_water', 'res_water', '0']], '离开后记得井已经空了');
@@ -206,7 +214,13 @@ test('2. 走到邻镇：眼前的人和物换成邻镇的；家里的粮在我�
     assert.ok(peopleIds(there.scene).includes(b), '邻镇眼前的人');
     assert.equal(peopleIds(there.scene).includes(a), false, '原处的人不再出现');
     assert.equal(qtyOf(there.scene.goods, OATS), 0n, '家里的燕麦不在邻镇的眼前');
-    assert.deepEqual(there.scene.sources, [], '这一处没有取用点');
+    // 走远了：原处脚下那片地的柴、土与原处的井都不在邻镇的眼前，只凭记得的（带着多久之前看见的）。
+    const homePoints = new Set(atHome.scene.sources.map((/** @type {any} */ s) => s.place));
+    assert.ok(homePoints.size > 0, '前提：在家时眼前有脚下那片地的柴、土');
+    assert.equal(there.scene.sources.some((/** @type {any} */ s) => homePoints.has(s.place) || s.place === WELL), false, '原处的取用点不在邻镇的眼前');
+    const farGround = there.recalled.sources.filter((/** @type {any} */ r) => homePoints.has(r.place));
+    assert.deepEqual(farGround.map((/** @type {any} */ r) => [r.place, r.stock, r.product, r.qty]).sort(), atHome.scene.sources.map((/** @type {any} */ s) => [s.place, s.stock, s.product, s.qty]).sort(), '原处脚下的柴、土：只给离开时看见的数');
+    for (const r of farGround) assert.ok(r.seenAgo >= now(g) - leftAt, `带着多久之前看见的：${r.seenAgo}`);
     // 家里的存放：只给离家时亲见的数与那是多久之前。
     const remembered = there.self.stored.filter((/** @type {any} */ s) => s.place === home);
     assert.equal(qtyOf(remembered, OATS, 'balance'), oatsAtHome, '外地：家里的燕麦按离家时看见的给');
@@ -336,7 +350,7 @@ test('5. 线上回包：别处的人、别处的货与归属、别处的单一�
     for (const id of far) assert.equal(text.includes(`"${id}"`), false, `${id} 在别处`);
     for (const house of houses) assert.equal(text.includes(`"${house}"`), false, `家户 ${house} 的归属代号不下发`);
     assert.equal(text.includes(`"${offer.id}"`), false, '别处的单不下发');
-    assert.deepEqual(reply.scene.sources, [], '井在别处：它的余量不下发');
+    assert.deepEqual(reply.scene.sources.filter((/** @type {any} */ s) => s.place === WELL), [], '井在别处：它的余量不下发');
     assert.deepEqual(reply.recalled.sources, [], '没去看过：也没有记得的余量');
     // 眼前地上的东西恰是这一处的：按账上此处的批次手算（资源，是不是本人的）合计；别处的货不在内。
     const want = new Map();
@@ -376,16 +390,16 @@ test('6. 中途变化：别人在井边打水、走开、死去，东西放下�
     give(g, a, POT, 1);
     const had = wellLeft(g);
     ok(startActivity(g.engine, g.state, { actor: a, effects: [{ op: 'take', actor: a, place: WELL, stock: 'mat_water', method: 'hmethod_draw_liquid', effortMinutes: 1 }] }, a));
-    assert.equal(scene(g).sources[0].qty, String(had), '开工还没到期：余量没动');
+    assert.deepEqual(atWell(g), [waterRow(had)], '开工还没到期：余量没动');
     ok(g.advance(g.state.activities[a].due - now(g)));
     const left = wellLeft(g);
     assert.ok(left < had, '前提：他真的取走了水');
-    assert.equal(scene(g).sources[0].qty, String(left), '别人取了水：下一次看立即反映');
+    assert.deepEqual(atWell(g), [waterRow(left)], '别人取了水：下一次看立即反映');
     // 打水的人走开后别人又取：照样立即反映；走开的人不在眼前。
     move(g, a, neighbourSeat(g, WELL));
     assert.equal(peopleIds(scene(g)).includes(a), false, '走开即不见');
     draw(g, b, 3);
-    assert.equal(scene(g).sources[0].qty, String(wellLeft(g)));
+    assert.deepEqual(atWell(g), [waterRow(wellLeft(g))]);
     assert.deepEqual(scene(g), scene(g), '连续刷新一致');
     move(g, a, WELL);
     assert.ok(peopleIds(scene(g)).includes(a), '回来即看见');
@@ -496,7 +510,7 @@ test('10. 井里只剩半份水时打水：取到的就是剩下的那些（不�
     const half = 12;
     draw(g, residents[0], wellLeft(g) - half);
     assert.equal(wellLeft(g), half, '前提：井里只剩半份');
-    assert.deepEqual(scene(g).sources, [{ stock: 'mat_water', product: 'res_water', qty: String(half) }], '眼前看得见只剩这些');
+    assert.deepEqual(atWell(g), [waterRow(half)], '眼前看得见只剩这些');
     const had = heldInLedger(g, who, 'res_water');
     const t0 = now(g);
     ok(takeWater(g));
@@ -504,7 +518,7 @@ test('10. 井里只剩半份水时打水：取到的就是剩下的那些（不�
     assert.equal(now(g) - t0, 1, '人就在井边：只花投入的 1 分钟');
     assert.equal(wellLeft(g), 0, '井见底');
     const v = seen(g);
-    assert.deepEqual(v.scene.sources, [{ stock: 'mat_water', product: 'res_water', qty: '0' }], '眼前的余量归零，不出负数、不留旧值');
+    assert.deepEqual(v.scene.sources.filter((/** @type {any} */ s) => s.place === WELL), [waterRow(0)], '眼前的余量归零，不出负数、不留旧值');
     consistent(v, '半份水打完');
     assert.equal(heldInView(v, 'res_water'), heldInLedger(g, who, 'res_water'), '回包里身上的水 = 账上的水');
     // 再打一次：井干了，被拒，不动账、不走时钟。
@@ -516,6 +530,98 @@ test('10. 井里只剩半份水时打水：取到的就是剩下的那些（不�
     walk(g, who, home);
     assert.deepEqual(seen(g).recalled.sources.filter((/** @type {any} */ x) => x.place === WELL).map((/** @type {any} */ x) => [x.stock, x.qty]), [['mat_water', '0']], '走开后记得井已经空了');
     assert.deepEqual(conservationCheck(g.engine, g.state), []);
+  } finally { await h.done(); }
+});
+
+test('11. 脚下的柴和土：人在屋里、在井边，眼前都看得到脚下这片地（所属存量单元）的柴、土余量，与取用卡的取用点是同一批；在屋里就取得到、取几件眼前少几件；别人取空后归零、再取被拒；同在这片地上的居民当场知道堆空了；走到邻镇就不在眼前，只凭记得的', async () => {
+  const h = await opened('p3-ground-');
+  try {
+    const { g, who, residents } = h;
+    const home = spot(g, who);
+    const tree = g.engine.bake.placeTree;
+    const takeCard = () => g.menu(null).affordances.find((/** @type {any} */ x) => x.act === 'act_take_stock');
+    const pointsSeen = () => [...new Set(scene(g).sources.map((/** @type {any} */ s) => s.place))].sort();
+    // 取用卡在屋里列出的取用点（写者与菜单的在场判法）：恰一处，是落脚处所属的那片地。
+    const [ground, ...more] = takeCard().slots.point;
+    assert.ok(ground !== undefined && more.length === 0 && tree.ancestorsOf(home).includes(ground), '前提：在屋里取用卡只列脚下所属的那片地');
+    const left = (/** @type {typeof CLAY} */ heap) => stockTakeAvailable(g.engine, g.state, { unit: ground, stockResource: heap.stockResource, product: heap.product });
+    const rowOf = (/** @type {typeof CLAY} */ heap) => ({ place: ground, stock: heap.stock, product: heap.product, qty: String(left(heap)) });
+    const underfoot = () => scene(g).sources.filter((/** @type {any} */ s) => s.place === ground).sort((/** @type {any} */ a, /** @type {any} */ b) => (a.stock < b.stock ? -1 : 1));
+    // 手算：陶土堆 40 m³ × 1800 kg/m³、每件 1 kg = 72000 件（同 econ-pot-chain-rules 文件头）。
+    assert.equal(left(CLAY), 72000, '前提：开局土堆是满的');
+    assert.ok(left(OAK) > 0, '前提：柴堆里有柴');
+    // 人在屋里：眼前就是脚下这片地的柴、土，没有远处的井。
+    assert.deepEqual(scene(g).sources.map((/** @type {any} */ s) => [s.place, s.stock, s.product, s.qty]).sort(), [rowOf(OAK), rowOf(CLAY)].map((r) => [r.place, r.stock, r.product, r.qty]).sort(), '屋里：眼前是脚下这片地的柴、土余量');
+    assert.equal(underfoot().find((/** @type {any} */ s) => s.stock === CLAY.stock).qty, '72000');
+    assert.deepEqual(pointsSeen(), [...takeCard().slots.point].sort(), '屋里：眼前的取用点与取用卡的取用点候选是同一批');
+    // 在屋里就取得到：挖 4 件土，人没挪窝，眼前少 4 件，身上多 4 件。
+    const had = heldInLedger(g, who, CLAY.product);
+    const dig = () => g.submitProposal({ effects: [{ op: 'take', actor: who, place: ground, stock: CLAY.stock, method: 'hmethod_excavate', effortMinutes: 1, maxQty: '4' }] });
+    ok(dig());
+    assert.equal(spot(g, who), home, '人还在屋里');
+    assert.equal(heldInLedger(g, who, CLAY.product) - had, 4n, '挖到 4 件');
+    assert.equal(underfoot().find((/** @type {any} */ s) => s.stock === CLAY.stock).qty, String(72000 - 4), '眼前的土少了 4 件');
+    // 走到井边：多出井水，脚下的柴、土照样在眼前；与取用卡的取用点候选（水井 + 这片地）是同一批。
+    walk(g, who, WELL);
+    assert.deepEqual(atWell(g), [waterRow(wellLeft(g))], '井边：井水的余量');
+    assert.deepEqual(underfoot(), [rowOf(OAK), rowOf(CLAY)], '井边：脚下这片地的柴、土照样在眼前');
+    assert.equal(scene(g).sources.length, 3);
+    assert.deepEqual(pointsSeen(), [...takeCard().slots.point].sort(), '井边：眼前的取用点与取用卡的取用点候选是同一批');
+    // 别人把土堆取空（账本唯一取用入口）：眼前归零（这一行还在），柴不受影响；再取被拒，不动账、不走时钟。
+    ok(runTransaction(g.engine, g.state, (tx) => postStockTake(g.engine, g.state, { unit: ground, stockResource: CLAY.stockResource, product: CLAY.product, qty: left(CLAY), holder: residents[0], reason: 'verb_take' }, tx)));
+    assert.equal(left(CLAY), 0, '前提：土堆真的空了');
+    const oakSeen = String(left(OAK));
+    assert.deepEqual(underfoot().map((/** @type {any} */ s) => [s.stock, s.qty]), [[OAK.stock, oakSeen], [CLAY.stock, '0']], '取空归零，不出负数、不留旧值');
+    const snap = JSON.stringify(g.state);
+    const r = dig();
+    assert.deepEqual([r.ok, r.code, r.facts?.reason, r.advancedMinutes], [false, 'E-ACT-PRECONDITION', 'why_source_dry', 0]);
+    assert.equal(JSON.stringify(g.state), snap, '被拒不动账、不走时钟');
+    // 居民同一判法：站在这片地上任何一处的居民当场知道土堆空了、柴还有；不在这片地上、也没见过的人不知道（不知道不算空）。
+    const onGround = (/** @type {string} */ id) => { const at = spot(g, id); return at !== null && [at, ...tree.ancestorsOf(at)].includes(ground); };
+    const near = residents.find((id) => id !== residents[0] && onGround(id));
+    const far = residents.find((id) => spot(g, id) !== null && !onGround(id));
+    assert.ok(near !== undefined && far !== undefined, '前提：有居民在这片地上，也有居民在别处');
+    assert.equal(believedEmpty(g.engine, g.state, near, ground, CLAY.stock, now(g)), true, '同在这片地上的居民：看得见土堆空了');
+    assert.equal(believedEmpty(g.engine, g.state, near, ground, OAK.stock, now(g)), false, '柴还有');
+    assert.equal(believedEmpty(g.engine, g.state, far, ground, CLAY.stock, now(g)), false, '别处的居民没看见：不当它空');
+    // 走到邻镇：这片地的柴、土与那口井都不在眼前，只凭离开时看见的（土是 0）。
+    walk(g, who, neighbourSeat(g, home));
+    assert.equal(scene(g).sources.some((/** @type {any} */ s) => s.place === ground || s.place === WELL), false, '走远了：不在眼前');
+    assert.deepEqual(seen(g).recalled.sources.filter((/** @type {any} */ x) => x.place === ground).map((/** @type {any} */ x) => [x.stock, x.qty]).sort(), [[OAK.stock, oakSeen], [CLAY.stock, '0']], '记得离开时看见的余量');
+    assert.deepEqual(conservationCheck(g.engine, g.state), []);
+  } finally { await h.done(); }
+});
+
+test('12. 家人在家碰面转述存货：只说家户名下的存货面，各人自己名下放着的货不替他记一份', async () => {
+  const h = await opened('p3-kin-');
+  try {
+    const { g, residents } = h;
+    const homeOf = (/** @type {string} */ id) => String(dim(g.engine, g.state, 'person', id, 'homePlace').value);
+    const idle = residents.filter((r) => g.state.activities?.[r] === undefined);
+    const a = idle.find((r) => {
+      const { house, members } = householdOf(g.engine, g.state, r);
+      return typeof house === 'string' && members.some((m) => m !== r && idle.includes(m) && homeOf(m) === homeOf(r));
+    });
+    assert.ok(a !== undefined, '前提：有一户同住一处、手上都没事的两个人');
+    const { house, members } = householdOf(g.engine, g.state, a);
+    const b = members.find((m) => m !== a && idle.includes(m) && homeOf(m) === homeOf(a));
+    for (const id of [a, b]) move(g, id, homeOf(a));
+    // a 在别处（井边）见过的两样：家户名下放着的 5 件燕麦、他自己名下放着的 3 件燕麦（经知情库唯一写者记下，同观察写入的形状：资源 → 用途 → 件数串）。
+    const ofHouse = keyedAspect(ASPECT.goods, house);
+    const ofSelf = keyedAspect(ASPECT.goods, a);
+    const houseGoods = { [OATS]: { purpose_general: '5' } };
+    ok(runTransaction(g.engine, g.state, (tx) => {
+      witness(g.engine, g.state, a, WELL, ofHouse, houseGoods, now(g), VIA.saw, false, tx);
+      witness(g.engine, g.state, a, WELL, ofSelf, { [OATS]: { purpose_general: '3' } }, now(g), VIA.saw, false, tx);
+    }));
+    assert.equal(recall(g.engine, g.state, b, WELL, ofHouse, now(g)), null, '前提：b 还不知道井边放着家里的货');
+    assert.ok(TALK.kin.has(ASPECT.goods), '前提：家人之间转述存货面');
+    // 在家碰面（生产入口：到家时互相转述见闻）。
+    ok(runTransaction(g.engine, g.state, (tx) => meetAtHome(g.engine, g.state, a, now(g), false, tx)));
+    const heard = recall(g.engine, g.state, b, WELL, ofHouse, now(g));
+    assert.deepEqual([heard?.v, heard?.via, heard?.from], [houseGoods, VIA.told, a], '家户名下的存货：听家人说了');
+    assert.equal(recall(g.engine, g.state, b, WELL, ofSelf, now(g)), null, 'a 自己名下的货：b 不替他记一份');
+    assert.notEqual(recall(g.engine, g.state, a, WELL, ofSelf, now(g)), null, 'a 自己还记得');
   } finally { await h.done(); }
 });
 
