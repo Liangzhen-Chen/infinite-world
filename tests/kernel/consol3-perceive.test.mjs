@@ -436,13 +436,7 @@ test('8. 定向求购的旁观者：甲只向乙求购陶罐，在场的丙（�
     assert.equal(jarsWanted(g, potter, market), 0n, '丙看不见这张单：不算有人要陶罐');
     assert.equal(jarsWanted(g, buyer, market), 0n, '甲自己挂的单不算「别人要」');
     assert.equal(jarsNoted(g, potter, market), undefined, '丙记着的求购里没有它');
-    // 丙真的拿一回主意（生产入口）：知情库里不记这笔求购（备货只照记着的求购做），也没把这张单接下来做。
-    decide(g.engine, g.state, potter, now(g));
-    const noted = recall(g.engine, g.state, potter, market, ASPECT.orders, now(g));
-    assert.equal(noted === null ? undefined : Object(noted.v)[JAR], undefined, '丙拿过主意：没记下有人要陶罐');
-    assert.notEqual(g.state.minds?.[potter]?.job, directed.id, '也没把看不见的单接下来做');
     // 对照：同一个人再挂一张摆给大家的（连挂两次），旁观的人只看见公开的这一张；乙两张都看得见。
-    move(g, potter, market);
     const open = bidJars(g, buyer, coin, 3);
     assert.deepEqual(offersBefore(g, potter).filter(([id]) => id === directed.id || id === open.id), [[open.id, true]]);
     assert.equal(seen(g).offers.some((/** @type {any} */ o) => o.id === open.id), true, '玩家看得见公开的这张');
@@ -450,6 +444,14 @@ test('8. 定向求购的旁观者：甲只向乙求购陶罐，在场的丙（�
     assert.equal(jarsWanted(g, potter, market), 3n, '丙只算公开的 3 只');
     assert.equal(jarsWanted(g, friend, market), 5n, '乙两张都算：2 + 3');
     assert.equal(jarsNoted(g, potter, market), '3', '看得见的求购才记下来备货');
+    // 公开的那张撤掉，场上只剩定向给乙的那张。丙真的拿一回主意（生产入口）：知情库里不记有人要陶罐（备货只照记着的求购做），也没把这张单接下来做。
+    ok(runTransaction(g.engine, g.state, (tx) => { cancelOffer(g.engine, g.state, { offer: open.id, by: buyer }, tx); }));
+    assert.equal(jarsWanted(g, potter, market), 0n, '撤掉之后丙眼前又没有人要陶罐');
+    assert.equal(jarsWanted(g, friend, market), 2n, '乙眼前还有定向给他的那张');
+    decide(g.engine, g.state, potter, now(g));
+    const noted = recall(g.engine, g.state, potter, market, ASPECT.orders, now(g));
+    assert.equal(noted === null ? undefined : Object(noted.v)[JAR], undefined, '丙拿过主意：没记下有人要陶罐');
+    assert.notEqual(g.state.minds?.[potter]?.job, directed.id, '也没把看不见的单接下来做');
     assert.deepEqual(conservationCheck(g.engine, g.state), []);
   } finally { await h.done(); }
 });
