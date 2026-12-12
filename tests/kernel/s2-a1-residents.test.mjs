@@ -16,6 +16,7 @@ import { holdersOf, holdingsOf } from '../../server-plugin/rules/social/holdings
 import { simUnitOf, simTierOf, individualUnits, unitAlong } from '../../server-plugin/rules/sim/sim-tiers.mjs';
 import { requireMaterialized, materialized, sitesOf, siteOf } from '../../server-plugin/rules/gen/materialize.mjs';
 import { residentsOf, householdOrder } from '../../server-plugin/rules/gen/residents.mjs';
+import { accountsOf } from '../../server-plugin/rules/economy/ledger.mjs';
 
 const W = new URL('../../world/', import.meta.url);
 const json = (rel) => JSON.parse(readFileSync(new URL(rel, W), 'utf8'));
@@ -253,4 +254,41 @@ test('7 居民安置每人只做一次：测试副本加一条生成器同指居
     if (key === 'genDone') continue;
     assert.equal(canonical(again.state[key]), canonical(once.state[key]), `state.${key} differs when the residents stage runs twice on a site`);
   }
+});
+
+test('8 属性被改过的居民照样安置：开局后先经 fact.set 改一位还没安置的居民的寿限（留下偏离行），再选来历进入其郡，他恰有一条常住边、有位置、名下有钱、家里有粮与器具，改的寿限留着', () => {
+  const raw = rawWorld();
+  // 对照世界（不改属性）：定出化身所在单元，并挑一位「有家户且同户不止一人、落了位、自己名下有钱、家户名下有东西」的居民——期望从对照世界读，不抄数。
+  const { g: plain, avatar } = chooseOrigin(clone(raw), 'a1-plain');
+  const unit = simUnitOf(plain.engine, plain.state, avatar);
+  const mine = authoredIn(raw, unit);
+  const houseOf = (id) => persons(raw)[id].household;
+  const held = (g, holder) => accountsOf(g.engine, g.state, holder).filter((a) => a.balance > 0n).map((a) => a.resource).sort();
+  const target = mine.find((id) => typeof houseOf(id) === 'string' && mine.filter((m) => houseOf(m) === houseOf(id)).length > 1
+    && plain.state.created?.[id]?.props?.pos !== undefined && held(plain, id).length > 0 && held(plain, houseOf(id)).length > 0);
+  assert.ok(target, 'test world needs a housed resident with a position, own money and household stores in the avatar unit');
+  const house = houseOf(target);
+  const resides = rule(raw, 'gen', 'residesKind');
+
+  const g = mountKernel(clone(raw), caps('a1-preset'));
+  const { engine, state } = g;
+  assert.equal(state.created?.[target], undefined, 'premise: not settled yet, no deviation row');
+  const set = g.submitProposal({ effects: [{ op: 'fact.set', entity: target, field: 'lifespanYears', value: 80 }] });
+  assert.equal(set.ok, true, `fact.set rejected: ${set.code}`);
+  assert.equal(Number(state.created[target].props.lifespanYears), 80, 'premise: the deviation row is there before settling');
+  assert.deepEqual(holdingsOf(engine, state, target, resides), [], 'premise: still no home edge');
+  const r = g.act({ act: 'act_choose_origin', slots: { species: 0, origin: 0, place: 0, lodge: 0 } });
+  assert.equal(r.ok, true, `act_choose_origin rejected: ${r.code}`);
+  assert.equal(simUnitOf(engine, state, controlledEntities(engine, state)[0]), unit, 'premise: same unit as the control world');
+
+  const edges = holdingsOf(engine, state, target, resides);
+  assert.equal(edges.length, 1, `${target} resides edges`);
+  assert.equal(edges[0].subject, persons(raw)[target].homePlace);
+  assert.deepEqual(state.created[target].props.pos, plain.state.created[target].props.pos, `${target} stands where the control world put him`);
+  assert.deepEqual(held(g, target), held(plain, target), `${target} own money`);
+  assert.deepEqual(held(g, house), held(plain, house), `${house} stores at home`);
+  assert.equal(Number(state.created[target].props.lifespanYears), 80, 'the changed lifespan is kept, not resampled');
+  // 同户的人与本单元其余居民也都各有一条常住边（没有因为他被跳过或重做）。
+  for (const id of mine) assert.equal(holdingsOf(engine, state, id, resides).length, 1, `${id} resides edges`);
+  assert.deepEqual([...g.views.residentsOf(siteOf(engine, state, persons(raw)[target].homePlace))], [...plain.views.residentsOf(siteOf(plain.engine, plain.state, persons(raw)[target].homePlace))]);
 });
