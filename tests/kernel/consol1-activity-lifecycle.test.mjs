@@ -406,7 +406,7 @@ test('12. 等待中失去清醒就该停表：等待不占人，停止判据与�
 
 /**
  * 跨聚落的一趟：目的地取路网上直接相邻的另一个聚落里走得最久的一处屋子；起点取本聚落里的一处屋子，从那儿朝目的地走一分钟还没出本聚落（落位读口 walkedTo 交回的是格）。
- * 返回全程分钟 planned、走到对方驻地的分钟 toFar、尾段 tail = planned − toFar、路网段里的一刻 mid（那一刻落位读口交回的是路网节点）与两头的聚落、驻地。
+ * 返回全程分钟 planned、走到对方驻地的分钟 toFar、尾段 tail = planned − toFar（真实数据里可以只有 1 分钟）、路网段里的一刻 mid（那一刻落位读口交回的是路网节点）与两头的聚落、驻地。
  * 只按统治边、路网、步行分钟与落位读口挑，不写地名。
  */
 function crossTrip(g, who) {
@@ -431,7 +431,7 @@ function crossTrip(g, who) {
   const toFar = minutesTo(farSeat);
   const tail = planned - toFar;
   const mid = Math.floor(toFar / 2);
-  assert.ok(toFar > 2 && tail >= 2 && probe(mid).place !== undefined, `前提：走到一半在路网上，对方聚落里还有 2 分钟以上的路（全程 ${planned}，到对方驻地 ${toFar}，半程落位 ${JSON.stringify(probe(mid))}）`);
+  assert.ok(toFar > 2 && tail >= 1 && probe(mid).place !== undefined, `前提：走到一半在路网上，进了对方聚落还有路要走（全程 ${planned}，到对方驻地 ${toFar}，半程落位 ${JSON.stringify(probe(mid))}）`);
   return { home, far, seat, farSeat, place, planned, toFar, tail, mid };
 }
 
@@ -446,7 +446,7 @@ function collapseAfter(g, who, place, elapsed) {
   return { ended: r.ended, landed: cellOf(g, who) };
 }
 
-test('13. 跨聚落赶路的头、中、尾三段各倒下一次：头段落在本聚落地界里的露天格，路网段落在已走过的路网节点，尾段落在对方聚落地界里的露天格；都不前移、不落水、不进屋', async () => {
+test('13. 跨聚落赶路的头段、路网段与差一分钟走完时各倒下一次：头段落在本聚落地界里的露天格，路网段落在已走过的路网节点，差一分钟时没到目的地（落在对方地界的露天格或退回已走过的节点）；尾段直线另按细比例扫落位读口；都不前移、不落水、不进屋', async () => {
   const openAir = (g, pos, org, what) => {
     assert.deepEqual(g.engine.bake.footprints.claimantsAt(pos), [], `${what}：不在谁的屋子里`);
     assert.equal(onWaterAt(g.engine, g.state, pos), false, `${what}：不在水面上`);
@@ -481,17 +481,36 @@ test('13. 跨聚落赶路的头、中、尾三段各倒下一次：头段落在�
     const rest = walkMinutes(g.engine, g.state, who, t.place);
     assert.ok(rest >= t.planned - elapsed, `路网段：剩 ${rest} 分钟，不少于 ${t.planned - elapsed}（没有白送路）`);
   }
-  // 尾段：进了对方聚落、离目的地还有一半路。
+  // 尾段：进了对方聚落之后的那条直线。真实数据里这一段可以短到 1 分钟，按整分钟打断不一定落得进去，所以分两步验：
+  // 先用落位读口把最后这一截按细比例扫一遍（走到这条线上的每一个落点都合规矩），再在差一分钟走完时真打断一次。
   {
     const { g, who } = await open('c1-cross-tail-');
+    const { engine } = g;
     const t = crossTrip(g, who);
-    const elapsed = t.planned - Math.max(1, Math.floor(t.tail / 2));
+    const road = roadBetween(engine, g.state, t.seat, t.farSeat);
+    assert.ok(road !== null && road.path !== undefined, '前提：两个驻地之间有路');
+    const FINE = 30;
+    const whole = t.planned * FINE;
+    let onTail = 0;
+    for (let k = 1; k <= (t.tail + 1) * FINE; k += 1) {
+      const spot = Object(walkedTo(engine, g.state, { subject: who, place: t.place, start: now(g), elapsed: whole - k, planned: whole }));
+      if (spot.pos === undefined) { assert.ok(road.path.includes(spot.place), `差 ${k}/${FINE} 分钟：不在尾段直线上就在路网节点上（${JSON.stringify(spot)}）`); continue; }
+      onTail += 1;
+      openAir(g, spot.pos, t.far, `尾段细扫（差 ${k}/${FINE} 分钟）`);
+      assert.equal(inPlace(engine, g.state, spot.pos, t.place), false, `尾段细扫（差 ${k}/${FINE} 分钟）：没走到的不算到`);
+    }
+    assert.ok(onTail > 0, '前提：细扫扫到了尾段直线上的落点');
+    // 差一分钟走完时倒下：落位读口说是格，就落在对方地界里的露天格；说是节点（这一分钟还没进尾段直线），就退回那个已走过的路网节点。两种都没到目的地。
+    const elapsed = t.planned - 1;
+    const expected = Object(walkedTo(engine, g.state, { subject: who, place: t.place, start: now(g), elapsed, planned: t.planned }));
     const { ended, landed } = collapseAfter(g, who, t.place, elapsed);
-    assert.equal(ended[0].facts.elapsed, elapsed);
-    openAir(g, landed, t.far, '尾段');
-    assert.equal(inPlace(g.engine, g.state, landed, t.place), false, '尾段：没走到的不算到');
-    const rest = walkMinutes(g.engine, g.state, who, t.place);
-    assert.ok(rest >= t.planned - elapsed && rest <= t.tail, `尾段：剩 ${rest} 分钟，应在 [${t.planned - elapsed}, ${t.tail}]`);
+    assert.deepEqual(ended, [{ actor: who, code: 'E-ACT-CAPACITY', facts: { cause: ASLEEP, elapsed, planned: t.planned } }]);
+    assert.equal(inPlace(engine, g.state, landed, t.place), false, '差一分钟：没走到的不算到');
+    assert.notEqual(onWaterAt(engine, g.state, landed), true, '差一分钟：不在水面上');
+    if (expected.pos !== undefined) openAir(g, landed, t.far, '差一分钟（尾段直线上）');
+    else assert.ok(road.path.includes(expected.place) && inPlace(engine, g.state, landed, expected.place), `差一分钟：退回已走过的路网节点（${JSON.stringify(expected)}）`);
+    const rest = walkMinutes(engine, g.state, who, t.place);
+    assert.ok(rest >= 1 && rest <= t.planned, `差一分钟：剩 ${rest} 分钟，应在 [1, ${t.planned}]`);
   }
 });
 
