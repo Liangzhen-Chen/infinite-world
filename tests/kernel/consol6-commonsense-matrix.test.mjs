@@ -1,7 +1,8 @@
 // 收口六首期：动作 × 常识自动检验门。真实开局、真实入口，不 mock、不改世界数据。
 // 结构：DIMENSIONS 是维度登记表，一行一条跨动作的常识；动作一轴从动作目录与此刻的菜单现读（firstIntent → engine.resolveIntent），
 // 地点、存量、状态行、取法都从世界数据读，本文件不写任何地名、物名、动作名。后续收口（可供性 = 准入、交易人机同构）往 DIMENSIONS 里追加一行即可。
-// 首期四条：眼前与取用准入同一份余量；耗时活动被打断不留脏、不白得白丢、没走到的不算到；存读档后活动与投影逐项一致；玩家与居民同一条路。
+// 首期五条：眼前与取用准入同一份余量；耗时活动被打断不留脏、不白得白丢、没走到的不算到；存读档后活动与投影逐项一致；玩家与居民同一条路；
+// 规则层不读活动记录去猜自己在哪一步。
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -86,11 +87,13 @@ function farthest(g, id) {
   return (org === undefined ? [] : placesOf(engine, state, org)).map((place) => ({ place, planned: minutesTo(place) })).sort((a, b) => b.planned - a.planned || (a.place < b.place ? -1 : 1))[0];
 }
 
+/** 某个目录下的全部 .mjs（含子目录）。 @param {string} dir @returns {string[]} */
+const sources = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? sources(join(dir, e.name)) : e.name.endsWith('.mjs') ? [join(dir, e.name)] : []));
+
 /** 生命周期协议的参与者：内核的事务与调度两处，加规则层里向内核领了「阶段、打断、状况变化」入口的文件（按 import 现扫，不列名单）。 */
 function lifecycleFiles() {
-  const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(dir, e.name)) : e.name.endsWith('.mjs') ? [join(dir, e.name)] : []));
   const takes = /import \{[^}]*\b(PHASE|interruptActivity|acrossChange|registerInterruptWriter)\b[^}]*\} from/;
-  return walk(SERVER).filter((f) => /kernel[\\/](transaction|scheduler)\.mjs$/.test(f) || takes.test(readFileSync(f, 'utf8')));
+  return sources(SERVER).filter((f) => /kernel[\\/](transaction|scheduler)\.mjs$/.test(f) || takes.test(readFileSync(f, 'utf8')));
 }
 
 /** 常识矩阵的维度登记表：{id, title, run}。 */
@@ -232,6 +235,16 @@ const DIMENSIONS = [
       const files = lifecycleFiles();
       assert.ok(files.length > 2, `前提：扫到了生命周期协议的参与者（${files.length} 个文件）`);
       for (const f of files) assert.equal(/controlledByPlayer|isAvatar|isPlayer/.test(readFileSync(f, 'utf8')), false, `${f} 里出现了玩家身份判断`);
+    },
+  },
+  {
+    id: 'one-reader',
+    title: '规则层不读活动记录去猜自己是开工还是到期：活动记录的各项只有内核读写，规则层问「在不在忙、忙到几时、在做什么」只经内核的一个读口',
+    run: async () => {
+      const files = sources(join(SERVER, 'rules'));
+      assert.ok(files.length > 0, '前提：扫到了规则层的源码');
+      const peeking = files.filter((f) => /\bactivities_[a-z]+\b/.test(readFileSync(f, 'utf8'))).map((f) => f.slice(SERVER.length));
+      assert.deepEqual(peeking, [], '这些规则层文件直接碰了活动记录的路径');
     },
   },
 ];
