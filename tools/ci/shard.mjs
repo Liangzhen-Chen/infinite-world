@@ -115,6 +115,8 @@ if (cmd === 'plan') {
 } else if (cmd === 'files') {
   const list = plan(mode).get(shard);
   if (!list) die(`没有分片 ${JSON.stringify(shard)}`);
+  // 临时：故意让 PR 上的 rest-4 失败，确认 main 变红；验证后删除。
+  if (mode === 'pr' && shard === 'rest-4') die('临时验证：故意失败');
   process.stdout.write(`${list.join('\n')}\n`);
 } else {
   die('用法：shard.mjs plan <pr|full> | files <pr|full> <分片名>');

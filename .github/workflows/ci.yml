@@ -5,7 +5,8 @@ name: CI
 
 on:
   push:
-    branches: ['master']
+    # 临时：在本分支实跑一次全量，验证后撤回。
+    branches: ['master', 'ci/parallel-shards']
   pull_request:
   schedule:
     - cron: '0 18 * * *'
