@@ -323,7 +323,7 @@ function bindProduced(op, effect, produced) {
   return out;
 }
 
-/** 此刻开工的阶段（准入）：开工分钟即此刻，还没过时间，也没有存着的进行中数据。 @param {any} engine @param {any} state @returns {Stage} */
+/** 此刻开工的阶段（准入）：开工分钟即此刻，还没过时间，也没有存着的进行中数据。 @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @returns {Stage} */
 const admitNow = (engine, state) => ({ phase: PHASE.admit, start: readPath(state, engine.P.clock_minute()), elapsed: 0, held: [] });
 
 /** 依次做完各笔落账，把写者交回的事实并成一份（同名键后写的为准）。 @param {ReadonlyArray<NonNullable<WriterOut['write']>>} writes @param {WriteScope} tx @returns {Record<string, unknown>} */
@@ -567,7 +567,7 @@ function interruptWritersOf(engine) {
  * cause 是说得出的原因代号（终止原因，或让他做不下去的那条状态、那项能力）。逐个原语问登记的打断写者 (engine, state, effect, {index, start, elapsed, planned, held}) → 一笔写入或没有
  * （如走到半路的人落在已走到的地方），写入可交回事实；再删活动记录、做这些写入。本事务的 ended 记下 {actor, code, facts}：
  * 码是 E-ACT-CAPACITY（行动者做不下去了，与到期落账时人没了同一个码），facts 带 cause、elapsed（已过分钟）、planned（原定分钟）和打断写者交回的事实。
- * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {string} actor @param {string} cause @param {any} tx @returns {boolean}
+ * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {string} actor @param {string} cause @param {Parameters<typeof txEmit>[0]} tx @returns {boolean}
  */
 export function interruptActivity(engine, state, actor, cause, tx) {
   const scope = requireScope(state, tx);
@@ -591,7 +591,7 @@ export function interruptActivity(engine, state, actor, cause, tx) {
  * 做一笔会改变行动者身体状况的写入 change()，并核它有没有让行动者手上的活动做不下去：写入前后各问一次 engine.ableNow(state, actor)
  * （规则层注入：此刻能不能自主行动，{ok, reason}），答案变了即打断（走着走着失去清醒；睡着的人被弄醒也是变了），原因取让他不能自主行动的那一条。
  * 手上没有活动的不问，直接写。行动者状况的写者都经这里写，打断与引起它的写入同一事务。
- * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {string} actor @param {any} tx @param {() => void} change
+ * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {string} actor @param {Parameters<typeof txEmit>[0]} tx @param {() => void} change
  */
 export function acrossChange(engine, state, actor, tx, change) {
   const { P } = engine;

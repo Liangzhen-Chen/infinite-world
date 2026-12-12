@@ -50,7 +50,7 @@ const walkable = (g, id) => g.menu(null).affordances.flatMap((a) => Object.value
 
 /**
  * 菜单条目 → 一个意图：各槽取头一个候选（有级联的取上一级选中后放行的头一个），各数取菜单给的默认量，没有就取下限。凑不出即 null。
- * @param {Record<string, unknown>} a 菜单条目
+ * @param {any} a 菜单条目
  */
 function firstIntent(a) {
   const slotNames = Object.keys(a.slots);

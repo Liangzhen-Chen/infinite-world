@@ -5,13 +5,14 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { init, saveSlot, loadSlot, replay_apply } from '../../server-plugin/index.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
-import { dim } from '../../server-plugin/kernel/dimensions.mjs';
+import { dim, dimOrNull } from '../../server-plugin/kernel/dimensions.mjs';
 import { writePath } from '../../server-plugin/kernel/storage.mjs';
 import { runTransaction, settleActivity, startActivity } from '../../server-plugin/kernel/transaction.mjs';
 import { bodyView } from '../../server-plugin/rules/body/body.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
-import { lotSpot, openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
+import { lotSpot, openAccount, post, takePairOfMaterial } from '../../server-plugin/rules/economy/ledger.mjs';
 import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
+import { drawHere, drawnAt } from '../../server-plugin/rules/place/resource-field.mjs';
 import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
 import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
 import { sleepMinutes } from '../../server-plugin/rules/status/sleep.mjs';
@@ -19,7 +20,7 @@ import { addStatus, removeStatus, setSeverity, severityOf } from '../../server-p
 import { walkMinutes } from '../../server-plugin/rules/travel/walk.mjs';
 import { openWorld } from '../support/alive1-world.mjs';
 import { express } from '../support/express.mjs';
-import { accountsOf } from '../support/ledger-num.mjs';
+import { accountsOf, postStockTake, stockTakeAvailable } from '../support/ledger-num.mjs';
 import { testTempRoot, removeTempRoot } from '../support/temp-root.mjs';
 
 const ROOTS = [];
@@ -233,4 +234,33 @@ test('7. 手上的事没做完再做别的：被拒「正忙」，不花时间�
   const r = g.submitProposal({ effects: [{ op: 'walk', actor: who, place: far.place }] });
   assert.deepEqual([r.ok, r.code, r.advancedMinutes], [false, 'E-ACT-BUSY', 0]);
   assert.equal(JSON.stringify(g.state), before, '状态与时钟都没动');
+});
+
+test('8. 打水到一半水被别人取走一部分：到期按实有的取，交回实取与原定件数；不留活动记录', async () => {
+  const { g, who, residents } = await open('c1-take-short-');
+  const { engine } = g;
+  // 走得到的取用设施里，头一处随身容器装得下两件以上的（按世界数据挑，不写地名物名）。
+  const places = (g.menu(null).affordances.find((a) => a.act === 'act_walk')?.slots.place ?? []).filter((p) => dimOrNull(engine, g.state, 'place', p, 'accessStock') !== null);
+  let found = null;
+  for (const point of places) {
+    ok(g.submitProposal({ effects: [{ op: 'walk', actor: who, place: point }] }));
+    const hit = drawnAt(engine, g.state, point).map((d) => ({ d, take: drawHere(engine, g.state, who, point, d) })).find((x) => x.take !== null && x.take.qty >= 2);
+    if (hit !== undefined) { found = { point, ...hit }; break; }
+  }
+  assert.ok(found !== null, '前提：走得到一处取用设施，随身容器装得下两件以上');
+  const { point, d, take } = found;
+  const pair = takePairOfMaterial(engine, d.stock);
+  const source = { unit: String(dim(engine, g.state, 'place', point, 'accessStock').value), stockResource: pair.stockResource, product: pair.product };
+  const had = sumOf(g, who, pair.product);
+  ok(startActivity(engine, g.state, { effects: [take.effect] }, who));
+  // 开工之后别人把这处取到只剩「原定 − 1」件（账本唯一取用入口，记到另一个人名下）。
+  const left = take.qty - 1;
+  ok(tx(g, (t) => postStockTake(engine, g.state, { ...source, qty: stockTakeAvailable(engine, g.state, source) - left, holder: residents[0], reason: 'verb_take' }, t)));
+  const out = settleNow(g, who);
+  ok(out);
+  assert.deepEqual(out.facts, { qty: left, asked: take.qty }, '按剩下的取，并说明原本要取几件');
+  assert.equal(sumOf(g, who, pair.product) - had, left);
+  assert.equal(stockTakeAvailable(engine, g.state, source), 0, '取空归零');
+  assert.equal(g.state.activities?.[who], undefined);
+  assert.deepEqual(conservationCheck(engine, g.state), []);
 });
