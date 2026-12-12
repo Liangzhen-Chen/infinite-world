@@ -44,6 +44,8 @@ const tx = (g, f) => { const r = runTransaction(g.engine, g.state, f); assert.eq
 const take = (g, who, place, stock, method, effortMinutes, more = {}) => g.submitProposal({ effects: [{ op: 'take', actor: who, place, stock, method, effortMinutes, ...more }] });
 /** 在井上打恰 maxQty 件水（10 kg/分钟，一分钟远多于这几件）。 */
 const draw = (g, who, maxQty) => take(g, who, WELL, 'mat_water', 'hmethod_draw_liquid', 1, { maxQty });
+/** 取用必须到场（李白 12-11 收口三裁定 a）：先用真实的步行原语走到井边；后面的打水、拾柴、放下、拿起都在井边做（拾柴取的是脚下这片地上的，放下拿起不挑地点）。 */
+const toWell = (g, who) => ok(g.submitProposal({ effects: [{ op: 'walk', actor: who, place: WELL }] }));
 /** 在镇地面拾 4 分钟柴：0.5 kg/分钟 × 4 ÷ 2 kg = 1 件。 */
 const gather = (g, who) => take(g, who, TOWN, 'mat_oak', 'hmethod_gather_wood', 4);
 const stow = (g, who, account, qty, direction) => g.submitProposal({ effects: [{ op: 'stow', actor: who, account, qty, direction }] });
@@ -74,6 +76,7 @@ function buyerAt(g, residents, place) {
 
 test('1. 分两次打水、分两次拾柴：身上各只一批、界面只列一行；整批挂出去，一张单就成交', async () => {
   const { g, who, residents } = await open('consol-take-');
+  toWell(g, who);
   for (const maxQty of [300, 200]) ok(draw(g, who, maxQty));
   assert.deepEqual(shape(g, who, WATER), ['carried:500'], '两次打的水并在随身一批');
   for (let i = 0; i < 2; i += 1) ok(gather(g, who));
@@ -118,7 +121,8 @@ test('2. 放下一堆再取同样的货：放下的那堆不并进身上；放�
 function fiveAndTen(g, who) {
   const vessels = () => accountsOf(g.engine, g.state, who).filter((a) => VESSELS.includes(a.resource) && a.balance > 0);
   const placedVessels = () => vessels().filter((a) => lotSpot(g.engine, g.state, a.account) !== null);
-  // 三只空容器放在落脚处，拿一只去打 10 件水，连水放回地上。
+  toWell(g, who);
+  // 三只空容器放在井边脚下，拿起一只打 10 件水，连水放回地上。
   for (const v of vessels()) ok(stow(g, who, v.account, 1, PUT));
   const [vessel] = placedVessels();
   ok(stow(g, who, vessel.account, 1, PICK));
@@ -156,12 +160,13 @@ test('3. 喝到见底：身上 5 件、脚下罐里 10 件，一口 12 件喝得
 
 test('4. 存档读档之后：堆数不变、各堆件数与落点不变、守恒；saveDigest 逐字节一致', async () => {
   const { g, who, dir } = await open('consol-save-');
+  toWell(g, who);
   for (let i = 0; i < 2; i += 1) ok(gather(g, who));
   ok(stow(g, who, lots(g, who, WOOD)[0].account, 2, PUT));
   ok(gather(g, who));
   ok(stow(g, who, lots(g, who, WOOD).find((a) => !a.placed).account, 1, PUT));
   for (const maxQty of [300, 200]) ok(draw(g, who, maxQty));
-  // 手算：柴 2 + 1 件并成落脚处一堆；水 300 + 200 件并成随身一批。
+  // 手算：柴 2 + 1 件并成脚下一堆；水 300 + 200 件并成随身一批。
   assert.deepEqual([shape(g, who, WOOD), shape(g, who, WATER)], [['placed:3'], ['carried:500']]);
   const saved = saveSlot(g);
   const rep = replay_apply(loadSlot(saved, { saveRoot: dir }));
@@ -249,6 +254,7 @@ test('8. 不变量二：开局即成立；全世界照常过三天，每两小�
   const { g, who } = await open('consol-invariant-');
   assert.deepEqual(splitLots(g.engine, g.state), [], '开局（第 0 日入账之后）');
   // 化身也照常过日子：打水、拾柴、放下一部分，夹在居民的日常里一起核。
+  toWell(g, who);
   ok(draw(g, who, 300));
   ok(gather(g, who));
   ok(stow(g, who, lots(g, who, WOOD)[0].account, 1, PUT));
@@ -267,7 +273,7 @@ test('8. 不变量二：开局即成立；全世界照常过三天，每两小�
 /** 开喝（只开工，不推进时间）：玩家与居民开始一件活动的同一入口（kernel/transaction.mjs#startActivity）。 */
 const beginDrink = (g, who, account, qty) => startActivity(g.engine, g.state, { effects: [{ op: 'ingest', actor: who, account, qty }] }, who);
 /** 一批水中途少了 n 件（经账本正式写入口记进损耗去处：被人拿走还是洒了，对正喝着的人是一回事）。 */
-const lose = (g, account, n) => tx(g, (t) => post(g.engine, g.state, { legs: [{ account, delta: -n }, { sink: 'sink_loss', resource: WATER, qty: n }], reason: 'verb_take' }, t));
+const lose = (g, account, n, resource = WATER) => tx(g, (t) => post(g.engine, g.state, { legs: [{ account, delta: -n }, { sink: 'sink_loss', resource, qty: n }], reason: 'verb_take' }, t));
 /** 到期结算里实际喝下的克数（摄入事件记的质量；一件水 1 g）。 */
 const grams = (settled, who) => settled.events.map((e) => Object(e.payload)).filter((p) => p.subject === who && typeof p.massKg === 'number').map((p) => Math.round(p.massKg * 1000));
 /** 到期结算的摄入事件里记的 [实际吃喝的件数, 原请求的件数]。 */
@@ -429,4 +435,87 @@ test('13. 在井边就地喝到一半井水被打走：到期按井里还剩的�
     assert.equal(g.state.activities?.[who]?.due, undefined, '活动收了尾');
     assert.deepEqual(conservationCheck(engine, g.state), []);
   }
+});
+
+// ---- 白居易第 2 轮退修（李白 12-12 裁定）----
+
+test('14. 挂卖之后货少了再被应单：两条腿同一处预核——挂单方真少了说「数量不够」并带他实有与所需（不留到交割时报账本余额为负），两边都不够先说挂单方的；货放下了说「先拿起」；连应两张，第二张照实拒；成交过的单不谈够不够', async () => {
+  const { g, who, residents } = await open('consol-two-legs-');
+  // 一位醒着、不在路上、随身带着铜钱、手里没有柴的居民，用正式 move 原语请到跟前；给他 7 件柴（造前提）。
+  const seller = residents.find((r) => placeOf(g.engine, g.state, r) !== null && awake(g.engine, g.state, r).ok && carriedSum(g, r, COIN) >= 1 && sum(g, r, WOOD) === 0
+    && (g.state.activities?.[r]?.effects ?? []).every((e) => e.op !== 'walk'));
+  assert.ok(seller, '前提：有醒着、不在路上、随身带着铜钱、手里没有柴的居民');
+  ok(g.submitProposal({ effects: [{ op: 'move', subject: seller, to: placeOf(g.engine, g.state, who) }] }));
+  const stock = grant(g, seller, WOOD, 7);
+  const till = lots(g, seller, COIN).find((a) => !a.placed).account;
+  assert.deepEqual(shape(g, seller, WOOD), ['carried:7'], '前提：居民随身 7 件柴');
+  const coins = carriedSum(g, who, COIN);
+  assert.ok(coins >= 2, '前提：化身随身至少两枚铜钱');
+  // 居民挂卖（居民自己挂单的同一入口）：出 qty 件柴，要 wantQty 枚铜钱。挂单不锁货。
+  const ask = (qty, wantQty) => {
+    let o;
+    tx(g, (t) => { o = postOffer(g.engine, g.state, { from: stock, qty, wantTo: till, wantQty }, t); });
+    return o;
+  };
+  const five = ask(5, 1);
+  const dear = ask(5, coins + 1);
+  const pay = payingAccount(g.engine, g.state, who, five);
+  const accept = (o) => g.submitProposal({ effects: [{ op: 'offer.accept', offer: o.id, from: pay }] });
+  const tally = () => [sum(g, seller, WOOD), sum(g, seller, COIN), sum(g, who, WOOD), sum(g, who, COIN)];
+  const status = (o) => g.state.tradeOffers.offers.find((x) => x.id === o.id)?.status;
+  // 挂卖 5 件之后用掉 4 件、只剩 3 件：化身应这张单，被拒的是挂单方那一腿——实有 3、所需 5，不是账本余额为负。
+  lose(g, stock, 4, WOOD);
+  const before = tally();
+  assert.deepEqual(before.slice(0, 1), [3], '前提：挂单方只剩 3 件');
+  const short = accept(five);
+  assert.deepEqual([short.ok, short.code, short.facts], [false, 'E-ACT-PRECONDITION', { reason: 'why_not_enough', have: 3, want: 5 }]);
+  // 两边都不够（化身的钱也不够这张贵的）：先说挂单方的——这张单眼下成不了，化身凑够钱也没用。
+  const both = accept(dear);
+  assert.deepEqual([both.ok, both.code, both.facts], [false, 'E-ACT-PRECONDITION', { reason: 'why_not_enough', have: 3, want: 5 }]);
+  assert.deepEqual([tally(), status(five), status(dear)], [before, 'open', 'open'], '被拒时两边一件不动，单子原样留着');
+  // 挂单方把货放下一部分（随身 1 件、脚下 2 件）：要 2 件的单，他连同脚下的够——先拿起。
+  const two = ask(2, 1);
+  tx(g, (t) => putAway(g.engine, g.state, { actor: seller, account: stock, qty: 2n, owner: seller })(t));
+  assert.deepEqual(shape(g, seller, WOOD), ['carried:1', 'placed:2'], '前提：挂单方随身 1 件、脚下 2 件');
+  refusedFor(accept(two), 'why_already_put_down');
+  // 连应两张各 1 件的单：头一张成交（挂单方随身的 1 件交出来），第二张他随身没有了、脚下还有——先拿起；成交过的那张再应，照「单已不作数」拒，不谈够不够。
+  const [first, second] = [ask(1, 1), ask(1, 1)];
+  ok(accept(first));
+  assert.deepEqual(tally(), [before[0] - 1, before[1] + 1, before[2] + 1, before[3] - 1], '头一张成交：1 件柴换 1 枚铜钱');
+  refusedFor(accept(second), 'why_already_put_down');
+  const again = accept(first);
+  assert.deepEqual([again.ok, again.code, again.facts?.reason], [false, 'E-ACT-PRECONDITION', undefined]);
+  // 脚下那 2 件也没了：第二张是真不够——实有 0、所需 1。
+  lose(g, lots(g, seller, WOOD).find((a) => a.placed).account, 2, WOOD);
+  const none = accept(second);
+  assert.deepEqual([none.ok, none.code, none.facts], [false, 'E-ACT-PRECONDITION', { reason: 'why_not_enough', have: 0, want: 1 }]);
+  assert.deepEqual(tally(), [0, before[1] + 1, before[2] + 1, before[3] - 1], '被拒的几次都没动账');
+  assert.deepEqual(splitLots(g.engine, g.state, [who, seller]), []);
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+});
+
+test('15. 眼前的井余量就是取得到的数：井里被打到只剩 7 件，画面上这口井写着 7；要 8 件被拒、拒因里的实有也是 7；要 7 件喝得成，喝完画面写 0', async () => {
+  const { g, who, residents } = await open('consol-seen-');
+  const { engine } = g;
+  toWell(g, who);
+  const d = drawnAt(engine, g.state, WELL).find((x) => x.product === WATER);
+  assert.ok(d, '前提：这口井出水');
+  const water = { unit: String(dim(engine, g.state, engine.bake.placeTree.kind, WELL, 'accessStock').value), stockResource: 'res_mat_water', product: WATER };
+  // 画面上此处这口井的水还有几件（菜单视图的「眼前」：此处投影）。
+  const seen = () => g.menu(who).scene.sources.filter((x) => x.place === WELL && x.product === WATER).map((x) => x.qty);
+  assert.deepEqual(seen(), [String(stockTakeAvailable(engine, g.state, water))], '眼前的余量与账本取得出的数一致');
+  // 别人把井水打走，只剩 7 件（账本的唯一取用入口）。
+  const other = residents.find((r) => g.state.terminated?.[r] === undefined);
+  tx(g, (t) => { postStockTake(engine, g.state, { ...water, qty: stockTakeAvailable(engine, g.state, water) - 7, holder: other, reason: 'verb_take' }, t); });
+  assert.deepEqual(seen(), ['7'], '井水少了，画面跟着变');
+  const sip = (qty) => ({ effects: [{ op: 'ingest.stock', actor: who, place: WELL, stock: d.stock, qty }] });
+  const over = g.submitProposal(sip(8));
+  assert.deepEqual([over.ok, over.code, over.facts], [false, 'E-ACT-PRECONDITION', { reason: 'why_source_short', have: 7, want: 8 }]);
+  // 看到 7 件就开得了 7 件的工；到期喝下 7 件，井见底，画面写 0。
+  ok(startActivity(engine, g.state, sip(7), who));
+  const settled = Object(settleActivity(engine, g.state, who));
+  ok(settled);
+  assert.deepEqual(sips(settled, who), [[7, 7]]);
+  assert.deepEqual(seen(), ['0']);
+  assert.deepEqual(conservationCheck(engine, g.state), []);
 });

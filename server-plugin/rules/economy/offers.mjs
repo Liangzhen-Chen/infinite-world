@@ -20,7 +20,7 @@ import { ruleValue } from '../load/registry.mjs';
 import { controlledByPlayer } from '../social/control.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { registerTerminationCleanup, registerAwayHandler } from '../lifecycle/terminate.mjs';
-import { LEDGER, accountsOf, parseAccount, isSpendable, isPiece, lotFor, inHand, vocabEntry, FAM, requireTradable, carriedNow, qtyOf, readQty } from './ledger.mjs';
+import { LEDGER, parseAccount, isSpendable, isPiece, lotFor, inHand, vocabEntry, FAM, requireTradable, carriedNow, qtyOf, readQty } from './ledger.mjs';
 import { bilateralTrade, tradeWindow, whereOf, requireCommandable, receivingAccount, onTheRoad, requireHandOver, requireInHand, requireLooseLot } from './trade.mjs';
 import { offersKnown } from '../social/observer.mjs';
 
@@ -299,9 +299,7 @@ function postRow(engine, state, args, link, tx) {
   if (want.holder !== maker) throw param(`postOffer: ${wantText} must belong to the maker ${maker}`);
   if (want.resource === give.resource) throw param('postOffer: an offer must exchange different resources');
   for (const resource of [give.resource, want.resource]) requireTradable(engine, resource);
-  // 出物这一户随身够不够（不够时分清「放下了没拿起」与「真不够」，带拒因；与玩家应单同一处判），再核交不交得了手。
-  requireInHand(engine, state, fromText, BigInt(String(args.qty)));
-  requireHandOver(engine, state, fromText, BigInt(String(args.qty)));
+  requireLeg(engine, state, fromText, BigInt(String(args.qty)));
   requireLooseLot(engine, state, want, wantText);
   const counterparty = args.counterparty === undefined || args.counterparty === null ? null : String(args.counterparty);
   if (counterparty !== null) {
@@ -427,26 +425,30 @@ export const giveLot = (engine, state, o) => carriedNow(engine, state, o.give.ac
 /** 这张单的收货此刻进挂单人的哪一户（只读，同 giveLot 的解析；写入期交割另问唯一入账点）。 @param {OfferEngine} engine @param {object} state @param {Offer} o @returns {string} */
 export const wantLot = (engine, state, o) => carriedNow(engine, state, o.want.toAccount);
 
-/** 挂单人的出物账户余额是不是仍够这张单。 @param {OfferEngine} engine @param {object} state @param {Offer} o */
-const makerHolds = (engine, state, o) => {
-  const give = giveLot(engine, state, o);
-  const held = accountsOf(engine, state, o.maker).find((e) => e.account === give);
-  return held !== undefined && held.balance >= o.give.qty;
-};
+/**
+ * 一条腿此刻当面交不交得出 qty 件（不能即 E-ACT-PRECONDITION，带给玩家看的拒因）：先数这一户随身的够不够（trade.mjs#requireInHand：货放下了没拿起说「先拿起」，
+ * 连同此地放着的仍不够说「数量不够」并带实有与所需），再核交不交得了手（trade.mjs#requireHandOver）。
+ * 「一条腿拿不拿得出」只此一种核法：挂单（postRow）、续期（renewOffer）、居民应单前的预判（deliverable）与玩家应单的两条腿（requirePayable）同用——挂单方、应单方，玩家、居民都是它。
+ * @param {OfferEngine} engine @param {object} state @param {string} text @param {bigint} qty
+ */
+function requireLeg(engine, state, text, qty) {
+  requireInHand(engine, state, text, qty);
+  requireHandOver(engine, state, text, qty);
+}
 
 /**
- * 要约此刻能不能当面交割（只读）：挂单人仍在挂单处、交实物时不在途、出物账户余额仍够且交得了手。决策层应单前问它，免得注定被写者拒的单白白起事务回滚；
- * 与续期（renewOffer）、成交（trade.mjs#bilateralTrade）同用这几处判据。挂着的单子仍摆在那儿，「看得见」不受它限制。
+ * 要约此刻能不能当面交割（只读）：挂单人仍在挂单处、交实物时不在途、出物那一腿此刻交得出（requireLeg）。决策层应单前问它，免得注定被写者拒的单白白起事务回滚；
+ * 与续期（renewOffer）、玩家应单的预核（requirePayable）、成交（trade.mjs#bilateralTrade）同用这几处判据。挂着的单子仍摆在那儿，「看得见」不受它限制。
  * @param {OfferEngine} engine @param {object} state @param {Offer} o @returns {boolean}
  */
 export function deliverable(engine, state, o) {
-  return makerPresent(engine, state, o) && onTheRoad(engine, state, [o.give.resource, o.want.resource], [o.maker]) === undefined && makerHolds(engine, state, o) && handsOver(engine, state, o);
+  return makerPresent(engine, state, o) && onTheRoad(engine, state, [o.give.resource, o.want.resource], [o.maker]) === undefined && handsOver(engine, state, o);
 }
 
-/** requireHandOver 的是非问法（只把「现在交不了手」答成 false，别的错照抛）。 @param {OfferEngine} engine @param {object} state @param {Offer} o @returns {boolean} */
+/** 挂单方那一腿 requireLeg 的是非问法（只把「现在交不出」答成 false，别的错照抛）。 @param {OfferEngine} engine @param {object} state @param {Offer} o @returns {boolean} */
 function handsOver(engine, state, o) {
   try {
-    requireHandOver(engine, state, giveLot(engine, state, o), o.give.qty);
+    requireLeg(engine, state, giveLot(engine, state, o), o.give.qty);
     return true;
   } catch (e) {
     if (e instanceof KernelError && e.code === 'E-ACT-PRECONDITION') return false;
@@ -466,8 +468,7 @@ export function renewOffer(engine, state, args, tx) {
   const expires = args.expiresAtMinute;
   if (o.expiresAtMinute === null || !Number.isSafeInteger(expires) || Number(expires) <= o.expiresAtMinute) throw param('renewOffer: expiresAtMinute must be an integer minute after the current expiry');
   if (!makerPresent(engine, state, o)) throw refuse(`renewOffer: ${o.maker} has left ${o.place}`);
-  if (!makerHolds(engine, state, o)) throw refuse(`renewOffer: ${giveLot(engine, state, o)} does not hold ${o.give.qty}`);
-  requireHandOver(engine, state, giveLot(engine, state, o), o.give.qty);
+  requireLeg(engine, state, giveLot(engine, state, o), o.give.qty);
   const done = { ...o, expiresAtMinute: Number(expires) };
   writeBook(engine, state, bookOf(engine, state), done, tx);
   return done;
@@ -547,12 +548,20 @@ export function payingAccount(engine, state, taker, o) {
 export const intoHand = (engine, state, holder, resource, purpose, tx) => lotFor(engine, state, { holder, resource, purpose, spot: null }, tx).account;
 
 /**
- * 应单方那一腿此刻付不付得出（写者层，给玩家可读的拒因；与挂单同一处判，trade.mjs#requireInHand）：随身够即过；
- * 随身不够而连同本人放在此地的够，是货放下了——「先拿起」；合计仍不够即「数量不够」并带实有与所需。
+ * 这张单此刻两条腿交不交得出（写者层，给玩家可读的拒因；两腿同一种核法 requireLeg，与挂单、续期、居民应单前的预判同一处）：
+ * 随身够即过；随身不够而连同那人放在此地的够，是货放下了——「先拿起」；合计仍不够即「数量不够」并带实有与所需。不留到交割时才由账本报余额为负。
+ * 单已不作数的先照 acceptOffer 的说法拒（成交过、撤了、过期的单不谈够不够）。先核挂单方那一腿：他挂单后吃了、用了、放下了，这张单眼下就成不了，应单方凑够自己这边也没用；
+ * 只在两人当面时核它（单摆在应单方站着的这一处、挂单人还在摊前；没有地点的单不讲当面）——人不在一处本来就成交不了（acceptOffer 照原样拒），也看不见对方手里还剩多少（G-08）。
+ * 再核应单方自己这一腿。
  * @param {OfferEngine} engine @param {object} state @param {Record<string, unknown>} effect
  */
 function requirePayable(engine, state, effect) {
-  requireInHand(engine, state, String(effect.from), offerOf(engine, state, effect.offer).want.qty);
+  const o = offerOf(engine, state, effect.offer);
+  requireOpen(engine, state, o);
+  const from = String(effect.from);
+  const facing = o.place === null || (offerHere(engine, state, parseAccount(engine, from).holder, o) && makerPresent(engine, state, o));
+  if (facing) requireLeg(engine, state, giveLot(engine, state, o), o.give.qty);
+  requireLeg(engine, state, from, o.want.qty);
 }
 
 /** 写入期的写者：解析期与写入期各跑一遍 check（同一提案前面的效果可能已改了状态），再调规则函数。 @param {() => void} check @param {(tx: unknown) => unknown} run */

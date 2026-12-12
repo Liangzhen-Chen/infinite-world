@@ -62,6 +62,8 @@ const servable = (asked, have, settling) => (settling ? (have < 1n ? null : minQ
 
 /**
  * 这位行动者此刻是不是在到期结算：有进行中活动即是（开工时没有：startActivity 对已有活动直接拒；同 craft、take 的判法）。写入时活动记录已删，写者须在解析时问。
+ * 阶段性简化（总纲 1.3.3；李白 12-12 裁定）：「是开工还是到期」眼下由各写者自己读活动记录来分（这里与 item/craft.mjs 各判一遍）；原因与前置依赖：统一活动生命周期（开工准入、到期结算由内核分开调）未建；
+ * 退场里程碑：收口一（统一活动生命周期）落地时统一替换，各写者不再自己读活动记录。
  * @param {IngestEngine} engine @param {object} state @param {string} actor @returns {boolean}
  */
 const settlingNow = (engine, state, actor) => readPath(state, engine.P.activities_due(actor)) !== undefined;

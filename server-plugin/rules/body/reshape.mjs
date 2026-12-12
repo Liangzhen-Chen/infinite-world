@@ -15,6 +15,7 @@ import { registerTerminationCleanup, revive } from '../lifecycle/terminate.mjs';
 import { accountsOf, openAccount, post, lotFor, lotSpot, parseAccount, physicalItemOf, postStockTake, stockTakeAvailable, takePairs, isSpendable, countNumber, minQty } from '../economy/ledger.mjs';
 import { fixedUnits8 } from '../../kernel/det-math.mjs';
 import { zoneAt } from '../place/zone.mjs';
+import { lotAt } from '../place/resource-field.mjs';
 import { holdingsOf } from '../social/holdings.mjs';
 import { minutesPerDay } from '../time_env/calendar.mjs';
 import { ingestible } from '../status/ingest.mjs';
@@ -129,9 +130,8 @@ const atMost = (y, p, grams) => (p === 'water' ? ((grams + 1n) * y.whole + y.wat
 /** 此刻在死亡地点放着、本人与本户名下、本人身体吃喝得下的货。 @param {ReshapeEngine} engine @param {object} state @param {string} id @param {ReadonlyArray<string>} own @param {string} zone */
 function stockAt(engine, state, id, own, zone) {
   return own.flatMap((holder) => accountsOf(engine, state, holder)).filter((a) => {
-    if (a.balance === 0n || !isSpendable(engine, a.purpose)) return false;
-    const spot = lotSpot(engine, state, a.account);
-    return spot !== null && zoneAt(engine, state, spot) === zone && ingestible(engine, state, id, a.account);
+    // 放在这一处的才算（「这批货在不在某一处」同取用与装载一处判，place/resource-field.mjs#lotAt）。
+    return a.balance !== 0n && isSpendable(engine, a.purpose) && lotAt(engine, state, a.account, zone) && ingestible(engine, state, id, a.account);
   });
 }
 
