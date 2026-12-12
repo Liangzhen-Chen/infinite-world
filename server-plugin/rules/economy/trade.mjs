@@ -5,6 +5,7 @@
 // 价由读者从记录现算（valuation.mjs 的物品估值器经 tradeObservations 读）。
 import { KernelError } from '../../kernel/errors.mjs';
 import { readPath, writePath, kindOfEntity } from '../../kernel/storage.mjs';
+import { activityOf } from '../../kernel/transaction.mjs';
 import { stateMemo } from '../../kernel/memo.mjs';
 import { dimOrNull } from '../../kernel/dimensions.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
@@ -107,9 +108,8 @@ export function requireLooseLot(engine, state, a, text) {
 
 /** 这个人手上正做着的活动是不是步行（在途）。 @param {TradeEngine} engine @param {object} state @param {string} id @returns {boolean} */
 export function walking(engine, state, id) {
-  if (!Object.hasOwn(engine.P, 'activities_effects') || kindOfEntity(engine, state, id) !== PERSON) return false;
-  const effects = readPath(state, engine.P.activities_effects(id));
-  return Array.isArray(effects) && effects.some((e) => Object(e).op === 'walk');
+  if (kindOfEntity(engine, state, id) !== PERSON) return false;
+  return (activityOf(engine, state, id)?.effects ?? []).some((e) => e.op === 'walk');
 }
 
 /**

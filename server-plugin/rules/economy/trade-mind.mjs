@@ -31,7 +31,7 @@
 import { KernelError } from '../../kernel/errors.mjs';
 import { readPath, kindOfEntity, matchPaths } from '../../kernel/storage.mjs';
 import { dimOrNull } from '../../kernel/dimensions.mjs';
-import { runTransaction } from '../../kernel/transaction.mjs';
+import { activityOf, runTransaction } from '../../kernel/transaction.mjs';
 import { fixedDivide8, fixedMultiply8, fixedUnits8 } from '../../kernel/det-math.mjs';
 import { ruleValue, worldMemo } from '../load/registry.mjs';
 import { terminated } from '../body/action-capacity.mjs';
@@ -981,8 +981,8 @@ function opening(engine, state, id, at, h) {
   const { inTalk } = liveIndex(engine, state, at);
   // 手上的事还没做完（活动的结束时刻晚于此刻）才算正忙；结束时刻已到、只是还没收尾的不算。
   const free = (/** @type {Offer} */ o) => {
-    const due = readPath(state, engine.P.activities_due(o.maker));
-    return !inTalk.has(o.maker) && (due === undefined || Number(due) <= at);
+    const doing = activityOf(engine, state, o.maker);
+    return !inTalk.has(o.maker) && (doing === null || doing.due <= at);
   };
   const here = offersStanding(engine, state, id, at).filter(free);
   if (here.length === 0) return [];

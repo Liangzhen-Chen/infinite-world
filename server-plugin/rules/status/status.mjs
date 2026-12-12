@@ -2,6 +2,7 @@
 // 写一条实例、整体清除一个主体的实例（终止协议第 5 步，卷二 :557）、读视图（谓词与残留核对用）；S2-N1 加严重度写入（连同 peak）、移除一条实例、
 // 读严重度与所在档（卷二十一 :233 实例字段 severity、peak、onset 的唯一写者；R21-1.3 档）。推进规则（病程律、亏空）在调用方，本文件只写不算。
 // 路径一律经句柄 P 与内核登记模式，不按任何主体、状态行或族 id 分支。
+// 状态实例的出现、消失与换档会改变人能不能自主行动：这几笔写入经 kernel/transaction.mjs#acrossChange 做，变了即打断他手上的活动（同一事务；玩家与居民同一条路）。
 
 import { KernelError } from '../../kernel/errors.mjs';
 import { T, GRAMMAR_TOKENS } from '../../kernel/handles.mjs';
@@ -9,6 +10,7 @@ import { writePath, matchPaths, deleteMatch, kindOfEntity, readPath } from '../.
 import { dim, dimInputsOf, dimOrNull } from '../../kernel/dimensions.mjs';
 import { inputsFor, inputsOf, stateMemo } from '../../kernel/memo.mjs';
 import { fixedUnits8, fixedToNumber8 } from '../../kernel/det-math.mjs';
+import { acrossChange } from '../../kernel/transaction.mjs';
 
 /** @typedef {import('../lifecycle/records.mjs').LifeEngine} LifeEngine */
 
@@ -88,8 +90,10 @@ export function addStatus(engine, state, subjectId, instanceId, statusRef, tx, o
   if (matchPaths(engine, state, instancePattern(engine, subjectId), { 0: subjectId, 1: instanceId }).length > 0) {
     throw new KernelError('E-DIM-ID-DUPLICATE', {}, `status instance ${JSON.stringify(instanceId)} of ${JSON.stringify(subjectId)} already exists`);
   }
-  writePath(state, P.statuses_status(subjectId, instanceId), statusRef, tx);
-  if (onset !== undefined) writePath(state, P.statuses_onset(subjectId, instanceId), onset, tx);
+  acrossChange(engine, state, subjectId, tx, () => {
+    writePath(state, P.statuses_status(subjectId, instanceId), statusRef, tx);
+    if (onset !== undefined) writePath(state, P.statuses_onset(subjectId, instanceId), onset, tx);
+  });
 }
 
 /**
@@ -128,7 +132,9 @@ export function clearStatusesOf(engine, state, subjectId, tx) {
  * @param {LifeEngine} engine @param {unknown} state @param {string} subjectId @param {string} instanceId @param {unknown} tx
  */
 export function removeStatus(engine, state, subjectId, instanceId, tx) {
-  for (const path of fieldPaths(engine, subjectId, instanceId)) deleteMatch(engine, state, path.pattern, path.segs, tx);
+  acrossChange(engine, state, subjectId, tx, () => {
+    for (const path of fieldPaths(engine, subjectId, instanceId)) deleteMatch(engine, state, path.pattern, path.segs, tx);
+  });
 }
 
 /**
@@ -146,10 +152,16 @@ export function severityOf(engine, state, subjectId, instanceId) {
  */
 export function setSeverity(engine, state, subjectId, instanceId, severity8, tx) {
   const { P } = engine;
-  if (readPath(state, P.statuses_status(subjectId, instanceId)) === undefined) throw new KernelError('E-DIM-REF-MISSING', {}, `status instance ${JSON.stringify(instanceId)} of ${JSON.stringify(subjectId)} does not exist`);
-  const old = readPath(state, P.statuses_peak(subjectId, instanceId));
-  writePath(state, P.statuses_severity(subjectId, instanceId), fixedToNumber8(severity8), tx);
-  if (old === undefined || fixedUnits8(old) < severity8) writePath(state, P.statuses_peak(subjectId, instanceId), fixedToNumber8(severity8), tx);
+  const statusRef = readPath(state, P.statuses_status(subjectId, instanceId));
+  if (statusRef === undefined) throw new KernelError('E-DIM-REF-MISSING', {}, `status instance ${JSON.stringify(instanceId)} of ${JSON.stringify(subjectId)} does not exist`);
+  const write = () => {
+    const old = readPath(state, P.statuses_peak(subjectId, instanceId));
+    writePath(state, P.statuses_severity(subjectId, instanceId), fixedToNumber8(severity8), tx);
+    if (old === undefined || fixedUnits8(old) < severity8) writePath(state, P.statuses_peak(subjectId, instanceId), fixedToNumber8(severity8), tx);
+  };
+  // 只有换了档才会改变身体（档的修正）：没换档的直接写，不必问。
+  if (stageOf(engine, state, String(statusRef), severityOf(engine, state, subjectId, instanceId)) === stageOf(engine, state, String(statusRef), severity8)) write();
+  else acrossChange(engine, state, subjectId, tx, write);
 }
 
 /**

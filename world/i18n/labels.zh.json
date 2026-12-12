@@ -32,6 +32,24 @@
  "uitok_fact_limit": {
   "label": "上限（分钟）"
  },
+ "uitok_fact_qty": {
+  "label": "实得"
+ },
+ "uitok_fact_asked": {
+  "label": "原本要"
+ },
+ "uitok_fact_batches": {
+  "label": "做了（批）"
+ },
+ "uitok_fact_failed": {
+  "label": "做坏（批）"
+ },
+ "uitok_fact_elapsed": {
+  "label": "已过（分钟）"
+ },
+ "uitok_fact_planned": {
+  "label": "原定（分钟）"
+ },
  "menu_chargen": {
   "label": "开局"
  },
@@ -58,6 +76,12 @@
  },
  "status_thirsty": {
   "label": "口渴"
+ },
+ "status_asleep": {
+  "label": "睡着"
+ },
+ "status_death": {
+  "label": "死亡"
  },
  "E-ACT-STALE": {
   "label": "画面已过期",

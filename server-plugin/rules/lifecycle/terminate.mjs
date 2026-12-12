@@ -10,7 +10,7 @@ import { namedStructFieldsOf } from '../../kernel/named-structs.mjs';
 import { parseNumberType } from '../../kernel/validate/types.mjs';
 import { kindOfEntity, readPath, writePath, deleteMatch, createEntity, setEntityProp } from '../../kernel/storage.mjs';
 import { classRowsOf } from '../../kernel/dimensions.mjs';
-import { txEmit } from '../../kernel/transaction.mjs';
+import { interruptActivity, txEmit } from '../../kernel/transaction.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { ruleValue, unitMultiple } from '../load/registry.mjs';
 import { subjectRecordPaths, deleteRecords, recordValues, terminableKinds } from './records.mjs';
@@ -375,6 +375,8 @@ export function terminate(state, entityId, cause, source, tx) {
   const term = checkTerminationRow(found, `${kind}.${entityId}`);
   const minute = clockMinute(engine, state);
   const day = markDayField(engine, entityId);
+  // 手上正做着的活动就此打断（kernel/transaction.mjs#interruptActivity；如走到半路的人落在已走到的地方），赶在定后继之前：残骸建在人真正倒下的位置。
+  interruptActivity(engine, state, entityId, cause, tx);
   // 第 1 步：定后继。successorRX 为 null（非 null 已在上面拒收）即算不出后继，按规则退为 wreck（卷二 :553）。
   const mode = T.code_enum.successor_mode.wreck;
   const successorId = createWreck(engine, state, kind, entityId, minute, tx);

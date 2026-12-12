@@ -5,7 +5,7 @@ import { KernelError } from './errors.mjs';
 import { matchPaths, readPath, writePath } from './storage.mjs';
 import { stateIndex } from './memo.mjs';
 import { GRAMMAR_TOKENS } from './handles.mjs';
-import { collectEvents, processInput, runTransaction, settleActivity } from './transaction.mjs';
+import { collectEvents, logOutcome, processInput, runTransaction, settleActivity } from './transaction.mjs';
 import { EVENT_KIND, appendEntry, nextRequestSeq } from './save.mjs';
 
 /** 时钟分钟（卷二 :1014）。 @param {any} engine @param {any} state @returns {number} */
@@ -155,10 +155,11 @@ function inTieOrder(engine, state, actors, at) {
 /**
  * 纯推进 minutes 分钟，不记输入（提交后推进调它；外来推进请求走 advanceRequest）：每步取 min(heartbeatStepMinutes, 余下分钟, 各节拍钩子到下一个节拍的分钟数)（卷二十 :505 规则 2 的钩子节拍一半；到期堆一半归 S2-D）。
  * 每步一个事务：先调逐步钩子 engine.advanceHooks，写时钟，新时钟恰是某节拍钩子的边界即按 engine.cadenceHooks 的次序（装配层已排好）在同一事务里调它 fn(engine, state, tx, 边界分钟)。
- * 步长另以最近一件活动的到期时刻和最近一次决策时刻（engine.agenda.nextAt）为限；时钟与节拍提交后，恰在此刻到期的活动逐件各用一个事务落账（settleActivity），一件落不成不牵连别的；
- * watch 是调用方关心的行动者，它那件活动的落账结果放在返回值 settled 里。
+ * 步长另以最近一件活动的到期时刻和最近一次决策时刻（engine.agenda.nextAt）为限；时钟与节拍提交后，恰在此刻到期的活动逐件各用一个事务结算（settleActivity），一件落不成不牵连别的；
+ * watch 是调用方关心的行动者，它那件活动的结果放在返回值 settled 里：到期结算的结果，或中途被打断（transaction.mjs#interruptActivity：人没了、失去清醒）的 {ok:false, code, facts}；
+ * 被打断的那一步走完就停，advancedMinutes 是实际走的分钟数（不把剩下的时间空转完）。这一步里被打断的人与活动刚结束的人一样，接着就拿主意。
  * stopWhen 是调用方给的停止判据（只读状态）：每步在节拍提交后问一次、落账与决策后再问一次（同一步里的增减不互相盖掉），任一次为真即走完本步后停，advancedMinutes 是实际走的分钟数，并带 stoppedByWatch: true（走满自然收尾的不带）。
- * 该步钩子经 txEmit 发出的事件随该步提交按序记进日志簿，与 transaction.mjs#processProposal 同一落簿写法（卷二 :557；FIX-0B），
+ * 该步钩子经 txEmit 发出的事件随该步提交按序记进日志簿，与 transaction.mjs#processProposal 同一落簿写法（transaction.mjs#logOutcome，卷二 :557；FIX-0B），
  * 编号取当前请求的编号（日志最后一条的 seq）；复演时同一管线重发同样的条目。某步被拒则该步整步作废（事件随之丢弃），时钟停在上一步，返回 {ok:false, code, advancedMinutes}。
  * @param {any} engine @param {any} state @param {import('./save.mjs').LogBook} book 日志簿（只追加本推进各步的事件，不记输入） @param {number} minutes @param {string} [watch] @param {(state: object, at: number) => boolean} [stopWhen]
  * @returns {{ok: boolean, advancedMinutes: number, code?: any, stoppedByWatch?: boolean, settled?: {ok: boolean, code?: string, facts?: Readonly<Record<string, unknown>>}}}
@@ -170,7 +171,7 @@ export function advance(engine, state, book, minutes, watch, stopWhen) {
   /** @type {ReadonlyArray<{fn: Function, cadence: number, phaseOffset: number}>} */
   const beats = Array.isArray(engine.cadenceHooks) ? engine.cadenceHooks : [];
   let done = 0;
-  /** @type {{ok: boolean, code?: string} | undefined} */
+  /** @type {{ok: boolean, code?: string, facts?: Readonly<Record<string, unknown>>} | undefined} */
   let settled;
   while (done < minutes) {
     const now = readPath(state, P.clock_minute());
@@ -187,26 +188,44 @@ export function advance(engine, state, book, minutes, watch, stopWhen) {
     });
     if (!r.ok) return { ok: false, code: r.code, advancedMinutes: done, settled };
     const seq = nextRequestSeq(book) - 1;
-    for (const ev of r.events || []) appendEntry(book, { seq, kind: EVENT_KIND, ok: true, verb: ev.verb, payload: ev.payload, targets: ev.targets });
+    /** 这一步里被打断的活动的行动者（按发生次序）。 @type {string[]} */
+    const cut = [];
+    // 一批提交成功的事务交出来的东西落簿；其中被打断的活动记下是谁，是 watch 的那件即它的结果。
+    const note = (/** @type {Parameters<typeof logOutcome>[2]} */ out) => {
+      logOutcome(book, seq, out);
+      for (const e of out.ended || []) {
+        cut.push(e.actor);
+        if (e.actor === watch) settled = { ok: false, code: e.code, facts: e.facts };
+      }
+    };
+    note(r);
     done += step;
     const stopAtBeat = stopWhen !== undefined && stopWhen(state, at);
     const ended = inTieOrder(engine, state, tracked ? dueBy(engine, state, P.activities_due, at) : [], at);
     for (const actor of ended) {
-      // 前面的落账可能让后面的人没了（活动记录随终止删去），落账前再看一眼。
+      // 前面的落账可能让后面的人没了、做不下去了（活动记录已随打断删去），落账前再看一眼。
       if (readPath(state, P.activities_due(actor)) === undefined) continue;
       const out = settleActivity(engine, state, actor);
-      for (const ev of out.events) appendEntry(book, { seq, kind: EVENT_KIND, ok: true, verb: ev.verb, payload: ev.payload, targets: ev.targets });
+      note(out);
       if (!out.ok) appendEntry(book, { seq, kind: EVENT_KIND, ok: false, code: out.code, actor });
       if (actor === watch) settled = out;
     }
-    // 落账都做完，再让此刻该拿主意的行动者（到了决策时刻的、活动刚结束的）逐个决定：看到的都是同一刻落完账的世界。
+    // 落账都做完，再让此刻该拿主意的行动者（到了决策时刻的、活动刚结束的、活动被打断的）逐个决定：看到的都是同一刻落完账的世界。
+    // 决定过程里又有人的活动被打断的，接着让他们拿主意（只问这几个人，直到没有新的）。
     if (engine.agenda !== undefined) {
-      for (const actor of inTieOrder(engine, state, engine.agenda.dueAt(state, at, ended), at)) {
-        // 决定过程里提交成功的事务事件全部落簿（按提交次序）；不靠决策层自己回传，漏不掉。
-        const events = collectEvents(engine, state, () => { engine.agenda.decide(state, actor, at); });
-        for (const ev of events) appendEntry(book, { seq, kind: EVENT_KIND, ok: true, verb: ev.verb, payload: ev.payload, targets: ev.targets });
+      /** @type {ReadonlySet<string> | null} 只让这几个人拿主意；头一轮不限 */
+      let only = null;
+      for (let woken = [...ended, ...cut]; only === null || woken.length > 0; only = new Set(woken)) {
+        const from = cut.length;
+        for (const actor of inTieOrder(engine, state, engine.agenda.dueAt(state, at, woken).filter((/** @type {string} */ a) => only === null || only.has(a)), at)) {
+          // 决定过程里提交成功的事务事件全部落簿（按提交次序）；不靠决策层自己回传，漏不掉。
+          note(collectEvents(engine, state, () => { engine.agenda.decide(state, actor, at); }));
+        }
+        woken = cut.slice(from);
       }
     }
+    // 等着的那件活动有了结果（到期结算了，或中途被打断了）：停在这一分钟。
+    if (settled !== undefined) return { ok: true, advancedMinutes: done, settled };
     if (stopWhen !== undefined && (stopWhen(state, at) || stopAtBeat)) return { ok: true, advancedMinutes: done, settled, stoppedByWatch: true };
   }
   return { ok: true, advancedMinutes: done, settled };

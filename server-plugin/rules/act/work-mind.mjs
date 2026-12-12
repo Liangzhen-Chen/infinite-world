@@ -17,7 +17,7 @@
 // 不认任何配方、物品、工具、场所代号：全按配方表与设施类型表读。
 import { KernelError } from '../../kernel/errors.mjs';
 import { fixedScale } from '../../kernel/det-math.mjs';
-import { readPath } from '../../kernel/storage.mjs';
+import { activityOf } from '../../kernel/transaction.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { craftCost, fixedToolsAt, hasTool, inputGroups, outputRows, reachable } from '../item/craft.mjs';
 import { accountsOf, isHeapProduct, isPiece, isSpendable, lotSpot, parseAccount, physicalItemOf, vocabEntry, countNumber, minQty, qtyOf, readQty } from '../economy/ledger.mjs';
@@ -59,8 +59,7 @@ export function pickingInPlace(engine, state, id) {
   /** @type {Map<string, bigint>} */
   const out = new Map();
   for (const m of householdOf(engine, state, id).members.filter((x) => here.includes(x))) {
-    const effects = readPath(state, engine.P.activities_effects(m));
-    for (const e of Array.isArray(effects) ? effects : []) {
+    for (const e of activityOf(engine, state, m)?.effects ?? []) {
       if (Object(e).op !== 'stow' || Object(e).direction !== direction) continue;
       const account = String(Object(e).account);
       out.set(account, (out.get(account) ?? 0n) + (qtyOf(Object(e).qty) ?? 0n));

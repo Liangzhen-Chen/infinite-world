@@ -23,13 +23,13 @@
 // 只有开局安置的居民有自己拿主意的记录（minds.<本人>.since 起自己拿主意）；玩家的化身由玩家拿主意，没有这份记录，不按“是不是玩家”分支。代码不认任何动作、物品、地点、需要或材料代号。
 import { canonical, kindOfEntity, readPath, writePath, deleteMatch } from '../../kernel/storage.mjs';
 import { clockMinute, dueBy, firstDue } from '../../kernel/scheduler.mjs';
-import { runTransaction, startActivity } from '../../kernel/transaction.mjs';
+import { activityOf, runTransaction, startActivity } from '../../kernel/transaction.mjs';
 import { clone } from '../../kernel/bytes.mjs';
 import { KernelError } from '../../kernel/errors.mjs';
 import { dim, dimOrNull } from '../../kernel/dimensions.mjs';
 import { fixedDivide8, fixedMultiply8, fixedUnits8 } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
-import { terminated } from '../body/action-capacity.mjs';
+import { awake, terminated } from '../body/action-capacity.mjs';
 import { accountsOf, isPiece, isSpendable, lotSpot, openAccount, parseAccount, physicalItemOf, post, takePairs, transfer, countNumber, minQty, readQty } from '../economy/ledger.mjs';
 import { governorOf } from '../polity/govern.mjs';
 import { placeChainOf, placeOf } from '../place/zone.mjs';
@@ -222,7 +222,7 @@ export function decide(engine, state, id, at) {
  */
 function decideOnce(engine, state, id, at, bank) {
   const { P } = engine;
-  if (terminated(engine, state, id).ok || readPath(state, P.activities_due(id)) !== undefined) return [];
+  if (terminated(engine, state, id).ok || activityOf(engine, state, id) !== null) return [];
   const courses = needCourses(engine, state, id, at);
   /** @type {Known} */
   const stored = knownSupplies(engine, state, id, at);
@@ -233,6 +233,12 @@ function decideOnce(engine, state, id, at, bank) {
     return known[place][need];
   };
   const goal = readPath(state, P.minds_goal(id));
+  // 不清醒的人不拿主意（如手上的事被打断后昏着的；玩家这时同样什么都做不了，各写者开工都先判清醒）：只记下身体下一次变化的时刻，到时再看。
+  if (!awake(engine, state, id).ok) {
+    const kept = readPath(state, P.minds_job(id));
+    remember(engine, state, id, stored, { known: stored, goal: goal ?? null, wake: nextWake(engine, state, id, at, courses), job: typeof kept === 'string' ? kept : null });
+    return [];
+  }
   // 此处取用点：本人站着的这一处够得着的取用点（place/resource-field.mjs#drawPointsAt，全书唯一判法：人在其中的取用设施与脚下所属的存量单元；与取用写者、菜单、此处投影同一处判）。
   const [standing] = placeChainOf(engine, state, dim(engine, state, kindOfEntity(engine, state, id), id, 'pos').value);
   const taps = standing === undefined ? [] : drawPointsAt(engine, state, standing);
@@ -306,7 +312,7 @@ function decideOnce(engine, state, id, at, bank) {
    */
   const settle = (effects) => {
     if (effects[0].op === 'walk' || effects[0].op === 'sleep') return;
-    trade(Number(readPath(state, P.activities_due(id)) ?? at));
+    trade(activityOf(engine, state, id)?.due ?? at);
   };
   // 讨价还价（trade-mind.mjs#haggle，线 7）：一口价接不下来的当面还价，对方还回来就答。必须走开的时刻 = 身体下一次变重一档与集日散场取早者；
   // 卖方的迫切度 = 缺钱时补不了的需要里最重的严重度。买到了从头再想；还了价就站着等对方答（等到这句到期，对方答了会在听到时叫醒，不另多醒），不走开。
@@ -383,7 +389,7 @@ function decideOnce(engine, state, id, at, bank) {
     const started = startActivity(engine, state, { actor: id, effects: [{ op: 'time', minutes: Number(minutes) * put }] }, id);
     if (started.ok) {
       remember(engine, state, id, stored, { known, goal: null, wake: null, job });
-      trade(Number(readPath(state, P.activities_due(id)) ?? at));
+      trade(activityOf(engine, state, id)?.due ?? at);
       return [...events, ...started.events];
     }
     if (terminated(engine, state, id).ok) return [...events, ...started.events];
@@ -768,7 +774,7 @@ function usableAt(engine, state, id, at, c, items) {
  */
 function heard(engine, state, ids, at) {
   const { P } = engine;
-  const up = [...new Set(ids)].filter((x) => readPath(state, P.minds_since(x)) !== undefined && readPath(state, P.activities_due(x)) === undefined && !(Number(readPath(state, P.minds_wake(x)) ?? Infinity) <= at));
+  const up = [...new Set(ids)].filter((x) => readPath(state, P.minds_since(x)) !== undefined && activityOf(engine, state, x) === null && !(Number(readPath(state, P.minds_wake(x)) ?? Infinity) <= at));
   if (up.length === 0) return;
   const r = runTransaction(engine, state, (tx) => {
     for (const x of up) if (!terminated(engine, state, x).ok) writePath(state, P.minds_wake(x), at, tx);
@@ -869,7 +875,7 @@ export function nextDecisionAt(engine, state) {
 export function decidersAt(engine, state, at, ended) {
   const { P } = engine;
   const up = dueBy(engine, state, engine.P.minds_wake, at);
-  const busy = up.filter((id) => readPath(state, P.activities_due(id)) !== undefined);
+  const busy = up.filter((id) => activityOf(engine, state, id) !== null);
   if (busy.length > 0) {
     const r = runTransaction(engine, state, (tx) => {
       for (const id of busy) deleteMatch(engine, state, P.minds_wake(id).pattern, P.minds_wake(id).segs, tx);
@@ -878,6 +884,6 @@ export function decidersAt(engine, state, at, ended) {
   }
   const done = ended.filter((id) => readPath(state, P.minds_since(id)) !== undefined);
   // 听到了对自己的还价、手上没在忙的居民（同 heard 的口径：正忙的不打断，那句到期即算对方走开）。
-  const spoken = counterHeard(engine, state, at).flatMap((o) => (o.counterparty !== null && readPath(state, P.minds_since(o.counterparty)) !== undefined && readPath(state, P.activities_due(o.counterparty)) === undefined ? [o.counterparty] : []));
+  const spoken = counterHeard(engine, state, at).flatMap((o) => (o.counterparty !== null && readPath(state, P.minds_since(o.counterparty)) !== undefined && activityOf(engine, state, o.counterparty) === null ? [o.counterparty] : []));
   return [...new Set([...up.filter((id) => !busy.includes(id)), ...done, ...spoken])].sort();
 }

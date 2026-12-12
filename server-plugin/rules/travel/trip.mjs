@@ -5,6 +5,9 @@
 // subject 已在 place 里面（zoneAt 的包含链含 place）时距离按 0：泡外位置 coarse 为真，格内确切落点尚未结算（卷五 §4.1.1），所在地点以 zoneAt 为准，同地点内不再分远近。
 // 速度：moveSpeedOf（rules/body/load.mjs，M-4），步态取 rules.travel.localTripGait；任一读数未知、或走不动（速度为 0）即拒绝，不拿缺省值顶替。
 // 分钟数：直线距离 ÷ 速度，全程整数有理数、不经浮点，向上取整（对平方做精确比较，见 ceilSqrt 注释）。格数换米读 rules.grid.cellM。
+// 走到半路被打断时人在哪儿（walkedTo，travel/walk.mjs 的打断写者用）：按已走的比例落在同一条路线上——直线段落在线上的露天格，路网段落在已经走过的最后一个节点。
+// 阶段性简化（总纲 1.3.3；李白 12-12 裁定乙）：路网边内部不落位，退到身后那个节点；原因与前置依赖同上面的简化 C（路网边只有长度没有几何，野外连续格网与分层寻路未建）；
+//   退场里程碑：野外连续地形格网与分层跨区寻路验收落地时，改为按已走比例落在路段上的真实位置。
 import { KernelError } from '../../kernel/errors.mjs';
 import { dim } from '../../kernel/dimensions.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
@@ -13,6 +16,7 @@ import { ruleValue } from '../load/registry.mjs';
 import { moveSpeedOf } from '../body/load.mjs';
 import { governorOf, isSettlementOrg, ORG_KIND } from '../polity/govern.mjs';
 import { zoneAt, landCell, inPlace } from '../place/zone.mjs';
+import { groundStoreyAt } from '../place/heightfield.mjs';
 import { roadBetween } from './routes.mjs';
 import { landSeedKey } from './position.mjs';
 
@@ -35,10 +39,10 @@ function ceilSqrt(z) {
 }
 
 /**
- * 终点：place 的真实位置相对起点 a 的平方格距（BigInt）。有建筑足迹取最近一格；没有取 landCell 落的代表格。不同格空间即拒绝。
- * @param {TripEngine} engine @param {object} state @param {string} subject @param {string} place @param {{w: number, x: number, y: number}} a @returns {bigint}
+ * 终点：place 的真实位置里离起点 a 最近的一格与它的平方格距（BigInt）。有建筑足迹取最近一格；没有取 landCell 落的代表格。不同格空间即拒绝。
+ * @param {TripEngine} engine @param {object} state @param {string} subject @param {string} place @param {{w: number, x: number, y: number}} a @returns {{cell: {w: number, x: number, y: number}, squares: bigint}}
  */
-function squaredCellsTo(engine, state, subject, place, a) {
+function nearestCellTo(engine, state, subject, place, a) {
   const footprint = engine.bake.footprints.cellsOf(place);
   const cells = footprint.length > 0 ? footprint : [landCell(engine, state, { place, kind: engine.bake.placeTree.kind, seedKey: landSeedKey(engine, state, place, SITE_MINUTE), coarse: true })];
   let best = null;
@@ -47,11 +51,14 @@ function squaredCellsTo(engine, state, subject, place, a) {
     const dx = BigInt(c.x - a.x);
     const dy = BigInt(c.y - a.y);
     const d2 = dx * dx + dy * dy;
-    if (best === null || d2 < best) best = d2;
+    if (best === null || d2 < best.squares) best = { cell: c, squares: d2 };
   }
   if (best === null) throw refuse(`${subject} and ${place} are not in the same grid space`, { reason: 'why_not_same_space' });
   return best;
 }
+
+/** place 的真实位置相对起点 a 的平方格距（见 nearestCellTo）。 @param {TripEngine} engine @param {object} state @param {string} subject @param {string} place @param {{w: number, x: number, y: number}} a @returns {bigint} */
+const squaredCellsTo = (engine, state, subject, place, a) => nearestCellTo(engine, state, subject, place, a).squares;
 
 /**
  * subject 此刻站的地点与 place 两端各归谁（governorOf）；subject 没站在任何已知地点即拒（读不出位置不当作不在）。same = 两端同一个聚落组织。
@@ -135,23 +142,89 @@ export function localWalk(engine, state, { subject, place }) {
 
 /**
  * 跨聚落单程（李白 12-03 裁定 Q1 甲）：两端各属一个聚落组织且不是同一个时，起点段（人到本聚落驻地的代表格）+ 驻地间路网最短路 + 终点段（对方驻地代表格到 place）。
- * 同一聚落或两端不全是聚落的返回 null（交给聚落内读法判与拒）；路网走不通即拒。
+ * 同一聚落或两端不全是聚落的返回 null（交给聚落内读法判与拒）；路网走不通即拒。minute 是按哪一刻的季节看路通不通（缺省即此刻）。
+ * 另交回这条路本身（walkedTo 用）：两头的聚落组织 orgs、驻地间的途经地点 path 与走到各点的米数 marks、对方驻地的代表格 gate。
  * 阶段性简化 C（总纲 1.3.3）：聚落间走驻地抽象边；原因：只有聚落内部有 1 米足迹格，野外连续格网与分层寻路未建（前置依赖）；退场里程碑：野外连续地形格网与分层跨区寻路验收落地时拆除，统一走格网分层寻路。
- * @param {TripEngine} engine @param {object} state @param {string} subject @param {string} place @returns {{squares: bigint[], road: bigint} | null}
+ * @param {TripEngine} engine @param {object} state @param {string} subject @param {string} place @param {number} [minute]
+ * @returns {{squares: bigint[], road: bigint, orgs: string[], path: string[], marks: bigint[], gate: {w: number, x: number, y: number}} | null}
  */
-function acrossRoad(engine, state, subject, place) {
+function acrossRoad(engine, state, subject, place, minute) {
   const pos = dim(engine, state, kindOfEntity(engine, state, subject), subject, POS_DIM).value;
   const here = zoneAt(engine, state, pos);
   const home = here === null ? null : governorOf(engine, state, here);
   const there = governorOf(engine, state, place);
   if (home === null || there === null || home.org === there.org || !isSettlementOrg(engine, state, home.org) || !isSettlementOrg(engine, state, there.org)) return null;
   const [start, end] = [home.org, there.org].map((org) => String(dim(engine, state, ORG_KIND, org, SEAT_DIM).value));
-  const road = roadBetween(engine, state, start, end);
+  const road = roadBetween(engine, state, start, end, minute);
   // 封路边端点季节未知（外省还没建气象单元）：显式拒行，不当走不到也不抛；李白 2026-12-06 裁定取代 #112 的口径，退场条件见 routes.mjs 文件头。
   if (road !== null && road.unknown !== undefined) throw refuse(`${subject} at ${here} and ${place}: the road from ${start} to ${end} is closed in some seasons and the season there is not known (${road.unknown.join(', ')})`, { reason: 'why_road_season_unknown' });
   if (road === null) throw refuse(`${subject} at ${here} and ${place}: no walkable road from ${start} to ${end}`, { reason: 'why_road_uncharted' });
   const gate = (/** @type {string} */ seat) => landCell(engine, state, { place: seat, kind: engine.bake.placeTree.kind, seedKey: landSeedKey(engine, state, seat, SITE_MINUTE), coarse: true });
   const out = squaredCellsTo(engine, state, subject, start, pos);
   const into = end === place ? 0n : squaredCellsTo(engine, state, subject, place, gate(end));
-  return { squares: [out, into], road: road.metres };
+  return { squares: [out, into], road: road.metres, orgs: [home.org, there.org], path: road.path, marks: road.marks, gate: gate(end) };
+}
+
+/** 一段直线路：从 from 格到 to 格，全程在聚落 org 的地界里。 @typedef {{from: {w: number, x: number, y: number}, to: {w: number, x: number, y: number}, org: string, metres: bigint}} Line */
+
+/** n 平方格的直线长（米，定点）：√n × cellM。 @param {TripEngine} engine @param {bigint} n @returns {bigint} */
+function lineMetres(engine, n) {
+  const cF = fixedUnits(Number(ruleValue(engine.docData, GRID, CELL_M)));
+  return fixedSqrtInt(n * cF * cF);
+}
+
+/**
+ * 直线段上走了 walked 米（全长 line.metres）时落在哪一格：线上按比例那一点（向线头取整，永不前移）那一列地表层的格（heightfield.mjs#groundStoreyAt）。
+ * 这一格须是露天的（不在任何建筑足迹里）、仍在本聚落地界内（醒来能接着走）、还没进目的地 place（没走到的不算到）；不合就沿线一格一格往回退，退到线头也没有即 null。
+ * @param {TripEngine} engine @param {object} state @param {Line} line @param {bigint} walked @param {string} place @returns {{pos: import('../place/zone.mjs').Pos} | null}
+ */
+function spotOnLine(engine, state, line, walked, place) {
+  const dx = line.to.x - line.from.x;
+  const dy = line.to.y - line.from.y;
+  const steps = Math.max(Math.abs(dx), Math.abs(dy));
+  if (steps === 0 || line.metres <= 0n) return null;
+  const reached = Number((BigInt(steps) * (walked < line.metres ? walked : line.metres)) / line.metres);
+  // 线上第 k 步的格（整数比，向线头取整，不经浮点）。
+  const along = (/** @type {number} */ d, /** @type {number} */ k) => Number((BigInt(d) * BigInt(k)) / BigInt(steps));
+  for (let k = reached; k > 0; k -= 1) {
+    const column = { w: line.from.w, x: line.from.x + along(dx, k), y: line.from.y + along(dy, k) };
+    const z = groundStoreyAt(engine, column);
+    if (z === null) continue;
+    const pos = { ...column, z, coarse: true };
+    const zone = zoneAt(engine, state, pos);
+    if (engine.bake.footprints.claimantsAt(pos).length === 0 && zone !== null && governorOf(engine, state, zone)?.org === line.org && !inPlace(engine, state, pos, place)) return { pos };
+  }
+  return null;
+}
+
+/**
+ * 走向 place 的这一趟（start 分钟启程，原定 planned 分钟）走了 elapsed 分钟被打断时人落在哪儿：placeSubject 的目标 {pos} 或 {place}；null 即还没离开起点。
+ * 路线照启程那一刻重算（人的位置到达前没动过，路网按启程时的季节），按已走的比例 elapsed ÷ planned 沿路线取：聚落内整段、跨聚落的头尾两段是直线，
+ * 落在线上的露天格（spotOnLine）；驻地间的路网段落在已经走过的最后一个能接着上路的节点（聚落管着的地点；路网边内部不落位，见文件头的阶段性简化），永不前移。
+ * 当初走得通的路此刻重算不出即数据坏，报错不猜。
+ * @param {TripEngine} engine @param {object} state @param {{subject: string, place: string, start: number, elapsed: number, planned: number}} trip
+ * @returns {{pos: import('../place/zone.mjs').Pos} | {place: string} | null}
+ */
+export function walkedTo(engine, state, { subject, place, start, elapsed, planned }) {
+  if (elapsed <= 0 || planned <= 0) return null;
+  const { pos, here, same } = settlementEnds(engine, state, subject, place);
+  const part = (/** @type {bigint} */ whole) => (whole * BigInt(Math.min(elapsed, planned))) / BigInt(planned);
+  if (same) {
+    const home = governorOf(engine, state, here);
+    const end = nearestCellTo(engine, state, subject, place, pos);
+    const metres = lineMetres(engine, end.squares);
+    return home === null ? null : spotOnLine(engine, state, { from: pos, to: end.cell, org: home.org, metres }, part(metres), place);
+  }
+  const away = acrossRoad(engine, state, subject, place, start);
+  if (away === null) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${subject} set out from ${here} to ${place} at minute ${start}, but that road cannot be found again`);
+  const [seat, far] = [away.path[0], away.path[away.path.length - 1]];
+  const out = { from: pos, to: nearestCellTo(engine, state, subject, seat, pos).cell, org: away.orgs[0], metres: lineMetres(engine, away.squares[0]) };
+  const into = { from: away.gate, to: far === place ? away.gate : nearestCellTo(engine, state, subject, place, away.gate).cell, org: away.orgs[1], metres: lineMetres(engine, away.squares[1]) };
+  const walked = part(out.metres + away.road + into.metres);
+  if (walked < out.metres) return spotOnLine(engine, state, out, walked, place);
+  if (walked >= out.metres + away.road) return spotOnLine(engine, state, into, walked - out.metres - away.road, place) ?? { place: far };
+  // 路网段：已走过的节点里最后一个能接着上路的（聚落管着的地点；出发聚落的驻地总算一个）。
+  const settled = (/** @type {string} */ node) => { const g = governorOf(engine, state, node); return g !== null && isSettlementOrg(engine, state, g.org); };
+  const passed = away.path.filter((node, i) => away.marks[i] <= walked - out.metres && (i === 0 || settled(node)));
+  return { place: passed[passed.length - 1] };
 }

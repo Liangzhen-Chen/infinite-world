@@ -25,13 +25,14 @@ import { speciesView } from '../body/species.mjs';
 import { bodyView, compileLife } from '../body/body.mjs';
 import { carcassOf } from '../body/carcass.mjs';
 import { holdsCore } from '../body/core.mjs';
+import { awake } from '../body/action-capacity.mjs';
 import { runGenesis, runOpening, runOpeningPolity, openingOf } from '../gen/worldgen-writeback.mjs';
 import { openStocks } from '../place/resource-field.mjs';
 import { bakePlaceTree, placeTreeDigest } from '../bake/place-tree.mjs';
 import { checkTerminationTables, destroyEntity, instantiateEntity } from '../lifecycle/terminate.mjs';
 import { checkRecordCoverage } from '../lifecycle/records.mjs';
 import { DOMAINS } from './domains.mjs';
-import { assemblePrimitiveWriters } from './primitive-writers.mjs';
+import { assembleInterruptWriters, assemblePrimitiveWriters } from './primitive-writers.mjs';
 import { checkLedgerTables, conservationCheck } from '../economy/ledger-check.mjs';
 import { accountsOf, balance } from '../economy/ledger.mjs';
 import { checkHoldingKinds, checkOutfitTables } from '../social/holding-check.mjs';
@@ -51,7 +52,7 @@ import { checkSkillTable, skillValue } from '../skill/skill.mjs';
 import { checkRecipeTable } from '../item/craft.mjs';
 
 // 各域装配登记按 domains.mjs 的次序收齐（S2-SH 草案 §3）：一个字段名收一张冻结表。
-const collect = (/** @type {'terminationCleanups' | 'terminationTriggers' | 'instantiators' | 'advanceHooks' | 'cadenceHooks' | 'primitiveWriters' | 'placedHandlers' | 'materializers' | 'successionOrders' | 'activityCleanups' | 'awayHandlers'} */ field) => Object.freeze(DOMAINS.flatMap((d) => d[field] || []));
+const collect = (/** @type {'terminationCleanups' | 'terminationTriggers' | 'instantiators' | 'advanceHooks' | 'cadenceHooks' | 'primitiveWriters' | 'placedHandlers' | 'materializers' | 'successionOrders' | 'interruptWriters' | 'awayHandlers'} */ field) => Object.freeze(DOMAINS.flatMap((d) => d[field] || []));
 // 终止清理函数的登记项（卷二 :561；各系统模块经 registerTerminationCleanup 产出、在其域 manifest 收齐）。
 const TERMINATION_CLEANUPS = collect('terminationCleanups');
 // 终止发起方的登记项（草案 §4.1；各系统模块经 registerTerminationTrigger 产出，destroy 原语按 systems.*.terminationTrigger 路由）。
@@ -307,8 +308,10 @@ export function mountKernel(raw, caps, resume) {
     registry, structs, modifierSources: Object.freeze([...modifierSources]), unitOfPath, inputs: closeInputs(INPUT_DECLS),
     ...slotFields(rules, docData, caps),
     stateKeys, P, primitives, primitiveWriters, bake, vocab: vocabDoc, vocabIndex: vocabIndexOf(vocabDoc), actions, weather, needs, intake, life, metabolism,
-    advanceHooks: ADVANCE_HOOKS, cadenceHooks, terminationCleanups: TERMINATION_CLEANUPS, terminationTriggers: TERMINATION_TRIGGERS, instantiators: INSTANTIATORS, placedHandlers: PLACED_HANDLERS, materializers: MATERIALIZERS, successionOrders: SUCCESSION_ORDERS, activityCleanups: collect('activityCleanups'), awayHandlers: collect('awayHandlers'), lifecycle: LIFECYCLE, openStates: new WeakSet(), eventSinks: new WeakMap(),
+    advanceHooks: ADVANCE_HOOKS, cadenceHooks, terminationCleanups: TERMINATION_CLEANUPS, terminationTriggers: TERMINATION_TRIGGERS, instantiators: INSTANTIATORS, placedHandlers: PLACED_HANDLERS, materializers: MATERIALIZERS, successionOrders: SUCCESSION_ORDERS, interruptWriters: assembleInterruptWriters(owners, collect('interruptWriters')), awayHandlers: collect('awayHandlers'), lifecycle: LIFECYCLE, openStates: new WeakSet(), eventSinks: new WeakMap(),
     advance: (/** @type {object} */ st, /** @type {import('../../kernel/save.mjs').LogBook} */ book, /** @type {number} */ m, /** @type {string | undefined} */ watch, /** @type {((s: object, at: number) => boolean) | undefined} */ stopWhen) => advance(engine, st, book, m, watch, stopWhen),
+    // 行动者此刻能不能自主行动（清醒谓词）：内核在行动者状况的写入前后各问一次，答案变了即打断他手上的活动（kernel/transaction.mjs#acrossChange），由本层注入。
+    ableNow: (/** @type {object} */ st, /** @type {string} */ id) => awake(engine, st, id),
     // 同刻到期的活动谁先落账：五段抽取键的散列（总纲 2.6 第 2 条），由本层注入（内核不 import 规则层）。
     tieOrder: (/** @type {object} */ st, /** @type {string} */ subject, /** @type {number} */ minute) => activityTie(engine, st, subject, minute),
     // 持不持长生元核（终止协议、持有清理问它；它读账本，由本层注入免成环）。

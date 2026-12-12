@@ -3,7 +3,7 @@
 import { statusStageModifiers } from './stage-mods.mjs';
 import { NEED_TICK_HOOK } from './need.mjs';
 import { INGEST_WRITER, INGEST_STOCK_WRITER } from './ingest.mjs';
-import { SLEEP_WRITER } from './sleep.mjs';
+import { SLEEP_INTERRUPTED, SLEEP_WRITER } from './sleep.mjs';
 
 export const STATUS_MANIFEST = Object.freeze({
   domain: 'status',
@@ -12,4 +12,6 @@ export const STATUS_MANIFEST = Object.freeze({
   // 身体需要的整拍推进（卷二十一 :293 healthTick 的需要一半）。
   cadenceHooks: Object.freeze([NEED_TICK_HOOK]),
   primitiveWriters: Object.freeze([INGEST_WRITER, INGEST_STOCK_WRITER, SLEEP_WRITER]),
+  // 睡到一半睡不下去了（kernel/transaction.mjs#interruptActivity）：醒来。
+  interruptWriters: Object.freeze([SLEEP_INTERRUPTED]),
 });
