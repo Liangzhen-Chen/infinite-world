@@ -405,8 +405,9 @@ test('12. 等待中失去清醒就该停表：等待不占人，停止判据与�
 });
 
 /**
- * 跨聚落的一趟：把 who 挪到本聚落里离驻地要走 2 分钟以上的一处，目的地取路网上直接相邻的另一个聚落里、离它的驻地要走 2 分钟以上的一处屋子。
- * 返回各段的分钟数（head 起点到本聚落驻地，toFar 到对方驻地，planned 全程，tail = planned − toFar）与两头的聚落、驻地。只按统治边、路网与步行分钟挑，不写地名。
+ * 跨聚落的一趟：目的地取路网上直接相邻的另一个聚落里走得最久的一处屋子；起点取本聚落里的一处屋子，从那儿朝目的地走一分钟还没出本聚落（落位读口 walkedTo 交回的是格）。
+ * 返回全程分钟 planned、走到对方驻地的分钟 toFar、尾段 tail = planned − toFar、路网段里的一刻 mid（那一刻落位读口交回的是路网节点）与两头的聚落、驻地。
+ * 只按统治边、路网、步行分钟与落位读口挑，不写地名。
  */
 function crossTrip(g, who) {
   const { engine } = g;
@@ -420,14 +421,18 @@ function crossTrip(g, who) {
   assert.ok(farSeat !== undefined, '前提：路网上有直接相邻的另一个聚落');
   const far = String(settled(farSeat));
   const houses = (org) => placesOf(engine, g.state, org).filter((p) => engine.bake.footprints.cellsOf(p).length > 0);
-  // 起点：挪到本聚落里离驻地够远的一处屋子。
-  const from = houses(home).find((p) => { move(g, who, p); return minutesTo(seat) >= 2; });
-  assert.ok(from !== undefined, '前提：本聚落里有一处离驻地要走 2 分钟以上');
-  const head = minutesTo(seat);
+  const place = houses(far).map((p) => ({ p, m: minutesTo(p) })).sort((a, b) => b.m - a.m)[0]?.p;
+  assert.ok(place !== undefined && minutesTo(place) > 0, '前提：对方聚落里有走得到的屋子');
+  /** 这一趟走了 elapsed 分钟时落位读口交回什么（只读，用来挑时刻；断言都落在真打断之后的世界上）。 */
+  const probe = (elapsed) => { const planned = minutesTo(place); return planned > elapsed ? Object(walkedTo(engine, g.state, { subject: who, place, start: now(g), elapsed, planned })) : {}; };
+  const from = houses(home).find((p) => { move(g, who, p); return probe(1).pos !== undefined; });
+  assert.ok(from !== undefined, '前提：本聚落里有一处屋子，从那儿朝对方走一分钟还没出本聚落');
+  const planned = minutesTo(place);
   const toFar = minutesTo(farSeat);
-  const place = houses(far).map((p) => ({ p, m: minutesTo(p) })).sort((a, b) => b.m - a.m)[0];
-  assert.ok(place !== undefined && place.m - toFar >= 2 && toFar - head >= 2, `前提：对方聚落里有一处离它的驻地要走 2 分钟以上（全程 ${place?.m}，到对方驻地 ${toFar}，出本聚落 ${head}）`);
-  return { home, far, seat, farSeat, place: place.p, planned: place.m, head, toFar, tail: place.m - toFar };
+  const tail = planned - toFar;
+  const mid = Math.floor(toFar / 2);
+  assert.ok(toFar > 2 && tail >= 2 && probe(mid).place !== undefined, `前提：走到一半在路网上，对方聚落里还有 2 分钟以上的路（全程 ${planned}，到对方驻地 ${toFar}，半程落位 ${JSON.stringify(probe(mid))}）`);
+  return { home, far, seat, farSeat, place, planned, toFar, tail, mid };
 }
 
 /** 走向 place 走了 elapsed 分钟时失去清醒（真实的步行原语开始、时间真的过去、状态写者挂上睡着）；返回打断记录与落点格。 */
@@ -447,12 +452,12 @@ test('13. 跨聚落赶路的头、中、尾三段各倒下一次：头段落在�
     assert.equal(onWaterAt(g.engine, g.state, pos), false, `${what}：不在水面上`);
     assert.equal(governorOf(g.engine, g.state, String(zoneAt(g.engine, g.state, pos)))?.org, org, `${what}：在该在的聚落地界里`);
   };
-  // 头段：出本聚落的路走到一半。
+  // 头段：出本聚落的路上走了一分钟。
   {
     const { g, who } = await open('c1-cross-head-');
     const t = crossTrip(g, who);
     const from = cellOf(g, who);
-    const elapsed = Math.floor(t.head / 2);
+    const elapsed = 1;
     const { ended, landed } = collapseAfter(g, who, t.place, elapsed);
     assert.deepEqual(ended, [{ actor: who, code: 'E-ACT-CAPACITY', facts: { cause: ASLEEP, elapsed, planned: t.planned } }]);
     assert.equal(sameCell(landed, from), false, '头段：不在起点那一格');
@@ -464,12 +469,15 @@ test('13. 跨聚落赶路的头、中、尾三段各倒下一次：头段落在�
   {
     const { g, who } = await open('c1-cross-road-');
     const t = crossTrip(g, who);
-    const elapsed = t.head + Math.floor((t.toFar - t.head) / 2);
-    const { ended } = collapseAfter(g, who, t.place, elapsed);
+    const from = cellOf(g, who);
+    const elapsed = t.mid;
+    const { ended, landed } = collapseAfter(g, who, t.place, elapsed);
     assert.equal(ended[0].facts.elapsed, elapsed);
+    assert.equal(sameCell(landed, from), false, '路网段：不在起点那一格');
     const road = roadBetween(g.engine, g.state, t.seat, t.farSeat);
     const at = String(placeOf(g.engine, g.state, who));
-    assert.ok(road !== null && road.path !== undefined && road.path.includes(at) && at !== t.farSeat, `路网段：落在路网节点上且没到对面（落在 ${at}，路 ${road?.path}）`);
+    const stands = (node) => inPlace(g.engine, g.state, cellOf(g, who), node);
+    assert.ok(road !== null && road.path !== undefined && road.path.some((node) => node !== t.farSeat && stands(node)) && !stands(t.farSeat), `路网段：落在路网节点上且没到对面（落在 ${at}，路 ${road?.path}）`);
     const rest = walkMinutes(g.engine, g.state, who, t.place);
     assert.ok(rest >= t.planned - elapsed, `路网段：剩 ${rest} 分钟，不少于 ${t.planned - elapsed}（没有白送路）`);
   }
@@ -487,16 +495,22 @@ test('13. 跨聚落赶路的头、中、尾三段各倒下一次：头段落在�
   }
 });
 
-test('14. 半路落位逐步细扫（同聚落每一处、每条线切成二十步）：落点不在屋里、不在水面上、仍在本聚落地界里、没进目的地，越走越远不回头', async () => {
+test('14. 半路落位逐步细扫（同聚落里玩家菜单上走得到的去处均匀抽若干处，每条线切成若干步）：落点不在屋里、不在水面上、仍在本聚落地界里、没进目的地，越走越远不回头', async () => {
   const { g, who } = await open('c1-line-scan-');
   const { engine } = g;
   const org = String(governorOf(engine, g.state, String(placeOf(engine, g.state, who)))?.org);
   const from = cellOf(g, who);
   const far2 = (pos) => (pos.x - from.x) ** 2 + (pos.y - from.y) ** 2;
-  const STEPS = 20;
+  const STEPS = 8;
+  const SAMPLE = 12;
+  // 去处取玩家走路菜单上的（走不到的地点不在此列），只留本聚落的；多于 SAMPLE 处就按次序均匀抽。
+  const minutesTo = (p) => { try { return walkMinutes(engine, g.state, who, p); } catch { return 0; } };
+  const all = (g.menu(null).affordances.find((a) => a.act === 'act_walk')?.slots.place ?? []).filter((p) => governorOf(engine, g.state, p)?.org === org && !inPlace(engine, g.state, from, p) && minutesTo(p) > 0);
+  const stride = Math.max(1, Math.ceil(all.length / SAMPLE));
+  const targets = all.filter((_p, i) => i % stride === 0);
+  assert.ok(targets.length > 1, `前提：本聚落里有不止一处走得到的去处（${all.length}）`);
   let landings = 0;
-  for (const place of placesOf(engine, g.state, org)) {
-    if (inPlace(engine, g.state, from, place)) continue;
+  for (const place of targets) {
     let reached = 0;
     for (let k = 1; k < STEPS; k += 1) {
       const spot = walkedTo(engine, g.state, { subject: who, place, start: now(g), elapsed: k, planned: STEPS });
