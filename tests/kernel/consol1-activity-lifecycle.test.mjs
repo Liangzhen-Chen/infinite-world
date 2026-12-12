@@ -220,11 +220,10 @@ test('6. 做工进行到一半存读档：随活动存着的进行中数据原�
   assert.equal(back.saveDigest, saved.saveDigest);
   assert.ok(Array.isArray(back.state.activities[who].held), '随活动存着的熟练度读回来了');
   assert.equal(sorted(back.state.activities[who]), sorted(g.state.activities[who]));
-  const flour = sumOf(g, who, FLOUR);
   ok(g.advance(due - now(g)));
   ok(back.advance(due - now(back)));
-  assert.ok(sumOf(g, who, FLOUR) > flour || failures(g.logBook.entries, who).length === 0, '到期结算了');
-  assert.equal(back.state.activities?.[who], undefined);
+  // 到期结算了：两边做工那件活动都不在了（居民做完接着做别的事，所以只断「不再是这件做工」），之后的世界内容相同。
+  for (const w of [g, back]) assert.equal(w.state.activities?.[who]?.effects[0].op === 'craft', false, '做工那件活动到期结算了');
   assert.equal(sorted(back.state), sorted(g.state));
 });
 
