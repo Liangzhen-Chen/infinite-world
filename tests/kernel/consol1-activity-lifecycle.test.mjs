@@ -47,6 +47,8 @@ const carried = (g, holder, resource) => lots(g, holder, resource).filter((a) =>
 const cellOf = (g, who) => dim(g.engine, g.state, 'person', who, 'pos').value;
 const sameCell = (a, b) => a.w === b.w && a.x === b.x && a.y === b.y && a.z === b.z;
 const failures = (log, who) => log.filter((e) => e.kind === 'event' && e.ok === false && e.actor === who);
+/** 按键名排序后的文本：读档回来的对象键序是规范序，与一路写出来的插入序不同，比内容不比键序。 */
+const sorted = (v) => JSON.stringify(v, (_k, x) => (typeof x === 'bigint' ? String(x) : x !== null && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, x[k]])) : x));
 const craftOf = (actor, batches) => ({ actor, effects: [{ op: 'craft', actor, recipe: POUND, batches }] });
 
 /** 经账本给一批燕麦（创世来源）。 */
@@ -196,7 +198,7 @@ test('5. 睡到一半睡眠状态没了：就在这一刻醒来，亏空结算�
   assert.equal(state.needSettled[who], now(g), '亏空结算到醒来这一刻');
 });
 
-test('6. 做工进行到一半存读档：随活动存着的进行中数据原样回来；读档后接着做完，与不存读一口气做完的世界逐字节相同', async () => {
+test('6. 做工进行到一半存读档：随活动存着的进行中数据原样回来；读档后接着做完，与不存读一口气做完的世界内容相同', async () => {
   const dir = root('c1-craft-save-');
   const g = await init(express.Router(), { saveRoot: dir });
   const pick = g.menu(null).affordances.find((x) => x.act === 'act_choose_origin');
@@ -217,13 +219,13 @@ test('6. 做工进行到一半存读档：随活动存着的进行中数据原�
   const back = replay_apply(loadSlot(saved, { saveRoot: dir }));
   assert.equal(back.saveDigest, saved.saveDigest);
   assert.ok(Array.isArray(back.state.activities[who].held), '随活动存着的熟练度读回来了');
-  assert.equal(JSON.stringify(back.state.activities[who]), JSON.stringify(g.state.activities[who]));
+  assert.equal(sorted(back.state.activities[who]), sorted(g.state.activities[who]));
   const flour = sumOf(g, who, FLOUR);
   ok(g.advance(due - now(g)));
   ok(back.advance(due - now(back)));
   assert.ok(sumOf(g, who, FLOUR) > flour || failures(g.logBook.entries, who).length === 0, '到期结算了');
   assert.equal(back.state.activities?.[who], undefined);
-  assert.equal(JSON.stringify(back.state), JSON.stringify(g.state));
+  assert.equal(sorted(back.state), sorted(g.state));
 });
 
 test('7. 手上的事没做完再做别的：被拒「正忙」，不花时间，手上的事不受影响', async () => {

@@ -32,6 +32,8 @@ const SERVER = fileURLToPath(new URL('../../server-plugin/', import.meta.url));
 const now = (g) => clockMinute(g.engine, g.state);
 const text = (v) => JSON.stringify(v, (_k, x) => (typeof x === 'bigint' ? String(x) : x));
 const ok = (r) => assert.equal(r.ok, true, text(r));
+/** 按键名排序后的文本：读档回来的对象键序是规范序，与一路写出来的插入序不同，比内容不比键序。 */
+const sorted = (v) => JSON.stringify(v, (_k, x) => (typeof x === 'bigint' ? String(x) : x !== null && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, x[k]])) : x));
 const tx = (g, f) => runTransaction(g.engine, g.state, f);
 const cellOf = (g, id) => dim(g.engine, g.state, 'person', id, 'pos').value;
 const sameCell = (a, b) => a.w === b.w && a.x === b.x && a.y === b.y && a.z === b.z;
@@ -186,7 +188,7 @@ const DIMENSIONS = [
   },
   {
     id: 'save-load',
-    title: '有人的活动进行到一半时存档再读档：进行中的活动与给玩家的投影逐项一致；读档后接着推进，与不存读一口气推进的世界逐字节相同',
+    title: '有人的活动进行到一半时存档再读档：进行中的活动与给玩家的投影逐项一致；读档后接着推进，与不存读一口气推进的世界内容相同',
     run: async () => {
       const dir = root('c6-save-');
       const { g } = await openWorld(dir);
@@ -196,11 +198,11 @@ const DIMENSIONS = [
       const saved = saveSlot(g, 0);
       const back = replay_apply(loadSlot(saved, { saveRoot: dir }));
       assert.equal(back.saveDigest, saved.saveDigest);
-      assert.equal(text(back.state.activities), text(g.state.activities), '进行中的活动（连同随活动存着的进行中数据）逐项一致');
-      assert.equal(text(back.menu(null)), text(g.menu(null)), '给玩家的投影逐项一致');
+      assert.equal(sorted(back.state.activities), sorted(g.state.activities), '进行中的活动（连同随活动存着的进行中数据）逐项一致');
+      assert.equal(sorted(back.menu(null)), sorted(g.menu(null)), '给玩家的投影逐项一致');
       ok(g.advance(300));
       ok(back.advance(300));
-      assert.equal(text(back.state), text(g.state), '读档后接着推进，与不存读的世界相同');
+      assert.equal(sorted(back.state), sorted(g.state), '读档后接着推进，与不存读的世界相同');
     },
   },
   {
