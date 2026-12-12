@@ -226,13 +226,13 @@ test('做工记下的熟练度随活动收尾：做不成也清掉', async () =>
   const craft = { actor: potter, effects: [{ op: 'craft', actor: potter, recipe: 'recipe_fire_clay_pot', batches: 1 }] };
   const started = startActivity(g.engine, g.state, craft, potter);
   assert.equal(started.ok, true, JSON.stringify(started));
-  assert.notEqual(g.state.crafting?.[potter], undefined, '前提：开工记下了');
+  assert.equal(Array.isArray(g.state.activities?.[potter]?.held) && typeof g.state.activities[potter].held[0] === 'number', true, '前提：开工记下了（开工读到的熟练度随活动记录存着）');
   empty(g, potter, 'res_clay');
   const pots = total(g, potter, 'res_clay_pot');
   assert.equal(g.advance(started.minutes).ok, true);
   assert.equal(total(g, potter, 'res_clay_pot'), pots, '前提：料没了，没做成');
   assert.equal(g.state.activities?.[potter]?.due === undefined || g.state.activities[potter].effects[0].op !== 'craft', true);
-  assert.equal(g.state.crafting?.[potter], undefined);
+  assert.equal(g.state.crafting, undefined, '熟练度随做工那件活动记录一起没了，没有另外的口袋');
 });
 
 test('取水件数上限：maxQty 不给照装满，给了不超过它；非正数拒', async () => {
@@ -376,16 +376,18 @@ test('做工完工：开工记下的熟练度随活动结束清掉；开工被�
   const craft = { actor: potter, effects: [{ op: 'craft', actor: potter, recipe: 'recipe_fire_clay_pot', batches: 1 }] };
   const bare = startActivity(g.engine, g.state, craft, potter);
   assert.equal(bare.ok, false, '没有原料，开工被拒');
-  assert.equal(g.state.crafting?.[potter], undefined, '被拒开工不留熟练度记录');
+  assert.equal(g.state.activities?.[potter], undefined, '被拒开工不留活动记录（熟练度随它存，也就不留）');
+  assert.equal(g.state.crafting, undefined, '没有另外的口袋');
   take('res_mat_potter_clay', 'res_clay', 4);
   take('res_mat_oak', 'res_wood', 1);
   const pots = total(g, potter, 'res_clay_pot');
   const started = startActivity(g.engine, g.state, craft, potter);
   assert.equal(started.ok, true, JSON.stringify(started));
-  assert.notEqual(g.state.crafting?.[potter], undefined, '前提：开工记下了');
+  assert.equal(Array.isArray(g.state.activities?.[potter]?.held) && typeof g.state.activities[potter].held[0] === 'number', true, '前提：开工记下了（开工读到的熟练度随活动记录存着）');
   assert.equal(g.advance(started.minutes).ok, true);
   assert.ok(total(g, potter, 'res_clay_pot') > pots, '前提：做成了');
-  assert.equal(g.state.crafting?.[potter], undefined, '完工路径也清掉');
+  assert.equal(g.state.activities?.[potter]?.due === undefined || g.state.activities[potter].effects[0].op !== 'craft', true, '完工路径也清掉：做工那件活动记录已不在');
+  assert.equal(g.state.crafting, undefined, '没有另外的口袋');
 });
 
 test('>= 边界：全户安全边际已留足，随身账户恰好等于单子件数时照卖，卖后该账户归零', async () => {
