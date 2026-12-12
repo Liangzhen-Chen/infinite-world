@@ -22,7 +22,8 @@ import { perceivedAt8 } from '../../server-plugin/rules/status/urge.mjs';
 import { addStatus, setSeverity } from '../../server-plugin/rules/status/status.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld, rowsOf, townOf, loseStaple, severity } from '../support/alive1-world.mjs';
-import { accountsOf } from '../support/ledger-num.mjs';
+import { accountsOf, postStockTake, stockTakeAvailable } from '../support/ledger-num.mjs';
+import { dimOrNull } from '../../server-plugin/kernel/dimensions.mjs';
 import { bodyOf, bodyView } from '../../server-plugin/rules/body/body.mjs';
 import { ASPECT, VIA, learn, witness } from '../../server-plugin/rules/social/knowing.mjs';
 import { commonKnowledge } from '../../server-plugin/rules/social/observer.mjs';
@@ -193,6 +194,15 @@ test('打水不绕远：记得的取用点只剩别的聚落里比市集还远�
   const sip = sipNow();
   const drop = (a, n) => tx(g, (t) => post(g.engine, g.state, { legs: [{ account: a.account, delta: -n }, { sink: 'sink_loss', resource: 'res_water', qty: n }], reason: 'verb_take' }, t));
   for (const a of down()) drop(a, a.balance);
+  // 这一户此刻全部的水还不够一口时（世界先过了五天，各户存水随演化而变），差额经账本的真实取用入口从本人知道的一处水源补到身上；够的照旧只挪现有的水。
+  if (carried() < sip) {
+    const pair = { stockResource: 'res_mat_water', product: 'res_water' };
+    const unit = [...commonKnowledge(g.engine, g.state, id)].filter((p) => drawnAt(g.engine, g.state, p).some((d) => d.product === pair.product))
+      .map((p) => dimOrNull(g.engine, g.state, 'place', p, 'accessStock')?.value)
+      .find((u) => typeof u === 'string' && stockTakeAvailable(g.engine, g.state, { unit: u, ...pair }) >= sip);
+    assert.ok(unit, '前提：本人知道的水源里有一处够补这一口');
+    tx(g, (t) => { postStockTake(g.engine, g.state, { unit, ...pair, qty: sip - carried(), holder: id, reason: 'verb_take' }, t); });
+  }
   for (const a of lots(id)) if (carried() > sip) drop(a, Math.min(a.balance, carried() - sip));
   const had = carried();
   assert.equal(had, sip, '前提：身上恰好一口');

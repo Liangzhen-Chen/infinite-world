@@ -7,7 +7,7 @@ import { terminated } from '../body/action-capacity.mjs';
 import { supplyOf } from '../body/edible.mjs';
 import { ingestSupply } from './need.mjs';
 
-/** 摄入事件载荷（卷二十一 :294；接口稿 §2.4）。 @typedef {{subject: string, item: string, lot?: string | null, massKg: number, route?: string | null, cause?: string, at: number}} ConsumePayload */
+/** 摄入事件载荷（卷二十一 :294；接口稿 §2.4）；qty 是实际吃喝的件数、asked 是原请求的件数（吃喝写者给，到期少吃少喝时两者不等；本函数不读这两项）。 @typedef {{subject: string, item: string, lot?: string | null, massKg: number, qty?: number, asked?: number, route?: string | null, cause?: string, at: number}} ConsumePayload */
 
 /**
  * onConsumed(engine, state, event, tx)：摄入事件到来时补该主体的身体需要。已终止主体（读 terminated 谓词）不写任何东西（卷二十一 :300 死者不再写入，钩子入口先排除）。
