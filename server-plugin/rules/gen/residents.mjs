@@ -6,14 +6,15 @@
 // 烘焙层「单元 → 手写居民」索引（bakeResidents）加载时建一次，不进存档、可重建核对（CLAUDE.md §2 确定性边界）。换居民安置只改本文件。
 import { KernelError } from '../../kernel/errors.mjs';
 import { dim, dimOrNull } from '../../kernel/dimensions.mjs';
-import { canonical } from '../../kernel/storage.mjs';
+import { canonical, matchPaths } from '../../kernel/storage.mjs';
+import { GRAMMAR_TOKENS } from '../../kernel/handles.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { instantiateEntity } from '../lifecycle/terminate.mjs';
 import { placeSubject } from '../travel/position.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { openMinds } from '../act/mind.mjs';
 import { provisionHome } from './provision.mjs';
-import { openHolding, holdingsOfKind } from '../social/holdings.mjs';
+import { openHolding, holdingsOf, holdingsOfKind } from '../social/holdings.mjs';
 import { staticUnitOf, unitOfPlace } from '../sim/sim-tiers.mjs';
 import { requireMaterialized, materialized, siteOf, registerMaterializer } from './materialize.mjs';
 import { registerSuccessionOrder } from '../social/succession.mjs';
@@ -94,12 +95,25 @@ export function householdOrder(engine, state, members) {
 export const HEAD_SUCCESSION_ORDER = registerSuccessionOrder(HEAD_SOURCE, 'rules/gen/residents.mjs#householdOrder', householdOrder);
 
 /**
- * 居民安置阶段（gstage 行 generator gen/residents.mjs；由 materialize.mjs#requireMaterialized 调）：站点的手写居民按 id 升序逐个实体化、落到住处、开常住边，
+ * 这个手写居民是不是已经安置过：本阶段给他写下的东西还在名下——行状态（偏离行 created.<本人>.props.*，实体化采样的维度与位置），或常住边（本阶段给每个人必开）。
+ * 手写居民开局两样都没有（开局不建人），最先写它们的就是本阶段，且实体化、开边、落位、发钱粮同一笔事务（全成或全败），所以有其一即整套都做过。
+ * 终止后偏离行照留（rules.terminate 的 rcls_deviation_row 为 keep），故去的人也算安置过；采样维度全由作者写明、住处又落不了位的人没有偏离行，凭常住边认。只读。
+ * @param {GenEngine} engine @param {object} state @param {string} id @returns {boolean}
+ */
+function settled(engine, state, id) {
+  const pattern = engine.P.created_props(GRAMMAR_TOKENS.wildcard, GRAMMAR_TOKENS.wildcard).pattern;
+  return matchPaths(engine, state, pattern, { 0: id }).length > 0 || holdingsOf(engine, state, id, handle(engine, KEY.resides)).length > 0;
+}
+
+/**
+ * 居民安置阶段（gstage 行 generator gen/residents.mjs；由 materialize.mjs#requireMaterialized 调）：站点里还没安置过的手写居民按 id 升序逐个实体化、落到住处、开常住边，
  * 再按家户 id 升序开户主边与成员边。返回 {gaps}：住处没有建筑足迹、落位走未建数据门的居民（每条带 id 与原因代号），这些人不写 pos。
+ * 每人只安置一次（settled）：一个人只建一次档、只领一次开局钱粮与器具（未物化储备按「每人只实体化一次」预存，economy/unmaterialized-pool.mjs）。
+ * 本函数对同一批人再跑一遍——另一条阶段行的 generator 也指本文件，或住处改归别的站点后那个站点才物化——安置过的人一个字不再写。
  * @param {GenEngine} engine @param {object} state @param {string} siteId @param {unknown} tx @returns {{gaps: Array<{id: string, code: string}>}}
  */
 export function residentsStage(engine, state, siteId, tx) {
-  const mine = authoredResidentsOf(engine, state, siteId);
+  const mine = authoredResidentsOf(engine, state, siteId).filter((id) => !settled(engine, state, id));
   const homes = new Map(mine.map((id) => [id, String(dim(engine, state, PERSON_KIND, id, DIM.home).value)]));
   /** @type {Array<{id: string, code: string}>} */
   const gaps = [];

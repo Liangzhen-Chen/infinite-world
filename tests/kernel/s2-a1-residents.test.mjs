@@ -220,3 +220,37 @@ test('6 householdOrder：按出生时刻早者在前，同刻按 id（卷十八 
   const want = [...ms].sort((a, b) => (rows[a].birthMinute - rows[b].birthMinute) || (a < b ? -1 : 1));
   assert.deepEqual(householdOrder(g.engine, g.state, [...ms].reverse()), want);
 });
+
+test('7 居民安置每人只做一次：测试副本加一条生成器同指居民安置的 expand 阶段行，选来历照成、两阶段都记入 genDone；除 genDone 外整个 state 与没有该行的世界逐字节相同（不重开边、不重发钱粮器具、不多铸、不多建实例）', () => {
+  const raw = rawWorld();
+  const stage = rule(raw, 'gen', 'residentsStage');
+  const probe = 'gstage_probe_again';
+  const withRow = clone(raw);
+  const fam = withRow.vocabDoc.families.gstage.entries;
+  // 夹具阶段：排在居民安置之后，生成器就是居民安置那一行的（同一站点上阶段函数跑第二遍）。
+  fam[probe] = { after: [stage], before: [], basis: 'test', generator: fam[stage].generator, phase: 'expand', scope: 'site', whenRX: null, writesFamilies: [], writesKinds: [] };
+  const { g: again, avatar } = chooseOrigin(withRow, 'a1-again');
+  const { g: once } = chooseOrigin(clone(raw), 'a1-once');
+  const unit = simUnitOf(again.engine, again.state, avatar);
+  const sites = sitesOf(again.engine, again.state, unit);
+  assert.ok(sites.length > 0, 'test world needs a site in the avatar unit');
+  for (const site of sites) {
+    const base = [...materialized(once.engine, once.state, site)];
+    assert.ok(base.includes(stage) && !base.includes(probe), `${site}: control world ran the residents stage only`);
+    assert.deepEqual([...materialized(again.engine, again.state, site)], [...base, probe].sort(), `${site}: both stages recorded`);
+  }
+  // 前提：这个单元里确有人安置下来、住处确有入了账的东西（不然「不重发」无从谈起）。
+  const mine = authoredIn(raw, unit);
+  assert.ok(mine.length > 0, 'test world needs authored residents in the avatar unit');
+  assert.ok(Object.keys(once.state.stockLots ?? {}).length > 0, 'control world has provisioned lots');
+  // 每人恰一条常住边（第二遍不重开）。
+  const resides = rule(raw, 'gen', 'residesKind');
+  for (const id of mine) assert.equal(holdingsOf(again.engine, again.state, id, resides).length, 1, `${id} resides edges`);
+  // 除阶段记录外，第二遍一个字不写：实体与偏离行、持有边与边序号、账户与批次序号、来源累计、批次属性、居民记录全都相同。
+  const keys = Object.keys(once.state).sort();
+  assert.deepEqual(Object.keys(again.state).sort(), keys);
+  for (const key of keys) {
+    if (key === 'genDone') continue;
+    assert.equal(canonical(again.state[key]), canonical(once.state[key]), `state.${key} differs when the residents stage runs twice on a site`);
+  }
+});
