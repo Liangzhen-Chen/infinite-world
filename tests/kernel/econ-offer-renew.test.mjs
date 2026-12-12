@@ -78,7 +78,7 @@ test('renewOffer 拒绝：挂单人离开挂单处、出物账户余额不够', 
   assert.ok(residents.length > 0);
 });
 
-test('求购单续期认价与收货账户：都没变原号续期；同账户同件数只是价变了、或收货账户换了，撤旧挂新', async () => {
+test('求购单续期：条件没变原号续期；同账户同件数只是价变了，撤旧挂新；多开一个空户不算收货账户换了，照样原号续期', async () => {
   const { g, residents } = await open('offer-renew-bid-');
   const [buyer] = residents;
   const coin = grant(g, buyer, COIN, 400);
@@ -107,13 +107,15 @@ test('求购单续期认价与收货账户：都没变原号续期；同账户�
   let into = '';
   assert.equal(tx(g, (t) => { into = openAccount(g.engine, g.state, buyer, { kind: OATS, key: 'lot_0' }, 'purpose_general', t); }).ok, true);
   assert.ok(into < dearer.want.toAccount, '前提：新账户排在前');
+  // 收口二（挂单引用的账户串不改、用时解析到随身那一批）：另开一个排在前面的空户不算收货账户换了，原号续期，单上记的账户串不变。
   reconcile(at + 40);
   const [moved] = bids();
-  assert.notEqual(moved.id, dearer.id, '收货账户换了不续原号');
-  assert.equal(moved.want.toAccount, into);
+  assert.equal(moved.id, dearer.id, '多开一个空户不算收货账户换了：原号续期');
+  assert.equal(moved.want.toAccount, dearer.want.toAccount);
+  assert.equal(moved.expiresAtMinute, at + 41);
 });
 
-test('卖单续期同样认收货账户：账户没变原号续期，换了撤旧挂新', async () => {
+test('卖单续期：条件没变原号续期；多开一个空户不算收货账户换了，照样原号续期，旧单不撤', async () => {
   const { g, residents } = await open('offer-renew-ask-');
   const here = (id) => placeOf(g.engine, g.state, id);
   const seller = residents.find((a) => residents.some((b) => b !== a && here(b) === here(a)));
@@ -136,11 +138,13 @@ test('卖单续期同样认收货账户：账户没变原号续期，换了撤�
   let into = '';
   assert.equal(tx(g, (t) => { into = openAccount(g.engine, g.state, seller, { kind: COIN, key: 'lot_0' }, 'purpose_general', t); }).ok, true);
   assert.ok(into < first.want.toAccount, '前提：新账户排在前');
+  // 收口二（同上）：另开一个排在前面的空户不算收货账户换了，原号续期，旧单不被撤。
   reconcile(at + 30);
   const [next] = asks();
-  assert.notEqual(next.id, first.id);
-  assert.equal(next.want.toAccount, into);
-  assert.equal(g.state.tradeOffersClosed[first.id].status, 'cancelled');
+  assert.equal(next.id, first.id, '多开一个空户不算收货账户换了：原号续期');
+  assert.equal(next.want.toAccount, first.want.toAccount);
+  assert.equal(next.expiresAtMinute, at + 31);
+  assert.equal(g.state.tradeOffersClosed?.[first.id], undefined, '旧单没有被撤');
 });
 
 test('断粮几天：同样条件的单不在到期那一刻另开新号；价或量变了照旧撤旧挂新；守恒、读档复演逐字节一致', async () => {

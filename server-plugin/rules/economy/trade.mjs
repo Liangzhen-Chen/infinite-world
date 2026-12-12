@@ -16,7 +16,8 @@ import { holdersOf } from '../social/holdings.mjs';
 import { controlledByPlayer } from '../social/control.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { recordTrade, tradeTalk } from '../social/knowing.mjs';
-import { LEDGER, accountsOf, openAccount, parseAccount, isSpendable, lotSpot, physicalItemOf, resourceRow, transfer, qtyOf, readQty, carriedBulk, isPiece } from './ledger.mjs';
+import { withinReach } from '../place/reach.mjs';
+import { LEDGER, accountsOf, openAccount, parseAccount, isSpendable, lotFor, lotSpot, physicalItemOf, resourceRow, transfer, qtyOf, readQty, factQty, carriedBulk, isPiece } from './ledger.mjs';
 
 // 规则表键：观测窗口在 rules.valuation；交割事由与实例批次前缀在 rules.economyLedger。
 const VALUATION = 'valuation';
@@ -25,7 +26,7 @@ const RULE = Object.freeze({ primitiveReason: 'primitiveReason', account: 'accou
 // 资源种类行的计量单位字段（记进成交腿，读者据此知道数量的口径）。
 const UNIT_FIELD = 'unit';
 const POS = 'pos';
-const refuse = (/** @type {string} */ why, /** @type {Record<string, string>} */ facts = {}) => new KernelError('E-ACT-PRECONDITION', facts, why);
+const refuse = (/** @type {string} */ why, /** @type {Record<string, string | number>} */ facts = {}) => new KernelError('E-ACT-PRECONDITION', facts, why);
 
 /** 只读成交记录用到的 engine 字段。 @typedef {import('./ledger.mjs').LedgerEngine} RecordEngine */
 /** 成交入口读的 engine 字段。 @typedef {import('./ledger.mjs').LedgerEngine & import('../sim/sim-tiers.mjs').SimEngine & import('../place/stow.mjs').StowEngine} TradeEngine */
@@ -140,6 +141,23 @@ export function requireHandOver(engine, state, text, qty) {
 }
 
 /**
+ * 这一户此刻拿不拿得出 qty 件当面交出（不能即 E-ACT-PRECONDITION，带给玩家看的拒因；挂单 offers.mjs#postOffer 与玩家应单 offers.mjs#offerWriter 同用这一处）：
+ * 当面只交随身的（requireHandOver），所以只数这一户随身的余额，够即过。不够时再看持有人就放在此地的同种同用途的货（place/reach.mjs#withinReach；这一户自己放下了也算在内）：
+ * 连上它们够了，是货放下了没拿起来——why_already_put_down（先拿起）；合计仍不够才是真不够——why_not_enough，带实有（随身加此地放着的）与所需。
+ * 不改交割口径：脚下的货不替人拿、不跨批拆腿（李白 12-12 裁定）。
+ * @param {TradeEngine} engine @param {object} state @param {string} text @param {bigint} qty
+ */
+export function requireInHand(engine, state, text, qty) {
+  const { holder, resource, purpose } = parseAccount(engine, text);
+  const lots = accountsOf(engine, state, holder).filter((a) => a.resource === resource && a.purpose === purpose && a.balance > 0n);
+  const hand = lots.filter((a) => a.account === text && lotSpot(engine, state, a.account) === null).reduce((n, a) => n + a.balance, 0n);
+  if (hand >= qty) return;
+  const down = lots.filter((a) => withinReach(engine, state, holder, a.account)).reduce((n, a) => n + a.balance, 0n);
+  if (hand + down >= qty) throw refuse(`trade: ${text} holds ${hand} in hand, ${down} more of it is put down here, pick it up before handing it over`, { reason: 'why_already_put_down' });
+  throw refuse(`trade: ${text} holds ${hand} in hand and ${down} put down here, not ${qty}`, { reason: 'why_not_enough', have: factQty(hand + down), want: factQty(qty) });
+}
+
+/**
  * 这笔交割里有实物时，ids 里第一个步行在途的人（位置还记在出发处，实物不能隔空交割）；没有实物或没人在途为 undefined。成交写者与应单前的预判（offers.mjs#deliverable）同用这一处。
  * @param {TradeEngine} engine @param {object} state @param {readonly string[]} resources @param {readonly string[]} ids @returns {string | undefined}
  */
@@ -238,18 +256,15 @@ export function requireCommandable(engine, state, text) {
 }
 
 /**
- * 对方收货的账户：单件实例同用途、资源、键（键就是那一件）。散货与货币并进收方随身的同用途同资源户（ledger.mjs#carriedBulk）；
- * 收方没有这样一户时按同键给出，同键那一户放在别处（有落点）就另开新批次（要带 tx；只读调用不开户）。
+ * 对方收货的账户。带 tx（写入期）：问账本的唯一入账点（ledger.mjs#lotFor）——单件实例同用途、资源、键（键就是那一件）；散货与货币并进收方随身的那一批，
+ * 收方随身没有时沿用来货的键，同键那一户放在别处（有落点）就另记一批。不带 tx（只读预判，不开户）：收方随身那一户（carriedBulk），没有即按同键给出。
  * @param {TradeEngine} engine @param {object} state @param {string} fromText @param {string} receiver @param {unknown} [tx] @returns {string}
  */
 export function receivingAccount(engine, state, fromText, receiver, tx) {
   const a = parseAccount(engine, fromText);
+  if (tx !== undefined) return lotFor(engine, state, { holder: receiver, resource: a.resource, purpose: a.purpose, spot: null, from: fromText }, tx).account;
   const same = [receiver, a.purpose, a.resource, a.key].join(String(Object(ruleValue(engine.docData, LEDGER, RULE.account)).sep));
-  if (isPiece(engine, fromText)) return same;
-  const carried = carriedBulk(engine, state, receiver, a.resource, a.purpose);
-  if (carried !== undefined) return carried;
-  const taken = accountsOf(engine, state, receiver).some((x) => x.account === same);
-  return taken && tx !== undefined ? openAccount(engine, state, receiver, { kind: a.resource }, a.purpose, tx) : same;
+  return isPiece(engine, fromText) ? same : carriedBulk(engine, state, receiver, a.resource, a.purpose) ?? same;
 }
 
 /**

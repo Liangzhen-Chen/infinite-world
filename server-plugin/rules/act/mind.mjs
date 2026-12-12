@@ -30,7 +30,7 @@ import { dim, dimOrNull } from '../../kernel/dimensions.mjs';
 import { fixedDivide8, fixedMultiply8, fixedUnits8 } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { terminated } from '../body/action-capacity.mjs';
-import { accountsOf, isPiece, isSpendable, lotSpot, openAccount, parseAccount, physicalItemOf, post, takePairs, transfer, countNumber, minQty, readQty } from '../economy/ledger.mjs';
+import { accountsOf, isPiece, isSpendable, lotSpot, parseAccount, physicalItemOf, takePairs, countNumber, minQty, readQty } from '../economy/ledger.mjs';
 import { governorOf } from '../polity/govern.mjs';
 import { placeChainOf, placeOf } from '../place/zone.mjs';
 import { atHand, atOwnHome, withinReach } from '../place/reach.mjs';
@@ -47,7 +47,7 @@ import { perceivedAt8, stageMarks8 } from '../status/urge.mjs';
 import { walkMinutes } from '../travel/walk.mjs';
 import { unslowedPieces } from '../travel/trip.mjs';
 import { counterHeard, nextHearing, openBook } from '../economy/offers.mjs';
-import { putAway } from '../place/stow.mjs';
+import { handOver, putAway } from '../place/stow.mjs';
 import { buyFromAsks, goodsSpare, haggle, hasMedium, holdListings, isMedium, lacksOf, needsToBuy, reconcileAsks, reconcileBids, sellSurplus, stallsOf, tradedAt, withoutFree } from '../economy/trade-mind.mjs';
 import { householdOf, householdView, marketDay, marketOf, meetAtHome, pantryOf, reportedCourses } from '../economy/surplus.mjs';
 
@@ -436,11 +436,8 @@ function bringHome(engine, state, id, at) {
   const { reason } = Object(ruleValue(engine.docData, 'social', 'stow'));
   const spot = Object(dim(engine, state, kindOfEntity(engine, state, id), id, 'pos').value);
   const r = runTransaction(engine, state, (tx) => {
-    for (const a of goods) {
-      const to = openAccount(engine, state, String(house), { kind: a.resource }, a.purpose, tx);
-      transfer(engine, state, { from: a.account, to, resource: a.resource, qty: a.qty, reason }, tx);
-      post(engine, state, { legs: [{ account: to, delta: -a.qty }, { account: to, delta: a.qty, lot: { splitFrom: parseAccount(engine, to).key, spot } }], reason, refs: { holder: String(house) } }, tx);
-    }
+    // 家里那一处已有同种的堆即并进去（place/stow.mjs#handOver → 唯一入账点），不是每趟回家另起一批。
+    for (const a of goods) handOver(engine, state, { from: a.account, qty: a.qty, owner: String(house), spot, reason, refs: { holder: String(house) } }, tx);
   });
   if (!r.ok) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${id} cannot bring goods home: ${String(r.code)}`);
   return members.filter((m) => m !== id && placeOf(engine, state, m) === here);

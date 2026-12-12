@@ -147,8 +147,12 @@ test('4. 移交实物要当面：不在一处、对方没有位置都拒，状�
   assert.ok(far, '前提：有还没落地、没有位置的人');
   refused(g, give(open(far)));
   move(g, npc, WELL);
+  // 收口二唯一入账点（李白 12-11 批改准）：交到手的铜钱并进收方随身的那一批，不落进点名的那个空户。
+  const carriedCoin = () => heldBy(g, npc, coin.resource).filter((a) => a.purpose === coin.purpose && lotSpot(g.engine, g.state, a.account) === null);
+  const before = carriedCoin().reduce((n, a) => n + a.balance, 0);
   assert.equal(propose(g, give(theirs)).ok, true);
-  assert.equal(heldBy(g, npc, coin.resource).find((a) => a.account === theirs).balance, 1);
+  assert.equal(carriedCoin().reduce((n, a) => n + a.balance, 0), before + 1, '收方这种钱的随身合计精确多 1');
+  assert.equal(carriedCoin().length, 1, '收方这种钱有余额的随身账户恰一户（合堆不裂户）');
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
 });
 

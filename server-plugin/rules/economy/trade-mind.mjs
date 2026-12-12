@@ -42,13 +42,13 @@ import { believedDraws, knownPlaces, knownSupplies, priceBeliefs, spotOf, trades
 import { HOLDING_INPUTS } from '../social/holdings.mjs';
 import { drawInputs } from '../place/resource-field.mjs';
 import { ASPECT, VIA, mayKnow, recall, recallAll, textsOf, witness } from '../social/knowing.mjs';
-import { FAM, accountsOf, carriedBulk, isMedium, isPiece, isSpendable, lotSpot, openAccount, parseAccount, physicalItemOf, minQty, countNumber, readQty } from './ledger.mjs';
+import { FAM, accountsOf, inHand, isMedium, isPiece, isSpendable, lotSpot, parseAccount, physicalItemOf, minQty, countNumber, readQty } from './ledger.mjs';
 import { whereOf } from './trade.mjs';
 import { inputGroups, outputRows } from '../item/craft.mjs';
 import { minuteMemo, minutesPerDay } from '../time_env/calendar.mjs';
 import { bufferDays8, householdDaily, householdView, kinCourses, ownedCount, pantryOf } from './surplus.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
-import { postOffer, cancelOffer, renewOffer, acceptOffer, counterOffer, openBook, deliverable, liveOffers, liveIndex, offerOrNull, pendingCounter, counterHeard, lastSaid, talkBegan, talkPaused } from './offers.mjs';
+import { postOffer, cancelOffer, renewOffer, acceptOffer, counterOffer, openBook, deliverable, liveOffers, liveIndex, offerOrNull, pendingCounter, counterHeard, lastSaid, talkBegan, talkPaused, giveLot, intoHand } from './offers.mjs';
 
 /** @typedef {import('../act/mind.mjs').MindEngine & import('./offers.mjs').OfferEngine} TradeMindEngine */
 /** @typedef {import('../status/need.mjs').NeedCourse} Course */
@@ -184,7 +184,8 @@ function buyBack(engine, state, id, at, resource, qty, coin, courses) {
   const w = coins.reduce((n, a) => n + a.balance, 0n);
   if (w < 1n) return 1n;
   const one = BigInt(fixedUnits8(1));
-  const pay = { account: coins.map((a) => ({ account: a.account, balance: a.balance })).sort(richer)[0].account, balance: w };
+  // 这里不是挑付款户：只借这种钱的一户表示「哪种钱」（weightedShare 只读它的资源），能动用的数是名下合计 w。
+  const pay = { account: coins[0].account, balance: w };
   const item = physicalItemOf(engine, resource);
   const relief = reliefOf(engine, state, id, resource, courses);
   if (relief.length > 0 && item !== null) {
@@ -364,8 +365,7 @@ export function sellSurplus(engine, state, id, at, handOf, courses, events = [])
     const able = asks.filter((o) => maySell(engine, state, id, o, new Map([[o.want.resource, -o.want.qty]]), courses, at)).map((o) => ({ o, give: o.give, per: o.want.qty, seq: o.seq }));
     const fits = able.sort(byWorth(engine, state, id, at, able)).map((x) => x.o);
     const done = fits.find((o) => {
-      const from = hand.filter((x) => parseAccount(engine, x.account).resource === o.want.resource && x.balance >= o.want.qty && !isPiece(engine, x.account) && lotSpot(engine, state, x.account) === null)
-        .sort((a, b) => richer(a, b))[0];
+      const from = handing(engine, state, id, o.want.resource, o.want.qty);
       return from !== undefined && attempt(engine, state, events, (tx) => { acceptOffer(engine, state, { offer: o.id, from: from.account }, tx); });
     });
     if (done === undefined) return sold;
@@ -374,18 +374,24 @@ export function sellSurplus(engine, state, id, at, handOf, courses, events = [])
 }
 
 /**
- * 本人拿来出价的账户：自己名下、随身（没有落点）、可支配、有余额、是交换媒介（isMedium）、不是要买的这种货的，余额最多的一户（平手按账户串）。没有即 null。
- * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {string} resource
+ * 本人拿来出价的账户：拿得出手的账户里（账本的唯一挑户口 ledger.mjs#inHand：自己名下、随身、可支配、有余额，余额多的在前、平手按账户串；玩家应单的付款账户同一处挑）
+ * 是交换媒介（isMedium）、不是要买的这种货的头一户。没有即 null。
+ * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {string} resource @returns {{account: string, balance: bigint} | null}
  */
 function payingAccount(engine, state, id, resource) {
-  return accountsOf(engine, state, id)
-    .filter((a) => a.balance > 0n && isSpendable(engine, a.purpose) && a.resource !== resource && lotSpot(engine, state, a.account) === null && isMedium(engine, a.resource))
-    .map((a) => ({ account: a.account, balance: a.balance }))
-    .sort(richer)[0] ?? null;
+  const [pay] = inHand(engine, state, id, (a) => a.resource !== resource && isMedium(engine, a.resource));
+  return pay === undefined ? null : { account: pay.account, balance: pay.balance };
 }
 
-/** 余额多的在前，平手按账户串。 @param {{account: string, balance: bigint}} a @param {{account: string, balance: bigint}} b */
-const richer = (a, b) => (a.balance > b.balance ? -1 : a.balance < b.balance ? 1 : a.account < b.account ? -1 : 1);
+/**
+ * 本人当面交得出 qty 件 resource 的那一户（应单、议价时交货或付钱；同一挑户口 ledger.mjs#inHand）：这种货里余额够的头一户，逐件物不算（goods 为真时；交钱不必筛）。没有即 undefined。
+ * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {string} resource @param {bigint} qty @param {boolean} [goods] 交的是货（逐件物暂不能当面转手，trade.mjs#requireHandOver）
+ * @returns {{account: string, balance: bigint} | undefined}
+ */
+function handing(engine, state, id, resource, qty, goods = true) {
+  const [from] = inHand(engine, state, id, (a) => a.resource === resource && a.balance >= qty && !(goods && isPiece(engine, a.account)));
+  return from === undefined ? undefined : { account: from.account, balance: from.balance };
+}
 
 /** 本人有没有可拿来出价的钱（随身、可支配、有余额的交换媒介）。 @param {TradeMindEngine} engine @param {object} state @param {string} id */
 export const hasMedium = (engine, state, id) => payingAccount(engine, state, id, '') !== null;
@@ -598,10 +604,11 @@ function withLacks(engine, state, id, out, lacks, courses) {
 export function buyFromAsks(engine, state, id, at, unmet, courses, known, events, lacks = []) {
   if ((unmet.length === 0 && lacks.length === 0) || !bookOffers(engine, state).some((o) => o.status === OPEN && o.maker !== id)) return false;
   const place = whereOf(engine, state, id)?.[0] ?? null;
-  const mine = accountsOf(engine, state, id).filter((a) => a.balance > 0n && isSpendable(engine, a.purpose) && lotSpot(engine, state, a.account) === null);
+  // 拿得出手的账户读一次（同一挑户口 ledger.mjs#inHand，余额多的在前）：每张单取这种钱里付得起的头一户。
+  const mine = inHand(engine, state, id);
   const fits = openAt(engine, state, place, at).flatMap((o) => {
     if (!deliverable(engine, state, o) || o.maker === id || (o.counterparty !== null && o.counterparty !== id)) return [];
-    const pay = mine.filter((a) => a.resource === o.want.resource && a.balance >= o.want.qty).sort(richer)[0];
+    const pay = mine.find((a) => a.resource === o.want.resource && a.balance >= o.want.qty);
     if (pay === undefined) return [];
     // 每件要价 want.qty ÷ give.qty 不高于本人每件出价 bid ÷ q（取各条里每件出价最高的一条，buyTerms；出价照这张单的件数读，willingAt）。付不付得出由上面的付款账户余额管。
     const terms = buyTerms(engine, state, id, at, o, unmet, courses, known, lacks, pay);
@@ -671,7 +678,7 @@ const keep = (engine, state, o, until, events) => covers(o.expiresAtMinute, unti
   || (until !== null && attempt(engine, state, events, (tx) => { renewOffer(engine, state, { offer: o.id, by: o.maker, expiresAtMinute: until }, tx); }));
 
 /**
- * 对账本人的求购单：补不了的需要想挂的单与本人仍 open、未到期的单比，(地点, 付款账户, 收货账户, 出价, 件数) 都一样的原号续到 lapse(expires)，不一样或不再想要的撤掉，缺的挂上。
+ * 对账本人的求购单：补不了的需要想挂的单与本人仍 open、未到期的单比，(地点, 付款账户, 出价, 件数) 都一样的原号续到 lapse(expires)（收货账户不比：货到时进哪一批由唯一入账点现定），不一样或不再想要的撤掉，缺的挂上。
  * 已到期的旧单不撤（账簿下一次写入时自会标 expired）。hold 为真（本人此刻正在当面议价）时，还作数、还在这儿、还要这种货的旧单原号留着，不比出价与件数。
  * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {ReadonlyArray<Course>} unmet @param {ReadonlyArray<Course>} courses
  * @param {Record<string, Record<string, {item: string}>>} known @param {number | null} expires @param {TradeEvent[]} events @param {ReadonlyArray<Lack>} [lacks] @param {boolean} [hold]
@@ -691,7 +698,8 @@ export function reconcileBids(engine, state, id, at, unmet, courses, known, expi
   for (const o of mine) {
     const b = wanted.get(o.want.resource);
     // 正在当面议价（hold）：这张单还作数、还在这儿、还要这种货，就原号留着，不为出价或件数的微小漂移撤旧挂新（换号会让别人把它当新单重新开谈）。
-    const same = hold || (o.give.account === b?.pay.account && o.want.toAccount === carriedBulk(engine, state, id, b.resource, parseAccount(engine, b.pay.account).purpose) && o.give.qty === priceOf(b) && o.want.qty === b.q);
+    // 单上的账户串用时解析到此刻随身的那一户（offers.mjs#giveLot）：合堆换了户不算条件变了。收货户不比：货到时进哪一批由唯一入账点现定，单上记的那一串不决定去向。
+    const same = hold || (b !== undefined && giveLot(engine, state, o) === b.pay.account && o.give.qty === priceOf(b) && o.want.qty === b.q);
     if (b !== undefined && !kept.has(b.resource) && o.place === here && same && keep(engine, state, o, until, events)) { kept.add(b.resource); continue; }
     attempt(engine, state, events, (tx) => { cancelOffer(engine, state, { offer: o.id, by: id }, tx); });
   }
@@ -699,9 +707,7 @@ export function reconcileBids(engine, state, id, at, unmet, courses, known, expi
     if (kept.has(b.resource) || (expires !== null && expires <= at)) continue;
     const purpose = parseAccount(engine, b.pay.account).purpose;
     attempt(engine, state, events, (tx) => {
-      const have = carriedBulk(engine, state, id, b.resource, purpose);
-      const wantTo = have ?? openAccount(engine, state, id, { kind: b.resource }, purpose, tx);
-      postOffer(engine, state, { from: b.pay.account, qty: priceOf(b), wantTo, wantQty: b.q, expiresAtMinute: until }, tx);
+      postOffer(engine, state, { from: b.pay.account, qty: priceOf(b), wantTo: intoHand(engine, state, id, b.resource, purpose, tx), wantQty: b.q, expiresAtMinute: until }, tx);
     });
   }
 }
@@ -742,13 +748,11 @@ export function reconcileAsks(engine, state, id, at, market, courses, expires, e
     const seen = seenPrice(engine, state, id, String(market), a.resource, at);
     if (seen === null || a.balance < seen.qty || isPiece(engine, a.account) || (pantry.spare(a.resource) || goodsSpare(engine, state, id, a.resource, courses)) - committed(engine, state, id, a.resource, at, false) < seen.qty) continue;
     wanted.add(a.resource);
-    const old = mine.find((o) => o.give.account === a.account && o.place === here && o.give.qty === seen.qty && o.want.toAccount === carriedBulk(engine, state, id, seen.coin, a.purpose) && o.want.resource === seen.coin && o.want.qty === seen.price);
+    const old = mine.find((o) => giveLot(engine, state, o) === a.account && o.place === here && o.give.qty === seen.qty && o.want.resource === seen.coin && o.want.qty === seen.price);
     if (old !== undefined && keep(engine, state, old, until, events)) { mine.splice(mine.indexOf(old), 1); continue; }
     if (expires !== null && expires <= at) continue;
     attempt(engine, state, events, (tx) => {
-      const have = carriedBulk(engine, state, id, seen.coin, a.purpose);
-      const wantTo = have ?? openAccount(engine, state, id, { kind: seen.coin }, a.purpose, tx);
-      postOffer(engine, state, { from: a.account, qty: seen.qty, wantTo, wantQty: seen.price, expiresAtMinute: until }, tx);
+      postOffer(engine, state, { from: a.account, qty: seen.qty, wantTo: intoHand(engine, state, id, seen.coin, a.purpose, tx), wantQty: seen.price, expiresAtMinute: until }, tx);
     });
   }
   for (const o of mine) attempt(engine, state, events, (tx) => { cancelOffer(engine, state, { offer: o.id, by: id }, tx); });
@@ -820,9 +824,6 @@ function lastWords(engine, state, o, id) {
   return { own, theirs: before !== null && before.maker === o.maker ? before : null };
 }
 
-/** 本人收 resource 的随身账户（已有随身同用途散货户，没有即开新批次，要在事务里）。 @param {TradeMindEngine} engine @param {object} state @param {string} id @param {string} resource @param {string} purpose @param {unknown} tx */
-const intoHand = (engine, state, id, resource, purpose, tx) => carriedBulk(engine, state, id, resource, purpose) ?? openAccount(engine, state, id, { kind: resource }, purpose, tx);
-
 /**
  * 卖方答一张拿交换媒介求购本人货的单或还价 o（见文件头 ⑦）：给出货的随身批次、货肯不肯出手（spareFor）、认识这种钱（保留价不是 null）都得有，否则走开。
  * 见过价：底价 L = 保留价，开口 A = 本人还记得的最近一笔卖价折到这次的件数（不低于 L），没卖过即 A = L。没见过价：A = buyBack，L = max(耗材价, 1)（reserveOf 的 least）。
@@ -834,7 +835,7 @@ function asSeller(engine, state, id, at, o, h) {
   const coin = o.give.resource;
   const k = o.want.qty;
   if (!deliverable(engine, state, o)) return walk(o);
-  const from = balancesOf(engine, state, h.hand()).filter((x) => parseAccount(engine, x.account).resource === goods && x.balance >= k && !isPiece(engine, x.account) && lotSpot(engine, state, x.account) === null).sort(richer)[0];
+  const from = handing(engine, state, id, goods, k);
   if (from === undefined || !spareFor(engine, state, id, o, new Map([[goods, -k]]), h.courses, at)) return walk(o);
   const reserve = reserveOf(engine, state, id, at, goods, k, coin, h.courses);
   if (reserve.floor === null) return walk(o);
@@ -868,7 +869,7 @@ function asBuyer(engine, state, id, at, o, h) {
   const coin = o.want.resource;
   const g = o.give.qty;
   if (!deliverable(engine, state, o)) return walk(o);
-  const pay = accountsOf(engine, state, id).filter((a) => a.resource === coin && a.balance > 0n && isSpendable(engine, a.purpose) && lotSpot(engine, state, a.account) === null).map((a) => ({ account: a.account, balance: a.balance })).sort(richer)[0];
+  const pay = handing(engine, state, id, coin, 1n, false);
   if (pay === undefined) return walk(o);
   const terms = buyTerms(engine, state, id, at, o, h.unmet, h.courses, h.known, h.lacks, pay);
   if (terms === null) return walk(o);
@@ -894,7 +895,7 @@ function asBuyer(engine, state, id, at, o, h) {
  * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {Offer} o @param {Haggle} h @returns {Plan}
  */
 function asTrader(engine, state, id, at, o, h) {
-  const from = balancesOf(engine, state, h.hand()).filter((x) => parseAccount(engine, x.account).resource === o.want.resource && x.balance >= o.want.qty && !isPiece(engine, x.account) && lotSpot(engine, state, x.account) === null).sort(richer)[0];
+  const from = handing(engine, state, id, o.want.resource, o.want.qty);
   if (from === undefined || !deliverable(engine, state, o) || !maySell(engine, state, id, o, new Map([[o.want.resource, -o.want.qty]]), h.courses, at)) return walk(o);
   return { kind: 'accept', o, run: (tx) => { acceptOffer(engine, state, { offer: o.id, from: from.account }, tx); return null; } };
 }

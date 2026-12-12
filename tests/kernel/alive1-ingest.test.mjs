@@ -232,7 +232,10 @@ test('4. 吃不到、吃不了都整笔拒：别人的账户、没开的账户�
   const code = (r) => { assert.equal(r.ok, false); assert.equal(snap(g), s, 'state 不变'); return r.code; };
   assert.equal(code(propose(g, who, theirs, 1)), 'E-ACT-PRECONDITION');
   assert.equal(code(propose(g, who, oats.replace(who, ACCOUNT_OTHER), 1)), 'E-ACT-PRECONDITION');
-  assert.equal(code(propose(g, who, oats, 2501)), 'E-ACT-PRECONDITION');
+  // 收口二（吃喝按点名那一户连同够得着的同一份合计）：随身这批 2500 件之外，脚下落脚处自己那堆燕麦也算进来；比这个合计多 1 件才是「超过余额」。放在别处的那批够不着，不算。
+  const within = accountsOf(g.engine, g.state, who).filter((a) => a.resource === 'res_oats' && a.account !== away).reduce((n, a) => n + a.balance, 0);
+  assert.ok(within >= 2500, '前提：够得着的合计含随身这 2500 件');
+  assert.equal(code(propose(g, who, oats, within + 1)), 'E-ACT-PRECONDITION');
   assert.equal(code(propose(g, who, pot, 1)), 'E-ACT-PRECONDITION');
   assert.equal(code(propose(g, who, away, 1)), 'E-ACT-PRECONDITION');
   assert.equal(code(propose(g, who, oats, 0)), 'E-EFF-PARAM');

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { kindOfEntity } from '../../server-plugin/kernel/storage.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
-import { openAccount, isSpendable, postMaterialized, lotSpot } from '../../server-plugin/rules/economy/ledger.mjs';
+import { openAccount, isSpendable, isPiece, postMaterialized, lotSpot } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { controlledEntities, controlledByPlayer } from '../../server-plugin/rules/social/control.mjs';
 import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
@@ -134,11 +134,16 @@ test('4 合法：化身把自己名下（随身）的每一种可支配钱物各
       assert.equal(r.ok, true, JSON.stringify(r));
       return t;
     })();
-    const toBefore = accountsOf(g.engine, g.state, other).find((x) => x.account === to).balance;
+    // 收口二唯一入账点（李白 12-11 批改准）：收方这种钱物随身的合计精确多 1；散货并进收方随身的那一批，有余额的随身账户恰一户（合堆不裂户）。
+    // 逐件物一件一户（键即那一件），不在合堆之列，只核合计。
+    const carried = () => accountsOf(g.engine, g.state, other).filter((x) => x.resource === a.resource && x.purpose === a.purpose && lotSpot(g.engine, g.state, x.account) === null);
+    const sum = () => carried().reduce((n, x) => n + x.balance, 0);
+    const before = sum();
     const r = steal(g, a.account, to, 1);
     assert.equal(r.ok, true, `${a.account}：${JSON.stringify(r)}`);
     assert.equal(accountsOf(g.engine, g.state, avatar).find((x) => x.account === a.account).balance, a.balance - 1, a.account);
-    assert.equal(accountsOf(g.engine, g.state, other).find((x) => x.account === to).balance, toBefore + 1, to);
+    assert.equal(sum(), before + 1, to);
+    if (!isPiece(g.engine, a.account)) assert.equal(carried().filter((x) => x.balance > 0).length, 1, `${a.resource}：收方有余额的随身账户恰一户`);
   }
   assert.deepEqual(g.state.ledgerTotals, totals, '转让不动来源去处累计');
   assert.deepEqual(conservationCheck(g.engine, g.state), []);

@@ -368,25 +368,31 @@ test('7. 账本批次：整个账户放下在原账户上改落点（成本原�
   assert.equal(total(), base + 7);
   assert.equal(cost(), 100);
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
-  // 把剩下的 4 份整个放下：原账户上改落点，不开新账户；落点相同但不并（各自一个批次），成本仍是 58。
+  // 把剩下的 4 份整个放下（收口二不变量二，李白 12-11 批改准）：这一处已有同种的那一批，并进去——不开新账户，并成 7 份、成本 42 + 58 = 100，落点还是原来那一格；腾空的原账户不留落点。
   const nBefore = accts(g, who, RATION).length;
+  const spotBefore = lotSpot(g.engine, g.state, moved[0].account);
   r = stow(g, who, 'put', RATION, 4, accts(g, who, RATION).filter((a) => a.balance > 0 && lotSpot(g.engine, g.state, a.account) === null).findIndex((a) => a.account === acct));
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(accts(g, who, RATION).length, nBefore, '整账户放下不新开账户');
-  assert.notEqual(lotSpot(g.engine, g.state, acct), null);
-  assert.equal(lotCostBasis(g.engine, g.state, acct).value, 58);
+  assert.deepEqual(accts(g, who, RATION).filter((a) => a.balance > 0 && lotSpot(g.engine, g.state, a.account) !== null).map((a) => [a.account, a.balance]), [[moved[0].account, 7]], '同一处同种只一批');
+  assert.deepEqual(lotSpot(g.engine, g.state, moved[0].account), spotBefore, '并进原来那一堆，落点不变');
+  assert.equal(lotCostBasis(g.engine, g.state, moved[0].account).value, 100);
+  assert.equal(accts(g, who, RATION).find((a) => a.account === acct).balance, 0);
+  assert.equal(lotSpot(g.engine, g.state, acct), null);
   assert.equal(cost(), 100);
-  // 拿起 2 份（放着的一批 3 份）：新开不带落点的批次，成本 ⌊42×2÷3⌋ = 28，原批余 14。
+  // 拿起 2 份（放着的那一批 7 份）：成本按末份取差拆，拿走 ⌊100×2÷7⌋ = 28、原批余 72；拿起的并进随身那一批开局干粮（成本未知）：随身只一批、base + 2 份、成本未知（任一方未知即未知，不当零）。
   const putDown = accts(g, who, RATION).filter((a) => lotSpot(g.engine, g.state, a.account) !== null && a.balance > 0);
-  const threeIdx = putDown.findIndex((a) => a.balance === 3);
-  r = stow(g, who, 'pick', RATION, 2, threeIdx);
+  const sevenIdx2 = putDown.findIndex((a) => a.balance === 7);
+  r = stow(g, who, 'pick', RATION, 2, sevenIdx2);
   assert.equal(r.ok, true, JSON.stringify(r));
-  const carried = accts(g, who, RATION).filter((a) => lotSpot(g.engine, g.state, a.account) === null && a.balance === 2);
-  assert.equal(carried.length, 1);
-  assert.equal(lotCostBasis(g.engine, g.state, carried[0].account).value, 28);
-  assert.equal(lotCostBasis(g.engine, g.state, moved[0].account).value, 14);
+  const carried = accts(g, who, RATION).filter((a) => lotSpot(g.engine, g.state, a.account) === null && a.balance > 0);
+  assert.equal(carried.length, 1, '随身同种只一批');
+  assert.equal(carried[0].balance, base + 2);
+  assert.equal(lotCostBasis(g.engine, g.state, carried[0].account).known, false);
+  assert.equal(accts(g, who, RATION).find((a) => a.account === moved[0].account).balance, 5, '放着的那批余 5 份');
+  assert.equal(lotCostBasis(g.engine, g.state, moved[0].account).value, 72);
   assert.equal(lotSpot(g.engine, g.state, moved[0].account) !== null, true);
-  assert.equal(cost(), 100);
+  assert.equal(cost(), 72);
   assert.equal(total(), base + 7);
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
   // 落点不同的批次不合并：往有落点的批次里 post 一个不带落点的入账腿被拒；往随身批次里 post 一个落到别处的批次腿被拒（留 2 份，部分改落点）。
@@ -402,7 +408,7 @@ test('7. 账本批次：整个账户放下在原账户上改落点（成本原�
   assert.equal(mv([{ account: carriedAcct, delta: -1 }, { account: carriedAcct, delta: 1, lot: { splitFrom: key, spot: elsewhere } }]).ok, false, '一份留着随身、一份落到别处却同账户：拒');
   assert.equal(snap(g), b4);
   // 落点形状按登记的 struct:pos 核：缺字段、多字段、类型不对、非整数都拒，状态不变；同样的腿给合法落点则成功（对照）。
-  const whole = (spot) => mv([{ account: carriedAcct, delta: -2 }, { account: carriedAcct, delta: 2, lot: { splitFrom: key, spot } }]);
+  const whole = (spot) => mv([{ account: carriedAcct, delta: -carried[0].balance }, { account: carriedAcct, delta: carried[0].balance, lot: { splitFrom: key, spot } }]);
   const { coarse: _coarse, ...noCoarse } = here;
   for (const bad of [noCoarse, { ...here, extra: 1 }, { ...here, coarse: 1 }, { ...here, x: 0.5 }, 'here']) {
     const r2 = whole(bad);
