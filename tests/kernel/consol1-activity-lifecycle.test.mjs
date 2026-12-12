@@ -22,6 +22,7 @@ import { openWorld } from '../support/alive1-world.mjs';
 import { express } from '../support/express.mjs';
 import { accountsOf, postStockTake, stockTakeAvailable } from '../support/ledger-num.mjs';
 import { testTempRoot, removeTempRoot } from '../support/temp-root.mjs';
+import { startHost, menu } from '../support/wire-host.mjs';
 
 const ROOTS = [];
 after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });
@@ -263,4 +264,21 @@ test('8. 打水到一半水被别人取走一部分：到期按实有的取，�
   assert.equal(stockTakeAvailable(engine, g.state, source), 0, '取空归零');
   assert.equal(g.state.activities?.[who], undefined);
   assert.deepEqual(conservationCheck(engine, g.state), []);
+});
+
+test('9. 经真宿主路由做工：成功回包按 wire-v1 带上结算事实（实做、做坏、原定批数）', async () => {
+  const h = await startHost({ saveRoot: root('c1-wire-') });
+  try {
+    const g = h.world;
+    const pick = g.menu(null).affordances.find((x) => x.act === 'act_choose_origin');
+    assert.ok(pick.slots.lodge.some((_, i) => g.act({ act: pick.act, slots: { species: 0, origin: 0, place: 0, lodge: i } }).ok));
+    const who = g.menu(null).self.subject;
+    move(g, who, KITCHEN);
+    giveOats(g, who, PER_BATCH);
+    const reply = (await menu(h.base, { payload: 'act', act: 'act_craft', targets: { recipe: POUND }, numbers: { batches: 1 } })).json;
+    assert.equal(reply.result, 'ok', JSON.stringify(reply));
+    assert.deepEqual([reply.facts.batches, reply.facts.asked], [1, 1], '回包经线协议核过（reply-result-v1），结算事实原样带回');
+    assert.ok(reply.facts.failed === 0 || reply.facts.failed === 1);
+    assert.ok(reply.advancedMinutes > 0);
+  } finally { await h.close(); }
 });
