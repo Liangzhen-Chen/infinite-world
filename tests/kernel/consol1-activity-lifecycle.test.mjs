@@ -32,6 +32,7 @@ const open = (tag) => openWorld(root(tag));
 const KITCHEN = 'bld_lq_kitchen';
 const OATS = 'res_oats';
 const FLOUR = 'res_oat_flour';
+const WATER = 'res_water';
 const POUND = 'recipe_pound_oat_meal';
 const PER_BATCH = 2000;
 const THIRST = 'status_thirsty';
@@ -282,4 +283,37 @@ test('9. 经真宿主路由做工：成功回包按 wire-v1 带上结算事实�
     assert.ok(reply.facts.failed === 0 || reply.facts.failed === 1);
     assert.ok(reply.advancedMinutes > 0);
   } finally { await h.close(); }
+});
+
+test('10. 喝到一半水少了：到期按剩下的喝，结算事实交回实际喝下与原本要的件数；玩家一口气喝完的成功回包同样带上（PR #144 移交的少喝少吃界面回传）', async () => {
+  const { g, who } = await open('c1-sip-');
+  const { engine } = g;
+  /** 经账本给一批水（取水来源），返回账户串。 */
+  const giveWater = (qty) => {
+    let account = '';
+    ok(tx(g, (t) => {
+      account = openAccount(engine, g.state, who, { kind: WATER }, 'purpose_general', t);
+      post(engine, g.state, { legs: [{ source: 'src_take', resource: WATER, qty }, { account, delta: qty }], reason: 'verb_take' }, t);
+    }));
+    return account;
+  };
+  const lose = (account, qty) => ok(tx(g, (t) => post(engine, g.state, { legs: [{ account, delta: -qty }, { sink: 'sink_loss', resource: WATER, qty }], reason: 'verb_take' }, t)));
+  // 前提：名下别无存水（有就记入损耗去处），喝到的只能是下面给的这一批。
+  for (const a of lots(g, who, WATER)) lose(a.account, a.balance);
+  const water = giveWater(10);
+  const started = startActivity(engine, g.state, { effects: [{ op: 'ingest', actor: who, account: water, qty: 10 }] }, who);
+  ok(started);
+  assert.ok(started.minutes > 0, '前提：喝水要花时间');
+  lose(water, 4);
+  const out = settleNow(g, who);
+  ok(out);
+  assert.deepEqual(out.facts, { qty: 6, asked: 10 }, '要喝 10 件、中途少了 4 件：喝下 6 件，并说明原本要 10 件');
+  assert.equal(sumOf(g, who, WATER), 0);
+  assert.equal(g.state.activities?.[who], undefined);
+  // 玩家真实入口一口气喝完：成功回包带上同一份事实。
+  const more = giveWater(3);
+  const r = g.submitProposal({ effects: [{ op: 'ingest', actor: who, account: more, qty: 3 }] });
+  ok(r);
+  assert.deepEqual(r.facts, { qty: 3, asked: 3 });
+  assert.deepEqual(conservationCheck(engine, g.state), []);
 });

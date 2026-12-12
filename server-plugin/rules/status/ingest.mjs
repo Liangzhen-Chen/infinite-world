@@ -7,12 +7,13 @@
 // 耗时按材料份求和：每份质量 ÷ 该份物态的速率，合计向上取整到分钟（edible.mjs#intakeMinutes），如数推进时钟；一次吃喝不设时长上限。
 // 一次吃得下多少受胃里剩的地方限制（stomach.mjs，按体积算，随时间排空），超出即 E-ACT-PRECONDITION；补满后多出的按转存规则算、存不下的不记。
 // 落账前先把亏空结算到这一刻（need.mjs#settleNeeds），补的是此刻真实的亏空；结算下来人已经没了，就没有吃喝这回事。
-// 先判清醒（awake）再判能力（can），不够即 E-ACT-CAPACITY（同 take、stow）；世界状态上的拒绝是 E-ACT-PRECONDITION；参数不合是 E-EFF-PARAM。解析阶段与写入阶段各核一遍，全过才写。
+// 开工先判清醒（awake）再判能力（can），不够即 E-ACT-CAPACITY（同 take、stow）；世界状态上的拒绝是 E-ACT-PRECONDITION；参数不合是 E-EFF-PARAM。解析阶段与写入阶段各核一遍，全过才写。
+// 开工准入与到期结算由内核明说（ctx.phase，kernel/transaction.mjs#PHASE）：到期只按此刻实有的吃喝，并交回事实 {qty 实际吃喝的件数, asked 原本要的件数}，随成功回包带给玩家。
 import { KernelError } from '../../kernel/errors.mjs';
 import { dim } from '../../kernel/dimensions.mjs';
-import { kindOfEntity, readPath } from '../../kernel/storage.mjs';
+import { kindOfEntity } from '../../kernel/storage.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
-import { txEmit } from '../../kernel/transaction.mjs';
+import { PHASE, txEmit } from '../../kernel/transaction.mjs';
 import { fixedUnits8, fixedDivide8, fixedToNumber8 } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
@@ -61,14 +62,6 @@ export function ingestible(engine, state, subject, account) {
 const servable = (asked, have, settling) => (settling ? (have < 1n ? null : minQty(asked, have)) : (asked > have ? null : asked));
 
 /**
- * 这位行动者此刻是不是在到期结算：有进行中活动即是（开工时没有：startActivity 对已有活动直接拒；同 craft、take 的判法）。写入时活动记录已删，写者须在解析时问。
- * 阶段性简化（总纲 1.3.3；李白 12-12 裁定）：「是开工还是到期」眼下由各写者自己读活动记录来分（这里与 item/craft.mjs 各判一遍）；原因与前置依赖：统一活动生命周期（开工准入、到期结算由内核分开调）未建；
- * 退场里程碑：收口一（统一活动生命周期）落地时统一替换，各写者不再自己读活动记录。
- * @param {IngestEngine} engine @param {object} state @param {string} actor @returns {boolean}
- */
-const settlingNow = (engine, state, actor) => readPath(state, engine.P.activities_due(actor)) !== undefined;
-
-/**
  * 吃喝点名的这批货连同够得着的同一份：点名的那一户在前，再加同一持有人、同种、同用途的散货批次里此刻同样伸手拿得到的另一户
  * （拿不拿得到只问 place/reach.mjs#inReach，与做工取料同一处判：持有人是本人即随身的与脚下放着的；是别人即同放在这一处的）。
  * 身上剩半口、脚下还有半口，合起来就是一口；不跨持有人（不替人动家人、家户的货）。只读；吃喝的计划与居民掂量吃几件同读这一处。
@@ -95,7 +88,7 @@ function planIngest(engine, state, effect, settling = false) {
   const asked = qtyOf(effect.qty);
   if (asked === null || asked < 1n) throw new KernelError('E-EFF-PARAM', {}, 'ingest.qty must be a positive integer');
   const { holder, resource, purpose } = parseAccount(engine, account);
-  checkAble(engine, state, subject);
+  if (!settling) checkAble(engine, state, subject);
   const mine = holder === subject || withinReach(engine, state, subject, account) ? accountsOf(engine, state, holder).find((a) => a.account === account) : undefined;
   if (mine === undefined && !settling) throw refuse(`${account} is neither an open account of ${subject} nor lying within reach`, { reason: 'why_not_within_reach' });
   // 别人名下放着的货：同一物权判断（reach.mjs#mayTakeFrom，与拿起、菜单候选同一处）；吃喝也不是进邻居家顺手吃光的理由。
@@ -222,7 +215,7 @@ function planIngestStock(engine, state, effect, settling = false) {
   const subject = String(effect.actor);
   const asked = qtyOf(effect.qty);
   if (asked === null || asked < 1n) throw new KernelError('E-EFF-PARAM', {}, 'ingest.stock.qty must be a positive integer');
-  checkAble(engine, state, subject);
+  if (!settling) checkAble(engine, state, subject);
   const source = sourceHere(engine, state, subject, String(effect.place), String(effect.stock));
   const item = physicalItemOf(engine, source.product);
   if (item === null || supplyOf(engine, state, subject, item, piecesKg(engine, state, item, 1)).size === 0) throw refuse(`${subject} can get nothing from eating or drinking ${source.product}`, { reason: 'why_nothing_to_gain' });
@@ -235,8 +228,7 @@ function planIngestStock(engine, state, effect, settling = false) {
 /**
  * 真正吃下去：先结算亏空到此刻（人没了就没有这回事），再由 settleAccounts 记账，发摄入事件、占胃、补需要。两个写者同用。
  * 摄入事件记实际吃喝的件数 qty 与原请求的件数 asked（词表 verb_consume 的 payloadShape 同步登记；到期少吃少喝时 qty < asked），质量 massKg 按实际的件数算，与账本扣的数一致。
- * 阶段性简化（李白 12-12 裁定）：少吃少喝的事实眼下只进日志簿的这条事件，玩家界面的回包不带；原因与前置依赖：活动部分完成向界面回传事实的通道未建；
- * 退场里程碑：收口一（统一活动生命周期）落地该通道时，由它把这两个数带回界面。
+ * 这两个数另由写者作为结算事实交回内核，随成功回包带给玩家（kernel/transaction.mjs#settleActivity）。
  * @param {IngestEngine} engine @param {object} state @param {{subject: string, item: string, qty: number, asked: number, massKg: number, volumes: ReadonlyMap<string, bigint>, lot: string | null}} meal
  * @param {() => void} settleAccounts @param {unknown} tx
  */
@@ -253,9 +245,9 @@ function swallow(engine, state, meal, settleAccounts, tx) {
   onConsumed(engine, state, { payload }, tx);
 }
 
-/** ingest 的写者（见文件头）。 @param {IngestEngine} engine @param {object} state @param {Record<string, unknown>} effect */
-export function ingestWriter(engine, state, effect) {
-  const settling = settlingNow(engine, state, String(effect.actor));
+/** ingest 的写者（见文件头）。 @param {IngestEngine} engine @param {object} state @param {Record<string, unknown>} effect @param {{phase: string}} ctx */
+export function ingestWriter(engine, state, effect, ctx) {
+  const settling = ctx.phase === PHASE.settle;
   return {
     advanceMinutes: planIngest(engine, state, effect, settling).minutes,
     write: (/** @type {unknown} */ tx) => {
@@ -265,13 +257,14 @@ export function ingestWriter(engine, state, effect) {
       swallow(engine, state, { subject, item, qty, asked, massKg, volumes, lot: key }, () => {
         post(engine, state, { legs: [...draws.map((d) => ({ account: d.account, delta: -d.qty })), { sink: rule.sink, resource, qty }], reason: rule.reason, refs: { holder: subject } }, tx);
       }, tx);
+      return { qty, asked };
     },
   };
 }
 
-/** ingest.stock 的写者（见文件头）：取出与消耗同一笔，不经账户。 @param {IngestEngine} engine @param {object} state @param {Record<string, unknown>} effect */
-export function ingestStockWriter(engine, state, effect) {
-  const settling = settlingNow(engine, state, String(effect.actor));
+/** ingest.stock 的写者（见文件头）：取出与消耗同一笔，不经账户。 @param {IngestEngine} engine @param {object} state @param {Record<string, unknown>} effect @param {{phase: string}} ctx */
+export function ingestStockWriter(engine, state, effect, ctx) {
+  const settling = ctx.phase === PHASE.settle;
   return {
     advanceMinutes: planIngestStock(engine, state, effect, settling).minutes,
     write: (/** @type {unknown} */ tx) => {
@@ -279,6 +272,7 @@ export function ingestStockWriter(engine, state, effect) {
       swallow(engine, state, { subject, item, qty, asked, massKg, volumes, lot: null }, () => {
         postStockTake(engine, state, { unit: source.unit, stockResource: source.stockResource, product: source.product, qty, holder: subject, reason: stockTakeRule(engine).reason, useUp: ingestRule(engine).sink }, tx);
       }, tx);
+      return { qty, asked };
     },
   };
 }
