@@ -388,11 +388,11 @@ test('12. 开局公库：同一入口在第 0 日再入一次账，钱并进公�
   // 开局公库的数只读组织行的维度（资源 → 枚数），非零的才入账。
   const funded = orgs.flatMap((org) => Object.entries(Object(dim(engine, g.state, ORG_KIND, org, fundsDimension).value)).filter(([, n]) => n !== 0).map(([resource, n]) => ({ org, resource, n: Number(n) })));
   assert.ok(funded.length > 0, '前提：有组织开局带公库');
-  const treasury = (f) => accountsOf(engine, g.state, f.org).filter((a) => a.purpose === general && a.resource === f.resource && a.balance > 0).map((a) => [a.account, a.balance]);
+  const treasury = (f) => accountsOf(engine, g.state, f.org).filter((a) => a.purpose === general && a.resource === f.resource && a.balance > 0).map((a) => ({ account: a.account, balance: a.balance }));
   const before = funded.map(treasury);
   assert.deepEqual(before.map((lot) => lot.length), funded.map(() => 1), '前提：开局公库每种钱一批');
   tx(g, (t) => endowOrgs(engine, g.state, t));
-  assert.deepEqual(funded.map(treasury), funded.map((f, i) => [[before[i][0][0], before[i][0][1] + f.n]]), '再入的钱并进原来那一批');
+  assert.deepEqual(funded.map(treasury), funded.map((f, i) => [{ account: before[i][0].account, balance: before[i][0].balance + f.n }]), '再入的钱并进原来那一批');
   assert.deepEqual(splitLots(engine, g.state, orgs), []);
   assert.deepEqual(conservationCheck(engine, g.state), []);
 });
