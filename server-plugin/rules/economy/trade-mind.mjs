@@ -604,9 +604,11 @@ function withLacks(engine, state, id, out, lacks, courses) {
 export function buyFromAsks(engine, state, id, at, unmet, courses, known, events, lacks = []) {
   if ((unmet.length === 0 && lacks.length === 0) || !bookOffers(engine, state).some((o) => o.status === OPEN && o.maker !== id)) return false;
   const place = whereOf(engine, state, id)?.[0] ?? null;
+  // 拿得出手的账户读一次（同一挑户口 ledger.mjs#inHand，余额多的在前）：每张单取这种钱里付得起的头一户。
+  const mine = inHand(engine, state, id);
   const fits = openAt(engine, state, place, at).flatMap((o) => {
     if (!deliverable(engine, state, o) || o.maker === id || (o.counterparty !== null && o.counterparty !== id)) return [];
-    const pay = handing(engine, state, id, o.want.resource, o.want.qty, false);
+    const pay = mine.find((a) => a.resource === o.want.resource && a.balance >= o.want.qty);
     if (pay === undefined) return [];
     // 每件要价 want.qty ÷ give.qty 不高于本人每件出价 bid ÷ q（取各条里每件出价最高的一条，buyTerms；出价照这张单的件数读，willingAt）。付不付得出由上面的付款账户余额管。
     const terms = buyTerms(engine, state, id, at, o, unmet, courses, known, lacks, pay);
