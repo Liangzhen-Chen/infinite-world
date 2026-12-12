@@ -16,7 +16,7 @@ import { awake, can } from '../../server-plugin/rules/body/action-capacity.mjs';
 import { bodyView } from '../../server-plugin/rules/body/body.mjs';
 import { addStatus } from '../../server-plugin/rules/status/status.mjs';
 import { loadOf } from '../../server-plugin/rules/body/load.mjs';
-import { localTrip } from '../../server-plugin/rules/travel/trip.mjs';
+import { localWalk } from '../../server-plugin/rules/travel/trip.mjs';
 import { landSeedKey } from '../../server-plugin/rules/travel/position.mjs';
 import { landCell, placeChainOf } from '../../server-plugin/rules/place/zone.mjs';
 import { express } from '../support/express.mjs';
@@ -52,13 +52,15 @@ const act = (g, minutes, point = WELL) => g.act({ act: 'act_take_stock', slots: 
 const prop = (who, minutes) => ({ effects: [{ op: 'take', actor: who, place: WELL, stock: STOCK, method: 'hmethod_draw_liquid', effortMinutes: minutes }] });
 const pieces = (g, who) => accountsOf(g.engine, g.state, who).filter((a) => a.resource === PRODUCT).reduce((s, a) => s + a.balance, 0);
 const stockOf = (g, unit) => Object.values(g.state.accounts[unit].purpose_stock_reserve.res_mat_water).reduce((a, b) => a + Number(b), 0);
-/** 手算往返分钟：⌈2d ÷ 82.02⌉，d 是起点到最近一格的直线距离（米，cellM 1）。 */
-function tripMinutes(pos, cells) {
+/** 手算单程步行分钟：⌈d ÷ 82.02⌉，d 是起点到最近一格的直线距离（米，cellM 1）。 */
+function walkMinutesTo(pos, cells) {
   const d = Math.min(...cells.map((c) => Math.hypot(c.x - pos.x, c.y - pos.y)));
-  const t = (2 * d) / 82.02;
+  const t = d / 82.02;
   assert.ok(Math.abs(t - Math.round(t)) > 1e-6, '手算值离整数太近');
   return Math.ceil(t);
 }
+/** 用真实的步行原语走到井边（取用必须到场，李白 12-11 收口三裁定 a）；返回走了几分钟。 */
+const walkToWell = (g, who) => { const r = g.submitProposal({ effects: [{ op: 'walk', actor: who, place: WELL }] }); assert.equal(r.ok, true, JSON.stringify(r)); return r.advancedMinutes; };
 const posOf = (g, who) => dim(g.engine, g.state, 'person', who, 'pos').value;
 /** 来历候选（place 槽之外的 origin 槽）对应的出身条目。 */
 const originOf = (g, cand) => Object(Object(g.engine.vocab).families.origin.entries)[dim(g.engine, g.state, 'person', cand, 'origin').value];
@@ -105,7 +107,7 @@ test('1. 起始物放置：全部来历，每件逐件物恰一条边：能穿�
   assert.ok(withBag > 0 && noBag > 0, `前提：有背包 ${withBag} 与没背包 ${noBag} 两类来历都要有`);
 });
 
-test('2. 负重：没背包的来历，carriedKg = 名下各账户余额 × 物品行质量之和（锅罐只计一次）；取 24 件水后增加 24 × 一件水的质量', async () => {
+test('2. 负重：没背包的来历，carriedKg = 名下各账户余额 × 物品行质量之和（锅罐只计一次）；走到井边取 24 件水后增加 24 × 一件水的质量', async () => {
   const g0 = await init(express.Router(), { saveRoot: root('acc-l0-') });
   const cands = g0.menu(null).affordances.find((a) => a.act === 'act_choose_origin').slots.origin;
   const idx = cands.findIndex((c) => instancedList(g0, originOf(g0, c)).every((item) => !isWornBag(rowsOf(g0, 'item')[item].classes)));
@@ -122,52 +124,61 @@ test('2. 负重：没背包的来历，carriedKg = 名下各账户余额 × 物�
   assert.ok(Math.abs(carried() - (sum(['item_cooking_pot', 'item_clay_pot']) + massOf('item_cooking_pot') + 2 * massOf('item_clay_pot'))) < 1e-6, '锅 1 件、罐 2 件各计一次');
   assert.ok(placed[0].balance * massOf('item_oats') > 1 && Math.abs(carried() - (sum() + placed[0].balance * massOf('item_oats'))) > 1, '放在住处的燕麦不计入随身重量');
   const before = carried();
+  walkToWell(g, who);
+  assert.equal(Math.abs(carried() - before) < 1e-9, true, '走路不改随身重量');
   assert.equal(act(g, 1).ok, true);
   assert.equal(pieces(g, who), 6000);
   assert.ok(Math.abs(carried() - before - 6000 * massOf('item_water')) < 1e-6, '多出来的正是 24 件水');
 });
 
-/** 菜单总时间上限的一组检查：cap 是 acls_work 上限；trip 手算往返（24 件水，回程比值 < 0.5）。每一步都在新开的一局里做，被拒时状态与时钟不变。 */
+/** 菜单时间上限的一组检查：cap 是 acls_work 上限；人先走到井边（手算单程步行），取用时间 = 投入。每一步都在新开的一局里做，被拒时状态与时钟不变。返回走到井边的分钟。 */
 async function capChecks(mk, cap) {
   const fresh = async (tag) => mk(tag);
   const probe = await fresh('acc-cap0-');
   assert.deepEqual({ ...takeMenu(probe.g).numbers.minutes }, { min: 1, max: cap, unit: 'minute' }, '菜单分钟上限读 acls_work');
-  const trip = tripMinutes(posOf(probe.g, probe.who), probe.g.engine.bake.footprints.cellsOf(WELL));
-  assert.ok(trip >= 1 && trip < cap, `前提：往返 ${trip} 分钟`);
-  const refused = async (tag, minutes, code) => {
-    const { g } = await fresh(tag);
-    const before = snap(g);
-    const r = act(g, minutes);
-    assert.deepEqual([r.ok, r.code], [false, code], `minutes ${minutes}`);
-    assert.equal(snap(g), before, `minutes ${minutes} 被拒不改状态与时钟`);
+  const walk = walkMinutesTo(posOf(probe.g, probe.who), probe.g.engine.bake.footprints.cellsOf(WELL));
+  assert.ok(walk >= 1 && walk < cap, `前提：走到井边 ${walk} 分钟`);
+  const atWell = async (tag) => {
+    const x = await fresh(tag);
+    assert.equal(walkToWell(x.g, x.who), walk, '走到井边 = 手算单程');
+    return x;
   };
-  await refused('acc-cap1-', cap, 'E-ACT-PRECONDITION'); // 数值槽放行，但加往返超过总上限
-  await refused('acc-cap2-', cap + 1, 'E-ACT-SLOT'); // 数值槽自己就拒
-  const { g, who } = await fresh('acc-cap3-');
+  const refused = async (tag, attempt, code) => {
+    const { g, who } = await atWell(tag);
+    const before = snap(g);
+    const r = attempt(g, who);
+    assert.deepEqual([r.ok, r.code], [false, code], tag);
+    assert.equal(snap(g), before, `${tag} 被拒不改状态与时钟`);
+  };
+  // 写者自己的上限（菜单经效果族给的 maxMinutes = cap）：投入比它多一分钟即拒，带世界内原因（不靠数值槽挡）。
+  await refused('acc-cap1-', (g, who) => g.submitProposal({ effects: [{ ...prop(who, cap + 1).effects[0], maxMinutes: cap }] }), 'E-ACT-PRECONDITION');
+  await refused('acc-cap2-', (g) => act(g, cap + 1), 'E-ACT-SLOT'); // 数值槽自己就拒
+  const { g, who } = await atWell('acc-cap3-');
   const t0 = clockMinute(g.engine, g.state);
-  const r = act(g, cap - trip);
+  const r = act(g, cap);
   assert.equal(r.ok, true, JSON.stringify(r));
-  assert.equal(r.advancedMinutes, cap, '投入 + 往返恰好等于上限');
+  assert.equal(r.advancedMinutes, cap, '投入恰好等于上限即成功，时间 = 投入');
   assert.equal(clockMinute(g.engine, g.state) - t0, cap);
   assert.equal(pieces(g, who), 6000);
-  return trip;
+  return walk;
 }
 
-test('3. 菜单总时间上限来自动作类 acls_work（480）：480 被拒（加往返超限）、480 − 往返恰好成功、481 被槽拒；直接提案同样 480 分钟可成功（上限 1440）；改表值上限跟着变', async () => {
+test('3. 菜单时间上限来自动作类 acls_work（480）：人在井边，480 恰好成功、481 被槽拒、写者按上限 480 拒 481；直接提案同样 480 分钟可成功（上限 1440）；改表值上限跟着变', async () => {
   const cap = (await init(express.Router(), { saveRoot: root('acc-cap-') })).engine.docData;
   assert.equal(Object(ruleValue(cap, 'act', 'advanceMaxMinutes')).acls_work, 480);
-  const trip = await capChecks((tag) => boot(tag), 480);
-  // 直接提案不带 maxMinutes：上限取各类别最大值 1440，480 分钟 + 往返成功。
+  const walk = await capChecks((tag) => boot(tag), 480);
+  // 直接提案不带 maxMinutes：上限取各类别最大值 1440，人在井边 480 分钟成功，时间 = 投入。
   const { g, who } = await boot('acc-direct-');
+  assert.equal(walkToWell(g, who), walk);
   const r = g.submitProposal(prop(who, 480));
   assert.equal(r.ok, true, JSON.stringify(r));
-  assert.equal(r.advancedMinutes, 480 + trip);
+  assert.equal(r.advancedMinutes, 480);
   // 把 acls_work 改成 300：槽上限、总时间上限都跟着变（core.json 的槽上限读同一个表值）。
   const mk = (tag) => { const g2 = bootRaw((raw) => { raw.tableDocs.act.rows.find((x) => x.key === 'advanceMaxMinutes').value.acls_work = 300; }, root(tag)); return { g: g2, who: spawn(g2) }; };
-  assert.equal(await capChecks(mk, 300), trip, '同一落脚处往返不变');
+  assert.equal(await capChecks(mk, 300), walk, '同一落脚处走到井边的分钟不变');
 });
 
-test('4. 断水：用唯一入口 postStockTake 把白石那口井的含水层按容量取空，之后菜单打水 E-ACT-PRECONDITION、状态与时钟不变；守恒仍成立，其他水源余额不动', async () => {
+test('4. 断水：用唯一入口 postStockTake 把白石那口井的含水层按容量取空，之后走到井边菜单打水 E-ACT-PRECONDITION（井枯了）、状态与时钟不变；守恒仍成立，其他水源余额不动', async () => {
   const { g, who } = await boot('acc-dry-');
   const unit = dim(g.engine, g.state, 'place', WELL, 'accessStock').value;
   const others = Object.keys(g.state.accounts).filter((u) => u !== unit && g.state.accounts[u].purpose_stock_reserve?.res_mat_water !== undefined);
@@ -181,9 +192,10 @@ test('4. 断水：用唯一入口 postStockTake 把白石那口井的含水层�
   const r = runTransaction(g.engine, g.state, (tx) => postStockTake(g.engine, g.state, { unit, stockResource: 'res_mat_water', product: PRODUCT, qty: total, holder: takerNpc, reason: stockTakeRule(g.engine).reason }, tx));
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(stockOf(g, unit), 0);
+  walkToWell(g, who);
   const before = snap(g);
   const res = act(g, 1);
-  assert.deepEqual([res.ok, res.code], [false, 'E-ACT-PRECONDITION']);
+  assert.deepEqual([res.ok, res.code, res.facts?.reason], [false, 'E-ACT-PRECONDITION', 'why_source_dry']);
   assert.equal(snap(g), before);
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
   for (const u of others) assert.equal(stockOf(g, u), was[u], `${u} 余额不变`);
@@ -195,6 +207,9 @@ test('5. 清醒检查：意识 0（低于清醒线 0.5）、睡着（can 仍可�
   const base = await boot('acc-awake0-');
   assert.deepEqual({ ...awake(base.g.engine, base.g.state, base.who) }, ok);
   const refused = (g) => {
+    // 取用必须到场：这几种人不清醒、走不了路，前提里用只写位置的 move 原语把人放到井边，再核打水被清醒检查拦下（不是被「不在场」拦下）。
+    const placed = g.submitProposal({ effects: [{ op: 'move', subject: personOf(g), to: WELL }] });
+    assert.equal(placed.ok, true, JSON.stringify(placed));
     const before = snap(g);
     const r = act(g, 1);
     assert.deepEqual([r.ok, r.code], [false, 'E-ACT-CAPACITY']);
@@ -233,19 +248,19 @@ test('6. 词表槽不借同名数据表的维度：method 槽指向与数据表 
   assert.deepEqual([...takeMenu(g).slots.method], ['pl_a', 'pl_b'], '候选是词表条目，不是数据表的行');
 });
 
-test('7. 固定取用点往返稳定：河湾码头没有建筑足迹，代表格只由世界种子与地点决定；化身没动、时刻不同，往返分钟相同，且等于 landCell(种子键时刻 0) 手算值', async () => {
+test('7. 固定取用点步行稳定：河湾码头没有建筑足迹，代表格只由世界种子与地点决定；化身没动、时刻不同，走过去的分钟相同，且等于 landCell(种子键时刻 0) 手算值', async () => {
   const { g, who } = await boot('acc-dock-', 5);
   const e = g.engine;
   const pos = posOf(g, who);
   assert.equal(e.bake.footprints.cellsOf('loc_hw_dock').length, 0, '前提：码头没有建筑足迹');
   assert.equal(placeChainOf(e, g.state, pos).includes('loc_hw_dock'), false, '前提：化身不在码头里');
   const cell = landCell(e, g.state, { place: 'loc_hw_dock', kind: e.bake.placeTree.kind, seedKey: landSeedKey(e, g.state, 'loc_hw_dock', 0), coarse: true });
-  const want = tripMinutes(pos, [cell]);
+  const want = walkMinutesTo(pos, [cell]);
   const trips = [];
   for (const wait of [0, 37, 1400]) {
     if (wait > 0) assert.equal(g.act({ act: 'act_wait', numbers: { minutes: wait } }).ok, true);
     assert.deepEqual(posOf(g, who), pos, '等待不改位置');
-    trips.push(localTrip(e, g.state, { subject: who, place: 'loc_hw_dock', returnExtraKg: 6 }));
+    trips.push(localWalk(e, g.state, { subject: who, place: 'loc_hw_dock' }));
   }
   assert.deepEqual(trips, [want, want, want]);
 });

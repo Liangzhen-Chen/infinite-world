@@ -1,4 +1,7 @@
 {
+ "person": {
+  "label": "人"
+ },
  "uitok_blk_quick": {
   "label": "快捷"
  },
@@ -497,6 +500,48 @@
  },
  "fac_well": {
   "label": "水井"
+ },
+ "fac_clinic": {
+  "label": "医馆"
+ },
+ "fac_common_kitchen": {
+  "label": "公共厨房"
+ },
+ "fac_forge": {
+  "label": "铁匠铺"
+ },
+ "fac_granary": {
+  "label": "粮仓"
+ },
+ "fac_house": {
+  "label": "住宅"
+ },
+ "fac_inn": {
+  "label": "客栈"
+ },
+ "fac_mill": {
+  "label": "磨坊"
+ },
+ "fac_office": {
+  "label": "公署"
+ },
+ "fac_open_ground": {
+  "label": "空场"
+ },
+ "fac_pottery": {
+  "label": "陶坊"
+ },
+ "fac_school": {
+  "label": "学堂"
+ },
+ "fac_shrine": {
+  "label": "祠庙"
+ },
+ "fac_trading_post": {
+  "label": "集市"
+ },
+ "fac_workshop": {
+  "label": "作坊"
  },
  "bld_well_bs": {
   "label": "白石镇水井"
@@ -5646,6 +5691,9 @@
  "uitok_blk_save": {
   "label": "存档"
  },
+ "uitok_blk_scene": {
+  "label": "眼前"
+ },
  "uitok_blk_self": {
   "label": "身上"
  },
@@ -5705,6 +5753,15 @@
  },
  "uitok_fld_gaps": {
   "label": "尚不知道"
+ },
+ "uitok_fld_people": {
+  "label": "人"
+ },
+ "uitok_fld_ground": {
+  "label": "地上的东西"
+ },
+ "uitok_fld_sources": {
+  "label": "可取用"
  },
  "uitok_fld_holdings": {
   "label": "持有"
@@ -5900,6 +5957,24 @@
  },
  "uitok_fld_expires_in": {
   "label": "剩余分钟"
+ },
+ "uitok_fld_maker_away": {
+  "label": "摊主不在"
+ },
+ "uitok_fld_recalled_sources": {
+  "label": "记得的别处取用点"
+ },
+ "uitok_fld_seen_ago": {
+  "label": "多少分钟前看见的"
+ },
+ "uitok_fld_facility": {
+  "label": "这里是"
+ },
+ "uitok_fld_market_opens_in": {
+  "label": "离下次开集"
+ },
+ "uitok_fld_market_closes_in": {
+  "label": "离散集"
  },
  "bneed_reserve": {
   "label": "身体储备"

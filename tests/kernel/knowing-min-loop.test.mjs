@@ -307,18 +307,19 @@ test('家户视图缓存不过时：家里放着的东西变了，在家的人�
   const house = String(householdOf(g.engine, g.state, worker).house);
   const salt = () => Number(householdView(g.engine, g.state, worker, now(g)).goods?.res_salt ?? 0);
   const had = salt();
-  tx(g, (t) => {
+  // 家户多出来的盐放在家里（家户的货都带落点；眼前看得见的才算数，收口三）：落点取在家的这位成员脚下的那一格。
+  const atHome = dim(g.engine, g.state, 'person', kin, 'pos').value;
+  const stockHome = (/** @type {number} */ qty, /** @type {unknown} */ t) => {
     const account = openAccount(g.engine, g.state, house, { kind: 'res_salt' }, 'purpose_general', t);
-    post(g.engine, g.state, { legs: [{ source: 'src_genesis', resource: 'res_salt', qty: 7 }, { account, delta: 7 }], reason: 'verb_grant' }, t);
-  });
+    post(g.engine, g.state, { legs: [{ source: 'src_genesis', resource: 'res_salt', qty }, { account, delta: qty }], reason: 'verb_grant' }, t);
+    post(g.engine, g.state, { legs: [{ account, delta: -qty }, { account, delta: qty, lot: { splitFrom: account.slice(account.lastIndexOf('/') + 1), spot: atHome } }], reason: 'verb_stow' }, t);
+  };
+  tx(g, (t) => stockHome(7, t));
   assert.equal(salt(), had + 7, '在家：家里多了 7 件盐，视图立刻看见（缓存随家户账户作废）');
   // 离家前碰面记下家里，出门后家里又变了：离家的人不知道。
   tx(g, (t) => meetAtHome(g.engine, g.state, worker, now(g), true, t));
   assert.equal(g.submitProposal({ effects: [{ op: 'move', subject: worker, to: FIELD }] }).ok, true);
-  tx(g, (t) => {
-    const account = openAccount(g.engine, g.state, house, { kind: 'res_salt' }, 'purpose_general', t);
-    post(g.engine, g.state, { legs: [{ source: 'src_genesis', resource: 'res_salt', qty: 5 }, { account, delta: 5 }], reason: 'verb_grant' }, t);
-  });
+  tx(g, (t) => stockHome(5, t));
   assert.equal(salt(), had + 7, '不在家：仍是离家前看见的（G-08）');
 });
 
@@ -357,9 +358,12 @@ test('空市集：原来就记着“没人挂单”的地方，再到场不刷�
   const t0 = now(g);
   assert.equal((g.state.tradeOffers?.offers ?? []).some((o) => o.status === 'open' && o.place === spot), false, '前提：这处此刻没人挂单');
   tx(g, (t) => witness(g.engine, g.state, s, spot, ASPECT.market, quiet, t0, VIA.saw, false, t));
-  const record = g.state.knowing[s][spot];
+  // 货的知情也挂在这一处（goods.<持有人> 面，李白 12-11 收口三裁定 b）：到场重温自家存货会换掉这条地点记录的外壳，所以逐面核——除自家存货那一面外，各面（含 market）都仍是原来那一份。
+  const record = { ...g.state.knowing[s][spot] };
+  const kept = Object.keys(record).filter((aspect) => !aspect.startsWith(`${ASPECT.goods}.`));
+  assert.ok(kept.includes(ASPECT.market), '前提：这处记着 market 面');
   tx(g, (t) => observe(g.engine, g.state, s, t0 + 30, true, t));
-  assert.equal(g.state.knowing[s][spot], record, '原来就记着没人挂单：到场不刷新 at、不叠 n');
+  for (const aspect of kept) assert.equal(g.state.knowing[s][spot][aspect], record[aspect], `原来就记着没人挂单：到场不刷新 at、不叠 n（${aspect} 面仍是同一份）`);
   // stale 以为这处有人求购（旧消息），stranger 从没听说这处有买卖。
   tx(g, (t) => witness(g.engine, g.state, stale, spot, ASPECT.market, { bids: { res_oats: '1' }, asks: {} }, t0 - 10, VIA.saw, false, t));
   tx(g, (t) => {

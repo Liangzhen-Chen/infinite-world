@@ -70,11 +70,17 @@ test('PLAY-1：环境读数、拒绝原因、填写保留、无名持有计数�
   let v = await view();
   assert.equal((await submit(v.menu[0].act)).result, 'ok');
 
+  // 取用必须到场（李白 12-11 收口三裁定 a）：先在页面上走到井边（移动卡的目的地下拉选水井）。
+  v = await view();
+  const walk = v.menu.find((/** @type {any} */ a) => a.act === 'act_walk');
+  await formOf(walk.act).locator('select[data-code="place"]').selectOption(String(walk.slots.place.indexOf('bld_well_bs')));
+  assert.equal((await submit(walk.act)).result, 'ok');
   // 取用类动作：view 里槽位最多的那张卡；投入一小时应能取到。
   v = await view();
   const draw = [...v.menu].sort((a, b) => Object.keys(b.slots).length - Object.keys(a.slots).length)[0];
   const numName = Object.keys(draw.numbers)[0];
-  // 取用对象与取用法现在还有土、柴（李白 12-06 批 G）：这条要的是打水，下拉里选水与提水。
+  // 取用对象与取用法现在还有土、柴（李白 12-06 批 G）：这条要的是打水，下拉里选水井、水与提水（取用点除了跟前的井还有脚下的镇地面，页面保留着先前的选择）。
+  await formOf(draw.act).locator('select[data-code="point"]').selectOption(String(draw.slots.point.indexOf('bld_well_bs')));
   await formOf(draw.act).locator('select[data-code="stock"]').selectOption(String(draw.slots.stock.indexOf('mat_water')));
   await formOf(draw.act).locator('select[data-code="method"]').selectOption(String(draw.slots.method.indexOf('hmethod_draw_liquid')));
   await formOf(draw.act).locator('input').fill('60');

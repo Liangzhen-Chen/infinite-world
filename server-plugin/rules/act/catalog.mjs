@@ -18,15 +18,14 @@ import { governorOf, isSettlementOrg, ORG_KIND } from '../polity/govern.mjs';
 import { adjacentByRoad } from '../travel/routes.mjs';
 import { postOf } from '../economy/surplus.mjs';
 import { controlledByPlayer, controlledEntities } from '../social/control.mjs';
-import { placeChainOf, inPlace } from '../place/zone.mjs';
-import { withinSettlement } from '../travel/trip.mjs';
+import { placeChainOf } from '../place/zone.mjs';
 import { nowOf } from '../time_env/env.mjs';
 import { LEDGER, accountsOf, balance, isSpendable, parseAccount, physicalItemOf, liquidStockOf, lotSpot, takeableMaterials, FAM as LEDGER_FAM } from '../economy/ledger.mjs';
 import { accessible, drawablePoint, drawnAt } from '../place/resource-field.mjs';
 import { ingestFor, ingestStockFor } from '../status/ingest.mjs';
 import { othersWithinReach, mayTakeFrom } from '../place/reach.mjs';
-import { OFFER_RECORD, offersSeen, offerOrNull, offerHere, offersInView, payingAccount } from '../economy/offers.mjs';
-import { knownPlaces } from '../social/observer.mjs';
+import { OFFER_RECORD, offerOrNull, offerHere, offersInView, payingAccount } from '../economy/offers.mjs';
+import { hereDrawn, holdingsKnown, knownPlaces, offersKnown, sceneView, sourcesRecalled } from '../social/observer.mjs';
 import { walkMinutes } from '../travel/walk.mjs';
 import { ingestible } from '../status/ingest.mjs';
 import { craftHint, stationHere } from '../item/craft.mjs';
@@ -65,7 +64,7 @@ const SUGGESTERS = Object.freeze({ serving: true });
 const RECORD_KIND = 'recordKind';
 /** 记录来源：记录种类 → (engine, state, 行动者) → 此刻对行动者摆着的记录 id（次序即候选次序）。加一种只添一项。 */
 const RECORD_SOURCES = Object.freeze({
-  [OFFER_RECORD]: (/** @type {Parameters<typeof offersSeen>[0]} */ engine, /** @type {object} */ state, /** @type {string | null} */ actor) => offersSeen(engine, state, actor).map((o) => o.id),
+  [OFFER_RECORD]: (/** @type {Parameters<typeof offersKnown>[0]} */ engine, /** @type {object} */ state, /** @type {string | null} */ actor) => offersKnown(engine, state, actor, clockMinute(engine, state)).map((x) => x.offer.id),
 });
 /** 槽位是不是候选来自数据表、词表族或自己账户的 code 槽（三种指向都有候选，同一套筛选与下标）。 */
 const hasCandidates = (slot) => Object.hasOwn(slot, 'table') || Object.hasOwn(slot, VOCAB) || Object.hasOwn(slot, OWN_ACCOUNT) || Object.hasOwn(slot, RECORD_KIND);
@@ -376,10 +375,10 @@ export function nsReadsFor(engine, state, at) {
     Object.defineProperty(reads, NS.lodgeable, { enumerable: true, get: () => lodgeable(engine, state, String(at.candidate)) });
     // 候选材料可否作取用水源（ALIVE-1 PR-A）：被登记成取用水源资源的材料（rules/economy/ledger.mjs#takeableMaterials，从资源条目的 material 字段与去处推出，不认材料代号）。
     Object.defineProperty(reads, NS.takeable, { enumerable: true, get: () => typeof at.actor === 'string' && takeableMaterials(engine).includes(String(at.candidate)) && accessible(engine, state, sightOf(engine, state, at.actor)).stocks.has(String(at.candidate)) });
-    // 候选地点能不能作取用点：是取用点（resource-field.mjs#drawablePoint：带取用设施的，或人就站在其中的存量单元里有散装固体），且人此刻够得着——
-    // 菜单判据与写者 planTake 同口径：带设施的点人在那儿或同一聚落（localTrip 自会算往返）才列，别的聚落的井走不了一趟打水，不列；没有行动者即假。
-    Object.defineProperty(reads, NS.drawable, { enumerable: true, get: () => typeof at.actor === 'string' && placeTreeHas(engine, String(at.candidate)) && sightOf(engine, state, at.actor).includes(String(at.candidate)) && drawablePoint(engine, state, at.actor, String(at.candidate)) && reachableNow(engine, state, at.actor, String(at.candidate)) });
-    // 候选地点是不是行动者此刻所在的地点或其祖先（人就在那里）：就地吃喝取用点的存量（ingest.stock 要人在取用点上，不替人走路）；没有行动者即假。
+    // 候选地点能不能作取用点（resource-field.mjs#drawablePoint，与写者 planTake 同一处判在场）：人此刻就在那儿的取用设施，或人就站在其中、有散装固体可取的存量单元。
+    // 取用必须到场（李白 12-11 收口三裁定 a）：不在跟前的井不列，要打水先走过去；没有行动者即假。
+    Object.defineProperty(reads, NS.drawable, { enumerable: true, get: () => typeof at.actor === 'string' && placeTreeHas(engine, String(at.candidate)) && sightOf(engine, state, at.actor).includes(String(at.candidate)) && drawablePoint(engine, state, at.actor, String(at.candidate)) });
+    // 候选地点是不是行动者此刻的此处取用点（人就在那个取用点上，standsIn）：就地吃喝取用点的存量（ingest.stock 要人在取用点上，不替人走路）；没有行动者即假。
     Object.defineProperty(reads, NS.here, { enumerable: true, get: () => typeof at.actor === 'string' && placeTreeHas(engine, String(at.candidate)) && standsIn(engine, state, at.actor, String(at.candidate)) });
     // 候选取用方法做得了某个取用点接着的存量（harvest-methods 行的 stockKinds）。
     Object.defineProperty(reads, NS.methodUsable, { enumerable: true, get: () => {
@@ -499,17 +498,13 @@ function lodgeable(engine, state, id) {
   return needsGrant(engine, state, id) !== true;
 }
 
-/** 行动者此刻站的地点或其祖先是不是 place（读不到位置为假）。  @param {string} actor @param {string} place @returns {boolean} */
+/**
+ * 行动者此刻是不是就在 place 这个取用点上（place.here 读数；读不到位置为假）：place 是他的此处取用点之一（social/observer.mjs#hereDrawn →
+ * place/resource-field.mjs#drawPointsAt 唯一判法，与就地吃喝写者的 sourceHere、取用写者的在场核对、眼前的取用点余量同一处判）。
+ * @param {string} actor @param {string} place @returns {boolean}
+ */
 function standsIn(engine, state, actor, place) {
-  const pos = dimOrNull(engine, state, kindOfEntity(engine, state, actor), actor, POS_DIM)?.value;
-  return pos !== undefined && inPlace(engine, state, pos, place);
-}
-
-/** 行动者此刻够不够得着 place：人就在那儿，或与它同一聚落（trip.mjs#withinSettlement，往返取用的判据）；读不到位置为假。  @param {string} actor @param {string} place @returns {boolean} */
-function reachableNow(engine, state, actor, place) {
-  if (standsIn(engine, state, actor, place)) return true;
-  const pos = dimOrNull(engine, state, kindOfEntity(engine, state, actor), actor, POS_DIM)?.value;
-  return pos !== undefined && zoneAt(engine, state, pos) !== null && withinSettlement(engine, state, actor, place);
+  return hereDrawn(engine, state, actor).includes(place);
 }
 
 /**
@@ -846,7 +841,10 @@ export function menuOf(engine, state, subjectId) {
   const visible = subject === null ? [...openPlacesOf(engine, state)] : [...new Set([subject, ...sightOf(engine, state, subject)])];
   // 此刻（S2-T1 草案 §5）：第几天、日内分钟、历法、季节、节气、天气，纯派生；没有化身只给系统时间。
   // 要约（PLAY1 买卖入口）：此地对我摆着的与我自己挂的（economy/offers.mjs#offersInView），没有化身为 null。
-  return Object.freeze({ affordances: affordances(engine, state, subject), visible: Object.freeze(visible), here, now: nowOf(engine, state, subject), self: selfOf(engine, state, subject), offers: offersInView(engine, state, subject), measures: measuresOf(engine) });
+  // 眼前（scene）与记得的别处（recalled）：都出自此处投影与知情库（social/observer.mjs#sceneView、sourcesRecalled；总纲 G-08：眼前的现看，别处只给上次亲见的），没有化身为 null。
+  const at = clockMinute(engine, state);
+  const recalled = subject === null ? null : Object.freeze({ sources: sourcesRecalled(engine, state, subject, at) });
+  return Object.freeze({ affordances: affordances(engine, state, subject), visible: Object.freeze(visible), here, now: nowOf(engine, state, subject), self: selfOf(engine, state, subject), offers: offersInView(engine, state, subject), scene: subject === null ? null : sceneView(engine, state, subject, at), recalled, measures: measuresOf(engine) });
 }
 
 /**
@@ -882,18 +880,19 @@ const MEASURE_MEMO = 'rules/act/catalog.mjs#measures';
 /**
  * 身上（S1-4 主会话 Q2 甲；S2-K1a 加 skills）：化身名下的账户（ledger.mjs#accountsOf，去掉账户串与批次键）与持有边（holdings.mjs#holdingsOf 全列，不按种类筛），只给代号、id 与数。
  * 没有化身为 null。template 是被持物品建档时记的模板行 id（kernel/dimensions.mjs#templateOf），供界面查物品名；不是物品的（地点、组织、人）或手写行为 null。
- * carried、stored 只列余额大于 0 的账户（全账仍看 accounts）。
+ * carried、stored 只列余额大于 0 的账户（全账仍看 accounts）。放在别处的货只凭记得的：上次看见之后那里的变化不反映，忘了就不列（去全知，总纲 G-08）。
  * @param {string | null} subject
  */
 function selfOf(engine, state, subject) {
   if (subject === null) return null;
-  const all = accountsOf(engine, state, subject);
-  const accounts = all.map((a) => Object.freeze({ resource: a.resource, purpose: a.purpose, balance: String(a.balance) }));
-  // 随身与存放（PLAY1）：同一批账户按批次落点（ledger.mjs#lotSpot）分两表；存放的另给落点所在最深的地点 id（不在任何地点为 null）。accounts 照旧全列。
-  const spotted = all.map((a) => ({ a, lot: lotSpot(engine, state, a.account) }));
-  // 随身只列实物：不是物品的账户（份额、元核）不在身上拿着，全账仍看 accounts。
-  const carried = spotted.filter((x) => x.a.balance > 0 && x.lot === null && physicalItemOf(engine, x.a.resource) !== null).map(({ a }) => Object.freeze({ resource: a.resource, purpose: a.purpose, balance: String(a.balance) }));
-  const stored = spotted.filter((x) => x.a.balance > 0 && x.lot !== null).map(({ a, lot }) => Object.freeze({ resource: a.resource, purpose: a.purpose, balance: String(a.balance), place: zoneAt(engine, state, lot) }));
+  // 名下的账户按本人此刻知道的给（social/observer.mjs#holdingsKnown；李白 12-11 收口三裁定 d）：随身的与不是实物的自知现读，放在脚下的现看，放在别处的只给上次亲见的数。
+  const at = clockMinute(engine, state);
+  const known = holdingsKnown(engine, state, subject, at);
+  const accounts = known.map((a) => Object.freeze({ resource: a.resource, purpose: a.purpose, balance: String(a.balance) }));
+  // 随身与存放（PLAY1）：同一批账户分两表，accounts 照旧全列，所以三者恒一致。随身只列实物：不是物品的账户（份额、元核）不在身上拿着，全账仍看 accounts。
+  const carried = known.filter((a) => !a.put && a.balance > 0n && physicalItemOf(engine, a.resource) !== null).map((a) => Object.freeze({ resource: a.resource, purpose: a.purpose, balance: String(a.balance) }));
+  // 存放的另给所在地点；不在跟前、凭记得给出的另带 seenAgo：这个数是多少分钟之前看见的（此刻就在跟前现看的不带）。
+  const stored = known.filter((a) => a.put && a.balance > 0n).map((a) => Object.freeze({ resource: a.resource, purpose: a.purpose, balance: String(a.balance), place: a.place, ...(a.seenAt === null ? {} : { seenAgo: at - a.seenAt }) }));
   // 需要（PLAY1）：need.mjs#needCourses 全列（需要表的行 id、所挂状态与此刻严重度 0–1），不点名任何一项生理读数；不适用的条目本来就不列。
   const needs = terminated(engine, state, subject).ok ? [] : needCourses(engine, state, subject, clockMinute(engine, state)).map((c) => Object.freeze({ need: c.row.id, status: c.row.status, severity: fixedToNumber8(c.s) }));
   const holdings = holdingsOf(engine, state, subject).map((e) => Object.freeze({ kind: e.kind, subject: e.subject, template: kindOfEntity(engine, state, e.subject) === 'item' ? templateOf(state, e.subject) : null }));

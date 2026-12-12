@@ -3,7 +3,7 @@
 // 可对同地任何人（counterparty 为 null）或只对某一实体（定向）。挂单不锁、不扣钱物：应单时按世界当时的真实余额、位置与时刻经 bilateralTrade 交割，
 // 任一条件不满足整笔回滚、要约原样留着。应单方只对自己那一腿签字，挂单方的一腿由他挂单时已签。
 // 不认谁是化身：postOffer / counterOffer / cancelOffer / acceptOffer 玩家与 NPC 同一入口；玩家原语写者（offer.post / offer.counter / offer.cancel / offer.accept）另在解析期与写入期各核一遍玩家只动自己受控实体的一腿。
-// 菜单入口（PLAY1 买卖入口）：offersFacing / offersInView / offerHere / payingAccount 是只读派生，供动作候选、视图与付款账户读数；
+// 菜单入口（PLAY1 买卖入口）：offersInView / offerHere / payingAccount 是只读派生，供动作候选、视图与付款账户读数；本人此刻看得见哪些要约归此处投影（social/observer.mjs#offersKnown）；
 // offer.post 可给 wantResource 代替 wantTo（写者取已有随身同资源账户或开新批次），offer.accept 写者先核付款腿付不付得出、给可读拒因。三个规则函数的成交语义不变。
 // 还价（线 7 双边议价，总纲 6.3 第 2 条；李白 12-07 方案 A）：counterOffer 对一张此刻作数、对本人摆着的要约当面回一张定向给它挂单方的新要约（replyTo 指被回的那张，thread 指这一串的头一张），
 //   要的仍是对方摆出来的那种货，数量、拿什么换都可改（钱、以物易物同构）；被回的若本是定向给本人的（串里对方上一句）即标 countered 收起。接受 = acceptOffer，走开 = cancelOffer 撤自己那句或任它到期。
@@ -23,6 +23,7 @@ import { registerTerminationCleanup, registerAwayHandler } from '../lifecycle/te
 import { LEDGER, accountsOf, parseAccount, isSpendable, openAccount, lotSpot, vocabEntry, FAM, requireTradable, carriedBulk, qtyOf, readQty, factQty } from './ledger.mjs';
 import { zoneAt } from '../place/zone.mjs';
 import { bilateralTrade, tradeWindow, whereOf, requireCommandable, receivingAccount, onTheRoad, requireHandOver, requireLooseLot } from './trade.mjs';
+import { offersKnown } from '../social/observer.mjs';
 
 const STATUS = Object.freeze({ open: 'open', filled: 'filled', cancelled: 'cancelled', expired: 'expired', countered: 'countered' });
 const refuse = (/** @type {string} */ why, /** @type {Record<string, string | number>} */ facts = {}) => new KernelError('E-ACT-PRECONDITION', facts, why);
@@ -55,10 +56,11 @@ export const isLive = (o, at) => o.status === STATUS.open && (o.expiresAtMinute 
 export const liveOffers = (engine, state, at) => liveIndex(engine, state, at).all;
 
 /**
- * at 这一分钟还作数的要约，另按挂单人、挂单地点分好（各组按序号）；publicAt 是各地点摆给大家的单（不含还价），replies 是串里的还价（replyTo 非空），
+ * at 这一分钟还作数的要约，另按挂单人、挂单地点分好（各组按序号）；replies 是串里的还价（replyTo 非空），
  * inTalk 是此刻正在当面议价的人（作数还价的说话人与听话人）。只读；账簿没变、同一分钟只建一次。
+ * 一个人站在某处看得见哪些单、哪些作数，不在这里判，只经此处投影（social/observer.mjs#perceive、offersStanding）。
  * @param {OfferEngine} engine @param {object} state @param {number} at
- * @returns {{all: readonly Offer[], byMaker: ReadonlyMap<string, readonly Offer[]>, byPlace: ReadonlyMap<string, readonly Offer[]>, publicAt: ReadonlyMap<string, readonly Offer[]>, inTalk: ReadonlySet<string>, replies: readonly Offer[]}}
+ * @returns {{all: readonly Offer[], byMaker: ReadonlyMap<string, readonly Offer[]>, byPlace: ReadonlyMap<string, readonly Offer[]>, inTalk: ReadonlySet<string>, replies: readonly Offer[]}}
  */
 export function liveIndex(engine, state, at) {
   return minuteMemo(engine, state, [LIVE_MEMO], at, () => {
@@ -67,20 +69,17 @@ export function liveIndex(engine, state, at) {
     const byMaker = new Map();
     /** @type {Map<string, Offer[]>} */
     const byPlace = new Map();
-    /** @type {Map<string, Offer[]>} */
-    const publicAt = new Map();
     /** @type {Set<string>} */
     const inTalk = new Set();
     for (const o of all) {
       byMaker.set(o.maker, [...(byMaker.get(o.maker) ?? []), o]);
       if (o.place !== null) byPlace.set(o.place, [...(byPlace.get(o.place) ?? []), o]);
-      if (o.replyTo === null && o.place !== null) publicAt.set(o.place, [...(publicAt.get(o.place) ?? []), o]);
       if (o.replyTo !== null) {
         inTalk.add(o.maker);
         if (o.counterparty !== null) inTalk.add(o.counterparty);
       }
     }
-    return { all, byMaker, byPlace, publicAt, inTalk, replies: Object.freeze(all.filter((o) => o.replyTo !== null)) };
+    return { all, byMaker, byPlace, inTalk, replies: Object.freeze(all.filter((o) => o.replyTo !== null)) };
   }, OPEN_BOOK_INPUTS);
 }
 const LIVE_MEMO = 'rules/economy/offers.mjs#liveIndex';
@@ -488,22 +487,7 @@ export function acceptOffer(engine, state, args, tx) {
   return record;
 }
 
-/**
- * 此刻对 who 摆着的要约（只读）：open、未到期，且公开（不定向）、定向给 who 或就是 who 挂的；按挂单先后。菜单候选（act/catalog.mjs 的记录来源 tradeOffer）与视图同用这一处。
- * @param {OfferEngine} engine @param {object} state @param {string | null} who @returns {readonly Offer[]}
- */
-export function offersFacing(engine, state, who) {
-  if (who === null) return [];
-  return liveOffers(engine, state, clockMinute(engine, state)).filter((o) => o.counterparty === null || o.counterparty === who || o.maker === who);
-}
-
-/**
- * who 此刻看得见的要约：对 who 摆着的里面，挂在 who 此刻所在处的与 who 自己挂的（当下可观测；别处的单子看不见，G-08）。菜单候选（act/catalog.mjs 的记录来源 tradeOffer）与视图 offersInView 同用这一处。
- * @param {OfferEngine} engine @param {object} state @param {string | null} who @returns {readonly Offer[]}
- */
-export const offersSeen = (engine, state, who) => (who === null ? [] : offersFacing(engine, state, who).filter((o) => o.maker === who || offerHere(engine, state, who, o)));
-
-/** 动作槽位记录来源的名字（动作行 recordKind 写它，act/catalog.mjs 按它取 offersFacing 的 id）。 */
+/** 动作槽位记录来源的名字（动作行 recordKind 写它，act/catalog.mjs 按它取 social/observer.mjs#offersKnown 的 id）。 */
 export const OFFER_RECORD = 'tradeOffer';
 
 /** 要约是不是挂在 who 此刻所在的地点（whereOf 的所在地点；没有地点的要约、没有位置的人都不算）。 @param {OfferEngine} engine @param {object} state @param {string} who @param {Offer} o */
@@ -512,17 +496,20 @@ export function offerHere(engine, state, who, o) {
 }
 
 /**
- * 菜单视图里的要约（只读）：对 who 摆着的要约里挂在此地的与 who 自己挂的；只给 id、是否自己挂的、地点、两腿的资源与数量、是不是还价、到期时刻与离到期的分钟数，不出挂单人与账户串。
- * @param {OfferEngine} engine @param {object} state @param {string | null} who
+ * 菜单视图里的要约（只读）：本人此刻知道的、对本人摆着的要约（social/observer.mjs#offersKnown：眼前的与本人自己挂的）；只给 id、是否自己挂的、地点、两腿的资源与数量、
+ * 是不是还价、到期时刻与离到期的分钟数，挂单人不在摊前的另标 makerAway，不出挂单人与账户串。
+ * @param {OfferEngine & import('../social/observer.mjs').ObserverEngine} engine @param {object} state @param {string | null} who
  */
 export function offersInView(engine, state, who) {
   if (who === null) return null;
   const now = clockMinute(engine, state);
-  return Object.freeze(offersSeen(engine, state, who).map((o) => Object.freeze({
+  return Object.freeze(offersKnown(engine, state, who, now).map(({ offer: o, makerHere }) => Object.freeze({
     id: o.id, mine: o.maker === who, place: o.place,
     give: Object.freeze({ resource: o.give.resource, qty: String(o.give.qty) }), want: Object.freeze({ resource: o.want.resource, qty: String(o.want.qty) }),
-    // counter：这是议价串里当面说的一句还价（不是摆给大家的单）；expiresIn：离到期还有几分钟（不过期为 null），界面据此标出冲自己来的还价与它还作数多久。
+    // counter：这是议价串里当面说的一句还价（不是摆给大家的单）；expiresIn：离到期还有几分钟（不过期为 null）。界面据此标出冲自己来的还价与它还作数多久。
     counter: o.replyTo !== null, expiresAtMinute: o.expiresAtMinute, expiresIn: o.expiresAtMinute === null ? null : o.expiresAtMinute - now,
+    // makerAway：挂单人此刻不在挂单处（单还摆着，人走开了，眼下应不了）；只在不在场时带这一项（在场的不带），界面据此标出摊主不在的单。
+    ...(makerHere ? {} : { makerAway: true }),
   })));
 }
 

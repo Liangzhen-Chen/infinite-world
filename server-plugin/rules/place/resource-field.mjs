@@ -8,22 +8,22 @@
 import { KernelError } from '../../kernel/errors.mjs';
 import { dim, dimInputsOf, dimOrNull } from '../../kernel/dimensions.mjs';
 import { stateMemo, WHOLE_STATE } from '../../kernel/memo.mjs';
-import { fixedUnits, fixedScale, fixedToNumber } from '../../kernel/det-math.mjs';
-import { kindOfEntity, readPath } from '../../kernel/storage.mjs';
+import { fixedUnits, fixedScale } from '../../kernel/det-math.mjs';
+import { kindOfEntity } from '../../kernel/storage.mjs';
 import { ruleValue, ruleRow, unitSi } from '../load/registry.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { headerOf } from '../body/body-plan.mjs';
 import { awake, can } from '../body/action-capacity.mjs';
 import { outfitRule } from '../social/outfit.mjs';
-import { localTrip, unslowedPieces } from '../travel/trip.mjs';
+import { unslowedPieces } from '../travel/trip.mjs';
 import { loadOf } from '../body/load.mjs';
 import { wearOnce } from '../item/wear.mjs';
 import { ownedCount } from '../economy/surplus.mjs';
 import { LEDGER, FAM, accountInputs, openAccount, post, resourceRow, accountsOf, lotSpot, parseAccount, physicalItemOf, postStockTake, stockTakeAvailable, stockTakePiece, stockTakeRule, takeableMaterials, takePairOfMaterial, takePairs, vocabEntry, countNumber, minQty, qtyOf } from '../economy/ledger.mjs';
-import { zoneAt, inPlace } from './zone.mjs';
+import { zoneAt } from './zone.mjs';
 import { heapQuantity, openGrowth } from './regrowth.mjs';
 
-/** 本文件读的 engine 字段：账本要的（LedgerEngine）、位置与往返要的（TripEngine）加烘焙层地点树。 @typedef {import('../economy/ledger.mjs').LedgerEngine & import('../travel/trip.mjs').TripEngine & {bake: {placeTree: {kind: string, byLevel: readonly string[], parentOf: ReadonlyMap<string, string | null>}}}} StockEngine */
+/** 本文件读的 engine 字段：账本要的（LedgerEngine）、位置与步速要的（TripEngine）加烘焙层地点树。 @typedef {import('../economy/ledger.mjs').LedgerEngine & import('../travel/trip.mjs').TripEngine & {bake: {placeTree: {kind: string, byLevel: readonly string[], parentOf: ReadonlyMap<string, string | null>}}}} StockEngine */
 
 const STOCK_OPENING = 'stockOpening';
 const ACCOUNT = 'account';
@@ -95,12 +95,13 @@ function openHeaps(engine, state, tx) {
 }
 
 // ---- take 原语写者（ALIVE-1 PR-A 接口稿 §5；卷五 §4.8.2、§4.8.3 规则 1、2、4；李白裁定 K1：全书从存量单元取出东西只有这一个入口，PR-A 只做液体）----
-// 解析阶段（takeWriter 被内核 resolve 调用）：按提案时的状态一次定下全部事实——可行性（参数、能力、取用点、存量对象种类、方法）、取量 K、往返时间，返回 advanceMinutes = 投入分钟 + 往返分钟。
-// 写入阶段（write，在事务里）：用本事务此刻的状态把同一份计划重算一遍；重算出的 K 不够、或往返分钟变了（同一提案里前一个 take 已占了容量、取走水源、或加重了负重），整笔拒绝
+// 解析阶段（takeWriter 被内核 resolve 调用）：按提案时的状态一次定下全部事实——可行性（参数、能力、人在不在取用点上、存量对象种类、方法）、取量 K，返回 advanceMinutes = 投入分钟。
+// 写入阶段（write，在事务里）：用本事务此刻的状态把同一份计划重算一遍；重算出的 K 不够（同一提案里前一个 take 已占了容量、取走水源），整笔拒绝
 // （写者抛错、事务回滚、时间也不推进）；够就恰取解析阶段定下的 K（多出的不取），所以时间、实际取得件数、状态三者一致。取用只经 ledger.mjs#postStockTake（必须在写入阶段调，错误不吞）。
 // 取量 K = min(水源可取件数, ⌊投入分钟 × rateKgPerMinute ÷ 一件质量⌋, 取用者容器还能装的件数)；K 为 0（水源空、投入太少、容器没地方）与写入时 K 不够都是 E-ACT-PRECONDITION；取用者不清醒或能力不够是 E-ACT-CAPACITY（卷九 §2.8、§4.1 capacity 步）。
-// 总时间（投入 + 往返）不得超过上限：提案带 maxMinutes 即它（菜单经效果族给本动作类的上限），不带取各动作类上限的最大值；带的不得高于那个最大值。超限 E-ACT-PRECONDITION。
-// 取用点 place：带 accessStock 的行（设施或地点）→ 它指向的存量单元，按 localTrip 算往返；本身是存量单元 → 取用者所在地点的所属存量单元（卷五 §4.7 规则 9）须是它，不走路。两种由 stockUnitOf 一处解出。
+// 投入分钟不得超过上限：提案带 maxMinutes 即它（菜单经效果族给本动作类的上限），不带取各动作类上限的最大值；带的不得高于那个最大值。超限 E-ACT-PRECONDITION。
+// 取用必须到场（李白 12-11 收口三裁定 a；玩家与居民同一条：要取先走过去，走路是另一件事，travel/walk.mjs）：取用点 place 是带 accessStock 的行（设施或地点）→ 它指向的存量单元，取用者须就在这个取用点上；
+// 本身是存量单元 → 取用者所在地点的所属存量单元（卷五 §4.7 规则 9）须是它。两种由 stockUnitOf 一处解出，人不在跟前一律 E-ACT-PRECONDITION（why_not_same_place），不替人走路、不隔空取。
 // 存量对象种类按 stock_kind 词表条目与存量单元行的维度判（条目 unitField 指的维度装着这个对象即属于这一类），方法行 stockKinds 须含该类；条目 taker 没有对应处理项的种类以 E-ACT-PRECONDITION 加世界内原因拒绝。
 // 容器：取用者名下账户里的容器件（实例批次一件一件；散货按件数展开），读物品行的 holdsLiquid、sealed（物态要求才读）、volumeCapacity、maxLoadKg：用到的字段读不到即 E-DIM-UNKNOWN-READ，不跳过这件容器；
 // 物态要求容器盛液体而物品行没有 holdsLiquid 或为假的，不算盛得住，跳过且不报错（布袋之类）。已装着的取用产物没有位置边（卷三乙 K-2 未建），按固定装载规则占容量：
@@ -166,6 +167,34 @@ function isStockUnit(engine, state, id) {
 /** 某地点所属的存量单元（卷五 §4.7 规则 9）：自己挂存量单元组件类即自己，否则沿包含树由近及远第一个挂的祖先，都没有为 null。 @param {StockEngine} engine @param {object} state @param {string} placeId @returns {string | null} */
 function owningStockUnit(engine, state, placeId) {
   return [placeId, ...engine.bake.placeTree.ancestorsOf(placeId)].find((p) => isStockUnit(engine, state, p)) ?? null;
+}
+
+/**
+ * 此处取用点（「人站在这儿够得着哪些取用点」全书唯一判法；李白 12-12 裁定）：人站在 spot 这一处时，
+ * ① 所在地点链上带取用设施的点（accessStock 读得到：人就在那个设施里面），由近及远；② 脚下所属的存量单元（owningStockUnit：这片地上的散装固体，土、柴、庄稼，站在其中任何一处都够得着）。
+ * 同一个点只列一次。取用写者的在场核对（planTake → standsAt）、菜单取用点候选（drawablePoint）、此处投影的取用点余量（social/observer.mjs#perceive 的 sources：给玩家看的眼前、
+ * 写知情、居民判断堆空没空是同一份）、居民探眼前的取用点（act/mind.mjs、act/work-mind.mjs）都读这一处，不各判各的。不认任何地点代号。只读。
+ * 只取决于这条地点链上各行的维度（取用设施、组件类）：这些没变就不重算。
+ * @param {StockEngine} engine @param {object} state @param {string} spot 人所在的地点（zone.mjs#zoneAt） @returns {readonly string[]}
+ */
+export function drawPointsAt(engine, state, spot) {
+  const tree = engine.bake.placeTree;
+  const chain = [spot, ...tree.ancestorsOf(spot)];
+  return stateMemo(state, engine, [POINTS_MEMO, spot], () => {
+    const facilities = chain.filter((p) => typeof dimOrNull(engine, state, tree.kind, p, ACCESS_STOCK)?.value === 'string');
+    const unit = owningStockUnit(engine, state, spot);
+    return Object.freeze(unit === null || facilities.includes(unit) ? facilities : [...facilities, unit]);
+  }, chain.flatMap((p) => dimInputsOf(Object(engine), p)));
+}
+const POINTS_MEMO = 'rules/place/resource-field.mjs#drawPointsAt';
+
+/**
+ * place 是不是站在 spot 的人的此处取用点之一（drawPointsAt 的成员判定，同一处判）。此处取用点都在 spot 的地点链上：不在链上的一步排除，不必取整张表
+ * （居民一回拿主意里要对很多别处的点问这一句，social/observer.mjs#believedEmpty）。
+ * @param {StockEngine} engine @param {object} state @param {string} spot @param {string} place @returns {boolean}
+ */
+export function drawsFromHere(engine, state, spot, place) {
+  return (place === spot || engine.bake.placeTree.ancestorsOf(spot).includes(place)) && drawPointsAt(engine, state, spot).includes(place);
 }
 
 /**
@@ -392,11 +421,10 @@ const matterFlags = (m) => ({ needsContainer: m.needsContainer !== false, needsH
 
 /**
  * take 的计划（解析阶段与写入阶段同一份纯读计算，见文件头）。
- * 一趟出门的时限（maxMinutes）只在开工时查（准入，与 craft 同口径）：到期结算时人已经出去了，往返变长不作废这一趟。
- * @param {StockEngine} engine @param {object} state @param {Record<string, unknown>} effect @param {boolean} [admitting] 开工准入（到期结算给 false）
- * @returns {{unit: string, stockResource: string, product: string, qty: number, tripMinutes: number, advanceMinutes: number, actor: string, matter: ReturnType<typeof matterFlags>}}
+ * @param {StockEngine} engine @param {object} state @param {Record<string, unknown>} effect
+ * @returns {{unit: string, stockResource: string, product: string, qty: number, advanceMinutes: number, actor: string, matter: ReturnType<typeof matterFlags>}}
  */
-function planTake(engine, state, effect, admitting = true) {
+function planTake(engine, state, effect) {
   for (const k of ['intent', 'spot']) if (Object.hasOwn(effect, k)) throw new KernelError('E-EFF-PARAM', {}, `take.${k}: not supported yet (intent parts and cell taking are owed), not silently ignored`);
   const actor = String(effect.actor);
   const place = String(effect.place);
@@ -414,9 +442,8 @@ function planTake(engine, state, effect, admitting = true) {
     const c = can(engine, state, actor, cap);
     if (!c.ok) throw new KernelError('E-ACT-CAPACITY', {}, `${actor} cannot ${String(effect.method)}: ${cap} not enough (${c.reason})`);
   }
-  const { unit, facility } = stockUnitOf(engine, state, place);
-  const here = zoneAt(engine, state, dim(engine, state, kindOfEntity(engine, state, actor), actor, POS).value);
-  if (!facility && (here === null || owningStockUnit(engine, state, here) !== unit)) throw refuse(`${actor} is not within ${unit}, cannot reach it from here`, { reason: 'why_not_same_place' });
+  const { unit } = stockUnitOf(engine, state, place);
+  if (!standsAt(engine, state, actor, place)) throw refuse(`${actor} is not at ${place}, cannot draw from it from here`, { reason: 'why_not_same_place' });
   const kind = stockKindOf(engine, state, unit, stock);
   if (kind === null) throw refuse(`${unit} holds no ${stock} that can be drawn (only liquids can be drawn so far)`, { reason: 'why_cannot_draw' });
   if (!method.stockKinds.includes(kind.id)) throw refuse(`${String(effect.method)} cannot work ${kind.id} stock`, { reason: 'why_method_unfit' });
@@ -435,10 +462,17 @@ function planTake(engine, state, effect, admitting = true) {
     if (t.room < 1n) throw refuse(`${actor} has no container with room left for ${t.product}`, { reason: 'why_no_container' });
     throw refuse(`${effort} minute(s) of effort draws less than one piece`, { reason: 'why_effort_too_small', minutes: effort });
   }
-  const k = countNumber(qty);
-  const tripMinutes = facility ? localTrip(engine, state, { subject: actor, place, returnExtraKg: fixedToNumber((qty * t.pieceMass[0] * fixedScale()) / t.pieceMass[1]) }) : 0;
-  if (admitting && effort + tripMinutes > limit) throw refuse(`${effort} minute(s) of work plus a ${tripMinutes} minute round trip is more than one outing allows (${limit})`, { reason: 'why_outing_too_long', minutes: effort + tripMinutes, limit });
-  return { unit, stockResource: t.stockResource, product: t.product, qty: k, tripMinutes, advanceMinutes: effort + tripMinutes, actor, matter: matterFlags(matter) };
+  return { unit, stockResource: t.stockResource, product: t.product, qty: countNumber(qty), advanceMinutes: effort, actor, matter: matterFlags(matter) };
+}
+
+/**
+ * 取用者此刻是不是就在取用点上（planTake、sourceHere 与菜单候选 drawablePoint 同一处判）：place 是他所站那一处的此处取用点之一（drawPointsAt：
+ * 人在其中的取用设施，或脚下所属的存量单元）。读不到所在为假。
+ * @param {StockEngine} engine @param {object} state @param {string} actor @param {string} place @returns {boolean}
+ */
+function standsAt(engine, state, actor, place) {
+  const here = zoneAt(engine, state, dim(engine, state, kindOfEntity(engine, state, actor), actor, POS).value);
+  return here !== null && drawsFromHere(engine, state, here, place);
 }
 
 /**
@@ -536,14 +570,13 @@ export function accessible(engine, state, places) {
 }
 
 /**
- * 这个地点此刻能不能作取用点候选：带取用设施的（accessStock 读得到）一直列；否则它是存量单元、有散装固体可取、而且人此刻就在这个单元之内（走到了才列，同 planTake 对无设施单元的要求）。只读。
+ * 这个地点此刻能不能作取用点候选（走到了才列，与 planTake 同一处判在场，standsAt → drawPointsAt）：人在其中的取用设施，或脚下所属、有散装固体可取的存量单元。只读。
  * @param {StockEngine} engine @param {object} state @param {string} actor @param {string} place @returns {boolean}
  */
 export function drawablePoint(engine, state, actor, place) {
-  if (typeof dimOrNull(engine, state, engine.bake.placeTree.kind, place, ACCESS_STOCK)?.value === 'string') return true;
-  if (!isStockUnit(engine, state, place) || drawnAt(engine, state, place).length === 0) return false;
-  const here = zoneAt(engine, state, dim(engine, state, kindOfEntity(engine, state, actor), actor, POS).value);
-  return here !== null && owningStockUnit(engine, state, here) === place;
+  const facility = typeof dimOrNull(engine, state, engine.bake.placeTree.kind, place, ACCESS_STOCK)?.value === 'string';
+  if (!facility && (!isStockUnit(engine, state, place) || drawnAt(engine, state, place).length === 0)) return false;
+  return standsAt(engine, state, actor, place);
 }
 
 /**
@@ -553,8 +586,7 @@ export function drawablePoint(engine, state, actor, place) {
  */
 export function sourceHere(engine, state, actor, place, stock) {
   const { unit, facility } = stockUnitOf(engine, state, place);
-  const pos = dim(engine, state, kindOfEntity(engine, state, actor), actor, POS).value;
-  if (!facility || !inPlace(engine, state, pos, place)) throw refuse(`${actor} is not at ${place}`, { reason: 'why_not_same_place' });
+  if (!facility || !standsAt(engine, state, actor, place)) throw refuse(`${actor} is not at ${place}`, { reason: 'why_not_same_place' });
   const pair = drawnAt(engine, state, place).some((d) => d.stock === stock) ? takePairOfMaterial(engine, stock) : null;
   if (pair === null) throw refuse(`${unit} holds no ${stock} that can be drawn`, { reason: 'why_cannot_draw' });
   return Object.freeze({ unit, stockResource: pair.stockResource, product: pair.product, available: stockTakeAvailable(engine, state, { unit, stockResource: pair.stockResource, product: pair.product }) });
@@ -593,7 +625,7 @@ export function gatherHere(engine, state, actor, place, d, want) {
   return takeHere(engine, state, actor, place, d, BigInt(carryable(engine, state, actor, pair.item, want)));
 }
 
-/** 取 room 件要投入的分钟与原语（各方法里第一个做得成、不用往返的）。 @param {StockEngine} engine @param {object} state @param {string} actor @param {string} place @param {ReturnType<typeof drawnAt>[number]} d @param {bigint} room @param {boolean} [capped] 取量以 room 为上限（容器余量没打算全用）
+/** 取 room 件要投入的分钟与原语（各方法里第一个做得成的；人不在取用点上即做不成）。 @param {StockEngine} engine @param {object} state @param {string} actor @param {string} place @param {ReturnType<typeof drawnAt>[number]} d @param {bigint} room @param {boolean} [capped] 取量以 room 为上限（容器余量没打算全用）
  * @returns {ReturnType<typeof drawHere>} */
 function takeHere(engine, state, actor, place, d, room, capped = false) {
   const pair = takePairOfMaterial(engine, d.stock);
@@ -605,7 +637,7 @@ function takeHere(engine, state, actor, place, d, room, capped = false) {
     const effect = { op: 'take', actor, place, stock: d.stock, method, effortMinutes: effort, ...(capped ? { maxQty: String(room) } : {}) };
     try {
       const plan = planTake(engine, state, effect);
-      if (plan.tripMinutes === 0) return Object.freeze({ effect, minutes: plan.advanceMinutes, qty: plan.qty });
+      return Object.freeze({ effect, minutes: plan.advanceMinutes, qty: plan.qty });
     } catch (e) {
       if (!(e instanceof KernelError) || !DRAW_REFUSALS.includes(e.code)) throw e;
     }
@@ -645,15 +677,12 @@ function spill(engine, state, actor, product, matter, tx) {
 
 /** take 的写者（见文件头）。 @param {StockEngine} engine @param {object} state @param {Record<string, unknown>} effect */
 export function takeWriter(engine, state, effect) {
-  // 行动者有进行中活动即是到期结算（开工时没有：startActivity 对已有活动直接拒）；写入时活动记录已删，所以在这里定下。
-  const admitting = readPath(state, engine.P.activities_due(String(effect.actor))) === undefined;
-  const plan = planTake(engine, state, effect, admitting);
+  const plan = planTake(engine, state, effect);
   return {
     advanceMinutes: plan.advanceMinutes,
     write: (/** @type {unknown} */ tx) => {
-      const now = planTake(engine, state, effect, admitting);
+      const now = planTake(engine, state, effect);
       if (now.qty < plan.qty) throw refuse(`take: ${plan.qty} pieces were planned, only ${now.qty} can be had now`, { reason: 'why_source_short', have: now.qty, want: plan.qty });
-      if (now.tripMinutes !== plan.tripMinutes) throw refuse(`take: the round trip was planned as ${plan.tripMinutes} minute(s), now ${now.tripMinutes}`, { reason: 'why_trip_changed', minutes: now.tripMinutes });
       const { matter } = plan;
       const before = new Map(loadedSpace(engine, state, plan.actor, matter, null).map((s) => [containerKey(s.c.sort, s.c.idx), loadedPieces(s)]));
       postStockTake(engine, state, { unit: plan.unit, stockResource: plan.stockResource, product: plan.product, qty: plan.qty, holder: plan.actor, reason: stockTakeRule(engine).reason }, tx);

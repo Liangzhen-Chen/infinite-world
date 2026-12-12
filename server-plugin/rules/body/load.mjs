@@ -1,6 +1,6 @@
 // 负重（卷四 §4.6 M-1～M-3；台账 X-13：全书唯一给出「负重 → 速度、体力系数」的地方，卷十七只调本文件入口、不另写负重式）。
 // loadOf(engine, state, carrierId) → {carriedKg, loadCapacityKg, ratio, speedFactor, staminaFactor}（各项 Fact）。
-// 步速 moveSpeedOf（M-4，调用者 rules/travel/trip.mjs#localTrip）建在本文件，与 loadOf 共用同一段负重计算（含 extraKg 额外负重），不另算；典型速度 typicalSpeedOf（M-7）随其生产调用者（R1b 行程合成）再建。
+// 步速 moveSpeedOf（M-4，调用者 rules/travel/trip.mjs#localWalk）建在本文件，与 loadOf 共用同一段负重计算（含 extraKg 额外负重），不另算；典型速度 typicalSpeedOf（M-7）随其生产调用者（R1b 行程合成）再建。
 // 曲线与键只读 rules.body.carry；能力值读 bodyView。
 // 规则层不认任何物种、步态、能力、物品、资源代号。纯读，不写状态，不进 saveDigest。
 import { KernelError } from '../../kernel/errors.mjs';

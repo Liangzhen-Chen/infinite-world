@@ -1,5 +1,5 @@
 // walk 原语写者（ALIVE-1；李白 12-01 批 L3d）：步行到同一聚落里的一个地点。耗时按单程距离、步态与负重算（trip.mjs#localWalk，至少 1 分钟），走到了才写位置，不瞬移。
-// 途中的位置没有逐段记，到达前仍算在出发处（欠着）。跨聚落的路没建，同 localTrip 拒。玩家与居民同一条规则。
+// 途中的位置没有逐段记，到达前仍算在出发处（欠着）。走不通的路由 localWalk 拒。玩家与居民同一条规则。
 import { KernelError } from '../../kernel/errors.mjs';
 import { dim } from '../../kernel/dimensions.mjs';
 import { stateMemo, WHOLE_STATE } from '../../kernel/memo.mjs';

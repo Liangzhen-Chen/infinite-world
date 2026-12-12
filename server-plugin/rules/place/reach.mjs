@@ -1,12 +1,12 @@
 // 够得着什么（ALIVE-1；李白 12-01 批 L3d）：放在某处的货，在同一地点的人都够得着，不问是谁的；别人随身带的没有落点，够不着。
 // 这里只判物理上够不够得着；归谁、拿了要不要负责，归持有边与事后追责，不在这里拦（总纲 1.4）。不认任何物品、地点代号，不分玩家与居民。
 import { GRAMMAR_TOKENS } from '../../kernel/handles.mjs';
-import { stateMemo } from '../../kernel/memo.mjs';
-import { accountsOf, balance, isSpendable, lotSpot, parseAccount, placedLots } from '../economy/ledger.mjs';
+import { stateIndex } from '../../kernel/memo.mjs';
+import { accountsOf, balance, isSpendable, lotSpot, parseAccount, placedLotsOf } from '../economy/ledger.mjs';
 import { placeOf, zoneAt } from './zone.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { holdingsOf, holdersOf } from '../social/holdings.mjs';
-import { kindOfEntity } from '../../kernel/storage.mjs';
+import { kindOfEntity, matchPaths } from '../../kernel/storage.mjs';
 import { terminated } from '../body/action-capacity.mjs';
 
 /** @typedef {import('../economy/ledger.mjs').LedgerEngine & import('./zone.mjs').ZoneEngine} ReachEngine */
@@ -22,22 +22,45 @@ export function withinReach(engine, state, subject, account) {
   return here !== null && zoneAt(engine, state, spot) === here;
 }
 
-/** 地点 → 放在那儿的账户（账户串升序）。只随批次属性变。 @param {ReachEngine} engine @param {object} state @returns {ReadonlyMap<string, readonly string[]>} */
-function lotsByPlace(engine, state) {
-  return stateMemo(state, engine, [PLACE_MEMO], () => {
-    /** @type {Map<string, string[]>} */
-    const out = new Map();
-    for (const { account, spot } of placedLots(engine, state)) {
-      const zone = zoneAt(engine, state, spot);
-      if (zone === null) continue;
-      const list = out.get(zone);
-      if (list) list.push(account); else out.set(zone, [account]);
-    }
-    for (const list of out.values()) list.sort((a, b) => (a < b ? -1 : 1));
-    return out;
-  }, [[engine.P.stockLots(GRAMMAR_TOKENS.wildcard).segs[0]]]);
+/** 按处索引：地点 → 放在那儿的账户，持有人 → 他名下放着的账户各在哪一处。 @typedef {{at: Map<string, Set<string>>, of: Map<string, Map<string, string>>}} LotIndex */
+
+/** 照 state 此刻的批次属性改好一个持有人在索引里的那几项。 @param {ReachEngine} engine @param {object} state @param {LotIndex} index @param {string} holder */
+function fileLots(engine, state, index, holder) {
+  for (const [account, place] of index.of.get(holder) ?? []) {
+    const there = index.at.get(place);
+    there?.delete(account);
+    if (there?.size === 0) index.at.delete(place);
+  }
+  /** @type {Map<string, string>} */
+  const now = new Map();
+  for (const { account, spot } of placedLotsOf(engine, state, holder)) {
+    const place = zoneAt(engine, state, spot);
+    if (place === null) continue;
+    now.set(account, place);
+    const there = index.at.get(place);
+    if (there) there.add(account); else index.at.set(place, new Set([account]));
+  }
+  if (now.size === 0) index.of.delete(holder); else index.of.set(holder, now);
 }
-const PLACE_MEMO = 'rules/place/reach.mjs#lotsByPlace';
+
+/**
+ * 放在 place 这一处的账户（账户串升序；不分是谁的）。同处够得着的货（othersWithinReach）与眼前地上的东西（social/observer.mjs#perceive）同读这一处。
+ * 按处索引只随批次属性变，增量维护（kernel/memo.mjs#stateIndex）：一个持有人的货挪了只改他那几项，不重拼全世界的批次；不进存档，可随时由 state 重建。
+ * @param {ReachEngine} engine @param {object} state @param {string} place @returns {string[]}
+ */
+export function lotsAt(engine, state, place) {
+  // 批次属性没登记的世界里没有落点（ledger.mjs#lotSpot 同一判）：没有放着的货。
+  if (!Object.hasOwn(engine.P, 'stockLots')) return [];
+  const path = engine.P.stockLots(GRAMMAR_TOKENS.wildcard);
+  const index = stateIndex(state, LOTS_INDEX, path.segs[0], () => {
+    /** @type {LotIndex} */
+    const built = { at: new Map(), of: new Map() };
+    for (const { keys } of matchPaths(engine, state, path.pattern, {})) fileLots(engine, state, built, String(keys[0]));
+    return built;
+  }, (built, holder) => fileLots(engine, state, built, holder));
+  return [...(index.at.get(place) ?? [])].sort();
+}
+const LOTS_INDEX = 'rules/place/reach.mjs#lotsAt';
 
 /**
  * 主体此刻够得着的、别人名下的账户（有余额、用途可支配），按账户串升序。只读。
@@ -45,7 +68,7 @@ const PLACE_MEMO = 'rules/place/reach.mjs#lotsByPlace';
  */
 export function othersWithinReach(engine, state, subject) {
   const here = placeOf(engine, state, subject);
-  return (here === null ? [] : lotsByPlace(engine, state).get(here) ?? []).filter((a) => {
+  return (here === null ? [] : lotsAt(engine, state, here)).filter((a) => {
     const { holder, purpose } = parseAccount(engine, a);
     return holder !== subject && isSpendable(engine, purpose) && balance(engine, state, a) > 0;
   });
