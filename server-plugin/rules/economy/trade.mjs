@@ -16,7 +16,8 @@ import { holdersOf } from '../social/holdings.mjs';
 import { controlledByPlayer } from '../social/control.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { recordTrade, tradeTalk } from '../social/knowing.mjs';
-import { LEDGER, accountsOf, openAccount, parseAccount, isSpendable, lotFor, lotSpot, physicalItemOf, resourceRow, transfer, qtyOf, readQty, carriedBulk, isPiece } from './ledger.mjs';
+import { withinReach } from '../place/reach.mjs';
+import { LEDGER, accountsOf, openAccount, parseAccount, isSpendable, lotFor, lotSpot, physicalItemOf, resourceRow, transfer, qtyOf, readQty, factQty, carriedBulk, isPiece } from './ledger.mjs';
 
 // 规则表键：观测窗口在 rules.valuation；交割事由与实例批次前缀在 rules.economyLedger。
 const VALUATION = 'valuation';
@@ -25,7 +26,7 @@ const RULE = Object.freeze({ primitiveReason: 'primitiveReason', account: 'accou
 // 资源种类行的计量单位字段（记进成交腿，读者据此知道数量的口径）。
 const UNIT_FIELD = 'unit';
 const POS = 'pos';
-const refuse = (/** @type {string} */ why, /** @type {Record<string, string>} */ facts = {}) => new KernelError('E-ACT-PRECONDITION', facts, why);
+const refuse = (/** @type {string} */ why, /** @type {Record<string, string | number>} */ facts = {}) => new KernelError('E-ACT-PRECONDITION', facts, why);
 
 /** 只读成交记录用到的 engine 字段。 @typedef {import('./ledger.mjs').LedgerEngine} RecordEngine */
 /** 成交入口读的 engine 字段。 @typedef {import('./ledger.mjs').LedgerEngine & import('../sim/sim-tiers.mjs').SimEngine & import('../place/stow.mjs').StowEngine} TradeEngine */
@@ -137,6 +138,23 @@ export function requireHandOver(engine, state, text, qty) {
   if (lotSpot(engine, state, text) !== null) throw refuse(`trade: ${text} is put down somewhere, pick it up before handing it over`, { reason: 'why_already_put_down' });
   requireLooseLot(engine, state, a, text);
   requireNoDrawnInside(engine, state, a, text, qty);
+}
+
+/**
+ * 这一户此刻拿不拿得出 qty 件当面交出（不能即 E-ACT-PRECONDITION，带给玩家看的拒因；挂单 offers.mjs#postOffer 与玩家应单 offers.mjs#offerWriter 同用这一处）：
+ * 当面只交随身的（requireHandOver），所以只数这一户随身的余额，够即过。不够时再看持有人就放在此地的同种同用途的货（place/reach.mjs#withinReach；这一户自己放下了也算在内）：
+ * 连上它们够了，是货放下了没拿起来——why_already_put_down（先拿起）；合计仍不够才是真不够——why_not_enough，带实有（随身加此地放着的）与所需。
+ * 不改交割口径：脚下的货不替人拿、不跨批拆腿（李白 12-12 裁定）。
+ * @param {TradeEngine} engine @param {object} state @param {string} text @param {bigint} qty
+ */
+export function requireInHand(engine, state, text, qty) {
+  const { holder, resource, purpose } = parseAccount(engine, text);
+  const lots = accountsOf(engine, state, holder).filter((a) => a.resource === resource && a.purpose === purpose && a.balance > 0n);
+  const hand = lots.filter((a) => a.account === text && lotSpot(engine, state, a.account) === null).reduce((n, a) => n + a.balance, 0n);
+  if (hand >= qty) return;
+  const down = lots.filter((a) => withinReach(engine, state, holder, a.account)).reduce((n, a) => n + a.balance, 0n);
+  if (hand + down >= qty) throw refuse(`trade: ${text} holds ${hand} in hand, ${down} more of it is put down here, pick it up before handing it over`, { reason: 'why_already_put_down' });
+  throw refuse(`trade: ${text} holds ${hand} in hand and ${down} put down here, not ${qty}`, { reason: 'why_not_enough', have: factQty(hand + down), want: factQty(qty) });
 }
 
 /**

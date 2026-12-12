@@ -20,9 +20,8 @@ import { ruleValue } from '../load/registry.mjs';
 import { controlledByPlayer } from '../social/control.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { registerTerminationCleanup, registerAwayHandler } from '../lifecycle/terminate.mjs';
-import { LEDGER, accountsOf, parseAccount, isSpendable, isPiece, lotFor, lotSpot, vocabEntry, FAM, requireTradable, carriedNow, qtyOf, readQty, factQty } from './ledger.mjs';
-import { zoneAt } from '../place/zone.mjs';
-import { bilateralTrade, tradeWindow, whereOf, requireCommandable, receivingAccount, onTheRoad, requireHandOver, requireLooseLot } from './trade.mjs';
+import { LEDGER, accountsOf, parseAccount, isSpendable, isPiece, lotFor, inHand, vocabEntry, FAM, requireTradable, carriedNow, qtyOf, readQty } from './ledger.mjs';
+import { bilateralTrade, tradeWindow, whereOf, requireCommandable, receivingAccount, onTheRoad, requireHandOver, requireInHand, requireLooseLot } from './trade.mjs';
 
 const STATUS = Object.freeze({ open: 'open', filled: 'filled', cancelled: 'cancelled', expired: 'expired', countered: 'countered' });
 const refuse = (/** @type {string} */ why, /** @type {Record<string, string | number>} */ facts = {}) => new KernelError('E-ACT-PRECONDITION', facts, why);
@@ -301,8 +300,8 @@ function postRow(engine, state, args, link, tx) {
   if (want.holder !== maker) throw param(`postOffer: ${wantText} must belong to the maker ${maker}`);
   if (want.resource === give.resource) throw param('postOffer: an offer must exchange different resources');
   for (const resource of [give.resource, want.resource]) requireTradable(engine, resource);
-  const held = accountsOf(engine, state, maker).find((e) => e.account === fromText);
-  if (held === undefined || held.balance < BigInt(String(args.qty))) throw refuse(`postOffer: ${fromText} does not hold ${args.qty}`);
+  // 出物这一户随身够不够（不够时分清「放下了没拿起」与「真不够」，带拒因；与玩家应单同一处判），再核交不交得了手。
+  requireInHand(engine, state, fromText, BigInt(String(args.qty)));
   requireHandOver(engine, state, fromText, BigInt(String(args.qty)));
   requireLooseLot(engine, state, want, wantText);
   const counterparty = args.counterparty === undefined || args.counterparty === null ? null : String(args.counterparty);
@@ -545,17 +544,12 @@ export function offerOrNull(engine, state, id) {
 }
 
 /**
- * 应单方付这一腿的账户（只读）：名下同 want.resource、可支配，且随身或放在要约所在地点的账户，随身的在前；先取余额够 want.qty 的第一个，都不够取第一个；
- * 一个都没有即按挂单方收货账户同键给出应单方那一户（未开户、余额 0），交写者按「数量不够」拒。
+ * 应单方付这一腿的账户（只读）：当面只交随身的，所以只从应单方拿得出手的账户里挑（账本的唯一挑户口 ledger.mjs#inHand，与居民应单、出价同一处）——
+ * 同 want.resource 里余额最多的那一户；随身一户也没有即按挂单方收货账户同键给出应单方那一户（未开户或余额 0），交写者去拒（requirePayable：脚下有即「先拿起」，没有即「数量不够」）。
  * @param {OfferEngine} engine @param {object} state @param {string} taker @param {Offer} o @returns {string}
  */
 export function payingAccount(engine, state, taker, o) {
-  const near = accountsOf(engine, state, taker).filter((a) => a.resource === o.want.resource && isSpendable(engine, a.purpose))
-    .map((a) => ({ a, spot: lotSpot(engine, state, a.account) }))
-    .filter(({ spot }) => spot === null || (o.place !== null && zoneAt(engine, state, spot) === o.place))
-    .sort((x, y) => Number(x.spot !== null) - Number(y.spot !== null))
-    .map(({ a }) => a);
-  const pick = near.find((a) => a.balance >= o.want.qty) ?? near[0];
+  const [pick] = inHand(engine, state, taker, (a) => a.resource === o.want.resource);
   return pick === undefined ? receivingAccount(engine, state, o.want.toAccount, taker) : pick.account;
 }
 
@@ -566,15 +560,12 @@ export function payingAccount(engine, state, taker, o) {
 export const intoHand = (engine, state, holder, resource, purpose, tx) => lotFor(engine, state, { holder, resource, purpose, spot: null }, tx).account;
 
 /**
- * 应单方那一腿此刻付不付得出（写者层，给玩家可读的拒因）：放下了的货不能当面交出；余额不够即「数量不够」并带实有与所需。
+ * 应单方那一腿此刻付不付得出（写者层，给玩家可读的拒因；与挂单同一处判，trade.mjs#requireInHand）：随身够即过；
+ * 随身不够而连同本人放在此地的够，是货放下了——「先拿起」；合计仍不够即「数量不够」并带实有与所需。
  * @param {OfferEngine} engine @param {object} state @param {Record<string, unknown>} effect
  */
 function requirePayable(engine, state, effect) {
-  const o = offerOf(engine, state, effect.offer);
-  const from = String(effect.from);
-  if (lotSpot(engine, state, from) !== null) throw refuse(`offer.accept: ${from} is put down somewhere, pick it up first`, { reason: 'why_already_put_down' });
-  const have = accountsOf(engine, state, parseAccount(engine, from).holder).find((a) => a.account === from)?.balance ?? 0n;
-  if (have < o.want.qty) throw refuse(`offer.accept: ${from} holds ${have}, ${o.id} wants ${o.want.qty}`, { reason: 'why_not_enough', have: factQty(have), want: factQty(o.want.qty) });
+  requireInHand(engine, state, String(effect.from), offerOf(engine, state, effect.offer).want.qty);
 }
 
 /** 写入期的写者：解析期与写入期各跑一遍 check（同一提案前面的效果可能已改了状态），再调规则函数。 @param {() => void} check @param {(tx: unknown) => unknown} run */

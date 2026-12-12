@@ -4,13 +4,19 @@
 // 每条配一个故意改坏核心规则的补丁（随 PR 交云机核对），改坏后对应用例必须变红。
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { saveSlot, loadSlot, replay_apply } from '../../server-plugin/index.mjs';
-import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
+import { dim } from '../../server-plugin/kernel/dimensions.mjs';
+import { runTransaction, settleActivity, startActivity } from '../../server-plugin/kernel/transaction.mjs';
 import { awake } from '../../server-plugin/rules/body/action-capacity.mjs';
+import { reshapingOf } from '../../server-plugin/rules/body/reshape.mjs';
 import { lotSpot, openAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
-import { acceptOffer } from '../../server-plugin/rules/economy/offers.mjs';
+import { acceptOffer, intoHand, payingAccount, postOffer } from '../../server-plugin/rules/economy/offers.mjs';
+import { endowOrgs } from '../../server-plugin/rules/economy/org-endow.mjs';
 import { householdOf } from '../../server-plugin/rules/economy/surplus.mjs';
+import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
+import { orgIdsOf, ORG_KIND } from '../../server-plugin/rules/polity/govern.mjs';
 import { putAway } from '../../server-plugin/rules/place/stow.mjs';
 import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
 import { openWorld, rowsOf } from '../support/alive1-world.mjs';
@@ -107,11 +113,11 @@ test('2. 放下一堆再取同样的货：放下的那堆不并进身上；放�
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
 });
 
-test('3. 喝到见底：身上 5 件、脚下罐里 10 件，一口 12 件喝得成（先喝身上的、不够再喝脚下的）；合计不够即拒；剩下 3 件一口喝干', async () => {
-  const { g, who } = await open('consol-drink-');
+/** 造「身上 5 件水、脚下罐里 10 件水」的前提（全用正式动作），返回身上那一批的账户。 */
+function fiveAndTen(g, who) {
   const vessels = () => accountsOf(g.engine, g.state, who).filter((a) => VESSELS.includes(a.resource) && a.balance > 0);
   const placedVessels = () => vessels().filter((a) => lotSpot(g.engine, g.state, a.account) !== null);
-  // 前提全用正式动作造：三只空容器放在落脚处，拿一只去打 10 件水，连水放回地上。
+  // 三只空容器放在落脚处，拿一只去打 10 件水，连水放回地上。
   for (const v of vessels()) ok(stow(g, who, v.account, 1, PUT));
   const [vessel] = placedVessels();
   ok(stow(g, who, vessel.account, 1, PICK));
@@ -128,7 +134,12 @@ test('3. 喝到见底：身上 5 件、脚下罐里 10 件，一口 12 件喝得
   assert.ok(empty, '前提：地上有一只没盛水的容器');
   ok(draw(g, who, 5));
   assert.deepEqual(shape(g, who, WATER), ['carried:5', 'placed:10'], '前提：身上 5 件、脚下 10 件');
-  const mine = lots(g, who, WATER).find((a) => !a.placed).account;
+  return lots(g, who, WATER).find((a) => !a.placed).account;
+}
+
+test('3. 喝到见底：身上 5 件、脚下罐里 10 件，一口 12 件喝得成（先喝身上的、不够再喝脚下的）；合计不够即拒；剩下 3 件一口喝干', async () => {
+  const { g, who } = await open('consol-drink-');
+  const mine = fiveAndTen(g, who);
   // 16 件：身上加脚下只有 15 件，拒。
   const short = drink(g, who, mine, 16);
   assert.deepEqual([short.ok, short.code], [false, 'E-ACT-PRECONDITION']);
@@ -248,4 +259,140 @@ test('8. 不变量二：开局即成立；全世界照常过三天，每两小�
     assert.deepEqual(splitLots(g.engine, g.state), [], `第 ${t + step} 分钟`);
   }
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
+});
+
+// ---- 白居易第 1 轮退修（李白 12-12 裁定）----
+
+/** 开喝（只开工，不推进时间）：玩家与居民开始一件活动的同一入口（kernel/transaction.mjs#startActivity）。 */
+const beginDrink = (g, who, account, qty) => startActivity(g.engine, g.state, { effects: [{ op: 'ingest', actor: who, account, qty }] }, who);
+/** 一批水中途少了 n 件（经账本正式写入口记进损耗去处：被人拿走还是洒了，对正喝着的人是一回事）。 */
+const lose = (g, account, n) => tx(g, (t) => post(g.engine, g.state, { legs: [{ account, delta: -n }, { sink: 'sink_loss', resource: WATER, qty: n }], reason: 'verb_take' }, t));
+/** 到期结算里实际喝下的克数（摄入事件记的质量；一件水 1 g）。 */
+const grams = (settled, who) => settled.events.map((e) => Object(e.payload)).filter((p) => p.subject === who && typeof p.massKg === 'number').map((p) => Math.round(p.massKg * 1000));
+const refusedFor = (r, reason) => assert.deepEqual([r.ok, r.code, r.facts?.reason], [false, 'E-ACT-PRECONDITION', reason], JSON.stringify(r.facts));
+
+test('9. 喝到一半脚下的水少了：到期按还拿得到的喝——脚下剩 2 件喝到 7 件，脚下全没了喝到身上的 5 件；一件也拿不到才算没喝成，活动照常收尾', async () => {
+  // 手算：开喝 12 件（开工时身上 5 + 脚下 10 = 15 件，够）。到期：脚下少了 8 件，还拿得到 5 + 2 = 7 件，喝 7 件；脚下 10 件全没了，喝身上的 5 件。
+  for (const [gone, left, drunk] of [[8, ['carried:5', 'placed:2'], 7], [10, ['carried:5'], 5]]) {
+    const { g, who } = await open('consol-sip-');
+    const mine = fiveAndTen(g, who);
+    const started = beginDrink(g, who, mine, 12);
+    ok(started);
+    assert.ok(started.minutes > 0, '前提：喝水要花时间');
+    lose(g, lots(g, who, WATER).find((a) => a.placed).account, gone);
+    assert.deepEqual(shape(g, who, WATER), left, `前提：脚下少了 ${gone} 件`);
+    const settled = settleActivity(g.engine, g.state, who);
+    ok(settled);
+    assert.deepEqual(grams(settled, who), [drunk], `喝到 ${drunk} 件`);
+    assert.deepEqual(shape(g, who, WATER), [], '还拿得到的都喝了');
+    assert.equal(g.state.activities?.[who]?.due, undefined, '活动收了尾');
+    assert.deepEqual(conservationCheck(g.engine, g.state), []);
+  }
+  // 身上、脚下都没了：一件也拿不到，这一口没喝成（时间已经花了），带「数量不够」与实有 0、所需 12；活动照常收尾，不卡住人。
+  const { g, who } = await open('consol-sip-none-');
+  const mine = fiveAndTen(g, who);
+  ok(beginDrink(g, who, mine, 12));
+  for (const a of lots(g, who, WATER)) lose(g, a.account, a.balance);
+  const none = Object(settleActivity(g.engine, g.state, who));
+  assert.deepEqual([none.ok, none.code, none.facts], [false, 'E-ACT-PRECONDITION', { reason: 'why_not_enough', have: 0, want: 12 }]);
+  assert.equal(g.state.activities?.[who]?.due, undefined, '活动收了尾');
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+});
+
+test('10. 身上不够、脚下够的买卖：挂卖与应单都说「先拿起」；身上加脚下仍不够才说「数量不够」并带实有与所需；拿起来就成交', async () => {
+  const { g, who, residents } = await open('consol-feet-');
+  for (let i = 0; i < 3; i += 1) ok(gather(g, who));
+  ok(stow(g, who, lots(g, who, WOOD)[0].account, 2, PUT));
+  assert.deepEqual(shape(g, who, WOOD), ['carried:1', 'placed:2'], '前提：身上 1 件、脚下 2 件');
+  const hand = lots(g, who, WOOD).find((a) => !a.placed).account;
+  // 挂卖：3 件（身上 1 + 脚下 2 够）说先拿起；4 件（合计 3 件不够）说数量不够。
+  const sell = (qty) => g.submitProposal({ effects: [{ op: 'offer.post', from: hand, qty, wantResource: COIN, wantQty: 1 }] });
+  refusedFor(sell(3), 'why_already_put_down');
+  const short = sell(4);
+  assert.deepEqual([short.ok, short.code, short.facts], [false, 'E-ACT-PRECONDITION', { reason: 'why_not_enough', have: 3, want: 4 }]);
+  assert.equal((g.state.tradeOffers?.offers ?? []).some((o) => o.maker === who), false, '被拒的单不进账簿');
+  // 应单：一位居民当面各出 1 枚铜钱收 3 件、收 4 件柴（居民自己挂单的同一入口）。
+  const bid = (b, wantQty) => {
+    let o;
+    tx(g, (t) => { o = postOffer(g.engine, g.state, { from: b.pay, qty: 1, wantTo: intoHand(g.engine, g.state, b.id, WOOD, b.pay.split('/')[1], t), wantQty }, t); });
+    return o;
+  };
+  const buyer = buyerAt(g, residents, placeOf(g.engine, g.state, who));
+  const [want3, want4] = [bid(buyer, 3), bid(buyer, 4)];
+  assert.equal(payingAccount(g.engine, g.state, who, want3), hand, '应单的付款账户只从随身的挑');
+  const accept = (o, from) => g.submitProposal({ effects: [{ op: 'offer.accept', offer: o.id, from }] });
+  refusedFor(accept(want3, hand), 'why_already_put_down');
+  const few = accept(want4, hand);
+  assert.deepEqual([few.ok, few.code, few.facts], [false, 'E-ACT-PRECONDITION', { reason: 'why_not_enough', have: 3, want: 4 }]);
+  assert.deepEqual(shape(g, who, WOOD), ['carried:1', 'placed:2'], '被拒时一件不动');
+  // 拿起脚下的 2 件：身上 3 件，要 3 件的单应得了。拿起花了工夫，重新请一位此刻有空的居民到跟前挂单。
+  ok(stow(g, who, lots(g, who, WOOD).find((a) => a.placed).account, 2, PICK));
+  assert.deepEqual(shape(g, who, WOOD), ['carried:3']);
+  const again = buyerAt(g, residents, placeOf(g.engine, g.state, who));
+  const fresh = bid(again, 3);
+  const before = [sum(g, who, COIN), sum(g, again.id, WOOD), sum(g, again.id, COIN)];
+  ok(accept(fresh, payingAccount(g.engine, g.state, who, fresh)));
+  assert.deepEqual([sum(g, who, WOOD), sum(g, who, COIN), sum(g, again.id, WOOD), sum(g, again.id, COIN)], [0, before[0] + 1, before[1] + 3, before[2] - 1]);
+  assert.deepEqual(splitLots(g.engine, g.state, [who, again.id]), []);
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+});
+
+// 重塑规则表：凝质的资源、批次键前缀与元核的资源、分区都从数据读，不写在测试里。
+const RESHAPE_RULES = Object.fromEntries(JSON.parse(readFileSync(new URL('../../world/rules/tables/reshape.json', import.meta.url), 'utf8')).rows.map((r) => [r.key, r.value]));
+
+test('11. 同一地点两人身毁重塑：各人的凝质批次各记各的（键即身份，不并堆，也不算分裂的散货）；活人从里面拿出来的，到手是普通散货', async () => {
+  const { g, who, residents } = await open('consol-reshape-');
+  const { engine } = g;
+  const { matter, core } = RESHAPE_RULES;
+  const root = engine.bake.placeTree.byLevel[0];
+  const alive = (r) => g.state.terminated?.[r] === undefined && placeOf(engine, g.state, r) !== null && (g.state.activities?.[r]?.effects ?? []).every((e) => e.op !== 'walk');
+  const other = residents.find(alive);
+  assert.ok(other, '前提：有一位不在路上的居民');
+  ok(g.submitProposal({ effects: [{ op: 'move', subject: other, to: placeOf(engine, g.state, who) }] }));
+  // 另一位持元核者：任何持有元核的个体同样重塑（body/core.mjs，不读玩家席位）。第 0 日经账本正式写入口给这位居民一枚。
+  tx(g, (t) => {
+    const account = openAccount(engine, g.state, other, { kind: core.resource }, core.purpose, t);
+    post(engine, g.state, { legs: [{ source: core.source, resource: core.resource, qty: core.count }, { account, delta: core.count }], reason: core.reason }, t);
+  });
+  for (const id of [other, who]) ok(g.submitProposal({ effects: [{ op: 'destroy', entity: id }] }));
+  ok(g.advance(1440));
+  const view = (id) => reshapingOf(engine, g.state, id);
+  assert.ok(view(who) !== null && view(other) !== null, '前提：两人都在重塑');
+  assert.equal(view(who).place, view(other).place, '前提：两人倒在同一地点');
+  const keyOf = (a) => a.account.split('/')[3];
+  for (const resource of [matter.water, matter.tissue]) {
+    const mine = (id) => lots(g, root, resource).filter((a) => a.placed && keyOf(a) === `${matter.lotPrefix}${id}`);
+    assert.deepEqual([mine(who).length, mine(other).length, lots(g, root, resource).length], [1, 1, 2], `${resource}：世界根名下同一处两批，一人一批`);
+  }
+  assert.deepEqual(splitLots(engine, g.state), [], '键即身份的批次不算分裂的散货；全世界别的散货也没有分裂');
+  assert.deepEqual(conservationCheck(engine, g.state), []);
+  // 找一个手头没事、到得了现场的活人，经通用拿起原语从化身那一批里拿走 100 件。
+  const lot = lots(g, root, matter.water).find((a) => keyOf(a) === `${matter.lotPrefix}${who}`);
+  const place = view(who).place;
+  const taker = residents.find((r) => r !== other && alive(r) && g.submitProposal({ effects: [{ op: 'move', subject: r, to: place }] }).ok
+    && g.submitProposal({ effects: [{ op: 'stow', actor: r, account: lot.account, qty: 100, direction: PICK }] }).ok);
+  assert.ok(taker, '前提：有另一个活人能到场拿走');
+  const got = lots(g, taker, matter.water);
+  assert.deepEqual(got.map((a) => [a.balance, a.placed]), [[100, false]], '拿到手是随身一批');
+  assert.equal(keyOf(got[0]).startsWith(matter.lotPrefix), false, '到手是普通散货批次，不带重塑批次的身份键');
+  assert.deepEqual(splitLots(engine, g.state, [taker, root]), []);
+  assert.deepEqual(conservationCheck(engine, g.state), []);
+});
+
+test('12. 开局公库：同一入口在第 0 日再入一次账，钱并进公库原来那一批，不另开一户', async () => {
+  const { g } = await open('consol-treasury-');
+  const { engine } = g;
+  const general = Object(ruleValue(engine.docData, 'polity', 'rolesPurposes')).general;
+  const { fundsDimension } = Object(ruleValue(engine.docData, 'economyLedger', 'orgEndowment'));
+  const orgs = [...orgIdsOf(engine)];
+  // 开局公库的数只读组织行的维度（资源 → 枚数），非零的才入账。
+  const funded = orgs.flatMap((org) => Object.entries(Object(dim(engine, g.state, ORG_KIND, org, fundsDimension).value)).filter(([, n]) => n !== 0).map(([resource, n]) => ({ org, resource, n: Number(n) })));
+  assert.ok(funded.length > 0, '前提：有组织开局带公库');
+  const treasury = (f) => accountsOf(engine, g.state, f.org).filter((a) => a.purpose === general && a.resource === f.resource && a.balance > 0).map((a) => [a.account, a.balance]);
+  const before = funded.map(treasury);
+  assert.deepEqual(before.map((lot) => lot.length), funded.map(() => 1), '前提：开局公库每种钱一批');
+  tx(g, (t) => endowOrgs(engine, g.state, t));
+  assert.deepEqual(funded.map(treasury), funded.map((f, i) => [[before[i][0][0], before[i][0][1] + f.n]]), '再入的钱并进原来那一批');
+  assert.deepEqual(splitLots(engine, g.state, orgs), []);
+  assert.deepEqual(conservationCheck(engine, g.state), []);
 });

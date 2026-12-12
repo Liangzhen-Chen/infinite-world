@@ -22,6 +22,15 @@ export function withinReach(engine, state, subject, account) {
   return here !== null && zoneAt(engine, state, spot) === here;
 }
 
+/**
+ * 这批货主体此刻伸手拿不拿得到（吃喝合计、做工取料同一处判，不各写一遍；归谁、有没有权动另由 atHand / mayTakeFrom 管）：
+ * 随身带着的（没有落点）只有物主本人拿得到；放下的，人就在那个地点才拿得到（withinReach）。
+ * @param {ReachEngine} engine @param {object} state @param {string} subject @param {string} account @returns {boolean}
+ */
+export function inReach(engine, state, subject, account) {
+  return lotSpot(engine, state, account) === null ? parseAccount(engine, account).holder === subject : withinReach(engine, state, subject, account);
+}
+
 /** 地点 → 放在那儿的账户（账户串升序）。只随批次属性变。 @param {ReachEngine} engine @param {object} state @returns {ReadonlyMap<string, readonly string[]>} */
 function lotsByPlace(engine, state) {
   return stateMemo(state, engine, [PLACE_MEMO], () => {

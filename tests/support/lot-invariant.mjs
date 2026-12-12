@@ -1,6 +1,7 @@
 // 不变量二（收口二）：同持有人、同种、同用途、同落点（随身，或同一地点）的散货恒为一批。
-// 这里只按账本的公开读口与规则数据独立数一遍（不调唯一入账点 lotFor），给各测试在任意时刻核对；逐件物（一件一户）与不可支配的专用分区不在其列。
-import { accountsOf, isPiece, isSpendable, lotSpot } from '../../server-plugin/rules/economy/ledger.mjs';
+// 这里只按账本的公开读口与规则数据独立数一遍（不调唯一入账点 lotFor），给各测试在任意时刻核对；键即身份的批次（ledger.mjs#isLoose 为否：逐件物一件一户、
+// 重塑中个体的凝质批次等）与不可支配的专用分区不在其列。
+import { accountsOf, isLoose, isSpendable, lotSpot } from '../../server-plugin/rules/economy/ledger.mjs';
 import { zoneAt } from '../../server-plugin/rules/place/zone.mjs';
 
 /**
@@ -14,7 +15,7 @@ export function splitLots(engine, state, holders = Object.keys(Object(state.acco
     /** @type {Map<string, string[]>} */
     const groups = new Map();
     for (const a of accountsOf(engine, state, holder)) {
-      if (a.balance <= 0n || isPiece(engine, a.account) || !isSpendable(engine, a.purpose)) continue;
+      if (a.balance <= 0n || !isLoose(engine, a.account) || !isSpendable(engine, a.purpose)) continue;
       const spot = lotSpot(engine, state, a.account);
       const stead = spot === null ? 'carried' : zoneAt(engine, state, spot) ?? JSON.stringify(spot);
       const key = JSON.stringify([a.purpose, a.resource, stead]);

@@ -19,7 +19,7 @@ import { stateMemo } from '../../kernel/memo.mjs';
 import { minuteMemo } from '../time_env/calendar.mjs';
 import { HOLDING_INPUTS } from '../social/holdings.mjs';
 import { placeOf } from '../place/zone.mjs';
-import { LEDGER, accountInputs, accountsOf, isMedium, isSpendable, lotSpot, physicalItemOf, minQty, readQty } from './ledger.mjs';
+import { LEDGER, accountInputs, accountsOf, inHand, isMedium, isSpendable, physicalItemOf, minQty, readQty } from './ledger.mjs';
 import { canonical, kindOfEntity, matchPaths } from '../../kernel/storage.mjs';
 import { liveIndex } from './offers.mjs';
 import { atOwnHome } from '../place/reach.mjs';
@@ -67,7 +67,7 @@ function offersText(engine, state, m, at, side) {
 }
 
 /** 一个人此刻有多少可出价的钱（随身、可支配、有余额的交换媒介）。 @param {SurplusEngine} engine @param {object} state @param {string} m */
-const hasMoney = (engine, state, m) => accountsOf(engine, state, m).some((a) => a.balance > 0n && isSpendable(engine, a.purpose) && lotSpot(engine, state, a.account) === null && isMedium(engine, a.resource));
+const hasMoney = (engine, state, m) => inHand(engine, state, m, (a) => isMedium(engine, a.resource)).length > 0;
 
 /** 一个人记得的扑空（各市集合起来，资源 → 余量串，几处取最大）。 @param {SurplusEngine} engine @param {object} state @param {string} m @param {number} at @returns {Record<string, string>} */
 function stallText(engine, state, m, at) {

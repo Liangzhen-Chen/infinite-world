@@ -10,7 +10,7 @@
 // 先判清醒（awake）再判能力（can），不够即 E-ACT-CAPACITY（同 take、stow）；世界状态上的拒绝是 E-ACT-PRECONDITION；参数不合是 E-EFF-PARAM。解析阶段与写入阶段各核一遍，全过才写。
 import { KernelError } from '../../kernel/errors.mjs';
 import { dim } from '../../kernel/dimensions.mjs';
-import { kindOfEntity } from '../../kernel/storage.mjs';
+import { kindOfEntity, readPath } from '../../kernel/storage.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { txEmit } from '../../kernel/transaction.mjs';
 import { fixedUnits8, fixedDivide8, fixedToNumber8 } from '../../kernel/det-math.mjs';
@@ -19,8 +19,8 @@ import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { awake, can, terminated } from '../body/action-capacity.mjs';
 import { bodyOf } from '../body/body.mjs';
 import { onItem, supplyOf, intakeMinutes, intakeVolumes } from '../body/edible.mjs';
-import { accountsOf, drawAcross, isPiece, isSpendable, lotSpot, parseAccount, physicalItemOf, post, postStockTake, stockTakeRule, countNumber, qtyOf, factQty } from '../economy/ledger.mjs';
-import { withinReach, mayTakeFrom } from '../place/reach.mjs';
+import { accountsOf, drawAcross, isLoose, isSpendable, lotSpot, parseAccount, physicalItemOf, post, postStockTake, stockTakeRule, countNumber, qtyOf, factQty, minQty } from '../economy/ledger.mjs';
+import { inReach, withinReach, mayTakeFrom } from '../place/reach.mjs';
 import { sourceHere } from '../place/resource-field.mjs';
 import { onConsumed } from './intake.mjs';
 import { settleNeeds } from './need.mjs';
@@ -54,23 +54,26 @@ export function ingestible(engine, state, subject, account) {
 }
 
 /**
- * 吃喝点名的这批货连同够得着的同一份：点名的那一户在前，再加同一持有人、同种、同用途、此刻同样吃得到的另一户（持有人是本人即随身的与脚下放着的；是别人即同放在这一处的）。
+ * 吃喝点名的这批货连同够得着的同一份：点名的那一户在前，再加同一持有人、同种、同用途的散货批次里此刻同样伸手拿得到的另一户
+ * （拿不拿得到只问 place/reach.mjs#inReach，与做工取料同一处判：持有人是本人即随身的与脚下放着的；是别人即同放在这一处的）。
  * 身上剩半口、脚下还有半口，合起来就是一口；不跨持有人（不替人动家人、家户的货）。只读；吃喝的计划与居民掂量吃几件同读这一处。
  * @param {IngestEngine} engine @param {object} state @param {string} subject @param {string} account @returns {Array<{account: string, balance: bigint}>}
  */
 function pileOf(engine, state, subject, account) {
   const { holder, resource, purpose } = parseAccount(engine, account);
-  const near = (/** @type {string} */ text) => (holder === subject && lotSpot(engine, state, text) === null) || withinReach(engine, state, subject, text);
   const lots = accountsOf(engine, state, holder).filter((a) => a.resource === resource && a.purpose === purpose && a.balance > 0n);
-  return [...lots.filter((a) => a.account === account), ...lots.filter((a) => a.account !== account && !isPiece(engine, a.account) && near(a.account))].map((a) => ({ account: a.account, balance: a.balance }));
+  return [...lots.filter((a) => a.account === account), ...lots.filter((a) => a.account !== account && isLoose(engine, a.account) && inReach(engine, state, subject, a.account))].map((a) => ({ account: a.account, balance: a.balance }));
 }
 
 /**
  * ingest 的计划（解析阶段与写入阶段同一份纯读核对，见文件头）：账户须是行动者名下已开的，或是放在同一地点、行动者有权拿的别人的（reach.mjs#mayTakeFrom；别人随身带的不行），用途可支配、件数够；放在某处的货（落点有值）要人就在那个地点才吃得到。
  * 件数按点名的这一户连同够得着的同一份合计（pileOf），先扣点名的那一户、不够再扣另一户（账本的 drawAcross）。
- * @param {IngestEngine} engine @param {object} state @param {Record<string, unknown>} effect @returns {{subject: string, account: string, item: string, qty: number, draws: Array<{account: string, qty: bigint}>, massKg: number, minutes: number, volumes: ReadonlyMap<string, bigint>}}
+ * 开工（settling 为否）：要的件数须不超过这一份的合计，点名的那一户须在手边。到期结算（settling 为真）：时间已经花了，按此刻仍伸手拿得到的实有件数吃喝——
+ * 中途被人拿走一部分，就吃到剩下的（质量、体积、补多少都按实际吃下的件数算），一件也拿不到了才拒；点名的那一户腾空了不要紧，同一份里别的批次照样算。
+ * @param {IngestEngine} engine @param {object} state @param {Record<string, unknown>} effect @param {boolean} [settling] 到期结算（开工准入不给）
+ * @returns {{subject: string, account: string, item: string, qty: number, draws: Array<{account: string, qty: bigint}>, massKg: number, minutes: number, volumes: ReadonlyMap<string, bigint>}}
  */
-function planIngest(engine, state, effect) {
+function planIngest(engine, state, effect, settling = false) {
   if (Object.hasOwn(effect, ROUTE)) throw new KernelError('E-EFF-PARAM', {}, 'ingest.route: not supported yet (no route by mouth is registered), not silently ignored');
   const subject = String(effect.actor);
   const account = String(effect.account);
@@ -79,18 +82,20 @@ function planIngest(engine, state, effect) {
   const { holder, resource, purpose } = parseAccount(engine, account);
   checkAble(engine, state, subject);
   const mine = holder === subject || withinReach(engine, state, subject, account) ? accountsOf(engine, state, holder).find((a) => a.account === account) : undefined;
-  if (mine === undefined) throw refuse(`${account} is neither an open account of ${subject} nor lying within reach`, { reason: 'why_not_within_reach' });
+  if (mine === undefined && !settling) throw refuse(`${account} is neither an open account of ${subject} nor lying within reach`, { reason: 'why_not_within_reach' });
   // 别人名下放着的货：同一物权判断（reach.mjs#mayTakeFrom，与拿起、菜单候选同一处）；吃喝也不是进邻居家顺手吃光的理由。
   if (holder !== subject && !mayTakeFrom(engine, state, subject, holder)) throw refuse(`${account} belongs to ${holder}, ${subject} has no standing to eat or drink it`, { reason: 'why_not_yours' });
   if (!isSpendable(engine, purpose)) throw refuse(`${account} is set aside (${purpose}), it cannot be eaten or drunk`, { reason: 'why_set_aside' });
-  const pile = pileOf(engine, state, subject, account);
+  // 到期结算只数此刻伸手拿得到的（点名的那一户也一样：已经不在手边的不算）。
+  const pile = pileOf(engine, state, subject, account).filter((a) => !settling || inReach(engine, state, subject, a.account));
   const have = pile.reduce((sum, a) => sum + a.balance, 0n);
-  if (asked > have) throw refuse(`${account} and what lies with it hold ${have}, not ${asked}`, { reason: 'why_not_enough', have: factQty(have), want: factQty(asked) });
-  const qty = countNumber(asked);
-  if (lotSpot(engine, state, account) !== null && !withinReach(engine, state, subject, account)) throw refuse(`${subject} is not where ${account} was put down`, { reason: 'why_not_same_place' });
+  if (settling ? have < 1n : asked > have) throw refuse(`${account} and what lies with it hold ${have}, not ${asked}`, { reason: 'why_not_enough', have: factQty(have), want: factQty(asked) });
+  const taken = minQty(asked, have);
+  const qty = countNumber(taken);
+  if (!settling && lotSpot(engine, state, account) !== null && !withinReach(engine, state, subject, account)) throw refuse(`${subject} is not where ${account} was put down`, { reason: 'why_not_same_place' });
   if (!ingestible(engine, state, subject, account)) throw refuse(`${subject} can get nothing from eating or drinking ${resource}`, { reason: 'why_nothing_to_gain' });
   const item = String(physicalItemOf(engine, resource));
-  return { subject, account, item, qty, draws: drawAcross(pile, asked), ...portion(engine, state, subject, item, qty) };
+  return { subject, account, item, qty, draws: drawAcross(pile, taken), ...portion(engine, state, subject, item, qty) };
 }
 
 /**
@@ -230,10 +235,12 @@ function swallow(engine, state, meal, settleAccounts, tx) {
 
 /** ingest 的写者（见文件头）。 @param {IngestEngine} engine @param {object} state @param {Record<string, unknown>} effect */
 export function ingestWriter(engine, state, effect) {
+  // 行动者有进行中活动即是到期结算（开工时没有：startActivity 对已有活动直接拒；同 craft、take 的判法）；写入时活动记录已删，所以在这里定下。
+  const settling = readPath(state, engine.P.activities_due(String(effect.actor))) !== undefined;
   return {
-    advanceMinutes: planIngest(engine, state, effect).minutes,
+    advanceMinutes: planIngest(engine, state, effect, settling).minutes,
     write: (/** @type {unknown} */ tx) => {
-      const { subject, account, item, qty, draws, massKg, volumes } = planIngest(engine, state, effect);
+      const { subject, account, item, qty, draws, massKg, volumes } = planIngest(engine, state, effect, settling);
       const rule = ingestRule(engine);
       const { resource, key } = parseAccount(engine, account);
       swallow(engine, state, { subject, item, massKg, volumes, lot: key }, () => {

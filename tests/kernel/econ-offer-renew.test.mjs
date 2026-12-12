@@ -78,7 +78,7 @@ test('renewOffer 拒绝：挂单人离开挂单处、出物账户余额不够', 
   assert.ok(residents.length > 0);
 });
 
-test('求购单续期认价与收货账户：都没变原号续期；同账户同件数只是价变了、或收货账户换了，撤旧挂新', async () => {
+test('求购单续期：条件没变原号续期；同账户同件数只是价变了，撤旧挂新；多开一个空户不算收货账户换了，照样原号续期', async () => {
   const { g, residents } = await open('offer-renew-bid-');
   const [buyer] = residents;
   const coin = grant(g, buyer, COIN, 400);
@@ -115,7 +115,7 @@ test('求购单续期认价与收货账户：都没变原号续期；同账户�
   assert.equal(moved.expiresAtMinute, at + 41);
 });
 
-test('卖单续期同样认收货账户：账户没变原号续期，换了撤旧挂新', async () => {
+test('卖单续期：条件没变原号续期；多开一个空户不算收货账户换了，照样原号续期，旧单不撤', async () => {
   const { g, residents } = await open('offer-renew-ask-');
   const here = (id) => placeOf(g.engine, g.state, id);
   const seller = residents.find((a) => residents.some((b) => b !== a && here(b) === here(a)));

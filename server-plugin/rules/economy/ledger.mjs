@@ -679,13 +679,27 @@ export function isSpendable(engine, purpose) {
 }
 
 /**
- * 持有人名下同用途、同资源的散货户（不是单件实例），分两拨、各按账户串序：有货的（带各自的落点），和空户（余额 0；空户不留落点，货落到哪儿都能用）。只读。
+ * 这个账户是不是散货批次：账户键是账本自己发的批次键（newLotKey：rules.economyLedger.account.lotPrefix + 序号）。
+ * 别的键都是开户方点名的身份键——逐件实例（instanceLotPrefix + 实例 id）、重塑中个体的凝质批次、未物化储备的份额等，键即身份：一键一户，不并堆，也不往里并别的货。
+ * 不变量二与唯一入账点只管散货批次。只按账户键的文法判，不认资源、用途、持有人代号。
+ * @param {LedgerEngine} engine @param {string} account @returns {boolean}
+ */
+export function isLoose(engine, account) {
+  const { lotPrefix } = accountRule(engine);
+  const { key } = parseAccount(engine, account);
+  return key.startsWith(lotPrefix) && LOT_SERIAL.test(key.slice(lotPrefix.length));
+}
+/** 批次键里的序号（newLotKey 发的十进制整数）。 */
+const LOT_SERIAL = /^(0|[1-9]\d*)$/;
+
+/**
+ * 持有人名下同用途、同资源的散货户（isLoose：不是逐件实例等键即身份的批次），分两拨、各按账户串序：有货的（带各自的落点），和空户（余额 0；空户不留落点，货落到哪儿都能用）。只读。
  * 「一种散货现在记在哪几户」全书只在这里数，随身那一户（carriedBulk）与唯一入账点（lotFor）同读它。
  * @param {LedgerEngine} engine @param {LedgerState} state @param {string} holder @param {string} resource @param {string} purpose
  * @returns {{held: Array<{account: string, spot: Readonly<Spot> | null}>, empty: string[]}}
  */
 function looseLots(engine, state, holder, resource, purpose) {
-  const all = accountsOf(engine, state, holder).filter((a) => a.resource === resource && a.purpose === purpose && !isPiece(engine, a.account));
+  const all = accountsOf(engine, state, holder).filter((a) => a.resource === resource && a.purpose === purpose && isLoose(engine, a.account));
   return {
     held: all.filter((a) => a.balance > 0n).map((a) => ({ account: a.account, spot: lotSpot(engine, state, a.account) })),
     empty: all.filter((a) => a.balance === 0n).map((a) => a.account),
@@ -703,13 +717,27 @@ export function carriedBulk(engine, state, holder, resource, purpose) {
 }
 
 /**
- * 长期引用里的账户串（挂单的出物户、收货户）用时指的是哪一户：逐件物就是它自己（键即那一件）；散货只认它的（持有人、资源、用途），
+ * 持有人此刻拿得出手的账户（付款、交货的挑户全书只此一处）：名下可支配、随身（没有落点）、有余额、合 fits 的，余额多的在前、平手按账户串；一户也没有即空表。只读。
+ * 当面交割只交随身的货（trade.mjs#requireHandOver）：玩家应单时付款账户的读数（offers.mjs#payingAccount）、居民出价的钱与应单、议价时交的货（trade-mind.mjs）、
+ * 家里人有没有钱（surplus.mjs）同调这一处，不各写一遍。
+ * @param {LedgerEngine} engine @param {LedgerState} state @param {string} holder @param {(a: Readonly<{account: string, purpose: string, resource: string, key: string, balance: bigint}>) => boolean} [fits]
+ * @returns {Array<{account: string, resource: string, balance: bigint}>}
+ */
+export function inHand(engine, state, holder, fits = () => true) {
+  return accountsOf(engine, state, holder)
+    .filter((a) => a.balance > 0n && isSpendable(engine, a.purpose) && lotSpot(engine, state, a.account) === null && fits(a))
+    .map((a) => ({ account: a.account, resource: a.resource, balance: a.balance }))
+    .sort((a, b) => (a.balance > b.balance ? -1 : a.balance < b.balance ? 1 : cmp(a.account, b.account)));
+}
+
+/**
+ * 长期引用里的账户串（挂单的出物户、收货户）用时指的是哪一户：键即身份的批次（逐件物等，isLoose 为否）就是它自己；散货只认它的（持有人、资源、用途），
  * 它自己还是随身有货的那一批就还是它，否则 = 那人此刻随身的那一户（carriedBulk），一户也没有才照原串。
  * 合堆、放下再拿起都会换户，引用不因此作废；货全放下了随身没有，照样交不出。只读。
  * @param {LedgerEngine} engine @param {LedgerState} state @param {string} account @returns {string}
  */
 export function carriedNow(engine, state, account) {
-  if (isPiece(engine, account)) return account;
+  if (!isLoose(engine, account)) return account;
   const a = parseAccount(engine, account);
   const mine = looseLots(engine, state, a.holder, a.resource, a.purpose).held.some((x) => x.account === account && x.spot === null);
   return mine ? account : carriedBulk(engine, state, a.holder, a.resource, a.purpose) ?? account;
@@ -731,10 +759,12 @@ function sameStead(engine, state, a, b) {
  * 唯一入账点（收口二；不变量二：同持有人、同种、同用途、同落点的散货恒为一批）：一批货进到 holder 名下、落在 spot（null 即随身）时，记进哪个账户、落点写什么。
  * 做工产出、取用、成交与要约收货、拿起放下、归户、碎裂洒落、遗物落地、终止分流、开局入账都问这里，别处不再自己挑户、开户。依次：
  * ① 那一处已有同种有货的户：并进去，落点沿用那一堆的（同一地点里货不因并堆挪格；post 的 K-3 落点核对不改）；点名的 into 正是其中之一就是它；
- * ② into（调用方点名的收货户，如转让原语写明的那一户）：没开即照它的键开，开着须是空户；
- * ③ 来货 from 的键：整户挪动（whole）且就在本人同用途名下的，原户改落点；换了主的沿用同键户（没开即开，开着须是空户）；
+ * ② into（调用方点名的收货户，如转让原语写明的那一户）：没开即照它的键开，开着须是空户；点名的键不是散货批次键（如挂单时手写的收货户键）即不照它开，货照 ③④⑤ 进散货批次；
+ * ③ 来货 from 的键：整户挪动（whole）且就在本人同用途名下的，原户改落点；换了主的沿用同键户（没开即开，开着须是空户）——
+ *    只限散货批次键：从别人名下键即身份的批次（如重塑中个体的凝质批次）里拿出来的货，到手就是普通散货，不带着那个身份键；
  * ④ 现成的空户；⑤ 新开一个批次。
- * 键即身份的批次不并：逐件实例（一件一户）与不可支配分区里按键记的份额，照 from 的键原样记（没开即开）。成本合并照 mergeAttrs（任一方未知即未知）。
+ * 键即身份的批次不并：逐件实例（一件一户）与不可支配分区里按键记的份额，照 from 的键原样记（没开即开）；别的身份键批次由开户方自己按键开、按键记（不问这里），
+ * 这里数「那一处已有的堆」「现成的空户」时一律不算它们（looseLots）。成本合并照 mergeAttrs（任一方未知即未知）。
  * @param {LotEngine} engine @param {LedgerState} state @param {Landing} q @param {unknown} tx @returns {{account: string, spot: Readonly<Spot> | null}}
  */
 export function lotFor(engine, state, q, tx) {
@@ -759,8 +789,10 @@ export function lotFor(engine, state, q, tx) {
   if (named !== undefined && (named.holder !== holder || named.resource !== resource || named.purpose !== purpose || isPiece(engine, String(q.into)))) {
     throw new KernelError('E-EFF-PARAM', {}, `lotFor: ${q.into} is not a loose ${resource} lot of ${holder} in ${purpose}`);
   }
-  const account = (named === undefined ? undefined : keyed(named.key, idle))
-    ?? (from === undefined ? undefined : keyed(from.key, (text) => idle(text) || (q.whole === true && text === q.from)))
+  // 沿用键只限散货批次键；本人名下整户挪动的仍是原户（键即身份的批次自己挪，身份不变）。
+  const carries = from !== undefined && (isLoose(engine, String(q.from)) || from.holder === holder);
+  const account = (named === undefined || !isLoose(engine, String(q.into)) ? undefined : keyed(named.key, idle))
+    ?? (from === undefined || !carries ? undefined : keyed(from.key, (text) => idle(text) || (q.whole === true && text === q.from)))
     ?? empty[0]
     ?? openAccount(engine, state, holder, { kind: resource }, purpose, tx);
   return { account, spot };
@@ -923,12 +955,12 @@ export function transferWriter(engine, state, effect) {
 
 /**
  * 转让原语点名的收货户落到哪一户：散货、点名的是对方已开着的随身可支配户时，问 lotFor（对方随身已有同种有货的批次就并进去，没有才用点名的那一户）；
- * 逐件物（键即那一件）、专用分区、没开户或放下了的照原串交给 transfer 去核、去拒。
+ * 键即身份的批次（逐件物等，isLoose 为否）、专用分区、没开户或放下了的照原串交给 transfer 去核、去拒。
  * @param {LotEngine} engine @param {LedgerState} state @param {string} text @param {unknown} tx @returns {string}
  */
 function namedLanding(engine, state, text, tx) {
   const to = parseAccount(engine, text);
-  if (isPiece(engine, text) || !isSpendable(engine, to.purpose) || balanceOf(engine, state, to) === undefined || lotSpot(engine, state, text) !== null) return text;
+  if (!isLoose(engine, text) || !isSpendable(engine, to.purpose) || balanceOf(engine, state, to) === undefined || lotSpot(engine, state, text) !== null) return text;
   return lotFor(engine, state, { holder: to.holder, resource: to.resource, purpose: to.purpose, spot: null, into: text }, tx).account;
 }
 

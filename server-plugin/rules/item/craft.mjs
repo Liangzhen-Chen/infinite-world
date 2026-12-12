@@ -35,11 +35,11 @@ import { ruleValue } from '../load/registry.mjs';
 import { handlerEntry } from '../lifecycle/terminate.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { awake } from '../body/action-capacity.mjs';
-import { LEDGER, accountsOf, drawAcross, lotFor, lotSpot, parseAccount, physicalItemOf, post } from '../economy/ledger.mjs';
+import { LEDGER, accountsOf, drawAcross, lotFor, parseAccount, physicalItemOf, post } from '../economy/ledger.mjs';
 import { distributionMax, drawByKey } from '../gen/sample.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { breakPieces } from './wear.mjs';
-import { atHand, withinReach } from '../place/reach.mjs';
+import { atHand, inReach } from '../place/reach.mjs';
 import { placeOf } from '../place/zone.mjs';
 import { resourceOfItem } from '../social/outfit.mjs';
 import { skillValue } from '../skill/skill.mjs';
@@ -178,12 +178,12 @@ export function craftHint(engine, state, actor, recipe) {
 }
 
 /**
- * 可取用的账户（见文件头）：本人及本户手边（reach.mjs#atHand）且没放下或就放在此地的实物，按账户串升序，带余额与物品。
+ * 可取用的账户（见文件头）：本人及本户手边（reach.mjs#atHand）且此刻伸手拿得到的（reach.mjs#inReach：随身的，或就放在此地的；与吃喝合计同一处判）实物，按账户串升序，带余额与物品。
  * @param {CraftEngine} engine @param {object} state @param {string} actor @returns {ReadonlyArray<{account: string, item: string, balance: bigint, instanced: boolean}>}
  */
 export function reachable(engine, state, actor) {
   const prefix = String(Object(ruleValue(engine.docData, LEDGER, ACCOUNT))[INSTANCE_LOT]);
-  return [...atHand(engine, state, actor)].filter((a) => lotSpot(engine, state, a) === null || withinReach(engine, state, actor, a)).sort(cmp).flatMap((account) => {
+  return [...atHand(engine, state, actor)].filter((a) => inReach(engine, state, actor, a)).sort(cmp).flatMap((account) => {
     const { holder, resource, key } = parseAccount(engine, account);
     const item = physicalItemOf(engine, resource);
     const bal = accountsOf(engine, state, holder).find((a) => a.account === account)?.balance ?? 0n;
