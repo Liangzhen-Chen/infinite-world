@@ -192,7 +192,13 @@ export async function mount(caps) {
     const out = [named('span', String(r.op))];
     if (typeof r.result === 'string') out.push(named('span', enumCode('result', r.result)));
     if (typeof r.code === 'string' && nameable(r.code)) out.push(named('span', r.code, HINT));
-    // 拒收事实（facts）：代号值显示其名（如为什么不行），数值配 layout.facts 里该键的显示名；没有显示名的键不露给玩家。
+    // 做成了先说用时，再说结算的事实（实得几件、原本要几件）。
+    if (r.result === RESULT_OK && r.advancedMinutes > 0) {
+      const took = num('span', r.advancedMinutes);
+      took.append(' ', named('span', layout.timeUnit));
+      out.push(took);
+    }
+    // 事实（facts；被拒时是拒收事实，做成时是结算事实）：代号值显示其名（如为什么不行），数值配 layout.facts 里该键的显示名；没有显示名的键不露给玩家。
     for (const [k, v] of Object.entries(r.facts ?? {})) {
       if (typeof v === 'string' && nameable(v)) out.push(named('span', v));
       else if (isCount(v) && Object.hasOwn(layout.facts, k)) {
@@ -200,11 +206,6 @@ export async function mount(caps) {
         f.append(named('span', layout.facts[k]), ' ', num('span', v));
         out.push(f);
       }
-    }
-    if (r.result === RESULT_OK && r.advancedMinutes > 0) {
-      const took = num('span', r.advancedMinutes);
-      took.append(' ', named('span', layout.timeUnit));
-      out.push(took);
     }
     if (r.save) {
       const slot = el('span');
