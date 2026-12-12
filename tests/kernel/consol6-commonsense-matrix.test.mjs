@@ -119,7 +119,7 @@ const DIMENSIONS = [
       const elsewhere = [...engine.bake.placeTree.parentOf.keys()].sort().find((p) => !seen.has(p) && !inPlace(engine, g.state, here, p) && drawn(g, p).length > 0);
       assert.ok(elsewhere !== undefined, '前提：世界里另有一处不在眼前的取用点');
       const before = text(g.state.activities ?? {}) + now(g);
-      const methods = Object.keys(engine.vocab.families.hmethod.entries).sort();
+      const methods = Object.keys(Object(Object(Object(engine.vocab).families).hmethod).entries).sort();
       const replies = methods.map((method) => g.submitProposal({ effects: [{ op: 'take', actor: who, place: elsewhere, stock: drawn(g, elsewhere)[0].stock, method, effortMinutes: 1 }] }));
       for (const r of replies) assert.deepEqual([r.ok, r.advancedMinutes], [false, 0], text(r));
       assert.ok(replies.some((r) => r.facts?.reason === 'why_not_same_place'), `拒因里说了人不在那儿：${text(replies.map((r) => [r.code, r.facts?.reason]))}`);
@@ -141,6 +141,7 @@ const DIMENSIONS = [
       for (const act of g.menu(null).affordances.map((a) => a.act)) {
         const entry = g.menu(null).affordances.find((a) => a.act === act);
         const intent = entry === undefined ? null : firstIntent(entry);
+        /** @type {any} */
         const plan = intent === null ? { ok: false } : engine.resolveIntent(g.state, intent);
         // 只看由这个人亲手做的事（等待这类只让时间过去的不占人，不在此列）。
         if (!plan.ok || plan.proposal.actor !== who) continue;

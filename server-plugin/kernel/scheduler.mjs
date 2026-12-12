@@ -5,7 +5,7 @@ import { KernelError } from './errors.mjs';
 import { matchPaths, readPath, writePath } from './storage.mjs';
 import { stateIndex } from './memo.mjs';
 import { GRAMMAR_TOKENS } from './handles.mjs';
-import { collectEvents, logOutcome, processInput, runTransaction, settleActivity } from './transaction.mjs';
+import { collectOutcome, logOutcome, processInput, runTransaction, settleActivity } from './transaction.mjs';
 import { EVENT_KIND, appendEntry, nextRequestSeq } from './save.mjs';
 
 /** 时钟分钟（卷二 :1014）。 @param {any} engine @param {any} state @returns {number} */
@@ -219,7 +219,7 @@ export function advance(engine, state, book, minutes, watch, stopWhen) {
         const from = cut.length;
         for (const actor of inTieOrder(engine, state, engine.agenda.dueAt(state, at, woken).filter((/** @type {string} */ a) => only === null || only.has(a)), at)) {
           // 决定过程里提交成功的事务事件全部落簿（按提交次序）；不靠决策层自己回传，漏不掉。
-          note(collectEvents(engine, state, () => { engine.agenda.decide(state, actor, at); }));
+          note(collectOutcome(engine, state, () => { engine.agenda.decide(state, actor, at); }));
         }
         woken = cut.slice(from);
       }

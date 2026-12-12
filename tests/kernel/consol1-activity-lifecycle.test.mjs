@@ -134,7 +134,7 @@ test('2. 做工中途料被拿走一部分：到期按实有的批数做，交�
   const part = settleNow(g, who);
   ok(part);
   assert.deepEqual([part.facts.batches, part.facts.asked], [1, 2], '够一批半的料只做成一批');
-  assert.equal(sumOf(g, who, FLOUR) - flour, PER_BATCH * (1 - part.facts.failed), '做成的那一批出粉，做坏的不出');
+  assert.equal(sumOf(g, who, FLOUR) - flour, PER_BATCH * (1 - Number(part.facts.failed)), '做成的那一批出粉，做坏的不出');
   assert.equal(carried(g, who, OATS).reduce((n, a) => n + a.balance, 0), PER_BATCH / 2, '只扣一批的料');
   assert.equal(g.state.activities?.[who], undefined);
   // 再开一批，中途料全没了。
@@ -156,7 +156,7 @@ test('3. 玩家做工（真实入口）：成功回包带上实做批数、做�
   ok(r);
   assert.deepEqual([r.facts.batches, r.facts.asked], [1, 1]);
   assert.ok(r.facts.failed === 0 || r.facts.failed === 1);
-  assert.equal(sumOf(g, who, FLOUR) - flour, PER_BATCH * (1 - r.facts.failed));
+  assert.equal(sumOf(g, who, FLOUR) - flour, PER_BATCH * (1 - Number(r.facts.failed)));
   assert.equal(g.state.activities?.[who], undefined);
 });
 

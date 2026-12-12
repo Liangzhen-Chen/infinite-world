@@ -87,12 +87,21 @@ export function txEmit(tx, record) {
 /** 一批提交成功的事务交出来的东西：事件，和这些事务里被打断的活动。 @typedef {{events: Array<Readonly<{verb: string, payload: object, targets: readonly string[]}>>, ended: Ended[]}} Outcome */
 
 /**
- * 收齐 fn 执行期间这个 state 上提交成功的全部事务事件与被打断的活动，按提交次序返回（回滚的事务不进）。要不要记日志由调用方定；fn 里的代码不用各自回传。
- * 同一 state 不嵌套收集；fn 抛错照抛，收集簿一并撤掉。
+ * 收齐 fn 执行期间这个 state 上提交成功的全部事务事件，按提交次序返回（回滚的事务不进）。事件要不要记日志由调用方定；fn 里的代码不用各自回传。
+ * 同一 state 不嵌套收集；fn 抛错照抛，收集簿一并撤掉。连同被打断的活动一起要的用 collectOutcome。
+ * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {() => void} fn
+ * @returns {ReadonlyArray<Readonly<{verb: string, payload: object, targets: readonly string[]}>>}
+ */
+export function collectEvents(engine, state, fn) {
+  return collectOutcome(engine, state, fn).events;
+}
+
+/**
+ * 同 collectEvents，另交回这期间提交成功的事务里被打断的活动（interruptActivity）：{events, ended}，都按提交次序。
  * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {() => void} fn
  * @returns {Outcome}
  */
-export function collectEvents(engine, state, fn) {
+export function collectOutcome(engine, state, fn) {
   const sinks = engine.eventSinks;
   if (sinks.has(state)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'nested event collection');
   /** @type {Outcome} */
