@@ -18,7 +18,7 @@ import { splitLastRemainder } from '../../kernel/det-math.mjs';
 import { ruleValue, ruleRow, unitSi, fixedRatio, worldMemo } from '../load/registry.mjs';
 import { headerOf, tableOf } from '../body/body-plan.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
-import { placeOf } from '../place/zone.mjs';
+import { placeOf, zoneAt } from '../place/zone.mjs';
 import { registerTerminationCleanup } from '../lifecycle/terminate.mjs';
 import { controlledByPlayer } from '../social/control.mjs';
 
@@ -74,6 +74,8 @@ const UNBUILT = Object.freeze({
 /** 一个持有人名下的批次属性表（卷二 §1.5 struct:holderLots：用途 → 资源种类 → 批次键 → 批次属性，不存数量）。 @typedef {Record<string, Record<string, Record<string, Record<string, unknown>>>>} HolderLots */
 /** 落点（struct:pos）。 @typedef {{w: number, x: number, y: number, z: number, coarse: boolean}} Spot */
 /** 入账腿的批次写法（规整后；spot 键在即写落点，null 即清）。 @typedef {{attrs: Record<string, unknown>} | {splitFrom: string, spot?: Spot | null}} LotSpec */
+/** 唯一入账点 lotFor 读的 engine 字段：账本要的，加按落点认地点要的（place/zone.mjs#zoneAt）。 @typedef {LedgerEngine & import('../place/zone.mjs').ZoneEngine} LotEngine */
+/** 一批货进到某人某处的去向（lotFor 的问法）。 @typedef {{holder: string, resource: string, purpose: string, spot: Spot | null, from?: string, whole?: boolean, into?: string}} Landing */
 
 const isObj = (/** @type {unknown} */ v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const cmp = (/** @type {string} */ a, /** @type {string} */ b) => (a < b ? -1 : a > b ? 1 : 0);
@@ -677,14 +679,148 @@ export function isSpendable(engine, purpose) {
 }
 
 /**
- * 持有人收同质散货、货币的那一户：同用途、同资源、随身（没有落点）、不是单件实例的第一个账户（按账户串序）；没有即 undefined。
- * 收货（成交、要约收货、拾取）都并进这一户，免得一笔一户碎到付不出钱。只读。
+ * 这个账户是不是散货批次：账户键是账本自己发的批次键（newLotKey：rules.economyLedger.account.lotPrefix + 序号）。
+ * 别的键都是开户方点名的身份键——逐件实例（instanceLotPrefix + 实例 id）、重塑中个体的凝质批次、未物化储备的份额等，键即身份：一键一户，不并堆，也不往里并别的货。
+ * 不变量二与唯一入账点只管散货批次。只按账户键的文法判，不认资源、用途、持有人代号。
+ * @param {LedgerEngine} engine @param {string} account @returns {boolean}
+ */
+export function isLoose(engine, account) {
+  const { lotPrefix } = accountRule(engine);
+  const { key } = parseAccount(engine, account);
+  return key.startsWith(lotPrefix) && LOT_SERIAL.test(key.slice(lotPrefix.length));
+}
+/** 批次键里的序号（newLotKey 发的十进制整数）。 */
+const LOT_SERIAL = /^(0|[1-9]\d*)$/;
+
+/**
+ * 持有人名下同用途、同资源的散货户（isLoose：不是逐件实例等键即身份的批次），分两拨、各按账户串序：有货的（带各自的落点），和空户（余额 0；空户不留落点，货落到哪儿都能用）。只读。
+ * 「一种散货现在记在哪几户」全书只在这里数，随身那一户（carriedBulk）与唯一入账点（lotFor）同读它。
+ * @param {LedgerEngine} engine @param {LedgerState} state @param {string} holder @param {string} resource @param {string} purpose
+ * @returns {{held: Array<{account: string, spot: Readonly<Spot> | null}>, empty: string[]}}
+ */
+function looseLots(engine, state, holder, resource, purpose) {
+  const all = accountsOf(engine, state, holder).filter((a) => a.resource === resource && a.purpose === purpose && isLoose(engine, a.account));
+  return {
+    held: all.filter((a) => a.balance > 0n).map((a) => ({ account: a.account, spot: lotSpot(engine, state, a.account) })),
+    empty: all.filter((a) => a.balance === 0n).map((a) => a.account),
+  };
+}
+
+/**
+ * 持有人随身的那一户同质散货、货币：同用途、同资源、没有落点、不是单件实例；有货的那一户在前，没有才是空户（各按账户串序）；一户也没有即 undefined。只读。
+ * 写账一律问 lotFor；这里只给只读的读者（应单前预判、挂单引用的解析、对账）用，口径与 lotFor 的随身一支相同。
  * @param {LedgerEngine} engine @param {LedgerState} state @param {string} holder @param {string} resource @param {string} purpose @returns {string | undefined}
  */
 export function carriedBulk(engine, state, holder, resource, purpose) {
+  const { held, empty } = looseLots(engine, state, holder, resource, purpose);
+  return held.find((a) => a.spot === null)?.account ?? empty[0];
+}
+
+/**
+ * 持有人此刻拿得出手的账户（付款、交货的挑户全书只此一处）：名下可支配、随身（没有落点）、有余额、合 fits 的，余额多的在前、平手按账户串；一户也没有即空表。只读。
+ * 当面交割只交随身的货（trade.mjs#requireHandOver）：玩家应单时付款账户的读数（offers.mjs#payingAccount）、居民出价的钱与应单、议价时交的货（trade-mind.mjs）、
+ * 家里人有没有钱（surplus.mjs）同调这一处，不各写一遍。
+ * @param {LedgerEngine} engine @param {LedgerState} state @param {string} holder @param {(a: Readonly<{account: string, purpose: string, resource: string, key: string, balance: bigint}>) => boolean} [fits]
+ * @returns {Array<{account: string, resource: string, balance: bigint}>}
+ */
+export function inHand(engine, state, holder, fits = () => true) {
   return accountsOf(engine, state, holder)
-    .filter((a) => a.resource === resource && a.purpose === purpose && !isPiece(engine, a.account) && lotSpot(engine, state, a.account) === null)
-    .map((a) => a.account).sort(cmp)[0];
+    .filter((a) => a.balance > 0n && isSpendable(engine, a.purpose) && lotSpot(engine, state, a.account) === null && fits(a))
+    .map((a) => ({ account: a.account, resource: a.resource, balance: a.balance }))
+    .sort((a, b) => (a.balance > b.balance ? -1 : a.balance < b.balance ? 1 : cmp(a.account, b.account)));
+}
+
+/**
+ * 长期引用里的账户串（挂单的出物户、收货户）用时指的是哪一户：键即身份的批次（逐件物等，isLoose 为否）就是它自己；散货只认它的（持有人、资源、用途），
+ * 它自己还是随身有货的那一批就还是它，否则 = 那人此刻随身的那一户（carriedBulk），一户也没有才照原串。
+ * 合堆、放下再拿起都会换户，引用不因此作废；货全放下了随身没有，照样交不出。只读。
+ * @param {LedgerEngine} engine @param {LedgerState} state @param {string} account @returns {string}
+ */
+export function carriedNow(engine, state, account) {
+  if (!isLoose(engine, account)) return account;
+  const a = parseAccount(engine, account);
+  const mine = looseLots(engine, state, a.holder, a.resource, a.purpose).held.some((x) => x.account === account && x.spot === null);
+  return mine ? account : carriedBulk(engine, state, a.holder, a.resource, a.purpose) ?? account;
+}
+
+/**
+ * 两个落点是不是同一处（lotFor 认「同落点」的口径）：都随身（null）算同，一个随身一个放下不同；都放下的按所在地点认
+ * （zoneAt，与 place/reach.mjs#withinReach、act/catalog.mjs 同口径：同一地点里够得着的就是一堆），两格都不属任何地点时须是同一格。
+ * @param {LotEngine} engine @param {LedgerState} state @param {Readonly<Spot> | null} a @param {Readonly<Spot> | null} b @returns {boolean}
+ */
+function sameStead(engine, state, a, b) {
+  if (a === null || b === null) return a === b;
+  const za = zoneAt(engine, state, a);
+  const zb = zoneAt(engine, state, b);
+  return za === null && zb === null ? sameSpot(a, b) : za === zb;
+}
+
+/**
+ * 唯一入账点（收口二；不变量二：同持有人、同种、同用途、同落点的散货恒为一批）：一批货进到 holder 名下、落在 spot（null 即随身）时，记进哪个账户、落点写什么。
+ * 做工产出、取用、成交与要约收货、拿起放下、归户、碎裂洒落、遗物落地、终止分流、开局入账都问这里，别处不再自己挑户、开户。依次：
+ * ① 那一处已有同种有货的户：并进去，落点沿用那一堆的（同一地点里货不因并堆挪格；post 的 K-3 落点核对不改）；点名的 into 正是其中之一就是它；
+ * ② into（调用方点名的收货户，如转让原语写明的那一户）：没开即照它的键开，开着须是空户；点名的键不是散货批次键（如挂单时手写的收货户键）即不照它开，货照 ③④⑤ 进散货批次；
+ * ③ 来货 from 的键：整户挪动（whole）且就在本人同用途名下的，原户改落点；换了主的沿用同键户（没开即开，开着须是空户）——
+ *    只限散货批次键：从别人名下键即身份的批次（如重塑中个体的凝质批次）里拿出来的货，到手就是普通散货，不带着那个身份键；
+ * ④ 现成的空户；⑤ 新开一个批次。
+ * 键即身份的批次不并：逐件实例（一件一户）与不可支配分区里按键记的份额，照 from 的键原样记（没开即开）；别的身份键批次由开户方自己按键开、按键记（不问这里），
+ * 这里数「那一处已有的堆」「现成的空户」时一律不算它们（looseLots）。成本合并照 mergeAttrs（任一方未知即未知）。
+ * @param {LotEngine} engine @param {LedgerState} state @param {Landing} q @param {unknown} tx @returns {{account: string, spot: Readonly<Spot> | null}}
+ */
+export function lotFor(engine, state, q, tx) {
+  const { holder, resource, purpose, spot } = q;
+  const from = q.from === undefined ? undefined : parseAccount(engine, q.from);
+  /** 同键户：没开即开；开着的由 usable 定用不用。 @param {string} key @param {(text: string) => boolean} usable @returns {string | undefined} */
+  const keyed = (key, usable) => {
+    /** @type {Account} */
+    const a = { holder, purpose, resource, key };
+    const text = accountText(engine, a);
+    if (balanceOf(engine, state, a) === undefined) return openAccount(engine, state, holder, { kind: resource, key }, purpose, tx);
+    return usable(text) ? text : undefined;
+  };
+  if (from !== undefined && (isPiece(engine, String(q.from)) || !isSpendable(engine, purpose))) return { account: String(keyed(from.key, () => true)), spot };
+  if (!isSpendable(engine, purpose)) throw new KernelError('E-EFF-PARAM', {}, `lotFor: ${purpose} is set aside, its lots keep their own keys (give from)`);
+  const { held, empty } = looseLots(engine, state, holder, resource, purpose);
+  const here = held.filter((a) => sameStead(engine, state, a.spot, spot));
+  const there = here.find((a) => a.account === q.into) ?? here[0];
+  if (there !== undefined) return { account: there.account, spot: there.spot };
+  const idle = (/** @type {string} */ text) => empty.includes(text);
+  const named = q.into === undefined ? undefined : parseAccount(engine, q.into);
+  if (named !== undefined && (named.holder !== holder || named.resource !== resource || named.purpose !== purpose || isPiece(engine, String(q.into)))) {
+    throw new KernelError('E-EFF-PARAM', {}, `lotFor: ${q.into} is not a loose ${resource} lot of ${holder} in ${purpose}`);
+  }
+  // 沿用键只限散货批次键；本人名下整户挪动的仍是原户（键即身份的批次自己挪，身份不变）。
+  const carries = from !== undefined && (isLoose(engine, String(q.from)) || from.holder === holder);
+  const account = (named === undefined || !isLoose(engine, String(q.into)) ? undefined : keyed(named.key, idle))
+    ?? (from === undefined || !carries ? undefined : keyed(from.key, (text) => idle(text) || (q.whole === true && text === q.from)))
+    ?? empty[0]
+    ?? openAccount(engine, state, holder, { kind: resource }, purpose, tx);
+  return { account, spot };
+}
+
+/**
+ * 整批货换到去向 landing 的入账腿批次写法：落点与原批次相同就只写 splitFrom（批次属性原样随货走，不凭空建记录），不同才点名落点（并进那一处已有的堆，或落到新的一格）。
+ * @param {string} key 原批次键 @param {Readonly<Spot> | null} was 原批次落点 @param {{spot: Readonly<Spot> | null}} landing @returns {Record<string, unknown>}
+ */
+const carriedOver = (key, was, landing) => (sameSpot(was, landing.spot) ? { [LOT.splitFrom]: key } : { [LOT.splitFrom]: key, [LOT.spot]: landing.spot });
+
+/**
+ * 跨批取货：按给定次序从各批里取，取够 qty 件为止，返回各批取几件（合计不够就取到取完，够不够由调用方比合计）。只读。
+ * 做工取料（item/craft.mjs）与吃喝（status/ingest.mjs）同用这一处，不各写一遍扣法。
+ * @param {ReadonlyArray<{account: string, balance: bigint}>} lots @param {bigint} qty @returns {Array<{account: string, qty: bigint}>}
+ */
+export function drawAcross(lots, qty) {
+  /** @type {Array<{account: string, qty: bigint}>} */
+  const out = [];
+  let left = qty;
+  for (const a of lots) {
+    if (left <= 0n) break;
+    const take = minQty(a.balance, left);
+    if (take <= 0n) continue;
+    out.push({ account: a.account, qty: take });
+    left -= take;
+  }
+  return out;
 }
 
 /**
@@ -800,7 +936,8 @@ function checkTogether(engine, state, from, to) {
  * transfer 原语的写者（卷九 :629；草案 §3 R0，经 state-owners systems.ledger.primitiveWriter 登记、内核 resolve 回落调用）：
  * 解析期核账户串与转出权（requireCommandable），事由取 rules.economyLedger.primitiveReason；写入阶段再核一遍转出权（同一提案前面的效果可能已改了状态）后调 transfer，
  * 账目成立后再核两人在不在一处（实物须当面交，不在即抛，整笔撤回）。规则层内部的划拨（开局入账、物化兑现、取用、存放）不经本写者，直接调 post / postMaterialized。
- * @param {LedgerEngine & import('../place/zone.mjs').ZoneEngine} engine @param {LedgerState} state @param {{from: string, to: string, qty: unknown}} effect
+ * 点名的收货户经唯一入账点归一（namedLanding）：散货并进对方随身那一批；底层 transfer 不变。
+ * @param {LotEngine} engine @param {LedgerState} state @param {{from: string, to: string, qty: unknown}} effect
  */
 export function transferWriter(engine, state, effect) {
   const from = parseAccount(engine, effect.from);
@@ -810,10 +947,21 @@ export function transferWriter(engine, state, effect) {
   return {
     write: (/** @type {unknown} */ tx) => {
       requireCommandable(engine, state, from, effect.from);
-      transfer(engine, state, { from: effect.from, to: effect.to, resource: from.resource, qty: effect.qty, reason }, tx);
+      transfer(engine, state, { from: effect.from, to: namedLanding(engine, state, effect.to, tx), resource: from.resource, qty: effect.qty, reason }, tx);
       checkTogether(engine, state, effect.from, effect.to);
     },
   };
+}
+
+/**
+ * 转让原语点名的收货户落到哪一户：散货、点名的是对方已开着的随身可支配户时，问 lotFor（对方随身已有同种有货的批次就并进去，没有才用点名的那一户）；
+ * 键即身份的批次（逐件物等，isLoose 为否）、专用分区、没开户或放下了的照原串交给 transfer 去核、去拒。
+ * @param {LotEngine} engine @param {LedgerState} state @param {string} text @param {unknown} tx @returns {string}
+ */
+function namedLanding(engine, state, text, tx) {
+  const to = parseAccount(engine, text);
+  if (!isLoose(engine, text) || !isSpendable(engine, to.purpose) || balanceOf(engine, state, to) === undefined || lotSpot(engine, state, text) !== null) return text;
+  return lotFor(engine, state, { holder: to.holder, resource: to.resource, purpose: to.purpose, spot: null, into: text }, tx).account;
 }
 
 /** transfer 原语写者的登记项（systems.ledger.primitiveWriter；economy 域 manifest 收齐）。 */
@@ -1074,10 +1222,10 @@ function stockTakeTableMemo(engine) {
 /**
  * kernelApi postStockTake（接口稿 §3；take 原语写者在写入阶段调，不在解析阶段）：存量单元 unit 储备分区的水源资源 stockResource 被 holder 取走 qty 件 product。
  * qty 须是正安全整数（E-EFF-PARAM）、不得超过 stockTakeAvailable（E-LEDGER-NEGATIVE，什么都不写）。acc = 余数 + qty，whole = ⌊acc ÷ D⌋，新余数 = acc − whole × D；
- * 同一笔 post：holder 随身的同类散货账户（carriedBulk，没有即新开；放下的批次不并）+qty 并记取水来源；whole > 0 时水源账户 −whole 并记取水去处；再写 stockRemainders（余数为 0 也写记录）。扣水累计由 post 记入 outflowTotals。
+ * 同一笔 post：holder 随身的那一批同类散货（唯一入账点 lotFor；放下的批次不并）+qty 并记取水来源；whole > 0 时水源账户 −whole 并记取水去处；再写 stockRemainders（余数为 0 也写记录）。扣水累计由 post 记入 outflowTotals。
  * 任一步被拒即抛，须由调用方的事务整笔撤回（不要吞掉错误）。返回 {qty, whole, remainder, account}（account 是产物入账的账户串）。
  * 带 useUp（去处代号）即取出当场用掉（就地饮用）：产物不入账户，同一笔里记取水来源与这个去处，account 为 null；水源一侧照旧。
- * @param {LedgerEngine} engine @param {LedgerState} state @param {{unit: string, stockResource: string, product: string, qty: unknown, holder: string, reason: string, useUp?: string}} take @param {unknown} tx
+ * @param {LotEngine} engine @param {LedgerState} state @param {{unit: string, stockResource: string, product: string, qty: unknown, holder: string, reason: string, useUp?: string}} take @param {unknown} tx
  * @returns {{qty: bigint, whole: bigint, remainder: bigint, account: string | null}}
  */
 export function postStockTake(engine, state, take, tx) {
@@ -1091,8 +1239,8 @@ export function postStockTake(engine, state, take, tx) {
   const acc = plan.rem + qty;
   const whole = acc / BigInt(plan.ratio);
   const remainder = acc % BigInt(plan.ratio);
-  // 取来的货并进随身那一户（与做工、成交、拾取同一口径 carriedBulk）：分几次取不碎成几户，卖和挂单才凑得齐。
-  const account = t.useUp === undefined ? carriedBulk(engine, state, t.holder, t.product, rule.purpose) ?? openAccount(engine, state, t.holder, { kind: t.product }, rule.purpose, tx) : null;
+  // 取来的货并进随身那一批（唯一入账点，与做工、成交、拾取同一口径）：分几次取不碎成几户，卖和挂单才凑得齐。
+  const account = t.useUp === undefined ? lotFor(engine, state, { holder: t.holder, resource: t.product, purpose: rule.purpose, spot: null }, tx).account : null;
   /** @type {unknown[]} */
   const legs = [{ source: rule.source, resource: t.product, qty }, account === null ? { sink: t.useUp, resource: t.product, qty } : { account, delta: qty }];
   if (whole > 0n) legs.push({ account: plan.stockAccount, delta: -whole }, { sink: rule.sink, resource: t.stockResource, qty: whole });
@@ -1192,9 +1340,10 @@ const BY_ON_TERMINATE = {
 
 /**
  * 终止清理：账户分流（卷二 §2.6 :556 第 3 步、:561 handler(engine, state, {id, cause, mode, successorId}, tx)；state-owners systems.ledgerTerminate.terminationCleanup）。
- * 被终止实体名下每个非零账户，按资源种类行 onTerminate 查 BY_ON_TERMINATE 得去处持有人，转进它名下同用途、同资源种类、同资源键的账户（没开即 openAccount，过 checkHolder）；
- * 入账腿带 splitFrom 同键批次，批次属性（costBasis）随余额同笔转过去（卷六 :421；终止协议自处置键 stockLots）；全部腿合成一笔 post（全程守恒，事由 rules.economyLedger.terminateReason）。写完核本域残留：名下仍有非零余额即 E-TERM-RESIDUE（卷二 :558）。
- * @param {LedgerEngine} engine @param {LedgerState} state @param {{id: string, cause: string, mode: string, successorId: string | null}} info @param {unknown} tx
+ * 被终止实体名下每个非零账户，按资源种类行 onTerminate 查 BY_ON_TERMINATE 得去处持有人，转进它名下同用途、同资源种类的账户；记进哪一户由唯一入账点 lotFor 定
+ * （后继在那一处已有同种散货即并进去，没有才沿用同资源键；逐件物与专用分区恒同键；没开即开，过 checkHolder）；
+ * 入账腿带 splitFrom 同键批次，批次属性（costBasis、落点）随余额同笔转过去（卷六 :421；终止协议自处置键 stockLots）；全部腿合成一笔 post（全程守恒，事由 rules.economyLedger.terminateReason）。写完核本域残留：名下仍有非零余额即 E-TERM-RESIDUE（卷二 :558）。
+ * @param {LotEngine} engine @param {LedgerState} state @param {{id: string, cause: string, mode: string, successorId: string | null}} info @param {unknown} tx
  */
 export function settleAccountsOnTerminate(engine, state, info, tx) {
   const unbuilt = Object(ruleValue(engine.docData, TERMINATE.table, TERMINATE.unbuilt))[ROW.onTerminate];
@@ -1211,10 +1360,9 @@ export function settleAccountsOnTerminate(engine, state, info, tx) {
     if (Array.isArray(unbuilt) && unbuilt.includes(how)) throw terminateNotReady(engine, `${a.resource}: ${ROW.onTerminate} ${how}`);
     const to = Object.hasOwn(BY_ON_TERMINATE, how) ? BY_ON_TERMINATE[how] : undefined;
     if (to === undefined) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${a.resource}: ${ROW.onTerminate} ${JSON.stringify(how)} has no rule`);
-    /** @type {Account} */
-    const target = { holder: to(engine, a.resource, row, info), purpose: a.purpose, resource: a.resource, key: a.key };
-    if (balanceOf(engine, state, target) === undefined) openAccount(engine, state, target.holder, { kind: target.resource, key: target.key }, target.purpose, tx);
-    (how === T.code_enum.term_account.remains ? stays : legs).push({ account: a.account, delta: -a.balance }, { account: accountText(engine, target), delta: a.balance, [LOT.field]: { [LOT.splitFrom]: a.key } });
+    const was = lotSpot(engine, state, a.account);
+    const landing = lotFor(engine, state, { holder: to(engine, a.resource, row, info), resource: a.resource, purpose: a.purpose, spot: was, from: a.account, whole: true }, tx);
+    (how === T.code_enum.term_account.remains ? stays : legs).push({ account: a.account, delta: -a.balance }, { account: landing.account, delta: a.balance, [LOT.field]: carriedOver(a.key, was, landing) });
   }
   const reason = String(ruleValue(engine.docData, LEDGER, RULE.terminateReason));
   if (legs.length > 0) post(engine, state, { legs, reason }, tx);

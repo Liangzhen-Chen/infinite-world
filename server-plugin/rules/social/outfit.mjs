@@ -8,7 +8,7 @@ import { dimOrNull } from '../../kernel/dimensions.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { headerOf } from '../body/body-plan.mjs';
 import { registerInstantiator, idStem, instantiateEntity } from '../lifecycle/terminate.mjs';
-import { LEDGER, openAccount, vocabEntry } from '../economy/ledger.mjs';
+import { LEDGER, lotFor, openAccount, vocabEntry } from '../economy/ledger.mjs';
 import { claimShare, grantFromShare } from '../economy/unmaterialized-pool.mjs';
 import { priceFor } from '../economy/price.mjs';
 import { fixedUnits, fixedScale } from '../../kernel/det-math.mjs';
@@ -194,7 +194,8 @@ export function outfitFromOrigin(engine, state, personId, tx) {
   const stem = idStem(engine, kindOfEntity(engine, state, personId), personId);
   const refs = { origin: found.origin, holder: personId };
   const give = (/** @type {string} */ resource, /** @type {string | undefined} */ key, /** @type {string} */ item, /** @type {number} */ n, /** @type {Record<string, string>} */ more) => {
-    const account = openAccount(engine, state, personId, key === undefined ? { kind: resource } : { kind: resource, key }, String(o.purpose), tx);
+    // 逐件物一件一户（键即那一件）；散货记进本人随身的那一批（账本的唯一入账点；第 0 日起同种散货就只一批）。
+    const account = key === undefined ? lotFor(engine, state, { holder: personId, resource, purpose: String(o.purpose), spot: null }, tx).account : openAccount(engine, state, personId, { kind: resource, key }, String(o.purpose), tx);
     grantFromShare(engine, state, share, { account, resource, qty: n, lot: genesisLot(engine, state, String(o.costPurpose), item, n), source: o.source, reason: String(o.reason), refs: { ...refs, ...more } }, tx);
   };
   /** @type {Map<number, string>} */

@@ -15,8 +15,8 @@
 //     （qualityTier 只挂逐件实例）；退场条件 = 实例化产出与品质档、或原料可回收属性建成后，改出次品或退回部分原料。
 //   maxMinutes 只在开工时查（准入）；开工把读到的熟练度记在 crafting.<行动者>，到期按它结算：耗时、成败、产出即开工时的计划，练习分钟按配方标准工时 × 批数（不按熟练度或减益拉长的实际耗时，做坏也照练），
 //   中途身体状态让读数降了不作废；到期仍现核人清醒、原料与工具够得着。
-//   产出：做成的批次里每个产出行 qty（fixed 分布）× 成批数 件；洒落 = ⌊产出件数 × lookup(rules.crafting.skillYieldCurve, s)⌋ 件，落在行动者脚下这一格（同物品新批次，
-//     记在行动者名下，可再拾），其余是成品（并进行动者随身同用途的那一户散货，ledger.mjs#carriedBulk，没有才开新户）。成品 + 洒落 = 产出件数，一件不丢。
+//   产出：做成的批次里每个产出行 qty（fixed 分布）× 成批数 件；洒落 = ⌊产出件数 × lookup(rules.crafting.skillYieldCurve, s)⌋ 件，落在行动者脚下这一格（脚下这一处已有本人同种的堆即并进去，
+//     记在行动者名下，可再拾），其余是成品（并进行动者随身同用途的那一批散货）；记进哪一户都只问账本的唯一入账点 ledger.mjs#lotFor。成品 + 洒落 = 产出件数，一件不丢。
 //     取整向下：件数 × 比例不足 1 即不洒（例：新手比例 0.1，一批 5 件洒 0 件，两批 10 件洒 1 件；李白 12-02 裁定 5）。
 //   守恒：一笔 post 里原料各件入加工去处 rules.economyLedger.craft.sink、产出各件出加工来源 .source（两者在词表里成对，账本强制同笔），
 //     质量 Σ 消耗原料件数 × 件质量 × yield 须逐位等于 Σ 产出件数 × 件质量（定点比较），不等即拒（E-DIM-STRUCT-FIELD），不凑零头。
@@ -35,11 +35,11 @@ import { ruleValue } from '../load/registry.mjs';
 import { handlerEntry } from '../lifecycle/terminate.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { awake } from '../body/action-capacity.mjs';
-import { LEDGER, accountsOf, carriedBulk, lotSpot, minQty, openAccount, parseAccount, physicalItemOf, post } from '../economy/ledger.mjs';
+import { LEDGER, accountsOf, drawAcross, lotFor, parseAccount, physicalItemOf, post } from '../economy/ledger.mjs';
 import { distributionMax, drawByKey } from '../gen/sample.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { breakPieces } from './wear.mjs';
-import { atHand, withinReach } from '../place/reach.mjs';
+import { atHand, inReach } from '../place/reach.mjs';
 import { placeOf } from '../place/zone.mjs';
 import { resourceOfItem } from '../social/outfit.mjs';
 import { skillValue } from '../skill/skill.mjs';
@@ -178,12 +178,12 @@ export function craftHint(engine, state, actor, recipe) {
 }
 
 /**
- * 可取用的账户（见文件头）：本人及本户手边（reach.mjs#atHand）且没放下或就放在此地的实物，按账户串升序，带余额与物品。
+ * 可取用的账户（见文件头）：本人及本户手边（reach.mjs#atHand）且此刻伸手拿得到的（reach.mjs#inReach：随身的，或就放在此地的；与吃喝合计同一处判）实物，按账户串升序，带余额与物品。
  * @param {CraftEngine} engine @param {object} state @param {string} actor @returns {ReadonlyArray<{account: string, item: string, balance: bigint, instanced: boolean}>}
  */
 export function reachable(engine, state, actor) {
   const prefix = String(Object(ruleValue(engine.docData, LEDGER, ACCOUNT))[INSTANCE_LOT]);
-  return [...atHand(engine, state, actor)].filter((a) => lotSpot(engine, state, a) === null || withinReach(engine, state, actor, a)).sort(cmp).flatMap((account) => {
+  return [...atHand(engine, state, actor)].filter((a) => inReach(engine, state, actor, a)).sort(cmp).flatMap((account) => {
     const { holder, resource, key } = parseAccount(engine, account);
     const item = physicalItemOf(engine, resource);
     const bal = accountsOf(engine, state, holder).find((a) => a.account === account)?.balance ?? 0n;
@@ -325,16 +325,12 @@ function pickInputs(engine, recipe, actor, pool, tools, n) {
     if (!hit.consumed) continue;
     const item = String(hit.items.find((it) => free(it) >= hit.qty * n));
     used.push({ resource: resourceOfItem(engine, item), perBatch: hit.qty });
-    let left = BigInt(hit.qty * n);
-    for (const a of pool.filter((x) => x.item === item)) {
-      if (left === 0n) break;
-      const spare = a.balance - (taken.get(a.account) ?? 0n);
-      if (spare < 1n) continue;
-      if (a.instanced) throw notReady(`craft ${recipe}: consuming individual pieces (${a.account}) is not built yet`);
-      const q = minQty(spare, left);
-      taken.set(a.account, (taken.get(a.account) ?? 0n) + q);
-      draws.push({ account: a.account, resource: parseAccount(engine, a.account).resource, qty: q });
-      left -= q;
+    // 跨批取够（账本的 drawAcross，与吃喝同一处扣法）：各批按账户串序，先扣去本配方别的组已占的。
+    const lots = pool.filter((x) => x.item === item).map((a) => ({ account: a.account, balance: a.balance - (taken.get(a.account) ?? 0n), instanced: a.instanced }));
+    for (const d of drawAcross(lots, BigInt(hit.qty * n))) {
+      if (lots.some((a) => a.account === d.account && a.instanced)) throw notReady(`craft ${recipe}: consuming individual pieces (${d.account}) is not built yet`);
+      taken.set(d.account, (taken.get(d.account) ?? 0n) + d.qty);
+      draws.push({ account: d.account, resource: parseAccount(engine, d.account).resource, qty: d.qty });
     }
   }
   return { ok: true, n, draws, used };
@@ -366,15 +362,16 @@ function writeCraft(engine, state, p, tx) {
     if (done > 0n) legs.push({ sink: rule.sink, resource: u.resource, qty: done });
     if (bad > 0n) legs.push({ sink: p.lost ? rule.lossSink : rule.sink, resource: u.resource, qty: bad });
   }
-  // 产物并进本人随身同用途的那一户散货（ledger.mjs#carriedBulk，与成交、要约收货、拾取同一口径；李白 12-08 Q1-1），没有才开新户：一批一户会碎到凑不够一张单。
-  const made = p.outputs.filter((o) => o.made > 0).map((o) => ({ ...o, account: carriedBulk(engine, state, p.actor, o.resource, rule.purpose) ?? openAccount(engine, state, p.actor, { kind: o.resource }, rule.purpose, tx) }));
+  // 产物并进本人随身同用途的那一批散货（账本的唯一入账点 ledger.mjs#lotFor，与成交、要约收货、拾取同一口径；李白 12-08 Q1-1）：一批一户会碎到凑不够一张单。
+  const made = p.outputs.filter((o) => o.made > 0).map((o) => ({ ...o, account: lotFor(engine, state, { holder: p.actor, resource: o.resource, purpose: rule.purpose, spot: null }, tx).account }));
   for (const o of made) legs.push({ source: rule.source, resource: o.resource, qty: o.made }, { account: o.account, delta: o.made });
   post(engine, state, { legs, reason: rule.reason, refs: { holder: p.actor, recipe: p.recipe } }, tx);
   for (const o of made) {
     if (o.spilled === 0) continue;
-    const spill = openAccount(engine, state, p.actor, { kind: o.resource }, rule.purpose, tx);
+    // 洒落的落在脚下：脚下这一处已有本人同种的堆即并进去（同一入账点），没有才另记一批。
+    const spill = lotFor(engine, state, { holder: p.actor, resource: o.resource, purpose: rule.purpose, spot: here, from: o.account }, tx);
     const { key } = parseAccount(engine, o.account);
-    post(engine, state, { legs: [{ account: o.account, delta: -o.spilled }, { account: spill, delta: o.spilled, lot: { splitFrom: key, spot: here } }], reason: rule.reason, refs: { holder: p.actor, recipe: p.recipe } }, tx);
+    post(engine, state, { legs: [{ account: o.account, delta: -o.spilled }, { account: spill.account, delta: o.spilled, lot: { splitFrom: key, spot: spill.spot } }], reason: rule.reason, refs: { holder: p.actor, recipe: p.recipe } }, tx);
   }
   // 练习按配方标准工时算（不按熟练度或减益拉长的实际耗时）。
   practice(engine, state, { subject: p.actor, skill: p.skill, source: String(ruleValue(engine.docData, CRAFTING, RULE.practiceSource)), minutes: Number(recipeCol(engine, p.recipe, COL.minutes)) * p.batches, difficulty: p.skillMin }, tx);
