@@ -9,6 +9,7 @@ import { runTransaction, startActivity } from '../../server-plugin/kernel/transa
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { inHand, isLoose, isMedium, lotSpot, openAccount, post, stockTakeRule } from '../../server-plugin/rules/economy/ledger.mjs';
 import { postOffer } from '../../server-plugin/rules/economy/offers.mjs';
+import { ownedCount } from '../../server-plugin/rules/economy/surplus.mjs';
 import { receivingAccount } from '../../server-plugin/rules/economy/trade.mjs';
 import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
 import { knownPlaces } from '../../server-plugin/rules/social/observer.mjs';
@@ -411,5 +412,33 @@ test('7. 别处的井：认得、但人不在跟前的取用设施，既不进�
     assert.ok(away.includes(other) && away.includes(well), '前提：两口井此刻都不在跟前');
     sourcesAccounted(g, '认得两口井、人在住处');
     unavailableSane(g, who, '认得两口井、人在住处');
+  } finally { await h.done(); }
+});
+
+test('8. 居民自知的自家存量（按分钟缓存）不留过期读：同一分钟里手上的货多了，估计立刻多；放到脚下（就在眼前）仍算在内', async () => {
+  const h = await opened('c4-stock-');
+  try {
+    const { g, who, residents } = h;
+    const npc = residents.find((id) => g.state.activities?.[id] === undefined);
+    assert.ok(npc, '前提：有一个手上没有活动的居民');
+    const minute = clockMinute(g.engine, g.state);
+    // 玩家随身的一种散货，经开局来源给居民入账 5 件。入账之前先问一遍他的自家存量（这一分钟的数已经算过、缓存着）。
+    const wares = inHand(g.engine, g.state, who, (a) => !isMedium(g.engine, a.resource) && isLoose(g.engine, a.account));
+    const lot = { account: '' };
+    let before = 0n;
+    const given = wares.find((w) => {
+      const had = ownedCount(g.engine, g.state, npc, w.resource);
+      const granted = runTransaction(g.engine, g.state, (tx) => {
+        lot.account = openAccount(g.engine, g.state, npc, { kind: w.resource }, 'purpose_general', tx);
+        post(g.engine, g.state, { legs: [{ source: 'src_genesis', resource: w.resource, qty: 5 }, { account: lot.account, delta: 5 }], reason: 'verb_grant' }, tx);
+      }).ok === true;
+      if (granted) before = had;
+      return granted;
+    });
+    assert.ok(given, '前提：有一种散货经开局来源给得了居民');
+    assert.equal(ownedCount(g.engine, g.state, npc, given.resource), before + 5n, '同一分钟里入账 5 件：自家存量立刻多 5 件，不读过期的缓存');
+    ok(stow(g, npc, lot.account, 2, 'put'));
+    assert.equal(ownedCount(g.engine, g.state, npc, given.resource), before + 5n, '把其中 2 件放到脚下：就在眼前，照现看，仍是自己的');
+    assert.equal(clockMinute(g.engine, g.state), minute, '前提：这几步都在同一分钟里');
   } finally { await h.done(); }
 });

@@ -237,23 +237,43 @@ function hear(engine, state, listener, teller, report, at, tx) {
   learn(engine, state, listener, teller, ASPECT.self, { v: report, at, got: at, via: VIA.told, n: 0, from: teller }, tx);
 }
 
-/** 一户（家户放在家里的加在世成员；没有家户即本人）此刻本人知道的可支配各资源件数（见文件头）。 @param {SurplusEngine} engine @param {object} state @param {string} id @returns {Map<string, bigint>} */
-function householdStock(engine, state, id) {
+/**
+ * 一户（家户放在家里的加在世成员；没有家户即本人）此刻本人知道的可支配各资源件数（见文件头）。按分钟缓存（同 householdView）：一回拿主意里要逐资源、逐张单问很多遍
+ * （ownedCount、pantryOf），不必每问一遍都把本人的货、家人的近况、家里放着的重数一遍。
+ * 精确依赖（任一写入即作废，同一分钟里买卖、吃喝、放货、挪步、见闻都算）：持有边（家户、住处）；本人与此刻同在家的家人各自的实体（站在哪儿）、账户、批次落点与知情库
+ * （他们的货照现读或凭记得的，holdingsText）；全体成员的实体（谁在不在家）；家户的账户与批次落点（家里放着的）。不在家的家人只凭本人记着的近况，随本人知情库作废。
+ * 返回的 Map 是缓存里的那一个，只读：本文件只查不改；交出文件之外的另给副本（householdStock）。
+ * @param {SurplusEngine} engine @param {object} state @param {string} id @returns {ReadonlyMap<string, bigint>}
+ */
+function stockKnown(engine, state, id) {
   const at = clockMinute(engine, state);
-  const view = householdView(engine, state, id, at);
-  /** @type {Map<string, bigint>} */
-  const stock = new Map();
-  const add = (/** @type {Record<string, string> | null} */ held, /** @type {string} */ what) => {
-    for (const [r, q] of Object.entries(held ?? {})) stock.set(r, (stock.get(r) ?? 0n) + readQty(q, what));
-  };
-  add(holdingsText(engine, state, id, at), id);
-  for (const k of view.kin) add(k.report?.carried ?? null, k.id);
-  if (view.house !== null) add(view.goods, view.house);
-  return stock;
+  return minuteMemo(engine, state, [STOCK_MEMO, id], at, (also) => {
+    const { house, members } = householdOf(engine, state, id);
+    for (const m of members) also([CREATED, m]);
+    for (const m of [id, ...kinAtHome(engine, state, id, members, at)]) {
+      also([KNOWING, m]);
+      for (const path of goodsInputs(engine, m)) also(path);
+    }
+    if (house !== null) for (const path of goodsInputs(engine, house)) also(path);
+    const view = householdView(engine, state, id, at);
+    /** @type {Map<string, bigint>} */
+    const stock = new Map();
+    const add = (/** @type {Record<string, string> | null} */ held, /** @type {string} */ what) => {
+      for (const [r, q] of Object.entries(held ?? {})) stock.set(r, (stock.get(r) ?? 0n) + readQty(q, what));
+    };
+    add(holdingsText(engine, state, id, at), id);
+    for (const k of view.kin) add(k.report?.carried ?? null, k.id);
+    if (view.house !== null) add(view.goods, view.house);
+    return stock;
+  }, [...HOLDING_INPUTS, [KNOWING, id]]);
 }
+const STOCK_MEMO = 'rules/economy/surplus.mjs#stockKnown';
+
+/** 一户此刻本人知道的可支配各资源件数（stockKnown 的副本：交给 pantryOf 连同别的东西一起交出去，调用方怎么用都碰不到缓存）。 @param {SurplusEngine} engine @param {object} state @param {string} id @returns {Map<string, bigint>} */
+const householdStock = (engine, state, id) => new Map(stockKnown(engine, state, id));
 
 /** 自家这种资源现有几件（"本来有几件""现在有几件"同一口径：rules/item/wear.mjs 记缺、economy/trade-mind.mjs 算缺）。 @param {SurplusEngine} engine @param {object} state @param {string} id @param {string} resource @returns {bigint} */
-export const ownedCount = (engine, state, id, resource) => householdStock(engine, state, id).get(resource) ?? 0n;
+export const ownedCount = (engine, state, id, resource) => stockKnown(engine, state, id).get(resource) ?? 0n;
 
 /**
  * 全户每天醒着耗掉的量，折成本人这条需要的严重度（10⁸ 定点；全书一处，pantryOf 与买货件数 trade-mind.mjs#piecesToLast 同用）。

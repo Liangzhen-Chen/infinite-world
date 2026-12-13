@@ -124,11 +124,7 @@ export function perceive(engine, state, who, at) {
   const spot = spotOf(engine, state, who);
   if (spot === null) return null;
   const people = lazy(() => Object.freeze([...peopleAt(engine, state, spot)].filter((id) => id !== who && !terminated(engine, state, id).ok).sort()));
-  const goods = lazy(() => Object.freeze(lotsAt(engine, state, spot).flatMap((account) => {
-    const { holder, purpose, resource } = parseAccount(engine, account);
-    const qty = balance(engine, state, account);
-    return qty > 0n && physicalItemOf(engine, resource) !== null ? [Object.freeze({ account, holder, purpose, resource, qty })] : [];
-  })));
+  const goods = lazy(() => goodsAt(engine, state, spot));
   const sources = lazy(() => Object.freeze(drawPointsAt(engine, state, spot).flatMap((place) => drawnAt(engine, state, place).map((d) => Object.freeze({ place, stock: d.stock, product: d.product, qty: heapAvailable(engine, state, place, d) })))));
   const offers = lazy(() => Object.freeze((liveIndex(engine, state, at).byPlace.get(spot) ?? [])
     .filter((o) => o.counterparty === null || o.counterparty === who || o.maker === who)
@@ -148,6 +144,33 @@ export function perceive(engine, state, who, at) {
     get marketDay() { return market(); },
   });
 }
+
+/**
+ * 放在 spot 这一处地上的实物（一批一行，账户串升序，不分是谁的）：此处投影 perceive 的 goods 就是它，同一份读法，只是按地点缓存。
+ * 它只取决于这一处放着哪些批次与各批的余额，与谁在看、此刻是哪一分钟无关：同屋的几个人各看一眼（到家看存货、拿主意数自己的货）只翻一遍，不各翻各的。
+ * 依赖：批次落点（整个 stockLots——谁把货放到这儿、从这儿挪走都算）与读到余额的各持有人的账户（逐个经 also 补记，先记后读）；任一写入即作废重算，不留过期读。
+ * 批次属性没登记的世界里没有放着的货（同 place/reach.mjs#lotsAt）。只读，返回的数组与各行都是冻结的。
+ * @param {ObserverEngine} engine @param {object} state @param {string} spot @returns {readonly GroundLot[]}
+ */
+function goodsAt(engine, state, spot) {
+  if (!Object.hasOwn(engine.P, 'stockLots')) return NO_GOODS;
+  return stateMemo(state, engine, [GOODS_MEMO, spot], (also) => {
+    /** @type {Set<string>} */
+    const read = new Set();
+    return Object.freeze(lotsAt(engine, state, spot).flatMap((account) => {
+      const { holder, purpose, resource } = parseAccount(engine, account);
+      if (!read.has(holder)) {
+        read.add(holder);
+        for (const path of accountInputs(holder)) also(path);
+      }
+      const qty = balance(engine, state, account);
+      return qty > 0n && physicalItemOf(engine, resource) !== null ? [Object.freeze({ account, holder, purpose, resource, qty })] : [];
+    }));
+  }, [[engine.P.stockLots(GRAMMAR_TOKENS.wildcard).segs[0]]]);
+}
+const GOODS_MEMO = 'rules/social/observer.mjs#goodsAt';
+/** @type {readonly GroundLot[]} */
+const NO_GOODS = Object.freeze([]);
 
 /**
  * 眼前（seen）别人摆给大家看的单，带挂单人在不在场：不含议价串里当面说的还价（replyTo 非空，是两个人之间的话，不是摆着的买卖；offers.mjs 文件头「还价」）、不含本人自己挂的。
@@ -606,13 +629,19 @@ function goodsRecalled(engine, state, who, holder, at, except) {
 export function holdingsKnown(engine, state, who, at) {
   const seen = perceive(engine, state, who, at);
   const spot = seen?.spot ?? null;
-  const lying = new Map((seen?.goods ?? []).filter((g) => g.holder === who).map((g) => [g.account, g]));
+  // 脚下自己放着的货：名下真有落了地的批次才去看地上（此处投影的 goods）。名下全是随身的（开局的居民多半如此）就不必把一屋子别人的货翻一遍——结果一样，只是不白看。
+  /** @type {Map<string, GroundLot> | null} */
+  let lying = null;
+  const lyingOf = () => (lying ??= new Map((seen?.goods ?? []).filter((g) => g.holder === who).map((g) => [g.account, g])));
   /** @type {Holding[]} */
   const known = [];
   for (const a of accountsOf(engine, state, who)) {
-    const g = lying.get(a.account);
-    if (lotSpot(engine, state, a.account) === null) known.push(Object.freeze({ resource: a.resource, purpose: a.purpose, balance: a.balance, put: false, place: null, seenAt: null }));
-    else if (g !== undefined) known.push(Object.freeze({ resource: g.resource, purpose: g.purpose, balance: g.qty, put: true, place: spot, seenAt: null }));
+    if (lotSpot(engine, state, a.account) === null) {
+      known.push(Object.freeze({ resource: a.resource, purpose: a.purpose, balance: a.balance, put: false, place: null, seenAt: null }));
+      continue;
+    }
+    const g = lyingOf().get(a.account);
+    if (g !== undefined) known.push(Object.freeze({ resource: g.resource, purpose: g.purpose, balance: g.qty, put: true, place: spot, seenAt: null }));
   }
   for (const { place, seenAt, rows } of goodsRecalled(engine, state, who, who, at, spot)) {
     for (const r of rows) known.push(Object.freeze({ resource: r.resource, purpose: r.purpose, balance: r.qty, put: true, place, seenAt }));
