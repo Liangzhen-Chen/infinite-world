@@ -2,16 +2,21 @@
 // 不变量：菜单给玩家列出的每一个可执行动作、每一组经级联放行的候选，按菜单给的默认量提交，写者必接——不许「菜单亮着能点，点下去写者才拒」。
 // 与此时此地有关、写者此刻拒了的，不进可执行清单，带写者的原拒因进「此刻做不了」（unavailable）；外地的、无关的两边都不列。
 // 真实宿主与真实开局，不 mock、不改数据。地点、人、货一律从菜单与此处投影里现找，不写任何地名、人名、物名；前提用生产入口造（walk / move / stow / take 原语、账本取用、要约）。
-// 「提交必成」的核法：对菜单的每一组候选，在状态副本上走玩家入口的同一段——意图收窄（engine.resolveIntent）加开工（kernel startActivity：零耗时的当场落账，有耗时的做开工准入与试写），不动本局。
+// 「提交必成」的核法：对菜单的每一组候选，走玩家入口的同一段——意图收窄（engine.resolveIntent，只读，照本局读）加开工（kernel startActivity：零耗时的当场落账，
+// 有耗时的做开工准入与试写）。开工落在本局状态的一份副本上，不动本局；每交一组，把这一组写过的地方照本局还原，下一组仍从本局此刻出发（见 listedWorks）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { isDeepStrictEqual } from 'node:util';
+import { invalidateTop, stateIndex } from '../../server-plugin/kernel/memo.mjs';
 import { runTransaction, startActivity } from '../../server-plugin/kernel/transaction.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
-import { FAM, inHand, isLoose, isMedium, lotSpot, openAccount, physicalItemOf, post, stockTakeRule } from '../../server-plugin/rules/economy/ledger.mjs';
+import { loadSlot, replay_apply } from '../../server-plugin/index.mjs';
+import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
+import { FAM, LEDGER, inHand, isLoose, isMedium, isSpendable, lotSpot, openAccount, physicalItemOf, post, stockTakeRule } from '../../server-plugin/rules/economy/ledger.mjs';
 import { postOffer } from '../../server-plugin/rules/economy/offers.mjs';
 import { householdOf, ownedCount } from '../../server-plugin/rules/economy/surplus.mjs';
 import { receivingAccount } from '../../server-plugin/rules/economy/trade.mjs';
-import { goodsSpare } from '../../server-plugin/rules/economy/trade-mind.mjs';
+import { goodsSpare, maySell } from '../../server-plugin/rules/economy/trade-mind.mjs';
 import { needCourses } from '../../server-plugin/rules/status/need.mjs';
 import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
 import { homeKnown, homePlaceOf, knownPlaces, knownSupplies, marketBelief, marketHere, observe, priceBeliefs, supplies } from '../../server-plugin/rules/social/observer.mjs';
@@ -23,7 +28,7 @@ import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 // 动作行与引擎词表的代号（不是世界里的地名、人名、物名）。
 const ACT = Object.freeze({ wait: 'act_wait', sleep: 'act_sleep', walk: 'act_walk', take: 'act_take_stock', sip: 'act_ingest_stock', eat: 'act_ingest', put: 'act_stow_put', pick: 'act_stow_pick', craft: 'act_craft', post: 'act_offer_post', accept: 'act_offer_accept', counter: 'act_offer_counter' });
 /**
- * 一条菜单项经级联放行的组合不超过这个数时，逐组全部实交。超过的（现有数据里只有挂单：出物 × 想要的货，全部实物资源，几千组，逐组各拷一份状态开工要几十分钟）
+ * 一条菜单项经级联放行的组合不超过这个数时，逐组全部实交。超过的（现有数据里只有挂单：出物 × 想要的货，全部实物资源，一次几千组）
  * 改为：每个槽的每个候选至少实交一次（coveringOf），不按位置抽样、不漏任何一个候选；组合这一层另由数据核全（见用例 1 的挂单级联表：
  * 对每一种出物，放行的想要的货恰是全部候选去掉与出物同种的——数据里 want 槽的范围筛选就这一条联动 resource.differs.goods——同种的直接交写者也被拒）。
  */
@@ -39,7 +44,7 @@ async function opened(tag) {
   const a = g.menu(null).affordances.find((/** @type {any} */ x) => x.act === 'act_choose_origin');
   assert.ok(a.slots.lodge.some((/** @type {any} */ _, /** @type {number} */ i) => g.act({ act: a.act, slots: { species: 0, origin: 0, place: 0, lodge: i } }).ok), '有一个落脚处被接受');
   const who = g.menu(null).self.subject;
-  return { ...h, g, who, residents: Object.keys(g.state.minds).sort(), done: async () => { await h.close(); removeTempRoot(root); } };
+  return { ...h, g, who, root, residents: Object.keys(g.state.minds).sort(), done: async () => { await h.close(); removeTempRoot(root); } };
 }
 
 const ok = (/** @type {any} */ r) => assert.equal(r.ok, true, JSON.stringify(r, (_k, v) => (typeof v === 'bigint' ? String(v) : v)));
@@ -120,28 +125,81 @@ function coveringOf(all, names) {
   return kept;
 }
 
+/** 本文件在内核增量索引里记账用的索引名（见 writtenSince）。 */
+const WRITTEN = 'tests/kernel/consol4-affordance.test.mjs#written';
+
+/**
+ * 这份状态自上次问过之后写过哪些地方：顶层键 → 写过的二级键；整个顶层键都得重看的（头一次问、新冒出来的顶层键、整键失效过、记账积压被丢）记 null。
+ * 不猜、不逐项比：问的是内核自己的记账——每笔写入（writePath、deleteMatch、createEntity）与每次撤回都按「顶层键, 二级键」记一笔，
+ * 增量索引（kernel/memo.mjs#stateIndex）取用时逐个交出来。seen 记着各顶层键上次问到第几笔。
+ * @param {any} state @param {Map<string, number>} seen @returns {Map<string, Set<string> | null>}
+ */
+function writtenSince(state, seen) {
+  /** @type {Map<string, Set<string> | null>} */
+  const out = new Map();
+  for (const top of Object.keys(state)) {
+    let fresh = false;
+    const log = stateIndex(state, WRITTEN, top, () => { fresh = true; return /** @type {string[]} */ ([]); }, (list, sub) => { list.push(sub); });
+    const from = fresh ? 0 : seen.get(top) ?? 0;
+    seen.set(top, log.length);
+    if (fresh) out.set(top, null);
+    else if (log.length > from) out.set(top, new Set(log.slice(from)));
+  }
+  return out;
+}
+
+/**
+ * 把副本上写过的地方照本局还原：写过的二级键整枝换回本局的拷贝（本局没有的删掉），整键要重看的整键换回；换完按同一范围作废副本的读数缓存
+ * （内核写状态后自己调的那一个 invalidateTop——这里的还原不经事务，要自己补这一步，否则事务里按新值建的缓存会留着）。
+ * @param {any} copy @param {any} real @param {Map<string, Set<string> | null>} written
+ */
+function putBack(copy, real, written) {
+  for (const [top, subs] of written) {
+    const from = real[top];
+    if (subs === null || from === null || typeof from !== 'object' || Array.isArray(from)) {
+      if (Object.hasOwn(real, top)) copy[top] = structuredClone(from); else delete copy[top];
+      invalidateTop(copy, top);
+      continue;
+    }
+    for (const sub of subs) {
+      if (Object.hasOwn(from, sub)) copy[top][sub] = structuredClone(from[sub]); else delete copy[top][sub];
+      invalidateTop(copy, top, sub);
+    }
+  }
+}
+
 /**
  * 核心不变量：此刻菜单列出的每一条、每一组候选，按默认量提交都开得了工（见文件头的核法）。返回试了几组。
+ * 隔离：整份状态只在进来时拷一次。意图收窄只读，直接照本局读；开工落在副本上，交完一组就把这一组写过的地方照本局还原（writtenSince、putBack），
+ * 不为每一组重拷整份状态。全部交完再把副本与本局逐个顶层键整份比一遍：还原若有一处不净（内核记账之外的写入、还原漏了哪一枝），这里必红——
+ * 后面的候选即使在不净的副本上交过，也不会让这条测试变绿。
  * @param {any} g @param {string} who @param {string} label
  */
 function listedWorks(g, who, label) {
   let tried = 0;
+  const copy = structuredClone(g.state);
+  /** @type {Map<string, number>} */
+  const seen = new Map();
+  writtenSince(copy, seen); // 头一次问只是立账，还什么都没写。
   for (const a of g.menu(null).affordances) {
     const picks = combosOf(a);
     assert.ok(picks.length > 0, `${label}：${a.act} 列在菜单里却一组候选也没有`);
     for (const pick of picks) {
-      const copy = structuredClone(g.state);
-      const plan = g.engine.resolveIntent(copy, { act: a.act, actor: who, slots: pick.slots, numbers: pick.numbers });
+      const plan = g.engine.resolveIntent(g.state, { act: a.act, actor: who, slots: pick.slots, numbers: pick.numbers });
       assert.equal(plan.ok, true, `${label}：菜单列出的 ${a.act} ${JSON.stringify(pick)} 收窄即被拒 ${JSON.stringify(plan)}`);
       // 只是等时间过去的提案不带行动者（不占活动），没有开工这一步。
       if (typeof plan.proposal.actor === 'string') {
         const started = startActivity(g.engine, copy, plan.proposal, plan.proposal.actor);
         assert.equal(started.ok, true, `${label}：菜单列出的 ${a.act} ${JSON.stringify(pick)} 点下去被写者拒：${started.code} ${JSON.stringify(started.facts ?? {})}`);
+        putBack(copy, g.state, writtenSince(copy, seen));
+        writtenSince(copy, seen); // 还原时作废缓存，内核也记了账；那不是新的写入，问一遍清掉。
       }
       tried += 1;
     }
   }
   assert.ok(tried > 0, `${label}：菜单是空的`);
+  const unclean = [...new Set([...Object.keys(copy), ...Object.keys(g.state)])].filter((top) => !isDeepStrictEqual(copy[top], g.state[top]));
+  assert.deepEqual(unclean, [], `${label}：交完全部候选后，副本的这些顶层键与本局不一致（还原不净）`);
   return tried;
 }
 
@@ -390,16 +448,57 @@ test('5. 手上有活动（在忙）：可执行清单为空，每个动作都�
   } finally { await h.done(); }
 });
 
-test('6. 存档读档：读档后线上的可执行清单与「此刻做不了」清单，与存档那一刻逐项相同', async () => {
+test('6. 存档读档：读档后线上的可执行清单与「此刻做不了」清单，与存档那一刻逐项相同；旁边居民眼里的行情（marketHere）读档前后逐项一致', async () => {
   const h = await opened('c4-save-');
   try {
-    const { g, who, base } = h;
-    walk(g, who, facilityOf(g));
+    const { g, who, base, residents, root } = h;
+    const E = g.engine;
+    const well = facilityOf(g);
+    walk(g, who, well);
+    // 摆出一个市面，全走记进输入日志的入口（玩家的菜单动作与提案），读档才复演得出这一局：一个居民摆到玩家身边看行情；
+    // 玩家挂三张单——卖甲货 2 件、拿 1 枚钱求购乙货 2 件、把丙货全数挂卖后又放下 1 件（这张交不出了，不算行情）。
+    const watcher = residents.find((id) => g.state.activities?.[id] === undefined);
+    assert.ok(watcher, '前提：有一个手上没有活动的居民');
+    move(g, watcher, well);
+    /** 这个居民此刻眼里的行情：卖货与求购各按货排好的（货, 件数）。 */
+    const eyes = (/** @type {any} */ engine, /** @type {any} */ state) => {
+      const m = marketHere(engine, state, watcher, clockMinute(engine, state));
+      return { asks: [...m.asks].sort(), bids: [...m.bids].sort() };
+    };
+    /** 一份（货, 件数）上再加 n 件 r。 */
+    const plus = (/** @type {Array<[string, bigint]>} */ pairs, /** @type {string} */ r, /** @type {bigint} */ n) => {
+      const m = new Map(pairs);
+      m.set(r, (m.get(r) ?? 0n) + n);
+      return [...m].sort();
+    };
+    const before = eyes(E, g.state);
+    const posting = card(g, ACT.post);
+    const [pay] = inHand(E, g.state, who, (a) => isMedium(E, a.resource));
+    assert.ok(posting && pay, '前提：玩家随身有钱、有货可挂');
+    const coin = pay.resource;
+    const single = (/** @type {string} */ r) => posting.slots.goods.filter((/** @type {string} */ x) => x === r).length === 1;
+    assert.ok(single(coin) && posting.slots.want.includes(coin), '前提：钱只此一批，挂得出、也求得着');
+    const wares = inHand(E, g.state, who, (a) => !isMedium(E, a.resource) && single(a.resource));
+    const plenty = wares.find((a) => a.balance >= 2n);
+    const other = wares.find((a) => a.resource !== plenty?.resource);
+    const wanted = posting.slots.want.find((/** @type {string} */ r) => !isMedium(E, r) && r !== plenty?.resource && r !== other?.resource);
+    assert.ok(plenty && other && wanted, '前提：随身有一种不止一件的货、另一种货，和一种可求购的别的货');
+    ok(g.act({ act: ACT.post, targets: { goods: plenty.resource, want: coin }, numbers: { qty: 2, wantQty: 1 } }));
+    ok(g.act({ act: ACT.post, targets: { goods: coin, want: wanted }, numbers: { qty: 1, wantQty: 2 } }));
+    ok(g.act({ act: ACT.post, targets: { goods: other.resource, want: coin }, numbers: { qty: Number(other.balance), wantQty: 1 } }));
+    ok(stow(g, who, other.account, 1, 'put'));
+    const market = eyes(E, g.state);
+    assert.deepEqual(market, { asks: plus(before.asks, plenty.resource, 2n), bids: plus(before.bids, wanted, 2n) }, '存档前：居民眼里多了 2 件甲货的供应、2 件乙货的求购；交不出的丙货不算');
+    const minute = clockMinute(E, g.state);
     const atSave = (await view(base)).json;
     assert.equal(atSave.result, 'ok', JSON.stringify(atSave));
     assert.ok(atSave.menu.length > 0 && Array.isArray(atSave.unavailable), '线上回包带可执行清单与「此刻做不了」清单');
     assert.equal((await saveAt(base, 1)).json.result, 'ok');
     ok(g.act({ act: ACT.wait, numbers: { minutes: 240 } }));
+    // 读档复演出的那一局（内核入口：读槽、照输入日志复演）：时刻回到存档那一分钟，同一个居民眼里的行情逐项一致。
+    const back = replay_apply(loadSlot({ slot: 1 }, { saveRoot: root }));
+    assert.equal(clockMinute(back.engine, back.state), minute, '读档复演回到存档那一分钟');
+    assert.deepEqual(eyes(back.engine, back.state), market, '读档后：居民眼里的行情与存档那一刻逐项一致');
     assert.equal((await loadAt(base, 1)).json.result, 'ok');
     const loaded = (await view(base)).json;
     assert.deepEqual({ menu: loaded.menu, unavailable: loaded.unavailable }, { menu: atSave.menu, unavailable: atSave.unavailable });
@@ -659,6 +758,50 @@ test('10. 别处的自家货只凭记得（居民与玩家界面同一份读法�
     assert.equal(ownedCount(E, g.state, id, cloth), 5n, '前提：出门后还记得家里有这 5 件');
     assert.equal(goodsSpare(E, g.state, id, cloth, courses), 0n, '人在外头：伸手拿不到，不算手边的富余');
     assert.equal(goodsSpare(E, twin(down.account, cloth), id, cloth, courses), 0n, '家里那批被拿光了的孪生世界里也一样');
+    // 五、同一类读口：没见过价的货，卖方的底价照「把它买回来肯掏多少钱」定（trade-mind.mjs#buyBack），钱数是本人知道的——放在家里的钱凭记得，不读真值。
+    // 回家，经开局来源再给他 60 枚钱，连同原有的全放在住处，看一眼出门。有人出钱要那 5 件布：底价 = min(W, ⌈W × 5 ÷ n⌉)，W 是他记得的可支配的钱
+    // （本局里账上的真数与记得的一样），n = max(记得的自家存量 5 件, 安全边际天数)；天数随人浮动，只知道在规则给的上下限之间
+    // （rules.economyLedger.sellBuffer.days，下限不小于 5 时 n 就是天数）。所以出价低于 ⌈5W ÷ 上限⌉ 的必不肯卖，不低于 ⌈5W ÷ 下限⌉ 的必肯卖。
+    // 远处那些钱全没了的孪生世界里，他没看见，肯不肯卖一模一样。
+    move(g, id, home);
+    const [purse] = inHand(E, g.state, who, (a) => isMedium(E, a.resource));
+    assert.ok(purse, '前提：玩家随身有钱（借它认是哪种钱）');
+    const coin = purse.resource;
+    assert.ok(grant(g, id, coin, 60), '前提：钱经开局来源给得了他');
+    for (const a of accountsOf(E, g.state, id).filter((x) => x.resource === coin && x.balance > 0 && lotSpot(E, g.state, x.account) === null)) ok(stow(g, id, a.account, a.balance, 'put'));
+    const coins = accountsOf(E, g.state, id).filter((x) => x.resource === coin && x.balance > 0);
+    assert.ok(coins.length > 0 && coins.every((x) => lotSpot(E, g.state, x.account) !== null), '前提：他的钱全放在了住处，身上一枚不剩');
+    const W = coins.filter((x) => isSpendable(E, x.purpose)).reduce((n, x) => n + x.balance, 0);
+    ok(runTransaction(E, g.state, (tx) => observe(E, g.state, id, now(), true, tx)));
+    move(g, id, elsewhere);
+    assert.equal(ownedCount(E, g.state, id, cloth), 5n, '前提：出门后记得家里有那 5 件布');
+    const [daysLo, daysHi] = Object(ruleValue(E.docData, LEDGER, 'sellBuffer')).days;
+    const low = Math.ceil((5 * W) / daysHi) - 1;
+    const high = Math.ceil((5 * W) / daysLo);
+    assert.ok(daysLo >= 5 && daysHi >= daysLo && low >= 1 && high <= W, `前提：天数下限不小于 5，两个出价都在 1 与他的钱数之间 ${JSON.stringify({ W, daysLo, daysHi, low, high })}`);
+    // 出价的人：另一户的一个居民，摆到他身边，经开局来源给够两张单的钱，开一户收布。
+    const kin = householdOf(E, g.state, id).members;
+    const bidder = residents.find((x) => !kin.includes(x) && g.state.activities?.[x] === undefined);
+    assert.ok(bidder, '前提：有另一户的、手上没有活动的居民');
+    move(g, bidder, elsewhere);
+    const money = grant(g, bidder, coin, low + high);
+    const into = grant(g, bidder, cloth, 1);
+    assert.ok(money && into, '前提：钱与布都给得了出价的人');
+    const bid = (/** @type {number} */ price) => {
+      /** @type {any} */
+      let o = null;
+      ok(runTransaction(E, g.state, (tx) => { o = postOffer(E, g.state, { from: money, qty: price, wantTo: into, wantQty: 5 }, tx); }));
+      return o;
+    };
+    const cheap = bid(low);
+    const fair = bid(high);
+    /** 这张求购单他肯不肯应（应单守卫，与居民应单同一处：trade-mind.mjs#maySell）。 */
+    const sells = (/** @type {any} */ state, /** @type {any} */ o) => maySell(E, state, id, o, new Map([[o.want.resource, -o.want.qty]]), needCourses(E, state, id, now()), now());
+    assert.deepEqual([sells(g.state, cheap), sells(g.state, fair)], [false, true], `本局：出价 ${low} 枚不肯卖，出价 ${high} 枚肯卖`);
+    const broke = structuredClone(g.state);
+    for (const x of coins) gone(E, broke, x.account, x.balance, coin);
+    assert.equal(accountsOf(E, broke, id).filter((x) => x.resource === coin).reduce((n, x) => n + x.balance, 0), 0, '前提：孪生世界里他放在家里的钱全没了');
+    assert.deepEqual([sells(broke, cheap), sells(broke, fair)], [false, true], '家里的钱全没了、他没看见：肯不肯卖一模一样（不读远处钱的真数）');
     assert.equal(now(), minute, '前提：这几步都在同一分钟里');
   } finally { await h.done(); }
 });
