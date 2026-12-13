@@ -195,17 +195,19 @@ export function anchorNeedSettled(engine, state, id, tx, at) {
 }
 
 /**
- * 把一个主体的亏空结算到 at 这一刻（吃喝、睡眠起止之前调，使补的是此刻真实的亏空，不是上一整拍的）。已终止即不动；结算到致死线的当刻就死（commit 调 die）。
- * @param {NeedEngine} engine @param {unknown} state @param {string} id @param {unknown} tx @param {number} at
+ * 把一个主体的亏空结算到 at 这一刻（吃喝、睡眠起止之前调，使补的是此刻真实的亏空，不是上一整拍的）。已终止即不动；结算到致死线的当刻就死（judgeNeeds）。
+ * judge 为否即这一步只记账、先不判死：吃喝下肚用它——亏空先结算到此刻，吃下去的生效之后，调用方再统一判一次（status/ingest.mjs#swallow），
+ * 喝下去的水把口渴压回线下就活，吃的东西不解这条亏空就照死。
+ * @param {NeedEngine} engine @param {unknown} state @param {string} id @param {unknown} tx @param {number} at @param {boolean} [judge]
  */
-export function settleNeeds(engine, state, id, tx, at) {
+export function settleNeeds(engine, state, id, tx, at, judge = true) {
   if (engine.needs.rows.length === 0 || terminated(engine, state, id).ok) return;
   const tick = Number(ruleValue(engine.docData, HEALTH.table, HEALTH.tickMinutes));
   // 恰在整拍上且没有记录：整拍钩子已结算到此刻。
   const seen = readPath(state, engine.P.needSettled(id));
   const minutes = seen === undefined && at % tick === 0 ? 0 : at - settledAt(engine, state, id, at);
   if (minutes <= 0) return;
-  tickSubject(engine, state, tx, id, at, days8(engine, minutes));
+  tickSubject(engine, state, tx, id, at, days8(engine, minutes), judge);
   if (!terminated(engine, state, id).ok) writePath(state, engine.P.needSettled(id), at, tx);
 }
 
@@ -288,9 +290,10 @@ function workspace(engine, state, tx, id, at) {
 
 /**
  * 写回、结案、致死与换档事件（R21-1.8 ④⑤）：推进与补给共用的唯一写回处（亏空行严重度只经这里与新建时的置 0 调 setSeverity，卷二十一 R21-4.3b 三类写者都在本文件）。
- * @param {NeedEngine} engine @param {unknown} state @param {unknown} tx @param {string} id @param {number} at @param {Map<string, Cell>} touched
+ * judge 为否即只写回、不判死（见 settleNeeds）。
+ * @param {NeedEngine} engine @param {unknown} state @param {unknown} tx @param {string} id @param {number} at @param {Map<string, Cell>} touched @param {boolean} [judge]
  */
-function commit(engine, state, tx, id, at, touched) {
+function commit(engine, state, tx, id, at, touched, judge = true) {
   const verbs = Object(ruleValue(engine.docData, HEALTH.table, HEALTH.verbs));
   // 这笔账是过去这段时间攒下的（或补给补上的），不是此刻才发生的一笔变化：记账期间不打断，记完再看人还做不做得下去
   // （kernel/transaction.mjs#acrossPast）。手上的事若因此被打断，它做完的整件（已喝下肚的水）落在这笔账之上，不被这里的旧数盖回去。
@@ -305,12 +308,20 @@ function commit(engine, state, tx, id, at, touched) {
       else if (st !== prev) txEmit(tx, { verb: String(verbs.stage), payload: { ...payload, instance: row.status }, targets: [id] });
     }
   });
-  // 致死按物理因果判：到了致死线的，先把手上的事按实收尾（已经喝下肚、吃下去的整件先结算），再看此刻实有的严重度，仍在线上才死。
-  // 读的是写回之后状态里实有的数，不是本轮开头算好的旧数。
+  if (judge) judgeNeeds(engine, state, id, tx, [...touched.values()].map((cell) => cell.row));
+}
+
+/**
+ * 致死判定（全书亏空致死只在这里判，推进、补给、吃喝下肚之后都调它）：按物理因果，到了致死线的先把手上的事按实收尾
+ * （已经喝下肚、吃下去的整件先结算，kernel/transaction.mjs#interruptActivity），再看此刻状态里实有的严重度，仍在线上才死（body/death.mjs#die）。
+ * 读的是写回之后实有的数，不是谁开头算好的旧数。已终止即不动；重复调不会死第二回。rows 缺省即全部亏空行。
+ * @param {NeedEngine} engine @param {unknown} state @param {string} id @param {unknown} tx @param {ReadonlyArray<NeedRow>} [rows]
+ */
+export function judgeNeeds(engine, state, id, tx, rows = engine.needs.rows) {
   const atLine = () => {
     if (terminated(engine, state, id).ok) return null;
     const have = deficitsOf(engine, state, id);
-    return [...touched.values()].map((cell) => cell.row).find((row) => row.lethal8 !== null && have.has(row.status) && severityOf(engine, state, id, row.status) >= row.lethal8) ?? null;
+    return rows.find((row) => row.lethal8 !== null && have.has(row.status) && severityOf(engine, state, id, row.status) >= row.lethal8) ?? null;
   };
   let fatal = atLine();
   if (fatal !== null && interruptActivity(engine, state, id, fatal.status, tx)) fatal = atLine();
@@ -319,9 +330,9 @@ function commit(engine, state, tx, id, at, touched) {
 
 /**
  * 一个主体一段时间（dt8 日，整拍或上次结算以来）的需要结算（R21-1.8 的 ①②④⑤ 四件，③⑥⑦ 无亏空行参与）。
- * @param {NeedEngine} engine @param {unknown} state @param {unknown} tx @param {string} id @param {number} at @param {bigint} dt8
+ * @param {NeedEngine} engine @param {unknown} state @param {unknown} tx @param {string} id @param {number} at @param {bigint} dt8 @param {boolean} [judge] 为否即只记账、不判死（见 settleNeeds）
  */
-function tickSubject(engine, state, tx, id, at, dt8) {
+function tickSubject(engine, state, tx, id, at, dt8, judge = true) {
   const { rows, amounts, present, touched, ensure, rowOf } = workspace(engine, state, tx, id, at);
   // 溢出（R21-4.4）：被上限 1 钳掉的 e 按量折到下级条目 m，m 没有实例即从 0 新建（新建原因 overflow），m 也被钳住再向下一级。
   const pour = (/** @type {NeedRow} */ from, /** @type {bigint} */ e) => {
@@ -347,7 +358,7 @@ function tickSubject(engine, state, tx, id, at, dt8) {
     const cell = ensure(row);
     settle(cell, cell.s + fixedMultiply8(drv, dt8));
   }
-  commit(engine, state, tx, id, at, touched);
+  commit(engine, state, tx, id, at, touched, judge);
 }
 
 /**

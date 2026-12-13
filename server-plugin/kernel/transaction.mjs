@@ -224,7 +224,13 @@ function rejectDedicated(engine, entity, field) {
   if (own !== undefined && own !== rewriteOf(engine, top, [...rest.slice(0, -1), GRAMMAR_TOKENS.wildcard])) throw new KernelError('E-EFF-PARAM', {}, `fact.set ${field}: dimension has a dedicated writer (${own}); use its primitive`);
 }
 
-/** 推进的停止判据：只读状态与当前分钟，答是否该提前交还控制权（内核不问理由）。 @typedef {(state: object, at: number) => boolean} StopWhen */
+/**
+ * 推进的停止判据：只读状态与当前分钟，答是否该提前交还控制权。否 = 不停；真 = 停；交回一份事实（对象）= 停，并把这份事实（为什么停）随结果带给调用方。
+ * 内核不看事实的内容。 @typedef {(state: object, at: number) => (boolean | Readonly<Record<string, unknown>>)} StopWhen
+ */
+
+/** 几条停止判据合成一条：都问完再判（判据可能记着上次看到的量），头一条说要停的即它的答案（真或事实），都不停为否。 @param {ReadonlyArray<StopWhen>} stops @returns {StopWhen} */
+const firstStop = (stops) => (st, at) => stops.map((s) => s(st, at)).find((hit) => hit !== false) ?? false;
 
 /**
  * 写者被调用时所处的活动阶段（唯一耗时活动生命周期，见文件末「活动」一节）：admit 是开工准入（零耗时的提案当场落账也是它），settle 是到期结算。
@@ -382,8 +388,8 @@ function resolve(engine, state, proposal, seq, stage = admitNow(engine, state)) 
     advanceMinutes += out.advanceMinutes || 0;
     if (out.stopWhen) stops.push(out.stopWhen);
   });
-  // 任一判据成立即停；都答完再判（判据可能记着上次看到的量）。
-  const stopWhen = stops.length === 0 ? undefined : (/** @type {object} */ st, /** @type {number} */ at) => stops.map((s) => s(st, at)).includes(true);
+  // 任一判据成立即停（firstStop）。
+  const stopWhen = stops.length === 0 ? undefined : firstStop(stops);
   return { writes, begins, holds, advanceMinutes, stopWhen };
 }
 
@@ -705,10 +711,10 @@ function processProposal(engine, state, book, proposal, seq, watch) {
     const stops = [];
     if (plan.stopWhen !== undefined) stops.push(plan.stopWhen);
     if (watch !== undefined) stops.push(watch);
-    // 任一判据成立即停；都答完再判（判据可能记着上次看到的量）。
-    const stop = stops.length === 0 ? undefined : (/** @type {object} */ st, /** @type {number} */ at) => stops.map((s) => s(st, at)).includes(true);
+    // 任一判据成立即停（firstStop）；判据交回了停表的事实（为什么停）就并进结果的 facts。
+    const stop = stops.length === 0 ? undefined : firstStop(stops);
     const a = engine.advance(state, book, plan.advanceMinutes, undefined, stop);
-    if (a.ok) return { ok: true, seq, advancedMinutes: a.advancedMinutes, ...(a.stoppedByWatch === true ? { stoppedByWatch: true } : {}), ...factsField(facts) };
+    if (a.ok) return { ok: true, seq, advancedMinutes: a.advancedMinutes, ...(a.stoppedByWatch === true ? { stoppedByWatch: true } : {}), ...factsField({ ...facts, ...(a.stoppedByWatch === true ? a.stopFacts : undefined) }) };
     // 推进中途被拒：上面那条 ok:true 已提交，另追加一条如实的失败事件（产品原则一.4、二.4）。
     appendEntry(book, { seq, kind: EVENT_KIND, ok: false, code: a.code, advancedMinutes: a.advancedMinutes });
     return { ok: false, code: a.code, seq, advancedMinutes: a.advancedMinutes };

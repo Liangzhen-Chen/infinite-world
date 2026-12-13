@@ -2,23 +2,34 @@
 // resolveIntent(engine, state, intent)：意图 {act, actor?, slots?: {槽位: 候选编号}, numbers?: {槽位: 整数}} → 效果原语提案 {effects, intent}；
 // 候选编号经 candidatesOf 换成 id（与菜单投影同一函数，R9-1.2）；效果经效果族求值（effects.mjs），提案由调用方交 submitProposal 落事务。
 // 只认行字段，不按动作、槽位或族代号分支。纯函数：被拒返回 {ok:false, code}，不写状态；日志由调用方 transaction.mjs#processInput 记（被拒也记）。
-// 收窄出的提案只让时间过去时（全是 time 原语），另交回一个提前收住的判据 stopWhen（见 resolveIntent 末尾）。
+// 收窄出的提案只让时间过去时（全是 time 原语），另交回一个提前收住的判据 stopWhen（见 resolveIntent 末尾）：不停为否，停即交回停表的事实
+// {cause 为什么停, planned 原本要等的分钟}，随成功回包的 facts 带给玩家（kernel/transaction.mjs 的 StopWhen；wire-v1 的 facts 原样兼容）。
 
 import { terminated } from '../body/action-capacity.mjs';
 import { KernelError, reportError, factsOf } from '../../kernel/errors.mjs';
 import { activityOf } from '../../kernel/transaction.mjs';
 import { shapeOf, whenHolds, defaultActor, slotsOfTargets } from './catalog.mjs';
 import { effects } from './effects.mjs';
-import { newWordsFor } from '../economy/offers.mjs';
+import { COUNTER_OP, newWordsFor } from '../economy/offers.mjs';
+import { ruleValue } from '../load/registry.mjs';
 
 /** 只让时间过去的原语（kernel/transaction.mjs HANDLERS.time）。 */
 const TIME = 'time';
+
+/**
+ * 做出某个原语的动作代号：动作目录里成功效果族输出这个原语的那些动作，按代号序取头一个；目录里没有即原语代号本身。只读动作目录，不认任何动作代号。
+ * @param {{actions: {rows: ReadonlyMap<string, {id: string, calls: ReadonlyArray<{family: string}>}>, families: ReadonlyMap<string, {outputs: ReadonlyArray<{op: string}>}>}}} engine @param {string} op @returns {string}
+ */
+function actOfOp(engine, op) {
+  const acts = [...engine.actions.rows.values()].filter((row) => row.calls.some((call) => Object(engine.actions.families.get(call.family)).outputs?.some((/** @type {{op: string}} */ out) => out.op === op)));
+  return acts.length === 0 ? op : acts.map((row) => row.id).sort()[0];
+}
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 /**
  * @param intent 意图：act、actor（可缺省或空即无行动者，开局建档）、slots、numbers
- * @returns {{ok: true, proposal: {actor?: string, effects: Array<Record<string, unknown>>}, stopWhen?: (state: object, at: number) => boolean} | {ok: false, code: string, facts?: Readonly<Record<string, unknown>>}}
+ * @returns {{ok: true, proposal: {actor?: string, effects: Array<Record<string, unknown>>}, stopWhen?: (state: object, at: number) => (false | Readonly<Record<string, unknown>>)} | {ok: false, code: string, facts?: Readonly<Record<string, unknown>>}}
  */
 export function resolveIntent(engine, state, intent) {
   try {
@@ -49,8 +60,16 @@ export function resolveIntent(engine, state, intent) {
     const idle = body !== null && activityOf(engine, state, body) === null;
     if (body !== null && idle && prims.length > 0 && prims.every((p) => p.op === TIME)) {
       const hears = newWordsFor(engine, state, body);
-      const able = engine.ableNow(state, body).ok;
-      return { ok: true, proposal: { effects: prims }, stopWhen: (/** @type {object} */ st, /** @type {number} */ at) => engine.ableNow(st, body).ok !== able || hears(st, at) };
+      const able = engine.ableNow(state, body);
+      const planned = prims.reduce((sum, p) => sum + Number(p.minutes), 0);
+      // 停表的原因用现成的代号：能不能自主行动变了，原因是让他不能自主行动的那一条（与打断活动同一口径：人没了是终止状态，失去清醒、醒过来是那条状态或能力）；
+      // 听到新还价，原因是动作目录里做出还价这个原语的那个动作（玩家认得的名字）。
+      const stopWhen = (/** @type {object} */ st, /** @type {number} */ at) => {
+        const now = engine.ableNow(st, body);
+        if (now.ok !== able.ok) return { cause: terminated(engine, st, body).ok ? String(ruleValue(engine.docData, 'death', 'terminalStatus')) : String(now.ok ? able.reason : now.reason), planned };
+        return hears(st, at) ? { cause: actOfOp(engine, COUNTER_OP), planned } : false;
+      };
+      return { ok: true, proposal: { effects: prims }, stopWhen };
     }
     return { ok: true, proposal: body === null ? { effects: prims } : { actor: body, effects: prims } };
   } catch (e) {

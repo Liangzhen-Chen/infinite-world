@@ -158,11 +158,11 @@ function inTieOrder(engine, state, actors, at) {
  * 步长另以最近一件活动的到期时刻和最近一次决策时刻（engine.agenda.nextAt）为限；时钟与节拍提交后，恰在此刻到期的活动逐件各用一个事务结算（settleActivity），一件落不成不牵连别的；
  * watch 是调用方关心的行动者，它那件活动的结果放在返回值 settled 里：到期结算的结果，或中途被打断（transaction.mjs#interruptActivity：人没了、失去清醒）的 {ok:false, code, facts}；
  * 被打断的那一步走完就停，advancedMinutes 是实际走的分钟数（不把剩下的时间空转完）。这一步里被打断的人与活动刚结束的人一样，接着就拿主意。
- * stopWhen 是调用方给的停止判据（只读状态）：每步在节拍提交后问一次、落账与决策后再问一次（同一步里的增减不互相盖掉），任一次为真即走完本步后停，advancedMinutes 是实际走的分钟数，并带 stoppedByWatch: true（走满自然收尾的不带）。
+ * stopWhen 是调用方给的停止判据（只读状态）：每步在节拍提交后问一次、落账与决策后再问一次（同一步里的增减不互相盖掉），任一次说要停（真，或交回一份停表的事实）即走完本步后停，advancedMinutes 是实际走的分钟数，并带 stoppedByWatch: true（走满自然收尾的不带）；判据交回了事实的另带 stopFacts（先成立的那一次的）。
  * 该步钩子经 txEmit 发出的事件随该步提交按序记进日志簿，与 transaction.mjs#processProposal 同一落簿写法（transaction.mjs#logOutcome，卷二 :557；FIX-0B），
  * 编号取当前请求的编号（日志最后一条的 seq）；复演时同一管线重发同样的条目。某步被拒则该步整步作废（事件随之丢弃），时钟停在上一步，返回 {ok:false, code, advancedMinutes}。
- * @param {any} engine @param {any} state @param {import('./save.mjs').LogBook} book 日志簿（只追加本推进各步的事件，不记输入） @param {number} minutes @param {string} [watch] @param {(state: object, at: number) => boolean} [stopWhen]
- * @returns {{ok: boolean, advancedMinutes: number, code?: any, stoppedByWatch?: boolean, settled?: {ok: boolean, code?: string, facts?: Readonly<Record<string, unknown>>}}}
+ * @param {any} engine @param {any} state @param {import('./save.mjs').LogBook} book 日志簿（只追加本推进各步的事件，不记输入） @param {number} minutes @param {string} [watch] @param {(state: object, at: number) => (boolean | Readonly<Record<string, unknown>>)} [stopWhen]
+ * @returns {{ok: boolean, advancedMinutes: number, code?: any, stoppedByWatch?: boolean, stopFacts?: Readonly<Record<string, unknown>>, settled?: {ok: boolean, code?: string, facts?: Readonly<Record<string, unknown>>}}}
  */
 export function advance(engine, state, book, minutes, watch, stopWhen) {
   const stepMax = checkAdvance(engine, minutes);
@@ -200,7 +200,7 @@ export function advance(engine, state, book, minutes, watch, stopWhen) {
     };
     note(r);
     done += step;
-    const stopAtBeat = stopWhen !== undefined && stopWhen(state, at);
+    const stopAtBeat = stopWhen === undefined ? false : stopWhen(state, at);
     const ended = inTieOrder(engine, state, tracked ? dueBy(engine, state, P.activities_due, at) : [], at);
     for (const actor of ended) {
       // 前面的落账可能让后面的人没了、做不下去了（活动记录已随打断删去），落账前再看一眼。
@@ -226,7 +226,10 @@ export function advance(engine, state, book, minutes, watch, stopWhen) {
     }
     // 等着的那件活动有了结果（到期结算了，或中途被打断了）：停在这一分钟。
     if (settled !== undefined) return { ok: true, advancedMinutes: done, settled };
-    if (stopWhen !== undefined && (stopWhen(state, at) || stopAtBeat)) return { ok: true, advancedMinutes: done, settled, stoppedByWatch: true };
+    // 停止判据：节拍提交后问过一次（stopAtBeat），落账与决策后再问一次；先成立的那一次的答案算数。判据交回了事实（为什么停）就一并带回。
+    const stopNow = stopWhen === undefined ? false : stopWhen(state, at);
+    const hit = stopAtBeat !== false ? stopAtBeat : stopNow;
+    if (hit !== false) return { ok: true, advancedMinutes: done, settled, stoppedByWatch: true, ...(hit === true ? {} : { stopFacts: hit }) };
   }
   return { ok: true, advancedMinutes: done, settled };
 }

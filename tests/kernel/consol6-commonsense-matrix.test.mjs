@@ -22,7 +22,7 @@ import { drawHere, drawnAt, heapAvailable } from '../../server-plugin/rules/plac
 import { inPlace, placeOf } from '../../server-plugin/rules/place/zone.mjs';
 import { governorOf, placesOf } from '../../server-plugin/rules/polity/govern.mjs';
 import { needCourses } from '../../server-plugin/rules/status/need.mjs';
-import { addStatus, removeStatus } from '../../server-plugin/rules/status/status.mjs';
+import { addStatus, removeStatus, severityOf } from '../../server-plugin/rules/status/status.mjs';
 import { walkMinutes } from '../../server-plugin/rules/travel/walk.mjs';
 import { openWorld } from '../support/alive1-world.mjs';
 import { accountsOf } from '../support/ledger-num.mjs';
@@ -177,14 +177,35 @@ function atSource(g, who) {
  * 每个耗时原语在真实世界里怎么凑出来：(h, attempt) → {proposal, result, pieces?} 或 null。attempt(proposal) 是这一回的做法（到期一栏是玩家的真实入口，打断一栏是开始活动的入口），
  * 情景只管把人带到做得成的地方、备好东西、给出提案。地点、存量、配方、物品都从世界数据与被拒时给的事实里读。
  * 一件件（一批批）做的事开两件以上、工时不少于 2 分钟，并交回 pieces（开的件数；取用要开工后才知道打算取几件，交回 null）：打断一栏据此核「做完的整件真的落袋」。
- * @type {Record<string, (h: {g: any, who: string}, attempt: (proposal: any) => any) => ({proposal: any, result: any, pieces?: number | null} | null)>}
+ * 被打断后这个原语自己该落什么账，情景可登记 after({r 引起打断的那笔写入的结果, elapsed 已过分钟})，打断一栏在通用核对之后调。
+ * @type {Record<string, (h: {g: any, who: string}, attempt: (proposal: any) => any) => ({proposal: any, result: any, pieces?: number | null, after?: (cut: {r: any, elapsed: number}) => void} | null)>}
  */
 const SCENES = {
   walk: ({ g, who }, attempt) => {
     const far = farthest(g, who);
     return far === undefined ? null : firstOk(attempt, [{ effects: [{ op: 'walk', actor: who, place: far.place }] }]);
   },
-  sleep: ({ who }, attempt) => firstOk(attempt, [{ effects: [{ op: 'sleep', actor: who }] }]),
+  sleep: ({ g, who }, attempt) => {
+    const got = firstOk(attempt, [{ effects: [{ op: 'sleep', actor: who }] }]);
+    if (got === null) return null;
+    const { engine } = g;
+    // 睡着时会还的那条亏空（睡眠债）：入睡那一刻已结算到此刻，这就是睡前欠的。
+    const row = engine.needs.rows.find((x) => x.asleep8 > 0n);
+    const debt = () => Number(severityOf(engine, g.state, who, row.status)) / 1e8;
+    const owed = debt();
+    const need = g.views.metabolismOf(who).sleep.base;
+    // 被弄醒之后：醒来这件事是睡眠的打断写者落的账——亏空结算到醒来这一刻（这段按睡着算），并发了睡眠状态结案的事件。
+    const after = ({ r, elapsed }) => {
+      const status = sleepStatus(g);
+      const removed = String(Object(ruleValue(engine.docData, 'health', 'statusVerbs')).removed);
+      assert.equal((r.events ?? []).filter((e) => e.verb === removed && Object(e.payload).subject === who && Object(e.payload).instance === status && Object(e.payload).at === now(g)).length, 1, 'sleep：被弄醒由打断写者落账，恰发一条睡眠状态结案事件');
+      assert.equal(g.state.needSettled?.[who], now(g), 'sleep：亏空结算到醒来这一刻');
+      // 手算（同生命周期用例 5）：睡着时睡眠债每天的净变化 =（日需睡眠 − 24）÷（日需睡眠 × 3），睡了 elapsed 分钟就还这么多，还到 0 为止。
+      const want = Math.max(0, owed + (elapsed / 1440) * ((need - 24) / (3 * need)));
+      assert.ok(Math.abs(debt() - want) < 1e-5, `sleep：睡眠债 ${debt()}，按睡着 ${elapsed} 分钟手算应为 ${want}（睡前 ${owed}）`);
+    };
+    return { ...got, after };
+  },
   time: ({ who }, attempt) => firstOk(attempt, [{ actor: who, effects: [{ op: 'time', minutes: 3 }] }]),
   take: ({ g, who }, attempt) => {
     const at = atSource(g, who);
@@ -299,7 +320,8 @@ const DIMENSIONS = [
           assert.equal(typeof plan.stopWhen, 'function', `${act}：等待带着停止判据`);
           assert.equal(plan.stopWhen(g.state, now(g)), false, `${act}：人好好的，不停`);
           ok(tx(g, (t) => addStatus(engine, g.state, who, status, status, t, now(g))));
-          assert.equal(plan.stopWhen(g.state, now(g)), true, `${act}：失去清醒，该停表`);
+          const planned = plan.proposal.effects.reduce((n, e) => n + Number(e.minutes), 0);
+          assert.deepEqual(plan.stopWhen(g.state, now(g)), { cause: status, planned }, `${act}：失去清醒，该停表，并说出原因与原本要等的分钟`);
           ok(tx(g, (t) => removeStatus(engine, g.state, who, status, t)));
           assert.equal(plan.stopWhen(g.state, now(g)), false, `${act}：恢复清醒，不停`);
           continue;
@@ -443,6 +465,8 @@ const DIMENSIONS = [
           assert.equal(Number(cut.qty ?? cut.batches), done, `${op}：做完的整件照实报（手算 ${done}）`);
         }
         settledRight(g, who, cut, held, felt, op);
+        // 这个原语被打断后自己该落的账（情景登记的 after：如睡眠的打断写者把亏空结算到醒来这一刻）。
+        if (typeof begun.after === 'function') begun.after({ r, elapsed });
         // 走了路的：人离开了起点那一格（落在已经走到的地方）。
         if (elapsed > 0 && begun.proposal.effects.some((e) => e.op === op && typeof e.place === 'string' && !inPlace(engine, g.state, from, e.place))) {
           assert.equal(sameCell(cellOf(g, who), from), false, `${op}：朝别处走了 ${elapsed} 分钟，人不在起点那一格`);

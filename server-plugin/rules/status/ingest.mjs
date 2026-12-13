@@ -27,7 +27,7 @@ import { accountsOf, drawAcross, isLoose, isSpendable, lotSpot, parseAccount, ph
 import { inReach, withinReach, mayTakeFrom } from '../place/reach.mjs';
 import { sourceHere } from '../place/resource-field.mjs';
 import { onConsumed } from './intake.mjs';
-import { settleNeeds } from './need.mjs';
+import { judgeNeeds, settleNeeds } from './need.mjs';
 import { stomachRoom8, fillStomach } from './stomach.mjs';
 
 /** 本文件读的 engine 字段。 @typedef {import('../place/stow.mjs').StowEngine & import('./need.mjs').NeedEngine & import('../body/edible.mjs').IntakeEngine} IngestEngine */
@@ -229,9 +229,9 @@ function planIngestStock(engine, state, effect, settling = false) {
 }
 
 /**
- * 真正吃下去：先结算亏空到此刻（人没了就没有这回事），再由 settleAccounts 记账，发摄入事件、占胃、补需要。两个写者同用。
+ * 真正吃下去：先结算亏空到此刻（这一步不判死；人早已没了就没有这回事），再由 settleAccounts 记账，发摄入事件、占胃、补需要，最后才判死。两个写者同用。
  * 摄入事件记实际吃喝的件数 qty 与原请求的件数 asked（词表 verb_consume 的 payloadShape 同步登记；到期少吃少喝时 qty < asked），质量 massKg 按实际的件数算，与账本扣的数一致。
- * 这两个数另由写者作为结算事实交回内核，随成功回包带给玩家（kernel/transaction.mjs#settleActivity）。返回吃没吃下去（结算亏空时人没了即否）。
+ * 这两个数另由写者作为结算事实交回内核，随成功回包带给玩家（kernel/transaction.mjs#settleActivity）。返回吃没吃下去（开头人已经没了即否；吃下去之后才死的仍是吃了）。
  * @param {IngestEngine} engine @param {object} state @param {{subject: string, item: string, qty: number, asked: number, massKg: number, volumes: ReadonlyMap<string, bigint>, lot: string | null}} meal
  * @param {() => void} settleAccounts @param {unknown} tx @returns {boolean}
  */
@@ -239,13 +239,16 @@ function swallow(engine, state, meal, settleAccounts, tx) {
   const { subject, item, qty, asked, massKg, volumes, lot } = meal;
   const rule = ingestRule(engine);
   const at = clockMinute(engine, state);
-  settleNeeds(engine, state, subject, tx, at);
+  // 物理因果（李白 12-13 R4）：亏空先结算到这一刻，这一步不判死；吃下去的生效之后再按此刻实有的严重度判（need.mjs#judgeNeeds，与整拍路径同一处判死）——
+  // 卡在致死线上的人把水喝完，口渴压回线下就活；吃的东西不解那条亏空的照死（东西是吃下去了的）。
+  settleNeeds(engine, state, subject, tx, at, false);
   if (terminated(engine, state, subject).ok) return false;
   settleAccounts();
   const payload = { subject, item, lot, massKg, qty, asked, [ROUTE]: null, cause: rule.reason, at };
   txEmit(tx, { verb: rule.eventVerb, payload, targets: [subject] });
   fillStomach(engine, state, subject, volumes, tx, at);
   onConsumed(engine, state, { payload }, tx);
+  judgeNeeds(engine, state, subject, tx);
   return true;
 }
 
