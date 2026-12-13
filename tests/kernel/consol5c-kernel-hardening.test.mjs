@@ -246,8 +246,9 @@ test('3. 一步都没走成就被拒：时间没走、一件没取、手上不�
   const again = submitProposal(e, g.state, g.logBook, { effects: [effect] });
   ok(again);
   assert.equal(again.advancedMinutes, effort, '这回走满了原定的工夫');
-  assert.ok(again.facts.qty >= 2 && again.facts.qty === again.facts.asked, `打算取的都取到了：${text(again.facts)}`);
-  assert.equal(sumOf(g, who, product) - had, again.facts.qty);
+  const got = Object(again.facts);
+  assert.ok(Number(got.qty) >= 2 && got.qty === got.asked, `打算取的都取到了：${text(got)}`);
+  assert.equal(sumOf(g, who, product) - had, got.qty);
   assert.deepEqual(conservationCheck(engine, g.state), []);
 });
 
@@ -289,11 +290,11 @@ test('5. 只在写入期才拒的提案（解析段过得了、落账过不了�
   // 内核自带的 fact.set：解析段只核这个维度有没有专属写者，实体在不在要到落账写属性那一刻才知道——往不存在的实体上写，只在写入期被拒。
   const ghost = { op: 'fact.set', entity: 'nope_missing', field: 'x', value: 1 };
   const cases = [
-    ['没有行动者的提案（落账）', { effects: [ghost] }, null],
-    ['有行动者、零耗时（当场落账）', { actor: who, effects: [ghost] }, who],
-    ['有行动者、有耗时（开工那一笔里试写到期落账）', { actor: who, effects: [{ op: 'time', minutes: 30 }, ghost] }, who],
+    { what: '没有行动者的提案（落账）', proposal: { effects: [ghost] }, actor: null },
+    { what: '有行动者、零耗时（当场落账）', proposal: { actor: who, effects: [ghost] }, actor: who },
+    { what: '有行动者、有耗时（开工那一笔里试写到期落账）', proposal: { actor: who, effects: [{ op: 'time', minutes: 30 }, ghost] }, actor: who },
   ];
-  for (const [what, proposal, actor] of cases) {
+  for (const { what, proposal, actor } of cases) {
     const before = snapshot(g);
     /** @type {unknown} */
     let thrown;
@@ -347,7 +348,7 @@ test('6. 做得成的提案问准入（开工写入、到期落账、活动记�
   const places = (g.menu(null).affordances.find((x) => x.act === 'act_walk')?.slots.place ?? []).filter((p) => !inPlace(engine, state, cellOf(g, who), p));
   assert.ok(places.length >= 1, '前提：菜单上有别处可走');
   const walk = { effects: [{ op: 'walk', actor: who, place: places[0] }] };
-  for (const [what, proposal] of [['问能不能取', { effects: [take.effect] }], ['问能不能走', walk]]) {
+  for (const { what, proposal } of [{ what: '问能不能取', proposal: { effects: [take.effect] } }, { what: '问能不能走', proposal: walk }]) {
     const before = snapshot(g);
     const had = sumOf(g, who, product);
     const cell = text(cellOf(g, who));
