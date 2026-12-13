@@ -176,11 +176,16 @@ function atSource(g, who) {
   return null;
 }
 
+/** 先让世界走 100 分钟、攒出一截身体亏空，再凑这个情景（睡、吃喝用）。 */
+const indebted = (scene) => (/** @type {{g: any, who: string}} */ h, /** @type {(proposal: any) => any} */ attempt) => { ok(h.g.advance(100)); return scene(h, attempt); };
+
 /**
  * 每个耗时原语在真实世界里怎么凑出来：(h, attempt) → {proposal, result, pieces?} 或 null。attempt(proposal) 是这一回的做法（到期一栏是玩家的真实入口，打断一栏是开始活动的入口），
  * 情景只管把人带到做得成的地方、备好东西、给出提案。地点、存量、配方、物品都从世界数据与被拒时给的事实里读。
  * 一件件（一批批）做的事开两件以上、工时不少于 2 分钟，并交回 pieces（开的件数；取用要开工后才知道打算取几件，交回 null）：打断一栏据此核「做完的整件真的落袋」。
  * 被打断后这个原语自己该落什么账，情景可登记 after({r 引起打断的那笔写入的结果, elapsed 已过分钟})，打断一栏在通用核对之后调。
+ * 冲着身体亏空去的事（睡、吃喝）经 indebted 包一层：每回凑情景前先让世界走 100 分钟，攒出一截亏空，睡了、喝了才有东西可还（到期一栏据此核「身体轻了」）；
+ * 别的原语不先空跑世界——世界被破坏后（如走路不落位、居民走不到头反复拿主意）空跑的那段会先把时间耗完，到不了该红的断言。
  * @type {Record<string, (h: {g: any, who: string}, attempt: (proposal: any) => any) => ({proposal: any, result: any, pieces?: number | null, after?: (cut: {r: any, elapsed: number}) => void} | null)>}
  */
 const SCENES = {
@@ -188,7 +193,7 @@ const SCENES = {
     const far = farthest(g, who);
     return far === undefined ? null : firstOk(attempt, [{ effects: [{ op: 'walk', actor: who, place: far.place }] }]);
   },
-  sleep: ({ g, who }, attempt) => {
+  sleep: indebted(({ g, who }, attempt) => {
     const got = firstOk(attempt, [{ effects: [{ op: 'sleep', actor: who }] }]);
     if (got === null) return null;
     const { engine } = g;
@@ -210,7 +215,7 @@ const SCENES = {
       assert.ok(Math.abs(debt() - want) < 1e-5, `sleep：睡眠债 ${debt()}，按睡着 ${elapsed} 分钟手算应为 ${want}（睡前 ${owed}）`);
     };
     return { ...got, after };
-  },
+  }),
   time: ({ who }, attempt) => firstOk(attempt, [{ actor: who, effects: [{ op: 'time', minutes: 3 }] }]),
   take: ({ g, who }, attempt) => {
     const at = atSource(g, who);
@@ -218,12 +223,12 @@ const SCENES = {
     const got = at === null ? null : firstOk(attempt, [{ effects: [{ ...at.take.effect, effortMinutes: 2 * Number(at.take.effect.effortMinutes) }] }]);
     return got === null ? null : { ...got, pieces: null };
   },
-  'ingest.stock': ({ g, who }, attempt) => {
+  'ingest.stock': indebted(({ g, who }, attempt) => {
     const at = atSource(g, who);
     const got = at === null ? null : firstOk(attempt, drawn(g, at.point).map((d) => ({ effects: [{ op: 'ingest.stock', actor: who, place: at.point, stock: d.stock, qty: SIP }] })));
     return got === null ? null : { ...got, pieces: SIP };
-  },
-  ingest: ({ g, who }, attempt) => {
+  }),
+  ingest: indebted(({ g, who }, attempt) => {
     // 先在取用设施打一点上身，再吃喝手上这批。
     const at = atSource(g, who);
     if (at === null || !g.submitProposal({ effects: [{ ...at.take.effect, maxQty: SIP }] }).ok) return null;
@@ -231,7 +236,7 @@ const SCENES = {
     const mine = accountsOf(g.engine, g.state, who).filter((a) => a.balance > 0 && lotSpot(g.engine, g.state, a.account) === null && drawn(g, at.point).some((d) => d.product === a.resource));
     const got = firstOk(attempt, mine.map((a) => ({ effects: [{ op: 'ingest', actor: who, account: a.account, qty: SIP }] })));
     return got === null ? null : { ...got, pieces: SIP };
-  },
+  }),
   stow: ({ g, who }, attempt) => {
     const entries = Object(Object(Object(g.engine.vocab).families).stow_direction).entries;
     const put = Object.keys(entries).sort().find((k) => Object(entries[k]).handler === 'put');
@@ -447,7 +452,6 @@ async function timedOpRun(op) {
   const { g, who } = h;
   const { engine } = g;
   const status = sleepStatus(g);
-  ok(g.advance(100));
   // ---- 打断：开始活动的入口（居民拿主意走的也是它），做到一半人做不了主了 ----
   const begun = SCENES[op](h, (proposal) => startActivity(engine, g.state, proposal, who));
   assert.ok(begun !== null, `${op}：凑不出做得成的情景`);
@@ -491,7 +495,6 @@ async function timedOpRun(op) {
   if (up) ok(tx(g, (t) => removeStatus(engine, g.state, who, status, t)));
   assert.equal(awake(engine, g.state, who).ok, true, `${op}：醒过来`);
   // ---- 到期：同一个情景再起一次，这回走玩家的真实入口一口气做完 ----
-  ok(g.advance(100));
   /** @type {any} */
   let seen = null;
   const done = SCENES[op](h, (proposal) => {

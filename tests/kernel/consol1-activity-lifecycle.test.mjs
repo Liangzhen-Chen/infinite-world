@@ -1134,6 +1134,22 @@ test('27. 等待被收住时回包说出原因：等的途中人没了，原因�
     assert.deepEqual([r.stoppedByWatch, r.advancedMinutes], [true, toTick], '停在死的那一分钟');
     assert.deepEqual(r.facts, { cause: String(ruleValue(engine.docData, 'death', 'terminalStatus')), planned: 600 }, '原因是终止状态，原本要等 600 分钟');
   }
+  // 一之二、两拍之间渴死（不在整拍上到致死线）：口渴再过 10.5 分钟到致死线，等 600 分钟。致死点不是停表点（只认非致死的档），
+  // 越过致死线按死亡的口径收住——人没了，原因是终止状态，不是「只是口渴」（否则回包说口渴、人却已经死了，口径分裂）。
+  {
+    const { g, who } = await open('c1-wait-die-mid-');
+    const { engine } = g;
+    const { act, number } = waitOf(g);
+    midTick(g);
+    calm(g, who);
+    thirstLethalIn(g, who, 11);
+    const r = g.act({ act, numbers: { [number]: 600 } });
+    ok(r);
+    assert.notEqual(g.state.terminated?.[who], undefined, '前提：等的途中渴死了');
+    assert.equal(r.stoppedByWatch, true, '人没了即收住');
+    assert.ok(r.advancedMinutes > 0 && r.advancedMinutes < 600, `没等满 600 分钟（走了 ${r.advancedMinutes}）`);
+    assert.deepEqual(r.facts, { cause: String(ruleValue(engine.docData, 'death', 'terminalStatus')), planned: 600 }, '原因是终止状态（人已经没了），不是口渴；原本要等 600 分钟');
+  }
   // 二、等的途中听到别人对自己的还价。
   {
     const { g, who, residents } = await open('c1-wait-heard-');
