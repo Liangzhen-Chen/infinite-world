@@ -851,11 +851,13 @@ function requireOwn(engine, state, effect) {
 }
 
 /**
- * 终止清理（state-owners systems.offersTerminate.terminationCleanup）：挂单者终止时撤销他名下全部未结要约（不留应不掉的单）。
+ * 终止清理（state-owners systems.offersTerminate.terminationCleanup）：挂单者终止时撤销他名下全部未结要约（不留应不掉的单），
+ * 别人冲他说出、还作数的当面还价也一并收掉（与离场收尾 withdrawOffersAway 同一条：人没了，答不了话，不把对方晾在「还在等答话」里）。
  * @param {OfferEngine} e @param {object} state @param {{id: string}} info @param {unknown} tx
  */
 export function cancelOffersOnTerminate(e, state, info, tx) {
-  withdraw(e, state, openBook(e, state).filter((x) => x.maker === info.id), tx);
+  const said = liveIndex(e, state, clockMinute(e, state)).replies.filter((o) => o.counterparty === info.id && o.maker !== info.id);
+  withdraw(e, state, [...openBook(e, state).filter((x) => x.maker === info.id), ...said], tx);
 }
 
 /** 把这些要约逐张标成撤回（cancelled，此刻）。终止清理与离场收尾同用。 @param {OfferEngine} engine @param {object} state @param {readonly Offer[]} offers @param {unknown} tx */

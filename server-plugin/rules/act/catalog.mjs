@@ -112,7 +112,7 @@ const ACT_RULES = 'act';
 const ADVANCE_MAX = 'advanceMaxMinutes';
 const ORIGINS = 'playerOrigins';
 // 本模块提供读数的命名空间（登记行在 state-owners.json rxNamespaces；读数含义见那里的 entry 列）。
-const NS = Object.freeze({ offerListing: 'offer.listing', accTradable: 'account.tradable', walkable: 'place.walkable', slot: 'slot', avatarCount: 'player.avatarCount', present: 'actor.present', reshaping: 'actor.reshaping', originOpen: 'origin.open', speciesPlayable: 'species.playable', lodgeable: 'place.lodgeable', sameGovernor: 'place.sameGovernor', takeable: 'stock.takeable', drawable: 'place.drawable', here: 'place.here', methodUsable: 'method.usable', actMax: 'act.maxMinutes', physical: 'account.physical', putDown: 'account.putDown', wearable: 'account.wearable', worn: 'account.worn', contained: 'account.contained', ingestible: 'account.ingestible', resPhysical: 'resource.physical', offerHere: 'offer.here', offerMine: 'offer.mine', payFrom: 'offer.payFrom', station: 'recipe.station', drawnAt: 'stock.drawnAt', worksOn: 'method.worksOn', differs: 'resource.differs', answers: 'account.answers', loose: 'account.loose', tradable: 'resource.tradable' });
+const NS = Object.freeze({ offerListing: 'offer.listing', walkable: 'place.walkable', slot: 'slot', avatarCount: 'player.avatarCount', present: 'actor.present', reshaping: 'actor.reshaping', originOpen: 'origin.open', speciesPlayable: 'species.playable', lodgeable: 'place.lodgeable', sameGovernor: 'place.sameGovernor', takeable: 'stock.takeable', drawable: 'place.drawable', here: 'place.here', methodUsable: 'method.usable', actMax: 'act.maxMinutes', physical: 'account.physical', putDown: 'account.putDown', wearable: 'account.wearable', worn: 'account.worn', contained: 'account.contained', ingestible: 'account.ingestible', resPhysical: 'resource.physical', offerHere: 'offer.here', offerMine: 'offer.mine', payFrom: 'offer.payFrom', station: 'recipe.station', drawnAt: 'stock.drawnAt', worksOn: 'method.worksOn', differs: 'resource.differs', answers: 'account.answers', loose: 'account.loose', tradable: 'resource.tradable' });
 // 读数依赖别的槽位已选值的命名空间（菜单投影时槽位未选，缺这些读数不算不过，到 resolve 再判；同 whenHolds 的 slot.* 口径）。依赖槽位的判据只在此一处列。
 const SLOT_DEPENDENT = Object.freeze([NS.slot, NS.sameGovernor, NS.drawnAt, NS.worksOn, NS.differs, NS.answers]);
 const slotDependent = (/** @type {string} */ key) => SLOT_DEPENDENT.some((ns) => key.startsWith(`${ns}${PATH_SEP}`));
@@ -451,8 +451,6 @@ export function nsReadsFor(engine, state, at) {
     Object.defineProperty(reads, NS.offerMine, { enumerable: true, get: () => typeof at.actor === 'string' && recordOf(engine, state, OFFER_RECORD, at.actor, at.candidate)?.maker === at.actor });
     // 候选账户里的货是不是不挂持有边、当面转得了手的（economy/offers.mjs#looseLot，与成交写者同一处判）：挂单、还价的出物候选读它。
     Object.defineProperty(reads, NS.loose, { enumerable: true, get: () => looseLot(engine, state, String(at.candidate)) });
-    // 候选账户里的货能不能在持有人之间换主（economy/offers.mjs#tradable 问账户的资源，与求物候选的 resource.tradable、挂单预核同一张转让性表）：挂单、还价的出物候选读它。
-    Object.defineProperty(reads, NS.accTradable, { enumerable: true, get: () => tradable(engine, parseAccount(engine, String(at.candidate)).resource) });
   }
   for (const [name, v] of Object.entries(at.slots || {})) {
     reads[`${NS.slot}${PATH_SEP}${name}`] = v;

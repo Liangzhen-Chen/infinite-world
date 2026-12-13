@@ -208,7 +208,7 @@
   "backlash": [], "costRows": [], "skillGain": null, "decision": null,
   "menu": {"group": "menu_trade", "order": 0},
   "shapeFrom": null, "sourceStrength": {},
-  "basis": "挂单（PLAY1 买卖入口，李白 12-02 批，design_spec）：拿随身的一种货出 qty 件，求 wantQty 件某种实物（铜钱也是实物）。槽位 goods 是自己随身账户候选（筛选同放下），want 是资源词表里的实物候选，qty、wantQty 是件数，上限取 9007199254740991（账本安全整数上界，非游戏上限）；余额够不够、两物同不同由写者核。不定价、不按物品或地点分支；类 acls_work 只为取一个动作类，挂单本身不推进时钟。收口四（李白 12-13）：出物只列当面转得了手的随身实物（tf_account_offerable），求物随所选出物联动、不列同一种（resource.differs.goods）；求物槽声明 alike（想要哪种货对挂不挂得出没有差别，准入只取一个作证）；此刻交不出的出物由准入试解析问挂单写者，进「此刻做不了」并带原因。收口五（李白 12-13）：每张单必带期限——必填槽 minutes 是从此刻起摆多少分钟，到期即失效（玩家与居民同一条，没有不过期的单）；缺省量取 rules.economyLedger.offerDefaultMinutes（界面预填），不设业务上限，上限同件数取账本安全整数上界；加出来的时刻历法数不到由写者带原因拒；出物另只列换得了主的（account.tradable）"
+  "basis": "挂单（PLAY1 买卖入口，李白 12-02 批，design_spec）：拿随身的一种货出 qty 件，求 wantQty 件某种实物（铜钱也是实物）。槽位 goods 是自己随身账户候选（筛选同放下），want 是资源词表里的实物候选，qty、wantQty 是件数，上限取 9007199254740991（账本安全整数上界，非游戏上限）；余额够不够、两物同不同由写者核。不定价、不按物品或地点分支；类 acls_work 只为取一个动作类，挂单本身不推进时钟。收口四（李白 12-13）：出物只列当面转得了手的随身实物（tf_account_offerable），求物随所选出物联动、不列同一种（resource.differs.goods）；求物槽声明 alike（想要哪种货对挂不挂得出没有差别，准入只取一个作证）；此刻交不出的出物由准入试解析问挂单写者，进「此刻做不了」并带原因。收口五（李白 12-13）：每张单必带期限——必填槽 minutes 是从此刻起摆多少分钟，到期即失效（玩家与居民同一条，没有不过期的单）；缺省量取 rules.economyLedger.offerDefaultMinutes（界面预填），不设业务上限，上限同件数取账本安全整数上界；加出来的时刻历法数不到由写者带原因拒"
  },
  "act_offer_accept": {
   "class": "acls_work",

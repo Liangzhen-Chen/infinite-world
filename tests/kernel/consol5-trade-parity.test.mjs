@@ -155,10 +155,12 @@ test('1 每张单必带期限：规则层 postOffer 不给、给 null 一律 E-E
   assert.equal(offersInView(g.engine, g.state, npc).some((/** @type {any} */ o) => o.id === mine.id), false, '同处的居民眼前也没有');
   assert.equal(entry(g, 'act_offer_cancel'), undefined, '没有可撤的单');
   refusedFor(g.submitProposal({ effects: [{ op: 'offer.renew', offer: mine.id, minutes: 5 }] }), 'E-ACT-PRECONDITION', undefined, '过期的单续不了（不复活）');
-  // 时刻数不到的期限：合法的槽位取值（不超过槽的上限），不是参数坏了——按世界里的原因拒，账簿不动。
+  // 时刻数不到的期限：分钟数本身是合法的正整数（不超过原语的整数上界），不是参数坏了——挂单写者按世界里的原因拒，账簿不动。
   assert.ok(now(g) >= 1, '前提：此刻不是第 0 分钟（此刻加上界必越出安全整数）');
-  const far = g.act({ act: 'act_offer_post', targets: { goods: COIN, want: RATION }, numbers: { qty: 1, wantQty: 9000, minutes: SAFE_MAX } });
+  const book = text(g.state.tradeOffers);
+  const far = g.submitProposal({ effects: [{ ...prim, minutes: SAFE_MAX }] });
   refusedFor(far, 'E-ACT-PRECONDITION', 'why_beyond_reckoning', '摆到历法数不到的那一天');
+  assert.equal(text(g.state.tradeOffers), book, '被拒：账簿原样');
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
 });
 
