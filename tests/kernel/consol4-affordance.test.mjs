@@ -6,10 +6,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runTransaction, startActivity } from '../../server-plugin/kernel/transaction.mjs';
+import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { inHand, isLoose, isMedium, lotSpot, openAccount, post, stockTakeRule } from '../../server-plugin/rules/economy/ledger.mjs';
 import { postOffer } from '../../server-plugin/rules/economy/offers.mjs';
 import { receivingAccount } from '../../server-plugin/rules/economy/trade.mjs';
 import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
+import { knownPlaces } from '../../server-plugin/rules/social/observer.mjs';
 import { drawnAt, drawnRoom, sourceHere, vesselOf } from '../../server-plugin/rules/place/resource-field.mjs';
 import { startHost, view, saveAt, loadAt } from '../support/wire-host.mjs';
 import { accountsOf, postStockTake, stockTakeAvailable } from '../support/ledger-num.mjs';
@@ -359,5 +361,55 @@ test('6. 存档读档：读档后线上的可执行清单与「此刻做不了�
     assert.equal((await loadAt(base, 1)).json.result, 'ok');
     const loaded = (await view(base)).json;
     assert.deepEqual({ menu: loaded.menu, unavailable: loaded.unavailable }, { menu: atSave.menu, unavailable: atSave.unavailable });
+  } finally { await h.done(); }
+});
+
+/**
+ * 取用必须到场（李白 12-11 收口三裁定 a）：按地点数据，凡带取用设施而人不在其中的地点（不在他所在的地点链上），取用与就地吃喝的可执行清单里不该有它，
+ * 「此刻做不了」里也不该有它（外地、无关的两边都不列）。期望只由数据与人此刻站在哪儿推出，不看菜单给了什么。
+ * @param {any} g @param {string} who @param {string} label @returns {string[]} 此刻不在跟前的取用设施
+ */
+function remoteFacilitiesAbsent(g, who, label) {
+  const rows = g.engine.registry.tables.get('place').rows;
+  const here = spot(g, who);
+  const chain = [here, ...g.engine.bake.placeTree.ancestorsOf(here)];
+  const remote = Object.keys(rows).filter((p) => rows[p].accessStock !== undefined && !chain.includes(p)).sort();
+  const v = g.menu(null);
+  for (const act of [ACT.take, ACT.sip]) {
+    const points = v.affordances.find((/** @type {any} */ a) => a.act === act)?.slots.point ?? [];
+    const told = v.unavailable.filter((/** @type {any} */ u) => u.act === act).flatMap((/** @type {any} */ u) => Object.values(u.slots));
+    for (const p of remote) {
+      assert.equal(points.includes(p), false, `${label}：人不在 ${p} 跟前，它不该是 ${act} 的取用点候选`);
+      assert.equal(told.includes(p), false, `${label}：人不在 ${p} 跟前，它也不该进 ${act} 的「此刻做不了」`);
+    }
+  }
+  return remote;
+}
+
+test('7. 别处的井：认得、但人不在跟前的取用设施，既不进可执行清单，也不进「此刻做不了」；眼前这口照常能取', async () => {
+  const h = await opened('c4-remote-');
+  try {
+    const { g, who } = h;
+    const home = spot(g, who);
+    const well = facilityOf(g);
+    const rows = g.engine.registry.tables.get('place').rows;
+    const liquids = (/** @type {string} */ p) => drawnAt(g.engine, g.state, p).filter((d) => d.matter.needsContainer).map((d) => d.stock);
+    // 世界里另一处取得出同一种水、有落脚处的取用设施（别的聚落的井）：先把人摆过去亲眼见一回（见过才认得），再摆回本镇的井边。
+    const other = Object.keys(rows).sort().find((p) => p !== well && rows[p].accessStock !== undefined && g.engine.bake.footprints.cellsOf(p).length > 0 && liquids(p).some((s) => liquids(well).includes(s)));
+    assert.ok(other, '前提：世界里还有另一处取得出同一种水的取用设施');
+    move(g, who, other);
+    move(g, who, well);
+    assert.ok(knownPlaces(g.engine, g.state, who, clockMinute(g.engine, g.state)).includes(other), '前提：到过之后认得那口别处的井');
+    // 人在本镇的井边：这口井能取（随身带着容器）；别处那口认得的井两份清单里都没有。
+    assert.ok(remoteFacilitiesAbsent(g, who, '在本镇井边').includes(other), '前提：别处那口井此刻不在跟前');
+    assert.ok(card(g, ACT.take)?.slots.point.includes(well), '眼前这口井照常是取用点');
+    listedWorks(g, who, '认得别处的井、人在本镇井边');
+    unavailableSane(g, who, '认得别处的井、人在本镇井边');
+    // 回到住处：两口井都认得、都不在跟前，两份清单里都没有；脚下的柴、土照常能取。
+    move(g, who, home);
+    const away = remoteFacilitiesAbsent(g, who, '在住处');
+    assert.ok(away.includes(other) && away.includes(well), '前提：两口井此刻都不在跟前');
+    sourcesAccounted(g, '认得两口井、人在住处');
+    unavailableSane(g, who, '认得两口井、人在住处');
   } finally { await h.done(); }
 });
