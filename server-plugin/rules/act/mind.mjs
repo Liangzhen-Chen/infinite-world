@@ -236,20 +236,6 @@ function decideOnce(engine, state, id, at, bank) {
   // 同地有人求购、本人手边相对富余的货，先应单（economy/trade-mind.mjs；卖了之后手边的货现读）。买到货的人是当面拿到的，下一分钟就会再想（手上正忙的做完再想）。
   /** @type {import('../economy/trade-mind.mjs').TradeEvent[]} 买卖事务发出的事件 */
   const events = [];
-  // 到了自己住处，身上该归户的散货交给家户放下：与玩家存放同一个耗时的 stow 原语（to 记到家户名下），占着人，工夫花完货才落户，放完再拿主意。
-  // 在场的家里人在货落户的那一刻被叫起来看（决策时刻定在这件事到期的那一分钟，同刻先落账再拿主意）；他们对这一处的扑空由落户那一笔写入清
-  // （social/observer.mjs#onHanded，经 stow 原语的交货通知），不在动手放之前清。
-  const homing = homeSteps(engine, state, id, at);
-  if (homing.length > 0) {
-    const started = begin(engine, state, id, homing, at);
-    if (started.ok) {
-      const kept = readPath(state, P.minds_job(id));
-      remember(engine, state, id, stored, { known: stored, goal: goal ?? null, wake: null, job: typeof kept === 'string' ? kept : null });
-      heard(engine, state, kinHere(engine, state, id, at), activityOf(engine, state, id)?.due ?? at);
-      return [...started.events];
-    }
-    if (terminated(engine, state, id).ok) return [...started.events];
-  }
   const market = marketOf(engine, state, id);
   const orders = market === null ? {} : noteOrders(engine, state, id, at, market, courses);
   const buyers = sellSurplus(engine, state, id, at, () => atHand(engine, state, id), courses, events);
@@ -335,6 +321,21 @@ function decideOnce(engine, state, id, at, bank) {
     if (later.length > 0) holdListings(engine, state, id, at, till, Math.min(...later), events);
     remember(engine, state, id, stored, { known, goal: null, wake: talk.waiting.expiresAtMinute, job });
     return events;
+  }
+  // 到了自己住处，身上该归户的散货交给家户放下：与玩家存放同一个耗时的 stow 原语（to 记到家户名下），占着人，工夫花完货才落户，放完再拿主意。
+  // 排在应单与答话之后——那是当面一句话的事，占着手的人答不了话；排在吃喝、做工、出门之前——货先到家里，家里人才用得上。
+  // 在场的家里人在货落户的那一刻被叫起来看（决策时刻定在这件事到期的那一分钟，同刻先落账再拿主意）；他们对这一处的扑空由落户那一笔写入清
+  // （social/observer.mjs#onHanded，经 stow 原语的交货通知），不在动手放之前清。
+  const homing = homeSteps(engine, state, id, at);
+  if (homing.length > 0) {
+    const started = begin(engine, state, id, homing, at);
+    if (started.ok) {
+      remember(engine, state, id, stored, { known, goal: null, wake: null, job });
+      heard(engine, state, kinHere(engine, state, id, at), activityOf(engine, state, id)?.due ?? at);
+      settle(homing);
+      return [...events, ...started.events];
+    }
+    if (terminated(engine, state, id).ok) return [...events, ...started.events];
   }
   // 一条需要都没感觉到：接着做接下的单，或看同地有没有可接的。做不下去即忘掉那张单。
   const work = felt.length === 0 ? workStep(engine, state, id, job, courses, at) : null;
