@@ -78,7 +78,6 @@ test('PLAY-1：环境读数、拒绝原因、填写保留、无名持有计数�
   // 取用类动作：view 里槽位最多的那张卡；投入一小时应能取到。
   v = await view();
   const draw = [...v.menu].sort((a, b) => Object.keys(b.slots).length - Object.keys(a.slots).length)[0];
-  const numName = Object.keys(draw.numbers)[0];
   // 取用对象与取用法现在还有土、柴（李白 12-06 批 G）：这条要的是打水，下拉里选水井、水与提水（取用点除了跟前的井还有脚下的镇地面，页面保留着先前的选择）。
   await formOf(draw.act).locator('select[data-code="point"]').selectOption(String(draw.slots.point.indexOf('bld_well_bs')));
   await formOf(draw.act).locator('select[data-code="stock"]').selectOption(String(draw.slots.stock.indexOf('mat_water')));
@@ -88,7 +87,16 @@ test('PLAY-1：环境读数、拒绝原因、填写保留、无名持有计数�
   assert.equal(drew.result, 'ok', JSON.stringify(drew));
   assert.equal(await feedback.getAttribute('data-result'), 'ok');
   assert.equal(await feedback.locator('[data-value]').first().getAttribute('data-value'), String(drew.advancedMinutes), '反馈区应显示用时');
-  assert.equal(await formOf(draw.act).locator('input').inputValue(), '60', '重画后数值应保留');
+  // 收口四（李白 12-13 批）：投入一小时把随身的容器全装满了，取水此刻做不成——可点的取用卡不再列出，只读灰显的「此刻做不了」里有取用这一项、直接写明没有还装得下的容器，不可点。
+  // （原先这里断言取用卡上的 60 在重画后还在；可执行表单卡的「填写保留」改在下面仍在的那张卡上验。）
+  const full = await view();
+  assert.equal(full.menu.some((/** @type {any} */ a) => a.act === draw.act), false, '装满后：取用不在可执行菜单里');
+  assert.ok(full.unavailable.some((/** @type {any} */ u) => u.act === draw.act && u.facts.reason === 'why_no_container'), JSON.stringify(full.unavailable));
+  const greyed = page.locator(`ul.unavailable li[data-code="${draw.act}"]`).filter({ hasText: LABELS.why_no_container.label });
+  await greyed.first().waitFor();
+  assert.equal(await formOf(draw.act).count(), 0, '画面上没有可点的取用卡');
+  assert.equal(await greyed.first().getAttribute('aria-disabled'), 'true', '灰显项标明不可用');
+  assert.equal(await greyed.first().locator('button, select, input').count(), 0, '灰显项里没有可点、可填的东西');
 
   // 此刻块：layout 里每个有读数的数值行都画出原数，没有读数的不画。
   v = await view();
@@ -134,10 +142,24 @@ test('PLAY-1：环境读数、拒绝原因、填写保留、无名持有计数�
   // 改成一件就能放下，接着等待，玩得下去。
   await formOf(goods.act).locator('input').fill('1');
   assert.equal((await submit(goods.act)).result, 'ok');
+  // 「填写保留」在仍在的这张卡上验，用一个与默认量不同的数（这张卡的默认量是下限 1：亲手填 1 分不出是「保留了」还是「重画成了默认」，白居易 12-13 退修 3）：
+  // 在卡上改选一种随身不止两件的货、放下 2 件（真放得下，放完这种货还在候选里），再去做别的事（等待），回头看卡上还是亲手填的 2。
+  const kept = '2';
+  const again = (await view()).menu.find((/** @type {any} */ a) => a.act === goods.act);
+  const [slot] = Object.keys(again.slots);
+  const [count] = Object.keys(again.numbers);
+  assert.ok(again.suggest?.[count] === undefined && String(again.numbers[count].min) !== kept, '前提：这张卡的默认量（没有建议量即下限）不是要填的那个数');
+  const carried = (await view()).self.carried;
+  const held = (/** @type {string} */ r) => carried.filter((/** @type {any} */ c) => c.resource === r).map((/** @type {any} */ c) => Number(c.balance));
+  const several = again.slots[slot].findIndex((/** @type {string} */ r) => again.slots[slot].filter((/** @type {string} */ x) => x === r).length === 1 && held(r).length === 1 && held(r)[0] > Number(kept));
+  assert.ok(several >= 0, '前提：随身有一种只此一批、不止两件的货可放下');
+  await formOf(goods.act).locator(`select[data-code="${slot}"]`).selectOption(String(several));
+  await formOf(goods.act).locator('input').fill(kept);
+  assert.equal((await submit(goods.act)).result, 'ok');
   const wait = v.menu.find((/** @type {any} */ a) => Object.keys(a.slots).length === 0);
   await formOf(wait.act).locator('input').fill('30');
   assert.equal((await submit(wait.act)).advancedMinutes, 30);
-  assert.equal(await formOf(draw.act).locator(`input[data-code="${numName}"]`).inputValue(), '60', '做别的事后，取用卡的数值仍保留');
+  assert.equal(await formOf(goods.act).locator('input').inputValue(), kept, '做别的事后，卡上亲手填的数值仍保留（不是重画成默认量）');
 
   await noCodes('试玩后');
   assert.equal(await page.locator('.untranslated').count(), 0, '不应有未译的节点');

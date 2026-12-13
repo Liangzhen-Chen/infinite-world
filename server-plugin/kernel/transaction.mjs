@@ -486,16 +486,14 @@ function actorOf(proposal) {
 
 /**
  * 行动者手上正做着的活动：{start 开工分钟, due 到期分钟, effects 效果原语清单（只读）}；没有为 null。
- * 规则层问「在不在忙、忙到几时、在做什么」只经这里，不直接读 activities 的各项。
+ * 只读查「忙到几时、在做什么」经这里，不直接读 activities 的各项；「是不是正忙」只问 isBusy（没有活动即 null，也由 isBusy 判）。
  * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {string} actor
  * @returns {Readonly<{start: number, due: number, effects: ReadonlyArray<Readonly<Record<string, unknown>>>}> | null}
  */
 export function activityOf(engine, state, actor) {
+  if (!isBusy(engine, state, actor)) return null;
   const { P } = engine;
-  if (!Object.hasOwn(P, ACTIVITIES)) return null;
-  const due = readPath(state, P.activities_due(actor));
-  if (due === undefined) return null;
-  return Object.freeze({ start: Number(readPath(state, P.activities_start(actor))), due: Number(due), effects: readPath(state, P.activities_effects(actor)) });
+  return Object.freeze({ start: Number(readPath(state, P.activities_start(actor))), due: Number(readPath(state, P.activities_due(actor))), effects: readPath(state, P.activities_effects(actor)) });
 }
 
 /** 结算或打断时的阶段：开工分钟、已过分钟与存着的进行中数据都读活动记录。 @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {string} actor @param {string} phase @returns {Stage} */
@@ -513,6 +511,29 @@ function clearActivity(engine, state, actor, tx) {
 }
 
 /**
+ * 行动者手上是不是正有一件没做完的事（有进行中活动；没有登记活动路径的世界里恒无，同 scheduler.mjs#advance 的 tracked）。
+ * 全书「是不是正忙」只在这里判：startActivity 拒新提案、菜单准入（admitProposal）、意图收窄（rules/act/resolve.mjs）、activityOf、
+ * 本文件的状况变化与过去记账（acrossChange、acrossPast）、居民决策（rules/act/mind.mjs）与挂单人在不在忙（rules/economy/trade-mind.mjs）同读这一处；
+ * 只读查忙到几时、在做什么的经 activityOf。
+ * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {string} actor @returns {boolean}
+ */
+export function isBusy(engine, state, actor) {
+  return Object.hasOwn(engine.P, ACTIVITIES) && readPath(state, engine.P.activities_due(actor)) !== undefined;
+}
+
+/**
+ * 提案准入（纯读，不写状态）：核正忙与解析段（不含写入期试写）——行动者正忙即 E-ACT-BUSY（与 startActivity 同读 isBusy）；随后交内核唯一的 resolve 逐个核原语、参数与处理函数，
+ * 由各原语的处理函数（内置或规则层写者）做它的准入解析段。开工写入（begin）与落账试写只在提交时 startActivity 的事务里做，这里不做。没有请求编号（NO_SEQ，同活动里的提案）。未登记原语或没有处理函数照 resolve 抛 E-EFF-PRIMITIVE，
+ * 写者的拒收照原样抛出；过了即无返回值。菜单「此刻做不做得成」经这里问（rules/act/catalog.mjs#verdictOf），规则层不另写准入。
+ * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state
+ * @param {{effects: ReadonlyArray<Readonly<Record<string, unknown>>>}} proposal @param {string | null} actor 没有行动者为 null（不问正忙）
+ */
+export function admitProposal(engine, state, proposal, actor) {
+  if (actor !== null && isBusy(engine, state, actor)) throw new KernelError('E-ACT-BUSY', {}, `${actor} is in the middle of something`);
+  resolve(engine, state, proposal, NO_SEQ);
+}
+
+/**
  * 开始一件活动（或立即落账的零耗时提案）。不推进时钟，也不写日志簿：由调用方记（玩家经 processProposal，居民经决策）。
  * 行动者已有进行中活动即 E-ACT-BUSY。minutes 为 0 即已落账，events 是本事务的事件，facts 是落账写者交回的事实，ended 是本事务里被打断的别人的活动。
  * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state
@@ -522,7 +543,7 @@ function clearActivity(engine, state, actor, tx) {
 export function startActivity(engine, state, proposal, actor, seq = NO_SEQ) {
   const { P } = engine;
   const refused = (/** @type {unknown} */ code, /** @type {unknown} */ facts = undefined) => ({ ok: false, code: String(code), minutes: 0, events: [], ended: [], ...factsField(facts) });
-  if (readPath(state, P.activities_due(actor)) !== undefined) return refused('E-ACT-BUSY');
+  if (isBusy(engine, state, actor)) return refused('E-ACT-BUSY');
   let plan;
   try {
     plan = resolve(engine, state, proposal, seq);
@@ -555,7 +576,7 @@ export function startActivity(engine, state, proposal, actor, seq = NO_SEQ) {
   const ended = r.ended || [];
   const events = r.events || [];
   // 开始时的写入里人没了（如开工前把亏空结算到此刻，已过致死线）：没做成，事实与到期落账里人没了同形 {cause, elapsed, planned}（一分钟也没做）。
-  if (minutes > 0 && readPath(state, P.activities_due(actor)) === undefined) {
+  if (minutes > 0 && !isBusy(engine, state, actor)) {
     const gone = readPath(state, P.terminated(actor)) !== undefined;
     return { ...refused('E-ACT-CAPACITY', gone ? { cause: deathCause(state, P, actor, events), elapsed: 0, planned: minutes } : undefined), events, ended };
   }
@@ -656,11 +677,11 @@ export function interruptActivity(engine, state, actor, cause, tx) {
  */
 export function acrossChange(engine, state, actor, tx, change) {
   const { P } = engine;
-  if (!busyNow(engine, state, actor)) { change(); return; }
+  if (!isBusy(engine, state, actor)) { change(); return; }
   const scope = requireScope(state, tx);
   if (scope.past.includes(actor)) { change(); return; }
   const ableNow = ableReader(engine);
-  const busy = () => busyNow(engine, state, actor);
+  const busy = () => isBusy(engine, state, actor);
   const before = ableNow(state, actor);
   const mark = markOf(scope);
   change();
@@ -672,9 +693,6 @@ export function acrossChange(engine, state, actor, tx, change) {
   if (typeof P.terminated === 'function' && readPath(state, P.terminated(actor)) !== undefined) return;
   change();
 }
-
-/** 行动者手上有没有在做的活动（没有登记活动路径的世界里恒无）。 @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {string} actor @returns {boolean} */
-const busyNow = (engine, state, actor) => Object.hasOwn(engine.P, ACTIVITIES) && readPath(state, engine.P.activities_due(actor)) !== undefined;
 
 /** 规则层注入的「此刻能不能自主行动」读口（engine.ableNow）；没有即装配不全，直接拒。 @param {Parameters<typeof writeScope>[0]} engine @returns {(state: object, actor: string) => {ok: boolean, reason: unknown}} */
 function ableReader(engine) {
@@ -692,7 +710,7 @@ function ableReader(engine) {
  * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {string} actor @param {Parameters<typeof txEmit>[0]} tx @param {() => void} settle
  */
 export function acrossPast(engine, state, actor, tx, settle) {
-  if (!busyNow(engine, state, actor)) { settle(); return; }
+  if (!isBusy(engine, state, actor)) { settle(); return; }
   const scope = requireScope(state, tx);
   if (scope.past.includes(actor)) { settle(); return; }
   const ableNow = ableReader(engine);
@@ -700,7 +718,7 @@ export function acrossPast(engine, state, actor, tx, settle) {
   scope.past.push(actor);
   try { settle(); } finally { scope.past.pop(); }
   const after = ableNow(state, actor);
-  if (after.ok !== before.ok && busyNow(engine, state, actor)) interruptActivity(engine, state, actor, String(after.ok ? before.reason : after.reason), tx);
+  if (after.ok !== before.ok && isBusy(engine, state, actor)) interruptActivity(engine, state, actor, String(after.ok ? before.reason : after.reason), tx);
 }
 
 /**

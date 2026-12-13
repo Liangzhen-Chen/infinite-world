@@ -633,10 +633,9 @@ export function gatherHere(engine, state, actor, place, d, want) {
 function takeHere(engine, state, actor, place, d, room, capped = false) {
   const pair = takePairOfMaterial(engine, d.stock);
   if (room < 1n || pair === null) return null;
-  const mass = mulR([room, 1n], stockTakePiece(engine, pair.stockResource, d.product).massSi);
+  const piece = stockTakePiece(engine, pair.stockResource, d.product).massSi;
   for (const method of Object.keys(Object(Object(Object(engine.vocab).families).hmethod).entries).sort(cmp)) {
-    const rate = fixedUnits(Number(Object(ruleRow(engine.docData, METHODS, method)).rateKgPerMinute));
-    const effort = Math.max(1, Number((mass[0] * fixedScale() + mass[1] * rate - 1n) / (mass[1] * rate)));
+    const effort = effortOf(engine, method, room, piece);
     const effect = { op: 'take', actor, place, stock: d.stock, method, effortMinutes: effort, ...(capped ? { maxQty: String(room) } : {}) };
     try {
       const plan = planTake(engine, state, effect);
@@ -648,6 +647,54 @@ function takeHere(engine, state, actor, place, d, room, capped = false) {
   return null;
 }
 const DRAW_REFUSALS = Object.freeze(['E-ACT-PRECONDITION', 'E-ACT-CAPACITY']);
+
+/**
+ * 用这种方法取 pieces 件（每件 pieceMass 千克，有理数）要投入几分钟：总质量 ÷ 方法速率，向上取整，至少 1。居民装满容器、拾够散货（takeHere）与菜单的默认投入分钟（effortFor）同用这一处算。
+ * @param {StockEngine} engine @param {string} method @param {bigint} pieces @param {Rat} pieceMass @returns {number}
+ */
+function effortOf(engine, method, pieces, pieceMass) {
+  const mass = mulR([pieces, 1n], pieceMass);
+  const rate = fixedUnits(Number(Object(ruleRow(engine.docData, METHODS, method)).rateKgPerMinute));
+  return Math.max(1, Number((mass[0] * fixedScale() + mass[1] * rate - 1n) / (mass[1] * rate)));
+}
+
+/** 行动者此刻的此处取用点（standsAt 同一处读：所站那一处的 drawPointsAt；读不到所在即空）。 @param {StockEngine} engine @param {object} state @param {string} actor @returns {readonly string[]} */
+function pointsHere(engine, state, actor) {
+  const here = zoneAt(engine, state, dim(engine, state, kindOfEntity(engine, state, actor), actor, POS).value);
+  return here === null ? [] : drawPointsAt(engine, state, here);
+}
+
+/**
+ * 这种取用方法做不做得了行动者此处取用点上的这种存量（方法行 stockKinds 含它在那个存量单元里所属的种类；planTake 的 why_method_unfit 同一处读法）。
+ * 人不在任何取用点上、此处没有这种存量即假。只读；菜单里取用方法随所选存量对象联动读它（act/catalog.mjs）。
+ * @param {StockEngine} engine @param {object} state @param {string} actor @param {string} stock @param {string} method @returns {boolean}
+ */
+export function methodWorks(engine, state, actor, stock, method) {
+  const kinds = Object(ruleRow(engine.docData, METHODS, method)).stockKinds;
+  return pointsHere(engine, state, actor).some((place) => {
+    if (!drawnAt(engine, state, place).some((d) => d.stock === stock)) return false;
+    const kind = stockKindOf(engine, state, stockUnitOf(engine, state, place).unit, stock);
+    return kind !== null && Array.isArray(kinds) && kinds.includes(kind.id);
+  });
+}
+
+/**
+ * 用这种方法取此处的这种存量，默认投入几分钟（给菜单的默认量；问的是写者自己那份 planTake，所以按它提交做得成）：按一趟的上限分钟问一遍计划，得出这一趟最多取得到几件
+ * （水源现有的、容器装得下或背得动的，取小的），再按方法速率折成分钟（effortOf）。人不在取用点上、枯了、装不下、做不了即 null。只读。
+ * @param {StockEngine} engine @param {object} state @param {string} actor @param {string} stock @param {string} method @returns {number | null}
+ */
+export function effortFor(engine, state, actor, stock, method) {
+  for (const place of pointsHere(engine, state, actor)) {
+    if (!drawnAt(engine, state, place).some((d) => d.stock === stock)) continue;
+    try {
+      const plan = planTake(engine, state, { op: 'take', actor, place, stock, method, effortMinutes: advanceCeiling(engine) });
+      return effortOf(engine, method, BigInt(plan.qty), stockTakePiece(engine, plan.stockResource, plan.product).massSi);
+    } catch (e) {
+      if (!(e instanceof KernelError) || !DRAW_REFUSALS.includes(e.code)) throw e;
+    }
+  }
+  return null;
+}
 
 /** 这几件容器各用一次；有一件碎了即 true。 @param {StockEngine} engine @param {object} state @param {string} actor @param {ReadonlyArray<{id: string, sort: string}>} used @param {unknown} tx @returns {boolean} */
 function wearVessels(engine, state, actor, used, tx) {

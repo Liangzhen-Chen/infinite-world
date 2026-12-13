@@ -190,6 +190,32 @@ export async function mount(caps) {
   /** 两个数（isCount）前一个是不是比后一个少：整数按精确的大整数比（账本数量串可以很长），带小数的按数比。 @param {number | string} a @param {number | string} b */
   const fewer = (a, b) => (Number.isInteger(Number(a)) && Number.isInteger(Number(b)) ? BigInt(a) < BigInt(b) : Number(a) < Number(b));
 
+  /**
+   * 事实（facts；被拒时是拒收事实，做成时是结算事实）的显示节点：代号值显示其名（如为什么不行），数值配 layout.facts 里该键的显示名；没有显示名的键不露给玩家。
+   * 记录栏里的回复、要约栏的不可成交原因、「此刻做不了」清单同用这一处；quiet 是这回不说的键（见 outcome）。 @param {unknown} facts @param {ReadonlySet<string>} [quiet] @returns {any[]}
+   */
+  const factNodes = (facts, quiet = new Set()) => {
+    const out = [];
+    for (const [k, v] of Object.entries(facts ?? {})) {
+      if (quiet.has(k)) continue;
+      if (typeof v === 'string' && nameable(v)) out.push(named('span', v));
+      else if (isCount(v) && Object.hasOwn(layout.facts, k)) {
+        const f = el('span');
+        f.append(named('span', layout.facts[k]), ' ', num('span', v));
+        out.push(f);
+      }
+    }
+    return out;
+  };
+  /**
+   * 一条写者拒收（服务端给的 {code, facts}）的显示节点：事实里带原因代号的显示原因与数；没有原因的显示拒收码的名。
+   * @param {{code?: unknown, facts?: Record<string, unknown>}} refusal @returns {any[]}
+   */
+  const refusalNodes = (refusal) => {
+    const shown = factNodes(refusal.facts);
+    return shown.length === 0 && typeof refusal.code === 'string' && nameable(refusal.code) ? [named('span', refusal.code)] : shown;
+  };
+
   /** 一条回复的显示节点：操作、结果、原因（错误码的 hint）、用时与单位、存档槽。 @param {Record<string, any>} r */
   const outcome = (r) => {
     const out = [named('span', String(r.op))];
@@ -201,7 +227,6 @@ export async function mount(caps) {
       took.append(' ', named('span', layout.timeUnit));
       out.push(took);
     }
-    // 事实（facts；被拒时是拒收事实，做成时是结算事实）：代号值显示其名（如为什么不行），数值配 layout.facts 里该键的显示名；没有显示名的键不露给玩家。
     // 拿来对比的事实（layout.shortfall：原本要的那个键 → 与它比的键，李白 12-13 裁定）：只有实际比原本要的少才说；一样多就是照常做完，这两个数都不显示。
     const facts = r.facts ?? {};
     const quiet = new Set();
@@ -211,15 +236,7 @@ export async function mount(caps) {
     }
     // 只在大于 0 时才说的事实（layout.positiveOnly，如做坏的批数）：是 0 就是没有这回事，不显示。
     for (const k of layout.positiveOnly) if (isCount(facts[k]) && !fewer(0, facts[k])) quiet.add(k);
-    for (const [k, v] of Object.entries(facts)) {
-      if (quiet.has(k)) continue;
-      if (typeof v === 'string' && nameable(v)) out.push(named('span', v));
-      else if (isCount(v) && Object.hasOwn(layout.facts, k)) {
-        const f = el('span');
-        f.append(named('span', layout.facts[k]), ' ', num('span', v));
-        out.push(f);
-      }
-    }
+    out.push(...factNodes(facts, quiet));
     if (r.save) {
       const slot = el('span');
       slot.append(named('span', layout.saveSlot), ' ', num('span', r.save.slot));
@@ -261,6 +278,13 @@ export async function mount(caps) {
     if (col.kind === 'amount' && isCount(v)) return amountNode(String(at(r, col.by)), v);
     if (col.kind === 'code' && typeof v === 'string') return named('span', v);
     if (col.kind === 'flag' && v === true) return named('span', col.token);
+    // 写者的拒收（{code, facts}，如这张单此刻为什么成不了）：列的显示名后跟原因与数。
+    if (col.kind === 'refusal' && v !== null && typeof v === 'object') {
+      const out = el('span', { cls: 'refusal' });
+      out.append(named('span', col.token));
+      for (const n of refusalNodes(v)) out.append(' ', n);
+      return out;
+    }
     return null;
   };
   /**
@@ -387,11 +411,15 @@ export async function mount(caps) {
         const selects = new Map();
         /** @type {Array<() => void>} 所选候选变了要跟着变的东西（默认量、数量的单位提示） */
         const picked = [];
-        /** @type {Array<{by: string, apply: () => void}>} 级联：父槽 by 变了先收窄子槽 */
+        /** @type {Array<{by: string, child: string, apply: () => void}>} 级联：父槽 by 变了先收窄子槽 child */
         const cascades = [];
-        /** 某槽的所选变了：先让依赖它的子槽收窄到合格候选，再让跟着所选走的东西读最后的结果。 @param {string} slot */
+        /** 父槽的所选变了：依赖它的子槽收窄到合格候选；子槽的所选可能跟着换了，再往下收窄它的子槽（取用点 → 对象 → 方法）。 @param {string} slot */
+        const narrow = (slot) => {
+          for (const c of cascades) if (c.by === slot) { c.apply(); narrow(c.child); }
+        };
+        /** 某槽的所选变了：先一路收窄依赖它的各层子槽，再让跟着所选走的东西读最后的结果。 @param {string} slot */
         const chose = (slot) => {
-          for (const c of cascades) if (c.by === slot) c.apply();
+          narrow(slot);
           for (const f of picked) f();
         };
         for (const [slot, cands] of Object.entries(a.slots)) {
@@ -456,9 +484,10 @@ export async function mount(caps) {
             // 原来选着的不合格了（或原来就没得选）：换成第一个合格的；一个合格的也没有就空着。
             if (target.selectedOptions[0]?.disabled !== false) target.selectedIndex = Array.from(target.options).findIndex((o) => !o.disabled);
           };
-          cascades.push({ by, apply });
-          apply();
+          cascades.push({ by, child, apply });
         }
+        // 各层级联都登记好了再从每个父槽往下收窄一遍：次序无关，链上的孙槽最后停在与父槽、祖槽都对得上的候选上。
+        for (const c of cascades) narrow(c.by);
         /** @type {Array<() => [string, number]>} */
         const numReads = [];
         for (const [name, spec] of Object.entries(a.numbers)) {
@@ -627,6 +656,31 @@ export async function mount(caps) {
       };
       const b = block.buttons;
       bodies[block.block].replaceChildren(label, button(b.save, saveOp('save')), button(b.load, saveOp('load')), button(b.export, doExport), button(b.import, doImport));
+    },
+    /**
+     * 「此刻做不了」（服务端 unavailable：与此时此地有关、写者此刻拒了的动作，带写者的原拒因）：只读、灰显，没有可点的东西。
+     * 每项画动作名、相关的候选（查不到显示名的记录候选用 describe 指的那张表里的文字）与原因、数。
+     */
+    unavailable(block, view) {
+      const rows = at(view, block.path);
+      const described = describedOf(block, view);
+      const ul = el('ul', { cls: 'unavailable' });
+      for (const r of Array.isArray(rows) ? rows : []) {
+        const li = el('li', { code: String(r.act) });
+        li.setAttribute('aria-disabled', 'true');
+        li.append(named('span', String(r.act)));
+        for (const id of Object.values(r.slots ?? {})) {
+          const text = described.get(String(id));
+          const what = text === undefined ? named('span', String(id)) : el('span', { code: String(id) });
+          if (text !== undefined) what.textContent = text;
+          li.append(' ', what);
+        }
+        const why = el('span', { cls: 'refusal' });
+        for (const n of refusalNodes(r)) why.append(' ', n);
+        li.append(why);
+        ul.append(li);
+      }
+      bodies[block.block].replaceChildren(ul);
     },
     log() {},
   };

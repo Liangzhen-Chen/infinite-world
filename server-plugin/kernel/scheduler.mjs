@@ -5,7 +5,7 @@ import { KernelError } from './errors.mjs';
 import { matchPaths, readPath, writePath } from './storage.mjs';
 import { stateIndex } from './memo.mjs';
 import { GRAMMAR_TOKENS } from './handles.mjs';
-import { collectOutcome, logOutcome, processInput, runTransaction, settleActivity } from './transaction.mjs';
+import { collectOutcome, isBusy, logOutcome, processInput, runTransaction, settleActivity } from './transaction.mjs';
 import { EVENT_KIND, appendEntry, nextRequestSeq } from './save.mjs';
 
 /** 时钟分钟（卷二 :1014）。 @param {any} engine @param {any} state @returns {number} */
@@ -207,7 +207,7 @@ export function advance(engine, state, book, minutes, watch, stopWhen) {
     const ended = inTieOrder(engine, state, tracked ? dueBy(engine, state, P.activities_due, at) : [], at);
     for (const actor of ended) {
       // 前面的落账可能让后面的人没了、做不下去了（活动记录已随打断删去），落账前再看一眼。
-      if (readPath(state, P.activities_due(actor)) === undefined) continue;
+      if (!isBusy(engine, state, actor)) continue;
       const out = settleActivity(engine, state, actor);
       note(out);
       if (!out.ok) appendEntry(book, { seq, kind: EVENT_KIND, ok: false, code: out.code, actor });

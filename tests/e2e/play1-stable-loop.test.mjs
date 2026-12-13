@@ -137,12 +137,15 @@ test('PLAY1 稳定线端到端：基础生存循环全程走 actionId + targets 
   v = await V();
   assert.equal(v.here.place, away);
 
-  // 7 吃家里存放的东西：人不在那里，被拒，拒因是「不在同一处」；被拒也进日志（序号加一），世界时刻不变。
+  // 7 吃家里存放的东西：人不在那里。收口四（李白 12-13 批）：家里的货伸手拿不到，不在吃喝候选里（原先是列着、点了才被摄入写者以「不在同一处」拒）；
+  //   线上只能按候选提交，照旧按它的 id 提交，服务端答「这一项此刻不在候选之列」（E-ACT-SLOT、why_target_gone）；被拒也进日志（序号加一），世界时刻不变。
+  //   摄入写者对「不在同一处」的原拒因由 tests/kernel/consol4-affordance.test.mjs 用例 3 直交写者核。
   const refusedAt = v;
+  assert.equal((v.menu.find((/** @type {any} */ m) => m.actionId === ingest.actionId)?.slots[goodsSlot] ?? []).includes(stored), false, '人不在家：家里存放的不在吃喝候选里');
   const refused = await A(v, ingest, { [goodsSlot]: stored }, { [qtySlot]: 1 });
   factsReadable(refused);
-  assert.equal(refused.code, 'E-ACT-PRECONDITION');
-  assert.equal(refused.facts.reason, 'why_not_same_place');
+  assert.equal(refused.code, 'E-ACT-SLOT');
+  assert.equal(refused.facts.reason, 'why_target_gone');
   assert.equal(refused.stateSeq, refusedAt.stateSeq + 1);
   v = await V();
   assert.deepEqual(v.now, refusedAt.now);

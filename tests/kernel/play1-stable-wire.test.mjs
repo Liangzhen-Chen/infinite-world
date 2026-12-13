@@ -19,8 +19,16 @@ async function opened(name) {
   return { ...h, V, send, done: async () => { await h.close(); removeTempRoot(root); } };
 }
 
-/** 随身货物那条（候选恰是随身各账户的资源代号、带一个数值槽）。 @param {any} v */
-const putEntry = (v) => v.menu.find((/** @type {any} */ m) => Object.values(m.slots).some((c) => JSON.stringify(c) === JSON.stringify(v.self.carried.map((/** @type {any} */ a) => a.resource))) && Object.keys(m.numbers).length === 1);
+/**
+ * 随身货物那条（候选全是随身账户的资源代号、带一个数值槽的唯一一条）。收口四（李白 12-13 批）：可执行菜单只列写者接得住的，
+ * 正穿着的衣服放不下、不在候选里，所以不再要求候选恰等于全部随身账户。 @param {any} v
+ */
+const putEntry = (v) => {
+  const carried = new Set(v.self.carried.map((/** @type {any} */ a) => a.resource));
+  const hits = v.menu.filter((/** @type {any} */ m) => Object.keys(m.numbers).length === 1 && Object.keys(m.slots).length === 1
+    && Object.values(m.slots).every((/** @type {any} */ c) => c.length > 0 && c.every((/** @type {string} */ r) => carried.has(r))));
+  return hits.length === 1 ? hits[0] : undefined;
+};
 
 test('旧载荷（act + 候选编号，不带 stateSeq）照旧执行；回包另带此刻的 stateSeq', async () => {
   const h = await opened('play1-wire-compat-');

@@ -7,7 +7,7 @@
 
 import { terminated } from '../body/action-capacity.mjs';
 import { KernelError, reportError, factsOf } from '../../kernel/errors.mjs';
-import { activityOf } from '../../kernel/transaction.mjs';
+import { isBusy } from '../../kernel/transaction.mjs';
 import { shapeOf, whenHolds, defaultActor, slotsOfTargets } from './catalog.mjs';
 import { effects } from './effects.mjs';
 import { COUNTER_OP, newWordsFor } from '../economy/offers.mjs';
@@ -60,7 +60,7 @@ export function resolveIntent(engine, state, intent) {
     // 手上正有一件事没做完的人不在此列：照旧带着行动者交回，由 startActivity 按「正忙」拒。
     // 等着的人做不了主了也收住：开等那一刻「能不能自主行动」的答案（engine.ableNow，与打断活动同一个谓词，kernel/transaction.mjs#acrossChange）之后一旦变了，
     // 就在那一步交还控制权，不把剩下的时间空转完——人没了（李白 12-11 批复）、失去清醒都在内；昏着等的人醒过来、途中没了也收住。
-    const idle = body !== null && activityOf(engine, state, body) === null;
+    const idle = body !== null && !isBusy(engine, state, body);
     if (body !== null && idle && prims.length > 0 && prims.every((p) => p.op === TIME)) {
       const hears = newWordsFor(engine, state, body);
       const able = engine.ableNow(state, body);

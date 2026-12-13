@@ -3,12 +3,13 @@
 // candidatesOf：槽位候选（R9-1.2：菜单投影与 resolve 的 shape 段是同一个函数）。menuOf：菜单投影。nsReadsFor：动作侧 RX 命名空间读数的唯一来源。
 // 槽位种类、效果输出种类各一张处理表（加一种只添一项）；只认行字段与登记数据，不认任何动作、效果族、筛选、槽位或出身代号。
 
-import { KernelError } from '../../kernel/errors.mjs';
+import { KernelError, factsOf } from '../../kernel/errors.mjs';
 import { evaluateRX } from '../../kernel/rx.mjs';
 import { T } from '../../kernel/handles.mjs';
 import { dim, dimOrNull, templateOf } from '../../kernel/dimensions.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
-import { handlesOp } from '../../kernel/transaction.mjs';
+import { stateMemo, WHOLE_STATE } from '../../kernel/memo.mjs';
+import { handlesOp, admitProposal } from '../../kernel/transaction.mjs';
 import { ruleValue, ruleRow, worldMemo, requireUnitMultiple } from '../load/registry.mjs';
 import { headerOf } from '../body/body-plan.mjs';
 import { rxScopeOf, rulesViewOf, compileRuleRX } from '../load/rx-compile.mjs';
@@ -20,13 +21,14 @@ import { postOf } from '../economy/surplus.mjs';
 import { controlledByPlayer, controlledEntities } from '../social/control.mjs';
 import { placeChainOf } from '../place/zone.mjs';
 import { nowOf } from '../time_env/env.mjs';
-import { LEDGER, accountsOf, balance, isSpendable, parseAccount, physicalItemOf, liquidStockOf, lotSpot, takeableMaterials, FAM as LEDGER_FAM } from '../economy/ledger.mjs';
-import { accessible, drawablePoint, drawnAt } from '../place/resource-field.mjs';
+import { LEDGER, accountsOf, balance, parseAccount, physicalItemOf, liquidStockOf, lotSpot, takeableMaterials, FAM as LEDGER_FAM } from '../economy/ledger.mjs';
+import { accessible, drawablePoint, drawnAt, effortFor, methodWorks } from '../place/resource-field.mjs';
 import { ingestFor, ingestStockFor } from '../status/ingest.mjs';
-import { othersWithinReach, mayTakeFrom } from '../place/reach.mjs';
-import { OFFER_RECORD, offerOrNull, offerHere, offersInView, payingAccount } from '../economy/offers.mjs';
+import { graspable } from '../place/reach.mjs';
+import { OFFER_RECORD, differs, looseLot, offerOrNull, offerHere, offersInView, payingAccount, tradable } from '../economy/offers.mjs';
 import { hereDrawn, holdingsKnown, knownPlaces, offersKnown, sceneView, sourcesRecalled } from '../social/observer.mjs';
-import { walkMinutes } from '../travel/walk.mjs';
+import { walkTarget } from '../travel/walk.mjs';
+import { effects } from './effects.mjs';
 import { ingestible } from '../status/ingest.mjs';
 import { craftHint, stationHere } from '../item/craft.mjs';
 import { wearSwap, takeoutSwap } from '../place/stow.mjs';
@@ -60,7 +62,7 @@ const VOCAB = 'vocab';
 const OWN_ACCOUNT = 'ownAccount';
 // 资源词表族名（槽的 vocab 指它时候选是资源代号；数据表 resources.json 的族），与默认量种类表。
 const RESOURCE_FAMILY = 'resource';
-const SUGGESTERS = Object.freeze({ serving: true });
+const SUGGEST_KINDS = Object.freeze(['serving', 'effort']);
 const RECORD_KIND = 'recordKind';
 /** 记录来源：记录种类 → (engine, state, 行动者) → 此刻对行动者摆着的记录 id（次序即候选次序）。加一种只添一项。 */
 const RECORD_SOURCES = Object.freeze({
@@ -89,9 +91,9 @@ const ACT_RULES = 'act';
 const ADVANCE_MAX = 'advanceMaxMinutes';
 const ORIGINS = 'playerOrigins';
 // 本模块提供读数的命名空间（登记行在 state-owners.json rxNamespaces；读数含义见那里的 entry 列）。
-const NS = Object.freeze({ walkable: 'place.walkable', slot: 'slot', avatarCount: 'player.avatarCount', present: 'actor.present', reshaping: 'actor.reshaping', originOpen: 'origin.open', speciesPlayable: 'species.playable', lodgeable: 'place.lodgeable', sameGovernor: 'place.sameGovernor', takeable: 'stock.takeable', drawable: 'place.drawable', here: 'place.here', methodUsable: 'method.usable', actMax: 'act.maxMinutes', physical: 'account.physical', putDown: 'account.putDown', wearable: 'account.wearable', worn: 'account.worn', contained: 'account.contained', ingestible: 'account.ingestible', resPhysical: 'resource.physical', offerHere: 'offer.here', offerMine: 'offer.mine', payFrom: 'offer.payFrom', station: 'recipe.station' });
+const NS = Object.freeze({ walkable: 'place.walkable', slot: 'slot', avatarCount: 'player.avatarCount', present: 'actor.present', reshaping: 'actor.reshaping', originOpen: 'origin.open', speciesPlayable: 'species.playable', lodgeable: 'place.lodgeable', sameGovernor: 'place.sameGovernor', takeable: 'stock.takeable', drawable: 'place.drawable', here: 'place.here', methodUsable: 'method.usable', actMax: 'act.maxMinutes', physical: 'account.physical', putDown: 'account.putDown', wearable: 'account.wearable', worn: 'account.worn', contained: 'account.contained', ingestible: 'account.ingestible', resPhysical: 'resource.physical', offerHere: 'offer.here', offerMine: 'offer.mine', payFrom: 'offer.payFrom', station: 'recipe.station', drawnAt: 'stock.drawnAt', worksOn: 'method.worksOn', differs: 'resource.differs', answers: 'account.answers', loose: 'account.loose', tradable: 'resource.tradable' });
 // 读数依赖别的槽位已选值的命名空间（菜单投影时槽位未选，缺这些读数不算不过，到 resolve 再判；同 whenHolds 的 slot.* 口径）。依赖槽位的判据只在此一处列。
-const SLOT_DEPENDENT = Object.freeze([NS.slot, NS.sameGovernor]);
+const SLOT_DEPENDENT = Object.freeze([NS.slot, NS.sameGovernor, NS.drawnAt, NS.worksOn, NS.differs, NS.answers]);
 const slotDependent = (/** @type {string} */ key) => SLOT_DEPENDENT.some((ns) => key.startsWith(`${ns}${PATH_SEP}`));
 // 落脚处判据读的维度（卷五 §2.1 :144 accessClass；access 族条目字段 needsGrant，卷五 :1171）与化身位置维度（卷五 §4.1 规则 14）。
 // 形制维度（卷十九 §2.1 :107，词表族取表头）与形制条目字段 roofed（卷十九 §2.4 :203）：露天形制（roofed 非真）不作落脚处。
@@ -129,17 +131,20 @@ const SLOT_KINDS = Object.freeze({
       const kind = targets[0] === TABLE_ROW ? source : null;
       // 记录候选同词表候选：没有维度，筛选只读命名空间读数。
       const filterTrees = Object.freeze(filters.map((f) => ctx.filterTree(f, kind, at)));
-      if (targets[0] === OWN_ACCOUNT) return { [OWN_ACCOUNT]: true, filters: filterTrees };
-      if (targets[0] === RECORD_KIND) return { [RECORD_KIND]: source, filters: filterTrees };
-      return { [targets[0] === VOCAB ? VOCAB : 'table']: source, filters: filterTrees };
+      // alike（可选，design_spec）：本槽各候选对「此刻做不做得成」没有差别（如挂单想要哪种货），准入只取第一个合格候选作证，不逐个试（见 offered）。
+      if (s.alike !== undefined && typeof s.alike !== 'boolean') throw new KernelError('E-ACT-ROW', {}, `${at}: alike must be a boolean`);
+      const alike = s.alike === true;
+      if (targets[0] === OWN_ACCOUNT) return { [OWN_ACCOUNT]: true, filters: filterTrees, alike };
+      if (targets[0] === RECORD_KIND) return { [RECORD_KIND]: source, filters: filterTrees, alike };
+      return { [targets[0] === VOCAB ? VOCAB : 'table']: source, filters: filterTrees, alike };
     },
     offer(engine, state, row, slot, actor) {
-      const ids = candidatesOf(engine, state, row.id, slot.name, actor);
+      const ids = offeredOf(engine, state, row, actor).lists[slot.name];
       // 自己账户的候选线上只给资源代号（账户串、批次键不上线）；别的指向候选本身就是代号。ids 是同一份候选的原值，菜单的旁注与默认量接着用它，不再筛一遍。
       return { candidates: Object.hasOwn(slot, OWN_ACCOUNT) ? ids.map((id) => parseAccount(engine, id).resource) : ids, ids };
     },
     pick(engine, state, row, slot, v, actor) {
-      const ids = candidatesOf(engine, state, row.id, slot.name, actor);
+      const ids = offeredOf(engine, state, row, actor).lists[slot.name];
       if (!Number.isInteger(v) || v < 0 || v >= ids.length) throw new KernelError('E-ACT-SLOT', {}, `${row.id}: slot ${slot.name} candidate index out of range`);
       return ids[v];
     },
@@ -151,9 +156,9 @@ const SLOT_KINDS = Object.freeze({
       const min = ctx.boundOf(s.min, `${at} min`);
       const max = ctx.boundOf(s.max, `${at} max`);
       if (min > max || typeof s.unit !== 'string') throw new KernelError('E-ACT-ROW', {}, `${at}: needs min <= max and a unit`);
-      // 默认量（可选）：suggest = {kind, from: [所依赖的 code 槽名…]}；kind 见 SUGGESTERS，所依赖的槽种类在建菜单时核。
+      // 默认量（可选）：suggest = {kind, from: [所依赖的 code 槽名…]}；kind 见 SUGGEST_KINDS，所依赖的槽种类在求默认量时核（suggestFor）。
       const suggest = s.suggest === undefined ? null : s.suggest;
-      if (suggest !== null && (!isObj(suggest) || !Object.hasOwn(SUGGESTERS, String(suggest.kind)) || !Array.isArray(suggest.from) || suggest.from.length < 1 || suggest.from.some((/** @type {unknown} */ n) => typeof n !== 'string'))) throw new KernelError('E-ACT-ROW', {}, `${at}: suggest must be {kind in ${Object.keys(SUGGESTERS).join('/')}, from: [slot names]}`);
+      if (suggest !== null && (!isObj(suggest) || !SUGGEST_KINDS.includes(String(suggest.kind)) || !Array.isArray(suggest.from) || suggest.from.length < 1 || suggest.from.some((/** @type {unknown} */ n) => typeof n !== 'string'))) throw new KernelError('E-ACT-ROW', {}, `${at}: suggest must be {kind in ${SUGGEST_KINDS.join('/')}, from: [slot names]}`);
       // 这个数是哪个 code 槽所选资源的件数（of）：界面据此按所选资源的计量显示（measuresOf），不认哪个槽、哪种资源。
       if (s.of !== undefined && typeof s.of !== 'string') throw new KernelError('E-ACT-ROW', {}, `${at}: of must be a slot name`);
       return { min, max, unit: s.unit, ...(s.of === undefined ? {} : { of: s.of }), ...(suggest === null ? {} : { suggest: Object.freeze({ kind: suggest.kind, from: Object.freeze([...suggest.from]) }) }) };
@@ -394,7 +399,7 @@ export function nsReadsFor(engine, state, at) {
     Object.defineProperty(reads, NS.contained, { enumerable: true, get: () => typeof at.actor === 'string' && takeoutSwap(engine, state, at.actor, String(at.candidate)) !== null });
     Object.defineProperty(reads, NS.worn, { enumerable: true, get: () => typeof at.actor === 'string' && wearSwap(engine, state, at.actor, String(at.candidate), true) !== null });
     // 候选账户里的货对行动者有没有供给（能吃或能喝；ingest.mjs#ingestible 与摄入写者同一处判）；没有行动者即假。
-    // 候选地点走不走得过去（同一聚落、不在原地、走得动；travel/walk.mjs#walkMinutes 与步行写者同一处判）；没有行动者即假。
+    // 候选地点算不算步行的目的地（认得、在所列范围内、是走得到的别处；见 walkable，travel/walk.mjs#walkTarget 与步行写者同一处判）；没有行动者即假。
     Object.defineProperty(reads, NS.walkable, { enumerable: true, get: () => typeof at.actor === 'string' && walkable(engine, state, at.actor, String(at.candidate)) });
     Object.defineProperty(reads, NS.ingestible, { enumerable: true, get: () => typeof at.actor === 'string' && ingestible(engine, state, at.actor, String(at.candidate)) });
     // 候选资源是不是实物（资源条目有物品字段，ledger.mjs#physicalItemOf；铜钱也是）；不是资源条目即假。
@@ -406,7 +411,11 @@ export function nsReadsFor(engine, state, at) {
     } });
     // 候选配方要的工具此刻齐不齐（item/craft.mjs#stationHere 与写者同一处判工具）；不是配方行或没有行动者即假。
     Object.defineProperty(reads, NS.station, { enumerable: true, get: () => typeof at.actor === 'string' && engine.registry.kindOfLoaded(at.candidate) === 'recipe' && stationHere(engine, state, at.actor, String(at.candidate)) });
+    // 候选资源能不能在持有人之间换主（economy/offers.mjs#tradable，与挂单预核同一张转让性表）；不是资源条目即假。
+    Object.defineProperty(reads, NS.tradable, { enumerable: true, get: () => Object.hasOwn(Object(Object(engine.vocab.families[LEDGER_FAM.resource]).entries), String(at.candidate)) && tradable(engine, String(at.candidate)) });
     Object.defineProperty(reads, NS.offerMine, { enumerable: true, get: () => typeof at.actor === 'string' && offerOrNull(engine, state, at.candidate)?.maker === at.actor });
+    // 候选账户里的货是不是不挂持有边、当面转得了手的（economy/offers.mjs#looseLot，与成交写者同一处判）：挂单、还价的出物候选读它。
+    Object.defineProperty(reads, NS.loose, { enumerable: true, get: () => looseLot(engine, state, String(at.candidate)) });
   }
   for (const [name, v] of Object.entries(at.slots || {})) {
     reads[`${NS.slot}${PATH_SEP}${name}`] = v;
@@ -427,13 +436,22 @@ export function nsReadsFor(engine, state, at) {
         const b = placeTreeHas(engine, v) ? governorOf(engine, state, v) : null;
         return a !== null && b !== null && a.org === b.org;
       } });
+      // 以下几项把子槽的候选与该槽所选联动起来（收口四）：判法都在各自的规则模块里，这里只转交。
+      // 候选存量是该槽所选取用点取得出的（place/resource-field.mjs#drawnAt）；该槽选的不是地点即假。
+      Object.defineProperty(reads, `${NS.drawnAt}${PATH_SEP}${name}`, { enumerable: true, get: () => placeTreeHas(engine, v) && drawnAt(engine, state, v).some((d) => d.stock === candidate) });
+      // 候选取用方法做得了该槽所选的存量（place/resource-field.mjs#methodWorks，与取用写者同一处读）；没有行动者即假。
+      Object.defineProperty(reads, `${NS.worksOn}${PATH_SEP}${name}`, { enumerable: true, get: () => typeof at.actor === 'string' && methodWorks(engine, state, at.actor, v, candidate) });
+      // 候选资源与该槽所选账户里的货不是同一种（economy/offers.mjs#differs：一张单两头不能是同一种货）。
+      Object.defineProperty(reads, `${NS.differs}${PATH_SEP}${name}`, { enumerable: true, get: () => differs(engine, v, candidate) });
+      // 候选账户里的货与该槽所选要约交出的不是同一种（还价拿出来的不能就是对方卖的那种；同 differs）；该槽选的不是要约即假。
+      Object.defineProperty(reads, `${NS.answers}${PATH_SEP}${name}`, { enumerable: true, get: () => {
+        const o = offerOrNull(engine, state, v);
+        return o !== null && differs(engine, candidate, o.give.resource);
+      } });
     }
   }
   return reads;
 }
-
-// 走不过去（E-ACT-PRECONDITION），或那地方没有可以站的格（含水层、还没有足迹的地点，落位未建 E-ACT-WRITER-NOT-READY）：都不列进目的地。
-const NOT_WALKABLE = Object.freeze(['E-ACT-PRECONDITION', 'E-ACT-WRITER-NOT-READY']);
 
 /**
  * 菜单列不列这处目的地（李白 12-03 第二轮裁定 Q7）：本聚落（或无主地）的地点照旧交步行读法判；别的聚落只列步行路网与本聚落驻地直连的邻近聚落的驻地与公共交易点。
@@ -465,13 +483,13 @@ function sightOf(engine, state, actor) {
   return [...new Set([...knownPlaces(engine, state, actor, clockMinute(engine, state)), ...chain])];
 }
 
-/** 走不走得到（place.walkable 读数）：不知道的地方、不在菜单列的范围内、或上面两种即假，别的错照抛。 @param {string} actor @param {string} place @returns {boolean} */
+/**
+ * 这处算不算步行的目的地候选（place.walkable 读数；只定范围，不判此刻走不走得动）：行动者认得、在菜单列的范围内（listedDestination），而且是走得到的别处
+ * （travel/walk.mjs#walkTarget：不是此刻站着的那一处、平常有路可走，与步行写者同一处判）。此刻走不动（超重、不清醒）由准入试解析带写者的原因说明。
+ * @param {string} actor @param {string} place @returns {boolean}
+ */
 function walkable(engine, state, actor, place) {
-  try {
-    if (!sightOf(engine, state, actor).includes(place) || !listedDestination(engine, state, actor, place)) return false; return walkMinutes(engine, state, actor, place) > 0; } catch (e) {
-    if (e instanceof KernelError && NOT_WALKABLE.includes(e.code)) return false;
-    throw e;
-  }
+  return sightOf(engine, state, actor).includes(place) && listedDestination(engine, state, actor, place) && walkTarget(engine, state, actor, place);
 }
 
 /**
@@ -569,16 +587,17 @@ function passes(engine, state, slot, id, actor, chosen) {
 }
 
 /**
- * 槽位候选（R9-1.2；菜单投影与 resolve 的 shape 段同用这一个函数）：tableRow 槽取该数据表的行、vocab 槽取该词表族的条目（按 id 排序），经各筛选 whenRX 筛过。
+ * 槽位候选的范围（R9-1.2）：tableRow 槽取该数据表的行、vocab 槽取该词表族的条目（按 id 排序），经各筛选 whenRX 筛过。这只是「与此时此地有关的」那些；
+ * 菜单与 resolve 的 shape 段给出、认的候选，是其中过了写者准入的（offeredOf），两处读同一份。
  * @param {string} actId @param {string} slotName @param {string | null} actor @returns {string[]}
  */
 function candidatesOf(engine, state, actId, slotName, actor) {
   const row = catalogOf(engine).rows.get(actId);
   const slot = row ? row.slots.find((s) => s.name === slotName && hasCandidates(s)) : undefined;
   if (!slot) throw new KernelError('E-ACT-SLOT', {}, `${actId}: no code slot ${slotName}`);
-  // 自己账户：行动者名下余额为正、用途可支配的账户，按 accountsOf 次序（账户串序）；后面接放在同一地点、够得着的别人的账户（ALIVE-1，place/reach.mjs）；没有行动者即没有候选。
+  // 自己账户：行动者此刻能上手的账户（place/reach.mjs#graspable：本人名下伸手拿得到的，后面接同放在这一处、有权拿的别人的；放在别处的不在内）；没有行动者即没有候选。
   const ids = Object.hasOwn(slot, OWN_ACCOUNT)
-    ? (actor === null ? [] : [...accountsOf(engine, state, actor).filter((a) => a.balance > 0 && isSpendable(engine, a.purpose)).map((a) => a.account), ...othersWithinReach(engine, state, actor).filter((a) => mayTakeFrom(engine, state, actor, parseAccount(engine, a).holder))])
+    ? (actor === null ? [] : graspable(engine, state, actor))
     : Object.hasOwn(slot, RECORD_KIND) ? RECORD_SOURCES[slot[RECORD_KIND]](engine, state, actor)
     : Object.keys(Object.hasOwn(slot, 'table') ? engine.registry.tables.get(slot.table).rows : Object(Object(engine.vocab.families[slot.vocab]).entries)).sort();
   return ids.filter((id) => passes(engine, state, slot, id, actor));
@@ -634,36 +653,163 @@ export function whenHolds(engine, state, actId, at, slotsKnown) {
   }
 }
 
+// 准入试解析里写者的拒收分三种（按错误码，不认动作与原语）：
+// 带原因的世界内拒绝（E-ACT-PRECONDITION 且带 reason 事实）与行动者自身做不了（E-ACT-CAPACITY 不清醒或能力不够、E-ACT-BUSY 正忙）——要告诉玩家「此刻做不了」；
+// 这个组合本身不成立（参数不合、所指的行不存在、不可转让、落位未建）或拒因没有给玩家看的 reason——不列也不说。别的错（数据坏、读不出）照抛，不当作做不了。
+const ADMIT_REFUSED = Object.freeze(['E-ACT-PRECONDITION', 'E-ACT-CAPACITY', 'E-ACT-BUSY', 'E-ACT-WRITER-NOT-READY', 'E-EFF-PARAM', 'E-DIM-REF-MISSING', 'E-LEDGER-TRANSFER-RESTRICTED']);
+const ADMIT_UNABLE = Object.freeze(['E-ACT-CAPACITY', 'E-ACT-BUSY']);
+const ADMIT_WORLD = 'E-ACT-PRECONDITION';
+const REASON = 'reason';
+
+/** 写者的拒收：码与给玩家看的事实（reason 代号与数）。 @typedef {Readonly<{code: string, facts: Readonly<Record<string, null | boolean | number | string>>}>} Refusal */
+/** 一组取定的 code 槽（槽名 → 候选原值）与写者对它的答复（null 即做得成）。 @typedef {{ids: Record<string, string>, verdict: Refusal | null}} Leaf */
+/** 一行动作此刻给出的候选（见 offered）。 @typedef {{ok: boolean, lists: Record<string, string[]>, admitted: Leaf[] | null, told: ReadonlyArray<Readonly<{act: string, actionId: string, group: string, slots: Readonly<Record<string, string>>, code: string, facts: Refusal['facts']}>>}} Offered */
+
+/** 这条拒收要不要告诉玩家（见 ADMIT_REFUSED 上的说明）。 @param {Refusal} v @returns {boolean} */
+const tellable = (v) => ADMIT_UNABLE.includes(v.code) || (v.code === ADMIT_WORLD && typeof v.facts[REASON] === 'string');
+
+/** 用到才算、只算一次。 @template T @param {() => T} read @returns {() => T} */
+function once(read) {
+  /** @type {{value: T} | null} */
+  let got = null;
+  return () => (got ??= { value: read() }).value;
+}
+
+/** 行动者此刻感觉到的各条需要，压得重的在前（默认量按它挑先补哪条；status/need.mjs#needCourses）。 @param {Parameters<typeof needCourses>[0]} engine @param {object} state @param {string} actor */
+const pressing = (engine, state, actor) => needCourses(engine, state, actor, clockMinute(engine, state)).filter((c) => c.s > 0n).sort((a, b) => (a.s > b.s ? -1 : a.s < b.s ? 1 : 0));
+
 /**
- * 可做之事投影（R9-1.2 的 S1 子集：试算 shape 与 whenRX）：可用且每个必填 code 槽都有候选的行，按菜单组序、组内序；
+ * 准入试解析（收口四：可供性 = 准入，李白 12-13 裁定）：把一行动作在这组槽位值下展开成的效果原语提案，交内核唯一的准入入口 kernel/transaction.mjs#admitProposal——
+ * 核正忙与解析段（不含写入期试写）：与提交时 startActivity 同一处判正忙（isBusy）、同一个 resolve（原语目录、参数、内置处理函数与规则层写者的准入解析段）。不写状态。
+ * 数值槽取菜单的默认量（defaultOf）。开工写入（begin）与落账试写只在提交时 startActivity 的事务里做，这里不做：过得了解析段、过不了写入期的（如开工那一刻把亏空结算到此刻、已过致死线），菜单照列，提交时被拒并回包说原因。
+ * 做得成为 null；被拒为拒收的码与事实（见 ADMIT_REFUSED）；别的错照抛。本文件不自己写任何「能不能做」的条件。
+ * @param {string} actor @param {Record<string, string>} chosen 取定的 code 槽 @param {() => ReturnType<typeof pressing>} courses @returns {Refusal | null}
+ */
+function verdictOf(engine, state, row, actor, chosen, courses) {
+  try {
+    /** @type {Record<string, string | number>} */
+    const values = { ...chosen };
+    /** @type {Record<string, string>} */
+    const tables = {};
+    for (const s of row.slots) {
+      if (SLOT_KINDS[s.kind] === SLOT_KINDS.number) values[s.name] = defaultOf(engine, state, row, s, actor, chosen, courses);
+      if (Object.hasOwn(s, 'table')) tables[s.name] = String(s.table);
+    }
+    const ctx = { act: row.id, actor, target: actor, slot: values, slotTable: tables };
+    // 与提交同一个内核准入入口的正忙与解析段（正忙、原语与参数核对、处理函数查找与准入解析段；不含写入期试写）；缺处理函数照抛 E-EFF-PRIMITIVE（不在 ADMIT_REFUSED 里），不静默放行上菜单。
+    admitProposal(engine, state, { effects: row.calls.flatMap((call) => effects(engine, state, call.family, ctx)).map((out) => ({ op: out.op, ...out.params })) }, actor);
+    return null;
+  } catch (e) {
+    if (!(e instanceof KernelError) || !ADMIT_REFUSED.includes(e.code)) throw e;
+    return Object.freeze({ code: e.code, facts: factsOf(e) });
+  }
+}
+
+/**
+ * 槽位的父槽：它的筛选读了哪个槽的所选值（slotReadBy）；没有为 null。子槽的候选随父槽所选联动（级联），准入按「父槽在前」逐层取值。
+ * @returns {string | null}
+ */
+const parentOf = (slot) => (slot.filters ?? []).map((f) => slotReadBy(f.tree)).find((x) => x !== null && x !== undefined) ?? null;
+
+/**
+ * 一行动作此刻给出的候选（菜单投影与 resolve 的 shape 段同读这一份，R9-1.2；状态没变只算一次）：
+ * lists 各 code 槽的候选原值（下标即意图里的候选编号）；ok 这一行此刻做不做得成（有一组取值过了写者的准入）；admitted 过了准入的各组取值；
+ * told 是范围内、写者此刻拒了、要告诉玩家原因的（「此刻做不了」，见 toldOf）。
+ * 做法：各槽先按筛选取范围（candidatesOf：与此时此地有关的），再按父槽在前的次序逐层取值（子槽的筛选带着已选的父槽再过一遍），每一组完整取值交写者试解析（verdictOf）。
+ * 声明 alike 的槽（各候选对做不做得成没有差别）只取第一个合格的作证，候选仍给范围内的全部。
+ * 还没有行动者（开局建档）谈不上「此刻做不做得了」：候选即范围，不试解析。
+ * @param {string | null} actor @returns {Offered}
+ */
+function offeredOf(engine, state, row, actor) {
+  return stateMemo(state, engine, [OFFERED_MEMO, row.id, String(actor)], () => offered(engine, state, row, actor), WHOLE_STATE);
+}
+const OFFERED_MEMO = 'rules/act/catalog.mjs#offeredOf';
+
+/** offeredOf 的取值（不缓存）。 @param {string | null} actor @returns {Offered} */
+function offered(engine, state, row, actor) {
+  const slots = row.slots.filter(hasCandidates);
+  /** @type {Record<string, string[]>} */
+  const scope = Object.fromEntries(slots.map((s) => [s.name, candidatesOf(engine, state, row.id, s.name, actor)]));
+  if (actor === null) return { ok: slots.every((s) => !s.required || scope[s.name].length > 0), lists: scope, admitted: null, told: [] };
+  // 父槽在前：每轮取出父槽已经排好（或没有父槽）的那些；筛选互相引用成环的行排不完，是动作行写坏了。
+  const order = [];
+  while (order.length < slots.length) {
+    const ready = slots.filter((s) => !order.includes(s) && (parentOf(s) === null || !slots.some((x) => x.name === parentOf(s)) || order.some((x) => x.name === parentOf(s))));
+    if (ready.length === 0) throw new KernelError('E-ACT-ROW', {}, `${row.id}: slot filters depend on each other in a cycle`);
+    order.push(...ready);
+  }
+  const courses = once(() => pressing(engine, state, actor));
+  /** @type {Leaf[]} */
+  const leaves = [];
+  const descend = (/** @type {number} */ depth, /** @type {Record<string, string>} */ chosen) => {
+    if (depth === order.length) {
+      leaves.push({ ids: chosen, verdict: verdictOf(engine, state, row, actor, chosen, courses) });
+      return;
+    }
+    const s = order[depth];
+    // 没有父槽的槽，范围已经筛过（candidatesOf），不必再筛一遍；有父槽的带着已选的父槽把筛选再过一遍。
+    const fits = parentOf(s) === null ? scope[s.name] : scope[s.name].filter((id) => passes(engine, state, s, id, actor, chosen));
+    for (const id of s.alike === true ? fits.slice(0, 1) : fits) descend(depth + 1, { ...chosen, [s.name]: id });
+  };
+  descend(0, {});
+  const admitted = leaves.filter((l) => l.verdict === null);
+  /** @type {Record<string, string[]>} */
+  const lists = Object.fromEntries(slots.map((s) => [s.name, admitted.length === 0 ? [] : s.alike === true ? scope[s.name] : scope[s.name].filter((id) => admitted.some((l) => l.ids[s.name] === id))]));
+  return { ok: admitted.length > 0, lists, admitted, told: toldOf(engine, row, slots, leaves) };
+}
+
+/**
+ * 「此刻做不了」的清单（李白 12-13 裁定：外地、无关的不列；此处相关、写者此刻拒了的，带写者的原拒因告诉玩家）：范围内被拒、拒因说得出的各组取值，
+ * 按同一条拒因（码与事实都相同）合成一项，只带这几组里取值相同的槽——全部目的地都因超重走不了，就是一项「走不了：超重」，不逐个地点重复。
+ * alike 的槽只是作证用的那一个，不带。槽值给线上的代号（自己账户槽给资源代号，不出账户串）。
+ * @param {ReadonlyArray<Leaf>} leaves @returns {Offered['told']}
+ */
+function toldOf(engine, row, slots, leaves) {
+  /** @type {Map<string, Array<{ids: Record<string, string>, verdict: Refusal}>>} */
+  const groups = new Map();
+  for (const l of leaves) {
+    if (l.verdict === null || !tellable(l.verdict)) continue;
+    const key = JSON.stringify([l.verdict.code, l.verdict.facts]);
+    groups.set(key, [...(groups.get(key) ?? []), { ids: l.ids, verdict: l.verdict }]);
+  }
+  return [...groups.values()].map((ls) => {
+    const [first] = ls;
+    const shared = slots.filter((s) => s.alike !== true && ls.every((l) => l.ids[s.name] === first.ids[s.name]));
+    const shown = Object.fromEntries(shared.map((s) => [s.name, Object.hasOwn(s, OWN_ACCOUNT) ? parseAccount(engine, first.ids[s.name]).resource : first.ids[s.name]]));
+    return Object.freeze({ act: row.id, actionId: actionIdOf(row), group: row.group, slots: Object.freeze(shown), code: first.verdict.code, facts: first.verdict.facts });
+  });
+}
+
+/**
+ * 可做之事投影（R9-1.2）：可用（whenRX）且此刻做得成的行（offeredOf.ok：有一组取值过了写者的准入），按菜单组序、组内序；
  * 每行给 code 槽候选 id 列表（slots）与数值槽取值范围（numbers），只代号与数值，显示名由前端查语言包。
+ * 不变量（收口四）：这里列出的每一行、每一组经级联放行的候选，按默认量提交，写者必接。可用但此刻做不成的，原因在 unavailable 里（toldOf），不进可执行清单。
+ * @param {string | null} actor
  */
 function affordances(engine, state, actor) {
   const cat = catalogOf(engine);
   const out = [];
+  /** @type {Array<Offered['told'][number]>} */
+  const unavailable = [];
   for (const id of cat.order) {
     if (!whenHolds(engine, state, id, { actor }, false)) continue;
     const row = cat.rows.get(id);
+    const off = offeredOf(engine, state, row, actor);
+    unavailable.push(...off.told);
+    if (!off.ok) continue;
     const slots = {};
     const numbers = {};
-    /** @type {Record<string, string[]>} 槽 → 候选原值（自己账户槽是账户串），与 slots 逐项对应、不上线 */
-    const ids = {};
-    let ok = true;
     for (const s of row.slots) {
-      const offered = SLOT_KINDS[s.kind].offer(engine, state, row, s, actor);
-      if (offered.range) numbers[s.name] = offered.range;
-      if (offered.candidates) {
-        slots[s.name] = Object.freeze(offered.candidates);
-        ids[s.name] = offered.ids;
-        if (s.required && offered.candidates.length === 0) ok = false;
-      }
+      const given = SLOT_KINDS[s.kind].offer(engine, state, row, s, actor);
+      if (given.range) numbers[s.name] = given.range;
+      if (given.candidates) slots[s.name] = Object.freeze(given.candidates);
     }
-    const cascade = cascadeOf(engine, state, row, slots, actor);
-    const notes = ok ? notesOf(engine, state, row, actor, ids) : null;
-    const suggest = ok ? suggestOf(engine, state, row, actor, ids) : null;
-    if (ok) out.push(Object.freeze({ act: id, actionId: actionIdOf(row), group: row.group, slots: Object.freeze(slots), numbers: Object.freeze(numbers), ...(cascade === null ? {} : { cascade }), ...(notes === null ? {} : { notes }), ...(suggest === null ? {} : { suggest }), ...(row.resumable === true ? { resumable: true } : {}) }));
+    const cascade = cascadeOf(engine, state, row, off, actor);
+    const notes = notesOf(engine, state, row, actor, off.lists);
+    const suggest = suggestOf(engine, state, row, actor, off.lists);
+    out.push(Object.freeze({ act: id, actionId: actionIdOf(row), group: row.group, slots: Object.freeze(slots), numbers: Object.freeze(numbers), ...(cascade === null ? {} : { cascade }), ...(notes === null ? {} : { notes }), ...(suggest === null ? {} : { suggest }), ...(row.resumable === true ? { resumable: true } : {}) }));
   }
-  return Object.freeze(out);
+  return { list: Object.freeze(out), unavailable: Object.freeze(unavailable) };
 }
 
 /**
@@ -705,37 +851,64 @@ function notesOf(engine, state, row, actor, ids) {
 }
 
 /**
- * 默认量（李白 12-06 批 B2）：数值槽声明了 suggest 时，按所依赖的 code 槽的每个候选给一个合理的一次量（物品与存量的「一餐」「一饮」：身体吸收得了的、胃装得下的、现有的取最少，
- * 压得最重的需要优先；ingest.mjs#servingFor，与居民自己拿主意用的同一份），界面据所选候选预填。给不出（不对任何需要有用、人不在场）的为 null，界面退回槽的下限。
- * 依赖一个自己账户槽：每个候选一项；依赖（地点表槽，存量表槽）：每个地点候选 × 存量候选。值总是整数矩阵 values[第一个槽的候选下标][第二个槽的候选下标 | 0]。
- * @param {{id: string, slots: ReadonlyArray<{name: string, suggest?: {kind: string, from: readonly string[]}}>}} row @param {string | null} actor @param {Record<string, string[]>} ids 本次菜单各槽的候选原值
+ * 数值槽对一组取定的 code 槽的默认量（李白 12-06 批 B2；收口四）：槽声明了 suggest 时由它的种类给——
+ * serving：物品与存量的「一餐」「一饮」，身体吸收得了的、胃装得下的、现有的取最少，压得最重的需要优先（status/ingest.mjs#ingestFor、ingestStockFor，与居民自己拿主意用的同一份）；
+ *   依赖一个自己账户槽，或（地点槽，存量槽）。
+ * effort：取用的投入分钟，把这一趟取得到的取完要多久（place/resource-field.mjs#effortFor，问的是取用写者自己的计划）；依赖（存量槽，方法槽）。
+ * 给不出（对任何需要都没用、人不在场、取不到）为 null。依赖的槽对不上即动作行写坏了（E-ACT-ROW）。
+ * @param {string} actor @param {Record<string, string>} chosen @param {() => ReturnType<typeof pressing>} courses @returns {number | null}
+ */
+function suggestFor(engine, state, row, slot, actor, chosen, courses) {
+  const deps = slot.suggest.from.map((/** @type {string} */ n) => row.slots.find((x) => x.name === n));
+  const [first, second, ...more] = slot.suggest.from.map((/** @type {string} */ n) => chosen[n]);
+  const bad = () => new KernelError('E-ACT-ROW', {}, `${row.id}.${slot.name}: suggest ${slot.suggest.kind} does not fit the slots it names (${slot.suggest.from.join(', ')})`);
+  if (deps.includes(undefined) || first === undefined || more.length > 0) throw bad();
+  const serve = (/** @type {(c: ReturnType<typeof pressing>[number]) => {effect: Record<string, unknown>} | null} */ plan) => {
+    for (const c of courses()) {
+      const got = plan(c);
+      if (got !== null) return Number(got.effect.qty);
+    }
+    return null;
+  };
+  if (slot.suggest.kind === SUGGEST_KINDS[0]) {
+    if (second === undefined && Object.hasOwn(deps[0], OWN_ACCOUNT)) return serve((c) => ingestFor(engine, state, actor, first, c));
+    if (second === undefined || !placeTreeHas(engine, first)) throw bad();
+    const d = drawnAt(engine, state, first).find((x) => x.stock === second);
+    return d === undefined ? null : serve((c) => ingestStockFor(engine, state, actor, first, d, c));
+  }
+  if (second === undefined) throw bad();
+  return effortFor(engine, state, actor, first, second);
+}
+
+/**
+ * 数值槽在一组取定的 code 槽下的默认量（准入试解析与界面预填同一个数）：槽的默认量（suggestFor）收在槽的上下限里；没有声明或给不出即槽的下限。
+ * @param {string} actor @param {Record<string, string>} chosen @param {() => ReturnType<typeof pressing>} courses @returns {number}
+ */
+function defaultOf(engine, state, row, slot, actor, chosen, courses) {
+  const v = slot.suggest === undefined ? null : suggestFor(engine, state, row, slot, actor, chosen, courses);
+  return v === null ? slot.min : Math.min(Math.max(v, slot.min), slot.max);
+}
+
+/**
+ * 给界面的默认量表（wire 形状不变）：数值槽声明了 suggest 时，按所依赖的 code 槽的每个候选给一个默认量（suggestFor，收在槽的上下限里），界面据所选候选预填；给不出的为 null，界面退回槽的下限。
+ * 值总是整数矩阵 values[第一个槽的候选下标][第二个槽的候选下标 | 0]。
+ * @param {string | null} actor @param {Record<string, string[]>} ids 本次菜单各槽的候选原值
  * @returns {Record<string, {by: string[], values: Array<Array<number | null>>}> | null}
  */
 function suggestOf(engine, state, row, actor, ids) {
   if (actor === null) return null;
   /** @type {Record<string, {by: string[], values: Array<Array<number | null>>}>} */
   const out = {};
+  const courses = once(() => pressing(engine, state, actor));
   for (const s of row.slots) {
     if (s.suggest === undefined) continue;
-    if (s.suggest.from.some((/** @type {string} */ n) => ids[n] === undefined)) throw new KernelError('E-ACT-ROW', {}, `${row.id}.${s.name}: suggest.from names a slot the action offers no candidates for`);
-    const deps = s.suggest.from.map((/** @type {string} */ n) => row.slots.find((x) => x.name === n));
-    const lists = s.suggest.from.map((/** @type {string} */ n) => ids[n]);
-    const courses = needCourses(engine, state, actor, clockMinute(engine, state)).filter((c) => c.s > 0n).sort((a, b) => (a.s > b.s ? -1 : a.s < b.s ? 1 : 0));
-    const first = (/** @type {(c: (typeof courses)[number]) => {effect: Record<string, unknown>} | null} */ serve) => {
-      for (const c of courses) {
-        const got = serve(c);
-        if (got !== null) return Number(got.effect.qty);
-      }
-      return null;
+    const [a, b] = s.suggest.from;
+    if (ids[a] === undefined || (b !== undefined && ids[b] === undefined)) throw new KernelError('E-ACT-ROW', {}, `${row.id}.${s.name}: suggest.from names a slot the action offers no candidates for`);
+    const cell = (/** @type {Record<string, string>} */ chosen) => {
+      const v = suggestFor(engine, state, row, s, actor, chosen, courses);
+      return v === null ? null : Math.min(Math.max(v, Number(s.min)), Number(s.max));
     };
-    if (deps.length === 1 && Object.hasOwn(deps[0], OWN_ACCOUNT)) {
-      out[s.name] = { by: [...s.suggest.from], values: lists[0].map((/** @type {string} */ account) => [first((c) => ingestFor(engine, state, actor, account, c))]) };
-    } else if (deps.length === 2 && lists[0].every((/** @type {string} */ p) => placeTreeHas(engine, p))) {
-      out[s.name] = { by: [...s.suggest.from], values: lists[0].map((/** @type {string} */ place) => lists[1].map((/** @type {string} */ stock) => {
-        const d = drawnAt(engine, state, place).find((x) => x.stock === stock);
-        return d === undefined ? null : first((c) => ingestStockFor(engine, state, actor, place, d, c));
-      })) };
-    } else throw new KernelError('E-ACT-ROW', {}, `${row.id}.${s.name}: suggest.from must be one own-account slot or (place slot, stock slot)`);
+    out[s.name] = { by: [...s.suggest.from], values: ids[a].map((x) => (b === undefined ? [cell({ [a]: x })] : ids[b].map((y) => cell({ [a]: x, [b]: y })))) };
   }
   return Object.keys(out).length === 0 ? null : out;
 }
@@ -752,20 +925,23 @@ function slotReadBy(tree) {
 }
 
 /**
- * 级联（李白 12-06 批 F）：某槽的筛选依赖另一个槽的所选值（如落脚处依赖所选出生地）时，菜单给出对应关系 {子槽: {by: 父槽, allow: [对每个父候选，子候选里合格的下标…]}}，
- * 前端据此随父槽的选择只列合格的子候选。服务端 resolve 照旧完整核对（shapeOf 带已选槽再过一遍筛选），这里只是把同一份判断提前给界面。没有依赖即 null。
- * @param {{slots: ReadonlyArray<{name: string, filters?: ReadonlyArray<{tree: unknown}>}>}} row @param {Record<string, readonly string[]>} slots @param {string | null} actor
+ * 级联（李白 12-06 批 F；收口四）：某槽的候选依赖另一个槽的所选值（如落脚处依赖所选出生地、取用对象依赖所选取用点）时，菜单给出对应关系
+ * {子槽: {by: 父槽, allow: [对每个父候选，子候选里合格的下标…]}}，前端据此随父槽的选择只列合格的子候选。服务端 resolve 照旧完整核对。
+ * 合格 = 这一对取值出现在某一组过了写者准入的取值里（off.admitted）；没有试解析的（还没有行动者）与 alike 的槽按筛选带父槽所选再过一遍。没有依赖即 null。
+ * @param {Offered} off @param {string | null} actor
  * @returns {Record<string, {by: string, allow: number[][]}> | null}
  */
-function cascadeOf(engine, state, row, slots, actor) {
+function cascadeOf(engine, state, row, off, actor) {
   /** @type {Record<string, {by: string, allow: number[][]}>} */
   const out = {};
   for (const s of row.slots) {
-    if (!hasCandidates(s) || Object.hasOwn(s, OWN_ACCOUNT) || Object.hasOwn(s, RECORD_KIND)) continue;
-    const by = (s.filters ?? []).map((f) => slotReadBy(f.tree)).find((x) => x !== null && x !== undefined);
-    if (by === undefined || by === null || slots[by] === undefined || slots[s.name] === undefined) continue;
-    const children = slots[s.name];
-    out[s.name] = { by, allow: slots[by].map((parent) => children.flatMap((child, i) => (passes(engine, state, s, child, actor, { [by]: parent }) ? [i] : []))) };
+    if (!hasCandidates(s)) continue;
+    const by = parentOf(s);
+    if (by === null || off.lists[by] === undefined) continue;
+    const parent = row.slots.find((x) => x.name === by);
+    const byFilter = off.admitted === null || s.alike === true || parent.alike === true;
+    const together = (/** @type {string} */ p, /** @type {string} */ c) => (byFilter ? passes(engine, state, s, c, actor, { [by]: p }) : off.admitted.some((l) => l.ids[by] === p && l.ids[s.name] === c));
+    out[s.name] = { by, allow: off.lists[by].map((p) => off.lists[s.name].flatMap((c, i) => (together(p, c) ? [i] : []))) };
   }
   return Object.keys(out).length === 0 ? null : out;
 }
@@ -844,7 +1020,9 @@ export function menuOf(engine, state, subjectId) {
   // 眼前（scene）与记得的别处（recalled）：都出自此处投影与知情库（social/observer.mjs#sceneView、sourcesRecalled；总纲 G-08：眼前的现看，别处只给上次亲见的），没有化身为 null。
   const at = clockMinute(engine, state);
   const recalled = subject === null ? null : Object.freeze({ sources: sourcesRecalled(engine, state, subject, at) });
-  return Object.freeze({ affordances: affordances(engine, state, subject), visible: Object.freeze(visible), here, now: nowOf(engine, state, subject), self: selfOf(engine, state, subject), offers: offersInView(engine, state, subject), scene: subject === null ? null : sceneView(engine, state, subject, at), recalled, measures: measuresOf(engine) });
+  // 可执行的清单与「此刻做不了」的清单出自同一趟准入（affordances）：前者按默认量提交必成，后者带写者的原拒因，只读、不可点。
+  const can = affordances(engine, state, subject);
+  return Object.freeze({ affordances: can.list, unavailable: can.unavailable, visible: Object.freeze(visible), here, now: nowOf(engine, state, subject), self: selfOf(engine, state, subject), offers: offersInView(engine, state, subject), scene: subject === null ? null : sceneView(engine, state, subject, at), recalled, measures: measuresOf(engine) });
 }
 
 /**

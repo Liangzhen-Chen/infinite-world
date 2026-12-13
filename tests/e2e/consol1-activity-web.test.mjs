@@ -6,6 +6,7 @@
 //   ①″ 做工做满——回包带着实做、做坏、原本要三个数；页面不画「做了 / 原本要」这组对比，「做坏（批）」只在真做坏了才画（是 0 不画）。
 //      这一条用与内核用例相同的灶房与配方（做工要工具与料，凑不出不写名字的情景）；料经账本给。
 //   ② 打断——玩家在网页上动身走路，路上跨过亏空的整拍渴死：页面显示做不了的提示、原因的显示名、已过分钟与原定分钟，时间停在死的那一分钟。
+//   ③ 过线后喝水——两拍之间口渴已越过致死线、人还没结死，玩家在网页上点就着水源喝：开工那一刻结算判死，水一件不少，时间不走，页面当场说出原因（李白 12-13 补充裁定）。
 // 地点、存量、取法都从世界数据与当时的菜单读，不写死；页面不露代号、没有未译节点、控制台零报错。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -18,12 +19,13 @@ import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { runTransaction, startActivity } from '../../server-plugin/kernel/transaction.mjs';
 import { awake } from '../../server-plugin/rules/body/action-capacity.mjs';
 import { bodyView } from '../../server-plugin/rules/body/body.mjs';
-import { openAccount, post, postStockTake, stockTakeRule, takePairOfMaterial } from '../../server-plugin/rules/economy/ledger.mjs';
+import { openAccount, post, postStockTake, stockTakeAvailable, stockTakeRule, takePairOfMaterial } from '../../server-plugin/rules/economy/ledger.mjs';
 import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
 import { drawnAt, gatherHere, heapAvailable } from '../../server-plugin/rules/place/resource-field.mjs';
 import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
 import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
-import { setSeverity, severityOf } from '../../server-plugin/rules/status/status.mjs';
+import { needCourses } from '../../server-plugin/rules/status/need.mjs';
+import { addStatus, setSeverity, severityOf } from '../../server-plugin/rules/status/status.mjs';
 import { walkMinutes } from '../../server-plugin/rules/travel/walk.mjs';
 
 const REPO = new URL('../../', import.meta.url);
@@ -265,6 +267,70 @@ test('打断：网页上动身走路，路上跨过整拍渴死——页面显�
     assert.equal(shown.label, shown.want, `${key} 的显示名画出来了`);
     assert.equal(shown.value, String(reply.facts[key]), `${key} 的数画出来了`);
   }
+  await page.waitForFunction(() => document.body.dataset.state === '');
+  await h.clean();
+});
+
+test('过线后喝水：两拍之间口渴已越过致死线、人还没结死，网页上点就着水源喝——开工那一刻结算判死，水一件不少，时间不走，页面当场说出原因', async (t) => {
+  const h = await opened(t, 'c1-web-past-line-');
+  const { g, who, page } = h;
+  const { engine } = g;
+  const now = () => clockMinute(engine, g.state);
+  const tick = Number(ruleValue(engine.docData, 'health', 'tickMinutes'));
+  /** 菜单里「就着水源喝」那张卡：槽有取用点与存量、数值只有件数（不带取法，与取用卡区分）。 */
+  const sipCard = (/** @type {any} */ v) => v.menu.find((/** @type {any} */ a) => Object.hasOwn(a.slots, 'point') && Object.hasOwn(a.slots, 'stock') && !Object.hasOwn(a.slots, 'method'));
+  // 用真实的步行原语走到菜单上能就着喝的一处取用点（走得到的取用设施里按世界数据挑，不写地名）。
+  const points = (g.menu(null).affordances.find((/** @type {any} */ a) => Object.hasOwn(a.slots, 'place') && Object.keys(a.slots).length === 1)?.slots.place ?? [])
+    .filter((/** @type {string} */ p) => dimOrNull(engine, g.state, 'place', p, 'accessStock') !== null);
+  let point = null;
+  for (const p of points) {
+    ok(g.submitProposal({ effects: [{ op: 'walk', actor: who, place: p }] }));
+    if (sipCard(await h.V())?.slots.point.includes(p)) { point = p; break; }
+  }
+  assert.ok(point !== null, '前提：走得到一处能就着喝的取用点');
+  // 时间照常过到离整拍 100 分钟处（两拍之间）；按日需水量手算把口渴定到 1.5 分钟后过致死线（同用例 ②：亏空从上一个整拍起算），再等 3 分钟——已过线，还不到整拍，人还在。
+  ok(g.advance((tick + 100 - (now() % tick)) % tick || tick));
+  const perMinute = g.views.metabolismOf(who).water.base / (bodyView(engine, g.state, who).massKg.value * 0.2) / 1440;
+  ok(runTransaction(engine, g.state, (tx) => {
+    if (g.state.statuses?.[who]?.[THIRST] === undefined) addStatus(engine, g.state, who, THIRST, THIRST, tx, now());
+    setSeverity(engine, g.state, who, THIRST, BigInt(Math.round((1 - perMinute * ((now() % tick) + 1.5)) * 1e8)), tx);
+  }));
+  ok(g.advance(3));
+  assert.ok(now() % tick > 0, '前提：还在两拍之间');
+  assert.equal(g.state.terminated?.[who], undefined, '前提：越过致死线的人还没结死（要到下一个整拍才判）');
+  const thirst = needCourses(engine, g.state, who, now()).find((c) => c.row.status === THIRST);
+  assert.ok(thirst !== undefined && thirst.row.lethal8 !== null && thirst.s >= thirst.row.lethal8, '前提：口渴推演已过致死线');
+  await h.load();
+  const v = await h.V();
+  const card = sipCard(v);
+  assert.ok(card !== undefined && card.slots.point.includes(point), '菜单上能就着这处喝（亏空结算是开工那一刻的写入，菜单准入不做）');
+  const stock = card.slots.stock[0];
+  const d = drawnAt(engine, g.state, point).find((x) => x.stock === stock);
+  const pair = takePairOfMaterial(engine, stock);
+  const source = { unit: String(dimOrNull(engine, g.state, 'place', point, 'accessStock')?.value), stockResource: pair.stockResource, product: pair.product };
+  assert.ok(d !== undefined && stockTakeAvailable(engine, g.state, source) > 0n, '前提：这处有水');
+  const there = stockTakeAvailable(engine, g.state, source);
+  const sunk = () => Number(Object(Object(Object(g.state.ledgerTotals)[pair.product]).sink_consume).cumulative || 0);
+  const drunk = sunk();
+  const start = now();
+  await h.formOf(card.act).locator('select[data-code="point"]').selectOption(String(card.slots.point.indexOf(point)));
+  await h.formOf(card.act).locator('select[data-code="stock"]').selectOption('0');
+  const [numName] = Object.keys(card.numbers);
+  await h.formOf(card.act).locator(`input[data-code="${numName}"]`).fill('1');
+  const reply = await h.submit(card.act);
+  // 手算：喝 1 件水（1 克，0.3 千克每分钟）向上取整是 1 分钟（同内核用例 31）；一分钟也没喝。
+  assert.deepEqual([reply.result, reply.code], ['rejected', 'E-ACT-CAPACITY'], JSON.stringify(reply));
+  assert.deepEqual(reply.facts, { cause: THIRST, elapsed: 0, planned: 1 }, '回包说出原因：那条到了致死线的亏空');
+  assert.notEqual(g.state.terminated?.[who], undefined, '开工那一刻结算到此刻、判死');
+  assert.equal(now(), start, '时间不走');
+  assert.equal(stockTakeAvailable(engine, g.state, source), there, '水源一件不少');
+  assert.equal(sunk(), drunk, '一件也没记进吃喝消耗（死人喝一口不复活）');
+  // 页面：做不了的提示与原因的显示名。
+  assert.equal(await h.feedback.getAttribute('data-result'), 'rejected');
+  assert.equal(await h.feedback.locator(`[data-code="${reply.code}"]`).textContent(), LABELS[reply.code].hint, '做不了的提示');
+  assert.equal(await h.feedback.locator(`[data-code="${THIRST}"]`).textContent(), LABELS[THIRST].label, '原因的显示名');
+  const planned = await factShown(h.feedback, 'planned');
+  assert.deepEqual([planned.label, planned.value], [planned.want, '1'], '原定分钟画出来了');
   await page.waitForFunction(() => document.body.dataset.state === '');
   await h.clean();
 });

@@ -23,7 +23,7 @@
 // 只有开局安置的居民有自己拿主意的记录（minds.<本人>.since 起自己拿主意）；玩家的化身由玩家拿主意，没有这份记录，不按“是不是玩家”分支。代码不认任何动作、物品、地点、需要或材料代号。
 import { canonical, kindOfEntity, readPath, writePath, deleteMatch } from '../../kernel/storage.mjs';
 import { clockMinute, dueBy, firstDue } from '../../kernel/scheduler.mjs';
-import { activityOf, runTransaction, startActivity } from '../../kernel/transaction.mjs';
+import { activityOf, isBusy, runTransaction, startActivity } from '../../kernel/transaction.mjs';
 import { clone } from '../../kernel/bytes.mjs';
 import { KernelError } from '../../kernel/errors.mjs';
 import { dim, dimOrNull } from '../../kernel/dimensions.mjs';
@@ -213,7 +213,7 @@ export function decide(engine, state, id, at) {
  */
 function decideOnce(engine, state, id, at, bank) {
   const { P } = engine;
-  if (terminated(engine, state, id).ok || activityOf(engine, state, id) !== null) return [];
+  if (terminated(engine, state, id).ok || isBusy(engine, state, id)) return [];
   const courses = needCourses(engine, state, id, at);
   /** @type {Known} */
   const stored = knownSupplies(engine, state, id, at);
@@ -771,7 +771,7 @@ function usableAt(engine, state, id, at, c, items) {
  */
 function heard(engine, state, ids, at) {
   const { P } = engine;
-  const up = [...new Set(ids)].filter((x) => readPath(state, P.minds_since(x)) !== undefined && activityOf(engine, state, x) === null && !(Number(readPath(state, P.minds_wake(x)) ?? Infinity) <= at));
+  const up = [...new Set(ids)].filter((x) => readPath(state, P.minds_since(x)) !== undefined && !isBusy(engine, state, x) && !(Number(readPath(state, P.minds_wake(x)) ?? Infinity) <= at));
   if (up.length === 0) return;
   const r = runTransaction(engine, state, (tx) => {
     for (const x of up) if (!terminated(engine, state, x).ok) writePath(state, P.minds_wake(x), at, tx);
@@ -872,7 +872,7 @@ export function nextDecisionAt(engine, state) {
 export function decidersAt(engine, state, at, ended) {
   const { P } = engine;
   const up = dueBy(engine, state, engine.P.minds_wake, at);
-  const busy = up.filter((id) => activityOf(engine, state, id) !== null);
+  const busy = up.filter((id) => isBusy(engine, state, id));
   if (busy.length > 0) {
     const r = runTransaction(engine, state, (tx) => {
       for (const id of busy) deleteMatch(engine, state, P.minds_wake(id).pattern, P.minds_wake(id).segs, tx);
@@ -881,6 +881,6 @@ export function decidersAt(engine, state, at, ended) {
   }
   const done = ended.filter((id) => readPath(state, P.minds_since(id)) !== undefined);
   // 听到了对自己的还价、手上没在忙的居民（同 heard 的口径：正忙的不打断，那句到期即算对方走开）。
-  const spoken = counterHeard(engine, state, at).flatMap((o) => (o.counterparty !== null && readPath(state, P.minds_since(o.counterparty)) !== undefined && activityOf(engine, state, o.counterparty) === null ? [o.counterparty] : []));
+  const spoken = counterHeard(engine, state, at).flatMap((o) => (o.counterparty !== null && readPath(state, P.minds_since(o.counterparty)) !== undefined && !isBusy(engine, state, o.counterparty) ? [o.counterparty] : []));
   return [...new Set([...up.filter((id) => !busy.includes(id)), ...done, ...spoken])].sort();
 }
