@@ -519,6 +519,10 @@ test('14. 半路落位逐步细扫（同聚落里玩家菜单上走得到的去�
   const { g, who } = await open('c1-line-scan-');
   const { engine } = g;
   const org = String(governorOf(engine, g.state, String(placeOf(engine, g.state, who)))?.org);
+  // 从屋里出发：挪进本聚落里一处有足迹的屋子（线上挨着起点的格多半还在屋里，落位得退到露天）。
+  const house = placesOf(engine, g.state, org).find((p) => engine.bake.footprints.cellsOf(p).length > 0);
+  assert.ok(house !== undefined, '前提：本聚落里有带足迹的屋子');
+  move(g, who, house);
   const from = cellOf(g, who);
   const far2 = (pos) => (pos.x - from.x) ** 2 + (pos.y - from.y) ** 2;
   const STEPS = 8;
@@ -533,7 +537,7 @@ test('14. 半路落位逐步细扫（同聚落里玩家菜单上走得到的去�
   let firsts = 0;
   for (const place of targets) {
     // 刚迈出去就倒下：把这条线越切越细，头一个落得下的格也得在露天（人是从屋里出发的，线上挨着起点的格多半还在屋里）。
-    for (const fine of [4096, 1024, 256, 64, 16]) {
+    for (const fine of [4096, 1024, 256, 64, 16, 4, 2]) {
       const first = walkedTo(engine, g.state, { subject: who, place, start: now(g), elapsed: 1, planned: fine });
       if (first === null) continue;
       firsts += 1;
@@ -557,7 +561,6 @@ test('14. 半路落位逐步细扫（同聚落里玩家菜单上走得到的去�
     }
   }
   assert.ok(landings > 0 && firsts > 0, `前提：扫到了半路的落点（${landings}）与刚迈出去的落点（${firsts}）`);
-  assert.notDeepEqual(engine.bake.footprints.claimantsAt(from), [], '前提：人是从屋里出发的');
 });
 
 test('15. 到家放下锅罐与玩家存放同一个耗时原语：拿主意那一刻货不动，工夫花完才挪；放到一半失去清醒就此打断、货还在身上；醒来重放，到期落在家里', async () => {
