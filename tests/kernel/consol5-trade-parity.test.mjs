@@ -473,6 +473,7 @@ test('9 手握恰好够数即可交货返程：接下的单要 1 件，居民身
 
 test('10 菜单不吞结构错：某个原语的写者在准入时抛参数不合、所指不存在、写者未建这三种码——菜单显式报出同一个码，不把这条动作悄悄藏掉；世界里的拒绝（不带给玩家看的原因）照旧只是不列；写者装回，菜单照常', async () => {
   const { g, avatar } = await world('c5-admit-');
+  /** @type {any} 写者表按装配后的原样临时换掉一项、用完装回（同收口四用例 12） */
   const E = g.engine;
   const OP = 'offer.post';
   /** 新拷一份状态再投影（不读本局已有的菜单缓存；同收口四用例 12 的做法）。 */
@@ -531,11 +532,12 @@ test('12 存读档：经菜单挂带期限的单、续期，存槽后复演—�
   const g = await init(express.Router(), { saveRoot: dir });
   const avatar = spawn(g);
   const t0 = now(g);
-  const money = [...g.menu(null).self.carried].sort((a, b) => Number(b.balance) - Number(a.balance))[0].resource;
+  // 出物取挂单卡的头一个候选，求物取级联对它放行的头一个（按候选编号选，不写物名）。
   const card = entry(g, 'act_offer_post');
-  assert.ok(card.slots.goods.includes(money), '前提：化身随身有可挂的货');
-  const want = card.slots.want.find((/** @type {string} */ r) => r !== money);
-  ok(g.act({ act: 'act_offer_post', targets: { goods: money, want }, numbers: { qty: 1, wantQty: 9000, minutes: 30 } }));
+  assert.ok(card && card.slots.goods.length > 0, '前提：化身随身有可挂的货');
+  const wantAt = card.cascade.want.allow[0][0];
+  assert.ok(Number.isInteger(wantAt), '前提：有可求的货');
+  ok(g.act({ act: 'act_offer_post', slots: { goods: 0, want: wantAt }, numbers: { qty: 1, wantQty: 9000, minutes: 30 } }));
   const mine = g.state.tradeOffers.offers.find((/** @type {any} */ o) => o.maker === avatar);
   ok(g.act({ act: 'act_offer_renew', targets: { offer: mine.id }, numbers: { minutes: 15 } }));
   assert.equal(offer(g, mine.id).expiresAtMinute, t0 + 30 + 15);
@@ -545,8 +547,8 @@ test('12 存读档：经菜单挂带期限的单、续期，存槽后复演—�
   assert.equal(canonical(back.state), canonical(g.state), '读回的状态逐字节一致');
   assert.deepEqual(offersInView(back.engine, back.state, avatar), offersInView(g.engine, g.state, avatar), '读回的挂单视野一致');
   assert.equal(back.state.tradeOffers.offers.find((/** @type {any} */ o) => o.id === mine.id).expiresAtMinute, t0 + 45);
-  // 读回的那一局接着等到到期：单子失效。
-  for (let guard = 0; clockMinute(back.engine, back.state) < t0 + 45 && guard < 50; guard += 1) ok(back.act({ act: 'act_wait', numbers: { minutes: t0 + 45 - clockMinute(back.engine, back.state) } }));
+  // 读回的那一局接着推进到到期那一分钟：单子失效。
+  ok(back.advance(t0 + 45 - clockMinute(back.engine, back.state)));
   assert.equal(clockMinute(back.engine, back.state), t0 + 45, '前提：读回的那一局到了到期那一分钟');
-  assert.equal(back.menu(null).offers.some((/** @type {any} */ o) => o.id === mine.id), false, '到期即失效');
+  assert.equal(offersInView(back.engine, back.state, avatar).some((/** @type {any} */ o) => o.id === mine.id), false, '到期即失效');
 });

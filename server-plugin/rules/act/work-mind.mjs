@@ -45,7 +45,7 @@ import { unslowedPieces } from '../travel/trip.mjs';
  * 字段名同要约里的这几项，眼前的单（Offer）可以直接当它用；不带挂单人与账户串（做单用不着，也不该凭它去查别人）。
  * @typedef {Readonly<{id: string, seq: number, place: string | null, give: Readonly<{resource: string, qty: bigint}>, want: Readonly<{resource: string, qty: bigint}>, expiresAtMinute: number}>} Job
  */
-/** 一步：做哪张单（快照）、原语、做完整张单预计还要几分钟、报价。 @typedef {{job: Job, effects: Array<Record<string, unknown>>, minutes: number, give: {resource: string, qty: bigint}, seq: number}} Step */
+/** 一步：做哪张单（offer 单号，job 这张单此刻看见的快照——接下来记进 minds.<本人>.job）、原语、做完整张单预计还要几分钟、报价。 @typedef {{offer: string, job: Job, effects: Array<Record<string, unknown>>, minutes: number, give: {resource: string, qty: bigint}, seq: number}} Step */
 
 /** 眼前的一张单 → 接单快照（只留 Job 的几项）。 @param {Job} o @returns {Job} */
 const jobFrom = (o) => Object.freeze({ id: o.id, seq: o.seq, place: o.place, give: Object.freeze({ resource: o.give.resource, qty: o.give.qty }), want: Object.freeze({ resource: o.want.resource, qty: o.want.qty }), expiresAtMinute: o.expiresAtMinute });
@@ -198,7 +198,7 @@ function craftStep(engine, state, id, o, recipe, courses, at) {
     if (back === null) return null;
     const { minutes: stow } = Object(ruleValue(engine.docData, 'social', 'stow'));
     const short = away ? need.find(({ item, qty }) => countOf(carried, item) < qty) : undefined;
-    const step = (/** @type {Array<Record<string, unknown>>} */ effects) => ({ job: jobFrom(o), effects, minutes: spot.minutes + cost.minutes + back + (short === undefined ? 0 : Number(stow)), give: o.give, seq: o.seq });
+    const step = (/** @type {Array<Record<string, unknown>>} */ effects) => ({ offer: o.id, job: jobFrom(o), effects, minutes: spot.minutes + cost.minutes + back + (short === undefined ? 0 : Number(stow)), give: o.give, seq: o.seq });
     if (short !== undefined) {
       const lying = pool.filter((a) => a.item === short.item && lotSpot(engine, state, a.account) !== null);
       const reached = lying.length === 0 ? new Map() : pickingInPlace(engine, state, id);
@@ -220,7 +220,7 @@ function stepFor(engine, state, id, o, courses, at, taken) {
   if (carried.some((a) => a.item === goods && a.balance >= o.want.qty)) {
     // 已在挂单处还没交割掉（买主不在等），不再守着。
     const minutes = taken && maySell(engine, state, id, o, new Map([[o.want.resource, -o.want.qty]]), courses, at) ? minutesTo(engine, state, id, o.place) : null;
-    return minutes === null || minutes === 0 ? null : { job: jobFrom(o), effects: [{ op: 'walk', actor: id, place: o.place }], minutes, give: o.give, seq: o.seq };
+    return minutes === null || minutes === 0 ? null : { offer: o.id, job: jobFrom(o), effects: [{ op: 'walk', actor: id, place: o.place }], minutes, give: o.give, seq: o.seq };
   }
   const recipes = Object.keys(Object(Object(engine.registry.tables.get('recipe')).rows)).sort();
   for (const recipe of recipes) {
