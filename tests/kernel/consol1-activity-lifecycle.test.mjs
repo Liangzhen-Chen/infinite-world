@@ -530,7 +530,17 @@ test('14. 半路落位逐步细扫（同聚落里玩家菜单上走得到的去�
   const targets = all.filter((_p, i) => i % stride === 0);
   assert.ok(targets.length > 1, `前提：本聚落里有不止一处走得到的去处（${all.length}）`);
   let landings = 0;
+  let firsts = 0;
   for (const place of targets) {
+    // 刚迈出去就倒下：把这条线越切越细，头一个落得下的格也得在露天（人是从屋里出发的，线上挨着起点的格多半还在屋里）。
+    for (const fine of [4096, 1024, 256, 64, 16]) {
+      const first = walkedTo(engine, g.state, { subject: who, place, start: now(g), elapsed: 1, planned: fine });
+      if (first === null) continue;
+      firsts += 1;
+      assert.deepEqual(engine.bake.footprints.claimantsAt(Object(first).pos), [], `${place} 刚迈出去（1/${fine}）：不在屋里`);
+      assert.equal(onWaterAt(engine, g.state, Object(first).pos), false, `${place} 刚迈出去（1/${fine}）：不在水面上`);
+      break;
+    }
     let reached = 0;
     for (let k = 1; k < STEPS; k += 1) {
       const spot = walkedTo(engine, g.state, { subject: who, place, start: now(g), elapsed: k, planned: STEPS });
@@ -546,7 +556,8 @@ test('14. 半路落位逐步细扫（同聚落里玩家菜单上走得到的去�
       reached = far2(pos);
     }
   }
-  assert.ok(landings > 0, '前提：扫到了半路的落点');
+  assert.ok(landings > 0 && firsts > 0, `前提：扫到了半路的落点（${landings}）与刚迈出去的落点（${firsts}）`);
+  assert.notDeepEqual(engine.bake.footprints.claimantsAt(from), [], '前提：人是从屋里出发的');
 });
 
 test('15. 到家放下锅罐与玩家存放同一个耗时原语：拿主意那一刻货不动，工夫花完才挪；放到一半失去清醒就此打断、货还在身上；醒来重放，到期落在家里', async () => {
@@ -773,4 +784,37 @@ test('20. 睡着的人被弄醒的那一刻亏空结算到致死线：死照样�
   assert.equal(state.activities?.[who], undefined);
   assert.equal(state.statuses?.[who]?.[ASLEEP], undefined, '人没了，状态已清');
   assert.deepEqual(conservationCheck(engine, state), []);
+});
+
+test('21. 放下后记到别人名下（stow 的 to）只认同户或授权的名分，玩家与居民同一条规则：记到无关的人、已经没了的人名下都拒，货不动；拿起不许带 to', async () => {
+  const { g, who, residents } = await open('c1-stow-to-');
+  const { engine } = g;
+  // 游戏自己排出来的放下原语（到家安顿），拿第一条来试。
+  decide(engine, g.state, who, now(g));
+  const first = (g.state.activities?.[who]?.effects ?? []).find((e) => e.op === 'stow');
+  assert.ok(first !== undefined && first.to === undefined, `前提：没有家户的人放下的东西记在自己名下（${JSON.stringify(first)}）`);
+  knockOut(g, who);
+  comeTo(g, who);
+  const kind = accountsOf(engine, g.state, who).find((a) => a.account === first.account)?.resource;
+  const onBody = () => carried(g, who, kind).reduce((n, a) => n + a.balance, 0);
+  const had = onBody();
+  assert.ok(typeof kind === 'string' && had >= Number(first.qty) && Number(first.qty) >= 1, '前提：这件还在身上');
+  const put = (to) => g.submitProposal({ effects: [{ ...first, to }] });
+  const [stranger, gone] = residents;
+  const refused = put(stranger);
+  assert.deepEqual([refused.ok, refused.code, refused.facts?.reason], [false, 'E-ACT-PRECONDITION', 'why_not_yours'], JSON.stringify(refused));
+  assert.equal(onBody(), had, '被拒，货不动');
+  // 人没了：无主之物谁都拿得走，但东西不能再记到他名下。
+  ok(g.submitProposal({ effects: [{ op: 'destroy', entity: gone }] }));
+  assert.notEqual(g.state.terminated?.[gone], undefined, '前提：这位居民已经没了');
+  const dead = put(gone);
+  assert.deepEqual([dead.ok, dead.code, dead.facts?.reason], [false, 'E-ACT-PRECONDITION', 'why_not_yours'], JSON.stringify(dead));
+  assert.equal(onBody(), had);
+  // 拿起不许带 to：参数错，不是世界拒绝。
+  ok(g.submitProposal({ effects: [first] }));
+  assert.equal(onBody(), had - Number(first.qty), '前提：不带 to 照常放下');
+  const pick = g.submitProposal({ effects: [{ ...first, direction: PICK, to: stranger }] });
+  assert.deepEqual([pick.ok, pick.code], [false, 'E-EFF-PARAM'], JSON.stringify(pick));
+  assert.equal(onBody(), had - Number(first.qty));
+  assert.deepEqual(conservationCheck(engine, g.state), []);
 });

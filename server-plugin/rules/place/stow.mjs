@@ -13,8 +13,8 @@
 // 只按此刻实有的挪——这批货中途少了就挪剩下的，一件不剩才拒（带实有与所需）——并交回事实 {qty 实际挪的件数, asked 原本要挪的件数}。
 //
 // 放下（put）：落点现在为空；行动者此刻任意可达的所在地点都能放（李白 12-06 批：超重在野外也要能放下才能再走），落点记为 zoneAt(位置)，物须是实物（资源条目有 outfit.resourceItemField）。
-//   物主照旧是行动者本人；带可选参数 to 时放下后记到 to 名下（如到家把锅罐交给家户，家里人都用得上）——to 只许是行动者拿得回其放着的货的持有人
-//   （同户、授权；place/reach.mjs#mayTakeFrom，与拿别人放着的货同一处判），其余拒。玩家与居民同一个原语、同样耗时。
+//   物主照旧是行动者本人；带可选参数 to 时放下后记到 to 名下（如到家把锅罐交给家户，家里人都用得上）——to 只许是行动者有名分的持有人
+//   （同户、授权；place/reach.mjs#standingWith，与拿别人放着的货同一处判；无主的不算：东西不能记到死人、残骸、地点名下），其余拒。玩家与居民同一个原语、同样耗时。
 //   逐件物（实例批次）：其位置边须恰是 (行动者, carryKind) 一条，放下时把它关掉；穿在身上（先脱下）或装在别的容器里的（还没有取出的动作，勘误欠着）拒。
 //   容器：里面装着逐件物（持有边里它是持有者）的不放（欠着）；盛着取用产物的连内容物一起放下、一起拿起，同一事务、同一落点（盛了什么由 resource-field.mjs#vesselContents 现算，与装载同一规则）。
 //   取用产物（takePairs 里的产物，如取来的水）不能单独散着放下；单独拿起须随身容器还装得下。拿起放着的容器只带它按装载次序分到的那份。
@@ -31,7 +31,7 @@ import { outfitRule } from '../social/outfit.mjs';
 import { SOCIAL, holdingsOf, holdersOf, openHolding, closeHolding, containingKinds } from '../social/holdings.mjs';
 import { LEDGER, accountsOf, isSpendable, lotFor, lotSpot, parseAccount, physicalItemOf, post, postPickup, takePairs, qtyOf, factQty, minQty, countNumber } from '../economy/ledger.mjs';
 import { zoneAt } from './zone.mjs';
-import { withinReach, mayTakeFrom } from './reach.mjs';
+import { withinReach, mayTakeFrom, standingWith } from './reach.mjs';
 import { lotAt, roomOnPerson, vesselContents } from './resource-field.mjs';
 
 /** 本文件读的 engine 字段：取用与装载要的（StockEngine）加持有写者要的（SocialEngine）。 @typedef {import('./resource-field.mjs').StockEngine & import('../social/holdings.mjs').SocialEngine} StowEngine */
@@ -213,10 +213,10 @@ function planStow(engine, state, effect, settling = false) {
   if (physicalItemOf(engine, resource) === null) throw refuse(`${resource} is not a physical thing, it cannot be put down or picked up`, { reason: 'why_not_physical' });
   const here = posOf(engine, state, actor);
   if (here === null || zoneAt(engine, state, here) === null) throw refuse(`${actor} has no known place to do this in`, { reason: 'why_no_place' });
-  // 放下后记到谁名下：缺省本人；给了 to 须是放下、且 to 是行动者拿得回其放着的货的持有人。
+  // 放下后记到谁名下：缺省本人；给了 to 须是放下、且行动者对 to 有同户或授权的名分（reach.mjs#standingWith，与 mayTakeFrom 同一处判；无主的不算）。
   const owner = effect.to === undefined ? actor : String(effect.to);
   if (owner !== actor && handler !== GIVES_TO) throw new KernelError('E-EFF-PARAM', {}, `stow.to only goes with putting down, not ${String(effect.direction)}`);
-  if (owner !== actor && !mayTakeFrom(engine, state, actor, owner)) throw refuse(`${actor} has no standing with ${owner} to leave things in its name`, { reason: 'why_not_yours' });
+  if (owner !== actor && !standingWith(engine, state, actor, owner)) throw refuse(`${actor} has no standing with ${owner} to leave things in its name`, { reason: 'why_not_yours' });
   return HANDLERS[handler](engine, state, { actor, holder, owner, contents: [], account: text, key, resource, purpose, balance: mine.balance, qty, spot: null, closeEdge: null, openCarry: null, move: true, reason: rule.reason, handler }, here);
 }
 

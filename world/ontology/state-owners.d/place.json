@@ -30,6 +30,8 @@
    {"export": "rules/place/resource-field.mjs#lotAt", "callerFiles": ["rules/place/stow.mjs"], "acceptsState": true},
    {"export": "rules/place/resource-field.mjs#roomOnPerson", "callerFiles": ["rules/place/stow.mjs"], "acceptsState": true},
    {"export": "rules/place/stow.mjs#takeoutSwap", "callerFiles": ["rules/act/catalog.mjs"], "acceptsState": true},
+   {"export": "rules/place/reach.mjs#standingWith", "callerFiles": ["rules/place/stow.mjs"], "acceptsState": true},
+   {"export": "rules/place/heightfield.mjs#onWaterAt", "callerFiles": ["rules/travel/trip.mjs"], "acceptsState": true},
    {"export": "rules/place/reach.mjs#mayTakeFrom", "callerFiles": ["rules/act/catalog.mjs", "rules/status/ingest.mjs", "rules/place/stow.mjs"], "acceptsState": true},
    {"export": "rules/place/zone.mjs#zoneAt", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/place/reach.mjs#atHand", "callers": ["rules"], "acceptsState": true},
