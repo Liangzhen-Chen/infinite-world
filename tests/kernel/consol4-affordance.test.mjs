@@ -13,7 +13,7 @@ import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { loadSlot, replay_apply } from '../../server-plugin/index.mjs';
 import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
 import { FAM, LEDGER, inHand, isLoose, isMedium, isSpendable, lotSpot, openAccount, physicalItemOf, post, stockTakeRule } from '../../server-plugin/rules/economy/ledger.mjs';
-import { postOffer } from '../../server-plugin/rules/economy/offers.mjs';
+import { offersInView, postOffer } from '../../server-plugin/rules/economy/offers.mjs';
 import { householdOf, ownedCount } from '../../server-plugin/rules/economy/surplus.mjs';
 import { receivingAccount } from '../../server-plugin/rules/economy/trade.mjs';
 import { goodsSpare, maySell } from '../../server-plugin/rules/economy/trade-mind.mjs';
@@ -803,5 +803,70 @@ test('10. 别处的自家货只凭记得（居民与玩家界面同一份读法�
     assert.equal(accountsOf(E, broke, id).filter((x) => x.resource === coin).reduce((n, x) => n + x.balance, 0), 0, '前提：孪生世界里他放在家里的钱全没了');
     assert.deepEqual([sells(broke, cheap), sells(broke, fair)], [false, true], '家里的钱全没了、他没看见：肯不肯卖一模一样（不读远处钱的真数）');
     assert.equal(now(), minute, '前提：这几步都在同一分钟里');
+  } finally { await h.done(); }
+});
+
+test('11. 自己挂的单交不出也标原因（挂单人自己、旁人、居民的行情同一处预核）：玩家把一种干粮全数挂卖，放下一件——自己眼前的单标「先拿起」，旁人看到同一条，居民行情不算；拿起即消；存档后吃掉一件——标「数量不够」；补回即消；读档后自己与旁人看到的与存档那一刻逐项一致', async () => {
+  const h = await opened('c4-own-');
+  try {
+    const { g, who, base, residents, root } = h;
+    const E = g.engine;
+    const now = () => clockMinute(E, g.state);
+    walk(g, who, facilityOf(g));
+    // 全走记进输入日志的入口（菜单动作与提案），读档才复演得出：一个居民摆到玩家身边，看玩家的单。
+    const watcher = residents.find((id) => g.state.activities?.[id] === undefined);
+    assert.ok(watcher, '前提：有一个手上没有活动的居民');
+    move(g, watcher, spot(g, who));
+    const posting = card(g, ACT.post);
+    const eating = card(g, ACT.eat);
+    const [pay] = inHand(E, g.state, who, (a) => isMedium(E, a.resource));
+    assert.ok(posting && eating && pay, '前提：玩家随身有钱、有货可挂、有东西可吃');
+    const single = (/** @type {string} */ r) => posting.slots.goods.filter((/** @type {string} */ x) => x === r).length === 1;
+    // 随身的一种吃得了的货，只此一批、至少三件（放下一件、再吃掉一件后随身那一批仍在，补回的就进这一批）。
+    const food = inHand(E, g.state, who, (a) => !isMedium(E, a.resource) && single(a.resource) && eating.slots.goods.includes(a.resource) && a.balance >= 3n)[0];
+    assert.ok(food, '前提：随身有一种只此一批、至少三件、吃得了的货');
+    const n = Number(food.balance);
+    /** 某人此刻挂单视野里的这张单。 */
+    const rowOf = (/** @type {any} */ engine, /** @type {any} */ state, /** @type {string} */ id, /** @type {string} */ offer) => (offersInView(engine, state, id) ?? []).find((/** @type {any} */ o) => o.id === offer);
+    const asks = () => marketHere(E, g.state, watcher, now()).asks.get(food.resource) ?? 0n;
+    const before = asks();
+    ok(g.act({ act: ACT.post, targets: { goods: food.resource, want: pay.resource }, numbers: { qty: n, wantQty: 1 } }));
+    const id = String(g.state.tradeOffers.offers.find((/** @type {any} */ o) => o.maker === who && o.give.resource === food.resource)?.id);
+    const mineNow = () => rowOf(E, g.state, who, id);
+    const theirsNow = () => rowOf(E, g.state, watcher, id);
+    assert.deepEqual([mineNow()?.mine, mineNow()?.makerCannot, theirsNow()?.mine, theirsNow()?.makerCannot], [true, undefined, false, undefined], '全数挂出、货都在手上：自己与旁人眼前都是好好的一张单');
+    assert.equal(asks(), before + BigInt(n), `居民行情里多了这 ${n} 件`);
+    // 放下一件：随身少一件、脚下有一件——自己眼前的单写明「先拿起」；旁人看到的是同一条；居民行情不再算它。
+    ok(stow(g, who, food.account, 1, 'put'));
+    assert.deepEqual([mineNow()?.makerAway, mineNow()?.makerCannot?.code, mineNow()?.makerCannot?.facts.reason], [undefined, 'E-ACT-PRECONDITION', 'why_already_put_down'], '放下一件：自己挂的单标明交不出、先拿起');
+    assert.deepEqual(theirsNow()?.makerCannot, mineNow().makerCannot, '旁人眼里是同一条原因');
+    assert.equal(asks(), before, '交不出的单不是居民行情');
+    // 拿起来：原因即消，行情又算。
+    const down = () => accountsOf(E, g.state, who).find((a) => a.resource === food.resource && a.balance > 0 && lotSpot(E, g.state, a.account) !== null);
+    ok(stow(g, who, String(down()?.account), 1, 'pick'));
+    assert.deepEqual([mineNow()?.makerCannot, theirsNow()?.makerCannot, asks()], [undefined, undefined, before + BigInt(n)], '拿起来：自己、旁人眼前都不再标，行情又算');
+    // 再放下一件，存档：线上回包（网页读的就是它）里「我的挂单」带着这条原因。
+    ok(stow(g, who, food.account, 1, 'put'));
+    const atSave = (await view(base)).json;
+    assert.equal(atSave.result, 'ok', JSON.stringify(atSave));
+    const wireRow = (/** @type {any} */ v) => v.offers.find((/** @type {any} */ o) => o.id === id);
+    assert.deepEqual([wireRow(atSave)?.mine, wireRow(atSave)?.makerCannot?.facts.reason], [true, 'why_already_put_down'], '线上回包：我的挂单写明先拿起');
+    const savedMine = mineNow();
+    const savedTheirs = theirsNow();
+    assert.equal((await saveAt(base, 1)).json.result, 'ok');
+    // 存档后吃掉一件（菜单动作）：手上 n - 2、脚下 1，合计也不够 n——写明「数量不够」，旁人同一条。
+    ok(g.act({ act: ACT.eat, targets: { goods: food.resource }, numbers: { qty: 1 } }));
+    assert.equal(heldBy(g, who, food.resource), n - 1, '前提：吃掉了一件');
+    assert.deepEqual([mineNow()?.makerCannot?.facts.reason, theirsNow()?.makerCannot?.facts.reason], ['why_not_enough', 'why_not_enough'], '吃掉一件：自己与旁人眼前都写明数量不够');
+    ok(stow(g, who, String(down()?.account), 1, 'pick'));
+    assert.equal(mineNow()?.makerCannot?.facts.reason, 'why_not_enough', '把放下的拿起来也还差一件');
+    // 补回一件（经开局来源入账到同一批）：原因即消。
+    ok(runTransaction(E, g.state, (tx) => post(E, g.state, { legs: [{ source: 'src_genesis', resource: food.resource, qty: 1 }, { account: food.account, delta: 1 }], reason: 'verb_grant' }, tx)));
+    assert.deepEqual([heldBy(g, who, food.resource), mineNow()?.makerCannot, theirsNow()?.makerCannot], [n, undefined, undefined], '补回一件：自己与旁人眼前都不再标');
+    // 读档复演出的那一局：自己与旁人眼里的这张单，与存档那一刻逐项一致；线上回包也一样。
+    const back = replay_apply(loadSlot({ slot: 1 }, { saveRoot: root }));
+    assert.deepEqual([rowOf(back.engine, back.state, who, id), rowOf(back.engine, back.state, watcher, id)], [savedMine, savedTheirs], '读档后：自己、旁人看到的这张单与存档那一刻逐项一致');
+    assert.equal((await loadAt(base, 1)).json.result, 'ok');
+    assert.deepEqual(wireRow((await view(base)).json), wireRow(atSave), '读档后：线上回包里的我的挂单与存档那一刻逐项一致');
   } finally { await h.done(); }
 });

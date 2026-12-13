@@ -604,21 +604,23 @@ export function offersInView(engine, state, who) {
     counter: o.replyTo !== null, expiresAtMinute: o.expiresAtMinute, expiresIn: o.expiresAtMinute === null ? null : o.expiresAtMinute - now,
     // makerAway：挂单人此刻不在挂单处（单还摆着，人走开了，眼下应不了）；只在不在场时带这一项（在场的不带），界面据此标出摊主不在的单。
     ...(makerHere ? {} : { makerAway: true }),
-    // 当面摆着的别人的单此刻应不应得成（与应单写者同一份预核，所以与菜单的应单候选恒一致）：挂单方这一头交不出带 makerCannot，本人这一头付不出带 cannot，都是写者的原拒因（码与事实）；应得成的两项都不带。
+    // 当面摆着的单此刻应不应得成（与应单写者同一份预核，所以与菜单的应单候选恒一致）：挂单方这一头交不出带 makerCannot（本人自己挂的单也带，挂出后吃了、放下了照样标出）；别人的单本人这一头付不出带 cannot；都是写者的原拒因（码与事实），应得成的都不带。
     ...standing(engine, state, who, o, makerHere),
   })));
 }
 
 /**
- * 挂单视野里一张单的不可成交原因（见 offersInView）：只看别人摆在本人站着的这一处、挂单人在场的单（人不在场的已标 makerAway；看不见对方手里的不猜，G-08）。
- * 先问挂单方那一头（requireDeliverable），它过了再问本人付款那一腿（requireLeg，付款账户同应单读数 payingAccount）。
+ * 挂单视野里一张单的不可成交原因（见 offersInView）：只看摆在本人站着的这一处、挂单人在场的单（人不在场的已标 makerAway；看不见对方手里的不猜，G-08）。
+ * 先问挂单方那一头（requireDeliverable）——本人自己挂的单也问：挂出后吃了、用了、放下了，自己眼前的单同样标出交不出的原因（旁人与居民看到的是同一条），
+ * 不让它静默摆着没人来应。挂单方这一头过了，别人的单再问本人付款那一腿（requireLeg，付款账户同应单读数 payingAccount）；自己的单不由自己应，不问这一腿。
  * @param {OfferEngine} engine @param {object} state @param {string} who @param {Offer} o @param {boolean} makerHere
  * @returns {{makerCannot?: NonNullable<ReturnType<typeof refusalOf>>, cannot?: NonNullable<ReturnType<typeof refusalOf>>}}
  */
 function standing(engine, state, who, o, makerHere) {
-  if (o.maker === who || !makerHere || !offerHere(engine, state, who, o)) return {};
+  if (!makerHere || !offerHere(engine, state, who, o)) return {};
   const makerCannot = refusalOf(() => requireDeliverable(engine, state, o));
   if (makerCannot !== null) return { makerCannot };
+  if (o.maker === who) return {};
   const cannot = refusalOf(() => requireLeg(engine, state, payingAccount(engine, state, who, o), o.want.qty));
   return cannot === null ? {} : { cannot };
 }
