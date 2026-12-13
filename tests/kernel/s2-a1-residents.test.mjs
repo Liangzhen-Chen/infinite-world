@@ -16,6 +16,7 @@ import { holdersOf, holdingsOf } from '../../server-plugin/rules/social/holdings
 import { simUnitOf, simTierOf, individualUnits, unitAlong } from '../../server-plugin/rules/sim/sim-tiers.mjs';
 import { requireMaterialized, materialized, sitesOf, siteOf } from '../../server-plugin/rules/gen/materialize.mjs';
 import { residentsOf, householdOrder } from '../../server-plugin/rules/gen/residents.mjs';
+import { accountsOf } from '../../server-plugin/rules/economy/ledger.mjs';
 
 const W = new URL('../../world/', import.meta.url);
 const json = (rel) => JSON.parse(readFileSync(new URL(rel, W), 'utf8'));
@@ -219,4 +220,88 @@ test('6 householdOrder：按出生时刻早者在前，同刻按 id（卷十八 
   const ms = Object.keys(rows).filter((id) => rows[id].household === house);
   const want = [...ms].sort((a, b) => (rows[a].birthMinute - rows[b].birthMinute) || (a < b ? -1 : 1));
   assert.deepEqual(householdOrder(g.engine, g.state, [...ms].reverse()), want);
+});
+
+test('7 居民安置每人只做一次：测试副本加一条生成器同指居民安置的 expand 阶段行，选来历照成、两阶段都记入 genDone；除 genDone 外整个 state 与没有该行的世界逐字节相同（不重开边、不重发钱粮器具、不多铸、不多建实例）', () => {
+  const raw = rawWorld();
+  const stage = rule(raw, 'gen', 'residentsStage');
+  const probe = 'gstage_probe_again';
+  const withRow = clone(raw);
+  const fam = withRow.vocabDoc.families.gstage.entries;
+  // 夹具阶段：排在居民安置之后，生成器就是居民安置那一行的（同一站点上阶段函数跑第二遍）。
+  fam[probe] = { after: [stage], before: [], basis: 'test', generator: fam[stage].generator, phase: 'expand', scope: 'site', whenRX: null, writesFamilies: [], writesKinds: [] };
+  const { g: again, avatar } = chooseOrigin(withRow, 'a1-again');
+  const { g: once } = chooseOrigin(clone(raw), 'a1-once');
+  const unit = simUnitOf(again.engine, again.state, avatar);
+  const sites = sitesOf(again.engine, again.state, unit);
+  assert.ok(sites.length > 0, 'test world needs a site in the avatar unit');
+  for (const site of sites) {
+    const base = [...materialized(once.engine, once.state, site)];
+    assert.ok(base.includes(stage) && !base.includes(probe), `${site}: control world ran the residents stage only`);
+    assert.deepEqual([...materialized(again.engine, again.state, site)], [...base, probe].sort(), `${site}: both stages recorded`);
+  }
+  // 前提：这个单元里确有人安置下来、住处确有入了账的东西（不然「不重发」无从谈起）。
+  const mine = authoredIn(raw, unit);
+  assert.ok(mine.length > 0, 'test world needs authored residents in the avatar unit');
+  assert.ok(Object.keys(once.state.stockLots ?? {}).length > 0, 'control world has provisioned lots');
+  // 每人恰一条常住边（第二遍不重开）。
+  const resides = rule(raw, 'gen', 'residesKind');
+  for (const id of mine) assert.equal(holdingsOf(again.engine, again.state, id, resides).length, 1, `${id} resides edges`);
+  // 除阶段记录外，第二遍一个字不写：实体与偏离行、持有边与边序号、账户与批次序号、来源累计、批次属性、居民记录全都相同。
+  const keys = Object.keys(once.state).sort();
+  assert.deepEqual(Object.keys(again.state).sort(), keys);
+  for (const key of keys) {
+    if (key === 'genDone') continue;
+    assert.equal(canonical(again.state[key]), canonical(once.state[key]), `state.${key} differs when the residents stage runs twice on a site`);
+  }
+});
+
+test('8 安置之前名下已有别的事实的居民照样完整安置：开局后先经 fact.set 改一位未安置居民的寿限（留下偏离行）、经 holding.open 给另一位未安置居民开一条常住边，再选来历进入其郡——两人都建了档、有位置、名下有钱、家里有粮与器具、指向住处的常住边与对照世界相同', () => {
+  const raw = rawWorld();
+  // 对照世界（事先什么也不写）：定出化身所在单元，并挑两位不同家户的居民，各自「有家户且同户不止一人、落了位、自己名下有钱、家户名下有东西」——挑谁、期望什么都从对照世界读，不抄数。
+  const { g: plain, avatar } = chooseOrigin(clone(raw), 'a1-plain');
+  const unit = simUnitOf(plain.engine, plain.state, avatar);
+  const mine = authoredIn(raw, unit);
+  const houseOf = (id) => persons(raw)[id].household;
+  const homeOf = (id) => persons(raw)[id].homePlace;
+  const held = (g, holder) => accountsOf(g.engine, g.state, holder).filter((a) => a.balance > 0n).map((a) => a.resource).sort();
+  const fits = (id) => typeof houseOf(id) === 'string' && mine.filter((m) => houseOf(m) === houseOf(id)).length > 1
+    && plain.state.created?.[id]?.props?.pos !== undefined && held(plain, id).length > 0 && held(plain, houseOf(id)).length > 0;
+  const aged = mine.find(fits);
+  const housed = mine.find((id) => fits(id) && houseOf(id) !== houseOf(aged) && homeOf(id) !== homeOf(aged));
+  assert.ok(aged && housed, 'test world needs two housed residents of different households with a position, own money and household stores in the avatar unit');
+  const resides = rule(raw, 'gen', 'residesKind');
+  // 事先开的那条常住边指向别人家（另一位的住处），与他自己的住处不是一处：安置给他开的那一条才数得清。
+  const elsewhere = homeOf(aged);
+  const toHome = (g, id) => holdingsOf(g.engine, g.state, id, resides).filter((e) => e.subject === homeOf(id)).length;
+
+  const g = mountKernel(clone(raw), caps('a1-preset'));
+  const { engine, state } = g;
+  for (const id of [aged, housed]) assert.equal(state.created?.[id], undefined, `premise: ${id} not settled yet, no deviation row`);
+  const set = g.submitProposal({ effects: [{ op: 'fact.set', entity: aged, field: 'lifespanYears', value: 80 }] });
+  assert.equal(set.ok, true, `fact.set rejected: ${set.code}`);
+  const open = g.submitProposal({ effects: [{ op: 'holding.open', holdingKind: resides, holder: housed, subject: elsewhere }] });
+  assert.equal(open.ok, true, `holding.open rejected: ${open.code}`);
+  assert.equal(Number(state.created[aged].props.lifespanYears), 80, 'premise: the deviation row is there before settling');
+  assert.deepEqual(holdingsOf(engine, state, housed, resides).map((e) => e.subject), [elsewhere], 'premise: the home edge is there before settling');
+  assert.equal(state.created?.[housed], undefined, 'premise: opening the edge did not instantiate him');
+  const r = g.act({ act: 'act_choose_origin', slots: { species: 0, origin: 0, place: 0, lodge: 0 } });
+  assert.equal(r.ok, true, `act_choose_origin rejected: ${r.code}`);
+  assert.equal(simUnitOf(engine, state, controlledEntities(engine, state)[0]), unit, 'premise: same unit as the control world');
+
+  for (const id of [aged, housed]) {
+    assert.deepEqual(state.created?.[id]?.props?.pos, plain.state.created[id].props.pos, `${id} stands where the control world put him`);
+    assert.deepEqual(held(g, id), held(plain, id), `${id} own money`);
+    assert.deepEqual(held(g, houseOf(id)), held(plain, houseOf(id)), `${houseOf(id)} stores at home`);
+    assert.equal(toHome(plain, id), 1, `premise: ${id} has one home edge in the control world`);
+    assert.equal(toHome(g, id), toHome(plain, id), `${id} resides edges to his home`);
+  }
+  // 改过的寿限留着，不重采样；事先开的那条边还在，安置另开指向住处的一条。
+  assert.equal(Number(state.created[aged].props.lifespanYears), 80, 'the changed lifespan is kept, not resampled');
+  assert.deepEqual(holdingsOf(engine, state, housed, resides).map((e) => e.subject).sort(), [elsewhere, homeOf(housed)].sort(), `${housed} keeps the earlier edge and gets his home edge`);
+  // 事先只开了边的那位照常建了档：采样出的维度与位置同对照世界逐字节相同。
+  assert.equal(canonical(state.created[housed].props), canonical(plain.state.created[housed].props), `${housed} instantiated as in the control world`);
+  // 本单元其余居民指向住处的常住边也都与对照世界相同（没有人因为这两位被跳过或重做）；两位都在自己住处所属站点的常住居民里。
+  for (const id of mine) assert.equal(toHome(g, id), toHome(plain, id), `${id} resides edges to his home`);
+  for (const id of [aged, housed]) assert.ok(g.views.residentsOf(siteOf(engine, state, homeOf(id))).includes(id), `${id} is listed as a resident of his home site`);
 });
