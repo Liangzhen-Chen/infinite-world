@@ -9,7 +9,7 @@ import { runTransaction, startActivity } from '../../server-plugin/kernel/transa
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { FAM, inHand, isLoose, isMedium, lotSpot, openAccount, physicalItemOf, post, stockTakeRule } from '../../server-plugin/rules/economy/ledger.mjs';
 import { postOffer } from '../../server-plugin/rules/economy/offers.mjs';
-import { ownedCount } from '../../server-plugin/rules/economy/surplus.mjs';
+import { householdOf, ownedCount } from '../../server-plugin/rules/economy/surplus.mjs';
 import { receivingAccount } from '../../server-plugin/rules/economy/trade.mjs';
 import { goodsSpare } from '../../server-plugin/rules/economy/trade-mind.mjs';
 import { needCourses } from '../../server-plugin/rules/status/need.mjs';
@@ -499,10 +499,10 @@ const gone = (/** @type {any} */ engine, /** @type {any} */ state, /** @type {st
 /** 一个人名下某种货此刻真有几件（各户合计）。 */
 const heldBy = (/** @type {any} */ g, /** @type {string} */ id, /** @type {string} */ resource) => accountsOf(g.engine, g.state, id).filter((a) => a.resource === resource).reduce((n, a) => n + a.balance, 0);
 
-test('9. 缺货的单不是行情（居民的行情与玩家的应单候选同一处预核）：摊主挂卖后把货吃光、人还在摊前——旁人眼前的行情、比价、记下的行情里都没有这张单；货补上立刻又算；旁边另一个摊照常算；存读档后不变', async () => {
+test('9. 缺货的单不是行情（居民的行情与玩家的应单候选同一处预核）：摊主挂卖后把货吃光、人还在摊前——旁人眼前的行情、比价、记下的行情里都没有这张单；货补上立刻又算；旁边另一个摊照常算', async () => {
   const h = await opened('c4-market-');
   try {
-    const { g, who, residents, base } = h;
+    const { g, who, residents } = h;
     const E = g.engine;
     const here = spot(g, who);
     const now = () => clockMinute(E, g.state);
@@ -563,16 +563,7 @@ test('9. 缺货的单不是行情（居民的行情与玩家的应单候选同�
     assert.deepEqual([listed(first), listed(second)], [false, true], '玩家的应单候选是同一份');
     assert.equal(now(), minute, '前提：这几步都在同一分钟里');
     listedWorks(g, who, '两个摊、一个缺货');
-    // 存档 → 世界往前走 → 读档：线上的挂单视野（缺货的那张照旧标着货不够）、可执行清单、「此刻做不了」清单与存档那一刻逐项相同。
-    const atSave = (await view(base)).json;
-    assert.equal(atSave.result, 'ok', JSON.stringify(atSave));
-    const flag = (/** @type {any} */ reply, /** @type {string} */ id) => reply.offers.find((/** @type {any} */ o) => o.id === id)?.makerCannot?.facts.reason;
-    assert.deepEqual([flag(atSave, first), flag(atSave, second)], ['why_not_enough', undefined], '线上的挂单视野：缺货的标明货不够，交得出的不带标记');
-    assert.equal((await saveAt(base, 1)).json.result, 'ok');
-    ok(g.act({ act: ACT.wait, numbers: { minutes: 240 } }));
-    assert.equal((await loadAt(base, 1)).json.result, 'ok');
-    const loaded = (await view(base)).json;
-    assert.deepEqual({ offers: loaded.offers, menu: loaded.menu, unavailable: loaded.unavailable }, { offers: atSave.offers, menu: atSave.menu, unavailable: atSave.unavailable }, '读档后行情与菜单不变');
+    // 这里不接存读档：居民的入账与挂单是用规则函数直接造的前提，不在输入日志里，读档复演不出这一局（读档会照实拒收）；行情是从状态现算的，不另存。
   } finally { await h.done(); }
 });
 
@@ -585,24 +576,31 @@ test('10. 别处的自家货只凭记得（居民与玩家界面同一份读法�
     const minute = now();
     const resources = Object.keys(E.vocab.families[FAM.resource].entries).sort().filter((r) => physicalItemOf(E, r) !== null);
     const needs = E.needs.rows.map((/** @type {any} */ r) => String(r.id));
-    // 找一个此刻就在自己住处的居民、一条需要、一种货：这种货是全部资源里按代号排头一样能补这条需要的（所以只要他知道自己有它，「住处能补这条需要的」就是它），
-    // 而他此刻并不知道自己有它。经开局来源给他 5 件（随身）。
+    // 找一个在自己住处的居民、一条需要、一种货：按代号排在这种货前面、也能补这条需要的，他与他家名下一件都没有（照账本的真数核；开局后没过时间，
+    // 他在家里看见的、记得的就是此刻的真数），这种货他与他家也没有——所以只要他知道自己有它，「住处能补这条需要的」头一样就是它。经开局来源给他 5 件（随身）。
     /** @type {{id: string, home: string, need: string, food: string, lot: string, had: bigint} | null} */
     let found = null;
-    for (const id of residents.filter((x) => g.state.activities?.[x] === undefined).slice(0, 24)) {
+    for (const id of residents.filter((x) => g.state.activities?.[x] === undefined)) {
       const home = homePlaceOf(E, g.state, id);
-      if (home === null || spot(g, id) !== home) continue;
-      const known = homeKnown(E, g.state, id, now())[home] ?? {};
+      if (home === null) continue;
+      if (spot(g, id) !== home && (g.submitProposal({ effects: [{ op: 'move', subject: id, to: home }] }).ok !== true || spot(g, id) !== home)) continue;
+      const { house } = householdOf(E, g.state, id);
+      const has = (/** @type {string} */ r) => heldBy(g, id, r) !== 0 || (house !== null && heldBy(g, house, r) !== 0);
       for (const need of needs) {
-        const food = resources.find((r) => supplies(E, g.state, id, r, need));
-        if (food === undefined || isMedium(E, food) || known[need]?.item === physicalItemOf(E, food) || heldBy(g, id, food) !== 0) continue;
-        const had = ownedCount(E, g.state, id, food);
-        const lot = grant(g, id, food, 5);
-        if (lot !== null) { found = { id, home, need, food, lot, had }; break; }
+        // 按代号从前往后看能补这条需要的货：碰到他或他家已有的就停（它排在前头，后面的轮不上）；没有的就试着给，给得了的头一样就是要找的。
+        for (const food of resources) {
+          if (!supplies(E, g.state, id, food, need)) continue;
+          if (has(food)) break;
+          if (isMedium(E, food)) continue;
+          const had = ownedCount(E, g.state, id, food);
+          const lot = grant(g, id, food, 5);
+          if (lot !== null) { found = { id, home, need, food, lot, had }; break; }
+        }
+        if (found !== null) break;
       }
       if (found !== null) break;
     }
-    assert.ok(found, '前提：有一个在家的居民，和一种他还不知道自己有、按代号排头一样能补某条需要的货');
+    assert.ok(found, '前提：有一个在家的居民，和一种给得了他、排在它前面能补同一条需要的货他家一件都没有的货');
     const { id, home, need, food, had } = found;
     const item = physicalItemOf(E, food);
     const helps = (/** @type {any} */ state) => homeKnown(E, state, id, now())[home]?.[need]?.item;
