@@ -87,7 +87,7 @@ test('1. 挂单后把货放下了：账户与数量都没变，但交不了手�
   assert.deepEqual([sumOf(g, who, JAR) > 0, lotSpot(g.engine, g.state, jar) !== null], [true, true], '前提：同一账户放在了脚下');
   assert.equal(deliverable(g.engine, g.state, offerOrNull(g.engine, g.state, posted.offer.id)), false);
   refusedFor(renew(g, posted.offer), 'why_already_put_down');
-  refusedFor(offerFrom(g, jar, coin), 'why_already_put_down');
+  refusedFor(offerFrom(g, jar, coin, now(g) + 600), 'why_already_put_down');
 });
 
 test('2. 空罐挂了单又装了水：交不了手；装着水的罐也挂不出新单', async () => {
@@ -98,7 +98,7 @@ test('2. 空罐挂了单又装了水：交不了手；装着水的罐也挂不�
   assert.equal(vesselHoldsDrawn(g.engine, g.state, { holder: who, account: jar, balance: 1n, qty: 1n, instance: null }), true, '前提：水装在这只罐里');
   assert.equal(deliverable(g.engine, g.state, posted.offer), false);
   refusedFor(renew(g, posted.offer), 'why_vessel_not_empty');
-  refusedFor(offerFrom(g, jar, coin), 'why_vessel_not_empty');
+  refusedFor(offerFrom(g, jar, coin, now(g) + 600), 'why_vessel_not_empty');
 });
 
 test('3. 挂着持有边的单件器物挂不出单（出物、收货两端都核）', async () => {
@@ -117,8 +117,8 @@ test('3. 挂着持有边的单件器物挂不出单（出物、收货两端都�
   assert.ok(found, '前提：有一个来历带着挂持有边的单件器物');
   const { g, who, piece } = found;
   const coin = give(g, who, COIN, 5);
-  refusedFor(offerFrom(g, piece, coin), 'why_held_piece');
-  refusedFor(offerFrom(g, coin, piece), 'why_held_piece');
+  refusedFor(offerFrom(g, piece, coin, now(g) + 600), 'why_held_piece');
+  refusedFor(offerFrom(g, coin, piece, now(g) + 600), 'why_held_piece');
   assert.equal((g.state.tradeOffers?.offers ?? []).filter((o) => o.maker === who).length, 0);
 });
 

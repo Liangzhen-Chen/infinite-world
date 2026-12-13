@@ -88,7 +88,7 @@ test('1 菜单：有化身即有挂单（出物 = 随身实物账户，求物 = 
   const physical = Object.keys(VOCAB.resource.entries).filter((k) => typeof VOCAB.resource.entries[k].item === 'string' && free.has(k)).sort();
   assert.deepEqual([...post0.slots.want], physical);
   assert.ok(post0.slots.want.includes(COIN), '铜钱可求');
-  assert.deepEqual(Object.keys(post0.numbers).sort(), ['qty', 'wantQty']);
+  assert.deepEqual(Object.keys(post0.numbers).sort(), ['minutes', 'qty', 'wantQty']);
   assert.equal(m.affordances.some((a) => a.act === 'act_offer_accept' || a.act === 'act_offer_cancel'), false);
   assert.deepEqual(m.offers, []);
 });

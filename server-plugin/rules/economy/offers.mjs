@@ -338,7 +338,8 @@ function refusalOf(check) {
 }
 
 /**
- * 一张单此刻挂不挂得出（纯读预核，不能即抛、带给玩家看的拒因）：数量为正整数；出物账户可支配；两头不是同一种货（differs）、都可交易；出物那一腿此刻交得出（requireLeg）。
+ * 一张单此刻挂不挂得出（纯读预核，不能即抛、带给玩家看的拒因）：数量为正整数；出物账户可支配；两头不是同一种货（differs）、都可交易；
+ * 挂单人此刻做得了主（requireAble：昏着、睡着的人开不了口，E-ACT-CAPACITY，同各写者开工先判清醒；玩家与居民同一条）；出物那一腿此刻交得出（requireLeg）。
  * 「挂得出」只此一处核：挂单与还价的落账（postRow）、玩家写者的解析期与写入期、菜单候选的准入试解析同用——菜单上能点的挂单，写者不会到写入时才拒。
  * 求物只给资源代号：收货进挂单方的哪一户到写入时才定（账本唯一入账点），那一户的核对留在 postRow。
  * @param {OfferEngine} engine @param {object} state @param {{from: unknown, qty: unknown, wantResource: unknown, wantQty: unknown}} q
@@ -351,6 +352,7 @@ export function requirePostable(engine, state, q) {
   if (!isSpendable(engine, give.purpose)) throw new KernelError('E-LEDGER-TRANSFER-RESTRICTED', {}, `postOffer: ${fromText} is set aside (${give.purpose})`);
   if (!differs(engine, fromText, wanted)) throw param('postOffer: an offer must exchange different resources');
   for (const resource of [give.resource, wanted]) requireTradable(engine, resource);
+  requireAble(engine, state, give.holder, false);
   requireLeg(engine, state, fromText, BigInt(String(q.qty)));
 }
 

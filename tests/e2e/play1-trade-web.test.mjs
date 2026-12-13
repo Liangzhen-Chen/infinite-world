@@ -22,6 +22,7 @@ import { siteOf } from '../../server-plugin/rules/gen/materialize.mjs';
 import { controlledEntities } from '../../server-plugin/rules/social/control.mjs';
 import { accountsOf } from '../support/ledger-num.mjs';
 import { standsUntil } from '../support/offer-window.mjs';
+import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 
 const REPO = new URL('../../', import.meta.url);
 const json = (/** @type {string} */ rel) => JSON.parse(readFileSync(new URL(rel, REPO), 'utf8'));
@@ -77,12 +78,12 @@ test('PLAY1 买卖：网页里看到同地居民挂单并应单成交、自己�
   /** 买卖组里槽位名为 name 的那条（按结构挑，不写死动作代号）。 @param {any} v @param {(m: any) => boolean} pred */
   const tradeOf = (v, pred) => v.menu.find((/** @type {any} */ m) => m.group === TRADE && pred(m));
 
-  // 1 开局：网页选来历；买卖组只有挂单（出物 × 求物 × 两个数），没有要约就没有应单、撤单，挂单表为空。
+  // 1 开局：网页选来历；买卖组只有挂单（出物 × 求物 × 三个数：件数、求量、摆多久），没有要约就没有应单、撤单，挂单表为空。
   assert.equal((await submit(page, (await V()).menu[0].act)).reply.result, 'ok');
   let v = await V();
   const avatar = controlledEntities(g.engine, g.state)[0];
   assert.equal(v.self.subject, avatar);
-  const postEntry = tradeOf(v, (m) => Object.keys(m.numbers).length === 2);
+  const postEntry = tradeOf(v, (m) => Object.keys(m.numbers).length === 3);
   assert.ok(postEntry, '买卖组应有挂单');
   assert.deepEqual(v.menu.filter((/** @type {any} */ m) => m.group === TRADE).map((/** @type {any} */ m) => m.act), [postEntry.act]);
   assert.deepEqual(v.offers, []);
@@ -120,7 +121,8 @@ test('PLAY1 买卖：网页里看到同地居民挂单并应单成交、自己�
   const ITEM = VOCAB.resource.entries[goods].item;
   const worth = () => valuation(g.engine, g.state, ITEM, { place: here, basis: money }).value;
   assert.equal(worth().known, false, '前提：此地这货还没有成交行情');
-  assert.ok(runTransaction(g.engine, g.state, (tx) => { postOffer(g.engine, g.state, { from: own(goods), qty: 2, wantTo: own(money), wantQty: 1, expiresAtMinute: standsUntil(g) }, tx); }).ok);
+  const till = standsUntil(g);
+  assert.ok(runTransaction(g.engine, g.state, (tx) => { postOffer(g.engine, g.state, { from: own(goods), qty: 2, wantTo: own(money), wantQty: 1, expiresAtMinute: till }, tx); }).ok);
 
   // 3 网页重画：挂单表列出这条（出物、件数、求物、件数，都是显示名），应单卡出现、候选以挂单内容描述（不露 id）。
   await page.reload();
@@ -136,12 +138,15 @@ test('PLAY1 买卖：网页里看到同地居民挂单并应单成交、自己�
     const total = n * m.perUnit;
     return spec.large !== undefined && total >= m.per ? spec.large : spec.small;
   };
-  assert.deepEqual(await row.locator('[data-code], [data-value]').evaluateAll((xs) => xs.map((x) => /** @type {HTMLElement} */ (x).dataset.code ?? /** @type {HTMLElement} */ (x).dataset.value)), [goods, '2', unitOf(goods, 2), money, '1', unitOf(money, 1)]);
+  // 每张单都有期限（收口五）：行尾多画「剩余分钟」与数。列的 token 取 layout 里读 expiresIn 的那一列；数按挂单时给的到期时刻减此刻手算。
+  const expiresTok = offersDef.cols.find((/** @type {any} */ c) => c.paths.includes('expiresIn')).token;
+  const remaining = till - clockMinute(g.engine, g.state);
+  assert.deepEqual(await row.locator('[data-code], [data-value]').evaluateAll((xs) => xs.map((x) => /** @type {HTMLElement} */ (x).dataset.code ?? /** @type {HTMLElement} */ (x).dataset.value)), [goods, '2', unitOf(goods, 2), money, '1', unitOf(money, 1), expiresTok, String(remaining)]);
   const accept = tradeOf(v, (m) => Object.values(m.slots).some((c) => /** @type {string[]} */ (c).includes(offerId)));
   assert.ok(accept, '同地有别人的挂单即出应单');
   const [offerSlot] = Object.keys(accept.slots);
   const option = formOf(page, accept.act).locator(`select[data-code="${offerSlot}"] option[data-code="${offerId}"]`);
-  assert.equal(await option.textContent(), `${LABELS[goods].label} 2 ${LABELS[unitOf(goods, 2)].label} ${LABELS[money].label} 1 ${LABELS[unitOf(money, 1)].label}`);
+  assert.equal(await option.textContent(), `${LABELS[goods].label} 2 ${LABELS[unitOf(goods, 2)].label} ${LABELS[money].label} 1 ${LABELS[unitOf(money, 1)].label} ${LABELS[expiresTok].label} ${remaining}`);
   await noCodes(page, '看到挂单后');
 
   // 4 应单：两腿按要约手算、全局守恒、要约成交，此地估值从未知变成 1 ÷ 2；挂单表空、应单卡消失。
@@ -169,7 +174,9 @@ test('PLAY1 买卖：网页里看到同地居民挂单并应单成交、自己�
   // 6 自己挂单：网页里出钱求货，挂单表多一行标着「自己的」，出撤单卡、不出应单；撤单后表空、撤单卡消失。
   const card = formOf(page, postEntry.act);
   const [goodsSlot, wantSlot] = Object.keys(postEntry.slots);
-  const [qtyName, wantQtyName] = Object.keys(postEntry.numbers);
+  // 件数与求量按槽位元数据认（of 指向出物槽的是件数，指向求物槽的是求量）；摆多久用界面预填的缺省时长，不另填。
+  const qtyName = String(Object.keys(postEntry.numbers).find((n) => postEntry.numbers[n].of === goodsSlot));
+  const wantQtyName = String(Object.keys(postEntry.numbers).find((n) => postEntry.numbers[n].of === wantSlot));
   // 按候选编号（option 的 value）选，不按页面里的次序：想要的货里手边有的、此地有人挂的置前分组，页面次序与候选次序不再相同。
   await card.locator(`select[data-code="${goodsSlot}"]`).selectOption({ value: String(postEntry.slots[goodsSlot].indexOf(money)) });
   await card.locator(`select[data-code="${wantSlot}"]`).selectOption({ value: String(postEntry.slots[wantSlot].indexOf(goods)) });
