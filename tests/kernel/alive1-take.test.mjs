@@ -415,10 +415,13 @@ test('走到粮田：化身经真实的 move 落到有粮田的地方，菜单�
   assert.equal(before.slots.stock.includes('mat_oat') || before.slots.method.includes('hmethod_reap'), false, '前提：开局在白石镇，菜单里没有燕麦与收割');
   assert.equal(g.menu(null).unavailable.some((u) => u.act === 'act_take_stock' && u.slots.stock === 'mat_oat'), false, '前提：没到粮田，「此刻做不了」里也没有燕麦');
   assert.equal(g.submitProposal({ effects: [{ op: 'move', subject: who, to: 'loc_hw_fields' }] }).ok, true);
-  // 收口四（李白 12-13 批）：到了粮田，燕麦籽粒与收割法要么在可执行的取用卡里，要么（此刻取不了，如还没熟）在「此刻做不了」里带取用写者的原因——恰居其一；没到之前两边都没有。
-  const m = takeMenu(g);
-  const listed = (m?.slots.stock ?? []).filter((x) => x === 'mat_oat').length;
-  const told = g.menu(null).unavailable.filter((u) => u.act === 'act_take_stock' && u.slots.stock === 'mat_oat');
-  assert.deepEqual([listed + told.length, told.every((u) => typeof u.facts.reason === 'string' && u.slots.method === 'hmethod_reap')], [1, true], JSON.stringify(g.menu(null).unavailable));
-  if (listed === 1) assert.equal(m.slots.method.filter((x) => x === 'hmethod_reap').length, 1, '取用法里出现收割');
+  // 收口四（李白 12-13 批）：开局是春分，田里的燕麦还在休眠、没有成熟（rules/place/regrowth.mjs：成熟当天才把整季产量入账，收割只取账上存量；开局进度为 0），
+  // 所以到了粮田：眼前看得见燕麦、余量是 0；收割不进可执行菜单；「此刻做不了」里恰有一项，写明是燕麦、收割法与取用写者的原因；同一件事直交取用写者，照原样被拒。
+  const seen = g.menu(null);
+  assert.equal(seen.scene.sources.find((s) => s.stock === 'mat_oat')?.qty, '0', '到了粮田看得见燕麦，此刻还没熟，余量为 0');
+  assert.equal((takeMenu(g)?.slots.stock ?? []).includes('mat_oat'), false, '还没熟：燕麦不进可执行的取用对象');
+  const told = seen.unavailable.filter((u) => u.act === 'act_take_stock' && u.slots.stock === 'mat_oat');
+  assert.deepEqual(told.map((u) => [u.slots.method, u.facts.reason]), [['hmethod_reap', 'why_source_dry']], JSON.stringify(seen.unavailable));
+  const direct = g.submitProposal({ effects: [{ op: 'take', actor: who, place: told[0].slots.point, stock: 'mat_oat', method: 'hmethod_reap', effortMinutes: 1 }] });
+  assert.deepEqual([direct.ok, direct.code, direct.facts?.reason], [false, 'E-ACT-PRECONDITION', 'why_source_dry']);
 });
