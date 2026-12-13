@@ -13,9 +13,8 @@ import { placeSubject } from '../travel/position.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { openMinds } from '../act/mind.mjs';
 import { provisionHome } from './provision.mjs';
-import { openHolding, holdingsOf, holdingsOfKind } from '../social/holdings.mjs';
+import { openHolding, holdingsOfKind } from '../social/holdings.mjs';
 import { staticUnitOf, unitOfPlace } from '../sim/sim-tiers.mjs';
-import { terminated } from '../body/action-capacity.mjs';
 import { requireMaterialized, materialized, siteOf, registerMaterializer } from './materialize.mjs';
 import { registerSuccessionOrder } from '../social/succession.mjs';
 
@@ -95,27 +94,12 @@ export function householdOrder(engine, state, members) {
 export const HEAD_SUCCESSION_ORDER = registerSuccessionOrder(HEAD_SOURCE, 'rules/gen/residents.mjs#householdOrder', householdOrder);
 
 /**
- * 这个手写居民还等不等安置（居民安置跳过谁只在这里判）：还不是常住居民、人也还在的才等。
- * 是不是常住居民只认常住边（rules.gen.residesKind），与「谁是常住居民」的读法（residentsHere）同一个事实。安置一步给一个人写下的东西里只有它是人人必有、又只属于安置的：
- *   采样维度与出生时刻（偏离行）——作者写明的不写，别的规则也能改属性，有偏离行不等于安置过；
- *   位置——住处落不了位的人没有；起始钱——只发成年人；家户边、住处的口粮器具——没有家户、没有位置的人没有；自己拿主意的记录——没有位置的人没有；
- *   常住边——每个人必开（建档后紧接着开，先于落位、钱粮、记录；同一笔事务全成或全败），只经持有写入口开，改属性、挪位置都造不出来。
- * 人已不在的（终止谓词）不等：人没了常住边随之关闭，但不会再被安置一次。只读。
- * @param {GenEngine} engine @param {object} state @param {string} id @returns {boolean}
- */
-function awaitsSettling(engine, state, id) {
-  return holdingsOf(engine, state, id, handle(engine, KEY.resides)).length === 0 && !terminated(engine, state, id).ok;
-}
-
-/**
- * 居民安置阶段（gstage 行 generator gen/residents.mjs；由 materialize.mjs#requireMaterialized 调）：站点里还等着安置的手写居民按 id 升序逐个实体化、落到住处、开常住边，
+ * 居民安置阶段（gstage 行 generator gen/residents.mjs；由 materialize.mjs#requireMaterialized 调）：站点的手写居民按 id 升序逐个实体化、落到住处、开常住边，
  * 再按家户 id 升序开户主边与成员边。返回 {gaps}：住处没有建筑足迹、落位走未建数据门的居民（每条带 id 与原因代号），这些人不写 pos。
- * 每人只安置一次（awaitsSettling）：一个人只建一次档、只领一次开局钱粮与器具（未物化储备按「每人只实体化一次」预存，economy/unmaterialized-pool.mjs）。
- * 本函数对同一批人再跑一遍——另一条阶段行的 generator 也指本文件，或住处改归别的站点后那个站点才物化——已是常住居民的人一个字不再写。
  * @param {GenEngine} engine @param {object} state @param {string} siteId @param {unknown} tx @returns {{gaps: Array<{id: string, code: string}>}}
  */
 export function residentsStage(engine, state, siteId, tx) {
-  const mine = authoredResidentsOf(engine, state, siteId).filter((id) => awaitsSettling(engine, state, id));
+  const mine = authoredResidentsOf(engine, state, siteId);
   const homes = new Map(mine.map((id) => [id, String(dim(engine, state, PERSON_KIND, id, DIM.home).value)]));
   /** @type {Array<{id: string, code: string}>} */
   const gaps = [];

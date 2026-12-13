@@ -63,6 +63,8 @@ export function materialized(engine, state, placeId) {
 
 /**
  * requireMaterialized（卷十 R10-3.6 :493）：先对 stage 的 after 里属于 expand 相的阶段递归调用，再运行本阶段的生成器、把 stage 记入 genDone。已在集合里的直接返回，不重做。
+ * 一个地点上同一个生成器只跑一次：生成器只收地点、不收阶段（调用不传 stage），它在一个地点上要做的活只有一份。这个地点已完成的阶段里已有一条行的 generator 与本行相同，
+ * 那份活就已经做过，不再调生成器，只把 stage 记入 genDone。「做没做过」只读 genDone 这一处，不向生成器写下的任何东西（人、边、账）去推断。
  * stage 不是 expand 相即 E-GEN-ROW-INVALID；先后成环即 E-GEN-STAGE-CYCLE。在调用方的事务里做（R10-3.7 末句），结果入日志。
  * @param {GenEngine} engine @param {object} state @param {string} placeId @param {string} stage @param {unknown} tx @param {ReadonlySet<string>} [path] 递归中的阶段（成环判定）
  */
@@ -76,8 +78,11 @@ export function requireMaterialized(engine, state, placeId, stage, tx, path = ne
   for (const pre of after) {
     if (stageRow(engine, pre)[ROW.phase] === PHASE_EXPAND) requireMaterialized(engine, state, placeId, pre, tx, inner);
   }
-  if (materialized(engine, state, placeId).includes(stage)) return;
-  generatorOf(engine, stage, row[ROW.generator])(engine, state, placeId, tx);
+  const done = materialized(engine, state, placeId);
+  if (done.includes(stage)) return;
+  const generator = row[ROW.generator];
+  const ran = typeof generator === 'string' && done.some((st) => stageRow(engine, st)[ROW.generator] === generator);
+  if (!ran) generatorOf(engine, stage, generator)(engine, state, placeId, tx);
   markGenDone(engine, state, placeId, stage, tx);
 }
 
