@@ -204,6 +204,9 @@
  "why_awaiting_answer": {
   "label": "你还有一句还价在等对方回话"
  },
+ "why_in_talk": {
+  "label": "你正跟另一个人当面谈着，接下他那句或等它过了，再跟别人开口"
+ },
  "why_maker_not_enough": {
   "label": "这张单挂出的货，挂单人手上不够数了"
  },

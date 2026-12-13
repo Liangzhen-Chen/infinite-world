@@ -21,6 +21,7 @@ import { menuOf } from '../../server-plugin/rules/act/catalog.mjs';
 import { jobStands, workStep } from '../../server-plugin/rules/act/work-mind.mjs';
 import { homePlaceOf, observe, offersStanding, perceive, wordsHeard } from '../../server-plugin/rules/social/observer.mjs';
 import { addStatus } from '../../server-plugin/rules/status/status.mjs';
+import { awake } from '../../server-plugin/rules/body/action-capacity.mjs';
 import { needCourses } from '../../server-plugin/rules/status/need.mjs';
 import { perceivedAt8 } from '../../server-plugin/rules/status/urge.mjs';
 import { placeOf, zoneAt } from '../../server-plugin/rules/place/zone.mjs';
@@ -553,4 +554,83 @@ test('12 存读档：经菜单挂带期限的单、续期，存槽后复演—�
   ok(back.advance(t0 + 45 - clockMinute(back.engine, back.state)));
   assert.equal(clockMinute(back.engine, back.state), t0 + 45, '前提：读回的那一局到了到期那一分钟');
   assert.equal(offersInView(back.engine, back.state, avatar).some((/** @type {any} */ o) => o.id === mine.id), false, '到期即失效');
+});
+
+// ── 十二、两头都不插话（盲审 R2，李白 12-13 裁定；破坏：删掉本人这一头的守卫） ──
+
+test('13 不另开话头：居民甲冲化身还了价、化身听完还没答时，化身不能转头去跟空闲的居民乙讲价——菜单不列乙的单并写明「正跟另一个人谈着」、原语同拒；接着答甲、照牌价应乙的单都不受影响，乙这时也插不进来；接下甲那句，或不理他、等那句过期，才轮得到乙。居民同一条：化身正冲甲开口时，甲转头跟乙讲价（规则层入口）同拒', async () => {
+  const { g, avatar, npc, two } = await world('c5-own-talk-');
+  const turn = turnMinutes(g.engine);
+  const counterable = () => entry(g, 'act_offer_counter')?.slots.offer ?? [];
+  const whyNot = (/** @type {string} */ id) => blocked(g, 'act_offer_counter').find((/** @type {any} */ u) => u.slots.offer === id)?.facts.reason;
+  /** who 此刻醒着、手上没有活动（当面答话、成交的人都得这样；夹具只在这样的时刻替居民开口）。 */
+  const freeNow = (/** @type {string} */ who) => idle(g, who) && awake(g.engine, g.state, who).ok;
+  // 乙（two）摆一张卖单：5 件口粮要 10 枚（化身付得起）。
+  const stall = rule(g, postOffer, { from: acct(g, two, RATION), qty: 5, wantTo: acct(g, two, COIN), wantQty: 10, expiresAtMinute: standsUntil(g) });
+  ok(stall);
+  assert.ok(counterable().includes(stall.out.id), '前提：化身没在跟谁谈时，还得了乙这张单的价');
+
+  // 居民同一条（规则层 counterOffer，居民自己还价走的就是它）：甲（npc）摆一张卖单，化身冲它开了口；甲这时转头去跟乙讲价——同拒。
+  const askA = rule(g, postOffer, { from: acct(g, npc, RATION), qty: 5, wantTo: acct(g, npc, COIN), wantQty: 99, expiresAtMinute: standsUntil(g) });
+  ok(askA);
+  ok(g.act({ act: 'act_offer_counter', targets: { offer: askA.out.id, goods: COIN }, numbers: { qty: 8, wantQty: 5 } }));
+  const toA = offers(g).find((o) => o.maker === avatar && o.replyTo === askA.out.id);
+  assert.ok(toA, '前提：化身冲甲说出口了');
+  assert.deepEqual([freeNow(npc), freeNow(two)], [true, true], '前提：甲、乙此刻都醒着、手上没事');
+  const turnAway = () => rule(g, counterOffer, { offer: stall.out.id, from: acct(g, npc, COIN), qty: 3, wantTo: acct(g, npc, RATION), wantQty: 5 });
+  refusedFor(turnAway(), 'E-ACT-PRECONDITION', 'why_in_talk', '甲撇下化身另开话头');
+  // 化身撤回那句：甲这才跟乙开得了口。说出口后随即撤回，甲的卖单也撤掉，场上只留乙那张单。
+  ok(rule(g, cancelOffer, { offer: toA.id, by: avatar }));
+  const freed = turnAway();
+  ok(freed);
+  ok(rule(g, cancelOffer, { offer: freed.out.id, by: npc }));
+  ok(rule(g, cancelOffer, { offer: askA.out.id, by: npc }));
+
+  // 化身这一头。化身摆一张求购单（1 枚求 9000 件，没人接得了）；甲当面还一句：出 5 件口粮要 4 枚。化身等到听完。
+  const bid = playerPosts(g, avatar, COIN, 1, RATION, 9000, STANDS);
+  assert.ok(counterable().includes(stall.out.id), '前提：甲开口之前，化身还得了乙的价');
+  assert.ok(freeNow(npc), '前提：甲此刻醒着、手上没事');
+  const said = rule(g, counterOffer, { offer: bid.id, from: acct(g, npc, RATION), qty: 5, wantTo: acct(g, npc, COIN), wantQty: 4 });
+  ok(said);
+  const heard = g.act({ act: 'act_wait', numbers: { minutes: 10 } });
+  ok(heard);
+  assert.deepEqual([heard.stoppedByWatch, heard.advancedMinutes], [true, turn], '前提：化身听完了甲这句');
+  assert.deepEqual([offer(g, said.out.id).status, offer(g, stall.out.id).status, freeNow(two)], ['open', 'open', true], '前提：甲那句还作数、没答；乙的单还摆着，乙醒着、手上没事');
+  // 转头想跟乙讲价：还价卡不列乙的单，「此刻做不了」写明原因；原语同拒，话没说出口。
+  assert.equal(counterable().includes(stall.out.id), false, '正跟甲谈着：还价不列乙的单');
+  assert.equal(whyNot(stall.out.id), 'why_in_talk', text(blocked(g, 'act_offer_counter')));
+  refusedFor(g.submitProposal({ effects: [{ op: 'offer.counter', offer: stall.out.id, from: acct(g, avatar, COIN), qty: 4, wantQty: 5 }] }), 'E-ACT-PRECONDITION', 'why_in_talk', '化身撇下甲另开话头');
+  assert.equal(offers(g).some((o) => o.maker === avatar && o.replyTo === stall.out.id), false, '被拒的话没有说出口');
+  // 不受影响的：接着答甲；照牌价一口应下乙的单（不是开话头）。乙这时想冲化身的求购单还价也插不进来（被两个人同时搭话：后开口的那个被拒）。
+  assert.ok(counterable().includes(said.out.id), '接着答甲不受限');
+  assert.ok((entry(g, 'act_offer_accept')?.slots.offer ?? []).includes(stall.out.id), '照牌价应乙的单不算另开话头');
+  refusedFor(rule(g, counterOffer, { offer: bid.id, from: acct(g, two, RATION), qty: 5, wantTo: acct(g, two, COIN), wantQty: 3 }), 'E-ACT-PRECONDITION', 'why_maker_in_talk', '乙插话');
+  // 接下甲那句（成交）：话头了结，立刻轮得到乙。
+  ok(g.act({ act: 'act_offer_accept', targets: { offer: said.out.id } }));
+  assert.equal(offer(g, said.out.id).status, 'filled');
+  assert.deepEqual([offer(g, stall.out.id).status, freeNow(two)], ['open', true], '前提：乙的单还摆着，乙醒着、手上没事');
+  assert.ok(counterable().includes(stall.out.id), '接下甲那句之后：还价又列乙的单');
+  assert.equal(blocked(g, 'act_offer_counter').some((/** @type {any} */ u) => u.facts.reason === 'why_in_talk'), false);
+
+  // 再来一回，这回不理他：化身新摆一张求购单，甲又当面还一句；化身听完不答——照样被占着，把自己摆的单撤了也一样（甲那句还作数）。
+  const bid2 = playerPosts(g, avatar, COIN, 1, RATION, 9000, STANDS);
+  assert.ok(freeNow(npc), '前提：甲此刻醒着、手上没事');
+  const again = rule(g, counterOffer, { offer: bid2.id, from: acct(g, npc, RATION), qty: 5, wantTo: acct(g, npc, COIN), wantQty: 4 });
+  ok(again);
+  const until = Number(offer(g, again.out.id).expiresAtMinute);
+  const heard2 = g.act({ act: 'act_wait', numbers: { minutes: 10 } });
+  ok(heard2);
+  assert.deepEqual([heard2.stoppedByWatch, heard2.advancedMinutes], [true, turn], '前提：化身听完了甲第二句');
+  for (const o of offers(g).filter((x) => x.maker === avatar && x.status === 'open')) ok(rule(g, cancelOffer, { offer: o.id, by: avatar }));
+  assert.deepEqual([offer(g, again.out.id).status, offer(g, stall.out.id).status, freeNow(two)], ['open', 'open', true], '前提：甲第二句还作数；乙的单还摆着，乙醒着、手上没事');
+  assert.equal(counterable().includes(stall.out.id), false, '又被甲占着：还价不列乙的单');
+  assert.equal(whyNot(stall.out.id), 'why_in_talk', text(blocked(g, 'act_offer_counter')));
+  // 等到甲那句过期的那一分钟（同一句话只收住等待一回，这回一直等到头）：不再被占着，经菜单冲乙说出口。
+  ok(g.act({ act: 'act_wait', numbers: { minutes: until - now(g) } }));
+  assert.equal(now(g), until, '前提：到了甲那句过期的那一分钟');
+  assert.deepEqual([offer(g, stall.out.id).status, freeNow(two)], ['open', true], '前提：乙的单还摆着，乙醒着、手上没事');
+  assert.ok(counterable().includes(stall.out.id), '甲那句过期了：还价又列乙的单');
+  ok(g.act({ act: 'act_offer_counter', targets: { offer: stall.out.id, goods: COIN }, numbers: { qty: 4, wantQty: 5 } }));
+  assert.ok(offers(g).some((o) => o.maker === avatar && o.replyTo === stall.out.id && o.counterparty === two), '化身冲乙说出口了');
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
 });

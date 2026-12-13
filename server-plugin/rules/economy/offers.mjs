@@ -7,7 +7,7 @@
 //   玩家的 offer.post 原语给摆多少分钟（minutes）或到期时刻，缺省建议值在规则表（rules.economyLedger.offerDefaultMinutes），不设业务上限。
 //   续期（renewOffer / offer.renew）只许原挂单人、人在摊前、做得了主、货仍交得出，而且只续摆着的单：议价串里当面说的话不能续（免得把对方无限锁在一串里）。
 // 当面（收口五）：应单、还价的双方此刻都得做得了主、腾得出手（requireFree：清醒、手上没有正做着的事；站着等不是活动）；当面说的话对方说完才听得到（hearAt），
-//   听到之前接不了、还不了（玩家与居民同一处核，requireAcceptable / requireAnswerable）；对方正跟别人当面谈着时不插话。
+//   听到之前接不了、还不了（玩家与居民同一处核，requireAcceptable / requireAnswerable）；对方正跟别人当面谈着时不插话，本人正跟别人当面谈着时也不另开话头（两头同一处判，talkingWith）。
 //   人离了场（走开、睡着、昏过去）即收摊：撤掉他名下未结的要约，别人冲他说出、他还没答的话也一并收掉（leaveOffers，lifecycle/terminate.mjs#notifyAway）。
 // 菜单入口（PLAY1 买卖入口）：offersInView / offerHere / payingAccount 是只读派生，供动作候选、视图与付款账户读数；本人此刻看得见哪些要约归此处投影（social/observer.mjs#offersKnown）；
 // offer.post 可给 wantResource 代替 wantTo（写者取已有随身同资源账户或开新批次），offer.accept 写者先核付款腿付不付得出、给可读拒因。三个规则函数的成交语义不变。
@@ -505,7 +505,7 @@ function requireFacing(engine, state, o, who) {
 /**
  * 这一句还价此刻说不说得出（纯读预核，不能即抛、带拒因；返回被回的那张单）：被回的那张此刻作数、不是本人挂的、公开或定向给本人；
  * 被回的若是对方当面说的话，得等他说完、本人听到了才答得了（requireHeard：不抢答）；双方此刻当面（requireFacing）、都做得了主也腾得出手（requireFree）；
- * 本人没有别的话还在等对方答（一句一句来）；对方此刻没在跟别人当面谈（talkingWith：不插话）；拿出来的那一腿挂得出（requirePostable，要的就是那张单交出的那种货）。
+ * 本人没有别的话还在等对方答（一句一句来）；本人与对方此刻都没在跟第三个人当面谈（talkingWith，两头同一处判：对方正谈着不插话，本人正谈着——别人冲本人说的话还作数、没答——也不撇下他另开话头）；拿出来的那一腿挂得出（requirePostable，要的就是那张单交出的那种货）。
  * 「还得了价」只此一处核：counterOffer 的落账（玩家与居民同一入口）、玩家写者的解析期与写入期、菜单候选的准入试解析同用。不要求对方此刻满量交得出——货不够正可以还个少的数。
  * @param {OfferEngine} engine @param {object} state @param {Record<string, unknown>} q {offer, from, qty, wantQty} @returns {Offer}
  */
@@ -522,6 +522,10 @@ export function requireAnswerable(engine, state, q) {
   requireFree(engine, state, o.maker, true);
   const busy = pendingCounter(engine, state, by, now);
   if (busy !== null) throw refuse(`counterOffer: ${by} is still waiting for an answer to ${busy.id}`, { reason: 'why_awaiting_answer' });
+  // 一人同一时刻只跟一个人当面谈，两头都核（同一处判 talkingWith）：本人正跟挂单人以外的人谈着（那人冲本人说的话还作数、本人没答），不能撇下他跟别人另开话头——
+  // 接下那句、或等它过期（撤回）了才轮得到别人；回那个人自己的话不在此限。玩家与居民同一入口。
+  const ownTalk = talkingWith(engine, state, by, now).find((x) => x !== o.maker);
+  if (ownTalk !== undefined) throw refuse(`counterOffer: ${by} is talking face to face with ${ownTalk}, cannot open another talk with ${o.maker}`, { reason: 'why_in_talk' });
   const third = talkingWith(engine, state, o.maker, now).find((x) => x !== by);
   if (third !== undefined) throw refuse(`counterOffer: ${o.maker} is talking face to face with ${third}, ${by} cannot cut in`, { reason: 'why_maker_in_talk' });
   requirePostable(engine, state, { from: q.from, qty: q.qty, wantResource: o.give.resource, wantQty: q.wantQty });
@@ -538,7 +542,7 @@ function requireHeard(engine, o, at) {
 
 /**
  * who 此刻正在当面议价的对方（作数的还价里他说给谁、谁说给他；按代号排，没有即空）。一人同一时刻只跟一个人当面谈：
- * 还价的预核据此不许第三个人插话（requireAnswerable）；此处投影里「眼前谁正在谈」也读它（social/observer.mjs#perceive 的 talking）。
+ * 还价的预核两头都据此核（requireAnswerable）：对方正跟别人谈着不许第三个人插话，本人正跟别人谈着不许另开话头；此处投影里「眼前谁正在谈」也读它（social/observer.mjs#perceive 的 talking）。
  * @param {OfferEngine} engine @param {object} state @param {string} who @param {number} at @returns {string[]}
  */
 export function talkingWith(engine, state, who, at) {
@@ -703,6 +707,9 @@ export function offerHere(engine, state, who, o) {
 /**
  * 菜单视图里的要约（只读）：本人此刻知道的、对本人摆着的要约（social/observer.mjs#offersKnown：眼前的与本人自己挂的；别人当面说的话听到了才在其中）；只给 id、是否自己挂的、地点、两腿的资源与数量、
  * 是不是还价、是冲哪张摆着的单来的（thread：那一串的头一张）、到期时刻与离到期的分钟数；本人自己说出的话另带 heardIn（对方还要几分钟才听完，听完了为 0）；挂单人不在摊前的另标 makerAway，不出挂单人与账户串。
+ * 阶段性简化（总纲 1.3.3；李白 12-13 收口五盲审裁定）：行里不出交易对方（挂单人、这句话是谁说的），同场两张价量相同的单分不出是谁的。原因：居民尚无个人姓名，
+ * 界面不能露 npc_* 这类内部代号，也不编名字。退场里程碑：居民姓名（个体称呼）体系落地后，在本视图与界面统一投影看得见的人的显示名，
+ * 并同步改准 tests/kernel/play1-trade-menu.test.mjs 里「不出挂单人、账户串」那一条。被离场、失能收掉的单为什么没了（撤因）同属这一项，归后续界面打磨。
  * @param {OfferEngine & import('../social/observer.mjs').ObserverEngine} engine @param {object} state @param {string | null} who
  */
 export function offersInView(engine, state, who) {
