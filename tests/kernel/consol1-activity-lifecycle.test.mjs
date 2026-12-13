@@ -1,6 +1,6 @@
 // 收口一：唯一耗时活动生命周期（准入、开始、打断、结算）。真实开局、真实入口，不 mock、不改世界数据。
 // 期望按规则手算：打断在引起它的那一笔写入里发生，已过分钟 = 此刻 − 开工分钟；做工到期按手上实有的料做最多的批数；
-// 亏空只在整拍（rules.health.tickMinutes）与本人吃喝睡的那一刻结算，所以赶路的人渴死在跨过整拍的那一分钟。
+// 亏空只在整拍（rules.health.tickMinutes）、本人吃喝睡与等待收住的那一刻结算，所以赶路的人渴死在跨过整拍的那一分钟；赶路途中越过致死线、到了还没结死的人，开喝那一刻先结算判死。
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -1134,21 +1134,25 @@ test('27. 等待被收住时回包说出原因：等的途中人没了，原因�
     assert.deepEqual([r.stoppedByWatch, r.advancedMinutes], [true, toTick], '停在死的那一分钟');
     assert.deepEqual(r.facts, { cause: String(ruleValue(engine.docData, 'death', 'terminalStatus')), planned: 600 }, '原因是终止状态，原本要等 600 分钟');
   }
-  // 一之二、两拍之间渴死（不在整拍上到致死线）：口渴再过 10.5 分钟到致死线，等 600 分钟。致死点不是停表点（只认非致死的档），
-  // 越过致死线按死亡的口径收住——人没了，原因是终止状态，不是「只是口渴」（否则回包说口渴、人却已经死了，口径分裂）。
-  {
-    const { g, who } = await open('c1-wait-die-mid-');
+  // 一之二、两拍之间渴死（不在整拍上到致死线）：致死点也是停表点（李白 12-13 R7），越线的那一分钟收住、当场结死，不拖到下一个整拍（health.json 的 tickMinutes）。
+  // 原因按落账后的世界答——人没了，是终止状态，不是「只是口渴」。两种前后：口渴再过 10.5 分钟到致死线、等 600 分钟；口渴再过 19.5 分钟到致死线、只等 60 分钟
+  // （白居易第 6 轮 P1 的复现：两拍之间第 100 分钟开等，第 20 分钟越线，不再活着等完 60 分钟）。已过分钟 = 越线的那一分钟（多留的半分钟向上取整）。
+  for (const [lethalIn, planned] of [[11, 600], [20, 60]]) {
+    const { g, who } = await open(`c1-wait-die-mid-${lethalIn}-`);
     const { engine } = g;
+    const tick = Number(ruleValue(engine.docData, 'health', 'tickMinutes'));
     const { act, number } = waitOf(g);
     midTick(g);
     calm(g, who);
-    thirstLethalIn(g, who, 11);
-    const r = g.act({ act, numbers: { [number]: 600 } });
+    thirstLethalIn(g, who, lethalIn);
+    assert.equal(now(g) % tick, 100, '前提：两拍之间第 100 分钟开等（越线那一分钟离下一个整拍还远，thirstLethalIn 已核）');
+    const r = g.act({ act, numbers: { [number]: planned } });
     ok(r);
     assert.notEqual(g.state.terminated?.[who], undefined, '前提：等的途中渴死了');
     assert.equal(r.stoppedByWatch, true, '人没了即收住');
-    assert.ok(r.advancedMinutes > 0 && r.advancedMinutes < 600, `没等满 600 分钟（走了 ${r.advancedMinutes}）`);
-    assert.deepEqual(r.facts, { cause: String(ruleValue(engine.docData, 'death', 'terminalStatus')), planned: 600 }, '原因是终止状态（人已经没了），不是口渴；原本要等 600 分钟');
+    assert.equal(r.advancedMinutes, lethalIn, `越过致死线的那一分钟收住、结死（走了 ${r.advancedMinutes}）`);
+    assert.equal(now(g) % tick, 100 + lethalIn, '死在两拍之间，不是下一个整拍');
+    assert.deepEqual(r.facts, { cause: String(ruleValue(engine.docData, 'death', 'terminalStatus')), planned }, `原因是终止状态（人已经没了），不是口渴；原本要等 ${planned} 分钟`);
   }
   // 二、等的途中听到别人对自己的还价。
   {
@@ -1323,4 +1327,91 @@ test('30. 睡到闹钟那一分钟渴死（玩家真实入口）：到期落账�
   assert.notEqual(g.state.terminated?.[who], undefined, '死已提交');
   assert.deepEqual(r.facts, { cause: THIRST, elapsed: 11, planned: 11 });
   assert.deepEqual(conservationCheck(engine, g.state), []);
+});
+
+/**
+ * 两拍之间赶路时越过致死线（主动干的事途中越线不打断，要到下一个整拍才判死）：先在取用点把随身的容器打上 900 件水，走回开局的落脚处，
+ * 钟拨到两拍之间第 100 分钟，口渴定到再过半分钟到致死线，再走回取用点——到了人还活着，口渴推演已过致死线。玩家真实入口（菜单上的走路）。
+ */
+async function pastLineAtSource(tag) {
+  const { g, who } = await open(tag);
+  const { engine } = g;
+  const tick = Number(ruleValue(engine.docData, 'health', 'tickMinutes'));
+  const lethal = JSON.parse(readFileSync(new URL('../../world/ontology/dimensions/status.json', import.meta.url), 'utf8')).rows[THIRST].severity.lethal;
+  const home = placeOf(engine, g.state, who);
+  const { point, d, take } = atDrawPoint(g, who);
+  assert.ok(home !== null && home !== point, '前提：开局的落脚处不是取用点');
+  const pair = takePairOfMaterial(engine, d.stock);
+  const drink = pair.product;
+  for (const a of lots(g, who, drink)) ok(tx(g, (t) => post(engine, g.state, { legs: [{ account: a.account, delta: -a.balance }, { sink: 'sink_loss', resource: drink, qty: a.balance }], reason: 'verb_take' }, t)));
+  ok(g.submitProposal({ effects: [{ ...take.effect, maxQty: 900 }] }));
+  assert.equal(sumOf(g, who, drink), 900, '前提：随身打上 900 件水');
+  ok(g.submitProposal({ effects: [{ op: 'walk', actor: who, place: String(home) }] }));
+  midTick(g);
+  calm(g, who);
+  thirstLethalIn(g, who, 1);
+  const minutes = walkMinutes(engine, g.state, who, point);
+  assert.ok(minutes >= 1 && (now(g) % tick) + minutes < tick, `前提：走回取用点要 ${minutes} 分钟，到时还在两拍之间`);
+  const walked = g.submitProposal({ effects: [{ op: 'walk', actor: who, place: point }] });
+  ok(walked);
+  assert.equal(walked.advancedMinutes, minutes, '这一程走满了，没有因越线被打断');
+  assert.equal(inPlace(engine, g.state, cellOf(g, who), point), true, '前提：走到了取用点');
+  assert.equal(g.state.terminated?.[who], undefined, '前提：越过致死线的人还没结死（要到下一个整拍才判）');
+  assert.equal(now(g) % tick, 100 + minutes, '前提：还在两拍之间');
+  const thirst = needCourses(engine, g.state, who, now(g)).find((c) => c.row.status === THIRST);
+  assert.ok(thirst !== undefined && thirst.s >= BigInt(Math.round(lethal * 1e8)), '前提：口渴推演已过致死线');
+  const source = { unit: String(dim(engine, g.state, 'place', point, 'accessStock').value), stockResource: pair.stockResource, product: pair.product };
+  return { g, who, point, d, drink, source };
+}
+
+test('31. 两拍之间赶路越过了致死线、人还没结死：这时点喝水（随身的水、就着水源）开工那一刻先把亏空结算到此刻、当场判死——人没了，水一件不少，账目守恒，回包说出原因；死人喝一口不复活。这时点等待，头一步就收住、结死', async () => {
+  // 手算：水 1 件 1 克，喝的速率 0.3 千克每分钟（rules.body.intake），1 件向上取整是 1 分钟（同用例 18、19）。
+  /** 这种货累计记进吃喝消耗去处的件数（账本的来源去处累计，同 alive1-ingest）：人死后随身的货按终止协议分流给后继，所以看去处，不看他名下还剩几件。 */
+  const sunk = (g, resource) => Number(Object(Object(Object(g.state.ledgerTotals)[resource]).sink_consume).cumulative || 0);
+  const dead = (g, who, r, from, planned) => {
+    assert.notEqual(g.state.terminated?.[who], undefined, '开工那一刻结算到此刻、判死');
+    assert.deepEqual([r.ok, r.code, r.advancedMinutes], [false, 'E-ACT-CAPACITY', 0], JSON.stringify(r));
+    assert.deepEqual(r.facts, { cause: THIRST, elapsed: 0, planned }, '回包说出为什么没做成：那条到了致死线的亏空，一分钟也没喝');
+    const log = g.logBook.entries.slice(from);
+    assert.deepEqual(consumed(log), [], '没有喝下去');
+    assert.equal(log.filter((e) => e.verb === 'verb_entity_terminated' && Object(e.payload).id === who).length, 1, '死亡事件恰一条');
+    assert.equal(g.state.activities?.[who], undefined, '这件事没有开始');
+    assert.deepEqual(conservationCheck(g.engine, g.state), []);
+  };
+  // 一、喝随身的水（菜单上的吃喝）。
+  {
+    const { g, who, drink } = await pastLineAtSource('c1-past-line-sip-');
+    const sip = g.menu(null).affordances.find((a) => a.act === 'act_ingest');
+    assert.ok(sip !== undefined && sip.slots.goods.includes(drink), '前提：菜单上能点喝随身的水');
+    const from = g.logBook.entries.length;
+    const drunk = sunk(g, drink);
+    const r = g.act({ act: sip.act, slots: { goods: sip.slots.goods.indexOf(drink) }, numbers: { qty: 1 } });
+    dead(g, who, r, from, 1);
+    assert.equal(sunk(g, drink), drunk, '水一件也没记进吃喝消耗（没被白喝掉）');
+  }
+  // 二、就着水源喝（菜单上的就地吃喝）。
+  {
+    const { g, who, point, d, source } = await pastLineAtSource('c1-past-line-source-');
+    const sip = g.menu(null).affordances.find((a) => a.act === 'act_ingest_stock');
+    assert.ok(sip !== undefined && sip.slots.point.includes(point) && sip.slots.stock.includes(d.stock), '前提：菜单上能就着这处水源喝');
+    const there = stockTakeAvailable(g.engine, g.state, source);
+    const from = g.logBook.entries.length;
+    const drunk = sunk(g, source.product);
+    const r = g.act({ act: sip.act, slots: { point: sip.slots.point.indexOf(point), stock: sip.slots.stock.indexOf(d.stock) }, numbers: { qty: 1 } });
+    dead(g, who, r, from, 1);
+    assert.equal(stockTakeAvailable(g.engine, g.state, source), there, '水源一件不少');
+    assert.equal(sunk(g, source.product), drunk, '一件也没记进吃喝消耗');
+  }
+  // 三、点等待：开等那一刻已过致死线，致死点仍是停表点——推进走最短的一步（1 分钟）就收住，收住时结算判死，原因是终止状态；不等到下一个整拍。
+  {
+    const { g, who } = await pastLineAtSource('c1-past-line-wait-');
+    const wait = g.menu(null).affordances.find((a) => Object.keys(a.slots).length === 0 && Object.keys(a.numbers).length === 1);
+    assert.ok(wait !== undefined, '菜单里有等待');
+    const r = g.act({ act: wait.act, numbers: { [Object.keys(wait.numbers)[0]]: 60 } });
+    ok(r);
+    assert.notEqual(g.state.terminated?.[who], undefined, '等的头一步就结死');
+    assert.deepEqual([r.stoppedByWatch, r.advancedMinutes], [true, 1], '走最短的一步就收住');
+    assert.deepEqual(r.facts, { cause: String(ruleValue(g.engine.docData, 'death', 'terminalStatus')), planned: 60 });
+    assert.deepEqual(conservationCheck(g.engine, g.state), []);
+  }
 });

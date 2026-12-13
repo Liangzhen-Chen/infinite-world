@@ -67,14 +67,15 @@ export function resolveIntent(engine, state, intent) {
       const planned = prims.reduce((sum, p) => sum + Number(p.minutes), 0);
       // 身体变重了也收住（李白 12-13 R5）：开等那一刻记下各条需要离下一次变重的那一点（状态行下一档的下界，status/urge.mjs#stageMarks8，
       // 与睡眠的闹钟 status/sleep.mjs#sleepMinutes、居民下一次拿主意 act/mind.mjs#nextWake 同源，不写数），等的途中哪一条越过了它，就在那一分钟收住，
-      // 原因是那条需要的状态——越渴越重的人点一次长等待，会在每一档被叫停一次。只认非致死的档：致死点不在此列，越过致死线按死亡的口径收住
-      // （亏空结算到线、人没了的那一步，见下面的 gone），不造出「推演已过致死线、人却还活着」的夹缝。有了收住时的结算（stopWhen.settle）也不放进来：
-      // 致死点若是停表点，判据会在人还没结死时先按「越过一档」交回那条需要的状态，紧接着 settle 把亏空结算到线、人结死——回包说「只是口渴」、人却已没了，口径分裂。
+      // 原因是那条需要的状态——越渴越重的人点一次长等待，会在每一档被叫停一次。致死点也是停表点（李白 12-13 R7）：两拍之间越过致死线，
+      // 就在越线的那一分钟收住，收住时的结算（stopWhen.settle，判死）当场把人结死，落完再问一次判据（kernel/scheduler.mjs#advance），原因按落账后的世界答——
+      // 人没了，原因是终止状态，不是「只是口渴」；不拖到下一个整拍（health.json#tickMinutes，360 分钟）才判，不留「推演已过致死线、人却还活着」的窗口。
+      // 开等那一刻已经越过致死线的人（两拍之间赶路、做工途中越线不打断，要到整拍才判）：致死点仍记作停表点，等的头一步就收住、结死，不等到下一个整拍。
       // 只管等待：做工、赶路这类主动干的事照旧只在做不了主时打断。
-      /** @type {Map<string, bigint>} 需要条目 → 开等时离它最近的、更重的那一点 */
+      /** @type {Map<string, bigint>} 需要条目 → 开等时离它最近的、更重的那一点（已过致死线的即致死点） */
       const marks = new Map();
       for (const c of needCourses(engine, state, body, clockMinute(engine, state))) {
-        const next = stageMarks8(engine, state, c.row).find((m) => m > c.s && (c.row.lethal8 === null || m < c.row.lethal8));
+        const next = stageMarks8(engine, state, c.row).find((m) => m > c.s || m === c.row.lethal8);
         if (next !== undefined) marks.set(c.row.id, next);
       }
       /** 此刻已越过开等时记下的那一点的需要；人没了不问。 */
@@ -91,12 +92,13 @@ export function resolveIntent(engine, state, intent) {
         if (worse !== undefined) return { cause: worse.row.status, planned };
         return hears(st, at) ? { cause: actOfOp(engine, COUNTER_OP), planned } : false;
       };
-      // 哪一分钟会越过那一点按闭式算得出（need.mjs#minutesToReach，取醒着、睡着两个速度里快的那个，宁早不晚）：交给推进，那一步不跨过它。
+      // 哪一分钟会越过那一点按闭式算得出（need.mjs#minutesToReach，取醒着、睡着两个速度里快的那个，宁早不晚）：交给推进，那一步不跨过它；
+      // 已经越过的（开等时已过致死线）即此刻，推进只走最短的一步就收住。
       stopWhen.due = (st, at) => {
         if (terminated(engine, st, body).ok) return null;
         const times = needCourses(engine, st, body, at).flatMap((c) => {
           const mark = marks.get(c.row.id);
-          const minutes = mark === undefined || c.s >= mark ? null : minutesToReach(engine, c.s, mark, c.awake > c.asleep ? c.awake : c.asleep);
+          const minutes = mark === undefined ? null : c.s >= mark ? 0 : minutesToReach(engine, c.s, mark, c.awake > c.asleep ? c.awake : c.asleep);
           return minutes === null ? [] : [at + minutes];
         });
         return times.length === 0 ? null : Math.min(...times);

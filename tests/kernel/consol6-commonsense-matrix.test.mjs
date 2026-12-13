@@ -94,6 +94,19 @@ function farthest(g, id) {
   return (org === undefined ? [] : placesOf(engine, state, org)).map((place) => ({ place, planned: minutesTo(place) })).sort((a, b) => b.planned - a.planned || (a.place < b.place ? -1 : 1))[0];
 }
 
+/**
+ * id 所在聚落里、他走得到且要走 least 分钟以上的最近一处：{place, planned}；没有为 undefined。走路的情景用它（李白 12-13 R7）：
+ * 差一分钟打断时已经走了 1 分钟以上（打断一栏核人离开了起点那一格），又不必穿过全县——世界被破坏后（如走路到期不落位、居民走不到头反复拿主意）
+ * 几分钟就撞上到期一栏的断言，不在长路上把时间耗完。
+ */
+function nearestAtLeast(g, id, least) {
+  const { engine, state } = g;
+  const org = governorOf(engine, state, String(placeOf(engine, state, id)))?.org;
+  const minutesTo = (p) => { try { return walkMinutes(engine, state, id, p); } catch { return 0; } };
+  return (org === undefined ? [] : placesOf(engine, state, org)).map((place) => ({ place, planned: minutesTo(place) })).filter((x) => x.planned >= least)
+    .sort((a, b) => a.planned - b.planned || (a.place < b.place ? -1 : 1))[0];
+}
+
 /** 某个目录下的全部 .mjs（含子目录）。 @param {string} dir @returns {string[]} */
 const sources = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? sources(join(dir, e.name)) : e.name.endsWith('.mjs') ? [join(dir, e.name)] : []));
 
@@ -190,8 +203,8 @@ const indebted = (scene) => (/** @type {{g: any, who: string}} */ h, /** @type {
  */
 const SCENES = {
   walk: ({ g, who }, attempt) => {
-    const far = farthest(g, who);
-    return far === undefined ? null : firstOk(attempt, [{ effects: [{ op: 'walk', actor: who, place: far.place }] }]);
+    const near = nearestAtLeast(g, who, 2);
+    return near === undefined ? null : firstOk(attempt, [{ effects: [{ op: 'walk', actor: who, place: near.place }] }]);
   },
   sleep: indebted(({ g, who }, attempt) => {
     const got = firstOk(attempt, [{ effects: [{ op: 'sleep', actor: who }] }]);

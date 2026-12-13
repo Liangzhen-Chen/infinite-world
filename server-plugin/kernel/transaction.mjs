@@ -553,8 +553,23 @@ export function startActivity(engine, state, proposal, actor, seq = NO_SEQ) {
   });
   if (!r.ok) return refused(r.code, r.facts);
   const ended = r.ended || [];
-  if (minutes > 0 && readPath(state, P.activities_due(actor)) === undefined) return { ...refused('E-ACT-CAPACITY'), events: r.events || [], ended };
-  return { ok: true, minutes, events: r.events || [], ended, ...factsField(facts) };
+  const events = r.events || [];
+  // 开始时的写入里人没了（如开工前把亏空结算到此刻，已过致死线）：没做成，事实与到期落账里人没了同形 {cause, elapsed, planned}（一分钟也没做）。
+  if (minutes > 0 && readPath(state, P.activities_due(actor)) === undefined) {
+    const gone = readPath(state, P.terminated(actor)) !== undefined;
+    return { ...refused('E-ACT-CAPACITY', gone ? { cause: deathCause(state, P, actor, events), elapsed: 0, planned: minutes } : undefined), events, ended };
+  }
+  return { ok: true, minutes, events, ended, ...factsField(facts) };
+}
+
+/**
+ * 一笔写入里行动者没了时，回包说的原因：这一笔里终止他的那条事件说的来由（载荷的 source：让他没了的那条状态；没有即终止标记里的 cause）。开工与到期落账同用。
+ * @param {unknown} state @param {any} P @param {string} actor @param {ReadonlyArray<Readonly<{payload: object}>>} events @returns {string}
+ */
+function deathCause(state, P, actor, events) {
+  const cause = Object(readPath(state, P.terminated(actor))).cause;
+  const died = events.map((e) => Object(e.payload)).find((p) => p.id === actor && p.cause === cause);
+  return String(typeof Object(died).source === 'string' ? Object(died).source : cause);
 }
 
 /**
@@ -582,10 +597,7 @@ export function settleActivity(engine, state, actor) {
       const done = { events: r.events || [], ended: r.ended || [] };
       if (mark === undefined) return { ok: true, ...done, ...factsField(told) };
       // 到期落账的这一笔里人没了（如先把亏空结算到此刻，恰到致死线）：没做成，事实与中途被打断同形 {cause, elapsed, planned}。
-      // 原因取这一笔里终止他的那条事件说的来由（载荷的 source：让他没了的那条状态；没有即终止标记里的 cause）。
-      const cause = Object(mark).cause;
-      const died = done.events.map((e) => Object(e.payload)).find((p) => p.id === actor && p.cause === cause);
-      return { ok: false, code: 'E-ACT-CAPACITY', ...done, facts: Object.freeze({ cause: String(typeof Object(died).source === 'string' ? Object(died).source : cause), elapsed: stage.elapsed, planned }) };
+      return { ok: false, code: 'E-ACT-CAPACITY', ...done, facts: Object.freeze({ cause: deathCause(state, P, actor, done.events), elapsed: stage.elapsed, planned }) };
     }
     code = r.code;
     facts = r.facts;

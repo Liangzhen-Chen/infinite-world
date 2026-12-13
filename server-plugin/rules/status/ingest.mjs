@@ -27,7 +27,7 @@ import { accountsOf, drawAcross, isLoose, isSpendable, lotSpot, parseAccount, ph
 import { inReach, withinReach, mayTakeFrom } from '../place/reach.mjs';
 import { sourceHere } from '../place/resource-field.mjs';
 import { onConsumed } from './intake.mjs';
-import { judgeNeeds, settleNeeds } from './need.mjs';
+import { judgeNeeds, needCourses, settleNeeds } from './need.mjs';
 import { stomachRoom8, fillStomach } from './stomach.mjs';
 
 /** 本文件读的 engine 字段。 @typedef {import('../place/stow.mjs').StowEngine & import('./need.mjs').NeedEngine & import('../body/edible.mjs').IntakeEngine} IngestEngine */
@@ -304,11 +304,26 @@ export function ingestStockInterrupted(engine, state, effect, ctx) {
   return (tx) => (eatAtSource(engine, state, plan, asked, tx) ? { qty: plan.qty, asked } : undefined);
 }
 
+/**
+ * 开工那一刻已越过致死线的人（李白 12-13 R7）：两拍之间赶路、做工、取用途中越线不打断，要到下一个整拍（health.json#tickMinutes）才判死；
+ * 这时点吃喝，开工先把亏空结算到此刻并判死（need.mjs#settleNeeds，与入睡前同一处结算），人没了这件事就不开始（kernel/transaction.mjs#startActivity：
+ * 开始时的写入里行动者没了即不再开始、不试写到期落账），吃喝的东西一件不动——死人喝一口不复活。玩家与居民同一个写者、同一条路。
+ * 没过线的不另写（交回空对象，不带 begin），喝完那一刻恰把亏空压回线下照旧活（swallow：结算不判死、吃下去之后再判）。
+ * @param {IngestEngine} engine @param {object} state @param {string} subject @returns {{begin?: (tx: unknown) => void}}
+ */
+function judgedAtStart(engine, state, subject) {
+  const at = clockMinute(engine, state);
+  if (!needCourses(engine, state, subject, at).some((c) => c.row.lethal8 !== null && c.s >= c.row.lethal8)) return {};
+  return { begin: (/** @type {unknown} */ tx) => settleNeeds(engine, state, subject, tx, at, true) };
+}
+
 /** ingest 的写者（见文件头）。 @param {IngestEngine} engine @param {object} state @param {Record<string, unknown>} effect @param {{phase: string}} ctx */
 export function ingestWriter(engine, state, effect, ctx) {
   const settling = ctx.phase === PHASE.settle;
+  const now = planIngest(engine, state, effect, settling);
   return {
-    advanceMinutes: planIngest(engine, state, effect, settling).minutes,
+    advanceMinutes: now.minutes,
+    ...(settling ? {} : judgedAtStart(engine, state, now.subject)),
     write: (/** @type {unknown} */ tx) => {
       const plan = planIngest(engine, state, effect, settling);
       eat(engine, state, plan, plan.asked, tx);
@@ -320,8 +335,10 @@ export function ingestWriter(engine, state, effect, ctx) {
 /** ingest.stock 的写者（见文件头）：取出与消耗同一笔，不经账户。 @param {IngestEngine} engine @param {object} state @param {Record<string, unknown>} effect @param {{phase: string}} ctx */
 export function ingestStockWriter(engine, state, effect, ctx) {
   const settling = ctx.phase === PHASE.settle;
+  const now = planIngestStock(engine, state, effect, settling);
   return {
-    advanceMinutes: planIngestStock(engine, state, effect, settling).minutes,
+    advanceMinutes: now.minutes,
+    ...(settling ? {} : judgedAtStart(engine, state, now.subject)),
     write: (/** @type {unknown} */ tx) => {
       const plan = planIngestStock(engine, state, effect, settling);
       eatAtSource(engine, state, plan, plan.asked, tx);
