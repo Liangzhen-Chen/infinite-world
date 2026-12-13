@@ -161,7 +161,7 @@ function inTieOrder(engine, state, actors, at) {
  * stopWhen 是调用方给的停止判据（只读状态）：每步在节拍提交后问一次、落账与决策后再问一次（同一步里的增减不互相盖掉），任一次说要停（真，或交回一份停表的事实）即走完本步后停，advancedMinutes 是实际走的分钟数，并带 stoppedByWatch: true（走满自然收尾的不带）；判据交回了事实的另带 stopFacts（先成立的那一次的）。
  * 该步钩子经 txEmit 发出的事件随该步提交按序记进日志簿，与 transaction.mjs#processProposal 同一落簿写法（transaction.mjs#logOutcome，卷二 :557；FIX-0B），
  * 编号取当前请求的编号（日志最后一条的 seq）；复演时同一管线重发同样的条目。某步被拒则该步整步作废（事件随之丢弃），时钟停在上一步，返回 {ok:false, code, advancedMinutes}。
- * @param {any} engine @param {any} state @param {import('./save.mjs').LogBook} book 日志簿（只追加本推进各步的事件，不记输入） @param {number} minutes @param {string} [watch] @param {(state: object, at: number) => (boolean | Readonly<Record<string, unknown>>)} [stopWhen]
+ * @param {any} engine @param {any} state @param {import('./save.mjs').LogBook} book 日志簿（只追加本推进各步的事件，不记输入） @param {number} minutes @param {string} [watch] @param {import('./transaction.mjs').StopWhen} [stopWhen]
  * @returns {{ok: boolean, advancedMinutes: number, code?: any, stoppedByWatch?: boolean, stopFacts?: Readonly<Record<string, unknown>>, settled?: {ok: boolean, code?: string, facts?: Readonly<Record<string, unknown>>}}}
  */
 export function advance(engine, state, book, minutes, watch, stopWhen) {
@@ -177,7 +177,9 @@ export function advance(engine, state, book, minutes, watch, stopWhen) {
     const now = readPath(state, P.clock_minute());
     const next = tracked ? firstDue(engine, state, P.activities_due) : null;
     const wake = engine.agenda === undefined ? null : engine.agenda.nextAt(state);
-    const span = Math.min(minutes - done, next === null ? Infinity : Math.max(0, next - now), wake === null ? Infinity : Math.max(1, wake - now));
+    // 停止判据自己说的下一次可能成立的时刻（StopWhen.due）：这一步不跨过它。
+    const hint = stopWhen === undefined || typeof stopWhen.due !== 'function' ? null : stopWhen.due(state, now);
+    const span = Math.min(minutes - done, next === null ? Infinity : Math.max(0, next - now), wake === null ? Infinity : Math.max(1, wake - now), hint === null ? Infinity : Math.max(1, hint - now));
     const step = beats.reduce((m, h) => Math.min(m, toNextBeat(h, now)), Math.min(stepMax, span));
     const at = now + step;
     // 到期或已逾期的活动（next <= now）这一步不走时间：时钟不动、节拍钩子不重复触发，只落账（时钟不许倒流）。

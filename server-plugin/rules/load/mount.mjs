@@ -309,7 +309,7 @@ export function mountKernel(raw, caps, resume) {
     ...slotFields(rules, docData, caps),
     stateKeys, P, primitives, primitiveWriters, bake, vocab: vocabDoc, vocabIndex: vocabIndexOf(vocabDoc), actions, weather, needs, intake, life, metabolism,
     advanceHooks: ADVANCE_HOOKS, cadenceHooks, terminationCleanups: TERMINATION_CLEANUPS, terminationTriggers: TERMINATION_TRIGGERS, instantiators: INSTANTIATORS, placedHandlers: PLACED_HANDLERS, materializers: MATERIALIZERS, successionOrders: SUCCESSION_ORDERS, interruptWriters: assembleInterruptWriters(owners, collect('interruptWriters')), awayHandlers: collect('awayHandlers'), handedHandlers: collect('handedHandlers'), lifecycle: LIFECYCLE, openStates: new WeakSet(), eventSinks: new WeakMap(),
-    advance: (/** @type {object} */ st, /** @type {import('../../kernel/save.mjs').LogBook} */ book, /** @type {number} */ m, /** @type {string | undefined} */ watch, /** @type {((s: object, at: number) => (boolean | Readonly<Record<string, unknown>>)) | undefined} */ stopWhen) => advance(engine, st, book, m, watch, stopWhen),
+    advance: (/** @type {object} */ st, /** @type {import('../../kernel/save.mjs').LogBook} */ book, /** @type {number} */ m, /** @type {string | undefined} */ watch, /** @type {import('../../kernel/transaction.mjs').StopWhen | undefined} */ stopWhen) => advance(engine, st, book, m, watch, stopWhen),
     // 行动者此刻能不能自主行动（清醒谓词）：内核在行动者状况的写入前后各问一次，答案变了即打断他手上的活动（kernel/transaction.mjs#acrossChange），由本层注入。
     ableNow: (/** @type {object} */ st, /** @type {string} */ id) => awake(engine, st, id),
     // 同刻到期的活动谁先落账：五段抽取键的散列（总纲 2.6 第 2 条），由本层注入（内核不 import 规则层）。

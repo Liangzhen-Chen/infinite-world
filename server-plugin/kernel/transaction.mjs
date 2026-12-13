@@ -226,11 +226,27 @@ function rejectDedicated(engine, entity, field) {
 
 /**
  * 推进的停止判据：只读状态与当前分钟，答是否该提前交还控制权。否 = 不停；真 = 停；交回一份事实（对象）= 停，并把这份事实（为什么停）随结果带给调用方。
- * 内核不看事实的内容。 @typedef {(state: object, at: number) => (boolean | Readonly<Record<string, unknown>>)} StopWhen
+ * 内核不看事实的内容。判据可另带 due(state, at)：它下一次可能成立的时刻（没有为 null）——推进每一步不跨过这一刻（kernel/scheduler.mjs#advance），
+ * 所以按闭式能算出何时成立的判据（如身体的亏空何时到下一档）恰在那一分钟被问到，不因步长错过。
+ * @typedef {((state: object, at: number) => (boolean | Readonly<Record<string, unknown>>)) & {due?: (state: object, at: number) => (number | null)}} StopWhen
  */
 
-/** 几条停止判据合成一条：都问完再判（判据可能记着上次看到的量），头一条说要停的即它的答案（真或事实），都不停为否。 @param {ReadonlyArray<StopWhen>} stops @returns {StopWhen} */
-const firstStop = (stops) => (st, at) => stops.map((s) => s(st, at)).find((hit) => Boolean(hit)) ?? false;
+/**
+ * 几条停止判据合成一条：都问完再判（判据可能记着上次看到的量），头一条说要停的即它的答案（真或事实），都不停为否；各条的 due 取最早的。
+ * @param {ReadonlyArray<StopWhen>} stops @returns {StopWhen}
+ */
+function firstStop(stops) {
+  /** @type {StopWhen} */
+  const stop = (st, at) => stops.map((s) => s(st, at)).find((hit) => Boolean(hit)) ?? false;
+  const dues = stops.flatMap((s) => (typeof s.due === 'function' ? [s.due] : []));
+  if (dues.length > 0) {
+    stop.due = (st, at) => {
+      const times = dues.flatMap((due) => { const t = due(st, at); return t === null ? [] : [t]; });
+      return times.length === 0 ? null : Math.min(...times);
+    };
+  }
+  return stop;
+}
 
 /**
  * 写者被调用时所处的活动阶段（唯一耗时活动生命周期，见文件末「活动」一节）：admit 是开工准入（零耗时的提案当场落账也是它），settle 是到期结算。
@@ -539,7 +555,8 @@ export function startActivity(engine, state, proposal, actor, seq = NO_SEQ) {
 
 /**
  * 活动到期：以结算阶段问写者（按此刻实有的结算）并落账，与删去活动记录同一事务；过不了即只删记录（时间已经花掉，什么也没做成）。
- * 落账时行动者没了（如先结算亏空到此刻，恰到致死线）：死是真发生的，照样提交，这件事没做成，报 E-ACT-CAPACITY（同 startActivity）。
+ * 落账时行动者没了（如先结算亏空到此刻，恰到致死线）：死是真发生的，照样提交，这件事没做成，报 E-ACT-CAPACITY（同 startActivity），
+ * facts 带 {cause 原因, elapsed 已过分钟, planned 原定分钟}，与中途被打断（interruptActivity）同形。
  * facts 是结算写者交回的事实（做成时）或拒收事实（没做成时）；ended 是这笔落账里被打断的别人的活动。
  * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {string} actor
  * @returns {{ok: boolean, code?: string, events: ReadonlyArray<Readonly<{verb: string, payload: object, targets: readonly string[]}>>, ended: ReadonlyArray<Ended>, facts?: Readonly<Record<string, unknown>>}}
@@ -549,14 +566,22 @@ export function settleActivity(engine, state, actor) {
   let code;
   let facts;
   try {
-    const { writes } = resolve(engine, state, { effects: readPath(state, P.activities_effects(actor)) }, NO_SEQ, stageOf(engine, state, actor, PHASE.settle));
+    // 活动记录在落账那一笔里就删了：开工、已过、原定分钟先读出来（人在这一笔里没了时回包要用）。
+    const stage = stageOf(engine, state, actor, PHASE.settle);
+    const planned = Number(readPath(state, P.activities_due(actor))) - stage.start;
+    const { writes } = resolve(engine, state, { effects: readPath(state, P.activities_effects(actor)) }, NO_SEQ, stage);
     /** @type {Record<string, unknown>} */
     let told = {};
     const r = runTransaction(engine, state, (tx) => { clearActivity(engine, state, actor, tx); told = runWrites(writes, tx); });
     if (r.ok) {
-      const gone = readPath(state, P.terminated(actor)) !== undefined;
+      const mark = readPath(state, P.terminated(actor));
       const done = { events: r.events || [], ended: r.ended || [] };
-      return gone ? { ok: false, code: 'E-ACT-CAPACITY', ...done } : { ok: true, ...done, ...factsField(told) };
+      if (mark === undefined) return { ok: true, ...done, ...factsField(told) };
+      // 到期落账的这一笔里人没了（如先把亏空结算到此刻，恰到致死线）：没做成，事实与中途被打断同形 {cause, elapsed, planned}。
+      // 原因取这一笔里终止他的那条事件说的来由（载荷的 source：让他没了的那条状态；没有即终止标记里的 cause）。
+      const cause = Object(mark).cause;
+      const died = done.events.map((e) => Object(e.payload)).find((p) => p.id === actor && p.cause === cause);
+      return { ok: false, code: 'E-ACT-CAPACITY', ...done, facts: Object.freeze({ cause: String(typeof Object(died).source === 'string' ? Object(died).source : cause), elapsed: stage.elapsed, planned }) };
     }
     code = r.code;
     facts = r.facts;

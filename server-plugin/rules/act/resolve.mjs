@@ -12,6 +12,9 @@ import { shapeOf, whenHolds, defaultActor, slotsOfTargets } from './catalog.mjs'
 import { effects } from './effects.mjs';
 import { COUNTER_OP, newWordsFor } from '../economy/offers.mjs';
 import { ruleValue } from '../load/registry.mjs';
+import { clockMinute } from '../../kernel/scheduler.mjs';
+import { minutesToReach, needCourses } from '../status/need.mjs';
+import { stageMarks8 } from '../status/urge.mjs';
 
 /** 只让时间过去的原语（kernel/transaction.mjs HANDLERS.time）。 */
 const TIME = 'time';
@@ -29,7 +32,7 @@ const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 /**
  * @param intent 意图：act、actor（可缺省或空即无行动者，开局建档）、slots、numbers
- * @returns {{ok: true, proposal: {actor?: string, effects: Array<Record<string, unknown>>}, stopWhen?: (state: object, at: number) => (false | Readonly<Record<string, unknown>>)} | {ok: false, code: string, facts?: Readonly<Record<string, unknown>>}}
+ * @returns {{ok: true, proposal: {actor?: string, effects: Array<Record<string, unknown>>}, stopWhen?: import('../../kernel/transaction.mjs').StopWhen} | {ok: false, code: string, facts?: Readonly<Record<string, unknown>>}}
  */
 export function resolveIntent(engine, state, intent) {
   try {
@@ -56,18 +59,44 @@ export function resolveIntent(engine, state, intent) {
     // 判据随提案一起交回，由 kernel/transaction.mjs#processInput 交给推进；只有意图（菜单动作）走得到这里，裸的推进请求与直接提交的提案不受影响。
     // 手上正有一件事没做完的人不在此列：照旧带着行动者交回，由 startActivity 按「正忙」拒。
     // 等着的人做不了主了也收住：开等那一刻「能不能自主行动」的答案（engine.ableNow，与打断活动同一个谓词，kernel/transaction.mjs#acrossChange）之后一旦变了，
-    // 就在那一步交还控制权，不把剩下的时间空转完——人没了（李白 12-11 批复）、失去清醒都在内；昏着等的人醒过来也收住。
+    // 就在那一步交还控制权，不把剩下的时间空转完——人没了（李白 12-11 批复）、失去清醒都在内；昏着等的人醒过来、途中没了也收住。
     const idle = body !== null && activityOf(engine, state, body) === null;
     if (body !== null && idle && prims.length > 0 && prims.every((p) => p.op === TIME)) {
       const hears = newWordsFor(engine, state, body);
       const able = engine.ableNow(state, body);
       const planned = prims.reduce((sum, p) => sum + Number(p.minutes), 0);
+      // 身体变重了也收住（李白 12-13 R5）：开等那一刻记下各条需要离下一次变重的那一点（状态行下一档的下界或致死点，status/urge.mjs#stageMarks8，
+      // 与睡眠的闹钟 status/sleep.mjs#sleepMinutes、居民下一次拿主意 act/mind.mjs#nextWake 同源，不写数），等的途中哪一条越过了它，就在那一分钟收住，
+      // 原因是那条需要的状态——快渴死的人点一次长等待，会在每一档被叫停一次，不会一路等到死。只管等待：做工、赶路这类主动干的事照旧只在做不了主时打断。
+      /** @type {Map<string, bigint>} 需要条目 → 开等时离它最近的、更重的那一点 */
+      const marks = new Map();
+      for (const c of needCourses(engine, state, body, clockMinute(engine, state))) {
+        const next = stageMarks8(engine, state, c.row).find((m) => m > c.s);
+        if (next !== undefined) marks.set(c.row.id, next);
+      }
+      /** 此刻已越过开等时记下的那一点的需要；人没了不问。 */
+      const heavier = (/** @type {object} */ st, /** @type {number} */ at) => needCourses(engine, st, body, at).find((c) => { const mark = marks.get(c.row.id); return mark !== undefined && c.s >= mark; });
       // 停表的原因用现成的代号：能不能自主行动变了，原因是让他不能自主行动的那一条（与打断活动同一口径：人没了是终止状态，失去清醒、醒过来是那条状态或能力）；
+      // 昏着开等的人途中没了同样收住（能不能自主行动前后都是否，另看人还在不在）；身体变重，原因是那条需要的状态；
       // 听到新还价，原因是动作目录里做出还价这个原语的那个动作（玩家认得的名字）。
-      const stopWhen = (/** @type {object} */ st, /** @type {number} */ at) => {
+      /** @type {import('../../kernel/transaction.mjs').StopWhen} */
+      const stopWhen = (st, at) => {
         const now = engine.ableNow(st, body);
-        if (now.ok !== able.ok) return { cause: terminated(engine, st, body).ok ? String(ruleValue(engine.docData, 'death', 'terminalStatus')) : String(now.ok ? able.reason : now.reason), planned };
+        const gone = terminated(engine, st, body).ok;
+        if (gone || now.ok !== able.ok) return { cause: gone ? String(ruleValue(engine.docData, 'death', 'terminalStatus')) : String(now.ok ? able.reason : now.reason), planned };
+        const worse = heavier(st, at);
+        if (worse !== undefined) return { cause: worse.row.status, planned };
         return hears(st, at) ? { cause: actOfOp(engine, COUNTER_OP), planned } : false;
+      };
+      // 哪一分钟会越过那一点按闭式算得出（need.mjs#minutesToReach，取醒着、睡着两个速度里快的那个，宁早不晚）：交给推进，那一步不跨过它。
+      stopWhen.due = (st, at) => {
+        if (terminated(engine, st, body).ok) return null;
+        const times = needCourses(engine, st, body, at).flatMap((c) => {
+          const mark = marks.get(c.row.id);
+          const minutes = mark === undefined || c.s >= mark ? null : minutesToReach(engine, c.s, mark, c.awake > c.asleep ? c.awake : c.asleep);
+          return minutes === null ? [] : [at + minutes];
+        });
+        return times.length === 0 ? null : Math.min(...times);
       };
       return { ok: true, proposal: { effects: prims }, stopWhen };
     }
