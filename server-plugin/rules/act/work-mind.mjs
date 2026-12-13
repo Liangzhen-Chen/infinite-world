@@ -17,7 +17,7 @@
 // 不认任何配方、物品、工具、场所代号：全按配方表与设施类型表读。
 import { KernelError } from '../../kernel/errors.mjs';
 import { fixedScale } from '../../kernel/det-math.mjs';
-import { readPath } from '../../kernel/storage.mjs';
+import { activityOf } from '../../kernel/transaction.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { craftCost, fixedToolsAt, hasTool, inputGroups, outputRows, reachable } from '../item/craft.mjs';
 import { accountsOf, isHeapProduct, isPiece, isSpendable, lotSpot, parseAccount, physicalItemOf, vocabEntry, countNumber, minQty, qtyOf, readQty } from '../economy/ledger.mjs';
@@ -47,6 +47,12 @@ export function pickDirection(engine) {
   return String(Object.keys(entries).sort().find((k) => Object(vocabEntry(engine, 'stow_direction', k)).handler === 'pick'));
 }
 
+/** 放下的方向条目代号（stow_direction 里 handler 为 put 的那条）。 @param {WorkEngine} engine @returns {string} */
+export function putDirection(engine) {
+  const entries = Object(Object(Object(Object(engine.vocab).families).stow_direction).entries);
+  return String(Object.keys(entries).sort().find((k) => Object(vocabEntry(engine, 'stow_direction', k)).handler === 'put'));
+}
+
 /**
  * 同在一处的家里人这会儿正伸手去拿的货（当面看得见）：账户 → 他们合起来要拿几件。挑拿起目标时按剩下的算（一堆粮各舀各的，单件的锅罐让给先伸手的）；拿不拿得到仍由 stow 核。只在有放着的候选时调。
  * 阶段性简化（总纲 1.3.3）：只看同户成员，因为放着的货目前只有同户能互拿（reach.mjs#mayTakeFrom）；退场条件：开放非同户的公共拾取时改查「同处人物索引」，不退回扫全部活动表。
@@ -59,8 +65,7 @@ export function pickingInPlace(engine, state, id) {
   /** @type {Map<string, bigint>} */
   const out = new Map();
   for (const m of householdOf(engine, state, id).members.filter((x) => here.includes(x))) {
-    const effects = readPath(state, engine.P.activities_effects(m));
-    for (const e of Array.isArray(effects) ? effects : []) {
+    for (const e of activityOf(engine, state, m)?.effects ?? []) {
       if (Object(e).op !== 'stow' || Object(e).direction !== direction) continue;
       const account = String(Object(e).account);
       out.set(account, (out.get(account) ?? 0n) + (qtyOf(Object(e).qty) ?? 0n));

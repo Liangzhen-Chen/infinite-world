@@ -187,13 +187,17 @@ export async function mount(caps) {
   /** 数，或账本数量的十进制整数串（线上账本数量一律是串）。 @param {unknown} v */
   const isCount = (v) => typeof v === 'number' || (typeof v === 'string' && /^-?\d+$/.test(v));
 
+  /** 两个数（isCount）前一个是不是比后一个少：整数按精确的大整数比（账本数量串可以很长），带小数的按数比。 @param {number | string} a @param {number | string} b */
+  const fewer = (a, b) => (Number.isInteger(Number(a)) && Number.isInteger(Number(b)) ? BigInt(a) < BigInt(b) : Number(a) < Number(b));
+
   /**
-   * 拒收事实（facts）的显示节点：代号值显示其名（如为什么不行），数值配 layout.facts 里该键的显示名；没有显示名的键不露给玩家。
-   * 记录栏里被拒的回复、要约栏的不可成交原因、「此刻做不了」清单同用这一处。 @param {unknown} facts @returns {any[]}
+   * 事实（facts；被拒时是拒收事实，做成时是结算事实）的显示节点：代号值显示其名（如为什么不行），数值配 layout.facts 里该键的显示名；没有显示名的键不露给玩家。
+   * 记录栏里的回复、要约栏的不可成交原因、「此刻做不了」清单同用这一处；quiet 是这回不说的键（见 outcome）。 @param {unknown} facts @param {ReadonlySet<string>} [quiet] @returns {any[]}
    */
-  const factNodes = (facts) => {
+  const factNodes = (facts, quiet = new Set()) => {
     const out = [];
     for (const [k, v] of Object.entries(facts ?? {})) {
+      if (quiet.has(k)) continue;
       if (typeof v === 'string' && nameable(v)) out.push(named('span', v));
       else if (isCount(v) && Object.hasOwn(layout.facts, k)) {
         const f = el('span');
@@ -217,12 +221,22 @@ export async function mount(caps) {
     const out = [named('span', String(r.op))];
     if (typeof r.result === 'string') out.push(named('span', enumCode('result', r.result)));
     if (typeof r.code === 'string' && nameable(r.code)) out.push(named('span', r.code, HINT));
-    out.push(...factNodes(r.facts));
+    // 做成了先说用时，再说结算的事实（实际比原本要的少时：实际几件、原本要几件）。
     if (r.result === RESULT_OK && r.advancedMinutes > 0) {
       const took = num('span', r.advancedMinutes);
       took.append(' ', named('span', layout.timeUnit));
       out.push(took);
     }
+    // 拿来对比的事实（layout.shortfall：原本要的那个键 → 与它比的键，李白 12-13 裁定）：只有实际比原本要的少才说；一样多就是照常做完，这两个数都不显示。
+    const facts = r.facts ?? {};
+    const quiet = new Set();
+    for (const [base, measured] of Object.entries(layout.shortfall)) {
+      const got = measured.find((/** @type {string} */ k) => isCount(facts[k]));
+      if (got !== undefined && isCount(facts[base]) && !fewer(facts[got], facts[base])) [base, got].forEach((k) => quiet.add(k));
+    }
+    // 只在大于 0 时才说的事实（layout.positiveOnly，如做坏的批数）：是 0 就是没有这回事，不显示。
+    for (const k of layout.positiveOnly) if (isCount(facts[k]) && !fewer(0, facts[k])) quiet.add(k);
+    out.push(...factNodes(facts, quiet));
     if (r.save) {
       const slot = el('span');
       slot.append(named('span', layout.saveSlot), ' ', num('span', r.save.slot));

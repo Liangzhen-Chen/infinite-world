@@ -10,7 +10,7 @@ import { namedStructFieldsOf } from '../../kernel/named-structs.mjs';
 import { parseNumberType } from '../../kernel/validate/types.mjs';
 import { kindOfEntity, readPath, writePath, deleteMatch, createEntity, setEntityProp } from '../../kernel/storage.mjs';
 import { classRowsOf } from '../../kernel/dimensions.mjs';
-import { txEmit } from '../../kernel/transaction.mjs';
+import { interruptActivity, txEmit } from '../../kernel/transaction.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { ruleValue, unitMultiple } from '../load/registry.mjs';
 import { subjectRecordPaths, deleteRecords, recordValues, terminableKinds } from './records.mjs';
@@ -279,6 +279,27 @@ export function notifyAway(engine, state, subjectId, tx) {
 }
 
 /**
+ * 交货通知函数的登记项（李白 12-13 R3；与离场通知同形）：由声明它的模块导出、在其域 manifest 的 handedHandlers 收齐、装配层收进 engine.handedHandlers，
+ * 签名 handler(engine, state, {giver, owner}, tx)。
+ * @param {string} handlerRef @param {Function} handler @returns {Readonly<{handlerRef: string, handler: Function}>}
+ */
+export function registerHandedHandler(handlerRef, handler) {
+  return handlerEntry(handlerRef, handler);
+}
+
+/**
+ * 交货通知：giver 把货放下、记到 owner 名下（place/stow.mjs 的 to）的那一笔写入里，货落了户，依次调各域登记的函数（如在场的这一户人当面看见有东西了）。
+ * 玩家与居民同一条路（原语里调，不认是谁在放）。走登记而不直接 import，是让 place 域不认识知情与决策（免 stow → 知情 → 家户 → stow 成环）。
+ * 没有 engine.handedHandlers 即装配不全，直接拒。
+ * @param {object} engine @param {unknown} state @param {{giver: string, owner: string}} handed @param {unknown} tx
+ */
+export function notifyHanded(engine, state, handed, tx) {
+  const list = Object(engine).handedHandlers;
+  if (!Array.isArray(list)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'engine.handedHandlers must be an array (assembly incomplete)');
+  for (const entry of list) entry.handler(engine, state, handed, tx);
+}
+
+/**
  * 主体 id 去掉其表前缀的部分（单例 id 没有前缀，原样）。残骸 id 与起始物实例 id（rules/social/outfit.mjs）同用。
  * @param {LifeEngine} engine @param {string} kind @param {string} id @returns {string}
  */
@@ -375,6 +396,8 @@ export function terminate(state, entityId, cause, source, tx) {
   const term = checkTerminationRow(found, `${kind}.${entityId}`);
   const minute = clockMinute(engine, state);
   const day = markDayField(engine, entityId);
+  // 手上正做着的活动就此打断（kernel/transaction.mjs#interruptActivity；如走到半路的人落在已走到的地方），赶在定后继之前：残骸建在人真正倒下的位置。
+  interruptActivity(engine, state, entityId, cause, tx);
   // 第 1 步：定后继。successorRX 为 null（非 null 已在上面拒收）即算不出后继，按规则退为 wreck（卷二 :553）。
   const mode = T.code_enum.successor_mode.wreck;
   const successorId = createWreck(engine, state, kind, entityId, minute, tx);

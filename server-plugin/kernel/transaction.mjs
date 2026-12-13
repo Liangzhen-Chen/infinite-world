@@ -14,7 +14,8 @@ import { GRAMMAR_TOKENS } from './handles.mjs';
 
 export { requireScope, txSet, txDelete, txTouch } from './memo.mjs';
 
-/** @typedef {{engine: any, state: any, open: boolean, undo: Array<{obj: any, key: string, had: boolean, old: any}>, touched: Array<import('./memo.mjs').Touch>, events: Array<Readonly<{verb: string, payload: any, targets: readonly string[]}>>}} WriteScope */
+/** 一件没做完就断了的活动（interruptActivity 记在作用域里，随事务提交交给调用方落簿、回给等着它的人；事务回滚即丢）。 @typedef {Readonly<{actor: string, code: string, facts: Readonly<Record<string, unknown>>}>} Ended */
+/** @typedef {{engine: any, state: any, open: boolean, undo: Array<{obj: any, key: string, had: boolean, old: any}>, touched: Array<import('./memo.mjs').Touch>, events: Array<Readonly<{verb: string, payload: any, targets: readonly string[]}>>, ended: Ended[], past: string[]}} WriteScope */
 
 /**
  * 开写入作用域执行 fn(tx) 并返回结果；fn 抛错时按撤销记录逆序撤回本作用域全部写入（整笔撤销，卷二 :541 第 1 点），再原样抛出。
@@ -30,21 +31,21 @@ export function writeScope(engine, state, fn) {
   if (state === null || typeof state !== 'object' || Array.isArray(state)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'state must be a plain object');
   if (typeof fn !== 'function') throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'writeScope needs a function');
   /** @type {WriteScope} */
-  const tx = { engine, state, open: true, undo: [], touched: [], events: [] };
+  const tx = { engine, state, open: true, undo: [], touched: [], events: [], ended: [], past: [] };
   try {
     return fn(tx);
   } catch (e) {
-    undoSince(tx, { undo: 0, touched: 0, events: 0 });
+    undoSince(tx, { undo: 0, touched: 0, events: 0, ended: 0 });
     throw e;
   } finally {
     tx.open = false;
   }
 }
 
-/** 作用域里写到哪儿了（undoSince 用）。 @typedef {{undo: number, touched: number, events: number}} Mark */
+/** 作用域里写到哪儿了（undoSince 用）。 @typedef {{undo: number, touched: number, events: number, ended: number}} Mark */
 
 /** 此刻的位置。 @param {WriteScope} tx @returns {Mark} */
-const markOf = (tx) => ({ undo: tx.undo.length, touched: tx.touched.length, events: tx.events.length });
+const markOf = (tx) => ({ undo: tx.undo.length, touched: tx.touched.length, events: tx.events.length, ended: tx.ended.length });
 
 /**
  * 把 mark 之后的写入逆序撤回（状态、缓存代号与事件都回到 mark 那一刻），mark 之前的照旧。整笔撤回即 mark 为 0。
@@ -60,6 +61,7 @@ function undoSince(tx, mark) {
   tx.undo.length = mark.undo;
   tx.touched.length = mark.touched;
   tx.events.length = mark.events;
+  tx.ended.length = mark.ended;
 }
 
 /**
@@ -80,19 +82,30 @@ export function txEmit(tx, record) {
 // ---- 卡 B1：事务与提案（卷二 :539–:545、卷二十七 :742；存档与重放是卡 B2）----
 
 // 「事务已开」登记：engine.openStates（装配层建的 WeakSet，不放模块级、不挂在 state 上）。
-// 事件收集簿：engine.eventSinks（装配层建的 WeakMap，state → 本次收集到的事件；同样不放模块级、不挂在 state 上）。
+// 事件收集簿：engine.eventSinks（装配层建的 WeakMap，state → 本次收集到的事件与被打断的活动；同样不放模块级、不挂在 state 上）。
+
+/** 一批提交成功的事务交出来的东西：事件，和这些事务里被打断的活动。 @typedef {{events: Array<Readonly<{verb: string, payload: object, targets: readonly string[]}>>, ended: Ended[]}} Outcome */
 
 /**
  * 收齐 fn 执行期间这个 state 上提交成功的全部事务事件，按提交次序返回（回滚的事务不进）。事件要不要记日志由调用方定；fn 里的代码不用各自回传。
- * 同一 state 不嵌套收集；fn 抛错照抛，收集簿一并撤掉。
+ * 同一 state 不嵌套收集；fn 抛错照抛，收集簿一并撤掉。连同被打断的活动一起要的用 collectOutcome。
  * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {() => void} fn
  * @returns {ReadonlyArray<Readonly<{verb: string, payload: object, targets: readonly string[]}>>}
  */
 export function collectEvents(engine, state, fn) {
+  return collectOutcome(engine, state, fn).events;
+}
+
+/**
+ * 同 collectEvents，另交回这期间提交成功的事务里被打断的活动（interruptActivity）：{events, ended}，都按提交次序。
+ * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {() => void} fn
+ * @returns {Outcome}
+ */
+export function collectOutcome(engine, state, fn) {
   const sinks = engine.eventSinks;
   if (sinks.has(state)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'nested event collection');
-  /** @type {Array<Readonly<{verb: string, payload: object, targets: readonly string[]}>>} */
-  const sink = [];
+  /** @type {Outcome} */
+  const sink = { events: [], ended: [] };
   sinks.set(state, sink);
   try {
     fn();
@@ -103,13 +116,13 @@ export function collectEvents(engine, state, fn) {
 }
 
 /**
- * 开一笔事务执行 fn(tx)：成功返回 {ok:true, value, events}（events 是本事务经 txEmit 发出的事件，按发出次序）；fn 抛错整笔撤回，带登记码的错误经 report 记被拒码并返回 {ok:false, code}；
- * 无登记码的错误撤回后原样抛出。不嵌套：作用域内再调即抛；不重试。
+ * 开一笔事务执行 fn(tx)：成功返回 {ok:true, value, events, ended}（events 是本事务经 txEmit 发出的事件，按发出次序；ended 是本事务里被打断的活动，见 interruptActivity）；
+ * fn 抛错整笔撤回，带登记码的错误经 report 记被拒码并返回 {ok:false, code}；无登记码的错误撤回后原样抛出。不嵌套：作用域内再调即抛；不重试。
  * @template T
  * @param {any} engine
  * @param {any} state
  * @param {(tx: WriteScope) => T} fn
- * @returns {{ok: boolean, value?: T, code?: any, facts?: Readonly<Record<string, unknown>>, events?: ReadonlyArray<Readonly<{verb: string, payload: any, targets: readonly string[]}>>}}
+ * @returns {{ok: boolean, value?: T, code?: any, facts?: Readonly<Record<string, unknown>>, events?: ReadonlyArray<Readonly<{verb: string, payload: any, targets: readonly string[]}>>, ended?: ReadonlyArray<Ended>}}
  */
 export function runTransaction(engine, state, fn) {
   const open = engine.openStates;
@@ -118,9 +131,12 @@ export function runTransaction(engine, state, fn) {
   try {
     /** @type {ReadonlyArray<Readonly<{verb: string, payload: any, targets: readonly string[]}>>} */
     let events = [];
-    const value = writeScope(engine, state, (tx) => { const v = fn(tx); events = Object.freeze([...tx.events]); return v; });
-    engine.eventSinks.get(state)?.push(...events);
-    return { ok: true, value, events };
+    /** @type {ReadonlyArray<Ended>} */
+    let ended = [];
+    const value = writeScope(engine, state, (tx) => { const v = fn(tx); events = Object.freeze([...tx.events]); ended = Object.freeze([...tx.ended]); return v; });
+    const sink = engine.eventSinks.get(state);
+    if (sink !== undefined) { sink.events.push(...events); sink.ended.push(...ended); }
+    return { ok: true, value, events, ended };
   } catch (e) {
     return { ok: false, code: reportError(e), facts: factsOf(e) };
   } finally {
@@ -208,9 +224,52 @@ function rejectDedicated(engine, entity, field) {
   if (own !== undefined && own !== rewriteOf(engine, top, [...rest.slice(0, -1), GRAMMAR_TOKENS.wildcard])) throw new KernelError('E-EFF-PARAM', {}, `fact.set ${field}: dimension has a dedicated writer (${own}); use its primitive`);
 }
 
-/** 推进的停止判据：只读状态与当前分钟，答是否该提前交还控制权（内核不问理由）。 @typedef {(state: object, at: number) => boolean} StopWhen */
+/**
+ * 推进的停止判据：只读状态与当前分钟，答是否该提前交还控制权。否 = 不停；真 = 停；交回一份事实（对象）= 停，并把这份事实（为什么停）随结果带给调用方。
+ * 内核不看事实的内容。判据可另带 due(state, at)：它下一次可能成立的时刻（没有为 null）——推进每一步不跨过这一刻（kernel/scheduler.mjs#advance），
+ * 所以按闭式能算出何时成立的判据（如身体的亏空何时到下一档）恰在那一分钟被问到，不因步长错过。
+ * 判据还可另带 settle(state, at, tx)：停表那一刻把它据以判停的推演落成状态（如把身体的亏空结算到这一分钟），与停表同一步、单独一个事务；
+ * 交还控制权之后读状态的各处（修正、能力、开工准入）看到的就是判停时的那个世界，不是上一整拍的旧数。落完再问一次判据，原因按落账后的世界答。
+ * @typedef {((state: object, at: number) => (boolean | Readonly<Record<string, unknown>>)) & {due?: (state: object, at: number) => (number | null), settle?: (state: object, at: number, tx: unknown) => void}} StopWhen
+ */
 
-/** @type {Record<string, (engine: any, state: any, effect: any, ctx: {seq: number, index: number}) => {begin?: (tx: WriteScope) => void, write?: (tx: WriteScope) => void, advanceMinutes?: number, stopWhen?: StopWhen, produced?: string}>} */
+/**
+ * 几条停止判据合成一条：都问完再判（判据可能记着上次看到的量），头一条说要停的即它的答案（真或事实），都不停为否；各条的 due 取最早的；各条的 settle 依次都做。
+ * @param {ReadonlyArray<StopWhen>} stops @returns {StopWhen}
+ */
+function firstStop(stops) {
+  /** @type {StopWhen} */
+  const stop = (st, at) => stops.map((s) => s(st, at)).find((hit) => Boolean(hit)) ?? false;
+  const dues = stops.flatMap((s) => (typeof s.due === 'function' ? [s.due] : []));
+  if (dues.length > 0) {
+    stop.due = (st, at) => {
+      const times = dues.flatMap((due) => { const t = due(st, at); return t === null ? [] : [t]; });
+      return times.length === 0 ? null : Math.min(...times);
+    };
+  }
+  const settles = stops.flatMap((s) => (typeof s.settle === 'function' ? [s.settle] : []));
+  if (settles.length > 0) stop.settle = (st, at, tx) => { for (const settle of settles) settle(st, at, tx); };
+  return stop;
+}
+
+/**
+ * 写者被调用时所处的活动阶段（唯一耗时活动生命周期，见文件末「活动」一节）：admit 是开工准入（零耗时的提案当场落账也是它），settle 是到期结算。
+ * 由内核经 ctx.phase 明说，写者不读活动记录去猜自己是开工还是到期。
+ */
+export const PHASE = Object.freeze({ admit: 'admit', settle: 'settle' });
+
+/**
+ * 内核交给写者的上下文：seq、index 是请求编号与本原语在提案里的序号；phase 见 PHASE；start 是这件事的开工分钟（准入时即此刻），elapsed 是开工到此刻过了几分钟；
+ * held 是这个原语开工时交回的进行中数据（WriterOut.hold），准入时没有。
+ * @typedef {{seq: number, index: number, phase: string, start: number, elapsed: number, held?: unknown}} WriterCtx
+ */
+/**
+ * 写者交回的东西：advanceMinutes 耗时；begin 开工那一刻就发生的写入；hold 要随活动记录存着、结算与打断时原样交还的进行中数据（JSON 值）；
+ * write 落账（准入阶段给的用于零耗时当场落账与开工试写，结算阶段给的是到期结算），可交回一份客观事实（如实做几件、要了几件），由内核带回给提交的人。
+ * @typedef {{begin?: (tx: WriteScope) => void, write?: (tx: WriteScope) => (void | Readonly<Record<string, unknown>>), hold?: unknown, advanceMinutes?: number, stopWhen?: StopWhen, produced?: string}} WriterOut
+ */
+
+/** @type {Record<string, (engine: any, state: any, effect: any, ctx: WriterCtx) => WriterOut>} */
 const HANDLERS = {
   time: (engine, state, effect) => {
     if (effect.minutes <= 0) throw new KernelError('E-EFF-PARAM', {}, 'time.minutes must be a positive integer');
@@ -299,12 +358,32 @@ function bindProduced(op, effect, produced) {
   return out;
 }
 
-/** resolve：逐个 effect 核原语与参数并取处理结果。未登记原语或无处理函数一律拒收。 */
-function resolve(engine, state, proposal, seq) {
+/** 此刻开工的阶段（准入）：开工分钟即此刻，还没过时间，也没有存着的进行中数据。 @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @returns {Stage} */
+const admitNow = (engine, state) => ({ phase: PHASE.admit, start: readPath(state, engine.P.clock_minute()), elapsed: 0, held: [] });
+
+/** 依次做完各笔落账，把写者交回的事实并成一份（同名键后写的为准）。 @param {ReadonlyArray<NonNullable<WriterOut['write']>>} writes @param {WriteScope} tx @returns {Record<string, unknown>} */
+function runWrites(writes, tx) {
+  /** @type {Record<string, unknown>} */
+  const facts = {};
+  for (const w of writes) {
+    const out = w(tx);
+    if (out === undefined) continue;
+    if (out === null || typeof out !== 'object' || Array.isArray(out)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'a write may only hand back a plain object of facts');
+    Object.assign(facts, out);
+  }
+  return facts;
+}
+
+/** 一次 resolve 所处的阶段与这件活动的记录（准入时见 admitNow）；held 按原语序号对位。 @typedef {{phase: string, start: number, elapsed: number, held: ReadonlyArray<unknown>}} Stage */
+
+/** resolve：逐个 effect 核原语与参数并取处理结果（按 stage 告诉写者此刻是准入还是结算）。未登记原语或无处理函数一律拒收。 */
+function resolve(engine, state, proposal, seq, stage = admitNow(engine, state)) {
   if (proposal === null || typeof proposal !== 'object' || !Array.isArray(proposal.effects)) throw new KernelError('E-EFF-PARAM', {}, 'proposal.effects must be an array');
   const writes = [];
   // 开始时就发生的写入（如入睡）：只有活动会用，与占住行动者同一事务；到期落账时不再做。
   const begins = [];
+  /** 各原语开工时交回的进行中数据，按原语序号对位（没有的为 null）。 @type {unknown[]} */
+  const holds = proposal.effects.map(() => null);
   /** @type {string[]} */
   const produced = [];
   let advanceMinutes = 0;
@@ -320,16 +399,18 @@ function resolve(engine, state, proposal, seq) {
     const writers = engine.primitiveWriters instanceof Map ? engine.primitiveWriters : undefined;
     const h = Object.hasOwn(HANDLERS, effect.op) ? HANDLERS[effect.op] : writers ? writers.get(effect.op) : undefined;
     if (!h) throw new KernelError('E-EFF-PRIMITIVE', {}, `op ${effect.op}: no handler registered`);
-    const out = h(engine, state, effect, { seq, index });
+    const held = stage.held[index];
+    const out = h(engine, state, effect, { seq, index, phase: stage.phase, start: stage.start, elapsed: stage.elapsed, ...(held === undefined || held === null ? {} : { held }) });
     if (typeof out.produced === 'string') produced.push(out.produced);
+    if (out.hold !== undefined && out.hold !== null) holds[index] = out.hold;
     if (out.begin) begins.push(out.begin);
     if (out.write) writes.push(out.write);
     advanceMinutes += out.advanceMinutes || 0;
     if (out.stopWhen) stops.push(out.stopWhen);
   });
-  // 任一判据成立即停；都答完再判（判据可能记着上次看到的量）。
-  const stopWhen = stops.length === 0 ? undefined : (/** @type {object} */ st, /** @type {number} */ at) => stops.map((s) => s(st, at)).includes(true);
-  return { writes, begins, advanceMinutes, stopWhen };
+  // 任一判据成立即停（firstStop）。
+  const stopWhen = stops.length === 0 ? undefined : firstStop(stops);
+  return { writes, begins, holds, advanceMinutes, stopWhen };
 }
 
 /**
@@ -376,15 +457,23 @@ export function submitProposal(engine, state, book, proposal) {
   return processInput(engine, state, book, { kind: 'command', proposal });
 }
 
-// ---- 活动（ALIVE-1；总纲 2.5 clock.schedule：进行中活动到期落账）----
-// 带行动者且有耗时的提案是一件活动：开始时校验、做完开始时的写入后把到期的写入试写一遍再撤回（过不了整笔拒，开始时的写入也不留），通过即记 activities.<行动者> 的 effects、start、due 三项；
-// 到 due 那一刻由 scheduler.mjs#advance 调 settleActivity，按当时的状态重新校验才落账。每个行动者同一时刻至多一件。
+// ---- 活动（唯一耗时活动生命周期；总纲 2.5 clock.schedule：进行中的活动可随时打断、按实结算）----
+// 带行动者且有耗时的提案是一件活动。全书的耗时活动只有这一套起止，写者只交各自的差异，不读活动记录去猜自己在哪一步：
+//   准入（startActivity）：以 PHASE.admit 问写者，写者做完整的开工校验，交回耗时、开工那一刻的写入 begin、要随活动存着的进行中数据 hold。
+//     内核做完 begin，把落账试写一遍再撤回（过不了整笔拒，begin 也不留），通过即记 activities.<行动者> 的 effects、start、due（有 hold 的另记 held）。每个行动者同一时刻至多一件。
+//   结算（settleActivity）：到 due 那一刻由 scheduler.mjs#advance 调，以 PHASE.settle 问写者，写者只按此刻实有的结算（不重跑开工准入），可交回一份事实；
+//     落账与删去活动记录同一事务，过不了即只删记录（时间已经花掉，什么也没做成）。
+//   打断（interruptActivity）：行动者做不下去了——人没了（终止协议调），或能不能自主行动的答案变了（行动者状况的写者经 acrossChange 调）。
+//     在引起它的那笔事务里、赶在那笔状况写入之前，问各原语登记的打断写者（engine.interruptWriters，没登记的原语没有要收的尾）、删活动记录，并记进本事务的 ended；
+//     按实结算：走到半路的落在已走到的地方，睡到一半的醒来，一件件做的事（做工的批、取用与吃喝的件）已做完的整件照实落账并交回事实，没做完的那一件不算；
+//     此刻才发生的状况变化（acrossChange）先收尾再变；过去攒下的账（acrossPast，如亏空按这段时间推进）先记账再收尾，做完的整件落在账上，不被盖回去；
+//     等着这件活动的推进（scheduler.mjs#advance 的 watch）就停在这一分钟。
 // 只认行动者与时间，不认原语、动作、实体种类或是不是玩家。没有行动者的提案（外来推进请求等）照旧先落账再推进。
 // 活动里的提案没有请求编号（NO_SEQ）：同一件活动在一次推进还是分段推进里到期，结果须相同。
 
 const ACTIVITIES = 'activities_due';
 
-/** 拒收事实（errors.mjs#factsOf）只在非空时带上：回给调用方看，不进日志簿条目。 @param {unknown} facts @returns {{facts?: Readonly<Record<string, unknown>>}} */
+/** 拒收事实（errors.mjs#factsOf）与落账事实只在非空时带上：回给调用方看，不进日志簿条目。 @param {unknown} facts @returns {{facts?: Readonly<Record<string, unknown>>}} */
 const factsField = (facts) => (facts !== null && typeof facts === 'object' && Object.keys(facts).length > 0 ? { facts: /** @type {Readonly<Record<string, unknown>>} */ (facts) } : {});
 const NO_SEQ = Number.NaN;
 
@@ -396,8 +485,36 @@ function actorOf(proposal) {
 }
 
 /**
+ * 行动者手上正做着的活动：{start 开工分钟, due 到期分钟, effects 效果原语清单（只读）}；没有为 null。
+ * 只读查「忙到几时、在做什么」经这里，不直接读 activities 的各项；「是不是正忙」只问 isBusy（没有活动即 null，也由 isBusy 判）。
+ * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {string} actor
+ * @returns {Readonly<{start: number, due: number, effects: ReadonlyArray<Readonly<Record<string, unknown>>>}> | null}
+ */
+export function activityOf(engine, state, actor) {
+  if (!isBusy(engine, state, actor)) return null;
+  const { P } = engine;
+  return Object.freeze({ start: Number(readPath(state, P.activities_start(actor))), due: Number(readPath(state, P.activities_due(actor))), effects: readPath(state, P.activities_effects(actor)) });
+}
+
+/** 结算或打断时的阶段：开工分钟、已过分钟与存着的进行中数据都读活动记录。 @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {string} actor @param {string} phase @returns {Stage} */
+function stageOf(engine, state, actor, phase) {
+  const { P } = engine;
+  const start = Number(readPath(state, P.activities_start(actor)));
+  const held = readPath(state, P.activities_held(actor));
+  return { phase, start, elapsed: Number(readPath(state, P.clock_minute())) - start, held: Array.isArray(held) ? held : [] };
+}
+
+/** 删去行动者的活动记录（做成、做不成、被打断同一处；随记录存着的进行中数据一起没了）。 @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {string} actor @param {WriteScope} tx */
+function clearActivity(engine, state, actor, tx) {
+  const { P } = engine;
+  for (const path of [P.activities_effects(actor), P.activities_start(actor), P.activities_due(actor), P.activities_held(actor)]) deleteMatch(engine, state, path.pattern, path.segs, tx);
+}
+
+/**
  * 行动者手上是不是正有一件没做完的事（有进行中活动；没有登记活动路径的世界里恒无，同 scheduler.mjs#advance 的 tracked）。
- * 「正忙」只在这里判：startActivity 拒新提案、菜单准入（admitProposal）与意图收窄（rules/act/resolve.mjs）同读这一处。
+ * 全书「是不是正忙」只在这里判：startActivity 拒新提案、菜单准入（admitProposal）、意图收窄（rules/act/resolve.mjs）、activityOf、
+ * 本文件的状况变化与过去记账（acrossChange、acrossPast）、居民决策（rules/act/mind.mjs）与挂单人在不在忙（rules/economy/trade-mind.mjs）同读这一处；
+ * 只读查忙到几时、在做什么的经 activityOf。
  * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {string} actor @returns {boolean}
  */
 export function isBusy(engine, state, actor) {
@@ -405,8 +522,8 @@ export function isBusy(engine, state, actor) {
 }
 
 /**
- * 提案准入（纯读，不写状态）：与提交时 startActivity 同一套判法——行动者正忙即 E-ACT-BUSY；随后交内核唯一的 resolve 逐个核原语、参数与处理函数，
- * 由各原语的处理函数（内置或规则层写者）做它的解析段。没有请求编号（NO_SEQ，同活动里的提案）。未登记原语或没有处理函数照 resolve 抛 E-EFF-PRIMITIVE，
+ * 提案准入（纯读，不写状态）：核正忙与解析段（不含写入期试写）——行动者正忙即 E-ACT-BUSY（与 startActivity 同读 isBusy）；随后交内核唯一的 resolve 逐个核原语、参数与处理函数，
+ * 由各原语的处理函数（内置或规则层写者）做它的准入解析段。开工写入（begin）与落账试写只在提交时 startActivity 的事务里做，这里不做。没有请求编号（NO_SEQ，同活动里的提案）。未登记原语或没有处理函数照 resolve 抛 E-EFF-PRIMITIVE，
  * 写者的拒收照原样抛出；过了即无返回值。菜单「此刻做不做得成」经这里问（rules/act/catalog.mjs#verdictOf），规则层不另写准入。
  * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state
  * @param {{effects: ReadonlyArray<Readonly<Record<string, unknown>>>}} proposal @param {string | null} actor 没有行动者为 null（不问正忙）
@@ -418,14 +535,14 @@ export function admitProposal(engine, state, proposal, actor) {
 
 /**
  * 开始一件活动（或立即落账的零耗时提案）。不推进时钟，也不写日志簿：由调用方记（玩家经 processProposal，居民经决策）。
- * 行动者已有进行中活动即 E-ACT-BUSY。minutes 为 0 即已落账，events 是本事务的事件。
+ * 行动者已有进行中活动即 E-ACT-BUSY。minutes 为 0 即已落账，events 是本事务的事件，facts 是落账写者交回的事实，ended 是本事务里被打断的别人的活动。
  * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state
  * @param {{actor?: unknown, effects: ReadonlyArray<Readonly<Record<string, unknown>>>}} proposal @param {string} actor @param {number} seq 请求编号；没有请求（居民）即 NaN
- * @returns {{ok: boolean, code?: string, minutes: number, events: ReadonlyArray<Readonly<{verb: string, payload: object, targets: readonly string[]}>>, facts?: Readonly<Record<string, unknown>>}}
+ * @returns {{ok: boolean, code?: string, minutes: number, events: ReadonlyArray<Readonly<{verb: string, payload: object, targets: readonly string[]}>>, ended: ReadonlyArray<Ended>, facts?: Readonly<Record<string, unknown>>}}
  */
 export function startActivity(engine, state, proposal, actor, seq = NO_SEQ) {
   const { P } = engine;
-  const refused = (/** @type {unknown} */ code, /** @type {unknown} */ facts = undefined) => ({ ok: false, code: String(code), minutes: 0, events: [], ...factsField(facts) });
+  const refused = (/** @type {unknown} */ code, /** @type {unknown} */ facts = undefined) => ({ ok: false, code: String(code), minutes: 0, events: [], ended: [], ...factsField(facts) });
   if (isBusy(engine, state, actor)) return refused('E-ACT-BUSY');
   let plan;
   try {
@@ -437,9 +554,11 @@ export function startActivity(engine, state, proposal, actor, seq = NO_SEQ) {
   }
   // 活动记录到期落账不带停止判据：带判据的推进只走无行动者的提案路径。
   if (plan.stopWhen) return refused('E-EFF-PARAM');
-  const { writes, begins, advanceMinutes: minutes } = plan;
+  const { writes, begins, holds, advanceMinutes: minutes } = plan;
+  /** @type {Record<string, unknown>} */
+  let facts = {};
   const r = runTransaction(engine, state, (tx) => {
-    if (minutes === 0) { for (const w of writes) w(tx); return; }
+    if (minutes === 0) { facts = runWrites(writes, tx); return; }
     for (const b of begins) b(tx);
     // 开始时的写入里行动者没了（如入睡前结算到致死线）：那是真发生的，照样提交；活动不再开始，也不再试写（人没了，到期写入必败，会连开始时的致死一起误回滚）。
     if (readPath(state, P.terminated(actor)) !== undefined) return;
@@ -451,43 +570,55 @@ export function startActivity(engine, state, proposal, actor, seq = NO_SEQ) {
     writePath(state, P.activities_effects(actor), clone(proposal.effects), tx);
     writePath(state, P.activities_start(actor), start, tx);
     writePath(state, P.activities_due(actor), start + minutes, tx);
+    if (holds.some((h) => h !== null)) writePath(state, P.activities_held(actor), clone(holds), tx);
   });
   if (!r.ok) return refused(r.code, r.facts);
-  if (minutes > 0 && readPath(state, P.activities_due(actor)) === undefined) return { ...refused('E-ACT-CAPACITY'), events: r.events || [] };
-  return { ok: true, minutes, events: r.events || [] };
+  const ended = r.ended || [];
+  const events = r.events || [];
+  // 开始时的写入里人没了（如开工前把亏空结算到此刻，已过致死线）：没做成，事实与到期落账里人没了同形 {cause, elapsed, planned}（一分钟也没做）。
+  if (minutes > 0 && !isBusy(engine, state, actor)) {
+    const gone = readPath(state, P.terminated(actor)) !== undefined;
+    return { ...refused('E-ACT-CAPACITY', gone ? { cause: deathCause(state, P, actor, events), elapsed: 0, planned: minutes } : undefined), events, ended };
+  }
+  return { ok: true, minutes, events, ended, ...factsField(facts) };
 }
 
 /**
- * 规则层登记的活动收尾函数（装配层 engine.activityCleanups，可为空数组）；没有这个字段即装配不全，直接拒（不当作没有收尾）。
- * @param {Parameters<typeof writeScope>[0]} engine @returns {ReadonlyArray<{handler: Function}>}
+ * 一笔写入里行动者没了时，回包说的原因：这一笔里终止他的那条事件说的来由（载荷的 source：让他没了的那条状态；没有即终止标记里的 cause）。开工与到期落账同用。
+ * @param {unknown} state @param {any} P @param {string} actor @param {ReadonlyArray<Readonly<{payload: object}>>} events @returns {string}
  */
-function activityCleanupsOf(engine) {
-  const list = Reflect.get(engine, 'activityCleanups');
-  if (!Array.isArray(list)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'engine.activityCleanups must be an array (assembly incomplete)');
-  return list;
+function deathCause(state, P, actor, events) {
+  const cause = Object(readPath(state, P.terminated(actor))).cause;
+  const died = events.map((e) => Object(e.payload)).find((p) => p.id === actor && p.cause === cause);
+  return String(typeof Object(died).source === 'string' ? Object(died).source : cause);
 }
 
 /**
- * 活动到期：按此刻的状态重新校验并落账，与删去活动记录同一事务；过不了即只删记录（时间已经花掉，什么也没做成）。
- * 落账时行动者没了（如先结算亏空到此刻，恰到致死线）：死是真发生的，照样提交，这件事没做成，报 E-ACT-CAPACITY（同 startActivity）。
+ * 活动到期：以结算阶段问写者（按此刻实有的结算）并落账，与删去活动记录同一事务；过不了即只删记录（时间已经花掉，什么也没做成）。
+ * 落账时行动者没了（如先结算亏空到此刻，恰到致死线）：死是真发生的，照样提交，这件事没做成，报 E-ACT-CAPACITY（同 startActivity），
+ * facts 带 {cause 原因, elapsed 已过分钟, planned 原定分钟}，与中途被打断（interruptActivity）同形。
+ * facts 是结算写者交回的事实（做成时）或拒收事实（没做成时）；ended 是这笔落账里被打断的别人的活动。
  * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {string} actor
- * @returns {{ok: boolean, code?: string, events: ReadonlyArray<Readonly<{verb: string, payload: object, targets: readonly string[]}>>}}
+ * @returns {{ok: boolean, code?: string, events: ReadonlyArray<Readonly<{verb: string, payload: object, targets: readonly string[]}>>, ended: ReadonlyArray<Ended>, facts?: Readonly<Record<string, unknown>>}}
  */
 export function settleActivity(engine, state, actor) {
   const { P } = engine;
-  const clear = (/** @type {WriteScope} */ tx) => {
-    for (const path of [P.activities_effects(actor), P.activities_start(actor), P.activities_due(actor)]) deleteMatch(engine, state, path.pattern, path.segs, tx);
-    // 规则层为进行中活动记的临时状态随活动一起收尾（做成、做不成同一处）。
-    for (const cleanup of activityCleanupsOf(engine)) cleanup.handler(engine, state, actor, tx);
-  };
   let code;
   let facts;
   try {
-    const { writes } = resolve(engine, state, { effects: readPath(state, P.activities_effects(actor)) }, NO_SEQ);
-    const r = runTransaction(engine, state, (tx) => { clear(tx); for (const w of writes) w(tx); });
+    // 活动记录在落账那一笔里就删了：开工、已过、原定分钟先读出来（人在这一笔里没了时回包要用）。
+    const stage = stageOf(engine, state, actor, PHASE.settle);
+    const planned = Number(readPath(state, P.activities_due(actor))) - stage.start;
+    const { writes } = resolve(engine, state, { effects: readPath(state, P.activities_effects(actor)) }, NO_SEQ, stage);
+    /** @type {Record<string, unknown>} */
+    let told = {};
+    const r = runTransaction(engine, state, (tx) => { clearActivity(engine, state, actor, tx); told = runWrites(writes, tx); });
     if (r.ok) {
-      const gone = readPath(state, P.terminated(actor)) !== undefined;
-      return gone ? { ok: false, code: 'E-ACT-CAPACITY', events: r.events || [] } : { ok: true, events: r.events || [] };
+      const mark = readPath(state, P.terminated(actor));
+      const done = { events: r.events || [], ended: r.ended || [] };
+      if (mark === undefined) return { ok: true, ...done, ...factsField(told) };
+      // 到期落账的这一笔里人没了（如先把亏空结算到此刻，恰到致死线）：没做成，事实与中途被打断同形 {cause, elapsed, planned}。
+      return { ok: false, code: 'E-ACT-CAPACITY', ...done, facts: Object.freeze({ cause: deathCause(state, P, actor, done.events), elapsed: stage.elapsed, planned }) };
     }
     code = r.code;
     facts = r.facts;
@@ -495,9 +626,109 @@ export function settleActivity(engine, state, actor) {
     code = reportError(e);
     facts = factsOf(e);
   }
-  const cleared = runTransaction(engine, state, clear);
+  const cleared = runTransaction(engine, state, (tx) => clearActivity(engine, state, actor, tx));
   if (!cleared.ok) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `activity of ${actor} cannot be cleared`);
-  return { ok: false, code: String(code), events: [], ...factsField(facts) };
+  return { ok: false, code: String(code), events: [], ended: [], ...factsField(facts) };
+}
+
+/**
+ * 规则层登记的打断写者（装配层 engine.interruptWriters：原语 op → 函数，可为空表）；没有这个字段即装配不全，直接拒（不当作没有要收的尾）。
+ * @param {Parameters<typeof writeScope>[0]} engine @returns {ReadonlyMap<string, Function>}
+ */
+function interruptWritersOf(engine) {
+  const map = Reflect.get(engine, 'interruptWriters');
+  if (!(map instanceof Map)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'engine.interruptWriters must be a map (assembly incomplete)');
+  return map;
+}
+
+/**
+ * 打断行动者手上的活动（见本节开头）；没有活动即什么都不做，返回 false。只在事务里调：与引起它的那笔写入同成同败。
+ * cause 是说得出的原因代号（终止原因，或让他做不下去的那条状态、那项能力）。逐个原语问登记的打断写者 (engine, state, effect, {index, start, elapsed, planned, held}) → 一笔写入或没有
+ * （如走到半路的人落在已走到的地方），写入可交回事实；再删活动记录、做这些写入。本事务的 ended 记下 {actor, code, facts}：
+ * 码是 E-ACT-CAPACITY（行动者做不下去了，与到期落账时人没了同一个码），facts 带 cause、elapsed（已过分钟）、planned（原定分钟）和打断写者交回的事实。
+ * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {string} actor @param {string} cause @param {Parameters<typeof txEmit>[0]} tx @returns {boolean}
+ */
+export function interruptActivity(engine, state, actor, cause, tx) {
+  const scope = requireScope(state, tx);
+  const act = activityOf(engine, state, actor);
+  if (act === null) return false;
+  const { start, elapsed, held } = stageOf(engine, state, actor, PHASE.settle);
+  const planned = act.due - act.start;
+  const hooks = interruptWritersOf(engine);
+  const writes = act.effects.flatMap((effect, index) => {
+    const hook = hooks.get(String(effect.op));
+    const write = hook === undefined ? undefined : hook(engine, state, effect, { index, start, elapsed, planned, ...(held[index] === undefined || held[index] === null ? {} : { held: held[index] }) });
+    return typeof write === 'function' ? [write] : [];
+  });
+  clearActivity(engine, state, actor, tx);
+  const facts = runWrites(writes, tx);
+  scope.ended.push(Object.freeze({ actor, code: 'E-ACT-CAPACITY', facts: Object.freeze({ ...facts, cause, elapsed, planned }) }));
+  return true;
+}
+
+/**
+ * 做一笔会改变行动者身体状况的写入 change()，并核它有没有让行动者手上的活动做不下去：写入前后各问一次 engine.ableNow(state, actor)
+ * （规则层注入：此刻能不能自主行动，{ok, reason}），答案变了即打断（走着走着失去清醒；睡着的人被弄醒也是变了），原因取让他不能自主行动的那一条。
+ * 次序：先把 change() 试写一遍看答案变不变；变了就撤回这次试写，按写入之前的世界打断（各原语的打断写者看到的是「这件事做到此刻为止」的世界：
+ * 睡着的人还睡着，亏空按睡着结算到这一刻；走着的人还醒着），收完尾再把 change() 真做上。所以 change() 须是可以重做的纯写入。
+ * 手上没有活动的不问，直接写。行动者状况的写者都经这里写，打断与引起它的写入同一事务。
+ * 正在给这个行动者记「过去攒下的账」时（acrossPast）不在这里问：那笔账记完再统一问一次。
+ * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {string} actor @param {Parameters<typeof txEmit>[0]} tx @param {() => void} change
+ */
+export function acrossChange(engine, state, actor, tx, change) {
+  const { P } = engine;
+  if (!isBusy(engine, state, actor)) { change(); return; }
+  const scope = requireScope(state, tx);
+  if (scope.past.includes(actor)) { change(); return; }
+  const ableNow = ableReader(engine);
+  const busy = () => isBusy(engine, state, actor);
+  const before = ableNow(state, actor);
+  const mark = markOf(scope);
+  change();
+  const after = ableNow(state, actor);
+  if (after.ok === before.ok || !busy()) return;
+  undoSince(scope, mark);
+  interruptActivity(engine, state, actor, String(after.ok ? before.reason : after.reason), tx);
+  // 收尾里人没了（如先把亏空结算到这一刻，恰到致死线）：死是真发生的，照样提交；那笔状况写入不再做（已终止的实体一律拒写）。
+  if (typeof P.terminated === 'function' && readPath(state, P.terminated(actor)) !== undefined) return;
+  change();
+}
+
+/** 规则层注入的「此刻能不能自主行动」读口（engine.ableNow）；没有即装配不全，直接拒。 @param {Parameters<typeof writeScope>[0]} engine @returns {(state: object, actor: string) => {ok: boolean, reason: unknown}} */
+function ableReader(engine) {
+  const ableNow = Reflect.get(engine, 'ableNow');
+  if (typeof ableNow !== 'function') throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'engine.ableNow must be a function (assembly incomplete)');
+  return ableNow;
+}
+
+/**
+ * 把一笔过去攒下的账记到行动者身上 settle()（如身体的亏空按过去这段时间推进到此刻）：记账期间不问、不打断（settle 里经 acrossChange 的写入照直写），
+ * 记完再问一次能不能自主行动，答案变了即打断，原因取让他不能自主行动的那一条。
+ * 次序与 acrossChange 相反：这笔账说的是过去这段时间里攒下的，不是此刻才发生的一笔变化，所以收尾看到的是账已经记上的世界——
+ * 这段时间里已经做完的整件（已喝下肚的水）落在这笔账之上，不会被它盖回去；settle 只做一遍，不撤回重做。
+ * 手上没有活动的、已在给他记账的（嵌套）直接记。
+ * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {string} actor @param {Parameters<typeof txEmit>[0]} tx @param {() => void} settle
+ */
+export function acrossPast(engine, state, actor, tx, settle) {
+  if (!isBusy(engine, state, actor)) { settle(); return; }
+  const scope = requireScope(state, tx);
+  if (scope.past.includes(actor)) { settle(); return; }
+  const ableNow = ableReader(engine);
+  const before = ableNow(state, actor);
+  scope.past.push(actor);
+  try { settle(); } finally { scope.past.pop(); }
+  const after = ableNow(state, actor);
+  if (after.ok !== before.ok && isBusy(engine, state, actor)) interruptActivity(engine, state, actor, String(after.ok ? before.reason : after.reason), tx);
+}
+
+/**
+ * 把提交成功的事务交出来的东西按序记进日志簿（卷二 :557；回滚的事务没有这一步）：事件逐条记；被打断的活动各记一条没做成（带行动者，与到期落账被拒同一写法）。
+ * 全书往日志簿记事务产出只经这里；复演时同一管线重发同样的条目。
+ * @param {import('./save.mjs').LogBook} book @param {number} seq @param {{events?: ReadonlyArray<Readonly<{verb: string, payload: object, targets: readonly string[]}>>, ended?: ReadonlyArray<Ended>}} out
+ */
+export function logOutcome(book, seq, out) {
+  for (const ev of out.events || []) appendEntry(book, { seq, kind: EVENT_KIND, ok: true, verb: ev.verb, payload: ev.payload, targets: ev.targets });
+  for (const e of out.ended || []) appendEntry(book, { seq, kind: EVENT_KIND, ok: false, code: e.code, actor: e.actor });
 }
 
 /**
@@ -525,33 +756,34 @@ function processProposal(engine, state, book, proposal, seq, watch) {
     appendEntry(book, { seq, kind: EVENT_KIND, ok: false, code: 'E-EFF-PARAM' });
     return { ok: false, code: 'E-EFF-PARAM', seq, advancedMinutes: 0 };
   }
-  const r = runTransaction(engine, state, (tx) => { for (const w of plan.writes) w(tx); });
+  /** @type {Record<string, unknown>} */
+  let facts = {};
+  const r = runTransaction(engine, state, (tx) => { facts = runWrites(plan.writes, tx); });
   if (!r.ok) {
     appendEntry(book, { seq, kind: EVENT_KIND, ok: false, code: r.code });
     return { ok: false, code: r.code, seq, advancedMinutes: 0, ...factsField(r.facts) };
   }
   appendEntry(book, { seq, kind: EVENT_KIND, ok: true, advanceMinutes: plan.advanceMinutes });
-  // 事务内经 txEmit 发出的事件随提交按序记进日志簿（卷二 :557；回滚的事务没有这一步）。
-  for (const ev of r.events || []) appendEntry(book, { seq, kind: EVENT_KIND, ok: true, verb: ev.verb, payload: ev.payload, targets: ev.targets });
+  logOutcome(book, seq, r);
   if (plan.advanceMinutes > 0) {
     /** @type {StopWhen[]} */
     const stops = [];
     if (plan.stopWhen !== undefined) stops.push(plan.stopWhen);
     if (watch !== undefined) stops.push(watch);
-    // 任一判据成立即停；都答完再判（判据可能记着上次看到的量）。
-    const stop = stops.length === 0 ? undefined : (/** @type {object} */ st, /** @type {number} */ at) => stops.map((s) => s(st, at)).includes(true);
+    // 任一判据成立即停（firstStop）；判据交回了停表的事实（为什么停）就并进结果的 facts。
+    const stop = stops.length === 0 ? undefined : firstStop(stops);
     const a = engine.advance(state, book, plan.advanceMinutes, undefined, stop);
-    if (a.ok) return { ok: true, seq, advancedMinutes: a.advancedMinutes, ...(a.stoppedByWatch === true ? { stoppedByWatch: true } : {}) };
+    if (a.ok) return { ok: true, seq, advancedMinutes: a.advancedMinutes, ...(a.stoppedByWatch === true ? { stoppedByWatch: true } : {}), ...factsField({ ...facts, ...(a.stoppedByWatch === true ? a.stopFacts : undefined) }) };
     // 推进中途被拒：上面那条 ok:true 已提交，另追加一条如实的失败事件（产品原则一.4、二.4）。
     appendEntry(book, { seq, kind: EVENT_KIND, ok: false, code: a.code, advancedMinutes: a.advancedMinutes });
     return { ok: false, code: a.code, seq, advancedMinutes: a.advancedMinutes };
   }
-  return { ok: true, seq, advancedMinutes: 0 };
+  return { ok: true, seq, advancedMinutes: 0, ...factsField(facts) };
 }
 
 /**
- * 有行动者的提案：开始活动后把时钟推到它到期（居民的活动同时各自到期），结果以到期落账为准。零耗时的当场落账。
- * 到期前行动者没了（活动记录随终止删去）即没做成，报 E-ACT-CAPACITY。
+ * 有行动者的提案：开始活动后把时钟推到它到期（居民的活动同时各自到期），结果以到期结算为准，结算写者交回的事实随成功结果带回。零耗时的当场落账。
+ * 到期前这件活动被打断了（人没了、失去清醒）：推进就停在那一分钟，报 E-ACT-CAPACITY，facts 带原因与已过分钟（interruptActivity）。
  * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {import('./save.mjs').LogBook} book
  * @param {{actor?: unknown, effects: ReadonlyArray<Readonly<Record<string, unknown>>>}} proposal @param {string} actor @param {number} seq
  * @returns {{ok: boolean, code?: string, seq: number, advancedMinutes: number, facts?: Readonly<Record<string, unknown>>}}
@@ -560,16 +792,16 @@ function processActed(engine, state, book, proposal, actor, seq) {
   const s = startActivity(engine, state, proposal, actor, seq);
   if (!s.ok) {
     appendEntry(book, { seq, kind: EVENT_KIND, ok: false, code: s.code });
-    for (const ev of s.events) appendEntry(book, { seq, kind: EVENT_KIND, ok: true, verb: ev.verb, payload: ev.payload, targets: ev.targets });
+    logOutcome(book, seq, s);
     return { ok: false, code: s.code, seq, advancedMinutes: 0, ...factsField(s.facts) };
   }
   appendEntry(book, { seq, kind: EVENT_KIND, ok: true, advanceMinutes: s.minutes });
-  for (const ev of s.events) appendEntry(book, { seq, kind: EVENT_KIND, ok: true, verb: ev.verb, payload: ev.payload, targets: ev.targets });
-  if (s.minutes === 0) return { ok: true, seq, advancedMinutes: 0 };
+  logOutcome(book, seq, s);
+  if (s.minutes === 0) return { ok: true, seq, advancedMinutes: 0, ...factsField(s.facts) };
   const a = engine.advance(state, book, s.minutes, actor);
-  if (a.ok && a.settled !== undefined && a.settled.ok) return { ok: true, seq, advancedMinutes: a.advancedMinutes };
+  if (a.ok && a.settled !== undefined && a.settled.ok) return { ok: true, seq, advancedMinutes: a.advancedMinutes, ...factsField(a.settled.facts) };
   const code = !a.ok ? a.code : a.settled === undefined ? 'E-ACT-CAPACITY' : a.settled.code;
-  // 到期落账被拒的失败事件已由 advance 记；推进中途被拒、到期前人没了的在这里记。
+  // 到期结算被拒、中途被打断的失败事件已由 advance 记；推进中途被拒的在这里记。
   if (!a.ok || a.settled === undefined) appendEntry(book, { seq, kind: EVENT_KIND, ok: false, code, advancedMinutes: a.advancedMinutes });
   return { ok: false, code, seq, advancedMinutes: a.advancedMinutes, ...factsField(a.ok ? a.settled?.facts : undefined) };
 }

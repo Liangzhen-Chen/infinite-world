@@ -10,8 +10,9 @@ import { dim, dimInputsOf, dimOrNull } from '../../kernel/dimensions.mjs';
 import { stateMemo, WHOLE_STATE } from '../../kernel/memo.mjs';
 import { fixedUnits, fixedScale } from '../../kernel/det-math.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
+import { PHASE } from '../../kernel/transaction.mjs';
 import { ruleValue, ruleRow, unitSi } from '../load/registry.mjs';
-import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
+import { possible, registerInterruptWriter, registerPrimitiveWriter, wholeDone } from '../load/primitive-writers.mjs';
 import { headerOf } from '../body/body-plan.mjs';
 import { awake, can } from '../body/action-capacity.mjs';
 import { outfitRule } from '../social/outfit.mjs';
@@ -420,11 +421,11 @@ const TAKERS = Object.freeze({ liquid: takeLiquid, solid: takeSolid });
 const matterFlags = (m) => ({ needsContainer: m.needsContainer !== false, needsHolds: m.needsHolds === true, needsSealed: m.needsSealed === true });
 
 /**
- * take 的计划（解析阶段与写入阶段同一份纯读计算，见文件头）。
- * @param {StockEngine} engine @param {object} state @param {Record<string, unknown>} effect
+ * take 的计划（解析阶段与写入阶段同一份纯读计算，见文件头）。settling 为真即到期结算：人清醒、做得了这种取法只在开工时核，到期只按此刻实有的（人还在取用点上、还剩多少、装得下多少）结算。
+ * @param {StockEngine} engine @param {object} state @param {Record<string, unknown>} effect @param {boolean} [settling]
  * @returns {{unit: string, stockResource: string, product: string, qty: number, advanceMinutes: number, actor: string, matter: ReturnType<typeof matterFlags>}}
  */
-function planTake(engine, state, effect) {
+function planTake(engine, state, effect, settling = false) {
   for (const k of ['intent', 'spot']) if (Object.hasOwn(effect, k)) throw new KernelError('E-EFF-PARAM', {}, `take.${k}: not supported yet (intent parts and cell taking are owed), not silently ignored`);
   const actor = String(effect.actor);
   const place = String(effect.place);
@@ -436,11 +437,13 @@ function planTake(engine, state, effect) {
   if (!Number.isSafeInteger(effort) || effort < 1) throw new KernelError('E-EFF-PARAM', {}, 'take.effortMinutes must be a positive integer');
   if (effort > limit) throw refuse(`${effort} minute(s) of work is more than one outing allows (${limit})`, { reason: 'why_outing_too_long', minutes: effort, limit });
   const method = Object(ruleRow(engine.docData, METHODS, String(effect.method)));
-  const up = awake(engine, state, actor);
-  if (!up.ok) throw new KernelError('E-ACT-CAPACITY', {}, `${actor} is not awake (${up.reason})`);
-  for (const cap of method.capabilities) {
-    const c = can(engine, state, actor, cap);
-    if (!c.ok) throw new KernelError('E-ACT-CAPACITY', {}, `${actor} cannot ${String(effect.method)}: ${cap} not enough (${c.reason})`);
+  if (!settling) {
+    const up = awake(engine, state, actor);
+    if (!up.ok) throw new KernelError('E-ACT-CAPACITY', {}, `${actor} is not awake (${up.reason})`);
+    for (const cap of method.capabilities) {
+      const c = can(engine, state, actor, cap);
+      if (!c.ok) throw new KernelError('E-ACT-CAPACITY', {}, `${actor} cannot ${String(effect.method)}: ${cap} not enough (${c.reason})`);
+    }
   }
   const { unit } = stockUnitOf(engine, state, place);
   if (!standsAt(engine, state, actor, place)) throw refuse(`${actor} is not at ${place}, cannot draw from it from here`, { reason: 'why_not_same_place' });
@@ -722,23 +725,61 @@ function spill(engine, state, actor, product, matter, tx) {
   }
 }
 
-/** take 的写者（见文件头）。 @param {StockEngine} engine @param {object} state @param {Record<string, unknown>} effect */
-export function takeWriter(engine, state, effect) {
-  const plan = planTake(engine, state, effect);
+/**
+ * 把一份 take 计划落账：按计划的件数从存量单元取到行动者手里（账本的 postStockTake），装进了东西的容器各算用了一次，碎了的装不住、多出来的洒掉。
+ * 到期结算与打断时的整件结算同用。
+ * @param {StockEngine} engine @param {object} state @param {ReturnType<typeof planTake>} plan @param {unknown} tx
+ */
+function writeTake(engine, state, plan, tx) {
+  const { matter } = plan;
+  const before = new Map(loadedSpace(engine, state, plan.actor, matter, null).map((s) => [containerKey(s.c.sort, s.c.idx), loadedPieces(s)]));
+  postStockTake(engine, state, { unit: plan.unit, stockResource: plan.stockResource, product: plan.product, qty: plan.qty, holder: plan.actor, reason: stockTakeRule(engine).reason }, tx);
+  // 装进了东西的容器各算用了一次（rules/item/wear.mjs）；碎了的装不住，多出来的洒掉。
+  const filled = loadedSpace(engine, state, plan.actor, matter, null).filter((s) => loadedPieces(s) > (before.get(containerKey(s.c.sort, s.c.idx)) ?? 0n)).map((s) => s.c);
+  if (matter.needsContainer && wearVessels(engine, state, plan.actor, filled, tx)) spill(engine, state, plan.actor, plan.product, matter, tx);
+}
+
+/**
+ * take 的写者（见文件头）。开工准入与到期结算由内核明说（ctx.phase）：到期按此刻实有的取，交回事实 {qty 实取件数, asked 开工时打算取的件数}
+ * （开工时的件数经 hold 交给内核随活动存着，到期经 ctx.held 交还）。
+ * @param {StockEngine} engine @param {object} state @param {Record<string, unknown>} effect @param {{phase: string, held?: unknown}} ctx
+ */
+export function takeWriter(engine, state, effect, ctx) {
+  const settling = ctx.phase === PHASE.settle;
+  const plan = planTake(engine, state, effect, settling);
   return {
     advanceMinutes: plan.advanceMinutes,
+    hold: plan.qty,
     write: (/** @type {unknown} */ tx) => {
-      const now = planTake(engine, state, effect);
+      const now = planTake(engine, state, effect, settling);
       if (now.qty < plan.qty) throw refuse(`take: ${plan.qty} pieces were planned, only ${now.qty} can be had now`, { reason: 'why_source_short', have: now.qty, want: plan.qty });
-      const { matter } = plan;
-      const before = new Map(loadedSpace(engine, state, plan.actor, matter, null).map((s) => [containerKey(s.c.sort, s.c.idx), loadedPieces(s)]));
-      postStockTake(engine, state, { unit: plan.unit, stockResource: plan.stockResource, product: plan.product, qty: plan.qty, holder: plan.actor, reason: stockTakeRule(engine).reason }, tx);
-      // 装进了东西的容器各算用了一次（rules/item/wear.mjs）；碎了的装不住，多出来的洒掉。
-      const filled = loadedSpace(engine, state, plan.actor, matter, null).filter((s) => loadedPieces(s) > (before.get(containerKey(s.c.sort, s.c.idx)) ?? 0n)).map((s) => s.c);
-      if (matter.needsContainer && wearVessels(engine, state, plan.actor, filled, tx)) spill(engine, state, plan.actor, plan.product, matter, tx);
+      writeTake(engine, state, plan, tx);
+      return { qty: plan.qty, asked: typeof ctx.held === 'number' ? ctx.held : plan.qty };
     },
+  };
+}
+
+/**
+ * take 的打断写者（李白 12-13 裁 A，总纲 2.5 按实结算）：取到一半人做不下去了，已经取到手的整件照实落账——
+ * 取到的件数 = ⌊开工时打算取的件数 × 已过分钟 ÷ 原定分钟⌋（load/primitive-writers.mjs#wholeDone），再按此刻那里还剩的、手上还装得下的取（同到期结算的一份计划，件数上限经 maxQty 交进去）；
+ * 交回事实 {qty 实取件数, asked 开工时打算取的件数}。一件都没取到、那里已经空了、人已不在取用点上即没有要落的账。
+ * @param {StockEngine} engine @param {object} state @param {Record<string, unknown>} effect @param {{elapsed: number, planned: number, held?: unknown}} ctx
+ * @returns {((tx: unknown) => Record<string, number>) | undefined}
+ */
+export function takeInterrupted(engine, state, effect, ctx) {
+  if (typeof ctx.held !== 'number') return undefined;
+  const asked = ctx.held;
+  const done = wholeDone(asked, ctx);
+  if (done < 1) return undefined;
+  const plan = possible(() => planTake(engine, state, { ...effect, maxQty: String(done) }, true));
+  if (plan === null) return undefined;
+  return (tx) => {
+    writeTake(engine, state, plan, tx);
+    return { qty: plan.qty, asked };
   };
 }
 
 /** take 原语写者的登记项（systems.take.primitiveWriter；place 域 manifest 收齐）。 */
 export const TAKE_WRITER = registerPrimitiveWriter('rules/place/resource-field.mjs#takeWriter', takeWriter);
+/** take 打断写者的登记项（systems.take.interruptWriter；place 域 manifest 收齐）。 */
+export const TAKE_INTERRUPTED = registerInterruptWriter('rules/place/resource-field.mjs#takeInterrupted', takeInterrupted);

@@ -1,0 +1,587 @@
+// 收口六首期：动作 × 常识自动检验门。真实开局、真实入口，不 mock、不改世界数据。
+// 结构：DIMENSIONS 是维度登记表，一行一条跨动作的常识；动作一轴从动作目录与此刻的菜单现读（firstIntent → engine.resolveIntent），
+// 地点、存量、状态行、取法、配方都从世界数据读，本文件不写任何地名、物名。后续收口（可供性 = 准入、交易人机同构）往 DIMENSIONS 里追加一行即可。
+// 首期六条：眼前与取用准入同一份余量；耗时活动被打断不留脏、不白得白丢、没走到的不算到；存读档后活动与投影逐项一致；玩家与居民同一条路；
+// 规则层不读活动记录去猜自己在哪一步；每一个要花时间的原语（凡向内核领了阶段的写者登记的，加内核自带的耗时原语，从登记与源码现扫）到期都真的做成了事、
+// 做到一半被打断都收得干净——SCENES 按原语代号登记「怎么在真实世界里凑出这件事」，扫到的原语没有情景即红；每个原语各一条用例（every-timed-op｜<原语>｜…），
+// 一个原语坏了只在它自己那条里红，不挡别的原语，也可按名字单跑。
+import test, { after } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { saveSlot, loadSlot, replay_apply } from '../../server-plugin/index.mjs';
+import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
+import { dim, dimOrNull } from '../../server-plugin/kernel/dimensions.mjs';
+import { handlesOp, runTransaction, startActivity } from '../../server-plugin/kernel/transaction.mjs';
+import { awake } from '../../server-plugin/rules/body/action-capacity.mjs';
+import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
+import { lotSpot, openAccount, physicalItemOf, post } from '../../server-plugin/rules/economy/ledger.mjs';
+import { fixedToolsAt } from '../../server-plugin/rules/item/craft.mjs';
+import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
+import { drawHere, drawnAt, heapAvailable } from '../../server-plugin/rules/place/resource-field.mjs';
+import { inPlace, placeOf } from '../../server-plugin/rules/place/zone.mjs';
+import { governorOf, placesOf } from '../../server-plugin/rules/polity/govern.mjs';
+import { needCourses } from '../../server-plugin/rules/status/need.mjs';
+import { addStatus, removeStatus, severityOf } from '../../server-plugin/rules/status/status.mjs';
+import { walkMinutes } from '../../server-plugin/rules/travel/walk.mjs';
+import { openWorld } from '../support/alive1-world.mjs';
+import { accountsOf } from '../support/ledger-num.mjs';
+import { testTempRoot, removeTempRoot } from '../support/temp-root.mjs';
+
+const ROOTS = [];
+after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });
+const root = (tag) => { const r = testTempRoot(tag); ROOTS.push(r); return r; };
+const SERVER = fileURLToPath(new URL('../../server-plugin/', import.meta.url));
+
+const now = (g) => clockMinute(g.engine, g.state);
+const text = (v) => JSON.stringify(v, (_k, x) => (typeof x === 'bigint' ? String(x) : x));
+const ok = (r) => assert.equal(r.ok, true, text(r));
+/** 按键名排序后的文本：读档回来的对象键序是规范序，与一路写出来的插入序不同，比内容不比键序。 */
+const sorted = (v) => JSON.stringify(v, (_k, x) => (typeof x === 'bigint' ? String(x) : x !== null && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, x[k]])) : x));
+const tx = (g, f) => runTransaction(g.engine, g.state, f);
+const cellOf = (g, id) => dim(g.engine, g.state, 'person', id, 'pos').value;
+const sameCell = (a, b) => a.w === b.w && a.x === b.x && a.y === b.y && a.z === b.z;
+/** 让人不清醒的那条状态行（rules.health.sleep.status；族 suppressesAwake）。 */
+const sleepStatus = (g) => String(Object(ruleValue(g.engine.docData, 'health', 'sleep')).status);
+/** 名下各种东西的总件数（资源 → 件数）。 */
+const totals = (g, id) => {
+  /** @type {Record<string, number>} */
+  const out = {};
+  for (const a of accountsOf(g.engine, g.state, id)) if (a.balance > 0) out[a.resource] = (out[a.resource] ?? 0) + a.balance;
+  return out;
+};
+/** 这一处取得出什么（读不出的地点当作没有）。 */
+const drawn = (g, place) => { try { return drawnAt(g.engine, g.state, place); } catch { return []; } };
+/** 此刻菜单里步行能去的地方。 */
+const walkable = (g, id) => g.menu(null).affordances.flatMap((a) => Object.values(a.slots).flat()).filter((p) => { try { return walkMinutes(g.engine, g.state, id, p) > 0; } catch { return false; } });
+
+/**
+ * 菜单条目 → 一个意图：各槽取头一个候选（有级联的取上一级选中后放行的头一个），各数取菜单给的默认量，没有就取下限。凑不出即 null。
+ * @param {any} a 菜单条目
+ */
+function firstIntent(a) {
+  const slotNames = Object.keys(a.slots);
+  /** @type {Record<string, number>} */
+  const slots = {};
+  for (let pass = 0; pass <= slotNames.length && Object.keys(slots).length < slotNames.length; pass += 1) {
+    for (const name of slotNames) {
+      if (Object.hasOwn(slots, name)) continue;
+      const rule = a.cascade?.[name];
+      if (rule === undefined) { if (a.slots[name].length === 0) return null; slots[name] = 0; continue; }
+      if (!Object.hasOwn(slots, rule.by)) continue;
+      const first = rule.allow[slots[rule.by]]?.[0];
+      if (first === undefined) return null;
+      slots[name] = first;
+    }
+  }
+  if (Object.keys(slots).length < slotNames.length) return null;
+  /** @type {Record<string, number>} */
+  const numbers = {};
+  for (const [name, range] of Object.entries(a.numbers)) {
+    const hint = a.suggest?.[name];
+    const suggested = hint === undefined ? null : hint.by.reduce((cell, by) => cell?.[slots[by]], hint.values);
+    numbers[name] = typeof suggested === 'number' ? suggested : range.min;
+  }
+  return { act: a.act, slots, numbers };
+}
+
+/** id 所在聚落里、他走得到的最远一处：{place, planned}；没有为 undefined。 */
+function farthest(g, id) {
+  const { engine, state } = g;
+  const org = governorOf(engine, state, String(placeOf(engine, state, id)))?.org;
+  const minutesTo = (p) => { try { return walkMinutes(engine, state, id, p); } catch { return 0; } };
+  return (org === undefined ? [] : placesOf(engine, state, org)).map((place) => ({ place, planned: minutesTo(place) })).sort((a, b) => b.planned - a.planned || (a.place < b.place ? -1 : 1))[0];
+}
+
+/**
+ * id 所在聚落里、他走得到且要走 least 分钟以上的最近一处：{place, planned}；没有为 undefined。走路的情景用它（李白 12-13 R7）：
+ * 差一分钟打断时已经走了 1 分钟以上（打断一栏核人离开了起点那一格），又不必穿过全县——世界被破坏后（如走路到期不落位、居民走不到头反复拿主意）
+ * 几分钟就撞上到期一栏的断言，不在长路上把时间耗完。
+ */
+function nearestAtLeast(g, id, least) {
+  const { engine, state } = g;
+  const org = governorOf(engine, state, String(placeOf(engine, state, id)))?.org;
+  const minutesTo = (p) => { try { return walkMinutes(engine, state, id, p); } catch { return 0; } };
+  return (org === undefined ? [] : placesOf(engine, state, org)).map((place) => ({ place, planned: minutesTo(place) })).filter((x) => x.planned >= least)
+    .sort((a, b) => a.planned - b.planned || (a.place < b.place ? -1 : 1))[0];
+}
+
+/** 某个目录下的全部 .mjs（含子目录）。 @param {string} dir @returns {string[]} */
+const sources = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? sources(join(dir, e.name)) : e.name.endsWith('.mjs') ? [join(dir, e.name)] : []));
+
+/**
+ * 源码里拿活动的到期时刻（内核读口 activityOf 交回的 due）比早晚的语句：到期时刻与比较号同处一句的；或先起了名字
+ * （取出 due、解构出 due、整份活动存进一个名字再点 due），那个名字又与比较号同处一句的。先去掉注释与箭头，按分号与花括号切成句。
+ * 原样交出去当时刻用的（如 activityOf(...)?.due ?? at 传给下一次拿主意、单子留到几时）不在其列。
+ * @param {string} src @returns {string[]}
+ */
+function dueJudged(src) {
+  const code = src.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, ' ').replace(/=>/g, ' ');
+  const CALL = String.raw`activityOf\s*\((?:[^()]|\([^()]*\))*\)`;
+  const DUE = String.raw`\s*\??\.\s*due\b`;
+  const direct = new RegExp(CALL + DUE);
+  // 起了名字的到期时刻：const x = …activityOf(...)?.due…；const { due } = activityOf(...)（含改名 due: x）。
+  const dues = [...code.matchAll(new RegExp(String.raw`\b(?:const|let|var)\s+(\w+)\s*=[^;{}]*?` + CALL + DUE, 'g'))].map((m) => m[1]);
+  for (const m of code.matchAll(new RegExp(String.raw`\b(?:const|let|var)\s*\{([^{}]*)\}\s*=[^;{}]*?` + CALL, 'g'))) {
+    const picked = /\bdue\b(?:\s*:\s*(\w+))?/.exec(m[1]);
+    if (picked !== null) dues.push(picked[1] ?? 'due');
+  }
+  // 整份活动存进的名字：const x = activityOf(...)（后面不接着点属性）。
+  const records = [...code.matchAll(new RegExp(String.raw`\b(?:const|let|var)\s+(\w+)\s*=\s*` + CALL + String.raw`(?!\s*\??\.)`, 'g'))].map((m) => m[1]);
+  const named = [...dues.map((n) => new RegExp(String.raw`\b${n}\b`)), ...records.map((n) => new RegExp(String.raw`\b${n}` + DUE))];
+  return code.split(/[;{}]/).filter((s) => /[<>]/.test(s) && (direct.test(s) || named.some((re) => re.test(s)))).map((s) => s.replace(/\s+/g, ' ').trim());
+}
+
+/** 生命周期协议的参与者：内核的事务与调度两处，加规则层里向内核领了「阶段、打断、状况变化」入口的文件（按 import 现扫，不列名单）。 */
+function lifecycleFiles() {
+  const takes = /import \{[^}]*\b(PHASE|interruptActivity|acrossChange|registerInterruptWriter)\b[^}]*\} from/;
+  return sources(SERVER).filter((f) => /kernel[\\/](transaction|scheduler)\.mjs$/.test(f) || takes.test(readFileSync(f, 'utf8')));
+}
+
+/** 名下各批货连同放在哪儿（账户、件数、落点），与人站的那一格：只随人做的事变，不随时间变。 */
+/** 身体各条需要此刻的严重度（只读推算到此刻）。 */
+const feeling = (g, id) => text(needCourses(g.engine, g.state, id, now(g)).map((c) => [c.row.id, c.s]));
+/**
+ * 被打断时东西对不对（李白 12-13 裁 A：做完的整件照实落袋，没做完的那一件不算）：打断事实没报做完几件的，手上一件不变（不白得、不白丢）；
+ * 报了的，报的数不超过原本要的，而且真的落了账——手上的东西变了，或身体的需要变了（就着水源喝不经手上）。
+ */
+function settledRight(g, id, facts, held, felt, what) {
+  const done = Number(facts.qty ?? facts.batches ?? 0);
+  if (done === 0) {
+    assert.deepEqual(totals(g, id), held, `${what}：打断时一件都没做完，不白得、不白丢东西`);
+    return;
+  }
+  assert.ok(done >= 1 && done <= Number(facts.asked), `${what}：报的做完件数 ${done} 在 1 与原本要的 ${facts.asked} 之间`);
+  assert.ok(text(totals(g, id)) !== text(held) || feeling(g, id) !== felt, `${what}：打断事实报做完了 ${done} 件，却什么都没落下`);
+}
+
+const deeds = (g, id) => text({
+  at: cellOf(g, id),
+  lots: accountsOf(g.engine, g.state, id).filter((a) => a.balance > 0).map((a) => [a.account, a.balance, lotSpot(g.engine, g.state, a.account)]).sort((a, b) => (String(a[0]) < String(b[0]) ? -1 : 1)),
+});
+
+/**
+ * 这段时间里身体有没有哪一条需要比「干等着」更轻（吃了、喝了、睡了才会）：before 是事前各条需要的去向，minutes 是过了几分钟。
+ * 干等着的话每条需要照醒着的速率涨（course.awake，每天，10⁸ 定点）；事后实际的比它低出一截（万分之一）才算。
+ */
+function relieved(g, id, before, minutes) {
+  const after = new Map(needCourses(g.engine, g.state, id, now(g)).map((c) => [c.row.id, c.s]));
+  return before.some((c) => after.has(c.row.id) && Number(after.get(c.row.id)) + 10000 < Number(c.s) + (Number(c.awake) * minutes) / 1440);
+}
+
+/** 要花时间的原语：向内核领了阶段（PHASE）的写者文件所登记的原语（state-owners 的 systems.*.primitiveWriter），加内核自带、参数是分钟数的原语。从登记与源码现扫。 */
+function timedOps(engine) {
+  const phased = new Set(sources(join(SERVER, 'rules')).filter((f) => /import \{[^}]*\bPHASE\b[^}]*\} from/.test(readFileSync(f, 'utf8'))).map((f) => f.slice(SERVER.length).split('\\').join('/')));
+  const systems = Object(Object(Object(engine.docData).owners).systems);
+  const fromWriters = Object.values(systems).flatMap((sys) => {
+    const w = Object(sys).primitiveWriter;
+    return w !== undefined && phased.has(String(w.handler).split('#')[0]) ? w.ops : [];
+  });
+  const builtIn = [...engine.primitives.values()].filter((prim) => handlesOp(prim.op) && Object.hasOwn(Object(prim.required), 'minutes')).map((prim) => prim.op);
+  return [...new Set([...fromWriters, ...builtIn])].sort();
+}
+
+/** 一口喝多少件：按世界数据里喝的速率要喝 2 分钟以上（rules.body.intake 的液体速率 0.3 千克每分钟、水 1 件 1 克 ⇒ 600 件 2 分钟），做到一半已经喝下了整件。 */
+const SIP = 600;
+
+/** 头一个做得成的提案：{proposal, result}；都不成为 null。 */
+const firstOk = (attempt, proposals) => {
+  for (const proposal of proposals) {
+    const result = attempt(proposal);
+    if (result.ok) return { proposal, result };
+  }
+  return null;
+};
+
+/** 走到本聚落一处取用设施跟前，随身容器装得下两件以上：{point, d, take}；没有为 null。 */
+function atSource(g, who) {
+  const { engine } = g;
+  const org = governorOf(engine, g.state, String(placeOf(engine, g.state, who)))?.org;
+  const points = (org === undefined ? [] : placesOf(engine, g.state, org)).filter((p) => dimOrNull(engine, g.state, 'place', p, 'accessStock') !== null);
+  const fit = (point) => drawn(g, point).map((d) => ({ point, d, take: drawHere(engine, g.state, who, point, d) })).find((x) => x.take !== null && x.take.qty >= 2);
+  for (const point of points) {
+    const here = fit(point);
+    if (here !== undefined) return here;
+    if (!g.submitProposal({ effects: [{ op: 'walk', actor: who, place: point }] }).ok) continue;
+    // 走过去了却不在那儿：这个世界里走路没落位，往下一处走也一样，不再一处处空走（情景凑不出，由调用的用例在自己的前提上红）。
+    if (!inPlace(engine, g.state, cellOf(g, who), point)) return null;
+    const there = fit(point);
+    if (there !== undefined) return there;
+  }
+  return null;
+}
+
+/** 先让世界走 100 分钟、攒出一截身体亏空，再凑这个情景（睡、吃喝用）。 */
+const indebted = (scene) => (/** @type {{g: any, who: string}} */ h, /** @type {(proposal: any) => any} */ attempt) => { ok(h.g.advance(100)); return scene(h, attempt); };
+
+/**
+ * 每个耗时原语在真实世界里怎么凑出来：(h, attempt) → {proposal, result, pieces?} 或 null。attempt(proposal) 是这一回的做法（到期一栏是玩家的真实入口，打断一栏是开始活动的入口），
+ * 情景只管把人带到做得成的地方、备好东西、给出提案。地点、存量、配方、物品都从世界数据与被拒时给的事实里读。
+ * 一件件（一批批）做的事开两件以上、工时不少于 2 分钟，并交回 pieces（开的件数；取用要开工后才知道打算取几件，交回 null）：打断一栏据此核「做完的整件真的落袋」。
+ * 被打断后这个原语自己该落什么账，情景可登记 after({r 引起打断的那笔写入的结果, elapsed 已过分钟})，打断一栏在通用核对之后调。
+ * 冲着身体亏空去的事（睡、吃喝）经 indebted 包一层：每回凑情景前先让世界走 100 分钟，攒出一截亏空，睡了、喝了才有东西可还（到期一栏据此核「身体轻了」）；
+ * 别的原语不先空跑世界——世界被破坏后（如走路不落位、居民走不到头反复拿主意）空跑的那段会先把时间耗完，到不了该红的断言。
+ * @type {Record<string, (h: {g: any, who: string}, attempt: (proposal: any) => any) => ({proposal: any, result: any, pieces?: number | null, after?: (cut: {r: any, elapsed: number}) => void} | null)>}
+ */
+const SCENES = {
+  walk: ({ g, who }, attempt) => {
+    const near = nearestAtLeast(g, who, 2);
+    return near === undefined ? null : firstOk(attempt, [{ effects: [{ op: 'walk', actor: who, place: near.place }] }]);
+  },
+  sleep: indebted(({ g, who }, attempt) => {
+    const got = firstOk(attempt, [{ effects: [{ op: 'sleep', actor: who }] }]);
+    if (got === null) return null;
+    const { engine } = g;
+    // 睡着时会还的那条亏空（睡眠债）：入睡那一刻已结算到此刻，这就是睡前欠的。
+    const row = engine.needs.rows.find((x) => x.asleep8 > 0n);
+    const debt = () => Number(severityOf(engine, g.state, who, row.status)) / 1e8;
+    const owed = debt();
+    const need = g.views.metabolismOf(who).sleep.base;
+    // 被弄醒之后：醒来这件事是睡眠的打断写者落的账——亏空结算到醒来这一刻（这段按睡着算），并发了睡眠状态结案的事件。
+    const after = ({ r, elapsed }) => {
+      const status = sleepStatus(g);
+      const removed = String(Object(ruleValue(engine.docData, 'health', 'statusVerbs')).removed);
+      assert.equal((r.events ?? []).filter((e) => e.verb === removed && Object(e.payload).subject === who && Object(e.payload).instance === status && Object(e.payload).at === now(g)).length, 1, 'sleep：被弄醒由打断写者落账，恰发一条睡眠状态结案事件');
+      // 结算到醒来这一刻：两拍之间记在 needSettled；恰在整拍上的由整拍钩子结算，不另留记录。
+      const tick = Number(ruleValue(engine.docData, 'health', 'tickMinutes'));
+      assert.equal(g.state.needSettled?.[who], now(g) % tick === 0 ? undefined : now(g), 'sleep：亏空结算到醒来这一刻');
+      // 手算（同生命周期用例 5）：睡着时睡眠债每天的净变化 =（日需睡眠 − 24）÷（日需睡眠 × 3），睡了 elapsed 分钟就还这么多，还到 0 为止。
+      const want = Math.max(0, owed + (elapsed / 1440) * ((need - 24) / (3 * need)));
+      assert.ok(Math.abs(debt() - want) < 1e-5, `sleep：睡眠债 ${debt()}，按睡着 ${elapsed} 分钟手算应为 ${want}（睡前 ${owed}）`);
+    };
+    return { ...got, after };
+  }),
+  time: ({ who }, attempt) => firstOk(attempt, [{ actor: who, effects: [{ op: 'time', minutes: 3 }] }]),
+  take: ({ g, who }, attempt) => {
+    const at = atSource(g, who);
+    // 同一个取用原语，投入的分钟加倍：工时不少于 2 分钟，差一分钟做完时已经取到了一件以上。
+    const got = at === null ? null : firstOk(attempt, [{ effects: [{ ...at.take.effect, effortMinutes: 2 * Number(at.take.effect.effortMinutes) }] }]);
+    return got === null ? null : { ...got, pieces: null };
+  },
+  'ingest.stock': indebted(({ g, who }, attempt) => {
+    const at = atSource(g, who);
+    const got = at === null ? null : firstOk(attempt, drawn(g, at.point).map((d) => ({ effects: [{ op: 'ingest.stock', actor: who, place: at.point, stock: d.stock, qty: SIP }] })));
+    return got === null ? null : { ...got, pieces: SIP };
+  }),
+  ingest: indebted(({ g, who }, attempt) => {
+    // 先在取用设施打一点上身，再吃喝手上这批。
+    const at = atSource(g, who);
+    if (at === null || !g.submitProposal({ effects: [{ ...at.take.effect, maxQty: SIP }] }).ok) return null;
+    // 喝刚打来的这种东西（手上别的货不算）：一口 SIP 件。
+    const mine = accountsOf(g.engine, g.state, who).filter((a) => a.balance > 0 && lotSpot(g.engine, g.state, a.account) === null && drawn(g, at.point).some((d) => d.product === a.resource));
+    const got = firstOk(attempt, mine.map((a) => ({ effects: [{ op: 'ingest', actor: who, account: a.account, qty: SIP }] })));
+    return got === null ? null : { ...got, pieces: SIP };
+  }),
+  stow: ({ g, who }, attempt) => {
+    const entries = Object(Object(Object(g.engine.vocab).families).stow_direction).entries;
+    const put = Object.keys(entries).sort().find((k) => Object(entries[k]).handler === 'put');
+    const minutes = Number(Object(ruleValue(g.engine.docData, 'social', 'stow')).minutes);
+    const mine = accountsOf(g.engine, g.state, who).filter((a) => a.balance > 0 && lotSpot(g.engine, g.state, a.account) === null);
+    return firstOk(attempt, mine.map((a) => ({ effects: [{ op: 'stow', actor: who, account: a.account, qty: 1, direction: put }, { op: 'time', minutes }] })));
+  },
+  craft: ({ g, who }, attempt) => {
+    const { engine } = g;
+    const resources = Object.keys(Object(Object(Object(engine.vocab).families).resource).entries);
+    // 缺什么料由被拒时给的事实说（物品与件数）：照它经账本补上（开局来源），再试。
+    const grant = (item, qty) => {
+      const resource = resources.find((r) => physicalItemOf(engine, r) === item);
+      if (resource === undefined || !Number.isSafeInteger(qty) || qty < 1) return false;
+      return tx(g, (t) => {
+        const account = openAccount(engine, g.state, who, { kind: resource }, 'purpose_general', t);
+        post(engine, g.state, { legs: [{ source: 'src_genesis', resource, qty }, { account, delta: qty }], reason: 'verb_grant' }, t);
+      }).ok;
+    };
+    const tools = (place) => { try { return fixedToolsAt(engine, g.state, place); } catch { return []; } };
+    for (const place of [...engine.bake.placeTree.parentOf.keys()].sort().filter((x) => tools(x).length > 0)) {
+      if (!g.submitProposal({ effects: [{ op: 'move', subject: who, to: place }] }).ok) continue;
+      // 此时此地有关的配方：可执行菜单里的，加上同一趟准入里被拒进「此刻做不了」的（如缺料，收口四）——只当选情景的来源，期望不从这里推。
+      const view = g.menu(null);
+      const recipes = [...new Set([...view.affordances.flatMap((a) => (Object.hasOwn(a.slots, 'recipe') ? a.slots.recipe : [])), ...view.unavailable.flatMap((u) => (Object.hasOwn(u.slots, 'recipe') ? [u.slots.recipe] : []))])];
+      for (const recipe of recipes) {
+        for (let round = 0; round < 8; round += 1) {
+          const proposal = { effects: [{ op: 'craft', actor: who, recipe, batches: 2 }] };
+          const result = attempt(proposal);
+          if (result.ok) return { proposal, result, pieces: 2 };
+          if (result.facts?.reason !== 'why_missing_input' || !grant(String(result.facts.item), Number(result.facts.want))) break;
+        }
+      }
+    }
+    return null;
+  },
+};
+
+/** 常识矩阵的维度登记表：{id, title, run}。 */
+const DIMENSIONS = [
+  {
+    id: 'scene-take',
+    title: '眼前与取用准入是同一份余量：眼前列出的余量就是取用写者读到的；不在眼前的取用点动手取不到，被拒不花时间也不改眼前',
+    run: async () => {
+      const { g, who } = await openWorld(root('c6-scene-'));
+      const { engine } = g;
+      const stocked = (p) => drawn(g, p).some((d) => heapAvailable(engine, g.state, p, d) > 0n);
+      const point = [...new Set(walkable(g, who))].sort().find(stocked);
+      assert.ok(point !== undefined, '前提：走得到一处此刻取得出东西的取用点');
+      ok(g.submitProposal({ effects: [{ op: 'walk', actor: who, place: point }] }));
+      const shown = () => g.menu(null).scene.sources;
+      const rows = shown();
+      assert.ok(rows.length > 0, '到了取用点就看得见余量');
+      for (const s of rows) {
+        const d = drawn(g, s.place).find((x) => x.stock === s.stock);
+        assert.ok(d !== undefined, `眼前列出的 ${s.place} ${s.stock} 是那里真取得出的东西`);
+        assert.equal(s.qty, String(heapAvailable(engine, g.state, s.place, d)), `眼前的余量与取用准入读到的是同一个数（${s.place} ${s.stock}）`);
+      }
+      // 不在眼前的取用点：按每种取法各试一次，都被拒，不花时间；拒因说得清（人不在那儿）。
+      const seen = new Set(rows.map((s) => s.place));
+      const here = cellOf(g, who);
+      const elsewhere = [...engine.bake.placeTree.parentOf.keys()].sort().find((p) => !seen.has(p) && !inPlace(engine, g.state, here, p) && drawn(g, p).length > 0);
+      assert.ok(elsewhere !== undefined, '前提：世界里另有一处不在眼前的取用点');
+      const before = text(g.state.activities ?? {}) + now(g);
+      const methods = Object.keys(Object(Object(Object(engine.vocab).families).hmethod).entries).sort();
+      const replies = methods.map((method) => g.submitProposal({ effects: [{ op: 'take', actor: who, place: elsewhere, stock: drawn(g, elsewhere)[0].stock, method, effortMinutes: 1 }] }));
+      for (const r of replies) assert.deepEqual([r.ok, r.advancedMinutes], [false, 0], text(r));
+      assert.ok(replies.some((r) => r.facts?.reason === 'why_not_same_place'), `拒因里说了人不在那儿：${text(replies.map((r) => [r.code, r.facts?.reason]))}`);
+      assert.equal(text(g.state.activities ?? {}) + now(g), before, '被拒不占人、不花时间');
+      assert.deepEqual(shown(), rows, '被拒的取用不改眼前');
+    },
+  },
+  {
+    id: 'interrupt-clean',
+    title: '菜单上每个要花时间的动作做到一半失去（或恢复）清醒：活动就此打断，不留活动记录，不白得白丢东西，没走到的不算到，账目守恒；发起被拒、当场做完的不占人不花时间',
+    run: async () => {
+      const { g, who } = await openWorld(root('c6-cut-'));
+      const { engine } = g;
+      ok(g.advance(100));
+      const status = sleepStatus(g);
+      /** @type {string[]} 跑到了的耗时原语 */
+      const timedOps = [];
+      const outcomes = { timed: 0, instant: 0, refused: 0, waits: 0 };
+      for (const act of g.menu(null).affordances.map((a) => a.act)) {
+        const entry = g.menu(null).affordances.find((a) => a.act === act);
+        const intent = entry === undefined ? null : firstIntent(entry);
+        /** @type {any} */
+        const plan = intent === null ? { ok: false } : engine.resolveIntent(g.state, intent);
+        if (!plan.ok) continue;
+        // 只让时间过去的事（等待）不占人，但同样不能在人做不了主之后空转：它的停止判据与打断读同一个谓词，失去清醒即该停，恢复原样即不停。
+        if (plan.proposal.actor === undefined && plan.proposal.effects.length > 0 && plan.proposal.effects.every((e) => handlesOp(String(e.op)) && Object.hasOwn(e, 'minutes'))) {
+          outcomes.waits += 1;
+          assert.equal(typeof plan.stopWhen, 'function', `${act}：等待带着停止判据`);
+          assert.equal(plan.stopWhen(g.state, now(g)), false, `${act}：人好好的，不停`);
+          ok(tx(g, (t) => addStatus(engine, g.state, who, status, status, t, now(g))));
+          const planned = plan.proposal.effects.reduce((n, e) => n + Number(e.minutes), 0);
+          assert.deepEqual(plan.stopWhen(g.state, now(g)), { cause: status, planned }, `${act}：失去清醒，该停表，并说出原因与原本要等的分钟`);
+          ok(tx(g, (t) => removeStatus(engine, g.state, who, status, t)));
+          assert.equal(plan.stopWhen(g.state, now(g)), false, `${act}：恢复清醒，不停`);
+          continue;
+        }
+        // 其余只看由这个人亲手做的事。
+        if (plan.proposal.actor !== who) continue;
+        const start = now(g);
+        const from = cellOf(g, who);
+        const started = startActivity(engine, g.state, plan.proposal, who);
+        if (!started.ok || started.minutes === 0) {
+          outcomes[started.ok ? 'instant' : 'refused'] += 1;
+          assert.equal(g.state.activities?.[who], undefined, `${act}：被拒或当场做完的不占人`);
+          assert.equal(now(g), start, `${act}：被拒或当场做完的不花时间`);
+          continue;
+        }
+        outcomes.timed += 1;
+        timedOps.push(...plan.proposal.effects.map((e) => String(e.op)));
+        assert.equal(g.state.activities[who].due, start + started.minutes, `${act}：占着人直到做完`);
+        if (started.minutes > 1) ok(g.advance(1));
+        const elapsed = now(g) - start;
+        // 做不下去的那一刻：清醒的人失去清醒，睡着的人被弄醒（同一条状态行，方向相反）。
+        const up = awake(engine, g.state, who).ok;
+        const held = totals(g, who);
+        const felt = feeling(g, who);
+        const r = tx(g, (t) => (up ? addStatus(engine, g.state, who, status, status, t, now(g)) : removeStatus(engine, g.state, who, status, t)));
+        ok(r);
+        assert.equal(r.ended.length, 1, `${act}：这笔写入里恰打断一件活动`);
+        const [cut] = r.ended;
+        assert.deepEqual([cut.actor, cut.code, cut.facts.elapsed, cut.facts.planned, typeof cut.facts.cause], [who, 'E-ACT-CAPACITY', elapsed, started.minutes, 'string'], `${act}：带原因、已过分钟与原定分钟`);
+        assert.equal(g.state.activities?.[who], undefined, `${act}：不留活动记录`);
+        settledRight(g, who, cut.facts, held, felt, act);
+        for (const e of plan.proposal.effects) {
+          if (typeof e.place === 'string' && !inPlace(engine, g.state, from, e.place)) assert.equal(inPlace(engine, g.state, cellOf(g, who), e.place), false, `${act}：没走到 ${e.place} 的不算到`);
+        }
+        assert.deepEqual(conservationCheck(engine, g.state), [], `${act}：账目守恒`);
+        if (up) ok(tx(g, (t) => removeStatus(engine, g.state, who, status, t)));
+        assert.equal(awake(engine, g.state, who).ok, true, `${act}：醒过来接着试下一个`);
+      }
+      assert.ok(outcomes.timed > 0, `菜单里至少有一个要花时间的动作被跑到（${text(outcomes)}）`);
+      assert.ok(outcomes.waits > 0, `菜单里的等待被跑到（${text(outcomes)}）`);
+      assert.ok(timedOps.length > 0, '菜单里跑到了要花时间的原语');
+    },
+  },
+  {
+    id: 'save-load',
+    title: '有人的活动进行到一半时存档再读档：进行中的活动与给玩家的投影逐项一致；读档后接着推进，与不存读一口气推进的世界内容相同',
+    run: async () => {
+      const dir = root('c6-save-');
+      const { g } = await openWorld(dir);
+      ok(g.advance(700));
+      const doing = Object.values(g.state.activities ?? {});
+      assert.ok(doing.length > 0, '前提：此刻有人的活动正进行到一半');
+      const saved = saveSlot(g, 0);
+      const back = replay_apply(loadSlot(saved, { saveRoot: dir }));
+      assert.equal(back.saveDigest, saved.saveDigest);
+      assert.equal(sorted(back.state.activities), sorted(g.state.activities), '进行中的活动（连同随活动存着的进行中数据）逐项一致');
+      assert.equal(sorted(back.menu(null)), sorted(g.menu(null)), '给玩家的投影逐项一致');
+      ok(g.advance(300));
+      ok(back.advance(300));
+      assert.equal(sorted(back.state), sorted(g.state), '读档后接着推进，与不存读的世界相同');
+    },
+  },
+  {
+    id: 'same-entry',
+    title: '玩家与居民同一条路：同一个原语经同一个入口开始，同一笔写入里同样被打断，不清醒时谁都开始不了新的事；生命周期各处不认是不是玩家',
+    run: async () => {
+      const { g, who, residents } = await openWorld(root('c6-same-'));
+      const { engine } = g;
+      const status = sleepStatus(g);
+      const idle = residents.find((id) => g.state.activities?.[id] === undefined && awake(engine, g.state, id).ok && (farthest(g, id)?.planned ?? 0) >= 2);
+      assert.ok(idle !== undefined && (farthest(g, who)?.planned ?? 0) >= 2, '前提：玩家与一位闲着的居民各有一处要走 2 分钟以上');
+      const pair = [who, idle].map((id) => ({ id, ...farthest(g, id) }));
+      const started = pair.map((p) => startActivity(engine, g.state, { effects: [{ op: 'walk', actor: p.id, place: p.place }] }, p.id));
+      for (const s of started) ok(s);
+      ok(g.advance(1));
+      const r = tx(g, (t) => { for (const p of pair) addStatus(engine, g.state, p.id, status, status, t, now(g)); });
+      ok(r);
+      assert.deepEqual(r.ended.map((e) => [e.actor, e.code, e.facts.cause, e.facts.elapsed]), pair.map((p) => [p.id, 'E-ACT-CAPACITY', status, 1]), '两个人在同一笔写入里同样被打断');
+      assert.deepEqual(r.ended.map((e) => e.facts.planned), started.map((s) => s.minutes));
+      for (const p of pair) {
+        assert.equal(g.state.activities?.[p.id], undefined);
+        assert.equal(inPlace(engine, g.state, cellOf(g, p.id), p.place), false, '没走到的不算到');
+      }
+      // 不清醒时：玩家提交动作被拒、不花时间；居民过了半个钟头也没开始任何事、没挪地方。
+      const refused = g.submitProposal({ effects: [{ op: 'walk', actor: who, place: pair[0].place }] });
+      assert.deepEqual([refused.ok, refused.code, refused.advancedMinutes], [false, 'E-ACT-CAPACITY', 0]);
+      const lying = cellOf(g, pair[1].id);
+      ok(g.advance(30));
+      assert.equal(g.state.activities?.[pair[1].id], undefined, '不清醒的居民同样开始不了新的事');
+      assert.equal(sameCell(cellOf(g, pair[1].id), lying), true);
+      // 生命周期各处的源码里不出现任何「是不是玩家」的判断。
+      const files = lifecycleFiles();
+      assert.ok(files.length > 2, `前提：扫到了生命周期协议的参与者（${files.length} 个文件）`);
+      for (const f of files) assert.equal(/controlledByPlayer|isAvatar|isPlayer/.test(readFileSync(f, 'utf8')), false, `${f} 里出现了玩家身份判断`);
+    },
+  },
+  {
+    id: 'one-reader',
+    title: '规则层不读活动记录去猜自己是开工还是到期：活动记录的各项只有内核读写，规则层问「在不在忙、忙到几时、在做什么」只经内核的一个读口；也不拿到期时刻比早晚另判忙不忙',
+    run: async () => {
+      const files = sources(join(SERVER, 'rules'));
+      assert.ok(files.length > 0, '前提：扫到了规则层的源码');
+      const peeking = files.filter((f) => /\bactivities_[a-z]+\b/.test(readFileSync(f, 'utf8'))).map((f) => f.slice(SERVER.length));
+      assert.deepEqual(peeking, [], '这些规则层文件直接碰了活动记录的路径');
+      // 「是不是正忙」只问内核的 isBusy（kernel/transaction.mjs）：规则层不拿 activityOf 交回的到期时刻比早晚，另判一套「到点了、只是没收尾的不算忙」。
+      // 到期时刻只许原样交出去当时刻用（定下一次拿主意、单子留到几时）。先核这把尺子自己量得出：四种写法都认得，原样交出去的两种不误伤。
+      const judging = [
+        'const free = (o) => !inTalk.has(o.maker) && (!isBusy(engine, state, o.maker) || Number(activityOf(engine, state, o.maker)?.due) <= at);',
+        'const due = activityOf(engine, state, id)?.due;\nif (due > at) return [];',
+        'const { due } = activityOf(engine, state, id) ?? {};\nreturn at < due;',
+        'const act = activityOf(engine, state, id);\nconst busy = act !== null && act.due > at;',
+      ];
+      for (const src of judging) assert.equal(dueJudged(src).length, 1, `前提：这种拿到期时刻比早晚的写法扫得出：${src}`);
+      const passing = [
+        'trade(activityOf(engine, state, id)?.due ?? at);',
+        'const expires = activityOf(engine, state, id)?.due ?? at;\nreconcile(expires);\nif (n < 2) return;',
+      ];
+      for (const src of passing) assert.deepEqual(dueJudged(src), [], `前提：原样交出去当时刻用的不算：${src}`);
+      const second = files.flatMap((f) => dueJudged(readFileSync(f, 'utf8')).map((s) => `${f.slice(SERVER.length)}: ${s}`));
+      assert.deepEqual(second, [], '这些规则层语句拿活动的到期时刻比早晚（正忙的第二套判法）');
+    },
+  },
+];
+
+for (const d of DIMENSIONS) test(`${d.id}｜${d.title}`, d.run);
+
+/**
+ * 一个要花时间的原语的常识检验（每个原语一条用例，互不牵连：一个原语的情景凑不出、或世界被破坏后跑得慢，不挡别的原语各自在自己的断言上红）：
+ * 打断一栏——做到一半人做不了主了，不留记录、不白得白丢、没到的不算到、守恒；到期一栏——走玩家的真实入口一口气做完，花了时间、留下了东西或身体轻了、人能接着做事。
+ * @param {string} op
+ */
+async function timedOpRun(op) {
+  const h = await openWorld(root('c6-op-'));
+  const { g, who } = h;
+  const { engine } = g;
+  const status = sleepStatus(g);
+  // ---- 打断：开始活动的入口（居民拿主意走的也是它），做到一半人做不了主了 ----
+  const begun = SCENES[op](h, (proposal) => startActivity(engine, g.state, proposal, who));
+  assert.ok(begun !== null, `${op}：凑不出做得成的情景`);
+  const started = begun.result;
+  assert.ok(begun.proposal.effects.some((e) => e.op === op), `${op}：情景给的提案里有这个原语`);
+  assert.ok(started.minutes > 0, `${op}：开始的是一件要花时间的活动`);
+  const start = now(g);
+  const from = cellOf(g, who);
+  // 差一分钟做完时打断（只要 1 分钟的事一开工就打断）：一件件做的事这时已经做完了一件以上。
+  if (started.minutes > 1) ok(g.advance(started.minutes - 1));
+  const elapsed = now(g) - start;
+  // 清醒的人失去清醒，睡着的人被弄醒（同一条状态行，方向相反）。
+  const up = awake(engine, g.state, who).ok;
+  const held = totals(g, who);
+  const felt = feeling(g, who);
+  const r = tx(g, (t) => (up ? addStatus(engine, g.state, who, status, status, t, now(g)) : removeStatus(engine, g.state, who, status, t)));
+  ok(r);
+  assert.deepEqual(r.ended.map((e) => [e.actor, e.code, e.facts.elapsed, e.facts.planned, typeof e.facts.cause]), [[who, 'E-ACT-CAPACITY', elapsed, started.minutes, 'string']], `${op}：恰打断这一件，带原因、已过分钟与原定分钟`);
+  assert.equal(g.state.activities?.[who], undefined, `${op}：被打断不留活动记录`);
+  const cut = r.ended[0].facts;
+  if (Object.hasOwn(begun, 'pieces')) {
+    // 一件件做的事：做完的整件数按规则手算 ⌊原本要的件数 × 已过分钟 ÷ 原定分钟⌋，至少一件，打断事实照实报、东西真的落袋。
+    assert.ok(started.minutes >= 2, `${op}：情景开的工时不少于 2 分钟（${started.minutes}）`);
+    const asked = begun.pieces ?? Number(cut.asked);
+    assert.equal(Number(cut.asked), asked, `${op}：打断事实里「原本要」的件数`);
+    const done = Math.floor((asked * elapsed) / started.minutes);
+    assert.ok(done >= 1, `${op}：差一分钟做完时至少做完了一件（原本要 ${asked}）`);
+    assert.equal(Number(cut.qty ?? cut.batches), done, `${op}：做完的整件照实报（手算 ${done}）`);
+  }
+  settledRight(g, who, cut, held, felt, op);
+  // 这个原语被打断后自己该落的账（情景登记的 after：如睡眠的打断写者把亏空结算到醒来这一刻）。
+  if (typeof begun.after === 'function') begun.after({ r, elapsed });
+  // 走了路的：人离开了起点那一格（落在已经走到的地方）。
+  if (elapsed > 0 && begun.proposal.effects.some((e) => e.op === op && typeof e.place === 'string' && !inPlace(engine, g.state, from, e.place))) {
+    assert.equal(sameCell(cellOf(g, who), from), false, `${op}：朝别处走了 ${elapsed} 分钟，人不在起点那一格`);
+  }
+  for (const e of begun.proposal.effects) {
+    if (typeof e.place === 'string' && !inPlace(engine, g.state, from, e.place)) assert.equal(inPlace(engine, g.state, cellOf(g, who), e.place), false, `${op}：没走到 ${e.place} 的不算到`);
+  }
+  assert.deepEqual(conservationCheck(engine, g.state), [], `${op}：被打断后账目守恒`);
+  if (up) ok(tx(g, (t) => removeStatus(engine, g.state, who, status, t)));
+  assert.equal(awake(engine, g.state, who).ok, true, `${op}：醒过来`);
+  // ---- 到期：同一个情景再起一次，这回走玩家的真实入口一口气做完 ----
+  /** @type {any} */
+  let seen = null;
+  const done = SCENES[op](h, (proposal) => {
+    seen = { deeds: deeds(g, who), courses: needCourses(engine, g.state, who, now(g)), at: now(g) };
+    return g.submitProposal(proposal);
+  });
+  assert.ok(done !== null && seen !== null, `${op}：第二回凑不出做得成的情景`);
+  const { proposal, result } = done;
+  assert.ok(result.advancedMinutes > 0 && now(g) === seen.at + result.advancedMinutes, `${op}：要花时间的事花了时间（${text(result)}）`);
+  assert.equal(g.state.activities?.[who], undefined, `${op}：做完不留活动记录`);
+  assert.equal(awake(engine, g.state, who).ok, true, `${op}：做完之后人能接着做事`);
+  const onlyTime = proposal.effects.every((e) => handlesOp(String(e.op)) && Object.hasOwn(e, 'minutes'));
+  const left = deeds(g, who) !== seen.deeds || relieved(g, who, seen.courses, result.advancedMinutes);
+  // 只是让时间过去的事什么都不该留下；其余的做完了总得留下点什么：人挪了地方、货动了，或身体哪一条需要比干等着轻了。
+  assert.equal(left, !onlyTime, `${op}：到期${onlyTime ? '不该' : '应当'}留下做过的事`);
+  assert.deepEqual(conservationCheck(engine, g.state), [], `${op}：到期后账目守恒`);
+}
+
+// 每一个要花时间的原语（凡向内核领了阶段的写者登记的，加内核自带、参数是分钟数的原语；从登记与源码现扫）各登记一条用例。
+const OPS_PROBE = await openWorld(root('c6-ops-'));
+const OPS = timedOps(OPS_PROBE.g.engine);
+/** 登记了用例的原语（防缺口一条据此核）。 @type {string[]} */
+const REGISTERED = [];
+for (const op of OPS) {
+  REGISTERED.push(op);
+  test(`every-timed-op｜${op}｜到期真的做成了事（花了时间、留下了东西或身体轻了、人能接着做事），做到一半被打断收得干净（不留记录、不白得白丢、没到的不算到、守恒）`, () => timedOpRun(op));
+}
+test('every-timed-op｜防缺口：扫到的每个耗时原语都有情景、都登记了用例；凡登记了打断写者的原语（走到半路、睡到一半、做工取用吃喝做完的整件各有要收的尾）都在其中，各自的用例里真的被打断一次', () => {
+  assert.ok(OPS.length > 0, '前提：扫到了要花时间的原语');
+  for (const op of OPS) {
+    assert.equal(typeof SCENES[op], 'function', `要花时间的原语 ${op} 在矩阵里没有情景（扫到的：${OPS.join()}）`);
+    assert.ok(REGISTERED.includes(op), `要花时间的原语 ${op} 没登记用例（登记了的：${REGISTERED.join()}）`);
+  }
+  for (const op of OPS_PROBE.g.engine.interruptWriters.keys()) assert.ok(REGISTERED.includes(op), `登记了打断写者的原语 ${op} 没有用例去真的打断它（登记了的：${REGISTERED.join()}）`);
+});
+

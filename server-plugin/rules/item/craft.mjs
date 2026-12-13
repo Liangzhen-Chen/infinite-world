@@ -8,13 +8,20 @@
 //   技能：读数 s = skillValue(行动者, 配方 skill)（已含身体折算）；读不出即拒。低于 skillMin 也许动手（线 9，亮圳 12-07 去硬门槛），手生只是更慢、更常做坏。
 //   耗时：⌈配方 minutes × batches × lookup(rules.crafting.masteryTimeCurve, s)⌉ 分钟，如数推进；带 maxMinutes 时超出即拒。做坏的批次时间照花。
 //   成败：每批做坏的概率 p = lookup(rules.crafting.gapFailCurve, s − skillMin)（差距 ≥ 0 时为 0，即达到门槛后与去门槛前逐字节同）；
-//     逐批确定性抽签 drawByKey('craft','craft_batch')：对象段 [行动者, 配方]，第 i 批（从 0 数）时刻段取开工分钟 + i（到期结算读 activities_start，开工试写即此刻；
+//     逐批确定性抽签 drawByKey('craft','craft_batch')：对象段 [行动者, 配方]，第 i 批（从 0 数）时刻段取开工分钟 + i（内核经 ctx.start 交来：到期结算时是活动记录的开工时刻，开工试写即此刻；
 //     骰值键成分只收代号与整数，批序放进时刻段；每批至少一分钟时与同人同配方下一次开工的时刻不重叠），[0,1] 均匀数 < p 即这批做坏。
 //     做坏的批次原料照扣：产物有 breaksInto 的，坏件按质量守恒碎成残料（rules/item/wear.mjs#breakPieces，与器物用碎同一处），全部落在脚下，原料走成对的加工去处；
 //     这批产物一样残料也没有的，原料整批损耗入 rules.economyLedger.craft.lossSink（不配对来源）。阶段性简化：不出“次品”件——散货批次没有品质与耐久的落点
 //     （qualityTier 只挂逐件实例）；退场条件 = 实例化产出与品质档、或原料可回收属性建成后，改出次品或退回部分原料。
-//   maxMinutes 只在开工时查（准入）；开工把读到的熟练度记在 crafting.<行动者>，到期按它结算：耗时、成败、产出即开工时的计划，练习分钟按配方标准工时 × 批数（不按熟练度或减益拉长的实际耗时，做坏也照练），
-//   中途身体状态让读数降了不作废；到期仍现核人清醒、原料与工具够得着。
+//   maxMinutes 与人清醒只在开工时查（准入）；开工把读到的熟练度随活动记录存着（写者交回 hold，内核到期结算时经 ctx.held 交还），到期按它结算：耗时、成败、产出即开工时的计划，
+//   练习分钟按配方标准工时 × 批数（不按熟练度或减益拉长的实际耗时，做坏也照练），中途身体状态让读数降了不作废；到期只现核原料与工具够得着，按实有的批数做，
+//   并交回事实 {batches 实做批数, failed 其中做坏的, asked 开工时要做的}。
+//   做到一半人做不下去了（失去清醒、人没了）由内核打断（craftInterrupted；李白 12-13 裁 A，总纲 2.5 按实结算）：已经做完的整批照实落账——
+//     做完的批数 = ⌊要做的批数 × 已过分钟 ÷ 原定分钟⌋（每批耗时相同，load/primitive-writers.mjs#wholeDone），再按此刻够得着的料取做得了的批数；
+//     这几批与到期结算同一份计划、同一个写法（扣料、出成品与洒落、记练习，成败按开工锁定的熟练度与同一组逐批抽签的前几批），事实同样是 {batches, failed, asked}；
+//     没成形的那半批不扣料、不出东西，一批都没做完的什么也不动。随活动存着的熟练度随活动记录一并删去。
+//     阶段性简化（总纲 1.3.3）：半成品未建模——做到一半的那一批料原样还在、花掉的工夫不留痕迹；原因：散货批次没有「加工进度」的落点；
+//     前置依赖与退场里程碑：引入半成品或废料系统后，半批改记半成品（或按进度损耗），本条撤除。
 //   产出：做成的批次里每个产出行 qty（fixed 分布）× 成批数 件；洒落 = ⌊产出件数 × lookup(rules.crafting.skillYieldCurve, s)⌋ 件，落在行动者脚下这一格（脚下这一处已有本人同种的堆即并进去，
 //     记在行动者名下，可再拾），其余是成品（并进行动者随身同用途的那一批散货）；记进哪一户都只问账本的唯一入账点 ledger.mjs#lotFor。成品 + 洒落 = 产出件数，一件不丢。
 //     取整向下：件数 × 比例不足 1 即不洒（例：新手比例 0.1，一批 5 件洒 0 件，两批 10 件洒 1 件；李白 12-02 裁定 5）。
@@ -26,18 +33,17 @@
 // 缺口：工具磨损（item.wearPerUse、配方 toolWear）v1 不做，石臼无限并用、不磨损（李白 12-02 裁定 6）。居民经同一原语做工，何时做见 rules/act/work-mind.mjs。
 // 归族（总纲 2.5「参数化标准复合模板」）：craft 不是新的正交原语族，只是 ledger.post（成对 sink_transform/src_transform、质量守恒）加 skill 练习律的复合模板，
 // 原语目录挂现有 transfer 族，待内核瘦身期归并（李白 12-02 裁定 2）。
-// 先判清醒（awake）不够即 E-ACT-CAPACITY；世界状态上的拒绝 E-ACT-PRECONDITION（带给玩家看的 reason）；参数不合 E-EFF-PARAM。解析阶段与写入阶段各核一遍，计划不同即拒。
+// 开工先判清醒（awake）不够即 E-ACT-CAPACITY；世界状态上的拒绝 E-ACT-PRECONDITION（带给玩家看的 reason）；参数不合 E-EFF-PARAM。解析阶段与写入阶段各核一遍，计划不同即拒。
 import { KernelError } from '../../kernel/errors.mjs';
 import { dim, dimOrNull, lookupCurve } from '../../kernel/dimensions.mjs';
-import { deleteMatch, kindOfEntity, readPath, writePath } from '../../kernel/storage.mjs';
+import { kindOfEntity, readPath } from '../../kernel/storage.mjs';
+import { PHASE } from '../../kernel/transaction.mjs';
 import { fixedUnits, fixedMultiply, fixedScale, fixedToNumber } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
-import { handlerEntry } from '../lifecycle/terminate.mjs';
-import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
+import { possible, registerInterruptWriter, registerPrimitiveWriter, wholeDone } from '../load/primitive-writers.mjs';
 import { awake } from '../body/action-capacity.mjs';
 import { LEDGER, accountsOf, drawAcross, lotFor, parseAccount, physicalItemOf, post } from '../economy/ledger.mjs';
 import { distributionMax, drawByKey } from '../gen/sample.mjs';
-import { clockMinute } from '../../kernel/scheduler.mjs';
 import { breakPieces } from './wear.mjs';
 import { atHand, inReach } from '../place/reach.mjs';
 import { placeOf } from '../place/zone.mjs';
@@ -264,8 +270,10 @@ function planCraft(engine, state, effect, minute, locked) {
   if (effect.maxMinutes !== undefined && !isCount(effect.maxMinutes)) throw new KernelError('E-EFF-PARAM', {}, 'craft.maxMinutes must be a positive safe integer');
   if (engine.registry.kindOfLoaded(recipe) !== RECIPE_KIND) throw new KernelError('E-EFF-PARAM', {}, `craft.recipe ${JSON.stringify(recipe)} is not a recipe row`);
   kindOfEntity(engine, state, actor);
-  const up = awake(engine, state, actor);
-  if (!up.ok) throw new KernelError('E-ACT-CAPACITY', {}, `${actor} is not awake (${up.reason})`);
+  if (locked === undefined) {
+    const up = awake(engine, state, actor);
+    if (!up.ok) throw new KernelError('E-ACT-CAPACITY', {}, `${actor} is not awake (${up.reason})`);
+  }
   checkRecipeMass(engine, recipe);
   const skill = String(recipeCol(engine, recipe, COL.skill));
   const skillMin = Number(recipeCol(engine, recipe, COL.skillMin));
@@ -273,7 +281,7 @@ function planCraft(engine, state, effect, minute, locked) {
   if (!read.known) throw new KernelError('E-ACT-CAPACITY', {}, `${actor}: ${skill} cannot be read now`);
   const s = Number(read.value);
   // 原料：开工须够全部批数；到期少了按手上实有的料做最多的批数（1..batches，逐批抽签只看前 n 批），一批也做不成或缺工具才作废（李白 12-08 Q1-4）。
-  // 阶段性简化：开工不占料、做到一半不能中断，所以到期才按实有结算；退场条件 = 开工即占料 + 可中断的活动。
+  // 阶段性简化：开工不占料，所以到期才按实有结算；退场条件 = 开工即占料。
   const pool = reachable(engine, state, actor);
   const tools = fixedToolsAt(engine, state, placeOf(engine, state, actor));
   let pick = pickInputs(engine, recipe, actor, pool, tools, batches);
@@ -377,35 +385,54 @@ function writeCraft(engine, state, p, tx) {
   practice(engine, state, { subject: p.actor, skill: p.skill, source: String(ruleValue(engine.docData, CRAFTING, RULE.practiceSource)), minutes: Number(recipeCol(engine, p.recipe, COL.minutes)) * p.batches, difficulty: p.skillMin }, tx);
 }
 
-/** craft 的写者（见文件头）。 @param {CraftEngine} engine @param {object} state @param {Record<string, unknown>} effect */
-export function craftWriter(engine, state, effect) {
-  const actor = String(effect.actor);
-  // 有到期时刻即是到期结算（开工时没有：startActivity 对已有活动直接拒）；写入时活动记录已删，所以在这里定下。
-  const due = readPath(state, engine.P.activities_due(actor));
-  const locked = due === undefined ? undefined : Number(readPath(state, engine.P.crafting(actor)));
-  // 抽签时刻 = 开工分钟：到期结算读活动记录的开工时刻，开工准入与试写即此刻（试写之后内核把此刻记作开工时刻）。
-  const minute = due === undefined ? clockMinute(engine, state) : Number(readPath(state, engine.P.activities_start(actor)));
+/**
+ * craft 的写者（见文件头）。开工准入与到期结算由内核明说（ctx.phase）；到期结算按开工时读到的熟练度（ctx.held，开工时经 hold 交给内核随活动存着）。
+ * 抽签时刻 = 开工分钟 ctx.start：开工准入与试写即此刻，到期结算是活动记录的开工时刻。
+ * @param {CraftEngine} engine @param {object} state @param {Record<string, unknown>} effect @param {{phase: string, start: number, held?: unknown}} ctx
+ */
+export function craftWriter(engine, state, effect, ctx) {
+  const settling = ctx.phase === PHASE.settle;
+  if (settling && typeof ctx.held !== 'number') throw new KernelError('E-DIM-STRUCT-FIELD', {}, `craft ${String(effect.recipe)}: the skill read when it began was not kept with the activity`);
+  const locked = settling ? Number(ctx.held) : undefined;
+  const minute = ctx.start;
   const plan = planCraft(engine, state, effect, minute, locked);
   hereOf(engine, state, plan.actor);
   return {
     advanceMinutes: plan.minutes,
-    begin: (/** @type {unknown} */ tx) => { writePath(state, engine.P.crafting(actor), plan.s, tx); },
+    hold: plan.s,
     write: (/** @type {unknown} */ tx) => {
       const now = planCraft(engine, state, effect, minute, locked);
       if (planKey(now) !== planKey(plan)) throw refuse(`craft ${plan.recipe}: what can be had or how long it takes changed since it was planned`, { reason: 'why_plan_changed' });
       writeCraft(engine, state, now, tx);
+      return { batches: now.batches, failed: now.failed, asked: Number(effect.batches) };
     },
   };
 }
 
-/** 活动结束（做成或做不成）清掉开工时记的熟练度。 @param {CraftEngine} engine @param {object} state @param {string} actor @param {unknown} tx */
-export function clearCrafting(engine, state, actor, tx) {
-  const path = engine.P.crafting(actor);
-  if (readPath(state, path) !== undefined) deleteMatch(engine, state, path.pattern, path.segs, tx);
+/**
+ * craft 的打断写者（见文件头）：已经做完的整批照实落账，交回事实 {batches, failed, asked}；一批都没做完、料或工具已够不着即没有要落的账。
+ * @param {CraftEngine} engine @param {object} state @param {Record<string, unknown>} effect @param {{start: number, elapsed: number, planned: number, held?: unknown}} ctx
+ * @returns {((tx: unknown) => Record<string, number>) | undefined}
+ */
+export function craftInterrupted(engine, state, effect, ctx) {
+  const asked = Number(effect.batches);
+  const done = wholeDone(asked, ctx);
+  if (done < 1 || typeof ctx.held !== 'number') return undefined;
+  const locked = ctx.held;
+  // 与到期结算同一份核对：按开工锁定的熟练度排前 done 批的计划，人还得有个落脚处（洒落要落地）。
+  const plan = possible(() => {
+    const p = planCraft(engine, state, { ...effect, batches: done }, ctx.start, locked);
+    hereOf(engine, state, p.actor);
+    return p;
+  });
+  if (plan === null) return undefined;
+  return (tx) => {
+    writeCraft(engine, state, plan, tx);
+    return { batches: plan.batches, failed: plan.failed, asked };
+  };
 }
-
-/** 活动收尾的登记项（item 域 manifest 收齐）。 */
-export const CRAFTING_CLEANUP = handlerEntry('rules/item/craft.mjs#clearCrafting', clearCrafting);
 
 /** craft 原语写者的登记项（systems.craft.primitiveWriter；item 域 manifest 收齐）。 */
 export const CRAFT_WRITER = registerPrimitiveWriter('rules/item/craft.mjs#craftWriter', craftWriter);
+/** craft 打断写者的登记项（systems.craft.interruptWriter；item 域 manifest 收齐）。 */
+export const CRAFT_INTERRUPTED = registerInterruptWriter('rules/item/craft.mjs#craftInterrupted', craftInterrupted);

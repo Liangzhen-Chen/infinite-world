@@ -7,10 +7,14 @@
 // 穿上（wear）：随身的逐件物（恰一条 (行动者, carryKind) 边），物品类命中 rules.social.outfit.placement 里 holder=self 且带 whenClass 的那一条，换开该条的 holdingKind 边；批次不动。
 // 取出（takeout）：随身（或穿着）的容器里装着的逐件物，装入边换回随身携带边；批次不动，容器不在身上不能取。
 // 脱下（doff）：行动者持着该 holdingKind 边的那一件，换回 carryKind 边。不认任何物品、组件类或持有种类代号（李白 12-04 批）。
-// 先判清醒（awake）再判能力（can），不够即 E-ACT-CAPACITY（同 take）；账户不是自己的、数量超过余额、不在住处、放着的东西不在这里等世界状态上的拒绝是 E-ACT-PRECONDITION；参数不合是 E-EFF-PARAM。
+// 开工先判清醒（awake）再判能力（can），不够即 E-ACT-CAPACITY（同 take）；账户不是自己的、数量超过余额、不在住处、放着的东西不在这里等世界状态上的拒绝是 E-ACT-PRECONDITION；参数不合是 E-EFF-PARAM。
 // 解析阶段与写入阶段各把整套核对做一遍（同一提案里前面的效果可能已改了状态，同 takeWriter）；全过才写。
+// 开工准入与到期结算由内核明说（ctx.phase，kernel/transaction.mjs#PHASE）：存放花的工夫由同一提案里的 time 给，到期才挪货。到期不重核人清醒与能力（做到一半做不下去的由内核打断，货没动）；
+// 只按此刻实有的挪——这批货中途少了就挪剩下的，一件不剩才拒（带实有与所需）——并交回事实 {qty 实际挪的件数, asked 原本要挪的件数}。
 //
-// 放下（put）：落点现在为空；行动者此刻任意可达的所在地点都能放（李白 12-06 批：超重在野外也要能放下才能再走），落点记为 zoneAt(位置)，物主不变；物须是实物（资源条目有 outfit.resourceItemField）。
+// 放下（put）：落点现在为空；行动者此刻任意可达的所在地点都能放（李白 12-06 批：超重在野外也要能放下才能再走），落点记为 zoneAt(位置)，物须是实物（资源条目有 outfit.resourceItemField）。
+//   物主照旧是行动者本人；带可选参数 to 时放下后记到 to 名下（如到家把锅罐交给家户，家里人都用得上）——to 只许是行动者有名分的持有人
+//   （同户、授权；place/reach.mjs#standingWith，与拿别人放着的货同一处判；无主的不算：东西不能记到死人、残骸、地点名下），其余拒。玩家与居民同一个原语、同样耗时。
 //   逐件物（实例批次）：其位置边须恰是 (行动者, carryKind) 一条，放下时把它关掉；穿在身上（先脱下）或装在别的容器里的（还没有取出的动作，勘误欠着）拒。
 //   容器：里面装着逐件物（持有边里它是持有者）的不放（欠着）；盛着取用产物的连内容物一起放下、一起拿起，同一事务、同一落点（盛了什么由 resource-field.mjs#vesselContents 现算，与装载同一规则）。
 //   取用产物（takePairs 里的产物，如取来的水）不能单独散着放下；单独拿起须随身容器还装得下。拿起放着的容器只带它按装载次序分到的那份。
@@ -20,13 +24,15 @@ import { KernelError } from '../../kernel/errors.mjs';
 import { dimOrNull } from '../../kernel/dimensions.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
 import { ruleValue } from '../load/registry.mjs';
-import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
+import { PHASE } from '../../kernel/transaction.mjs';
+import { possible, registerPrimitiveWriter } from '../load/primitive-writers.mjs';
+import { notifyHanded } from '../lifecycle/terminate.mjs';
 import { awake, can, terminated } from '../body/action-capacity.mjs';
 import { outfitRule } from '../social/outfit.mjs';
 import { SOCIAL, holdingsOf, holdersOf, openHolding, closeHolding, containingKinds } from '../social/holdings.mjs';
-import { LEDGER, accountsOf, isSpendable, lotFor, lotSpot, parseAccount, physicalItemOf, post, postPickup, takePairs, qtyOf, factQty, minQty } from '../economy/ledger.mjs';
+import { LEDGER, accountsOf, isSpendable, lotFor, lotSpot, parseAccount, physicalItemOf, post, postPickup, takePairs, qtyOf, factQty, minQty, countNumber } from '../economy/ledger.mjs';
 import { zoneAt } from './zone.mjs';
-import { withinReach, mayTakeFrom } from './reach.mjs';
+import { withinReach, mayTakeFrom, standingWith } from './reach.mjs';
 import { lotAt, roomOnPerson, vesselContents } from './resource-field.mjs';
 
 /** 本文件读的 engine 字段：取用与装载要的（StockEngine）加持有写者要的（SocialEngine）。 @typedef {import('./resource-field.mjs').StockEngine & import('../social/holdings.mjs').SocialEngine} StowEngine */
@@ -40,6 +46,8 @@ const INSTANCE_LOT = 'instanceLotPrefix';
 const POS = 'pos';
 // 能动别人的货的处理项：只有拿起（放下只放自己的）。
 const TAKES_OTHERS = 'pick';
+// 可以把货记到别人名下的方向（处理项 put：放下；见 planStow 的 to）。
+const GIVES_TO = 'put';
 /** 拒收（E-ACT-PRECONDITION）：why 给开发者看；facts 是给玩家看的客观事实（reason 代号与数，PLAY1 李白 12-02 全甲），经 errors.mjs#factsOf 回到回包。 */
 const refuse = (/** @type {string} */ why, /** @type {Record<string, string | number>} */ facts = {}) => new KernelError('E-ACT-PRECONDITION', facts, why);
 
@@ -173,13 +181,13 @@ const HANDLERS = {
 };
 
 /**
- * 存放的计划（解析阶段与写入阶段同一份纯读核对，见文件头）。
- * @param {StowEngine} engine @param {object} state @param {Record<string, unknown>} effect @returns {StowPlan}
+ * 存放的计划（解析阶段与写入阶段同一份纯读核对，见文件头）。settling 为真即到期结算：人清醒、做得了只在开工核，件数按此刻实有的（要的与实有里小的那个）。
+ * @param {StowEngine} engine @param {object} state @param {Record<string, unknown>} effect @param {boolean} [settling] @returns {StowPlan}
  */
-function planStow(engine, state, effect) {
+function planStow(engine, state, effect, settling = false) {
   const actor = String(effect.actor);
-  const qty = qtyOf(effect.qty);
-  if (qty === null || qty < 1n) throw new KernelError('E-EFF-PARAM', {}, 'stow.qty must be a positive integer');
+  const asked = qtyOf(effect.qty);
+  if (asked === null || asked < 1n) throw new KernelError('E-EFF-PARAM', {}, 'stow.qty must be a positive integer');
   const { holder, purpose, resource, key } = parseAccount(engine, effect.account);
   const text = String(effect.account);
   const entries = Object(Object(Object(engine.vocab).families)[STOW_FAMILY]).entries;
@@ -188,29 +196,37 @@ function planStow(engine, state, effect) {
   const handler = Object(entry).handler;
   if (typeof handler !== 'string' || !Object.hasOwn(HANDLERS, handler)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${STOW_FAMILY} ${String(effect.direction)}: handler ${JSON.stringify(handler)} has no rule`);
   const rule = stowRule(engine);
-  const up = awake(engine, state, actor);
-  if (!up.ok) throw new KernelError('E-ACT-CAPACITY', {}, `${actor} is not awake (${up.reason})`);
-  for (const cap of rule.capabilities) {
-    const c = can(engine, state, actor, cap);
-    if (!c.ok) throw new KernelError('E-ACT-CAPACITY', {}, `${actor} cannot do this: ${cap} not enough (${c.reason})`);
+  if (!settling) {
+    const up = awake(engine, state, actor);
+    if (!up.ok) throw new KernelError('E-ACT-CAPACITY', {}, `${actor} is not awake (${up.reason})`);
+    for (const cap of rule.capabilities) {
+      const c = can(engine, state, actor, cap);
+      if (!c.ok) throw new KernelError('E-ACT-CAPACITY', {}, `${actor} cannot do this: ${cap} not enough (${c.reason})`);
+    }
   }
   const mine = holder === actor || (handler === TAKES_OTHERS && withinReach(engine, state, actor, text)) ? accountsOf(engine, state, holder).find((a) => a.account === text) : undefined;
   if (mine === undefined) throw refuse(`${text} is neither an open account of ${actor} nor lying within reach`, { reason: 'why_not_within_reach' });
   if (holder !== actor && !mayTakeFrom(engine, state, actor, holder)) throw refuse(`${text} belongs to ${holder}, ${actor} has no standing to take it`, { reason: 'why_not_yours' });
-  if (qty > mine.balance) throw refuse(`${String(effect.account)} holds ${mine.balance}, not ${qty}`, { reason: 'why_not_enough', have: factQty(mine.balance), want: factQty(qty) });
+  // 开工须够要的件数；到期时间已经花了，挪此刻实有的，一件不剩才拒。
+  const qty = settling ? minQty(asked, mine.balance) : asked;
+  if (qty < 1n || qty > mine.balance) throw refuse(`${String(effect.account)} holds ${mine.balance}, not ${asked}`, { reason: 'why_not_enough', have: factQty(mine.balance), want: factQty(asked) });
   if (!isSpendable(engine, purpose)) throw refuse(`${String(effect.account)} is set aside (${purpose}), its owner cannot move it`, { reason: 'why_set_aside' });
   if (physicalItemOf(engine, resource) === null) throw refuse(`${resource} is not a physical thing, it cannot be put down or picked up`, { reason: 'why_not_physical' });
   const here = posOf(engine, state, actor);
   if (here === null || zoneAt(engine, state, here) === null) throw refuse(`${actor} has no known place to do this in`, { reason: 'why_no_place' });
-  return HANDLERS[handler](engine, state, { actor, holder, owner: actor, contents: [], account: text, key, resource, purpose, balance: mine.balance, qty, spot: null, closeEdge: null, openCarry: null, move: true, reason: rule.reason, handler }, here);
+  // 放下后记到谁名下：缺省本人；给了 to 须是放下、且行动者对 to 有同户或授权的名分（reach.mjs#standingWith，与 mayTakeFrom 同一处判；无主的不算）。
+  const owner = effect.to === undefined ? actor : String(effect.to);
+  if (owner !== actor && handler !== GIVES_TO) throw new KernelError('E-EFF-PARAM', {}, `stow.to only goes with putting down, not ${String(effect.direction)}`);
+  if (owner !== actor && !standingWith(engine, state, actor, owner)) throw refuse(`${actor} has no standing with ${owner} to leave things in its name`, { reason: 'why_not_yours' });
+  return HANDLERS[handler](engine, state, { actor, holder, owner, contents: [], account: text, key, resource, purpose, balance: mine.balance, qty, spot: null, closeEdge: null, openCarry: null, move: true, reason: rule.reason, handler }, here);
 }
 
 /**
- * 交给别的持有人放下（存放写者交家户放下、居民归户 rules/act/mind.mjs 同用这一处）：把 from 账户里随身的 qty 件交给 owner、放在 spot 那一格。
+ * 交给别的持有人放下（存放写者带 to 时走这里；居民到家归户、安顿也只经 stow 原语到这里，没有别的调用方）：把 from 账户里随身的 qty 件交给 owner、放在 spot 那一格。
  * 记进 owner 的哪一户由唯一入账点定（ledger.mjs#lotFor：那一处已有同种的堆即并进去、落点沿用那一堆的，没有才另记一批）；换主与写落点同一笔 post，照核转让性。
  * @param {StowEngine} engine @param {object} state @param {{from: string, qty: bigint, owner: string, spot: import('../economy/ledger.mjs').Spot, reason: string, refs: Record<string, unknown>}} h @param {unknown} tx
  */
-export function handOver(engine, state, h, tx) {
+function handOver(engine, state, h, tx) {
   const { resource, purpose, key } = parseAccount(engine, h.from);
   const landing = lotFor(engine, state, { holder: h.owner, resource, purpose, spot: h.spot, from: h.from }, tx);
   post(engine, state, { legs: [{ account: h.from, delta: -h.qty }, { account: landing.account, delta: h.qty, lot: { splitFrom: key, spot: landing.spot } }], reason: h.reason, refs: h.refs }, tx);
@@ -241,25 +257,32 @@ function moveLot(engine, state, p, lot, tx) {
 function writePlan(engine, state, p, tx) {
   // 穿脱只换持有边，批次不动。
   if (p.move) for (const lot of [p, ...p.contents]) moveLot(engine, state, p, lot, tx);
+  // 货落到别人名下了：知会各域（如在场的那一户人当面看见，lifecycle/terminate.mjs#notifyHanded）。
+  if (p.move && p.owner !== p.actor) notifyHanded(engine, state, { giver: p.actor, owner: p.owner }, tx);
   if (p.closeEdge !== null) closeHolding(engine, state, p.closeEdge, tx);
   if (p.openCarry !== null) openHolding(engine, state, { kind: p.openCarry.kind, holder: p.actor, subject: p.openCarry.subject, terms: {} }, tx);
 }
 
 /**
- * kernelApi putAway（居民到家安顿用，rules/act/mind.mjs）：把本人一个账户整批放在脚下、记到 owner（本人或自己的家户）名下；与 stow 放下同一份核对与写法，不合即抛。返回写入函数，在事务里调。
- * @param {StowEngine} engine @param {object} state @param {{actor: string, account: string, qty: bigint, owner: string}} q @returns {(tx: unknown) => void}
+ * kernelApi stowable：这份 stow 原语此刻开工做不做得成（与写者同一份开工核对，只读；世界状态上的拒绝与做不了为假，参数错照抛）。
+ * 居民到家安顿时先挑出放得下的几件（rules/act/mind.mjs#unloadSteps），再经原语一起放。
+ * @param {StowEngine} engine @param {object} state @param {Record<string, unknown>} effect @returns {boolean}
  */
-export function putAway(engine, state, q) {
-  const entries = Object(Object(Object(engine.vocab).families)[STOW_FAMILY]).entries;
-  const direction = Object.keys(entries).sort().find((k) => Object(entries)[k].handler === 'put');
-  const p = planStow(engine, state, { actor: q.actor, account: q.account, qty: q.qty, direction });
-  return (tx) => writePlan(engine, state, { ...p, owner: q.owner }, tx);
+export function stowable(engine, state, effect) {
+  return possible(() => planStow(engine, state, effect)) !== null;
 }
 
-/** stow 的写者（见文件头）。 @param {StowEngine} engine @param {object} state @param {Record<string, unknown>} effect */
-export function stowWriter(engine, state, effect) {
-  planStow(engine, state, effect);
-  return { write: (/** @type {unknown} */ tx) => writePlan(engine, state, planStow(engine, state, effect), tx) };
+/** stow 的写者（见文件头）。 @param {StowEngine} engine @param {object} state @param {Record<string, unknown>} effect @param {{phase: string}} ctx */
+export function stowWriter(engine, state, effect, ctx) {
+  const settling = ctx.phase === PHASE.settle;
+  planStow(engine, state, effect, settling);
+  return {
+    write: (/** @type {unknown} */ tx) => {
+      const p = planStow(engine, state, effect, settling);
+      writePlan(engine, state, p, tx);
+      return { qty: countNumber(p.qty), asked: countNumber(qtyOf(effect.qty) ?? p.qty) };
+    },
+  };
 }
 
 /** stow 原语写者的登记项（systems.stow.primitiveWriter；place 域 manifest 收齐）。 */

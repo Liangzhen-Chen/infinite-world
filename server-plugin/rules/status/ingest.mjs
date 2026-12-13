@@ -7,15 +7,19 @@
 // 耗时按材料份求和：每份质量 ÷ 该份物态的速率，合计向上取整到分钟（edible.mjs#intakeMinutes），如数推进时钟；一次吃喝不设时长上限。
 // 一次吃得下多少受胃里剩的地方限制（stomach.mjs，按体积算，随时间排空），超出即 E-ACT-PRECONDITION；补满后多出的按转存规则算、存不下的不记。
 // 落账前先把亏空结算到这一刻（need.mjs#settleNeeds），补的是此刻真实的亏空；结算下来人已经没了，就没有吃喝这回事。
-// 先判清醒（awake）再判能力（can），不够即 E-ACT-CAPACITY（同 take、stow）；世界状态上的拒绝是 E-ACT-PRECONDITION；参数不合是 E-EFF-PARAM。解析阶段与写入阶段各核一遍，全过才写。
+// 开工先判清醒（awake）再判能力（can），不够即 E-ACT-CAPACITY（同 take、stow）；世界状态上的拒绝是 E-ACT-PRECONDITION；参数不合是 E-EFF-PARAM。解析阶段与写入阶段各核一遍，全过才写。
+// 开工准入与到期结算由内核明说（ctx.phase，kernel/transaction.mjs#PHASE）：到期只按此刻实有的吃喝，并交回事实 {qty 实际吃喝的件数, asked 原本要的件数}，随成功回包带给玩家。
+// 吃喝到一半人做不下去了由内核打断（ingestInterrupted、ingestStockInterrupted；李白 12-13 裁 A，总纲 2.5 按实结算）：已经吃喝下去的整件照实落账——
+//   件数 = ⌊原本要的件数 × 已过分钟 ÷ 原定分钟⌋（load/primitive-writers.mjs#wholeDone），再按此刻伸手拿得到（那里还剩）的算，与到期结算同一份计划、同一个写法，事实同样是 {qty, asked}；
+//   一件都没吃完、东西已经不在的什么也不动。先结算亏空到这一刻的规矩不变：结算下来人已经没了，就没有吃喝这回事（也不交回事实）。
 import { KernelError } from '../../kernel/errors.mjs';
 import { dim } from '../../kernel/dimensions.mjs';
-import { kindOfEntity, readPath } from '../../kernel/storage.mjs';
+import { kindOfEntity } from '../../kernel/storage.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
-import { txEmit } from '../../kernel/transaction.mjs';
+import { PHASE, txEmit } from '../../kernel/transaction.mjs';
 import { fixedUnits8, fixedDivide8, fixedToNumber8 } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
-import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
+import { possible, registerInterruptWriter, registerPrimitiveWriter, wholeDone } from '../load/primitive-writers.mjs';
 import { awake, can, terminated } from '../body/action-capacity.mjs';
 import { bodyOf } from '../body/body.mjs';
 import { onItem, supplyOf, intakeMinutes, intakeVolumes } from '../body/edible.mjs';
@@ -23,7 +27,7 @@ import { accountsOf, drawAcross, isLoose, isSpendable, lotSpot, parseAccount, ph
 import { inReach, withinReach, mayTakeFrom } from '../place/reach.mjs';
 import { sourceHere } from '../place/resource-field.mjs';
 import { onConsumed } from './intake.mjs';
-import { settleNeeds } from './need.mjs';
+import { judgeNeeds, needCourses, settleNeeds } from './need.mjs';
 import { stomachRoom8, fillStomach } from './stomach.mjs';
 
 /** 本文件读的 engine 字段。 @typedef {import('../place/stow.mjs').StowEngine & import('./need.mjs').NeedEngine & import('../body/edible.mjs').IntakeEngine} IngestEngine */
@@ -61,14 +65,6 @@ export function ingestible(engine, state, subject, account) {
 const servable = (asked, have, settling) => (settling ? (have < 1n ? null : minQty(asked, have)) : (asked > have ? null : asked));
 
 /**
- * 这位行动者此刻是不是在到期结算：有进行中活动即是（开工时没有：startActivity 对已有活动直接拒；同 craft、take 的判法）。写入时活动记录已删，写者须在解析时问。
- * 阶段性简化（总纲 1.3.3；李白 12-12 裁定）：「是开工还是到期」眼下由各写者自己读活动记录来分（这里与 item/craft.mjs 各判一遍）；原因与前置依赖：统一活动生命周期（开工准入、到期结算由内核分开调）未建；
- * 退场里程碑：收口一（统一活动生命周期）落地时统一替换，各写者不再自己读活动记录。
- * @param {IngestEngine} engine @param {object} state @param {string} actor @returns {boolean}
- */
-const settlingNow = (engine, state, actor) => readPath(state, engine.P.activities_due(actor)) !== undefined;
-
-/**
  * 吃喝点名的这批货连同够得着的同一份：点名的那一户在前，再加同一持有人、同种、同用途的散货批次里此刻同样伸手拿得到的另一户
  * （拿不拿得到只问 place/reach.mjs#inReach，与做工取料同一处判：持有人是本人即随身的与脚下放着的；是别人即同放在这一处的）。
  * 身上剩半口、脚下还有半口，合起来就是一口；不跨持有人（不替人动家人、家户的货）。只读；吃喝的计划与居民掂量吃几件同读这一处。
@@ -95,7 +91,7 @@ function planIngest(engine, state, effect, settling = false) {
   const asked = qtyOf(effect.qty);
   if (asked === null || asked < 1n) throw new KernelError('E-EFF-PARAM', {}, 'ingest.qty must be a positive integer');
   const { holder, resource, purpose } = parseAccount(engine, account);
-  checkAble(engine, state, subject);
+  if (!settling) checkAble(engine, state, subject);
   const mine = holder === subject || withinReach(engine, state, subject, account) ? accountsOf(engine, state, holder).find((a) => a.account === account) : undefined;
   if (mine === undefined && !settling) throw refuse(`${account} is neither an open account of ${subject} nor lying within reach`, { reason: 'why_not_within_reach' });
   // 别人名下放着的货：同一物权判断（reach.mjs#mayTakeFrom，与拿起、菜单候选同一处）；吃喝也不是进邻居家顺手吃光的理由。
@@ -222,7 +218,7 @@ function planIngestStock(engine, state, effect, settling = false) {
   const subject = String(effect.actor);
   const asked = qtyOf(effect.qty);
   if (asked === null || asked < 1n) throw new KernelError('E-EFF-PARAM', {}, 'ingest.stock.qty must be a positive integer');
-  checkAble(engine, state, subject);
+  if (!settling) checkAble(engine, state, subject);
   const source = sourceHere(engine, state, subject, String(effect.place), String(effect.stock));
   const item = physicalItemOf(engine, source.product);
   if (item === null || supplyOf(engine, state, subject, item, piecesKg(engine, state, item, 1)).size === 0) throw refuse(`${subject} can get nothing from eating or drinking ${source.product}`, { reason: 'why_nothing_to_gain' });
@@ -233,52 +229,120 @@ function planIngestStock(engine, state, effect, settling = false) {
 }
 
 /**
- * 真正吃下去：先结算亏空到此刻（人没了就没有这回事），再由 settleAccounts 记账，发摄入事件、占胃、补需要。两个写者同用。
+ * 真正吃下去：先结算亏空到此刻（这一步不判死；人早已没了就没有这回事），再由 settleAccounts 记账，发摄入事件、占胃、补需要，最后才判死。两个写者同用。
  * 摄入事件记实际吃喝的件数 qty 与原请求的件数 asked（词表 verb_consume 的 payloadShape 同步登记；到期少吃少喝时 qty < asked），质量 massKg 按实际的件数算，与账本扣的数一致。
- * 阶段性简化（李白 12-12 裁定）：少吃少喝的事实眼下只进日志簿的这条事件，玩家界面的回包不带；原因与前置依赖：活动部分完成向界面回传事实的通道未建；
- * 退场里程碑：收口一（统一活动生命周期）落地该通道时，由它把这两个数带回界面。
+ * 这两个数另由写者作为结算事实交回内核，随成功回包带给玩家（kernel/transaction.mjs#settleActivity）。返回吃没吃下去（开头人已经没了即否；吃下去之后才死的仍是吃了）。
  * @param {IngestEngine} engine @param {object} state @param {{subject: string, item: string, qty: number, asked: number, massKg: number, volumes: ReadonlyMap<string, bigint>, lot: string | null}} meal
- * @param {() => void} settleAccounts @param {unknown} tx
+ * @param {() => void} settleAccounts @param {unknown} tx @returns {boolean}
  */
 function swallow(engine, state, meal, settleAccounts, tx) {
   const { subject, item, qty, asked, massKg, volumes, lot } = meal;
   const rule = ingestRule(engine);
   const at = clockMinute(engine, state);
-  settleNeeds(engine, state, subject, tx, at);
-  if (terminated(engine, state, subject).ok) return;
+  // 物理因果（李白 12-13 R4）：亏空先结算到这一刻，这一步不判死；吃下去的生效之后再按此刻实有的严重度判（need.mjs#judgeNeeds，与整拍路径同一处判死）——
+  // 卡在致死线上的人把水喝完，口渴压回线下就活；吃的东西不解那条亏空的照死（东西是吃下去了的）。
+  settleNeeds(engine, state, subject, tx, at, false);
+  if (terminated(engine, state, subject).ok) return false;
   settleAccounts();
   const payload = { subject, item, lot, massKg, qty, asked, [ROUTE]: null, cause: rule.reason, at };
   txEmit(tx, { verb: rule.eventVerb, payload, targets: [subject] });
   fillStomach(engine, state, subject, volumes, tx, at);
   onConsumed(engine, state, { payload }, tx);
+  judgeNeeds(engine, state, subject, tx);
+  return true;
 }
 
-/** ingest 的写者（见文件头）。 @param {IngestEngine} engine @param {object} state @param {Record<string, unknown>} effect */
-export function ingestWriter(engine, state, effect) {
-  const settling = settlingNow(engine, state, String(effect.actor));
+/**
+ * 把一份 ingest 计划落账（到期结算与打断时的整件结算同用）：从这一份里扣货入消耗去处并吃下去；asked 是摄入事件与事实里「原本要的件数」。返回吃没吃下去。
+ * @param {IngestEngine} engine @param {object} state @param {ReturnType<typeof planIngest>} plan @param {number} asked @param {unknown} tx @returns {boolean}
+ */
+function eat(engine, state, plan, asked, tx) {
+  const { subject, account, item, qty, draws, massKg, volumes } = plan;
+  const rule = ingestRule(engine);
+  const { resource, key } = parseAccount(engine, account);
+  return swallow(engine, state, { subject, item, qty, asked, massKg, volumes, lot: key }, () => {
+    post(engine, state, { legs: [...draws.map((d) => ({ account: d.account, delta: -d.qty })), { sink: rule.sink, resource, qty }], reason: rule.reason, refs: { holder: subject } }, tx);
+  }, tx);
+}
+
+/**
+ * 把一份 ingest.stock 计划落账（到期结算与打断时的整件结算同用）：取出与消耗同一笔，不经账户。返回吃没吃下去。
+ * @param {IngestEngine} engine @param {object} state @param {ReturnType<typeof planIngestStock>} plan @param {number} asked @param {unknown} tx @returns {boolean}
+ */
+function eatAtSource(engine, state, plan, asked, tx) {
+  const { subject, item, qty, source, massKg, volumes } = plan;
+  return swallow(engine, state, { subject, item, qty, asked, massKg, volumes, lot: null }, () => {
+    postStockTake(engine, state, { unit: source.unit, stockResource: source.stockResource, product: source.product, qty, holder: subject, reason: stockTakeRule(engine).reason, useUp: ingestRule(engine).sink }, tx);
+  }, tx);
+}
+
+/**
+ * ingest 的打断写者（见文件头）：已经吃喝下去的整件照实落账，交回事实 {qty, asked}；一件都没吃完、货已不在手边即没有要落的账。
+ * @param {IngestEngine} engine @param {object} state @param {Record<string, unknown>} effect @param {{elapsed: number, planned: number}} ctx
+ * @returns {((tx: unknown) => (Record<string, number> | undefined)) | undefined}
+ */
+export function ingestInterrupted(engine, state, effect, ctx) {
+  const asked = countNumber(qtyOf(effect.qty) ?? 0n);
+  const done = wholeDone(asked, ctx);
+  if (done < 1) return undefined;
+  const plan = possible(() => planIngest(engine, state, { ...effect, qty: done }, true));
+  if (plan === null) return undefined;
+  return (tx) => (eat(engine, state, plan, asked, tx) ? { qty: plan.qty, asked } : undefined);
+}
+
+/**
+ * ingest.stock 的打断写者（见文件头）：已经喝下去的整件照实落账，交回事实 {qty, asked}；一件都没喝完、那里已经空了、人已不在取用点上即没有要落的账。
+ * @param {IngestEngine} engine @param {object} state @param {Record<string, unknown>} effect @param {{elapsed: number, planned: number}} ctx
+ * @returns {((tx: unknown) => (Record<string, number> | undefined)) | undefined}
+ */
+export function ingestStockInterrupted(engine, state, effect, ctx) {
+  const asked = countNumber(qtyOf(effect.qty) ?? 0n);
+  const done = wholeDone(asked, ctx);
+  if (done < 1) return undefined;
+  const plan = possible(() => planIngestStock(engine, state, { ...effect, qty: done }, true));
+  if (plan === null) return undefined;
+  return (tx) => (eatAtSource(engine, state, plan, asked, tx) ? { qty: plan.qty, asked } : undefined);
+}
+
+/**
+ * 开工那一刻已越过致死线的人（李白 12-13 R7）：两拍之间赶路、做工、取用途中越线不打断，要到下一个整拍（health.json#tickMinutes）才判死；
+ * 这时点吃喝，开工先把亏空结算到此刻并判死（need.mjs#settleNeeds，与入睡前同一处结算），人没了这件事就不开始（kernel/transaction.mjs#startActivity：
+ * 开始时的写入里行动者没了即不再开始、不试写到期落账），吃喝的东西一件不动——死人喝一口不复活。玩家与居民同一个写者、同一条路。
+ * 没过线的不另写（交回空对象，不带 begin），喝完那一刻恰把亏空压回线下照旧活（swallow：结算不判死、吃下去之后再判）。
+ * @param {IngestEngine} engine @param {object} state @param {string} subject @returns {{begin?: (tx: unknown) => void}}
+ */
+function judgedAtStart(engine, state, subject) {
+  const at = clockMinute(engine, state);
+  if (!needCourses(engine, state, subject, at).some((c) => c.row.lethal8 !== null && c.s >= c.row.lethal8)) return {};
+  return { begin: (/** @type {unknown} */ tx) => settleNeeds(engine, state, subject, tx, at, true) };
+}
+
+/** ingest 的写者（见文件头）。 @param {IngestEngine} engine @param {object} state @param {Record<string, unknown>} effect @param {{phase: string}} ctx */
+export function ingestWriter(engine, state, effect, ctx) {
+  const settling = ctx.phase === PHASE.settle;
+  const now = planIngest(engine, state, effect, settling);
   return {
-    advanceMinutes: planIngest(engine, state, effect, settling).minutes,
+    advanceMinutes: now.minutes,
+    ...(settling ? {} : judgedAtStart(engine, state, now.subject)),
     write: (/** @type {unknown} */ tx) => {
-      const { subject, account, item, qty, asked, draws, massKg, volumes } = planIngest(engine, state, effect, settling);
-      const rule = ingestRule(engine);
-      const { resource, key } = parseAccount(engine, account);
-      swallow(engine, state, { subject, item, qty, asked, massKg, volumes, lot: key }, () => {
-        post(engine, state, { legs: [...draws.map((d) => ({ account: d.account, delta: -d.qty })), { sink: rule.sink, resource, qty }], reason: rule.reason, refs: { holder: subject } }, tx);
-      }, tx);
+      const plan = planIngest(engine, state, effect, settling);
+      eat(engine, state, plan, plan.asked, tx);
+      return { qty: plan.qty, asked: plan.asked };
     },
   };
 }
 
-/** ingest.stock 的写者（见文件头）：取出与消耗同一笔，不经账户。 @param {IngestEngine} engine @param {object} state @param {Record<string, unknown>} effect */
-export function ingestStockWriter(engine, state, effect) {
-  const settling = settlingNow(engine, state, String(effect.actor));
+/** ingest.stock 的写者（见文件头）：取出与消耗同一笔，不经账户。 @param {IngestEngine} engine @param {object} state @param {Record<string, unknown>} effect @param {{phase: string}} ctx */
+export function ingestStockWriter(engine, state, effect, ctx) {
+  const settling = ctx.phase === PHASE.settle;
+  const now = planIngestStock(engine, state, effect, settling);
   return {
-    advanceMinutes: planIngestStock(engine, state, effect, settling).minutes,
+    advanceMinutes: now.minutes,
+    ...(settling ? {} : judgedAtStart(engine, state, now.subject)),
     write: (/** @type {unknown} */ tx) => {
-      const { subject, item, qty, asked, source, massKg, volumes } = planIngestStock(engine, state, effect, settling);
-      swallow(engine, state, { subject, item, qty, asked, massKg, volumes, lot: null }, () => {
-        postStockTake(engine, state, { unit: source.unit, stockResource: source.stockResource, product: source.product, qty, holder: subject, reason: stockTakeRule(engine).reason, useUp: ingestRule(engine).sink }, tx);
-      }, tx);
+      const plan = planIngestStock(engine, state, effect, settling);
+      eatAtSource(engine, state, plan, plan.asked, tx);
+      return { qty: plan.qty, asked: plan.asked };
     },
   };
 }
@@ -287,3 +351,6 @@ export function ingestStockWriter(engine, state, effect) {
 export const INGEST_STOCK_WRITER = registerPrimitiveWriter('rules/status/ingest.mjs#ingestStockWriter', ingestStockWriter);
 /** ingest 原语写者的登记项（systems.ingest.primitiveWriter；status 域 manifest 收齐）。 */
 export const INGEST_WRITER = registerPrimitiveWriter('rules/status/ingest.mjs#ingestWriter', ingestWriter);
+/** ingest、ingest.stock 打断写者的登记项（systems.ingest、systems.ingestStock 的 interruptWriter；status 域 manifest 收齐）。 */
+export const INGEST_INTERRUPTED = registerInterruptWriter('rules/status/ingest.mjs#ingestInterrupted', ingestInterrupted);
+export const INGEST_STOCK_INTERRUPTED = registerInterruptWriter('rules/status/ingest.mjs#ingestStockInterrupted', ingestStockInterrupted);

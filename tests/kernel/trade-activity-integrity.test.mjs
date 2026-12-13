@@ -11,7 +11,6 @@ import { isPiece, lotSpot, openAccount, parseAccount, post } from '../../server-
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { deliverable, offerOrNull, postOffer, renewOffer } from '../../server-plugin/rules/economy/offers.mjs';
 import { householdOf, marketOf } from '../../server-plugin/rules/economy/surplus.mjs';
-import { putAway } from '../../server-plugin/rules/place/stow.mjs';
 import { atHand } from '../../server-plugin/rules/place/reach.mjs';
 import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
 import { sourceHere, vesselHoldsDrawn } from '../../server-plugin/rules/place/resource-field.mjs';
@@ -84,7 +83,7 @@ test('1. 挂单后把货放下了：账户与数量都没变，但交不了手�
   const posted = offerFrom(g, jar, coin, now(g) + 600);
   ok(posted);
   assert.equal(deliverable(g.engine, g.state, posted.offer), true, '前提：随身的空罐交得了货');
-  tx(g, (t) => putAway(g.engine, g.state, { actor: who, account: jar, qty: 1n, owner: who })(t));
+  ok(g.submitProposal({ effects: [{ op: 'stow', actor: who, account: jar, qty: 1, direction: 'stowdir_put' }] }));
   assert.deepEqual([sumOf(g, who, JAR) > 0, lotSpot(g.engine, g.state, jar) !== null], [true, true], '前提：同一账户放在了脚下');
   assert.equal(deliverable(g.engine, g.state, offerOrNull(g.engine, g.state, posted.offer.id)), false);
   refusedFor(renew(g, posted.offer), 'why_already_put_down');
@@ -145,6 +144,11 @@ test('4. 居民到家安顿：调度里拿主意时搬动的每一件货都进�
   const before = sumOf(g, house, WATER);
   const mark = g.logBook.entries.length;
   ok(g.advance(1));
+  // 放下要花工夫（与玩家存放同一个原语，李白 12-13 批）：这一分钟他拿定主意开始放，水还没落户；做到这件事到期才交给家户。
+  const doing = (g.state.activities?.[who]?.effects ?? []).map((e) => e.op);
+  assert.ok(doing.length > 1 && doing.at(-1) === 'time' && doing.slice(0, -1).every((op) => op === 'stow'), `前提：他手上是一条条 stow 加工夫（${doing}）`);
+  assert.equal(sumOf(g, house, WATER), before, '前提：工夫没花完，水还没落户');
+  ok(g.advance(g.state.activities[who].due - now(g)));
   const moved = sumOf(g, house, WATER) - before;
   assert.ok(moved >= 6000, `前提：这一分钟里他把水放下交给了家户（${moved}）`);
   const logged = g.logBook.entries.slice(mark).filter((e) => e.verb === 'verb_stow').flatMap((e) => e.payload.legs)

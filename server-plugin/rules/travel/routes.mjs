@@ -55,9 +55,8 @@ function graphOf(engine) {
   });
 }
 
-/** 此刻各地的季节序号读口（一次寻路内记住）；读不出即报错。 @param {RouteEngine} engine @param {object} state @returns {(place: string) => number} */
-function seasonOrders(engine, state) {
-  const minute = clockMinute(engine, state);
+/** minute 那一刻各地的季节序号读口（一次寻路内记住）；读不出即报错。 @param {RouteEngine} engine @param {object} state @param {number} minute @returns {(place: string) => number} */
+function seasonOrders(engine, state, minute) {
   /** @type {Map<string, number>} */
   const seen = new Map();
   return (place) => {
@@ -129,8 +128,8 @@ function dijkstra(graph, from, to, locked) {
 
 /**
  * 从 from 走到 to 此刻可走的最短路：先找最短路，只核它经过的边里写了封路季的（两端任一落在封路季即记为封着、剔掉重找）；
- * 两端季节读不出即由 orderAt 报错。走不到为 null。
- * @param {Map<string, Edge[]>} graph @param {string} from @param {string} to @param {(place: string) => number} orderAt @returns {{length: bigint, path: string[]} | null}
+ * 两端季节读不出即由 orderAt 报错。走不到为 null。lengths 是依次经过的各条边的加权长度（与 path 相邻两点对位）。
+ * @param {Map<string, Edge[]>} graph @param {string} from @param {string} to @param {(place: string) => number} orderAt @returns {{length: bigint, path: string[], lengths: bigint[]} | null}
  */
 function shortest(graph, from, to, orderAt) {
   /** @type {Set<Edge>} */
@@ -139,7 +138,7 @@ function shortest(graph, from, to, orderAt) {
     const found = dijkstra(graph, from, to, locked);
     if (found === null) return null;
     const shut = found.edges.filter((e, i) => e.closed.length > 0 && [found.path[i], e.to].map(orderAt).some((order) => e.closed.includes(order)));
-    if (shut.length === 0) return { length: found.length, path: found.path };
+    if (shut.length === 0) return { length: found.length, path: found.path, lengths: found.edges.map((e) => e.length) };
     for (const e of shut) locked.add(e);
   }
 }
@@ -148,23 +147,25 @@ function shortest(graph, from, to, orderAt) {
 export const adjacentByRoad = (engine, place) => (graphOf(engine).get(place) ?? []).map((e) => e.to);
 
 /**
- * from 走路网到 to 的最短路（按此刻各地季节）：metres 是米数（定点标度 fixedScale），path 是途经地点（含两端）；走不到为 null。只读。
+ * from 走路网到 to 的最短路（按 minute 那一刻各地的季节，缺省即此刻）：metres 是米数（定点标度 fixedScale），path 是途经地点（含两端），
+ * marks 是走到 path 各点时已走的米数（与 path 对位，首项 0、末项即 metres）；走不到为 null。只读。
  * 最短路经过的封路季边，端点读不出季节（没有气象单元）时不猜通断，返回 {unknown: 缺口}，调用方当「暂时说不准能不能走」处理，不是崩溃也不是走不到。
  * 结果按两端记在本份状态里（stateMemo），连同这次寻路读过的各地季节序号；复用前逐地重读，季节（即封路与否）一样才复用——按状态建键，不随日数增长。
- * @param {RouteEngine} engine @param {object} state @param {string} from @param {string} to @returns {{metres: bigint, path: string[], unknown?: undefined} | {unknown: readonly string[], metres?: undefined, path?: undefined} | null}
+ * @param {RouteEngine} engine @param {object} state @param {string} from @param {string} to @param {number} [minute]
+ * @returns {{metres: bigint, path: string[], marks: bigint[], unknown?: undefined} | {unknown: readonly string[], metres?: undefined, path?: undefined, marks?: undefined} | null}
  */
-export function roadBetween(engine, state, from, to) {
+export function roadBetween(engine, state, from, to, minute = clockMinute(engine, state)) {
   const graph = graphOf(engine);
-  /** @type {{found: {length: bigint, path: string[]} | null, read: Map<string, number>}} */
+  /** @type {{found: {length: bigint, path: string[], lengths: bigint[]} | null, read: Map<string, number>}} */
   let memo;
   try {
     memo = stateMemo(state, engine, [DIST_MEMO, from, to], () => {
-      const orderAt = seasonOrders(engine, state);
+      const orderAt = seasonOrders(engine, state, minute);
       /** @type {Map<string, number>} */
       const read = new Map();
       const path = shortest(graph, from, to, (place) => { const order = orderAt(place); read.set(place, order); return order; });
       return { found: path, read };
-    }, [['genesis']], { valid: ({ read }) => { const orderAt = seasonOrders(engine, state); return [...read].every(([place, order]) => orderAt(place) === order); } });
+    }, [['genesis']], { valid: ({ read }) => { const orderAt = seasonOrders(engine, state, minute); return [...read].every(([place, order]) => orderAt(place) === order); } });
   } catch (e) {
     if (e instanceof SeasonUnknown) return { unknown: e.gaps };
     throw e;
@@ -173,5 +174,10 @@ export function roadBetween(engine, state, from, to) {
   if (found === null) return null;
   const unitM = fixedUnits(Number(ruleValue(engine.docData, TRAVEL, UNIT_M)));
   const scale = fixedScale();
-  return { metres: (found.length * unitM) / (scale * scale), path: found.path };
+  const metresOf = (/** @type {bigint} */ length) => (length * unitM) / (scale * scale);
+  /** @type {bigint[]} */
+  const marks = [0n];
+  let walked = 0n;
+  for (const length of found.lengths) { walked += length; marks.push(metresOf(walked)); }
+  return { metres: metresOf(found.length), path: found.path, marks };
 }

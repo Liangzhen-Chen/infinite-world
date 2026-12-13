@@ -161,9 +161,15 @@ export const nowOfNoAvatar = (world) => {
 };
 
 // 等待：经 act_wait（数值槽 numbers.minutes；上限随 act.json 的 acls_rest 走，1440）。actor 为化身。
+// 等满 minutes 分钟：等待途中身体变重一档会被提前收住、交还控制权（李白 12-13 批文第 11 组，同第 10 组口径），收住了就把剩下的接着等；
+// 每一回都须成功且走了正分钟。
 export async function waitMinutes(world, actor, minutes) {
-  const r = await world.act({ act: 'act_wait', actor, numbers: { minutes } });
-  assert.equal(isOk(r), true, `act_wait ${minutes} 应成功：${JSON.stringify(r)}`);
+  for (let left = minutes; left > 0;) {
+    const r = await world.act({ act: 'act_wait', actor, numbers: { minutes: left } });
+    assert.equal(isOk(r), true, `act_wait ${left} 应成功：${JSON.stringify(r)}`);
+    assert.ok(r.advancedMinutes > 0, `act_wait 走了 ${r.advancedMinutes} 分钟（还剩 ${left}）：${JSON.stringify(r)}`);
+    left -= r.advancedMinutes;
+  }
 }
 // 推进任意分钟数（advance 不受 act_wait 上限约束，同 S2-P 的 world.advance）。
 export async function advanceBy(world, minutes) {

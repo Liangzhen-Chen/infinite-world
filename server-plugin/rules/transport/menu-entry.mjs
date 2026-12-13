@@ -35,7 +35,8 @@ export const stateSeqOf = (world) => nextRequestSeq(world.logBook) - 1;
 
 /**
  * 动作处理函数（卷二 :1028：收窄请求体之后调用的那一个；无 ReplyHandle）：把动作载荷交本局的动作执行入口 world.act（S1-3a，草案 §4、§5 冻结接口），
- * 执行入口内经 resolveIntent → submitProposal 结算；提交成功回 ok 带事件序号与推进分钟数，被拒回 rejected 加拒收代号与拒收事实（facts，PLAY1）。
+ * 执行入口内经 resolveIntent → submitProposal 结算；提交成功回 ok 带事件序号与推进分钟数，结算写者交回了事实的一并带上（facts：如实得几件、原本要几件）；
+ * 被拒回 rejected 加拒收代号与拒收事实（facts，PLAY1；做到一半被打断的带原因 cause、已过分钟 elapsed、原定分钟 planned）。
  * 稳定线（PLAY1 李白 12-02 全甲）：载荷可用 actionId（菜单条目的稳定标识）代替或伴随 act，用 targets（槽 → 候选 id）代替或伴随按下标的 slots（伴随时须一致）；
  * 带 stateSeq 而与此刻不等即 E-ACT-STALE，整笔不交执行入口（不进日志、不写状态），回包附此刻的 stateSeq。不带这些字段的旧载荷照旧。
  * @param {Session} session @param {Body} body
@@ -58,7 +59,7 @@ export function handleAct(session, body) {
     return { result: R.rejected, code, stateSeq: stateSeqOf(session.world) };
   }
   if (!r.ok) return { result: R.rejected, code: r.code, ...(r.facts === undefined ? {} : { facts: r.facts }), stateSeq: stateSeqOf(session.world) };
-  return { result: R.ok, events: { from: r.seq, to: r.seq }, advancedMinutes: r.advancedMinutes, ...(r.stoppedByWatch === true ? { stoppedByWatch: true } : {}), stateSeq: stateSeqOf(session.world) };
+  return { result: R.ok, events: { from: r.seq, to: r.seq }, advancedMinutes: r.advancedMinutes, ...(r.stoppedByWatch === true ? { stoppedByWatch: true } : {}), ...(r.facts === undefined ? {} : { facts: r.facts }), stateSeq: stateSeqOf(session.world) };
 }
 
 /**

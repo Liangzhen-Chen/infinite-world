@@ -15,7 +15,7 @@ import { openAccount, post, postStockTake as takeStock } from '../../server-plug
 import { postOffer } from '../../server-plugin/rules/economy/offers.mjs';
 import { needCourses } from '../../server-plugin/rules/status/need.mjs';
 import { ingestStockFor, pieceRelief } from '../../server-plugin/rules/status/ingest.mjs';
-import { addStatus, setSeverity } from '../../server-plugin/rules/status/status.mjs';
+import { addStatus, removeStatus, setSeverity } from '../../server-plugin/rules/status/status.mjs';
 import { weatherAt } from '../../server-plugin/rules/time_env/weather.mjs';
 import { openWorld, townOf } from '../support/alive1-world.mjs';
 import { express } from '../support/express.mjs';
@@ -134,18 +134,59 @@ test('步行启程后负重变得超限：走完的路照常到期落位，不�
   assert.equal(again.ok, false, '启程准入照旧核负重');
 });
 
-test('走到半路睡过去了：到点不落位，人留在原处', async () => {
+// 走到半路失去清醒（李白 12-12 批改准；原用例没让时钟走就断言「留在原处」，把走了半路退回起点当成了正确预期）。
+// 同聚落里挑最远的一处走过去（只按统治边与步行分钟挑，不写地名）；期望按规则手算：人落在起点到目的地之间、已经走到的地方——
+// 不在起点那一格、不在任何屋子里、还没进目的地；从落点接着走剩下的分钟数不少于「原定 − 已走」（没有白送路），从落点走回出发处不多于已走的分钟数（没有多走）。
+const farthestInTown = (g, who) => {
+  const { engine, state } = g;
+  const org = governorOf(engine, state, String(placeOf(engine, state, who)))?.org;
+  const minutesTo = (p) => { try { return walkMinutes(engine, state, who, p); } catch { return 0; } };
+  return destinations(g).filter((p) => governorOf(engine, state, p)?.org === org).map((place) => ({ place, planned: minutesTo(place) })).sort((a, b) => b.planned - a.planned)[0];
+};
+const cellOf = (g, who) => dim(g.engine, g.state, 'person', who, 'pos').value;
+const sameCell = (a, b) => a.w === b.w && a.x === b.x && a.y === b.y && a.z === b.z;
+
+test('走到半路失去清醒：按已走的进度落在路上，不回起点也不到终点；醒来从落点接着走', async () => {
   const { g, who } = await open('blind-1210-asleep-');
   const { engine } = g;
-  const from = placeOf(engine, g.state, who);
-  const place = destinations(g)[0];
-  assert.ok(place !== undefined && place !== from, '前提：有地方可走');
+  const from = cellOf(g, who);
+  const home = String(placeOf(engine, g.state, who));
+  const far = farthestInTown(g, who);
+  assert.ok(far !== undefined && far.planned >= 3, `前提：同聚落里有一处要走 3 分钟以上（最远 ${far?.planned}）`);
+  const { place, planned } = far;
+  const elapsed = Math.floor(planned / 2);
   assert.equal(startActivity(engine, g.state, { effects: [{ op: 'walk', actor: who, place }] }, who).ok, true);
-  tx(g, (t) => addStatus(engine, g.state, who, 'status_asleep', 'status_asleep', t, clockMinute(engine, g.state)));
-  const settled = settleActivity(engine, g.state, who);
-  assert.equal(settled.ok, false);
-  assert.equal(settled.code, 'E-ACT-CAPACITY');
-  assert.equal(placeOf(engine, g.state, who), from);
+  assert.equal(g.advance(elapsed).ok, true);
+  assert.notEqual(g.state.activities?.[who], undefined, '前提：还在路上');
+  const r = runTransaction(engine, g.state, (t) => addStatus(engine, g.state, who, 'status_asleep', 'status_asleep', t, clockMinute(engine, g.state)));
+  assert.equal(r.ok, true, JSON.stringify(r.code));
+  assert.deepEqual(r.ended, [{ actor: who, code: 'E-ACT-CAPACITY', facts: { cause: 'status_asleep', elapsed, planned } }], '打断与失去清醒同一笔事务，带原因、已过分钟与原定分钟');
+  assert.equal(g.state.activities?.[who], undefined, '活动记录已清');
+  const landed = cellOf(g, who);
+  assert.equal(sameCell(landed, from), false, '不在起点那一格');
+  assert.deepEqual(engine.bake.footprints.claimantsAt(landed), [], '落在露天，不在谁的屋子里');
+  assert.notEqual(placeOf(engine, g.state, who), place, '没走到的不算到');
+  // 醒来：从落点接着走，剩下的路与已走的对得上。
+  tx(g, (t) => removeStatus(engine, g.state, who, 'status_asleep', t));
+  const rest = walkMinutes(engine, g.state, who, place);
+  assert.ok(rest >= planned - elapsed && rest <= planned, `剩 ${rest} 分钟，应在 [${planned - elapsed}, ${planned}]`);
+  if (placeOf(engine, g.state, who) !== home) assert.ok(walkMinutes(engine, g.state, who, home) <= elapsed, `走回出发处要 ${walkMinutes(engine, g.state, who, home)} 分钟，不该多于已走的 ${elapsed} 分钟`);
+  walk(g, who, place);
+});
+
+test('刚启程一步没走就失去清醒：人还在起点那一格，活动照样清掉', async () => {
+  const { g, who } = await open('blind-1210-asleep0-');
+  const { engine } = g;
+  const from = cellOf(g, who);
+  const place = destinations(g)[0];
+  assert.ok(place !== undefined && place !== placeOf(engine, g.state, who), '前提：有地方可走');
+  const started = startActivity(engine, g.state, { effects: [{ op: 'walk', actor: who, place }] }, who);
+  assert.equal(started.ok, true, JSON.stringify(started));
+  const r = runTransaction(engine, g.state, (t) => addStatus(engine, g.state, who, 'status_asleep', 'status_asleep', t, clockMinute(engine, g.state)));
+  assert.equal(r.ok, true, JSON.stringify(r.code));
+  assert.deepEqual(r.ended, [{ actor: who, code: 'E-ACT-CAPACITY', facts: { cause: 'status_asleep', elapsed: 0, planned: started.minutes } }]);
+  assert.equal(g.state.activities?.[who], undefined);
+  assert.equal(sameCell(cellOf(g, who), from), true, '一步没走，位置没动');
 });
 
 test('天气缓存：同一份状态同日读到同一份值；与无缓存重算逐字段一致；换种子、另一份状态都不串味', async () => {

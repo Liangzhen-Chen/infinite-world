@@ -15,7 +15,7 @@
 // 赶集（李白 12-03 裁定 Q3）：五日一集的集日白天可以直接去；非集日赶市只凭见闻：记得市集上有人求购、卖货（知情库 market 面，亲见或听说），或自己在那儿成交过；没见闻不空跑，饿了照旧原地挂单。
 // 上市（economy/surplus.mjs）：见过有人要、没感觉到需要（或有补不了的需要而没钱）、又没工可做时，自家有超出边际的货就从住处拿起来挑到本聚落市集应单（或照亲历成交价挂卖单）；
 //   到了市集没卖出去，按带去的每样货记下当时的余量（知情库 stall 面：资源 → 件数），本人或本人知道的家人记着某样不低于此刻余量的扑空，那一样就先不挑去（那人下一次睡下即忘）。补不了需要、手上有钱又无事可做的，走去市集挂求购单。
-// 归户（李白 12-04）：回到自己住处，随身的吃用货（留下要挑去卖的富余）转给家户放在家里（bringHome），否则买来的盐只有买主自己够得着；
+// 归户（李白 12-04）：回到自己住处，随身的吃用货（留下要挑去卖的富余）交给家户放在家里（homeSteps：与玩家存放同一个耗时的 stow 原语，to 记到家户名下；李白 12-13 R3：居民没有零耗时的卸货），否则买来的盐只有买主自己够得着；
 // 带着这样的货在外头又没别的事就回家（homeTrip）。家里没钱的人缺着、全户没有的，有钱的家里人算进自己要买的（withDependents）。
 // 安顿（李白线 11）：在自己住处、定下的是去睡或没事可做时，把随身的容器连盛着的东西放下（unload）；出门要用时照打水、做工、赶集前那几步再拿起。
 // 缺件与备货（李白 12-03 城乡回流①）：缺着器物（trade-mind.mjs#lacksOf）又没有感觉到的需要时，集日去市集挂求购单；有手艺的人集日去市集看看，
@@ -23,13 +23,14 @@
 // 只有开局安置的居民有自己拿主意的记录（minds.<本人>.since 起自己拿主意）；玩家的化身由玩家拿主意，没有这份记录，不按“是不是玩家”分支。代码不认任何动作、物品、地点、需要或材料代号。
 import { canonical, kindOfEntity, readPath, writePath, deleteMatch } from '../../kernel/storage.mjs';
 import { clockMinute, dueBy, firstDue } from '../../kernel/scheduler.mjs';
-import { runTransaction, startActivity } from '../../kernel/transaction.mjs';
+import { activityOf, isBusy, runTransaction, startActivity } from '../../kernel/transaction.mjs';
 import { clone } from '../../kernel/bytes.mjs';
 import { KernelError } from '../../kernel/errors.mjs';
 import { dim, dimOrNull } from '../../kernel/dimensions.mjs';
 import { fixedDivide8, fixedMultiply8, fixedUnits8 } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
-import { terminated } from '../body/action-capacity.mjs';
+import { awake, terminated } from '../body/action-capacity.mjs';
+import { possible } from '../load/primitive-writers.mjs';
 import { accountsOf, isPiece, isSpendable, lotSpot, parseAccount, physicalItemOf, takePairs, countNumber, minQty, readQty } from '../economy/ledger.mjs';
 import { governorOf } from '../polity/govern.mjs';
 import { placeChainOf, placeOf } from '../place/zone.mjs';
@@ -37,7 +38,7 @@ import { atHand, atOwnHome, withinReach } from '../place/reach.mjs';
 import { ASPECT, VIA, forgetAspect, learn, recall, recallAll, sweep, textsOf, witness } from '../social/knowing.mjs';
 import { controlledByPlayer } from '../social/control.mjs';
 import { believedDraws, homeKnown, homePlaceOf, knownSupplies, marketBelief, memoriesOf, perceive, supplies } from '../social/observer.mjs';
-import { hasCraft, jobStands, ordersSeen, pickDirection, pickingInPlace, supplyStep, workStep } from './work-mind.mjs';
+import { hasCraft, jobStands, ordersSeen, pickDirection, pickingInPlace, putDirection, supplyStep, workStep } from './work-mind.mjs';
 import { drawHere, drawPointsAt, drawnAt, drawnRoom, vesselContents, vesselHolds, vesselOf } from '../place/resource-field.mjs';
 import { minutesToReach, needCourses } from '../status/need.mjs';
 import { ingestFor, ingestStockFor, mealAhead, pieceRelief } from '../status/ingest.mjs';
@@ -47,7 +48,7 @@ import { perceivedAt8, stageMarks8 } from '../status/urge.mjs';
 import { walkMinutes } from '../travel/walk.mjs';
 import { unslowedPieces } from '../travel/trip.mjs';
 import { counterHeard, nextHearing, openBook } from '../economy/offers.mjs';
-import { handOver, putAway } from '../place/stow.mjs';
+import { stowable } from '../place/stow.mjs';
 import { buyFromAsks, goodsSpare, haggle, hasMedium, holdListings, isMedium, lacksOf, needsToBuy, reconcileAsks, reconcileBids, sellSurplus, stallsOf, tradedAt, withoutFree } from '../economy/trade-mind.mjs';
 import { householdOf, householdView, marketDay, marketOf, meetAtHome, pantryOf, reportedCourses } from '../economy/surplus.mjs';
 
@@ -59,16 +60,6 @@ import { householdOf, householdView, marketDay, marketOf, meetAtHome, pantryOf, 
 
 /** 眼前就做得成。 @type {[number, number]} */
 const SURE = [1, 1];
-const REFUSALS = Object.freeze(['E-ACT-PRECONDITION', 'E-ACT-CAPACITY', 'E-ACT-WRITER-NOT-READY']);
-
-/** 世界或身体不许可的（写者会拒的）即 null，别的错照抛。 @template T @param {() => T} f @returns {T | null} */
-function possible(f) {
-  try { return f(); } catch (e) {
-    if (e instanceof KernelError && REFUSALS.includes(e.code)) return null;
-    throw e;
-  }
-}
-
 /**
  * 下一次该想的时刻：各条需要照醒着的速度走，最早到下一个要紧点（本人的感知点、登记的档、致死点）的时刻；哪条都不再变重为 null。
  * @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @param {ReadonlyArray<Course>} courses @returns {number | null}
@@ -222,7 +213,7 @@ export function decide(engine, state, id, at) {
  */
 function decideOnce(engine, state, id, at, bank) {
   const { P } = engine;
-  if (terminated(engine, state, id).ok || readPath(state, P.activities_due(id)) !== undefined) return [];
+  if (terminated(engine, state, id).ok || isBusy(engine, state, id)) return [];
   const courses = needCourses(engine, state, id, at);
   /** @type {Known} */
   const stored = knownSupplies(engine, state, id, at);
@@ -233,15 +224,18 @@ function decideOnce(engine, state, id, at, bank) {
     return known[place][need];
   };
   const goal = readPath(state, P.minds_goal(id));
+  // 不清醒的人不拿主意（如手上的事被打断后昏着的；玩家这时同样什么都做不了，各写者开工都先判清醒）：只记下身体下一次变化的时刻，到时再看。
+  if (!awake(engine, state, id).ok) {
+    const kept = readPath(state, P.minds_job(id));
+    remember(engine, state, id, stored, { known: stored, goal: goal ?? null, wake: nextWake(engine, state, id, at, courses), job: typeof kept === 'string' ? kept : null });
+    return [];
+  }
   // 此处取用点：本人站着的这一处够得着的取用点（place/resource-field.mjs#drawPointsAt，全书唯一判法：人在其中的取用设施与脚下所属的存量单元；与取用写者、菜单、此处投影同一处判）。
   const [standing] = placeChainOf(engine, state, dim(engine, state, kindOfEntity(engine, state, id), id, 'pos').value);
   const taps = standing === undefined ? [] : drawPointsAt(engine, state, standing);
   // 同地有人求购、本人手边相对富余的货，先应单（economy/trade-mind.mjs；卖了之后手边的货现读）。买到货的人是当面拿到的，下一分钟就会再想（手上正忙的做完再想）。
   /** @type {import('../economy/trade-mind.mjs').TradeEvent[]} 买卖事务发出的事件 */
   const events = [];
-  const seeing = bringHome(engine, state, id, at);
-  sawAtHome(engine, state, seeing, placeOf(engine, state, id), at);
-  heard(engine, state, seeing, at + 1);
   const market = marketOf(engine, state, id);
   const orders = market === null ? {} : noteOrders(engine, state, id, at, market, courses);
   const buyers = sellSurplus(engine, state, id, at, () => atHand(engine, state, id), courses, events);
@@ -306,7 +300,7 @@ function decideOnce(engine, state, id, at, bank) {
    */
   const settle = (effects) => {
     if (effects[0].op === 'walk' || effects[0].op === 'sleep') return;
-    trade(Number(readPath(state, P.activities_due(id)) ?? at));
+    trade(activityOf(engine, state, id)?.due ?? at);
   };
   // 讨价还价（trade-mind.mjs#haggle，线 7）：一口价接不下来的当面还价，对方还回来就答。必须走开的时刻 = 身体下一次变重一档与集日散场取早者；
   // 卖方的迫切度 = 缺钱时补不了的需要里最重的严重度。买到了从头再想；还了价就站着等对方答（等到这句到期，对方答了会在听到时叫醒，不另多醒），不走开。
@@ -328,6 +322,21 @@ function decideOnce(engine, state, id, at, bank) {
     remember(engine, state, id, stored, { known, goal: null, wake: talk.waiting.expiresAtMinute, job });
     return events;
   }
+  // 到了自己住处，身上该归户的散货交给家户放下：与玩家存放同一个耗时的 stow 原语（to 记到家户名下），占着人，工夫花完货才落户，放完再拿主意。
+  // 排在应单与答话之后——那是当面一句话的事，占着手的人答不了话；排在吃喝、做工、出门之前——货先到家里，家里人才用得上。
+  // 在场的家里人在货落户的那一刻被叫起来看（决策时刻定在这件事到期的那一分钟，同刻先落账再拿主意）；他们对这一处的扑空由落户那一笔写入清
+  // （social/observer.mjs#onHanded，经 stow 原语的交货通知），不在动手放之前清。
+  const homing = homeSteps(engine, state, id, at);
+  if (homing.length > 0) {
+    const started = begin(engine, state, id, homing, at);
+    if (started.ok) {
+      remember(engine, state, id, stored, { known, goal: null, wake: null, job });
+      heard(engine, state, kinHere(engine, state, id, at), activityOf(engine, state, id)?.due ?? at);
+      settle(homing);
+      return [...events, ...started.events];
+    }
+    if (terminated(engine, state, id).ok) return [...events, ...started.events];
+  }
   // 一条需要都没感觉到：接着做接下的单，或看同地有没有可接的。做不下去即忘掉那张单。
   const work = felt.length === 0 ? workStep(engine, state, id, job, courses, at) : null;
   if (felt.length === 0) job = work?.offer ?? null;
@@ -341,8 +350,25 @@ function decideOnce(engine, state, id, at, bank) {
     if (terminated(engine, state, id).ok) return [...events, ...started.events];
     job = null;
   }
+  /**
+   * 在自己住处把随身的锅罐放下（unloadSteps；与玩家放下同一个耗时的 stow 原语：占着人，工夫花完货才挪，放完再拿主意）。开始了即返回这一轮的事件；没有可放的、开始不了为 null。
+   * @returns {import('../economy/trade-mind.mjs').TradeEvent[] | null}
+   */
+  const tidy = () => {
+    const effects = unloadSteps(engine, state, id, job);
+    if (effects.length === 0) return null;
+    const started = begin(engine, state, id, effects, at);
+    if (!started.ok) return terminated(engine, state, id).ok ? [...events, ...started.events] : null;
+    remember(engine, state, id, stored, { known, goal: null, wake: null, job });
+    settle(effects);
+    return [...events, ...started.events];
+  };
   for (const { o } of ranked) {
-    if (o.effects[0].op === 'sleep') unload(engine, state, id, job);
+    // 定下去睡的人在家先把锅罐放下：放下要花工夫，这一轮先放，放完再拿主意时去睡。
+    if (o.effects[0].op === 'sleep') {
+      const tidied = tidy();
+      if (tidied !== null) return tidied;
+    }
     const started = begin(engine, state, id, o.effects, at);
     if (!started.ok) {
       if (terminated(engine, state, id).ok) return [...events, ...started.events];
@@ -377,17 +403,8 @@ function decideOnce(engine, state, id, at, bank) {
     if (terminated(engine, state, id).ok) return [...events, ...started.events];
   }
   // 没事可做而人在家：先把锅罐放下，放完再想（背着它们挑不动的货这时才挑得动）。
-  const put = unload(engine, state, id, job);
-  if (put > 0) {
-    const { minutes } = Object(ruleValue(engine.docData, 'social', 'stow'));
-    const started = startActivity(engine, state, { actor: id, effects: [{ op: 'time', minutes: Number(minutes) * put }] }, id);
-    if (started.ok) {
-      remember(engine, state, id, stored, { known, goal: null, wake: null, job });
-      trade(Number(readPath(state, P.activities_due(id)) ?? at));
-      return [...events, ...started.events];
-    }
-    if (terminated(engine, state, id).ok) return [...events, ...started.events];
-  }
+  const tidied = tidy();
+  if (tidied !== null) return tidied;
   // 眼前有、只是这会儿吃不下：等到身体收得了一件，或胃里腾出地方再想。
   const waits = felt.flatMap((c) => usableAt(engine, state, id, at, c, [
     ...suppliesHere(engine, state, id, c.row.id, hand),
@@ -425,39 +442,35 @@ function forHome(engine, state, id, at) {
 }
 
 /**
- * 到了自己住处，该归户的货经账本转给家户、放在脚下，家里人都用得上。返回此刻在家、因此知道有东西了的家里人。
- * @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @returns {string[]}
+ * 把几条放下的原语凑成一件事：放不了的不列（place/stow.mjs#stowable 与写者同一份开工核对），末尾是存放这几件的工夫（rules.social.stow.minutes × 件数）；一条都放不了为空表。
+ * 到家归户（homeSteps）与到家安顿（unloadSteps）同用：居民放东西只有这一个出口，都是与玩家同一个耗时的 stow 原语。
+ * @param {MindEngine} engine @param {object} state @param {Array<Record<string, unknown>>} stows @returns {Array<Record<string, unknown>>}
  */
-function bringHome(engine, state, id, at) {
+function putDown(engine, state, stows) {
+  const ready = stows.filter((effect) => stowable(engine, state, effect));
+  if (ready.length === 0) return [];
+  const { minutes } = Object(ruleValue(engine.docData, 'social', 'stow'));
+  return [...ready, { op: 'time', minutes: Number(minutes) * ready.length }];
+}
+
+/**
+ * 到了自己住处，该归户的货（forHome）交给家户放下这件事的原语：每批一条 stow（放下、to 记到家户名下，家里那一处已有同种的堆即并进去），末尾是存放的工夫。
+ * 人不在自己住处、没有该归户的为空表。只读。
+ * @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @returns {Array<Record<string, unknown>>}
+ */
+function homeSteps(engine, state, id, at) {
   if (!atOwnHome(engine, state, id)) return [];
   const goods = forHome(engine, state, id, at);
   if (goods.length === 0) return [];
-  const { house, members } = householdOf(engine, state, id);
-  const { reason } = Object(ruleValue(engine.docData, 'social', 'stow'));
-  const spot = Object(dim(engine, state, kindOfEntity(engine, state, id), id, 'pos').value);
-  const r = runTransaction(engine, state, (tx) => {
-    // 家里那一处已有同种的堆即并进去（place/stow.mjs#handOver → 唯一入账点），不是每趟回家另起一批。
-    for (const a of goods) handOver(engine, state, { from: a.account, qty: a.qty, owner: String(house), spot, reason, refs: { holder: String(house) } }, tx);
-  });
-  if (!r.ok) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${id} cannot bring goods home: ${String(r.code)}`);
-  // 此刻在家的家里人：眼前同处的人（此处投影 social/observer.mjs#perceive）。
-  const here = perceive(engine, state, id, at)?.people ?? [];
-  return members.filter((m) => m !== id && here.includes(m));
+  const { house } = householdOf(engine, state, id);
+  const direction = putDirection(engine);
+  return putDown(engine, state, goods.map((a) => ({ op: 'stow', actor: id, account: a.account, qty: countNumber(a.qty), direction, to: String(house) })));
 }
 
-/** 家里人当面看见有东西拿回来了：忘掉各自对这一处的扑空（李白 12-05 裁定；只限在场的人，不隔空清）。 @param {MindEngine} engine @param {object} state @param {readonly string[]} ids @param {string | null} here @param {number} at */
-function sawAtHome(engine, state, ids, here, at) {
-  if (here === null) return;
-  const stale = ids.flatMap((m) => {
-    const f = recall(engine, state, m, here, ASPECT.tries, at);
-    if (f === null || !Object.values(Object(f.v)).some((seen) => Object(seen).stuck !== undefined)) return [];
-    const v = clone(f.v);
-    for (const seen of Object.values(Object(v))) delete Object(seen).stuck;
-    return [{ m, fact: { ...f, v } }];
-  });
-  if (stale.length === 0) return;
-  const r = runTransaction(engine, state, (tx) => { for (const { m, fact } of stale) learn(engine, state, m, here, ASPECT.tries, fact, tx); });
-  if (!r.ok) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `memories of ${stale.map((x) => x.m).join()} cannot be written: ${String(r.code)}`);
+/** 此刻同在这一处的家里人（眼前同处的人，此处投影 social/observer.mjs#perceive）。 @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @returns {string[]} */
+function kinHere(engine, state, id, at) {
+  const here = perceive(engine, state, id, at)?.people ?? [];
+  return householdOf(engine, state, id).members.filter((m) => m !== id && here.includes(m));
 }
 
 /** 在本人的事务里写知情库；写者拒绝即报错（知情写入不会被世界拒绝，拒即数据坏）。 @param {MindEngine} engine @param {object} state @param {string} id @param {(tx: unknown) => unknown} f */
@@ -478,28 +491,21 @@ function begin(engine, state, id, effects, at) {
 
 
 /**
- * 在自己住处安顿下来：随身的容器（认物品的容器组件类，锅、罐、袋一视同仁）连里面盛的放在脚下，有家户的交给家户，家里人都用得上。
- * 穿戴着的、装着逐件物的放不了（stow 同一判）；记着有人求购、留着卖或接了单要交的散货器具不放。返回放下了几批。
- * @param {MindEngine} engine @param {object} state @param {string} id @param {string | null} job @returns {number}
+ * 在自己住处安顿下来这件事的原语：随身的容器（认物品的容器组件类，锅、罐、袋一视同仁）连里面盛的放在脚下，有家户的交给家户，家里人都用得上。
+ * 与玩家放下同一个 stow 原语（交给家户用它的 to 参数），每件一条，末尾是存放这几件的工夫（rules.social.stow.minutes × 件数）；
+ * 放不了的不列（穿戴着的、装着逐件物的，place/stow.mjs#stowable 与写者同一份核对）；记着有人求购、留着卖或接了单要交的散货器具不放。
+ * 人不在自己住处、没有可放的为空表。只读。
+ * @param {MindEngine} engine @param {object} state @param {string} id @param {string | null} job @returns {Array<Record<string, unknown>>}
  */
-function unload(engine, state, id, job) {
-  if (!atOwnHome(engine, state, id)) return 0;
+function unloadSteps(engine, state, id, job) {
+  if (!atOwnHome(engine, state, id)) return [];
   const owner = householdOf(engine, state, id).house ?? id;
   const keep = new Set([...forSale(engine, state, id), ...openBook(engine, state).filter((o) => o.id === job).map((o) => o.want.resource)]);
-  const vessels = accountsOf(engine, state, id).filter((a) => a.balance > 0n && isSpendable(engine, a.purpose) && lotSpot(engine, state, a.account) === null
-    && vesselOf(engine, state, a.account) !== null && (isPiece(engine, a.account) || !keep.has(a.resource)));
-  if (vessels.length === 0) return 0;
-  let put = 0;
-  const r = runTransaction(engine, state, (tx) => {
-    for (const a of vessels) {
-      const write = possible(() => putAway(engine, state, { actor: id, account: a.account, qty: a.balance, owner: String(owner) }));
-      if (write === null) continue;
-      write(tx);
-      put += 1;
-    }
-  });
-  if (!r.ok) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${id} cannot put things away at home: ${String(r.code)}`);
-  return put;
+  const direction = putDirection(engine);
+  const stows = accountsOf(engine, state, id).filter((a) => a.balance > 0n && isSpendable(engine, a.purpose) && lotSpot(engine, state, a.account) === null
+    && vesselOf(engine, state, a.account) !== null && (isPiece(engine, a.account) || !keep.has(a.resource)))
+    .map((a) => ({ op: 'stow', actor: id, account: a.account, qty: countNumber(a.balance), direction, ...(owner === id ? {} : { to: String(owner) }) }));
+  return putDown(engine, state, stows);
 }
 
 /** 身上带着该归户的货而人在外头、别的事都没有了：回家（买完东西的自然收尾）。走不起或走不到即 null。 @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @param {ReadonlyArray<Course>} courses @returns {Array<Record<string, unknown>> | null} */
@@ -765,7 +771,7 @@ function usableAt(engine, state, id, at, c, items) {
  */
 function heard(engine, state, ids, at) {
   const { P } = engine;
-  const up = [...new Set(ids)].filter((x) => readPath(state, P.minds_since(x)) !== undefined && readPath(state, P.activities_due(x)) === undefined && !(Number(readPath(state, P.minds_wake(x)) ?? Infinity) <= at));
+  const up = [...new Set(ids)].filter((x) => readPath(state, P.minds_since(x)) !== undefined && !isBusy(engine, state, x) && !(Number(readPath(state, P.minds_wake(x)) ?? Infinity) <= at));
   if (up.length === 0) return;
   const r = runTransaction(engine, state, (tx) => {
     for (const x of up) if (!terminated(engine, state, x).ok) writePath(state, P.minds_wake(x), at, tx);
@@ -866,7 +872,7 @@ export function nextDecisionAt(engine, state) {
 export function decidersAt(engine, state, at, ended) {
   const { P } = engine;
   const up = dueBy(engine, state, engine.P.minds_wake, at);
-  const busy = up.filter((id) => readPath(state, P.activities_due(id)) !== undefined);
+  const busy = up.filter((id) => isBusy(engine, state, id));
   if (busy.length > 0) {
     const r = runTransaction(engine, state, (tx) => {
       for (const id of busy) deleteMatch(engine, state, P.minds_wake(id).pattern, P.minds_wake(id).segs, tx);
@@ -875,6 +881,6 @@ export function decidersAt(engine, state, at, ended) {
   }
   const done = ended.filter((id) => readPath(state, P.minds_since(id)) !== undefined);
   // 听到了对自己的还价、手上没在忙的居民（同 heard 的口径：正忙的不打断，那句到期即算对方走开）。
-  const spoken = counterHeard(engine, state, at).flatMap((o) => (o.counterparty !== null && readPath(state, P.minds_since(o.counterparty)) !== undefined && readPath(state, P.activities_due(o.counterparty)) === undefined ? [o.counterparty] : []));
+  const spoken = counterHeard(engine, state, at).flatMap((o) => (o.counterparty !== null && readPath(state, P.minds_since(o.counterparty)) !== undefined && !isBusy(engine, state, o.counterparty) ? [o.counterparty] : []));
   return [...new Set([...up.filter((id) => !busy.includes(id)), ...done, ...spoken])].sort();
 }

@@ -485,3 +485,16 @@ export function cellClassAt(engine, state, pos) {
   if (best === null) throw new KernelError('E-GRID-CELL-NO-TERRAIN', {}, `cellClassAt: no cellclass entry holds at ${canonical([p.w, p.x, p.y])} (terrain ${terrain})`);
   return best;
 }
+
+/**
+ * 位置所在的区格是不是水面：由它的地形类说了算（cellClassAt）——对它成立的那个地形类条目带水体条件（cellclass 条目的 waterAny 非空，如河、湖、海的水面）即是；
+ * 井下的含水层不是水面（它的水体类不在任何地形类的 waterAny 里）。读不出地形类（位置在格空间外、要的坡度未知）为 null，不当作是或不是。
+ * 走到半路倒下的人不落在水里（rules/travel/trip.mjs#spotOnLine）。
+ * @param {HeightEngine} engine @param {object} state @param {unknown} pos @returns {boolean | null}
+ */
+export function onWaterAt(engine, state, pos) {
+  const code = cellClassAt(engine, state, pos);
+  if (code === null) return null;
+  const rule = engine.bake.heightfield.cellClasses.find(([c]) => c === code);
+  return rule !== undefined && rule[1].waterAny.length > 0;
+}

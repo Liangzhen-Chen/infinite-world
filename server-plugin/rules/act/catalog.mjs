@@ -680,7 +680,8 @@ const pressing = (engine, state, actor) => needCourses(engine, state, actor, clo
 
 /**
  * 准入试解析（收口四：可供性 = 准入，李白 12-13 裁定）：把一行动作在这组槽位值下展开成的效果原语提案，交内核唯一的准入入口 kernel/transaction.mjs#admitProposal——
- * 与提交时 startActivity 同一处判正忙（isBusy）、同一个 resolve（原语目录、参数、内置处理函数与规则层写者的解析段）。不写状态。数值槽取菜单的默认量（defaultOf），所以「菜单列出的，按默认量提交必成」。
+ * 核正忙与解析段（不含写入期试写）：与提交时 startActivity 同一处判正忙（isBusy）、同一个 resolve（原语目录、参数、内置处理函数与规则层写者的准入解析段）。不写状态。
+ * 数值槽取菜单的默认量（defaultOf）。开工写入（begin）与落账试写只在提交时 startActivity 的事务里做，这里不做：过得了解析段、过不了写入期的（如开工那一刻把亏空结算到此刻、已过致死线），菜单照列，提交时被拒并回包说原因。
  * 做得成为 null；被拒为拒收的码与事实（见 ADMIT_REFUSED）；别的错照抛。本文件不自己写任何「能不能做」的条件。
  * @param {string} actor @param {Record<string, string>} chosen 取定的 code 槽 @param {() => ReturnType<typeof pressing>} courses @returns {Refusal | null}
  */
@@ -695,7 +696,7 @@ function verdictOf(engine, state, row, actor, chosen, courses) {
       if (Object.hasOwn(s, 'table')) tables[s.name] = String(s.table);
     }
     const ctx = { act: row.id, actor, target: actor, slot: values, slotTable: tables };
-    // 与提交同一个内核准入（正忙、原语与参数核对、处理函数查找与解析段）；缺处理函数照抛 E-EFF-PRIMITIVE（不在 ADMIT_REFUSED 里），不静默放行上菜单。
+    // 与提交同一个内核准入入口的正忙与解析段（正忙、原语与参数核对、处理函数查找与准入解析段；不含写入期试写）；缺处理函数照抛 E-EFF-PRIMITIVE（不在 ADMIT_REFUSED 里），不静默放行上菜单。
     admitProposal(engine, state, { effects: row.calls.flatMap((call) => effects(engine, state, call.family, ctx)).map((out) => ({ op: out.op, ...out.params })) }, actor);
     return null;
   } catch (e) {

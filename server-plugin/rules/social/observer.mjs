@@ -14,9 +14,9 @@ import { KernelError } from '../../kernel/errors.mjs';
 import { dim, dimOrNull, templateOf } from '../../kernel/dimensions.mjs';
 import { kindOfEntity, matchPaths } from '../../kernel/storage.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
-import { ASPECT, VIA, keyedAspect, mayKnow, quietMarket, recall, recallAll, recallEvery, witness } from './knowing.mjs';
-import { registerAwayHandler, registerPlacedHandler } from '../lifecycle/terminate.mjs';
-import { needsGrant } from '../place/zone.mjs';
+import { ASPECT, VIA, keyedAspect, learn, mayKnow, quietMarket, recall, recallAll, recallEvery, witness } from './knowing.mjs';
+import { registerAwayHandler, registerHandedHandler, registerPlacedHandler } from '../lifecycle/terminate.mjs';
+import { needsGrant, placeOf } from '../place/zone.mjs';
 import { drawPointsAt, drawnAt, drawsFromHere, heapAvailable } from '../place/resource-field.mjs';
 import { deliverable, liveIndex, makerPresent } from '../economy/offers.mjs';
 import { FAM, accountInputs, accountsOf, balance, isMedium, isSpendable, lotSpot, parseAccount, physicalItemOf, readQty, vocabEntry } from '../economy/ledger.mjs';
@@ -349,6 +349,32 @@ export function onAway(engine, state, subjectId, tx) {
 
 /** 离场通知函数的登记项（social 域 manifest 的 awayHandlers 收齐）。 */
 export const ON_AWAY = registerAwayHandler('rules/social/observer.mjs#onAway', onAway);
+
+/**
+ * 交货通知（lifecycle/terminate.mjs#notifyHanded：place/stow.mjs 把货放下、记到别人名下的那一笔写入里，同一事务）：giver 把东西交给自己这一户放下了，
+ * 此刻同在这一处的家里人当面看见有东西拿回来了——各自忘掉对这一处的扑空（李白 12-05 裁定：只限在场的人，不隔空清）。
+ * 在货真正落户的这一笔里清，不在动手放之前清：放到一半被打断、货没落户的不清。玩家与居民同一条路（原语里调）。交给的不是自己这一户的不做。
+ * @param {ObserverEngine} engine @param {object} state @param {{giver: string, owner: string}} handed @param {unknown} tx
+ */
+export function onHanded(engine, state, { giver, owner }, tx) {
+  const { house, members } = householdOf(engine, state, giver);
+  if (house === null || String(house) !== owner) return;
+  const at = clockMinute(engine, state);
+  const sight = perceive(engine, state, giver, at);
+  if (sight === null) return;
+  const place = placeOf(engine, state, giver);
+  if (place === null) return;
+  for (const m of members) {
+    if (m === giver || !sight.people.includes(m) || !mayKnow(engine, state, m)) continue;
+    const f = recall(engine, state, m, place, ASPECT.tries, at);
+    if (f === null || !Object.values(Object(f.v)).some((seen) => Object(seen).stuck !== undefined)) continue;
+    const v = Object.fromEntries(Object.entries(Object(f.v)).map(([need, seen]) => [need, Object.fromEntries(Object.entries(Object(seen)).filter(([k]) => k !== 'stuck'))]));
+    learn(engine, state, m, place, ASPECT.tries, { ...f, v }, tx);
+  }
+}
+
+/** 交货通知函数的登记项（social 域 manifest 的 handedHandlers 收齐）。 */
+export const ON_HANDED = registerHandedHandler('rules/social/observer.mjs#onHanded', onHanded);
 
 /**
  * 一处是不是常住者都知道的公共地标：不要许可就能进（读不到进入权的不算要许可），且是取用点或有设施类型。

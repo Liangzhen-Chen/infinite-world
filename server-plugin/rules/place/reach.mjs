@@ -139,13 +139,22 @@ export function householdAccounts(engine, state, id) {
  * @param {Parameters<typeof holdingsOf>[0] & ReachEngine} engine @param {object} state @param {string} actor @param {string} holder @returns {boolean}
  */
 export function mayTakeFrom(engine, state, actor, holder) {
-  const house = [HOUSE.head, HOUSE.member].map((k) => String(ruleValue(engine.docData, 'gen', k)));
-  const housesOf = (/** @type {string} */ id) => holdingsOf(engine, state, id).filter((e) => house.includes(e.kind)).map((e) => e.subject);
-  const mine = housesOf(actor).some((h) => h === holder || housesOf(holder).includes(h));
-  const granted = holdersOf(engine, state, actor).some((e) => e.holder === holder && Object(ruleValue(engine.docData, 'social', 'stow')).grantKinds.includes(e.kind));
   // 无主：物主已终止，或物主不是能有所属的主体（人、组织以外的实体，如残骸、地点）——旧身遗下的东西记在残骸名下，谁都不是它的“别人”。
   const ends = Object(ruleValue(engine.docData, 'social', 'endKinds'));
   const owners = ['agent', 'collective'].flatMap((t) => (Array.isArray(ends[t]) ? ends[t] : []));
   const ownerless = terminated(engine, state, holder).ok || !owners.includes(kindOfEntity(engine, state, holder));
-  return mine || granted || ownerless;
+  return standingWith(engine, state, actor, holder) || ownerless;
+}
+
+/**
+ * 行动者对 holder 有没有物上的名分：行动者是 holder 这一户的当家或成员（holder 本人是该户成员时同户亦然），或 holder 以授权类持有边（rules.social.stow.grantKinds）授权给了行动者。
+ * 「同户、授权」只在这里判：拿对方放着的货（mayTakeFrom，另放行无主之物）与放下后记到对方名下（place/stow.mjs 的 to，无主的不算——东西不能记到死人、残骸、地点名下）同用。
+ * @param {Parameters<typeof holdingsOf>[0] & ReachEngine} engine @param {object} state @param {string} actor @param {string} holder @returns {boolean}
+ */
+export function standingWith(engine, state, actor, holder) {
+  const house = [HOUSE.head, HOUSE.member].map((k) => String(ruleValue(engine.docData, 'gen', k)));
+  const housesOf = (/** @type {string} */ id) => holdingsOf(engine, state, id).filter((e) => house.includes(e.kind)).map((e) => e.subject);
+  const mine = housesOf(actor).some((h) => h === holder || housesOf(holder).includes(h));
+  const granted = holdersOf(engine, state, actor).some((e) => e.holder === holder && Object(ruleValue(engine.docData, 'social', 'stow')).grantKinds.includes(e.kind));
+  return mine || granted;
 }

@@ -414,6 +414,9 @@ export function pendingCounter(engine, state, who, at) {
  */
 export const counterHeard = (engine, state, at) => liveIndex(engine, state, at).replies.filter((o) => hearAt(engine, o) <= at);
 
+/** 还价的原语代号（offer 写者的 ops 之一）。等待被新还价收住时，停表的原因按它在动作目录里找显示得出的那个动作（act/resolve.mjs）。 */
+export const COUNTER_OP = 'offer.counter';
+
 /**
  * 「从此刻起有没有新传到 who 耳朵里的还价」的只读判据（李白 12-11 裁定 r6）：记下此刻已经听到、定向给 who 的还价，之后只认不在其中的；
  * 所以同一句还价只打断一回，听到了不理、接着再等，不会立刻又被它打断。等时间过去的意图据此提前收住（act/resolve.mjs；推进按它停在听到的那一分钟，kernel/scheduler.mjs#advance）。
@@ -689,7 +692,7 @@ export function offerWriter(engine, state, effect) {
       postOffer(engine, state, byResource ? { ...rest, wantTo: intoHand(engine, state, give.holder, String(wantResource), give.purpose, tx) } : rest, tx);
     });
   }
-  if (effect.op === 'offer.counter') {
+  if (effect.op === COUNTER_OP) {
     // 还价：本人拿 from 出 qty 件，要被回的那张单交出的那种货 wantQty 件；收货账户同 offer.post 的 wantResource（本人已有随身同资源账户或开新批次）。
     return guarded(() => { requireCommandable(engine, state, String(effect.from)); requireAnswerable(engine, state, effect); }, (tx) => {
       const give = parseAccount(engine, String(effect.from));

@@ -2,7 +2,7 @@
 // 装配期核对（checkHoldingKinds、checkOutfitTables）是固定断言，由 mount.mjs 按名直调。
 import { SUBJECT_END_CLEANUP, HOLDING_WRITER } from './holdings.mjs';
 import { OUTFIT_INSTANTIATOR } from './outfit.mjs';
-import { ON_AWAY, ON_PLACED } from './observer.mjs';
+import { ON_AWAY, ON_HANDED, ON_PLACED } from './observer.mjs';
 
 export const SOCIAL_MANIFEST = Object.freeze({
   domain: 'social',
@@ -11,4 +11,6 @@ export const SOCIAL_MANIFEST = Object.freeze({
   primitiveWriters: Object.freeze([HOLDING_WRITER]),
   placedHandlers: Object.freeze([ON_PLACED]),
   awayHandlers: Object.freeze([ON_AWAY]),
+  // 交货通知（lifecycle/terminate.mjs#notifyHanded）：货落到一户名下的那一刻，在场的这一户人当面看见。
+  handedHandlers: Object.freeze([ON_HANDED]),
 });

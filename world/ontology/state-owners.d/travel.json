@@ -7,7 +7,7 @@
  },
  "systems": {
   "position": {"primitiveWriter": {"ops": ["move"], "handler": "rules/travel/position.mjs#moveWriter"}},
-  "walk": {"primitiveWriter": {"ops": ["walk"], "handler": "rules/travel/walk.mjs#walkWriter"}}
+  "walk": {"primitiveWriter": {"ops": ["walk"], "handler": "rules/travel/walk.mjs#walkWriter"}, "interruptWriter": {"ops": ["walk"], "handler": "rules/travel/walk.mjs#walkInterrupted"}}
  },
  "kernelApi": {
   "exports": [
