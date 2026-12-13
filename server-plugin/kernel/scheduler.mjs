@@ -163,11 +163,41 @@ function inTieOrder(engine, state, actors, at) {
  * 该步钩子经 txEmit 发出的事件随该步提交按序记进日志簿，与 transaction.mjs#processProposal 同一落簿写法（transaction.mjs#logOutcome，卷二 :557；FIX-0B），
  * 编号取当前请求的编号（日志最后一条的 seq）；复演时同一管线重发同样的条目。某步被拒则该步整步作废（事件随之丢弃），时钟停在上一步，返回 {ok:false, code, advancedMinutes}（已走的分钟照留）；
  * watch 手上等着到期的那件活动不留着占住他：按中途被打断同一口径就此收尾（transaction.mjs#releaseActivity：按已过的时间按实结算、删活动记录、事件照样落簿），结果同样放在 settled；停表结算（stopWhen.settle）那一笔被拒同此。
+ * 推进里抛出了错也一样（无登记码的错不成其为「被拒」，事务入口撤回后原样抛出；逐步钩子、节拍钩子、到期落账、决策、停止判据哪一处抛的都算）：先放开 watch 的活动并落簿，再把这条错原样抛出，不吞——
+ * 不论推进是怎么结束的（返回或抛出），都不留下一件没人等的活动占着行动者。分钟数与步长不合（还没开始推）的照旧直接抛，不动活动。
  * @param {any} engine @param {any} state @param {import('./save.mjs').LogBook} book 日志簿（只追加本推进各步的事件，不记输入） @param {number} minutes @param {string} [watch] @param {import('./transaction.mjs').StopWhen} [stopWhen]
  * @returns {{ok: boolean, advancedMinutes: number, code?: any, stoppedByWatch?: boolean, stopFacts?: Readonly<Record<string, unknown>>, settled?: {ok: boolean, code?: string, facts?: Readonly<Record<string, unknown>>}}}
  */
 export function advance(engine, state, book, minutes, watch, stopWhen) {
   const stepMax = checkAdvance(engine, minutes);
+  try {
+    return stepThrough(engine, state, book, minutes, stepMax, watch, stopWhen);
+  } catch (e) {
+    // 收尾里另出的错不盖过原来的错（releaseActivity 先删记录、落簿，再抛）：照抛的是让推进走不下去的这一条。
+    try { released(engine, state, book, watch, causeOf(e)); } catch { /* 原来的错照抛 */ }
+    throw e;
+  }
+}
+
+/** 抛出的错说得出的名字（收尾时记作原因）：内核拒写取它的登记码，别的错取错的名字（如 TypeError），不是错误对象即 unknown。 @param {unknown} e @returns {string} */
+const causeOf = (e) => (e instanceof KernelError ? String(e.code) : e instanceof Error ? e.name : 'unknown');
+
+/**
+ * 推进走不下去了：放开 watch 手上等着到期的那件活动（transaction.mjs#releaseActivity，与中途被打断同一口径、事件照样落簿，编号取当前请求的），交回它的结果；没有 watch 或他手上没有活动为 undefined。
+ * @param {Parameters<typeof releaseActivity>[0]} engine @param {Parameters<typeof releaseActivity>[1]} state @param {import('./save.mjs').LogBook} book @param {string | undefined} watch @param {string} cause
+ * @returns {{ok: boolean, code?: string, facts?: Readonly<Record<string, unknown>>} | undefined}
+ */
+function released(engine, state, book, watch, cause) {
+  const ended = watch === undefined ? null : releaseActivity(engine, state, book, nextRequestSeq(book) - 1, watch, cause);
+  return ended === null ? undefined : { ok: false, code: ended.code, facts: ended.facts };
+}
+
+/**
+ * advance 的逐步推进本体（见 advance）；stepMax 是已核过的步长。
+ * @param {any} engine @param {any} state @param {import('./save.mjs').LogBook} book @param {number} minutes @param {number} stepMax @param {string} [watch] @param {import('./transaction.mjs').StopWhen} [stopWhen]
+ * @returns {ReturnType<typeof advance>}
+ */
+function stepThrough(engine, state, book, minutes, stepMax, watch, stopWhen) {
   const { P } = engine;
   const tracked = Object.hasOwn(P, ACTIVITIES);
   /** @type {ReadonlyArray<{fn: Function, cadence: number, phaseOffset: number}>} */
@@ -195,13 +225,9 @@ export function advance(engine, state, book, minutes, watch, stopWhen) {
         if (e.actor === watch) settled = { ok: false, code: e.code, facts: e.facts };
       }
     };
-    // 这一步有事务被拒、推进走不下去：已走的时间照留，时钟停在这一分钟；watch 手上等着到期的那件活动就此收尾（transaction.mjs#releaseActivity，
-    // 与中途被打断同一口径、事件照样落簿），结果放进 settled，不留着占住他——之后他照常能等、能做别的。
-    const halt = (/** @type {unknown} */ code) => {
-      const out = watch === undefined ? null : releaseActivity(engine, state, watch, String(code));
-      if (out !== null) note(out);
-      return { ok: false, code, advancedMinutes: done, settled };
-    };
+    // 这一步有事务被拒、推进走不下去：已走的时间照留，时钟停在这一分钟；watch 手上等着到期的那件活动就此收尾（released），
+    // 结果放进 settled，不留着占住他——之后他照常能等、能做别的。走到这里时 watch 的活动还没有结果（有了结果的那一步已经返回）。
+    const halt = (/** @type {unknown} */ code) => ({ ok: false, code, advancedMinutes: done, settled: released(engine, state, book, watch, String(code)) });
     // 到期或已逾期的活动（next <= now）这一步不走时间：时钟不动、节拍钩子不重复触发，只落账（时钟不许倒流）。
     const r = step === 0 ? { ok: true, events: [] } : runTransaction(engine, state, (tx) => {
       for (const hook of engine.advanceHooks) hook(engine, state, tx, step);

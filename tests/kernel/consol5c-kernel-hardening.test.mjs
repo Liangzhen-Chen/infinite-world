@@ -1,6 +1,7 @@
 // 内核加固 PR-C：① 推进中途有一步事务被拒——已走的时间照留，等着到期的那件活动按中途被打断同一口径就此收尾，不占住行动者（kernel/scheduler.mjs#advance、
 // kernel/transaction.mjs#releaseActivity）；② 提案准入（kernel/transaction.mjs#admitProposal）把提交时那一笔事务试写一遍、无条件整笔撤回——
-// 拦得下只在写入期才拒的提案，问完存档摘要、日志簿、请求编号、事件与内存索引原样。
+// 拦得下只在写入期才拒的提案，问完存档摘要、日志簿、请求编号、事件与内存索引原样，连对象的键序也不变。
+// 推进里抛出没有登记码的错（规则写坏了的另一种样子，如 TypeError）同样收尾：错照样抛出，活动不留着（用例 9）。
 // 真实开局、真实入口，不 mock、不改世界数据。推进被拒是规则写坏了才会有的事，照常运转的世界里造不出来：这里用内核给规则层的逐步钩子登记口（engine.advanceHooks）
 // 多挂一个钩子，到点做一笔内核必拒的真实写入（往不存在的实体上写属性），让那一步的事务被真实地拒掉；拒收码按同一笔坏写入单独做一遍取得，不写死。
 // 期望按规则手算：每步不超过 rules.host.heartbeatStepMinutes，所以推进停在「到点之后的头一个步界」；被打断时已做完的整件 = ⌊要做的件数 × 已过分钟 ÷ 原定分钟⌋
@@ -30,6 +31,18 @@ const ROOTS = [];
 after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });
 const root = (tag) => { const r = testTempRoot(tag); ROOTS.push(r); return r; };
 const open = (tag) => openWorld(root(tag));
+/**
+ * 开一局并选来历，开局后不看菜单（菜单投影对每个候选都问一次准入；要把头一次准入试写放在核对之内的用例用它）。
+ * 返回 {g, who 化身, residents 会自己拿主意的居民（id 升序）}。
+ */
+async function openQuiet(tag) {
+  const g = await init(express.Router(), { saveRoot: root(tag) });
+  const origin = g.menu(null).affordances.find((x) => x.act === 'act_choose_origin');
+  assert.ok(origin.slots.lodge.some((_, i) => g.act({ act: origin.act, slots: { species: 0, origin: 0, place: 0, lodge: i } }).ok), '有一个落脚处被接受');
+  const avatars = controlledEntities(g.engine, g.state);
+  assert.equal(avatars.length, 1, '前提：恰有一个化身');
+  return { g, who: avatars[0], residents: Object.keys(g.state.minds).sort() };
+}
 
 const KITCHEN = 'bld_lq_kitchen';
 const OATS = 'res_oats';
@@ -63,10 +76,11 @@ function refusedCodeOf(g) {
 /**
  * 同一个世界、同一份状态与日志簿，只在逐步钩子末尾多挂一个：时钟走到 gate.from 及以后，这一步里做那笔坏写入，这一步的事务于是整步被拒。
  * gate.from 拨回 Infinity 即世界照常推进。提交后推进用这份装配自己的 advance（与 rules/load/mount.mjs 注入 engine.advance 同一写法）。
+ * fail 换成别的即到点做别的坏事（如直接抛一个没有登记码的错）。
  */
-function stalling(g) {
+function stalling(g, fail = badWrite) {
   const gate = { from: Infinity };
-  const hook = (engine, state, t) => { if (clockMinute(engine, state) >= gate.from) badWrite(engine, state, t); };
+  const hook = (engine, state, t) => { if (clockMinute(engine, state) >= gate.from) fail(engine, state, t); };
   const e = { ...g.engine, advanceHooks: [...g.engine.advanceHooks, hook] };
   e.advance = (st, book, m, watch, stop) => advance(e, st, book, m, watch, stop);
   return { e, gate };
@@ -97,6 +111,7 @@ function atDrawPoint(g, who) {
 /**
  * 站在取用点上、把同一个取用原语的工夫拉长到至少 4 个步长（原定分钟的整数倍）：做到一半时离到期还有两个步长以上，推进被拒的那个步界一定落在到期之前。
  * 返回 {point, d, take, product 取到手的那种货, effect 拉长后的原语, effort 原定分钟, stepMax 步长}。
+ * 工夫拉长了，打算取的件数仍是 take.qty：件数取「那里有的、这些工夫取得出的、容器装得下的」三者里最少的，装满容器的工夫再加长也只装得下这么多。
  */
 function longTake(g, who) {
   const { point, d, take } = atDrawPoint(g, who);
@@ -160,7 +175,7 @@ function same(g, before, what) {
 test('1. 取到一半推进走不下去（有一步事务被拒）：已走的时间照留，已取到手的整件照实落账，活动记录清掉、人不再被占着；结果与中途被打断同形（原因是那一步被拒的码）', async () => {
   const { g, who } = await open('k5c-halt-take-');
   const { engine } = g;
-  const { product, effect, effort, stepMax } = longTake(g, who);
+  const { take, product, effect, effort, stepMax } = longTake(g, who);
   const { e, gate } = stalling(g);
   const refusedCode = refusedCodeOf(g);
   const had = sumOf(g, who, product);
@@ -169,6 +184,7 @@ test('1. 取到一半推进走不下去（有一步事务被拒）：已走的�
   ok(started);
   assert.equal(started.minutes, effort);
   const asked = Number(g.state.activities[who].held[0]);
+  assert.equal(asked, take.qty, '工夫拉长了，打算取的仍是容器装得下的件数');
   assert.ok(asked >= 2, `前提：打算取两件以上（${asked}）`);
   const start = now(g);
   gate.from = start + Math.ceil(effort / 2);
@@ -189,10 +205,10 @@ test('1. 取到一半推进走不下去（有一步事务被拒）：已走的�
   assert.deepEqual(conservationCheck(engine, g.state), []);
 });
 
-test('2. 玩家真实入口：做到一半推进被拒，回包带那一步的码与已过分钟；世界还推不动时再等，被拒的原因是推不动、不是「正忙」；世界恢复后照常能等、能把同一件事做完', async () => {
+test('2. 玩家真实入口：做到一半推进被拒，回包带那一步的码、已过分钟与收尾的事实（已取到手几件、原本要几件、已过与原定分钟）；世界还推不动时再等，被拒的原因是推不动、不是「正忙」；世界恢复后照常能等、能把同一件事做完', async () => {
   const { g, who } = await open('k5c-halt-again-');
   const { engine } = g;
-  const { point, d, product, effect, effort } = longTake(g, who);
+  const { point, d, take, product, effect, effort } = longTake(g, who);
   const wait = waitOf(g);
   const { e, gate } = stalling(g);
   const refusedCode = refusedCodeOf(g);
@@ -208,11 +224,15 @@ test('2. 玩家真实入口：做到一半推进被拒，回包带那一步的�
   const stuck = submitIntent(e, g.state, g.logBook, wait.intent(30));
   assert.deepEqual([stuck.ok, stuck.code, stuck.advancedMinutes], [false, refusedCode, 0], `再次等待不报正忙：${text(stuck)}`);
   assert.equal(g.state.activities?.[who], undefined, '不留活动记录');
+  // 手算：做到这会儿取到手的整件 = ⌊打算取的件数 × 已过分钟 ÷ 原定分钟⌋；回包把这些如实带回（没做成不等于什么都没发生）。
+  const done = Math.floor((take.qty * elapsed) / effort);
+  assert.deepEqual(r.facts, { qty: done, asked: take.qty, cause: refusedCode, elapsed, planned: effort }, '回包带上收尾的事实：已取到手几件、原本要几件、为什么、已过与原定分钟');
   const events = g.logBook.entries.slice(from).filter((x) => x.seq === r.seq && x.kind === 'event');
   assert.deepEqual(events[events.length - 1], { seq: r.seq, kind: 'event', ok: false, code: refusedCode, advancedMinutes: elapsed }, '这次请求的最后一条：推进中途被拒，带已过分钟');
   assert.deepEqual(failures(events, who).map((x) => x.code), ['E-ACT-CAPACITY'], '那件活动没做成恰记一条');
   const gained = sumOf(g, who, product) - had;
-  assert.ok(gained >= 1, `做到一半，已取到手的整件留在手上（${gained}）`);
+  assert.ok(done >= 1 && done < take.qty, `前提：取到了一部分（${done}/${take.qty}）`);
+  assert.equal(gained, done, '做到一半，已取到手的整件留在手上，与回包说的一样多');
   assert.ok(g.menu(null).affordances.some((x) => x.act === wait.act), '菜单上照常列着等待');
   // 世界恢复：照常能等，再把同一件事做完（按此刻还装得下的重新排一份）。
   gate.from = Infinity;
@@ -240,6 +260,7 @@ test('3. 一步都没走成就被拒：时间没走、一件没取、手上不�
   const from = g.logBook.entries.length;
   const r = submitProposal(e, g.state, g.logBook, { effects: [effect] });
   assert.deepEqual([r.ok, r.code, r.advancedMinutes], [false, refusedCode, 0], text(r));
+  assert.deepEqual(r.facts, { cause: refusedCode, elapsed: 0, planned: effort }, '回包如实说：一分钟也没做，没有取到的件数可报');
   assert.equal(now(g), start, '时间没走');
   assert.equal(g.state.activities?.[who], undefined, '不留活动记录');
   assert.equal(sumOf(g, who, product), had, '一件没取');
@@ -315,14 +336,9 @@ test('5. 只在写入期才拒的提案（解析段过得了、落账过不了�
 });
 
 test('6. 做得成的提案问准入（开工写入、到期落账、活动记录都真的试写了一遍）：存档摘要、日志簿、请求编号、状态、到期队列原样，没有事件流出；人没睡着、没挪窝、货没动；问过之后真做照常做成', async () => {
-  // 这一条自己开局、开局后不看菜单：头一次准入试写就在核对之内（菜单投影对每个候选都问一次准入）。
-  const g = await init(express.Router(), { saveRoot: root('k5c-admit-clean-') });
+  // 这一条开局后不看菜单（openQuiet）：头一次准入试写就在核对之内。
+  const { g, who } = await openQuiet('k5c-admit-clean-');
   const { engine, state } = g;
-  const origin = g.menu(null).affordances.find((x) => x.act === 'act_choose_origin');
-  assert.ok(origin.slots.lodge.some((_, i) => g.act({ act: origin.act, slots: { species: 0, origin: 0, place: 0, lodge: i } }).ok), '有一个落脚处被接受');
-  const avatars = controlledEntities(engine, state);
-  assert.equal(avatars.length, 1, '前提：恰有一个化身');
-  const who = avatars[0];
   ok(g.advance(420 - now(g)));
   const planned = sleepMinutes(engine, state, who);
   assert.ok(planned !== null && planned >= 1, '前提：醒了这么久，有觉可补');
@@ -398,4 +414,63 @@ test('7. 菜单问遍了各处去处（每处都试走一遍、到场亲见也�
   assert.deepEqual(conservationCheck(engine, state), []);
   const saved = saveSlot(g, 0);
   assert.equal(replay_apply(loadSlot(saved, { saveRoot: dir })).saveDigest, saved.saveDigest, '读档复演（不看菜单）与一路看着菜单玩下来的这一局同一个摘要');
+});
+
+test('8. 试写把一个人的终止协议整套做了一遍再撤回（他名下原有的各项记录删掉、又放回去）：存档摘要、日志簿、状态全文原样，各张表里他那一格的先后位置也不变', async () => {
+  const { g, residents } = await openQuiet('k5c-admit-order-');
+  const { engine, state } = g;
+  const gone = residents[0];
+  const isTable = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  /** 各张表（状态的顶层键）此刻的键序。 */
+  const order = Object.fromEntries(Object.keys(state).filter((top) => isTable(state[top])).map((top) => [top, Object.keys(state[top])]));
+  // 内核自带的 destroy：落账即整套终止协议（打断活动、删去留表里该清的记录、交割账户、留下遗体……）。没有行动者的提案，准入把它试写一遍。
+  const destroy = { effects: [{ op: 'destroy', entity: gone }] };
+  const before = snapshot(g);
+  const seen = collectOutcome(engine, state, () => admitProposal(engine, state, destroy, null));
+  same(g, before, '问能不能终止');
+  assert.deepEqual(seen, { events: [], ended: [] }, '没有事件流出');
+  assert.equal(state.terminated?.[gone], undefined, '人还在');
+  // 这一条不是空核：真的终止他，看哪些表里他那一格被删掉了——其中有他原先不排在表尾的（撤销把删掉的键放回去会排到末尾，正是要排回原位的那种情况）。
+  ok(g.submitProposal(destroy));
+  assert.notEqual(state.terminated?.[gone], undefined, '真提交：人没了');
+  const dropped = Object.keys(order).filter((top) => order[top].includes(gone) && !Object.hasOwn(Object(state[top]), gone));
+  assert.ok(dropped.some((top) => order[top][order[top].length - 1] !== gone), `前提：终止协议从这些表里删掉了他那一格（${dropped.join('、')}），其中有他原先不在表尾的`);
+});
+
+test('9. 逐步钩子抛了没有登记码的错（TypeError，规则写坏了的另一种样子）：这条错原样抛出、不吞；等着到期的那件活动同样按实收尾并落簿，随后再等不报「正忙」；世界还坏着时再等，看到的是同一条错；恢复后照常把事做完', async () => {
+  const { g, who } = await open('k5c-throw-');
+  const { engine } = g;
+  const { point, d, take, product, effect, effort } = longTake(g, who);
+  const wait = waitOf(g);
+  const { e, gate } = stalling(g, () => { throw new TypeError('a rule hook is broken'); });
+  const had = sumOf(g, who, product);
+  const start = now(g);
+  gate.from = start + Math.ceil(effort / 2);
+  const from = g.logBook.entries.length;
+  assert.throws(() => submitProposal(e, g.state, g.logBook, { effects: [effect] }), TypeError, '没有登记码的错原样抛出，不当成一次被拒咽下去');
+  const elapsed = now(g) - start;
+  assert.ok(elapsed >= Math.ceil(effort / 2) && elapsed < effort, `前提：抛在半路（已过 ${elapsed}，原定 ${effort}）`);
+  // 世界恢复后再次等待：照常等得成——手上不再挂着刚才那件事。
+  gate.from = Infinity;
+  const waited = submitIntent(e, g.state, g.logBook, wait.intent(1));
+  assert.deepEqual([waited.ok, waited.code, waited.advancedMinutes], [true, undefined, 1], `再次等待不报正忙：${text(waited)}`);
+  assert.equal(g.state.activities?.[who], undefined, '不留活动记录');
+  // 手算：抛错那一刻已取到手的整件 = ⌊打算取的件数 × 已过分钟 ÷ 原定分钟⌋，照实落账；日志簿里记一条没做成。
+  const done = Math.floor((take.qty * elapsed) / effort);
+  assert.ok(done >= 1 && done < take.qty, `前提：取到了一部分（${done}/${take.qty}）`);
+  assert.equal(sumOf(g, who, product) - had, done, '已取到手的整件留在手上');
+  assert.deepEqual(failures(g.logBook.entries.slice(from), who).map((x) => x.code), ['E-ACT-CAPACITY'], '那件活动没做成恰记一条');
+  // 世界还坏着时再等：抛出来的还是那条错，不是被「正忙」挡回去；一分钟也没走。
+  gate.from = now(g);
+  const at = now(g);
+  assert.throws(() => submitIntent(e, g.state, g.logBook, wait.intent(30)), TypeError, '坏着的世界里再等，看到的是同一条错');
+  assert.equal(now(g), at);
+  // 恢复：接着取满。
+  gate.from = Infinity;
+  const rest = drawHere(engine, g.state, who, point, d);
+  assert.ok(rest !== null && rest.qty >= 1, '前提：容器还装得下');
+  const again = submitProposal(e, g.state, g.logBook, { effects: [rest.effect] });
+  ok(again);
+  assert.deepEqual(again.facts, { qty: rest.qty, asked: rest.qty }, '接着取满');
+  assert.deepEqual(conservationCheck(engine, g.state), []);
 });

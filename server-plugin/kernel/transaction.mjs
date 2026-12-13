@@ -514,7 +514,7 @@ export function submitProposal(engine, state, book, proposal) {
 //     按实结算：走到半路的落在已走到的地方，睡到一半的醒来，一件件做的事（做工的批、取用与吃喝的件）已做完的整件照实落账并交回事实，没做完的那一件不算；
 //     此刻才发生的状况变化（acrossChange）先收尾再变；过去攒下的账（acrossPast，如亏空按这段时间推进）先记账再收尾，做完的整件落在账上，不被盖回去；
 //     等着这件活动的推进（scheduler.mjs#advance 的 watch）就停在这一分钟。
-//   推进走不下去（releaseActivity）：等这件活动到期的推进有一步事务被拒、时钟停住了，这件活动按打断同一口径就此收尾，不留着占住行动者。
+//   推进走不下去（releaseActivity）：等这件活动到期的推进有一步事务被拒、或推进里抛出了错，时钟停住了，这件活动按打断同一口径就此收尾，不留着占住行动者。
 //   准入试写（admitProposal）：菜单问「此刻做不做得成」时，把开工那一笔事务（与 startActivity 同一份 openActivity）试写一遍、无条件整笔撤回。
 // 只认行动者与时间，不认原语、动作、实体种类或是不是玩家。没有行动者的提案（外来推进请求等）照旧先落账再推进。
 // 活动里的提案没有请求编号（NO_SEQ）：同一件活动在一次推进还是分段推进里到期，结果须相同。
@@ -745,16 +745,31 @@ function cutActivity(engine, state, actor, cause, tx, settle) {
 }
 
 /**
- * 推进走不下去时，放开等着到期的那件活动（scheduler.mjs#advance：某一步的事务被拒，时钟停在这一分钟，等它到期的行动者不能一直被它占着）。
- * 与中途被打断同一口径、单独一笔事务：按已过的时间按实结算、删活动记录、记进 ended（cutActivity）；这笔收尾也过不了的，只删记录、照记 ended（同到期落账过不了：时间已经花掉，什么也没落成）；
- * 连记录也删不掉即直接抛。cause 是推进被拒的码。没有活动即什么都不做，返回 null；否则交回这笔事务的事件与 ended，由调用方落簿（logOutcome）。
- * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {string} actor @param {string} cause @returns {Outcome | null}
+ * 推进走不下去时，放开等着到期的那件活动（scheduler.mjs#advance：某一步的事务被拒、或推进里抛出了错，时钟停在这一分钟，等它到期的行动者不能一直被它占着）。
+ * 与中途被打断同一口径、单独一笔事务：按已过的时间按实结算、删活动记录、记进 ended（cutActivity）；这笔收尾过不了的（被拒，或收尾的写入自己抛了无登记码的错），
+ * 退到只删记录、照记 ended（同到期落账过不了：时间已经花掉，什么也没落成）。提交成功的那一笔的事件与 ended 在这里落簿（logOutcome，seq 是当前请求的编号）。
+ * 收尾写入抛过的无登记码的错不吞：记录删掉、落完簿之后原样抛出。连记录也删不掉即直接抛。cause 是让推进走不下去的那个码（或错的名字）。
+ * 没有活动即什么都不做，返回 null；否则交回这件活动的 ended 记录（码与事实）。
+ * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {import('./save.mjs').LogBook} book @param {number} seq @param {string} actor @param {string} cause @returns {Ended | null}
  */
-export function releaseActivity(engine, state, actor, cause) {
+export function releaseActivity(engine, state, book, seq, actor, cause) {
   if (!isBusy(engine, state, actor)) return null;
+  /** 收尾写入抛出的无登记码的错（没有即 null）。 @type {{error: unknown} | null} */
+  let broken = null;
   for (const settle of [true, false]) {
-    const r = runTransaction(engine, state, (tx) => { cutActivity(engine, state, actor, cause, tx, settle); });
-    if (r.ok) return { events: [...(r.events || [])], ended: [...(r.ended || [])] };
+    let r;
+    try {
+      r = runTransaction(engine, state, (tx) => { cutActivity(engine, state, actor, cause, tx, settle); });
+    } catch (e) {
+      // 无登记码的错（runTransaction 已整笔撤回、原样抛出）：按实结算这一步出的，记下它、退到只删记录；只删记录也抛即照抛。
+      if (!settle) throw e;
+      broken = { error: e };
+      continue;
+    }
+    if (!r.ok) continue;
+    logOutcome(book, seq, r);
+    if (broken !== null) throw broken.error;
+    return (r.ended || []).find((x) => x.actor === actor) ?? null;
   }
   throw new KernelError('E-DIM-STRUCT-FIELD', {}, `activity of ${actor} cannot be cleared`);
 }
@@ -896,5 +911,6 @@ function processActed(engine, state, book, proposal, actor, seq) {
   const code = !a.ok ? a.code : a.settled === undefined ? 'E-ACT-CAPACITY' : a.settled.code;
   // 到期结算被拒、中途被打断的失败事件已由 advance 记；推进中途被拒的在这里记。
   if (!a.ok || a.settled === undefined) appendEntry(book, { seq, kind: EVENT_KIND, ok: false, code, advancedMinutes: a.advancedMinutes });
-  return { ok: false, code, seq, advancedMinutes: a.advancedMinutes, ...factsField(a.ok ? a.settled?.facts : undefined) };
+  // 没做成也把这件活动收尾时的事实带回（原因、已过与原定分钟、已经落账的整件）：推进中途被拒时时间已经走了、做完的已经入账，不能让提交的人以为什么都没发生（李白 12-13 R2）。
+  return { ok: false, code, seq, advancedMinutes: a.advancedMinutes, ...factsField(a.settled?.facts) };
 }
