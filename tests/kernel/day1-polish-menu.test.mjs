@@ -73,8 +73,10 @@ test('物理资源计量 {kind, perUnit}：液体取用产物按体积（mL）�
 test('想要的货旁注：候选仍全开（不限议价），只给手边有的与此地有人挂的加 pin，别的 null', async () => {
   const { g } = await open('polish-pin-');
   const post = menuAct(g, 'act_offer_post');
-  const physical = g.menu(null).measures.map((m) => m.resource);
-  assert.deepEqual([...post.slots.want], physical, '想要的货候选 = 全部物理资源，一个不少');
+  // 收口四（李白 12-13 批）：绑定在发行者身上、换不了主的资源（资源行 transferable 不是 tr_free）挂单写者必拒，不列；其余物理资源一个不少。
+  const free = new Set(g.engine.docData.tableDocs.economyResources.rows.filter((r) => r.value.transferable === 'tr_free').map((r) => r.key));
+  const physical = g.menu(null).measures.map((m) => m.resource).filter((res) => free.has(res));
+  assert.deepEqual([...post.slots.want], physical, '想要的货候选 = 全部换得了主的物理资源，一个不少');
   const notes = post.notes.want;
   assert.equal(notes.length, post.slots.want.length);
   const held = new Set(g.menu(null).self.accounts.filter((a) => BigInt(a.balance) > 0n).map((a) => a.resource));

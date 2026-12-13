@@ -82,7 +82,9 @@ test('1 菜单：有化身即有挂单（出物 = 随身实物账户，求物 = 
   const post0 = m.affordances.find((a) => a.act === 'act_offer_post');
   assert.ok(post0, '挂单应在菜单里');
   assert.equal(post0.group, TRADE_GROUP);
-  const physical = Object.keys(VOCAB.resource.entries).filter((k) => typeof VOCAB.resource.entries[k].item === 'string').sort();
+  // 收口四（李白 12-13 批）：换不了主的资源（资源行 transferable 不是 tr_free）挂单写者必拒，不列；其余带物品字段的条目全在。
+  const free = new Set(g.engine.docData.tableDocs.economyResources.rows.filter((r) => r.value.transferable === 'tr_free').map((r) => r.key));
+  const physical = Object.keys(VOCAB.resource.entries).filter((k) => typeof VOCAB.resource.entries[k].item === 'string' && free.has(k)).sort();
   assert.deepEqual([...post0.slots.want], physical);
   assert.ok(post0.slots.want.includes(COIN), '铜钱可求');
   assert.deepEqual(Object.keys(post0.numbers).sort(), ['qty', 'wantQty']);

@@ -88,8 +88,8 @@ test('1. 真实流程：选来历 → 走到井边 → 菜单打水（取用点�
   const kinds = Object.entries(doc.vocabDoc.families.stock_kind.entries);
   const loose = (k) => doc.vocabDoc.families.matter.entries[k.matter]?.needsContainer === false;
   const tract = doc.tableDocs.gen.rows.find((r) => r.key === 'roleTract').value;
-  // 化身知道的取用点（群体先验：本聚落带设施的点，加脚下的镇地面）；菜单的取用点候选另按在不在场筛，见下。
-  const knownPoints = [...local, 'loc_bs'].sort();
+  // 收口四（李白 12-13 批）：取用对象、方法与取用点联动，只列人此刻所在的取用点真有、做得了的；人还在落脚处，此处取用点只有脚下的镇地面（井没走到，井水与取水法不列）。
+  const knownPoints = ['loc_bs'];
   const held = knownPoints.flatMap((p) => {
     const row = placeRow(p);
     if (row.accessStock !== undefined) return kinds.filter(([, k]) => typeof placeRow(row.accessStock)[k.unitField] === 'string').map(([kind, k]) => ({ kind, material: placeRow(row.accessStock)[k.unitField] }));
@@ -101,16 +101,16 @@ test('1. 真实流程：选来历 → 走到井边 → 菜单打水（取用点�
   const stocks = [...new Set(held.map((h) => h.material).filter((x) => takeable.has(x)))];
   const methods = doc.tableDocs.harvestMethods.rows.filter((r) => r.value.stockKinds.some((k) => held.some((h) => h.kind === k)));
   assert.deepEqual([m.slots.stock.length, m.slots.method.length], [stocks.length, methods.length]);
-  assert.deepEqual([...m.slots.stock].sort(), stocks.sort(), '取用对象 = 知道的这几处取用点接着的可取材料');
+  assert.deepEqual([...m.slots.stock].sort(), stocks.sort(), '取用对象 = 此处取用点接着的可取材料');
   // 人还在落脚处：取用点候选只有人此刻站在其中的存量单元（镇地面，有土、柴可取）；本聚落的井没走到不列，别的聚落的井不列。
   assert.deepEqual([...m.slots.point], ['loc_bs']);
   assert.deepEqual(local.filter((id) => m.slots.point.includes(id)), [], '没走到跟前的井不得出现在菜单里');
   assert.deepEqual(foreign.filter((id) => m.slots.point.includes(id)), [], '别的聚落的井不得出现在菜单里');
-  // 李白 12-06 批 G：取用对象与取用法按代号序精确列出——水，另加地表的橡木柴、陶土；取水法，另加挖掘、拾柴。
+  // 李白 12-06 批 G、收口四（李白 12-13 批）：取用对象与取用法按代号序精确列出——脚下地表的橡木柴、陶土；挖掘、拾柴。水与取水法要走到井边才列（见下）。
   // 线 2（#126）的农田作物燕麦籽粒（stk_crop，mat_oat）与收割法 hmethod_reap：开局落脚的白石镇没有粮田，外村的农田开局时一概未知（主观知情，
   // 亮圳 12-07 a 项方案一、李白 12-07 批），所以开局菜单不列；走到有粮田的地方才列（见文件末「走到粮田」一条）。严格等值，不放宽。
-  assert.deepEqual([...m.slots.stock], ['mat_oak', 'mat_potter_clay', STOCK]);
-  assert.deepEqual([...m.slots.method], [METHOD, 'hmethod_excavate', 'hmethod_gather_wood']);
+  assert.deepEqual([...m.slots.stock], ['mat_oak', 'mat_potter_clay']);
+  assert.deepEqual([...m.slots.method], ['hmethod_excavate', 'hmethod_gather_wood']);
   assert.deepEqual({ ...m.numbers.minutes }, { min: 1, max: 480, unit: 'minute' });
   const point = 'bld_well_bs';
   assert.ok(local.includes(point), '前提：白石镇的井是本聚落带设施的取用点');
@@ -121,6 +121,9 @@ test('1. 真实流程：选来历 → 走到井边 → 菜单打水（取用点�
   assert.equal(walked, walkMinutesTo(pos, g.engine.bake.footprints.cellsOf(point)), '步行时间 = 手算单程');
   assert.deepEqual([...takeMenu(g).slots.point], [point, 'loc_bs']);
   assert.deepEqual(pointOf(g), [point]);
+  // 到了井边：水与取水法才出现，连同脚下镇地面的柴、土。
+  assert.deepEqual([...takeMenu(g).slots.stock], ['mat_oak', 'mat_potter_clay', STOCK]);
+  assert.deepEqual([...takeMenu(g).slots.method], [METHOD, 'hmethod_excavate', 'hmethod_gather_wood']);
   const r = act(g, point, 1);
   assert.equal(r.ok, true, JSON.stringify(r));
   // 取量：min(8000×4000 件可取, 1 分钟 × 10 kg ÷ 0.25 kg = 40 件, 容器 12 + 6 + 6 = 24 件) = 24。
@@ -317,6 +320,11 @@ test('9. localWalk：同一聚落内单程 = ⌈d ÷ 82.02⌉（手算）；已�
   const refused = heavy.submitProposal({ effects: [{ op: 'walk', actor: slow, place: 'bld_well_bs' }] });
   assert.deepEqual([refused.ok, refused.code, refused.facts?.reason], [false, 'E-ACT-PRECONDITION', 'why_overloaded']);
   assert.equal(snap(heavy), stuck, '走不动：状态与时钟不变');
+  // 收口四：超重时步行不进可执行菜单，「此刻做不了」里只有一项、写明超重（不逐个目的地重复）；放下照常能点，放下了才走得动。
+  const stuckMenu = heavy.menu(null);
+  assert.equal(stuckMenu.affordances.some((a) => a.act === 'act_walk'), false, '超重：步行不进可执行菜单');
+  assert.deepEqual(stuckMenu.unavailable.filter((u) => u.act === 'act_walk').map((u) => [u.facts.reason, Object.keys(u.slots).length]), [['why_overloaded', 0]]);
+  assert.ok(stuckMenu.affordances.some((a) => a.act === 'act_stow_put'), '超重：放下照常能点');
   // 路网不通：正常世界里走得到外村桑坂的井（前提）；副本里拿掉通到本聚落驻地的全部路，去桑坂即被拒（没有可走的路），状态不变。
   assert.ok(localWalk(g.engine, g.state, { subject: who, place: 'bld_well_sangban' }) > oneWay, '前提：路通时走得到外村，比去本村的井远');
   const seat = g.engine.registry.tables.get('org').rows[governorOf(g.engine, g.state, 'bld_well_bs').org].seat;

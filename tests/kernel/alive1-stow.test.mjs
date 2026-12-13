@@ -614,8 +614,8 @@ test('10. 菜单：放下列随身实物、拿起列就放在脚下的东西（�
   assert.deepEqual([...m0.affordances.find((a) => a.act === 'act_stow_pick').slots.goods], HOME_STORES, '开局放着的只有住处那批主食与盐');
   const put0 = m0.affordances.find((a) => a.act === 'act_stow_put');
   const resources = new Set(Object.keys(Object(Object(Object(g.engine.vocab).families).resource).entries));
-  // 开局账户按账户串序：拐杖、陶罐、陶罐、衣服、铜钱、锅、干粮。
-  assert.deepEqual([...put0.slots.goods], ['res_ash_walking_stick', JAR, JAR, 'res_clothes', 'res_coin_civic', POT, RATION]);
+  // 开局账户按账户串序：拐杖、陶罐、陶罐、衣服、铜钱、锅、干粮；衣服正穿在身上，放不下（先脱下），不进放下候选（收口四，李白 12-13 批）。
+  assert.deepEqual([...put0.slots.goods], ['res_ash_walking_stick', JAR, JAR, 'res_coin_civic', POT, RATION]);
   for (const c of put0.slots.goods) assert.ok(resources.has(c));
   assert.equal(put0.numbers.qty.min, 1);
   // 把放着的全拿起来：没有放着的东西，拿起不出现；再全放回去。

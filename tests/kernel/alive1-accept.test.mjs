@@ -251,7 +251,10 @@ test('6. 词表槽不借同名数据表的维度：method 槽指向与数据表 
   assert.throws(() => bootRaw(slot(true), root('acc-vocab1-')), (e) => Object(e).code === 'E-ACT-ROW' && /accessStock/.test(Object(e).message));
   const g = bootRaw(slot(false), root('acc-vocab2-'));
   spawn(g);
-  assert.deepEqual([...takeMenu(g).slots.method], ['pl_a', 'pl_b'], '候选是词表条目，不是数据表的行');
+  // 收口四（李白 12-13 批）：正常加载，槽的候选来源是这个词表族；这两个条目不是取用方法（取用写者不认），所以不进可执行菜单——菜单只列写者接得住的。
+  const methodSlot = g.engine.actions.rows.get('act_take_stock').slots.find((s) => s.name === 'method');
+  assert.deepEqual([methodSlot.vocab, Object.hasOwn(methodSlot, 'table')], ['place', false], '候选来源是词表族，不是同名数据表');
+  assert.equal(takeMenu(g), undefined, '不是取用方法的词表条目不进可执行菜单');
 });
 
 test('7. 固定取用点步行稳定：河湾码头没有建筑足迹，代表格只由世界种子与地点决定；化身没动、时刻不同，走过去的分钟相同，且等于 landCell(种子键时刻 0) 手算值', async () => {
