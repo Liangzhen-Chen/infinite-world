@@ -1,8 +1,9 @@
 // 看见什么、记成什么（observer 主观过滤投影的唯一出口、写入侧与读口；总纲 6.1 黄金原语五、阶段三、G-08；李白 12-07 线 6 裁定、12-11 收口三裁定）。
 // 此处投影 perceive(谁, 此刻)：本人此刻站着的那一处（trade.mjs#whereOf 的最具体地点）眼前的六样——同处的人、地上放着的货（带真实持有人）、此处取用点各存量现有几件
 //   （取用点按 place/resource-field.mjs#drawPointsAt 唯一判法：人在其中的取用设施，加脚下所属的存量单元——站在屋里也看得见这片地上的柴、土还剩多少；与取用写者、菜单候选同一处判，李白 12-12 裁定）、
-//   摆着的单（挂单人在不在场）、这一处是什么设施、集日。纯读、不另设总缓存（各项用到才算，沿用各自的索引与缓存）。全书「站在这里看得见什么」只此一处算，三处用同一份：
-//   ① 写知情（observe，都经 knowing.mjs 唯一写者，同一事务）：人一落位（到场，落位通知 onPlaced）就把眼前的记下；动身走开或躺下睡着之前再看一眼（离场通知 onAway，玩家与居民同一条路；内容没变不重写）。
+//   摆着的单（挂单人在不在场；别人当面说的话说完了才听得到，没听完的不在眼前）、眼前谁正在当面议价、这一处是什么设施、集日。纯读、不另设总缓存（各项用到才算，沿用各自的索引与缓存）。全书「站在这里看得见什么」只此一处算，三处用同一份：
+//   ① 写知情（observe，都经 knowing.mjs 唯一写者，同一事务）：人一落位（到场，落位通知 onPlaced）就把眼前的记下；动身走开或躺下睡着之前再看一眼（离场通知 onAway，玩家与居民同一条路；内容没变不重写）；
+//      昏过去、失了清醒的人不是自己要走，什么也看不了，没有这一眼（离场缘由 AWAY.unable，收口五）。
 //      记下的是：此处各取用点的存量（stock 面，主体 = 那个取用点）、挂单人在场的买卖（market 面）、本人与本户放在这儿的货（goods.<持有人> 面）。到了一个聚落的驻地或公开区域，顺带认得那个聚落摆在明处的公共地标与大路
 //      （群体先验里本来就知道的不另记）。常住者共知的本聚落公共地标与大路是群体先验（commonKnowledge），按住处派生、不逐人存。
 //   ② 给玩家看（sceneView、holdingsKnown、sourcesRecalled 只由 act/catalog.mjs#menuOf 调；要约经 offersKnown 给 economy/offers.mjs#offersInView）：眼前的照现给；别处的只给记得的（上次亲见的数与时刻），不读别处的真值。
@@ -15,10 +16,10 @@ import { dim, dimOrNull, templateOf } from '../../kernel/dimensions.mjs';
 import { kindOfEntity, matchPaths } from '../../kernel/storage.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { ASPECT, VIA, keyedAspect, learn, mayKnow, quietMarket, recall, recallAll, recallEvery, witness } from './knowing.mjs';
-import { registerAwayHandler, registerHandedHandler, registerPlacedHandler } from '../lifecycle/terminate.mjs';
+import { AWAY, registerAwayHandler, registerHandedHandler, registerPlacedHandler } from '../lifecycle/terminate.mjs';
 import { needsGrant, placeOf } from '../place/zone.mjs';
 import { drawPointsAt, drawnAt, drawsFromHere, heapAvailable } from '../place/resource-field.mjs';
-import { deliverable, liveIndex, makerPresent } from '../economy/offers.mjs';
+import { deliverable, hearAt, liveIndex, makerPresent, ownOffers } from '../economy/offers.mjs';
 import { FAM, accountInputs, accountsOf, balance, isMedium, isSpendable, lotSpot, parseAccount, physicalItemOf, readQty, vocabEntry } from '../economy/ledger.mjs';
 import { tradeWindow, whereOf } from '../economy/trade.mjs';
 import { governorOf, isSettlementOrg, placesOf, ORG_KIND } from '../polity/govern.mjs';
@@ -42,8 +43,10 @@ import { GRAMMAR_TOKENS } from '../../kernel/handles.mjs';
 /** 摆在这儿、对本人摆着的一张单，与挂单人此刻在不在场。 @typedef {Readonly<{offer: Offer, makerHere: boolean}>} OfferSeen */
 /**
  * 此处投影（见文件头）：spot 本人站着的那一处；people 同处的人（不含本人与已终止的，id 升序）；goods 地上放着的实物（一批一行，账户串升序）；
- * sources 此处各取用点（resource-field.mjs#drawPointsAt）各存量现有几件，按取用点、存量排；offers 摆在这儿、对本人摆着的单（公开的、定向给本人的、本人自己挂的，含当面的还价；按序号）；facility 这一处的设施类型（没有为 null）；marketDay 集日（群体先验，surplus.mjs#marketDay）。
- * @typedef {Readonly<{spot: string, people: readonly string[], goods: readonly GroundLot[], sources: readonly SourceSeen[], offers: readonly OfferSeen[], facility: string | null, marketDay: ReturnType<typeof marketDay>}>} Scene
+ * sources 此处各取用点（resource-field.mjs#drawPointsAt）各存量现有几件，按取用点、存量排；offers 摆在这儿、对本人摆着的单（公开的、定向给本人的、本人自己挂的，含当面的还价；按序号）——
+ * 别人冲本人当面说的话要说完了才听得到（offers.mjs#hearAt），没听完的不在其中，玩家与居民一样；talking 眼前此刻正在当面议价的人（看得见两个人在谈，谈的什么听不见；id 升序）；
+ * facility 这一处的设施类型（没有为 null）；marketDay 集日（群体先验，surplus.mjs#marketDay）。
+ * @typedef {Readonly<{spot: string, people: readonly string[], goods: readonly GroundLot[], sources: readonly SourceSeen[], offers: readonly OfferSeen[], talking: readonly string[], facility: string | null, marketDay: ReturnType<typeof marketDay>}>} Scene
  */
 
 const INTENDED = 'intendedType';
@@ -126,9 +129,16 @@ export function perceive(engine, state, who, at) {
   const people = lazy(() => Object.freeze([...peopleAt(engine, state, spot)].filter((id) => id !== who && !terminated(engine, state, id).ok).sort()));
   const goods = lazy(() => goodsAt(engine, state, spot));
   const sources = lazy(() => Object.freeze(drawPointsAt(engine, state, spot).flatMap((place) => drawnAt(engine, state, place).map((d) => Object.freeze({ place, stock: d.stock, product: d.product, qty: heapAvailable(engine, state, place, d) })))));
+  // 别人当面说的话（replyTo 非空、不是本人说的）说完了才听得到：没听完的不在眼前（不抢答；应单、还价的预核核的是同一个时刻，offers.mjs#hearAt）。
   const offers = lazy(() => Object.freeze((liveIndex(engine, state, at).byPlace.get(spot) ?? [])
     .filter((o) => o.counterparty === null || o.counterparty === who || o.maker === who)
+    .filter((o) => !(o.replyTo !== null && o.maker !== who && hearAt(engine, o) > at))
     .map((o) => Object.freeze({ offer: o, makerHere: makerPresent(engine, state, o) }))));
+  // 眼前谁正在当面议价（作数还价的说话人与听话人里此刻就在这一处的）：看得见人在谈，不看谈的内容。
+  const talking = lazy(() => {
+    const { inTalk } = liveIndex(engine, state, at);
+    return Object.freeze(inTalk.size === 0 ? [] : people().filter((id) => inTalk.has(id)));
+  });
   const facility = lazy(() => {
     const v = dimOrNull(engine, state, engine.bake.placeTree.kind, spot, INTENDED)?.value;
     return typeof v === 'string' ? v : null;
@@ -140,6 +150,7 @@ export function perceive(engine, state, who, at) {
     get goods() { return goods(); },
     get sources() { return sources(); },
     get offers() { return offers(); },
+    get talking() { return talking(); },
     get facility() { return facility(); },
     get marketDay() { return market(); },
   });
@@ -201,6 +212,13 @@ export function offersStanding(engine, state, who, at) {
   return minuteMemo(engine, state, [STANDING_MEMO, who], at, () => Object.freeze(tended(engine, state, postedByOthers(perceive(engine, state, who, at), who))), WHOLE_STATE);
 }
 const STANDING_MEMO = 'rules/social/observer.mjs#offersStanding';
+
+/**
+ * 眼前别人冲本人当面说、本人已经听完、说话的人还在跟前的话（议价串里定向给本人的还价，按序号；读不到所在即空）：就是此处投影里的那几张（perceive 已筛掉没听完的）。
+ * 居民答话（economy/trade-mind.mjs#haggle）只读它；与给玩家看的冲自己来的还价是同一份投影。能不能接、能不能还由写者的预核说了算，这里不筛货够不够（货不够正可以还个少的数）。
+ * @param {ObserverEngine} engine @param {object} state @param {string} who @param {number} at @returns {Offer[]}
+ */
+export const wordsHeard = (engine, state, who, at) => (perceive(engine, state, who, at)?.offers ?? []).filter((x) => x.makerHere && x.offer.replyTo !== null && x.offer.counterparty === who).map((x) => x.offer);
 
 /**
  * 一批作数的单合成的行情：bids 别人拿交换媒介求购的货与件数，asks 别人要交换媒介卖出的货与件数。
@@ -341,9 +359,11 @@ export const ON_PLACED = registerPlacedHandler('rules/social/observer.mjs#onPlac
 /**
  * 离场通知（lifecycle/terminate.mjs#notifyAway：travel/walk.mjs 启程、status/sleep.mjs 入睡的那一刻，同一事务）：人动身走开或睡着之前再看一眼站着的那一处（observe，不算重温；内容没变不重写）。
  * 之后那里再变，他没看见，记着的仍是这一眼。玩家与居民同一条路（原语里调，不认是谁在动；原来只有居民的决策层在出门前看，玩家走开不记）。
- * @param {ObserverEngine} engine @param {object} state @param {string} subjectId @param {unknown} tx
+ * 只有本人自己动身、躺下（缘由 AWAY.leaving）才有这一眼：昏过去、失了清醒的人（AWAY.unable）不是自己要走，什么也看不了，不替他看、不记。
+ * @param {ObserverEngine} engine @param {object} state @param {string} subjectId @param {unknown} tx @param {string} cause 离场的缘由（lifecycle/terminate.mjs#AWAY）
  */
-export function onAway(engine, state, subjectId, tx) {
+export function onAway(engine, state, subjectId, tx, cause) {
+  if (cause !== AWAY.leaving) return;
   observe(engine, state, subjectId, clockMinute(engine, state), false, tx);
 }
 
@@ -679,7 +699,7 @@ export function holdingsKnown(engine, state, who, at) {
 /** 本人名下的一行（见 holdingsKnown）。 @typedef {Readonly<{resource: string, purpose: string, balance: bigint, put: boolean, place: string | null, seenAt: number | null}>} Holding */
 
 /**
- * 本人此刻知道的、对本人摆着的要约（按序号）：眼前的（perceive 摆在这儿的单，带挂单人在不在场），加本人自己挂在别处、还作数的（自知：自己挂的单自己知道）。
+ * 本人此刻知道的、对本人摆着的要约（按序号）：眼前的（perceive 摆在这儿的单，带挂单人在不在场），加本人自己挂在别处、还作数的（自知：自己挂的单自己知道，offers.mjs#ownOffers）。
  * 别处别人的单看不见（G-08）。菜单候选（act/catalog.mjs 的记录来源 tradeOffer）与视图（economy/offers.mjs#offersInView）同用这一处。
  * @param {ObserverEngine} engine @param {object} state @param {string | null} who @param {number} at @returns {OfferSeen[]}
  */
@@ -687,7 +707,7 @@ export function offersKnown(engine, state, who, at) {
   if (who === null) return [];
   const here = perceive(engine, state, who, at)?.offers ?? [];
   const shown = new Set(here.map((x) => x.offer.id));
-  const mine = (liveIndex(engine, state, at).byMaker.get(who) ?? []).filter((o) => !shown.has(o.id)).map((o) => Object.freeze({ offer: o, makerHere: makerPresent(engine, state, o) }));
+  const mine = ownOffers(engine, state, who, at).filter((o) => !shown.has(o.id)).map((o) => Object.freeze({ offer: o, makerHere: makerPresent(engine, state, o) }));
   return [...here, ...mine].sort((a, b) => a.offer.seq - b.offer.seq);
 }
 

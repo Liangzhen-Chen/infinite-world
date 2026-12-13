@@ -301,11 +301,23 @@
     [
      {"wantTo": "account"},
      {"wantResource": "ref"}
+    ],
+    [
+     {"minutes": "integer"},
+     {"expiresAtMinute": "integer"}
     ]
    ],
    "optional": {
-    "counterparty": "id",
-    "expiresAtMinute": "integer"
+    "counterparty": "id"
+   }
+  },
+  {
+   "op": "offer.renew",
+   "family": "offer",
+   "channel": "ledger",
+   "required": {
+    "offer": "id",
+    "minutes": "integer"
    }
   },
   {

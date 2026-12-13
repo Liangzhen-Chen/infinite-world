@@ -204,6 +204,39 @@
  "why_awaiting_answer": {
   "label": "你还有一句还价在等对方回话"
  },
+ "why_maker_not_enough": {
+  "label": "这张单挂出的货，挂单人手上不够数了"
+ },
+ "why_maker_put_down": {
+  "label": "这张单挂出的货被放下了，挂单人得先拿起来"
+ },
+ "why_maker_vessel_not_empty": {
+  "label": "这张单挂出的容器里还盛着东西，倒空了才交得出"
+ },
+ "why_maker_held_piece": {
+  "label": "这张单挂出的那件东西带在身上或装着，眼下还没法当面转手"
+ },
+ "why_maker_unable": {
+  "label": "挂单人此刻不省人事，做不了主"
+ },
+ "why_maker_busy": {
+  "label": "挂单人手上正忙，腾不出手"
+ },
+ "why_maker_in_talk": {
+  "label": "挂单人正跟别人当面谈着，等他们谈完再开口"
+ },
+ "why_not_heard_yet": {
+  "label": "这句话对方还没说完，听完了才能答"
+ },
+ "why_word_not_renewable": {
+  "label": "当面说出的话不能续期，过了就再说一句"
+ },
+ "why_beyond_reckoning": {
+  "label": "这个期限太远，日子数不到那一天"
+ },
+ "why_piece_input": {
+  "label": "手边这种原料是单件的东西，眼下还不能当原料用掉"
+ },
  "why_not_same_space": {
   "label": "与目的地不在同一片地面上"
  },
@@ -5952,6 +5985,12 @@
  "act_offer_counter": {
   "label": "还价"
  },
+ "act_offer_renew": {
+  "label": "续期"
+ },
+ "tf_offer_mine_listing": {
+  "label": "自己摆着的单"
+ },
  "menu_trade": {
   "label": "买卖"
  },
@@ -5987,6 +6026,15 @@
  },
  "uitok_fld_expires_in": {
   "label": "剩余分钟"
+ },
+ "uitok_fld_reply_to": {
+  "label": "回的是"
+ },
+ "uitok_fld_heard_in": {
+  "label": "对方听完还要（分钟）"
+ },
+ "uitok_fld_own_cannot": {
+  "label": "你这张单此刻交不出"
  },
  "uitok_fld_maker_away": {
   "label": "摊主不在"

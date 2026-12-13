@@ -7,7 +7,7 @@ import { stateMemo, WHOLE_STATE } from '../../kernel/memo.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
 import { PHASE } from '../../kernel/transaction.mjs';
 import { registerInterruptWriter, registerPrimitiveWriter } from '../load/primitive-writers.mjs';
-import { notifyAway } from '../lifecycle/terminate.mjs';
+import { AWAY, notifyAway } from '../lifecycle/terminate.mjs';
 import { awake } from '../body/action-capacity.mjs';
 import { zoneAt } from '../place/zone.mjs';
 import { placeSubject } from './position.mjs';
@@ -55,7 +55,7 @@ export function walkWriter(engine, state, effect, ctx) {
   const up = awake(engine, state, actor);
   if (!up.ok) throw new KernelError('E-ACT-CAPACITY', {}, `${actor} is not awake (${up.reason})`);
   // 启程那一刻（与占住行动者同一事务）通知离场：人动身走开了，各域做各自的收尾（如撤掉他摆着的买卖单，lifecycle/terminate.mjs#notifyAway）。玩家与居民同一条路。
-  return { advanceMinutes: walkMinutes(engine, state, actor, place), begin: (/** @type {unknown} */ tx) => notifyAway(engine, state, actor, tx), write };
+  return { advanceMinutes: walkMinutes(engine, state, actor, place), begin: (/** @type {unknown} */ tx) => notifyAway(engine, state, actor, tx, AWAY.leaving), write };
 }
 
 /**

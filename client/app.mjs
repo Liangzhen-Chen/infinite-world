@@ -264,9 +264,10 @@ export async function mount(caps) {
   };
   /**
    * 表格一格（layout 表格列）：按列的 paths 取第一个有值的，int 与 format 里的种类画数（列带 token 即先画它的显示名），code 画显示名，flag 为真时画列的 token 名；取不到或种类对不上为 null。
-   * @param {any} col @param {any} r @returns {any}
+   * row 种类的格指向同一张表里的另一行（值是那一行的 key，如这句还价是冲哪张摆着的单来的）：画列的显示名，后跟那一行里 col.cols 所指几格；那一行不在表里即不画。
+   * @param {any} col @param {any} r @param {any} [t] 所在的表（row 种类的格要查同表的别的行） @param {any[]} [rows] 这张表此刻的各行 @returns {any}
    */
-  const cellOf = (col, r) => {
+  const cellOf = (col, r, t, rows) => {
     const v = col.paths.map((/** @type {string} */ p) => at(r, p)).find((/** @type {unknown} */ x) => x !== null && x !== undefined);
     if (col.kind === 'int' && isCount(v)) return titled(col, num('span', v));
     if (Object.hasOwn(format, col.kind) && typeof v === 'number') {
@@ -279,10 +280,22 @@ export async function mount(caps) {
     if (col.kind === 'code' && typeof v === 'string') return named('span', v);
     if (col.kind === 'flag' && v === true) return named('span', col.token);
     // 写者的拒收（{code, facts}，如这张单此刻为什么成不了）：列的显示名后跟原因与数。
+    // 列的显示名可随同一行的一项换（col.tokenWhen：那一项为真时用它的 token，如自己挂的单交不出时说「你这张单」，别人的说「摊主」）。
     if (col.kind === 'refusal' && v !== null && typeof v === 'object') {
       const out = el('span', { cls: 'refusal' });
-      out.append(named('span', col.token));
+      out.append(named('span', col.tokenWhen !== undefined && at(r, col.tokenWhen.path) === true ? col.tokenWhen.token : col.token));
       for (const n of refusalNodes(v)) out.append(' ', n);
+      return out;
+    }
+    if (col.kind === 'row' && typeof v === 'string' && t !== undefined && Array.isArray(rows)) {
+      const other = rows.find((/** @type {any} */ x) => String(at(x, t.key[0])) === v);
+      if (other === undefined) return null;
+      const out = el('span', { cls: 'ref', code: v });
+      out.append(named('span', col.token));
+      for (const i of col.cols) {
+        const c = cellOf(t.cols[i], other);
+        if (c !== null) out.append(' ', c);
+      }
       return out;
     }
     return null;
@@ -298,7 +311,7 @@ export async function mount(caps) {
       const t = blockOf[d.block].tables.find((/** @type {any} */ x) => x.token === d.table);
       const rows = at(view, t.path);
       for (const r of Array.isArray(rows) ? rows : []) {
-        const text = t.cols.map((/** @type {any} */ col) => cellOf(col, r)?.textContent).filter((/** @type {unknown} */ x) => typeof x === 'string').join(' ');
+        const text = t.cols.map((/** @type {any} */ col) => cellOf(col, r, t, Array.isArray(rows) ? rows : [])?.textContent).filter((/** @type {unknown} */ x) => typeof x === 'string').join(' ');
         out.set(String(at(r, t.key[0])), text);
       }
     }
@@ -375,7 +388,7 @@ export async function mount(caps) {
             }
           }
           for (const col of t.cols) {
-            const c = cellOf(col, r);
+            const c = cellOf(col, r, t, rows);
             if (c !== null) li.append(c);
           }
           ul.append(li);
@@ -498,16 +511,20 @@ export async function mount(caps) {
           input.max = String(spec.max);
           input.step = String(1);
           const draft = drafts.get(a.act)?.get(name);
-          const before = Number(draft?.value ?? spec.min);
+          // 没填过的数预填服务端给的缺省量（spec.default，如挂单的缺省时长），没有即槽的下限；与服务端准入试解析取的是同一个数。
+          const preset = spec.default ?? spec.min;
+          const before = Number(draft?.value ?? preset);
           const fits = before >= spec.min && before <= spec.max;
-          input.value = String(fits ? before : spec.min);
+          input.value = String(fits ? before : preset);
           label.append(named('span', name), input, named('span', spec.unit));
           // 这个数是所选资源的件数（spec.of）：旁边按该资源的计量显示总量（g / kg / 件）；数据说的件数不变。
+          // spec.of 指的槽候选不是资源代号时（如要约），服务端另按候选次序给每个候选对应的资源（spec.ofResources）：随所选候选换成那种资源的计量。
           const hint = spec.of === undefined ? null : el('span', { cls: 'amount' });
           if (hint !== null) label.append(hint);
           const showHint = () => {
             if (hint === null) return;
-            const resource = a.slots[spec.of]?.[Number(selects.get(spec.of)?.value)];
+            const chosenAt = Number(selects.get(spec.of)?.value);
+            const resource = spec.ofResources === undefined ? a.slots[spec.of]?.[chosenAt] : spec.ofResources[chosenAt] ?? undefined;
             const shown = resource === undefined ? null : amountOf(String(resource), input.value);
             if (shown === null || shown.unit === null) { hint.replaceChildren(); return; }
             const amount = el('span');

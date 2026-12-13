@@ -259,7 +259,8 @@ export function notifyPlaced(engine, state, subjectId, tx) {
 }
 
 /**
- * 离场收尾函数的登记项（李白 12-11 裁定 r6；与落位通知同形）：由声明它的模块导出、在其域 manifest 的 awayHandlers 收齐、装配层收进 engine.awayHandlers，签名 handler(engine, state, subjectId, tx)。
+ * 离场收尾函数的登记项（李白 12-11 裁定 r6；与落位通知同形）：由声明它的模块导出、在其域 manifest 的 awayHandlers 收齐、装配层收进 engine.awayHandlers，
+ * 签名 handler(engine, state, subjectId, tx, cause)，cause 见 AWAY。
  * @param {string} handlerRef @param {Function} handler @returns {Readonly<{handlerRef: string, handler: Function}>}
  */
 export function registerAwayHandler(handlerRef, handler) {
@@ -267,15 +268,23 @@ export function registerAwayHandler(handlerRef, handler) {
 }
 
 /**
- * 离场通知：一个主体动身走开（travel/walk.mjs 启程）或躺下睡着（status/sleep.mjs 入睡）的那一刻，在同一事务里依次调各域登记的离场收尾（如撤掉他摆着的买卖单）。
- * 玩家与居民同一条路（原语里调，不认是谁在动）。走登记而不直接 import，是让 travel、status 域不认识买卖（免 walk / sleep → 要约 → 成交 → 位置成环）。
- * 没有 engine.awayHandlers 即装配不全，直接拒（不当作没有收尾）。
- * @param {object} engine @param {unknown} state @param {string} subjectId @param {unknown} tx
+ * 人为什么离了场（notifyAway 的 cause；收口五，李白 12-13）：leaving 是他自己动身走开或躺下睡觉——那一刻人还清醒，走之前看得了一眼；
+ * unable 是他失去了自主行动能力（昏过去、失了清醒）——不是他自己要走，什么也看不了。各域的收尾凭它分：该撤的单两种都撤，「临走看一眼」只有 leaving 才有。
  */
-export function notifyAway(engine, state, subjectId, tx) {
+export const AWAY = Object.freeze({ leaving: 'leaving', unable: 'unable' });
+
+/**
+ * 离场通知：一个主体动身走开（travel/walk.mjs 启程）、躺下睡着（status/sleep.mjs 入睡）的那一刻，或失去自主行动能力的那一笔状况写入里（status/status.mjs），
+ * 在同一事务里依次调各域登记的离场收尾（如撤掉他摆着的买卖单）。玩家与居民同一条路（原语与状况写者里调，不认是谁）。
+ * 走登记而不直接 import，是让 travel、status 域不认识买卖（免 walk / sleep → 要约 → 成交 → 位置成环）。
+ * 没有 engine.awayHandlers 即装配不全，直接拒（不当作没有收尾）；cause 不是 AWAY 里的一项即调用写坏了。
+ * @param {object} engine @param {unknown} state @param {string} subjectId @param {unknown} tx @param {string} cause AWAY 的一项
+ */
+export function notifyAway(engine, state, subjectId, tx, cause) {
   const list = Object(engine).awayHandlers;
   if (!Array.isArray(list)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'engine.awayHandlers must be an array (assembly incomplete)');
-  for (const entry of list) entry.handler(engine, state, subjectId, tx);
+  if (!Object.values(AWAY).includes(cause)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `notifyAway: cause ${JSON.stringify(cause)} is not one of ${Object.values(AWAY).join(', ')}`);
+  for (const entry of list) entry.handler(engine, state, subjectId, tx, cause);
 }
 
 /**

@@ -147,6 +147,13 @@
    "basis": "literature。当面议价一句话说完要几分钟（rules/economy/offers.mjs#turnMinutes）：还价挂出后对方说完这一句的时刻才听到（hearAt），听到后再一句的时长内答话（还价到期 = 说完 + 一句）。取世界时钟最小粒度 1 分钟：实测一句不足 1 分钟，向上取到时钟粒度；改这里即改议价每一轮耗的分钟，规则代码不认任何时长常数"
   },
   {
+   "key": "offerDefaultMinutes",
+   "value": 720,
+   "source": "本表 marketDay（李白 2026-12-03 裁定 Q3：集日 06:00–18:00，一个集日白天 closeMinute − openMinute = 720 分钟）；收口五定稿规格一.1（李白 2026-12-13）",
+   "grade": "designed",
+   "basis": "design_spec。摆一张单的缺省时长，分钟（rules/economy/offers.mjs#defaultMinutes）：玩家挂单与续期界面预填的分钟数（world/actions/core.json act_offer_post、act_offer_renew 的 minutes 槽 default），与居民没有下一次拿主意时刻时的摆单时长（rules/economy/trade-mind.mjs#lapse）。取一个集日白天的长度（同表 marketDay 的 closeMinute − openMinute）。只是缺省建议值，不是上限：分钟数可填任意正整数（槽位上限取账本安全整数上界 9007199254740991，是技术上限，不是玩法上限），到期即失效、可续期；没有不过期的单（总纲 1.3：不为省事新造业务上限）。阶段性简化：与集日时段同为固定锚点；原因与前置依赖同 marketDay（本地日出日落与光照感知未接入集市作息）；退场里程碑：真实日照窗口与人流自然集散接入后，缺省时长改由当地集市实际开市时段派生"
+  },
+  {
    "key": "residentMoney",
    "value": {"byOrgKind": {"orgkind_town": 15, "orgkind_village": 5}, "waterAccess": "water_navigable", "waterAccessCount": 15, "fundsDimension": "genesisFunds"},
    "source": "李白 2026-12-02 裁定 Q2 与第二轮裁定（集镇、码头成人 15，农庄成人 5）；量级同 origin 族 wanderer startingMoney 15",
