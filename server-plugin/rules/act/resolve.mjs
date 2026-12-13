@@ -3,7 +3,7 @@
 // 候选编号经 candidatesOf 换成 id（与菜单投影同一函数，R9-1.2）；效果经效果族求值（effects.mjs），提案由调用方交 submitProposal 落事务。
 // 只认行字段，不按动作、槽位或族代号分支。纯函数：被拒返回 {ok:false, code}，不写状态；日志由调用方 transaction.mjs#processInput 记（被拒也记）。
 // 收窄出的提案只让时间过去时（全是 time 原语），另交回一个提前收住的判据 stopWhen（见 resolveIntent 末尾）：不停为否，停即交回停表的事实
-// {cause 为什么停, planned 原本要等的分钟}，随成功回包的 facts 带给玩家（kernel/transaction.mjs 的 StopWhen；wire-v1 的 facts 原样兼容）。
+// {cause 为什么停, planned 原本要等的分钟}，随成功回包的 facts 带给玩家（kernel/transaction.mjs 的 StopWhen；wire-v1 的 facts 原样兼容）；收住那一刻把身体的亏空结算到这一分钟（StopWhen.settle）。
 
 import { terminated } from '../body/action-capacity.mjs';
 import { KernelError, reportError, factsOf } from '../../kernel/errors.mjs';
@@ -13,7 +13,7 @@ import { effects } from './effects.mjs';
 import { COUNTER_OP, newWordsFor } from '../economy/offers.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
-import { minutesToReach, needCourses } from '../status/need.mjs';
+import { minutesToReach, needCourses, settleNeeds } from '../status/need.mjs';
 import { stageMarks8 } from '../status/urge.mjs';
 
 /** 只让时间过去的原语（kernel/transaction.mjs HANDLERS.time）。 */
@@ -100,6 +100,10 @@ export function resolveIntent(engine, state, intent) {
         });
         return times.length === 0 ? null : Math.min(...times);
       };
+      // 收住的那一刻把身体的亏空结算到这一分钟（need.mjs#settleNeeds，与入睡、醒来、吃喝前同一处结算）：判停看的是推演到此刻的数，
+      // 交还控制权后档的修正（status/stage-mods.mjs）、能力与开工准入读的是状态里存着的数，两者在这一刻对齐，
+      // 不出现「屏幕说已到下一档、动手仍按上一档的身体」。不论因何收住都结算（人没了即不动）。
+      stopWhen.settle = (st, at, tx) => settleNeeds(engine, st, body, tx, at);
       return { ok: true, proposal: { effects: prims }, stopWhen };
     }
     return { ok: true, proposal: body === null ? { effects: prims } : { actor: body, effects: prims } };

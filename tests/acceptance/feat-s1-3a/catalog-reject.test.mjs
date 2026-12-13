@@ -124,6 +124,16 @@ test('9. 动作表加一行（复制 act_wait 改 id 与上限）、不改任何
   const t0 = world.state.clock.minute;
   const ok = await world.act({ act: 'act_probe_pause', actor: avatar, numbers: { minutes: newMax } });
   assert.equal(isOk(ok), true, `新动作在上限处应可提交：${JSON.stringify(ok)}`);
+  // 等待途中身体变重一档会被提前收住（李白 12-13 批文第 11 组）：收住时回包说原本要等的正是上限，且走了正分钟；剩下的接着等满。
+  if (ok.stoppedByWatch === true) {
+    assert.equal(ok.facts?.planned, newMax, `提前收住时原本要等的分钟应为上限：${JSON.stringify(ok)}`);
+    assert.ok(ok.advancedMinutes > 0, `提前收住前应走了正分钟：${JSON.stringify(ok)}`);
+    for (let left = t0 + newMax - world.state.clock.minute; left > 0; left = t0 + newMax - world.state.clock.minute) {
+      const r = await world.act({ act: 'act_probe_pause', actor: avatar, numbers: { minutes: left } });
+      assert.equal(isOk(r), true, `接着等剩下的 ${left} 分钟应成功：${JSON.stringify(r)}`);
+      assert.ok(r.advancedMinutes > 0, `接着等走了正分钟（还剩 ${left}）：${JSON.stringify(r)}`);
+    }
+  }
   assert.equal(world.state.clock.minute, t0 + newMax, '新动作推进的时钟应等于所给分钟');
 
   const before = snap(world);

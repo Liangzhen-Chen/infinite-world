@@ -203,11 +203,14 @@ function spotOnLine(engine, state, line, walked, place) {
  * 路线照启程那一刻重算（人的位置到达前没动过，路网按启程时的季节），按已走的比例 elapsed ÷ planned 沿路线取：聚落内整段、跨聚落的头尾两段是直线，
  * 落在线上的露天格（spotOnLine）；驻地间的路网段落在已经走过的最后一个能接着上路的节点（聚落管着的地点；路网边内部不落位，见文件头的阶段性简化），永不前移。
  * 当初走得通的路此刻重算不出即数据坏，报错不猜。
+ * 工夫已经花满（elapsed ≥ planned：恰在到期那一分钟做不下去，如到期分钟落在整拍上、该整拍渴死）即已经走到了，落在目的地本身，与到期结算同一落点
+ * （travel/walk.mjs#walkWriter；做工、取用、吃喝封顶在原定分钟同一口径，load/primitive-writers.mjs#wholeDone），不按半路的走法排除终点。
  * @param {TripEngine} engine @param {object} state @param {{subject: string, place: string, start: number, elapsed: number, planned: number}} trip
  * @returns {{pos: import('../place/zone.mjs').Pos} | {place: string} | null}
  */
 export function walkedTo(engine, state, { subject, place, start, elapsed, planned }) {
   if (elapsed <= 0 || planned <= 0) return null;
+  if (elapsed >= planned) return { place };
   const { pos, here, same } = settlementEnds(engine, state, subject, place);
   const part = (/** @type {bigint} */ whole) => (whole * BigInt(Math.min(elapsed, planned))) / BigInt(planned);
   if (same) {

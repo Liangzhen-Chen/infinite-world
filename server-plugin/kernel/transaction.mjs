@@ -228,11 +228,13 @@ function rejectDedicated(engine, entity, field) {
  * 推进的停止判据：只读状态与当前分钟，答是否该提前交还控制权。否 = 不停；真 = 停；交回一份事实（对象）= 停，并把这份事实（为什么停）随结果带给调用方。
  * 内核不看事实的内容。判据可另带 due(state, at)：它下一次可能成立的时刻（没有为 null）——推进每一步不跨过这一刻（kernel/scheduler.mjs#advance），
  * 所以按闭式能算出何时成立的判据（如身体的亏空何时到下一档）恰在那一分钟被问到，不因步长错过。
- * @typedef {((state: object, at: number) => (boolean | Readonly<Record<string, unknown>>)) & {due?: (state: object, at: number) => (number | null)}} StopWhen
+ * 判据还可另带 settle(state, at, tx)：停表那一刻把它据以判停的推演落成状态（如把身体的亏空结算到这一分钟），与停表同一步、单独一个事务；
+ * 交还控制权之后读状态的各处（修正、能力、开工准入）看到的就是判停时的那个世界，不是上一整拍的旧数。落完再问一次判据，原因按落账后的世界答。
+ * @typedef {((state: object, at: number) => (boolean | Readonly<Record<string, unknown>>)) & {due?: (state: object, at: number) => (number | null), settle?: (state: object, at: number, tx: unknown) => void}} StopWhen
  */
 
 /**
- * 几条停止判据合成一条：都问完再判（判据可能记着上次看到的量），头一条说要停的即它的答案（真或事实），都不停为否；各条的 due 取最早的。
+ * 几条停止判据合成一条：都问完再判（判据可能记着上次看到的量），头一条说要停的即它的答案（真或事实），都不停为否；各条的 due 取最早的；各条的 settle 依次都做。
  * @param {ReadonlyArray<StopWhen>} stops @returns {StopWhen}
  */
 function firstStop(stops) {
@@ -245,6 +247,8 @@ function firstStop(stops) {
       return times.length === 0 ? null : Math.min(...times);
     };
   }
+  const settles = stops.flatMap((s) => (typeof s.settle === 'function' ? [s.settle] : []));
+  if (settles.length > 0) stop.settle = (st, at, tx) => { for (const settle of settles) settle(st, at, tx); };
   return stop;
 }
 

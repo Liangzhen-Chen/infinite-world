@@ -159,6 +159,7 @@ function inTieOrder(engine, state, actors, at) {
  * watch 是调用方关心的行动者，它那件活动的结果放在返回值 settled 里：到期结算的结果，或中途被打断（transaction.mjs#interruptActivity：人没了、失去清醒）的 {ok:false, code, facts}；
  * 被打断的那一步走完就停，advancedMinutes 是实际走的分钟数（不把剩下的时间空转完）。这一步里被打断的人与活动刚结束的人一样，接着就拿主意。
  * stopWhen 是调用方给的停止判据（只读状态）：每步在节拍提交后问一次、落账与决策后再问一次（同一步里的增减不互相盖掉），任一次说要停（真，或交回一份停表的事实）即走完本步后停，advancedMinutes 是实际走的分钟数，并带 stoppedByWatch: true（走满自然收尾的不带）；判据交回了事实的另带 stopFacts（先成立的那一次的）。
+ * 判据带 settle 的，停表前先用一个事务做它（把判停所据的推演落成状态），事件照样落簿，落完再问一次判据取原因。
  * 该步钩子经 txEmit 发出的事件随该步提交按序记进日志簿，与 transaction.mjs#processProposal 同一落簿写法（transaction.mjs#logOutcome，卷二 :557；FIX-0B），
  * 编号取当前请求的编号（日志最后一条的 seq）；复演时同一管线重发同样的条目。某步被拒则该步整步作废（事件随之丢弃），时钟停在上一步，返回 {ok:false, code, advancedMinutes}。
  * @param {any} engine @param {any} state @param {import('./save.mjs').LogBook} book 日志簿（只追加本推进各步的事件，不记输入） @param {number} minutes @param {string} [watch] @param {import('./transaction.mjs').StopWhen} [stopWhen]
@@ -230,7 +231,15 @@ export function advance(engine, state, book, minutes, watch, stopWhen) {
     if (settled !== undefined) return { ok: true, advancedMinutes: done, settled };
     // 停止判据：节拍提交后问过一次（stopAtBeat），落账与决策后再问一次；先成立的那一次的答案算数。判据交回了事实（为什么停）就一并带回。
     const stopNow = stopWhen === undefined ? false : stopWhen(state, at);
-    const hit = stopAtBeat || stopNow;
+    let hit = stopAtBeat || stopNow;
+    if (hit && stopWhen !== undefined && typeof stopWhen.settle === 'function') {
+      // 停表那一刻：判据据以判停的推演落成状态（transaction.mjs 的 StopWhen.settle），交还控制权后读到的就是这一刻的世界；落完再问一次，原因按落账后的世界答。
+      const fix = stopWhen.settle;
+      const s = runTransaction(engine, state, (tx) => fix(state, at, tx));
+      if (!s.ok) return { ok: false, code: s.code, advancedMinutes: done, settled };
+      note(s);
+      hit = stopWhen(state, at) || hit;
+    }
     if (hit) return { ok: true, advancedMinutes: done, settled, stoppedByWatch: true, ...(typeof hit === 'object' ? { stopFacts: hit } : {}) };
   }
   return { ok: true, advancedMinutes: done, settled };

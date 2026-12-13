@@ -1184,6 +1184,32 @@ test('28. 走到了、放下了：到期那一分钟人在目的地；存放到�
   ok(r);
   assert.equal(r.advancedMinutes, far.planned);
   assert.equal(inPlace(engine, g.state, cellOf(g, who), far.place), true, '走到了：人在目的地');
+  // 到期分钟落在整拍上、该整拍渴死（李白 12-13 R6；玩家真实入口、调度器的真实次序：先走时钟、跑整拍钩子，再结算到期的活动）：
+  // 路已经走满了，人倒在目的地，不按半路的走法落在线上（同用例 22 之二做工的口径：工夫花满即做完）。
+  {
+    const { g: g2, who: w2 } = await open('c1-due-walk-die-');
+    const tick = Number(ruleValue(g2.engine.docData, 'health', 'tickMinutes'));
+    calm(g2, w2);
+    // 口渴的档会拖慢步子：先定口渴再量路程；跨几拍随路程定，量两遍对上为止。
+    thirstLethalAfter(g2, w2, 1);
+    const first = farthestInTown(g2, w2);
+    assert.ok(first !== undefined && first.planned >= 1, '前提：同聚落里有走得到的去处');
+    const beats = Math.ceil(first.planned / tick);
+    thirstLethalAfter(g2, w2, beats);
+    const to = farthestInTown(g2, w2);
+    assert.equal(Math.ceil(to.planned / tick), beats, `前提：走 ${to.planned} 分钟，跨 ${beats} 个整拍`);
+    // 把时钟拨到「启程时刻 + 路程」恰是整拍的那一分钟。
+    skip(g2, (tick - ((now(g2) + to.planned) % tick)) % tick);
+    assert.equal((now(g2) + to.planned) % tick, 0, '前提：到期分钟落在整拍上');
+    const start = now(g2);
+    const died = g2.submitProposal({ effects: [{ op: 'walk', actor: w2, place: to.place }] });
+    assert.deepEqual([died.ok, died.code, died.advancedMinutes], [false, 'E-ACT-CAPACITY', to.planned], JSON.stringify(died));
+    assert.equal(now(g2), start + to.planned);
+    assert.notEqual(g2.state.terminated?.[w2], undefined, '这一拍渴死了');
+    assert.deepEqual([died.facts.cause, died.facts.elapsed, died.facts.planned], [THIRST, to.planned, to.planned], '恰在到期那一分钟渴死：原因、已过分钟与原定分钟');
+    assert.equal(inPlace(g2.engine, g2.state, cellOf(g2, w2), to.place), true, '路走满了：人倒在目的地，不在半路');
+    assert.equal(g2.state.activities?.[w2], undefined);
+  }
 });
 
 test('29. 等待在身体变重一档的那一分钟收住（原因是那条需要），再等不会被同一档立刻叫停；干活途中轻渴不打断；昏着开等的人途中没了也收住', async () => {
@@ -1211,11 +1237,26 @@ test('29. 等待在身体变重一档的那一分钟收住（原因是那条需�
     midTick(g);
     calm(g, who);
     thirstTo(g, who, floors[1], 31);
+    // 第二档在身体能力上的修正（世界数据：口渴第二档的修正项里头一条 body.<能力> 的乘法项；头一条乘法项的系数是叠加表的首项）。
+    const json = (path) => JSON.parse(readFileSync(new URL(`../../world/${path}`, import.meta.url), 'utf8'));
+    const mod = json('ontology/dimensions/status.json').rows[THIRST].stages[1].modifiers.find((m) => m.stage === 'mul' && String(m.target).startsWith('body.'));
+    assert.ok(mod !== undefined, '前提：口渴第二档有一条乘在身体能力上的修正');
+    const cap = String(mod.target).slice('body.'.length);
+    const coef = json('rules/tables/modifiers.json').rows.find((x) => x.key === 'stackingTable').value[0];
+    const capNow = () => Number(bodyView(g.engine, g.state, who).dims[cap]?.value);
+    const before = capNow();
+    assert.ok(before > 0, `前提：开等时 ${cap} 读得出（${before}），口渴还在第一档以下没有修正`);
     const r = g.act({ act, numbers: { [number]: 600 } });
     ok(r);
     assert.equal(g.state.terminated?.[who], undefined);
     assert.deepEqual([r.stoppedByWatch, r.advancedMinutes], [true, 31], '口渴越过下一档的那一分钟收住，没有一路等下去');
     assert.deepEqual(r.facts, { cause: THIRST, planned: 600 }, '原因是口渴，原本要等 600 分钟');
+    // 收住那一刻身体已经按这一档算（李白 12-13 R6）：状态里存的口渴已到第二档、亏空结算到了这一分钟，第二档的修正已落在能力上——
+    // 接着动手（做工、取用）读到的是这一档的身体，不是上一整拍的旧档。
+    assert.ok(Number(severityOf(g.engine, g.state, who, THIRST)) >= floors[1] * 1e8, `状态里存的口渴已到第二档（${severityOf(g.engine, g.state, who, THIRST)}）`);
+    assert.equal(g.state.needSettled?.[who], now(g), '亏空结算到收住的这一分钟');
+    const want = before * (1 + mod.value * coef);
+    assert.ok(Math.abs(capNow() - want) < 1e-3, `${cap} 已受第二档修正：${capNow()}，按 ${before} ×（1 + ${mod.value} × ${coef}）手算应为 ${want}`);
     // 接着再等 20 分钟：已经在这一档里了，不会被同一档立刻再叫停。
     const again = g.act({ act, numbers: { [number]: 20 } });
     ok(again);

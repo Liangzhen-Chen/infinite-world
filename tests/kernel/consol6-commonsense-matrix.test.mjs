@@ -3,7 +3,8 @@
 // 地点、存量、状态行、取法、配方都从世界数据读，本文件不写任何地名、物名。后续收口（可供性 = 准入、交易人机同构）往 DIMENSIONS 里追加一行即可。
 // 首期六条：眼前与取用准入同一份余量；耗时活动被打断不留脏、不白得白丢、没走到的不算到；存读档后活动与投影逐项一致；玩家与居民同一条路；
 // 规则层不读活动记录去猜自己在哪一步；每一个要花时间的原语（凡向内核领了阶段的写者登记的，加内核自带的耗时原语，从登记与源码现扫）到期都真的做成了事、
-// 做到一半被打断都收得干净——SCENES 按原语代号登记「怎么在真实世界里凑出这件事」，扫到的原语没有情景即红。
+// 做到一半被打断都收得干净——SCENES 按原语代号登记「怎么在真实世界里凑出这件事」，扫到的原语没有情景即红；每个原语各一条用例（every-timed-op｜<原语>｜…），
+// 一个原语坏了只在它自己那条里红，不挡别的原语，也可按名字单跑。
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -167,6 +168,8 @@ function atSource(g, who) {
     const here = fit(point);
     if (here !== undefined) return here;
     if (!g.submitProposal({ effects: [{ op: 'walk', actor: who, place: point }] }).ok) continue;
+    // 走过去了却不在那儿：这个世界里走路没落位，往下一处走也一样，不再一处处空走（情景凑不出，由调用的用例在自己的前提上红）。
+    if (!inPlace(engine, g.state, cellOf(g, who), point)) return null;
     const there = fit(point);
     if (there !== undefined) return there;
   }
@@ -421,88 +424,6 @@ const DIMENSIONS = [
     },
   },
   {
-    id: 'every-timed-op',
-    title: '每一个要花时间的原语：到期真的做成了事（花了时间、留下了东西或身体轻了、人能接着做事），做到一半被打断收得干净（不留记录、不白得白丢、没到的不算到、守恒）',
-    run: async () => {
-      const probe = await openWorld(root('c6-ops-'));
-      const ops = timedOps(probe.g.engine);
-      assert.ok(ops.length > 0, '前提：扫到了要花时间的原语');
-      for (const op of ops) assert.equal(typeof SCENES[op], 'function', `要花时间的原语 ${op} 在矩阵里没有情景（扫到的：${ops.join()}）`);
-      // 防缺口：凡登记了打断写者的原语（走到半路、睡到一半、做工取用吃喝做完的整件各有要收的尾），都在下面逐个真的被打断一次。
-      /** @type {string[]} 真的被打断过的原语 */
-      const cutOps = [];
-      for (const op of ops) {
-        const h = await openWorld(root('c6-op-'));
-        const { g, who } = h;
-        const { engine } = g;
-        const status = sleepStatus(g);
-        ok(g.advance(100));
-        // ---- 打断：开始活动的入口（居民拿主意走的也是它），做到一半人做不了主了 ----
-        const begun = SCENES[op](h, (proposal) => startActivity(engine, g.state, proposal, who));
-        assert.ok(begun !== null, `${op}：凑不出做得成的情景`);
-        const started = begun.result;
-        assert.ok(begun.proposal.effects.some((e) => e.op === op), `${op}：情景给的提案里有这个原语`);
-        assert.ok(started.minutes > 0, `${op}：开始的是一件要花时间的活动`);
-        const start = now(g);
-        const from = cellOf(g, who);
-        // 差一分钟做完时打断（只要 1 分钟的事一开工就打断）：一件件做的事这时已经做完了一件以上。
-        if (started.minutes > 1) ok(g.advance(started.minutes - 1));
-        const elapsed = now(g) - start;
-        // 清醒的人失去清醒，睡着的人被弄醒（同一条状态行，方向相反）。
-        const up = awake(engine, g.state, who).ok;
-        const held = totals(g, who);
-        const felt = feeling(g, who);
-        const r = tx(g, (t) => (up ? addStatus(engine, g.state, who, status, status, t, now(g)) : removeStatus(engine, g.state, who, status, t)));
-        ok(r);
-        assert.deepEqual(r.ended.map((e) => [e.actor, e.code, e.facts.elapsed, e.facts.planned, typeof e.facts.cause]), [[who, 'E-ACT-CAPACITY', elapsed, started.minutes, 'string']], `${op}：恰打断这一件，带原因、已过分钟与原定分钟`);
-        assert.equal(g.state.activities?.[who], undefined, `${op}：被打断不留活动记录`);
-        const cut = r.ended[0].facts;
-        if (Object.hasOwn(begun, 'pieces')) {
-          // 一件件做的事：做完的整件数按规则手算 ⌊原本要的件数 × 已过分钟 ÷ 原定分钟⌋，至少一件，打断事实照实报、东西真的落袋。
-          assert.ok(started.minutes >= 2, `${op}：情景开的工时不少于 2 分钟（${started.minutes}）`);
-          const asked = begun.pieces ?? Number(cut.asked);
-          assert.equal(Number(cut.asked), asked, `${op}：打断事实里「原本要」的件数`);
-          const done = Math.floor((asked * elapsed) / started.minutes);
-          assert.ok(done >= 1, `${op}：差一分钟做完时至少做完了一件（原本要 ${asked}）`);
-          assert.equal(Number(cut.qty ?? cut.batches), done, `${op}：做完的整件照实报（手算 ${done}）`);
-        }
-        settledRight(g, who, cut, held, felt, op);
-        // 这个原语被打断后自己该落的账（情景登记的 after：如睡眠的打断写者把亏空结算到醒来这一刻）。
-        if (typeof begun.after === 'function') begun.after({ r, elapsed });
-        // 走了路的：人离开了起点那一格（落在已经走到的地方）。
-        if (elapsed > 0 && begun.proposal.effects.some((e) => e.op === op && typeof e.place === 'string' && !inPlace(engine, g.state, from, e.place))) {
-          assert.equal(sameCell(cellOf(g, who), from), false, `${op}：朝别处走了 ${elapsed} 分钟，人不在起点那一格`);
-        }
-        cutOps.push(op);
-        for (const e of begun.proposal.effects) {
-          if (typeof e.place === 'string' && !inPlace(engine, g.state, from, e.place)) assert.equal(inPlace(engine, g.state, cellOf(g, who), e.place), false, `${op}：没走到 ${e.place} 的不算到`);
-        }
-        assert.deepEqual(conservationCheck(engine, g.state), [], `${op}：被打断后账目守恒`);
-        if (up) ok(tx(g, (t) => removeStatus(engine, g.state, who, status, t)));
-        assert.equal(awake(engine, g.state, who).ok, true, `${op}：醒过来`);
-        // ---- 到期：同一个情景再起一次，这回走玩家的真实入口一口气做完 ----
-        ok(g.advance(100));
-        /** @type {any} */
-        let seen = null;
-        const done = SCENES[op](h, (proposal) => {
-          seen = { deeds: deeds(g, who), courses: needCourses(engine, g.state, who, now(g)), at: now(g) };
-          return g.submitProposal(proposal);
-        });
-        assert.ok(done !== null && seen !== null, `${op}：第二回凑不出做得成的情景`);
-        const { proposal, result } = done;
-        assert.ok(result.advancedMinutes > 0 && now(g) === seen.at + result.advancedMinutes, `${op}：要花时间的事花了时间（${text(result)}）`);
-        assert.equal(g.state.activities?.[who], undefined, `${op}：做完不留活动记录`);
-        assert.equal(awake(engine, g.state, who).ok, true, `${op}：做完之后人能接着做事`);
-        const onlyTime = proposal.effects.every((e) => handlesOp(String(e.op)) && Object.hasOwn(e, 'minutes'));
-        const left = deeds(g, who) !== seen.deeds || relieved(g, who, seen.courses, result.advancedMinutes);
-        // 只是让时间过去的事什么都不该留下；其余的做完了总得留下点什么：人挪了地方、货动了，或身体哪一条需要比干等着轻了。
-        assert.equal(left, !onlyTime, `${op}：到期${onlyTime ? '不该' : '应当'}留下做过的事`);
-        assert.deepEqual(conservationCheck(engine, g.state), [], `${op}：到期后账目守恒`);
-      }
-      for (const op of probe.g.engine.interruptWriters.keys()) assert.ok(cutOps.includes(op), `登记了打断写者的原语 ${op} 没被矩阵真的打断过（打断过的：${cutOps.join()}）`);
-    },
-  },
-  {
     id: 'one-reader',
     title: '规则层不读活动记录去猜自己是开工还是到期：活动记录的各项只有内核读写，规则层问「在不在忙、忙到几时、在做什么」只经内核的一个读口',
     run: async () => {
@@ -515,3 +436,95 @@ const DIMENSIONS = [
 ];
 
 for (const d of DIMENSIONS) test(`${d.id}｜${d.title}`, d.run);
+
+/**
+ * 一个要花时间的原语的常识检验（每个原语一条用例，互不牵连：一个原语的情景凑不出、或世界被破坏后跑得慢，不挡别的原语各自在自己的断言上红）：
+ * 打断一栏——做到一半人做不了主了，不留记录、不白得白丢、没到的不算到、守恒；到期一栏——走玩家的真实入口一口气做完，花了时间、留下了东西或身体轻了、人能接着做事。
+ * @param {string} op
+ */
+async function timedOpRun(op) {
+  const h = await openWorld(root('c6-op-'));
+  const { g, who } = h;
+  const { engine } = g;
+  const status = sleepStatus(g);
+  ok(g.advance(100));
+  // ---- 打断：开始活动的入口（居民拿主意走的也是它），做到一半人做不了主了 ----
+  const begun = SCENES[op](h, (proposal) => startActivity(engine, g.state, proposal, who));
+  assert.ok(begun !== null, `${op}：凑不出做得成的情景`);
+  const started = begun.result;
+  assert.ok(begun.proposal.effects.some((e) => e.op === op), `${op}：情景给的提案里有这个原语`);
+  assert.ok(started.minutes > 0, `${op}：开始的是一件要花时间的活动`);
+  const start = now(g);
+  const from = cellOf(g, who);
+  // 差一分钟做完时打断（只要 1 分钟的事一开工就打断）：一件件做的事这时已经做完了一件以上。
+  if (started.minutes > 1) ok(g.advance(started.minutes - 1));
+  const elapsed = now(g) - start;
+  // 清醒的人失去清醒，睡着的人被弄醒（同一条状态行，方向相反）。
+  const up = awake(engine, g.state, who).ok;
+  const held = totals(g, who);
+  const felt = feeling(g, who);
+  const r = tx(g, (t) => (up ? addStatus(engine, g.state, who, status, status, t, now(g)) : removeStatus(engine, g.state, who, status, t)));
+  ok(r);
+  assert.deepEqual(r.ended.map((e) => [e.actor, e.code, e.facts.elapsed, e.facts.planned, typeof e.facts.cause]), [[who, 'E-ACT-CAPACITY', elapsed, started.minutes, 'string']], `${op}：恰打断这一件，带原因、已过分钟与原定分钟`);
+  assert.equal(g.state.activities?.[who], undefined, `${op}：被打断不留活动记录`);
+  const cut = r.ended[0].facts;
+  if (Object.hasOwn(begun, 'pieces')) {
+    // 一件件做的事：做完的整件数按规则手算 ⌊原本要的件数 × 已过分钟 ÷ 原定分钟⌋，至少一件，打断事实照实报、东西真的落袋。
+    assert.ok(started.minutes >= 2, `${op}：情景开的工时不少于 2 分钟（${started.minutes}）`);
+    const asked = begun.pieces ?? Number(cut.asked);
+    assert.equal(Number(cut.asked), asked, `${op}：打断事实里「原本要」的件数`);
+    const done = Math.floor((asked * elapsed) / started.minutes);
+    assert.ok(done >= 1, `${op}：差一分钟做完时至少做完了一件（原本要 ${asked}）`);
+    assert.equal(Number(cut.qty ?? cut.batches), done, `${op}：做完的整件照实报（手算 ${done}）`);
+  }
+  settledRight(g, who, cut, held, felt, op);
+  // 这个原语被打断后自己该落的账（情景登记的 after：如睡眠的打断写者把亏空结算到醒来这一刻）。
+  if (typeof begun.after === 'function') begun.after({ r, elapsed });
+  // 走了路的：人离开了起点那一格（落在已经走到的地方）。
+  if (elapsed > 0 && begun.proposal.effects.some((e) => e.op === op && typeof e.place === 'string' && !inPlace(engine, g.state, from, e.place))) {
+    assert.equal(sameCell(cellOf(g, who), from), false, `${op}：朝别处走了 ${elapsed} 分钟，人不在起点那一格`);
+  }
+  for (const e of begun.proposal.effects) {
+    if (typeof e.place === 'string' && !inPlace(engine, g.state, from, e.place)) assert.equal(inPlace(engine, g.state, cellOf(g, who), e.place), false, `${op}：没走到 ${e.place} 的不算到`);
+  }
+  assert.deepEqual(conservationCheck(engine, g.state), [], `${op}：被打断后账目守恒`);
+  if (up) ok(tx(g, (t) => removeStatus(engine, g.state, who, status, t)));
+  assert.equal(awake(engine, g.state, who).ok, true, `${op}：醒过来`);
+  // ---- 到期：同一个情景再起一次，这回走玩家的真实入口一口气做完 ----
+  ok(g.advance(100));
+  /** @type {any} */
+  let seen = null;
+  const done = SCENES[op](h, (proposal) => {
+    seen = { deeds: deeds(g, who), courses: needCourses(engine, g.state, who, now(g)), at: now(g) };
+    return g.submitProposal(proposal);
+  });
+  assert.ok(done !== null && seen !== null, `${op}：第二回凑不出做得成的情景`);
+  const { proposal, result } = done;
+  assert.ok(result.advancedMinutes > 0 && now(g) === seen.at + result.advancedMinutes, `${op}：要花时间的事花了时间（${text(result)}）`);
+  assert.equal(g.state.activities?.[who], undefined, `${op}：做完不留活动记录`);
+  assert.equal(awake(engine, g.state, who).ok, true, `${op}：做完之后人能接着做事`);
+  const onlyTime = proposal.effects.every((e) => handlesOp(String(e.op)) && Object.hasOwn(e, 'minutes'));
+  const left = deeds(g, who) !== seen.deeds || relieved(g, who, seen.courses, result.advancedMinutes);
+  // 只是让时间过去的事什么都不该留下；其余的做完了总得留下点什么：人挪了地方、货动了，或身体哪一条需要比干等着轻了。
+  assert.equal(left, !onlyTime, `${op}：到期${onlyTime ? '不该' : '应当'}留下做过的事`);
+  assert.deepEqual(conservationCheck(engine, g.state), [], `${op}：到期后账目守恒`);
+}
+
+// 每一个要花时间的原语（凡向内核领了阶段的写者登记的，加内核自带、参数是分钟数的原语；从登记与源码现扫）各登记一条用例。
+const OPS_PROBE = await openWorld(root('c6-ops-'));
+const OPS = timedOps(OPS_PROBE.g.engine);
+/** 登记了用例的原语（防缺口一条据此核）。 @type {string[]} */
+const REGISTERED = [];
+for (const op of OPS) {
+  REGISTERED.push(op);
+  test(`every-timed-op｜${op}｜到期真的做成了事（花了时间、留下了东西或身体轻了、人能接着做事），做到一半被打断收得干净（不留记录、不白得白丢、没到的不算到、守恒）`, () => timedOpRun(op));
+}
+test('every-timed-op｜防缺口：扫到的每个耗时原语都有情景、都登记了用例；凡登记了打断写者的原语（走到半路、睡到一半、做工取用吃喝做完的整件各有要收的尾）都在其中，各自的用例里真的被打断一次', () => {
+  assert.ok(OPS.length > 0, '前提：扫到了要花时间的原语');
+  for (const op of OPS) {
+    assert.equal(typeof SCENES[op], 'function', `要花时间的原语 ${op} 在矩阵里没有情景（扫到的：${OPS.join()}）`);
+    assert.ok(REGISTERED.includes(op), `要花时间的原语 ${op} 没登记用例（登记了的：${REGISTERED.join()}）`);
+  }
+  for (const op of OPS_PROBE.g.engine.interruptWriters.keys()) assert.ok(REGISTERED.includes(op), `登记了打断写者的原语 ${op} 没有用例去真的打断它（登记了的：${REGISTERED.join()}）`);
+});
+
