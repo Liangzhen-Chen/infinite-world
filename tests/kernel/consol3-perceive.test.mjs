@@ -466,7 +466,7 @@ test('8. 定向求购的旁观者：甲只向乙求购陶罐，在场的丙（�
     decide(g.engine, g.state, potter, now(g));
     const noted = recall(g.engine, g.state, potter, market, ASPECT.orders, now(g));
     assert.equal(noted === null ? undefined : Object(noted.v)[JAR], undefined, '丙拿过主意：没记下有人要陶罐');
-    assert.notEqual(g.state.minds?.[potter]?.job, directed.id, '也没把看不见的单接下来做');
+    assert.notEqual(g.state.minds?.[potter]?.job?.id, directed.id, '也没把看不见的单接下来做');
     assert.deepEqual(conservationCheck(g.engine, g.state), []);
   } finally { await h.done(); }
 });

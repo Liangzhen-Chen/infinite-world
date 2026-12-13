@@ -492,9 +492,9 @@ test('6. 存档读档：读档后线上的可执行清单与「此刻做不了�
     const other = wares.find((a) => a.resource !== plenty?.resource);
     const wanted = posting.slots.want.find((/** @type {string} */ r) => !isMedium(E, r) && r !== plenty?.resource && r !== other?.resource);
     assert.ok(plenty && other && wanted, '前提：随身有一种不止一件的货、另一种货，和一种可求购的别的货');
-    ok(g.act({ act: ACT.post, targets: { goods: plenty.resource, want: coin }, numbers: { qty: 2, wantQty: 1 } }));
-    ok(g.act({ act: ACT.post, targets: { goods: coin, want: wanted }, numbers: { qty: 1, wantQty: 2 } }));
-    ok(g.act({ act: ACT.post, targets: { goods: other.resource, want: coin }, numbers: { qty: Number(other.balance), wantQty: 1 } }));
+    ok(g.act({ act: ACT.post, targets: { goods: plenty.resource, want: coin }, numbers: { qty: 2, wantQty: 1, minutes: STANDS } }));
+    ok(g.act({ act: ACT.post, targets: { goods: coin, want: wanted }, numbers: { qty: 1, wantQty: 2, minutes: STANDS } }));
+    ok(g.act({ act: ACT.post, targets: { goods: other.resource, want: coin }, numbers: { qty: Number(other.balance), wantQty: 1, minutes: STANDS } }));
     ok(stow(g, who, other.account, 1, 'put'));
     const market = eyes(E, g.state);
     assert.deepEqual(market, { asks: plus(before.asks, plenty.resource, 2n), bids: plus(before.bids, wanted, 2n) }, '存档前：居民眼里多了 2 件甲货的供应、2 件乙货的求购；交不出的丙货不算');

@@ -19,6 +19,7 @@ import { controlledEntities } from '../../server-plugin/rules/social/control.mjs
 import { express } from '../support/express.mjs';
 import { testTempRoot, removeTempRoot } from '../support/temp-root.mjs';
 import { accountsOf, tradeRecords } from '../support/ledger-num.mjs';
+import { STANDS, standsUntil } from '../support/offer-window.mjs';
 
 const ROOTS = [];
 const root = (tag) => { const r = testTempRoot(tag); ROOTS.push(r); return r; };
@@ -97,9 +98,12 @@ test('2 应单：居民挂公开要约，同地化身菜单与视图都看到它
   const coin = sumOf(g, avatar, COIN);
   assert.ok(coin >= 1, '前提：化身随身有铜钱');
   assert.equal(worth(g, place).value.known, false, '前提：此地口粮尚无成交行情');
-  ok(rule(g, postOffer, { from: acct(g, npc, RATION), qty: 2, wantTo: acct(g, npc, COIN), wantQty: 1 }));
+  const till = standsUntil(g);
+  ok(rule(g, postOffer, { from: acct(g, npc, RATION), qty: 2, wantTo: acct(g, npc, COIN), wantQty: 1, expiresAtMinute: till }));
   const m = g.menu(null);
-  assert.deepEqual(m.offers, [{ id: 'offer_0', mine: false, place, give: { resource: RATION, qty: '2' }, want: { resource: COIN, qty: '1' }, counter: false, expiresAtMinute: null, expiresIn: null }]);
+  // 挂单视野的整行（收口五）：摆着的单不是还价（counter 假、thread 为 null：不在哪一串里）；每张单都有期限——到期时刻是挂的时候给的那个数，同一分钟里看，离到期正好还有 STANDS 分钟。
+  // 挂单人在场、交得出，化身也付得起：不带 makerAway、makerCannot、cannot；不是自己说的话，不带 heardIn。
+  assert.deepEqual(m.offers, [{ id: 'offer_0', mine: false, place, give: { resource: RATION, qty: '2' }, want: { resource: COIN, qty: '1' }, counter: false, thread: null, expiresAtMinute: till, expiresIn: STANDS }]);
   assert.deepEqual([...entry(g, 'act_offer_accept').slots.offer], ['offer_0']);
   assert.equal(entry(g, 'act_offer_cancel'), undefined, '别人的单不能撤');
   const before = [sumOf(g, npc, RATION), sumOf(g, npc, COIN), sumOf(g, avatar, RATION), coin];
@@ -117,7 +121,7 @@ test('3 应单付不起：余额不够即拒，带「数量不够」与实有、
   const { g, avatar, npc, place } = await world('trade-menu-3-');
   const coin = sumOf(g, avatar, COIN);
   assert.equal(accountsOf(g.engine, g.state, avatar).filter((a) => a.resource === COIN).length, 1, '前提：化身只有一户铜钱');
-  ok(rule(g, postOffer, { from: acct(g, npc, RATION), qty: 1, wantTo: acct(g, npc, COIN), wantQty: coin + 1 }));
+  ok(rule(g, postOffer, { from: acct(g, npc, RATION), qty: 1, wantTo: acct(g, npc, COIN), wantQty: coin + 1, expiresAtMinute: standsUntil(g) }));
   const snap = canonical(g.state);
   // 收口四（李白 12-13 批）：付不起的单不进应单候选；挂单视野照列这张单并标明本人付不出的原因，「此刻做不了」里也有；同一件事直接交应单写者，照原样被拒。
   assert.equal((entry(g, 'act_offer_accept')?.slots.offer ?? []).includes('offer_0'), false, '付不起的单不进应单候选');
@@ -142,7 +146,7 @@ test('4 挂单与撤单：玩家拿随身铜钱求一种自己没有的实物，
   const held = new Set(accountsOf(g.engine, g.state, avatar).map((a) => a.resource));
   const WANT = entry(g, 'act_offer_post').slots.want.filter((r) => !held.has(r)).find((r) => tryGrant(g, npc, r, 20));
   assert.ok(WANT, '前提：有化身没有、居民可以有的实物');
-  ok(g.act({ act: 'act_offer_post', targets: { goods: COIN, want: WANT }, numbers: { qty: 1, wantQty: 2 } }));
+  ok(g.act({ act: 'act_offer_post', targets: { goods: COIN, want: WANT }, numbers: { qty: 1, wantQty: 2, minutes: STANDS } }));
   const o = offer(g, 'offer_0');
   assert.deepEqual([o.maker, o.give.resource, Number(o.give.qty), o.want.resource, Number(o.want.qty), o.status], [avatar, COIN, 1, WANT, 2, 'open']);
   const opened = accountsOf(g.engine, g.state, avatar).find((a) => a.account === o.want.toAccount);
@@ -154,7 +158,7 @@ test('4 挂单与撤单：玩家拿随身铜钱求一种自己没有的实物，
   ok(rule(g, acceptOffer, { offer: 'offer_0', from: acct(g, npc, WANT) }));
   assert.deepEqual([sumOf(g, avatar, COIN), sumOf(g, avatar, WANT)], [coin - 1, 2]);
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
-  ok(g.act({ act: 'act_offer_post', targets: { goods: COIN, want: WANT }, numbers: { qty: 1, wantQty: 1 } }));
+  ok(g.act({ act: 'act_offer_post', targets: { goods: COIN, want: WANT }, numbers: { qty: 1, wantQty: 1, minutes: STANDS } }));
   assert.equal(offer(g, 'offer_1').want.toAccount, o.want.toAccount, '已有随身同资源户即用它，不再开户');
   ok(g.act({ act: 'act_offer_cancel', targets: { offer: 'offer_1' } }));
   assert.equal(offer(g, 'offer_1').status, 'cancelled');
@@ -168,7 +172,7 @@ test('5 存读档复演：菜单挂单、撤单之后存槽复演，saveDigest �
   const dir = root('trade-menu-5-');
   const g = await init(express.Router(), { saveRoot: dir });
   spawn(g);
-  ok(g.act({ act: 'act_offer_post', targets: { goods: COIN, want: RATION }, numbers: { qty: 1, wantQty: 3 } }));
+  ok(g.act({ act: 'act_offer_post', targets: { goods: COIN, want: RATION }, numbers: { qty: 1, wantQty: 3, minutes: STANDS } }));
   ok(g.act({ act: 'act_offer_cancel', targets: { offer: 'offer_0' } }));
   const saved = saveSlot(g);
   const back = replay_apply(loadSlot(saved, { saveRoot: dir }));
