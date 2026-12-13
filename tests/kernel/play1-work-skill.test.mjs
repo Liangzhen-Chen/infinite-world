@@ -123,10 +123,14 @@ function grant(g, who, resource, qty) {
 test('1. 菜单与一批：住处不列做工，灶房列出；缺料带原因拒；有料则 -4 燕麦 +5 粉、质量相等、耗时与技能增长按曲线手算；一批新手不洒', async () => {
   const { g, who } = await novice('work-craft-one-');
   assert.equal(menuEntry(g, who, 'act_craft'), undefined, '住处没有石臼，不列做工');
+  assert.equal(g.menu(who).unavailable.some((u) => u.act === 'act_craft'), false, '住处没有石臼：做工与此处无关，也不进「此刻做不了」（收口四）');
   const kitchen = kitchenFrom(g, who);
   walkTo(g, who, kitchen);
-  assert.deepEqual([...menuEntry(g, who, 'act_craft').slots.recipe], [RECIPE]);
-  const bare = craft(g, 1);
+  // 收口四（李白 12-13 批）：灶房有石臼但缺料，做工不进可执行菜单，「此刻做不了」里带做工写者的原因与所缺的量；同一件事直接交做工写者，照原样被拒。
+  assert.equal(menuEntry(g, who, 'act_craft'), undefined, '缺料：做工不进可执行菜单');
+  const lacking = g.menu(who).unavailable.find((u) => u.act === 'act_craft');
+  assert.deepEqual([lacking?.slots.recipe, lacking?.facts.reason, lacking?.facts.want], [RECIPE, 'why_missing_input', 2000], JSON.stringify(g.menu(who).unavailable));
+  const bare = g.submitProposal(craftFx(who));
   assert.deepEqual([bare.ok, bare.facts?.reason, bare.facts?.want], [false, 'why_missing_input', 2000], JSON.stringify(bare));
   const home = menuEntry(g, who, 'act_walk').slots.place;
   assert.ok(home.length > 0);

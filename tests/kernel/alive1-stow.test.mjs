@@ -102,6 +102,10 @@ const placedWater = (g, who) => waterLots(g, who).find((a) => lotSpot(g.engine, 
 /** 水分两处合计：身上的、放着的。 */
 const waterAt = (g, who) => waterLots(g, who).reduce((n, a) => { n[lotSpot(g.engine, g.state, a.account) === null ? 'carried' : 'placed'] += a.balance; return n; }, { carried: 0, placed: 0 });
 const refused = (r, code) => assert.deepEqual([r.ok, r.code], [false, code], JSON.stringify(r));
+/** 可执行菜单里没有这一项（收口四，李白 12-13 批）：这个动作不在菜单里，或它的候选里没有这种货。 */
+const unlisted = (r) => assert.ok(r.ok === false && ['NO-MENU', 'NO-CANDIDATE'].includes(r.code), JSON.stringify(r));
+/** 「此刻做不了」清单里某个动作各项的原因代号（写者的原拒因）。 */
+const blockedWhy = (g, who, act) => g.menu(who).unavailable.filter((u) => u.act === act).map((u) => u.facts.reason);
 
 test('1. 化身选落脚处即得一条 hk_lodges 住处边：恰一条、标的是所选落脚处、条款里没有 rate（不写 0）；开局随身的东西都没有落点', async () => {
   const { g, who, lodge } = await boot('stow-lodge-');
@@ -160,7 +164,9 @@ test('3. 放下与拿起的地点（李白 12-06 批）：放下在任意可达�
   move(g, who, well);
   assert.equal(zoneOfWho(g, who), well);
   let before = snap(g);
-  refused(stow(g, who, 'pick', POT), 'E-ACT-PRECONDITION');
+  // 收口四（李白 12-13 批）：放在别处的不进拿起候选；同一件事直接交存放写者，照原样被拒。
+  unlisted(stow(g, who, 'pick', POT));
+  refused(g.submitProposal({ effects: [stowFx(who, acctOf(g, who, POT), 1, 'stowdir_pick')] }), 'E-ACT-PRECONDITION');
   assert.equal(snap(g), before);
   assert.equal(stow(g, who, 'put', JAR).ok, true, '任意可达地点都能放下');
   const placed = accts(g, who, JAR).filter((a) => lotSpot(g.engine, g.state, a.account) !== null);
@@ -169,7 +175,8 @@ test('3. 放下与拿起的地点（李白 12-06 批）：放下在任意可达�
   // 回落脚处：水井放着的罐拿不起，自己的锅拿得起；回水井罐拿得起。
   move(g, who, lodge);
   before = snap(g);
-  refused(stow(g, who, 'pick', JAR), 'E-ACT-PRECONDITION');
+  unlisted(stow(g, who, 'pick', JAR));
+  refused(g.submitProposal({ effects: [stowFx(who, placed[0].account, 1, 'stowdir_pick')] }), 'E-ACT-PRECONDITION');
   assert.equal(snap(g), before);
   assert.equal(stow(g, who, 'pick', POT).ok, true);
   move(g, who, well);
@@ -267,9 +274,12 @@ test('5. 放下的容器不再盛水（take 没地方；人在井边）：只放
   const b = await boot('stow-take2-');
   walkToWell(b.g, b.who);
   for (const res of [POT, JAR, JAR]) assert.equal(stow(b.g, b.who, 'put', res).ok, true);
+  // 收口四（李白 12-13 批）：没有容器，取水不进可执行菜单，「此刻做不了」里带取用写者的原因；同一件事直接交取用写者，照原样被拒。
   const mm = b.g.menu(b.who).affordances.find((a) => a.act === 'act_take_stock');
+  assert.equal(mm?.slots.stock.includes('mat_water') ?? false, false, '没有容器：取水不进可执行菜单');
+  assert.ok(blockedWhy(b.g, b.who, 'act_take_stock').includes('why_no_container'), JSON.stringify(b.g.menu(b.who).unavailable));
   const snapBefore = snap(b.g);
-  refused(b.g.act({ act: 'act_take_stock', slots: { point: mm.slots.point.indexOf(point), stock: mm.slots.stock.indexOf('mat_water'), method: 0 }, numbers: { minutes: 1 } }), 'E-ACT-PRECONDITION');
+  refused(b.g.submitProposal({ effects: [{ op: 'take', actor: b.who, place: point, stock: 'mat_water', method: 'hmethod_draw_liquid', effortMinutes: 1 }] }), 'E-ACT-PRECONDITION');
   assert.equal(snap(b.g), snapBefore);
   assert.deepEqual(conservationCheck(b.g.engine, b.g.state), []);
   // 散货容器走同一装载规则：逐件容器都放下后，另给 2 只散货罐取水 1500 × 2，两只都有水：放一只带走一只的水，放两只水全走；没装水的散货罐放得下。
@@ -321,7 +331,9 @@ test('6. 穿在身上、装在别的容器里、里头有东西的容器：不�
   // 穿着的衣服。
   const { g, who } = await boot('stow-worn-');
   let before = snap(g);
-  refused(stow(g, who, 'put', 'res_clothes'), 'E-ACT-PRECONDITION');
+  // 收口四（李白 12-13 批）：正穿着的不进放下候选；同一件事直接交存放写者，照原样被拒。
+  unlisted(stow(g, who, 'put', 'res_clothes'));
+  refused(g.submitProposal({ effects: [stowFx(who, acctOf(g, who, 'res_clothes'), 1, 'stowdir_put')] }), 'E-ACT-PRECONDITION');
   assert.equal(snap(g), before);
   // 持有边里有东西：给锅开一条 hk_containing（锅 → 罐），锅不空，不能放下；罐被装在锅里，也不能放下。
   const pot = acctOf(g, who, POT).split('/').pop().replace('lot_i_', '');
@@ -593,7 +605,7 @@ test('9. 同一提案里两次放同一件货：第二次到写入时已不合�
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
 });
 
-test('10. 菜单：放下列随身实物、拿起列放着的东西（放在哪儿都列），线上只有资源代号（不出账户串、批次键）；没有放下的东西时拿起不出现；非实物（经 account.physical）不在放下里', async () => {
+test('10. 菜单：放下列随身实物、拿起列就放在脚下的东西（放在别处的不列），线上只有资源代号（不出账户串、批次键）；没有放下的东西时拿起不出现；非实物（经 account.physical）不在放下里', async () => {
   const { g, who } = await boot('stow-menu-');
   // 造一个非实物账户：它在名下且余额为正，但不进候选（下面的全等比较会看出来）。
   grant(g, who, BULK_STOCK, 1);
@@ -602,8 +614,8 @@ test('10. 菜单：放下列随身实物、拿起列放着的东西（放在哪�
   assert.deepEqual([...m0.affordances.find((a) => a.act === 'act_stow_pick').slots.goods], HOME_STORES, '开局放着的只有住处那批主食与盐');
   const put0 = m0.affordances.find((a) => a.act === 'act_stow_put');
   const resources = new Set(Object.keys(Object(Object(Object(g.engine.vocab).families).resource).entries));
-  // 开局账户按账户串序：拐杖、陶罐、陶罐、衣服、铜钱、锅、干粮。
-  assert.deepEqual([...put0.slots.goods], ['res_ash_walking_stick', JAR, JAR, 'res_clothes', 'res_coin_civic', POT, RATION]);
+  // 开局账户按账户串序：拐杖、陶罐、陶罐、衣服、铜钱、锅、干粮；衣服正穿在身上，放不下（先脱下），不进放下候选（收口四，李白 12-13 批）。
+  assert.deepEqual([...put0.slots.goods], ['res_ash_walking_stick', JAR, JAR, 'res_coin_civic', POT, RATION]);
   for (const c of put0.slots.goods) assert.ok(resources.has(c));
   assert.equal(put0.numbers.qty.min, 1);
   // 把放着的全拿起来：没有放着的东西，拿起不出现；再全放回去。
@@ -617,10 +629,11 @@ test('10. 菜单：放下列随身实物、拿起列放着的东西（放在哪�
   assert.equal(JSON.stringify(m1).includes(`${who}/`), false, '线上没有账户串');
   assert.deepEqual([...m1.affordances.find((a) => a.act === 'act_stow_pick').slots.goods], [POT, ...HOME_STORES]);
   assert.equal(m1.affordances.find((a) => a.act === 'act_stow_put').slots.goods.includes(POT), false);
-  // 离开住处，拿起仍然列出（不按位置筛），点了由写者拒。
+  // 离开住处（收口四，李白 12-13 批）：放在住处的东西伸手拿不到，不再是拿起候选；同一件事直接交存放写者，照原样被拒。
   move(g, who, 'bld_well_bs');
-  assert.deepEqual([...g.menu(who).affordances.find((a) => a.act === 'act_stow_pick').slots.goods], [POT, ...HOME_STORES]);
-  refused(stow(g, who, 'pick', POT), 'E-ACT-PRECONDITION');
+  assert.equal(g.menu(who).affordances.some((a) => a.act === 'act_stow_pick'), false, '人不在住处：放在住处的不列');
+  unlisted(stow(g, who, 'pick', POT));
+  refused(g.submitProposal({ effects: [stowFx(who, acctOf(g, who, POT), 1, 'stowdir_pick')] }), 'E-ACT-PRECONDITION');
   // 候选下标越界：被拒（E-ACT-SLOT）。
   refused(g.act({ act: 'act_stow_pick', slots: { goods: 5 }, numbers: { qty: 1 } }), 'E-ACT-SLOT');
 });

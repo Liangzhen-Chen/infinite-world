@@ -38,12 +38,13 @@ import { terminated } from '../body/action-capacity.mjs';
 import { pieceRelief } from '../status/ingest.mjs';
 import { perceivedAt8 } from '../status/urge.mjs';
 import { resourceOfItem } from '../social/outfit.mjs';
-import { believedDraws, hereDrawn, knownPlaces, knownSupplies, marketHere, offersStanding, priceBeliefs, spotOf, tradesRecalled } from '../social/observer.mjs';
+import { believedDraws, hereDrawn, holdingsKnown, knownPlaces, knownSupplies, marketHere, offersStanding, priceBeliefs, spotOf, tradesRecalled } from '../social/observer.mjs';
 import { HOLDING_INPUTS } from '../social/holdings.mjs';
 import { drawInputs } from '../place/resource-field.mjs';
 import { ASPECT, VIA, mayKnow, recall, recallAll, textsOf, witness } from '../social/knowing.mjs';
 import { FAM, accountsOf, inHand, isMedium, isPiece, isSpendable, lotSpot, parseAccount, physicalItemOf, minQty, countNumber, readQty } from './ledger.mjs';
 import { whereOf } from './trade.mjs';
+import { ownInReach } from '../place/reach.mjs';
 import { inputGroups, outputRows } from '../item/craft.mjs';
 import { minuteMemo, minutesPerDay } from '../time_env/calendar.mjs';
 import { bufferDays8, householdDaily, householdView, kinCourses, ownedCount, pantryOf } from './surplus.mjs';
@@ -175,19 +176,17 @@ function knowsCoin(engine, state, id, coin, at) {
  */
 function buyBack(engine, state, id, at, resource, qty, coin, courses) {
   if (!knowsCoin(engine, state, id, coin, at)) return null;
-  const coins = accountsOf(engine, state, id).filter((a) => a.resource === coin && isSpendable(engine, a.purpose));
-  const w = coins.reduce((n, a) => n + a.balance, 0n);
+  // 能动用的数是名下这种钱本人知道的合计（social/observer.mjs#holdingsKnown：随身的自知，脚下的现看，放在别处的只凭记得的——不读别处的真值，白居易 12-13 退修 2）。
+  const w = holdingsKnown(engine, state, id, at).filter((a) => a.resource === coin && isSpendable(engine, a.purpose)).reduce((n, a) => n + a.balance, 0n);
   if (w < 1n) return 1n;
   const one = BigInt(fixedUnits8(1));
-  // 这里不是挑付款户：只借这种钱的一户表示「哪种钱」（weightedShare 只读它的资源），能动用的数是名下合计 w。
-  const pay = { account: coins[0].account, balance: w };
   const item = physicalItemOf(engine, resource);
   const relief = reliefOf(engine, state, id, resource, courses);
   if (relief.length > 0 && item !== null) {
     const known = knownSupplies(engine, state, id, at);
     return relief.map(({ c, piece }) => {
       const n = piecesToLast(engine, state, id, c, piece);
-      const purse = deadly(courses, c) ? w : weightedShare(engine, state, id, at, courses, item, n, pay, known);
+      const purse = deadly(courses, c) ? w : weightedShare(engine, state, id, at, courses, item, n, coin, w, known);
       return bidTotal(purse, qty, n > qty ? n : qty, null, one);
     }).reduce((a, b) => (a > b ? a : b));
   }
@@ -311,13 +310,14 @@ export function lacksOf(engine, state, id) {
 }
 
 /**
- * 自家超出要留的非食用实物件数（能吃用的归 surplus.mjs#pantryOf；交换媒介与用过的器具不算）：随身散货里，超出记着的原有件数的部分。只读。
+ * 自家超出要留的非食用实物件数（能吃用的归 surplus.mjs#pantryOf；交换媒介与用过的器具不算）：本人伸手拿得到的散货里（place/reach.mjs#ownInReach：随身的与就放在脚下的，
+ * 与拿主意时的手边 atHand 同一处取；放在别处的此刻看不见也动不了，不读它的真值——白居易 12-13 退修 2），超出记着的原有件数的部分。只读。
  * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {string} resource @param {ReadonlyArray<Course>} courses @returns {bigint}
  */
 export function goodsSpare(engine, state, id, resource, courses) {
   const item = physicalItemOf(engine, resource);
   if (item === null || reliefOf(engine, state, id, resource, courses).length > 0 || isMedium(engine, resource)) return 0n;
-  const bulk = accountsOf(engine, state, id).filter((a) => a.resource === resource && isSpendable(engine, a.purpose) && !isPiece(engine, a.account)).reduce((n, a) => n + a.balance, 0n);
+  const bulk = balancesOf(engine, state, ownInReach(engine, state, id)).filter((a) => parseAccount(engine, a.account).resource === resource && !isPiece(engine, a.account)).reduce((n, a) => n + a.balance, 0n);
   const over = ownedCount(engine, state, id, resource) - wantsOf(engine, state, id, item);
   return over <= 0n ? 0n : minQty(bulk, over);
 }
@@ -472,7 +472,7 @@ function allowance(engine, state, id, at, courses, c, own, piece, pay, known) {
   const w = pay.balance;
   const q = ceilDiv(c.s, piece);
   const n = piecesToLast(engine, state, id, c, piece);
-  const purse = deadly(courses, c) ? w : weightedShare(engine, state, id, at, courses, own, n, pay, known);
+  const purse = deadly(courses, c) ? w : weightedShare(engine, state, id, at, courses, own, n, parseAccount(engine, pay.account).resource, w, known);
   // 一枚钱换几件向下取整：多要一件，按比例的上限就会进位成两枚。
   // 一枚钱换多件的那部分（一次备够全户撑过安全边际的量）先扣掉全户现有的与同户别人开着的求购量，免得同户几个人各买一整户的量。
   // 阶段性简化（总纲 1.3.3）：盐是开局零成本存货，没有耗材成本与机会成本，卖方保留价只能跟成交均价走，盐价随买方件数跌到约 9 铜/kg（#121 约 24）；
@@ -485,11 +485,10 @@ function allowance(engine, state, id, at, courses, c, own, piece, pay, known) {
 
 /**
  * 不致死的需要按花钱成本（或物理质量）权重分到的钱，至少 1 枚（见 allowance）。
- * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {ReadonlyArray<Course>} courses @param {string} own @param {bigint} n @param {{account: string, balance: bigint}} pay
+ * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {ReadonlyArray<Course>} courses @param {string} own @param {bigint} n @param {string} coin 哪种钱 @param {bigint} w 能动用的数
  * @param {Record<string, Record<string, {item: string}>>} known @returns {bigint}
  */
-function weightedShare(engine, state, id, at, courses, own, n, pay, known) {
-  const w = pay.balance;
+function weightedShare(engine, state, id, at, courses, own, n, coin, w, known) {
   const places = Object.keys(known).sort();
   const free = freeFor(engine, state, id, at);
   /** @type {Map<string, bigint>} 物品 → 撑过安全边际要几件 */
@@ -502,7 +501,6 @@ function weightedShare(engine, state, id, at, courses, own, n, pay, known) {
     const last = piecesToLast(engine, state, id, x, each);
     if (last > (basket.get(item) ?? 0n)) basket.set(item, last);
   }
-  const coin = parseAccount(engine, pay.account).resource;
   const rows = [...basket].map(([item, pieces]) => ({ item, pieces, price: referencePrice(engine, state, id, at, resourceOfItem(engine, item), coin) }));
   const priced = rows.every((r) => r.price !== null);
   const scale = priced ? rows.reduce((p, r) => p * Object(r.price).qty, 1n) : 1n;

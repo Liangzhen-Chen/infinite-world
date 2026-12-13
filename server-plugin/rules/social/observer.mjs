@@ -18,13 +18,13 @@ import { ASPECT, VIA, keyedAspect, mayKnow, quietMarket, recall, recallAll, reca
 import { registerAwayHandler, registerPlacedHandler } from '../lifecycle/terminate.mjs';
 import { needsGrant } from '../place/zone.mjs';
 import { drawPointsAt, drawnAt, drawsFromHere, heapAvailable } from '../place/resource-field.mjs';
-import { liveIndex, makerPresent } from '../economy/offers.mjs';
+import { deliverable, liveIndex, makerPresent } from '../economy/offers.mjs';
 import { FAM, accountInputs, accountsOf, balance, isMedium, isSpendable, lotSpot, parseAccount, physicalItemOf, readQty, vocabEntry } from '../economy/ledger.mjs';
 import { tradeWindow, whereOf } from '../economy/trade.mjs';
 import { governorOf, isSettlementOrg, placesOf, ORG_KIND } from '../polity/govern.mjs';
 import { holdingsOf, HOLDING_INPUTS } from './holdings.mjs';
 import { ruleValue } from '../load/registry.mjs';
-import { stateIndex, stateMemo } from '../../kernel/memo.mjs';
+import { stateIndex, stateMemo, WHOLE_STATE } from '../../kernel/memo.mjs';
 import { minuteMemo } from '../time_env/calendar.mjs';
 import { adjacentByRoad } from '../travel/routes.mjs';
 import { supplyOf } from '../body/edible.mjs';
@@ -124,11 +124,7 @@ export function perceive(engine, state, who, at) {
   const spot = spotOf(engine, state, who);
   if (spot === null) return null;
   const people = lazy(() => Object.freeze([...peopleAt(engine, state, spot)].filter((id) => id !== who && !terminated(engine, state, id).ok).sort()));
-  const goods = lazy(() => Object.freeze(lotsAt(engine, state, spot).flatMap((account) => {
-    const { holder, purpose, resource } = parseAccount(engine, account);
-    const qty = balance(engine, state, account);
-    return qty > 0n && physicalItemOf(engine, resource) !== null ? [Object.freeze({ account, holder, purpose, resource, qty })] : [];
-  })));
+  const goods = lazy(() => goodsAt(engine, state, spot));
   const sources = lazy(() => Object.freeze(drawPointsAt(engine, state, spot).flatMap((place) => drawnAt(engine, state, place).map((d) => Object.freeze({ place, stock: d.stock, product: d.product, qty: heapAvailable(engine, state, place, d) })))));
   const offers = lazy(() => Object.freeze((liveIndex(engine, state, at).byPlace.get(spot) ?? [])
     .filter((o) => o.counterparty === null || o.counterparty === who || o.maker === who)
@@ -150,29 +146,59 @@ export function perceive(engine, state, who, at) {
 }
 
 /**
+ * 放在 spot 这一处地上的实物（一批一行，账户串升序，不分是谁的）：此处投影 perceive 的 goods 就是它，同一份读法，只是按地点缓存。
+ * 它只取决于这一处放着哪些批次与各批的余额，与谁在看、此刻是哪一分钟无关：同屋的几个人各看一眼（到家看存货、拿主意数自己的货）只翻一遍，不各翻各的。
+ * 依赖：批次落点（整个 stockLots——谁把货放到这儿、从这儿挪走都算）与读到余额的各持有人的账户（逐个经 also 补记，先记后读）；任一写入即作废重算，不留过期读。
+ * 批次属性没登记的世界里没有放着的货（同 place/reach.mjs#lotsAt）。只读，返回的数组与各行都是冻结的。
+ * @param {ObserverEngine} engine @param {object} state @param {string} spot @returns {readonly GroundLot[]}
+ */
+function goodsAt(engine, state, spot) {
+  if (!Object.hasOwn(engine.P, 'stockLots')) return NO_GOODS;
+  return stateMemo(state, engine, [GOODS_MEMO, spot], (also) => {
+    /** @type {Set<string>} */
+    const read = new Set();
+    return Object.freeze(lotsAt(engine, state, spot).flatMap((account) => {
+      const { holder, purpose, resource } = parseAccount(engine, account);
+      if (!read.has(holder)) {
+        read.add(holder);
+        for (const path of accountInputs(holder)) also(path);
+      }
+      const qty = balance(engine, state, account);
+      return qty > 0n && physicalItemOf(engine, resource) !== null ? [Object.freeze({ account, holder, purpose, resource, qty })] : [];
+    }));
+  }, [[engine.P.stockLots(GRAMMAR_TOKENS.wildcard).segs[0]]]);
+}
+const GOODS_MEMO = 'rules/social/observer.mjs#goodsAt';
+/** @type {readonly GroundLot[]} */
+const NO_GOODS = Object.freeze([]);
+
+/**
  * 眼前（seen）别人摆给大家看的单，带挂单人在不在场：不含议价串里当面说的还价（replyTo 非空，是两个人之间的话，不是摆着的买卖；offers.mjs 文件头「还价」）、不含本人自己挂的。
  * 定向给别人的单本人本来就看不见（perceive 已筛）。
  * @param {Scene | null} seen @param {string} who @returns {readonly OfferSeen[]}
  */
 const postedByOthers = (seen, who) => (seen?.offers ?? []).filter((x) => x.offer.replyTo === null && x.offer.maker !== who);
 
-/** 摆着的单里作数的：挂单人此刻在场（人不在摊前的单应不了、也不算行情；李白 12-11 收口三裁定 c）。 @param {readonly OfferSeen[]} posted @returns {Offer[]} */
-const tended = (posted) => posted.filter((x) => x.makerHere).map((x) => x.offer);
+/**
+ * 摆着的单里作数的：挂单人此刻在场（人不在摊前的单应不了、也不算行情；李白 12-11 收口三裁定 c），而且他这一头此刻交得出（offers.mjs#deliverable：
+ * 挂单之后货吃了、用了、放下了，单还摆着，眼下却成不了——这样的单不是供应、也不是求购，白居易 12-13 退修 1）。
+ * 「交不交得出」不在这里另判：就是应单写者的预核（offers.mjs#requireAcceptable）、玩家挂单视野标的 makerCannot（offers.mjs#offersInView）与居民应单前的预判用的那一处，
+ * 所以居民眼里的行情与玩家菜单的应单候选恒一致——玩家应不了的单，居民也不当它是行情。
+ * @param {ObserverEngine} engine @param {object} state @param {readonly OfferSeen[]} posted @returns {Offer[]}
+ */
+const tended = (engine, state, posted) => posted.filter((x) => x.makerHere && deliverable(engine, state, x.offer)).map((x) => x.offer);
 
 /**
- * 眼前作数的单（李白 12-12 裁定）：本人站着的这一处、对本人摆着（公开的与定向给本人的）、别人摆给大家看的、挂单人此刻在场的，按序号；读不到所在即空。
+ * 眼前作数的单（李白 12-12 裁定）：本人站着的这一处、对本人摆着（公开的与定向给本人的）、别人摆给大家看的、挂单人此刻在场且交得出的（tended），按序号；读不到所在即空。
  * 「眼前有哪些单算数」全书只此一处判：记行情（observe）、眼前的行情（marketHere）、比价（priceBeliefs），与居民应单、买单、开谈、接活、认钱（economy/trade-mind.mjs、act/work-mind.mjs）同读它，不各筛各的；
  * 给玩家看的是同一份投影（offersKnown），挂单人不在场的照列、另标 makerAway。
- * 同一分钟、同一人只筛一次（居民一回拿主意里要问好几遍；李白 12-10 性能裁定 (b)，依赖与 priceBeliefs 同一套）：读到的状态只有本人实体（站在哪儿）、要约账簿、
- * 摆着的每张单的挂单人实体（在不在场，逐个经 also 补记）；任一被写即作废重算——同一分钟里有人挂单、撤单、成交，或挂单人挪了位置，下一次问就是新的。
+ * 同一分钟、同一人只筛一次（居民一回拿主意里要问好几遍；李白 12-10 性能裁定 (b)，依赖与 priceBeliefs 同一套）。「交不交得出」是写者的预核，读到的状态由写者说了算
+ * （挂单人的位置、手上的活动、账户、批次落点、持有边、容器里盛着的……），这里不替它列一份会漏的清单：依赖整份状态，任何一处被写即作废重算——
+ * 同一分钟里有人挂单、撤单、成交，挂单人挪了位置，或他把货吃了、放下了，下一次问就是新的；一回拿主意中间不写状态，照旧只筛一次。
  * @param {ObserverEngine} engine @param {object} state @param {string} who @param {number} at @returns {readonly Offer[]}
  */
 export function offersStanding(engine, state, who, at) {
-  return minuteMemo(engine, state, [STANDING_MEMO, who], at, (also) => {
-    const posted = postedByOthers(perceive(engine, state, who, at), who);
-    for (const maker of new Set(posted.map((x) => x.offer.maker))) also([CREATED, maker]);
-    return Object.freeze(tended(posted));
-  }, [[CREATED, who], [OFFERS]]);
+  return minuteMemo(engine, state, [STANDING_MEMO, who], at, () => Object.freeze(tended(engine, state, postedByOthers(perceive(engine, state, who, at), who))), WHOLE_STATE);
 }
 const STANDING_MEMO = 'rules/social/observer.mjs#offersStanding';
 
@@ -201,10 +227,10 @@ export const marketHere = (engine, state, who, at) => marketTally(engine, offers
 
 /**
  * 眼前的行情记成的知情内容（market 面；与 marketHere 同一份，件数记成串、键按代号排）；眼前一张作数的单都没有为 null。
- * @param {ObserverEngine} engine @param {string} who @param {Scene} seen @returns {{bids: Record<string, string>, asks: Record<string, string>} | null}
+ * @param {ObserverEngine} engine @param {object} state @param {string} who @param {Scene} seen @returns {{bids: Record<string, string>, asks: Record<string, string>} | null}
  */
-function marketSeen(engine, who, seen) {
-  const open = tended(postedByOthers(seen, who));
+function marketSeen(engine, state, who, seen) {
+  const open = tended(engine, state, postedByOthers(seen, who));
   if (open.length === 0) return null;
   const { bids, asks } = marketTally(engine, open);
   const text = (/** @type {Map<string, bigint>} */ m) => Object.fromEntries(byCode(m).map(([k, v]) => [k, String(v)]));
@@ -261,7 +287,7 @@ export function seeGoods(engine, state, who, at, tx) {
 }
 
 /**
- * 本人看一眼此刻站着的那一处，把眼前的（perceive）记进知情库（见文件头 ①）：此处各取用点各存量还剩几件（一个取用点一条，主体 = 那个取用点）、挂单人在场的买卖、本人与本户放在这儿的货；
+ * 本人看一眼此刻站着的那一处，把眼前的（perceive）记进知情库（见文件头 ①）：此处各取用点各存量还剩几件（一个取用点一条，主体 = 那个取用点）、挂单人在场且交得出的买卖（tended）、本人与本户放在这儿的货；
  * encounter 为真（刚到场）时内容没变也算重温一次（knowing.mjs#witness）。
  * 取用点按唯一判法（resource-field.mjs#drawPointsAt）：人在镇上某间屋里，脚下这片镇地面的柴、土看得见、也取得到（李白 12-12 裁定，取代 12-08「屋里看不到镇地面存量」的口径）；隔着路的井不在眼前。
  * 人在某个聚落的驻地或公开区域时，另记下该聚落的公共地标与大路（seeTown）。
@@ -278,7 +304,7 @@ export function observe(engine, state, who, at, encounter, tx) {
   }
   seeTown(engine, state, who, spot, at, encounter, tx);
   noteGoods(engine, state, who, seen, at, encounter, tx);
-  const market = marketSeen(engine, who, seen);
+  const market = marketSeen(engine, state, who, seen);
   if (market !== null) { witness(engine, state, who, spot, ASPECT.market, market, at, VIA.saw, encounter, tx); return; }
   // 一张都没有了：只有原来记着这处有挂单，才改记一次「没有了」；原来记着的就已经是空的，不刷新、不重温，任它到时忘掉（李白 12-07 裁定 3a）。
   const had = recall(engine, state, who, spot, ASPECT.market, at);
@@ -421,7 +447,7 @@ const unitCmp = (a, b) => {
 /**
  * 比价读口（线 7 双边议价契约 F:/dnd-tmp/priceBeliefs-contract.md；李白 12-07 方案 A ③）。只读、只给事实，不做任何价格计算。
  * trades：本人亲历、在成交观测窗口内（rules.valuation.tradeWindowMinutes）、还记得的真实成交（读本人知情库的 trade.* 面），按时刻、序号由近到远；
- * asks / bids：本人此刻所在处、此刻作数、公开或定向给本人、不是本人挂的、挂单人此刻还在场（offers.mjs#makerPresent；人不在摊前的单不算眼前的价，李白 12-11 裁定 r6）的卖单 / 求购单（当下可观测），asks 每件要价从低到高、bids 从高到低，平手按序号。
+ * asks / bids：本人此刻所在处、此刻作数、公开或定向给本人、不是本人挂的、挂单人此刻还在场（offers.mjs#makerPresent；人不在摊前的单不算眼前的价，李白 12-11 裁定 r6）且交得出（tended：货已不在手上的单不是眼前的价）的卖单 / 求购单（当下可观测），asks 每件要价从低到高、bids 从高到低，平手按序号。
  * 被拒、被还价覆盖（countered）、撤销、过期的出价都不是 open，一律不收；议价串里对方当面说的还价（replyTo 非空）也不收（李白 12-07 裁定 ③：只在本串里用，绝不进跨交易的参照）。没有依据三项都是空数组。
  * 生产调用者：economy/trade-mind.mjs（参照价、卖方保留价与开价、亲历成交）。原线 6 的 1.3.3 阶段性简化（冻结契约、暂无调用者）随线 7 双边议价接上而退场。
  * @param {ObserverEngine} engine @param {object} state @param {string} who @param {string} resource @param {string} medium @param {number} at
@@ -431,9 +457,9 @@ export function priceBeliefs(engine, state, who, resource, medium, at) {
   vocabEntry(engine, FAM.resource, resource);
   vocabEntry(engine, FAM.resource, medium);
   if (resource === medium) throw new KernelError('E-EFF-PARAM', {}, `priceBeliefs: resource and medium are both ${resource}`);
-  // 同一分钟、同一人、同一对（货, 钱种）只算一次（李白 12-10 性能裁定 (b)）。读到的状态只有：本人知情库（亲历成交）、本人实体（站在哪儿）、要约账簿（眼前的单）、
-  // 眼前各张单的挂单人实体（他还在不在场；逐个经 also 补记依赖）；任一被写即作废重算（minuteMemo 的依赖），不会读到脏值——挂单人同一分钟里挪了位置（账簿没变）也一样。
-  return minuteMemo(engine, state, [PRICE_MEMO, who, resource, medium], at, (also) => {
+  // 同一分钟、同一人、同一对（货, 钱种）只算一次（李白 12-10 性能裁定 (b)）。眼前的单作不作数要问写者的预核（tended），依赖同 offersStanding：整份状态，
+  // 任何一处被写即作废重算（minuteMemo 的依赖），不会读到脏值——挂单人同一分钟里挪了位置、把货吃了放下了（账簿没变）也一样。
+  return minuteMemo(engine, state, [PRICE_MEMO, who, resource, medium], at, () => {
     const trades = tradesRecalled(engine, state, who, at).flatMap((v) => {
       const legs = v.legs;
       const goods = legs.find((l) => l.resource === resource);
@@ -441,10 +467,8 @@ export function priceBeliefs(engine, state, who, resource, medium, at) {
       if (goods === undefined || money === undefined) return [];
       return [Object.freeze({ seq: Number(v.seq), atMinute: Number(v.atMinute), place: String(v.place), qty: readQty(goods.qty, 'trade'), price: readQty(money.qty, 'trade'), side: goods.giver === who ? 'sold' : 'bought' })];
     }).sort((a, b) => b.atMinute - a.atMinute || b.seq - a.seq);
-    // 眼前作数的单（与 offersStanding 同一处判）：别人摆给大家的、挂单人在场的；摆着的每张单的挂单人（在不在场都算）补记依赖。
-    const posted = postedByOthers(perceive(engine, state, who, at), who);
-    for (const maker of new Set(posted.map((x) => x.offer.maker))) also([CREATED, maker]);
-    const here = tended(posted);
+    // 眼前作数的单：就是 offersStanding 那一份（同一处判、同一格缓存），不另筛一遍。
+    const here = offersStanding(engine, state, who, at);
     const asks = here.filter((o) => o.give.resource === resource && o.want.resource === medium)
       .map((o) => ({ offer: o.id, place: String(o.place), qty: o.give.qty, price: o.want.qty, expiresAtMinute: o.expiresAtMinute, seq: o.seq }))
       .sort((a, b) => unitCmp(a, b) || a.seq - b.seq);
@@ -453,11 +477,9 @@ export function priceBeliefs(engine, state, who, resource, medium, at) {
       .sort((a, b) => unitCmp(b, a) || a.seq - b.seq);
     const strip = (/** @type {{offer: string, place: string, qty: bigint, price: bigint, expiresAtMinute: number | null, seq: number}} */ x) => Object.freeze({ offer: x.offer, place: x.place, qty: x.qty, price: x.price, expiresAtMinute: x.expiresAtMinute });
     return Object.freeze({ trades: Object.freeze(trades), asks: Object.freeze(asks.map(strip)), bids: Object.freeze(bids.map(strip)) });
-  }, [[KNOWING, who], [CREATED, who], [OFFERS]]);
+  }, WHOLE_STATE);
 }
 const PRICE_MEMO = 'rules/social/observer.mjs#priceBeliefs';
-const CREATED = 'created';
-const OFFERS = 'tradeOffers';
 
 /**
  * 本人还记得、在成交观测窗口内的亲历成交（知情库 trade.* 面原样，腿的件数仍是串）。只读；本人知情库没变、同一分钟只读一次（priceBeliefs 一次拿主意里按货、按钱种要读很多回）。
@@ -511,16 +533,19 @@ export function knownSupplies(engine, state, id, at) {
 }
 
 /**
- * 自己住处放着的东西能补哪些需要（都还没试过）：本人随身与名下的（自知），加上本人知道的家里放着的（economy/surplus.mjs#homeGoods：在家现看，否则离家前看见的）。
+ * 自己住处放着的东西能补哪些需要（都还没试过）：本人名下、本人此刻知道的（holdingsKnown：随身的自知，脚下的现看，放在别处的只凭上次亲见还记得的），
+ * 加上本人知道的家里放着的（economy/surplus.mjs#homeGoods：在家现看，否则离家前看见的）。两半都不读别处的真值（总纲 G-08；白居易 12-13 退修 2）：
+ * 人在外头时，家里的货被拿光、吃光，没看见就还照记得的想；不记得的就是不知道，不去翻账本。
  * @param {ObserverEngine} engine @param {object} state @param {string} id @param {number} at @returns {Known}
  */
 export function homeKnown(engine, state, id, at) {
-  // 精确依赖：本人的账户与实体（在不在家）、持有边、本人知情库（记得的家里），家户的账户（在家时现看）。
+  // 精确依赖：本人的账户、批次落点与实体（随身的、脚下的、在不在家）、持有边、本人知情库（记得的别处与家里），家户的账户与批次落点（在家时现看）。
+  // 脚下的货经 perceive 的 goods 读（goodsAt 按地点缓存）：这里只取其中本人与本户的行，两者的账户与落点都已在依赖里。
   return minuteMemo(engine, state, [HOME_MEMO, id], at, (also) => {
     const house = householdOf(engine, state, id).house;
     if (house !== null) for (const path of goodsInputs(engine, house)) also(path);
     return Object.freeze(buildHomeKnown(engine, state, id, at));
-  }, [...HOLDING_INPUTS, ...accountInputs(id), ['created', id], ['knowing', id]]);
+  }, [...HOLDING_INPUTS, ...goodsInputs(engine, id), ['created', id], ['knowing', id]]);
 }
 const HOME_MEMO = 'rules/social/observer.mjs#homeKnown';
 
@@ -528,7 +553,7 @@ const HOME_MEMO = 'rules/social/observer.mjs#homeKnown';
 function buildHomeKnown(engine, state, id, at) {
   const home = homePlaceOf(engine, state, id);
   if (home === null) return {};
-  const resources = [...new Set([...accountsOf(engine, state, id).filter((a) => a.balance > 0n && isSpendable(engine, a.purpose)).map((a) => a.resource), ...Object.keys(homeGoods(engine, state, id, at) ?? {})])].sort();
+  const resources = [...new Set([...holdingsKnown(engine, state, id, at).filter((a) => a.balance > 0n && isSpendable(engine, a.purpose)).map((a) => a.resource), ...Object.keys(homeGoods(engine, state, id, at) ?? {})])].sort();
   /** @type {Record<string, Memory>} */
   const here = {};
   for (const r of engine.needs.rows) {
@@ -598,7 +623,7 @@ function goodsRecalled(engine, state, who, holder, at, except) {
 }
 
 /**
- * 本人名下的账户，按本人此刻知道的（李白 12-11 收口三裁定 d；只给视图，act/catalog.mjs#menuOf）：随身的与不是实物的（没有落点）是自知，照现读；
+ * 本人名下的账户，按本人此刻知道的（李白 12-11 收口三裁定 d；玩家界面的「身上」act/catalog.mjs#menuOf 与居民的自知 economy/surplus.mjs#holdingsText 同读这一处，李白 12-13 裁定）：随身的与不是实物的（没有落点）是自知，照现读；
  * 放在脚下的眼前看得见，照现读（perceive 地上的货里本人的那几批）；放在别处的只凭上次亲见记得的（知情库 goods.<本人> 面：一处一种资源一个用途合成一行，带看见的时刻）——
  * 本人走后那里的变化没看见就不反映，忘了就不列。put 为真即放着的（place 是所在地点），seenAt 为 null 即此刻现看。
  * @param {ObserverEngine} engine @param {object} state @param {string} who @param {number} at @returns {ReadonlyArray<Holding>}
@@ -606,13 +631,19 @@ function goodsRecalled(engine, state, who, holder, at, except) {
 export function holdingsKnown(engine, state, who, at) {
   const seen = perceive(engine, state, who, at);
   const spot = seen?.spot ?? null;
-  const lying = new Map((seen?.goods ?? []).filter((g) => g.holder === who).map((g) => [g.account, g]));
+  // 脚下自己放着的货：名下真有落了地的批次才去看地上（此处投影的 goods）。名下全是随身的（开局的居民多半如此）就不必把一屋子别人的货翻一遍——结果一样，只是不白看。
+  /** @type {Map<string, GroundLot> | null} */
+  let lying = null;
+  const lyingOf = () => (lying ??= new Map((seen?.goods ?? []).filter((g) => g.holder === who).map((g) => [g.account, g])));
   /** @type {Holding[]} */
   const known = [];
   for (const a of accountsOf(engine, state, who)) {
-    const g = lying.get(a.account);
-    if (lotSpot(engine, state, a.account) === null) known.push(Object.freeze({ resource: a.resource, purpose: a.purpose, balance: a.balance, put: false, place: null, seenAt: null }));
-    else if (g !== undefined) known.push(Object.freeze({ resource: g.resource, purpose: g.purpose, balance: g.qty, put: true, place: spot, seenAt: null }));
+    if (lotSpot(engine, state, a.account) === null) {
+      known.push(Object.freeze({ resource: a.resource, purpose: a.purpose, balance: a.balance, put: false, place: null, seenAt: null }));
+      continue;
+    }
+    const g = lyingOf().get(a.account);
+    if (g !== undefined) known.push(Object.freeze({ resource: g.resource, purpose: g.purpose, balance: g.qty, put: true, place: spot, seenAt: null }));
   }
   for (const { place, seenAt, rows } of goodsRecalled(engine, state, who, who, at, spot)) {
     for (const r of rows) known.push(Object.freeze({ resource: r.resource, purpose: r.purpose, balance: r.qty, put: true, place, seenAt }));

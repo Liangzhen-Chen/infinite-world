@@ -174,6 +174,12 @@
  "why_not_same_place": {
   "label": "不在同一处：东西或来源不在你身边"
  },
+ "why_maker_away": {
+  "label": "摊主不在跟前，这张单眼下谈不成"
+ },
+ "why_awaiting_answer": {
+  "label": "你还有一句还价在等对方回话"
+ },
  "why_not_same_space": {
   "label": "与目的地不在同一片地面上"
  },
@@ -5960,6 +5966,15 @@
  },
  "uitok_fld_maker_away": {
   "label": "摊主不在"
+ },
+ "uitok_fld_maker_cannot": {
+  "label": "摊主此刻交不出"
+ },
+ "uitok_fld_cannot": {
+  "label": "你此刻应不了"
+ },
+ "uitok_blk_unavailable": {
+  "label": "此刻做不了"
  },
  "uitok_fld_recalled_sources": {
   "label": "记得的别处取用点"

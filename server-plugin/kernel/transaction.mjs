@@ -396,6 +396,27 @@ function actorOf(proposal) {
 }
 
 /**
+ * 行动者手上是不是正有一件没做完的事（有进行中活动；没有登记活动路径的世界里恒无，同 scheduler.mjs#advance 的 tracked）。
+ * 「正忙」只在这里判：startActivity 拒新提案、菜单准入（admitProposal）与意图收窄（rules/act/resolve.mjs）同读这一处。
+ * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {string} actor @returns {boolean}
+ */
+export function isBusy(engine, state, actor) {
+  return Object.hasOwn(engine.P, ACTIVITIES) && readPath(state, engine.P.activities_due(actor)) !== undefined;
+}
+
+/**
+ * 提案准入（纯读，不写状态）：与提交时 startActivity 同一套判法——行动者正忙即 E-ACT-BUSY；随后交内核唯一的 resolve 逐个核原语、参数与处理函数，
+ * 由各原语的处理函数（内置或规则层写者）做它的解析段。没有请求编号（NO_SEQ，同活动里的提案）。未登记原语或没有处理函数照 resolve 抛 E-EFF-PRIMITIVE，
+ * 写者的拒收照原样抛出；过了即无返回值。菜单「此刻做不做得成」经这里问（rules/act/catalog.mjs#verdictOf），规则层不另写准入。
+ * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state
+ * @param {{effects: ReadonlyArray<Readonly<Record<string, unknown>>>}} proposal @param {string | null} actor 没有行动者为 null（不问正忙）
+ */
+export function admitProposal(engine, state, proposal, actor) {
+  if (actor !== null && isBusy(engine, state, actor)) throw new KernelError('E-ACT-BUSY', {}, `${actor} is in the middle of something`);
+  resolve(engine, state, proposal, NO_SEQ);
+}
+
+/**
  * 开始一件活动（或立即落账的零耗时提案）。不推进时钟，也不写日志簿：由调用方记（玩家经 processProposal，居民经决策）。
  * 行动者已有进行中活动即 E-ACT-BUSY。minutes 为 0 即已落账，events 是本事务的事件。
  * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state
@@ -405,7 +426,7 @@ function actorOf(proposal) {
 export function startActivity(engine, state, proposal, actor, seq = NO_SEQ) {
   const { P } = engine;
   const refused = (/** @type {unknown} */ code, /** @type {unknown} */ facts = undefined) => ({ ok: false, code: String(code), minutes: 0, events: [], ...factsField(facts) });
-  if (readPath(state, P.activities_due(actor)) !== undefined) return refused('E-ACT-BUSY');
+  if (isBusy(engine, state, actor)) return refused('E-ACT-BUSY');
   let plan;
   try {
     plan = resolve(engine, state, proposal, seq);

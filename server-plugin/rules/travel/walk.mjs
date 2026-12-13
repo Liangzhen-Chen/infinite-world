@@ -9,7 +9,7 @@ import { notifyAway } from '../lifecycle/terminate.mjs';
 import { awake } from '../body/action-capacity.mjs';
 import { zoneAt } from '../place/zone.mjs';
 import { placeSubject } from './position.mjs';
-import { localWalk } from './trip.mjs';
+import { localWalk, routed } from './trip.mjs';
 
 /** @typedef {import('./trip.mjs').TripEngine & import('./position.mjs').PositionEngine} WalkEngine */
 
@@ -22,10 +22,21 @@ export function walkMinutes(engine, state, subject, place) {
 }
 const WALK_MEMO = 'rules/travel/walk.mjs#walkMinutes';
 
+/** subject 此刻是不是就站在 place 这一处（「已经在那儿」只此一处判：步行的拒因 why_already_there 与菜单的目的地候选 walkTarget 同用）。 @param {WalkEngine} engine @param {object} state @param {string} subject @param {string} place @returns {boolean} */
+const standsOn = (engine, state, subject, place) => zoneAt(engine, state, dim(engine, state, kindOfEntity(engine, state, subject), subject, 'pos').value) === place;
+
+/**
+ * place 是不是 subject 走得到的别处（菜单的步行目的地候选读它，rules/act/catalog.mjs）：不是他此刻站着的那一处，而且平常走得到（trip.mjs#routed，与步行定路程同一段读法）。
+ * 此刻走不走得动（超重、不清醒）不在这里判：那是此刻做不了，由步行写者带原因拒。只读。
+ * @param {WalkEngine} engine @param {object} state @param {string} subject @param {string} place @returns {boolean}
+ */
+export function walkTarget(engine, state, subject, place) {
+  return !standsOn(engine, state, subject, place) && routed(engine, state, subject, place);
+}
+
 /** walkMinutes 的取值（不缓存；决策估算与写者校验在状态没变时共用一次）。 @param {WalkEngine} engine @param {object} state @param {string} subject @param {string} place @returns {number} */
 function computeWalk(engine, state, subject, place) {
-  const pos = dim(engine, state, kindOfEntity(engine, state, subject), subject, 'pos').value;
-  if (zoneAt(engine, state, pos) === place) throw new KernelError('E-ACT-PRECONDITION', { reason: 'why_already_there' }, `${subject} is already at ${place}`);
+  if (standsOn(engine, state, subject, place)) throw new KernelError('E-ACT-PRECONDITION', { reason: 'why_already_there' }, `${subject} is already at ${place}`);
   return Math.max(1, localWalk(engine, state, { subject, place }));
 }
 

@@ -82,7 +82,9 @@ test('1 菜单：有化身即有挂单（出物 = 随身实物账户，求物 = 
   const post0 = m.affordances.find((a) => a.act === 'act_offer_post');
   assert.ok(post0, '挂单应在菜单里');
   assert.equal(post0.group, TRADE_GROUP);
-  const physical = Object.keys(VOCAB.resource.entries).filter((k) => typeof VOCAB.resource.entries[k].item === 'string').sort();
+  // 收口四（李白 12-13 批）：换不了主的资源（资源行 transferable 不是 tr_free）挂单写者必拒，不列；其余带物品字段的条目全在。
+  const free = new Set(g.engine.docData.tableDocs.economyResources.rows.filter((r) => r.value.transferable === 'tr_free').map((r) => r.key));
+  const physical = Object.keys(VOCAB.resource.entries).filter((k) => typeof VOCAB.resource.entries[k].item === 'string' && free.has(k)).sort();
   assert.deepEqual([...post0.slots.want], physical);
   assert.ok(post0.slots.want.includes(COIN), '铜钱可求');
   assert.deepEqual(Object.keys(post0.numbers).sort(), ['qty', 'wantQty']);
@@ -117,7 +119,12 @@ test('3 应单付不起：余额不够即拒，带「数量不够」与实有、
   assert.equal(accountsOf(g.engine, g.state, avatar).filter((a) => a.resource === COIN).length, 1, '前提：化身只有一户铜钱');
   ok(rule(g, postOffer, { from: acct(g, npc, RATION), qty: 1, wantTo: acct(g, npc, COIN), wantQty: coin + 1 }));
   const snap = canonical(g.state);
-  const r = g.act({ act: 'act_offer_accept', targets: { offer: 'offer_0' } });
+  // 收口四（李白 12-13 批）：付不起的单不进应单候选；挂单视野照列这张单并标明本人付不出的原因，「此刻做不了」里也有；同一件事直接交应单写者，照原样被拒。
+  assert.equal((entry(g, 'act_offer_accept')?.slots.offer ?? []).includes('offer_0'), false, '付不起的单不进应单候选');
+  const short = { code: 'E-ACT-PRECONDITION', facts: { reason: 'why_not_enough', have: coin, want: coin + 1 } };
+  assert.deepEqual(g.menu(null).offers.find((o) => o.id === 'offer_0')?.cannot, short, '挂单视野照列并标明付不起');
+  assert.ok(g.menu(null).unavailable.some((u) => u.act === 'act_offer_accept' && u.slots.offer === 'offer_0' && u.facts.reason === 'why_not_enough'), JSON.stringify(g.menu(null).unavailable));
+  const r = g.submitProposal({ effects: [{ op: 'offer.accept', offer: 'offer_0', from: acct(g, avatar, COIN) }] });
   assert.deepEqual([r.ok, r.code, r.facts], [false, 'E-ACT-PRECONDITION', { reason: 'why_not_enough', have: coin, want: coin + 1 }]);
   assert.equal(canonical(g.state), snap, '被拒不写状态');
   assert.equal(sumOf(g, avatar, COIN), coin);
