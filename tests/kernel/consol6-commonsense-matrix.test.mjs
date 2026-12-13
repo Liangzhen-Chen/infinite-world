@@ -272,7 +272,9 @@ const SCENES = {
     const tools = (place) => { try { return fixedToolsAt(engine, g.state, place); } catch { return []; } };
     for (const place of [...engine.bake.placeTree.parentOf.keys()].sort().filter((x) => tools(x).length > 0)) {
       if (!g.submitProposal({ effects: [{ op: 'move', subject: who, to: place }] }).ok) continue;
-      const recipes = g.menu(null).affordances.flatMap((a) => (Object.hasOwn(a.slots, 'recipe') ? a.slots.recipe : []));
+      // 此时此地有关的配方：可执行菜单里的，加上同一趟准入里被拒进「此刻做不了」的（如缺料，收口四）——只当选情景的来源，期望不从这里推。
+      const view = g.menu(null);
+      const recipes = [...new Set([...view.affordances.flatMap((a) => (Object.hasOwn(a.slots, 'recipe') ? a.slots.recipe : [])), ...view.unavailable.flatMap((u) => (Object.hasOwn(u.slots, 'recipe') ? [u.slots.recipe] : []))])];
       for (const recipe of recipes) {
         for (let round = 0; round < 8; round += 1) {
           const proposal = { effects: [{ op: 'craft', actor: who, recipe, batches: 2 }] };
