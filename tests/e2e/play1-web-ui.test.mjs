@@ -75,7 +75,8 @@ test('PLAY-1：环境读数、拒绝原因、填写保留、无名持有计数�
   const walk = v.menu.find((/** @type {any} */ a) => a.act === 'act_walk');
   await formOf(walk.act).locator('select[data-code="place"]').selectOption(String(walk.slots.place.indexOf('bld_well_bs')));
   assert.equal((await submit(walk.act)).result, 'ok');
-  // 取用类动作：view 里槽位最多的那张卡；投入一小时应能取到。
+  // 取用类动作：view 里槽位最多的那张卡；投入一分钟应能取到（收口四，李白 12-13 批：原先投入一小时把容器全装满，装满后取水此刻做不成、取用卡不再列出，
+  // 下面「重画后数值保留」就没有卡可看；改成一分钟，取到水而容器没满，取用卡还在，保留的数随之是 1）。
   v = await view();
   const draw = [...v.menu].sort((a, b) => Object.keys(b.slots).length - Object.keys(a.slots).length)[0];
   const numName = Object.keys(draw.numbers)[0];
@@ -83,12 +84,12 @@ test('PLAY-1：环境读数、拒绝原因、填写保留、无名持有计数�
   await formOf(draw.act).locator('select[data-code="point"]').selectOption(String(draw.slots.point.indexOf('bld_well_bs')));
   await formOf(draw.act).locator('select[data-code="stock"]').selectOption(String(draw.slots.stock.indexOf('mat_water')));
   await formOf(draw.act).locator('select[data-code="method"]').selectOption(String(draw.slots.method.indexOf('hmethod_draw_liquid')));
-  await formOf(draw.act).locator('input').fill('60');
+  await formOf(draw.act).locator('input').fill('1');
   const drew = await submit(draw.act);
   assert.equal(drew.result, 'ok', JSON.stringify(drew));
   assert.equal(await feedback.getAttribute('data-result'), 'ok');
   assert.equal(await feedback.locator('[data-value]').first().getAttribute('data-value'), String(drew.advancedMinutes), '反馈区应显示用时');
-  assert.equal(await formOf(draw.act).locator('input').inputValue(), '60', '重画后数值应保留');
+  assert.equal(await formOf(draw.act).locator('input').inputValue(), '1', '重画后数值应保留');
 
   // 此刻块：layout 里每个有读数的数值行都画出原数，没有读数的不画。
   v = await view();
@@ -137,7 +138,7 @@ test('PLAY-1：环境读数、拒绝原因、填写保留、无名持有计数�
   const wait = v.menu.find((/** @type {any} */ a) => Object.keys(a.slots).length === 0);
   await formOf(wait.act).locator('input').fill('30');
   assert.equal((await submit(wait.act)).advancedMinutes, 30);
-  assert.equal(await formOf(draw.act).locator(`input[data-code="${numName}"]`).inputValue(), '60', '做别的事后，取用卡的数值仍保留');
+  assert.equal(await formOf(draw.act).locator(`input[data-code="${numName}"]`).inputValue(), '1', '做别的事后，取用卡的数值仍保留');
 
   await noCodes('试玩后');
   assert.equal(await page.locator('.untranslated').count(), 0, '不应有未译的节点');
