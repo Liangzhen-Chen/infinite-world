@@ -322,7 +322,7 @@ test('9. localWalk：同一聚落内单程 = ⌈d ÷ 82.02⌉（手算）；已�
   assert.equal(snap(heavy), stuck, '走不动：状态与时钟不变');
   // 收口四：超重时步行不进可执行菜单，「此刻做不了」里只有一项、写明超重（不逐个目的地重复）；放下照常能点，放下了才走得动。
   const stuckMenu = heavy.menu(null);
-  assert.equal(stuckMenu.affordances.find((a) => a.act === 'act_walk')?.slots.place.includes('bld_well_bs') ?? false, false, '超重：走不到的井不进步行候选');
+  assert.equal(stuckMenu.affordances.some((a) => a.act === 'act_walk'), false, '超重：步行不进可执行菜单（去包着自己的上级地点也走不动）');
   assert.deepEqual(stuckMenu.unavailable.filter((u) => u.act === 'act_walk').map((u) => [u.facts.reason, Object.keys(u.slots).length]), [['why_overloaded', 0]]);
   assert.ok(stuckMenu.affordances.some((a) => a.act === 'act_stow_put'), '超重：放下照常能点');
   // 路网不通：正常世界里走得到外村桑坂的井（前提）；副本里拿掉通到本聚落驻地的全部路，去桑坂即被拒（没有可走的路），状态不变。

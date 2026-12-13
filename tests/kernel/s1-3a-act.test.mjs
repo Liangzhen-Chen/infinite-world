@@ -299,19 +299,30 @@ function avatarMenu(raw, g) {
       return left.filter((id) => byRX[rx].includes(id));
     }, all.sort());
   };
-  // 收口四（李白 12-13 批）：可执行菜单只列写者此刻接得住的。整行此刻做不了的（如开局不困的睡觉）与单个候选此刻做不了的，菜单另在「此刻做不了」里写明原因；
-  // 期望照旧按数据表独立推出范围，再去掉那份清单点名的行与候选——所以数据推出的每一行、每个候选，要么在可执行菜单里逐项相等，要么在「此刻做不了」里有交代，不许两边都没有。
-  const told = g.menu(null).unavailable;
-  for (const u of told) assert.ok(u.code !== 'E-ACT-PRECONDITION' || typeof u.facts.reason === 'string', `「此刻做不了」的一项没有原因：${JSON.stringify(u)}`);
-  const rowTold = (act) => told.some((u) => u.act === act && Object.keys(u.slots).length === 0);
-  const oneTold = (act, slot, id) => told.some((u) => u.act === act && Object.keys(u.slots).length === 1 && u.slots[slot] === id);
+  // 收口四（李白 12-13 裁定）：可执行菜单只列写者此刻接得住的；整行此刻做不了的进「此刻做不了」。哪些行做不了照数据与规则独立推（avatarUnavailable），不读被测的菜单。
+  const blocked = avatarUnavailable(raw).map((u) => u.act);
   return Object.keys(rows).filter((id) => {
     assert.ok(Object.hasOwn(WHEN_WITH_AVATAR, rows[id].whenRX), `测试没有推法的可用条件：${rows[id].whenRX}`);
-    return WHEN_WITH_AVATAR[rows[id].whenRX] && !rowTold(id);
-  }).map((act) => ({ act, slots: Object.fromEntries(Object.entries(rows[act].slots).filter(([, s]) => s.kind === 'code').map(([n, s]) => [n, candidates(s).filter((id) => !oneTold(act, n, id))])) }))
+    return WHEN_WITH_AVATAR[rows[id].whenRX] && !blocked.includes(id);
+  }).map((act) => ({ act, slots: Object.fromEntries(Object.entries(rows[act].slots).filter(([, s]) => s.kind === 'code').map(([n, s]) => [n, candidates(s)])) }))
     .filter(({ act, slots }) => Object.entries(slots).every(([n, c]) => !rows[act].slots[n].required || c.length > 0))
     .sort((a, b) => groups[rows[a.act].menu.group].order - groups[rows[b.act].menu.group].order || rows[a.act].menu.order - rows[b.act].menu.order || (a.act < b.act ? -1 : 1));
 }
+/**
+ * 开局「此刻做不了」的期望清单（收口四，李白 12-13 裁定：照世界数据与规则独立推出，不调用、不读被测的菜单）。
+ * 本文件各用例都是选完来历立刻取菜单：人在落脚处、世界时钟没走过。此时范围内的各行与候选写者都接得住，只有睡觉例外——
+ * 各条需要从未结算、严重度从 0 起（rules/status/need.mjs），没有睡眠债可还，睡眠写者以 why_not_tired 拒（rules/status/sleep.mjs）：整行不进可执行菜单，在这份清单里恰有一项、不带槽。
+ * 睡觉那一行按数据认：成功档效果族的输出里有 sleep 原语的动作行。开局落脚处若配齐了某条配方的工具，缺料的做工也该进这份清单，本文件没有那一种的推法，出现即报错（须先补推法）。
+ */
+function avatarUnavailable(raw) {
+  const rows = Object.assign({}, ...raw.actionDocs);
+  assert.deepEqual(equippedRecipes(raw), [], '测试没有推法的做工：开局落脚处不应配齐任何配方的工具');
+  const sleeps = Object.keys(rows).filter((id) => WHEN_WITH_AVATAR[rows[id].whenRX] === true && rows[id].effects.success.some((call) => raw.effectsDoc[call.family].outputs.some((o) => o.op === 'sleep')));
+  assert.equal(sleeps.length, 1, '前提：动作表里恰有一行睡觉');
+  return sleeps.map((act) => ({ act, slots: {}, code: 'E-ACT-PRECONDITION', facts: { reason: 'why_not_tired' } }));
+}
+/** 「此刻做不了」清单里用来逐项比的部分：动作、相关候选、写者的拒收码与事实。 */
+const unavailableShape = (list) => list.map((u) => ({ act: u.act, slots: { ...u.slots }, code: u.code, facts: { ...u.facts } }));
 /** 菜单投影里用来逐项比的部分：动作、次序、各 code 槽候选。 */
 const menuShape = (affordances) => affordances.map((a) => ({ act: a.act, slots: Object.fromEntries(Object.entries(a.slots).map(([n, c]) => [n, [...c]])) }));
 /** 选来历时 lodge 取 0 号候选后菜单的 here（S2-P 主会话 Q12 甲）：{place, chain: [place, …祖先]}。 */
@@ -378,6 +389,7 @@ test('3 等待：化身菜单给数值范围（上限取 rules.act.advanceMaxMin
   const avatar = Object.keys(g.state.created)[0];
   const m = g.menu(avatar);
   assert.deepEqual(menuShape(m.affordances), avatarMenu(raw, g));
+  assert.deepEqual(unavailableShape(m.unavailable), avatarUnavailable(raw), '「此刻做不了」与数据推出的逐项相等');
   // S2-P（Q12 甲）：here 单独断言；visible = 化身、开放地点、here 链（去重，按此次序）。
   // S2-TP1（主会话授权）：here 在所属聚落有法阵时另带 circle（对错归本卡单测与验收题）；本条只比 place、chain，且 here 的键只许 place、chain、circle。
   assert.deepEqual({ place: m.here.place, chain: m.here.chain }, hereAtLodge0(raw));
@@ -465,6 +477,7 @@ test('6 动作表加一行（复制等待行改代号与上限）：不改任何
   const aff = g.menu(avatar).affordances;
   assert.ok(avatarMenu(r, g).some((a) => a.act === added), '前提：期望里有新加的动作');
   assert.deepEqual(menuShape(aff), avatarMenu(r, g));
+  assert.deepEqual(unavailableShape(g.menu(avatar).unavailable), avatarUnavailable(r), '「此刻做不了」与数据推出的逐项相等');
   assert.equal(aff.find((a) => a.act === added).numbers[slotName].max, 7);
   assert.equal(g.act({ act: added, actor: avatar, numbers: { [slotName]: 7 } }).advancedMinutes, 7);
   assert.equal(g.act({ act: added, actor: avatar, numbers: { [slotName]: 8 } }).code, 'E-ACT-SLOT');
@@ -548,6 +561,7 @@ test('10 不带 actor 的意图（S1-3b wire 形状）：选来历后再等待�
   const avatar = Object.keys(g.state.created)[0];
   const m = g.menu(null);
   assert.deepEqual(menuShape(m.affordances), avatarMenu(raw, g));
+  assert.deepEqual(unavailableShape(m.unavailable), avatarUnavailable(raw), '「此刻做不了」与数据推出的逐项相等');
   // S2-P（Q12 甲）：here 单独断言；visible = 化身、开放地点、here 链（去重，按此次序）。
   // S2-TP1（主会话授权）：here 在所属聚落有法阵时另带 circle（对错归本卡单测与验收题）；本条只比 place、chain，且 here 的键只许 place、chain、circle。
   assert.deepEqual({ place: m.here.place, chain: m.here.chain }, hereAtLodge0(raw));

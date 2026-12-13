@@ -119,15 +119,19 @@ function minutesFor(engine, n, p, q) {
 }
 
 /**
- * 单程步行分钟数（ALIVE-1 act_walk）：按现有负重走一趟，向上取整；已在 place 里为 0。
+ * 单程步行分钟数（ALIVE-1 act_walk）：按现有负重走一趟，向上取整；已在 place 里为 0（人不是就站在这一处时仍核负重，走不动即拒）。
  * @param {TripEngine} engine @param {object} state @param {{subject: string, place: string}} trip @returns {number}
  */
 export function localWalk(engine, state, { subject, place }) {
   const away = acrossRoad(engine, state, subject, place);
   const squares = away === null ? [cellsWithinSettlement(engine, state, subject, place)] : away.squares;
-  if (squares[0] === null) return 0;
+  // 人就站在 place 这一处（原地不动）：不用走。除此之外都要迈步——place 是包着他的上级地点（已在它的足迹里、路程为 0）也一样，背得走不动的照样走不了，
+  // 不因路程为 0 跳过负重检查（李白 12-13 裁定：否则超重的人走不动却能一分钟走出屋到镇上，与步行写者对别处的拒绝自相矛盾）。
+  const still = squares[0] === null && zoneAt(engine, state, dim(engine, state, kindOfEntity(engine, state, subject), subject, POS_DIM).value) === place;
+  if (still) return 0;
   const v = speedOf(engine, state, subject, {});
   if (v <= 0n) throw refuse(`${subject} cannot walk to ${place} with that load`, { reason: 'why_overloaded' });
+  if (squares[0] === null) return 0;
   // 路网段按米、两头按格，各段分别向上取整到整分钟。
   const road = away === null ? 0 : Number((away.road + v - 1n) / v);
   return squares.reduce((sum, n) => sum + (n === null ? 0 : minutesFor(engine, n, fixedScale(), v)), road);
