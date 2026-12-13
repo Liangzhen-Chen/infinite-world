@@ -283,7 +283,7 @@ export const AWAY = Object.freeze({ leaving: 'leaving', unable: 'unable' });
 export function notifyAway(engine, state, subjectId, tx, cause) {
   const list = Object(engine).awayHandlers;
   if (!Array.isArray(list)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'engine.awayHandlers must be an array (assembly incomplete)');
-  if (!Object.values(AWAY).includes(cause)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `notifyAway: cause ${JSON.stringify(cause)} is not one of ${Object.values(AWAY).join(', ')}`);
+  if (cause !== AWAY.leaving && cause !== AWAY.unable) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `notifyAway: cause ${JSON.stringify(cause)} is not one of ${Object.values(AWAY).join(', ')}`);
   for (const entry of list) entry.handler(engine, state, subjectId, tx, cause);
 }
 
