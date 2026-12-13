@@ -144,6 +144,11 @@ test('4. 居民到家安顿：调度里拿主意时搬动的每一件货都进�
   const before = sumOf(g, house, WATER);
   const mark = g.logBook.entries.length;
   ok(g.advance(1));
+  // 放下要花工夫（与玩家存放同一个原语，李白 12-13 批）：这一分钟他拿定主意开始放，水还没落户；做到这件事到期才交给家户。
+  const doing = (g.state.activities?.[who]?.effects ?? []).map((e) => e.op);
+  assert.ok(doing.length > 1 && doing.at(-1) === 'time' && doing.slice(0, -1).every((op) => op === 'stow'), `前提：他手上是一条条 stow 加工夫（${doing}）`);
+  assert.equal(sumOf(g, house, WATER), before, '前提：工夫没花完，水还没落户');
+  ok(g.advance(g.state.activities[who].due - now(g)));
   const moved = sumOf(g, house, WATER) - before;
   assert.ok(moved >= 6000, `前提：这一分钟里他把水放下交给了家户（${moved}）`);
   const logged = g.logBook.entries.slice(mark).filter((e) => e.verb === 'verb_stow').flatMap((e) => e.payload.legs)

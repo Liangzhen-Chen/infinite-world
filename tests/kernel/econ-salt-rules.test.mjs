@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
-import { readPath } from '../../server-plugin/kernel/storage.mjs';
+import { readPath, writePath } from '../../server-plugin/kernel/storage.mjs';
 import { decide } from '../../server-plugin/rules/act/mind.mjs';
 import { pickDirection } from '../../server-plugin/rules/act/work-mind.mjs';
 import { reconcileBids } from '../../server-plugin/rules/economy/trade-mind.mjs';
@@ -142,6 +142,8 @@ test('打水不绕远：记得的取用点只剩别的聚落里比市集还远�
   const thirst = needCourses(g.engine, g.state, id, now(g)).find((c) => c.row.status === 'status_thirsty');
   // 差一点到本人的感知点：去市集这一路会渴起来，够得上出门前装水。
   deficit(g, id, 'status_thirsty', Number(perceivedAt8(g.engine, g.state, id, thirst.row)) / 1e8 * 0.999);
+  // 胃里是空的（李白 12-13 批）：一次喝得下多少受胃里剩的地方限制，下面手算的首步件数只算缺水量；开局先演化的那几天里他吃喝过什么不归本用例管，与各条亏空一样在这里定死。
+  tx(g, (t) => writePath(g.state, g.engine.P.stomach(id), [], t));
   // 记得的取用点只剩远处那一口（李白 12-07 批 b）：本聚落可出水的取用点都记作亲眼看过是 0 件，远处那口记作去过、打到过水（经知情库唯一写者）。
   tx(g, (t) => {
     for (const p of commonKnowledge(g.engine, g.state, id)) {
