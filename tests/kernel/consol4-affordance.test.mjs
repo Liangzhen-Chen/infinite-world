@@ -20,7 +20,7 @@ const ACT = Object.freeze({ wait: 'act_wait', sleep: 'act_sleep', walk: 'act_wal
 /** 一个槽的候选多于这个数时，只试头、中、尾三个（挂单想要的货是全部实物资源，逐个开工太慢；头中尾足以抓住整类漏筛）。 */
 const SPREAD_FROM = 12;
 /** 这些拒因说的是「东西不在这儿」「这儿不是干这个的地方」：属于外地、无关，不该出现在「此刻做不了」里。 */
-const ELSEWHERE = Object.freeze(['why_not_same_place', 'why_not_within_reach', 'why_already_there', 'why_road_uncharted', 'why_too_far', 'why_method_unfit', 'why_missing_tool', 'why_no_source_here']);
+const ELSEWHERE = Object.freeze(['why_not_same_place', 'why_not_within_reach', 'why_already_there', 'why_road_uncharted', 'why_too_far', 'why_method_unfit', 'why_cannot_draw', 'why_missing_tool', 'why_no_source_here']);
 
 /** 开一局并选好来历。 @param {string} tag */
 async function opened(tag) {
