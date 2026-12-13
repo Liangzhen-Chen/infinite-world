@@ -283,23 +283,81 @@ export function postOffer(engine, state, args, tx) {
 const ROOT = Object.freeze({ replyTo: null, thread: null });
 
 /**
+ * 出物账户里的货与求的那种资源是不是两样东西（「一张单两头不能是同一种货」只此一处判：挂单与还价的预核 requirePostable、菜单里求物随出物联动、还价出物随所选的单联动同用）。
+ * @param {OfferEngine} engine @param {string} account 出物账户串 @param {string} resource 求的资源 @returns {boolean}
+ */
+export const differs = (engine, account, resource) => parseAccount(engine, account).resource !== resource;
+
+/**
+ * 这种资源能不能在持有人之间换主（ledger.mjs#requireTradable 的是非问法，同一张转让性表；挂单预核 requirePostable 核的就是它）。
+ * 菜单里挂单想要的货候选据此不列换不了主的资源（绑定在发行者身上的、转让条件还没建的），免得列出来一点就被拒。
+ * @param {OfferEngine} engine @param {string} resource @returns {boolean}
+ */
+export function tradable(engine, resource) {
+  try {
+    requireTradable(engine, resource);
+    return true;
+  } catch (e) {
+    if (e instanceof KernelError && UNTRADABLE.includes(e.code)) return false;
+    throw e;
+  }
+}
+const UNTRADABLE = Object.freeze(['E-LEDGER-TRANSFER-RESTRICTED', 'E-ACT-WRITER-NOT-READY']);
+
+/**
+ * 这一户里的货是不是不挂持有边、可以当面转手的（散货，或没有被随身、穿戴、装进容器的逐件物；trade.mjs#requireLooseLot 的是非问法，同一处判）。
+ * 菜单的挂单、还价出物候选据此不列眼下根本转不了手的逐件物（阶段性简化见 trade.mjs#requireHandOver）。
+ * @param {OfferEngine} engine @param {object} state @param {string} account @returns {boolean}
+ */
+export function looseLot(engine, state, account) {
+  return refusalOf(() => requireLooseLot(engine, state, parseAccount(engine, account), account)) === null;
+}
+
+/**
+ * 跑一遍纯读预核，把「此刻做不了」（E-ACT-PRECONDITION）答成拒收的码与事实，过了即 null；别的错照抛。
+ * 挂单视野的不可成交原因、居民应单前的是非预判（deliverable）、候选筛选的是非问法同用这一处，不各接各的。
+ * @param {() => void} check @returns {Readonly<{code: string, facts: Readonly<Record<string, null | boolean | number | string>>}> | null}
+ */
+function refusalOf(check) {
+  try {
+    check();
+    return null;
+  } catch (e) {
+    if (e instanceof KernelError && e.code === 'E-ACT-PRECONDITION') return Object.freeze({ code: e.code, facts: e.fields });
+    throw e;
+  }
+}
+
+/**
+ * 一张单此刻挂不挂得出（纯读预核，不能即抛、带给玩家看的拒因）：数量为正整数；出物账户可支配；两头不是同一种货（differs）、都可交易；出物那一腿此刻交得出（requireLeg）。
+ * 「挂得出」只此一处核：挂单与还价的落账（postRow）、玩家写者的解析期与写入期、菜单候选的准入试解析同用——菜单上能点的挂单，写者不会到写入时才拒。
+ * 求物只给资源代号：收货进挂单方的哪一户到写入时才定（账本唯一入账点），那一户的核对留在 postRow。
+ * @param {OfferEngine} engine @param {object} state @param {{from: unknown, qty: unknown, wantResource: unknown, wantQty: unknown}} q
+ */
+export function requirePostable(engine, state, q) {
+  if (!isQty(q.qty) || !isQty(q.wantQty)) throw param('postOffer: qty and wantQty must be positive safe integers');
+  const fromText = String(q.from);
+  const wanted = String(q.wantResource);
+  const give = parseAccount(engine, fromText);
+  if (!isSpendable(engine, give.purpose)) throw new KernelError('E-LEDGER-TRANSFER-RESTRICTED', {}, `postOffer: ${fromText} is set aside (${give.purpose})`);
+  if (!differs(engine, fromText, wanted)) throw param('postOffer: an offer must exchange different resources');
+  for (const resource of [give.resource, wanted]) requireTradable(engine, resource);
+  requireLeg(engine, state, fromText, BigInt(String(q.qty)));
+}
+
+/**
  * 挂一张要约（postOffer 与 counterOffer 同用，核法见 postOffer）；link 是它在串里的位置（头一张两项都是 null）。
  * @param {OfferEngine} engine @param {object} state @param {Record<string, unknown>} args @param {{replyTo: string | null, thread: string | null}} link @param {unknown} tx @returns {Offer}
  */
 function postRow(engine, state, args, link, tx) {
   const fromText = String(args.from);
   const wantText = String(args.wantTo);
-  if (!isQty(args.qty) || !isQty(args.wantQty)) throw param('postOffer: qty and wantQty must be positive safe integers');
-  const give = parseAccount(engine, fromText);
   const want = parseAccount(engine, wantText);
+  requirePostable(engine, state, { from: fromText, qty: args.qty, wantResource: want.resource, wantQty: args.wantQty });
+  const give = parseAccount(engine, fromText);
   const maker = give.holder;
-  for (const { a, text } of [{ a: give, text: fromText }, { a: want, text: wantText }]) {
-    if (!isSpendable(engine, a.purpose)) throw new KernelError('E-LEDGER-TRANSFER-RESTRICTED', {}, `postOffer: ${text} is set aside (${a.purpose})`);
-  }
+  if (!isSpendable(engine, want.purpose)) throw new KernelError('E-LEDGER-TRANSFER-RESTRICTED', {}, `postOffer: ${wantText} is set aside (${want.purpose})`);
   if (want.holder !== maker) throw param(`postOffer: ${wantText} must belong to the maker ${maker}`);
-  if (want.resource === give.resource) throw param('postOffer: an offer must exchange different resources');
-  for (const resource of [give.resource, want.resource]) requireTradable(engine, resource);
-  requireLeg(engine, state, fromText, BigInt(String(args.qty)));
   requireLooseLot(engine, state, want, wantText);
   const counterparty = args.counterparty === undefined || args.counterparty === null ? null : String(args.counterparty);
   if (counterparty !== null) {
@@ -383,20 +441,43 @@ export function nextHearing(engine, state, at, listens) {
  * @param {OfferEngine} engine @param {object} state @param {Record<string, unknown>} args @param {unknown} tx @returns {Offer}
  */
 export function counterOffer(engine, state, args, tx) {
-  const o = offerOf(engine, state, args.offer);
-  requireOpen(engine, state, o);
+  const o = requireAnswerable(engine, state, args);
   const by = parseAccount(engine, String(args.from)).holder;
-  if (by === o.maker) throw param(`counterOffer: ${by} cannot answer its own ${o.id}`);
-  if (o.counterparty !== null && o.counterparty !== by) throw refuse(`counterOffer: ${o.id} is directed at ${o.counterparty}, not ${by}`);
-  if (o.place === null || (whereOf(engine, state, by)?.[0] ?? null) !== o.place || !makerPresent(engine, state, o)) throw refuse(`counterOffer: ${by} and ${o.maker} are not both at ${o.place}`);
   if (parseAccount(engine, String(args.wantTo)).resource !== o.give.resource) throw param(`counterOffer: an answer to ${o.id} must ask for ${o.give.resource}`);
   const now = clockMinute(engine, state);
-  const busy = pendingCounter(engine, state, by, now);
-  if (busy !== null) throw refuse(`counterOffer: ${by} is still waiting for an answer to ${busy.id}`);
   const turn = turnMinutes(engine);
   const made = postRow(engine, state, { ...args, counterparty: o.maker, expiresAtMinute: now + turn + turn }, { replyTo: o.id, thread: threadOf(o) }, tx);
   if (o.counterparty === by) writeBook(engine, state, bookOf(engine, state), { ...o, status: STATUS.countered, closedAtMinute: now }, tx);
   return made;
+}
+
+/**
+ * who 与这张单的挂单人此刻是不是当面（不是即抛，带拒因）：单有挂单处、who 就站在那一处（why_not_same_place），挂单人也还在摊前（why_maker_away）。
+ * 还价与应单的预核同用这一处；没有地点的单谈不上当面，由调用方先分开。
+ * @param {OfferEngine} engine @param {object} state @param {Offer} o @param {string} who
+ */
+function requireFacing(engine, state, o, who) {
+  if (!offerHere(engine, state, who, o)) throw refuse(`${who} is not where ${o.id} stands (${o.place})`, { reason: 'why_not_same_place' });
+  if (!makerPresent(engine, state, o)) throw refuse(`${o.maker} has left ${o.place}, ${o.id} cannot be dealt with now`, { reason: 'why_maker_away' });
+}
+
+/**
+ * 这一句还价此刻说不说得出（纯读预核，不能即抛、带拒因；返回被回的那张单）：被回的那张此刻作数、不是本人挂的、公开或定向给本人；双方此刻当面（requireFacing）；
+ * 本人没有别的话还在等对方答（一句一句来）；拿出来的那一腿挂得出（requirePostable，要的就是那张单交出的那种货）。
+ * 「还得了价」只此一处核：counterOffer 的落账、玩家写者的解析期与写入期、菜单候选的准入试解析同用。不要求对方此刻满量交得出——货不够正可以还个少的数。
+ * @param {OfferEngine} engine @param {object} state @param {Record<string, unknown>} q {offer, from, qty, wantQty} @returns {Offer}
+ */
+export function requireAnswerable(engine, state, q) {
+  const o = offerOf(engine, state, q.offer);
+  requireOpen(engine, state, o);
+  const by = parseAccount(engine, String(q.from)).holder;
+  if (by === o.maker) throw param(`counterOffer: ${by} cannot answer its own ${o.id}`);
+  if (o.counterparty !== null && o.counterparty !== by) throw refuse(`counterOffer: ${o.id} is directed at ${o.counterparty}, not ${by}`);
+  requireFacing(engine, state, o, by);
+  const busy = pendingCounter(engine, state, by, clockMinute(engine, state));
+  if (busy !== null) throw refuse(`counterOffer: ${by} is still waiting for an answer to ${busy.id}`, { reason: 'why_awaiting_answer' });
+  requirePostable(engine, state, { from: q.from, qty: q.qty, wantResource: o.give.resource, wantQty: q.wantQty });
+  return o;
 }
 
 /**
@@ -428,7 +509,7 @@ export const wantLot = (engine, state, o) => carriedNow(engine, state, o.want.to
 /**
  * 一条腿此刻当面交不交得出 qty 件（不能即 E-ACT-PRECONDITION，带给玩家看的拒因）：先数这一户随身的够不够（trade.mjs#requireInHand：货放下了没拿起说「先拿起」，
  * 连同此地放着的仍不够说「数量不够」并带实有与所需），再核交不交得了手（trade.mjs#requireHandOver）。
- * 「一条腿拿不拿得出」只此一种核法：挂单（postRow）、续期（renewOffer）、居民应单前的预判（deliverable）与玩家应单的两条腿（requirePayable）同用——挂单方、应单方，玩家、居民都是它。
+ * 「一条腿拿不拿得出」只此一种核法：挂单（postRow）、续期（renewOffer）、居民应单前的预判（deliverable）与玩家应单的两条腿（requireAcceptable）同用——挂单方、应单方，玩家、居民都是它。
  * @param {OfferEngine} engine @param {object} state @param {string} text @param {bigint} qty
  */
 function requireLeg(engine, state, text, qty) {
@@ -438,22 +519,22 @@ function requireLeg(engine, state, text, qty) {
 
 /**
  * 要约此刻能不能当面交割（只读）：挂单人仍在挂单处、交实物时不在途、出物那一腿此刻交得出（requireLeg）。决策层应单前问它，免得注定被写者拒的单白白起事务回滚；
- * 与续期（renewOffer）、玩家应单的预核（requirePayable）、成交（trade.mjs#bilateralTrade）同用这几处判据。挂着的单子仍摆在那儿，「看得见」不受它限制。
+ * 与续期（renewOffer）、玩家应单的预核（requireAcceptable）、成交（trade.mjs#bilateralTrade）同用这几处判据。挂着的单子仍摆在那儿，「看得见」不受它限制。
  * @param {OfferEngine} engine @param {object} state @param {Offer} o @returns {boolean}
  */
 export function deliverable(engine, state, o) {
-  return makerPresent(engine, state, o) && onTheRoad(engine, state, [o.give.resource, o.want.resource], [o.maker]) === undefined && handsOver(engine, state, o);
+  return refusalOf(() => requireDeliverable(engine, state, o)) === null;
 }
 
-/** 挂单方那一腿 requireLeg 的是非问法（只把「现在交不出」答成 false，别的错照抛）。 @param {OfferEngine} engine @param {object} state @param {Offer} o @returns {boolean} */
-function handsOver(engine, state, o) {
-  try {
-    requireLeg(engine, state, giveLot(engine, state, o), o.give.qty);
-    return true;
-  } catch (e) {
-    if (e instanceof KernelError && e.code === 'E-ACT-PRECONDITION') return false;
-    throw e;
-  }
+/**
+ * 挂单方这一头此刻交不交得出（不能即抛，带拒因；deliverable 是它的是非问法）：人还在摊前、交实物时不在途（都是 why_maker_away：人不在跟前），出物那一腿交得出（requireLeg 的原拒因）。
+ * 居民应单前的预判、续期、玩家应单的预核（requireAcceptable）与挂单视野标的「交不出」同用这一处。
+ * @param {OfferEngine} engine @param {object} state @param {Offer} o
+ */
+function requireDeliverable(engine, state, o) {
+  if (!makerPresent(engine, state, o)) throw refuse(`${o.maker} has left ${o.place}, ${o.id} cannot be dealt with now`, { reason: 'why_maker_away' });
+  if (onTheRoad(engine, state, [o.give.resource, o.want.resource], [o.maker]) !== undefined) throw refuse(`${o.maker} is on the road, goods cannot change hands`, { reason: 'why_maker_away' });
+  requireLeg(engine, state, giveLot(engine, state, o), o.give.qty);
 }
 
 /**
@@ -523,7 +604,23 @@ export function offersInView(engine, state, who) {
     counter: o.replyTo !== null, expiresAtMinute: o.expiresAtMinute, expiresIn: o.expiresAtMinute === null ? null : o.expiresAtMinute - now,
     // makerAway：挂单人此刻不在挂单处（单还摆着，人走开了，眼下应不了）；只在不在场时带这一项（在场的不带），界面据此标出摊主不在的单。
     ...(makerHere ? {} : { makerAway: true }),
+    // 当面摆着的别人的单此刻应不应得成（与应单写者同一份预核，所以与菜单的应单候选恒一致）：挂单方这一头交不出带 makerCannot，本人这一头付不出带 cannot，都是写者的原拒因（码与事实）；应得成的两项都不带。
+    ...standing(engine, state, who, o, makerHere),
   })));
+}
+
+/**
+ * 挂单视野里一张单的不可成交原因（见 offersInView）：只看别人摆在本人站着的这一处、挂单人在场的单（人不在场的已标 makerAway；看不见对方手里的不猜，G-08）。
+ * 先问挂单方那一头（requireDeliverable），它过了再问本人付款那一腿（requireLeg，付款账户同应单读数 payingAccount）。
+ * @param {OfferEngine} engine @param {object} state @param {string} who @param {Offer} o @param {boolean} makerHere
+ * @returns {{makerCannot?: NonNullable<ReturnType<typeof refusalOf>>, cannot?: NonNullable<ReturnType<typeof refusalOf>>}}
+ */
+function standing(engine, state, who, o, makerHere) {
+  if (o.maker === who || !makerHere || !offerHere(engine, state, who, o)) return {};
+  const makerCannot = refusalOf(() => requireDeliverable(engine, state, o));
+  if (makerCannot !== null) return { makerCannot };
+  const cannot = refusalOf(() => requireLeg(engine, state, payingAccount(engine, state, who, o), o.want.qty));
+  return cannot === null ? {} : { cannot };
 }
 
 /** 按 id 找要约，没有即 null（只读；菜单读数用，不抛）。 @param {OfferEngine} engine @param {object} state @param {unknown} id @returns {Offer | null} */
@@ -533,7 +630,7 @@ export function offerOrNull(engine, state, id) {
 
 /**
  * 应单方付这一腿的账户（只读）：当面只交随身的，所以只从应单方拿得出手的账户里挑（账本的唯一挑户口 ledger.mjs#inHand，与居民应单、出价同一处）——
- * 同 want.resource 里余额最多的那一户；随身一户也没有即按挂单方收货账户同键给出应单方那一户（未开户或余额 0），交写者去拒（requirePayable：脚下有即「先拿起」，没有即「数量不够」）。
+ * 同 want.resource 里余额最多的那一户；随身一户也没有即按挂单方收货账户同键给出应单方那一户（未开户或余额 0），交写者去拒（requireAcceptable：脚下有即「先拿起」，没有即「数量不够」）。
  * @param {OfferEngine} engine @param {object} state @param {string} taker @param {Offer} o @returns {string}
  */
 export function payingAccount(engine, state, taker, o) {
@@ -548,19 +645,21 @@ export function payingAccount(engine, state, taker, o) {
 export const intoHand = (engine, state, holder, resource, purpose, tx) => lotFor(engine, state, { holder, resource, purpose, spot: null }, tx).account;
 
 /**
- * 这张单此刻两条腿交不交得出（写者层，给玩家可读的拒因；两腿同一种核法 requireLeg，与挂单、续期、居民应单前的预判同一处）：
- * 随身够即过；随身不够而连同那人放在此地的够，是货放下了——「先拿起」；合计仍不够即「数量不够」并带实有与所需。不留到交割时才由账本报余额为负。
- * 单已不作数的先照 acceptOffer 的说法拒（成交过、撤了、过期的单不谈够不够）。先核挂单方那一腿：他挂单后吃了、用了、放下了，这张单眼下就成不了，应单方凑够自己这边也没用；
- * 只在两人当面时核它（单摆在应单方站着的这一处、挂单人还在摊前；没有地点的单不讲当面）——人不在一处本来就成交不了（acceptOffer 照原样拒），也看不见对方手里还剩多少（G-08）。
- * 再核应单方自己这一腿。
- * @param {OfferEngine} engine @param {object} state @param {Record<string, unknown>} effect
+ * 这张单此刻应不应得成（纯读预核，给玩家可读的拒因；玩家应单写者的解析期与写入期、菜单应单候选的准入试解析同用这一处）：
+ * 单仍作数（成交过、撤了、过期的单不谈别的）；定向的单只认定向对象；有挂单处的单，应单方须就站在那一处（why_not_same_place）；
+ * 再核挂单方那一头（requireDeliverable：人在摊前、不在途、出物交得出——他挂单后吃了、用了、放下了，这张单眼下就成不了，应单方凑够自己这边也没用），
+ * 最后核应单方自己付款那一腿（requireLeg：随身够即过；放下了没拿起说「先拿起」；合计仍不够说「数量不够」并带实有与所需）。
+ * 两条腿同一种核法，不留到交割时才由账本报余额为负，也不留到写入时才发现人不在一处。
+ * @param {OfferEngine} engine @param {object} state @param {Record<string, unknown>} effect {offer, from}
  */
-function requirePayable(engine, state, effect) {
+function requireAcceptable(engine, state, effect) {
   const o = offerOf(engine, state, effect.offer);
   requireOpen(engine, state, o);
   const from = String(effect.from);
-  const facing = o.place === null || (offerHere(engine, state, parseAccount(engine, from).holder, o) && makerPresent(engine, state, o));
-  if (facing) requireLeg(engine, state, giveLot(engine, state, o), o.give.qty);
+  const taker = parseAccount(engine, from).holder;
+  if (o.counterparty !== null && taker !== o.counterparty) throw refuse(`acceptOffer: ${o.id} is directed at ${o.counterparty}, not ${taker}`);
+  if (o.place !== null && !offerHere(engine, state, taker, o)) throw refuse(`${taker} is not where ${o.id} stands (${o.place})`, { reason: 'why_not_same_place' });
+  requireDeliverable(engine, state, o);
   requireLeg(engine, state, from, o.want.qty);
 }
 
@@ -581,6 +680,7 @@ export function offerWriter(engine, state, effect) {
     return guarded(() => {
       requireCommandable(engine, state, String(effect.from));
       if (byResource) vocabEntry(engine, FAM.resource, effect.wantResource);
+      requirePostable(engine, state, { from: effect.from, qty: effect.qty, wantResource: byResource ? effect.wantResource : parseAccount(engine, String(effect.wantTo)).resource, wantQty: effect.wantQty });
     }, (tx) => {
       const { wantResource, ...rest } = effect;
       const give = parseAccount(engine, String(effect.from));
@@ -589,18 +689,19 @@ export function offerWriter(engine, state, effect) {
   }
   if (effect.op === 'offer.counter') {
     // 还价：本人拿 from 出 qty 件，要被回的那张单交出的那种货 wantQty 件；收货账户同 offer.post 的 wantResource（本人已有随身同资源账户或开新批次）。
-    return guarded(() => { requireCommandable(engine, state, String(effect.from)); offerOf(engine, state, effect.offer); }, (tx) => {
+    return guarded(() => { requireCommandable(engine, state, String(effect.from)); requireAnswerable(engine, state, effect); }, (tx) => {
       const give = parseAccount(engine, String(effect.from));
       const wantTo = intoHand(engine, state, give.holder, offerOf(engine, state, effect.offer).give.resource, give.purpose, tx);
       counterOffer(engine, state, { offer: effect.offer, from: effect.from, qty: effect.qty, wantTo, wantQty: effect.wantQty }, tx);
     });
   }
-  if (effect.op === 'offer.accept') return guarded(() => { requireCommandable(engine, state, String(effect.from)); requirePayable(engine, state, effect); }, (tx) => acceptOffer(engine, state, effect, tx));
+  if (effect.op === 'offer.accept') return guarded(() => { requireCommandable(engine, state, String(effect.from)); requireAcceptable(engine, state, effect); }, (tx) => acceptOffer(engine, state, effect, tx));
   const maker = () => offerOf(engine, state, effect.offer).maker;
   return guarded(() => {
     const o = offerOf(engine, state, effect.offer);
     if (!controlledByPlayer(engine, state, o.maker)) throw refuse(`offer.cancel: ${o.id} was posted by ${o.maker}, who is not under the player's control`);
     requireCommandable(engine, state, o.give.account);
+    requireOpen(engine, state, o);
   }, (tx) => cancelOffer(engine, state, { offer: effect.offer, by: maker() }, tx));
 }
 

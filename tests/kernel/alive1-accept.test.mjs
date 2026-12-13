@@ -193,8 +193,11 @@ test('4. 断水：用唯一入口 postStockTake 把白石那口井的含水层�
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(stockOf(g, unit), 0);
   walkToWell(g, who);
+  // 收口四（李白 12-13 批）：井枯了，取水不进可执行菜单，「此刻做不了」里带取用写者的原因；同一件事直接交取用写者，照原样被拒。
+  assert.equal(takeMenu(g)?.slots.stock.includes(STOCK) ?? false, false, '井枯了：取水不进可执行菜单');
+  assert.ok(g.menu(null).unavailable.some((u) => u.act === 'act_take_stock' && u.facts.reason === 'why_source_dry'), JSON.stringify(g.menu(null).unavailable));
   const before = snap(g);
-  const res = act(g, 1);
+  const res = g.submitProposal(prop(who, 1));
   assert.deepEqual([res.ok, res.code, res.facts?.reason], [false, 'E-ACT-PRECONDITION', 'why_source_dry']);
   assert.equal(snap(g), before);
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
@@ -210,8 +213,11 @@ test('5. 清醒检查：意识 0（低于清醒线 0.5）、睡着（can 仍可�
     // 取用必须到场：这几种人不清醒、走不了路，前提里用只写位置的 move 原语把人放到井边，再核打水被清醒检查拦下（不是被「不在场」拦下）。
     const placed = g.submitProposal({ effects: [{ op: 'move', subject: personOf(g), to: WELL }] });
     assert.equal(placed.ok, true, JSON.stringify(placed));
+    // 收口四（李白 12-13 批）：不清醒的人取用不进可执行菜单，「此刻做不了」里带取用写者的拒收码；同一件事直接交取用写者，照原样被清醒检查拦下。
+    assert.equal(takeMenu(g), undefined, '不清醒：取用不进可执行菜单');
+    assert.ok(g.menu(null).unavailable.some((u) => u.act === 'act_take_stock' && u.code === 'E-ACT-CAPACITY'), JSON.stringify(g.menu(null).unavailable));
     const before = snap(g);
-    const r = act(g, 1);
+    const r = g.submitProposal(prop(personOf(g), 1));
     assert.deepEqual([r.ok, r.code], [false, 'E-ACT-CAPACITY']);
     assert.equal(snap(g), before);
   };

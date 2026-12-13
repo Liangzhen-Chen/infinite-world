@@ -598,7 +598,7 @@ function goodsRecalled(engine, state, who, holder, at, except) {
 }
 
 /**
- * 本人名下的账户，按本人此刻知道的（李白 12-11 收口三裁定 d；只给视图，act/catalog.mjs#menuOf）：随身的与不是实物的（没有落点）是自知，照现读；
+ * 本人名下的账户，按本人此刻知道的（李白 12-11 收口三裁定 d；玩家界面的「身上」act/catalog.mjs#menuOf 与居民的自知 economy/surplus.mjs#holdingsText 同读这一处，李白 12-13 裁定）：随身的与不是实物的（没有落点）是自知，照现读；
  * 放在脚下的眼前看得见，照现读（perceive 地上的货里本人的那几批）；放在别处的只凭上次亲见记得的（知情库 goods.<本人> 面：一处一种资源一个用途合成一行，带看见的时刻）——
  * 本人走后那里的变化没看见就不反映，忘了就不列。put 为真即放着的（place 是所在地点），seenAt 为 null 即此刻现看。
  * @param {ObserverEngine} engine @param {object} state @param {string} who @param {number} at @returns {ReadonlyArray<Holding>}

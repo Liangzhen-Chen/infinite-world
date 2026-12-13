@@ -6,8 +6,7 @@
 
 import { terminated } from '../body/action-capacity.mjs';
 import { KernelError, reportError, factsOf } from '../../kernel/errors.mjs';
-import { readPath } from '../../kernel/storage.mjs';
-import { shapeOf, whenHolds, defaultActor, slotsOfTargets } from './catalog.mjs';
+import { shapeOf, whenHolds, defaultActor, slotsOfTargets, occupied } from './catalog.mjs';
 import { effects } from './effects.mjs';
 import { newWordsFor } from '../economy/offers.mjs';
 
@@ -45,7 +44,7 @@ export function resolveIntent(engine, state, intent) {
     // 判据随提案一起交回，由 kernel/transaction.mjs#processInput 交给推进；只有意图（菜单动作）走得到这里，裸的推进请求与直接提交的提案不受影响。
     // 手上正有一件事没做完的人不在此列：照旧带着行动者交回，由 startActivity 按「正忙」拒。
     // 等着的人中途身毁了也收住（李白 12-11 批复）：人没了就在那一步交还控制权，不把剩下的时间空转完。
-    const idle = body !== null && readPath(state, engine.P.activities_due(body)) === undefined;
+    const idle = body !== null && !occupied(engine, state, body);
     if (body !== null && idle && prims.length > 0 && prims.every((p) => p.op === TIME)) {
       const hears = newWordsFor(engine, state, body);
       return { ok: true, proposal: { effects: prims }, stopWhen: (/** @type {object} */ st, /** @type {number} */ at) => terminated(engine, st, body).ok || hears(st, at) };

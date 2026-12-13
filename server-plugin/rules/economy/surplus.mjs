@@ -19,12 +19,12 @@ import { stateMemo } from '../../kernel/memo.mjs';
 import { minuteMemo } from '../time_env/calendar.mjs';
 import { HOLDING_INPUTS } from '../social/holdings.mjs';
 import { placeOf } from '../place/zone.mjs';
-import { LEDGER, accountsOf, inHand, isMedium, isSpendable, physicalItemOf, minQty, readQty } from './ledger.mjs';
+import { LEDGER, inHand, isMedium, isSpendable, physicalItemOf, minQty, readQty } from './ledger.mjs';
 import { canonical, kindOfEntity, matchPaths } from '../../kernel/storage.mjs';
 import { liveIndex } from './offers.mjs';
 import { atOwnHome } from '../place/reach.mjs';
 import { ASPECT, TALK, VIA, learn, mayKnow, recall, recallAll, tell, textsOf } from '../social/knowing.mjs';
-import { goodsInputs, goodsKnown, perceive, seeGoods } from '../social/observer.mjs';
+import { goodsInputs, goodsKnown, holdingsKnown, perceive, seeGoods } from '../social/observer.mjs';
 
 /** @typedef {import('./trade-mind.mjs').TradeMindEngine} SurplusEngine */
 /** @typedef {import('../status/need.mjs').NeedCourse} Course */
@@ -51,11 +51,15 @@ export function householdOf(engine, state, id) {
   return { house, members: [...new Set([id, ...members])].sort() };
 }
 
-/** 一个持有人名下可支配、有余额的各资源件数（资源 → 件数串，按资源排）。 @param {SurplusEngine} engine @param {object} state @param {string} holder @returns {Record<string, string>} */
-function holdingsText(engine, state, holder) {
+/**
+ * 一个人自己知道的名下可支配、有余额的各资源件数（资源 → 件数串，按资源排；李白 12-13 裁定：不读别处的真值）：随身的自知现读，放在脚下的现看，
+ * 放在别处的只凭上次亲见还记得的（social/observer.mjs#holdingsKnown，与玩家界面「身上」同一份读法）——人走后那里被家里人吃了、用了，没看见就不知道。
+ * @param {SurplusEngine} engine @param {object} state @param {string} holder @param {number} at @returns {Record<string, string>}
+ */
+function holdingsText(engine, state, holder, at) {
   /** @type {Map<string, bigint>} */
   const m = new Map();
-  for (const a of accountsOf(engine, state, holder)) if (a.balance > 0n && isSpendable(engine, a.purpose)) m.set(a.resource, (m.get(a.resource) ?? 0n) + a.balance);
+  for (const a of holdingsKnown(engine, state, holder, at)) if (a.balance > 0n && isSpendable(engine, a.purpose)) m.set(a.resource, (m.get(a.resource) ?? 0n) + a.balance);
   return Object.fromEntries([...m].sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => [k, String(v)]));
 }
 
@@ -106,7 +110,7 @@ function exact(x) {
  */
 export function selfReport(engine, state, m, at) {
   /** @type {Record<string, unknown>} */
-  const out = { carried: holdingsText(engine, state, m), needs: needsText(engine, state, m, at), medium: hasMoney(engine, state, m) };
+  const out = { carried: holdingsText(engine, state, m, at), needs: needsText(engine, state, m, at), medium: hasMoney(engine, state, m) };
   const optional = { give: offersText(engine, state, m, at, 'give'), want: offersText(engine, state, m, at, 'want'), stall: stallText(engine, state, m, at), wants: wantsText(engine, state, m) };
   for (const [k, v] of Object.entries(optional)) if (Object.keys(v).length > 0) out[k] = v;
   return out;
@@ -130,7 +134,7 @@ function reportOf(raw) {
 /** 当面看得见的家人近况：哪一项用到才现读那一项（每次读都现读，视图缓存着也不会过时）。 @param {SurplusEngine} engine @param {object} state @param {string} m @param {number} at @returns {Report} */
 function liveReport(engine, state, m, at) {
   return {
-    get carried() { return holdingsText(engine, state, m); },
+    get carried() { return holdingsText(engine, state, m, at); },
     get needs() { return needsText(engine, state, m, at); },
     get medium() { return hasMoney(engine, state, m); },
     get give() { return offersText(engine, state, m, at, 'give'); },
@@ -235,13 +239,14 @@ function hear(engine, state, listener, teller, report, at, tx) {
 
 /** 一户（家户放在家里的加在世成员；没有家户即本人）此刻本人知道的可支配各资源件数（见文件头）。 @param {SurplusEngine} engine @param {object} state @param {string} id @returns {Map<string, bigint>} */
 function householdStock(engine, state, id) {
-  const view = householdView(engine, state, id, clockMinute(engine, state));
+  const at = clockMinute(engine, state);
+  const view = householdView(engine, state, id, at);
   /** @type {Map<string, bigint>} */
   const stock = new Map();
   const add = (/** @type {Record<string, string> | null} */ held, /** @type {string} */ what) => {
     for (const [r, q] of Object.entries(held ?? {})) stock.set(r, (stock.get(r) ?? 0n) + readQty(q, what));
   };
-  add(holdingsText(engine, state, id), id);
+  add(holdingsText(engine, state, id, at), id);
   for (const k of view.kin) add(k.report?.carried ?? null, k.id);
   if (view.house !== null) add(view.goods, view.house);
   return stock;

@@ -83,6 +83,25 @@ export function othersWithinReach(engine, state, subject) {
   });
 }
 
+/**
+ * 本人名下此刻伸手拿得到的账户（有余额、可支配；账户串，按 accountsOf 的次序）：随身的，加上就放在脚下这一处的（inReach）。放在别处的不在内——人不在那儿，动不了它，
+ * 也看不见它此刻还剩多少（总纲 G-08；那些只凭记得的，见 social/observer.mjs#holdingsKnown）。
+ * 「本人手上有什么可动」全书只此一处取：玩家菜单的账户候选（graspable）与居民拿主意时的手边（atHand）同读它，不各列各的。
+ * @param {ReachEngine} engine @param {object} state @param {string} subject @returns {string[]}
+ */
+export function ownInReach(engine, state, subject) {
+  return accountsOf(engine, state, subject).filter((a) => a.balance > 0 && isSpendable(engine, a.purpose) && inReach(engine, state, subject, a.account)).map((a) => a.account);
+}
+
+/**
+ * 主体此刻能上手的账户（动作的账户候选只此一处取，act/catalog.mjs）：本人拿得到的（ownInReach）在前，后面接同放在这一处、本人有权拿的别人的（othersWithinReach 里过 mayTakeFrom 的）。
+ * 能不能真做成某件事（放下、拿起、吃喝、挂单）另由各写者自己的准入核。
+ * @param {Parameters<typeof holdingsOf>[0] & ReachEngine} engine @param {object} state @param {string} subject @returns {string[]}
+ */
+export function graspable(engine, state, subject) {
+  return [...ownInReach(engine, state, subject), ...othersWithinReach(engine, state, subject).filter((a) => mayTakeFrom(engine, state, subject, parseAccount(engine, a).holder))];
+}
+
 /** 本人此刻是不是在自己住处（住处种类同存放原语 rules.social.stow.homeKinds）。手边、归户、家人碰面同一处判。 @param {Parameters<typeof holdingsOf>[0] & ReachEngine} engine @param {object} state @param {string} id @returns {boolean} */
 export function atOwnHome(engine, state, id) {
   const here = placeOf(engine, state, id);
@@ -91,14 +110,14 @@ export function atOwnHome(engine, state, id) {
 }
 
 /**
- * 拿主意时看得到的货：随身的，加上人在自己住处时那里放着的（住处的种类同存放原语 rules.social.stow.homeKinds），
- * 而且只算本人的和自己家户的：几户合住一处时不动别家的粮（李白 12-01 批）。
+ * 拿主意时看得到的货：本人名下伸手拿得到的（ownInReach：随身的与就放在脚下的；本人放在别处的不算，李白 12-13 裁定——人不在那儿看不见也动不了），
+ * 加上人在自己住处时那里放着的自家家户的（住处的种类同存放原语 rules.social.stow.homeKinds）：几户合住一处时不动别家的粮（李白 12-01 批）。
  * 别处放着的东西物理上够得着，但不在本人的打算里：路过打水不会顺手吃掉别人家的粮（任务书第 2 条 ①：只感知自己身上与住处）。
  * kernelApi atHand（居民打算与做工取料同一处判）。
  * @param {Parameters<typeof holdingsOf>[0] & ReachEngine} engine @param {object} state @param {string} id @returns {string[]}
  */
 export function atHand(engine, state, id) {
-  const own = accountsOf(engine, state, id).filter((a) => a.balance > 0 && isSpendable(engine, a.purpose)).map((a) => a.account);
+  const own = ownInReach(engine, state, id);
   if (!atOwnHome(engine, state, id)) return own;
   return [...own, ...householdAccounts(engine, state, id).filter((a) => withinReach(engine, state, id, a))];
 }

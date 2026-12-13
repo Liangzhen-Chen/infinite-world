@@ -133,8 +133,11 @@ test('1. 真实流程：选来历 → 走到井边 → 菜单打水（取用点�
   for (const other of ['loc_water_aquifer_liquan', 'loc_water_aquifer_sangban', 'loc_water_aquifer_weiting', 'loc_water_aquifer_yupo', 'loc_water_river_dahe']) assert.equal(g.state.stockRemainders[other], undefined, `${other} 没被动过`);
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
   // 装满后再取：容器没地方 E-ACT-PRECONDITION，状态不变。
+  // 收口四（李白 12-13 批）：容器满了，取水不进可执行菜单，「此刻做不了」里带取用写者的原因；同一件事直接交取用写者，照原样被拒。
+  assert.equal(takeMenu(g)?.slots.stock.includes(STOCK) ?? false, false, '装满后取水不进可执行菜单');
+  assert.ok(g.menu(null).unavailable.some((u) => u.act === 'act_take_stock' && u.facts.reason === 'why_no_container'), JSON.stringify(g.menu(null).unavailable));
   const before = snap(g);
-  const again = act(g, point, 1);
+  const again = g.submitProposal(prop(who, { place: point }));
   assert.deepEqual([again.ok, again.code], [false, 'E-ACT-PRECONDITION']);
   assert.equal(snap(g), before);
   const saved = saveSlot(g);

@@ -134,6 +134,24 @@ export function localWalk(engine, state, { subject, place }) {
 }
 
 /**
+ * subject 平常走不走得到 place（只看路，不看此刻背得动背不动）：两端有主、同一聚落或路网连得上、同在一个格空间、那儿有落脚的格。走不到为 false。只读。
+ * 走的是 localWalk 定路程的同一段读法（acrossRoad、cellsWithinSettlement），所以「走得到」与步行写者同一处判；菜单据此只把走得到的别处列为目的地（rules/travel/walk.mjs#walkTarget），
+ * 此刻走不动（超重、不清醒）的另由写者带原因拒。
+ * @param {TripEngine} engine @param {object} state @param {string} subject @param {string} place @returns {boolean}
+ */
+export function routed(engine, state, subject, place) {
+  try {
+    if (acrossRoad(engine, state, subject, place) === null) cellsWithinSettlement(engine, state, subject, place);
+    return true;
+  } catch (e) {
+    if (e instanceof KernelError && UNROUTED.includes(e.code)) return false;
+    throw e;
+  }
+}
+// 没有路（两端无主、太远、不在一个格空间、封路季节未知）是 E-ACT-PRECONDITION；那地方没有可以站的格（落位未建）是 E-ACT-WRITER-NOT-READY。
+const UNROUTED = Object.freeze(['E-ACT-PRECONDITION', 'E-ACT-WRITER-NOT-READY']);
+
+/**
  * 跨聚落单程（李白 12-03 裁定 Q1 甲）：两端各属一个聚落组织且不是同一个时，起点段（人到本聚落驻地的代表格）+ 驻地间路网最短路 + 终点段（对方驻地代表格到 place）。
  * 同一聚落或两端不全是聚落的返回 null（交给聚落内读法判与拒）；路网走不通即拒。
  * 阶段性简化 C（总纲 1.3.3）：聚落间走驻地抽象边；原因：只有聚落内部有 1 米足迹格，野外连续格网与分层寻路未建（前置依赖）；退场里程碑：野外连续地形格网与分层跨区寻路验收落地时拆除，统一走格网分层寻路。

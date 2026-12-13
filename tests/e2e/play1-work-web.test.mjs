@@ -108,10 +108,16 @@ test('做工练艺网页端到端：拿起原料、走到有工具的地方、�
   const carriedDef = LAYOUT.blocks.flatMap((/** @type {any} */ b) => b.tables ?? []).find((/** @type {any} */ x) => x.path === 'self.carried');
   assert.equal(await page.locator(`ul[data-code="${carriedDef.token}"] li[data-code="${OUT_RES}"]`).count(), 1, '身上表里看得到产物');
 
-  const refused = await play('act_craft', { recipe: RECIPE_ID }, { batches: 1 });
-  assert.equal(refused.result, 'rejected');
-  assert.equal(refused.facts.reason, 'why_missing_input');
-  assert.ok((await logRows.allTextContents()).some((s) => s.includes(LABELS.why_missing_input.label)), '记录栏说明缺料');
+  // 收口四（李白 12-13 批）：料用完了，做工不进可执行菜单；画面上「此刻做不了」灰显这一条、写明缺料，没有可点的卡片（原先是点了才在记录栏说缺料）。
+  const lacking = await V();
+  assert.equal(lacking.menu.some((/** @type {any} */ m) => m.act === 'act_craft'), false, '缺料：做工不进可执行菜单');
+  assert.equal(lacking.unavailable.find((/** @type {any} */ u) => u.act === 'act_craft')?.facts.reason, 'why_missing_input', JSON.stringify(lacking.unavailable));
+  const greyed = page.locator('ul.unavailable li[data-code="act_craft"]');
+  await greyed.waitFor();
+  assert.equal(await page.locator('form[data-action="act_craft"]').count(), 0, '画面上没有可点的做工卡');
+  assert.equal(await greyed.getAttribute('aria-disabled'), 'true', '灰显项标明不可用');
+  assert.equal(await greyed.locator('button, select, input').count(), 0, '灰显项里没有可点、可填的东西');
+  assert.ok(String(await greyed.textContent()).includes(LABELS.why_missing_input.label), '灰显处直接写明缺料');
   assert.equal(await page.locator('.untranslated').count(), 0);
   assert.deepEqual(errors, []);
 });

@@ -105,13 +105,17 @@ test('首片网页闭环：休息、移动、吃喝、挂单买卖、做工练�
   const slept = await okPlay('act_sleep');
   assert.ok(slept.advancedMinutes > 0);
   assert.ok(eased(tired, await V()), '睡觉还了债');
-  let refused = null;
-  for (let i = 0; i < 6 && refused === null; i += 1) {
-    const r = await play('act_sleep');
-    if (r.result !== 'ok') refused = r;
-  }
-  assert.equal(refused?.facts?.reason, 'why_not_tired', JSON.stringify(refused));
-  assert.ok((await logRows.allTextContents()).some((s) => s.includes(LABELS.why_not_tired.label)));
+  // 收口四（李白 12-13 批）：睡到不困，睡觉不进可执行菜单；画面上「此刻做不了」灰显这一条、写明不困，没有可点的卡片（原先是不困时再点才在记录栏给拒因）。
+  for (let i = 0; i < 6 && (await entryOf('act_sleep')) !== undefined; i += 1) await okPlay('act_sleep');
+  const rested = await V();
+  assert.equal(rested.menu.some((/** @type {any} */ m) => m.act === 'act_sleep'), false, '不困：睡觉不进可执行菜单');
+  assert.equal(rested.unavailable.find((/** @type {any} */ u) => u.act === 'act_sleep')?.facts.reason, 'why_not_tired', JSON.stringify(rested.unavailable));
+  const greyed = page.locator('ul.unavailable li[data-code="act_sleep"]');
+  await greyed.waitFor();
+  assert.equal(await page.locator('form[data-action="act_sleep"]').count(), 0, '画面上没有可点的睡觉卡');
+  assert.equal(await greyed.getAttribute('aria-disabled'), 'true', '灰显项标明不可用');
+  assert.equal(await greyed.locator('button, select, input').count(), 0, '灰显项里没有可点、可填的东西');
+  assert.ok(String(await greyed.textContent()).includes(LABELS.why_not_tired.label), '灰显处直接写明不困');
 
   // 吃喝：拿起住处存放的东西逐样吃喝，至少一样让一项需要变轻。
   let fed = false;
