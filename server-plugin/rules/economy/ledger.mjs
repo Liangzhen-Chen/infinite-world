@@ -66,7 +66,7 @@ const UNBUILT = Object.freeze({
 
 /** @typedef {{holder: string, purpose: string, resource: string, key: string}} Account */
 // 装配层 engine 里账本用到的部分（与 rules/body/body-plan.mjs BodyEngine 兼容，headerOf 收它）。
-/** @typedef {{P: Readonly<Record<string, (...args: string[]) => import('../../kernel/types.d.ts').StatePath<string>>>, registry: {tables: Map<string, unknown>, kindIds: Map<string, {idPrefix?: readonly string[], singletonIds?: readonly string[]}>, kindOfLoaded: (id: string) => string | undefined}, docData: Parameters<typeof ruleValue>[0], vocab: unknown, modifierSources: ReadonlyArray<Function>}} LedgerEngine */
+/** @typedef {{P: Readonly<Record<string, (...args: string[]) => import('../../kernel/types.d.ts').StatePath<string>>>, registry: {tables: Map<string, unknown>, kindIds: Map<string, {idPrefix?: readonly string[], singletonIds?: readonly string[]}>, kindOfLoaded: (id: string) => string | undefined}, docData: Parameters<typeof ruleValue>[0], vocab: unknown, modifierSources: ReadonlyArray<Function>, structs?: {installed?: Map<string, Readonly<Record<string, string>>>}}} LedgerEngine */
 /** 世界状态（只经 readPath / writePath 读写，本文件不看它的形状）。 @typedef {object} LedgerState */
 /** 一个持有人名下的余额表（卷二 §1.5 struct:holderAccounts：用途 → 资源种类 → 资源键 → 余额串）。 @typedef {Record<string, Record<string, Record<string, string>>>} HolderBook */
 /** 一个持有人名下被跟踪分区的流出累计（struct:holderOutflow）。 @typedef {Record<string, Record<string, Record<string, {cumulative: string}>>>} HolderOutflow */
@@ -334,7 +334,8 @@ function normalizeLot(engine, text, delta, lot) {
  */
 function spotOf(engine, text, v) {
   if (v === null) return null;
-  const fields = namedStructMapOf(Object(engine.docData).namedStructsDoc).get(SPOT_STRUCT);
+  // 命名 struct 的字段表装配期已装好（engine.structs.installed）：有就读它，不必每次带落点入账都把整张登记表重建一遍；没有装配表的引擎照旧现查登记文档。
+  const fields = engine.structs?.installed instanceof Map ? engine.structs.installed.get(SPOT_STRUCT) : namedStructMapOf(Object(engine.docData).namedStructsDoc).get(SPOT_STRUCT);
   if (fields === undefined || !matchStruct(fields, v)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `post: leg ${text} ${LOT.spot} must be null or a ${SPOT_STRUCT}`);
   return { ...Object(v) };
 }
