@@ -13,7 +13,7 @@ import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { loadSlot, replay_apply } from '../../server-plugin/index.mjs';
 import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
 import { FAM, LEDGER, inHand, isLoose, isMedium, isSpendable, lotSpot, openAccount, parseAccount, physicalItemOf, post, stockTakeRule } from '../../server-plugin/rules/economy/ledger.mjs';
-import { offersInView, postOffer } from '../../server-plugin/rules/economy/offers.mjs';
+import { acceptOffer, deliverable, offerOrNull, offersInView, postOffer } from '../../server-plugin/rules/economy/offers.mjs';
 import { householdOf, ownedCount } from '../../server-plugin/rules/economy/surplus.mjs';
 import { receivingAccount } from '../../server-plugin/rules/economy/trade.mjs';
 import { goodsSpare, maySell } from '../../server-plugin/rules/economy/trade-mind.mjs';
@@ -899,11 +899,15 @@ test('11. 自己挂的单交不出也标原因（挂单人自己、旁人、居�
     assert.deepEqual(carried().map((a) => [a.account, a.balance]), [[bought.account, BigInt(n + 1)]], '拿起的并进手上那一批');
     assert.equal(accountsOf(E, g.state, who).find((a) => a.account === food.account)?.balance ?? 0, 0, '单上记的那一户已空');
     assert.deepEqual([mineNow()?.makerCannot, theirsNow()?.makerCannot, asks()], [undefined, undefined, before + BigInt(n)], '换了户照样交得出：自己、旁人都不再标，行情又算');
-    // ④ 成交：居民用刚收到的钱应这张单——n 件从换过的那一户交出，玩家收回一份钱，单子收走。
+    // ④ 成交：居民用刚收到的钱应这张单——走居民自己应单的那条路（trade-mind.mjs：先问 deliverable，再在本人事务里 acceptOffer；
+    // 玩家的 offer.accept 原语只签玩家受控的那一腿，不能替居民应单）。n 件从换过的那一户交出，玩家收回一份钱，单子收走。
     const [paying] = inHand(E, g.state, watcher, (a) => a.resource === pay.resource);
     assert.ok(paying, '前提：居民手上有刚收到的钱');
     const coin = heldBy(g, who, pay.resource);
-    ok(g.submitProposal({ effects: [{ op: 'offer.accept', offer: id, from: paying.account }] }));
+    const standingOffer = offerOrNull(E, g.state, id);
+    assert.ok(standingOffer, '前提：这张单还在');
+    assert.equal(deliverable(E, g.state, standingOffer), true, '居民应单前的预判：换了户照样交得出');
+    ok(runTransaction(E, g.state, (tx) => { acceptOffer(E, g.state, { offer: id, from: paying.account }, tx); }));
     assert.deepEqual([heldBy(g, who, food.resource), heldBy(g, watcher, food.resource), heldBy(g, who, pay.resource), mineNow()], [1, watcherFood + n, coin + 1, undefined], '成交：n 件交给居民，钱到手，单子收走');
     // 读档复演出的那一局：自己与旁人眼里的这张单，与存档那一刻逐项一致；线上回包也一样。
     const back = replay_apply(loadSlot({ slot: 1 }, { saveRoot: root }));
