@@ -142,11 +142,24 @@ test('PLAY-1：环境读数、拒绝原因、填写保留、无名持有计数�
   // 改成一件就能放下，接着等待，玩得下去。
   await formOf(goods.act).locator('input').fill('1');
   assert.equal((await submit(goods.act)).result, 'ok');
+  // 「填写保留」在仍在的这张卡上验，用一个与默认量不同的数（这张卡的默认量是下限 1：亲手填 1 分不出是「保留了」还是「重画成了默认」，白居易 12-13 退修 3）：
+  // 在卡上改选一种随身不止两件的货、放下 2 件（真放得下，放完这种货还在候选里），再去做别的事（等待），回头看卡上还是亲手填的 2。
+  const kept = '2';
+  const again = (await view()).menu.find((/** @type {any} */ a) => a.act === goods.act);
+  const [slot] = Object.keys(again.slots);
+  const [count] = Object.keys(again.numbers);
+  assert.ok(again.suggest?.[count] === undefined && String(again.numbers[count].min) !== kept, '前提：这张卡的默认量（没有建议量即下限）不是要填的那个数');
+  const carried = (await view()).self.carried;
+  const held = (/** @type {string} */ r) => carried.filter((/** @type {any} */ c) => c.resource === r).map((/** @type {any} */ c) => Number(c.balance));
+  const several = again.slots[slot].findIndex((/** @type {string} */ r) => again.slots[slot].filter((/** @type {string} */ x) => x === r).length === 1 && held(r).length === 1 && held(r)[0] > Number(kept));
+  assert.ok(several >= 0, '前提：随身有一种只此一批、不止两件的货可放下');
+  await formOf(goods.act).locator(`select[data-code="${slot}"]`).selectOption(String(several));
+  await formOf(goods.act).locator('input').fill(kept);
+  assert.equal((await submit(goods.act)).result, 'ok');
   const wait = v.menu.find((/** @type {any} */ a) => Object.keys(a.slots).length === 0);
   await formOf(wait.act).locator('input').fill('30');
   assert.equal((await submit(wait.act)).advancedMinutes, 30);
-  // 「填写保留」在仍在的这张卡上验：做了别的事（等待）之后，刚才亲手填的 1 还在。
-  assert.equal(await formOf(goods.act).locator('input').inputValue(), '1', '做别的事后，卡上亲手填的数值仍保留');
+  assert.equal(await formOf(goods.act).locator('input').inputValue(), kept, '做别的事后，卡上亲手填的数值仍保留（不是重画成默认量）');
 
   await noCodes('试玩后');
   assert.equal(await page.locator('.untranslated').count(), 0, '不应有未译的节点');

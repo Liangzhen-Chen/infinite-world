@@ -7,12 +7,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runTransaction, startActivity } from '../../server-plugin/kernel/transaction.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
-import { inHand, isLoose, isMedium, lotSpot, openAccount, post, stockTakeRule } from '../../server-plugin/rules/economy/ledger.mjs';
+import { FAM, inHand, isLoose, isMedium, lotSpot, openAccount, physicalItemOf, post, stockTakeRule } from '../../server-plugin/rules/economy/ledger.mjs';
 import { postOffer } from '../../server-plugin/rules/economy/offers.mjs';
 import { ownedCount } from '../../server-plugin/rules/economy/surplus.mjs';
 import { receivingAccount } from '../../server-plugin/rules/economy/trade.mjs';
+import { goodsSpare } from '../../server-plugin/rules/economy/trade-mind.mjs';
+import { needCourses } from '../../server-plugin/rules/status/need.mjs';
 import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
-import { knownPlaces } from '../../server-plugin/rules/social/observer.mjs';
+import { homeKnown, homePlaceOf, knownPlaces, knownSupplies, marketBelief, marketHere, observe, priceBeliefs, supplies } from '../../server-plugin/rules/social/observer.mjs';
 import { drawnAt, drawnRoom, sourceHere, vesselOf } from '../../server-plugin/rules/place/resource-field.mjs';
 import { startHost, view, saveAt, loadAt } from '../support/wire-host.mjs';
 import { accountsOf, postStockTake, stockTakeAvailable } from '../support/ledger-num.mjs';
@@ -20,8 +22,12 @@ import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 
 // 动作行与引擎词表的代号（不是世界里的地名、人名、物名）。
 const ACT = Object.freeze({ wait: 'act_wait', sleep: 'act_sleep', walk: 'act_walk', take: 'act_take_stock', sip: 'act_ingest_stock', eat: 'act_ingest', put: 'act_stow_put', pick: 'act_stow_pick', craft: 'act_craft', post: 'act_offer_post', accept: 'act_offer_accept', counter: 'act_offer_counter' });
-/** 一个槽的候选多于这个数时，只试头、中、尾三个（挂单想要的货是全部实物资源，逐个开工太慢；头中尾足以抓住整类漏筛）。 */
-const SPREAD_FROM = 12;
+/**
+ * 一条菜单项经级联放行的组合不超过这个数时，逐组全部实交。超过的（现有数据里只有挂单：出物 × 想要的货，全部实物资源，几千组，逐组各拷一份状态开工要几十分钟）
+ * 改为：每个槽的每个候选至少实交一次（coveringOf），不按位置抽样、不漏任何一个候选；组合这一层另由数据核全（见用例 1 的挂单级联表：
+ * 对每一种出物，放行的想要的货恰是全部候选去掉与出物同种的——数据里 want 槽的范围筛选就这一条联动 resource.differs.goods——同种的直接交写者也被拒）。
+ */
+const EVERY_COMBO = 256;
 /** 这些拒因说的是「东西不在这儿」「这儿不是干这个的地方」：属于外地、无关，不该出现在「此刻做不了」里。 */
 const ELSEWHERE = Object.freeze(['why_not_same_place', 'why_not_within_reach', 'why_already_there', 'why_road_uncharted', 'why_too_far', 'why_method_unfit', 'why_cannot_draw', 'why_missing_tool', 'why_no_source_here']);
 
@@ -76,18 +82,42 @@ function combosOf(/** @type {any} */ a) {
     assert.ok(ready.length > 0, `${a.act} 的级联成环`);
     order.push(...ready);
   }
-  const spread = (/** @type {number[]} */ list) => (list.length <= SPREAD_FROM ? list : [list[0], list[Math.floor(list.length / 2)], list[list.length - 1]]);
   /** @type {Array<Record<string, number>>} */
-  const picks = [];
+  const all = [];
   const descend = (/** @type {number} */ depth, /** @type {Record<string, number>} */ chosen) => {
-    if (depth === order.length) { picks.push(chosen); return; }
+    if (depth === order.length) { all.push(chosen); return; }
     const n = order[depth];
-    const all = a.slots[n].map((/** @type {unknown} */ _, /** @type {number} */ k) => k);
-    const allowed = parent(n) === null ? all : a.cascade[n].allow[chosen[parent(n)]];
-    for (const k of spread(allowed)) descend(depth + 1, { ...chosen, [n]: k });
+    const every = a.slots[n].map((/** @type {unknown} */ _, /** @type {number} */ k) => k);
+    const allowed = parent(n) === null ? every : a.cascade[n].allow[chosen[parent(n)]];
+    for (const k of allowed) descend(depth + 1, { ...chosen, [n]: k });
   };
   descend(0, {});
+  const picks = all.length <= EVERY_COMBO ? all : coveringOf(all, names);
   return picks.map((slots) => ({ slots, numbers: Object.fromEntries(Object.entries(a.numbers).map(([name, spec]) => [name, defaultNumber(a, name, spec, slots)])) }));
+}
+
+const gcd = (/** @type {number} */ x, /** @type {number} */ y) => { while (y !== 0) [x, y] = [y, x % y]; return x; };
+
+/**
+ * 组合太多时取的一个子集：经级联放行的每个槽的每个候选，至少出现在其中一组里（一个不漏）。取法是确定的：按与总数互质的固定步长把全部组合恰好各看一遍
+ * （步长约为总数的 0.618 倍，相邻两步落在不同的父候选上，父子搭配轮着换，不是都配第一个父候选），凡带来一个还没交过的（槽, 候选）的那一组就留下。
+ * @param {Array<Record<string, number>>} all @param {string[]} names @returns {Array<Record<string, number>>}
+ */
+function coveringOf(all, names) {
+  let step = Math.max(1, Math.floor(all.length * 0.618));
+  while (gcd(step, all.length) !== 1) step += 1;
+  /** @type {Set<string>} */
+  const met = new Set();
+  /** @type {Array<Record<string, number>>} */
+  const kept = [];
+  for (let n = 0, i = 0; n < all.length; n += 1, i = (i + step) % all.length) {
+    const keys = names.map((s) => `${s}:${all[i][s]}`);
+    if (keys.every((k) => met.has(k))) continue;
+    for (const k of keys) met.add(k);
+    kept.push(all[i]);
+  }
+  for (const pick of all) for (const s of names) assert.ok(met.has(`${s}:${pick[s]}`), `候选 ${s}:${pick[s]} 没有被任何一组带到`);
+  return kept;
 }
 
 /**
@@ -178,6 +208,17 @@ test('1. 开局在住处：菜单列出的每一项、每一组候选按默认�
     for (const resource of card(g, ACT.post)?.slots.goods ?? []) assert.ok(carried.has(resource), `挂单出物 ${resource} 不是随身的`);
     assert.equal(whys(g, ACT.post).includes('why_already_put_down'), false, '地上的货不以「先拿起」出现在挂单的做不了里');
     assert.ok([...lying].some((r) => !carried.has(r)), '前提：有只放在地上、身上没有的货');
+    // 挂单两个槽的搭配由数据定（want 槽的范围筛选 tf_resource_physical 里随出物联动的读数只有 resource.differs.goods）：对每一种出物，级联放行的想要的货
+    // 恰是全部候选去掉与出物同种的——逐个出物把整张级联表核全（组合这一层不靠抽样）；同种的一对直接交挂单写者，照样被拒。
+    const postCard = card(g, ACT.post);
+    assert.ok(postCard && postCard.slots.goods.length > 0 && postCard.cascade?.want?.by === 'goods', '前提：有货可挂单，想要的货随出物联动');
+    postCard.slots.goods.forEach((/** @type {string} */ give, /** @type {number} */ i) => {
+      const others = postCard.slots.want.flatMap((/** @type {string} */ r, /** @type {number} */ k) => (r === give ? [] : [k]));
+      assert.deepEqual(postCard.cascade.want.allow[i], others, `挂单：出物 ${give} 时放行的想要的货应是全部候选去掉 ${give} 自己`);
+    });
+    const [mine] = inHand(g.engine, g.state, who, (x) => postCard.slots.goods.includes(x.resource));
+    const same = g.submitProposal({ effects: [{ op: 'offer.post', from: mine.account, qty: 1, wantResource: mine.resource, wantQty: 1 }] });
+    assert.deepEqual([same.ok, same.code], [false, 'E-EFF-PARAM'], '拿一种货换同一种货：菜单不放行，直接交写者也被拒');
     // 睡觉：能睡就在可执行清单里，不困就在「此刻做不了」里写明，两者恰居其一。
     const sleepy = card(g, ACT.sleep) !== undefined;
     assert.notEqual(sleepy, whys(g, ACT.sleep).includes('why_not_tired'), JSON.stringify(blocked(g, ACT.sleep)));
@@ -440,5 +481,186 @@ test('8. 居民自知的自家存量（按分钟缓存）不留过期读：同�
     ok(stow(g, npc, lot.account, 2, 'put'));
     assert.equal(ownedCount(g.engine, g.state, npc, given.resource), before + 5n, '把其中 2 件放到脚下：就在眼前，照现看，仍是自己的');
     assert.equal(clockMinute(g.engine, g.state), minute, '前提：这几步都在同一分钟里');
+  } finally { await h.done(); }
+});
+
+/** 经开局来源给 holder 入账 qty 件 resource（随身的一批新散货），返回账户串；这种货给不了即 null。 */
+function grant(/** @type {any} */ g, /** @type {string} */ holder, /** @type {string} */ resource, /** @type {number} */ qty) {
+  let account = '';
+  const r = runTransaction(g.engine, g.state, (tx) => {
+    account = openAccount(g.engine, g.state, holder, { kind: resource }, 'purpose_general', tx);
+    post(g.engine, g.state, { legs: [{ source: 'src_genesis', resource, qty }, { account, delta: qty }], reason: 'verb_grant' }, tx);
+  });
+  return r.ok === true ? account : null;
+}
+/** 一个账户里的 qty 件没了（吃了、用了、被拿走了：账本的损耗去处），可以落在任何一份状态上。 */
+const gone = (/** @type {any} */ engine, /** @type {any} */ state, /** @type {string} */ account, /** @type {number} */ qty, /** @type {string} */ resource) =>
+  ok(runTransaction(engine, state, (tx) => post(engine, state, { legs: [{ account, delta: -qty }, { sink: 'sink_loss', resource, qty }], reason: 'verb_take' }, tx)));
+/** 一个人名下某种货此刻真有几件（各户合计）。 */
+const heldBy = (/** @type {any} */ g, /** @type {string} */ id, /** @type {string} */ resource) => accountsOf(g.engine, g.state, id).filter((a) => a.resource === resource).reduce((n, a) => n + a.balance, 0);
+
+test('9. 缺货的单不是行情（居民的行情与玩家的应单候选同一处预核）：摊主挂卖后把货吃光、人还在摊前——旁人眼前的行情、比价、记下的行情里都没有这张单；货补上立刻又算；旁边另一个摊照常算；存读档后不变', async () => {
+  const h = await opened('c4-market-');
+  try {
+    const { g, who, residents, base } = h;
+    const E = g.engine;
+    const here = spot(g, who);
+    const now = () => clockMinute(E, g.state);
+    const [seller, rival, watcher] = residents.filter((id) => g.state.activities?.[id] === undefined);
+    assert.ok(watcher, '前提：有三个手上没有活动的居民');
+    for (const id of [seller, rival, watcher]) move(g, id, here);
+    const [pay] = inHand(E, g.state, who, (a) => isMedium(E, a.resource));
+    assert.ok(pay, '前提：玩家随身有钱');
+    const coin = pay.resource;
+    // 一种两个摊主原来都没有的货（挂单后手上有几件全由这里给的定；从玩家挂单卡「想要的货」里挑：实物、换得了主），经开局来源给摊主 5 件、给旁边的摊主 3 件。
+    const pool = (card(g, ACT.post)?.slots.want ?? []).filter((/** @type {string} */ r) => !isMedium(E, r) && heldBy(g, seller, r) === 0 && heldBy(g, rival, r) === 0);
+    let stall = '';
+    const goods = pool.find((/** @type {string} */ r) => { const account = grant(g, seller, r, 5); if (account !== null) stall = account; return account !== null; });
+    assert.ok(goods, '前提：有一种两个摊主原来都没有、换得了主的货经开局来源给得了居民');
+    const side = grant(g, rival, goods, 3);
+    assert.ok(side, '前提：同一种货也给得了旁边的摊主');
+    // 旁人（另一个居民）眼前的行情、比价，与他看一眼之后记下的行情；玩家这一边是挂单视野与应单候选。
+    const asksOf = (/** @type {string} */ id) => marketHere(E, g.state, id, now()).asks.get(goods) ?? 0n;
+    const priced = (/** @type {string} */ id) => priceBeliefs(E, g.state, id, goods, coin, now()).asks.map((a) => a.offer);
+    const noted = (/** @type {string} */ id) => {
+      ok(runTransaction(E, g.state, (tx) => observe(E, g.state, id, now(), false, tx)));
+      return marketBelief(E, g.state, id, here, now())?.asks.get(goods) ?? 0n;
+    };
+    const seen = (/** @type {string} */ id) => g.menu(null).offers.find((/** @type {any} */ o) => o.id === id);
+    const listed = (/** @type {string} */ id) => card(g, ACT.accept)?.slots.offer.includes(id) ?? false;
+    const ask = (/** @type {string} */ maker, /** @type {string} */ from, /** @type {number} */ qty) => {
+      let id = '';
+      ok(runTransaction(E, g.state, (tx) => { id = postOffer(E, g.state, { from, qty, wantTo: receivingAccount(E, g.state, pay.account, maker), wantQty: 1 }, tx).id; }));
+      return id;
+    };
+    const minute = now();
+    const before = asksOf(watcher);
+    // 摊主挂卖 5 件：是眼前的供应、眼前的价，记下来也是；玩家应得了。
+    const first = ask(seller, stall, 5);
+    assert.equal(asksOf(watcher), before + 5n, '挂卖 5 件：旁人眼前的供应多 5 件');
+    assert.ok(priced(watcher).includes(first), '这张单是眼前的价');
+    assert.equal(noted(watcher), before + 5n, '看一眼记下的行情里有这 5 件');
+    assert.deepEqual([listed(first), seen(first)?.makerCannot], [true, undefined], '玩家应得了这张单');
+    // 摊主把 5 件全吃光，人还站在摊前，单还摆着：这张单谁也应不了——旁人眼里它不再是供应、不是眼前的价，再看一眼记下的也没有它；玩家那边同一条拒因。
+    gone(E, g.state, stall, 5, goods);
+    assert.deepEqual([spot(g, seller), heldBy(g, seller, goods), seen(first)?.makerAway], [here, 0, undefined], '前提：货没了，人还在摊前，单还摆着');
+    assert.equal(asksOf(watcher), before, '货吃光了：这张单不是眼前的供应');
+    assert.equal(priced(watcher).includes(first), false, '也不是眼前的价');
+    assert.equal(noted(watcher), before, '再看一眼：记下的行情里没有这 5 件了');
+    assert.equal(asksOf(who), before, '换一个人看（玩家这个角色）也一样');
+    assert.deepEqual([listed(first), seen(first)?.makerCannot?.facts.reason], [false, 'why_not_enough'], '玩家应不了它，视野写明摊主货不够——与旁人的行情是同一处预核');
+    // 同一分钟里货又补上：立刻又是供应（缓存不留过期读）。再吃光，又不是。
+    ok(runTransaction(E, g.state, (tx) => post(E, g.state, { legs: [{ source: 'src_genesis', resource: goods, qty: 5 }, { account: stall, delta: 5 }], reason: 'verb_grant' }, tx)));
+    assert.equal(asksOf(watcher), before + 5n, '货补上：立刻又是眼前的供应');
+    assert.deepEqual([priced(watcher).includes(first), listed(first)], [true, true], '又是眼前的价，玩家又应得了');
+    gone(E, g.state, stall, 5, goods);
+    assert.equal(asksOf(watcher), before, '再吃光：又不是了');
+    // 旁边另一个摊主挂卖 3 件同一种货：他的照常算，缺货的那张照旧不算。
+    const second = ask(rival, String(side), 3);
+    assert.equal(asksOf(watcher), before + 3n, '两个摊：只有交得出的那 3 件是供应');
+    assert.deepEqual([priced(watcher).includes(first), priced(watcher).includes(second)], [false, true], '眼前的价只有交得出的那一张');
+    assert.equal(noted(watcher), before + 3n, '记下的行情也只有那 3 件');
+    assert.deepEqual([listed(first), listed(second)], [false, true], '玩家的应单候选是同一份');
+    assert.equal(now(), minute, '前提：这几步都在同一分钟里');
+    listedWorks(g, who, '两个摊、一个缺货');
+    // 存档 → 世界往前走 → 读档：线上的挂单视野（缺货的那张照旧标着货不够）、可执行清单、「此刻做不了」清单与存档那一刻逐项相同。
+    const atSave = (await view(base)).json;
+    assert.equal(atSave.result, 'ok', JSON.stringify(atSave));
+    const flag = (/** @type {any} */ reply, /** @type {string} */ id) => reply.offers.find((/** @type {any} */ o) => o.id === id)?.makerCannot?.facts.reason;
+    assert.deepEqual([flag(atSave, first), flag(atSave, second)], ['why_not_enough', undefined], '线上的挂单视野：缺货的标明货不够，交得出的不带标记');
+    assert.equal((await saveAt(base, 1)).json.result, 'ok');
+    ok(g.act({ act: ACT.wait, numbers: { minutes: 240 } }));
+    assert.equal((await loadAt(base, 1)).json.result, 'ok');
+    const loaded = (await view(base)).json;
+    assert.deepEqual({ offers: loaded.offers, menu: loaded.menu, unavailable: loaded.unavailable }, { offers: atSave.offers, menu: atSave.menu, unavailable: atSave.unavailable }, '读档后行情与菜单不变');
+  } finally { await h.done(); }
+});
+
+test('10. 别处的自家货只凭记得（居民与玩家界面同一份读法）：人在外头时家里那批货被拿光，他知道的「住处能补什么」、自家存量的估计都不变；不记得的就是不知道；回到家亲眼看见才改；非食用的余货只数伸手拿得到的', async () => {
+  const h = await opened('c4-twin-');
+  try {
+    const { g, who, residents } = h;
+    const E = g.engine;
+    const now = () => clockMinute(E, g.state);
+    const minute = now();
+    const resources = Object.keys(E.vocab.families[FAM.resource].entries).sort().filter((r) => physicalItemOf(E, r) !== null);
+    const needs = E.needs.rows.map((/** @type {any} */ r) => String(r.id));
+    // 找一个此刻就在自己住处的居民、一条需要、一种货：这种货是全部资源里按代号排头一样能补这条需要的（所以只要他知道自己有它，「住处能补这条需要的」就是它），
+    // 而他此刻并不知道自己有它。经开局来源给他 5 件（随身）。
+    /** @type {{id: string, home: string, need: string, food: string, lot: string, had: bigint} | null} */
+    let found = null;
+    for (const id of residents.filter((x) => g.state.activities?.[x] === undefined).slice(0, 24)) {
+      const home = homePlaceOf(E, g.state, id);
+      if (home === null || spot(g, id) !== home) continue;
+      const known = homeKnown(E, g.state, id, now())[home] ?? {};
+      for (const need of needs) {
+        const food = resources.find((r) => supplies(E, g.state, id, r, need));
+        if (food === undefined || isMedium(E, food) || known[need]?.item === physicalItemOf(E, food) || heldBy(g, id, food) !== 0) continue;
+        const had = ownedCount(E, g.state, id, food);
+        const lot = grant(g, id, food, 5);
+        if (lot !== null) { found = { id, home, need, food, lot, had }; break; }
+      }
+      if (found !== null) break;
+    }
+    assert.ok(found, '前提：有一个在家的居民，和一种他还不知道自己有、按代号排头一样能补某条需要的货');
+    const { id, home, need, food, had } = found;
+    const item = physicalItemOf(E, food);
+    const helps = (/** @type {any} */ state) => homeKnown(E, state, id, now())[home]?.[need]?.item;
+    const elsewhere = String([spot(g, who), facilityOf(g)].find((p) => p !== home));
+    /** 只差「那一批货没了」的孪生世界：本局状态的副本上，把那一户的 5 件记进损耗。 */
+    const twin = (/** @type {string} */ account, /** @type {string} */ resource) => {
+      const copy = structuredClone(g.state);
+      gone(E, copy, account, 5, resource);
+      return copy;
+    };
+    const sameMind = (/** @type {any} */ other, /** @type {string} */ label) => {
+      assert.deepEqual(homeKnown(E, other, id, now()), homeKnown(E, g.state, id, now()), `${label}：他知道的「住处能补什么」两个世界一模一样`);
+      assert.deepEqual(knownSupplies(E, other, id, now()), knownSupplies(E, g.state, id, now()), `${label}：他记得的各处能补什么两个世界一模一样`);
+      assert.equal(ownedCount(E, other, id, food), ownedCount(E, g.state, id, food), `${label}：自家存量的估计两个世界一样`);
+    };
+    // 随身带着：自知。放到住处脚下：就在眼前，照现看。
+    assert.deepEqual([helps(g.state), ownedCount(E, g.state, id, food)], [item, had + 5n], '随身带着 5 件：知道自己有它');
+    ok(stow(g, id, found.lot, 5, 'put'));
+    const laid = accountsOf(E, g.state, id).find((a) => a.resource === food && a.balance > 0 && lotSpot(E, g.state, a.account) !== null);
+    assert.deepEqual([laid?.balance, heldBy(g, id, food)], [5, 5], '前提：5 件都放在了住处，身上一件不剩');
+    assert.deepEqual([helps(g.state), ownedCount(E, g.state, id, food)], [item, had + 5n], '放在住处脚下：就在眼前，照现看');
+    // 一、没看过那一眼就到了外头（摆位，不经离场那一眼）：不记得家里有它，就是不知道——不去翻账本。远处那批货在不在，他知道的都一样。
+    move(g, id, elsewhere);
+    assert.notEqual(helps(g.state), item, '人在外头、不记得：不知道住处有它');
+    // 人在外头时的自家存量估计（家人的近况此刻凭记得，与在家现看的未必同数，所以外头的几次只在外头之间比）：此刻不含那 5 件。
+    const unaware = ownedCount(E, g.state, id, food);
+    sameMind(twin(laid.account, food), '不记得');
+    // 二、回家看一眼再出门：记得家里有 5 件。远处那批货被拿光了（孪生世界），他没看见，知道的一点不变。
+    move(g, id, home);
+    ok(runTransaction(E, g.state, (tx) => observe(E, g.state, id, now(), true, tx)));
+    move(g, id, elsewhere);
+    assert.deepEqual([helps(g.state), ownedCount(E, g.state, id, food)], [item, unaware + 5n], '看过一眼再出门：记得家里有它，估计里多了记得的那 5 件');
+    const emptied = twin(laid.account, food);
+    assert.equal(accountsOf(E, emptied, id).filter((a) => a.resource === food).reduce((n, a) => n + a.balance, 0), 0, '前提：孪生世界里那批货真的没了');
+    sameMind(emptied, '记得');
+    assert.equal(helps(emptied), item, '家里那批被拿光了、他没看见：还照记得的想');
+    // 三、本局里那批真被拿光了：同一分钟再问，还是照记得的；回到家亲眼看见没有了，这才改。
+    gone(E, g.state, laid.account, 5, food);
+    assert.deepEqual([helps(g.state), ownedCount(E, g.state, id, food)], [item, unaware + 5n], '真被拿光了、人还在外头：照旧凭记得');
+    move(g, id, home);
+    assert.notEqual(helps(g.state), item, '回到家亲眼看见没有了：这才知道');
+    assert.equal(ownedCount(E, g.state, id, food), had, '自家存量的估计也跟着改');
+    // 四、同一类读口：非食用的余货（挑去集市卖的）只数伸手拿得到的。一种他家原来没有、哪条需要都不补的散货，给 5 件：
+    // 在家带着、放在脚下都是 5 件富余（原来一件没有、没有要留的）；看一眼出门之后伸手拿不到，是 0 件——家里那批还在不在，都是 0 件。
+    const courses = needCourses(E, g.state, id, now());
+    const cloth = resources.find((r) => !isMedium(E, r) && needs.every((n) => !supplies(E, g.state, id, r, n)) && ownedCount(E, g.state, id, r) === 0n && heldBy(g, id, r) === 0 && grant(g, id, r, 5) !== null);
+    assert.ok(cloth, '前提：有一种他家原来没有、哪条需要都不补的散货给得了他');
+    assert.equal(goodsSpare(E, g.state, id, cloth, courses), 5n, '在家随身带着 5 件：都是富余');
+    const carried = accountsOf(E, g.state, id).find((a) => a.resource === cloth && a.balance > 0);
+    ok(stow(g, id, carried.account, 5, 'put'));
+    const down = accountsOf(E, g.state, id).find((a) => a.resource === cloth && a.balance > 0 && lotSpot(E, g.state, a.account) !== null);
+    assert.equal(down?.balance, 5, '前提：5 件都放在了住处');
+    assert.equal(goodsSpare(E, g.state, id, cloth, courses), 5n, '放在住处脚下：伸手拿得到，仍是 5 件富余');
+    ok(runTransaction(E, g.state, (tx) => observe(E, g.state, id, now(), true, tx)));
+    move(g, id, elsewhere);
+    assert.equal(ownedCount(E, g.state, id, cloth), 5n, '前提：出门后还记得家里有这 5 件');
+    assert.equal(goodsSpare(E, g.state, id, cloth, courses), 0n, '人在外头：伸手拿不到，不算手边的富余');
+    assert.equal(goodsSpare(E, twin(down.account, cloth), id, cloth, courses), 0n, '家里那批被拿光了的孪生世界里也一样');
+    assert.equal(now(), minute, '前提：这几步都在同一分钟里');
   } finally { await h.done(); }
 });
