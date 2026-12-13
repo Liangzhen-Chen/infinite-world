@@ -228,8 +228,8 @@ export function advance(engine, state, book, minutes, watch, stopWhen) {
     if (settled !== undefined) return { ok: true, advancedMinutes: done, settled };
     // 停止判据：节拍提交后问过一次（stopAtBeat），落账与决策后再问一次；先成立的那一次的答案算数。判据交回了事实（为什么停）就一并带回。
     const stopNow = stopWhen === undefined ? false : stopWhen(state, at);
-    const hit = stopAtBeat !== false ? stopAtBeat : stopNow;
-    if (hit !== false) return { ok: true, advancedMinutes: done, settled, stoppedByWatch: true, ...(hit === true ? {} : { stopFacts: hit }) };
+    const hit = stopAtBeat || stopNow;
+    if (hit) return { ok: true, advancedMinutes: done, settled, stoppedByWatch: true, ...(typeof hit === 'object' ? { stopFacts: hit } : {}) };
   }
   return { ok: true, advancedMinutes: done, settled };
 }

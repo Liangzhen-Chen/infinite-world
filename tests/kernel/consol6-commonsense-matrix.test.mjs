@@ -199,7 +199,9 @@ const SCENES = {
       const status = sleepStatus(g);
       const removed = String(Object(ruleValue(engine.docData, 'health', 'statusVerbs')).removed);
       assert.equal((r.events ?? []).filter((e) => e.verb === removed && Object(e.payload).subject === who && Object(e.payload).instance === status && Object(e.payload).at === now(g)).length, 1, 'sleep：被弄醒由打断写者落账，恰发一条睡眠状态结案事件');
-      assert.equal(g.state.needSettled?.[who], now(g), 'sleep：亏空结算到醒来这一刻');
+      // 结算到醒来这一刻：两拍之间记在 needSettled；恰在整拍上的由整拍钩子结算，不另留记录。
+      const tick = Number(ruleValue(engine.docData, 'health', 'tickMinutes'));
+      assert.equal(g.state.needSettled?.[who], now(g) % tick === 0 ? undefined : now(g), 'sleep：亏空结算到醒来这一刻');
       // 手算（同生命周期用例 5）：睡着时睡眠债每天的净变化 =（日需睡眠 − 24）÷（日需睡眠 × 3），睡了 elapsed 分钟就还这么多，还到 0 为止。
       const want = Math.max(0, owed + (elapsed / 1440) * ((need - 24) / (3 * need)));
       assert.ok(Math.abs(debt() - want) < 1e-5, `sleep：睡眠债 ${debt()}，按睡着 ${elapsed} 分钟手算应为 ${want}（睡前 ${owed}）`);

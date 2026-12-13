@@ -230,7 +230,7 @@ function rejectDedicated(engine, entity, field) {
  */
 
 /** 几条停止判据合成一条：都问完再判（判据可能记着上次看到的量），头一条说要停的即它的答案（真或事实），都不停为否。 @param {ReadonlyArray<StopWhen>} stops @returns {StopWhen} */
-const firstStop = (stops) => (st, at) => stops.map((s) => s(st, at)).find((hit) => hit !== false) ?? false;
+const firstStop = (stops) => (st, at) => stops.map((s) => s(st, at)).find((hit) => Boolean(hit)) ?? false;
 
 /**
  * 写者被调用时所处的活动阶段（唯一耗时活动生命周期，见文件末「活动」一节）：admit 是开工准入（零耗时的提案当场落账也是它），settle 是到期结算。
