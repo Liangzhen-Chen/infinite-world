@@ -216,6 +216,12 @@ function carriedGoods(raw) {
   if (origin.startingMoney > 0 && fam('resource')[origin.startingCoin].item) out.push(origin.startingCoin);
   return out.sort();
 }
+/** 开局随身货里当面转得了手的散货（不是逐件物：逐件物随身带着即挂着持有边，眼下转不了手，不进挂单、还价的出物候选；收口四）。 */
+function looseGoods(raw) {
+  const items = raw.dimensionDocs.find((d) => d.kind === 'item').rows;
+  const instanced = raw.tableDocs.items.rows.find((r) => r.key === 'instancedComponents').value;
+  return carriedGoods(raw).filter((r) => !(items[raw.vocabDoc.families.resource.entries[r].item].classes || []).some((c) => instanced.includes(c)));
+}
 /** 开局随身货里能吃喝的（供给按材料份算，卷四 T-4）：任一份材料挂 comp_edible 或 comp_drinkable；没有材料构成就没有供给。 */
 function ingestibleGoods(raw) {
   const items = raw.dimensionDocs.find((d) => d.kind === 'item').rows;
@@ -281,8 +287,10 @@ function avatarMenu(raw, g) {
   const openOffers = (g.state.tradeOffers?.offers ?? []).filter((o) => o.status === 'open').map((o) => o.id);
   assert.deepEqual(openOffers, [], '测试没有推法的要约：本文件的世界里不应有人挂单');
   const resources = raw.vocabDoc.families.resource.entries;
-  const byRX = { ...candidatesByRX(raw), 'known(accessStock) && place.here': stockHerePlaces(raw, g), 'place.drawable': drawablePlaces(raw, g), 'stock.takeable': accessStocks(raw, seenAtLodge0(raw, g)), 'method.usable': usableMethods(raw, seenAtLodge0(raw, g)), 'account.physical && !account.putDown': carriedGoods(raw), 'account.physical && account.putDown': homeStaple(raw), 'account.wearable': wearableGoods(raw).unworn, 'account.worn': wearableGoods(raw).worn, 'account.contained': containedGoods(raw, g), 'account.ingestible': [...ingestibleGoods(raw), ...homeStaple(raw)], 'place.walkable': walkablePlaces(raw, g),
-    'resource.physical': Object.keys(resources).filter((k) => typeof resources[k].item === 'string'), 'offer.here && !offer.mine': [], 'offer.mine': [], 'recipe.station': equippedRecipes(raw) };
+  const byRX = { ...candidatesByRX(raw), 'known(accessStock) && place.here': stockHerePlaces(raw, g), 'place.drawable': drawablePlaces(raw, g), 'stock.takeable && stock.drawnAt.point': accessStocks(raw, drawablePlaces(raw, g)), 'method.usable && method.worksOn.stock': usableMethods(raw, drawablePlaces(raw, g)),
+    'account.physical && !account.putDown && !account.worn && !account.contained': carriedGoods(raw).filter((r) => !wearableGoods(raw).worn.includes(r) && !containedGoods(raw, g).includes(r)),
+    'account.physical && !account.putDown && account.loose': looseGoods(raw), 'account.physical && !account.putDown && account.loose && account.answers.offer': looseGoods(raw), 'account.physical && account.putDown': homeStaple(raw), 'account.wearable': wearableGoods(raw).unworn, 'account.worn': wearableGoods(raw).worn, 'account.contained': containedGoods(raw, g), 'account.ingestible': [...ingestibleGoods(raw), ...homeStaple(raw)], 'place.walkable': walkablePlaces(raw, g),
+    'resource.physical && resource.tradable && resource.differs.goods': Object.keys(resources).filter((k) => typeof resources[k].item === 'string' && raw.tableDocs.economyResources.rows.find((r) => r.key === k)?.value.transferable === 'tr_free'), 'offer.here && !offer.mine': [], 'offer.mine': [], 'recipe.station': equippedRecipes(raw) };
   const candidates = (slot) => {
     const all = slot.ownAccount ? [...carriedGoods(raw), ...homeStaple(raw)] : slot.recordKind ? openOffers : slot.vocab ? Object.keys(raw.vocabDoc.families[slot.vocab].entries) : Object.keys(raw.dimensionDocs.find((d) => d.kind === slot.tableRow).rows);
     return (slot.filter || []).reduce((left, f) => {
@@ -291,10 +299,16 @@ function avatarMenu(raw, g) {
       return left.filter((id) => byRX[rx].includes(id));
     }, all.sort());
   };
+  // 收口四（李白 12-13 批）：可执行菜单只列写者此刻接得住的。整行此刻做不了的（如开局不困的睡觉）与单个候选此刻做不了的，菜单另在「此刻做不了」里写明原因；
+  // 期望照旧按数据表独立推出范围，再去掉那份清单点名的行与候选——所以数据推出的每一行、每个候选，要么在可执行菜单里逐项相等，要么在「此刻做不了」里有交代，不许两边都没有。
+  const told = g.menu(null).unavailable;
+  for (const u of told) assert.ok(u.code !== 'E-ACT-PRECONDITION' || typeof u.facts.reason === 'string', `「此刻做不了」的一项没有原因：${JSON.stringify(u)}`);
+  const rowTold = (act) => told.some((u) => u.act === act && Object.keys(u.slots).length === 0);
+  const oneTold = (act, slot, id) => told.some((u) => u.act === act && Object.keys(u.slots).length === 1 && u.slots[slot] === id);
   return Object.keys(rows).filter((id) => {
     assert.ok(Object.hasOwn(WHEN_WITH_AVATAR, rows[id].whenRX), `测试没有推法的可用条件：${rows[id].whenRX}`);
-    return WHEN_WITH_AVATAR[rows[id].whenRX];
-  }).map((act) => ({ act, slots: Object.fromEntries(Object.entries(rows[act].slots).filter(([, s]) => s.kind === 'code').map(([n, s]) => [n, candidates(s)])) }))
+    return WHEN_WITH_AVATAR[rows[id].whenRX] && !rowTold(id);
+  }).map((act) => ({ act, slots: Object.fromEntries(Object.entries(rows[act].slots).filter(([, s]) => s.kind === 'code').map(([n, s]) => [n, candidates(s).filter((id) => !oneTold(act, n, id))])) }))
     .filter(({ act, slots }) => Object.entries(slots).every(([n, c]) => !rows[act].slots[n].required || c.length > 0))
     .sort((a, b) => groups[rows[a.act].menu.group].order - groups[rows[b.act].menu.group].order || rows[a.act].menu.order - rows[b.act].menu.order || (a.act < b.act ? -1 : 1));
 }

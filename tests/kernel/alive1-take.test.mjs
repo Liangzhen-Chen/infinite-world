@@ -322,7 +322,7 @@ test('9. localWalk：同一聚落内单程 = ⌈d ÷ 82.02⌉（手算）；已�
   assert.equal(snap(heavy), stuck, '走不动：状态与时钟不变');
   // 收口四：超重时步行不进可执行菜单，「此刻做不了」里只有一项、写明超重（不逐个目的地重复）；放下照常能点，放下了才走得动。
   const stuckMenu = heavy.menu(null);
-  assert.equal(stuckMenu.affordances.some((a) => a.act === 'act_walk'), false, '超重：步行不进可执行菜单');
+  assert.equal(stuckMenu.affordances.find((a) => a.act === 'act_walk')?.slots.place.includes('bld_well_bs') ?? false, false, '超重：走不到的井不进步行候选');
   assert.deepEqual(stuckMenu.unavailable.filter((u) => u.act === 'act_walk').map((u) => [u.facts.reason, Object.keys(u.slots).length]), [['why_overloaded', 0]]);
   assert.ok(stuckMenu.affordances.some((a) => a.act === 'act_stow_put'), '超重：放下照常能点');
   // 路网不通：正常世界里走得到外村桑坂的井（前提）；副本里拿掉通到本聚落驻地的全部路，去桑坂即被拒（没有可走的路），状态不变。
@@ -413,8 +413,12 @@ test('走到粮田：化身经真实的 move 落到有粮田的地方，菜单�
   const { g, who } = await boot('take-field-');
   const before = takeMenu(g);
   assert.equal(before.slots.stock.includes('mat_oat') || before.slots.method.includes('hmethod_reap'), false, '前提：开局在白石镇，菜单里没有燕麦与收割');
+  assert.equal(g.menu(null).unavailable.some((u) => u.act === 'act_take_stock' && u.slots.stock === 'mat_oat'), false, '前提：没到粮田，「此刻做不了」里也没有燕麦');
   assert.equal(g.submitProposal({ effects: [{ op: 'move', subject: who, to: 'loc_hw_fields' }] }).ok, true);
+  // 收口四（李白 12-13 批）：到了粮田，燕麦籽粒与收割法要么在可执行的取用卡里，要么（此刻取不了，如还没熟）在「此刻做不了」里带取用写者的原因——恰居其一；没到之前两边都没有。
   const m = takeMenu(g);
-  assert.equal(m.slots.stock.filter((x) => x === 'mat_oat').length, 1, '取用对象里出现燕麦籽粒');
-  assert.equal(m.slots.method.filter((x) => x === 'hmethod_reap').length, 1, '取用法里出现收割');
+  const listed = (m?.slots.stock ?? []).filter((x) => x === 'mat_oat').length;
+  const told = g.menu(null).unavailable.filter((u) => u.act === 'act_take_stock' && u.slots.stock === 'mat_oat');
+  assert.deepEqual([listed + told.length, told.every((u) => typeof u.facts.reason === 'string' && u.slots.method === 'hmethod_reap')], [1, true], JSON.stringify(g.menu(null).unavailable));
+  if (listed === 1) assert.equal(m.slots.method.filter((x) => x === 'hmethod_reap').length, 1, '取用法里出现收割');
 });

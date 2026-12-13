@@ -40,12 +40,18 @@ async function boot(tag, mutate) {
 const menuOf = (g, act) => g.menu(null).affordances.find((x) => x.act === act);
 /** 打水必须到场（李白 12-11 收口三裁定 a）：人不在井边（菜单没列这口井）就先用真实的步行原语走过去（花真实的步行分钟），再经菜单取水。 */
 const draw = (g, minutes) => {
-  if (!menuOf(g, 'act_take_stock').slots.point.includes(WELL)) {
-    const walked = g.submitProposal({ effects: [{ op: 'walk', actor: g.menu(null).self.subject, place: WELL }] });
+  const who = g.menu(null).self.subject;
+  if (!g.menu(null).here.chain.includes(WELL)) {
+    const walked = g.submitProposal({ effects: [{ op: 'walk', actor: who, place: WELL }] });
     assert.equal(walked.ok, true, JSON.stringify(walked));
   }
-  return g.act({ act: 'act_take_stock', slots: { point: menuOf(g, 'act_take_stock').slots.point.indexOf(WELL), stock: menuOf(g, 'act_take_stock').slots.stock.indexOf('mat_water'), method: 0 }, numbers: { minutes } });
+  // 收口四（李白 12-13 批）：取水此刻做不成（容器满了）时不在可执行菜单里；同一件事直接交取用写者，照原样被拒。
+  const m = menuOf(g, 'act_take_stock');
+  if (m === undefined || !m.slots.stock.includes('mat_water')) return g.submitProposal({ effects: [{ op: 'take', actor: who, place: WELL, stock: 'mat_water', method: 'hmethod_draw_liquid', effortMinutes: minutes }] });
+  return g.act({ act: 'act_take_stock', targets: { point: WELL, stock: 'mat_water', method: 'hmethod_draw_liquid' }, numbers: { minutes } });
 };
+/** 取水此刻不在可执行菜单里，「此刻做不了」里写明没有容器装（收口四）。 */
+const waterBlocked = (g) => !(menuOf(g, 'act_take_stock')?.slots.stock.includes('mat_water') ?? false) && g.menu(null).unavailable.some((u) => u.act === 'act_take_stock' && u.facts.reason === 'why_no_container');
 const eat = (g, resource, qty) => g.act({ act: 'act_ingest', slots: { goods: menuOf(g, 'act_ingest').slots.goods.indexOf(resource) }, numbers: { qty } });
 const acct = (g, who, resource) => accountsOf(g.engine, g.state, who).find((a) => a.resource === resource && a.balance > 0);
 const propose = (g, who, account, qty, more = {}) => g.submitProposal({ effects: [{ op: 'ingest', actor: who, account, qty, ...more }] });
@@ -78,7 +84,8 @@ test('1. 喝水走菜单：账户扣、去处记、口渴按手算下降、耗�
   const { g, who } = await boot('ing-drink-');
   assert.deepEqual(menuOf(g, 'act_ingest').slots.goods, [stapleResource(), ...pantryResources(), 'res_ration'].sort(), '开局能吃喝的只有住处那批主食与盐、随身干粮；锅罐、铜钱、衣物都不算');
   assert.equal(draw(g, 5).ok, true);
-  assert.deepEqual(menuOf(g, 'act_ingest').slots.goods, [stapleResource(), ...pantryResources(), 'res_ration', 'res_water'].sort());
+  // 收口四（李白 12-13 批）：人在井边，吃喝候选只有随身的（干粮与刚打的水）；放在住处的主食与盐伸手拿不到，不列。
+  assert.deepEqual(menuOf(g, 'act_ingest').slots.goods, ['res_ration', 'res_water']);
   assert.equal(g.advance(1440).ok, true);
   const before = severityOf(g.engine, g.state, who, THIRST);
   const had = acct(g, who, 'res_water').balance;
@@ -321,12 +328,14 @@ test('7. 容器满了就打不进：整笔拒、状态不变；喝掉 2 件腾�
   const water = () => accountsOf(g.engine, g.state, who).filter((a) => a.resource === 'res_water').reduce((n, a) => n + a.balance, 0);
   const full = water();
   const s = snap(g);
+  assert.ok(waterBlocked(g), JSON.stringify(g.menu(null).unavailable));
   assert.equal(draw(g, 60).code, 'E-ACT-PRECONDITION');
   assert.equal(snap(g), s);
   assert.equal(eat(g, 'res_water', 500).ok, true);
   assert.equal(water(), full - 500);
   assert.equal(draw(g, 60).ok, true);
   assert.equal(water(), full, '恰好装回喝掉的 500 件');
+  assert.ok(waterBlocked(g), JSON.stringify(g.menu(null).unavailable));
   assert.equal(draw(g, 60).code, 'E-ACT-PRECONDITION');
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
 });
