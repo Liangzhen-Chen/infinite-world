@@ -7,9 +7,9 @@ import { KernelError, factsOf } from '../../kernel/errors.mjs';
 import { evaluateRX } from '../../kernel/rx.mjs';
 import { T } from '../../kernel/handles.mjs';
 import { dim, dimOrNull, templateOf } from '../../kernel/dimensions.mjs';
-import { kindOfEntity, readPath } from '../../kernel/storage.mjs';
+import { kindOfEntity } from '../../kernel/storage.mjs';
 import { stateMemo, WHOLE_STATE } from '../../kernel/memo.mjs';
-import { handlesOp } from '../../kernel/transaction.mjs';
+import { handlesOp, admitProposal } from '../../kernel/transaction.mjs';
 import { ruleValue, ruleRow, worldMemo, requireUnitMultiple } from '../load/registry.mjs';
 import { headerOf } from '../body/body-plan.mjs';
 import { rxScopeOf, rulesViewOf, compileRuleRX } from '../load/rx-compile.mjs';
@@ -653,15 +653,6 @@ export function whenHolds(engine, state, actId, at, slotsKnown) {
   }
 }
 
-/**
- * 行动者手上是不是正有一件没做完的事（进行中活动：kernel/transaction.mjs#startActivity 对他的新提案一律 E-ACT-BUSY）。
- * 菜单的准入（verdictOf）与意图收窄（act/resolve.mjs）同读这一处。
- * @param {string} actor @returns {boolean}
- */
-export function occupied(engine, state, actor) {
-  return Object.hasOwn(engine.P, 'activities_due') && readPath(state, engine.P.activities_due(actor)) !== undefined;
-}
-
 // 准入试解析里写者的拒收分三种（按错误码，不认动作与原语）：
 // 带原因的世界内拒绝（E-ACT-PRECONDITION 且带 reason 事实）与行动者自身做不了（E-ACT-CAPACITY 不清醒或能力不够、E-ACT-BUSY 正忙）——要告诉玩家「此刻做不了」；
 // 这个组合本身不成立（参数不合、所指的行不存在、不可转让、落位未建）或拒因没有给玩家看的 reason——不列也不说。别的错（数据坏、读不出）照抛，不当作做不了。
@@ -688,14 +679,13 @@ function once(read) {
 const pressing = (engine, state, actor) => needCourses(engine, state, actor, clockMinute(engine, state)).filter((c) => c.s > 0n).sort((a, b) => (a.s > b.s ? -1 : a.s < b.s ? 1 : 0));
 
 /**
- * 准入试解析（收口四：可供性 = 准入，李白 12-13 裁定）：把一行动作在这组槽位值下展开成的效果原语，逐个交给各自的规则层写者做它的解析段——与提交时内核调的是同一个函数、同一份纯读核对
- * （kernel/transaction.mjs#resolve；内核自带的原语没有世界前提，不问）。不写状态。数值槽取菜单的默认量（defaultOf），所以「菜单列出的，按默认量提交必成」。
+ * 准入试解析（收口四：可供性 = 准入，李白 12-13 裁定）：把一行动作在这组槽位值下展开成的效果原语提案，交内核唯一的准入入口 kernel/transaction.mjs#admitProposal——
+ * 与提交时 startActivity 同一处判正忙（isBusy）、同一个 resolve（原语目录、参数、内置处理函数与规则层写者的解析段）。不写状态。数值槽取菜单的默认量（defaultOf），所以「菜单列出的，按默认量提交必成」。
  * 做得成为 null；被拒为拒收的码与事实（见 ADMIT_REFUSED）；别的错照抛。本文件不自己写任何「能不能做」的条件。
  * @param {string} actor @param {Record<string, string>} chosen 取定的 code 槽 @param {() => ReturnType<typeof pressing>} courses @returns {Refusal | null}
  */
 function verdictOf(engine, state, row, actor, chosen, courses) {
   try {
-    if (occupied(engine, state, actor)) throw new KernelError('E-ACT-BUSY', {}, `${actor} is in the middle of something`);
     /** @type {Record<string, string | number>} */
     const values = { ...chosen };
     /** @type {Record<string, string>} */
@@ -705,12 +695,8 @@ function verdictOf(engine, state, row, actor, chosen, courses) {
       if (Object.hasOwn(s, 'table')) tables[s.name] = String(s.table);
     }
     const ctx = { act: row.id, actor, target: actor, slot: values, slotTable: tables };
-    const writers = engine.primitiveWriters instanceof Map ? engine.primitiveWriters : new Map();
-    row.calls.flatMap((call) => effects(engine, state, call.family, ctx)).forEach((out, index) => {
-      const writer = writers.get(out.op);
-      // 活动里的提案没有请求编号（kernel/transaction.mjs NO_SEQ），试解析同它。
-      if (writer !== undefined) writer(engine, state, { op: out.op, ...out.params }, { seq: Number.NaN, index });
-    });
+    // 与提交同一个内核准入（正忙、原语与参数核对、处理函数查找与解析段）；缺处理函数照抛 E-EFF-PRIMITIVE（不在 ADMIT_REFUSED 里），不静默放行上菜单。
+    admitProposal(engine, state, { effects: row.calls.flatMap((call) => effects(engine, state, call.family, ctx)).map((out) => ({ op: out.op, ...out.params })) }, actor);
     return null;
   } catch (e) {
     if (!(e instanceof KernelError) || !ADMIT_REFUSED.includes(e.code)) throw e;
