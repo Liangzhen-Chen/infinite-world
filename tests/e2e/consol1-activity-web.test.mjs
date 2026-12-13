@@ -1,7 +1,8 @@
 // 收口一界面闭环端到端：真宿主（express + init，零 mock）加真浏览器，玩家只在网页上点选。
 // 前提由引擎的真实入口造（同 play1-trade-web 的做法）：居民的活动经 startActivity 开始（居民拿主意走的同一入口），料堆经账本唯一取用入口减少，亏空经状态写者定到致死线前。
-// 两件事：
-//   ① 少取——玩家在网页上取一堆散料，取到一半被同处的居民先取走大半：页面先说用时，再画出「实得」与「原本要」的显示名与数。
+// 三件事：
+//   ① 少取——玩家在网页上取一堆散料，取到一半被同处的居民先取走大半：页面先说用时，再画出「实际」与「原本要」的显示名与数。
+//   ①′ 取满——没人来抢，要多少取到多少：回包照样带着这两个数（相等），页面只说用时，不画这组对比（李白 12-13 裁定：只在实际比原本要的少时提示）。
 //   ② 打断——玩家在网页上动身走路，路上跨过亏空的整拍渴死：页面显示做不了的提示、原因的显示名、已过分钟与原定分钟，时间停在死的那一分钟。
 // 地点、存量、取法都从世界数据与当时的菜单读，不写死；页面不露代号、没有未译节点、控制台零报错。
 import { test } from 'node:test';
@@ -96,7 +97,7 @@ async function factShown(feedback, key) {
   };
 }
 
-test('少取：网页上取一堆散料，取到一半被同处的居民先取走大半——页面先说用时，再画出实得与原本要的显示名与数', async (t) => {
+test('少取：网页上取一堆散料，取到一半被同处的居民先取走大半——页面先说用时，再画出实际与原本要的显示名与数', async (t) => {
   const h = await opened(t, 'c1-web-short-');
   const { g, who, page } = h;
   const { engine } = g;
@@ -153,6 +154,37 @@ test('少取：网页上取一堆散料，取到一半被同处的居民先取�
     assert.equal(shown.value, String(reply.facts[key]), `${key} 的数画出来了`);
   }
   assert.notEqual((await factShown(h.feedback, 'qty')).value, (await factShown(h.feedback, 'asked')).value, '少取：两个数不一样');
+  await page.waitForFunction(() => document.body.dataset.state === '');
+  await h.clean();
+});
+
+test('取满：网页上取一堆散料，没人来抢——回包里实际与原本要相等，页面只说用时，不画这组对比', async (t) => {
+  const h = await opened(t, 'c1-web-full-');
+  const { g, who, page } = h;
+  const { engine } = g;
+  const heap = g.menu(null).scene.sources
+    .map((/** @type {any} */ s) => ({ place: String(s.place), stock: String(s.stock), d: drawnAt(engine, g.state, s.place).find((x) => x.stock === s.stock) }))
+    .find((/** @type {any} */ x) => x.d !== undefined && x.d.matter.needsContainer === false && heapAvailable(engine, g.state, x.place, x.d) > 6n);
+  assert.ok(heap !== undefined, '前提：眼前有一堆散着的东西');
+  const { place, stock, d } = heap;
+  const mine = gatherHere(engine, g.state, who, place, d, 2);
+  assert.ok(mine !== null && mine.qty >= 1, `前提：玩家背得动至少一件（${mine?.qty}）`);
+  await h.load();
+  const v = await h.V();
+  const card = v.menu.find((/** @type {any} */ a) => Object.hasOwn(a.slots, 'point') && Object.hasOwn(a.slots, 'method'));
+  assert.ok(card !== undefined, '菜单里有取用那张卡');
+  const pickOption = (/** @type {string} */ slot, /** @type {string} */ id) => h.formOf(card.act).locator(`select[data-code="${slot}"]`).selectOption(String(card.slots[slot].indexOf(id)));
+  await pickOption('point', place);
+  await pickOption('stock', stock);
+  await pickOption('method', String(mine.effect.method));
+  await h.formOf(card.act).locator('input').fill(String(mine.minutes));
+  const reply = await h.submit(card.act);
+  assert.equal(reply.result, 'ok', JSON.stringify(reply));
+  assert.ok(reply.facts.qty >= 1 && reply.facts.qty === reply.facts.asked, `回包照样带着两个数，取满时相等（${JSON.stringify(reply.facts)}）`);
+  // 页面：说了用时；实际与原本要这组对比不画。
+  assert.equal(await h.feedback.getAttribute('data-result'), 'ok');
+  assert.equal(await h.feedback.locator('[data-value]').first().getAttribute('data-value'), String(reply.advancedMinutes), '反馈区显示用时');
+  for (const key of ['qty', 'asked']) assert.equal(await h.feedback.locator(`[data-code="${LAYOUT.facts[key]}"]`).count(), 0, `取满：页面不画 ${key}`);
   await page.waitForFunction(() => document.body.dataset.state === '');
   await h.clean();
 });

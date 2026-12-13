@@ -30,6 +30,7 @@ import { dim, dimOrNull } from '../../kernel/dimensions.mjs';
 import { fixedDivide8, fixedMultiply8, fixedUnits8 } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { awake, terminated } from '../body/action-capacity.mjs';
+import { possible } from '../load/primitive-writers.mjs';
 import { accountsOf, isPiece, isSpendable, lotSpot, parseAccount, physicalItemOf, takePairs, countNumber, minQty, readQty } from '../economy/ledger.mjs';
 import { governorOf } from '../polity/govern.mjs';
 import { placeChainOf, placeOf } from '../place/zone.mjs';
@@ -59,16 +60,6 @@ import { householdOf, householdView, marketDay, marketOf, meetAtHome, pantryOf, 
 
 /** 眼前就做得成。 @type {[number, number]} */
 const SURE = [1, 1];
-const REFUSALS = Object.freeze(['E-ACT-PRECONDITION', 'E-ACT-CAPACITY', 'E-ACT-WRITER-NOT-READY']);
-
-/** 世界或身体不许可的（写者会拒的）即 null，别的错照抛。 @template T @param {() => T} f @returns {T | null} */
-function possible(f) {
-  try { return f(); } catch (e) {
-    if (e instanceof KernelError && REFUSALS.includes(e.code)) return null;
-    throw e;
-  }
-}
-
 /**
  * 下一次该想的时刻：各条需要照醒着的速度走，最早到下一个要紧点（本人的感知点、登记的档、致死点）的时刻；哪条都不再变重为 null。
  * @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @param {ReadonlyArray<Course>} courses @returns {number | null}

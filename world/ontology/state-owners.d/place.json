@@ -14,7 +14,7 @@
  "pathTypes": {"growth.*": "opaque:存量单元的再生记录（rules/place/regrowth.mjs）：野生类 {rem 再生不足一个存量单位的整数余数（分母 = 承载量 × 标度，十进制串）}；农田作物 {stage 发育阶段 休眠/生长/成熟, milli 已累积积温（毫度日整数）}；总纲 4.4、G-09"},
  "keyKinds": {"growth.*": [["place"]]},
  "systems": {
-  "take": {"primitiveWriter": {"ops": ["take"], "handler": "rules/place/resource-field.mjs#takeWriter"}},
+  "take": {"primitiveWriter": {"ops": ["take"], "handler": "rules/place/resource-field.mjs#takeWriter"}, "interruptWriter": {"ops": ["take"], "handler": "rules/place/resource-field.mjs#takeInterrupted"}},
   "stow": {"primitiveWriter": {"ops": ["stow"], "handler": "rules/place/stow.mjs#stowWriter"}},
   "provision": {"primitiveWriter": {"ops": ["provision"], "handler": "rules/gen/provision.mjs#provisionWriter"}},
   "growth": {"cadenceHook": {"handler": "rules/place/regrowth.mjs#growthTick", "cadenceTable": "growth", "cadenceKey": "tickMinutes", "phaseOffset": 0, "phase": "world", "sortKey": 0}}

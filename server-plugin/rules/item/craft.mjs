@@ -15,7 +15,13 @@
 //     （qualityTier 只挂逐件实例）；退场条件 = 实例化产出与品质档、或原料可回收属性建成后，改出次品或退回部分原料。
 //   maxMinutes 与人清醒只在开工时查（准入）；开工把读到的熟练度随活动记录存着（写者交回 hold，内核到期结算时经 ctx.held 交还），到期按它结算：耗时、成败、产出即开工时的计划，
 //   练习分钟按配方标准工时 × 批数（不按熟练度或减益拉长的实际耗时，做坏也照练），中途身体状态让读数降了不作废；到期只现核原料与工具够得着，按实有的批数做，
-//   并交回事实 {batches 实做批数, failed 其中做坏的, asked 开工时要做的}。做到一半人做不下去了（失去清醒、人没了）由内核打断：料还没动，什么也不出，随活动存着的熟练度一并没了。
+//   并交回事实 {batches 实做批数, failed 其中做坏的, asked 开工时要做的}。
+//   做到一半人做不下去了（失去清醒、人没了）由内核打断（craftInterrupted；李白 12-13 裁 A，总纲 2.5 按实结算）：已经做完的整批照实落账——
+//     做完的批数 = ⌊要做的批数 × 已过分钟 ÷ 原定分钟⌋（每批耗时相同，load/primitive-writers.mjs#wholeDone），再按此刻够得着的料取做得了的批数；
+//     这几批与到期结算同一份计划、同一个写法（扣料、出成品与洒落、记练习，成败按开工锁定的熟练度与同一组逐批抽签的前几批），事实同样是 {batches, failed, asked}；
+//     没成形的那半批不扣料、不出东西，一批都没做完的什么也不动。随活动存着的熟练度随活动记录一并删去。
+//     阶段性简化（总纲 1.3.3）：半成品未建模——做到一半的那一批料原样还在、花掉的工夫不留痕迹；原因：散货批次没有「加工进度」的落点；
+//     前置依赖与退场里程碑：引入半成品或废料系统后，半批改记半成品（或按进度损耗），本条撤除。
 //   产出：做成的批次里每个产出行 qty（fixed 分布）× 成批数 件；洒落 = ⌊产出件数 × lookup(rules.crafting.skillYieldCurve, s)⌋ 件，落在行动者脚下这一格（脚下这一处已有本人同种的堆即并进去，
 //     记在行动者名下，可再拾），其余是成品（并进行动者随身同用途的那一批散货）；记进哪一户都只问账本的唯一入账点 ledger.mjs#lotFor。成品 + 洒落 = 产出件数，一件不丢。
 //     取整向下：件数 × 比例不足 1 即不洒（例：新手比例 0.1，一批 5 件洒 0 件，两批 10 件洒 1 件；李白 12-02 裁定 5）。
@@ -34,7 +40,7 @@ import { kindOfEntity, readPath } from '../../kernel/storage.mjs';
 import { PHASE } from '../../kernel/transaction.mjs';
 import { fixedUnits, fixedMultiply, fixedScale, fixedToNumber } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
-import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
+import { possible, registerInterruptWriter, registerPrimitiveWriter, wholeDone } from '../load/primitive-writers.mjs';
 import { awake } from '../body/action-capacity.mjs';
 import { LEDGER, accountsOf, drawAcross, lotFor, parseAccount, physicalItemOf, post } from '../economy/ledger.mjs';
 import { distributionMax, drawByKey } from '../gen/sample.mjs';
@@ -403,5 +409,30 @@ export function craftWriter(engine, state, effect, ctx) {
   };
 }
 
+/**
+ * craft 的打断写者（见文件头）：已经做完的整批照实落账，交回事实 {batches, failed, asked}；一批都没做完、料或工具已够不着即没有要落的账。
+ * @param {CraftEngine} engine @param {object} state @param {Record<string, unknown>} effect @param {{start: number, elapsed: number, planned: number, held?: unknown}} ctx
+ * @returns {((tx: unknown) => Record<string, number>) | undefined}
+ */
+export function craftInterrupted(engine, state, effect, ctx) {
+  const asked = Number(effect.batches);
+  const done = wholeDone(asked, ctx);
+  if (done < 1 || typeof ctx.held !== 'number') return undefined;
+  const locked = ctx.held;
+  // 与到期结算同一份核对：按开工锁定的熟练度排前 done 批的计划，人还得有个落脚处（洒落要落地）。
+  const plan = possible(() => {
+    const p = planCraft(engine, state, { ...effect, batches: done }, ctx.start, locked);
+    hereOf(engine, state, p.actor);
+    return p;
+  });
+  if (plan === null) return undefined;
+  return (tx) => {
+    writeCraft(engine, state, plan, tx);
+    return { batches: plan.batches, failed: plan.failed, asked };
+  };
+}
+
 /** craft 原语写者的登记项（systems.craft.primitiveWriter；item 域 manifest 收齐）。 */
 export const CRAFT_WRITER = registerPrimitiveWriter('rules/item/craft.mjs#craftWriter', craftWriter);
+/** craft 打断写者的登记项（systems.craft.interruptWriter；item 域 manifest 收齐）。 */
+export const CRAFT_INTERRUPTED = registerInterruptWriter('rules/item/craft.mjs#craftInterrupted', craftInterrupted);

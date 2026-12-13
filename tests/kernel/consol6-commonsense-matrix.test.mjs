@@ -103,6 +103,22 @@ function lifecycleFiles() {
 }
 
 /** 名下各批货连同放在哪儿（账户、件数、落点），与人站的那一格：只随人做的事变，不随时间变。 */
+/** 身体各条需要此刻的严重度（只读推算到此刻）。 */
+const feeling = (g, id) => text(needCourses(g.engine, g.state, id, now(g)).map((c) => [c.row.id, c.s]));
+/**
+ * 被打断时东西对不对（李白 12-13 裁 A：做完的整件照实落袋，没做完的那一件不算）：打断事实没报做完几件的，手上一件不变（不白得、不白丢）；
+ * 报了的，报的数不超过原本要的，而且真的落了账——手上的东西变了，或身体的需要变了（就着水源喝不经手上）。
+ */
+function settledRight(g, id, facts, held, felt, what) {
+  const done = Number(facts.qty ?? facts.batches ?? 0);
+  if (done === 0) {
+    assert.deepEqual(totals(g, id), held, `${what}：打断时一件都没做完，不白得、不白丢东西`);
+    return;
+  }
+  assert.ok(done >= 1 && done <= Number(facts.asked), `${what}：报的做完件数 ${done} 在 1 与原本要的 ${facts.asked} 之间`);
+  assert.ok(text(totals(g, id)) !== text(held) || feeling(g, id) !== felt, `${what}：打断事实报做完了 ${done} 件，却什么都没落下`);
+}
+
 const deeds = (g, id) => text({
   at: cellOf(g, id),
   lots: accountsOf(g.engine, g.state, id).filter((a) => a.balance > 0).map((a) => [a.account, a.balance, lotSpot(g.engine, g.state, a.account)]).sort((a, b) => (String(a[0]) < String(b[0]) ? -1 : 1)),
@@ -298,13 +314,14 @@ const DIMENSIONS = [
         // 做不下去的那一刻：清醒的人失去清醒，睡着的人被弄醒（同一条状态行，方向相反）。
         const up = awake(engine, g.state, who).ok;
         const held = totals(g, who);
+        const felt = feeling(g, who);
         const r = tx(g, (t) => (up ? addStatus(engine, g.state, who, status, status, t, now(g)) : removeStatus(engine, g.state, who, status, t)));
         ok(r);
         assert.equal(r.ended.length, 1, `${act}：这笔写入里恰打断一件活动`);
         const [cut] = r.ended;
         assert.deepEqual([cut.actor, cut.code, cut.facts.elapsed, cut.facts.planned, typeof cut.facts.cause], [who, 'E-ACT-CAPACITY', elapsed, started.minutes, 'string'], `${act}：带原因、已过分钟与原定分钟`);
         assert.equal(g.state.activities?.[who], undefined, `${act}：不留活动记录`);
-        assert.deepEqual(totals(g, who), held, `${act}：打断不白得、不白丢东西`);
+        settledRight(g, who, cut.facts, held, felt, act);
         for (const e of plan.proposal.effects) {
           if (typeof e.place === 'string' && !inPlace(engine, g.state, from, e.place)) assert.equal(inPlace(engine, g.state, cellOf(g, who), e.place), false, `${act}：没走到 ${e.place} 的不算到`);
         }
@@ -314,8 +331,7 @@ const DIMENSIONS = [
       }
       assert.ok(outcomes.timed > 0, `菜单里至少有一个要花时间的动作被跑到（${text(outcomes)}）`);
       assert.ok(outcomes.waits > 0, `菜单里的等待被跑到（${text(outcomes)}）`);
-      // 防缺口：凡登记了打断写者的原语（走到半路、睡到一半各有要收的尾），矩阵必须真的跑到。
-      for (const op of engine.interruptWriters.keys()) assert.ok(timedOps.includes(op), `登记了打断写者的原语 ${op} 没被矩阵跑到（跑到的：${[...new Set(timedOps)].join()}）`);
+      assert.ok(timedOps.length > 0, '菜单里跑到了要花时间的原语');
     },
   },
   {
@@ -379,6 +395,9 @@ const DIMENSIONS = [
       const ops = timedOps(probe.g.engine);
       assert.ok(ops.length > 0, '前提：扫到了要花时间的原语');
       for (const op of ops) assert.equal(typeof SCENES[op], 'function', `要花时间的原语 ${op} 在矩阵里没有情景（扫到的：${ops.join()}）`);
+      // 防缺口：凡登记了打断写者的原语（走到半路、睡到一半、做工取用吃喝做完的整件各有要收的尾），都在下面逐个真的被打断一次。
+      /** @type {string[]} 真的被打断过的原语 */
+      const cutOps = [];
       for (const op of ops) {
         const h = await openWorld(root('c6-op-'));
         const { g, who } = h;
@@ -397,11 +416,13 @@ const DIMENSIONS = [
         // 清醒的人失去清醒，睡着的人被弄醒（同一条状态行，方向相反）。
         const up = awake(engine, g.state, who).ok;
         const held = totals(g, who);
+        const felt = feeling(g, who);
         const r = tx(g, (t) => (up ? addStatus(engine, g.state, who, status, status, t, now(g)) : removeStatus(engine, g.state, who, status, t)));
         ok(r);
         assert.deepEqual(r.ended.map((e) => [e.actor, e.code, e.facts.elapsed, e.facts.planned, typeof e.facts.cause]), [[who, 'E-ACT-CAPACITY', now(g) - start, started.minutes, 'string']], `${op}：恰打断这一件，带原因、已过分钟与原定分钟`);
         assert.equal(g.state.activities?.[who], undefined, `${op}：被打断不留活动记录`);
-        assert.deepEqual(totals(g, who), held, `${op}：被打断不白得、不白丢东西`);
+        settledRight(g, who, r.ended[0].facts, held, felt, op);
+        cutOps.push(op);
         for (const e of begun.proposal.effects) {
           if (typeof e.place === 'string' && !inPlace(engine, g.state, from, e.place)) assert.equal(inPlace(engine, g.state, cellOf(g, who), e.place), false, `${op}：没走到 ${e.place} 的不算到`);
         }
@@ -427,6 +448,7 @@ const DIMENSIONS = [
         assert.equal(left, !onlyTime, `${op}：到期${onlyTime ? '不该' : '应当'}留下做过的事`);
         assert.deepEqual(conservationCheck(engine, g.state), [], `${op}：到期后账目守恒`);
       }
+      for (const op of probe.g.engine.interruptWriters.keys()) assert.ok(cutOps.includes(op), `登记了打断写者的原语 ${op} 没被矩阵真的打断过（打断过的：${cutOps.join()}）`);
     },
   },
   {

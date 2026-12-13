@@ -592,3 +592,185 @@ test('15. 到家放下锅罐与玩家存放同一个耗时原语：拿主意那�
   assert.equal(atHome(), lying + qty, '一件不少地落在家里');
   assert.deepEqual(conservationCheck(engine, g.state), []);
 });
+
+/** 把时钟往后拨 minutes 分钟，不经调度器（同 settleNow 的写法）：这几分钟里别人什么也没做，眼前的数只由被测的这件事决定。 */
+const skip = (g, minutes) => ok(tx(g, (t) => writePath(g.state, g.engine.P.clock_minute(), now(g) + minutes, t)));
+/** 失去清醒（状态写者挂上睡着），交回这笔写入打断的那一件。 */
+function knockOut(g, who) {
+  const r = tx(g, (t) => addStatus(g.engine, g.state, who, ASLEEP, ASLEEP, t, now(g)));
+  ok(r);
+  assert.deepEqual(r.ended.map((e) => [e.actor, e.code]), [[who, 'E-ACT-CAPACITY']], '恰打断这一件');
+  assert.equal(g.state.activities?.[who], undefined, '不留活动记录');
+  return { facts: r.ended[0].facts, events: r.events ?? [] };
+}
+/** 这笔写入里的摄入事件：[谁, 实际吃喝的件数, 原本要的件数]。 */
+const consumed = (events) => events.filter((e) => e.verb === 'verb_consume').map((e) => { const p = Object(e.payload); return [p.subject, p.qty, p.asked]; });
+const comeTo = (g, who) => ok(tx(g, (t) => removeStatus(g.engine, g.state, who, ASLEEP, t)));
+/** 各门技能的存储值。 */
+const storedSkills = (g, who) => Object.fromEntries(Object.entries(g.state.skills?.[who] ?? {}).map(([k, v]) => [k, Number(Object(v).stored)]));
+
+test('16. 两批做工做完第一批后失去清醒：做完的那一批照实落账（出一批的粉、扣一批的料、记一批的练习），没成形的第二批不扣料不出东西，与只做一批到期逐项相同；做完两批时料只剩一批半的只落一批', async () => {
+  // 对照：同一位居民同一刻只做一批，做到到期。
+  const one = await miller('c1-craft-one-', 2 * PER_BATCH);
+  const skilled = storedSkills(one.g, one.who);
+  ok(startActivity(one.g.engine, one.g.state, craftOf(one.who, 1), one.who));
+  const whole = settleNow(one.g, one.who);
+  ok(whole);
+  const practised = storedSkills(one.g, one.who);
+  assert.ok(Object.keys(practised).some((k) => practised[k] > (skilled[k] ?? 0)), '前提：做完一批有练习长进');
+  // 两批：做完第一批的工夫后失去清醒（时间真的过去）。
+  const { g, who } = await miller('c1-craft-half-', 2 * PER_BATCH);
+  assert.equal(who, one.who, '前提：两个世界挑到同一位居民');
+  const flour = sumOf(g, who, FLOUR);
+  const started = startActivity(g.engine, g.state, craftOf(who, 2), who);
+  ok(started);
+  const elapsed = Math.ceil(started.minutes / 2);
+  assert.ok(elapsed < started.minutes, '前提：做完第一批时第二批还没做完');
+  ok(g.advance(elapsed));
+  const cut = knockOut(g, who);
+  assert.deepEqual(cut.facts, { batches: 1, failed: whole.facts.failed, asked: 2, cause: ASLEEP, elapsed, planned: started.minutes }, '做完一批、原本要两批（成败与只做一批的同一签）');
+  assert.equal(sumOf(g, who, FLOUR) - flour, PER_BATCH * (1 - Number(cut.facts.failed)), '出一批的粉（做坏的不出）');
+  assert.equal(carried(g, who, OATS).reduce((n, a) => n + a.balance, 0), PER_BATCH, '只扣一批的料，第二批的料原样还在');
+  const got = storedSkills(g, who);
+  assert.deepEqual(Object.keys(got).sort(), Object.keys(practised).sort());
+  for (const k of Object.keys(practised)) assert.ok(Math.abs(got[k] - practised[k]) < 1e-9, `${k}：练习记一批（${got[k]}，只做一批到期的是 ${practised[k]}）`);
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+  // 醒来再开三批，做完两批的工夫时料只剩一批半：按够得着的料只落一批。
+  comeTo(g, who);
+  giveOats(g, who, 2 * PER_BATCH);
+  const flour2 = sumOf(g, who, FLOUR);
+  const again = startActivity(g.engine, g.state, craftOf(who, 3), who);
+  ok(again);
+  const two = Math.ceil((2 * again.minutes) / 3);
+  assert.ok(two < again.minutes, '前提：做完两批时第三批还没做完');
+  skip(g, two);
+  leaveOats(g, who, PER_BATCH + PER_BATCH / 2);
+  const short = knockOut(g, who);
+  assert.deepEqual([short.facts.batches, short.facts.asked, short.facts.elapsed, short.facts.planned], [1, 3, two, again.minutes], '做完两批的工夫、料只够一批：落一批');
+  assert.equal(sumOf(g, who, FLOUR) - flour2, PER_BATCH * (1 - Number(short.facts.failed)));
+  assert.equal(carried(g, who, OATS).reduce((n, a) => n + a.balance, 0), PER_BATCH / 2, '只扣一批的料');
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+});
+
+test('17. 取到一半失去清醒：已取到手的整件照实落账并说明原本要取几件；那里已经空了的什么也取不到；都不留活动记录', async () => {
+  const { g, who, residents } = await open('c1-take-cut-');
+  const { engine } = g;
+  const { point, d, take } = atDrawPoint(g, who);
+  const pair = takePairOfMaterial(engine, d.stock);
+  const source = { unit: String(dim(engine, g.state, 'place', point, 'accessStock').value), stockResource: pair.stockResource, product: pair.product };
+  // 同一个取用原语，投入的分钟加倍：做到一半正好是原定分钟的一半。
+  const effort = 2 * Number(take.effect.effortMinutes);
+  const effect = { ...take.effect, effortMinutes: effort };
+  const had = sumOf(g, who, pair.product);
+  const there = stockTakeAvailable(engine, g.state, source);
+  const started = startActivity(engine, g.state, { effects: [effect] }, who);
+  ok(started);
+  assert.equal(started.minutes, effort);
+  const asked = Number(g.state.activities[who].held[0]);
+  assert.ok(asked >= 2, `前提：打算取两件以上（${asked}）`);
+  skip(g, effort / 2);
+  const cut = knockOut(g, who);
+  // 手算：一半的工夫取到一半的件数，向下取整。
+  const half = Math.floor(asked / 2);
+  assert.deepEqual(cut.facts, { qty: half, asked, cause: ASLEEP, elapsed: effort / 2, planned: effort });
+  assert.equal(sumOf(g, who, pair.product) - had, half, '手上多出取到的整件');
+  assert.equal(there - stockTakeAvailable(engine, g.state, source), half, '那里少了同样多');
+  assert.deepEqual(conservationCheck(engine, g.state), []);
+  // 醒来再取：取到一半时那里已经被别人取空，什么也取不到，只收尾。
+  comeTo(g, who);
+  const kept = sumOf(g, who, pair.product);
+  const again = startActivity(engine, g.state, { effects: [effect] }, who);
+  ok(again);
+  ok(tx(g, (t) => postStockTake(engine, g.state, { ...source, qty: stockTakeAvailable(engine, g.state, source), holder: residents[0], reason: 'verb_take' }, t)));
+  skip(g, effort / 2);
+  const dry = knockOut(g, who);
+  assert.deepEqual(dry.facts, { cause: ASLEEP, elapsed: effort / 2, planned: effort }, '没有取到的件数可报');
+  assert.equal(sumOf(g, who, pair.product), kept);
+  assert.deepEqual(conservationCheck(engine, g.state), []);
+});
+
+test('18. 喝到一半失去清醒：已喝下去的整件照实落账（货少了这么多、摄入事件记这么多），并说明原本要喝几件；刚端起来的、货已不在手边的什么也不动', async () => {
+  const { g, who } = await open('c1-sip-cut-');
+  const { engine } = g;
+  const { d, take } = atDrawPoint(g, who);
+  const drink = takePairOfMaterial(engine, d.stock).product;
+  const lose = (account, qty) => ok(tx(g, (t) => post(engine, g.state, { legs: [{ account, delta: -qty }, { sink: 'sink_loss', resource: drink, qty }], reason: 'verb_take' }, t)));
+  for (const a of lots(g, who, drink)) lose(a.account, a.balance);
+  ok(g.submitProposal({ effects: [{ ...take.effect, maxQty: 900 }] }));
+  const asked = sumOf(g, who, drink);
+  const named = lots(g, who, drink)[0];
+  const sip = (qty) => startActivity(engine, g.state, { effects: [{ op: 'ingest', actor: who, account: named.account, qty }] }, who);
+  const started = sip(asked);
+  ok(started);
+  // 手算：水 1 件 1 克，喝的速率 0.3 千克每分钟（rules.body.intake），900 件要 3 分钟；喝了 1 分钟是 300 件。
+  assert.deepEqual([asked, started.minutes], [900, 3], '前提：打到 900 件，喝完要 3 分钟');
+  skip(g, 1);
+  const cut = knockOut(g, who);
+  assert.deepEqual(cut.facts, { qty: 300, asked: 900, cause: ASLEEP, elapsed: 1, planned: 3 });
+  assert.equal(sumOf(g, who, drink), 600, '货少了喝下去的 300 件');
+  assert.deepEqual(consumed(cut.events), [[who, 300, 900]], '摄入事件恰一条，记实际喝下的与原本要的');
+  assert.deepEqual(conservationCheck(engine, g.state), []);
+  // 刚端起来（一分钟没过）就失去清醒：一件都没喝完，什么也不动。
+  comeTo(g, who);
+  const rest = sip(600);
+  ok(rest);
+  const none = knockOut(g, who);
+  assert.deepEqual(none.facts, { cause: ASLEEP, elapsed: 0, planned: rest.minutes });
+  assert.equal(sumOf(g, who, drink), 600);
+  assert.deepEqual(consumed(none.events), []);
+  // 喝到一半货被拿光：没有可喝的，只收尾。
+  comeTo(g, who);
+  ok(sip(600));
+  for (const a of lots(g, who, drink)) lose(a.account, a.balance);
+  skip(g, 1);
+  const gone = knockOut(g, who);
+  assert.deepEqual(gone.facts, { cause: ASLEEP, elapsed: 1, planned: rest.minutes });
+  assert.deepEqual(consumed(gone.events), []);
+  assert.deepEqual(conservationCheck(engine, g.state), []);
+});
+
+test('19. 就着水源喝到一半失去清醒：已喝下去的整件照实落账（水源少了这么多），并说明原本要喝几件', async () => {
+  const { g, who } = await open('c1-source-cut-');
+  const { engine } = g;
+  const { point, d } = atDrawPoint(g, who);
+  const pair = takePairOfMaterial(engine, d.stock);
+  const source = { unit: String(dim(engine, g.state, 'place', point, 'accessStock').value), stockResource: pair.stockResource, product: pair.product };
+  const there = stockTakeAvailable(engine, g.state, source);
+  const held = sumOf(g, who, pair.product);
+  const started = startActivity(engine, g.state, { effects: [{ op: 'ingest.stock', actor: who, place: point, stock: d.stock, qty: 600 }] }, who);
+  ok(started);
+  // 手算：600 件 × 1 克 ÷ 0.3 千克每分钟 = 2 分钟；喝了 1 分钟是 300 件。
+  assert.equal(started.minutes, 2, '前提：喝 600 件要 2 分钟');
+  skip(g, 1);
+  const cut = knockOut(g, who);
+  assert.deepEqual(cut.facts, { qty: 300, asked: 600, cause: ASLEEP, elapsed: 1, planned: 2 });
+  assert.equal(there - stockTakeAvailable(engine, g.state, source), 300, '水源少了喝下去的 300 件');
+  assert.equal(sumOf(g, who, pair.product), held, '不经手上的容器');
+  assert.deepEqual(consumed(cut.events), [[who, 300, 600]]);
+  assert.deepEqual(conservationCheck(engine, g.state), []);
+});
+
+test('20. 睡着的人被弄醒的那一刻亏空结算到致死线：死照样提交，弄醒这笔写入不报错，活动记录已清，不留睡着的状态', async () => {
+  const { g, residents } = await open('c1-wake-die-');
+  const { engine, state } = g;
+  ok(g.advance(420 - now(g)));
+  const who = residents.find((id) => state.activities?.[id] === undefined && (sleepMinutes(engine, state, id) ?? 0) > 12);
+  assert.ok(who !== undefined, '前提：有闲着又欠觉的居民');
+  const started = startActivity(engine, state, { effects: [{ op: 'sleep', actor: who }] }, who);
+  ok(started);
+  // 入睡那一刻亏空已结算到此刻。把口渴定到致死线前最后一格（10⁸ 标度差 1）：睡着也照常失水，再过 5 分钟结算就到线。
+  ok(tx(g, (t) => {
+    if (state.statuses?.[who]?.[THIRST] === undefined) addStatus(engine, state, who, THIRST, THIRST, t, now(g));
+    setSeverity(engine, state, who, THIRST, 99999999n, t);
+  }));
+  assert.notEqual(state.activities?.[who], undefined, '前提：还睡着（定严重度没有把人弄醒）');
+  ok(g.advance(5));
+  assert.equal(state.terminated?.[who], undefined, '前提：亏空还没结算到这一刻，人还在');
+  const r = tx(g, (t) => removeStatus(engine, state, who, ASLEEP, t));
+  ok(r);
+  assert.deepEqual(r.ended, [{ actor: who, code: 'E-ACT-CAPACITY', facts: { cause: ASLEEP, elapsed: 5, planned: started.minutes } }]);
+  assert.notEqual(state.terminated?.[who], undefined, '结算到这一刻人已经渴死：死已提交');
+  assert.equal(state.activities?.[who], undefined);
+  assert.equal(state.statuses?.[who]?.[ASLEEP], undefined, '人没了，状态已清');
+  assert.deepEqual(conservationCheck(engine, state), []);
+});

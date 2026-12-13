@@ -2,7 +2,7 @@
 // 修正来源由 index.mjs#capsOf 从 DOMAINS 收齐交 mountKernel（caps.modifierSources），节拍钩子由 mount.mjs 收齐装成 engine.cadenceHooks。
 import { statusStageModifiers } from './stage-mods.mjs';
 import { NEED_TICK_HOOK } from './need.mjs';
-import { INGEST_WRITER, INGEST_STOCK_WRITER } from './ingest.mjs';
+import { INGEST_INTERRUPTED, INGEST_STOCK_INTERRUPTED, INGEST_WRITER, INGEST_STOCK_WRITER } from './ingest.mjs';
 import { SLEEP_INTERRUPTED, SLEEP_WRITER } from './sleep.mjs';
 
 export const STATUS_MANIFEST = Object.freeze({
@@ -12,6 +12,6 @@ export const STATUS_MANIFEST = Object.freeze({
   // 身体需要的整拍推进（卷二十一 :293 healthTick 的需要一半）。
   cadenceHooks: Object.freeze([NEED_TICK_HOOK]),
   primitiveWriters: Object.freeze([INGEST_WRITER, INGEST_STOCK_WRITER, SLEEP_WRITER]),
-  // 睡到一半睡不下去了（kernel/transaction.mjs#interruptActivity）：醒来。
-  interruptWriters: Object.freeze([SLEEP_INTERRUPTED]),
+  // 睡到一半睡不下去了（kernel/transaction.mjs#interruptActivity）：醒来。吃喝到一半做不下去了：已吃喝下去的整件照实落账。
+  interruptWriters: Object.freeze([SLEEP_INTERRUPTED, INGEST_INTERRUPTED, INGEST_STOCK_INTERRUPTED]),
 });

@@ -25,7 +25,7 @@ import { dimOrNull } from '../../kernel/dimensions.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { PHASE } from '../../kernel/transaction.mjs';
-import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
+import { possible, registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { awake, can, terminated } from '../body/action-capacity.mjs';
 import { outfitRule } from '../social/outfit.mjs';
 import { SOCIAL, holdingsOf, holdersOf, openHolding, closeHolding, containingKinds } from '../social/holdings.mjs';
@@ -266,13 +266,7 @@ function writePlan(engine, state, p, tx) {
  * @param {StowEngine} engine @param {object} state @param {Record<string, unknown>} effect @returns {boolean}
  */
 export function stowable(engine, state, effect) {
-  try {
-    planStow(engine, state, effect);
-    return true;
-  } catch (e) {
-    if (e instanceof KernelError && (e.code === 'E-ACT-PRECONDITION' || e.code === 'E-ACT-CAPACITY' || e.code === 'E-ACT-WRITER-NOT-READY')) return false;
-    throw e;
-  }
+  return possible(() => planStow(engine, state, effect)) !== null;
 }
 
 /** stow 的写者（见文件头）。 @param {StowEngine} engine @param {object} state @param {Record<string, unknown>} effect @param {{phase: string}} ctx */

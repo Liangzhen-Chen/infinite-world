@@ -439,6 +439,7 @@ export function submitProposal(engine, state, book, proposal) {
 //     落账与删去活动记录同一事务，过不了即只删记录（时间已经花掉，什么也没做成）。
 //   打断（interruptActivity）：行动者做不下去了——人没了（终止协议调），或能不能自主行动的答案变了（行动者状况的写者经 acrossChange 调）。
 //     在引起它的那笔事务里、赶在那笔状况写入之前，问各原语登记的打断写者（engine.interruptWriters，没登记的原语没有要收的尾）、删活动记录，并记进本事务的 ended；
+//     按实结算：走到半路的落在已走到的地方，睡到一半的醒来，一件件做的事（做工的批、取用与吃喝的件）已做完的整件照实落账并交回事实，没做完的那一件不算；
 //     等着这件活动的推进（scheduler.mjs#advance 的 watch）就停在这一分钟。
 // 只认行动者与时间，不认原语、动作、实体种类或是不是玩家。没有行动者的提案（外来推进请求等）照旧先落账再推进。
 // 活动里的提案没有请求编号（NO_SEQ）：同一件活动在一次推进还是分段推进里到期，结果须相同。
@@ -618,6 +619,8 @@ export function acrossChange(engine, state, actor, tx, change) {
   if (after.ok === before.ok || !busy()) return;
   undoSince(scope, mark);
   interruptActivity(engine, state, actor, String(after.ok ? before.reason : after.reason), tx);
+  // 收尾里人没了（如先把亏空结算到这一刻，恰到致死线）：死是真发生的，照样提交；那笔状况写入不再做（已终止的实体一律拒写）。
+  if (typeof P.terminated === 'function' && readPath(state, P.terminated(actor)) !== undefined) return;
   change();
 }
 

@@ -24,8 +24,8 @@
  },
  "systems": {
   "healthNeed": {"cadenceHook": {"handler": "rules/status/need.mjs#needTick", "cadenceTable": "health", "cadenceKey": "tickMinutes", "phaseOffset": 0, "phase": "body", "sortKey": 0}},
-  "ingest": {"primitiveWriter": {"ops": ["ingest"], "handler": "rules/status/ingest.mjs#ingestWriter"}},
-  "ingestStock": {"primitiveWriter": {"ops": ["ingest.stock"], "handler": "rules/status/ingest.mjs#ingestStockWriter"}},
+  "ingest": {"primitiveWriter": {"ops": ["ingest"], "handler": "rules/status/ingest.mjs#ingestWriter"}, "interruptWriter": {"ops": ["ingest"], "handler": "rules/status/ingest.mjs#ingestInterrupted"}},
+  "ingestStock": {"primitiveWriter": {"ops": ["ingest.stock"], "handler": "rules/status/ingest.mjs#ingestStockWriter"}, "interruptWriter": {"ops": ["ingest.stock"], "handler": "rules/status/ingest.mjs#ingestStockInterrupted"}},
   "sleep": {"primitiveWriter": {"ops": ["sleep"], "handler": "rules/status/sleep.mjs#sleepWriter"}, "interruptWriter": {"ops": ["sleep"], "handler": "rules/status/sleep.mjs#sleepInterrupted"}}
  },
  "rxNamespaces": [

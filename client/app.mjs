@@ -187,19 +187,30 @@ export async function mount(caps) {
   /** 数，或账本数量的十进制整数串（线上账本数量一律是串）。 @param {unknown} v */
   const isCount = (v) => typeof v === 'number' || (typeof v === 'string' && /^-?\d+$/.test(v));
 
+  /** 两个数（isCount）前一个是不是比后一个少：整数按精确的大整数比（账本数量串可以很长），带小数的按数比。 @param {number | string} a @param {number | string} b */
+  const fewer = (a, b) => (Number.isInteger(Number(a)) && Number.isInteger(Number(b)) ? BigInt(a) < BigInt(b) : Number(a) < Number(b));
+
   /** 一条回复的显示节点：操作、结果、原因（错误码的 hint）、用时与单位、存档槽。 @param {Record<string, any>} r */
   const outcome = (r) => {
     const out = [named('span', String(r.op))];
     if (typeof r.result === 'string') out.push(named('span', enumCode('result', r.result)));
     if (typeof r.code === 'string' && nameable(r.code)) out.push(named('span', r.code, HINT));
-    // 做成了先说用时，再说结算的事实（实得几件、原本要几件）。
+    // 做成了先说用时，再说结算的事实（实际比原本要的少时：实际几件、原本要几件）。
     if (r.result === RESULT_OK && r.advancedMinutes > 0) {
       const took = num('span', r.advancedMinutes);
       took.append(' ', named('span', layout.timeUnit));
       out.push(took);
     }
     // 事实（facts；被拒时是拒收事实，做成时是结算事实）：代号值显示其名（如为什么不行），数值配 layout.facts 里该键的显示名；没有显示名的键不露给玩家。
-    for (const [k, v] of Object.entries(r.facts ?? {})) {
+    // 拿来对比的事实（layout.shortfall：原本要的那个键 → 与它比的键，李白 12-13 裁定）：只有实际比原本要的少才说；一样多就是照常做完，这两个数都不显示。
+    const facts = r.facts ?? {};
+    const quiet = new Set();
+    for (const [base, measured] of Object.entries(layout.shortfall)) {
+      const got = measured.find((/** @type {string} */ k) => isCount(facts[k]));
+      if (got !== undefined && isCount(facts[base]) && !fewer(facts[got], facts[base])) [base, got].forEach((k) => quiet.add(k));
+    }
+    for (const [k, v] of Object.entries(facts)) {
+      if (quiet.has(k)) continue;
       if (typeof v === 'string' && nameable(v)) out.push(named('span', v));
       else if (isCount(v) && Object.hasOwn(layout.facts, k)) {
         const f = el('span');

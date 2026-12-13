@@ -19,9 +19,33 @@ export function registerPrimitiveWriter(handlerRef, handler) {
   return handlerEntry(handlerRef, handler);
 }
 
+// 写者世界状态上的拒绝（不够、不在、做不了、还没建）；别的错（参数、数据坏）不在此列。
+const REFUSALS = Object.freeze(['E-ACT-PRECONDITION', 'E-ACT-CAPACITY', 'E-ACT-WRITER-NOT-READY']);
+
+/**
+ * 世界或身体不许可的（写者会拒的）即 null，别的错照抛。全规则层「试着排一份计划、排不成就算了」都用这一个
+ * （居民掂量一件事做不做得成、打断写者看还有没有可落的账）。
+ * @template T @param {() => T} f @returns {T | null}
+ */
+export function possible(f) {
+  try { return f(); } catch (e) {
+    if (e instanceof KernelError && REFUSALS.includes(e.code)) return null;
+    throw e;
+  }
+}
+
+/**
+ * 一件可以一件件（一批批）做的事做到一半被打断时，已经做完的整件数：⌊要做的件数 × 已过分钟 ÷ 原定分钟⌋（各件耗时相同；没做完的那一件不算）。
+ * 打断写者共用（craft 的批、take 与 ingest 的件）：这条换算只在这里（总纲 2.5：进行中的活动可随时打断、按实结算）。
+ * @param {number} asked 开工时要做的件数 @param {{elapsed: number, planned: number}} ctx 内核交来的已过分钟与原定分钟 @returns {number}
+ */
+export function wholeDone(asked, { elapsed, planned }) {
+  return planned > 0 && elapsed > 0 && elapsed < planned ? Math.floor((asked * elapsed) / planned) : 0;
+}
+
 /**
  * 打断写者的登记项（与原语写者同形）：活动做到一半行动者做不下去时（kernel/transaction.mjs#interruptActivity），这个原语要收的尾。
- * handler (engine, state, effect, {index, start, elapsed, held}) → 一笔写入 (tx) => 事实或无；没有要收的尾的原语不登记。
+ * handler (engine, state, effect, {index, start, elapsed, planned, held}) → 一笔写入 (tx) => 事实或无；没有要收的尾的原语不登记。
  * @param {string} handlerRef "<文件>#<函数>" @param {Function} handler @returns {Readonly<{handlerRef: string, handler: Function}>}
  */
 export function registerInterruptWriter(handlerRef, handler) {
