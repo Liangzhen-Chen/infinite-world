@@ -139,6 +139,7 @@ function snapshot(g) {
     log: text(logBook.entries),
     nextSeq: nextRequestSeq(logBook),
     state: sorted(state),
+    raw: text(state),
     due: dueBy(engine, state, engine.P.activities_due, Infinity),
     first: firstDue(engine, state, engine.P.activities_due),
   };
@@ -151,6 +152,7 @@ function same(g, before, what) {
   assert.equal(after.log, before.log, `${what}：日志簿一条不多、一字不改`);
   assert.equal(after.nextSeq, before.nextSeq, `${what}：没有占请求编号`);
   assert.equal(after.state, before.state, `${what}：状态全文不变`);
+  assert.equal(after.raw, before.raw, `${what}：连对象的键序也不变`);
   assert.deepEqual([after.due, after.first], [before.due, before.first], `${what}：内存里的到期队列不变`);
   assert.deepEqual(after.due, dueFromState(g), `${what}：到期队列与直接按状态排出来的一样`);
 }

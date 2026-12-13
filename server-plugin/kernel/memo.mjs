@@ -361,9 +361,15 @@ export function txSet(tx, obj, key, value) {
   obj[key] = value;
 }
 
-/** 删 obj[key]，先记撤销。 @param {import('./transaction.mjs').WriteScope} tx @param {Record<string, unknown>} obj @param {string} key @returns {void} */
+/**
+ * 删 obj[key]，先记撤销。试写作用域（tx.orders 不为 null，kernel/transaction.mjs#tryTransaction）另在头一次删这个对象原有的键之前记下它的键序：
+ * 撤销把删掉的键放回去时会排到对象末尾，试写撤回后要照这份键序排回原样。
+ * @param {import('./transaction.mjs').WriteScope} tx @param {Record<string, unknown>} obj @param {string} key @returns {void}
+ */
 export function txDelete(tx, obj, key) {
   requireScope(tx && tx.state, tx);
+  const orders = tx.orders;
+  if (orders instanceof Map && Object.hasOwn(obj, key) && !orders.has(obj)) orders.set(obj, Object.keys(obj));
   tx.undo.push({ obj, key, had: Object.hasOwn(obj, key), old: obj[key] });
   delete obj[key];
 }

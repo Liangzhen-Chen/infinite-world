@@ -15,7 +15,10 @@ import { GRAMMAR_TOKENS } from './handles.mjs';
 export { requireScope, txSet, txDelete, txTouch } from './memo.mjs';
 
 /** 一件没做完就断了的活动（interruptActivity 记在作用域里，随事务提交交给调用方落簿、回给等着它的人；事务回滚即丢）。 @typedef {Readonly<{actor: string, code: string, facts: Readonly<Record<string, unknown>>}>} Ended */
-/** @typedef {{engine: any, state: any, open: boolean, undo: Array<{obj: any, key: string, had: boolean, old: any}>, touched: Array<import('./memo.mjs').Touch>, events: Array<Readonly<{verb: string, payload: any, targets: readonly string[]}>>, ended: Ended[], past: string[]}} WriteScope */
+/**
+ * orders 只有试写作用域才有（tryTransaction；别的作用域为 null）：试写里删过原有键的对象 → 删之前的键序（memo.mjs#txDelete 记），试写撤回后照它把键序排回原样。
+ * @typedef {{engine: any, state: any, open: boolean, undo: Array<{obj: any, key: string, had: boolean, old: any}>, touched: Array<import('./memo.mjs').Touch>, events: Array<Readonly<{verb: string, payload: any, targets: readonly string[]}>>, ended: Ended[], past: string[], orders: Map<Record<string, unknown>, string[]> | null}} WriteScope
+ */
 
 /**
  * 开写入作用域执行 fn(tx) 并返回结果；fn 抛错时按撤销记录逆序撤回本作用域全部写入（整笔撤销，卷二 :541 第 1 点），再原样抛出。
@@ -31,7 +34,7 @@ export function writeScope(engine, state, fn) {
   if (state === null || typeof state !== 'object' || Array.isArray(state)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'state must be a plain object');
   if (typeof fn !== 'function') throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'writeScope needs a function');
   /** @type {WriteScope} */
-  const tx = { engine, state, open: true, undo: [], touched: [], events: [], ended: [], past: [] };
+  const tx = { engine, state, open: true, undo: [], touched: [], events: [], ended: [], past: [], orders: null };
   try {
     return fn(tx);
   } catch (e) {
@@ -150,6 +153,8 @@ export function runTransaction(engine, state, fn) {
 /**
  * 试写：与 runTransaction 同样开一笔事务做 fn(tx)，做完整笔撤回——状态与缓存代号都回到做之前（undoSince），本作用域的事件与被打断的活动随之丢弃：
  * 不进事件收集簿（engine.eventSinks）、不落日志簿、不占请求编号。fn 抛错同样整笔撤回（writeScope），原样抛出，不经 reportError（试写被拒不是一次真的拒写，不记日志出口）。
+ * 连对象的键序也排回原样：撤销把删掉的原有键放回去时会排到对象末尾（内容相同、插入次序变了）；提交进管线的事务被拒时复演会照样重做一遍、两边一致，
+ * 试写却不进日志、复演不重做（看没看菜单不该让世界有任何不同），所以删原有键之前先记下键序（memo.mjs#txDelete），撤回后照它排回（restoreOrders）。
  * 与 runTransaction 同一处登记「事务已开」：不嵌套，试写里再开事务照样被拒。
  * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {(tx: WriteScope) => void} fn
  */
@@ -157,10 +162,31 @@ function tryTransaction(engine, state, fn) {
   const open = engine.openStates;
   if (open.has(state)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'nested transaction');
   open.add(state);
+  /** @type {NonNullable<WriteScope['orders']>} */
+  const orders = new Map();
   try {
-    writeScope(engine, state, (tx) => { fn(tx); undoSince(tx, WHOLE); });
+    writeScope(engine, state, (tx) => { tx.orders = orders; fn(tx); undoSince(tx, WHOLE); });
   } finally {
+    // 做完撤回的、抛错由 writeScope 撤回的，到这里内容都已回到原样：只差键序。
+    restoreOrders(orders);
     open.delete(state);
+  }
+}
+
+/**
+ * 把试写里删过原有键的对象的键序排回删之前的样子（内容已由撤销还原，键是同一批）：键序已经对的不动；不对的按原序逐个取下再放回。
+ * @param {NonNullable<WriteScope['orders']>} orders
+ */
+function restoreOrders(orders) {
+  for (const [obj, keys] of orders) {
+    const now = Object.keys(obj);
+    if (now.length === keys.length && now.every((k, i) => k === keys[i])) continue;
+    for (const k of keys) {
+      if (!Object.hasOwn(obj, k)) continue;
+      const v = obj[k];
+      delete obj[k];
+      obj[k] = v;
+    }
   }
 }
 
