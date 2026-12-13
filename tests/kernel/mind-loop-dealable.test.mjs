@@ -22,6 +22,7 @@ import { bootRaw, tableOfKind } from '../support/raw-boot.mjs';
 import { ASPECT, VIA, learn, witness } from '../../server-plugin/rules/social/knowing.mjs';
 import { knownSupplies } from '../../server-plugin/rules/social/observer.mjs';
 import { accountsOf, tradeRecords } from '../support/ledger-num.mjs';
+import { standsUntil } from '../support/offer-window.mjs';
 
 const ROOTS = [];
 after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });
@@ -72,7 +73,7 @@ async function saltMarket(tag) {
   const seller = residents.find((r) => r !== id && !members.includes(r) && townOf(g, r) === 'org_town_bs' && g.state.activities?.[r] === undefined);
   move(g, seller, market);
   const salt = grant(g, seller, SALT, 500);
-  tx(g, (t) => postOffer(g.engine, g.state, { from: salt, qty: 500, wantTo: openAccount(g.engine, g.state, seller, { kind: COIN }, 'purpose_general', t), wantQty: 1 }, t));
+  tx(g, (t) => postOffer(g.engine, g.state, { from: salt, qty: 500, wantTo: openAccount(g.engine, g.state, seller, { kind: COIN }, 'purpose_general', t), wantQty: 1, expiresAtMinute: standsUntil(g) }, t));
   assert.equal(tradeRecords(g.engine, g.state).length, 0, '前提：还没有成交');
   const home = rows[id].homePlace;
   const unmet = () => needCourses(g.engine, g.state, id, now(g)).filter((c) => c.row.id === 'bneed_salt');

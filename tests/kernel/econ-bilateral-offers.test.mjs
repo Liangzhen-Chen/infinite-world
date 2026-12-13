@@ -23,6 +23,7 @@ import { express } from '../support/express.mjs';
 import { bootRaw } from '../support/raw-boot.mjs';
 import { testTempRoot, removeTempRoot } from '../support/temp-root.mjs';
 import { accountsOf, tradeRecords } from '../support/ledger-num.mjs';
+import { STANDS, standsUntil } from '../support/offer-window.mjs';
 
 const ROOTS = [];
 const root = (tag) => { const r = testTempRoot(tag); ROOTS.push(r); return r; };
@@ -98,13 +99,15 @@ test('1. 玩家 ↔ NPC：NPC 经规则层挂公开要约，玩家 submitProposa
   const { g, avatar, a, place } = await world('offer-npc-maker-');
   const give = acct(g, a, RATION);
   const wantTo = acct(g, a, COIN);
-  const posted = rule(g, postOffer, { from: give, qty: 2, wantTo, wantQty: 6 });
-  ok(posted);
   const now = clockMinute(g.engine, g.state);
+  // 每张单必带期限（收口五）：显式传一个晚于此刻的到期时刻，写下的单上就是这个数。
+  const till = now + STANDS;
+  const posted = rule(g, postOffer, { from: give, qty: 2, wantTo, wantQty: 6, expiresAtMinute: till });
+  ok(posted);
   assert.deepEqual(posted.out, {
     id: 'offer_0', seq: 0, maker: a, counterparty: null, place,
     give: { account: give, resource: RATION, qty: 2n }, want: { toAccount: wantTo, resource: COIN, qty: 6n },
-    createdAtMinute: now, expiresAtMinute: null, closedAtMinute: null, status: 'open', replyTo: null, thread: null,
+    createdAtMinute: now, expiresAtMinute: till, closedAtMinute: null, status: 'open', replyTo: null, thread: null,
   });
   assert.equal(sumOf(g, a, RATION), 20, '挂单不扣、不锁');
   walk(g, avatar, place);
@@ -127,7 +130,7 @@ test('2. 反向：玩家 submitProposal 挂单，NPC 经规则层应单成交；
   walk(g, avatar, place);
   const myCoin = acct(g, avatar, COIN);
   const myRation = acct(g, avatar, RATION);
-  ok(g.submitProposal({ effects: [{ op: 'offer.post', from: myCoin, qty: 5, wantTo: myRation, wantQty: 2 }] }));
+  ok(g.submitProposal({ effects: [{ op: 'offer.post', from: myCoin, qty: 5, wantTo: myRation, wantQty: 2, minutes: STANDS }] }));
   assert.deepEqual([offer(g, 'offer_0').maker, offer(g, 'offer_0').status], [avatar, 'open']);
   const before = [balOf(g, myCoin), balOf(g, myRation), sumOf(g, b, COIN), sumOf(g, b, RATION)];
   ok(rule(g, acceptOffer, { offer: 'offer_0', from: acct(g, b, RATION) }));
@@ -135,7 +138,7 @@ test('2. 反向：玩家 submitProposal 挂单，NPC 经规则层应单成交；
   assert.equal(offer(g, 'offer_0').status, 'filled');
   assert.equal(worth(g, place).value.value, 5 / 2);
   // 撤单：挂第二单、撤回，NPC 再应单被拒，账与成交记录不动。
-  ok(g.submitProposal({ effects: [{ op: 'offer.post', from: myCoin, qty: 3, wantTo: myRation, wantQty: 1 }] }));
+  ok(g.submitProposal({ effects: [{ op: 'offer.post', from: myCoin, qty: 3, wantTo: myRation, wantQty: 1, minutes: STANDS }] }));
   ok(g.submitProposal({ effects: [{ op: 'offer.cancel', offer: 'offer_1' }] }));
   assert.equal(offer(g, 'offer_1').status, 'cancelled');
   const snap = canonical(g.state);
@@ -147,10 +150,10 @@ test('2. 反向：玩家 submitProposal 挂单，NPC 经规则层应单成交；
 test('3. 安全：玩家替 NPC 挂单、撤 NPC 的单、拿 NPC 的账户应单都被拒 E-ACT-PRECONDITION，账、要约、成交记录零变更', async () => {
   const { g, avatar, a, b, place } = await world('offer-guard-');
   walk(g, avatar, place);
-  ok(rule(g, postOffer, { from: acct(g, a, RATION), qty: 20, wantTo: acct(g, a, COIN), wantQty: 1 }));
+  ok(rule(g, postOffer, { from: acct(g, a, RATION), qty: 20, wantTo: acct(g, a, COIN), wantQty: 1, expiresAtMinute: standsUntil(g) }));
   const snap = ledgerOf(g);
   const cases = [
-    { name: '替 NPC 挂单', e: { op: 'offer.post', from: acct(g, b, RATION), qty: 20, wantTo: recv(b, acct(g, avatar, COIN)), wantQty: 1 } },
+    { name: '替 NPC 挂单', e: { op: 'offer.post', from: acct(g, b, RATION), qty: 20, wantTo: recv(b, acct(g, avatar, COIN)), wantQty: 1, minutes: STANDS } },
     { name: '撤 NPC 的单', e: { op: 'offer.cancel', offer: 'offer_0' } },
     { name: '拿 NPC 的账户应单', e: { op: 'offer.accept', offer: 'offer_0', from: acct(g, b, COIN) } },
   ];
@@ -166,7 +169,7 @@ test('4. 世界实时性：挂单方花光余额、离开原地、要约到期�
   const { g, avatar, a, b, place } = await world('offer-live-');
   // 4a 花光：a 挂出整户口粮，随后与 b 成交卖掉一份；玩家应单时余额不够第一腿。
   const give = acct(g, a, RATION);
-  ok(rule(g, postOffer, { from: give, qty: balOf(g, give), wantTo: acct(g, a, COIN), wantQty: 4 }));
+  ok(rule(g, postOffer, { from: give, qty: balOf(g, give), wantTo: acct(g, a, COIN), wantQty: 4, expiresAtMinute: standsUntil(g) }));
   const m = acct(g, b, COIN);
   ok(runTransaction(g.engine, g.state, (tx) => bilateralTrade(g.engine, g.state, { legs: [{ from: give, to: recv(b, give), qty: 1 }, { from: m, to: recv(a, m), qty: 2 }] }, tx)));
   walk(g, avatar, place);
@@ -174,7 +177,7 @@ test('4. 世界实时性：挂单方花光余额、离开原地、要约到期�
   refused(rule(g, acceptOffer, { offer: 'offer_0', from: acct(g, avatar, COIN) }), 'E-LEDGER-NEGATIVE', '挂单方余额已不够');
   assert.equal(canonical(g.state), snap);
   // 4b 定向：a 只对 b 挂单，化身来应被拒，b 应成交。
-  ok(rule(g, postOffer, { from: acct(g, a, RATION), qty: 1, wantTo: acct(g, a, COIN), wantQty: 3, counterparty: b }));
+  ok(rule(g, postOffer, { from: acct(g, a, RATION), qty: 1, wantTo: acct(g, a, COIN), wantQty: 3, counterparty: b, expiresAtMinute: standsUntil(g) }));
   snap = canonical(g.state);
   refused(rule(g, acceptOffer, { offer: 'offer_1', from: acct(g, avatar, COIN) }), 'E-ACT-PRECONDITION', '第三者抢定向单');
   assert.equal(canonical(g.state), snap);
@@ -189,7 +192,7 @@ test('4. 世界实时性：挂单方花光余额、离开原地、要约到期�
   const logged = tradeRecords(g.engine, g.state).length;
   refused(rule(g, acceptOffer, { offer: 'offer_2', from: acct(g, avatar, COIN) }), 'E-ACT-PRECONDITION', '已到期');
   assert.equal(canonical(g.state), snap);
-  ok(rule(g, postOffer, { from: acct(g, a, RATION), qty: 1, wantTo: acct(g, a, COIN), wantQty: 2 }));
+  ok(rule(g, postOffer, { from: acct(g, a, RATION), qty: 1, wantTo: acct(g, a, COIN), wantQty: 2, expiresAtMinute: standsUntil(g) }));
   assert.deepEqual([offer(g, 'offer_2').status, offer(g, 'offer_2').closedAtMinute], ['expired', now + 5]);
   // 4d 离开原地：两个受控实体在 place 挂单后挂单方走开，化身应单（不同处交实物）被拒；化身跟过去也被拒（要约挂在原地）。
   const tpl = g.state.created[avatar].template;
@@ -198,7 +201,7 @@ test('4. 世界实时性：挂单方花光余额、离开原地、要约到期�
   const second = controlledEntities(g.engine, g.state).find((x) => x !== avatar);
   walk(g, second, place);
   grant(g, second, RATION, 3);
-  ok(g.submitProposal({ effects: [{ op: 'offer.post', from: acct(g, second, RATION), qty: 1, wantTo: recv(second, acct(g, avatar, COIN)), wantQty: 1 }] }));
+  ok(g.submitProposal({ effects: [{ op: 'offer.post', from: acct(g, second, RATION), qty: 1, wantTo: recv(second, acct(g, avatar, COIN)), wantQty: 1, minutes: STANDS }] }));
   const far = Object.values(RAW.dimensionDocs.find((d) => d.kind === 'person').rows).map((p) => p.homePlace).filter((h) => typeof h === 'string' && h !== place).sort()[0];
   ok(g.submitProposal({ effects: [{ op: 'move', subject: second, to: far }] }));
   assert.notEqual(zoneOf(g, second), place, '前提：挂单方已离开原地');
@@ -216,7 +219,7 @@ test('4. 世界实时性：挂单方花光余额、离开原地、要约到期�
 test('5. 防重入：同一要约成交后再应必被拒；同一提案里应两次也整笔被拒', async () => {
   const { g, avatar, a, b, place } = await world('offer-twice-');
   walk(g, avatar, place);
-  ok(rule(g, postOffer, { from: acct(g, a, RATION), qty: 1, wantTo: acct(g, a, COIN), wantQty: 2 }));
+  ok(rule(g, postOffer, { from: acct(g, a, RATION), qty: 1, wantTo: acct(g, a, COIN), wantQty: 2, expiresAtMinute: standsUntil(g) }));
   const from = acct(g, avatar, COIN);
   const snap0 = ledgerOf(g);
   refused(g.submitProposal({ effects: [{ op: 'offer.accept', offer: 'offer_0', from }, { op: 'offer.accept', offer: 'offer_0', from }] }), 'E-ACT-PRECONDITION', '同一提案应两次');
@@ -232,10 +235,10 @@ test('5. 防重入：同一要约成交后再应必被拒；同一提案里应�
 
 test('6. 有界留存：终结的要约在观测窗口后的下一次写入清掉，序号不回收', async () => {
   const { g, a } = await world('offer-window-', { window: 10 });
-  ok(rule(g, postOffer, { from: acct(g, a, RATION), qty: 1, wantTo: acct(g, a, COIN), wantQty: 2 }));
+  ok(rule(g, postOffer, { from: acct(g, a, RATION), qty: 1, wantTo: acct(g, a, COIN), wantQty: 2, expiresAtMinute: standsUntil(g) }));
   ok(rule(g, cancelOffer, { offer: 'offer_0', by: a }));
   ok(g.advance(10));
-  ok(rule(g, postOffer, { from: acct(g, a, RATION), qty: 1, wantTo: acct(g, a, COIN), wantQty: 2 }));
+  ok(rule(g, postOffer, { from: acct(g, a, RATION), qty: 1, wantTo: acct(g, a, COIN), wantQty: 2, expiresAtMinute: standsUntil(g) }));
   assert.deepEqual(g.state.tradeOffers.offers.map((o) => [o.id, o.status]), [['offer_1', 'open']]);
   assert.equal(g.state.tradeOffers.next, 2);
 });
@@ -266,4 +269,30 @@ test('7. 存读档复演：经 submitProposal 挂单 → 存槽 → 复演；再
   assert.equal(offer(g, 'offer_0').status, 'filled');
   assert.deepEqual(worth(g, here).value, { known: true, value: 4, gaps: [] });
   check('应单后');
+});
+
+test('9. 每张单必带期限（收口五，李白 12-13 批文第 2 组）：postOffer 省略、给 null、给不晚于此刻或不是整数的到期时刻一律 E-EFF-PARAM、账簿不动；给了的到期前应得成，到期那一分钟起应不了', async () => {
+  const { g, avatar, a, place } = await world('offer-expiry-required-');
+  walk(g, avatar, place);
+  const now = clockMinute(g.engine, g.state);
+  const args = { from: acct(g, a, RATION), qty: 1, wantTo: acct(g, a, COIN), wantQty: 2 };
+  const book = canonical(g.state.tradeOffers ?? null);
+  for (const [name, bad] of [['省略', {}], ['null', { expiresAtMinute: null }], ['就是此刻', { expiresAtMinute: now }], ['早于此刻', { expiresAtMinute: now - 1 }], ['不是整数', { expiresAtMinute: now + 0.5 }]]) {
+    refused(rule(g, postOffer, { ...args, ...bad }), 'E-EFF-PARAM', `postOffer 到期时刻${name}`);
+  }
+  assert.equal(canonical(g.state.tradeOffers ?? null), book, '被拒的一张都没写进账簿');
+  // 两张单：一张摆 STANDS 分钟、当场应掉（到期前应得成）；一张只摆 2 分钟，过了 2 分钟——到期那一分钟起就不作数，应不了。
+  const long = rule(g, postOffer, { ...args, expiresAtMinute: now + STANDS });
+  const short = rule(g, postOffer, { ...args, expiresAtMinute: now + 2 });
+  ok(long);
+  ok(short);
+  assert.deepEqual([long.out.expiresAtMinute, short.out.expiresAtMinute], [now + STANDS, now + 2], '写下的到期时刻就是传入的数');
+  ok(g.submitProposal({ effects: [{ op: 'offer.accept', offer: long.out.id, from: acct(g, avatar, COIN) }] }));
+  assert.equal(offer(g, long.out.id).status, 'filled');
+  ok(g.advance(2));
+  assert.equal(clockMinute(g.engine, g.state), now + 2, '前提：正好到了那张短单的到期时刻');
+  const coin = sumOf(g, avatar, COIN);
+  refused(g.submitProposal({ effects: [{ op: 'offer.accept', offer: short.out.id, from: acct(g, avatar, COIN) }] }), 'E-ACT-PRECONDITION', '到期的单应不了');
+  assert.equal(sumOf(g, avatar, COIN), coin, '钱一文不动');
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
 });

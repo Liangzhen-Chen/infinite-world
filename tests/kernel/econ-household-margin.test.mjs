@@ -17,6 +17,7 @@ import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld, rowsOf, held } from '../support/alive1-world.mjs';
 import { accountsOf, tradeRecords } from '../support/ledger-num.mjs';
+import { standsUntil } from '../support/offer-window.mjs';
 
 const ROOTS = [];
 after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });
@@ -84,8 +85,8 @@ test('同户两人各有一份余粮：一人挂着卖单未成交，另一人�
   let bid;
   ok(runTransaction(g.engine, g.state, (tx) => {
     const wantTo = openAccount(g.engine, g.state, who, { kind: OATS }, 'purpose_general', tx);
-    bid = postOffer(g.engine, g.state, { from: account(who, COIN), qty: 2, wantTo, wantQty: q }, tx);
-    ask = postOffer(g.engine, g.state, { from: account(a, OATS), qty: q, wantTo: openAccount(g.engine, g.state, a, { kind: COIN }, 'purpose_general', tx), wantQty: 1 }, tx);
+    bid = postOffer(g.engine, g.state, { from: account(who, COIN), qty: 2, wantTo, wantQty: q, expiresAtMinute: standsUntil(g) }, tx);
+    ask = postOffer(g.engine, g.state, { from: account(a, OATS), qty: q, wantTo: openAccount(g.engine, g.state, a, { kind: COIN }, 'purpose_general', tx), wantQty: 1, expiresAtMinute: standsUntil(g) }, tx);
   }));
   const may = () => maySell(g.engine, g.state, b, bid, new Map([[OATS, BigInt(-q)]]), needCourses(g.engine, g.state, b, now(g)), now(g));
   assert.equal(may(), false, '同户 a 挂着的那一单已占掉余量');
@@ -122,7 +123,7 @@ test('通用撮合原语不看卖方家里够不够吃：只核持有余额与�
   ok(runTransaction(g.engine, g.state, (tx) => {
     for (const x of [a, b]) {
       const from = accountsOf(g.engine, g.state, x).find((y) => y.resource === OATS && y.balance > 0).account;
-      offers.push(postOffer(g.engine, g.state, { from, qty: q, wantTo: openAccount(g.engine, g.state, x, { kind: COIN }, 'purpose_general', tx), wantQty: 1 }, tx).id);
+      offers.push(postOffer(g.engine, g.state, { from, qty: q, wantTo: openAccount(g.engine, g.state, x, { kind: COIN }, 'purpose_general', tx), wantQty: 1, expiresAtMinute: standsUntil(g) }, tx).id);
     }
   }));
   if (placeOf(g.engine, g.state, who) !== home) ok(g.submitProposal({ effects: [{ op: 'move', subject: who, to: home }] }));

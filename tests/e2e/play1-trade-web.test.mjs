@@ -21,6 +21,7 @@ import { residentsOf } from '../../server-plugin/rules/gen/residents.mjs';
 import { siteOf } from '../../server-plugin/rules/gen/materialize.mjs';
 import { controlledEntities } from '../../server-plugin/rules/social/control.mjs';
 import { accountsOf } from '../support/ledger-num.mjs';
+import { standsUntil } from '../support/offer-window.mjs';
 
 const REPO = new URL('../../', import.meta.url);
 const json = (/** @type {string} */ rel) => JSON.parse(readFileSync(new URL(rel, REPO), 'utf8'));
@@ -119,7 +120,7 @@ test('PLAY1 买卖：网页里看到同地居民挂单并应单成交、自己�
   const ITEM = VOCAB.resource.entries[goods].item;
   const worth = () => valuation(g.engine, g.state, ITEM, { place: here, basis: money }).value;
   assert.equal(worth().known, false, '前提：此地这货还没有成交行情');
-  assert.ok(runTransaction(g.engine, g.state, (tx) => { postOffer(g.engine, g.state, { from: own(goods), qty: 2, wantTo: own(money), wantQty: 1 }, tx); }).ok);
+  assert.ok(runTransaction(g.engine, g.state, (tx) => { postOffer(g.engine, g.state, { from: own(goods), qty: 2, wantTo: own(money), wantQty: 1, expiresAtMinute: standsUntil(g) }, tx); }).ok);
 
   // 3 网页重画：挂单表列出这条（出物、件数、求物、件数，都是显示名），应单卡出现、候选以挂单内容描述（不露 id）。
   await page.reload();

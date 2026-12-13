@@ -16,6 +16,7 @@ import { postOffer } from '../../server-plugin/rules/economy/offers.mjs';
 import { dimOrNull } from '../../server-plugin/kernel/dimensions.mjs';
 import { zoneAt } from '../../server-plugin/rules/place/zone.mjs';
 import { accountsOf, stockTakeAvailable } from '../support/ledger-num.mjs';
+import { standsUntil } from '../support/offer-window.mjs';
 
 const STATUSES = JSON.parse(readFileSync(new URL('../../world/ontology/dimensions/status.json', import.meta.url), 'utf8')).rows;
 const ROOTS = [];
@@ -70,7 +71,7 @@ const strip = (g, me) => {
 const accountsOfZone = (g, place) => Object.keys(g.state.accounts).flatMap((h) => accountsOf(g.engine, g.state, h))
   .filter((a) => a.resource === 'res_oats' && a.balance > 0 && lotSpot(g.engine, g.state, a.account) && zoneAt(g.engine, g.state, lotSpot(g.engine, g.state, a.account)) === place);
 // 按整拍推进，停在苏醒那一拍（苏醒时的需求值不被之后的时间盖掉）；返回用了几日。
-const offer = (g, args) => runTransaction(g.engine, g.state, (tx) => { postOffer(g.engine, g.state, args, tx); });
+const offer = (g, args) => runTransaction(g.engine, g.state, (tx) => { postOffer(g.engine, g.state, { ...args, expiresAtMinute: standsUntil(g) }, tx); });
 const untilAlive = (g, id, limit = 200) => {
   let minutes = 0;
   while (dead(g, id)) {

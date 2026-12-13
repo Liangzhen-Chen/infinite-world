@@ -23,6 +23,7 @@ import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld, rowsOf, townOf } from '../support/alive1-world.mjs';
 import { bootRaw, tableOfKind } from '../support/raw-boot.mjs';
 import { accountsOf, postStockTake, tradeRecords } from '../support/ledger-num.mjs';
+import { standsUntil } from '../support/offer-window.mjs';
 
 const ROOTS = [];
 after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });
@@ -59,7 +60,7 @@ function strangers(g, residents) {
 /** buyer 挂一张：拿 give 求 want。 */
 function bid(g, buyer, give, qty, want, wantQty) {
   const from = grant(g, buyer, give, qty);
-  return tx(g, (t) => postOffer(g.engine, g.state, { from, qty, wantTo: openAccount(g.engine, g.state, buyer, { kind: want }, 'purpose_general', t), wantQty }, t));
+  return tx(g, (t) => postOffer(g.engine, g.state, { from, qty, wantTo: openAccount(g.engine, g.state, buyer, { kind: want }, 'purpose_general', t), wantQty, expiresAtMinute: standsUntil(g) }, t));
 }
 
 const may = (g, seller, o) => maySell(g.engine, g.state, seller, offerOrNull(g.engine, g.state, o.id), new Map([[o.want.resource, -BigInt(o.want.qty)]]), courses(g, seller), now(g));
@@ -74,10 +75,10 @@ test('废品换不走粮：1 根手杖、可白打的水换 50 kg 燕麦都被�
     stick = openAccount(g.engine, g.state, buyer, { kind: STICK }, 'purpose_general', t);
     post(g.engine, g.state, { legs: [{ source: 'src_genesis', resource: STICK, qty: 1 }, { account: stick, delta: 1 }], reason: 'verb_grant' }, t);
   });
-  const junk = tx(g, (t) => postOffer(g.engine, g.state, { from: stick, qty: 1, wantTo: openAccount(g.engine, g.state, buyer, { kind: OATS }, 'purpose_general', t), wantQty: 50000 }, t));
+  const junk = tx(g, (t) => postOffer(g.engine, g.state, { from: stick, qty: 1, wantTo: openAccount(g.engine, g.state, buyer, { kind: OATS }, 'purpose_general', t), wantQty: 50000, expiresAtMinute: standsUntil(g) }, t));
   tx(g, (t) => postStockTake(g.engine, g.state, { unit: 'loc_bs', stockResource: 'res_mat_potter_clay', product: 'res_clay', qty: 1, holder: buyer, reason: 'verb_take' }, t));
   const clay = accountsOf(g.engine, g.state, buyer).find((x) => x.resource === 'res_clay' && x.balance > 0).account;
-  const mud = tx(g, (t) => postOffer(g.engine, g.state, { from: clay, qty: 1, wantTo: openAccount(g.engine, g.state, buyer, { kind: OATS }, 'purpose_general', t), wantQty: 50000 }, t));
+  const mud = tx(g, (t) => postOffer(g.engine, g.state, { from: clay, qty: 1, wantTo: openAccount(g.engine, g.state, buyer, { kind: OATS }, 'purpose_general', t), wantQty: 50000, expiresAtMinute: standsUntil(g) }, t));
   // 水：卖方家里断了水，但记得水源、可以白打，一样不拿粮换。
   for (const m of householdOf(g.engine, g.state, seller).members) empty(g, m, WATER);
   const wet = /** @type {never} */ ({ maker: buyer, give: { resource: WATER, qty: 1n }, want: { resource: OATS, qty: 50000n } });
@@ -111,7 +112,7 @@ test('废品叫不动工匠：同一张求罐单，出手杖没人接，出铜�
   const offered = (give) => {
     const qty = give === COIN ? w : 1;
     const from = grant(g, buyer, give, qty);
-    return tx(g, (t) => postOffer(g.engine, g.state, { from, qty, wantTo: openAccount(g.engine, g.state, buyer, { kind: 'res_clay_pot' }, 'purpose_general', t), wantQty: 2 }, t));
+    return tx(g, (t) => postOffer(g.engine, g.state, { from, qty, wantTo: openAccount(g.engine, g.state, buyer, { kind: 'res_clay_pot' }, 'purpose_general', t), wantQty: 2, expiresAtMinute: standsUntil(g) }, t));
   };
   const step = () => workStep(g.engine, g.state, potter, null, courses(g, potter), now(g));
   const junk = offered(STICK);
@@ -153,7 +154,7 @@ test('价格不锁死：高价首单之后隔天，较低的正常求购可以�
   // 开局来源只在第 0 日：两张求购单要付的钱先备好。
   const six = grant(g, buyer, COIN, 6);
   const one = grant(g, buyer, COIN, 1);
-  const offer = (from, qty) => tx(g, (t) => postOffer(g.engine, g.state, { from, qty, wantTo: openAccount(g.engine, g.state, buyer, { kind: OATS }, 'purpose_general', t), wantQty: 1000 }, t));
+  const offer = (from, qty) => tx(g, (t) => postOffer(g.engine, g.state, { from, qty, wantTo: openAccount(g.engine, g.state, buyer, { kind: OATS }, 'purpose_general', t), wantQty: 1000, expiresAtMinute: standsUntil(g) }, t));
   assert.equal(may(g, seller, offer(six, 6)), false, '当天仍守首单价');
   assert.equal(g.advance(1440).ok, true);
   assert.ok(now(g) - sold >= 1440 && now(g) - sold < 2880);
@@ -175,7 +176,7 @@ test('收货并户：10 笔 1 钱进同一户，付得出 2 钱；放到地上�
   const coins = accountsOf(g.engine, g.state, a).filter((x) => x.resource === COIN && x.balance > 0);
   assert.deepEqual(coins.map((x) => Number(x.balance)), [10], '10 枚在一户');
   const loaf = grant(g, b, OATS, 10);
-  const price = tx(g, (t) => postOffer(g.engine, g.state, { from: loaf, qty: 1, wantTo: openAccount(g.engine, g.state, b, { kind: COIN }, 'purpose_general', t), wantQty: 2 }, t));
+  const price = tx(g, (t) => postOffer(g.engine, g.state, { from: loaf, qty: 1, wantTo: openAccount(g.engine, g.state, b, { kind: COIN }, 'purpose_general', t), wantQty: 2, expiresAtMinute: standsUntil(g) }, t));
   tx(g, (t) => acceptOffer(g.engine, g.state, { offer: price.id, from: payingAccount(g.engine, g.state, a, offerOrNull(g.engine, g.state, price.id)) }, t));
   assert.equal(total(g, a, COIN), 8);
   // a 把自己那批盐整批放在脚下；b 手里是同键批次，卖回给 a 时另开随身户。
@@ -207,7 +208,7 @@ test('步行在途的人不能隔着出发地成交', async () => {
   const { g, residents } = await open('fixa-walk-');
   const [a, b] = strangers(g, residents.filter((r) => g.state.activities?.[r]?.due === undefined));
   const salt = grant(g, a, SALT, 5);
-  const o = tx(g, (t) => postOffer(g.engine, g.state, { from: salt, qty: 5, wantTo: openAccount(g.engine, g.state, a, { kind: COIN }, 'purpose_general', t), wantQty: 1 }, t));
+  const o = tx(g, (t) => postOffer(g.engine, g.state, { from: salt, qty: 5, wantTo: openAccount(g.engine, g.state, a, { kind: COIN }, 'purpose_general', t), wantQty: 1, expiresAtMinute: standsUntil(g) }, t));
   const coin = grant(g, b, COIN, 3);
   const there = ['loc_bs', 'bld_bs_potter'].find((p) => p !== placeOf(g.engine, g.state, a));
   assert.equal(startActivity(g.engine, g.state, { actor: a, effects: [{ op: 'walk', actor: a, place: there }] }, a).ok, true);
@@ -348,7 +349,7 @@ test('保留价的耗材硬底：做得出这种货、耗材有参照价时，1 
   take('res_mat_oak', 'res_wood', 1);
   for (const [resource, price] of [['res_clay', 40], ['res_wood', 5]]) {
     const from = accountsOf(g.engine, g.state, buyer).find((a) => a.resource === resource && a.balance > 0).account;
-    tx(g, (t) => postOffer(g.engine, g.state, { from, qty: resource === 'res_clay' ? 4 : 1, wantTo: openAccount(g.engine, g.state, buyer, { kind: COIN }, 'purpose_general', t), wantQty: price }, t));
+    tx(g, (t) => postOffer(g.engine, g.state, { from, qty: resource === 'res_clay' ? 4 : 1, wantTo: openAccount(g.engine, g.state, buyer, { kind: COIN }, 'purpose_general', t), wantQty: price, expiresAtMinute: standsUntil(g) }, t));
   }
   // 手算：一批耗材 40 + 5 = 45 铜，出 5 只；1 只至少 ⌈45 × 1 ÷ 5⌉ = 9 铜。
   assert.equal(may(g, seller, bid(g, buyer, COIN, 8, 'res_clay_pot', 1)), false, '8 铜不够耗材');

@@ -14,6 +14,7 @@ import { needCourses } from '../../server-plugin/rules/status/need.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld, rowsOf } from '../support/alive1-world.mjs';
 import { accountsOf, tradeRecords } from '../support/ledger-num.mjs';
+import { standsUntil } from '../support/offer-window.mjs';
 
 const ROOTS = [];
 after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });
@@ -46,7 +47,7 @@ async function market(tag) {
   const w = accountsOf(g.engine, g.state, seller).filter((a) => a.resource === COIN).reduce((s, a) => s + Number(a.balance), 0);
   assert.ok(w >= 1, `前提：卖方手上有铜钱（${w}），出价 W 挂得出单`);
   const from = grant(g, buyer, COIN, w);
-  const offer = tx(g, (t) => postOffer(g.engine, g.state, { from, qty: w, wantTo: openAccount(g.engine, g.state, buyer, { kind: OATS }, 'purpose_general', t), wantQty: 1000 }, t));
+  const offer = tx(g, (t) => postOffer(g.engine, g.state, { from, qty: w, wantTo: openAccount(g.engine, g.state, buyer, { kind: OATS }, 'purpose_general', t), wantQty: 1000, expiresAtMinute: standsUntil(g) }, t));
   const sell = () => {
     const codes = [];
     const prev = useReportSink((rec) => codes.push(rec.code));
@@ -111,7 +112,7 @@ test('挂单人步行在途、名下还有一张开着的单（启程之后才�
   const there = ['loc_bs', 'bld_bs_potter'].find((p) => p !== home);
   assert.equal(startActivity(g.engine, g.state, { actor: buyer, effects: [{ op: 'walk', actor: buyer, place: there }] }, buyer).ok, true);
   assert.equal(offerOrNull(g.engine, g.state, offer.id)?.status, 'cancelled', '前提：启程那一刻原来那张单已撤');
-  const again = tx(g, (t) => postOffer(g.engine, g.state, { from, qty: w, wantTo: offer.want.toAccount, wantQty: 1000 }, t));
+  const again = tx(g, (t) => postOffer(g.engine, g.state, { from, qty: w, wantTo: offer.want.toAccount, wantQty: 1000, expiresAtMinute: standsUntil(g) }, t));
   assert.equal(at(buyer), home, '在途的人位置还记在出发处');
   const r = sell();
   assert.deepEqual(r.sold, []);
