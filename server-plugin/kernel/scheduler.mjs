@@ -5,7 +5,7 @@ import { KernelError } from './errors.mjs';
 import { matchPaths, readPath, writePath } from './storage.mjs';
 import { stateIndex } from './memo.mjs';
 import { GRAMMAR_TOKENS } from './handles.mjs';
-import { collectOutcome, isBusy, logOutcome, processInput, runTransaction, settleActivity } from './transaction.mjs';
+import { collectOutcome, isBusy, logOutcome, processInput, releaseActivity, runTransaction, settleActivity } from './transaction.mjs';
 import { EVENT_KIND, appendEntry, nextRequestSeq } from './save.mjs';
 
 /** 时钟分钟（卷二 :1014）。 @param {any} engine @param {any} state @returns {number} */
@@ -161,7 +161,8 @@ function inTieOrder(engine, state, actors, at) {
  * stopWhen 是调用方给的停止判据（只读状态）：每步在节拍提交后问一次、落账与决策后再问一次（同一步里的增减不互相盖掉），任一次说要停（真，或交回一份停表的事实）即走完本步后停，advancedMinutes 是实际走的分钟数，并带 stoppedByWatch: true（走满自然收尾的不带）；判据交回了事实的另带 stopFacts（先成立的那一次的）。
  * 判据带 settle 的，停表前先用一个事务做它（把判停所据的推演落成状态），事件照样落簿，落完再问一次判据取原因。
  * 该步钩子经 txEmit 发出的事件随该步提交按序记进日志簿，与 transaction.mjs#processProposal 同一落簿写法（transaction.mjs#logOutcome，卷二 :557；FIX-0B），
- * 编号取当前请求的编号（日志最后一条的 seq）；复演时同一管线重发同样的条目。某步被拒则该步整步作废（事件随之丢弃），时钟停在上一步，返回 {ok:false, code, advancedMinutes}。
+ * 编号取当前请求的编号（日志最后一条的 seq）；复演时同一管线重发同样的条目。某步被拒则该步整步作废（事件随之丢弃），时钟停在上一步，返回 {ok:false, code, advancedMinutes}（已走的分钟照留）；
+ * watch 手上等着到期的那件活动不留着占住他：按中途被打断同一口径就此收尾（transaction.mjs#releaseActivity：按已过的时间按实结算、删活动记录、事件照样落簿），结果同样放在 settled；停表结算（stopWhen.settle）那一笔被拒同此。
  * @param {any} engine @param {any} state @param {import('./save.mjs').LogBook} book 日志簿（只追加本推进各步的事件，不记输入） @param {number} minutes @param {string} [watch] @param {import('./transaction.mjs').StopWhen} [stopWhen]
  * @returns {{ok: boolean, advancedMinutes: number, code?: any, stoppedByWatch?: boolean, stopFacts?: Readonly<Record<string, unknown>>, settled?: {ok: boolean, code?: string, facts?: Readonly<Record<string, unknown>>}}}
  */
@@ -183,13 +184,6 @@ export function advance(engine, state, book, minutes, watch, stopWhen) {
     const span = Math.min(minutes - done, next === null ? Infinity : Math.max(0, next - now), wake === null ? Infinity : Math.max(1, wake - now), hint === null ? Infinity : Math.max(1, hint - now));
     const step = beats.reduce((m, h) => Math.min(m, toNextBeat(h, now)), Math.min(stepMax, span));
     const at = now + step;
-    // 到期或已逾期的活动（next <= now）这一步不走时间：时钟不动、节拍钩子不重复触发，只落账（时钟不许倒流）。
-    const r = step === 0 ? { ok: true, events: [] } : runTransaction(engine, state, (tx) => {
-      for (const hook of engine.advanceHooks) hook(engine, state, tx, step);
-      writePath(state, P.clock_minute(), at, tx);
-      for (const h of beats) if (toNextBeat(h, at) === h.cadence) h.fn(engine, state, tx, at);
-    });
-    if (!r.ok) return { ok: false, code: r.code, advancedMinutes: done, settled };
     const seq = nextRequestSeq(book) - 1;
     /** 这一步里被打断的活动的行动者（按发生次序）。 @type {string[]} */
     const cut = [];
@@ -201,6 +195,20 @@ export function advance(engine, state, book, minutes, watch, stopWhen) {
         if (e.actor === watch) settled = { ok: false, code: e.code, facts: e.facts };
       }
     };
+    // 这一步有事务被拒、推进走不下去：已走的时间照留，时钟停在这一分钟；watch 手上等着到期的那件活动就此收尾（transaction.mjs#releaseActivity，
+    // 与中途被打断同一口径、事件照样落簿），结果放进 settled，不留着占住他——之后他照常能等、能做别的。
+    const halt = (/** @type {unknown} */ code) => {
+      const out = watch === undefined ? null : releaseActivity(engine, state, watch, String(code));
+      if (out !== null) note(out);
+      return { ok: false, code, advancedMinutes: done, settled };
+    };
+    // 到期或已逾期的活动（next <= now）这一步不走时间：时钟不动、节拍钩子不重复触发，只落账（时钟不许倒流）。
+    const r = step === 0 ? { ok: true, events: [] } : runTransaction(engine, state, (tx) => {
+      for (const hook of engine.advanceHooks) hook(engine, state, tx, step);
+      writePath(state, P.clock_minute(), at, tx);
+      for (const h of beats) if (toNextBeat(h, at) === h.cadence) h.fn(engine, state, tx, at);
+    });
+    if (!r.ok) return halt(r.code);
     note(r);
     done += step;
     const stopAtBeat = stopWhen === undefined ? false : stopWhen(state, at);
@@ -236,7 +244,7 @@ export function advance(engine, state, book, minutes, watch, stopWhen) {
       // 停表那一刻：判据据以判停的推演落成状态（transaction.mjs 的 StopWhen.settle），交还控制权后读到的就是这一刻的世界；落完再问一次，原因按落账后的世界答。
       const fix = stopWhen.settle;
       const s = runTransaction(engine, state, (tx) => fix(state, at, tx));
-      if (!s.ok) return { ok: false, code: s.code, advancedMinutes: done, settled };
+      if (!s.ok) return halt(s.code);
       note(s);
       hit = stopWhen(state, at) || hit;
     }

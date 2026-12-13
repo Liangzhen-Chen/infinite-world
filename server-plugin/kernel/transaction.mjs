@@ -35,7 +35,7 @@ export function writeScope(engine, state, fn) {
   try {
     return fn(tx);
   } catch (e) {
-    undoSince(tx, { undo: 0, touched: 0, events: 0, ended: 0 });
+    undoSince(tx, WHOLE);
     throw e;
   } finally {
     tx.open = false;
@@ -43,6 +43,9 @@ export function writeScope(engine, state, fn) {
 }
 
 /** 作用域里写到哪儿了（undoSince 用）。 @typedef {{undo: number, touched: number, events: number, ended: number}} Mark */
+
+/** 作用域刚开时的位置：撤回到这里即整笔撤回。 @type {Readonly<Mark>} */
+const WHOLE = Object.freeze({ undo: 0, touched: 0, events: 0, ended: 0 });
 
 /** 此刻的位置。 @param {WriteScope} tx @returns {Mark} */
 const markOf = (tx) => ({ undo: tx.undo.length, touched: tx.touched.length, events: tx.events.length, ended: tx.ended.length });
@@ -139,6 +142,23 @@ export function runTransaction(engine, state, fn) {
     return { ok: true, value, events, ended };
   } catch (e) {
     return { ok: false, code: reportError(e), facts: factsOf(e) };
+  } finally {
+    open.delete(state);
+  }
+}
+
+/**
+ * 试写：与 runTransaction 同样开一笔事务做 fn(tx)，做完整笔撤回——状态与缓存代号都回到做之前（undoSince），本作用域的事件与被打断的活动随之丢弃：
+ * 不进事件收集簿（engine.eventSinks）、不落日志簿、不占请求编号。fn 抛错同样整笔撤回（writeScope），原样抛出，不经 reportError（试写被拒不是一次真的拒写，不记日志出口）。
+ * 与 runTransaction 同一处登记「事务已开」：不嵌套，试写里再开事务照样被拒。
+ * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {(tx: WriteScope) => void} fn
+ */
+function tryTransaction(engine, state, fn) {
+  const open = engine.openStates;
+  if (open.has(state)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'nested transaction');
+  open.add(state);
+  try {
+    writeScope(engine, state, (tx) => { fn(tx); undoSince(tx, WHOLE); });
   } finally {
     open.delete(state);
   }
@@ -468,6 +488,8 @@ export function submitProposal(engine, state, book, proposal) {
 //     按实结算：走到半路的落在已走到的地方，睡到一半的醒来，一件件做的事（做工的批、取用与吃喝的件）已做完的整件照实落账并交回事实，没做完的那一件不算；
 //     此刻才发生的状况变化（acrossChange）先收尾再变；过去攒下的账（acrossPast，如亏空按这段时间推进）先记账再收尾，做完的整件落在账上，不被盖回去；
 //     等着这件活动的推进（scheduler.mjs#advance 的 watch）就停在这一分钟。
+//   推进走不下去（releaseActivity）：等这件活动到期的推进有一步事务被拒、时钟停住了，这件活动按打断同一口径就此收尾，不留着占住行动者。
+//   准入试写（admitProposal）：菜单问「此刻做不做得成」时，把开工那一笔事务（与 startActivity 同一份 openActivity）试写一遍、无条件整笔撤回。
 // 只认行动者与时间，不认原语、动作、实体种类或是不是玩家。没有行动者的提案（外来推进请求等）照旧先落账再推进。
 // 活动里的提案没有请求编号（NO_SEQ）：同一件活动在一次推进还是分段推进里到期，结果须相同。
 
@@ -522,15 +544,48 @@ export function isBusy(engine, state, actor) {
 }
 
 /**
- * 提案准入（纯读，不写状态）：核正忙与解析段（不含写入期试写）——行动者正忙即 E-ACT-BUSY（与 startActivity 同读 isBusy）；随后交内核唯一的 resolve 逐个核原语、参数与处理函数，
- * 由各原语的处理函数（内置或规则层写者）做它的准入解析段。开工写入（begin）与落账试写只在提交时 startActivity 的事务里做，这里不做。没有请求编号（NO_SEQ，同活动里的提案）。未登记原语或没有处理函数照 resolve 抛 E-EFF-PRIMITIVE，
- * 写者的拒收照原样抛出；过了即无返回值。菜单「此刻做不做得成」经这里问（rules/act/catalog.mjs#verdictOf），规则层不另写准入。
+ * 提案准入（问完状态原样：试写整笔撤回）：行动者正忙即 E-ACT-BUSY（与 startActivity 同读 isBusy）；随后交内核唯一的 resolve 逐个核原语、参数与处理函数，
+ * 由各原语的处理函数（内置或规则层写者）做它的准入解析段；再把提交时那一笔事务里要做的写入试写一遍（tryTransaction）——有行动者的与 startActivity 同一份（openActivity：
+ * 开工写入 begin、落账试写、记活动记录；零耗时的即当场落账），没有行动者的即各原语的落账（同 processProposal）——做完无条件整笔撤回：
+ * 状态、缓存代号、事件、日志簿与请求编号都不留痕。只在写入期才拒的（解析段过得了、落账过不了）在这里就拦下，不等到提交。
+ * 没有请求编号（NO_SEQ，同活动里的提案）。未登记原语或没有处理函数照 resolve 抛 E-EFF-PRIMITIVE，写者在解析段与写入期的拒收都照原样抛出；过了即无返回值。
+ * 开工写入里行动者没了（如先把亏空结算到此刻、已过致死线）不算拒收：提交时那是真发生的、照样提交（见 startActivity），这里同样不抛。
+ * 菜单「此刻做不做得成」经这里问（rules/act/catalog.mjs#verdictOf），规则层不另写准入。
  * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state
  * @param {{effects: ReadonlyArray<Readonly<Record<string, unknown>>>}} proposal @param {string | null} actor 没有行动者为 null（不问正忙）
  */
 export function admitProposal(engine, state, proposal, actor) {
   if (actor !== null && isBusy(engine, state, actor)) throw new KernelError('E-ACT-BUSY', {}, `${actor} is in the middle of something`);
-  resolve(engine, state, proposal, NO_SEQ);
+  const plan = resolve(engine, state, proposal, NO_SEQ);
+  tryTransaction(engine, state, (tx) => {
+    if (actor === null) runWrites(plan.writes, tx);
+    else openActivity(engine, state, proposal, actor, plan, tx);
+  });
+}
+
+/**
+ * 开工那一笔事务里做的事（提交与准入试写同一份：startActivity 提交它，admitProposal 做完整笔撤回）。零耗时的当场落账，交回落账写者的事实；
+ * 有耗时的先做开工写入（begin），再把到期落账接着试写一遍后撤回，通过即记活动记录 activities.<行动者> 的 effects、start、due（有 hold 的另记 held）。任何一步过不了即抛，由调用方整笔撤回。
+ * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {{effects: ReadonlyArray<Readonly<Record<string, unknown>>>}} proposal
+ * @param {string} actor @param {ReturnType<typeof resolve>} plan @param {WriteScope} tx @returns {Record<string, unknown>}
+ */
+function openActivity(engine, state, proposal, actor, plan, tx) {
+  const { P } = engine;
+  const { writes, begins, holds, advanceMinutes: minutes } = plan;
+  if (minutes === 0) return runWrites(writes, tx);
+  for (const b of begins) b(tx);
+  // 开始时的写入里行动者没了（如入睡前结算到致死线）：那是真发生的，照样提交；活动不再开始，也不再试写（人没了，到期写入必败，会连开始时的致死一起误回滚）。
+  if (readPath(state, P.terminated(actor)) !== undefined) return {};
+  // 试写：到期时的写入接着开始时的写入做一遍，过不了即整笔拒（连同开始时的写入）；过得了只撤回试写这一段，状态、缓存代号与事件都回到开始时的写入之后。
+  const mark = markOf(tx);
+  for (const w of writes) w(tx);
+  undoSince(tx, mark);
+  const start = readPath(state, P.clock_minute());
+  writePath(state, P.activities_effects(actor), clone(proposal.effects), tx);
+  writePath(state, P.activities_start(actor), start, tx);
+  writePath(state, P.activities_due(actor), start + minutes, tx);
+  if (holds.some((h) => h !== null)) writePath(state, P.activities_held(actor), clone(holds), tx);
+  return {};
 }
 
 /**
@@ -554,25 +609,10 @@ export function startActivity(engine, state, proposal, actor, seq = NO_SEQ) {
   }
   // 活动记录到期落账不带停止判据：带判据的推进只走无行动者的提案路径。
   if (plan.stopWhen) return refused('E-EFF-PARAM');
-  const { writes, begins, holds, advanceMinutes: minutes } = plan;
-  /** @type {Record<string, unknown>} */
-  let facts = {};
-  const r = runTransaction(engine, state, (tx) => {
-    if (minutes === 0) { facts = runWrites(writes, tx); return; }
-    for (const b of begins) b(tx);
-    // 开始时的写入里行动者没了（如入睡前结算到致死线）：那是真发生的，照样提交；活动不再开始，也不再试写（人没了，到期写入必败，会连开始时的致死一起误回滚）。
-    if (readPath(state, P.terminated(actor)) !== undefined) return;
-    // 试写：到期时的写入接着开始时的写入做一遍，过不了即整笔拒（连同开始时的写入）；过得了只撤回试写这一段，状态、缓存代号与事件都回到开始时的写入之后。
-    const mark = markOf(tx);
-    for (const w of writes) w(tx);
-    undoSince(tx, mark);
-    const start = readPath(state, P.clock_minute());
-    writePath(state, P.activities_effects(actor), clone(proposal.effects), tx);
-    writePath(state, P.activities_start(actor), start, tx);
-    writePath(state, P.activities_due(actor), start + minutes, tx);
-    if (holds.some((h) => h !== null)) writePath(state, P.activities_held(actor), clone(holds), tx);
-  });
+  const minutes = plan.advanceMinutes;
+  const r = runTransaction(engine, state, (tx) => openActivity(engine, state, proposal, actor, plan, tx));
   if (!r.ok) return refused(r.code, r.facts);
+  const facts = r.value;
   const ended = r.ended || [];
   const events = r.events || [];
   // 开始时的写入里人没了（如开工前把亏空结算到此刻，已过致死线）：没做成，事实与到期落账里人没了同形 {cause, elapsed, planned}（一分钟也没做）。
@@ -649,21 +689,48 @@ function interruptWritersOf(engine) {
  * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {string} actor @param {string} cause @param {Parameters<typeof txEmit>[0]} tx @returns {boolean}
  */
 export function interruptActivity(engine, state, actor, cause, tx) {
+  return cutActivity(engine, state, actor, cause, tx, true);
+}
+
+/**
+ * interruptActivity 的做法；settle 为否即不问打断写者、只删活动记录并照记 ended（收尾的写入过不了时用，见 releaseActivity：时间已经花掉，什么也没落成）。
+ * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {string} actor @param {string} cause @param {Parameters<typeof txEmit>[0]} tx @param {boolean} settle @returns {boolean}
+ */
+function cutActivity(engine, state, actor, cause, tx, settle) {
   const scope = requireScope(state, tx);
   const act = activityOf(engine, state, actor);
   if (act === null) return false;
   const { start, elapsed, held } = stageOf(engine, state, actor, PHASE.settle);
   const planned = act.due - act.start;
-  const hooks = interruptWritersOf(engine);
-  const writes = act.effects.flatMap((effect, index) => {
-    const hook = hooks.get(String(effect.op));
-    const write = hook === undefined ? undefined : hook(engine, state, effect, { index, start, elapsed, planned, ...(held[index] === undefined || held[index] === null ? {} : { held: held[index] }) });
-    return typeof write === 'function' ? [write] : [];
-  });
+  /** @type {Array<NonNullable<WriterOut['write']>>} */
+  const writes = [];
+  if (settle) {
+    const hooks = interruptWritersOf(engine);
+    act.effects.forEach((effect, index) => {
+      const hook = hooks.get(String(effect.op));
+      const write = hook === undefined ? undefined : hook(engine, state, effect, { index, start, elapsed, planned, ...(held[index] === undefined || held[index] === null ? {} : { held: held[index] }) });
+      if (typeof write === 'function') writes.push(write);
+    });
+  }
   clearActivity(engine, state, actor, tx);
   const facts = runWrites(writes, tx);
   scope.ended.push(Object.freeze({ actor, code: 'E-ACT-CAPACITY', facts: Object.freeze({ ...facts, cause, elapsed, planned }) }));
   return true;
+}
+
+/**
+ * 推进走不下去时，放开等着到期的那件活动（scheduler.mjs#advance：某一步的事务被拒，时钟停在这一分钟，等它到期的行动者不能一直被它占着）。
+ * 与中途被打断同一口径、单独一笔事务：按已过的时间按实结算、删活动记录、记进 ended（cutActivity）；这笔收尾也过不了的，只删记录、照记 ended（同到期落账过不了：时间已经花掉，什么也没落成）；
+ * 连记录也删不掉即直接抛。cause 是推进被拒的码。没有活动即什么都不做，返回 null；否则交回这笔事务的事件与 ended，由调用方落簿（logOutcome）。
+ * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {string} actor @param {string} cause @returns {Outcome | null}
+ */
+export function releaseActivity(engine, state, actor, cause) {
+  if (!isBusy(engine, state, actor)) return null;
+  for (const settle of [true, false]) {
+    const r = runTransaction(engine, state, (tx) => { cutActivity(engine, state, actor, cause, tx, settle); });
+    if (r.ok) return { events: [...(r.events || [])], ended: [...(r.ended || [])] };
+  }
+  throw new KernelError('E-DIM-STRUCT-FIELD', {}, `activity of ${actor} cannot be cleared`);
 }
 
 /**
