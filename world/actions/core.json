@@ -268,6 +268,6 @@
   "backlash": [], "costRows": [], "skillGain": null, "decision": null,
   "menu": {"group": "menu_trade", "order": 4},
   "shapeFrom": null, "sourceStrength": {},
-  "basis": "续期（收口五，李白 12-13，design_spec；玩家与居民同一入口 rules/economy/offers.mjs#renewOffer，居民对账续期走的就是它）：把自己摆着的一张单的到期时刻往后延 minutes 分钟（在原到期时刻上加），账户、数量、地点不动（改价改量只能撤旧挂新）。槽位 offer 是自己摆着的单（tf_offer_mine_listing：议价串里当面说的话不能续，不列），没有即不出这条；minutes 缺省量取 rules.economyLedger.offerDefaultMinutes，不设业务上限。只许原挂单人、人在摊前、做得了主、货仍交得出——此刻续不了的由准入试解析问写者，进「此刻做不了」并带原因。动作本身不推进时钟"
+  "basis": "续期（收口五，李白 12-13，design_spec；玩家与居民同一入口 rules/economy/offers.mjs#renewOffer，居民对账续期走的就是它）：把自己摆着的一张单的到期时刻往后延 minutes 分钟（在原到期时刻上加），账户、数量、地点不动（改价改量只能撤旧挂新）。槽位 offer 是自己摆在此处的单（tf_offer_mine_listing：议价串里当面说的话不能续、挂在别处的单人不在摊前续不了，都不列），没有即不出这条；minutes 缺省量取 rules.economyLedger.offerDefaultMinutes，不设业务上限。只许原挂单人、人在摊前、做得了主、货仍交得出——此刻续不了的由准入试解析问写者，进「此刻做不了」并带原因。动作本身不推进时钟"
  }
 }

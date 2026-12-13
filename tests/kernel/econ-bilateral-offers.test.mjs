@@ -277,7 +277,9 @@ test('9. 每张单必带期限（收口五，李白 12-13 批文第 2 组）：p
   const now = clockMinute(g.engine, g.state);
   const args = { from: acct(g, a, RATION), qty: 1, wantTo: acct(g, a, COIN), wantQty: 2 };
   const book = canonical(g.state.tradeOffers ?? null);
-  for (const [name, bad] of [['省略', {}], ['null', { expiresAtMinute: null }], ['就是此刻', { expiresAtMinute: now }], ['早于此刻', { expiresAtMinute: now - 1 }], ['不是整数', { expiresAtMinute: now + 0.5 }]]) {
+  /** @type {Array<[string, Record<string, unknown>]>} */
+  const bads = [['省略', {}], ['null', { expiresAtMinute: null }], ['就是此刻', { expiresAtMinute: now }], ['早于此刻', { expiresAtMinute: now - 1 }], ['不是整数', { expiresAtMinute: now + 0.5 }]];
+  for (const [name, bad] of bads) {
     refused(rule(g, postOffer, { ...args, ...bad }), 'E-EFF-PARAM', `postOffer 到期时刻${name}`);
   }
   assert.equal(canonical(g.state.tradeOffers ?? null), book, '被拒的一张都没写进账簿');
