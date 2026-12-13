@@ -440,7 +440,6 @@ test('5. 手上有活动（在忙）：可执行清单为空，闲时能点的�
     assert.ok(idleActs.length > 0, '前提：闲着的时候有事可做');
     assert.equal(isBusy(g.engine, g.state, who), false, '前提：内核看他手上没事');
     ok(startActivity(g.engine, g.state, { actor: who, effects: [{ op: 'time', minutes: 5 }] }, who));
-    assert.equal(isBusy(g.engine, g.state, who), true, '开了一件活动：内核判正忙');
     const busy = g.menu(null);
     assert.deepEqual([...busy.affordances], [], '在忙：没有可点的动作');
     assert.ok(busy.unavailable.length > 0 && busy.unavailable.every((/** @type {any} */ u) => u.code === 'E-ACT-BUSY'), JSON.stringify(busy.unavailable));
@@ -448,6 +447,7 @@ test('5. 手上有活动（在忙）：可执行清单为空，闲时能点的�
     const told = new Set(busy.unavailable.map((/** @type {any} */ u) => String(u.act)));
     assert.deepEqual(idleActs.filter((act) => !told.has(act)), [], '闲时能点的每一个动作，在忙时都写明正忙');
     assert.equal(g.act({ act: ACT.wait, numbers: { minutes: 1 } }).code, 'E-ACT-BUSY', '在忙时点等待：写者拒，与菜单一致');
+    assert.equal(isBusy(g.engine, g.state, who), true, '菜单与提交拒的都是内核判的这一处正忙');
     ok(g.advance(5));
     assert.equal(isBusy(g.engine, g.state, who), false, '活动做完：内核判不忙');
     const idle = g.menu(null);
