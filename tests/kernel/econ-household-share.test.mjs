@@ -53,6 +53,11 @@ test('归户按缺口：身上盐比全户安全边际多，只把要留的富�
   const need = saltCushion(g, id);
   grant(g, id, 'res_salt', need * 3);
   decide(g.engine, g.state, id, now(g));
+  // 归户走与玩家存放同一个耗时的 stow 原语（李白 12-13 R3 批）：拿主意那一刻只是开始放，盐还没落户；做到这件事到期才落在家里。
+  const putting = g.state.activities?.[id]?.effects ?? [];
+  assert.ok(putting.length > 1 && putting.at(-1).op === 'time' && putting.slice(0, -1).every((e) => e.op === 'stow' && e.to === house), `前提：手上是一条条记到家户名下的 stow 加工夫（${JSON.stringify(putting)}）`);
+  assert.equal(sum(of(g, house, 'res_salt')), 0, '前提：工夫没花完，盐还没落户');
+  assert.equal(g.advance(g.state.activities[id].due - now(g)).ok, true);
   const home = of(g, house, 'res_salt');
   assert.ok(Math.abs(sum(home) - need) <= 1, `归户 ${sum(home)}，全户要留 ${need}`);
   assert.ok(home.every((a) => lotSpot(g.engine, g.state, a.account) !== null), '放在家里');
@@ -130,6 +135,9 @@ test('当面看见拿回盐：在家的家里人忘掉对家的扑空；不在�
   body(g, id);
   grant(g, id, 'res_salt', 5);
   decide(g.engine, g.state, id, now(g));
+  // 货落户的那一笔才清在场家人的扑空（李白 12-13 R3 批）：拿主意那一刻只是开始放，不提前清；做到这件事到期再看。
+  assert.equal(stuck(g, near, home), 2, '前提：货还没落户，在场的人扑空还在');
+  assert.equal(g.advance(g.state.activities[id].due - now(g)).ok, true);
   assert.equal(stuck(g, near, home), undefined, '在场的看见了');
   assert.equal(stuck(g, away, home), 2, '不在场的照旧记着');
 });

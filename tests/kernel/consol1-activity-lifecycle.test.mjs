@@ -985,7 +985,11 @@ test('24. 居民到家把该归户的货交给家户：与玩家存放同一个�
     const account = openAccount(engine, g.state, who, { kind: SALT }, 'purpose_general', t);
     post(engine, g.state, { legs: [{ source: 'src_genesis', resource: SALT, qty: need * 3 }, { account, delta: need * 3 }], reason: 'verb_grant' }, t);
   }));
-  // 家里人对这一处记着扑空。
+  // 家里人正缺着盐（不缺的人拿主意时自己就会忘掉扑空，看不出是不是这一笔清的），对这一处记着扑空。
+  ok(tx(g, (t) => {
+    if (g.state.statuses?.[kin]?.status_salt_deficit === undefined) addStatus(engine, g.state, kin, 'status_salt_deficit', 'status_salt_deficit', t, now(g));
+    setSeverity(engine, g.state, kin, 'status_salt_deficit', 80000000n, t);
+  }));
   ok(tx(g, (t) => learn(engine, g.state, kin, home, ASPECT.tries, { v: { ...(g.state.knowing?.[kin]?.[home]?.tries?.v ?? {}), bneed_salt: { item: 'item_salt', won: 0, lost: 1, stuck: 2 } }, at: now(g), got: now(g), via: VIA.did, n: 0 }, t)));
   const stuck = () => g.state.knowing?.[kin]?.[home]?.tries?.v?.bneed_salt?.stuck;
   const atHome = () => salt(house).filter((a) => lotSpot(engine, g.state, a.account) !== null).reduce((n, a) => n + a.balance, 0);
