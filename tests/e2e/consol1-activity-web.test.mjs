@@ -279,15 +279,17 @@ test('过线后喝水：两拍之间口渴已越过致死线、人还没结死�
   const tick = Number(ruleValue(engine.docData, 'health', 'tickMinutes'));
   /** 菜单里「就着水源喝」那张卡：槽有取用点与存量、数值只有件数（不带取法，与取用卡区分）。 */
   const sipCard = (/** @type {any} */ v) => v.menu.find((/** @type {any} */ a) => Object.hasOwn(a.slots, 'point') && Object.hasOwn(a.slots, 'stock') && !Object.hasOwn(a.slots, 'method'));
-  // 用真实的步行原语走到菜单上能就着喝的一处取用点（走得到的取用设施里按世界数据挑，不写地名）。
-  const points = (g.menu(null).affordances.find((/** @type {any} */ a) => Object.hasOwn(a.slots, 'place') && Object.keys(a.slots).length === 1)?.slots.place ?? [])
+  // 用真实的步行原语走到一处取用点：走得到的取用设施里，头一处取得出要容器装的液体的（按世界数据挑，不写地名物名）；菜单上能不能就着它喝，到过线之后再核。
+  const points = (g.menu(null).affordances.find((/** @type {any} */ a) => Object.hasOwn(a.slots, 'place') && Object.keys(a.slots).length === 1 && Object.keys(a.numbers).length === 0)?.slots.place ?? [])
     .filter((/** @type {string} */ p) => dimOrNull(engine, g.state, 'place', p, 'accessStock') !== null);
   let point = null;
+  let stock = null;
   for (const p of points) {
     ok(g.submitProposal({ effects: [{ op: 'walk', actor: who, place: p }] }));
-    if (sipCard(await h.V())?.slots.point.includes(p)) { point = p; break; }
+    const liquid = drawnAt(engine, g.state, p).find((x) => x.matter.needsContainer === true);
+    if (liquid !== undefined) { point = p; stock = liquid.stock; break; }
   }
-  assert.ok(point !== null, '前提：走得到一处能就着喝的取用点');
+  assert.ok(point !== null && stock !== null, '前提：走得到一处取得出液体的取用点');
   // 时间照常过到离整拍 100 分钟处（两拍之间）；按日需水量手算把口渴定到 1.5 分钟后过致死线（同用例 ②：亏空从上一个整拍起算），再等 3 分钟——已过线，还不到整拍，人还在。
   ok(g.advance((tick + 100 - (now() % tick)) % tick || tick));
   const perMinute = g.views.metabolismOf(who).water.base / (bodyView(engine, g.state, who).massKg.value * 0.2) / 1440;
@@ -303,18 +305,16 @@ test('过线后喝水：两拍之间口渴已越过致死线、人还没结死�
   await h.load();
   const v = await h.V();
   const card = sipCard(v);
-  assert.ok(card !== undefined && card.slots.point.includes(point), '菜单上能就着这处喝（亏空结算是开工那一刻的写入，菜单准入不做）');
-  const stock = card.slots.stock[0];
-  const d = drawnAt(engine, g.state, point).find((x) => x.stock === stock);
+  assert.ok(card !== undefined && card.slots.point.includes(point) && card.slots.stock.includes(stock), '菜单上能就着这处的水喝（亏空结算是开工那一刻的写入，菜单准入不做）');
   const pair = takePairOfMaterial(engine, stock);
   const source = { unit: String(dimOrNull(engine, g.state, 'place', point, 'accessStock')?.value), stockResource: pair.stockResource, product: pair.product };
-  assert.ok(d !== undefined && stockTakeAvailable(engine, g.state, source) > 0n, '前提：这处有水');
+  assert.ok(stockTakeAvailable(engine, g.state, source) > 0n, '前提：这处有水');
   const there = stockTakeAvailable(engine, g.state, source);
   const sunk = () => Number(Object(Object(Object(g.state.ledgerTotals)[pair.product]).sink_consume).cumulative || 0);
   const drunk = sunk();
   const start = now();
   await h.formOf(card.act).locator('select[data-code="point"]').selectOption(String(card.slots.point.indexOf(point)));
-  await h.formOf(card.act).locator('select[data-code="stock"]').selectOption('0');
+  await h.formOf(card.act).locator('select[data-code="stock"]').selectOption(String(card.slots.stock.indexOf(stock)));
   const [numName] = Object.keys(card.numbers);
   await h.formOf(card.act).locator(`input[data-code="${numName}"]`).fill('1');
   const reply = await h.submit(card.act);
