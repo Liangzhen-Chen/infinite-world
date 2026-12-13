@@ -796,7 +796,7 @@ test('10. 别处的自家货只凭记得（居民与玩家界面同一份读法�
     const cheap = bid(low);
     const fair = bid(high);
     /** 这张求购单他肯不肯应（应单守卫，与居民应单同一处：trade-mind.mjs#maySell）。 */
-    const sells = (/** @type {any} */ state, /** @type {any} */ o) => maySell(E, state, id, o, new Map([[o.want.resource, -o.want.qty]]), needCourses(E, state, id, now()), now());
+    const sells = (/** @type {any} */ state, /** @type {any} */ o) => maySell(E, state, id, o, new Map([[String(o.want.resource), -BigInt(o.want.qty)]]), needCourses(E, state, id, now()), now());
     assert.deepEqual([sells(g.state, cheap), sells(g.state, fair)], [false, true], `本局：出价 ${low} 枚不肯卖，出价 ${high} 枚肯卖`);
     const broke = structuredClone(g.state);
     for (const x of coins) gone(E, broke, x.account, x.balance, coin);
