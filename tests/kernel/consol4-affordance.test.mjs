@@ -854,8 +854,9 @@ test('11. 自己挂的单交不出也标原因（挂单人自己、旁人、居�
     const savedMine = mineNow();
     const savedTheirs = theirsNow();
     assert.equal((await saveAt(base, 1)).json.result, 'ok');
-    // 存档后吃掉一件（菜单动作）：手上 n - 2、脚下 1，合计也不够 n——写明「数量不够」，旁人同一条。
-    ok(g.act({ act: ACT.eat, targets: { goods: food.resource }, numbers: { qty: 1 } }));
+    // 存档后吃掉随身的一件（吃喝写者的提案，点明是随身那一批：手上与脚下各有一批同种货，按货名点是两可的，菜单按候选编号区分）：
+    // 手上 n - 2、脚下 1，合计也不够 n——写明「数量不够」，旁人同一条。
+    ok(g.submitProposal({ effects: [{ op: 'ingest', actor: who, account: food.account, qty: 1 }] }));
     assert.equal(heldBy(g, who, food.resource), n - 1, '前提：吃掉了一件');
     assert.deepEqual([mineNow()?.makerCannot?.facts.reason, theirsNow()?.makerCannot?.facts.reason], ['why_not_enough', 'why_not_enough'], '吃掉一件：自己与旁人眼前都写明数量不够');
     ok(stow(g, who, String(down()?.account), 1, 'pick'));
