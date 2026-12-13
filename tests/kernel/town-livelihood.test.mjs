@@ -21,6 +21,7 @@ import { needCourses } from '../../server-plugin/rules/status/need.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { bootRaw, tableOfKind } from '../support/raw-boot.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
+import { awake } from '../../server-plugin/rules/body/action-capacity.mjs';
 import { openWorld, townOf } from '../support/alive1-world.mjs';
 import { accountsOf, postStockTake, stockTakeAvailable, tradeRecords } from '../support/ledger-num.mjs';
 
@@ -149,7 +150,11 @@ test('零技能直取：本聚落田里熟了粮，没手艺的村民在市集�
   const idle = (r) => g.state.activities?.[r]?.due === undefined;
   const rows = g.engine.registry.tables.get('person').rows;
   const worker = residents.find((r) => townOf(g, r) === hw && idle(r) && g.state.skills?.[r] === undefined);
-  const buyer = residents.find((r) => r !== worker && townOf(g, r) === hw && idle(r) && accountsOf(g.engine, g.state, r).some((a) => a.resource.startsWith('res_coin') && a.balance > 1));
+  /** 带着至少 coins 枚钱、此刻醒着、手上没事的本聚落居民（不是那个村民）：挂单的人得清醒，当面成交的双方都得醒着、腾得出手（收口五，批文第 12 组）。 */
+  const buyerNow = (coins) => residents.find((r) => r !== worker && townOf(g, r) === hw && idle(r) && awake(g.engine, g.state, r).ok && accountsOf(g.engine, g.state, r).some((a) => a.resource.startsWith('res_coin') && a.balance >= coins));
+  /** 等到找得出这样一个买主（夜里人都睡着时等到有人醒来）。 */
+  const awakeBuyer = (coins) => { for (let i = 0; i < 100 && buyerNow(coins) === undefined; i += 1) assert.equal(g.advance(30).ok, true); return buyerNow(coins); };
+  let buyer = buyerNow(2);
   assert.ok(worker !== undefined && buyer !== undefined && rows[worker] !== undefined, '前提：有一个没手艺的村民和一个带钱的买主');
   // 备货量大过手上已有的（村民随身本就带着自家口粮）：备到够交货、交出后手上还剩、自家仍不缺才停。
   const orders = { res_oats: '20000' };
@@ -160,7 +165,10 @@ test('零技能直取：本聚落田里熟了粮，没手艺的村民在市集�
   // 见闻：买主在市集挂单，村民到了市集才记得下。
   const market = marketOf(g.engine, g.state, worker);
   walk(g, worker, market);
-  walk(g, buyer, market);
+  // 买主：前面真实走路过了几个钟头，原先挑的人可能睡着或正忙——取此刻醒着、手上没事的那一个，即刻落到市集（move 原语，不过时间）；村民也确保还在市集上。
+  buyer = awakeBuyer(2);
+  assert.ok(buyer !== undefined, '前提：等得到一个醒着、手上没事、带钱的买主');
+  for (const x of [buyer, worker]) if (placeOf(g.engine, g.state, x) !== market) assert.equal(g.submitProposal({ effects: [{ op: 'move', subject: x, to: market }] }).ok, true);
   tx(g, (t) => {
     const from = accountsOf(g.engine, g.state, buyer).find((a) => a.resource.startsWith('res_coin') && a.balance > 1).account;
     const wantTo = openAccount(g.engine, g.state, buyer, { kind: 'res_oats' }, 'purpose_general', t);
@@ -201,9 +209,13 @@ test('零技能直取：本聚落田里熟了粮，没手艺的村民在市集�
   // 应单成交：带着采来的粮回市集，买主挂 30 件、出 3 枚铜钱的新单；村民自己拿主意（生产的应单路径）就把粮卖给买主，工钱恰是买主出的数。
   // 两人同时站在市集上（等村民手上的事做完，再用 move 原语即刻落位，免得一人走路时另一人自己拿主意走开）。
   idleNow();
+  const bid = 3;
+  // 买主同上：取此刻醒着、手上没事、付得起这张单的那一个（等的时候村民可能又有了事，再等他忙完）。
+  buyer = awakeBuyer(bid);
+  assert.ok(buyer !== undefined, '前提：等得到一个醒着、手上没事、付得起的买主');
+  idleNow();
   for (const x of [worker, buyer]) assert.equal(g.submitProposal({ effects: [{ op: 'move', subject: x, to: market }] }).ok, true);
   const coins = (id) => accountsOf(g.engine, g.state, id).filter((a) => a.resource.startsWith('res_coin')).reduce((n, a) => n + a.balance, 0);
-  const bid = 3;
   const before = { oats: total(g, buyer, 'res_oats'), earned: coins(worker), paid: coins(buyer) };
   tx(g, (t) => {
     const from = accountsOf(g.engine, g.state, buyer).find((a) => a.resource.startsWith('res_coin') && a.balance >= bid).account;

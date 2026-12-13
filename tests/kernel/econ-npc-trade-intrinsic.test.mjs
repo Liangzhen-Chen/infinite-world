@@ -24,6 +24,7 @@ import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld, rowsOf, held, loseStaple, lifeLog, dead } from '../support/alive1-world.mjs';
 import { accountsOf, tradeRecords } from '../support/ledger-num.mjs';
 import { STANDS, standsUntil } from '../support/offer-window.mjs';
+import { awake } from '../../server-plugin/rules/body/action-capacity.mjs';
 
 const ROOTS = [];
 after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });
@@ -561,9 +562,12 @@ test('8. 卖方安全底线：自己正感觉到这种货能补的需要、卖�
   const lone = () => {
     const bids = [b1, b2].flatMap((b) => openBids(g, b)).filter((o) => o.place !== home);
     if (bids.length !== 1) return undefined;
+    // 当面成交的双方此刻都得醒着、手上没有活动（收口五，批文第 12 组）：买方（挂单人）与下面挑的卖方都核。
+    const free = (r) => g.state.activities?.[r] === undefined && awake(g.engine, g.state, r).ok;
+    if (!free(bids[0].maker)) return undefined;
     const at = clockMinute(g.engine, g.state);
     if (offers(g).filter((o) => o.status === 'open' && o.place === bids[0].place && (o.expiresAtMinute === null || o.expiresAtMinute > at)).length !== 1) return undefined;
-    const x = Object.keys(g.state.minds).sort().find((r) => !members.includes(r) && !dead(g, r) && placeOf(g.engine, g.state, r) === bids[0].place && oatsHunger(g, r) === 0n && held(g, r, OATS) === 0);
+    const x = Object.keys(g.state.minds).sort().find((r) => !members.includes(r) && !dead(g, r) && placeOf(g.engine, g.state, r) === bids[0].place && oatsHunger(g, r) === 0n && held(g, r, OATS) === 0 && free(r));
     return x === undefined ? undefined : { x, o: bids[0] };
   };
   until(g, () => { stay(g, [b1]); return lone() !== undefined; }, 3 * 1440, 1);

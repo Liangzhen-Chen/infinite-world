@@ -77,10 +77,16 @@ function after1(g, id, walkTo) {
 
 test('重度饥饿、口渴正常、手上有钱的人仍会出门去市集买粮', async () => {
   const { g, residents } = await open('salt-rule-starve-');
-  const id = pick(g, residents, (r) => townOf(g, r) === 'org_town_bs');
+  // 挑人时机（李白 12-13 批文第 15 组；同下面 brokeSellerReaches 的做法）：首个集日开集前 1 分钟，按与 pick 完全相同的前提（ready）挑人。
+  // 开集那一刻闲着的居民（有钱的也一样，收口五拆了「没钱才去找活」）会出门去市集看行情，开集后再挑，在家、手上没事的人就挑不到了。
+  assert.equal(g.advance(marketDay(g.engine, 0).next - 1 - now(g)).ok, true);
+  const id = residents.find((r) => ready(g, r, (x) => townOf(g, x) === 'org_town_bs'));
+  assert.ok(id, '前提：找得到这样的人');
   const market = marketOf(g.engine, g.state, id);
   starve(g, id);
   deficit(g, id, 'status_thirsty', 0);
+  // 跨入开集那一分钟（同 brokeSellerReaches），照原口径本人拿一次主意。
+  assert.equal(g.advance(1).ok, true);
   assert.equal(after1(g, id, market), market);
 });
 

@@ -169,12 +169,16 @@ test('4. 世界实时性：挂单方花光余额、离开原地、要约到期�
   const { g, avatar, a, b, place } = await world('offer-live-');
   // 4a 花光：a 挂出整户口粮，随后与 b 成交卖掉一份；玩家应单时余额不够第一腿。
   const give = acct(g, a, RATION);
-  ok(rule(g, postOffer, { from: give, qty: balOf(g, give), wantTo: acct(g, a, COIN), wantQty: 4, expiresAtMinute: standsUntil(g) }));
+  const all = balOf(g, give);
+  ok(rule(g, postOffer, { from: give, qty: all, wantTo: acct(g, a, COIN), wantQty: 4, expiresAtMinute: standsUntil(g) }));
   const m = acct(g, b, COIN);
   ok(runTransaction(g.engine, g.state, (tx) => bilateralTrade(g.engine, g.state, { legs: [{ from: give, to: recv(b, give), qty: 1 }, { from: m, to: recv(a, m), qty: 2 }] }, tx)));
   walk(g, avatar, place);
   let snap = canonical(g.state);
-  refused(rule(g, acceptOffer, { offer: 'offer_0', from: acct(g, avatar, COIN) }), 'E-LEDGER-NEGATIVE', '挂单方余额已不够');
+  // 应单先过预核（收口五，批文第 13 组）：挂单方那一腿不够数，交割之前就按世界里的原因拒——单上要交整户 all 件，他卖掉 1 件后手上只有 all − 1 件。
+  const short = rule(g, acceptOffer, { offer: 'offer_0', from: acct(g, avatar, COIN) });
+  refused(short, 'E-ACT-PRECONDITION', '挂单方余额已不够');
+  assert.deepEqual(short.facts, { reason: 'why_maker_not_enough', have: all - 1, want: all }, '拒因写明是挂单方货不够，带实有与所需');
   assert.equal(canonical(g.state), snap);
   // 4b 定向：a 只对 b 挂单，化身来应被拒，b 应成交。
   ok(rule(g, postOffer, { from: acct(g, a, RATION), qty: 1, wantTo: acct(g, a, COIN), wantQty: 3, counterparty: b, expiresAtMinute: standsUntil(g) }));

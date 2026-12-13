@@ -24,6 +24,7 @@ import { openWorld, rowsOf, townOf } from '../support/alive1-world.mjs';
 import { bootRaw, tableOfKind } from '../support/raw-boot.mjs';
 import { accountsOf, postStockTake, tradeRecords } from '../support/ledger-num.mjs';
 import { standsUntil } from '../support/offer-window.mjs';
+import { awake } from '../../server-plugin/rules/body/action-capacity.mjs';
 
 const ROOTS = [];
 after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });
@@ -157,6 +158,9 @@ test('价格不锁死：高价首单之后隔天，较低的正常求购可以�
   const offer = (from, qty) => tx(g, (t) => postOffer(g.engine, g.state, { from, qty, wantTo: openAccount(g.engine, g.state, buyer, { kind: OATS }, 'purpose_general', t), wantQty: 1000, expiresAtMinute: standsUntil(g) }, t));
   assert.equal(may(g, seller, offer(six, 6)), false, '当天仍守首单价');
   assert.equal(g.advance(1440).ok, true);
+  // 挂单的人得醒着（收口五，批文第 12 组）：买主此刻若睡着，等他醒来再替他挂；仍须在首单之后满一天、不满两天之内。
+  for (let i = 0; i < 96 && !awake(g.engine, g.state, buyer).ok; i += 1) assert.equal(g.advance(10).ok, true);
+  assert.ok(awake(g.engine, g.state, buyer).ok, '前提：买主醒着');
   assert.ok(now(g) - sold >= 1440 && now(g) - sold < 2880);
   assert.equal(may(g, seller, offer(six, 6)), true, '隔天较低的正常买单可以成交');
   assert.equal(may(g, seller, offer(one, 1)), false, '1 钱洗劫仍拦住');

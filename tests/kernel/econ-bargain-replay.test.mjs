@@ -57,6 +57,8 @@ test('6 存读档复演：真实入口造出的双边议价（居民开口还价
   }
   const said = theirs();
   assert.ok(said, '前提：居民在推进中自然对化身开口还价（存在 replyTo 非空的还价）');
+  // 等居民这句说完（听达）再还价：话没说完接不了、还不了（收口五，批文第 11 组）。
+  ok(g.advance(turnMinutes(g.engine)));
   // 化身经菜单再还一句：出比对方要价少一枚的钱（至少 1 枚），要同样件数。
   const price = Math.max(1, Number(said.want.qty) - 1);
   ok(g.act({ act: 'act_offer_counter', targets: { offer: said.id, goods: said.want.resource }, numbers: { qty: Math.min(price, coins()), wantQty: Number(said.give.qty) } }));
