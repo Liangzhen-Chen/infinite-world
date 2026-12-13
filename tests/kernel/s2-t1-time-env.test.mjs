@@ -55,7 +55,15 @@ const choose = (g) => {
   assert.equal(r.ok, true, JSON.stringify(r));
   return controlledEntities(g.engine, g.state)[0];
 };
-const wait = (g, minutes) => assert.equal(g.act({ act: 'act_wait', numbers: { minutes } }).ok, true);
+// 等满 minutes 分钟：等待途中身体变重一档会被提前收住（李白 12-13 R5 批，批文第 10 组），收住了就把剩下的接着等。
+const wait = (g, minutes) => {
+  for (let left = minutes; left > 0;) {
+    const r = g.act({ act: 'act_wait', numbers: { minutes: left } });
+    assert.equal(r.ok, true);
+    assert.ok(r.advancedMinutes > 0, `等待走了 ${r.advancedMinutes} 分钟（还剩 ${left}）`);
+    left -= r.advancedMinutes;
+  }
+};
 
 // 手算口径：一日分钟 = 单位表 day.si ÷ minute.si；年长分钟 = yearDays × 一日分钟（卷二十 :689）。
 const RAW = rawWorld();

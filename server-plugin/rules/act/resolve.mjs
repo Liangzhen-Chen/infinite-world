@@ -65,13 +65,15 @@ export function resolveIntent(engine, state, intent) {
       const hears = newWordsFor(engine, state, body);
       const able = engine.ableNow(state, body);
       const planned = prims.reduce((sum, p) => sum + Number(p.minutes), 0);
-      // 身体变重了也收住（李白 12-13 R5）：开等那一刻记下各条需要离下一次变重的那一点（状态行下一档的下界或致死点，status/urge.mjs#stageMarks8，
+      // 身体变重了也收住（李白 12-13 R5）：开等那一刻记下各条需要离下一次变重的那一点（状态行下一档的下界，status/urge.mjs#stageMarks8，
       // 与睡眠的闹钟 status/sleep.mjs#sleepMinutes、居民下一次拿主意 act/mind.mjs#nextWake 同源，不写数），等的途中哪一条越过了它，就在那一分钟收住，
-      // 原因是那条需要的状态——快渴死的人点一次长等待，会在每一档被叫停一次，不会一路等到死。只管等待：做工、赶路这类主动干的事照旧只在做不了主时打断。
+      // 原因是那条需要的状态——越渴越重的人点一次长等待，会在每一档被叫停一次。只认非致死的档：致死点不在此列，越过致死线按死亡的口径收住
+      // （亏空结算到线、人没了的那一步，见下面的 gone），不造出「推演已过致死线、人却还活着」的夹缝。
+      // 只管等待：做工、赶路这类主动干的事照旧只在做不了主时打断。
       /** @type {Map<string, bigint>} 需要条目 → 开等时离它最近的、更重的那一点 */
       const marks = new Map();
       for (const c of needCourses(engine, state, body, clockMinute(engine, state))) {
-        const next = stageMarks8(engine, state, c.row).find((m) => m > c.s);
+        const next = stageMarks8(engine, state, c.row).find((m) => m > c.s && (c.row.lethal8 === null || m < c.row.lethal8));
         if (next !== undefined) marks.set(c.row.id, next);
       }
       /** 此刻已越过开等时记下的那一点的需要；人没了不问。 */
