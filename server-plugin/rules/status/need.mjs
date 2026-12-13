@@ -8,7 +8,7 @@ import { KernelError } from '../../kernel/errors.mjs';
 import { T, GRAMMAR_TOKENS } from '../../kernel/handles.mjs';
 import { matchPaths, kindOfEntity, readPath, writePath, deleteMatch } from '../../kernel/storage.mjs';
 import { stateMemo, inputsOf } from '../../kernel/memo.mjs';
-import { txEmit } from '../../kernel/transaction.mjs';
+import { acrossPast, interruptActivity, txEmit } from '../../kernel/transaction.mjs';
 import { registerCadenceHook } from '../../kernel/scheduler.mjs';
 import { evaluateRX, rxChildren } from '../../kernel/rx.mjs';
 import { fixedUnits8, fixedMultiply8, fixedDivide8, fixedToNumber8 } from '../../kernel/det-math.mjs';
@@ -292,18 +292,28 @@ function workspace(engine, state, tx, id, at) {
  */
 function commit(engine, state, tx, id, at, touched) {
   const verbs = Object(ruleValue(engine.docData, HEALTH.table, HEALTH.verbs));
-  /** @type {NeedRow | null} */
-  let fatal = null;
-  for (const { s0, s, row } of touched.values()) {
-    setSeverity(engine, state, id, row.status, s, tx);
-    const st = stageNo(stageOf(engine, state, row.status, s));
-    const prev = s0 === null ? null : stageNo(stageOf(engine, state, row.status, s0));
-    const payload = { subject: id, status: row.status, stage: st, prevStage: prev, at };
-    if (s0 === null) txEmit(tx, { verb: String(verbs.onset), payload, targets: [id] });
-    else if (s === ZERO8) { removeStatus(engine, state, id, row.status, tx); txEmit(tx, { verb: String(verbs.removed), payload: { ...payload, instance: row.status }, targets: [id] }); }
-    else if (st !== prev) txEmit(tx, { verb: String(verbs.stage), payload: { ...payload, instance: row.status }, targets: [id] });
-    if (fatal === null && row.lethal8 !== null && s >= row.lethal8) fatal = row;
-  }
+  // 这笔账是过去这段时间攒下的（或补给补上的），不是此刻才发生的一笔变化：记账期间不打断，记完再看人还做不做得下去
+  // （kernel/transaction.mjs#acrossPast）。手上的事若因此被打断，它做完的整件（已喝下肚的水）落在这笔账之上，不被这里的旧数盖回去。
+  acrossPast(engine, state, id, tx, () => {
+    for (const { s0, s, row } of touched.values()) {
+      setSeverity(engine, state, id, row.status, s, tx);
+      const st = stageNo(stageOf(engine, state, row.status, s));
+      const prev = s0 === null ? null : stageNo(stageOf(engine, state, row.status, s0));
+      const payload = { subject: id, status: row.status, stage: st, prevStage: prev, at };
+      if (s0 === null) txEmit(tx, { verb: String(verbs.onset), payload, targets: [id] });
+      else if (s === ZERO8) { removeStatus(engine, state, id, row.status, tx); txEmit(tx, { verb: String(verbs.removed), payload: { ...payload, instance: row.status }, targets: [id] }); }
+      else if (st !== prev) txEmit(tx, { verb: String(verbs.stage), payload: { ...payload, instance: row.status }, targets: [id] });
+    }
+  });
+  // 致死按物理因果判：到了致死线的，先把手上的事按实收尾（已经喝下肚、吃下去的整件先结算），再看此刻实有的严重度，仍在线上才死。
+  // 读的是写回之后状态里实有的数，不是本轮开头算好的旧数。
+  const atLine = () => {
+    if (terminated(engine, state, id).ok) return null;
+    const have = deficitsOf(engine, state, id);
+    return [...touched.values()].map((cell) => cell.row).find((row) => row.lethal8 !== null && have.has(row.status) && severityOf(engine, state, id, row.status) >= row.lethal8) ?? null;
+  };
+  let fatal = atLine();
+  if (fatal !== null && interruptActivity(engine, state, id, fatal.status, tx)) fatal = atLine();
   if (fatal !== null) die(engine, state, id, { cause: String(ruleValue(engine.docData, HEALTH.table, HEALTH.deathCause)), source: fatal.status }, tx);
 }
 

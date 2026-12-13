@@ -3,6 +3,8 @@
 // 三件事：
 //   ① 少取——玩家在网页上取一堆散料，取到一半被同处的居民先取走大半：页面先说用时，再画出「实际」与「原本要」的显示名与数。
 //   ①′ 取满——没人来抢，要多少取到多少：回包照样带着这两个数（相等），页面只说用时，不画这组对比（李白 12-13 裁定：只在实际比原本要的少时提示）。
+//   ①″ 做工做满——回包带着实做、做坏、原本要三个数；页面不画「做了 / 原本要」这组对比，「做坏（批）」只在真做坏了才画（是 0 不画）。
+//      这一条用与内核用例相同的灶房与配方（做工要工具与料，凑不出不写名字的情景）；料经账本给。
 //   ② 打断——玩家在网页上动身走路，路上跨过亏空的整拍渴死：页面显示做不了的提示、原因的显示名、已过分钟与原定分钟，时间停在死的那一分钟。
 // 地点、存量、取法都从世界数据与当时的菜单读，不写死；页面不露代号、没有未译节点、控制台零报错。
 import { test } from 'node:test';
@@ -16,7 +18,7 @@ import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { runTransaction, startActivity } from '../../server-plugin/kernel/transaction.mjs';
 import { awake } from '../../server-plugin/rules/body/action-capacity.mjs';
 import { bodyView } from '../../server-plugin/rules/body/body.mjs';
-import { postStockTake, stockTakeRule, takePairOfMaterial } from '../../server-plugin/rules/economy/ledger.mjs';
+import { openAccount, post, postStockTake, stockTakeRule, takePairOfMaterial } from '../../server-plugin/rules/economy/ledger.mjs';
 import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
 import { drawnAt, gatherHere, heapAvailable } from '../../server-plugin/rules/place/resource-field.mjs';
 import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
@@ -189,6 +191,40 @@ test('取满：网页上取一堆散料，没人来抢——回包里实际与�
   await h.clean();
 });
 
+test('做工做满：网页上做一批——回包带实做、做坏、原本要；页面只说用时，做坏的批数是 0 就不画、大于 0 才画', async (t) => {
+  const h = await opened(t, 'c1-web-craft-');
+  const { g, who, page } = h;
+  const { engine } = g;
+  // 与内核用例 3、9 同一处灶房、同一张配方、一批的料。
+  const KITCHEN = 'bld_lq_kitchen';
+  const RECIPE = 'recipe_pound_oat_meal';
+  ok(g.submitProposal({ effects: [{ op: 'move', subject: who, to: KITCHEN }] }));
+  ok(runTransaction(engine, g.state, (tx) => {
+    const account = openAccount(engine, g.state, who, { kind: 'res_oats' }, 'purpose_general', tx);
+    post(engine, g.state, { legs: [{ source: 'src_genesis', resource: 'res_oats', qty: 2000 }, { account, delta: 2000 }], reason: 'verb_grant' }, tx);
+  }));
+  await h.load();
+  const v = await h.V();
+  const card = v.menu.find((/** @type {any} */ a) => a.act === 'act_craft');
+  assert.ok(card !== undefined && card.slots.recipe.includes(RECIPE), '菜单里有做工那张卡，候选里有这张配方');
+  await h.formOf(card.act).locator('select[data-code="recipe"]').selectOption(String(card.slots.recipe.indexOf(RECIPE)));
+  await h.formOf(card.act).locator('input[data-code="batches"]').fill('1');
+  const reply = await h.submit(card.act);
+  assert.equal(reply.result, 'ok', JSON.stringify(reply));
+  assert.deepEqual([reply.facts.batches, reply.facts.asked], [1, 1], '回包照样带着实做与原本要（相等）');
+  assert.ok(reply.facts.failed === 0 || reply.facts.failed === 1);
+  assert.equal(await h.feedback.locator('[data-value]').first().getAttribute('data-value'), String(reply.advancedMinutes), '反馈区显示用时');
+  for (const key of ['batches', 'asked']) assert.equal(await h.feedback.locator(`[data-code="${LAYOUT.facts[key]}"]`).count(), 0, `做满：页面不画 ${key}`);
+  // 做坏的批数：这一批做没做坏由骰子定，页面照回包画——是 0 不画，大于 0 画出显示名与数。
+  if (reply.facts.failed === 0) assert.equal(await h.feedback.locator(`[data-code="${LAYOUT.facts.failed}"]`).count(), 0, '没做坏：页面不画做坏的批数');
+  else {
+    const shown = await factShown(h.feedback, 'failed');
+    assert.deepEqual([shown.label, shown.value], [shown.want, String(reply.facts.failed)], '做坏了：页面画出做坏的批数');
+  }
+  await page.waitForFunction(() => document.body.dataset.state === '');
+  await h.clean();
+});
+
 test('打断：网页上动身走路，路上跨过整拍渴死——页面显示做不了的提示、原因、已过分钟与原定分钟，时间停在那一分钟', async (t) => {
   const h = await opened(t, 'c1-web-cut-');
   const { g, who, page } = h;
@@ -217,7 +253,8 @@ test('打断：网页上动身走路，路上跨过整拍渴死——页面显�
   await h.formOf(walk.act).locator('select[data-code="place"]').selectOption(String(walk.slots.place.indexOf(far.place)));
   const reply = await h.submit(walk.act);
   assert.deepEqual([reply.result, reply.code], ['rejected', 'E-ACT-CAPACITY'], JSON.stringify(reply));
-  assert.deepEqual(reply.facts, { cause: String(ruleValue(engine.docData, 'death', 'terminalStatus')), elapsed: 2, planned: far.planned });
+  // 原因是到了致死线的那条亏空（口渴）：判死之前先把手上的事按实收尾，说得出的原因就是它。
+  assert.deepEqual(reply.facts, { cause: THIRST, elapsed: 2, planned: far.planned });
   assert.equal(now(), start + 2, '时间停在死的那一分钟');
   // 页面：做不了的提示、原因的显示名、已过分钟与原定分钟。
   assert.equal(await h.feedback.getAttribute('data-result'), 'rejected');

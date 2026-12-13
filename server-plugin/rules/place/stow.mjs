@@ -26,6 +26,7 @@ import { kindOfEntity } from '../../kernel/storage.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { PHASE } from '../../kernel/transaction.mjs';
 import { possible, registerPrimitiveWriter } from '../load/primitive-writers.mjs';
+import { notifyHanded } from '../lifecycle/terminate.mjs';
 import { awake, can, terminated } from '../body/action-capacity.mjs';
 import { outfitRule } from '../social/outfit.mjs';
 import { SOCIAL, holdingsOf, holdersOf, openHolding, closeHolding, containingKinds } from '../social/holdings.mjs';
@@ -221,11 +222,11 @@ function planStow(engine, state, effect, settling = false) {
 }
 
 /**
- * 交给别的持有人放下（存放写者交家户放下、居民归户 rules/act/mind.mjs 同用这一处）：把 from 账户里随身的 qty 件交给 owner、放在 spot 那一格。
+ * 交给别的持有人放下（存放写者带 to 时走这里；居民到家归户、安顿也只经 stow 原语到这里，没有别的调用方）：把 from 账户里随身的 qty 件交给 owner、放在 spot 那一格。
  * 记进 owner 的哪一户由唯一入账点定（ledger.mjs#lotFor：那一处已有同种的堆即并进去、落点沿用那一堆的，没有才另记一批）；换主与写落点同一笔 post，照核转让性。
  * @param {StowEngine} engine @param {object} state @param {{from: string, qty: bigint, owner: string, spot: import('../economy/ledger.mjs').Spot, reason: string, refs: Record<string, unknown>}} h @param {unknown} tx
  */
-export function handOver(engine, state, h, tx) {
+function handOver(engine, state, h, tx) {
   const { resource, purpose, key } = parseAccount(engine, h.from);
   const landing = lotFor(engine, state, { holder: h.owner, resource, purpose, spot: h.spot, from: h.from }, tx);
   post(engine, state, { legs: [{ account: h.from, delta: -h.qty }, { account: landing.account, delta: h.qty, lot: { splitFrom: key, spot: landing.spot } }], reason: h.reason, refs: h.refs }, tx);
@@ -256,6 +257,8 @@ function moveLot(engine, state, p, lot, tx) {
 function writePlan(engine, state, p, tx) {
   // 穿脱只换持有边，批次不动。
   if (p.move) for (const lot of [p, ...p.contents]) moveLot(engine, state, p, lot, tx);
+  // 货落到别人名下了：知会各域（如在场的那一户人当面看见，lifecycle/terminate.mjs#notifyHanded）。
+  if (p.move && p.owner !== p.actor) notifyHanded(engine, state, { giver: p.actor, owner: p.owner }, tx);
   if (p.closeEdge !== null) closeHolding(engine, state, p.closeEdge, tx);
   if (p.openCarry !== null) openHolding(engine, state, { kind: p.openCarry.kind, holder: p.actor, subject: p.openCarry.subject, terms: {} }, tx);
 }

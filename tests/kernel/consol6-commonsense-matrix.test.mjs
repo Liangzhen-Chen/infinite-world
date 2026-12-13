@@ -145,6 +145,9 @@ function timedOps(engine) {
   return [...new Set([...fromWriters, ...builtIn])].sort();
 }
 
+/** 一口喝多少件：按世界数据里喝的速率要喝 2 分钟以上（rules.body.intake 的液体速率 0.3 千克每分钟、水 1 件 1 克 ⇒ 600 件 2 分钟），做到一半已经喝下了整件。 */
+const SIP = 600;
+
 /** 头一个做得成的提案：{proposal, result}；都不成为 null。 */
 const firstOk = (attempt, proposals) => {
   for (const proposal of proposals) {
@@ -171,9 +174,10 @@ function atSource(g, who) {
 }
 
 /**
- * 每个耗时原语在真实世界里怎么凑出来：(h, attempt) → {proposal, result} 或 null。attempt(proposal) 是这一回的做法（到期一栏是玩家的真实入口，打断一栏是开始活动的入口），
+ * 每个耗时原语在真实世界里怎么凑出来：(h, attempt) → {proposal, result, pieces?} 或 null。attempt(proposal) 是这一回的做法（到期一栏是玩家的真实入口，打断一栏是开始活动的入口），
  * 情景只管把人带到做得成的地方、备好东西、给出提案。地点、存量、配方、物品都从世界数据与被拒时给的事实里读。
- * @type {Record<string, (h: {g: any, who: string}, attempt: (proposal: any) => any) => ({proposal: any, result: any} | null)>}
+ * 一件件（一批批）做的事开两件以上、工时不少于 2 分钟，并交回 pieces（开的件数；取用要开工后才知道打算取几件，交回 null）：打断一栏据此核「做完的整件真的落袋」。
+ * @type {Record<string, (h: {g: any, who: string}, attempt: (proposal: any) => any) => ({proposal: any, result: any, pieces?: number | null} | null)>}
  */
 const SCENES = {
   walk: ({ g, who }, attempt) => {
@@ -184,18 +188,23 @@ const SCENES = {
   time: ({ who }, attempt) => firstOk(attempt, [{ actor: who, effects: [{ op: 'time', minutes: 3 }] }]),
   take: ({ g, who }, attempt) => {
     const at = atSource(g, who);
-    return at === null ? null : firstOk(attempt, [{ effects: [at.take.effect] }]);
+    // 同一个取用原语，投入的分钟加倍：工时不少于 2 分钟，差一分钟做完时已经取到了一件以上。
+    const got = at === null ? null : firstOk(attempt, [{ effects: [{ ...at.take.effect, effortMinutes: 2 * Number(at.take.effect.effortMinutes) }] }]);
+    return got === null ? null : { ...got, pieces: null };
   },
   'ingest.stock': ({ g, who }, attempt) => {
     const at = atSource(g, who);
-    return at === null ? null : firstOk(attempt, drawn(g, at.point).map((d) => ({ effects: [{ op: 'ingest.stock', actor: who, place: at.point, stock: d.stock, qty: 10 }] })));
+    const got = at === null ? null : firstOk(attempt, drawn(g, at.point).map((d) => ({ effects: [{ op: 'ingest.stock', actor: who, place: at.point, stock: d.stock, qty: SIP }] })));
+    return got === null ? null : { ...got, pieces: SIP };
   },
   ingest: ({ g, who }, attempt) => {
     // 先在取用设施打一点上身，再吃喝手上这批。
     const at = atSource(g, who);
-    if (at === null || !g.submitProposal({ effects: [{ ...at.take.effect, maxQty: 20 }] }).ok) return null;
-    const mine = accountsOf(g.engine, g.state, who).filter((a) => a.balance > 0 && lotSpot(g.engine, g.state, a.account) === null);
-    return firstOk(attempt, mine.map((a) => ({ effects: [{ op: 'ingest', actor: who, account: a.account, qty: Math.min(a.balance, 10) }] })));
+    if (at === null || !g.submitProposal({ effects: [{ ...at.take.effect, maxQty: SIP }] }).ok) return null;
+    // 喝刚打来的这种东西（手上别的货不算）：一口 SIP 件。
+    const mine = accountsOf(g.engine, g.state, who).filter((a) => a.balance > 0 && lotSpot(g.engine, g.state, a.account) === null && drawn(g, at.point).some((d) => d.product === a.resource));
+    const got = firstOk(attempt, mine.map((a) => ({ effects: [{ op: 'ingest', actor: who, account: a.account, qty: SIP }] })));
+    return got === null ? null : { ...got, pieces: SIP };
   },
   stow: ({ g, who }, attempt) => {
     const entries = Object(Object(Object(g.engine.vocab).families).stow_direction).entries;
@@ -222,9 +231,9 @@ const SCENES = {
       const recipes = g.menu(null).affordances.flatMap((a) => (Object.hasOwn(a.slots, 'recipe') ? a.slots.recipe : []));
       for (const recipe of recipes) {
         for (let round = 0; round < 8; round += 1) {
-          const proposal = { effects: [{ op: 'craft', actor: who, recipe, batches: 1 }] };
+          const proposal = { effects: [{ op: 'craft', actor: who, recipe, batches: 2 }] };
           const result = attempt(proposal);
-          if (result.ok) return { proposal, result };
+          if (result.ok) return { proposal, result, pieces: 2 };
           if (result.facts?.reason !== 'why_missing_input' || !grant(String(result.facts.item), Number(result.facts.want))) break;
         }
       }
@@ -412,16 +421,32 @@ const DIMENSIONS = [
         assert.ok(started.minutes > 0, `${op}：开始的是一件要花时间的活动`);
         const start = now(g);
         const from = cellOf(g, who);
-        if (started.minutes > 1) ok(g.advance(1));
+        // 差一分钟做完时打断（只要 1 分钟的事一开工就打断）：一件件做的事这时已经做完了一件以上。
+        if (started.minutes > 1) ok(g.advance(started.minutes - 1));
+        const elapsed = now(g) - start;
         // 清醒的人失去清醒，睡着的人被弄醒（同一条状态行，方向相反）。
         const up = awake(engine, g.state, who).ok;
         const held = totals(g, who);
         const felt = feeling(g, who);
         const r = tx(g, (t) => (up ? addStatus(engine, g.state, who, status, status, t, now(g)) : removeStatus(engine, g.state, who, status, t)));
         ok(r);
-        assert.deepEqual(r.ended.map((e) => [e.actor, e.code, e.facts.elapsed, e.facts.planned, typeof e.facts.cause]), [[who, 'E-ACT-CAPACITY', now(g) - start, started.minutes, 'string']], `${op}：恰打断这一件，带原因、已过分钟与原定分钟`);
+        assert.deepEqual(r.ended.map((e) => [e.actor, e.code, e.facts.elapsed, e.facts.planned, typeof e.facts.cause]), [[who, 'E-ACT-CAPACITY', elapsed, started.minutes, 'string']], `${op}：恰打断这一件，带原因、已过分钟与原定分钟`);
         assert.equal(g.state.activities?.[who], undefined, `${op}：被打断不留活动记录`);
-        settledRight(g, who, r.ended[0].facts, held, felt, op);
+        const cut = r.ended[0].facts;
+        if (Object.hasOwn(begun, 'pieces')) {
+          // 一件件做的事：做完的整件数按规则手算 ⌊原本要的件数 × 已过分钟 ÷ 原定分钟⌋，至少一件，打断事实照实报、东西真的落袋。
+          assert.ok(started.minutes >= 2, `${op}：情景开的工时不少于 2 分钟（${started.minutes}）`);
+          const asked = begun.pieces ?? Number(cut.asked);
+          assert.equal(Number(cut.asked), asked, `${op}：打断事实里「原本要」的件数`);
+          const done = Math.floor((asked * elapsed) / started.minutes);
+          assert.ok(done >= 1, `${op}：差一分钟做完时至少做完了一件（原本要 ${asked}）`);
+          assert.equal(Number(cut.qty ?? cut.batches), done, `${op}：做完的整件照实报（手算 ${done}）`);
+        }
+        settledRight(g, who, cut, held, felt, op);
+        // 走了路的：人离开了起点那一格（落在已经走到的地方）。
+        if (elapsed > 0 && begun.proposal.effects.some((e) => e.op === op && typeof e.place === 'string' && !inPlace(engine, g.state, from, e.place))) {
+          assert.equal(sameCell(cellOf(g, who), from), false, `${op}：朝别处走了 ${elapsed} 分钟，人不在起点那一格`);
+        }
         cutOps.push(op);
         for (const e of begun.proposal.effects) {
           if (typeof e.place === 'string' && !inPlace(engine, g.state, from, e.place)) assert.equal(inPlace(engine, g.state, cellOf(g, who), e.place), false, `${op}：没走到 ${e.place} 的不算到`);

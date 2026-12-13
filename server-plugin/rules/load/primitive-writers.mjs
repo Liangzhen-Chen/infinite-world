@@ -35,12 +35,14 @@ export function possible(f) {
 }
 
 /**
- * 一件可以一件件（一批批）做的事做到一半被打断时，已经做完的整件数：⌊要做的件数 × 已过分钟 ÷ 原定分钟⌋（各件耗时相同；没做完的那一件不算）。
+ * 一件可以一件件（一批批）做的事被打断时，已经做完的整件数：⌊要做的件数 × min(已过分钟, 原定分钟) ÷ 原定分钟⌋（各件耗时相同；没做完的那一件不算）。
+ * 已过分钟封顶在原定分钟（与走到半路的落位 travel/trip.mjs#walkedTo 同一口径）：工夫已经花满、恰在到期那一分钟被打断的（到期分钟落在整拍上，
+ * 整拍钩子先于到期结算），全部做完的都算，不因为差这一步结算就一件不得。
  * 打断写者共用（craft 的批、take 与 ingest 的件）：这条换算只在这里（总纲 2.5：进行中的活动可随时打断、按实结算）。
  * @param {number} asked 开工时要做的件数 @param {{elapsed: number, planned: number}} ctx 内核交来的已过分钟与原定分钟 @returns {number}
  */
 export function wholeDone(asked, { elapsed, planned }) {
-  return planned > 0 && elapsed > 0 && elapsed < planned ? Math.floor((asked * elapsed) / planned) : 0;
+  return planned > 0 && elapsed > 0 ? Math.floor((asked * Math.min(elapsed, planned)) / planned) : 0;
 }
 
 /**

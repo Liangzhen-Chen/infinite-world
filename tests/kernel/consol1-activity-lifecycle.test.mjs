@@ -3,16 +3,22 @@
 // 亏空只在整拍（rules.health.tickMinutes）与本人吃喝睡的那一刻结算，所以赶路的人渴死在跨过整拍的那一分钟。
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { init, saveSlot, loadSlot, replay_apply } from '../../server-plugin/index.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { dim, dimOrNull } from '../../server-plugin/kernel/dimensions.mjs';
 import { writePath } from '../../server-plugin/kernel/storage.mjs';
 import { runTransaction, settleActivity, startActivity } from '../../server-plugin/kernel/transaction.mjs';
-import { bodyView } from '../../server-plugin/rules/body/body.mjs';
+import { bodyOf, bodyView } from '../../server-plugin/rules/body/body.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { lotSpot, openAccount, post, takePairOfMaterial } from '../../server-plugin/rules/economy/ledger.mjs';
 import { decide } from '../../server-plugin/rules/act/mind.mjs';
 import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
+import { awake } from '../../server-plugin/rules/body/action-capacity.mjs';
+import { householdOf } from '../../server-plugin/rules/economy/surplus.mjs';
+import { landCell } from '../../server-plugin/rules/place/zone.mjs';
+import { ASPECT, VIA, learn } from '../../server-plugin/rules/social/knowing.mjs';
+import { landSeedKey } from '../../server-plugin/rules/travel/position.mjs';
 import { drawHere, drawnAt } from '../../server-plugin/rules/place/resource-field.mjs';
 import { onWaterAt } from '../../server-plugin/rules/place/heightfield.mjs';
 import { inPlace, placeOf, zoneAt } from '../../server-plugin/rules/place/zone.mjs';
@@ -22,7 +28,7 @@ import { addStatus, removeStatus, setSeverity, severityOf } from '../../server-p
 import { adjacentByRoad, roadBetween } from '../../server-plugin/rules/travel/routes.mjs';
 import { walkedTo } from '../../server-plugin/rules/travel/trip.mjs';
 import { walkMinutes } from '../../server-plugin/rules/travel/walk.mjs';
-import { openWorld } from '../support/alive1-world.mjs';
+import { openWorld, rowsOf, saltCushion } from '../support/alive1-world.mjs';
 import { express } from '../support/express.mjs';
 import { accountsOf, postStockTake, stockTakeAvailable } from '../support/ledger-num.mjs';
 import { testTempRoot, removeTempRoot } from '../support/temp-root.mjs';
@@ -123,7 +129,8 @@ test('1. 赶路跨过整拍时渴死（玩家真实入口）：推进停在死�
   const logFrom = g.logBook.entries.length;
   const r = g.submitProposal({ effects: [{ op: 'walk', actor: who, place: far.place }] });
   assert.deepEqual([r.ok, r.code, r.advancedMinutes], [false, 'E-ACT-CAPACITY', 2], JSON.stringify(r));
-  assert.deepEqual(r.facts, { cause: String(ruleValue(engine.docData, 'death', 'terminalStatus')), elapsed: 2, planned: far.planned });
+  // 原因是到了致死线的那条亏空（口渴）：判死之前先把手上的事按实收尾，收尾时说得出的原因就是它。
+  assert.deepEqual(r.facts, { cause: THIRST, elapsed: 2, planned: far.planned });
   assert.equal(now(g), start + 2, '时间停在死的那一分钟，没有把剩下的路空转完');
   assert.notEqual(g.state.terminated?.[who], undefined, '死已提交');
   assert.equal(g.state.activities?.[who], undefined, '活动记录已清');
@@ -820,4 +827,211 @@ test('21. 放下后记到别人名下（stow 的 to）只认同户或授权的�
   assert.deepEqual([pick.ok, pick.code], [false, 'E-EFF-PARAM'], JSON.stringify(pick));
   assert.equal(onBody(), had - Number(first.qty));
   assert.deepEqual(conservationCheck(engine, g.state), []);
+});
+
+/** 每分钟涨多少口渴（占储备的比例）：日需水量 ÷（体重 × 0.2）÷ 1440（同用例 1 与 alive1-perf 的手算前提）。 */
+const thirstPerMinute = (g, who) => g.views.metabolismOf(who).water.base / (bodyView(g.engine, g.state, who).massKg.value * 0.2) / 1440;
+/** 把口渴定到「再过 ticks 个整拍恰到致死线」：没有结算记录时亏空从上一个整拍起算，每拍涨一整拍的量；多留半分钟避开取整。 */
+function thirstLethalAfter(g, who, ticks) {
+  const tick = Number(ruleValue(g.engine.docData, 'health', 'tickMinutes'));
+  assert.equal(g.state.needSettled?.[who], undefined, '前提：两拍之间没有结算记录，亏空从上一个整拍起算');
+  ok(tx(g, (t) => {
+    if (g.state.statuses?.[who]?.[THIRST] === undefined) addStatus(g.engine, g.state, who, THIRST, THIRST, t, now(g));
+    setSeverity(g.engine, g.state, who, THIRST, BigInt(Math.round((1 - thirstPerMinute(g, who) * (tick * ticks - 0.5)) * 1e8)), t);
+  }));
+}
+
+test('22. 做满工时、恰在到期那一分钟倒下：两批都算做完（已过分钟封顶在原定分钟，不因差一步结算就一件不得）——失去清醒落袋两批；到期分钟落在整拍上、该整拍渴死同样落袋两批', async () => {
+  // 一、失去清醒：时钟拨到到期那一分钟、还没轮到结算，这时倒下。
+  {
+    const { g, who } = await miller('c1-craft-due-cut-', 2 * PER_BATCH);
+    const flour = sumOf(g, who, FLOUR);
+    const started = startActivity(g.engine, g.state, craftOf(who, 2), who);
+    ok(started);
+    skip(g, started.minutes);
+    const cut = knockOut(g, who);
+    assert.deepEqual([cut.facts.batches, cut.facts.asked, cut.facts.elapsed, cut.facts.planned], [2, 2, started.minutes, started.minutes], '工夫花满了：两批都落袋');
+    assert.equal(sumOf(g, who, FLOUR) - flour, PER_BATCH * (2 - Number(cut.facts.failed)), '出两批的粉（做坏的不出）');
+    assert.equal(carried(g, who, OATS).reduce((n, a) => n + a.balance, 0), 0, '两批的料都扣了');
+    assert.deepEqual(conservationCheck(g.engine, g.state), []);
+  }
+  // 二、整拍渴死（玩家真实入口、调度器的真实次序：先走时钟、跑整拍钩子，再结算到期的活动）。
+  {
+    const { g, who } = await open('c1-craft-due-die-');
+    const { engine } = g;
+    const tick = Number(ruleValue(engine.docData, 'health', 'tickMinutes'));
+    move(g, who, KITCHEN);
+    giveOats(g, who, 2 * PER_BATCH);
+    const two = craftOf(who, 2);
+    /** 量出此刻两批要做多久：开了就打断（一批没做完，什么也不动）。 */
+    const measure = () => {
+      const probe = startActivity(engine, g.state, two, who);
+      ok(probe);
+      const idle = knockOut(g, who);
+      assert.deepEqual([idle.facts.elapsed, idle.facts.batches], [0, undefined], '前提：量工时不留痕');
+      comeTo(g, who);
+      return probe.minutes;
+    };
+    // 口渴定到「这段工时跨过的最后一个整拍（即到期那一拍）恰到致死线」。口渴的档会拖慢手艺，所以先定口渴再量工时；跨几拍随工时定，量两遍对上为止。
+    thirstLethalAfter(g, who, 1);
+    const beats = Math.ceil(measure() / tick);
+    thirstLethalAfter(g, who, beats);
+    const planned = measure();
+    assert.equal(Math.ceil(planned / tick), beats, `前提：两批 ${planned} 分钟，跨 ${beats} 个整拍`);
+    // 把时钟拨到「开工时刻 + 工时」恰是整拍的那一分钟。
+    skip(g, (tick - ((now(g) + planned) % tick)) % tick);
+    assert.equal((now(g) + planned) % tick, 0, '前提：到期分钟落在整拍上');
+    const start = now(g);
+    const r = g.submitProposal({ effects: two.effects });
+    assert.deepEqual([r.ok, r.code, r.advancedMinutes], [false, 'E-ACT-CAPACITY', planned], JSON.stringify(r));
+    assert.equal(now(g), start + planned);
+    assert.notEqual(g.state.terminated?.[who], undefined, '这一拍渴死了');
+    assert.deepEqual([r.facts.batches, r.facts.asked, r.facts.cause, r.facts.elapsed, r.facts.planned], [2, 2, THIRST, planned, planned], '工夫花满了、恰在到期那一分钟渴死：两批都落袋');
+    assert.equal(g.state.activities?.[who], undefined);
+    assert.deepEqual(conservationCheck(engine, g.state), []);
+  }
+});
+
+/** 一件水对这个人口渴的缓解（占储备的比例）：件质量 × 水的含水率 × 本物种食性对水的利用比例 ÷（体重 × 词表 bneed_water 的储备系数）。只读数据表与身体事实（同 econ-salt-rules 的手算）。 */
+function waterRelief(g, who, pieces) {
+  const json = (path) => JSON.parse(readFileSync(new URL(`../../world/ontology/dimensions/${path}`, import.meta.url), 'utf8'));
+  const families = json('_vocab.json').families;
+  const water1 = json('item.json').rows.item_water;
+  const water = json('material.json').rows[water1.material[0].materialRef];
+  const diets = json('species.json').rows[bodyOf(g.engine, g.state, who).speciesId].diet;
+  const taken = Math.max(...diets.map((d) => families.diet.entries[d].assimilation.bySubstance[water.substance] ?? families.diet.entries[d].assimilation.other));
+  const reserve = Object.values(families).map((f) => Object(f).entries?.bneed_water).find(Boolean).reserveDaysRX;
+  const perKg = Number(/^subject\.massKg \* ([0-9.]+) \/ need0$/.exec(reserve)[1]);
+  return (pieces * water1.massKg * water.moisture * taken) / (bodyView(g.engine, g.state, who).massKg.value * perKg);
+}
+
+/** 走到取用点、把时钟拨到整拍前 2 分钟，就着水源开喝 900 件（3 分钟），再把口渴定到这一拍恰到致死线。 */
+async function sippingAcrossTick(tag) {
+  const { g, who, residents } = await open(tag);
+  const { engine } = g;
+  const tick = Number(ruleValue(engine.docData, 'health', 'tickMinutes'));
+  const { point, d } = atDrawPoint(g, who);
+  const pair = takePairOfMaterial(engine, d.stock);
+  const source = { unit: String(dim(engine, g.state, 'place', point, 'accessStock').value), stockResource: pair.stockResource, product: pair.product };
+  skip(g, (2 * tick - 2 - (now(g) % tick)) % tick);
+  assert.equal(now(g) % tick, tick - 2, '前提：离整拍还有 2 分钟');
+  const started = startActivity(engine, g.state, { effects: [{ op: 'ingest.stock', actor: who, place: point, stock: d.stock, qty: 900 }] }, who);
+  ok(started);
+  // 手算：900 件 × 1 克 ÷ 0.3 千克每分钟 = 3 分钟；到整拍喝了 2 分钟是 600 件。
+  assert.equal(started.minutes, 3, '前提：喝 900 件要 3 分钟');
+  thirstLethalAfter(g, who, 1);
+  assert.notEqual(g.state.activities?.[who], undefined, '前提：定口渴没有打断这一口');
+  return { g, who, residents, source, mark: g.logBook.entries.length };
+}
+
+test('23. 喝到一半跨整拍、这一拍口渴到了致死线：已喝下肚的整口先结算，救得回来就不死，喝下去的不被整拍算好的旧数盖回去；水中途没了、没有喝下去的可算，仍在致死线上才死', async () => {
+  // 一、喝下去的 600 件救了命。
+  {
+    const { g, who, source, mark } = await sippingAcrossTick('c1-sip-tick-');
+    const { engine } = g;
+    const there = stockTakeAvailable(engine, g.state, source);
+    ok(g.advance(2));
+    assert.equal(g.state.terminated?.[who], undefined, '已喝下肚的先结算：没到致死线，人还在');
+    assert.equal(g.state.activities?.[who], undefined, '这一口在整拍那一分钟按实收尾');
+    assert.equal(there - stockTakeAvailable(engine, g.state, source), 600, '水源少了喝下去的 600 件');
+    const log = g.logBook.entries.slice(mark);
+    assert.deepEqual(consumed(log.filter((e) => e.ok === true)), [[who, 600, 900]], '摄入事件恰一条');
+    assert.deepEqual(failures(log, who).map((e) => e.code), ['E-ACT-CAPACITY'], '这一口没喝完，恰记一条');
+    assert.equal(log.filter((e) => e.verb === 'verb_entity_terminated').length, 0);
+    // 手算：整拍把口渴推到致死线（1），喝下的 600 件在这之上减掉；不被整拍算好的旧数盖回去。
+    const want = 1 - waterRelief(g, who, 600);
+    const got = Number(severityOf(engine, g.state, who, THIRST)) / 1e8;
+    assert.ok(Math.abs(got - want) < 1e-5, `口渴 ${got}，手算应为 ${want}`);
+    assert.deepEqual(conservationCheck(engine, g.state), []);
+  }
+  // 二、喝到一半水源被取空：没有喝下去的可算，仍在致死线上，照死。
+  {
+    const { g, who, residents, source, mark } = await sippingAcrossTick('c1-sip-tick-dry-');
+    const { engine } = g;
+    ok(tx(g, (t) => postStockTake(engine, g.state, { ...source, qty: stockTakeAvailable(engine, g.state, source), holder: residents[0], reason: 'verb_take' }, t)));
+    ok(g.advance(2));
+    assert.notEqual(g.state.terminated?.[who], undefined, '没有喝下去的可算：这一拍渴死');
+    const log = g.logBook.entries.slice(mark);
+    assert.deepEqual(consumed(log.filter((e) => e.ok === true)), []);
+    assert.equal(log.filter((e) => e.verb === 'verb_entity_terminated' && Object(e.payload).id === who).length, 1, '死亡事件恰一条');
+    assert.deepEqual(conservationCheck(engine, g.state), []);
+  }
+});
+
+test('24. 居民到家把该归户的货交给家户：与玩家存放同一个耗时原语（to 记到家户名下），拿主意那一刻货不落户、在场家人的扑空不提前清；放到一半失去清醒货还在身上；工夫花完货才落户，这一笔才清在场家人的扑空', async () => {
+  const { g, residents } = await open('c1-home-hand-');
+  const { engine } = g;
+  const SALT = 'res_salt';
+  const homeOf = (r) => rowsOf(g)[r].homePlace;
+  const free = (r) => g.state.activities?.[r] === undefined && awake(engine, g.state, r).ok;
+  const kinOf = (r) => householdOf(engine, g.state, r).members.find((m) => m !== r && free(m) && placeOf(engine, g.state, m) === homeOf(r));
+  const who = residents.find((r) => free(r) && placeOf(engine, g.state, r) === homeOf(r) && householdOf(engine, g.state, r).house !== null && kinOf(r) !== undefined);
+  assert.ok(who !== undefined, '前提：有在自己住处、手上没事、有家人同在家的居民');
+  const kin = String(kinOf(who));
+  const { house, members } = householdOf(engine, g.state, who);
+  const home = homeOf(who);
+  const salt = (holder) => accountsOf(engine, g.state, holder).filter((a) => a.resource === SALT && a.balance > 0);
+  // 前提（同 econ-household-share）：全户的盐清掉、本人各条亏空清零，再给他三倍于全户要留的盐——该归户的是全户要留的那一份。
+  ok(tx(g, (t) => {
+    for (const holder of [house, ...members]) for (const a of salt(holder)) post(engine, g.state, { legs: [{ account: a.account, delta: -a.balance }, { sink: 'sink_loss', resource: SALT, qty: a.balance }], reason: 'verb_take' }, t);
+    for (const status of ['status_hungry', 'status_starving', THIRST, SLEEPY, 'status_salt_deficit']) {
+      if (g.state.statuses?.[who]?.[status] === undefined) addStatus(engine, g.state, who, status, status, t, now(g));
+      setSeverity(engine, g.state, who, status, 0n, t);
+    }
+  }));
+  const need = saltCushion(g, who);
+  assert.ok(need >= 1, '前提：全户要留一份盐');
+  ok(tx(g, (t) => {
+    const account = openAccount(engine, g.state, who, { kind: SALT }, 'purpose_general', t);
+    post(engine, g.state, { legs: [{ source: 'src_genesis', resource: SALT, qty: need * 3 }, { account, delta: need * 3 }], reason: 'verb_grant' }, t);
+  }));
+  // 家里人对这一处记着扑空。
+  ok(tx(g, (t) => learn(engine, g.state, kin, home, ASPECT.tries, { v: { ...(g.state.knowing?.[kin]?.[home]?.tries?.v ?? {}), bneed_salt: { item: 'item_salt', won: 0, lost: 1, stuck: 2 } }, at: now(g), got: now(g), via: VIA.did, n: 0 }, t)));
+  const stuck = () => g.state.knowing?.[kin]?.[home]?.tries?.v?.bneed_salt?.stuck;
+  const atHome = () => salt(house).filter((a) => lotSpot(engine, g.state, a.account) !== null).reduce((n, a) => n + a.balance, 0);
+  const onBody = () => salt(who).filter((a) => lotSpot(engine, g.state, a.account) === null).reduce((n, a) => n + a.balance, 0);
+  assert.deepEqual([atHome(), onBody(), stuck()], [0, need * 3, 2], '前提：家里没盐，盐都在他身上，家里人记着扑空');
+  // 拿主意：开始一件放下的事（一条条 stow、记到家户名下，末尾是工夫），货不动、扑空不清。
+  decide(engine, g.state, who, now(g));
+  const effects = g.state.activities?.[who]?.effects ?? [];
+  assert.ok(effects.length > 1 && effects.at(-1).op === 'time' && effects.slice(0, -1).every((e) => e.op === 'stow' && e.actor === who && e.direction === PUT && e.to === house),
+    `归户走的是与玩家同一个 stow 原语、记到家户名下：${JSON.stringify(effects)}`);
+  const qty = effects.slice(0, -1).reduce((n, e) => n + Number(e.qty), 0);
+  const { minutes } = Object(ruleValue(engine.docData, 'social', 'stow'));
+  const planned = g.state.activities[who].due - now(g);
+  assert.equal(planned, Number(minutes) * (effects.length - 1), '工夫 = 每件的存放分钟 × 件数');
+  assert.ok(qty >= 1 && qty <= need * 3);
+  assert.deepEqual([atHome(), onBody(), stuck()], [0, need * 3, 2], '拿主意那一刻货没落户，家里人的扑空没有提前清');
+  // 放到一半失去清醒：货还在身上，扑空照旧。
+  const cut = knockOut(g, who);
+  assert.deepEqual(cut.facts, { cause: ASLEEP, elapsed: 0, planned });
+  assert.deepEqual([atHome(), onBody(), stuck()], [0, need * 3, 2], '被打断：货没落户，扑空不清');
+  // 醒来重放，做到到期：货落户，这一笔清掉在场家人的扑空。
+  comeTo(g, who);
+  decide(engine, g.state, who, now(g));
+  const due = g.state.activities?.[who]?.due;
+  assert.equal(due, now(g) + planned, '重新放，工夫照旧');
+  ok(g.advance(planned));
+  assert.deepEqual([atHome(), onBody()], [qty, need * 3 - qty], '工夫花完，该归户的落在家里、记在家户名下，其余还在身上');
+  assert.equal(stuck(), undefined, '货落户的那一笔里，在场的家里人忘掉了对这一处的扑空');
+  assert.deepEqual(conservationCheck(engine, g.state), []);
+});
+
+test('25. 水面的判定对真实水格成立：世界数据里各处地表水体落得进去的格都判为水面，人站着的格不是', async () => {
+  const { g, who } = await open('c1-water-cells-');
+  const { engine } = g;
+  // 哪些水体种类算地表水：区格地形类里带水体条件的那些（与 onWaterAt 读同一张表的数据，判定各走各的）。
+  const surface = new Set(engine.bake.heightfield.cellClasses.flatMap(([, rule]) => rule.waterAny));
+  assert.ok(surface.size > 0, '前提：数据里登记了地表水的种类');
+  const waters = [...engine.bake.placeTree.parentOf.keys()].sort().filter((place) => surface.has(String(dimOrNull(engine, g.state, 'place', place, 'waterKind')?.value)));
+  assert.ok(waters.length > 0, '前提：世界数据里有地表水体');
+  let wet = 0;
+  for (const place of waters) {
+    let pos = null;
+    try { pos = landCell(engine, g.state, { place, kind: engine.bake.placeTree.kind, seedKey: landSeedKey(engine, g.state, place, 0), coarse: true }); } catch { continue; }
+    wet += 1;
+    assert.equal(onWaterAt(engine, g.state, pos), true, `${place} 里的格是水面`);
+  }
+  assert.ok(wet > 0, `前提：至少一处地表水体落得进格（共 ${waters.length} 处）`);
+  assert.equal(onWaterAt(engine, g.state, cellOf(g, who)), false, '人站着的格不是水面');
 });

@@ -209,6 +209,8 @@ export async function mount(caps) {
       const got = measured.find((/** @type {string} */ k) => isCount(facts[k]));
       if (got !== undefined && isCount(facts[base]) && !fewer(facts[got], facts[base])) [base, got].forEach((k) => quiet.add(k));
     }
+    // 只在大于 0 时才说的事实（layout.positiveOnly，如做坏的批数）：是 0 就是没有这回事，不显示。
+    for (const k of layout.positiveOnly) if (isCount(facts[k]) && !fewer(0, facts[k])) quiet.add(k);
     for (const [k, v] of Object.entries(facts)) {
       if (quiet.has(k)) continue;
       if (typeof v === 'string' && nameable(v)) out.push(named('span', v));

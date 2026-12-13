@@ -15,7 +15,7 @@ import { GRAMMAR_TOKENS } from './handles.mjs';
 export { requireScope, txSet, txDelete, txTouch } from './memo.mjs';
 
 /** 一件没做完就断了的活动（interruptActivity 记在作用域里，随事务提交交给调用方落簿、回给等着它的人；事务回滚即丢）。 @typedef {Readonly<{actor: string, code: string, facts: Readonly<Record<string, unknown>>}>} Ended */
-/** @typedef {{engine: any, state: any, open: boolean, undo: Array<{obj: any, key: string, had: boolean, old: any}>, touched: Array<import('./memo.mjs').Touch>, events: Array<Readonly<{verb: string, payload: any, targets: readonly string[]}>>, ended: Ended[]}} WriteScope */
+/** @typedef {{engine: any, state: any, open: boolean, undo: Array<{obj: any, key: string, had: boolean, old: any}>, touched: Array<import('./memo.mjs').Touch>, events: Array<Readonly<{verb: string, payload: any, targets: readonly string[]}>>, ended: Ended[], past: string[]}} WriteScope */
 
 /**
  * 开写入作用域执行 fn(tx) 并返回结果；fn 抛错时按撤销记录逆序撤回本作用域全部写入（整笔撤销，卷二 :541 第 1 点），再原样抛出。
@@ -31,7 +31,7 @@ export function writeScope(engine, state, fn) {
   if (state === null || typeof state !== 'object' || Array.isArray(state)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'state must be a plain object');
   if (typeof fn !== 'function') throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'writeScope needs a function');
   /** @type {WriteScope} */
-  const tx = { engine, state, open: true, undo: [], touched: [], events: [], ended: [] };
+  const tx = { engine, state, open: true, undo: [], touched: [], events: [], ended: [], past: [] };
   try {
     return fn(tx);
   } catch (e) {
@@ -440,6 +440,7 @@ export function submitProposal(engine, state, book, proposal) {
 //   打断（interruptActivity）：行动者做不下去了——人没了（终止协议调），或能不能自主行动的答案变了（行动者状况的写者经 acrossChange 调）。
 //     在引起它的那笔事务里、赶在那笔状况写入之前，问各原语登记的打断写者（engine.interruptWriters，没登记的原语没有要收的尾）、删活动记录，并记进本事务的 ended；
 //     按实结算：走到半路的落在已走到的地方，睡到一半的醒来，一件件做的事（做工的批、取用与吃喝的件）已做完的整件照实落账并交回事实，没做完的那一件不算；
+//     此刻才发生的状况变化（acrossChange）先收尾再变；过去攒下的账（acrossPast，如亏空按这段时间推进）先记账再收尾，做完的整件落在账上，不被盖回去；
 //     等着这件活动的推进（scheduler.mjs#advance 的 watch）就停在这一分钟。
 // 只认行动者与时间，不认原语、动作、实体种类或是不是玩家。没有行动者的提案（外来推进请求等）照旧先落账再推进。
 // 活动里的提案没有请求编号（NO_SEQ）：同一件活动在一次推进还是分段推进里到期，结果须相同。
@@ -603,15 +604,16 @@ export function interruptActivity(engine, state, actor, cause, tx) {
  * 次序：先把 change() 试写一遍看答案变不变；变了就撤回这次试写，按写入之前的世界打断（各原语的打断写者看到的是「这件事做到此刻为止」的世界：
  * 睡着的人还睡着，亏空按睡着结算到这一刻；走着的人还醒着），收完尾再把 change() 真做上。所以 change() 须是可以重做的纯写入。
  * 手上没有活动的不问，直接写。行动者状况的写者都经这里写，打断与引起它的写入同一事务。
+ * 正在给这个行动者记「过去攒下的账」时（acrossPast）不在这里问：那笔账记完再统一问一次。
  * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {string} actor @param {Parameters<typeof txEmit>[0]} tx @param {() => void} change
  */
 export function acrossChange(engine, state, actor, tx, change) {
   const { P } = engine;
-  const busy = () => Object.hasOwn(P, ACTIVITIES) && readPath(state, P.activities_due(actor)) !== undefined;
-  if (!busy()) { change(); return; }
-  const ableNow = Reflect.get(engine, 'ableNow');
-  if (typeof ableNow !== 'function') throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'engine.ableNow must be a function (assembly incomplete)');
+  if (!busyNow(engine, state, actor)) { change(); return; }
   const scope = requireScope(state, tx);
+  if (scope.past.includes(actor)) { change(); return; }
+  const ableNow = ableReader(engine);
+  const busy = () => busyNow(engine, state, actor);
   const before = ableNow(state, actor);
   const mark = markOf(scope);
   change();
@@ -622,6 +624,36 @@ export function acrossChange(engine, state, actor, tx, change) {
   // 收尾里人没了（如先把亏空结算到这一刻，恰到致死线）：死是真发生的，照样提交；那笔状况写入不再做（已终止的实体一律拒写）。
   if (typeof P.terminated === 'function' && readPath(state, P.terminated(actor)) !== undefined) return;
   change();
+}
+
+/** 行动者手上有没有在做的活动（没有登记活动路径的世界里恒无）。 @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {string} actor @returns {boolean} */
+const busyNow = (engine, state, actor) => Object.hasOwn(engine.P, ACTIVITIES) && readPath(state, engine.P.activities_due(actor)) !== undefined;
+
+/** 规则层注入的「此刻能不能自主行动」读口（engine.ableNow）；没有即装配不全，直接拒。 @param {Parameters<typeof writeScope>[0]} engine @returns {(state: object, actor: string) => {ok: boolean, reason: unknown}} */
+function ableReader(engine) {
+  const ableNow = Reflect.get(engine, 'ableNow');
+  if (typeof ableNow !== 'function') throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'engine.ableNow must be a function (assembly incomplete)');
+  return ableNow;
+}
+
+/**
+ * 把一笔过去攒下的账记到行动者身上 settle()（如身体的亏空按过去这段时间推进到此刻）：记账期间不问、不打断（settle 里经 acrossChange 的写入照直写），
+ * 记完再问一次能不能自主行动，答案变了即打断，原因取让他不能自主行动的那一条。
+ * 次序与 acrossChange 相反：这笔账说的是过去这段时间里攒下的，不是此刻才发生的一笔变化，所以收尾看到的是账已经记上的世界——
+ * 这段时间里已经做完的整件（已喝下肚的水）落在这笔账之上，不会被它盖回去；settle 只做一遍，不撤回重做。
+ * 手上没有活动的、已在给他记账的（嵌套）直接记。
+ * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {string} actor @param {Parameters<typeof txEmit>[0]} tx @param {() => void} settle
+ */
+export function acrossPast(engine, state, actor, tx, settle) {
+  if (!busyNow(engine, state, actor)) { settle(); return; }
+  const scope = requireScope(state, tx);
+  if (scope.past.includes(actor)) { settle(); return; }
+  const ableNow = ableReader(engine);
+  const before = ableNow(state, actor);
+  scope.past.push(actor);
+  try { settle(); } finally { scope.past.pop(); }
+  const after = ableNow(state, actor);
+  if (after.ok !== before.ok && busyNow(engine, state, actor)) interruptActivity(engine, state, actor, String(after.ok ? before.reason : after.reason), tx);
 }
 
 /**
