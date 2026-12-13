@@ -110,6 +110,29 @@ function nearestAtLeast(g, id, least) {
 /** 某个目录下的全部 .mjs（含子目录）。 @param {string} dir @returns {string[]} */
 const sources = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? sources(join(dir, e.name)) : e.name.endsWith('.mjs') ? [join(dir, e.name)] : []));
 
+/**
+ * 源码里拿活动的到期时刻（内核读口 activityOf 交回的 due）比早晚的语句：到期时刻与比较号同处一句的；或先起了名字
+ * （取出 due、解构出 due、整份活动存进一个名字再点 due），那个名字又与比较号同处一句的。先去掉注释与箭头，按分号与花括号切成句。
+ * 原样交出去当时刻用的（如 activityOf(...)?.due ?? at 传给下一次拿主意、单子留到几时）不在其列。
+ * @param {string} src @returns {string[]}
+ */
+function dueJudged(src) {
+  const code = src.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, ' ').replace(/=>/g, ' ');
+  const CALL = String.raw`activityOf\s*\((?:[^()]|\([^()]*\))*\)`;
+  const DUE = String.raw`\s*\??\.\s*due\b`;
+  const direct = new RegExp(CALL + DUE);
+  // 起了名字的到期时刻：const x = …activityOf(...)?.due…；const { due } = activityOf(...)（含改名 due: x）。
+  const dues = [...code.matchAll(new RegExp(String.raw`\b(?:const|let|var)\s+(\w+)\s*=[^;{}]*?` + CALL + DUE, 'g'))].map((m) => m[1]);
+  for (const m of code.matchAll(new RegExp(String.raw`\b(?:const|let|var)\s*\{([^{}]*)\}\s*=[^;{}]*?` + CALL, 'g'))) {
+    const picked = /\bdue\b(?:\s*:\s*(\w+))?/.exec(m[1]);
+    if (picked !== null) dues.push(picked[1] ?? 'due');
+  }
+  // 整份活动存进的名字：const x = activityOf(...)（后面不接着点属性）。
+  const records = [...code.matchAll(new RegExp(String.raw`\b(?:const|let|var)\s+(\w+)\s*=\s*` + CALL + String.raw`(?!\s*\??\.)`, 'g'))].map((m) => m[1]);
+  const named = [...dues.map((n) => new RegExp(String.raw`\b${n}\b`)), ...records.map((n) => new RegExp(String.raw`\b${n}` + DUE))];
+  return code.split(/[;{}]/).filter((s) => /[<>]/.test(s) && (direct.test(s) || named.some((re) => re.test(s)))).map((s) => s.replace(/\s+/g, ' ').trim());
+}
+
 /** 生命周期协议的参与者：内核的事务与调度两处，加规则层里向内核领了「阶段、打断、状况变化」入口的文件（按 import 现扫，不列名单）。 */
 function lifecycleFiles() {
   const takes = /import \{[^}]*\b(PHASE|interruptActivity|acrossChange|registerInterruptWriter)\b[^}]*\} from/;
@@ -445,12 +468,28 @@ const DIMENSIONS = [
   },
   {
     id: 'one-reader',
-    title: '规则层不读活动记录去猜自己是开工还是到期：活动记录的各项只有内核读写，规则层问「在不在忙、忙到几时、在做什么」只经内核的一个读口',
+    title: '规则层不读活动记录去猜自己是开工还是到期：活动记录的各项只有内核读写，规则层问「在不在忙、忙到几时、在做什么」只经内核的一个读口；也不拿到期时刻比早晚另判忙不忙',
     run: async () => {
       const files = sources(join(SERVER, 'rules'));
       assert.ok(files.length > 0, '前提：扫到了规则层的源码');
       const peeking = files.filter((f) => /\bactivities_[a-z]+\b/.test(readFileSync(f, 'utf8'))).map((f) => f.slice(SERVER.length));
       assert.deepEqual(peeking, [], '这些规则层文件直接碰了活动记录的路径');
+      // 「是不是正忙」只问内核的 isBusy（kernel/transaction.mjs）：规则层不拿 activityOf 交回的到期时刻比早晚，另判一套「到点了、只是没收尾的不算忙」。
+      // 到期时刻只许原样交出去当时刻用（定下一次拿主意、单子留到几时）。先核这把尺子自己量得出：四种写法都认得，原样交出去的两种不误伤。
+      const judging = [
+        'const free = (o) => !inTalk.has(o.maker) && (!isBusy(engine, state, o.maker) || Number(activityOf(engine, state, o.maker)?.due) <= at);',
+        'const due = activityOf(engine, state, id)?.due;\nif (due > at) return [];',
+        'const { due } = activityOf(engine, state, id) ?? {};\nreturn at < due;',
+        'const act = activityOf(engine, state, id);\nconst busy = act !== null && act.due > at;',
+      ];
+      for (const src of judging) assert.equal(dueJudged(src).length, 1, `前提：这种拿到期时刻比早晚的写法扫得出：${src}`);
+      const passing = [
+        'trade(activityOf(engine, state, id)?.due ?? at);',
+        'const expires = activityOf(engine, state, id)?.due ?? at;\nreconcile(expires);\nif (n < 2) return;',
+      ];
+      for (const src of passing) assert.deepEqual(dueJudged(src), [], `前提：原样交出去当时刻用的不算：${src}`);
+      const second = files.flatMap((f) => dueJudged(readFileSync(f, 'utf8')).map((s) => `${f.slice(SERVER.length)}: ${s}`));
+      assert.deepEqual(second, [], '这些规则层语句拿活动的到期时刻比早晚（正忙的第二套判法）');
     },
   },
 ];

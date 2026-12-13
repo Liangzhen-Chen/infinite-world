@@ -31,7 +31,7 @@
 import { KernelError } from '../../kernel/errors.mjs';
 import { readPath, kindOfEntity, matchPaths } from '../../kernel/storage.mjs';
 import { dimOrNull } from '../../kernel/dimensions.mjs';
-import { activityOf, isBusy, runTransaction } from '../../kernel/transaction.mjs';
+import { isBusy, runTransaction } from '../../kernel/transaction.mjs';
 import { fixedDivide8, fixedMultiply8, fixedUnits8 } from '../../kernel/det-math.mjs';
 import { ruleValue, worldMemo } from '../load/registry.mjs';
 import { terminated } from '../body/action-capacity.mjs';
@@ -978,8 +978,9 @@ export function haggle(engine, state, id, at, h, events) {
 function opening(engine, state, id, at, h) {
   const spot = spotOf(engine, state, id);
   const { inTalk } = liveIndex(engine, state, at);
-  // 手上的事还没做完才算不得空：正忙（kernel/transaction.mjs#isBusy）且活动的结束时刻（activityOf 只读）晚于此刻；结束时刻已到、只是还没收尾的不算。
-  const free = (/** @type {Offer} */ o) => !inTalk.has(o.maker) && (!isBusy(engine, state, o.maker) || Number(activityOf(engine, state, o.maker)?.due) <= at);
+  // 挂单人得不得空：没在跟别人当面议价，手上也没有正做着的事。正忙只问内核的一处（kernel/transaction.mjs#isBusy，与开工拒新提案、菜单准入、居民拿主意同一判法），这里不另拿活动的结束时刻比早晚：
+  // 到期的活动在同一分钟里先落账、后轮到人拿主意（kernel/scheduler.mjs#advance），记录还在的就是还没做完。
+  const free = (/** @type {Offer} */ o) => !inTalk.has(o.maker) && !isBusy(engine, state, o.maker);
   const here = offersStanding(engine, state, id, at).filter(free);
   if (here.length === 0) return [];
   // 只对按货筛剩的候选问：先比记着的那一档（一次读出），比不过的才查话头还在不在（串索引直读，不扫整本账簿）。

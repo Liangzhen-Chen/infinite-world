@@ -94,9 +94,14 @@ async function opened(t, tag) {
 async function factShown(feedback, key) {
   const token = LAYOUT.facts[key];
   assert.equal(typeof LABELS[token]?.label, 'string', `${key} 应有显示名`);
+  // 先当场数节点：调用方都在 submit() 之后读（回包、新日志行、页面退出等待态都已到），该画的这时已画完；没画出来就在这里红，不让下面的读取去等满浏览器的超时。
+  const labelNode = feedback.locator(`[data-code="${token}"]`);
+  assert.equal(await labelNode.count(), 1, `反馈区应画出 ${key}（${token}）`);
+  const valueNode = feedback.locator(`span:has(> [data-code="${token}"]) > [data-value]`);
+  assert.equal(await valueNode.count(), 1, `反馈区 ${key}（${token}）应带数值`);
   return {
-    label: await feedback.locator(`[data-code="${token}"]`).textContent(),
-    value: await feedback.locator(`span:has(> [data-code="${token}"]) > [data-value]`).getAttribute('data-value'),
+    label: await labelNode.textContent(),
+    value: await valueNode.getAttribute('data-value'),
     want: LABELS[token].label,
   };
 }
