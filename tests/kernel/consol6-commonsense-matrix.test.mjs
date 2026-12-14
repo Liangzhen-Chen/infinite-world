@@ -600,8 +600,9 @@ const DIMENSIONS = [
       const IDENTITY = ['controlledByPlayer', 'isAvatar', 'isPlayer'];
       // ---- 扫描器自测：函数体边界取得对，越界的写法抓得到，许可范围里的不误伤 ----
       const sample = [
-        "import { counterHeard, nextHearing } from '../economy/offers.mjs';",
-        "import { controlledByPlayer } from '../social/control.mjs';",
+        // 样例里的模块路径故意不写成相对路径（不以点开头）：这是一段拿来扫的文本，不是本文件真的引入。
+        "import { counterHeard, nextHearing } from 'rules/economy/offers.mjs';",
+        "import { controlledByPlayer } from 'rules/social/control.mjs';",
         'export function decide(engine, state, id, at) {',
         '  return pick(engine, state, id, at);',
         '}',
