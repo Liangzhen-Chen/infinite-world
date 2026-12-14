@@ -2,6 +2,7 @@
 // kernel/transaction.mjs#releaseActivity）；② 提案准入（kernel/transaction.mjs#admitProposal）把提交时那一笔事务试写一遍、无条件整笔撤回——
 // 拦得下只在写入期才拒的提案，问完存档摘要、日志簿、请求编号、事件与内存索引原样，连对象的键序也不变。
 // 推进里抛出没有登记码的错（规则写坏了的另一种样子，如 TypeError）同样收尾：错照样抛出，活动不留着（用例 9）。
+// 试写撤回后，试写里被重建的缓存格不顶掉原来仍然有效的那一格（kernel/memo.mjs#endTrial；用例 10）：菜单对每个候选都试写一遍，下一个候选不必把同样的读数重算。
 // 真实开局、真实入口，不 mock、不改世界数据。推进被拒是规则写坏了才会有的事，照常运转的世界里造不出来：这里用内核给规则层的逐步钩子登记口（engine.advanceHooks）
 // 多挂一个钩子，到点做一笔内核必拒的真实写入（往不存在的实体上写属性），让那一步的事务被真实地拒掉；拒收码按同一笔坏写入单独做一遍取得，不写死。
 // 期望按规则手算：每步不超过 rules.host.heartbeatStepMinutes，所以推进停在「到点之后的头一个步界」；被打断时已做完的整件 = ⌊要做的件数 × 已过分钟 ÷ 原定分钟⌋
@@ -473,4 +474,31 @@ test('9. 逐步钩子抛了没有登记码的错（TypeError，规则写坏了�
   ok(again);
   assert.deepEqual(again.facts, { qty: rest.qty, asked: rest.qty }, '接着取满');
   assert.deepEqual(conservationCheck(engine, g.state), []);
+});
+
+test('10. 试写里读过、被按新值重建的缓存格，撤回后不顶掉原来那一格：同一个读数在试写前后拿到的是缓存里的同一格（没有重算）；真的提交之后才换成新的一格', async () => {
+  const { g, who } = await openQuiet('k5c-admit-memo-');
+  const { engine, state } = g;
+  const kind = state.created[who].kind;
+  const header = engine.registry.tables.get(kind).dimensions;
+  const baseOf = (k) => { try { return dim(engine, state, kind, who, k).value; } catch (err) { if (Object(err).code === 'E-DIM-UNKNOWN-READ') return undefined; throw err; } };
+  // 化身身上一个有基值的可改数值维度（按表头挑，不写维度名；同 fix-0b-kernel「写守卫 ②」的前提）。
+  const field = Object.keys(header).find((k) => header[k].modifiable === true && (header[k].type === 'number' || header[k].type === 'integer') && Array.isArray(header[k].domain) && typeof header[k].domain[0] === 'number' && typeof baseOf(k) === 'number');
+  assert.ok(field !== undefined, '前提：化身有一个有基值的可改数值维度');
+  // 维度读入口按实体缓存（kernel/dimensions.mjs#dim，依赖这个实体在状态里的那一枝）：状态没变时两次读到的是缓存里的同一个对象。
+  const read = () => dim(engine, state, kind, who, field);
+  const fact = read();
+  assert.strictEqual(read(), fact, '前提：状态没变，读到的是缓存里的同一格');
+  // 内核自带的 fact.set 两笔：头一笔把这个维度写成它现在的值（这个实体的缓存就此作废），第二笔按增量写——落账时先读它的基值，
+  // 于是试写里按新代号把这一格重建了一遍，换下了原来那格；整笔撤回。
+  const proposal = { effects: [{ op: 'fact.set', entity: who, field, value: fact.value }, { op: 'fact.set', entity: who, field, delta: 0 }] };
+  const before = snapshot(g);
+  admitProposal(engine, state, proposal, null);
+  assert.strictEqual(read(), fact, '试写撤回后原来那一格仍命中（没被试写里重建的格顶掉）');
+  same(g, before, '问能不能改这个维度');
+  // 这一条不是空核：同一份提案真的提交，这个实体的缓存确实作废——读到的是重建出来的新的一格，值不变。
+  ok(g.submitProposal(proposal));
+  const after = read();
+  assert.notStrictEqual(after, fact, '真提交之后读到的是新的一格');
+  assert.equal(after.value, fact.value);
 });
