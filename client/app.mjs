@@ -221,8 +221,8 @@ export async function mount(caps) {
     const out = [named('span', String(r.op))];
     if (typeof r.result === 'string') out.push(named('span', enumCode('result', r.result)));
     if (typeof r.code === 'string' && nameable(r.code)) out.push(named('span', r.code, HINT));
-    // 做成了先说用时，再说结算的事实（实际比原本要的少时：实际几件、原本要几件）。
-    if (r.result === RESULT_OK && r.advancedMinutes > 0) {
+    // 时间走了就先说用时（做成了的，和做到一半没做成的都说：没做成不等于什么都没发生，李白 12-13 R2），再说结算的事实（实际比原本要的少时：实际几件、原本要几件）。
+    if (r.advancedMinutes > 0) {
       const took = num('span', r.advancedMinutes);
       took.append(' ', named('span', layout.timeUnit));
       out.push(took);
