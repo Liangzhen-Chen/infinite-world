@@ -4,7 +4,7 @@
 // 事务与提案见下（卡 B1）；日志簿与存档在 save.mjs（卡 B2）。
 
 import { KernelError, reportError, factsOf } from './errors.mjs';
-import { requireScope, undoTouches } from './memo.mjs';
+import { noteHalt, requireScope, undoTouches } from './memo.mjs';
 import { clone } from './bytes.mjs';
 import { checkValue } from './validate/types.mjs';
 import { EVENT_KIND, appendEntry, nextRequestSeq, tickEnd } from './save.mjs';
@@ -491,6 +491,8 @@ export function processInput(engine, state, book, input) {
  * @returns {{ok: boolean, code?: string, seq: number, advancedMinutes: number, stoppedByWatch?: boolean, facts?: Readonly<Record<string, unknown>>}}
  */
 export function submitIntent(engine, state, book, intent) {
+  // 上一次请求留下的收尾回执不带到这一次（memo.mjs#noteHalt；见 scheduler.mjs#advance）。
+  noteHalt(state, null);
   return processInput(engine, state, book, { kind: 'command', intent });
 }
 
@@ -500,6 +502,7 @@ export function submitIntent(engine, state, book, intent) {
  * @returns {{ok: boolean, code?: string, seq: number, advancedMinutes: number, stoppedByWatch?: boolean, facts?: Readonly<Record<string, unknown>>}}
  */
 export function submitProposal(engine, state, book, proposal) {
+  noteHalt(state, null);
   return processInput(engine, state, book, { kind: 'command', proposal });
 }
 
@@ -748,12 +751,14 @@ function cutActivity(engine, state, actor, cause, tx, settle) {
  * 推进走不下去时，放开等着到期的那件活动（scheduler.mjs#advance：某一步的事务被拒、或推进里抛出了错，时钟停在这一分钟，等它到期的行动者不能一直被它占着）。
  * 与中途被打断同一口径、单独一笔事务：按已过的时间按实结算、删活动记录、记进 ended（cutActivity）；这笔收尾过不了的（被拒，或收尾的写入自己抛了无登记码的错），
  * 退到只删记录、照记 ended（同到期落账过不了：时间已经花掉，什么也没落成）。提交成功的那一笔的事件与 ended 在这里落簿（logOutcome，seq 是当前请求的编号）。
- * 收尾写入抛过的无登记码的错不吞：记录删掉、落完簿之后原样抛出。连记录也删不掉即直接抛。cause 是让推进走不下去的那个码（或错的名字）。
- * 没有活动即什么都不做，返回 null；否则交回这件活动的 ended 记录（码与事实）。
- * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {import('./save.mjs').LogBook} book @param {number} seq @param {string} actor @param {string} cause @returns {Ended | null}
+ * 收尾写入抛过的无登记码的错不吞也不在这里抛：记录删掉、落完簿之后，连同已落簿的那条 ended 一起交回（broken），由调用方照抛——
+ * 在这里抛的话，那条 ended（原因、已过与原定分钟）就交不出去了。连记录也删不掉即直接抛。cause 是让推进走不下去的那个码（或错的名字）。
+ * 交回 {ended 这件活动的 ended 记录（码与事实；没有活动为 null）, broken 收尾写入抛出的无登记码的错（没有为 null）}。
+ * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {import('./save.mjs').LogBook} book @param {number} seq @param {string} actor @param {string} cause
+ * @returns {{ended: Ended | null, broken: {error: unknown} | null}}
  */
 export function releaseActivity(engine, state, book, seq, actor, cause) {
-  if (!isBusy(engine, state, actor)) return null;
+  if (!isBusy(engine, state, actor)) return { ended: null, broken: null };
   /** 收尾写入抛出的无登记码的错（没有即 null）。 @type {{error: unknown} | null} */
   let broken = null;
   for (const settle of [true, false]) {
@@ -768,8 +773,7 @@ export function releaseActivity(engine, state, book, seq, actor, cause) {
     }
     if (!r.ok) continue;
     logOutcome(book, seq, r);
-    if (broken !== null) throw broken.error;
-    return (r.ended || []).find((x) => x.actor === actor) ?? null;
+    return { ended: (r.ended || []).find((x) => x.actor === actor) ?? null, broken };
   }
   throw new KernelError('E-DIM-STRUCT-FIELD', {}, `activity of ${actor} cannot be cleared`);
 }

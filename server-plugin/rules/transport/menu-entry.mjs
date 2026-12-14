@@ -7,10 +7,11 @@
 // 每条返回路径恰调一次 postReply（卷二 :1010）；「当前世界」引用是装配层（index.mjs）建的那一个可变会话对象 session.world，读档复演换局就改它，存档两路也读它的 engine，不放模块顶层。
 // menu 路由带合同（router-caps.mjs 的 contract）：每次请求取 session.world 当前这一局的 wire 与 rules.host.saveImportMaxBytes，请求体限长、回应按 reply-result-v1 核。
 
-import { KernelError, REGISTERED_CODES, report, codeOf } from '../../kernel/errors.mjs';
+import { KernelError, REGISTERED_CODES, report, reportError, codeOf } from '../../kernel/errors.mjs';
 import { T, markersOf } from '../../kernel/handles.mjs';
 import { readSlot } from '../../kernel/load/save.mjs';
 import { nextRequestSeq } from '../../kernel/save.mjs';
+import { takeHalt } from '../../kernel/scheduler.mjs';
 import { mountKernel } from '../load/mount.mjs';
 import { actOfActionId } from '../act/catalog.mjs';
 
@@ -18,7 +19,7 @@ import { actOfActionId } from '../act/catalog.mjs';
 /** @typedef {{slot: number} & Record<string, unknown>} SaveInfo 存档清单（回应只取 slot 与 clockMinute，卷二 :1014） */
 /** @typedef {{ok: boolean, seq?: number, advancedMinutes?: number, stoppedByWatch?: boolean, code?: string, facts?: Readonly<Record<string, unknown>>}} ActResult 动作执行入口的结果（S1-3 接口草案 §2.2；facts 是拒收事实，PLAY1） */
 /** @typedef {{act: string, slots: Record<string, number>, numbers: Record<string, number>, targets?: Record<string, string>}} ActIntent 交动作执行入口的意图（槽位与数值已按 wire schema 收窄；targets 是按候选 id 选的槽，PLAY1） */
-/** @typedef {{engine: {docData: {wire: import('./router-caps.mjs').WireDoc}, host: Readonly<Record<string, unknown>>}, logBook: import('../../kernel/save.mjs').LogBook, save: (slot: number) => SaveInfo, act: (intent: ActIntent) => ActResult, menu: (subjectId: string | null) => MenuView}} World 一局（mountKernel 的返回值；act、menu 由 S1-3a 加） */
+/** @typedef {{engine: {docData: {wire: import('./router-caps.mjs').WireDoc}, host: Readonly<Record<string, unknown>>}, state: object, logBook: import('../../kernel/save.mjs').LogBook, save: (slot: number) => SaveInfo, act: (intent: ActIntent) => ActResult, menu: (subjectId: string | null) => MenuView}} World 一局（mountKernel 的返回值；act、menu 由 S1-3a 加） */
 /** @typedef {{world: World, caps: Parameters<typeof mountKernel>[1]}} Session 菜单会话（可变，装配层只建这一个）：当前这一局（init 或读档复演的结果）与装配层注入能力（读档复演 mountKernel(docData, caps, loaded) 用同一份 caps） */
 /**
  * 按 schema:wire-up-menu-v1 收窄后的载荷（字段与类型见 world/schema/wire-v1.json；三种变体的字段并在一起，按 payload 只出现其一的那些）。
@@ -32,6 +33,15 @@ import { actOfActionId } from '../act/catalog.mjs';
  * @param {World} world @returns {number}
  */
 export const stateSeqOf = (world) => nextRequestSeq(world.logBook) - 1;
+
+/**
+ * 没做成的回执里随附的推进事实（三路失败回执——带码返回、抛带登记码的错、抛无登记码的错——同用这一处拼）：时间走了才带 advancedMinutes，有事实才带 facts。
+ * @param {{advancedMinutes?: unknown, facts?: unknown}} from @returns {{advancedMinutes?: number, facts?: Readonly<Record<string, unknown>>}}
+ */
+const haltFields = (from) => ({
+  ...(Number(from.advancedMinutes) > 0 ? { advancedMinutes: Number(from.advancedMinutes) } : {}),
+  ...(from.facts === undefined ? {} : { facts: Object(from.facts) }),
+});
 
 /**
  * 动作处理函数（卷二 :1028：收窄请求体之后调用的那一个；无 ReplyHandle）：把动作载荷交本局的动作执行入口 world.act（S1-3a，草案 §4、§5 冻结接口），
@@ -54,12 +64,19 @@ export function handleAct(session, body) {
   try {
     r = session.world.act({ act: String(act), slots: body.slots ?? {}, numbers: body.numbers ?? {}, ...(body.targets === undefined ? {} : { targets: body.targets }) });
   } catch (e) {
+    // 执行入口抛了错：推进半途抛出的，内核另记了一份收尾回执（时间走了几分钟、手上的活动收尾成什么样；kernel/scheduler.mjs#takeHalt，读一次即清）。
+    const halt = takeHalt(session.world.state);
+    const fields = halt === null ? {} : haltFields({ advancedMinutes: halt.advancedMinutes, facts: Object(halt.settled).facts });
     const code = codeOf(e);
-    if (code === null) throw e;
-    return { result: R.rejected, code, stateSeq: stateSeqOf(session.world) };
+    if (code !== null) return { result: R.rejected, code, ...fields, stateSeq: stateSeqOf(session.world) };
+    // 没有登记码的错、也没有收尾回执（没推进、没有活动可收的入口异常）：照旧抛给通用外壳兜底（router-caps.mjs）。
+    if (halt === null) throw e;
+    // 没有登记码的错、但时间已经走了或活动已经收尾：按通用外壳对这种错的同一口径记错并取码（E-WIRE-REPLY，不带出错的原文），回 error 加收尾事实——
+    // 屏幕说得清过去了多少时间、做成了几件，不是只有一句「回应缺失」。
+    return { result: R.error, code: reportError(new KernelError('E-WIRE-REPLY', {}, 'act handler threw without a registered code')), ...fields, stateSeq: stateSeqOf(session.world) };
   }
   // 被拒而时间已经走了的（做到一半被打断、推进中途被拒）另带已过的分钟数（李白 12-13 R2）：屏幕要说得清「时间过去了多少」；一分钟没走的被拒不带，回包与原来同形。
-  if (!r.ok) return { result: R.rejected, code: r.code, ...(Number(r.advancedMinutes) > 0 ? { advancedMinutes: r.advancedMinutes } : {}), ...(r.facts === undefined ? {} : { facts: r.facts }), stateSeq: stateSeqOf(session.world) };
+  if (!r.ok) return { result: R.rejected, code: r.code, ...haltFields(r), stateSeq: stateSeqOf(session.world) };
   return { result: R.ok, events: { from: r.seq, to: r.seq }, advancedMinutes: r.advancedMinutes, ...(r.stoppedByWatch === true ? { stoppedByWatch: true } : {}), ...(r.facts === undefined ? {} : { facts: r.facts }), stateSeq: stateSeqOf(session.world) };
 }
 

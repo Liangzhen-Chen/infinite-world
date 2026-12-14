@@ -62,6 +62,7 @@
    {"export": "kernel/transaction.mjs#logOutcome", "callerFiles": ["kernel/scheduler.mjs"], "acceptsState": false},
    {"export": "kernel/transaction.mjs#collectOutcome", "callerFiles": ["kernel/scheduler.mjs"], "acceptsState": true},
    {"export": "kernel/transaction.mjs#releaseActivity", "callerFiles": ["kernel/scheduler.mjs"], "acceptsState": true},
+   {"export": "kernel/scheduler.mjs#takeHalt", "callerFiles": ["rules/transport/menu-entry.mjs"], "acceptsState": true},
    {"export": "rules/act/activity-order.mjs#activityTie", "callerFiles": ["rules/load/mount.mjs"], "acceptsState": true}
   ]
  }

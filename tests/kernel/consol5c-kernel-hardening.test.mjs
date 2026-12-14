@@ -3,6 +3,7 @@
 // 拦得下只在写入期才拒的提案，问完存档摘要、日志簿、请求编号、事件与内存索引原样，连对象的键序也不变。
 // 推进里抛出没有登记码的错（规则写坏了的另一种样子，如 TypeError）同样收尾：错照样抛出，活动不留着（用例 9）。
 // 试写撤回后，试写里被重建的缓存格不顶掉原来仍然有效的那一格（kernel/memo.mjs#endTrial；用例 10）：菜单对每个候选都试写一遍，下一个候选不必把同样的读数重算。
+// 推进半途抛出没有登记码的错时，错带不走返回值：时间走了几分钟、活动收尾成什么样，内核另按 state 记一份收尾回执给接错的出口取（kernel/scheduler.mjs#takeHalt；用例 11、12）。
 // 真实开局、真实入口，不 mock、不改世界数据。推进被拒是规则写坏了才会有的事，照常运转的世界里造不出来：这里用内核给规则层的逐步钩子登记口（engine.advanceHooks）
 // 多挂一个钩子，到点做一笔内核必拒的真实写入（往不存在的实体上写属性），让那一步的事务被真实地拒掉；拒收码按同一笔坏写入单独做一遍取得，不写死。
 // 期望按规则手算：每步不超过 rules.host.heartbeatStepMinutes，所以推进停在「到点之后的头一个步界」；被打断时已做完的整件 = ⌊要做的件数 × 已过分钟 ÷ 原定分钟⌋
@@ -12,7 +13,7 @@ import assert from 'node:assert/strict';
 import { init, saveSlot, loadSlot, replay_apply } from '../../server-plugin/index.mjs';
 import { dim, dimOrNull } from '../../server-plugin/kernel/dimensions.mjs';
 import { nextRequestSeq, saveDigest } from '../../server-plugin/kernel/save.mjs';
-import { advance, clockMinute, dueBy, firstDue } from '../../server-plugin/kernel/scheduler.mjs';
+import { advance, clockMinute, dueBy, firstDue, takeHalt } from '../../server-plugin/kernel/scheduler.mjs';
 import { writePath } from '../../server-plugin/kernel/storage.mjs';
 import { admitProposal, collectOutcome, isBusy, runTransaction, startActivity, submitIntent, submitProposal } from '../../server-plugin/kernel/transaction.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
@@ -77,12 +78,12 @@ function refusedCodeOf(g) {
 /**
  * 同一个世界、同一份状态与日志簿，只在逐步钩子末尾多挂一个：时钟走到 gate.from 及以后，这一步里做那笔坏写入，这一步的事务于是整步被拒。
  * gate.from 拨回 Infinity 即世界照常推进。提交后推进用这份装配自己的 advance（与 rules/load/mount.mjs 注入 engine.advance 同一写法）。
- * fail 换成别的即到点做别的坏事（如直接抛一个没有登记码的错）。
+ * fail 换成别的即到点做别的坏事（如直接抛一个没有登记码的错）；extra 是这份装配另要换掉的字段（如打断写者表）。
  */
-function stalling(g, fail = badWrite) {
+function stalling(g, fail = badWrite, extra = {}) {
   const gate = { from: Infinity };
   const hook = (engine, state, t) => { if (clockMinute(engine, state) >= gate.from) fail(engine, state, t); };
-  const e = { ...g.engine, advanceHooks: [...g.engine.advanceHooks, hook] };
+  const e = { ...g.engine, ...extra, advanceHooks: [...g.engine.advanceHooks, hook] };
   e.advance = (st, book, m, watch, stop) => advance(e, st, book, m, watch, stop);
   return { e, gate };
 }
@@ -501,4 +502,88 @@ test('10. 试写里读过、被按新值重建的缓存格，撤回后不顶掉�
   const after = read();
   assert.notStrictEqual(after, fact, '真提交之后读到的是新的一格');
   assert.equal(after.value, fact.value);
+});
+
+test('11. 推进半途抛了没有登记码的错：错原样抛出之后，收尾回执读得出走掉的分钟与活动收尾的事实，读一次即清；没推进、也没有活动可收的纯异常不留回执；没人取的回执不留到下一次请求', async () => {
+  const { g, who } = await open('k5c-halt-note-');
+  const { engine } = g;
+  const { point, d, take, product, effect, effort } = longTake(g, who);
+  const wait = waitOf(g);
+  const { e, gate } = stalling(g, () => { throw new TypeError('a rule hook is broken'); });
+  const had = sumOf(g, who, product);
+  // 一、做到一半抛错：回执里是时钟实际走掉的分钟，与这件活动按实收尾的结果（码与事实，同中途被打断）。
+  const start = now(g);
+  gate.from = start + Math.ceil(effort / 2);
+  assert.throws(() => submitProposal(e, g.state, g.logBook, { effects: [effect] }), TypeError);
+  const elapsed = now(g) - start;
+  assert.ok(elapsed >= Math.ceil(effort / 2) && elapsed < effort, `前提：抛在半路（已过 ${elapsed}，原定 ${effort}）`);
+  // 手算：已取到手的整件 = ⌊打算取的件数 × 已过分钟 ÷ 原定分钟⌋；原因是那条错的名字（没有登记码可报）。
+  const done = Math.floor((take.qty * elapsed) / effort);
+  assert.ok(done >= 1 && done < take.qty, `前提：取到了一部分（${done}/${take.qty}）`);
+  assert.deepEqual(takeHalt(g.state), { advancedMinutes: elapsed, settled: { ok: false, code: 'E-ACT-CAPACITY', facts: { qty: done, asked: take.qty, cause: 'TypeError', elapsed, planned: effort } } }, '收尾回执：走掉的分钟与活动收尾的事实');
+  assert.equal(takeHalt(g.state), null, '读一次即清');
+  assert.equal(sumOf(g, who, product) - had, done, '回执说取到几件，手上就多了几件');
+  // 二、没推进、也没有活动可收的纯异常（世界坏着时点等待，头一步就抛）：不留回执。
+  gate.from = now(g);
+  const at = now(g);
+  assert.throws(() => submitIntent(e, g.state, g.logBook, wait.intent(30)), TypeError);
+  assert.equal(now(g), at, '前提：一分钟也没走');
+  assert.equal(takeHalt(g.state), null, '没推进、没有活动可收：不留回执');
+  // 三、一分钟没走、但手上的活动被收掉了（刚开工头一步就抛）：留回执，只有收尾事实（没有取到的件数可报）。
+  const rest = drawHere(engine, g.state, who, point, d);
+  assert.ok(rest !== null && rest.qty >= 1, '前提：容器还装得下');
+  assert.throws(() => submitProposal(e, g.state, g.logBook, { effects: [rest.effect] }), TypeError);
+  assert.equal(now(g), at, '前提：一分钟也没走');
+  assert.deepEqual(takeHalt(g.state), { advancedMinutes: 0, settled: { ok: false, code: 'E-ACT-CAPACITY', facts: { cause: 'TypeError', elapsed: 0, planned: rest.minutes } } }, '活动被收掉了：回执带收尾事实');
+  // 四、没人取的回执不留到下一次请求：同样再抛一次、不取，世界恢复后等一分钟——回执已被下一次请求的入口清掉。
+  assert.throws(() => submitProposal(e, g.state, g.logBook, { effects: [rest.effect] }), TypeError);
+  gate.from = Infinity;
+  const waited = submitIntent(e, g.state, g.logBook, wait.intent(1));
+  assert.deepEqual([waited.ok, waited.advancedMinutes], [true, 1], text(waited));
+  assert.equal(takeHalt(g.state), null, '上一次请求的回执不留到这一次');
+  assert.deepEqual(conservationCheck(engine, g.state), []);
+});
+
+test('12. 收尾时按实结算那一步自己又抛了没有登记码的错：退到只删活动记录并落簿，那条已落簿的收尾事实（原因、已过与原定分钟）仍在回执里；让推进走不下去的原来那条错照抛，不被盖过', async () => {
+  const { g, who } = await open('k5c-halt-twice-');
+  const { engine } = g;
+  const { product, effect, effort } = longTake(g, who);
+  const wait = waitOf(g);
+  const refusedCode = refusedCodeOf(g);
+  // 这份装配里，取用这个原语的打断写者（做到一半时把已取到手的整件落账的那一个）换成一上来就抛错的。
+  const writers = new Map(engine.interruptWriters);
+  writers.set(String(effect.op), () => { throw new TypeError('settling is broken'); });
+  const brokenSettle = { interruptWriters: writers };
+  assert.ok(engine.interruptWriters.has(String(effect.op)), '前提：取用登记了打断写者');
+  const had = sumOf(g, who, product);
+  // 一、逐步钩子抛错，收尾的按实结算又抛：照抛的是钩子那条；回执里是只删记录那一笔的 ended。
+  {
+    const { e, gate } = stalling(g, () => { throw new TypeError('a rule hook is broken'); }, brokenSettle);
+    const start = now(g);
+    gate.from = start + Math.ceil(effort / 2);
+    const from = g.logBook.entries.length;
+    assert.throws(() => submitProposal(e, g.state, g.logBook, { effects: [effect] }), (err) => err instanceof TypeError && err.message === 'a rule hook is broken', '照抛的是让推进走不下去的那条错');
+    const elapsed = now(g) - start;
+    assert.ok(elapsed >= Math.ceil(effort / 2) && elapsed < effort, `前提：抛在半路（已过 ${elapsed}，原定 ${effort}）`);
+    assert.deepEqual(takeHalt(g.state), { advancedMinutes: elapsed, settled: { ok: false, code: 'E-ACT-CAPACITY', facts: { cause: 'TypeError', elapsed, planned: effort } } }, '回执仍带已落簿的收尾事实（没有落成的件数）');
+    assert.equal(g.state.activities?.[who], undefined, '活动记录已删');
+    assert.equal(sumOf(g, who, product), had, '按实结算没落成：一件没多');
+    assert.deepEqual(failures(g.logBook.entries.slice(from), who).map((x) => x.code), ['E-ACT-CAPACITY'], '日志簿里恰记一条没做成');
+  }
+  // 二、那一步是带码被拒，收尾的按实结算抛了没有登记码的错：这条错不吞（原样抛出），回执同样带已落簿的收尾事实，原因是那一步被拒的码。
+  {
+    const { e, gate } = stalling(g, badWrite, brokenSettle);
+    const start = now(g);
+    gate.from = start + Math.ceil(effort / 2);
+    assert.throws(() => submitProposal(e, g.state, g.logBook, { effects: [effect] }), (err) => err instanceof TypeError && err.message === 'settling is broken', '收尾里抛的没有登记码的错不吞');
+    const elapsed = now(g) - start;
+    assert.ok(elapsed >= Math.ceil(effort / 2) && elapsed < effort, `前提：停在半路（已过 ${elapsed}，原定 ${effort}）`);
+    assert.deepEqual(takeHalt(g.state), { advancedMinutes: elapsed, settled: { ok: false, code: 'E-ACT-CAPACITY', facts: { cause: refusedCode, elapsed, planned: effort } } }, '回执带已落簿的收尾事实');
+    assert.equal(g.state.activities?.[who], undefined, '活动记录已删');
+    assert.equal(sumOf(g, who, product), had, '一件没多');
+    gate.from = Infinity;
+    const waited = submitIntent(e, g.state, g.logBook, wait.intent(1));
+    assert.deepEqual([waited.ok, waited.advancedMinutes], [true, 1], `之后照常能等：${text(waited)}`);
+  }
+  assert.deepEqual(conservationCheck(engine, g.state), []);
 });

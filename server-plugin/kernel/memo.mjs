@@ -29,6 +29,32 @@ import { GRAMMAR_TOKENS } from './handles.mjs';
 /** @type {WeakMap<object, MemoRecord>} */
 let memos = new WeakMap();
 
+// 推进半途抛出错时的收尾回执（kernel/scheduler.mjs#advance 记、takeHalt 取）：按 state 记在本模块（内核里只有本文件声明顶层 WeakMap），
+// 不往 state 上加任何属性——不进存档、不进摘要，也不靠改抛出来的那个值（它可能是冻结对象或原始值）。
+/** @type {WeakMap<object, Readonly<Record<string, unknown>>>} */
+const halts = new WeakMap();
+
+/**
+ * 记下这份 state 的收尾回执；halt 为 null 即清掉（各入口开头先清，上一次请求的不留到这一次）。state 不是对象即不记。
+ * @param {unknown} state @param {Readonly<Record<string, unknown>> | null} halt @returns {void}
+ */
+export function noteHalt(state, halt) {
+  if (state === null || typeof state !== 'object') return;
+  if (halt === null) halts.delete(state);
+  else halts.set(state, halt);
+}
+
+/**
+ * 取出这份 state 的收尾回执并清掉（读一次即没）；没有为 null。
+ * @param {unknown} state @returns {Readonly<Record<string, unknown>> | null}
+ */
+export function takeHalt(state) {
+  if (state === null || typeof state !== 'object') return null;
+  const halt = halts.get(state) ?? null;
+  halts.delete(state);
+  return halt;
+}
+
 // 缓存格数上限（kernelConstants.memoMaxCells，installMemoConstants 装入）；未装入为 null（不设限，直接用 stateMemo 的测试与装入前的 loadWorld 都走这条）。
 // 每次插入格与记二级键时现读这个变量，所以装入后对所有记录生效，含装入前建好的。
 /** @type {number | null} */
