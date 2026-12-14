@@ -354,6 +354,7 @@ export function saveLoadCell(g, act, check, what, more = 7) {
   check(g, r1);
   check(back, r2);
   sameWorlds(g, back, `${what}之后`);
+  assert.ok(Object.keys(Object(g.state.activities)).length > 0, `前提：${what}之后存档时世界里仍有人的活动正进行到一半`);
   const again = roundTrip(g, `${what}之后存读档`);
   ok(g.advance(more));
   ok(again.advance(more));

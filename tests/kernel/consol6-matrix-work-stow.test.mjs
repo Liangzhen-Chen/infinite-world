@@ -166,19 +166,21 @@ export const CELLS = {
       assert.notEqual(townOf(g, far), homeTown, '那一处不归老家的聚落');
       assert.ok(v.self.stored.length > 0 && v.self.stored.every((/** @type {any} */ s) => s.place === homeAt && s.seenAgo === now(g) - t0), '家里的货只凭记得：离上次看见恰是走路的这些分钟');
       assert.deepEqual(v.scene.goods.filter((/** @type {any} */ x) => x.mine), [], '眼前没有自己放着的货');
+      assert.ok(v.scene.sources.every((/** @type {any} */ x) => townOf(g, x.place) !== homeTown) && v.scene.people.every((/** @type {any} */ x) => townOf(g, spot(g, x.id)) !== homeTown), '眼前的取用点与人都是当地的，没有老家的');
       const away = lying.filter((a) => inHandOf(g, a.resource) === 0).map((a) => a.resource);
       for (const resource of away) assert.equal(card(g, PICK)?.slots.goods.includes(resource) ?? false, false, `隔着村子：家里的 ${resource} 不进拿起候选`);
       assert.ok(card(g, act).slots.place.some((/** @type {string} */ p) => townOf(g, p) === homeTown), '回老家聚落的地点在步行候选里');
     }),
-    'mid-change': cell('在聚落里走到半路人昏过去：落在已经走到的地方（不在起点那一格、也没到目的地），不留活动记录，身上的货一件不少；醒来接着走，剩下的路比全程短', async (act) => {
+    'mid-change': cell('在聚落里走到半路人昏过去：落在已经走到的地方（不在起点那一格、也没到目的地），不留活动记录，身上的货一件不少；醒来接着走，倒下处离终点比出发处近', async (act) => {
       const g = fork(await home());
       const from = pos(g);
       const town = townOf(g, spot(g));
-      // 本聚落里步行候选中最远的一处（聚落里的路是整段直线，半路落在线上的露天格；聚落之间的路网段只落在走过的节点上，那是登记在案的阶段性简化，不在这一格核）。
+      // 本聚落里步行候选中、要走 4 分钟以上的最近一处：聚落里的路是整段直线，半路落在线上的露天格（travel/trip.mjs#spotOnLine）。
+      // 不在这一格核的两种落点（都是登记在案的规则）：聚落之间的路网段只落在走过的节点上（阶段性简化 C）；直线穿出本聚落地界的远路，落点沿线退回地界之内。
       const minutesTo = (/** @type {string} */ place) => { try { return walkMinutes(g.engine, g.state, g.who, place); } catch { return 0; } };
       const [dest] = card(g, act).slots.place.filter((/** @type {string} */ p) => townOf(g, p) === town).map((/** @type {string} */ place) => ({ place, planned: minutesTo(place) }))
-        .sort((/** @type {any} */ x, /** @type {any} */ y) => y.planned - x.planned || (x.place < y.place ? -1 : 1));
-      assert.ok(dest !== undefined && dest.planned >= 3, '前提：本聚落里有一处要走 3 分钟以上');
+        .filter((/** @type {any} */ x) => x.planned >= 4).sort((/** @type {any} */ x, /** @type {any} */ y) => x.planned - y.planned || (x.place < y.place ? -1 : 1));
+      assert.ok(dest !== undefined, '前提：本聚落里有一处要走 4 分钟以上');
       const started = ok(startActivity(g.engine, g.state, { effects: [{ op: 'walk', actor: g.who, place: dest.place }] }, g.who));
       const half = Math.floor(started.minutes / 2);
       ok(g.advance(half));
@@ -190,9 +192,14 @@ export const CELLS = {
       assert.equal(norm(carried(g)), held, '身上的货一件不少');
       conserved(g, '半路昏倒之后');
       ok(tx(g, (t) => removeStatus(g.engine, g.state, g.who, sleepStatus(g), t)));
+      const fell = pos(g);
       const rest = ok(g.submitProposal({ effects: [{ op: 'walk', actor: g.who, place: dest.place }] }));
       assert.equal(spot(g), dest.place, '醒来接着走到了');
-      assert.ok(rest.advancedMinutes < started.minutes, `剩下的路（${rest.advancedMinutes} 分钟）比全程（${started.minutes} 分钟）短`);
+      // 没白走：倒下的那一格比出发的那一格离终点近（按格坐标量直线距离的平方），接着走花的工夫不比全程多。
+      const gap = (/** @type {any} */ a, /** @type {any} */ b) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
+      const end = pos(g);
+      assert.ok(gap(fell, end) < gap(from, end), `倒下的地方离终点（距离平方 ${gap(fell, end)}）比出发处（${gap(from, end)}）近`);
+      assert.ok(rest.advancedMinutes <= started.minutes, `剩下的路（${rest.advancedMinutes} 分钟）不比全程（${started.minutes} 分钟）长`);
     }),
     'empty-or-full': cell('背得太重走不动：步行不在可执行清单里，「此刻做不了」只有一项写明超重；直接交步行原语被拒、零变化；把重货放下又能走', async (act) => {
       const g = fork(await home());
