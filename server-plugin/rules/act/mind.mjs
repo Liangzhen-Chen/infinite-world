@@ -19,8 +19,8 @@
 // 归户（李白 12-04）：回到自己住处，随身的吃用货（留下要挑去卖的富余）交给家户放在家里（homeSteps：与玩家存放同一个耗时的 stow 原语，to 记到家户名下；李白 12-13 R3：居民没有零耗时的卸货），否则买来的盐只有买主自己够得着；
 // 带着这样的货在外头又没别的事就回家（homeTrip）。家里没钱的人缺着、全户没有的，有钱的家里人算进自己要买的（withDependents）。
 // 安顿（李白线 11）：在自己住处、定下的是去睡或没事可做时，把随身的容器连盛着的东西放下（unload）；出门要用时照打水、做工、赶集前那几步再拿起。
-// 缺件与备货（李白 12-03 城乡回流①）：缺着器物（trade-mind.mjs#lacksOf）又没有感觉到的需要时，集日去市集挂求购单；集日没事的人值不值得专程去市集看看分层判（craftVisit，李白 12-14 R4：
-//   这场集看过了、没有新消息就不再去；没看过的，手艺人、听说有人收自己供得上的货的、身无分文又有力气活可干的才去），
+// 缺件与备货（李白 12-03 城乡回流①）：缺着器物（trade-mind.mjs#lacksOf）又没有感觉到的需要时，集日去市集挂求购单；集日没事的人值不值得空着手专程去市集看看分层判（craftVisit，李白 12-14 R4：
+//   手艺人、听说有人收自己供得上的货的、身无分文又有力气活可干的才去），
 //   见到的求购记在知情库 orders 面，照它备货（work-mind.mjs），集日带去应单。吃喝睡永远排在前面。
 // 只有开局安置的居民有自己拿主意的记录（minds.<本人>.since 起自己拿主意）；玩家的化身由玩家拿主意，没有这份记录，不按“是不是玩家”分支。代码不认任何动作、物品、地点、需要或材料代号。
 import { canonical, kindOfEntity, readPath, writePath, deleteMatch } from '../../kernel/storage.mjs';
@@ -240,7 +240,6 @@ function decideOnce(engine, state, id, at, bank) {
   const events = [];
   const market = marketOf(engine, state, id);
   const orders = market === null ? {} : noteOrders(engine, state, id, at, market, courses);
-  if (market !== null) noteLook(engine, state, id, at, market, orders);
   const buyers = sellSurplus(engine, state, id, at, () => atHand(engine, state, id), courses, events);
   heard(engine, state, buyers, at + 1);
   if (buyers.length > 0) forget(engine, state, id, at);
@@ -582,45 +581,20 @@ function noteOrders(engine, state, id, at, market, courses) {
   return next;
 }
 
-/** 两个时刻是不是在同一场集上（都在集日的开集时段里，而且是同一天散场的那一场）。 @param {MindEngine} engine @param {number} a @param {number} b @returns {boolean} */
-function sameMarketDay(engine, a, b) {
-  const closes = marketDay(engine, a).closes;
-  return closes !== null && closes === marketDay(engine, b).closes;
-}
-
 /**
- * 人在市集上、正逢集日：记下「这场集我来看过了」（知情库 looked 面，主体 = 市集；内容是这一眼之后本人记着的求购 orders，时刻是看的那一刻）。
- * 只在这场集头一回看、记着的求购变了、或看过之后又听说过这处的买卖（market 面比上回看的时刻新——人已到场，传闻由这一眼取代）时重记；别的时候不动，站在集上每回拿主意不重写。
- * craftVisit 凭它不在同一场集里把人一趟趟拉回空集市（李白 12-14 R4）。只是本人自己的记性；不设次数、不设冷却分钟。
- * @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @param {string} market @param {Readonly<Record<string, string>>} orders
- */
-function noteLook(engine, state, id, at, market, orders) {
-  if (placeOf(engine, state, id) !== market || !marketDay(engine, at).open) return;
-  const had = recall(engine, state, id, market, ASPECT.looked, at);
-  const belief = marketBelief(engine, state, id, market, at);
-  if (had !== null && sameMarketDay(engine, had.at, at) && canonical(had.v) === canonical(orders) && (belief === null || belief.at <= had.at)) return;
-  write(engine, state, id, (tx) => learn(engine, state, id, market, ASPECT.looked, { v: { ...orders }, at, got: at, via: VIA.did, n: 0 }, tx));
-}
-
-/**
- * 集日没别的事、人不在市集上：要不要专程走去市集看看有没有活、有没有人要（李白 12-14 R4，两层都只凭本人自己的处境与主观知情，不读世界真值）。
- * 「见到求购接不接」从不按贫富拦人（work-mind.mjs#ordersSeen、workStep、canSupply）；这里管的只是没有单在手时值不值得空着手跑一趟：
- * ① 这场集已经亲自去看过（looked 面）：只有之后又有了新消息才再去——记着的求购里多出上回看时没有的，或看过之后才听说（market 面的事实时刻晚于那一眼）集上有人求购本人供得上的货；
- *    没有新消息就不再去（去喝了水、回了趟家，不会又被拉回空集市）。
- * ② 这场集还没去看过，满足其一才去：(a) 真有手艺（hasCraft）；(b) 记着或听说集上有人求购本人供得上的货（orders 非空，或 market 面的求购里有 canSupply 的）；
- *    (c) 手上没有交易媒介、又有力气活可干（canGather）——身无分文的人有挣口饭钱的动机去碰零活。有钱、没手艺、也没听说有人收的人，不无故去空集市站着。
+ * 集日没别的事、人不在市集上：要不要空着手专程走去市集看看有没有活、有没有人要（李白 12-14 R4；只凭本人自己的处境与主观知情，不读世界真值）。
+ * 「见到求购接不接」从不按贫富拦人（work-mind.mjs#ordersSeen、workStep、canSupply）；这里管的只是没有单在手时值不值得跑这一趟，满足其一才去：
+ * (a) 真有手艺（hasCraft）；(b) 记着或听说集上有人求购本人供得上的货（orders 非空，或知情库 market 面的求购里有 canSupply 的）；
+ * (c) 手上没有交易媒介、又有力气活可干（canGather）——身无分文的人有挣口饭钱的动机去碰零活。有钱、没手艺、也没听说有人收的人，不无故去空集市站着。
+ * 不记「这场集去过了」：先到的人离场喝口水、回趟家，照样可以再去（晚到的买主卖主要靠他们在场才碰得上；李白 12-14 消融裁定）。
+ * 人不会因此在家与市集之间空转：到了集上没有拿得到的余货不回家取（sellTrip）、带着的货到家放不下不回家（homeTrip），离开集市只为身体的需要。
  * @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @param {string | null} market @param {Readonly<Record<string, string>>} orders @param {ReadonlyArray<Course>} courses @param {Known} known @param {readonly string[]} taps @returns {Array<Record<string, unknown>> | null}
  */
 function craftVisit(engine, state, id, at, market, orders, courses, known, taps) {
   if (market === null || !marketDay(engine, at).open || placeOf(engine, state, id) === market) return null;
   const belief = marketBelief(engine, state, id, market, at);
   const called = () => belief !== null && [...belief.bids.keys()].some((resource) => canSupply(engine, state, id, resource));
-  const looked = recall(engine, state, id, market, ASPECT.looked, at);
-  if (looked !== null && sameMarketDay(engine, looked.at, at)) {
-    const seenThen = Object(looked.v);
-    const news = Object.keys(orders).some((resource) => !Object.hasOwn(seenThen, resource)) || (belief !== null && belief.at > looked.at && called());
-    if (!news) return null;
-  } else if (!(Object.keys(orders).length > 0 || (!hasMedium(engine, state, id) && canGather(engine, state, id)) || called() || hasCraft(engine, state, id))) return null;
+  if (!(Object.keys(orders).length > 0 || (!hasMedium(engine, state, id) && canGather(engine, state, id)) || called() || hasCraft(engine, state, id))) return null;
   return setOut(engine, state, id, known, courses, taps, market);
 }
 

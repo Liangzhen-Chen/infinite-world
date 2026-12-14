@@ -45,9 +45,6 @@ export const ASPECT = Object.freeze({
   trade: 'trade',
   /** 本人在这儿当面开口谈过、还没谈成的摆着的单里，对本人最划算的那一档：「对方交出的资源->对方要的资源」→ {give, want}（那张单两腿的件数串；主体 = 地点）。只是本人自己的记性，不转述（不在 TALK 里）；本人成交（recordTrade）或睡下（act/mind.mjs#forget）即翻篇，经 forgetAspect 整面忘掉 */
   haggle: 'haggle',
-  /** 本人这个集日亲自到这处市集看过：内容是这一眼之后本人记着的求购（同 orders 面的那张表，没有即空表），事实时刻是看的那一刻（主体 = 市集）。只是本人自己的记性，不转述（不在 TALK 里）；
-   * 是不是「这个集日」按看的时刻与此刻同不同一场集判（act/mind.mjs#craftVisit），过了这场集就不再作数，任它到时忘掉 */
-  looked: 'looked',
 });
 
 /** 带键的面名：面名.键（一处某个持有人的货 goods.<持有人>、一笔成交 trade.<序号>）。 @param {string} aspect @param {string | number} key @returns {string} */
