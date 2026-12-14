@@ -194,7 +194,7 @@ function released(engine, state, book, watch, cause) {
 
 /**
  * advance 的逐步推进本体（见 advance）；stepMax 是已核过的步长。
- * @param {any} engine @param {any} state @param {import('./save.mjs').LogBook} book @param {number} minutes @param {number} stepMax @param {string} [watch] @param {import('./transaction.mjs').StopWhen} [stopWhen]
+ * @param {Parameters<typeof advance>[0]} engine @param {Parameters<typeof advance>[1]} state @param {import('./save.mjs').LogBook} book @param {number} minutes @param {number} stepMax @param {string} [watch] @param {import('./transaction.mjs').StopWhen} [stopWhen]
  * @returns {ReturnType<typeof advance>}
  */
 function stepThrough(engine, state, book, minutes, stepMax, watch, stopWhen) {
