@@ -309,13 +309,12 @@ test('2 探过一回不再空跑：去过空集市、没见到接得了的活，
 // ── 三、不为拿不到的余货在家与市集之间折返（破坏：回家取货前不核家里有没有拿得到的） ──
 
 /**
- * 开集那一分钟之后，挑一个此刻醒着、手上没事、在自己住处、有家人也在家的人 p，与他家里一种吃用的散货 x（家户放在家里有存量）。
+ * 首个集日开集前 1 分钟（开集那一分钟人人都在拿主意、手上多半有事，挑不到闲人），挑一个此刻醒着、手上没事、在自己住处、有家人也在家的人 p，与他家里一种吃用的散货 x（家户放在家里有存量）。
  * 给那位家人随身记上一大批 x：全户的账上 x 远超边际（p 眼里自家有富余），可这批富余在家人身上。p 自己随身不带任何有富余的货。
  */
 async function household(/** @type {string} */ tag) {
   const { g, residents } = await open(tag);
-  ok(g.advance(marketDay(g.engine, 0).next - now(g)));
-  assert.equal(marketDay(g.engine, now(g)).open, true, '前提：开集了');
+  ok(g.advance(marketDay(g.engine, 0).next - 1 - now(g)));
   const kinAtHome = (/** @type {string} */ r) => householdOf(g.engine, g.state, r).members.find((/** @type {string} */ m) => m !== r && here(g, m) === homeOf(g, r) && atOwnHome(g.engine, g.state, m));
   /** 家户放在家里、p 吃用得上、散装能直接拿的一种货。 */
   const stapleOf = (/** @type {string} */ r) => {
@@ -355,11 +354,14 @@ async function household(/** @type {string} */ tag) {
   };
   return { g, p, kin, x, house: String(house), home: String(homeOf(g, p)), market: String(marketOf(g.engine, g.state, p)), spare, strip };
 }
-/** p 离家：与在家的家人碰面、看一眼家里（出门那一刻做的同一件事），随即落位到市集；需要清零。 */
+/** p 离家：与在家的家人碰面、看一眼家里（出门那一刻做的同一件事），随即落位到市集；需要清零。再跨入开集那一分钟（他人在市集上，开集了）。 */
 function toMarket(/** @type {any} */ g, /** @type {string} */ p, /** @type {string} */ market) {
   tx(g, (t) => meetAtHome(g.engine, g.state, p, now(g), true, t));
   move(g, p, market);
   calm(g, p);
+  ok(g.advance(1));
+  assert.equal(marketDay(g.engine, now(g)).open, true, '前提：开集了');
+  assert.equal(here(g, p), market, '前提：他人还在市集上');
 }
 const massOf = (/** @type {any} */ g, /** @type {string} */ res) => Number(dim(g.engine, null, 'item', String(physicalItemOf(g.engine, res)), 'massKg').value);
 
