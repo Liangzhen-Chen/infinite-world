@@ -10,7 +10,7 @@ import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { readPath } from '../../server-plugin/kernel/storage.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
 import { decide } from '../../server-plugin/rules/act/mind.mjs';
-import { canGather, canSupply, hasCraft } from '../../server-plugin/rules/act/work-mind.mjs';
+import { canGather, canSupply, hasCraft, putDirection } from '../../server-plugin/rules/act/work-mind.mjs';
 import { awake, can } from '../../server-plugin/rules/body/action-capacity.mjs';
 import { isMedium, isPiece, lotSpot, openAccount, physicalItemOf, post, takePairs } from '../../server-plugin/rules/economy/ledger.mjs';
 import { postOffer } from '../../server-plugin/rules/economy/offers.mjs';
@@ -133,15 +133,19 @@ function stalled(/** @type {any} */ g, /** @type {string} */ id, /** @type {stri
   if (Object.keys(left).length > 0) tx(g, (t) => learn(g.engine, g.state, id, market, ASPECT.stall, { v: left, at: now(g), got: now(g), via: VIA.did, n: 0 }, t));
 }
 
-/** r 的家户放在家里、r 吃用得上、散装能直接拿的一种货（按代号取第一种）；没有为 undefined。 */
-function stapleOf(/** @type {any} */ g, /** @type {string} */ r) {
-  const { house } = householdOf(g.engine, g.state, r);
-  if (house === null) return undefined;
+const massOf = (/** @type {any} */ g, /** @type {string} */ res) => Number(dim(g.engine, null, 'item', String(physicalItemOf(g.engine, res)), 'massKg').value);
+/** 这种资源今天能不能经开局来源直接入账（rules.economyLedger.budget 的窗口：不限量、今天在窗口内）；夹具给货只走这样的资源。 */
+function grantable(/** @type {any} */ g, /** @type {string} */ res) {
+  const w = Object(Object(ruleValue(g.engine.docData, 'economyLedger', 'budget'))[res]).src_genesis;
+  const day = Math.floor(now(g) / 1440);
+  return w !== undefined && w.limit === null && w.activeFromDay <= day && day <= w.activeToDay;
+}
+/** r 吃用得上、今天能入账的散货里，一件最重的那一种（同样重按代号）；没有为 undefined。 */
+function rationFor(/** @type {any} */ g, /** @type {string} */ r) {
   const courses = needCourses(g.engine, g.state, r, now(g));
-  /** @type {string[]} */
-  const lying = accountsOf(g.engine, g.state, house).filter((/** @type {any} */ a) => a.balance > 0 && lotSpot(g.engine, g.state, a.account) !== null && !isPiece(g.engine, a.account)).map((/** @type {any} */ a) => String(a.resource)).sort();
-  return lying.find((res) => !isMedium(g.engine, res) && physicalItemOf(g.engine, res) !== null && !takePairs(g.engine).some((/** @type {any} */ t) => t.product === res)
-    && courses.some((c) => pieceRelief(g.engine, g.state, r, String(physicalItemOf(g.engine, res)), c) > 0n));
+  return resources(g).filter((res) => grantable(g, res) && !isMedium(g.engine, res) && physicalItemOf(g.engine, res) !== null && !takePairs(g.engine).some((/** @type {any} */ t) => t.product === res)
+    && courses.some((c) => pieceRelief(g.engine, g.state, r, String(physicalItemOf(g.engine, res)), c) > 0n))
+    .sort((x, y) => massOf(g, y) - massOf(g, x) || (x < y ? -1 : 1))[0];
 }
 /** 此刻也在 r 住处的一位家人；没有为 undefined。 */
 const kinAt = (/** @type {any} */ g, /** @type {string} */ r) => householdOf(g.engine, g.state, r).members.find((/** @type {string} */ m) => m !== r && here(g, m) === homeOf(g, r) && atOwnHome(g.engine, g.state, m));
@@ -323,50 +327,50 @@ test('2 不空转也不锁死：身无分文的人开集去了市集，集上没
 // ── 三、不为拿不到的余货在家与市集之间折返（破坏：回家取货前不核家里有没有拿得到的） ──
 
 /**
- * 首个集日开集前 1 分钟（开集那一分钟人人都在拿主意、手上多半有事，挑不到闲人），挑一个此刻醒着、手上没事、在自己住处、有家人也在家的人 p，与他家里一种吃用的散货 x（家户放在家里有存量）。
- * 给那位家人随身记上一大批 x：全户的账上 x 远超边际（p 眼里自家有富余），可这批富余在家人身上。p 自己随身不带任何有富余的货。
+ * 开局当下（不是集日）：挑一个此刻醒着、手上没事、在自己住处、有家人也在家的人 p，与他吃用得上、今天能入账的一种货 x（他自己供不上这种货：看见有人求购不会去备货）。
+ * p 随身的吃用散货都去掉（有富余的带着会直接挑去卖，别的带着会为归户回家——都是另外的路）。返回这一户的读口：spare() 此刻 p 眼里自家有富余的货，
+ * strip(keep) 把 p 身上与家户名下有富余的散货去掉（keep 这一种留着）。
  */
 async function household(/** @type {string} */ tag) {
   const { g, residents } = await open(tag);
-  ok(g.advance(marketDay(g.engine, 0).next - 1 - now(g)));
-  const { left, trail } = sift(residents, [...atHomeSteps(g), step('有家人也在家', (r) => kinAt(g, r) !== undefined), step('家里放着吃用散货', (r) => stapleOf(g, r) !== undefined)]);
+  assert.equal(marketDay(g.engine, now(g)).open, false, '前提：不是集日');
+  const { left, trail } = sift(residents, [...atHomeSteps(g), step('有家人也在家', (r) => kinAt(g, r) !== undefined), step('有吃用得上、今天能入账的货', (r) => rationFor(g, r) !== undefined),
+    step('这种货他自己供不上', (r) => !canSupply(g.engine, g.state, r, String(rationFor(g, r))))]);
   const p = left[0];
-  assert.ok(p !== undefined, `前提：找得到在家、有家人也在家、家里放着吃用散货的人（${trail}）`);
+  assert.ok(p !== undefined, `前提：找得到在家、有家人也在家的人（${trail}）`);
   const kin = String(kinAt(g, p));
-  const x = String(stapleOf(g, p));
+  const x = String(rationFor(g, p));
   const { house } = householdOf(g.engine, g.state, p);
-  grant(g, kin, x, 100000);
-  const spare = () => { const pantry = pantryOf(g.engine, g.state, p, now(g)); return [...pantry.stock.keys()].filter((res) => pantry.spare(res) > 0n).sort(); };
-  assert.ok(spare().includes(x), `前提：p 眼里自家这种货有富余（${text(spare())}）`);
-  // p 随身不带任何吃用的散货：有富余的带着会直接挑去卖，别的带着会为归户回家——都是另外的路，这里不让它们掺进来。
   tx(g, (t) => { for (const a of accountsOf(g.engine, g.state, p).filter((/** @type {any} */ b) => b.balance > 0 && lotSpot(g.engine, g.state, b.account) === null && !isPiece(g.engine, b.account)
     && !isMedium(g.engine, b.resource) && physicalItemOf(g.engine, b.resource) !== null && !takePairs(g.engine).some((/** @type {any} */ pair) => pair.product === b.resource))) lose(g, a, a.balance, t); });
-  assert.ok(spare().includes(x), '前提：富余还在（在家人身上）');
-  /** 把 p 身上与家户名下、有富余的散货去掉（keep 这一种留着）：这些货从此不在家里、也不在他身上。 */
+  const spare = () => { const pantry = pantryOf(g.engine, g.state, p, now(g)); return [...pantry.stock.keys()].filter((res) => pantry.spare(res) > 0n).sort(); };
   const strip = (/** @type {string | null} */ keep) => {
     const gone = spare().filter((res) => res !== keep);
     tx(g, (t) => { for (const holder of [p, String(house)]) for (const lot of accountsOf(g.engine, g.state, holder).filter((/** @type {any} */ b) => gone.includes(b.resource) && b.balance > 0 && !isPiece(g.engine, b.account))) lose(g, lot, lot.balance, t); });
   };
-  return { g, p, kin, x, house: String(house), home: String(homeOf(g, p)), market: String(marketOf(g.engine, g.state, p)), spare, strip };
+  return { g, residents, p, kin, x, house: String(house), home: String(homeOf(g, p)), market: String(marketOf(g.engine, g.state, p)), spare, strip };
 }
-/** p 离家：与在家的家人碰面、看一眼家里（出门那一刻做的同一件事），随即落位到市集；需要清零。再跨入开集那一分钟（他人在市集上，开集了）。 */
-function toMarket(/** @type {any} */ g, /** @type {string} */ p, /** @type {string} */ market) {
+/**
+ * 集上有人求购 x（不是集日，可他记得集上有人要——平日挑货去卖凭的就是这个见闻）；p 离家：与在家的家人碰面、看一眼家里（出门那一刻做的同一件事），
+ * 随即落位到市集（到场亲眼看见那张求购），需要清零。
+ */
+function toMarket(/** @type {any} */ g, /** @type {string[]} */ residents, /** @type {string} */ p, /** @type {string} */ kin, /** @type {string} */ market, /** @type {string} */ x) {
+  bidAtMarket(g, residents, [p, kin], market, x);
   tx(g, (t) => meetAtHome(g.engine, g.state, p, now(g), true, t));
   move(g, p, market);
   calm(g, p);
-  ok(g.advance(1));
-  assert.equal(marketDay(g.engine, now(g)).open, true, '前提：开集了');
-  assert.equal(here(g, p), market, '前提：他人还在市集上');
+  assert.ok(Object.keys(Object(Object(known(g, p, market, ASPECT.market)?.v).bids)).length > 0, '前提：他记得集上有人求购');
 }
-const massOf = (/** @type {any} */ g, /** @type {string} */ res) => Number(dim(g.engine, null, 'item', String(physicalItemOf(g.engine, res)), 'massKg').value);
 
-test('3 不为拿不到的余货折返：自家的富余在家人身上、家里那份已经没了——人在市集上不掉头回家取，连着拿两回主意都不动身。家里有、可一件都背不动，同样不回；背得动了才回去取', async () => {
-  // 甲：富余在家人身上，家里一件有富余的货都没放着。
+test('3 不为拿不到的余货折返：自家的富余在家人身上、家里一件都没放着——人在市集上不掉头回家取，连着拿两回主意都不动身。家里放着、可身上已经背到一件都加不动，同样不回；背得动了才回去取', async () => {
+  // 甲：这种货全在家人身上（给家人随身记上一大批），家里与 p 身上一件有富余的货都没有。
   const a = await household('c5-visit-kin-');
+  grant(a.g, a.kin, a.x, 2000);
+  assert.ok(a.spare().includes(a.x), `前提：p 眼里自家这种货有富余（${text(a.spare())}）`);
   a.strip(null);
   assert.ok(a.spare().includes(a.x), '前提：全户的账上这种货仍有富余（都在家人身上）');
   assert.deepEqual(a.spare().filter((res) => [a.p, a.house].some((holder) => accountsOf(a.g.engine, a.g.state, holder).some((/** @type {any} */ b) => b.resource === res && b.balance > 0))), [], '前提：有富余的货，p 身上与家里一件都没有');
-  toMarket(a.g, a.p, a.market);
+  toMarket(a.g, a.residents, a.p, a.kin, a.market, a.x);
   assert.ok(pantryOf(a.g.engine, a.g.state, a.p, now(a.g)).spare(a.x) > 0n, '前提：人到了市集，仍记着自家这种货有富余');
   for (const round of [1, 2]) {
     think(a.g, a.p);
@@ -374,23 +378,30 @@ test('3 不为拿不到的余货折返：自家的富余在家人身上、家里
     assert.equal(idle(a.g, a.p), true, `前提：他在市集上没有别的事（${text(a.g.state.activities?.[a.p]?.effects ?? null)}）`);
   }
 
-  // 乙：家里放着这种货，可人身上已经背到一件都加不动（背着一大批钱）。
+  // 乙：p 自己带回一批这种货、放在了家里（真实的存放原语，花它该花的工夫）；之后身上背到一件都加不动（背着一大批钱）。
   const b = await household('c5-visit-heavy-');
   assert.equal(b.p, a.p, '前提：两局挑到的是同一个人');
-  assert.ok(accountsOf(b.g.engine, b.g.state, b.house).some((/** @type {any} */ lot) => lot.resource === b.x && lot.balance > 0 && lotSpot(b.g.engine, b.g.state, lot.account) !== null), '前提：家里放着这种货');
-  // 别的有富余的货都去掉，家里只剩这一种可拿。
+  const lot = grant(b.g, b.p, b.x, 200);
+  const { minutes } = Object(ruleValue(b.g.engine.docData, 'social', 'stow'));
+  ok(b.g.submitProposal({ effects: [{ op: 'stow', actor: b.p, account: lot, qty: 200, direction: putDirection(b.g.engine) }, { op: 'time', minutes: Number(minutes) }] }));
+  rest(b.g, b.p, SLACK);
+  assert.ok(accountsOf(b.g.engine, b.g.state, b.p).some((/** @type {any} */ l) => l.resource === b.x && l.balance > 0 && lotSpot(b.g.engine, b.g.state, l.account) !== null), '前提：这种货放在家里了');
+  assert.deepEqual([here(b.g, b.p), marketDay(b.g.engine, now(b.g)).open], [b.home, false], '前提：人还在家，不是集日');
+  assert.ok(b.spare().includes(b.x), `前提：p 眼里自家这种货有富余（${text(b.spare())}）`);
+  // 别的有富余的货都去掉，家里只剩这一种可拿；他随身也不带这种货。
   b.strip(b.x);
-  assert.deepEqual(b.spare().filter((res) => [b.p, b.house].some((holder) => accountsOf(b.g.engine, b.g.state, holder).some((/** @type {any} */ lot) => lot.resource === res && lot.balance > 0))), [b.x], '前提：有富余、家里又放着的只有这一种');
-  const coin = resources(b.g).find((res) => isMedium(b.g.engine, res) && physicalItemOf(b.g.engine, res) !== null && massOf(b.g, res) > 0);
-  assert.ok(coin, '前提：有带分量的实物交换媒介');
+  assert.deepEqual(b.spare().filter((res) => [b.p, b.house].some((holder) => accountsOf(b.g.engine, b.g.state, holder).some((/** @type {any} */ l) => l.resource === res && l.balance > 0))), [b.x], '前提：有富余、家里又放着的只有这一种');
+  assert.equal(accountsOf(b.g.engine, b.g.state, b.p).some((/** @type {any} */ l) => l.resource === b.x && l.balance > 0 && lotSpot(b.g.engine, b.g.state, l.account) === null), false, '前提：他随身不带这种货');
+  const coin = resources(b.g).filter((res) => isMedium(b.g.engine, res) && physicalItemOf(b.g.engine, res) !== null && grantable(b.g, res) && massOf(b.g, res) > 0).sort((x, y) => massOf(b.g, y) - massOf(b.g, x) || (x < y ? -1 : 1))[0];
+  assert.ok(coin, '前提：有带分量、今天能入账的实物交换媒介');
   // 一次加 5 千克的钱，加到再背一件这种货就要走慢为止（人还走得动）。
   const each = Math.max(1, Math.ceil(5 / massOf(b.g, String(coin))));
   let load = 0;
   let purse = '';
   for (let i = 0; i < 400 && unslowedPieces(b.g.engine, b.g.state, b.p, massOf(b.g, b.x), 1) >= 1; i += 1) { purse = grant(b.g, b.p, String(coin), each); load += each; }
-  assert.equal(unslowedPieces(b.g.engine, b.g.state, b.p, massOf(b.g, b.x), 1), 0, '前提：再背一件这种货就走慢了');
+  assert.equal(unslowedPieces(b.g.engine, b.g.state, b.p, massOf(b.g, b.x), 1), 0, `前提：再背一件这种货就走慢了（加了 ${load} 件钱）`);
   assert.ok(tripTo(b.g, b.p, b.market) !== null, '前提：人还走得动');
-  toMarket(b.g, b.p, b.market);
+  toMarket(b.g, b.residents, b.p, b.kin, b.market, b.x);
   assert.ok(pantryOf(b.g.engine, b.g.state, b.p, now(b.g)).spare(b.x) > 0n, '前提：人到了市集，仍记着自家这种货有富余');
   think(b.g, b.p);
   assert.equal(towards(b.g, b.p, b.home), false, `一件都背不动：不回家取（${text(b.g.state.activities?.[b.p]?.effects ?? null)}）`);
@@ -418,17 +429,17 @@ async function openAt(/** @type {string} */ tag, /** @type {string[] | null} */ 
   return { g, who: g.menu(null).self.subject, residents: Object.keys(g.state.minds).sort() };
 }
 /**
- * 开局当下（不是集日）：挑一个在家闲着、家里放着吃用散货而且这种货自家还不够边际的人，给他随身记上 3 件这种货（该归户的货），即刻落位到市集，需要清零。
+ * 开局当下（不是集日）：挑一个在家闲着、有一种吃用得上又今天能入账的货而且这种货自家还不够边际的人，给他随身记上 3 件这种货（该归户的货），即刻落位到市集，需要清零。
  * @param {string} tag @param {string[] | null} handless
  */
 async function carryingHome(tag, handless) {
   const { g, residents } = await openAt(tag, handless);
   assert.equal(marketDay(g.engine, now(g)).open, false, '前提：不是集日（没有别的事会带他去哪儿）');
-  const { left, trail } = sift(residents, [...atHomeSteps(g), step('家里放着吃用散货', (r) => stapleOf(g, r) !== undefined),
-    step('这种货自家还不够边际', (r) => pantryOf(g.engine, g.state, r, now(g)).short(String(stapleOf(g, r))))]);
+  const { left, trail } = sift(residents, [...atHomeSteps(g), step('有吃用得上、今天能入账的货', (r) => rationFor(g, r) !== undefined),
+    step('这种货自家还不够边际', (r) => pantryOf(g.engine, g.state, r, now(g)).short(String(rationFor(g, r))))]);
   const p = left[0];
-  assert.ok(p !== undefined, `前提：找得到在家、家里放着吃用散货且还不够边际的人（${trail}）`);
-  const x = String(stapleOf(g, p));
+  assert.ok(p !== undefined, `前提：找得到在家、有这样一种货且自家还不够边际的人（${trail}）`);
+  const x = String(rationFor(g, p));
   const home = String(homeOf(g, p));
   const market = String(marketOf(g.engine, g.state, p));
   grant(g, p, x, 3);
