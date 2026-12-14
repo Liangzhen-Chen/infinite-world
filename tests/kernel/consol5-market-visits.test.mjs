@@ -19,8 +19,8 @@ import { hasMedium, lacksOf } from '../../server-plugin/rules/economy/trade-mind
 import { atOwnHome } from '../../server-plugin/rules/place/reach.mjs';
 import { drawnAt } from '../../server-plugin/rules/place/resource-field.mjs';
 import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
-import { ASPECT, TALK, recall, tell } from '../../server-plugin/rules/social/knowing.mjs';
-import { homePlaceOf } from '../../server-plugin/rules/social/observer.mjs';
+import { ASPECT, TALK, VIA, learn, recall, tell } from '../../server-plugin/rules/social/knowing.mjs';
+import { homePlaceOf, marketBelief } from '../../server-plugin/rules/social/observer.mjs';
 import { pieceRelief } from '../../server-plugin/rules/status/ingest.mjs';
 import { needCourses } from '../../server-plugin/rules/status/need.mjs';
 import { addStatus, setSeverity } from '../../server-plugin/rules/status/status.mjs';
@@ -87,19 +87,48 @@ function impoverish(/** @type {any} */ g, /** @type {string} */ id) {
   assert.equal(hasMedium(g.engine, g.state, id), false, '前提：身上没有交换媒介了');
 }
 
+/** 筛人的一步：名字与判法。 @param {string} name @param {(r: string) => boolean} fits @returns {[string, (r: string) => boolean]} */
+const step = (name, fits) => [name, fits];
+
 /**
- * 没有单在手、也没有别的事会把他带去市集的人：醒着、手上没事、在自己住处、本聚落有走得到的市集；自家没有超出边际的货（不会挑货上市）、不缺器物（不会去求购）、
- * 不记着市集上的任何求购、买卖与探市；不是手艺人，但有力气活可干（常住聚落里有他知道的可直取的堆）。
+ * 按 steps 一步步筛人；返回筛剩的人与每一步剩几个（挑不到人时写进断言信息，看得出卡在哪一步）。
+ * @param {string[]} residents @param {Array<[string, (r: string) => boolean]>} steps
  */
-function settled(/** @type {any} */ g, /** @type {string} */ r) {
-  const market = marketOf(g.engine, g.state, r);
-  const home = homeOf(g, r);
-  if (!freeNow(g, r) || market === null || home === null || here(g, r) !== home || home === market || tripTo(g, r, market) === null) return false;
-  const pantry = pantryOf(g.engine, g.state, r, now(g));
-  return [...pantry.stock.keys()].every((res) => pantry.spare(res) <= 0n)
-    && lacksOf(g.engine, g.state, r).length === 0
-    && [ASPECT.orders, ASPECT.market, ASPECT.looked].every((aspect) => known(g, r, market, aspect) === null)
-    && !hasCraft(g.engine, g.state, r) && canGather(g.engine, g.state, r) && hasMedium(g.engine, g.state, r);
+function sift(residents, steps) {
+  let left = residents;
+  /** @type {string[]} */
+  const trail = [`共 ${residents.length} 人`];
+  for (const [name, fits] of steps) {
+    left = left.filter(fits);
+    trail.push(`${name} ${left.length}`);
+  }
+  return { left, trail: trail.join(' → ') };
+}
+
+/**
+ * 没有单在手、也没有别的事会把他带去市集的人，逐步筛：醒着、手上没事、在自己住处、本聚落有走得到的市集；不记着市集上有接得了的求购、这场集没探过；
+ * 没听说市集上有人收自己供得上的货；不缺器物（不会去求购）；不是手艺人，但有力气活可干（常住聚落里有他知道的可直取的堆）；手上有钱。
+ * 自家有没有余货不在这里筛：挑出来之后给他记上「这些货挑去过、没卖掉」（stalled），他就不为卖货出门。
+ * @param {any} g @returns {Array<[string, (r: string) => boolean]>}
+ */
+const settledSteps = (g) => [
+  step('手上没事', (r) => idle(g, r)),
+  step('醒着', (r) => awake(g.engine, g.state, r).ok),
+  step('在自己住处', (r) => homeOf(g, r) !== null && here(g, r) === homeOf(g, r)),
+  step('有走得到的市集', (r) => { const market = marketOf(g.engine, g.state, r); return market !== null && market !== homeOf(g, r) && tripTo(g, r, market) !== null; }),
+  step('没记着求购、这场集没探过', (r) => [ASPECT.orders, ASPECT.looked].every((aspect) => known(g, r, String(marketOf(g.engine, g.state, r)), aspect) === null)),
+  step('没听说有人收自己供得上的货', (r) => { const b = marketBelief(g.engine, g.state, r, String(marketOf(g.engine, g.state, r)), now(g)); return b === null || ![...b.bids.keys()].some((res) => canSupply(g.engine, g.state, r, res)); }),
+  step('不缺器物', (r) => lacksOf(g.engine, g.state, r).length === 0),
+  step('带着钱', (r) => hasMedium(g.engine, g.state, r)),
+  step('有力气活可干', (r) => canGather(g.engine, g.state, r)),
+  step('不是手艺人', (r) => !hasCraft(g.engine, g.state, r)),
+];
+
+/** 给 id 记上「自家有富余的这几样货，挑去市集过、没卖掉」（知情库 stall 面，余量照此刻的富余记）：这场集他不再为卖货出门。 */
+function stalled(/** @type {any} */ g, /** @type {string} */ id, /** @type {string} */ market) {
+  const pantry = pantryOf(g.engine, g.state, id, now(g));
+  const left = Object.fromEntries([...pantry.stock.keys()].sort().flatMap((res) => (pantry.spare(res) > 0n ? [[res, String(pantry.spare(res))]] : [])));
+  if (Object.keys(left).length > 0) tx(g, (t) => learn(g.engine, g.state, id, market, ASPECT.stall, { v: left, at: now(g), got: now(g), via: VIA.did, n: 0 }, t));
 }
 
 /** 从此刻起够他走到市集的工夫里（单程步行 + SLACK；人已在路上就等这一趟走完），他到没到市集。 */
@@ -136,12 +165,15 @@ async function atOpening(tag, broke) {
   ok(g.advance(marketDay(g.engine, 0).next - 1 - now(g)));
   // 离市集最近的那一个（同样近按代号），再取同一个聚落、认同一处市集的另一个：一场集的白天里走得完下面几趟。
   const far = (/** @type {string} */ r) => Number(tripTo(g, r, String(marketOf(g.engine, g.state, r))));
-  const fits = residents.filter((/** @type {string} */ r) => settled(g, r)).sort((/** @type {string} */ x, /** @type {string} */ y) => far(x) - far(y) || (x < y ? -1 : 1));
-  const id = String(fits[0]);
+  const { left, trail } = sift(residents, settledSteps(g));
+  const fits = [...left].sort((x, y) => far(x) - far(y) || (x < y ? -1 : 1));
+  const first = fits[0];
+  const second = first === undefined ? undefined : fits.find((r) => r !== first && marketOf(g.engine, g.state, r) === marketOf(g.engine, g.state, first) && townOf(g, r) === townOf(g, first));
+  assert.ok(first !== undefined && second !== undefined, `前提：找得到同一个聚落里两个这样的人（${trail}；同镇同市集的另一个 ${second === undefined ? '没有' : '有'}）`);
+  const id = String(first);
+  const other = String(second);
   const market = String(marketOf(g.engine, g.state, id));
-  const other = String(fits.find((/** @type {string} */ r) => r !== id && marketOf(g.engine, g.state, r) === market && townOf(g, r) === townOf(g, id)));
-  assert.ok(fits.includes(id) && fits.includes(other), '前提：找得到同一个聚落里两个这样的人');
-  for (const r of [id, other]) calm(g, r);
+  for (const r of [id, other]) { calm(g, r); stalled(g, r, market); }
   if (broke) impoverish(g, id);
   const trip = Number(tripTo(g, id, market));
   ok(g.advance(1));
@@ -295,13 +327,17 @@ async function household(/** @type {string} */ tag) {
       .find((/** @type {string} */ res) => !isMedium(g.engine, res) && physicalItemOf(g.engine, res) !== null && !takePairs(g.engine).some((/** @type {any} */ t) => t.product === res)
         && courses.some((c) => pieceRelief(g.engine, g.state, r, String(physicalItemOf(g.engine, res)), c) > 0n));
   };
-  const p = residents.find((/** @type {string} */ r) => {
-    const market = marketOf(g.engine, g.state, r);
-    const home = homeOf(g, r);
-    return freeNow(g, r) && market !== null && home !== null && here(g, r) === home && home !== market && atOwnHome(g.engine, g.state, r) && tripTo(g, r, market) !== null
-      && kinAtHome(r) !== undefined && stapleOf(r) !== undefined && known(g, r, market, ASPECT.orders) === null;
-  });
-  assert.ok(p, '前提：找得到在家、有家人也在家、家里放着吃用散货的人');
+  const { left, trail } = sift(residents, [
+    step('手上没事', (r) => idle(g, r)),
+    step('醒着', (r) => awake(g.engine, g.state, r).ok),
+    step('在自己住处', (r) => homeOf(g, r) !== null && here(g, r) === homeOf(g, r)),
+    step('有走得到的市集', (r) => { const market = marketOf(g.engine, g.state, r); return market !== null && market !== homeOf(g, r) && tripTo(g, r, market) !== null; }),
+    step('有家户', (r) => householdOf(g.engine, g.state, r).house !== null),
+    step('有家人也在家', (r) => kinAtHome(r) !== undefined),
+    step('家里放着吃用散货', (r) => stapleOf(r) !== undefined),
+  ]);
+  const p = left[0];
+  assert.ok(p !== undefined, `前提：找得到在家、有家人也在家、家里放着吃用散货的人（${trail}）`);
   const kin = String(kinAtHome(p));
   const x = String(stapleOf(p));
   const { house } = householdOf(g.engine, g.state, p);
