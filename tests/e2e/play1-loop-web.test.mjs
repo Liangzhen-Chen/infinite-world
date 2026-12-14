@@ -137,7 +137,8 @@ test('首片网页闭环：休息、移动、吃喝、挂单买卖、做工练�
   // 挂单买卖：出一件钱收一件面粉；先挂一次撤掉，再挂一次等居民来应。
   const post = await entryOf('act_offer_post');
   const money = [...(await V()).self.carried].sort((a, b) => b.balance - a.balance)[0].resource;
-  const bid = () => okPlay(post.act, { goods: money, want: OUT_RES }, { qty: 2, wantQty: 1 });
+  // 每张单必带期限（收口五）：这张求购单要摆到居民接单、舂粉、走回来交割——下面最多等 48 个钟头，就摆这么久（界面预填的缺省时长只有一个集日白天）。
+  const bid = () => okPlay(post.act, { goods: money, want: OUT_RES }, { qty: 2, wantQty: 1, minutes: 48 * 60 });
   await bid();
   const mine = (await V()).offers.find((/** @type {any} */ o) => o.mine);
   const cancel = await entryOf('act_offer_cancel');

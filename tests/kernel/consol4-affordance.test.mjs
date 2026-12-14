@@ -25,6 +25,7 @@ import { drawnAt, drawnRoom, sourceHere, vesselOf } from '../../server-plugin/ru
 import { startHost, view, saveAt, loadAt } from '../support/wire-host.mjs';
 import { accountsOf, postStockTake, stockTakeAvailable } from '../support/ledger-num.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
+import { STANDS, standsUntil } from '../support/offer-window.mjs';
 
 // 动作行与引擎词表的代号（不是世界里的地名、人名、物名）。
 const ACT = Object.freeze({ wait: 'act_wait', sleep: 'act_sleep', walk: 'act_walk', take: 'act_take_stock', sip: 'act_ingest_stock', eat: 'act_ingest', put: 'act_stow_put', pick: 'act_stow_pick', craft: 'act_craft', post: 'act_offer_post', accept: 'act_offer_accept', counter: 'act_offer_counter' });
@@ -276,7 +277,7 @@ test('1. 开局在住处：菜单列出的每一项、每一组候选按默认�
       assert.deepEqual(postCard.cascade.want.allow[i], others, `挂单：出物 ${give} 时放行的想要的货应是全部候选去掉 ${give} 自己`);
     });
     const [mine] = inHand(g.engine, g.state, who, (x) => postCard.slots.goods.includes(x.resource));
-    const same = g.submitProposal({ effects: [{ op: 'offer.post', from: mine.account, qty: 1, wantResource: mine.resource, wantQty: 1 }] });
+    const same = g.submitProposal({ effects: [{ op: 'offer.post', from: mine.account, qty: 1, wantResource: mine.resource, wantQty: 1, minutes: STANDS }] });
     assert.deepEqual([same.ok, same.code], [false, 'E-EFF-PARAM'], '拿一种货换同一种货：菜单不放行，直接交写者也被拒');
     // 睡觉：能睡就在可执行清单里，不困就在「此刻做不了」里写明，两者恰居其一。
     const sleepy = card(g, ACT.sleep) !== undefined;
@@ -392,7 +393,7 @@ test('4. 应单候选与挂单视野同一份预核：挂单人把货放下（�
     const had = accountsOf(g.engine, g.state, who).filter((a) => a.resource === sold.resource).reduce((n, a) => n + a.balance, 0);
     /** @type {{id: string}} */
     let posted = { id: '' };
-    ok(runTransaction(g.engine, g.state, (tx) => { posted = postOffer(g.engine, g.state, { from: lot.account, qty: 5, wantTo: receivingAccount(g.engine, g.state, pay.account, seller), wantQty: 1 }, tx); }));
+    ok(runTransaction(g.engine, g.state, (tx) => { posted = postOffer(g.engine, g.state, { from: lot.account, qty: 5, wantTo: receivingAccount(g.engine, g.state, pay.account, seller), wantQty: 1, expiresAtMinute: standsUntil(g) }, tx); }));
     const id = posted.id;
     const seen = () => g.menu(null).offers.find((/** @type {any} */ o) => o.id === id);
     const listed = (/** @type {string} */ act) => card(g, act)?.slots.offer.includes(id) ?? false;
@@ -491,9 +492,9 @@ test('6. 存档读档：读档后线上的可执行清单与「此刻做不了�
     const other = wares.find((a) => a.resource !== plenty?.resource);
     const wanted = posting.slots.want.find((/** @type {string} */ r) => !isMedium(E, r) && r !== plenty?.resource && r !== other?.resource);
     assert.ok(plenty && other && wanted, '前提：随身有一种不止一件的货、另一种货，和一种可求购的别的货');
-    ok(g.act({ act: ACT.post, targets: { goods: plenty.resource, want: coin }, numbers: { qty: 2, wantQty: 1 } }));
-    ok(g.act({ act: ACT.post, targets: { goods: coin, want: wanted }, numbers: { qty: 1, wantQty: 2 } }));
-    ok(g.act({ act: ACT.post, targets: { goods: other.resource, want: coin }, numbers: { qty: Number(other.balance), wantQty: 1 } }));
+    ok(g.act({ act: ACT.post, targets: { goods: plenty.resource, want: coin }, numbers: { qty: 2, wantQty: 1, minutes: STANDS } }));
+    ok(g.act({ act: ACT.post, targets: { goods: coin, want: wanted }, numbers: { qty: 1, wantQty: 2, minutes: STANDS } }));
+    ok(g.act({ act: ACT.post, targets: { goods: other.resource, want: coin }, numbers: { qty: Number(other.balance), wantQty: 1, minutes: STANDS } }));
     ok(stow(g, who, other.account, 1, 'put'));
     const market = eyes(E, g.state);
     assert.deepEqual(market, { asks: plus(before.asks, plenty.resource, 2n), bids: plus(before.bids, wanted, 2n) }, '存档前：居民眼里多了 2 件甲货的供应、2 件乙货的求购；交不出的丙货不算');
@@ -637,7 +638,7 @@ test('9. 缺货的单不是行情（居民的行情与玩家的应单候选同�
     const listed = (/** @type {string} */ id) => card(g, ACT.accept)?.slots.offer.includes(id) ?? false;
     const ask = (/** @type {string} */ maker, /** @type {string} */ from, /** @type {number} */ qty) => {
       let id = '';
-      ok(runTransaction(E, g.state, (tx) => { id = postOffer(E, g.state, { from, qty, wantTo: receivingAccount(E, g.state, pay.account, maker), wantQty: 1 }, tx).id; }));
+      ok(runTransaction(E, g.state, (tx) => { id = postOffer(E, g.state, { from, qty, wantTo: receivingAccount(E, g.state, pay.account, maker), wantQty: 1, expiresAtMinute: standsUntil(g) }, tx).id; }));
       return id;
     };
     const minute = now();
@@ -655,7 +656,7 @@ test('9. 缺货的单不是行情（居民的行情与玩家的应单候选同�
     assert.equal(priced(watcher).includes(first), false, '也不是眼前的价');
     assert.equal(noted(watcher), before, '再看一眼：记下的行情里没有这 5 件了');
     assert.equal(asksOf(who), before, '换一个人看（玩家这个角色）也一样');
-    assert.deepEqual([listed(first), seen(first)?.makerCannot?.facts.reason], [false, 'why_not_enough'], '玩家应不了它，视野写明摊主货不够——与旁人的行情是同一处预核');
+    assert.deepEqual([listed(first), seen(first)?.makerCannot?.facts.reason], [false, 'why_maker_not_enough'], '玩家应不了它，视野写明摊主货不够——与旁人的行情是同一处预核');
     // 同一分钟里货又补上：立刻又是供应（缓存不留过期读）。再吃光，又不是。
     ok(runTransaction(E, g.state, (tx) => post(E, g.state, { legs: [{ source: 'src_genesis', resource: goods, qty: 5 }, { account: stall, delta: 5 }], reason: 'verb_grant' }, tx)));
     assert.equal(asksOf(watcher), before + 5n, '货补上：立刻又是眼前的供应');
@@ -798,7 +799,7 @@ test('10. 别处的自家货只凭记得（居民与玩家界面同一份读法�
     const bid = (/** @type {number} */ price) => {
       /** @type {any} */
       let o = null;
-      ok(runTransaction(E, g.state, (tx) => { o = postOffer(E, g.state, { from: money, qty: price, wantTo: into, wantQty: 5 }, tx); }));
+      ok(runTransaction(E, g.state, (tx) => { o = postOffer(E, g.state, { from: money, qty: price, wantTo: into, wantQty: 5, expiresAtMinute: standsUntil(g) }, tx); }));
       return o;
     };
     const cheap = bid(low);
@@ -838,7 +839,7 @@ test('11. 自己挂的单交不出也标原因（挂单人自己、旁人、居�
     const rowOf = (/** @type {any} */ engine, /** @type {any} */ state, /** @type {string} */ id, /** @type {string} */ offer) => (offersInView(engine, state, id) ?? []).find((/** @type {any} */ o) => o.id === offer);
     const asks = () => marketHere(E, g.state, watcher, now()).asks.get(food.resource) ?? 0n;
     const before = asks();
-    ok(g.act({ act: ACT.post, targets: { goods: food.resource, want: pay.resource }, numbers: { qty: n, wantQty: 1 } }));
+    ok(g.act({ act: ACT.post, targets: { goods: food.resource, want: pay.resource }, numbers: { qty: n, wantQty: 1, minutes: STANDS } }));
     const id = String(g.state.tradeOffers.offers.find((/** @type {any} */ o) => o.maker === who && o.give.resource === food.resource)?.id);
     const mineNow = () => rowOf(E, g.state, who, id);
     const theirsNow = () => rowOf(E, g.state, watcher, id);
@@ -846,7 +847,7 @@ test('11. 自己挂的单交不出也标原因（挂单人自己、旁人、居�
     assert.equal(asks(), before + BigInt(n), `居民行情里多了这 ${n} 件`);
     // 放下一件：随身少一件、脚下有一件——自己眼前的单写明「先拿起」；旁人看到的是同一条；居民行情不再算它。
     ok(stow(g, who, food.account, 1, 'put'));
-    assert.deepEqual([mineNow()?.makerAway, mineNow()?.makerCannot?.code, mineNow()?.makerCannot?.facts.reason], [undefined, 'E-ACT-PRECONDITION', 'why_already_put_down'], '放下一件：自己挂的单标明交不出、先拿起');
+    assert.deepEqual([mineNow()?.makerAway, mineNow()?.makerCannot?.code, mineNow()?.makerCannot?.facts.reason], [undefined, 'E-ACT-PRECONDITION', 'why_maker_put_down'], '放下一件：自己挂的单标明交不出、先拿起');
     assert.deepEqual(theirsNow()?.makerCannot, mineNow().makerCannot, '旁人眼里是同一条原因');
     assert.equal(asks(), before, '交不出的单不是居民行情');
     // 拿起来：原因即消，行情又算。
@@ -858,7 +859,7 @@ test('11. 自己挂的单交不出也标原因（挂单人自己、旁人、居�
     const atSave = (await view(base)).json;
     assert.equal(atSave.result, 'ok', JSON.stringify(atSave));
     const wireRow = (/** @type {any} */ v) => v.offers.find((/** @type {any} */ o) => o.id === id);
-    assert.deepEqual([wireRow(atSave)?.mine, wireRow(atSave)?.makerCannot?.facts.reason], [true, 'why_already_put_down'], '线上回包：我的挂单写明先拿起');
+    assert.deepEqual([wireRow(atSave)?.mine, wireRow(atSave)?.makerCannot?.facts.reason], [true, 'why_maker_put_down'], '线上回包：我的挂单写明先拿起');
     const savedMine = mineNow();
     const savedTheirs = theirsNow();
     assert.equal((await saveAt(base, 1)).json.result, 'ok');
@@ -866,9 +867,9 @@ test('11. 自己挂的单交不出也标原因（挂单人自己、旁人、居�
     // 手上 n - 2、脚下 1，合计也不够 n——写明「数量不够」，旁人同一条。
     ok(g.submitProposal({ effects: [{ op: 'ingest', actor: who, account: food.account, qty: 1 }] }));
     assert.equal(heldBy(g, who, food.resource), n - 1, '前提：吃掉了一件');
-    assert.deepEqual([mineNow()?.makerCannot?.facts.reason, theirsNow()?.makerCannot?.facts.reason], ['why_not_enough', 'why_not_enough'], '吃掉一件：自己与旁人眼前都写明数量不够');
+    assert.deepEqual([mineNow()?.makerCannot?.facts.reason, theirsNow()?.makerCannot?.facts.reason], ['why_maker_not_enough', 'why_maker_not_enough'], '吃掉一件：自己与旁人眼前都写明数量不够');
     ok(stow(g, who, String(down()?.account), 1, 'pick'));
-    assert.equal(mineNow()?.makerCannot?.facts.reason, 'why_not_enough', '把放下的拿起来也还差一件');
+    assert.equal(mineNow()?.makerCannot?.facts.reason, 'why_maker_not_enough', '把放下的拿起来也还差一件');
     // 补回一件（经开局来源入账到同一批）：原因即消。
     ok(runTransaction(E, g.state, (tx) => post(E, g.state, { legs: [{ source: 'src_genesis', resource: food.resource, qty: 1 }, { account: food.account, delta: 1 }], reason: 'verb_grant' }, tx)));
     assert.deepEqual([heldBy(g, who, food.resource), mineNow()?.makerCannot, theirsNow()?.makerCannot], [n, undefined, undefined], '补回一件：自己与旁人眼前都不再标');
@@ -876,7 +877,7 @@ test('11. 自己挂的单交不出也标原因（挂单人自己、旁人、居�
     const carried = () => inHand(E, g.state, who, (a) => a.resource === food.resource);
     // ① 随身那一批整批放下：手上一件没有、脚下 n 件——写明「先拿起」，旁人同一条，居民行情不算。
     ok(stow(g, who, food.account, n, 'put'));
-    assert.deepEqual([carried().length, mineNow()?.makerCannot?.facts.reason, theirsNow()?.makerCannot?.facts.reason, asks()], [0, 'why_already_put_down', 'why_already_put_down', before], '整批放下：手上没有，先拿起');
+    assert.deepEqual([carried().length, mineNow()?.makerCannot?.facts.reason, theirsNow()?.makerCannot?.facts.reason, asks()], [0, 'why_maker_put_down', 'why_maker_put_down', before], '整批放下：手上没有，先拿起');
     // ② 另买一件：给旁边的居民经开局来源入账一件同种货（他的货是前提），他经挂单原语卖；玩家从菜单应单买下——手上没有同种货，买到的进另一户，不是单上记的那一户。
     const purpose = parseAccount(E, food.account).purpose;
     const watcherFood = heldBy(g, watcher, food.resource);
@@ -887,11 +888,11 @@ test('11. 自己挂的单交不出也标原因（挂单人自己、旁人、居�
     }));
     /** @type {{id: string}} */
     let sold = { id: '' };
-    ok(runTransaction(E, g.state, (tx) => { sold = postOffer(E, g.state, { from: lot.account, qty: 1, wantTo: receivingAccount(E, g.state, pay.account, watcher), wantQty: 1 }, tx); }));
+    ok(runTransaction(E, g.state, (tx) => { sold = postOffer(E, g.state, { from: lot.account, qty: 1, wantTo: receivingAccount(E, g.state, pay.account, watcher), wantQty: 1, expiresAtMinute: standsUntil(g) }, tx); }));
     ok(g.act({ act: ACT.accept, targets: { offer: sold.id } }));
     const [bought] = carried();
     assert.deepEqual([carried().length, bought?.balance, bought?.account === food.account], [1, 1n, false], '买到的一件在手上，进的是另一户');
-    assert.deepEqual([mineNow()?.makerCannot?.facts.reason, theirsNow()?.makerCannot?.facts.reason], ['why_already_put_down', 'why_already_put_down'], '手上 1 件、脚下 n 件：仍是先拿起');
+    assert.deepEqual([mineNow()?.makerCannot?.facts.reason, theirsNow()?.makerCannot?.facts.reason], ['why_maker_put_down', 'why_maker_put_down'], '手上 1 件、脚下 n 件：仍是先拿起');
     // ③ 把放下的整批拿起：并进手上新买的那一批，单上记的那一户空了——照样交得出：自己、旁人都不再标，行情又算。
     const ground = accountsOf(E, g.state, who).filter((a) => a.resource === food.resource && a.balance > 0 && lotSpot(E, g.state, a.account) !== null);
     assert.equal(ground.length, 1, '前提：脚下只有放下的那一批');

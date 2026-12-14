@@ -558,7 +558,7 @@
       "qty": "integer:<该资源种类行的 unit>"
      }},
      "createdAtMinute": "integer:minute",
-     "expiresAtMinute": "integer:minute nullable",
+     "expiresAtMinute": "integer:minute",
      "closedAtMinute": "integer:minute nullable",
      "status": "要约状态代号（open / filled / cancelled / expired / countered）",
      "replyTo": "要约代号 nullable（还价回的那张；摆着的单为 null）",

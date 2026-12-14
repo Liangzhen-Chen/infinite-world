@@ -15,6 +15,7 @@ import { controlledEntities } from '../../server-plugin/rules/social/control.mjs
 import { express } from '../support/express.mjs';
 import { testTempRoot, removeTempRoot } from '../support/temp-root.mjs';
 import { accountsOf } from '../support/ledger-num.mjs';
+import { STANDS } from '../support/offer-window.mjs';
 
 const ROOTS = [];
 const root = (tag) => { const r = testTempRoot(tag); ROOTS.push(r); return r; };
@@ -43,7 +44,7 @@ test('6 存读档复演：真实入口造出的双边议价（居民开口还价
   const post = entry(g, 'act_offer_post');
   assert.ok(post && post.slots.goods.includes(COIN), '前提：挂单菜单里有铜钱可出');
   for (const want of ['res_oats', 'res_salt', 'res_ration'].filter((r) => post.slots.want.includes(r))) {
-    for (const wantQty of [10, 1000]) if (coins() >= 1) ok(g.act({ act: 'act_offer_post', targets: { goods: COIN, want }, numbers: { qty: 1, wantQty } }));
+    for (const wantQty of [10, 1000]) if (coins() >= 1) ok(g.act({ act: 'act_offer_post', targets: { goods: COIN, want }, numbers: { qty: 1, wantQty, minutes: STANDS } }));
   }
   assert.ok(offers(g).some((o) => o.maker === avatar && o.status === 'open'), '前提：化身挂出了求购单');
   // 推进到居民对化身开口还价（集日开集后居民上市；一口价接不下的单他们当面还价）。最晚推到第一个集日散场。
@@ -56,6 +57,8 @@ test('6 存读档复演：真实入口造出的双边议价（居民开口还价
   }
   const said = theirs();
   assert.ok(said, '前提：居民在推进中自然对化身开口还价（存在 replyTo 非空的还价）');
+  // 等居民这句说完（听达）再还价：话没说完接不了、还不了（收口五，批文第 11 组）。
+  ok(g.advance(turnMinutes(g.engine)));
   // 化身经菜单再还一句：出比对方要价少一枚的钱（至少 1 枚），要同样件数。
   const price = Math.max(1, Number(said.want.qty) - 1);
   ok(g.act({ act: 'act_offer_counter', targets: { offer: said.id, goods: said.want.resource }, numbers: { qty: Math.min(price, coins()), wantQty: Number(said.give.qty) } }));

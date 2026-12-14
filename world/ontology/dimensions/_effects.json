@@ -192,13 +192,27 @@
   "requirement": null,
   "magnitudeRX": null,
   "outputs": [
-   {"kind": "primitive", "op": "offer.post", "paramsRX": {"from": "slot.goods", "qty": "slot.qty", "wantResource": "slot.want", "wantQty": "slot.wantQty"}}
+   {"kind": "primitive", "op": "offer.post", "paramsRX": {"from": "slot.goods", "qty": "slot.qty", "wantResource": "slot.want", "wantQty": "slot.wantQty", "minutes": "slot.minutes"}}
   ],
   "consent": {"mode": "none", "power": null},
   "cost": null,
   "params": {},
   "cooldownDays": 0,
-  "basis": "挂单：输出通用原语 offer.post（PLAY1 买卖入口，李白 12-02 批）。出物账户与件数读动作槽 slot.goods（自己账户候选，写者收到账户串）、slot.qty；求物经 wantResource 读 slot.want（资源代号），求量读 slot.wantQty；挂单方收货账户由写者取已有随身同资源账户或开新批次（rules/economy/offers.mjs#offerWriter）。不扣不锁、不定价，价格只由玩家填的两个数定。数值参数为空，显式声明 {}"
+  "basis": "挂单：输出通用原语 offer.post（PLAY1 买卖入口，李白 12-02 批）。出物账户与件数读动作槽 slot.goods（自己账户候选，写者收到账户串）、slot.qty；求物经 wantResource 读 slot.want（资源代号），求量读 slot.wantQty；挂单方收货账户由写者取已有随身同资源账户或开新批次（rules/economy/offers.mjs#offerWriter）。不扣不锁、不定价，价格只由玩家填的两个数定。摆多少分钟读 slot.minutes（收口五，李白 12-13：每张单必带期限，从此刻起算，到期即失效）。数值参数为空，显式声明 {}"
+ },
+ "eff_offer_renew": {
+  "family": "eff_offer_renew",
+  "targetSelector": {"scope": "self"},
+  "requirement": null,
+  "magnitudeRX": null,
+  "outputs": [
+   {"kind": "primitive", "op": "offer.renew", "paramsRX": {"offer": "slot.offer", "minutes": "slot.minutes"}}
+  ],
+  "consent": {"mode": "none", "power": null},
+  "cost": null,
+  "params": {},
+  "cooldownDays": 0,
+  "basis": "续期：输出通用原语 offer.renew（收口五，李白 12-13，design_spec；与居民对账续期同一入口 rules/economy/offers.mjs#renewOffer）。要约读动作槽 slot.offer（自己摆着的单），在原到期时刻上再延 slot.minutes 分钟；账户、数量、地点一概不动。能不能续由写者核（只许原挂单人、人在摊前、做得了主、货仍交得出、不是当面说的话）。数值参数为空，显式声明 {}"
  },
  "eff_offer_accept": {
   "family": "eff_offer_accept",

@@ -27,6 +27,7 @@ import { terminate } from '../../server-plugin/rules/lifecycle/terminate.mjs';
 import { startHost, view, saveAt, loadAt } from '../support/wire-host.mjs';
 import { accountsOf, postStockTake, stockTakeAvailable } from '../support/ledger-num.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
+import { standsUntil } from '../support/offer-window.mjs';
 
 const WELL = 'bld_well_bs';
 const WATER = { stockResource: 'res_mat_water', product: 'res_water' };
@@ -261,7 +262,7 @@ test('3. 人走了、单还摆着：回包标明挂单人不在场；人回来�
     const jar = give(g, a, JAR, 1);
     const coin = give(g, a, COIN, 5);
     let offer;
-    ok(runTransaction(g.engine, g.state, (tx) => { offer = postOffer(g.engine, g.state, { from: jar, qty: 1, wantTo: coin, wantQty: 3 }, tx); }));
+    ok(runTransaction(g.engine, g.state, (tx) => { offer = postOffer(g.engine, g.state, { from: jar, qty: 1, wantTo: coin, wantQty: 3, expiresAtMinute: standsUntil(g) }, tx); }));
     const rowOf = () => seen(g).offers.find((/** @type {any} */ o) => o.id === offer.id);
     assert.ok(rowOf(), '同处的人摆的单看得见');
     assert.equal(Object.hasOwn(rowOf(), 'makerAway'), false, '挂单人在场：不标');
@@ -339,7 +340,7 @@ test('5. 线上回包：别处的人、别处的货与归属、别处的单一�
     const jar = give(g, seller, JAR, 1);
     const coin = give(g, seller, COIN, 5);
     let offer;
-    ok(runTransaction(g.engine, g.state, (tx) => { offer = postOffer(g.engine, g.state, { from: jar, qty: 1, wantTo: coin, wantQty: 3 }, tx); }));
+    ok(runTransaction(g.engine, g.state, (tx) => { offer = postOffer(g.engine, g.state, { from: jar, qty: 1, wantTo: coin, wantQty: 3, expiresAtMinute: standsUntil(g) }, tx); }));
     const far = residents.filter((id) => spot(g, id) !== home);
     const houses = [...new Set(residents.map((id) => householdOf(g.engine, g.state, id).house).filter((x) => typeof x === 'string'))];
     assert.ok(far.length > 0 && houses.length > 0 && home !== WELL, '前提：有人在别处、别处有家户的货，本人不在井边');
@@ -465,7 +466,7 @@ test('8. 定向求购的旁观者：甲只向乙求购陶罐，在场的丙（�
     decide(g.engine, g.state, potter, now(g));
     const noted = recall(g.engine, g.state, potter, market, ASPECT.orders, now(g));
     assert.equal(noted === null ? undefined : Object(noted.v)[JAR], undefined, '丙拿过主意：没记下有人要陶罐');
-    assert.notEqual(g.state.minds?.[potter]?.job, directed.id, '也没把看不见的单接下来做');
+    assert.notEqual(g.state.minds?.[potter]?.job?.id, directed.id, '也没把看不见的单接下来做');
     assert.deepEqual(conservationCheck(g.engine, g.state), []);
   } finally { await h.done(); }
 });

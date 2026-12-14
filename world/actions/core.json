@@ -198,7 +198,8 @@
    "goods": {"kind": "code", "multi": false, "ownAccount": true, "filter": ["tf_account_offerable"], "required": true},
    "qty": {"kind": "number", "multi": false, "min": 1, "max": 9007199254740991, "unit": "count", "required": true, "of": "goods"},
    "want": {"kind": "code", "multi": false, "vocab": "resource", "filter": ["tf_resource_physical"], "required": true, "alike": true},
-   "wantQty": {"kind": "number", "multi": false, "min": 1, "max": 9007199254740991, "unit": "count", "required": true, "of": "want"}
+   "wantQty": {"kind": "number", "multi": false, "min": 1, "max": 9007199254740991, "unit": "count", "required": true, "of": "want"},
+   "minutes": {"kind": "number", "multi": false, "min": 1, "max": 9007199254740991, "unit": "minute", "required": true, "default": "rules.economyLedger.offerDefaultMinutes"}
   },
   "capability": null, "requirement": null,
   "whenRX": "actor.present",
@@ -207,7 +208,7 @@
   "backlash": [], "costRows": [], "skillGain": null, "decision": null,
   "menu": {"group": "menu_trade", "order": 0},
   "shapeFrom": null, "sourceStrength": {},
-  "basis": "挂单（PLAY1 买卖入口，李白 12-02 批，design_spec）：拿随身的一种货出 qty 件，求 wantQty 件某种实物（铜钱也是实物）。槽位 goods 是自己随身账户候选（筛选同放下），want 是资源词表里的实物候选，qty、wantQty 是件数，上限取 9007199254740991（账本安全整数上界，非游戏上限）；余额够不够、两物同不同由写者核。不定价、不按物品或地点分支；类 acls_work 只为取一个动作类，挂单本身不推进时钟。收口四（李白 12-13）：出物只列当面转得了手的随身实物（tf_account_offerable），求物随所选出物联动、不列同一种（resource.differs.goods）；求物槽声明 alike（想要哪种货对挂不挂得出没有差别，准入只取一个作证）；此刻交不出的出物由准入试解析问挂单写者，进「此刻做不了」并带原因"
+  "basis": "挂单（PLAY1 买卖入口，李白 12-02 批，design_spec）：拿随身的一种货出 qty 件，求 wantQty 件某种实物（铜钱也是实物）。槽位 goods 是自己随身账户候选（筛选同放下），want 是资源词表里的实物候选，qty、wantQty 是件数，上限取 9007199254740991（账本安全整数上界，非游戏上限）；余额够不够、两物同不同由写者核。不定价、不按物品或地点分支；类 acls_work 只为取一个动作类，挂单本身不推进时钟。收口四（李白 12-13）：出物只列当面转得了手的随身实物（tf_account_offerable），求物随所选出物联动、不列同一种（resource.differs.goods）；求物槽声明 alike（想要哪种货对挂不挂得出没有差别，准入只取一个作证）；此刻交不出的出物由准入试解析问挂单写者，进「此刻做不了」并带原因。收口五（李白 12-13）：每张单必带期限——必填槽 minutes 是从此刻起摆多少分钟，到期即失效（玩家与居民同一条，没有不过期的单）；缺省量取 rules.economyLedger.offerDefaultMinutes（界面预填），不设业务上限，上限同件数取账本安全整数上界；加出来的时刻历法数不到由写者带原因拒"
  },
  "act_offer_accept": {
   "class": "acls_work",
@@ -229,7 +230,7 @@
    "offer": {"kind": "code", "multi": false, "recordKind": "tradeOffer", "filter": ["tf_offer_here_others"], "required": true},
    "goods": {"kind": "code", "multi": false, "ownAccount": true, "filter": ["tf_account_answer"], "required": true},
    "qty": {"kind": "number", "multi": false, "min": 1, "max": 9007199254740991, "unit": "count", "required": true, "of": "goods"},
-   "wantQty": {"kind": "number", "multi": false, "min": 1, "max": 9007199254740991, "unit": "count", "required": true}
+   "wantQty": {"kind": "number", "multi": false, "min": 1, "max": 9007199254740991, "unit": "count", "required": true, "of": "offer", "ofLeg": "give"}
   },
   "capability": null, "requirement": null,
   "whenRX": "actor.present",
@@ -238,7 +239,7 @@
   "backlash": [], "costRows": [], "skillGain": null, "decision": null,
   "menu": {"group": "menu_trade", "order": 3},
   "shapeFrom": null, "sourceStrength": {},
-  "basis": "还价（线 7 双边议价，李白 12-07 裁定 ①：极简通用操作台，数字与槽位输入，不做自然语言议价；design_spec）：对此地别人的一张挂单或对自己的还价当面回一句——拿随身的一种货出 qty 件，要那张单交出的那种货 wantQty 件（钱、以物易物同构）。槽位 offer 同应单的要约候选，goods、qty 同挂单；wantQty 是那张单交出的货的件数。对方听完这一句（rules.economyLedger.bargainTurnMinutes）再答：接、再还或走开。不定价、不按物品或地点分支；动作本身不推进时钟，这一句的说话时长由还价的到期与对方听到的时刻体现（rules/economy/offers.mjs#counterOffer）"
+  "basis": "还价（线 7 双边议价，李白 12-07 裁定 ①：极简通用操作台，数字与槽位输入，不做自然语言议价；design_spec）：对此地别人的一张挂单或对自己的还价当面回一句——拿随身的一种货出 qty 件，要那张单交出的那种货 wantQty 件（钱、以物易物同构）。槽位 offer 同应单的要约候选，goods、qty 同挂单；wantQty 是那张单交出的货的件数。对方听完这一句（rules.economyLedger.bargainTurnMinutes）再答：接、再还或走开。不定价、不按物品或地点分支；动作本身不推进时钟，这一句的说话时长由还价的到期与对方听到的时刻体现（rules/economy/offers.mjs#counterOffer）。收口五（李白 12-13）：求量 wantQty 声明 of = offer、ofLeg = give——它是所选那张单交出的那种货的件数，界面随所选的单换成那种货的物理计量（克、毫升、件），不认动作名与物品名；对方当面说的话听完了才答得了、对方正跟别人谈着不插话、双方都得做得了主腾得出手，由还价写者的预核带原因拒"
  },
  "act_offer_cancel": {
   "class": "acls_work",
@@ -253,5 +254,20 @@
   "menu": {"group": "menu_trade", "order": 2},
   "shapeFrom": null, "sourceStrength": {},
   "basis": "撤单（PLAY1 买卖入口，李白 12-02 批，design_spec）：撤回自己挂着的一条要约。槽位 offer 是自己挂的要约记录候选，没有即不出这条"
+ },
+ "act_offer_renew": {
+  "class": "acls_work",
+  "slots": {
+   "offer": {"kind": "code", "multi": false, "recordKind": "tradeOffer", "filter": ["tf_offer_mine_listing"], "required": true},
+   "minutes": {"kind": "number", "multi": false, "min": 1, "max": 9007199254740991, "unit": "minute", "required": true, "default": "rules.economyLedger.offerDefaultMinutes"}
+  },
+  "capability": null, "requirement": null,
+  "whenRX": "actor.present",
+  "consent": [], "answer": null, "intimate": false, "baseMinutes": 0, "workFromEdge": null, "stages": [], "resumable": false, "check": null,
+  "effects": {"critical_failure": null, "failure": null, "partial": null, "success": [{"family": "eff_offer_renew", "params": {}}], "critical_success": null},
+  "backlash": [], "costRows": [], "skillGain": null, "decision": null,
+  "menu": {"group": "menu_trade", "order": 4},
+  "shapeFrom": null, "sourceStrength": {},
+  "basis": "续期（收口五，李白 12-13，design_spec；玩家与居民同一入口 rules/economy/offers.mjs#renewOffer，居民对账续期走的就是它）：把自己摆着的一张单的到期时刻往后延 minutes 分钟（在原到期时刻上加），账户、数量、地点不动（改价改量只能撤旧挂新）。槽位 offer 是自己摆在此处的单（tf_offer_mine_listing：议价串里当面说的话不能续、挂在别处的单人不在摊前续不了，都不列），没有即不出这条；minutes 缺省量取 rules.economyLedger.offerDefaultMinutes，不设业务上限。只许原挂单人、人在摊前、做得了主、货仍交得出——此刻续不了的由准入试解析问写者，进「此刻做不了」并带原因。动作本身不推进时钟"
  }
 }

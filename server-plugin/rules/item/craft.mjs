@@ -29,7 +29,8 @@
 //     质量 Σ 消耗原料件数 × 件质量 × yield 须逐位等于 Σ 产出件数 × 件质量（定点比较），不等即拒（E-DIM-STRUCT-FIELD），不凑零头。
 //   练习：写入阶段在同一事务里调 rules/skill/learn.mjs#practice（技能 = 配方 skill，分钟 = 配方 minutes × batches（标准工时），难度 = 配方 skillMin，来源 = rules.crafting.practiceSource）。
 // v1 没有读法的配方字段（inputs 为需求块引用、备选里 classes/matcats/abilities/where/req/times/per、产出的 materialFrom/templateFrom/attachTo/reaction、
-// 非 fixed 的产出分布、wasteFraction ≠ 0、workstation 非空、toolWear 非空非 0、逐件物原料）一律 E-ACT-WRITER-NOT-READY，不静默忽略。
+// 非 fixed 的产出分布、wasteFraction ≠ 0、workstation 非空、toolWear 非空非 0）一律 E-ACT-WRITER-NOT-READY，不静默忽略（配方数据在加载期就核，checkRecipeMass）。
+// 手边够得着的原料是逐件物（暂不能耗掉）是世界里此刻的情形，不是配方写坏了：E-ACT-PRECONDITION 带 why_piece_input，菜单照「此刻做不了」告诉玩家（收口五：菜单不再吞写者未建的码）。
 // 缺口：工具磨损（item.wearPerUse、配方 toolWear）v1 不做，石臼无限并用、不磨损（李白 12-02 裁定 6）。居民经同一原语做工，何时做见 rules/act/work-mind.mjs。
 // 归族（总纲 2.5「参数化标准复合模板」）：craft 不是新的正交原语族，只是 ledger.post（成对 sink_transform/src_transform、质量守恒）加 skill 练习律的复合模板，
 // 原语目录挂现有 transfer 族，待内核瘦身期归并（李白 12-02 裁定 2）。
@@ -336,7 +337,9 @@ function pickInputs(engine, recipe, actor, pool, tools, n) {
     // 跨批取够（账本的 drawAcross，与吃喝同一处扣法）：各批按账户串序，先扣去本配方别的组已占的。
     const lots = pool.filter((x) => x.item === item).map((a) => ({ account: a.account, balance: a.balance - (taken.get(a.account) ?? 0n), instanced: a.instanced }));
     for (const d of drawAcross(lots, BigInt(hit.qty * n))) {
-      if (lots.some((a) => a.account === d.account && a.instanced)) throw notReady(`craft ${recipe}: consuming individual pieces (${d.account}) is not built yet`);
+      // 手边够得着的这批原料是逐件物（用过的器具等）：这是世界里此刻的情形，不是配方或调用写坏了——带原因拒（菜单进「此刻做不了」），不报写者未建。
+      // 阶段性简化（总纲 1.3.3）：逐件物暂不能当原料耗掉；原因与前置依赖：逐件物的耐久、持有边随加工销毁的规则未建；退场里程碑：该规则落地后拆掉这一拒。
+      if (lots.some((a) => a.account === d.account && a.instanced)) throw refuse(`craft ${recipe}: consuming individual pieces (${d.account}) is not built yet`, { reason: 'why_piece_input', item });
       taken.set(d.account, (taken.get(d.account) ?? 0n) + d.qty);
       draws.push({ account: d.account, resource: parseAccount(engine, d.account).resource, qty: d.qty });
     }

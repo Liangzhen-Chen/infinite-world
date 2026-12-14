@@ -3,6 +3,8 @@
 // 读严重度与所在档（卷二十一 :233 实例字段 severity、peak、onset 的唯一写者；R21-1.3 档）。推进规则（病程律、亏空）在调用方，本文件只写不算。
 // 路径一律经句柄 P 与内核登记模式，不按任何主体、状态行或族 id 分支。
 // 状态实例的出现、消失与换档会改变人能不能自主行动：这几笔写入经 kernel/transaction.mjs#acrossChange 做，变了即打断他手上的活动（同一事务；玩家与居民同一条路）。
+// 写入让人失去了自主行动能力（昏过去、失了清醒；手上有没有活动都算）即在同一事务里通知离场（lifecycle/terminate.mjs#notifyAway，缘由 unable）：
+// 各域收各自的尾（如撤掉他摆着的买卖单），但不是他自己要走，没有「临走看一眼」（见 changeBody）。
 
 import { KernelError } from '../../kernel/errors.mjs';
 import { T, GRAMMAR_TOKENS } from '../../kernel/handles.mjs';
@@ -11,6 +13,7 @@ import { dim, dimInputsOf, dimOrNull } from '../../kernel/dimensions.mjs';
 import { inputsFor, inputsOf, stateMemo } from '../../kernel/memo.mjs';
 import { fixedUnits8, fixedToNumber8 } from '../../kernel/det-math.mjs';
 import { acrossChange } from '../../kernel/transaction.mjs';
+import { AWAY, notifyAway } from '../lifecycle/terminate.mjs';
 
 /** @typedef {import('../lifecycle/records.mjs').LifeEngine} LifeEngine */
 
@@ -77,6 +80,36 @@ function familyOf(engine, state, statusRef) {
   return { family, vocab: String(def.vocab) };
 }
 
+// 读不出清醒与否的主体（没有身体读数：不是有身体的人）谈不上失去自主行动能力。
+const NO_BODY_READ = Object.freeze(['E-DIM-UNKNOWN-READ', 'E-DIM-REF-MISSING']);
+
+/**
+ * 主体此刻能不能自主行动（装配层注入的 engine.ableNow：与内核打断活动、等待叫停同一个谓词）；读不出（三态之「不知道」：没有身体读数的主体）为 null，别的错照抛。
+ * 没有这个读口即装配不全，直接拒。
+ * @param {LifeEngine} engine @param {unknown} state @param {string} subjectId @returns {boolean | null}
+ */
+function ableOrNull(engine, state, subjectId) {
+  const read = Reflect.get(engine, 'ableNow');
+  if (typeof read !== 'function') throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'engine.ableNow must be a function (assembly incomplete)');
+  try { return read(state, subjectId).ok === true; } catch (e) {
+    if (e instanceof KernelError && NO_BODY_READ.includes(e.code)) return null;
+    throw e;
+  }
+}
+
+/**
+ * 做一笔会改变主体身体状况的写入 write()（经 kernel/transaction.mjs#acrossChange：手上有活动、答案变了的先收尾再写），并核它有没有让主体失去自主行动能力：
+ * 写入前做得了主、写入后做不了（昏过去、失了清醒、睡着），即在同一事务里通知离场（lifecycle/terminate.mjs#notifyAway，缘由 AWAY.unable）——
+ * 手上有没有活动都通知：站着看摊的人昏过去，他的单同样不该留在场上给人接，别人冲他说的话也不该晾着。缘由是 unable：不是他自己要走，各域只收尾，不替他「临走看一眼」。
+ * 醒过来、读不出清醒与否的主体不通知。本文件凡改变身体状况的写入都经这里，玩家与居民同一条路。
+ * @param {LifeEngine} engine @param {unknown} state @param {string} subjectId @param {unknown} tx @param {() => void} write
+ */
+function changeBody(engine, state, subjectId, tx, write) {
+  const before = ableOrNull(engine, state, subjectId);
+  acrossChange(engine, state, subjectId, tx, write);
+  if (before === true && ableOrNull(engine, state, subjectId) === false) notifyAway(engine, state, subjectId, tx, AWAY.unable);
+}
+
 /**
  * 写一条状态实例 `statuses.<主体>.<实例>.status = 状态行`（卷二十一 :233）。statusRef 须是带族维度的登记行，
  * 实例 id 由调用方给（卷二十一 :233 onset 即实例 id）；同一实例已存在即 E-DIM-ID-DUPLICATE。经 writePath 写，已终止主体照内核拒写。
@@ -90,7 +123,7 @@ export function addStatus(engine, state, subjectId, instanceId, statusRef, tx, o
   if (matchPaths(engine, state, instancePattern(engine, subjectId), { 0: subjectId, 1: instanceId }).length > 0) {
     throw new KernelError('E-DIM-ID-DUPLICATE', {}, `status instance ${JSON.stringify(instanceId)} of ${JSON.stringify(subjectId)} already exists`);
   }
-  acrossChange(engine, state, subjectId, tx, () => {
+  changeBody(engine, state, subjectId, tx, () => {
     writePath(state, P.statuses_status(subjectId, instanceId), statusRef, tx);
     if (onset !== undefined) writePath(state, P.statuses_onset(subjectId, instanceId), onset, tx);
   });
@@ -132,7 +165,7 @@ export function clearStatusesOf(engine, state, subjectId, tx) {
  * @param {LifeEngine} engine @param {unknown} state @param {string} subjectId @param {string} instanceId @param {unknown} tx
  */
 export function removeStatus(engine, state, subjectId, instanceId, tx) {
-  acrossChange(engine, state, subjectId, tx, () => {
+  changeBody(engine, state, subjectId, tx, () => {
     for (const path of fieldPaths(engine, subjectId, instanceId)) deleteMatch(engine, state, path.pattern, path.segs, tx);
   });
 }
@@ -161,7 +194,7 @@ export function setSeverity(engine, state, subjectId, instanceId, severity8, tx)
   };
   // 只有换了档才会改变身体（档的修正）：没换档的直接写，不必问。
   if (stageOf(engine, state, String(statusRef), severityOf(engine, state, subjectId, instanceId)) === stageOf(engine, state, String(statusRef), severity8)) write();
-  else acrossChange(engine, state, subjectId, tx, write);
+  else changeBody(engine, state, subjectId, tx, write);
 }
 
 /**

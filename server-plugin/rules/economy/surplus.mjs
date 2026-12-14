@@ -21,7 +21,7 @@ import { HOLDING_INPUTS } from '../social/holdings.mjs';
 import { placeOf } from '../place/zone.mjs';
 import { LEDGER, inHand, isMedium, isSpendable, physicalItemOf, minQty, readQty } from './ledger.mjs';
 import { canonical, kindOfEntity, matchPaths } from '../../kernel/storage.mjs';
-import { liveIndex } from './offers.mjs';
+import { ownOffers } from './offers.mjs';
 import { atOwnHome } from '../place/reach.mjs';
 import { ASPECT, TALK, VIA, learn, mayKnow, recall, recallAll, tell, textsOf } from '../social/knowing.mjs';
 import { goodsInputs, goodsKnown, holdingsKnown, perceive, seeGoods } from '../social/observer.mjs';
@@ -63,11 +63,11 @@ function holdingsText(engine, state, holder, at) {
   return Object.fromEntries([...m].sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => [k, String(v)]));
 }
 
-/** 一个人这几样买卖单（交出 give / 要 want）合计：资源 → 件数串。 @param {SurplusEngine} engine @param {object} state @param {string} m @param {number} at @param {'give' | 'want'} side */
+/** 一个人自己挂着的这几样买卖单（交出 give / 要 want）合计：资源 → 件数串。读的是本人的自知（offers.mjs#ownOffers：自己挂的单自己知道），家里人当面说给彼此听的就是它。 @param {SurplusEngine} engine @param {object} state @param {string} m @param {number} at @param {'give' | 'want'} side */
 function offersText(engine, state, m, at, side) {
   /** @type {Map<string, bigint>} */
   const sum = new Map();
-  for (const o of liveIndex(engine, state, at).byMaker.get(m) ?? []) sum.set(o[side].resource, (sum.get(o[side].resource) ?? 0n) + o[side].qty);
+  for (const o of ownOffers(engine, state, m, at)) sum.set(o[side].resource, (sum.get(o[side].resource) ?? 0n) + o[side].qty);
   return Object.fromEntries([...sum].sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => [k, String(v)]));
 }
 

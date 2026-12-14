@@ -31,7 +31,7 @@
  },
  "pathTypes": {
   "minds.*.goal": "opaque:上次为哪条需要去哪个地方 {place, need}（rules/act/mind.mjs）",
-  "minds.*.job": "opaque:接下的求购单的要约 id（rules/act/work-mind.mjs）",
+  "minds.*.job": "opaque:接下的求购单的快照 {id, seq, place, give: {resource, qty}, want: {resource, qty}, expiresAtMinute}（接单时与每次回到挂单处时本人看见的；件数记十进制串；rules/act/work-mind.mjs#jobRecord / jobOf，收口五）",
   "minds.*.wake": "integer:minute",
   "minds.*.since": "integer:minute",
   "activities.*.due": "integer:minute",

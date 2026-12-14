@@ -25,7 +25,7 @@ import { LEDGER, accountsOf, balance, parseAccount, physicalItemOf, liquidStockO
 import { accessible, drawablePoint, drawnAt, effortFor, methodWorks } from '../place/resource-field.mjs';
 import { ingestFor, ingestStockFor } from '../status/ingest.mjs';
 import { graspable } from '../place/reach.mjs';
-import { OFFER_RECORD, differs, looseLot, offerOrNull, offerHere, offersInView, payingAccount, tradable } from '../economy/offers.mjs';
+import { OFFER_RECORD, differs, looseLot, offerHere, offersInView, payingAccount, tradable } from '../economy/offers.mjs';
 import { hereDrawn, holdingsKnown, knownPlaces, offersKnown, sceneView, sourcesRecalled } from '../social/observer.mjs';
 import { walkTarget } from '../travel/walk.mjs';
 import { effects } from './effects.mjs';
@@ -64,10 +64,31 @@ const OWN_ACCOUNT = 'ownAccount';
 const RESOURCE_FAMILY = 'resource';
 const SUGGEST_KINDS = Object.freeze(['serving', 'effort']);
 const RECORD_KIND = 'recordKind';
-/** 记录来源：记录种类 → (engine, state, 行动者) → 此刻对行动者摆着的记录 id（次序即候选次序）。加一种只添一项。 */
+/**
+ * 记录来源：记录种类 → 三样只读（加一种只添一项）。known：此刻对行动者摆着的那些记录（次序即候选次序）——要约只经此处投影与自知（social/observer.mjs#offersKnown：眼前的与自己挂的），
+ * 本文件凡读一张要约都从这份里按 id 找（recordOf），不按 id 直查账簿：行动者看不见的单，筛选读数与槽位读数一概读不到（G-08；收口五）。
+ * idOf：记录的 id。legs：记录上带资源的几条腿（腿名 → 那条腿的资源代号）；数值槽声明 of + ofLeg 时，界面按所选记录那条腿的资源显示计量。
+ */
 const RECORD_SOURCES = Object.freeze({
-  [OFFER_RECORD]: (/** @type {Parameters<typeof offersKnown>[0]} */ engine, /** @type {object} */ state, /** @type {string | null} */ actor) => offersKnown(engine, state, actor, clockMinute(engine, state)).map((x) => x.offer.id),
+  [OFFER_RECORD]: Object.freeze({
+    known: (/** @type {Parameters<typeof offersKnown>[0]} */ engine, /** @type {object} */ state, /** @type {string | null} */ actor) => offersKnown(engine, state, actor, clockMinute(engine, state)).map((x) => x.offer),
+    idOf: (/** @type {import('../economy/offers.mjs').Offer} */ o) => o.id,
+    legs: Object.freeze({
+      give: (/** @type {import('../economy/offers.mjs').Offer} */ o) => o.give.resource,
+      want: (/** @type {import('../economy/offers.mjs').Offer} */ o) => o.want.resource,
+    }),
+  }),
 });
+
+/**
+ * 行动者此刻知道的那张记录（按 id，在记录来源给的那份里找）；行动者看不见它、没有行动者即 null。
+ * @param {keyof typeof RECORD_SOURCES} kind @param {unknown} actor @param {unknown} id
+ */
+function recordOf(engine, state, kind, actor, id) {
+  if (typeof actor !== 'string') return null;
+  const source = RECORD_SOURCES[kind];
+  return source.known(engine, state, actor).find((x) => source.idOf(x) === id) ?? null;
+}
 /** 槽位是不是候选来自数据表、词表族或自己账户的 code 槽（三种指向都有候选，同一套筛选与下标）。 */
 const hasCandidates = (slot) => Object.hasOwn(slot, 'table') || Object.hasOwn(slot, VOCAB) || Object.hasOwn(slot, OWN_ACCOUNT) || Object.hasOwn(slot, RECORD_KIND);
 // 词表族名（卷九 §2.1；卷四 §2.4 origin 族）。
@@ -91,7 +112,7 @@ const ACT_RULES = 'act';
 const ADVANCE_MAX = 'advanceMaxMinutes';
 const ORIGINS = 'playerOrigins';
 // 本模块提供读数的命名空间（登记行在 state-owners.json rxNamespaces；读数含义见那里的 entry 列）。
-const NS = Object.freeze({ walkable: 'place.walkable', slot: 'slot', avatarCount: 'player.avatarCount', present: 'actor.present', reshaping: 'actor.reshaping', originOpen: 'origin.open', speciesPlayable: 'species.playable', lodgeable: 'place.lodgeable', sameGovernor: 'place.sameGovernor', takeable: 'stock.takeable', drawable: 'place.drawable', here: 'place.here', methodUsable: 'method.usable', actMax: 'act.maxMinutes', physical: 'account.physical', putDown: 'account.putDown', wearable: 'account.wearable', worn: 'account.worn', contained: 'account.contained', ingestible: 'account.ingestible', resPhysical: 'resource.physical', offerHere: 'offer.here', offerMine: 'offer.mine', payFrom: 'offer.payFrom', station: 'recipe.station', drawnAt: 'stock.drawnAt', worksOn: 'method.worksOn', differs: 'resource.differs', answers: 'account.answers', loose: 'account.loose', tradable: 'resource.tradable' });
+const NS = Object.freeze({ offerListing: 'offer.listing', walkable: 'place.walkable', slot: 'slot', avatarCount: 'player.avatarCount', present: 'actor.present', reshaping: 'actor.reshaping', originOpen: 'origin.open', speciesPlayable: 'species.playable', lodgeable: 'place.lodgeable', sameGovernor: 'place.sameGovernor', takeable: 'stock.takeable', drawable: 'place.drawable', here: 'place.here', methodUsable: 'method.usable', actMax: 'act.maxMinutes', physical: 'account.physical', putDown: 'account.putDown', wearable: 'account.wearable', worn: 'account.worn', contained: 'account.contained', ingestible: 'account.ingestible', resPhysical: 'resource.physical', offerHere: 'offer.here', offerMine: 'offer.mine', payFrom: 'offer.payFrom', station: 'recipe.station', drawnAt: 'stock.drawnAt', worksOn: 'method.worksOn', differs: 'resource.differs', answers: 'account.answers', loose: 'account.loose', tradable: 'resource.tradable' });
 // 读数依赖别的槽位已选值的命名空间（菜单投影时槽位未选，缺这些读数不算不过，到 resolve 再判；同 whenHolds 的 slot.* 口径）。依赖槽位的判据只在此一处列。
 const SLOT_DEPENDENT = Object.freeze([NS.slot, NS.sameGovernor, NS.drawnAt, NS.worksOn, NS.differs, NS.answers]);
 const slotDependent = (/** @type {string} */ key) => SLOT_DEPENDENT.some((ns) => key.startsWith(`${ns}${PATH_SEP}`));
@@ -160,13 +181,25 @@ const SLOT_KINDS = Object.freeze({
       const suggest = s.suggest === undefined ? null : s.suggest;
       if (suggest !== null && (!isObj(suggest) || !SUGGEST_KINDS.includes(String(suggest.kind)) || !Array.isArray(suggest.from) || suggest.from.length < 1 || suggest.from.some((/** @type {unknown} */ n) => typeof n !== 'string'))) throw new KernelError('E-ACT-ROW', {}, `${at}: suggest must be {kind in ${SUGGEST_KINDS.join('/')}, from: [slot names]}`);
       // 这个数是哪个 code 槽所选资源的件数（of）：界面据此按所选资源的计量显示（measuresOf），不认哪个槽、哪种资源。
+      // of 指的是记录槽（候选是记录 id，不是资源代号）时另给 ofLeg：这个数是所选记录哪条腿的资源的件数（腿名由记录来源的 legs 登记；如还价求量是所选那张单交出的货的件数）。
       if (s.of !== undefined && typeof s.of !== 'string') throw new KernelError('E-ACT-ROW', {}, `${at}: of must be a slot name`);
-      return { min, max, unit: s.unit, ...(s.of === undefined ? {} : { of: s.of }), ...(suggest === null ? {} : { suggest: Object.freeze({ kind: suggest.kind, from: Object.freeze([...suggest.from]) }) }) };
+      if (s.ofLeg !== undefined && (typeof s.ofLeg !== 'string' || s.of === undefined)) throw new KernelError('E-ACT-ROW', {}, `${at}: ofLeg must be a leg name and goes with of`);
+      // 缺省量（可选，design_spec）：数或读规则表的 RX（同上下限，加载期求成常数），须在上下限之内；没有 suggest 或 suggest 给不出时界面预填它、准入试解析取它（defaultOf），不写即退回下限。
+      const preset = s.default === undefined ? null : ctx.boundOf(s.default, `${at} default`);
+      if (preset !== null && (preset < min || preset > max)) throw new KernelError('E-ACT-ROW', {}, `${at}: default must lie within [min, max]`);
+      return { min, max, unit: s.unit, ...(s.of === undefined ? {} : { of: s.of }), ...(s.ofLeg === undefined ? {} : { ofLeg: s.ofLeg }), ...(preset === null ? {} : { default: preset }), ...(suggest === null ? {} : { suggest: Object.freeze({ kind: suggest.kind, from: Object.freeze([...suggest.from]) }) }) };
     },
-    offer(engine, state, row, slot) {
+    offer(engine, state, row, slot, actor) {
       const of = row.slots.find((/** @type {{name: string}} */ x) => x.name === slot.of);
-      if (slot.of !== undefined && (of === undefined || !(Object.hasOwn(of, OWN_ACCOUNT) || of[VOCAB] === RESOURCE_FAMILY))) throw new KernelError('E-ACT-ROW', {}, `${row.id}.${slot.name}: of must name an own-account or resource slot of the same action`);
-      return { range: Object.freeze({ min: slot.min, max: slot.max, unit: slot.unit, ...(slot.of === undefined ? {} : { of: slot.of }) }) };
+      const legs = of !== undefined && Object.hasOwn(of, RECORD_KIND) ? RECORD_SOURCES[of[RECORD_KIND]].legs : null;
+      const byLeg = legs !== null && slot.ofLeg !== undefined && Object.hasOwn(legs, slot.ofLeg);
+      if (slot.of !== undefined && (of === undefined || !(byLeg || (slot.ofLeg === undefined && (Object.hasOwn(of, OWN_ACCOUNT) || of[VOCAB] === RESOURCE_FAMILY))))) throw new KernelError('E-ACT-ROW', {}, `${row.id}.${slot.name}: of must name an own-account or resource slot of the same action, or a record slot together with one of its legs (ofLeg)`);
+      // 记录槽的线上候选是记录 id：另按候选次序给每张记录那条腿的资源代号（ofResources），界面随所选记录换计量；候选与菜单同一份（offeredOf）。
+      const ofResources = byLeg ? offeredOf(engine, state, row, actor).lists[of.name].map((/** @type {string} */ id) => {
+        const rec = recordOf(engine, state, of[RECORD_KIND], actor, id);
+        return rec === null ? null : legs[slot.ofLeg](rec);
+      }) : null;
+      return { range: Object.freeze({ min: slot.min, max: slot.max, unit: slot.unit, ...(slot.of === undefined ? {} : { of: slot.of }), ...(ofResources === null ? {} : { ofResources: Object.freeze(ofResources) }), ...(slot.default === undefined ? {} : { default: slot.default }) }) };
     },
     pick(engine, state, row, slot, v) {
       if (!Number.isInteger(v) || v < slot.min || v > slot.max) throw new KernelError('E-ACT-SLOT', {}, `${row.id}: slot ${slot.name} must be an integer in [${slot.min}, ${slot.max}]`);
@@ -406,14 +439,16 @@ export function nsReadsFor(engine, state, at) {
     Object.defineProperty(reads, NS.resPhysical, { enumerable: true, get: () => Object.hasOwn(Object(Object(engine.vocab.families[LEDGER_FAM.resource]).entries), String(at.candidate)) && physicalItemOf(engine, String(at.candidate)) !== null });
     // 候选要约挂在行动者此刻所在地点、是行动者自己挂的（economy/offers.mjs#offerHere 与视图同一处判）；不是要约或没有行动者即假。
     Object.defineProperty(reads, NS.offerHere, { enumerable: true, get: () => {
-      const o = offerOrNull(engine, state, at.candidate);
+      const o = recordOf(engine, state, OFFER_RECORD, at.actor, at.candidate);
       return o !== null && typeof at.actor === 'string' && offerHere(engine, state, at.actor, o);
     } });
+    // 候选要约是不是摆着的单（不是议价串里当面说的话；续期只列摆着的单，economy/offers.mjs#requireRenewable 同一条）；行动者看不见它即假。
+    Object.defineProperty(reads, NS.offerListing, { enumerable: true, get: () => recordOf(engine, state, OFFER_RECORD, at.actor, at.candidate)?.replyTo === null });
     // 候选配方要的工具此刻齐不齐（item/craft.mjs#stationHere 与写者同一处判工具）；不是配方行或没有行动者即假。
     Object.defineProperty(reads, NS.station, { enumerable: true, get: () => typeof at.actor === 'string' && engine.registry.kindOfLoaded(at.candidate) === 'recipe' && stationHere(engine, state, at.actor, String(at.candidate)) });
     // 候选资源能不能在持有人之间换主（economy/offers.mjs#tradable，与挂单预核同一张转让性表）；不是资源条目即假。
     Object.defineProperty(reads, NS.tradable, { enumerable: true, get: () => Object.hasOwn(Object(Object(engine.vocab.families[LEDGER_FAM.resource]).entries), String(at.candidate)) && tradable(engine, String(at.candidate)) });
-    Object.defineProperty(reads, NS.offerMine, { enumerable: true, get: () => typeof at.actor === 'string' && offerOrNull(engine, state, at.candidate)?.maker === at.actor });
+    Object.defineProperty(reads, NS.offerMine, { enumerable: true, get: () => typeof at.actor === 'string' && recordOf(engine, state, OFFER_RECORD, at.actor, at.candidate)?.maker === at.actor });
     // 候选账户里的货是不是不挂持有边、当面转得了手的（economy/offers.mjs#looseLot，与成交写者同一处判）：挂单、还价的出物候选读它。
     Object.defineProperty(reads, NS.loose, { enumerable: true, get: () => looseLot(engine, state, String(at.candidate)) });
   }
@@ -423,7 +458,7 @@ export function nsReadsFor(engine, state, at) {
     if (typeof v === 'string' && typeof at.actor === 'string') {
       const actor = at.actor;
       Object.defineProperty(reads, `${NS.payFrom}${PATH_SEP}${name}`, { enumerable: true, get: () => {
-        const o = offerOrNull(engine, state, v);
+        const o = recordOf(engine, state, OFFER_RECORD, actor, v);
         return o === null ? undefined : payingAccount(engine, state, actor, o);
       } });
     }
@@ -445,7 +480,7 @@ export function nsReadsFor(engine, state, at) {
       Object.defineProperty(reads, `${NS.differs}${PATH_SEP}${name}`, { enumerable: true, get: () => differs(engine, v, candidate) });
       // 候选账户里的货与该槽所选要约交出的不是同一种（还价拿出来的不能就是对方卖的那种；同 differs）；该槽选的不是要约即假。
       Object.defineProperty(reads, `${NS.answers}${PATH_SEP}${name}`, { enumerable: true, get: () => {
-        const o = offerOrNull(engine, state, v);
+        const o = recordOf(engine, state, OFFER_RECORD, at.actor, v);
         return o !== null && differs(engine, candidate, o.give.resource);
       } });
     }
@@ -598,7 +633,7 @@ function candidatesOf(engine, state, actId, slotName, actor) {
   // 自己账户：行动者此刻能上手的账户（place/reach.mjs#graspable：本人名下伸手拿得到的，后面接同放在这一处、有权拿的别人的；放在别处的不在内）；没有行动者即没有候选。
   const ids = Object.hasOwn(slot, OWN_ACCOUNT)
     ? (actor === null ? [] : graspable(engine, state, actor))
-    : Object.hasOwn(slot, RECORD_KIND) ? RECORD_SOURCES[slot[RECORD_KIND]](engine, state, actor)
+    : Object.hasOwn(slot, RECORD_KIND) ? RECORD_SOURCES[slot[RECORD_KIND]].known(engine, state, actor).map(RECORD_SOURCES[slot[RECORD_KIND]].idOf)
     : Object.keys(Object.hasOwn(slot, 'table') ? engine.registry.tables.get(slot.table).rows : Object(Object(engine.vocab.families[slot.vocab]).entries)).sort();
   return ids.filter((id) => passes(engine, state, slot, id, actor));
 }
@@ -655,8 +690,10 @@ export function whenHolds(engine, state, actId, at, slotsKnown) {
 
 // 准入试解析里写者的拒收分三种（按错误码，不认动作与原语）：
 // 带原因的世界内拒绝（E-ACT-PRECONDITION 且带 reason 事实）与行动者自身做不了（E-ACT-CAPACITY 不清醒或能力不够、E-ACT-BUSY 正忙）——要告诉玩家「此刻做不了」；
-// 这个组合本身不成立（参数不合、所指的行不存在、不可转让、落位未建）或拒因没有给玩家看的 reason——不列也不说。别的错（数据坏、读不出）照抛，不当作做不了。
-const ADMIT_REFUSED = Object.freeze(['E-ACT-PRECONDITION', 'E-ACT-CAPACITY', 'E-ACT-BUSY', 'E-ACT-WRITER-NOT-READY', 'E-EFF-PARAM', 'E-DIM-REF-MISSING', 'E-LEDGER-TRANSFER-RESTRICTED']);
+// 世界里这个组合此刻不成立而拒因没有给玩家看的 reason（E-ACT-PRECONDITION 不带 reason）、这种货不可转让（E-LEDGER-TRANSFER-RESTRICTED）——不列也不说。
+// 别的错一律照抛，不当作做不了（收口五，李白 12-13）：参数不合（E-EFF-PARAM）、所指的行不存在（E-DIM-REF-MISSING）、写者未建（E-ACT-WRITER-NOT-READY）是配置或调用写坏了——
+// 菜单给出的候选与默认量本该都是合法的组合，合法组合在世界里做不成须由写者按世界内的原因拒；把这三种码悄悄吞成「不列」会把数据与代码的错藏起来。数据坏、读不出同样照抛。
+const ADMIT_REFUSED = Object.freeze(['E-ACT-PRECONDITION', 'E-ACT-CAPACITY', 'E-ACT-BUSY', 'E-LEDGER-TRANSFER-RESTRICTED']);
 const ADMIT_UNABLE = Object.freeze(['E-ACT-CAPACITY', 'E-ACT-BUSY']);
 const ADMIT_WORLD = 'E-ACT-PRECONDITION';
 const REASON = 'reason';
@@ -883,12 +920,12 @@ function suggestFor(engine, state, row, slot, actor, chosen, courses) {
 }
 
 /**
- * 数值槽在一组取定的 code 槽下的默认量（准入试解析与界面预填同一个数）：槽的默认量（suggestFor）收在槽的上下限里；没有声明或给不出即槽的下限。
+ * 数值槽在一组取定的 code 槽下的默认量（准入试解析与界面预填同一个数）：槽的默认量（suggestFor）收在槽的上下限里；没有声明或给不出即槽声明的缺省量（default，如挂单的缺省时长），再没有即槽的下限。
  * @param {string} actor @param {Record<string, string>} chosen @param {() => ReturnType<typeof pressing>} courses @returns {number}
  */
 function defaultOf(engine, state, row, slot, actor, chosen, courses) {
   const v = slot.suggest === undefined ? null : suggestFor(engine, state, row, slot, actor, chosen, courses);
-  return v === null ? slot.min : Math.min(Math.max(v, slot.min), slot.max);
+  return v === null ? slot.default ?? slot.min : Math.min(Math.max(v, slot.min), slot.max);
 }
 
 /**

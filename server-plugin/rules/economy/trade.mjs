@@ -98,13 +98,25 @@ function meetingPlace(engine, state, a, b, physical) {
 const PERSON = 'person';
 
 /**
- * 逐件物批次（键带实例批次前缀）的实例若有持有边（随身、穿戴、装在容器里），所有权随边走；边的转手不在本入口，先拒（缺口：持有边随成交转手未建）。
- * @param {TradeEngine} engine @param {object} state @param {{key: string}} a @param {string} text
+ * 一条腿交不出时给玩家看的拒因键（收口五，李白 12-13）：同一种核法（requireInHand、requireHandOver），说的是谁的腿分两套键——
+ * own 是本人自己的腿（自己挂单、续期、应单付款、成交）；maker 是别人摆着的单上挂单方那一腿（应单的人凑够自己这边也没用，原因在摊主那头）。
+ * 四种情形一一对应：数量不够、货放下了没拿起、容器里还盛着东西、逐件物挂着持有边。事实（have / want）两套都原样带。
+ * 全书「一条腿为什么交不出」的键只在这一张表里：offers.mjs 的挂单视野、应单预核、菜单的「此刻做不了」与语言包同读它。
  */
-export function requireLooseLot(engine, state, a, text) {
+export const LEG_WHY = Object.freeze({
+  own: Object.freeze({ short: 'why_not_enough', putDown: 'why_already_put_down', vessel: 'why_vessel_not_empty', piece: 'why_held_piece' }),
+  maker: Object.freeze({ short: 'why_maker_not_enough', putDown: 'why_maker_put_down', vessel: 'why_maker_vessel_not_empty', piece: 'why_maker_held_piece' }),
+});
+/** 一套拒因键（LEG_WHY 的一项）。 @typedef {Readonly<{short: string, putDown: string, vessel: string, piece: string}>} LegWhy */
+
+/**
+ * 逐件物批次（键带实例批次前缀）的实例若有持有边（随身、穿戴、装在容器里），所有权随边走；边的转手不在本入口，先拒（缺口：持有边随成交转手未建）。
+ * @param {TradeEngine} engine @param {object} state @param {{key: string}} a @param {string} text @param {LegWhy} [why]
+ */
+export function requireLooseLot(engine, state, a, text, why = LEG_WHY.own) {
   const prefix = String(Object(ruleValue(engine.docData, LEDGER, RULE.account))[RULE.instanceLotPrefix]);
   if (!a.key.startsWith(prefix)) return;
-  if (holdersOf(engine, state, a.key.slice(prefix.length)).length > 0) throw refuse(`trade: ${text} is a single item held by holding edges, handing it over with the edges is not built yet`, { reason: 'why_held_piece' });
+  if (holdersOf(engine, state, a.key.slice(prefix.length)).length > 0) throw refuse(`trade: ${text} is a single item held by holding edges, handing it over with the edges is not built yet`, { reason: why.piece });
 }
 
 /** 这个人手上正做着的活动是不是步行（在途）。 @param {TradeEngine} engine @param {object} state @param {string} id @returns {boolean} */
@@ -114,47 +126,55 @@ export function walking(engine, state, id) {
 }
 
 /**
+ * 这个持有人是不是自己有身体、自己拿主意的人（会昏、会睡、手上会有正做着的事）：组织、地点这类抽象持有人没有身体，谈不上清不清醒、忙不忙。
+ * 当面买卖核「双方此刻做得了主、腾得出手」（offers.mjs#requireFree）只问这样的人；与在途判定 walking 同一处认。
+ * @param {TradeEngine} engine @param {object} state @param {string} id @returns {boolean}
+ */
+export const hasBody = (engine, state, id) => kindOfEntity(engine, state, id) === PERSON;
+
+/**
  * 转出的是容器时，里面不能还装着取来的东西（水、散装固体）：容器一走，东西没了容器就浮在空中（物理上无处安放）。显式守卫，不靠 requireLooseLot 顺带拦；
  * 与 stow 放下同一判（resource-field.mjs#vesselHoldsDrawn）。
- * @param {TradeEngine} engine @param {object} state @param {ReturnType<typeof parseAccount>} from @param {string} text @param {bigint} qty
+ * @param {TradeEngine} engine @param {object} state @param {ReturnType<typeof parseAccount>} from @param {string} text @param {bigint} qty @param {LegWhy} why
  */
-function requireNoDrawnInside(engine, state, from, text, qty) {
+function requireNoDrawnInside(engine, state, from, text, qty, why) {
   if (vesselOf(engine, state, text) === null) return;
   const row = accountsOf(engine, state, from.holder).find((e) => e.account === text);
   if (row === undefined) return;
   const prefix = String(Object(ruleValue(engine.docData, LEDGER, RULE.account))[RULE.instanceLotPrefix]);
   const instance = from.key.startsWith(prefix) ? from.key.slice(prefix.length) : null;
-  if (vesselHoldsDrawn(engine, state, { holder: from.holder, account: text, balance: row.balance, qty, instance })) throw refuse(`trade: ${text} still holds what was drawn into it, empty it before handing the vessel over`, { reason: 'why_vessel_not_empty' });
+  if (vesselHoldsDrawn(engine, state, { holder: from.holder, account: text, balance: row.balance, qty, instance })) throw refuse(`trade: ${text} still holds what was drawn into it, empty it before handing the vessel over`, { reason: why.vessel });
 }
 
 /**
  * 这个账户里的 qty 件此刻能不能当面交出手（不能即 E-ACT-PRECONDITION，带拒因）：没放在某处、逐件物不挂着持有边、容器里没装着取来的东西。
  * 成交（bilateralTrade）、挂单与续期、应单前预判（offers.mjs 的 postOffer / renewOffer / deliverable）同用这一处，挂得出的单就交得了货。
  * 阶段性简化（总纲 1.3.3；李白 12-08 裁定）：挂着持有边的逐件物暂不能挂单、不能转手；原因与前置依赖：持有边随成交一并转手的机制未建；退场里程碑：该机制落地时拆掉 requireLooseLot。
- * @param {TradeEngine} engine @param {object} state @param {string} text @param {bigint} qty
+ * 拒因键按这是谁的腿取（LEG_WHY：缺省是本人自己的腿）。
+ * @param {TradeEngine} engine @param {object} state @param {string} text @param {bigint} qty @param {LegWhy} [why]
  */
-export function requireHandOver(engine, state, text, qty) {
+export function requireHandOver(engine, state, text, qty, why = LEG_WHY.own) {
   const a = parseAccount(engine, text);
-  if (lotSpot(engine, state, text) !== null) throw refuse(`trade: ${text} is put down somewhere, pick it up before handing it over`, { reason: 'why_already_put_down' });
-  requireLooseLot(engine, state, a, text);
-  requireNoDrawnInside(engine, state, a, text, qty);
+  if (lotSpot(engine, state, text) !== null) throw refuse(`trade: ${text} is put down somewhere, pick it up before handing it over`, { reason: why.putDown });
+  requireLooseLot(engine, state, a, text, why);
+  requireNoDrawnInside(engine, state, a, text, qty, why);
 }
 
 /**
  * 这一户此刻拿不拿得出 qty 件当面交出（不能即 E-ACT-PRECONDITION，带给玩家看的拒因；挂单 offers.mjs#postOffer 与玩家应单 offers.mjs#offerWriter 同用这一处）：
  * 当面只交随身的（requireHandOver），所以只数这一户随身的余额，够即过。不够时再看持有人就放在此地的同种同用途的货（place/reach.mjs#withinReach；这一户自己放下了也算在内）：
  * 连上它们够了，是货放下了没拿起来——why_already_put_down（先拿起）；合计仍不够才是真不够——why_not_enough，带实有（随身加此地放着的）与所需。
- * 不改交割口径：脚下的货不替人拿、不跨批拆腿（李白 12-12 裁定）。
- * @param {TradeEngine} engine @param {object} state @param {string} text @param {bigint} qty
+ * 不改交割口径：脚下的货不替人拿、不跨批拆腿（李白 12-12 裁定）。拒因键按这是谁的腿取（LEG_WHY：缺省是本人自己的腿）。
+ * @param {TradeEngine} engine @param {object} state @param {string} text @param {bigint} qty @param {LegWhy} [why]
  */
-export function requireInHand(engine, state, text, qty) {
+export function requireInHand(engine, state, text, qty, why = LEG_WHY.own) {
   const { holder, resource, purpose } = parseAccount(engine, text);
   const lots = accountsOf(engine, state, holder).filter((a) => a.resource === resource && a.purpose === purpose && a.balance > 0n);
   const hand = lots.filter((a) => a.account === text && lotSpot(engine, state, a.account) === null).reduce((n, a) => n + a.balance, 0n);
   if (hand >= qty) return;
   const down = lots.filter((a) => withinReach(engine, state, holder, a.account)).reduce((n, a) => n + a.balance, 0n);
-  if (hand + down >= qty) throw refuse(`trade: ${text} holds ${hand} in hand, ${down} more of it is put down here, pick it up before handing it over`, { reason: 'why_already_put_down' });
-  throw refuse(`trade: ${text} holds ${hand} in hand and ${down} put down here, not ${qty}`, { reason: 'why_not_enough', have: factQty(hand + down), want: factQty(qty) });
+  if (hand + down >= qty) throw refuse(`trade: ${text} holds ${hand} in hand, ${down} more of it is put down here, pick it up before handing it over`, { reason: why.putDown });
+  throw refuse(`trade: ${text} holds ${hand} in hand and ${down} put down here, not ${qty}`, { reason: why.short, have: factQty(hand + down), want: factQty(qty) });
 }
 
 /**

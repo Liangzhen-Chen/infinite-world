@@ -1,8 +1,10 @@
 // 居民应单做工 v1（李白 12-02 裁定及“意图记忆选甲”）。只在本人一条需要都没感觉到时由 act/mind.mjs#decide 调。
 // 接单：同地 open 求购单要的货，是某张配方的产出；原料随身或就在眼前，工具随身、眼前有或同聚落某处固定配着；买主此刻在场；
-//   单子不过期，或剩下的时间严格多于预计往返加做工；耗料、出货、交割合起来之后卖得掉（trade-mind.mjs#maySell，与应单同一守卫：自家仍够本人的安全边际）。合条件的几张里，折成同一种媒介后每分钟报酬最高的一张（同应单排序，trade-mind.mjs#byWorth）。
+//   单子剩下的时间严格多于预计往返加做工；耗料、出货、交割合起来之后卖得掉（trade-mind.mjs#maySell，与应单同一守卫：自家仍够本人的安全边际）。合条件的几张里，折成同一种媒介后每分钟报酬最高的一张（同应单排序，trade-mind.mjs#byWorth）。
 // 做单：每次只走一步（拿起原料、走到有工具处、做工、走回挂单处），下一步按当时的状态重新推；交割就是 sellSurplus 应单。
-//   记忆只有 minds.<本人>.job = 要约 id；单子不在了或任一条件不再满足即忘掉。
+//   记忆是 minds.<本人>.job = 接单那一刻看见的这张单的快照（Job：单号、序号、挂单处、对方给什么要什么、到期时刻；收口五，李白 12-13）：人离开挂单处去取料、做工时只凭这份快照，
+//   不去翻账簿（G-08：那张单后来成没成交、撤没撤、续没续，不在场看不见）；回到挂单处经此处投影（social/observer.mjs#perceive）重看，单还摆着就照眼前的更新快照，不在了或任一条件不再满足即忘掉。
+//   交货不必多留一件：手上的现货连同这一批的期望良品够整张单就接、就交，自家够不够用由同一守卫（trade-mind.mjs#maySell）判，不另设「必须多做一件」的门槛。
 // 备货赶集（李白 12-03 城乡回流①追加裁定）：人在市集上亲眼见到别人求购、本人又做得出的货（有配方且值得试（期望良品为正）、本聚落有原料堆与配齐器具的地点），
 //   记进 minds.<本人>.orders（资源 → 见到的未满足件数）；集日带着这种货到了市集、已经没人求购即忘掉。只在没有感觉到的需要时备货：缺料先拿自家放着的，
 //   再去原料堆取（take），到作坊一批一批做（craft），够交货且自家仍不缺就停；背不动即停。赶集与成交走 mind.mjs 的上市与 trade-mind.mjs 的应单。
@@ -10,7 +12,7 @@
 //   记下见到的求购、去堆上取到够交货、集日带去应单；工钱仍是买主的出价（trade-mind.mjs#bidTotal），这里不设任何价与工时。
 //   原料堆（野生的柴、农田里的庄稼同一条规则）只凭本人知道的：知道有哪些堆是开局先验与去过的（知情库，social/observer.mjs），空没空、熟没熟、剩多少都是到场看见或听说的，
 //   记得已取空（没熟、收光）且还没忘的不去，忘了就再去看一眼（李白 12-07 线 6 裁定 3）；走到了才发现变了，再改记。
-// 接下的单（minds.<本人>.job）还作不作数：站在挂单处才看得见成没成交、撤没撤；不在场只按接单时记得的到期判（G-08）。
+// 接下的单（minds.<本人>.job）还作不作数：站在挂单处才看得见成没成交、撤没撤（此处投影里还摆着即作数）；不在场只按快照里记得的到期判（G-08）。
 // 手艺不到门槛也可以试（线 9，李白 12-07）：值不值得试只看本人按此刻读数做一批的期望良品（item/craft.mjs#craftCost 的 expected，定点）——
 //   期望良品 = 全做成时的成品件数 × (1 − 失败率)，按整件向下取；不大于 0（失败率到 1，或扣掉洒落、按成算后一批期望不足 1 件）即不试，不空跑。接单按期望良品凑够交货的批数，做坏了下一步按手上实有的再推。
 //   不另设风险偏好：赔料与否由耗料、出货、交割合起来的守卫（trade-mind.mjs#maySell）判，与熟手同一条。
@@ -21,14 +23,13 @@ import { activityOf } from '../../kernel/transaction.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { craftCost, fixedToolsAt, hasTool, inputGroups, outputRows, reachable } from '../item/craft.mjs';
 import { accountsOf, isHeapProduct, isPiece, isSpendable, lotSpot, parseAccount, physicalItemOf, vocabEntry, countNumber, minQty, qtyOf, readQty } from '../economy/ledger.mjs';
-import { isLive, offerHere, offerOrNull } from '../economy/offers.mjs';
-import { byWorth, demandAt, goodsSpare, hasMedium, maySell, wantsOf } from '../economy/trade-mind.mjs';
+import { byWorth, demandAt, goodsSpare, maySell, wantsOf } from '../economy/trade-mind.mjs';
 import { householdOf, marketDay, ownedCount } from '../economy/surplus.mjs';
 import { governorOf, placesOf } from '../polity/govern.mjs';
 import { householdAccounts } from '../place/reach.mjs';
 import { advanceCeiling, drawnAt, gatherHere } from '../place/resource-field.mjs';
 import { placeOf } from '../place/zone.mjs';
-import { believedDraws, hereDrawn, knownPlaces, offersStanding, perceive } from '../social/observer.mjs';
+import { believedDraws, hereDrawn, knownPlaces, offersStanding, perceive, spotOf } from '../social/observer.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { dim } from '../../kernel/dimensions.mjs';
 import { resourceOfItem } from '../social/outfit.mjs';
@@ -39,7 +40,43 @@ import { unslowedPieces } from '../travel/trip.mjs';
 /** @typedef {import('../economy/trade-mind.mjs').TradeMindEngine & import('../item/craft.mjs').CraftEngine} WorkEngine */
 /** @typedef {import('../economy/offers.mjs').Offer} Offer */
 /** @typedef {import('../status/need.mjs').NeedCourse} Course */
-/** 一步：做哪张单、原语、做完整张单预计还要几分钟、报价。 @typedef {{offer: string, effects: Array<Record<string, unknown>>, minutes: number, give: {resource: string, qty: bigint}, seq: number}} Step */
+/**
+ * 接下的一张求购单的快照（见文件头）：接单那一刻（与每次回到挂单处时）本人看见的——单号 id、序号 seq、挂单处 place、对方给什么 give、要什么 want、到期时刻 expiresAtMinute。
+ * 字段名同要约里的这几项，眼前的单（Offer）可以直接当它用；不带挂单人与账户串（做单用不着，也不该凭它去查别人）。
+ * @typedef {Readonly<{id: string, seq: number, place: string | null, give: Readonly<{resource: string, qty: bigint}>, want: Readonly<{resource: string, qty: bigint}>, expiresAtMinute: number}>} Job
+ */
+/** 一步：做哪张单（offer 单号，job 这张单此刻看见的快照——接下来记进 minds.<本人>.job）、原语、做完整张单预计还要几分钟、报价。 @typedef {{offer: string, job: Job, effects: Array<Record<string, unknown>>, minutes: number, give: {resource: string, qty: bigint}, seq: number}} Step */
+
+/** 眼前的一张单 → 接单快照（只留 Job 的几项）。 @param {Job} o @returns {Job} */
+const jobFrom = (o) => Object.freeze({ id: o.id, seq: o.seq, place: o.place, give: Object.freeze({ resource: o.give.resource, qty: o.give.qty }), want: Object.freeze({ resource: o.want.resource, qty: o.want.qty }), expiresAtMinute: o.expiresAtMinute });
+
+/** 接单快照 → 存进状态的记录（件数记十进制串；minds.<本人>.job，写者 act/mind.mjs）。 @param {Job} job */
+export const jobRecord = (job) => ({ id: job.id, seq: job.seq, place: job.place, give: { resource: job.give.resource, qty: String(job.give.qty) }, want: { resource: job.want.resource, qty: String(job.want.qty) }, expiresAtMinute: job.expiresAtMinute });
+
+/**
+ * 状态里的记录 → 接单快照；没有记录（undefined）为 null。记录缺项、类型不对即数据坏了，直接报错（不拿默认值凑）。
+ * @param {unknown} v @returns {Job | null}
+ */
+export function jobOf(v) {
+  if (v === undefined) return null;
+  const r = Object(v);
+  const leg = (/** @type {unknown} */ x, /** @type {string} */ what) => {
+    const l = Object(x);
+    if (typeof l.resource !== 'string') throw new KernelError('E-DIM-STRUCT-FIELD', {}, `minds job ${what}: resource must be a string`);
+    return Object.freeze({ resource: l.resource, qty: readQty(l.qty, `minds job ${what}`) });
+  };
+  if (typeof r.id !== 'string' || !Number.isSafeInteger(r.seq) || !(r.place === null || typeof r.place === 'string') || !Number.isSafeInteger(r.expiresAtMinute)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `minds job ${JSON.stringify(v)}: needs id, seq, place and expiresAtMinute`);
+  return Object.freeze({ id: r.id, seq: r.seq, place: r.place, give: leg(r.give, 'give'), want: leg(r.want, 'want'), expiresAtMinute: r.expiresAtMinute });
+}
+
+/**
+ * 本人此刻就站在这张单的挂单处时，眼前还摆着的这张单（此处投影：对本人摆着、还作数；挂单人在不在场另由应单与做单的下一步管）；不在挂单处、已不摆着为 null。
+ * @param {WorkEngine} engine @param {object} state @param {string} id @param {Job} job @param {number} at @returns {Job | null}
+ */
+function jobSeen(engine, state, id, job, at) {
+  if (job.place === null || spotOf(engine, state, id) !== job.place) return null;
+  return perceive(engine, state, id, at)?.offers.find((x) => x.offer.id === job.id && x.offer.maker !== id)?.offer ?? null;
+}
 
 /** 拿起的方向条目代号（stow_direction 里 handler 为 pick 的那条）。 @param {WorkEngine} engine @returns {string} */
 export function pickDirection(engine) {
@@ -75,13 +112,12 @@ export function pickingInPlace(engine, state, id) {
 }
 
 /**
- * 这张单对本人还作数：别人挂的、公开或定向给本人；站在挂单处时现看是否还 open、未到期（offers.mjs#isLive），不在场只按接单时看见的到期判（成没成交、撤没撤看不见，G-08）。
- * @param {WorkEngine} engine @param {object} state @param {string} id @param {string} offer @param {number} at @returns {boolean}
+ * 接下的这张单对本人还作数：站在挂单处时看眼前——它还摆在那儿（此处投影：对本人摆着、还作数）才算；不在场只按快照里记得的到期判（成没成交、撤没撤看不见，G-08；不翻账簿）。
+ * @param {WorkEngine} engine @param {object} state @param {string} id @param {Job} job @param {number} at @returns {boolean}
  */
-export function jobStands(engine, state, id, offer, at) {
-  const o = offerOrNull(engine, state, offer);
-  if (o === null || o.maker === id || (o.counterparty !== null && o.counterparty !== id)) return false;
-  return offerHere(engine, state, id, o) ? isLive(o, at) : o.expiresAtMinute === null || o.expiresAtMinute > at;
+export function jobStands(engine, state, id, job, at) {
+  if (job.place !== null && spotOf(engine, state, id) === job.place) return jobSeen(engine, state, id, job, at) !== null;
+  return job.expiresAtMinute > at;
 }
 
 /** 走到 place 要几分钟：已在那儿 0，走不过去 null。 @param {WorkEngine} engine @param {object} state @param {string} id @param {string} place @returns {number | null} */
@@ -124,7 +160,7 @@ function workplace(engine, state, id, town, tools, pool, carried) {
     .sort((a, b) => a.minutes - b.minutes || (a.place < b.place ? -1 : 1))[0] ?? null;
 }
 
-/** 按这张配方做这张单的下一步；做不成即 null。 @param {WorkEngine} engine @param {object} state @param {string} id @param {Offer} o @param {string} recipe @param {ReadonlyArray<Course>} courses @param {number} at @returns {Step | null} */
+/** 按这张配方做这张单的下一步；做不成即 null。 @param {WorkEngine} engine @param {object} state @param {string} id @param {Job} o @param {string} recipe @param {ReadonlyArray<Course>} courses @param {number} at @returns {Step | null} */
 function craftStep(engine, state, id, o, recipe, courses, at) {
   const goods = String(physicalItemOf(engine, o.want.resource));
   const s = skillOf(engine, state, id, recipe);
@@ -134,7 +170,8 @@ function craftStep(engine, state, id, o, recipe, courses, at) {
   const groups = inputGroups(engine, recipe);
   const used = groups.filter((g) => g.every((x) => x.consumed));
   if (used.length === 0) return null;
-  // 从一批起往上找：按期望良品交得出（一个账户够数、卖后还剩）且守卫过的最少批数；原料不够或超过一次提案的时长上限即做不成。
+  // 从一批起往上找：手上随身的现货连同这几批的期望良品够交整张单（产出并进随身的那一批，一户够数）且守卫过的最少批数；原料不够或超过一次提案的时长上限即做不成。
+  // 不要求交完还剩：恰好够数就交得了，自家要不要留、耗的料赔不赔由守卫（maySell：耗料、出货、交割合起来之后自家仍够边际）判。
   for (let batches = 1; ; batches += 1) {
     const cost = craftCost(engine, recipe, s, batches);
     if (cost.minutes > advanceCeiling(engine)) return null;
@@ -147,8 +184,7 @@ function craftStep(engine, state, id, o, recipe, courses, at) {
     }
     const out = cost.outputs.find((x) => x.item === goods);
     const kept = out === undefined ? 0n : out.expected / fixedScale();
-    const rest = countOf(carried, goods) + kept - o.want.qty;
-    if (kept < o.want.qty || rest < 1n) continue;
+    if (countOf(carried, goods) + kept < o.want.qty) continue;
     /** 耗料、出货、交割合起来的增减。 @type {Map<string, bigint>} */
     const change = new Map([[o.want.resource, kept - o.want.qty]]);
     for (const { item, qty } of need) { const r = resourceOfItem(engine, item); change.set(r, (change.get(r) ?? 0n) - BigInt(qty)); }
@@ -162,7 +198,7 @@ function craftStep(engine, state, id, o, recipe, courses, at) {
     if (back === null) return null;
     const { minutes: stow } = Object(ruleValue(engine.docData, 'social', 'stow'));
     const short = away ? need.find(({ item, qty }) => countOf(carried, item) < qty) : undefined;
-    const step = (/** @type {Array<Record<string, unknown>>} */ effects) => ({ offer: o.id, effects, minutes: spot.minutes + cost.minutes + back + (short === undefined ? 0 : Number(stow)), give: o.give, seq: o.seq });
+    const step = (/** @type {Array<Record<string, unknown>>} */ effects) => ({ offer: o.id, job: jobFrom(o), effects, minutes: spot.minutes + cost.minutes + back + (short === undefined ? 0 : Number(stow)), give: o.give, seq: o.seq });
     if (short !== undefined) {
       const lying = pool.filter((a) => a.item === short.item && lotSpot(engine, state, a.account) !== null);
       const reached = lying.length === 0 ? new Map() : pickingInPlace(engine, state, id);
@@ -176,16 +212,15 @@ function craftStep(engine, state, id, o, recipe, courses, at) {
   }
 }
 
-/** 这张单的下一步：手里已经交得出就走回挂单处；否则按配方表找一张能做出所求之物的配方。做不下去即 null。 @param {WorkEngine} engine @param {object} state @param {string} id @param {Offer} o @param {ReadonlyArray<Course>} courses @param {number} at @param {boolean} taken 已经接下的单（手里有现货时才走回去；没接的现货单归应单管） @returns {Step | null} */
+/** 这张单的下一步：手里已经交得出（随身一户够整张单的数，恰好够也算）就走回挂单处；否则按配方表找一张能做出所求之物的配方。做不下去即 null。 @param {WorkEngine} engine @param {object} state @param {string} id @param {Job} o @param {ReadonlyArray<Course>} courses @param {number} at @param {boolean} taken 已经接下的单（手里有现货时才走回去；没接的现货单归应单管） @returns {Step | null} */
 function stepFor(engine, state, id, o, courses, at, taken) {
   const goods = physicalItemOf(engine, o.want.resource);
   if (goods === null || o.place === null) return null;
   const carried = lotsOf(engine, state, ownAccounts(engine, state, id).filter((a) => lotSpot(engine, state, a) === null));
-  const rest = countOf(carried, goods) - o.want.qty;
-  if (rest >= 1n && carried.some((a) => a.item === goods && a.balance >= o.want.qty)) {
+  if (carried.some((a) => a.item === goods && a.balance >= o.want.qty)) {
     // 已在挂单处还没交割掉（买主不在等），不再守着。
     const minutes = taken && maySell(engine, state, id, o, new Map([[o.want.resource, -o.want.qty]]), courses, at) ? minutesTo(engine, state, id, o.place) : null;
-    return minutes === null || minutes === 0 ? null : { offer: o.id, effects: [{ op: 'walk', actor: id, place: o.place }], minutes, give: o.give, seq: o.seq };
+    return minutes === null || minutes === 0 ? null : { offer: o.id, job: jobFrom(o), effects: [{ op: 'walk', actor: id, place: o.place }], minutes, give: o.give, seq: o.seq };
   }
   const recipes = Object.keys(Object(Object(engine.registry.tables.get('recipe')).rows)).sort();
   for (const recipe of recipes) {
@@ -197,14 +232,14 @@ function stepFor(engine, state, id, o, courses, at, taken) {
 }
 
 /**
- * 此刻做工的一步（见文件头）：有接下的单就推它的下一步；没有就在同地求购单里挑。没有可做的即 null。
- * @param {WorkEngine} engine @param {object} state @param {string} id @param {string | null} job @param {ReadonlyArray<Course>} courses @param {number} at @returns {Step | null}
+ * 此刻做工的一步（见文件头）：有接下的单就推它的下一步——人在挂单处照眼前还摆着的那张推（快照随之更新，如对方续了期），不在场照快照推，不翻账簿；没有就在同地求购单里挑。没有可做的即 null。
+ * @param {WorkEngine} engine @param {object} state @param {string} id @param {Job | null} job @param {ReadonlyArray<Course>} courses @param {number} at @returns {Step | null}
  */
 export function workStep(engine, state, id, job, courses, at) {
-  const inTime = (/** @type {Offer} */ o, /** @type {Step | null} */ s) => (s !== null && (o.expiresAtMinute === null || o.expiresAtMinute - at > s.minutes) ? s : null);
+  const inTime = (/** @type {Job} */ o, /** @type {Step | null} */ s) => (s !== null && o.expiresAtMinute - at > s.minutes ? s : null);
   if (job !== null) {
-    const o = offerOrNull(engine, state, job);
-    return o === null ? null : inTime(o, stepFor(engine, state, id, o, courses, at, true));
+    const o = jobSeen(engine, state, id, job, at) ?? job;
+    return inTime(o, stepFor(engine, state, id, o, courses, at, true));
   }
   // 眼前作数的单（social/observer.mjs#offersStanding，与应单、看有人要什么同一处判）：对本人摆着、别人摆给大家看的、挂单人在场的。
   const able = offersStanding(engine, state, id, at)
@@ -281,8 +316,19 @@ function mayTry(engine, state, id, recipe, item) {
 /** 本人值得试的配方（代号序）。 @param {WorkEngine} engine @param {object} state @param {string} id @returns {string[]} */
 const skilled = (engine, state, id) => allRecipes(engine).filter((recipe) => mayTry(engine, state, id, recipe));
 
-/** 本人是不是有手艺可接活的人（做得出某张要从原料堆取料的配方）：集日值得去市集看看有没有人要。 @param {WorkEngine} engine @param {object} state @param {string} id @returns {boolean} */
-export const hasCraft = (engine, state, id) => skilled(engine, state, id).some((recipe) => outputRows(engine, recipe).some((x) => recipeFor(engine, state, id, resourceOfItem(engine, x.item)) !== null)) || canGather(engine, state, id);
+/**
+ * 本人是不是真有手艺可接活的人：有值得试的配方，而且那张配方此刻做得成（原料本聚落有堆可取、器具配得齐，recipeFor）。只会从堆上直取的不算手艺人（另见 canGather）。
+ * 集日没事时值不值得专程去市集看看，由 act/mind.mjs#craftVisit 分层判，手艺人是其中一种。
+ * @param {WorkEngine} engine @param {object} state @param {string} id @returns {boolean}
+ */
+export const hasCraft = (engine, state, id) => skilled(engine, state, id).some((recipe) => outputRows(engine, recipe).some((x) => recipeFor(engine, state, id, resourceOfItem(engine, x.item)) !== null));
+
+/**
+ * 这种货本人供不供得上：有做得成的配方，或本聚落堆上直接取得到（零技能直取）。看到求购记不记（ordersSeen）与听说有人求购值不值得去（act/mind.mjs#craftVisit）同用这一处。
+ * 不看本人有没有钱：接不接活从不按贫富拦人。
+ * @param {WorkEngine} engine @param {object} state @param {string} id @param {string} resource @returns {boolean}
+ */
+export const canSupply = (engine, state, id, resource) => recipeFor(engine, state, id, resource) !== null || gatherable(engine, state, id, resource);
 
 /** 本聚落堆上直接取得到的这种货（零技能直取，见文件头）：登记的取用产物、散装固体、本聚落有这样的堆。只读，不读还剩多少。 @param {WorkEngine} engine @param {object} state @param {string} id @param {string} resource @returns {boolean} */
 function gatherable(engine, state, id, resource) {
@@ -291,10 +337,14 @@ function gatherable(engine, state, id, resource) {
   return goods !== null && town !== undefined && isHeapProduct(engine, resource) && sourcesOf(engine, state, id, town, goods).length > 0;
 }
 
-/** 手上没钱、又在本人常住聚落里有可直取的堆：集日值得去市集看看有没有人要（有钱的人没这个缺口，不为找活赶集）。 @param {WorkEngine} engine @param {object} state @param {string} id @returns {boolean} */
-function canGather(engine, state, id) {
+/**
+ * 本人常住聚落里有本人知道的、可直取的堆（有力气就能干的零活）。只说「干得了」，不看本人手上有没有钱：见到求购接不接（ordersSeen、workStep）从不按贫富拦人
+ * （收口五，李白 12-13）。没有求购时值不值得专程去集上碰运气是另一回事，由 act/mind.mjs#craftVisit 分层判（李白 12-14 R4）。
+ * @param {WorkEngine} engine @param {object} state @param {string} id @returns {boolean}
+ */
+export function canGather(engine, state, id) {
   const town = homeTown(engine, state, id);
-  return town !== undefined && !hasMedium(engine, state, id) && knownIn(engine, state, id, town).some((place) => drawnAt(engine, state, place).some((d) => !d.matter.needsContainer));
+  return town !== undefined && knownIn(engine, state, id, town).some((place) => drawnAt(engine, state, place).some((d) => !d.matter.needsContainer));
 }
 
 /**
@@ -316,13 +366,11 @@ function gatherStep(engine, state, id, resource, qty) {
   return take === null ? null : [take.effect];
 }
 
-/** 要交 qty 件这种货还差几件：散货够数、交出后手上还剩、自家仍不缺三条各差多少里最大的一个；不大于 0 即够。 @param {WorkEngine} engine @param {object} state @param {string} id @param {string} resource @param {bigint} qty @returns {bigint} */
+/** 要交 qty 件这种货还差几件：随身的散货够数、自家仍不缺（交出后不少于记着的原有件数）两条各差多少里大的一个；不大于 0 即够。恰好够数就是够，不另多备一件。 @param {WorkEngine} engine @param {object} state @param {string} id @param {string} resource @param {bigint} qty @returns {bigint} */
 function shortOf(engine, state, id, resource, qty) {
-  const carried = accountsOf(engine, state, id).filter((a) => a.resource === resource && a.balance > 0n && isSpendable(engine, a.purpose) && lotSpot(engine, state, a.account) === null);
-  const all = carried.reduce((n, a) => n + a.balance, 0n);
-  const bulk = carried.filter((a) => !isPiece(engine, a.account)).reduce((n, a) => n + a.balance, 0n);
+  const bulk = accountsOf(engine, state, id).filter((a) => a.resource === resource && a.balance > 0n && isSpendable(engine, a.purpose) && lotSpot(engine, state, a.account) === null && !isPiece(engine, a.account)).reduce((n, a) => n + a.balance, 0n);
   const own = qty + wantsOf(engine, state, id, String(physicalItemOf(engine, resource))) - ownedCount(engine, state, id, resource);
-  return [qty - bulk, qty + 1n - all, own].reduce((m, x) => (x > m ? x : m));
+  return qty - bulk > own ? qty - bulk : own;
 }
 
 /** 随身的这种货够不够交这么多（见 shortOf）。 @param {WorkEngine} engine @param {object} state @param {string} id @param {string} resource @param {bigint} qty */
@@ -340,7 +388,7 @@ export function ordersSeen(engine, state, id, market, at, courses, before) {
   if (marketDay(engine, at).open) {
     for (const resource of Object.keys(before)) if (!seen.has(resource) && goodsSpare(engine, state, id, resource, courses) > 0n) delete next[resource];
   }
-  for (const [resource, qty] of seen) if (recipeFor(engine, state, id, resource) !== null || gatherable(engine, state, id, resource)) next[resource] = String(qty);
+  for (const [resource, qty] of seen) if (canSupply(engine, state, id, resource)) next[resource] = String(qty);
   return next;
 }
 

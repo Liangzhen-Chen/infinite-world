@@ -23,6 +23,8 @@ import { householdOf, meetAtHome, pantryOf } from '../../server-plugin/rules/eco
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld, rowsOf, held, loseStaple, lifeLog, dead } from '../support/alive1-world.mjs';
 import { accountsOf, tradeRecords } from '../support/ledger-num.mjs';
+import { STANDS, standsUntil } from '../support/offer-window.mjs';
+import { awake } from '../../server-plugin/rules/body/action-capacity.mjs';
 
 const ROOTS = [];
 after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });
@@ -307,7 +309,7 @@ test('4. 玩家与居民同一原语：化身 offer.accept 应居民的求购单
   const there = openBids(g, b1)[0].place;
   if (placeOf(g.engine, g.state, who) !== there) ok(g.submitProposal({ effects: [{ op: 'move', subject: who, to: there }] }));
   const coin = accountsOf(g.engine, g.state, who).find((a) => a.resource === COIN && a.balance > 0).account;
-  ok(g.submitProposal({ effects: [{ op: 'offer.post', from: mine, qty: 500, wantTo: coin, wantQty: 1 }] }));
+  ok(g.submitProposal({ effects: [{ op: 'offer.post', from: mine, qty: 500, wantTo: coin, wantQty: 1, minutes: STANDS }] }));
   const ask = offers(g).filter((o) => o.maker === who).at(-1);
   until(g, () => offers(g).find((o) => o.id === ask.id).status === 'filled', 2 * 1440, 10);
   const rec = tradeRecords(g.engine, g.state).at(-1);
@@ -423,8 +425,8 @@ function quote(g, avatar, place, counterparty, price = FAR_PRICE, mult = 1) {
   const coin = grant(g, avatar, COIN, price * mult);
   const oats = grant(g, avatar, OATS, LOT * mult);
   ok(runTransaction(g.engine, g.state, (tx) => {
-    postOffer(g.engine, g.state, { from: coin, qty: price * mult, wantTo: oats, wantQty: LOT * mult, counterparty }, tx);
-    postOffer(g.engine, g.state, { from: oats, qty: LOT * mult, wantTo: coin, wantQty: price * mult, counterparty }, tx);
+    postOffer(g.engine, g.state, { from: coin, qty: price * mult, wantTo: oats, wantQty: LOT * mult, counterparty, expiresAtMinute: standsUntil(g) }, tx);
+    postOffer(g.engine, g.state, { from: oats, qty: LOT * mult, wantTo: coin, wantQty: price * mult, counterparty, expiresAtMinute: standsUntil(g) }, tx);
   }));
 }
 
@@ -531,7 +533,7 @@ test('13. 参照价不高于 cap：出价随紧迫度从参照价递进到 cap',
   if (placeOf(g.engine, g.state, who) !== home) ok(g.submitProposal({ effects: [{ op: 'move', subject: who, to: home }] }));
   const oats = grant(g, who, OATS, 100000);
   const coin = grant(g, who, COIN, 1);
-  ok(runTransaction(g.engine, g.state, (tx) => { postOffer(g.engine, g.state, { from: oats, qty: 100000, wantTo: coin, wantQty: 4000 }, tx); }));
+  ok(runTransaction(g.engine, g.state, (tx) => { postOffer(g.engine, g.state, { from: oats, qty: 100000, wantTo: coin, wantQty: 4000, expiresAtMinute: standsUntil(g) }, tx); }));
   const seen = bidsAgainst(g, buyer, home, 20, 1800);
   assert.ok(seen.every((x) => x.ref > 1 && x.ref < x.cap && x.give >= x.ref && x.give <= x.cap), JSON.stringify(seen));
   assert.ok(seen.some((x) => x.give > x.ref), `确实从参照价往上递进了：${JSON.stringify(seen)}`);
@@ -560,9 +562,12 @@ test('8. 卖方安全底线：自己正感觉到这种货能补的需要、卖�
   const lone = () => {
     const bids = [b1, b2].flatMap((b) => openBids(g, b)).filter((o) => o.place !== home);
     if (bids.length !== 1) return undefined;
+    // 当面成交的双方此刻都得醒着、手上没有活动（收口五，批文第 12 组）：买方（挂单人）与下面挑的卖方都核。
+    const free = (r) => g.state.activities?.[r] === undefined && awake(g.engine, g.state, r).ok;
+    if (!free(bids[0].maker)) return undefined;
     const at = clockMinute(g.engine, g.state);
     if (offers(g).filter((o) => o.status === 'open' && o.place === bids[0].place && (o.expiresAtMinute === null || o.expiresAtMinute > at)).length !== 1) return undefined;
-    const x = Object.keys(g.state.minds).sort().find((r) => !members.includes(r) && !dead(g, r) && placeOf(g.engine, g.state, r) === bids[0].place && oatsHunger(g, r) === 0n && held(g, r, OATS) === 0);
+    const x = Object.keys(g.state.minds).sort().find((r) => !members.includes(r) && !dead(g, r) && placeOf(g.engine, g.state, r) === bids[0].place && oatsHunger(g, r) === 0n && held(g, r, OATS) === 0 && free(r));
     return x === undefined ? undefined : { x, o: bids[0] };
   };
   until(g, () => { stay(g, [b1]); return lone() !== undefined; }, 3 * 1440, 1);

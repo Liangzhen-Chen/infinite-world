@@ -23,6 +23,7 @@ import { openWorld, rowsOf } from '../support/alive1-world.mjs';
 import { accountsOf, postStockTake, stockTakeAvailable } from '../support/ledger-num.mjs';
 import { splitLots } from '../support/lot-invariant.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
+import { STANDS, standsUntil } from '../support/offer-window.mjs';
 
 const ROOTS = [];
 after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });
@@ -83,7 +84,7 @@ test('1. 分两次打水、分两次拾柴：身上各只一批、界面只列�
   assert.deepEqual(g.menu(who).self.carried.filter((x) => x.resource === WOOD).map((x) => x.balance), ['2'], '身上这一样只列一行');
   // 整批 2 件挂卖换 1 枚铜钱：从身上这一批挂得出整单（碎成两批各 1 件就挂不出 2 件）。
   const coins = sum(g, who, COIN);
-  ok(g.submitProposal({ effects: [{ op: 'offer.post', from: lots(g, who, WOOD)[0].account, qty: 2, wantResource: COIN, wantQty: 1 }] }));
+  ok(g.submitProposal({ effects: [{ op: 'offer.post', from: lots(g, who, WOOD)[0].account, qty: 2, wantResource: COIN, wantQty: 1, minutes: STANDS }] }));
   const offer = g.state.tradeOffers.offers.find((o) => o.maker === who);
   assert.deepEqual([offer.give.resource, offer.give.qty, offer.want.resource, offer.want.qty], [WOOD, '2', COIN, '1']);
   const buyer = buyerAt(g, residents, placeOf(g.engine, g.state, who));
@@ -187,7 +188,7 @@ test('5. 挂单之后合堆：挂单的那批整批并进脚下的堆、再全�
   for (let i = 0; i < 2; i += 1) ok(gather(g, who));
   const hand = lots(g, who, WOOD).find((a) => !a.placed);
   assert.deepEqual([hand.balance, hand.account === floor.account], [2, false], '前提：脚下一堆 1 件，随身另一批 2 件');
-  ok(g.submitProposal({ effects: [{ op: 'offer.post', from: hand.account, qty: 2, wantResource: COIN, wantQty: 1 }] }));
+  ok(g.submitProposal({ effects: [{ op: 'offer.post', from: hand.account, qty: 2, wantResource: COIN, wantQty: 1, minutes: STANDS }] }));
   const offer = g.state.tradeOffers.offers.find((o) => o.maker === who);
   assert.equal(offer.give.account, hand.account, '单上记的是挂单时随身的那一批');
   // 挂单的那批整批放下：并进脚下原来那堆，随身一件不剩。
@@ -315,7 +316,7 @@ test('10. 身上不够、脚下够的买卖：挂卖与应单都说「先拿起�
   assert.deepEqual(shape(g, who, WOOD), ['carried:1', 'placed:2'], '前提：身上 1 件、脚下 2 件');
   const hand = lots(g, who, WOOD).find((a) => !a.placed).account;
   // 挂卖：3 件（身上 1 + 脚下 2 够）说先拿起；4 件（合计 3 件不够）说数量不够。
-  const sell = (qty) => g.submitProposal({ effects: [{ op: 'offer.post', from: hand, qty, wantResource: COIN, wantQty: 1 }] });
+  const sell = (qty) => g.submitProposal({ effects: [{ op: 'offer.post', from: hand, qty, wantResource: COIN, wantQty: 1, minutes: STANDS }] });
   refusedFor(sell(3), 'why_already_put_down');
   const short = sell(4);
   assert.deepEqual([short.ok, short.code, short.facts], [false, 'E-ACT-PRECONDITION', { reason: 'why_not_enough', have: 3, want: 4 }]);
@@ -323,7 +324,7 @@ test('10. 身上不够、脚下够的买卖：挂卖与应单都说「先拿起�
   // 应单：一位居民当面各出 1 枚铜钱收 3 件、收 4 件柴（居民自己挂单的同一入口）。
   const bid = (b, wantQty) => {
     let o;
-    tx(g, (t) => { o = postOffer(g.engine, g.state, { from: b.pay, qty: 1, wantTo: intoHand(g.engine, g.state, b.id, WOOD, b.pay.split('/')[1], t), wantQty }, t); });
+    tx(g, (t) => { o = postOffer(g.engine, g.state, { from: b.pay, qty: 1, wantTo: intoHand(g.engine, g.state, b.id, WOOD, b.pay.split('/')[1], t), wantQty, expiresAtMinute: standsUntil(g) }, t); });
     return o;
   };
   const buyer = buyerAt(g, residents, placeOf(g.engine, g.state, who));
@@ -453,7 +454,7 @@ test('14. 挂单之后货少了再被应单：两条腿同一处预核——挂�
   // 居民挂求购单（居民自己挂单的同一入口）：出 qty 枚铜钱，收 wantQty 件柴。挂单不锁钱。
   const bid = (qty, wantQty) => {
     let o;
-    tx(g, (t) => { o = postOffer(g.engine, g.state, { from: till, qty, wantTo: intoHand(g.engine, g.state, buyer, WOOD, till.split('/')[1], t), wantQty }, t); });
+    tx(g, (t) => { o = postOffer(g.engine, g.state, { from: till, qty, wantTo: intoHand(g.engine, g.state, buyer, WOOD, till.split('/')[1], t), wantQty, expiresAtMinute: standsUntil(g) }, t); });
     return o;
   };
   const five = bid(5, 1);
@@ -467,10 +468,10 @@ test('14. 挂单之后货少了再被应单：两条腿同一处预核——挂�
   assert.equal(carriedSum(g, buyer, COIN), 3, '前提：挂单方随身只剩 3 枚');
   const before = tally();
   const short = accept(five);
-  assert.deepEqual([short.ok, short.code, short.facts], [false, 'E-ACT-PRECONDITION', { reason: 'why_not_enough', have: 3, want: 5 }]);
+  assert.deepEqual([short.ok, short.code, short.facts], [false, 'E-ACT-PRECONDITION', { reason: 'why_maker_not_enough', have: 3, want: 5 }]);
   // 两边都不够（这张要 3 件柴，化身只有 2 件）：先说挂单方的——这张单眼下成不了，化身凑够柴也没用。
   const both = accept(dear);
-  assert.deepEqual([both.ok, both.code, both.facts], [false, 'E-ACT-PRECONDITION', { reason: 'why_not_enough', have: 3, want: 5 }]);
+  assert.deepEqual([both.ok, both.code, both.facts], [false, 'E-ACT-PRECONDITION', { reason: 'why_maker_not_enough', have: 3, want: 5 }]);
   assert.deepEqual([tally(), status(five), status(dear)], [before, 'open', 'open'], '被拒时两边一件不动，单子原样留着');
   // 挂单方把钱放下一部分（随身 1 枚、脚下 2 枚）：出 2 枚的单，他连同脚下的够——先拿起。
   const two = bid(2, 1);
@@ -479,18 +480,18 @@ test('14. 挂单之后货少了再被应单：两条腿同一处预核——挂�
   ok(g.submitProposal({ effects: [{ op: 'stow', actor: buyer, account: till, qty: 2, direction: PUT }] }));
   const [floor] = lying().filter((a) => !elsewhere.includes(a));
   assert.deepEqual([carriedSum(g, buyer, COIN), lots(g, buyer, COIN).find((a) => a.account === floor)?.balance], [1, 2], '前提：挂单方随身 1 枚、脚下 2 枚');
-  refusedFor(accept(two), 'why_already_put_down');
+  refusedFor(accept(two), 'why_maker_put_down');
   // 连应两张各出 1 枚的单：头一张成交（挂单方随身的 1 枚交出来），第二张他随身没有了、脚下还有——先拿起；成交过的那张再应，照「单已不作数」拒，不谈够不够。
   const [first, second] = [bid(1, 1), bid(1, 1)];
   ok(accept(first));
   assert.deepEqual(tally(), [before[0] - 1, before[1] + 1, before[2] + 1, before[3] - 1], '头一张成交：1 件柴换 1 枚铜钱');
-  refusedFor(accept(second), 'why_already_put_down');
+  refusedFor(accept(second), 'why_maker_put_down');
   const again = accept(first);
   assert.deepEqual([again.ok, again.code, again.facts?.reason], [false, 'E-ACT-PRECONDITION', undefined]);
   // 脚下那 2 枚也没了：第二张是真不够——实有 0、所需 1。
   lose(g, floor, 2, COIN);
   const none = accept(second);
-  assert.deepEqual([none.ok, none.code, none.facts], [false, 'E-ACT-PRECONDITION', { reason: 'why_not_enough', have: 0, want: 1 }]);
+  assert.deepEqual([none.ok, none.code, none.facts], [false, 'E-ACT-PRECONDITION', { reason: 'why_maker_not_enough', have: 0, want: 1 }]);
   assert.deepEqual(tally(), [before[0] - 3, before[1] + 1, before[2] + 1, before[3] - 1], '被拒的几次都没动账（挂单方少的 3 枚：成交 1 枚、脚下没了 2 枚）');
   assert.deepEqual(splitLots(g.engine, g.state, [who, buyer]), []);
   assert.deepEqual(conservationCheck(g.engine, g.state), []);

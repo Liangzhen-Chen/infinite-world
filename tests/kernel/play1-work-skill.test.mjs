@@ -20,6 +20,7 @@ import { express } from '../support/express.mjs';
 import { bootRaw, replayRaw, tableOfKind } from '../support/raw-boot.mjs';
 import { testTempRoot, removeTempRoot } from '../support/temp-root.mjs';
 import { accountsOf } from '../support/ledger-num.mjs';
+import { standsUntil } from '../support/offer-window.mjs';
 
 const ROOTS = [];
 const root = (tag) => { const r = testTempRoot(tag); ROOTS.push(r); return r; };
@@ -418,7 +419,7 @@ test('11. 两次做工的粉并进同一户随身散货（ledger.mjs#carriedBulk
   let offer;
   ok(runTransaction(g.engine, g.state, (tx) => {
     const wantTo = openAccount(g.engine, g.state, npc, { kind: FLOUR }, 'purpose_general', tx);
-    offer = postOffer(g.engine, g.state, { from: coin, qty: 1, wantTo, wantQty: want }, tx);
+    offer = postOffer(g.engine, g.state, { from: coin, qty: 1, wantTo, wantQty: want, expiresAtMinute: standsUntil(g) }, tx);
   }));
   const before = [sumOf(g, who, FLOUR), sumOf(g, npc, FLOUR)];
   ok(g.submitProposal({ effects: [{ op: 'offer.accept', offer: offer.id, from: carried[0].account }] }));

@@ -15,6 +15,7 @@ import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { openWorld, rowsOf, held, townOf, dead } from '../support/alive1-world.mjs';
 import { accountsOf, tradeRecords } from '../support/ledger-num.mjs';
+import { STANDS } from '../support/offer-window.mjs';
 
 const ROOTS = [];
 after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });
@@ -87,7 +88,7 @@ test('亲见求购 → 回家取余粮 → 赶市应单 → 照成交价挂卖�
   assert.equal(placeOf(g.engine, g.state, who), market);
   assert.ok(clockMinute(g.engine, g.state) > setOut, '步行花了时间');
   const coin = accountsOf(g.engine, g.state, who).find((x) => x.resource === COIN && x.balance > 0).account;
-  ok(g.submitProposal({ effects: [{ op: 'offer.post', from: coin, qty: 2, wantResource: OATS, wantQty: 1000 }] }));
+  ok(g.submitProposal({ effects: [{ op: 'offer.post', from: coin, qty: 2, wantResource: OATS, wantQty: 1000, minutes: STANDS }] }));
   const bid = open().at(-1).id;
   const stored = held(g, a, OATS);
   const seller = as.find((id) => idle(g, id) && pantryOf(g.engine, g.state, id, clockMinute(g.engine, g.state)).spare(OATS) >= 2000);

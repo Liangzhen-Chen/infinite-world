@@ -58,7 +58,7 @@ async function bidFor({ need, resource, measured }, mass, priced, deficit8 = ONE
       for (const [goods, qty, price] of asks) {
         const from = openAccount(g.engine, g.state, seller, { kind: goods }, 'purpose_general', tx);
         post(g.engine, g.state, { legs: [{ source: 'src_genesis', resource: goods, qty }, { account: from, delta: qty }], reason: 'verb_grant' }, tx);
-        postOffer(g.engine, g.state, { from, qty, wantTo, wantQty: price, expiresAtMinute: null }, tx);
+        postOffer(g.engine, g.state, { from, qty, wantTo, wantQty: price, expiresAtMinute: now + 1440 }, tx);
       }
     });
     assert.equal(r.ok, true, JSON.stringify(r.code));

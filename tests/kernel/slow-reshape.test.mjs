@@ -16,6 +16,7 @@ import { postOffer } from '../../server-plugin/rules/economy/offers.mjs';
 import { dimOrNull } from '../../server-plugin/kernel/dimensions.mjs';
 import { zoneAt } from '../../server-plugin/rules/place/zone.mjs';
 import { accountsOf, stockTakeAvailable } from '../support/ledger-num.mjs';
+import { standsUntil } from '../support/offer-window.mjs';
 
 const STATUSES = JSON.parse(readFileSync(new URL('../../world/ontology/dimensions/status.json', import.meta.url), 'utf8')).rows;
 const ROOTS = [];
@@ -201,7 +202,7 @@ test('同地活人拿走凝质批次：进度当场倒退，下一拍只按底�
   // 挂单阶段就拒，账簿里不留单。
   const coin = `${other}/purpose_general/res_coin_civic/lot_want`;
   const offersBefore = g.state.tradeOffers?.offers?.length ?? 0;
-  const listed = offer(g, { from: mine.account, qty: 1, wantTo: coin, wantQty: 1 });
+  const listed = offer(g, { from: mine.account, qty: 1, wantTo: coin, wantQty: 1, expiresAtMinute: standsUntil(g) });
   assert.equal(listed.code, 'E-LEDGER-TRANSFER-RESTRICTED');
   assert.equal(g.state.tradeOffers?.offers?.length ?? 0, offersBefore);
   assert.equal((g.state.tradeOffers?.offers ?? []).filter((o) => o.maker === other).length, 0);
@@ -224,14 +225,14 @@ test('元核拿去交易或转让一律被拒：挂单出元核、向人索要�
   const core = mine.find((a) => a.resource === 'res_ln');
   const coin = mine.find((a) => a.resource.startsWith('res_coin') && a.balance > 0);
   const book = () => g.state.tradeOffers?.offers?.length ?? 0;
-  assert.equal(offer(g, { from: core.account, qty: 1, wantTo: coin.account, wantQty: 1 }).code, 'E-LEDGER-TRANSFER-RESTRICTED');
-  assert.equal(offer(g, { from: coin.account, qty: 1, wantTo: `${me}/purpose_general/res_ln/lot_want`, wantQty: 1 }).code, 'E-LEDGER-TRANSFER-RESTRICTED');
+  assert.equal(offer(g, { from: core.account, qty: 1, wantTo: coin.account, wantQty: 1, expiresAtMinute: standsUntil(g) }).code, 'E-LEDGER-TRANSFER-RESTRICTED');
+  assert.equal(offer(g, { from: coin.account, qty: 1, wantTo: `${me}/purpose_general/res_ln/lot_want`, wantQty: 1, expiresAtMinute: standsUntil(g) }).code, 'E-LEDGER-TRANSFER-RESTRICTED');
   const to = `loc_world/purpose_general/res_ln/lot_taken`;
   assert.equal(g.submitProposal({ effects: [{ op: 'transfer', from: core.account, to, qty: 1 }] }).ok, false);
   assert.equal(book(), 0);
   assert.equal(held(g, me, 'res_ln'), 1);
   // 对照：能交易的东西挂得上。
-  assert.equal(offer(g, { from: coin.account, qty: 1, wantTo: `${me}/purpose_general/res_oats/lot_want`, wantQty: 1 }).ok, true);
+  assert.equal(offer(g, { from: coin.account, qty: 1, wantTo: `${me}/purpose_general/res_oats/lot_want`, wantQty: 1, expiresAtMinute: standsUntil(g) }).ok, true);
   assert.equal(book(), 1);
 });
 
@@ -286,7 +287,7 @@ test('元核分区不可支配（行为）：可自由交易的钱放进该分�
   const move1 = (from) => runTransaction(g.engine, g.state, (tx) => transfer(g.engine, g.state, { from, to, resource: coin.resource, qty: 1, reason: 'verb_transfer' }, tx));
   assert.equal(move1(locked).code, 'E-LEDGER-TRANSFER-RESTRICTED');
   assert.equal(g.submitProposal({ effects: [{ op: 'transfer', from: locked, to, qty: 1 }] }).code, 'E-LEDGER-TRANSFER-RESTRICTED');
-  assert.equal(offer(g, { from: locked, qty: 1, wantTo: `${me}/purpose_general/res_oats/lot_want`, wantQty: 1 }).code, 'E-LEDGER-TRANSFER-RESTRICTED');
+  assert.equal(offer(g, { from: locked, qty: 1, wantTo: `${me}/purpose_general/res_oats/lot_want`, wantQty: 1, expiresAtMinute: standsUntil(g) }).code, 'E-LEDGER-TRANSFER-RESTRICTED');
   assert.equal(accountsOf(g.engine, g.state, me).find((a) => a.account === locked).balance, 1);
   // 对照：同一种钱在可支配分区照常转得出。
   assert.equal(move1(coin.account).ok, true);

@@ -1,10 +1,12 @@
 // 居民凭自身客观余缺挂单、应单、撤单（ALIVE-1 经济内在驱动 v1；统一底层设计总纲 5.3 第 5 条、6.3；李白 12-02 批方案全甲与三条守卫）。
 // 只在本人拿主意那一刻（act/mind.mjs#decide）看眼前作数的单（social/observer.mjs#offersStanding：本人站着的这一处、对本人摆着、挂单人在场的 open 要约；与记行情、比价、给玩家看的同一份此处投影），经 offers.mjs 的 postOffer / acceptOffer / cancelOffer 在本人事务里做，
-// 与玩家的 offer.* 原语同一本账簿、同一交割入口（bilateralTrade），不认谁是化身。不设任何价格、加成、配额或天数常数：
+// 与玩家的 offer.* 原语同一本账簿、同一交割入口（bilateralTrade），不认谁是化身。不设任何价格、加成、配额或天数常数。
+// 不直读账簿（收口五，李白 12-13；tests/kernel/consol5-trade-parity.test.mjs 静态扫描）：别人的单、别人冲本人说的话、眼前谁在谈，一律只经此处投影（observer.mjs 的 offersStanding / wordsHeard / perceive）；
+//   本人自己挂的单与说过的话是自知，只经 offers.mjs 的窄读口（ownOffers / ownOffer / answeredBy / pendingCounter / lastSaid / talkBegan / talkPaused）。交不交得出、同不同处、听没听到由写者的预核（acceptOffer / counterOffer）说了算，这里不另判一遍。
 // ① 求购：某条感觉到的需要手边与记得的地方都补不了，就挂一张求购单：要 q 件 = 刚好填平此刻亏空的件数（严重度 ÷ 每件能减的严重度，向上取整），
 //    钱从本人一个可支配的交换媒介账户出（见 isMedium；自己名下余额最多的那一户），出多少见 bidTotal：参照亲历与眼前的价，随这条需要此刻的严重度 s（致死线为 1）递进。
 //    v1 只拿交换媒介出价，不拿锅、罐、衣物等有物理用途的器物以物易物（李白 12-02：免得把生存器具换掉）。
-//    到期 = 本人下一次拿主意的后一分钟（手上的事做完或下一次醒来；拿主意那一刻单子还开着，好续期）。动身走路或躺下睡觉那一刻收摊（walk、sleep 原语经离场通知撤掉本人还作数的要约，offers.mjs#withdrawOffersAway，玩家与居民同一条路；决策层那一回不再对账），到了地方、醒来再对账。
+//    到期 = 本人下一次拿主意的后一分钟（手上的事做完或下一次醒来；拿主意那一刻单子还开着，好续期）；没有下一次拿主意的时刻即照缺省时长摆（rules.economyLedger.offerDefaultMinutes，同玩家界面预填的那个数）——没有不过期的单。动身走路或躺下睡觉那一刻收摊（walk、sleep 原语经离场通知撤掉本人还作数的要约，offers.mjs#withdrawOffersAway，玩家与居民同一条路；决策层那一回不再对账），到了地方、醒来再对账。
 //    再拿主意时 (地点, 付款账户, q, 出价) 没变就原号续期、不重挂（李白守卫 1；卖单同），变了先撤再挂；需要缓过来就撤。每人每种所需物至多一张。
 // ② 应求购单（卖）：本人此刻感觉不到这种货能补的任何一条需要（严重度严格低于本人的感知点 urge.mjs#perceivedAt8；李白 12-02 批），且扣掉同户已挂出的卖单量后自家仍够吃到本人的安全边际（surplus.mjs；不读买方任何私事）；
 //    对方给的须值得收（worthTaking：交换媒介够最低保留价，别的东西须是本户真缺的），多张单子按折成同一种媒介后的每件报酬从高到低（byWorth），平手按要约序号。
@@ -31,14 +33,13 @@
 import { KernelError } from '../../kernel/errors.mjs';
 import { readPath, kindOfEntity, matchPaths } from '../../kernel/storage.mjs';
 import { dimOrNull } from '../../kernel/dimensions.mjs';
-import { isBusy, runTransaction } from '../../kernel/transaction.mjs';
+import { runTransaction } from '../../kernel/transaction.mjs';
 import { fixedDivide8, fixedMultiply8, fixedUnits8 } from '../../kernel/det-math.mjs';
 import { ruleValue, worldMemo } from '../load/registry.mjs';
-import { terminated } from '../body/action-capacity.mjs';
 import { pieceRelief } from '../status/ingest.mjs';
 import { perceivedAt8 } from '../status/urge.mjs';
 import { resourceOfItem } from '../social/outfit.mjs';
-import { believedDraws, hereDrawn, holdingsKnown, knownPlaces, knownSupplies, marketHere, offersStanding, priceBeliefs, spotOf, tradesRecalled } from '../social/observer.mjs';
+import { believedDraws, hereDrawn, holdingsKnown, knownPlaces, knownSupplies, marketHere, offersStanding, perceive, priceBeliefs, spotOf, tradesRecalled, wordsHeard } from '../social/observer.mjs';
 import { HOLDING_INPUTS } from '../social/holdings.mjs';
 import { drawInputs } from '../place/resource-field.mjs';
 import { ASPECT, VIA, mayKnow, recall, recallAll, textsOf, witness } from '../social/knowing.mjs';
@@ -49,15 +50,15 @@ import { inputGroups, outputRows } from '../item/craft.mjs';
 import { minuteMemo, minutesPerDay } from '../time_env/calendar.mjs';
 import { bufferDays8, householdDaily, householdView, kinCourses, ownedCount, pantryOf } from './surplus.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
-import { postOffer, cancelOffer, renewOffer, acceptOffer, counterOffer, openBook, deliverable, liveOffers, liveIndex, offerOrNull, pendingCounter, counterHeard, lastSaid, talkBegan, talkPaused, giveLot, intoHand } from './offers.mjs';
+import { postOffer, cancelOffer, renewOffer, acceptOffer, counterOffer, ownOffers, ownOffer, answeredBy, pendingCounter, lastSaid, talkBegan, talkPaused, giveLot, intoHand, defaultMinutes } from './offers.mjs';
 
 /** @typedef {import('../act/mind.mjs').MindEngine & import('./offers.mjs').OfferEngine} TradeMindEngine */
 /** @typedef {import('../status/need.mjs').NeedCourse} Course */
 /** @typedef {import('./offers.mjs').Offer} Offer */
+/** 一笔交换的两头（对方交出什么、要什么）：摆着的单、接下的单的快照（act/work-mind.mjs）都是它。值不值得收、货肯不肯出手只看这两头，不读挂单人的任何事。 @typedef {{give: {resource: string, qty: bigint}, want: {resource: string, qty: bigint}}} Deal */
 /** 缺着的一种器物：缺 q 件，s = q ÷ 原有件数，预算分摊基数 n。 @typedef {{resource: string, q: bigint, s: bigint, n: bigint}} Lack */
 /** 一张想挂的求购单（n = 撑过本人安全边际要几件，purse = 这次能动用的钱）。 @typedef {{resource: string, q: bigint, s: bigint, n: bigint, purse: bigint, pay: {account: string, balance: bigint}}} Bid */
 
-const OPEN = 'open';
 // 读不出对方身体（不是有身体需要的主体）、写者拒绝时，不当作零、不应单。
 const UNREADABLE = Object.freeze(['E-DIM-UNKNOWN-READ', 'E-DIM-REF-MISSING', 'E-DIM-STRUCT-FIELD']);
 
@@ -71,9 +72,6 @@ function readable(f) {
 
 /** ⌈a ÷ b⌉（b > 0）。 @param {bigint} a @param {bigint} b */
 const ceilDiv = (a, b) => (a + b - 1n) / b;
-
-/** 账簿里的全部要约（没写过即空）。 @param {TradeMindEngine} engine @param {object} state @returns {readonly Offer[]} */
-const bookOffers = (engine, state) => openBook(engine, state);
 
 /** 这种货对这个人能补的各条需要（每件能减的严重度 > 0）与每件的量。 @param {TradeMindEngine} engine @param {object} state @param {string} who @param {string} resource @param {ReadonlyArray<Course>} courses */
 function reliefOf(engine, state, who, resource, courses) {
@@ -94,7 +92,7 @@ export { isMedium };
  */
 function committed(engine, state, id, resource, at, withSelf) {
   if (isMedium(engine, resource)) return 0n;
-  const own = withSelf ? liveOffers(engine, state, at).filter((o) => o.maker === id && o.give.resource === resource).reduce((n, o) => n + o.give.qty, 0n) : 0n;
+  const own = withSelf ? ownOffers(engine, state, id, at).filter((o) => o.give.resource === resource).reduce((n, o) => n + o.give.qty, 0n) : 0n;
   return householdView(engine, state, id, at).kin.reduce((n, k) => n + readQty(k.report?.give[resource] ?? '0', `${k.id}.give`), own);
 }
 
@@ -199,7 +197,7 @@ function buyBack(engine, state, id, at, resource, qty, coin, courses) {
 /**
  * 对方给的东西值不值得收（见文件头 ②）：交换媒介要够本人的最低保留价；别的东西须是本人缺着的器物，或本户存量够不到安全边际、
  * 本人又不能在记得的取用点白取的吃用之物，且换进的够吃天数不少于换出的天数与做工要花的天数。
- * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {Offer} o @param {ReadonlyMap<string, bigint>} change @param {number} at @param {number} minutes @param {ReadonlyArray<Course>} courses @returns {boolean}
+ * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {Deal} o @param {ReadonlyMap<string, bigint>} change @param {number} at @param {number} minutes @param {ReadonlyArray<Course>} courses @returns {boolean}
  */
 function worthTaking(engine, state, id, o, change, at, minutes, courses) {
   const pay = o.give.resource;
@@ -246,19 +244,20 @@ export function byWorth(engine, state, id, at, xs) {
 }
 
 /**
- * 应求购单的守卫（见文件头 ②）：对方给的值得收、自己没感觉到这种货能补的需要、买方还在、扣掉同户已挂出的卖单量并照 change 变动后自家仍够边际。
- * 应单与居民接单做工（rules/act/work-mind.mjs，minutes = 做工要花的分钟）同一处判。
- * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {Offer} o @param {ReadonlyMap<string, bigint>} change @param {ReadonlyArray<Course>} courses @param {number} at @param {number} [minutes] @returns {boolean}
+ * 应求购单的守卫（见文件头 ②）：对方给的值得收、自己没感觉到这种货能补的需要、扣掉同户已挂出的卖单量并照 change 变动后自家仍够边际。只看这笔交换的两头与本人自家的事，
+ * 不读买方的任何事：买方还在不在、交不交得出，眼前的单由此处投影筛过（observer.mjs#offersStanding），成交时由写者的预核说了算；人在别处时本来就看不见（G-08）。
+ * 应单与居民接单做工（rules/act/work-mind.mjs，minutes = 做工要花的分钟；o 可以是接下的单的快照）同一处判。
+ * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {Deal} o @param {ReadonlyMap<string, bigint>} change @param {ReadonlyArray<Course>} courses @param {number} at @param {number} [minutes] @returns {boolean}
  */
 export function maySell(engine, state, id, o, change, courses, at, minutes = 0) {
-  if (terminated(engine, state, o.maker).ok || !worthTaking(engine, state, id, o, change, at, minutes, courses)) return false;
+  if (!worthTaking(engine, state, id, o, change, at, minutes, courses)) return false;
   return spareFor(engine, state, id, o, change, courses, at);
 }
 
 /**
  * maySell 除「对方给的值不值得收」以外的那几条（见文件头 ②）：自己没感觉到这种货能补的需要、扣掉同户已挂出的卖单量并照 change 变动后自家仍够边际。
  * 议价时（haggle）卖方先问它：货肯不肯出手与开什么价分开判，价由还价定。
- * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {Offer} o @param {ReadonlyMap<string, bigint>} change @param {ReadonlyArray<Course>} courses @param {number} at @returns {boolean}
+ * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {Deal} o @param {ReadonlyMap<string, bigint>} change @param {ReadonlyArray<Course>} courses @param {number} at @returns {boolean}
  */
 function spareFor(engine, state, id, o, change, courses, at) {
   const mine = reliefOf(engine, state, id, o.want.resource, courses);
@@ -350,12 +349,13 @@ function attempt(engine, state, events, f) {
  * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {() => string[]} handOf @param {ReadonlyArray<Course>} courses @param {TradeEvent[]} [events] @returns {string[]}
  */
 export function sellSurplus(engine, state, id, at, handOf, courses, events = []) {
-  if (!bookOffers(engine, state).some((o) => o.status === OPEN && o.maker !== id)) return [];
+  if (offersStanding(engine, state, id, at).length === 0) return [];
   /** @type {string[]} */
   const sold = [];
   for (;;) {
     const hand = balancesOf(engine, state, handOf());
-    const asks = offersStanding(engine, state, id, at).filter((o) => deliverable(engine, state, o) && stockOf(engine, hand, o.want.resource) >= o.want.qty);
+    // 眼前作数的单已是挂单人在场、交得出的（offersStanding）；每成交一笔状态变了，下一轮重看。
+    const asks = offersStanding(engine, state, id, at).filter((o) => stockOf(engine, hand, o.want.resource) >= o.want.qty);
     const able = asks.filter((o) => maySell(engine, state, id, o, new Map([[o.want.resource, -o.want.qty]]), courses, at)).map((o) => ({ o, give: o.give, per: o.want.qty, seq: o.seq }));
     const fits = able.sort(byWorth(engine, state, id, at, able)).map((x) => x.o);
     const done = fits.find((o) => {
@@ -594,11 +594,10 @@ function withLacks(engine, state, id, out, lacks, courses) {
  * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {ReadonlyArray<Course>} unmet @param {ReadonlyArray<Course>} courses @param {Record<string, Record<string, {item: string}>>} known @param {TradeEvent[]} events @param {ReadonlyArray<Lack>} [lacks] @returns {boolean}
  */
 export function buyFromAsks(engine, state, id, at, unmet, courses, known, events, lacks = []) {
-  if ((unmet.length === 0 && lacks.length === 0) || !bookOffers(engine, state).some((o) => o.status === OPEN && o.maker !== id)) return false;
+  if ((unmet.length === 0 && lacks.length === 0) || offersStanding(engine, state, id, at).length === 0) return false;
   // 拿得出手的账户读一次（同一挑户口 ledger.mjs#inHand，余额多的在前）：每张单取这种钱里付得起的头一户。
   const mine = inHand(engine, state, id);
   const fits = offersStanding(engine, state, id, at).flatMap((o) => {
-    if (!deliverable(engine, state, o)) return [];
     const pay = mine.find((a) => a.resource === o.want.resource && a.balance >= o.want.qty);
     if (pay === undefined) return [];
     // 每件要价 want.qty ÷ give.qty 不高于本人每件出价 bid ÷ q（取各条里每件出价最高的一条，buyTerms；出价照这张单的件数读，willingAt）。付不付得出由上面的付款账户余额管。
@@ -658,15 +657,19 @@ function willingAt(b, g, t) {
   return lo + ceilDiv((hi - lo) * c, one);
 }
 
-/** 旧单的到期盖得住新到期（不会先于本人下一次拿主意过期、留出无单空窗）。null = 不过期。 @param {number | null} old @param {number | null} expires */
-const covers = (old, expires) => old === null || (expires !== null && old >= expires);
+/** 旧单的到期盖得住新到期（不会先于本人下一次拿主意过期、留出无单空窗）。 @param {number} old @param {number} expires */
+const covers = (old, expires) => old >= expires;
 
-/** 单子的到期：本人下一次拿主意的后一分钟（那一刻单子还开着，同样的条件原号续期）；不再拿主意即不过期。 @param {number | null} next */
-const lapse = (next) => (next === null ? null : next + 1);
+/**
+ * 单子的到期：本人下一次拿主意的后一分钟（那一刻单子还开着，同样的条件原号续期）；没有下一次拿主意的时刻，即从此刻起照缺省时长摆
+ * （offers.mjs#defaultMinutes，与玩家界面预填的同一个数）——每张单都有到期时刻，没有不过期的单（玩家与居民同一条）。
+ * @param {TradeMindEngine} engine @param {number} at @param {number | null} next @returns {number}
+ */
+const lapse = (engine, at, next) => (next === null ? at + defaultMinutes(engine) : next + 1);
 
-/** 条件没变的旧单留下：到期盖得住就不动，盖不住原号续期。留住了即 true。 @param {TradeMindEngine} engine @param {object} state @param {Offer} o @param {number | null} until @param {TradeEvent[]} events */
+/** 条件没变的旧单留下：到期盖得住就不动，盖不住原号续期。留住了即 true。 @param {TradeMindEngine} engine @param {object} state @param {Offer} o @param {number} until @param {TradeEvent[]} events */
 const keep = (engine, state, o, until, events) => covers(o.expiresAtMinute, until)
-  || (until !== null && attempt(engine, state, events, (tx) => { renewOffer(engine, state, { offer: o.id, by: o.maker, expiresAtMinute: until }, tx); }));
+  || attempt(engine, state, events, (tx) => { renewOffer(engine, state, { offer: o.id, by: o.maker, expiresAtMinute: until }, tx); });
 
 /**
  * 对账本人的求购单：补不了的需要想挂的单与本人仍 open、未到期的单比，(地点, 付款账户, 出价, 件数) 都一样的原号续到 lapse(expires)（收货账户不比：货到时进哪一批由唯一入账点现定），不一样或不再想要的撤掉，缺的挂上。
@@ -675,13 +678,13 @@ const keep = (engine, state, o, until, events) => covers(o.expiresAtMinute, unti
  * @param {Record<string, Record<string, {item: string}>>} known @param {number | null} expires @param {TradeEvent[]} events @param {ReadonlyArray<Lack>} [lacks] @param {boolean} [hold]
  */
 export function reconcileBids(engine, state, id, at, unmet, courses, known, expires, events, lacks = [], hold = false) {
-  const mine = liveOffers(engine, state, at).filter((o) => o.maker === id && o.replyTo === null && isMedium(engine, o.give.resource));
+  const mine = ownOffers(engine, state, id, at).filter((o) => o.replyTo === null && isMedium(engine, o.give.resource));
   if (unmet.length === 0 && lacks.length === 0 && mine.length === 0) return;
   const wanted = withLacks(engine, state, id, bidsFor(engine, state, id, at, unmet, courses, known), lacks, courses);
   const here = whereOf(engine, state, id)?.[0] ?? null;
   /** @type {Set<string>} */
   const kept = new Set();
-  const until = lapse(expires);
+  const until = lapse(engine, at, expires);
   const priceOf = (/** @type {Bid} */ b) => {
     const coin = parseAccount(engine, b.pay.account).resource;
     return bidTotal(b.purse, b.q, b.n, referenceTotal(engine, state, id, at, b.resource, coin, b.q), b.s);
@@ -727,13 +730,13 @@ const MEDIA_MEMO = 'rules/economy/trade-mind.mjs#mediaOf';
  * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {string | null} market @param {ReadonlyArray<Course>} courses @param {number | null} expires @param {TradeEvent[]} events
  */
 export function reconcileAsks(engine, state, id, at, market, courses, expires, events) {
-  const mine = liveOffers(engine, state, at).filter((o) => o.maker === id && o.replyTo === null && !isMedium(engine, o.give.resource));
+  const mine = ownOffers(engine, state, id, at).filter((o) => o.replyTo === null && !isMedium(engine, o.give.resource));
   const here = whereOf(engine, state, id)?.[0] ?? null;
   const carried = market === null || here !== market ? [] : accountsOf(engine, state, id).filter((a) => a.balance > 0n && isSpendable(engine, a.purpose) && lotSpot(engine, state, a.account) === null);
   const pantry = carried.length === 0 ? null : pantryOf(engine, state, id, at);
   /** @type {Set<string>} */
   const wanted = new Set();
-  const until = lapse(expires);
+  const until = lapse(engine, at, expires);
   for (const a of carried) {
     if (pantry === null || wanted.has(a.resource)) continue;
     const seen = seenPrice(engine, state, id, String(market), a.resource, at);
@@ -792,21 +795,22 @@ function concede(s, start, at, horizon) {
  * @param {TradeMindEngine} engine @param {object} state @param {Offer} o @param {string} id @param {number} at @returns {number}
  */
 function talkStart(engine, state, o, id, at) {
-  const root = o.replyTo === null ? o : offerOrNull(engine, state, o.thread ?? o.id);
-  if (root !== null && root.maker === id) return root.createdAtMinute;
+  // 这一串的头一张是不是本人摆的：自己摆的单自己知道（offers.mjs#ownOffer，自知）；不是本人的头一张不去读它。
+  const root = ownOffer(engine, state, id, o.thread ?? o.id);
+  if (root !== null) return root.createdAtMinute;
   return talkBegan(engine, state, o.thread ?? o.id, id) ?? at;
 }
 
 /**
- * 串里对方这句 o 回的那句（本人上一句）与对方再上一句；没有为 null。只沿账簿的 replyTo 链读，不另记。
+ * 串里对方这句 o 回的那句（本人上一句）与对方再上一句；没有为 null。只读本人亲历的串史，不另记：本人上一句是本人自己说过的（offers.mjs#ownOffer，自知；已闭的上一句仍读得到），
+ * 对方再上一句是本人当时答的那一张（offers.mjs#answeredBy：听完了才答得了，本人听过的）。别人之间的话、本人没听过的话读不到。
  * o 是摆着的单（本人要开谈）时，本人上一句是本人在这一串里说过、对方没答或已走开的最后一句（offers.mjs#lastSaid）：再开口只能朝对方挪。
  * @param {TradeMindEngine} engine @param {object} state @param {Offer} o @param {string} id
  */
 function lastWords(engine, state, o, id) {
   if (o.replyTo === null) return { own: lastSaid(engine, state, o.id, id), theirs: null };
-  const prev = o.replyTo === null ? null : offerOrNull(engine, state, o.replyTo);
-  const own = prev !== null && prev.maker === id ? prev : null;
-  const before = own === null || own.replyTo === null ? null : offerOrNull(engine, state, own.replyTo);
+  const own = ownOffer(engine, state, id, o.replyTo);
+  const before = own === null ? null : answeredBy(engine, state, own);
   return { own, theirs: before !== null && before.maker === o.maker ? before : null };
 }
 
@@ -820,7 +824,6 @@ function asSeller(engine, state, id, at, o, h) {
   const goods = o.want.resource;
   const coin = o.give.resource;
   const k = o.want.qty;
-  if (!deliverable(engine, state, o)) return walk(o);
   const from = handing(engine, state, id, goods, k);
   if (from === undefined || !spareFor(engine, state, id, o, new Map([[goods, -k]]), h.courses, at)) return walk(o);
   const reserve = reserveOf(engine, state, id, at, goods, k, coin, h.courses);
@@ -854,7 +857,6 @@ function asSeller(engine, state, id, at, o, h) {
 function asBuyer(engine, state, id, at, o, h) {
   const coin = o.want.resource;
   const g = o.give.qty;
-  if (!deliverable(engine, state, o)) return walk(o);
   const pay = handing(engine, state, id, coin, 1n, false);
   if (pay === undefined) return walk(o);
   const terms = buyTerms(engine, state, id, at, o, h.unmet, h.courses, h.known, h.lacks, pay);
@@ -882,7 +884,7 @@ function asBuyer(engine, state, id, at, o, h) {
  */
 function asTrader(engine, state, id, at, o, h) {
   const from = handing(engine, state, id, o.want.resource, o.want.qty);
-  if (from === undefined || !deliverable(engine, state, o) || !maySell(engine, state, id, o, new Map([[o.want.resource, -o.want.qty]]), h.courses, at)) return walk(o);
+  if (from === undefined || !maySell(engine, state, id, o, new Map([[o.want.resource, -o.want.qty]]), h.courses, at)) return walk(o);
   return { kind: 'accept', o, run: (tx) => { acceptOffer(engine, state, { offer: o.id, from: from.account }, tx); return null; } };
 }
 
@@ -934,14 +936,14 @@ function noteHaggle(engine, state, id, at, o, tx) {
  */
 export function holdListings(engine, state, id, at, by, next, events) {
   const here = whereOf(engine, state, id)?.[0] ?? null;
-  for (const o of liveIndex(engine, state, at).byMaker.get(id) ?? []) {
-    if (o.replyTo !== null || o.place !== here || o.expiresAtMinute === null || o.expiresAtMinute > by) continue;
-    attempt(engine, state, events, (tx) => { renewOffer(engine, state, { offer: o.id, by: id, expiresAtMinute: lapse(next) }, tx); });
+  for (const o of ownOffers(engine, state, id, at)) {
+    if (o.replyTo !== null || o.place !== here || o.expiresAtMinute > by) continue;
+    attempt(engine, state, events, (tx) => { renewOffer(engine, state, { offer: o.id, by: id, expiresAtMinute: lapse(engine, at, next) }, tx); });
   }
 }
 
 /**
- * 讨价还价（见文件头 ⑦；act/mind.mjs#decideOnce 在应单、买单之后调）。先答已听到的、定向给本人的还价（能接的先接，按序号；都接不了就还第一句还得动的），
+ * 讨价还价（见文件头 ⑦；act/mind.mjs#decideOnce 在应单、买单之后调）。先答已听到的、定向给本人的还价（眼前听完了的话，observer.mjs#wordsHeard；能接的先接，按序号；都接不了就还第一句还得动的），
  * 本人没在谈、也没人对本人还价时，再对此地一张一口价接不下来的单开谈：有补不了的需要或缺件的按买方挑每件要价最低的卖单，否则按卖方挑报酬最高的求购单（byWorth）。
  * 一人同一时刻只谈一串：本人还有说出、对方没答的那句即什么也不做。
  * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {Haggle} h @param {TradeEvent[]} events @returns {HaggleOut}
@@ -949,7 +951,7 @@ export function holdListings(engine, state, id, at, by, next, events) {
 export function haggle(engine, state, id, at, h, events) {
   const pending = pendingCounter(engine, state, id, at);
   if (pending !== null) return { bought: false, sold: [], waiting: pending, spoke: true };
-  const heardNow = counterHeard(engine, state, at).filter((o) => o.counterparty === id);
+  const heardNow = wordsHeard(engine, state, id, at);
   const spoke = heardNow.length > 0;
   const plans = spoke ? heardNow.map((o) => planFor(engine, state, id, at, o, h)) : opening(engine, state, id, at, h);
   for (const kind of ['accept', 'counter']) {
@@ -968,7 +970,8 @@ export function haggle(engine, state, id, at, h, events) {
 
 /**
  * 开谈（haggle）：此地对本人摆着、一口价接不下来的单里挑一张，拿主意只会是还价或走开（能一口接的 buyFromAsks / sellSurplus 已接了）。
- * 不对正忙着（手上有活动）或正跟别人当面议价的人开口（offers.mjs#liveIndex 的 inTalk）：人家顾不上听，说了也白说。
+ * 不对正跟别人当面议价的人开口（眼前谁在谈：此处投影 observer.mjs#perceive 的 talking）：人家顾不上听，说了也白说；正忙着、做不了主的人的单本来就不在眼前作数的单里（offersStanding），
+ * 还价的预核（offers.mjs#requireAnswerable）也拒插话与对忙人开口——这里只是不白起一笔注定被拒的事务。
  * 买：有补不了的需要或缺件时，只看交出的货补得了这些需要或正是缺件的卖单，按每件要价从低到高；
  * 卖：只在本人出来挣钱、站在市集上时（同 reconcileAsks 挂卖单的口径），只看要的是本人随身有的散货的求购单，按报酬从高到低。
  * 只对比本人在这儿谈过的那一档严格更划算的单开口（haggleMarks / beats，见文件头 ⑦）；话头还在的单（本人自己撤回的、对方还过话的，offers.mjs#talkPaused）照旧接着谈，已谈的时间照算（talkStart）。
@@ -977,11 +980,8 @@ export function haggle(engine, state, id, at, h, events) {
  */
 function opening(engine, state, id, at, h) {
   const spot = spotOf(engine, state, id);
-  const { inTalk } = liveIndex(engine, state, at);
-  // 挂单人得不得空：没在跟别人当面议价，手上也没有正做着的事。正忙只问内核的一处（kernel/transaction.mjs#isBusy，与开工拒新提案、菜单准入、居民拿主意同一判法），这里不另拿活动的结束时刻比早晚：
-  // 到期的活动在同一分钟里先落账、后轮到人拿主意（kernel/scheduler.mjs#advance），记录还在的就是还没做完。
-  const free = (/** @type {Offer} */ o) => !inTalk.has(o.maker) && !isBusy(engine, state, o.maker);
-  const here = offersStanding(engine, state, id, at).filter(free);
+  const talking = perceive(engine, state, id, at)?.talking ?? [];
+  const here = offersStanding(engine, state, id, at).filter((o) => !talking.includes(o.maker));
   if (here.length === 0) return [];
   // 只对按货筛剩的候选问：先比记着的那一档（一次读出），比不过的才查话头还在不在（串索引直读，不扫整本账簿）。
   const marks = haggleMarks(engine, state, id, spot, at);

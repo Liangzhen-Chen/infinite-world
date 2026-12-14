@@ -35,6 +35,7 @@ import { express } from '../support/express.mjs';
 import { accountsOf, postStockTake, stockTakeAvailable } from '../support/ledger-num.mjs';
 import { testTempRoot, removeTempRoot } from '../support/temp-root.mjs';
 import { startHost, menu } from '../support/wire-host.mjs';
+import { standsUntil } from '../support/offer-window.mjs';
 
 const ROOTS = [];
 after(() => { for (const r of ROOTS.splice(0)) removeTempRoot(r); });
@@ -1178,7 +1179,7 @@ test('27. 等待被收住时回包说出原因：等的途中人没了，原因�
     ok(tx(g, (t) => writePath(g.state, engine.P.minds_wake(npc), now(g) + 600, t)));
     // 化身挂求购：出 2 枚铜钱要 5 件口粮；居民当面还价：出 5 件口粮要 4 枚铜钱（都走规则层的要约入口）。
     let bid = null;
-    ok(tx(g, (t) => { bid = postOffer(engine, g.state, { from: myCoin, qty: 2, wantTo: myRation, wantQty: 5 }, t); }));
+    ok(tx(g, (t) => { bid = postOffer(engine, g.state, { from: myCoin, qty: 2, wantTo: myRation, wantQty: 5, expiresAtMinute: standsUntil(g) }, t); }));
     ok(tx(g, (t) => counterOffer(engine, g.state, { offer: Object(bid).id, from: hisRation, qty: 5, wantTo: hisCoin, wantQty: 4 }, t)));
     const turn = turnMinutes(engine);
     // 原因的代号从世界数据独立推出：效果族表里输出还价原语的那个族，动作目录里成功效果用到它的那个动作。
