@@ -558,7 +558,7 @@ test('12 存读档：经菜单挂带期限的单、续期，存槽后复演—�
 
 // ── 十二、两头都不插话（盲审 R2，李白 12-13 裁定；破坏：删掉本人这一头的守卫） ──
 
-test('13 不另开话头：居民甲冲化身还了价、化身听完还没答时，化身不能转头去跟空闲的居民乙讲价——菜单不列乙的单并写明「正跟另一个人谈着」、原语同拒；接着答甲、照牌价应乙的单都不受影响，乙这时也插不进来；接下甲那句，或不理他、等那句过期，才轮得到乙。居民同一条：化身正冲甲开口时，甲转头跟乙讲价（规则层入口）同拒', async () => {
+test('13 不另开话头：居民甲冲化身还了价、化身听完还没答时，化身不能转头去跟空闲的居民乙讲价——菜单不列乙的单并写明「正跟另一个人谈着」、原语同拒；甲刚开口、化身还没听完的那一分钟同样被占着，原因另写「有人正冲你开口」（那句话眼前还看不到）；接着答甲、照牌价应乙的单都不受影响，乙这时也插不进来；接下甲那句，或不理他、等那句过期，才轮得到乙。居民同一条：化身刚冲甲开口时，甲转头跟乙讲价（规则层入口）同拒', async () => {
   const { g, avatar, npc, two } = await world('c5-own-talk-');
   const turn = turnMinutes(g.engine);
   const counterable = () => entry(g, 'act_offer_counter')?.slots.offer ?? [];
@@ -570,15 +570,18 @@ test('13 不另开话头：居民甲冲化身还了价、化身听完还没答�
   ok(stall);
   assert.ok(counterable().includes(stall.out.id), '前提：化身没在跟谁谈时，还得了乙这张单的价');
 
-  // 居民同一条（规则层 counterOffer，居民自己还价走的就是它）：甲（npc）摆一张卖单，化身冲它开了口；甲这时转头去跟乙讲价——同拒。
+  // 居民同一条（规则层 counterOffer，居民自己还价走的就是它）：甲（npc）摆一张卖单，化身冲它开了口；同一分钟里甲还没听完这句，他转头去跟乙讲价——
+  // 同拒，原因是「有人正冲你开口」。（甲听完之后的那一支不在居民身上断言：听到的那一分钟他自己拿主意——接下、还回一句或转身去忙，哪一种都由不得夹具，
+  // 那一支在下面用没有自己决策轮的化身走同一个规则层入口来核。）
   const askA = rule(g, postOffer, { from: acct(g, npc, RATION), qty: 5, wantTo: acct(g, npc, COIN), wantQty: 99, expiresAtMinute: standsUntil(g) });
   ok(askA);
   ok(g.act({ act: 'act_offer_counter', targets: { offer: askA.out.id, goods: COIN }, numbers: { qty: 8, wantQty: 5 } }));
   const toA = offers(g).find((o) => o.maker === avatar && o.replyTo === askA.out.id);
   assert.ok(toA, '前提：化身冲甲说出口了');
   assert.deepEqual([freeNow(npc), freeNow(two)], [true, true], '前提：甲、乙此刻都醒着、手上没事');
+  assert.equal(now(g) < toA.createdAtMinute + turn, true, '前提：化身这句刚出口，甲还没听完');
   const turnAway = () => rule(g, counterOffer, { offer: stall.out.id, from: acct(g, npc, COIN), qty: 3, wantTo: acct(g, npc, RATION), wantQty: 5 });
-  refusedFor(turnAway(), 'E-ACT-PRECONDITION', 'why_in_talk', '甲撇下化身另开话头');
+  refusedFor(turnAway(), 'E-ACT-PRECONDITION', 'why_being_spoken_to', '化身刚冲甲开口，甲撇下他另开话头');
   // 化身撤回那句：甲这才跟乙开得了口。说出口后随即撤回，甲的卖单也撤掉，场上只留乙那张单。
   ok(rule(g, cancelOffer, { offer: toA.id, by: avatar }));
   const freed = turnAway();
@@ -592,14 +595,27 @@ test('13 不另开话头：居民甲冲化身还了价、化身听完还没答�
   assert.ok(freeNow(npc), '前提：甲此刻醒着、手上没事');
   const said = rule(g, counterOffer, { offer: bid.id, from: acct(g, npc, RATION), qty: 5, wantTo: acct(g, npc, COIN), wantQty: 4 });
   ok(said);
+  // 化身经规则层入口（居民还价用的同一个 counterOffer，没有化身锁）冲乙的单还价：与菜单、原语对照，三处得是同一条拒因。
+  const viaRule = () => rule(g, counterOffer, { offer: stall.out.id, from: acct(g, avatar, COIN), qty: 4, wantTo: acct(g, avatar, RATION), wantQty: 5 });
+  const viaPrimitive = () => g.submitProposal({ effects: [{ op: 'offer.counter', offer: stall.out.id, from: acct(g, avatar, COIN), qty: 4, wantQty: 5 }] });
+  // 甲刚开口的这一分钟（化身还没听完）：挂单表里还没有甲这句，可已经被占着——还价卡不列乙的单，原因写的是「有人正冲你开口」，不是「接下他那句」（那句还看不到、也接不了）；原语、规则层入口同拒。
+  assert.equal(now(g) < said.out.createdAtMinute + turn, true, '前提：甲这句刚出口，化身还没听完');
+  assert.deepEqual([viewRow(g, said.out.id), offersInView(g.engine, g.state, avatar).some((/** @type {any} */ o) => o.id === said.out.id)], [undefined, false], '还没听完：挂单表里还没有甲这句');
+  assert.deepEqual([offer(g, stall.out.id).status, freeNow(two)], ['open', true], '前提：乙的单还摆着，乙醒着、手上没事');
+  assert.equal(counterable().includes(stall.out.id), false, '甲正冲化身开口：还价不列乙的单');
+  assert.equal(whyNot(stall.out.id), 'why_being_spoken_to', text(blocked(g, 'act_offer_counter')));
+  refusedFor(viaPrimitive(), 'E-ACT-PRECONDITION', 'why_being_spoken_to', '甲刚开口，化身撇下他另开话头（原语）');
+  refusedFor(viaRule(), 'E-ACT-PRECONDITION', 'why_being_spoken_to', '甲刚开口，化身撇下他另开话头（规则层入口）');
   const heard = g.act({ act: 'act_wait', numbers: { minutes: 10 } });
   ok(heard);
   assert.deepEqual([heard.stoppedByWatch, heard.advancedMinutes], [true, turn], '前提：化身听完了甲这句');
   assert.deepEqual([offer(g, said.out.id).status, offer(g, stall.out.id).status, freeNow(two)], ['open', 'open', true], '前提：甲那句还作数、没答；乙的单还摆着，乙醒着、手上没事');
+  assert.equal(offersInView(g.engine, g.state, avatar).some((/** @type {any} */ o) => o.id === said.out.id), true, '听完了：甲这句在挂单表里');
   // 转头想跟乙讲价：还价卡不列乙的单，「此刻做不了」写明原因；原语同拒，话没说出口。
   assert.equal(counterable().includes(stall.out.id), false, '正跟甲谈着：还价不列乙的单');
   assert.equal(whyNot(stall.out.id), 'why_in_talk', text(blocked(g, 'act_offer_counter')));
-  refusedFor(g.submitProposal({ effects: [{ op: 'offer.counter', offer: stall.out.id, from: acct(g, avatar, COIN), qty: 4, wantQty: 5 }] }), 'E-ACT-PRECONDITION', 'why_in_talk', '化身撇下甲另开话头');
+  refusedFor(viaPrimitive(), 'E-ACT-PRECONDITION', 'why_in_talk', '化身撇下甲另开话头（原语）');
+  refusedFor(viaRule(), 'E-ACT-PRECONDITION', 'why_in_talk', '化身撇下甲另开话头（规则层入口）');
   assert.equal(offers(g).some((o) => o.maker === avatar && o.replyTo === stall.out.id), false, '被拒的话没有说出口');
   // 不受影响的：接着答甲；照牌价一口应下乙的单（不是开话头）。乙这时想冲化身的求购单还价也插不进来（被两个人同时搭话：后开口的那个被拒）。
   assert.ok(counterable().includes(said.out.id), '接着答甲不受限');

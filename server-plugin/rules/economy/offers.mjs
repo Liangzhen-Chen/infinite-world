@@ -524,8 +524,13 @@ export function requireAnswerable(engine, state, q) {
   if (busy !== null) throw refuse(`counterOffer: ${by} is still waiting for an answer to ${busy.id}`, { reason: 'why_awaiting_answer' });
   // 一人同一时刻只跟一个人当面谈，两头都核（同一处判 talkingWith）：本人正跟挂单人以外的人谈着（那人冲本人说的话还作数、本人没答），不能撇下他跟别人另开话头——
   // 接下那句、或等它过期（撤回）了才轮得到别人；回那个人自己的话不在此限。玩家与居民同一入口。
+  // 拒因分两种，同读这一分钟作数的还价（liveIndex 的 replies，talkingWith 读的同一份）：两人之间已有本人说出、还没结的话，或那人冲本人说的话本人已经听完（hearAt）——
+  // 本人知道自己正跟他谈着（why_in_talk）；只有那人刚开口、本人还没听完的那一句——眼前还看不到这句话（social/observer.mjs#perceive），只知道有人正冲自己开口（why_being_spoken_to）。
   const ownTalk = talkingWith(engine, state, by, now).find((x) => x !== o.maker);
-  if (ownTalk !== undefined) throw refuse(`counterOffer: ${by} is talking face to face with ${ownTalk}, cannot open another talk with ${o.maker}`, { reason: 'why_in_talk' });
+  if (ownTalk !== undefined) {
+    const known = liveIndex(engine, state, now).replies.some((w) => (w.maker === by && w.counterparty === ownTalk) || (w.maker === ownTalk && w.counterparty === by && hearAt(engine, w) <= now));
+    throw refuse(`counterOffer: ${by} is talking face to face with ${ownTalk}, cannot open another talk with ${o.maker}`, { reason: known ? 'why_in_talk' : 'why_being_spoken_to' });
+  }
   const third = talkingWith(engine, state, o.maker, now).find((x) => x !== by);
   if (third !== undefined) throw refuse(`counterOffer: ${o.maker} is talking face to face with ${third}, ${by} cannot cut in`, { reason: 'why_maker_in_talk' });
   requirePostable(engine, state, { from: q.from, qty: q.qty, wantResource: o.give.resource, wantQty: q.wantQty });
@@ -709,7 +714,7 @@ export function offerHere(engine, state, who, o) {
  * 是不是还价、是冲哪张摆着的单来的（thread：那一串的头一张）、到期时刻与离到期的分钟数；本人自己说出的话另带 heardIn（对方还要几分钟才听完，听完了为 0）；挂单人不在摊前的另标 makerAway，不出挂单人与账户串。
  * 阶段性简化（总纲 1.3.3；李白 12-13 收口五盲审裁定）：行里不出交易对方（挂单人、这句话是谁说的），同场两张价量相同的单分不出是谁的。原因：居民尚无个人姓名，
  * 界面不能露 npc_* 这类内部代号，也不编名字。退场里程碑：居民姓名（个体称呼）体系落地后，在本视图与界面统一投影看得见的人的显示名，
- * 并同步改准 tests/kernel/play1-trade-menu.test.mjs 里「不出挂单人、账户串」那一条。被离场、失能收掉的单为什么没了（撤因）同属这一项，归后续界面打磨。
+ * 并同步改准 tests/kernel/play1-trade-menu.test.mjs 里「不出挂单人、账户串」那一条。被离场、失能收掉的单不额外造隐形账本撤因码，玩家通过 scene.people（social/observer.mjs）直接看见眼前人物清醒/入睡/昏迷与去留，排入 12-17 前白石镇单县可玩版界面收尾单。
  * @param {OfferEngine & import('../social/observer.mjs').ObserverEngine} engine @param {object} state @param {string | null} who
  */
 export function offersInView(engine, state, who) {

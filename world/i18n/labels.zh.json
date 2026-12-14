@@ -207,6 +207,9 @@
  "why_in_talk": {
   "label": "你正跟另一个人当面谈着，接下他那句或等它过了，再跟别人开口"
  },
+ "why_being_spoken_to": {
+  "label": "有人正冲你开口议价，等他说完再跟别人开口"
+ },
  "why_maker_not_enough": {
   "label": "这张单挂出的货，挂单人手上不够数了"
  },
