@@ -316,8 +316,19 @@ function mayTry(engine, state, id, recipe, item) {
 /** 本人值得试的配方（代号序）。 @param {WorkEngine} engine @param {object} state @param {string} id @returns {string[]} */
 const skilled = (engine, state, id) => allRecipes(engine).filter((recipe) => mayTry(engine, state, id, recipe));
 
-/** 本人是不是有手艺可接活的人（做得出某张要从原料堆取料的配方）：集日值得去市集看看有没有人要。 @param {WorkEngine} engine @param {object} state @param {string} id @returns {boolean} */
-export const hasCraft = (engine, state, id) => skilled(engine, state, id).some((recipe) => outputRows(engine, recipe).some((x) => recipeFor(engine, state, id, resourceOfItem(engine, x.item)) !== null)) || canGather(engine, state, id);
+/**
+ * 本人是不是真有手艺可接活的人：有值得试的配方，而且那张配方此刻做得成（原料本聚落有堆可取、器具配得齐，recipeFor）。只会从堆上直取的不算手艺人（另见 canGather）。
+ * 集日没事时值不值得专程去市集看看，由 act/mind.mjs#craftVisit 分层判，手艺人是其中一种。
+ * @param {WorkEngine} engine @param {object} state @param {string} id @returns {boolean}
+ */
+export const hasCraft = (engine, state, id) => skilled(engine, state, id).some((recipe) => outputRows(engine, recipe).some((x) => recipeFor(engine, state, id, resourceOfItem(engine, x.item)) !== null));
+
+/**
+ * 这种货本人供不供得上：有做得成的配方，或本聚落堆上直接取得到（零技能直取）。看到求购记不记（ordersSeen）与听说有人求购值不值得去（act/mind.mjs#craftVisit）同用这一处。
+ * 不看本人有没有钱：接不接活从不按贫富拦人。
+ * @param {WorkEngine} engine @param {object} state @param {string} id @param {string} resource @returns {boolean}
+ */
+export const canSupply = (engine, state, id, resource) => recipeFor(engine, state, id, resource) !== null || gatherable(engine, state, id, resource);
 
 /** 本聚落堆上直接取得到的这种货（零技能直取，见文件头）：登记的取用产物、散装固体、本聚落有这样的堆。只读，不读还剩多少。 @param {WorkEngine} engine @param {object} state @param {string} id @param {string} resource @returns {boolean} */
 function gatherable(engine, state, id, resource) {
@@ -327,11 +338,11 @@ function gatherable(engine, state, id, resource) {
 }
 
 /**
- * 本人常住聚落里有本人知道的、可直取的堆：集日值得去市集看看有没有人要。不看本人手上有没有钱（收口五，李白 12-13：原来「没钱的人才去找活」是写死的门槛）——
- * 去不去看、看到了接不接，由本人此刻有没有感觉到的需要（有就先顾吃喝，act/mind.mjs）与那笔交换值不值得收（trade-mind.mjs#maySell）自然定。
+ * 本人常住聚落里有本人知道的、可直取的堆（有力气就能干的零活）。只说「干得了」，不看本人手上有没有钱：见到求购接不接（ordersSeen、workStep）从不按贫富拦人
+ * （收口五，李白 12-13）。没有求购时值不值得专程去集上碰运气是另一回事，由 act/mind.mjs#craftVisit 分层判（李白 12-14 R4）。
  * @param {WorkEngine} engine @param {object} state @param {string} id @returns {boolean}
  */
-function canGather(engine, state, id) {
+export function canGather(engine, state, id) {
   const town = homeTown(engine, state, id);
   return town !== undefined && knownIn(engine, state, id, town).some((place) => drawnAt(engine, state, place).some((d) => !d.matter.needsContainer));
 }
@@ -377,7 +388,7 @@ export function ordersSeen(engine, state, id, market, at, courses, before) {
   if (marketDay(engine, at).open) {
     for (const resource of Object.keys(before)) if (!seen.has(resource) && goodsSpare(engine, state, id, resource, courses) > 0n) delete next[resource];
   }
-  for (const [resource, qty] of seen) if (recipeFor(engine, state, id, resource) !== null || gatherable(engine, state, id, resource)) next[resource] = String(qty);
+  for (const [resource, qty] of seen) if (canSupply(engine, state, id, resource)) next[resource] = String(qty);
   return next;
 }
 

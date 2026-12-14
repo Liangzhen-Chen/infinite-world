@@ -655,6 +655,29 @@ export function goodsKnown(engine, state, who, holder, at) {
 }
 
 /**
+ * 本人此刻知道的、自己与自家（ownHolders）放在 place 这一处的可支配的货（资源 → 件数）：人就站在那一处照现看（perceive 地上的货），否则是上次亲见或听家里人说、还记得的
+ * （知情库 goods.<持有人> 面里这一处的那一条）；什么都不记得即空表。不读那一处此刻的真值：人走后被拿走、吃掉的，没看见就还照记得的算。
+ * 人在外头、想回住处取货之前据此核「家里是不是真有拿得到的」（act/mind.mjs#sellTrip）；与 goodsKnown 同一份读法，只是不把各处合在一起。
+ * @param {ObserverEngine} engine @param {object} state @param {string} who @param {string} place @param {number} at @returns {ReadonlyMap<string, bigint>}
+ */
+export function goodsKnownAt(engine, state, who, place, at) {
+  const seen = perceive(engine, state, who, at);
+  /** @type {Map<string, bigint>} */
+  const sum = new Map();
+  const add = (/** @type {string} */ resource, /** @type {string} */ purpose, /** @type {bigint} */ qty) => {
+    if (isSpendable(engine, purpose)) sum.set(resource, (sum.get(resource) ?? 0n) + qty);
+  };
+  for (const holder of ownHolders(engine, state, who)) {
+    if (seen?.spot === place) {
+      for (const g of seen.goods) if (g.holder === holder) add(g.resource, g.purpose, g.qty);
+      continue;
+    }
+    for (const x of goodsRecalled(engine, state, who, holder, at, seen?.spot ?? null)) if (x.place === place) for (const r of x.rows) add(r.resource, r.purpose, r.qty);
+  }
+  return sum;
+}
+
+/**
  * 本人记得的 holder 放在别处（除 except 这一处外）的货：一处一条（按地点代号排），带上次看见的时刻与那里的各行（一种资源一个用途一行，按代号排）；记着那一处已经没有了的，各行为空。
  * @param {ObserverEngine} engine @param {object} state @param {string} who @param {string} holder @param {number} at @param {string | null} except
  * @returns {Array<{place: string, seenAt: number, rows: Array<{resource: string, purpose: string, qty: bigint}>}>}
