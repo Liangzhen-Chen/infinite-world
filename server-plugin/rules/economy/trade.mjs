@@ -5,12 +5,12 @@
 // 价由读者从记录现算（valuation.mjs 的物品估值器经 tradeObservations 读）。
 import { KernelError } from '../../kernel/errors.mjs';
 import { readPath, writePath, kindOfEntity } from '../../kernel/storage.mjs';
-import { activityOf } from '../../kernel/transaction.mjs';
 import { stateMemo } from '../../kernel/memo.mjs';
 import { dimOrNull } from '../../kernel/dimensions.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { zoneAt } from '../place/zone.mjs';
+import { walking } from '../travel/on-road.mjs';
 import { vesselOf, vesselHoldsDrawn } from '../place/resource-field.mjs';
 import { simUnitOf } from '../sim/sim-tiers.mjs';
 import { holdersOf } from '../social/holdings.mjs';
@@ -119,15 +119,9 @@ export function requireLooseLot(engine, state, a, text, why = LEG_WHY.own) {
   if (holdersOf(engine, state, a.key.slice(prefix.length)).length > 0) throw refuse(`trade: ${text} is a single item held by holding edges, handing it over with the edges is not built yet`, { reason: why.piece });
 }
 
-/** 这个人手上正做着的活动是不是步行（在途）。 @param {TradeEngine} engine @param {object} state @param {string} id @returns {boolean} */
-export function walking(engine, state, id) {
-  if (kindOfEntity(engine, state, id) !== PERSON) return false;
-  return (activityOf(engine, state, id)?.effects ?? []).some((e) => e.op === 'walk');
-}
-
 /**
  * 这个持有人是不是自己有身体、自己拿主意的人（会昏、会睡、手上会有正做着的事）：组织、地点这类抽象持有人没有身体，谈不上清不清醒、忙不忙。
- * 当面买卖核「双方此刻做得了主、腾得出手」（offers.mjs#requireFree）只问这样的人；与在途判定 walking 同一处认。
+ * 当面买卖核「双方此刻做得了主、腾得出手」（offers.mjs#requireFree）只问这样的人；与在途判定（travel/on-road.mjs#walking）同一处认。
  * @param {TradeEngine} engine @param {object} state @param {string} id @returns {boolean}
  */
 export const hasBody = (engine, state, id) => kindOfEntity(engine, state, id) === PERSON;

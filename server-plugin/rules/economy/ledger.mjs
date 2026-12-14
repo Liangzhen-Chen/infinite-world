@@ -19,6 +19,7 @@ import { ruleValue, ruleRow, unitSi, fixedRatio, worldMemo } from '../load/regis
 import { headerOf, tableOf } from '../body/body-plan.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { placeOf, zoneAt } from '../place/zone.mjs';
+import { walking } from '../travel/on-road.mjs';
 import { registerTerminationCleanup } from '../lifecycle/terminate.mjs';
 import { controlledByPlayer } from '../social/control.mjs';
 
@@ -923,7 +924,8 @@ function itemOfResource(engine, resource) {
 }
 
 /**
- * 移交实物要两人在同一地点，当面交到手里（ALIVE-1，李白 12-01 批 Q4）。不是实物的照旧；有一方没有位置即不知道在不在一处，按 E-ACT-PRECONDITION 拒，不默认放行。
+ * 移交实物要两人在同一地点，当面交到手里（ALIVE-1，李白 12-01 批 Q4）。不是实物的照旧；有一方没有位置即不知道在不在一处，按 E-ACT-PRECONDITION 拒，不默认放行；
+ * 记着的地点相同、其中一方却正步行在途的（人已经走开了）同样拒。
  * @param {LedgerEngine & import('../place/zone.mjs').ZoneEngine} engine @param {LedgerState} state @param {string} from @param {string} to
  */
 function checkTogether(engine, state, from, to) {
@@ -932,6 +934,9 @@ function checkTogether(engine, state, from, to) {
   if (a.holder === b.holder || physicalItemOf(engine, a.resource) === null) return;
   const here = placeOf(engine, state, a.holder);
   if (here === null || here !== placeOf(engine, state, b.holder)) throw new KernelError('E-ACT-PRECONDITION', {}, `transfer: ${a.holder} and ${b.holder} are not known to be in the same place`);
+  // 步行在途的人位置还记在出发处，实物不能与他隔空交割（travel/on-road.mjs#walking，与成交 trade.mjs#bilateralTrade、应单预核同一处判；李白 12-14 收口六裁定）。
+  const away = [a.holder, b.holder].find((id) => walking(engine, state, id));
+  if (away !== undefined) throw new KernelError('E-ACT-PRECONDITION', {}, `transfer: ${away} is on the road, goods cannot change hands`);
 }
 
 /**

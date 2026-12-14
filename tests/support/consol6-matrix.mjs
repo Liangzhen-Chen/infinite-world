@@ -13,8 +13,9 @@ import { canonical } from '../../server-plugin/kernel/storage.mjs';
 import { runTransaction, submitIntent, submitProposal } from '../../server-plugin/kernel/transaction.mjs';
 import { menuOf } from '../../server-plugin/rules/act/catalog.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
-import { lotSpot, openAccount, parseAccount, post, stockTakeRule } from '../../server-plugin/rules/economy/ledger.mjs';
+import { lotSpot, openAccount, parseAccount, post, postStockTake, stockTakeRule } from '../../server-plugin/rules/economy/ledger.mjs';
 import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
+import { drawnAt, sourceHere } from '../../server-plugin/rules/place/resource-field.mjs';
 import { placeOf, zoneAt } from '../../server-plugin/rules/place/zone.mjs';
 import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
 import { controlledEntities } from '../../server-plugin/rules/social/control.mjs';
@@ -272,6 +273,26 @@ export function grant(/** @type {any} */ g, /** @type {string} */ holder, /** @t
 export function gone(/** @type {any} */ g, /** @type {string} */ account, /** @type {number} */ qty) {
   const rule = stockTakeRule(g.engine);
   ok(tx(g, (t) => post(g.engine, g.state, { legs: [{ account, delta: -qty }, { sink: rule.spillSink, resource: parseAccount(g.engine, account).resource, qty }], reason: rule.reason }, t)), '前提：这批货少了几件');
+}
+
+/** 一口水的件数：同 consol6-commonsense-matrix 的 SIP（rules.body.intake 的液体速率 0.3 千克每分钟、水 1 件 1 克 ⇒ 600 件要喝 2 分钟）。 */
+export const SIP = 600;
+/** 这处取用设施取得出的、要容器装的那种东西（水）：{stock, product, matter}。 @param {any} g @param {string} place */
+export function liquidAt(g, place) {
+  const d = drawnAt(g.engine, g.state, place).find((x) => x.matter.needsContainer);
+  assert.ok(d !== undefined, '前提：这处设施取得出要容器装的东西');
+  return d;
+}
+/** 人站在取用点上看到的这种存量（哪个单元、哪对资源、现有几件 available，BigInt）。 */
+export const sourceOf = (/** @type {any} */ g, /** @type {string} */ place, /** @type {string} */ stock, /** @type {string} */ who = g.who) => sourceHere(g.engine, g.state, who, place, stock);
+/** 别人把这口井喝到只剩 leave 件（账本唯一取用入口，取出即消耗；不进输入日志）。 @param {any} g @param {string} place @param {string} stock @param {number} leave */
+export function drainTo(g, place, stock, leave) {
+  const s = sourceOf(g, place, stock);
+  const other = Object.keys(Object(g.state.minds)).sort()[0];
+  assert.ok(s.available > BigInt(leave) && other !== undefined, '前提：井里的存量比要留下的多，世界里另有居民');
+  const sink = String(Object(ruleValue(g.engine.docData, 'health', 'ingest')).sink);
+  ok(tx(g, (t) => postStockTake(g.engine, g.state, { unit: s.unit, stockResource: s.stockResource, product: s.product, qty: s.available - BigInt(leave), holder: other, reason: stockTakeRule(g.engine).reason, useUp: sink }, t)), '前提：别人把井喝到只剩几件');
+  assert.equal(sourceOf(g, place, stock).available, BigInt(leave), '前提：井里恰剩这么多');
 }
 
 /**

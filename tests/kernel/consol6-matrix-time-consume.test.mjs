@@ -11,16 +11,16 @@ import { isBusy, startActivity } from '../../server-plugin/kernel/transaction.mj
 import { awake, terminated } from '../../server-plugin/rules/body/action-capacity.mjs';
 import { metabolismOf } from '../../server-plugin/rules/body/metabolism.mjs';
 import { reshapingOf } from '../../server-plugin/rules/body/reshape.mjs';
-import { isLoose, isMedium, postStockTake, stockTakeRule } from '../../server-plugin/rules/economy/ledger.mjs';
+import { isLoose, isMedium } from '../../server-plugin/rules/economy/ledger.mjs';
 import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
-import { drawHere, drawnAt, sourceHere } from '../../server-plugin/rules/place/resource-field.mjs';
+import { drawHere } from '../../server-plugin/rules/place/resource-field.mjs';
 import { resourceOfItem } from '../../server-plugin/rules/social/outfit.mjs';
 import { controlledEntities } from '../../server-plugin/rules/social/control.mjs';
 import { removeStatus, severityOf, statusView } from '../../server-plugin/rules/status/status.mjs';
 import { minutesPerDay } from '../../server-plugin/rules/time_env/calendar.mjs';
 import {
-  actOfOp, addPartner, blocked, card, carried, cell, chooseOrigin, conserved, direction, facilityOf, foreignPlace, fork, gone, inHandOf, isEntry, laid, lastEvent, lyingAt, moveTo, now, ok, once, openBare,
-  play, rebase, refusedClean, registerCells, roundTrip, sameWorlds, saveLoadCell, seated, spot, stow, total, townOf, tx, untilBusy, walkTo, whole,
+  SIP, actOfOp, addPartner, blocked, card, carried, cell, chooseOrigin, conserved, direction, drainTo, facilityOf, foreignPlace, fork, gone, inHandOf, isEntry, laid, lastEvent, liquidAt, lyingAt, moveTo, now, ok, once,
+  openBare, play, rebase, refusedClean, registerCells, roundTrip, sameWorlds, saveLoadCell, seated, sourceOf, spot, stow, total, townOf, tx, untilBusy, walkTo, whole,
 } from '../support/consol6-matrix.mjs';
 
 export const DOMAIN = 'time-consume';
@@ -60,24 +60,6 @@ const sleepStatus = (/** @type {any} */ g) => String(Object(ruleValue(g.engine.d
 const asleep = (/** @type {any} */ g) => statusView(g.engine, g.state, g.who).some((/** @type {any} */ s) => s.instance === sleepStatus(g));
 /** 摄入事件的动词（rules.health.ingest.eventVerb）与消耗去处。 */
 const ingestRule = (/** @type {any} */ g) => Object(ruleValue(g.engine.docData, 'health', 'ingest'));
-/** 一口水的件数：同 consol6-commonsense-matrix 的 SIP（液体速率 0.3 千克每分钟、水 1 件 1 克 ⇒ 600 件要喝 2 分钟）。 */
-const SIP = 600;
-/** 这处取用设施取得出的、要容器装的那种东西（水）。 */
-const liquidAt = (/** @type {any} */ g, /** @type {string} */ place) => {
-  const d = drawnAt(g.engine, g.state, place).find((x) => x.matter.needsContainer);
-  assert.ok(d !== undefined, '前提：这处设施取得出要容器装的东西');
-  return d;
-};
-/** 人站在取用点上看到的这种存量（哪个单元、哪对资源、现有几件）。 */
-const sourceOf = (/** @type {any} */ g, /** @type {string} */ place, /** @type {string} */ stock) => sourceHere(g.engine, g.state, g.who, place, stock);
-/** 别人把这口井喝到只剩 leave 件（账本唯一取用入口，取出即消耗；不进输入日志）。 */
-function drainTo(/** @type {any} */ g, /** @type {string} */ place, /** @type {string} */ stock, /** @type {number} */ leave) {
-  const s = sourceOf(g, place, stock);
-  const other = Object.keys(g.state.minds).sort()[0];
-  assert.ok(s.available > BigInt(leave) && other !== undefined, '前提：井里的存量比要留下的多，世界里另有居民');
-  ok(tx(g, (t) => postStockTake(g.engine, g.state, { unit: s.unit, stockResource: s.stockResource, product: s.product, qty: s.available - BigInt(leave), holder: other, reason: stockTakeRule(g.engine).reason, useUp: ingestRule(g).sink }, t)), '前提：别人把井喝到只剩几件');
-  assert.equal(sourceOf(g, place, stock).available, BigInt(leave), '前提：井里恰剩这么多');
-}
 /** 住处放着的一批吃得了的散货（菜单吃喝候选里的、就放在脚下的）。 */
 function homeFood(/** @type {any} */ g, /** @type {string} */ act) {
   const listed = card(g, act)?.slots.goods ?? [];
