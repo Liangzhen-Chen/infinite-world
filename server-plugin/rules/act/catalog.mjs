@@ -717,8 +717,10 @@ const pressing = (engine, state, actor) => needCourses(engine, state, actor, clo
 
 /**
  * 准入试解析（收口四：可供性 = 准入，李白 12-13 裁定）：把一行动作在这组槽位值下展开成的效果原语提案，交内核唯一的准入入口 kernel/transaction.mjs#admitProposal——
- * 核正忙与解析段（不含写入期试写）：与提交时 startActivity 同一处判正忙（isBusy）、同一个 resolve（原语目录、参数、内置处理函数与规则层写者的准入解析段）。不写状态。
- * 数值槽取菜单的默认量（defaultOf）。开工写入（begin）与落账试写只在提交时 startActivity 的事务里做，这里不做：过得了解析段、过不了写入期的（如开工那一刻把亏空结算到此刻、已过致死线），菜单照列，提交时被拒并回包说原因。
+ * 核正忙、解析段与写入期试写：与提交时 startActivity 同一处判正忙（isBusy）、同一个 resolve（原语目录、参数、内置处理函数与规则层写者的准入解析段），
+ * 再把提交时那一笔事务里的写入（开工写入 begin、落账试写、记活动记录）由内核试写一遍、无条件整笔撤回——问完状态原样，事件、日志簿、请求编号都不留痕。
+ * 数值槽取菜单的默认量（defaultOf）。解析段过得了、只在写入期才拒的，在这里就拦下，不上菜单。开工写入里行动者没了的不算拒收（如开工那一刻把亏空结算到此刻、已过致死线：
+ * 提交时那是真发生的、照样提交，回包说原因；李白 12-13 R7），菜单照列。
  * 做得成为 null；被拒为拒收的码与事实（见 ADMIT_REFUSED）；别的错照抛。本文件不自己写任何「能不能做」的条件。
  * @param {string} actor @param {Record<string, string>} chosen 取定的 code 槽 @param {() => ReturnType<typeof pressing>} courses @returns {Refusal | null}
  */
@@ -733,7 +735,7 @@ function verdictOf(engine, state, row, actor, chosen, courses) {
       if (Object.hasOwn(s, 'table')) tables[s.name] = String(s.table);
     }
     const ctx = { act: row.id, actor, target: actor, slot: values, slotTable: tables };
-    // 与提交同一个内核准入入口的正忙与解析段（正忙、原语与参数核对、处理函数查找与准入解析段；不含写入期试写）；缺处理函数照抛 E-EFF-PRIMITIVE（不在 ADMIT_REFUSED 里），不静默放行上菜单。
+    // 与提交同一个内核准入入口（正忙、原语与参数核对、处理函数查找与准入解析段，加写入期试写后整笔撤回）；缺处理函数照抛 E-EFF-PRIMITIVE（不在 ADMIT_REFUSED 里），不静默放行上菜单。
     admitProposal(engine, state, { effects: row.calls.flatMap((call) => effects(engine, state, call.family, ctx)).map((out) => ({ op: out.op, ...out.params })) }, actor);
     return null;
   } catch (e) {

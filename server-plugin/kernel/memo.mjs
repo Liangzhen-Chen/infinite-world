@@ -2,6 +2,8 @@
 // 本文件是内核里唯一声明顶层 WeakMap/Map 的模块（L-09 ③）。缓存分片按状态顶层键，可再细到二级键（如实体 id）：每个缓存格记下它依赖的顶层键或二级键的代号快照，
 // 命中时比快照；内核写状态时对该顶层键（及写到的二级键）调 invalidateTop，换成没发过的新代号，其余顶层键、其余二级键下的格照旧命中。
 // 代号在一个 state 里只发一次、从不重复，所以事务撤回后可以把碰过的键恢复成原来的代号（undoTouches）：撤回前建的格照旧命中，事务里建的格不会再命中。每个 state 的格数有上限（memoMaxCells），超限按插入顺序淘汰。
+// 试写（kernel/transaction.mjs#tryTransaction，菜单对每个候选做一遍、做完必撤回）另记一本账（MemoRecord.trial）：试写里按新代号重建的格会把同一位置上原来的格换下来，
+// 撤回后新格永不再命中、原来那格本来仍然有效却已不在——撤回到试写头一笔写入之前时（endTrial）把试写里建的废格清掉、把被换下或被挤掉的仍有效的格放回原位，下一个候选不必重算。
 // 不读墙钟、不用随机数；只按参数与 state 的顶层键代号判，不认任何具体顶层键名。
 // 另含依赖声明的闭包 closeInputs 与按名取闭包的 inputsOf（结果挂 engine.inputs，本文件不另存顶层状态）。
 
@@ -15,12 +17,43 @@ import { GRAMMAR_TOKENS } from './handles.mjs';
  * any: 顶层键 → 总代号（该顶层键下任何一处失效都换新，含整体失效）, subs: 顶层键 → (二级键 → 代号，只在该二级键失效时换新),
  * root: 缓存格按键逐段存放的树（第一段是依赖文本，后面是 key 各项；不拼长串，也就不会撞键），order: 全部格按插入先后（淘汰用）, indexes: 顶层键 → (索引名 → 索引)}。
  * @typedef {{stamp: number, latest: number, sweeps: number, whole: Map<unknown, number>, any: Map<unknown, number>, subs: Map<unknown, Map<unknown, number>>,
- *   root: Node, order: Set<Cell>, indexes: Map<unknown, Map<string, Index>>}} MemoRecord
+ *   root: Node, order: Set<Cell>, indexes: Map<unknown, Map<string, Index>>, trial: Trial | null}} MemoRecord
+ */
+/**
+ * 一次试写的账（没有试写在做为 null）：first 是试写头一笔写入的作废记录（它被撤回即状态回到试写之前），start 是那一笔之前已发出的最大代号（快照里有更大代号的格是试写里建的废格），
+ * added 是其后新放进缓存的格，removed 是其后被换下或被挤掉的格与它的位置（依赖文本 + key 各项）。
+ * @typedef {{first: Touch, start: number, added: Cell[], removed: Array<{path: unknown[], cell: Cell}>}} Trial
  */
 /** 树上的一段。 @typedef {{up: Node | null, part: unknown, kids: Map<unknown, Node> | null, cell: Cell | null}} Node */
 /** 一个缓存格：依赖、各依赖的代号快照、上次核对通过时整份状态的代号、值、所在的段。 @typedef {{deps: Dep[], snapshot: number[], checked: number, value: any, node: Node}} Cell */
 /** @type {WeakMap<object, MemoRecord>} */
 let memos = new WeakMap();
+
+// 推进半途抛出错时的收尾回执（kernel/scheduler.mjs#advance 记、takeHalt 取）：按 state 记在本模块（内核里只有本文件声明顶层 WeakMap），
+// 不往 state 上加任何属性——不进存档、不进摘要，也不靠改抛出来的那个值（它可能是冻结对象或原始值）。
+/** @type {WeakMap<object, Readonly<Record<string, unknown>>>} */
+const halts = new WeakMap();
+
+/**
+ * 记下这份 state 的收尾回执；halt 为 null 即清掉（各入口开头先清，上一次请求的不留到这一次）。state 不是对象即不记。
+ * @param {unknown} state @param {Readonly<Record<string, unknown>> | null} halt @returns {void}
+ */
+export function noteHalt(state, halt) {
+  if (state === null || typeof state !== 'object') return;
+  if (halt === null) halts.delete(state);
+  else halts.set(state, halt);
+}
+
+/**
+ * 取出这份 state 的收尾回执并清掉（读一次即没）；没有为 null。
+ * @param {unknown} state @returns {Readonly<Record<string, unknown>> | null}
+ */
+export function takeHalt(state) {
+  if (state === null || typeof state !== 'object') return null;
+  const halt = halts.get(state) ?? null;
+  halts.delete(state);
+  return halt;
+}
 
 // 缓存格数上限（kernelConstants.memoMaxCells，installMemoConstants 装入）；未装入为 null（不设限，直接用 stateMemo 的测试与装入前的 loadWorld 都走这条）。
 // 每次插入格与记二级键时现读这个变量，所以装入后对所有记录生效，含装入前建好的。
@@ -70,6 +103,12 @@ function childOf(node, part) {
 
 /** 去掉一格，空了的段一并去掉。 @param {MemoRecord} rec @param {Cell} cell */
 function dropCell(rec, cell) {
+  if (rec.trial !== null) {
+    /** @type {unknown[]} */
+    const path = [];
+    for (let n = cell.node; n.up !== null; n = n.up) path.unshift(n.part);
+    rec.trial.removed.push({ path, cell });
+  }
   rec.order.delete(cell);
   cell.node.cell = null;
   for (let n = cell.node; n.up !== null && n.cell === null && (n.kids === null || n.kids.size === 0); n = n.up) n.up.kids?.delete(n.part);
@@ -118,7 +157,7 @@ function requireKey(key) {
 /** @param {object} state @returns {MemoRecord} */
 function recordOf(state) {
   let rec = memos.get(state);
-  if (!rec) memos.set(state, (rec = { stamp: 0, latest: 0, sweeps: 0, whole: new Map(), any: new Map(), subs: new Map(), root: { up: null, part: undefined, kids: null, cell: null }, order: new Set(), indexes: new Map() }));
+  if (!rec) memos.set(state, (rec = { stamp: 0, latest: 0, sweeps: 0, whole: new Map(), any: new Map(), subs: new Map(), root: { up: null, part: undefined, kids: null, cell: null }, order: new Set(), indexes: new Map(), trial: null }));
   return rec;
 }
 
@@ -187,7 +226,30 @@ export function stateMemo(state, engine, key, build, inputs, opts) {
   for (const part of key) node = childOf(node, part);
   node.cell = { deps: read, snapshot, checked, value, node };
   rec.order.add(node.cell);
+  if (rec.trial !== null) rec.trial.added.push(node.cell);
   return value;
+}
+
+/**
+ * 试写撤回到头一笔写入之前（undoTouches 调）：状态与代号都回到了试写之前。试写里建的格凡快照里带试写期代号的（那些代号不会再发）清掉；
+ * 试写里被换下、被挤掉的格凡不带试写期代号的放回原位（位置上已有别的格、或缓存已满的不放），它们的快照与恢复后的代号照常比对，有效的接着命中。
+ * @param {MemoRecord} rec
+ */
+function endTrial(rec) {
+  const trial = rec.trial;
+  if (trial === null) return;
+  rec.trial = null;
+  const spent = (/** @type {Cell} */ cell) => cell.snapshot.some((stamp) => stamp > trial.start);
+  for (const cell of trial.added) if (cell.node.cell === cell && spent(cell)) dropCell(rec, cell);
+  for (const { path, cell } of trial.removed) {
+    if (spent(cell) || (maxCells !== null && rec.order.size >= maxCells)) continue;
+    let node = rec.root;
+    for (const part of path) node = childOf(node, part);
+    if (node.cell !== null) continue;
+    cell.node = node;
+    node.cell = cell;
+    rec.order.add(cell);
+  }
 }
 
 /**
@@ -361,9 +423,15 @@ export function txSet(tx, obj, key, value) {
   obj[key] = value;
 }
 
-/** 删 obj[key]，先记撤销。 @param {import('./transaction.mjs').WriteScope} tx @param {Record<string, unknown>} obj @param {string} key @returns {void} */
+/**
+ * 删 obj[key]，先记撤销。试写作用域（tx.orders 不为 null，kernel/transaction.mjs#tryTransaction）另在头一次删这个对象原有的键之前记下它的键序：
+ * 撤销把删掉的键放回去时会排到对象末尾，试写撤回后要照这份键序排回原样。
+ * @param {import('./transaction.mjs').WriteScope} tx @param {Record<string, unknown>} obj @param {string} key @returns {void}
+ */
 export function txDelete(tx, obj, key) {
   requireScope(tx && tx.state, tx);
+  const orders = tx.orders;
+  if (orders instanceof Map && Object.hasOwn(obj, key) && !orders.has(obj)) orders.set(obj, Object.keys(obj));
   tx.undo.push({ obj, key, had: Object.hasOwn(obj, key), old: obj[key] });
   delete obj[key];
 }
@@ -379,23 +447,33 @@ export function txTouch(tx, topKey, sub) {
   const scope = requireScope(tx && tx.state, tx);
   const rec = recordOf(scope.state);
   const own = sub === undefined ? rec.whole.get(topKey) : rec.subs.get(topKey)?.get(sub);
-  scope.touched.push({ top: topKey, sub, latest: rec.latest, any: rec.any.get(topKey) ?? 0, own: own ?? 0, sweeps: rec.sweeps });
+  /** @type {Touch} */
+  const touch = { top: topKey, sub, latest: rec.latest, any: rec.any.get(topKey) ?? 0, own: own ?? 0, sweeps: rec.sweeps };
+  // 试写作用域（scope.orders 不为 null）的头一笔写入：开一本试写的账（见 endTrial）。
+  if (scope.orders instanceof Map && rec.trial === null) rec.trial = { first: touch, start: rec.stamp, added: [], removed: [] };
+  scope.touched.push(touch);
   invalidateTop(scope.state, topKey, sub);
 }
 
 /**
  * 状态撤回之后调：逆序把碰过的键恢复成原来的代号。状态已逐字回到事务之前，事务之前建的格照旧可用；事务里建的格记的是事务里发的代号，那些代号不会再发，永远不再命中。
  * 其间代号表清空过的，原来的代号已不全，不能恢复，改为照常作废。索引照样记下要改的二级键（事务里可能取用过）。
+ * 撤回的是试写的头一笔写入时，顺带结掉试写的账（endTrial）。
  * @param {object} state @param {ReadonlyArray<Touch>} touched
  */
 export function undoTouches(state, touched) {
   const rec = recordOf(state);
-  for (const { top, sub, latest, any, own, sweeps } of [...touched].reverse()) {
-    if (sweeps !== rec.sweeps) { invalidateTop(state, top, sub); continue; }
-    markStale(rec, top, sub);
-    rec.latest = latest;
-    rec.any.set(top, any);
-    if (sub === undefined) rec.whole.set(top, own);
-    else rec.subs.get(top)?.set(sub, own);
+  for (const touch of [...touched].reverse()) {
+    const { top, sub, latest, any, own, sweeps } = touch;
+    if (sweeps !== rec.sweeps) invalidateTop(state, top, sub);
+    else {
+      markStale(rec, top, sub);
+      rec.latest = latest;
+      rec.any.set(top, any);
+      if (sub === undefined) rec.whole.set(top, own);
+      else rec.subs.get(top)?.set(sub, own);
+    }
+    // 试写的头一笔写入撤回了：状态回到试写之前，把试写的账结掉（废格清掉、仍有效的旧格放回）。
+    if (rec.trial !== null && rec.trial.first === touch) endTrial(rec);
   }
 }
