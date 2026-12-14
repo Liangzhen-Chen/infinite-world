@@ -523,6 +523,7 @@ export const CELLS = {
       assert.ok(card(g, DOFF)?.slots.goods.includes(p.resource), '成了脱下候选');
       refusedClean(g, () => g.submitProposal(stowing(g, p.account, 1, 'wear')), { code: 'E-ACT-PRECONDITION', reason: 'why_not_wearable' }, '已经穿着再穿');
       assert.equal(total(g, p.resource), 1, '还是那一件');
+      whole(g, '穿上之后');
     }),
     'cross-village': cell('衣服脱下放在老家、人真走到外村：隔着村子穿不上——不在穿上候选里，直接交原语被拒、零变化，衣服还放在老家', async (act) => {
       const g = fork(await home());
@@ -585,6 +586,7 @@ export const CELLS = {
       assert.ok(card(g, WEAR)?.slots.goods.includes(p.resource), '成了穿上候选');
       refusedClean(g, () => g.submitProposal(stowing(g, p.account, 1, 'doff')), { code: 'E-ACT-PRECONDITION', reason: 'why_not_worn' }, '已经脱下再脱');
       assert.equal(total(g, p.resource), 1, '还是那一件');
+      whole(g, '脱下之后');
     }),
     'cross-village': cell('在外村脱下并放下：衣服落在外村脚下那一处，不挂任何持有边；老家放着的货一件不动', async (act) => {
       const g = fork(await abroad());
@@ -641,6 +643,7 @@ export const CELLS = {
       assert.equal(card(g, act), undefined, '取完最后一件：菜单不再列取出');
       for (const a of before) assert.deepEqual(edges(g, a.account), [[g.who, carry]], `${a.resource} 换成随身携带`);
       refusedClean(g, () => g.submitProposal(stowing(g, before[0].account, 1, 'takeout')), { code: 'E-ACT-PRECONDITION', reason: 'why_not_in_container' }, '已经取出的再取');
+      whole(g, '取完之后');
     }),
     'cross-village': cell('人真走到外村再取出、放下：东西落在外村脚下那一处；老家放着的货一件不动', async (act) => {
       const g = fork(await packed());

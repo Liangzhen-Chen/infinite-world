@@ -108,6 +108,7 @@ export const CELLS = {
       assert.ok(want.size > 0, '前提：来历带起始物');
       for (const [item, n] of want) assert.equal(total(w, resourceOfItem(w.engine, item)), n, `起始物 ${item} 恰 ${n} 件`);
       conserved(w, '建档之后');
+      whole(w, '建档之后');
     }),
     'cross-village': cell('在两处不同的落脚处各建一局：化身、住处的货都落在自己选的那一处，眼前此处就是它，落脚处归所选出生地的聚落，互不串', async (act) => {
       const base = await bare();
@@ -535,6 +536,7 @@ export const CELLS = {
       const [a, b] = [sip(), sip()];
       assert.ok(a.advancedMinutes >= 1 && a.advancedMinutes === b.advancedMinutes, '同样的一口花同样的分钟');
       assert.deepEqual([sourceOf(g, g.well, d.stock).available, now(g), isBusy(g.engine, g.state, g.who)], [before - BigInt(SIP), t0 + 2 * a.advancedMinutes, false], '井里恰少两口的件数');
+      whole(g, '连喝两口之后');
     }),
     'save-load': cell('就地喝水前后各存读一次：读档后喝与不存读直接喝，井里余量、整份状态与存档摘要逐字节相同', async (act) => {
       const g = fork(await busyWell());

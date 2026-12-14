@@ -5,6 +5,11 @@
 // 规则层不读活动记录去猜自己在哪一步；每一个要花时间的原语（凡向内核领了阶段的写者登记的，加内核自带的耗时原语，从登记与源码现扫）到期都真的做成了事、
 // 做到一半被打断都收得干净——SCENES 按原语代号登记「怎么在真实世界里凑出这件事」，扫到的原语没有情景即红；每个原语各一条用例（every-timed-op｜<原语>｜…），
 // 一个原语坏了只在它自己那条里红，不挡别的原语，也可按名字单跑。
+// 收口六收官（李白 12-14）：本文件同时是全矩阵的汇总门禁——
+//   动作一轴从世界数据（world/actions/*.json）现读，逐个核它在三份域文件（consol6-matrix-time-consume / work-stow / trade）里登记了六类常识各一格、每格是带断言的真实用例；
+//   新增动作没登记齐六格即红，格数 = 动作数 × 6（不写动作名单、不写格数）。没有菜单入口的账本原语（从原语目录与动作目录现推）须各有守恒与边界用例。
+//   五大不变量：菜单即准入（menu-admits）、同处散货恒为一堆（各格做完自核，本文件核每个动账本的动作都有这样一格）、无全知泄露（no-omniscience：决策层静态扫描，扫描器自带正反样例）、
+//   任意分钟打断守恒（every-timed-op）、位置全程真实（步行各格与 transfer / trade 的在途用例）。
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -26,6 +31,11 @@ import { needCourses } from '../../server-plugin/rules/status/need.mjs';
 import { addStatus, removeStatus, severityOf } from '../../server-plugin/rules/status/status.mjs';
 import { walkMinutes } from '../../server-plugin/rules/travel/walk.mjs';
 import { openWorld } from '../support/alive1-world.mjs';
+import { readWorld } from '../../server-plugin/index.mjs';
+import { CATEGORIES, DOMAIN_GROUPS, actionRows } from '../support/consol6-matrix.mjs';
+import * as timeConsumeCells from './consol6-matrix-time-consume.test.mjs';
+import * as workStowCells from './consol6-matrix-work-stow.test.mjs';
+import * as tradeCells from './consol6-matrix-trade.test.mjs';
 import { accountsOf } from '../support/ledger-num.mjs';
 import { testTempRoot, removeTempRoot } from '../support/temp-root.mjs';
 
@@ -112,25 +122,71 @@ const sources = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) =
 
 /**
  * 源码里拿活动的到期时刻（内核读口 activityOf 交回的 due）比早晚的语句：到期时刻与比较号同处一句的；或先起了名字
- * （取出 due、解构出 due、整份活动存进一个名字再点 due），那个名字又与比较号同处一句的。先去掉注释与箭头，按分号与花括号切成句。
+ * （取出 due、解构出 due、整份活动存进一个名字再取 due），那个名字又与比较号同处一句的。先去掉注释与箭头，按分号与花括号切成句。
+ * 取 due 的写法点号与方括号都认（.due、?.due、['due']、?.["due"]，解构里写成带引号的键也认）：换一种取法绕不过去。
  * 原样交出去当时刻用的（如 activityOf(...)?.due ?? at 传给下一次拿主意、单子留到几时）不在其列。
  * @param {string} src @returns {string[]}
  */
 function dueJudged(src) {
   const code = src.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, ' ').replace(/=>/g, ' ');
   const CALL = String.raw`activityOf\s*\((?:[^()]|\([^()]*\))*\)`;
-  const DUE = String.raw`\s*\??\.\s*due\b`;
+  // 取 due：点号（.due、?.due）或方括号（['due']、?.["due"]、[`due`]）。不用回引用（下面要与别的带分组的式子拼接）。
+  const DUE = String.raw`\s*(?:\??\.\s*due\b|(?:\?\.\s*)?\[\s*(?:'due'|"due"|` + '`due`' + String.raw`)\s*\])`;
   const direct = new RegExp(CALL + DUE);
-  // 起了名字的到期时刻：const x = …activityOf(...)?.due…；const { due } = activityOf(...)（含改名 due: x）。
+  // 起了名字的到期时刻：const x = …activityOf(...)?.due…；const { due } = activityOf(...)（含改名 due: x、'due': x）。
   const dues = [...code.matchAll(new RegExp(String.raw`\b(?:const|let|var)\s+(\w+)\s*=[^;{}]*?` + CALL + DUE, 'g'))].map((m) => m[1]);
   for (const m of code.matchAll(new RegExp(String.raw`\b(?:const|let|var)\s*\{([^{}]*)\}\s*=[^;{}]*?` + CALL, 'g'))) {
-    const picked = /\bdue\b(?:\s*:\s*(\w+))?/.exec(m[1]);
+    const picked = /(?:\bdue\b|'due'|"due")\s*:\s*(\w+)|\bdue\b/.exec(m[1]);
     if (picked !== null) dues.push(picked[1] ?? 'due');
   }
-  // 整份活动存进的名字：const x = activityOf(...)（后面不接着点属性）。
-  const records = [...code.matchAll(new RegExp(String.raw`\b(?:const|let|var)\s+(\w+)\s*=\s*` + CALL + String.raw`(?!\s*\??\.)`, 'g'))].map((m) => m[1]);
+  // 整份活动存进的名字：const x = activityOf(...)（后面不接着取属性）。
+  const records = [...code.matchAll(new RegExp(String.raw`\b(?:const|let|var)\s+(\w+)\s*=\s*` + CALL + String.raw`(?!\s*(?:\??\.|\[))`, 'g'))].map((m) => m[1]);
   const named = [...dues.map((n) => new RegExp(String.raw`\b${n}\b`)), ...records.map((n) => new RegExp(String.raw`\b${n}` + DUE))];
   return code.split(/[;{}]/).filter((s) => /[<>]/.test(s) && (direct.test(s) || named.some((re) => re.test(s)))).map((s) => s.replace(/\s+/g, ' ').trim());
+}
+
+/** 去掉注释的源码（注释换成等长的空白，行号与下标不变）。 @param {string} src */
+const uncommented = (src) => src.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (m) => m.replace(/[^\n]/g, ' '));
+
+/**
+ * 用 function 声明的函数 name 的函数体在 code 里的起止下标（从左花括号到配对的右花括号之后）；没有这个函数为 null。code 须已去掉注释。
+ * @param {string} code @param {string} name @returns {[number, number] | null}
+ */
+function bodySpan(code, name) {
+  const head = new RegExp(String.raw`\bfunction\s+${name}\s*\(`).exec(code);
+  if (head === null) return null;
+  let i = head.index + head[0].length;
+  for (let depth = 1; i < code.length && depth > 0; i += 1) depth += code[i] === '(' ? 1 : code[i] === ')' ? -1 : 0;
+  const open = code.indexOf('{', i);
+  if (open < 0) return null;
+  for (let j = open, depth = 0; j < code.length; j += 1) {
+    depth += code[j] === '{' ? 1 : code[j] === '}' ? -1 : 0;
+    if (depth === 0) return [open, j + 1];
+  }
+  return null;
+}
+
+/**
+ * 越界的用词：源码里（注释不算）出现 words 中任一个词、又不在许可范围里的各处，交回所在行。inside 列许可的范围：'import' 即各条 import 语句，
+ * 其余是函数名（只许出现在那个函数的函数体里；没有这个函数即没有这块许可）。不给 inside 即哪儿都不许出现。
+ * @param {string} src @param {readonly string[]} words @param {readonly string[]} [inside] @returns {string[]}
+ */
+function strayUses(src, words, inside = []) {
+  const code = uncommented(src);
+  /** @type {Array<[number, number]>} */
+  const spans = [];
+  for (const where of inside) {
+    if (where === 'import') for (const m of code.matchAll(/^import\b[^;]*;/gm)) spans.push([m.index, m.index + m[0].length]);
+    else { const body = bodySpan(code, where); if (body !== null) spans.push(body); }
+  }
+  /** @type {string[]} */
+  const out = [];
+  for (const m of code.matchAll(new RegExp(String.raw`\b(?:${words.join('|')})\b`, 'g'))) {
+    if (spans.some(([from, to]) => m.index >= from && m.index < to)) continue;
+    const end = code.indexOf('\n', m.index);
+    out.push(code.slice(code.lastIndexOf('\n', m.index) + 1, end < 0 ? code.length : end).replace(/\s+/g, ' ').trim());
+  }
+  return out;
 }
 
 /** 生命周期协议的参与者：内核的事务与调度两处，加规则层里向内核领了「阶段、打断、状况变化」入口的文件（按 import 现扫，不列名单）。 */
@@ -475,21 +531,119 @@ const DIMENSIONS = [
       const peeking = files.filter((f) => /\bactivities_[a-z]+\b/.test(readFileSync(f, 'utf8'))).map((f) => f.slice(SERVER.length));
       assert.deepEqual(peeking, [], '这些规则层文件直接碰了活动记录的路径');
       // 「是不是正忙」只问内核的 isBusy（kernel/transaction.mjs）：规则层不拿 activityOf 交回的到期时刻比早晚，另判一套「到点了、只是没收尾的不算忙」。
-      // 到期时刻只许原样交出去当时刻用（定下一次拿主意、单子留到几时）。先核这把尺子自己量得出：四种写法都认得，原样交出去的两种不误伤。
+      // 到期时刻只许原样交出去当时刻用（定下一次拿主意、单子留到几时）。先核这把尺子自己量得出：点号与方括号各种写法都认得，原样交出去的、与到期时刻无关的不误伤。
       const judging = [
         'const free = (o) => !inTalk.has(o.maker) && (!isBusy(engine, state, o.maker) || Number(activityOf(engine, state, o.maker)?.due) <= at);',
         'const due = activityOf(engine, state, id)?.due;\nif (due > at) return [];',
         'const { due } = activityOf(engine, state, id) ?? {};\nreturn at < due;',
         'const act = activityOf(engine, state, id);\nconst busy = act !== null && act.due > at;',
+        // 方括号取 due（PR #146 R8）：直接比、存成名字再比、整份活动存下来再用方括号取、解构时键带引号。
+        "const free = (o) => Number(activityOf(engine, state, o.maker)?.['due']) <= at;",
+        'const due = activityOf(engine, state, id)["due"];\nif (due > at) return [];',
+        "const act = activityOf(engine, state, id);\nconst busy = act !== null && act['due'] > at;",
+        'const act = activityOf(engine, state, id);\nconst late = act?.["due"] < at;',
+        "const { 'due': till } = activityOf(engine, state, id) ?? {};\nreturn at < till;",
       ];
       for (const src of judging) assert.equal(dueJudged(src).length, 1, `前提：这种拿到期时刻比早晚的写法扫得出：${src}`);
       const passing = [
         'trade(activityOf(engine, state, id)?.due ?? at);',
         'const expires = activityOf(engine, state, id)?.due ?? at;\nreconcile(expires);\nif (n < 2) return;',
+        // 方括号取出来原样交出去的同样不算；与 due 无关的方括号取值、别的名字带方括号比大小也不误伤。
+        "trade(activityOf(engine, state, id)?.['due'] ?? at);",
+        'const expires = activityOf(engine, state, id)?.["due"] ?? at;\nreconcile(expires);\nif (n < 2) return;',
+        "const act = activityOf(engine, state, id);\nconst many = act['effects'].length > 1;",
       ];
       for (const src of passing) assert.deepEqual(dueJudged(src), [], `前提：原样交出去当时刻用的不算：${src}`);
       const second = files.flatMap((f) => dueJudged(readFileSync(f, 'utf8')).map((s) => `${f.slice(SERVER.length)}: ${s}`));
       assert.deepEqual(second, [], '这些规则层语句拿活动的到期时刻比早晚（正忙的第二套判法）');
+    },
+  },
+  {
+    id: 'menu-admits',
+    title: '菜单即准入：菜单列出的每一条动作，各槽取头一个经级联放行的候选、各数取默认量，在同一状态下提交必被接受——在住处、走到取用点跟前、过了两个钟头之后各核一遍',
+    run: async () => {
+      const { g, who } = await openWorld(root('c6-admit-'));
+      const { engine } = g;
+      /** 此刻菜单上每一条都开得了工（意图收窄只读本局；开工落在本局状态的一份副本上，不动本局）。返回核了几条。 */
+      const admitted = (/** @type {string} */ label) => {
+        const list = g.menu(null).affordances;
+        assert.ok(list.length > 0, `${label}：菜单是空的`);
+        for (const a of list) {
+          const intent = firstIntent(a);
+          assert.ok(intent !== null, `${label}：菜单列出的 ${a.act} 凑不出一组候选`);
+          /** @type {any} */
+          const plan = engine.resolveIntent(g.state, { ...intent, actor: who });
+          assert.equal(plan.ok, true, `${label}：菜单列出的 ${a.act} ${text(intent)} 收窄即被拒 ${text(plan)}`);
+          // 只是等时间过去的提案不带行动者（不占活动），没有开工这一步。
+          if (typeof plan.proposal.actor !== 'string') continue;
+          const started = startActivity(engine, structuredClone(g.state), plan.proposal, who);
+          assert.equal(started.ok, true, `${label}：菜单列出的 ${a.act} ${text(intent)} 点下去被写者拒：${started.code} ${text(started.facts ?? {})}`);
+        }
+        return list.length;
+      };
+      const atHome = admitted('住处');
+      const stocked = (/** @type {string} */ p) => drawn(g, p).some((d) => heapAvailable(engine, g.state, p, d) > 0n);
+      const point = [...new Set(walkable(g, who))].sort().find(stocked);
+      assert.ok(point !== undefined, '前提：走得到一处此刻取得出东西的取用点');
+      ok(g.submitProposal({ effects: [{ op: 'walk', actor: who, place: point }] }));
+      const atPoint = admitted('取用点跟前');
+      ok(g.advance(120));
+      const later = admitted('过了两个钟头');
+      assert.ok(atHome > 1 && atPoint > 1 && later > 1, `三处各核到了不止一条动作（${atHome}、${atPoint}、${later}）`);
+    },
+  },
+  {
+    id: 'no-omniscience',
+    title: '无全知泄露：居民的决策层（mind、work-mind、trade-mind）不直读要约账簿的全局读口；听达读口只许调度用（decidersAt 函数体内），玩家身份只许排停表时刻用（nextDecisionAt 函数体内）；扫描器自带正反样例',
+    run: async () => {
+      /** 要约账簿的全局读口（economy/offers.mjs）：决策层一概不许碰。 */
+      const BOOK = ['openBook', 'liveOffers', 'liveIndex', 'offerOrNull'];
+      /** 当面的话听到了没有的全局读口：只许调度（谁该被叫醒）用。 */
+      const HEARD = ['counterHeard'];
+      const IDENTITY = ['controlledByPlayer', 'isAvatar', 'isPlayer'];
+      // ---- 扫描器自测：函数体边界取得对，越界的写法抓得到，许可范围里的不误伤 ----
+      const sample = [
+        "import { counterHeard, nextHearing } from '../economy/offers.mjs';",
+        "import { controlledByPlayer } from '../social/control.mjs';",
+        'export function decide(engine, state, id, at) {',
+        '  return pick(engine, state, id, at);',
+        '}',
+        'export function nextDecisionAt(engine, state) {',
+        '  const hear = nextHearing(engine, state, now, (who) => known(who) || controlledByPlayer(engine, state, who));',
+        '  return hear === null ? wake : Math.min(wake, hear);',
+        '}',
+        '// counterHeard 与 controlledByPlayer 在注释里提到不算',
+        'export function decidersAt(engine, state, at, ended) {',
+        '  const spoken = counterHeard(engine, state, at).flatMap((o) => (o.counterparty !== null ? [o.counterparty] : []));',
+        '  return [...new Set([...ended, ...spoken])].sort();',
+        '}',
+      ].join('\n');
+      assert.deepEqual(strayUses(sample, HEARD, ['import', 'decidersAt']), [], '样例：听达读口只在 import 行与调度函数体里，不算越界');
+      assert.deepEqual(strayUses(sample, IDENTITY, ['import', 'nextDecisionAt']), [], '样例：玩家身份只在 import 行与排时刻的函数体里，不算越界');
+      assert.deepEqual(strayUses(sample, BOOK), [], '样例：没碰账簿的全局读口');
+      const inDecide = sample.replace('  return pick(engine, state, id, at);', '  return pick(engine, state, id, counterHeard(engine, state, at).length);');
+      assert.deepEqual(strayUses(inDecide, HEARD, ['import', 'decidersAt']), ['return pick(engine, state, id, counterHeard(engine, state, at).length);'], '反例：decide 里读听达读口，抓得到，指到那一行');
+      const afterBody = `${sample}\nfunction later(engine, state, at) {\n  return counterHeard(engine, state, at).length > 0 && controlledByPlayer(engine, state, self);\n}`;
+      assert.equal(strayUses(afterBody, HEARD, ['import', 'decidersAt']).length, 1, '反例：许可的函数体结束之后（另一个函数里）再读，抓得到');
+      assert.equal(strayUses(afterBody, IDENTITY, ['import', 'nextDecisionAt']).length, 1, '反例：排时刻的函数体之外判玩家身份，抓得到');
+      assert.equal(strayUses(sample, HEARD, ['decidersAt']).length, 1, '反例：没给 import 这块许可时，import 行也算');
+      assert.equal(strayUses(sample, HEARD, ['import', 'noSuchFunction']).length, 1, '反例：许可的函数不存在时不放行（函数体里那一处照抓）');
+      assert.equal(strayUses(sample, IDENTITY, ['import', 'decidersAt']).length, 1, '反例：许可给错了函数（身份判断在另一个函数体里），照抓');
+      assert.equal(strayUses("const o = offerOrNull(engine, state, id);\nconst all = openBook(engine, state).filter((x) => liveOffers(engine, state, at).includes(x));", BOOK).length, 3, '反例：账簿的全局读口出现几处抓几处');
+      assert.deepEqual(strayUses('const openBooks = 1;\nconst myOfferOrNull = 2;', BOOK), [], '只是名字里含这几个字的别的标识符不误伤');
+      // ---- 真扫 ----
+      const read = (/** @type {string} */ rel) => readFileSync(join(SERVER, ...rel.split('/')), 'utf8');
+      const mind = read('rules/act/mind.mjs');
+      for (const fn of ['decidersAt', 'nextDecisionAt', 'decide']) assert.ok(bodySpan(uncommented(mind), fn) !== null, `前提：mind.mjs 里有函数 ${fn}（许可范围按它的函数体取）`);
+      assert.deepEqual(strayUses(mind, BOOK), [], 'mind.mjs 直读了要约账簿的全局读口');
+      assert.deepEqual(strayUses(mind, HEARD, ['import', 'decidersAt']), [], 'mind.mjs 在调度函数 decidersAt 之外读了听达读口（决策不许读）');
+      assert.deepEqual(strayUses(mind, IDENTITY, ['import', 'nextDecisionAt']), [], 'mind.mjs 在 nextDecisionAt 之外判了玩家身份');
+      for (const rel of ['rules/act/work-mind.mjs', 'rules/economy/trade-mind.mjs']) {
+        const src = read(rel);
+        assert.ok(src.length > 0, `前提：读到了 ${rel}`);
+        assert.deepEqual(strayUses(src, [...BOOK, ...HEARD]), [], `${rel} 直读了要约账簿或听达的全局读口`);
+        assert.deepEqual(strayUses(src, IDENTITY), [], `${rel} 里出现了玩家身份判断`);
+      }
     },
   },
 ];
@@ -585,3 +739,61 @@ test('every-timed-op｜防缺口：扫到的每个耗时原语都有情景、都
   for (const op of OPS_PROBE.g.engine.interruptWriters.keys()) assert.ok(REGISTERED.includes(op), `登记了打断写者的原语 ${op} 没有用例去真的打断它（登记了的：${REGISTERED.join()}）`);
 });
 
+// ---- 全矩阵汇总门禁：动作 × 六类常识 ----
+/** 三份域文件各自交出的登记表（它们只在自己是入口时登记用例，这里只读表）。 */
+const DOMAINS = [timeConsumeCells, workStowCells, tradeCells];
+/** 登记了这个动作的域文件。 @param {string} act */
+const ownersOf = (act) => DOMAINS.filter((d) => Object.hasOwn(d.CELLS, act));
+/** 一格是不是带断言的真实用例（有标题、是函数、函数体里直接写了断言）。 @param {any} one */
+const realCase = (one) => one !== undefined && one !== null && typeof one.title === 'string' && one.title.length > 0 && typeof one.run === 'function' && /\bassert\.\w+\(/.test(String(one.run));
+
+test('matrix｜防缺口：世界数据里的每个动作（world/actions 现读，不写名单）都在矩阵里登记了六类常识各一格，每格是带断言的真实用例；动作落在它菜单组所属的那份域文件里；总格数 = 动作数 × 6', () => {
+  const rows = actionRows();
+  assert.ok(rows.length > 0, '前提：世界数据里有动作');
+  assert.deepEqual(rows.map((r) => r.act), [...OPS_PROBE.g.engine.actions.rows.keys()].sort(), '前提：现读的动作行就是引擎加载的全部动作');
+  let cells = 0;
+  for (const row of rows) {
+    const owners = ownersOf(row.act);
+    assert.equal(owners.length, 1, `动作 ${row.act} 应恰在一份域文件里登记（登记了它的：${owners.map((d) => d.DOMAIN).join() || '没有'}）`);
+    const [owner] = owners;
+    assert.ok(Object(DOMAIN_GROUPS)[owner.DOMAIN]?.includes(row.group), `动作 ${row.act}（菜单组 ${row.group}）登记在了 ${owner.DOMAIN}，不是它的菜单组所属的域`);
+    for (const category of CATEGORIES) {
+      assert.ok(realCase(Object(owner.CELLS)[row.act][category]), `动作 ${row.act} 的「${category}」一格没登记，或不是带断言的真实用例`);
+      cells += 1;
+    }
+    assert.deepEqual(Object.keys(Object(owner.CELLS)[row.act]).sort(), [...CATEGORIES].sort(), `动作 ${row.act} 登记的格恰是六类常识`);
+  }
+  const stale = DOMAINS.flatMap((d) => Object.keys(d.CELLS)).filter((act) => !rows.some((r) => r.act === act));
+  assert.deepEqual(stale, [], '矩阵里登记了世界数据里没有的动作');
+  assert.equal(cells, rows.length * CATEGORIES.length, '总格数 = 动作数 × 常识类数');
+});
+
+test('matrix｜原语登记无遗漏：动作展开出的每个原语都在原语目录里、都有处理函数；要花时间的都在 every-timed-op 里；走账本通道、建档之外的动作够不着的原语（没有菜单入口）各有守恒与边界用例', () => {
+  const primitives = readWorld().primitivesDoc.primitives;
+  const known = new Set(primitives.map((/** @type {any} */ p) => String(p.op)));
+  const { engine } = OPS_PROBE.g;
+  const reached = [...new Set(actionRows().flatMap((r) => r.ops))].sort();
+  assert.ok(reached.length > 0, '前提：动作展开得出原语');
+  for (const op of reached) {
+    assert.ok(known.has(op), `动作展开出的原语 ${op} 不在原语目录里`);
+    assert.ok(handlesOp(op) || engine.primitiveWriters.has(op), `动作展开出的原语 ${op} 没有处理函数`);
+  }
+  for (const op of OPS) assert.ok(known.has(op), `耗时原语 ${op} 不在原语目录里`);
+  for (const op of reached.filter((x) => engine.interruptWriters.has(x))) assert.ok(REGISTERED.includes(op), `动作展开出的、登记了打断写者的原语 ${op} 不在 every-timed-op 里`);
+  const offMenu = tradeCells.offMenuLedgerOps(primitives);
+  assert.ok(offMenu.length > 0, '前提：有走账本通道而没有菜单入口的原语');
+  assert.deepEqual(Object.keys(tradeCells.PRIMITIVES).sort(), offMenu, '没有菜单入口的账本原语，恰好各有一组用例');
+  for (const op of offMenu) assert.ok(Object(tradeCells.PRIMITIVES)[op].length > 0 && Object(tradeCells.PRIMITIVES)[op].every(realCase), `原语 ${op} 的用例是带断言的真实用例`);
+});
+
+test('matrix｜同处散货恒为一堆：凡展开出账本原语的动作（做完会动货的），矩阵里都有一格在做完之后核「同持有人、同种、同用途、同落点的散货只有一批」', () => {
+  const ledger = new Set(readWorld().primitivesDoc.primitives.filter((/** @type {any} */ p) => p.channel === 'ledger').map((/** @type {any} */ p) => String(p.op)));
+  const movers = actionRows().filter((r) => r.ops.some((op) => ledger.has(op)));
+  assert.ok(movers.length > 0, '前提：有展开出账本原语的动作');
+  for (const row of movers) {
+    const [owner] = ownersOf(row.act);
+    assert.ok(owner !== undefined, `动作 ${row.act} 没在矩阵里登记`);
+    const checked = CATEGORIES.filter((category) => /\bwhole\(/.test(String(Object(owner.CELLS)[row.act][category]?.run)));
+    assert.ok(checked.length > 0, `动作 ${row.act} 会动货，矩阵里却没有一格核「散货不裂堆」`);
+  }
+});

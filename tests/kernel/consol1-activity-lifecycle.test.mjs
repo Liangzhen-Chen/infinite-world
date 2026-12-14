@@ -310,6 +310,7 @@ test('9. 经真宿主路由做工：成功回包按 wire-v1 带上结算事实�
     giveOats(g, who, PER_BATCH);
     const reply = (await menu(h.base, { payload: 'act', act: 'act_craft', targets: { recipe: POUND }, numbers: { batches: 1 } })).json;
     assert.equal(reply.result, 'ok', JSON.stringify(reply));
+    assert.ok(reply.facts !== null && typeof reply.facts === 'object', `成功回包带结算事实 facts（丢了即在这里红，不等到下一行读它的属性时抛 TypeError）：${JSON.stringify(reply)}`);
     assert.deepEqual([reply.facts.batches, reply.facts.asked], [1, 1], '回包经线协议核过（reply-result-v1），结算事实原样带回');
     assert.ok(reply.facts.failed === 0 || reply.facts.failed === 1);
     assert.ok(reply.advancedMinutes > 0);
