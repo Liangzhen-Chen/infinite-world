@@ -15,6 +15,7 @@ import { drawHere, drawnRoom, vesselOf } from '../../server-plugin/rules/place/r
 import { holdersOf } from '../../server-plugin/rules/social/holdings.mjs';
 import { resourceOfItem } from '../../server-plugin/rules/social/outfit.mjs';
 import { addStatus, removeStatus } from '../../server-plugin/rules/status/status.mjs';
+import { walkMinutes } from '../../server-plugin/rules/travel/walk.mjs';
 import {
   blocked, card, carried, cell, chooseOrigin, conserved, drainTo, facilityOf, foreignPlace, fork, gone, grant, inHandOf, isEntry, laid, laidOf, liquidAt, moveTo, norm, now, ok, once, openBare, play, rebase,
   refusedClean, registerCells, saveLoadCell, sourceOf, spot, stow, stowMinutes, total, townOf, tx, untilBusy, walkTo, whole,
@@ -169,24 +170,28 @@ export const CELLS = {
       for (const resource of away) assert.equal(card(g, PICK)?.slots.goods.includes(resource) ?? false, false, `隔着村子：家里的 ${resource} 不进拿起候选`);
       assert.ok(card(g, act).slots.place.some((/** @type {string} */ p) => townOf(g, p) === homeTown), '回老家聚落的地点在步行候选里');
     }),
-    'mid-change': cell('走到半路人昏过去：落在已经走到的地方（不在起点那一格、也没到目的地），不留活动记录，身上的货一件不少；醒来接着走，剩下的路比全程短', async (act) => {
+    'mid-change': cell('在聚落里走到半路人昏过去：落在已经走到的地方（不在起点那一格、也没到目的地），不留活动记录，身上的货一件不少；醒来接着走，剩下的路比全程短', async (act) => {
       const g = fork(await home());
-      const far = foreignPlace(g);
       const from = pos(g);
-      const started = ok(startActivity(g.engine, g.state, { effects: [{ op: 'walk', actor: g.who, place: far }] }, g.who));
-      assert.ok(started.minutes >= 4, '前提：这段路要走 4 分钟以上');
+      const town = townOf(g, spot(g));
+      // 本聚落里步行候选中最远的一处（聚落里的路是整段直线，半路落在线上的露天格；聚落之间的路网段只落在走过的节点上，那是登记在案的阶段性简化，不在这一格核）。
+      const minutesTo = (/** @type {string} */ place) => { try { return walkMinutes(g.engine, g.state, g.who, place); } catch { return 0; } };
+      const [dest] = card(g, act).slots.place.filter((/** @type {string} */ p) => townOf(g, p) === town).map((/** @type {string} */ place) => ({ place, planned: minutesTo(place) }))
+        .sort((/** @type {any} */ x, /** @type {any} */ y) => y.planned - x.planned || (x.place < y.place ? -1 : 1));
+      assert.ok(dest !== undefined && dest.planned >= 3, '前提：本聚落里有一处要走 3 分钟以上');
+      const started = ok(startActivity(g.engine, g.state, { effects: [{ op: 'walk', actor: g.who, place: dest.place }] }, g.who));
       const half = Math.floor(started.minutes / 2);
       ok(g.advance(half));
-      assert.notEqual(spot(g), far, '还在路上：没到的不算到');
+      assert.notEqual(spot(g), dest.place, '还在路上：没到的不算到');
       const held = norm(carried(g));
       const r = ok(faint(g));
       assert.deepEqual(r.ended.map((/** @type {any} */ e) => [e.actor, e.code, e.facts.elapsed, e.facts.planned]), [[g.who, 'E-ACT-CAPACITY', half, started.minutes]], '恰打断这段路，带已走与原定的分钟');
-      assert.deepEqual([isBusy(g.engine, g.state, g.who), sameCell(pos(g), from), spot(g) === far], [false, false, false], '落在已经走到的地方：不在起点那一格，也没到目的地');
+      assert.deepEqual([isBusy(g.engine, g.state, g.who), sameCell(pos(g), from), spot(g) === dest.place], [false, false, false], '落在已经走到的地方：不在起点那一格，也没到目的地');
       assert.equal(norm(carried(g)), held, '身上的货一件不少');
       conserved(g, '半路昏倒之后');
       ok(tx(g, (t) => removeStatus(g.engine, g.state, g.who, sleepStatus(g), t)));
-      const rest = ok(g.submitProposal({ effects: [{ op: 'walk', actor: g.who, place: far }] }));
-      assert.equal(spot(g), far, '醒来接着走到了');
+      const rest = ok(g.submitProposal({ effects: [{ op: 'walk', actor: g.who, place: dest.place }] }));
+      assert.equal(spot(g), dest.place, '醒来接着走到了');
       assert.ok(rest.advancedMinutes < started.minutes, `剩下的路（${rest.advancedMinutes} 分钟）比全程（${started.minutes} 分钟）短`);
     }),
     'empty-or-full': cell('背得太重走不动：步行不在可执行清单里，「此刻做不了」只有一项写明超重；直接交步行原语被拒、零变化；把重货放下又能走', async (act) => {
@@ -194,7 +199,7 @@ export const CELLS = {
       const dest = facilityOf(g);
       // 随身的散货里按一件的质量从重到轻试，头一种经开局来源给得了一百万件的（压得人一步都走不动）。
       const massOf = (/** @type {string} */ resource) => Number(dim(g.engine, g.state, 'item', String(physicalItemOf(g.engine, resource)), 'massKg').value);
-      const heavy = carried(g).filter((a) => isLoose(g.engine, a.account) && !isMedium(g.engine, a.resource)).sort((a, b) => massOf(b.resource) - massOf(a.resource))
+      const heavy = carried(g).filter((a) => isLoose(g.engine, a.account) && !isMedium(g.engine, a.resource) && physicalItemOf(g.engine, a.resource) !== null).sort((a, b) => massOf(b.resource) - massOf(a.resource))
         .find((a) => grant(g, g.who, a.resource, 1000000) !== null);
       assert.ok(heavy !== undefined, '前提：随身有一种散货经开局来源给得了一大批');
       assert.equal(card(g, act), undefined, '超重：步行不在可执行清单里');
@@ -311,7 +316,12 @@ export const CELLS = {
       const r = ok(crafting(g, s.recipe, 1));
       assert.ok(r.advancedMinutes >= 1, '做工花了时间');
       assert.deepEqual([r.facts?.batches, r.facts?.asked, inHandOf(g, s.resource)], [1, 1, 0], '做了一批，料恰用完');
-      s.outs.forEach((o, i) => assert.equal(total(g, o.resource), had[i] + o.qty * (1 - Number(r.facts.failed)), `出货 ${o.resource}：成品加洒落恰是配方行写的件数（做坏的批不出）`));
+      // 出货只有两种可能：这一批做成，成品加洒落恰是配方行写的件数；或做坏了不出。回包报的做坏批数须与账上实得的对得上。
+      s.outs.forEach((o, i) => {
+        const gained = total(g, o.resource) - had[i];
+        assert.ok([0, o.qty].includes(gained), `出货 ${o.resource}：恰是配方行写的 ${o.qty} 件（成品加洒落），或做坏了不出；实得 ${gained}`);
+        assert.equal(Number(r.facts.failed), gained === 0 ? 1 : 0, `回包报的做坏批数与 ${o.resource} 账上实得的对得上`);
+      });
       refusedClean(g, () => g.submitProposal({ effects: [{ op: 'craft', actor: g.who, recipe: s.recipe, batches: 1 }] }), { code: 'E-ACT-PRECONDITION', reason: 'why_missing_input', facts: { want: s.per } }, '料用完了再做一批');
       conserved(g, '做完之后');
       whole(g, '做完之后');
@@ -359,8 +369,12 @@ export const CELLS = {
       assert.equal(inHandOf(g, s.resource), s.per, '头一批用掉一批的料');
       const two = ok(crafting(g, s.recipe, 1));
       assert.deepEqual([inHandOf(g, s.resource), now(g), isBusy(g.engine, g.state, g.who)], [0, t0 + one.advancedMinutes + two.advancedMinutes, false], '第二批又用掉一批的料，时钟恰是两次之和');
-      const made = 2 - Number(one.facts.failed) - Number(two.facts.failed);
-      s.outs.forEach((o, i) => assert.equal(total(g, o.resource), had[i] + o.qty * made, `出货 ${o.resource}：两次合计恰是做成的批数乘配方行的件数`));
+      // 两次各一批：出货合计只能是配方行每批件数的 0、1、2 倍（成品加洒落，做坏的批不出）；回包报的做坏批数须与账上实得的对得上。
+      s.outs.forEach((o, i) => {
+        const gained = total(g, o.resource) - had[i];
+        assert.ok([0, o.qty, 2 * o.qty].includes(gained), `出货 ${o.resource}：两次合计是每批 ${o.qty} 件的整数倍，实得 ${gained}`);
+        assert.equal(Number(one.facts.failed) + Number(two.facts.failed), 2 - gained / o.qty, `回包报的做坏批数与 ${o.resource} 账上实得的对得上`);
+      });
       whole(g, '连做两次之后');
     }),
     'save-load': cell('做工前后各存读一次：读档后做与不存读直接做，用料、出货、整份状态与存档摘要逐字节相同', async (act) => {

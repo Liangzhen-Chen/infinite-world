@@ -133,6 +133,7 @@ export const CELLS = {
         assert.deepEqual(seen, [...new Set(put.map((x) => x.resource))].sort(), '眼前自己的货恰是放在这一处的那几种');
       }
       assert.notEqual(spot(made[0].g), made[1].lodge, '甲局的人不在乙局选的落脚处');
+      assert.notEqual(townOf(made[0].g, made[0].lodge), townOf(made[1].g, made[1].lodge), '两处落脚处分属两个聚落（跨聚落建档各落各处）');
     }),
     'mid-change': cell('已有化身后再提交建档：被拒，席位、余额、位置零变化；菜单不再列建档', async (act) => {
       const g = fork(await home());
@@ -310,7 +311,7 @@ export const CELLS = {
       const after = reshape(g);
       assert.ok(after !== null && Number(after.parts.find((/** @type {any} */ p) => p.resource === part.resource).have) > 0, '日界那一拍照天然底线又聚起一些（规则表的天然速率大于零）');
     }),
-    'save-load': cell('静待之前存读档，两边各等到日界逐字节相同；人身毁在水源边、带着口粮时，停在日界存读档，两边各续等一段仍相同，读回的那一局续等到苏醒、原地醒来', async (act) => {
+    'save-load': cell('静待之前存读档，两边各等到日界逐字节相同；人身毁在水源边、带着口粮时，停在日界存读档，两边各再推进一段仍相同，读回的那一局续等到苏醒、原地醒来', async (act) => {
       // (a) 之前：外村身毁、离日界 LEAD 分钟的世界。
       const g = fork(await late());
       const back0 = roundTrip(g, '静待之前存读档');
@@ -328,9 +329,10 @@ export const CELLS = {
       assert.deepEqual([first.advancedMinutes, now(rich) % day], [day, 0], '第 0 分钟身毁：头一次静待恰走一整天，停在日界');
       assert.ok(reshape(rich) !== null, '前提：停在日界时人还在重塑（中途）');
       const back = roundTrip(rich, '重塑中途停在日界时存读档');
-      const [c1, c2] = [ok(play(rich, act)), ok(play(back, act))];
-      assert.deepEqual([c2.advancedMinutes, c2.stoppedByWatch], [c1.advancedMinutes, c1.stoppedByWatch], '两边续等的这一段走了同样多分钟');
-      sameWorlds(rich, back, '日界存读档后两边各续等一段');
+      // 两边各再推进一小段（读档后静待与不存读静待逐字节相同已在上面 (a) 核过；这里不让两边各再跑一整天）。
+      ok(rich.advance(7));
+      ok(back.advance(7));
+      sameWorlds(rich, back, '日界存读档后两边各再推进一段');
       // 读回的那一局续等到苏醒。
       let segments = 0;
       while (reshape(back) !== null) {
