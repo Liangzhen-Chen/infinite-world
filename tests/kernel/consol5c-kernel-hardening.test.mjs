@@ -551,10 +551,11 @@ test('12. 收尾时按实结算那一步自己又抛了没有登记码的错：�
   const wait = waitOf(g);
   const refusedCode = refusedCodeOf(g);
   // 这份装配里，取用这个原语的打断写者（做到一半时把已取到手的整件落账的那一个）换成一上来就抛错的。
+  const op = String(Object(effect).op);
   const writers = new Map(engine.interruptWriters);
-  writers.set(String(effect.op), () => { throw new TypeError('settling is broken'); });
+  writers.set(op, () => { throw new TypeError('settling is broken'); });
   const brokenSettle = { interruptWriters: writers };
-  assert.ok(engine.interruptWriters.has(String(effect.op)), '前提：取用登记了打断写者');
+  assert.ok(engine.interruptWriters.has(op), '前提：取用登记了打断写者');
   const had = sumOf(g, who, product);
   // 一、逐步钩子抛错，收尾的按实结算又抛：照抛的是钩子那条；回执里是只删记录那一笔的 ended。
   {
