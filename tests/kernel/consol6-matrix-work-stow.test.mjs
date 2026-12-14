@@ -17,8 +17,8 @@ import { resourceOfItem } from '../../server-plugin/rules/social/outfit.mjs';
 import { addStatus, removeStatus } from '../../server-plugin/rules/status/status.mjs';
 import { walkMinutes } from '../../server-plugin/rules/travel/walk.mjs';
 import {
-  blocked, card, carried, cell, chooseOrigin, conserved, drainTo, facilityOf, foreignPlace, fork, gone, grant, inHandOf, isEntry, laid, laidOf, liquidAt, moveTo, norm, now, ok, once, openBare, play, rebase,
-  refusedClean, registerCells, saveLoadCell, sourceOf, spot, stow, stowMinutes, total, townOf, tx, untilBusy, walkTo, whole,
+  blocked, card, carried, cell, chooseOrigin, conserved, drainTo, facilityOf, foreignPlace, fork, gone, grant, inHandOf, laid, laidOf, liquidAt, moveTo, norm, now, ok, once, openBare, play, rebase,
+  refusedClean, registerCells, registering, saveLoadCell, sourceOf, spot, stow, stowMinutes, total, townOf, tx, untilBusy, walkTo, whole,
 } from '../support/consol6-matrix.mjs';
 
 export const DOMAIN = 'work-stow';
@@ -717,4 +717,4 @@ export const CELLS = {
   },
 };
 
-if (isEntry(import.meta.url)) registerCells(test, CELLS);
+if (registering()) registerCells(test, CELLS);

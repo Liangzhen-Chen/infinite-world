@@ -19,8 +19,8 @@ import { controlledEntities } from '../../server-plugin/rules/social/control.mjs
 import { removeStatus, severityOf, statusView } from '../../server-plugin/rules/status/status.mjs';
 import { minutesPerDay } from '../../server-plugin/rules/time_env/calendar.mjs';
 import {
-  SIP, actOfOp, addPartner, blocked, card, carried, cell, chooseOrigin, conserved, direction, drainTo, facilityOf, foreignPlace, fork, gone, inHandOf, isEntry, laid, lastEvent, liquidAt, lyingAt, moveTo, now, ok, once,
-  openBare, play, rebase, refusedClean, registerCells, roundTrip, sameWorlds, saveLoadCell, seated, sourceOf, spot, stow, total, townOf, tx, untilBusy, walkTo, whole,
+  SIP, actOfOp, addPartner, blocked, card, carried, cell, chooseOrigin, conserved, direction, drainTo, facilityOf, foreignPlace, fork, gone, inHandOf, laid, lastEvent, liquidAt, lyingAt, moveTo, now, ok, once,
+  openBare, play, rebase, refusedClean, registerCells, registering, roundTrip, sameWorlds, saveLoadCell, seated, sourceOf, spot, stow, total, townOf, tx, untilBusy, walkTo, whole,
 } from '../support/consol6-matrix.mjs';
 
 export const DOMAIN = 'time-consume';
@@ -110,19 +110,31 @@ export const CELLS = {
       conserved(w, '建档之后');
       whole(w, '建档之后');
     }),
-    'cross-village': cell('在两处不同的落脚处各建一局：化身、住处的货都落在自己选的那一处，眼前此处就是它，落脚处归所选出生地的聚落，互不串', async (act) => {
+    'cross-village': cell('在两个聚落各建一局：化身、住处的货都落在自己选的那一处，眼前此处就是它，落脚处归所选出生地的聚落，两局分属两个聚落、互不串', async (act) => {
       const base = await bare();
       const { a, pairs } = chargenOf(fork(base));
-      /** @type {Array<{g: any, lodge: string, place: string}>} */
-      const made = [];
-      for (const pick of [...pairs, ...[...pairs].reverse()]) {
-        if (made.length === 2) break;
-        if (made.some((m) => m.lodge === a.slots.lodge[pick.lodge])) continue;
+      /** 在一份新拷的世界上按这一组出生地与落脚处建档；写者不接即 null。 */
+      const built = (/** @type {{place: number, lodge: number}} */ pick) => {
         const g = fork(base);
-        if (!play(g, act, { slots: { species: 0, origin: 0, ...pick } }).ok) continue;
-        made.push({ g: seated(g), lodge: a.slots.lodge[pick.lodge], place: a.slots.place[pick.place] });
+        return play(g, act, { slots: { species: 0, origin: 0, ...pick } }).ok ? { g: seated(g), lodge: String(a.slots.lodge[pick.lodge]), place: String(a.slots.place[pick.place]) } : null;
+      };
+      // 头一局取头一组建得了档的；第二局从另一头的出生地找，须落在另一个聚落里。
+      /** @type {{g: any, lodge: string, place: string} | null} */
+      let first = null;
+      for (const pick of pairs) {
+        first = built(pick);
+        if (first !== null) break;
       }
-      assert.equal(made.length, 2, '前提：有两处不同的落脚处建得了档');
+      assert.ok(first !== null, '前提：有一组出生地与落脚处建得了档');
+      /** @type {{g: any, lodge: string, place: string} | null} */
+      let second = null;
+      for (const pick of [...pairs].reverse()) {
+        if (a.slots.place[pick.place] === first.place) continue;
+        const m = built(pick);
+        if (m !== null && townOf(m.g, m.lodge) !== townOf(first.g, first.lodge)) { second = m; break; }
+      }
+      assert.ok(second !== null, '前提：另一个聚落里也有一处落脚处建得了档');
+      const made = [first, second];
       for (const m of made) {
         assert.equal(spot(m.g), m.lodge, '化身落在所选的落脚处');
         assert.equal(m.g.menu().here.place, m.lodge, '眼前的此处就是所选的落脚处');
@@ -566,4 +578,4 @@ function stealing(g, place, resource, qty, takes) {
   return thief;
 }
 
-if (isEntry(import.meta.url)) registerCells(test, CELLS);
+if (registering()) registerCells(test, CELLS);

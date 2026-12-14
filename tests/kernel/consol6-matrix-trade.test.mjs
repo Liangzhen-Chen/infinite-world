@@ -12,7 +12,7 @@ import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
 import { minutesPerDay } from '../../server-plugin/rules/time_env/calendar.mjs';
 import { offerOrNull, tradeRecords } from '../support/ledger-num.mjs';
 import {
-  actionRows, addPartner, blocked, card, carried, cell, chooseOrigin, conserved, facilityOf, foreignPlace, fork, inHandOf, isEntry, laid, moveTo, now, ok, once, openBare, play, rebase, refusedClean, registerCells,
+  actionRows, addPartner, blocked, card, carried, cell, chooseOrigin, conserved, facilityOf, foreignPlace, fork, inHandOf, laid, moveTo, now, ok, once, openBare, play, rebase, refusedClean, registerCells, registering,
   saveLoadCell, snap, spot, stow, total, untilBusy, walkTo, whole,
 } from '../support/consol6-matrix.mjs';
 
@@ -515,7 +515,7 @@ export function offMenuLedgerOps(primitives) {
   return primitives.filter((p) => p.channel === 'ledger' && !inPlay.has(p.op)).map((p) => p.op).sort();
 }
 
-if (isEntry(import.meta.url)) {
+if (registering()) {
   registerCells(test, CELLS);
   for (const [op, cases] of Object.entries(PRIMITIVES)) for (const one of cases) test(`primitive｜${op}｜${one.title}`, () => one.run(op));
 }

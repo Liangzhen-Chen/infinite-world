@@ -4,8 +4,6 @@
 // 存读档的格只用进输入日志的入口造前提（动作、提案、推进）：读档是「最近一份快照加其后的输入逐条复演」，不进日志的写入复演不出来。
 // 地点、人、货一律从菜单、此处投影与世界数据里现找，本文件不写任何地名、人名、物名。
 import assert from 'node:assert/strict';
-import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { init, loadSlot, readWorld, replay_apply } from '../../server-plugin/index.mjs';
 import { restoreLogBook, saveDigest, writeSlot } from '../../server-plugin/kernel/save.mjs';
 import { advanceRequest, clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
@@ -49,8 +47,24 @@ export function actionRows() {
   return rows.sort((a, b) => (a.act < b.act ? -1 : 1));
 }
 
-/** 这个文件是不是本进程的入口（node --test 给每个测试文件起一个进程）：域文件只在自己是入口时登记用例，被汇总门禁 import 时只交出登记表。 @param {string} metaUrl */
-export const isEntry = (metaUrl) => typeof process.argv[1] === 'string' && pathToFileURL(resolve(process.argv[1])).href === metaUrl;
+/** 汇总门禁读登记表期间立的记号（进程内全局，按名登记的 Symbol）。 */
+const TABLES_ONLY = Symbol.for('consol6-matrix/tables-only');
+
+/** 域文件该不该登记用例：平时一律登记（怎么起这个文件都跑得到它的用例）；只有汇总门禁为读登记表而引入它的那一刻不登记（见 importTables）。 */
+export const registering = () => Reflect.get(globalThis, TABLES_ONLY) !== true;
+
+/**
+ * 汇总门禁读各域文件的登记表：引入期间各域文件只交出登记表、不登记用例（它们的用例在各自的文件里跑，不在门禁文件里再跑一遍）。
+ * @param {readonly string[]} urls 各域文件的 URL @returns {Promise<any[]>}
+ */
+export async function importTables(urls) {
+  Reflect.set(globalThis, TABLES_ONLY, true);
+  try {
+    return await Promise.all(urls.map((u) => import(u)));
+  } finally {
+    Reflect.deleteProperty(globalThis, TABLES_ONLY);
+  }
+}
 
 /** 一格：{title 这一格核什么, run 真实用例}。 @param {string} title @param {(act: string) => Promise<void>} run */
 export const cell = (title, run) => Object.freeze({ title, run });

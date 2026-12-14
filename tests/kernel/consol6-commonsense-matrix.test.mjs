@@ -32,10 +32,7 @@ import { addStatus, removeStatus, severityOf } from '../../server-plugin/rules/s
 import { walkMinutes } from '../../server-plugin/rules/travel/walk.mjs';
 import { openWorld } from '../support/alive1-world.mjs';
 import { readWorld } from '../../server-plugin/index.mjs';
-import { CATEGORIES, DOMAIN_GROUPS, actionRows } from '../support/consol6-matrix.mjs';
-import * as timeConsumeCells from './consol6-matrix-time-consume.test.mjs';
-import * as workStowCells from './consol6-matrix-work-stow.test.mjs';
-import * as tradeCells from './consol6-matrix-trade.test.mjs';
+import { CATEGORIES, DOMAIN_GROUPS, actionRows, importTables } from '../support/consol6-matrix.mjs';
 import { accountsOf } from '../support/ledger-num.mjs';
 import { testTempRoot, removeTempRoot } from '../support/temp-root.mjs';
 
@@ -740,7 +737,8 @@ test('every-timed-op｜防缺口：扫到的每个耗时原语都有情景、都
 });
 
 // ---- 全矩阵汇总门禁：动作 × 六类常识 ----
-/** 三份域文件各自交出的登记表（它们只在自己是入口时登记用例，这里只读表）。 */
+/** 三份域文件各自交出的登记表（经 importTables 引入：引入期间它们只交表、不在本文件里再登记一遍用例）。 */
+const [timeConsumeCells, workStowCells, tradeCells] = await importTables(['./consol6-matrix-time-consume.test.mjs', './consol6-matrix-work-stow.test.mjs', './consol6-matrix-trade.test.mjs'].map((f) => new URL(f, import.meta.url).href));
 const DOMAINS = [timeConsumeCells, workStowCells, tradeCells];
 /** 登记了这个动作的域文件。 @param {string} act */
 const ownersOf = (act) => DOMAINS.filter((d) => Object.hasOwn(d.CELLS, act));
