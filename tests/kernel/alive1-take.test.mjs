@@ -10,8 +10,9 @@ import assert from 'node:assert/strict';
 import { init, saveSlot, loadSlot, replay_apply } from '../../server-plugin/index.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
-import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
-import { openAccount } from '../../server-plugin/rules/economy/ledger.mjs';
+import { lotSpot } from '../../server-plugin/rules/economy/ledger.mjs';
+import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
+import { holdersOf } from '../../server-plugin/rules/social/holdings.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { moveSpeedOf, loadOf } from '../../server-plugin/rules/body/load.mjs';
 import { localWalk } from '../../server-plugin/rules/travel/trip.mjs';
@@ -377,7 +378,7 @@ test('11. 回程带水重：副本里把速度曲线改陡（负重比 0.25 到 
   assert.equal(walkTo(g, who, LODGE.get(g)), loaded, '回程 = 手算（带着 6 kg 水的步速）');
 });
 
-test('12. 转走的容器不再盛水：经 transfer 原语把锅、罐的实例批次转给别人（名下余额归 0、账户键还在），能装的件数按剩下的容器手算（锅 12、罐各 6）；全部转走后打水被拒 E-ACT-PRECONDITION，状态不变', async () => {
+test('12. 放下的容器不再盛水：经真实的 stow 把锅、罐逐件放下（装在随身包里的先取出来；放下后这一件不再随身），能装的件数按剩下的容器手算（锅 12、罐各 6）；全部放下后打水被拒 E-ACT-PRECONDITION，状态不变', async () => {
   const POT = 'res_cooking_pot';
   const JAR = 'res_clay_pot';
   for (const { gone, want } of [{ gone: [POT], want: 3000 }, { gone: [JAR], want: 4500 }, { gone: [POT, JAR], want: 1500 }, { gone: [POT, JAR, JAR], want: 0 }]) {
@@ -386,14 +387,19 @@ test('12. 转走的容器不再盛水：经 transfer 原语把锅、罐的实例
     const other = [...g.engine.registry.idIndex].find(([id, k]) => k === 'person' && id !== who && g.state.created[id]?.props?.pos !== undefined)[0];
     const joined = g.submitProposal({ effects: [{ op: 'move', subject: other, to: g.menu(null).here.place }] });
     assert.equal(joined.ok, true, JSON.stringify(joined));
+    // 挂着持有边的逐件物不经 transfer 转手（PR #151：转让与成交同一套交割守卫），容器少下来走真实的存放：逐件放下（stow 的 put），装在随身包里的先取出来（takeout）。
+    const stowDir = (handler) => { const e = Object(g.engine.vocab).families.stow_direction.entries; return Object.keys(e).sort().find((k) => e[k].handler === handler); };
+    const stowOne = (account, handler) => g.submitProposal({ effects: [{ op: 'stow', actor: who, account, qty: 1, direction: stowDir(handler) }] });
+    const instanceOf = (key) => key.slice(String(Object(ruleValue(g.engine.docData, 'economyLedger', 'account')).instanceLotPrefix).length);
     for (const res of gone) {
-      const from = accountsOf(g.engine, g.state, who).find((a) => a.resource === res && a.balance === 1);
-      let to = '';
-      const opened = runTransaction(g.engine, g.state, (tx) => { to = openAccount(g.engine, g.state, other, { kind: res, key: from.key }, from.purpose, tx); });
-      assert.equal(opened.ok, true, JSON.stringify(opened));
-      const moved = g.submitProposal({ effects: [{ op: 'transfer', from: from.account, to, qty: 1 }] });
-      assert.equal(moved.ok, true, JSON.stringify(moved));
-      assert.equal(accountsOf(g.engine, g.state, who).find((a) => a.account === from.account).balance, 0, '前提：余额归 0，账户键还在');
+      const from = accountsOf(g.engine, g.state, who).find((a) => a.resource === res && a.balance === 1 && lotSpot(g.engine, g.state, a.account) === null);
+      if (holdersOf(g.engine, g.state, instanceOf(from.key)).some((e) => e.holder !== who)) {
+        const out = stowOne(from.account, 'takeout');
+        assert.equal(out.ok, true, JSON.stringify(out));
+      }
+      const put = stowOne(from.account, 'put');
+      assert.equal(put.ok, true, JSON.stringify(put));
+      assert.deepEqual([lotSpot(g.engine, g.state, from.account) !== null, holdersOf(g.engine, g.state, instanceOf(from.key)).length], [true, 0], '前提：这只容器放下了（有落点、不再挂随身的边），不再随身');
     }
     walkTo(g, who, 'bld_well_bs');
     const before = snap(g);

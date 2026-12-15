@@ -256,7 +256,7 @@ test('7 R0：同一 op 登两个写者、撞内核已有 op 即 E-DIM-DUPLICATE-
   const r = g.submitProposal({ effects: [{ op: cand.op, ...Object.fromEntries(Object.keys(cand.required).map((k) => [k, avatar])) }] });
   assert.equal(r.code, 'E-EFF-PRIMITIVE', JSON.stringify(r));
   const raw = rawWorld();
-  raw.owners.systems.dup = { primitiveWriter: { ops: ['transfer'], handler: 'rules/economy/ledger.mjs#transferWriter' } };
+  raw.owners.systems.dup = { primitiveWriter: { ops: ['transfer'], handler: 'rules/economy/trade.mjs#transferWriter' } };
   assert.throws(() => mountKernel(raw, caps('s2l-r0-dup-')), code('E-DIM-DUPLICATE-KEY'));
 });
 

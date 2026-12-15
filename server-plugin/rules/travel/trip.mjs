@@ -8,6 +8,9 @@
 // 走到半路被打断时人在哪儿（walkedTo，travel/walk.mjs 的打断写者用）：按已走的比例落在同一条路线上——直线段落在线上的露天格，路网段落在已经走过的最后一个节点。
 // 阶段性简化（总纲 1.3.3；李白 12-12 裁定乙）：路网边内部不落位，退到身后那个节点；原因与前置依赖同上面的简化 C（路网边只有长度没有几何，野外连续格网与分层寻路未建）；
 //   退场里程碑：野外连续地形格网与分层跨区寻路验收落地时，改为按已走比例落在路段上的真实位置。
+// 阶段性简化（总纲 1.3.3；李白 12-15 裁定，DEBT-151-1）：直线段半路被打断时，按已走比例的那一格若落不了位（已出本聚落地界、在建筑里或水里），沿线往回退到本聚落地界内的露天格（spotOnLine）——
+//   走出地界的那一截路程不记，醒来接着走可能仍要全程的工夫；原因：现行离散路网 / 聚落地界落位的阶段性简化（地界之外没有可落位的连续坐标），不影响守恒与 12-17 单县可玩版交付；
+//   退场里程碑：二期引擎连续坐标与地理路网统一时彻底解决；若 12-17 试玩前实感高频撞到再单开小单。
 import { KernelError } from '../../kernel/errors.mjs';
 import { dim } from '../../kernel/dimensions.mjs';
 import { kindOfEntity } from '../../kernel/storage.mjs';
@@ -198,7 +201,7 @@ function lineMetres(engine, n) {
 /**
  * 直线段上走了 walked 米（全长 line.metres）时落在哪一格：线上按比例那一点（向线头取整，永不前移）那一列地表层的格（heightfield.mjs#groundStoreyAt）。
  * 这一格须是露天的（不在任何建筑足迹里）、不在水体里（走的是直线，线可以跨河，人不能倒在河里）、仍在本聚落地界内（醒来能接着走）、还没进目的地 place（没走到的不算到）；
- * 不合就沿线一格一格往回退，退到线头也没有即 null。
+ * 不合就沿线一格一格往回退，退到线头也没有即 null（退回地界即丢掉走出地界的那截路程：文件头登记的阶段性简化 DEBT-151-1）。
  * @param {TripEngine} engine @param {object} state @param {Line} line @param {bigint} walked @param {string} place @returns {{pos: import('../place/zone.mjs').Pos} | null}
  */
 function spotOnLine(engine, state, line, walked, place) {

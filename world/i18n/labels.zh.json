@@ -114,6 +114,12 @@
  "why_no_container": {
   "label": "身上没有还装得下的容器"
  },
+ "why_number_too_big": {
+  "label": "这个数太大了，算不过来：填小一些"
+ },
+ "why_container_given_away": {
+  "label": "装这些东西的容器正是你要交出去的：容器一离手，身上就没处装了"
+ },
  "hmethod_excavate": {
   "label": "挖土"
  },
@@ -198,6 +204,9 @@
  "why_not_same_place": {
   "label": "不在同一处：东西或来源不在你身边"
  },
+ "why_on_road": {
+  "label": "有一方正走在路上，东西没法当面交到手里"
+ },
  "why_maker_away": {
   "label": "摊主不在跟前，这张单眼下谈不成"
  },
@@ -221,6 +230,12 @@
  },
  "why_maker_held_piece": {
   "label": "这张单挂出的那件东西带在身上或装着，眼下还没法当面转手"
+ },
+ "why_maker_no_container": {
+  "label": "挂单人身上没有还装得下的容器，眼下收不下这些东西"
+ },
+ "why_maker_container_given_away": {
+  "label": "挂单人要拿来装这些东西的容器，正是这张单上要交出去的：容器一交出去，他身上就没处装了"
  },
  "why_maker_unable": {
   "label": "挂单人此刻不省人事，做不了主"
@@ -361,6 +376,10 @@
  "E-EFF-PARAM": {
   "label": "没能结算",
   "hint": "这件事没能结算，换个选项或数值再试。"
+ },
+ "E-EFF-RX": {
+  "label": "没能算出结果",
+  "hint": "这组选项或数值算不出结果，换个数值再试。"
  },
  "E-LEDGER-NEGATIVE": {
   "label": "数量不够",

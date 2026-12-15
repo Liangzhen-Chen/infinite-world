@@ -33,7 +33,7 @@ import { SOCIAL, holdingsOf, holdersOf, openHolding, closeHolding, containingKin
 import { LEDGER, accountsOf, isSpendable, lotFor, lotSpot, parseAccount, physicalItemOf, post, postPickup, takePairs, qtyOf, factQty, minQty, countNumber } from '../economy/ledger.mjs';
 import { zoneAt } from './zone.mjs';
 import { withinReach, mayTakeFrom, standingWith } from './reach.mjs';
-import { lotAt, roomOnPerson, vesselContents } from './resource-field.mjs';
+import { lotAt, requireContainerRoom, vesselContents } from './resource-field.mjs';
 
 /** 本文件读的 engine 字段：取用与装载要的（StockEngine）加持有写者要的（SocialEngine）。 @typedef {import('./resource-field.mjs').StockEngine & import('../social/holdings.mjs').SocialEngine} StowEngine */
 /** 要挪的一批货。 @typedef {{account: string, key: string, resource: string, purpose: string, balance: bigint, qty: bigint}} Lot */
@@ -166,8 +166,8 @@ const HANDLERS = {
     const prefix = String(Object(ruleValue(engine.docData, LEDGER, ACCOUNT))[INSTANCE_LOT]);
     const instance = p.key.startsWith(prefix) ? p.key.slice(prefix.length) : null;
     if (instance !== null && holdersOf(engine, state, instance).length > 0) throw refuse(`${instance} is already held by someone`, { reason: 'why_held_by_other' });
-    // 单独拿起要容器装的东西（水）：随身容器装得下才拿，不然它没处待。
-    if (takePairs(engine).some((t) => t.product === p.resource) && roomOnPerson(engine, state, p.actor, p.resource) < p.qty) throw refuse(`${p.actor} has no container with room for ${p.qty} of ${p.resource}`, { reason: 'why_no_container' });
+    // 单独拿起要容器装的东西（水）：随身容器装得下才拿，不然它没处待（resource-field.mjs#requireContainerRoom：与成交、转让、应单的收货同一处核）。
+    requireContainerRoom(engine, state, p.actor, p.resource, p.qty);
     const contents = isContainer(engine, state, String(physicalItemOf(engine, p.resource))) ? contentsOf(engine, state, p, instance) : [];
     return { ...p, contents, spot: null, closeEdge: null, openCarry: instance === null ? null : { subject: instance, kind: rule.carryKind } };
   },

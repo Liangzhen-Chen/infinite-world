@@ -34,7 +34,7 @@
  },
  "systems": {
   "endow": {"instantiate": {"kinds": ["person"], "handler": "rules/economy/endow.mjs#endowFromOrigin", "sortKey": 1}},
-  "ledger": {"primitiveWriter": {"ops": ["transfer"], "handler": "rules/economy/ledger.mjs#transferWriter"}},
+  "ledger": {"primitiveWriter": {"ops": ["transfer"], "handler": "rules/economy/trade.mjs#transferWriter"}},
   "trade": {"primitiveWriter": {"ops": ["trade"], "handler": "rules/economy/trade.mjs#tradeWriter"}},
   "offers": {"primitiveWriter": {"ops": ["offer.post", "offer.counter", "offer.cancel", "offer.accept", "offer.renew"], "handler": "rules/economy/offers.mjs#offerWriter"}},
   "offersTerminate": {"terminationCleanup": {"kinds": ["org", "person"], "handler": "rules/economy/offers.mjs#cancelOffersOnTerminate", "sortKey": 1}},
@@ -87,6 +87,8 @@
    {"export": "rules/economy/trade.mjs#onTheRoad", "callerFiles": ["rules/economy/offers.mjs"], "acceptsState": true},
    {"export": "rules/economy/trade.mjs#requireHandOver", "callerFiles": ["rules/economy/offers.mjs"], "acceptsState": true},
    {"export": "rules/economy/trade.mjs#requireLooseLot", "callerFiles": ["rules/economy/offers.mjs"], "acceptsState": true},
+   {"export": "rules/economy/trade.mjs#requireRoomToReceive", "callerFiles": ["rules/economy/offers.mjs"], "acceptsState": true},
+   {"export": "rules/economy/trade.mjs#meetingPlace", "callerFiles": ["rules/economy/offers.mjs"], "acceptsState": true},
    {"export": "rules/economy/offers.mjs#acceptOffer", "callers": ["rules"], "acceptsState": true}
   ]
  }
