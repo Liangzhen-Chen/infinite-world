@@ -13,13 +13,15 @@
 // 静态门禁的理论边界（李白 12-15 R3 裁定：如实登记，不造解释器）——one-reader（dueJudged）与 no-omniscience（strayUses、leaksOut）按语法树认引入、取值与赋值，
 //   认得出的写法各有正反自测；下面这些认不出，靠盲审读 diff 与导出登记（state-owners 的 callerFiles）兜：
 //   ① 运行期才拼出代码的：eval、new Function、字符串里的动态引入；② 把活动记录或到期时刻当参数传进别的函数、在那个函数里再比（跨函数的数据流，如 late(activityOf(…))）；
-//   ③ 不用比较号的等价改写（Math.max(due, at) === at、相减取符号、排序后取头）；④ 读口或它的结果经函数返回值、参数一路传给别的模块后再存起来。
+//   ③ 不用比较号的等价改写（Math.max(due, at) === at、相减取符号、排序后取头）；④ 读口或它的结果经函数返回值、参数一路传给别的函数、别的模块后再存起来（含把模块级对象当实参传进回调、由形参去存）。
 //   这几类在自测里各留一条「此刻扫不出」的样例（beyond），哪天扫得出了把它挪进正例。
 // 数值槽的上下限哪些是准入承诺（menu-admits；只按菜单数据分，不认动作名）：
 //   上限——读规则表给出的（小于安全整数上限）是真实上限，取上限必过准入；写成安全整数上限的是槽的结构上限（此刻有几件看 notes 与默认量），取上限只要求「要么接、要么由内核干净地拒」。
 //   下限——槽没有声明 suggest 的（默认量就是下限或规则表缺省量）取下限必过准入；声明了 suggest 的（默认量随所选候选变，如取用的投入分钟：慢的取法一件要好几分钟）
 //   下限是结构下限，取下限要么接、要么由内核带着看得懂的拒因（facts.reason）拒。菜单对玩家的承诺是「按默认量提交必接」（act/catalog.mjs 的不变量）。
-//   两头都经准入试写、不拷世界，不许崩、不许留痕。（这条分法暂按、待李白补裁：让菜单给出每个候选此刻真实的上下限要动槽声明与 wire 形状，另单。）
+//   两头都经准入试写、不拷世界，不许崩、不许留痕。
+//   阶段性简化（总纲 1.3.3；杜甫代李白 2026-12-15 裁定二，F:/dnd-tmp/pr151-approvals.md 文末）：结构边界不作准入承诺。原因：菜单现只承诺「按默认量提交必接」，numbers 的 min / max 是槽声明的结构界限；
+//   退场条件：另开小单让菜单给每个候选此刻真实的上下限（动 catalog 的槽声明、wire 形状、网页预填与读 range.max 的旧测），该单合入时撤掉这里「结构边界要么接要么拒」的口径，两头一律必过准入。
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -27,6 +29,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'acorn';
 import { saveSlot, loadSlot, replay_apply } from '../../server-plugin/index.mjs';
+import { REGISTERED_CODES } from '../../server-plugin/kernel/errors.mjs';
 import { saveDigest } from '../../server-plugin/kernel/save.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { dim, dimOrNull } from '../../server-plugin/kernel/dimensions.mjs';
@@ -361,6 +364,9 @@ function strayUses(src, words, inside = [], home = null) {
  * 先认函数里「沾了」的名字：初值用到 words 的局部名、再由它们算出来的局部名（反复推到不再多），以及回调的形参（回调挂在沾了的表达式上，如 读口(…).forEach((o) => …) 的 o）。
  * 违例两种：① 赋值的目标不是这个函数里声明的名字（模块级变量、全局对象，或它们的属性），而右边沾了；
  * ② 在模块级的名字（顶层声明的变量、引入的名字）上调方法（push、set、add…），而参数沾了。
+ * 函数里给函数外的对象起的局部别名照样算函数外的（R3 盲审）：const sink = CACHE、const { list } = STORE、const box = cond ? A : B、别名的别名——
+ * 局部名的初值（或后来赋给它的值）是一个名字、取属性、三目或逻辑式，而最里头的那个名字不是函数里声明的，这个局部名就指着函数外的对象（origins 反复推到不再多）；
+ * 调函数得来的值、新建的对象不算别名。
  * 经返回值交给调用方（调度本来就要把该叫醒的人交出去）、当参数传给别的函数，不在其列（跨函数的数据流是登记在文件头的理论边界）。没有这个函数即空表。
  * @param {string} src @param {readonly string[]} words @param {string} fn @returns {string[]}
  */
@@ -389,11 +395,35 @@ function leaksOut(src, words, fn) {
   }
   /** 赋值目标、方法调用最里头的那个对象。 @type {(n: any) => any} */
   const rootOf = (n) => (n.type === 'MemberExpression' ? rootOf(n.object) : n.type === 'ChainExpression' ? rootOf(n.expression) : n);
+  /** 一个式子若只是「指着某个已有的对象」（名字、取属性、三目、逻辑式、赋值式的右边），它最里头可能是哪些名字；调函数、新建对象、字面量不指着谁，交回空表。 @type {(n: any) => string[]} */
+  const pointsAt = (n) => (n === null || n === undefined ? [] : n.type === 'Identifier' ? [String(n.name)] : n.type === 'MemberExpression' ? pointsAt(n.object) : n.type === 'ChainExpression' || n.type === 'ParenthesizedExpression' ? pointsAt(n.expression)
+    : n.type === 'ConditionalExpression' ? [...pointsAt(n.consequent), ...pointsAt(n.alternate)] : n.type === 'LogicalExpression' ? [...pointsAt(n.left), ...pointsAt(n.right)] : n.type === 'AssignmentExpression' ? pointsAt(n.right) : []);
+  /** 局部名 → 它指着的函数外的名字（模块级变量、全局对象）：别名的别名一路推到头。 @type {Map<string, Set<string>>} */
+  const origins = new Map();
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const n of inside) {
+      const [targets, value] = n.type === 'VariableDeclarator' ? [namesIn(n.id), n.init] : n.type === 'AssignmentExpression' && n.left.type === 'Identifier' && local.has(n.left.name) ? [[String(n.left.name)], n.right] : [[], null];
+      const outer = pointsAt(value).flatMap((name) => (local.has(name) ? [...(origins.get(name) ?? [])] : [name]));
+      for (const target of targets) {
+        const known = origins.get(target) ?? new Set();
+        for (const name of outer) if (!known.has(name)) { known.add(name); grew = true; }
+        origins.set(target, known);
+      }
+    }
+  }
+  /** 这个名字指着的函数外的名字：不是函数里声明的即它自己，是局部别名即它的 origins，纯局部的为空。 @type {(name: string) => string[]} */
+  const outerOf = (name) => (local.has(name) ? [...(origins.get(name) ?? [])] : [name]);
   const hits = inside.filter((n) => {
-    if (n.type === 'AssignmentExpression') { const root = rootOf(n.left); return root.type === 'Identifier' && !local.has(root.name) && touches(n.right); }
+    // 给名字本身赋值（x = …）：只有函数外的名字才算往外存（给局部别名改指向不是）；给属性赋值（x.k = …）：x 是函数外的名字或指着函数外对象的局部别名都算。
+    if (n.type === 'AssignmentExpression') {
+      const root = rootOf(n.left);
+      const outside = root.type === 'Identifier' && (n.left.type === 'Identifier' ? !local.has(root.name) : outerOf(root.name).length > 0);
+      return outside && touches(n.right);
+    }
     if (n.type !== 'CallExpression' || n.callee.type !== 'MemberExpression') return false;
     const root = rootOf(n.callee.object);
-    return root.type === 'Identifier' && !local.has(root.name) && moduleLevel.has(root.name) && n.arguments.some(touches);
+    return root.type === 'Identifier' && outerOf(root.name).some((name) => moduleLevel.has(name)) && n.arguments.some(touches);
   });
   return [...new Set(hits.map((n) => Number(n.start)))].sort((a, b) => a - b).map((i) => lineAt(src, i));
 }
@@ -851,7 +881,7 @@ const DIMENSIONS = [
             assert.equal(started.ok, true, `${label}：菜单列出的 ${a.act} ${text(intent)} 点下去被写者拒：${started.code} ${text(started.facts ?? {})}`);
           }
           // 数值槽的两头（头一组默认组合下，别的数取默认量）：哪些是准入承诺、哪些只是槽的结构边界，按菜单数据分（见文件头）。
-          // 承诺的必过准入；结构边界要么接、要么由内核干净地拒（带内核错误码，不是崩溃；结构下限被拒还须带拒因）。都经准入试写，不拷世界；问完状态原样（下面统一核）。
+          // 承诺的必过准入；结构边界要么接、要么由内核干净地拒（内核登记的错误码，不是崩溃；拒因给了的在语言包里有说法；结构下限被拒还须带拒因）。都经准入试写，不拷世界；问完状态与存档摘要原样（下面统一核）。
           for (const [name, range] of Object.entries(a.numbers)) {
             for (const edge of ['min', 'max']) {
               const value = Number(Object(range)[edge]);
@@ -874,7 +904,7 @@ const DIMENSIONS = [
               const reason = plan.ok !== true ? plan.facts?.reason : Object(refusal).fields?.reason;
               const shown = plan.ok !== true ? text(plan) : String(refusal);
               if (code === null) continue;
-              if (!/^E-[A-Z]/.test(code)) wrong.push(`${at}：被拒得不干净（不是内核的拒收）：${shown}`);
+              if (!REGISTERED_CODES.has(code)) wrong.push(`${at}：被拒得不干净（不是内核登记的错误码）：${shown}`);
               else if (reason !== undefined && !said(reason)) wrong.push(`${at}：拒因 ${text(reason)} 在语言包里没有说法：${shown}`);
               else if (edge === 'min' && reason === undefined) wrong.push(`${at}：被拒却没带拒因：${shown}`);
             }
@@ -982,6 +1012,17 @@ const DIMENSIONS = [
       assert.deepEqual(leaksOut(stash('const HEARD_BY = new Map();', '  counterHeard(engine, state, at).forEach((o) => { HEARD_BY.set(o.counterparty, o); });'), HEARD, 'decidersAt'), ['counterHeard(engine, state, at).forEach((o) => { HEARD_BY.set(o.counterparty, o); });'], '反例：在回调里把读来的每一项塞进模块级的容器');
       assert.deepEqual(leaksOut(stash('', '  globalThis.lastHeard = spoken;'), HEARD, 'decidersAt'), ['globalThis.lastHeard = spoken;'], '反例：挂到全局对象上');
       assert.deepEqual(leaksOut(stash('const SEEN = new Set();', '  const mine = new Set(spoken);\n  mine.add(at);\n  SEEN.add(at);\n  let n = 0;\n  n = spoken.length;'), HEARD, 'decidersAt'), [], '函数里自己的容器随便用、模块级的容器里放不相干的东西、给局部名赋值：都不误伤');
+      // R3 盲审：函数里给模块级对象起个局部别名再存——别名照样算函数外的。
+      assert.deepEqual(leaksOut(stash('const CACHE = [];', '  const sink = CACHE;\n  sink.push(...spoken);'), HEARD, 'decidersAt'), ['sink.push(...spoken);'], '反例：模块级数组经局部别名转存');
+      assert.deepEqual(leaksOut(stash('const STORE = { heard: [] };', '  const { heard } = STORE;\n  heard.push(...spoken);'), HEARD, 'decidersAt'), ['heard.push(...spoken);'], '反例：解构出模块级对象里的容器再塞');
+      assert.deepEqual(leaksOut(stash('const STORE = { heard: [] };', '  const list = STORE.heard;\n  list.push(...spoken);'), HEARD, 'decidersAt'), ['list.push(...spoken);'], '反例：取模块级对象的属性存成局部名再塞');
+      assert.deepEqual(leaksOut(stash('const STORE = {};', '  const box = STORE;\n  box.last = spoken;'), HEARD, 'decidersAt'), ['box.last = spoken;'], '反例：经局部别名给模块级对象的属性赋值');
+      assert.deepEqual(leaksOut(stash('const CACHE = [];', '  const a = CACHE;\n  const b = a;\n  b.push(...spoken);'), HEARD, 'decidersAt'), ['b.push(...spoken);'], '反例：别名的别名');
+      assert.deepEqual(leaksOut(stash('const A = [];\nconst B = [];', '  let sink = null;\n  sink = at > 0 ? A : B;\n  sink.push(...spoken);'), HEARD, 'decidersAt'), ['sink.push(...spoken);'], '反例：先声明、后来才指到模块级对象上（三目两头都是）');
+      assert.deepEqual(leaksOut(stash('', '  const g = globalThis;\n  g.lastHeard = spoken;'), HEARD, 'decidersAt'), ['g.lastHeard = spoken;'], '反例：全局对象的局部别名');
+      assert.deepEqual(leaksOut(stash('const CACHE = [];', '  let sink = CACHE;\n  sink = spoken;'), HEARD, 'decidersAt'), [], '给局部别名本身改指向（不是往它指着的对象里写）不误伤');
+      assert.deepEqual(leaksOut(stash('const CACHE = [];', '  const mine = [];\n  const sink = mine;\n  sink.push(...spoken);\n  const { P: paths } = engine;\n  paths.minds_since(spoken[0]);\n  const copy = CACHE.slice();\n  copy.push(...spoken);\n  const old = CACHE;\n  old.push(at);'), HEARD, 'decidersAt'), [],
+        '函数里自己的对象的别名、形参里解构出来的对象、调函数得来的新对象随便用；模块级对象的别名里放不相干的东西：都不误伤');
       assert.deepEqual(leaksOut(sample, HEARD, 'noSuchFunction'), [], '没有这个函数即没有可查的');
       // ---- 真扫 ----
       const read = (/** @type {string} */ rel) => readFileSync(join(SERVER, ...rel.split('/')), 'utf8');
