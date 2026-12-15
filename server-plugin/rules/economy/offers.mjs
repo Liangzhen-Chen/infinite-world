@@ -339,8 +339,9 @@ function refusalOf(check) {
 
 /**
  * 一张单此刻挂不挂得出（纯读预核，不能即抛、带给玩家看的拒因）：数量为正整数；出物账户可支配；两头不是同一种货（differs）、都可交易；
- * 挂单人此刻做得了主（requireAble：昏着、睡着的人开不了口，E-ACT-CAPACITY，同各写者开工先判清醒；玩家与居民同一条）；本人这一头此刻成得了（requireSide：出物那一腿交得出，
- * 求的货交割之后自己收得下——求的是要容器装的东西而身上装不下，why_no_container；装它的容器正是要交出去的那几件，why_container_given_away）。
+ * 挂单人此刻做得了主（requireAble：昏着、睡着的人开不了口，E-ACT-CAPACITY，同各写者开工先判清醒；玩家与居民同一条）；出物那一腿此刻交得出（requireLeg）。
+ * 求的货自己此刻收不收得下，挂单时不拒（求物槽声明了 alike：想要哪种货不影响挂不挂得出；单可以先摆着，拿了容器回来就成）——但一挂出就由同一判法标出来：
+ * 挂单方那一头（requireDeliverable → requireSide）收不下时，挂单人自己与旁人的挂单视野都带 makerCannot，居民看眼前作数的单里没有它，别人应单被拒 why_maker_no_container，不是静默的死单。
  * 「挂得出」只此一处核：挂单与还价的落账（postRow）、玩家写者的解析期与写入期、菜单候选的准入试解析同用——菜单上能点的挂单，写者不会到写入时才拒。
  * 求物只给资源代号：收货进挂单方的哪一户到写入时才定（账本唯一入账点），那一户的核对留在 postRow。
  * @param {OfferEngine} engine @param {object} state @param {{from: unknown, qty: unknown, wantResource: unknown, wantQty: unknown}} q
@@ -354,7 +355,7 @@ export function requirePostable(engine, state, q) {
   if (!differs(engine, fromText, wanted)) throw param('postOffer: an offer must exchange different resources');
   for (const resource of [give.resource, wanted]) requireTradable(engine, resource);
   requireAble(engine, state, give.holder, false);
-  requireSide(engine, state, { give: fromText, giveQty: BigInt(String(q.qty)), takeResource: wanted, takeQty: BigInt(String(q.wantQty)) });
+  requireLeg(engine, state, fromText, BigInt(String(q.qty)));
 }
 
 /**
@@ -625,8 +626,8 @@ function requireLeg(engine, state, text, qty, why = LEG_WHY.own) {
 /**
  * 一方在一笔交换里的那一头此刻成不成（纯读预核，不能即 E-ACT-PRECONDITION、带给玩家看的拒因）：交出的那一腿交得出（requireLeg），
  * 收进的那一腿交割之后收得下（trade.mjs#requireRoomToReceive：把交出的那一腿当「已经离手」算——拿自己仅有的空罐换水，罐一交出去水就没处装；与交割时逐腿再核同一个守卫、同一个数）。
- * 「一头成不成」只此一处核，挂单方、应单方，玩家、居民都是它：挂单与还价（requirePostable）、续期（requireRenewable）、别人摆着的单上挂单方那一头
- * （requireDeliverable：应单预核、挂单视野的 makerCannot、居民看眼前的单作不作数）、应单方这一头（requireAcceptable 与挂单视野的 cannot）。
+ * 「一头成不成」只此一处核，挂单方、应单方，玩家、居民都是它：摆着的单上挂单方那一头（requireDeliverable：应单预核、挂单视野的 makerCannot——挂单人自己的单也标、
+ * 居民看眼前的单作不作数）、应单方这一头（requireAcceptable 与挂单视野的 cannot）。挂单、还价、续期不在这里拒收不下（见 requirePostable），挂出之后由上面两头标出、拦住。
  * 拒因键按这是谁的那一头取（trade.mjs#LEG_WHY：缺省是本人自己；别人摆着的单上挂单方那一头用 maker 那一套）。
  * @param {OfferEngine} engine @param {object} state @param {{give: string, giveQty: bigint, takeResource: string, takeQty: bigint}} side give 是交出那一腿的账户串
  * @param {import('./trade.mjs').LegWhy} [why]
@@ -675,7 +676,7 @@ export function renewOffer(engine, state, args, tx) {
 /**
  * 这张单此刻续不续得了（纯读预核，不能即抛、带拒因；返回那张单）：只许原挂单人（by）；单仍作数；是摆着的单——议价串里当面说的话不能续（why_word_not_renewable：
  * 一句话过了就过了，要接着谈就再说一句；续得了的话能把对方无限锁在一串里）；新到期是晚于旧到期、也晚于此刻的整数分钟；人仍在摊前（why_not_same_place）、
- * 做得了主（requireAble：昏着的人续不了；手上正忙不拦——一边干活一边看摊的人照样可以把牌子多摆一会儿）、本人这一头仍成得了（requireSide，己方拒因：出物仍交得出、求的货交割之后仍收得下）。
+ * 做得了主（requireAble：昏着的人续不了；手上正忙不拦——一边干活一边看摊的人照样可以把牌子多摆一会儿）、出物那一腿仍交得出（requireLeg，己方拒因；求的货收不收得下同挂单，不在这里拒，由挂单视野标出）。
  * 「续不续得了」只此一处核：renewOffer 的落账、玩家写者的解析期与写入期、菜单候选的准入试解析同用。
  * @param {OfferEngine} engine @param {object} state @param {Record<string, unknown>} q {offer, by, expiresAtMinute} @returns {Offer}
  */
@@ -688,7 +689,7 @@ export function requireRenewable(engine, state, q) {
   if (!Number.isSafeInteger(expires) || Number(expires) <= o.expiresAtMinute || Number(expires) <= clockMinute(engine, state)) throw param('renewOffer: expiresAtMinute must be an integer minute after the current expiry and after now');
   if (!makerPresent(engine, state, o)) throw refuse(`renewOffer: ${o.maker} has left ${o.place}`, { reason: 'why_not_same_place' });
   requireAble(engine, state, o.maker, false);
-  requireSide(engine, state, { give: giveLot(engine, state, o), giveQty: o.give.qty, takeResource: o.want.resource, takeQty: o.want.qty });
+  requireLeg(engine, state, giveLot(engine, state, o), o.give.qty);
   return o;
 }
 

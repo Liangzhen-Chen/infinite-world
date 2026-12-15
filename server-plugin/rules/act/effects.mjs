@@ -3,6 +3,7 @@
 // 本阶段只实现 primitive 输出（加载期已核）。不认任何族或原语代号。
 
 import { KernelError } from '../../kernel/errors.mjs';
+import { fixedUnits } from '../../kernel/det-math.mjs';
 import { evaluateRX } from '../../kernel/rx.mjs';
 import { nsReadsFor } from './catalog.mjs';
 
@@ -36,6 +37,14 @@ function fromCtx(ctx, src) {
   return cur;
 }
 
+/** 数值槽填的数大得算不过来时给玩家看的拒因键（语言包 world/i18n/labels.zh.json 的同名条目）。 */
+const WHY_NUMBER_TOO_BIG = 'why_number_too_big';
+/** 这个槽位值是不是一个定点数装不下的数（kernel/det-math.mjs#fixedUnits 的值域之外）；代号槽（字符串）恒为否。 @param {unknown} v @returns {boolean} */
+function tooBig(v) {
+  if (typeof v !== 'number') return false;
+  try { fixedUnits(v); return false; } catch { return true; }
+}
+
 /**
  * @param {string} familyId
  * @param {{act: string, actor: string | null, target: string | null, slot: Record<string, string | number>, slotTable: Record<string, string>}} ctx
@@ -52,7 +61,8 @@ export function effects(engine, state, familyId, ctx) {
     for (const [p, tree] of Object.entries(out.paramsRX)) {
       try { setPath(params, p, evaluateRX(tree, {}, reads)); } catch (e) {
         if (e instanceof KernelError) throw e;
-        throw new KernelError('E-EFF-RX', {}, `${familyId}.${p}: ${e instanceof Error ? e.message : String(e)}`);
+        // 算不出来若是因为玩家填的数大得定点数装不下（菜单的数值栏上限是结构上限），带上给玩家看的拒因；别的算式错照旧不带。
+        throw new KernelError('E-EFF-RX', Object.values(ctx.slot).some(tooBig) ? { reason: WHY_NUMBER_TOO_BIG } : {}, `${familyId}.${p}: ${e instanceof Error ? e.message : String(e)}`);
       }
     }
     return Object.freeze({ kind: out.kind, op: out.op, params });

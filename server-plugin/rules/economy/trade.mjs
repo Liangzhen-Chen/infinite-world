@@ -213,8 +213,8 @@ function requireOffRoad(engine, state, resources, ids, what) {
  * 收货这一头交割之后装不装得下（不能即 E-ACT-PRECONDITION，带拒因）——买卖各处问「收不收得下」只经这一处：有身体的人（hasBody）把要容器装的东西（水）收到随身，
  * 交割之后随身的容器须还装得下 qty 件；判法只在 place/resource-field.mjs#requireContainerRoom（与拿起放着的水同一处）；组织、地点这类没有身体的抽象持有人不带容器，不问。
  * leaving 是同一笔里这个收货人自己要交出去的那一腿（账户与件数；没有对交的一腿为 null）：交的若是容器，按它们已经离手算——拿自己仅有的空罐换水，罐一交出去水就没处装。
- * 调用方（全部）：成交与转让的收货一腿（requireRoomOnLeg：交割前按前态、逐腿交割时按真实的交割后状态）；挂单与还价（offers.mjs#requirePostable）、续期（requireRenewable）、
- * 挂单方那一头（requireDeliverable：应单预核、挂单视野的 makerCannot、居民看眼前的单作不作数 observer.mjs#offersStanding）、应单方这一头（requireTakerSide：应单预核与挂单视野的 cannot）。
+ * 调用方（全部）：成交与转让的收货一腿（requireRoomOnLeg：交割前按前态、逐腿交割时按真实的交割后状态）；offers.mjs#requireSide 一处——摆着的单上挂单方那一头
+ * （requireDeliverable：应单预核、挂单视野的 makerCannot、居民看眼前的单作不作数 observer.mjs#offersStanding）与应单方这一头（requireAcceptable、挂单视野的 cannot）。
  * 拒因键按这是谁收货取（LEG_WHY：room 是本来就装不下，roomAfter 是容器交出去才装不下；缺省是本人自己，别人摆着的单上挂单方收不下用 maker 那一套）。
  * @param {TradeEngine} engine @param {object} state @param {string} holder @param {string} resource @param {bigint} qty @param {LegWhy} [why]
  * @param {Readonly<{account: string, qty: bigint}> | null} [leaving]

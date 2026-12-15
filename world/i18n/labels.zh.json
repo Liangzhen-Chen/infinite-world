@@ -114,6 +114,9 @@
  "why_no_container": {
   "label": "身上没有还装得下的容器"
  },
+ "why_number_too_big": {
+  "label": "这个数太大了，算不过来：填小一些"
+ },
  "why_container_given_away": {
   "label": "装这些东西的容器正是你要交出去的：容器一离手，身上就没处装了"
  },
@@ -370,6 +373,10 @@
  "E-EFF-PARAM": {
   "label": "没能结算",
   "hint": "这件事没能结算，换个选项或数值再试。"
+ },
+ "E-EFF-RX": {
+  "label": "没能算出结果",
+  "hint": "这组选项或数值算不出结果，换个数值再试。"
  },
  "E-LEDGER-NEGATIVE": {
   "label": "数量不够",

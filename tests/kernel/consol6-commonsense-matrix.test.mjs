@@ -22,8 +22,8 @@
 //   下限——槽没有声明 suggest 的（默认量就是下限或规则表缺省量）取下限必过准入；声明了 suggest 的（默认量随所选候选变，如取用的投入分钟：慢的取法一件要好几分钟）
 //   下限是结构下限。结构边界（上、下限都一样）要么接、要么由内核干净地拒：内核登记的错误码、错误码与拒因在语言包里都有说法、必带拒因（facts.reason）。菜单对玩家的承诺是「按默认量提交必接」（act/catalog.mjs 的不变量）。
 //   两头都经准入试写、不拷世界，不许崩、不许留痕。
-//   未裁定的偏离（放行前置条件，待亮圳本人拍板；杜甫代李白 2026-12-15 的代裁不作依据，亮圳回话后这里换成原话）：结构边界不作准入承诺。原因：菜单现只承诺「按默认量提交必接」，numbers 的 min / max 是槽声明的结构界限；
-//   拟定的退场条件：另开小单让菜单给每个候选此刻真实的上下限（动 catalog 的槽声明、wire 形状、网页预填与读 range.max 的旧测），该单合入时撤掉这里「结构边界要么接要么拒」的口径，两头一律必过准入。
+//   阶段性简化（总纲 1.3.3；亮圳 2026-12-15 Slack 原话：「行。本单先保证默认预填可做成、改极端数被干净拒绝并写明原因；另开小单在栏旁显示真实上下限，做完撤掉临时口径。」）：结构边界不作准入承诺。原因：菜单现只承诺「按默认量提交必接」，numbers 的 min / max 是槽声明的结构界限；
+//   退场条件（照亮圳原话）：另开小单在数值栏旁显示每个候选此刻真实的上下限（动 catalog 的槽声明、wire 形状、网页预填与读 range.max 的旧测），该单做完撤掉这里「结构边界要么接要么拒」的临时口径，两头一律必过准入。
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -1089,7 +1089,7 @@ const DIMENSIONS = [
       // 登记在文件头的 leaksOut 理论边界：这几种此刻扫不出。哪天扫得出了，把它挪进上面的反例。
       const beyondLeaks = [
         stash('', '  engine.remember(spoken);'),
-        stash('const HEARD_LOG = [];', '  const put = (o) => HEARD_LOG.push(o);\n  spoken.forEach(put);'),
+        stash('const HEARD_LOG = [];', '  const put = (x) => HEARD_LOG.push(x);\n  spoken.forEach(put);'),
         stash('', '  writePath(state, engine.P.heard(), spoken, tx);'),
       ];
       for (const src of beyondLeaks) assert.deepEqual(leaksOut(src, HEARD, 'decidersAt'), [], `登记在案的理论边界（此刻扫不出）：${src.split('\n').filter((line) => line.includes('spoken') && !line.includes('counterHeard') && !line.includes('return')).join(' / ')}`);
