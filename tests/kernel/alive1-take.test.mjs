@@ -388,7 +388,7 @@ test('12. 放下的容器不再盛水：经真实的 stow 把锅、罐逐件放�
     const joined = g.submitProposal({ effects: [{ op: 'move', subject: other, to: g.menu(null).here.place }] });
     assert.equal(joined.ok, true, JSON.stringify(joined));
     // 挂着持有边的逐件物不经 transfer 转手（PR #151：转让与成交同一套交割守卫），容器少下来走真实的存放：逐件放下（stow 的 put），装在随身包里的先取出来（takeout）。
-    const stowDir = (handler) => { const e = g.engine.vocab.families.stow_direction.entries; return Object.keys(e).sort().find((k) => e[k].handler === handler); };
+    const stowDir = (handler) => { const e = Object(g.engine.vocab).families.stow_direction.entries; return Object.keys(e).sort().find((k) => e[k].handler === handler); };
     const stowOne = (account, handler) => g.submitProposal({ effects: [{ op: 'stow', actor: who, account, qty: 1, direction: stowDir(handler) }] });
     const instanceOf = (key) => key.slice(String(Object(ruleValue(g.engine.docData, 'economyLedger', 'account')).instanceLotPrefix).length);
     for (const res of gone) {

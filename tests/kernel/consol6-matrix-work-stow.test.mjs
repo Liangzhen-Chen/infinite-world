@@ -208,13 +208,14 @@ export const CELLS = {
       assert.ok(away.length > 0, '前提：家里放着身上没有的货');
       for (const resource of away) assert.equal(card(g, PICK)?.slots.goods.includes(resource) ?? false, false, `隔着村子：家里的 ${resource} 不进拿起候选`);
       assert.ok(card(g, act).slots.place.some((/** @type {string} */ p) => townOf(g, p) === homeTown), '回老家聚落的地点在步行候选里');
-      // 眼前的取用点是当地的：站到那个聚落的一处取用点地标上（人已在的这一处就是的话不用再走），眼前列出的取用点不为空、都归那个聚落。
+      // 眼前的取用点是当地的：站到那个聚落的一处取用点地标上（人已在的这一处就是的话不用再走），眼前列出的取用点不为空、脚下这一处在其中、没有一处是老家聚落的。
       const point = drawnAt(g.engine, g.state, far).length > 0 ? far : landmarks.find((p) => drawnAt(g.engine, g.state, p).length > 0 && card(g, act).slots.place.includes(p));
       assert.ok(point !== undefined, '前提：那个聚落有一处走得到的取用点地标');
       if (point !== far) walkTo(g, point);
       const sources = g.menu().scene.sources;
       assert.ok(sources.length > 0, '到了取用点：眼前列出的取用点不为空');
-      assert.deepEqual(sources.filter((/** @type {any} */ x) => townOf(g, x.place) !== farTown), [], '眼前的取用点都归所在的这个聚落，没有老家的');
+      assert.ok(sources.some((/** @type {any} */ x) => x.place === point), '脚下这一处取用点在眼前列出的取用点里');
+      assert.deepEqual(sources.filter((/** @type {any} */ x) => townOf(g, x.place) === homeTown), [], '眼前的取用点没有一处是老家聚落的');
     }),
     'mid-change': cell('走到半路人昏过去的三种落位：聚落里的近路按已走比例落在线上（走过的路算数，剩下的工夫比全程短）；直线走出本聚落地界的远路退回地界之内、走出去的那截不记（登记的阶段性简化 DEBT-151-1）；聚落之间的路网段退回身后的节点（登记的阶段性简化 C）；三种都不留活动记录、货不少、没到不算到', async (act) => {
       const base = await home();

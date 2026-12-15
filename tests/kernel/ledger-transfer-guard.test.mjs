@@ -9,6 +9,7 @@ import { dim } from '../../server-plugin/kernel/dimensions.mjs';
 import { openAccount, isSpendable, isPiece, postMaterialized, lotSpot } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { controlledEntities, controlledByPlayer } from '../../server-plugin/rules/social/control.mjs';
+import { holdersOf } from '../../server-plugin/rules/social/holdings.mjs';
 import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
 import { bootRaw } from '../support/raw-boot.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
@@ -121,11 +122,15 @@ test('3 偷转他人私户：另一个 person 名下的可支配账户转给化�
   assert.deepEqual(snap(g), before2, '整笔回滚');
 });
 
-test('4 合法：化身把自己名下（随身）的每一种可支配钱物各转 1 给他人，逐笔通过；两边一减一增、来源去处累计不变、守恒', () => {
+test('4 合法：化身把自己名下（随身）的每一种可支配钱物各转 1 给他人——钱与散货逐笔通过，两边一减一增；挂着持有边的逐件物被拒 why_held_piece、两边都不变；来源去处累计不变、守恒', () => {
   const { g, avatar, other } = boot('legit', true);
   // 随身 = 批次没有落点（放在落脚处的口粮不算随身，ALIVE-1 #84）。
   const own = accountsOf(g.engine, g.state, avatar).filter((a) => a.balance > 0 && isSpendable(g.engine, a.purpose) && lotSpot(g.engine, g.state, a.account) === null);
-  assert.ok(own.length >= 2, '前提：化身有至少两种钱物');
+  // 挂着持有边的逐件物（随身带着、穿着、装在包里）不经转让转手（PR #151：转让与成交同一套交割守卫）；批次键去掉实例批次前缀就是那一件的 id。
+  const prefix = String(Object(ruleValue(g.engine.docData, 'economyLedger', 'account')).instanceLotPrefix);
+  const heldPiece = (a) => isPiece(g.engine, a.account) && holdersOf(g.engine, g.state, a.key.slice(prefix.length)).length > 0;
+  assert.ok(own.filter((a) => !heldPiece(a)).length >= 2, '前提：化身有至少两种不挂持有边的钱物');
+  assert.ok(own.filter(heldPiece).length >= 1, '前提：化身有至少一件挂着持有边的逐件物');
   const totals = clone(g.state.ledgerTotals);
   for (const a of own) {
     const to = accountsOf(g.engine, g.state, other).find((x) => x.resource === a.resource && x.key === a.key)?.account ?? (() => {
@@ -139,7 +144,16 @@ test('4 合法：化身把自己名下（随身）的每一种可支配钱物各
     const carried = () => accountsOf(g.engine, g.state, other).filter((x) => x.resource === a.resource && x.purpose === a.purpose && lotSpot(g.engine, g.state, x.account) === null);
     const sum = () => carried().reduce((n, x) => n + x.balance, 0);
     const before = sum();
+    const held = heldPiece(a);
     const r = steal(g, a.account, to, 1);
+    if (held) {
+      assert.equal(r.ok, false, `${a.account}：${JSON.stringify(r)}`);
+      assert.equal(r.code, 'E-ACT-PRECONDITION', `${a.account}：${JSON.stringify(r)}`);
+      assert.equal(r.facts?.reason, 'why_held_piece', `${a.account}：${JSON.stringify(r)}`);
+      assert.equal(accountsOf(g.engine, g.state, avatar).find((x) => x.account === a.account).balance, a.balance, a.account);
+      assert.equal(sum(), before, to);
+      continue;
+    }
     assert.equal(r.ok, true, `${a.account}：${JSON.stringify(r)}`);
     assert.equal(accountsOf(g.engine, g.state, avatar).find((x) => x.account === a.account).balance, a.balance - 1, a.account);
     assert.equal(sum(), before + 1, to);
