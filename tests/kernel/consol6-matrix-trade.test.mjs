@@ -14,7 +14,7 @@ import { drawHere, drawnRoom, vesselOf } from '../../server-plugin/rules/place/r
 import { minutesPerDay } from '../../server-plugin/rules/time_env/calendar.mjs';
 import { offerOrNull, tradeRecords } from '../support/ledger-num.mjs';
 import {
-  actionRows, addPartner, blocked, card, carried, cell, chooseOrigin, conserved, edges, facilityOf, foreignPlace, fork, inHandOf, instancePrefix, laid, liquidAt, moveTo, now, ok, once, openBare, play, rebase, refusedClean, registerCells, registering,
+  actionRows, addPartner, blocked, card, carried, cell, chooseOrigin, conserved, edges, facilityOf, foreignPlace, fork, grant, inHandOf, instancePrefix, laid, liquidAt, moveTo, now, ok, once, openBare, play, rebase, refusedClean, registerCells, registering,
   saveLoadCell, snap, spot, stow, total, tx, untilBusy, walkTo, whole, wornKind,
 } from '../support/consol6-matrix.mjs';
 
@@ -81,7 +81,7 @@ const acceptBy = (/** @type {any} */ g, /** @type {string} */ id, /** @type {any
 const DRAWN = 5;
 /**
  * 水要容器装的情景：化身（甲）走到井边真打了 DRAWN 件水；另一个受控的人（乙）站在跟前，却把随身的容器全放在了脚下——他身上再没有装得下水的地方。
- * 交回 {g, d（井里那种要容器装的东西）, water（甲随身的那批水）, pickUp（让乙从脚下拿起一只空容器）}。
+ * 交回 {g, d（井里那种要容器装的东西）, water（甲随身的那批水）, vessels（乙放下的各批容器）, pickUp（让乙从脚下拿起一只空容器）}。
  */
 async function waterForTheEmptyHanded() {
   const g = fork(await pair());
@@ -104,7 +104,7 @@ async function waterForTheEmptyHanded() {
     ok(stow(g, down.account, 1, 'pick', g.partner), '乙拿起一只空容器');
     assert.ok(drawnRoom(g.engine, g.state, g.partner, d) >= 1, '前提：乙拿起容器后装得下水了');
   };
-  return { g, d, water, pickUp };
+  return { g, d, water, vessels, pickUp };
 }
 /** 两个人各自的（钱, 货）件数。 */
 const holdings = (/** @type {any} */ g, /** @type {string} */ coin, /** @type {string} */ goods) => [g.who, g.partner].map((id) => [total(g, coin, id), total(g, goods, id)]);
@@ -608,6 +608,41 @@ export const PRIMITIVES = {
       assert.ok(typeof said === 'string' && said.length > 0, '语言包登记了「挂单人收不下」这条拒因的说法');
       conserved(g, '卖水之后');
       whole(g, '卖水之后', [g.who, g.partner]);
+    }),
+    cell('拿自己仅有的空罐换水换不成：没带别的容器的人身上只有一只散货空罐，拿它当货款换水——两腿不论谁写在前都被拒并说明「没有装得下的容器」，应一张拿罐换水的单同样被拒、菜单的「此刻做不了」也这么写，零变化、不记成交；他有两只罐、付出一只还剩一只时，同一笔就成了', async () => {
+      // 散货空罐（没有持有边、当面转得了手）经开局来源入账：与乙放下的那些容器同一种货，只是不是逐件物。
+      const withJars = async (/** @type {number} */ n) => {
+        const s = await waterForTheEmptyHanded();
+        const account = grant(s.g, s.g.partner, s.vessels[0].resource, n);
+        assert.ok(account !== null, '前提：给乙入账散货罐');
+        const jar = carried(s.g, s.g.partner).find((a) => a.account === account);
+        assert.ok(jar !== undefined && jar.balance === n && isLoose(s.g.engine, jar.account) && edges(s.g, jar.account, s.g.partner).length === 0 && vesselOf(s.g.engine, s.g.state, jar.account) !== null, '前提：乙随身有这几只散货空罐（是容器、不挂持有边）');
+        assert.ok(drawnRoom(s.g.engine, s.g.state, s.g.partner, s.d) >= 1, '前提：罐还在身上时乙装得下水');
+        return { ...s, jar };
+      };
+      /** 这个人随身的散货罐有几只（放下的、逐件的不算）。 */
+      const looseJars = (/** @type {any} */ w, /** @type {string} */ who, /** @type {string} */ resource) => carried(w, who).filter((a) => a.resource === resource && isLoose(w.engine, a.account)).reduce((n, a) => n + a.balance, 0);
+      // 反例：乙只有一只罐。
+      const { g, d, water, jar } = await withJars(1);
+      const swap = (/** @type {any} */ w, /** @type {any} */ waterLot, /** @type {any} */ jarLot, /** @type {boolean} */ jarLegFirst) => w.submitProposal({ effects: [jarLegFirst
+        ? { op: 'trade', from: jarLot.account, qty: 1, counterFrom: waterLot.account, counterQty: 1 }
+        : { op: 'trade', from: waterLot.account, qty: 1, counterFrom: jarLot.account, counterQty: 1 }] });
+      for (const jarLegFirst of [false, true]) {
+        refusedClean(g, () => swap(g, water, jar, jarLegFirst), { code: 'E-ACT-PRECONDITION', reason: 'why_no_container' }, `拿仅有的一只空罐换水（${jarLegFirst ? '罐那一腿写在前' : '水那一腿写在前'}）`);
+      }
+      const id = posted(g, water, 1, jar.resource, 1);
+      assert.equal(card(g, ACCEPT, g.partner)?.slots.offer.includes(id) ?? false, false, '付出这只罐就没处装水：这张拿罐换水的单不进乙的应单候选');
+      assert.equal(blocked(g, ACCEPT, g.partner).find((/** @type {any} */ u) => u.slots.offer === id)?.facts.reason, 'why_no_container', '乙的「此刻做不了」写明没有装得下的容器');
+      refusedClean(g, () => acceptBy(g, id, jar), { code: 'E-ACT-PRECONDITION', reason: 'why_no_container' }, '拿仅有的一只空罐应换水的单');
+      assert.deepEqual([total(g, d.product), total(g, d.product, g.partner), looseJars(g, g.who, jar.resource), looseJars(g, g.partner, jar.resource), offer(g, id).status, tradeRecords(g.engine, g.state).length], [DRAWN, 0, 0, 1, 'open', 0], '水与罐都没动，单还摆着，不记成交');
+      // 正例：乙有两只罐，付出一只还剩一只装水。
+      const two = await withJars(2);
+      assert.deepEqual([looseJars(two.g, two.g.who, two.jar.resource), looseJars(two.g, two.g.partner, two.jar.resource)], [0, 2], '前提：散货罐甲没有、乙两只');
+      ok(swap(two.g, two.water, two.jar, false), '还剩一只罐装水：拿一只罐换水成了');
+      assert.deepEqual([total(two.g, two.d.product), total(two.g, two.d.product, two.g.partner), looseJars(two.g, two.g.who, two.jar.resource), looseJars(two.g, two.g.partner, two.jar.resource)], [DRAWN - 1, 1, 1, 1], '水恰有 1 件到了乙手里，罐恰有 1 只到了甲手里');
+      assert.equal(tradeRecords(two.g.engine, two.g.state).length, 1, '记一笔成交');
+      conserved(two.g, '拿罐换水之后');
+      whole(two.g, '拿罐换水之后', [two.g.who, two.g.partner]);
     }),
   ],
   provision: [

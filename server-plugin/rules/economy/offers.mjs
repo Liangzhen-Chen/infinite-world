@@ -28,8 +28,8 @@ import { controlledByPlayer } from '../social/control.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { registerTerminationCleanup, registerAwayHandler } from '../lifecycle/terminate.mjs';
 import { awake } from '../body/action-capacity.mjs';
-import { LEDGER, parseAccount, isSpendable, isPiece, lotFor, inHand, vocabEntry, FAM, requireTradable, carriedNow, qtyOf, readQty } from './ledger.mjs';
-import { bilateralTrade, tradeWindow, whereOf, requireCommandable, receivingAccount, onTheRoad, requireHandOver, requireInHand, requireLooseLot, requireRoomToReceive, hasBody, LEG_WHY } from './trade.mjs';
+import { LEDGER, parseAccount, isSpendable, isPiece, lotFor, inHand, vocabEntry, FAM, requireTradable, carriedNow, physicalItemOf, qtyOf, readQty } from './ledger.mjs';
+import { bilateralTrade, meetingPlace, tradeWindow, whereOf, requireCommandable, receivingAccount, onTheRoad, requireHandOver, requireInHand, requireLooseLot, requireRoomToReceive, hasBody, LEG_WHY } from './trade.mjs';
 import { offersKnown } from '../social/observer.mjs';
 
 const STATUS = Object.freeze({ open: 'open', filled: 'filled', cancelled: 'cancelled', expired: 'expired', countered: 'countered' });
@@ -778,7 +778,7 @@ export const intoHand = (engine, state, holder, resource, purpose, tx) => lotFor
 /**
  * 这张单此刻应不应得成（纯读预核，给可读的拒因；返回那张单）。「应得成」只此一处核：acceptOffer 的落账（玩家的原语与居民的决策同一入口）、玩家写者的解析期与写入期、菜单应单候选的准入试解析同用：
  * 单仍作数（成交过、撤了、过期的单不谈别的）；定向的单只认定向对象；对方当面说的话听到了才接得了（requireHeard：不抢接）；
- * 同处——有挂单处的单，应单方须就站在那一处；没有挂单处的单（挂单方没有位置：组织这类抽象持有人）只有双方都有位置、又不在一处才拒（同 trade.mjs 成交的位置约定：有位置的实体必同处）（why_not_same_place）；
+ * 同处——有挂单处的单，应单方须就站在那一处、挂单人也还在摊前（requireFacing：why_not_same_place / why_maker_away）；双方同处只问 trade.mjs#meetingPlace 一处（与成交、转让同一判法：交实物才问；有身体的人没有位置即拒、组织这类抽象持有人不作位置判定；why_not_same_place），没有挂单处的单全靠它；
  * 再核挂单方那一头（requireDeliverable：人在摊前、不在途、做得了主腾得出手、出物交得出——他挂单后吃了、用了、放下了、昏过去了，这张单眼下就成不了，应单方凑够自己这边也没用），
  * 应单方自己做得了主、腾得出手（requireFree），再核应单方自己付款那一腿（requireLeg：随身够即过；放下了没拿起说「先拿起」；合计仍不够说「数量不够」并带实有与所需），
  * 最后核应单方收得下单上的货（trade.mjs#requireRoomToReceive：单上卖的是要容器装的东西——如水——而他随身的容器装不下，why_no_container；与交割时核收货一腿同一处判）。
@@ -792,11 +792,10 @@ function requireAcceptable(engine, state, effect) {
   const taker = parseAccount(engine, from).holder;
   if (o.counterparty !== null && taker !== o.counterparty) throw refuse(`acceptOffer: ${o.id} is directed at ${o.counterparty}, not ${taker}`);
   requireHeard(engine, o, clockMinute(engine, state));
-  const apart = o.place !== null ? !offerHere(engine, state, taker, o) : (() => {
-    const [a, b] = [whereOf(engine, state, o.maker), whereOf(engine, state, taker)];
-    return a !== null && b !== null && a[0] !== b[0];
-  })();
-  if (apart) throw refuse(`${taker} is not where ${o.id} stands (${o.place})`, { reason: 'why_not_same_place' });
+  // 有挂单处的单：应单方须就站在那一处、挂单人也还在摊前（requireFacing，与还价同一处核：单挂在原地）。
+  if (o.place !== null) requireFacing(engine, state, o, taker);
+  // 双方同处一律只问 trade.mjs#meetingPlace（与成交、转让同一判法、同一条拒因；本文件不另算）：没有挂单处的单（挂单方挂单时没有位置）全靠它。
+  meetingPlace(engine, state, o.maker, taker, [o.give.resource, o.want.resource].some((r) => physicalItemOf(engine, r) !== null));
   requireDeliverable(engine, state, o);
   requireFree(engine, state, taker, false);
   requireLeg(engine, state, from, o.want.qty);

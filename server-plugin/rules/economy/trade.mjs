@@ -82,14 +82,14 @@ export function whereOf(engine, state, id) {
 const WHY_NOT_SAME_PLACE = 'why_not_same_place';
 
 /**
- * 唯一的同处判法（双边成交 bilateralTrade 与转让原语 transferWriter 同用；李白 12-15 R3 裁定收口）：交实物（physical）须双方同处一地，
+ * kernelApi meetingPlace：唯一的同处判法（双边成交 bilateralTrade、转让原语 transferWriter 与应单前的预核 offers.mjs#requireAcceptable 同用；李白 12-15 R3 裁定收口）：交实物（physical）须双方同处一地，
  * 不在一处即 E-ACT-PRECONDITION，带拒因 why_not_same_place。
  * 两边都有位置即须在同一地点（zoneAt 相同）；一边是地点行即另一边须在该地点里（链上有它）；
  * 没有位置的一方：有身体的人（hasBody：还没落地，或所在的格不属任何地点）——不知道他在哪儿，实物当面交不到他手里，拒，不默认放行（ALIVE-1，李白 12-01 批 Q4）；
  * 没有身体的抽象持有人（组织等）——不作位置判定（同账本的现有约定）。不交实物时一概不拒。返回成交地点（无从判定即 null）。
  * @param {TradeEngine} engine @param {object} state @param {string} a @param {string} b @param {boolean} physical @returns {string | null}
  */
-function meetingPlace(engine, state, a, b, physical) {
+export function meetingPlace(engine, state, a, b, physical) {
   const wa = whereOf(engine, state, a);
   const wb = whereOf(engine, state, b);
   if (wa === null || wb === null) {
@@ -222,14 +222,22 @@ export function requireRoomToReceive(engine, state, holder, resource, qty, why =
 /**
  * 一腿货当面交到对方手里的前置守卫——全书唯一一处，双边成交（bilateralTrade）的每一腿与转让原语（transferWriter）同调（应单 offers.mjs#acceptOffer 经 bilateralTrade 同走）：
  * 转出那一户的 qty 件交得了手（requireHandOver：没放在某处、逐件物不挂着持有边、容器里没盛着取来的东西），收货那一户不是挂着持有边的逐件物（requireLooseLot），
- * 收货的人把货收到随身时装得下（requireRoomToReceive：要容器装的东西须随身容器还有余量；收进放在某处的户不问——那样的户本入口本来就不收）。
+ * 收货的人把货收到随身时装得下（requireRoomOnLeg → requireRoomToReceive：要容器装的东西须随身容器还有余量；收进放在某处的户不问——那样的户本入口本来就不收）。
  * 挂着随身、穿戴边的逐件物因此哪条路都转不走（只动余额不动边会把物与账拆成两半；阶段性简化见 requireHandOver）；没容器的人哪条路都收不下水。
  * @param {TradeEngine} engine @param {object} state @param {{fromText: string, toText: string, qty: bigint}} leg
  */
 function requireLegHandOver(engine, state, { fromText, toText, qty }) {
   requireHandOver(engine, state, fromText, qty);
+  requireLooseLot(engine, state, parseAccount(engine, toText), toText);
+  requireRoomOnLeg(engine, state, toText, qty);
+}
+
+/**
+ * 这一腿的收货户收不收得下（requireRoomToReceive；收进放在某处的户不问）。两处同调：交割前的守卫（requireLegHandOver），与双边成交逐腿交割时每一腿交之前照当下状态的再核（bilateralTrade）。
+ * @param {TradeEngine} engine @param {object} state @param {string} toText @param {bigint} qty
+ */
+function requireRoomOnLeg(engine, state, toText, qty) {
   const to = parseAccount(engine, toText);
-  requireLooseLot(engine, state, to, toText);
   if (lotSpot(engine, state, toText) === null) requireRoomToReceive(engine, state, to.holder, to.resource, qty);
 }
 
@@ -237,7 +245,7 @@ function requireLegHandOver(engine, state, { fromText, toText, qty }) {
  * kernelApi bilateralTrade：一笔双边成交。deal.legs 恰两腿，第一腿甲给乙、第二腿乙给甲（甲 = 第一腿转出账户的持有人）；
  * 每腿的转出、转入账户须是同一资源、数量为正整数、两端用途分区都可支配（isSpendable），甲乙须不同；交实物（资源条目有物品）须同处一地。
  * 转入账户没开即按其四段（同持有人、用途、资源、键）开户（买方第一次收这种货）。
- * 两腿经 ledger.transfer 在调用方事务 tx 里交割（任一腿被拒即抛，调用方的事务整笔回滚：不留脏账、不记成交），然后追记一条成交记录并按观测窗口清掉过期记录。
+ * 两腿经 ledger.transfer 在调用方事务 tx 里逐腿交割（交容器的那一腿先交，每腿交之前再核一遍收货人装不装得下；任一腿被拒即抛，调用方的事务整笔回滚：不留脏账、不记成交），然后追记一条成交记录并按观测窗口清掉过期记录。
  * 返回记下的成交记录。
  * @param {TradeEngine} engine @param {object} state @param {{legs: readonly DealLeg[]}} deal @param {unknown} tx @returns {TradeRecord}
  */
@@ -270,7 +278,14 @@ export function bilateralTrade(engine, state, deal, tx) {
   for (const l of parsed) {
     if (!accountsOf(engine, state, l.to.holder).some((e) => e.account === l.toText)) openAccount(engine, state, l.to.holder, { kind: l.to.resource, key: l.to.key }, l.to.purpose, tx);
   }
-  for (const l of parsed) transfer(engine, state, { from: l.fromText, to: l.toText, resource: l.from.resource, qty: l.qty, reason }, tx);
+  // 逐腿交割（李白 12-15 R3：封「拿自己仅有的空容器换水」）：两腿在上面各按交割前的状态核过一遍，但一方付出去的若正是他自己的容器，
+  // 等两腿交完他就没处装刚收下的水了。所以交的是容器的那一腿先交，每一腿交之前在事务内照当下的状态再核一遍收货人装不装得下（同一处守卫 requireContainerRoom）；
+  // 过不了即抛 why_no_container，调用方的事务整笔撤回。没有哪一腿交的是容器时，交割次序照两腿的原次序。
+  const vesselFirst = [...parsed].sort((p, q) => Number(vesselOf(engine, state, q.fromText) !== null) - Number(vesselOf(engine, state, p.fromText) !== null));
+  for (const l of vesselFirst) {
+    requireRoomOnLeg(engine, state, l.toText, l.qty);
+    transfer(engine, state, { from: l.fromText, to: l.toText, resource: l.from.resource, qty: l.qty, reason }, tx);
+  }
   const ua = simUnitOf(engine, state, a);
   const ub = simUnitOf(engine, state, b);
   const now = clockMinute(engine, state);
