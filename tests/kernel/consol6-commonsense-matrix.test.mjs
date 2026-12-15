@@ -15,8 +15,11 @@
 //   ① 运行期才拼出代码的：eval、new Function、字符串里的动态引入；② 把活动记录或到期时刻当参数传进别的函数、在那个函数里再比（跨函数的数据流，如 late(activityOf(…))）；
 //   ③ 不用比较号的等价改写（Math.max(due, at) === at、相减取符号、排序后取头）；④ 读口或它的结果经函数返回值、参数一路传给别的模块后再存起来。
 //   这几类在自测里各留一条「此刻扫不出」的样例（beyond），哪天扫得出了把它挪进正例。
-// 数值槽的两种上限（menu-admits）：菜单 numbers.max 读规则表给出的是真实上限，取上限必过准入；写成安全整数上限的是槽的结构上限、不是准入承诺
-//   （此刻有几件看 notes 与默认量），取上限提交只要求「要么接、要么由内核干净地拒」，不许崩、不许留痕。（暂按此口径，待李白补裁。）
+// 数值槽的上下限哪些是准入承诺（menu-admits；只按菜单数据分，不认动作名）：
+//   上限——读规则表给出的（小于安全整数上限）是真实上限，取上限必过准入；写成安全整数上限的是槽的结构上限（此刻有几件看 notes 与默认量），取上限只要求「要么接、要么由内核干净地拒」。
+//   下限——槽没有声明 suggest 的（默认量就是下限或规则表缺省量）取下限必过准入；声明了 suggest 的（默认量随所选候选变，如取用的投入分钟：慢的取法一件要好几分钟）
+//   下限是结构下限，取下限要么接、要么由内核带着看得懂的拒因（facts.reason）拒。菜单对玩家的承诺是「按默认量提交必接」（act/catalog.mjs 的不变量）。
+//   两头都经准入试写、不拷世界，不许崩、不许留痕。（这条分法暂按、待李白补裁：让菜单给出每个候选此刻真实的上下限要动槽声明与 wire 形状，另单。）
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -24,6 +27,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'acorn';
 import { saveSlot, loadSlot, replay_apply } from '../../server-plugin/index.mjs';
+import { saveDigest } from '../../server-plugin/kernel/save.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { dim, dimOrNull } from '../../server-plugin/kernel/dimensions.mjs';
 import { admitProposal, handlesOp, runTransaction, startActivity } from '../../server-plugin/kernel/transaction.mjs';
@@ -804,10 +808,13 @@ const DIMENSIONS = [
   },
   {
     id: 'menu-admits',
-    title: '菜单即准入：菜单列出的每一条动作，各槽候选经级联放行的全部组合（各数取默认量），在同一状态下逐组收窄、逐组问准入都过，问完状态原样；每个槽的每个候选至少真开工一次也都被接受；数值槽取下限必过准入，取上限——读规则表的真实上限必过、安全整数的结构上限要么接要么由内核干净地拒——在住处、走到取用点跟前、过了两个钟头之后各核一遍',
+    title: '菜单即准入：菜单列出的每一条动作，各槽候选经级联放行的全部组合（各数取默认量），在同一状态下逐组收窄、逐组问准入都过，问完状态原样；每个槽的每个候选至少真开工一次也都被接受；数值槽的上下限里属准入承诺的（没有随候选变的默认量的下限、读规则表的真实上限）必过准入，属结构边界的要么接要么由内核干净地拒——在住处、走到取用点跟前、过了两个钟头之后各核一遍',
     run: async () => {
       const { g, who } = await openWorld(root('c6-admit-'));
       const { engine } = g;
+      /** 语言包里这条拒因有没有说法（页面按拒因代号查它）。 */
+      const labels = JSON.parse(readFileSync(new URL('../../world/i18n/labels.zh.json', import.meta.url), 'utf8'));
+      const said = (/** @type {unknown} */ reason) => typeof reason === 'string' && typeof labels[reason]?.label === 'string' && labels[reason].label.length > 0;
       /**
        * 此刻菜单上每一条、每一组候选都开得了工。每条动作的全部组合（allIntents）逐组过两关：意图收窄（engine.resolveIntent）被接受；
        * 带行动者的再问内核的提案准入（admitProposal：与开工同一份写入试写一遍后整笔撤回）不拒。全部问完本局状态一字不变。
@@ -818,8 +825,11 @@ const DIMENSIONS = [
         const list = g.menu(null).affordances;
         assert.ok(list.length > 0, `${label}：菜单是空的`);
         const before = sorted(g.state);
+        const digest = saveDigest(engine, g.state, g.logBook);
         let combos = 0;
         let edges = 0;
+        /** @type {string[]} */
+        const wrong = [];
         for (const a of list) {
           const intents = allIntents(a);
           assert.ok(intents.length > 0, `${label}：菜单列出的 ${a.act} 凑不出一组候选`);
@@ -840,29 +850,40 @@ const DIMENSIONS = [
             const started = startActivity(engine, structuredClone(g.state), plan.proposal, who);
             assert.equal(started.ok, true, `${label}：菜单列出的 ${a.act} ${text(intent)} 点下去被写者拒：${started.code} ${text(started.facts ?? {})}`);
           }
-          // 数值槽的两头（头一组默认组合下，别的数取默认量）：下限必过准入；上限是读规则表的真实上限的必过准入，
-          // 是安全整数上限的（槽的结构上限，不是准入承诺；见文件头）要么接、要么由内核干净地拒（带内核错误码，不是崩溃）。都经准入试写，不拷世界；问完状态原样（下面统一核）。
+          // 数值槽的两头（头一组默认组合下，别的数取默认量）：哪些是准入承诺、哪些只是槽的结构边界，按菜单数据分（见文件头）。
+          // 承诺的必过准入；结构边界要么接、要么由内核干净地拒（带内核错误码，不是崩溃；结构下限被拒还须带拒因）。都经准入试写，不拷世界；问完状态原样（下面统一核）。
           for (const [name, range] of Object.entries(a.numbers)) {
             for (const edge of ['min', 'max']) {
               const value = Number(Object(range)[edge]);
+              const promised = edge === 'min' ? a.suggest?.[name] === undefined : value < Number.MAX_SAFE_INTEGER;
               const probe = { ...intents[0], numbers: { ...intents[0].numbers, [name]: value } };
               /** @type {any} */
               const plan = engine.resolveIntent(g.state, { ...probe, actor: who });
-              const at = `${label}：${a.act} 的 ${name} 取${edge === 'min' ? '下限' : '上限'} ${value}`;
+              const at = `${label}：${a.act} 的 ${name} 取${edge === 'min' ? '下限' : '上限'} ${value}（${promised ? '准入承诺' : '结构边界'}）`;
               edges += 1;
-              if (edge === 'min' || value < Number.MAX_SAFE_INTEGER) {
-                assert.equal(plan.ok, true, `${at}：收窄即被拒 ${text(plan)}`);
-                if (typeof plan.proposal.actor === 'string') assert.doesNotThrow(() => admitProposal(engine, g.state, plan.proposal, who), `${at}：问准入被拒`);
+              /** 问准入：过了为 null，被拒交回抛出的错误。 @type {any} */
+              let refusal = null;
+              if (plan.ok === true && typeof plan.proposal.actor === 'string') { try { admitProposal(engine, g.state, plan.proposal, who); } catch (e) { refusal = e; } }
+              if (promised) {
+                if (plan.ok !== true) wrong.push(`${at}：收窄即被拒 ${text(plan)}`);
+                else if (refusal !== null) wrong.push(`${at}：问准入被拒 ${String(refusal)}`);
                 continue;
               }
-              if (plan.ok !== true) { assert.match(String(plan.code), /^E-[A-Z]/, `${at}（结构上限）：收窄被拒得不干净 ${text(plan)}`); continue; }
-              if (typeof plan.proposal.actor !== 'string') continue;
-              try { admitProposal(engine, g.state, plan.proposal, who); } catch (e) { assert.match(String(Object(e).code), /^E-[A-Z]/, `${at}（结构上限）：被拒得不干净（不是内核的拒收）：${String(e)}`); }
+              // 结构边界被拒要拒得干净，逐项核：是内核登记的错误码（不是崩溃）；拒因给了的在语言包里有说法；结构下限被拒必须带拒因（玩家把数调到最小，得看得懂为什么不行）。
+              const code = plan.ok !== true ? String(plan.code) : refusal === null ? null : String(Object(refusal).code);
+              const reason = plan.ok !== true ? plan.facts?.reason : Object(refusal).fields?.reason;
+              const shown = plan.ok !== true ? text(plan) : String(refusal);
+              if (code === null) continue;
+              if (!/^E-[A-Z]/.test(code)) wrong.push(`${at}：被拒得不干净（不是内核的拒收）：${shown}`);
+              else if (reason !== undefined && !said(reason)) wrong.push(`${at}：拒因 ${text(reason)} 在语言包里没有说法：${shown}`);
+              else if (edge === 'min' && reason === undefined) wrong.push(`${at}：被拒却没带拒因：${shown}`);
             }
           }
         }
         assert.equal(sorted(g.state), before, `${label}：问完准入，本局状态一字不变`);
+        assert.equal(saveDigest(engine, g.state, g.logBook), digest, `${label}：问完准入，存档摘要一字不变`);
         assert.ok(edges > 0, `${label}：核到了数值槽的上下限（${edges} 处）`);
+        assert.deepEqual(wrong, [], `${label}：数值槽的上下限有不合的（一次列全）`);
         assert.ok(combos > list.length, `${label}：核到的组合（${combos}）多于动作条数（${list.length}）——不是只核了头一组`);
         return list.length;
       };
