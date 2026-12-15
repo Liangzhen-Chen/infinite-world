@@ -659,17 +659,21 @@ export const PRIMITIVES = {
       conserved(two.g, '拿罐换水之后');
       whole(two.g, '拿罐换水之后', [two.g.who, two.g.partner]);
     }),
-    cell('挂单的人拿自己仅有的空罐求水同样成不了：身上只有一只散货空罐、挂「出 1 罐求 1 水」——单挂得出，但一挂出就标着成不了（罐交出去水就没处装）；带着水、带着容器的人应单被拒，拒因写明是挂单人收不下（不是应单的人没有容器），菜单的「此刻做不了」同一条，挂单人自己与旁人的挂单视野都标出来，居民看眼前作数的单里没有它，零变化；挂单人另拿起一只容器，同一张单就应得成', async () => {
+    cell('挂单的人拿自己仅有的空罐求水同样成不了：身上只有一只散货空罐、挂「出 1 罐求 1 水」——单挂得出，但一挂出就标着成不了；带着水、带着容器的人应单被拒，拒因说的是「挂单人装水的容器正是单上要交出去的」（不是笼统的挂单人没有容器，更不是应单的人没有容器），菜单的「此刻做不了」同一条，挂单人自己与旁人的挂单视野都标出同一条，居民看眼前作数的单里没有它，零变化；挂单人另拿起一只容器，同一张单就应得成', async () => {
       const { g, d, water, jar, pickUp } = await withLooseJars(1);
       const id = posted(g, jar, 1, d.product, 1);
       assert.equal(offer(g, id).status, 'open', '单挂出去了');
       assert.equal(card(g, ACCEPT)?.slots.offer.includes(id) ?? false, false, '这张单不进甲的应单候选');
-      assert.equal(blocked(g, ACCEPT).find((/** @type {any} */ u) => u.slots.offer === id)?.facts.reason, 'why_maker_no_container', '甲的「此刻做不了」写明是挂单人收不下（甲自己带着容器、也不收水）');
-      assert.deepEqual([seen(g, id)?.makerCannot?.facts.reason, seen(g, id, g.partner)?.makerCannot?.facts.reason], ['why_maker_no_container', 'why_maker_no_container'], '甲与挂单人自己的挂单视野都标出这张单交不成、同一条原因（不是静默的死单）');
+      const told = blocked(g, ACCEPT).find((/** @type {any} */ u) => u.slots.offer === id);
+      assert.deepEqual([told?.code, told?.facts], ['E-ACT-PRECONDITION', { reason: 'why_maker_container_given_away' }], '甲的「此刻做不了」写明是挂单人交出罐就没处装（甲自己带着容器、也不收水）');
+      const flagged = { code: 'E-ACT-PRECONDITION', facts: { reason: 'why_maker_container_given_away' } };
+      assert.deepEqual([seen(g, id)?.makerCannot, seen(g, id, g.partner)?.makerCannot], [flagged, flagged], '甲与挂单人自己的挂单视野都标出这张单交不成、同一条原因——挂单人手里明明有罐，看得出是「罐交出去就没处装」（不是静默的死单，也不是笼统的没有容器）');
+      assert.ok(typeof labelOf('why_maker_container_given_away') === 'string' && labelOf('why_maker_container_given_away').length > 0 && labelOf('why_maker_container_given_away') !== labelOf('why_maker_no_container'), '语言包登记了这条拒因的说法，与「挂单人没有容器」不是同一句');
       assert.equal(offersStanding(g.engine, g.state, g.who, now(g)).some((o) => o.id === id), false, '居民拿主意看的「眼前作数的单」里没有它（不会一回回白试）');
       const before = [total(g, d.product), total(g, d.product, g.partner), looseJars(g, g.who, jar.resource), looseJars(g, g.partner, jar.resource)];
       assert.deepEqual(before, [DRAWN, 0, 0, 1], '前提：水都在甲手里，散货罐只有乙那一只');
-      refusedClean(g, () => acceptBy(g, id, water), { code: 'E-ACT-PRECONDITION', reason: 'why_maker_no_container' }, '应一张挂单人交出罐就收不下水的单');
+      const refused = refusedClean(g, () => acceptBy(g, id, water), { code: 'E-ACT-PRECONDITION', reason: 'why_maker_container_given_away' }, '应一张挂单人交出罐就收不下水的单');
+      assert.deepEqual(refused.facts, { reason: 'why_maker_container_given_away' }, '应单被拒带的事实就是这一条拒因');
       assert.deepEqual([[total(g, d.product), total(g, d.product, g.partner), looseJars(g, g.who, jar.resource), looseJars(g, g.partner, jar.resource)], offer(g, id).status, tradeRecords(g.engine, g.state).length], [before, 'open', 0], '水与罐都没动，单还摆着，不记成交');
       // 乙另拿起一只容器（他放在脚下的那些里的一只）：交出单上那只罐之后还有地方装水，同一张单应得成。
       pickUp();

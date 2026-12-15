@@ -341,7 +341,7 @@ function refusalOf(check) {
  * 一张单此刻挂不挂得出（纯读预核，不能即抛、带给玩家看的拒因）：数量为正整数；出物账户可支配；两头不是同一种货（differs）、都可交易；
  * 挂单人此刻做得了主（requireAble：昏着、睡着的人开不了口，E-ACT-CAPACITY，同各写者开工先判清醒；玩家与居民同一条）；出物那一腿此刻交得出（requireLeg）。
  * 求的货自己此刻收不收得下，挂单时不拒（求物槽声明了 alike：想要哪种货不影响挂不挂得出；单可以先摆着，拿了容器回来就成）——但一挂出就由同一判法标出来：
- * 挂单方那一头（requireDeliverable → requireSide）收不下时，挂单人自己与旁人的挂单视野都带 makerCannot，居民看眼前作数的单里没有它，别人应单被拒 why_maker_no_container，不是静默的死单。
+ * 挂单方那一头（requireDeliverable → requireSide）收不下时，挂单人自己与旁人的挂单视野都带 makerCannot，居民看眼前作数的单里没有它，别人应单被拒（why_maker_no_container；装水的容器正是单上要交出去的即 why_maker_container_given_away），不是静默的死单。
  * 「挂得出」只此一处核：挂单与还价的落账（postRow）、玩家写者的解析期与写入期、菜单候选的准入试解析同用——菜单上能点的挂单，写者不会到写入时才拒。
  * 求物只给资源代号：收货进挂单方的哪一户到写入时才定（账本唯一入账点），那一户的核对留在 postRow。
  * @param {OfferEngine} engine @param {object} state @param {{from: unknown, qty: unknown, wantResource: unknown, wantQty: unknown}} q
@@ -650,7 +650,7 @@ export function deliverable(engine, state, o) {
  * 挂单方这一头此刻交不交得出（不能即抛，带拒因；deliverable 是它的是非问法）：人还在摊前、交实物时不在途（都是 why_maker_away：人不在跟前），
  * 做得了主、腾得出手（requireFree：昏着、睡着的人成不了交，手上正忙的人顾不上；why_maker_unable / why_maker_busy），出物那一腿交得出（requireLeg，挂单方专用的拒因键 LEG_WHY.maker：
  * why_maker_not_enough / why_maker_put_down / why_maker_vessel_not_empty / why_maker_held_piece，数量事实原样带），
- * 他求的货交割之后他自己收得下（同在 requireSide：求的是要容器装的东西——如挂单买水——而他随身的容器装不下，或装它的容器正是他单上要交出去的，都是 why_maker_no_container；与交割时逐腿再核同一个守卫）。
+ * 他求的货交割之后他自己收得下（同在 requireSide：求的是要容器装的东西——如挂单买水——而他随身的容器装不下，why_maker_no_container；装它的容器正是他单上要交出去的，why_maker_container_given_away；与交割时逐腿再核同一个守卫）。
  * 眼前的单作不作数、应单的预核（requireAcceptable）与挂单视野标的「交不出」同用这一处；本人自己的腿（挂单、续期、应单付款）不经这里，用己方拒因。
  * @param {OfferEngine} engine @param {object} state @param {Offer} o
  */

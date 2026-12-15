@@ -111,12 +111,12 @@ const PERSON = 'person';
  * 一条腿交不出时给玩家看的拒因键（收口五，李白 12-13）：同一种核法（requireInHand、requireHandOver），说的是谁的腿分两套键——
  * own 是本人自己的腿（自己挂单、续期、应单付款、成交）；maker 是别人摆着的单上挂单方那一腿（应单的人凑够自己这边也没用，原因在摊主那头）。
  * 六种情形一一对应：数量不够、货放下了没拿起、容器里还盛着东西、逐件物挂着持有边、收货的人随身容器装不下（room：这条腿的货要容器装，说的是收的那个人）、
- * 收货的人装水的容器正是他在同一笔里要交出去的（roomAfter：带着装得下，交出去就没处装了；挂单方那一套不另分，照样说挂单人收不下）。事实（have / want）两套都原样带。
+ * 收货的人装水的容器正是他在同一笔里要交出去的（roomAfter：带着装得下，交出去就没处装了；挂单方那一套同样另分一条——挂单人手里明明有罐，只说「没有容器」看不懂）。事实（have / want）两套都原样带。
  * 全书「一条腿为什么交不出」的键只在这一张表里：offers.mjs 的挂单视野、应单预核、菜单的「此刻做不了」与语言包同读它。
  */
 export const LEG_WHY = Object.freeze({
   own: Object.freeze({ short: 'why_not_enough', putDown: 'why_already_put_down', vessel: 'why_vessel_not_empty', piece: 'why_held_piece', room: 'why_no_container', roomAfter: 'why_container_given_away' }),
-  maker: Object.freeze({ short: 'why_maker_not_enough', putDown: 'why_maker_put_down', vessel: 'why_maker_vessel_not_empty', piece: 'why_maker_held_piece', room: 'why_maker_no_container', roomAfter: 'why_maker_no_container' }),
+  maker: Object.freeze({ short: 'why_maker_not_enough', putDown: 'why_maker_put_down', vessel: 'why_maker_vessel_not_empty', piece: 'why_maker_held_piece', room: 'why_maker_no_container', roomAfter: 'why_maker_container_given_away' }),
 });
 /** 一套拒因键（LEG_WHY 的一项）。 @typedef {Readonly<{short: string, putDown: string, vessel: string, piece: string, room: string, roomAfter: string}>} LegWhy */
 

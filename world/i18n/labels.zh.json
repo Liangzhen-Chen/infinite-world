@@ -234,6 +234,9 @@
  "why_maker_no_container": {
   "label": "挂单人身上没有还装得下的容器，眼下收不下这些东西"
  },
+ "why_maker_container_given_away": {
+  "label": "挂单人要拿来装这些东西的容器，正是这张单上要交出去的：容器一交出去，他身上就没处装了"
+ },
  "why_maker_unable": {
   "label": "挂单人此刻不省人事，做不了主"
  },
