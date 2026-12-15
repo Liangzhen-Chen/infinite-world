@@ -110,14 +110,15 @@ const PERSON = 'person';
 /**
  * 一条腿交不出时给玩家看的拒因键（收口五，李白 12-13）：同一种核法（requireInHand、requireHandOver），说的是谁的腿分两套键——
  * own 是本人自己的腿（自己挂单、续期、应单付款、成交）；maker 是别人摆着的单上挂单方那一腿（应单的人凑够自己这边也没用，原因在摊主那头）。
- * 五种情形一一对应：数量不够、货放下了没拿起、容器里还盛着东西、逐件物挂着持有边、收货的人随身容器装不下（room：这条腿的货要容器装，说的是收的那个人）。事实（have / want）两套都原样带。
+ * 六种情形一一对应：数量不够、货放下了没拿起、容器里还盛着东西、逐件物挂着持有边、收货的人随身容器装不下（room：这条腿的货要容器装，说的是收的那个人）、
+ * 收货的人装水的容器正是他在同一笔里要交出去的（roomAfter：带着装得下，交出去就没处装了；挂单方那一套不另分，照样说挂单人收不下）。事实（have / want）两套都原样带。
  * 全书「一条腿为什么交不出」的键只在这一张表里：offers.mjs 的挂单视野、应单预核、菜单的「此刻做不了」与语言包同读它。
  */
 export const LEG_WHY = Object.freeze({
-  own: Object.freeze({ short: 'why_not_enough', putDown: 'why_already_put_down', vessel: 'why_vessel_not_empty', piece: 'why_held_piece', room: 'why_no_container' }),
-  maker: Object.freeze({ short: 'why_maker_not_enough', putDown: 'why_maker_put_down', vessel: 'why_maker_vessel_not_empty', piece: 'why_maker_held_piece', room: 'why_maker_no_container' }),
+  own: Object.freeze({ short: 'why_not_enough', putDown: 'why_already_put_down', vessel: 'why_vessel_not_empty', piece: 'why_held_piece', room: 'why_no_container', roomAfter: 'why_container_given_away' }),
+  maker: Object.freeze({ short: 'why_maker_not_enough', putDown: 'why_maker_put_down', vessel: 'why_maker_vessel_not_empty', piece: 'why_maker_held_piece', room: 'why_maker_no_container', roomAfter: 'why_maker_no_container' }),
 });
-/** 一套拒因键（LEG_WHY 的一项）。 @typedef {Readonly<{short: string, putDown: string, vessel: string, piece: string, room: string}>} LegWhy */
+/** 一套拒因键（LEG_WHY 的一项）。 @typedef {Readonly<{short: string, putDown: string, vessel: string, piece: string, room: string, roomAfter: string}>} LegWhy */
 
 /**
  * 逐件物批次（键带实例批次前缀）的实例若有持有边（随身、穿戴、装在容器里），所有权随边走；边的转手不在本入口，先拒（缺口：持有边随成交转手未建）。
@@ -209,14 +210,17 @@ function requireOffRoad(engine, state, resources, ids, what) {
 }
 
 /**
- * 收货这一头装不装得下（不能即 E-ACT-PRECONDITION，带拒因）：有身体的人（hasBody）把要容器装的东西（水）收到随身，随身的容器须还装得下 qty 件——
- * 判法只在 place/resource-field.mjs#requireContainerRoom 一处（与拿起放着的水同一处）；组织、地点这类没有身体的抽象持有人不带容器，不问。
- * 成交与转让的收货一腿（requireLegHandOver）、应单前双方各自收货那一头的预核（offers.mjs#requireAcceptable、requireDeliverable）同用这一处，菜单的「此刻做不了」与提交准入同一口径。
- * 拒因键按这是谁收货取（LEG_WHY 的 room：缺省是本人自己收不下；别人摆着的单上挂单方收不下用 maker 那一套）。
+ * 收货这一头交割之后装不装得下（不能即 E-ACT-PRECONDITION，带拒因）——买卖各处问「收不收得下」只经这一处：有身体的人（hasBody）把要容器装的东西（水）收到随身，
+ * 交割之后随身的容器须还装得下 qty 件；判法只在 place/resource-field.mjs#requireContainerRoom（与拿起放着的水同一处）；组织、地点这类没有身体的抽象持有人不带容器，不问。
+ * leaving 是同一笔里这个收货人自己要交出去的那一腿（账户与件数；没有对交的一腿为 null）：交的若是容器，按它们已经离手算——拿自己仅有的空罐换水，罐一交出去水就没处装。
+ * 调用方（全部）：成交与转让的收货一腿（requireRoomOnLeg：交割前按前态、逐腿交割时按真实的交割后状态）；挂单与还价（offers.mjs#requirePostable）、续期（requireRenewable）、
+ * 挂单方那一头（requireDeliverable：应单预核、挂单视野的 makerCannot、居民看眼前的单作不作数 observer.mjs#offersStanding）、应单方这一头（requireTakerSide：应单预核与挂单视野的 cannot）。
+ * 拒因键按这是谁收货取（LEG_WHY：room 是本来就装不下，roomAfter 是容器交出去才装不下；缺省是本人自己，别人摆着的单上挂单方收不下用 maker 那一套）。
  * @param {TradeEngine} engine @param {object} state @param {string} holder @param {string} resource @param {bigint} qty @param {LegWhy} [why]
+ * @param {Readonly<{account: string, qty: bigint}> | null} [leaving]
  */
-export function requireRoomToReceive(engine, state, holder, resource, qty, why = LEG_WHY.own) {
-  if (hasBody(engine, state, holder)) requireContainerRoom(engine, state, holder, resource, qty, why.room);
+export function requireRoomToReceive(engine, state, holder, resource, qty, why = LEG_WHY.own, leaving = null) {
+  if (hasBody(engine, state, holder)) requireContainerRoom(engine, state, holder, resource, qty, { reason: why.room, leaving, reasonIfLeaving: why.roomAfter });
 }
 
 /**
@@ -232,13 +236,17 @@ function requireLegHandOver(engine, state, { fromText, toText, qty }) {
   requireRoomOnLeg(engine, state, toText, qty);
 }
 
+/** 逐腿交割时再核用的拒因键：交割前按前态核过了、轮到这一腿时却装不下，只能是他的容器在先交的那一腿里交出去了（roomAfter）。 */
+const AFTER_COUNTER_LEG = Object.freeze({ ...LEG_WHY.own, room: LEG_WHY.own.roomAfter });
+
 /**
- * 这一腿的收货户收不收得下（requireRoomToReceive；收进放在某处的户不问）。两处同调：交割前的守卫（requireLegHandOver），与双边成交逐腿交割时每一腿交之前照当下状态的再核（bilateralTrade）。
- * @param {TradeEngine} engine @param {object} state @param {string} toText @param {bigint} qty
+ * 这一腿的收货户此刻收不收得下（requireRoomToReceive；收进放在某处的户不问）。两处同调：交割前的守卫（requireLegHandOver），与双边成交逐腿交割时每一腿交之前照当下状态的再核
+ * （bilateralTrade；afterCounterLeg 为真：对方那一腿可能已经先交了）。
+ * @param {TradeEngine} engine @param {object} state @param {string} toText @param {bigint} qty @param {boolean} [afterCounterLeg]
  */
-function requireRoomOnLeg(engine, state, toText, qty) {
+function requireRoomOnLeg(engine, state, toText, qty, afterCounterLeg = false) {
   const to = parseAccount(engine, toText);
-  if (lotSpot(engine, state, toText) === null) requireRoomToReceive(engine, state, to.holder, to.resource, qty);
+  if (lotSpot(engine, state, toText) === null) requireRoomToReceive(engine, state, to.holder, to.resource, qty, afterCounterLeg ? AFTER_COUNTER_LEG : LEG_WHY.own);
 }
 
 /**
@@ -280,10 +288,11 @@ export function bilateralTrade(engine, state, deal, tx) {
   }
   // 逐腿交割（李白 12-15 R3：封「拿自己仅有的空容器换水」）：两腿在上面各按交割前的状态核过一遍，但一方付出去的若正是他自己的容器，
   // 等两腿交完他就没处装刚收下的水了。所以交的是容器的那一腿先交，每一腿交之前在事务内照当下的状态再核一遍收货人装不装得下（同一处守卫 requireContainerRoom）；
-  // 过不了即抛 why_no_container，调用方的事务整笔撤回。没有哪一腿交的是容器时，交割次序照两腿的原次序。
+  // 过不了即抛 why_container_given_away（容器交出去才装不下），调用方的事务整笔撤回。没有哪一腿交的是容器时，交割次序照两腿的原次序。
+  // 应单走到这里之前，预核（offers.mjs#requireAcceptable）已按同一个守卫的「交割后净结果」问过，拒因按是谁收不下给；这里是 trade 原语与预核之后状态又变了的最后一道。
   const vesselFirst = [...parsed].sort((p, q) => Number(vesselOf(engine, state, q.fromText) !== null) - Number(vesselOf(engine, state, p.fromText) !== null));
   for (const l of vesselFirst) {
-    requireRoomOnLeg(engine, state, l.toText, l.qty);
+    requireRoomOnLeg(engine, state, l.toText, l.qty, true);
     transfer(engine, state, { from: l.fromText, to: l.toText, resource: l.from.resource, qty: l.qty, reason }, tx);
   }
   const ua = simUnitOf(engine, state, a);

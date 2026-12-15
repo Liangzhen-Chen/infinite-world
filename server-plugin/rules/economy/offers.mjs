@@ -339,7 +339,8 @@ function refusalOf(check) {
 
 /**
  * 一张单此刻挂不挂得出（纯读预核，不能即抛、带给玩家看的拒因）：数量为正整数；出物账户可支配；两头不是同一种货（differs）、都可交易；
- * 挂单人此刻做得了主（requireAble：昏着、睡着的人开不了口，E-ACT-CAPACITY，同各写者开工先判清醒；玩家与居民同一条）；出物那一腿此刻交得出（requireLeg）。
+ * 挂单人此刻做得了主（requireAble：昏着、睡着的人开不了口，E-ACT-CAPACITY，同各写者开工先判清醒；玩家与居民同一条）；本人这一头此刻成得了（requireSide：出物那一腿交得出，
+ * 求的货交割之后自己收得下——求的是要容器装的东西而身上装不下，why_no_container；装它的容器正是要交出去的那几件，why_container_given_away）。
  * 「挂得出」只此一处核：挂单与还价的落账（postRow）、玩家写者的解析期与写入期、菜单候选的准入试解析同用——菜单上能点的挂单，写者不会到写入时才拒。
  * 求物只给资源代号：收货进挂单方的哪一户到写入时才定（账本唯一入账点），那一户的核对留在 postRow。
  * @param {OfferEngine} engine @param {object} state @param {{from: unknown, qty: unknown, wantResource: unknown, wantQty: unknown}} q
@@ -353,7 +354,7 @@ export function requirePostable(engine, state, q) {
   if (!differs(engine, fromText, wanted)) throw param('postOffer: an offer must exchange different resources');
   for (const resource of [give.resource, wanted]) requireTradable(engine, resource);
   requireAble(engine, state, give.holder, false);
-  requireLeg(engine, state, fromText, BigInt(String(q.qty)));
+  requireSide(engine, state, { give: fromText, giveQty: BigInt(String(q.qty)), takeResource: wanted, takeQty: BigInt(String(q.wantQty)) });
 }
 
 /**
@@ -622,6 +623,20 @@ function requireLeg(engine, state, text, qty, why = LEG_WHY.own) {
 }
 
 /**
+ * 一方在一笔交换里的那一头此刻成不成（纯读预核，不能即 E-ACT-PRECONDITION、带给玩家看的拒因）：交出的那一腿交得出（requireLeg），
+ * 收进的那一腿交割之后收得下（trade.mjs#requireRoomToReceive：把交出的那一腿当「已经离手」算——拿自己仅有的空罐换水，罐一交出去水就没处装；与交割时逐腿再核同一个守卫、同一个数）。
+ * 「一头成不成」只此一处核，挂单方、应单方，玩家、居民都是它：挂单与还价（requirePostable）、续期（requireRenewable）、别人摆着的单上挂单方那一头
+ * （requireDeliverable：应单预核、挂单视野的 makerCannot、居民看眼前的单作不作数）、应单方这一头（requireAcceptable 与挂单视野的 cannot）。
+ * 拒因键按这是谁的那一头取（trade.mjs#LEG_WHY：缺省是本人自己；别人摆着的单上挂单方那一头用 maker 那一套）。
+ * @param {OfferEngine} engine @param {object} state @param {{give: string, giveQty: bigint, takeResource: string, takeQty: bigint}} side give 是交出那一腿的账户串
+ * @param {import('./trade.mjs').LegWhy} [why]
+ */
+function requireSide(engine, state, { give, giveQty, takeResource, takeQty }, why = LEG_WHY.own) {
+  requireLeg(engine, state, give, giveQty, why);
+  requireRoomToReceive(engine, state, parseAccount(engine, give).holder, takeResource, takeQty, why, { account: give, qty: giveQty });
+}
+
+/**
  * 要约此刻能不能当面交割（只读；requireDeliverable 的是非问法）：挂单人仍在挂单处、交实物时不在途、做得了主也腾得出手、出物那一腿此刻交得出。
  * 眼前的单作不作数（social/observer.mjs#offersStanding）问它；与应单的预核（requireAcceptable：玩家与居民同一入口 acceptOffer）同一处判。挂着的单子仍摆在那儿，「看得见」不受它限制。
  * @param {OfferEngine} engine @param {object} state @param {Offer} o @returns {boolean}
@@ -634,7 +649,7 @@ export function deliverable(engine, state, o) {
  * 挂单方这一头此刻交不交得出（不能即抛，带拒因；deliverable 是它的是非问法）：人还在摊前、交实物时不在途（都是 why_maker_away：人不在跟前），
  * 做得了主、腾得出手（requireFree：昏着、睡着的人成不了交，手上正忙的人顾不上；why_maker_unable / why_maker_busy），出物那一腿交得出（requireLeg，挂单方专用的拒因键 LEG_WHY.maker：
  * why_maker_not_enough / why_maker_put_down / why_maker_vessel_not_empty / why_maker_held_piece，数量事实原样带），
- * 他求的货他自己收得下（trade.mjs#requireRoomToReceive：求的是要容器装的东西——如挂单买水——而他随身的容器装不下，why_maker_no_container；与交割时核收货一腿同一处判）。
+ * 他求的货交割之后他自己收得下（同在 requireSide：求的是要容器装的东西——如挂单买水——而他随身的容器装不下，或装它的容器正是他单上要交出去的，都是 why_maker_no_container；与交割时逐腿再核同一个守卫）。
  * 眼前的单作不作数、应单的预核（requireAcceptable）与挂单视野标的「交不出」同用这一处；本人自己的腿（挂单、续期、应单付款）不经这里，用己方拒因。
  * @param {OfferEngine} engine @param {object} state @param {Offer} o
  */
@@ -642,8 +657,7 @@ function requireDeliverable(engine, state, o) {
   if (!makerPresent(engine, state, o)) throw refuse(`${o.maker} has left ${o.place}, ${o.id} cannot be dealt with now`, { reason: 'why_maker_away' });
   if (onTheRoad(engine, state, [o.give.resource, o.want.resource], [o.maker]) !== undefined) throw refuse(`${o.maker} is on the road, goods cannot change hands`, { reason: 'why_maker_away' });
   requireFree(engine, state, o.maker, true);
-  requireLeg(engine, state, giveLot(engine, state, o), o.give.qty, LEG_WHY.maker);
-  requireRoomToReceive(engine, state, o.maker, o.want.resource, o.want.qty, LEG_WHY.maker);
+  requireSide(engine, state, { give: giveLot(engine, state, o), giveQty: o.give.qty, takeResource: o.want.resource, takeQty: o.want.qty }, LEG_WHY.maker);
 }
 
 /**
@@ -661,7 +675,7 @@ export function renewOffer(engine, state, args, tx) {
 /**
  * 这张单此刻续不续得了（纯读预核，不能即抛、带拒因；返回那张单）：只许原挂单人（by）；单仍作数；是摆着的单——议价串里当面说的话不能续（why_word_not_renewable：
  * 一句话过了就过了，要接着谈就再说一句；续得了的话能把对方无限锁在一串里）；新到期是晚于旧到期、也晚于此刻的整数分钟；人仍在摊前（why_not_same_place）、
- * 做得了主（requireAble：昏着的人续不了；手上正忙不拦——一边干活一边看摊的人照样可以把牌子多摆一会儿）、出物那一腿仍交得出（requireLeg，己方拒因）。
+ * 做得了主（requireAble：昏着的人续不了；手上正忙不拦——一边干活一边看摊的人照样可以把牌子多摆一会儿）、本人这一头仍成得了（requireSide，己方拒因：出物仍交得出、求的货交割之后仍收得下）。
  * 「续不续得了」只此一处核：renewOffer 的落账、玩家写者的解析期与写入期、菜单候选的准入试解析同用。
  * @param {OfferEngine} engine @param {object} state @param {Record<string, unknown>} q {offer, by, expiresAtMinute} @returns {Offer}
  */
@@ -674,7 +688,7 @@ export function requireRenewable(engine, state, q) {
   if (!Number.isSafeInteger(expires) || Number(expires) <= o.expiresAtMinute || Number(expires) <= clockMinute(engine, state)) throw param('renewOffer: expiresAtMinute must be an integer minute after the current expiry and after now');
   if (!makerPresent(engine, state, o)) throw refuse(`renewOffer: ${o.maker} has left ${o.place}`, { reason: 'why_not_same_place' });
   requireAble(engine, state, o.maker, false);
-  requireLeg(engine, state, giveLot(engine, state, o), o.give.qty);
+  requireSide(engine, state, { give: giveLot(engine, state, o), giveQty: o.give.qty, takeResource: o.want.resource, takeQty: o.want.qty });
   return o;
 }
 
@@ -733,7 +747,7 @@ export function offersInView(engine, state, who) {
     // makerAway：挂单人此刻不在挂单处（单还摆着，人走开了，眼下应不了）；只在不在场时带这一项（在场的不带），界面据此标出摊主不在的单。
     ...(makerHere ? {} : { makerAway: true }),
     // 当面摆着的单此刻应不应得成（与应单写者同一份预核，所以与菜单的应单候选恒一致）：挂单方这一头交不出带 makerCannot（挂单方专用的拒因键，本人自己挂的单也带同一条——
-    // 挂出后吃了、放下了、手上正忙，自己与旁人看到的是同一个原因）；别人的单本人这一头付不出带 cannot（己方拒因）；都是写者的原拒因（码与事实），应得成的都不带。
+    // 挂出后吃了、放下了、手上正忙、求的货收不下了，自己与旁人看到的是同一个原因）；别人的单本人这一头付不出或收不下带 cannot（己方拒因）；都是写者的原拒因（码与事实），应得成的都不带。
     ...standing(engine, state, who, o, makerHere),
   })));
 }
@@ -741,7 +755,7 @@ export function offersInView(engine, state, who) {
 /**
  * 挂单视野里一张单的不可成交原因（见 offersInView）：只看摆在本人站着的这一处、挂单人在场的单（人不在场的已标 makerAway；看不见对方手里的不猜，G-08）。
  * 先问挂单方那一头（requireDeliverable）——本人自己挂的单也问：挂出后吃了、用了、放下了，自己眼前的单同样标出交不出的原因（旁人与居民看到的是同一条），
- * 不让它静默摆着没人来应。挂单方这一头过了，别人的单再问本人付款那一腿（requireLeg，付款账户同应单读数 payingAccount）；自己的单不由自己应，不问这一腿。
+ * 不让它静默摆着没人来应。挂单方这一头过了，别人的单再问本人这一头（requireSide：付款那一腿与收货收不收得下，与应单预核 requireAcceptable 同一处；付款账户同应单读数 payingAccount）；自己的单不由自己应，不问这一头。
  * @param {OfferEngine} engine @param {object} state @param {string} who @param {Offer} o @param {boolean} makerHere
  * @returns {{makerCannot?: NonNullable<ReturnType<typeof refusalOf>>, cannot?: NonNullable<ReturnType<typeof refusalOf>>}}
  */
@@ -750,7 +764,7 @@ function standing(engine, state, who, o, makerHere) {
   const makerCannot = refusalOf(() => requireDeliverable(engine, state, o));
   if (makerCannot !== null) return { makerCannot };
   if (o.maker === who) return {};
-  const cannot = refusalOf(() => requireLeg(engine, state, payingAccount(engine, state, who, o), o.want.qty));
+  const cannot = refusalOf(() => requireSide(engine, state, { give: payingAccount(engine, state, who, o), giveQty: o.want.qty, takeResource: o.give.resource, takeQty: o.give.qty }));
   return cannot === null ? {} : { cannot };
 }
 
@@ -780,8 +794,8 @@ export const intoHand = (engine, state, holder, resource, purpose, tx) => lotFor
  * 单仍作数（成交过、撤了、过期的单不谈别的）；定向的单只认定向对象；对方当面说的话听到了才接得了（requireHeard：不抢接）；
  * 同处——有挂单处的单，应单方须就站在那一处、挂单人也还在摊前（requireFacing：why_not_same_place / why_maker_away）；双方同处只问 trade.mjs#meetingPlace 一处（与成交、转让同一判法：交实物才问；有身体的人没有位置即拒、组织这类抽象持有人不作位置判定；why_not_same_place），没有挂单处的单全靠它；
  * 再核挂单方那一头（requireDeliverable：人在摊前、不在途、做得了主腾得出手、出物交得出——他挂单后吃了、用了、放下了、昏过去了，这张单眼下就成不了，应单方凑够自己这边也没用），
- * 应单方自己做得了主、腾得出手（requireFree），再核应单方自己付款那一腿（requireLeg：随身够即过；放下了没拿起说「先拿起」；合计仍不够说「数量不够」并带实有与所需），
- * 最后核应单方收得下单上的货（trade.mjs#requireRoomToReceive：单上卖的是要容器装的东西——如水——而他随身的容器装不下，why_no_container；与交割时核收货一腿同一处判）。
+ * 应单方自己做得了主、腾得出手（requireFree），最后核应单方自己这一头（requireSide：付款那一腿——随身够即过；放下了没拿起说「先拿起」；合计仍不够说「数量不够」并带实有与所需；
+ * 单上的货交割之后收得下——卖的是要容器装的东西而身上装不下，why_no_container；装它的容器正是拿来付的那几件，why_container_given_away；与交割时逐腿再核同一个守卫）。
  * 两条腿同一种核法，不留到交割时才由账本报余额为负，也不留到写入时才发现人不在一处、收不下。
  * @param {OfferEngine} engine @param {object} state @param {Record<string, unknown>} effect {offer, from} @returns {Offer}
  */
@@ -798,8 +812,7 @@ function requireAcceptable(engine, state, effect) {
   meetingPlace(engine, state, o.maker, taker, [o.give.resource, o.want.resource].some((r) => physicalItemOf(engine, r) !== null));
   requireDeliverable(engine, state, o);
   requireFree(engine, state, taker, false);
-  requireLeg(engine, state, from, o.want.qty);
-  requireRoomToReceive(engine, state, taker, o.give.resource, o.give.qty);
+  requireSide(engine, state, { give: from, giveQty: o.want.qty, takeResource: o.give.resource, takeQty: o.give.qty });
   return o;
 }
 

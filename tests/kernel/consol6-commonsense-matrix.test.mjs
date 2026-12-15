@@ -13,15 +13,17 @@
 // 静态门禁的理论边界（李白 12-15 R3 裁定：如实登记，不造解释器）——one-reader（dueJudged）与 no-omniscience（strayUses、leaksOut）按语法树认引入、取值与赋值，
 //   认得出的写法各有正反自测；下面这些认不出，靠盲审读 diff 与导出登记（state-owners 的 callerFiles）兜：
 //   ① 运行期才拼出代码的：eval、new Function、字符串里的动态引入；② 把活动记录或到期时刻当参数传进别的函数、在那个函数里再比（跨函数的数据流，如 late(activityOf(…))）；
-//   ③ 不用比较号的等价改写（Math.max(due, at) === at、相减取符号、排序后取头）；④ 读口或它的结果经函数返回值、参数一路传给别的函数、别的模块后再存起来（含把模块级对象当实参传进回调、由形参去存）。
+//   ③ 不用比较号的等价改写（Math.max(due, at) === at、相减取符号、排序后取头）；④ 读口或它的结果经函数返回值、参数一路传给别的函数、别的模块后再存起来（含把模块级对象当实参传进回调、由形参去存；
+//      先定义再调用的闭包 const put = (o) => sink.push(o)；经内核写者 writePath(state, …) 写进世界状态）；⑤ leaksOut 认不出的几种存法：在调用方交进来的对象上调名字不在常见存入方法之列的方法（engine.remember(x)）；
+//      深拷贝、JSON 往返之后再往里写；浅拷贝的拷贝；同名变量在里层块里另起一个（只按函数分作用域，不分块）。
 //   这几类在自测里各留一条「此刻扫不出」的样例（beyond），哪天扫得出了把它挪进正例。
 // 数值槽的上下限哪些是准入承诺（menu-admits；只按菜单数据分，不认动作名）：
 //   上限——读规则表给出的（小于安全整数上限）是真实上限，取上限必过准入；写成安全整数上限的是槽的结构上限（此刻有几件看 notes 与默认量），取上限只要求「要么接、要么由内核干净地拒」。
 //   下限——槽没有声明 suggest 的（默认量就是下限或规则表缺省量）取下限必过准入；声明了 suggest 的（默认量随所选候选变，如取用的投入分钟：慢的取法一件要好几分钟）
-//   下限是结构下限，取下限要么接、要么由内核带着看得懂的拒因（facts.reason）拒。菜单对玩家的承诺是「按默认量提交必接」（act/catalog.mjs 的不变量）。
+//   下限是结构下限。结构边界（上、下限都一样）要么接、要么由内核干净地拒：内核登记的错误码、错误码与拒因在语言包里都有说法、必带拒因（facts.reason）。菜单对玩家的承诺是「按默认量提交必接」（act/catalog.mjs 的不变量）。
 //   两头都经准入试写、不拷世界，不许崩、不许留痕。
-//   阶段性简化（总纲 1.3.3；杜甫代李白 2026-12-15 裁定二，F:/dnd-tmp/pr151-approvals.md 文末）：结构边界不作准入承诺。原因：菜单现只承诺「按默认量提交必接」，numbers 的 min / max 是槽声明的结构界限；
-//   退场条件：另开小单让菜单给每个候选此刻真实的上下限（动 catalog 的槽声明、wire 形状、网页预填与读 range.max 的旧测），该单合入时撤掉这里「结构边界要么接要么拒」的口径，两头一律必过准入。
+//   未裁定的偏离（放行前置条件，待亮圳本人拍板；杜甫代李白 2026-12-15 的代裁不作依据，亮圳回话后这里换成原话）：结构边界不作准入承诺。原因：菜单现只承诺「按默认量提交必接」，numbers 的 min / max 是槽声明的结构界限；
+//   拟定的退场条件：另开小单让菜单给每个候选此刻真实的上下限（动 catalog 的槽声明、wire 形状、网页预填与读 range.max 的旧测），该单合入时撤掉这里「结构边界要么接要么拒」的口径，两头一律必过准入。
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -359,15 +361,28 @@ function strayUses(src, words, inside = [], home = null) {
   return [...new Set(hits.map((n) => Number(n.start)))].sort((a, b) => a - b).map((i) => lineAt(src, i));
 }
 
+/** leaksOut 里一个名字指着的函数外的一处：root 是函数外的那个名字，kind 是它的种类，shallow 即只是浅拷贝来的。 @typedef {{root: string, kind: 'module' | 'global' | 'param', shallow: boolean}} Reach */
+/** 往容器里存东西的常见方法名（数组、Map、Set 等）：在调用方交进来的对象、全局对象上调它们而参数沾了读来的东西，算往外存。 */
+const STORING = ['push', 'unshift', 'splice', 'fill', 'set', 'add', 'append'];
+/** 第一个实参就是被写的对象的内建写法：Object.assign(target, …)、Object.defineProperty(target, …)、Reflect.set(target, …) 等。 */
+const WRITES_FIRST_ARG = { Object: ['assign', 'defineProperty', 'defineProperties', 'setPrototypeOf'], Reflect: ['set', 'defineProperty'] };
+
 /**
  * 许可的函数（顶层 function 声明的 fn）把 words 里的读口或它读来的东西存到函数外头去的各处，交回所在行：许可只给这个函数自己用，不给它替别的函数留一份。
  * 先认函数里「沾了」的名字：初值用到 words 的局部名、再由它们算出来的局部名（反复推到不再多），以及回调的形参（回调挂在沾了的表达式上，如 读口(…).forEach((o) => …) 的 o）。
- * 违例两种：① 赋值的目标不是这个函数里声明的名字（模块级变量、全局对象，或它们的属性），而右边沾了；
- * ② 在模块级的名字（顶层声明的变量、引入的名字）上调方法（push、set、add…），而参数沾了。
- * 函数里给函数外的对象起的局部别名照样算函数外的（R3 盲审）：const sink = CACHE、const { list } = STORE、const box = cond ? A : B、别名的别名——
- * 局部名的初值（或后来赋给它的值）是一个名字、取属性、三目或逻辑式，而最里头的那个名字不是函数里声明的，这个局部名就指着函数外的对象（origins 反复推到不再多）；
- * 调函数得来的值、新建的对象不算别名。
- * 经返回值交给调用方（调度本来就要把该叫醒的人交出去）、当参数传给别的函数，不在其列（跨函数的数据流是登记在文件头的理论边界）。没有这个函数即空表。
+ * 再认每个名字指着谁（reach）。函数外的东西分三种：module——模块级的名字（顶层声明的变量、引入的名字）；global——既不是函数里声明的、也不是模块级的名字（globalThis 等全局对象）；
+ *   param——这个函数自己的形参（调用方交进来的对象：engine、state…，函数返回之后还在调用方手里）。名字按所在处的作用域认（isLocalAt：从所在的函数一层层往外找到 fn 为止），
+ *   里层回调的形参与模块级的名字重名，不会把外层对那个模块级名字的写入当成局部的。
+ *   局部名指着函数外对象的写法照样算（origins 反复推到不再多）：const sink = CACHE、解构、取属性、三目、逻辑式、别名的别名、先声明后指向、形参的默认值 (…, sink = CACHE)；
+ *   浅拷贝（{ ...STORE }、[...CACHE]、Object.assign({}, STORE)）另记 shallow：拷贝自己是新的，它里头的对象还是原来那些——往拷贝本身写不算，往它的属性所指的对象里写算。
+ *   调函数得来的值、新建的对象不指着谁。
+ * 违例（右边或参数沾了才算）：
+ *   ① 给名字本身赋值（x = …）：x 不是函数里声明的名字（模块级变量、全局）。
+ *   ② 给属性赋值（x.k = …、x.a.b = …）：x 指着 module / global / param 任一种。
+ *   ③ 在对象上调方法：指着 module 的，任何方法都算（push、set、add…）；指着 param 的，只认常见的存入方法名（STORING）——形参对象上别的方法（如拼路径的 P.minds_since(id)）是用不是存；
+ *      指着 global 的，隔一层以上（globalThis.H.push）或存入方法名才算（Math.max、JSON.stringify 这类不算）。
+ *   ④ 内建的「写第一个实参」（Object.assign(target, …)、Reflect.set(target, …) 等）：target 指着函数外的对象。
+ * 经返回值交给调用方（调度本来就要把该叫醒的人交出去）、当参数传给别的函数（含内核写者 writePath(state, …)）、形参对象上名字不在 STORING 里的方法，不在其列（登记在文件头的理论边界）。没有这个函数即空表。
  * @param {string} src @param {readonly string[]} words @param {string} fn @returns {string[]}
  */
 function leaksOut(src, words, fn) {
@@ -379,8 +394,22 @@ function leaksOut(src, words, fn) {
   /** 解构式里落下的各个名字。 @type {(p: any) => string[]} */
   const namesIn = (p) => (p === null || p === undefined ? [] : p.type === 'Identifier' ? [String(p.name)] : p.type === 'ObjectPattern' ? p.properties.flatMap((/** @type {any} */ q) => namesIn(q.type === 'RestElement' ? q.argument : q.value))
     : p.type === 'ArrayPattern' ? p.elements.flatMap(namesIn) : p.type === 'AssignmentPattern' ? namesIn(p.left) : p.type === 'RestElement' ? namesIn(p.argument) : []);
-  const local = new Set([...self.params.flatMap(namesIn), ...inside.flatMap((n) => (n.type === 'VariableDeclarator' ? namesIn(n.id) : n.type === 'CatchClause' ? namesIn(n.param) : isFn(n) ? [...namesIn(n.id), ...n.params.flatMap(namesIn)] : []))]);
+  // ---- 作用域：各函数自己声明了哪些名字（形参；函数体里不进更里层函数的变量、catch 形参、里层函数声明的名字）----
+  const fnOf = (/** @type {any} */ n) => up(n.parent, isFn);
+  /** @type {Map<any, Set<string>>} */
+  const declared = new Map();
+  const declare = (/** @type {any} */ f, /** @type {string[]} */ names) => { const known = declared.get(f) ?? new Set(); for (const name of names) known.add(name); declared.set(f, known); };
+  for (const n of [self, ...inside]) {
+    if (isFn(n)) {
+      declare(n, n.params.flatMap(namesIn));
+      if (n !== self && n.id !== null && n.id !== undefined) declare(n.type === 'FunctionDeclaration' ? fnOf(n) : n, namesIn(n.id));
+    } else if (n.type === 'VariableDeclarator') declare(fnOf(n), namesIn(n.id));
+    else if (n.type === 'CatchClause') declare(fnOf(n), namesIn(n.param));
+  }
+  /** name 在 at 处指的是哪个函数里声明的名字；不是 fn 里（含各层里层函数）声明的为 null。 @type {(name: string, at: any) => any} */
+  const declaredBy = (name, at) => { for (let f = isFn(at) ? at : fnOf(at); f !== null; f = f === self ? null : fnOf(f)) if (declared.get(f)?.has(name) === true) return f; return null; };
   const moduleLevel = new Set(nodes.flatMap((n) => (n.type === 'VariableDeclarator' && up(n.parent, isFn) === null ? namesIn(n.id) : /^Import\w*Specifier$/.test(n.type) ? [String(n.local.name)] : [])));
+  // ---- 沾了读口的名字 ----
   /** @type {Set<string>} */
   const tainted = new Set();
   const touches = (/** @type {any} */ n) => anyIn(n, (d) => d.type === 'Identifier' && (words.includes(d.name) || (isRef(d) && tainted.has(d.name))), true);
@@ -388,42 +417,62 @@ function leaksOut(src, words, fn) {
     grew = false;
     for (const n of inside) {
       const fresh = n.type === 'VariableDeclarator' && n.init !== null && touches(n.init) ? namesIn(n.id)
-        : n.type === 'AssignmentExpression' && n.left.type === 'Identifier' && local.has(n.left.name) && touches(n.right) ? [String(n.left.name)]
+        : n.type === 'AssignmentExpression' && n.left.type === 'Identifier' && declaredBy(n.left.name, n) !== null && touches(n.right) ? [String(n.left.name)]
           : isFn(n) && n.parent.type === 'CallExpression' && n.parent.arguments.includes(n) && touches(n.parent.callee) ? n.params.flatMap(namesIn) : [];
       for (const name of fresh) if (!tainted.has(name)) { tainted.add(name); grew = true; }
     }
   }
+  // ---- 每个名字指着谁 ----
   /** 赋值目标、方法调用最里头的那个对象。 @type {(n: any) => any} */
   const rootOf = (n) => (n.type === 'MemberExpression' ? rootOf(n.object) : n.type === 'ChainExpression' ? rootOf(n.expression) : n);
-  /** 一个式子若只是「指着某个已有的对象」（名字、取属性、三目、逻辑式、赋值式的右边），它最里头可能是哪些名字；调函数、新建对象、字面量不指着谁，交回空表。 @type {(n: any) => string[]} */
+  /** 从最里头的名字到这个式子隔了几层属性（x 为 0，x.a 为 1，x.a.b 为 2）。 @type {(n: any) => number} */
+  const hops = (n) => (n.type === 'MemberExpression' ? 1 + hops(n.object) : n.type === 'ChainExpression' ? hops(n.expression) : 0);
+  /** 一个式子若只是「指着某个已有的对象」（名字、取属性、三目、逻辑式、赋值式的右边、Object(x) 与 Object.freeze(x) 这类原样交回的），它最里头可能是哪些名字；别的交回空表。 @type {(n: any) => string[]} */
   const pointsAt = (n) => (n === null || n === undefined ? [] : n.type === 'Identifier' ? [String(n.name)] : n.type === 'MemberExpression' ? pointsAt(n.object) : n.type === 'ChainExpression' || n.type === 'ParenthesizedExpression' ? pointsAt(n.expression)
-    : n.type === 'ConditionalExpression' ? [...pointsAt(n.consequent), ...pointsAt(n.alternate)] : n.type === 'LogicalExpression' ? [...pointsAt(n.left), ...pointsAt(n.right)] : n.type === 'AssignmentExpression' ? pointsAt(n.right) : []);
-  /** 局部名 → 它指着的函数外的名字（模块级变量、全局对象）：别名的别名一路推到头。 @type {Map<string, Set<string>>} */
+    : n.type === 'ConditionalExpression' ? [...pointsAt(n.consequent), ...pointsAt(n.alternate)] : n.type === 'LogicalExpression' ? [...pointsAt(n.left), ...pointsAt(n.right)] : n.type === 'AssignmentExpression' ? pointsAt(n.right)
+      : n.type === 'CallExpression' && n.callee.type === 'Identifier' && n.callee.name === 'Object' ? n.arguments.flatMap(pointsAt)
+        : n.type === 'CallExpression' && n.callee.type === 'MemberExpression' && n.callee.object.type === 'Identifier' && n.callee.object.name === 'Object' && ['freeze', 'seal', 'preventExtensions'].includes(String(staticKey(n.callee))) ? n.arguments.flatMap(pointsAt) : []);
+  /** 一个式子若是浅拷贝（{ ...x }、[...x]、Object.assign({}, x, …)），被拷的那些对象最里头的名字；不是浅拷贝交回空表。 @type {(n: any) => string[]} */
+  const copiedFrom = (n) => (n === null || n === undefined ? [] : n.type === 'ObjectExpression' ? n.properties.flatMap((/** @type {any} */ p) => (p.type === 'SpreadElement' ? pointsAt(p.argument) : []))
+    : n.type === 'ArrayExpression' ? n.elements.flatMap((/** @type {any} */ e) => (e !== null && e.type === 'SpreadElement' ? pointsAt(e.argument) : []))
+      : n.type === 'CallExpression' && n.callee.type === 'MemberExpression' && n.callee.object.type === 'Identifier' && n.callee.object.name === 'Object' && staticKey(n.callee) === 'assign' ? n.arguments.slice(1).flatMap(pointsAt) : []);
+  /** 局部名 → 它指着的函数外的各处（别名的别名一路推到头）。 @type {Map<string, Map<string, Reach>>} */
   const origins = new Map();
+  /** name 在 at 处指着函数外的哪些对象：不是函数里声明的即它自己（module 或 global）；是 fn 自己的形参即调用方交进来的那个对象（param），外加它的默认值所指；别的局部名看 origins。 @type {(name: string, at: any) => Reach[]} */
+  const reach = (name, at) => {
+    const owner = declaredBy(name, at);
+    if (owner === null) return [{ root: name, kind: moduleLevel.has(name) ? 'module' : 'global', shallow: false }];
+    const aliased = [...(origins.get(name)?.values() ?? [])];
+    return owner === self && self.params.flatMap(namesIn).includes(name) ? [{ root: name, kind: 'param', shallow: false }, ...aliased] : aliased;
+  };
+  /** 起名的各处：[落下的名字, 值, 所在节点]——变量声明、给局部名赋值、形参的默认值。 */
+  const bindings = [self, ...inside].flatMap((n) => (n.type === 'VariableDeclarator' ? [[namesIn(n.id), n.init, n]] : n.type === 'AssignmentExpression' && n.left.type === 'Identifier' && declaredBy(n.left.name, n) !== null ? [[[String(n.left.name)], n.right, n]]
+    : isFn(n) ? n.params.filter((/** @type {any} */ p) => p.type === 'AssignmentPattern').map((/** @type {any} */ p) => [namesIn(p.left), p.right, n.body]) : []));
   for (let grew = true; grew;) {
     grew = false;
-    for (const n of inside) {
-      const [targets, value] = n.type === 'VariableDeclarator' ? [namesIn(n.id), n.init] : n.type === 'AssignmentExpression' && n.left.type === 'Identifier' && local.has(n.left.name) ? [[String(n.left.name)], n.right] : [[], null];
-      const outer = pointsAt(value).flatMap((name) => (local.has(name) ? [...(origins.get(name) ?? [])] : [name]));
+    for (const [targets, value, at] of bindings) {
+      const found = [...pointsAt(value).flatMap((name) => reach(name, at)), ...copiedFrom(value).flatMap((name) => reach(name, at).map((r) => ({ ...r, shallow: true })))];
       for (const target of targets) {
-        const known = origins.get(target) ?? new Set();
-        for (const name of outer) if (!known.has(name)) { known.add(name); grew = true; }
+        const known = origins.get(target) ?? new Map();
+        for (const r of found) { const key = `${r.kind}:${r.root}:${r.shallow}`; if (!known.has(key)) { known.set(key, r); grew = true; } }
         origins.set(target, known);
       }
     }
   }
-  /** 这个名字指着的函数外的名字：不是函数里声明的即它自己，是局部别名即它的 origins，纯局部的为空。 @type {(name: string) => string[]} */
-  const outerOf = (name) => (local.has(name) ? [...(origins.get(name) ?? [])] : [name]);
+  // ---- 违例 ----
+  /** 往 target 这个式子所指的对象里写，写到了函数外的哪些处（浅拷贝的要隔一层以上才算写到原来的对象）。 @type {(target: any, at: any) => Reach[]} */
+  const written = (target, at) => { const root = rootOf(target); return root.type !== 'Identifier' ? [] : reach(root.name, at).filter((r) => !r.shallow || hops(target) >= 1); };
   const hits = inside.filter((n) => {
-    // 给名字本身赋值（x = …）：只有函数外的名字才算往外存（给局部别名改指向不是）；给属性赋值（x.k = …）：x 是函数外的名字或指着函数外对象的局部别名都算。
     if (n.type === 'AssignmentExpression') {
-      const root = rootOf(n.left);
-      const outside = root.type === 'Identifier' && (n.left.type === 'Identifier' ? !local.has(root.name) : outerOf(root.name).length > 0);
-      return outside && touches(n.right);
+      if (!touches(n.right)) return false;
+      return n.left.type === 'Identifier' ? declaredBy(n.left.name, n) === null : n.left.type === 'MemberExpression' && written(n.left.object, n).length > 0;
     }
     if (n.type !== 'CallExpression' || n.callee.type !== 'MemberExpression') return false;
-    const root = rootOf(n.callee.object);
-    return root.type === 'Identifier' && outerOf(root.name).some((name) => moduleLevel.has(name)) && n.arguments.some(touches);
+    const method = String(staticKey(n.callee));
+    const builtin = n.callee.object.type === 'Identifier' ? Object(WRITES_FIRST_ARG)[n.callee.object.name] : undefined;
+    if (Array.isArray(builtin) && builtin.includes(method) && declaredBy(n.callee.object.name, n) === null) return n.arguments.length > 1 && written(n.arguments[0], n).length > 0 && n.arguments.slice(1).some(touches);
+    if (!n.arguments.some(touches)) return false;
+    return written(n.callee.object, n).some((r) => r.kind === 'module' || STORING.includes(method) || (r.kind === 'global' && hops(n.callee.object) >= 1));
   });
   return [...new Set(hits.map((n) => Number(n.start)))].sort((a, b) => a - b).map((i) => lineAt(src, i));
 }
@@ -881,7 +930,7 @@ const DIMENSIONS = [
             assert.equal(started.ok, true, `${label}：菜单列出的 ${a.act} ${text(intent)} 点下去被写者拒：${started.code} ${text(started.facts ?? {})}`);
           }
           // 数值槽的两头（头一组默认组合下，别的数取默认量）：哪些是准入承诺、哪些只是槽的结构边界，按菜单数据分（见文件头）。
-          // 承诺的必过准入；结构边界要么接、要么由内核干净地拒（内核登记的错误码，不是崩溃；拒因给了的在语言包里有说法；结构下限被拒还须带拒因）。都经准入试写，不拷世界；问完状态与存档摘要原样（下面统一核）。
+          // 承诺的必过准入；结构边界要么接、要么由内核干净地拒（内核登记的错误码、码与拒因在语言包里都有说法、必带拒因；不是崩溃）。都经准入试写，不拷世界；问完状态与存档摘要原样（下面统一核）。
           for (const [name, range] of Object.entries(a.numbers)) {
             for (const edge of ['min', 'max']) {
               const value = Number(Object(range)[edge]);
@@ -899,14 +948,15 @@ const DIMENSIONS = [
                 else if (refusal !== null) wrong.push(`${at}：问准入被拒 ${String(refusal)}`);
                 continue;
               }
-              // 结构边界被拒要拒得干净，逐项核：是内核登记的错误码（不是崩溃）；拒因给了的在语言包里有说法；结构下限被拒必须带拒因（玩家把数调到最小，得看得懂为什么不行）。
+              // 结构边界被拒要拒得干净，逐项核：是内核登记的错误码（不是崩溃）、这个码在语言包里有说法；上限下限被拒都必须带拒因、拒因在语言包里有说法（玩家把数调到头，得看得懂为什么不行）。
               const code = plan.ok !== true ? String(plan.code) : refusal === null ? null : String(Object(refusal).code);
               const reason = plan.ok !== true ? plan.facts?.reason : Object(refusal).fields?.reason;
               const shown = plan.ok !== true ? text(plan) : String(refusal);
               if (code === null) continue;
               if (!REGISTERED_CODES.has(code)) wrong.push(`${at}：被拒得不干净（不是内核登记的错误码）：${shown}`);
-              else if (reason !== undefined && !said(reason)) wrong.push(`${at}：拒因 ${text(reason)} 在语言包里没有说法：${shown}`);
-              else if (edge === 'min' && reason === undefined) wrong.push(`${at}：被拒却没带拒因：${shown}`);
+              else if (!said(code)) wrong.push(`${at}：错误码 ${code} 在语言包里没有说法：${shown}`);
+              else if (reason === undefined) wrong.push(`${at}：被拒却没带拒因：${shown}`);
+              else if (!said(reason)) wrong.push(`${at}：拒因 ${text(reason)} 在语言包里没有说法：${shown}`);
             }
           }
         }
@@ -1023,6 +1073,26 @@ const DIMENSIONS = [
       assert.deepEqual(leaksOut(stash('const CACHE = [];', '  let sink = CACHE;\n  sink = spoken;'), HEARD, 'decidersAt'), [], '给局部别名本身改指向（不是往它指着的对象里写）不误伤');
       assert.deepEqual(leaksOut(stash('const CACHE = [];', '  const mine = [];\n  const sink = mine;\n  sink.push(...spoken);\n  const { P: paths } = engine;\n  paths.minds_since(spoken[0]);\n  const copy = CACHE.slice();\n  copy.push(...spoken);\n  const old = CACHE;\n  old.push(at);'), HEARD, 'decidersAt'), [],
         '函数里自己的对象的别名、形参里解构出来的对象、调函数得来的新对象随便用；模块级对象的别名里放不相干的东西：都不误伤');
+      // 第 4 轮盲审点的五种余漏：浅拷贝、写进形参对象、形参默认值别名、全局对象上的容器、里层回调形参与模块级名字重名。
+      assert.deepEqual(leaksOut(stash('const STORE = { heard: [] };', '  const box = { ...STORE };\n  box.heard.push(...spoken);'), HEARD, 'decidersAt'), ['box.heard.push(...spoken);'], '反例：浅拷贝出来的对象，里头的容器还是模块级那一只');
+      assert.deepEqual(leaksOut(stash('const STORE = { heard: [] };', '  const box = Object.assign({}, STORE);\n  box.heard.last = spoken;'), HEARD, 'decidersAt'), ['box.heard.last = spoken;'], '反例：Object.assign 浅拷贝后，给里头对象的属性赋值');
+      assert.deepEqual(leaksOut(stash('', '  engine.heardMemo = spoken;'), HEARD, 'decidersAt'), ['engine.heardMemo = spoken;'], '反例：写进调用方交进来的对象（形参）');
+      assert.deepEqual(leaksOut(stash('', '  engine.memo.set(at, spoken);'), HEARD, 'decidersAt'), ['engine.memo.set(at, spoken);'], '反例：往形参对象里的容器存');
+      assert.deepEqual(leaksOut(stash('', '  const { cache } = engine;\n  cache.push(...spoken);'), HEARD, 'decidersAt'), ['cache.push(...spoken);'], '反例：从形参里解构出容器再存');
+      assert.deepEqual(leaksOut(stash('', '  Object.assign(state, { heard: spoken });'), HEARD, 'decidersAt'), ['Object.assign(state, { heard: spoken });'], '反例：Object.assign 往形参对象上写');
+      assert.deepEqual(leaksOut(stash('const STORE = {};', '  Reflect.set(STORE, "heard", spoken);'), HEARD, 'decidersAt'), ['Reflect.set(STORE, "heard", spoken);'], '反例：Reflect.set 往模块级对象上写');
+      assert.deepEqual(leaksOut(stash('', '  globalThis.H.push(...spoken);'), HEARD, 'decidersAt'), ['globalThis.H.push(...spoken);'], '反例：全局对象上挂着的容器');
+      assert.deepEqual(leaksOut(stash('const CACHE = [];', '  [at].forEach((CACHE) => CACHE);\n  CACHE.push(...spoken);'), HEARD, 'decidersAt'), ['CACHE.push(...spoken);'], '反例：里层回调的形参与模块级容器重名，外层往那只模块级容器里存照样抓');
+      const defaulted = `const CACHE = [];\n${sample.replace('export function decidersAt(engine, state, at, ended) {', 'export function decidersAt(engine, state, at, ended, sink = CACHE) {').replace('  return [...new Set([...ended, ...spoken])].sort();', '  sink.push(...spoken);\n  return [...new Set([...ended, ...spoken])].sort();')}`;
+      assert.deepEqual(leaksOut(defaulted, HEARD, 'decidersAt'), ['sink.push(...spoken);'], '反例：形参的默认值指着模块级容器');
+      assert.deepEqual(leaksOut(stash('const STORE = { heard: [] };\nconst CACHE = [];', '  const box = { ...STORE };\n  box.mine = spoken;\n  const xs = [...CACHE];\n  xs.push(...spoken);\n  const { P } = engine;\n  P.minds_since(spoken[0]);\n  Math.max(...spoken.map((x) => x.length));\n  JSON.stringify(spoken);\n  ended.forEach((CACHE) => CACHE.push(spoken));'), HEARD, 'decidersAt'), [], '往浅拷贝自己身上写、形参对象上不是存入的方法、Math 与 JSON 这类全局函数、回调里与模块级重名的形参本身：都不误伤');
+      // 登记在文件头的 leaksOut 理论边界：这几种此刻扫不出。哪天扫得出了，把它挪进上面的反例。
+      const beyondLeaks = [
+        stash('', '  engine.remember(spoken);'),
+        stash('const HEARD_LOG = [];', '  const put = (o) => HEARD_LOG.push(o);\n  spoken.forEach(put);'),
+        stash('', '  writePath(state, engine.P.heard(), spoken, tx);'),
+      ];
+      for (const src of beyondLeaks) assert.deepEqual(leaksOut(src, HEARD, 'decidersAt'), [], `登记在案的理论边界（此刻扫不出）：${src.split('\n').filter((line) => line.includes('spoken') && !line.includes('counterHeard') && !line.includes('return')).join(' / ')}`);
       assert.deepEqual(leaksOut(sample, HEARD, 'noSuchFunction'), [], '没有这个函数即没有可查的');
       // ---- 真扫 ----
       const read = (/** @type {string} */ rel) => readFileSync(join(SERVER, ...rel.split('/')), 'utf8');

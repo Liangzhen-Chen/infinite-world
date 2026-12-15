@@ -239,16 +239,20 @@ function containersOf(engine, state, holder, where) {
 /**
  * 固定装载规则（全书只此一处，roomFor 与存放原语 stow 同用）：持有人在 where 的容器按 containersOf 次序，物态要求的容器筛过（matter），
  * 同在 where 的取用产物按资源代号升序、容器按序，逐个容器先装满再下一个，装不下的不再占。返回每个容器装完后的余量与装了什么、几件。
- * @param {StockEngine} engine @param {object} state @param {string} holder @param {{needsHolds: boolean, needsSealed: boolean}} matter @param {string | null} where
+ * leaving（可缺）：同一笔交割里持有人自己要交出去的那一腿 {account, qty}——交的若是容器，这几件（那批货里排在最后的 qty 件，lastPieces）按已经离手算，不参与装载；
+ * 交的不是容器即无影响。预核「交割之后还装不装得下」用它（requireContainerRoom），与交割时照真实的交割后状态算出来的是同一个数。
+ * @param {StockEngine} engine @param {object} state @param {string} holder @param {{needsHolds: boolean, needsSealed: boolean}} matter @param {string | null} where @param {Leaving | null} [leaving]
  * @returns {Array<{c: ReturnType<typeof containersOf>[number], vol: Rat, mass: Rat, holds: Map<string, bigint>}>}
  */
-function loadedSpace(engine, state, holder, matter, where) {
+function loadedSpace(engine, state, holder, matter, where, leaving = null) {
+  const gone = leaving === null ? null : leavingPieces(engine, state, holder, leaving);
   const pairs = takePairs(engine);
   const accounts = accountsOf(engine, state, holder).filter((a) => lotAt(engine, state, a.account, where));
   const held = [...new Set(pairs.map((p) => p.product))].sort(cmp).map((p) => ({ product: p, pieces: BigInt(accounts.filter((a) => a.resource === p).reduce((s, a) => s + a.balance, 0n)) })).filter((b) => b.pieces > 0n);
   /** @type {Array<{c: ReturnType<typeof containersOf>[number], vol: Rat, mass: Rat, holds: Map<string, bigint>}>} */
   const space = [];
   for (const c of containersOf(engine, state, holder, where)) {
+    if (gone !== null && gone(c)) continue;
     if (matter.needsHolds && dimOrNull(engine, state, c.kind, c.id, ITEM.holds)?.value !== true) continue;
     if (matter.needsSealed && dim(engine, state, c.kind, c.id, ITEM.sealed).value !== true) continue;
     space.push({ c, vol: siOf(engine, c.kind, ITEM.volume, dim(engine, state, c.kind, c.id, ITEM.volume).value), mass: siOf(engine, c.kind, ITEM.maxLoad, dim(engine, state, c.kind, c.id, ITEM.maxLoad).value), holds: new Map() });
@@ -268,6 +272,24 @@ function loadedSpace(engine, state, holder, matter, where) {
   return space;
 }
 
+/** 同一笔交割里持有人自己要交出去的那一腿：账户串与件数。 @typedef {Readonly<{account: string, qty: bigint}>} Leaving */
+
+/**
+ * 一批货里要放下、拿起或转出的那 qty 件容器是装载次序里的哪几件（全书只此一处认）：逐件的容器（instance 非 null）就是它自己，散货容器是序号落在末尾 qty 件里的。
+ * vesselContents（这几件此刻盛着什么）与 loadedSpace 的 leaving（这几件按已离手算）同用。
+ * @param {{account: string, balance: bigint, qty: bigint, instance: string | null}} q @returns {(c: {sort: string, idx: number}) => boolean}
+ */
+const lastPieces = (q) => (c) => (q.instance !== null ? c.sort === q.instance : c.sort === q.account && BigInt(c.idx) >= q.balance - q.qty && BigInt(c.idx) < q.balance);
+
+/** leaving 那一腿在 holder 随身容器里对应的那几件（见 lastPieces）；那一户不是这个人的、或已没有余额即一件也不对应。 @param {StockEngine} engine @param {object} state @param {string} holder @param {Leaving} leaving */
+function leavingPieces(engine, state, holder, leaving) {
+  const row = accountsOf(engine, state, holder).find((a) => a.account === leaving.account);
+  if (row === undefined) return () => false;
+  const prefix = String(Object(ruleValue(engine.docData, LEDGER, ACCOUNT))[INSTANCE_LOT]);
+  const { key } = parseAccount(engine, leaving.account);
+  return lastPieces({ account: leaving.account, balance: row.balance, qty: leaving.qty, instance: key.startsWith(prefix) ? key.slice(prefix.length) : null });
+}
+
 /** 一件容器装了几件（各种产物合计）。 @param {{holds: Map<string, bigint>}} s @returns {bigint} */
 const loadedPieces = (s) => [...s.holds.values()].reduce((n, x) => n + x, 0n);
 
@@ -277,18 +299,19 @@ const pieceOf = (engine, pairs, p) => stockTakePiece(engine, String(Object(pairs
 /**
  * 取用者的容器还能再装多少件取用产物 product（见文件头装载规则）。
  * @param {StockEngine} engine @param {object} state @param {string} holder @param {string} product @param {{needsContainer: boolean, needsHolds: boolean, needsSealed: boolean}} matter 取出来的东西的物态条目（K-1）
- * @param {readonly string[]} [skip] @returns {bigint}
+ * @param {readonly string[]} [skip] @param {Leaving | null} [leaving] 同一笔交割里他自己要交出去的那一腿（见 loadedSpace） @returns {bigint}
  */
-function roomFor(engine, state, holder, product, matter, skip = []) {
-  return stateMemo(state, engine, [ROOM_MEMO, holder, product, matter.needsHolds, matter.needsSealed, skip.join()], () => computeRoom(engine, state, holder, product, matter, skip), WHOLE_STATE);
+function roomFor(engine, state, holder, product, matter, skip = [], leaving = null) {
+  const out = leaving === null ? '' : `${leaving.account}#${leaving.qty}`;
+  return stateMemo(state, engine, [ROOM_MEMO, holder, product, matter.needsHolds, matter.needsSealed, skip.join(), out], () => computeRoom(engine, state, holder, product, matter, skip, leaving), WHOLE_STATE);
 }
 const ROOM_MEMO = 'rules/place/resource-field.mjs#roomFor';
 
 /**
  * roomFor 的取值（不缓存；估算、计划、校验在状态没变时共用）。skip = 决策层打算留空的容器资源：手上另有同种用过的器具时，这些没用过的件不计余量（装载本身仍按 containersOf 的物理次序）。
- * @param {StockEngine} engine @param {object} state @param {string} holder @param {string} product @param {{needsContainer: boolean, needsHolds: boolean, needsSealed: boolean}} matter @param {readonly string[]} skip @returns {bigint}
+ * @param {StockEngine} engine @param {object} state @param {string} holder @param {string} product @param {{needsContainer: boolean, needsHolds: boolean, needsSealed: boolean}} matter @param {readonly string[]} skip @param {Leaving | null} leaving @returns {bigint}
  */
-function computeRoom(engine, state, holder, product, matter, skip) {
+function computeRoom(engine, state, holder, product, matter, skip, leaving) {
   // 散装固体（柴、陶土、熟粮）不用容器装，背着走：还能再背几件看负重（同 gatherHere），不看容器容积。
   if (!matter.needsContainer) {
     const item = String(physicalItemOf(engine, product));
@@ -298,7 +321,7 @@ function computeRoom(engine, state, holder, product, matter, skip) {
     return BigInt(carryable(engine, state, holder, item, Math.ceil(Number(capacity.value) / Number(dim(engine, state, kindOfEntity(engine, state, item), item, 'massKg').value)) + 1));
   }
   const piece = pieceOf(engine, takePairs(engine), product);
-  const space = loadedSpace(engine, state, holder, matter, null);
+  const space = loadedSpace(engine, state, holder, matter, null, leaving);
   const spare = new Set(space.filter((s) => s.c.used && skip.includes(s.c.resource)).map((s) => s.c.resource));
   return space.filter((s) => s.c.used || !spare.has(s.c.resource)).reduce((sum, s) => sum + minB(floorDivR(s.vol, piece.volumeSi), floorDivR(s.mass, piece.massSi)), 0n);
 }
@@ -348,7 +371,7 @@ export function vesselContents(engine, state, q) {
   /** @type {Map<string, bigint>} */
   const out = new Map();
   if (spot !== null && where === null) return out;
-  const picked = (/** @type {{sort: string, idx: number}} */ c) => (q.instance !== null ? c.sort === q.instance : c.sort === q.account && BigInt(c.idx) >= q.balance - q.qty && BigInt(c.idx) < q.balance);
+  const picked = lastPieces(q);
   for (const [key, holds] of loadedContainers(engine, state, q.holder, where)) {
     const [sort, idx] = JSON.parse(key);
     if (picked({ sort, idx })) for (const [product, n] of holds) out.set(product, (out.get(product) ?? 0n) + n);
@@ -361,25 +384,33 @@ export function vesselHoldsDrawn(engine, state, q) {
   return vesselContents(engine, state, q).size > 0;
 }
 
-/** 随身的容器还能再装几件这种取用产物（各取出物态里最多的那个）。 @param {StockEngine} engine @param {object} state @param {string} holder @param {string} product @returns {bigint} */
-function roomOnPerson(engine, state, holder, product) {
-  return drawnMatters(engine).reduce((most, m) => { const n = roomFor(engine, state, holder, product, m); return n > most ? n : most; }, 0n);
+/** 随身的容器还能再装几件这种取用产物（各取出物态里最多的那个）；leaving 即同一笔里他自己要交出去的那一腿（交的是容器即按已离手算）。 @param {StockEngine} engine @param {object} state @param {string} holder @param {string} product @param {Leaving | null} [leaving] @returns {bigint} */
+function roomOnPerson(engine, state, holder, product, leaving = null) {
+  return drawnMatters(engine).reduce((most, m) => { const n = roomFor(engine, state, holder, product, m, [], leaving); return n > most ? n : most; }, 0n);
 }
 
 /** 随身容器装不下时给玩家看的拒因键（语言包 world/i18n/labels.zh.json 的同名条目）。 */
 const WHY_NO_CONTAINER = 'why_no_container';
 
 /**
- * 入账守卫——要容器装的东西往一个人随身收之前，全书只此一处核「装不装得下」：resource 是要容器装的取用产物（takePairs 的产物，如水）、
- * 而 holder 随身的容器再装不下 qty 件（roomOnPerson）即 E-ACT-PRECONDITION，带拒因 reason（缺省是收的人自己缺容器；别人的腿由调用方换键）。别的货不问。
- * 拿起放着的（place/stow.mjs 的 pick）、成交与转让的收货一腿（economy/trade.mjs#requireRoomToReceive → requireLegHandOver）、
- * 应单前双方各自收货那一头的预核（economy/offers.mjs#requireAcceptable、requireDeliverable）同调这一处：没容器的人哪条路都收不下水。
+ * 入账守卫——要容器装的东西往一个人随身收之前，全书只此一处核「交割之后装不装得下」：resource 是要容器装的取用产物（takePairs 的产物，如水）、
+ * 而 holder 随身的容器（扣掉同一笔里他自己要交出去的那几件，why.leaving）再装不下 qty 件（roomOnPerson）即 E-ACT-PRECONDITION，带拒因。别的货不问。
+ * 不变量是交割后的净结果：收下货的那一刻他身上还有容器装着它。两种问法同一个数——
+ *   预核（还没动账）：把对方要收的那一腿当 leaving 交进来，按「那几件容器已经离手」算；挂单、还价、续期、应单预核、挂单视野与居民看单作不作数都这样问。
+ *   交割（事务内）：交容器的那一腿先落账，再照真实的状态问（不带 leaving）；economy/trade.mjs#bilateralTrade。
+ * 拒因：本来就装不下是 why.reason（缺省是收的人自己缺容器；别人的腿由调用方换键）；带着那几件容器装得下、交出去就装不下了是 why.reasonIfLeaving（缺省同 reason）。
+ * 调用方：拿起放着的（place/stow.mjs 的 pick，没有对交的一腿）；成交与转让的收货一腿、挂单与应单各处预核（economy/trade.mjs#requireRoomToReceive 一处转来）。
  * 取用（planTake）按同一套装载规则算出的余量（roomFor）定取几件、一件也装不下才拒，不经这里。只读。
- * @param {StockEngine} engine @param {object} state @param {string} holder @param {string} resource @param {bigint} qty @param {string} [reason]
+ * @param {StockEngine} engine @param {object} state @param {string} holder @param {string} resource @param {bigint} qty
+ * @param {{reason?: string, leaving?: Leaving | null, reasonIfLeaving?: string}} [why]
  */
-export function requireContainerRoom(engine, state, holder, resource, qty, reason = WHY_NO_CONTAINER) {
+export function requireContainerRoom(engine, state, holder, resource, qty, why = {}) {
   if (!takePairs(engine).some((t) => t.product === resource)) return;
-  if (roomOnPerson(engine, state, holder, resource) < qty) throw refuse(`${holder} has no container with room for ${qty} of ${resource}`, { reason });
+  const reason = why.reason ?? WHY_NO_CONTAINER;
+  const leaving = why.leaving ?? null;
+  if (roomOnPerson(engine, state, holder, resource, leaving) >= qty) return;
+  const stranded = leaving !== null && roomOnPerson(engine, state, holder, resource) >= qty;
+  throw refuse(`${holder} has no container with room for ${qty} of ${resource}${stranded ? ` once ${leaving.account} is handed over` : ''}`, { reason: stranded ? why.reasonIfLeaving ?? reason : reason });
 }
 
 /** 容器键（装载规则按它认哪一件容器）。 @param {string} sort @param {number} idx @returns {string} */

@@ -114,6 +114,9 @@
  "why_no_container": {
   "label": "身上没有还装得下的容器"
  },
+ "why_container_given_away": {
+  "label": "装这些东西的容器正是你要交出去的：容器一离手，身上就没处装了"
+ },
  "hmethod_excavate": {
   "label": "挖土"
  },
