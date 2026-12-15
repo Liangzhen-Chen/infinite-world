@@ -362,8 +362,24 @@ export function vesselHoldsDrawn(engine, state, q) {
 }
 
 /** 随身的容器还能再装几件这种取用产物（各取出物态里最多的那个）。 @param {StockEngine} engine @param {object} state @param {string} holder @param {string} product @returns {bigint} */
-export function roomOnPerson(engine, state, holder, product) {
+function roomOnPerson(engine, state, holder, product) {
   return drawnMatters(engine).reduce((most, m) => { const n = roomFor(engine, state, holder, product, m); return n > most ? n : most; }, 0n);
+}
+
+/** 随身容器装不下时给玩家看的拒因键（语言包 world/i18n/labels.zh.json 的同名条目）。 */
+const WHY_NO_CONTAINER = 'why_no_container';
+
+/**
+ * 入账守卫——要容器装的东西往一个人随身收之前，全书只此一处核「装不装得下」：resource 是要容器装的取用产物（takePairs 的产物，如水）、
+ * 而 holder 随身的容器再装不下 qty 件（roomOnPerson）即 E-ACT-PRECONDITION，带拒因 reason（缺省是收的人自己缺容器；别人的腿由调用方换键）。别的货不问。
+ * 拿起放着的（place/stow.mjs 的 pick）、成交与转让的收货一腿（economy/trade.mjs#requireRoomToReceive → requireLegHandOver）、
+ * 应单前双方各自收货那一头的预核（economy/offers.mjs#requireAcceptable、requireDeliverable）同调这一处：没容器的人哪条路都收不下水。
+ * 取用（planTake）按同一套装载规则算出的余量（roomFor）定取几件、一件也装不下才拒，不经这里。只读。
+ * @param {StockEngine} engine @param {object} state @param {string} holder @param {string} resource @param {bigint} qty @param {string} [reason]
+ */
+export function requireContainerRoom(engine, state, holder, resource, qty, reason = WHY_NO_CONTAINER) {
+  if (!takePairs(engine).some((t) => t.product === resource)) return;
+  if (roomOnPerson(engine, state, holder, resource) < qty) throw refuse(`${holder} has no container with room for ${qty} of ${resource}`, { reason });
 }
 
 /** 容器键（装载规则按它认哪一件容器）。 @param {string} sort @param {number} idx @returns {string} */

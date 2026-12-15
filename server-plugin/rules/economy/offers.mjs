@@ -29,7 +29,7 @@ import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { registerTerminationCleanup, registerAwayHandler } from '../lifecycle/terminate.mjs';
 import { awake } from '../body/action-capacity.mjs';
 import { LEDGER, parseAccount, isSpendable, isPiece, lotFor, inHand, vocabEntry, FAM, requireTradable, carriedNow, qtyOf, readQty } from './ledger.mjs';
-import { bilateralTrade, tradeWindow, whereOf, requireCommandable, receivingAccount, onTheRoad, requireHandOver, requireInHand, requireLooseLot, hasBody, LEG_WHY } from './trade.mjs';
+import { bilateralTrade, tradeWindow, whereOf, requireCommandable, receivingAccount, onTheRoad, requireHandOver, requireInHand, requireLooseLot, requireRoomToReceive, hasBody, LEG_WHY } from './trade.mjs';
 import { offersKnown } from '../social/observer.mjs';
 
 const STATUS = Object.freeze({ open: 'open', filled: 'filled', cancelled: 'cancelled', expired: 'expired', countered: 'countered' });
@@ -633,7 +633,8 @@ export function deliverable(engine, state, o) {
 /**
  * 挂单方这一头此刻交不交得出（不能即抛，带拒因；deliverable 是它的是非问法）：人还在摊前、交实物时不在途（都是 why_maker_away：人不在跟前），
  * 做得了主、腾得出手（requireFree：昏着、睡着的人成不了交，手上正忙的人顾不上；why_maker_unable / why_maker_busy），出物那一腿交得出（requireLeg，挂单方专用的拒因键 LEG_WHY.maker：
- * why_maker_not_enough / why_maker_put_down / why_maker_vessel_not_empty / why_maker_held_piece，数量事实原样带）。
+ * why_maker_not_enough / why_maker_put_down / why_maker_vessel_not_empty / why_maker_held_piece，数量事实原样带），
+ * 他求的货他自己收得下（trade.mjs#requireRoomToReceive：求的是要容器装的东西——如挂单买水——而他随身的容器装不下，why_maker_no_container；与交割时核收货一腿同一处判）。
  * 眼前的单作不作数、应单的预核（requireAcceptable）与挂单视野标的「交不出」同用这一处；本人自己的腿（挂单、续期、应单付款）不经这里，用己方拒因。
  * @param {OfferEngine} engine @param {object} state @param {Offer} o
  */
@@ -642,6 +643,7 @@ function requireDeliverable(engine, state, o) {
   if (onTheRoad(engine, state, [o.give.resource, o.want.resource], [o.maker]) !== undefined) throw refuse(`${o.maker} is on the road, goods cannot change hands`, { reason: 'why_maker_away' });
   requireFree(engine, state, o.maker, true);
   requireLeg(engine, state, giveLot(engine, state, o), o.give.qty, LEG_WHY.maker);
+  requireRoomToReceive(engine, state, o.maker, o.want.resource, o.want.qty, LEG_WHY.maker);
 }
 
 /**
@@ -778,8 +780,9 @@ export const intoHand = (engine, state, holder, resource, purpose, tx) => lotFor
  * 单仍作数（成交过、撤了、过期的单不谈别的）；定向的单只认定向对象；对方当面说的话听到了才接得了（requireHeard：不抢接）；
  * 同处——有挂单处的单，应单方须就站在那一处；没有挂单处的单（挂单方没有位置：组织这类抽象持有人）只有双方都有位置、又不在一处才拒（同 trade.mjs 成交的位置约定：有位置的实体必同处）（why_not_same_place）；
  * 再核挂单方那一头（requireDeliverable：人在摊前、不在途、做得了主腾得出手、出物交得出——他挂单后吃了、用了、放下了、昏过去了，这张单眼下就成不了，应单方凑够自己这边也没用），
- * 应单方自己做得了主、腾得出手（requireFree），最后核应单方自己付款那一腿（requireLeg：随身够即过；放下了没拿起说「先拿起」；合计仍不够说「数量不够」并带实有与所需）。
- * 两条腿同一种核法，不留到交割时才由账本报余额为负，也不留到写入时才发现人不在一处。
+ * 应单方自己做得了主、腾得出手（requireFree），再核应单方自己付款那一腿（requireLeg：随身够即过；放下了没拿起说「先拿起」；合计仍不够说「数量不够」并带实有与所需），
+ * 最后核应单方收得下单上的货（trade.mjs#requireRoomToReceive：单上卖的是要容器装的东西——如水——而他随身的容器装不下，why_no_container；与交割时核收货一腿同一处判）。
+ * 两条腿同一种核法，不留到交割时才由账本报余额为负，也不留到写入时才发现人不在一处、收不下。
  * @param {OfferEngine} engine @param {object} state @param {Record<string, unknown>} effect {offer, from} @returns {Offer}
  */
 function requireAcceptable(engine, state, effect) {
@@ -797,6 +800,7 @@ function requireAcceptable(engine, state, effect) {
   requireDeliverable(engine, state, o);
   requireFree(engine, state, taker, false);
   requireLeg(engine, state, from, o.want.qty);
+  requireRoomToReceive(engine, state, taker, o.give.resource, o.give.qty);
   return o;
 }
 

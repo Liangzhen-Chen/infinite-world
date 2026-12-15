@@ -10,6 +10,13 @@
 //   新增动作没登记齐六格即红，格数 = 动作数 × 6（不写动作名单、不写格数）。没有菜单入口的账本原语（从原语目录与动作目录现推）须各有守恒与边界用例。
 //   五大不变量：菜单即准入（menu-admits）、同处散货恒为一堆（各格做完自核，本文件核每个动账本的动作都有这样一格）、无全知泄露（no-omniscience：决策层静态扫描，扫描器自带正反样例）、
 //   任意分钟打断守恒（every-timed-op）、位置全程真实（步行各格与 transfer / trade 的在途用例）。
+// 静态门禁的理论边界（李白 12-15 R3 裁定：如实登记，不造解释器）——one-reader（dueJudged）与 no-omniscience（strayUses、leaksOut）按语法树认引入、取值与赋值，
+//   认得出的写法各有正反自测；下面这些认不出，靠盲审读 diff 与导出登记（state-owners 的 callerFiles）兜：
+//   ① 运行期才拼出代码的：eval、new Function、字符串里的动态引入；② 把活动记录或到期时刻当参数传进别的函数、在那个函数里再比（跨函数的数据流，如 late(activityOf(…))）；
+//   ③ 不用比较号的等价改写（Math.max(due, at) === at、相减取符号、排序后取头）；④ 读口或它的结果经函数返回值、参数一路传给别的模块后再存起来。
+//   这几类在自测里各留一条「此刻扫不出」的样例（beyond），哪天扫得出了把它挪进正例。
+// 数值槽的两种上限（menu-admits）：菜单 numbers.max 读规则表给出的是真实上限，取上限必过准入；写成安全整数上限的是槽的结构上限、不是准入承诺
+//   （此刻有几件看 notes 与默认量），取上限提交只要求「要么接、要么由内核干净地拒」，不许崩、不许留痕。（暂按此口径，待李白补裁。）
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -199,12 +206,23 @@ const READER = 'activityOf';
 const READER_HOME = /(?:^|\/)kernel\/transaction\.mjs$/;
 /** 包一层、抄一份还是那份活动记录的内建函数（Object(x)、structuredClone(x)、Object.freeze(x)、Object.assign({}, x) 等）。 */
 const SAME_RECORD = ['Object', 'structuredClone'];
+/**
+ * 取属性的两种写法归一：成员表达式（obj.k、obj[k]）与 Reflect.get(obj, k)；交回 {object 被取的对象, key 写死的键（算出来的为 null）}，都不是为 null。
+ * @param {any} n @returns {{object: any, key: string | null} | null}
+ */
+function readOf(n) {
+  if (n.type === 'MemberExpression') return { object: n.object, key: staticKey(n) };
+  if (n.type !== 'CallExpression' || n.callee.type !== 'MemberExpression' || n.callee.object.type !== 'Identifier' || n.callee.object.name !== 'Reflect' || staticKey(n.callee) !== 'get' || n.arguments.length < 2) return null;
+  const k = n.arguments[1];
+  return { object: n.arguments[0], key: k.type === 'Literal' ? String(k.value) : k.type === 'TemplateLiteral' && k.expressions.length === 0 ? String(k.quasis[0].value.cooked) : null };
+}
 
 /**
  * 源码里拿活动的到期时刻（内核读口 activityOf 交回的 due）比早晚的各处，连同绕开这把尺子的写法，一处一条：
  * ① 比较式（< > <= >=）的一边带着到期时刻——直接从读口交回的记录上取的 due（点号、方括号、可选链都认），或先起了名字的
- *   （取出 due 存成名字、解构出 due、整份记录存进名字再取或再解构、包一层 Object() 再取、写成一个交回 due 的函数再调）；名字按起名的那个函数作用域认。
- * ② 拿算出来的键取活动记录的项（act[k]、act['du' + 'e']、解构里的 [k]）：键是什么扫不出来，一概不许。
+ *   （取出 due 存成名字、解构出 due、整份记录存进名字再取或再解构、包一层 Object() 再取、写成一个交回 due 或交回整份记录的函数再调）；名字按起名的那个函数作用域认。
+ *   取属性认点号、方括号、可选链与 Reflect.get(记录, 'due')（readOf）。
+ * ② 拿算出来的键取活动记录的项（act[k]、act['du' + 'e']、Reflect.get(act, k)、解构里的 [k]）：键是什么扫不出来，一概不许。
  * ③ 读口改了名字引入、把内核事务模块整个当命名空间引入或动态引入、把读口转手导出、把读口另存成别的名字：一概不许（改了名的照样跟着认，量得出就再记一条）。
  * 原样交出去当时刻用的（如 activityOf(...)?.due ?? at 传给下一次拿主意、单子留到几时）不在其列。
  * @param {string} src @returns {string[]}
@@ -233,8 +251,8 @@ function dueJudged(src) {
     if (isRef(n) && readers.has(n.name) && !(n.parent.type === 'CallExpression' && n.parent.callee === n) && !(n.parent.type === 'VariableDeclarator' && n.parent.id === n)) out.push(`读口不是直接调用（另存、转交）：${lineAt(src, n.start)}`);
   }
   // ---- 活动记录、到期时刻各起了哪些名字（按起名处所在的函数作用域认；反复推到不再多出新名字）----
-  /** @type {{record: Map<string, any[]>, due: Map<string, any[]>, dueFn: Map<string, any[]>}} */
-  const names = { record: new Map(), due: new Map(), dueFn: new Map() };
+  /** @type {{record: Map<string, any[]>, due: Map<string, any[]>, dueFn: Map<string, any[]>, recordFn: Map<string, any[]>}} */
+  const names = { record: new Map(), due: new Map(), dueFn: new Map(), recordFn: new Map() };
   const scopeOf = (/** @type {any} */ n) => up(n.parent, (p) => isFn(p) || p.type === 'Program');
   const bound = (/** @type {Map<string, any[]>} */ map, /** @type {any} */ n) => n.type === 'Identifier' && (map.get(n.name) ?? []).some((scope) => up(n, (p) => p === scope) !== null);
   const learn = (/** @type {Map<string, any[]>} */ map, /** @type {any} */ id, /** @type {any} */ at) => {
@@ -253,7 +271,7 @@ function dueJudged(src) {
     if (n.type === 'AwaitExpression') return isRecord(n.argument);
     if (n.type === 'CallExpression') {
       const wraps = (n.callee.type === 'Identifier' && SAME_RECORD.includes(n.callee.name)) || (n.callee.type === 'MemberExpression' && n.callee.object.type === 'Identifier' && SAME_RECORD.includes(n.callee.object.name));
-      return readerCall(n) || (wraps && n.arguments.some(isRecord));
+      return readerCall(n) || bound(names.recordFn, n.callee) || (wraps && n.arguments.some(isRecord));
     }
     if (n.type === 'LogicalExpression') return isRecord(n.left) || isRecord(n.right);
     if (n.type === 'ConditionalExpression') return isRecord(n.consequent) || isRecord(n.alternate);
@@ -261,10 +279,11 @@ function dueJudged(src) {
     if (n.type === 'ObjectExpression') return n.properties.some((/** @type {any} */ p) => p.type === 'SpreadElement' && isRecord(p.argument));
     return bound(names.record, n);
   };
-  const dueRead = (/** @type {any} */ n) => n.type === 'MemberExpression' && isRecord(n.object) && staticKey(n) === 'due';
+  const dueRead = (/** @type {any} */ n) => { const r = readOf(n); return r !== null && r.key === 'due' && isRecord(r.object); };
   /** 这个表达式里（不进嵌套的函数）带着到期时刻：取 due、用了到期时刻的名字、调了交回到期时刻的函数。 */
   const carries = (/** @type {any} */ n) => anyIn(n, (d) => dueRead(d) || (isRef(d) && bound(names.due, d)) || (d.type === 'CallExpression' && bound(names.dueFn, d.callee)), false);
   const returnsDue = (/** @type {any} */ fn) => (fn.body.type !== 'BlockStatement' ? carries(fn.body) : anyIn(fn.body, (d) => d.type === 'ReturnStatement' && d.argument !== null && carries(d.argument), false));
+  const returnsRecord = (/** @type {any} */ fn) => (fn.body.type !== 'BlockStatement' ? isRecord(fn.body) : anyIn(fn.body, (d) => d.type === 'ReturnStatement' && isRecord(d.argument), false));
   /** 解构记录时各项的键（写死的键或 null）与落进的名字。 @param {any} pattern @returns {Array<{key: string | null, local: any, rest: boolean}>} */
   const picked = (pattern) => pattern.properties.map((/** @type {any} */ p) => (p.type === 'RestElement' ? { key: null, local: p.argument, rest: true }
     : { key: p.computed ? (p.key.type === 'Literal' ? String(p.key.value) : null) : specName(p.key), local: p.value.type === 'AssignmentPattern' ? p.value.left : p.value, rest: false }));
@@ -273,7 +292,11 @@ function dueJudged(src) {
   for (let grew = true; grew;) {
     grew = false;
     for (const [target, value, at] of bindings) {
-      if (isFn(value)) { if (returnsDue(value)) grew = learn(names.dueFn, target, at) || grew; continue; }
+      if (isFn(value)) {
+        if (returnsDue(value)) grew = learn(names.dueFn, target, at) || grew;
+        if (returnsRecord(value)) grew = learn(names.recordFn, target, at) || grew;
+        continue;
+      }
       if (target.type === 'Identifier') {
         if (isRecord(value)) grew = learn(names.record, target, at) || grew;
         else if (carries(value)) grew = learn(names.due, target, at) || grew;
@@ -287,7 +310,8 @@ function dueJudged(src) {
   }
   // ---- 违例 ----
   for (const n of nodes) {
-    if (n.type === 'MemberExpression' && n.computed && staticKey(n) === null && isRecord(n.object)) out.push(`拿算出来的键取活动记录的项：${show(n)}`);
+    const read = readOf(n);
+    if (read !== null && read.key === null && isRecord(read.object)) out.push(`拿算出来的键取活动记录的项：${show(n)}`);
     if (n.type === 'BinaryExpression' && ['<', '>', '<=', '>='].includes(n.operator) && (carries(n.left) || carries(n.right))) out.push(`拿到期时刻比早晚：${show(n)}`);
   }
   for (const [target, value] of bindings) {
@@ -303,24 +327,69 @@ const topFunctions = (nodes) => nodes.filter((n) => n.type === 'FunctionDeclarat
  * 越界的用词：源码里（注释不进语法树，不算）碰了 words 中任一个名字、又不在许可范围里的各处，交回所在行（按出现先后，同一处只记一次）。
  * 「碰了」按语法树认：名字正好是它的标识符（调用、取值、obj.k 的 k、对象的键都算），含它的字符串与模板文本（拿字符串当键取：ns['openBook']）。
  * inside 列许可的范围：'import' 即各条 import 语句，其余是函数名（只许出现在顶层那个 function 声明的函数体里；没有这个函数即没有这块许可，嵌在别的函数里的同名函数不算）。
- * 不给 inside 即哪儿都不许出现。另有几样不看 inside、见了就算越界（绕开「按名字认」的写法，决策层一概不许）：
- *   把 words 里的名字改了名引入（import { x as y }；改成的名字此后也按越界的词认）；整个模块当命名空间引入（import * as ns）与动态引入（import()）；
- *   拿算出来的键从命名空间上取东西（ns['open' + 'Book']）。
- * @param {string} src @param {readonly string[]} words @param {readonly string[]} [inside] @returns {string[]}
+ * 不给 inside 即哪儿都不许出现。另有几样不看 inside、见了就算越界（绕开「按名字认」的写法）：
+ *   把 words 里的名字改了名引入（import { x as y }；改成的名字此后也按越界的词认）；把定义这些名字的模块整个当命名空间引入（import * as ns）、整个转手导出（export * from）
+ *   或动态引入（import()；引入的路径不是写死的字符串也算）；拿算出来的键从这样的命名空间上取东西（ns['open' + 'Book']）。
+ * home 认「定义这些名字的模块」（按引入路径匹配）：扫全仓时给它，别的模块的命名空间引入、动态引入不相干、不算；不给即最严——任何命名空间引入、转手导出、动态引入都算（决策层三份文件用）。
+ * @param {string} src @param {readonly string[]} words @param {readonly string[]} [inside] @param {RegExp | null} [home] @returns {string[]}
  */
-function strayUses(src, words, inside = []) {
+function strayUses(src, words, inside = [], home = null) {
   const nodes = nodesOf(src);
   const word = new RegExp(String.raw`\b(?:${words.join('|')})\b`);
   const bodies = topFunctions(nodes).filter(([name]) => inside.includes(name)).map(([, body]) => body);
   const allowed = (/** @type {any} */ n) => up(n, (p) => (p.type === 'ImportDeclaration' && inside.includes('import')) || bodies.includes(p)) !== null;
   const renamed = nodes.filter((n) => n.type === 'ImportSpecifier' && words.includes(specName(n.imported)) && n.local.name !== specName(n.imported));
-  const spaces = nodes.filter((n) => n.type === 'ImportNamespaceSpecifier').map((n) => String(n.local.name));
+  const fromHome = (/** @type {any} */ source) => home === null || source === null || source === undefined || source.type !== 'Literal' || home.test(String(source.value));
+  const whole = nodes.filter((n) => (n.type === 'ImportNamespaceSpecifier' && fromHome(n.parent.source)) || (n.type === 'ExportAllDeclaration' && fromHome(n.source)) || (n.type === 'ImportExpression' && fromHome(n.source)));
+  const spaces = whole.filter((n) => n.type === 'ImportNamespaceSpecifier').map((n) => String(n.local.name));
   const watched = new Set([...words, ...renamed.map((n) => String(n.local.name))]);
   const hits = nodes.filter((n) => {
-    if (n.type === 'ImportNamespaceSpecifier' || n.type === 'ImportExpression' || renamed.includes(n)) return true;
+    if (whole.includes(n) || renamed.includes(n)) return true;
     if (n.type === 'MemberExpression' && n.computed && staticKey(n) === null && n.object.type === 'Identifier' && spaces.includes(n.object.name)) return true;
     const named = n.type === 'Identifier' ? watched.has(n.name) : n.type === 'Literal' ? typeof n.value === 'string' && word.test(n.value) : n.type === 'TemplateElement' && word.test(String(n.value.cooked));
     return named && !allowed(n);
+  });
+  return [...new Set(hits.map((n) => Number(n.start)))].sort((a, b) => a - b).map((i) => lineAt(src, i));
+}
+
+/**
+ * 许可的函数（顶层 function 声明的 fn）把 words 里的读口或它读来的东西存到函数外头去的各处，交回所在行：许可只给这个函数自己用，不给它替别的函数留一份。
+ * 先认函数里「沾了」的名字：初值用到 words 的局部名、再由它们算出来的局部名（反复推到不再多），以及回调的形参（回调挂在沾了的表达式上，如 读口(…).forEach((o) => …) 的 o）。
+ * 违例两种：① 赋值的目标不是这个函数里声明的名字（模块级变量、全局对象，或它们的属性），而右边沾了；
+ * ② 在模块级的名字（顶层声明的变量、引入的名字）上调方法（push、set、add…），而参数沾了。
+ * 经返回值交给调用方（调度本来就要把该叫醒的人交出去）、当参数传给别的函数，不在其列（跨函数的数据流是登记在文件头的理论边界）。没有这个函数即空表。
+ * @param {string} src @param {readonly string[]} words @param {string} fn @returns {string[]}
+ */
+function leaksOut(src, words, fn) {
+  const nodes = nodesOf(src);
+  const body = topFunctions(nodes).find(([name]) => name === fn)?.[1];
+  if (body === undefined) return [];
+  const self = body.parent;
+  const inside = nodes.filter((n) => n !== self && up(n, (p) => p === self) !== null);
+  /** 解构式里落下的各个名字。 @type {(p: any) => string[]} */
+  const namesIn = (p) => (p === null || p === undefined ? [] : p.type === 'Identifier' ? [String(p.name)] : p.type === 'ObjectPattern' ? p.properties.flatMap((/** @type {any} */ q) => namesIn(q.type === 'RestElement' ? q.argument : q.value))
+    : p.type === 'ArrayPattern' ? p.elements.flatMap(namesIn) : p.type === 'AssignmentPattern' ? namesIn(p.left) : p.type === 'RestElement' ? namesIn(p.argument) : []);
+  const local = new Set([...self.params.flatMap(namesIn), ...inside.flatMap((n) => (n.type === 'VariableDeclarator' ? namesIn(n.id) : n.type === 'CatchClause' ? namesIn(n.param) : isFn(n) ? [...namesIn(n.id), ...n.params.flatMap(namesIn)] : []))]);
+  const moduleLevel = new Set(nodes.flatMap((n) => (n.type === 'VariableDeclarator' && up(n.parent, isFn) === null ? namesIn(n.id) : /^Import\w*Specifier$/.test(n.type) ? [String(n.local.name)] : [])));
+  /** @type {Set<string>} */
+  const tainted = new Set();
+  const touches = (/** @type {any} */ n) => anyIn(n, (d) => d.type === 'Identifier' && (words.includes(d.name) || (isRef(d) && tainted.has(d.name))), true);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const n of inside) {
+      const fresh = n.type === 'VariableDeclarator' && n.init !== null && touches(n.init) ? namesIn(n.id)
+        : n.type === 'AssignmentExpression' && n.left.type === 'Identifier' && local.has(n.left.name) && touches(n.right) ? [String(n.left.name)]
+          : isFn(n) && n.parent.type === 'CallExpression' && n.parent.arguments.includes(n) && touches(n.parent.callee) ? n.params.flatMap(namesIn) : [];
+      for (const name of fresh) if (!tainted.has(name)) { tainted.add(name); grew = true; }
+    }
+  }
+  /** 赋值目标、方法调用最里头的那个对象。 @type {(n: any) => any} */
+  const rootOf = (n) => (n.type === 'MemberExpression' ? rootOf(n.object) : n.type === 'ChainExpression' ? rootOf(n.expression) : n);
+  const hits = inside.filter((n) => {
+    if (n.type === 'AssignmentExpression') { const root = rootOf(n.left); return root.type === 'Identifier' && !local.has(root.name) && touches(n.right); }
+    if (n.type !== 'CallExpression' || n.callee.type !== 'MemberExpression') return false;
+    const root = rootOf(n.callee.object);
+    return root.type === 'Identifier' && !local.has(root.name) && moduleLevel.has(root.name) && n.arguments.some(touches);
   });
   return [...new Set(hits.map((n) => Number(n.start)))].sort((a, b) => a - b).map((i) => lineAt(src, i));
 }
@@ -705,6 +774,11 @@ const DIMENSIONS = [
         ['const late = Object(activityOf(engine, state, id)).due < at;', 1, '包一层 Object() 再取'],
         ['const till = (id) => activityOf(engine, state, id)?.due;\nconst free = till(who) <= at;', 1, '写成一个交回到期时刻的函数再比'],
         ['function inner(engine, state, id, at) {\n  const act = activityOf(engine, state, id);\n  return act.due > at;\n}\nconst act = { due: 1 };', 1, '函数里起的名字在函数里认'],
+        // R3：Reflect.get 取、交回整份记录的函数。
+        ["const late = Reflect.get(activityOf(engine, state, id), 'due') <= at;", 1, 'Reflect.get 取 due 直接比'],
+        ["const act = activityOf(engine, state, id);\nconst till = Reflect.get(act, 'due');\nif (till > at) return [];", 1, 'Reflect.get 取出来存成名字再比'],
+        ['const act = activityOf(engine, state, id);\nconst late = Reflect.get(act, key) < at;', 1, 'Reflect.get 拿算出来的键取活动记录的项'],
+        ['const rec = (id) => activityOf(engine, state, id);\nconst late = rec(who)?.due <= at;', 1, '写成一个交回整份记录的函数再取 due 比'],
       ];
       for (const [src, count, why] of dodging) assert.equal(dueJudged(src).length, count, `前提：${why}——扫得出 ${count} 处：${src} → ${text(dueJudged(src))}`);
       const harmless = [
@@ -716,13 +790,21 @@ const DIMENSIONS = [
         'function inner(engine, state, id) {\n  const due = activityOf(engine, state, id)?.due;\n  return due ?? null;\n}\nfunction other(due, at) {\n  return due > at;\n}',
       ];
       for (const src of harmless) assert.deepEqual(dueJudged(src), [], `前提：不相干的写法不误伤：${src}`);
+      assert.deepEqual(dueJudged("const doing = Reflect.get(activityOf(engine, state, id) ?? {}, 'effects') ?? [];\nconst many = doing.length > 1;\nconst size = Reflect.get(list, i) > 1;"), [], '前提：Reflect.get 取别的项、在别的对象上取，不误伤');
+      // 登记在文件头的静态门禁理论边界：这几种此刻扫不出（跨函数传参、不用比较号的等价改写、运行期才拼出的代码）。哪天扫得出了，把它挪进上面的正例。
+      const beyond = [
+        'const late = (rec, at) => rec.due <= at;\nconst busy = late(activityOf(engine, state, id), at);',
+        'const due = activityOf(engine, state, id)?.due;\nconst free = Math.max(due, at) === at;',
+        'const late = eval("activityOf(engine, state, id).due <= at");',
+      ];
+      for (const src of beyond) assert.deepEqual(dueJudged(src), [], `登记在案的理论边界（此刻扫不出）：${src}`);
       const second = files.flatMap((f) => dueJudged(readFileSync(f, 'utf8')).map((s) => `${f.slice(SERVER.length)}: ${s}`));
       assert.deepEqual(second, [], '这些规则层语句拿活动的到期时刻比早晚（正忙的第二套判法）');
     },
   },
   {
     id: 'menu-admits',
-    title: '菜单即准入：菜单列出的每一条动作，各槽候选经级联放行的全部组合（各数取默认量），在同一状态下逐组收窄、逐组问准入都过，问完状态原样；每个槽的每个候选至少真开工一次也都被接受——在住处、走到取用点跟前、过了两个钟头之后各核一遍',
+    title: '菜单即准入：菜单列出的每一条动作，各槽候选经级联放行的全部组合（各数取默认量），在同一状态下逐组收窄、逐组问准入都过，问完状态原样；每个槽的每个候选至少真开工一次也都被接受；数值槽取下限必过准入，取上限——读规则表的真实上限必过、安全整数的结构上限要么接要么由内核干净地拒——在住处、走到取用点跟前、过了两个钟头之后各核一遍',
     run: async () => {
       const { g, who } = await openWorld(root('c6-admit-'));
       const { engine } = g;
@@ -737,6 +819,7 @@ const DIMENSIONS = [
         assert.ok(list.length > 0, `${label}：菜单是空的`);
         const before = sorted(g.state);
         let combos = 0;
+        let edges = 0;
         for (const a of list) {
           const intents = allIntents(a);
           assert.ok(intents.length > 0, `${label}：菜单列出的 ${a.act} 凑不出一组候选`);
@@ -757,8 +840,29 @@ const DIMENSIONS = [
             const started = startActivity(engine, structuredClone(g.state), plan.proposal, who);
             assert.equal(started.ok, true, `${label}：菜单列出的 ${a.act} ${text(intent)} 点下去被写者拒：${started.code} ${text(started.facts ?? {})}`);
           }
+          // 数值槽的两头（头一组默认组合下，别的数取默认量）：下限必过准入；上限是读规则表的真实上限的必过准入，
+          // 是安全整数上限的（槽的结构上限，不是准入承诺；见文件头）要么接、要么由内核干净地拒（带内核错误码，不是崩溃）。都经准入试写，不拷世界；问完状态原样（下面统一核）。
+          for (const [name, range] of Object.entries(a.numbers)) {
+            for (const edge of ['min', 'max']) {
+              const value = Number(Object(range)[edge]);
+              const probe = { ...intents[0], numbers: { ...intents[0].numbers, [name]: value } };
+              /** @type {any} */
+              const plan = engine.resolveIntent(g.state, { ...probe, actor: who });
+              const at = `${label}：${a.act} 的 ${name} 取${edge === 'min' ? '下限' : '上限'} ${value}`;
+              edges += 1;
+              if (edge === 'min' || value < Number.MAX_SAFE_INTEGER) {
+                assert.equal(plan.ok, true, `${at}：收窄即被拒 ${text(plan)}`);
+                if (typeof plan.proposal.actor === 'string') assert.doesNotThrow(() => admitProposal(engine, g.state, plan.proposal, who), `${at}：问准入被拒`);
+                continue;
+              }
+              if (plan.ok !== true) { assert.match(String(plan.code), /^E-[A-Z]/, `${at}（结构上限）：收窄被拒得不干净 ${text(plan)}`); continue; }
+              if (typeof plan.proposal.actor !== 'string') continue;
+              try { admitProposal(engine, g.state, plan.proposal, who); } catch (e) { assert.match(String(Object(e).code), /^E-[A-Z]/, `${at}（结构上限）：被拒得不干净（不是内核的拒收）：${String(e)}`); }
+            }
+          }
         }
         assert.equal(sorted(g.state), before, `${label}：问完准入，本局状态一字不变`);
+        assert.ok(edges > 0, `${label}：核到了数值槽的上下限（${edges} 处）`);
         assert.ok(combos > list.length, `${label}：核到的组合（${combos}）多于动作条数（${list.length}）——不是只核了头一组`);
         return list.length;
       };
@@ -775,7 +879,7 @@ const DIMENSIONS = [
   },
   {
     id: 'no-omniscience',
-    title: '无全知泄露：居民的决策层（mind、work-mind、trade-mind）不直读要约账簿的全局读口；听达读口只许调度用（decidersAt 函数体内），玩家身份只许排停表时刻用（nextDecisionAt 函数体内）；扫描器自带正反样例',
+    title: '无全知泄露：要约账簿的全局读口除定义文件外全仓零引用，听达读口除定义文件外只许 mind.mjs 的调度函数（decidersAt 函数体内）用、且不许存到函数外头；居民的决策层（mind、work-mind、trade-mind）不直读账簿，玩家身份只许排停表时刻用（nextDecisionAt 函数体内）；扫描器自带正反样例',
     run: async () => {
       /** 要约账簿的全局读口（economy/offers.mjs）：决策层一概不许碰。 */
       const BOOK = ['openBook', 'liveOffers', 'liveIndex', 'offerOrNull'];
@@ -836,9 +940,43 @@ const DIMENSIONS = [
       assert.deepEqual(strayUses('const row = table[key];\nconst next = list[i + 1];\nconst name = `open ${kind} book`;', BOOK), [], '普通对象上拿算出来的键取值、不含这几个词的模板文本不误伤');
       const nested = `${sample}\nexport function act(engine, state, at) {\n  function decidersAt() {\n    return counterHeard(engine, state, at);\n  }\n  return decidersAt().length;\n}`;
       assert.deepEqual(strayUses(nested, HEARD, ['import', 'decidersAt']), ['return counterHeard(engine, state, at);'], '反例：嵌在别的函数里、冒用许可函数名字的函数不算许可范围');
+      // ---- 自测：只认「定义这些名字的模块」的那一档（扫全仓用）----
+      const OFFERS_HOME = /(?:^|\/)offers\.mjs$/;
+      const middle = "import { offerOrNull } from 'rules/economy/offers.mjs';\nexport const peekOffer = (engine, state, id) => offerOrNull(engine, state, id);";
+      assert.deepEqual(strayUses(middle, BOOK, [], OFFERS_HOME), ["import { offerOrNull } from 'rules/economy/offers.mjs';", 'export const peekOffer = (engine, state, id) => offerOrNull(engine, state, id);'], '反例：中间模块引入账簿读口、换个名字转手导出——引入与调用两行都抓得到');
+      assert.deepEqual(strayUses("export { openBook as everyOffer } from 'rules/economy/offers.mjs';", BOOK, [], OFFERS_HOME), ["export { openBook as everyOffer } from 'rules/economy/offers.mjs';"], '反例：中间模块改名转手导出，抓得到');
+      assert.deepEqual(strayUses("export * from 'rules/economy/offers.mjs';", BOOK, [], OFFERS_HOME), ["export * from 'rules/economy/offers.mjs';"], '反例：中间模块把要约模块整个转手导出，抓得到');
+      assert.deepEqual(strayUses("import * as o from 'rules/economy/offers.mjs';\nexport const post = (engine, state, q, tx) => o.postOffer(engine, state, q, tx);", BOOK, [], OFFERS_HOME), ["import * as o from 'rules/economy/offers.mjs';"], '反例：把要约模块整个当命名空间引入，哪怕眼下只用了别的导出，也抓得到');
+      assert.deepEqual(strayUses("const o = await import(where);", BOOK, [], OFFERS_HOME), ['const o = await import(where);'], '反例：动态引入的路径不是写死的字符串，抓得到');
+      assert.deepEqual(strayUses("import * as path from 'node:path';\nimport { postOffer as post, acceptOffer } from 'rules/economy/offers.mjs';\nexport * from 'rules/economy/trade.mjs';\nconst lib = await import('node:fs');\nconst row = path[key];", BOOK, [], OFFERS_HOME), [], '别的模块的命名空间引入、转手导出、动态引入，要约模块别的导出照名或改名引入：都不误伤');
+      assert.deepEqual(strayUses('const book = new Function("return import(\'rules/economy/offers.mjs\')")();', BOOK, [], OFFERS_HOME), [], '登记在案的理论边界（此刻扫不出）：运行期才拼出的引入');
+      // ---- 自测：许可的函数不许把读口或读来的东西存到函数外头（leaksOut）----
+      assert.deepEqual(leaksOut(sample, HEARD, 'decidersAt'), [], '样例：调度函数只在自己里面用读来的东西、经返回值交出去，不算外泄');
+      const stash = (/** @type {string} */ top, /** @type {string} */ line) => `${top}\n${sample.replace("  return [...new Set([...ended, ...spoken])].sort();", `${line}\n  return [...new Set([...ended, ...spoken])].sort();`)}`;
+      assert.notEqual(stash('', '  void 0;'), `\n${sample}`, '前提：样例里插得进一行');
+      assert.deepEqual(leaksOut(stash('let lastHeard = [];', '  lastHeard = counterHeard(engine, state, at);'), HEARD, 'decidersAt'), ['lastHeard = counterHeard(engine, state, at);'], '反例：把读口的返回值赋给模块级变量');
+      assert.deepEqual(leaksOut(stash('let lastHeard = [];', '  lastHeard = spoken;'), HEARD, 'decidersAt'), ['lastHeard = spoken;'], '反例：先存成局部名、再赋给模块级变量');
+      assert.deepEqual(leaksOut(stash('let peek = null;', '  peek = counterHeard;'), HEARD, 'decidersAt'), ['peek = counterHeard;'], '反例：把读口本身赋给模块级变量');
+      assert.deepEqual(leaksOut(stash('const HEARD_LOG = [];', '  HEARD_LOG.push(...spoken);'), HEARD, 'decidersAt'), ['HEARD_LOG.push(...spoken);'], '反例：往模块级的容器里塞');
+      assert.deepEqual(leaksOut(stash('const HEARD_BY = new Map();', '  counterHeard(engine, state, at).forEach((o) => { HEARD_BY.set(o.counterparty, o); });'), HEARD, 'decidersAt'), ['counterHeard(engine, state, at).forEach((o) => { HEARD_BY.set(o.counterparty, o); });'], '反例：在回调里把读来的每一项塞进模块级的容器');
+      assert.deepEqual(leaksOut(stash('', '  globalThis.lastHeard = spoken;'), HEARD, 'decidersAt'), ['globalThis.lastHeard = spoken;'], '反例：挂到全局对象上');
+      assert.deepEqual(leaksOut(stash('const SEEN = new Set();', '  const mine = new Set(spoken);\n  mine.add(at);\n  SEEN.add(at);\n  let n = 0;\n  n = spoken.length;'), HEARD, 'decidersAt'), [], '函数里自己的容器随便用、模块级的容器里放不相干的东西、给局部名赋值：都不误伤');
+      assert.deepEqual(leaksOut(sample, HEARD, 'noSuchFunction'), [], '没有这个函数即没有可查的');
       // ---- 真扫 ----
       const read = (/** @type {string} */ rel) => readFileSync(join(SERVER, ...rel.split('/')), 'utf8');
-      const mind = read('rules/act/mind.mjs');
+      // 全仓（server-plugin 下每一份 .mjs）：要约账簿的三个全局读口（按代号查单、整本账簿、全部作数的单）除定义文件外零引用——中间模块转手也在其列；
+      // 听达读口除定义文件外只许 mind.mjs 用（下面再核它只在 import 行与调度函数体里、且不外泄）。
+      const OFFERS = 'rules/economy/offers.mjs';
+      const MIND = 'rules/act/mind.mjs';
+      const GLOBAL_BOOK = ['openBook', 'liveOffers', 'offerOrNull'];
+      const all = sources(SERVER).map((f) => ({ rel: f.slice(SERVER.length).replace(/\\/g, '/'), src: readFileSync(f, 'utf8') }));
+      assert.ok([OFFERS, MIND, 'index.mjs'].every((rel) => all.some((x) => x.rel === rel)) && all.some((x) => x.rel.startsWith('kernel/')), '前提：扫到了全仓（入口、内核、规则层都在内）');
+      const defined = all.find((x) => x.rel === OFFERS)?.src ?? '';
+      for (const name of [...GLOBAL_BOOK, ...HEARD]) assert.ok(strayUses(defined, [name]).length > 0, `前提：${name} 在定义文件 ${OFFERS} 里`);
+      const strays = all.filter((x) => x.rel !== OFFERS).flatMap((x) => strayUses(x.src, x.rel === MIND ? GLOBAL_BOOK : [...GLOBAL_BOOK, ...HEARD], [], OFFERS_HOME).map((line) => `${x.rel}: ${line}`));
+      assert.deepEqual(strays, [], '全仓：定义文件之外有模块碰了要约账簿的全局读口（或 mind.mjs 之外碰了听达读口）——含引进来再转手');
+      const mind = read(MIND);
+      assert.deepEqual(leaksOut(mind, HEARD, 'decidersAt'), [], 'mind.mjs 的调度函数把听达读口或它读来的东西存到了函数外头（模块级变量、全局对象）');
       const declared = topFunctions(nodesOf(mind)).map(([name]) => name);
       for (const fn of ['decidersAt', 'nextDecisionAt', 'decide']) assert.ok(declared.includes(fn), `前提：mind.mjs 顶层有函数 ${fn}（许可范围按它的函数体取）`);
       assert.deepEqual(strayUses(mind, BOOK), [], 'mind.mjs 直读了要约账簿的全局读口');

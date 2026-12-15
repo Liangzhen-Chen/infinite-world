@@ -10,8 +10,8 @@ import { stateMemo } from '../../kernel/memo.mjs';
 import { dimOrNull } from '../../kernel/dimensions.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { ruleValue } from '../load/registry.mjs';
-import { placeOf, zoneAt } from '../place/zone.mjs';
-import { vesselOf, vesselHoldsDrawn } from '../place/resource-field.mjs';
+import { zoneAt } from '../place/zone.mjs';
+import { vesselOf, vesselHoldsDrawn, requireContainerRoom } from '../place/resource-field.mjs';
 import { simUnitOf } from '../sim/sim-tiers.mjs';
 import { holdersOf } from '../social/holdings.mjs';
 import { controlledByPlayer } from '../social/control.mjs';
@@ -78,20 +78,30 @@ export function whereOf(engine, state, id) {
   return here === null ? null : [here, ...tree.ancestorsOf(here)];
 }
 
+/** 不在一处给玩家看的拒因键（语言包 world/i18n/labels.zh.json 的同名条目）。 */
+const WHY_NOT_SAME_PLACE = 'why_not_same_place';
+
 /**
- * 交实物须两人同处一地：两边都有位置即须在同一地点（zoneAt 相同）；一边是地点行即另一边须在该地点里（链上有它）；
- * 任一边没有位置（组织等抽象持有人）即不作位置判定（同账本的现有约定）。返回成交地点（无从判定即 null）。
+ * 唯一的同处判法（双边成交 bilateralTrade 与转让原语 transferWriter 同用；李白 12-15 R3 裁定收口）：交实物（physical）须双方同处一地，
+ * 不在一处即 E-ACT-PRECONDITION，带拒因 why_not_same_place。
+ * 两边都有位置即须在同一地点（zoneAt 相同）；一边是地点行即另一边须在该地点里（链上有它）；
+ * 没有位置的一方：有身体的人（hasBody：还没落地，或所在的格不属任何地点）——不知道他在哪儿，实物当面交不到他手里，拒，不默认放行（ALIVE-1，李白 12-01 批 Q4）；
+ * 没有身体的抽象持有人（组织等）——不作位置判定（同账本的现有约定）。不交实物时一概不拒。返回成交地点（无从判定即 null）。
  * @param {TradeEngine} engine @param {object} state @param {string} a @param {string} b @param {boolean} physical @returns {string | null}
  */
 function meetingPlace(engine, state, a, b, physical) {
   const wa = whereOf(engine, state, a);
   const wb = whereOf(engine, state, b);
-  if (wa === null || wb === null) return wa === null ? (wb === null ? null : wb[0]) : wa[0];
+  if (wa === null || wb === null) {
+    const lost = wa === null && hasBody(engine, state, a) ? a : wb === null && hasBody(engine, state, b) ? b : null;
+    if (lost !== null && physical) throw refuse(`trade: ${lost} is not known to be at any place, goods cannot change hands face to face`, { reason: WHY_NOT_SAME_PLACE });
+    return wa === null ? (wb === null ? null : wb[0]) : wa[0];
+  }
   const tree = engine.bake.placeTree;
   const aPlace = kindOfEntity(engine, state, a) === tree.kind;
   const bPlace = kindOfEntity(engine, state, b) === tree.kind;
   const together = aPlace && bPlace ? (wa.includes(b) || wb.includes(a)) : aPlace ? wb.includes(a) : bPlace ? wa.includes(b) : wa[0] === wb[0];
-  if (!together && physical) throw refuse(`trade: ${a} (at ${wa[0]}) and ${b} (at ${wb[0]}) are not in the same place, goods cannot change hands`);
+  if (!together && physical) throw refuse(`trade: ${a} (at ${wa[0]}) and ${b} (at ${wb[0]}) are not in the same place, goods cannot change hands`, { reason: WHY_NOT_SAME_PLACE });
   return together ? (aPlace ? wb[0] : wa[0]) : null;
 }
 
@@ -100,14 +110,14 @@ const PERSON = 'person';
 /**
  * 一条腿交不出时给玩家看的拒因键（收口五，李白 12-13）：同一种核法（requireInHand、requireHandOver），说的是谁的腿分两套键——
  * own 是本人自己的腿（自己挂单、续期、应单付款、成交）；maker 是别人摆着的单上挂单方那一腿（应单的人凑够自己这边也没用，原因在摊主那头）。
- * 四种情形一一对应：数量不够、货放下了没拿起、容器里还盛着东西、逐件物挂着持有边。事实（have / want）两套都原样带。
+ * 五种情形一一对应：数量不够、货放下了没拿起、容器里还盛着东西、逐件物挂着持有边、收货的人随身容器装不下（room：这条腿的货要容器装，说的是收的那个人）。事实（have / want）两套都原样带。
  * 全书「一条腿为什么交不出」的键只在这一张表里：offers.mjs 的挂单视野、应单预核、菜单的「此刻做不了」与语言包同读它。
  */
 export const LEG_WHY = Object.freeze({
-  own: Object.freeze({ short: 'why_not_enough', putDown: 'why_already_put_down', vessel: 'why_vessel_not_empty', piece: 'why_held_piece' }),
-  maker: Object.freeze({ short: 'why_maker_not_enough', putDown: 'why_maker_put_down', vessel: 'why_maker_vessel_not_empty', piece: 'why_maker_held_piece' }),
+  own: Object.freeze({ short: 'why_not_enough', putDown: 'why_already_put_down', vessel: 'why_vessel_not_empty', piece: 'why_held_piece', room: 'why_no_container' }),
+  maker: Object.freeze({ short: 'why_maker_not_enough', putDown: 'why_maker_put_down', vessel: 'why_maker_vessel_not_empty', piece: 'why_maker_held_piece', room: 'why_maker_no_container' }),
 });
-/** 一套拒因键（LEG_WHY 的一项）。 @typedef {Readonly<{short: string, putDown: string, vessel: string, piece: string}>} LegWhy */
+/** 一套拒因键（LEG_WHY 的一项）。 @typedef {Readonly<{short: string, putDown: string, vessel: string, piece: string, room: string}>} LegWhy */
 
 /**
  * 逐件物批次（键带实例批次前缀）的实例若有持有边（随身、穿戴、装在容器里），所有权随边走；边的转手不在本入口，先拒（缺口：持有边随成交转手未建）。
@@ -149,7 +159,7 @@ function requireNoDrawnInside(engine, state, from, text, qty, why) {
 /**
  * 这个账户里的 qty 件此刻能不能当面交出手（不能即 E-ACT-PRECONDITION，带拒因）：没放在某处、逐件物不挂着持有边、容器里没装着取来的东西。
  * 成交（bilateralTrade）、挂单与续期、应单前预判（offers.mjs 的 postOffer / renewOffer / deliverable）同用这一处，挂得出的单就交得了货。
- * 阶段性简化（总纲 1.3.3；李白 12-08 裁定）：挂着持有边的逐件物暂不能挂单、不能转手；原因与前置依赖：持有边随成交一并转手的机制未建；退场里程碑：该机制落地时拆掉 requireLooseLot。
+ * 阶段性简化（总纲 1.3.3；李白 12-08 裁定）：挂着持有边的逐件物暂不能挂单、不能转手；原因与前置依赖：持有边随成交一并转手的机制未建；退场里程碑：12-17 单县可玩版交付后，一期 MVP 交互升级首批小单（或二期引擎交割同构）落地「逐件物持有边随成交 / 转让原子转手」时退场，届时拆掉 requireLooseLot。
  * 拒因键按这是谁的腿取（LEG_WHY：缺省是本人自己的腿）。
  * @param {TradeEngine} engine @param {object} state @param {string} text @param {bigint} qty @param {LegWhy} [why]
  */
@@ -199,14 +209,28 @@ function requireOffRoad(engine, state, resources, ids, what) {
 }
 
 /**
- * 一腿货当面交到对方手里的前置守卫——全书唯一一处，双边成交（bilateralTrade）的每一腿与转让原语（transferWriter）同调：
- * 转出那一户的 qty 件交得了手（requireHandOver：没放在某处、逐件物不挂着持有边、容器里没盛着取来的东西），收货那一户不是挂着持有边的逐件物（requireLooseLot）。
- * 挂着随身、穿戴边的逐件物因此哪条路都转不走（只动余额不动边会把物与账拆成两半；阶段性简化见 requireHandOver）。
+ * 收货这一头装不装得下（不能即 E-ACT-PRECONDITION，带拒因）：有身体的人（hasBody）把要容器装的东西（水）收到随身，随身的容器须还装得下 qty 件——
+ * 判法只在 place/resource-field.mjs#requireContainerRoom 一处（与拿起放着的水同一处）；组织、地点这类没有身体的抽象持有人不带容器，不问。
+ * 成交与转让的收货一腿（requireLegHandOver）、应单前双方各自收货那一头的预核（offers.mjs#requireAcceptable、requireDeliverable）同用这一处，菜单的「此刻做不了」与提交准入同一口径。
+ * 拒因键按这是谁收货取（LEG_WHY 的 room：缺省是本人自己收不下；别人摆着的单上挂单方收不下用 maker 那一套）。
+ * @param {TradeEngine} engine @param {object} state @param {string} holder @param {string} resource @param {bigint} qty @param {LegWhy} [why]
+ */
+export function requireRoomToReceive(engine, state, holder, resource, qty, why = LEG_WHY.own) {
+  if (hasBody(engine, state, holder)) requireContainerRoom(engine, state, holder, resource, qty, why.room);
+}
+
+/**
+ * 一腿货当面交到对方手里的前置守卫——全书唯一一处，双边成交（bilateralTrade）的每一腿与转让原语（transferWriter）同调（应单 offers.mjs#acceptOffer 经 bilateralTrade 同走）：
+ * 转出那一户的 qty 件交得了手（requireHandOver：没放在某处、逐件物不挂着持有边、容器里没盛着取来的东西），收货那一户不是挂着持有边的逐件物（requireLooseLot），
+ * 收货的人把货收到随身时装得下（requireRoomToReceive：要容器装的东西须随身容器还有余量；收进放在某处的户不问——那样的户本入口本来就不收）。
+ * 挂着随身、穿戴边的逐件物因此哪条路都转不走（只动余额不动边会把物与账拆成两半；阶段性简化见 requireHandOver）；没容器的人哪条路都收不下水。
  * @param {TradeEngine} engine @param {object} state @param {{fromText: string, toText: string, qty: bigint}} leg
  */
 function requireLegHandOver(engine, state, { fromText, toText, qty }) {
   requireHandOver(engine, state, fromText, qty);
-  requireLooseLot(engine, state, parseAccount(engine, toText), toText);
+  const to = parseAccount(engine, toText);
+  requireLooseLot(engine, state, to, toText);
+  if (lotSpot(engine, state, toText) === null) requireRoomToReceive(engine, state, to.holder, to.resource, qty);
 }
 
 /**
@@ -333,16 +357,15 @@ export function tradeWriter(engine, state, effect) {
 export const TRADE_WRITER = registerPrimitiveWriter('rules/economy/trade.mjs#tradeWriter', tradeWriter);
 
 /**
- * 移交实物要两人在同一地点，当面交到手里（ALIVE-1，李白 12-01 批 Q4）。不是实物的照旧；有一方没有位置即不知道在不在一处，按 E-ACT-PRECONDITION 拒，不默认放行；
- * 记着的地点相同、其中一方却正步行在途的（人已经走开了）同样拒（requireOffRoad：与成交同一处判，李白 12-14 收口六裁定）。
+ * 移交实物要两人在同一地点，当面交到手里（ALIVE-1，李白 12-01 批 Q4）：同处只问 meetingPlace 一处（与成交同一判法、同一条拒因 why_not_same_place；不是实物的不拒）；
+ * 记着的地点相同、其中一方却正步行在途的（人已经走开了）同样拒（requireOffRoad：与成交同一处判，李白 12-14 收口六裁定）。自己的两户之间挪不问。
  * @param {TradeEngine} engine @param {object} state @param {string} from @param {string} to
  */
-function checkTogether(engine, state, from, to) {
+function requireFaceToFace(engine, state, from, to) {
   const a = parseAccount(engine, from);
   const b = parseAccount(engine, to);
-  if (a.holder === b.holder || physicalItemOf(engine, a.resource) === null) return;
-  const here = placeOf(engine, state, a.holder);
-  if (here === null || here !== placeOf(engine, state, b.holder)) throw refuse(`transfer: ${a.holder} and ${b.holder} are not known to be in the same place`);
+  if (a.holder === b.holder) return;
+  meetingPlace(engine, state, a.holder, b.holder, physicalItemOf(engine, a.resource) !== null);
   requireOffRoad(engine, state, [a.resource], [a.holder, b.holder], 'transfer');
 }
 
@@ -362,7 +385,7 @@ function namedLanding(engine, state, text, tx) {
  * transfer 原语的写者（卷九 :629；草案 §3 R0，经 state-owners systems.ledger.primitiveWriter 登记、内核 resolve 回落调用）。写者在本文件、不在账本里（李白 12-15 裁定甲）：
  * 转让是把货当面交到别人手里，与成交的一腿同一回事，交割守卫（requireLegHandOver、requireOffRoad）只此一份；账本（ledger.mjs#transfer）只管记账，不反过来依赖交割层。
  * 解析期核账户串与转出权（requireCommandable），事由取 rules.economyLedger.primitiveReason；写入阶段再核一遍转出权（同一提案前面的效果可能已改了状态），
- * 核这一腿交得了手（数量不合法的留给 transfer 去报），再调 transfer；账目成立后再核两人在不在一处（实物须当面交，不在即抛，整笔撤回）。
+ * 核这一腿交得了手、收的人收得下（requireLegHandOver；数量不合法的留给 transfer 去报），再调 transfer；账目成立后再核两人在不在一处（requireFaceToFace：实物须当面交，不在即抛，整笔撤回）。
  * 规则层内部的划拨（开局入账、物化兑现、取用、存放）不经本写者，直接调 post / postMaterialized。
  * 点名的收货户经唯一入账点归一（namedLanding）：散货并进对方随身那一批；底层 transfer 不变。
  * @param {TradeEngine} engine @param {object} state @param {{from: string, to: string, qty: unknown}} effect
@@ -378,7 +401,7 @@ export function transferWriter(engine, state, effect) {
       const qty = qtyOf(effect.qty);
       if (qty !== null && qty > 0n) requireLegHandOver(engine, state, { fromText: effect.from, toText: effect.to, qty });
       transfer(engine, state, { from: effect.from, to: namedLanding(engine, state, effect.to, tx), resource: from.resource, qty: effect.qty, reason }, tx);
-      checkTogether(engine, state, effect.from, effect.to);
+      requireFaceToFace(engine, state, effect.from, effect.to);
     },
   };
 }

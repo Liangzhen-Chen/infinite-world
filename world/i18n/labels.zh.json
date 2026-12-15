@@ -225,6 +225,9 @@
  "why_maker_held_piece": {
   "label": "这张单挂出的那件东西带在身上或装着，眼下还没法当面转手"
  },
+ "why_maker_no_container": {
+  "label": "挂单人身上没有还装得下的容器，眼下收不下这些东西"
+ },
  "why_maker_unable": {
   "label": "挂单人此刻不省人事，做不了主"
  },
