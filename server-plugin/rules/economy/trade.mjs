@@ -5,12 +5,12 @@
 // 价由读者从记录现算（valuation.mjs 的物品估值器经 tradeObservations 读）。
 import { KernelError } from '../../kernel/errors.mjs';
 import { readPath, writePath, kindOfEntity } from '../../kernel/storage.mjs';
+import { activityOf } from '../../kernel/transaction.mjs';
 import { stateMemo } from '../../kernel/memo.mjs';
 import { dimOrNull } from '../../kernel/dimensions.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { ruleValue } from '../load/registry.mjs';
-import { zoneAt } from '../place/zone.mjs';
-import { walking } from '../travel/on-road.mjs';
+import { placeOf, zoneAt } from '../place/zone.mjs';
 import { vesselOf, vesselHoldsDrawn } from '../place/resource-field.mjs';
 import { simUnitOf } from '../sim/sim-tiers.mjs';
 import { holdersOf } from '../social/holdings.mjs';
@@ -18,7 +18,7 @@ import { controlledByPlayer } from '../social/control.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { recordTrade, tradeTalk } from '../social/knowing.mjs';
 import { withinReach } from '../place/reach.mjs';
-import { LEDGER, accountsOf, openAccount, parseAccount, isSpendable, lotFor, lotSpot, physicalItemOf, resourceRow, transfer, qtyOf, readQty, factQty, carriedBulk, isPiece } from './ledger.mjs';
+import { LEDGER, accountsOf, openAccount, parseAccount, isSpendable, lotFor, lotSpot, physicalItemOf, resourceRow, transfer, qtyOf, readQty, factQty, carriedBulk, isPiece, isLoose } from './ledger.mjs';
 
 // 规则表键：观测窗口在 rules.valuation；交割事由与实例批次前缀在 rules.economyLedger。
 const VALUATION = 'valuation';
@@ -119,9 +119,15 @@ export function requireLooseLot(engine, state, a, text, why = LEG_WHY.own) {
   if (holdersOf(engine, state, a.key.slice(prefix.length)).length > 0) throw refuse(`trade: ${text} is a single item held by holding edges, handing it over with the edges is not built yet`, { reason: why.piece });
 }
 
+/** 这个人手上正做着的活动是不是步行（在途）。 @param {TradeEngine} engine @param {object} state @param {string} id @returns {boolean} */
+export function walking(engine, state, id) {
+  if (kindOfEntity(engine, state, id) !== PERSON) return false;
+  return (activityOf(engine, state, id)?.effects ?? []).some((e) => e.op === 'walk');
+}
+
 /**
  * 这个持有人是不是自己有身体、自己拿主意的人（会昏、会睡、手上会有正做着的事）：组织、地点这类抽象持有人没有身体，谈不上清不清醒、忙不忙。
- * 当面买卖核「双方此刻做得了主、腾得出手」（offers.mjs#requireFree）只问这样的人；与在途判定（travel/on-road.mjs#walking）同一处认。
+ * 当面买卖核「双方此刻做得了主、腾得出手」（offers.mjs#requireFree）只问这样的人；与在途判定 walking 同一处认。
  * @param {TradeEngine} engine @param {object} state @param {string} id @returns {boolean}
  */
 export const hasBody = (engine, state, id) => kindOfEntity(engine, state, id) === PERSON;
@@ -179,6 +185,30 @@ export function onTheRoad(engine, state, resources, ids) {
   return resources.some((r) => physicalItemOf(engine, r) !== null) ? ids.find((id) => walking(engine, state, id)) : undefined;
 }
 
+/** 在途拒收给玩家看的拒因键（语言包 world/i18n/labels.zh.json 的同名条目）。 */
+const WHY_ON_ROAD = 'why_on_road';
+
+/**
+ * 这笔交割里有实物、ids 里又有人正步行在途即拒（E-ACT-PRECONDITION，facts.reason = why_on_road）：人已经走开了，实物不能隔空交到他手里，也不能由他隔空交出。
+ * 双边成交（bilateralTrade）与转让原语（transferWriter）同抛这一处，同一个码、同一条拒因；what 是调用方的名字（只进给开发者看的消息）。
+ * @param {TradeEngine} engine @param {object} state @param {readonly string[]} resources @param {readonly string[]} ids @param {string} what
+ */
+function requireOffRoad(engine, state, resources, ids, what) {
+  const away = onTheRoad(engine, state, resources, ids);
+  if (away !== undefined) throw refuse(`${what}: ${away} is on the road, goods cannot change hands`, { reason: WHY_ON_ROAD });
+}
+
+/**
+ * 一腿货当面交到对方手里的前置守卫——全书唯一一处，双边成交（bilateralTrade）的每一腿与转让原语（transferWriter）同调：
+ * 转出那一户的 qty 件交得了手（requireHandOver：没放在某处、逐件物不挂着持有边、容器里没盛着取来的东西），收货那一户不是挂着持有边的逐件物（requireLooseLot）。
+ * 挂着随身、穿戴边的逐件物因此哪条路都转不走（只动余额不动边会把物与账拆成两半；阶段性简化见 requireHandOver）。
+ * @param {TradeEngine} engine @param {object} state @param {{fromText: string, toText: string, qty: bigint}} leg
+ */
+function requireLegHandOver(engine, state, { fromText, toText, qty }) {
+  requireHandOver(engine, state, fromText, qty);
+  requireLooseLot(engine, state, parseAccount(engine, toText), toText);
+}
+
 /**
  * kernelApi bilateralTrade：一笔双边成交。deal.legs 恰两腿，第一腿甲给乙、第二腿乙给甲（甲 = 第一腿转出账户的持有人）；
  * 每腿的转出、转入账户须是同一资源、数量为正整数、两端用途分区都可支配（isSpendable），甲乙须不同；交实物（资源条目有物品）须同处一地。
@@ -200,8 +230,7 @@ export function bilateralTrade(engine, state, deal, tx) {
     for (const { a, text } of [{ a: from, text: String(leg.from) }, { a: to, text: String(leg.to) }]) {
       if (!isSpendable(engine, a.purpose)) throw new KernelError('E-LEDGER-TRANSFER-RESTRICTED', {}, `bilateralTrade: ${text} is set aside (${a.purpose})`);
     }
-    requireHandOver(engine, state, String(leg.from), qty);
-    requireLooseLot(engine, state, to, String(leg.to));
+    requireLegHandOver(engine, state, { fromText: String(leg.from), toText: String(leg.to), qty });
     return { from, to, qty, fromText: String(leg.from), toText: String(leg.to) };
   });
   const [x, y] = parsed;
@@ -210,9 +239,8 @@ export function bilateralTrade(engine, state, deal, tx) {
   if (x.to.holder !== b || y.to.holder !== a) throw new KernelError('E-EFF-PARAM', {}, 'bilateralTrade: the first leg goes from one party to the other, the second leg back');
   if (x.from.resource === y.from.resource || y.fromText === x.toText || x.fromText === y.toText) throw new KernelError('E-EFF-PARAM', {}, 'bilateralTrade: the two legs must exchange different resources, not hand the same goods back and forth');
   const physical = parsed.some((l) => physicalItemOf(engine, l.from.resource) !== null);
-  // 步行在途的人位置还记在出发处（rules/travel/walk.mjs），实物不能与他隔空交割。
-  const away = onTheRoad(engine, state, parsed.map((l) => l.from.resource), [a, b]);
-  if (away !== undefined) throw refuse(`trade: ${away} is on the road, goods cannot change hands`);
+  // 步行在途的人位置还记在出发处（rules/travel/walk.mjs），实物不能与他隔空交割（requireOffRoad：与转让原语同一处判、同一条拒因）。
+  requireOffRoad(engine, state, parsed.map((l) => l.from.resource), [a, b], 'trade');
   const place = meetingPlace(engine, state, a, b, physical);
   const reason = String(ruleValue(engine.docData, LEDGER, RULE.primitiveReason));
   for (const l of parsed) {
@@ -259,7 +287,7 @@ export function tradeObservations(engine, state, q) {
 }
 
 /**
- * 玩家提案里的成交能动哪个账户（与 ledger.mjs 的 transfer 原语写者同口径，PR #90）：转出账户须可支配、其持有人须是玩家此刻控制的实体，否则 E-ACT-PRECONDITION。
+ * 玩家提案里的成交与转让能动哪个账户（成交写者 tradeWriter 与转让写者 transferWriter 同用这一处，PR #90）：转出账户须可支配、其持有人须是玩家此刻控制的实体，否则 E-ACT-PRECONDITION。
  * 对方同意与出价决策未建：玩家不能替不受自己控制的实体（NPC、地点、组织）定一腿，所以两腿的转出方都须受控。bilateralTrade 本身不认谁受控（NPC 之间同一入口）。
  * @param {TradeEngine} engine @param {object} state @param {string} text
  */
@@ -303,6 +331,60 @@ export function tradeWriter(engine, state, effect) {
 
 /** trade 原语写者的登记项（systems.trade.primitiveWriter；economy 域 manifest 收齐）。 */
 export const TRADE_WRITER = registerPrimitiveWriter('rules/economy/trade.mjs#tradeWriter', tradeWriter);
+
+/**
+ * 移交实物要两人在同一地点，当面交到手里（ALIVE-1，李白 12-01 批 Q4）。不是实物的照旧；有一方没有位置即不知道在不在一处，按 E-ACT-PRECONDITION 拒，不默认放行；
+ * 记着的地点相同、其中一方却正步行在途的（人已经走开了）同样拒（requireOffRoad：与成交同一处判，李白 12-14 收口六裁定）。
+ * @param {TradeEngine} engine @param {object} state @param {string} from @param {string} to
+ */
+function checkTogether(engine, state, from, to) {
+  const a = parseAccount(engine, from);
+  const b = parseAccount(engine, to);
+  if (a.holder === b.holder || physicalItemOf(engine, a.resource) === null) return;
+  const here = placeOf(engine, state, a.holder);
+  if (here === null || here !== placeOf(engine, state, b.holder)) throw refuse(`transfer: ${a.holder} and ${b.holder} are not known to be in the same place`);
+  requireOffRoad(engine, state, [a.resource], [a.holder, b.holder], 'transfer');
+}
+
+/**
+ * 转让原语点名的收货户落到哪一户：散货、点名的是对方已开着的随身可支配户时，问 lotFor（对方随身已有同种有货的批次就并进去，没有才用点名的那一户）；
+ * 键即身份的批次（逐件物等，isLoose 为否）、专用分区、没开户或放下了的照原串交给 transfer 去核、去拒。
+ * @param {TradeEngine} engine @param {object} state @param {string} text @param {unknown} tx @returns {string}
+ */
+function namedLanding(engine, state, text, tx) {
+  const to = parseAccount(engine, text);
+  const open = accountsOf(engine, state, to.holder).some((e) => e.account === text);
+  if (!isLoose(engine, text) || !isSpendable(engine, to.purpose) || !open || lotSpot(engine, state, text) !== null) return text;
+  return lotFor(engine, state, { holder: to.holder, resource: to.resource, purpose: to.purpose, spot: null, into: text }, tx).account;
+}
+
+/**
+ * transfer 原语的写者（卷九 :629；草案 §3 R0，经 state-owners systems.ledger.primitiveWriter 登记、内核 resolve 回落调用）。写者在本文件、不在账本里（李白 12-15 裁定甲）：
+ * 转让是把货当面交到别人手里，与成交的一腿同一回事，交割守卫（requireLegHandOver、requireOffRoad）只此一份；账本（ledger.mjs#transfer）只管记账，不反过来依赖交割层。
+ * 解析期核账户串与转出权（requireCommandable），事由取 rules.economyLedger.primitiveReason；写入阶段再核一遍转出权（同一提案前面的效果可能已改了状态），
+ * 核这一腿交得了手（数量不合法的留给 transfer 去报），再调 transfer；账目成立后再核两人在不在一处（实物须当面交，不在即抛，整笔撤回）。
+ * 规则层内部的划拨（开局入账、物化兑现、取用、存放）不经本写者，直接调 post / postMaterialized。
+ * 点名的收货户经唯一入账点归一（namedLanding）：散货并进对方随身那一批；底层 transfer 不变。
+ * @param {TradeEngine} engine @param {object} state @param {{from: string, to: string, qty: unknown}} effect
+ */
+export function transferWriter(engine, state, effect) {
+  const from = parseAccount(engine, effect.from);
+  parseAccount(engine, effect.to);
+  requireCommandable(engine, state, effect.from);
+  const reason = String(ruleValue(engine.docData, LEDGER, RULE.primitiveReason));
+  return {
+    write: (/** @type {unknown} */ tx) => {
+      requireCommandable(engine, state, effect.from);
+      const qty = qtyOf(effect.qty);
+      if (qty !== null && qty > 0n) requireLegHandOver(engine, state, { fromText: effect.from, toText: effect.to, qty });
+      transfer(engine, state, { from: effect.from, to: namedLanding(engine, state, effect.to, tx), resource: from.resource, qty: effect.qty, reason }, tx);
+      checkTogether(engine, state, effect.from, effect.to);
+    },
+  };
+}
+
+/** transfer 原语写者的登记项（systems.ledger.primitiveWriter；economy 域 manifest 收齐）。 */
+export const TRANSFER_WRITER = registerPrimitiveWriter('rules/economy/trade.mjs#transferWriter', transferWriter);
 
 /** 有没有任何成交记录（读者先看它，没有就不必逐条查）。 @param {RecordEngine} engine @param {object} state @returns {boolean} */
 export function hasTrades(engine, state) {

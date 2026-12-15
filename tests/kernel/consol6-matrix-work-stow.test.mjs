@@ -6,19 +6,22 @@
 // 存读档的格只用进输入日志的入口造前提；玩家自己的耗时动作在一次请求里走到到期，「进行中」取世界里别人的活动正在途的时刻存档（见支撑文件与李白 12-14 裁定）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dim } from '../../server-plugin/kernel/dimensions.mjs';
+import { dim, dimOrNull } from '../../server-plugin/kernel/dimensions.mjs';
 import { isBusy, startActivity } from '../../server-plugin/kernel/transaction.mjs';
 import { isLoose, isMedium, physicalItemOf, stockTakeAvailable } from '../../server-plugin/rules/economy/ledger.mjs';
 import { fixedToolsAt, inputGroups, outputRows } from '../../server-plugin/rules/item/craft.mjs';
 import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
-import { drawHere, drawnRoom, vesselOf } from '../../server-plugin/rules/place/resource-field.mjs';
-import { holdersOf } from '../../server-plugin/rules/social/holdings.mjs';
+import { drawHere, drawnAt, drawnRoom, vesselOf } from '../../server-plugin/rules/place/resource-field.mjs';
+import { groundStoreyAt } from '../../server-plugin/rules/place/heightfield.mjs';
+import { needsGrant, zoneAt } from '../../server-plugin/rules/place/zone.mjs';
+import { placesOf } from '../../server-plugin/rules/polity/govern.mjs';
 import { resourceOfItem } from '../../server-plugin/rules/social/outfit.mjs';
 import { addStatus, removeStatus } from '../../server-plugin/rules/status/status.mjs';
+import { roadBetween } from '../../server-plugin/rules/travel/routes.mjs';
 import { walkMinutes } from '../../server-plugin/rules/travel/walk.mjs';
 import {
-  blocked, card, carried, cell, chooseOrigin, conserved, drainTo, facilityOf, foreignPlace, fork, gone, grant, inHandOf, laid, laidOf, liquidAt, moveTo, norm, now, ok, once, openBare, play, rebase,
-  refusedClean, registerCells, registering, saveLoadCell, sourceOf, spot, stow, stowMinutes, total, townOf, tx, untilBusy, walkTo, whole,
+  blocked, card, carried, cell, chooseOrigin, conserved, drainTo, edges, facilityOf, foreignPlace, fork, gone, grant, inHandOf, instancePrefix, laid, laidOf, liquidAt, moveTo, norm, now, ok, once, openBare, play, rebase,
+  refusedClean, registerCells, registering, saveLoadCell, sourceOf, spot, stow, stowMinutes, total, townOf, tx, untilBusy, walkTo, whole, wornKind,
 } from '../support/consol6-matrix.mjs';
 
 export const DOMAIN = 'work-stow';
@@ -60,15 +63,6 @@ const pos = (/** @type {any} */ g) => dim(g.engine, g.state, 'person', g.who, 'p
 const sameCell = (/** @type {any} */ a, /** @type {any} */ b) => a.w === b.w && a.x === b.x && a.y === b.y && a.z === b.z;
 const sleepStatus = (/** @type {any} */ g) => String(Object(ruleValue(g.engine.docData, 'health', 'sleep')).status);
 const stowRule = (/** @type {any} */ g) => Object(ruleValue(g.engine.docData, 'social', 'stow'));
-const instancePrefix = (/** @type {any} */ g) => String(Object(ruleValue(g.engine.docData, 'economyLedger', 'account')).instanceLotPrefix);
-/** 穿在身上开的那种持有边（rules.social.outfit.placement 里 holder = self、带 whenClass 的那一条）。 */
-const wornKind = (/** @type {any} */ g) => String(Object(ruleValue(g.engine.docData, 'social', 'outfit')).placement.find((/** @type {any} */ r) => r.holder === 'self' && r.whenClass !== null).holdingKind);
-/** 逐件物账户里那一件的持有边：[[持有者, 边种类]]。 */
-const edges = (/** @type {any} */ g, /** @type {string} */ account) => {
-  const key = carried(g).concat(laid(g)).find((a) => a.account === account)?.key ?? '';
-  // 散货批次不是逐件物，没有持有边。
-  return key.startsWith(instancePrefix(g)) ? holdersOf(g.engine, g.state, key.slice(instancePrefix(g).length)).map((e) => [e.holder, e.kind]) : [];
-};
 /** 菜单某个存放动作列出的头一件（只此一件同名的）：{resource, account}。 */
 function piece(/** @type {any} */ g, /** @type {string} */ act) {
   const listed = card(g, act)?.slots.goods ?? [];
@@ -104,6 +98,42 @@ function takeSpec(/** @type {any} */ g, /** @type {any} */ d) {
   const si = c.slots.stock.indexOf(d.stock);
   const mi = c.cascade.method.allow[si][0];
   return { targets: { point: g.well, stock: d.stock, method: c.slots.method[mi] }, numbers: { minutes: c.suggest.minutes.values[si][mi] } };
+}
+
+/**
+ * 直线 from → to 上按 num ÷ den 比例的那一格（向线头取整）归哪个聚落管：那一列的地表层格所在的地点的统治组织；不在格空间里、没有地表、无主即 undefined。
+ * @param {any} g @param {any} from @param {any} to @param {number} num @param {number} den
+ */
+function ownerAlong(g, from, to, num, den) {
+  const column = { w: from.w, x: from.x + Math.trunc(((to.x - from.x) * num) / den), y: from.y + Math.trunc(((to.y - from.y) * num) / den) };
+  const z = groundStoreyAt(g.engine, column);
+  const zone = z === null ? null : zoneAt(g.engine, g.state, { ...column, z, coarse: true });
+  return zone === null ? undefined : townOf(g, zone);
+}
+
+/**
+ * 朝 place 走到一半（原定分钟的一半，向下取整）人昏过去，醒来接着走完。核半路打断的通用后果：恰打断这一段并带已走与原定的分钟、不留活动记录、身上的货一件不少、
+ * 没到的不算到、账目守恒，醒来走得到。交回各时刻的位置与分钟，落在哪儿、剩多少工夫由各情景按它的落位规则核。
+ * @param {any} g @param {string} place
+ */
+function fallMidway(g, place) {
+  const from = pos(g);
+  const started = ok(startActivity(g.engine, g.state, { effects: [{ op: 'walk', actor: g.who, place }] }, g.who));
+  assert.ok(started.minutes >= 4, `前提：走到 ${place} 要 4 分钟以上`);
+  const half = Math.floor(started.minutes / 2);
+  ok(g.advance(half));
+  assert.notEqual(spot(g), place, `走向 ${place}：还在路上，没到的不算到`);
+  const held = norm(carried(g));
+  const r = ok(faint(g));
+  assert.deepEqual(r.ended.map((/** @type {any} */ e) => [e.actor, e.code, e.facts.elapsed, e.facts.planned]), [[g.who, 'E-ACT-CAPACITY', half, started.minutes]], `走向 ${place}：恰打断这段路，带已走与原定的分钟`);
+  assert.deepEqual([isBusy(g.engine, g.state, g.who), spot(g) === place], [false, false], `走向 ${place}：不留活动记录，没到的不算到`);
+  assert.equal(norm(carried(g)), held, `走向 ${place}：身上的货一件不少`);
+  conserved(g, `走向 ${place} 半路昏倒之后`);
+  const [fell, fellAt] = [pos(g), spot(g)];
+  ok(tx(g, (t) => removeStatus(g.engine, g.state, g.who, sleepStatus(g), t)));
+  const rest = ok(g.submitProposal({ effects: [{ op: 'walk', actor: g.who, place }] }));
+  assert.equal(spot(g), place, `走向 ${place}：醒来接着走到了`);
+  return { from, fell, fellAt, end: pos(g), planned: Number(started.minutes), half, rest: Number(rest.advancedMinutes) };
 }
 
 /**
@@ -151,11 +181,17 @@ export const CELLS = {
       assert.equal(card(g, act).slots.place.includes(dest), false, '已经在那儿：不再是步行候选');
       refusedClean(g, () => g.submitProposal({ effects: [{ op: 'walk', actor: g.who, place: dest }] }), { code: 'E-ACT-PRECONDITION', reason: 'why_already_there' }, '已经在目的地再走');
     }),
-    'cross-village': cell('真走到邻近聚落：眼前换成当地；家里的货只凭记得（带多久以前看见的）、不在眼前也拿不到；回老家的路在候选里', async (act) => {
+    'cross-village': cell('真走到邻近聚落：眼前换成当地，那个聚落的公共地标到了就认得（出发前不认得的也在内）；家里的货只凭记得（带多久以前看见的）、不在眼前也拿不到；回老家的路在候选里', async (act) => {
       const g = fork(await home());
       const homeAt = spot(g);
       const homeTown = townOf(g, homeAt);
       const far = foreignPlace(g);
+      const farTown = String(townOf(g, far));
+      // 那个聚落摆在明处的公共地标，按世界数据推：它管着的地点里不要许可就能进、又是取用点或有设施类型的（常住者共知的那些；到了才认得）。
+      const landmarks = placesOf(g.engine, g.state, farTown).filter((p) => needsGrant(g.engine, g.state, p) !== true
+        && (drawnAt(g.engine, g.state, p).length > 0 || dimOrNull(g.engine, g.state, g.engine.bake.placeTree.kind, p, 'intendedType') !== null)).sort();
+      const unseen = landmarks.filter((p) => !g.menu().visible.includes(p));
+      assert.ok(landmarks.length > 0 && unseen.length > 0, `前提：邻近聚落有公共地标（${landmarks.length} 处），其中有出发前不认得的（${unseen.length} 处）`);
       const lying = laid(g).filter((a) => a.zone === homeAt);
       assert.ok(lying.length > 0 && g.menu().self.stored.every((/** @type {any} */ s) => s.seenAgo === undefined), '前提：住处放着货，人在跟前是现看');
       const t0 = now(g);
@@ -163,43 +199,62 @@ export const CELLS = {
       assert.ok(r.advancedMinutes >= 1 && now(g) === t0 + r.advancedMinutes, '走路花了时间');
       const v = g.menu();
       assert.deepEqual([spot(g), v.here.place], [far, far], '人到了邻近聚落那一处');
-      assert.notEqual(townOf(g, far), homeTown, '那一处不归老家的聚落');
+      assert.notEqual(farTown, homeTown, '那一处不归老家的聚落');
+      assert.deepEqual(landmarks.filter((p) => !v.visible.includes(p)), [], '到了就认得：那个聚落的公共地标都在认得的地点里');
+      assert.ok(unseen.some((p) => card(g, act).slots.place.includes(p)), '新认得的公共地标里有走得过去的');
       assert.ok(v.self.stored.length > 0 && v.self.stored.every((/** @type {any} */ s) => s.place === homeAt && s.seenAgo === now(g) - t0), '家里的货只凭记得：离上次看见恰是走路的这些分钟');
       assert.deepEqual(v.scene.goods.filter((/** @type {any} */ x) => x.mine), [], '眼前没有自己放着的货');
-      assert.ok(v.scene.sources.every((/** @type {any} */ x) => townOf(g, x.place) !== homeTown) && v.scene.people.every((/** @type {any} */ x) => townOf(g, spot(g, x.id)) !== homeTown), '眼前的取用点与人都是当地的，没有老家的');
       const away = lying.filter((a) => inHandOf(g, a.resource) === 0).map((a) => a.resource);
+      assert.ok(away.length > 0, '前提：家里放着身上没有的货');
       for (const resource of away) assert.equal(card(g, PICK)?.slots.goods.includes(resource) ?? false, false, `隔着村子：家里的 ${resource} 不进拿起候选`);
       assert.ok(card(g, act).slots.place.some((/** @type {string} */ p) => townOf(g, p) === homeTown), '回老家聚落的地点在步行候选里');
+      // 眼前的取用点是当地的：站到那个聚落的一处取用点地标上（人已在的这一处就是的话不用再走），眼前列出的取用点不为空、都归那个聚落。
+      const point = drawnAt(g.engine, g.state, far).length > 0 ? far : landmarks.find((p) => drawnAt(g.engine, g.state, p).length > 0 && card(g, act).slots.place.includes(p));
+      assert.ok(point !== undefined, '前提：那个聚落有一处走得到的取用点地标');
+      if (point !== far) walkTo(g, point);
+      const sources = g.menu().scene.sources;
+      assert.ok(sources.length > 0, '到了取用点：眼前列出的取用点不为空');
+      assert.deepEqual(sources.filter((/** @type {any} */ x) => townOf(g, x.place) !== farTown), [], '眼前的取用点都归所在的这个聚落，没有老家的');
     }),
-    'mid-change': cell('在聚落里走到半路人昏过去：落在已经走到的地方（不在起点那一格、也没到目的地），不留活动记录，身上的货一件不少；醒来接着走，倒下处离终点比出发处近', async (act) => {
-      const g = fork(await home());
-      const from = pos(g);
-      const town = townOf(g, spot(g));
-      // 本聚落里步行候选中、要走 4 分钟以上的最近一处：聚落里的路是整段直线，半路落在线上的露天格（travel/trip.mjs#spotOnLine）。
-      // 不在这一格核的两种落点（都是登记在案的规则）：聚落之间的路网段只落在走过的节点上（阶段性简化 C）；直线穿出本聚落地界的远路，落点沿线退回地界之内。
-      const minutesTo = (/** @type {string} */ place) => { try { return walkMinutes(g.engine, g.state, g.who, place); } catch { return 0; } };
-      const [dest] = card(g, act).slots.place.filter((/** @type {string} */ p) => townOf(g, p) === town).map((/** @type {string} */ place) => ({ place, planned: minutesTo(place) }))
+    'mid-change': cell('走到半路人昏过去的三种落位：聚落里的近路按已走比例落在线上（走过的路算数，剩下的工夫比全程短）；直线走出本聚落地界的远路退回地界之内、走出去的那截不记（登记的阶段性简化 DEBT-151-1）；聚落之间的路网段退回身后的节点（登记的阶段性简化 C）；三种都不留活动记录、货不少、没到不算到', async (act) => {
+      const base = await home();
+      const probe = fork(base);
+      const town = String(townOf(probe, spot(probe)));
+      const minutesTo = (/** @type {string} */ place) => { try { return walkMinutes(probe.engine, probe.state, probe.who, place); } catch { return 0; } };
+      // 本聚落里步行候选中要走 4 分钟以上的各处，由近到远（只用来挑情景：最近的一处是近路，最远的一处是直线走出地界的远路）。
+      const inTown = card(probe, act).slots.place.filter((/** @type {string} */ p) => townOf(probe, p) === town).map((/** @type {string} */ place) => ({ place, planned: minutesTo(place) }))
         .filter((/** @type {any} */ x) => x.planned >= 4).sort((/** @type {any} */ x, /** @type {any} */ y) => x.planned - y.planned || (x.place < y.place ? -1 : 1));
-      assert.ok(dest !== undefined, '前提：本聚落里有一处要走 4 分钟以上');
-      const started = ok(startActivity(g.engine, g.state, { effects: [{ op: 'walk', actor: g.who, place: dest.place }] }, g.who));
-      const half = Math.floor(started.minutes / 2);
-      ok(g.advance(half));
-      assert.notEqual(spot(g), dest.place, '还在路上：没到的不算到');
-      const held = norm(carried(g));
-      const r = ok(faint(g));
-      assert.deepEqual(r.ended.map((/** @type {any} */ e) => [e.actor, e.code, e.facts.elapsed, e.facts.planned]), [[g.who, 'E-ACT-CAPACITY', half, started.minutes]], '恰打断这段路，带已走与原定的分钟');
-      assert.deepEqual([isBusy(g.engine, g.state, g.who), sameCell(pos(g), from), spot(g) === dest.place], [false, false, false], '落在已经走到的地方：不在起点那一格，也没到目的地');
-      assert.equal(norm(carried(g)), held, '身上的货一件不少');
-      conserved(g, '半路昏倒之后');
-      ok(tx(g, (t) => removeStatus(g.engine, g.state, g.who, sleepStatus(g), t)));
-      const fell = pos(g);
-      const rest = ok(g.submitProposal({ effects: [{ op: 'walk', actor: g.who, place: dest.place }] }));
-      assert.equal(spot(g), dest.place, '醒来接着走到了');
-      // 没白走：倒下的那一格比出发的那一格离终点近（按格坐标量直线距离的平方），接着走花的工夫不比全程多。
+      assert.ok(inTown.length >= 2 && inTown[inTown.length - 1].planned > inTown[0].planned, '前提：本聚落里有远近两处，都要走 4 分钟以上');
       const gap = (/** @type {any} */ a, /** @type {any} */ b) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
-      const end = pos(g);
-      assert.ok(gap(fell, end) < gap(from, end), `倒下的地方离终点（距离平方 ${gap(fell, end)}）比出发处（${gap(from, end)}）近`);
-      assert.ok(rest.advancedMinutes <= started.minutes, `剩下的路（${rest.advancedMinutes} 分钟）不比全程（${started.minutes} 分钟）长`);
+
+      // 一、聚落里的近路（按已走比例的那一格在地界内）：落在线上那一格（向线头取整、遇建筑或水往回退，永不前移）——走过的路算数：剩下的工夫不少于全程减已走，又比全程短。
+      const near = fallMidway(fork(base), inTown[0].place);
+      assert.equal(sameCell(near.fell, near.from), false, '近路：倒下处不在起点那一格');
+      assert.equal(townOf(probe, near.fellAt), town, '近路：倒下处在本聚落地界之内');
+      assert.ok(gap(near.fell, near.end) < gap(near.from, near.end), `近路：倒下处离终点（距离平方 ${gap(near.fell, near.end)}）比出发处（${gap(near.from, near.end)}）近`);
+      assert.equal(ownerAlong(probe, near.from, near.end, near.half, near.planned), town, '近路的前提：直线上按已走比例的那一格在本聚落地界之内');
+      assert.ok(near.rest >= near.planned - near.half && near.rest < near.planned, `近路：走过的路算数、落点不前移——剩下的工夫（${near.rest} 分钟）不少于全程（${near.planned}）减已走（${near.half}），又比全程短`);
+
+      // 二、直线走出本聚落地界的远路——登记在案的阶段性简化 DEBT-151-1（李白 12-15 裁定；travel/trip.mjs 文件头与 spotOnLine）：
+      // 按比例的那一格出了地界落不了位，沿线退回本聚落地界之内；走出地界的那截路程不记，醒来接着走的工夫多于「全程减已走」、至多重走全程。
+      // 退场条件：二期引擎连续坐标与地理路网统一。到那时这一段断言应改成与近路同一条（恰是全程减已走）。
+      const wide = fallMidway(fork(base), inTown[inTown.length - 1].place);
+      assert.equal(sameCell(wide.fell, wide.from), false, '远路：倒下处不在起点那一格');
+      assert.notEqual(ownerAlong(probe, wide.from, wide.end, wide.half, wide.planned), town, '远路的前提：直线上按已走比例的那一格已经出了本聚落地界');
+      assert.equal(townOf(probe, wide.fellAt), town, '远路（DEBT-151-1）：倒下处退回在本聚落地界之内');
+      assert.ok(gap(wide.fell, wide.end) < gap(wide.from, wide.end), `远路：倒下处离终点（距离平方 ${gap(wide.fell, wide.end)}）仍比出发处（${gap(wide.from, wide.end)}）近`);
+      assert.ok(wide.rest > wide.planned - wide.half + 1 && wide.rest <= wide.planned, `远路（DEBT-151-1）：走出地界的那截不记——剩下的工夫（${wide.rest} 分钟）多于全程（${wide.planned}）减已走（${wide.half}），至多重走全程`);
+
+      // 三、聚落之间的路网段——登记在案的阶段性简化 C（李白 12-12 裁定乙；travel/trip.mjs 文件头、travel/routes.mjs）：
+      // 路网边内部不落位，退到身后已经走过的节点（聚落管着的地点；两个驻地直接相连时就是出发聚落的驻地）；路段上已走的工夫不记，醒来接着走的工夫多于「全程减已走」、至多重走全程。
+      // 退场条件：野外连续地形格网与分层跨区寻路落地。到那时这一段断言应改成按已走比例落在路段上。
+      const far = foreignPlace(probe);
+      const [seat, farSeat] = [town, String(townOf(probe, far))].map((org) => String(dim(probe.engine, probe.state, 'org', org, 'seat').value));
+      const behind = (roadBetween(probe.engine, probe.state, seat, farSeat, now(probe))?.path ?? []).slice(0, -1);
+      assert.ok(behind.length > 0 && behind[0] === seat, '前提：两个驻地之间有路，路从出发聚落的驻地起');
+      const road = fallMidway(fork(base), far);
+      assert.ok(behind.includes(road.fellAt) && townOf(probe, road.fellAt) !== undefined, `路网段（简化 C）：倒下处（${road.fellAt}）是这条路上身后的节点（${behind.join('、')}）之一，聚落管着的地点，不是终点那一头`);
+      assert.ok(road.rest > road.planned - road.half + 1 && road.rest <= road.planned, `路网段（简化 C）：路段内部不落位——剩下的工夫（${road.rest} 分钟）多于全程（${road.planned}）减已走（${road.half}），至多重走全程`);
     }),
     'empty-or-full': cell('背得太重走不动：步行不在可执行清单里，「此刻做不了」只有一项写明超重；直接交步行原语被拒、零变化；把重货放下又能走', async (act) => {
       const g = fork(await home());

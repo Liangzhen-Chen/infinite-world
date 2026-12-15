@@ -2,7 +2,7 @@
 // 状态 accounts.<持有人>（struct:holderAccounts：用途 → 资源种类 → 资源键 → 余额）、ledgerTotals（struct:resourceTotals）、outflowTotals.<持有人>
 // （struct:holderOutflow）、stockLots.<持有人>（struct:holderLots，批次属性 costBasis，卷三乙 §2.3）、ledgerCounters.lotNext 只经 readPath / writePath 加路径句柄 P 读写（卷二 :535；唯一写者登记在 state-owners.d/economy.json）。
 // 规则与参数全在数据：资源种类行（world/rules/tables/economy/resources.json）、来源去处与用途词表条目（_vocab.json src、sink、purpose）、
-// rules.economyLedger 的 budget（限额通道窗口）、account（账户串文法、批次键前缀、持有人主体标记）、primitiveReason；不认任何资源、持有人或来历 id。
+// rules.economyLedger 的 budget（限额通道窗口）、account（账户串文法、批次键前缀、持有人主体标记）、primitiveReason（转让与成交原语的事由，写者在 trade.mjs）；不认任何资源、持有人或来历 id。
 // 换账本实现只改 rules/economy/*。
 import { KernelError } from '../../kernel/errors.mjs';
 import { GRAMMAR_TOKENS, T } from '../../kernel/handles.mjs';
@@ -17,16 +17,13 @@ import { parseNumberType } from '../../kernel/validate/types.mjs';
 import { splitLastRemainder } from '../../kernel/det-math.mjs';
 import { ruleValue, ruleRow, unitSi, fixedRatio, worldMemo } from '../load/registry.mjs';
 import { headerOf, tableOf } from '../body/body-plan.mjs';
-import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
-import { placeOf, zoneAt } from '../place/zone.mjs';
-import { walking } from '../travel/on-road.mjs';
+import { zoneAt } from '../place/zone.mjs';
 import { registerTerminationCleanup } from '../lifecycle/terminate.mjs';
-import { controlledByPlayer } from '../social/control.mjs';
 
 // 规则表登记代号（world/rules/registry.json）与 rules.economyLedger 的键。
 export const LEDGER = 'economyLedger';
 const RESOURCES = 'economyResources';
-const RULE = Object.freeze({ unmaterialized: 'unmaterialized', account: 'account', budget: 'budget', primitiveReason: 'primitiveReason', terminateReason: 'terminateReason' });
+const RULE = Object.freeze({ unmaterialized: 'unmaterialized', account: 'account', budget: 'budget', terminateReason: 'terminateReason' });
 // 终止协议规则表（world/rules/tables/terminate.json）里登记未建取值的键（卷二 §2.6；rules.terminate.unbuilt {onTerminate: [...], card}）。
 const TERMINATE = Object.freeze({ table: 'terminate', unbuilt: 'unbuilt' });
 // 词表族（卷六 §2.1–§2.2、§4.22.1）。
@@ -879,19 +876,9 @@ export function transfer(engine, state, t, tx) {
   post(engine, state, { legs: [{ account: t.from, delta: -qty }, { account: t.to, delta: qty }], reason: t.reason }, tx);
 }
 
-/** 转出账户的用途分区不可支配即 E-LEDGER-TRANSFER-RESTRICTED（transfer 与原语写者同用这一处）。 @param {LedgerEngine} engine @param {Account} from @param {string} text */
+/** 转出账户的用途分区不可支配即 E-LEDGER-TRANSFER-RESTRICTED（transfer 用；转让原语的写者 trade.mjs#transferWriter 另经 trade.mjs#requireCommandable 先核一遍，同一个码）。 @param {LedgerEngine} engine @param {Account} from @param {string} text */
 function requireSpendable(engine, from, text) {
   if (!isSpendable(engine, from.purpose)) throw new KernelError('E-LEDGER-TRANSFER-RESTRICTED', {}, `transfer: ${text} is set aside (${from.purpose}), no one can hand it over`);
-}
-
-/**
- * 玩家提案里的转让能动哪个账户：转出账户须可支配（requireSpendable），且其持有人是玩家此刻控制的实体（controlledByPlayer，玩家席位边），
- * 否则 E-ACT-PRECONDITION（与存放写者「不是自己的账户」同码）。地点储备、组织公库、他人私户的持有人都不是玩家控制的实体，一律不能从这里转出。
- * @param {LedgerEngine} engine @param {LedgerState} state @param {Account} from @param {string} text
- */
-function requireCommandable(engine, state, from, text) {
-  requireSpendable(engine, from, text);
-  if (!controlledByPlayer(engine, state, from.holder)) throw new KernelError('E-ACT-PRECONDITION', {}, `transfer: ${text} belongs to ${from.holder}, who is not under the player's control`);
 }
 
 /** 这个账户是不是单件实例批次（账户键带 instanceLotPrefix）：里面只有那一件，不能再往里收货。 @param {LedgerEngine} engine @param {string} account @returns {boolean} */
@@ -922,57 +909,6 @@ function itemOfResource(engine, resource) {
   const item = vocabEntry(engine, FAM.resource, resource)[String(Object(ruleValue(engine.docData, 'social', 'outfit')).resourceItemField)];
   return typeof item === 'string' ? item : null;
 }
-
-/**
- * 移交实物要两人在同一地点，当面交到手里（ALIVE-1，李白 12-01 批 Q4）。不是实物的照旧；有一方没有位置即不知道在不在一处，按 E-ACT-PRECONDITION 拒，不默认放行；
- * 记着的地点相同、其中一方却正步行在途的（人已经走开了）同样拒。
- * @param {LedgerEngine & import('../place/zone.mjs').ZoneEngine} engine @param {LedgerState} state @param {string} from @param {string} to
- */
-function checkTogether(engine, state, from, to) {
-  const a = parseAccount(engine, from);
-  const b = parseAccount(engine, to);
-  if (a.holder === b.holder || physicalItemOf(engine, a.resource) === null) return;
-  const here = placeOf(engine, state, a.holder);
-  if (here === null || here !== placeOf(engine, state, b.holder)) throw new KernelError('E-ACT-PRECONDITION', {}, `transfer: ${a.holder} and ${b.holder} are not known to be in the same place`);
-  // 步行在途的人位置还记在出发处，实物不能与他隔空交割（travel/on-road.mjs#walking，与成交 trade.mjs#bilateralTrade、应单预核同一处判；李白 12-14 收口六裁定）。
-  const away = [a.holder, b.holder].find((id) => walking(engine, state, id));
-  if (away !== undefined) throw new KernelError('E-ACT-PRECONDITION', {}, `transfer: ${away} is on the road, goods cannot change hands`);
-}
-
-/**
- * transfer 原语的写者（卷九 :629；草案 §3 R0，经 state-owners systems.ledger.primitiveWriter 登记、内核 resolve 回落调用）：
- * 解析期核账户串与转出权（requireCommandable），事由取 rules.economyLedger.primitiveReason；写入阶段再核一遍转出权（同一提案前面的效果可能已改了状态）后调 transfer，
- * 账目成立后再核两人在不在一处（实物须当面交，不在即抛，整笔撤回）。规则层内部的划拨（开局入账、物化兑现、取用、存放）不经本写者，直接调 post / postMaterialized。
- * 点名的收货户经唯一入账点归一（namedLanding）：散货并进对方随身那一批；底层 transfer 不变。
- * @param {LotEngine} engine @param {LedgerState} state @param {{from: string, to: string, qty: unknown}} effect
- */
-export function transferWriter(engine, state, effect) {
-  const from = parseAccount(engine, effect.from);
-  parseAccount(engine, effect.to);
-  requireCommandable(engine, state, from, effect.from);
-  const reason = String(ruleValue(engine.docData, LEDGER, RULE.primitiveReason));
-  return {
-    write: (/** @type {unknown} */ tx) => {
-      requireCommandable(engine, state, from, effect.from);
-      transfer(engine, state, { from: effect.from, to: namedLanding(engine, state, effect.to, tx), resource: from.resource, qty: effect.qty, reason }, tx);
-      checkTogether(engine, state, effect.from, effect.to);
-    },
-  };
-}
-
-/**
- * 转让原语点名的收货户落到哪一户：散货、点名的是对方已开着的随身可支配户时，问 lotFor（对方随身已有同种有货的批次就并进去，没有才用点名的那一户）；
- * 键即身份的批次（逐件物等，isLoose 为否）、专用分区、没开户或放下了的照原串交给 transfer 去核、去拒。
- * @param {LotEngine} engine @param {LedgerState} state @param {string} text @param {unknown} tx @returns {string}
- */
-function namedLanding(engine, state, text, tx) {
-  const to = parseAccount(engine, text);
-  if (!isLoose(engine, text) || !isSpendable(engine, to.purpose) || balanceOf(engine, state, to) === undefined || lotSpot(engine, state, text) !== null) return text;
-  return lotFor(engine, state, { holder: to.holder, resource: to.resource, purpose: to.purpose, spot: null, into: text }, tx).account;
-}
-
-/** transfer 原语写者的登记项（systems.ledger.primitiveWriter；economy 域 manifest 收齐）。 */
-export const TRANSFER_WRITER = registerPrimitiveWriter('rules/economy/ledger.mjs#transferWriter', transferWriter);
 
 // ---- 存量取用（ALIVE-1 PR-A 接口稿 §3；李白裁定 F4）：水源（存量单元名下的存量资源，单位立方米）与产物（取用者名下的物品资源，单位件）是两种资源，
 // 一次取用在同一笔 post 里：产物入账（记取水来源）、满一整单位才扣水源并记取水去处；不足一整单位的部分记在 stockRemainders，已扣的整单位由 post 记入 outflowTotals。

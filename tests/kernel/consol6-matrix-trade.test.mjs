@@ -6,14 +6,15 @@
 // 期望值由世界数据与规则推出（双方开局手上的件数、单上写的量与价、规则表里一句话的时长），不读被测动作的回包反推；每格都核具体后果（两边余额、单的状态与到期时刻、拒因与事实）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { isBusy, startActivity } from '../../server-plugin/kernel/transaction.mjs';
-import { isLoose, isMedium } from '../../server-plugin/rules/economy/ledger.mjs';
+import { isLoose, isMedium, openAccount } from '../../server-plugin/rules/economy/ledger.mjs';
 import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
 import { minutesPerDay } from '../../server-plugin/rules/time_env/calendar.mjs';
 import { offerOrNull, tradeRecords } from '../support/ledger-num.mjs';
 import {
-  actionRows, addPartner, blocked, card, carried, cell, chooseOrigin, conserved, facilityOf, foreignPlace, fork, inHandOf, laid, moveTo, now, ok, once, openBare, play, rebase, refusedClean, registerCells, registering,
-  saveLoadCell, snap, spot, stow, total, untilBusy, walkTo, whole,
+  actionRows, addPartner, blocked, card, carried, cell, chooseOrigin, conserved, edges, facilityOf, foreignPlace, fork, inHandOf, instancePrefix, laid, moveTo, now, ok, once, openBare, play, rebase, refusedClean, registerCells, registering,
+  saveLoadCell, snap, spot, stow, total, tx, untilBusy, walkTo, whole, wornKind,
 } from '../support/consol6-matrix.mjs';
 
 export const DOMAIN = 'trade';
@@ -448,7 +449,7 @@ export const PRIMITIVES = {
       moveTo(g, g.partner, facilityOf(g));
       refusedClean(g, () => g.submitProposal({ effects: [{ op: 'transfer', from: coin.account, to: theirCoin.account, qty: 1 }] }), { code: 'E-ACT-PRECONDITION' }, '对方不在跟前还去移交');
     }),
-    cell('对方动身走在路上（位置还记在出发处）：不能隔空把钱交到他手里——被拒、零变化；他还没动身时同样的移交是成的', async () => {
+    cell('对方动身走在路上（位置还记在出发处）：不能隔空把钱交到他手里——被拒并说明「走在路上」、零变化；他还没动身时同样的移交是成的', async () => {
       const base = await pair();
       const still = fork(base);
       const [coin, theirCoin] = [purse(still), purse(still, still.partner)];
@@ -460,8 +461,41 @@ export const PRIMITIVES = {
       assert.ok(started.minutes >= 2, '前提：这段路要走 2 分钟以上');
       ok(g.advance(1));
       assert.deepEqual([isBusy(g.engine, g.state, g.partner), spot(g, g.partner)], [true, spot(g)], '前提：对方已经在路上，位置还记在出发处');
-      refusedClean(g, () => g.submitProposal({ effects: [{ op: 'transfer', from: coin.account, to: theirCoin.account, qty: 1 }] }), { code: 'E-ACT-PRECONDITION' }, '把钱隔空交给走在路上的人');
+      refusedClean(g, () => g.submitProposal({ effects: [{ op: 'transfer', from: coin.account, to: theirCoin.account, qty: 1 }] }), { code: 'E-ACT-PRECONDITION', reason: 'why_on_road' }, '把钱隔空交给走在路上的人');
       assert.deepEqual([total(g, coin.resource), total(g, coin.resource, g.partner)], [coin.balance, theirCoin.balance], '两边的钱一枚没动');
+      // 拒因给玩家看得懂：语言包里有这条拒因的说法（页面按拒因代号查它）。
+      const said = JSON.parse(readFileSync(new URL('../../world/i18n/labels.zh.json', import.meta.url), 'utf8')).why_on_road?.label;
+      assert.ok(typeof said === 'string' && said.length > 0, '语言包登记了「走在路上」这条拒因的说法');
+    }),
+    cell('穿在身上、带在身上的逐件物（挂着持有边）经移交转不走：交给对方已有的同种那一户、或照同一个键给他新开的一户，都被拒并说明「这一件还穿着 / 带着」、零变化——物主名下还是那一件、边还在、对方没多出来；被拒之后物主照样脱得下那件衣服', async () => {
+      const g = fork(await pair());
+      // 化身身上挂着持有边的逐件物，从世界里现找：一件穿着的（边是穿戴那一种），一件不是穿着的（随身带着或装在包里）。
+      const held = carried(g).filter((a) => edges(g, a.account).length > 0);
+      // 穿着的挑一件里面没装东西的（穿着的包里装着别的逐件物，脱不脱得下另有规矩，不在这一条里核）。
+      const holding = new Set(held.flatMap((a) => edges(g, a.account).map(([holder]) => holder)));
+      const worn = held.find((a) => edges(g, a.account).some(([, kind]) => kind === wornKind(g)) && !holding.has(a.key.slice(instancePrefix(g).length)));
+      const borne = held.find((a) => edges(g, a.account).every(([, kind]) => kind !== wornKind(g)));
+      assert.ok(worn !== undefined && borne !== undefined, '前提：化身身上有一件穿着的、一件带着的逐件物（各挂着持有边）');
+      for (const [lot, what] of /** @type {Array<[any, string]>} */ ([[worn, '穿着的那一件'], [borne, '带着的那一件']])) {
+        // 收货户一：对方已有的同种那一户（两个人同一来历，开局各有一件；只动余额的话他那一户会变成 2 件）。
+        const theirs = carried(g, g.partner).find((a) => a.resource === lot.resource);
+        assert.ok(theirs !== undefined && theirs.account !== lot.account, `前提：对方也有一件 ${lot.resource}`);
+        // 收货户二：照这一件的键给对方新开的一户（空户、不挂任何边：收货那一头挑不出毛病，拦得住全靠转出这一头的守卫）。
+        let fresh = '';
+        ok(tx(g, (t) => { fresh = openAccount(g.engine, g.state, g.partner, { kind: lot.resource, key: lot.key }, lot.purpose, t); }));
+        const before = [edges(g, lot.account), total(g, lot.resource), total(g, lot.resource, g.partner)];
+        for (const to of [theirs.account, fresh]) {
+          refusedClean(g, () => g.submitProposal({ effects: [{ op: 'transfer', from: lot.account, to, qty: 1 }] }), { code: 'E-ACT-PRECONDITION', reason: 'why_held_piece' }, `把${what}（${lot.resource}）移交到 ${to}`);
+          assert.deepEqual([edges(g, lot.account), total(g, lot.resource), total(g, lot.resource, g.partner)], before, `${what}：边原样挂着，两边名下的件数都没变`);
+        }
+      }
+      // 物与账没被拆开：穿着的那一件物主照样脱得下来（余额要是被转走了，这一步会因为名下没有这一件而被拒）。
+      ok(stow(g, worn.account, 1, 'doff'), '被拒之后物主照样脱得下那件衣服');
+      assert.deepEqual(edges(g, worn.account).map(([holder]) => holder), [g.who], '脱下的那一件还在物主身上（换成随身带着）');
+      conserved(g, '移交被拒、脱下之后');
+      whole(g, '移交被拒、脱下之后', [g.who, g.partner]);
+      const said = JSON.parse(readFileSync(new URL('../../world/i18n/labels.zh.json', import.meta.url), 'utf8')).why_held_piece?.label;
+      assert.ok(typeof said === 'string' && said.length > 0, '语言包登记了这条拒因的说法');
     }),
   ],
   trade: [
@@ -478,7 +512,7 @@ export const PRIMITIVES = {
       conserved(g, '成交之后');
       whole(g, '成交之后', [g.who, g.partner]);
     }),
-    cell('成交要当面：对方不在一处被拒；对方走在路上（位置还记在出发处）同样被拒；同一种货来回换被拒；零变化、不记成交', async () => {
+    cell('成交要当面：对方不在一处被拒；对方走在路上（位置还记在出发处）同样被拒并说明「走在路上」；同一种货来回换被拒；零变化、不记成交', async () => {
       const base = await pair();
       const g = fork(base);
       const [coin, theirs, theirCoin] = [purse(g), wares(g, g.partner), purse(g, g.partner)];
@@ -488,7 +522,7 @@ export const PRIMITIVES = {
       const started = ok(startActivity(road.engine, road.state, { effects: [{ op: 'walk', actor: road.partner, place: facilityOf(road) }] }, road.partner));
       assert.ok(started.minutes >= 2, '前提：这段路要走 2 分钟以上');
       ok(road.advance(1));
-      refusedClean(road, () => road.submitProposal(deal), { code: 'E-ACT-PRECONDITION' }, '与走在路上的人成交');
+      refusedClean(road, () => road.submitProposal(deal), { code: 'E-ACT-PRECONDITION', reason: 'why_on_road' }, '与走在路上的人成交');
       moveTo(g, g.partner, facilityOf(g));
       refusedClean(g, () => g.submitProposal(deal), { code: 'E-ACT-PRECONDITION' }, '对方不在跟前还去成交');
       assert.deepEqual([tradeRecords(g.engine, g.state).length, tradeRecords(road.engine, road.state).length], [0, 0], '不记成交');

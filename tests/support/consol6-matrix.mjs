@@ -17,6 +17,7 @@ import { drawnAt, sourceHere } from '../../server-plugin/rules/place/resource-fi
 import { placeOf, zoneAt } from '../../server-plugin/rules/place/zone.mjs';
 import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
 import { controlledEntities } from '../../server-plugin/rules/social/control.mjs';
+import { holdersOf } from '../../server-plugin/rules/social/holdings.mjs';
 import { express } from './express.mjs';
 import { accountsOf } from './ledger-num.mjs';
 import { splitLots } from './lot-invariant.mjs';
@@ -225,6 +226,15 @@ export const direction = (/** @type {any} */ g, /** @type {string} */ handler) =
   const entries = g.engine.vocab.families.stow_direction.entries;
   return String(Object.keys(entries).sort().find((k) => entries[k].handler === handler));
 };
+/** 逐件物批次键的前缀（rules.economyLedger.account.instanceLotPrefix；后面跟的就是那一件实例的 id）。 */
+export const instancePrefix = (/** @type {any} */ g) => String(Object(ruleValue(g.engine.docData, 'economyLedger', 'account')).instanceLotPrefix);
+/** 穿在身上开的那种持有边（rules.social.outfit.placement 里 holder = self、带 whenClass 的那一条）。 */
+export const wornKind = (/** @type {any} */ g) => String(Object(ruleValue(g.engine.docData, 'social', 'outfit')).placement.find((/** @type {any} */ r) => r.holder === 'self' && r.whenClass !== null).holdingKind);
+/** 逐件物账户里那一件的持有边：[[持有者, 边种类]]（散货批次不是逐件物，没有持有边）。 @param {any} g @param {string} account @param {string} [holder] @returns {Array<[string, string]>} */
+export function edges(g, account, holder = g.who) {
+  const key = lots(g, holder).find((a) => a.account === account)?.key ?? '';
+  return key.startsWith(instancePrefix(g)) ? holdersOf(g.engine, g.state, key.slice(instancePrefix(g).length)).map((e) => [e.holder, e.kind]) : [];
+}
 /** 存放原语（造前提用：不带耗时，进输入日志）。 */
 export const stow = (/** @type {any} */ g, /** @type {string} */ account, /** @type {number} */ qty, /** @type {string} */ handler, /** @type {string} */ actor = g.who) => g.submitProposal({ effects: [{ op: 'stow', actor, account, qty, direction: direction(g, handler) }] });
 /** 存放一次花的分钟（rules.social.stow.minutes）。 */
