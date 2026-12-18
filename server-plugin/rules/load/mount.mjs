@@ -40,7 +40,7 @@ import { controlledByPlayer } from '../social/control.mjs';
 import { loadActions, menuOf } from '../act/catalog.mjs';
 import { resolveIntent } from '../act/resolve.mjs';
 import { activityTie } from '../act/activity-order.mjs';
-import { decide, decidersAt, nextDecisionAt, wakeMinds } from '../act/mind.mjs';
+import { decide, decidersAt, nextDecisionAt } from '../act/mind.mjs';
 import { compileWeather } from '../time_env/env.mjs';
 import { compileNeeds, NEED_SUBJECTS_DECL } from '../status/need.mjs';
 import { OWN_STATUS_DECL } from '../status/status.mjs';
@@ -320,7 +320,6 @@ export function mountKernel(raw, caps, resume) {
     resolveIntent: (/** @type {object} */ st, /** @type {unknown} */ intent) => resolveIntent(engine, st, intent),
     // 居民自己拿主意（内核只管何时叫谁，不 import 规则层）：何时、谁、做什么都由 rules/act/mind.mjs 定。
     agenda: Object.freeze({
-      wake: (/** @type {object} */ st, /** @type {string} */ id, /** @type {number} */ at, /** @type {unknown} */ tx) => wakeMinds(engine, st, [id], at, tx),
       nextAt: (/** @type {object} */ st) => nextDecisionAt(engine, st),
       dueAt: (/** @type {object} */ st, /** @type {number} */ at, /** @type {ReadonlyArray<string>} */ ended) => decidersAt(engine, st, at, ended),
       decide: (/** @type {object} */ st, /** @type {string} */ id, /** @type {number} */ at) => decide(engine, st, id, at),

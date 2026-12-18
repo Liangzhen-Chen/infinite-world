@@ -57,7 +57,7 @@ function freezeDeep(v) {
   return v;
 }
 
-/** 追加一条（深拷贝后冻结）；输入条目同一对象另记进 inputs。 @param {LogBook} book @param {Record<string, any>} entry @returns {void} */
+/** 只追加一条（深拷贝后冻结）；输入条目同一对象另记进 inputs。无删改接口（卷二十七 :551）。 @param {LogBook} book @param {Record<string, any>} entry @returns {void} */
 export function appendEntry(book, entry) {
   const e = freezeDeep(clone(entry));
   book.entries.push(e);
@@ -100,27 +100,14 @@ function chainNext(engine, prev, s) {
 /**
  * 一笔请求处理完（刻边界）时调（卷二十七 :551 快照只在刻边界）：还没有快照、或距上个快照的条目数达 snapshotEveryEvents 即拍一个
  * {atEntry, state}；只留最近 keepSnapshots 个。拍下快照即把快照点之前还没封的条目封段（sealUpTo），再按窗口裁去旧段正文（trimLog）。
- * 未登记异常时撤回本次尚未封段的输入。若已有事务提交，原有事实与收尾事件必须保留，序号位置只记不可执行的中止回执，
- * 就地封段并拍快照。复演从该边界之后开始，不再执行失败的命令；没有写入时连同试记的事件一起撤回，不占序号。
- * @param {any} engine @param {any} state @param {LogBook} book @param {{start: number, changed: boolean}} [aborted] @returns {void}
+ * @param {any} engine @param {any} state @param {LogBook} book @returns {void}
  */
-export function tickEnd(engine, state, book, aborted) {
-  if (aborted) {
-    const { start, changed } = aborted;
-    const input = book.inputs.pop();
-    if (!changed) {
-      book.entries.length = start;
-      return;
-    }
-    const receipt = Object.freeze({ seq: input.seq, kind: 'halt' });
-    book.entries[start] = receipt;
-    book.inputs.push(receipt);
-  }
+export function tickEnd(engine, state, book) {
   const { snapshotEveryEvents, keepSnapshots } = engine.saveLayout;
   const shots = book.snapshots;
   const last = shots.length === 0 ? null : shots[shots.length - 1];
   const end = logEnd(book);
-  if (!aborted && last !== null && end - last.atEntry < snapshotEveryEvents) return;
+  if (last !== null && end - last.atEntry < snapshotEveryEvents) return;
   shots.push({ atEntry: end, state: clone(state) });
   while (shots.length > keepSnapshots) shots.shift();
   sealUpTo(engine, book, end);

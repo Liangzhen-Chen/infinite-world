@@ -155,15 +155,20 @@ test('推进钩子异常原样抛出，未走一步不留输入，半途已过�
 });
 
 // 取开局已有的交换媒介和可散装的实物，挂出求购。收货账户经正式开户。
-function bid(g, who, duration) {
+function bid(g, who, duration, maker = who) {
   const lots = accountsOf(g.engine, g.state, who);
   const coin = lots.find((a) => a.balance > 0n && isMedium(g.engine, a.resource));
   const goods = lots.find((a) => a.balance > 0n && !isPiece(g.engine, a.account) && physicalItemOf(g.engine, a.resource) !== null && lotSpot(g.engine, g.state, a.account));
   assert.ok(coin && goods);
   let offer;
   tx(g, (t) => {
-    const wantTo = openAccount(g.engine, g.state, who, { kind: goods.resource }, coin.purpose, t);
-    offer = postOffer(g.engine, g.state, { from: coin.account, qty: 1, wantTo, wantQty: 1, expiresAtMinute: now(g) + duration }, t);
+    let from = coin.account;
+    if (maker !== who) {
+      from = openAccount(g.engine, g.state, maker, { kind: coin.resource }, coin.purpose, t);
+      post(g.engine, g.state, { legs: [{ source: 'src_genesis', resource: coin.resource, qty: 1 }, { account: from, delta: 1 }], reason: 'verb_grant' }, t);
+    }
+    const wantTo = openAccount(g.engine, g.state, maker, { kind: goods.resource }, coin.purpose, t);
+    offer = postOffer(g.engine, g.state, { from, qty: 1, wantTo, wantQty: 1, expiresAtMinute: now(g) + duration }, t);
   });
   return offer;
 }
@@ -241,6 +246,40 @@ test('挂单者身亡时两张已到期的单仍按到期分钟闭单，活单�
     assert.equal(row.status, o === active ? 'cancelled' : 'expired');
     assert.equal(row.closedAtMinute, o === active ? now(g) : o.expiresAtMinute);
   }
+});
+
+test('挂单者只剩过期单时身亡，没有活单触发提前收摊，闭单仍按到期处理', () => {
+  const { g, who } = open();
+  const orders = [bid(g, who, 1), bid(g, who, 2)];
+  ok(g.advance(3));
+  const next = g.state.tradeOffers.next;
+  assert.ok(orders.every((x) => g.state.tradeOffers.offers.some((o) => o.id === x.id)));
+  kill(g, who);
+  assert.equal(g.state.tradeOffers.next, next);
+  for (const o of orders) {
+    const row = g.state.tradeOffersClosed[o.id];
+    assert.equal(row.status, 'expired');
+    assert.equal(row.closedAtMinute, o.expiresAtMinute);
+  }
+});
+
+test('组织解散直接走终止协议，先挂的活单不改后挂的过期单，旁人的单和下一单编号不受影响', () => {
+  const { g, who } = open();
+  const template = Object.keys(g.engine.registry.tables.get(ORG_KIND).rows).sort()[0];
+  effect(g, { op: 'create', kind: ORG_KIND, template, facts: {} });
+  const org = Object.keys(g.state.created).find((id) => g.state.created[id].template === template);
+  assert.ok(org);
+  const active = bid(g, who, 4, org);
+  const expired = bid(g, who, 1, org);
+  const other = bid(g, who, 4);
+  ok(g.advance(2));
+  assert.ok(g.state.tradeOffers.offers.some((o) => o.id === expired.id));
+  kill(g, org);
+  assert.equal(g.state.tradeOffersClosed[active.id].status, 'cancelled');
+  assert.equal(g.state.tradeOffersClosed[expired.id].status, 'expired');
+  assert.equal(g.state.tradeOffersClosed[expired.id].closedAtMinute, expired.expiresAtMinute);
+  assert.ok(g.state.tradeOffers.offers.some((o) => o.id === other.id));
+  assert.equal(bid(g, who, 1).seq, other.seq + 1);
 });
 
 test('玩家和居民睡下时都清掉已遗忘的面，同一地点较新的记忆仍在', () => {

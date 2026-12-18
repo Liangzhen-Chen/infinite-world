@@ -11,7 +11,7 @@
     "minds.*.goal": {"recordClass": "rcls_activity", "subjectSegments": [1]},
     "minds.*.job": {"recordClass": "rcls_activity", "subjectSegments": [1]},
     "minds.*.wake": {"recordClass": "rcls_activity", "subjectSegments": [1]},
-    "minds.*.since": {"recordClass": "rcls_cognition", "subjectSegments": [1]}
+    "minds.*.since": {"recordClass": "rcls_activity", "subjectSegments": [1]}
    }
   },
   "activities": {

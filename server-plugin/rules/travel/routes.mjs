@@ -13,7 +13,6 @@ import { ruleValue, worldMemo } from '../load/registry.mjs';
 import { stateMemo } from '../../kernel/memo.mjs';
 import { vocabEntry } from '../economy/ledger.mjs';
 import { envAt, weatherCellOf as cellOf } from '../time_env/env.mjs';
-import { systemTimeView } from '../time_env/calendar.mjs';
 
 /** @typedef {import('../time_env/env.mjs').EnvEngine & import('../economy/ledger.mjs').LedgerEngine & {bake: {placeTree: {parentOf: ReadonlyMap<string, string | null>}}}} RouteEngine */
 /** 一条边：去向、加权长度（定点平方标度下的"长度单位"）、封路季序号。 @typedef {Readonly<{to: string, length: bigint, closed: readonly number[]}>} Edge */
@@ -151,8 +150,7 @@ export const adjacentByRoad = (engine, place) => (graphOf(engine).get(place) ?? 
  * from 走路网到 to 的最短路（按 minute 那一刻各地的季节，缺省即此刻）：metres 是米数（定点标度 fixedScale），path 是途经地点（含两端），
  * marks 是走到 path 各点时已走的米数（与 path 对位，首项 0、末项即 metres）；走不到为 null。只读。
  * 最短路经过的封路季边，端点读不出季节（没有气象单元）时不猜通断，返回 {unknown: 缺口}，调用方当「暂时说不准能不能走」处理，不是崩溃也不是走不到。
- * 同一份状态里可以同时问启程和中断两刻的路。非当前时刻按季节判定的日界分格。当前时刻随时钟写入而变，
- * 沿用一格并在状态变化后核对沿途季节，同季跨日仍复用原路（与 minuteMemo 的此刻槽同理）。
+ * 结果按两端记在本份状态里（stateMemo），连同这次寻路读过的各地季节序号；复用前逐地重读，季节（即封路与否）一样才复用——按状态建键，不随日数增长。
  * @param {RouteEngine} engine @param {object} state @param {string} from @param {string} to @param {number} [minute]
  * @returns {{metres: bigint, path: string[], marks: bigint[], unknown?: undefined} | {unknown: readonly string[], metres?: undefined, path?: undefined, marks?: undefined} | null}
  */
@@ -161,8 +159,7 @@ export function roadBetween(engine, state, from, to, minute = clockMinute(engine
   /** @type {{found: {length: bigint, path: string[], lengths: bigint[]} | null, read: Map<string, number>}} */
   let memo;
   try {
-    const day = minute === clockMinute(engine, state) ? 'now' : systemTimeView(engine, minute).day;
-    memo = stateMemo(state, engine, [DIST_MEMO, from, to, day], () => {
+    memo = stateMemo(state, engine, [DIST_MEMO, from, to], () => {
       const orderAt = seasonOrders(engine, state, minute);
       /** @type {Map<string, number>} */
       const read = new Map();
