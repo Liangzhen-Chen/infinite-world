@@ -1,5 +1,6 @@
 // 主观知情库 state.knowing 的唯一写者（总纲 6.1 黄金原语五、阶段三、G-08；李白 12-07 线 6 裁定）。
 // knowing.<谁>.<主体> = { <面>: 一条知情 }；一条知情 = {v 知道的内容, at 这件事成立的时刻, got 本人得知的时刻, via 从哪得知, n 重温次数, from 转述人（只有转述才有）}。
+// 整份知情库只归记忆持有人。记忆对象是内容的一部分，即使对方已死，生者仍能转述和遗忘。
 // 事实时刻 at 与得知时刻 got 分开：世界变了而本人没再看见，记着的仍是旧的（过时认知自然成立）；别人转述的内容原样带着原来的 at。
 // 从哪得知：saw 亲见（到场或站在那儿看见）、did 亲历（自己做的事的结果）、told 他人当面转述。常住者共知的本地公共地标是群体先验，按住处派生、不逐人存（social/observer.mjs#commonKnowledge）。
 // 遗忘（rules.knowing，单一闭式）：一条知情的稳定度 S = stabilityMinutes × reinforce^n（n = 记着时又重温的次数），亲见、亲历的离得知已过 S 分钟即忘（保持率 e^(−t/S) 降到 1/e）；
@@ -10,7 +11,7 @@
 // 阶段性简化（总纲 1.3.3）：① 原样转述，不含误传与谎言；原因：谎言系统未建（谎言 = 转述内容与本人所知之差，届时在 tell 里按说话人意图改写 v）；退场条件：谎言系统上线。
 //   ② 不做路过观察，只在到场与站着拿主意时看见；原因：步行没有途中位置（travel/walk.mjs 到了才写位置）；退场条件：步进格上的行路落地，沿途逐格落位即逐格看见。
 // 不认任何地点、人、物品、需要代号；面名只是本库的字段名。
-import { readPath, writePath, deleteMatch, matchPaths, canonical, kindOfEntity } from '../../kernel/storage.mjs';
+import { readPath, readPathIn, writePath, deleteMatch, canonical, kindOfEntity } from '../../kernel/storage.mjs';
 import { fixedMultiply8, fixedUnits8 } from '../../kernel/det-math.mjs';
 import { ruleValue, worldMemo } from '../load/registry.mjs';
 import { stateMemo } from '../../kernel/memo.mjs';
@@ -69,9 +70,9 @@ export const TALK = Object.freeze({
   trade: Object.freeze(new Set([ASPECT.stock, ASPECT.market])),
 });
 
-/** 这个实体有没有知情库（种类在 knowing.*.* 的第一段 keyKinds 里，如人；组织、物品没有）。 @param {KnowingEngine} engine @param {object} state @param {string} who @returns {boolean} */
+/** 这个实体有没有知情库（种类在 knowing.* 的 keyKinds 里，如人；组织、物品没有）。 @param {KnowingEngine} engine @param {object} state @param {string} who @returns {boolean} */
 export function mayKnow(engine, state, who) {
-  const kinds = Object(Object(Object(engine.docData).owners).keyKinds)[engine.P.knowing(who, who).pattern]?.[0] ?? [];
+  const kinds = Object(Object(Object(engine.docData).owners).keyKinds)[engine.P.knowing(who).pattern]?.[0] ?? [];
   return kinds.includes(kindOfEntity(engine, state, who));
 }
 
@@ -95,8 +96,10 @@ const PARAMS_MEMO = 'rules/social/knowing.mjs#params';
  * @param {KnowingEngine} engine @param {object} state @param {string} who @returns {ReadonlyArray<{subject: string, facts: Readonly<Record<string, unknown>>}>}
  */
 function entriesOf(engine, state, who) {
-  return stateMemo(state, engine, [ENTRIES_MEMO, who], () => Object.freeze(matchPaths(engine, state, engine.P.knowing(who, who).pattern, { 0: who })
-    .map(({ keys, value }) => Object.freeze({ subject: String(keys[1]), facts: Object(value) }))), [[KNOWING, who]]);
+  return stateMemo(state, engine, [ENTRIES_MEMO, who], () => {
+    const book = Object(readPath(state, engine.P.knowing(who)));
+    return Object.freeze(Object.keys(book).sort().map((subject) => Object.freeze({ subject, facts: book[subject] })));
+  }, [[KNOWING, who]]);
 }
 const ENTRIES_MEMO = 'rules/social/knowing.mjs#entriesOf';
 const KNOWING = 'knowing';
@@ -126,7 +129,14 @@ function unpack(raw) {
 export const textsOf = (v) => Object.fromEntries(Object.entries(Object(v)).map(([k, x]) => [k, String(x)]));
 
 /** 本人记着的关于 subject 的全部面（紧凑形原样，含已忘未清的；没有即空）。 @param {KnowingEngine} engine @param {object} state @param {string} who @param {string} subject @returns {Readonly<Record<string, unknown>>} */
-const stored = (engine, state, who, subject) => Object(readPath(state, engine.P.knowing(who, subject)) ?? {});
+const stored = (engine, state, who, subject) => Object(readPathIn(state, engine.P.knowing(who), [subject]));
+
+/** @param {KnowingEngine} engine @param {object} state @param {string} who @param {Record<string, unknown>} book @param {unknown} tx */
+function storeBook(engine, state, who, book, tx) {
+  const path = engine.P.knowing(who);
+  if (Object.keys(book).length === 0) deleteMatch(engine, state, path.pattern, path.segs, tx);
+  else writePath(state, path, book, tx);
+}
 
 /**
  * 本人此刻还记得的关于 subject 的这一面；没有或已忘为 null（三态之“不知道”）。决策层与视图层只经它（与 recallAll）读主观知情。
@@ -167,13 +177,14 @@ export function recallEvery(engine, state, who, at) {
  * @param {KnowingEngine} engine @param {object} state @param {string} who @param {string} subject @param {string} aspect @param {Fact | null} fact @param {unknown} tx
  */
 export function learn(engine, state, who, subject, aspect, fact, tx) {
-  const path = engine.P.knowing(who, subject);
+  const book = { ...readPath(state, engine.P.knowing(who)) };
   /** @type {Record<string, unknown>} */
   const next = { ...stored(engine, state, who, subject) };
   if (fact === null) delete next[aspect];
   else next[aspect] = pack(fact);
-  if (Object.keys(next).length === 0) deleteMatch(engine, state, path.pattern, path.segs, tx);
-  else writePath(state, path, next, tx);
+  if (Object.keys(next).length === 0) delete book[subject];
+  else book[subject] = next;
+  storeBook(engine, state, who, book, tx);
 }
 
 /**
@@ -234,15 +245,16 @@ export function forgetAspect(engine, state, who, aspect, tx) {
  */
 export function sweep(engine, state, who, at, tx) {
   let any = false;
-  for (const { keys, value, segs } of matchPaths(engine, state, engine.P.knowing(who, who).pattern, { 0: who })) {
-    const had = Object(value);
+  const book = { ...readPath(state, engine.P.knowing(who)) };
+  for (const subject of Object.keys(book)) {
+    const had = book[subject];
     const keep = Object.keys(had).filter((a) => fresh(engine, unpack(had[a]), at));
     if (keep.length === Object.keys(had).length) continue;
     any = true;
-    const path = engine.P.knowing(who, String(keys[1]));
-    if (keep.length === 0) deleteMatch(engine, state, path.pattern, segs, tx);
-    else writePath(state, path, Object.fromEntries(keep.sort().map((a) => [a, had[a]])), tx);
+    if (keep.length === 0) delete book[subject];
+    else book[subject] = Object.fromEntries(keep.sort().map((a) => [a, had[a]]));
   }
+  if (any) storeBook(engine, state, who, book, tx);
   return any;
 }
 
