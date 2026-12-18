@@ -1,6 +1,6 @@
 // 去留表（卷二 §2.6 :562「领域清理的两个登记点」第 2 条；勘误 1126s20 执行者落 rules/lifecycle/）。
 // 登记在 state-owners.json 的 stateKeys.<键>.subjectRecords：{"<路径模式>": {recordClass, subjectSegments}}，
-// subjectSegments 是第几个 `*` 段（从 1 起）为主体；去留取值在规则表 rules.terminate.records.<rcls_ 代号>。
+// subjectSegments 是第几个 `*` 段（从 1 起）为主体；各段去留不同时按段分行登记，取值在规则表 rules.terminate.records.<rcls_ 代号>。
 // 三件：列主体名下的记录路径、按去留取值整条删除、覆盖核对（E-TERM-RECORD-UNLISTED）。只按登记数据判，不认任何键名或 kind。
 
 import { KernelError } from '../../kernel/errors.mjs';
@@ -35,14 +35,22 @@ function subjectRecordRows(engine) {
     const recs = Object(keys[top]).subjectRecords;
     if (recs === undefined) continue;
     for (const pattern of Object.keys(Object(recs)).sort()) {
-      const r = Object(recs[pattern]);
-      /** @type {unknown[]} */
-      const segs = Array.isArray(r.subjectSegments) ? r.subjectSegments : [];
-      const nums = segs.filter((n) => typeof n === 'number' && Number.isInteger(n) && n >= 1).map(Number);
-      if (typeof r.recordClass !== 'string' || nums.length === 0 || nums.length !== segs.length) {
-        throw new KernelError('E-DIM-STRUCT-FIELD', {}, `subjectRecords ${JSON.stringify(pattern)}: needs recordClass and subjectSegments (1-based)`);
+      const rows = Array.isArray(recs[pattern]) ? recs[pattern] : [recs[pattern]];
+      const covered = new Set();
+      for (const row of rows) {
+        const r = Object(row);
+        /** @type {unknown[]} */
+        const segs = Array.isArray(r.subjectSegments) ? r.subjectSegments : [];
+        const nums = segs.filter((n) => typeof n === 'number' && Number.isInteger(n) && n >= 1).map(Number);
+        if (typeof r.recordClass !== 'string' || nums.length === 0 || nums.length !== segs.length) {
+          throw new KernelError('E-DIM-STRUCT-FIELD', {}, `subjectRecords ${JSON.stringify(pattern)}: needs recordClass and subjectSegments (1-based)`);
+        }
+        for (const n of nums) {
+          if (covered.has(n)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `subjectRecords ${pattern}: duplicate segment ${n}`);
+          covered.add(n);
+        }
+        out.push({ pattern, recordClass: r.recordClass, subjectSegments: nums });
       }
-      out.push({ pattern, recordClass: r.recordClass, subjectSegments: nums });
     }
   }
   return out;

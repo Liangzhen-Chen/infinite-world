@@ -4,7 +4,10 @@
   "holdingCounters": {"writers": {"edgeNext": {"create": ["rules/social/holdings.mjs"], "rewrite": "rules/social/holdings.mjs", "rewriteRows": "all", "viaRelocate": false}}},
   "knowing": {
    "writers": {"*.*": {"create": ["rules/social/knowing.mjs"], "rewrite": "rules/social/knowing.mjs", "rewriteRows": "all", "viaRelocate": false}},
-   "subjectRecords": {"knowing.*.*": {"recordClass": "rcls_activity", "subjectSegments": [1, 2]}}
+   "subjectRecords": {"knowing.*.*": [
+    {"recordClass": "rcls_cognition", "subjectSegments": [1]},
+    {"recordClass": "rcls_remembered", "subjectSegments": [2]}
+   ]}
   }
  },
  "systems": {
