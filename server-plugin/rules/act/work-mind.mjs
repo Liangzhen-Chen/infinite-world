@@ -29,7 +29,7 @@ import { governorOf, placesOf } from '../polity/govern.mjs';
 import { householdAccounts } from '../place/reach.mjs';
 import { advanceCeiling, drawnAt, gatherHere } from '../place/resource-field.mjs';
 import { placeOf } from '../place/zone.mjs';
-import { believedDraws, hereDrawn, knownPlaces, offersStanding, perceive, spotOf } from '../social/observer.mjs';
+import { believedDraws, hereDrawn, homePlaceOf, knownPlaces, offersStanding, perceive, spotOf } from '../social/observer.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { dim } from '../../kernel/dimensions.mjs';
 import { resourceOfItem } from '../social/outfit.mjs';
@@ -248,10 +248,10 @@ export function workStep(engine, state, id, job, courses, at) {
   return able.sort(byWorth(engine, state, id, at, able))[0]?.step ?? null;
 }
 
-/** 本人常住聚落的组织（常住的人知道本地的原料堆与作坊，同开局记得水源）。 @param {WorkEngine} engine @param {object} state @param {string} id @returns {string | undefined} */
+/** 备料范围取常住聚落。无常住处就用落脚的聚落，仍只找本人认识的地方（knownIn）。 @param {WorkEngine} engine @param {object} state @param {string} id @returns {string | undefined} */
 function homeTown(engine, state, id) {
-  const home = dim(engine, state, 'person', id, 'homePlace').value;
-  return governorOf(engine, state, String(home))?.org;
+  const base = homePlaceOf(engine, state, id) ?? placeOf(engine, state, id);
+  return base === null ? undefined : governorOf(engine, state, base)?.org;
 }
 
 /** 本人知道的本聚落地点（知情库里还记得的，见 social/observer.mjs#knownPlaces；开局先验含本聚落公共地标）。 @param {WorkEngine} engine @param {object} state @param {string} id @param {string} town @returns {string[]} */
@@ -410,7 +410,8 @@ export function supplyStep(engine, state, id, orders) {
 
 /** 做一批的下一步：缺的原料先拿起自家放着的，没有就去原料堆取；齐了到配齐器具的地点做。做不了为 null。 @param {WorkEngine} engine @param {object} state @param {string} id @param {string} recipe @returns {Array<Record<string, unknown>> | null} */
 function batchStep(engine, state, id, recipe) {
-  const town = String(homeTown(engine, state, id));
+  const town = homeTown(engine, state, id);
+  if (town === undefined) return null;
   const pool = reachable(engine, state, id);
   const carried = pool.filter((a) => lotSpot(engine, state, a.account) === null);
   const groups = inputGroups(engine, recipe);

@@ -161,6 +161,9 @@ function recordOf(state) {
   return rec;
 }
 
+/** 输入开始后是否有写入留了下来。事务撤回会复原代号（undoTouches）。 @param {object} state */
+export const stateStamp = (state) => recordOf(state).latest;
+
 /**
  * 一条依赖此刻的代号：顶层键是通配符即依赖整份状态，取最近一次失效的代号（任何写入都变，全部撤回就变回来）；依赖整个顶层键的取总代号（任何一处失效都变）；依赖二级键的取整体代号与该二级键代号里较新的一个（整体失效或该二级键失效才变：新代号总比已发的都大）。
  * @param {MemoRecord} rec @param {Dep} dep @returns {number}

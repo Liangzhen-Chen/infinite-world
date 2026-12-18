@@ -106,6 +106,7 @@ function writeBook(engine, state, book, changed, tx) {
   const now = clockMinute(engine, state);
   const from = now - tradeWindow(engine);
   const replaced = book.offers.some((o) => o.id === patch.id);
+  if (!replaced && patch.status !== STATUS.open) throw param(`cannot close missing offer ${patch.id}`);
   const all = (replaced ? book.offers.map((o) => (o.id === patch.id ? patch : o)) : [...book.offers, patch])
     .map((o) => (o.status === STATUS.open && o.expiresAtMinute <= now ? { ...o, status: STATUS.expired, closedAtMinute: o.expiresAtMinute } : o));
   // 账簿里的行只经本函数整行替换、从不原地改，没动过的行照原对象写回；只复制交回给调用方的这一张。
@@ -885,8 +886,7 @@ function requireOwn(engine, state, effect) {
  * @param {OfferEngine} e @param {object} state @param {{id: string}} info @param {unknown} tx
  */
 export function cancelOffersOnTerminate(e, state, info, tx) {
-  const said = liveIndex(e, state, clockMinute(e, state)).replies.filter((o) => o.counterparty === info.id && o.maker !== info.id);
-  withdraw(e, state, [...openBook(e, state).filter((x) => x.maker === info.id), ...said], tx);
+  withdrawOffersAway(e, state, info.id, tx);
 }
 
 /** 把这些要约逐张标成撤回（cancelled，此刻）。终止清理与离场收尾同用。 @param {OfferEngine} engine @param {object} state @param {readonly Offer[]} offers @param {unknown} tx */

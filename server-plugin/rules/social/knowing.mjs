@@ -229,7 +229,7 @@ export function forgetAspect(engine, state, who, aspect, tx) {
 }
 
 /**
- * 把本人已经忘掉的知情清出存档（本人睡下时由决策层调）。返回清了没有。
+ * 把本人已经忘掉的知情清出存档（入睡原语调用）。返回清了没有。
  * @param {KnowingEngine} engine @param {object} state @param {string} who @param {number} at @param {unknown} tx @returns {boolean}
  */
 export function sweep(engine, state, who, at, tx) {
