@@ -33,7 +33,7 @@ const tx = (g, fn) => ok(runTransaction(g.engine, g.state, fn));
 const effect = (g, e) => ok(g.submitProposal({ effects: [e] }));
 const move = (g, subject, to) => effect(g, { op: 'move', subject, to });
 const kill = (g, entity) => effect(g, { op: 'destroy', entity });
-const plain = () => {};
+const plain = (_raw) => {};
 function open(mutate = plain) {
   const root = testTempRoot('blind-dec-');
   roots.push(root);
@@ -62,7 +62,7 @@ function deadline(g, id) {
 
 test('慢塑后还能从外地查看反复亲见的寄放物，最后目击时间不刷新', () => {
   const { g, who, root, home } = open();
-  const there = g.menu(who).visible.find((p) => p !== home && walkTarget(g.engine, g.state, who, p));
+  const there = g.menu(who).visible.find((p) => p !== who && p !== home && walkTarget(g.engine, g.state, who, p));
   assert.ok(there);
   // 来历已在落脚处寄放了口粮。反复回家重温，排除慢塑期间自然遗忘。
   const stored = g.menu(who).self.stored;
@@ -89,6 +89,23 @@ test('慢塑后还能从外地查看反复亲见的寄放物，最后目击时�
   const expected = stored.map((s) => ({ ...s, seenAgo: now(g) - seen }));
   assert.deepEqual(remote(), expected);
   assert.deepEqual(roundTrip(g, root).menu(who).self.stored.filter((s) => s.place === home), expected);
+});
+
+test('普通居民身亡后本人不再拿主意，亲人仍记得生前听到的近况', () => {
+  const { g } = open();
+  const pair = Object.keys(g.state.minds).flatMap((who) => Object.keys(g.state.knowing?.[who] ?? {})
+    .filter((id) => id !== who && g.state.minds[id] && g.state.knowing[who][id][ASPECT.self])
+    .map((id) => ({ who, id })))[0];
+  assert.ok(pair);
+  const { who, id } = pair;
+  const remember = () => recall(g.engine, g.state, who, id, ASPECT.self, now(g));
+  const report = remember();
+  assert.equal(report?.from, id);
+  kill(g, id);
+  assert.equal(reshapingOf(g.engine, g.state, id), null);
+  assert.equal(g.state.minds?.[id]?.since, undefined);
+  assert.equal(Object.keys(g.state.knowing?.[id] ?? {}).length, 0);
+  assert.deepEqual(remember(), report);
 });
 
 test('持核居民身毁中暂停决策，身体重塑后当拍重新拿主意', () => {
