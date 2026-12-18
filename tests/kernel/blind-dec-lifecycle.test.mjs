@@ -1,0 +1,247 @@
+// 两次盲审的跨事务回归。除推进故障注入外均走真实规则，换季用内存世界副本调整路表与当地相位。
+import test, { after } from 'node:test';
+import assert from 'node:assert/strict';
+import { bootRaw, replayRaw, tableOfKind } from '../support/raw-boot.mjs';
+import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
+import { advance, clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
+import { interruptActivity, runTransaction, startActivity, submitIntent } from '../../server-plugin/kernel/transaction.mjs';
+import { kindOfEntity, writePath } from '../../server-plugin/kernel/storage.mjs';
+import { dim } from '../../server-plugin/kernel/dimensions.mjs';
+import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
+import { astroView, minutesPerDay } from '../../server-plugin/rules/time_env/calendar.mjs';
+import { weatherCellOf } from '../../server-plugin/rules/time_env/env.mjs';
+import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
+import { governorOf, isSettlementOrg, ORG_KIND } from '../../server-plugin/rules/polity/govern.mjs';
+import { adjacentByRoad, roadBetween } from '../../server-plugin/rules/travel/routes.mjs';
+import { walkTarget } from '../../server-plugin/rules/travel/walk.mjs';
+import { accountsOf, isMedium, isPiece, lotSpot, openAccount, physicalItemOf, post } from '../../server-plugin/rules/economy/ledger.mjs';
+import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
+import { postOffer } from '../../server-plugin/rules/economy/offers.mjs';
+import { marketOf } from '../../server-plugin/rules/economy/surplus.mjs';
+import { demandAt } from '../../server-plugin/rules/economy/trade-mind.mjs';
+import { homePlaceOf } from '../../server-plugin/rules/social/observer.mjs';
+import { controlledByPlayer } from '../../server-plugin/rules/social/control.mjs';
+import { ASPECT, VIA, keyedAspect, recall, witness } from '../../server-plugin/rules/social/knowing.mjs';
+import { reshapingOf } from '../../server-plugin/rules/body/reshape.mjs';
+import { awake } from '../../server-plugin/rules/body/action-capacity.mjs';
+
+const roots = [];
+after(() => { for (const root of roots) removeTempRoot(root); });
+const now = (g) => clockMinute(g.engine, g.state);
+const ok = (out) => assert.equal(out.ok, true, out.code);
+const tx = (g, fn) => ok(runTransaction(g.engine, g.state, fn));
+const effect = (g, e) => ok(g.submitProposal({ effects: [e] }));
+const move = (g, subject, to) => effect(g, { op: 'move', subject, to });
+const kill = (g, entity) => effect(g, { op: 'destroy', entity });
+const plain = () => {};
+function open(mutate = plain) {
+  const root = testTempRoot('blind-dec-');
+  roots.push(root);
+  const g = bootRaw(mutate, root);
+  ok(g.act({ act: 'act_choose_origin', slots: { species: 0, origin: 0, place: 0, lodge: 0 } }));
+  const who = g.menu(null).self.subject;
+  return { g, root, who, home: placeOf(g.engine, g.state, who) };
+}
+function roundTrip(g, root) {
+  const saved = g.save(0);
+  const back = replayRaw(plain, root, 0);
+  assert.equal(back.saveDigest, saved.saveDigest);
+  assert.equal(now(back), now(g));
+  return back;
+}
+
+// 单靠天然底线也必定够的时间，额外一拍覆盖非整拍起点。
+function deadline(g, id) {
+  const progress = reshapingOf(g.engine, g.state, id);
+  assert.ok(progress);
+  const floor = Object(ruleValue(g.engine.docData, 'reshape', 'ambientGramsPerDay'));
+  const [water, dry] = progress.parts.map((p) => Number(p.need));
+  return now(g) + Math.ceil(Math.max(water / floor.water, dry / floor.dry)) * minutesPerDay(g.engine)
+    + Number(ruleValue(g.engine.docData, 'reshape', 'tickMinutes'));
+}
+
+test('慢塑后还能从外地查看反复亲见的寄放物，最后目击时间不刷新', () => {
+  const { g, who, root, home } = open();
+  const there = g.menu(who).visible.find((p) => p !== home && walkTarget(g.engine, g.state, who, p));
+  assert.ok(there);
+  // 来历已在落脚处寄放了口粮。反复回家重温，排除慢塑期间自然遗忘。
+  const stored = g.menu(who).self.stored;
+  assert.ok(stored.length > 0);
+  for (let i = 0; i < 3; i++) {
+    move(g, who, there);
+    ok(g.advance(1));
+    move(g, who, home);
+  }
+  const seen = now(g);
+  effect(g, { op: 'walk', actor: who, place: there });
+  const remote = () => g.menu(who).self.stored.filter((s) => s.place === home);
+  assert.equal(remote().length, stored.length);
+  const memory = recall(g.engine, g.state, who, home, keyedAspect(ASPECT.goods, who), now(g));
+  assert.ok(memory && memory.at === seen);
+  kill(g, who);
+  const limit = deadline(g, who);
+  const param = (key) => Number(ruleValue(g.engine.docData, 'knowing', key));
+  assert.ok(seen + param('stabilityMinutes') * param('reinforce') ** memory.n >= limit);
+  while (g.state.terminated?.[who]) {
+    assert.ok(now(g) < limit);
+    ok(g.act({ act: 'act_await_reshape', slots: {}, numbers: {} }));
+  }
+  const expected = stored.map((s) => ({ ...s, seenAgo: now(g) - seen }));
+  assert.deepEqual(remote(), expected);
+  assert.deepEqual(roundTrip(g, root).menu(who).self.stored.filter((s) => s.place === home), expected);
+});
+
+test('持核居民身毁中暂停决策，身体重塑后当拍重新拿主意', () => {
+  const { g } = open();
+  const id = Object.keys(g.state.minds).find((x) => g.state.minds[x].wake !== undefined);
+  assert.ok(id && !controlledByPlayer(g.engine, g.state, id));
+  const since = g.state.minds[id].since;
+  const core = Object(ruleValue(g.engine.docData, 'reshape', 'core'));
+  tx(g, (t) => {
+    const account = openAccount(g.engine, g.state, id, { kind: core.resource }, core.purpose, t);
+    post(g.engine, g.state, { legs: [{ source: core.source, resource: core.resource, qty: core.count }, { account, delta: core.count }], reason: core.reason }, t);
+  });
+  kill(g, id);
+  const limit = deadline(g, id);
+  assert.equal(g.state.minds?.[id]?.wake, undefined);
+  const tick = Number(ruleValue(g.engine.docData, 'reshape', 'tickMinutes'));
+  while (g.state.terminated?.[id]) {
+    assert.ok(now(g) < limit);
+    ok(g.advance(tick - now(g) % tick));
+  }
+  assert.equal(g.state.minds?.[id]?.since, since);
+  assert.ok(g.state.activities?.[id]?.due > now(g) || g.state.minds[id].wake > now(g), '苏醒者已开始活动或排好了下一次决策');
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+});
+
+test('推进钩子异常原样抛出，未走一步不留输入，半途已过的时间可保存并继续', () => {
+  const { g, root } = open();
+  const error = new TypeError('advance hook');
+  let stop = now(g);
+  const broken = { ...g.engine, advanceHooks: [...g.engine.advanceHooks, () => { if (now(g) >= stop) throw error; }] };
+  broken.advance = (st, book, m, watch, when) => advance(broken, st, book, m, watch, when);
+  const intent = { act: 'act_wait', slots: {}, numbers: { minutes: 120 } };
+  const fail = () => assert.throws(() => submitIntent(broken, g.state, g.logBook, intent), (e) => e === error);
+  const from = now(g);
+  const count = g.logBook.inputs.length;
+  fail();
+  assert.equal(now(g), from);
+  assert.equal(g.logBook.inputs.length, count);
+  stop = from + 1;
+  fail();
+  assert.ok(now(g) > from && now(g) < from + intent.numbers.minutes);
+  for (const rows of [g.logBook.entries, g.logBook.inputs]) assert.ok(!rows.some((e) => e.intent?.act === intent.act));
+  ok(g.advance(1));
+  const back = roundTrip(g, root);
+  ok(back.advance(1));
+  assert.equal(now(back), now(g) + 1);
+});
+
+// 取开局已有的交换媒介和可散装的实物，挂出求购。收货账户经正式开户。
+function bid(g, who, duration) {
+  const lots = accountsOf(g.engine, g.state, who);
+  const coin = lots.find((a) => a.balance > 0n && isMedium(g.engine, a.resource));
+  const goods = lots.find((a) => a.balance > 0n && !isPiece(g.engine, a.account) && physicalItemOf(g.engine, a.resource) !== null && lotSpot(g.engine, g.state, a.account));
+  assert.ok(coin && goods);
+  let offer;
+  tx(g, (t) => {
+    const wantTo = openAccount(g.engine, g.state, who, { kind: goods.resource }, coin.purpose, t);
+    offer = postOffer(g.engine, g.state, { from: coin.account, qty: 1, wantTo, wantQty: 1, expiresAtMinute: now(g) + duration }, t);
+  });
+  return offer;
+}
+
+test('没有常住处的外来者在集市看到求购，能自行决策并过夜', () => {
+  const { g, who } = open();
+  const market = marketOf(g.engine, g.state, who);
+  assert.ok(market);
+  move(g, who, market);
+  const { template, props } = g.state.created[who];
+  const before = new Set(Object.keys(g.state.created));
+  effect(g, { op: 'create', kind: 'person', template, facts: { species: props.species, pos: dim(g.engine, g.state, 'person', who, 'pos').value } });
+  const other = Object.keys(g.state.created).find((id) => !before.has(id) && kindOfEntity(g.engine, g.state, id) === 'person');
+  assert.ok(other && !controlledByPlayer(g.engine, g.state, other));
+  assert.equal(homePlaceOf(g.engine, g.state, other), null);
+  const order = bid(g, who, minutesPerDay(g.engine));
+  assert.equal(demandAt(g.engine, g.state, other, market, now(g), [])?.get(order.want.resource), 1n);
+  tx(g, (t) => {
+    writePath(g.state, g.engine.P.minds_since(other), now(g), t);
+    writePath(g.state, g.engine.P.minds_wake(other), now(g) + 1, t);
+  });
+  ok(g.advance(minutesPerDay(g.engine)));
+  assert.ok(!g.state.terminated?.[other]);
+  assert.ok(g.state.activities?.[other]?.due > now(g) || g.state.minds[other].wake > now(g));
+  assert.equal(homePlaceOf(g.engine, g.state, other), null);
+});
+
+test('跨季步行中断按出发时的路落位，同一状态下新行程仍遇封路', () => {
+  const { g: probe, home } = open();
+  const { engine, state } = probe;
+  const org = governorOf(engine, state, home).org;
+  const seat = (o) => String(dim(engine, state, ORG_KIND, o, 'seat').value);
+  const from = seat(org);
+  const to = adjacentByRoad(engine, from).find((p) => {
+    const other = governorOf(engine, state, p)?.org;
+    return other && other !== org && isSettlementOrg(engine, state, other) && seat(other) === p;
+  });
+  assert.ok(to);
+  const day = minutesPerDay(engine);
+  const midnight = (Math.floor(now(probe) / day) + 1) * day;
+  const sun = astroView(engine).solarPhase(midnight);
+  const cells = new Set([weatherCellOf(engine, from), weatherCellOf(engine, to)]);
+  const { g, who } = open((raw) => {
+    // 次日零时当地太阳相位恰好归零，封住第一季的这条边，排除绕道。
+    const places = tableOfKind(raw, 'place').rows;
+    for (const cell of cells) places[cell].phaseOffset = { num: (sun.den - sun.num) % sun.den, den: sun.den };
+    const first = Object.values(Object(raw.vocabDoc).families.season.entries).find((s) => s.phaseFrom.num === 0);
+    raw.tableDocs.routes = raw.tableDocs.routes.filter((r) => [from, to].includes(r.from) && [from, to].includes(r.to));
+    for (const edge of raw.tableDocs.routes) edge.closedSeasons = [first.order];
+  });
+  ok(g.advance(midnight - now(g) - 1));
+  move(g, who, from);
+  const step = { op: 'walk', actor: who, place: to };
+  const started = startActivity(g.engine, g.state, { effects: [step] }, who);
+  ok(started);
+  assert.ok(started.minutes > 1);
+  ok(g.advance(1));
+  assert.equal(roadBetween(g.engine, g.state, from, to), null);
+  tx(g, (t) => assert.equal(interruptActivity(g.engine, g.state, who, 'interrupted', t), true));
+  assert.equal(placeOf(g.engine, g.state, who), from);
+  assert.equal(walkTarget(g.engine, g.state, who, to), false);
+});
+
+test('挂单者身亡时两张已到期的单仍按到期分钟闭单，活单撤回，不多发号', () => {
+  const { g, who } = open();
+  const expired = [bid(g, who, 1), bid(g, who, 2)];
+  const active = bid(g, who, 4);
+  const next = g.state.tradeOffers.next;
+  ok(g.advance(3));
+  assert.ok(expired.every((x) => g.state.tradeOffers.offers.some((o) => o.id === x.id)));
+  kill(g, who);
+  assert.equal(g.state.tradeOffers.next, next);
+  for (const o of [...expired, active]) {
+    const row = g.state.tradeOffersClosed[o.id];
+    assert.equal(row.status, o === active ? 'cancelled' : 'expired');
+    assert.equal(row.closedAtMinute, o === active ? now(g) : o.expiresAtMinute);
+  }
+});
+
+test('玩家和居民睡下时都清掉已遗忘的面，同一地点较新的记忆仍在', () => {
+  const { g, who, home } = open();
+  const age = Number(ruleValue(g.engine.docData, 'knowing', 'stabilityMinutes'));
+  ok(g.advance(100));
+  const npc = Object.keys(g.state.minds).find((x) => !g.state.activities?.[x] && awake(g.engine, g.state, x).ok);
+  assert.ok(npc);
+  for (const id of [who, npc]) {
+    tx(g, (t) => {
+      witness(g.engine, g.state, id, home, ASPECT.market, { bids: {}, asks: {} }, now(g) - age - 1, VIA.saw, false, t);
+      witness(g.engine, g.state, id, home, ASPECT.place, true, now(g), VIA.saw, true, t);
+    });
+    assert.ok(g.state.knowing[id][home][ASPECT.market]);
+    assert.equal(recall(g.engine, g.state, id, home, ASPECT.market, now(g)), null);
+    if (id === who) ok(g.act({ act: 'act_sleep' }));
+    else ok(startActivity(g.engine, g.state, { effects: [{ op: 'sleep', actor: id }] }, id));
+    assert.equal(g.state.knowing[id][home][ASPECT.market], undefined);
+    assert.ok(g.state.knowing[id][home][ASPECT.place]);
+  }
+});
