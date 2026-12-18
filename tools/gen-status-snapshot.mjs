@@ -1,6 +1,6 @@
-// 状态快照生成器（docs/gemini/kickoff-1125.md:485 L-11）：把 git 提交与在途卡渲染成 ≤80 行的只读快照。
+// 状态快照生成器（09de055ac:docs/gemini/kickoff-1125.md:485 L-11）：把 git 提交与在途卡渲染成 ≤80 行的只读快照。
 // 唯一渲染入口 renderSnapshot(inputs) 是纯函数；CLI 只按 process.cwd() 读盘、跑 git、写文件。
-// 不读墙钟（kickoff-1125.md:399）：生成基准的提交时间只取自 git，同一提交上两次生成逐字节相同。
+// 不读墙钟（09de055ac:docs/gemini/kickoff-1125.md:399）：生成基准的提交时间只取自 git，同一提交上两次生成逐字节相同。
 
 import { existsSync, readFileSync, readdirSync, mkdirSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';

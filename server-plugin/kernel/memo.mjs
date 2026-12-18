@@ -1,4 +1,4 @@
-// kernelApi `stateMemo` 与切片失活 `invalidateTop`（卷二 §2.7 kernelApi :509、:573；docs/gemini/kickoff-1125.md:64、:91）。
+// kernelApi `stateMemo` 与切片失活 `invalidateTop`（卷二 §2.7 kernelApi :509、:573；09de055ac:docs/gemini/kickoff-1125.md:64、:91）。
 // 本文件是内核里唯一声明顶层 WeakMap/Map 的模块（L-09 ③）。缓存分片按状态顶层键，可再细到二级键（如实体 id）：每个缓存格记下它依赖的顶层键或二级键的代号快照，
 // 命中时比快照；内核写状态时对该顶层键（及写到的二级键）调 invalidateTop，换成没发过的新代号，其余顶层键、其余二级键下的格照旧命中。
 // 代号在一个 state 里只发一次、从不重复，所以事务撤回后可以把碰过的键恢复成原来的代号（undoTouches）：撤回前建的格照旧命中，事务里建的格不会再命中。每个 state 的格数有上限（memoMaxCells），超限按插入顺序淘汰。

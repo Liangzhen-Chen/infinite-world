@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "source": "docs/gemini/contracts-spec-1125.md（基于 origin/master@5bf1eca65，承接 docs/gemini/kickoff-1125.md L-12 与 docs/审查/现行有效裁定.json#K1125-P3）",
+  "source": "09de055ac:docs/gemini/contracts-spec-1125.md（基于 origin/master@5bf1eca65，承接 09de055ac:docs/gemini/kickoff-1125.md L-12 与 docs/审查/现行有效裁定.json#K1125-P3）",
   "provenanceTiers": {
     "literature": {
       "label": "现实文献档",

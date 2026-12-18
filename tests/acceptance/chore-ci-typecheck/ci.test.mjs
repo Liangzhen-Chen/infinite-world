@@ -1,5 +1,5 @@
 // 验收：chore/ci-typecheck（L-04 类型检查配置、L-05 远端 CI 文件、L-18 零 mock E2E 红灯桩）
-// 出题方：Claude Haiku 5.5（API），照 docs/gemini/kickoff-1125.md:475、:476、:499 单独写。
+// 出题方：Claude Haiku 5.5（API），照 09de055ac:docs/gemini/kickoff-1125.md:475、:476、:499 单独写。
 // 只读真实仓库文件，不 mock，不依赖仓库当前数字。YAML 按文本行判断，不引第三方库。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

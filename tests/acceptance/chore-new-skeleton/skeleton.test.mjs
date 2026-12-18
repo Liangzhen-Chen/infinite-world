@@ -1,7 +1,7 @@
 // 验收：卡 chore/new-skeleton（L-15 新骨架空仓 + L-16 旧验收目录归档）。
 // 出题方：Claude Haiku 5.5（API），标识 haiku-api-test-skel；未参与写码与审卡。
-// 依据：docs/gemini/rewrite-guide-1124.md:268–:279（Step 5：kernel 白名单、rules 空目录、gate/output-gate/textcore 归位、入口桩、基线、烟测红灯桩）；
-//       docs/gemini/kickoff-1125.md:494（L-15）、:495（L-16：tests/acceptance/ 清空仅留新骨架卡）；
+// 依据：09de055ac:docs/gemini/rewrite-guide-1124.md:268–:279（Step 5：kernel 白名单、rules 空目录、gate/output-gate/textcore 归位、入口桩、基线、烟测红灯桩）；
+//       09de055ac:docs/gemini/kickoff-1125.md:494（L-15）、:495（L-16：tests/acceptance/ 清空仅留新骨架卡）；
 //       Gemini 裁定 msg_82485b7f7ab7；卷二:763（总登记表：入口与内核边界，server-plugin 下只许 kernel 与 rules 承载内核与规则）。
 // 运行：node --test tests/acceptance/chore-new-skeleton/skeleton.test.mjs
 // 期望值全部按上列原文写成字面量，不从实现反推。实现未落地前本文件应为红，这是预期。
