@@ -1,5 +1,5 @@
 // S2-R1a 黑盒验收第 5 条：本卡新文件里没有 gait_ 字面量，也没有按物种代号分支（卷四 §4.6；原则二.1 派生优先、代号取自 world 数据）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-r1a。
-// 依据与每条测的是什么见 docs/卡档案/feat-s2-r1a/出题.md。扫描对象为接口稿 §4.1 列出的新文件与改动文件（rules/body/load.mjs、rules/time_env/season.mjs）。
+// 依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-r1a/出题.md。扫描对象为接口稿 §4.1 列出的新文件与改动文件（rules/body/load.mjs、rules/time_env/season.mjs）。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { statSync } from 'node:fs';

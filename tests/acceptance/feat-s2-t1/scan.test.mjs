@@ -1,5 +1,5 @@
 // S2-T1 黑盒验收：规则层扫描（卷二十 T-3、T-4、T-8；门禁 pp_year_minutes、pp_envat_import）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-s2t1。
-// 依据与每条测的是什么见 docs/卡档案/feat-s2-t1/出题.md。注释不计；门禁与 tsc 本身由 CI 判定，不在本文件。
+// 依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-t1/出题.md。注释不计；门禁与 tsc 本身由 CI 判定，不在本文件。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';

@@ -1,5 +1,5 @@
 // S2-TP1 黑盒验收：开局统治边（卷八:1267 R8-18.9 ②③、卷八:773 R8-5.1）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-tp1。
-// 依据与每条测的是什么见 docs/卡档案/feat-s2-tp1/出题.md。
+// 依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-tp1/出题.md。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import * as S from './support.mjs';

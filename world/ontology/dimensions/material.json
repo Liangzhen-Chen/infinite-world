@@ -2822,7 +2822,7 @@
      "grade": "designed"
     },
     "corrosionRate": {
-     "basis": "卷三甲 §4.2.5 例 2 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:389），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.2.5 例 2 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:389），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
@@ -2877,47 +2877,47 @@
      "grade": "designed"
     },
     "reactionYield.reaction_char": {
-     "basis": "卷三甲 §4.1.5 例 2 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:345），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.1.5 例 2 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:345），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
     "salvageFraction": {
-     "basis": "卷三甲 §4.1.5 例 2 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:345），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.1.5 例 2 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:345），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
     "sharpnessMax": {
-     "basis": "卷三甲 §4.2.5 例 2 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:389），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.2.5 例 2 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:389），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
     "strength.stress_bend": {
-     "basis": "卷三甲 §4.2.5 例 2 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:389），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.2.5 例 2 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:389），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
     "strength.stress_compress": {
-     "basis": "卷三甲 §4.2.5 例 2 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:389），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.2.5 例 2 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:389），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
     "strength.stress_impact": {
-     "basis": "卷三甲 §4.2.5 例 2 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:389），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.2.5 例 2 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:389），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
     "strength.stress_shear": {
-     "basis": "卷三甲 §4.2.5 例 2 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:389），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.2.5 例 2 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:389），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
     "strength.stress_tensile": {
-     "basis": "卷三甲 §4.2.5 例 2 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:389），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.2.5 例 2 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:389），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
     "strength.stress_torsion": {
-     "basis": "卷三甲 §4.2.5 例 2 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:389），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.2.5 例 2 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:389），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
@@ -2927,12 +2927,12 @@
      "grade": "designed"
     },
     "wearResistance": {
-     "basis": "卷三甲 §4.2.5 例 2 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:389），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.2.5 例 2 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:389），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
     "workDifficulty": {
-     "basis": "卷三甲 §4.1.5 例 2 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:345），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.1.5 例 2 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:345），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     }
@@ -3751,7 +3751,7 @@
      "grade": "designed"
     },
     "burnRate": {
-     "basis": "卷三甲 §4.3.5 例 2 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:436），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.3.5 例 2 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:436），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
@@ -3761,12 +3761,12 @@
      "grade": "designed"
     },
     "deflagEnergy": {
-     "basis": "卷三甲 §4.3.5 例 2 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:436），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.3.5 例 2 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:436），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
     "deflagThreshold": {
-     "basis": "卷三甲 §4.3.5 例 2 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:436），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.3.5 例 2 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:436），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
@@ -3781,7 +3781,7 @@
      "grade": "designed"
     },
     "fragmentFactor": {
-     "basis": "卷三甲 §4.3.5 例 2 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:436），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.3.5 例 2 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:436），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
@@ -3801,7 +3801,7 @@
      "grade": "designed"
     },
     "noiseFactor": {
-     "basis": "卷三甲 §4.3.5 例 2 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:436），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.3.5 例 2 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:436），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
@@ -3821,7 +3821,7 @@
      "grade": "designed"
     },
     "salvageFraction": {
-     "basis": "卷三甲 §4.3.5 例 2 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:436），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.3.5 例 2 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:436），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
@@ -3836,7 +3836,7 @@
      "grade": "designed"
     },
     "workDifficulty": {
-     "basis": "卷三甲 §4.3.5 例 2 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:436），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.3.5 例 2 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:436），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     }
@@ -4124,7 +4124,7 @@
      "grade": "designed"
     },
     "corrosionRate": {
-     "basis": "卷三甲 §4.2.5 例 4 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:391），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.2.5 例 4 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:391），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
@@ -4174,42 +4174,42 @@
      "grade": "designed"
     },
     "sharpnessMax": {
-     "basis": "卷三甲 §4.2.5 例 4 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:391），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.2.5 例 4 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:391），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
     "strength.stress_bend": {
-     "basis": "卷三甲 §4.2.5 例 4 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:391），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.2.5 例 4 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:391），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
     "strength.stress_compress": {
-     "basis": "卷三甲 §4.2.5 例 4 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:391），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.2.5 例 4 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:391），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
     "strength.stress_impact": {
-     "basis": "卷三甲 §4.2.5 例 4 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:391），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.2.5 例 4 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:391），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
     "strength.stress_shear": {
-     "basis": "卷三甲 §4.2.5 例 4 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:391），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.2.5 例 4 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:391），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
     "strength.stress_tensile": {
-     "basis": "卷三甲 §4.2.5 例 4 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:391），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.2.5 例 4 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:391），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
     "strength.stress_torsion": {
-     "basis": "卷三甲 §4.2.5 例 4 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:391），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.2.5 例 4 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:391），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
     "wearResistance": {
-     "basis": "卷三甲 §4.2.5 例 4 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:391），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.2.5 例 4 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:391），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
@@ -4858,7 +4858,7 @@
      "grade": "designed"
     },
     "burnRate": {
-     "basis": "卷三甲 §4.3.5 例 4 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:438），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.3.5 例 4 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:438），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
@@ -9352,7 +9352,7 @@
      "grade": "designed"
     },
     "burnRate": {
-     "basis": "卷三甲 §4.3.5 例 3 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:437），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.3.5 例 3 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:437），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
@@ -9412,7 +9412,7 @@
      "grade": "designed"
     },
     "salvageFraction": {
-     "basis": "卷三甲 §4.3.5 例 3 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:437），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.3.5 例 3 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:437），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
@@ -9427,7 +9427,7 @@
      "grade": "designed"
     },
     "workDifficulty": {
-     "basis": "卷三甲 §4.3.5 例 3 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:437），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.3.5 例 3 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:437），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     }
@@ -9725,7 +9725,7 @@
      "grade": "designed"
     },
     "salvageFraction": {
-     "basis": "暂定·待试玩标定；未查到羽毛的文献值，取同为角蛋白纤维的 mat_goat_hair 之值（其依据：卷三甲 §4.1.5 例 4 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:347），没有依据代号指向出处（:528 折 C 级））",
+     "basis": "暂定·待试玩标定；未查到羽毛的文献值，取同为角蛋白纤维的 mat_goat_hair 之值（其依据：卷三甲 §4.1.5 例 4 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:347），没有依据代号指向出处（:528 折 C 级））",
      "citation": null,
      "grade": "designed"
     },
@@ -9740,7 +9740,7 @@
      "grade": "designed"
     },
     "workDifficulty": {
-     "basis": "暂定·待试玩标定；未查到羽毛的文献值，取同为角蛋白纤维的 mat_goat_hair 之值（其依据：卷三甲 §4.1.5 例 4 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:347），没有依据代号指向出处（:528 折 C 级））",
+     "basis": "暂定·待试玩标定；未查到羽毛的文献值，取同为角蛋白纤维的 mat_goat_hair 之值（其依据：卷三甲 §4.1.5 例 4 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:347），没有依据代号指向出处（:528 折 C 级））",
      "citation": null,
      "grade": "designed"
     }
@@ -9883,12 +9883,12 @@
      "grade": "designed"
     },
     "reactionYield.reaction_felting": {
-     "basis": "卷三甲 §4.1.5 例 4 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:347），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.1.5 例 4 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:347），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
     "salvageFraction": {
-     "basis": "卷三甲 §4.1.5 例 4 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:347），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.1.5 例 4 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:347），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
@@ -9903,7 +9903,7 @@
      "grade": "designed"
     },
     "workDifficulty": {
-     "basis": "卷三甲 §4.1.5 例 4 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:347），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.1.5 例 4 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:347），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     }
@@ -12225,7 +12225,7 @@
      "grade": "designed"
     },
     "reactionYield.reaction_calcine": {
-     "basis": "卷三甲 §4.1.5 例 5 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:348），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.1.5 例 5 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:348），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
@@ -13077,7 +13077,7 @@
      "grade": "designed"
     },
     "edibleFraction": {
-     "basis": "卷三甲 §4.4.5 例 1 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:477），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.4.5 例 1 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:477），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
@@ -13132,7 +13132,7 @@
      "grade": "designed"
     },
     "rotRate": {
-     "basis": "卷三甲 §4.4.5 例 1 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:477），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.4.5 例 1 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:477），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
@@ -13282,7 +13282,7 @@
      "grade": "designed"
     },
     "edibleFraction": {
-     "basis": "卷三甲 §4.4.5 例 4 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:480），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.4.5 例 4 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:480），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
@@ -13332,7 +13332,7 @@
      "grade": "designed"
     },
     "rotRate": {
-     "basis": "卷三甲 §4.4.5 例 4 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:480），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.4.5 例 4 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:480），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
@@ -13944,7 +13944,7 @@
      "grade": "designed"
     },
     "burnRate": {
-     "basis": "卷三甲 §4.3.5 例 1 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:435），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.3.5 例 1 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:435），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
@@ -20231,72 +20231,72 @@
      "grade": "designed"
     },
     "sharpnessMax": {
-     "basis": "卷三甲 §4.2.5 例 3 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:390），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.2.5 例 3 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:390），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
     "specificHeat.gas": {
-     "basis": "卷三甲 §4.2.5 例 3 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:390），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.2.5 例 3 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:390），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
     "specificHeat.liquid": {
-     "basis": "卷三甲 §4.2.5 例 3 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:390），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.2.5 例 3 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:390），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
     "specificHeat.solid": {
-     "basis": "卷三甲 §4.2.5 例 3 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:390），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.2.5 例 3 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:390），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
     "strength.stress_bend": {
-     "basis": "卷三甲 §4.2.5 例 3 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:390），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.2.5 例 3 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:390），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
     "strength.stress_compress": {
-     "basis": "卷三甲 §4.2.5 例 3 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:390），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.2.5 例 3 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:390），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
     "strength.stress_impact": {
-     "basis": "卷三甲 §4.2.5 例 3 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:390），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.2.5 例 3 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:390），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
     "strength.stress_shear": {
-     "basis": "卷三甲 §4.2.5 例 3 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:390），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.2.5 例 3 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:390），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
     "strength.stress_tensile": {
-     "basis": "卷三甲 §4.2.5 例 3 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:390），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.2.5 例 3 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:390），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
     "strength.stress_torsion": {
-     "basis": "卷三甲 §4.2.5 例 3 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:390），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.2.5 例 3 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:390），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
     "thermalConductivity.gas": {
-     "basis": "卷三甲 §4.2.5 例 3 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:390），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.2.5 例 3 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:390），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
     "thermalConductivity.liquid": {
-     "basis": "卷三甲 §4.2.5 例 3 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:390），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.2.5 例 3 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:390），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
     "thermalConductivity.solid": {
-     "basis": "卷三甲 §4.2.5 例 3 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:390），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.2.5 例 3 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:390），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
     "wearResistance": {
-     "basis": "卷三甲 §4.2.5 例 3 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:390），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.2.5 例 3 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:390），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
@@ -20800,7 +20800,7 @@
      "grade": "designed"
     },
     "corrosionRate": {
-     "basis": "卷三甲 §4.2.5 例 1 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:388），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.2.5 例 1 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:388），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
@@ -20850,12 +20850,12 @@
      "grade": "designed"
     },
     "salvageFraction": {
-     "basis": "卷三甲 §4.1.5 例 1 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:344），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.1.5 例 1 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:344），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
     "sharpnessMax": {
-     "basis": "卷三甲 §4.2.5 例 1 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:388），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.2.5 例 1 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:388），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
@@ -20865,42 +20865,42 @@
      "grade": "measured"
     },
     "strength.stress_bend": {
-     "basis": "卷三甲 §4.2.5 例 1 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:388），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.2.5 例 1 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:388），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
     "strength.stress_compress": {
-     "basis": "卷三甲 §4.2.5 例 1 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:388），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.2.5 例 1 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:388），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
     "strength.stress_impact": {
-     "basis": "卷三甲 §4.2.5 例 1 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:388），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.2.5 例 1 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:388），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
     "strength.stress_shear": {
-     "basis": "卷三甲 §4.2.5 例 1 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:388），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.2.5 例 1 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:388），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
     "strength.stress_tensile": {
-     "basis": "卷三甲 §4.2.5 例 1 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:388），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.2.5 例 1 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:388），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
     "strength.stress_torsion": {
-     "basis": "卷三甲 §4.2.5 例 1 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:388），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.2.5 例 1 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:388），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
     "wearResistance": {
-     "basis": "卷三甲 §4.2.5 例 1 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:388），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.2.5 例 1 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:388），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     },
     "workDifficulty": {
-     "basis": "卷三甲 §4.1.5 例 1 卷文例值（docs/统一底层设计/卷三甲-物质本源.md:344），没有依据代号指向出处（:528 折 C 级）",
+     "basis": "卷三甲 §4.1.5 例 1 卷文例值（09de055ac:docs/统一底层设计/卷三甲-物质本源.md:344），没有依据代号指向出处（:528 折 C 级）",
      "citation": null,
      "grade": "designed"
     }

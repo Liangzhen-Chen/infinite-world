@@ -1,5 +1,5 @@
 // S1-4 黑盒验收：卡文第 1 条（npm start 十秒内可玩）与第 4 条（静态路由不越界）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-s14。
-// 依据与每条测什么，见 docs/卡档案/feat-s1-4/出题.md。
+// 依据与每条测什么，见 09de055ac:docs/卡档案/feat-s1-4/出题.md。
 // 口径：只起真实宿主子进程（node tools/host/serve.mjs，环境变量 PORT=0），经 HTTP 发真请求；不 mock，不调内部函数。
 // 静态路由的越界请求用 node:http 原样发出：fetch 会先规范化 `..`，那样测不到路由本身。
 import { test, after } from 'node:test';

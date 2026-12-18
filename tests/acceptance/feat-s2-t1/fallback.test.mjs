@@ -1,5 +1,5 @@
 // S2-T1 黑盒验收：读不到就是 null 带 gap，不兜底、不设默认历法（草案 §7 第 5、6 条；卷二十:588）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-s2t1。
-// 依据与每条测的是什么见 docs/卡档案/feat-s2-t1/出题.md。
+// 依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-t1/出题.md。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -32,7 +32,7 @@ test('6a. 没有化身：now 只给系统时间（minute、day、minuteOfDay 为
 });
 
 test('6b. 有化身：天气若为 null 则 gaps 非空；若非 null 则 state 只能是词表 weather 行，数值项为数或 null（为 null 时 gaps 非空，不出现 0 或默认值）；季节若为 null 则 gaps 非空，若非 null 则只能是词表行', async () => {
-  // S2-T2 合入后改写（主会话 Q3 甲，门槛不降）：天气本卡已建，原「天气未建 → 必为 null」在合入后必红，改为「null 或词表行」。理由见 docs/卡档案/feat-s2-t2/出题.md。
+  // S2-T2 合入后改写（主会话 Q3 甲，门槛不降）：天气本卡已建，原「天气未建 → 必为 null」在合入后必红，改为「null 或词表行」。理由见 09de055ac:docs/卡档案/feat-s2-t2/出题.md。
   const WX_ENTRIES = S.loadJson(join(S.ROOT, 'world/ontology/dimensions/_vocab.json')).families.weather.entries;
   const { world, avatar } = await S.startAt(0);
   const now = S.nowOf(world, avatar);

@@ -1,5 +1,5 @@
 // S2-H（最小持有）黑盒验收，第 2、3 条：起始物（逐件建实例、入账、挂在身上；散货按数入账；全程守恒）与事件一一对应。
-// 出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-s2h。依据与每条测的是什么见 docs/卡档案/feat-s2-h/出题.md。
+// 出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-s2h。依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-h/出题.md。
 // 期望值全部从 world/ 读：起始物表（出身条目 startingItems）、物品的组件类（items.json 的 instancedComponents）、资源种类（_vocab resource 族）、
 // 实例批次键前缀（ledger.json account 行的 instanceLotPrefix）。
 import { test, after } from 'node:test';

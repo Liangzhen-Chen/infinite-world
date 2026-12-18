@@ -1,5 +1,5 @@
 // S2-TP1 黑盒验收：法阵由数据派生、宿主取组织行 seatBuilding、穷村无法阵、怪物社会不开放（卷八:1267、卷十五:1139、卷六 §4.22）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-tp1。
-// 依据与每条测的是什么见 docs/卡档案/feat-s2-tp1/出题.md。期望集合全部由 org/place/circle/_vocab 数据推算（support.mjs#expectedCircleSites），不写死个数与村名。
+// 依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-tp1/出题.md。期望集合全部由 org/place/circle/_vocab 数据推算（support.mjs#expectedCircleSites），不写死个数与村名。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import * as S from './support.mjs';

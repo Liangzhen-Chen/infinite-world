@@ -12,11 +12,11 @@
   - 拍板记录：P1/P2/P4/P5 李白批（纯技术）；P3 亮圳 11-25 01:59 拍板（交最小可玩版，5 处卷文按 literature/design_spec 分级）；交付期限待定——亮圳 11-25 20:01 定原 11-30 往后推，新日期等 S1-1 写出看清速度后由李白报亮圳再定（K1125-DATE）。L-13 写入现行有效裁定。
   - [x] L-06/L-08/L-10 收编 chore/step1-tooling：DeepSeek 写四轮（第二轮照验收题造 write 档、删空卡文防线被打回；第三轮进程挂住由主会话代提交）、Haiku 出题含一轮改题、Opus API 审第一轮必须改 3 条、Sonnet API 第二轮复核可合，合入 master。已定 DeepSeek 不加 --max-budget-usd（估价失真）。遗留：clearDeepseek 补 CLAUDE_CODE_OAUTH_TOKEN（本机未设该变量，随 L-07 卡补）；A12-4.5、S12-2、S12-3 为主线既有非必过项。
   - [x] P1 工具与 CI：L-04 typescript+typecheck 脚本；L-05 .github/workflows/ci.yml；L-06 dispatch.mjs（收编 chore/step1-tooling）；L-07 派活卡头规矩 ≤50 行、删自查表；L-08 archive_ref 检测器；L-09 检测器六项加固；L-10 tools/cloud、tools/notify 收编去写死。结果：L-04/L-05 见 9427791c3，L-06/L-08/L-10 见 chore/step1-tooling 行，L-09 见 72074c6cd，L-07 删自查表见 2dcbf3e0d、卡头压到 45 行见 4d56bfab4。
-  - [x] L-12 跨卷契约表：Gemini 规格 09de055ac:docs/gemini/contracts-spec-1125.md 已入 master；卡 chore/contracts 写 DeepSeek、出题 Haiku（20 条）、审 Opus 可合（契约表与规格逐字节一致，V1–V14 全实现），34 条全绿，分支 ds/contracts 已推远端。卡住同 L-11：出题.md 14 条依据无卷文行，等亮圳拍板出题依据口径。结果：出题依据认设计文件行（K1125-EVID）后合入，见 3de13872e。
+  - [x] L-12 跨卷契约表：Gemini 规格 09de055ac:docs/gemini/contracts-spec-1125.md 已入 master；卡 chore/contracts 写 DeepSeek、出题 Haiku（20 条）、审 Opus 可合（契约表与规格逐字节一致，V1–V14 全实现），34 条全绿，分支 ds/contracts 已推远端。卡住同 L-11：09de055ac:docs/卡档案/chore-contracts/出题.md 14 条依据无卷文行，等亮圳拍板出题依据口径。结果：出题依据认设计文件行（K1125-EVID）后合入，见 3de13872e。
   - [x] L-13 现行有效裁定.json 写入 K1125-P1～P5 与 K1125-ESC（附原话出处）；Q-14/Q-15（亮圳的留档、门禁规矩）与 B7（世界方向）不由主会话改，附理由/备选/代价报李白，Q-14/Q-15 转亮圳，B7 标「产品拍板」。
   - [x] L-14 docs/卡档案/_template/state.json 模板（照开工文件 5.3 节字段）。
   - [x] P4 main-session/.claude/settings.local.json 禁用 Agent（不入库；至 11-26 会员额度重置前，重置后按亮圳 13:31 改用会员额度并撤此限）。
-  - [x] L-11 状态快照脚本：卡 chore/status-snapshot 写 DeepSeek 两轮（第二轮补定接通率向下取整）、出题 Haiku、审 Sonnet 可合，33 条全绿，分支 ds/status-snapshot 已审未合。卡住：出题.md 17 条依据出自 Gemini 开工文件、29 卷无对应行，合并门禁拒推；放宽「照设计原文（卷:行）出题」属亮圳规矩，已报李白转亮圳（推荐允许 docs/gemini 文件行）。已定：生成基准与最近提交两段不受 --check 比对（提交快照本身会改 HEAD），入口接通、门禁基线、在途卡三段受检。结果：K1125-EVID 放行后合入，见 09e73bc1b。
+  - [x] L-11 状态快照脚本：卡 chore/status-snapshot 写 DeepSeek 两轮（第二轮补定接通率向下取整）、出题 Haiku、审 Sonnet 可合，33 条全绿，分支 ds/status-snapshot 已审未合。卡住：09de055ac:docs/卡档案/chore-status-snapshot/出题.md 17 条依据出自 Gemini 开工文件、29 卷无对应行，合并门禁拒推；放宽「照设计原文（卷:行）出题」属亮圳规矩，已报李白转亮圳（推荐允许 docs/gemini 文件行）。已定：生成基准与最近提交两段不受 --check 比对（提交快照本身会改 HEAD），入口接通、门禁基线、在途卡三段受检。结果：K1125-EVID 放行后合入，见 09e73bc1b。
   - [x] L-15/L-16 新骨架空仓：Gemini 裁定 msg_82485b7f7ab7——kernel 只留 6 零件的 14 文件 import 闭包、≤15 不放宽；gate/output-gate/textcore 一并归档，S1-3 随真实入口迁回（依赖文件收各自目录，不回 kernel）；tools/accept 自用旧 kernel 读表辅助收进 tools/accept/lib/。结果：见下方 L-15/L-16/L-17 行（chore/new-skeleton 已合入）。
     - 卡 chore/new-skeleton 写码第一轮完成并暂存（工作树 new-skel，352 文件，内核 14 文件，测试全绿），但门禁数据（state-owners、items 必过条目、criteria 指纹）仍指旧文件，pre_commit 报错提交不了——L-17 拆到下一轮是拆卡错误。
     - 本轮 DeepSeek 疑超单项 5 元（约 6～7 元），已停报李白，第二轮做法（推荐同卡做完 L-17 再提交）待李白回复。出题 Haiku 题已暂存。
@@ -53,8 +53,8 @@
   - B2 审卡余项（不阻合，登记后续）：卷二十七:557 快照应为四部分分片集合（现只存 doc_state，S1 等价）；分片方式宜做成 kernel/save.mjs 实现表（现 rules/load/mount.mjs SUPPORTED_PARTITION）；卷二十七:740 分歧未报原语序号、事件不带原语列表。
   - 已定（主会话 11-25）：archive_ref 扫描范围排除 tests/acceptance/。理由：验收题职责就是断言旧路径已归位，必须写出归档目录字样；逐文件豁免要写码方知道验收题文件名，破坏三方分离且每卡重复。archive_ref 出自 Gemini 重写指南 Step 1，非亮圳硬规则，属技术口径修正；已报李白可否决。由 chore/new-skeleton 写码第二轮落数据。
   - 11-25 每日全库审核（Gemini，origin/antigravity a11ed4d45 09de055ac:docs/gemini/daily/2026-11-25-audit.md）A 类整改排期：① L-11/L-12 合入；② L-04/L-05 tsc+CI（新骨架合入后）；③ dispatch.mjs 补 needs 闭包核/派前模型族核/收据、clearDeepseek 补 OAuth 令牌、dispatch-consistency 测试、archive_ref 扩项、派活卡头规矩关「合并提交免查」、使用说明.md 更正、notify 三种 JSON、state.json 接 card-archive——合成一张「门禁补齐」卡；④ 新骨架 L-15～L-17 收尾后接 L-18 E2E 桩与 L-09 检测器加固；⑤ L-02/L-03 环境收尾。B 类（L-19 分支保护 403 需升 Pro/公开/替代、Q-14/Q-15、B7、交付日是否顺延）转李白→亮圳。
-  - [x] L-07 派活卡头规矩 ≤50 行、删 9 项自查表：等亮圳拍板 Q-14（自我反思是否保留）。结果：亮圳 11-25 20:01「自查表删掉」，删表见 2dcbf3e0d，卡头 45 行见 4d56bfab4，反思.md 保留。
-  - [x] P4 治理：L-19 已完成（见上）；L-20 李白 Routine A/B 上线演练（李白侧）。结果：例程已在跑，Gemini 每日全库审核见 09de055ac:docs/gemini/daily/2026-11-25-audit.md （见 0dd2f4e88），11-27 审核见 docs/卡档案/chore-s2-gov2/派卡.md 拆分理由。
+  - [x] L-07 派活卡头规矩 ≤50 行、删 9 项自查表：等亮圳拍板 Q-14（自我反思是否保留）。结果：亮圳 11-25 20:01「自查表删掉」，删表见 2dcbf3e0d，卡头 45 行见 4d56bfab4，09de055ac:docs/卡档案/chore-drop-selfcheck/反思.md 当时保留。
+  - [x] P4 治理：L-19 已完成（见上）；L-20 李白 Routine A/B 上线演练（李白侧）。结果：例程已在跑，Gemini 每日全库审核见 09de055ac:docs/gemini/daily/2026-11-25-audit.md （见 0dd2f4e88），11-27 审核见 09de055ac:docs/卡档案/chore-s2-gov2/派卡.md 拆分理由。
   - [x] ~~全部自验后交 antigravity 复核~~ 作废（亮圳 11-25 09:47）：Gemini 只做李白每日例程发起的全库审核，不另交。
 - 阶段 0B Gemini 复审（硬门闩）：独立顾问逐条核验复审勾选清单，给出明确「复审通过」→ 整理 PR 合入 `master` → 开 `master` 分支保护 → 门闩解锁，允许开工 S1-1。
 
@@ -74,8 +74,8 @@
 
 ## 阶段 2（计划第四版，李白 11-27 认可；11-28 按 Gemini 11-27 审核重估：对外收尾日期按中位 12-07，区间 12-05/12-07/12-08）
 - 11-28 口径收敛（Gemini 11-27 审核采纳，主会话临时目录 draft-stage2-plan.md §3.3、§5）：重估理由是 E2E 进 CI 后单趟中位 11.4→17.2 分、亮圳 11-27 23:28 定本机禁跑全量改云上、MVP 缩范围加 TP1/TP2/T1b 不在关键路径。M03 收到 MVP 范围：镇内换屋、沿路网在白石镇与下辖村之间走、坐法阵去有阵的邻村（持有组织定价付费，最远 30 km，超距村村经镇中转两跳，砾泉无阵）；剧本甲「前往邻镇」改为「走路去下辖村赶集，再坐法阵回镇或去另一有阵村」。S2-R1 升为 S2-TP2 前置；S2-D+S2-0c1 不被 TP1 拖晚（0c1 已写完；S2-D 不再与 0c1 同 PR：复生拆进挂起的 0c2 后 schedule 在 0c1 无生产调用者，改随第 2 批首个登记到期项的卡同 PR，主会话8 提议、李白 11-27 23:16 同意，计划稿 §3.2 的 D+0c1 合卡依赖随之作废）。
-- [x] chore/s2-gov2 规矩清尾（非玩法卡；Gemini 11-27 审核 8 处中的 7 处，第 ④ 产品原则死链属产品拍板）：卡头自检改提交前核盘（写码、出题 --stage 提交，审卡 --stage 推送）；CLAUDE.md 与卡头补登记分片目录；CLAUDE.md 删文件闸门对齐 K1126-WTDEL；裁定表删 K1125-P4/DATE、P3 注明部分取代、Q-14/15 转 active、补录 12 条、106 处归档目录出处改写为归档提交号；PLAN 0A 勾 6 条；card-rules 删过期代拷写法（李白 11-22 f4fb0a84 ②）、改生效线说明；V-2.b 李白 11-28 裁甲：经登记器升必过、基线 c_escape_hatch 锁 7（全在 rules/load/mount.mjs，清零小卡排 TP1 后），同次只降不升下调 T2 遗留两条旧分量，出题补反向验证题。Sonnet 写、Haiku 出题、Opus 审一轮可合，API 干净复核第二轮可合（0.57 美元；该会话提交被权限拦，审查.md 由主会话代提交、内容未改）。
-  - s2-gov2 不阻合：K1127-TPDEFAULTS 开放范围 11→5 村为主会话更正待李白确认、出题.md card-rules 四条行号偏 7 行、rulings 题不查 quoteSource、card-rules 永久钉 4d56bfab4 日后精简会打红；写基线时顺带新增 8 条锁 0 的 c_write_* 分量提交说明未提。
+- [x] chore/s2-gov2 规矩清尾（非玩法卡；Gemini 11-27 审核 8 处中的 7 处，第 ④ 产品原则死链属产品拍板）：卡头自检改提交前核盘（写码、出题 --stage 提交，审卡 --stage 推送）；CLAUDE.md 与卡头补登记分片目录；CLAUDE.md 删文件闸门对齐 K1126-WTDEL；裁定表删 K1125-P4/DATE、P3 注明部分取代、Q-14/15 转 active、补录 12 条、106 处归档目录出处改写为归档提交号；PLAN 0A 勾 6 条；card-rules 删过期代拷写法（李白 11-22 f4fb0a84 ②）、改生效线说明；V-2.b 李白 11-28 裁甲：经登记器升必过、基线 c_escape_hatch 锁 7（全在 rules/load/mount.mjs，清零小卡排 TP1 后），同次只降不升下调 T2 遗留两条旧分量，出题补反向验证题。Sonnet 写、Haiku 出题、Opus 审一轮可合，API 干净复核第二轮可合（0.57 美元；该会话提交被权限拦，09de055ac:docs/卡档案/chore-s2-gov2/审查.md 由主会话代提交、内容未改）。
+  - s2-gov2 不阻合：K1127-TPDEFAULTS 开放范围 11→5 村为主会话更正待李白确认、09de055ac:docs/卡档案/chore-s2-gov2/出题.md card-rules 四条行号偏 7 行、rulings 题不查 quoteSource、card-rules 永久钉 4d56bfab4 日后精简会打红；写基线时顺带新增 8 条锁 0 的 c_write_* 分量提交说明未提。
 
 - 全文为主会话计划稿第四版（不入库：稿内列 archive 旧零件复用清单；Gemini 11-26 审核五项已改：S2-D/0c1/N1 死锁、拆大卡、登记分片、实测重估日期、规矩清理卡））；MVP 52 张 + 非玩法 2 张（S2-SH 登记分片、S2-GOV 规矩清理），生产代码+数据约 3.1 万行。实测：CI 成功运行中位 11.4 分钟、返工率 58%（7/12）。
 - 产品拍板（亮圳 11-27 02:54 原话）：N2a「修仙先只做前3个境界，行善积德和道门授箓留到阶段3」（S2-X1b2 缩为出神加天劫约 250 行，不足 150 行并回 X1b1）；N2b「第一批法术做火、风雷、水三类」（S2-SP1 元素技能类数据）。此前 P1–P4（11-26 20:02）、N1（11-26 20:12，玩家死后整体挂长生种之后）已拍板。
@@ -107,7 +107,7 @@
   - 主会话定草案 Q1–Q11 全推荐，Q7–Q9 界面默认值事后报。Sonnet 写、Haiku 出题、Opus 审必须改 1（readRepoFile 读盘异常回 404）→ API 第二轮可合（0.575 美元）。
   - 偏离：客户端直读语言包违背卷二十九:225（U1 删）；R29-7.10 frontend_kind 无合适值；holdings template 一律 null。
 - [x] S2-T2 天气单元与当日天气（约 325 行，前置 T1）：亮圳 11-27 17:16 答「按设定文字挑站、做完给我看」，已解阻；站点对照草稿 主会话临时目录 s2t-stations.md 交李白核、待亮圳看（纬度带窄、覆灯湾极夜、雾杉文化圈三问）；不读纬度，按 T1b 本地相位；只做垄渠单元，其余 30 郡 null+gap，S2-T-D 推 MVP 后。
-  - （11-28 结果：weather.mjs 纯派生天气，锚段递推，相位调 T1b localPhase，垄渠单元有天气、其余 30 郡 null+gap；抽取点代号改合文法 weather_*；Opus 审一轮可合；PR #47 CI 红在 T1 扫描题 7b（mount.mjs 直接 import weather.mjs），修改轮一改由 env.mjs 转出 compileWeather，API 干净复核第二轮可合（0.57 美元；收据由主会话据 dispatch 输出补写，派时漏 --archive）。不阻合待办：开发.md、反思.md 引 env.mjs:90 nowOf 实为 :93；weightRX 运行期未绑单元维度（卷二十:276）、缺 E-WX-WEIGHT-CYCLE 闭包检查、rx 编译脚手架与 catalog.mjs 重复、缺坏 weightRX 开局即拒用例、baseline 4 条 draw_sites 与 2 条 envat 旧行待 pre_merge --write 删、卷二十勘误（本地相位、抽取点拼写）待落。）
+  - （11-28 结果：weather.mjs 纯派生天气，锚段递推，相位调 T1b localPhase，垄渠单元有天气、其余 30 郡 null+gap；抽取点代号改合文法 weather_*；Opus 审一轮可合；PR #47 CI 红在 T1 扫描题 7b（mount.mjs 直接 import weather.mjs），修改轮一改由 env.mjs 转出 compileWeather，API 干净复核第二轮可合（0.57 美元；收据由主会话据 dispatch 输出补写，派时漏 --archive）。不阻合待办：09de055ac:docs/卡档案/feat-s2-t2/开发.md 与 09de055ac:docs/卡档案/feat-s2-t2/反思.md 引 env.mjs:90 nowOf 实为 :93；weightRX 运行期未绑单元维度（卷二十:276）、缺 E-WX-WEIGHT-CYCLE 闭包检查、rx 编译脚手架与 catalog.mjs 重复、缺坏 weightRX 开局即拒用例、baseline 4 条 draw_sites 与 2 条 envat 旧行待 pre_merge --write 删、卷二十勘误（本地相位、抽取点拼写）待落。）
 - [x] S2-G4a 区域足迹与离线烘焙（R1 Q1 甲新立前置）：rules/place/region-plan.mjs 多源同步生长（卷五:490）、region-bake.mjs 读产物核输入摘要，产物 world/bake/grid-w0.json（约 1.5 MB、开局增量约 63 ms）随仓库提交、不进 saveDigest，tools/bake/build-grid.mjs 一键重建与 --check；caps.bakes.grid 必填（李白 12:45 裁甲，4 个旧验收补 caps）；zoneAt 区域回落；同父兄弟相交加载即拒、生长避让同父建筑所占格；两站点 coord 与两村面积 1→2 格改数据（李白认可）。Sonnet 写、Haiku 出题、Opus 审第一轮必须改 2 → API 第二轮可合（0.65 美元）。
   - G4a 不阻合：grid-w0.json 无 eol=lf，Windows 检出 build-grid --check 必失配；CI 不跑 build-grid --check、算法代码不进输入摘要；单格空间限制；离线峰值 907 MB；锚点在父足迹校验与区域落格、placeGeomOf 随 G4b；主登记 23 行 kernel/place.mjs 过期登记与 4 处引用待 GOV 类卡；出题 region 1e 近恒等式、zone 不区分区域回落记进 G4b 出题。
 - [x] S2-G4b1 高度场、区格地形与区域落格：rules/place/heightfield.mjs 控制点插值加多级起伏、河床、地形类（卷五:659–:670），区域行 terrain 加载期必填（loc_world 取 terrain_plain 暂定待亮圳），建筑落层改派生（锚点列地表层+groundOffsetStoreys，18 栋贴地）；A1 origin 第 2 条按落位能力从数据推缺口（李白 22:05 裁甲）；两轮审卡，API 复核 0.64+0.18 美元（拆单违 0.65 上限，Gemini 纠偏，此后一轮一单）
@@ -232,7 +232,7 @@
   - 待后端补齐（PR #75 已合入；按裁定 C 本卡仍不碰 wire 与 rules）：拒绝的具体原因代号；账户落点（分清随身与住处存放）；持有物的模板与名字；体力与饥渴读数；住处候选按所选地点筛；存取与取用候选按位置筛；移动、买卖、做工练艺、休息的动作
 
 ### 待办登记（11-27 主会话5 并入，不阻当前卡）
-- S2-GOV 不阻合：同步 master 的合并提交生成快照时只算第一父，合并后要多补一次快照提交（生成应含 MERGE_HEAD）；isolated-repo 两套重试参数（RM 与 REMOVE_RETRY）、退出钩子吞错；已合卡记账分支上回列在途；卷十二:544 引用旧第五节待勘误；产品原则 :28 tests/overfit-guard 已不存在、:31「更正」所指不清（待报亮圳）；K1126 出处只落在本卡开发.md。
+- S2-GOV 不阻合：同步 master 的合并提交生成快照时只算第一父，合并后要多补一次快照提交（生成应含 MERGE_HEAD）；isolated-repo 两套重试参数（RM 与 REMOVE_RETRY）、退出钩子吞错；已合卡记账分支上回列在途；卷十二:544 引用旧第五节待勘误；产品原则 :28 tests/overfit-guard 已不存在、:31「更正」所指不清（待报亮圳）；K1126 出处只落在09de055ac:docs/卡档案/chore-s2-gov/开发.md。
 - [x] chore/cloud-test 全量测试上云（非玩法卡；亮圳 11-27 23:28「立刻掐掉，让主会话以后全量都去云上跑」）：新 .github/workflows/cloud-test.yml 只手动触发、只读、只报告（推卡头到 ci-run/<卡>-<n> 后 gh workflow run cloud-test.yml -f ref=…），ci.yml 推送忽略 ci-run/**、PR 闸门不动；CLAUDE.md §5 运行位置改写；顺带修 master G-1 红（运行 46079982717：同一 HEAD 先生成后检查在真合并提交处必不同，G-1 改为恢复已提交快照再检查，生成器不改）。Sonnet 写、Haiku 出题、Opus 审一轮可合。不阻合：出题未断言 inputs.ref 不进 run 块、未反向断言 npm ci 不带 continue-on-error、cloud-test.test.mjs:3 注释称无 YAML 库与 package.json:28 不符；提交钩子 pre_commit 是否上云待亮圳拍板（李白 11-28 报）。
 - 长生种设想（亮圳 11-26 12:27）改动稿与独立审查已出（主会话临时目录 longevity-*.md），待 Gemini 审与亮圳拍板 P1–P7。
 - docs/问题.md 11-24 起停更，仍有效两条挪此：world/meta 未归档，见 docs/问题.md:4；卷文出处待判 5 处，见 docs/问题.md:25–:30。
@@ -293,3 +293,7 @@
 - [x] 步4 拆同户 8 处心灵感应：家户视图 = 本人自知 + 同在家时当面可见 + 知情库里家人碰面转述与离家前所见。
 - [x] 步5 转述（同住家人在家碰面、当面成交双方，原样）；jobStands 远读改知情；玩家开局先验与菜单可见集、要约候选、目的地改经知情库；priceBeliefs 读口。
 - [ ] 步6 改旧测试、补破坏用例与 G-08 孪生世界反证；耗时对照与 90 天长跑；开 PR 盯 CI。
+
+## 历史出处索引
+
+历史资料按清理前提交 09de055ac 查原文，目录为[旧卷和须知](https://github.com/Liangzhen-Chen/infinite-world/tree/09de055ac4899b2f16cc7300d28baf07afaa8c49/docs/%E7%BB%9F%E4%B8%80%E5%BA%95%E5%B1%82%E8%AE%BE%E8%AE%A1)、[旧卡文和收据](https://github.com/Liangzhen-Chen/infinite-world/tree/09de055ac4899b2f16cc7300d28baf07afaa8c49/docs/%E5%8D%A1%E6%A1%A3%E6%A1%88)、[Gemini 旧稿](https://github.com/Liangzhen-Chen/infinite-world/tree/09de055ac4899b2f16cc7300d28baf07afaa8c49/docs/gemini)、[旧审查登记](https://github.com/Liangzhen-Chen/infinite-world/tree/09de055ac4899b2f16cc7300d28baf07afaa8c49/docs/%E5%AE%A1%E6%9F%A5)。冻结卷中的卷号和须知按该版本目录解析。旧卡状态中的收据路径也在该版本解析，状态快照仍读取现有的 state.json。

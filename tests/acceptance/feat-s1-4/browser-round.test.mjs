@@ -1,5 +1,5 @@
 // S1-4 黑盒验收：卡文第 2、3、6、7 条（浏览器真玩一局；判定只看结构；拔语言包仍可玩；拔 mountClient 后冒烟必红）。
-// 出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-s14。依据与每条测什么，见 docs/卡档案/feat-s1-4/出题.md。
+// 出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-s14。依据与每条测什么，见 09de055ac:docs/卡档案/feat-s1-4/出题.md。
 // 口径：起真实宿主子进程（node tools/host/serve.mjs，PORT=0）；浏览器用 playwright-core 的 chromium.launch({channel})，
 // channel 默认 chrome，环境变量 IF_BROWSER_CHANNEL 覆盖；启动失败即测试红，不 skip。
 // 前提全由真实动作造（点选、填数、点提交）；期望从 view 回复与 world/ 数据推出，不写死槽数、候选数、链长、分钟范围。

@@ -1,5 +1,5 @@
 // S2-TP1 黑盒验收：组织开局公库守恒（卷六 §4.22 开局入账）、不落「已解锁」状态（卷十五 A15-15.1）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-tp1。
-// 依据与每条测的是什么见 docs/卡档案/feat-s2-tp1/出题.md。
+// 依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-tp1/出题.md。
 import { decimalQty } from '../../support/ledger-num.mjs';
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';

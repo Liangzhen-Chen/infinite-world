@@ -1,5 +1,5 @@
 // S2-G4a 烘焙产物黑盒验收：一键重建、--check、逐字节确定性、数据改了未重建即拒开局（卷五:490、卷五:537、卷二十七:570、卷二十七:634）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-g4a。
-// 依据与每条测的是什么见 docs/卡档案/feat-s2-g4a/出题.md。
+// 依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-g4a/出题.md。
 // 重建与校验只在隔离副本（tests/support/isolated-repo.mjs，HEAD 干净副本）里跑；仓库本身不改。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';

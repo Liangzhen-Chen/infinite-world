@@ -1,5 +1,5 @@
 // S2-T2 黑盒验收：读不到就是 null 带缺口，不兜底（卷二十:285 读不到为 gap；草案 §5 第 5 条）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-t2。
-// 依据与每条测的是什么见 docs/卡档案/feat-s2-t2/出题.md。
+// 依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-t2/出题.md。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import * as S from './support.mjs';

@@ -1,5 +1,5 @@
 // S2-A1 黑盒验收 第 3 条：与化身同一套采样。依据 卷四:984 P-4（出生时刻必给，作者值保留）、卷十:559 R10-4.11（采样按种子键得出）。
-// 出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-a1。口径见 docs/卡档案/feat-s2-a1/出题.md（drawByKey 逐值比对的口径说明）。
+// 出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-a1。口径见 09de055ac:docs/卡档案/feat-s2-a1/出题.md（drawByKey 逐值比对的口径说明）。
 import { decimalQty } from '../../support/ledger-num.mjs';
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';

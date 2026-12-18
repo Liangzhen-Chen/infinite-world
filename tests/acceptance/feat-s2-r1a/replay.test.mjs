@@ -1,5 +1,5 @@
 // S2-R1a 黑盒验收第 4 条：开局 → 推进 → 存槽读档 replay_apply，saveDigest 逐字节一致，「此刻」两项不变。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-r1a。
-// 依据与每条测的是什么见 docs/卡档案/feat-s2-r1a/出题.md。流程与 S2-T1 复演口径相同（卷二:550、草案 §5 第 4 条）。
+// 依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-r1a/出题.md。流程与 S2-T1 复演口径相同（卷二:550、草案 §5 第 4 条）。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import * as S from './support.mjs';

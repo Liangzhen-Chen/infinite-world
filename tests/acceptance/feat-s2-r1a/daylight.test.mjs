@@ -1,5 +1,5 @@
 // S2-R1a 黑盒验收第 2 条：日照按纬度与日期符合卷二十:692 球面公式，极昼极夜成立，纬度超上限按上限算。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-r1a。
-// 依据与每条测的是什么见 docs/卡档案/feat-s2-r1a/出题.md。
+// 依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-r1a/出题.md。
 // 期望值全部按卷二十:692 公式从数据算（astro.json 的 axialTiltDeg、polarLatitudeCapDeg、phaseEpochMinute、yearDays；纬度改在隔离副本里的天气单元行上）。
 // 定点三角的宽容区间：±DAYLIGHT_TOL_MIN 分钟（support.mjs），来源卷二十:692「三角函数用卷二十七 §4.5 的定点实现」。
 import { test, after } from 'node:test';
