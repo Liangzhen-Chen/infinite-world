@@ -220,6 +220,40 @@ fn local_stock_without_carry_capacity_is_not_a_remote_trip(){
 }
 
 #[test]
+fn local_quotes_are_visible_before_the_departure_memory_is_written(){
+    let (c,initial,_)=open();
+    let (maker,id,coin,to,dt,landing)=c.residents.keys().find_map(|maker|{
+        let owner=&initial.actors[maker];
+        let coin=initial.ledger.carried(maker).find(|l|l.spendable&&l.loose&&c.items[&l.resource].medium)?;
+        let id=c.residents.keys().find(|&p|p!=maker&&initial.actors[p].site==owner.site)?;
+        let a=&initial.actors[id];
+        let speed=initial.ledger.speed(&c,id,&a.body);
+        let (to,(dt,landing))=a.known.iter().find_map(|to|c.walk(&a.site,&a.pos,to,initial.minute,speed).ok()
+            .filter(|(dt,_)|*dt>0).map(|trip|(to.clone(),trip)))?;
+        Some((maker.clone(),id.clone(),coin.resource.clone(),to,dt,landing))
+    }).expect("同地的出价人和能动身的听者");
+    let mut g=Game::new(&c);
+    g.resident_start(&c,[maker.clone(),id.clone()].into_iter().collect()).unwrap();
+    let want=c.items.iter().find(|(name,it)|it.trade&&!it.medium&&!c.products.needs_vessel(name)).unwrap().0;
+    let mut offer=Selection::default();
+    offer.lot=Some((maker.clone(),g.payment(&maker,&coin,1).unwrap()));
+    offer.targets.insert("want".into(),want.clone());
+    for name in ["qty","wantQty"]{offer.numbers.insert(name.into(),1);}
+    offer.numbers.insert("minutes".into(),c.parameters.expiry);
+    g.trade(&c,&maker,"offer.post",&offer).unwrap();
+    let end=g.minute+1;
+    g.begin(&c,&id,Action::Wait,end).unwrap();
+    g.advance(&c,end,Some(&id)).unwrap();
+    let here=g.actors[&id].location;
+    assert!(g.local(&c,&id).offers.iter().any(|o|!o.mine&&!o.busy&&o.want==want));
+    assert!(g.actors[&id].recall.markets.iter().all(|m|m.key!=here));
+    g.begin(&c,&id,Action::Walk{place:to,landing},end+dt).unwrap();
+    let fact=g.actors[&id].recall.markets.iter().find(|m|m.key==here).unwrap();
+    assert_eq!(fact.time.minute,end);
+    assert_eq!(fact.value.bids,[(c.products.id[want],1)]);
+}
+
+#[test]
 fn home_stock_replaces_the_common_draw_entry_as_a_whole(){
     let (c,mut g,_)=open();
     let start=c.parameters.market.hours(g.minute,c.day).0;

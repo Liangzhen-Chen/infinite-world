@@ -92,6 +92,11 @@ impl Game {
     pub fn observe(&mut self,c:&County,id:&str,arrived:bool){
         if self.actors[id].lost{return;}
         self.public_facts(c,id,arrived);
+        self.observe_goods(c,id,arrived);
+    }
+
+    pub(crate) fn observe_goods(&mut self,c:&County,id:&str,arrived:bool){
+        if self.actors[id].lost{return;}
         let i=self.actors.id(id);
         let a=&self.actors[i];
         let site=a.location;

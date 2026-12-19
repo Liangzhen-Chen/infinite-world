@@ -428,7 +428,9 @@ impl Game {
             Action::Wait|Action::Sleep|Action::Await=>{}
         }
         let observation=crate::phases::Phase::Observation.start();
-        self.observe(c,id,arrived);
+        // 原版 observer.onPlaced / onAway 才写取用点和市场记忆。
+        // 原地做完事仍观察货物，眼前的单在下一次感知时现读。
+        if arrived{self.observe(c,id,true);}else{self.observe_goods(c,id,false);}
         drop(observation);
         if arrived{
             let _welcome=crate::phases::Phase::Welcome.start();
