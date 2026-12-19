@@ -8,7 +8,7 @@ import {accountsOf,lotSpot,isSpendable,isLoose,isMedium,physicalItemOf} from '..
 import {intoHand,postOffer,tradable} from '../../server-plugin/rules/economy/offers.mjs';
 import {inputGroups,outputRows,fixedToolsAt,hasTool} from '../../server-plugin/rules/item/craft.mjs';
 import {resourceOfItem} from '../../server-plugin/rules/social/outfit.mjs';
-import {placeOf} from '../../server-plugin/rules/place/zone.mjs';
+import {placeOf,zoneAt} from '../../server-plugin/rules/place/zone.mjs';
 import {householdOf} from '../../server-plugin/rules/economy/surplus.mjs';
 import {workStep} from '../../server-plugin/rules/act/work-mind.mjs';
 import {needCourses} from '../../server-plugin/rules/status/need.mjs';
@@ -56,7 +56,7 @@ function eligible(id,home){
   const {house}=householdOf(e,s,id);
   const held=[id,...(house?[house]:[])].flatMap(holder=>accountsOf(e,s,holder).filter(a=>{
     const spot=lotSpot(e,s,a.account);
-    return a.balance>0n&&isSpendable(e,a.purpose)&&(spot===home||holder===id&&spot===null);
+    return a.balance>0n&&isSpendable(e,a.purpose)&&(spot===null?holder===id:zoneAt(e,s,spot)===home);
   }));
   if(!held.some(a=>isMedium(e,a.resource)))return [];
   const pool=held.map(a=>({item:physicalItemOf(e,a.resource),balance:a.balance}));

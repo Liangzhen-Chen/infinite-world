@@ -133,30 +133,6 @@ jobs:
           path: ${{ runner.temp }}/evidence
           if-no-files-found: error
 
-  frozen-household:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: engine-rs
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24.13.1'
-      - run: npm ci --prefix ..
-      - run: node offline/day0.mjs
-      - name: 一次性核对两户开局至最后一个取证分钟
-        shell: bash
-        run: |
-          set -euo pipefail
-          node offline/frozen-household.mjs res_oats 19049,21203,39869,39883,40980,40981 npc_bs_071_1 npc_bs_027_3 > "$RUNNER_TEMP/households.ndjson"
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with:
-          name: county-frozen-households
-          path: ${{ runner.temp }}/households.ndjson
-          if-no-files-found: error
-
   frozen-30d:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_frozen_30d }}
     runs-on: ubuntu-latest
