@@ -3,7 +3,7 @@
 pub(crate) struct Storage{
     pub minute:i64,pub actor:String,pub owner:String,pub key:String,pub resource:String,
     pub asked:i64,pub before:i128,pub after:i128,pub carried:i128,pub received:i128,
-    pub room:Option<i128>,pub reason:Option<crate::ledger::Refusal>,
+    pub room:Option<i128>,pub reason:Option<crate::ledger::Refusal>,pub opening:bool,pub next:Option<i64>,
 }
 
 #[derive(Default, serde::Serialize)]
@@ -40,6 +40,7 @@ pub struct Counts {
     pub event_count:u64,
     pub stow_settled:u64,
     pub stow_refused:u64,
+    pub pick_declined:u64,
     #[serde(skip)]
     pub(crate) storage:Option<Vec<Storage>>,
     pub ingest:u64,
@@ -62,7 +63,7 @@ impl crate::game::Game {
         if !c.products.needs_vessel(&l.resource){return None;}
         Some(Storage{minute:self.minute,actor:id.into(),owner:owner.clone(),key:key.clone(),resource:l.resource.clone(),
             asked:*qty,before:l.qty,after:0,carried:self.ledger.carried(id).filter(|x|x.resource==l.resource).map(|x|x.qty).sum(),
-            received:0,room:self.ledger.room(c,id,&l.resource,None).ok(),reason:None})
+            received:0,room:self.ledger.room(c,id,&l.resource,None).ok(),reason:None,opening:false,next:None})
     }
 
     pub(crate) fn record_pickup(&mut self,mut row:Storage,reason:Option<crate::ledger::Refusal>){

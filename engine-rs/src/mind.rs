@@ -493,6 +493,19 @@ impl Game{
                     belief.evaluate(&mut intent).ok_or(UNKNOWN)?
                 }
             };
+            // errand 开工被拒时，原版接着安顿器具或等下一个需要、集日等唤醒点。
+            // 不把未通过的尝试挂成活动，也不在本刻重试。
+            let mut declined=None;
+            let plan=if let Plan::Start(action@Action::Stow{..},_)=&plan{
+                match self.check_pickup(c,id,action){
+                    Ok(())=>plan,
+                    Err(reason) if crate::ledger::precondition(reason)=>{
+                        declined=Some((self.pickup_snapshot(c,id,action),reason));
+                        belief.unload(&mut intent).unwrap_or_else(||Plan::Idle(belief.idle_delay()))
+                    }
+                    Err(e)=>return Err(e)
+                }
+            }else{plan};
             if self.metrics.trace.is_some() && belief.routes_ready && !belief.craft.is_empty(){
                 for o in belief.view.offers.iter().filter(|o|!o.mine&&!o.reply&&c.products.made[o.goods.want.0]){
                     let order=crate::memory::Order::seen(&belief,o);
@@ -570,7 +583,6 @@ impl Game{
                     }
                     self.actors.get_mut(id).unwrap().recall.goal=intent.goal;
                     if staying{self.reconcile_after(c,id,intent.listings,Some(self.minute+dt),spoke)?;}
-                    return Ok(());
                 }
                 Plan::Negotiate(op,s)=>{
                     // JS 在 sellSurplus 或 haggle 主动卖出后翻篇，挂单被动成交保留扑空记录。
@@ -600,6 +612,15 @@ impl Game{
                     if let Some(at)=next{self.wake(id,at);}
                     if let Some(by)=self.waiting(id){self.hold_listings(c,id,by)?;}
                     else{self.reconcile_after(c,id,intent.listings,next,spoke)?;}
+                }
+            }
+            if let Some((row,reason))=declined{
+                self.metrics.pick_declined+=1;
+                if let Some(mut row)=row{
+                    let a=&self.actors[id];
+                    row.opening=true;
+                    row.next=a.activity.as_ref().map(|act|act.due).or(a.wake);
+                    self.record_pickup(row,Some(reason));
                 }
             }
             return Ok(());

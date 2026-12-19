@@ -220,6 +220,98 @@ fn local_stock_without_carry_capacity_is_not_a_remote_trip(){
 }
 
 #[test]
+fn full_vessels_refuse_before_start_and_drinking_restores_pickup(){
+    use crate::{data::Direction,ledger::Ledger};
+    let (c,initial,_)=open();
+    // 真实同户二人各取一件器具，走到本镇取用点装满，回来放下一件连同所盛物。
+    let (members,house,home,point,stock,method,product,keys)=c.residents.keys().find_map(|id|{
+        let a=&initial.actors[id];
+        let house=a.body.household.first()?;
+        let members:Vec<_>=c.residents.keys().filter(|other|initial.actors[*other].body.household.contains(house)).cloned().collect();
+        if members.len()<2||!members.iter().all(|p|initial.actors[p].site==a.site&&initial.actors[p].home.as_ref()==Some(&a.site)){return None;}
+        for (p,rows) in &c.sources{
+            if c.places[p].town!=c.places[&a.site].town||!c.places[p].points.contains(p)||p==&a.site{continue;}
+            if c.walk(&a.site,&a.pos,p,initial.minute,a.body.speed).is_err(){continue;}
+            for r in rows.iter().filter(|r|r.vessel){
+                let Some((method,_))=c.parameters.methods.iter().find(|(_,m)|m.kinds.contains(&r.kind)) else{continue;};
+                if members.iter().take(2).any(|name|initial.ledger.room(&c,name,&r.product,None)!=Ok(0)||
+                    initial.local_goods(&c,name).portion(&c,&r.product,2).is_err()){continue;}
+                let keys:Vec<_>=initial.ledger.held(house).filter(|(_,l)|l.place.as_ref()==Some(&a.site)
+                    &&l.spendable&&l.instance.is_some()&&Ledger::capacity(&c,l,&r.product).is_ok_and(|n|n>3))
+                    .map(|(k,_)|k.clone()).take(2).collect();
+                let needed=keys.iter().map(|k|Ledger::capacity(&c,&initial.ledger.goods[house][k],&r.product).unwrap()).sum::<i128>();
+                if keys.len()==2&&initial.ledger.reserves[&r.unit][&r.stock]>=needed{
+                    return Some((members,house.clone(),a.site.clone(),p.clone(),r.stock.clone(),method.clone(),r.product.clone(),keys));
+                }
+            }
+        }
+        None
+    }).expect("两名同户成员、两件器具与本地可达取用点");
+    let mut g=Game::new(&c);
+    g.resident_start(&c,members.iter().cloned().collect()).unwrap();
+    let run=|g:&mut Game,id:&str,act:Action,dt:i64|{
+        let end=g.minute+dt;
+        g.begin(&c,id,act,end).unwrap();
+        g.advance(&c,end,Some(id)).unwrap();
+    };
+    let walk=|g:&mut Game,id:&str,to:&str|{
+        let a=&g.actors[id];
+        let (dt,landing)=c.walk(&a.site,&a.pos,to,g.minute,g.ledger.speed(&c,id,&a.body)).unwrap();
+        run(g,id,Action::Walk{place:to.into(),landing},dt.max(1));
+    };
+    let dt=c.parameters.stow_minutes;
+    for (id,key) in members.iter().zip(&keys){
+        run(&mut g,id,Action::Stow{direction:Direction::Pick,owner:house.clone(),key:key.clone(),qty:1,to:None},dt);
+        walk(&mut g,id,&point);
+        let space=g.ledger.room(&c,id,&product,None).unwrap();
+        if space>0{
+            let duration=ceiling(space*c.items[&product].mass as i128,c.parameters.methods[&method].rate);
+            run(&mut g,id,Action::Work{point:point.clone(),stock:stock.clone(),method:method.clone(),asked:space as i64},duration);
+        }
+        assert_eq!(g.ledger.room(&c,id,&product,None),Ok(0));
+        walk(&mut g,id,&home);
+    }
+    let (id,peer)=(&members[0],&members[1]);
+    run(&mut g,peer,Action::Stow{direction:Direction::Put,owner:peer.clone(),key:keys[1].clone(),qty:1,to:Some(house.clone())},dt);
+    let key=g.ledger.held(&house).find(|(_,l)|l.resource==product&&l.qty>3).unwrap().0.clone();
+    let primitive=c.actions.keys().find_map(|k|c.primitive(k).filter(|p|c.direction(p)==Some(Direction::Pick))).unwrap();
+    let mut selection=Selection::default();
+    selection.lot=Some((house.clone(),key.clone()));
+    selection.numbers.insert("qty".into(),2);
+    let request=Action::Stow{direction:Direction::Pick,owner:house.clone(),key:key.clone(),qty:2,to:None};
+    let before=serde_json::to_vec(&g.ledger).unwrap();
+    for _ in 0..2{
+        assert_eq!(g.prepare(&c,id,primitive,&selection).err(),Some("why_no_container"));
+        assert_eq!(g.begin(&c,id,request.clone(),g.minute+dt),Err("why_no_container"));
+        assert!(g.actors[id].activity.is_none());
+    }
+    assert_eq!(before,serde_json::to_vec(&g.ledger).unwrap());
+    let water=g.payment(id,&product,2).unwrap();
+    let sip=g.local_goods(&c,id).portion(&c,&product,2).unwrap();
+    run(&mut g,id,Action::Ingest{from:Source::Lot(id.clone(),water),resource:product.clone(),qty:2},sip);
+    assert_eq!(g.ledger.room(&c,id,&product,None),Ok(2));
+    let (act,minutes)=g.prepare(&c,id,primitive,&selection).unwrap();
+    let balance=g.ledger.goods[&house][&key].qty;
+    // 在途收到另一笔实物，原单到期时只剩一个空位，不能重复领取。
+    let end=g.minute+minutes;
+    g.begin(&c,id,act.clone(),end).unwrap();
+    g.ledger.post(&c,&[crate::ledger::Leg{from:Source::Lot(house.clone(),key.clone()),resource:product.clone(),
+        qty:1,to:Some((id.clone(),None))}]).unwrap();
+    assert_eq!(g.ledger.room(&c,id,&product,None),Ok(1));
+    assert_eq!(g.advance(&c,end,Some(id)),Err("why_no_container"));
+    assert_eq!(g.minute,end);
+    assert!(g.actors[id].activity.is_none());
+    assert_eq!(g.ledger.goods[&house][&key].qty,balance-1);
+    assert_eq!(g.ledger.room(&c,id,&product,None),Ok(1));
+    let water=g.payment(id,&product,1).unwrap();
+    let sip=g.local_goods(&c,id).portion(&c,&product,1).unwrap();
+    run(&mut g,id,Action::Ingest{from:Source::Lot(id.clone(),water),resource:product.clone(),qty:1},sip);
+    run(&mut g,id,act,minutes);
+    assert_eq!(g.ledger.goods[&house][&key].qty,balance-3);
+    assert_eq!(g.ledger.room(&c,id,&product,None),Ok(0));
+}
+
+#[test]
 fn accepting_a_buyers_counter_finishes_this_turn_of_talk(){
     let (c,mut g,_)=open();
     let open=c.parameters.market.hours(g.minute,c.day).0;

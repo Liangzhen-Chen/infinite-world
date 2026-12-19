@@ -59,6 +59,22 @@ pub struct Craft {
 }
 
 impl Game {
+    // 与 planStow 的 pick 核对相同。开工按请求量，到期按此刻能实际交出的量重查。
+    pub(crate) fn pickup_room(&self,c:&County,id:&str,lot:&Lot,qty:i128)->Result<(),Refusal>{
+        if c.products.needs_vessel(&lot.resource)&&self.ledger.room(c,id,&lot.resource,None)?<qty{
+            return Err("why_no_container");
+        }
+        Ok(())
+    }
+
+    pub(crate) fn check_pickup(&self,c:&County,id:&str,action:&Action)->Result<(),Refusal>{
+        let Action::Stow{direction:Direction::Pick,owner,key,qty,..}=action else{return Ok(())};
+        let lot=self.ledger.goods.get(owner).and_then(|m|m.get(key)).ok_or("why_not_enough")?;
+        if lot.qty<i128::from(*qty){return Err("why_not_enough");}
+        if !c.can_stow(Direction::Pick,lot,id,&self.actors[id].site,self.may_take(id,owner)){return Err("why_not_within_reach");}
+        self.pickup_room(c,id,lot,i128::from(*qty))
+    }
+
     // 通用动作允许行使授权、取同户放下的货或无主物。居民自己安排吃饭和备料只看本人以及在家能动的家户库存。
     pub fn may_take(&self,id:&str,owner:&str)->bool{
         if id==owner||self.abandoned.contains(owner){return true;}
@@ -214,8 +230,7 @@ impl Game {
                 let lot=&self.ledger.goods[owner][key];
                 if lot.qty < qty as i128{return Err("why_not_enough");}
                 if !c.can_stow(direction,lot,id,v.site,self.may_take(id,owner)){return Err("why_not_within_reach");}
-                if direction==Direction::Pick && c.products.needs_vessel(&lot.resource)
-                    && self.ledger.room(c,id,&lot.resource,None)?<qty as i128{return Err("why_no_container");}
+                if direction==Direction::Pick{self.pickup_room(c,id,lot,qty.into())?;}
                 Ok((Action::Stow{direction,owner:owner.clone(),key:key.clone(),qty,to:None},c.parameters.stow_minutes))
             }
             _=>Err(DENIED)
@@ -225,6 +240,7 @@ impl Game {
     pub fn begin(&mut self,c:&County,id:&str,action:Action,end:i64)->Result<(),Refusal>{
         if self.actors[id].activity.is_some() || end<=self.minute{return Err(DENIED);}
         if self.actors[id].lost&&!matches!(action,Action::Await){return Err(DENIED);}
+        self.check_pickup(c,id,&action)?;
         if matches!(action,Action::Walk{..}|Action::Sleep){
             self.observe(c,id,false);
             if matches!(action,Action::Walk{..}){self.meet(c,id);}
@@ -330,6 +346,7 @@ impl Game {
                 let lot=self.ledger.goods.get(&owner).and_then(|r|r.get(&key)).ok_or("why_not_enough")?;
                 if !c.can_stow(direction,lot,id,&a.site,self.may_take(id,&owner)){return Err("why_not_within_reach");}
                 let qty=lot.qty.min(asked.into());
+                if direction==Direction::Pick{self.pickup_room(c,id,lot,qty)?;}
                 let instance=lot.instance.clone();
                 let carry=c.parameters.stow["carryKind"].as_str().ok_or(UNKNOWN)?;
                 let held=match direction{

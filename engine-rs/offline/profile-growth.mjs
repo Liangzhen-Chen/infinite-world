@@ -6,6 +6,7 @@ import {join} from 'node:path';
 const read=file=>{
   const lines=readFileSync(join(process.argv[2],file),'utf8').trim().split('\n');
   return {days:lines.filter(l=>l.startsWith('{"phase":')).map(l=>JSON.parse(l)),
+    pickups:lines.filter(l=>l.startsWith('PICKUP ')).map(l=>JSON.parse(l.slice(7))),
     rows:lines.filter(l=>l.startsWith('COUNTY ')).map(l=>JSON.parse(l.slice(7))),
     save:JSON.parse(lines.at(-1))};
 };
@@ -13,6 +14,24 @@ const pure=read('90.log'),profile=read('profile-90.log'),short=read('30.log');
 assert.equal(pure.days.length,90);
 assert.equal(profile.rows.length,pure.days.length);
 assert.equal(pure.save.digest,profile.save.digest);
+// 同一人的开工前拒绝与在途结算分开记。每笔同时核对地面扣量、随身增量和余量。
+const starts=new Set(),outcomes={declined:0,refused:0,received:0,qty:0};
+for(const p of profile.pickups){
+  assert.equal(p.before-p.after,p.received,JSON.stringify(p));
+  if(p.opening){
+    const key=JSON.stringify([p.minute,p.actor,p.owner,p.key]);
+    assert.ok(!starts.has(key),key);
+    starts.add(key);
+    assert.ok(p.reason&&p.next>p.minute,JSON.stringify(p));
+    outcomes.declined++;
+  }else if(p.reason)outcomes.refused++;
+  else outcomes.received++;
+  const qty=p.opening?p.asked:Math.min(p.before,p.asked);
+  if(p.reason==='why_no_container')assert.ok(p.room!==null&&p.room<qty,JSON.stringify(p));
+  assert.equal(p.received,p.reason?0:qty,JSON.stringify(p));
+  outcomes.qty+=p.received;
+}
+console.log('PICKUPS',JSON.stringify(outcomes));
 const days=pure.days.map((d,i)=>{
   const {counts,from,to,profile:{parts,size,projectionDetails,settlementDetails}}=profile.rows[i];
   assert.deepEqual([from,to,counts],[d.from,d.to,pure.rows[i].counts]);
@@ -33,6 +52,7 @@ const days=pure.days.map((d,i)=>{
   }
   const item={date:d.date,market:d.includesMarketOpen,seconds:d.seconds,personUs:d.microsecondsPerPersonDay,
     eventsAdded:counts.event_count,stowPlanned:counts.stow,stowSettled:counts.stow_settled,stowRefused:counts.stow_refused,
+    pickDeclined:counts.pick_declined,
     ...cost,memoryPerDecision:parts.Memory.us/counts.decisions,rowsPerDecision:counts.local_rows/counts.decisions,
     marketDecisions:counts.at_market,projectionCalls:parts.Projection.calls,memoryCalls:parts.Memory.calls,
     decisions:counts.decisions,craftInterrupted:counts.craft_interrupted,...size};
