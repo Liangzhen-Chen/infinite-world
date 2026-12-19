@@ -31,8 +31,11 @@ impl Intent{
 // forHome 排除的是 takePairs 中需要容器的取用产物。散装固体即使也能直接采集，
 // 仍要按家中余量决定归户。候选来自本人手边的可支配批次。
 pub(super) fn for_home(v:&SubjectiveView<'_>,lot:&crate::ledger::Lot,items:&Table<Item>,products:&crate::index::Products)->bool{
-    lot.loose&&lot.owner==v.id&&lot.place.is_none()&&!products.needs_vessel(&lot.resource)&&
-        items.get(&lot.resource).is_some_and(|it|!it.medium&&it.supply[&v.body.species].values().any(|&n|n>0))
+    if !lot.loose||lot.place.is_some()||lot.owner!=v.id{return false;}
+    if let (Some(g),Some(food))=(lot.good,products.nourishing.get(&v.body.species)){
+        return !products.vessel[g.0]&&!products.medium[g.0]&&food[g.0];
+    }
+    !products.needs_vessel(&lot.resource)&&items.get(&lot.resource).is_some_and(|it|!it.medium&&it.supply[&v.body.species].values().any(|&n|n>0))
 }
 
 impl Order{
@@ -103,8 +106,8 @@ impl Belief<'_>{
     }
     pub(super) fn feeling(&self,resource:&str)->bool{
         let b=&self.view.body;
-        b.needs.iter().any(|n|n.severity>0&&n.feel.is_some_and(|t|n.severity>=t)
-            &&self.items[resource].supply[&b.species].get(&n.id).is_some_and(|s|*s>0))
+        b.needs.iter().enumerate().any(|(i,n)|n.severity>0&&n.feel.is_some_and(|t|n.severity>=t)
+            &&self.nutrition_at(i,resource)>0)
     }
     fn piece(&self,g:Good,i:usize)->i128{
         let b=&self.view.body;
@@ -118,8 +121,11 @@ impl Belief<'_>{
     }
 
     fn over(&self,i:usize)->i128{
-        let stock=self.pantry.iter().map(|&(g,q)|self.piece(g,i)*q).sum::<i128>();
-        stock-ratio(self.daily(i),self.recall.buffer.unwrap(),UNIT) as i128
+        let margins=self.margins.get_or_init(||vec![std::cell::OnceCell::new();self.daily.len()]);
+        *margins[i].get_or_init(||{
+            let stock=self.pantry.iter().map(|&(g,q)|self.piece(g,i)*q).sum::<i128>();
+            stock-ratio(self.daily(i),self.recall.buffer.unwrap(),UNIT) as i128
+        })
     }
 
     fn margin(&self,g:Good)->impl Iterator<Item=(usize,i128)>+'_{
@@ -153,7 +159,7 @@ impl Belief<'_>{
     // 同一笔交割连同耗料和预计成品合并计算，只有净减少的需要才检查安全边际。
     pub(super) fn keeps(&self,want:Good,delta:&[(Good,i128)])->bool{
         let name=self.products.name(want);
-        if self.items[name].medium||self.feeling(name){return false;}
+        if self.products.medium[want.0]||self.feeling(name){return false;}
         let net=|g:Good,n:i128|if n<0{n-self.pledged(g)}else{n};
         if self.margin(want).next().is_none(){
             let change=delta.iter().find(|(g,_)|*g==want).map_or(0,|&(_,q)|net(want,q));
@@ -179,7 +185,7 @@ impl Belief<'_>{
     pub(super) fn may_sell(&self,o:Order,delta:&[(Good,i128)],minutes:i64)->bool{
         if !self.keeps(o.want,delta){return false;}
         let pay=self.products.name(o.give);
-        if self.items[pay].medium{
+        if self.products.medium[o.give.0]{
             return self.ask(self.products.name(o.want),pay,o.count.into()).is_some_and(|n|n<=o.qty as i128);
         }
         if self.lacks(o.give)>0{return true;}
@@ -214,8 +220,7 @@ impl Belief<'_>{
         let v=&self.view;
         let mass=self.items[name].mass;
         if limit<=0||mass<=0{return 0;}
-        let held=v.lots.iter().filter(|(_,l)|l.place.is_none()).filter_map(|(_,l)|self.items.get(&l.resource).map(|it|it.mass as i128*l.qty)).sum::<i128>();
-        v.motion.unslowed(&self.parameters.speed,self.scale,held,mass,limit)
+        v.motion.unslowed(&self.parameters.speed,self.scale,self.carried_mass(),mass,limit)
     }
 
     fn pick(&self,name:&str,qty:i128)->Option<Plan>{
@@ -352,7 +357,7 @@ impl Belief<'_>{
             let (step,dt)=self.work_step(o)?;
             (o.expires-v.minute>dt).then_some((step,o,dt))
         }).collect();
-        let coin=jobs.iter().map(|(_,o,_)|o.give).filter(|g|self.items[self.products.name(*g)].medium).min();
+        let coin=jobs.iter().map(|(_,o,_)|o.give).filter(|g|self.products.medium[g.0]).min();
         jobs.into_iter().min_by(|(_,a,x),(_,b,y)|self.worth(coin,*a,*x,*b,*y)).map(|(step,o,_)|(step,o))
     }
 

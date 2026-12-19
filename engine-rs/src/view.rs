@@ -156,17 +156,20 @@ impl Game {
         let a=&self.actors[v.id];
         if v.speed==0{v.speed=v.motion.speed(&c.parameters.speed,c.scale,self.ledger.mass(c,v.id));}
         if !v.known.is_empty(){return;}
-        let mut known=a.familiar.clone();
-        known.extend_from_slice(&c.geo.chain[a.location.0]);
-        let mut expanded=Vec::new();
+        let chain=&c.geo.chain[a.location.0];
+        let current=&c.geo.adjacent[a.location.0];
+        let mut known=Vec::with_capacity(a.familiar.len()+chain.len()+current.len()+v.recalled.len());
+        known.extend_from_slice(&a.familiar);
+        known.extend_from_slice(chain);
+        let mut expanded=None;
         for site in v.recalled.iter().map(|(_,o)|o.site).chain(std::iter::once(a.location)){
             let near=&c.geo.adjacent[site.0];
             if a.familiar.binary_search(&site).is_err(){known.push(site);}
             // adjacent 首项是地点本身，后缀是所属聚落的同一份公共地标。
             if near.len()>1{
                 let town=c.geo.town[site.0];
-                if town.is_none()||!expanded.contains(&town){
-                    expanded.push(town);
+                if town.is_none()||expanded!=town{
+                    expanded=town;
                     known.extend_from_slice(&near[1..]);
                 }
             }

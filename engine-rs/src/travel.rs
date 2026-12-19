@@ -8,7 +8,7 @@ pub struct Ground {
     buildings:BTreeSet<[i64;3]>,
     distances:std::cell::RefCell<Distances>,
     // 每对地点只保留最近一个起点格的静态几何。步速和当日路况仍在每次估时读取。
-    segments:std::cell::RefCell<BTreeMap<(Site,Site),Segment>>,
+    segments:std::cell::RefCell<Vec<Vec<(Site,Segment)>>>,
 }
 
 struct Segment{start:[i64;3],landing:Cell,metres_before_end:Option<i64>}
@@ -20,9 +20,10 @@ struct Distances{
     pairs:BTreeMap<(Site,Site),Result<i64,Refusal>>,
 }
 impl Ground {
-    pub(crate) fn segment_count(&self)->usize{self.segments.borrow().len()}
+    pub(crate) fn segment_count(&self)->usize{self.segments.borrow().iter().map(Vec::len).sum()}
     pub fn compile(c:&mut County)->Self {
         let mut g=Self::default();
+        g.segments.get_mut().resize_with(c.geo.names.len(),Vec::new);
         for (name,p) in &mut c.places{
             for key in std::mem::take(&mut p.dry){g.regions.insert(key,c.geo.by_name[name]);}
             for b in std::mem::take(&mut p.blocked){g.buildings.insert([b.w,b.x,b.y]);}
@@ -116,13 +117,20 @@ impl County{
     fn segment(&self,from:Site,pos:&Cell,to:Site,speed:i64)->Result<(i64,Cell),Refusal>{
         let start=[pos.w,pos.x,pos.y];
         let mut segments=self.outdoors.segments.borrow_mut();
-        let key=(from,to);
-        if segments.get(&key).is_none_or(|s|s.start!=start){
+        let row=&mut segments[from.0];
+        let build=||->Result<Segment,Refusal>{
             let line=self.line(pos,self.geo.name(to))?;
             let metres_before_end=(line.squared>0).then(||(line.squared-1).isqrt() as i64);
-            segments.insert(key,Segment{start,landing:line.to.clone(),metres_before_end});
-        }
-        let s=&segments[&key];
+            Ok(Segment{start,landing:line.to.clone(),metres_before_end})
+        };
+        let k=match row.binary_search_by_key(&to,|r|r.0){
+            Ok(k)=>{
+                if row[k].1.start!=start{row[k].1=build()?;}
+                k
+            }
+            Err(k)=>{row.insert(k,(to,build()?));k}
+        };
+        let s=&row[k].1;
         let time=s.metres_before_end.map_or(0,|m|m/speed+1);
         #[cfg(test)] {
             let line=self.line(pos,self.geo.name(to))?;

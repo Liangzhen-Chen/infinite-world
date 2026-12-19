@@ -27,9 +27,8 @@ impl Belief<'_>{
         if self.products.needs_vessel(name){return free(v,self.items,self.recall,self.products,self.parameters,name);}
         let mass=self.items[name].mass;
         if mass<=0{return 0;}
-        let carried=v.lots.iter().filter(|(_,l)|l.place.is_none()).filter_map(|(_,l)|self.items.get(&l.resource).map(|it|it.mass as i128*l.qty)).sum::<i128>();
         let max=ceiling(v.motion.capacity as i128,mass) as i128+1;
-        v.motion.unslowed(&self.parameters.speed,self.scale,carried,mass,max)
+        v.motion.unslowed(&self.parameters.speed,self.scale,self.carried_mass(),mass,max)
     }
 
     fn memory_at(&self,site:Site,index:usize)->Option<&Experience>{
@@ -40,8 +39,7 @@ impl Belief<'_>{
         if let Some(m)=self.memory_at(t.site,index){
             return m.stuck.is_none_or(|w|v.body.gravity(index)>w).then_some(m.resource.as_str());
         }
-        let helps=|name:&str|self.items.get(name).is_some_and(|it|
-            it.supply[&v.body.species].get(&v.body.needs[index].id).is_some_and(|&n|n>0));
+        let helps=|name:&str|self.nutrition_at(index,name)>0;
         if self.residence==Some(t.place){
             let (stocked,hit)=v.home_supply(self.items,self.products,self.parameters,t.site,index);
             if stocked{return hit;}
@@ -143,10 +141,12 @@ impl Belief<'_>{
             let (key,l)=v.lots[i];
             Plan::Start(Action::Stow{direction:Direction::Pick,owner:l.owner.clone(),key:key.clone(),qty:1,to:None},self.parameters.stow_minutes)
         };
-        for n in &v.body.needs{
+        for (idx,n) in v.body.needs.iter().enumerate(){
             let Some(until)=Self::pack_for(n,trip,self.day) else{continue;};
-            let piece=|name:&str|self.items.get(name).and_then(|it|it.supply[&v.body.species].get(&n.id))
-                .map_or(0,|&s|ratio(s,UNIT,n.reserve).max(0));
+            let piece=|name:&str|{
+                let s=self.nutrition_at(idx,name);
+                if s>0{ratio(s,UNIT,n.reserve)}else{0}
+            };
             let have=v.lots.iter().filter(|(_,l)|l.place.is_none()).map(|(_,l)|piece(&l.resource) as i128*l.qty).sum::<i128>();
             if n.awake>0&&have>0&&ceiling(have*self.day as i128,n.awake)>=2*trip-until{continue;}
             if let Some(&(i,_))=self.filled.iter().find(|&&(i,g)|self.available_vessel(i)&&piece(self.products.name(g))>0){
@@ -160,7 +160,7 @@ impl Belief<'_>{
             if let Some(t)=self.trips.iter().find(|t|near(t)&&t.products.iter().any(|&name|piece(name)>0&&self.spare(name)>0)){
                 return Some(go(t));
             }
-            if v.lots.iter().any(|(_,l)|l.place.is_none()&&self.items.get(&l.resource).is_some_and(|it|!it.fits.is_empty())){continue;}
+            if v.lots.iter().any(|(_,l)|l.place.is_none()&&l.good.is_some_and(|g|self.products.container[g.0])){continue;}
             for (i,(_,l)) in v.lots.iter().enumerate(){
                 if !self.available_vessel(i){continue;}
                 let fits=|r:&str|piece(r)>0&&holds(&self.items[&l.resource],r)>0;
@@ -176,10 +176,10 @@ impl Belief<'_>{
         let v=&self.view;
         if self.residence!=Some(v.site){return None;}
         let mut lots=v.lots.iter().filter_map(|&(key,l)|{
-            if l.place.is_some()||l.owner!=v.id||self.items.get(&l.resource)?.fits.is_empty(){return None;}
+            if l.place.is_some()||l.owner!=v.id||!self.products.container[l.good?.0]{return None;}
             if !l.loose&&l.holding.as_deref()!=self.parameters.stow["carryKind"].as_str(){return None;}
             if l.loose{
-                let g=self.products.id[&l.resource];
+                let g=l.good?;
                 if self.recall.orders.iter().any(|&(k,_,t)|k==g&&t.fresh(self.parameters,v.minute))||
                     !intent.drop_job&&self.recall.job.is_some_and(|o|o.want==g){return None;}
             }

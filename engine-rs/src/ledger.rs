@@ -1,6 +1,7 @@
 use crate::{body::{Body, Table}, data::{County,Fit}};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use std::borrow::Cow;
 
 pub type Refusal = &'static str;
 pub const DENIED: Refusal = "E-ACT-PRECONDITION";
@@ -58,6 +59,16 @@ pub struct Ledger {
     // 仅缓存放在脚下的器具拿起一件时会带出的货种。器具和可盛物的每次变动都失效。
     #[serde(skip)]
     packed:std::cell::RefCell<Table<Table<Vec<crate::index::Good>>>>,
+}
+
+// 单笔事务内保留原有批次的字典序，仅复制被改的批次。空位留到提交时再删。
+struct Batch<'a>{
+    key:Cow<'a,str>,
+    lot:Option<Cow<'a,Lot>>,
+}
+fn stage<'a>(goods:&'a Table<Table<Lot>>,owner:&str)->Vec<Batch<'a>>{
+    let Some(row)=goods.get(owner) else{return vec![]};
+    row.iter().map(|(key,l)|Batch{key:Cow::Borrowed(key),lot:Some(Cow::Borrowed(l))}).collect()
 }
 
 impl Ledger {
@@ -277,20 +288,29 @@ impl Ledger {
     }
 
     pub fn room(&self, c: &County, id: &str, product: &str, skip: Option<&str>) -> Result<i128, Refusal> {
+        Self::space(c,product,self.held(id).filter(|(k,_)|Some(k.as_str())!=skip).map(|(_,l)|l))
+    }
+    fn space<'a>(c:&County,product:&str,lots:impl Iterator<Item=&'a Lot>)->Result<i128,Refusal>{
         let mut room = 0;
-        for (key,lot) in self.held(id).filter(|(k,l)| l.place.is_none() && Some(k.as_str()) != skip) {
+        for lot in lots.filter(|l|l.place.is_none()) {
             room += lot.qty * Self::capacity(c,lot,product)?;
             if lot.resource == product { room -= lot.qty; }
-            let _ = key;
         }
         Ok(room)
     }
 
     pub fn reachable(&self, actor: &str, body: &Body, place: &str, home:Option<&str>) -> Vec<(&String, &Lot)> {
-        let mut out: Vec<_> = self.held(actor).filter(|(_,l)| l.spendable && l.place.as_deref().is_none_or(|p| p == place)).collect();
+        let mut out:Vec<(&String,&Lot)>=Vec::new();
+        if let Some(row)=self.goods.get(actor){
+            out.reserve(row.len());
+            out.extend(row.iter().filter(|(_,l)|l.spendable&&l.place.as_deref().is_none_or(|p|p==place)));
+        }
         if home!=Some(place){return out;}
         for holder in &body.household {
-            out.extend(self.held(holder).filter(|(_,l)| l.spendable && l.place.as_deref() == Some(place)));
+            if let Some(row)=self.goods.get(holder){
+                out.reserve(row.len());
+                out.extend(row.iter().filter(|(_,l)|l.spendable&&l.place.as_deref()==Some(place)));
+            }
         }
         out
     }
@@ -347,18 +367,21 @@ impl Ledger {
             let good = &leg.resource;
             let mut piece = match &leg.from {
                 Source::Lot(owner,key) => {
-                    let row = staged.entry(owner.clone()).or_insert_with(|| self.goods.get(owner).cloned().unwrap_or_default());
-                    let lot = row.get_mut(key).ok_or(DENIED)?;
+                    let row=staged.entry(owner.clone()).or_insert_with(||stage(&self.goods,owner));
+                    let i=row.binary_search_by(|b|b.key.as_ref().cmp(key)).map_err(|_|DENIED)?;
+                    let slot=&mut row[i].lot;
+                    let lot=slot.as_deref().ok_or(DENIED)?;
                     if !lot.spendable || lot.resource != *good || lot.qty < leg.qty || (!lot.loose && lot.qty != leg.qty) {
                         return Err(DENIED);
                     }
-                    let part = lot.clone();
-                    lot.qty -= leg.qty;
-                    if lot.qty == 0 {
+                    if lot.qty==leg.qty{
                         if lot.place.is_some(){moved.push((owner.clone(),key.clone()));}
-                        row.remove(key);
+                        slot.take().unwrap().into_owned()
+                    }else{
+                        let part=lot.clone();
+                        slot.as_mut().unwrap().to_mut().qty-=leg.qty;
+                        part
                     }
-                    part
                 }
                 src => {
                     match src {
@@ -382,9 +405,10 @@ impl Ledger {
                 piece.qty = leg.qty;
                 piece.owner.clone_from(owner);
                 piece.place.clone_from(place);
-                let row = staged.entry(owner.clone()).or_insert_with(|| self.goods.get(owner).cloned().unwrap_or_default());
+                let row=staged.entry(owner.clone()).or_insert_with(||stage(&self.goods,owner));
                 if piece.loose {
-                    if let Some(lot) = row.values_mut().find(|l| l.loose && l.resource == *good && l.purpose == piece.purpose && l.place == *place) {
+                    if let Some(lot)=row.iter_mut().filter_map(|b|b.lot.as_mut()).find(|l|l.loose&&l.resource==*good&&l.purpose==piece.purpose&&l.place==*place){
+                        let lot=lot.to_mut();
                         lot.qty = lot.qty.checked_add(piece.qty).ok_or(INVALID)?;
                         continue;
                     }
@@ -393,22 +417,26 @@ impl Ledger {
                 }
                 let key = format!("{}/{}/{}", piece.purpose, piece.resource, piece.key);
                 if place.is_some(){moved.push((owner.clone(),key.clone()));}
-                if row.insert(key, piece).is_some() { return Err("E-LEDGER-UNBALANCED"); }
+                match row.binary_search_by(|b|b.key.as_ref().cmp(&key)){
+                    Ok(i) if row[i].lot.is_some()=>return Err("E-LEDGER-UNBALANCED"),
+                    Ok(i)=>row[i].lot=Some(Cow::Owned(piece)),
+                    Err(i)=>row.insert(i,Batch{key:Cow::Owned(key),lot:Some(Cow::Owned(piece))}),
+                }
             } else {
                 *out.entry(good.clone()).or_default() += leg.qty;
             }
         }
-        let changed = Ledger {goods: staged, ..Ledger::default()};
         for holder in check {
-            for lot in changed.carried(&holder) {
+            let lots=||staged[&holder].iter().filter_map(|b|b.lot.as_deref());
+            for lot in lots().filter(|l|l.place.is_none()) {
                 if lot.good.is_some_and(|g|c.products.vessel[g.0])
-                    && changed.room(c, &holder, &lot.resource, None)? < 0 { return Err(DENIED); }
+                    && Self::space(c,&lot.resource,lots())? < 0 { return Err(DENIED); }
             }
         }
         for pair in moved {
             let (owner,key)=&pair;
             let before=self.goods.get(owner).and_then(|row|row.get(key)).and_then(|l|l.place.as_ref());
-            let after=changed.goods[owner].get(key).and_then(|l|l.place.as_ref());
+            let after=staged[owner].iter().find(|b|b.key.as_ref()==key).and_then(|b|b.lot.as_deref()).and_then(|l|l.place.as_ref());
             if before==after{continue;}
             if let Some(site)=before{
                 if let Some(ids)=self.ground.get_mut(site){
@@ -419,9 +447,20 @@ impl Ledger {
             if let Some(site)=after{self.ground.entry(site.clone()).or_default().insert(pair);}
         }
         let packing=legs.iter().any(|leg|c.products.id.get(&leg.resource).is_none_or(|g|c.products.packing_input[g.0]));
-        for (owner,row) in changed.goods {
+        let changes:Vec<_>=staged.into_iter().map(|(owner,row)|{
+            let edits:Vec<_>=row.into_iter().filter_map(|b|match b.lot{
+                Some(Cow::Borrowed(_))=>None,
+                Some(Cow::Owned(l))=>Some((b.key.into_owned(),Some(l))),
+                None=>Some((b.key.into_owned(),None)),
+            }).collect();
+            (owner,edits)
+        }).collect();
+        for (owner,edits) in changes {
             self.changed(c,&owner,packing);
-            self.goods.insert(owner,row);
+            let row=self.goods.entry(owner).or_default();
+            for (key,change) in edits{
+                if let Some(l)=change{row.insert(key,l);}else{row.remove(&key);}
+            }
         }
         self.next = next;
         for (unit, stocks) in from_stock {

@@ -1,6 +1,7 @@
 use crate::{body::Table, data::{County,Source},game::Actor};
 use serde::{Serialize,Serializer};
 use std::ops::{Index,IndexMut};
+use std::collections::HashMap;
 
 #[derive(Copy,Clone,PartialEq,Eq,PartialOrd,Ord,Serialize,Debug,serde::Deserialize)]
 pub struct Person(pub usize);
@@ -13,7 +14,8 @@ pub struct Tap(pub usize);
 pub struct Population{
     rows:Vec<Actor>,
     names:Vec<String>,
-    lookup:Table<Person>,
+    // 反查表只按名取值。编号和所有遍历顺序仍取自排序后的 names。
+    lookup:HashMap<String,Person>,
     recent:std::cell::Cell<Option<Person>>,
 }
 impl Population{
@@ -68,7 +70,7 @@ impl Serialize for Population{
 #[derive(Default)]
 pub struct Geography{
     pub names:Vec<String>,
-    pub by_name:Table<Site>,
+    pub by_name:HashMap<String,Site>,
     pub adjacent:Vec<Vec<Site>>,
     pub nearby:Vec<Vec<Tap>>,
     pub direct:Vec<Vec<Tap>>,
@@ -87,7 +89,7 @@ impl Geography{
     }
     pub fn compile(c:&County)->Self{
         let names:Vec<_>=c.places.keys().cloned().collect();
-        let by_name:Table<_>=names.iter().enumerate().map(|(i,n)|(n.clone(),Site(i))).collect();
+        let by_name:HashMap<_,_>=names.iter().enumerate().map(|(i,n)|(n.clone(),Site(i))).collect();
         let mut direct=vec![vec![];names.len()];
         let mut sources=Vec::new();
         for (place,rows) in &c.sources{
@@ -130,7 +132,7 @@ pub struct Products{
     pub plain:Vec<bool>,
     pub recipes:Vec<String>,
     pub names:Vec<String>,
-    pub id:Table<Good>,
+    pub id:HashMap<String,Good>,
     pub made:Vec<bool>,
     pub solid:Vec<bool>,
     pub medium:Vec<bool>,
@@ -149,7 +151,7 @@ pub struct Products{
 impl Products{
     pub fn compile(c:&County)->Self{
         let names:Vec<_>=c.items.keys().cloned().collect();
-        let id:Table<Good>=names.iter().enumerate().map(|(k,n)|(n.clone(),Good(k))).collect();
+        let id:HashMap<_,_>=names.iter().enumerate().map(|(k,n)|(n.clone(),Good(k))).collect();
         let mut vessel=vec![false;names.len()];
         let mut made=vessel.clone();
         let mut solid=vessel.clone();

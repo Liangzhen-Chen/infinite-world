@@ -83,7 +83,7 @@ impl Belief<'_>{
 
     pub(super) fn missing_goods(&self,intent:&mut super::work::Intent){
         let v=&self.view;
-        let Some((key,pay))=v.lots.iter().filter(|(_,l)|l.place.is_none()&&l.loose&&self.items.get(&l.resource).is_some_and(|it|it.medium))
+        let Some((key,pay))=v.lots.iter().filter(|(_,l)|l.place.is_none()&&l.loose&&l.good.is_some_and(|g|self.products.medium[g.0]))
             .max_by_key(|(_,l)|l.qty) else{return;};
         for &(g,_) in self.recall.wants.iter().chain(self.kin.iter().flat_map(|k|&k.wants)){
             let name=self.products.name(g);
@@ -156,6 +156,7 @@ impl Belief<'_>{
     }
 
     fn material_cost(&self,name:&str,coin:&str,qty:i128)->i128{
+        if !self.products.made[self.products.id[name].0]{return 0;}
         self.recipes.values().filter_map(|r|{
             let out=r.outputs.iter().find(|p|p.resource==name)?;
             let mut batch=0;
@@ -305,11 +306,11 @@ impl Belief<'_>{
         }){
             // 按完整候选集取最小计价货币，只为本人有可交割货批的候选分配排序空间。
             if o.goods.gives_money&&coin.is_none_or(|g|o.goods.give<g){coin=Some(o.goods.give);}
-            if let Some((key,_))=v.lots.iter().find(|(_,l)|l.owner==v.id&&l.place.is_none()&&l.resource==o.want&&l.loose&&l.qty>=o.want_qty as i128){
+            if let Some((key,_))=v.lots.iter().find(|(_,l)|l.good==Some(o.goods.want)&&l.place.is_none()&&l.loose&&l.qty>=o.want_qty as i128&&l.owner==v.id){
                 offers.push((o,key));
             }
         }
-        offers.sort_by(|(a,_),(b,_)|b.reply.cmp(&a.reply).then_with(||self.worth(coin,Order::seen(self,a),a.want_qty,Order::seen(self,b),b.want_qty)));
+        offers.sort_unstable_by(|(a,_),(b,_)|b.reply.cmp(&a.reply).then_with(||self.worth(coin,Order::seen(self,a),a.want_qty,Order::seen(self,b),b.want_qty)));
         for (o,key) in offers{
             let qty=o.want_qty as i128;
             let order=Order::seen(self,o);
@@ -353,7 +354,7 @@ impl Belief<'_>{
     pub(super) fn bids(&self,needs:&[(usize,i64)],intent:&mut super::work::Intent){
         if needs.is_empty(){return;}
         let v=&self.view;
-        let Some((key,pay))=v.lots.iter().filter(|(_,l)|l.place.is_none()&&l.owner==v.id&&l.loose&&self.items.get(&l.resource).is_some_and(|r|r.medium))
+        let Some((key,pay))=v.lots.iter().filter(|(_,l)|l.place.is_none()&&l.owner==v.id&&l.loose&&l.good.is_some_and(|g|self.products.medium[g.0]))
             .max_by(|(ka,a),(kb,b)|a.qty.cmp(&b.qty).then(kb.cmp(ka))) else{return};
         for &(i,severity) in needs{
             let Some(good)=self.known_item(i) else{continue};
@@ -409,10 +410,14 @@ impl Belief<'_>{
         if needs.is_empty()&&self.recall.market!=Some(self.location){return None;}
         let mut answer=None;
         let mut offers:Vec<_>=v.offers.iter().filter(|o|!o.mine&&!o.busy&&o.goods.wants_money&&!o.goods.gives_money).collect();
-        offers.sort_by(|a,b|a.reply.cmp(&b.reply).then((a.want_qty as i128*b.qty as i128).cmp(&(b.want_qty as i128*a.qty as i128))).then(a.seq.cmp(&b.seq)));
+        offers.sort_unstable_by(|a,b|a.reply.cmp(&b.reply).then((a.want_qty as i128*b.qty as i128).cmp(&(b.want_qty as i128*a.qty as i128))).then(a.seq.cmp(&b.seq)));
+        let mut payment=None;
         for o in offers{
-            let Some((key,lot))=v.lots.iter().filter(|(_,l)|l.owner==v.id&&l.place.is_none()&&l.loose&&l.resource==o.want)
-                .max_by(|(ka,a),(kb,b)|a.qty.cmp(&b.qty).then(kb.cmp(ka))) else{continue;};
+            if !matches!(payment,Some((coin,_)) if coin==o.goods.want){
+                payment=Some((o.goods.want,v.lots.iter().filter(|(_,l)|l.good==Some(o.goods.want)&&l.place.is_none()&&l.loose&&l.owner==v.id)
+                    .max_by(|(ka,a),(kb,b)|a.qty.cmp(&b.qty).then(kb.cmp(ka)))));
+            }
+            let Some((key,lot))=payment.unwrap().1 else{continue;};
             let Some(t)=self.buy_terms(needs,o,lot.qty) else{continue;};
             let g=o.qty as i128;
             let x=o.want_qty as i128;
