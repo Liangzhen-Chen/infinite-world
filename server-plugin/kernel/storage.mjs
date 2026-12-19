@@ -197,7 +197,7 @@ export function deleteMatch(engine, state, pattern, segs, tx) {
   deleteAt(state, segs, tx);
 }
 
-/** 已核过的路径或路径值内的映射项，删空一并收起。 @param {any} state @param {readonly string[]} segs @param {any} tx */
+/** 已核过的路径或路径值内的映射项，删空一并收起。 @param {object} state @param {readonly string[]} segs @param {import('./transaction.mjs').WriteScope} tx */
 function deleteAt(state, segs, tx) {
   /** @type {any[]} */
   const chain = [state];
