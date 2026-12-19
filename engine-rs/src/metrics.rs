@@ -59,6 +59,7 @@ impl crate::game::Game {
             }
         }
         let (sites,empty,entries)=self.ledger.ground_counts();
+        add("packedIndex",self.ledger.packed_count());
         add("groundSites",sites);add("emptyGround",empty);add("groundIndex",entries);
         add("offers",self.offers.len());
         for (key,n) in ["byPlace","byMaker","talk","hearing","until"].into_iter().zip(self.book.sizes()){add(key,n);}

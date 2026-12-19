@@ -52,9 +52,15 @@ pub struct Ledger {
     versions:Vec<u64>,
     #[serde(skip)]
     pub revision:u64,
+    // 仅缓存放在脚下的器具拿起一件时会带出的货种。有效期截至该持有人下一笔过账。
+    #[serde(skip)]
+    packed:std::cell::RefCell<Table<Table<Vec<crate::index::Good>>>>,
 }
 
 impl Ledger {
+    pub(crate) fn packed_count(&self)->usize{
+        self.packed.borrow().values().map(|row|row.len()).sum()
+    }
     pub(crate) fn ground_counts(&self)->(usize,usize,usize){
         (self.ground.len(),self.ground.values().filter(|s|s.is_empty()).count(),self.ground.values().map(BTreeSet::len).sum())
     }
@@ -66,6 +72,7 @@ impl Ledger {
     }
     fn changed(&mut self,c:&County,owner:&str){
         self.revision+=1;
+        self.packed.get_mut().remove(owner);
         if let Ok(slot)=c.agent_names.binary_search_by(|s|s.as_str().cmp(owner)){
             if self.versions.is_empty(){self.versions.resize(c.agent_names.len(),0);}
             self.versions[slot]+=1;
@@ -76,6 +83,7 @@ impl Ledger {
     }
 
     pub fn reindex(&mut self){
+        self.packed.get_mut().clear();
         self.ground.clear();
         for (owner,row) in &self.goods {
             for (key,l) in row {
@@ -88,6 +96,7 @@ impl Ledger {
 
     pub fn index_owner(&mut self,owner:&str,add:bool){
         self.revision+=1;
+        self.packed.get_mut().remove(owner);
         // 终止和重塑会直接移交整批财物，旧交货判断全部失效。
         if !add{for v in &mut self.versions{*v+=1;}}
         let Some(row)=self.goods.get(owner) else{return};
@@ -136,6 +145,24 @@ impl Ledger {
             Some(Fit::Missing(_))=>Err(UNKNOWN),
             None=>Ok(0)
         }
+    }
+
+    pub(crate) fn project_vessel(&self,c:&County,index:usize,key:&str,lot:&Lot,
+        out:&mut Vec<(usize,crate::index::Good)>)->Result<(),Refusal>{
+        debug_assert!(lot.place.is_some());
+        let mut cache=self.packed.borrow_mut();
+        let compute=||self.contents(c,&lot.owner,key,1).map(|legs|
+            legs.iter().map(|leg|c.products.id[&leg.resource]).collect::<Vec<_>>());
+        if let Some(goods)=cache.get(&lot.owner).and_then(|m|m.get(key)){
+            #[cfg(test)]
+            assert_eq!(goods,&compute()?,"stale container {key}");
+            out.extend(goods.iter().map(|&g|(index,g)));
+        }else{
+            let goods=compute()?;
+            out.extend(goods.iter().map(|&g|(index,g)));
+            cache.entry(lot.owner.clone()).or_default().insert(key.into(),goods);
+        }
+        Ok(())
     }
 
     // 与容器分配的排序相同，先逐件物再散货。同批取最后几件，按账户顺序搬里面的货。

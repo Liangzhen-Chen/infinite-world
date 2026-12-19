@@ -3,10 +3,10 @@ use std::{cell::RefCell,time::{Instant,Duration}};
 
 #[derive(Copy,Clone,Debug)]
 pub enum Phase{Tick,Order,Settlement,Projection,LocalChoice,Travel,FullChoice,Start,Memory,
-    Perception,Household,Equipment,Draws,Quotes,Arrival,Storage,Observation,Welcome}
+    Perception,Household,Equipment,Draws,Quotes,Packing,Itinerary,Skills,Arrival,Storage,Observation,Welcome}
 use Phase::*;
-const PARTS:[Phase;18]=[Tick,Order,Settlement,Projection,LocalChoice,Travel,FullChoice,Start,Memory,
-    Perception,Household,Equipment,Draws,Quotes,Arrival,Storage,Observation,Welcome];
+const PARTS:[Phase;21]=[Tick,Order,Settlement,Projection,LocalChoice,Travel,FullChoice,Start,Memory,
+    Perception,Household,Equipment,Draws,Quotes,Packing,Itinerary,Skills,Arrival,Storage,Observation,Welcome];
 
 thread_local!{
     static ON:std::cell::Cell<bool>=const {std::cell::Cell::new(cfg!(test))};

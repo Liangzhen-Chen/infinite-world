@@ -437,9 +437,35 @@ impl Game {
         let actor=&self.actors[id];
         if actor.busy()&&matches!(op,"offer.counter"|"offer.accept"){return Err("E-ACT-BUSY");}
         if actor.away() {return Err("E-ACT-CAPACITY");}
+        let add=|minutes:i64|now.checked_add(minutes).filter(|v|*v>now && *v<1i64<<53).ok_or(INVALID);
+        if matches!(op,"offer.cancel"|"offer.renew"){
+            let key=s.targets.get("offer").ok_or(DENIED)?;
+            let o=self.offers.get(key).filter(|o|o.maker==id).ok_or(DENIED)?;
+            if op=="offer.cancel"{
+                self.metrics.cancelled+=1;
+                self.close_word(key);
+            }else{
+                if o.party.is_some(){return Err("why_word_not_renewable");}
+                if o.place!=actor.site{return Err("why_not_same_place");}
+                let lot=self.ledger.goods.get(id).and_then(|m|m.get(&o.from))
+                    .filter(|lot|lot.resource==o.give).ok_or("why_not_enough")?;
+                self.give_lot(c,id,&o.from,lot,o.qty)?;
+                let expiry=add(s.numbers["minutes"])?;
+                let prior=o.expires;
+                if expiry<=prior{return Err(INVALID);}
+                // 公开挂单的地点、双方和交付条件不变。把原单号挪到新的到期桶。
+                let bucket=self.book.until.get_mut(&prior).unwrap();
+                let tag=bucket.take(key).unwrap();
+                if bucket.is_empty(){self.book.until.remove(&prior);}
+                self.book.until.entry(expiry).or_default().insert(tag);
+                self.offers.get_mut(key).unwrap().expires=expiry;
+                self.metrics.renew+=1;
+                if self.metrics.trace.is_some(){eprintln!("EXCHANGE {}",json!([now,id,op,key,prior,expiry]));}
+            }
+            return Ok(json!({}));
+        }
         let site=actor.site.clone();
         let old=s.targets.get("offer").and_then(|key|self.offers.get(key)).cloned();
-        let add=|minutes:i64|now.checked_add(minutes).filter(|v|*v>now && *v<1i64<<53).ok_or(INVALID);
         let mut party=None;
         let mut thread=None;
         let mut hear=now;
@@ -447,27 +473,6 @@ impl Game {
         let mut replied=None;
         let (want,expires)=match op {
             "offer.post"=>(s.targets["want"].clone(),add(s.numbers["minutes"])?),
-            "offer.cancel"|"offer.renew"=>{
-                let o=old.filter(|o|o.maker==id).ok_or(DENIED)?;
-                if op=="offer.cancel"{
-                    self.metrics.cancelled+=1;
-                    self.close_word(&o.id);
-                }else{
-                    if o.party.is_some(){return Err("why_word_not_renewable");}
-                    if o.place!=site{return Err("why_not_same_place");}
-                    if !self.ledger.goods.get(id).and_then(|m|m.get(&o.from)).is_some_and(|lot|lot.resource==o.give){return Err("why_not_enough");}
-                    self.handover(c,id,&o.from,o.qty)?;
-                    let expiry=add(s.numbers["minutes"])?;
-                    if expiry<=o.expires{return Err(INVALID);}
-                    let entry=self.offers.get_mut(&o.id).unwrap();
-                    self.book.remove(&self.actors,entry);
-                    entry.expires=expiry;
-                    self.book.add(&self.actors,entry);
-                    self.metrics.renew+=1;
-                    if self.metrics.trace.is_some(){eprintln!("EXCHANGE {}",json!([now,id,op,o.id,o.expires,expiry]));}
-                }
-                return Ok(json!({}));
-            }
             "offer.accept"|"offer.counter"=>{
                 let o=old.as_ref().filter(|o|o.visible(id,&site,now) && o.maker!=id).ok_or(DENIED)?;
                 self.face(id,&o.maker)?;

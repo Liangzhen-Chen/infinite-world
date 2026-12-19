@@ -276,20 +276,22 @@ impl Game{
         let equipment=Phase::Equipment.start();
         let mut picking=vec![];
         let mut filled=vec![];
+        let itinerary=Phase::Itinerary.start();
         // 只有途中需要补给才会取出已经装好的器具。保留账户顺序和原有的分配错误。
-        if let Some(market)=a.recall.market.filter(|&m|visit&&m!=a.location&&v.lots.iter().any(|(_,l)|l.place.is_some())){
+        let market_time=a.recall.market.filter(|&m|visit&&m!=a.location&&v.lots.iter().any(|(_,l)|l.place.is_some())).and_then(|market|{
             v.speed=self.ledger.speed(c,id,&v.body);
-            if let Ok((time,_))=c.journey(a.location,&a.pos,market,v.minute,v.speed){
-                if v.body.needs.iter().any(|n|Belief::pack_for(n,time.max(1),c.day).is_some()){
-                    for (index,&(key,lot)) in v.lots.iter().enumerate(){
-                        if lot.place.is_none()||!c.items.get(&lot.resource).is_some_and(|it|!it.fits.is_empty()){continue;}
-                        for leg in self.ledger.contents(c,&lot.owner,key,1)?{
-                            filled.push((index,c.products.id[&leg.resource]));
-                        }
-                    }
-                }
+            c.journey(a.location,&a.pos,market,v.minute,v.speed).ok().map(|(dt,_)|dt.max(1))
+        });
+        drop(itinerary);
+        let packing=Phase::Packing.start();
+        if market_time.is_some_and(|dt|v.body.needs.iter().any(|n|Belief::pack_for(n,dt,c.day).is_some())){
+            for (index,&(key,lot)) in v.lots.iter().enumerate(){
+                if lot.place.is_none()||!c.items.get(&lot.resource).is_some_and(|it|!it.fits.is_empty()){continue;}
+                self.ledger.project_vessel(c,index,key,lot,&mut filled)?;
             }
         }
+        drop(packing);
+        let skills=Phase::Skills.start();
         let mut craft=vec![];
         let job_offer=v.offers.iter().any(|o|!o.mine&&!o.busy&&!o.reply&&c.products.made[o.goods.want.0]);
         if job_offer&&a.recall.market==Some(a.location)||
@@ -313,6 +315,7 @@ impl Game{
                 craft.push((name.as_str(),&c.recipes[name],skill));
             }
         }
+        drop(skills);
         if v.lots.iter().any(|(_,l)|l.place.is_some()){
             for other in self.family_here(self.actors.id(id)){
                 let b=&self.actors[other];
@@ -500,6 +503,15 @@ impl Game{
                     "offers":v.offers.iter().map(|o|(o.id,o.give,o.qty,o.want,o.want_qty,o.busy,o.answerable)).collect::<Vec<_>>() }));
             }
             if self.metrics.trace.is_some(){
+                if belief.residence==Some(belief.view.site)&&belief.view.lots.iter().any(|(_,l)|
+                    l.place.is_none()&&l.loose&&c.items.get(&l.resource).is_some_and(|it|
+                        it.trade&&!it.medium&&!it.supply[&belief.view.body.species].is_empty()&&!c.products.drawn[c.products.id[&l.resource].0])){
+                    let b=&belief;
+                    let stock:Vec<_>=b.pantry.iter().map(|&(g,n)|(b.products.name(g),n,b.surplus(b.products.name(g)))).collect();
+                    let reports:Vec<_>=b.kin.iter().map(|r|(self.actors.name(r.id),r.seen.minute,&r.carried)).collect();
+                    let here:Vec<_>=b.view.lots.iter().map(|(_,l)|(&l.resource,l.qty,l.place.is_none())).collect();
+                    eprintln!("HOME {}",serde_json::json!([self.minute,id,stock,here,reports,b.daily,b.recall.buffer]));
+                }
                 if let Plan::Start(action@Action::Stow{..},_)=&plan{
                     eprintln!("STOW {}",serde_json::json!([self.minute,id,action,belief.recall.stall,
                         belief.kin.iter().map(|r|&r.stall).collect::<Vec<_>>()]));
