@@ -147,7 +147,7 @@ impl Belief<'_>{
         self.lasts(o.give,o.qty.into())>=spent
     }
 
-    fn minutes(&self)->i64{self.parameters.stow["minutes"].as_i64().unwrap()}
+    fn minutes(&self)->i64{self.parameters.stow_minutes}
 
     pub(super) fn deliver(&self)->Option<Plan>{
         let v=&self.view;

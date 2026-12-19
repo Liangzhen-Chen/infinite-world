@@ -44,6 +44,7 @@ impl Game{
         let id=&c.agent_names[i.0];
         if phase=="settle"{
             if self.actors[i].activity.is_none(){return Ok(json!({}));}
+            #[cfg(test)] let _span=crate::phases::Phase::Settlement.start();
             self.settle(c,id)
         }else{
             self.actors[i].wake=None;
@@ -54,6 +55,7 @@ impl Game{
 
     fn round(&mut self,c:&County,watch:Option<&str>,settled:&mut Option<Result<Value,Refusal>>)->Result<(),Refusal>{
         let now=self.minute;
+        #[cfg(test)] let sort=crate::phases::Phase::Order.start();
         let mut order=Vec::new();
         while self.due.first_key_value().is_some_and(|(&t,_)|t<=now){
             order.append(&mut self.due.pop_first().unwrap().1);
@@ -66,6 +68,7 @@ impl Game{
             let tail=format!("|{now}|activity_tie");
             order.sort_by_cached_key(|i|prefix.clone().chain_update(&c.agent_names[i.0]).chain_update(&tail).finalize());
         }
+        #[cfg(test)] drop(sort);
         let mut faults=Vec::new();
         let mut ended=Vec::new();
         for phase in ["settle","decide"]{
@@ -120,6 +123,7 @@ impl Game{
                 self.minute=at;
                 self.expire();
                 if at%tick==0 || at%growth==0{
+                    #[cfg(test)] let _span=crate::phases::Phase::Tick.start();
                     for i in self.actors.ids(){
                         if at%tick==0{self.metabolic(c,i)?;}
                         if at%growth==0 && self.actors[i].reshape.is_some(){self.reshape_tick(c,&c.agent_names[i.0])?;}
@@ -161,6 +165,7 @@ impl Game{
             self.checkpoint=Some(serde_json::to_string(self).map_err(|_|UNKNOWN)?);
             return Err("E-WIRE-REPLY");
         }
+        #[cfg(test)] if self.minute==c.at+c.day{crate::phases::report();}
         settled.unwrap_or_else(||Ok(json!({})))
     }
 }

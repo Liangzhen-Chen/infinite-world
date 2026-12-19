@@ -41,18 +41,22 @@ impl Session {
                 ||a.settled<c.at||a.settled>now||a.wake.is_some()&&a.activity.is_some()
                 ||a.wake.is_some()&&(a.lost||a.autonomous.is_none())
                 ||a.familiar.iter().any(|s|s.0>=site_count)
-                ||a.observations.iter().any(|o|o.site.0>=site_count||o.minute>now||
+                ||a.observations.windows(2).any(|w|w[0].site>=w[1].site)
+                ||a.observations.iter().any(|o|o.site.0>=site_count||o.minute<c.at||o.minute>now||
+                    o.stored.iter().any(|l|l.balance<=0)||
                     o.household.iter().any(|(g,q)|g.0>=goods||*q<0)||
                     o.stocks.iter().any(|(tap,q)|tap.0>=c.geo.sources.len()||*q<0))
                 ||a.trials.iter().any(|e|e.site.0>=site_count||e.need>=b.needs.len()||!c.items.contains_key(&e.resource))
+                ||a.recall.buffer!=start.actors[i].recall.buffer&&a.autonomous.is_some()
+                ||a.recall.market.is_some_and(|k|k.0>=site_count)
                 ||a.recall.job.is_some_and(|j|j.site.0>=site_count||j.give.0>=goods||j.want.0>=goods||j.count<=0||j.qty<=0||j.seq>point.offer_seq)
                 ||a.recall.orders.iter().any(|(k,n,t)|k.0>=goods||*n<=0||t.minute>now)
                 ||a.recall.stall.iter().chain(&a.recall.wants).any(|(k,n)|k.0>=goods||*n<0)
                 ||a.recall.goal.is_some_and(|(site,need)|site.0>=site_count||need>=b.needs.len())
-                ||a.recall.kin.iter().any(|k|k.id.0>=c.agent_names.len()||k.daily.len()!=b.needs.len()||
+                ||a.recall.kin.iter().any(|k|k.id.0>=c.agent_names.len()||k.id==i||k.seen.minute>now||k.daily.len()!=b.needs.len()||
                     k.carried.iter().any(|(g,q)|g.0>=goods||*q<0)||
                     k.asks.iter().chain(&k.bids).chain(&k.stall).chain(&k.wants).any(|(g,q)|g.0>=goods||*q<0))
-                ||a.recall.deals.iter().any(|d|d.pieces<1||d.amount<1||d.minute>now||d.site.0>=site_count)
+                ||a.recall.deals.iter().any(|d|d.pieces<1||d.amount<1||d.minute>now||d.site.0>=site_count||!c.items.contains_key(&d.item)||!c.items.get(&d.currency).is_some_and(|r|r.medium))
                 ||b.species!=initial.species||b.speed!=initial.speed||b.mass!=initial.mass
                 ||b.capacity!=initial.capacity||b.stomach!=initial.stomach||b.factors!=initial.factors
                 ||b.meals.iter().any(|m|!c.parameters.emptying.knows(&m.matter)||m.liters<=0||m.liters>b.stomach||m.at<c.at||m.at>now)
@@ -90,6 +94,8 @@ impl Session {
             if id!=&o.id||o.seq>point.offer_seq||o.seq==0||*id!=format!("offer_{}",o.seq)||o.qty<=0||o.want_qty<=0||o.give==o.want||!c.items.contains_key(&o.give)
                 ||!c.items.contains_key(&o.want)||c.agent_names.binary_search(&o.maker).is_err()
                 ||o.party.as_ref().is_some_and(|x|c.agent_names.binary_search(x).is_err())
+                ||o.replied.into_iter().chain(o.previous).any(|(q,r)|q<=0||r<=0)
+                ||o.party.is_some()!=o.thread.is_some()||o.party.is_some()!=o.replied.is_some()
                 ||!c.places.contains_key(&o.place)||o.start>now||o.expires<=now{return Err(CORRUPT);}
         }
         point.checkpoint=Some(bytes.into());

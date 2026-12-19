@@ -142,6 +142,8 @@ pub struct Parameters {
     pub methods: Table<Method>,
     pub max: Table<i64>,
     pub stow: Value,
+    #[serde(skip)]
+    pub stow_minutes:i64,
     pub outfit: Value,
     pub turn: i64,
     pub market: Market,
@@ -219,6 +221,7 @@ impl County {
         c.outdoors=crate::travel::Ground::compile(&mut c);
         c.agent_names=c.residents.keys().cloned().chain(std::iter::once(c.avatar.clone())).collect();
         c.agent_names.sort();
+        c.parameters.stow_minutes=c.parameters.stow["minutes"].as_i64().filter(|t|*t>0).ok_or("missing stow duration")?;
         let p = &c.parameters;
         let records=&c.reshape["records"];
         for key in ["cognition","activity"]{
@@ -231,7 +234,7 @@ impl County {
         }
         if c.reshape["records"]!=*crate::day0::rule(&day.rules,"terminate","records")? ||
             c.reshape["cognition"]==c.reshape["activity"]{return Err("incompatible lifecycle rules".into());}
-        if c.day <= 0 || p.tick <= 0 || c.scale.checked_mul(c.scale) != Some(UNIT)
+        if c.day <= 0 || p.tick <= 0 || p.market.period_days<=0 || p.turn<=0 || p.expiry<=0 || c.scale.checked_mul(c.scale) != Some(UNIT)
             || !(1..=16).contains(&p.digits) || p.stability <= 0 || p.reinforce < UNIT
             || c.residents.is_empty() || c.residents.contains_key(&c.avatar)
             || c.at != day.initial.state["clock"]["minute"].as_i64().ok_or("missing clock")?

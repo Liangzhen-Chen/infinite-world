@@ -197,7 +197,7 @@ impl Game {
                 if lot.qty < qty as i128 || !c.can_stow(direction,lot,id,v.site,&v.body){return Err(DENIED);}
                 if direction==Direction::Pick && c.sources.values().flatten().any(|s|s.vessel&&s.product==lot.resource)
                     && self.ledger.room(c,id,&lot.resource,None)?<qty as i128{return Err(DENIED);}
-                Ok((Action::Stow{direction,owner:owner.clone(),key:key.clone(),qty,to:None},c.parameters.stow["minutes"].as_i64().ok_or(UNKNOWN)?))
+                Ok((Action::Stow{direction,owner:owner.clone(),key:key.clone(),qty,to:None},c.parameters.stow_minutes))
             }
             _=>Err(DENIED)
         }

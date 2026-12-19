@@ -257,18 +257,31 @@ impl Game{
         self.check_goal(c,id);
         self.note_orders(c,id);
         loop{
+            #[cfg(test)] use crate::phases::Phase;
+            #[cfg(test)] let project=Phase::Projection.start();
             let mut intent=work::Intent::default();
             let mut belief=self.projected(c,id)?;
-            if !belief.view.offers.is_empty(){self.routes(c,id,&mut belief);}
-            let plan=match belief.evaluate(&mut intent){
+            #[cfg(test)] drop(project);
+            if !belief.view.offers.is_empty(){
+                #[cfg(test)] let _span=Phase::Travel.start();
+                self.routes(c,id,&mut belief);
+            }
+            #[cfg(test)] let local=Phase::LocalChoice.start();
+            let choice=belief.evaluate(&mut intent);
+            #[cfg(test)] drop(local);
+            let plan=match choice{
                 Some(plan)=>plan,
                 None=>{
+                    #[cfg(test)] let travel=Phase::Travel.start();
                     self.routes(c,id,&mut belief);
+                    #[cfg(test)] drop(travel);
+                    #[cfg(test)] let _span=Phase::FullChoice.start();
                     belief.evaluate(&mut intent).ok_or(UNKNOWN)?
                 }
             };
             #[cfg(test)]
             comparison::record(self,c,id,&plan);
+            #[cfg(test)] let _span=Phase::Start.start();
             let r=&mut self.actors.get_mut(id).unwrap().recall;
             if intent.drop_job||intent.job.is_some(){r.job=intent.job;}
             if !intent.stall.is_empty(){r.stall=intent.stall;}
