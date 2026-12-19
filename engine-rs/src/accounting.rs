@@ -88,7 +88,7 @@ fn balance(g:&Game,from:&Source)->i128{
     }
 }
 
-fn row(id:&str,a:&crate::game::Activity)->serde_json::Value{
+fn intake_row(id:&str,a:&crate::game::Activity)->serde_json::Value{
     let Action::Ingest{from,resource,qty}=&a.action else{unreachable!()};
     let op=if matches!(from,Source::Lot(..)){"ingest"}else{"ingest.stock"};
     json!({"id":id,"op":op,"start":a.started,"due":a.due,"resource":resource,"asked":qty,"actual":null,"code":null})
@@ -104,7 +104,7 @@ pub fn after(g:&Game,id:&str,a:&crate::game::Activity,(have,out):(i128,i128),err
     let Action::Ingest{from,resource,qty}=&a.action else{unreachable!()};
     let actual=have-balance(g,from);
     assert_eq!(actual,g.ledger.outflow.get(resource).copied().unwrap_or_default()-out);
-    let mut r=row(id,a);
+    let mut r=intake_row(id,a);
     if let Some(reason)=error{
         assert_eq!(actual,0);
         assert_eq!(have,0);
@@ -237,7 +237,7 @@ fn county_day_accounting(){
             if let Action::Ingest{resource,qty,..}=&x.action{
                 assert!(x.due>g.minute);
                 *transit.entry(resource.clone()).or_default()+=*qty as i128;
-                meals.push(row(g.actors.name(i),x));
+                meals.push(intake_row(g.actors.name(i),x));
             }
         }
         if a.wake.is_some(){future+=1;}

@@ -41,6 +41,7 @@ const started=new Map();
 const audit=process.env.COUNTY_JS_AUDIT;
 const consumption=ruleValue(e.docData,'health','ingest').eventVerb;
 const meals=new Map(),errors=[];
+let firstChange;
 const key=(id,start)=>JSON.stringify([id,start]);
 function observeEntries(at){
   for(;readEntry<logBook.entries.length;readEntry++){
@@ -117,8 +118,12 @@ const watched={...e,advance:(...args)=>advance(watched,...args),agenda:{...e.age
     const k=key(id,at);
     assert.ok(!meals.has(k)&&effect.qty>0);
     meals.set(k,{id,start:at,due:a.due,op,resource,asked:effect.qty,actual:null,code:null});
-    detail={room:Number(stomachRoom8(e,state,id,at)),courses:needCourses(e,state,id,at).map(n=>
-      [n.row.id,...[n.s,n.takes,n.awake,n.r,pieceRelief(e,state,id,c.items[resource].item,n)].map(Number)])};
+    detail={room:Number(stomachRoom8(e,state,id,at)),courses:needCourses(e,state,id,at).map(n=>{
+      const initial=c.residents[id].body.needs.find(m=>m.id===n.row.id);
+      const then=[initial.awake,initial.reserve],now=[Number(n.awake),Number(n.r)];
+      if(then.some((v,i)=>v!==now[i]))firstChange??={at,id,need:n.row.id,then,now};
+      return [n.row.id,...[n.s,n.takes,n.awake,n.r,pieceRelief(e,state,id,c.items[resource].item,n)].map(Number)];
+    })};
   }
   if(a)started.set(id,[at,a.due,effect]);
   else started.delete(id);
@@ -164,5 +169,6 @@ for(let date=0;date<days+Number(mode==='--through-day');date++){
 if(audit){
   for(const row of meals.values())assert.equal(row.actual===null,row.due>s.clock.minute,JSON.stringify(row));
   assert.ok(meals.size>0);
+  log({intakes:meals.size,firstChange:firstChange??null,errors});
   writeFileSync(audit,JSON.stringify({errors,meals:[...meals.values()]}),{flag:'wx'});
 }
