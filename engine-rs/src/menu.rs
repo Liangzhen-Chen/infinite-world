@@ -44,8 +44,8 @@ impl Game {
                             let ok=match op{
                                 "ingest"=>!item.supply[&v.body.species].is_empty() && v.portion(c,&l.resource,1).is_ok(),
                                 "stow"=>c.direction(primitive).is_some_and(|dir|c.can_stow(dir,l,id,v.site,&v.body)),
-                                "offer.post"=>hand && l.loose && item.trade,
-                                "offer.counter"=>hand && l.loose && item.trade && v.offers.iter().any(|o|o.maker!=id && o.want==l.resource),
+                                "offer.post"=>hand&&self.handover(c,id,k,1).is_ok(),
+                                "offer.counter"=>hand&&self.handover(c,id,k,1).is_ok()&&v.offers.iter().any(|o|!o.mine&&o.answerable&&o.want==l.resource),
                                 _=>false,
                             };
                             if ok {
@@ -90,7 +90,7 @@ impl Game {
                         for (name,item) in &c.items{
                             if !item.trade{continue;}
                             let held=self.ledger.held(id).filter(|(_,l)|l.resource==*name).map(|(_,l)|l.qty).sum::<i128>();
-                            let pin=if held>0{Some("held")}else if v.offers.iter().any(|o|o.maker!=id&&o.give==*name){
+                            let pin=if held>0{Some("held")}else if v.offers.iter().any(|o|!o.mine&&o.give==*name){
                                 Some("offered")
                             }else{None};
                             notes.push(json!({"qty":held.to_string(),"durability":null,"pin":pin}));
@@ -100,12 +100,12 @@ impl Game {
                         choices
                     },
                     "offer"=>v.offers.iter().filter(|o|match op {
-                        "offer.cancel"=>o.maker==id,
-                        "offer.renew"=>o.maker==id&&o.thread.is_none(),
-                        "offer.accept"=>o.maker!=id && self.payment(id,&o.want,o.want_qty).is_some(),
-                        "offer.counter"=>o.maker!=id && v.lots.iter().any(|(_,l)|l.owner==id && l.place.is_none() && l.resource==o.want),
+                        "offer.cancel"=>o.mine,
+                        "offer.renew"=>o.mine&&o.thread.is_none(),
+                        "offer.accept"=>!o.mine&&!o.busy&&self.payment(id,o.want,o.want_qty).is_some_and(|key|self.handover(c,id,&key,o.want_qty).is_ok()),
+                        "offer.counter"=>!o.mine&&o.answerable&&v.lots.iter().any(|(k,l)|l.owner==id&&l.resource==o.want&&self.handover(c,id,k,1).is_ok()),
                         _=>false
-                    }).map(|o|o.id.clone()).collect(),
+                    }).map(|o|o.id.to_owned()).collect(),
                     _=>vec![],
                 };
                 if list.is_empty() {usable=false;}
@@ -113,6 +113,15 @@ impl Game {
             }
             if op=="sleep" && v.body.sleep(c.day).is_none() {usable=false;why=Some("why_not_tired");}
             if usable {
+                for (name,slot) in rule["slots"].as_object().unwrap(){
+                    if let Some(leg)=slot["ofLeg"].as_str(){
+                        let by=slot["of"].as_str().unwrap();
+                        let resources:Vec<_>=r["slots"][by].as_array().unwrap().iter().map(|which|{
+                            v.offers.iter().find(|o|which==o.id).map(|o|if leg=="give"{o.give}else{o.want})
+                        }).collect();
+                        r["numbers"][name]["ofResources"]=json!(resources);
+                    }
+                }
                 v.links(c,&mut r,op);
                 self.suggestions(c,&v,&menu,rule,&mut r);
                 menu.rows.push(r);

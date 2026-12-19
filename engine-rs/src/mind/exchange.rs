@@ -1,5 +1,5 @@
 use super::{Belief,Plan,Selection,Need,UNIT,ratio};
-use crate::trade::Offer;
+use crate::trade::Quote;
 
 fn ceil(x:i128,y:i128)->i128{(x+y-1)/y}
 fn bid_total(wallet:i128,qty:i128,need:i128,reference:Option<i128>,severity:i64)->i128{
@@ -58,11 +58,11 @@ impl Belief<'_>{
             let age=if seller{(v.minute-t)/self.day}else{0};
             ceil(qty*money,units*(1+age) as i128)
         });
-        v.offers.iter().filter(|o|o.maker!=v.id && o.party.is_none() && o.give==good && o.want==coin)
+        v.offers.iter().filter(|o|!o.mine && !o.reply && o.give==good && o.want==coin)
             .map(|o|ceil(o.want_qty as i128*qty,o.qty.into())).chain(mine).min()
     }
 
-    fn concede(&self,o:&Offer,pressure:i64)->i64{
+    fn concede(&self,o:&Quote<'_>,pressure:i64)->i64{
         let v=&self.view;
         let (_,close)=self.parameters.market.hours(v.minute,self.day);
         let horizon=v.body.alarm(self.day,false,true).map(|t|v.minute+t).into_iter().chain(close).min();
@@ -71,18 +71,18 @@ impl Belief<'_>{
         pressure.max(time).clamp(0,UNIT)
     }
 
-    fn can_reply(&self,o:&Offer)->bool{
+    fn can_reply(&self,o:&Quote<'_>)->bool{
         let v=&self.view;
-        if o.maker==v.id{return false;}
-        if o.party.is_some(){return true;}
-        !v.offers.iter().any(|other|other.maker==v.id&&other.thread.as_ref()==Some(&o.id)) &&
+        if o.mine||o.busy{return false;}
+        if o.reply{return true;}
+        !v.offers.iter().any(|other|other.mine&&other.thread==Some(o.id)) &&
         !self.recall.haggle.iter().any(|m|m.site==self.location&&m.offered==o.give&&m.wanted==o.want &&
             v.minute-m.minute<=self.parameters.stability && (o.qty as i128*m.cost as i128)<=m.qty as i128*o.want_qty as i128)
     }
 
-    fn selection(&self,o:&Offer,reply:Option<(&str,i128,i128)>)->Plan{
+    fn selection(&self,o:&Quote<'_>,reply:Option<(&str,i128,i128)>)->Plan{
         let mut s=Selection::default();
-        s.targets.insert("offer".into(),o.id.clone());
+        s.targets.insert("offer".into(),o.id.to_owned());
         if let Some((key,qty,want))=reply{
             s.lot=Some((self.view.id.into(),key.into()));
             s.numbers.insert("qty".into(),qty as i64);
@@ -94,14 +94,14 @@ impl Belief<'_>{
     pub(super) fn sell(&self)->Option<Plan>{
         let v=&self.view;
         let mut answer=None;
-        for o in v.offers.iter().filter(|o|self.can_reply(o)&&self.items[&o.give].medium&&!self.items[&o.want].medium){
+        for o in v.offers.iter().filter(|o|self.can_reply(o)&&self.items[o.give].medium&&!self.items[o.want].medium){
             let qty=o.want_qty as i128;
             let Some((key,_))=v.lots.iter().find(|(_,l)|l.owner==v.id&&l.place.is_none()&&l.resource==o.want&&l.loose&&l.qty>=qty) else{continue;};
             if !self.spare(&o.want,qty){continue;}
             let known=self.prior(&o.want,&o.give,qty,true);
             let wallet=self.owned(&o.give);
             if wallet==0 && known.is_none() && !self.recall.deals.iter().any(|d|d.currency==o.give){continue;}
-            let supply=&self.items[&o.want].supply[&v.body.species];
+            let supply=&self.items[o.want].supply[&v.body.species];
             let pieces=v.body.needs.iter().enumerate().filter_map(|(i,n)|{
                 let relief=ratio(*supply.get(&n.id)?,UNIT,n.reserve);
                 (relief>0).then(||self.buffer(i,relief))
@@ -114,7 +114,7 @@ impl Belief<'_>{
             let price=last.map_or(ask,|n|ask.min(n));
             let moved=last.is_none_or(|n|price<n);
             if o.qty as i128>=price || !moved && o.qty as i128>=floor{return Some(self.selection(o,None));}
-            if moved && answer.is_none(){answer=Some(self.selection(o,Some((key,qty,price))));}
+            if moved && o.answerable && answer.is_none(){answer=Some(self.selection(o,Some((key,qty,price))));}
         }
         answer
     }
@@ -122,8 +122,8 @@ impl Belief<'_>{
     pub(super) fn bid(&self,index:usize,n:&Need)->Option<Plan>{
         let v=&self.view;
         let mut answer=None;
-        for o in v.offers.iter().filter(|o|self.can_reply(o)&&self.items[&o.want].medium){
-            let item=&self.items[&o.give];
+        for o in v.offers.iter().filter(|o|self.can_reply(o)&&self.items[o.want].medium){
+            let item=&self.items[o.give];
             let Some((qty,_,_))=self.portion(n,item,o.qty.into()) else{continue};
             let Some((key,lot))=v.lots.iter().filter(|(_,l)|l.owner==v.id && l.place.is_none() && l.loose && l.resource==o.want)
                 .max_by_key(|(_,l)|l.qty) else{continue;};
@@ -139,12 +139,12 @@ impl Belief<'_>{
             if q==o.qty as i128&&(price>=o.want_qty.into()||!moved&&limit>=o.want_qty.into())&&lot.qty>=o.want_qty.into(){
                 return Some(self.selection(o,None));
             }
-            if moved&&price<=lot.qty&&answer.is_none(){answer=Some(self.selection(o,Some((key,price,q))));}
+            if moved&&o.answerable&&price<=lot.qty&&answer.is_none(){answer=Some(self.selection(o,Some((key,price,q))));}
         }
         if answer.is_some(){return answer;}
         let goal=self.memories.iter().find(|m|m.need==index&&m.seen.fresh(self.parameters,v.minute))?;
         let good=&goal.resource;
-        if !self.items[good].trade || v.offers.iter().any(|o|o.maker==v.id&&o.want==*good){return None;}
+        if !self.items[good].trade || v.offers.iter().any(|o|o.mine&&o.want==*good){return None;}
         let (key,pay)=v.lots.iter().filter(|(_,l)|l.place.is_none()&&l.owner==v.id&&l.loose&&self.items.get(&l.resource).is_some_and(|r|r.medium))
             .max_by_key(|(_,l)|l.qty)?;
         let piece=ratio(*self.items[good].supply[&v.body.species].get(&n.id)?,UNIT,n.reserve);

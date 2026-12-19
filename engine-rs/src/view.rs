@@ -1,5 +1,5 @@
 use crate::{index::{Tap,Site},game::Stored};
-use crate::{body::{Body, Table, UNIT},data::{County, Source},game::{Game, Observation},ledger::{Lot, Refusal, DENIED},trade::Offer,wire::rejected};
+use crate::{body::{Body, Table, UNIT},data::{County, Source},game::{Game, Observation},ledger::{Lot, Refusal, DENIED},trade::Quote,wire::rejected};
 use serde_json::{json,Value};
 
 pub struct LocalStock<'a> {
@@ -18,7 +18,7 @@ pub struct SubjectiveView<'a> {
     pub here: Vec<LocalStock<'a>>,
     pub known:Vec<Site>,
     pub recalled: Vec<(&'a str,&'a Observation)>,
-    pub offers: Vec<&'a Offer>,
+    pub offers: Vec<Quote<'a>>,
     pub speed:i64,
     pub minute:i64,
 }
@@ -123,7 +123,7 @@ impl Game {
         }
         known.sort_unstable();
         known.dedup();
-        let offers=self.offers.values().filter(|o|o.visible(id,&a.site,self.minute)).collect();
+        let offers=self.quotes(id,&a.site);
         SubjectiveView{id,site:&a.site,lots:self.ledger.reachable(id,&body,&a.site),here:self.sources(c,a.location).collect(),known,recalled,
             offers,speed:self.ledger.speed(c,id,&body),body,minute:self.minute}
     }
@@ -191,7 +191,7 @@ impl Game {
                 json!({"skill":key,"base":base as f64/c.scale as f64,"value":value.map(|n|n as f64/c.scale as f64),"band":null})
             }).collect();
             out["recalled"]=json!({"sources":remembered});
-            out["offers"]=json!(v.offers.iter().map(|o|o.shown(id,v.minute)).collect::<Vec<_>>());
+            out["offers"]=json!(v.offers.iter().map(|o|o.shown(v.minute)).collect::<Vec<_>>());
             out["self"]=json!({"subject":id,"reshape":a.reshape.as_ref().map(|r|r.shown(c,self,&a.site)),"accounts":accounts,
                 "carried":carried,"stored":stored,"needs":needs,"holdings":v.body.holdings,"skills":skills});
         } else if body["subject"].as_str().is_some_and(|site|!c.homes.contains_key(site)){return unobserved;}

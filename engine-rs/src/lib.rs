@@ -22,3 +22,5 @@ mod practice;
 mod regression;
 #[cfg(test)]
 mod accounting;
+#[cfg(test)]
+mod exchange_test;
