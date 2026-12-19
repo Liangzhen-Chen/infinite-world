@@ -12,7 +12,7 @@ import { loadLabels } from './labels.mjs';
 /** @typedef {{post: (route: string, body: unknown) => Promise<RawReply>, getJson: (path: string) => Promise<any>, decode: (bytes: Uint8Array) => string}} Net */
 /** @typedef {{root: () => any, el: (tag: string) => any, setTitle: (text: string) => void, viewport?: Window}} Dom */
 /** @typedef {{download: (name: string, bytes: Uint8Array) => void, pick: () => Promise<string | null>}} Files */
-/** @typedef {{net: Net, dom: Dom, files: Files}} Caps */
+/** @typedef {{net: Net, dom: Dom, files: Files, modules?: Array<{key:string, open:Function, render?:Function}>}} Caps */
 
 const WIRE_BODY_BYTES = 'bytes';
 const UNTRANSLATED = 'untranslated';
@@ -742,6 +742,7 @@ export async function mount(caps) {
           return next && reply.result===RESULT_OK && !reply.stoppedByWatch ? next : null;
         })
       });
+      for(const mod of caps.modules??[])stage.register(mod.key,mod.open,mod.render);
     }
     stage?.update(view);
     return view;

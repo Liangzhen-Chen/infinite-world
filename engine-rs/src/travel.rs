@@ -1,12 +1,11 @@
 use crate::{data::{County,Cell},day0::digest,index::Site,ledger::{Refusal,DENIED,UNKNOWN}};
-use std::{cmp::Reverse,collections::{BinaryHeap,BTreeMap,BTreeSet}};
+use std::{cmp::Reverse,collections::{BinaryHeap,BTreeMap}};
 use sha2::{Digest,Sha256};
 
 #[derive(Default)]
 pub struct Ground {
     pub(crate) regions:BTreeMap<[i64;3],Site>,
     pub(crate) footprints:BTreeMap<[i64;3],Site>,
-    buildings:BTreeSet<[i64;3]>,
     distances:std::cell::RefCell<Distances>,
     // 每对地点只保留最近一个起点格的静态几何。步速和当日路况仍在每次估时读取。
     segments:std::cell::RefCell<Vec<Vec<(Site,Segment)>>>,
@@ -26,11 +25,10 @@ impl Ground {
         let mut g=Self::default();
         g.segments.get_mut().resize_with(c.geo.names.len(),Vec::new);
         for (name,p) in &mut c.places{
-            for cell in &p.cells {
+            for cell in std::mem::take(&mut p.blocked) {
                 g.footprints.insert([cell.w,cell.x,cell.y],c.geo.by_name[name]);
             }
             for key in std::mem::take(&mut p.dry){g.regions.insert(key,c.geo.by_name[name]);}
-            for b in std::mem::take(&mut p.blocked){g.buildings.insert([b.w,b.x,b.y]);}
         }
         g
     }
@@ -50,7 +48,7 @@ impl Line<'_>{
         for k in (1..=reached).rev(){
             let along=|d:i64|(d as i128*k/steps as i128) as i64;
             let (x,y)=(a.x+along(dx),a.y+along(dy));
-            if c.outdoors.buildings.contains(&[a.w,x,y]){continue;}
+            if c.outdoors.footprints.contains_key(&[a.w,x,y]){continue;}
             let Some(&site)=c.outdoors.regions.get(&[a.w,region(x),region(y)]) else{continue};
             let name=c.geo.name(site);
             let p=&c.places[name];
@@ -178,6 +176,25 @@ impl County{
         self.journey(*self.geo.by_name.get(from).ok_or(DENIED)?,pos,*self.geo.by_name.get(to).ok_or(DENIED)?,at,speed)
     }
 
+    // Offset along the public part of a route. Both the map marker and a
+    // real interruption account for the walk to and from the town gates.
+    fn road_offset(&self,pos:&Cell,home:&str,far:&str,to:&str,road:i128,elapsed:i64,duration:i64)
+        ->Result<i128,Refusal>{
+        let out=self.line(pos,home)?.metres();
+        let gate=self.places[far].anchor.as_ref().ok_or(UNKNOWN)?;
+        let into=if to==far{0}else{self.line(gate,to)?.metres()};
+        Ok((out+road+into)*elapsed as i128/duration as i128-out)
+    }
+
+    pub(crate) fn road_marker(&self,pos:&Cell,path:&[(&str,i128)],elapsed:i64,duration:i64)->Option<f64>{
+        let &(far,road)=path.last()?;
+        let along=self.road_offset(pos,path.first()?.0,far,far,road,elapsed,duration).ok()?.clamp(0,road);
+        path.windows(2).enumerate().find_map(|(i,pair)|{
+            let (a,b)=(pair[0].1,pair[1].1);
+            (along<=b&&b>a).then(||i as f64+(along-a) as f64/(b-a) as f64)
+        })
+    }
+
     pub fn interrupted_walk(&self,id:&str,from:&str,pos:&Cell,to:&str,start:i64,now:i64,due:i64)
         ->Result<Option<(String,Cell)>,Refusal>{
         if now<=start||due<=start{return Ok(None);}
@@ -191,14 +208,16 @@ impl County{
         }
         let path=self.road(home,far,start).map_err(|_|"E-DIM-STRUCT-FIELD")?;
         let road=path.last().ok_or(UNKNOWN)?.1;
-        let out=self.line(pos,home)?;
-        let gate=self.places[far].anchor.as_ref().ok_or(UNKNOWN)?;
-        let into=if to==far{None}else{Some(self.line(gate,to)?)};
-        let walked=part(out.metres()+road+into.as_ref().map_or(0,Line::metres));
-        if walked<out.metres(){return Ok(out.spot(self,home,to,walked));}
-        let along=walked-out.metres();
+        let along=self.road_offset(pos,home,far,to,road,now-start,due-start)?;
+        if along<0{
+            let out=self.line(pos,home)?;
+            return Ok(out.spot(self,home,to,along+out.metres()));
+        }
         if along>=road{
-            if let Some(p)=into.and_then(|line|line.spot(self,far,to,along-road)){return Ok(Some(p));}
+            if to!=far{
+                let gate=self.places[far].anchor.as_ref().ok_or(UNKNOWN)?;
+                if let Some(p)=self.line(gate,to)?.spot(self,far,to,along-road){return Ok(Some(p));}
+            }
             return arrived(far);
         }
         let &(node,_)=path.iter().rev().find(|(name,d)|*d<=along&&(*name==home||self.town(name).is_ok())).ok_or(UNKNOWN)?;

@@ -1,12 +1,18 @@
 # 单县 Rust 引擎
 
-宿主在未设置 `IF_ENGINE` 时沿用 JS。选择 `IF_ENGINE=rust` 后，`tools/host/serve.mjs` 只挂载网页资源、协议校验和 `bridge.mjs`。桥接层启动一个 `engine-rs/target/release/county` 子进程，Windows 上使用对应的 `.exe`。宿主按 `ready` 给出的地址提供原网页。
+宿主未设置 `IF_ENGINE` 时默认启动 Rust。显式设置 `IF_ENGINE=js` 可回到原有 JS 宿主和菜单页面。启动 Rust 时，`tools/host/serve.mjs` 只挂载网页资源、协议校验和 `bridge.mjs`。桥接层启动一个 `engine-rs/target/release/county` 子进程，Windows 上使用对应的 `.exe`。宿主按 `ready` 给出的地址提供桌面街景。首次启动前需要下述同版创世数据和可执行文件。
 
 ## 构建与创世
 
 独立的 [County Rust 工作流](../.github/workflows/county-rust.yml) 从同一次检出安装仓库依赖。它在本目录执行 `node offline/day0.mjs`，再用 `cargo build --release --locked` 构建常驻进程。离线生成器调用冻结的 JS 创世器，读取真实居民、账户和规则表，输出 `target/day0/manifest.json` 与 `state.json`。生成物和二进制一起部署，须与同次检出的 `world/` 配套。路径和内容均按字节计算摘要，世界数据或换行格式变化后需要重新生成。
 
 桥接层按行传输 JSON-RPC 2.0，每次只发一帧，依请求编号核对响应。子进程的三个位置参数依次是世界目录、创世快照目录和存档根目录。`createSession` 读取并核对版本、种子和摘要。`snapshot` 读取界面，`act` 提交菜单操作或存取档请求，`step` 按分钟推进。后三者均由 Rust 独立处理。标准输出只写响应，诊断写入标准错误。管道关闭或进程结束会拒绝未完成的请求，以免重复提交已经生效的动作。
+
+## 地图与移动
+
+网页依照 `visual` 启用桌面。普通查看只返回当前可见场景和已知地理，请求 `panel=county` 时另附县域静态地表。途中不显示出发地的居民、地面库存或报价。街景点地在同一条行走动作上提交 `cell`，每次沿可通行格结算至多一分钟。按地点赶路时，`leg` 只限制本次推进量，下一段继续原活动，`stop` 复用途中落脚规则。读档后由同一个活动恢复进度。
+
+在 County Rust 工作流手动勾选 `capture_browser` 可另起无引擎覆盖的真实宿主。Chrome 沿网页操作并把画面、动作回执和控制台错误收在 `street-play` 工件。
 
 ## 存档与验收
 

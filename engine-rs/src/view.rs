@@ -193,8 +193,8 @@ impl Game {
                 out["now"]=c.now(v.site,self.minute,v.motion.load(&c.parameters.speed,c.scale,self.ledger().mass(c,id)));
                 out["now"].as_object_mut().unwrap().remove("weather");
             }
-            // Send the larger public basemap only on a county map request.
-            if !a.lost && body["panel"]=="county" {out["spatial"]["county"]["backdrop"]=c.backdrop.clone();}
+            // Send the larger public basemap only for the county map, including resumed trips.
+            if !a.lost && (travelling||body["panel"]=="county") {out["spatial"]["county"]["backdrop"]=c.backdrop.clone();}
             let mut accounts=vec![];
             let mut carried=vec![];
             let mut stored=vec![];

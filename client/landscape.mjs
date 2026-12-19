@@ -145,6 +145,7 @@ export function paintMap(canvas,view,level,pose,theme,dpr) {
   const bounds=countyMap?county.towns.map(t=>t.pos):core.flatMap(p=>[{x:p.x-n*.59,y:p.y-n*.6},{x:p.x+n*.59,y:p.y+n*.6}]);
   if(!countyMap&&!town.districts.length)for(const tile of tiles.filter(t=>t.cover.length))bounds.push(tile,{x:tile.x+n,y:tile.y+n});
   if(!countyMap&&pose)bounds.push(pose);
+  if(!countyMap)bounds.push(...tiles.filter(t=>t.wet));
   if(!bounds.length)bounds.push(pose);
   const cam=street?{...pose,z:Math.max(8,Math.min(17,w/80,h/46))}:fit(bounds,w,h,mini?12:135,ratio);
   const z=cam.z, sy=z*ratio, hits=[];
@@ -161,12 +162,20 @@ export function paintMap(canvas,view,level,pose,theme,dpr) {
     const height=new Map(relief.map(([x,y,a])=>[[x,y].join(),a]));
     const min=Math.min(...height.values()),max=Math.max(...height.values());
     const size=span*z;
+    const west=Math.min(...relief.map(p=>p[0])),top=Math.max(...relief.map(p=>p[1]));
+    const paper=canvas.cloneNode(false);
+    paper.width=1+(Math.max(...relief.map(p=>p[0]))-west)/span;
+    paper.height=1+(top-Math.min(...relief.map(p=>p[1])))/span;
+    const ink=paper.getContext('2d');
+    for(const [u,v,a] of relief){
+      const f=(a-min)/(max-min||1),sun=((height.get([u-span,v].join())??a)-a)/(max-min||1);
+      ink.fillStyle='hsl('+(95-65*f)+' 30% '+(75-27*f-sun*26)+'%)';
+      ink.fillRect((u-west)/span,(top-v)/span,1,1);
+    }
+    const [left,up]=xy({x:west,y:top});
+    g.drawImage(paper,left-size/2,up-size/2,paper.width*size,paper.height*size);
     for(const [u,v,a] of relief){
       const [x,y]=xy({x:u,y:v}),f=(a-min)/(max-min||1);
-      const tone=g.createRadialGradient(x,y,0,x,y,size*1.32);
-      tone.addColorStop(0,'hsla('+(100-65*f)+' 30% '+(71-33*f)+'% / .78)');
-      tone.addColorStop(1,'#b7a87600');
-      rect(tone,x-size*1.4,y-size*1.4,size*2.8,size*2.8);
       const east=height.get([u+span,v].join())??a, north=height.get([u,v+span].join())??a;
       const slope=Math.hypot(east-a,north-a)/(max-min||1);
       if(slope>.09&&f>.46){
@@ -176,19 +185,24 @@ export function paintMap(canvas,view,level,pose,theme,dpr) {
         line('#503e2d8a',1,[x-d,y],[x,y-up],[x+d,y]);
       }
     }
-    // Ordered water cells retain their true bends and breaks. Round the
-    // painted banks without joining disconnected tributaries.
-    g.save();g.lineCap='round';g.lineJoin='round';
-    for(const [ink,width] of [['#bcb882',1.34],['#e3d6a5',1.1],['#3e7878',.96],['#649592',.69],['#9fbba6',.08]]){
-      let last;
-      for(const [u,v] of water){
-        const p=xy({x:u+n/2,y:v+n/2});
-        if(last&&Math.hypot(p[0]-last[0],p[1]-last[1])<=n*z*1.42)line(ink,n*z*width,last,p);
-        else oval(ink,...p,n*z*width/2);
-        last=p;
+    // Draw each measured wet cell. Ink only the perimeter so that wide
+    // rivers read as one body even where the survey changes direction.
+    const wet=new Set(water.map(pair=>pair.join()));
+    const q=n*z;
+    for(const [u,v] of water){
+      const [x,y]=xy({x:u,y:v});
+      rect('#518480',x,y-q,q+.8,q+.8);
+    }
+    for(const [u,v] of water){
+      const [x,y]=xy({x:u+n/2,y:v+n/2});
+      if(noise(u,v)<.065)line('#afded371',1,[x-q*.8,y],[x+q*.8,y-.6]);
+      for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){
+        if(wet.has([u+dx*n,v+dy*n].join()))continue;
+        const a=x+dx*q/2,b=y-dy*q/2;
+        line('#b2a474',q*1.2,[a-dy*q*.51,b-dx*q*.51],[a+dy*q*.51,b+dx*q*.51]);
+        line('#e3d6a5',q*.52,[a-dy*q*.51,b-dx*q*.51],[a+dy*q*.51,b+dx*q*.51]);
       }
     }
-    g.restore();
   }
   const heights=new Map(tiles.map(t=>[[t.x,t.y].join(),t.z]));
   const written=new Set();
@@ -237,8 +251,8 @@ export function paintMap(canvas,view,level,pose,theme,dpr) {
     for(const road of county.roads){
       const path=road.points.map(xy);
       line('#755439',5,...path);line('#f2ddad',2,...path);
-      if(county.travel?.to===road.to){
-        const f=county.travel.elapsed/county.travel.duration*(path.length-1), j=Math.floor(f);
+      if(county.travel?.to===road.to&&county.travel.marker!=null){
+        const f=county.travel.marker,j=Math.min(Math.floor(f),path.length-2);
         marker=blend(road.points[j],road.points[j+1],f-j);
       }
     }
@@ -287,16 +301,23 @@ export function paintMap(canvas,view,level,pose,theme,dpr) {
     }
     if(street){
       const lo=from(0,h),hi=from(w,0);
+      const shores=tiles.filter(t=>t.wet);
+      const waterAt=(x,y)=>shores.some(t=>t.wet&&x>=t.x&&x<t.x+n&&y>=t.y&&y<t.y+n);
       for(const vertical of [true,false]){
         const a=vertical?'x':'y',b=vertical?'y':'x';
         for(let i=Math.floor(lo[a]/n)-1;i<=Math.floor(hi[a]/n)+1;i++){
           const path=[];
-          for(let j=Math.floor(lo[b]/8)-1;j<=Math.ceil(hi[b]/8)+1;j++)path.push({[a]:(i+.5)*n+noise(i,j)*1.7,[b]:j*8});
+          for(let j=Math.floor(lo[b]/8)-1;j<=Math.ceil(hi[b]/8)+1;j++){
+            const point={[a]:(i+.5)*n+noise(i,j)*1.7,[b]:j*8};
+            if(waterAt(point.x,point.y)){route(path);path.length=0;}
+            else path.push(point);
+          }
           route(path);
         }
       }
       for(let i=Math.floor(lo.x);i<=hi.x;i++)for(let j=lo.y;j<=hi.y;j++){
         const k=noise(i,j),[x,y]=xy({x:i+noise(j+7,i),y:j+noise(i+5,j)});
+        if(waterAt(i,j))continue;
         oval(k>.5?'#42703325':'#ffefb62c',x+k*z,y,z*k*.4,1.3);
         if(k<.016&&!buildingAt(i,j)&&Math.abs((i%n+n)%n-n/2)>5&&Math.abs((j%n+n)%n-n/2)>5)
           tree(s,x,y,z*(.6+noise(j,i)*.94));

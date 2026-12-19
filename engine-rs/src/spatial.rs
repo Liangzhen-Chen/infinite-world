@@ -131,6 +131,7 @@ impl Game {
         let region=|x:i64|x.div_euclid(n)*n;
         let (x,y)=(region(pos.x),region(pos.y));
         let travel=a.on_road();
+        let mut marker=None;
         let available=|name:&str|known.contains(name) && c.places.get(name).is_some_and(|p|p.town.as_deref()==Some(name));
         for (name,p) in &c.places {
             if available(name) {
@@ -141,6 +142,9 @@ impl Game {
                             let points:Vec<_>=path.iter().filter_map(|(k,_)|
                                 c.places.get(*k)?.anchor.as_ref()).collect();
                             if points.len()==path.len() {
+                                if let Some((_,start,due))=travel.filter(|t|t.0==name.as_str()){
+                                    marker=c.road_marker(pos,&path,v.minute-start,due-start);
+                                }
                                 roads.push(json!({"to":name,"points":points}));
                             }
                         }
@@ -151,7 +155,7 @@ impl Game {
             if let Some(b)=&p.structure{
                 let Some((lo,hi,door))=c.facade(p) else {continue};
                 let public=known.contains(name.as_str());
-                buildings.push(json!({"id":public.then_some(name),"kind":p.facility,"x":lo[0],"y":lo[1],
+                buildings.push(json!({"id":public.then_some(name),"kind":public.then_some(&p.facility),"x":lo[0],"y":lo[1],
                     "width":hi[0]-lo[0]+1,"depth":hi[1]-lo[1]+1,"floors":b.floors,"walled":b.walled,
                     "roofed":b.roofed,"door":{"x":door[0],"y":door[1]}}));
             }else if p.chain.get(1).is_some_and(|parent|parent==town) {
@@ -170,6 +174,9 @@ impl Game {
             }
             if let Some(exit)=last{exits.push(exit);}
         }
+        let shore=|t:&crate::data::Tile|t.wet&&[[n,0],[0,n],[-n,0],[0,-n]].into_iter().any(|[dx,dy]|{
+            c.outside(t.w,[t.x+dx,t.y+dy]).is_some_and(|s|c.places[c.geo.name(s)].town.as_deref()==Some(town))
+        });
         let mut tiles=vec![];
         let mut country=vec![];
         for t in &c.terrain {
@@ -179,10 +186,10 @@ impl Game {
             let nearby=(t.x-x).abs()<=n && (t.y-y).abs()<=n;
             if !nearby && !home.is_some_and(available) && !t.wet {continue;}
             let tile=json!({"x":t.x,"y":t.y,"z":t.z,"wet":t.wet,"cover":t.cover});
-            if travel.is_none()&&(home==Some(town)||nearby) {tiles.push(tile.clone());}
+            if travel.is_none()&&(home==Some(town)||nearby||shore(t)) {tiles.push(tile.clone());}
             if home.is_some_and(available)&&!t.cover.is_empty(){country.push(tile);}
         }
-        let journey=travel.map(|(dest,start,due)|json!({"to":dest,"elapsed":v.minute-start,"duration":due-start}));
+        let journey=travel.map(|(dest,start,due)|json!({"to":dest,"marker":marker,"elapsed":v.minute-start,"duration":due-start}));
         let local=travel.is_none().then(||json!({"pos":pos,"x":x,"y":y,"exits":exits}));
         let settlement=travel.is_none().then(||json!({"id":town,"buildings":buildings,"districts":districts,"tiles":tiles}));
         let currencies:Vec<_>=c.items.iter().filter_map(|(k,item)|item.medium.then_some(k)).collect();

@@ -129,6 +129,17 @@ try{
     note('relief',v.spatial.county.backdrop.relief.length,v.spatial.county.backdrop.water.length);
     await shot('04-roads');await level('street');
   });
+  await tryPlay('bank',async()=>{
+    const river=v.spatial.county.towns.find(t=>name(t.id)==='河湾村');
+    await save('save');
+    await walk(river.id);
+    const wet=v.spatial.settlement.tiles.filter(t=>t.wet);
+    note('bank',river.id,wet.length,v.spatial.settlement.tiles.filter(t=>t.cover.length).length);
+    await shot('17-river');
+    await page.locator('.mini').click();await shot('18-bank');
+    await save('load');
+    assert.equal(v.here.place,home);
+  });
   await tryPlay('movement',async()=>{
     const before=v.spatial.scene.pos;
     await page.evaluate(()=>{
@@ -227,6 +238,9 @@ try{
     await inspect();await shot('13-listed');
     for(let i=0;i<8&&v.offers.some(q=>q.id===listing.id);i++)await time(Math.min(10,listing.expiresIn));
     note('sale-check',v.now.minute,[cash(o.give.resource),cash(o.want.resource)],v.offers.some(q=>q.id===listing.id));
+    assert.deepEqual([cash(o.give.resource),cash(o.want.resource)],before);
+    assert.ok(!v.offers.some(q=>q.id===listing.id));
+    await shot('13-sold');
   });
   await tryPlay('village',async()=>{
     const a=row('walk'),prior=v.spatial.settlement.id;
@@ -238,6 +252,7 @@ try{
     assert.equal(v.scene,null);assert.equal(v.spatial.settlement,null);
     assert.equal(v.offers,null);
     const progress=v.spatial.county.travel;
+    assert.equal(typeof progress.marker,'number');
     await shot('14-road');
     await save('save');
     await act(()=>page.locator('.journey button').last().click());

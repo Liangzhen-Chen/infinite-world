@@ -60,7 +60,7 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
     const slot=spec.dock.find(d=>d.key===key);
     if(!slot||addOns.has(key))throw Error(key);
     addOns.set(key,{open,render});
-    const choice=button((slot.icon??'')+' '+t(key),open);
+    const choice=button((slot.icon??'')+' '+t(key),()=>open({view,submit}));
     choice.dataset.module=key;dock.append(choice);
   };
   register('pack',()=>{list.scrollTop=0;bag.focus();});
@@ -77,8 +77,13 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
     Math.abs(view.now.minuteOfDay-details().day/2)>view.now.daylightMinutes/2;
   const fmt=(key,n)=>amountNode(key,n).textContent;
   const lot=l=>name(l.resource)+' '+fmt(l.resource,l.qty??l.balance);
-  const say=text=>{
-    entries.prepend(node('li','',clock(view.now.minuteOfDay)+'   '+text));
+  const say=(text,op=null)=>{
+    // Only retain the latest of consecutive waits. A fresh view supplies
+    // the clock, including any interruption during a planned wait.
+    if(op&&op===row('time')?.act&&entries.firstChild?.dataset.op===op)entries.firstChild.remove();
+    const entry=node('li','',clock(view.now.minuteOfDay)+'   '+text);
+    if(op)entry.dataset.op=op;
+    entries.prepend(entry);
     while(entries.childElementCount>layout.blocks.find(b=>b.kind==='log').keep)entries.lastChild.remove();
   };
   function submit(a,selected={},edit=false) {
@@ -335,6 +340,7 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
   const keys={KeyW:[0,1],ArrowUp:[0,1],KeyS:[0,-1],ArrowDown:[0,-1],KeyA:[-1,0],ArrowLeft:[-1,0],KeyD:[1,0],ArrowRight:[1,0]};
   viewport.addEventListener('keydown',e=>{
     if(!details()||e.ctrlKey||e.metaKey||e.altKey||e.target.matches('input,select,textarea'))return;
+    if(stage.getBoundingClientRect().bottom<viewport.innerHeight/2&&e.code!=='Escape')return;
     if(e.code==='Escape'){running=false;switchTo('street');scroll(stage);return;}
     if(!keys[e.code]||level!=='street')return;
     e.preventDefault();if(e.repeat)return;
@@ -346,6 +352,13 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
   function receipt(op,reply){
     lastReply=reply;
     if(!details())return;
+    if(reply.save&&reply.result==='ok'){
+      held.clear();destination=trail=focus=null;running=false;
+      if(op===layout.enumKeys.save+'.load'){
+        lastTown=lastSite=undefined;
+        entries.replaceChildren();
+      }
+    }
     traded=null;
     if(reply.result!=='ok'){pendingTrade=null;say(name(reply.facts?.reason,name(reply.code,t('failed'))));return;}
     if(reply.trail){
@@ -355,7 +368,7 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
     if(pendingTrade&&row('offer.accept')?.act===op){
       traded=view.scene.people.find(p=>p.listings.includes(pendingTrade.id))?.id;
       say(t('sold',lot(pendingTrade.give),lot(pendingTrade.want)));
-    }else if(row('walk')?.act!==op&&reply.advancedMinutes)say(t('spent',name(op),reply.advancedMinutes));
+    }else if(row('walk')?.act!==op&&reply.advancedMinutes)say(t('spent',name(op),reply.advancedMinutes),op);
     pendingTrade=null;
   }
   function update(next){

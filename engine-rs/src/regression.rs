@@ -110,11 +110,18 @@ fn walk_from_view_checks_the_observer_and_keeps_the_road_private(){
     let rejected=g.act(&c,&opening,&json!({"act":walk["act"],"cell":{"x":there.x,"y":there.y}}));
     assert_eq!(rejected["result"],"rejected");
     assert_eq!(g.minute,c.at);
+    for leg in [0,-1]{
+        let invalid=json!({"payload":"act","act":walk["act"],"targets":{"place":destination},"leg":leg});
+        assert_eq!(g.act(&c,&opening,&invalid)["result"],"rejected");
+        assert_eq!(g.minute,c.at);
+        assert!(!g.actors()[&c.avatar].busy());
+    }
     let step=json!({"payload":"act","act":walk["act"],"targets":{"place":destination},"leg":1});
     let result=g.act(&c,&opening,&step);
     assert_eq!(result["advancedMinutes"],1);
     let mid=snapshot(&g);
     assert_eq!(mid["spatial"]["county"]["travel"]["to"],*destination);
+    assert!(mid["spatial"]["county"]["travel"]["marker"].as_f64().is_some_and(|f|f>=0.));
     assert!(mid["scene"].is_null()&&mid["offers"].is_null()&&mid["spatial"]["settlement"].is_null());
     assert_eq!(g.act(&c,&opening,&json!({"act":walk["act"],"targets":{"place":destination}}))["result"],"ok");
     let next=snapshot(&g);
