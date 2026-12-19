@@ -1,11 +1,14 @@
 use crate::{data::{County,Cell},day0::digest,index::Site,ledger::{Refusal,DENIED,UNKNOWN}};
-use std::{cmp::Reverse,collections::{BinaryHeap,BTreeMap}};
+use std::{cmp::Reverse,collections::{BinaryHeap,BTreeMap,BTreeSet}};
 use sha2::{Digest,Sha256};
 
 #[derive(Default)]
 pub struct Ground {
     pub(crate) regions:BTreeMap<[i64;3],Site>,
+    // A projected footprint identifies the venue even on a raised floor.
+    // Only ground-storey obstructions exclude an outdoor interruption spot.
     pub(crate) footprints:BTreeMap<[i64;3],Site>,
+    buildings:BTreeSet<[i64;3]>,
     distances:std::cell::RefCell<Distances>,
     // 每对地点只保留最近一个起点格的静态几何。步速和当日路况仍在每次估时读取。
     segments:std::cell::RefCell<Vec<Vec<(Site,Segment)>>>,
@@ -25,9 +28,10 @@ impl Ground {
         let mut g=Self::default();
         g.segments.get_mut().resize_with(c.geo.names.len(),Vec::new);
         for (name,p) in &mut c.places{
-            for cell in std::mem::take(&mut p.blocked) {
+            for cell in &p.cells {
                 g.footprints.insert([cell.w,cell.x,cell.y],c.geo.by_name[name]);
             }
+            for b in std::mem::take(&mut p.blocked){g.buildings.insert([b.w,b.x,b.y]);}
             for key in std::mem::take(&mut p.dry){g.regions.insert(key,c.geo.by_name[name]);}
         }
         g
@@ -48,7 +52,7 @@ impl Line<'_>{
         for k in (1..=reached).rev(){
             let along=|d:i64|(d as i128*k/steps as i128) as i64;
             let (x,y)=(a.x+along(dx),a.y+along(dy));
-            if c.outdoors.footprints.contains_key(&[a.w,x,y]){continue;}
+            if c.outdoors.buildings.contains(&[a.w,x,y]){continue;}
             let Some(&site)=c.outdoors.regions.get(&[a.w,region(x),region(y)]) else{continue};
             let name=c.geo.name(site);
             let p=&c.places[name];

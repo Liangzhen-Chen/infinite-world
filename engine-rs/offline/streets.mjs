@@ -135,6 +135,13 @@ try{
     await walk(river.id);
     const wet=v.spatial.settlement.tiles.filter(t=>t.wet);
     note('bank',river.id,wet.length,v.spatial.settlement.tiles.filter(t=>t.cover.length).length);
+    const pos=v.spatial.scene.pos;
+    const bank=wet.find(t=>t.y<=pos.y&&pos.y<t.y+v.spatial.side&&Math.abs(t.x-pos.x)<2*v.spatial.side);
+    assert.ok(bank);
+    const key=bank.x<pos.x?'ArrowLeft':'ArrowRight';
+    await page.keyboard.down(key);
+    await waitFor(()=>Math.abs(v.spatial.scene.pos.x-pos.x)>=v.spatial.side/4);
+    await page.keyboard.up(key);await page.waitForTimeout(550);
     await shot('17-river');
     await page.locator('.mini').click();await shot('18-bank');
     await save('load');

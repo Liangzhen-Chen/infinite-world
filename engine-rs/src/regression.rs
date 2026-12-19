@@ -98,6 +98,38 @@ fn watched_fault_does_not_strand_earlier_resident(){
 }
 
 #[test]
+fn public_door_and_resident_landing_cells_keep_their_venue(){
+    let (c,mut g,opening)=opened();
+    let v=g.snapshot(&c,&opening,&json!({}));
+    let walk=v["menu"].as_array().unwrap().iter().find(|r|r["op"]=="walk").unwrap();
+    let plots=v["spatial"]["settlement"]["buildings"].as_array().unwrap();
+    let pos=g.actors()[&c.avatar].pos();
+    for plot in plots{
+        let Some(id)=plot["id"].as_str() else {continue};
+        let door=&plot["door"];
+        let key=[pos.w,door["x"].as_i64().unwrap(),door["y"].as_i64().unwrap()];
+        assert_eq!(c.outdoors.footprints.get(&key),c.geo.by_name.get(id),"door of {id}");
+        for (cell,_) in &c.places[id].targets{
+            assert_eq!(c.outdoors.footprints.get(&[cell.w,cell.x,cell.y]),c.geo.by_name.get(id),"arrival at {id}");
+        }
+    }
+    let target=plots.iter().filter(|p|p["id"].is_string()&&p["id"]!=v["here"]["place"])
+        .min_by_key(|p|(p["door"]["x"].as_i64().unwrap()-pos.x).abs()+(p["door"]["y"].as_i64().unwrap()-pos.y).abs()).unwrap();
+    let mut seen=std::collections::BTreeSet::new();
+    let r=loop{
+        let at=g.actors()[&c.avatar].pos();
+        assert!(seen.insert((at.x,at.y)),"route did not progress");
+        let r=g.act(&c,&opening,&json!({"payload":"act","act":walk["act"],"cell":target["door"]}));
+        assert_eq!(r["result"],"ok");
+        if r["pathDone"]==true{break r;}
+    };
+    let next=g.snapshot(&c,&opening,&json!({}));
+    assert_eq!(next["here"]["place"],target["id"]);
+    assert_eq!(next["spatial"]["scene"]["pos"],*r["trail"].as_array().unwrap().last().unwrap());
+    g.verify_invariants(&c).unwrap();
+}
+
+#[test]
 fn walk_from_view_checks_the_observer_and_keeps_the_road_private(){
     let (c,mut g,opening)=opened();
     let snapshot=|g:&Game|g.snapshot(&c,&opening,&json!({}));
