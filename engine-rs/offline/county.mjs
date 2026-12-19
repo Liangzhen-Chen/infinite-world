@@ -16,11 +16,11 @@ import { landCell, placeOf, zoneAt, needsGrant } from '../../server-plugin/rules
 import { landSeedKey } from '../../server-plugin/rules/travel/position.mjs';
 import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
 import { homePlaceOf, commonKnowledge } from '../../server-plugin/rules/social/observer.mjs';
-import { holdingsOf } from '../../server-plugin/rules/social/holdings.mjs';
+import { holdingsOf, holdersOf } from '../../server-plugin/rules/social/holdings.mjs';
 import { accountsOf, physicalItemOf, lotSpot, isLoose, isSpendable, isMedium, resourceRow } from '../../server-plugin/rules/economy/ledger.mjs';
 import { provisionHome } from '../../server-plugin/rules/gen/provision.mjs';
 import { drawnAt, drawPointsAt, heapAvailable, vesselHolds } from '../../server-plugin/rules/place/resource-field.mjs';
-import { inputGroups, outputRows } from '../../server-plugin/rules/item/craft.mjs';
+import { inputGroups, outputRows, fixedToolsAt } from '../../server-plugin/rules/item/craft.mjs';
 import { minutesPerDay } from '../../server-plugin/rules/time_env/calendar.mjs';
 import { cellOf, localPhase } from '../../server-plugin/rules/time_env/season.mjs';
 
@@ -58,6 +58,7 @@ export function county(game, opening) {
   const avatar = view.self.subject;
   const gait = rule('travel', 'localTripGait');
   const household = ['householdHeadKind', 'householdMemberKind'].map(k => rule('gen', k));
+  const instancePrefix = rule('economyLedger', 'account').instanceLotPrefix;
   const person = (state, id) => {
     const body = bodyOf(e, state, id);
     const load = loadOf(e, state, id);
@@ -86,8 +87,12 @@ export function county(game, opening) {
   function lots(state, holder) {
     return accountsOf(e, state, holder).filter(a => a.balance > 0n).map(a => {
       const pos = lotSpot(e, state, a.account);
+      const instance = a.key.startsWith(instancePrefix) ? a.key.slice(instancePrefix.length) : null;
+      const edge = instance === null ? null : holdersOf(e, state, instance).find(x =>
+        rule('social', 'outfit').placement.some(row => row.holdingKind === x.kind));
       return {
         owner: holder, purpose: a.purpose, resource: a.resource, key: a.key, qty: String(a.balance),
+        instance, holding: edge?.kind ?? null,
         loose: isLoose(e, a.account), spendable: isSpendable(e, a.purpose),
         place: pos === null ? null : zoneAt(e, state, pos)
       };
@@ -147,7 +152,7 @@ export function county(game, opening) {
     }
     const landing = slots.lodge.includes(id) ? landCell(e, s, { ...location, seedKey: landSeedKey(e, s, avatar, at) }) : null;
     const cell = cellOf(e, id);
-    places[id] = { chain, town: seat(id), points, landmark, facility, anchor, landing,
+    places[id] = { chain, town: seat(id), points, landmark, facility, anchor, landing, tools: fixedToolsAt(e, s, id),
       scheme: cell === null ? null : place(cell, 'seasonScheme'),
       cells: footprint.map(({ w, x, y }) => ({ w, x, y })), cell: cellOf(e, id) };
   }
@@ -179,9 +184,30 @@ export function county(game, opening) {
   }));
   const phases = map(slots.place, id => localPhase(e, s, id, at));
   const inventory = Object.keys(s.accounts).filter(id => id !== avatar).flatMap(id => lots(s, id));
+  const curve = rows => rows.map(([x, y]) => [fixed(x), fixed(y)]);
+  const emptying = rule('body', 'stomach').emptying;
+  const pace = rule('body', 'intake').paceKgPerMinute;
+  const methods = e.docData.tableDocs.harvestMethods.rows;
+  const roads = e.docData.tableDocs.routes.filter(r => r.modes.includes(rule('travel', 'routeMode')))
+    .map(r => ({ from: r.from, to: r.to, closed: r.closedSeasons, length: safe(fixedUnits(r.lengthKm) * fixedUnits(r.terrainMultiplier)) }));
+  const parameters = {
+    roads, metre: fixed(rule('grid', 'cellM')), km: rule('travel', 'routeLengthUnitM'),
+    year: rule('astro', 'yearDays'), digits: rule('kernelConstants', 'prngHexDigits'),
+    stability: rule('knowing', 'stabilityMinutes'), reinforce: precise(rule('knowing', 'reinforce')),
+    emptying: map(Object.keys(emptying), k => emptying[k].map(([minutes, y]) => [minutes, precise(y)])),
+    pace: map(Object.keys(pace), k => fixed(pace[k])),
+    speed: curve(rule('body', 'carry').speedCurve),
+    mastery: curve(rule('crafting', 'masteryTimeCurve')), spill: curve(rule('crafting', 'skillYieldCurve')),
+    failure: curve(rule('crafting', 'gapFailCurve')),
+    methods: Object.fromEntries(methods.map(({key, value}) => [key, { kinds: value.stockKinds, rate: fixed(value.rateKgPerMinute) }])),
+    max: rule('act', 'advanceMaxMinutes'), stow: rule('social', 'stow'), outfit,
+    turn: rule('economyLedger', 'bargainTurnMinutes'), market: rule('economyLedger', 'marketDay'),
+    expiry: rule('economyLedger', 'offerDefaultMinutes'), tick: rule('health', 'tickMinutes'),
+    seat: rule('control', 'seatKind')
+  };
   return {
     at, scale: safe(fixedScale()), day: minutesPerDay(e), avatar, homes, templates, residents, inventory, places,
-    items, sources, recipes, phases, measures: view.measures, initialLodge: homes[first][0],
+    items, sources, recipes, phases, measures: view.measures, parameters, initialLodge: homes[first][0],
     actions: Object.assign({}, ...e.docData.actionDocs),
     effects: e.docData.effectsDoc, seasons: vocab('season'), errors: [...REGISTERED_CODES]
   };
