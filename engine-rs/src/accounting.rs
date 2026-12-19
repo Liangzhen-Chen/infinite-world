@@ -5,19 +5,19 @@ use std::path::Path;
 
 fn sum(c:&County,ledger:&Ledger)->Table<i128>{
     let mut totals=Table::new();
-    for lot in ledger.goods.values().flat_map(|row|row.values()){
+    for lot in ledger.goods().values().flat_map(|row|row.values()){
         assert!(lot.qty>0);
         *totals.entry(lot.resource.clone()).or_default()+=lot.qty;
     }
-    for (owner,rows) in &ledger.reserves{
+    for (owner,rows) in ledger.reserves(){
         for (stock,qty) in rows{
             assert!(*qty>=0);
             let source=c.sources.values().flatten().find(|s|s.unit==*owner&&s.stock==*stock).unwrap();
             *totals.entry(source.product.clone()).or_default()+=qty;
         }
     }
-    for (k,n) in &ledger.production{*totals.entry(k.clone()).or_default()-=n;}
-    for (k,n) in &ledger.outflow{*totals.entry(k.clone()).or_default()+=n;}
+    for (k,n) in ledger.production(){*totals.entry(k.clone()).or_default()-=n;}
+    for (k,n) in ledger.outflow(){*totals.entry(k.clone()).or_default()+=n;}
     totals.retain(|_,n|*n!=0);
     totals
 }
@@ -37,11 +37,11 @@ struct Portions{
 
 // 同一真实开工切面，逐项隔离每件定点化、向下取整、下级储备三步。结果不反馈给角色。
 fn compare(a:&Actor,g:&Game,c:&County,stats:&mut Table<Portions>){
-    let Action::Ingest{from,resource,qty}=&a.activity.as_ref().unwrap().action else{return;};
+    let Action::Ingest{from,resource,qty}=&a.activity().as_ref().unwrap().action else{return;};
     let it=&c.items[resource];
     let stock=match from{
-        Source::Lot(holder,k)=>g.ledger.goods[holder][k].qty,
-        Source::Field(holder,k)=>g.ledger.reserves[holder][k],
+        Source::Lot(holder,k)=>g.ledger().goods()[holder][k].qty,
+        Source::Field(holder,k)=>g.ledger().reserves()[holder][k],
         Source::Craft=>unreachable!(),
     };
     let room=a.body.room(g.minute,&c.parameters.emptying)/it.volumes.values().sum::<i64>();
@@ -82,8 +82,8 @@ thread_local!{
 
 fn balance(g:&Game,from:&Source)->i128{
     match from{
-        Source::Lot(h,k)=>g.ledger.goods.get(h).and_then(|r|r.get(k)).map_or(0,|l|l.qty),
-        Source::Field(u,k)=>g.ledger.reserves[u][k],
+        Source::Lot(h,k)=>g.ledger().goods().get(h).and_then(|r|r.get(k)).map_or(0,|l|l.qty),
+        Source::Field(u,k)=>g.ledger().reserves()[u][k],
         Source::Craft=>unreachable!()
     }
 }
@@ -97,13 +97,13 @@ fn intake_row(id:&str,a:&crate::game::Activity)->serde_json::Value{
 pub fn before(g:&Game,a:&crate::game::Activity)->Option<(i128,i128)>{
     if std::thread::current().name()!=Some("accounting::county_day_accounting"){return None;}
     let Action::Ingest{from,resource,..}=&a.action else{return None};
-    Some((balance(g,from),g.ledger.outflow.get(resource).copied().unwrap_or_default()))
+    Some((balance(g,from),g.ledger().outflow().get(resource).copied().unwrap_or_default()))
 }
 
 pub fn after(g:&Game,id:&str,a:&crate::game::Activity,(have,out):(i128,i128),error:Option<&str>){
     let Action::Ingest{from,resource,qty}=&a.action else{unreachable!()};
     let actual=have-balance(g,from);
-    assert_eq!(actual,g.ledger.outflow.get(resource).copied().unwrap_or_default()-out);
+    assert_eq!(actual,g.ledger().outflow().get(resource).copied().unwrap_or_default()-out);
     let mut r=intake_row(id,a);
     if let Some(reason)=error{
         assert_eq!(actual,0);
@@ -128,7 +128,7 @@ fn county_day_accounting(){
     let mut g=Game::new(&c);
     let action=json!({"payload":"act","act":row["act"],"slots":{"place":0,"species":0,"origin":0,"lodge":lodge}});
     assert_eq!(g.act(&c,&day.initial.opening,&action)["result"],"ok");
-    let before=sum(&c,&g.ledger);
+    let before=sum(&c,g.ledger());
     let mut starts=Table::<usize>::new();
     let mut completions=Table::<usize>::new();
     let mut pending=Table::<usize>::new();
@@ -154,23 +154,23 @@ fn county_day_accounting(){
     let mut waits=0;
     let mut wake_changes=0;
     let mut no_change=0;
-    for i in g.actors.ids(){
-        initial+=g.actors[i].observations.len();
+    for i in g.actors().ids(){
+        initial+=g.actors()[i].observations.len();
     }
     for now in c.at+1..=c.at+c.day{
         current_due.clear();
-        for i in g.actors.ids(){
-            let a=&g.actors[i];
+        for i in g.actors().ids(){
+            let a=&g.actors()[i];
             if a.autonomous.is_none() || a.lost{continue;}
-            if a.wake.is_some_and(|t|t<=now){waits+=1;}
-            let done=a.activity.as_ref().filter(|x|x.due==now);
+            if a.alarm_time().is_some_and(|t|t<=now){waits+=1;}
+            let done=a.activity().as_ref().filter(|x|x.due==now);
             if let Some(x)=done{
                 *completions.entry(tag(&x.action).into()).or_default()+=1;
                 if let Action::Ingest{resource,qty,..}=&x.action{
                     *planned.entry(resource.clone()).or_default()+=*qty as i128;
                 }
             }
-            if done.is_some()||a.wake.is_some_and(|t|t<=now){current_due.push((i,done.is_some()));}
+            if done.is_some()||a.alarm_time().is_some_and(|t|t<=now){current_due.push((i,done.is_some()));}
         }
         let outcome=g.step(&c,1);
         assert_eq!(outcome["result"],"ok","{outcome}");
@@ -184,7 +184,7 @@ fn county_day_accounting(){
             *consumed.entry(key.into()).or_default()+=actual;
             *short.entry(key.into()).or_default()+=r["asked"].as_i64().unwrap() as i128-actual;
             if !r["code"].is_null(){
-                assert!(refused.insert(g.actors.id(id)));
+                assert!(refused.insert(g.actors().id(id)));
                 errors.push(json!([id,r["start"],now,r["op"],key,r["asked"],r["code"]]));
                 expected_events.push(json!({"seq":g.seq(),"kind":"event","ok":false,"actor":id,"code":r["code"],"reason":"why_not_enough"}));
             }
@@ -193,11 +193,11 @@ fn county_day_accounting(){
         assert_eq!(g.events,expected_events,"unexpected, missing or repeated event at {now}");
         for &(i,was_active) in &current_due{
             let was_active=was_active&&!refused.contains(&i);
-            let a=&g.actors[i];
+            let a=&g.actors()[i];
             decisions[i.0]+=1;
             if was_active{settled+=1;}
-            let Some(x)=a.activity.as_ref() else{
-                if let Some(wake)=a.wake{
+            let Some(x)=a.activity().as_ref() else{
+                if let Some(wake)=a.alarm_time(){
                     let alarm=a.body.alarm(c.day,false,true).map(|dt|now+dt);
                     if Some(wake)==alarm{no_change+=1;}else{wake_changes+=1;}
                     if wake==c.parameters.market.hours(now,c.day).0{market+=1;}
@@ -213,34 +213,34 @@ fn county_day_accounting(){
             if a.body.needs.iter().enumerate().any(|(j,n)|a.body.takes(j)>n.severity){reserve+=1;}
             compare(a,&g,&c,&mut servings);
         }
-        for i in g.actors.ids(){
-            let a=&g.actors[i];
-            if g.actors.name(i)==c.avatar{continue;}
+        for i in g.actors().ids(){
+            let a=&g.actors()[i];
+            if g.actors().name(i)==c.avatar{continue;}
             checks+=1;
-            assert!(a.autonomous.is_some()&&!a.lost,"resident missing at {now}: {}",g.actors.name(i));
-            assert!(!(a.activity.is_some()&&a.wake.is_some()));
-            let due=a.wake.or_else(||a.activity.as_ref().map(|x|x.due));
+            assert!(a.autonomous.is_some()&&!a.lost,"resident missing at {now}: {}",g.actors().name(i));
+            assert!(!(a.activity().is_some()&&a.alarm_time().is_some()));
+            let due=a.alarm_time().or_else(||a.activity().as_ref().map(|x|x.due));
             if let Some(t)=due{
-                assert!(t>now&&g.due.get(&t).is_some_and(|v|v.contains(&i)),"broken agenda at {now}: {} due {t}",g.actors.name(i));
+                assert!(t>now&&g.due().get(&t).is_some_and(|v|v.contains(&i)),"broken agenda at {now}: {} due {t}",g.actors().name(i));
             }else{
                 idle+=1;
-                assert_eq!(a.body_at(&c,now).alarm(c.day,false,true),None,"missing wake at {now}: {}",g.actors.name(i));
+                assert_eq!(a.body_at(&c,now).alarm(c.day,false,true),None,"missing wake at {now}: {}",g.actors().name(i));
             }
         }
     }
     let mut observed=0;
     let mut future=0;
-    for i in g.actors.ids(){
-        let a=&g.actors[i];
-        if let Some(x)=&a.activity{*pending.entry(tag(&x.action).into()).or_default()+=1;}
-        if let Some(x)=&a.activity{
+    for i in g.actors().ids(){
+        let a=&g.actors()[i];
+        if let Some(x)=a.activity(){*pending.entry(tag(&x.action).into()).or_default()+=1;}
+        if let Some(x)=a.activity(){
             if let Action::Ingest{resource,qty,..}=&x.action{
                 assert!(x.due>g.minute);
                 *transit.entry(resource.clone()).or_default()+=*qty as i128;
-                meals.push(intake_row(g.actors.name(i),x));
+                meals.push(intake_row(g.actors().name(i),x));
             }
         }
-        if a.wake.is_some(){future+=1;}
+        if a.alarm_time().is_some(){future+=1;}
         observed+=a.observations.iter().map(|o|o.encounters as usize+1).sum::<usize>();
     }
     for (kind,begun) in &starts{
@@ -248,10 +248,10 @@ fn county_day_accounting(){
     }
     let participating=decisions.iter().filter(|&&n|n>0).count();
     println!("AUDIT starts={starts:?} completed={completions:?} in_progress={pending:?} next_wake={future}");
-    println!("AUDIT resident_minutes={checks} decided={participating} due_wakes={waits} no_alarm={idle} body_wakes={no_change} other_wakes={wake_changes} market_wakes={market} offers={} faults={}",g.offer_seq,g.events.len());
+    println!("AUDIT resident_minutes={checks} decided={participating} due_wakes={waits} no_alarm={idle} body_wakes={no_change} other_wakes={wake_changes} market_wakes={market} offers={} faults={}",g.offer_seq(),g.events.len());
     println!("AUDIT observations={observed} opening={initial} completions={settled} only_depart={departure} coalesced={overlap}");
     println!("AUDIT portions={servings:?} any_extra_reserve={reserve}");
-    println!("AUDIT goods={} consumed={consumed:?} ledger={:?}",before.len(),g.ledger.outflow);
+    println!("AUDIT goods={} consumed={consumed:?} ledger={:?}",before.len(),g.ledger().outflow());
     assert_eq!(observed,initial+settled+departure);
     assert_eq!(checks,c.residents.len()*c.day as usize);
     assert_eq!(participating,c.residents.len());
@@ -263,8 +263,8 @@ fn county_day_accounting(){
         assert_eq!(planned[&resource],consumed[&resource]+short[&resource]);
     }
     println!("AUDIT planned={planned:?} shortage={short:?} in_transit={transit:?} rejected={errors:?}");
-    assert_eq!(sum(&c,&g.ledger),before);
-    for (resource,qty) in consumed{assert_eq!(g.ledger.outflow[&resource],qty);}
+    assert_eq!(sum(&c,g.ledger()),before);
+    for (resource,qty) in consumed{assert_eq!(g.ledger().outflow()[&resource],qty);}
     let path=std::env::var_os("COUNTY_JS_AUDIT").unwrap_or_else(||"target/day0/frozen-meals.json".into());
     let reference:serde_json::Value=serde_json::from_slice(&std::fs::read(path).expect("run frozen-cloud with COUNTY_JS_AUDIT first")).unwrap();
     assert_eq!(reference["errors"],json!(errors),"only independently observed JS refusals are permitted");

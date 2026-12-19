@@ -17,6 +17,8 @@ pub struct Rule{
     pub per:i64,pub into:String,pub qty:i64,infix:String,
 }
 
+use crate::ledger::Wear;
+
 impl Game{
     // 器具碎裂前只问本人知道的数量，家中的旧观察和家人口述均可能失效。
     fn known_count(&self,c:&County,id:&str,resource:&str)->i128{
@@ -31,16 +33,16 @@ impl Game{
     }
 
     pub fn write_take(&mut self,c:&County,id:&str,leg:Leg)->Result<(),Refusal>{
-        if !c.products.needs_vessel(&leg.resource){return self.ledger.post(c,&[leg]);}
+        if !c.products.needs_vessel(&leg.resource){return self.post(c,&[leg]);}
         #[cfg(test)]
         let source=match &leg.from{
-            Source::Field(unit,stock)=>(unit.clone(),stock.clone(),self.ledger.reserves[unit][stock],leg.qty,leg.resource.clone()),
+            Source::Field(unit,stock)=>(unit.clone(),stock.clone(),self.ledger().reserves()[unit][stock],leg.qty,leg.resource.clone()),
             _=>unreachable!()
         };
-        let actor=&self.actors[id];
+        let actor=&self.actors()[id];
         let mut used=Vec::new();
         let mut before=0;
-        for (key,l) in self.ledger.held(id).filter(|(_,l)|l.place.is_none()){
+        for (key,l) in self.ledger().held(id).filter(|(_,l)|l.place.is_none()){
             if l.resource==leg.resource{before+=l.qty;}
             let cap=Ledger::capacity(c,l,&leg.resource)?;
             if cap>0{used.push((key,l,cap));}
@@ -50,7 +52,7 @@ impl Game{
         let after=before+leg.qty;
         let mut capacity=0;
         let mut broken=0;
-        let mut issued=self.ledger.issued.get(id).copied().unwrap_or_default();
+        let mut issued=self.ledger().issued().get(id).copied().unwrap_or_default();
         let mut updates=Vec::new();
         let mut split=Vec::new();
         let mut losses=Vec::new();
@@ -69,7 +71,7 @@ impl Game{
                     let had=i64::try_from(self.known_count(c,id,&l.resource)).map_err(|_|UNKNOWN)?;
                     losses.push((l.instance.clone(),c.products.id[&l.resource],had));
                     legs.push(Leg{from:Source::Lot(id.into(),key.clone()),resource:l.resource.clone(),qty:1,to:None});
-                    legs.push(Leg{from:Source::Craft,resource:rule.into.clone(),qty:rule.qty as i128,to:Some((id.into(),Some(actor.site.clone())))});
+                    legs.push(Leg{from:Source::Craft,resource:rule.into.clone(),qty:rule.qty as i128,to:Some((id.into(),Some(actor.site().clone())))});
                 }else if l.loose{
                     let stem=c.usage.stems.get(id).ok_or(UNKNOWN)?;
                     let inst=loop{
@@ -85,7 +87,7 @@ impl Game{
                     lot.wear=Some((left,self.minute/c.day));
                     lot.key=format!("{}{}",c.usage.prefix,lot.instance.as_ref().unwrap());
                     let dest=format!("{}/{}/{}",lot.purpose,lot.resource,lot.key);
-                    if self.ledger.goods[id].contains_key(&dest){return Err(UNKNOWN);}
+                    if self.ledger().goods()[id].contains_key(&dest){return Err(UNKNOWN);}
                     split.push((key.clone(),dest,lot));
                 }else{
                     updates.push((key.clone(),left));
@@ -96,7 +98,7 @@ impl Game{
         if spill>0{
             // 先扣随身旧量，再从新增的来源腿分出洒掉的量，总共只扣一次库存。
             let mut rest=spill;
-            for (key,l) in self.ledger.held(id).filter(|(_,l)|l.place.is_none()&&l.resource==leg.resource){
+            for (key,l) in self.ledger().held(id).filter(|(_,l)|l.place.is_none()&&l.resource==leg.resource){
                 if rest==0{break;}
                 let qty=rest.min(l.qty);
                 legs.push(Leg{from:Source::Lot(id.into(),key.clone()),resource:l.resource.clone(),qty,to:None});
@@ -105,33 +107,27 @@ impl Game{
             if rest>0{legs.push(Leg{qty:rest,to:None,..leg.clone()});}
             if leg.qty>rest{legs.push(Leg{qty:leg.qty-rest,..leg});}
         }else{legs.push(leg);}
-        self.ledger.post(c,&legs)?;
+        let worn=updates.len()+split.len()+losses.len();
+        let holdings:Vec<_>=split.iter().map(|(_,_,lot)|serde_json::json!({"subject":lot.instance,"kind":lot.holding,"template":c.items[&lot.resource].item})).collect();
+        self.post_take(c,id,&legs,Wear{issued,updates,split})?;
         #[cfg(test)]
         if !losses.is_empty(){eprintln!("BREAK {} {id} {} spilled={spill}",self.minute,losses.len());}
-        let actor=self.actors.get_mut(id).unwrap();
-        let row=self.ledger.goods.get_mut(id).unwrap();
-        self.metrics.worn+=(updates.len()+split.len()+losses.len()) as u64;
+        self.metrics.worn+=worn as u64;
         self.metrics.broken+=losses.len() as u64;
         self.metrics.spilled+=spill as u64;
-        for (key,left) in updates{row.get_mut(&key).unwrap().wear=Some((left,self.minute/c.day));}
-        if !split.is_empty(){self.ledger.issued.insert(id.into(),issued);}
-        for (key,dest,lot) in split{
-            let source=row.get_mut(&key).unwrap();
-            source.qty-=1;
-            if source.qty==0{row.remove(&key);}
-            actor.body.holdings.push(serde_json::json!({"subject":lot.instance,"kind":lot.holding,"template":c.items[&lot.resource].item}));
-            row.insert(dest,lot);
-        }
+        for holding in holdings{self.holdings_mut(id).push(holding);}
+
         for (inst,g,had) in losses{
-            if let Some(inst)=inst{actor.body.holdings.retain(|e|e["subject"]!=inst);}
-            if let Some((_,n))=actor.recall.wants.iter_mut().find(|(k,_)|*k==g){*n=(*n).max(had);}
-            else{actor.recall.wants.push((g,had));}
+            if let Some(inst)=inst{self.holdings_mut(id).retain(|e|e["subject"]!=inst);}
+            let recall=self.recall_mut(id);
+            if let Some((_,n))=recall.wants.iter_mut().find(|(k,_)|*k==g){*n=(*n).max(had);}
+            else{recall.wants.push((g,had));}
         }
         #[cfg(test)]
         {
             let (unit,stock,was,qty,name)=source;
-            assert_eq!(was-self.ledger.reserves[&unit][&stock],qty);
-            let held=self.ledger.carried(id).filter(|l|l.resource==name).map(|l|l.qty).sum::<i128>();
+            assert_eq!(was-self.ledger().reserves()[&unit][&stock],qty);
+            let held=self.ledger().carried(id).filter(|l|l.resource==name).map(|l|l.qty).sum::<i128>();
             assert_eq!(held+spill,before+qty);
         }
         Ok(())

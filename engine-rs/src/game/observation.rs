@@ -1,0 +1,133 @@
+use super::*;
+use crate::memory::{Trace,witness};
+use crate::index::Good;
+
+impl Game{
+    pub(crate) fn recall_mut(&mut self,id:&str)->&mut crate::memory::Recall{
+        &mut self.actors.get_mut(id).unwrap().recall
+    }
+
+    pub(crate) fn recall_at_mut(&mut self,i:Person)->&mut crate::memory::Recall{
+        &mut self.actors[i].recall
+    }
+
+    pub(crate) fn remember_stock(&mut self,c:&County,i:Person,site:Site,arrived:bool){
+        let now=self.minute;
+        let r=&mut self.actors[i].recall;
+        for &tap in &c.geo.nearby[site.0]{
+            let row=c.geo.source(tap).1;
+            let qty=self.ledger.reserves()[&row.unit][&row.stock];
+            witness(&mut r.stock,tap,qty,now,&c.parameters,arrived);
+        }
+    }
+
+    // 与 observer.onHanded 同步。归户真正落账后，在场家人忘掉此处扑空，
+    // 不刷新亲历时间、成败次数，也不强行更改已安排的醒点。
+    pub fn handed(&mut self,c:&County,giver:&str,house:&str){
+        let site=self.actors[giver].location;
+        for id in &self.occupants[c.geo.name(site)]{
+            if id==giver{continue;}
+            let a=self.actors.get_mut(id).unwrap();
+            if a.lost||!a.body.household.iter().any(|h|h==house){continue;}
+            for t in &mut a.trials{
+                if t.site==site&&t.stuck.is_some()&&t.seen.fresh(&c.parameters,self.minute){t.stuck=None;}
+            }
+        }
+    }
+
+    // 只在为特定需要到达目的地时修订亲历。已经忘掉的目的地不凭空重建记录。
+    pub fn check_goal(&mut self,c:&County,id:&str){
+        let index=self.actors.id(id);
+        let a=&mut self.actors[index];
+        let felt=|n:&crate::body::Need|n.severity>0&&n.feel.is_some_and(|f|f<=n.severity);
+        for t in &mut a.trials{
+            if t.stuck.is_some()&&!felt(&a.body.needs[t.need]){t.stuck=None;}
+        }
+        let Some((site,need))=a.recall.goal.take() else{return};
+        if site!=a.location||!felt(&a.body.needs[need]){return;}
+        a.trials.retain(|t|t.site!=site||t.seen.fresh(&c.parameters,self.minute));
+        let previous=a.trials.iter().position(|t|t.site==site&&t.need==need);
+        let view=self.local_goods(c,id);
+        let supplies=c.products.supply.get(&view.body.species);
+        let units=supplies.and_then(|rows|rows.get(need)).filter(|(key,_)|*key==view.body.needs[need].id);
+        let one=|name:&str,good:Option<Good>|{
+            if let Some(((_,values),g))=units.zip(good){return values[g.0]>0;}
+            c.items.get(name).is_some_and(|it|it.supply[&view.body.species].get(&view.body.needs[need].id).is_some_and(|v|*v>0))
+        };
+        let success=view.lots.iter().any(|(_,l)|l.qty>0&&one(&l.resource,l.good))||
+            view.here.iter().any(|s|s.available>0&&one(&s.row.product,c.products.id.get(&s.row.product).copied()));
+        // 冻结版 writeTries 以地点为单位重温。同一份记忆里的其他需要保留原来的成败次数。
+        let mut seen=self.actors[index].trials.iter().find(|t|t.site==site).map(|t|t.seen).unwrap_or(Trace{minute:self.minute,repeats:0});
+        seen.revisit(&c.parameters,self.minute);
+        // writeTries 写入这一地点的整份 knownSupplies。到家时自己带回的水也属于
+        // homeKnown；以后即便用光，仍记得它能解渴。只有为之而来的需要增加尝试次数。
+        let a=&self.actors[index];
+        let mut learned=Vec::new();
+        let familiar=a.familiar.binary_search(&site).is_ok();
+        for (k,n) in a.body.needs.iter().enumerate(){
+            if a.trials.iter().any(|t|t.site==site&&t.need==k){continue;}
+            // 物种表里没有任何物品能补这一项时，遍历家中库存和取用点也不会生成记录。
+            if supplies.and_then(|rows|rows.get(k)).is_some_and(|(id,values)|*id==n.id&&!values.iter().any(|&q|q>0)){continue;}
+            let helps=|r:&str|c.items.get(r).is_some_and(|it|it.supply[&a.body.species].get(&n.id).is_some_and(|&q|q>0));
+            let (stocked,home)=if a.home.as_ref()==Some(&a.site){
+                view.home_supply(&c.items,&c.products,&c.parameters,site,k)
+            }else{(false,None)};
+            let tap=||c.geo.direct[site.0].iter().map(|&i|c.geo.source(i).1.product.as_str())
+                .find(|r|familiar&&helps(r));
+            if let Some(resource)=if stocked{home}else{tap()}{
+                learned.push(crate::game::Experience{site,need:k,resource:resource.into(),seen,stuck:None,won:0,lost:0});
+            }
+        }
+        if previous.is_none()&&!learned.iter().any(|t|t.need==need){return;}
+        let a=&mut self.actors[index];
+        a.trials.extend(learned);
+        let trial=a.trials.iter_mut().find(|t|t.site==site&&t.need==need).unwrap();
+        if success{trial.won+=1;trial.stuck=None;}
+        else{trial.lost+=1;trial.stuck=Some(a.body.gravity(need));}
+        for t in a.trials.iter_mut().filter(|t|t.site==site){t.seen=seen;}
+    }
+
+    pub fn observe(&mut self,c:&County,id:&str,arrived:bool){
+        if self.actors[id].lost{return;}
+        self.public_facts(c,id,arrived);
+        self.observe_goods(c,id,arrived);
+    }
+
+    pub(crate) fn observe_goods(&mut self,c:&County,id:&str,arrived:bool){
+        if self.actors[id].lost{return;}
+        let i=self.actors.id(id);
+        let a=&self.actors[i];
+        let site=a.location;
+        // holdingsKnown 在记忆中把同资源、同用途的各批合为一行。脚下现见仍逐批显示。
+        let mut stored:Vec<Stored>=Vec::new();
+        for (_,l) in self.ledger.held(id).filter(|(_,l)|l.place.as_ref()==Some(&a.site)&&l.good.is_some()){
+            if let Some(row)=stored.iter_mut().find(|x|x.resource==l.resource&&x.purpose==l.purpose){
+                row.balance+=l.qty;
+            }else{
+                stored.push(Stored{resource:l.resource.clone(),purpose:l.purpose.clone(),balance:l.qty,spendable:l.spendable});
+            }
+        }
+        stored.sort_by(|a,b|(&a.resource,&a.purpose).cmp(&(&b.resource,&b.purpose)));
+        let seen=crate::memory::Trace{minute:self.minute,repeats:0};
+        let household=if a.home.as_ref()==Some(&a.site){
+            a.body.household.iter().flat_map(|holder|self.ledger.held(holder))
+                .filter(|(_,l)|l.place.as_ref()==Some(&a.site)&&l.spendable)
+                .filter_map(|(_,l)|Some((l.good?,l.qty))).collect()
+        }else{Vec::new()};
+        let observations=&mut self.actors[i].observations;
+        match observations.binary_search_by_key(&site,|o|o.site){
+            Ok(k)=>{
+                let old=&mut observations[k];
+                old.encounters+=u32::from(self.minute!=old.minute);
+                old.minute=self.minute;
+                if old.stored!=stored||!old.goods_seen.fresh(&c.parameters,self.minute){
+                    old.goods_seen=seen;
+                }else if arrived{old.goods_seen.revisit(&c.parameters,self.minute);}
+                old.stored=stored;
+                old.household=household;
+            }
+            Err(k)=>observations.insert(k,Observation{site,minute:self.minute,encounters:0,goods_seen:seen,stored,household})
+        }
+    }
+
+}

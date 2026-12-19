@@ -73,7 +73,7 @@ fn player_hears_counter_and_pays_through_wire(){
     let reply=v["offers"].as_array().unwrap().iter().find(|o|o["counter"]==true).unwrap();
     assert_eq!(reply["thread"],root);
     assert!(reply.get("maker").is_none()&&reply.get("from").is_none());
-    let amount=|s:&Session,owner:&str,good:&str|s.game.ledger.carried(owner).filter(|l|l.resource==good).map(|l|l.qty).sum::<i128>();
+    let amount=|s:&Session,owner:&str,good:&str|s.game.ledger().carried(owner).filter(|l|l.resource==good).map(|l|l.qty).sum::<i128>();
     let totals=|s:&Session|[amount(s,&s.data.avatar,item),amount(s,&s.data.avatar,&coin),amount(s,&peer,item),amount(s,&peer,&coin)];
     let [a,b,x,y]=totals(&s);
     let accept=action(&s,&v,"offer.accept");

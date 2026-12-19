@@ -132,7 +132,7 @@ impl Session {
                 let tracing=self.metrics&&std::env::var_os("COUNTY_TRACE").is_some();
                 if self.metrics{
                     self.game.metrics=Default::default();
-                    self.game.metrics.peak_open=self.game.offers.len();
+                    self.game.metrics.peak_open=self.game.offers().len();
                     if tracing{
                         self.game.metrics.trace=Some(vec![]);
                         if let Ok(ids)=std::env::var("COUNTY_FOCUS"){
@@ -221,6 +221,12 @@ impl Session {
                     Some(self.restore(body["bytes"].as_str().ok_or(CORRUPT)?)?)
                 } else { None };
                 let source = loaded.as_ref().unwrap_or(&self.game);
+                let started=std::time::Instant::now();
+                source.verify_invariants(&self.data).map_err(|e|{
+                    eprintln!("invariants failed: {e}");
+                    CORRUPT
+                })?;
+                if self.metrics{eprintln!("INVARIANTS minute={} elapsed={:?}",source.minute,started.elapsed());}
                 let bytes = self.encode(source, slot)?;
                 const WRITE:&str="E-SAVE-WRITE-FAIL";
                 fs::create_dir_all(&self.root).map_err(|_| WRITE)?;

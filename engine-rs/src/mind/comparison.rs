@@ -27,7 +27,7 @@ fn trips(b:&Belief<'_>)->Vec<Value> {
 pub(super) fn record(g:&Game,c:&County,id:&str,actual:&Plan) {
     let Some(path)=std::env::var_os("COUNTY_DECISIONS") else{return};
     if std::thread::current().name()!=Some("accounting::county_day_accounting"){return;}
-    let a=&g.actors[id];
+    let a=&g.actors()[id];
     let mut b=g.projected(c,id).unwrap();
     g.routes(c,id,&mut b);
     let mut intent=work::Intent::default();
@@ -39,18 +39,18 @@ pub(super) fn record(g:&Game,c:&County,id:&str,actual:&Plan) {
     let previous=SETTLED.with(|cell|{
         let mut all=cell.borrow_mut();
         let sites=all.entry(id.into()).or_default();
-        if let Some(o)=a.observations.iter().find(|o|o.site==a.location&&o.minute==g.minute){
+        if let Some(o)=a.observations.iter().find(|o|o.site==a.location()&&o.minute==g.minute){
             let encounters=sites.get(&o.site).map_or(0,|old|old.encounters+u32::from(old.minute!=o.minute));
             sites.insert(o.site,Observation{encounters,..o.clone()});
         }
         let mut old=g.projected(c,id).unwrap();
         let view=&mut old.view;
-        view.recalled=sites.values().filter(|o|o.site!=a.location)
+        view.recalled=sites.values().filter(|o|o.site!=a.location())
             .filter(|o|crate::memory::Trace{minute:o.minute,repeats:o.encounters}.fresh(&c.parameters,g.minute))
             .map(|o|(c.geo.name(o.site),o)).collect();
         view.known=a.familiar.clone();
-        view.known.extend(c.places[&a.site].chain.iter().filter_map(|k|c.geo.by_name.get(k).copied()));
-        for site in view.recalled.iter().map(|(_,o)|o.site).chain(std::iter::once(a.location)){
+        view.known.extend(c.places[a.site()].chain.iter().filter_map(|k|c.geo.by_name.get(k).copied()));
+        for site in view.recalled.iter().map(|(_,o)|o.site).chain(std::iter::once(a.location())){
             view.known.extend_from_slice(&c.geo.adjacent[site.0]);
         }
         view.known.sort_unstable();

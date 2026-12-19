@@ -49,14 +49,14 @@ fn market_departures_use_only_registered_edges_and_current_load(){
     for at in [open,open+c.parameters.stow_minutes,open+2*c.parameters.stow_minutes]{
         g.advance(&c,at,None).unwrap();
         for id in c.residents.keys(){
-            let a=&g.actors[id];
+            let a=&g.actors()[id];
             let Some(m)=a.recall.market else{continue};
-            let (Some(from),Some(to))=(c.geo.town[a.location.0],c.geo.town[m.0]) else{continue};
+            let (Some(from),Some(to))=(c.geo.town[a.location().0],c.geo.town[m.0]) else{continue};
             if from==to||a.lost||a.settled!=at{continue;}
             let mut b=g.projected(&c,id).unwrap();
             g.routes(&c,id,&mut b);
             let Some(t)=b.market_only.as_ref().or_else(||b.trips.iter().find(|t|t.site==m)) else{continue};
-            let mass=g.ledger.carried(id).filter_map(|l|c.items.get(&l.resource).map(|i|i.mass as i128*l.qty)).sum::<i128>();
+            let mass=g.ledger().carried(id).filter_map(|l|c.items.get(&l.resource).map(|i|i.mass as i128*l.qty)).sum::<i128>();
             let fraction=(mass*c.scale as i128/a.body.capacity as i128) as i64;
             let speed=ratio(a.body.speed,crate::body::curve(&c.parameters.speed,fraction),c.scale);
             assert_eq!(b.view.speed,speed);
@@ -72,11 +72,11 @@ fn market_departures_use_only_registered_edges_and_current_load(){
                 let n=d*i128::from(c.parameters.metre).pow(2);
                 if n==0{0}else{ceiling(n.isqrt()+i128::from(n.isqrt().pow(2)!=n),speed)}
             };
-            let out=edge(&a.pos,origin);
+            let out=edge(a.pos(),origin);
             let into=if m==to{0}else{edge(c.places[end].anchor.as_ref().unwrap(),t.place)};
             let duration=(out+ceiling(road,speed)+into).max(1);
             assert_eq!(t.minutes,duration,"{id} {origin} -> {end}");
-            let step=match a.activity.as_ref().filter(|x|x.started==at){
+            let step=match a.activity().as_ref().filter(|x|x.started==at){
                 Some(act)=>match &act.action{
                     Action::Walk{place,..} if place==t.place=>{
                         assert_eq!(act.due,at+duration);
@@ -86,14 +86,14 @@ fn market_departures_use_only_registered_edges_and_current_load(){
                     Action::Stow{direction:Direction::Pick,..}=>{packed+=1;"pack"}
                     _=>continue
                 },
-                None if at==open&&a.activity.is_none()&&a.home.as_ref()!=Some(&a.site)=>"away-idle",
+                None if at==open&&a.activity().is_none()&&a.home.as_ref()!=Some(a.site())=>"away-idle",
                 None=>continue,
             };
             if step!="pack"||at>open{
                 println!("MARKET-LEG {at} {id} {step} {origin} {end} road={road} mass={mass} speed={speed} legs={out}+{}+{into} minutes={duration} gather={} visit={} safe={} felt={:?} lots={:?}",
                     ceiling(road,speed),b.can_gather,b.visit(),b.affords(duration),
                     a.body.needs.iter().filter(|n|n.severity>0&&n.severity>=n.feel.unwrap_or(0)).map(|n|&n.id).collect::<Vec<_>>(),
-                    g.ledger.carried(id).map(|l|(&l.resource,l.qty)).collect::<Vec<_>>());
+                    g.ledger().carried(id).map(|l|(&l.resource,l.qty)).collect::<Vec<_>>());
             }
         }
     }
@@ -104,18 +104,18 @@ fn market_departures_use_only_registered_edges_and_current_load(){
     let mut private=0;
     let close=c.parameters.market.hours(open,c.day).1.unwrap();
     while g.minute<close{
-        let at=(*g.due.keys().next().unwrap()).max(g.minute+1).min(close);
+        let at=(*g.due().keys().next().unwrap()).max(g.minute+1).min(close);
         g.advance(&c,at,None).unwrap();
         for id in c.residents.keys(){
-            let a=&g.actors[id];
-            if a.settled!=at||a.lost||a.recall.market!=Some(a.location){continue;}
+            let a=&g.actors()[id];
+            if a.settled!=at||a.lost||a.recall.market!=Some(a.location()){continue;}
             let v=g.local(&c,id);
-            let expected:Vec<_>=g.standing(&c,id,&a.site).map(|o|o.seq).collect();
+            let expected:Vec<_>=g.standing(&c,id,a.site()).map(|o|o.seq).collect();
             let projected:Vec<_>=v.offers.iter().filter(|o|!o.mine&&!o.reply&&!o.busy).map(|o|o.seq).collect();
             assert_eq!(projected,expected,"{id} at {at}");
             checked+=expected.len();
             for q in v.offers.iter().filter(|o|o.reply&&!o.mine){
-                assert_eq!(g.offers[q.id].party.as_deref(),Some(id.as_str()));
+                assert_eq!(g.offers()[q.id].party.as_deref(),Some(id.as_str()));
                 private+=1;
             }
         }

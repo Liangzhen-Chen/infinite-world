@@ -15,7 +15,7 @@ fn resident_accepts_bid_after_picking_up_surplus(){
     let create=json!({"payload":"act","act":start["act"],"slots":{"species":0,"origin":0,"place":0,"lodge":lodge}});
     assert_eq!(g.act(&c,opening,&create)["result"],"ok");
     let [seller,buyer,coin,item]:[String;4]=serde_json::from_slice(&std::fs::read("target/cash-sale.json").unwrap()).unwrap();
-    let count=|g:&Game,id:&str,r:&str|g.ledger.carried(id).filter(|l|l.resource==r).map(|l|l.qty).sum::<i128>();
+    let count=|g:&Game,id:&str,r:&str|g.ledger().carried(id).filter(|l|l.resource==r).map(|l|l.qty).sum::<i128>();
     let balances=|g:&Game|[count(g,&seller,&coin),count(g,&buyer,&coin),count(g,&seller,&item),count(g,&buyer,&item)];
     let [a,b,x,y]=balances(&g);
     let choose=|g:&Game,who:&str,op:&str,good:&str|{
@@ -43,7 +43,7 @@ fn resident_accepts_bid_after_picking_up_surplus(){
     assert_eq!(g.step(&c,dt)["result"],"ok");
     assert_eq!(balances(&g),[a+1,b-1,x,y+1]);
     for (who,sold) in [(&seller,true),(&buyer,false)]{
-        let deal=g.actors[who].recall.deals.last().unwrap();
+        let deal=g.actors()[who].recall.deals.last().unwrap();
         assert_eq!((deal.sold,deal.pieces,deal.amount),(sold,1,1));
         assert_eq!((&deal.item,&deal.currency),(&item,&coin));
     }

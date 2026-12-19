@@ -26,9 +26,9 @@ fn coded_decision_halt_keeps_completed_player_receipt(){
     let id=people.next().unwrap();
     let peer=people.next().unwrap();
     let before=g.minute;
-    let actual=g.actors[id].site.clone();
-    let since=g.actors[id].autonomous;
-    g.actors.get_mut(id).unwrap().site.clear();
+    let actual=g.actors()[id].site().clone();
+    let since=g.actors()[id].autonomous;
+    g.corrupt_site(id,String::new());
     g.wake(id,before+time);
     g.wake(peer,before+time);
     let receipt=g.act(&c,&opening,&action);
@@ -37,14 +37,14 @@ fn coded_decision_halt_keeps_completed_player_receipt(){
     assert_eq!(receipt["facts"]["qty"],1);
     assert_eq!(g.halt.as_ref().unwrap()["settled"]["facts"],receipt["facts"]);
     assert!(g.events.iter().any(|e|e["actor"]==*id&&e["phase"]=="decide"&&e["cause"]==UNKNOWN));
-    assert!(g.actors[id].wake.is_none());
-    assert_eq!(g.actors[id].autonomous,since);
-    assert!(g.actors[peer].activity.is_some()||g.actors[peer].wake.is_some_and(|t|t>g.minute));
-    g.actors.get_mut(id).unwrap().site=actual;
+    assert!(g.actors()[id].alarm_time().is_none());
+    assert_eq!(g.actors()[id].autonomous,since);
+    assert!(g.actors()[peer].activity().is_some()||g.actors()[peer].alarm_time().is_some_and(|t|t>g.minute));
+    g.corrupt_site(id,actual);
     g.wake(id,g.minute+1);
-    assert_eq!(g.actors[id].wake,Some(g.minute+1));
+    assert_eq!(g.actors()[id].alarm_time(),Some(g.minute+1));
     assert_eq!(g.step(&c,1)["result"],"ok");
-    assert!(g.actors[id].activity.is_some()||g.actors[id].wake.is_some_and(|t|t>g.minute));
+    assert!(g.actors()[id].activity().is_some()||g.actors()[id].alarm_time().is_some_and(|t|t>g.minute));
 }
 
 #[test]
@@ -59,7 +59,7 @@ fn unexpected_settlement_failure_releases_both_kinds_of_actor(){
         let advanced=g.advance(&c,g.minute+1,watch);
         assert_eq!(advanced,Err("E-WIRE-REPLY"));
         assert!(g.events.iter().any(|e|e["actor"]==*who&&e["phase"]=="settle"&&e["cause"]=="Panic"));
-        assert!(g.actors[who].activity.is_none()&&g.actors[who].wake.is_none());
+        assert!(g.actors()[who].activity().is_none()&&g.actors()[who].alarm_time().is_none());
         assert_eq!(g.halt.as_ref().unwrap()["advancedMinutes"],1);
     }
 }
@@ -67,16 +67,15 @@ fn unexpected_settlement_failure_releases_both_kinds_of_actor(){
 #[test]
 fn unseen_balances_cannot_change_subjective_choices(){
     let (c,mut g,opening)=opened();
-    let here=g.actors[&c.avatar].location;
+    let here=g.actors()[&c.avatar].location();
     let features=&c.geo.nearby[here.0];
     let snapshot=g.snapshot(&c,&opening,&json!({}));
     let foreign=c.sources.values().flatten().find(|r|!features.iter().any(|&i|c.geo.source(i).1.unit==r.unit)).unwrap();
-    let q=g.ledger.reserves.get_mut(&foreign.unit).unwrap().get_mut(&foreign.stock).unwrap();
-    *q+=1;
+    g.corrupt_reserve(&foreign.unit,&foreign.stock);
     assert_eq!(g.snapshot(&c,&opening,&json!({})),snapshot);
     let id=c.residents.keys().next().unwrap();
-    g.actors.get_mut(id).unwrap().home=None;
-    assert_eq!(g.actors[id].work_at(&c),g.actors[id].site);
+    g.remove_home(id);
+    assert_eq!(g.actors()[id].work_at(&c),g.actors()[id].site());
     g.decide(&c,id).unwrap();
 }
 
@@ -91,9 +90,9 @@ fn watched_fault_does_not_strand_earlier_resident(){
     let missing=Action::Ingest{from:Source::Field(String::new(),source.stock.clone()),resource:source.product.clone(),qty:1};
     g.begin(&c,&c.avatar,missing,at).unwrap();
     assert_eq!(g.advance(&c,at,Some(&c.avatar)),Err("E-WIRE-REPLY"));
-    let a=&g.actors[peer];
-    let due=a.wake.or_else(||a.activity.as_ref().map(|x|x.due)).unwrap();
-    assert!(due>at && g.due[&due].contains(&g.actors.id(peer)));
+    let a=&g.actors()[peer];
+    let due=a.alarm_time().or_else(||a.activity().as_ref().map(|x|x.due)).unwrap();
+    assert!(due>at && g.due()[&due].contains(&g.actors().id(peer)));
     assert_eq!(g.events.last().unwrap()["halt"],true);
     assert_eq!(g.step(&c,1)["result"],"ok");
 }
@@ -102,19 +101,19 @@ fn watched_fault_does_not_strand_earlier_resident(){
 fn cognition_and_reshape_obey_registered_dispositions(){
     let (c,mut g,opening)=opened();
     let id=&c.avatar;
-    let home=&g.actors[id].site.clone();
+    let home=&g.actors()[id].site().clone();
     let stored=g.snapshot(&c,&opening,&json!({}))["self"]["stored"].clone();
     assert!(!stored.as_array().unwrap().is_empty());
     let dest=c.landmarks(c.places[home].town.as_ref().unwrap()).into_iter()
-        .find(|site|c.walk(home,&g.actors[id].pos,site,g.minute,g.actors[id].body.speed).is_ok()).unwrap();
+        .find(|site|c.walk(home,g.actors()[id].pos(),site,g.minute,g.actors()[id].body.speed).is_ok()).unwrap();
     let go=|g:&mut Game,site:&str|{
-        let a=&g.actors[id];
-        let (dt,landing)=c.walk(&a.site,&a.pos,site,g.minute,a.body.speed).unwrap();
+        let a=&g.actors()[id];
+        let (dt,landing)=c.walk(a.site(),a.pos(),site,g.minute,a.body.speed).unwrap();
         let due=g.minute+dt.max(1);
         g.begin(&c,id,Action::Walk{place:site.into(),landing},due).unwrap();
         g.advance(&c,due,Some(id)).unwrap();
     };
-    let mass=g.actors[id].body.mass*c.reshape["matter"]["gramsPerKg"].as_i64().unwrap()/c.scale;
+    let mass=g.actors()[id].body.mass*c.reshape["matter"]["gramsPerKg"].as_i64().unwrap()/c.scale;
     let floor=c.reshape["ambientGramsPerDay"]["dry"].as_i64().unwrap().min(c.reshape["ambientGramsPerDay"]["water"].as_i64().unwrap());
     let limit=(1+mass/floor)*c.day;
     let mut interval=c.parameters.stability;
@@ -126,11 +125,11 @@ fn cognition_and_reshape_obey_registered_dispositions(){
     let last=g.minute;
     go(&mut g,&dest);
     g.terminate(&c,id).unwrap();
-    assert!(g.actors[id].reshape.is_some());
+    assert!(g.actors()[id].reshape.is_some());
     // 单独结算从身毁到天然聚拢上界的一段，不推进其余居民做多日模拟。
     g.minute+=limit;
     g.reshape_tick(&c,id).unwrap();
-    assert!(!g.actors[id].lost);
+    assert!(!g.actors()[id].lost);
     let after=g.snapshot(&c,&opening,&json!({}));
     for entry in stored.as_array().unwrap(){
         let mut expected=entry.clone();
@@ -139,6 +138,6 @@ fn cognition_and_reshape_obey_registered_dispositions(){
     }
     let other=c.residents.keys().next().unwrap();
     g.terminate(&c,other).unwrap();
-    assert!(g.actors[other].autonomous.is_none());
-    assert!(g.actors[other].wake.is_none());
+    assert!(g.actors()[other].autonomous.is_none());
+    assert!(g.actors()[other].alarm_time().is_none());
 }

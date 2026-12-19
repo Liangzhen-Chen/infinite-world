@@ -11,7 +11,7 @@ impl From<Refusal> for Rejection{
 }
 type Outcome=Result<Value,Rejection>;
 
-fn guarded<T>(f:impl FnOnce()->Result<T,Refusal>)->Result<T,Refusal>{
+pub(crate) fn guarded<T>(f:impl FnOnce()->Result<T,Refusal>)->Result<T,Refusal>{
     catch_unwind(AssertUnwindSafe(f)).unwrap_or(Err("Panic"))
 }
 
@@ -19,12 +19,12 @@ impl Game{
     // 只跟踪正在进行且依赖共享物资的活动。每次完整过账后按当前可达的替代原料和工具重算，
     // 不占库存，也不把开工时看见的批号当作唯一来源。保留当前分钟其他人的结算和决策。
     pub(crate) fn check_dependencies(&mut self,c:&County,watch:Option<&str>,settled:&mut Option<Outcome>)->Result<(),Refusal>{
-        if self.dependent.is_empty(){return Ok(());}
+        if self.dependent().is_empty(){return Ok(());}
         let names=self.names.clone();
-        let mut pending=self.dependent.clone();
+        let mut pending=self.dependent().clone();
         while let Some(i)=pending.pop_first(){
             let id=&names[i.0];
-            let Some(activity)=&self.actors[i].activity else{self.dependent.remove(&i);continue;};
+            let Some(activity)=self.actors()[i].activity() else{continue;};
             let Action::Craft{recipe,batches,..}=&activity.action else{continue;};
             let reason=match self.craft_inputs(c,id,&c.recipes[recipe],*batches){
                 Err(reason @ ("why_missing_input"|"why_missing_tool"))=>reason,
@@ -35,7 +35,7 @@ impl Game{
                 eprintln!("INTERRUPT {}",json!([self.minute,id,recipe,activity.started,activity.due,reason]));
             }
             let asked=*batches;
-            let version=self.ledger.revision;
+            let version=self.ledger().revision();
             self.metabolic(c,i)?;
             let mut facts=self.interrupt(c,id)?;
             // 中断按已过工时和仍能取用的材料结算，零整批时不扣料也不练习。
@@ -46,39 +46,14 @@ impl Game{
             if Some(id.as_str())==watch{*settled=Some(Err(Rejection(reason,facts)));}
             self.wake(id,self.minute+1);
             // 这次交付也可能消耗另一位制作者已经检查过的公用材料。
-            if self.ledger.revision!=version{pending=self.dependent.clone();}
+            if self.ledger().revision()!=version{pending=self.dependent().clone();}
         }
         Ok(())
     }
 
-    fn metabolic(&mut self,c:&County,i:Person)->Result<(),Refusal>{
-        let a=&mut self.actors[i];
-        if a.lost || a.settled==self.minute{return Ok(());}
-        let sleeping=a.activity.as_ref().is_some_and(|x|matches!(x.action,Action::Sleep));
-        a.project_body(c,self.minute,sleeping,sleeping||self.minute%c.parameters.tick==0);
-        if a.body.fatal(){self.terminate(c,&self.names.clone()[i.0])?;}
-        Ok(())
-    }
-
-    fn event(&mut self,c:&County,id:&str,phase:&str,cause:Refusal){
+    pub(crate) fn event(&mut self,c:&County,id:&str,phase:&str,cause:Refusal){
         self.panicked|=cause=="Panic";
         self.log_event(c,json!({"seq":self.seq(),"kind":"event","ok":false,"actor":id,"phase":phase,"cause":cause}));
-    }
-
-    fn release(&mut self,c:&County,id:&str)->Option<Value>{
-        self.actors[id].activity.as_ref()?;
-        match guarded(||{
-            self.metabolic(c,self.actors.id(id))?;
-            self.interrupt(c,id)
-        }){
-            Ok(facts) if facts.as_object().is_some_and(|o|!o.is_empty())=>Some(facts),
-            Ok(_)=>None,
-            Err(cause)=>{
-                self.event(c,id,"interrupt",cause);
-                self.actors.get_mut(id).unwrap().activity=None;
-                None
-            }
-        }
     }
 
     fn individual(&mut self,c:&County,i:Person,phase:&str)->Result<Value,Refusal>{
@@ -86,13 +61,13 @@ impl Game{
         let names=self.names.clone();
         let id=&names[i.0];
         if phase=="settle"{
-            if self.actors[i].activity.is_none(){return Ok(json!({}));}
+            if self.actors()[i].activity().is_none(){return Ok(json!({}));}
             let _span=crate::phases::Phase::Settlement.start();
             #[cfg(test)]
-            let pending=self.actors[i].activity.clone();
+            let pending=self.actors()[i].activity().clone();
             #[cfg(test)]
             let before=pending.as_ref().and_then(|a|crate::accounting::before(self,a));
-            let action=&self.actors[i].activity.as_ref().unwrap().action;
+            let action=&self.actors()[i].activity().as_ref().unwrap().action;
             let stow=matches!(action,crate::game::Action::Stow{..});
             let pickup=self.pickup_snapshot(c,id,action);
             let result=self.settle(c,id);
@@ -110,8 +85,8 @@ impl Game{
             }
             result
         }else{
-            self.actors[i].wake=None;
-            let seq=self.offer_seq;
+            self.cancel_wake(i);
+            let seq=self.offer_seq();
             self.decide(c,id)?;
             self.count_choice(c,id,seq);
             Ok(Value::Null)
@@ -122,10 +97,7 @@ impl Game{
         let now=self.minute;
         let names=self.names.clone();
         let sort=crate::phases::Phase::Order.start();
-        let mut order=Vec::new();
-        while self.due.first_key_value().is_some_and(|(&t,_)|t<=now){
-            order.append(&mut self.due.pop_first().unwrap().1);
-        }
+        let mut order:Vec<_>=self.due().range(..=now).flat_map(|(_,batch)|batch.iter().copied()).collect();
         let hearing=self.audible();
         order.extend(hearing.iter().copied());
         if order.len()>1{
@@ -142,19 +114,19 @@ impl Game{
         for phase in ["settle","decide"]{
             for (k,&i) in order.iter().enumerate(){
                 let id=&names[i.0];
-                let a=&self.actors[i];
+                let a=&self.actors()[i];
                 if phase=="settle"{
-                    if !a.activity.as_ref().is_some_and(|x|x.due<=now){continue;}
+                    if !a.activity().as_ref().is_some_and(|x|x.due<=now){continue;}
                     ended[k]=true;
-                }else if a.activity.is_some() || a.lost || a.autonomous.is_none()
-                    || !(ended[k]||hearing.contains(&i)||a.wake.is_some_and(|w|w<=now))
+                }else if a.activity().is_some() || a.lost || a.autonomous.is_none()
+                    || !(ended[k]||hearing.contains(&i)||a.alarm_time().is_some_and(|w|w<=now))
                     || faults.iter().any(|(who,_)|who==id){continue;}
                 if phase=="decide"{
                     if ended[k]{self.metrics.due+=1;}
-                    else if a.wake.is_some_and(|w|w<=now){self.metrics.alarm+=1;}
+                    else if a.alarm_time().is_some_and(|w|w<=now){self.metrics.alarm+=1;}
                     else{self.metrics.heard+=1;}
                 }
-                let version=self.ledger.revision;
+                let version=self.ledger().revision();
                 let out=guarded(||self.individual(c,i,phase));
                 match out{
                     Err(cause) if !crate::ledger::precondition(cause)=>{
@@ -170,11 +142,11 @@ impl Game{
                         if Some(id.as_str())==watch{*settled=Some(out.map_err(Into::into));}
                     }
                 }
-                if self.ledger.revision!=version{self.check_dependencies(c,watch,settled)?;}
+                if self.ledger().revision()!=version{self.check_dependencies(c,watch,settled)?;}
             }
         }
         // 仅撤掉故障者当前唤醒。保留自主起点，之后仍能由交易、消息或复生唤醒，不安排定时重试。
-        for (id,_) in &faults {self.actors.get_mut(id).unwrap().wake=None;}
+        for (id,_) in &faults {self.cancel_wake(self.actors().id(id));}
         if let Some((_,cause))=faults.first(){return Err(*cause);}
         Ok(())
     }
@@ -191,35 +163,36 @@ impl Game{
             let growth=c.reshape["tickMinutes"].as_i64().ok_or(UNKNOWN)?;
             let mut previous=watch.and_then(|id|self.reshape_watch(c,id));
             let alarm=watch.and_then(|id|{
-                let a=&self.actors[id];
-                matches!(a.activity.as_ref()?.action,Action::Wait).then(||a.body_at(c,start).alarm(c.day,false,false)).flatten().map(|t|start+t)
+                let a=&self.actors()[id];
+                matches!(a.activity().as_ref()?.action,Action::Wait).then(||a.body_at(c,start).alarm(c.day,false,false)).flatten().map(|t|start+t)
             });
             while self.minute<end{
                 let now=self.minute;
                 let beat=|n:i64|now+n-now%n;
-                let next=self.due.keys().next().copied().unwrap_or(end).max(now+1);
+                let next=self.due().keys().next().copied().unwrap_or(end).max(now+1);
                 let heard=self.next_hearing().unwrap_or(end);
                 let at=end.min(heard).min(next).min(beat(tick)).min(beat(growth)).min(beat(c.day)).min(alarm.unwrap_or(end));
                 self.minute=at;
                 self.expire();
                 if at%tick==0 || at%growth==0{
                     let _span=crate::phases::Phase::Tick.start();
-                    for i in self.actors.ids(){
-                        let version=self.ledger.revision;
+                    for i in self.actors().ids(){
+                        let version=self.ledger().revision();
                         if at%tick==0{self.metabolic(c,i)?;}
-                        if at%growth==0 && self.actors[i].reshape.is_some(){self.reshape_tick(c,&self.names.clone()[i.0])?;}
-                        if self.ledger.revision!=version{self.check_dependencies(c,watch,&mut settled)?;}
+                        if at%growth==0 && self.actors()[i].reshape.is_some(){self.reshape_tick(c,&self.names.clone()[i.0])?;}
+                        if self.ledger().revision()!=version{self.check_dependencies(c,watch,&mut settled)?;}
                     }
                 }
                 self.round(c,watch,&mut settled)?;
                 if settled.is_some(){break;}
                 if let Some(id)=watch{
-                    let mut stop=alarm==Some(at) || self.actors[id].activity.is_none()
+                    if previous.is_some()&&self.actors()[id].lost&&at==end{break;}
+                    let mut stop=alarm==Some(at) || previous.is_none()&&self.actors()[id].activity().is_none()
                         || self.talks(id).any(|o|o.party.as_deref()==Some(id)&&o.hear>start&&o.hear<=at);
                     if let Some((have,stock))=previous {
                         previous=self.reshape_watch(c,id);
                         stop|=previous.is_none_or(|(after,current)|(0..2).any(|i|after[i]<have[i] ||
-                            (stock[i]&&!current[i]&&self.actors[id].reshape.as_ref().is_some_and(|r|r.short(i,after[i])))));
+                            (stock[i]&&!current[i]&&self.actors()[id].reshape.as_ref().is_some_and(|r|r.short(i,after[i])))));
                     }
                     if stop{
                         self.stopped=true;

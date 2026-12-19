@@ -15,7 +15,7 @@ fn advance(s:&mut Session, at:i64){
 }
 
 fn sample(s:&Session,id:&str,at:i64)->Value{
-    let body=&s.game.actors[id].body;
+    let body=&s.game.actors()[id].body;
     json!({"at":at,"id":id,"meals":body.meals,"room":body.room(at,&s.data.parameters.emptying)})
 }
 
@@ -30,19 +30,19 @@ fn nonzero_endpoint_survives_save_load(){
         "slots":{"place":0,"lodge":lodge,"origin":0,"species":0}}});
     checked(&mut s,"act",start);
     let (id,end)=loop{
-        let next=*s.game.due.keys().next().unwrap();
+        let next=*s.game.due().keys().next().unwrap();
         assert!(next>s.game.minute&&next<=s.data.at+s.data.day);
         advance(&mut s,next);
         let curves=&rule(&s.d.rules,"body","stomach").unwrap()["emptying"];
-        let found=s.game.actors.ids().find_map(|i|{
-            let [meal]=s.game.actors[i].body.meals.as_slice() else{return None};
+        let found=s.game.actors().ids().find_map(|i|{
+            let [meal]=s.game.actors()[i].body.meals.as_slice() else{return None};
             let last=curves[&meal.matter].as_array()?.last()?;
-            (last[1].as_f64()?>0.0).then_some((s.game.actors.name(i).to_string(),meal.at+last[0].as_i64()?))
+            (last[1].as_f64()?>0.0).then_some((s.game.actors().name(i).to_string(),meal.at+last[0].as_i64()?))
         });
         if let Some(pair)=found{break pair;}
     };
     let times=[end-1,end,end+1];
-    let cap=s.game.actors[&id].body.stomach;
+    let cap=s.game.actors()[&id].body.stomach;
     let projected=times.map(|at|sample(&s,&id,at));
     assert!(projected[0]["room"].as_i64().unwrap()<cap);
     for r in &projected[1..]{assert_eq!(r["room"],cap);}

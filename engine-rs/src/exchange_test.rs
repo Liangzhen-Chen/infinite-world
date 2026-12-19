@@ -37,9 +37,9 @@ fn face_to_face_counter_and_settlement(){
     let [a,b,x,y]:[String;4]=serde_json::from_slice(&sample).unwrap();
     assert_ne!(a,b);
     assert_ne!(x,y);
-    assert_eq!(g.actors[&a].site,g.actors[&b].site);
-    assert!(g.actors[&a].body.household.iter().any(|h|g.actors[&b].body.household.contains(h)));
-    assert!(!g.actors[&a].busy()&&!g.actors[&b].busy());
+    assert_eq!(g.actors()[&a].site(),g.actors()[&b].site());
+    assert!(g.actors()[&a].body.household.iter().any(|h|g.actors()[&b].body.household.contains(h)));
+    assert!(!g.actors()[&a].busy()&&!g.actors()[&b].busy());
     let pick=c.actions.keys().find_map(|name|c.primitive(name).filter(|p|c.direction(p)==Some(crate::data::Direction::Pick))).unwrap();
     for (id,good) in [(&a,&x),(&b,&y)]{
         let s=choose(&c,&g,&opening,id,"stow",&[("goods",good)],json!({"qty":2}));
@@ -48,18 +48,18 @@ fn face_to_face_counter_and_settlement(){
         g.begin(&c,id,action,due).unwrap();
         g.advance(&c,due,Some(id)).unwrap();
     }
-    assert!(!g.actors[&a].busy()&&!g.actors[&b].busy());
-    let balance=|g:&Game,id:&str,r:&str|g.ledger.carried(id).filter(|l|l.resource==r).map(|l|l.qty).sum::<i128>();
+    assert!(!g.actors()[&a].busy()&&!g.actors()[&b].busy());
+    let balance=|g:&Game,id:&str,r:&str|g.ledger().carried(id).filter(|l|l.resource==r).map(|l|l.qty).sum::<i128>();
     let amounts=|g:&Game|[balance(g,&a,&x),balance(g,&a,&y),balance(g,&b,&x),balance(g,&b,&y)];
     let [ax,ay,bx,by]=amounts(&g);
     let post=choose(&c,&g,&opening,&a,"offer.post",&[("goods",&x),("want",&y)],
         json!({"qty":1,"wantQty":2,"minutes":c.parameters.expiry}));
     g.trade(&c,&a,"offer.post",&post).unwrap();
-    let root=g.quotes(&b,&g.actors[&b].site).iter().find(|o|!o.mine&&o.give==x).unwrap().id.to_owned();
+    let root=g.quotes(&b,g.actors()[&b].site()).iter().find(|o|!o.mine&&o.give==x).unwrap().id.to_owned();
     let counter=choose(&c,&g,&opening,&b,"offer.counter",&[("offer",&root),("goods",&y)],json!({"qty":1,"wantQty":2}));
     g.trade(&c,&b,"offer.counter",&counter).unwrap();
     assert_eq!(g.trade(&c,&b,"offer.counter",&counter),Err(DENIED));
-    let quotes=|g:&Game,id:&str|g.quotes(id,&g.actors[id].site).iter().filter(|o|o.reply)
+    let quotes=|g:&Game,id:&str|g.quotes(id,g.actors()[id].site()).iter().filter(|o|o.reply)
         .map(|q|q.shown(g.minute)).collect::<Vec<_>>();
     assert!(quotes(&g,&a).is_empty());
     let reply=quotes(&g,&b).pop().unwrap();
@@ -77,7 +77,7 @@ fn face_to_face_counter_and_settlement(){
     assert_eq!(amounts(&g),[ax-2,ay+1,bx+2,by-1]);
     assert!(quotes(&g,&a).is_empty());
     g.withdraw(&a);
-    assert!(!g.offers.contains_key(&root));
+    assert!(!g.offers().contains_key(&root));
     println!("BARTER {a} {b} {x} {y} hearing, privacy, settlement and duplicate rejection checked");
 }
 
@@ -85,8 +85,8 @@ fn face_to_face_counter_and_settlement(){
 #[test]
 fn home_delivery_occupies_counterparty_until_the_ledger_posts(){
     let (c,mut g,opening)=opened();
-    let (a,b,x,y)=g.occupants.values().find_map(|people|{
-        let mut members=people.iter().filter(|id|g.actors[*id].autonomous.is_some());
+    let (a,b,x,y)=g.occupants().values().find_map(|people|{
+        let mut members=people.iter().filter(|id|g.actors()[*id].autonomous.is_some());
         let a=members.next()?;
         let b=members.next()?;
         let lots=|id:&str|g.perceive(&c,id).lots.into_iter().filter(|(_,l)|l.place.is_some()&&l.loose&&l.qty>1&&
@@ -96,11 +96,11 @@ fn home_delivery_occupies_counterparty_until_the_ledger_posts(){
         let y=lots(b).into_iter().find(|k|*k!=x)?;
         Some((a.clone(),b.clone(),x,y))
     }).expect("two reachable resources in a real household");
-    let house=g.actors[&b].body.household.first().unwrap().clone();
-    let stored=|g:&Game,resource:&str|g.ledger.held(&house).filter(|(_,l)|l.resource==resource&&
-        l.place.as_ref()==Some(&g.actors[&b].site)).map(|(_,l)|l.qty).sum::<i128>();
+    let house=g.actors()[&b].body.household.first().unwrap().clone();
+    let stored=|g:&Game,resource:&str|g.ledger().held(&house).filter(|(_,l)|l.resource==resource&&
+        l.place.as_ref()==Some(g.actors()[&b].site())).map(|(_,l)|l.qty).sum::<i128>();
     let before=[stored(&g,&x),stored(&g,&y)];
-    let opening_totals=g.ledger.opening_totals(&c).unwrap();
+    let opening_totals=g.ledger().opening_totals(&c).unwrap();
     let pick=c.actions.keys().find_map(|name|c.primitive(name).filter(|p|c.direction(p)==Some(crate::data::Direction::Pick))).unwrap();
     for (id,good) in [(&a,&x),(&b,&y)]{
         let s=choose(&c,&g,&opening,id,"stow",&[("goods",good)],json!({"qty":2}));
@@ -109,15 +109,15 @@ fn home_delivery_occupies_counterparty_until_the_ledger_posts(){
         g.begin(&c,id,action,due).unwrap();
         g.advance(&c,due,Some(id)).unwrap();
     }
-    let balance=|g:&Game,id:&str,r:&str|g.ledger.carried(id).filter(|l|l.resource==r).map(|l|l.qty).sum::<i128>();
+    let balance=|g:&Game,id:&str,r:&str|g.ledger().carried(id).filter(|l|l.resource==r).map(|l|l.qty).sum::<i128>();
     let amounts=|g:&Game|[balance(g,&a,&x),balance(g,&a,&y),balance(g,&b,&x),balance(g,&b,&y)];
     let [ax,ay,bx,by]=amounts(&g);
     let post=choose(&c,&g,&opening,&a,"offer.post",&[("goods",&x),("want",&y)],
         json!({"qty":1,"wantQty":2,"minutes":c.parameters.expiry}));
     g.trade(&c,&a,"offer.post",&post).unwrap();
-    let root=g.quotes(&b,&g.actors[&b].site).iter().find(|o|!o.mine&&o.give==x).unwrap().id.to_owned();
-    assert!(!g.actors[&a].busy()&&g.actors[&b].busy());
-    let delivery=g.actors[&b].activity.as_ref().unwrap();
+    let root=g.quotes(&b,g.actors()[&b].site()).iter().find(|o|!o.mine&&o.give==x).unwrap().id.to_owned();
+    assert!(!g.actors()[&a].busy()&&g.actors()[&b].busy());
+    let delivery=g.actors()[&b].activity().as_ref().unwrap();
     assert_eq!(delivery.started,g.minute);
     let due=delivery.due;
     assert_eq!(due-g.minute,c.parameters.stow["minutes"].as_i64().unwrap());
@@ -142,14 +142,14 @@ fn home_delivery_occupies_counterparty_until_the_ledger_posts(){
     assert_eq!(rejected,"E-ACT-BUSY");
     assert_eq!(g.trade(&c,&b,"offer.accept",&counter),Err("E-ACT-BUSY"));
     assert_eq!(amounts(&g),[ax,ay,bx,by]);
-    assert!(g.offers.contains_key(&root));
-    assert!(!g.offers.values().any(|o|o.thread.as_deref()==Some(root.as_str())));
-    assert_eq!(g.ledger.opening_totals(&c).unwrap(),opening_totals);
+    assert!(g.offers().contains_key(&root));
+    assert!(!g.offers().values().any(|o|o.thread.as_deref()==Some(root.as_str())));
+    assert_eq!(g.ledger().opening_totals(&c).unwrap(),opening_totals);
     assert_eq!(g.step(&c,due-g.minute)["result"],"ok");
     assert_eq!(g.minute,due);
-    assert!(!g.actors[&b].busy());
+    assert!(!g.actors()[&b].busy());
     assert_eq!(amounts(&g),[ax,ay,bx,0]);
     assert_eq!([stored(&g,&x)+ax,stored(&g,&y)],before);
-    assert_eq!(g.ledger.opening_totals(&c).unwrap(),opening_totals);
+    assert_eq!(g.ledger().opening_totals(&c).unwrap(),opening_totals);
     println!("HOME-BUSY {a} {b} {x} {y} refused={rejected} due={due} held={by} returned={} conserved",stored(&g,&y));
 }

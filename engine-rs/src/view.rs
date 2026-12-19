@@ -1,4 +1,4 @@
-use crate::{index::{Tap,Site},game::Stored};
+use crate::index::{Tap,Site};
 use crate::{body::{Body, Table, UNIT},data::{County, Source},game::{Game, Observation},ledger::{Lot, Refusal, DENIED},trade::Quote,wire::rejected};
 use serde_json::{json,Value};
 
@@ -86,51 +86,8 @@ impl Game {
     fn sources<'a>(&'a self,c:&'a County,site:Site)->impl Iterator<Item=LocalStock<'a>>+'a{
         c.geo.nearby[site.0].iter().map(move |&tap| {
             let (point,row)=c.geo.source(tap);
-            LocalStock{point,row,tap,available:self.ledger.reserves[&row.unit][&row.stock]}
+            LocalStock{point,row,tap,available:self.ledger().reserves()[&row.unit][&row.stock]}
         })
-    }
-
-    pub fn observe(&mut self,c:&County,id:&str,arrived:bool){
-        if self.actors[id].lost{return;}
-        self.public_facts(c,id,arrived);
-        self.observe_goods(c,id,arrived);
-    }
-
-    pub(crate) fn observe_goods(&mut self,c:&County,id:&str,arrived:bool){
-        if self.actors[id].lost{return;}
-        let i=self.actors.id(id);
-        let a=&self.actors[i];
-        let site=a.location;
-        // holdingsKnown 在记忆中把同资源、同用途的各批合为一行。脚下现见仍逐批显示。
-        let mut stored:Vec<Stored>=Vec::new();
-        for (_,l) in self.ledger.held(id).filter(|(_,l)|l.place.as_ref()==Some(&a.site)&&l.good.is_some()){
-            if let Some(row)=stored.iter_mut().find(|x|x.resource==l.resource&&x.purpose==l.purpose){
-                row.balance+=l.qty;
-            }else{
-                stored.push(Stored{resource:l.resource.clone(),purpose:l.purpose.clone(),balance:l.qty,spendable:l.spendable});
-            }
-        }
-        stored.sort_by(|a,b|(&a.resource,&a.purpose).cmp(&(&b.resource,&b.purpose)));
-        let seen=crate::memory::Trace{minute:self.minute,repeats:0};
-        let household=if a.home.as_ref()==Some(&a.site){
-            a.body.household.iter().flat_map(|holder|self.ledger.held(holder))
-                .filter(|(_,l)|l.place.as_ref()==Some(&a.site)&&l.spendable)
-                .filter_map(|(_,l)|Some((l.good?,l.qty))).collect()
-        }else{Vec::new()};
-        let observations=&mut self.actors[i].observations;
-        match observations.binary_search_by_key(&site,|o|o.site){
-            Ok(k)=>{
-                let old=&mut observations[k];
-                old.encounters+=u32::from(self.minute!=old.minute);
-                old.minute=self.minute;
-                if old.stored!=stored||!old.goods_seen.fresh(&c.parameters,self.minute){
-                    old.goods_seen=seen;
-                }else if arrived{old.goods_seen.revisit(&c.parameters,self.minute);}
-                old.stored=stored;
-                old.household=household;
-            }
-            Err(k)=>observations.insert(k,Observation{site,minute:self.minute,encounters:0,goods_seen:seen,stored,household})
-        }
     }
 
     pub fn local<'a>(&'a self,c:&'a County,id:&'a str)->SubjectiveView<'a>{
@@ -141,29 +98,29 @@ impl Game {
     }
 
     pub fn local_goods<'a>(&'a self,c:&'a County,id:&'a str)->SubjectiveView<'a>{
-        let a=&self.actors[id];
+        let a=&self.actors()[id];
         let body=if a.settled==self.minute{std::borrow::Cow::Borrowed(&a.body)}else{std::borrow::Cow::Owned(a.body_at(c,self.minute))};
         let recalled:Vec<_>=a.observations.iter().filter(|v|{
-            if v.site==a.location{return false;}
+            if v.site==a.location(){return false;}
             crate::memory::Trace{minute:v.minute,repeats:v.encounters}.fresh(&c.parameters,self.minute)
         }).map(|v|(c.geo.name(v.site),v)).collect();
-        SubjectiveView{id,site:&a.site,motion:a.motion(c,&body),lots:self.ledger.reachable(id,&body,&a.site,a.home.as_deref()),here:self.sources(c,a.location).collect(),
+        SubjectiveView{id,site:a.site(),motion:a.motion(c,&body),lots:self.ledger().reachable(id,&body,a.site(),a.home.as_deref()),here:self.sources(c,a.location()).collect(),
             known:Vec::new(),recalled,offers:vec![],speed:0,body,minute:self.minute}
     }
 
     // 当地满足需要时无需枚举地标、去重、称量行囊或查询路程。
     pub fn bearings(&self,c:&County,v:&mut SubjectiveView<'_>){
-        let a=&self.actors[v.id];
-        if v.speed==0{v.speed=v.motion.speed(&c.parameters.speed,c.scale,self.ledger.mass(c,v.id));}
+        let a=&self.actors()[v.id];
+        if v.speed==0{v.speed=v.motion.speed(&c.parameters.speed,c.scale,self.ledger().mass(c,v.id));}
         if !v.known.is_empty(){return;}
-        let chain=&c.geo.chain[a.location.0];
+        let chain=&c.geo.chain[a.location().0];
         // 只合并本次能看见和记得的地点。编号升序就是地名字典序，
         // 同一地点经多个地标出现时只置一次位，不反复排序整个地标表。
         let mut bits=vec![0u64;c.geo.names.len().div_ceil(u64::BITS as usize)];
         let mut include=|s:Site|bits[s.0/64]|=1u64<<(s.0%64);
         for &site in a.familiar.iter().chain(chain){include(site);}
         let mut expanded=None;
-        for site in v.recalled.iter().map(|(_,o)|o.site).chain(std::iter::once(a.location)){
+        for site in v.recalled.iter().map(|(_,o)|o.site).chain(std::iter::once(a.location())){
             let near=&c.geo.adjacent[site.0];
             include(site);
             // adjacent 首项是地点本身，后缀是所属聚落的同一份公共地标。
@@ -204,17 +161,17 @@ impl Game {
             "now":{"minute":self.minute,"day":self.minute/c.day,"minuteOfDay":self.minute%c.day,"gaps":[]}});
         let unobserved = rejected("E-DISPLAY-SUBJECT");
         if let Some(id)=id {
-            let a=&self.actors[id];
+            let a=&self.actors()[id];
             let v=self.perceive(c,id);
             if body["subject"].as_str().is_some_and(|who|who!=id && !c.geo.by_name.get(who).is_some_and(|i|v.known.contains(i))){return unobserved;}
             let p=&c.places[v.site];
             if !a.lost {
                 out["here"]=json!({"place":v.site,"chain":p.chain});
-                out["now"]=c.now(v.site,self.minute,v.motion.load(&c.parameters.speed,c.scale,self.ledger.mass(c,id)));
-                let people:Vec<_>=self.occupants.get(v.site).into_iter().flatten().filter(|other| *other!=id && !self.actors[*other].lost)
+                out["now"]=c.now(v.site,self.minute,v.motion.load(&c.parameters.speed,c.scale,self.ledger().mass(c,id)));
+                let people:Vec<_>=self.occupants().get(v.site).into_iter().flatten().filter(|other| *other!=id && !self.actors()[*other].lost)
                     .map(|other|json!({"id":other,"kind":"person","template":null})).collect();
                 let mut ground=std::collections::BTreeMap::new();
-                for (_,lot) in self.ledger.ground_at(v.site).filter(|(_,l)|c.items.contains_key(&l.resource)) {
+                for (_,lot) in self.ledger().ground_at(v.site).filter(|(_,l)|c.items.contains_key(&l.resource)) {
                     *ground.entry((&lot.resource,lot.owner==id)).or_insert(0i128)+=lot.qty;
                 }
                 let goods:Vec<_>=ground.iter().map(|((r,m),q)|json!({"resource":r,"mine":m,"qty":q.to_string()})).collect();
@@ -225,7 +182,7 @@ impl Game {
             let mut carried=vec![];
             let mut stored=vec![];
             let mut remembered=vec![];
-            for (_,lot) in self.ledger.held(id){
+            for (_,lot) in self.ledger().held(id){
                 let mut row=account(lot);
                 if let Some(site)=&lot.place {
                     if site!=v.site||a.lost||!c.items.contains_key(&lot.resource){continue;}
@@ -237,7 +194,7 @@ impl Game {
                 }
             }
             for record in &a.observations{
-                if record.site==a.location||!record.goods_seen.fresh(&c.parameters,self.minute){continue;}
+                if record.site==a.location()||!record.goods_seen.fresh(&c.parameters,self.minute){continue;}
                 let site=c.geo.name(record.site);
                 for lot in &record.stored {
                     let mut row=json!({"resource":lot.resource,"purpose":lot.purpose,"balance":lot.balance.to_string()});
@@ -262,7 +219,7 @@ impl Game {
             }).collect();
             out["recalled"]=json!({"sources":remembered});
             out["offers"]=json!(v.offers.iter().map(|o|o.shown(v.minute)).collect::<Vec<_>>());
-            out["self"]=json!({"subject":id,"reshape":a.reshape.as_ref().map(|r|r.shown(c,self,&a.site)),"accounts":accounts,
+            out["self"]=json!({"subject":id,"reshape":a.reshape.as_ref().map(|r|r.shown(c,self,a.site())),"accounts":accounts,
                 "carried":carried,"stored":stored,"needs":needs,"holdings":v.body.holdings,"skills":skills});
         } else if body["subject"].as_str().is_some_and(|site|!c.homes.contains_key(site)){return unobserved;}
         let menu=self.menu(c,opening,id);
