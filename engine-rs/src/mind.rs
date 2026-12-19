@@ -67,6 +67,14 @@ enum Plan{
 }
 
 struct Choice{goal:Option<(Site,usize)>,plan:Plan, benefit:i128,cost:i128}
+// 议价时当面卖成一笔后，原版沿用这轮已经排好的行动与采购需要。
+// 只重读已变动的手边账和挂单，不再次开谈。
+struct AfterSale{
+    choice:Option<Choice>,
+    shopping:Vec<(usize,i64)>,
+    felt:bool,
+    broke:bool,
+}
 impl Choice{
     fn new(action:Action,minutes:i64,relief:i64,left:i64)->Self{
         Self{goal:None,plan:Plan::Start(action,minutes),benefit:relief.into(),cost:minutes as i128*left as i128}
@@ -186,9 +194,22 @@ impl Belief<'_>{
             let heard=v.offers.iter().any(|o|!o.mine&&o.reply);
             if let Some(plan)=self.buy(&shopping,heard){return Some(plan);}
             if heard||at_market&&may_earn{
-                if let Some(plan)=self.sell(Some((heard,pressure))){return Some(plan);}
+                if let Some(plan)=self.sell(Some((heard,pressure))){
+                    if matches!(plan,Plan::Negotiate("offer.accept",_)){
+                        intent.sold=Some(AfterSale{choice,shopping,felt,broke});
+                    }
+                    return Some(plan);
+                }
             }
         }
+        self.after_talk(intent,AfterSale{choice,shopping,felt,broke})
+    }
+
+    fn after_talk(&self,intent:&mut work::Intent,state:AfterSale)->Option<Plan>{
+        let AfterSale{choice,shopping,felt,broke}=state;
+        let v=&self.view;
+        let at_market=self.recall.market==Some(self.location);
+        let may_earn=!felt||broke;
         self.bids(&shopping,intent);
         if at_market{
             self.missing_goods(intent);
@@ -431,6 +452,7 @@ impl Game{
         self.check_goal(c,id);
         drop(memory);
         let mut remember=true;
+        let mut sold=None;
         loop{
             use crate::phases::Phase;
             let project=Phase::Projection.start();
@@ -449,12 +471,16 @@ impl Game{
                     continue;
                 }
             }
-            if !belief.routes_ready&&belief.view.offers.iter().any(|o|!o.mine){
+            let spoke=sold.is_some();
+            if !belief.routes_ready&&(spoke||belief.view.offers.iter().any(|o|!o.mine)){
                 let _span=Phase::Travel.start();
                 self.routes(c,id,&mut belief);
             }
             let local=Phase::LocalChoice.start();
-            let choice=belief.evaluate(&mut intent);
+            let choice=match sold.take(){
+                Some(state)=>belief.after_talk(&mut intent,state),
+                None=>belief.evaluate(&mut intent),
+            };
             drop(local);
             let plan=match choice{
                 Some(plan)=>plan,
@@ -543,7 +569,7 @@ impl Game{
                         for other in kin{self.wake(&names[other.0],self.minute+dt);}
                     }
                     self.actors.get_mut(id).unwrap().recall.goal=intent.goal;
-                    if staying{self.reconcile(c,id,intent.listings,Some(self.minute+dt))?;}
+                    if staying{self.reconcile_after(c,id,intent.listings,Some(self.minute+dt),spoke)?;}
                     return Ok(());
                 }
                 Plan::Negotiate(op,s)=>{
@@ -551,7 +577,13 @@ impl Game{
                     let selling=op=="offer.accept"&&!self.offers[&s.targets["offer"]].goods().wants_money;
                     match self.trade(c,id,op,&s){
                         Ok(_) if op=="offer.accept"=>{
-                            if selling{self.actors.get_mut(id).unwrap().recall.stall.clear();}
+                            if selling{
+                                self.actors.get_mut(id).unwrap().recall.stall.clear();
+                                sold=intent.sold;
+                            }else{
+                                // 买到后 decideOnce 从头重新察看订单。
+                                remember=true;
+                            }
                             continue;
                         }
                         Ok(_)=>{},
@@ -567,7 +599,7 @@ impl Game{
                     let next=delay.map(|dt|self.minute+dt);
                     if let Some(at)=next{self.wake(id,at);}
                     if let Some(by)=self.waiting(id){self.hold_listings(c,id,by)?;}
-                    else{self.reconcile(c,id,intent.listings,next)?;}
+                    else{self.reconcile_after(c,id,intent.listings,next,spoke)?;}
                 }
             }
             return Ok(());

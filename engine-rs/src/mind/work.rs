@@ -10,6 +10,7 @@ pub(super) fn yield_per_batch(p:&crate::data::Parameters,scale:i64,r:&Recipe,ski
 
 #[derive(Default)]
 pub(super) struct Intent{
+    pub sold:Option<super::AfterSale>,
     pub goal:Option<(Site,usize)>,
     pub job:Option<Order>,
     pub drop_job:bool,

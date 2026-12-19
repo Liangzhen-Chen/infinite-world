@@ -141,10 +141,14 @@ impl Session {
                     }
                 }
                 let profile=crate::phases::begin(self.metrics&&std::env::var_os("COUNTY_PROFILE").is_some());
+                if profile.is_some(){self.game.metrics.storage=Some(Vec::new());}
                 let before=self.game.minute;
                 let receipt=self.game.step(&self.data, minutes);
                 if self.metrics{
                     let mut timing=crate::phases::finish(profile);
+                    if let Some(rows)=self.game.metrics.storage.take(){
+                        for row in rows{eprintln!("PICKUP {}",json!(row));}
+                    }
                     if let Some(profile)=&mut timing{profile["size"]=self.game.footprint(&self.data);}
                     eprintln!("COUNTY {}",json!({"from":before,"to":self.game.minute,"counts":self.game.metrics,"profile":timing}));
                     if let Some(rows)=self.game.metrics.trace.take(){

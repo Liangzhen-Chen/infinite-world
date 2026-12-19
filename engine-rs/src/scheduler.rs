@@ -78,7 +78,14 @@ impl Game{
             let pending=self.actors[i].activity.clone();
             #[cfg(test)]
             let before=pending.as_ref().and_then(|a|crate::accounting::before(self,a));
+            let action=&self.actors[i].activity.as_ref().unwrap().action;
+            let stow=matches!(action,crate::game::Action::Stow{..});
+            let pickup=self.pickup_snapshot(c,id,action);
             let result=self.settle(c,id);
+            if stow{
+                if result.is_ok(){self.metrics.stow_settled+=1;}else{self.metrics.stow_refused+=1;}
+            }
+            if let Some(row)=pickup{self.record_pickup(row,result.as_ref().err().copied());}
             #[cfg(test)]
             if let Some(balances)=before{
                 crate::accounting::after(self,id,pending.as_ref().unwrap(),balances,result.as_ref().err().copied());

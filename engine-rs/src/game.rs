@@ -197,6 +197,7 @@ impl Game {
     }
 
     pub fn log_event(&mut self,c:&County,event:Value){
+        self.metrics.event_count+=1;
         if self.events.len()>=c.day as usize{self.events.remove(0);}
         self.events.push(event);
     }

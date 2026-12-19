@@ -220,6 +220,31 @@ fn local_stock_without_carry_capacity_is_not_a_remote_trip(){
 }
 
 #[test]
+fn accepting_a_buyers_counter_finishes_this_turn_of_talk(){
+    let (c,mut g,_)=open();
+    let open=c.parameters.market.hours(g.minute,c.day).0;
+    let close=c.parameters.market.hours(open,c.day).1.unwrap();
+    g.advance(&c,open,None).unwrap();
+    let mut covered=0;
+    while g.minute<close{
+        let at=g.next_hearing().unwrap_or(close).min(*g.due.keys().next().unwrap()).min(close).max(g.minute+1);
+        let incoming:Vec<_>=g.offers.values().filter(|o|o.hear==at&&o.party.is_some()
+            &&c.items[&o.give].medium&&!c.items[&o.want].medium).cloned().collect();
+        g.advance(&c,at,None).unwrap();
+        for o in incoming{
+            let seller=o.party.as_ref().unwrap();
+            let paid=|id:&str,sold:bool|g.actors[id].recall.deals.iter().any(|d|
+                d.minute==at&&d.sold==sold&&d.item==o.want&&d.pieces==o.want_qty&&d.currency==o.give&&d.amount==o.qty);
+            if g.offers.contains_key(&o.id)||!paid(seller,true)||!paid(&o.maker,false){continue;}
+            assert!(!g.posted(g.actors.id(seller)).any(|q|q.party.is_some()&&q.hear==at+c.parameters.turn),
+                "{seller} sold at {at} and immediately countered again");
+            covered+=1;
+        }
+    }
+    assert!(covered>0,"开集后必须找到还价被卖家接下且双方已交割的样本");
+}
+
+#[test]
 fn returning_with_a_solid_harvest_hands_the_shortfall_to_the_household(){
     use crate::data::Direction;
     let (c,mut g,_)=open();

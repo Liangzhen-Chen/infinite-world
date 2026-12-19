@@ -32,6 +32,7 @@ const days=pure.days.map((d,i)=>{
     cost[name+'Ms']=row.us/1000;
   }
   const item={date:d.date,market:d.includesMarketOpen,seconds:d.seconds,personUs:d.microsecondsPerPersonDay,
+    eventsAdded:counts.event_count,stowPlanned:counts.stow,stowSettled:counts.stow_settled,stowRefused:counts.stow_refused,
     ...cost,memoryPerDecision:parts.Memory.us/counts.decisions,rowsPerDecision:counts.local_rows/counts.decisions,
     marketDecisions:counts.at_market,projectionCalls:parts.Projection.calls,memoryCalls:parts.Memory.calls,
     decisions:counts.decisions,craftInterrupted:counts.craft_interrupted,...size};

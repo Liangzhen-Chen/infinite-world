@@ -1,4 +1,11 @@
 //! 只统计真实开工和成功过账。既不写进存档也不交给决策器。
+#[derive(serde::Serialize)]
+pub(crate) struct Storage{
+    pub minute:i64,pub actor:String,pub owner:String,pub key:String,pub resource:String,
+    pub asked:i64,pub before:i128,pub after:i128,pub carried:i128,pub received:i128,
+    pub room:Option<i128>,pub reason:Option<crate::ledger::Refusal>,
+}
+
 #[derive(Default, serde::Serialize)]
 pub struct Counts {
     pub work:u64,
@@ -30,6 +37,11 @@ pub struct Counts {
     pub walk:u64,
     pub sleep:u64,
     pub stow:u64,
+    pub event_count:u64,
+    pub stow_settled:u64,
+    pub stow_refused:u64,
+    #[serde(skip)]
+    pub(crate) storage:Option<Vec<Storage>>,
     pub ingest:u64,
     pub ingest_stock:u64,
     pub local_rows:u64,
@@ -43,6 +55,23 @@ pub struct Counts {
 }
 
 impl crate::game::Game {
+    pub(crate) fn pickup_snapshot(&self,c:&crate::data::County,id:&str,act:&crate::game::Action)->Option<Storage>{
+        self.metrics.storage.as_ref()?;
+        let crate::game::Action::Stow{direction:crate::data::Direction::Pick,owner,key,qty,..}=act else{return None};
+        let l=self.ledger.goods.get(owner)?.get(key)?;
+        if !c.products.needs_vessel(&l.resource){return None;}
+        Some(Storage{minute:self.minute,actor:id.into(),owner:owner.clone(),key:key.clone(),resource:l.resource.clone(),
+            asked:*qty,before:l.qty,after:0,carried:self.ledger.carried(id).filter(|x|x.resource==l.resource).map(|x|x.qty).sum(),
+            received:0,room:self.ledger.room(c,id,&l.resource,None).ok(),reason:None})
+    }
+
+    pub(crate) fn record_pickup(&mut self,mut row:Storage,reason:Option<crate::ledger::Refusal>){
+        row.reason=reason;
+        row.after=self.ledger.goods.get(&row.owner).and_then(|m|m.get(&row.key)).map_or(0,|l|l.qty);
+        row.received=self.ledger.carried(&row.actor).filter(|x|x.resource==row.resource).map(|x|x.qty).sum::<i128>()-row.carried;
+        self.metrics.storage.as_mut().unwrap().push(row);
+    }
+
     // 仅在 profile 计时结束后遍历。区分已失效但尚未睡眠清理的记忆、活跃批次和派生索引。
     pub(crate) fn footprint(&self,c:&crate::data::County)->serde_json::Value{
         let mut size=std::collections::BTreeMap::<&'static str,usize>::new();
@@ -64,6 +93,7 @@ impl crate::game::Game {
         add("offers",self.offers.len());
         for (key,n) in ["byPlace","byMaker","talk","hearing","until"].into_iter().zip(self.book.sizes()){add(key,n);}
         add("due",self.due.values().map(Vec::len).sum());
+        add("eventWindow",self.events.len());
         add("dependencies",self.dependent.len());
         for i in self.actors.ids(){
             let a=&self.actors[i];

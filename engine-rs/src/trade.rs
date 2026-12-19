@@ -395,11 +395,15 @@ impl Game {
 
     // 与 reconcileBids / reconcileAsks 一致，原地忙完或下一次决策时还可见旧单。
     // 相同条件只在必要时续到下一分钟，不把原号当重新挂单。
-    pub fn reconcile(&mut self,c:&County,id:&str,mut desired:Vec<(bool,Selection)>,next:Option<i64>)->Result<(),Refusal>{
+    #[cfg(test)]
+    pub fn reconcile(&mut self,c:&County,id:&str,desired:Vec<(bool,Selection)>,next:Option<i64>)->Result<(),Refusal>{
+        self.reconcile_after(c,id,desired,next,false)
+    }
+    pub fn reconcile_after(&mut self,c:&County,id:&str,mut desired:Vec<(bool,Selection)>,next:Option<i64>,spoke:bool)->Result<(),Refusal>{
         let actor=self.actors.id(id);
         if desired.is_empty()&&!self.book.own.contains_key(&actor){return Ok(());}
         let until=next.map_or(self.minute+c.parameters.expiry,|t|t+1);
-        let hold=self.talks(id).any(|o|o.party.as_deref()==Some(id)&&o.hear<=self.minute);
+        let hold=spoke||self.talks(id).any(|o|o.party.as_deref()==Some(id)&&o.hear<=self.minute);
         let mut changes=Vec::new();
         for o in self.posted(actor).filter(|o|o.party.is_none()){
             let found=desired.iter().position(|(_,s)|o.place==self.actors[actor].site&&
