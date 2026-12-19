@@ -10,7 +10,7 @@
 
 ## 存档与验收
 
-存档写到 `IF_SAVE_ROOT` 下的 `county/` 子目录。普通档从开局按序复演输入并核对完整编码。异常推进时保留当刻已经结清的结果，记录停机快照。读档核对该快照的角色、调度和账目约束，随后只复演停机之后的输入。摘要用于检测损坏，不能证明文件来自可信发布者。
+存档写到 `IF_SAVE_ROOT` 下的 `county/` 子目录。读档直接解析当刻状态。先检查版本、摘要、受控席位、角色属性与调度约束，按出身清单核对库存去向，再从角色和批次重建地点、唤醒与地面索引。普通档和停机档共用这一条路径。存档保留一个世界日的逐分钟输入条数另加一次建人输入，异常事件最多保留一个世界日的分钟数。窗口滚动不重置 stateSeq。摘要用于检测损坏，不能证明文件来自可信发布者。
 
 `tests/protocol.mjs` 在开局和首次界面响应完成之后开始计时，到单次整日 `step` 的响应返回时结束。计时包含桥接和进程通信，不含创世、编译、截图或存读。人日耗时取总微秒数除以开局居民与受控角色总数。按分钟对账、冻结 JS 规则对照和网页 HTTP 操作各自独立于计时。
 
@@ -19,3 +19,32 @@
 Actions 50435404271 在 `offline/county.mjs:140` 把没有足迹的地下储量单元交给了 `zone.mjs:139`。导出器现在按烘焙的区域和建筑足迹判断可落点，储量仍经设施的 accessStock 引用。
 
 Actions 50435522789 在 `offline/county.mjs:166` 预先计算全部物品模板的盛装能力，触发 `resource-field.mjs:596` 对未持有容器缺少承重数据的拒绝。导出器保留显式 unknown，取用时依持有人的真实容器检查该项。
+
+## 裁定与退场条件
+
+按总纲 1.3.3 和 12 月 19 日裁定，当前单县创世依赖冻结 JS。每个合法出身和住处在离线阶段先解析持有边与真实落点，再用 provisionHome 发放物资。首组 templates 和 avatar 仅供原离线检查使用，运行时由完整选择查 births。等原生创世实现并逐项通过开局对照后撤掉离线依赖及兼容字段。开局菜单不变，宿主可用 IF_RESIDENT 指定普通居民。stdio 的 createSession 也接受非空且无重复的 seats 列表，多席位的 snapshot、act 在外层参数指定 seat。席位无自主唤醒，step 共用同一时钟。宿主负责绑定主体，网页不能提交席位参数。待前端有多主体选择与授权协议，再退掉宿主绑定方式。
+
+本人存放物按冻结 holdingsKnown，脚下逐批实见，异地按资源和用途合计，只用仍记得的数与当时的时间。居民暂时失去住处时，按 #152 R3 用当前合法落脚处定位工作聚落。创世尚不为无住处的人建心智，待流浪居民接入后用实际生成入口覆盖该边界。
+
+非推进异常使用现有可显示错误码。只有推进真正停机才发 E-WIRE-REPLY。常驻进程意外退出时，桥拒绝未确认请求。下次查看会重建会话，用户可以明确读档恢复，未保存的进度可能丢失。现有标签表缺少专用失联提示，暂用 E-EFF-RX 表达未取得结果，等协议和标签提供专用码后替换。
+
+## 云机复现
+
+由李白在 Linux 云机从冻结检出执行。先在根目录安装依赖，再在本目录运行下列命令。常规 Actions 不运行长跑或破坏构建。
+
+```sh
+npm ci --prefix ..
+node offline/day0.mjs
+cargo build --release --locked
+IF_ENGINE=rust node offline/cloud.mjs --through-day 10 2>&1
+IF_ENGINE=rust node offline/cloud.mjs --days 30 2>&1
+node offline/order.mjs
+cargo test --locked --release --lib session::review -- --show-output
+node offline/panic-cloud.mjs
+node offline/recovery.mjs
+node offline/birth.mjs
+node offline/play.mjs
+node offline/market.mjs
+```
+
+日历口径单列第 0 日，再计第 1 至 10 日，覆盖第 5 和第 10 日的开市时刻。30 日口径自开局累计 30 个整日。标准错误中 COUNTY 各段按 from 和 to 对应计时行，work、craft 在开工时计数，post、counter 和 accept 在挂单、还价及双腿成交成功时计数。没有发生就报零。读档计时包括读取、核验、重建和往返通信。panic-cloud 在新临时目录编译仅首次菜单抛错的版本。review 测试分别覆盖背满后的固体采集、同户在制作期间吃掉原料、普通居民席位和接单制造。定向触发的场景与自然推进分开报告。

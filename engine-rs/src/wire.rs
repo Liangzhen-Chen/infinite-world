@@ -1,6 +1,13 @@
 use serde_json::{json, Value};
 
 pub fn rejected(code: &str) -> Value {
+    if code.starts_with("why_"){
+        let kind=match code{
+            "why_target_ambiguous"|"why_target_gone"=>"E-ACT-SLOT",
+            _=>crate::ledger::DENIED
+        };
+        return json!({"result":"rejected","code":kind,"facts":{"reason":code}});
+    }
     json!({"result":"rejected","code":code})
 }
 

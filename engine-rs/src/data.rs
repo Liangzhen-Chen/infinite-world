@@ -79,6 +79,8 @@ pub struct Resident {
 
 #[derive(Deserialize)]
 pub struct Template {
+    pub subject:String,
+    pub spot:Cell,
     pub body: Body,
     pub lots: Vec<Lot>,
     pub created: Value,
@@ -174,7 +176,9 @@ pub struct County {
     pub learning:crate::practice::Learning,
     pub at: i64,
     pub day: i64,
+    // 仅兼容离线模板检查。运行时席位取自选定出身或宿主参数。
     pub avatar: String,
+    pub births: Table<Table<Table<Table<Template>>>>,
     pub scale: i64,
     pub templates: Table<Table<Template>>,
     pub homes: Table<Vec<String>>,
@@ -209,6 +213,11 @@ pub struct County {
 }
 
 impl County {
+    pub fn birth(&self,choice:&Table<String>)->Option<&Template>{
+        self.births.get(choice.get("place")?)?.get(choice.get("lodge")?)?
+            .get(choice.get("species")?)?.get(choice.get("origin")?)
+    }
+
     pub fn take(day: &mut Day0) -> Result<Self, Box<dyn std::error::Error>> {
         let mut c: Self = serde_json::from_value(day.initial.county.take())?;
         c.seed = day.manifest.seed;
@@ -220,8 +229,10 @@ impl County {
         c.geo=crate::index::Geography::compile(&c);
         c.products=crate::index::Products::compile(&c);
         c.outdoors=crate::travel::Ground::compile(&mut c);
-        c.agent_names=c.residents.keys().cloned().chain(std::iter::once(c.avatar.clone())).collect();
+        c.agent_names=c.residents.keys().cloned().chain(c.births.values().flat_map(|homes|homes.values())
+            .flat_map(|species|species.values()).flat_map(|origins|origins.values()).map(|t|t.subject.clone())).collect();
         c.agent_names.sort();
+        c.agent_names.dedup();
         c.parameters.stow_minutes=c.parameters.stow["minutes"].as_i64().filter(|t|*t>0).ok_or("missing stow duration")?;
         let p = &c.parameters;
         let records=&c.reshape["records"];
@@ -237,7 +248,7 @@ impl County {
             c.reshape["cognition"]==c.reshape["activity"]{return Err("incompatible lifecycle rules".into());}
         if c.day <= 0 || p.tick <= 0 || p.market.period_days<=0 || p.turn<=0 || p.expiry<=0 || c.scale.checked_mul(c.scale) != Some(UNIT)
             || !(1..=16).contains(&p.digits) || p.stability <= 0 || p.reinforce < UNIT
-            || c.residents.is_empty() || c.residents.contains_key(&c.avatar)
+            || c.residents.is_empty()
             || c.at != day.initial.state["clock"]["minute"].as_i64().ok_or("missing clock")?
             || c.homes.values().flatten().any(|id| c.places.get(id).is_none_or(|x| x.landing.is_none()))
             || c.residents.values().any(|r| !c.places.contains_key(&r.place))
@@ -246,7 +257,7 @@ impl County {
             return Err("invalid county data".into());
         }
         for body in c.residents.values().map(|r| &r.body)
-            .chain(c.templates.values().flat_map(|by_origin| by_origin.values().map(|t| &t.body))) {
+            .chain(c.births.values().flat_map(|h|h.values()).flat_map(|b|b.values()).flat_map(|o|o.values().map(|t|&t.body))) {
             if body.capacity <= 0 || body.stomach <= 0 || body.needs.is_empty() {
                 return Err("invalid body".into());
             }

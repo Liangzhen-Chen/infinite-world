@@ -71,15 +71,28 @@ export function connect(saveRoot) {
         pump();
       });
     },
+    get closed() { return Boolean(closed); },
     close() { stop(Error('连接已关闭')); }
   };
 }
 
 // 只复用宿主的静态白名单与上下行校验。这里不装配 JS 引擎，也不持有世界状态。
 export async function initRust(router, saveRoot, client) {
-  const rpc = connect(saveRoot);
+  let rpc = connect(saveRoot);
+  let stopped = false;
+  let needsView = false;
+  const creation = process.env.IF_RESIDENT ? {seats:[process.env.IF_RESIDENT]} : {};
+  // 路由器已串行化。失联后只允许新发的查看或读档重建会话，不能自动重交写请求。
+  async function recover() {
+    const next = connect(saveRoot);
+    try {
+      await next.call('createSession', creation);
+      if (stopped) throw Error('宿主已关闭');
+      rpc = next;
+    } catch (error) { next.close(); throw error; }
+  }
   try {
-    const { wire, kernelConstants, maxBodyBytes } = await rpc.call('createSession', {});
+    const { wire, kernelConstants, maxBodyBytes } = await rpc.call('createSession', creation);
     installByteConstants(kernelConstants);
     const { requestCap, replyCap } = createRouterCaps(router);
     const contract = () => ({ wire, maxBodyBytes });
@@ -105,8 +118,20 @@ export async function initRust(router, saveRoot, client) {
         const method = body.payload === 'ui' ? 'snapshot' : 'act';
         // 连接丢失时无法断言时间或成果已经保留。只有引擎明确返回推进停机才附那条提示。
         let result;
-        try { result = await rpc.call(method, { route, body }); }
-        catch { return replyCap.postReply(reply, { result: 'error' }); }
+        try {
+          if (rpc.closed) needsView = true;
+          if (needsView && method !== 'snapshot' && body.save !== 'load') {
+            return replyCap.postReply(reply, {result:'rejected',code:'E-ACT-STALE'});
+          }
+          if (rpc.closed && !stopped) await recover();
+          result = await rpc.call(method, { route, body });
+          if (method === 'snapshot' && result.result === 'ok') needsView = false;
+        } catch (error) {
+          console.error('Rust RPC',method,error.message);
+          needsView = true;
+          const code = body.save === 'save' ? 'E-SAVE-WRITE-FAIL' : 'E-EFF-RX';
+          return replyCap.postReply(reply, { result:'error', code });
+        }
         if (route === routes.save_export && typeof result.bytes === 'string') {
           return replyCap.send(reply, Buffer.from(result.bytes), T.code_enum.wire_body.bytes);
         }
@@ -119,6 +144,6 @@ export async function initRust(router, saveRoot, client) {
       try { return statSync(url).isFile() ? readFileSync(url) : null; }
       catch { return null; }
     });
-    return rpc;
+    return { close() { stopped = true; rpc.close(); } };
   } catch (error) { rpc.close(); throw error; }
 }

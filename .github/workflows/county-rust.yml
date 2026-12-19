@@ -1,7 +1,5 @@
 name: County Rust
 on:
-  push:
-    branches: ['feat/rust-single-county-port']
   pull_request:
     paths: ['engine-rs/**', 'tools/host/**', 'world/**', '.github/workflows/county-rust.yml']
 
@@ -23,6 +21,7 @@ jobs:
       - run: node offline/day0.mjs
       - run: node offline/opportunities.mjs
       - run: node offline/probe-order.mjs
+      - run: node offline/order.mjs
       - run: node offline/check-household.mjs
       - run: node offline/compare-counter.mjs
       - run: node offline/counter-sample.mjs
@@ -43,13 +42,20 @@ jobs:
           COUNTY_AUDIT_STATE: ${{ runner.temp }}/minute-state.json
           COUNTY_PROTOCOL_TEMP: ${{ runner.temp }}/protocol
       - run: node offline/inspect.mjs
-      - run: node offline/check-decisions.mjs
+      - run: node offline/check-decisions.mjs | tee "$RUNNER_TEMP/choices.log"
+        shell: bash
         env:
           COUNTY_DECISIONS: ${{ runner.temp }}/decisions.ndjson
       - run: node offline/check-digestion.mjs
         env:
           COUNTY_DECISIONS: ${{ runner.temp }}/decisions.ndjson
           COUNTY_DIGESTION: ${{ runner.temp }}/digestion.json
+      - run: node offline/exact.mjs
+        env:
+          COUNTY_DECISIONS: ${{ runner.temp }}/decisions.ndjson
+          COUNTY_CHOICE: ${{ runner.temp }}/choices.log
+      - run: node offline/recovery.mjs
+      - run: node offline/birth.mjs
       - run: node offline/play.mjs
       - run: node offline/market.mjs
       - run: node offline/limits.mjs

@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 pub type Refusal = &'static str;
 pub const DENIED: Refusal = "E-ACT-PRECONDITION";
+pub fn precondition(code:Refusal)->bool{code==DENIED||code.starts_with("why_")}
 pub const UNKNOWN: Refusal = "E-DIM-UNKNOWN-READ";
 pub const INVALID: Refusal = "E-EFF-PARAM";
 
@@ -41,9 +42,37 @@ pub struct Ledger {
     pub outflow: Table<i128>,
     pub production: Table<i128>,
     next: u64,
+    #[serde(skip)]
+    ground: Table<BTreeSet<(String,String)>>,
 }
 
 impl Ledger {
+    pub fn ground_at<'a>(&'a self,site:&str)->impl Iterator<Item=(&'a String,&'a Lot)>+use<'a>{
+        self.ground.get(site).into_iter().flatten().map(|(owner,key)|(key,&self.goods[owner][key]))
+    }
+
+    pub fn reindex(&mut self){
+        self.ground.clear();
+        for (owner,row) in &self.goods {
+            for (key,l) in row {
+                if let Some(site)=&l.place {
+                    self.ground.entry(site.clone()).or_default().insert((owner.clone(),key.clone()));
+                }
+            }
+        }
+    }
+
+    pub fn index_owner(&mut self,owner:&str,add:bool){
+        let Some(row)=self.goods.get(owner) else{return};
+        for (key,l) in row{
+            if let Some(site)=&l.place{
+                let names=self.ground.entry(site.clone()).or_default();
+                let pair=(owner.to_owned(),key.clone());
+                if add{names.insert(pair);}else{names.remove(&pair);}
+            }
+        }
+    }
+
     // 从库存和来源去向重构初始余额，核对停机快照是否少记或多记了一腿。
     pub fn opening_totals(&self,c:&County)->Option<Table<i128>>{
         let mut totals=Table::<i128>::new();
@@ -119,6 +148,7 @@ impl Ledger {
             let unit = book.reserves.entry(src.unit.clone()).or_default();
             if unit.insert(src.stock.clone(), qty).is_some_and(|old| old != qty) { return Err("E-LEDGER-UNBALANCED"); }
         }
+        book.reindex();
         Ok(book)
     }
 
@@ -171,7 +201,12 @@ impl Ledger {
                     let lot=row.get_mut(key).ok_or(DENIED)?;
                     if !lot.spendable || lot.resource!=*resource || lot.qty<*qty || (!lot.loose&&lot.qty!=*qty){return Err(DENIED);}
                     lot.qty-=*qty;
-                    if lot.qty==0{row.remove(key);}
+                    if lot.qty==0{
+                        if let Some(names)=lot.place.as_ref().and_then(|place|self.ground.get_mut(place)){
+                            names.remove(&(owner.clone(),key.clone()));
+                        }
+                        row.remove(key);
+                    }
                 }
                 Source::Field(unit,stock)=>{
                     let have=self.reserves.get_mut(unit).and_then(|r|r.get_mut(stock)).ok_or(UNKNOWN)?;
@@ -244,11 +279,15 @@ impl Ledger {
         let changed = Ledger {goods: staged, ..Ledger::default()};
         for holder in check {
             for lot in changed.carried(&holder) {
-                if c.sources.values().flatten().any(|d| d.vessel && d.product == lot.resource)
+                if c.products.needs_vessel(&lot.resource)
                     && changed.room(c, &holder, &lot.resource, None)? < 0 { return Err(DENIED); }
             }
         }
-        self.goods.extend(changed.goods);
+        for (owner,row) in changed.goods {
+            self.index_owner(&owner,false);
+            self.goods.insert(owner.clone(),row);
+            self.index_owner(&owner,true);
+        }
         self.next = next;
         for (unit, stocks) in from_stock {
             for (stock, qty) in stocks { *self.reserves.get_mut(&unit).unwrap().get_mut(&stock).unwrap() -= qty; }

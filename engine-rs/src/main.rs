@@ -30,10 +30,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Err(_) => error(Value::Null, -32600, "Invalid Request"),
             Ok(req) if req.jsonrpc != "2.0" => error(req.id.into(), -32600, "Invalid Request"),
             Ok(req) => {
-                let response = match (req.method.as_str(), live.as_mut()) {
-                    ("createSession", None) if req.params == json!({}) => {
+                let response = std::panic::catch_unwind(std::panic::AssertUnwindSafe(||match (req.method.as_str(), live.as_mut()) {
+                    ("createSession", None) => {
                         match Day0::load(&world, &snapshot).and_then(|d| Session::open(d, saves.join("county"))) {
-                            Ok(session) => {
+                            Ok(mut session) => {
+                                session.configure(&req.params)?;
                                 let contract = session.contract();
                                 live = Some(session);
                                 Ok(contract)
@@ -47,7 +48,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ("createSession", _) => Err((-32602, "Invalid session creation")),
                     (_, None) => Err((-32001, "Session not created")),
                     (method, Some(session)) => session.dispatch(method, req.params),
-                };
+                })).unwrap_or(Err((-32603,"Session request failed")));
                 match response {
                     Ok(result) => json!({"jsonrpc":"2.0","id":req.id,"result":result}),
                     Err((code, message)) => error(req.id.into(), code, message),

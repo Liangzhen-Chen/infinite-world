@@ -59,9 +59,10 @@ impl Game {
     fn face(&self,id:&str,peer:&str)->Result<(),Refusal>{
         let me=&self.actors[id];
         let other=&self.actors[peer];
-        if id==peer||me.site!=other.site{return Err(DENIED);}
+        if id==peer||me.site!=other.site{return Err("why_not_same_place");}
         if me.busy(){return Err("E-ACT-BUSY");}
-        if me.lost||other.lost||other.busy(){return Err(DENIED);}
+        if me.lost||other.lost{return Err("why_maker_unable");}
+        if other.busy(){return Err("why_maker_busy");}
         Ok(())
     }
 
@@ -88,7 +89,7 @@ impl Game {
         if self.handover(c,who,key,qty).is_err(){
             return Err(if maker{"why_maker_vessel_not_empty"}else{"why_vessel_not_empty"});
         }
-        if c.sources.values().flatten().any(|s|s.product==take&&s.vessel){
+        if c.products.needs_vessel(take){
             let need=if maker{"why_maker_no_container"}else{"why_no_container"};
             let capacity=self.ledger.room(c,who,take,None).map_err(|_|need)?;
             if capacity<n.into(){return Err(need);}
@@ -116,10 +117,13 @@ impl Game {
     }
 
     pub fn handover(&self,c:&County,owner:&str,key:&str,amount:i64)->Result<(),Refusal>{
-        let lot=self.ledger.goods.get(owner).and_then(|r|r.get(key)).ok_or(DENIED)?;
-        if amount<=0||!lot.spendable||!lot.loose||lot.place.is_some()||lot.qty<i128::from(amount)
-            ||!c.items.get(&lot.resource).is_some_and(|r|r.trade)
-            ||!self.ledger.contents(c,owner,key,amount.into())?.is_empty(){return Err(DENIED);}
+        let lot=self.ledger.goods.get(owner).and_then(|r|r.get(key)).ok_or("why_not_enough")?;
+        if amount<=0||lot.qty<i128::from(amount){return Err("why_not_enough");}
+        if !lot.spendable{return Err("why_set_aside");}
+        if lot.place.is_some(){return Err("why_already_put_down");}
+        if !lot.loose{return Err("why_held_piece");}
+        if !c.items.get(&lot.resource).is_some_and(|r|r.trade){return Err(DENIED);}
+        if !self.ledger.contents(c,owner,key,amount.into())?.is_empty(){return Err("why_vessel_not_empty");}
         Ok(())
     }
     pub fn payment(&self,id:&str,good:&str,amount:i64)->Option<String>{
@@ -140,7 +144,7 @@ impl Game {
         let now=self.minute;
         let actor=&self.actors[id];
         if actor.busy()&&matches!(op,"offer.counter"|"offer.accept"){return Err("E-ACT-BUSY");}
-        if actor.away() {return Err(DENIED);}
+        if actor.away() {return Err("E-ACT-CAPACITY");}
         let site=actor.site.clone();
         let old=s.targets.get("offer").and_then(|key|self.offers.get(key)).cloned();
         let add=|minutes:i64|now.checked_add(minutes).filter(|v|*v>now && *v<1i64<<53).ok_or(INVALID);
@@ -156,11 +160,12 @@ impl Game {
                 if op=="offer.cancel"{
                     self.offers.remove(&o.id);
                 }else{
-                    if o.party.is_some() || o.place!=site || !self.ledger.goods.get(id).and_then(|m|m.get(&o.from))
-                        .is_some_and(|lot|lot.resource==o.give && lot.place.is_none() && lot.qty>=o.qty.into()){return Err(DENIED);}
+                    if o.party.is_some(){return Err("why_word_not_renewable");}
+                    if o.place!=site{return Err("why_not_same_place");}
+                    if !self.ledger.goods.get(id).and_then(|m|m.get(&o.from)).is_some_and(|lot|lot.resource==o.give){return Err("why_not_enough");}
                     self.handover(c,id,&o.from,o.qty)?;
                     let expiry=add(s.numbers["minutes"])?;
-                    if expiry<=o.expires{return Err(DENIED);}
+                    if expiry<=o.expires{return Err(INVALID);}
                     self.offers.get_mut(&o.id).unwrap().expires=expiry;
                 }
                 return Ok(json!({}));
@@ -170,15 +175,16 @@ impl Game {
                 self.face(id,&o.maker)?;
                 let root=o.thread.clone().unwrap_or_else(||o.id.clone());
                 if op=="offer.accept"{
-                    let pay=self.payment(id,&o.want,o.want_qty).ok_or(DENIED)?;
-                    self.side(c,id,&pay,o.want_qty,&o.give,o.qty,false).map_err(|_|DENIED)?;
-                    self.side(c,&o.maker,&o.from,o.qty,&o.want,o.want_qty,true).map_err(|_|DENIED)?;
+                    let pay=self.payment(id,&o.want,o.want_qty).ok_or("why_not_enough")?;
+                    self.side(c,id,&pay,o.want_qty,&o.give,o.qty,false)?;
+                    self.side(c,&o.maker,&o.from,o.qty,&o.want,o.want_qty,true)?;
                     let legs=[
                         Leg{from:Source::Lot(o.maker.clone(),o.from.clone()),resource:o.give.clone(),qty:o.qty.into(),to:Some((id.into(),None))},
                         Leg{from:Source::Lot(id.into(),pay),resource:o.want.clone(),qty:o.want_qty.into(),to:Some((o.maker.clone(),None))},
                     ];
                     self.ledger.post(c,&legs)?;
                     self.offers.remove(&o.id);
+                    self.metrics.accept+=1;
                     self.exchange_news(c,id,&o.maker);
                     for who in [id,o.maker.as_str()] {
                         let recall=&mut self.actors.get_mut(who).unwrap().recall;
@@ -225,6 +231,7 @@ impl Game {
             }
         }
         self.offers.insert(tag,offer);
+        if party.is_some(){self.metrics.counter+=1;}else{self.metrics.post+=1;}
         let hearers=if let Some(party)=party {vec![party]}else{
             self.occupants[&site].iter().filter(|who|who.as_str()!=id).cloned().collect()
         };

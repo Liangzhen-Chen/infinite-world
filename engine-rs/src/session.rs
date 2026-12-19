@@ -5,6 +5,8 @@ mod digestion;
 #[cfg(test)]
 mod negotiation;
 mod checkpoint;
+#[cfg(test)]
+mod review;
 use std::{fs, io::Write, path::PathBuf};
 
 const FORMAT: &str = "E-WIRE-ENVELOPE";
@@ -22,6 +24,8 @@ pub struct Session {
     slots: i64,
     limit: u64,
     root: PathBuf,
+    controls:std::collections::BTreeSet<String>,
+    metrics:bool,
 }
 
 impl Session {
@@ -30,7 +34,21 @@ impl Session {
         let slots = rule(&d.rules, "host", "saveSlotCount")?.as_i64().ok_or(SLOT)?;
         let limit = rule(&d.rules, "host", "saveImportMaxBytes")?.as_u64().ok_or(SIZE)?;
         if slots <= 0 || limit == 0 { return Err("invalid host limits".into()); }
-        Ok(Self {game: Game::new(&data), d, data, root, slots, limit})
+        Ok(Self {game: Game::new(&data), d, data, root, slots, limit,controls:Default::default(),metrics:std::env::var_os("COUNTY_METRICS").is_some()})
+    }
+
+    // 仅本地宿主可指定席位。网页 wire-v1 请求不能自选主体。
+    pub fn configure(&mut self,params:&Value)->Result<(),(i32,&'static str)>{
+        let bad=(-32602,"Invalid session creation");
+        if params==&json!({}){return Ok(());}
+        if params.as_object().is_none_or(|o|o.len()!=1){return Err(bad);}
+        let ids=params["seats"].as_array().ok_or(bad)?;
+        let seats=ids.iter().map(|v|v.as_str().map(str::to_owned).ok_or(bad))
+            .collect::<Result<std::collections::BTreeSet<_>,_>>()?;
+        if seats.len()!=ids.len(){return Err(bad);}
+        self.game.resident_start(&self.data,seats.clone()).map_err(|_|bad)?;
+        self.controls=seats;
+        Ok(())
     }
 
     pub fn contract(&self) -> Value {
@@ -40,11 +58,23 @@ impl Session {
     }
 
     pub fn dispatch(&mut self, method: &str, params: Value) -> Rpc {
+        let code=match (params["route"].as_str(),params["body"]["save"].as_str()){
+            (_,Some("save"))=>"E-SAVE-WRITE-FAIL",
+            (Some("save_import"|"save_export"),_)|(_,Some("load"))=>CORRUPT,
+            _=>"E-EFF-RX",
+        };
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(||self.request(method,params)))
+            .unwrap_or_else(|_|Ok(json!({"result":"error","code":code})))
+    }
+
+    fn request(&mut self,method:&str,params:Value)->Rpc{
         let bad = (-32602, "Invalid params");
         let result = match method {
             "snapshot" | "act" => {
                 let route = params["route"].as_str().ok_or(bad)?;
                 let body = &params["body"];
+                let seat=params.get("seat").map(|v|v.as_str().ok_or(bad)).transpose()?;
+                if seat.is_some_and(|id|!self.controls.contains(id)){return Ok(rejected("E-DISPLAY-SUBJECT"));}
                 let schema = match route {
                     "menu" => "wire-up-menu-v1",
                     "save_export" => "wire-up-save-v1",
@@ -61,14 +91,14 @@ impl Session {
                         Err(code) => rejected(code)
                     }
                 } else if body["payload"] == "ui" {
-                    self.game.snapshot(&self.data, &self.d.initial.opening, body)
+                    self.game.snapshot_as(&self.data, &self.d.initial.opening, body,seat)
                 } else if body["payload"] == "report" {
                     if self.data.errors.iter().any(|id| body["code"] == *id) { json!({"result":"received"}) }
                     else { rejected(FORMAT) }
                 } else if body.get("saveSlot").is_some() || (body.get("act").is_none() && body.get("actionId").is_none()) {
                     rejected(FORMAT)
                 } else {
-                    self.game.act(&self.data, &self.d.initial.opening, body)
+                    self.game.act_as(&self.data, &self.d.initial.opening, body,seat)
                 }
             }
             "step" => {
@@ -76,7 +106,13 @@ impl Session {
                 if !(1..=self.data.day).contains(&minutes) || params.as_object().is_none_or(|o| o.len()!=1) {
                     return Err(bad);
                 }
-                self.game.step(&self.data, minutes)
+                if self.metrics{self.game.metrics=Default::default();}
+                let before=self.game.minute;
+                let receipt=self.game.step(&self.data, minutes);
+                if self.metrics{
+                    eprintln!("COUNTY {}",json!({"from":before,"to":self.game.minute,"counts":self.game.metrics}));
+                }
+                receipt
             }
             _ => return Err((-32601, "Method not found")),
         };
@@ -94,15 +130,10 @@ impl Session {
     fn encode(&self, game: &Game, slot: i64) -> Result<String, &'static str> {
         let shard = serde_json::to_string(game).map_err(|_| CORRUPT)?;
         let hash = digest(&shard);
-        let mut manifest = json!({"slot":slot, "clockMinute":game.minute, "version":env!("CARGO_PKG_VERSION"),
+        let manifest = json!({"slot":slot, "clockMinute":game.minute, "version":env!("CARGO_PKG_VERSION"),
             "world": self.d.manifest.world_digest, "day0":self.d.manifest.state_digest,
             "seed":self.d.manifest.seed,"shardDigests":{"state":hash}});
-        let mut shards=json!({(hash):shard});
-        if let Some(point)=&game.checkpoint{
-            let key=digest(point);
-            manifest["shardDigests"]["halt"]=json!(key);
-            shards[&key]=json!(point);
-        }
+        let shards=json!({(hash):shard});
         let package = json!({"format":self.d.wire["exportFormat"],"manifest":manifest,"shards":shards});
         let text = package.to_string();
         let overhead = json!({"slot":self.slots,"bytes":""}).to_string().len() as u64;
@@ -123,23 +154,9 @@ impl Session {
         let hash = m["shardDigests"]["state"].as_str().ok_or(CORRUPT)?;
         let shard = pack["shards"][hash].as_str().ok_or(CORRUPT)?;
         if digest(shard) != hash { return Err(CORRUPT); }
-        // 正常存档自创世复演。停机时先核停机刻的状态约束，再复演其后的输入。
-        let persisted: Game = serde_json::from_str(shard).map_err(|_| CORRUPT)?;
-        let mut fresh=if let Some(key)=m["shardDigests"].get("halt"){
-            let name=key.as_str().ok_or(CORRUPT)?;
-            let point=pack["shards"][name].as_str().ok_or(CORRUPT)?;
-            if digest(point)!=name{return Err(CORRUPT);}
-            self.halted(point,&persisted)?
-        }else{Game::new(&self.data)};
-        let start=fresh.inputs.len();
-        for entry in &persisted.inputs[start..] {
-            if let Some(n) = entry["step"].as_i64().filter(|n| (1..=self.data.day).contains(n)) {
-                fresh.step(&self.data, n);
-            } else if entry["payload"] == "act" && entry.get("save").is_none() && entry.get("saveSlot").is_none()
-                && valid(&self.d.wire, "wire-up-menu-v1", entry) {
-                fresh.act(&self.data, &self.d.initial.opening, entry);
-            } else { return Err(CORRUPT); }
-        }
+        let persisted:Game=serde_json::from_str(shard).map_err(|_|CORRUPT)?;
+        let fresh=self.checked_state(persisted)?;
+        if fresh.birth.is_none()&&fresh.seats!=self.controls||fresh.birth.is_some()&&!self.controls.is_empty(){return Err(CORRUPT);}
         if self.encode(&fresh, slot)? != text { return Err(CORRUPT); }
         Ok(fresh)
     }
@@ -162,14 +179,15 @@ impl Session {
                 } else { None };
                 let source = loaded.as_ref().unwrap_or(&self.game);
                 let bytes = self.encode(source, slot)?;
-                fs::create_dir_all(&self.root).map_err(|_| CORRUPT)?;
+                const WRITE:&str="E-SAVE-WRITE-FAIL";
+                fs::create_dir_all(&self.root).map_err(|_| WRITE)?;
                 let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-                let mut file = fs::File::create_new(&tmp).map_err(|_| CORRUPT)?;
+                let mut file = fs::File::create_new(&tmp).map_err(|_| WRITE)?;
                 let write = file.write_all(bytes.as_bytes()).and_then(|_| file.sync_all());
                 drop(file);
                 if write.and_then(|_| fs::rename(&tmp, path)).is_err() {
                     let _ = fs::remove_file(tmp);
-                    return Err(CORRUPT);
+                    return Err(WRITE);
                 }
                 source.minute
             }
@@ -178,7 +196,7 @@ impl Session {
                 if !meta.is_file() || meta.len() > self.limit { return Err(CORRUPT); }
                 let bytes = fs::read_to_string(path).map_err(|_| CORRUPT)?;
                 let restored = self.restore(&bytes)?;
-                if self.encode(&restored, slot)? != bytes { return Err(CORRUPT); }
+                if serde_json::from_str::<Value>(&bytes).map_err(|_|CORRUPT)?["manifest"]["slot"]!=slot{return Err(CORRUPT);}
                 if op == "save_export" { return Ok(json!({"bytes":bytes})); }
                 self.game = restored;
                 self.game.minute

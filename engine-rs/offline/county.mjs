@@ -121,21 +121,30 @@ export function county(game, opening) {
       };
     });
   }
-  // 选择来历的效果按现有解析器拆出建人与权属。在开局物化县域前的同一个种子上逐一展开，
-  // 住处和出生地随真实玩家选择绑定，避免为每个组合重复生成全部居民。
-  const spot = dim(e, s, 'person', avatar, 'pos').value;
-  const templates = map(slots.species, species => map(slots.origin, origin => {
+  // 每种真实出生地、住处和出身组合独立解析。取用实际落脚格发放物资，避免重用其他住处的账户。
+  function birth(place, lodge, species, origin) {
     const state = clone(pristine);
-    const intent = { act: choice.act, slots: { ...sample, species: slots.species.indexOf(species), origin: slots.origin.indexOf(origin) } };
+    const intent = { act: choice.act, slots: { place, lodge, species, origin } };
     const plan = e.resolveIntent(state, intent);
     if (!plan.ok) throw Error(JSON.stringify(plan));
     const effects = plan.proposal.effects.filter(x => x.op !== 'move' && x.op !== 'provision');
     const made = submitProposal(e, state, createLogBook(), { effects });
     if (!made.ok) throw Error(JSON.stringify(made));
-    const endowed = runTransaction(e, state, tx => provisionHome(e, state, { holder: avatar, members: [avatar], spot, withKit: false }, tx));
+    const home = slots.lodge[lodge];
+    const subject = Object.keys(state.created).find(id => holdingsOf(e, state, id)
+      .some(h => h.kind === rule('control', 'seatKind') && h.subject === id));
+    if (!subject) throw Error('出身缺外控席位');
+    const spot = landCell(e, s, {place:home,kind:tree.kind,coarse:true,seedKey:landSeedKey(e,s,subject,at)});
+    if (zoneAt(e, s, spot) !== home) throw Error('落点与所选住处不符');
+    const endowed = runTransaction(e, state, tx => provisionHome(e, state, { holder:subject, members:[subject], spot, withKit:false }, tx));
     if (!endowed.ok) throw Error(JSON.stringify(endowed));
-    return { body: person(state, avatar), lots: lots(state, avatar), created: state.created };
-  }));
+    return { subject, body:person(state,subject), lots:lots(state,subject), created:state.created, spot };
+  }
+  const births = map(slots.place, townId => map(homes[townId], home =>
+    map(slots.species, species => map(slots.origin, origin => birth(
+      slots.place.indexOf(townId),slots.lodge.indexOf(home),slots.species.indexOf(species),slots.origin.indexOf(origin))))));
+  // 旧离线检查读取首组模板。常驻引擎只按完整选择查 births。
+  const templates = births[first][homes[first][0]];
   const residents = map(Object.keys(s.minds), id => ({
     body: person(s, id), place: placeOf(e, s, id), home: homePlaceOf(e, s, id),
     wants: matchPaths(e, s, e.P.wants(id, id).pattern, { 0: id }).map(({keys,value}) => [keys[1], safe(value)]),
@@ -306,7 +315,7 @@ export function county(game, opening) {
     seat: rule('control', 'seatKind')
   };
   return {
-    at, scale: safe(fixedScale()), day: minutesPerDay(e), avatar, homes, templates, residents, inventory, abandoned, places,
+    at, scale: safe(fixedScale()), day: minutesPerDay(e), avatar, homes, templates, births, residents, inventory, abandoned, places,
     items, sources, recipes, phases, measures: view.measures, parameters, environment, reshape, learning,
     actions: Object.assign({}, ...e.docData.actionDocs),
     effects: e.docData.effectsDoc, seasons: vocab('season'), errors: [...REGISTERED_CODES]

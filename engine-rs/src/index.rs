@@ -122,16 +122,26 @@ pub struct Products{
     pub names:Vec<String>,
     pub id:Table<Good>,
     pub drawn:Vec<bool>,
+    vessel:Vec<bool>,
     pub physical:Table<Good>,
 }
 
 impl Products{
     pub fn compile(c:&County)->Self{
         let names:Vec<_>=c.items.keys().cloned().collect();
-        let id=names.iter().enumerate().map(|(k,n)|(n.clone(),Good(k))).collect();
-        let drawn=names.iter().map(|n|c.sources.values().flatten().any(|s|s.product==*n)).collect();
+        let id:Table<Good>=names.iter().enumerate().map(|(k,n)|(n.clone(),Good(k))).collect();
+        let mut drawn=vec![false;names.len()];
+        let mut vessel=drawn.clone();
+        for source in c.sources.values().flatten(){
+            let Some(g)=id.get(&source.product) else{continue};
+            drawn[g.0]=true;
+            vessel[g.0]|=source.vessel;
+        }
         let physical=names.iter().enumerate().map(|(k,n)|(c.items[n].item.clone(),Good(k))).collect();
-        Self{names,id,drawn,physical}
+        Self{names,id,drawn,vessel,physical}
+    }
+    pub fn needs_vessel(&self,name:&str)->bool{
+        self.id.get(name).is_some_and(|g|self.vessel[g.0])
     }
     pub fn name(&self,g:Good)->&str{&self.names[g.0]}
 }

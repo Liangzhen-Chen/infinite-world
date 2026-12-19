@@ -2,7 +2,7 @@ mod exchange;
 mod work;
 #[cfg(test)]
 mod comparison;
-use crate::{body::{ratio,Need,Table,UNIT},data::{County,Item,Cell,Parameters},game::{Game,Action},ledger::{Refusal,Source,DENIED,UNKNOWN},view::{SubjectiveView,Selection}};
+use crate::{body::{ratio,Need,Table,UNIT},data::{County,Item,Cell,Parameters},game::{Game,Action},ledger::{Refusal,Source,UNKNOWN},view::{SubjectiveView,Selection}};
 use crate::{game::Experience,index::Site};
 
 // 主观决策只接收自己的体验和规则。可走的地点由已知地标及尚记得的经历投影，不转交异地存量。
@@ -219,7 +219,7 @@ impl Game{
         for s in &v.here{
             let row=s.row;
             if s.available<=0 || !commerce&&c.items[&row.product].supply[&v.body.species].is_empty(){continue;}
-            let qty=match self.limit(c,id,row){Ok(n)=>n,Err(DENIED)=>continue,Err(e)=>return Err(e)};
+            let qty=match self.limit(c,id,row){Ok(n)=>n,Err(e) if crate::ledger::precondition(e)=>continue,Err(e)=>return Err(e)};
             for (method,m) in &c.parameters.methods{
                 if !m.kinds.contains(&row.kind){continue;}
                 let time=ceiling(qty*c.items[&row.product].mass as i128,m.rate);
@@ -319,7 +319,8 @@ impl Game{
                 Plan::Negotiate(op,s)=>{
                     match self.trade(c,id,op,&s){
                         Ok(_) if op=="offer.accept"=>continue,
-                        Ok(_)|Err(DENIED)=>{},
+                        Ok(_)=>{},
+                        Err(e) if crate::ledger::precondition(e)=>{},
                         Err(e)=>return Err(e)
                     }
                     let wake=self.offers.values().filter(|o|o.maker==id&&o.party.is_some()).map(|o|o.expires).min()

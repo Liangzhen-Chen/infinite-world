@@ -21,7 +21,7 @@ impl County {
         let carry=self.parameters.stow["carryKind"].as_str();
         let simple=l.instance.is_none()||l.holding.as_deref()==carry;
         match dir{
-            Direction::Put=>simple&&!self.sources.values().flatten().any(|s|s.product==l.resource&&s.vessel),
+            Direction::Put=>simple&&!self.products.needs_vessel(&l.resource),
             Direction::Wear=>simple&&l.instance.is_some()&&self.wearable(l).is_some(),
             Direction::Doff=>l.instance.is_some()&&l.holding.is_some()&&l.holding.as_deref()==self.wearable(l),
             Direction::Takeout=>l.instance.is_some()&&self.parameters.outfit["placement"].as_array().unwrap().iter()
@@ -39,10 +39,11 @@ impl SubjectiveView<'_> {
 impl Body{
     fn intake(&self,c:&County,resource:&str,qty:i64,minute:i64)->Result<i64,Refusal>{
         let item=c.items.get(resource).ok_or(DENIED)?;
-        if qty<=0 || item.supply[&self.species].is_empty(){return Err(DENIED);}
+        if qty<=0{return Err("why_not_enough");}
+        if item.supply[&self.species].is_empty(){return Err("why_nothing_to_gain");}
         let room=self.room(minute,&c.parameters.emptying);
         let volume=item.volumes.values().sum::<i64>().checked_mul(qty).ok_or(INVALID)?;
-        if volume>room || volume<=0 {return Err(DENIED);}
+        if volume>room || volume<=0 {return Err("why_stomach_full");}
         let mass=item.mass.checked_mul(qty).ok_or(INVALID)?;
         let pace=c.parameters.pace.get(item.volumes.keys().next().ok_or(UNKNOWN)?).ok_or(UNKNOWN)?;
         Ok((mass-1)/pace+1)
@@ -68,6 +69,7 @@ impl Game {
 
     pub fn limit(&self,c:&County,id:&str,point:&Point)->Result<i128,Refusal>{
         let max=self.ledger.reserves[&point.unit][&point.stock];
+        if max<=0{return Err("why_source_dry");}
         let n=if point.vessel { self.ledger.room(c,id,&point.product,None)?.min(max) }
         else {
             let body=&self.actors[id].body;
@@ -84,19 +86,19 @@ impl Game {
             }
             lo
         };
-        if n<=0 {return Err(DENIED);}
+        if n<=0 {return Err(if point.vessel{"why_no_container"}else{"why_too_heavy"});}
         Ok(n)
     }
 
     pub fn harvest(&self,c:&County,id:&str,point:&str,stock:&str,method:&str,minutes:i64)->Result<Leg,Refusal>{
         let a=&self.actors[id];
-        if !c.places[&a.site].points.iter().any(|p|p==point){return Err(DENIED);}
-        let row=c.sources.get(point).and_then(|ss|ss.iter().find(|s|s.stock==stock)).ok_or(DENIED)?;
-        let method=c.parameters.methods.get(method).filter(|m|m.kinds.contains(&row.kind)).ok_or(DENIED)?;
+        if !c.places[&a.site].points.iter().any(|p|p==point){return Err("why_not_same_place");}
+        let row=c.sources.get(point).and_then(|ss|ss.iter().find(|s|s.stock==stock)).ok_or("why_cannot_draw")?;
+        let method=c.parameters.methods.get(method).filter(|m|m.kinds.contains(&row.kind)).ok_or("why_method_unfit")?;
         let mass=c.items[&row.product].mass;
         if mass<=0{return Err(UNKNOWN);}
         let qty=self.limit(c,id,row)?.min(minutes as i128*method.rate as i128/mass as i128);
-        if qty<=0{return Err(DENIED);}
+        if qty<=0{return Err("why_effort_too_small");}
         Ok(Leg{from:Source::Field(row.unit.clone(),stock.into()),resource:row.product.clone(),qty,to:Some((id.into(),None))})
     }
 
@@ -109,7 +111,7 @@ impl Game {
         let duration=recipe.minutes as i128*batches as i128*time as i128;
         let minutes=i64::try_from((duration-1)/c.scale as i128+1).map_err(|_| INVALID)?;
         if batches<1 || minutes<=0 || !c.actions.iter().any(|(id,r)|c.primitive(id).is_some_and(|op|op["op"]=="craft") &&
-           c.parameters.max.get(r["class"].as_str().unwrap()).is_some_and(|&m|minutes<=m)){return Err(DENIED);}
+           c.parameters.max.get(r["class"].as_str().unwrap()).is_some_and(|&m|minutes<=m)){return Err("why_too_long");}
         let mut legs=Vec::new();
         let mut pool=self.ledger.reachable(id,&actor.body,&actor.site,actor.home.as_deref());
         pool.sort_by(|(k,a),(l,b)|(&a.owner,k).cmp(&(&b.owner,l)));
@@ -129,7 +131,7 @@ impl Game {
                         for i in (0..pool.len()).filter(|i|matches(*i)) {
                             let (key,l)=pool[i];
                             let n=need.min(rest[i]);
-                            if n>0 && l.instance.is_some(){return Err(DENIED);}
+                            if n>0 && l.instance.is_some(){return Err("why_piece_input");}
                             if n>0 {legs.push(Leg{from:Source::Lot(l.owner.clone(),key.clone()),resource:l.resource.clone(),qty:n,to:None});}
                             rest[i]-=n;
                             need-=n;
@@ -140,7 +142,7 @@ impl Game {
                     break 'option;
                 }
             }
-            if !found{return Err(DENIED);}
+            if !found{return Err(if group.first().is_some_and(|x|x.consumed){"why_missing_input"}else{"why_missing_tool"});}
         }
         let failure=curve(&c.parameters.failure,scaled-recipe.minimum);
         let failed=(0..batches).filter(|i|{
@@ -170,7 +172,7 @@ impl Game {
         match primitive["op"].as_str().ok_or(UNKNOWN)? {
             "time"=>Ok((Action::Wait,n["minutes"])),
             "await" if actor.reshape.is_some()=>Ok((Action::Await,c.day-self.minute%c.day)),
-            "sleep"=>Ok((Action::Sleep,v.body.sleep(c.day).ok_or(DENIED)?)),
+            "sleep"=>Ok((Action::Sleep,v.body.sleep(c.day).ok_or("why_not_tired")?)),
             "walk"=>{
                 let place=&t["place"];
                 let (minutes,landing)=c.walk(&actor.site,&actor.pos,place,self.minute,v.speed)?;
@@ -183,14 +185,14 @@ impl Game {
             "ingest"|"ingest.stock"=>{
                 let (from,resource,have)=if let Some((holder,key))=&selection.lot{
                     let lot=&self.ledger.goods[holder][key];
-                    if !self.may_take(id,holder){return Err(DENIED);}
+                    if !self.may_take(id,holder){return Err("why_not_yours");}
                     (Source::Lot(holder.clone(),key.clone()),lot.resource.clone(),lot.qty)
                 }else{
-                    let source=v.here.iter().find(|s|s.point==t["point"]&&s.row.stock==t["stock"]).ok_or(DENIED)?;
+                    let source=v.here.iter().find(|s|s.point==t["point"]&&s.row.stock==t["stock"]).ok_or("why_cannot_draw")?;
                     (Source::Field(source.row.unit.clone(),source.row.stock.clone()),source.row.product.clone(),source.available)
                 };
                 let qty=n["qty"];
-                if qty as i128>have{return Err(DENIED);}
+                if qty as i128>have{return Err(if matches!(from,Source::Field(..)){"why_source_short"}else{"why_not_enough"});}
                 let mins=v.portion(c,&resource,qty)?;
                 Ok((Action::Ingest{from,resource,qty},mins))
             }
@@ -203,9 +205,10 @@ impl Game {
                 let qty=n.get("qty").copied().unwrap_or(1);
                 let direction=c.direction(primitive).ok_or(UNKNOWN)?;
                 let lot=&self.ledger.goods[owner][key];
-                if lot.qty < qty as i128 || !c.can_stow(direction,lot,id,v.site,self.may_take(id,owner)){return Err(DENIED);}
-                if direction==Direction::Pick && c.sources.values().flatten().any(|s|s.vessel&&s.product==lot.resource)
-                    && self.ledger.room(c,id,&lot.resource,None)?<qty as i128{return Err(DENIED);}
+                if lot.qty < qty as i128{return Err("why_not_enough");}
+                if !c.can_stow(direction,lot,id,v.site,self.may_take(id,owner)){return Err("why_not_within_reach");}
+                if direction==Direction::Pick && c.products.needs_vessel(&lot.resource)
+                    && self.ledger.room(c,id,&lot.resource,None)?<qty as i128{return Err("why_no_container");}
                 Ok((Action::Stow{direction,owner:owner.clone(),key:key.clone(),qty,to:None},c.parameters.stow_minutes))
             }
             _=>Err(DENIED)
@@ -228,6 +231,11 @@ impl Game {
         }
         actor.wake=None;
         let leaving=matches!(action,Action::Sleep|Action::Walk{..});
+        match &action {
+            Action::Work{..}=>self.metrics.work+=1,
+            Action::Craft{..}=>self.metrics.craft+=1,
+            _=>{}
+        }
         actor.activity=Some(Activity{started:self.minute,due:end,action});
         if leaving {self.withdraw(id);}
         self.schedule(id,end);
@@ -241,7 +249,7 @@ impl Game {
     pub fn interrupt(&mut self,c:&County,id:&str)->Result<Value,Refusal>{
         if self.actors[id].activity.is_none(){return Ok(Value::Null);}
         match self.finish(c,id,true){
-            Err(DENIED)=>Ok(Value::Null),
+            Err(e) if crate::ledger::precondition(e)=>Ok(Value::Null),
             result=>result,
         }
     }
@@ -282,8 +290,9 @@ impl Game {
                 let available=match &from {
                     Source::Field(unit,stock)=>self.ledger.reserves[unit][stock],
                     Source::Lot(owner,key)=>{
-                        let l=self.ledger.goods.get(owner).and_then(|r|r.get(key)).ok_or(DENIED)?;
-                        if !self.may_take(id,owner)||l.place.as_ref().map_or(owner!=id,|p|p!=&self.actors[id].site){return Err(DENIED);}
+                        let l=self.ledger.goods.get(owner).and_then(|r|r.get(key)).ok_or("why_not_enough")?;
+                        if !self.may_take(id,owner){return Err("why_not_yours");}
+                        if l.place.as_ref().map_or(owner!=id,|p|p!=&self.actors[id].site){return Err("why_not_same_place");}
                         l.qty
                     }
                     _=>return Err(INVALID)
@@ -300,8 +309,8 @@ impl Game {
             Action::Stow{direction,owner,key,qty:asked,to}=>{
                 if interrupted{return Ok(Value::Null);}
                 let a=&self.actors[id];
-                let lot=self.ledger.goods.get(&owner).and_then(|r|r.get(&key)).ok_or(DENIED)?;
-                if !c.can_stow(direction,lot,id,&a.site,self.may_take(id,&owner)){return Err(DENIED);}
+                let lot=self.ledger.goods.get(&owner).and_then(|r|r.get(&key)).ok_or("why_not_enough")?;
+                if !c.can_stow(direction,lot,id,&a.site,self.may_take(id,&owner)){return Err("why_not_within_reach");}
                 let qty=lot.qty.min(asked.into());
                 let instance=lot.instance.clone();
                 let carry=c.parameters.stow["carryKind"].as_str().ok_or(UNKNOWN)?;
@@ -340,18 +349,18 @@ impl Game {
                 let mut done=whole(batches);
                 if done==0{return Ok(Value::Null);}
                 let plan=match achievable(done){
-                    Err(DENIED) if done>1=>{
+                    Err(reason) if done>1&&crate::ledger::precondition(reason)=>{
                         let mut hi=done;
                         done=0;
                         while done+1<hi{
                             let mid=(done+hi)/2;
                             match achievable(mid){
                                 Ok(_)=>done=mid,
-                                Err(DENIED)=>hi=mid,
+                                Err(e) if crate::ledger::precondition(e)=>hi=mid,
                                 Err(e)=>return Err(e)
                             }
                         }
-                        if done==0{return Err(DENIED);}
+                        if done==0{return Err(reason);}
                         achievable(done)?
                     }
                     result=>result?

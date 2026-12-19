@@ -15,12 +15,12 @@ impl Game{
         let sleeping=a.activity.as_ref().is_some_and(|x|matches!(x.action,Action::Sleep));
         a.body.settle(self.minute-a.settled,c.day,sleeping);
         a.settled=self.minute;
-        if a.body.fatal(){self.terminate(c,&c.agent_names[i.0])?;}
+        if a.body.fatal(){self.terminate(c,&self.names.clone()[i.0])?;}
         Ok(())
     }
 
-    fn event(&mut self,id:&str,phase:&str,cause:Refusal){
-        self.events.push(json!({"seq":self.inputs.len(),"kind":"event","ok":false,"actor":id,"phase":phase,"cause":cause}));
+    fn event(&mut self,c:&County,id:&str,phase:&str,cause:Refusal){
+        self.log_event(c,json!({"seq":self.seq(),"kind":"event","ok":false,"actor":id,"phase":phase,"cause":cause}));
     }
 
     fn release(&mut self,c:&County,id:&str)->Option<Value>{
@@ -32,7 +32,7 @@ impl Game{
             Ok(facts) if facts.as_object().is_some_and(|o|!o.is_empty())=>Some(facts),
             Ok(_)=>None,
             Err(cause)=>{
-                self.event(id,"interrupt",cause);
+                self.event(c,id,"interrupt",cause);
                 self.actors.get_mut(id).unwrap().activity=None;
                 None
             }
@@ -41,7 +41,8 @@ impl Game{
 
     fn individual(&mut self,c:&County,i:Person,phase:&str)->Result<Value,Refusal>{
         self.metabolic(c,i)?;
-        let id=&c.agent_names[i.0];
+        let names=self.names.clone();
+        let id=&names[i.0];
         if phase=="settle"{
             if self.actors[i].activity.is_none(){return Ok(json!({}));}
             #[cfg(test)] let _span=crate::phases::Phase::Settlement.start();
@@ -55,6 +56,7 @@ impl Game{
 
     fn round(&mut self,c:&County,watch:Option<&str>,settled:&mut Option<Result<Value,Refusal>>)->Result<(),Refusal>{
         let now=self.minute;
+        let names=self.names.clone();
         #[cfg(test)] let sort=crate::phases::Phase::Order.start();
         let mut order=Vec::new();
         while self.due.first_key_value().is_some_and(|(&t,_)|t<=now){
@@ -66,14 +68,14 @@ impl Game{
             // 原始摘要字节与小写十六进制字符串排序一致。
             let prefix=Sha256::new().chain_update(format!("{}|activity|",c.seed));
             let tail=format!("|{now}|activity_tie");
-            order.sort_by_cached_key(|i|prefix.clone().chain_update(&c.agent_names[i.0]).chain_update(&tail).finalize());
+            order.sort_by_cached_key(|i|prefix.clone().chain_update(&names[i.0]).chain_update(&tail).finalize());
         }
         #[cfg(test)] drop(sort);
         let mut faults=Vec::new();
         let mut ended=Vec::new();
         for phase in ["settle","decide"]{
             for &i in &order{
-                let id=&c.agent_names[i.0];
+                let id=&names[i.0];
                 let a=&self.actors[i];
                 if phase=="settle"{
                     if !a.activity.as_ref().is_some_and(|x|x.due<=now){continue;}
@@ -83,14 +85,16 @@ impl Game{
                     || faults.iter().any(|(who,_)|who==id){continue;}
                 let out=guarded(||self.individual(c,i,phase));
                 match out{
-                    Err(cause) if cause!=DENIED=>{
-                        self.event(id,phase,cause);
+                    Err(cause) if !crate::ledger::precondition(cause)=>{
+                        self.event(c,id,phase,cause);
                         // 玩家结算失败也要把同刻已完成的居民交给决策阶段，否则其到期记录已移走，后续不会再醒。
                         self.release(c,id);
                         faults.push((id.clone(),cause));
                     }
                     _=>{
-                        if out.is_err(){self.events.push(json!({"seq":self.inputs.len(),"kind":"event","ok":false,"actor":id,"code":DENIED}));}
+                        if let Err(reason)=out{
+                            self.log_event(c,json!({"seq":self.seq(),"kind":"event","ok":false,"actor":id,"code":DENIED,"reason":reason}));
+                        }
                         if Some(id.as_str())==watch{*settled=Some(out);}
                     }
                 }
@@ -126,7 +130,7 @@ impl Game{
                     #[cfg(test)] let _span=crate::phases::Phase::Tick.start();
                     for i in self.actors.ids(){
                         if at%tick==0{self.metabolic(c,i)?;}
-                        if at%growth==0 && self.actors[i].reshape.is_some(){self.reshape_tick(c,&c.agent_names[i.0])?;}
+                        if at%growth==0 && self.actors[i].reshape.is_some(){self.reshape_tick(c,&self.names.clone()[i.0])?;}
                     }
                 }
                 self.round(c,watch,&mut settled)?;
@@ -160,9 +164,7 @@ impl Game{
                 _=>{}
             }
             self.halt=Some(note);
-            self.events.push(json!({"seq":self.inputs.len(),"kind":"event","ok":false,"halt":true}));
-            // 当刻能完成的落账和决策已全部结束。保存该刻，之后的普通输入不覆盖它。
-            self.checkpoint=Some(serde_json::to_string(self).map_err(|_|UNKNOWN)?);
+            self.log_event(c,json!({"seq":self.seq(),"kind":"event","ok":false,"halt":true}));
             return Err("E-WIRE-REPLY");
         }
         #[cfg(test)] if self.minute==c.at+c.day{crate::phases::report();}

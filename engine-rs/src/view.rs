@@ -24,6 +24,7 @@ pub struct SubjectiveView<'a> {
 }
 
 pub struct Menu {
+    pub causes:Table<Refusal>,
     pub rows: Vec<Value>,
     pub unavailable: Vec<Value>,
     pub keys: Table<Vec<(String,String)>>,
@@ -55,12 +56,12 @@ impl Menu {
             } else {
                 let target = wanted.ok_or(SLOT)?;
                 let mut matches = list.iter().enumerate().filter(|(_,v)| *v == target);
-                let i = matches.next().ok_or(SLOT)?.0;
-                if matches.next().is_some(){return Err(SLOT);}
+                let i = matches.next().ok_or("why_target_gone")?.0;
+                if matches.next().is_some(){return Err("why_target_ambiguous");}
                 i
             };
             let v = list.get(idx).ok_or(SLOT)?;
-            if wanted.is_some_and(|q| q!=v){return Err(SLOT);}
+            if wanted.is_some_and(|q| q!=v){return Err("why_target_gone");}
             if name=="goods" {selected.lot=self.keys.get(id).and_then(|keys|keys.get(idx)).cloned();}
             selected.targets.insert(name.clone(),v.as_str().ok_or(SLOT)?.into());
             indexes.insert(name.clone(),idx);
@@ -94,8 +95,17 @@ impl Game {
         let i=self.actors.id(id);
         let a=&self.actors[i];
         let site=a.location;
-        let stored=self.ledger.held(id).filter(|(_,l)|l.place.as_ref()==Some(&a.site))
-            .map(|(_,l)|Stored{resource:l.resource.clone(),purpose:l.purpose.clone(),balance:l.qty,spendable:l.spendable}).collect();
+        // holdingsKnown 在记忆中把同资源、同用途的各批合为一行。脚下现见仍逐批显示。
+        let mut stored:Vec<Stored>=Vec::new();
+        for (_,l) in self.ledger.held(id).filter(|(_,l)|l.place.as_ref()==Some(&a.site)&&c.items.contains_key(&l.resource)){
+            if let Some(row)=stored.iter_mut().find(|x|x.resource==l.resource&&x.purpose==l.purpose){
+                row.balance+=l.qty;
+            }else{
+                stored.push(Stored{resource:l.resource.clone(),purpose:l.purpose.clone(),balance:l.qty,spendable:l.spendable});
+            }
+        }
+        stored.sort_by(|a,b|(&a.resource,&a.purpose).cmp(&(&b.resource,&b.purpose)));
+        let seen=crate::memory::Trace{minute:self.minute,repeats:0};
         let household=if a.home.as_ref()==Some(&a.site){
             a.body.household.iter().flat_map(|holder|self.ledger.held(holder))
                 .filter(|(_,l)|l.place.as_ref()==Some(&a.site)&&l.spendable)
@@ -107,10 +117,13 @@ impl Game {
                 let old=&mut observations[k];
                 old.encounters+=u32::from(self.minute!=old.minute);
                 old.minute=self.minute;
+                if old.stored!=stored||!old.goods_seen.fresh(&c.parameters,self.minute){
+                    old.goods_seen=seen;
+                }else if arrived{old.goods_seen.revisit(&c.parameters,self.minute);}
                 old.stored=stored;
                 old.household=household;
             }
-            Err(k)=>observations.insert(k,Observation{site,minute:self.minute,encounters:0,stored,household})
+            Err(k)=>observations.insert(k,Observation{site,minute:self.minute,encounters:0,goods_seen:seen,stored,household})
         }
     }
 
@@ -148,10 +161,14 @@ impl Game {
     }
 
     pub fn snapshot(&self,c:&County,opening:&[Value],body:&Value)->Value{
-        let id=match self.subject(){Ok(a)=>a,Err(code)=>return rejected(code)};
+        self.snapshot_as(c,opening,body,None)
+    }
+
+    pub fn snapshot_as(&self,c:&County,opening:&[Value],body:&Value,seat:Option<&str>)->Value{
+        let id=match self.subject(seat){Ok(a)=>a,Err(code)=>return rejected(code)};
         let mut screen=json!({});
         for key in ["panel","subject"] {if let Some(v)=body.get(key){screen[key]=v.clone();}}
-        let mut out=json!({"result":"ok","screen":screen,"stateSeq":self.inputs.len(),"measures":c.measures,
+        let mut out=json!({"result":"ok","screen":screen,"stateSeq":self.seq(),"measures":c.measures,
             "here":null,"self":null,"scene":null,"recalled":null,"offers":null,
             "now":{"minute":self.minute,"day":self.minute/c.day,"minuteOfDay":self.minute%c.day,"gaps":[]}});
         let unobserved = rejected("E-DISPLAY-SUBJECT");
@@ -166,7 +183,7 @@ impl Game {
                 let people:Vec<_>=self.occupants.get(v.site).into_iter().flatten().filter(|other| *other!=id && !self.actors[*other].lost)
                     .map(|other|json!({"id":other,"kind":"person","template":null})).collect();
                 let mut ground=std::collections::BTreeMap::new();
-                for lot in self.ledger.goods.values().flat_map(|r|r.values()).filter(|l|l.place.as_deref()==Some(v.site)&&c.items.contains_key(&l.resource)) {
+                for (_,lot) in self.ledger.ground_at(v.site).filter(|(_,l)|c.items.contains_key(&l.resource)) {
                     *ground.entry((&lot.resource,lot.owner==id)).or_insert(0i128)+=lot.qty;
                 }
                 let goods:Vec<_>=ground.iter().map(|((r,m),q)|json!({"resource":r,"mine":m,"qty":q.to_string()})).collect();
@@ -180,7 +197,7 @@ impl Game {
             for (_,lot) in self.ledger.held(id){
                 let mut row=account(lot);
                 if let Some(site)=&lot.place {
-                    if site!=v.site{continue;}
+                    if site!=v.site||a.lost||!c.items.contains_key(&lot.resource){continue;}
                     row["place"]=json!(site);
                     stored.push(row);
                 } else {
@@ -188,11 +205,13 @@ impl Game {
                     accounts.push(row);
                 }
             }
-            for (site,record) in &v.recalled{
+            for record in &a.observations{
+                if record.site==a.location||!record.goods_seen.fresh(&c.parameters,self.minute){continue;}
+                let site=c.geo.name(record.site);
                 for lot in &record.stored {
                     let mut row=json!({"resource":lot.resource,"purpose":lot.purpose,"balance":lot.balance.to_string()});
                     row["place"]=json!(site);
-                    row["seenAgo"]=json!(v.minute-record.minute);
+                    row["seenAgo"]=json!(v.minute-record.goods_seen.minute);
                     stored.push(row);
                 }
             }

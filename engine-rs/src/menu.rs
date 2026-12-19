@@ -4,14 +4,14 @@ use std::collections::BTreeSet;
 
 impl Game {
     pub fn menu(&self,c:&County,opening:&[Value],subject:Option<&str>)->Menu {
-        let mut menu=Menu{rows:vec![],unavailable:vec![],keys:Table::new()};
+        let mut menu=Menu{causes:Table::new(),rows:vec![],unavailable:vec![],keys:Table::new()};
         let Some(id)=subject else {menu.rows=opening.to_vec();return menu};
         let actor=&self.actors[id];
         let mut v=self.perceive(c,id);
-        for (owner,lots) in &self.ledger.goods{
+        for (key,lot) in self.ledger.ground_at(v.site){
+            let owner=&lot.owner;
             if owner==id||actor.home.as_deref()==Some(v.site)&&v.body.household.contains(owner){continue;}
-            let mut ground=lots.iter().filter(|(_,l)|l.spendable&&l.place.as_deref()==Some(v.site)).peekable();
-            if ground.peek().is_some()&&self.may_take(id,owner){v.lots.extend(ground);}
+            if lot.spendable&&self.may_take(id,owner){v.lots.push((key,lot));}
         }
         let mut rows:Vec<_>=c.actions.iter().collect();
         rows.sort_by_key(|(_,r)|(r["menu"]["group"].as_str().unwrap_or_default(),r["menu"]["order"].as_i64()));
@@ -47,7 +47,9 @@ impl Game {
                             let Some(item)=c.items.get(&l.resource) else {continue};
                             let hand=l.place.is_none() && l.owner==id;
                             let ok=match op{
-                                "ingest"=>!item.supply[&v.body.species].is_empty() && v.portion(c,&l.resource,1).is_ok(),
+                                "ingest"=>!item.supply[&v.body.species].is_empty() && match v.portion(c,&l.resource,1){
+                                    Ok(_)=>true, Err(e)=>{why=Some(e);false}
+                                },
                                 "stow"=>c.direction(primitive).is_some_and(|dir|c.can_stow(dir,l,id,v.site,self.may_take(id,&l.owner))),
                                 "offer.post"=>hand&&self.handover(c,id,k,1).is_ok(),
                                 "offer.counter"=>hand&&self.handover(c,id,k,1).is_ok()&&v.offers.iter().any(|o|!o.mine&&o.answerable&&o.want==l.resource),
@@ -68,8 +70,12 @@ impl Game {
                         for source in &v.here{
                             let row=source.row;
                             if source.available==0 {why=Some("why_source_dry");continue;}
-                            if op=="ingest.stock" && v.portion(c,&row.product,1).is_err(){continue;}
-                            if op=="take" && self.limit(c,id,row).is_err(){why=Some("why_no_container");continue;}
+                            if op=="ingest.stock" {
+                                if let Err(reason)=v.portion(c,&row.product,1){why=Some(reason);continue;}
+                            }
+                            if op=="take" {
+                                if let Err(reason)=self.limit(c,id,row){why=Some(reason);continue;}
+                            }
                             if key=="method" {
                                 candidates.extend(c.parameters.methods.iter().filter(|(_,m)|m.kinds.contains(&row.kind)).map(|(id,_)|id.clone()));
                             } else {candidates.insert(if key=="point"{source.point.to_owned()}else{row.stock.clone()});}
@@ -80,10 +86,13 @@ impl Game {
                         let mut notes=Vec::new();
                         let mut choices=Vec::new();
                         for name in c.recipes.keys(){
-                            if let Ok(plan)=self.craft_plan(c,id,name,1,self.minute,None){
+                            match self.craft_plan(c,id,name,1,self.minute,None){
+                              Err(reason)=>{why.get_or_insert(reason);}
+                              Ok(plan)=>{
                                 let (_,label)=c.learning.bands.iter().find(|(up,_)|*up>=plan.failure).expect("craft band");
                                 notes.push(json!({"minutes":plan.minutes,"sure":label}));
                                 choices.push(name.clone());
+                              }
                             }
                         }
                         r["notes"]["recipe"]=Value::Array(notes);
@@ -132,8 +141,10 @@ impl Game {
                 self.suggestions(c,&v,&menu,rule,&mut r);
                 menu.rows.push(r);
             } else if let Some(reason)=why {
+                menu.causes.insert(action.clone(),reason);
+                let (code,facts)=if reason.starts_with("why_"){(DENIED,json!({"reason":reason}))}else{(reason,json!({}))};
                 menu.unavailable.push(json!({"act":action,"actionId":action,"group":rule["menu"]["group"],
-                    "slots":{},"code":DENIED,"facts":{"reason":reason}}));
+                    "slots":{},"code":code,"facts":facts}));
             }
         }
         menu

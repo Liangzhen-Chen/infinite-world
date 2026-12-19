@@ -47,10 +47,11 @@ pub struct Observation {
     pub minute: i64,
     pub encounters: u32,
     pub site:Site,
+    pub goods_seen:crate::memory::Trace,
     pub stored:Vec<Stored>,
     pub household:Vec<(crate::index::Good,i128)>,
 }
-#[derive(Clone,Serialize,serde::Deserialize)]
+#[derive(Clone,PartialEq,Serialize,serde::Deserialize)]
 pub struct Stored{
     pub resource:String,pub purpose:String,pub balance:i128,pub spendable:bool
 }
@@ -106,7 +107,13 @@ impl Actor {
 #[derive(Serialize,serde::Deserialize)]
 pub struct Game {
     pub minute: i64,
-    pub inputs: Vec<Value>,
+    pub inputs: std::collections::VecDeque<Value>,
+    pub offset: usize,
+    pub birth: Option<Table<String>>,
+    #[serde(skip)]
+    pub names:std::sync::Arc<[String]>,
+    #[serde(skip)]
+    pub metrics:crate::metrics::Counts,
     pub actors: Population,
     pub seats: BTreeSet<String>,
     pub created: Value,
@@ -117,6 +124,7 @@ pub struct Game {
     pub events: Vec<Value>,
     pub halt: Option<Value>,
     #[serde(skip)]
+    #[cfg(test)]
     pub checkpoint: Option<String>,
     pub stopped:bool,
     #[serde(skip)]
@@ -127,12 +135,33 @@ pub struct Game {
 
 impl Game {
     pub fn new(c: &County) -> Self {
-        Self {minute:c.at, inputs:vec![], actors:Population::default(), seats:BTreeSet::new(), created:Value::Null,
+        Self {minute:c.at, inputs:Default::default(), offset:0, birth:None, names:Default::default(), metrics:Default::default(), actors:Population::default(), seats:BTreeSet::new(), created:Value::Null,
             abandoned:c.abandoned.clone(),ledger:Ledger::default(), offers:Table::new(), offer_seq:0, events:vec![], halt:None,
-            occupants:Table::new(), due:BTreeMap::new(),stopped:false,checkpoint:None}
+            occupants:Table::new(), due:BTreeMap::new(),stopped:false,#[cfg(test)] checkpoint:None}
     }
 
-    pub fn subject(&self) -> Result<Option<&str>, Refusal> {
+    pub fn seq(&self)->usize { self.offset+self.inputs.len() }
+
+    fn record(&mut self,c:&County,entry:Value){
+        // 一个世界日按分钟推进的诊断窗口，另容纳建人输入。顺序号独立于窗口。
+        if self.inputs.len()>c.day as usize{
+            self.inputs.pop_front();
+            self.offset+=1;
+        }
+        self.inputs.push_back(entry);
+        self.halt=None;
+        self.stopped=false;
+    }
+
+    pub fn log_event(&mut self,c:&County,event:Value){
+        if self.events.len()>=c.day as usize{self.events.remove(0);}
+        self.events.push(event);
+    }
+
+    pub fn subject(&self,seat:Option<&str>) -> Result<Option<&str>, Refusal> {
+        if let Some(id)=seat {
+            return self.seats.get(id).map(|s|Some(s.as_str())).ok_or("E-DISPLAY-SUBJECT");
+        }
         match self.seats.len() {
             0 => Ok(None),
             1 => Ok(self.seats.first().map(String::as_str)),
@@ -151,42 +180,55 @@ impl Game {
         self.schedule(id,time);
     }
 
-    fn start(&mut self, c: &County, selected: &Selection) -> Result<Value,Refusal> {
-        let choice = &selected.targets;
-        let template = c.templates.get(&choice["species"]).and_then(|row| row.get(&choice["origin"])).ok_or(DENIED)?;
-        let home = &choice["lodge"];
-        if !c.homes.get(&choice["place"]).is_some_and(|list| list.contains(home)) {return Err("E-ACT-SLOT");}
-        let place = &c.places[home];
-        let pos = place.landing.clone().ok_or(DENIED)?;
-        let mut body = template.body.clone();
-        let mut seats = BTreeSet::new();
-        for h in &mut body.holdings {
-            if h["kind"] == c.parameters.stow["lodgeKind"] { h["subject"] = json!(home); }
-            if h["kind"] == c.parameters.seat {seats.insert(h["subject"].as_str().ok_or(DENIED)?.to_owned());}
-        }
-        if !seats.contains(&c.avatar) { return Err(DENIED); }
-        let mut lots = template.lots.clone();
-        for lot in &mut lots {
-            if lot.place.is_some() { lot.place = Some(home.clone()); }
-        }
-        let ledger = Ledger::open(c,&lots)?;
-        let mut known = BTreeSet::from([home.clone()]);
-        if let Some(town) = &place.town {
-            known.extend(c.landmarks(town));
-        }
-        let mut actors: Table<_> = c.residents.iter().map(|(id,r)| (id.clone(),Actor{
+    fn residents(c:&County)->Table<Actor>{
+        c.residents.iter().map(|(id,r)| (id.clone(),Actor{
             body:r.body.clone(), site:r.place.clone(), pos:r.pos.clone(), home:r.home.clone(),
             recall:crate::memory::Recall{wants:r.wants.iter().filter_map(|(key,qty)|c.items.iter().find(|(_,it)|it.item==*key).map(|(name,_)|(c.products.id[name],*qty))).collect(),buffer:Some(r.buffer),market:r.market.as_ref().and_then(|site|c.geo.by_name.get(site)).copied(),..Default::default()},
             known:r.known.iter().cloned().collect(), memory:r.memory.clone(), observations:vec![],familiar:vec![],trials:vec![],location:c.geo.by_name[&r.place],
             autonomous:Some(r.since),wake:r.wake,settled:c.at,activity:None,lost:false,reshape:None
-        })).collect();
-        actors.insert(c.avatar.clone(),Actor{body,site:home.clone(),pos:pos.clone(),home:Some(home.clone()),
+        })).collect()
+    }
+
+    pub fn resident_start(&mut self,c:&County,seats:BTreeSet<String>)->Result<(),Refusal>{
+        if seats.is_empty()||!self.actors.is_empty(){return Err("E-DISPLAY-SUBJECT");}
+        let mut actors=Self::residents(c);
+        for name in &seats {
+            let actor=actors.get_mut(name).ok_or("E-DISPLAY-SUBJECT")?;
+            actor.autonomous=None;
+            actor.wake=None;
+            actor.body.holdings.push(json!({"subject":name,"kind":c.parameters.seat,"template":null}));
+        }
+        self.install(c,actors,Ledger::open(c,&[])?,seats,Value::Null)
+    }
+
+    fn start(&mut self,c:&County,selected:&Selection)->Result<Value,Refusal>{
+        let choice=&selected.targets;
+        let template=c.birth(choice).ok_or("E-ACT-SLOT")?;
+        let home=&choice["lodge"];
+        let place=&c.places[home];
+        let pos=template.spot.clone();
+        let body=template.body.clone();
+        let subject=&template.subject;
+        if !body.holdings.iter().any(|h|h["kind"]==c.parameters.seat&&h["subject"]==*subject)
+            || c.residents.contains_key(subject){return Err(DENIED);}
+        let seats=BTreeSet::from([subject.clone()]);
+        let ledger=Ledger::open(c,&template.lots)?;
+        let mut known=BTreeSet::from([home.clone()]);
+        if let Some(town)=&place.town {known.extend(c.landmarks(town));}
+        let mut actors=Self::residents(c);
+        actors.insert(subject.clone(),Actor{body,site:home.clone(),pos:pos.clone(),home:Some(home.clone()),
             recall:Default::default(),
             known,memory:json!({}),observations:vec![],familiar:vec![],trials:vec![],location:c.geo.by_name[home],autonomous:None,wake:None,settled:c.at,
             activity:None,lost:false,reshape:None});
         let mut created = template.created.clone();
-        created[&c.avatar]["props"]["birthplace"] = json!(choice["place"]);
-        created[&c.avatar]["props"]["pos"] = json!(pos);
+        created[subject]["props"]["pos"]=json!(pos);
+        self.install(c,actors,ledger,seats,created)?;
+        self.birth=Some(choice.clone());
+        Ok(json!({}))
+    }
+
+    fn install(&mut self,c:&County,mut actors:Table<Actor>,ledger:Ledger,seats:BTreeSet<String>,created:Value)->Result<(),Refusal>{
+        self.names=actors.keys().cloned().collect();
         for a in actors.values_mut(){a.compile(c)?;}
         self.actors=actors.into();
         for index in self.actors.ids(){
@@ -200,12 +242,16 @@ impl Game {
         for id in c.residents.keys(){self.meet(c,id);}
         self.seats = seats;
         self.created = created;
-        self.observe(c,&c.avatar,true);
-        Ok(json!({}))
+        for id in self.seats.clone(){self.observe(c,&id,true);}
+        Ok(())
     }
 
     pub fn act(&mut self,c:&County,opening:&[Value],body:&Value) -> Value {
-        let seq = self.inputs.len();
+        self.act_as(c,opening,body,None)
+    }
+
+    pub fn act_as(&mut self,c:&County,opening:&[Value],body:&Value,seat:Option<&str>)->Value{
+        let seq=self.seq();
         if body.get("stateSeq").is_some_and(|v| v != seq) {
             return json!({"result":"rejected","code":"E-ACT-STALE","stateSeq":seq});
         }
@@ -213,20 +259,28 @@ impl Game {
         if body.get("act").is_some_and(|v| v != id) {return rejected("E-WIRE-ENVELOPE");}
         let Some(primitive) = c.primitive(id) else {return rejected("E-ACT-UNKNOWN")};
         let before = self.minute;
-        self.halt = None;
-        self.inputs.push(body.clone());
-        self.stopped=false;
+        let subject=match self.subject(seat){Ok(id)=>id.map(str::to_string),Err(e)=>return rejected(e)};
+        let busy=subject.as_deref().is_some_and(|who|self.actors[who].busy());
+        let menu=(!busy).then(||self.menu(c,opening,subject.as_deref()));
+        self.record(c,body.clone());
         let result = (|| {
-            let subject = self.subject()?.map(str::to_string);
-            if subject.as_deref().is_some_and(|who|self.actors[who].busy()){return Err("E-ACT-BUSY");}
-            let menu = self.menu(c,opening,subject.as_deref());
+            let menu=menu.ok_or("E-ACT-BUSY")?;
+            if let Some(&reason)=menu.causes.get(id){return Err(reason);}
             let selection = menu.choose(id,body)?;
             let op = primitive["op"].as_str().ok_or("E-ACT-UNKNOWN")?;
             let Some(actor) = subject else {
                 if op != "create" {return Err(DENIED);}
-                return self.start(c,&selection);
+                let mut next=Self::new(c);
+                let facts=next.start(c,&selection)?;
+                next.inputs=std::mem::take(&mut self.inputs);
+                next.offset=self.offset;
+                *self=next;
+                return Ok(facts);
             };
             if op.starts_with("offer.") {
+                if op=="offer.counter"&&self.offers.values().any(|o|o.maker==actor&&o.party.is_some()&&o.expires>self.minute){
+                    return Err("why_awaiting_answer");
+                }
                 return self.trade(c,&actor,op,&selection);
             }
             let (action,duration) = self.prepare(c,&actor,primitive,&selection)?;
@@ -239,16 +293,14 @@ impl Game {
 
     pub fn step(&mut self,c:&County,minutes:i64) -> Value {
         if self.actors.is_empty() {return rejected(DENIED);}
-        self.halt = None;
-        self.inputs.push(json!({"step":minutes}));
-        self.stopped=false;
+        self.record(c,json!({"step":minutes}));
         let before = self.minute;
         let result = self.advance(c,before+minutes,None);
         self.receipt(before,result)
     }
 
     fn receipt(&self,before:i64,result:Result<Value,Refusal>) -> Value {
-        let seq = self.inputs.len();
+        let seq=self.seq();
         let mut r = match result {
             Ok(facts) => {
                 let mut out = json!({"result":"ok","events":{"from":seq,"to":seq}});

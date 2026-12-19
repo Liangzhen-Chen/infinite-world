@@ -88,6 +88,7 @@ impl Game{
         owners.dedup();
         let rec=Reshape{since:self.minute,settled:self.minute,target:[water,grams-water],owners,
             rem:[0;2],floor_rem:[0;2],credit:[0;2],key:format!("{}{}",m["lotPrefix"].as_str().ok_or(UNKNOWN)?,id)};
+        self.ledger.index_owner(id,false);
         let mut goods=self.ledger.goods.remove(id).unwrap_or_default();
         let keep:Vec<_>=goods.iter().filter(|(_,l)|!c.items.contains_key(&l.resource)).map(|(k,_)|k.clone()).collect();
         for k in keep {
@@ -99,7 +100,9 @@ impl Game{
             lot.place.get_or_insert_with(||actor.site.clone());
         }
         self.abandoned.insert(corpse.clone());
-        self.ledger.goods.insert(corpse,goods);
+        self.ledger.goods.insert(corpse.clone(),goods);
+        self.ledger.index_owner(id,true);
+        self.ledger.index_owner(&corpse,true);
         let a=self.actors.get_mut(id).unwrap();
         a.reshape=immortal.then_some(rec);
         a.lost=true;
@@ -174,6 +177,7 @@ impl Game{
         let rule=&c.reshape["records"][c.reshape["cognition"].as_str().ok_or(UNKNOWN)?];
         if revived && rule["atTerminate"]=="hold" && rule["atRevive"].as_str().is_none(){return Err(UNKNOWN);}
         self.ledger.post(c,&legs)?;
+        self.ledger.index_owner(owner,false);
         for (i,resource) in resources(c).into_iter().enumerate(){
             let balance=r.target[i]-need[i];
             *self.ledger.production.entry(resource.into()).or_default()+=(balance-have[i]) as i128;
@@ -188,6 +192,7 @@ impl Game{
             }
         }
         let a=self.actors.get_mut(id).unwrap();
+        self.ledger.index_owner(owner,true);
         r.settled=self.minute;
         if !revived {a.reshape=Some(r);return Ok(());}
         if rule["atTerminate"]=="hold" && rule["atRevive"]=="clear"{
