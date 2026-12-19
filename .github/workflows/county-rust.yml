@@ -30,7 +30,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24.13.1'
-      - run: node offline/frozen-cloud.mjs --days 1
+      - run: node offline/frozen-cloud.mjs --days 1 2>&1 | tee "$RUNNER_TEMP/frozen-reports.log"
+        shell: bash
         env:
           COUNTY_TRACE: ${{ runner.temp }}/frozen-js.ndjson
           COUNTY_JS_AUDIT: ${{ runner.temp }}/frozen-meals.json
@@ -43,6 +44,8 @@ jobs:
           COUNTY_AUDIT_STATE: ${{ runner.temp }}/minute-state.json
           COUNTY_DECISIONS: ${{ runner.temp }}/decisions.ndjson
           COUNTY_DIGESTION: ${{ runner.temp }}/digestion.json
+      # check-day 还需要核对逐分钟核账原件。先在产出端封存文件摘要。
+      - run: sha256sum "$RUNNER_TEMP/minute-state.json" > "$RUNNER_TEMP/minute-state.json.sha256"
       - run: cargo build --release --locked
       - run: |
           mkdir "$TMPDIR"
