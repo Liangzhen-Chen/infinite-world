@@ -59,7 +59,7 @@ pub(super) fn record(g:&Game,c:&County,id:&str,actual:&Plan) {
         trips(&old)
     });
     let needs:Vec<_>=v.body.needs.iter().enumerate().map(|(i,n)|
-        json!({"i":i,"id":n.id,"s":n.severity,"r":n.reserve,"takes":v.body.takes(i),
+        json!({"i":i,"id":n.id,"awake":n.awake,"asleep":n.asleep,"s":n.severity,"r":n.reserve,"takes":v.body.takes(i),
             "felt":n.severity>0&&n.feel.is_some_and(|f|n.severity>=f),
             "left":b.left(n),"sleep":n.asleep<0})).collect();
     let mut hand=vec![];
@@ -85,7 +85,7 @@ pub(super) fn record(g:&Game,c:&County,id:&str,actual:&Plan) {
         "house":house,"personal":personal,"pantry":pantry,"daily":daily,"lots":lots,"picking":b.picking,"orders":orders,"job":job,"extra":intent.extra,
         "sleep":v.body.sleep(c.day),"offers":v.offers.len(),"home":home,"harvest":b.harvest,
         "idle":v.body.alarm(c.day,false,true),"market":a.recall.market.map(|_|c.parameters.market.hours(g.minute,c.day).0-g.minute),
-        "room":b.room,"meals":v.body.meals,
+        "room":b.room,"stomach":v.body.stomach,"mass":v.body.mass,"capacity":v.body.capacity,"meals":v.body.meals,
         "trips":current,"previous":(current!=previous).then_some(previous)});
     let mut file=OpenOptions::new().create(true).append(true).open(path).unwrap();
     writeln!(&mut file,"{row}").unwrap();

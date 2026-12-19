@@ -79,6 +79,10 @@ impl Session {
             let b=&a.body;
             let resident=c.residents.get(id);
             let initial=resident.map(|r|&r.body).or_else(||birth.filter(|t|t.subject==id).map(|t|&t.body)).ok_or(CORRUPT)?;
+            if b.profile!=initial.profile{return Err(CORRUPT);}
+            let mut aged=initial.clone();
+            c.growth.apply(&mut aged,a.settled,None,c.scale);
+            let initial=&aged;
             let seated=point.seats.contains(id);
             let edges=b.holdings.iter().filter(|h|h["kind"]==c.parameters.seat);
             if edges.clone().any(|h|h["subject"]!=id)||edges.count()!=usize::from(seated)

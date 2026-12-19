@@ -9,6 +9,7 @@ mod environment;
 mod travel;
 pub mod session;
 mod game;
+mod growth;
 mod metrics;
 mod menu;
 mod view;

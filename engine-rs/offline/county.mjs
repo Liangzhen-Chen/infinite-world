@@ -1,4 +1,5 @@
 // 用冻结引擎的装配结果编译静态索引，物化只做一次。所有数值在此保留原定点精度。
+import {growth} from './growth.mjs';
 import { matchPaths, kindOfEntity } from '../../server-plugin/kernel/storage.mjs';
 import { clone } from '../../server-plugin/kernel/bytes.mjs';
 import { dim, dimOrNull, presentEntries } from '../../server-plugin/kernel/dimensions.mjs';
@@ -338,7 +339,7 @@ export function county(game, opening) {
   };
   return {
     at, scale: safe(fixedScale()), day: minutesPerDay(e), avatar, homes, templates, births, residents, inventory, abandoned, places,
-    items, sources, usage, recipes, phases, measures: view.measures, parameters, environment, reshape, learning,
+    items, sources, usage, growth:growth(e,s,residents), recipes, phases, measures: view.measures, parameters, environment, reshape, learning,
     actions: Object.assign({}, ...e.docData.actionDocs),
     effects: e.docData.effectsDoc, seasons: vocab('season'), errors: [...REGISTERED_CODES]
   };

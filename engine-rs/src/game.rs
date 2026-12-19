@@ -111,6 +111,7 @@ impl Actor {
             if !commit&&self.anchor.is_none(){
                 self.anchor=Some((start,self.body.needs.iter().map(|n|n.severity).collect()));
             }
+            c.growth.apply(&mut self.body,at,Some(self.settled),c.scale);
             self.body.settle(at-start,c.day,sleeping);
             self.settled=at;
         }
@@ -121,6 +122,7 @@ impl Actor {
         let mut body = self.body.clone();
         if !self.lost {
             let start=Self::rewind(&mut body,self.settled,&self.anchor);
+            c.growth.apply(&mut body,now,Some(self.settled),c.scale);
             body.settle(now-start,c.day,self.activity.as_ref().is_some_and(|a| matches!(a.action,Action::Sleep)));
         }
         body

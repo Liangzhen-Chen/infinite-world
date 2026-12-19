@@ -173,6 +173,7 @@ impl Market{
 
 #[derive(Deserialize)]
 pub struct County {
+    pub growth:crate::growth::Growth,
     pub learning:crate::practice::Learning,
     pub at: i64,
     pub day: i64,
@@ -222,6 +223,17 @@ impl County {
     pub fn take(day: &mut Day0) -> Result<Self, Box<dyn std::error::Error>> {
         let mut c: Self = serde_json::from_value(day.initial.county.take())?;
         c.seed = day.manifest.seed;
+        if c.growth.people.len()!=c.residents.len(){return Err("growth profile coverage".into());}
+        for (index,p) in c.growth.people.iter().enumerate(){
+            let b=&mut c.residents.get_mut(&p.id).ok_or("unknown growth subject")?.body;
+            if b.profile.replace(index).is_some(){return Err("duplicate growth subject".into());}
+            let mut derived=b.clone();
+            c.growth.apply(&mut derived,c.at,None,c.scale);
+            if derived.mass!=b.mass||derived.capacity!=b.capacity||derived.stomach!=b.stomach||derived.needs!=b.needs{
+                return Err(format!("growth mismatch at opening {} mass={}/{} capacity={}/{} stomach={}/{} needs={:?} expected={:?}",
+                    p.id,derived.mass,b.mass,derived.capacity,b.capacity,derived.stomach,b.stomach,derived.needs,b.needs).into());
+            }
+        }
         for (name,r) in &c.usage.rules{
             if r.per<=0||r.qty<=0||c.items[name].mass as i128!=c.items[&r.into].mass as i128*r.qty as i128{
                 return Err("invalid wear or residue mass".into());

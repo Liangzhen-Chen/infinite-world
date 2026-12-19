@@ -14,7 +14,7 @@ const tag=p=>{
   if(a.Work)return 'take';
   return (typeof a==='string'?a:Object.keys(a)[0]).toLowerCase();
 };
-let first,firstTake,firstAmount,matched=0,decisions=0;
+let first,firstTake,firstAmount,firstBody,matched=0,decisions=0;
 const mismatch=(at,actual,frozen,more)=>{
   if(!first||at<first.at)first={at,actual,frozen,...more};
 };
@@ -42,6 +42,16 @@ for await(const line of read(rust)){
   decisions++;
   counts[op]=(counts[op]??0)+1;
   const effect=effects.get(k);
+  const detail=details.get(k);
+  if(detail&&!firstBody){
+    for(const [need,severity,takes,awake,reserve] of detail.courses){
+      const n=d.needs.find(v=>v.id===need);
+      if(awake!==n.awake||reserve!==n.r||severity!==n.s||takes!==n.takes||d.room!==detail.room){
+        firstBody={at,id,js:{need,severity,takes,awake,reserve,room:detail.room},rust:{n,room:d.room}};
+        break;
+      }
+    }
+  }
   const amount=p.action?.Ingest?.qty??p.action?.Stow?.qty;
   if(!firstAmount&&effect?.qty!=null&&Number(effect.qty)!==amount)firstAmount={at,id,p,effect,detail:details.get(k),rsNeeds:d.needs,hand:d.hand,room:d.room,initial:c.residents[id].body.needs};
   const work=p.action?.Work;
@@ -59,4 +69,4 @@ for await(const line of read(rust)){
 for(const row of rows.values())mismatch(row[0],null,row);
 assert.equal(previous.size,Object.keys(c.residents).length);
 assert.ok(decisions>0&&size>0&&counts.take>0);
-console.log('FROZEN-VS-RUST',JSON.stringify({size,decisions,matched,counts,points,firstTake,firstAmount,first:first??null}));
+console.log('FROZEN-VS-RUST',JSON.stringify({size,decisions,matched,counts,points,firstTake,firstAmount,firstBody,first:first??null}));

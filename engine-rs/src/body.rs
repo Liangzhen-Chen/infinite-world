@@ -78,6 +78,8 @@ impl Emptying {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Body {
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub profile:Option<usize>,
     pub species: String,
     pub mass: i64,
     pub needs: Vec<Need>,
