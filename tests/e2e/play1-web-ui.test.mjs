@@ -21,7 +21,7 @@ const CODE = /[A-Za-z0-9]+_[A-Za-z0-9_]+|\bE-[A-Z]/g;
 test('PLAY-1：环境读数、拒绝原因、填写保留、无名持有计数，页面不露代号', async (t) => {
   const root = testTempRoot('play1-web-');
   /** @type {Record<string, string | undefined>} */
-  const env = { ...process.env, PORT: '0', IF_SAVE_ROOT: root };
+  const env = { ...process.env, IF_ENGINE: 'js', PORT: '0', IF_SAVE_ROOT: root };
   delete env.NODE_TEST_CONTEXT;
   const child = spawn(process.execPath, ['tools/host/serve.mjs'], { cwd: fileURLToPath(REPO), env, stdio: ['ignore', 'pipe', 'pipe'] });
   /** @type {import('playwright-core').Browser | null} */

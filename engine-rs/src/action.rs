@@ -243,7 +243,7 @@ impl Game {
     }
 
     pub(crate) fn finish_activity(&mut self,c:&County,id:&str,pending:crate::game::Settlement,interrupted:bool)->Result<Value,Refusal>{
-        let Activity{started,due,action,extra}=pending.into_activity();
+        let Activity{started,due,action,extra,trail}=pending.into_activity();
         let elapsed=self.minute.min(due)-started;
         if elapsed<=0{return Ok(Value::Null);}
         let whole=|qty:i64|((qty as i128*elapsed as i128)/(due-started) as i128) as i64;
@@ -251,10 +251,12 @@ impl Game {
         let arrived=matches!(action,Action::Walk{..});
         let mut facts=Value::Null;
         match action {
-            Action::Walk{place,..}=>{
+            Action::Walk{place,landing}=>{
                 let _arrival=crate::phases::Phase::Arrival.start();
                 let a=&self.actors()[id];
-                let (place,landing)=if interrupted{
+                let (place,landing)=if !trail.is_empty() && (!interrupted||self.minute>=due) {
+                    (place,landing)
+                }else if interrupted{
                     let Some(p)=c.interrupted_walk(id,a.site(),a.pos(),&place,started,self.minute,due)? else{return Ok(Value::Null)};
                     p
                 }else{

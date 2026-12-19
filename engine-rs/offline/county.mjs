@@ -1,4 +1,5 @@
 // 用冻结引擎的装配结果编译静态索引，物化只做一次。所有数值在此保留原定点精度。
+import { readFileSync } from 'node:fs';
 import {evaluateRX,rxChildren} from '../../server-plugin/kernel/rx.mjs';
 import {T,GRAMMAR_TOKENS} from '../../server-plugin/kernel/handles.mjs';
 import {readApplicable} from '../../server-plugin/rules/item/aggregate.mjs';
@@ -24,7 +25,7 @@ import { supplyOfSpecies, intakeVolumes } from '../../server-plugin/rules/body/e
 import { bodyOf, bodyView } from '../../server-plugin/rules/body/body.mjs';
 import { landCell, placeOf, zoneAt, needsGrant } from '../../server-plugin/rules/place/zone.mjs';
 import { cellKey } from '../../server-plugin/rules/place/footprint.mjs';
-import { regionCellCenter, regionCellRep, onWaterAt, groundStoreyAt } from '../../server-plugin/rules/place/heightfield.mjs';
+import { regionCellCenter, regionCellRep, surfaceAt, onWaterAt, groundStoreyAt } from '../../server-plugin/rules/place/heightfield.mjs';
 import { landSeedKey } from '../../server-plugin/rules/travel/position.mjs';
 import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
 import { homePlaceOf, commonKnowledge } from '../../server-plugin/rules/social/observer.mjs';
@@ -189,8 +190,34 @@ export function county(game, opening) {
   const sources = {};
   const draws = new Map();
   const places = {};
+  const biomes = JSON.parse(readFileSync(new URL('../../world/geo/biomes.json', import.meta.url))).locations;
+  const terrain = [];
+  const side = Number(e.bake.heightfield.sideF / e.bake.heightfield.cellF);
+  // 聚落、归属地块与外围一圈的同一份地表采样。标签仅作绘图，不参与通行判定。
+  const sampled = new Set();
+  function sampleTile(w, x, y) {
+    const key = [w,x,y].join(',');
+    if (sampled.has(key)) return;
+    sampled.add(key);
+    const p = { ...regionCellCenter(e,x,y), w };
+    const owner = e.bake.regions.ownerAt(p);
+    if (!owner) return;
+    const z = surfaceAt(e,s,p)?.heightM;
+    if (z == null) return;
+    terrain.push({ w, x:x*side, y:y*side, z, owner, wet:onWaterAt(e,s,p) === true,
+      cover:biomes[owner]?.biome ?? [], origin:place(owner,'originSite') });
+  }
   for (const id of tree.byLevel) {
-    if (!towns.has(town(id))) continue;
+    const included = towns.has(town(id));
+    const origin = place(id,'originSite');
+    if (!included && !slots.place.includes(origin)) continue;
+    const region = e.bake.regions.geometryOf(id);
+    const space = e.bake.regions.spaceOf(id);
+    if (region && space !== null) {
+      const [l,b,r,t] = region.bbox;
+      for (let y=b-1;y<=t;y++) for (let x=l-1;x<=r;x++) sampleTile(space,x,y);
+    }
+    if (!included) continue;
     const chain = [id, ...tree.ancestorsOf(id)];
     const footprint = e.bake.footprints.cellsOf(id);
     const points = drawPointsAt(e, s, id);
@@ -237,7 +264,12 @@ export function county(game, opening) {
     const blocked = footprint.filter(p => groundStoreyAt(e, p) === p.z);
     const landing = slots.lodge.includes(id) ? landCell(e, s, { ...location, seedKey: landSeedKey(e, s, avatar, at) }) : null;
     const cell = cellOf(e, id);
-    places[id] = { chain, town: seat(id), points, landmark, facility, anchor, landing, targets, dry, blocked, tools: fixedToolsAt(e, s, id),
+    const structure = footprint.length ? {
+      floors: new Set(footprint.map(p=>p.z)).size, facing: Math.floor(place(id,'facing') * 4 / rule('grid','facingDirections')),
+      walled: vocab('bform')[place(id,'form')]?.walled ?? true,
+      roofed: vocab('bform')[place(id,'form')]?.roofed ?? true,
+    } : null;
+    places[id] = { structure, chain, town: seat(id), points, landmark, facility, anchor, landing, targets, dry, blocked, tools: fixedToolsAt(e, s, id),
       scheme: cell === null ? null : place(cell, 'seasonScheme'),
       cells: footprint.map(({ w, x, y }) => ({ w, x, y })), cell: cellOf(e, id) };
   }
@@ -398,7 +430,7 @@ export function county(game, opening) {
     seat: rule('control', 'seatKind')
   };
   return {
-    at, scale: safe(fixedScale()), day: minutesPerDay(e), avatar, homes, templates, births, residents, inventory, abandoned, places,
+    at, scale: safe(fixedScale()), day: minutesPerDay(e), avatar, homes, templates, births, residents, inventory, abandoned, places, terrain,
     items, sources, usage, growth:growth(e,s,residents), recipes, phases, measures: view.measures, parameters, environment, reshape, learning,
     actions: Object.assign({}, ...e.docData.actionDocs),
     effects: e.docData.effectsDoc, seasons: vocab('season'), errors: [...REGISTERED_CODES]

@@ -7,6 +7,15 @@ impl Game {
         let mut menu=Menu{causes:Table::new(),rows:vec![],unavailable:vec![],keys:Table::new()};
         let Some(id)=subject else {menu.rows=opening.to_vec();return menu};
         let actor=&self.actors()[id];
+        if let Some((place,_,_))=actor.on_road() {
+            for (key,rule) in &c.actions {
+                if c.primitive(key).is_some_and(|p|p["op"]=="walk") {
+                    menu.rows.push(json!({"act":key,"actionId":key,"op":"walk","group":rule["menu"]["group"],
+                        "slots":{"place":[place]},"numbers":{}}));
+                }
+            }
+            return menu;
+        }
         let mut v=self.perceive(c,id);
         for (key,lot) in self.ledger().ground_at(v.site){
             let owner=&lot.owner;
@@ -19,7 +28,8 @@ impl Game {
             let Some(primitive)=c.primitive(action) else {continue};
             let op=primitive["op"].as_str().unwrap();
             if op=="create" || (op=="await")!=actor.lost || (actor.lost && actor.reshape.is_none()){continue;}
-            let mut r=json!({"act":action,"actionId":action,"group":rule["menu"]["group"],"slots":{},"numbers":{}});
+            let mut r=json!({"act":action,"actionId":action,"op":op,"group":rule["menu"]["group"],"slots":{},"numbers":{}});
+            if let Some(direction)=c.direction(primitive) {r["direction"]=json!(direction);}
             let mut usable=true;
             let mut why=None;
             if rule["resumable"]==true {r["resumable"]=json!(true);}
@@ -58,7 +68,8 @@ impl Game {
                             if ok {
                                 goods.push(l.resource.clone());
                                 keys.push((l.owner.clone(),(*k).clone()));
-                                notes.push(json!({"qty":l.qty.to_string(),"durability":null}));
+                                notes.push(json!({"qty":l.qty.to_string(),"durability":null,"carried":hand,
+                                    "supplies":item.supply.get(&v.body.species).map(|s|s.keys().collect::<Vec<_>>()).unwrap_or_default()}));
                             }
                         }
                         menu.keys.insert(action.clone(),keys);

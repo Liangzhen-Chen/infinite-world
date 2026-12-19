@@ -98,6 +98,53 @@ fn watched_fault_does_not_strand_earlier_resident(){
 }
 
 #[test]
+fn walk_from_view_checks_the_observer_and_keeps_the_road_private(){
+    let (c,mut g,opening)=opened();
+    let snapshot=|g:&Game|g.snapshot(&c,&opening,&json!({}));
+    let v=snapshot(&g);
+    let walk=v["menu"].as_array().unwrap().iter().find(|r|r["op"]=="walk").unwrap();
+    let places=walk["slots"]["place"].as_array().unwrap();
+    let local=v["spatial"]["settlement"]["id"].as_str().unwrap();
+    let destination=places.iter().find(|x|c.places[x.as_str().unwrap()].town.as_deref()!=Some(local)).unwrap();
+    let there=c.places[destination.as_str().unwrap()].anchor.as_ref().unwrap();
+    let rejected=g.act(&c,&opening,&json!({"act":walk["act"],"cell":{"x":there.x,"y":there.y}}));
+    assert_eq!(rejected["result"],"rejected");
+    assert_eq!(g.minute,c.at);
+    let step=json!({"payload":"act","act":walk["act"],"targets":{"place":destination},"leg":1});
+    let result=g.act(&c,&opening,&step);
+    assert_eq!(result["advancedMinutes"],1);
+    let mid=snapshot(&g);
+    assert_eq!(mid["spatial"]["county"]["travel"]["to"],*destination);
+    assert!(mid["scene"].is_null()&&mid["offers"].is_null()&&mid["spatial"]["settlement"].is_null());
+    assert_eq!(g.act(&c,&opening,&json!({"act":walk["act"],"targets":{"place":destination}}))["result"],"ok");
+    let next=snapshot(&g);
+    assert_eq!(next["spatial"]["settlement"]["id"],*destination);
+    assert_eq!(next["spatial"]["scene"]["pos"],json!(g.actors()[&c.avatar].pos()));
+    assert!(next["scene"]["people"].as_array().unwrap().iter().all(|p|
+        g.actors()[p["id"].as_str().unwrap()].site()==destination.as_str().unwrap()));
+    g.verify_invariants(&c).unwrap();
+}
+
+#[test]
+fn awaiting_reshape_advances_without_scheduling_a_lost_actor(){
+    let (c,mut g,opening)=opened();
+    let id=&c.avatar;
+    g.terminate(&c,id).unwrap();
+    let before=g.minute;
+    let view=g.snapshot(&c,&opening,&json!({}));
+    assert!(view.get("spatial").is_none());
+    let row=view["menu"].as_array().unwrap().iter().find(|r|
+        c.primitive(r["act"].as_str().unwrap()).unwrap()["op"]=="await").unwrap();
+    let result=g.act(&c,&opening,&json!({"payload":"act","act":row["act"],"stateSeq":view["stateSeq"]}));
+    assert_eq!(result["result"],"ok");
+    assert_eq!(result["advancedMinutes"],g.minute-before);
+    assert!(g.minute>before && g.minute-before<=c.day-before%c.day);
+    assert!(g.actors()[id].activity().is_none());
+    assert!(!g.due().values().any(|v|v.contains(&g.actors().id(id))));
+    g.verify_invariants(&c).unwrap();
+}
+
+#[test]
 fn cognition_and_reshape_obey_registered_dispositions(){
     let (c,mut g,opening)=opened();
     let id=&c.avatar;

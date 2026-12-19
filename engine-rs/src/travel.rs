@@ -4,7 +4,8 @@ use sha2::{Digest,Sha256};
 
 #[derive(Default)]
 pub struct Ground {
-    regions:BTreeMap<[i64;3],Site>,
+    pub(crate) regions:BTreeMap<[i64;3],Site>,
+    pub(crate) footprints:BTreeMap<[i64;3],Site>,
     buildings:BTreeSet<[i64;3]>,
     distances:std::cell::RefCell<Distances>,
     // 每对地点只保留最近一个起点格的静态几何。步速和当日路况仍在每次估时读取。
@@ -25,6 +26,9 @@ impl Ground {
         let mut g=Self::default();
         g.segments.get_mut().resize_with(c.geo.names.len(),Vec::new);
         for (name,p) in &mut c.places{
+            for cell in &p.cells {
+                g.footprints.insert([cell.w,cell.x,cell.y],c.geo.by_name[name]);
+            }
             for key in std::mem::take(&mut p.dry){g.regions.insert(key,c.geo.by_name[name]);}
             for b in std::mem::take(&mut p.blocked){g.buildings.insert([b.w,b.x,b.y]);}
         }
@@ -78,7 +82,7 @@ impl County{
     }
 
     // 同长时先出队地点编号较小者，后来的等长候选不能覆盖前驱。里程沿路径累积再转定点米。
-    fn road<'a>(&'a self,start:&'a str,end:&str,at:i64)->Result<Vec<(&'a str,i128)>,Refusal>{
+    pub(crate) fn road<'a>(&'a self,start:&'a str,end:&str,at:i64)->Result<Vec<(&'a str,i128)>,Refusal>{
         let mut best=BTreeMap::from([(start,(0i128,None))]);
         let mut queue=BinaryHeap::from([Reverse((0i128,start))]);
         while let Some(Reverse((length,here)))=queue.pop(){

@@ -10,7 +10,22 @@ pub struct Cell {
 }
 
 #[derive(Deserialize)]
+pub struct Structure {
+    pub floors:i64,
+    pub facing:Option<i64>,
+    pub walled:bool,
+    pub roofed:bool,
+}
+
+#[derive(Deserialize)]
+pub struct Tile {
+    pub w:i64, pub x:i64, pub y:i64, pub z:f64, pub wet:bool,
+    pub owner:String, pub cover:Vec<String>, pub origin:Option<String>,
+}
+
+#[derive(Deserialize)]
 pub struct Place {
+    pub structure: Option<Structure>,
     pub chain: Vec<String>,
     pub town: Option<String>,
     pub points: Vec<String>,
@@ -195,6 +210,7 @@ pub struct County {
     pub items: Table<Item>,
     pub sources: Table<Vec<Source>>,
     pub places: Table<Place>,
+    pub terrain: Vec<Tile>,
     pub recipes: Table<Recipe>,
     pub phases: Table<Value>,
     pub environment: Value,

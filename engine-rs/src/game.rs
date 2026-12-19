@@ -16,6 +16,9 @@ pub struct Activity {
     pub action: Action,
     #[serde(default,skip_serializing_if="Vec::is_empty")]
     pub extra:Vec<(String,i64)>,
+    // 细格段只执行一个完整调度步，结算后不留路线副本。
+    #[serde(skip)]
+    pub trail:Vec<Cell>,
 }
 
 pub(crate) struct Settlement(Activity);
@@ -86,6 +89,10 @@ impl Actor{
     pub fn pos(&self)->&Cell{&self.pos}
     pub fn location(&self)->Site{self.location}
     pub fn activity(&self)->&Option<Activity>{&self.activity}
+    pub fn on_road(&self)->Option<(&str,i64,i64)> {
+        let x=self.activity.as_ref()?;
+        if let Action::Walk{place,..}=&x.action {Some((place,x.started,x.due))}else{None}
+    }
     pub fn alarm_time(&self)->Option<i64>{self.wake}
 
     fn forget(&mut self){
@@ -330,6 +337,10 @@ impl Game {
     }
 
     pub(crate) fn begin_with(&mut self,c:&County,id:&str,action:Action,end:i64,extra:Vec<(String,i64)>)->Result<(),Refusal>{
+        self.begin_route(c,id,action,end,extra,vec![])
+    }
+
+    fn begin_route(&mut self,c:&County,id:&str,action:Action,end:i64,extra:Vec<(String,i64)>,trail:Vec<Cell>)->Result<(),Refusal>{
         if self.actors[id].activity.is_some() || end<=self.minute{return Err(DENIED);}
         if self.actors[id].lost||matches!(action,Action::Await){return Err(DENIED);}
         self.check_pickup(c,id,&action)?;
@@ -357,7 +368,7 @@ impl Game {
             Action::Craft{..}=>{self.metrics.craft+=1;}
             _=>{}
         }
-        actor.activity=Some(Activity{started:self.minute,due:end,action,extra});
+        actor.activity=Some(Activity{started:self.minute,due:end,action,extra,trail});
         self.track(i);
         if leaving {self.withdraw(id);}
         Ok(())
@@ -600,8 +611,10 @@ impl Game {
         let before = self.minute;
         let subject=match self.subject(seat){Ok(id)=>id.map(str::to_string),Err(e)=>return rejected(e)};
         let busy=subject.as_deref().is_some_and(|who|self.actors[who].busy());
-        let menu=(!busy).then(||self.menu(c,opening,subject.as_deref()));
+        let walking=subject.as_deref().is_some_and(|who|self.actors[who].on_road().is_some());
+        let menu=(!busy||walking).then(||self.menu(c,opening,subject.as_deref()));
         self.record(c,body.clone());
+        let mut path=Vec::new();
         let result = (|| {
             let menu=menu.ok_or("E-ACT-BUSY")?;
             if let Some(&reason)=menu.causes.get(id){return Err(reason.into());}
@@ -624,13 +637,29 @@ impl Game {
                 self.check_dependencies(c,None,&mut None)?;
                 return result.map_err(Into::into);
             }
-            let (action,duration) = self.prepare(c,&actor,primitive,&selection)?;
+            let chunk=body["leg"].as_i64().unwrap_or(i64::MAX);
+            let until=|end:i64,now:i64|end.min(now.saturating_add(chunk));
+            if let Some((_,_,due))=self.actors[&actor].on_road() {
+                if body.get("cell").is_some(){return Err(DENIED.into());}
+                if body["stop"]==true {return self.interrupt(c,&actor).map_err(Into::into);}
+                return self.advance_outcome(c,until(due,self.minute),Some(&actor));
+            }
+            if body.get("stop").is_some(){return Err(DENIED.into());}
+            let (action,duration) = if let Some(target)=body.get("cell") {
+                let v=self.perceive(c,&actor);
+                let (place,trail,duration)=c.footpath(&v,self.actors[&actor].pos(),target)?;
+                let landing=trail.last().ok_or(DENIED)?.clone();
+                path=trail;
+                (Action::Walk{place,landing},duration)
+            }else{self.prepare(c,&actor,primitive,&selection)?};
             let end = self.minute.checked_add(duration).ok_or(DENIED)?;
             // 重塑等待只是观察时钟，不给已经失去身体的角色登记活动。
-            if !matches!(action,Action::Await){self.begin(c,&actor,action,end)?;}
-            self.advance_outcome(c,end,Some(&actor))
+            if !matches!(action,Action::Await){self.begin_route(c,&actor,action,end,vec![],path.clone())?;}
+            self.advance_outcome(c,until(end,self.minute),Some(&actor))
         })();
-        self.receipt(before,result)
+        let mut receipt=self.receipt(before,result);
+        if !path.is_empty() && receipt["result"]=="ok" && !self.stopped {receipt["trail"]=json!(path);}
+        receipt
     }
 
     pub fn step(&mut self,c:&County,minutes:i64) -> Value {

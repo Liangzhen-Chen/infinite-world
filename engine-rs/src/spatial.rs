@@ -1,0 +1,182 @@
+//! Static geography is baked once. Only the observer's existing bearings, local
+//! occupants and visible quotes can add names or live information to the map.
+use crate::{data::{Cell,County,Place},game::{Game,Action},index::Site,
+    ledger::{Refusal,DENIED},view::SubjectiveView};
+use serde_json::{json,Value};
+use std::{cmp::Reverse,collections::{BinaryHeap,BTreeSet,HashMap}};
+
+type Point=[i64;2];
+
+impl County {
+    fn side(&self)->i64 {self.parameters.region/self.parameters.metre}
+
+    fn outside(&self,w:i64,[x,y]:Point)->Option<Site>{
+        let n=self.side();
+        self.outdoors.regions.get(&[w,x.div_euclid(n),y.div_euclid(n)]).copied()
+    }
+
+    // Footprints have a facing, no room portals. Use a real perimeter cell
+    // facing an open approach. Prefer the centre of the front wall.
+    fn facade(&self,p:&Place)->Option<(Point,Point,Point)> {
+        let b=p.structure.as_ref()?;
+        let w=p.cells.first()?.w;
+        let mut lo=[i64::MAX;2];
+        let mut hi=[i64::MIN;2];
+        for a in &p.cells {
+            lo=[lo[0].min(a.x),lo[1].min(a.y)];
+            hi=[hi[0].max(a.x),hi[1].max(a.y)];
+        }
+        let mut doors=vec![];
+        for (i,[dx,dy]) in [[0,1],[1,0],[0,-1],[-1,0]].into_iter().enumerate() {
+            for a in &p.cells {
+                let (x,y)=(a.x+dx,a.y+dy);
+                if self.outdoors.footprints.contains_key(&[w,x,y]) || self.outside(w,[x,y]).is_none(){continue;}
+                let off=(2*a.x-lo[0]-hi[0]).abs()+(2*a.y-lo[1]-hi[1]).abs();
+                doors.push((Some(i as i64)!=b.facing,off,[a.x,a.y]));
+            }
+        }
+        Some((lo,hi,doors.into_iter().min().map_or(lo,|d|d.2)))
+    }
+
+    // A* stays in the current jurisdiction. Never cross another house or
+    // enter a private dwelling just because its outline is visible.
+    pub(crate) fn footpath(&self,v:&SubjectiveView<'_>,pos:&Cell,target:&Value)
+        ->Result<(String,Vec<Cell>,i64),Refusal>{
+        let town=self.places[v.site].town.as_deref().ok_or(DENIED)?;
+        let start=[pos.x,pos.y];
+        let goal=[target["x"].as_i64().ok_or(DENIED)?,target["y"].as_i64().ok_or(DENIED)?];
+        if v.speed<=0 || start==goal{return Err(DENIED);}
+        let building=|[x,y]:Point|self.outdoors.footprints.get(&[pos.w,x,y]).copied();
+        let origin=building(start);
+        let dest=building(goal);
+        if dest.is_some_and(|s|!v.known.contains(&s)){return Err(DENIED);}
+        let site=|p| {
+            let s=if let Some(b)=building(p) {
+                if Some(b)!=origin && Some(b)!=dest{return None;}
+                b
+            }else{self.outside(pos.w,p)?};
+            (self.places[self.geo.name(s)].town.as_deref()==Some(town)).then_some(s)
+        };
+        site(goal).ok_or(DENIED)?;
+        let distance=|[x,y]:Point|(x-goal[0]).abs()+(y-goal[1]).abs();
+        let mut queue=BinaryHeap::from([Reverse((distance(start),distance(start),start))]);
+        let mut best=HashMap::from([(start,(0i64,start))]);
+        while let Some(Reverse((f,h,here)))=queue.pop(){
+            let cost=best[&here].0;
+            if cost+h!=f {continue;}
+            if here==goal {
+                let mut path=Vec::new();
+                let mut point=goal;
+                while point!=start {
+                    path.push(Cell{w:pos.w,x:point[0],y:point[1]});
+                    point=best[&point].1;
+                }
+                path.reverse();
+                // Commit at most one minute of walking. The next segment
+                // re-reads load, fatigue, observer and current position.
+                let stride=(v.speed/self.parameters.metre).max(1);
+                path.truncate(stride as usize);
+                let end=path.last().ok_or(DENIED)?;
+                let id=self.geo.name(site([end.x,end.y]).ok_or(DENIED)?);
+                let dt=(path.len() as i64*self.parameters.metre+v.speed-1)/v.speed;
+                return Ok((id.into(),path,dt));
+            }
+            for [dx,dy] in [[0,1],[1,0],[0,-1],[-1,0]]{
+                let next=[here[0]+dx,here[1]+dy];
+                if best.get(&next).is_some_and(|r|r.0<=cost+1)||site(next).is_none(){continue;}
+                best.insert(next,(cost+1,here));
+                let d=distance(next);
+                queue.push(Reverse((cost+1+d,d,next)));
+            }
+        }
+        Err(DENIED)
+    }
+}
+
+impl Game {
+    pub(crate) fn visible_person(&self,other:&str,v:&SubjectiveView<'_>)->Value{
+        let a=&self.actors()[other];
+        let state=match a.activity().as_ref().map(|x|&x.action){
+            Some(Action::Work{..}|Action::Craft{..})=>"working",
+            Some(Action::Sleep)=>"sleeping",
+            Some(Action::Ingest{..})=>"eating",
+            Some(Action::Stow{..})=>"packing",
+            _=>"idle",
+        };
+        let listings:Vec<_>=v.offers.iter().filter(|q|q.place==v.site &&
+            self.offers().get(q.id).is_some_and(|o|o.maker==other)).map(|q|q.id).collect();
+        json!({"id":other,"kind":"person","template":null,"pos":a.pos(),"activity":state,"listings":listings})
+    }
+
+    pub(crate) fn spatial(&self,c:&County,v:&SubjectiveView<'_>)->Value{
+        let a=&self.actors()[v.id];
+        let pos=a.pos();
+        let town=c.places[v.site].town.as_deref().unwrap_or(v.site);
+        let known:BTreeSet<_>=v.known.iter().map(|&s|c.geo.name(s)).collect();
+        let mut settlements=vec![];
+        let mut roads=vec![];
+        let mut buildings=vec![];
+        let mut districts=vec![];
+        let mut exits=vec![];
+        let n=c.side();
+        let region=|x:i64|x.div_euclid(n)*n;
+        let (x,y)=(region(pos.x),region(pos.y));
+        let travel=a.on_road();
+        let available=|name:&str|known.contains(name) && c.places.get(name).is_some_and(|p|p.town.as_deref()==Some(name));
+        for (name,p) in &c.places {
+            if available(name) {
+                if let Some(gate)=&p.anchor{
+                    settlements.push(json!({"id":name,"pos":gate}));
+                    if name!=town {
+                        if let Ok(path)=c.road(town,name,travel.map_or(v.minute,|x|x.1)){
+                            let points:Vec<_>=path.iter().filter_map(|(k,_)|
+                                c.places.get(*k)?.anchor.as_ref()).collect();
+                            if points.len()==path.len() {
+                                roads.push(json!({"to":name,"points":points}));
+                            }
+                        }
+                    }
+                }
+            }
+            if p.town.as_deref()!=Some(town)||travel.is_some(){continue;}
+            if let Some(b)=&p.structure{
+                let Some((lo,hi,door))=c.facade(p) else {continue};
+                let public=known.contains(name.as_str());
+                buildings.push(json!({"id":public.then_some(name),"kind":p.facility,"x":lo[0],"y":lo[1],
+                    "width":hi[0]-lo[0]+1,"depth":hi[1]-lo[1]+1,"floors":b.floors,"walled":b.walled,
+                    "roofed":b.roofed,"door":{"x":door[0],"y":door[1]}}));
+            }else if p.chain.get(1).is_some_and(|parent|parent==town) {
+                if let Some(anchor)=&p.anchor {districts.push(json!({"id":name,"pos":anchor}));}
+            }
+        }
+        for [dx,dy] in [[0,1],[1,0],[0,-1],[-1,0]] {
+            let mut last=None;
+            for i in 1..=c.outdoors.regions.len() as i64 {
+                let p=[x+dx*i*n+n/2,y+dy*i*n+n/2];
+                let Some(s)=c.outside(pos.w,p) else {break};
+                let name=c.geo.name(s);
+                if c.places[name].town.as_deref()!=Some(town){break;}
+                last=Some(json!({"id":name,"x":p[0],"y":p[1],"dx":dx,"dy":dy}));
+                if name!=town{break;}
+            }
+            if let Some(exit)=last{exits.push(exit);}
+        }
+        let mut tiles=vec![];
+        let mut country=vec![];
+        for t in &c.terrain {
+            if t.w!=pos.w {continue;}
+            let home=t.origin.as_deref().or_else(||c.places.get(&t.owner)?.town.as_deref());
+            let nearby=(t.x-x).abs()<=n && (t.y-y).abs()<=n;
+            if !nearby && !home.is_some_and(available){continue;}
+            let tile=json!({"x":t.x,"y":t.y,"z":t.z,"wet":t.wet,"cover":t.cover});
+            if travel.is_none()&&(home==Some(town)||nearby) {tiles.push(tile.clone());}
+            if home.is_some_and(available){country.push(tile);}
+        }
+        let journey=travel.map(|(dest,start,due)|json!({"to":dest,"elapsed":v.minute-start,"duration":due-start}));
+        let local=travel.is_none().then(||json!({"pos":pos,"x":x,"y":y,"exits":exits}));
+        let settlement=travel.is_none().then(||json!({"id":town,"buildings":buildings,"districts":districts,"tiles":tiles}));
+        let currencies:Vec<_>=c.items.iter().filter_map(|(k,item)|item.medium.then_some(k)).collect();
+        json!({"scene":local,"settlement":settlement,"county":{"from":town,"towns":settlements,"roads":roads,"travel":journey,"tiles":country},
+            "side":n,"day":c.day,"speed":v.speed as f64/c.parameters.metre as f64,"currencies":currencies})
+    }
+}
