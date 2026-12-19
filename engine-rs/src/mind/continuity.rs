@@ -220,6 +220,43 @@ fn local_stock_without_carry_capacity_is_not_a_remote_trip(){
 }
 
 #[test]
+fn home_stock_replaces_the_common_draw_entry_as_a_whole(){
+    let (c,mut g,_)=open();
+    let start=c.parameters.market.hours(g.minute,c.day).0;
+    let dawn=(start/c.day+1)*c.day;
+    g.advance(&c,dawn,None).unwrap();
+    let mut masked=0;
+    let mut supplied=0;
+    for id in c.residents.keys(){
+        let a=&g.actors[id];
+        let Some(home)=a.home.as_deref().filter(|&h|h!=a.site&&!a.lost) else{continue;};
+        let mut b=g.projected(&c,id).unwrap();
+        g.routes(&c,id,&mut b);
+        let Some(t)=b.trips.iter().find(|t|t.place==home&&t.common&&!t.products.is_empty()) else{continue;};
+        let v=&b.view;
+        let mut goods:Vec<_>=v.lots.iter().map(|(_,l)|l.resource.as_str()).collect();
+        for &(place,o) in &v.recalled{
+            if o.goods_seen.fresh(&c.parameters,v.minute){
+                goods.extend(o.stored.iter().filter(|l|l.spendable).map(|l|l.resource.as_str()));
+            }
+            if place==home{goods.extend(o.household.iter().map(|&(g,_)|c.products.name(g)));}
+        }
+        let supplies=|r:&str|&c.items[r].supply[&v.body.species];
+        if !goods.iter().any(|r|supplies(r).values().any(|&n|n>0)){continue;}
+        for (i,n) in v.body.needs.iter().enumerate(){
+            let helps=|r:&str|supplies(r).get(&n.id).is_some_and(|&q|q>0);
+            let found=goods.iter().copied().filter(|r|helps(r)).min();
+            assert_eq!(v.home_supply(&c.items,&c.products,&c.parameters,t.site,i),(true,found));
+            if found.is_some(){supplied+=1;}
+            if a.trials.iter().any(|e|e.need==i&&e.site==t.site&&e.seen.fresh(&c.parameters,v.minute)){continue;}
+            assert_eq!(b.known_at(t,i),found,"{id} {home} {}",n.id);
+            if found.is_none()&&t.products.iter().any(|r|helps(r)){masked+=1;}
+        }
+    }
+    assert!(masked>0&&supplied>0,"common draws masked={masked} supplies retained={supplied}");
+}
+
+#[test]
 fn full_vessels_refuse_before_start_and_drinking_restores_pickup(){
     use crate::{data::Direction,ledger::Ledger};
     let (c,initial,_)=open();

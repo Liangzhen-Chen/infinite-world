@@ -1,6 +1,27 @@
 use crate::{body::{Body,UNIT,ratio},data::{County,Parameters},game::{Game,Actor},index::{Site,Person,Good,Tap}};
 use serde::Serialize;
 
+impl crate::view::SubjectiveView<'_>{
+    // knownSupplies 先按地点展开 tapsKnown，再用非空 homeKnown 整处覆盖。
+    // 有针对某需要的亲身尝试时，调用者仍优先读该条记录。
+    pub(crate) fn home_supply<'a>(&'a self,items:&crate::body::Table<crate::data::Item>,
+        products:&'a crate::index::Products,p:&Parameters,site:Site,need:usize)->(bool,Option<&'a str>){
+        let held=self.lots.iter().map(|(_,l)|l.resource.as_str());
+        let stored=self.recalled.iter().filter(|(_,o)|o.goods_seen.fresh(p,self.minute))
+            .flat_map(|(_,o)|o.stored.iter().filter(|l|l.spendable).map(|l|l.resource.as_str()));
+        let house=self.recalled.iter().filter(|(_,o)|o.site==site)
+            .flat_map(|(_,o)|o.household.iter().map(|&(g,_)|products.name(g)));
+        let mut stocked=false;
+        let hit=held.chain(stored).chain(house).filter(|&name|{
+            let Some(it)=items.get(name) else{return false;};
+            let supply=&it.supply[&self.body.species];
+            stocked|=supply.values().any(|&q|q>0);
+            supply.get(&self.body.needs[need].id).is_some_and(|&q|q>0)
+        }).min();
+        (stocked,hit)
+    }
+}
+
 #[derive(Serialize,Clone,Copy,Default,serde::Deserialize,PartialEq)]
 pub struct Trace{pub minute:i64,pub repeats:u32}
 impl Trace{
@@ -200,15 +221,12 @@ impl Game{
         for (k,n) in a.body.needs.iter().enumerate(){
             if a.trials.iter().any(|t|t.site==site&&t.need==k){continue;}
             let helps=|r:&str|c.items.get(r).is_some_and(|it|it.supply[&a.body.species].get(&n.id).is_some_and(|&q|q>0));
-            let home=(a.home.as_ref()==Some(&a.site)).then(||{
-                let held=view.lots.iter().map(|(_,l)|l.resource.as_str());
-                let stored=view.recalled.iter().filter(|(_,o)|o.goods_seen.fresh(&c.parameters,self.minute))
-                    .flat_map(|(_,o)|o.stored.iter().filter(|l|l.spendable).map(|l|l.resource.as_str()));
-                held.chain(stored).filter(|r|helps(r)).min()
-            }).flatten();
+            let (stocked,home)=if a.home.as_ref()==Some(&a.site){
+                view.home_supply(&c.items,&c.products,&c.parameters,site,k)
+            }else{(false,None)};
             let tap=||c.geo.direct[site.0].iter().map(|&i|c.geo.source(i).1.product.as_str())
                 .find(|r|a.familiar.binary_search(&site).is_ok()&&helps(r));
-            if let Some(resource)=home.or_else(tap){
+            if let Some(resource)=if stocked{home}else{tap()}{
                 learned.push(crate::game::Experience{site,need:k,resource:resource.into(),seen,stuck:None,won:0,lost:0});
             }
         }

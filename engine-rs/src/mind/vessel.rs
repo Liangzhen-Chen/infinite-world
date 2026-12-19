@@ -49,10 +49,8 @@ impl Belief<'_>{
         let helps=|name:&str|self.items.get(name).is_some_and(|it|
             it.supply[&v.body.species].get(&v.body.needs[index].id).is_some_and(|&n|n>0));
         if self.residence==Some(t.place){
-            let own=v.lots.iter().filter(|(_,l)|l.owner==v.id).map(|(_,l)|l.resource.as_str());
-            let stored=v.recalled.iter().flat_map(|(_,o)|o.stored.iter().filter(|l|l.spendable).map(|l|l.resource.as_str()));
-            let house=v.recalled.iter().filter(|(_,o)|o.site==t.site).flat_map(|(_,o)|o.household.iter().map(|&(g,_)|self.products.name(g)));
-            if let Some(name)=own.chain(stored).chain(house).filter(|r|helps(r)).min(){return Some(name);}
+            let (stocked,hit)=v.home_supply(self.items,self.products,self.parameters,t.site,index);
+            if stocked{return hit;}
         }
         t.products.iter().copied().find(|name|t.common&&helps(name))
     }
