@@ -365,10 +365,11 @@ impl Belief<'_>{
                 let g=self.products.id[good];
                 let family:Vec<_>=self.kin.iter().map(|k|{
                     let a=k.courses[i];
-                    (a.awake,a.reserve,k.bids.iter().filter(|(id,_)|*id==g).map(|(_,q)|*q).sum::<i64>(),a.severity,a.felt,k.medium)
+                    (a.awake,a.reserve,k.bids.iter().filter(|(id,_)|*id==g).map(|(_,q)|*q).sum::<i64>(),a.severity,a.felt,k.medium,&k.species)
                 }).collect();
+                let pantry:Vec<_>=self.pantry.iter().map(|&(g,q)|(self.products.name(g),q)).collect();
                 eprintln!("BID {}",serde_json::json!({"at":v.minute,"id":v.id,"good":good,"need":n.id,"species":v.body.species,
-                    "awake":n.awake,"reserve":n.reserve,"feel":n.feel,"severity":n.severity,"family":family,
+                    "awake":n.awake,"reserve":n.reserve,"feel":n.feel,"severity":n.severity,"family":family,"pantry":pantry,
                     "days":self.recall.buffer,"stock":self.owned(good),"wallet":pay.qty,"deadly":self.deadly(n),
                     "daily":self.daily(i),"count":t.count,"purse":t.purse,"reference":t.reference,
                     "wanted":severity,"qty":t.qty,"price":price}));
