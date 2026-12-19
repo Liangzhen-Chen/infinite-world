@@ -100,14 +100,16 @@ function chainNext(engine, prev, s) {
 /**
  * 一笔请求处理完（刻边界）时调（卷二十七 :551 快照只在刻边界）：还没有快照、或距上个快照的条目数达 snapshotEveryEvents 即拍一个
  * {atEntry, state}；只留最近 keepSnapshots 个。拍下快照即把快照点之前还没封的条目封段（sealUpTo），再按窗口裁去旧段正文（trimLog）。
- * @param {any} engine @param {any} state @param {LogBook} book @returns {void}
+ * 异常停机时原输入和已提交事件照留，追加同号回执并立即封段拍快照。即使时钟未动，也从这笔请求之后复演。
+ * @param {any} engine @param {any} state @param {LogBook} book @param {number} [haltedSeq] @returns {void}
  */
-export function tickEnd(engine, state, book) {
+export function tickEnd(engine, state, book, haltedSeq) {
+  if (haltedSeq !== undefined) appendEntry(book, { seq: haltedSeq, kind: EVENT_KIND, ok: false, halt: true });
   const { snapshotEveryEvents, keepSnapshots } = engine.saveLayout;
   const shots = book.snapshots;
   const last = shots.length === 0 ? null : shots[shots.length - 1];
   const end = logEnd(book);
-  if (last !== null && end - last.atEntry < snapshotEveryEvents) return;
+  if (haltedSeq === undefined && last !== null && end - last.atEntry < snapshotEveryEvents) return;
   shots.push({ atEntry: end, state: clone(state) });
   while (shots.length > keepSnapshots) shots.shift();
   sealUpTo(engine, book, end);

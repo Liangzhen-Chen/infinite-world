@@ -105,9 +105,10 @@ export function collectEvents(engine, state, fn) {
 /**
  * 同 collectEvents，另交回这期间提交成功的事务里被打断的活动（interruptActivity）：{events, ended}，都按提交次序。
  * @param {Parameters<typeof writeScope>[0]} engine @param {Parameters<typeof writeScope>[1]} state @param {() => void} fn
+ * @param {(out: Outcome) => void} [onFailure] 后面的事务抛错时，先交出已经提交的部分
  * @returns {Outcome}
  */
-export function collectOutcome(engine, state, fn) {
+export function collectOutcome(engine, state, fn, onFailure) {
   const sinks = engine.eventSinks;
   if (sinks.has(state)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'nested event collection');
   /** @type {Outcome} */
@@ -115,6 +116,9 @@ export function collectOutcome(engine, state, fn) {
   sinks.set(state, sink);
   try {
     fn();
+  } catch (error) {
+    onFailure?.(sink);
+    throw error;
   } finally {
     sinks.delete(state);
   }
@@ -471,6 +475,7 @@ function resolve(engine, state, proposal, seq, stage = admitNow(engine, state)) 
  */
 export function processInput(engine, state, book, input) {
   const seq = recordInput(engine, book, input);
+  let haltedSeq;
   try {
     if (!Object.hasOwn(input, 'intent')) return processProposal(engine, state, book, input.proposal, seq);
     const plan = typeof engine.resolveIntent === 'function' ? engine.resolveIntent(state, input.intent) : { ok: false, code: 'E-ACT-UNKNOWN' };
@@ -480,8 +485,11 @@ export function processInput(engine, state, book, input) {
     }
     // 意图收窄另交回的停止判据（可没有）：只随没有行动者的提案交给推进，由 processProposal 核。
     return processProposal(engine, state, book, plan.proposal, seq, typeof plan.stopWhen === 'function' ? plan.stopWhen : undefined);
+  } catch (error) {
+    haltedSeq = seq;
+    throw error;
   } finally {
-    tickEnd(engine, state, book);
+    tickEnd(engine, state, book, haltedSeq);
   }
 }
 

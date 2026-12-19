@@ -1,7 +1,7 @@
 // 时间推进（S1-1 卡 B1；卷二十七 :190 heartbeatStepMinutes、卷二十七 :742 推进请求入输入序列、卷二 :1014 clockMinute）。
 // 推进在事务外调用：外来推进请求（advanceRequest）按效果原语 time 走 processInput，提交后由 advance 按步长分步，每步一个事务；时钟只经存储层 writePath 写，路径来自 engine.P（卷二 :536）。
 
-import { KernelError } from './errors.mjs';
+import { codeOf, KernelError } from './errors.mjs';
 import { matchPaths, readPath, writePath } from './storage.mjs';
 import { noteHalt, stateIndex } from './memo.mjs';
 import { GRAMMAR_TOKENS } from './handles.mjs';
@@ -249,10 +249,29 @@ function stepThrough(engine, state, book, minutes, stepMax, watch, stopWhen, rel
     done += step;
     const stopAtBeat = stopWhen === undefined ? false : stopWhen(state, at);
     const ended = inTieOrder(engine, state, tracked ? dueBy(engine, state, P.activities_due, at) : [], at);
+    // 一人的写者抛错不能留下到期活动，也不能让同刻刚做完事的其他人漏掉决策。处理完这一刻再抛第一条原错。
+    // watch 仍由 advance 收尾，确保 takeHalt 能带回它的事实。其余活动用同一打断写者，失败时同样退到只删记录。
+    /** @type {Map<string, unknown>} */
+    const faults = new Map();
+    const interrupt = (/** @type {string} */ actor, /** @type {string} */ phase, /** @type {unknown} */ error) => {
+      if (codeOf(error) !== null) throw error;
+      const cause = causeOf(error);
+      appendEntry(book, { seq, kind: EVENT_KIND, ok: false, actor, phase, cause });
+      if (actor === watch) throw error;
+      faults.set(actor, error);
+      const { broken } = releaseActivity(engine, state, book, seq, actor, cause);
+      if (broken !== null) appendEntry(book, { seq, kind: EVENT_KIND, ok: false, actor, phase: 'interrupt', cause: causeOf(broken.error) });
+    };
     for (const actor of ended) {
       // 前面的落账可能让后面的人没了、做不下去了（活动记录已随打断删去），落账前再看一眼。
       if (!isBusy(engine, state, actor)) continue;
-      const out = settleActivity(engine, state, actor);
+      let out;
+      try {
+        out = settleActivity(engine, state, actor);
+      } catch (error) {
+        interrupt(actor, 'settle', error);
+        continue;
+      }
       note(out);
       if (!out.ok) appendEntry(book, { seq, kind: EVENT_KIND, ok: false, code: out.code, actor });
       if (actor === watch) settled = out;
@@ -266,10 +285,20 @@ function stepThrough(engine, state, book, minutes, stepMax, watch, stopWhen, rel
         const from = cut.length;
         for (const actor of inTieOrder(engine, state, engine.agenda.dueAt(state, at, woken).filter((/** @type {string} */ a) => only === null || only.has(a)), at)) {
           // 决定过程里提交成功的事务事件全部落簿（按提交次序）；不靠决策层自己回传，漏不掉。
-          note(collectOutcome(engine, state, () => { engine.agenda.decide(state, actor, at); }));
+          if (faults.has(actor)) continue;
+          try {
+            note(collectOutcome(engine, state, () => { engine.agenda.decide(state, actor, at); }, note));
+          } catch (error) {
+            interrupt(actor, 'decide', error);
+          }
         }
         woken = cut.slice(from);
       }
+    }
+    if (faults.size > 0) {
+      // 同刻其他人也可能唤醒出错者，待本轮结束再统一撤销。
+      engine.agenda?.cancel(state, [...faults.keys()]);
+      throw faults.values().next().value;
     }
     // 等着的那件活动有了结果（到期结算了，或中途被打断了）：停在这一分钟。
     if (settled !== undefined) return { ok: true, advancedMinutes: done, settled };

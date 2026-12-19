@@ -194,6 +194,11 @@ export function deleteMatch(engine, state, pattern, segs, tx) {
   if (!ok) throw new KernelError('E-DIM-ID-FORMAT', {}, `segments do not fit pattern ${JSON.stringify(pattern)}`);
   // 撤终止标记本身（复生，rules/lifecycle/terminate.mjs#revive）是唯一能落在已终止实体上的删除。
   if (pattern !== engine.P.terminated?.(GRAMMAR_TOKENS.wildcard).pattern) rejectTerminated(engine, state, { pattern, segs });
+  deleteAt(state, segs, tx);
+}
+
+/** 已核过的路径或路径值内的映射项，删空一并收起。 @param {any} state @param {readonly string[]} segs @param {any} tx */
+function deleteAt(state, segs, tx) {
   /** @type {any[]} */
   const chain = [state];
   for (let i = 0; i < segs.length - 1; i++) {
@@ -286,16 +291,18 @@ export function readPathIn(state, path, keys) {
  * @param {import('./types.d.ts').StatePath<P>} path
  * @param {any} value
  * @param {any} tx writeScope 给的作用域
+ * @param {string} [member] 仅限登记了 memberKinds 的 opaque 映射。按内容键增量写一项，null 删项。内容引用不属于路径主体。
  * @returns {void}
  */
-export function writePath(state, path, value, tx) {
+export function writePath(state, path, value, tx, member) {
   requireState(state);
   requireScope(state, tx);
   const engine = tx.engine;
-  const segs = requirePath(path);
+  const base = requirePath(path);
   if (!engine || !engine.P || typeof engine.P.issued !== 'function' || !engine.P.issued(path)) {
     throw new KernelError('E-PATH-UNDECLARED', {}, 'path was not issued by this engine.P');
   }
+  const segs = member === undefined ? base : [...base, member];
   for (const s of segs) {
     if (typeof s !== 'string' || s.length === 0) throw new KernelError('E-DIM-ID-FORMAT', {}, 'path segments must be non-empty strings');
     if (UNSAFE_KEYS.includes(s)) throw new KernelError('E-DIM-ID-FORMAT', {}, `unsafe path segment ${JSON.stringify(s)}`);
@@ -304,9 +311,19 @@ export function writePath(state, path, value, tx) {
   // 写入值须是存档数据：任何路径、任何嵌套深度都要能规范序列化（canonical：NaN、±Infinity 是 E-DET-NONFINITE；undefined、函数、稀疏数组等是 E-DIM-STRUCT-FIELD），不等存档时才毁档（FIX-0B）。
   requireData(value);
   rejectTerminated(engine, state, path);
-  const def = createdPropsDef(engine, state, segs);
-  if (def !== undefined) { checkPropValue(engine, state, def, value, segs); rejectLockedProp(engine, state, path.pattern, segs, def); }
+  const def = createdPropsDef(engine, state, base);
+  if (def !== undefined) { checkPropValue(engine, state, def, value, base); rejectLockedProp(engine, state, path.pattern, base, def); }
   else if (!topKeyRegistered(engine, segs[0])) throw new KernelError('E-PATH-UNDECLARED', {}, `top-level state key ${JSON.stringify(segs[0])}: not registered in stateKeys`);
+  const kinds = engine.stateKeys[base[0]]?.memberKinds?.[path.pattern];
+  if (member !== undefined || kinds !== undefined) {
+    if (!Array.isArray(kinds) || !engine.docData.owners.pathTypes[path.pattern].startsWith('opaque:')) {
+      throw new KernelError('E-PATH-UNDECLARED', {}, `not an entity map: ${path.pattern}`);
+    }
+    if (member === undefined || !kinds.includes(kindOfEntity(engine, state, member))) throw new KernelError('E-DIM-REF-MISSING', {}, `invalid member kind for ${path.pattern}`);
+    const map = getAt(state, base);
+    if (map !== undefined && !isPlainObject(map)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `expected a map at ${path.pattern}`);
+    if (value === null) return deleteAt(state, segs, tx);
+  }
   let cur = state;
   for (let i = 0; i < segs.length - 1; i++) {
     const s = segs[i];

@@ -208,6 +208,10 @@ for (const phase of ['settle', 'decide']) test(`居民持续抛错 ${phase}，�
   assert.equal(g.state.minds[id].since, since);
   assert.ok(awake(g.engine, g.state, id).ok);
   const events = g.logBook.entries.filter((row) => row.seq === g.logBook.inputs.at(-1).seq);
+  const verbs = Object(ruleValue(g.engine.docData, 'health', 'statusVerbs'));
+  const status = Object(ruleValue(g.engine.docData, 'health', 'sleep')).status;
+  const changes = events.filter((row) => row.payload?.subject === id && row.payload.status === status);
+  assert.deepEqual(changes.map((row) => row.verb), phase === 'decide' ? [verbs.onset, verbs.removed] : [verbs.removed]);
   assert.ok(events.some((row) => row.actor === id && row.code === 'E-ACT-CAPACITY'));
   assert.ok(events.some((row) => row.actor === id && row.phase === phase && row.cause === error.name));
   assert.equal(events.at(-1).halt, true);
@@ -307,10 +311,14 @@ test('知情库增量写同一持有人的单个主体，拒绝把物品当作�
   const see = (subject) => runTransaction(g.engine, g.state, (t) =>
     witness(g.engine, g.state, who, subject, ASPECT.place, true, now(g), VIA.saw, true, t));
   ok(see(home));
+  ok(g.advance(1));
   const book = g.state.knowing[who];
-  ok(see(home));
+  const seen = see(home);
+  ok(seen);
+  assert.equal(seen.value, true);
+  assert.equal(recall(g.engine, g.state, who, home, ASPECT.place, now(g)).got, now(g));
   assert.equal(g.state.knowing[who], book);
-  assert.equal(see(item).code, 'E-KNOW-FACT-SHAPE');
+  assert.equal(see(item).code, 'E-DIM-REF-MISSING');
   assert.equal(book[item], undefined);
 });
 
