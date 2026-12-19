@@ -1,0 +1,175 @@
+// 用冻结引擎的装配结果编译静态索引，物化只做一次。所有数值在此保留原定点精度。
+import { clone } from '../../server-plugin/kernel/bytes.mjs';
+import { dim, dimOrNull } from '../../server-plugin/kernel/dimensions.mjs';
+import { fixedUnits, fixedUnits8, fixedScale } from '../../server-plugin/kernel/det-math.mjs';
+import { createLogBook } from '../../server-plugin/kernel/save.mjs';
+import { runTransaction, submitProposal } from '../../server-plugin/kernel/transaction.mjs';
+import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
+import { needCourses } from '../../server-plugin/rules/status/need.mjs';
+import { perceivedAt8, stageMarks8 } from '../../server-plugin/rules/status/urge.mjs';
+import { stomachRoom8 } from '../../server-plugin/rules/status/stomach.mjs';
+import { loadOf, moveSpeedOf } from '../../server-plugin/rules/body/load.mjs';
+import { supplyOfSpecies, intakeVolumes } from '../../server-plugin/rules/body/edible.mjs';
+import { bodyOf } from '../../server-plugin/rules/body/body.mjs';
+import { landCell, placeOf, zoneAt, needsGrant } from '../../server-plugin/rules/place/zone.mjs';
+import { landSeedKey } from '../../server-plugin/rules/travel/position.mjs';
+import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
+import { homePlaceOf, commonKnowledge } from '../../server-plugin/rules/social/observer.mjs';
+import { holdingsOf } from '../../server-plugin/rules/social/holdings.mjs';
+import { accountsOf, physicalItemOf, lotSpot, isLoose, isSpendable, isMedium, resourceRow } from '../../server-plugin/rules/economy/ledger.mjs';
+import { provisionHome } from '../../server-plugin/rules/gen/provision.mjs';
+import { drawnAt, drawPointsAt, heapAvailable, vesselHolds } from '../../server-plugin/rules/place/resource-field.mjs';
+import { inputGroups, outputRows } from '../../server-plugin/rules/item/craft.mjs';
+import { minutesPerDay } from '../../server-plugin/rules/time_env/calendar.mjs';
+import { cellOf, localPhase } from '../../server-plugin/rules/time_env/season.mjs';
+
+const map = (keys, fn) => Object.fromEntries(Array.from(keys, key => [key, fn(key)]));
+function safe(n) {
+  const value = Number(n);
+  if (n === null || !Number.isSafeInteger(value)) throw Error('数值不在安全整数范围内 ' + n);
+  return value;
+}
+const fixed = n => safe(fixedUnits(n));
+const precise = n => safe(fixedUnits8(n));
+
+export function county(game, opening) {
+  const { engine: e, state: s } = game;
+  const at = s.clock.minute;
+  const rule = (code, key) => ruleValue(e.docData, code, key);
+  const tree = e.bake.placeTree;
+  const vocab = name => e.vocab.families[name].entries;
+  const prop = (kind, id, key) => dimOrNull(e, s, kind, id, key)?.value ?? null;
+  const place = (id, key) => prop(tree.kind, id, key);
+  const [choice] = opening;
+  const { slots } = choice;
+  const town = id => governorOf(e, s, id)?.org ?? null;
+  const seat = id => {
+    const org = town(id);
+    return org === null ? null : prop('org', org, 'seat');
+  };
+  const homes = map(slots.place, where => slots.lodge.filter(h => town(h) !== null && town(h) === town(where)));
+  const first = slots.place.find(id => homes[id].length);
+  const sample = { place: slots.place.indexOf(first), lodge: slots.lodge.indexOf(homes[first][0]), origin: 0, species: 0 };
+  const pristine = clone(s);
+  const result = game.act({ act: choice.act, slots: sample });
+  if (!result.ok) throw Error(JSON.stringify(result));
+  const view = game.menu(null);
+  const avatar = view.self.subject;
+  const gait = rule('travel', 'localTripGait');
+  const household = ['householdHeadKind', 'householdMemberKind'].map(k => rule('gen', k));
+  const person = (state, id) => {
+    const body = bodyOf(e, state, id);
+    const load = loadOf(e, state, id);
+    const speed = moveSpeedOf(e, state, id, gait);
+    const edges = holdingsOf(e, state, id);
+    const needs = needCourses(e, state, id, at).map(({ row, awake, asleep, r, s }) => {
+      const feel = perceivedAt8(e, state, id, row);
+      return {
+        id: row.id, status: row.status, awake: safe(awake), asleep: safe(asleep), reserve: safe(r),
+        severity: safe(s), marks: stageMarks8(e, state, row).map(safe),
+        feel: feel === null ? null : safe(feel), overflow: row.overflowTo, store: safe(row.store8),
+        lethal: row.lethal8 === null ? null : safe(row.lethal8)
+      };
+    });
+    if (!load.loadCapacityKg.known || !speed.known || load.speedFactor.value !== 1) {
+      throw Error('开局速度缺值或已受负重影响 ' + id + JSON.stringify({ load, speed }));
+    }
+    return {
+      species: body.speciesId, needs, capacity: fixed(load.loadCapacityKg.value), speed: fixed(speed.value),
+      stomach: safe(stomachRoom8(e, state, id, at)),
+      household: edges.filter(x => household.includes(x.kind)).map(x => x.subject),
+      holdings: edges.map(({ kind, subject }) => ({ kind, subject, template: state.created[subject]?.template ?? null })),
+      skills: state.skills?.[id] ?? {}
+    };
+  };
+  function lots(state, holder) {
+    return accountsOf(e, state, holder).filter(a => a.balance > 0n).map(a => {
+      const pos = lotSpot(e, state, a.account);
+      return {
+        owner: holder, purpose: a.purpose, resource: a.resource, key: a.key, qty: String(a.balance),
+        loose: isLoose(e, a.account), spendable: isSpendable(e, a.purpose),
+        place: pos === null ? null : zoneAt(e, state, pos)
+      };
+    });
+  }
+  // 选择来历的效果按现有解析器拆出建人与权属。在开局物化县域前的同一个种子上逐一展开，
+  // 住处和出生地随真实玩家选择绑定，避免为每个组合重复生成全部居民。
+  const spot = dim(e, s, 'person', avatar, 'pos').value;
+  const templates = map(slots.species, species => map(slots.origin, origin => {
+    const state = clone(pristine);
+    const intent = { act: choice.act, slots: { ...sample, species: slots.species.indexOf(species), origin: slots.origin.indexOf(origin) } };
+    const plan = e.resolveIntent(state, intent);
+    if (!plan.ok) throw Error(JSON.stringify(plan));
+    const effects = plan.proposal.effects.filter(x => x.op !== 'move' && x.op !== 'provision');
+    const made = submitProposal(e, state, createLogBook(), { effects });
+    if (!made.ok) throw Error(JSON.stringify(made));
+    const endowed = runTransaction(e, state, tx => provisionHome(e, state, { holder: avatar, members: [avatar], spot, withKit: false }, tx));
+    if (!endowed.ok) throw Error(JSON.stringify(endowed));
+    return { body: person(state, avatar), lots: lots(state, avatar), created: state.created };
+  }));
+  const residents = map(Object.keys(s.minds), id => ({
+    body: person(s, id), place: placeOf(e, s, id), home: homePlaceOf(e, s, id),
+    pos: dim(e, s, 'person', id, 'pos').value, known: commonKnowledge(e, s, id),
+    memory: s.knowing?.[id] ?? {}, ...s.minds[id]
+  }));
+  const towns = new Set(slots.place.map(town));
+  const sources = {};
+  const draws = new Map();
+  const places = {};
+  for (const id of tree.byLevel) {
+    if (!towns.has(town(id))) continue;
+    const chain = [id, ...tree.ancestorsOf(id)];
+    const footprint = e.bake.footprints.cellsOf(id);
+    const points = drawPointsAt(e, s, id);
+    for (const d of drawnAt(e, s, id)) {
+      const unit = place(id, 'accessStock') ?? id;
+      const kind = Object.keys(vocab('stock_kind')).sort().find(k => {
+        const f = vocab('stock_kind')[k].unitField;
+        return typeof f === 'string' && place(unit, f) === d.stock;
+      });
+      if (!kind) throw Error('缺少存量类型 ' + id);
+      (sources[id] ??= []).push({ unit, kind, stock: d.stock, product: d.product,
+        vessel: d.matter.needsContainer, qty: String(heapAvailable(e, s, id, d)) });
+      draws.set(d.product, d);
+    }
+    const facility = place(id, 'intendedType');
+    const landmark = needsGrant(e, s, id) !== true && (sources[id] !== undefined || facility !== null);
+    const location = { place: id, kind: tree.kind, coarse: true };
+    let anchor = null;
+    try {
+      anchor = landCell(e, s, { ...location, seedKey: landSeedKey(e, s, id, 0) });
+    } catch (err) {
+      if (err.code !== 'E-GRID-LAND-UNKNOWN') throw err;
+    }
+    const landing = slots.lodge.includes(id) ? landCell(e, s, { ...location, seedKey: landSeedKey(e, s, avatar, at) }) : null;
+    places[id] = { chain, town: seat(id), points, landmark, facility, anchor, landing,
+      cells: footprint.map(({ w, x, y }) => ({ w, x, y })), cell: cellOf(e, id) };
+  }
+  const speciesIds = new Set([...slots.species, ...Object.values(residents).map(x => x.body.species)]);
+  const items = {};
+  const outfit = rule('social', 'outfit');
+  for (const name of Object.keys(vocab('resource'))) {
+    const item = physicalItemOf(e, name);
+    if (item === null) continue;
+    const mass = dim(e, s, 'item', item, 'massKg').value;
+    const classes = prop('item', item, 'classes') ?? [];
+    const supply = map(speciesIds, species => Object.fromEntries([...supplyOfSpecies(e, s, species, item, mass)].map(([k, n]) => [k, precise(n)])));
+    const food = Object.values(supply).some(x => Object.keys(x).length);
+    items[name] = { item, mass: fixed(mass), classes, supply, medium: isMedium(e, name),
+      trade: resourceRow(e, name).transferable === 'tr_free',
+      volumes: food ? Object.fromEntries([...intakeVolumes(e, s, item, mass)].map(([k, n]) => [k, safe(n)])) : {},
+      fits: classes.includes(outfit.containerClass) ? map(draws.keys(), k => vesselHolds(e, s, { kind: 'item', id: item }, draws.get(k))) : {}
+    };
+  }
+  const recipes = map(Object.keys(e.registry.tables.get('recipe').rows), id => ({
+    inputs: inputGroups(e, id), outputs: outputRows(e, id), row: e.registry.tables.get('recipe').rows[id]
+  }));
+  const phases = map(slots.place, id => localPhase(e, s, id, at));
+  const inventory = Object.keys(s.accounts).filter(id => id !== avatar).flatMap(id => lots(s, id));
+  return {
+    at, scale: safe(fixedScale()), day: minutesPerDay(e), avatar, homes, templates, residents, inventory, places,
+    items, sources, recipes, phases, measures: view.measures, initialLodge: homes[first][0],
+    actions: Object.assign({}, ...e.docData.actionDocs),
+    effects: e.docData.effectsDoc, seasons: vocab('season')
+  };
+}

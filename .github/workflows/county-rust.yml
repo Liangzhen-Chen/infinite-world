@@ -22,7 +22,7 @@ jobs:
       - run: npm ci --prefix ..
       - run: node offline/day0.mjs
       - run: node offline/inspect.mjs
-      - run: cargo test --release
+      - run: cargo test --release --locked
       - uses: actions/upload-artifact@v4
         with:
           name: county-lock

@@ -25,6 +25,7 @@ pub struct Manifest {
 pub struct Opening {
     pub opening: Vec<Value>,
     pub state: Value,
+    pub county: Value,
 }
 
 pub struct Day0 {
