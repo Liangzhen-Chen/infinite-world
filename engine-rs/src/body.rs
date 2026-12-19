@@ -75,9 +75,9 @@ impl Body {
         let raw = n.severity + amount;
         n.severity = raw.clamp(0, n.lethal.unwrap_or(UNIT));
         if raw <= UNIT { return; }
-        let Some(ref target) = n.overflow else { return };
         let excess = ratio(raw - UNIT, n.reserve, UNIT);
-        if let Some(j) = self.needs.iter().position(|q| q.id == *target) {
+        let Some(target) = &self.needs[idx].overflow else { return };
+        if let Some(j) = self.needs.iter().position(|q| &q.id == target) {
             self.pour(j, ratio(excess, UNIT, self.needs[j].reserve));
         }
     }
