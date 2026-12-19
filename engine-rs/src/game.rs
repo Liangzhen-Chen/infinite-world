@@ -29,6 +29,7 @@ pub struct Actor {
     pub home: Option<String>,
     pub known: BTreeSet<String>,
     pub memory: Value,
+    pub recall:crate::memory::Recall,
     pub observations:Vec<Observation>,
     pub familiar:Vec<Site>,
     pub trials:Vec<Experience>,
@@ -55,6 +56,7 @@ pub struct Stored{
 }
 #[derive(Serialize)]
 pub struct Experience{
+    pub seen:crate::memory::Trace,
     pub site:Site,pub need:usize,pub resource:String,pub won:i64,pub lost:i64,
 }
 impl Actor{
@@ -68,6 +70,8 @@ impl Actor{
                         if let Some(index)=self.body.needs.iter().position(|n|n.id==*need){
                             let resource=c.items.iter().find(|(_,row)|t["item"]==row.item).ok_or(crate::ledger::UNKNOWN)?.0.clone();
                             self.trials.push(Experience{site,need:index,resource,
+                                seen:crate::memory::Trace{minute:m["tries"]["got"].as_i64().ok_or(crate::ledger::UNKNOWN)?,
+                                repeats:m["tries"]["n"].as_u64().unwrap_or(0) as u32},
                                 won:t["won"].as_i64().ok_or(crate::ledger::UNKNOWN)?,lost:t["lost"].as_i64().ok_or(crate::ledger::UNKNOWN)?});
                         }
                     }
@@ -164,10 +168,12 @@ impl Game {
         }
         let mut actors: Table<_> = c.residents.iter().map(|(id,r)| (id.clone(),Actor{
             body:r.body.clone(), site:r.place.clone(), pos:r.pos.clone(), home:r.home.clone(),
+            recall:crate::memory::Recall{buffer:Some(r.buffer),market:r.market.as_ref().and_then(|site|c.geo.by_name.get(site)).copied(),..Default::default()},
             known:r.known.iter().cloned().collect(), memory:r.memory.clone(), observations:vec![],familiar:vec![],trials:vec![],location:c.geo.by_name[&r.place],
             autonomous:Some(r.since),wake:r.wake,settled:c.at,activity:None,lost:false,reshape:None
         })).collect();
         actors.insert(c.avatar.clone(),Actor{body,site:home.clone(),pos:pos.clone(),home:Some(home.clone()),
+            recall:Default::default(),
             known,memory:json!({}),observations:vec![],familiar:vec![],trials:vec![],location:c.geo.by_name[home],autonomous:None,wake:None,settled:c.at,
             activity:None,lost:false,reshape:None});
         let mut created = template.created.clone();

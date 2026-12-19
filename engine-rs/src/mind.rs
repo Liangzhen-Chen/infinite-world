@@ -1,9 +1,13 @@
+mod exchange;
 use crate::{body::{ratio,Need,Table,UNIT},data::{County,Item,Cell,Parameters},game::{Game,Action},ledger::{Refusal,Source,DENIED,UNKNOWN},view::{SubjectiveView,Selection}};
 use crate::{game::Experience,index::Site};
 
 // 主观决策只接收自己的体验和规则。可走的地点由已知地标及尚记得的经历投影，不转交异地存量。
 struct Belief<'a>{
     view:SubjectiveView<'a>,
+    recall:&'a crate::memory::Recall,
+    location:Site,
+    room:i64,
     memories:&'a [Experience],
     items:&'a Table<Item>,
     parameters:&'a Parameters,
@@ -46,13 +50,15 @@ impl Belief<'_>{
         let unit=*item.supply[&v.body.species].get(&n.id)?;
         let volume=item.volumes.values().sum::<i64>();
         if unit<=0 || volume<=0{return None;}
-        let deficit=ratio(n.reserve,n.severity,UNIT);
-        let needed=ceiling(deficit.into(),unit);
-        let room=v.body.room(v.minute,&self.parameters.emptying)/volume;
+        let idx=v.body.needs.iter().position(|m|m.id==n.id)?;
+        let piece=ratio(unit,UNIT,n.reserve);
+        if piece==0{return None;}
+        let needed=v.body.takes(idx)/piece;
+        let room=self.room/volume;
         let qty=have.min(needed.min(room) as i128) as i64;
         if qty<=0{return None;}
         let pace=self.parameters.pace[item.volumes.keys().next()?];
-        Some((qty,ceiling(item.mass as i128*qty as i128,pace),ratio(unit*qty,UNIT,n.reserve).min(n.severity)))
+        Some((qty,ceiling(item.mass as i128*qty as i128,pace),piece*qty))
     }
 
     fn left(&self,n:&Need)->i64{
@@ -90,7 +96,7 @@ impl Belief<'_>{
         }
         if best.is_some(){return best;}
         for trip in &self.trips{
-            let seen=self.memories.iter().find(|e|e.site==trip.site&&e.need==idx);
+            let seen=self.memories.iter().find(|e|e.site==trip.site&&e.need==idx&&e.seen.fresh(self.parameters,v.minute));
             let won=seen.map_or(0,|e|e.won);
             let trials=won+seen.map_or(0,|e|e.lost);
             let mut consider=|item:&Item|{
@@ -115,42 +121,14 @@ impl Belief<'_>{
         best
     }
 
-    fn bid(&self,n:&Need)->Option<Plan>{
-        let v=&self.view;
-        for o in v.offers.iter().filter(|o|o.maker!=v.id){
-            let item=self.items.get(&o.give)?;
-            let Some((qty,_,_))=self.portion(n,item,o.qty.into()) else{continue};
-            let Some((key,lot))=v.lots.iter().filter(|(_,l)|l.owner==v.id && l.place.is_none() && l.loose && l.resource==o.want && self.items[&l.resource].medium)
-                .max_by_key(|(_,l)|l.qty) else{continue;};
-            let w=lot.qty;
-            let q=qty as i128;
-            let piece=item.supply[&v.body.species][&n.id];
-            let count=ceiling(ratio(n.reserve,n.severity,UNIT).into(),piece).max(qty) as i128;
-            let cap=w.min((w*q+count-1)/count);
-            let reference=(q*o.want_qty as i128+o.qty as i128-1)/o.qty as i128;
-            let lo=cap.min(reference).max(1);
-            let hi=cap.max(w.min(reference));
-            let price=lo+((hi-lo)*n.severity as i128+UNIT as i128-1)/UNIT as i128;
-            let mut selection=Selection::default();
-            selection.targets.insert("offer".into(),o.id.clone());
-            if price>=o.want_qty.into() && qty==o.qty{return Some(Plan::Negotiate("offer.accept",selection));}
-            if !v.offers.iter().any(|x|x.maker==v.id&&x.thread.as_ref()==Some(&o.id)){
-                selection.lot=Some((v.id.into(),(*key).clone()));
-                selection.numbers.insert("qty".into(),price as i64);
-                selection.numbers.insert("wantQty".into(),qty);
-                return Some(Plan::Negotiate("offer.counter",selection));
-            }
-        }
-        None
-    }
-
     fn plan(&self)->Option<Plan>{
         let v=&self.view;
         let mut choice=None;
+        if let Some(plan)=self.sell(){return Some(plan);}
         for (idx,n) in v.body.needs.iter().enumerate().filter(|(_,n)|n.severity>0&&n.feel.is_some_and(|s|s<=n.severity)){
             if let Some(step)=self.relief(idx,n){step.consider(&mut choice);}
             else if !self.routes_ready{return None;}
-            else if let Some(bid)=self.bid(n){return Some(bid);}
+            else if let Some(bid)=self.bid(idx,n){return Some(bid);}
         }
         if let Some(step)=choice{return Some(step.plan);}
         if v.site!=self.home && v.lots.iter().any(|(_,l)|l.place.is_none()&&self.items.get(&l.resource).is_some_and(|x|!x.supply[&v.body.species].is_empty())){
@@ -159,7 +137,9 @@ impl Belief<'_>{
                 return Some(Plan::Start(Action::Walk{place:self.home.into(),landing:t.landing.clone()},t.minutes));
             }
         }
-        Some(Plan::Idle(v.body.alarm(self.day,false,true)))
+        let (market,_)=self.parameters.market.hours(v.minute,self.day);
+        let next=v.body.alarm(self.day,false,true).into_iter().chain(self.recall.market.map(|_|market-v.minute)).min();
+        Some(Plan::Idle(next))
     }
 }
 
@@ -179,7 +159,8 @@ impl Game{
                 harvest.push((action,time,row.product.clone(),qty as i64));
             }
         }
-        Ok(Belief{view:v,memories:&a.trials,items:&c.items,parameters:&c.parameters,day:c.day,home:a.work_at(c),trips:vec![],routes_ready:false,harvest})
+        let room=v.body.room(self.minute,&c.parameters.emptying);
+        Ok(Belief{view:v,recall:&a.recall,location:a.location,room,memories:&a.trials,items:&c.items,parameters:&c.parameters,day:c.day,home:a.work_at(c),trips:vec![],routes_ready:false,harvest})
     }
 
     // 本地已能满足的需要不会使用异地方案。只在缺少本地选项时投影旅程。
@@ -224,7 +205,9 @@ impl Game{
                         Ok(_)|Err(DENIED)=>{},
                         Err(e)=>return Err(e)
                     }
-                    if let Some(delay)=self.actors[id].body.alarm(c.day,false,true){self.wake(id,self.minute+delay);}
+                    let wake=self.offers.values().filter(|o|o.maker==id&&o.party.is_some()).map(|o|o.expires).min()
+                        .or_else(||self.actors[id].body.alarm(c.day,false,true).map(|t|self.minute+t));
+                    if let Some(at)=wake{self.wake(id,at);}
                 }
                 Plan::Idle(delay)=>if let Some(dt)=delay{self.wake(id,self.minute+dt);}
             }

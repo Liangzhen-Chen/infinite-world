@@ -1,5 +1,5 @@
 use crate::{index::{Tap,Site},game::Stored};
-use crate::{body::{Body, Table, UNIT, ratio},data::{County, Source},game::{Game, Observation},ledger::{Lot, Refusal, DENIED},trade::Offer,wire::rejected};
+use crate::{body::{Body, Table, UNIT},data::{County, Source},game::{Game, Observation},ledger::{Lot, Refusal, DENIED},trade::Offer,wire::rejected};
 use serde_json::{json,Value};
 
 pub struct LocalStock<'a> {
@@ -114,13 +114,7 @@ impl Game {
         let body=if a.settled==self.minute{std::borrow::Cow::Borrowed(&a.body)}else{std::borrow::Cow::Owned(a.body_at(c,self.minute))};
         let recalled:Vec<_>=a.observations.iter().filter(|v|{
             if v.site==a.location{return false;}
-            let age=self.minute-v.minute;
-            let mut span=c.parameters.stability;
-            for _ in 0..v.encounters{
-                if span>=age{break;}
-                span=ratio(span,c.parameters.reinforce,UNIT);
-            }
-            age<=span
+            crate::memory::Trace{minute:v.minute,repeats:v.encounters}.fresh(&c.parameters,self.minute)
         }).map(|v|(c.geo.name(v.site),v)).collect();
         let mut known=a.familiar.clone();
         known.extend(c.places[&a.site].chain.iter().filter_map(|k|c.geo.by_name.get(k).copied()));
@@ -213,15 +207,7 @@ fn account(l:&Lot)->Value{json!({"resource":l.resource,"purpose":l.purpose,"bala
 
 impl County {
     pub fn market(&self,minute:i64)->Value {
-        let rule=&self.parameters.market;
-        let day=minute/self.day;
-        let now=minute%self.day;
-        let period=rule["periodDays"].as_i64().unwrap();
-        let start=rule["openMinute"].as_i64().unwrap();
-        let close=rule["closeMinute"].as_i64().unwrap();
-        let held=day>=period && day%period==0;
-        let open=held && now>=start && now<close;
-        let next=if held && now<start {day} else {(day/period+1)*period};
-        json!({"open":open,"opensIn":(!open).then_some(next*self.day+start-minute),"closesIn":open.then_some(close-now)})
+        let (next,close)=self.parameters.market.hours(minute,self.day);
+        json!({"open":close.is_some(),"opensIn":close.is_none().then_some(next-minute),"closesIn":close.map(|t|t-minute)})
     }
 }

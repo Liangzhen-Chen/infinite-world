@@ -15,6 +15,8 @@ pub struct Offer{
     pub party:Option<String>,
     pub thread:Option<String>,
     pub hear:i64,
+    pub start:i64,
+    pub replied:Option<(i64,i64)>,
     pub expires:i64,
 }
 
@@ -55,6 +57,8 @@ impl Game {
         let mut party=None;
         let mut thread=None;
         let mut hear=now;
+        let mut start=now;
+        let mut replied=None;
         let (want,expires)=match op {
             "offer.post"=>(s.targets["want"].clone(),add(s.numbers["minutes"])?),
             "offer.cancel"|"offer.renew"=>{
@@ -62,7 +66,8 @@ impl Game {
                 if op=="offer.cancel"{
                     self.offers.retain(|_,x|x.id!=o.id && x.thread.as_ref()!=Some(&o.id));
                 }else{
-                    if o.party.is_some(){return Err(DENIED);}
+                    if o.party.is_some() || o.place!=site || !self.ledger.goods.get(id).and_then(|m|m.get(&o.from))
+                        .is_some_and(|lot|lot.resource==o.give && lot.place.is_none() && lot.qty>=o.qty.into()){return Err(DENIED);}
                     let expiry=add(s.numbers["minutes"])?;
                     if expiry<=o.expires{return Err(DENIED);}
                     self.offers.get_mut(&o.id).unwrap().expires=expiry;
@@ -83,12 +88,21 @@ impl Game {
                     self.ledger.post(c,&legs)?;
                     self.offers.retain(|_,x|x.id!=root && x.thread.as_ref()!=Some(&root));
                     for who in [id,o.maker.as_str()] {
-                        let record=json!({"given":o.give,"qty":o.qty,"wanted":o.want,"wantQty":o.want_qty,"maker":o.maker,"at":now});
-                        self.actors.get_mut(who).unwrap().memory[&site]["trade"]=record;
-                        self.wake(who,now);
+                        let recall=&mut self.actors.get_mut(who).unwrap().recall;
+                        recall.haggle.clear();
+                        let payment=c.items[&o.give].medium;
+                        if payment!=c.items[&o.want].medium{
+                            let (item,pieces,currency,amount)=if payment{(&o.want,o.want_qty,&o.give,o.qty)}else{(&o.give,o.qty,&o.want,o.want_qty)};
+                            recall.deals.push(crate::memory::Deal{site:c.geo.by_name[&site],minute:now,sold:(who==o.maker)!=payment,
+                                item:item.clone(),pieces,currency:currency.clone(),amount});
+                        }
+                        self.wake(who,now+1);
                     }
                     return Ok(json!({"qty":o.qty,"wantQty":o.want_qty}));
                 }
+                if self.offers.values().any(|x|x.maker==id&&x.thread.as_ref()==Some(&root)){return Err(DENIED);}
+                start=if o.party.is_none(){now}else{o.start};
+                replied=Some((o.qty,o.want_qty));
                 party=Some(o.maker.clone());
                 thread=Some(root);
                 hear=add(c.parameters.turn)?;
@@ -108,7 +122,14 @@ impl Game {
         self.offer_seq+=1;
         let tag=format!("offer_{}",self.offer_seq);
         let offer=Offer{id:tag.clone(),place:site.clone(),maker:id.into(),from:key.clone(),give:lot.resource.clone(),qty,
-            want,want_qty,party:party.clone(),thread,hear,expires};
+            want,want_qty,party:party.clone(),thread,hear,start,replied,expires};
+        if let Some(previous)=&old{
+            if previous.party.is_none(){
+                self.actors.get_mut(id).unwrap().recall.haggle.push(crate::memory::Bargain{
+                    site:c.geo.by_name[&site],offered:previous.give.clone(),wanted:previous.want.clone(),
+                    qty:previous.qty,cost:previous.want_qty,minute:now});
+            }
+        }
         self.offers.insert(tag,offer);
         let hearers=if let Some(party)=party {vec![party]}else{
             self.occupants[&site].iter().filter(|who|who.as_str()!=id).cloned().collect()

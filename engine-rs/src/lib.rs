@@ -16,3 +16,6 @@ mod reshape;
 mod scheduler;
 mod mind;
 mod index;
+mod memory;
+#[cfg(test)]
+mod regression;

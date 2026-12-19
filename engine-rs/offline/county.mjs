@@ -19,6 +19,7 @@ import { homePlaceOf, commonKnowledge } from '../../server-plugin/rules/social/o
 import { holdingsOf, holdersOf } from '../../server-plugin/rules/social/holdings.mjs';
 import { accountsOf, physicalItemOf, lotSpot, isLoose, isSpendable, isMedium, resourceRow } from '../../server-plugin/rules/economy/ledger.mjs';
 import { provisionHome } from '../../server-plugin/rules/gen/provision.mjs';
+import { bufferDays8, marketOf } from '../../server-plugin/rules/economy/surplus.mjs';
 import { drawnAt, drawPointsAt, heapAvailable, vesselHolds } from '../../server-plugin/rules/place/resource-field.mjs';
 import { inputGroups, outputRows, fixedToolsAt } from '../../server-plugin/rules/item/craft.mjs';
 import { minutesPerDay } from '../../server-plugin/rules/time_env/calendar.mjs';
@@ -116,6 +117,7 @@ export function county(game, opening) {
   }));
   const residents = map(Object.keys(s.minds), id => ({
     body: person(s, id), place: placeOf(e, s, id), home: homePlaceOf(e, s, id),
+    buffer: safe(bufferDays8(e, s, id)), market: marketOf(e, s, id),
     pos: dim(e, s, 'person', id, 'pos').value, known: commonKnowledge(e, s, id),
     memory: s.knowing?.[id] ?? {}, ...s.minds[id]
   }));
@@ -227,6 +229,8 @@ export function county(game, opening) {
     methods: Object.fromEntries(methods.map(({key, value}) => [key, { kinds: value.stockKinds, rate: fixed(value.rateKgPerMinute) }])),
     max: rule('act', 'advanceMaxMinutes'), stow: rule('social', 'stow'), outfit,
     turn: rule('economyLedger', 'bargainTurnMinutes'), market: rule('economyLedger', 'marketDay'),
+    history: rule('valuation', 'tradeWindowMinutes'),
+    directions: map(Object.keys(vocab('stow_direction')), name => vocab('stow_direction')[name].handler),
     expiry: rule('economyLedger', 'offerDefaultMinutes'), tick: rule('health', 'tickMinutes'),
     seat: rule('control', 'seatKind')
   };

@@ -175,9 +175,15 @@ impl Game {
 
     pub fn begin(&mut self,c:&County,id:&str,action:Action,end:i64)->Result<(),Refusal>{
         if self.actors[id].activity.is_some() || end<=self.minute{return Err(DENIED);}
+        if self.actors[id].lost&&!matches!(action,Action::Await){return Err(DENIED);}
+        if matches!(action,Action::Walk{..}|Action::Sleep){
+            self.observe(c,id);
+            self.meet(c,id);
+        }
         let actor=self.actors.get_mut(id).unwrap();
         if actor.lost && !matches!(action,Action::Await){return Err(DENIED);}
         if matches!(action,Action::Sleep) {
+            actor.sweep(&c.parameters,self.minute);
             actor.body.settle(self.minute-actor.settled,c.day,false);
             actor.settled=self.minute;
         }

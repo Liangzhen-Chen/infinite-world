@@ -113,6 +113,7 @@ impl Game{
             a.memory=json!({});
             a.known.clear();
             a.trials.clear();
+            a.recall=Default::default();
             a.familiar.clear();
         }
         self.withdraw(id);
@@ -192,6 +193,7 @@ impl Game{
             a.memory=json!({});
             a.known.clear();
             a.trials.clear();
+            a.recall=Default::default();
             a.familiar.clear();
         }
         a.reshape=None;

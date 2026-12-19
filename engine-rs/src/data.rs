@@ -49,6 +49,8 @@ pub struct Item {
 
 #[derive(Deserialize)]
 pub struct Resident {
+    pub buffer:i64,
+    pub market:Option<String>,
     pub body: Body,
     pub place: String,
     pub home: Option<String>,
@@ -82,6 +84,8 @@ pub struct Road {
 
 #[derive(Deserialize)]
 pub struct Parameters {
+    pub history:i64,
+    pub directions:Table<String>,
     pub roads: Vec<Road>,
     pub metre: i64,
     pub km: i64,
@@ -100,10 +104,27 @@ pub struct Parameters {
     pub stow: Value,
     pub outfit: Value,
     pub turn: i64,
-    pub market: Value,
+    pub market: Market,
     pub expiry: i64,
     pub tick: i64,
     pub seat: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all="camelCase")]
+pub struct Market{
+    pub period_days:i64,
+    pub open_minute:i64,
+    pub close_minute:i64,
+}
+impl Market{
+    pub fn hours(&self,minute:i64,day:i64)->(i64,Option<i64>){
+        let date=minute/day;
+        let held=date>=self.period_days && date%self.period_days==0;
+        let open=held && minute%day>=self.open_minute && minute%day<self.close_minute;
+        let next=if held&&minute%day<self.open_minute{date}else{(date/self.period_days+1)*self.period_days};
+        (next*day+self.open_minute,open.then_some(date*day+self.close_minute))
+    }
 }
 
 #[derive(Deserialize)]
