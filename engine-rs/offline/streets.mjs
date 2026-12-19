@@ -57,6 +57,11 @@ const walk=async site=>{const a=row('walk');await form(a,{place:a.slots.place.in
 const cash=r=>v.self.carried.filter(l=>l.resource===r).reduce((n,l)=>n+Number(l.balance),0);
 const level=k=>page.locator('[data-level="'+k+'"]').click();
 const inspect=()=>page.locator('.inspect').click();
+const save=async op=>{
+  const code=layout.blocks.find(b=>b.kind==='save').buttons[op];
+  await act(()=>page.locator('button[data-code="'+code+'"]').click());
+  await page.evaluate(()=>scrollTo(0,0));
+};
 const waitFor=async(test,timeout=30000)=>{
   const start=Date.now();
   while(!test()){
@@ -104,6 +109,10 @@ try{
   await shot('01-home');
   note('atlas',v.spatial.settlement.districts,v.spatial.scene.exits,v.spatial.county.towns,v.spatial.settlement.tiles.filter(t=>t.wet).length,v.self.carried);
   assert.equal(v.spatial.settlement.buildings.length,Object.values(c.places).filter(p=>p.town===town&&p.cells.length).length);
+  const districts=v.spatial.settlement.districts.map(d=>d.id);
+  const townPlots=Object.entries(c.places).filter(([,p])=>p.town===town&&p.cells.length);
+  note('footprints',Object.fromEntries(districts.map(k=>[name(k),townPlots.filter(([,p])=>p.chain.includes(k)).length])),
+    townPlots.filter(([,p])=>!p.chain.some(k=>districts.includes(k))).map(([k,p])=>[name(k),p.facility]));
   await tryPlay('resize',async()=>{
     const before=await page.locator('.split').boundingBox();
     await page.mouse.move(before.x+3,before.y+50);await page.mouse.down();
@@ -116,12 +125,21 @@ try{
   });
   await tryPlay('maps',async()=>{
     await page.locator('.mini').click();await shot('03-town');
-    await level('county');await shot('04-roads');await level('street');
+    await level('county');await waitFor(()=>v.spatial.county.backdrop);
+    note('relief',v.spatial.county.backdrop.relief.length,v.spatial.county.backdrop.water.length);
+    await shot('04-roads');await level('street');
   });
   await tryPlay('movement',async()=>{
     const before=v.spatial.scene.pos;
+    await page.evaluate(()=>{
+      const frames=window.framesSeen=[];
+      const sample=now=>{frames.push(now);if(now-frames[0]<1400)requestAnimationFrame(sample);};
+      requestAnimationFrame(sample);
+    });
     await page.keyboard.down('d');await page.waitForTimeout(1300);await page.keyboard.up('d');
     await page.waitForTimeout(600);await shot('05-held');
+    const frames=await page.evaluate(()=>window.framesSeen);
+    note('movement-frames',frames.length,Math.max(...frames.slice(1).map((f,i)=>f-frames[i])));
     note('steps',actions.slice(-7));assert.notDeepEqual(v.spatial.scene.pos,before);
     const box=await page.locator('.world').boundingBox();
     const p=v.spatial.scene.pos;
@@ -131,18 +149,30 @@ try{
     await shot('06-click');
   });
   await tryPlay('crossing',async()=>{
-    const target=v.spatial.scene.exits.find(e=>e.id!==town&&e.id!==v.here.place);
-    if(!target){note('exits',v.spatial.scene.exits);throw Error('district exit');}
-    await page.locator('.exit[data-place="'+target.id+'"]').first().click();
-    await waitFor(()=>v.here.place===target.id);
-    await page.waitForTimeout(1200);await shot('07-neighbour');
+    const exits=v.spatial.scene.exits;
+    assert.equal(exits.length,4);
+    await save('save');
+    for(const [i,target] of exits.entries()){
+      if(i)await save('load');
+      const before=v.now.minute;
+      await page.locator('.exit[data-place="'+target.id+'"]').first().click();
+      await waitFor(()=>v.spatial.scene?.pos.x===target.x&&v.spatial.scene?.pos.y===target.y);
+      assert.equal(v.here.place,target.id);
+      assert.ok(v.now.minute>before);
+      await page.waitForTimeout(800);await shot('07-neighbour-'+i);
+    }
   });
   await tryPlay('water',async()=>{
-    if(v.here.place!==water[0])await walk(water[0]);
-    await inspect();await shot('08-well');
-    const before=cash(drink);
+    if(v.here.place!==water[0]){
+      await page.locator('.mini').click();
+      await page.locator('.plot[data-place="'+water[0]+'"]').click();
+      await page.locator('.choices [data-op="take"]').first().waitFor();
+    }
+    assert.equal(v.here.place,water[0]);
+    await shot('08-well');
+    const before=cash(drink);note('spring-before',v.scene.sources);
     const taken=await act(()=>page.locator('.choices [data-op="take"]').first().click());
-    note('draw',drink,before,taken.facts,cash(drink));
+    note('draw',drink,before,taken.facts,cash(drink),v.scene.sources);
     assert.ok(cash(drink)>before);
     await shot('09-filled');
     const full=cash(drink);
@@ -155,6 +185,8 @@ try{
     await walk(market[0]);
     const time=async minutes=>{const a=row('time');await form(a,{},{minutes:Math.min(minutes,a.numbers.minutes.max)});};
     await inspect();await shot('11-market');
+    assert.ok((await page.locator('.speech').textContent()).includes(name('atlas_nightGreeting')));
+    const original=v.self.carried;
     for(let i=0;i<150&&!row('offer.accept');i++){
       const m=v.scene.marketDay;
       note('market',v.now.minute,m,v.scene.people.length,v.offers.length,v.offers[0]);
@@ -173,8 +205,11 @@ try{
     const o=v.offers.find(o=>o.id===a.slots.offer[0]);
     const person=v.scene.people.find(p=>p.listings.includes(o.id));
     note('offer',o,person);
-    const seller=page.locator('.seller[data-place="'+person.id+'"]').first();
+    note('depleted',original.filter(l=>cash(l.resource)===0));
+    await page.locator('.company').click();
+    const seller=page.locator('.stall[data-place="'+person.id+'"]').first();
     await seller.click();await page.locator('.choices [data-op="offer.accept"]').first().waitFor();
+    assert.ok((await page.locator('.speech').textContent()).includes(name('atlas_dayGreeting')));
     await shot('12-offer');
     const before=[cash(o.give.resource),cash(o.want.resource)];
     await act(()=>page.locator('.choices [data-op="offer.accept"]').first().click());
@@ -182,6 +217,16 @@ try{
     assert.ok(!v.offers.some(q=>q.id===o.id));
     assert.deepEqual([cash(o.give.resource),cash(o.want.resource)],[before[0]+Number(o.give.qty),before[1]-Number(o.want.qty)]);
     await shot('13-deal');
+    note('deal-speech',await page.locator('.speech').textContent());
+    const post=row('offer.post');
+    await page.locator('.choices [data-op="offer.post"]').first().click();
+    await form(post,{goods:post.slots.goods.indexOf(o.give.resource),want:post.slots.want.indexOf(o.want.resource)},
+      {qty:Number(o.give.qty),wantQty:Number(o.want.qty)});
+    const listing=v.offers.find(q=>q.mine&&q.give.resource===o.give.resource);
+    assert.ok(listing);note('listed',listing);
+    await inspect();await shot('13-listed');
+    for(let i=0;i<8&&v.offers.some(q=>q.id===listing.id);i++)await time(Math.min(10,listing.expiresIn));
+    note('sale-check',v.now.minute,[cash(o.give.resource),cash(o.want.resource)],v.offers.some(q=>q.id===listing.id));
   });
   await tryPlay('village',async()=>{
     const a=row('walk'),prior=v.spatial.settlement.id;
@@ -191,10 +236,22 @@ try{
     await waitFor(()=>v.spatial.county.travel);
     await page.locator('.journey button').first().click();
     assert.equal(v.scene,null);assert.equal(v.spatial.settlement,null);
+    assert.equal(v.offers,null);
+    const progress=v.spatial.county.travel;
     await shot('14-road');
+    await save('save');
+    await act(()=>page.locator('.journey button').last().click());
+    assert.equal(v.spatial.county.travel,null);
+    await shot('14-stop');
+    await save('load');
+    assert.deepEqual(v.spatial.county.travel,progress);
+    assert.equal(v.scene,null);
+    note('restored',progress,v.spatial.county.travel);
+    await shot('14-resume');
     await page.locator('.journey button').first().click();
     await waitFor(()=>v.spatial.settlement?.id===dest.id,65000);
     await shot('15-arrival');await page.locator('.mini').click();await shot('16-village');
+    note('arrival-terrain',v.spatial.settlement.tiles.filter(t=>t.cover.length).length,v.spatial.settlement.tiles.filter(t=>t.wet).length);
     assert.ok(v.scene.people.every(p=>!p.listings.some(id=>!v.offers.some(o=>o.id===id))));
   });
   assert.deepEqual(problems,[]);

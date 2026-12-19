@@ -18,7 +18,7 @@ pub struct Activity {
     pub extra:Vec<(String,i64)>,
     // 细格段只执行一个完整调度步，结算后不留路线副本。
     #[serde(skip)]
-    pub trail:Vec<Cell>,
+    pub precise:bool,
 }
 
 pub(crate) struct Settlement(Activity);
@@ -337,10 +337,10 @@ impl Game {
     }
 
     pub(crate) fn begin_with(&mut self,c:&County,id:&str,action:Action,end:i64,extra:Vec<(String,i64)>)->Result<(),Refusal>{
-        self.begin_route(c,id,action,end,extra,vec![])
+        self.begin_route(c,id,action,end,extra,false)
     }
 
-    fn begin_route(&mut self,c:&County,id:&str,action:Action,end:i64,extra:Vec<(String,i64)>,trail:Vec<Cell>)->Result<(),Refusal>{
+    fn begin_route(&mut self,c:&County,id:&str,action:Action,end:i64,extra:Vec<(String,i64)>,precise:bool)->Result<(),Refusal>{
         if self.actors[id].activity.is_some() || end<=self.minute{return Err(DENIED);}
         if self.actors[id].lost||matches!(action,Action::Await){return Err(DENIED);}
         self.check_pickup(c,id,&action)?;
@@ -368,7 +368,7 @@ impl Game {
             Action::Craft{..}=>{self.metrics.craft+=1;}
             _=>{}
         }
-        actor.activity=Some(Activity{started:self.minute,due:end,action,extra,trail});
+        actor.activity=Some(Activity{started:self.minute,due:end,action,extra,precise});
         self.track(i);
         if leaving {self.withdraw(id);}
         Ok(())
@@ -615,6 +615,7 @@ impl Game {
         let menu=(!busy||walking).then(||self.menu(c,opening,subject.as_deref()));
         self.record(c,body.clone());
         let mut path=Vec::new();
+        let mut reached=false;
         let result = (|| {
             let menu=menu.ok_or("E-ACT-BUSY")?;
             if let Some(&reason)=menu.causes.get(id){return Err(reason.into());}
@@ -647,18 +648,22 @@ impl Game {
             if body.get("stop").is_some(){return Err(DENIED.into());}
             let (action,duration) = if let Some(target)=body.get("cell") {
                 let v=self.perceive(c,&actor);
-                let (place,trail,duration)=c.footpath(&v,self.actors[&actor].pos(),target)?;
+                let (place,trail,duration,done)=c.footpath(&v,self.actors[&actor].pos(),target)?;
                 let landing=trail.last().ok_or(DENIED)?.clone();
                 path=trail;
+                reached=done;
                 (Action::Walk{place,landing},duration)
             }else{self.prepare(c,&actor,primitive,&selection)?};
             let end = self.minute.checked_add(duration).ok_or(DENIED)?;
             // 重塑等待只是观察时钟，不给已经失去身体的角色登记活动。
-            if !matches!(action,Action::Await){self.begin_route(c,&actor,action,end,vec![],path.clone())?;}
+            if !matches!(action,Action::Await){self.begin_route(c,&actor,action,end,vec![],!path.is_empty())?;}
             self.advance_outcome(c,until(end,self.minute),Some(&actor))
         })();
         let mut receipt=self.receipt(before,result);
-        if !path.is_empty() && receipt["result"]=="ok" && !self.stopped {receipt["trail"]=json!(path);}
+        if !path.is_empty() && receipt["result"]=="ok" && !self.stopped {
+            receipt["trail"]=json!(path);
+            receipt["pathDone"]=json!(reached);
+        }
         receipt
     }
 

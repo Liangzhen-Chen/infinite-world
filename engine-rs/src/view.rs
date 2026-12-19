@@ -47,6 +47,8 @@ impl Menu {
             return Ok(Selection::default());
         }
         if (body.get("leg").is_some()||body.get("stop").is_some()) && row["op"]!="walk" {return Err(SLOT);}
+        if body.get("leg").is_some_and(|n|n.as_i64().unwrap_or(0)<1) ||
+           body.get("stop").is_some_and(|b|b!=true||body.get("leg").is_some()) {return Err(SLOT);}
         let slots = row["slots"].as_object().ok_or(SLOT)?;
         let numbers = row["numbers"].as_object().ok_or(SLOT)?;
         for (field,map) in [("targets",slots),("slots",slots),("numbers",numbers)] {

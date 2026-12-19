@@ -93,6 +93,9 @@
 .dock {justify-content:center;gap:1vw;box-shadow:inset 0 2px #bc9a5c}
 .dock button {color:#efdaa7}
 .dialogue,.journey {bottom:82px;left:24px;max-width:min(475px,90%);max-height:72%;overflow:auto;background:#fbf0d9;color:#43331f;padding:21px 25px;box-shadow:0 15px 45px #20150c61;border:1px solid #764c2d;outline:1px solid #b89861;outline-offset:-6px}
+.crowd {display:flex;flex-wrap:wrap;gap:5px;max-height:28vh;overflow:auto;padding:8px 0}
+.crowd button {padding:4px 8px;background:#284645;color:#fff4d3;border:none}
+.crowd .stall {background:#883422}
 .dialogue .close {float:right;line-height:1.2;background:none;border:0;font-size:23px}
 .dialogue h2 {font-size:17px}
 .dialogue>h2 {font-size:23px}

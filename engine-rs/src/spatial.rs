@@ -41,7 +41,7 @@ impl County {
     // A* stays in the current jurisdiction. Never cross another house or
     // enter a private dwelling just because its outline is visible.
     pub(crate) fn footpath(&self,v:&SubjectiveView<'_>,pos:&Cell,target:&Value)
-        ->Result<(String,Vec<Cell>,i64),Refusal>{
+        ->Result<(String,Vec<Cell>,i64,bool),Refusal>{
         let town=self.places[v.site].town.as_deref().ok_or(DENIED)?;
         let start=[pos.x,pos.y];
         let mut goal=[target["x"].as_i64().ok_or(DENIED)?,target["y"].as_i64().ok_or(DENIED)?];
@@ -83,11 +83,12 @@ impl County {
                 // Commit at most one minute of walking. The next segment
                 // re-reads load, fatigue, observer and current position.
                 let stride=(v.speed/self.parameters.metre).max(1);
+                let done=path.len()<=stride as usize;
                 path.truncate(stride as usize);
                 let end=path.last().ok_or(DENIED)?;
                 let id=self.geo.name(site([end.x,end.y]).ok_or(DENIED)?);
                 let dt=(path.len() as i64*self.parameters.metre+v.speed-1)/v.speed;
-                return Ok((id.into(),path,dt));
+                return Ok((id.into(),path,dt,done));
             }
             for [dx,dy] in [[0,1],[1,0],[0,-1],[-1,0]]{
                 let next=[here[0]+dx,here[1]+dy];

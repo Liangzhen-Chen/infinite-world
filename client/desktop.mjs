@@ -52,7 +52,7 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
   grip.onkeydown=e=>{if(e.key.startsWith('Arrow'))remember(sidebar.clientWidth+(e.key==='ArrowLeft'?24:-24));};
 
   let view, level='street', cursor, focus, lastReply, trail, moving=false, destination;
-  let running=false, rendering=false, lastSite, lastTown, traded, pendingTrade;
+  let arrivals,running=false, rendering=false, lastSite, lastTown, traded, pendingTrade;
   const held=new Map(), addOns=new Map();
   const panel=code=>main.querySelector('#uitok_blk_'+code);
   const scroll=el=>el?.scrollIntoView({block:'start'});
@@ -151,12 +151,21 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
     }
     const speech=node('blockquote','speech'), facts=section('facts','surroundings'), choices=section('choices','options');
     const offers=view.offers.filter(o=>person?person.listings.includes(o.id):o.place===view.here.place);
-    const lead=view.now.weather?.precipMm>0?t('rainGreeting'):night()===null?name(view.now.weather?.state):t(night()?'nightGreeting':'dayGreeting');
+    const light=night()===null?'':t(night()?'nightGreeting':'dayGreeting');
+    const lead=[light,view.now.weather?.precipMm>0?t('weather',name(view.now.weather.state)):null].filter(Boolean).join(' · ');
     const reply=traded&&person?.id===traded?'deal':offers.length?'selling':person?.activity==='idle'?'greet':'busy';
     const talk=addOns.get('narrator')?.render;
     speech.textContent=person?talk?.({person,offers,now:view.now})??
       (person.activity==='sleeping'?t('silent'):t('tale',lead,t(reply))):[lead,name(view.scene.facility),name(view.here.place)].filter(Boolean).join(' · ');
     if(person)facts.append(node('p','',t(person.activity)));
+    if(focus.crowd){
+      const crowd=node('div','crowd');
+      for(const p of [...view.scene.people].sort((a,b)=>b.listings.length-a.listings.length)){
+        const b=button(name(p.id,t('unseen')),()=>go({...p.pos,person:p.id}),p.listings.length?'stall':'visitor');
+        b.dataset.place=p.id;crowd.append(b);
+      }
+      facts.append(crowd);
+    }
     if(spec.markets.includes(view.scene.facility))facts.append(node('p','',t(view.scene.marketDay.open?'marketOpen':'marketShut')));
     const add=(a,selected,caption,edit=false)=>{
       const b=button(caption,()=>submit(a,selected,edit));b.dataset.op=a.op;choices.append(b);
@@ -207,12 +216,12 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
       nearby.append(button(t('inspect'),()=>{focus={};conversation();},'inspect'));
       for(const exit of s.scene.exits) {
         const glyph=exit.dx>0?'→':exit.dx<0?'←':exit.dy>0?'↑':'↓';
-        const b=button(glyph+' '+(exit.id===s.settlement.id?t('out'):name(exit.id)),()=>go(exit),'exit');
+        const b=button(glyph+' '+(exit.id===s.settlement.id?t(s.settlement.districts.length?'out':'outskirts'):name(exit.id)),()=>go(exit),'exit');
         b.dataset.place=exit.id;nearby.append(b);
       }
-      for(const p of view.scene.people.filter(p=>p.listings.length)){
-        nearby.append(button(name(p.id,t('offers')),()=>go({...p.pos,person:p.id}),'stall'));
-      }
+      if(view.scene.people.length)nearby.append(button(t('crowd',view.scene.people.length),()=>{
+        focus={crowd:true};conversation();dialogue.scrollTop=0;
+      },'company'));
     }
     road.hidden=!travel;
     if(travel){
@@ -232,15 +241,20 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
       pose.x=p.x+(q.x-p.x)*f;pose.y=p.y+(q.y-p.y)*f;pose.stride=3*Math.sin(at*Math.PI);
       if(at>=trail.points.length-1)trail=null;
     }
-    const theme={...spec,name,night:night()}, dpr=Math.min(2,viewport.devicePixelRatio);
+    if(arrivals){arrivals.f=Math.min(1,(now-arrivals.start)/450);if(arrivals.f===1)arrivals=null;}
+    const theme={...spec,name,night:night(),arrivals}, dpr=Math.min(2,viewport.devicePixelRatio);
     cursor=paintMap(canvas,view,level,pose,theme,dpr);
     if(level==='street')paintMap(mini,view,'mini',pose,theme,dpr);
     const markers=[], spaced=[];
-    for(const h of cursor.hits){
+    // Keep labels close to their owners. The complete local roster remains
+    // available in the crowd drawer, even at a packed market.
+    for(const h of cursor.hits.sort((a,b)=>Number(b.kind==='seller')-Number(a.kind==='seller'))){
       const marker=button(h.caption,()=>go(h.target),'pin '+h.kind);
       if(['seller','resident','door'].includes(h.kind)){
         const size=Math.max(42,h.caption.length*15+17);
-        while(spaced.some(o=>Math.abs(o.x-h.x)<(o.size+size)/2&&Math.abs(o.y-h.y)<25))h.y-=26;
+        const shift=[0,1,2,3].find(i=>h.y-i*26>14&&!spaced.some(o=>Math.abs(o.x-h.x)<(o.size+size)/2&&Math.abs(o.y-h.y+i*26)<25));
+        if(shift===undefined)continue;
+        h.y-=shift*26;
         spaced.push({...h,size});
       }
       marker.style.left=h.x+'px';marker.style.top=h.y+'px';
@@ -250,7 +264,7 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
       markers.push(marker);
     }
     pins.replaceChildren(...markers);
-    if(trail&&!rendering){
+    if((trail||arrivals)&&!rendering){
       rendering=true;
       viewport.requestAnimationFrame(()=>{rendering=false;draw();});
     }
@@ -293,7 +307,7 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
         const goal=destination??{x:pos.x+dir[0]*3,y:pos.y+dir[1]*3};
         if(goal.x===pos.x&&goal.y===pos.y){
           destination=null;
-          if(goal.place||goal.person){focus=goal;conversation();}
+          if(goal.place||goal.person){focus=goal;conversation();dialogue.scrollTop=0;}
           break;
         }
         const action=row('walk');
@@ -305,7 +319,7 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
         if(destination===goal&&next.spatial.scene.pos.x===pos.x&&next.spatial.scene.pos.y===pos.y){
           destination=null;break;
         }
-        if(destination===goal&&next.spatial.settlement.buildings.some(b=>!b.id&&goal.x>=b.x&&goal.x<b.x+b.width&&goal.y>=b.y&&goal.y<b.y+b.depth))destination=null;
+        if(destination===goal&&lastReply?.pathDone&&!goal.place&&!goal.person)destination=null;
         const segment=trail;
         if(segment)await delay(Math.max(0,segment.dt*(segment.points.length-1)-30));
       }
@@ -333,7 +347,7 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
     lastReply=reply;
     if(!details())return;
     traded=null;
-    if(reply.result!=='ok'){say(name(reply.facts?.reason,name(reply.code,t('failed'))));return;}
+    if(reply.result!=='ok'){pendingTrade=null;say(name(reply.facts?.reason,name(reply.code,t('failed'))));return;}
     if(reply.trail){
       const points=[details().scene.pos,...reply.trail];
       trail={points,start:viewport.performance.now(),dt:Math.min(83,640/points.length)};
@@ -345,12 +359,25 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
     pendingTrade=null;
   }
   function update(next){
+    // Interpolate only witnessed movement within the current scene.
+    // Newly visible arrivals start at this building's own threshold.
+    arrivals=null;
+    if(view?.scene&&next.scene&&view.here.place===next.here.place&&view.now.minute<next.now.minute){
+      const prior=new Map(view.scene.people.map(p=>[p.id,p.pos]));
+      const door=next.spatial.settlement.buildings.find(b=>b.id===next.here.place)?.door;
+      const from=new Map();
+      for(const p of next.scene.people){
+        const old=prior.get(p.id)??door;
+        if(old&&(old.x!==p.pos.x||old.y!==p.pos.y))from.set(p.id,old);
+      }
+      if(from.size)arrivals={from,start:viewport.performance.now()};
+    }
     view=next;
     root.classList.add('visual');
     root.classList.toggle('opening',!view.self);
     root.classList.toggle('inworld',!!details());
     stage.hidden=tools.hidden=!details();
-    if(!details()){running=false;held.clear();destination=null;return;}
+    if(!details()){running=false;held.clear();destination=null;lastSite=lastTown=undefined;trail=focus=null;entries.replaceChildren();return;}
     if(!lastTown)scroll(stage);
     if(!lastTown||lastTown!==details().county.from){
       level='street';focus=null;trail=null;

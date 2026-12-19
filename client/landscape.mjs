@@ -143,7 +143,8 @@ export function paintMap(canvas,view,level,pose,theme,dpr) {
   const ratio=street?.73:1;
   const core=countyMap?[]:town.districts.map(d=>d.pos).concat(town.buildings.map(b=>b.door));
   const bounds=countyMap?county.towns.map(t=>t.pos):core.flatMap(p=>[{x:p.x-n*.59,y:p.y-n*.6},{x:p.x+n*.59,y:p.y+n*.6}]);
-  if(!countyMap&&!town.districts.length)bounds.push(...tiles.filter(t=>t.cover.length));
+  if(!countyMap&&!town.districts.length)for(const tile of tiles.filter(t=>t.cover.length))bounds.push(tile,{x:tile.x+n,y:tile.y+n});
+  if(!countyMap&&pose)bounds.push(pose);
   if(!bounds.length)bounds.push(pose);
   const cam=street?{...pose,z:Math.max(8,Math.min(17,w/80,h/46))}:fit(bounds,w,h,mini?12:135,ratio);
   const z=cam.z, sy=z*ratio, hits=[];
@@ -163,7 +164,7 @@ export function paintMap(canvas,view,level,pose,theme,dpr) {
     for(const [u,v,a] of relief){
       const [x,y]=xy({x:u,y:v}),f=(a-min)/(max-min||1);
       const tone=g.createRadialGradient(x,y,0,x,y,size*1.32);
-      tone.addColorStop(0,'hsla('+(96-57*f)+' 27% '+(66-24*f)+'% / .54)');
+      tone.addColorStop(0,'hsla('+(100-65*f)+' 30% '+(71-33*f)+'% / .78)');
       tone.addColorStop(1,'#b7a87600');
       rect(tone,x-size*1.4,y-size*1.4,size*2.8,size*2.8);
       const east=height.get([u+span,v].join())??a, north=height.get([u,v+span].join())??a;
@@ -175,10 +176,19 @@ export function paintMap(canvas,view,level,pose,theme,dpr) {
         line('#503e2d8a',1,[x-d,y],[x,y-up],[x+d,y]);
       }
     }
-    for(const [u,v] of water){
-      const [x,y]=xy({x:u,y:v});
-      rect('#457b79',x,y-n*z,n*z+1,n*z+1);
+    // Ordered water cells retain their true bends and breaks. Round the
+    // painted banks without joining disconnected tributaries.
+    g.save();g.lineCap='round';g.lineJoin='round';
+    for(const [ink,width] of [['#bcb882',1.34],['#e3d6a5',1.1],['#3e7878',.96],['#649592',.69],['#9fbba6',.08]]){
+      let last;
+      for(const [u,v] of water){
+        const p=xy({x:u+n/2,y:v+n/2});
+        if(last&&Math.hypot(p[0]-last[0],p[1]-last[1])<=n*z*1.42)line(ink,n*z*width,last,p);
+        else oval(ink,...p,n*z*width/2);
+        last=p;
+      }
     }
+    g.restore();
   }
   const heights=new Map(tiles.map(t=>[[t.x,t.y].join(),t.z]));
   const written=new Set();
@@ -192,11 +202,16 @@ export function paintMap(canvas,view,level,pose,theme,dpr) {
     wash.addColorStop(0,fill);wash.addColorStop(1,t.wet?'#457373':t.cover.length?'#868b56':'#a3a16a');
     rect(wash,x,y-b,a+1,b+1);
     if(t.cover.length&&a>8){
-      for(let j=0;j<a;j+=Math.max(4,z*3)){
+      const tilt=noise(t.x,t.y);
+      g.save();g.beginPath();g.rect(x,y-b,a,b);g.clip();
+      rect(tilt>.5?'#fdf2a61a':'#83572917',x,y-b,a,b);
+      g.translate(x+a/2,y-b/2);g.rotate(tilt*.24-.12);g.translate(-x-a/2,-y+b/2);
+      for(let j=-a*.1;j<a*1.1;j+=Math.max(4,z*3)){
         if(theme.biome[t.cover[0]]?.trees) {
           for(let k=0;k<b;k+=Math.max(4,z*3))oval('#455c35',x+j,y-k,Math.max(1,z));
-        }else line('#503d2538',Math.max(1,z*.35),[x+j,y],[x+j,y-b]);
+        }else line('#503d2538',Math.max(1,z*.35),[x+j,y+b*.1],[x+j,y-b*1.1]);
       }
+      g.restore();
     }
     if(t.wet)for(const [dx,dy] of [[1,0],[0,1],[-1,0],[0,-1]]){
       const shore=tiles.find(r=>r.x===t.x+dx*n&&r.y===t.y+dy*n);
@@ -310,10 +325,17 @@ export function paintMap(canvas,view,level,pose,theme,dpr) {
       pin(d.pos,d.pos,theme.name(d.id),'district',-15);
     }
     if(street){
-      for(const p of view.scene.people){
-        const [x,y]=xy(p.pos);
-        person(s,x,y,['#762f28','#445775','#735538','#60495f'][Math.floor(noise(p.pos.x,p.pos.y)*4)],0,false);
-        pin(p.pos,{...p.pos,person:p.id},theme.name(p.id),p.listings.length?'seller':'resident',-44);
+      const present=new Set();
+      for(const p of [...view.scene.people].sort((a,b)=>b.listings.length-a.listings.length)){
+        const key=[p.pos.x,p.pos.y].join();
+        if(present.has(key))continue;
+        present.add(key);
+        const start=theme.arrivals?.from.get(p.id);
+        const f=start?theme.arrivals.f:1;
+        const at=start?blend(start,p.pos,f):p.pos;
+        const [x,y]=xy(at);
+        person(s,x,y,['#762f28','#445775','#735538','#60495f'][Math.floor(noise(p.pos.x,p.pos.y)*4)],start?Math.sin(f*Math.PI*4)*2:0,false);
+        pin(at,{...p.pos,person:p.id},theme.name(p.id),p.listings.length?'seller':'resident',-44);
       }
       if(theme.night){
         rect('#10274073',0,0,w,h);
