@@ -32,6 +32,11 @@ impl Game{
 
     pub fn write_take(&mut self,c:&County,id:&str,leg:Leg)->Result<(),Refusal>{
         if !c.products.needs_vessel(&leg.resource){return self.ledger.post(c,&[leg]);}
+        #[cfg(test)]
+        let source=match &leg.from{
+            Source::Field(unit,stock)=>(unit.clone(),stock.clone(),self.ledger.reserves[unit][stock],leg.qty,leg.resource.clone()),
+            _=>unreachable!()
+        };
         let actor=&self.actors[id];
         let mut used=Vec::new();
         let mut before=0;
@@ -121,6 +126,13 @@ impl Game{
             if let Some(inst)=inst{actor.body.holdings.retain(|e|e["subject"]!=inst);}
             if let Some((_,n))=actor.recall.wants.iter_mut().find(|(k,_)|*k==g){*n=(*n).max(had);}
             else{actor.recall.wants.push((g,had));}
+        }
+        #[cfg(test)]
+        {
+            let (unit,stock,was,qty,name)=source;
+            assert_eq!(was-self.ledger.reserves[&unit][&stock],qty);
+            let held=self.ledger.carried(id).filter(|l|l.resource==name).map(|l|l.qty).sum::<i128>();
+            assert_eq!(held+spill,before+qty);
         }
         Ok(())
     }

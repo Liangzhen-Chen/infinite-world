@@ -122,6 +122,10 @@ impl Session {
                 expected.severity=need.severity;
                 if *need!=expected||!(0..=UNIT).contains(&need.severity){return Err(CORRUPT);}
             }
+            if let Some((start,values))=&a.anchor{
+                if *start<c.at||*start>=a.settled||a.lost||values.len()!=b.needs.len()||
+                    values.iter().any(|s|!(0..=UNIT).contains(s))||a.body_at(c,a.settled).needs!=b.needs{return Err(CORRUPT);}
+            }
             if let Some(x)=&a.activity{
                 if x.started>now||x.started<c.at||x.due<=x.started||x.due>=(1i64<<53){return Err(CORRUPT);}
                 if !x.extra.is_empty(){

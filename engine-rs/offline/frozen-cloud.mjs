@@ -31,7 +31,8 @@ const market=c.parameters.market;
 const people=Object.keys(s.minds).length+1;
 const log=row=>console.log(JSON.stringify(row));
 log({node:process.version,residents:residents.length,manifest,slots,people,market,mode,days,at:c.at,minutesPerDay:c.day});
-let day,trace,seen;
+let day,trace,seen,readEntry;
+const started=new Map();
 const path=process.env.COUNTY_TRACE;
 const count=(table,k)=>{table[k]=(table[k]??0)+1;};
 // 首次挂单与首次成交才建立各自的账簿。初始序号与冻结 bookOf / logOf 一致。
@@ -41,6 +42,10 @@ const book=()=>(s.tradeOffers??empty).offers;
 const trades=()=>(s.tradeLog??empty).next;
 // 只替换外层调度回调，委托给原装配的闭包，保留同一状态、日志、处理次序和全部写者。
 const watched={...e,advance:(...args)=>advance(watched,...args),agenda:{...e.agenda,decide(state,id,at){
+  for(;readEntry<logBook.entries.length;readEntry++){
+    const x=logBook.entries[readEntry];
+    if(x.actor&&x.ok===false)day.rejections.push([at,x.actor,x.code,started.get(x.actor)]);
+  }
   const prior=book(),seq=next();
   const result=e.agenda.decide(state,id,at);
   day.decisions++;
@@ -68,7 +73,15 @@ const watched={...e,advance:(...args)=>advance(watched,...args),agenda:{...e.age
     }
   }
   const row=[at,id,site,op,a?.due??state.minds[id]?.wake??null,next()-seq,orders];
-  trace.push(JSON.stringify(row));
+  const effect=a?.effects[0];
+  if(a)started.set(id,[at,a.due,effect]);
+  else started.delete(id);
+  if(op==='take'){
+    const src=c.sources[effect.place].find(x=>x.stock===effect.stock);
+    count(day.draws,src.product);
+    if(src.vessel)day.takeVessel++;else day.takeSolid++;
+  }
+  trace.push(JSON.stringify([...row,effect]));
   if((op==='take'||op==='craft')&&!day.first[op])day.first[op]=row;
   return result;
 }}};
@@ -76,7 +89,8 @@ for(let date=0;date<days+Number(mode==='--through-day');date++){
   const from=s.clock.minute,seq=next(),sales=trades();
   seen=new Set();
   trace=[];
-  day={date,from,decisions:0,atMarket:0,withOrders:0,withJob:0,actions:{},post:0,counter:0,renew:0,accept:0,wanted:{},orders:{},first:{}};
+  readEntry=logBook.entries.length;
+  day={date,rejections:[],takeVessel:0,takeSolid:0,draws:{},from,decisions:0,atMarket:0,withOrders:0,withJob:0,actions:{},post:0,counter:0,renew:0,accept:0,wanted:{},orders:{},first:{}};
   const start=performance.now();
   const out=advanceRequest(watched,s,logBook,c.day);
   const seconds=(performance.now()-start)/1000;
@@ -85,6 +99,7 @@ for(let date=0;date<days+Number(mode==='--through-day');date++){
   assert.equal(s.clock.minute,from+c.day);
   day.work=day.actions.take??0;
   day.craft=day.actions.craft??0;
+  assert.equal(day.work,day.takeVessel+day.takeSolid);
   assert.equal(day.decisions,Object.values(day.actions).reduce((sum,n)=>sum+n,0));
   assert.equal(trace.length,day.decisions);
   assert.equal(next()-seq,day.post+day.counter);

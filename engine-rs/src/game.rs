@@ -39,6 +39,9 @@ pub struct Actor {
     pub autonomous: Option<i64>,
     pub wake: Option<i64>,
     pub settled: i64,
+    // 决策投影不能切碎真实结算间隔。保留最近一次节拍、摄入或睡眠起止的八位定点值。
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub anchor:Option<(i64,Vec<i64>)>,
     pub activity: Option<Activity>,
     pub lost: bool,
     pub reshape: Option<crate::reshape::Reshape>,
@@ -94,10 +97,31 @@ impl Actor {
     pub fn away(&self) -> bool {
         self.lost || self.activity.as_ref().is_some_and(|a| matches!(a.action, Action::Sleep | Action::Walk {..}))
     }
+    fn rewind(body:&mut Body,at:i64,anchor:&Option<(i64,Vec<i64>)>)->i64{
+        if let Some((start,values))=anchor{
+            for (n,&s) in body.needs.iter_mut().zip(values){n.severity=s;}
+            return *start;
+        }
+        at
+    }
+
+    pub fn project_body(&mut self,c:&County,at:i64,sleeping:bool,commit:bool){
+        if self.settled!=at{
+            let start=Self::rewind(&mut self.body,self.settled,&self.anchor);
+            if !commit&&self.anchor.is_none(){
+                self.anchor=Some((start,self.body.needs.iter().map(|n|n.severity).collect()));
+            }
+            self.body.settle(at-start,c.day,sleeping);
+            self.settled=at;
+        }
+        if commit{self.anchor=None;}
+    }
+
     pub fn body_at(&self, c: &County, now: i64) -> Body {
         let mut body = self.body.clone();
         if !self.lost {
-            body.settle(now-self.settled,c.day,self.activity.as_ref().is_some_and(|a| matches!(a.action,Action::Sleep)));
+            let start=Self::rewind(&mut body,self.settled,&self.anchor);
+            body.settle(now-start,c.day,self.activity.as_ref().is_some_and(|a| matches!(a.action,Action::Sleep)));
         }
         body
     }
@@ -190,7 +214,7 @@ impl Game {
             body:r.body.clone(), site:r.place.clone(), pos:r.pos.clone(), home:r.home.clone(),
             recall:crate::memory::Recall{wants:r.wants.iter().filter_map(|(key,qty)|c.items.iter().find(|(_,it)|it.item==*key).map(|(name,_)|(c.products.id[name],*qty))).collect(),buffer:Some(r.buffer),market:r.market.as_ref().and_then(|site|c.geo.by_name.get(site)).copied(),..Default::default()},
             known:r.known.iter().cloned().collect(), memory:r.memory.clone(), observations:vec![],familiar:vec![],trials:vec![],location:c.geo.by_name[&r.place],
-            autonomous:Some(r.since),wake:r.wake,settled:c.at,activity:None,lost:false,reshape:None
+            autonomous:Some(r.since),wake:r.wake,settled:c.at,anchor:None,activity:None,lost:false,reshape:None
         })).collect()
     }
 
@@ -223,7 +247,7 @@ impl Game {
         let mut actors=Self::residents(c);
         actors.insert(subject.clone(),Actor{body,site:home.clone(),pos:pos.clone(),home:Some(home.clone()),
             recall:Default::default(),
-            known,memory:json!({}),observations:vec![],familiar:vec![],trials:vec![],location:c.geo.by_name[home],autonomous:None,wake:None,settled:c.at,
+            known,memory:json!({}),observations:vec![],familiar:vec![],trials:vec![],location:c.geo.by_name[home],autonomous:None,wake:None,settled:c.at,anchor:None,
             activity:None,lost:false,reshape:None});
         let mut created = template.created.clone();
         created[subject]["props"]["pos"]=json!(pos);

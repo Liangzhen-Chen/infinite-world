@@ -6,7 +6,7 @@ import {isDeepStrictEqual} from 'node:util';
 import {c} from './browser.mjs';
 const [rust,js]=process.argv.slice(2);
 const read=path=>createInterface({input:createReadStream(path)});
-const rows=new Map(),counts={},points={};
+const rows=new Map(),counts={},points={},effects=new Map();
 const tag=p=>{
   const a=p.action;
   if(!a)return 'idle';
@@ -14,7 +14,7 @@ const tag=p=>{
   if(a.Work)return 'take';
   return (typeof a==='string'?a:Object.keys(a)[0]).toLowerCase();
 };
-let first,firstTake,matched=0,decisions=0;
+let first,firstTake,firstAmount,matched=0,decisions=0;
 const mismatch=(at,actual,frozen,more)=>{
   if(!first||at<first.at)first={at,actual,frozen,...more};
 };
@@ -25,6 +25,7 @@ for await(const line of read(js)){
   const key=JSON.stringify([at,id]);
   assert.ok(!rows.has(key));
   rows.set(key,row.slice(0,5));
+  effects.set(key,row[7]);
   if(op==='take')firstTake??=row;
 }
 assert.ok(firstTake);
@@ -39,6 +40,9 @@ for await(const line of read(rust)){
   const frozen=rows.get(k);
   decisions++;
   counts[op]=(counts[op]??0)+1;
+  const effect=effects.get(k);
+  const amount=p.action?.Ingest?.qty??p.action?.Stow?.qty;
+  if(!firstAmount&&effect?.qty!=null&&Number(effect.qty)!==amount)firstAmount={at,id,p,effect};
   const work=p.action?.Work;
   if(work){
     const src=c.sources[work.point].find(x=>x.stock===work.stock);
@@ -46,7 +50,7 @@ for await(const line of read(rust)){
     points[key]=(points[key]??0)+1;
   }
   if(isDeepStrictEqual(actual,frozen))matched++;
-  else mismatch(at,actual,frozen??null,{previous:previous.get(id),p,needs:d.needs.filter(n=>n.felt),
+  else mismatch(at,actual,frozen??null,{previous:previous.get(id),p,effect,needs:d.needs,
     routes:d.trips.map(t=>t.slice(1,4)),picking:d.picking});
   rows.delete(k);
   previous.set(id,actual);
@@ -54,4 +58,4 @@ for await(const line of read(rust)){
 for(const row of rows.values())mismatch(row[0],null,row);
 assert.equal(previous.size,Object.keys(c.residents).length);
 assert.ok(decisions>0&&size>0&&counts.take>0);
-console.log('FROZEN-VS-RUST',JSON.stringify({size,decisions,matched,counts,points,firstTake,first:first??null}));
+console.log('FROZEN-VS-RUST',JSON.stringify({size,decisions,matched,counts,points,firstTake,firstAmount,first:first??null}));

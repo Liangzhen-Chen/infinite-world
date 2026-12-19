@@ -226,8 +226,7 @@ impl Game {
         if actor.lost && !matches!(action,Action::Await){return Err(DENIED);}
         if matches!(action,Action::Sleep) {
             actor.sweep(&c.parameters,self.minute);
-            actor.body.settle(self.minute-actor.settled,c.day,false);
-            actor.settled=self.minute;
+            actor.project_body(c,self.minute,false,true);
         }
         actor.wake=None;
         let leaving=matches!(action,Action::Sleep|Action::Walk{..});
@@ -310,6 +309,7 @@ impl Game {
                 self.ledger.post(c,&[Leg{from,resource:resource.clone(),qty:n as i128,to:None}])?;
                 let a=self.actors.get_mut(id).unwrap();
                 let item=&c.items[&resource];
+                a.project_body(c,self.minute,false,true);
                 a.body.consume(self.minute,n,&item.supply[&a.body.species],&item.volumes,&c.parameters.emptying);
                 if receipt{facts=json!({"qty":n,"asked":qty});}
             }

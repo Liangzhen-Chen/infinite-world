@@ -13,8 +13,7 @@ impl Game{
         let a=&mut self.actors[i];
         if a.lost || a.settled==self.minute{return Ok(());}
         let sleeping=a.activity.as_ref().is_some_and(|x|matches!(x.action,Action::Sleep));
-        a.body.settle(self.minute-a.settled,c.day,sleeping);
-        a.settled=self.minute;
+        a.project_body(c,self.minute,sleeping,sleeping||self.minute%c.parameters.tick==0);
         if a.body.fatal(){self.terminate(c,&self.names.clone()[i.0])?;}
         Ok(())
     }

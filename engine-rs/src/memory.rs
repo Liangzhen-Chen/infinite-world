@@ -134,13 +134,25 @@ impl Game{
         }
         let Some((site,need))=a.recall.goal.take() else{return};
         if site!=a.location||!felt(&a.body.needs[need]){return;}
-        let Some(k)=a.trials.iter().position(|t|t.site==site&&t.need==need&&t.seen.fresh(&c.parameters,self.minute)) else{return};
+        let previous=a.trials.iter().position(|t|t.site==site&&t.need==need&&t.seen.fresh(&c.parameters,self.minute));
         let view=self.local_goods(c,id);
         let one=|name:&str|c.items.get(name).is_some_and(|it|it.supply[&view.body.species].get(&view.body.needs[need].id).is_some_and(|v|*v>0));
         let success=view.lots.iter().any(|(_,l)|l.qty>0&&one(&l.resource))||
             view.here.iter().any(|s|s.available>0&&one(&s.row.product));
+        if previous.is_none(){
+            // 初次前往村里的共知取用点也有一次亲历。仅在已知地点且针对本次需要时建立。
+            let a=&self.actors[index];
+            let home=(a.home.as_ref()==Some(&a.site)).then(||view.lots.iter().map(|(_,l)|l.resource.as_str()).filter(|k|one(k)).min()).flatten();
+            let tap=c.geo.direct[site.0].iter().map(|&i|c.geo.source(i).1.product.as_str()).find(|r|a.familiar.binary_search(&site).is_ok()&&one(r));
+            let Some(resource)=home.or(tap).map(str::to_owned) else{return};
+            let a=&mut self.actors[index];
+            a.trials.retain(|t|t.site!=site||t.need!=need);
+            a.trials.push(crate::game::Experience{site,need,resource,seen:Trace{minute:self.minute,repeats:0},
+                stuck:(!success).then(||a.body.gravity(need)),won:i64::from(success),lost:i64::from(!success)});
+            return;
+        }
         let a=&mut self.actors[index];
-        let trial=&mut a.trials[k];
+        let trial=&mut a.trials[previous.unwrap()];
         if success{trial.won+=1;trial.stuck=None;}
         else{trial.lost+=1;trial.stuck=Some(a.body.gravity(need));}
         trial.seen.revisit(&c.parameters,self.minute);

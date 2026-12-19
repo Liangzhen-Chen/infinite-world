@@ -106,6 +106,7 @@ impl Game{
         let a=self.actors.get_mut(id).unwrap();
         a.reshape=immortal.then_some(rec);
         a.lost=true;
+        a.anchor=None;
         a.wake=None;
         a.activity=None;
         a.body.meals.clear();

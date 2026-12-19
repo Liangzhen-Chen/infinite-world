@@ -32,6 +32,7 @@ const totals={rows:0,covered:0,routeSetsChanged:0,changes:0,duration:0,kind:0,ro
 const add=(o,k)=>{o[k]=(o[k]??0)+1;};
 const observations=new Map();
 const checked=new Set();
+const inFlight=new Map(),moves=new Map();
 const log=(label,x)=>console.log('CHOICE',label,JSON.stringify(x,(_,v)=>typeof v==='bigint'?String(v):v));
 let first,firstSwitch,firstRoom;
 
@@ -180,7 +181,19 @@ function score(d,body,stage){
     if(!pick)for(const lot of [null,...vessels])for(const [site,place,minutes,products,stored] of routes){
       const seen=d.recall.find(([i,j,,,,fresh])=>i===site&&j===n.i&&(stage<2||fresh));
       const trip={place,minutes,lot,products,won:seen?.[3]??0,lost:seen?.[4]??0};
-      for(const resource of [...products,...(seen?[seen[2]]:[]),...stored])meal(resource,null,Infinity,trip);
+      if(stage===8){
+        const gravity=i=>{
+          const m=body.needs[i],j=body.needs.findIndex(x=>x.id===m.overflow);
+          return m.marks.filter(k=>k<=d.needs[i].s).length+(j<0?0:gravity(j));
+        };
+        if(seen?.[6]!=null&&gravity(n.i)<=seen[6])continue;
+        if(c.sources[place]?.length&&!products.length)continue;
+        const helps=r=>Object.hasOwn(c.items[r]?.supply[body.species]??{},n.id);
+        const home=c.residents[d.id].home===place?
+          [...d.lots.filter(l=>l.owner===d.id).map(l=>l.resource),...d.personal,...d.house].sort().find(helps):null;
+        const resource=seen?.[2]??home??(c.residents[d.id].known.includes(place)?products.find(helps):null);
+        if(resource)meal(resource,null,Infinity,trip);
+      }else for(const resource of [...products,...(seen?[seen[2]]:[]),...stored])meal(resource,null,Infinity,trip);
     }
     if(pick&&(!best||pick.benefit*best.den>best.benefit*pick.den))best=pick;
   }
@@ -232,6 +245,34 @@ function checkFrozen(d,body,choice){
 for await(const line of createInterface({input:createReadStream(process.env.COUNTY_DECISIONS)})){
   const d=JSON.parse(line), body=c.residents[d.id].body;
   totals.rows++;
+  for(const l of d.lots){
+    assert.ok(l.owner===d.id||body.household.includes(l.owner)&&l.place===d.site&&d.site===c.residents[d.id].home);
+    assert.ok(l.place===null||l.place===d.site);
+  }
+  const previous=moves.get(d.id);
+  if(previous){
+    const {due,instance,owner,place}=previous;
+    assert.equal(d.at,due);
+    const landed=d.lots.filter(l=>l.instance===instance);
+    assert.equal(landed.length,1);
+    assert.equal(landed[0].owner,owner);
+    assert.equal(landed[0].place,place);
+    moves.delete(d.id);
+    if(inFlight.get(instance)===due)inFlight.delete(instance);
+    add(totals,'landed');
+  }
+  const move=d.actual.action?.Stow;
+  if(move){
+    const l=d.lots.find(l=>move.owner===l.owner&&keyOf(l)===move.key);
+    assert.ok(l);
+    if(l.instance){
+      assert.equal(move.qty,1);
+      assert.ok(!inFlight.has(l.instance)||inFlight.get(l.instance)<=d.at);
+      const owner=move.to??d.id,place=move.direction==='pick'?null:d.site;
+      moves.set(d.id,{due:d.at+d.actual.time,instance:l.instance,owner,place});
+      inFlight.set(l.instance,d.at+d.actual.time);
+    }
+  }
   if(d.offers||d.actual.trade)continue; // 只归因不含交易的可比决策。
   const variants=stages.map((_,i)=>score(d,body,i));
   const initial=variants[0],final=variants.at(-1);
@@ -259,6 +300,8 @@ for await(const line of createInterface({input:createReadStream(process.env.COUN
 }
 assert.ok(totals.covered>0);
 assert.equal(totals.covered,totals.rows);
+for(const {due} of moves.values())assert.ok(due>c.at+c.day);
+assert.ok(totals.landed>0);
 assert.ok(totals.take>0&&totals.pick>0&&totals.put>0);
 log('coverage',{...totals,pieceChecks:checked.size,peopleWithChanges:firstByPerson.size});
 log('stages',{changes,transitions});

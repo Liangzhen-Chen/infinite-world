@@ -17,6 +17,8 @@ struct Belief<'a>{
     recipes:&'a Table<crate::data::Recipe>,
     craft:Vec<(&'a str,&'a crate::data::Recipe,i64)>,
     town:Option<Site>,
+    local_town:Option<Site>,
+    filled:Vec<(usize,crate::index::Good)>,
     picking:Vec<(&'a str,&'a str,i128)>,
     recall:&'a crate::memory::Recall,
     location:Site,
@@ -38,6 +40,8 @@ struct Trip<'a>{
     minutes:i64,
     landing:Cell,
     products:Vec<&'a str>,
+    common:bool,
+    hidden:bool,
     town:Option<Site>,
     tools:&'a [String],
 }
@@ -197,8 +201,17 @@ impl Game{
             kin
         }else{vec![]};
         let mut picking=vec![];
+        let mut filled=vec![];
+        if commerce&&c.parameters.market.hours(self.minute,c.day).1.is_some(){
+            for (index,&(key,lot)) in v.lots.iter().enumerate(){
+                if lot.place.is_none()||!c.items.get(&lot.resource).is_some_and(|it|!it.fits.is_empty()){continue;}
+                for leg in self.ledger.contents(c,&lot.owner,key,1)?{
+                    filled.push((index,c.products.id[&leg.resource]));
+                }
+            }
+        }
         let mut craft=vec![];
-        if commerce&&!v.body.needs.iter().any(|n|n.severity>0&&n.feel.is_some_and(|s|s<=n.severity)){
+        if commerce&&(a.recall.market==Some(a.location)||!v.body.needs.iter().any(|n|n.severity>0&&n.feel.is_some_and(|s|s<=n.severity))){
             for (name,recipe) in &c.recipes{
                 if let Some(skill)=a.body.score(c,&recipe.skill,self.minute).1{craft.push((name.as_str(),recipe,skill));}
             }
@@ -231,7 +244,8 @@ impl Game{
         }
         let room=v.body.room(self.minute,&c.parameters.emptying);
         let town=c.places[a.work_at(c)].town.as_ref().and_then(|n|c.geo.by_name.get(n)).copied();
-        Ok(Belief{view:v,kin,pantry,products:&c.products,scale:c.scale,recipes:&c.recipes,craft,tools:&c.places[&a.site].tools,town,picking,recall:&a.recall,location:a.location,room,memories:&a.trials,items:&c.items,parameters:&c.parameters,day:c.day,home:a.work_at(c),residence:a.home.as_deref(),trips:vec![],routes_ready:false,harvest})
+        let local_town=c.places[&a.site].town.as_ref().and_then(|n|c.geo.by_name.get(n)).copied();
+        Ok(Belief{view:v,filled,local_town,kin,pantry,products:&c.products,scale:c.scale,recipes:&c.recipes,craft,tools:&c.places[&a.site].tools,town,picking,recall:&a.recall,location:a.location,room,memories:&a.trials,items:&c.items,parameters:&c.parameters,day:c.day,home:a.work_at(c),residence:a.home.as_deref(),trips:vec![],routes_ready:false,harvest})
     }
 
     // 本地已能满足的需要不会使用异地方案。只在缺少本地选项时投影旅程。
@@ -270,7 +284,9 @@ impl Game{
             }
             if let Ok((time,landing))=c.walk(v.site,&a.pos,place,v.minute,v.speed){
                 let town=c.places[place].town.as_ref().and_then(|n|c.geo.by_name.get(n)).copied();
-                belief.trips.push(Trip{site,place,minutes:time.max(1),landing,products,town,tools:&c.places[place].tools});
+                let common=a.familiar.binary_search(&site).is_ok();
+                let hidden=!c.geo.direct[site.0].is_empty()&&products.is_empty();
+                belief.trips.push(Trip{site,place,minutes:time.max(1),landing,products,common,hidden,town,tools:&c.places[place].tools});
             }
         }
         belief.routes_ready=true;
@@ -281,7 +297,7 @@ impl Game{
         if !c.places.contains_key(&self.actors[id].site){return Err(UNKNOWN);}
         let memory=crate::phases::Phase::Memory.start();
         self.check_goal(c,id);
-        self.note_orders(c,id);
+        self.note_orders(c,id)?;
         drop(memory);
         loop{
             use crate::phases::Phase;
