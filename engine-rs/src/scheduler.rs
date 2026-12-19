@@ -16,7 +16,7 @@ fn guarded<T>(f:impl FnOnce()->Result<T,Refusal>)->Result<T,Refusal>{
 }
 
 impl Game{
-    // 只跟踪正在进行且依赖共享物资的活动。每次完整过账后按当前可达的所有替代原料重算，
+    // 只跟踪正在进行且依赖共享物资的活动。每次完整过账后按当前可达的替代原料和工具重算，
     // 不占库存，也不把开工时看见的批号当作唯一来源。保留当前分钟其他人的结算和决策。
     pub(crate) fn check_dependencies(&mut self,c:&County,watch:Option<&str>,settled:&mut Option<Outcome>)->Result<(),Refusal>{
         if self.dependent.is_empty(){return Ok(());}
@@ -27,7 +27,7 @@ impl Game{
             let Some(activity)=&self.actors[i].activity else{self.dependent.remove(&i);continue;};
             let Action::Craft{recipe,batches,..}=&activity.action else{continue;};
             let reason=match self.craft_inputs(c,id,&c.recipes[recipe],*batches){
-                Err(reason@"why_missing_input")=>reason,
+                Err(reason @ ("why_missing_input"|"why_missing_tool"))=>reason,
                 Err(e) if !crate::ledger::precondition(e)=>return Err(e),
                 _=>continue,
             };

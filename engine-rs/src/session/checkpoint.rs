@@ -150,7 +150,7 @@ impl Session {
                         &&c.sources.get(point).is_some_and(|v|v.iter().any(|s|&s.stock==stock)),
                     Action::Craft{recipe,batches,..}=>{
                         point.dependent.insert(i);
-                        *batches>0&&c.recipes.contains_key(recipe)
+                        *batches>0&&c.recipes.get(recipe).is_some_and(|r|point.craft_inputs(c,id,r,*batches).is_ok())
                     }
                     Action::Ingest{from,resource,qty}=>*qty>0&&c.items.contains_key(resource)&&match from{
                         Source::Craft=>false, Source::Lot(_,_)=>true,

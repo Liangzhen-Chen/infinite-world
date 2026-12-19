@@ -178,6 +178,7 @@ fn craft_input_eaten_while_working_and_menu_fault_recovery(){
     actor.autonomous=Some(s.data.residents[peer].since);
     actor.body.holdings.retain(|h|h["kind"]!=s.data.parameters.seat);
     fs::write("target/craft-before.json",s.encode(&web,0).unwrap()).unwrap();
+    fs::write("target/craft-zero.json",s.encode(&web,1).unwrap()).unwrap();
     fs::write("target/craft-case.json",json!({"maker":maker,"dt":dt,"duration":duration,
         "recipe":recipe,"act":act,"start":s.game.minute}).to_string()).unwrap();
     // 同样的原料变动对居民也生效，读档重建依赖，无需等到原定完工时刻。
@@ -199,7 +200,8 @@ fn craft_input_eaten_while_working_and_menu_fault_recovery(){
     let reply=s.dispatch("act",json!({"seat":maker,"route":"menu","body":{"payload":"act","act":act,
         "targets":{"recipe":recipe},"numbers":{"batches":1}}})).unwrap();
     assert_eq!(reply["result"],"rejected","{reply}");
-    assert_eq!(reply["code"],"E-ACT-PRECONDITION");
+    assert_eq!(reply["code"],"E-ACT-CRAFT-INPUT");
+    assert_eq!(reply["facts"],json!({"batches":0,"asked":1,"failed":0,"reason":"why_missing_input"}));
     assert_eq!(reply["facts"]["reason"],"why_missing_input");
     assert_eq!(reply["advancedMinutes"],dt);
     assert_eq!(s.game.minute,end);
@@ -319,6 +321,195 @@ fn shared_input_loss_pays_finished_batches_for_both_controls(){
         assert_eq!(g.actors[maker].activity.as_ref().unwrap().due,at+duration+1);
         verify(&g);
     }
+    tool_loss(&mut s,&sample,&place,&resource,each,duration);
+}
+
+// 隔离副本把现场一件固定设施改成同一实物的可搬批次。网页也使用这份副本，
+// 不让读档时的固定设施重新出现。原始 Day-0、世界表和宿主均不改动。
+fn mobile_fixture(s:&mut Session,place:&str,tool:&str){
+    let k=s.data.geo.by_name[place].0;
+    let tools=&mut s.data.places.get_mut(place).unwrap().tools;
+    let index=tools.iter().position(|x|x==tool).unwrap();
+    tools.remove(index);
+    s.data.geo.tools[k]=tools.clone();
+    s.data.geo.equipped[k]=!tools.is_empty();
+    let mut opening:Value=serde_json::from_slice(&fs::read("target/day0/state.json").unwrap()).unwrap();
+    let fixed=opening["county"]["places"][place]["tools"].as_array_mut().unwrap();
+    assert_eq!(fixed.remove(index),tool);
+    assert_eq!(json!(fixed),json!(tools));
+    let bytes=serde_json::to_vec(&opening).unwrap();
+    let mut manifest:Value=serde_json::from_slice(&fs::read("target/day0/manifest.json").unwrap()).unwrap();
+    s.d.manifest.state_digest=digest(&bytes);
+    manifest["stateDigest"]=json!(s.d.manifest.state_digest);
+    fs::create_dir_all("target/craft-site").unwrap();
+    fs::write("target/craft-site/state.json",bytes).unwrap();
+    fs::write("target/craft-site/manifest.json",manifest.to_string()).unwrap();
+}
+
+fn web_case(s:&Session,g:&Game,peer:&str,tag:&str,dt:i64){
+    let mut web=s.restore(&s.encode(g,1).unwrap()).unwrap();
+    web.seats.remove(peer);
+    let actor=web.actors.get_mut(peer).unwrap();
+    actor.autonomous=Some(s.data.residents[peer].since);
+    actor.body.holdings.retain(|h|h["kind"]!=s.data.parameters.seat);
+    assert_eq!(actor.activity.as_ref().unwrap().due,web.minute+dt);
+    fs::write(format!("target/craft-{tag}.json"),s.encode(&web,1).unwrap()).unwrap();
+    fs::write(format!("target/craft-{tag}-time.json"),json!({"at":web.minute,"dt":dt}).to_string()).unwrap();
+}
+
+fn tool_loss(s:&mut Session,sample:&Value,place:&str,resource:&str,each:i64,duration:i64){
+    use crate::ledger::{Leg,Source};
+    let maker=sample["seller"].as_str().unwrap();
+    let peer=sample["buyer"].as_str().unwrap();
+    let recipe=sample["recipe"].as_str().unwrap();
+    let at=s.game.minute;
+    let c=&s.data;
+    let plan=s.game.craft_plan(c,maker,recipe,3,at,None).unwrap();
+    let craft=Action::Craft{recipe:recipe.into(),batches:3,skill:plan.skill};
+    let tool=c.recipes[recipe].inputs.iter().flatten().filter(|o|!o.consumed&&o.qty==1)
+        .flat_map(|o|&o.items).find(|x|c.places[place].tools.contains(x)).unwrap().clone();
+    let res=c.products.name(c.products.physical[&tool]).to_owned();
+    assert_eq!(c.items[&res].item,tool);
+    let count=|c:&County,g:&Game|{
+        let fixed=c.places.values().flat_map(|p|&p.tools).filter(|x|*x==&tool).count();
+        let movable=g.ledger.goods.values().flat_map(|row|row.values()).filter(|l|l.resource==res).map(|l|l.qty).sum::<i128>();
+        fixed as i128+movable
+    };
+    let total=count(c,&s.game);
+    // 固定设施正常开工到期，不依赖可拾取批次。
+    let mut normal=s.restore(&s.encode(&s.game,0).unwrap()).unwrap();
+    normal.begin(c,maker,craft.clone(),at+duration).unwrap();
+    assert_eq!(normal.advance(c,at+duration,Some(maker)).unwrap()["batches"],3);
+    assert_eq!(count(c,&normal),total);
+    mobile_fixture(s,place,&tool);
+    let c=&s.data;
+    assert_eq!(count(c,&s.game),total-1);
+    assert_eq!(s.game.craft_plan(c,maker,recipe,3,at,None).err(),Some("why_missing_tool"));
+    assert_eq!(s.game.begin(c,maker,craft.clone(),at+duration),Err("why_missing_tool"));
+    assert!(s.game.actors[maker].activity.is_none()&&!s.game.dependent.contains(&s.game.actors.id(maker)));
+    s.game.ledger.post(c,&[Leg{from:Source::Craft,resource:res.clone(),qty:1,to:Some((maker.into(),Some(place.into())))}]).unwrap();
+    assert_eq!(count(c,&s.game),total);
+    let key=s.game.ledger.ground_at(place).find(|(_,l)|l.owner==maker&&l.resource==res&&l.qty==1).unwrap().0.clone();
+    let pick=Action::Stow{direction:Direction::Pick,owner:maker.into(),key:key.clone(),qty:1,to:None};
+    let saved=s.encode(&s.game,0).unwrap();
+    let mut web=s.restore(&saved).unwrap();
+    let take=c.parameters.stow_minutes;
+    web.begin(c,peer,pick.clone(),at+take).unwrap();
+    web_case(s,&web,peer,"tool",take);
+    let rule=&c.recipes[recipe];
+    let held=|g:&Game,id:&str,res:&str|g.ledger.held(id).filter(|(_,l)|l.resource==res).map(|(_,l)|l.qty).sum::<i128>();
+    for resident in [false,true]{
+        for (dt,done) in [(duration/4,0),(duration*3/4,2)]{
+            let mut g=s.restore(&saved).unwrap();
+            assert_eq!(dt*3/duration,done);
+            let plan=g.craft_plan(c,maker,recipe,3,at,None).unwrap();
+            assert_eq!(plan.minutes,duration);
+            assert_eq!(plan.failure,0);
+            if resident{
+                g.seats.remove(maker);
+                let actor=g.actors.get_mut(maker).unwrap();
+                actor.autonomous=Some(c.residents[maker].since);
+                actor.body.holdings.retain(|h|h["kind"]!=c.parameters.seat);
+            }
+            let before=g.ledger.opening_totals(c).unwrap();
+            let outputs:Vec<_>=rule.outputs.iter().map(|o|(&o.resource,held(&g,maker,&o.resource)+i128::from(done*o.qty))).collect();
+            let body=&g.actors[maker].body;
+            let base=body.skills[&rule.skill].stored;
+            let expected=if done==0{base}else{body.practice(c,recipe,done,at+dt).unwrap().1.stored};
+            assert_eq!(expected>base,done>0);
+            assert_eq!(held(&g,maker,resource),i128::from(3*each));
+            assert_eq!(held(&g,peer,&res),0);
+            let watch=(!resident).then_some(maker);
+            g.begin(c,maker,craft.clone(),at+duration).unwrap();
+            g.advance(c,at+dt-take,watch).unwrap();
+            let mut g=s.checked_state(serde_json::from_str(&serde_json::to_string(&g).unwrap()).unwrap()).unwrap();
+            assert_eq!(g.actors[maker].activity.as_ref().unwrap().due,at+duration);
+            g.begin(c,peer,pick.clone(),at+dt).unwrap();
+            let out=g.advance_outcome(c,if resident{at+dt}else{at+duration},watch);
+            assert_eq!(g.minute,at+dt);
+            let event=g.events.iter().find(|x|x["actor"]==maker&&x["reason"]=="why_missing_tool").unwrap();
+            assert_eq!(event["code"],"E-ACT-PRECONDITION");
+            assert_eq!(event["facts"],json!({"asked":3,"batches":done,"failed":0,"reason":"why_missing_tool"}));
+            if resident{
+                assert!(out.is_ok());
+                assert_eq!(g.actors[maker].wake,Some(at+dt+1));
+            }else{
+                let crate::scheduler::Rejection(reason,facts)=out.unwrap_err();
+                assert_eq!(reason,"why_missing_tool");
+                assert_eq!(facts,event["facts"]);
+            }
+            assert!(g.actors[maker].activity.is_none()&&g.actors[peer].activity.is_none());
+            assert!(!g.dependent.contains(&g.actors.id(maker)));
+            assert_eq!(g.craft_plan(c,maker,recipe,1,g.minute,None).err(),Some("why_missing_tool"));
+            let verify=|g:&Game|{
+                assert_eq!(held(g,maker,resource),i128::from((3-done)*each));
+                assert_eq!(held(g,maker,&res),0);
+                assert_eq!(held(g,peer,&res),1);
+                assert!(g.ledger.held(peer).any(|(_,l)|l.resource==res&&l.qty==1&&l.place.is_none()));
+                assert_eq!(count(c,g),total);
+                for &(name,qty) in &outputs{assert_eq!(held(g,maker,name),qty);}
+                assert_eq!(g.actors[maker].body.skills[&rule.skill].stored,expected);
+                assert_eq!(g.ledger.opening_totals(c).unwrap(),before);
+                assert_eq!(g.metrics.craft_interrupted,1);
+            };
+            verify(&g);
+            println!("CRAFT-TOOL {maker} autonomous={resident} duration={duration} dt={dt} skill={base}->{expected} tool={res} {event}");
+            g.begin(c,maker,Action::Wait,at+duration+1).unwrap();
+            g.advance(c,at+duration,None).unwrap();
+            assert_eq!(g.actors[maker].activity.as_ref().unwrap().due,at+duration+1);
+            verify(&g);
+        }
+    }
+    competing_batches(s,maker,peer,recipe,resource,each,&key,duration);
+}
+
+// 浏览器逐次提交，一个请求会同步走到停手。让同户另一人先开工两批，
+// 两人用同一份户存，先做完的两批消耗原料，另一人此时只做完了三批中的两批。
+fn competing_batches(s:&mut Session,maker:&str,peer:&str,recipe:&str,resource:&str,each:i64,key:&str,duration:i64){
+    let home=s.game.actors[maker].home.clone().unwrap();
+    assert_eq!(s.game.actors[peer].home.as_ref(),Some(&home));
+    let house=s.game.actors[maker].body.household.iter().find(|h|s.game.actors[peer].body.household.contains(h)).unwrap().clone();
+    let tool=s.game.ledger.goods[maker][key].resource.clone();
+    let raw=s.game.ledger.held(maker).find(|(_,l)|l.resource==resource&&l.place.is_some()).unwrap().0.clone();
+    stow(s,maker,Direction::Pick,maker,key,1);
+    stow(s,maker,Direction::Pick,maker,&raw,each*3);
+    go(s,maker,&home);
+    go(s,peer,&home);
+    for (res,n) in [(tool.as_str(),1),(resource,each*3)]{
+        let key=s.game.payment(maker,res,n).unwrap();
+        let action=Action::Stow{direction:Direction::Put,owner:maker.into(),key,qty:n,to:Some(house.clone())};
+        let end=s.game.minute+s.data.parameters.stow_minutes;
+        s.game.begin(&s.data,maker,action,end).unwrap();
+        s.game.advance(&s.data,end,Some(maker)).unwrap();
+    }
+    // 其余原料移到同户者个人手中。按正式扣料次序核实他会先用户存。
+    let stock:Vec<_>=s.game.ledger.held(&house).filter(|(_,l)|l.resource==resource&&l.place.as_ref()==Some(&home))
+        .map(|(k,l)|(k.clone(),i64::try_from(l.qty).unwrap())).collect();
+    let mut extra=stock.iter().map(|(_,n)|n).sum::<i64>()-each*4-each/2;
+    assert!(extra>=0);
+    for (k,n) in stock{
+        if extra==0{break;}
+        stow(s,peer,Direction::Pick,&house,&k,extra.min(n));
+        extra-=extra.min(n);
+    }
+    let c=&s.data;
+    let at=s.game.minute;
+    let first=s.game.craft_plan(c,peer,recipe,2,at,None).unwrap();
+    let used=first.legs.iter().filter(|l|matches!(&l.from,crate::ledger::Source::Lot(o,_) if o==&house)).map(|l|l.qty).sum::<i128>();
+    assert_eq!(used,i128::from(each*2));
+    let dt=duration*3/4;
+    assert!(first.minutes>=dt);
+    let end=at+first.minutes;
+    s.game.begin(c,peer,Action::Craft{recipe:recipe.into(),batches:2,skill:first.skill},end).unwrap();
+    s.game.advance(c,end-dt,None).unwrap();
+    assert_eq!(s.game.craft_plan(c,maker,recipe,3,s.game.minute,None).unwrap().minutes,duration);
+    web_case(s,&s.game,peer,"partial",dt);
+    let result=s.dispatch("act",json!({"seat":maker,"route":"menu","body":{"payload":"act","act":op(c,"craft"),
+        "targets":{"recipe":recipe},"numbers":{"batches":3}}})).unwrap();
+    assert_eq!(result["code"],"E-ACT-CRAFT-INPUT","{result}");
+    assert_eq!(result["advancedMinutes"],dt);
+    assert_eq!(result["facts"],json!({"reason":"why_missing_input","batches":2,"asked":3,"failed":0}));
+    println!("CRAFT-COMPETE {maker} {peer} {result}");
 }
 
 #[test]

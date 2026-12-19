@@ -58,6 +58,9 @@ pub struct Craft {
     pub facts:Value,
 }
 
+#[derive(Clone,Copy)]
+enum Tools { Required, VerifiedUntilStop }
+
 impl Game {
     // 与 planStow 的 pick 核对相同。开工按请求量，到期按此刻能实际交出的量重查。
     pub(crate) fn pickup_room(&self,c:&County,id:&str,lot:&Lot,qty:i128)->Result<(),Refusal>{
@@ -110,8 +113,12 @@ impl Game {
         Ok(Leg{from:Source::Field(row.unit.clone(),stock.into()),resource:row.product.clone(),qty,to:Some((id.into(),None))})
     }
 
-    // 开工、持续检查、到期共用替代品选择和扣料次序。持续检查只预核原料，不生成产出。
+    // 开工、持续检查、到期共用替代品选择和扣料次序。持续检查只预核用料和工具。
     pub(crate) fn craft_inputs(&self,c:&County,id:&str,recipe:&crate::data::Recipe,batches:i64)->Result<Vec<Leg>,Refusal>{
+        self.inputs_for(c,id,recipe,batches,Tools::Required)
+    }
+
+    fn inputs_for(&self,c:&County,id:&str,recipe:&crate::data::Recipe,batches:i64,check:Tools)->Result<Vec<Leg>,Refusal>{
         let actor=&self.actors[id];
         let mut legs=Vec::new();
         let mut pool=self.ledger.reachable(id,&actor.body,&actor.site,actor.home.as_deref());
@@ -119,6 +126,8 @@ impl Game {
         let tools=&c.places[&actor.site].tools;
         let mut rest:Vec<i128>=pool.iter().map(|(_,l)|l.qty).collect();
         for group in &recipe.inputs{
+            // 只结算停手前做完的整批。工具不消耗，材料仍按当前余量逐笔扣除。
+            if matches!(check,Tools::VerifiedUntilStop)&&!group.is_empty()&&group.iter().all(|o|!o.consumed){continue;}
             let mut found=false;
             'option: for option in group {
                 let consume=option.consumed;
@@ -149,6 +158,10 @@ impl Game {
     }
 
     pub fn craft_plan(&self,c:&County,id:&str,name:&str,batches:i64,start:i64,locked:Option<i64>)->Result<Craft,Refusal>{
+        self.craft_for(c,id,name,batches,start,locked,Tools::Required)
+    }
+
+    fn craft_for(&self,c:&County,id:&str,name:&str,batches:i64,start:i64,locked:Option<i64>,check:Tools)->Result<Craft,Refusal>{
         let actor=&self.actors[id];
         let recipe=c.recipes.get(name).ok_or(DENIED)?;
         let skill=locked.or_else(||actor.body.score(c,&recipe.skill,start).1).ok_or("E-ACT-CAPACITY")?;
@@ -158,7 +171,7 @@ impl Game {
         let minutes=i64::try_from((duration-1)/c.scale as i128+1).map_err(|_| INVALID)?;
         if batches<1 || minutes<=0 || !c.actions.iter().any(|(id,r)|c.primitive(id).is_some_and(|op|op["op"]=="craft") &&
            c.parameters.max.get(r["class"].as_str().unwrap()).is_some_and(|&m|minutes<=m)){return Err("why_too_long");}
-        let mut legs=self.craft_inputs(c,id,recipe,batches)?;
+        let mut legs=self.inputs_for(c,id,recipe,batches,check)?;
         let failure=curve(&c.parameters.failure,scaled-recipe.minimum);
         let failed=(0..batches).filter(|i|{
             let (u,range)=c.draw("craft",&format!("{id}|{name}"),start+i,"craft_batch");
@@ -233,6 +246,9 @@ impl Game {
         if self.actors[id].activity.is_some() || end<=self.minute{return Err(DENIED);}
         if self.actors[id].lost&&!matches!(action,Action::Await){return Err(DENIED);}
         self.check_pickup(c,id,&action)?;
+        if let Action::Craft{recipe,batches,..}=&action{
+            self.craft_inputs(c,id,c.recipes.get(recipe).ok_or(DENIED)?,*batches)?;
+        }
         if matches!(action,Action::Walk{..}|Action::Sleep){
             self.observe(c,id,false);
             if matches!(action,Action::Walk{..}){self.meet(c,id);}
@@ -275,7 +291,7 @@ impl Game {
 
     fn finish(&mut self,c:&County,id:&str,interrupted:bool)->Result<Value,Refusal>{
         let Activity{started,due,action,extra}=self.actors.get_mut(id).ok_or(UNKNOWN)?.activity.take().ok_or(UNKNOWN)?;
-        if matches!(action,Action::Craft{..}){self.dependent.remove(&self.actors.id(id));}
+        let tracked=matches!(action,Action::Craft{..})&&self.dependent.remove(&self.actors.id(id));
         let elapsed=self.minute.min(due)-started;
         if elapsed<=0{return Ok(Value::Null);}
         let whole=|qty:i64|((qty as i128*elapsed as i128)/(due-started) as i128) as i64;
@@ -391,7 +407,8 @@ impl Game {
                 if receipt{facts=json!({"qty":qty as i64,"asked":asked});}
             }
             Action::Craft{recipe,batches,skill}=>{
-                let achievable=|n|self.craft_plan(c,id,&recipe,n,started,Some(skill));
+                let check=if interrupted&&tracked{Tools::VerifiedUntilStop}else{Tools::Required};
+                let achievable=|n|self.craft_for(c,id,&recipe,n,started,Some(skill),check);
                 let mut done=whole(batches);
                 if done==0{return Ok(Value::Null);}
                 let plan=match achievable(done){

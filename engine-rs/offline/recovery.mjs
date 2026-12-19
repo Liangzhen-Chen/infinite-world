@@ -111,7 +111,8 @@ try{
     assert.ok(recipe>=0);
     const result=await send({payload:'act',act:row.act,stateSeq:before.stateSeq,slots:{recipe},numbers:{batches:1}});
     assert.equal(result.result,'rejected');
-    assert.equal(result.code,'E-ACT-PRECONDITION');
+    assert.equal(result.code,'E-ACT-CRAFT-INPUT');
+    assert.deepEqual(result.facts,{batches:0,asked:1,failed:0,reason:'why_missing_input'});
     assert.equal(result.facts.reason,'why_missing_input');
     assert.equal(result.advancedMinutes,sample.dt);
     assert.ok(sample.dt<sample.duration);

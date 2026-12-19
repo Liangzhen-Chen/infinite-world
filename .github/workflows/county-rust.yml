@@ -81,6 +81,7 @@ jobs:
           COUNTY_DECISIONS: ${{ runner.temp }}/decisions.ndjson
           COUNTY_CHOICE: ${{ runner.temp }}/choices.log
       - run: node offline/recovery.mjs
+      - run: node offline/craft-web.mjs
       - run: node offline/birth.mjs
       - run: node offline/play.mjs
       - run: node offline/market.mjs
