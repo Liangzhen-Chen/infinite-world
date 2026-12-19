@@ -1,0 +1,253 @@
+use crate::{body::{curve,ratio,UNIT},data::{County,Source as Point},game::{Action,Activity,Game},ledger::{Leg,Lot,Source,Refusal,DENIED,INVALID,UNKNOWN},view::{Selection,SubjectiveView}};
+use serde_json::{json,Value};
+
+impl County {
+    pub fn worn(&self,l:&Lot)->bool{self.parameters.outfit["placement"][0]["holdingKind"].as_str()==l.holding.as_deref()}
+    pub fn contained(&self,l:&Lot)->bool{self.parameters.outfit["placement"][1]["holdingKind"].as_str()==l.holding.as_deref()}
+    pub fn can_put(&self,l:&Lot)->bool{!self.worn(l) && !self.contained(l)}
+    pub fn can_wear(&self,l:&Lot)->bool{
+        self.can_put(l) && self.items[&l.resource].classes.iter().any(|name|self.parameters.outfit["placement"][0]["whenClass"]==*name)
+    }
+}
+
+impl SubjectiveView<'_> {
+    pub fn portion(&self,c:&County,resource:&str,qty:i64)->Result<i64,Refusal>{
+        let item=c.items.get(resource).ok_or(DENIED)?;
+        if qty<=0 || item.supply[&self.body.species].is_empty(){return Err(DENIED);}
+        let room=self.body.room(self.minute,&c.parameters.emptying);
+        let volume=item.volumes.values().sum::<i64>().checked_mul(qty).ok_or(INVALID)?;
+        if volume>room || volume<=0 {return Err(DENIED);}
+        let mass=item.mass.checked_mul(qty).ok_or(INVALID)?;
+        let pace=c.parameters.pace.get(item.volumes.keys().next().ok_or(UNKNOWN)?).ok_or(UNKNOWN)?;
+        Ok((mass-1)/pace+1)
+    }
+}
+
+pub struct Craft {
+    pub skill:i64,
+    pub minutes:i64,
+    pub legs:Vec<Leg>,
+    pub facts:Value,
+}
+
+impl Game {
+    pub fn limit(&self,c:&County,id:&str,point:&Point)->Result<i128,Refusal>{
+        let max=self.ledger.reserves[&point.unit][&point.stock];
+        let n=if point.vessel { self.ledger.room(c,id,&point.product,None)?.min(max) }
+        else {
+            let body=&self.actors[id].body;
+            let piece=c.items[&point.product].mass;
+            if piece<=0 {return Err(UNKNOWN);}
+            let carried:i128=self.ledger.carried(id).filter_map(|l|c.items.get(&l.resource).map(|r|l.qty*r.mass as i128)).sum();
+            let speed=self.ledger.load(c,id,body).1;
+            let mut lo=0;
+            let mut hi=max;
+            while lo<hi {
+                let n=(lo+hi+1)/2;
+                let ratio=((carried+n*piece as i128)*c.scale as i128/body.capacity as i128).min(i64::MAX as i128);
+                if curve(&c.parameters.speed,ratio as i64)>=speed {lo=n;} else {hi=n-1;}
+            }
+            lo
+        };
+        if n<=0 {return Err(DENIED);}
+        Ok(n)
+    }
+
+    pub fn harvest(&self,c:&County,id:&str,point:&str,stock:&str,method:&str,minutes:i64)->Result<Leg,Refusal>{
+        let a=&self.actors[id];
+        if !c.places[&a.site].points.iter().any(|p|p==point){return Err(DENIED);}
+        let row=c.sources.get(point).and_then(|ss|ss.iter().find(|s|s.stock==stock)).ok_or(DENIED)?;
+        let method=c.parameters.methods.get(method).filter(|m|m.kinds.contains(&row.kind)).ok_or(DENIED)?;
+        let mass=c.items[&row.product].mass;
+        if mass<=0{return Err(UNKNOWN);}
+        let qty=self.limit(c,id,row)?.min(minutes as i128*method.rate as i128/mass as i128);
+        if qty<=0{return Err(DENIED);}
+        Ok(Leg{from:Source::Field(row.unit.clone(),stock.into()),resource:row.product.clone(),qty,to:Some((id.into(),None))})
+    }
+
+    pub fn craft_plan(&self,c:&County,id:&str,name:&str,batches:i64,start:i64,locked:Option<i64>)->Result<Craft,Refusal>{
+        let actor=&self.actors[id];
+        let recipe=c.recipes.get(name).ok_or(DENIED)?;
+        let row=&recipe["row"];
+        let skill_name=row["skill"].as_str().ok_or(UNKNOWN)?;
+        let skill=locked.unwrap_or_else(|| actor.body.skills.get(skill_name).and_then(|s|s["stored"].as_i64()).unwrap_or(0));
+        let scaled=skill*c.scale;
+        let time=curve(&c.parameters.mastery,scaled);
+        let duration=row["minutes"].as_i64().ok_or(UNKNOWN)? as i128*batches as i128*time as i128;
+        let minutes=i64::try_from((duration-1)/c.scale as i128+1).map_err(|_| INVALID)?;
+        if batches<1 || minutes<=0 || !c.actions.iter().any(|(id,r)|c.primitive(id).is_some_and(|op|op["op"]=="craft") &&
+           c.parameters.max.get(r["class"].as_str().unwrap()).is_some_and(|&m|minutes<=m)){return Err(DENIED);}
+        let mut legs=Vec::new();
+        let pool=self.ledger.reachable(id,&actor.body,&actor.site);
+        let tools=&c.places[&actor.site].tools;
+        let mut rest:Vec<i128>=pool.iter().map(|(_,l)|l.qty).collect();
+        for group in recipe["inputs"].as_array().ok_or(UNKNOWN)?{
+            let mut found=false;
+            'option: for option in group.as_array().ok_or(UNKNOWN)? {
+                let consume=option["consumed"]==true;
+                let qty=option["qty"].as_i64().ok_or(UNKNOWN)? as i128 * if consume {batches as i128} else {1};
+                for it in option["items"].as_array().ok_or(UNKNOWN)? {
+                    if !consume && qty==1 && tools.iter().any(|name|it==name){found=true;break 'option;}
+                    let matches=|i:usize|c.items.get(&pool[i].1.resource).is_some_and(|r|it==&r.item);
+                    if (0..pool.len()).filter(|i|matches(*i)).map(|i|rest[i]).sum::<i128>()<qty {continue;}
+                    if consume {
+                        let mut need=qty;
+                        for i in (0..pool.len()).filter(|i|matches(*i)) {
+                            let (key,l)=pool[i];
+                            let n=need.min(rest[i]);
+                            if n>0 {legs.push(Leg{from:Source::Lot(l.owner.clone(),key.clone()),resource:l.resource.clone(),qty:n,to:None});}
+                            rest[i]-=n;
+                            need-=n;
+                            if need==0{break;}
+                        }
+                    }
+                    found=true;
+                    break 'option;
+                }
+            }
+            if !found{return Err(DENIED);}
+        }
+        let failure=curve(&c.parameters.failure,scaled-row["skillMin"].as_i64().ok_or(UNKNOWN)?*c.scale);
+        let failed=(0..batches).filter(|i|{
+            let (u,range)=c.draw("craft",&format!("{id}|{name}"),start+i,"craft_batch");
+            (u*c.scale as u128/range) < failure as u128
+        }).count() as i64;
+        let loss=curve(&c.parameters.spill,scaled);
+        for out in recipe["outputs"].as_array().ok_or(UNKNOWN)? {
+            let resource=c.items.iter().find(|(_,r)|out["item"]==r.item).ok_or(UNKNOWN)?.0;
+            let made=out["qty"].as_i64().ok_or(UNKNOWN)?*(batches-failed);
+            let kept=made-ratio(made,loss,c.scale);
+            if kept>0{legs.push(Leg{from:Source::Craft,resource:resource.clone(),qty:kept as i128,to:Some((id.into(),None))});}
+        }
+        Ok(Craft{skill,minutes,legs,facts:json!({"batches":batches,"failed":failed})})
+    }
+
+    pub fn prepare(&self,c:&County,id:&str,primitive:&Value,selection:&Selection)->Result<(Action,i64),Refusal>{
+        let actor=&self.actors[id];
+        let v=self.perceive(c,id);
+        let t=&selection.targets;
+        let n=&selection.numbers;
+        match primitive["op"].as_str().ok_or(UNKNOWN)? {
+            "time"=>Ok((Action::Wait,n["minutes"])),
+            "await" if actor.reshape.is_some()=>Ok((Action::Await,c.day-self.minute%c.day)),
+            "sleep"=>Ok((Action::Sleep,v.body.sleep(c.day).ok_or(DENIED)?)),
+            "walk"=>{
+                let place=&t["place"];
+                let (minutes,landing)=c.walk(&actor.site,&actor.pos,place,self.minute,v.speed)?;
+                Ok((Action::Walk{place:place.clone(),landing},minutes.max(1)))
+            }
+            "take"=>{
+                self.harvest(c,id,&t["point"],&t["stock"],&t["method"],n["minutes"])?;
+                Ok((Action::Work{point:t["point"].clone(),stock:t["stock"].clone(),method:t["method"].clone()},n["minutes"]))
+            }
+            "ingest"|"ingest.stock"=>{
+                let (from,resource,have)=if let Some((holder,key))=&selection.lot{
+                    let lot=&self.ledger.goods[holder][key];
+                    (Source::Lot(holder.clone(),key.clone()),lot.resource.clone(),lot.qty)
+                }else{
+                    let source=v.here.iter().find(|s|s.point==t["point"]&&s.row.stock==t["stock"]).ok_or(DENIED)?;
+                    (Source::Field(source.row.unit.clone(),source.row.stock.clone()),source.row.product.clone(),source.available)
+                };
+                let qty=n["qty"];
+                if qty as i128>have{return Err(DENIED);}
+                let mins=v.portion(c,&resource,qty)?;
+                Ok((Action::Ingest{from,resource,qty},mins))
+            }
+            "craft"=>{
+                let plan=self.craft_plan(c,id,&t["recipe"],n["batches"],self.minute,None)?;
+                Ok((Action::Craft{recipe:t["recipe"].clone(),batches:n["batches"],skill:plan.skill},plan.minutes))
+            }
+            "stow"=>{
+                let (owner,key)=selection.lot.as_ref().ok_or(DENIED)?;
+                let qty=n.get("qty").copied().unwrap_or(1);
+                if owner!=id || self.ledger.goods[id][key].qty < qty as i128 {return Err(DENIED);}
+                let direction=primitive["paramsRX"]["direction"].as_str().ok_or(UNKNOWN)?.into();
+                Ok((Action::Stow{direction,key:key.clone(),qty},c.parameters.stow["minutes"].as_i64().ok_or(UNKNOWN)?))
+            }
+            _=>Err(DENIED)
+        }
+    }
+
+    pub fn begin(&mut self,c:&County,id:&str,action:Action,end:i64)->Result<(),Refusal>{
+        if self.actors[id].activity.is_some() || end<=self.minute{return Err(DENIED);}
+        let actor=self.actors.get_mut(id).unwrap();
+        if actor.lost && !matches!(action,Action::Await){return Err(DENIED);}
+        if matches!(action,Action::Sleep) {
+            actor.body.settle(self.minute-actor.settled,c.day,false);
+            actor.settled=self.minute;
+        }
+        actor.wake=None;
+        let leaving=matches!(action,Action::Sleep|Action::Walk{..});
+        actor.activity=Some(Activity{started:self.minute,due:end,action});
+        if leaving {self.withdraw(id);}
+        self.schedule(id,end);
+        Ok(())
+    }
+
+    pub fn settle(&mut self,c:&County,id:&str)->Result<Value,Refusal>{
+        let started=self.actors[id].activity.as_ref().ok_or(UNKNOWN)?.started;
+        let action=self.actors[id].activity.as_ref().unwrap().action.clone();
+        let mut facts=json!({});
+        match action {
+            Action::Walk{place,landing}=>{
+                let a=self.actors.get_mut(id).unwrap();
+                self.occupants.get_mut(&a.site).unwrap().remove(id);
+                a.site=place;
+                a.pos=landing;
+                self.occupants.entry(a.site.clone()).or_default().insert(id.into());
+            }
+            Action::Work{point,stock,method}=>{
+                let leg=self.harvest(c,id,&point,&stock,&method,self.minute-started)?;
+                facts=json!({"qty":leg.qty as i64,"asked":leg.qty as i64});
+                self.ledger.post(c,&[leg])?;
+            }
+            Action::Ingest{from,resource,qty}=>{
+                let available=match &from {
+                    Source::Field(unit,stock)=>self.ledger.reserves[unit][stock],
+                    Source::Lot(owner,key)=>self.ledger.goods.get(owner).and_then(|r|r.get(key)).ok_or(DENIED)?.qty,
+                    _=>return Err(INVALID)
+                };
+                let n=available.min(qty as i128) as i64;
+                self.perceive(c,id).portion(c,&resource,n)?;
+                self.ledger.post(c,&[Leg{from,resource:resource.clone(),qty:n as i128,to:None}])?;
+                let a=self.actors.get_mut(id).unwrap();
+                let item=&c.items[&resource];
+                a.body.consume(self.minute,n,&item.supply[&a.body.species],&item.volumes,&c.parameters.emptying);
+                facts=json!({"qty":n,"asked":qty});
+            }
+            Action::Stow{direction,key,qty}=>{
+                let a=self.actors.get_mut(id).unwrap();
+                let lot=self.ledger.goods[id].get(&key).ok_or(DENIED)?;
+                let instance=lot.instance.clone();
+                let held=match direction.as_str(){
+                    "stowdir_put"|"stowdir_pick"=>{
+                        let put=direction=="stowdir_put";
+                        let leg=Leg{from:Source::Lot(id.into(),key.clone()),resource:lot.resource.clone(),qty:qty as i128,
+                            to:Some((id.into(),put.then(||a.site.clone())))};
+                        self.ledger.post(c,&[leg])?;
+                        (!put).then(||c.parameters.stow["carryKind"].as_str().unwrap().to_owned())
+                    }
+                    "stowdir_wear"=>Some(c.parameters.outfit["placement"][0]["holdingKind"].as_str().unwrap().to_owned()),
+                    "stowdir_doff"|"stowdir_takeout"=>Some(c.parameters.stow["carryKind"].as_str().unwrap().to_owned()),
+                    _=>return Err(INVALID)
+                };
+                if let Some(instance)=instance{
+                    let lot=self.ledger.goods.get_mut(id).unwrap().get_mut(&key).ok_or(UNKNOWN)?;
+                    lot.holding=held.clone();
+                    let old=a.body.holdings.iter().find(|e|e["subject"]==instance).map(|e|e["template"].clone()).unwrap_or(Value::Null);
+                    a.body.holdings.retain(|e|e["subject"]!=instance);
+                    if let Some(kind)=held{a.body.holdings.push(json!({"subject":instance,"kind":kind,"template":old}));}
+                }
+                facts=json!({"qty":qty});
+            }
+            Action::Craft{recipe,batches,skill}=>{
+                let plan=self.craft_plan(c,id,&recipe,batches,started,Some(skill))?;
+                self.ledger.post(c,&plan.legs)?;
+                facts=plan.facts;
+            }
+            Action::Wait|Action::Sleep|Action::Await=>{}
+        }
+        self.observe(c,id);
+        Ok(facts)
+    }
+}

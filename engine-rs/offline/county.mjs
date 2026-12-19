@@ -204,6 +204,7 @@ export function county(game, opening) {
   });
   const reshape = map(['core', 'matter', 'stockGramsPerDay', 'ambientGramsPerDay', 'tickMinutes'], k => rule('reshape', k));
   reshape.water = precise(rule('reshape', 'waterFraction'));
+  reshape.root = tree.byLevel[0];
   reshape.records = rule('terminate', 'records');
   const environment = { climate, weather, terms: vocab('solar_term'), dist: e.docData.distributionsDoc,
     tables: rule('detNumeric', 'fnTables'), tilt: fixed(rule('astro', 'axialTiltDeg')),
