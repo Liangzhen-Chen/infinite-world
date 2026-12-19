@@ -2,6 +2,17 @@ name: County Rust
 on:
   pull_request:
     paths: ['engine-rs/**', 'tools/host/**', 'world/**', '.github/workflows/county-rust.yml']
+  workflow_dispatch:
+    inputs:
+      run_frozen_30d:
+        description: 另跑一次冻结 JS 的 30 天基准
+        type: boolean
+        required: false
+        default: false
+
+concurrency:
+  group: county-rust-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -82,3 +93,65 @@ jobs:
           path: engine-rs/Cargo.lock
       - run: node offline/first-difference.mjs "$RUNNER_TEMP/decisions.ndjson" "$RUNNER_TEMP/frozen-js.ndjson"
         if: ${{ !cancelled() }}
+      - name: 复用当前开局和 release，分别采集计时、分段耗时和逐人轨迹
+        id: evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/evidence"
+          mkdir -p "$out"
+          {
+            lscpu
+            free -h
+            node -v
+            cargo --version
+            rustc --version
+            git rev-parse HEAD
+          } > "$out/00-sysinfo.log" 2>&1
+          cp target/day0/manifest.json "$out/"
+          gzip -c target/day0/state.json > "$out/state.json.gz"
+          unset COUNTY_PROFILE COUNTY_TRACE COUNTY_FOCUS
+          export IF_ENGINE=rust
+          node offline/cloud.mjs --through-day 10 > "$out/10.log" 2>&1
+          node offline/cloud.mjs --days 30 > "$out/30.log" 2>&1
+          COUNTY_PROFILE=1 node offline/cloud.mjs --days 30 > "$out/profile-only.log" 2>&1
+          COUNTY_TRACE=1 COUNTY_FOCUS=npc_bs_031_3,npc_bs_073_1,npc_bs_029_3,npc_bs_067_1 \
+            node offline/cloud.mjs --days 30 > "$out/trace.log" 2>&1
+          grep -E '^(FOCUS|EXCHANGE) ' "$out/trace.log" > "$out/detail.log"
+          gzip "$out/trace.log" "$out/detail.log"
+          node offline/panic-cloud.mjs > "$out/panic-cloud.log" 2>&1
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.evidence.outcome != 'skipped' }}
+        with:
+          name: county-30d-evidence
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: error
+
+  frozen-30d:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_frozen_30d }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: engine-rs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.13.1'
+      - run: npm ci --prefix ..
+      - run: node offline/day0.mjs
+      - name: 冻结 JS 30 天基准
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/frozen-30d"
+          mkdir -p "$out"
+          cp target/day0/manifest.json "$out/"
+          gzip -c target/day0/state.json > "$out/state.json.gz"
+          COUNTY_TRACE="$out/frozen-js.ndjson" node offline/frozen-cloud.mjs --days 30 > "$out/03-frozen-30d.log" 2>&1
+          gzip "$out/frozen-js.ndjson"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: county-frozen-js-30d
+          path: ${{ runner.temp }}/frozen-30d
+          if-no-files-found: error
