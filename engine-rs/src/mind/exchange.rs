@@ -1,5 +1,5 @@
 use super::{Belief,Plan,Selection,Need,UNIT,ratio};
-use crate::{trade::Quote,memory::Order};
+use crate::{trade::{Listing,Quote},memory::Order};
 
 fn ceil(x:i128,y:i128)->i128{(x+y-1)/y}
 pub(super) fn bid_total(wallet:i128,qty:i128,need:i128,reference:Option<i128>,severity:i64)->i128{
@@ -61,12 +61,17 @@ impl Belief<'_>{
             for k in self.kin.iter().filter(|k|!k.medium){
                 for (i,course) in k.courses.iter().enumerate().filter(|(_,n)|n.felt){
                     let n=&b.needs[i];
-                    let piece=|name:&str,species:&str,reserve:i64|self.items[name].supply[species].get(&n.id)
-                        .map_or(0,|&q|ratio(q,UNIT,reserve));
-                    if self.pantry.iter().any(|&(g,q)|q>0&&piece(self.products.name(g),&k.species,course.reserve)>0){continue;}
+                    let peer=self.products.supply.get(&k.species).and_then(|rows|rows.get(i)).filter(|(id,_)|*id==n.id);
+                    let piece=|g:crate::index::Good|{
+                        let unit=peer.map_or_else(||self.items[self.products.name(g)].supply[&k.species].get(&n.id).copied().unwrap_or(0),
+                            |(_,units)|units[g.0]);
+                        if unit==0{0}else{ratio(unit,UNIT,course.reserve)}
+                    };
+                    if self.pantry.iter().any(|&(g,q)|q>0&&piece(g)>0){continue;}
                     let Some(name)=self.known_item(i) else{continue};
-                    let each=piece(name,&k.species,course.reserve);
-                    let mine=piece(name,&b.species,n.reserve);
+                    let each=piece(self.products.id[name]);
+                    let unit=self.nutrition_at(i,name);
+                    let mine=if unit==0{0}else{ratio(unit,UNIT,n.reserve)};
                     if each<=0||mine<=0{continue;}
                     let extra=super::ceiling(course.severity.into(),each)*mine;
                     if let Some((_,s))=needs.iter_mut().find(|(idx,_)|*idx==i){*s+=extra;}
@@ -89,32 +94,24 @@ impl Belief<'_>{
             let name=self.products.name(g);
             let count=self.wants(g);
             let qty=count-self.owned(name)-self.sought(g);
-            if qty<=0||intent.listings.iter().any(|(_,s)|s.targets["want"]==name){continue;}
+            if qty<=0||intent.listings.iter().any(|(_,s)|s.want==name){continue;}
             let days=ceil(self.recall.buffer.unwrap().into(),UNIT.into());
             let severity=(qty*UNIT as i128/count) as i64;
             let price=bid_total(pay.qty,qty,qty.max(days),self.prior(name,&pay.resource,qty,false),severity);
-            let mut s=Selection::default();
-            s.lot=Some((v.id.into(),(*key).clone()));
-            s.targets.insert("want".into(),name.into());
-            s.numbers.insert("qty".into(),price as i64);
-            s.numbers.insert("wantQty".into(),qty as i64);
-            intent.list(s,false);
+            intent.list(Listing::new(key,name,price as i64,qty as i64),false);
         }
     }
 
     pub(super) fn ask_listings(&self,intent:&mut super::work::Intent){
+        if self.recall.deals.is_empty(){return;}
         let v=&self.view;
         for (key,l) in &v.lots{
             if !l.loose||l.place.is_some()||l.owner!=v.id{continue;}
             let Some(deal)=self.recall.deals.iter().rev().find(|d|d.site==self.location&&d.item==l.resource&&self.recent(d)) else{continue;};
-            let committed=self.kin.iter().flat_map(|k|&k.asks).filter(|(g,_)|*g==self.products.id[&l.resource]).map(|(_,q)|*q as i128).sum::<i128>();
+            let good=self.products.id[&l.resource];
+            let committed=self.kin.iter().flat_map(|k|&k.asks).filter(|(g,_)|*g==good).map(|(_,q)|*q as i128).sum::<i128>();
             if l.qty<deal.pieces.into()||self.surplus(&l.resource)-committed<deal.pieces.into(){continue;}
-            let mut s=Selection::default();
-            s.lot=Some((v.id.into(),(*key).clone()));
-            s.targets.insert("want".into(),deal.currency.clone());
-            s.numbers.insert("qty".into(),deal.pieces);
-            s.numbers.insert("wantQty".into(),deal.amount);
-            intent.listings.push((false,s));
+            intent.listings.push((false,Listing::new(key,&deal.currency,deal.pieces,deal.amount)));
         }
     }
 
@@ -297,6 +294,9 @@ impl Belief<'_>{
 
     pub(super) fn sell(&self,talk:Option<(bool,i64)>)->Option<Plan>{
         let v=&self.view;
+        // 应卖只接求物单，且必须从本人手上的散货中交割。
+        if !v.lots.iter().any(|(_,l)|l.place.is_none()&&l.loose&&l.owner==v.id&&
+            l.good.is_some_and(|g|!self.products.medium[g.0])){return None;}
         let mut answer=None;
         let mut offers=Vec::new();
         let mut coin=None;
@@ -375,12 +375,7 @@ impl Belief<'_>{
                     "daily":self.daily(i),"count":t.count,"purse":t.purse,"reference":t.reference,
                     "wanted":severity,"qty":t.qty,"price":price}));
             }
-            let mut s=Selection::default();
-            s.lot=Some((v.id.into(),(*key).clone()));
-            s.targets.insert("want".into(),good.into());
-            s.numbers.insert("qty".into(),price as i64);
-            s.numbers.insert("wantQty".into(),t.qty as i64);
-            intent.list(s,self.deadly(&v.body.needs[i]));
+            intent.list(Listing::new(key,good,price as i64,t.qty as i64),self.deadly(&v.body.needs[i]));
         }
     }
 
@@ -407,7 +402,7 @@ impl Belief<'_>{
 
     pub(super) fn buy(&self,needs:&[(usize,i64)],heard:bool)->Option<Plan>{
         let v=&self.view;
-        if needs.is_empty()&&self.recall.market!=Some(self.location){return None;}
+        if !self.has_money()||needs.is_empty()&&self.recall.market!=Some(self.location){return None;}
         let mut answer=None;
         let mut offers:Vec<_>=v.offers.iter().filter(|o|!o.mine&&!o.busy&&o.goods.wants_money&&!o.goods.gives_money).collect();
         offers.sort_unstable_by(|a,b|a.reply.cmp(&b.reply).then((a.want_qty as i128*b.qty as i128).cmp(&(b.want_qty as i128*a.qty as i128))).then(a.seq.cmp(&b.seq)));

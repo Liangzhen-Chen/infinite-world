@@ -58,7 +58,7 @@ pub struct Ledger {
     pub revision:u64,
     // 仅缓存放在脚下的器具拿起一件时会带出的货种。器具和可盛物的每次变动都失效。
     #[serde(skip)]
-    packed:std::cell::RefCell<Table<Table<Vec<crate::index::Good>>>>,
+    packed:std::cell::RefCell<std::collections::HashMap<String,Table<Vec<crate::index::Good>>>>,
 }
 
 // 单笔事务内保留原有批次的字典序，仅复制被改的批次。空位留到提交时再删。
@@ -203,27 +203,36 @@ impl Ledger {
         }
     }
 
-    pub(crate) fn project_vessel(&self,c:&County,index:usize,key:&str,lot:&Lot,
-        out:&mut Vec<(usize,crate::index::Good)>)->Result<(),Refusal>{
-        debug_assert!(lot.place.is_some());
+    // reachable 按持有人连续返回。一个人的全部器具只访问一次外层表，
+    // 保留首次遇见的地点、逐批顺序和缺失容量的原始报错时机。
+    pub(crate) fn project_vessels(&self,c:&County,lots:&[(&String,&Lot)])->Result<Vec<(usize,crate::index::Good)>,Refusal>{
+        let mut out=Vec::new();
         let mut cache=self.packed.borrow_mut();
-        let compute=||self.contents(c,&lot.owner,key,1).map(|legs|
-            legs.iter().map(|leg|c.products.id[&leg.resource]).collect::<Vec<_>>());
-        if !cache.contains_key(&lot.owner){
-            let mut row=Table::new();
-            self.fill_at(c,lot,&mut row);
-            cache.insert(lot.owner.clone(),row);
+        let mut vessels=lots.iter().copied().enumerate().filter(|(_,(_,l))|
+            l.place.is_some()&&l.good.is_some_and(|g|c.products.container[g.0])).peekable();
+        while let Some(&(_,(_,first)))=vessels.peek(){
+            let owner=&first.owner;
+            if !cache.contains_key(owner){
+                let mut row=Table::new();
+                self.fill_at(c,first,&mut row);
+                cache.insert(owner.clone(),row);
+            }
+            let row=cache.get_mut(owner).unwrap();
+            while let Some((index,(key,_)))=vessels.next_if(|(_,(_,l))|&l.owner==owner){
+                let compute=||self.contents(c,owner,key,1).map(|legs|
+                    legs.iter().map(|leg|c.products.id[&leg.resource]).collect::<Vec<_>>());
+                if let Some(goods)=row.get(key){
+                    #[cfg(test)]
+                    assert_eq!(goods,&compute()?,"stale container {key}");
+                    out.extend(goods.iter().map(|&g|(index,g)));
+                }else{
+                    let goods=compute()?;
+                    out.extend(goods.iter().map(|&g|(index,g)));
+                    row.insert(key.clone(),goods);
+                }
+            }
         }
-        if let Some(goods)=cache[&lot.owner].get(key){
-            #[cfg(test)]
-            assert_eq!(goods,&compute()?,"stale container {key}");
-            out.extend(goods.iter().map(|&g|(index,g)));
-        }else{
-            let goods=compute()?;
-            out.extend(goods.iter().map(|&g|(index,g)));
-            cache.get_mut(&lot.owner).unwrap().insert(key.into(),goods);
-        }
-        Ok(())
+        Ok(out)
     }
 
     // 与容器分配的排序相同，先逐件物再散货。同批取最后几件，按账户顺序搬里面的货。

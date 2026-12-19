@@ -1,4 +1,5 @@
-use super::{Action,Belief,Game,County,Plan,Selection,Trip,UNIT,ratio,ceiling,SubjectiveView,Table,Item};
+use super::{Action,Belief,Game,County,Plan,Trip,UNIT,ratio,ceiling,SubjectiveView,Table,Item};
+use crate::trade::Listing;
 use crate::{body::curve,data::{Direction,Recipe},index::{Good,Site},memory::{Order,Trace},trade::Quote};
 
 pub(super) fn yield_per_batch(p:&crate::data::Parameters,scale:i64,r:&Recipe,skill:i64,qty:i64)->i64{
@@ -10,6 +11,7 @@ pub(super) fn yield_per_batch(p:&crate::data::Parameters,scale:i64,r:&Recipe,ski
 
 #[derive(Default)]
 pub(super) struct Intent{
+    pub resume:Option<(usize,i64,Option<super::Choice>)>,
     pub sold:Option<super::AfterSale>,
     pub goal:Option<(Site,usize)>,
     pub job:Option<Order>,
@@ -17,13 +19,13 @@ pub(super) struct Intent{
     pub tidying:bool,
     pub extra:Vec<(String,i64)>,
     pub stall:Vec<(Good,i64)>,
-    pub listings:Vec<(bool,Selection)>,
+    pub listings:Vec<(bool,Listing)>,
 }
 
 impl Intent{
-    pub(super) fn list(&mut self,s:Selection,deadly:bool){
-        if let Some((was,old))=self.listings.iter_mut().find(|(_,r)|r.targets["want"]==s.targets["want"]){
-            if (deadly,s.numbers["qty"])>(*was,old.numbers["qty"]){*was=deadly;*old=s;}
+    pub(super) fn list(&mut self,s:Listing,deadly:bool){
+        if let Some((was,old))=self.listings.iter_mut().find(|(_,r)|r.want==s.want){
+            if (deadly,s.qty)>(*was,old.qty){*was=deadly;*old=s;}
         }else{self.listings.push((deadly,s));}
     }
 }

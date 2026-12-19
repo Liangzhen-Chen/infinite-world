@@ -125,9 +125,8 @@ impl Belief<'_>{
         time(UNIT,n.awake)
     }
 
-    fn relief(&self,idx:usize,n:&Need)->Option<Choice>{
+    fn relief(&self,idx:usize,n:&Need,left:i64)->Option<Choice>{
         let v=&self.view;
-        let left=self.left(n);
         let mut best=None;
         let supply=self.nutrition.get(idx).filter(|(id,_)|*id==n.id);
         for (k,l) in &v.lots{
@@ -150,8 +149,7 @@ impl Belief<'_>{
                 Choice::new(action.clone(),*time,ratio(unit,UNIT,n.reserve)*qty,left).consider(&mut best);
             }
         }
-        if best.is_some(){return best;}
-        self.journey(idx,n,left)
+        best
     }
 
     fn idle_delay(&self)->Option<i64>{
@@ -195,17 +193,29 @@ impl Belief<'_>{
 
     fn evaluate(&self,intent:&mut work::Intent)->Option<Plan>{
         let v=&self.view;
+        let resume=intent.resume.take();
         let mut choice=None;
         let mut unmet=Vec::new();
-        if !v.offers.is_empty(){
+        if resume.is_none()&&!v.offers.is_empty(){
             if let Some(until)=v.offers.iter().filter(|o|o.mine&&o.reply).map(|o|o.expires-v.minute).min(){
                 return Some(Plan::Idle(Some(until)));
             }
             if let Some(plan)=self.sell(None){return Some(plan);}
         }
-        for (idx,n) in v.body.needs.iter().enumerate().filter(|(_,n)|n.severity>0&&n.severity>=n.feel.unwrap_or(0)){
-            if let Some(step)=self.relief(idx,n){step.consider(&mut choice);}
-            else if !self.routes_ready{return None;}
+        // 只在同一份感知内从首次缺少本地方案的需要接着选。前面各项均有
+        // 本地方案，按原有优先级不会再试异地。仍按需要原序逐一比较。
+        let current=resume.map(|(idx,left,prior)|{choice=prior;(idx,left)});
+        for (idx,n) in v.body.needs.iter().enumerate().skip(current.map_or(0,|p|p.0)).filter(|(_,n)|n.severity>0&&n.severity>=n.feel.unwrap_or(0)){
+            let left=if let Some((_,left))=current.filter(|p|p.0==idx){left}else{
+                let left=self.left(n);
+                if let Some(step)=self.relief(idx,n,left){step.consider(&mut choice);continue;}
+                if !self.routes_ready{
+                    intent.resume=Some((idx,left,choice));
+                    return None;
+                }
+                left
+            };
+            if let Some(step)=self.journey(idx,n,left){step.consider(&mut choice);}
             else{
                 // 眼前能补但暂时吃不下、仍愿去试、或记得能白取时，不为此项求购。
                 let helps=|name:&str|self.nutrition_at(idx,name)>0;
@@ -338,10 +348,7 @@ impl Game{
         drop(itinerary);
         let packing=Phase::Packing.start();
         if market_time.is_some_and(|dt|v.body.needs.iter().any(|n|Belief::pack_for(n,dt,c.day).is_some())){
-            for (index,&(key,lot)) in v.lots.iter().enumerate(){
-                if lot.place.is_none()||!lot.good.is_some_and(|g|c.products.container[g.0]){continue;}
-                self.ledger.project_vessel(c,index,key,lot,&mut filled)?;
-            }
+            filled=self.ledger.project_vessels(c,&v.lots)?;
         }
         drop(packing);
         let skills=Phase::Skills.start();
@@ -424,10 +431,13 @@ impl Game{
         let any_felt=(0..v.body.needs.len()).any(felt);
         let home=a.home.as_ref().and_then(|h|c.geo.by_name.get(h)).copied();
         let mut familiar=a.familiar.iter().copied().peekable();
+        let mut recalled=v.recalled.iter().map(|(_,o)|*o).peekable();
         for &site in &v.known{
             // 两侧均是升序的地点编号。每个地点只认一次，供它的全部取用点和路线共用。
             while familiar.peek().is_some_and(|p|*p<site){familiar.next();}
             let common=familiar.peek()==Some(&site);
+            while recalled.peek().is_some_and(|o|o.site<site){recalled.next();}
+            let memory=recalled.peek().copied().filter(|o|o.site==site);
             let taps=&c.geo.direct[site.0];
             let shop_site=commerce&&(Some(site)==belief.recall.market||
                 belief.recall.job.is_some_and(|j|j.site==site)||!belief.craft.is_empty()&&c.geo.equipped[site.0]);
@@ -435,7 +445,7 @@ impl Game{
             // freeFor 取本人知道的所有地点。为家人代买时，本人可能没觉得渴，
             // 这时不会为自己算去井的路，但仍然知道能免费取水。
             let mut products=Vec::with_capacity(taps.len());
-            let remembered=common||!taps.is_empty()&&(v.recalled.iter().any(|(_,o)|o.site==site)||
+            let remembered=common||!taps.is_empty()&&(memory.is_some()||
                 a.trials.iter().any(|t|t.site==site&&t.seen.fresh(&c.parameters,v.minute)));
             for &tap in taps{
                 let here=v.here.iter().find(|x|x.tap==tap);
@@ -458,13 +468,10 @@ impl Game{
             // 对账和市集只需可能供货、落脚、交货或提供工具的地点。纯地标不生成路线。
             if !shop_site&&!(commerce&&!products.is_empty())&&Some(site)!=home{
                 if !any_felt{continue;}
-                let useful=|resource:&str|c.items.get(resource).is_some_and(|it|{
-                    let supply=&it.supply[&v.body.species];
-                    v.body.needs.iter().enumerate().any(|(i,n)|felt(i)&&supply.get(&n.id).is_some_and(|&q|q>0))
-                });
+                let useful=|resource:&str|v.body.needs.iter().enumerate().any(|(i,_)|felt(i)&&belief.nutrition_at(i,resource)>0);
                 if !products.iter().any(|r|useful(r))&&
                    !a.trials.iter().any(|t|t.site==site&&felt(t.need)&&t.seen.fresh(&c.parameters,v.minute))&&
-                   !v.recalled.iter().any(|(_,o)|o.site==site&&o.stored.iter().any(|l|useful(&l.resource))){continue;}
+                   !memory.is_some_and(|o|o.stored.iter().any(|l|useful(&l.resource))){continue;}
             }
             if let Ok((time,landing))=c.journey(a.location,&a.pos,site,v.minute,v.speed){
                 let town=c.geo.town[site.0];
@@ -527,7 +534,7 @@ impl Game{
             let plan=match choice{
                 Some(plan)=>plan,
                 None=>{
-                    intent=work::Intent::default();
+                    intent=work::Intent{resume:intent.resume.take(),..Default::default()};
                     let travel=Phase::Travel.start();
                     self.routes(c,id,&mut belief);
                     drop(travel);
@@ -559,9 +566,10 @@ impl Game{
             #[cfg(test)]
             if !intent.listings.is_empty()&&std::thread::current().name()==Some("accounting::county_day_accounting"){
                 for (_,listing) in &intent.listings{
-                    let want=&listing.targets["want"];
+                    let want=&listing.want;
+                    let numbers=std::collections::BTreeMap::from([("qty",listing.qty),("wantQty",listing.want_qty)]);
                     eprintln!("LISTING {} {id} want={want} terms={:?} free={} owned={} kin={}",
-                        self.minute,listing.numbers,belief.free_at_source(want),belief.owned(want),belief.kin.len());
+                        self.minute,numbers,belief.free_at_source(want),belief.owned(want),belief.kin.len());
                 }
             }
             if belief.focus{
@@ -570,7 +578,7 @@ impl Game{
                 let v=&b.view;
                 let body=&v.body;
                 let lots:Vec<_>=v.lots.iter().map(|(_,l)|(&l.resource,l.qty,l.place.is_none(),l.loose)).collect();
-                let bids:Vec<_>=intent.listings.iter().map(|(_,s)|(&s.targets["want"],s.numbers["qty"],s.numbers["wantQty"])).collect();
+                let bids:Vec<_>=intent.listings.iter().map(|(_,s)|(&s.want,s.qty,s.want_qty)).collect();
                 let courses:Vec<_>=body.needs.iter().enumerate().map(|(i,n)|(&n.id,n.severity,n.feel,body.takes(i),n.reserve,b.daily(i))).collect();
                 let pantry:Vec<_>=b.pantry.iter().map(|&(g,n)|(b.products.name(g),n,b.surplus(b.products.name(g)))).collect();
                 let next=body.alarm(c.day,false,true).map(|dt|self.minute+dt);

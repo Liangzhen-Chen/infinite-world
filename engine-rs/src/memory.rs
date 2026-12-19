@@ -286,8 +286,10 @@ impl Game{
         let present=self.housemates(me);
         let heard=self.actors[me].recall.kin.iter().filter(|r|!present.contains(&r.id)&&r.seen.fresh(&c.parameters,self.minute)&&
             self.actors[r.id].body.household.iter().any(|h|self.actors[me].body.household.contains(h)));
-        heard.map(std::borrow::Cow::Borrowed).chain(present.iter().map(|&peer|
-            std::borrow::Cow::Owned(self.report(c,me,peer)))).collect()
+        let mut reports=Vec::with_capacity(self.actors[me].recall.kin.len()+present.len());
+        reports.extend(heard.map(std::borrow::Cow::Borrowed));
+        reports.extend(present.into_iter().map(|peer|std::borrow::Cow::Owned(self.report(c,me,peer))));
+        reports
     }
 
     // 离家后只能凭分开时听到的自述。反复听到原话不延长记忆。

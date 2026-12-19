@@ -11,6 +11,7 @@ pub(super) fn free(v:&SubjectiveView<'_>,items:&Table<Item>,r:&Recall,goods:&Pro
     let mut room=0;
     for (_,l) in v.lots.iter().filter(|(_,l)|l.place.is_none()){
         if l.resource==product{room-=l.qty;}
+        if l.good.is_some_and(|g|!goods.container[g.0]){continue;}
         let Some(it)=items.get(&l.resource) else{continue};
         let per=holds(it,product);
         if per<=0{continue;}
@@ -118,7 +119,7 @@ impl Belief<'_>{
 
     fn available_vessel(&self,i:usize)->bool{
         let (key,l)=self.view.lots[i];
-        l.place.is_some()&&self.items.get(&l.resource).is_some_and(|it|!it.fits.is_empty())&&
+        l.place.is_some()&&l.good.is_some_and(|g|self.products.container[g.0])&&
             self.picking.iter().filter(|(owner,k,_)|*owner==l.owner&&*k==key.as_str()).map(|(_,_,q)|q).sum::<i128>()<l.qty
     }
 

@@ -103,6 +103,20 @@ pub struct Word{
 pub struct GoodsPair{
     pub give:Good,pub want:Good,pub gives_money:bool,pub wants_money:bool,
 }
+
+// 居民比价时只保留实际报出的四项。新挂单与菜单走同一个提交入口。
+pub(crate) struct Listing{
+    pub from:String,pub want:String,pub qty:i64,pub want_qty:i64,
+}
+impl Listing{
+    pub fn new(from:&str,want:&str,qty:i64,want_qty:i64)->Self{
+        Self{from:from.into(),want:want.into(),qty,want_qty}
+    }
+}
+struct TradeInput<'a>{
+    offer:Option<&'a str>,want:Option<&'a str>,minutes:Option<i64>,
+    lot:Option<(&'a str,&'a str)>,qty:Option<i64>,want_qty:Option<i64>,
+}
 impl GoodsPair{
     fn new(c:&County,give:&str,want:&str)->Self{
         Self{give:c.products.id[give],want:c.products.id[want],gives_money:c.items[give].medium,wants_money:c.items[want].medium}
@@ -237,18 +251,22 @@ impl Game {
         let me=self.actors.id(id);
         let mine=self.book.own.get(&me).unwrap_or(&empty);
         if local.is_empty()&&mine.is_empty(){return Vec::new();}
-        let talking=self.book.talk.contains_key(&me);
+        let any_talk=!self.book.talk.is_empty();
+        let talking=any_talk&&self.book.talk.contains_key(&me);
         let waiting=talking&&self.waiting(id).is_some();
-        let mut rows=Vec::with_capacity(local.len()+mine.len());
+        let mut rows=Vec::with_capacity(local.len().max(mine.len()));
         // 付款账户在同一份感知中不变。最大余额批不够时，别的批也不够。
         let mut last_payment=None;
-        for o in local.union(mine).map(|key|&self.offers[key]).filter(|o|o.visible(id,site,self.minute)){
+        // 本人的挂牌通常也在当地。只有确有异地单时才合并两个有序索引。
+        let here=mine.is_subset(local);
+        let mut append=|o:&'a Offer|{
+            if !o.visible(id,site,self.minute){return;}
             let maker=o.publisher.get().expect("indexed offer");
             let busy=self.actors[maker].busy();
             let face=self.face_to_face(me,maker);
             let answerable=!waiting&&!busy&&face.is_ok()&&
                 (!talking||!self.conversing_elsewhere(id,&o.maker))&&
-                (!self.book.talk.contains_key(&maker)||!self.conversing_elsewhere(&o.maker,id));
+                (!any_talk||!self.book.talk.contains_key(&maker)||!self.conversing_elsewhere(&o.maker,id));
             let mut reason=busy.then_some("why_maker_busy");
             let mut cannot=None;
             if let Some((c,lots))=terms.filter(|_|!busy){
@@ -257,8 +275,10 @@ impl Game {
                     cannot=face.and_then(|_|{
                         let goods=o.goods();
                         if !matches!(last_payment,Some((want,_)) if want==goods.want){
-                            last_payment=Some((goods.want,Self::pay_from(
-                                lots.iter().copied().filter(|(_,l)|l.owner==id),&o.want,1)));
+                            let pay=lots.iter().copied().filter(|(_,l)|l.good==Some(goods.want)&&
+                                l.place.is_none()&&l.loose&&l.spendable&&l.qty>=1&&l.owner==id)
+                                .max_by(|(ka,a),(kb,b)|a.qty.cmp(&b.qty).then(kb.cmp(ka)));
+                            last_payment=Some((goods.want,pay));
                         }
                         let (k,lot)=last_payment.unwrap().1.filter(|(_,l)|l.qty>=o.want_qty.into())
                             .ok_or("why_not_enough")?;
@@ -274,7 +294,9 @@ impl Game {
                 }else{word.map_or(self.minute,|w|w.began)},
                 replied:o.replied.or_else(||word.map(|w|(w.qty,w.want))),previous:o.previous,paused:word.is_some_and(|w|w.paused),
                 expires:o.expires,hear:o.hear,busy:reason.is_some(),answerable});
-        }
+        };
+        if here{for k in local{append(&self.offers[k]);}}
+        else{for k in local.union(mine){append(&self.offers[k]);}}
         rows
     }
 
@@ -395,9 +417,13 @@ impl Game {
     // 相同条件只在必要时续到下一分钟，不把原号当重新挂单。
     #[cfg(test)]
     pub fn reconcile(&mut self,c:&County,id:&str,desired:Vec<(bool,Selection)>,next:Option<i64>)->Result<(),Refusal>{
-        self.reconcile_after(c,id,desired,next,false)
+        let rows=desired.into_iter().map(|(urgent,s)|{
+            let (_,key)=s.lot.as_ref().filter(|(owner,_)|owner==id).ok_or(DENIED)?;
+            Ok((urgent,Listing::new(key,&s.targets["want"],s.numbers["qty"],s.numbers["wantQty"])))
+        }).collect::<Result<Vec<_>,Refusal>>()?;
+        self.reconcile_after(c,id,rows,next,false)
     }
-    pub fn reconcile_after(&mut self,c:&County,id:&str,mut desired:Vec<(bool,Selection)>,next:Option<i64>,spoke:bool)->Result<(),Refusal>{
+    pub(crate) fn reconcile_after(&mut self,c:&County,id:&str,mut desired:Vec<(bool,Listing)>,next:Option<i64>,spoke:bool)->Result<(),Refusal>{
         let actor=self.actors.id(id);
         if desired.is_empty()&&!self.book.own.contains_key(&actor){return Ok(());}
         let until=next.map_or(self.minute+c.parameters.expiry,|t|t+1);
@@ -405,9 +431,9 @@ impl Game {
         let mut changes=Vec::new();
         for o in self.posted(actor).filter(|o|o.party.is_none()){
             let found=desired.iter().position(|(_,s)|o.place==self.actors[actor].site&&
-                s.targets["want"]==o.want&&s.lot.as_ref().is_some_and(|(_,k)|
-                    hold&&c.items[&o.give].medium&&self.ledger.goods[id].get(k).is_some_and(|l|c.items[&l.resource].medium)||
-                    k==&o.from&&s.numbers["qty"]==o.qty&&s.numbers["wantQty"]==o.want_qty));
+                s.want==o.want&&(
+                    hold&&o.goods().gives_money&&self.ledger.goods[id].get(&s.from).is_some_and(|l|c.items[&l.resource].medium)||
+                    s.from==o.from&&s.qty==o.qty&&s.want_qty==o.want_qty));
             if let Some(i)=found{
                 if o.expires>=until{desired.remove(i);continue;}
                 if self.handover(c,id,&o.from,o.qty).is_ok(){
@@ -421,9 +447,10 @@ impl Game {
         for (key,minutes) in changes{
             self.change_listing(c,id,Some(&key),minutes)?;
         }
-        for (_,mut s) in desired{
-            s.numbers.insert("minutes".into(),until-self.minute);
-            if let Err(reason)=self.trade(c,id,"offer.post",&s){
+        for (_,listing) in desired{
+            let request=TradeInput{offer:None,want:Some(&listing.want),minutes:Some(until-self.minute),
+                lot:Some((id,&listing.from)),qty:Some(listing.qty),want_qty:Some(listing.want_qty)};
+            if let Err(reason)=self.submit_trade(c,id,"offer.post",request){
                 if !crate::ledger::precondition(reason){return Err(reason);}
             }
         }
@@ -467,6 +494,14 @@ impl Game {
             self.change_listing(c,id,s.targets.get("offer").map(String::as_str),minutes)?;
             return Ok(json!({}));
         }
+        self.submit_trade(c,id,op,TradeInput{
+            offer:s.targets.get("offer").map(String::as_str),want:s.targets.get("want").map(String::as_str),
+            minutes:s.numbers.get("minutes").copied(),lot:s.lot.as_ref().map(|(h,k)|(h.as_str(),k.as_str())),
+            qty:s.numbers.get("qty").copied(),want_qty:s.numbers.get("wantQty").copied(),
+        })
+    }
+
+    fn submit_trade(&mut self,c:&County,id:&str,op:&str,s:TradeInput<'_>)->Result<Value,Refusal>{
         self.expire();
         let now=self.minute;
         let actor=&self.actors[id];
@@ -474,14 +509,14 @@ impl Game {
         if actor.away() {return Err("E-ACT-CAPACITY");}
         let add=|minutes|deadline(now,minutes);
         let site=actor.site.clone();
-        let old=s.targets.get("offer").and_then(|key|self.offers.get(key)).cloned();
+        let old=s.offer.and_then(|key|self.offers.get(key)).cloned();
         let mut party=None;
         let mut thread=None;
         let mut hear=now;
         let mut start=now;
         let mut replied=None;
         let (want,expires)=match op {
-            "offer.post"=>(s.targets["want"].clone(),add(s.numbers["minutes"])?),
+            "offer.post"=>(s.want.ok_or(INVALID)?.to_owned(),add(s.minutes.ok_or(INVALID)?)?),
             "offer.accept"|"offer.counter"=>{
                 let o=old.as_ref().filter(|o|o.visible(id,&site,now) && o.maker!=id).ok_or(DENIED)?;
                 self.face(id,&o.maker)?;
@@ -528,10 +563,10 @@ impl Game {
             }
             _=>return Err(INVALID)
         };
-        let (holder,key)=s.lot.as_ref().filter(|(holder,_)|holder==id).ok_or(DENIED)?;
+        let (holder,key)=s.lot.filter(|(holder,_)|*holder==id).ok_or(DENIED)?;
         let lot=self.ledger.goods.get(holder).and_then(|row|row.get(key)).ok_or(DENIED)?;
-        let qty=s.numbers["qty"];
-        let want_qty=s.numbers["wantQty"];
+        let qty=s.qty.ok_or(INVALID)?;
+        let want_qty=s.want_qty.ok_or(INVALID)?;
         self.give_lot(c,holder,key,lot,qty)?;
         if want_qty<1 || lot.resource==want || !c.items.get(&want).is_some_and(|i|i.trade){return Err(DENIED);}
         if old.as_ref().is_some_and(|o|o.want!=lot.resource){return Err(DENIED);}
@@ -546,7 +581,7 @@ impl Game {
         self.offer_seq+=1;
         let tag=format!("offer_{}",self.offer_seq);
         let offer=Offer{pair:Some(GoodsPair::new(c,&give,&want)),publisher:Default::default(),checked:Default::default(),
-            words:Vec::new(),seq:self.offer_seq,id:tag.clone(),place:site.clone(),maker:id.into(),from:key.clone(),give,qty,
+            words:Vec::new(),seq:self.offer_seq,id:tag.clone(),place:site.clone(),maker:id.into(),from:key.to_owned(),give,qty,
             want,want_qty,party:party.clone(),thread,hear,start,replied,previous:old.as_ref().and_then(|o|o.replied),expires};
         if let Some(previous)=&old{
             if previous.party.is_none(){

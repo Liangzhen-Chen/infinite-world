@@ -157,26 +157,31 @@ impl Game {
         if v.speed==0{v.speed=v.motion.speed(&c.parameters.speed,c.scale,self.ledger.mass(c,v.id));}
         if !v.known.is_empty(){return;}
         let chain=&c.geo.chain[a.location.0];
-        let current=&c.geo.adjacent[a.location.0];
-        let mut known=Vec::with_capacity(a.familiar.len()+chain.len()+current.len()+v.recalled.len());
-        known.extend_from_slice(&a.familiar);
-        known.extend_from_slice(chain);
+        // 只合并本次能看见和记得的地点。编号升序就是地名字典序，
+        // 同一地点经多个地标出现时只置一次位，不反复排序整个地标表。
+        let mut bits=vec![0u64;c.geo.names.len().div_ceil(u64::BITS as usize)];
+        let mut include=|s:Site|bits[s.0/64]|=1u64<<(s.0%64);
+        for &site in a.familiar.iter().chain(chain){include(site);}
         let mut expanded=None;
         for site in v.recalled.iter().map(|(_,o)|o.site).chain(std::iter::once(a.location)){
             let near=&c.geo.adjacent[site.0];
-            if a.familiar.binary_search(&site).is_err(){known.push(site);}
+            include(site);
             // adjacent 首项是地点本身，后缀是所属聚落的同一份公共地标。
             if near.len()>1{
                 let town=c.geo.town[site.0];
                 if town.is_none()||expanded!=town{
                     expanded=town;
-                    known.extend_from_slice(&near[1..]);
+                    for &other in &near[1..]{include(other);}
                 }
             }
         }
-        known.sort_unstable();
-        known.dedup();
-        v.known=known;
+        v.known.reserve(bits.iter().map(|word|word.count_ones() as usize).sum());
+        for (i,mut word) in bits.into_iter().enumerate(){
+            while word!=0{
+                v.known.push(Site(i*64+word.trailing_zeros() as usize));
+                word&=word-1;
+            }
+        }
     }
 
     pub fn perceive<'a>(&'a self,c:&'a County,id:&'a str)->SubjectiveView<'a>{
