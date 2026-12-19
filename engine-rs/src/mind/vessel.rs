@@ -88,7 +88,7 @@ impl Belief<'_>{
             }
         };
         compare(None);
-        if !options.iter().any(|o|o.6){return best;}
+        if !options.iter().any(|&(..,draw,_)|draw){return best;}
         for &(key,l) in &v.lots{
             if l.place.is_none(){continue;}
             if !l.good.is_some_and(|g|self.products.container[g.0]){continue;}
