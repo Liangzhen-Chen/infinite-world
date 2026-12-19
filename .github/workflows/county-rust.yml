@@ -1,0 +1,29 @@
+name: County Rust
+on:
+  push:
+    branches: ['feat/rust-single-county-port']
+  pull_request:
+    paths: ['engine-rs/**', 'tools/host/**', 'world/**', '.github/workflows/county-rust.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  county:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: engine-rs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --prefix ..
+      - run: node offline/day0.mjs
+      - run: node offline/inspect.mjs
+      - run: cargo test --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: county-lock
+          path: engine-rs/Cargo.lock
