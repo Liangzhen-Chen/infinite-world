@@ -170,8 +170,7 @@ impl Belief<'_>{
             return self.ask(self.products.name(o.want),pay,o.count.into()).is_some_and(|n|n<=o.qty as i128);
         }
         if self.lacks(o.give)>0{return true;}
-        if !self.margin(o.give).any(|(i,_)|self.over(i)<0)||self.trips.iter().any(|t|t.products.contains(&pay))
-            ||self.view.here.iter().any(|s|s.row.product==pay&&s.available>0){return false;}
+        if !self.margin(o.give).any(|(i,_)|self.over(i)<0)||self.free_at_source(pay){return false;}
         let work=minutes as i128*UNIT as i128/self.day as i128;
         let spent=delta.iter().filter(|(_,n)|*n<0).map(|&(g,n)|self.lasts(g,-n)).fold(work,i128::max);
         self.lasts(o.give,o.qty.into())>=spent

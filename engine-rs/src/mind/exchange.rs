@@ -49,10 +49,9 @@ impl Belief<'_>{
         other.or_else(||m.map(|r|r.resource.as_str()))
     }
 
-    fn free_at_source(&self,name:&str)->bool{
-        self.products.drawn[self.products.id[name].0]&&(
-            self.view.here.iter().any(|x|x.available>0&&x.row.product==name)||
-            self.trips.iter().any(|t|t.products.contains(&name)))
+    pub(super) fn free_at_source(&self,name:&str)->bool{
+        self.free.contains(&self.products.id[name])||
+            self.view.here.iter().any(|x|x.available>0&&x.row.product==name)
     }
 
     // 同户代买只用本人听到的自报。按对方实际缺口向上取整，再折回本人单位。
