@@ -34,9 +34,9 @@ try{
   const start=await send({payload:'act',act:opening.act,slots:{place:0,lodge,species:0,origin:0}});
   assert.equal(start.result,'ok');
   const failure=await send(show);
-  assert.deepEqual(failure,{result:'error',code:'E-EFF-RX'});
+  assert.deepEqual(failure,{result:'error',code:'E-ENGINE-FAULT',stateSeq:start.stateSeq});
   const hint=JSON.parse(readFileSync('../world/i18n/labels.zh.json'))[failure.code].hint;
-  assert.ok(hint);
+  assert.match(hint,/查看失败.*再看一次.*暂停.*不能继续操作或保存.*读取之前的存档/);
   const recovered=await send(show);
   assert.equal(recovered.result,'ok');
   assert.equal(recovered.stateSeq,start.stateSeq);

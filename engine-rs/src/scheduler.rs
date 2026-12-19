@@ -9,6 +9,34 @@ fn guarded<T>(f:impl FnOnce()->Result<T,Refusal>)->Result<T,Refusal>{
 }
 
 impl Game{
+    // 只跟踪正在进行且依赖共享物资的活动。每次完整过账后按当前可达的所有替代原料重算，
+    // 不占库存，也不把开工时看见的批号当作唯一来源。保留当前分钟其他人的结算和决策。
+    pub(crate) fn check_dependencies(&mut self,c:&County,watch:Option<&str>,settled:&mut Option<Result<Value,Refusal>>)->Result<(),Refusal>{
+        if self.dependent.is_empty(){return Ok(());}
+        let names=self.names.clone();
+        for i in self.dependent.clone(){
+            let id=&names[i.0];
+            let Some(activity)=&self.actors[i].activity else{self.dependent.remove(&i);continue;};
+            let Action::Craft{recipe,batches,skill}=&activity.action else{continue;};
+            let reason=match self.craft_plan(c,id,recipe,*batches,activity.started,Some(*skill)){
+                Err(reason@"why_missing_input")=>reason,
+                Err(e) if !crate::ledger::precondition(e)=>return Err(e),
+                _=>continue,
+            };
+            if self.metrics.trace.is_some(){
+                eprintln!("INTERRUPT {}",json!([self.minute,id,recipe,activity.started,activity.due,reason]));
+            }
+            self.metabolic(c,i)?;
+            self.actors[i].activity=None;
+            self.dependent.remove(&i);
+            self.metrics.craft_interrupted+=1;
+            self.log_event(c,json!({"seq":self.seq(),"kind":"event","ok":false,"actor":id,"code":DENIED,"reason":reason}));
+            if Some(id.as_str())==watch{*settled=Some(Err(reason));}
+            self.wake(id,self.minute+1);
+        }
+        Ok(())
+    }
+
     fn metabolic(&mut self,c:&County,i:Person)->Result<(),Refusal>{
         let a=&mut self.actors[i];
         if a.lost || a.settled==self.minute{return Ok(());}
@@ -19,6 +47,7 @@ impl Game{
     }
 
     fn event(&mut self,c:&County,id:&str,phase:&str,cause:Refusal){
+        self.panicked|=cause=="Panic";
         self.log_event(c,json!({"seq":self.seq(),"kind":"event","ok":false,"actor":id,"phase":phase,"cause":cause}));
     }
 
@@ -104,6 +133,7 @@ impl Game{
                     else if a.wake.is_some_and(|w|w<=now){self.metrics.alarm+=1;}
                     else{self.metrics.heard+=1;}
                 }
+                let version=self.ledger.revision;
                 let out=guarded(||self.individual(c,i,phase));
                 match out{
                     Err(cause) if !crate::ledger::precondition(cause)=>{
@@ -119,6 +149,7 @@ impl Game{
                         if Some(id.as_str())==watch{*settled=Some(out);}
                     }
                 }
+                if self.ledger.revision!=version{self.check_dependencies(c,watch,settled)?;}
             }
         }
         // 仅撤掉故障者当前唤醒。保留自主起点，之后仍能由交易、消息或复生唤醒，不安排定时重试。
@@ -149,8 +180,10 @@ impl Game{
                 if at%tick==0 || at%growth==0{
                     let _span=crate::phases::Phase::Tick.start();
                     for i in self.actors.ids(){
+                        let version=self.ledger.revision;
                         if at%tick==0{self.metabolic(c,i)?;}
                         if at%growth==0 && self.actors[i].reshape.is_some(){self.reshape_tick(c,&self.names.clone()[i.0])?;}
+                        if self.ledger.revision!=version{self.check_dependencies(c,watch,&mut settled)?;}
                     }
                 }
                 self.round(c,watch,&mut settled)?;
@@ -173,6 +206,7 @@ impl Game{
             Ok(())
         });
         if let Err(cause)=result{
+            self.panicked|=cause=="Panic";
             if let Some(id)=watch{
                 if let Some(facts)=self.release(c,id){settled.get_or_insert(Ok(facts));}
             }

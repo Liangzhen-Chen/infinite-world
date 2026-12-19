@@ -190,20 +190,29 @@ impl Game{
         // 冻结版 writeTries 以地点为单位重温。同一份记忆里的其他需要保留原来的成败次数。
         let mut seen=self.actors[index].trials.iter().find(|t|t.site==site).map(|t|t.seen).unwrap_or(Trace{minute:self.minute,repeats:0});
         seen.revisit(&c.parameters,self.minute);
-        if previous.is_none(){
-            // 初次前往村里的共知取用点也有一次亲历。仅在已知地点且针对本次需要时建立。
-            let a=&self.actors[index];
-            let home=(a.home.as_ref()==Some(&a.site)).then(||view.lots.iter().map(|(_,l)|l.resource.as_str()).filter(|k|one(k)).min()).flatten();
-            let tap=c.geo.direct[site.0].iter().map(|&i|c.geo.source(i).1.product.as_str()).find(|r|a.familiar.binary_search(&site).is_ok()&&one(r));
-            let Some(resource)=home.or(tap).map(str::to_owned) else{return};
-            let a=&mut self.actors[index];
-            for t in a.trials.iter_mut().filter(|t|t.site==site){t.seen=seen;}
-            a.trials.push(crate::game::Experience{site,need,resource,seen,
-                stuck:(!success).then(||a.body.gravity(need)),won:i64::from(success),lost:i64::from(!success)});
-            return;
+        // writeTries 写入这一地点的整份 knownSupplies。到家时自己带回的水也属于
+        // homeKnown；以后即便用光，仍记得它能解渴。只有为之而来的需要增加尝试次数。
+        let a=&self.actors[index];
+        let mut learned=Vec::new();
+        for (k,n) in a.body.needs.iter().enumerate(){
+            if a.trials.iter().any(|t|t.site==site&&t.need==k){continue;}
+            let helps=|r:&str|c.items.get(r).is_some_and(|it|it.supply[&a.body.species].get(&n.id).is_some_and(|&q|q>0));
+            let home=(a.home.as_ref()==Some(&a.site)).then(||{
+                let held=view.lots.iter().map(|(_,l)|l.resource.as_str());
+                let stored=view.recalled.iter().filter(|(_,o)|o.goods_seen.fresh(&c.parameters,self.minute))
+                    .flat_map(|(_,o)|o.stored.iter().filter(|l|l.spendable).map(|l|l.resource.as_str()));
+                held.chain(stored).filter(|r|helps(r)).min()
+            }).flatten();
+            let tap=||c.geo.direct[site.0].iter().map(|&i|c.geo.source(i).1.product.as_str())
+                .find(|r|a.familiar.binary_search(&site).is_ok()&&helps(r));
+            if let Some(resource)=home.or_else(tap){
+                learned.push(crate::game::Experience{site,need:k,resource:resource.into(),seen,stuck:None,won:0,lost:0});
+            }
         }
+        if previous.is_none()&&!learned.iter().any(|t|t.need==need){return;}
         let a=&mut self.actors[index];
-        let trial=&mut a.trials[previous.unwrap()];
+        a.trials.extend(learned);
+        let trial=a.trials.iter_mut().find(|t|t.site==site&&t.need==need).unwrap();
         if success{trial.won+=1;trial.stuck=None;}
         else{trial.lost+=1;trial.stuck=Some(a.body.gravity(need));}
         for t in a.trials.iter_mut().filter(|t|t.site==site){t.seen=seen;}
@@ -289,9 +298,6 @@ impl Recall{
         fact.time.fresh(p,at).then_some(fact.value)
     }
 
-    pub fn demand(&self,g:Good,p:&Parameters,at:i64)->bool{
-        self.markets.iter().any(|m|Some(m.key)==self.market&&m.time.fresh(p,at)&&m.value.bids.iter().any(|(k,q)|*k==g&&*q>0))
-    }
 }
 
 impl Game{

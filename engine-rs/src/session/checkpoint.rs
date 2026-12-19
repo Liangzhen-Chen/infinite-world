@@ -147,7 +147,10 @@ impl Session {
                     Action::Stow{qty,..}=>*qty>0,
                     Action::Work{point,stock,method,asked}=>*asked>0&&c.parameters.methods.contains_key(method)
                         &&c.sources.get(point).is_some_and(|v|v.iter().any(|s|&s.stock==stock)),
-                    Action::Craft{recipe,batches,..}=>*batches>0&&c.recipes.contains_key(recipe),
+                    Action::Craft{recipe,batches,..}=>{
+                        point.dependent.insert(i);
+                        *batches>0&&c.recipes.contains_key(recipe)
+                    }
                     Action::Ingest{from,resource,qty}=>*qty>0&&c.items.contains_key(resource)&&match from{
                         Source::Craft=>false, Source::Lot(_,_)=>true,
                         Source::Field(owner,k)=>point.ledger.reserves.get(owner).is_some_and(|r|r.contains_key(k))

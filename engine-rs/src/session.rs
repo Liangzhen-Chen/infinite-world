@@ -8,10 +8,13 @@ mod checkpoint;
 #[cfg(test)]
 mod review;
 #[cfg(test)]
+mod fault;
+#[cfg(test)]
 mod listings;
 use std::{fs, io::Write, path::PathBuf};
 
 const FORMAT: &str = "E-WIRE-ENVELOPE";
+const FAULT: &str = "E-ENGINE-FAULT";
 const CORRUPT: &str = "E-SAVE-SHARD-DIGEST";
 const MISMATCH: &str = "E-SAVE-RULES-MISMATCH";
 const SIZE: &str = "E-SAVE-IMPORT-SIZE";
@@ -28,6 +31,8 @@ pub struct Session {
     root: PathBuf,
     controls:std::collections::BTreeSet<String>,
     metrics:bool,
+    // 会话外的故障记录绝不进入存档。仅记录最后可信的请求边界。
+    fault:Option<(i64,usize)>,
 }
 
 impl Session {
@@ -36,7 +41,7 @@ impl Session {
         let slots = rule(&d.rules, "host", "saveSlotCount")?.as_i64().ok_or(SLOT)?;
         let limit = rule(&d.rules, "host", "saveImportMaxBytes")?.as_u64().ok_or(SIZE)?;
         if slots <= 0 || limit == 0 { return Err("invalid host limits".into()); }
-        Ok(Self {game: Game::new(&data), d, data, root, slots, limit,controls:Default::default(),metrics:std::env::var_os("COUNTY_METRICS").is_some()})
+        Ok(Self {game: Game::new(&data), d, data, root, slots, limit,fault:None,controls:Default::default(),metrics:std::env::var_os("COUNTY_METRICS").is_some()})
     }
 
     // 仅本地宿主可指定席位。网页 wire-v1 请求不能自选主体。
@@ -56,17 +61,33 @@ impl Session {
     pub fn contract(&self) -> Value {
         let kernel: Table = self.d.rules["kernelConstants"]["rows"].as_array().unwrap().iter()
             .map(|row| (row["key"].as_str().unwrap().to_owned(), row["value"].clone())).collect();
-        json!({"wire":self.d.wire,"kernelConstants":kernel,"maxBodyBytes":self.limit})
+        let opening:Vec<_>=self.d.initial.opening.iter().filter_map(|row|row["act"].as_str()).collect();
+        json!({"wire":self.d.wire,"kernelConstants":kernel,"maxBodyBytes":self.limit,"opening":opening})
     }
 
     pub fn dispatch(&mut self, method: &str, params: Value) -> Rpc {
-        let code=match (params["route"].as_str(),params["body"]["save"].as_str()){
-            (_,Some("save"))=>"E-SAVE-WRITE-FAIL",
-            (Some("save_import"|"save_export"),_)|(_,Some("load"))=>CORRUPT,
-            _=>"E-EFF-RX",
-        };
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(||self.request(method,params)))
-            .unwrap_or_else(|_|Ok(json!({"result":"error","code":code})))
+        let body=&params["body"];
+        let load=method=="act" && params["route"]=="menu" && body["payload"]=="act" && body["save"]=="load";
+        let failed=||Ok(json!({"result":"error","code":FAULT}));
+        if self.fault.is_some() && !load{return failed();}
+        let boundary=(self.game.minute,self.game.seq());
+        let answer=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||self.request(method,params)));
+        match answer{
+            Ok(out) if !self.game.panicked=>{
+                if load && out.as_ref().is_ok_and(|v|v["result"]=="ok" && v["save"].is_object()){
+                    self.fault=None;
+                }
+                out
+            }
+            Err(_) if method=="snapshot"=>Ok(json!({"result":"error","code":FAULT,"stateSeq":boundary.1})),
+            _=>{
+                // 包括调度层已捕获的 panic。销毁整个可变世界，禁止把部分过账的状态用于查看或存盘。
+                self.fault.get_or_insert(boundary);
+                self.game=Game::new(&self.data);
+                eprintln!("session stopped after {method} fault, last trusted boundary {:?}",self.fault);
+                failed()
+            }
+        }
     }
 
     fn request(&mut self,method:&str,params:Value)->Rpc{
@@ -123,7 +144,8 @@ impl Session {
                 let before=self.game.minute;
                 let receipt=self.game.step(&self.data, minutes);
                 if self.metrics{
-                    let timing=crate::phases::finish(profile);
+                    let mut timing=crate::phases::finish(profile);
+                    if let Some(profile)=&mut timing{profile["size"]=self.game.footprint(&self.data);}
                     eprintln!("COUNTY {}",json!({"from":before,"to":self.game.minute,"counts":self.game.metrics,"profile":timing}));
                     if let Some(rows)=self.game.metrics.trace.take(){
                         for row in rows{eprintln!("DECISION {row}");}

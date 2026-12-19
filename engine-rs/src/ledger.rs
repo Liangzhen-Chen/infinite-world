@@ -50,9 +50,14 @@ pub struct Ledger {
     // 挂单的交货腿只依赖挂单人的账户。按县内稳定编号修订，不进入存档。
     #[serde(skip)]
     versions:Vec<u64>,
+    #[serde(skip)]
+    pub revision:u64,
 }
 
 impl Ledger {
+    pub(crate) fn ground_counts(&self)->(usize,usize,usize){
+        (self.ground.len(),self.ground.values().filter(|s|s.is_empty()).count(),self.ground.values().map(BTreeSet::len).sum())
+    }
     pub(crate) fn reset_versions(&mut self,c:&County){
         self.versions=vec![0;c.agent_names.len()];
     }
@@ -60,6 +65,7 @@ impl Ledger {
         self.versions.get(slot).copied().unwrap_or(0)
     }
     fn changed(&mut self,c:&County,owner:&str){
+        self.revision+=1;
         if let Ok(slot)=c.agent_names.binary_search_by(|s|s.as_str().cmp(owner)){
             if self.versions.is_empty(){self.versions.resize(c.agent_names.len(),0);}
             self.versions[slot]+=1;
@@ -81,6 +87,7 @@ impl Ledger {
     }
 
     pub fn index_owner(&mut self,owner:&str,add:bool){
+        self.revision+=1;
         // 终止和重塑会直接移交整批财物，旧交货判断全部失效。
         if !add{for v in &mut self.versions{*v+=1;}}
         let Some(row)=self.goods.get(owner) else{return};
@@ -88,7 +95,10 @@ impl Ledger {
             if let Some(site)=&l.place{
                 let names=self.ground.entry(site.clone()).or_default();
                 let pair=(owner.to_owned(),key.clone());
-                if add{names.insert(pair);}else{names.remove(&pair);}
+                if add{names.insert(pair);}else{
+                    names.remove(&pair);
+                    if names.is_empty(){self.ground.remove(site);}
+                }
             }
         }
     }
@@ -225,8 +235,11 @@ impl Ledger {
                     if !lot.spendable || lot.resource!=*resource || lot.qty<*qty || (!lot.loose&&lot.qty!=*qty){return Err(DENIED);}
                     lot.qty-=*qty;
                     if lot.qty==0{
-                        if let Some(names)=lot.place.as_ref().and_then(|place|self.ground.get_mut(place)){
-                            names.remove(&(owner.clone(),key.clone()));
+                        if let Some(site)=&lot.place{
+                            if let Some(names)=self.ground.get_mut(site){
+                                names.remove(&(owner.clone(),key.clone()));
+                                if names.is_empty(){self.ground.remove(site);}
+                            }
                         }
                         row.remove(key);
                     }
@@ -318,7 +331,12 @@ impl Ledger {
             let before=self.goods.get(owner).and_then(|row|row.get(key)).and_then(|l|l.place.as_ref());
             let after=changed.goods[owner].get(key).and_then(|l|l.place.as_ref());
             if before==after{continue;}
-            if let Some(ids)=before.and_then(|site|self.ground.get_mut(site)){ids.remove(&pair);}
+            if let Some(site)=before{
+                if let Some(ids)=self.ground.get_mut(site){
+                    ids.remove(&pair);
+                    if ids.is_empty(){self.ground.remove(site);}
+                }
+            }
             if let Some(site)=after{self.ground.entry(site.clone()).or_default().insert(pair);}
         }
         for (owner,row) in changed.goods {

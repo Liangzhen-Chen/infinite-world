@@ -222,7 +222,8 @@ impl Game {
             self.observe(c,id,false);
             if matches!(action,Action::Walk{..}){self.meet(c,id);}
         }
-        let actor=self.actors.get_mut(id).unwrap();
+        let i=self.actors.id(id);
+        let actor=&mut self.actors[i];
         if actor.lost && !matches!(action,Action::Await){return Err(DENIED);}
         if matches!(action,Action::Sleep) {
             actor.sweep(&c.parameters,self.minute);
@@ -236,7 +237,7 @@ impl Game {
                 if c.sources[point].iter().any(|s|s.stock==*stock&&s.vessel){self.metrics.take_vessel+=1;}
                 else{self.metrics.take_solid+=1;}
             }
-            Action::Craft{..}=>self.metrics.craft+=1,
+            Action::Craft{..}=>{self.dependent.insert(i);self.metrics.craft+=1;}
             _=>{}
         }
         actor.activity=Some(Activity{started:self.minute,due:end,action,extra:vec![]});
@@ -259,6 +260,7 @@ impl Game {
 
     fn finish(&mut self,c:&County,id:&str,interrupted:bool)->Result<Value,Refusal>{
         let Activity{started,due,action,extra}=self.actors.get_mut(id).ok_or(UNKNOWN)?.activity.take().ok_or(UNKNOWN)?;
+        if matches!(action,Action::Craft{..}){self.dependent.remove(&self.actors.id(id));}
         let elapsed=self.minute.min(due)-started;
         if elapsed<=0{return Ok(Value::Null);}
         let whole=|qty:i64|((qty as i128*elapsed as i128)/(due-started) as i128) as i64;

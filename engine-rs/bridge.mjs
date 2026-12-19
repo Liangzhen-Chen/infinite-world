@@ -80,19 +80,20 @@ export function connect(saveRoot) {
 export async function initRust(router, saveRoot, client) {
   let rpc = connect(saveRoot);
   let stopped = false;
-  let needsView = false;
   const creation = process.env.IF_RESIDENT ? {seats:[process.env.IF_RESIDENT]} : {};
-  // 路由器已串行化。失联后只允许新发的查看或读档重建会话，不能自动重交写请求。
-  async function recover() {
+  // 失联的连接一直保持关闭。只有显式读档或建人成功，才把新进程交给路由。
+  async function recover(route, body) {
     const next = connect(saveRoot);
     try {
       await next.call('createSession', creation);
+      const result = await next.call('act', {route,body});
       if (stopped) throw Error('宿主已关闭');
-      rpc = next;
-    } catch (error) { next.close(); throw error; }
+      if (result.result === 'ok') rpc = next;
+      return result;
+    } finally { if (rpc !== next) next.close(); }
   }
   try {
-    const { wire, kernelConstants, maxBodyBytes } = await rpc.call('createSession', creation);
+    const { wire, kernelConstants, maxBodyBytes, opening } = await rpc.call('createSession', creation);
     installByteConstants(kernelConstants);
     const { requestCap, replyCap } = createRouterCaps(router);
     const contract = () => ({ wire, maxBodyBytes });
@@ -119,17 +120,16 @@ export async function initRust(router, saveRoot, client) {
         // 连接丢失时无法断言时间或成果已经保留。只有引擎明确返回推进停机才附那条提示。
         let result;
         try {
-          if (rpc.closed) needsView = true;
-          if (needsView && method !== 'snapshot' && body.save !== 'load') {
-            return replyCap.postReply(reply, {result:'rejected',code:'E-ACT-STALE'});
-          }
-          if (rpc.closed && !stopped) await recover();
-          result = await rpc.call(method, { route, body });
-          if (method === 'snapshot' && result.result === 'ok') needsView = false;
+          if (rpc.closed) {
+            const create = !creation.seats && !Object.hasOwn(body,'save') && opening.includes(body.actionId ?? body.act);
+            if (stopped || route !== routes.menu || body.payload !== 'act' || !(body.save === 'load' || create)) {
+              return replyCap.postReply(reply, {result:'error',code:'E-ENGINE-LOST'});
+            }
+            result = await recover(route,body);
+          } else result = await rpc.call(method, { route, body });
         } catch (error) {
           console.error('Rust RPC',method,error.message);
-          needsView = true;
-          const code = body.save === 'save' ? 'E-SAVE-WRITE-FAIL' : 'E-EFF-RX';
+          const code = rpc.closed ? 'E-ENGINE-LOST' : 'E-ENGINE-FAULT';
           return replyCap.postReply(reply, { result:'error', code });
         }
         if (route === routes.save_export && typeof result.bytes === 'string') {

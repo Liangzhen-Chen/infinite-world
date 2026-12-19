@@ -154,6 +154,11 @@ pub struct Game {
     pub events: Vec<Value>,
     pub halt: Option<Value>,
     #[serde(skip)]
+    pub panicked:bool,
+    #[cfg(test)]
+    #[serde(skip)]
+    pub fail_exchange:bool,
+    #[serde(skip)]
     #[cfg(test)]
     pub checkpoint: Option<String>,
     pub stopped:bool,
@@ -161,13 +166,16 @@ pub struct Game {
     pub occupants: Table<BTreeSet<String>>,
     #[serde(skip)]
     pub due: BTreeMap<i64,Vec<Person>>,
+    #[serde(skip)]
+    pub dependent:BTreeSet<Person>,
 }
 
 impl Game {
     pub fn new(c: &County) -> Self {
         Self {minute:c.at, inputs:Default::default(), offset:0, birth:None, names:Default::default(), metrics:Default::default(), actors:Population::default(), seats:BTreeSet::new(), created:Value::Null,
             abandoned:c.abandoned.clone(),ledger:Ledger::default(), offers:Table::new(), book:Default::default(), offer_seq:0, events:vec![], halt:None,
-            occupants:Table::new(), due:BTreeMap::new(),stopped:false,#[cfg(test)] checkpoint:None}
+            occupants:Table::new(), due:BTreeMap::new(),dependent:BTreeSet::new(),stopped:false,panicked:false,
+            #[cfg(test)] fail_exchange:false,#[cfg(test)] checkpoint:None}
     }
 
     pub fn seq(&self)->usize { self.offset+self.inputs.len() }
@@ -277,6 +285,7 @@ impl Game {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn act(&mut self,c:&County,opening:&[Value],body:&Value) -> Value {
         self.act_as(c,opening,body,None)
     }
@@ -312,7 +321,9 @@ impl Game {
                 if op=="offer.counter"&&self.waiting(&actor).is_some(){
                     return Err("why_awaiting_answer");
                 }
-                return self.trade(c,&actor,op,&selection);
+                let result=self.trade(c,&actor,op,&selection);
+                self.check_dependencies(c,None,&mut None)?;
+                return result;
             }
             let (action,duration) = self.prepare(c,&actor,primitive,&selection)?;
             let end = self.minute.checked_add(duration).ok_or(DENIED)?;

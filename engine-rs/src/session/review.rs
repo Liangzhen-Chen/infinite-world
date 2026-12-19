@@ -159,7 +159,7 @@ fn craft_input_eaten_while_working_and_menu_fault_recovery(){
     assert_eq!(v["result"],"ok");
     let bands=std::mem::take(&mut s.data.learning.bands);
     let fault=view(&mut s,maker);
-    assert_eq!(fault,json!({"result":"error","code":"E-EFF-RX"}));
+    assert_eq!(fault,json!({"result":"error","code":"E-ENGINE-FAULT","stateSeq":v["stateSeq"]}));
     s.data.learning.bands=bands;
     assert_eq!(view(&mut s,maker),v);
     let ingest=op(&s.data,"ingest");
@@ -171,12 +171,40 @@ fn craft_input_eaten_while_working_and_menu_fault_recovery(){
     assert!(dt<duration);
     s.game.begin(&s.data,peer,eat,s.game.minute+dt).unwrap();
     let act=op(&s.data,"craft");
+    // 同一现场交给网页单席位复验。另一位恢复原本的自主资格，保留他已经开始的进食。
+    let mut web=s.restore(&s.encode(&s.game,0).unwrap()).unwrap();
+    web.seats.remove(peer);
+    let actor=web.actors.get_mut(peer).unwrap();
+    actor.autonomous=Some(s.data.residents[peer].since);
+    actor.body.holdings.retain(|h|h["kind"]!=s.data.parameters.seat);
+    fs::write("target/craft-before.json",s.encode(&web,0).unwrap()).unwrap();
+    fs::write("target/craft-case.json",json!({"maker":maker,"dt":dt,"duration":duration,
+        "recipe":recipe,"act":act,"start":s.game.minute}).to_string()).unwrap();
+    // 同样的原料变动对居民也生效，读档重建依赖，无需等到原定完工时刻。
+    let mut resident=s.restore(&s.encode(&s.game,0).unwrap()).unwrap();
+    resident.seats.remove(maker);
+    let actor=resident.actors.get_mut(maker).unwrap();
+    actor.autonomous=Some(s.data.residents[maker].since);
+    actor.body.holdings.retain(|h|h["kind"]!=s.data.parameters.seat);
+    let skill=resident.craft_plan(&s.data,maker,recipe,1,resident.minute,None).unwrap().skill;
+    resident.begin(&s.data,maker,Action::Craft{recipe:recipe.into(),batches:1,skill},resident.minute+duration).unwrap();
+    let mut resident=s.checked_state(serde_json::from_str(&serde_json::to_string(&resident).unwrap()).unwrap()).unwrap();
+    let end=resident.minute+dt;
+    resident.advance(&s.data,end,None).unwrap();
+    assert!(resident.actors[maker].activity.is_none());
+    assert_eq!(resident.actors[maker].wake,Some(end+1));
+    assert_eq!(resident.metrics.craft_interrupted,1);
+    assert!(resident.events.iter().any(|e|e["actor"]==maker&&e["code"]=="E-ACT-PRECONDITION"&&e["reason"]=="why_missing_input"));
+    assert_eq!(resident.ledger.opening_totals(&s.data).unwrap(),before);
     let reply=s.dispatch("act",json!({"seat":maker,"route":"menu","body":{"payload":"act","act":act,
         "targets":{"recipe":recipe},"numbers":{"batches":1}}})).unwrap();
     assert_eq!(reply["result"],"rejected","{reply}");
     assert_eq!(reply["code"],"E-ACT-PRECONDITION");
     assert_eq!(reply["facts"]["reason"],"why_missing_input");
-    assert_eq!(reply["advancedMinutes"],duration);
+    assert_eq!(reply["advancedMinutes"],dt);
+    assert_eq!(s.game.minute,end);
+    assert_eq!(s.game.metrics.craft_interrupted,1);
+    assert!(s.game.actors[maker].activity.is_none() && s.game.actors[peer].activity.is_none());
     let left=s.game.ledger.ground_at(&place).filter(|(_,l)|l.owner==maker&&l.resource==resource).map(|(_,l)|l.qty).sum::<i128>();
     assert_eq!(left,qty as i128-1);
     assert_eq!(s.game.ledger.opening_totals(&s.data).unwrap(),before);

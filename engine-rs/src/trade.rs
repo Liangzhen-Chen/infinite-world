@@ -14,6 +14,11 @@ pub struct OfferIndex{
 }
 
 impl OfferIndex{
+    pub(crate) fn sizes(&self)->[usize;5]{
+        [self.place.values().map(BTreeSet::len).sum(),self.own.values().map(BTreeSet::len).sum(),
+         self.talk.values().map(BTreeSet::len).sum(),self.hearing.values().map(BTreeSet::len).sum(),
+         self.until.values().map(BTreeSet::len).sum()]
+    }
     pub fn add(&mut self,people:&Population,o:&Offer){
         let maker=people.id(&o.maker);
         o.publisher.set(Some(maker));
@@ -182,6 +187,7 @@ impl Game {
         self.waiting(id).is_none()
             && !self.conversing_elsewhere(id,peer)&&!self.conversing_elsewhere(peer,id)
     }
+    #[cfg(test)]
     pub fn quotes<'a>(&'a self,id:&str,site:&str)->Vec<Quote<'a>>{
         self.project_quotes(None,id,site)
     }
@@ -427,6 +433,8 @@ impl Game {
                         Leg{from:Source::Lot(id.into(),pay),resource:o.want.clone(),qty:o.want_qty.into(),to:Some((o.maker.clone(),None))},
                     ];
                     self.ledger.post(c,&legs)?;
+                    #[cfg(test)]
+                    if self.fail_exchange {panic!("injected after payment before removing offer");}
                     self.remove_offer(&o.id);
                     self.metrics.accept+=1;
                     if self.metrics.trace.is_some(){eprintln!("EXCHANGE {}",json!([now,id,op,o.id,o.maker,o.give,o.qty,o.want,o.want_qty]));}

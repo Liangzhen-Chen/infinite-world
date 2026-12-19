@@ -38,19 +38,19 @@ impl Game{
         let mut job=b.recall.job;
         if !market&&job.is_none(){return None;}
         let mut heard=Vec::<(Good,i64)>::new();
-        let mut expiry=None;
-        for o in b.view.offers.iter().filter(|o|!o.mine&&!o.reply&&!o.busy){
-            if job.is_some_and(|j|j.seq==o.seq){expiry=Some(o.expires);}
-            if !market||!o.goods.gives_money||o.goods.wants_money{continue;}
+        // jobSeen 查本人能看见的原单。挂单人暂时忙碌会阻止新接单，未撤的旧约仍在。
+        if let Some(j)=job.as_mut().filter(|j|j.site==location){
+            if let Some(o)=b.view.offers.iter().find(|o|!o.mine&&o.seq==j.seq){j.expires=o.expires;}
+            else{job=None;}
+        }
+        for o in b.view.offers.iter().filter(|o|market&&!o.mine&&!o.reply&&!o.busy){
+            if !o.goods.gives_money||o.goods.wants_money{continue;}
             let g=o.goods.want;
             if !c.products.solid[g.0]&&!c.products.made[g.0]{continue;}
             match heard.binary_search_by_key(&g,|e|e.0){
                 Ok(k)=>heard[k].1+=o.want_qty,
                 Err(k)=>heard.insert(k,(g,o.want_qty)),
             }
-        }
-        if let Some(j)=job.as_mut().filter(|j|j.site==location){
-            if let Some(at)=expiry{j.expires=at;}else{job=None;}
         }
         job=job.filter(|j|j.expires>now);
         let mut orders=b.recall.orders.clone();
@@ -59,10 +59,11 @@ impl Game{
             orders.retain(|(g,_,t)|t.fresh(&c.parameters,now)&&
                 (!open||heard.binary_search_by_key(g,|e|e.0).is_ok()||b.goods_spare(*g)<=0));
             if !heard.is_empty(){
-                self.routes(c,id,b);
                 for (g,qty) in heard{
                     let position=orders.binary_search_by_key(&g,|e|e.0);
                     if position.is_ok_and(|k|orders[k].1==qty){continue;}
+                    if !c.products.solid[g.0]&&!b.craft.iter().any(|(_,r,s)|b.expected(r,*s,g)){continue;}
+                    if !b.routes_ready{self.routes(c,id,b);}
                     if !b.can_supply(g){continue;}
                     let entry=(g,qty,Trace{minute:now,repeats:0});
                     match position{
@@ -70,6 +71,10 @@ impl Game{
                         Err(k)=>orders.insert(k,entry),
                     }
                 }
+            }
+            // noteOrders 以市集为主体写一份求购表。内容变了才更新整份记忆的日期。
+            if orders!=b.recall.orders{
+                for (_,_,seen) in &mut orders{*seen=Trace{minute:now,repeats:0};}
             }
         }
         (job!=b.recall.job||orders!=b.recall.orders).then_some((job,orders))
@@ -268,8 +273,13 @@ impl Belief<'_>{
             &&self.items.get(&l.resource).is_some_and(|it|it.item==item)).map(|(_,l)|l.qty).sum::<i128>();
         let fits=|tools:&[String],away:bool|recipe.inputs.iter().filter(|g|g.iter().all(|o|!o.consumed)).all(|g|
             g.iter().any(|o|o.items.iter().any(|it|o.qty==1&&tools.contains(it)||hand(it,away)>=o.qty.into())));
+        let workplace=match job{
+            Some(j) if j.site==self.location=>self.local_town,
+            Some(j)=>self.trips.iter().find(|t|t.site==j.site).and_then(|t|t.town),
+            None=>self.town,
+        };
         let station=if fits(self.tools,false){None}else{
-            Some(self.trips.iter().filter(|t|t.town==self.town&&fits(t.tools,true)).min_by_key(|t|t.minutes)?)
+            Some(self.trips.iter().filter(|t|workplace.is_some()&&t.town==workplace&&fits(t.tools,true)).min_by_key(|t|t.minutes)?)
         };
         let out=station.map_or(0,|t|t.minutes);
         let back=match job{
@@ -308,7 +318,7 @@ impl Belief<'_>{
         Some((step,time))
     }
 
-    fn work_step(&self,o:Order)->Option<(Plan,i64)>{
+    pub(super) fn work_step(&self,o:Order)->Option<(Plan,i64)>{
         let name=self.products.name(o.want);
         if self.view.lots.iter().any(|(_,l)|l.place.is_none()&&l.resource==name&&l.qty>=o.count.into()){
             if self.recall.job.is_none()||!self.may_sell(o,&[(o.want,-(o.count as i128))],0){return None;}
@@ -339,14 +349,18 @@ impl Belief<'_>{
             self.trips.iter().any(|t|t.town==self.town&&t.products.contains(&name))
     }
 
-    // 冻结版 recipeFor。只从已知的本聚落原料堆和工具中判断能否供货。
-    fn possible_recipe(&self,r:&Recipe,skill:i64,product:Option<Good>)->bool{
+    fn expected(&self,r:&Recipe,skill:i64,product:Good)->bool{
+        let Some(o)=r.outputs.iter().find(|o|self.products.name(product)==o.resource) else{return false;};
         let fail=curve(&self.parameters.failure,skill-r.minimum);
         let spill=curve(&self.parameters.spill,skill);
-        if !r.outputs.iter().any(|o|{
-            let kept=o.qty-ratio(o.qty,spill,self.scale);
-            product.is_none_or(|g|self.products.name(g)==o.resource)&&ratio(kept,self.scale-fail,self.scale)>0
-        }){return false;}
+        let kept=o.qty-ratio(o.qty,spill,self.scale);
+        ratio(kept,self.scale-fail,self.scale)>0
+    }
+
+    // 冻结版 recipeFor。只从已知的本聚落原料堆和工具中判断能否供货。
+    fn possible_recipe(&self,r:&Recipe,skill:i64,product:Option<Good>)->bool{
+        if !product.map_or_else(||r.outputs.iter().any(|o|self.expected(r,skill,self.products.id[&o.resource])),
+            |g|self.expected(r,skill,g)){return false;}
         let mut used=false;
         for group in r.inputs.iter().filter(|g|g.iter().all(|x|x.consumed)){
             used=true;

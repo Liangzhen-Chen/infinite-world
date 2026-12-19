@@ -42,7 +42,8 @@ pub fn finish(start:Option<Instant>)->Option<serde_json::Value>{
         for phase in PARTS{
             let (calls,t)=rows.borrow()[phase as usize];
             accounted+=t;
-            parts.insert(format!("{phase:?}"),serde_json::json!({"calls":calls,"us":t.as_micros(),"pct":pct(t)}));
+            let mean_us=t.as_secs_f64()*1e6/calls.max(1) as f64;
+            parts.insert(format!("{phase:?}"),serde_json::json!({"calls":calls,"us":t.as_micros(),"meanUs":mean_us,"pct":pct(t)}));
         }
     });
     ON.set(cfg!(test));

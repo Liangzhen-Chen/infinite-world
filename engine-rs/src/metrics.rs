@@ -9,6 +9,7 @@ pub struct Counts {
     pub take_solid:u64,
     pub take_posted:u64,
     pub craft_posted:u64,
+    pub craft_interrupted:u64,
     pub craft:u64,
     pub post:u64,
     pub counter:u64,
@@ -42,6 +43,42 @@ pub struct Counts {
 }
 
 impl crate::game::Game {
+    // 仅在 profile 计时结束后遍历。区分已失效但尚未睡眠清理的记忆、活跃批次和派生索引。
+    pub(crate) fn footprint(&self,c:&crate::data::County)->serde_json::Value{
+        let mut size=std::collections::BTreeMap::<&'static str,usize>::new();
+        let mut add=|key:&'static str,n:usize|*size.entry(key).or_default()+=n;
+        for row in self.ledger.goods.values(){
+            let mut groups=std::collections::BTreeSet::new();
+            add("lots",row.len());
+            add("emptyOwners",usize::from(row.is_empty()));
+            for l in row.values(){
+                add("zero",usize::from(l.qty==0));
+                add("groundLots",usize::from(l.place.is_some()));
+                add("loose",usize::from(l.loose));
+                add("looseDuplicates",usize::from(l.loose&&!groups.insert((&l.purpose,&l.resource,&l.place))));
+            }
+        }
+        let (sites,empty,entries)=self.ledger.ground_counts();
+        add("groundSites",sites);add("emptyGround",empty);add("groundIndex",entries);
+        add("offers",self.offers.len());
+        for (key,n) in ["byPlace","byMaker","talk","hearing","until"].into_iter().zip(self.book.sizes()){add(key,n);}
+        add("due",self.due.values().map(Vec::len).sum());
+        add("dependencies",self.dependent.len());
+        for i in self.actors.ids(){
+            let a=&self.actors[i];
+            let r=&a.recall;
+            add("trials",a.trials.len());add("observations",a.observations.len());
+            add("stored",a.observations.iter().map(|o|o.stored.len()+o.household.len()).sum());
+            add("meals",a.body.meals.len());add("kin",r.kin.len());add("stock",r.stock.len());
+            add("markets",r.markets.len());add("orders",r.orders.len());add("deals",r.deals.len());
+            add("stall",r.stall.len());add("haggle",r.haggle.len());add("lost",usize::from(a.lost));
+            add("expired",a.trials.iter().map(|t|t.seen).chain(r.kin.iter().map(|k|k.seen))
+                .chain(r.stock.iter().map(|s|s.time)).chain(r.markets.iter().map(|m|m.time))
+                .chain(r.orders.iter().map(|o|o.2)).filter(|t|!t.fresh(&c.parameters,self.minute)).count());
+        }
+        serde_json::json!(size)
+    }
+
     pub fn count_choice(&mut self,c:&crate::data::County,id:&str,seq:u64){
         use crate::game::Action;
         let a=&self.actors[id];
@@ -62,6 +99,9 @@ impl crate::game::Game {
             None=>{m.idle+=1;"idle"}
         };
         if let Some(log)=&mut m.trace{
+            if let Some(job)=a.recall.job{
+                eprintln!("JOB {}",serde_json::json!([self.minute,id,a.site,op,job.seq,c.products.name(job.want),job.expires]));
+            }
             let orders:Vec<_>=a.recall.orders.iter().filter(|(_,_,t)|t.fresh(&c.parameters,self.minute))
                 .map(|(g,_,_)|c.products.name(*g)).collect();
             log.push(serde_json::json!([self.minute,id,a.site,op,a.activity.as_ref().map(|x|x.due).or(a.wake),self.offer_seq-seq,orders]));

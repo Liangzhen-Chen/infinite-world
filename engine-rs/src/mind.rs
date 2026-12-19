@@ -327,6 +327,7 @@ impl Game{
 
     // 本地已能满足的需要不会使用异地方案。只在缺少本地选项时投影旅程。
     fn routes<'a>(&'a self,c:&'a County,id:&str,belief:&mut Belief<'a>){
+        if belief.routes_ready{return;}
         let a=&self.actors[id];
         self.bearings(c,&mut belief.view);
         let v=&belief.view;
@@ -437,6 +438,14 @@ impl Game{
                     belief.evaluate(&mut intent).ok_or(UNKNOWN)?
                 }
             };
+            if self.metrics.trace.is_some() && belief.routes_ready && !belief.craft.is_empty(){
+                for o in belief.view.offers.iter().filter(|o|!o.mine&&!o.reply&&c.products.made[o.goods.want.0]){
+                    let order=crate::memory::Order::seen(&belief,o);
+                    let estimate=belief.work_step(order).map(|(_,dt)|dt);
+                    eprintln!("PROPOSAL {}",serde_json::json!([self.minute,id,belief.view.site,o.seq,o.want,o.want_qty,
+                        o.give,o.qty,o.expires,o.busy,estimate,intent.job.map(|j|j.seq)]));
+                }
+            }
             #[cfg(test)]
             if !intent.listings.is_empty()&&std::thread::current().name()==Some("accounting::county_day_accounting"){
                 for (_,listing) in &intent.listings{
@@ -456,7 +465,9 @@ impl Game{
                 let next=body.alarm(c.day,false,true).map(|dt|self.minute+dt);
                 let gastric=c.parameters.emptying.next(&body.meals,self.minute).map(|dt|self.minute+dt);
                 let action=match &plan{Plan::Start(a,_)=>Some(a),_=>None};
+                let tried:Vec<_>=b.memories.iter().map(|t|(c.geo.name(t.site),t.need,&t.resource,t.won,t.lost,t.stuck,t.seen)).collect();
                 eprintln!("FOCUS {}",serde_json::json!({"at":self.minute,"id":id,"site":v.site,"action":action,
+                    "tried":tried,"goal":intent.goal,"job":intent.job,"orders":b.recall.orders,
                     "marks":next,"gastric":gastric,"room":b.room,"pending":self.waiting(id),"lots":lots,"pantry":pantry,
                     "courses":courses,"bids":bids,"observed":b.recall.market_evidence(&c.parameters,self.minute),
                     "offers":v.offers.iter().map(|o|(o.id,o.give,o.qty,o.want,o.want_qty,o.busy,o.answerable)).collect::<Vec<_>>() }));

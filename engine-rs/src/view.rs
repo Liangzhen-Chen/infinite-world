@@ -175,6 +175,7 @@ impl Game {
         view
     }
 
+    #[cfg(test)]
     pub fn snapshot(&self,c:&County,opening:&[Value],body:&Value)->Value{
         self.snapshot_as(c,opening,body,None)
     }
