@@ -38,6 +38,8 @@ const days=pure.days.map((d,i)=>{
   if(i<short.rows.length)assert.deepEqual(counts,short.rows[i].counts);
   assert.equal(size.groundLots,size.groundIndex);
   assert.ok(size.packedIndex<=size.groundLots);
+  assert.equal(size.staleGoods,0);
+  assert.equal(size.stalePacked,0);
   for(const key of ['byPlace','byMaker','until'])assert.equal(size[key],size.offers);
   const cost={};
   for(const [name,row] of Object.entries(parts))cost[name]=row.meanUs;

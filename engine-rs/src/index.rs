@@ -134,9 +134,12 @@ pub struct Products{
     pub made:Vec<bool>,
     pub solid:Vec<bool>,
     pub medium:Vec<bool>,
+    pub mass:Vec<i64>,
+    pub container:Vec<bool>,
+    pub packing_input:Vec<bool>,
     // 原始补给量只由物种和物品决定。本人当刻储备仍参与每次定点除法。
     pub supply:Table<Vec<(String,Vec<i64>)>>,
-    vessel:Vec<bool>,
+    pub vessel:Vec<bool>,
     pub physical:Table<Good>,
 }
 
@@ -157,6 +160,15 @@ impl Products{
         }
         let physical=names.iter().enumerate().map(|(k,n)|(c.items[n].item.clone(),Good(k))).collect();
         let medium=c.items.values().map(|it|it.medium).collect();
+        let mass=c.items.values().map(|it|it.mass).collect();
+        let container:Vec<_>=c.items.values().map(|it|!it.fits.is_empty()).collect();
+        // 任何一种容器或它可能盛的货变动，都使所属户的装载分配失效。未知容量也保留。
+        let mut packing_input=container.clone();
+        for (key,fit) in c.items.values().flat_map(|it|&it.fits){
+            if !matches!(fit,crate::data::Fit::Count(0)){
+                if let Some(g)=id.get(key){packing_input[g.0]=true;}
+            }
+        }
         let mut supply=Table::new();
         for r in c.residents.values(){
             let species=&r.body.species;
@@ -168,7 +180,7 @@ impl Products{
             supply.insert(species.clone(),rows);
         }
         let plain=c.items.values().map(|it|it.trade&&it.fits.is_empty()).collect();
-        Self{names,id,solid,made,vessel,physical,medium,supply,plain,recipes:c.recipes.keys().cloned().collect()}
+        Self{names,id,solid,made,vessel,physical,medium,mass,container,packing_input,supply,plain,recipes:c.recipes.keys().cloned().collect()}
     }
     pub fn needs_vessel(&self,name:&str)->bool{
         self.id.get(name).is_some_and(|g|self.vessel[g.0])

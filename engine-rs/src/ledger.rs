@@ -10,6 +10,9 @@ pub const INVALID: Refusal = "E-EFF-PARAM";
 
 #[derive(Deserialize, Serialize, Clone)]
 pub struct Lot {
+    // 资源名在批次存续期间不变。仅运行时索引，读档按校验后的物品表重建。
+    #[serde(skip)]
+    pub good:Option<crate::index::Good>,
     pub owner: String,
     pub purpose: String,
     pub resource: String,
@@ -52,7 +55,7 @@ pub struct Ledger {
     versions:Vec<u64>,
     #[serde(skip)]
     pub revision:u64,
-    // 仅缓存放在脚下的器具拿起一件时会带出的货种。有效期截至该持有人下一笔过账。
+    // 仅缓存放在脚下的器具拿起一件时会带出的货种。器具和可盛物的每次变动都失效。
     #[serde(skip)]
     packed:std::cell::RefCell<Table<Table<Vec<crate::index::Good>>>>,
 }
@@ -61,18 +64,30 @@ impl Ledger {
     pub(crate) fn packed_count(&self)->usize{
         self.packed.borrow().values().map(|row|row.len()).sum()
     }
+    pub(crate) fn stale_packing(&self,c:&County)->usize{
+        self.packed.borrow().iter().map(|(owner,rows)|rows.iter().filter(|&(key,expected)|{
+            if !self.goods.get(owner).and_then(|row|row.get(key)).is_some_and(|l|l.place.is_some()){return true;}
+            match self.contents(c,owner,key,1){
+                Ok(legs)=>legs.iter().map(|leg|c.products.id[&leg.resource]).ne(expected.iter().copied()),
+                Err(_)=>true
+            }
+        }).count()).sum()
+    }
     pub(crate) fn ground_counts(&self)->(usize,usize,usize){
         (self.ground.len(),self.ground.values().filter(|s|s.is_empty()).count(),self.ground.values().map(BTreeSet::len).sum())
     }
     pub(crate) fn reset_versions(&mut self,c:&County){
         self.versions=vec![0;c.agent_names.len()];
+        for l in self.goods.values_mut().flat_map(|row|row.values_mut()){
+            l.good=c.products.id.get(&l.resource).copied();
+        }
     }
     pub(crate) fn version(&self,slot:usize)->u64{
         self.versions.get(slot).copied().unwrap_or(0)
     }
-    fn changed(&mut self,c:&County,owner:&str){
+    fn changed(&mut self,c:&County,owner:&str,packing:bool){
         self.revision+=1;
-        self.packed.get_mut().remove(owner);
+        if packing{self.packed.get_mut().remove(owner);}
         if let Ok(slot)=c.agent_names.binary_search_by(|s|s.as_str().cmp(owner)){
             if self.versions.is_empty(){self.versions.resize(c.agent_names.len(),0);}
             self.versions[slot]+=1;
@@ -140,6 +155,7 @@ impl Ledger {
         Some(totals)
     }
     pub(crate) fn capacity(c:&County,lot:&Lot,product:&str)->Result<i128,Refusal>{
+        if lot.good.is_some_and(|g|!c.products.container[g.0]){return Ok(0);}
         match c.items.get(&lot.resource).and_then(|it|it.fits.get(product)){
             Some(Fit::Count(n))=>Ok((*n).into()),
             Some(Fit::Missing(_))=>Err(UNKNOWN),
@@ -197,7 +213,6 @@ impl Ledger {
     }
     pub fn open(c: &County, starting: &[Lot]) -> Result<Self, Refusal> {
         let mut book = Self::default();
-        book.reset_versions(c);
         for lot in c.inventory.iter().chain(starting) {
             let key = format!("{}/{}/{}", lot.purpose, lot.resource, lot.key);
             let row = book.goods.entry(lot.owner.clone()).or_default();
@@ -210,6 +225,7 @@ impl Ledger {
             let unit = book.reserves.entry(src.unit.clone()).or_default();
             if unit.insert(src.stock.clone(), qty).is_some_and(|old| old != qty) { return Err("E-LEDGER-UNBALANCED"); }
         }
+        book.reset_versions(c);
         book.reindex();
         Ok(book)
     }
@@ -223,7 +239,7 @@ impl Ledger {
     }
 
     pub fn load(&self, c: &County, id: &str, body: &Body) -> (i64,i64) {
-        let mass: i128 = self.carried(id).filter_map(|lot| c.items.get(&lot.resource).map(|i| lot.qty * i.mass as i128)).sum();
+        let mass: i128 = self.carried(id).filter_map(|lot| Some(lot.qty * c.products.mass[lot.good?.0] as i128)).sum();
         let load = (mass * c.scale as i128 / body.capacity as i128).min(i64::MAX as i128) as i64;
         (load, curve(&c.parameters.speed, load))
     }
@@ -262,6 +278,7 @@ impl Ledger {
                     let row=self.goods.get_mut(owner).ok_or(DENIED)?;
                     let lot=row.get_mut(key).ok_or(DENIED)?;
                     if !lot.spendable || lot.resource!=*resource || lot.qty<*qty || (!lot.loose&&lot.qty!=*qty){return Err(DENIED);}
+                    let packing=lot.good.is_none_or(|g|c.products.packing_input[g.0]);
                     lot.qty-=*qty;
                     if lot.qty==0{
                         if let Some(site)=&lot.place{
@@ -272,7 +289,7 @@ impl Ledger {
                         }
                         row.remove(key);
                     }
-                    self.changed(c,owner);
+                    self.changed(c,owner,packing);
                 }
                 Source::Field(unit,stock)=>{
                     let have=self.reserves.get_mut(unit).and_then(|r|r.get_mut(stock)).ok_or(UNKNOWN)?;
@@ -321,7 +338,7 @@ impl Ledger {
                         Source::Craft => *made.entry(good.clone()).or_default() += leg.qty,
                         _ => unreachable!(),
                     }
-                    Lot { owner: String::new(), purpose: c.parameters.outfit["purpose"].as_str().ok_or(UNKNOWN)?.into(),
+                    Lot { good:c.products.id.get(good).copied(), owner: String::new(), purpose: c.parameters.outfit["purpose"].as_str().ok_or(UNKNOWN)?.into(),
                         resource: good.clone(), key: String::new(), instance: None, holding: None, wear:None, place: None,
                         spendable: true, loose: true, qty: leg.qty }
                 }
@@ -351,7 +368,7 @@ impl Ledger {
         let changed = Ledger {goods: staged, ..Ledger::default()};
         for holder in check {
             for lot in changed.carried(&holder) {
-                if c.products.needs_vessel(&lot.resource)
+                if lot.good.is_some_and(|g|c.products.vessel[g.0])
                     && changed.room(c, &holder, &lot.resource, None)? < 0 { return Err(DENIED); }
             }
         }
@@ -368,8 +385,9 @@ impl Ledger {
             }
             if let Some(site)=after{self.ground.entry(site.clone()).or_default().insert(pair);}
         }
+        let packing=legs.iter().any(|leg|c.products.id.get(&leg.resource).is_none_or(|g|c.products.packing_input[g.0]));
         for (owner,row) in changed.goods {
-            self.changed(c,&owner);
+            self.changed(c,&owner,packing);
             self.goods.insert(owner,row);
         }
         self.next = next;

@@ -262,7 +262,7 @@ impl Game {
                         }
                         let (k,lot)=last_payment.unwrap().1.filter(|(_,l)|l.qty>=o.want_qty.into())
                             .ok_or("why_not_enough")?;
-                        if c.products.plain[goods.want.0]&&!c.products.needs_vessel(&o.give){return Ok(());}
+                        if c.products.plain[goods.want.0]&&!c.products.vessel[goods.give.0]{return Ok(());}
                         self.side_lot(c,id,k,lot,o.want_qty,&o.give,o.qty,false)
                     }).err();
                 }

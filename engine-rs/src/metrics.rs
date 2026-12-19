@@ -82,6 +82,8 @@ impl crate::game::Game {
             add("lots",row.len());
             add("emptyOwners",usize::from(row.is_empty()));
             for l in row.values(){
+                add("staleGoods",usize::from(l.good!=c.products.id.get(&l.resource).copied()));
+                add("containers",usize::from(l.good.is_some_and(|g|c.products.container[g.0])));
                 add("zero",usize::from(l.qty==0));
                 add("groundLots",usize::from(l.place.is_some()));
                 add("loose",usize::from(l.loose));
@@ -90,6 +92,8 @@ impl crate::game::Game {
         }
         let (sites,empty,entries)=self.ledger.ground_counts();
         add("packedIndex",self.ledger.packed_count());
+        add("stalePacked",self.ledger.stale_packing(c));
+        add("segments",c.outdoors.segment_count());
         add("groundSites",sites);add("emptyGround",empty);add("groundIndex",entries);
         add("offers",self.offers.len());
         for (key,n) in ["byPlace","byMaker","talk","hearing","until"].into_iter().zip(self.book.sizes()){add(key,n);}

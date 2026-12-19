@@ -247,7 +247,7 @@ impl Game{
         let mut medium=false;
         let mut carried:Vec<_>=self.ledger.held(name).filter(|(_,l)|l.spendable&&l.place.as_ref().is_none_or(|p|p==&b.site))
             .filter_map(|(_,l)|{
-                let &g=c.products.id.get(&l.resource)?;
+                let g=l.good?;
                 medium|=l.place.is_none()&&l.qty>0&&c.products.medium[g.0];
                 Some((g,l.qty))
             }).collect();

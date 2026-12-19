@@ -261,14 +261,14 @@ impl Game{
         let commerce=visit||orders||!v.offers.is_empty()||a.recall.market==Some(a.location);
         let mut pantry:Vec<(crate::index::Good,i128)>=Vec::new();
         // 第一次求购也要看家人的报告，不能等自己挂过单才计全户日需。
-        let payer=v.lots.iter().any(|(_,l)|l.place.is_none()&&l.loose&&c.items.get(&l.resource).is_some_and(|it|it.medium));
+        let payer=v.lots.iter().any(|(_,l)|l.place.is_none()&&l.loose&&l.good.is_some_and(|g|c.products.medium[g.0]));
         let kin=if commerce||payer||v.lots.iter().any(|(_,l)|work::for_home(&v,l,&c.items,&c.products)){
             let kin=self.household(c,id);
             pantry.reserve(v.lots.len()+kin.iter().map(|k|k.carried.len()).sum::<usize>()+
                 v.recalled.iter().map(|(_,o)|o.stored.len()+o.household.len()).sum::<usize>());
             let mut add=|g,q|pantry.push((g,q));
             for (_,l) in &v.lots{
-                if let Some(&g)=c.products.id.get(&l.resource){add(g,l.qty);}
+                if let Some(g)=l.good{add(g,l.qty);}
             }
             for (_,o) in &v.recalled{
                 for l in o.stored.iter().filter(|l|l.spendable){
@@ -306,7 +306,7 @@ impl Game{
         let packing=Phase::Packing.start();
         if market_time.is_some_and(|dt|v.body.needs.iter().any(|n|Belief::pack_for(n,dt,c.day).is_some())){
             for (index,&(key,lot)) in v.lots.iter().enumerate(){
-                if lot.place.is_none()||!c.items.get(&lot.resource).is_some_and(|it|!it.fits.is_empty()){continue;}
+                if lot.place.is_none()||!lot.good.is_some_and(|g|c.products.container[g.0]){continue;}
                 self.ledger.project_vessel(c,index,key,lot,&mut filled)?;
             }
         }

@@ -189,6 +189,7 @@ impl Game{
                 batches.remove(&key);
             }else if balance>0 {
                 batches.insert(key,Lot{key:r.key.clone(),owner:owner.into(),purpose:purpose.into(),resource:resource.into(),
+                    good:c.products.id.get(resource).copied(),
                     qty:balance.into(),instance:None,holding:None,wear:None,spendable:true,loose:true,place:Some(a.site.clone())});
             }
         }

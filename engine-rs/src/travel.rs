@@ -7,7 +7,11 @@ pub struct Ground {
     regions:BTreeMap<[i64;3],Site>,
     buildings:BTreeSet<[i64;3]>,
     distances:std::cell::RefCell<Distances>,
+    // 每对地点只保留最近一个起点格的静态几何。步速和当日路况仍在每次估时读取。
+    segments:std::cell::RefCell<BTreeMap<(Site,Site),Segment>>,
 }
+
+struct Segment{start:[i64;3],landing:Cell,metres_before_end:Option<i64>}
 
 #[derive(Default)]
 struct Distances{
@@ -16,6 +20,7 @@ struct Distances{
     pairs:BTreeMap<(Site,Site),Result<i64,Refusal>>,
 }
 impl Ground {
+    pub(crate) fn segment_count(&self)->usize{self.segments.borrow().len()}
     pub fn compile(c:&mut County)->Self {
         let mut g=Self::default();
         for (name,p) in &mut c.places{
@@ -29,9 +34,6 @@ impl Ground {
 struct Line<'a>{from:&'a Cell,to:&'a Cell,squared:i128}
 impl Line<'_>{
     fn metres(&self)->i128{self.squared.isqrt()}
-    fn duration(&self,speed:i64)->i64{
-        if self.squared==0{0}else{(self.squared-1).isqrt() as i64/speed+1}
-    }
     fn spot(&self,c:&County,town:&str,dest:&str,walked:i128)->Option<(String,Cell)>{
         let a=self.from;
         let (dx,dy)=(self.to.x-a.x,self.to.y-a.y);
@@ -111,16 +113,34 @@ impl County{
         self.places.get(name).and_then(|p|p.town.as_deref()).ok_or(DENIED)
     }
 
-    fn distance(&self,start:&str,end:&str,at:i64)->Result<i64,Refusal>{
+    fn segment(&self,from:Site,pos:&Cell,to:Site,speed:i64)->Result<(i64,Cell),Refusal>{
+        let start=[pos.w,pos.x,pos.y];
+        let mut segments=self.outdoors.segments.borrow_mut();
+        let key=(from,to);
+        if segments.get(&key).is_none_or(|s|s.start!=start){
+            let line=self.line(pos,self.geo.name(to))?;
+            let metres_before_end=(line.squared>0).then(||(line.squared-1).isqrt() as i64);
+            segments.insert(key,Segment{start,landing:line.to.clone(),metres_before_end});
+        }
+        let s=&segments[&key];
+        let time=s.metres_before_end.map_or(0,|m|m/speed+1);
+        #[cfg(test)] {
+            let line=self.line(pos,self.geo.name(to))?;
+            assert_eq!(time,if line.squared==0{0}else{(line.squared-1).isqrt() as i64/speed+1});
+            assert_eq!([s.landing.w,s.landing.x,s.landing.y],[line.to.w,line.to.x,line.to.y]);
+        }
+        Ok((time,s.landing.clone()))
+    }
+
+    fn distance(&self,start:Site,end:Site,at:i64)->Result<i64,Refusal>{
         let day=at/self.day;
-        let key=(self.geo.by_name[start],self.geo.by_name[end]);
         let mut cache=self.outdoors.distances.borrow_mut();
         if day!=cache.day{
             cache.pairs.clear();
             cache.day=day;
         }
-        *cache.pairs.entry(key).or_insert_with(||{
-            let path=self.road(start,end,at)?;
+        *cache.pairs.entry((start,end)).or_insert_with(||{
+            let path=self.road(self.geo.name(start),self.geo.name(end),at)?;
             i64::try_from(path.last().ok_or(DENIED)?.1).map_err(|_|UNKNOWN)
         })
     }
@@ -132,17 +152,14 @@ impl County{
         let end=self.geo.town[to.0].ok_or(DENIED)?;
         if origin==end{
             if self.geo.chain[from.0].contains(&to){return Ok((0,pos.clone()));}
-            let line=self.line(pos,self.geo.name(to))?;
-            return Ok((line.duration(speed),line.to.clone()));
+            return self.segment(from,pos,to,speed);
         }
-        let (start,end,to)=(self.geo.name(origin),self.geo.name(end),self.geo.name(to));
-        let road=self.distance(start,end,at)?;
-        let gate=self.places[end].anchor.as_ref().ok_or(UNKNOWN)?;
+        let road=self.distance(origin,end,at)?;
+        let gate=self.places[self.geo.name(end)].anchor.as_ref().ok_or(UNKNOWN)?;
         let (into,landing)=if end==to{(0,gate.clone())}else{
-            let line=self.line(gate,to)?;
-            (line.duration(speed),line.to.clone())
+            self.segment(end,gate,to,speed)?
         };
-        Ok((self.line(pos,start)?.duration(speed)+(road+speed-1)/speed+into,landing))
+        Ok((self.segment(from,pos,origin,speed)?.0+(road+speed-1)/speed+into,landing))
     }
 
     pub fn walk(&self,from:&str,pos:&Cell,to:&str,at:i64,speed:i64)->Result<(i64,Cell),Refusal>{

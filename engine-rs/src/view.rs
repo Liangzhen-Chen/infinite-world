@@ -109,7 +109,7 @@ impl Game {
         let household=if a.home.as_ref()==Some(&a.site){
             a.body.household.iter().flat_map(|holder|self.ledger.held(holder))
                 .filter(|(_,l)|l.place.as_ref()==Some(&a.site)&&l.spendable)
-                .filter_map(|(_,l)|Some((*c.products.id.get(&l.resource)?,l.qty))).collect()
+                .filter_map(|(_,l)|Some((l.good?,l.qty))).collect()
         }else{Vec::new()};
         let observations=&mut self.actors[i].observations;
         match observations.binary_search_by_key(&site,|o|o.site){
