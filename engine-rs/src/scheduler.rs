@@ -114,7 +114,9 @@ impl Game{
                 let now=self.minute;
                 let beat=|n:i64|now+n-now%n;
                 let next=self.due.keys().next().copied().unwrap_or(end).max(now+1);
-                let at=end.min(next).min(beat(tick)).min(beat(growth)).min(beat(c.day)).min(alarm.unwrap_or(end));
+                let heard=watch.and_then(|id|self.offers.values().filter(|o|o.party.as_deref()==Some(id)&&o.hear>now)
+                    .map(|o|o.hear).min()).unwrap_or(end);
+                let at=end.min(heard).min(next).min(beat(tick)).min(beat(growth)).min(beat(c.day)).min(alarm.unwrap_or(end));
                 self.minute=at;
                 self.expire();
                 if at%tick==0 || at%growth==0{

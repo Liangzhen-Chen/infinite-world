@@ -27,7 +27,7 @@ impl Game{
         if !market&&job.is_none(){return;}
         let mut heard=vec![];
         if !self.offers.is_empty()||job.is_some_and(|j|j.site==location){
-            let quotes=self.quotes(id,&a.site);
+            let quotes=self.visible_terms(c,id,&a.site);
             if let Some(j)=job.as_mut().filter(|j|j.site==location){
                 if let Some(o)=quotes.iter().find(|o|o.seq==j.seq&&!o.mine&&!o.reply){
                     j.expires=o.expires;
@@ -103,6 +103,9 @@ impl Belief<'_>{
             let Some(it)=self.items.get(&l.resource) else{continue};
             if it.medium||!it.trade||it.supply[&v.body.species].is_empty()||self.products.drawn[self.products.id[&l.resource].0]{continue;}
             let qty=l.qty-self.surplus(&l.resource);
+            #[cfg(test)]
+            if qty>0{eprintln!("HOME {} at {} {} carried {} household {} spare {} delivery {}",
+                v.id,v.minute,l.resource,l.qty,self.owned(&l.resource),self.surplus(&l.resource),qty);}
             if qty>0{return Some(Plan::Start(Action::Stow{direction:Direction::Put,owner:l.owner.clone(),
                 key:(*key).clone(),qty:qty as i64,to:Some(house.clone())},self.minutes()));}
         }

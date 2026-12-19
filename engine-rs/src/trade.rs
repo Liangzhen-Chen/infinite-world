@@ -24,6 +24,7 @@ pub struct Offer{
 // 决策和网页只拿公开报价。出物账户和当事人标识留在交易写者内。
 pub struct Quote<'a>{
     pub seq:u64,
+    pub reason:Option<&'static str>,pub cannot:Option<&'static str>,
     pub id:&'a str,pub place:&'a str,pub mine:bool,pub reply:bool,
     pub give:&'a str,pub want:&'a str,pub qty:i64,pub want_qty:i64,
     pub thread:Option<&'a str>,pub start:i64,pub replied:Option<(i64,i64)>,
@@ -41,7 +42,8 @@ impl Quote<'_>{
             "give":{"resource":self.give,"qty":self.qty.to_string()},"want":{"resource":self.want,"qty":self.want_qty.to_string()},
             "expiresAtMinute":self.expires,"expiresIn":self.expires-now});
         if self.mine&&self.reply{q["heardIn"]=json!((self.hear-now).max(0));}
-        if self.busy{q["makerCannot"]=json!({"code":DENIED,"facts":{"reason":"why_maker_busy"}});}
+        if let Some(reason)=self.reason{q["makerCannot"]=json!({"code":DENIED,"facts":{"reason":reason}});}
+        else if let Some(reason)=self.cannot{q["cannot"]=json!({"code":DENIED,"facts":{"reason":reason}});}
         q
     }
 }
@@ -57,11 +59,47 @@ impl Game {
     }
     pub fn quotes<'a>(&'a self,id:&str,site:&str)->Vec<Quote<'a>>{
         self.offers.values().filter(|o|o.visible(id,site,self.minute)).map(|o|{
-            let busy=self.actors[&o.maker].activity.is_some();
-            Quote{seq:o.seq,id:&o.id,place:&o.place,mine:o.maker==id,reply:o.party.is_some(),give:&o.give,want:&o.want,
+            let busy=self.actors[&o.maker].busy();
+            Quote{reason:busy.then_some("why_maker_busy"),cannot:None,seq:o.seq,id:&o.id,place:&o.place,mine:o.maker==id,reply:o.party.is_some(),give:&o.give,want:&o.want,
                 qty:o.qty,want_qty:o.want_qty,thread:o.thread.as_deref(),start:o.start,replied:o.replied,
                 expires:o.expires,hear:o.hear,busy,answerable:!busy&&self.can_answer(id,&o.maker)}
         }).collect()
+    }
+
+    // 两腿都按交割后的容积核算。允许先挂出暂时收不下的单，界面和居民应单都看同一份拒因。
+    fn side(&self,c:&County,who:&str,key:&str,qty:i64,take:&str,n:i64,maker:bool)->Result<(),Refusal>{
+        let missing=if maker{"why_maker_not_enough"}else{"why_not_enough"};
+        let lot=self.ledger.goods.get(who).and_then(|r|r.get(key)).ok_or(missing)?;
+        if lot.place.is_some(){return Err(if maker{"why_maker_put_down"}else{"why_already_put_down"});}
+        if lot.qty<qty.into(){return Err(missing);}
+        if self.handover(c,who,key,qty).is_err(){
+            return Err(if maker{"why_maker_vessel_not_empty"}else{"why_vessel_not_empty"});
+        }
+        if c.sources.values().flatten().any(|s|s.product==take&&s.vessel){
+            let need=if maker{"why_maker_no_container"}else{"why_no_container"};
+            let capacity=self.ledger.room(c,who,take,None).map_err(|_|need)?;
+            if capacity<n.into(){return Err(need);}
+            if capacity-qty as i128*crate::ledger::Ledger::capacity(c,lot,take).map_err(|_|need)?<n.into(){
+                return Err(if maker{"why_maker_container_given_away"}else{"why_container_given_away"});
+            }
+        }
+        Ok(())
+    }
+
+    pub fn visible_terms<'a>(&'a self,c:&County,id:&str,site:&str)->Vec<Quote<'a>>{
+        let mut quotes=self.quotes(id,site);
+        for q in &mut quotes{
+            let o=&self.offers[q.id];
+            if !q.busy{
+                q.reason=self.side(c,&o.maker,&o.from,o.qty,&o.want,o.want_qty,true).err();
+                q.busy=q.reason.is_some();
+            }
+            if !q.mine&&!q.busy{
+                q.cannot=self.payment(id,q.want,q.want_qty).ok_or("why_not_enough")
+                    .and_then(|k|self.side(c,id,&k,q.want_qty,q.give,q.qty,false)).err();
+            }
+        }
+        quotes
     }
 
     pub fn handover(&self,c:&County,owner:&str,key:&str,amount:i64)->Result<(),Refusal>{
@@ -116,12 +154,17 @@ impl Game {
             "offer.accept"|"offer.counter"=>{
                 let o=old.as_ref().filter(|o|o.visible(id,&site,now) && o.maker!=id).ok_or(DENIED)?;
                 let maker=&self.actors[&o.maker];
-                if maker.lost || maker.activity.is_some() || maker.site!=site || actor.activity.is_some(){return Err(DENIED);}
+                if maker.lost || maker.busy() || maker.site!=site || actor.busy(){
+                    #[cfg(test)]
+                    eprintln!("TRADE {op} maker {} at {} busy={} receiver {} at {} busy={} minute={now}",
+                        o.maker,maker.site,maker.busy(),id,site,actor.busy());
+                    return Err(DENIED);
+                }
                 let root=o.thread.clone().unwrap_or_else(||o.id.clone());
                 if op=="offer.accept"{
                     let pay=self.payment(id,&o.want,o.want_qty).ok_or(DENIED)?;
-                    self.handover(c,id,&pay,o.want_qty)?;
-                    self.handover(c,&o.maker,&o.from,o.qty)?;
+                    self.side(c,id,&pay,o.want_qty,&o.give,o.qty,false).map_err(|_|DENIED)?;
+                    self.side(c,&o.maker,&o.from,o.qty,&o.want,o.want_qty,true).map_err(|_|DENIED)?;
                     let legs=[
                         Leg{from:Source::Lot(o.maker.clone(),o.from.clone()),resource:o.give.clone(),qty:o.qty.into(),to:Some((id.into(),None))},
                         Leg{from:Source::Lot(id.into(),pay),resource:o.want.clone(),qty:o.want_qty.into(),to:Some((o.maker.clone(),None))},

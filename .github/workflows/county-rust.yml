@@ -21,6 +21,7 @@ jobs:
           node-version: '24'
       - run: npm ci --prefix ..
       - run: node offline/day0.mjs
+      - run: node offline/check-household.mjs
       - run: cargo test --release --locked -- --show-output
         env:
           COUNTY_AUDIT_STATE: ${{ runner.temp }}/minute-state.json

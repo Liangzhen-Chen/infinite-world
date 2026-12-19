@@ -89,7 +89,8 @@ impl Game {
                         let mut choices=Vec::new();
                         for (name,item) in &c.items{
                             if !item.trade{continue;}
-                            let held=self.ledger.held(id).filter(|(_,l)|l.resource==*name).map(|(_,l)|l.qty).sum::<i128>();
+                            let held=v.lots.iter().filter(|(_,l)|l.owner==id&&l.resource==*name).map(|(_,l)|l.qty).sum::<i128>()
+                                +v.recalled.iter().flat_map(|(_,o)|&o.stored).filter(|l|l.resource==*name).map(|l|l.balance).sum::<i128>();
                             let pin=if held>0{Some("held")}else if v.offers.iter().any(|o|!o.mine&&o.give==*name){
                                 Some("offered")
                             }else{None};
@@ -102,7 +103,7 @@ impl Game {
                     "offer"=>v.offers.iter().filter(|o|match op {
                         "offer.cancel"=>o.mine,
                         "offer.renew"=>o.mine&&o.thread.is_none(),
-                        "offer.accept"=>!o.mine&&!o.busy&&self.payment(id,o.want,o.want_qty).is_some_and(|key|self.handover(c,id,&key,o.want_qty).is_ok()),
+                        "offer.accept"=>!o.mine&&!o.busy&&o.cannot.is_none(),
                         "offer.counter"=>!o.mine&&o.answerable&&v.lots.iter().any(|(k,l)|l.owner==id&&l.resource==o.want&&self.handover(c,id,k,1).is_ok()),
                         _=>false
                     }).map(|o|o.id.to_owned()).collect(),

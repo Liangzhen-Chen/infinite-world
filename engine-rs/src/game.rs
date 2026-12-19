@@ -84,6 +84,10 @@ impl Actor{
 }
 
 impl Actor {
+    pub fn busy(&self)->bool{
+        self.activity.as_ref().is_some_and(|a|!matches!(a.action,Action::Wait))
+    }
+
     pub fn away(&self) -> bool {
         self.lost || self.activity.as_ref().is_some_and(|a| matches!(a.action, Action::Sleep | Action::Walk {..}))
     }

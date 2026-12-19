@@ -123,7 +123,7 @@ impl Game {
         }
         known.sort_unstable();
         known.dedup();
-        let offers=self.quotes(id,&a.site);
+        let offers=self.visible_terms(c,id,&a.site);
         SubjectiveView{id,site:&a.site,lots:self.ledger.reachable(id,&body,&a.site),here:self.sources(c,a.location).collect(),known,recalled,
             offers,speed:self.ledger.speed(c,id,&body),body,minute:self.minute}
     }

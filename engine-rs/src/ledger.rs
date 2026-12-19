@@ -71,7 +71,7 @@ impl Ledger {
         totals.retain(|_,n|*n!=0);
         Some(totals)
     }
-    fn capacity(c:&County,lot:&Lot,product:&str)->Result<i128,Refusal>{
+    pub(crate) fn capacity(c:&County,lot:&Lot,product:&str)->Result<i128,Refusal>{
         match c.items.get(&lot.resource).and_then(|it|it.fits.get(product)){
             Some(Fit::Count(n))=>Ok((*n).into()),
             Some(Fit::Missing(_))=>Err(UNKNOWN),
