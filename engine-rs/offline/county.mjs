@@ -137,12 +137,17 @@ export function county(game, opening) {
     const location = { place: id, kind: tree.kind, coarse: true };
     let anchor = null;
     try {
-      anchor = landCell(e, s, { ...location, seedKey: landSeedKey(e, s, id, 0) });
+      // 储量单元也在地点树上。无建筑或区域足迹的节点只能供账本引用，不能用作脚下落点。
+      if (footprint.length || (e.bake.regions.geometryOf(id) !== null && e.bake.regions.spaceOf(id) !== null)) {
+        anchor = landCell(e, s, { ...location, seedKey: landSeedKey(e, s, id, 0) });
+      }
     } catch (err) {
       if (err.code !== 'E-GRID-LAND-UNKNOWN') throw err;
     }
     const landing = slots.lodge.includes(id) ? landCell(e, s, { ...location, seedKey: landSeedKey(e, s, avatar, at) }) : null;
+    const cell = cellOf(e, id);
     places[id] = { chain, town: seat(id), points, landmark, facility, anchor, landing,
+      scheme: cell === null ? null : place(cell, 'seasonScheme'),
       cells: footprint.map(({ w, x, y }) => ({ w, x, y })), cell: cellOf(e, id) };
   }
   const speciesIds = new Set([...slots.species, ...Object.values(residents).map(x => x.body.species)]);
