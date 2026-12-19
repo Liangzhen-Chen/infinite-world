@@ -129,6 +129,7 @@ impl Market{
 
 #[derive(Deserialize)]
 pub struct County {
+    pub learning:crate::practice::Learning,
     pub at: i64,
     pub day: i64,
     pub avatar: String,

@@ -30,6 +30,7 @@ impl Body{
 
 pub struct Craft {
     pub skill:i64,
+    pub failure:i64,
     pub minutes:i64,
     pub legs:Vec<Leg>,
     pub facts:Value,
@@ -75,8 +76,8 @@ impl Game {
         let recipe=c.recipes.get(name).ok_or(DENIED)?;
         let row=&recipe["row"];
         let skill_name=row["skill"].as_str().ok_or(UNKNOWN)?;
-        let skill=locked.unwrap_or_else(|| actor.body.skills.get(skill_name).and_then(|s|s["stored"].as_i64()).unwrap_or(0));
-        let scaled=skill*c.scale;
+        let skill=locked.or_else(||actor.body.score(c,skill_name,start).1).ok_or("E-ACT-CAPACITY")?;
+        let scaled=skill;
         let time=curve(&c.parameters.mastery,scaled);
         let duration=row["minutes"].as_i64().ok_or(UNKNOWN)? as i128*batches as i128*time as i128;
         let minutes=i64::try_from((duration-1)/c.scale as i128+1).map_err(|_| INVALID)?;
@@ -124,7 +125,7 @@ impl Game {
             let kept=made-ratio(made,loss,c.scale);
             if kept>0{legs.push(Leg{from:Source::Craft,resource:resource.clone(),qty:kept as i128,to:Some((id.into(),None))});}
         }
-        Ok(Craft{skill,minutes,legs,facts:json!({"batches":batches,"failed":failed})})
+        Ok(Craft{skill,failure,minutes,legs,facts:json!({"batches":batches,"asked":batches,"failed":failed})})
     }
 
     pub fn prepare(&self,c:&County,id:&str,primitive:&Value,selection:&Selection)->Result<(Action,i64),Refusal>{
@@ -253,9 +254,30 @@ impl Game {
                 if receipt{facts=json!({"qty":qty});}
             }
             Action::Craft{recipe,batches,skill}=>{
-                let plan=self.craft_plan(c,id,&recipe,batches,started,Some(skill))?;
+                let achievable=|n|self.craft_plan(c,id,&recipe,n,started,Some(skill));
+                let mut done=batches;
+                let plan=match achievable(batches){
+                    Err(DENIED) if batches>1=>{
+                        let mut hi=batches;
+                        done=0;
+                        while done+1<hi{
+                            let mid=(done+hi)/2;
+                            match achievable(mid){
+                                Ok(_)=>done=mid,
+                                Err(DENIED)=>hi=mid,
+                                Err(e)=>return Err(e)
+                            }
+                        }
+                        if done==0{return Err(DENIED);}
+                        achievable(done)?
+                    }
+                    result=>result?
+                };
+                let (name,record)=self.actors[id].body.practice(c,&recipe,done,self.minute)?;
                 self.ledger.post(c,&plan.legs)?;
+                self.actors.get_mut(id).unwrap().body.skills.insert(name,record);
                 facts=plan.facts;
+                facts["asked"]=json!(batches);
             }
             Action::Wait|Action::Sleep|Action::Await=>{}
         }

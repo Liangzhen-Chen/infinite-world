@@ -186,7 +186,10 @@ impl Game {
             }
             for lot in &stored {accounts.push(json!({"resource":lot["resource"],"purpose":lot["purpose"],"balance":lot["balance"]}));}
             let needs:Vec<_>=v.body.needs.iter().filter(|_|!a.lost).map(|n|json!({"need":n.id,"status":n.status,"severity":n.severity as f64/UNIT as f64})).collect();
-            let skills:Vec<_>=v.body.skills.iter().map(|(key,s)|json!({"skill":key,"base":s["stored"],"value":s["stored"],"band":null})).collect();
+            let skills:Vec<_>=v.body.skills.keys().map(|key|{
+                let (base,value)=v.body.score(c,key,v.minute);
+                json!({"skill":key,"base":base as f64/c.scale as f64,"value":value.map(|n|n as f64/c.scale as f64),"band":null})
+            }).collect();
             out["recalled"]=json!({"sources":remembered});
             out["offers"]=json!(v.offers.iter().map(|o|o.shown(id,v.minute)).collect::<Vec<_>>());
             out["self"]=json!({"subject":id,"reshape":a.reshape.as_ref().map(|r|r.shown(c,self,&a.site)),"accounts":accounts,

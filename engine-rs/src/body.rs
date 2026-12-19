@@ -52,7 +52,8 @@ pub struct Body {
     pub stomach: i64,
     pub household: Vec<String>,
     pub holdings: Vec<Value>,
-    pub skills: Table<Value>,
+    pub skills: Table<crate::practice::Record>,
+    pub factors: Table<Option<i64>>,
     #[serde(default)]
     pub meals: Vec<Meal>,
 }

@@ -1,11 +1,15 @@
 // 用冻结引擎的装配结果编译静态索引，物化只做一次。所有数值在此保留原定点精度。
 import { clone } from '../../server-plugin/kernel/bytes.mjs';
-import { dim, dimOrNull } from '../../server-plugin/kernel/dimensions.mjs';
+import { dim, dimOrNull, presentEntries } from '../../server-plugin/kernel/dimensions.mjs';
+import { parseNumberType } from '../../server-plugin/kernel/validate/types.mjs';
+import { workInputs } from '../../server-plugin/rules/body/work.mjs';
+import { headerOf } from '../../server-plugin/rules/body/body-plan.mjs';
+import { membersOf } from '../../server-plugin/rules/skill/table.mjs';
 import { fixedUnits, fixedUnits8, fixedScale } from '../../server-plugin/kernel/det-math.mjs';
 import { createLogBook } from '../../server-plugin/kernel/save.mjs';
 import { REGISTERED_CODES } from '../../server-plugin/kernel/errors.mjs';
 import { runTransaction, submitProposal } from '../../server-plugin/kernel/transaction.mjs';
-import { ruleValue, ruleRow } from '../../server-plugin/rules/load/registry.mjs';
+import { ruleValue, ruleRow, unitMultiple } from '../../server-plugin/rules/load/registry.mjs';
 import { needCourses } from '../../server-plugin/rules/status/need.mjs';
 import { perceivedAt8, stageMarks8 } from '../../server-plugin/rules/status/urge.mjs';
 import { stomachRoom8 } from '../../server-plugin/rules/status/stomach.mjs';
@@ -60,6 +64,13 @@ export function county(game, opening) {
   const gait = rule('travel', 'localTripGait');
   const household = ['householdHeadKind', 'householdMemberKind'].map(k => rule('gen', k));
   const instancePrefix = rule('economyLedger', 'account').instanceLotPrefix;
+  const curve = rows => rows.map(([x, y]) => [fixed(x), fixed(y)]);
+  const recipeSkills = new Set(Object.values(e.registry.tables.get('recipe').rows).map(x=>x.skill));
+  const skill = (id,key) => dim(e,null,'skill',id,key).value;
+  const factors = (state,id,names) => map(names, name=>{
+    const factor = workInputs(e,state,id,{capabilityWeights:skill(name,'capabilityWeights'),attrWeights:{}}).capabilityFactor;
+    return factor.known ? fixed(Math.max(rule('skill','bodyFloor'),factor.value)) : null;
+  });
   const person = (state, id) => {
     const body = bodyOf(e, state, id);
     const load = loadOf(e, state, id);
@@ -83,7 +94,11 @@ export function county(game, opening) {
       stomach: safe(stomachRoom8(e, state, id, at)),
       household: edges.filter(x => household.includes(x.kind)).map(x => x.subject),
       holdings: edges.map(({ kind, subject }) => ({ kind, subject, template: state.created[subject]?.template ?? null })),
-      skills: state.skills?.[id] ?? {}
+      factors:factors(state,id,new Set([...recipeSkills,...Object.keys(state.skills?.[id] ?? {})])),
+      skills:map(Object.keys(state.skills?.[id] ?? {}), k=>{
+        const rec=state.skills[id][k];
+        return {...rec,stored:fixed(rec.stored),peak:fixed(rec.peak),dayGain:fixed(rec.dayGain)};
+      })
     };
   };
   function lots(state, holder) {
@@ -190,7 +205,23 @@ export function county(game, opening) {
   }));
   const phases = map(slots.place, id => localPhase(e, s, id, at));
   const inventory = Object.keys(s.accounts).filter(id => id !== avatar).flatMap(id => lots(s, id));
-  const curve = rows => rows.map(([x, y]) => [fixed(x), fixed(y)]);
+  const entry = vocab('learn_source')[rule('crafting','practiceSource')];
+  const h = headerOf(e,'person','skills');
+  const clock = parseNumberType(e.docData.owners.pathTypes[e.P.clock_minute().pattern]);
+  const spec = e.docData.registryRows.find(row=>row.code==='skill');
+  const learning = {
+    minutes:unitMultiple(e.docData,spec.type.practiceCurve.x,clock.unit),
+    practice:curve(rule('skill','practiceCurve')), rust:curve(rule('skill','rustCurve')),
+    rate:fixed(entry.rate), gap:entry.challenge ? curve(entry.gapCurve) : null,
+    bounds:h.bounds.map(fixed), quantum:fixed(10**-h.precision),
+    bands:rule('crafting','confidenceBands').map(b=>[fixed(b.upTo),b.label]),
+    skills:map(new Set([...recipeSkills,...Object.values(residents).flatMap(r=>Object.keys(r.body.skills))]), name=>{
+      const perDay=skill(name,'rustPerDay');
+      const transfer=presentEntries(skill(name,'transfer')).flatMap(([group,fraction])=>
+        membersOf(e,group).filter(other=>other!==name).map(other=>[other,fixed(fraction)]));
+      return {transfer,decay:perDay===null?null:[fixed(perDay),skill(name,'rustGraceDays'),fixed(skill(name,'rustFloor'))]};
+    })
+  };
   const cells = new Set(Object.values(places).map(p => p.cell).filter(Boolean));
   const climate = map(cells, id => {
     const proto = place(id, 'climateProto');
@@ -236,7 +267,7 @@ export function county(game, opening) {
   };
   return {
     at, scale: safe(fixedScale()), day: minutesPerDay(e), avatar, homes, templates, residents, inventory, places,
-    items, sources, recipes, phases, measures: view.measures, parameters, environment, reshape,
+    items, sources, recipes, phases, measures: view.measures, parameters, environment, reshape, learning,
     actions: Object.assign({}, ...e.docData.actionDocs),
     effects: e.docData.effectsDoc, seasons: vocab('season'), errors: [...REGISTERED_CODES]
   };

@@ -17,5 +17,6 @@ mod scheduler;
 mod mind;
 mod index;
 mod memory;
+mod practice;
 #[cfg(test)]
 mod regression;
