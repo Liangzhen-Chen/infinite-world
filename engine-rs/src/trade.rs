@@ -200,6 +200,8 @@ impl Game {
         let talking=self.book.talk.contains_key(&me);
         let waiting=talking&&self.waiting(id).is_some();
         let mut rows=Vec::with_capacity(local.len()+mine.len());
+        // 付款账户在同一份感知中不变。最大余额批不够时，别的批也不够。
+        let mut last_payment=None;
         for o in local.union(mine).map(|key|&self.offers[key]).filter(|o|o.visible(id,site,self.minute)){
             let maker=o.publisher.get().expect("indexed offer");
             let busy=self.actors[maker].busy();
@@ -213,8 +215,14 @@ impl Game {
                 reason=self.maker_side(c,o).err();
                 if maker!=me&&reason.is_none(){
                     cannot=face.and_then(|_|{
-                        let (k,lot)=Self::pay_from(lots.iter().copied().filter(|(_,l)|l.owner==id),&o.want,o.want_qty)
+                        let goods=o.goods();
+                        if !matches!(last_payment,Some((want,_)) if want==goods.want){
+                            last_payment=Some((goods.want,Self::pay_from(
+                                lots.iter().copied().filter(|(_,l)|l.owner==id),&o.want,1)));
+                        }
+                        let (k,lot)=last_payment.unwrap().1.filter(|(_,l)|l.qty>=o.want_qty.into())
                             .ok_or("why_not_enough")?;
+                        if c.products.plain[goods.want.0]&&!c.products.needs_vessel(&o.give){return Ok(());}
                         self.side_lot(c,id,k,lot,o.want_qty,&o.give,o.qty,false)
                     }).err();
                 }
@@ -442,7 +450,6 @@ impl Game {
                     for who in [id,o.maker.as_str()] {
                         let recall=&mut self.actors.get_mut(who).unwrap().recall;
                         recall.haggle.clear();
-                        recall.stall.clear();
                         if recall.job.is_some_and(|j|j.seq==o.seq){recall.job=None;}
                         let payment=c.items[&o.give].medium;
                         if payment!=c.items[&o.want].medium{

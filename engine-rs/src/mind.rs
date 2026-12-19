@@ -276,11 +276,16 @@ impl Game{
         let equipment=Phase::Equipment.start();
         let mut picking=vec![];
         let mut filled=vec![];
-        if visit&&a.recall.market!=Some(a.location){
-            for (index,&(key,lot)) in v.lots.iter().enumerate(){
-                if lot.place.is_none()||!c.items.get(&lot.resource).is_some_and(|it|!it.fits.is_empty()){continue;}
-                for leg in self.ledger.contents(c,&lot.owner,key,1)?{
-                    filled.push((index,c.products.id[&leg.resource]));
+        // 只有途中需要补给才会取出已经装好的器具。保留账户顺序和原有的分配错误。
+        if let Some(market)=a.recall.market.filter(|&m|visit&&m!=a.location&&v.lots.iter().any(|(_,l)|l.place.is_some())){
+            if let Ok((time,_))=c.journey(a.location,&a.pos,market,v.minute,v.speed){
+                if v.body.needs.iter().any(|n|Belief::pack_for(n,time.max(1),c.day).is_some()){
+                    for (index,&(key,lot)) in v.lots.iter().enumerate(){
+                        if lot.place.is_none()||!c.items.get(&lot.resource).is_some_and(|it|!it.fits.is_empty()){continue;}
+                        for leg in self.ledger.contents(c,&lot.owner,key,1)?{
+                            filled.push((index,c.products.id[&leg.resource]));
+                        }
+                    }
                 }
             }
         }
@@ -493,6 +498,12 @@ impl Game{
                     "courses":courses,"bids":bids,"observed":b.recall.market_evidence(&c.parameters,self.minute),
                     "offers":v.offers.iter().map(|o|(o.id,o.give,o.qty,o.want,o.want_qty,o.busy,o.answerable)).collect::<Vec<_>>() }));
             }
+            if self.metrics.trace.is_some(){
+                if let Plan::Start(action@Action::Stow{..},_)=&plan{
+                    eprintln!("STOW {}",serde_json::json!([self.minute,id,action,belief.recall.stall,
+                        belief.kin.iter().map(|r|&r.stall).collect::<Vec<_>>()]));
+                }
+            }
             let local_rows=belief.view.offers.len();
             let trips=belief.trips.len();
             self.metrics.local_rows+=local_rows as u64;
@@ -525,8 +536,13 @@ impl Game{
                     return Ok(());
                 }
                 Plan::Negotiate(op,s)=>{
+                    // JS 在 sellSurplus 或 haggle 主动卖出后翻篇，挂单被动成交保留扑空记录。
+                    let selling=op=="offer.accept"&&!self.offers[&s.targets["offer"]].goods().wants_money;
                     match self.trade(c,id,op,&s){
-                        Ok(_) if op=="offer.accept"=>continue,
+                        Ok(_) if op=="offer.accept"=>{
+                            if selling{self.actors.get_mut(id).unwrap().recall.stall.clear();}
+                            continue;
+                        }
                         Ok(_)=>{},
                         Err(e) if crate::ledger::precondition(e)=>{},
                         Err(e)=>return Err(e)

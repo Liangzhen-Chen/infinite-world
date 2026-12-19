@@ -220,6 +220,37 @@ fn local_stock_without_carry_capacity_is_not_a_remote_trip(){
 }
 
 #[test]
+fn passive_sale_keeps_the_makers_market_report(){
+    let (c,_,_)=open();
+    let [a,b,x,y]:[String;4]=serde_json::from_slice(&fs::read("target/counter-sample.json").unwrap()).unwrap();
+    let mut g=Game::new(&c);
+    g.resident_start(&c,std::collections::BTreeSet::from([a.clone(),b.clone()])).unwrap();
+    for (id,resource) in [(&a,&x),(&b,&y)]{
+        let (owner,key)=g.projected(&c,id).unwrap().view.lots.iter()
+            .find(|(_,l)|l.place.is_some()&&l.resource==*resource&&l.spendable&&l.loose&&l.qty>=2)
+            .map(|(k,l)|(l.owner.clone(),(*k).clone())).unwrap();
+        let end=g.minute+c.parameters.stow_minutes;
+        g.begin(&c,id,Action::Stow{direction:crate::data::Direction::Pick,owner,key,qty:2,to:None},end).unwrap();
+        g.advance(&c,end,Some(id)).unwrap();
+    }
+    let mut post=Selection::default();
+    post.lot=Some((a.clone(),g.payment(&a,&x,1).unwrap()));
+    post.targets.insert("want".into(),y.clone());
+    post.numbers.insert("qty".into(),1);
+    post.numbers.insert("wantQty".into(),1);
+    post.numbers.insert("minutes".into(),c.parameters.expiry);
+    g.trade(&c,&a,"offer.post",&post).unwrap();
+    let report=(c.products.id[&x],2);
+    g.actors.get_mut(&a).unwrap().recall.stall.push(report);
+    let mut take=Selection::default();
+    let offer=g.offers.values().find(|o|o.maker==a&&o.give==x).unwrap().id.clone();
+    take.targets.insert("offer".into(),offer.clone());
+    g.trade(&c,&b,"offer.accept",&take).unwrap();
+    assert!(!g.offers.contains_key(&offer));
+    assert_eq!(g.actors[&a].recall.stall,[report]);
+}
+
+#[test]
 fn only_family_at_home_relays_a_newer_report(){
     let (c,mut g,_)=open();
     let (listener,peer,subject,good,quantity)=g.actors.ids().find_map(|i|{

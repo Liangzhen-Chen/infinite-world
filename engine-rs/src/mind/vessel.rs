@@ -130,6 +130,15 @@ impl Belief<'_>{
             self.picking.iter().filter(|(owner,k,_)|*owner==l.owner&&*k==key.as_str()).map(|(_,_,q)|q).sum::<i128>()<l.qty
     }
 
+    pub(super) fn pack_for(n:&Need,trip:i64,day:i64)->Option<i64>{
+        n.lethal?;
+        let feel=n.feel?;
+        let until=if n.severity>=feel{0}else if n.awake>0{
+            ceiling((feel-n.severity) as i128*day as i128,n.awake)
+        }else{return None;};
+        (until<=2*trip).then_some(until)
+    }
+
     // 与 fillFirst 相同，只在往返途中会感到缺乏、且行囊撑不到回来时准备。
     pub(super) fn depart(&self,market:&Trip<'_>,shopping:&[(usize,i64)])->Option<Plan>{
         let trip=market.minutes;
@@ -141,11 +150,7 @@ impl Belief<'_>{
             Plan::Start(Action::Stow{direction:Direction::Pick,owner:l.owner.clone(),key:key.clone(),qty:1,to:None},self.parameters.stow_minutes)
         };
         for n in &v.body.needs{
-            let (Some(_),Some(feel))=(n.lethal,n.feel) else{continue};
-            let until=if n.severity>=feel{0}else if n.awake>0{
-                ceiling((feel-n.severity) as i128*self.day as i128,n.awake)
-            }else{continue};
-            if until>2*trip{continue;}
+            let Some(until)=Self::pack_for(n,trip,self.day) else{continue;};
             let piece=|name:&str|self.items.get(name).and_then(|it|it.supply[&v.body.species].get(&n.id))
                 .map_or(0,|&s|ratio(s,UNIT,n.reserve).max(0));
             let have=v.lots.iter().filter(|(_,l)|l.place.is_none()).map(|(_,l)|piece(&l.resource) as i128*l.qty).sum::<i128>();
