@@ -179,6 +179,7 @@ impl Game {
                     ];
                     self.ledger.post(c,&legs)?;
                     self.offers.remove(&o.id);
+                    self.exchange_news(c,id,&o.maker);
                     for who in [id,o.maker.as_str()] {
                         let recall=&mut self.actors.get_mut(who).unwrap().recall;
                         recall.haggle.clear();

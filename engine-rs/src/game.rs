@@ -1,4 +1,4 @@
-use crate::index::{Person,Population,Site,Tap};
+use crate::index::{Person,Population,Site};
 use crate::{body::{Body, Table}, data::{Cell, County}, ledger::{Ledger, Refusal, DENIED}, trade::Offer, view::Selection, wire::rejected};
 use serde::Serialize;
 use serde_json::{json,Value};
@@ -47,7 +47,6 @@ pub struct Observation {
     pub minute: i64,
     pub encounters: u32,
     pub site:Site,
-    pub stocks:Vec<(Tap,i128)>,
     pub stored:Vec<Stored>,
     pub household:Vec<(crate::index::Good,i128)>,
 }
@@ -201,7 +200,7 @@ impl Game {
         for id in c.residents.keys(){self.meet(c,id);}
         self.seats = seats;
         self.created = created;
-        self.observe(c,&c.avatar);
+        self.observe(c,&c.avatar,true);
         Ok(json!({}))
     }
 

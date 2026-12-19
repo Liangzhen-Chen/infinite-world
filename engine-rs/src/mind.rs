@@ -243,7 +243,7 @@ impl Game{
             let place=c.geo.name(site);
             let mut products=vec![];
             for &tap in &c.geo.direct[site.0]{
-                if !v.recalled.iter().any(|(_,obs)|obs.stocks.iter().any(|&(which,qty)|which==tap&&qty==0)){
+                if belief.recall.draw(tap,&c.parameters,v.minute)!=Some(0){
                     products.push(c.geo.source(tap).1.product.as_str());
                 }
             }

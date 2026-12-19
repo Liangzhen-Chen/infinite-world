@@ -329,7 +329,7 @@ impl Belief<'_>{
             let Some(it)=self.items.get(name) else{continue};
             if !it.trade||!l.loose||it.medium||self.feeling(name){continue;}
             let good=self.products.id[name];
-            if it.supply[&v.body.species].is_empty()&&!self.recall.orders.iter().any(|(k,_,t)|*k==good&&t.fresh(self.parameters,v.minute)){continue;}
+            if it.supply[&v.body.species].is_empty()&&!self.recall.demand(good,self.parameters,v.minute)&&!self.recall.orders.iter().any(|(k,_,t)|*k==good&&t.fresh(self.parameters,v.minute)){continue;}
             let spare=self.surplus(name);
             if spare<=0||self.recall.stall.iter().chain(self.kin.iter().flat_map(|r|&r.stall)).any(|(k,n)|*k==good&&*n as i128>=spare){continue;}
             if self.location!=market{

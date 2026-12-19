@@ -216,8 +216,8 @@ impl Game {
         if self.actors[id].activity.is_some() || end<=self.minute{return Err(DENIED);}
         if self.actors[id].lost&&!matches!(action,Action::Await){return Err(DENIED);}
         if matches!(action,Action::Walk{..}|Action::Sleep){
-            self.observe(c,id);
-            self.meet(c,id);
+            self.observe(c,id,false);
+            if matches!(action,Action::Walk{..}){self.meet(c,id);}
         }
         let actor=self.actors.get_mut(id).unwrap();
         if actor.lost && !matches!(action,Action::Await){return Err(DENIED);}
@@ -252,6 +252,7 @@ impl Game {
         if elapsed<=0{return Ok(Value::Null);}
         let whole=|qty:i64|((qty as i128*elapsed as i128)/(due-started) as i128) as i64;
         let receipt=self.seats.contains(id);
+        let arrived=matches!(action,Action::Walk{..});
         let mut facts=Value::Null;
         match action {
             Action::Walk{place,..}=>{
@@ -363,7 +364,8 @@ impl Game {
             }
             Action::Wait|Action::Sleep|Action::Await=>{}
         }
-        self.observe(c,id);
+        self.observe(c,id,arrived);
+        if arrived{self.welcome(c,id);}
         Ok(if receipt && facts.is_null(){json!({})}else{facts})
     }
 }

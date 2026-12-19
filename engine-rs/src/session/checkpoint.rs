@@ -48,8 +48,12 @@ impl Session {
                 ||a.observations.windows(2).any(|w|w[0].site>=w[1].site)
                 ||a.observations.iter().any(|o|o.site.0>=site_count||o.minute<c.at||o.minute>now||
                     o.stored.iter().any(|l|l.balance<=0)||
-                    o.household.iter().any(|(g,q)|g.0>=goods||*q<0)||
-                    o.stocks.iter().any(|(tap,q)|tap.0>=c.geo.sources.len()||*q<0))
+                    o.household.iter().any(|(g,q)|g.0>=goods||*q<0))
+                ||a.recall.stock.windows(2).any(|pair|pair[0].key>=pair[1].key)
+                ||a.recall.stock.iter().any(|r|r.key.0>=c.geo.sources.len()||r.time.minute>now||r.value<0)
+                ||a.recall.markets.windows(2).any(|pair|pair[0].key>=pair[1].key)
+                ||a.recall.markets.iter().any(|m|m.key.0>=site_count||m.time.minute>now||
+                    m.value.bids.iter().chain(&m.value.asks).any(|(g,q)|g.0>=goods||*q<0))
                 ||a.trials.iter().any(|e|e.site.0>=site_count||e.need>=b.needs.len()||!c.items.contains_key(&e.resource))
                 ||a.recall.buffer!=start.actors[i].recall.buffer&&a.autonomous.is_some()
                 ||a.recall.market.is_some_and(|k|k.0>=site_count)

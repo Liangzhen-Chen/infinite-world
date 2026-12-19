@@ -1,4 +1,4 @@
-use crate::{body::{Body,UNIT,ratio},data::{County,Parameters},game::{Game,Actor},index::{Site,Person,Good}};
+use crate::{body::{Body,UNIT,ratio},data::{County,Parameters},game::{Game,Actor},index::{Site,Person,Good,Tap}};
 use serde::Serialize;
 
 #[derive(Serialize,Clone,Copy,Default,serde::Deserialize)]
@@ -41,8 +41,31 @@ pub struct Bargain{
 pub struct Order{
     pub seq:u64,pub site:Site,pub expires:i64,pub give:Good,pub qty:i64,pub want:Good,pub count:i64,
 }
+// 公共事实按取用点或地点单独记。转述保留原来的发生时刻，不复制私人账户和谈判内容。
+#[derive(Clone,Serialize,serde::Deserialize)]
+pub struct Fact<K,V>{pub key:K,pub value:V,pub time:Trace}
+
+fn witness<K:Copy+Ord,V:PartialEq>(book:&mut Vec<Fact<K,V>>,key:K,value:V,at:i64,p:&Parameters,arrived:bool){
+    let fresh=Trace{minute:at,repeats:0};
+    match book.binary_search_by_key(&key,|row|row.key){
+        Err(i)=>book.insert(i,Fact{key,value,time:fresh}),
+        Ok(i)=>{
+            let old=&mut book[i];
+            if old.value!=value||!old.time.fresh(p,at){
+                old.value=value;
+                old.time=fresh;
+            }else if arrived{old.time.revisit(p,at);}
+        }
+    }
+}
+
+#[derive(Clone,Default,Serialize,serde::Deserialize,PartialEq)]
+pub struct Tally{pub bids:Vec<(Good,i128)>,pub asks:Vec<(Good,i128)>}
+
 #[derive(Serialize,Default,serde::Deserialize)]
 pub struct Recall{
+    pub stock:Vec<Fact<Tap,i128>>,
+    pub markets:Vec<Fact<Site,Tally>>,
     pub wants:Vec<(Good,i64)>,
     pub job:Option<Order>,
     pub orders:Vec<(Good,i64,Trace)>,
@@ -78,6 +101,8 @@ impl Actor{
     pub fn sweep(&mut self,p:&Parameters,now:i64){
         self.observations.retain(|o|Trace{minute:o.minute,repeats:o.encounters}.fresh(p,now));
         self.trials.retain(|e|e.seen.fresh(p,now));
+        self.recall.stock.retain(|e|e.time.fresh(p,now));
+        self.recall.markets.retain(|e|e.time.fresh(p,now));
         self.recall.kin.retain(|e|e.seen.fresh(p,now));
         self.recall.deals.retain(|e|now-e.minute<=p.history&&now-e.minute<=p.stability);
         self.recall.haggle.clear();
@@ -177,6 +202,90 @@ impl Game{
                     }
                 }else{reports.push(next);}
             }
+        }
+    }
+}
+
+impl Recall{
+    pub fn draw(&self,tap:Tap,p:&Parameters,at:i64)->Option<i128>{
+        let k=self.stock.binary_search_by_key(&tap,|row|row.key).ok()?;
+        let fact=&self.stock[k];
+        fact.time.fresh(p,at).then_some(fact.value)
+    }
+
+    pub fn demand(&self,g:Good,p:&Parameters,at:i64)->bool{
+        self.markets.iter().any(|m|Some(m.key)==self.market&&m.time.fresh(p,at)&&m.value.bids.iter().any(|(k,q)|*k==g&&*q>0))
+    }
+}
+
+impl Game{
+    pub fn public_facts(&mut self,c:&County,id:&str,arrived:bool){
+        let i=self.actors.id(id);
+        let site=self.actors[i].location;
+        let now=self.minute;
+        let r=&mut self.actors[i].recall;
+        for &tap in &c.geo.nearby[site.0]{
+            let row=c.geo.source(tap).1;
+            let qty=self.ledger.reserves[&row.unit][&row.stock];
+            witness(&mut r.stock,tap,qty,now,&c.parameters,arrived);
+        }
+        if self.offers.is_empty()&&r.markets.is_empty(){return;}
+        let mut tally=Tally::default();
+        let sum=|rows:&mut Vec<(Good,i128)>,g:Good,n:i64|{
+            match rows.binary_search_by_key(&g,|r|r.0){
+                Ok(k)=>rows[k].1+=n as i128,
+                Err(k)=>rows.insert(k,(g,n.into())),
+            }
+        };
+        for o in self.visible_terms(c,id,c.geo.name(site)).iter().filter(|o|!o.mine&&!o.busy&&!o.reply){
+            if c.items[o.give].medium{sum(&mut tally.bids,c.products.id[o.want],o.want_qty);}
+            if c.items[o.want].medium{sum(&mut tally.asks,c.products.id[o.give],o.qty);}
+        }
+        let r=&mut self.actors[i].recall;
+        if tally==Tally::default()&&!r.markets.iter().any(|m|m.key==site&&m.value!=tally&&m.time.fresh(&c.parameters,now)){return;}
+        witness(&mut r.markets,site,tally,now,&c.parameters,arrived);
+    }
+
+    fn tell(&mut self,c:&County,from:Person,to:Person){
+        let now=self.minute;
+        let a=&self.actors[from].recall;
+        let b=&self.actors[to].recall;
+        let updates=|key:Tap,time:Trace|now-time.minute<=c.parameters.stability&&
+            b.stock.binary_search_by_key(&key,|f|f.key).map_or(true,|k|b.stock[k].time.minute<time.minute);
+        let stock:Vec<_>=a.stock.iter().filter(|f|updates(f.key,f.time)).map(|f|(f.key,f.value,f.time.minute)).collect();
+        let markets:Vec<_>=a.markets.iter().filter(|f|{
+            if now-f.time.minute>c.parameters.stability{return false;}
+            match b.markets.binary_search_by_key(&f.key,|r|r.key){
+                Ok(k)=>b.markets[k].time.minute<f.time.minute&&(f.value!=Tally::default()||b.markets[k].value!=Tally::default()),
+                Err(_)=>f.value!=Tally::default(),
+            }
+        }).cloned().collect();
+        let b=&mut self.actors[to].recall;
+        for (key,value,minute) in stock{
+            let fact=Fact{key,value,time:Trace{minute,repeats:0}};
+            match b.stock.binary_search_by_key(&key,|r|r.key){
+                Ok(i)=>b.stock[i]=fact,Err(i)=>b.stock.insert(i,fact),
+            }
+        }
+        for mut fact in markets{
+            fact.time.repeats=0;
+            match b.markets.binary_search_by_key(&fact.key,|r|r.key){
+                Ok(i)=>b.markets[i]=fact,Err(i)=>b.markets.insert(i,fact),
+            }
+        }
+    }
+
+    pub fn exchange_news(&mut self,c:&County,x:&str,y:&str){
+        let (a,b)=(self.actors.id(x),self.actors.id(y));
+        self.tell(c,a,b);
+        self.tell(c,b,a);
+    }
+
+    pub fn welcome(&mut self,c:&County,id:&str){
+        let a=self.actors.id(id);
+        for b in self.housemates(a){
+            self.tell(c,a,b);
+            self.tell(c,b,a);
         }
     }
 }

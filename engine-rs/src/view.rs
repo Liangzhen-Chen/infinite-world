@@ -88,12 +88,12 @@ impl Game {
         })
     }
 
-    pub fn observe(&mut self,c:&County,id:&str){
+    pub fn observe(&mut self,c:&County,id:&str,arrived:bool){
+        if self.actors[id].lost{return;}
+        self.public_facts(c,id,arrived);
         let i=self.actors.id(id);
         let a=&self.actors[i];
-        if a.lost{return;}
         let site=a.location;
-        let stocks=self.sources(c,site).map(|s|(s.tap,s.available)).collect();
         let stored=self.ledger.held(id).filter(|(_,l)|l.place.as_ref()==Some(&a.site))
             .map(|(_,l)|Stored{resource:l.resource.clone(),purpose:l.purpose.clone(),balance:l.qty,spendable:l.spendable}).collect();
         let household=if a.home.as_ref()==Some(&a.site){
@@ -107,11 +107,10 @@ impl Game {
                 let old=&mut observations[k];
                 old.encounters+=u32::from(self.minute!=old.minute);
                 old.minute=self.minute;
-                old.stocks=stocks;
                 old.stored=stored;
                 old.household=household;
             }
-            Err(k)=>observations.insert(k,Observation{site,minute:self.minute,encounters:0,stocks,stored,household})
+            Err(k)=>observations.insert(k,Observation{site,minute:self.minute,encounters:0,stored,household})
         }
     }
 
@@ -196,13 +195,14 @@ impl Game {
                     row["seenAgo"]=json!(v.minute-record.minute);
                     stored.push(row);
                 }
-                for &(tap,available) in &record.stocks{
-                    if v.here.iter().any(|s|s.tap==tap){continue;}
-                    let (point,row)=c.geo.source(tap);
-                    let mut row=LocalStock{point,row,tap,available}.shown();
-                    row["seenAgo"]=json!(v.minute-record.minute);
-                    remembered.push(row);
-                }
+            }
+            for fact in &a.recall.stock{
+                let tap=fact.key;
+                if !fact.time.fresh(&c.parameters,self.minute)||v.here.iter().any(|s|s.tap==tap){continue;}
+                let (point,row)=c.geo.source(tap);
+                let mut row=LocalStock{point,row,tap,available:fact.value}.shown();
+                row["seenAgo"]=json!(v.minute-fact.time.minute);
+                remembered.push(row);
             }
             for lot in &stored {accounts.push(json!({"resource":lot["resource"],"purpose":lot["purpose"],"balance":lot["balance"]}));}
             let needs:Vec<_>=v.body.needs.iter().filter(|_|!a.lost).map(|n|json!({"need":n.id,"status":n.status,"severity":n.severity as f64/UNIT as f64})).collect();
