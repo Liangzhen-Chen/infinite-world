@@ -1,0 +1,238 @@
+use super::*;
+use crate::{body::UNIT,game::Action,ledger::Source};
+
+impl Session {
+    // 只验证快照和静态出身，不执行任何历史命令。所有派生索引从这一刻的行重建。
+    pub(super) fn checked_state(&self,mut point:Game)->Result<Game,&'static str>{
+        let c=&self.data;
+        let n=point.offset.checked_add(point.inputs.len()).ok_or(CORRUPT)?;
+        let now=point.minute;
+        if n>=(1usize<<53)||now<c.at||now>=(1i64<<53)||point.inputs.len()>c.day as usize+1
+            ||point.offset>0&&point.inputs.len()!=c.day as usize+1
+            ||point.events.len()>c.day as usize
+            ||point.events.iter().any(|e|e["kind"]!="event"||e["ok"]!=false
+                ||e["seq"].as_u64().is_none_or(|seq|seq>n as u64)
+                ||e.get("actor").is_some_and(|id|id.as_str().is_none_or(|name|point.actors.find(name).is_none())))
+            ||point.offers.len() as u64>point.offer_seq||point.offer_seq>=(1u64<<53){return Err(CORRUPT);}
+        if let Some(note)=&point.halt{
+            let last=point.events.last().ok_or(CORRUPT)?;
+            if last["halt"]!=true||last["seq"]!=n
+                ||note["advancedMinutes"].as_i64().is_none_or(|t|t<0||t>now-c.at)
+                ||note["cause"].as_str().is_none_or(str::is_empty){return Err(CORRUPT);}
+        }
+        for input in &point.inputs{
+            if input["step"].as_i64().is_some_and(|m|(1..=c.day).contains(&m))
+                &&input.as_object().is_some_and(|o|o.len()==1)&&!point.actors.is_empty(){continue;}
+            if input["payload"]!="act"||input.get("save").is_some()||input.get("saveSlot").is_some()
+                ||!valid(&self.d.wire,"wire-up-menu-v1",input){return Err(CORRUPT);}
+        }
+        if point.actors.is_empty(){
+            let mut empty=Game::new(c);
+            empty.inputs=point.inputs;
+            empty.offset=point.offset;
+            return Ok(empty);
+        }
+        let birth=match &point.birth{
+            Some(choice) if choice.len()==4=>Some(c.birth(choice).ok_or(CORRUPT)?),
+            Some(_)=>return Err(CORRUPT),
+            None=>None,
+        };
+        let mut created=Value::Null;
+        if let Some(t)=birth{
+            created=t.created.clone();
+            created[&t.subject]["props"]["pos"]=json!(t.spot);
+            if point.seats.len()!=1||!point.seats.contains(&t.subject){return Err(CORRUPT);}
+        }
+        if point.created!=created||point.seats.is_empty()||point.seats.iter().any(|id|point.actors.find(id).is_none())
+            ||point.actors.ids().count()!=c.residents.len()+usize::from(birth.is_some())
+            ||c.residents.keys().any(|id|point.actors.find(id).is_none()){return Err(CORRUPT);}
+        if !c.abandoned.is_subset(&point.abandoned)||point.abandoned.difference(&c.abandoned).any(|holder|{
+            !holder.rsplit_once('@').is_some_and(|(id,t)|point.actors.find(id).is_some()&&
+                t.parse::<i64>().is_ok_and(|at|(c.at..=now).contains(&at)))
+        }){return Err(CORRUPT);}
+        let initial=crate::ledger::Ledger::open(c,birth.map_or(&[][..],|t|t.lots.as_slice())).map_err(|_|CORRUPT)?;
+        if point.ledger.opening_totals(c).ok_or(CORRUPT)?!=initial.opening_totals(c).ok_or(CORRUPT)?
+            ||c.sources.values().flatten().any(|s|point.ledger.reserves.get(&s.unit).is_none_or(|r|!r.contains_key(&s.stock))){
+            return Err(CORRUPT);
+        }
+        point.names=point.actors.ids().map(|i|point.actors.name(i).to_owned()).collect();
+        point.ledger.reindex();
+        point.ledger.reset_versions(c);
+        if point.ledger.issued.iter().any(|(id,n)|point.actors.find(id).is_none()||*n>=(1u64<<53)){return Err(CORRUPT);}
+        let mut pieces=std::collections::BTreeSet::new();
+        for lot in point.ledger.goods.values().flat_map(|row|row.values()){
+            if let Some(instance)=&lot.instance{
+                if !pieces.insert(instance)||lot.loose||lot.qty!=1{return Err(CORRUPT);}
+                if c.usage.aged.contains_key(instance)&&lot.wear.is_none(){return Err(CORRUPT);}
+            }
+            if let Some((n,d))=lot.wear{
+                let Some(piece)=&lot.instance else{return Err(CORRUPT)};
+                let rule=c.usage.rules.get(&lot.resource).ok_or(CORRUPT)?;
+                let initial=c.usage.aged.get(piece).map_or(c.scale,|x|x.0);
+                if n<=0||n>initial||(initial-n)%rule.per!=0||d<0||d>now/c.day{return Err(CORRUPT);}
+            }
+        }
+        let site_count=c.geo.names.len();
+        let goods=c.products.names.len();
+        for i in point.actors.ids(){
+            let id=point.actors.name(i);
+            let a=&point.actors[i];
+            let b=&a.body;
+            let resident=c.residents.get(id);
+            let initial=resident.map(|r|&r.body).or_else(||birth.filter(|t|t.subject==id).map(|t|&t.body)).ok_or(CORRUPT)?;
+            if b.profile!=initial.profile{return Err(CORRUPT);}
+            let mut aged=initial.clone();
+            c.growth.apply(&mut aged,a.settled,None,c.scale);
+            let initial=&aged;
+            let seated=point.seats.contains(id);
+            let edges=b.holdings.iter().filter(|h|h["kind"]==c.parameters.seat);
+            if edges.clone().any(|h|h["subject"]!=id)||edges.count()!=usize::from(seated)
+                ||seated&&(a.autonomous.is_some()||a.wake.is_some())
+                ||a.autonomous.is_some()&&a.autonomous!=resident.map(|r|r.since)
+                ||a.reshape.is_some()&&!a.lost
+                ||a.recall.haggle.iter().any(|h|h.site.0>=site_count||h.minute>now||h.cost<=0||h.qty<=0
+                    ||!c.items.contains_key(&h.offered)||!c.items.contains_key(&h.wanted)){return Err(CORRUPT);}
+            if c.geo.by_name.get(&a.site)!=Some(&a.location)||a.home.as_ref().is_some_and(|k|!c.places.contains_key(k))
+                ||a.settled<c.at||a.settled>now||a.wake.is_some()&&a.activity.is_some()
+                ||a.wake.is_some()&&(a.lost||a.autonomous.is_none())
+                ||a.familiar.iter().any(|s|s.0>=site_count)
+                ||a.observations.windows(2).any(|w|w[0].site>=w[1].site)
+                ||a.observations.iter().any(|o|o.site.0>=site_count||o.minute<c.at||o.minute>now||
+                    o.goods_seen.minute<c.at||o.goods_seen.minute>o.minute||o.stored.iter().any(|l|l.balance<=0||!c.items.contains_key(&l.resource))||
+                    o.household.iter().any(|(g,q)|g.0>=goods||*q<0))
+                ||a.recall.stock.windows(2).any(|pair|pair[0].key>=pair[1].key)
+                ||a.recall.stock.iter().any(|r|r.key.0>=c.geo.sources.len()||r.time.minute>now||r.value<0)
+                ||a.recall.markets.windows(2).any(|pair|pair[0].key>=pair[1].key)
+                ||a.recall.markets.iter().any(|m|m.key.0>=site_count||m.time.minute>now||
+                    m.value.bids.iter().chain(&m.value.asks).any(|(g,q)|g.0>=goods||*q<0))
+                ||a.trials.iter().any(|e|e.site.0>=site_count||e.need>=b.needs.len()||!c.items.contains_key(&e.resource))
+                ||a.recall.buffer!=resident.map(|r|r.buffer)&&a.autonomous.is_some()
+                ||a.recall.market.is_some_and(|k|k.0>=site_count)
+                ||a.recall.currencies.iter().any(|g|c.products.medium.get(g.0)!=Some(&true))
+                ||a.recall.job.is_some_and(|j|j.site.0>=site_count||j.give.0>=goods||j.want.0>=goods||j.count<=0||j.qty<=0||j.seq>point.offer_seq)
+                ||a.recall.orders.iter().any(|(k,n,t)|k.0>=goods||*n<=0||t.minute>now)
+                ||a.recall.stall.iter().chain(&a.recall.wants).any(|(k,n)|k.0>=goods||*n<0)
+                ||a.recall.goal.is_some_and(|(site,need)|site.0>=site_count||need>=b.needs.len())
+                ||a.recall.kin.iter().any(|k|k.id.0>=point.names.len()||k.id==i||k.seen.minute>now||k.courses.len()!=b.needs.len()||
+                    k.species!=point.actors[k.id].body.species||k.courses.iter().any(|n|n.severity<0||n.reserve<0||n.awake<0||n.felt&&n.reserve==0)||
+                    k.carried.iter().any(|(g,q)|g.0>=goods||*q<0)||
+                    k.asks.iter().chain(&k.bids).chain(&k.stall).chain(&k.wants).any(|(g,q)|g.0>=goods||*q<0))
+                ||a.recall.deals.iter().any(|d|d.pieces<1||d.amount<1||d.minute>now||d.site.0>=site_count||!c.items.contains_key(&d.item)||!c.items.get(&d.currency).is_some_and(|r|r.medium))
+                ||b.grants.iter().any(|h|!initial.grants.contains(h))||b.household.iter().any(|h|!initial.household.contains(h))
+                ||b.species!=initial.species||b.speed!=initial.speed||b.mass!=initial.mass
+                ||b.capacity!=initial.capacity||b.stomach!=initial.stomach||b.factors!=initial.factors
+                ||b.meals.iter().any(|m|!c.parameters.emptying.knows(&m.matter)||m.liters<=0||m.liters>b.stomach||m.at<c.at||m.at>now)
+                ||b.skills.keys().any(|k|!b.factors.contains_key(k))
+                ||b.needs.len()!=initial.needs.len(){return Err(CORRUPT);}
+            for (need,base) in b.needs.iter().zip(&initial.needs){
+                let mut expected=base.clone();
+                expected.severity=need.severity;
+                if *need!=expected||!(0..=UNIT).contains(&need.severity){return Err(CORRUPT);}
+            }
+            if let Some((start,values))=&a.anchor{
+                if *start<c.at||*start>=a.settled||a.lost||values.len()!=b.needs.len()||
+                    values.iter().any(|s|!(0..=UNIT).contains(s))||a.body_at(c,a.settled).needs!=b.needs{return Err(CORRUPT);}
+            }
+            if let Some(x)=&a.activity{
+                if x.started>now||x.started<c.at||x.due<=x.started||x.due>=(1i64<<53){return Err(CORRUPT);}
+                if !x.extra.is_empty(){
+                    let Action::Stow{direction:crate::data::Direction::Put,owner,key,..}=&x.action else{return Err(CORRUPT)};
+                    let mut keys=std::collections::BTreeSet::from([key]);
+                    if owner!=id||x.due-x.started!=(1+x.extra.len() as i64)*c.parameters.stow_minutes||
+                        x.extra.iter().any(|(k,n)|*n<=0||!keys.insert(k)){return Err(CORRUPT);}
+                }
+                let legal=match &x.action{
+                    Action::Await=>a.reshape.is_some(),
+                    Action::Sleep|Action::Wait=>!a.lost,
+                    Action::Walk{place,..}=>c.places.contains_key(place),
+                    Action::Stow{qty,..}=>*qty>0,
+                    Action::Work{point,stock,method,asked}=>*asked>0&&c.parameters.methods.contains_key(method)
+                        &&c.sources.get(point).is_some_and(|v|v.iter().any(|s|&s.stock==stock)),
+                    Action::Craft{recipe,batches,..}=>{
+                        point.dependent.insert(i);
+                        *batches>0&&c.recipes.get(recipe).is_some_and(|r|point.craft_inputs(c,id,r,*batches).is_ok())
+                    }
+                    Action::Ingest{from,resource,qty}=>*qty>0&&c.items.contains_key(resource)&&match from{
+                        Source::Craft=>false, Source::Lot(_,_)=>true,
+                        Source::Field(owner,k)=>point.ledger.reserves.get(owner).is_some_and(|r|r.contains_key(k))
+                    }
+                };
+                if !legal{return Err(CORRUPT);}
+            }
+            point.occupants.entry(a.site.clone()).or_default().insert(id.into());
+            if let Some(at)=a.wake.or_else(||a.activity.as_ref().map(|x|x.due)){
+                if at<c.at||at>=(1i64<<53){return Err(CORRUPT);}
+                point.due.entry(at).or_default().push(i);
+            }
+        }
+        for (id,o) in point.offers.entries_mut(){
+            if id!=&o.id||o.seq>point.offer_seq||o.seq==0||*id!=format!("offer_{}",o.seq)||o.qty<=0||o.want_qty<=0||o.give==o.want||!c.items.contains_key(&o.give)
+                ||!c.items.contains_key(&o.want)||point.names.binary_search(&o.maker).is_err()
+                ||o.party.as_ref().is_some_and(|x|point.names.binary_search(x).is_err())
+                ||o.replied.into_iter().chain(o.previous).any(|(q,r)|q<=0||r<=0)
+                ||o.words.len()>point.names.len()||o.words.iter().enumerate().any(|(i,w)|
+                    o.thread.is_some()||w.speaker.0>=point.names.len()||point.names[w.speaker.0]==o.maker||
+                    w.qty<=0||w.want<=0||w.began<o.start||w.began>now||o.words[..i].iter().any(|x|x.speaker==w.speaker))
+                ||o.party.is_some()!=o.thread.is_some()||o.party.is_some()!=o.replied.is_some()
+                ||!c.places.contains_key(&o.place)||o.start>now||o.expires<=now{return Err(CORRUPT);}
+            o.restore_pair(c);
+            point.book.add(&point.actors,o);
+        }
+        point.index_families();
+        Ok(point)
+    }
+}
+
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn interrupted_save_uses_last_halt_and_rejects_tampered_balances(){
+        let day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+        let mut s=Session::open(day,std::env::temp_dir().join(format!("halt-{}",std::process::id()))).unwrap();
+        let row=&s.d.initial.opening[0];
+        let town=row["slots"]["place"][0].as_str().unwrap();
+        let lodge=row["slots"]["lodge"].as_array().unwrap().iter().position(|v|v==&s.data.homes[town][0]).unwrap();
+        let start=json!({"payload":"act","act":row["act"],"slots":{"place":0,"lodge":lodge,"origin":0,"species":0}});
+        assert_eq!(s.game.act(&s.data,&s.d.initial.opening,&start)["result"],"ok");
+        let id=s.data.residents.keys().next().unwrap().clone();
+        let site=s.game.actors[&id].site.clone();
+        let at=s.game.minute+1;
+        s.game.wake(&id,at);
+        // 缺失居民当前地点的登记，真实决定阶段拒绝读取。解除故障后复演开局不会再次抛此错。
+        let old=s.data.places.remove(&site).unwrap();
+        let halt=s.game.step(&s.data,1);
+        s.data.places.insert(site,old);
+        assert_eq!(halt["code"],"E-WIRE-REPLY");
+        assert_eq!(s.game.minute,at);
+        assert_eq!(s.game.actors[&id].wake,None);
+        let pack=s.encode(&s.game,0).unwrap();
+        let mut loaded=s.restore(&pack).unwrap();
+        assert_eq!(s.encode(&loaded,0).unwrap(),pack);
+        assert!(loaded.actors[&id].autonomous.is_some());
+        assert!(loaded.actors[&id].wake.is_none());
+        loaded.wake(&id,at+1);
+        assert_eq!(loaded.step(&s.data,1)["result"],"ok");
+        let a=&loaded.actors[&id];
+        assert!(a.activity.is_some()||a.wake.is_some());
+        // 重算两份分片的摘要仍不能凭空添货。
+        let mut wrong=s.restore(&pack).unwrap();
+        let (_,lots)=wrong.ledger.goods.iter_mut().find(|(_,r)|!r.is_empty()).unwrap();
+        lots.values_mut().next().unwrap().qty+=1;
+        wrong.checkpoint=Some(serde_json::to_string(&wrong).unwrap());
+        let forged=s.encode(&wrong,0).unwrap();
+        assert!(matches!(s.restore(&forged),Err(CORRUPT)));
+        let save=|op:&str|json!({"payload":"act","save":op,"saveSlot":0});
+        assert_eq!(s.game.step(&s.data,1)["result"],"ok");
+        s.storage("menu",&save("save")).unwrap();
+        let continued=s.game.step(&s.data,1);
+        let expected=s.encode(&s.game,0).unwrap();
+        s.storage("menu",&save("load")).unwrap();
+        assert_eq!(s.game.step(&s.data,1),continued);
+        assert_eq!(s.encode(&s.game,0).unwrap(),expected);
+        println!("HALT last checkpoint, resumed input, event wake and rejected forged balances checked");
+    }
+}

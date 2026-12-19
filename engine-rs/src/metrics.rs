@@ -1,0 +1,159 @@
+//! 只统计真实开工和成功过账。既不写进存档也不交给决策器。
+#[derive(serde::Serialize)]
+pub(crate) struct Storage{
+    pub minute:i64,pub actor:String,pub owner:String,pub key:String,pub resource:String,
+    pub asked:i64,pub before:i128,pub after:i128,pub carried:i128,pub received:i128,
+    pub room:Option<i128>,pub reason:Option<crate::ledger::Refusal>,pub opening:bool,pub next:Option<i64>,
+}
+
+#[derive(Default, serde::Serialize)]
+pub struct Counts {
+    pub work:u64,
+    pub worn:u64,
+    pub broken:u64,
+    pub spilled:u64,
+    pub take_vessel:u64,
+    pub take_solid:u64,
+    pub take_posted:u64,
+    pub craft_posted:u64,
+    pub craft_interrupted:u64,
+    pub craft:u64,
+    pub post:u64,
+    pub counter:u64,
+    pub accept:u64,
+    pub expired:u64,
+    pub renew:u64,
+    pub away:u64,
+    pub cancelled:u64,
+    pub decisions:u64,
+    pub at_market:u64,
+    pub with_orders:u64,
+    pub with_job:u64,
+    pub woke_early:u64,
+    pub alarm:u64,
+    pub heard:u64,
+    pub due:u64,
+    pub idle:u64,
+    pub walk:u64,
+    pub sleep:u64,
+    pub stow:u64,
+    pub event_count:u64,
+    pub stow_settled:u64,
+    pub stow_refused:u64,
+    pub pick_declined:u64,
+    #[serde(skip)]
+    pub(crate) storage:Option<Vec<Storage>>,
+    pub ingest:u64,
+    pub ingest_stock:u64,
+    pub local_rows:u64,
+    pub county_rows:u64,
+    pub routes:u64,
+    pub peak_open:usize,
+    #[serde(skip)]
+    pub trace:Option<Vec<serde_json::Value>>,
+    #[serde(skip)]
+    pub focus:std::collections::BTreeSet<String>,
+}
+
+impl crate::game::Game {
+    // 只读云端对账。真实分户余额不参与居民感知、记忆或计划。
+    pub(crate) fn trace_balances(&self,id:&str){
+        let a=&self.actors[id];
+        let owners=a.body.household.iter().map(String::as_str).chain(a.family.iter().map(|&i|self.actors.name(i)));
+        let mut rows=Vec::new();
+        for owner in owners{
+            for (_,l) in self.ledger.held(owner).filter(|(_,l)|l.spendable&&l.qty>0){
+                rows.push((owner,&l.place,&l.resource,l.qty));
+            }
+        }
+        eprintln!("BALANCE {}",serde_json::json!([self.minute,id,rows]));
+    }
+
+    pub(crate) fn pickup_snapshot(&self,c:&crate::data::County,id:&str,act:&crate::game::Action)->Option<Storage>{
+        self.metrics.storage.as_ref()?;
+        let crate::game::Action::Stow{direction:crate::data::Direction::Pick,owner,key,qty,..}=act else{return None};
+        let l=self.ledger.goods.get(owner)?.get(key)?;
+        if !c.products.needs_vessel(&l.resource){return None;}
+        Some(Storage{minute:self.minute,actor:id.into(),owner:owner.clone(),key:key.clone(),resource:l.resource.clone(),
+            asked:*qty,before:l.qty,after:0,carried:self.ledger.carried(id).filter(|x|x.resource==l.resource).map(|x|x.qty).sum(),
+            received:0,room:self.ledger.room(c,id,&l.resource,None).ok(),reason:None,opening:false,next:None})
+    }
+
+    pub(crate) fn record_pickup(&mut self,mut row:Storage,reason:Option<crate::ledger::Refusal>){
+        row.reason=reason;
+        row.after=self.ledger.goods.get(&row.owner).and_then(|m|m.get(&row.key)).map_or(0,|l|l.qty);
+        row.received=self.ledger.carried(&row.actor).filter(|x|x.resource==row.resource).map(|x|x.qty).sum::<i128>()-row.carried;
+        self.metrics.storage.as_mut().unwrap().push(row);
+    }
+
+    // 仅在 profile 计时结束后遍历。区分已失效但尚未睡眠清理的记忆、活跃批次和派生索引。
+    pub(crate) fn footprint(&self,c:&crate::data::County)->serde_json::Value{
+        let mut size=std::collections::BTreeMap::<&'static str,usize>::new();
+        let mut add=|key:&'static str,n:usize|*size.entry(key).or_default()+=n;
+        for row in self.ledger.goods.values(){
+            let mut groups=std::collections::BTreeSet::new();
+            add("lots",row.len());
+            add("emptyOwners",usize::from(row.is_empty()));
+            for l in row.values(){
+                add("staleGoods",usize::from(l.good!=c.products.id.get(&l.resource).copied()));
+                add("containers",usize::from(l.good.is_some_and(|g|c.products.container[g.0])));
+                add("zero",usize::from(l.qty==0));
+                add("groundLots",usize::from(l.place.is_some()));
+                add("loose",usize::from(l.loose));
+                add("looseDuplicates",usize::from(l.loose&&!groups.insert((&l.purpose,&l.resource,&l.place))));
+            }
+        }
+        let (sites,empty,entries)=self.ledger.ground_counts();
+        add("packedIndex",self.ledger.packed_count());
+        add("stalePacked",self.ledger.stale_packing(c));
+        add("segments",c.outdoors.segment_count());
+        add("groundSites",sites);add("emptyGround",empty);add("groundIndex",entries);
+        add("offers",self.offers.len());
+        for (key,n) in ["byPlace","byMaker","talk","hearing","until"].into_iter().zip(self.book.sizes()){add(key,n);}
+        add("due",self.due.values().map(Vec::len).sum());
+        add("eventWindow",self.events.len());
+        add("dependencies",self.dependent.len());
+        for i in self.actors.ids(){
+            let a=&self.actors[i];
+            let r=&a.recall;
+            add("trials",a.trials.len());add("observations",a.observations.len());
+            add("stored",a.observations.iter().map(|o|o.stored.len()+o.household.len()).sum());
+            add("meals",a.body.meals.len());add("kin",r.kin.len());add("stock",r.stock.len());
+            add("markets",r.markets.len());add("orders",r.orders.len());add("deals",r.deals.len());
+            add("stall",r.stall.len());add("haggle",r.haggle.len());add("lost",usize::from(a.lost));
+            add("expired",a.trials.iter().map(|t|t.seen).chain(r.kin.iter().map(|k|k.seen))
+                .chain(r.stock.iter().map(|s|s.time)).chain(r.markets.iter().map(|m|m.time))
+                .chain(r.orders.iter().map(|o|o.2)).filter(|t|!t.fresh(&c.parameters,self.minute)).count());
+        }
+        serde_json::json!(size)
+    }
+
+    pub fn count_choice(&mut self,c:&crate::data::County,id:&str,seq:u64){
+        use crate::game::Action;
+        let a=&self.actors[id];
+        let m=&mut self.metrics;
+        m.decisions+=1;
+        m.at_market+=u64::from(a.recall.market==Some(a.location));
+        m.with_orders+=u64::from(a.recall.orders.iter().any(|(_,_,t)|t.fresh(&c.parameters,self.minute)));
+        m.with_job+=u64::from(a.recall.job.is_some());
+        let op=match a.activity.as_ref().map(|act|&act.action){
+            Some(Action::Work{..})=>"take",
+            Some(Action::Craft{..})=>"craft",
+            Some(Action::Walk{..})=>{m.walk+=1;"walk"}
+            Some(Action::Sleep)=>{m.sleep+=1;"sleep"}
+            Some(Action::Ingest{from:crate::ledger::Source::Field(..),..})=>{m.ingest_stock+=1;"ingest.stock"}
+            Some(Action::Ingest{..})=>{m.ingest+=1;"ingest"}
+            Some(Action::Stow{..})=>{m.stow+=1;"stow"}
+            Some(_)=>"other",
+            None=>{m.idle+=1;"idle"}
+        };
+        if let Some(log)=&mut m.trace{
+            if let Some(job)=a.recall.job{
+                eprintln!("JOB {}",serde_json::json!([self.minute,id,a.site,op,job.seq,c.products.name(job.want),job.expires]));
+            }
+            let orders:Vec<_>=a.recall.orders.iter().filter(|(_,_,t)|t.fresh(&c.parameters,self.minute))
+                .map(|(g,_,_)|c.products.name(*g)).collect();
+            log.push(serde_json::json!([self.minute,id,a.site,op,a.activity.as_ref().map(|x|x.due).or(a.wake),self.offer_seq-seq,orders]));
+        }
+    }
+}
