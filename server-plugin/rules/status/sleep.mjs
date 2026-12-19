@@ -11,6 +11,7 @@ import { PHASE, txEmit } from '../../kernel/transaction.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { registerInterruptWriter, registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { AWAY, notifyAway } from '../lifecycle/terminate.mjs';
+import { sweep } from '../social/knowing.mjs';
 import { awake, terminated } from '../body/action-capacity.mjs';
 import { addStatus, removeStatus, statusView } from './status.mjs';
 import { fixedUnits8, fixedMultiply8, fixedDivide8 } from '../../kernel/det-math.mjs';
@@ -99,6 +100,8 @@ export function sleepWriter(engine, state, effect, ctx) {
     txEmit(tx, { verb: String(statusVerbs(engine).onset), payload: { subject: id, status, stage: 0, prevStage: null, at: at() }, targets: [id] });
     // 入睡那一刻通知离场：人睡着了，各域做各自的收尾（如撤掉他摆着的买卖单，lifecycle/terminate.mjs#notifyAway；李白 12-11 裁定 r6）。玩家与居民同一条路。
     notifyAway(engine, state, id, tx, AWAY.leaving);
+    // 离场前最后看过一眼，再清掉本人已经忘掉的见闻。入睡被撤回时也同笔撤回。
+    sweep(engine, state, id, at(), tx);
   };
   return { advanceMinutes: minutes, begin, write };
 }

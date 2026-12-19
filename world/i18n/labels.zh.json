@@ -367,7 +367,8 @@
   "label": "请求格式不合"
  },
  "E-WIRE-REPLY": {
-  "label": "回应缺失"
+  "label": "回应缺失",
+  "hint": "刚才出了意外。已经做成的事和过去的时间都保留了，你可以继续操作。"
  },
  "E-ACT-WRITER-NOT-READY": {
   "label": "还做不了",
