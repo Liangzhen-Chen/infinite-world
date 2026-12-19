@@ -1,0 +1,353 @@
+import { paintMap } from './landscape.mjs';
+
+// A module receives read-only presentation data and the same menu submitter
+// as every other panel. No module owns a clock, inventory or position.
+export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,perform}) {
+  const spec=layout.atlas;
+  const name=(key,fallback='')=>{
+    const label=labels.labelOf(key);
+    return label.translated?label.text:fallback;
+  };
+  const t=(key,...args)=>name('atlas_'+key).replace(/\{(\d+)\}/g,(_,i)=>args[i]);
+  const node=(tag,cls,text='')=>{
+    const e=el(tag,{cls});e.textContent=text;return e;
+  };
+  const button=(text,fn,cls='')=>{
+    const b=node('button',cls,text);b.type='button';b.onclick=fn;return b;
+  };
+  const section=(cls,key)=>{
+    const panel=node('section',cls);
+    panel.append(node('h2','',t(key)));
+    return panel;
+  };
+  const dock=node('nav','dock'), stage=node('div','desktop'), field=node('div','field');
+  const bar=node('div','vitals'), sidebar=node('aside','rail'), grip=node('div','split');
+  const bag=section('pack','pack'), list=node('div','kit'), news=section('news','news');
+  const journal=section('journal','journal'), entries=node('ol','entries');
+  bag.append(list);journal.append(entries);sidebar.append(bag,news,journal);
+  const canvas=node('canvas','world'), pins=node('div','pins'), tabs=node('div','levels');
+  const corner=button('',()=>switchTo('settlement'),'compass'), mini=node('canvas','mini');
+  const title=node('b','map-title'), hint=node('div','hint'), nearby=node('div','nearby');
+  const dialogue=node('article','dialogue'), road=node('div','journey');
+  const tools=node('div','tools');
+  corner.append(mini,title);corner.setAttribute('aria-label',t('settlement'));
+  field.append(canvas,pins,tabs,corner,hint,nearby,dialogue,road);
+  stage.append(bar,field,grip,sidebar,dock);
+  root.insertBefore(stage,main);
+  main.before(tools);
+  tools.append(button(t('back'),()=>stage.scrollIntoView(),'return'));
+  const splitKey='atlas.rail';
+  function width(n){
+    n=Math.min(Math.max(250,n),Math.max(250,viewport.innerWidth*.61));
+    stage.style.setProperty('--rail',n+'px');
+    grip.setAttribute('aria-valuenow',String(Math.round(n)));
+    return n;
+  }
+  grip.setAttribute('role','separator');grip.tabIndex=0;
+  grip.setAttribute('aria-label',t('resize'));grip.setAttribute('aria-orientation','vertical');
+  const remember=n=>{const size=width(n);try{viewport.localStorage.setItem(splitKey,String(size));}catch{}};
+  try{width(Number(viewport.localStorage.getItem(splitKey))||viewport.innerWidth*.247);}catch{width(335);}
+  grip.onpointerdown=e=>grip.setPointerCapture(e.pointerId);
+  grip.onpointermove=e=>{if(grip.hasPointerCapture(e.pointerId))remember(viewport.innerWidth-e.clientX);};
+  grip.onkeydown=e=>{if(e.key.startsWith('Arrow'))remember(sidebar.clientWidth+(e.key==='ArrowLeft'?24:-24));};
+
+  let view, level='street', cursor, focus, lastReply, trail, moving=false, destination;
+  let running=false, rendering=false, lastSite, lastTown, traded, pendingTrade;
+  const held=new Map(), addOns=new Map();
+  const panel=code=>main.querySelector('#uitok_blk_'+code);
+  const scroll=el=>el?.scrollIntoView({block:'start'});
+  const register=(key,open,render)=>{
+    const slot=spec.dock.find(d=>d.key===key);
+    if(!slot||addOns.has(key))throw Error(key);
+    addOns.set(key,{open,render});
+    const choice=button((slot.icon??'')+' '+t(key),open);
+    choice.dataset.module=key;dock.append(choice);
+  };
+  register('pack',()=>{list.scrollTop=0;bag.focus();});
+  register('news',()=>scroll(panel('scene')));
+  register('stats',()=>scroll(panel('self')));
+  register('actions',()=>scroll(panel('menu')));
+  register('county',()=>switchTo('county'));
+  register('save',()=>scroll(panel('save')));
+  bag.tabIndex=-1;
+  const details=()=>view?.spatial;
+  const row=op=>view.menu.find(a=>a.op===op);
+  const clock=n=>[Math.floor(n/60),n%60].map(i=>String(i).padStart(2,'0')).join(':');
+  const night=()=>view.now.daylightMinutes==null?null:
+    Math.abs(view.now.minuteOfDay-details().day/2)>view.now.daylightMinutes/2;
+  const fmt=(key,n)=>amountNode(key,n).textContent;
+  const lot=l=>name(l.resource)+' '+fmt(l.resource,l.qty??l.balance);
+  const say=text=>{
+    entries.prepend(node('li','',clock(view.now.minuteOfDay)+'   '+text));
+    while(entries.childElementCount>layout.blocks.find(b=>b.kind==='log').keep)entries.lastChild.remove();
+  };
+  function submit(a,selected={},edit=false) {
+    const form=Array.from(main.querySelectorAll('form')).find(f=>f.dataset.action===a.actionId);
+    if(!form)return;
+    for(const [key,index] of Object.entries(selected)){
+      const select=form.querySelector('select[data-code="'+key+'"]');
+      const choice=Array.from(select.options).find(o=>Number(o.value)===index);
+      if(!choice||choice.disabled)return;
+      select.value=String(index);select.dispatchEvent(new viewport.Event('change'));
+    }
+    if(edit){scroll(form);return;}
+    if(a.op==='offer.accept')pendingTrade=view.offers.find(o=>o.id===a.slots.offer[selected.offer]);
+    form.requestSubmit();
+  }
+  function status(){
+    const {self,now,here}=view, data=details();
+    const weather=name(now.weather?.state,night()?t('moon'):t('sun'));
+    const at=node('div','where');
+    at.append(node('b','',name(here?.place,t('continuing'))),node('small','',t('day',now.day+1)+'  ·  '+clock(now.minuteOfDay)+'  ·  '+weather));
+    bar.replaceChildren(at);
+    const eat=row('ingest');
+    const carried=eat?.notes.goods??[];
+    for(const need of self.needs){
+      const key=spec.meters[need.status];
+      if(!key)continue;
+      const i=carried.findIndex(l=>l.carried&&l.supplies.includes(need.need));
+      const m=button('',()=>submit(eat,{goods:i}),'meter '+key+(data.urgent.includes(need.need)?' low':''));
+      m.disabled=i<0;
+      const percent=Math.round((1-need.severity)*100);
+      m.append(node('span','',t(key)+'  '+percent+'%'),node('i',''));
+      m.style.setProperty('--fill',percent+'%');
+      if(i>=0)m.title=t('quick')+' · '+name(eat.slots.goods[i]);
+      bar.append(m);
+    }
+    const load=node('div',now.loadRatio>1?'load low':'load');
+    load.append(node('b','',t('load')+' '+Math.round(now.loadRatio*100)+'%'),node('small','',Math.round(data.speed)+' '+t('speed')));
+    const coins=self.carried.filter(l=>data.currencies.includes(l.resource));
+    bar.append(load,node('strong','coins',coins.map(l=>name(l.resource)+' '+l.balance).join(' · ')||t('money')+' 0'),notice);
+    list.replaceChildren();
+    for(const item of self.carried){
+      const line=node('div','item');
+      line.append(node('span','',name(item.resource)),amountNode(item.resource,item.balance));
+      for(const a of view.menu){
+        if(!(a.op==='ingest'||a.direction==='wear'||a.direction==='doff'))continue;
+        const i=a.slots.goods.findIndex((r,j)=>r===item.resource&&a.notes.goods[j].carried);
+        if(i>=0)line.append(button(name(a.act),()=>submit(a,{goods:i}),'use'));
+      }
+      list.append(line);
+    }
+    if(!list.childElementCount)list.append(t('noBag'));
+    news.replaceChildren(node('h2','',t('news')));
+    const warnings=self.needs.filter(n=>data.urgent.includes(n.need)).sort((a,b)=>b.severity-a.severity).map(n=>name(n.status)+' '+Math.round(n.severity*100)+'%');
+    if(now.loadRatio>1)warnings.unshift(load.textContent);
+    if(data.county.travel)warnings.unshift(t('onRoad',name(data.county.travel.to)));
+    if(lastReply?.stoppedByWatch)warnings.unshift(name(layout.notices.interrupted));
+    if(lastReply?.result==='rejected')warnings.unshift(name(lastReply.facts?.reason,name(lastReply.code,t('failed'))));
+    for(const warning of warnings.slice(0,3))news.append(node('p','',warning));
+    if(!warnings.length)news.append(node('small','',t('quiet')));
+  }
+
+  function conversation(){
+    dialogue.hidden=!focus;
+    if(!focus)return;
+    const person=view.scene?.people.find(p=>p.id===focus.person);
+    if(!view.scene||focus.person&&!person||focus.place&&focus.place!==view.here.place){
+      focus=null;dialogue.hidden=true;return;
+    }
+    const speech=node('blockquote','speech'), facts=section('facts','surroundings'), choices=section('choices','options');
+    const offers=view.offers.filter(o=>person?person.listings.includes(o.id):o.place===view.here.place);
+    const lead=view.now.weather?.precipMm>0?t('rainGreeting'):night()===null?name(view.now.weather?.state):t(night()?'nightGreeting':'dayGreeting');
+    const reply=traded&&person?.id===traded?'deal':offers.length?'selling':person?.activity==='idle'?'greet':'busy';
+    const talk=addOns.get('narrator')?.render;
+    speech.textContent=person?talk?.({person,offers,now:view.now})??
+      (person.activity==='sleeping'?t('silent'):t('tale',lead,t(reply))):[lead,name(view.scene.facility),name(view.here.place)].filter(Boolean).join(' · ');
+    if(person)facts.append(node('p','',t(person.activity)));
+    if(spec.markets.includes(view.scene.facility))facts.append(node('p','',t(view.scene.marketDay.open?'marketOpen':'marketShut')));
+    const add=(a,selected,caption,edit=false)=>{
+      const b=button(caption,()=>submit(a,selected,edit));b.dataset.op=a.op;choices.append(b);
+    };
+    for(const o of offers){
+      const text=t('offer',lot(o.give),lot(o.want));
+      facts.append(node('p','',text));
+      for(const a of view.menu){
+        const i=a.slots.offer?.indexOf(o.id)??-1;
+        if(i>=0)add(a,{offer:i},name(a.act)+' · '+name(o.give.resource),Object.keys(a.numbers).length>0);
+      }
+    }
+    for(const source of view.scene.sources){
+      if(person)continue;
+      facts.append(node('p','',name(source.place)+' · '+t('remaining',lot({...source,resource:source.product}))));
+      for(const a of view.menu){
+        const point=a.slots.point?.indexOf(source.place)??-1, stock=a.slots.stock?.indexOf(source.stock)??-1;
+        if(point>=0&&stock>=0&&a.cascade.stock.allow[point].includes(stock))
+          add(a,{point,stock},name(a.act)+' · '+name(source.product));
+      }
+    }
+    for(const r of view.scene.goods)facts.append(node('p','',t('groundNote',lot(r))));
+    if(!offers.length&&person)facts.append(node('p','',t('none')));
+    for(const a of view.menu){
+      if(['time','sleep','offer.post','craft'].includes(a.op)||a.direction==='pick')
+        add(a,{},name(a.act),Object.keys(a.numbers).length>0);
+    }
+    dialogue.replaceChildren(button('×',()=>{focus=null;conversation();},'close'),
+      node('h2','',name(person?.id??view.here.place,t('unseen'))),speech,facts,choices);
+  }
+  function switchTo(next){
+    if(!details()||(!details().scene&&next!=='county'))return;
+    destination=null;held.clear();level=next;focus=null;conversation();controls();draw();
+  }
+  function controls(){
+    const s=details(), travel=s.county.travel;
+    tabs.replaceChildren();
+    for(const key of ['street','settlement','county']){
+      const b=button(key==='settlement'?name(s.settlement?.id,t(key)):t(key),()=>switchTo(key),key===level?'selected':'');
+      b.dataset.level=key;b.disabled=!!travel&&key!=='county';tabs.append(b);
+    }
+    hint.textContent=t(level==='street'?'hint':level==='county'?'mapHint':'localHint');
+    corner.hidden=level!=='street';
+    title.textContent=name(s.settlement?.id);
+    nearby.replaceChildren();
+    if(level==='street'){
+      nearby.append(button(t('inspect'),()=>{focus={};conversation();},'inspect'));
+      for(const exit of s.scene.exits) {
+        const glyph=exit.dx>0?'→':exit.dx<0?'←':exit.dy>0?'↑':'↓';
+        const b=button(glyph+' '+name(exit.id,t('out')),()=>go(exit),'exit');
+        b.dataset.place=exit.id;nearby.append(b);
+      }
+      for(const p of view.scene.people.filter(p=>p.listings.length)){
+        nearby.append(button(name(p.id,t('offers')),()=>go({...p.pos,person:p.id}),'stall'));
+      }
+    }
+    road.hidden=!travel;
+    if(travel){
+      const progress=node('progress','');progress.max=travel.duration;progress.value=travel.elapsed;
+      road.replaceChildren(node('b','',t('onRoad',name(travel.to))),progress,
+        node('small','',t('roadTime',travel.elapsed,travel.duration)),
+        button(t(running?'pause':'resume'),()=>{if(running){running=false;controls();}else journey(travel.to);}),
+        button(t('stop'),()=>{running=false;advance(travel.to,true);}),node('small','',t('travelNote')));
+    }
+  }
+  function draw(){
+    const s=details();if(!s||!canvas.clientWidth)return;
+    const now=viewport.performance.now(), pose=s.scene?{...s.scene.pos,stride:0}:null;
+    if(trail&&pose){
+      const at=Math.min((now-trail.start)/trail.dt,trail.points.length-1);
+      const p=trail.points[Math.floor(at)],q=trail.points[Math.ceil(at)],f=at%1;
+      pose.x=p.x+(q.x-p.x)*f;pose.y=p.y+(q.y-p.y)*f;pose.stride=3*Math.sin(at*Math.PI);
+      if(at>=trail.points.length-1)trail=null;
+    }
+    const theme={...spec,name,night:night()}, dpr=Math.min(2,viewport.devicePixelRatio);
+    cursor=paintMap(canvas,view,level,pose,theme,dpr);
+    if(level==='street')paintMap(mini,view,'mini',pose,theme,dpr);
+    const markers=[];
+    for(const h of cursor.hits){
+      const marker=button(h.caption,()=>go(h.target),'pin '+h.kind);
+      marker.style.left=h.x+'px';marker.style.top=h.y+'px';
+      const key=h.target.place??h.target.person;
+      if(key)marker.dataset.place=key;
+      marker.title=[h.caption,...(view.recalled?.sources??[]).filter(r=>r.place===key).map(r=>t('fromNow',t('minutes',r.seenAgo),lot({...r,resource:r.product})))].join('\n');
+      markers.push(marker);
+    }
+    pins.replaceChildren(...markers);
+    if(trail&&!rendering){
+      rendering=true;
+      viewport.requestAnimationFrame(()=>{rendering=false;draw();});
+    }
+  }
+  function go(target){
+    if(!details()?.scene)return;
+    if(level==='county'){
+      if(row('walk')?.slots.place.includes(target.place))journey(target.place);
+      else if(target.place===details().settlement.id)switchTo('street');
+      return;
+    }
+    if(level!=='street')switchTo('street');
+    focus=null;conversation();
+    held.clear();destination=target;
+    move();
+  }
+  const delay=ms=>new Promise(done=>viewport.setTimeout(done,ms));
+  async function advance(place,stop=false){
+    const a=row('walk');
+    if(!a?.slots.place.includes(place))return;
+    return perform(a,{targets:{place},...(stop?{stop:true}:{leg:15})});
+  }
+  async function journey(place){
+    if(running)return;
+    running=true;
+    try{
+      do{
+        const next=await advance(place);
+        if(!next?.spatial?.county.travel)break;
+        await delay(310);
+      }while(running);
+    }finally{running=false;if(details())controls();}
+  }
+  async function move(){
+    if(moving)return;
+    moving=true;
+    try{
+      while(details()?.scene&&level==='street'&&(destination||held.size)){
+        const pos=details().scene.pos, dir=Array.from(held.values()).at(-1);
+        const goal=destination??{x:pos.x+dir[0]*3,y:pos.y+dir[1]*3};
+        if(goal.x===pos.x&&goal.y===pos.y){
+          destination=null;
+          if(goal.place||goal.person){focus=goal;conversation();}
+          break;
+        }
+        const action=row('walk');
+        if(!action)break;
+        const next=await perform(action,{cell:{x:goal.x,y:goal.y}});
+        if(!next?.spatial?.scene){
+          destination=null;held.clear();hint.textContent=t('unreachable');break;
+        }
+        const segment=trail;
+        if(segment)await delay(Math.max(0,segment.dt*(segment.points.length-1)-30));
+      }
+    }finally{moving=false;}
+  }
+  canvas.onclick=e=>{if(level!=='county')go(cursor.from(e.offsetX,e.offsetY));};
+  canvas.onpointermove=e=>{
+    const p=cursor?.from(e.offsetX,e.offsetY),s=details();
+    if(!p||!s)return;
+    const tile=(level==='county'?s.county:s.settlement).tiles.find(a=>p.x>=a.x&&p.x<a.x+s.side&&p.y>=a.y&&p.y<a.y+s.side);
+    canvas.title=tile?t('terrain',tile.z):'';
+  };
+  const keys={KeyW:[0,1],ArrowUp:[0,1],KeyS:[0,-1],ArrowDown:[0,-1],KeyA:[-1,0],ArrowLeft:[-1,0],KeyD:[1,0],ArrowRight:[1,0]};
+  viewport.addEventListener('keydown',e=>{
+    if(!details()||e.ctrlKey||e.metaKey||e.altKey||e.target.matches('input,select,textarea'))return;
+    if(e.code==='Escape'){running=false;switchTo('street');scroll(stage);return;}
+    if(!keys[e.code]||level!=='street')return;
+    e.preventDefault();if(e.repeat)return;
+    held.set(e.code,keys[e.code]);destination=null;focus=null;conversation();move();
+  });
+  viewport.addEventListener('keyup',e=>held.delete(e.code));
+  viewport.addEventListener('blur',()=>{held.clear();destination=null;running=false;});
+  new viewport.ResizeObserver(()=>{if(details())draw();}).observe(canvas);
+  function receipt(op,reply){
+    lastReply=reply;
+    if(!details())return;
+    traded=null;
+    if(reply.result!=='ok'){say(name(reply.facts?.reason,name(reply.code,t('failed'))));return;}
+    if(reply.trail){
+      const points=[details().scene.pos,...reply.trail];
+      trail={points,start:viewport.performance.now(),dt:Math.min(83,640/points.length)};
+    }
+    if(pendingTrade&&row('offer.accept')?.act===op){
+      traded=view.scene.people.find(p=>p.listings.includes(pendingTrade.id))?.id;
+      say(t('sold',lot(pendingTrade.give),lot(pendingTrade.want)));
+    }else if(row('walk')?.act!==op&&reply.advancedMinutes)say(t('spent',name(op),reply.advancedMinutes));
+    pendingTrade=null;
+  }
+  function update(next){
+    view=next;
+    root.classList.add('visual');
+    root.classList.toggle('opening',!view.self);
+    root.classList.toggle('inworld',!!details());
+    stage.hidden=tools.hidden=!details();
+    if(!details()){running=false;held.clear();destination=null;return;}
+    if(!lastTown)scroll(stage);
+    if(!lastTown||lastTown!==details().county.from){
+      level='street';focus=null;trail=null;
+    }
+    if(details().county.travel)level='county';
+    else if(lastSite===null)level='street';
+    if(view.here&&lastSite!==view.here.place)say(t(lastSite===undefined?'began':'arrived',name(view.here.place)));
+    lastTown=details().county.from;lastSite=view.here?.place??null;
+    status();controls();conversation();draw();
+  }
+  return {update,receipt,register};
+}

@@ -176,7 +176,8 @@ impl Game {
         let local=travel.is_none().then(||json!({"pos":pos,"x":x,"y":y,"exits":exits}));
         let settlement=travel.is_none().then(||json!({"id":town,"buildings":buildings,"districts":districts,"tiles":tiles}));
         let currencies:Vec<_>=c.items.iter().filter_map(|(k,item)|item.medium.then_some(k)).collect();
-        json!({"scene":local,"settlement":settlement,"county":{"from":town,"towns":settlements,"roads":roads,"travel":journey,"tiles":country},
+        let urgent:Vec<_>=v.body.needs.iter().filter(|n|n.feel.is_some_and(|x|n.severity>=x)).map(|n|&n.id).collect();
+        json!({"urgent":urgent,"scene":local,"settlement":settlement,"county":{"from":town,"towns":settlements,"roads":roads,"travel":journey,"tiles":country},
             "side":n,"day":c.day,"speed":v.speed as f64/c.parameters.metre as f64,"currencies":currencies})
     }
 }

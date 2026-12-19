@@ -5,11 +5,12 @@
 // 本文件不碰宿主全局（window、document、fetch 只在 bootstrap.mjs，卷二:1035）；字面量只有 wire 结构键与枚举值、layout 的 kind、DOM 标签名与类名。
 // 显示名一律经 labels.mjs#labelOf；DOM 元素挂 data-code（代号）与 data-value（数值、候选编号）。
 
+import { desktop } from './desktop.mjs';
 import { loadLabels } from './labels.mjs';
 
 /** @typedef {{wireBody: string | null, bytes: Uint8Array}} RawReply */
 /** @typedef {{post: (route: string, body: unknown) => Promise<RawReply>, getJson: (path: string) => Promise<any>, decode: (bytes: Uint8Array) => string}} Net */
-/** @typedef {{root: () => any, el: (tag: string) => any, setTitle: (text: string) => void}} Dom */
+/** @typedef {{root: () => any, el: (tag: string) => any, setTitle: (text: string) => void, viewport?: Window}} Dom */
 /** @typedef {{download: (name: string, bytes: Uint8Array) => void, pick: () => Promise<string | null>}} Files */
 /** @typedef {{net: Net, dom: Dom, files: Files}} Caps */
 
@@ -53,6 +54,7 @@ export async function mount(caps) {
   const log = [];
   /** @type {number | undefined} 上次 view 回复的世界状态序号；动作上行带它，服务端据此拒过期画面上的点选 */
   let stateSeq;
+  let stage;
 
   /** 一个元素：标签名、类名、代号与数值属性。 @param {string} tag @param {{cls?: string, code?: string, value?: string | number}} [o] */
   const el = (tag, o = {}) => {
@@ -248,6 +250,7 @@ export async function mount(caps) {
   /** 记一条回复（结果码、拒收码、事件区间、推进分钟数、存档）并重画记录栏。 @param {string} op 发起的动作或操作代号 @param {any} reply */
   const record = (op, reply) => {
     log.unshift({ op, ...reply });
+    stage?.receipt(op,reply);
     // 只留最近的若干条（layout 记录块 keep）：长时间续跑时记录栏不无限变长。
     if (log.length > logBlock?.keep) log.pop();
     feedback.dataset.result = String(reply.result);
@@ -727,6 +730,20 @@ export async function mount(caps) {
     stateSeq = typeof view.stateSeq === 'number' ? view.stateSeq : undefined;
     measures = new Map((Array.isArray(view.measures) ? view.measures : []).map((/** @type {any} */ m) => [m.resource, m]));
     for (const b of layout.blocks) draw[b.kind](b, view);
+    if (dom.viewport && view.visual && !stage) {
+      stage=desktop({root,main,el,labels,amountNode,layout,viewport:dom.viewport,notice,
+        perform: (a,params) => exclusive(async () => {
+          const raw=await send('menu',{payload:'act',act:a.act,actionId:a.actionId,stateSeq,...params});
+          if(!raw)return null;
+          const reply=json(raw);
+          record(a.act,reply);
+          const next=await refresh();
+          if(reply.code===STALE)setNotice('stale');
+          return next && reply.result===RESULT_OK && !reply.stoppedByWatch ? next : null;
+        })
+      });
+    }
+    stage?.update(view);
     return view;
   };
 

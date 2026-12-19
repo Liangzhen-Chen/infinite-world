@@ -161,7 +161,7 @@ impl Game {
         let id=match self.subject(seat){Ok(a)=>a,Err(code)=>return rejected(code)};
         let mut screen=json!({});
         for key in ["panel","subject"] {if let Some(v)=body.get(key){screen[key]=v.clone();}}
-        let mut out=json!({"result":"ok","screen":screen,"stateSeq":self.seq(),"measures":c.measures,
+        let mut out=json!({"result":"ok","visual":true,"screen":screen,"stateSeq":self.seq(),"measures":c.measures,
             "here":null,"self":null,"scene":null,"recalled":null,"offers":null,
             "now":{"minute":self.minute,"day":self.minute/c.day,"minuteOfDay":self.minute%c.day,"gaps":[]}});
         let unobserved = rejected("E-DISPLAY-SUBJECT");
@@ -225,7 +225,7 @@ impl Game {
                 remembered.push(row);
             }
             for lot in &stored {accounts.push(json!({"resource":lot["resource"],"purpose":lot["purpose"],"balance":lot["balance"]}));}
-            let needs:Vec<_>=v.body.needs.iter().filter(|_|!a.lost).map(|n|json!({"need":n.id,"status":n.status,"urgent":n.feel.is_some_and(|x|n.severity>=x),"severity":n.severity as f64/UNIT as f64})).collect();
+            let needs:Vec<_>=v.body.needs.iter().filter(|_|!a.lost).map(|n|json!({"need":n.id,"status":n.status,"severity":n.severity as f64/UNIT as f64})).collect();
             let skills:Vec<_>=v.body.skills.keys().map(|key|{
                 let (base,value)=v.body.score(c,key,v.minute);
                 json!({"skill":key,"base":base as f64/c.scale as f64,"value":value.map(|n|n as f64/c.scale as f64),"band":null})

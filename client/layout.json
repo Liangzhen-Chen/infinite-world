@@ -1,6 +1,16 @@
 {
  "source": "PLAY1 稳定线（李白 12-02 全甲：快捷操作由 menu_group 与 quickGroups 驱动，按组分块，身上分随身与存放，拒收事实 facts 的数值键显示名）；S1-4 草案 §3.2（主会话裁定 Q7 甲三栏、Q8 记录栏只有代号与数、Q9 甲 3 个存档槽）；卷二十九 总则 6（面板上出现哪些部件按行在显示配置表里）。S2-U1 用 world/display/panels.json 的面板与部件行替换本表",
  "title": "uitok_title",
+ "atlas": {
+  "wells": ["fac_well"], "markets": ["fac_trading_post"],
+  "biome": {"田": {"color":"#c8ad65"}, "果园": {"color":"#a7b46a","trees":true}, "林": {"color":"#7b9159","trees":true}},
+  "meters": {"status_hungry":"satiety","status_thirsty":"hydration"},
+  "dock": [
+   {"key":"pack","icon":"▤"}, {"key":"news","icon":"✧"}, {"key":"stats","icon":"◈"},
+   {"key":"actions","icon":"✥"}, {"key":"county","icon":"⌖"}, {"key":"save","icon":"▣"},
+   {"key":"quests"}, {"key":"relations"}, {"key":"guilds"}, {"key":"arts"}, {"key":"combat"}, {"key":"narrator"}
+  ]
+ },
  "routes": {"menu": "../menu", "export": "../save_export", "import": "../save_import"},
  "i18n": {"locales": "i18n/locales.json", "labels": {"zh": "i18n/labels.zh.json"}},
  "logo": "assets/visual/logo.svg",

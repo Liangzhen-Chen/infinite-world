@@ -1,0 +1,107 @@
+/* 木框、石青和米纸。绘制地形的画布与可聚焦门牌分别占同一格。 */
+.visual { --pine:#182f30; --gold:#dfbe81; --ivory:#f6edda; --wine:#8f3925; --ink:#393123; --paper:#efe4ce; --accent:#794123; --muted:#766448; background:#e8dac0; }
+.visual [hidden] {display:none!important}
+.visual button {margin:0;transition:background .14s,color .14s; border-radius:3px;}
+.visual button:enabled:hover,.visual button:focus-visible {background:#965030;color:#fff8dd;outline:1px solid var(--gold)}
+.visual button:disabled {cursor:default}
+.visual h2 {font-size:20px;letter-spacing:.11em}
+.visual header {background:var(--pine);color:var(--gold)}
+.visual main {max-width:1680px;margin:auto;gap:24px;padding:16px 30px 70px}
+.visual main select {max-width:100%;padding:4px}
+.visual .card {background:#fff8e8;border-color:#bda47f;padding:14px}
+.visual .card button {background:var(--pine);color:var(--ivory);padding:6px 18px}
+.visual .card button+button {margin-left:10px}
+.visual .card label {margin:10px 0}
+.visual .card h3 {font-size:22px}
+.visual .group {min-width:0}
+.opening {min-height:100vh;background:radial-gradient(ellipse at 50% 5%,#476150,#1c3835 57%,#102424);color:var(--gold)}
+.opening header {background:transparent;border:0;justify-content:center;padding:6vh 1rem 2vh}
+.opening h1 {font-size:40px;margin:0;letter-spacing:.28em}
+.opening .notice {position:absolute;right:30px}
+.opening main {display:flex;flex-direction:column;max-width:690px;gap:0}
+.opening .col:first-child,.opening .block:not(#uitok_blk_menu):not(#uitok_blk_save),.opening legend,.opening #uitok_blk_menu h2 {display:none}
+.opening .card {position:relative;background:radial-gradient(ellipse at center,#fff8e6,#ead8b2);padding:26px 44px;color:var(--ink);box-shadow:0 15px 46px #0a171970;outline:1px solid #b2955c;outline-offset:-7px}
+.opening h3 {text-align:center}
+.opening label {display:flex;align-items:center;gap:8px}
+.opening .card select {min-width:0;flex:1}
+.opening .card input {width:105px}
+.opening .card button {display:block;width:100%;margin-top:18px}
+.opening #uitok_blk_save h2 {display:none}
+.opening #uitok_blk_save .body {display:flex;gap:9px;align-items:center;justify-content:center}
+.opening #uitok_blk_save button {border:1px solid #b19763;color:var(--gold);background:#203c36}
+.opening #uitok_blk_save span {color:var(--gold)}
+.inworld header {display:none}
+.inworld .feedback {position:relative}
+.inworld .feedback[data-result="rejected"],.inworld .feedback[data-result="error"] {position:fixed;z-index:10;bottom:0;right:0;box-shadow:0 -6px 20px #20160d24;pointer-events:none}
+.desktop {--rail:340px;display:grid;height:100dvh;min-height:570px;grid-template-columns:minmax(0,1fr) 9px clamp(250px,var(--rail),60vw);grid-template-rows:86px minmax(0,1fr) 56px;overflow:hidden;background:var(--pine);font-variant-numeric:tabular-nums}
+.vitals,.dock {grid-column:1/-1;display:flex;align-items:center;justify-content:space-around;background:linear-gradient(115deg,#132928,#23403b 58%,#192f2f);color:var(--ivory);box-shadow:inset 0 -2px #b59259,inset 0 -5px #101f20;z-index:2}
+.vitals {padding:0 1.6vw;column-gap:1.9vw;position:relative}
+.vitals .notice {position:absolute;right:10px;top:1px;font-size:11px;color:var(--gold)}
+.vitals b,.coins {display:block;font:22px "IF Title",serif;letter-spacing:.06em}
+.where b {font-size:28px}
+.where small,.load small {color:#dbc799;font-size:15px}
+.coins {color:#f3cf80}
+.coins:before {content:"";display:inline-block;width:18px;height:18px;background:linear-gradient(135deg,#ffee93,#ad7133);border:2px double #d69c4d;border-radius:50%;margin-right:10px;vertical-align:-2px;box-shadow:inset 0 0 0 3px #82522155}
+.vitals .meter {color:#f6eace;border:0;min-width:14vw;text-align:left;background:#122a2830;font:19px "IF Title",serif;padding:7px 10px}
+.meter i {display:block;height:11px;border-radius:8px;margin-top:8px;box-shadow:0 0 0 1px #ded1a257;background:linear-gradient(90deg,#e7b059 var(--fill),#102626 var(--fill))}
+.hydration i {background:linear-gradient(90deg,#70caca var(--fill),#102626 var(--fill))}
+.vitals .low {color:#ffa084}
+.meter.low i {background:linear-gradient(90deg,#e86748 var(--fill),#102626 var(--fill))}
+.field {position:relative;overflow:hidden;isolation:isolate}
+.world,.pins {position:absolute;inset:0;width:100%;height:100%}
+.world {cursor:crosshair}
+.pins {pointer-events:none}
+.pin {position:absolute;transform:translate(-50%,-50%);pointer-events:auto;white-space:nowrap;padding:2px 7px;background:#263832e8;color:#ffefc3;border:1px solid #ceaf74;box-shadow:0 2px 4px #311b1844;font:15px/1.36 "IF Title",serif}
+.pin:hover {z-index:5}
+.pin.plot {font-size:0;background:#71482eaa;width:9px;height:9px;padding:0}
+.pin.plot:hover,.pin.plot:focus-visible {font-size:15px;width:auto;height:auto;padding:4px 9px}
+.town,.district {font-size:18px;background:#fff2d2;color:#59331f}
+.pin.resident,.seller {color:#fff9db;background:#213942bc;border-color:#f6e5a055;font-size:14px}
+.seller {background:#813321}
+.levels,.nearby,.hint,.compass,.dialogue,.journey {position:absolute;z-index:3}
+.levels,.nearby {display:flex;gap:4px;left:18px;background:#142c2cec;padding:5px;border:1px solid #caa763;border-radius:5px;box-shadow:0 4px 14px #27150c44}
+.levels {top:17px}
+.levels button,.nearby button,.dock button {color:var(--ivory);padding:7px 16px;border:1px solid transparent;font:18px "IF Title",serif;background:transparent}
+.levels .selected,.nearby .inspect {background:#d7b779;color:#302519}
+.levels button:disabled {opacity:.5}
+.nearby {bottom:18px;max-width:95%;flex-wrap:wrap}
+.nearby:empty {display:none}
+.nearby button {font-size:16px;padding:6px 10px}
+.hint {bottom:77px;left:20px;color:#fff9de;text-shadow:0 1px 3px #201904,0 0 8px #241d0d;font-size:14px;pointer-events:none}
+.compass {right:16px;top:17px;color:var(--ivory);padding:5px;background:#23342e;border:1px solid #bfa675;box-shadow:0 4px 15px #31241569}
+.mini {display:block;width:clamp(120px,13vw,210px);aspect-ratio:1;height:auto}
+.map-title {font:16px "IF Title",serif;letter-spacing:.16em}
+.split {cursor:ew-resize;touch-action:none;background:linear-gradient(90deg,#5b4128,#c8a363,#694b32 55%,#2d3128);display:grid;place-content:center}
+.split:after {content:"";height:65px;width:3px;border-block:3px solid #eacc92;background:#f0c683}
+.split:hover {background:#f4d290}
+.rail {display:grid;grid-template-rows:minmax(0,43fr) auto minmax(0,38fr);padding:0 20px;background:linear-gradient(105deg,#ead7b455,#fbf2df88),repeating-linear-gradient(0deg,#efe5cb,#f3ead4 3px);box-shadow:inset 5px 0 15px #4a2b161a}
+.rail section {padding-top:15px;min-height:0;display:flex;flex-direction:column}
+.rail h2 {display:flex;align-items:center;color:#68361f;border-bottom:1px solid #bda377;padding-bottom:5px;gap:9px}
+.rail h2:before {content:"";display:inline-block;background:#93432d;width:9px;height:9px;transform:rotate(45deg);box-shadow:0 0 0 2px #f2e2c5,0 0 0 3px #ba874a;margin:4px}
+.kit,.entries {overflow:auto;scrollbar-color:#ae9467 transparent;scrollbar-width:thin}
+.item {display:flex;gap:6px;align-items:center;padding:7px 0;border-bottom:1px solid #baa57650;font-size:15px}
+.item>span:first-child {flex:1}
+.item>span+span {color:#775935;font-size:14px}
+.use,.choices button {color:#f8edd1;background:#30534a;border:none}
+.use {font-size:14px;padding:3px 9px}
+.news {padding-bottom:7px}
+.news p,.news small {margin:2px 0;color:var(--wine)}
+.news small {color:#786444}
+.entries {list-style:none;padding:0 0 15px;font-size:15px}
+.entries li {padding:6px 0;border-bottom:1px solid #bca37c55}
+.entries li:first-child {color:var(--wine)}
+.dock {justify-content:center;gap:1vw;box-shadow:inset 0 2px #bc9a5c}
+.dock button {color:#efdaa7}
+.dialogue,.journey {bottom:82px;left:24px;max-width:min(475px,90%);max-height:72%;overflow:auto;background:#fbf0d9;color:#43331f;padding:21px 25px;box-shadow:0 15px 45px #20150c61;border:1px solid #764c2d;outline:1px solid #b89861;outline-offset:-6px}
+.dialogue .close {float:right;line-height:1.2;background:none;border:0;font-size:23px}
+.dialogue h2 {font-size:17px}
+.dialogue>h2 {font-size:23px}
+.dialogue p,.dialogue blockquote {margin:5px 0}
+.dialogue blockquote {color:var(--wine);font:20px "IF Title",serif;padding:8px 0 15px}
+.dialogue section+section {margin-top:14px}
+.choices button,.journey button {margin:3px}
+.journey {display:grid;gap:6px;left:50%;transform:translateX(-50%);text-align:center;bottom:12px}
+.journey progress {width:100%;accent-color:#88522e}
+.tools {background:var(--pine);position:sticky;top:0;z-index:3;text-align:center;padding:6px}
+.visual .block,.visual form {scroll-margin-top:66px}
+@media(max-width:1050px){.vitals .meter,.vitals b,.coins {font-size:16px}.dock button{font-size:15px;padding:5px}.where small{font-size:12px}.vitals{gap:6px}.rail{padding:0 10px}}

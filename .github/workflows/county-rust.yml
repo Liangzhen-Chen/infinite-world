@@ -4,6 +4,11 @@ on:
     paths: ['engine-rs/**', 'tools/host/**', 'world/**', '.github/workflows/county-rust.yml']
   workflow_dispatch:
     inputs:
+      capture_browser:
+        description: 另起真实宿主，保留浏览器操作、截图与控制台记录
+        type: boolean
+        required: false
+        default: false
       run_frozen_30d:
         description: 另跑一次冻结 JS 的 30 天基准
         type: boolean
@@ -18,6 +23,28 @@ permissions:
   contents: read
 
 jobs:
+  browser:
+    if: github.event_name == 'workflow_dispatch' && inputs.capture_browser
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: engine-rs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --prefix ..
+      - run: node offline/day0.mjs & bake=$!; cargo build --release --locked && wait "$bake"
+        shell: bash
+      - run: node offline/streets.mjs
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: street-play
+          path: engine-rs/target/street-play/
+          if-no-files-found: error
+
   county:
     runs-on: ubuntu-latest
     defaults:
