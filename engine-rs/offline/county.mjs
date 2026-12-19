@@ -26,6 +26,8 @@ import { provisionHome } from '../../server-plugin/rules/gen/provision.mjs';
 import { bufferDays8, marketOf } from '../../server-plugin/rules/economy/surplus.mjs';
 import { drawnAt, drawPointsAt, heapAvailable, vesselHolds } from '../../server-plugin/rules/place/resource-field.mjs';
 import { inputGroups, outputRows, fixedToolsAt } from '../../server-plugin/rules/item/craft.mjs';
+import { breakPieces } from '../../server-plugin/rules/item/wear.mjs';
+import { resourceOfItem } from '../../server-plugin/rules/social/outfit.mjs';
 import { minutesPerDay } from '../../server-plugin/rules/time_env/calendar.mjs';
 import { cellOf, localPhase } from '../../server-plugin/rules/time_env/season.mjs';
 
@@ -200,9 +202,15 @@ export function county(game, opening) {
       }) : {}
     };
   }
-  const recipes = map(Object.keys(e.registry.tables.get('recipe').rows), id => ({
-    inputs: inputGroups(e, id), outputs: outputRows(e, id), row: e.registry.tables.get('recipe').rows[id]
-  }));
+  const recipes = map(Object.keys(e.registry.tables.get('recipe').rows), id => {
+    const {skill,skillMin,minutes}=e.registry.tables.get('recipe').rows[id];
+    const outputs=outputRows(e,id).map(({item,qty})=>{
+      const broken=breakPieces(e,s,item);
+      return {resource:resourceOfItem(e,item),qty,
+        broken:broken && [resourceOfItem(e,broken.residue),broken.qty]};
+    });
+    return {inputs:inputGroups(e,id),outputs,skill,minimum:fixed(skillMin),minutes};
+  });
   const phases = map(slots.place, id => localPhase(e, s, id, at));
   const inventory = Object.keys(s.accounts).filter(id => id !== avatar).flatMap(id => lots(s, id));
   const entry = vocab('learn_source')[rule('crafting','practiceSource')];

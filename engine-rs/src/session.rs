@@ -115,9 +115,9 @@ impl Session {
         let shard = pack["shards"][hash].as_str().ok_or(CORRUPT)?;
         if digest(shard) != hash { return Err(CORRUPT); }
         // 导入者可以自行重算摘要。由受信创世数据复演输入，核对含活动、记忆和故障回执的完整状态。
-        let persisted: Value = serde_json::from_str(shard).map_err(|_| CORRUPT)?;
+        let persisted: Game = serde_json::from_str(shard).map_err(|_| CORRUPT)?;
         let mut fresh = Game::new(&self.data);
-        for entry in persisted["inputs"].as_array().ok_or(CORRUPT)? {
+        for entry in &persisted.inputs {
             if let Some(n) = entry["step"].as_i64().filter(|n| (1..=self.data.day).contains(n)) {
                 fresh.step(&self.data, n);
             } else if entry["payload"] == "act" && entry.get("save").is_none() && entry.get("saveSlot").is_none()

@@ -43,14 +43,7 @@ impl Game {
                             let hand=l.place.is_none() && l.owner==id;
                             let ok=match op{
                                 "ingest"=>!item.supply[&v.body.species].is_empty() && v.portion(c,&l.resource,1).is_ok(),
-                                "stow"=>match primitive["paramsRX"]["direction"].as_str(){
-                                    Some("stowdir_put")=>hand && c.can_put(l),
-                                    Some("stowdir_pick")=>l.place.is_some()&&l.owner==id,
-                                    Some("stowdir_wear")=>hand && c.can_wear(l),
-                                    Some("stowdir_doff")=>hand && c.worn(l),
-                                    Some("stowdir_takeout")=>hand && c.contained(l),
-                                    _=>false
-                                },
+                                "stow"=>c.direction(primitive).is_some_and(|dir|c.can_stow(dir,l,id,v.site,&v.body)),
                                 "offer.post"=>hand && l.loose && item.trade,
                                 "offer.counter"=>hand && l.loose && item.trade && v.offers.iter().any(|o|o.maker!=id && o.want==l.resource),
                                 _=>false,
@@ -78,8 +71,34 @@ impl Game {
                         }
                         candidates.into_iter().collect()
                     }
-                    "recipe"=>c.recipes.keys().filter(|name|self.craft_plan(c,id,name,1,self.minute,None).is_ok()).cloned().collect(),
-                    "want"=>c.items.iter().filter(|(_,item)|item.trade).map(|(name,_)|name.clone()).collect(),
+                    "recipe"=>{
+                        let mut notes=Vec::new();
+                        let mut choices=Vec::new();
+                        for name in c.recipes.keys(){
+                            if let Ok(plan)=self.craft_plan(c,id,name,1,self.minute,None){
+                                let (_,label)=c.learning.bands.iter().find(|(up,_)|*up>=plan.failure).expect("craft band");
+                                notes.push(json!({"minutes":plan.minutes,"sure":label}));
+                                choices.push(name.clone());
+                            }
+                        }
+                        r["notes"]["recipe"]=Value::Array(notes);
+                        choices
+                    },
+                    "want"=>{
+                        let mut notes=Vec::new();
+                        let mut choices=Vec::new();
+                        for (name,item) in &c.items{
+                            if !item.trade{continue;}
+                            let held=self.ledger.held(id).filter(|(_,l)|l.resource==*name).map(|(_,l)|l.qty).sum::<i128>();
+                            let pin=if held>0{Some("held")}else if v.offers.iter().any(|o|o.maker!=id&&o.give==*name){
+                                Some("offered")
+                            }else{None};
+                            notes.push(json!({"qty":held.to_string(),"durability":null,"pin":pin}));
+                            choices.push(name.clone());
+                        }
+                        r["notes"]["want"]=Value::Array(notes);
+                        choices
+                    },
                     "offer"=>v.offers.iter().filter(|o|match op {
                         "offer.cancel"=>o.maker==id,
                         "offer.renew"=>o.maker==id&&o.thread.is_none(),
@@ -94,7 +113,8 @@ impl Game {
             }
             if op=="sleep" && v.body.sleep(c.day).is_none() {usable=false;why=Some("why_not_tired");}
             if usable {
-                v.links(&mut r,op);
+                v.links(c,&mut r,op);
+                self.suggestions(c,&v,&menu,rule,&mut r);
                 menu.rows.push(r);
             } else if let Some(reason)=why {
                 menu.unavailable.push(json!({"act":action,"actionId":action,"group":rule["menu"]["group"],
@@ -103,10 +123,54 @@ impl Game {
         }
         menu
     }
+
+    fn suggestions(&self,c:&County,v:&SubjectiveView<'_>,menu:&Menu,rule:&Value,r:&mut Value){
+        for (name,def) in rule["slots"].as_object().unwrap(){
+            let Some(by)=def["suggest"]["from"].as_array() else{continue;};
+            let a=by[0].as_str().unwrap();
+            let b=by.get(1).and_then(Value::as_str);
+            let bounds=&r["numbers"][name];
+            let min=bounds["min"].as_i64().unwrap();
+            let max=bounds["max"].as_i64().unwrap();
+            let first=r["slots"][a].as_array().unwrap();
+            let second=b.map(|key|r["slots"][key].as_array().unwrap());
+            let mut needs:Vec<_>=v.body.needs.iter().enumerate().filter(|(_,n)|n.severity>0).collect();
+            needs.sort_by_key(|(_,n)|std::cmp::Reverse(n.severity));
+            let room=v.body.room(v.minute,&c.parameters.emptying);
+            let serving=|resource:&str,stock:i128|{
+                let item=c.items.get(resource)?;
+                needs.iter().find_map(|(i,_)|v.body.serving(*i,item,stock,room).map(|s|s.0))
+            };
+            let cell=|i:usize,j:usize|->Option<i64>{
+                let x=first[i].as_str()?;
+                let y=second.and_then(|list|list[j].as_str());
+                match def["suggest"]["kind"].as_str()?{
+                    "serving"=>if let Some(stock)=y{
+                        let source=v.here.iter().find(|s|s.point==x&&s.row.stock==stock)?;
+                        serving(&source.row.product,source.available)
+                    }else{
+                        let (holder,key)=&menu.keys[r["act"].as_str()?][i];
+                        let lot=&self.ledger.goods[holder][key];
+                        serving(&lot.resource,lot.qty)
+                    },
+                    "effort"=>v.here.iter().filter(|s|s.row.stock==x).find_map(|s|{
+                        let method=y?;
+                        let leg=self.harvest(c,v.id,s.point,x,method,max).ok()?;
+                        let rate=c.parameters.methods[method].rate as i128;
+                        Some(((leg.qty*c.items[&leg.resource].mass as i128+rate-1)/rate) as i64)
+                    }),
+                    _=>None
+                }
+            };
+            let values:Vec<Vec<_>>=(0..first.len()).map(|i|(0..second.map_or(1,Vec::len))
+                .map(|j|cell(i,j).map(|n|n.clamp(min,max))).collect()).collect();
+            r["suggest"][name]=json!({"by":by,"values":values});
+        }
+    }
 }
 
 impl SubjectiveView<'_> {
-    fn links(&self,r:&mut Value,op:&str) {
+    fn links(&self,c:&County,r:&mut Value,op:&str) {
         let mut bind=|name:&str,by:&str,f:&dyn Fn(&str,&str)->bool| {
             let a=r["slots"][by].as_array().unwrap();
             let b=r["slots"][name].as_array().unwrap();
@@ -115,7 +179,13 @@ impl SubjectiveView<'_> {
             r["cascade"][name]=json!({"by":by,"allow":allow});
         };
         match op {
-            "take"|"ingest.stock"=>bind("stock","point",&|point,stock|self.here.iter().any(|s|s.point==point&&s.row.stock==stock)),
+            "take"|"ingest.stock"=>{
+                bind("stock","point",&|point,stock|self.here.iter().any(|s|s.point==point&&s.row.stock==stock&&s.available>0));
+                if op=="take"{
+                    bind("method","stock",&|stock,method|self.here.iter().any(|s|s.row.stock==stock&&
+                        c.parameters.methods[method].kinds.contains(&s.row.kind)));
+                }
+            }
             "offer.post"=>bind("want","goods",&|a,b|a!=b),
             "offer.counter"=>bind("goods","offer",&|id,resource|self.offers.iter().any(|o|o.id==id && o.want==resource)),
             _=>{}

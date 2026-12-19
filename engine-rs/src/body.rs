@@ -97,6 +97,16 @@ fn until(gap: i64, rate: i64, day: i64) -> i64 {
 }
 
 impl Body {
+    pub fn serving(&self,index:usize,item:&crate::data::Item,have:i128,room:i64)->Option<(i64,i64)>{
+        let n=&self.needs[index];
+        let supply=*item.supply[&self.species].get(&n.id)?;
+        let piece=ratio(supply,UNIT,n.reserve);
+        let liters=item.volumes.values().sum::<i64>();
+        if piece<=0||liters<=0{return None;}
+        let count=have.min((room/liters).min(self.takes(index)/piece) as i128) as i64;
+        (count>0).then(||(count,count*piece))
+    }
+
     pub fn room(&self, now: i64, emptying: &Emptying) -> i64 {
         let remaining = self.meals.iter().filter_map(|m|emptying.remaining(m,now)).sum::<i64>();
         (self.stomach - remaining).max(0)

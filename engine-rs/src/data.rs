@@ -41,11 +41,23 @@ pub struct Item {
     pub wet: Option<i64>,
     pub supply: Table<Table<i64>>,
     pub volumes: Table<i64>,
-    pub fits: Table<Value>,
+    pub fits: Table<Fit>,
     pub classes: Vec<String>,
     pub trade: bool,
     pub medium: bool,
 }
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub enum Fit { Count(i64), Missing(Unmeasured) }
+
+#[derive(Deserialize)]
+#[serde(rename_all="lowercase")]
+pub enum Unmeasured { Unknown }
+
+#[derive(Clone,Copy,PartialEq,Eq,Deserialize,Serialize)]
+#[serde(rename_all="lowercase")]
+pub enum Direction { Put, Pick, Wear, Doff, Takeout }
 
 #[derive(Deserialize)]
 pub struct Resident {
@@ -75,6 +87,29 @@ pub struct Method {
 }
 
 #[derive(Deserialize)]
+pub struct Ingredient {
+    pub items: Vec<String>,
+    pub qty: i64,
+    pub consumed: bool,
+}
+
+#[derive(Deserialize)]
+pub struct Product {
+    pub resource: String,
+    pub qty: i64,
+    pub broken: Option<(String,i64)>,
+}
+
+#[derive(Deserialize)]
+pub struct Recipe {
+    pub inputs: Vec<Vec<Ingredient>>,
+    pub outputs: Vec<Product>,
+    pub skill: String,
+    pub minimum: i64,
+    pub minutes: i64,
+}
+
+#[derive(Deserialize)]
 pub struct Road {
     pub from: String,
     pub to: String,
@@ -85,7 +120,7 @@ pub struct Road {
 #[derive(Deserialize)]
 pub struct Parameters {
     pub history:i64,
-    pub directions:Table<String>,
+    pub directions:Table<Direction>,
     pub roads: Vec<Road>,
     pub metre: i64,
     pub km: i64,
@@ -141,7 +176,7 @@ pub struct County {
     pub items: Table<Item>,
     pub sources: Table<Vec<Source>>,
     pub places: Table<Place>,
-    pub recipes: Table<Value>,
+    pub recipes: Table<Recipe>,
     pub phases: Table<Value>,
     pub environment: Value,
     pub reshape: Value,

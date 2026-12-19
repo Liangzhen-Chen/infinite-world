@@ -2,7 +2,7 @@ use crate::{data::County, game::Game, ledger::{Leg,Source,Refusal,DENIED,INVALID
 use serde::Serialize;
 use serde_json::{json, Value};
 
-#[derive(Clone,Serialize)]
+#[derive(Clone,Serialize,serde::Deserialize)]
 pub struct Offer{
     pub id:String,
     pub place:String,

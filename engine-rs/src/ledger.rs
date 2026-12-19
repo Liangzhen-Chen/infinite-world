@@ -1,4 +1,4 @@
-use crate::{body::{curve, ratio, Body, Table}, data::County};
+use crate::{body::{curve, ratio, Body, Table}, data::{County,Fit}};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -33,7 +33,7 @@ mod quantity {
     }
 }
 
-#[derive(Serialize, Default)]
+#[derive(Serialize, Default,serde::Deserialize)]
 pub struct Ledger {
     // 账户以持有人和批次索引。来源共用底层存量单元，多个取用点不复制余额。
     pub goods: Table<Table<Lot>>,
@@ -44,6 +44,42 @@ pub struct Ledger {
 }
 
 impl Ledger {
+    fn capacity(c:&County,lot:&Lot,product:&str)->Result<i128,Refusal>{
+        match c.items.get(&lot.resource).and_then(|it|it.fits.get(product)){
+            Some(Fit::Count(n))=>Ok((*n).into()),
+            Some(Fit::Missing(_))=>Err(UNKNOWN),
+            None=>Ok(0)
+        }
+    }
+
+    // 与容器分配的排序相同，先逐件物再散货。同批取最后几件，按账户顺序搬里面的货。
+    pub fn contents(&self,c:&County,holder:&str,key:&str,count:i128)->Result<Vec<Leg>,Refusal>{
+        let lot=self.goods.get(holder).and_then(|row|row.get(key)).ok_or(DENIED)?;
+        let Some(item)=c.items.get(&lot.resource).filter(|it|!it.fits.is_empty()) else{return Ok(vec![])};
+        if count<=0||count>lot.qty{return Err(DENIED);}
+        let mut moves=vec![];
+        for product in item.fits.keys(){
+            let here=||self.held(holder).filter(|(_,l)|l.place==lot.place);
+            let mut held=here().filter(|(_,l)|l.resource==*product).map(|(_,l)|l.qty).sum::<i128>();
+            if held==0{continue;}
+            let per=Self::capacity(c,lot,product)?;
+            if per==0{continue;}
+            let rank=(lot.instance.is_none(),lot.instance.as_deref().unwrap_or(key));
+            for (k,l) in here(){
+                if (l.instance.is_none(),l.instance.as_deref().unwrap_or(k.as_str()))<rank{
+                    held-=Self::capacity(c,l,product)?*l.qty;
+                }
+            }
+            let mut left=(held-per*(lot.qty-count)).min(per*count);
+            for (k,l) in here().filter(|(_,l)|l.resource==*product){
+                if left<=0{break;}
+                let qty=left.min(l.qty);
+                moves.push(Leg{from:Source::Lot(holder.into(),k.clone()),resource:product.clone(),qty,to:None});
+                left-=qty;
+            }
+        }
+        Ok(moves)
+    }
     pub fn open(c: &County, starting: &[Lot]) -> Result<Self, Refusal> {
         let mut book = Self::default();
         for lot in c.inventory.iter().chain(starting) {
@@ -76,10 +112,7 @@ impl Ledger {
     pub fn room(&self, c: &County, id: &str, product: &str, skip: Option<&str>) -> Result<i128, Refusal> {
         let mut room = 0;
         for (key,lot) in self.held(id).filter(|(k,l)| l.place.is_none() && Some(k.as_str()) != skip) {
-            let Some(item) = c.items.get(&lot.resource) else { continue };
-            if let Some(n) = item.fits.get(product) {
-                room += lot.qty * n.as_i64().ok_or(UNKNOWN)? as i128;
-            }
+            room += lot.qty * Self::capacity(c,lot,product)?;
             if lot.resource == product { room -= lot.qty; }
             let _ = key;
         }
@@ -198,14 +231,14 @@ impl Ledger {
     }
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize,serde::Deserialize)]
 pub enum Source {
     Lot(String,String),
     Field(String,String),
     Craft,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize,serde::Deserialize)]
 pub struct Leg {
     pub from: Source,
     pub resource: String,

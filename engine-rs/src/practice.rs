@@ -39,12 +39,12 @@ impl Body{
     }
 
     pub fn practice(&self,c:&County,recipe:&str,batches:i64,at:i64)->Result<(String,Record),Refusal>{
-        let row=&c.recipes[recipe]["row"];
+        let row=c.recipes.get(recipe).ok_or(UNKNOWN)?;
         let rule=&c.learning;
-        let name=row["skill"].as_str().ok_or(UNKNOWN)?;
+        let name=row.skill.as_str();
         let from=self.rusted(c,name,at);
-        let gap=from-row["skillMin"].as_i64().ok_or(UNKNOWN)?*c.scale;
-        let duration=row["minutes"].as_i64().ok_or(UNKNOWN)?*batches;
+        let gap=from-row.minimum;
+        let duration=row.minutes*batches;
         let difficulty=rule.gap.as_ref().map_or(c.scale,|points|curve(points,gap));
         let hours=ratio(ratio(ratio(duration,c.scale,rule.minutes),rule.rate,c.scale),difficulty,c.scale);
         let inverse:Vec<_>=rule.practice.iter().map(|&[h,s]|[s,h]).collect();

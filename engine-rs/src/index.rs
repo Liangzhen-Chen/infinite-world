@@ -2,11 +2,11 @@ use crate::{body::Table, data::{County,Source},game::Actor};
 use serde::{Serialize,Serializer};
 use std::ops::{Index,IndexMut};
 
-#[derive(Copy,Clone,PartialEq,Eq,PartialOrd,Ord,Serialize,Debug)]
+#[derive(Copy,Clone,PartialEq,Eq,PartialOrd,Ord,Serialize,Debug,serde::Deserialize)]
 pub struct Person(pub usize);
-#[derive(Copy,Clone,PartialEq,Eq,PartialOrd,Ord,Serialize,Debug)]
+#[derive(Copy,Clone,PartialEq,Eq,PartialOrd,Ord,Serialize,Debug,serde::Deserialize)]
 pub struct Site(pub usize);
-#[derive(Copy,Clone,PartialEq,Eq,PartialOrd,Ord,Serialize,Debug)]
+#[derive(Copy,Clone,PartialEq,Eq,PartialOrd,Ord,Serialize,Debug,serde::Deserialize)]
 pub struct Tap(pub usize);
 
 #[derive(Default)]
@@ -90,5 +90,11 @@ impl Geography{
             nearby.push(p.points.iter().filter_map(|n|by_name.get(n)).flat_map(|site|direct[site.0].iter().copied()).collect());
         }
         Self{names,by_name,adjacent,nearby,direct,sources}
+    }
+}
+impl<'de> serde::Deserialize<'de> for Population{
+    fn deserialize<D:serde::Deserializer<'de>>(input:D)->Result<Self,D::Error>{
+        let people:Table<Actor>=serde::Deserialize::deserialize(input)?;
+        Ok(people.into())
     }
 }

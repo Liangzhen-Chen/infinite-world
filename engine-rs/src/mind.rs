@@ -49,18 +49,10 @@ fn ceiling(x:i128,d:i64)->i64{((x+d as i128-1)/d as i128) as i64}
 impl Belief<'_>{
     fn portion(&self,n:&Need,item:&Item,have:i128)->Option<(i64,i64,i64)>{
         let v=&self.view;
-        let unit=*item.supply[&v.body.species].get(&n.id)?;
-        let volume=item.volumes.values().sum::<i64>();
-        if unit<=0 || volume<=0{return None;}
         let idx=v.body.needs.iter().position(|m|m.id==n.id)?;
-        let piece=ratio(unit,UNIT,n.reserve);
-        if piece==0{return None;}
-        let needed=v.body.takes(idx)/piece;
-        let room=self.room/volume;
-        let qty=have.min(needed.min(room) as i128) as i64;
-        if qty<=0{return None;}
+        let (qty,benefit)=v.body.serving(idx,item,have,self.room)?;
         let pace=self.parameters.pace[item.volumes.keys().next()?];
-        Some((qty,ceiling(item.mass as i128*qty as i128,pace),piece*qty))
+        Some((qty,ceiling(item.mass as i128*qty as i128,pace),benefit))
     }
 
     fn left(&self,n:&Need)->i64{
@@ -157,7 +149,7 @@ impl Game{
             for (method,m) in &c.parameters.methods{
                 if !m.kinds.contains(&row.kind){continue;}
                 let time=ceiling(qty*c.items[&row.product].mass as i128,m.rate);
-                let action=Action::Work{point:s.point.into(),stock:row.stock.clone(),method:method.clone()};
+                let action=Action::Work{point:s.point.into(),stock:row.stock.clone(),method:method.clone(),asked:qty as i64};
                 harvest.push((action,time,row.product.clone(),qty as i64));
             }
         }

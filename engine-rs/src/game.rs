@@ -4,24 +4,24 @@ use serde::Serialize;
 use serde_json::{json,Value};
 use std::collections::{BTreeSet,BTreeMap};
 
-#[derive(Serialize,Clone)]
+#[derive(Serialize,Clone,serde::Deserialize)]
 pub struct Activity {
     pub started: i64,
     pub due: i64,
     pub action: Action,
 }
 
-#[derive(Serialize,Clone)]
+#[derive(Serialize,Clone,serde::Deserialize)]
 pub enum Action {
     Wait, Sleep, Await,
     Walk { place: String, landing: Cell },
     Ingest { from: crate::ledger::Source, resource: String, qty: i64 },
-    Work { point: String, stock: String, method: String },
+    Work { point: String, stock: String, method: String, asked:i64 },
     Craft { recipe: String, batches: i64, skill: i64 },
-    Stow { direction: String, key: String, qty: i64 },
+    Stow { direction: crate::data::Direction, owner:String, key: String, qty: i64, to: Option<String> },
 }
 
-#[derive(Serialize)]
+#[derive(Serialize,serde::Deserialize)]
 pub struct Actor {
     pub body: Body,
     pub site: String,
@@ -42,7 +42,7 @@ pub struct Actor {
     pub reshape: Option<crate::reshape::Reshape>,
 }
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Clone,serde::Deserialize)]
 pub struct Observation {
     pub minute: i64,
     pub encounters: u32,
@@ -50,11 +50,11 @@ pub struct Observation {
     pub stocks:Vec<(Tap,i128)>,
     pub stored:Vec<Stored>,
 }
-#[derive(Clone,Serialize)]
+#[derive(Clone,Serialize,serde::Deserialize)]
 pub struct Stored{
     pub resource:String,pub purpose:String,pub balance:i128
 }
-#[derive(Serialize)]
+#[derive(Serialize,serde::Deserialize)]
 pub struct Experience{
     pub seen:crate::memory::Trace,
     pub site:Site,pub need:usize,pub resource:String,pub won:i64,pub lost:i64,
@@ -98,7 +98,7 @@ impl Actor {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize,serde::Deserialize)]
 pub struct Game {
     pub minute: i64,
     pub inputs: Vec<Value>,

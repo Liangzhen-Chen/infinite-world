@@ -2,7 +2,7 @@ use crate::{body::UNIT, data::County, game::Game, ledger::{Leg,Lot,Source,Refusa
 use serde::Serialize;
 use serde_json::{Value,json};
 
-#[derive(Clone,Serialize)]
+#[derive(Clone,Serialize,serde::Deserialize)]
 pub struct Reshape {
     since:i64, settled:i64, target:[i64;2], rem:[i64;2], floor_rem:[i64;2],
     credit:[i64;2], owners:Vec<String>, key:String,
