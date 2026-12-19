@@ -19,7 +19,7 @@ pub fn curve(points: &[[i64; 2]], x: i64) -> i64 {
     prev[1]
 }
 
-#[derive(Clone, Serialize, Deserialize,PartialEq)]
+#[derive(Clone, Serialize, Deserialize,PartialEq,Debug)]
 pub struct Need {
     pub id: String,
     pub status: String,
