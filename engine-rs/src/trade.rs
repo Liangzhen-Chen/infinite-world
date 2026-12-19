@@ -126,6 +126,16 @@ impl Game {
         self.expire();
         let now=self.minute;
         let actor=&self.actors[id];
+        #[cfg(test)]
+        if op=="offer.counter"{
+            if let Some(o)=s.targets.get("offer").and_then(|key|self.offers.get(key)){
+                for who in [o.maker.as_str(),id]{
+                    let a=&self.actors[who];
+                    eprintln!("RUST-COUNTER minute={now} actor={who} site={} busy={} activity={}",
+                        a.site,a.busy(),serde_json::to_string(&a.activity).unwrap());
+                }
+            }
+        }
         if actor.away() {return Err(DENIED);}
         let site=actor.site.clone();
         let old=s.targets.get("offer").and_then(|key|self.offers.get(key)).cloned();

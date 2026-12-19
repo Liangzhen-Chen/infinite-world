@@ -8,8 +8,12 @@ import {pieceRelief} from '../../server-plugin/rules/status/ingest.mjs';
 import {takePairs} from '../../server-plugin/rules/economy/ledger.mjs';
 import assert from 'node:assert/strict';
 
-const {county:c}=JSON.parse(readFileSync(new URL('../target/day0/state.json',import.meta.url)));
-const {engine:e,state:s}=await init(Router());
+const {county:c,opening:[row]}=JSON.parse(readFileSync(new URL('../target/day0/state.json',import.meta.url)));
+const js=await init(Router());
+const {engine:e,state:s}=js;
+const lodge=row.slots.lodge.indexOf(c.homes[row.slots.place[0]][0]);
+assert.ok(js.act({act:row.act,slots:{species:0,origin:0,place:0,lodge}}).ok);
+assert.equal(s.clock.minute,c.at);
 const households=new Map();
 for(const [id,row] of Object.entries(c.residents)){
   if(!households.has(row.place))households.set(row.place,[]);
