@@ -146,8 +146,9 @@ impl Ledger {
         Ok(room)
     }
 
-    pub fn reachable(&self, actor: &str, body: &Body, place: &str) -> Vec<(&String, &Lot)> {
+    pub fn reachable(&self, actor: &str, body: &Body, place: &str, home:Option<&str>) -> Vec<(&String, &Lot)> {
         let mut out: Vec<_> = self.held(actor).filter(|(_,l)| l.spendable && l.place.as_deref().is_none_or(|p| p == place)).collect();
+        if home!=Some(place){return out;}
         for holder in &body.household {
             out.extend(self.held(holder).filter(|(_,l)| l.spendable && l.place.as_deref() == Some(place)));
         }

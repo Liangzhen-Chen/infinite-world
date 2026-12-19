@@ -7,7 +7,12 @@ impl Game {
         let mut menu=Menu{rows:vec![],unavailable:vec![],keys:Table::new()};
         let Some(id)=subject else {menu.rows=opening.to_vec();return menu};
         let actor=&self.actors[id];
-        let v=self.perceive(c,id);
+        let mut v=self.perceive(c,id);
+        for (owner,lots) in &self.ledger.goods{
+            if owner==id||actor.home.as_deref()==Some(v.site)&&v.body.household.contains(owner){continue;}
+            let mut ground=lots.iter().filter(|(_,l)|l.spendable&&l.place.as_deref()==Some(v.site)).peekable();
+            if ground.peek().is_some()&&self.may_take(id,owner){v.lots.extend(ground);}
+        }
         let mut rows:Vec<_>=c.actions.iter().collect();
         rows.sort_by_key(|(_,r)|(r["menu"]["group"].as_str().unwrap_or_default(),r["menu"]["order"].as_i64()));
         for (action,rule) in rows {
@@ -43,7 +48,7 @@ impl Game {
                             let hand=l.place.is_none() && l.owner==id;
                             let ok=match op{
                                 "ingest"=>!item.supply[&v.body.species].is_empty() && v.portion(c,&l.resource,1).is_ok(),
-                                "stow"=>c.direction(primitive).is_some_and(|dir|c.can_stow(dir,l,id,v.site,&v.body)),
+                                "stow"=>c.direction(primitive).is_some_and(|dir|c.can_stow(dir,l,id,v.site,self.may_take(id,&l.owner))),
                                 "offer.post"=>hand&&self.handover(c,id,k,1).is_ok(),
                                 "offer.counter"=>hand&&self.handover(c,id,k,1).is_ok()&&v.offers.iter().any(|o|!o.mine&&o.answerable&&o.want==l.resource),
                                 _=>false,

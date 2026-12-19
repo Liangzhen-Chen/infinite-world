@@ -98,6 +98,7 @@ impl Game{
             lot.holding=None;
             lot.place.get_or_insert_with(||actor.site.clone());
         }
+        self.abandoned.insert(corpse.clone());
         self.ledger.goods.insert(corpse,goods);
         let a=self.actors.get_mut(id).unwrap();
         a.reshape=immortal.then_some(rec);
@@ -106,6 +107,7 @@ impl Game{
         a.activity=None;
         a.body.meals.clear();
         a.body.household.clear();
+        a.body.grants.clear();
         a.body.holdings.retain(|e|e["kind"]==c.parameters.seat);
         a.home=None;
         if disposition=="clear" || disposition=="hold" && !immortal {

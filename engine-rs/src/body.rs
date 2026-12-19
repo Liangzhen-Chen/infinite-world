@@ -85,6 +85,7 @@ pub struct Body {
     pub speed: i64,
     pub stomach: i64,
     pub household: Vec<String>,
+    pub grants: Vec<String>,
     pub holdings: Vec<Value>,
     pub skills: Table<crate::practice::Record>,
     pub factors: Table<Option<i64>>,

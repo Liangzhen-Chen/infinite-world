@@ -12,10 +12,10 @@ impl County {
             item.classes.iter().any(|k|row["whenClass"]==*k))?["holdingKind"].as_str()
     }
 
-    pub fn can_stow(&self,dir:Direction,l:&Lot,id:&str,site:&str,body:&Body)->bool{
+    pub fn can_stow(&self,dir:Direction,l:&Lot,id:&str,site:&str,authorized:bool)->bool{
         if !l.spendable||!self.items.contains_key(&l.resource){return false;}
         if dir==Direction::Pick{
-            return l.place.as_deref()==Some(site)&&(l.owner==id||body.household.contains(&l.owner));
+            return l.place.as_deref()==Some(site)&&authorized;
         }
         if l.place.is_some()||l.owner!=id{return false;}
         let carry=self.parameters.stow["carryKind"].as_str();
@@ -58,6 +58,14 @@ pub struct Craft {
 }
 
 impl Game {
+    // 通用动作允许行使授权、取同户放下的货或无主物。居民自己安排吃饭和备料只看本人以及在家能动的家户库存。
+    pub fn may_take(&self,id:&str,owner:&str)->bool{
+        if id==owner||self.abandoned.contains(owner){return true;}
+        let body=&self.actors[id].body;
+        if body.grants.iter().chain(&body.household).any(|h|h==owner){return true;}
+        self.actors.find(owner).is_some_and(|a|a.lost||a.body.household.iter().any(|h|body.household.contains(h)))
+    }
+
     pub fn limit(&self,c:&County,id:&str,point:&Point)->Result<i128,Refusal>{
         let max=self.ledger.reserves[&point.unit][&point.stock];
         let n=if point.vessel { self.ledger.room(c,id,&point.product,None)?.min(max) }
@@ -103,7 +111,7 @@ impl Game {
         if batches<1 || minutes<=0 || !c.actions.iter().any(|(id,r)|c.primitive(id).is_some_and(|op|op["op"]=="craft") &&
            c.parameters.max.get(r["class"].as_str().unwrap()).is_some_and(|&m|minutes<=m)){return Err(DENIED);}
         let mut legs=Vec::new();
-        let mut pool=self.ledger.reachable(id,&actor.body,&actor.site);
+        let mut pool=self.ledger.reachable(id,&actor.body,&actor.site,actor.home.as_deref());
         pool.sort_by(|(k,a),(l,b)|(&a.owner,k).cmp(&(&b.owner,l)));
         let tools=&c.places[&actor.site].tools;
         let mut rest:Vec<i128>=pool.iter().map(|(_,l)|l.qty).collect();
@@ -175,6 +183,7 @@ impl Game {
             "ingest"|"ingest.stock"=>{
                 let (from,resource,have)=if let Some((holder,key))=&selection.lot{
                     let lot=&self.ledger.goods[holder][key];
+                    if !self.may_take(id,holder){return Err(DENIED);}
                     (Source::Lot(holder.clone(),key.clone()),lot.resource.clone(),lot.qty)
                 }else{
                     let source=v.here.iter().find(|s|s.point==t["point"]&&s.row.stock==t["stock"]).ok_or(DENIED)?;
@@ -194,7 +203,7 @@ impl Game {
                 let qty=n.get("qty").copied().unwrap_or(1);
                 let direction=c.direction(primitive).ok_or(UNKNOWN)?;
                 let lot=&self.ledger.goods[owner][key];
-                if lot.qty < qty as i128 || !c.can_stow(direction,lot,id,v.site,&v.body){return Err(DENIED);}
+                if lot.qty < qty as i128 || !c.can_stow(direction,lot,id,v.site,self.may_take(id,owner)){return Err(DENIED);}
                 if direction==Direction::Pick && c.sources.values().flatten().any(|s|s.vessel&&s.product==lot.resource)
                     && self.ledger.room(c,id,&lot.resource,None)?<qty as i128{return Err(DENIED);}
                 Ok((Action::Stow{direction,owner:owner.clone(),key:key.clone(),qty,to:None},c.parameters.stow_minutes))
@@ -271,7 +280,11 @@ impl Game {
             Action::Ingest{from,resource,qty}=>{
                 let available=match &from {
                     Source::Field(unit,stock)=>self.ledger.reserves[unit][stock],
-                    Source::Lot(owner,key)=>self.ledger.goods.get(owner).and_then(|r|r.get(key)).ok_or(DENIED)?.qty,
+                    Source::Lot(owner,key)=>{
+                        let l=self.ledger.goods.get(owner).and_then(|r|r.get(key)).ok_or(DENIED)?;
+                        if !self.may_take(id,owner)||l.place.as_ref().map_or(owner!=id,|p|p!=&self.actors[id].site){return Err(DENIED);}
+                        l.qty
+                    }
                     _=>return Err(INVALID)
                 };
                 let n=available.min(whole(qty) as i128) as i64;
@@ -287,7 +300,7 @@ impl Game {
                 if interrupted{return Ok(Value::Null);}
                 let a=&self.actors[id];
                 let lot=self.ledger.goods.get(&owner).and_then(|r|r.get(&key)).ok_or(DENIED)?;
-                if !c.can_stow(direction,lot,id,&a.site,&a.body){return Err(DENIED);}
+                if !c.can_stow(direction,lot,id,&a.site,self.may_take(id,&owner)){return Err(DENIED);}
                 let qty=lot.qty.min(asked.into());
                 let instance=lot.instance.clone();
                 let carry=c.parameters.stow["carryKind"].as_str().ok_or(UNKNOWN)?;

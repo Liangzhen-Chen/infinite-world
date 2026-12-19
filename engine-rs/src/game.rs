@@ -112,6 +112,7 @@ pub struct Game {
     pub seats: BTreeSet<String>,
     pub created: Value,
     pub ledger: Ledger,
+    pub abandoned:BTreeSet<String>,
     pub offers: Table<Offer>,
     pub offer_seq: u64,
     pub events: Vec<Value>,
@@ -128,7 +129,7 @@ pub struct Game {
 impl Game {
     pub fn new(c: &County) -> Self {
         Self {minute:c.at, inputs:vec![], actors:Population::default(), seats:BTreeSet::new(), created:Value::Null,
-            ledger:Ledger::default(), offers:Table::new(), offer_seq:0, events:vec![], halt:None,
+            abandoned:c.abandoned.clone(),ledger:Ledger::default(), offers:Table::new(), offer_seq:0, events:vec![], halt:None,
             occupants:Table::new(), due:BTreeMap::new(),stopped:false,checkpoint:None}
     }
 

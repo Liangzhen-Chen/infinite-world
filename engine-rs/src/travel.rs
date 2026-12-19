@@ -6,6 +6,14 @@ use sha2::{Digest,Sha256};
 pub struct Ground {
     regions:BTreeMap<[i64;3],Site>,
     buildings:BTreeSet<[i64;3]>,
+    distances:std::cell::RefCell<Distances>,
+}
+
+#[derive(Default)]
+struct Distances{
+    day:i64,
+    // 只存静态路网的当日里程。居民的起点格、负重、认知与实际落点不共享。
+    pairs:BTreeMap<(Site,Site),Result<i64,Refusal>>,
 }
 impl Ground {
     pub fn compile(c:&mut County)->Self {
@@ -102,6 +110,20 @@ impl County{
         self.places.get(name).and_then(|p|p.town.as_deref()).ok_or(DENIED)
     }
 
+    fn distance(&self,start:&str,end:&str,at:i64)->Result<i64,Refusal>{
+        let day=at/self.day;
+        let key=(self.geo.by_name[start],self.geo.by_name[end]);
+        let mut cache=self.outdoors.distances.borrow_mut();
+        if day!=cache.day{
+            cache.pairs.clear();
+            cache.day=day;
+        }
+        *cache.pairs.entry(key).or_insert_with(||{
+            let path=self.road(start,end,at)?;
+            i64::try_from(path.last().ok_or(DENIED)?.1).map_err(|_|UNKNOWN)
+        })
+    }
+
     pub fn walk(&self,from:&str,pos:&Cell,to:&str,at:i64,speed:i64)->Result<(i64,Cell),Refusal>{
         if from==to||speed<=0{return Err(DENIED);}
         let (start,end)=(self.town(from)?,self.town(to)?);
@@ -110,14 +132,13 @@ impl County{
             let line=self.line(pos,to)?;
             return Ok((line.duration(speed),line.to.clone()));
         }
-        let path=self.road(start,end,at)?;
-        let road=path.last().ok_or(DENIED)?.1;
+        let road=self.distance(start,end,at)?;
         let gate=self.places[end].anchor.as_ref().ok_or(UNKNOWN)?;
         let (into,landing)=if end==to{(0,gate.clone())}else{
             let line=self.line(gate,to)?;
             (line.duration(speed),line.to.clone())
         };
-        Ok((self.line(pos,start)?.duration(speed)+(road as i64+speed-1)/speed+into,landing))
+        Ok((self.line(pos,start)?.duration(speed)+(road+speed-1)/speed+into,landing))
     }
 
     pub fn interrupted_walk(&self,id:&str,from:&str,pos:&Cell,to:&str,start:i64,now:i64,due:i64)

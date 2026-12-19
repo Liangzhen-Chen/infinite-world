@@ -180,6 +180,7 @@ pub struct County {
     pub homes: Table<Vec<String>>,
     pub residents: Table<Resident>,
     pub inventory: Vec<Lot>,
+    pub abandoned: std::collections::BTreeSet<String>,
     pub items: Table<Item>,
     pub sources: Table<Vec<Source>>,
     pub places: Table<Place>,

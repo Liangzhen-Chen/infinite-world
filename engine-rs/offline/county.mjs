@@ -1,5 +1,5 @@
 // 用冻结引擎的装配结果编译静态索引，物化只做一次。所有数值在此保留原定点精度。
-import { matchPaths } from '../../server-plugin/kernel/storage.mjs';
+import { matchPaths, kindOfEntity } from '../../server-plugin/kernel/storage.mjs';
 import { clone } from '../../server-plugin/kernel/bytes.mjs';
 import { dim, dimOrNull, presentEntries } from '../../server-plugin/kernel/dimensions.mjs';
 import { parseNumberType } from '../../server-plugin/kernel/validate/types.mjs';
@@ -97,6 +97,7 @@ export function county(game, opening) {
       species: body.speciesId, needs, mass: fixed(bodyView(e, state, id).massKg.value),
       capacity: fixed(load.loadCapacityKg.value), speed: fixed(speed.value),
       stomach: safe(stomachRoom8(e, state, id, at)),
+      grants: holdersOf(e, state, id).filter(x => rule('social', 'stow').grantKinds.includes(x.kind)).map(x => x.holder),
       household: edges.filter(x => household.includes(x.kind)).map(x => x.subject),
       holdings: edges.map(({ kind, subject }) => ({ kind, subject, template: state.created[subject]?.template ?? null })),
       factors:factors(state,id,new Set([...recipeSkills,...Object.keys(state.skills?.[id] ?? {})])),
@@ -234,6 +235,9 @@ export function county(game, opening) {
     return {inputs:inputGroups(e,id),outputs,skill,minimum:fixed(skillMin),minutes};
   });
   const phases = map(slots.place, id => localPhase(e, s, id, at));
+  const ends = rule('social', 'endKinds');
+  const ownerKinds = new Set([ends.agent, ends.collective].filter(Array.isArray).flat());
+  const abandoned = Object.keys(s.accounts).filter(id => !ownerKinds.has(kindOfEntity(e, s, id)));
   const inventory = Object.keys(s.accounts).filter(id => id !== avatar).flatMap(id => lots(s, id));
   const entry = vocab('learn_source')[rule('crafting','practiceSource')];
   const h = headerOf(e,'person','skills');
@@ -302,7 +306,7 @@ export function county(game, opening) {
     seat: rule('control', 'seatKind')
   };
   return {
-    at, scale: safe(fixedScale()), day: minutesPerDay(e), avatar, homes, templates, residents, inventory, places,
+    at, scale: safe(fixedScale()), day: minutesPerDay(e), avatar, homes, templates, residents, inventory, abandoned, places,
     items, sources, recipes, phases, measures: view.measures, parameters, environment, reshape, learning,
     actions: Object.assign({}, ...e.docData.actionDocs),
     effects: e.docData.effectsDoc, seasons: vocab('season'), errors: [...REGISTERED_CODES]

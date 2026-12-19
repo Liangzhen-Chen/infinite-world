@@ -232,6 +232,12 @@ impl Game{
         let a=&self.actors[id];
         self.bearings(c,&mut belief.view);
         let v=&belief.view;
+        let commerce=!belief.craft.is_empty()||!v.offers.is_empty()||belief.recall.job.is_some()||
+            !belief.recall.orders.is_empty()||belief.parameters.market.hours(v.minute,belief.day).1.is_some();
+        let felt=|i:usize|{
+            let n=&v.body.needs[i];
+            n.severity>0&&n.feel.is_some_and(|s|s<=n.severity)
+        };
         for &site in &v.known{
             if site==a.location{continue;}
             let place=c.geo.name(site);
@@ -241,8 +247,15 @@ impl Game{
                     products.push(c.geo.source(tap).1.product.as_str());
                 }
             }
-            if belief.craft.is_empty()&&a.recall.market!=Some(site)&&products.is_empty() && !a.trials.iter().any(|t|t.site==site) && a.home.as_deref()!=Some(place)
-                && !v.recalled.iter().any(|(_,o)|o.site==site&&!o.stored.is_empty()){continue;}
+            if !commerce&&a.home.as_deref()!=Some(place){
+                let useful=|resource:&str|c.items.get(resource).is_some_and(|it|{
+                    let supply=&it.supply[&v.body.species];
+                    v.body.needs.iter().enumerate().any(|(i,n)|felt(i)&&supply.get(&n.id).is_some_and(|&q|q>0))
+                });
+                if !products.iter().any(|r|useful(r))&&
+                   !a.trials.iter().any(|t|t.site==site&&felt(t.need)&&t.seen.fresh(&c.parameters,v.minute))&&
+                   !v.recalled.iter().any(|(_,o)|o.site==site&&o.stored.iter().any(|l|useful(&l.resource))){continue;}
+            }
             if let Ok((time,landing))=c.walk(v.site,&a.pos,place,v.minute,v.speed){
                 let town=c.places[place].town.as_ref().and_then(|n|c.geo.by_name.get(n)).copied();
                 belief.trips.push(Trip{site,place,minutes:time.max(1),landing,products,town,tools:&c.places[place].tools});

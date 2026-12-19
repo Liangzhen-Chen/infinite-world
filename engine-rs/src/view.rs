@@ -123,7 +123,7 @@ impl Game {
             crate::memory::Trace{minute:v.minute,repeats:v.encounters}.fresh(&c.parameters,self.minute)
         }).map(|v|(c.geo.name(v.site),v)).collect();
         let offers=self.visible_terms(c,id,&a.site);
-        SubjectiveView{id,site:&a.site,lots:self.ledger.reachable(id,&body,&a.site),here:self.sources(c,a.location).collect(),
+        SubjectiveView{id,site:&a.site,lots:self.ledger.reachable(id,&body,&a.site,a.home.as_deref()),here:self.sources(c,a.location).collect(),
             known:Vec::new(),recalled,offers,speed:0,body,minute:self.minute}
     }
 

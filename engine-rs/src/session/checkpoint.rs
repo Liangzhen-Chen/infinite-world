@@ -24,6 +24,10 @@ impl Session {
                 ||!valid(&self.d.wire,"wire-up-menu-v1",input){return Err(CORRUPT);}
             if start.actors.is_empty(){start.act(c,&self.d.initial.opening,input);}
         }
+        if !start.abandoned.is_subset(&point.abandoned)||point.abandoned.difference(&start.abandoned).any(|holder|{
+            !holder.rsplit_once('@').is_some_and(|(id,t)|point.actors.find(id).is_some()&&
+                t.parse::<i64>().is_ok_and(|at|(c.at..=now).contains(&at)))
+        }){return Err(CORRUPT);}
         if start.actors.is_empty()||start.seats!=point.seats||start.created!=point.created
             ||!point.actors.ids().map(|i|point.actors.name(i)).eq(c.agent_names.iter().map(String::as_str))
             ||point.ledger.opening_totals(c).ok_or(CORRUPT)?!=start.ledger.opening_totals(c).ok_or(CORRUPT)?
@@ -57,6 +61,7 @@ impl Session {
                     k.carried.iter().any(|(g,q)|g.0>=goods||*q<0)||
                     k.asks.iter().chain(&k.bids).chain(&k.stall).chain(&k.wants).any(|(g,q)|g.0>=goods||*q<0))
                 ||a.recall.deals.iter().any(|d|d.pieces<1||d.amount<1||d.minute>now||d.site.0>=site_count||!c.items.contains_key(&d.item)||!c.items.get(&d.currency).is_some_and(|r|r.medium))
+                ||b.grants.iter().any(|h|!initial.grants.contains(h))||b.household.iter().any(|h|!initial.household.contains(h))
                 ||b.species!=initial.species||b.speed!=initial.speed||b.mass!=initial.mass
                 ||b.capacity!=initial.capacity||b.stomach!=initial.stomach||b.factors!=initial.factors
                 ||b.meals.iter().any(|m|!c.parameters.emptying.knows(&m.matter)||m.liters<=0||m.liters>b.stomach||m.at<c.at||m.at>now)

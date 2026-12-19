@@ -18,6 +18,7 @@ pub struct Population{
 impl Population{
     pub fn ids(&self)->impl Iterator<Item=Person>+use<> {(0..self.rows.len()).map(Person)}
     pub fn is_empty(&self)->bool{self.rows.is_empty()}
+    pub fn find(&self,id:&str)->Option<&Actor>{self.rows.get(self.lookup.get(id)?.0)}
     pub fn get_mut(&mut self,id:&str)->Option<&mut Actor>{self.rows.get_mut(self.lookup.get(id)?.0)}
     pub fn id(&self,id:&str)->Person{self.lookup[id]}
     pub fn name(&self,id:Person)->&str{&self.names[id.0]}
