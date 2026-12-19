@@ -217,7 +217,7 @@ pub struct County {
     #[serde(skip)]
     pub outdoors:crate::travel::Ground,
     #[serde(skip)]
-    pub agent_names:Vec<String>,
+    pub agent_names:std::collections::HashMap<String,usize>,
 }
 
 impl County {
@@ -262,10 +262,11 @@ impl County {
         c.geo=crate::index::Geography::compile(&c);
         c.products=crate::index::Products::compile(&c);
         c.outdoors=crate::travel::Ground::compile(&mut c);
-        c.agent_names=c.residents.keys().cloned().chain(c.births.values().flat_map(|homes|homes.values())
+        let mut names:Vec<_>=c.residents.keys().cloned().chain(c.births.values().flat_map(|homes|homes.values())
             .flat_map(|species|species.values()).flat_map(|origins|origins.values()).map(|t|t.subject.clone())).collect();
-        c.agent_names.sort();
-        c.agent_names.dedup();
+        names.sort();
+        names.dedup();
+        c.agent_names=names.into_iter().enumerate().map(|(i,name)|(name,i)).collect();
         c.parameters.stow_minutes=c.parameters.stow["minutes"].as_i64().filter(|t|*t>0).ok_or("missing stow duration")?;
         let p = &c.parameters;
         let records=&c.reshape["records"];

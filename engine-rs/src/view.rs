@@ -103,7 +103,7 @@ impl Game {
         let site=a.location;
         // holdingsKnown 在记忆中把同资源、同用途的各批合为一行。脚下现见仍逐批显示。
         let mut stored:Vec<Stored>=Vec::new();
-        for (_,l) in self.ledger.held(id).filter(|(_,l)|l.place.as_ref()==Some(&a.site)&&c.items.contains_key(&l.resource)){
+        for (_,l) in self.ledger.held(id).filter(|(_,l)|l.place.as_ref()==Some(&a.site)&&l.good.is_some()){
             if let Some(row)=stored.iter_mut().find(|x|x.resource==l.resource&&x.purpose==l.purpose){
                 row.balance+=l.qty;
             }else{

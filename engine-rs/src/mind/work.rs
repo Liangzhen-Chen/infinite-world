@@ -75,7 +75,7 @@ impl Game{
         job=job.filter(|j|j.expires>now);
         let mut orders=b.recall.orders.clone();
         if market{
-            let open=c.parameters.market.hours(now,c.day).1.is_some();
+            let open=b.hours.1.is_some();
             orders.retain(|(g,_,t)|t.fresh(&c.parameters,now)&&
                 (!open||heard.binary_search_by_key(g,|e|e.0).is_ok()||b.goods_spare(*g)<=0));
             if !heard.is_empty(){

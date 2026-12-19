@@ -44,6 +44,9 @@ struct Belief<'a>{
     home:&'a str,
     residence:Option<&'a str>,
     trips:Vec<Trip<'a>>,
+    hours:(i64,Option<i64>),
+    market_active:bool,
+    itinerary:Option<(Site,i64,Cell)>,
     market_only:Option<Trip<'a>>,
     free:Vec<crate::index::Good>,
     routes_ready:bool,
@@ -154,7 +157,7 @@ impl Belief<'_>{
 
     fn idle_delay(&self)->Option<i64>{
         let v=&self.view;
-        let market=self.recall.market.map(|_|self.parameters.market.hours(v.minute,self.day).0-v.minute);
+        let market=self.recall.market.map(|_|self.hours.0-v.minute);
         let mut next=v.body.alarm(self.day,false,true).into_iter().chain(market).min();
         for (i,n) in v.body.needs.iter().enumerate().filter(|(_,n)|n.severity>0&&n.severity>=n.feel.unwrap_or(0)){
             let mut check=|name:&str|{
@@ -184,8 +187,7 @@ impl Belief<'_>{
 
     fn requires_route(&self)->bool{
         let v=&self.view;
-        (self.recall.job.is_some()||!self.recall.orders.is_empty()||
-            self.parameters.market.hours(v.minute,self.day).1.is_some()||self.recall.remembers_market(self.parameters,v.minute))
+        (self.recall.job.is_some()||!self.recall.orders.is_empty()||self.market_active)
             && !v.offers.iter().any(|o|o.mine&&o.reply)
             && !v.body.needs.iter().any(|n|n.severity>0&&n.severity>=n.feel.unwrap_or(0))
             && (v.site!=self.home||!v.lots.iter().any(|(_,l)|work::for_home(v,l,self.items,self.products)))
@@ -267,8 +269,8 @@ impl Belief<'_>{
             intent.goal=step.goal;
             return Some(step.plan);
         }
-        let (_,close)=self.parameters.market.hours(v.minute,self.day);
-        if self.recall.job.is_some()||v.offers.iter().any(|o|!o.mine&&!o.reply)||close.is_some()||!self.recall.orders.is_empty()||self.recall.remembers_market(self.parameters,v.minute){
+        let (_,close)=self.hours;
+        if self.recall.job.is_some()||v.offers.iter().any(|o|!o.mine&&!o.reply)||self.market_active||!self.recall.orders.is_empty(){
             if !self.routes_ready{return None;}
             if !felt{
                 if let Some((step,job))=self.work_order(){
@@ -298,7 +300,8 @@ impl Game{
         let mut v=self.local(c,id);
         let pantry_span=Phase::Household.start();
         let mut harvest=vec![];
-        let open=c.parameters.market.hours(self.minute,c.day).1.is_some();
+        let hours=c.parameters.market.hours(self.minute,c.day);
+        let open=hours.1.is_some();
         let visit=open||a.recall.remembers_market(&c.parameters,self.minute);
         let orders=a.recall.job.is_some()||a.recall.orders.iter().any(|(_,_,t)|t.fresh(&c.parameters,self.minute));
         let commerce=visit||orders||!v.offers.is_empty()||a.recall.market==Some(a.location);
@@ -341,13 +344,13 @@ impl Game{
         let mut filled=vec![];
         let itinerary=Phase::Itinerary.start();
         // 只有途中需要补给才会取出已经装好的器具。保留账户顺序和原有的分配错误。
-        let market_time=a.recall.market.filter(|&m|visit&&m!=a.location&&v.lots.iter().any(|(_,l)|l.place.is_some())).and_then(|market|{
+        let route=a.recall.market.filter(|&m|visit&&m!=a.location&&v.lots.iter().any(|(_,l)|l.place.is_some())).and_then(|market|{
             v.speed=v.motion.speed(&c.parameters.speed,c.scale,self.ledger.mass(c,id));
-            c.journey(a.location,&a.pos,market,v.minute,v.speed).ok().map(|(dt,_)|dt.max(1))
+            c.journey(a.location,&a.pos,market,v.minute,v.speed).ok().map(|(dt,cell)|(market,dt.max(1),cell))
         });
         drop(itinerary);
         let packing=Phase::Packing.start();
-        if market_time.is_some_and(|dt|v.body.needs.iter().any(|n|Belief::pack_for(n,dt,c.day).is_some())){
+        if route.as_ref().is_some_and(|(_,dt,_)|v.body.needs.iter().any(|n|Belief::pack_for(n,*dt,c.day).is_some())){
             filled=self.ledger.project_vessels(c,&v.lots)?;
         }
         drop(packing);
@@ -412,7 +415,7 @@ impl Game{
             focus:self.metrics.focus.contains(id),
             scale:c.scale,recipes:&c.recipes,craft,tools:&c.geo.tools[a.location.0],town,picking,recall:&a.recall,
             location:a.location,room,memories:&a.trials,items:&c.items,parameters:&c.parameters,day:c.day,
-            home:a.work_at(c),residence:a.home.as_deref(),trips:vec![],market_only:None,free:vec![],
+            home:a.work_at(c),residence:a.home.as_deref(),trips:vec![],hours,market_active:visit,itinerary:route,market_only:None,free:vec![],
             routes_ready:false,can_gather:false,harvest})
     }
 
@@ -422,8 +425,14 @@ impl Game{
         let a=&self.actors[id];
         self.bearings(c,&mut belief.view);
         let v=&belief.view;
-        let commerce=belief.recall.remembers_market(&c.parameters,self.minute)||!belief.craft.is_empty()||!v.offers.is_empty()||belief.recall.job.is_some()||
-            !belief.recall.orders.is_empty()||belief.parameters.market.hours(v.minute,belief.day).1.is_some();
+        let commerce=belief.market_active||!belief.craft.is_empty()||!v.offers.is_empty()||belief.recall.job.is_some()||!belief.recall.orders.is_empty();
+        // 备粮已用此刻的出发格、负重和步速算过赶集路程，只在这次感知内使用。
+        let journey=|site|{
+            if let Some((_,time,cell))=belief.itinerary.as_ref().filter(|p|p.0==site){
+                return Ok((*time,cell.clone()));
+            }
+            c.journey(a.location,&a.pos,site,v.minute,v.speed)
+        };
         let felt=|i:usize|{
             let n=&v.body.needs[i];
             n.severity>0&&n.severity>=n.feel.unwrap_or(0)
@@ -473,7 +482,7 @@ impl Game{
                    !a.trials.iter().any(|t|t.site==site&&felt(t.need)&&t.seen.fresh(&c.parameters,v.minute))&&
                    !memory.is_some_and(|o|o.stored.iter().any(|l|useful(&l.resource))){continue;}
             }
-            if let Ok((time,landing))=c.journey(a.location,&a.pos,site,v.minute,v.speed){
+            if let Ok((time,landing))=journey(site){
                 let town=c.geo.town[site.0];
                 let hidden=!taps.is_empty()&&products.is_empty();
                 belief.trips.push(Trip{site,place,minutes:time.max(1),landing,products,common,hidden,town,tools:&c.geo.tools[site.0]});
@@ -482,8 +491,8 @@ impl Game{
         // marketOf 沿组织归属找到的上级集市可以不在本村公共地标内。
         // 只让赶集使用这条路线，不能据此看见陌生地点的货物、取用点或工具。
         if let Some(site)=a.recall.market.filter(|&m|m!=a.location&&v.known.binary_search(&m).is_err()){
-            if c.parameters.market.hours(v.minute,c.day).1.is_some()||a.recall.remembers_market(&c.parameters,v.minute){
-                if let Ok((time,landing))=c.journey(a.location,&a.pos,site,v.minute,v.speed){
+            if belief.market_active{
+                if let Ok((time,landing))=journey(site){
                     belief.market_only=Some(Trip{site,place:c.geo.name(site),minutes:time.max(1),landing,
                         products:vec![],common:false,hidden:false,town:c.geo.town[site.0],tools:&[]});
                 }

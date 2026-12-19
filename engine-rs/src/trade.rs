@@ -335,7 +335,7 @@ impl Game {
             }
             slot
         }else{
-            let Ok(i)=c.agent_names.binary_search(&o.maker) else{return check()};
+            let Some(&i)=c.agent_names.get(&o.maker) else{return check()};
             i
         };
         let result=check();

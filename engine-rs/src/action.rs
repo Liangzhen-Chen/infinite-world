@@ -367,7 +367,8 @@ impl Game {
                         if target!=id&&(!put||!a.body.household.iter().any(|h|h==target)||
                             a.home.as_ref()!=Some(&a.site)){return Err(DENIED);}
                         let dest=(target.into(),put.then(||a.site.clone()));
-                        let mut legs=self.ledger.contents(c,&owner,&key,qty)?;
+                        let mut legs=if lot.good.is_some_and(|g|!c.products.container[g.0]){Vec::new()}
+                            else{self.ledger.contents(c,&owner,&key,qty)?};
                         let mut instances=vec![];
                         for (other,n) in &extra{
                             let l=self.ledger.goods[id].get(other).ok_or("why_not_enough")?;

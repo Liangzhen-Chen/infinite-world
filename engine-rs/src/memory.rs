@@ -215,9 +215,14 @@ impl Game{
         a.trials.retain(|t|t.site!=site||t.seen.fresh(&c.parameters,self.minute));
         let previous=a.trials.iter().position(|t|t.site==site&&t.need==need);
         let view=self.local_goods(c,id);
-        let one=|name:&str|c.items.get(name).is_some_and(|it|it.supply[&view.body.species].get(&view.body.needs[need].id).is_some_and(|v|*v>0));
-        let success=view.lots.iter().any(|(_,l)|l.qty>0&&one(&l.resource))||
-            view.here.iter().any(|s|s.available>0&&one(&s.row.product));
+        let supplies=c.products.supply.get(&view.body.species);
+        let units=supplies.and_then(|rows|rows.get(need)).filter(|(key,_)|*key==view.body.needs[need].id);
+        let one=|name:&str,good:Option<Good>|{
+            if let Some(((_,values),g))=units.zip(good){return values[g.0]>0;}
+            c.items.get(name).is_some_and(|it|it.supply[&view.body.species].get(&view.body.needs[need].id).is_some_and(|v|*v>0))
+        };
+        let success=view.lots.iter().any(|(_,l)|l.qty>0&&one(&l.resource,l.good))||
+            view.here.iter().any(|s|s.available>0&&one(&s.row.product,c.products.id.get(&s.row.product).copied()));
         // 冻结版 writeTries 以地点为单位重温。同一份记忆里的其他需要保留原来的成败次数。
         let mut seen=self.actors[index].trials.iter().find(|t|t.site==site).map(|t|t.seen).unwrap_or(Trace{minute:self.minute,repeats:0});
         seen.revisit(&c.parameters,self.minute);
@@ -225,14 +230,17 @@ impl Game{
         // homeKnown；以后即便用光，仍记得它能解渴。只有为之而来的需要增加尝试次数。
         let a=&self.actors[index];
         let mut learned=Vec::new();
+        let familiar=a.familiar.binary_search(&site).is_ok();
         for (k,n) in a.body.needs.iter().enumerate(){
             if a.trials.iter().any(|t|t.site==site&&t.need==k){continue;}
+            // 物种表里没有任何物品能补这一项时，遍历家中库存和取用点也不会生成记录。
+            if supplies.and_then(|rows|rows.get(k)).is_some_and(|(id,values)|*id==n.id&&!values.iter().any(|&q|q>0)){continue;}
             let helps=|r:&str|c.items.get(r).is_some_and(|it|it.supply[&a.body.species].get(&n.id).is_some_and(|&q|q>0));
             let (stocked,home)=if a.home.as_ref()==Some(&a.site){
                 view.home_supply(&c.items,&c.products,&c.parameters,site,k)
             }else{(false,None)};
             let tap=||c.geo.direct[site.0].iter().map(|&i|c.geo.source(i).1.product.as_str())
-                .find(|r|a.familiar.binary_search(&site).is_ok()&&helps(r));
+                .find(|r|familiar&&helps(r));
             if let Some(resource)=if stocked{home}else{tap()}{
                 learned.push(crate::game::Experience{site,need:k,resource:resource.into(),seen,stuck:None,won:0,lost:0});
             }

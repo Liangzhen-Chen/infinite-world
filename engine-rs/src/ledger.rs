@@ -40,11 +40,51 @@ mod quantity {
     }
 }
 
+// 账本仍只有一份。按持有人或源单元查询走散列表，户内选批固定按键序。
+// 全账遍历、存档及恢复校验都保留原来的两层字典序。
+#[derive(Deserialize)]
+#[serde(transparent)]
+pub struct Accounts<T>(std::collections::HashMap<String,Table<T>>);
+impl<T> Default for Accounts<T>{
+    fn default()->Self{Self(Default::default())}
+}
+impl<T> Accounts<T>{
+    pub fn get(&self,id:&str)->Option<&Table<T>>{self.0.get(id)}
+    pub fn get_mut(&mut self,id:&str)->Option<&mut Table<T>>{self.0.get_mut(id)}
+    pub fn insert(&mut self,id:String,row:Table<T>){self.0.insert(id,row);}
+    pub fn remove(&mut self,id:&str)->Option<Table<T>>{self.0.remove(id)}
+    pub fn entry(&mut self,id:String)->std::collections::hash_map::Entry<'_,String,Table<T>>{self.0.entry(id)}
+    pub fn values(&self)->impl Iterator<Item=&Table<T>>{self.into_iter().map(|(_,row)|row)}
+    pub fn iter_mut(&mut self)->impl Iterator<Item=(&String,&mut Table<T>)>{
+        let mut rows:Vec<_>=self.0.iter_mut().collect();
+        rows.sort_unstable_by(|a,b|a.0.cmp(b.0));
+        rows.into_iter()
+    }
+    #[cfg(test)]
+    pub fn is_empty(&self)->bool{self.0.is_empty()}
+}
+impl<'a,T> IntoIterator for &'a Accounts<T>{
+    type Item=(&'a String,&'a Table<T>);
+    type IntoIter=std::vec::IntoIter<Self::Item>;
+    fn into_iter(self)->Self::IntoIter{
+        let mut rows:Vec<_>=self.0.iter().collect();
+        rows.sort_unstable_by(|a,b|a.0.cmp(b.0));
+        rows.into_iter()
+    }
+}
+impl<T> std::ops::Index<&str> for Accounts<T>{
+    type Output=Table<T>;
+    fn index(&self,id:&str)->&Table<T>{&self.0[id]}
+}
+impl<T:Serialize> Serialize for Accounts<T>{
+    fn serialize<S:serde::Serializer>(&self,s:S)->Result<S::Ok,S::Error>{s.collect_map(self)}
+}
+
 #[derive(Serialize, Default,serde::Deserialize)]
 pub struct Ledger {
     // 账户以持有人和批次索引。来源共用底层存量单元，多个取用点不复制余额。
-    pub goods: Table<Table<Lot>>,
-    pub reserves: Table<Table<i128>>,
+    pub goods: Accounts<Lot>,
+    pub reserves: Accounts<i128>,
     pub outflow: Table<i128>,
     pub production: Table<i128>,
     next: u64,
@@ -66,7 +106,7 @@ struct Batch<'a>{
     key:Cow<'a,str>,
     lot:Option<Cow<'a,Lot>>,
 }
-fn stage<'a>(goods:&'a Table<Table<Lot>>,owner:&str)->Vec<Batch<'a>>{
+fn stage<'a>(goods:&'a Accounts<Lot>,owner:&str)->Vec<Batch<'a>>{
     let Some(row)=goods.get(owner) else{return vec![]};
     row.iter().map(|(key,l)|Batch{key:Cow::Borrowed(key),lot:Some(Cow::Borrowed(l))}).collect()
 }
@@ -89,7 +129,7 @@ impl Ledger {
     }
     pub(crate) fn reset_versions(&mut self,c:&County){
         self.versions=vec![0;c.agent_names.len()];
-        for l in self.goods.values_mut().flat_map(|row|row.values_mut()){
+        for l in self.goods.iter_mut().flat_map(|(_,row)|row.values_mut()){
             l.good=c.products.id.get(&l.resource).copied();
         }
     }
@@ -99,7 +139,7 @@ impl Ledger {
     fn changed(&mut self,c:&County,owner:&str,packing:bool){
         self.revision+=1;
         if packing{self.packed.get_mut().remove(owner);}
-        if let Ok(slot)=c.agent_names.binary_search_by(|s|s.as_str().cmp(owner)){
+        if let Some(&slot)=c.agent_names.get(owner){
             if self.versions.is_empty(){self.versions.resize(c.agent_names.len(),0);}
             self.versions[slot]+=1;
         }
@@ -301,9 +341,17 @@ impl Ledger {
     }
     fn space<'a>(c:&County,product:&str,lots:impl Iterator<Item=&'a Lot>)->Result<i128,Refusal>{
         let mut room = 0;
+        let good=c.products.id.get(product).copied();
         for lot in lots.filter(|l|l.place.is_none()) {
-            room += lot.qty * Self::capacity(c,lot,product)?;
-            if lot.resource == product { room -= lot.qty; }
+            if let (Some(g),Some(want))=(lot.good,good){
+                if let Some((_,capacity))=c.products.fits[g.0].iter().find(|(k,_)|*k==want){
+                    room+=lot.qty*i128::from(capacity.ok_or(UNKNOWN)?);
+                }
+                if g==want{room-=lot.qty;}
+            }else{
+                room+=lot.qty*Self::capacity(c,lot,product)?;
+                if lot.resource==product{room-=lot.qty;}
+            }
         }
         Ok(room)
     }
@@ -363,20 +411,21 @@ impl Ledger {
             self.outflow.insert(resource.clone(),total);
             return Ok(());
         }
-        let mut staged = Table::new();
+        // 临时行借用本笔指令的户名。写入新户时才为户名分配空间。
+        let mut staged = std::collections::BTreeMap::new();
         // 只记录可能改变落点的键，整笔核验后才提交。数量变化和随身换手都不改地面索引。
         let mut moved = Vec::new();
         let mut next = self.next;
         let mut from_stock = Table::<Table<i128>>::new();
         let mut out = Table::<i128>::new();
         let mut made = Table::<i128>::new();
-        let mut check = BTreeSet::new();
+        let mut check = Vec::new();
         for leg in legs {
             if leg.qty <= 0 { return Err(INVALID); }
             let good = &leg.resource;
             let mut piece = match &leg.from {
                 Source::Lot(owner,key) => {
-                    let row=staged.entry(owner.clone()).or_insert_with(||stage(&self.goods,owner));
+                    let row=staged.entry(owner.as_str()).or_insert_with(||stage(&self.goods,owner));
                     let i=row.binary_search_by(|b|b.key.as_ref().cmp(key)).map_err(|_|DENIED)?;
                     let slot=&mut row[i].lot;
                     let lot=slot.as_deref().ok_or(DENIED)?;
@@ -409,12 +458,14 @@ impl Ledger {
                 }
             };
             if let Some((owner,place)) = &leg.to {
-                if piece.place.is_none() && !piece.owner.is_empty() { check.insert(piece.owner.clone()); }
-                if place.is_none() { check.insert(owner.clone()); }
+                if piece.place.is_none() && !piece.owner.is_empty() {
+                    if let Source::Lot(from,_)=&leg.from{check.push(from.as_str());}
+                }
+                if place.is_none() { check.push(owner.as_str()); }
                 piece.qty = leg.qty;
                 piece.owner.clone_from(owner);
                 piece.place.clone_from(place);
-                let row=staged.entry(owner.clone()).or_insert_with(||stage(&self.goods,owner));
+                let row=staged.entry(owner.as_str()).or_insert_with(||stage(&self.goods,owner));
                 if piece.loose {
                     if let Some(lot)=row.iter_mut().filter_map(|b|b.lot.as_mut()).find(|l|l.loose&&l.resource==*good&&l.purpose==piece.purpose&&l.place==*place){
                         let lot=lot.to_mut();
@@ -435,8 +486,10 @@ impl Ledger {
                 *out.entry(good.clone()).or_default() += leg.qty;
             }
         }
+        check.sort_unstable();
+        check.dedup();
         for holder in check {
-            let lots=||staged[&holder].iter().filter_map(|b|b.lot.as_deref());
+            let lots=||staged[holder].iter().filter_map(|b|b.lot.as_deref());
             for lot in lots().filter(|l|l.place.is_none()) {
                 if lot.good.is_some_and(|g|c.products.vessel[g.0])
                     && Self::space(c,&lot.resource,lots())? < 0 { return Err(DENIED); }
@@ -445,7 +498,7 @@ impl Ledger {
         for pair in moved {
             let (owner,key)=&pair;
             let before=self.goods.get(owner).and_then(|row|row.get(key)).and_then(|l|l.place.as_ref());
-            let after=staged[owner].iter().find(|b|b.key.as_ref()==key).and_then(|b|b.lot.as_deref()).and_then(|l|l.place.as_ref());
+            let after=staged[owner.as_str()].iter().find(|b|b.key.as_ref()==key).and_then(|b|b.lot.as_deref()).and_then(|l|l.place.as_ref());
             if before==after{continue;}
             if let Some(site)=before{
                 if let Some(ids)=self.ground.get_mut(site){
@@ -465,8 +518,11 @@ impl Ledger {
             (owner,edits)
         }).collect();
         for (owner,edits) in changes {
-            self.changed(c,&owner,packing);
-            let row=self.goods.entry(owner).or_default();
+            self.changed(c,owner,packing);
+            let row=match self.goods.get_mut(owner){
+                Some(row)=>row,
+                None=>self.goods.entry(owner.to_owned()).or_default(),
+            };
             for (key,change) in edits{
                 if let Some(l)=change{row.insert(key,l);}else{row.remove(&key);}
             }

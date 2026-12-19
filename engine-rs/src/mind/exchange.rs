@@ -265,7 +265,7 @@ impl Belief<'_>{
 
     fn concede(&self,o:&Quote<'_>,pressure:i64)->i64{
         let v=&self.view;
-        let (_,close)=self.parameters.market.hours(v.minute,self.day);
+        let (_,close)=self.hours;
         let horizon=v.body.alarm(self.day,false,true).map(|t|v.minute+t).into_iter().chain(close).min();
         let start=o.start;
         let time=horizon.map_or(0,|t|if t<=v.minute{UNIT}else{ratio(v.minute-start,UNIT,t-start)});
