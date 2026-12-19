@@ -256,7 +256,7 @@ impl Game {
     pub(crate) fn restore_indexes(&mut self,c:&County)->Result<(),Refusal>{
         self.names=self.actors.ids().map(|i|self.actors.name(i).to_owned()).collect();
         self.ledger.restore_indexes(c);
-        self.index_actors();
+        self.index_actors(c);
         self.offers.restore(c,&self.actors,&self.names,self.offer_seq,self.minute)
     }
     pub fn offer_seq(&self)->u64{self.offer_seq}
@@ -451,7 +451,6 @@ impl Game {
         a.body.holdings.retain(|e|e["kind"]==c.parameters.seat);
         a.home=None;
         if clear{a.forget();}
-        self.index_families();
         self.withdraw(id);
         Ok(())
     }
@@ -470,8 +469,8 @@ impl Game {
         Ok(())
     }
 
-    fn index_actors(&mut self){
-        self.index_families();
+    fn index_actors(&mut self,c:&County){
+        self.index_families(c);
         self.occupants.clear();
         self.due.clear();
         self.dependent.clear();
@@ -528,19 +527,29 @@ impl Game {
             activity:None,lost:false,reshape:None,family:vec![],skill_day:Default::default()});
         let mut created = template.created.clone();
         created[subject]["props"]["pos"]=json!(pos);
-        self.install(c,actors,ledger,seats,created)?;
         self.birth=Some(choice.clone());
+        self.install(c,actors,ledger,seats,created)?;
         Ok(json!({}))
     }
 
-    fn index_families(&mut self){
+    // 亲属传闻的候选范围取自开局。死亡解除当前同户关系，但不会抹去别人记得的亲属。
+    // 读档沿用开局候选范围，现场在场和取用资格仍由当刻的 household 决定。
+    fn initial_household<'c>(&self,c:&'c County,i:Person)->&'c [String]{
+        let id=self.actors.name(i);
+        if let Some(r)=c.residents.get(id){return &r.body.household;}
+        self.birth.as_ref().and_then(|choice|c.birth(choice)).filter(|t|t.subject==id)
+            .map_or(&[],|t|t.body.household.as_slice())
+    }
+
+    fn index_families(&mut self,c:&County){
         let mut members=Table::<Vec<Person>>::new();
         for i in self.actors.ids(){
-            for house in &self.actors[i].body.household{members.entry(house.clone()).or_default().push(i);}
+            for house in self.initial_household(c,i){members.entry(house.clone()).or_default().push(i);}
         }
         for i in self.actors.ids(){
+            let houses=self.initial_household(c,i);
             let a=&mut self.actors[i];
-            a.family=a.body.household.iter().flat_map(|h|members[h].iter().copied()).collect();
+            a.family=houses.iter().flat_map(|h|members[h].iter().copied()).collect();
             a.family.sort_unstable();
             a.family.dedup();
         }
@@ -565,7 +574,7 @@ impl Game {
             }
         }
         self.actors=actors.into();
-        self.index_actors();
+        self.index_actors(c);
         self.ledger = ledger;
         // 冻结开局在登记自主资格之后让同住者互报近况。
         for id in c.residents.keys(){self.meet(c,id);}

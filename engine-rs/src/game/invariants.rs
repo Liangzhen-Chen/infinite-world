@@ -20,7 +20,7 @@ impl Game{
         let mut agenda=BTreeMap::new();
         let mut families=Table::<BTreeSet<Person>>::new();
         for i in self.actors.ids(){
-            for house in &self.actors[i].body.household{families.entry(house.clone()).or_default().insert(i);}
+            for house in self.initial_household(c,i){families.entry(house.clone()).or_default().insert(i);}
         }
         if self.names.len()!=self.actors.ids().count(){return Err("population size".into());}
         for i in self.actors.ids(){
@@ -29,7 +29,7 @@ impl Game{
             if self.names[i.0]!=id||c.geo.by_name.get(&a.site)!=Some(&a.location){
                 return Err(format!("location or identity {id}"));
             }
-            let family:BTreeSet<_>=a.body.household.iter().flat_map(|h|families[h].iter().copied()).collect();
+            let family:BTreeSet<_>=self.initial_household(c,i).iter().flat_map(|h|families[h].iter().copied()).collect();
             if family.into_iter().ne(a.family.iter().copied()){return Err(format!("household index {id}"));}
             if !a.lost{occupants.entry(a.site.clone()).or_default().insert(id.to_owned());}
             if (a.lost||a.body.fatal())&&(a.activity.is_some()||a.wake.is_some()){
@@ -102,7 +102,16 @@ mod tests{
         assert!(game.verify_invariants(&c).unwrap_err().contains("listing index"));
         game.restore_indexes(&c).unwrap();
         game.verify_invariants(&c).unwrap();
+        let kin=game.actors[i].family.clone();
         game.terminate(&c,buyer).unwrap();
+        assert!(game.family_here(i).next().is_none());
+        assert_eq!(game.actors[i].family,kin);
+        let bytes=serde_json::to_vec(&game).unwrap();
+        let mut restored:Game=serde_json::from_slice(&bytes).unwrap();
+        restored.restore_indexes(&c).unwrap();
+        restored.verify_invariants(&c).unwrap();
+        assert_eq!(restored.actors[i].family,kin);
+        assert_eq!(serde_json::to_vec(&restored).unwrap(),bytes);
         assert!(game.offers.is_empty());
         game.verify_invariants(&c).unwrap();
         game.corrupt_quantity();
