@@ -1,4 +1,6 @@
 mod exchange;
+#[cfg(test)]
+mod comparison;
 use crate::{body::{ratio,Need,Table,UNIT},data::{County,Item,Cell,Parameters},game::{Game,Action},ledger::{Refusal,Source,DENIED,UNKNOWN},view::{SubjectiveView,Selection}};
 use crate::{game::Experience,index::Site};
 
@@ -197,6 +199,8 @@ impl Game{
                     belief.plan().ok_or(UNKNOWN)?
                 }
             };
+            #[cfg(test)]
+            comparison::record(self,c,id,&plan);
             match plan{
                 Plan::Start(action,dt)=>return self.begin(c,id,action,self.minute+dt),
                 Plan::Negotiate(op,s)=>{
