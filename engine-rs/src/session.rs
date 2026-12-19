@@ -2,6 +2,8 @@ use crate::{data::County, day0::{Day0, digest, rule}, game::Game, wire::{rejecte
 use serde_json::{json, Value};
 #[cfg(test)]
 mod digestion;
+#[cfg(test)]
+mod negotiation;
 mod checkpoint;
 use std::{fs, io::Write, path::PathBuf};
 

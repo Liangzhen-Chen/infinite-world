@@ -1,5 +1,5 @@
 use super::{Belief,Plan,Selection,Need,UNIT,ratio};
-use crate::trade::Quote;
+use crate::{trade::Quote,memory::Order};
 
 fn ceil(x:i128,y:i128)->i128{(x+y-1)/y}
 pub(super) fn bid_total(wallet:i128,qty:i128,need:i128,reference:Option<i128>,severity:i64)->i128{
@@ -40,6 +40,22 @@ impl Belief<'_>{
                 self.view.offers.iter().filter(|o|!o.mine&&!o.reply&&o.give==good&&o.want==coin)
                     .map(|o|(o.want_qty as i128,o.qty as i128))
                     .min_by(|(a,b),(x,y)|(a*y).cmp(&(b*x))))
+    }
+
+    pub(super) fn worth(&self,coin:Option<crate::index::Good>,a:Order,x:i64,b:Order,y:i64)->std::cmp::Ordering{
+        use std::cmp::Ordering;
+        let value=|o:Order|{
+            let currency=coin?;
+            if o.give==currency{return Some((o.qty as i128,1i128));}
+            let (p,q)=self.reference(self.products.name(o.give),self.products.name(currency))?;
+            Some((p*o.qty as i128,q))
+        };
+        match (value(a),value(b)){
+            (Some((p,q)),Some((m,n)))=>(m*q*x as i128).cmp(&(p*n*y as i128)),
+            (Some(_),None)=>Ordering::Less,
+            (None,Some(_))=>Ordering::Greater,
+            (None,None)=>a.give.cmp(&b.give).then((b.qty as i128*x as i128).cmp(&(a.qty as i128*y as i128))),
+        }.then(a.seq.cmp(&b.seq))
     }
 
     fn material_cost(&self,name:&str,coin:&str,qty:i128)->i128{
@@ -185,47 +201,72 @@ impl Belief<'_>{
     pub(super) fn sell(&self)->Option<Plan>{
         let v=&self.view;
         let mut answer=None;
-        for o in v.offers.iter().filter(|o|self.can_reply(o)&&self.items[o.give].medium&&!self.items[o.want].medium){
+        let mut offers:Vec<_>=v.offers.iter().filter(|o|self.can_reply(o)&&!self.items[o.want].medium).collect();
+        let coin=offers.iter().filter(|o|self.items[o.give].medium).map(|o|self.products.id[o.give]).min();
+        offers.sort_by(|a,b|b.reply.cmp(&a.reply).then_with(||self.worth(coin,Order::seen(self,a),a.want_qty,Order::seen(self,b),b.want_qty)));
+        for o in offers{
             let qty=o.want_qty as i128;
             let Some((key,_))=v.lots.iter().find(|(_,l)|l.owner==v.id&&l.place.is_none()&&l.resource==o.want&&l.loose&&l.qty>=qty) else{continue;};
-            let good=self.products.id[o.want];
-            let pledged=self.kin.iter().flat_map(|r|&r.asks).filter(|(k,_)|*k==good).map(|(_,n)|*n as i128).sum::<i128>();
-            if self.surplus(o.want)<qty+pledged||self.feeling(o.want){continue;}
-            let Some((_,opening,floor))=self.reserve(o.want,o.give,qty) else{continue;};
+            let order=Order::seen(self,o);
+            let delta=[(order.want,-qty)];
+            if !self.items[o.give].medium{
+                if o.cannot.is_none()&&self.may_sell(order,&delta,0){return Some(self.selection(o,None));}
+                continue;
+            }
+            if !self.keeps(order.want,&delta){continue;}
+            let Some((reserve,opening,floor))=self.reserve(o.want,o.give,qty) else{continue;};
+            if !o.reply{
+                if o.qty as i128>=reserve&&o.cannot.is_none(){return Some(self.selection(o,None));}
+                if self.recall.market!=Some(self.location){continue;}
+            }
             let wallet=self.wallet(o.give);
             let pressure=if wallet>0{0}else{v.body.needs.iter().filter(|n|n.feel.is_some_and(|s|s<=n.severity)).map(|n|n.severity).max().unwrap_or(0)};
             let ask=opening-(opening-floor)*self.concede(o,pressure) as i128/UNIT as i128;
             let last=o.replied.map(|(goods,cost)|ceil(cost as i128*qty,goods.into()));
             let price=last.map_or(ask,|n|ask.min(n));
             let moved=last.is_none_or(|n|price<n);
-            if o.qty as i128>=price || !moved && o.qty as i128>=floor{return Some(self.selection(o,None));}
+            let they_moved=o.previous.is_none_or(|(coins,goods)|o.qty as i128*goods as i128>coins as i128*qty);
+            if o.cannot.is_none()&&(o.qty as i128>=price || (!moved||!they_moved)&&o.qty as i128>=floor){return Some(self.selection(o,None));}
             if moved && o.answerable && answer.is_none(){answer=Some(self.selection(o,Some((key,qty,price))));}
         }
         answer
     }
 
+    fn purchase(&self,index:usize,name:&str,coin:&str,wallet:i128)->Option<(i128,i128,i128)>{
+        let b=&self.view.body;
+        let n=&b.needs[index];
+        let piece=ratio(*self.items[name].supply[&b.species].get(&n.id)?,UNIT,n.reserve);
+        if piece<=0{return None;}
+        let count=self.buffer(index,piece);
+        let purse=self.allowance(index,name,count,coin,wallet);
+        let room=count-self.owned(name)-self.sought(self.products.id[name]);
+        let qty=ceil(n.severity.into(),piece.into()).max((count/purse).min(room));
+        Some((qty,purse,count))
+    }
+
     pub(super) fn bid(&self,index:usize,n:&Need)->Option<Plan>{
         let v=&self.view;
         let mut answer=None;
-        for o in v.offers.iter().filter(|o|self.can_reply(o)&&self.items[o.want].medium){
-            let item=&self.items[o.give];
-            let Some((qty,_,_))=self.portion(n,item,o.qty.into()) else{continue};
+        let mut offers:Vec<_>=v.offers.iter().filter(|o|self.can_reply(o)&&self.items[o.want].medium).collect();
+        offers.sort_by(|a,b|b.reply.cmp(&a.reply).then((a.want_qty as i128*b.qty as i128).cmp(&(b.want_qty as i128*a.qty as i128))).then(a.seq.cmp(&b.seq)));
+        for o in offers{
             let Some((key,lot))=v.lots.iter().filter(|(_,l)|l.owner==v.id && l.place.is_none() && l.loose && l.resource==o.want)
                 .max_by_key(|(_,l)|l.qty) else{continue;};
-            let q=qty as i128;
-            let piece=ratio(item.supply[&v.body.species][&n.id],UNIT,n.reserve);
-            let count=self.buffer(index,piece);
-            let prior=self.prior(&o.give,&o.want,q,false);
-            let purse=self.allowance(index,o.give,count,o.want,lot.qty);
-            let offer=bid_total(purse,q,count,prior,self.concede(o,n.severity));
-            let limit=bid_total(purse,q,count,prior,UNIT);
-            let last=o.replied.map(|(coins,goods)|coins as i128*q/goods as i128);
+            let Some((q,purse,count))=self.purchase(index,o.give,o.want,lot.qty) else{continue;};
+            let prior=self.prior(o.give,o.want,q,false);
+            let g=o.qty as i128;
+            let low=bid_total(purse,q,count,prior,0);
+            let high=bid_total(purse,q,count,prior,UNIT).max(if g<=q{prior.unwrap_or(0)}else{0});
+            let offer=(low+ceil((high-low)*self.concede(o,n.severity) as i128,UNIT.into()))*g/q;
+            let limit=high*g/q;
+            let last=o.replied.map(|(coins,goods)|coins as i128*g/goods as i128);
             let price=last.map_or(offer,|p|offer.max(p));
             let moved=last.is_none_or(|p|price>p);
-            if q==o.qty as i128&&(price>=o.want_qty.into()||!moved&&limit>=o.want_qty.into())&&lot.qty>=o.want_qty.into(){
+            let they_moved=o.previous.is_none_or(|(goods,cost)|(o.want_qty as i128)*(goods as i128)<(cost as i128)*g);
+            if o.cannot.is_none()&&(price>=o.want_qty.into()||(!moved||!they_moved)&&limit>=o.want_qty.into())&&lot.qty>=o.want_qty.into(){
                 return Some(self.selection(o,None));
             }
-            if moved&&o.answerable&&price<=lot.qty&&answer.is_none(){answer=Some(self.selection(o,Some((key,price,q))));}
+            if moved&&o.answerable&&price>=1&&price<=lot.qty&&answer.is_none(){answer=Some(self.selection(o,Some((key,price,g))));}
         }
         if answer.is_some(){return answer;}
         let goal=self.memories.iter().find(|m|m.need==index&&m.seen.fresh(self.parameters,v.minute))?;
@@ -233,11 +274,8 @@ impl Belief<'_>{
         if !self.items[good].trade || v.offers.iter().any(|o|o.mine&&o.want==*good){return None;}
         let (key,pay)=v.lots.iter().filter(|(_,l)|l.place.is_none()&&l.owner==v.id&&l.loose&&self.items.get(&l.resource).is_some_and(|r|r.medium))
             .max_by_key(|(_,l)|l.qty)?;
-        let piece=ratio(*self.items[good].supply[&v.body.species].get(&n.id)?,UNIT,n.reserve);
-        if piece<=0{return None;}
-        let count=self.buffer(index,piece);
-        let qty=ceil(n.severity.into(),piece.into()).max((count/pay.qty).min(count-self.owned(good)));
-        let price=bid_total(self.allowance(index,good,count,&pay.resource,pay.qty),qty,count,self.prior(good,&pay.resource,qty,false),n.severity);
+        let (qty,purse,count)=self.purchase(index,good,&pay.resource,pay.qty)?;
+        let price=bid_total(purse,qty,count,self.prior(good,&pay.resource,qty,false),n.severity);
         let mut s=Selection::default();
         s.lot=Some((v.id.into(),(*key).clone()));
         s.targets.insert("want".into(),good.clone());

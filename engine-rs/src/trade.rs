@@ -18,6 +18,7 @@ pub struct Offer{
     pub hear:i64,
     pub start:i64,
     pub replied:Option<(i64,i64)>,
+    pub previous:Option<(i64,i64)>,
     pub expires:i64,
 }
 
@@ -27,7 +28,7 @@ pub struct Quote<'a>{
     pub reason:Option<&'static str>,pub cannot:Option<&'static str>,
     pub id:&'a str,pub place:&'a str,pub mine:bool,pub reply:bool,
     pub give:&'a str,pub want:&'a str,pub qty:i64,pub want_qty:i64,
-    pub thread:Option<&'a str>,pub start:i64,pub replied:Option<(i64,i64)>,
+    pub thread:Option<&'a str>,pub start:i64,pub replied:Option<(i64,i64)>,pub previous:Option<(i64,i64)>,
     pub expires:i64,pub hear:i64,pub busy:bool,pub answerable:bool,
 }
 impl Offer{
@@ -72,7 +73,8 @@ impl Game {
         self.offers.values().filter(|o|o.visible(id,site,self.minute)).map(|o|{
             let busy=self.actors[&o.maker].busy();
             Quote{reason:busy.then_some("why_maker_busy"),cannot:None,seq:o.seq,id:&o.id,place:&o.place,mine:o.maker==id,reply:o.party.is_some(),give:&o.give,want:&o.want,
-                qty:o.qty,want_qty:o.want_qty,thread:o.thread.as_deref(),start:o.start,replied:o.replied,
+                qty:o.qty,want_qty:o.want_qty,thread:o.thread.as_deref(),start:o.thread.as_ref().and_then(|key|self.offers.get(key)).filter(|r|r.maker==id).map_or(o.start,|r|r.start),
+                replied:o.replied,previous:o.previous,
                 expires:o.expires,hear:o.hear,busy,answerable:self.face(id,&o.maker).is_ok()&&self.can_answer(id,&o.maker)}
         }).collect()
     }
@@ -213,7 +215,7 @@ impl Game {
         self.offer_seq+=1;
         let tag=format!("offer_{}",self.offer_seq);
         let offer=Offer{seq:self.offer_seq,id:tag.clone(),place:site.clone(),maker:id.into(),from:key.clone(),give:lot.resource.clone(),qty,
-            want,want_qty,party:party.clone(),thread,hear,start,replied,expires};
+            want,want_qty,party:party.clone(),thread,hear,start,replied,previous:old.as_ref().and_then(|o|o.replied),expires};
         if let Some(previous)=&old{
             if previous.party.is_none(){
                 self.actors.get_mut(id).unwrap().recall.haggle.push(crate::memory::Bargain{
