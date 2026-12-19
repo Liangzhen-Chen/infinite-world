@@ -36,3 +36,6 @@ writeFileSync(new URL('state.json', out), payload);
 writeFileSync(new URL('manifest.json', out), canonical(manifest));
 console.error('Day-0', manifest);
 console.error('自主居民', Object.keys(data.residents).length, '地点', Object.keys(data.places).length);
+for (const key of ['templates', 'sources', 'recipes', 'phases', 'inventory']) {
+  console.error(key, JSON.stringify(data[key], (_, v) => typeof v === 'bigint' ? String(v) : v).slice(0, 990));
+}

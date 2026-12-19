@@ -3,6 +3,7 @@ import { clone } from '../../server-plugin/kernel/bytes.mjs';
 import { dim, dimOrNull } from '../../server-plugin/kernel/dimensions.mjs';
 import { fixedUnits, fixedUnits8, fixedScale } from '../../server-plugin/kernel/det-math.mjs';
 import { createLogBook } from '../../server-plugin/kernel/save.mjs';
+import { REGISTERED_CODES } from '../../server-plugin/kernel/errors.mjs';
 import { runTransaction, submitProposal } from '../../server-plugin/kernel/transaction.mjs';
 import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
 import { needCourses } from '../../server-plugin/rules/status/need.mjs';
@@ -163,7 +164,14 @@ export function county(game, opening) {
     items[name] = { item, mass: fixed(mass), classes, supply, medium: isMedium(e, name),
       trade: resourceRow(e, name).transferable === 'tr_free',
       volumes: food ? Object.fromEntries([...intakeVolumes(e, s, item, mass)].map(([k, n]) => [k, safe(n)])) : {},
-      fits: classes.includes(outfit.containerClass) ? map(draws.keys(), k => vesselHolds(e, s, { kind: 'item', id: item }, draws.get(k))) : {}
+      fits: classes.includes(outfit.containerClass) ? map(draws.keys(), k => {
+        try { return vesselHolds(e, s, { kind: 'item', id: item }, draws.get(k)); }
+        catch (error) {
+          // 未持有的模板也在物品目录中。使用时必须原样拒绝未知承重，不能当作容量为零。
+          if (error.code !== 'E-DIM-UNKNOWN-READ') throw error;
+          return 'unknown';
+        }
+      }) : {}
     };
   }
   const recipes = map(Object.keys(e.registry.tables.get('recipe').rows), id => ({
@@ -175,6 +183,6 @@ export function county(game, opening) {
     at, scale: safe(fixedScale()), day: minutesPerDay(e), avatar, homes, templates, residents, inventory, places,
     items, sources, recipes, phases, measures: view.measures, initialLodge: homes[first][0],
     actions: Object.assign({}, ...e.docData.actionDocs),
-    effects: e.docData.effectsDoc, seasons: vocab('season')
+    effects: e.docData.effectsDoc, seasons: vocab('season'), errors: [...REGISTERED_CODES]
   };
 }
