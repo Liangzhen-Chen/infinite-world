@@ -131,7 +131,6 @@ pub struct Products{
     pub recipes:Vec<String>,
     pub names:Vec<String>,
     pub id:Table<Good>,
-    pub drawn:Vec<bool>,
     pub made:Vec<bool>,
     pub solid:Vec<bool>,
     pub medium:Vec<bool>,
@@ -145,16 +144,14 @@ impl Products{
     pub fn compile(c:&County)->Self{
         let names:Vec<_>=c.items.keys().cloned().collect();
         let id:Table<Good>=names.iter().enumerate().map(|(k,n)|(n.clone(),Good(k))).collect();
-        let mut drawn=vec![false;names.len()];
-        let mut vessel=drawn.clone();
-        let mut made=drawn.clone();
-        let mut solid=drawn.clone();
+        let mut vessel=vec![false;names.len()];
+        let mut made=vessel.clone();
+        let mut solid=vessel.clone();
         for out in c.recipes.values().flat_map(|r|&r.outputs){
             if let Some(g)=id.get(&out.resource){made[g.0]=true;}
         }
         for source in c.sources.values().flatten(){
             let Some(g)=id.get(&source.product) else{continue};
-            drawn[g.0]=true;
             vessel[g.0]|=source.vessel;
             solid[g.0]|=!source.vessel;
         }
@@ -171,7 +168,7 @@ impl Products{
             supply.insert(species.clone(),rows);
         }
         let plain=c.items.values().map(|it|it.trade&&it.fits.is_empty()).collect();
-        Self{names,id,drawn,solid,made,vessel,physical,medium,supply,plain,recipes:c.recipes.keys().cloned().collect()}
+        Self{names,id,solid,made,vessel,physical,medium,supply,plain,recipes:c.recipes.keys().cloned().collect()}
     }
     pub fn needs_vessel(&self,name:&str)->bool{
         self.id.get(name).is_some_and(|g|self.vessel[g.0])

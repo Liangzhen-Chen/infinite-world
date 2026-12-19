@@ -1,4 +1,4 @@
-use super::{Action,Belief,Game,County,Plan,Selection,Trip,UNIT,ratio,ceiling};
+use super::{Action,Belief,Game,County,Plan,Selection,Trip,UNIT,ratio,ceiling,SubjectiveView,Table,Item};
 use crate::{body::curve,data::{Direction,Recipe},index::{Good,Site},memory::{Order,Trace},trade::Quote};
 
 pub(super) fn yield_per_batch(p:&crate::data::Parameters,scale:i64,r:&Recipe,skill:i64,qty:i64)->i64{
@@ -25,6 +25,13 @@ impl Intent{
             if (deadly,s.numbers["qty"])>(*was,old.numbers["qty"]){*was=deadly;*old=s;}
         }else{self.listings.push((deadly,s));}
     }
+}
+
+// forHome 排除的是 takePairs 中需要容器的取用产物。散装固体即使也能直接采集，
+// 仍要按家中余量决定归户。候选来自本人手边的可支配批次。
+pub(super) fn for_home(v:&SubjectiveView<'_>,lot:&crate::ledger::Lot,items:&Table<Item>,products:&crate::index::Products)->bool{
+    lot.loose&&lot.owner==v.id&&lot.place.is_none()&&!products.needs_vessel(&lot.resource)&&
+        items.get(&lot.resource).is_some_and(|it|!it.medium&&it.supply[&v.body.species].values().any(|&n|n>0))
 }
 
 impl Order{
@@ -187,11 +194,11 @@ impl Belief<'_>{
         let v=&self.view;
         self.residence?;
         let house=v.body.household.first()?;
-        for (key,l) in &v.lots{
-            if !l.loose||l.owner!=v.id||l.place.is_some(){continue;}
-            let Some(it)=self.items.get(&l.resource) else{continue};
-            if it.medium||!it.trade||it.supply[&v.body.species].is_empty()||self.products.drawn[self.products.id[&l.resource].0]{continue;}
-            let qty=l.qty-self.surplus(&l.resource);
+        for (index,(key,l)) in v.lots.iter().enumerate(){
+            if !for_home(v,l,self.items,self.products){continue;}
+            let kept=v.lots[..index].iter().filter(|(_,p)|p.resource==l.resource&&p.loose&&p.owner==v.id&&p.place.is_none())
+                .map(|(_,p)|p.qty).sum::<i128>();
+            let qty=l.qty-(self.surplus(&l.resource)-kept).max(0);
             #[cfg(test)]
             if qty>0{eprintln!("HOME {} at {} {} carried {} household {} spare {} delivery {}",
                 v.id,v.minute,l.resource,l.qty,self.owned(&l.resource),self.surplus(&l.resource),qty);}

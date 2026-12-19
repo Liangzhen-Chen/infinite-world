@@ -220,6 +220,31 @@ fn local_stock_without_carry_capacity_is_not_a_remote_trip(){
 }
 
 #[test]
+fn returning_with_a_solid_harvest_hands_the_shortfall_to_the_household(){
+    use crate::data::Direction;
+    let (c,mut g,_)=open();
+    let open=c.parameters.market.hours(g.minute,c.day).0;
+    let close=c.parameters.market.hours(open,c.day).1.unwrap();
+    g.advance(&c,open,None).unwrap();
+    let mut partial=0;
+    while g.minute<close{
+        let at=(*g.due.keys().next().unwrap()).max(g.minute+1).min(close);
+        for &i in g.due.get(&at).into_iter().flatten(){
+            let Some(activity)=g.actors[i].activity.as_ref().filter(|x|x.due==at) else{continue;};
+            let Action::Stow{direction:Direction::Put,owner,key,qty,to:Some(house)}=&activity.action else{continue;};
+            let Some(lot)=g.ledger.goods.get(owner).and_then(|m|m.get(key)) else{continue;};
+            if !lot.loose||!c.sources.values().flatten().any(|s|!s.vessel&&s.product==lot.resource){continue;}
+            assert!(g.actors[i].body.household.contains(house));
+            assert_eq!(g.actors.name(i),owner);
+            assert!(!c.sources.values().flatten().any(|s|s.vessel&&s.product==lot.resource));
+            if *qty>0&&i128::from(*qty)<lot.qty{partial+=1;}
+        }
+        g.advance(&c,at,None).unwrap();
+    }
+    assert!(partial>0,"集日必须见到可采集的散装粮食部分归户");
+}
+
+#[test]
 fn cross_town_packing_matches_the_actual_loaded_journey(){
     let (c,mut g,_)=open();
     let open=c.parameters.market.hours(g.minute,c.day).0;

@@ -241,8 +241,7 @@ impl Game{
         let mut pantry:Vec<(crate::index::Good,i128)>=Vec::new();
         // 第一次求购也要看家人的报告，不能等自己挂过单才计全户日需。
         let payer=v.lots.iter().any(|(_,l)|l.place.is_none()&&l.loose&&c.items.get(&l.resource).is_some_and(|it|it.medium));
-        let kin=if commerce||payer||v.lots.iter().any(|(_,l)|l.place.is_none()&&l.loose&&
-            c.items.get(&l.resource).is_some_and(|it|!it.medium&&!it.supply[&v.body.species].is_empty()&&!c.products.drawn[c.products.id[&l.resource].0])){
+        let kin=if commerce||payer||v.lots.iter().any(|(_,l)|work::for_home(&v,l,&c.items,&c.products)){
             let kin=self.household(c,id);
             pantry.reserve(v.lots.len()+kin.iter().map(|k|k.carried.len()).sum::<usize>()+
                 v.recalled.iter().map(|(_,o)|o.stored.len()+o.household.len()).sum::<usize>());
@@ -504,8 +503,7 @@ impl Game{
             }
             if self.metrics.trace.is_some(){
                 if belief.residence==Some(belief.view.site)&&belief.view.lots.iter().any(|(_,l)|
-                    l.place.is_none()&&l.loose&&c.items.get(&l.resource).is_some_and(|it|
-                        it.trade&&!it.medium&&!it.supply[&belief.view.body.species].is_empty()&&!c.products.drawn[c.products.id[&l.resource].0])){
+                    work::for_home(&belief.view,l,&c.items,&c.products)){
                     let b=&belief;
                     let stock:Vec<_>=b.pantry.iter().map(|&(g,n)|(b.products.name(g),n,b.surplus(b.products.name(g)))).collect();
                     let reports:Vec<_>=b.kin.iter().map(|r|(self.actors.name(r.id),r.seen.minute,&r.carried)).collect();
