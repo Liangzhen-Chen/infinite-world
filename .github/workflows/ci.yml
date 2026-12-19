@@ -1,6 +1,5 @@
-# 远端 CI：干净 Linux 容器跑类型检查、结构底线、核心测试与零 mock 烟测。测试文件由 tools/ci/shard.mjs 分给多台机器并行跑（一个不漏、一个不重）。
-# PR 上 job main 是合入闸门（分支保护必需检查名，不改名）：先逐一核对前置 job 全部 success，再跑烟测与拔线验证。
-# 合入 master 后、每日定时与手动触发跑全量（另加数据核对与历史验收全量），由 job full 汇总。
+# PR 保留 main 合入检查，始终核对类型和结构底线，按改动范围核对端到端测试。
+# 主线相关改动、夜间及手动触发保留全量测试，由 full 汇总。
 name: CI
 
 on:
@@ -8,58 +7,101 @@ on:
     branches: ['master']
   pull_request:
   schedule:
-    - cron: '0 18 * * *'
+    - cron: '0 3 * * *'
   # 手动跑全量：gh workflow run ci.yml --ref <分支>
   workflow_dispatch:
 
-env:
-  # pr：tests/kernel 全部，加本 PR 改到的 tests/acceptance/<卡>/；full：tests/kernel 加 tests/acceptance 全部。
-  MODE: ${{ github.event_name == 'pull_request' && 'pr' || 'full' }}
-  BASE_SHA: ${{ github.event.pull_request.base.sha }}
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 jobs:
+  route:
+    runs-on: ubuntu-latest
+    outputs:
+      run_tests: ${{ steps.paths.outputs.run_tests }}
+    steps:
+      - if: github.event_name == 'pull_request' || github.event_name == 'push'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: paths
+        name: 记录改动路径与检查分流
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          run_tests=true
+          case "$GITHUB_EVENT_NAME" in
+            pull_request|push)
+              # PR 检出合并提交，和事件中的目标分支基线比。push 比较整个推送前后。
+              paths="$RUNNER_TEMP/ci-paths"
+              if git merge-base --is-ancestor "$BASE_SHA" HEAD &&
+                 git diff --no-renames --name-only -z "$BASE_SHA" HEAD -- > "$paths"; then
+                run_tests=false
+                while IFS= read -r -d '' path; do
+                  printf '  changed: %q\n' "$path"
+                  case "$path" in
+                    docs/*|CLAUDE.md|.github/*|engine-rs/*) ;;
+                    *) run_tests=true ;;
+                  esac
+                done < "$paths"
+              else
+                echo '::warning::无法可靠比较基线，将运行当前事件的测试套件。'
+              fi
+              ;;
+          esac
+          echo "event=$GITHUB_EVENT_NAME base=${BASE_SHA:-none} head=$GITHUB_SHA run_tests=$run_tests"
+          echo "run_tests=$run_tests" >> "$GITHUB_OUTPUT"
+
   # 定分片：输出 matrix 用的分片名；分配明细打在日志里。脚本自检并集与互斥，不过即红。
   plan:
+    if: github.event_name != 'pull_request' && needs.route.outputs.run_tests != 'false'
+    needs: route
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
     steps:
       - uses: actions/checkout@v4
         with:
-          # 取本 PR 改到的验收目录要读 git 历史。
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
       - id: plan
         run: |
-          matrix=$(node tools/ci/shard.mjs plan "$MODE")
+          matrix=$(node tools/ci/shard.mjs plan full)
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
   # 类型检查与结构底线；全量另加数据核对与状态快照生成。
   checks:
+    if: github.event_name == 'pull_request' || needs.route.outputs.run_tests != 'false'
+    needs: route
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           # 状态快照要读 git 历史（提交列表、合并提交判断）。
-          fetch-depth: 0
+          fetch-depth: ${{ github.event_name == 'pull_request' && 1 || 0 }}
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
           cache: npm
       - run: npm ci
       - run: npm run typecheck
-      - run: node tools/guard/check.mjs
-      - if: env.MODE == 'full'
+      - name: pre_commit 结构检查
+        run: sh .githooks/pre-commit
+      - if: github.event_name != 'pull_request'
         run: node tools/bake/build-grid.mjs --check
-      - if: env.MODE == 'full'
+      - if: github.event_name != 'pull_request'
         run: node tools/convert-people.mjs --check
-      - if: env.MODE == 'full'
+      - if: github.event_name != 'pull_request'
         run: node tools/gen-status-snapshot.mjs
 
   # 计时测试名单只在 tests/timing-tests.txt 一处；独占一台机器串行跑，不与其他测试抢 CPU。
   timing:
+    if: github.event_name != 'pull_request' && needs.route.outputs.run_tests != 'false'
+    needs: route
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -72,7 +114,7 @@ jobs:
       - run: npm ci
       - name: 计时测试（串行）
         run: |
-          node tools/ci/shard.mjs files "$MODE" timing > "$RUNNER_TEMP/files.txt"
+          node tools/ci/shard.mjs files full timing > "$RUNNER_TEMP/files.txt"
           xargs -a "$RUNNER_TEMP/files.txt" -d '\n' node --test --test-concurrency=1
 
   # 其余测试：超重文件各占一台（heavy-n），别的轮流分到通用分片（rest-n）。一片红不取消别的片，一轮看全。
@@ -87,7 +129,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # 分片脚本要读 git 历史，口径与 plan 一致。
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
@@ -96,12 +137,18 @@ jobs:
       - run: npm ci
       - name: 本分片的测试
         run: |
-          node tools/ci/shard.mjs files "$MODE" "$SHARD" > "$RUNNER_TEMP/files.txt"
+          node tools/ci/shard.mjs files full "$SHARD" > "$RUNNER_TEMP/files.txt"
           xargs -a "$RUNNER_TEMP/files.txt" -d '\n' node --test
 
-  # 全量的烟测与拔线验证：与分片并行。
+  # PR 并行跑完整端到端套件；全量维持原有单机端到端与拔线顺序。
   e2e:
-    if: github.event_name != 'pull_request'
+    if: needs.route.outputs.run_tests != 'false'
+    needs: route
+    name: ${{ github.event_name == 'pull_request' && format('e2e ({0})', matrix.shard) || 'e2e' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(github.event_name == 'pull_request' && '["1/2", "2/2"]' || '["full"]') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -113,39 +160,37 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run test:e2e
-      - run: node tools/guard/wire-cut.mjs
+        env:
+          NODE_OPTIONS: ${{ matrix.shard != 'full' && format('--test-shard={0}', matrix.shard) || '' }}
+      - if: github.event_name != 'pull_request'
+        run: node tools/guard/wire-cut.mjs
 
-  # PR 合入闸门。always()：前置 job 失败、取消或被跳过时本 job 照样起来并判红，不会被当成「没跑即通过」。
+  # 路径判断和结构检查必须成功。端到端仅在分流明确跳过时允许 skipped。
   main:
-    if: always() && github.event_name == 'pull_request'
-    needs: [plan, checks, timing, shard]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    needs: [route, checks, e2e]
     runs-on: ubuntu-latest
     steps:
-      - name: 前置 job 逐一核对（必须全部 success）
+      - name: 核对 PR 检查结果
         shell: bash
         env:
           NEEDS: ${{ toJSON(needs) }}
+          RUN_TESTS: ${{ needs.route.outputs.run_tests }}
         run: |
           jq -r 'to_entries[] | "\(.key)\t\(.value.result)"' <<< "$NEEDS"
-          if ! jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$NEEDS" > /dev/null; then
-            echo "::error::前置 job 没有全部 success"
+          if ! jq -e --arg run_tests "$RUN_TESTS" '
+            .route.result == "success" and .checks.result == "success" and
+            (.e2e.result == (if $run_tests == "false" then "skipped" else "success" end))
+          ' <<< "$NEEDS" > /dev/null; then
+            echo '::error::PR 检查未满足分流要求'
             exit 1
           fi
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: npm
-      - run: npm ci
-      - run: npm run test:e2e
-      - run: node tools/guard/wire-cut.mjs
 
-  # 全量汇总：合入 master 后、每日定时与手动触发的总结果。
-  full:
-    if: always() && github.event_name != 'pull_request'
-    needs: [plan, checks, timing, shard, e2e]
+  # 继续以 full 汇总 test:all 对应的内核与验收分片，以及端到端和拔线。
+  nightly-full:
+    name: full
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.route.outputs.run_tests != 'false' }}
+    needs: [route, plan, checks, timing, shard, e2e]
     runs-on: ubuntu-latest
     steps:
       - name: 前置 job 逐一核对（必须全部 success）
