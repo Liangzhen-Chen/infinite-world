@@ -1,4 +1,4 @@
-use super::{Action,Belief,Game,County,Plan,Selection,Trip,UNIT,ratio,ceiling,exchange::bid_total};
+use super::{Action,Belief,Game,County,Plan,Selection,Trip,UNIT,ratio,ceiling};
 use crate::{body::curve,data::{Direction,Recipe},index::{Good,Site},memory::{Order,Trace},trade::Quote};
 
 #[derive(Default)]
@@ -44,13 +44,19 @@ impl Game{
         }
         let r=&mut self.actors.get_mut(id).unwrap().recall;
         r.job=job.filter(|j|j.expires>now);
-        if heard.is_empty(){return;}
+        if !market{return;}
         heard.sort_unstable();
-        for (key,qty) in heard{
+        if c.parameters.market.hours(now,c.day).1.is_some(){
+            r.orders.retain(|(key,_,_)|heard.binary_search_by_key(key,|e|e.0).is_ok());
+        }
+        for group in heard.chunk_by(|a,b|a.0==b.0){
+            let key=group[0].0;
+            let qty=group.iter().map(|(_,q)|*q).sum::<i64>();
             match r.orders.binary_search_by_key(&key,|e|e.0){
                 Ok(k)=>{
                     let (_,q,t)=&mut r.orders[k];
-                    if t.minute==now{*q+=qty;}else{*q=qty;t.revisit(&c.parameters,now);}
+                    *q=qty;
+                    t.revisit(&c.parameters,now);
                 }
                 Err(k)=>r.orders.insert(k,(key,qty,Trace{minute:now,repeats:0})),
             }
@@ -60,7 +66,7 @@ impl Game{
 
 impl Belief<'_>{
     fn wants(&self,g:Good)->i128{
-        self.recall.wants.iter().chain(self.recall.kin.iter().filter(|k|k.seen.fresh(self.parameters,self.view.minute))
+        self.recall.wants.iter().chain(self.kin.iter()
             .flat_map(|k|&k.wants)).filter(|(id,_)|*id==g).map(|(_,n)|*n as i128).max().unwrap_or(0)
     }
     pub(super) fn feeling(&self,resource:&str)->bool{
@@ -83,8 +89,7 @@ impl Belief<'_>{
             let piece=relief(resource);
             if piece<=0{continue;}
             food=true;
-            let stock=v.lots.iter().map(|(_,l)|relief(&l.resource)*l.qty).sum::<i128>()
-                +v.recalled.iter().flat_map(|(_,o)|&o.stored).map(|l|relief(&l.resource)*l.balance).sum::<i128>();
+            let stock=self.pantry.iter().map(|&(g,qty)|relief(self.products.name(g))*qty).sum::<i128>();
             let over=stock-ratio(daily,self.recall.buffer.unwrap(),UNIT) as i128;
             spare=spare.min(over.max(0)/piece);
         }
@@ -254,18 +259,6 @@ impl Belief<'_>{
         None
     }
 
-    fn ask(&self,name:&str,coin:&str,qty:i128)->Option<i128>{
-        let wallet=self.owned(coin);
-        if let Some(q)=self.prior(name,coin,qty,true){return Some(q);}
-        if wallet==0&&!self.recall.deals.iter().any(|d|d.currency==coin)&&!self.view.offers.iter().any(|o|!o.mine&&o.want==coin){return None;}
-        let b=&self.view.body;
-        let n=b.needs.iter().enumerate().filter_map(|(i,n)|{
-            let piece=ratio(*self.items[name].supply[&b.species].get(&n.id)?,UNIT,n.reserve);
-            (piece>0).then(||self.buffer(i,piece))
-        }).min().unwrap_or_else(||self.owned(name).max(ceiling(self.recall.buffer.unwrap().into(),UNIT) as i128));
-        Some(bid_total(wallet.max(1),qty,n.max(qty),None,UNIT))
-    }
-
     pub(super) fn market_trip(&self,intent:&mut Intent,felt:bool,close:Option<i64>)->Option<Plan>{
         let market=self.recall.market?;
         let v=&self.view;
@@ -286,7 +279,7 @@ impl Belief<'_>{
             let good=self.products.id[name];
             if it.supply[&v.body.species].is_empty()&&!self.recall.orders.iter().any(|(k,_,t)|*k==good&&t.fresh(self.parameters,v.minute)){continue;}
             let spare=self.surplus(name);
-            if spare<=0||self.recall.stall.iter().any(|(k,n)|*k==good&&*n as i128>=spare){continue;}
+            if spare<=0||self.recall.stall.iter().chain(self.kin.iter().flat_map(|r|&r.stall)).any(|(k,n)|*k==good&&*n as i128>=spare){continue;}
             if self.location!=market{
                 if l.place.is_none(){return self.trips.iter().find(|t|t.site==market).map(Self::go);}
                 if fetch.is_none(){fetch=self.pick(name,spare);}

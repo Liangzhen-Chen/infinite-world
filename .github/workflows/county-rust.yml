@@ -21,6 +21,7 @@ jobs:
           node-version: '24'
       - run: npm ci --prefix ..
       - run: node offline/day0.mjs
+      - run: node offline/opportunities.mjs
       - run: node offline/check-household.mjs
       - run: node offline/compare-counter.mjs
       - run: node offline/counter-sample.mjs

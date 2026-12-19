@@ -42,13 +42,16 @@ impl Session {
                 ||a.wake.is_some()&&(a.lost||a.autonomous.is_none())
                 ||a.familiar.iter().any(|s|s.0>=site_count)
                 ||a.observations.iter().any(|o|o.site.0>=site_count||o.minute>now||
+                    o.household.iter().any(|(g,q)|g.0>=goods||*q<0)||
                     o.stocks.iter().any(|(tap,q)|tap.0>=c.geo.sources.len()||*q<0))
                 ||a.trials.iter().any(|e|e.site.0>=site_count||e.need>=b.needs.len()||!c.items.contains_key(&e.resource))
                 ||a.recall.job.is_some_and(|j|j.site.0>=site_count||j.give.0>=goods||j.want.0>=goods||j.count<=0||j.qty<=0||j.seq>point.offer_seq)
                 ||a.recall.orders.iter().any(|(k,n,t)|k.0>=goods||*n<=0||t.minute>now)
                 ||a.recall.stall.iter().chain(&a.recall.wants).any(|(k,n)|k.0>=goods||*n<0)
                 ||a.recall.goal.is_some_and(|(site,need)|site.0>=site_count||need>=b.needs.len())
-                ||a.recall.kin.iter().any(|k|k.id.0>=c.agent_names.len()||k.daily.len()!=b.needs.len())
+                ||a.recall.kin.iter().any(|k|k.id.0>=c.agent_names.len()||k.daily.len()!=b.needs.len()||
+                    k.carried.iter().any(|(g,q)|g.0>=goods||*q<0)||
+                    k.asks.iter().chain(&k.bids).chain(&k.stall).chain(&k.wants).any(|(g,q)|g.0>=goods||*q<0))
                 ||a.recall.deals.iter().any(|d|d.pieces<1||d.amount<1||d.minute>now||d.site.0>=site_count)
                 ||b.species!=initial.species||b.speed!=initial.speed||b.mass!=initial.mass
                 ||b.capacity!=initial.capacity||b.stomach!=initial.stomach||b.factors!=initial.factors

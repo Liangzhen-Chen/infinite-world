@@ -95,7 +95,12 @@ impl Game {
         let site=a.location;
         let stocks=self.sources(c,site).map(|s|(s.tap,s.available)).collect();
         let stored=self.ledger.held(id).filter(|(_,l)|l.place.as_ref()==Some(&a.site))
-            .map(|(_,l)|Stored{resource:l.resource.clone(),purpose:l.purpose.clone(),balance:l.qty}).collect();
+            .map(|(_,l)|Stored{resource:l.resource.clone(),purpose:l.purpose.clone(),balance:l.qty,spendable:l.spendable}).collect();
+        let household=if a.home.as_ref()==Some(&a.site){
+            a.body.household.iter().flat_map(|holder|self.ledger.held(holder))
+                .filter(|(_,l)|l.place.as_ref()==Some(&a.site)&&l.spendable)
+                .filter_map(|(_,l)|Some((*c.products.id.get(&l.resource)?,l.qty))).collect()
+        }else{Vec::new()};
         let observations=&mut self.actors[i].observations;
         match observations.binary_search_by_key(&site,|o|o.site){
             Ok(k)=>{
@@ -104,8 +109,9 @@ impl Game {
                 old.minute=self.minute;
                 old.stocks=stocks;
                 old.stored=stored;
+                old.household=household;
             }
-            Err(k)=>observations.insert(k,Observation{site,minute:self.minute,encounters:0,stocks,stored})
+            Err(k)=>observations.insert(k,Observation{site,minute:self.minute,encounters:0,stocks,stored,household})
         }
     }
 

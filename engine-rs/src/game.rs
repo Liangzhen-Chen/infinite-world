@@ -49,10 +49,11 @@ pub struct Observation {
     pub site:Site,
     pub stocks:Vec<(Tap,i128)>,
     pub stored:Vec<Stored>,
+    pub household:Vec<(crate::index::Good,i128)>,
 }
 #[derive(Clone,Serialize,serde::Deserialize)]
 pub struct Stored{
-    pub resource:String,pub purpose:String,pub balance:i128
+    pub resource:String,pub purpose:String,pub balance:i128,pub spendable:bool
 }
 #[derive(Serialize,serde::Deserialize)]
 pub struct Experience{
@@ -195,6 +196,8 @@ impl Game {
             if let Some(wake) = a.wake {self.due.entry(wake).or_default().push(index);}
         }
         self.ledger = ledger;
+        // 冻结开局在登记自主资格之后让同住者互报近况。
+        for id in c.residents.keys(){self.meet(c,id);}
         self.seats = seats;
         self.created = created;
         self.observe(c,&c.avatar);

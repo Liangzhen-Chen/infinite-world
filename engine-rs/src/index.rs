@@ -108,6 +108,7 @@ pub struct Products{
     pub names:Vec<String>,
     pub id:Table<Good>,
     pub drawn:Vec<bool>,
+    pub physical:Table<Good>,
 }
 
 impl Products{
@@ -115,7 +116,8 @@ impl Products{
         let names:Vec<_>=c.items.keys().cloned().collect();
         let id=names.iter().enumerate().map(|(k,n)|(n.clone(),Good(k))).collect();
         let drawn=names.iter().map(|n|c.sources.values().flatten().any(|s|s.product==*n)).collect();
-        Self{names,id,drawn}
+        let physical=names.iter().enumerate().map(|(k,n)|(c.items[n].item.clone(),Good(k))).collect();
+        Self{names,id,drawn,physical}
     }
     pub fn name(&self,g:Good)->&str{&self.names[g.0]}
 }

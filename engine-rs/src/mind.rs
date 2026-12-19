@@ -9,8 +9,11 @@ use crate::{game::Experience,index::Site};
 struct Belief<'a>{
     view:SubjectiveView<'a>,
     products:&'a crate::index::Products,
+    kin:Vec<std::borrow::Cow<'a,crate::memory::Kin>>,
+    pantry:Vec<(crate::index::Good,i128)>,
     scale:i64,
     tools:&'a [String],
+    recipes:&'a Table<crate::data::Recipe>,
     craft:Vec<(&'a str,&'a crate::data::Recipe,i64)>,
     town:Option<Site>,
     picking:Vec<(&'a str,i128)>,
@@ -173,6 +176,29 @@ impl Game{
         let mut harvest=vec![];
         let commerce=a.recall.job.is_some()||!a.recall.orders.is_empty()||!v.offers.is_empty()||
             c.parameters.market.hours(self.minute,c.day).1.is_some();
+        let mut pantry:Vec<(crate::index::Good,i128)>=Vec::new();
+        let kin=if commerce||v.lots.iter().any(|(_,l)|l.place.is_none()&&l.loose&&
+            c.items.get(&l.resource).is_some_and(|it|!it.medium&&!it.supply[&v.body.species].is_empty())){
+            let kin=self.household(c,id);
+            let mut add=|g,q|pantry.push((g,q));
+            for (_,l) in &v.lots{
+                if let Some(&g)=c.products.id.get(&l.resource){add(g,l.qty);}
+            }
+            for (_,o) in &v.recalled{
+                for l in o.stored.iter().filter(|l|l.spendable){
+                    if let Some(&g)=c.products.id.get(&l.resource){add(g,l.balance);}
+                }
+                for &(g,q) in &o.household{add(g,q);}
+            }
+            for k in &kin{for &(g,q) in &k.carried{add(g,q);}}
+            pantry.sort_unstable_by_key(|(g,_)|*g);
+            pantry.dedup_by(|b,a|{
+                if b.0!=a.0{return false;}
+                a.1+=b.1;
+                true
+            });
+            kin
+        }else{vec![]};
         let mut picking=vec![];
         let mut craft=vec![];
         if commerce{
@@ -198,7 +224,7 @@ impl Game{
         }
         let room=v.body.room(self.minute,&c.parameters.emptying);
         let town=c.places[a.work_at(c)].town.as_ref().and_then(|n|c.geo.by_name.get(n)).copied();
-        Ok(Belief{view:v,products:&c.products,scale:c.scale,craft,tools:&c.places[&a.site].tools,town,picking,recall:&a.recall,location:a.location,room,memories:&a.trials,items:&c.items,parameters:&c.parameters,day:c.day,home:a.work_at(c),trips:vec![],routes_ready:false,harvest})
+        Ok(Belief{view:v,kin,pantry,products:&c.products,scale:c.scale,recipes:&c.recipes,craft,tools:&c.places[&a.site].tools,town,picking,recall:&a.recall,location:a.location,room,memories:&a.trials,items:&c.items,parameters:&c.parameters,day:c.day,home:a.work_at(c),trips:vec![],routes_ready:false,harvest})
     }
 
     // 本地已能满足的需要不会使用异地方案。只在缺少本地选项时投影旅程。

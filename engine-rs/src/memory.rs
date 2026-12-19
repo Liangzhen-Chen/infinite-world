@@ -24,8 +24,12 @@ impl Trace{
 pub struct Deal{
     pub site:Site,pub minute:i64,pub sold:bool,pub item:String,pub pieces:i64,pub currency:String,pub amount:i64
 }
-#[derive(Serialize,serde::Deserialize)]
+#[derive(Clone,Serialize,serde::Deserialize)]
 pub struct Kin{
+    pub carried:Vec<(Good,i128)>,
+    pub bids:Vec<(Good,i64)>,
+    pub asks:Vec<(Good,i64)>,
+    pub stall:Vec<(Good,i64)>,
     pub wants:Vec<(Good,i64)>,
     pub id:Person,pub seen:Trace,pub daily:Vec<i64>,
 }
@@ -117,29 +121,61 @@ impl Game{
         trial.seen.revisit(&c.parameters,self.minute);
     }
 
-    // 仅同户、同时在家且清醒的双方交换自述。离家后读报告保留的当时耗量。
-    pub fn meet(&mut self,c:&County,id:&str){
-        let a=&self.actors[id];
-        if a.home.as_ref()!=Some(&a.site)||a.body.household.is_empty(){return;}
-        let me=self.actors.id(id);
-        let people:Vec<_>=self.occupants[&a.site].iter().filter_map(|name|{
+    // 当面沟通只投影家人自己知道的存货，不能查询放在别处的货堆。
+    fn report(&self,c:&County,listener:Person,speaker:Person)->Kin{
+        let b=&self.actors[speaker];
+        let name=self.actors.name(speaker);
+        let daily=self.actors[listener].body.needs.iter().map(|need|{
+            b.body.needs.iter().find(|n|n.id==need.id)
+                .map_or(0,|n|ratio(ratio(n.awake,n.reserve,UNIT),UNIT,need.reserve))
+        }).collect();
+        let mut carried:Vec<_>=self.ledger.held(name).filter(|(_,l)|l.spendable&&l.place.as_ref().is_none_or(|p|p==&b.site))
+            .filter_map(|(_,l)|Some((*c.products.id.get(&l.resource)?,l.qty))).collect();
+        for o in &b.observations{
+            if o.site==b.location||!(Trace{minute:o.minute,repeats:o.encounters}).fresh(&c.parameters,self.minute){continue;}
+            carried.extend(o.stored.iter().filter(|l|l.spendable).filter_map(|l|Some((*c.products.id.get(&l.resource)?,l.balance))));
+        }
+        let mut bids=vec![];
+        let mut asks=vec![];
+        for o in self.offers.values().filter(|o|o.maker==name&&o.expires>self.minute&&o.party.is_none()){
+            bids.push((c.products.id[&o.want],o.want_qty));
+            asks.push((c.products.id[&o.give],o.qty));
+        }
+        Kin{id:speaker,seen:Trace{minute:self.minute,repeats:0},daily,wants:b.recall.wants.clone(),
+            carried,bids,asks,stall:b.recall.stall.clone()}
+    }
+
+    fn housemates(&self,me:Person)->Vec<Person>{
+        let a=&self.actors[me];
+        if a.home.as_ref()!=Some(&a.site)||a.body.household.is_empty(){return vec![];}
+        self.occupants[&a.site].iter().filter_map(|name|{
             let other=self.actors.id(name);
             let b=&self.actors[other];
-            (other!=me&&!b.away()&&a.body.household.iter().any(|h|b.body.household.contains(h))).then_some(other)
-        }).collect();
-        for peer in people{
+            (other!=me&&!b.lost&&b.home.as_ref()==Some(&a.site)&&a.body.household.iter().any(|h|b.body.household.contains(h))).then_some(other)
+        }).collect()
+    }
+
+    pub fn household<'a>(&'a self,c:&County,id:&str)->Vec<std::borrow::Cow<'a,Kin>>{
+        let me=self.actors.id(id);
+        let present=self.housemates(me);
+        let heard=self.actors[me].recall.kin.iter().filter(|r|!present.contains(&r.id)&&r.seen.fresh(&c.parameters,self.minute));
+        heard.map(std::borrow::Cow::Borrowed).chain(present.iter().map(|&peer|
+            std::borrow::Cow::Owned(self.report(c,me,peer)))).collect()
+    }
+
+    // 离家后只能凭分开时听到的自述。反复听到原话不延长记忆。
+    pub fn meet(&mut self,c:&County,id:&str){
+        let me=self.actors.id(id);
+        for peer in self.housemates(me){
             for (listener,speaker) in [(me,peer),(peer,me)]{
-                let daily=self.actors[listener].body.needs.iter().map(|need|{
-                    self.actors[speaker].body.needs.iter().find(|n|n.id==need.id)
-                        .map_or(0,|n|ratio(ratio(n.awake,n.reserve,UNIT),UNIT,need.reserve))
-                }).collect();
-                let wants=self.actors[speaker].recall.wants.clone();
+                let next=self.report(c,listener,speaker);
                 let reports=&mut self.actors[listener].recall.kin;
                 if let Some(entry)=reports.iter_mut().find(|r|r.id==speaker){
-                    entry.seen.revisit(&c.parameters,self.minute);
-                    entry.daily=daily;
-                    entry.wants=wants;
-                }else{reports.push(Kin{id:speaker,wants,daily,seen:Trace{minute:self.minute,repeats:0}});}
+                    if !entry.seen.fresh(&c.parameters,self.minute)||entry.wants!=next.wants||entry.daily!=next.daily||
+                        entry.carried!=next.carried||entry.bids!=next.bids||entry.asks!=next.asks||entry.stall!=next.stall{
+                        *entry=next;
+                    }
+                }else{reports.push(next);}
             }
         }
     }
