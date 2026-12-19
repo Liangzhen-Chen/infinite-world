@@ -27,6 +27,7 @@ impl Session {
                 ||!valid(&self.d.wire,"wire-up-menu-v1",input){return Err(CORRUPT);}
         }
         if point.actors().is_empty(){
+            point.verify_invariants(c).map_err(|_|CORRUPT)?;
             let mut empty=Game::new(c);
             empty.inputs=point.inputs;
             empty.offset=point.offset;
@@ -50,8 +51,7 @@ impl Session {
             !holder.rsplit_once('@').is_some_and(|(id,t)|point.actors().find(id).is_some()&&
                 t.parse::<i64>().is_ok_and(|at|(c.at..=now).contains(&at)))
         }){return Err(CORRUPT);}
-        point.names=point.actors().ids().map(|i|point.actors().name(i).to_owned()).collect();
-        point.restore_ledger(c);
+        point.restore_indexes(c).map_err(|_|CORRUPT)?;
         if point.ledger().issued().iter().any(|(id,n)|point.actors().find(id).is_none()||*n>=(1u64<<53)){return Err(CORRUPT);}
         let mut pieces=std::collections::BTreeSet::new();
         for lot in point.ledger().goods().values().flat_map(|row|row.values()){
@@ -107,7 +107,7 @@ impl Session {
                 ||a.recall.orders.iter().any(|(k,n,t)|k.0>=goods||*n<=0||t.minute>now)
                 ||a.recall.stall.iter().chain(&a.recall.wants).any(|(k,n)|k.0>=goods||*n<0)
                 ||a.recall.goal.is_some_and(|(site,need)|site.0>=site_count||need>=b.needs.len())
-                ||a.recall.kin.iter().any(|k|k.id.0>=point.names.len()||k.id==i||k.seen.minute>now||k.courses.len()!=b.needs.len()||
+                ||a.recall.kin.iter().any(|k|k.id.0>=point.names().len()||k.id==i||k.seen.minute>now||k.courses.len()!=b.needs.len()||
                     k.species!=point.actors()[k.id].body.species||k.courses.iter().any(|n|n.severity<0||n.reserve<0||n.awake<0||n.felt&&n.reserve==0)||
                     k.carried.iter().any(|(g,q)|g.0>=goods||*q<0)||
                     k.asks.iter().chain(&k.bids).chain(&k.stall).chain(&k.wants).any(|(g,q)|g.0>=goods||*q<0))
@@ -156,7 +156,6 @@ impl Session {
                 if at<c.at||at>=(1i64<<53){return Err(CORRUPT);}
             }
         }
-        point.restore_indexes(c).map_err(|_|CORRUPT)?;
         point.verify_invariants(c).map_err(|_|CORRUPT)?;
         Ok(point)
     }

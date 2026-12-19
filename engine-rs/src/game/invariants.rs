@@ -4,7 +4,7 @@ impl Game{
     pub fn verify_invariants(&self,c:&County)->Result<(),String>{
         if self.actors.is_empty(){
             if !self.names.is_empty()||self.birth.is_some()||!self.seats.is_empty()
-                ||serde_json::to_vec(&self.ledger).ok()!=serde_json::to_vec(&Ledger::default()).ok(){
+                ||!self.ledger.is_pristine(){
                 return Err("nonempty genesis".into());
             }
         }else{
@@ -18,6 +18,10 @@ impl Game{
         let mut occupants=Table::<BTreeSet<String>>::new();
         let mut dependent=BTreeSet::new();
         let mut agenda=BTreeMap::new();
+        let mut families=Table::<BTreeSet<Person>>::new();
+        for i in self.actors.ids(){
+            for house in &self.actors[i].body.household{families.entry(house.clone()).or_default().insert(i);}
+        }
         if self.names.len()!=self.actors.ids().count(){return Err("population size".into());}
         for i in self.actors.ids(){
             let id=self.actors.name(i);
@@ -25,6 +29,8 @@ impl Game{
             if self.names[i.0]!=id||c.geo.by_name.get(&a.site)!=Some(&a.location){
                 return Err(format!("location or identity {id}"));
             }
+            let family:BTreeSet<_>=a.body.household.iter().flat_map(|h|families[h].iter().copied()).collect();
+            if family.into_iter().ne(a.family.iter().copied()){return Err(format!("household index {id}"));}
             if !a.lost{occupants.entry(a.site.clone()).or_default().insert(id.to_owned());}
             if (a.lost||a.body.fatal())&&(a.activity.is_some()||a.wake.is_some()){
                 return Err(format!("inactive actor scheduled {id}"));

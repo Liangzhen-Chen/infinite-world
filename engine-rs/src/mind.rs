@@ -667,7 +667,7 @@ impl Game{
                     if household{
                         let me=self.actors().id(id);
                         let kin:Vec<_>=self.family_here(me).filter(|&peer|peer!=me).collect();
-                        let names=self.names.clone();
+                        let names=self.names().clone();
                         for other in kin{self.wake(&names[other.0],self.minute+dt);}
                     }
                     self.recall_mut(id).goal=intent.goal;

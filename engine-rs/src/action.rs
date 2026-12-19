@@ -303,7 +303,7 @@ impl Game {
                 if !c.can_stow(direction,lot,id,a.site(),self.may_take(id,&owner)){return Err("why_not_within_reach");}
                 let qty=lot.qty.min(asked.into());
                 if direction==Direction::Pick{self.pickup_room(c,id,lot,qty)?;}
-                let instance=lot.instance.clone();
+                let individual=lot.instance.is_some();
                 let carry=c.parameters.stow["carryKind"].as_str().ok_or(UNKNOWN)?;
                 let held=match direction{
                     Direction::Put|Direction::Pick=>{
@@ -321,33 +321,18 @@ impl Game {
                             let count=l.qty.min(*n as i128);
                             legs.extend(self.ledger().contents(c,id,other,count)?);
                             legs.push(Leg{from:Source::Lot(id.into(),other.clone()),resource:l.resource.clone(),qty:count,to:None});
-                            if let Some(inst)=&l.instance{instances.push((other,inst.clone()));}
+                            if l.instance.is_some(){instances.push(other);}
                         }
                         legs.push(Leg{from:Source::Lot(owner,key.clone()),resource:lot.resource.clone(),qty,to:None});
                         for leg in &mut legs{leg.to=Some(dest.clone());}
                         self.post(c,&legs)?;
-                        for (k,inst) in instances{
-                            self.set_holding(c,target,k,None)?;
-                            self.holdings_mut(id).retain(|e|e["subject"]!=inst);
-                        }
+                        for k in instances{self.set_holding(c,id,target,k,None)?;}
                         (!put).then(||carry.to_owned())
                     }
                     Direction::Wear=>Some(c.wearable(lot).ok_or(DENIED)?.to_owned()),
                     Direction::Doff|Direction::Takeout=>Some(carry.to_owned()),
                 };
-                if let Some(instance)=instance{
-                    let recipient=to.as_deref().unwrap_or(id);
-                    self.set_holding(c,recipient,&key,held.clone())?;
-                    let template=held.as_ref().map(|_|{
-                        self.created.get(&instance).and_then(|r|r.get("template")).cloned()
-                            .unwrap_or_else(||json!(c.items[&self.ledger().goods()[recipient][&key].resource].item))
-                    });
-                    let holdings=self.holdings_mut(id);
-                    holdings.retain(|e|e["subject"]!=instance);
-                    if let Some(kind)=held{
-                        holdings.push(json!({"subject":instance,"kind":kind,"template":template}));
-                    }
-                }
+                if individual{self.set_holding(c,id,to.as_deref().unwrap_or(id),&key,held)?;}
                 if let Some(house)=to.as_deref().filter(|&h|h!=id){
                     self.handed(c,id,house);
                 }

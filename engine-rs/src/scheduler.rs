@@ -20,7 +20,7 @@ impl Game{
     // 不占库存，也不把开工时看见的批号当作唯一来源。保留当前分钟其他人的结算和决策。
     pub(crate) fn check_dependencies(&mut self,c:&County,watch:Option<&str>,settled:&mut Option<Outcome>)->Result<(),Refusal>{
         if self.dependent().is_empty(){return Ok(());}
-        let names=self.names.clone();
+        let names=self.names().clone();
         let mut pending=self.dependent().clone();
         while let Some(i)=pending.pop_first(){
             let id=&names[i.0];
@@ -58,7 +58,7 @@ impl Game{
 
     fn individual(&mut self,c:&County,i:Person,phase:&str)->Result<Value,Refusal>{
         self.metabolic(c,i)?;
-        let names=self.names.clone();
+        let names=self.names().clone();
         let id=&names[i.0];
         if phase=="settle"{
             if self.actors()[i].activity().is_none(){return Ok(json!({}));}
@@ -95,7 +95,7 @@ impl Game{
 
     fn round(&mut self,c:&County,watch:Option<&str>,settled:&mut Option<Outcome>)->Result<(),Refusal>{
         let now=self.minute;
-        let names=self.names.clone();
+        let names=self.names().clone();
         let sort=crate::phases::Phase::Order.start();
         let mut order:Vec<_>=self.due().range(..=now).flat_map(|(_,batch)|batch.iter().copied()).collect();
         let hearing=self.audible();
@@ -179,7 +179,7 @@ impl Game{
                     for i in self.actors().ids(){
                         let version=self.ledger().revision();
                         if at%tick==0{self.metabolic(c,i)?;}
-                        if at%growth==0 && self.actors()[i].reshape.is_some(){self.reshape_tick(c,&self.names.clone()[i.0])?;}
+                        if at%growth==0 && self.actors()[i].reshape.is_some(){self.reshape_tick(c,&self.names().clone()[i.0])?;}
                         if self.ledger().revision()!=version{self.check_dependencies(c,watch,&mut settled)?;}
                     }
                 }

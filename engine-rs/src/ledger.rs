@@ -60,7 +60,6 @@ impl<T> Accounts<T>{
         rows.sort_unstable_by(|a,b|a.0.cmp(b.0));
         rows.into_iter()
     }
-    #[cfg(test)]
     pub fn is_empty(&self)->bool{self.0.is_empty()}
 }
 impl<'a,T> IntoIterator for &'a Accounts<T>{
@@ -111,15 +110,9 @@ fn stage<'a>(goods:&'a Accounts<Lot>,owner:&str)->Vec<Batch<'a>>{
     row.iter().map(|(key,l)|Batch{key:Cow::Borrowed(key),lot:Some(Cow::Borrowed(l))}).collect()
 }
 
-pub(crate) struct Wear{
-    pub issued:u64,
-    pub updates:Vec<(String,i64)>,
-    pub split:Vec<(String,String,Lot)>,
-}
-
 impl Ledger {
-    pub(crate) fn post_take(&mut self,c:&County,id:&str,legs:&[Leg],day:i64,wear:Wear)->Result<(),Refusal>{
-        let Wear{issued,updates,split}=wear;
+    pub(crate) fn post_take(&mut self,c:&County,id:&str,legs:&[Leg],day:i64,wear:crate::wear::Wear)->Result<(),Refusal>{
+        let (issued,updates,split)=wear.parts();
         self.post(c,legs)?;
         if updates.is_empty()&&split.is_empty(){return Ok(());}
         let row=self.goods.get_mut(id).expect("worn vessels");
@@ -133,6 +126,12 @@ impl Ledger {
         }
         self.changed(c,id,true);
         Ok(())
+    }
+
+    pub(crate) fn is_pristine(&self)->bool{
+        self.goods.is_empty()&&self.reserves.is_empty()&&self.outflow.is_empty()&&self.production.is_empty()
+            &&self.next==0&&self.issued.is_empty()&&self.ground.is_empty()&&self.versions.is_empty()
+            &&self.revision==0&&self.packed.borrow().is_empty()
     }
 
     pub(crate) fn goods(&self)->&Accounts<Lot>{&self.goods}
@@ -226,11 +225,11 @@ impl Ledger {
             self.versions[slot]+=1;
         }
     }
-    pub(crate) fn set_holding(&mut self,c:&County,owner:&str,key:&str,held:Option<String>)->Result<(),Refusal>{
+    pub(crate) fn set_holding(&mut self,c:&County,owner:&str,key:&str,held:Option<String>)->Result<&Lot,Refusal>{
         let lot=self.goods.get_mut(owner).and_then(|row|row.get_mut(key)).ok_or(UNKNOWN)?;
         lot.holding=held;
         self.changed(c,owner,false);
-        Ok(())
+        Ok(&self.goods[owner][key])
     }
 
     pub(crate) fn leave_estate(&mut self,c:&County,id:&str,corpse:&str,site:&str)->Result<(),Refusal>{

@@ -13,13 +13,34 @@ pub struct Offers{
     book:OfferIndex,
 }
 
+// 只有交易准入通过后才构造变更。Game 不向其它模块借出可写的挂单、序号或索引。
+pub(crate) struct Change<'a>(Edit<'a>);
+enum Edit<'a>{
+    Publish(Offer),
+    Remove{key:&'a str,pause:bool},
+    Extend{key:&'a str,expires:i64},
+}
+impl Change<'_>{
+    pub(crate) fn apply(self,orders:&mut Offers,people:&Population,seq:&mut u64){
+        match self.0{
+            Edit::Publish(o)=>{
+                assert_eq!(o.seq,*seq+1);
+                *seq=o.seq;
+                orders.publish(people,o);
+            }
+            Edit::Remove{key,pause}=>orders.remove(people,key,pause),
+            Edit::Extend{key,expires}=>orders.extend(key,expires),
+        }
+    }
+}
+
 impl Offers{
     #[cfg(test)]
     pub(crate) fn corrupt_deadline(&mut self){self.book.until.clear();}
 
     pub(crate) fn book(&self)->&OfferIndex{&self.book}
 
-    pub(crate) fn publish(&mut self,people:&Population,o:Offer){
+    fn publish(&mut self,people:&Population,o:Offer){
         if let Some(root)=o.thread.as_ref().and_then(|k|self.rows.get_mut(k)).filter(|root|root.maker!=o.maker){
             let speaker=people.id(&o.maker);
             let word=Word{speaker,began:o.start,qty:o.qty,want:o.want_qty,paused:false};
@@ -30,7 +51,7 @@ impl Offers{
         self.rows.insert(o.id.clone(),o);
     }
 
-    pub(crate) fn remove(&mut self,people:&Population,key:&str,pause:bool){
+    fn remove(&mut self,people:&Population,key:&str,pause:bool){
         let Some(o)=self.rows.remove(key) else{return};
         self.book.remove(people,&o);
         if pause{
@@ -51,7 +72,7 @@ impl Offers{
         expired
     }
 
-    pub(crate) fn extend(&mut self,key:&str,expiry:i64){
+    fn extend(&mut self,key:&str,expiry:i64){
         let o=self.rows.get_mut(key).unwrap();
         let bucket=self.book.until.get_mut(&o.expires).unwrap();
         let tag=bucket.take(key).unwrap();
@@ -461,15 +482,11 @@ impl Game {
             .max_by(|(ka,a),(kb,b)|a.qty.cmp(&b.qty).then(kb.cmp(ka)))
     }
 
-    pub fn expire(&mut self){
-        self.remove_expired();
-    }
-
     pub fn withdraw(&mut self,id:&str) {
         self.expire();
         let i=self.actors().id(id);
         while let Some(key)=self.book().own.get(&i).or_else(||self.book().talk.get(&i)).and_then(|v|v.first()).cloned(){
-            self.remove_offer(&key,true);
+            self.apply_listing(Change(Edit::Remove{key:&key,pause:true}));
             self.metrics.away+=1;
         }
     }
@@ -481,7 +498,7 @@ impl Game {
         let market=a.recall.market.map(|_|c.parameters.market.hours(self.minute,c.day).0);
         let Some(next)=mark.into_iter().chain(market).filter(|&at|at>by+1).min() else{return Ok(());};
         let keys:Vec<_>=self.posted(self.actors().id(id)).filter(|o|
-            o.party.is_none()&&&o.place==a.site()&&o.expires<=by).map(|o|o.id.clone()).collect();
+            o.party.is_none()&& &o.place==a.site()&&o.expires<=by).map(|o|o.id.clone()).collect();
         for key in keys{
             if let Err(reason)=self.change_listing(c,id,Some(&key),Some(next+1-self.minute)){
                 if !crate::ledger::precondition(reason){return Err(reason);}
@@ -544,7 +561,7 @@ impl Game {
         let o=self.offers().get(key).filter(|o|o.maker==id).ok_or(DENIED)?;
         let Some(minutes)=minutes else{
             self.metrics.cancelled+=1;
-            self.remove_offer(key,true);
+            self.apply_listing(Change(Edit::Remove{key,pause:true}));
             return Ok(());
         };
         if o.party.is_some(){return Err("why_word_not_renewable");}
@@ -555,7 +572,7 @@ impl Game {
         let expiry=deadline(now,minutes)?;
         let prior=o.expires;
         if expiry<=prior{return Err(INVALID);}
-        self.extend_offer(key,expiry);
+        self.apply_listing(Change(Edit::Extend{key,expires:expiry}));
         self.metrics.renew+=1;
         if self.metrics.trace.is_some(){eprintln!("EXCHANGE {}",json!([now,id,"offer.renew",key,prior,expiry]));}
         Ok(())
@@ -605,7 +622,7 @@ impl Game {
                     self.post(c,&legs)?;
                     #[cfg(test)]
                     if self.fail_exchange {panic!("injected after payment before removing offer");}
-                    self.remove_offer(&o.id,false);
+                    self.apply_listing(Change(Edit::Remove{key:&o.id,pause:false}));
                     self.metrics.accept+=1;
                     if self.metrics.trace.is_some(){eprintln!("EXCHANGE {}",json!([now,id,op,o.id,o.maker,o.give,o.qty,o.want,o.want_qty]));}
                     self.exchange_news(c,id,&o.maker);
@@ -644,7 +661,7 @@ impl Game {
         if want_qty<1 || lot.resource==want || !c.items.get(&want).is_some_and(|i|i.trade){return Err(DENIED);}
         if old.as_ref().is_some_and(|o|o.want!=lot.resource){return Err(DENIED);}
         let give=lot.resource.clone();
-        if let Some(o)=old.as_ref().filter(|o|o.party.as_deref()==Some(id)){self.remove_offer(&o.id,true);}
+        if let Some(o)=old.as_ref().filter(|o|o.party.as_deref()==Some(id)){self.apply_listing(Change(Edit::Remove{key:&o.id,pause:true}));}
         let seq=self.offer_seq()+1;
         let tag=format!("offer_{seq}");
         let offer=Offer{pair:Some(GoodsPair::new(c,&give,&want)),publisher:Some(self.actors().id(id)),checked:Default::default(),
@@ -664,7 +681,7 @@ impl Game {
         if offer.goods().wants_money{
             self.recall_mut(id).currencies.insert(offer.goods().want);
         }
-        self.publish(offer);
+        self.apply_listing(Change(Edit::Publish(offer)));
         self.metrics.peak_open=self.metrics.peak_open.max(self.offers().len());
         if party.is_some(){self.metrics.counter+=1;}else{self.metrics.post+=1;}
         Ok(json!({}))

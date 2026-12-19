@@ -17,7 +17,18 @@ pub struct Rule{
     pub per:i64,pub into:String,pub qty:i64,infix:String,
 }
 
-use crate::ledger::Wear;
+// 拆批只由上述磨损规则产生。调用方不能构造任意批次交给账本。
+pub(crate) struct Wear{
+    issued:u64,
+    updates:Vec<(String,i64)>,
+    split:Vec<(String,String,crate::ledger::Lot)>,
+}
+
+impl Wear{
+    pub(crate) fn parts(self)->(u64,Vec<(String,i64)>,Vec<(String,String,crate::ledger::Lot)>){
+        (self.issued,self.updates,self.split)
+    }
+}
 
 impl Game{
     // 器具碎裂前只问本人知道的数量，家中的旧观察和家人口述均可能失效。
@@ -109,16 +120,13 @@ impl Game{
         }else{legs.push(leg);}
         let worn=updates.len()+split.len()+losses.len();
         let holdings:Vec<_>=split.iter().map(|(_,_,lot)|serde_json::json!({"subject":lot.instance,"kind":lot.holding,"template":c.items[&lot.resource].item})).collect();
-        self.post_take(c,id,&legs,Wear{issued,updates,split})?;
+        self.post_take(c,id,&legs,Wear{issued,updates,split},holdings,losses.iter_mut().filter_map(|(inst,_,_)|inst.take()))?;
         #[cfg(test)]
         if !losses.is_empty(){eprintln!("BREAK {} {id} {} spilled={spill}",self.minute,losses.len());}
         self.metrics.worn+=worn as u64;
         self.metrics.broken+=losses.len() as u64;
         self.metrics.spilled+=spill as u64;
-        for holding in holdings{self.holdings_mut(id).push(holding);}
-
-        for (inst,g,had) in losses{
-            if let Some(inst)=inst{self.holdings_mut(id).retain(|e|e["subject"]!=inst);}
+        for (_,g,had) in losses{
             let recall=self.recall_mut(id);
             if let Some((_,n))=recall.wants.iter_mut().find(|(k,_)|*k==g){*n=(*n).max(had);}
             else{recall.wants.push((g,had));}

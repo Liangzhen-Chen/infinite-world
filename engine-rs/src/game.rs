@@ -170,7 +170,7 @@ pub struct Game {
     pub offset: usize,
     pub birth: Option<Table<String>>,
     #[serde(skip)]
-    pub names:std::sync::Arc<[String]>,
+    names:std::sync::Arc<[String]>,
     #[serde(skip)]
     pub metrics:crate::metrics::Counts,
     actors: Population,
@@ -237,6 +237,7 @@ impl Game {
         }
     }
 
+    pub(crate) fn names(&self)->&std::sync::Arc<[String]>{&self.names}
     pub fn actors(&self)->&Population{&self.actors}
     pub fn ledger(&self)->&Ledger{&self.ledger}
     pub fn occupants(&self)->&Table<BTreeSet<String>>{&self.occupants}
@@ -244,18 +245,17 @@ impl Game {
     pub fn dependent(&self)->&BTreeSet<Person>{&self.dependent}
     pub fn offers(&self)->&Offers{&self.offers}
     pub fn book(&self)->&crate::trade::OfferIndex{self.offers.book()}
-    pub(crate) fn publish(&mut self,o:crate::trade::Offer){
-        assert_eq!(o.seq,self.offer_seq+1);
-        self.offer_seq=o.seq;
-        self.offers.publish(&self.actors,o);
+    pub(crate) fn apply_listing(&mut self,change:crate::trade::Change<'_>){
+        change.apply(&mut self.offers,&self.actors,&mut self.offer_seq);
     }
-    pub(crate) fn remove_offer(&mut self,key:&str,pause:bool){self.offers.remove(&self.actors,key,pause);}
-    pub(crate) fn remove_expired(&mut self){
+
+    pub fn expire(&mut self){
         self.metrics.expired+=self.offers.expire(&self.actors,self.minute);
     }
-    pub(crate) fn extend_offer(&mut self,key:&str,expiry:i64){self.offers.extend(key,expiry);}
-    pub(crate) fn restore_ledger(&mut self,c:&County){self.ledger.restore_indexes(c);}
+
     pub(crate) fn restore_indexes(&mut self,c:&County)->Result<(),Refusal>{
+        self.names=self.actors.ids().map(|i|self.actors.name(i).to_owned()).collect();
+        self.ledger.restore_indexes(c);
         self.index_actors();
         self.offers.restore(c,&self.actors,&self.names,self.offer_seq,self.minute)
     }
@@ -399,15 +399,27 @@ impl Game {
     pub(crate) fn post(&mut self,c:&County,legs:&[Leg])->Result<(),Refusal>{
         self.ledger.post(c,legs)
     }
-    pub(crate) fn post_take(&mut self,c:&County,id:&str,legs:&[Leg],wear:crate::ledger::Wear)->Result<(),Refusal>{
-        self.ledger.post_take(c,id,legs,self.minute/c.day,wear)
+    pub(crate) fn post_take(&mut self,c:&County,id:&str,legs:&[Leg],wear:crate::wear::Wear,
+        added:Vec<Value>,lost:impl Iterator<Item=String>)->Result<(),Refusal>{
+        self.ledger.post_take(c,id,legs,self.minute/c.day,wear)?;
+        let holdings=&mut self.actors.get_mut(id).unwrap().body.holdings;
+        holdings.extend(added);
+        for instance in lost{holdings.retain(|e|e["subject"]!=instance);}
+        Ok(())
     }
-    pub(crate) fn set_holding(&mut self,c:&County,id:&str,key:&str,held:Option<String>)->Result<(),Refusal>{
-        self.ledger.set_holding(c,id,key,held)
+    pub(crate) fn set_holding(&mut self,c:&County,id:&str,owner:&str,key:&str,held:Option<String>)->Result<(),Refusal>{
+        let lot=self.ledger.set_holding(c,owner,key,held)?;
+        let Some(instance)=&lot.instance else{return Ok(())};
+        let holdings=&mut self.actors.get_mut(id).unwrap().body.holdings;
+        holdings.retain(|e|e["subject"]!=*instance);
+        if let Some(kind)=&lot.holding{
+            let template=self.created.get(instance).and_then(|r|r.get("template")).cloned()
+                .unwrap_or_else(||json!(c.items[&lot.resource].item));
+            holdings.push(json!({"subject":instance,"kind":kind,"template":template}));
+        }
+        Ok(())
     }
-    pub(crate) fn holdings_mut(&mut self,id:&str)->&mut Vec<Value>{
-        &mut self.actors.get_mut(id).unwrap().body.holdings
-    }
+
     pub(crate) fn consume(&mut self,c:&County,id:&str,resource:&str,n:i64){
         let a=self.actors.get_mut(id).unwrap();
         let item=&c.items[resource];

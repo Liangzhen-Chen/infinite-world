@@ -213,7 +213,7 @@ impl SubjectiveView<'_> {
                 }
             }
             "offer.post"=>bind("want","goods",&|a,b|a!=b),
-            "offer.counter"=>bind("goods","offer",&|id,resource|self.offers().iter().any(|o|o.id==id && o.want==resource)),
+            "offer.counter"=>bind("goods","offer",&|id,resource|self.offers.iter().any(|o|o.id==id && o.want==resource)),
             _=>{}
         }
     }
