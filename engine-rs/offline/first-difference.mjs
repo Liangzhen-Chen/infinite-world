@@ -6,7 +6,7 @@ import {isDeepStrictEqual} from 'node:util';
 import {c} from './browser.mjs';
 const [rust,js]=process.argv.slice(2);
 const read=path=>createInterface({input:createReadStream(path)});
-const rows=new Map(),counts={},points={},effects=new Map();
+const rows=new Map(),counts={},points={},effects=new Map(),details=new Map();
 const tag=p=>{
   const a=p.action;
   if(!a)return 'idle';
@@ -26,6 +26,7 @@ for await(const line of read(js)){
   assert.ok(!rows.has(key));
   rows.set(key,row.slice(0,5));
   effects.set(key,row[7]);
+  details.set(key,row[8]);
   if(op==='take')firstTake??=row;
 }
 assert.ok(firstTake);
@@ -42,7 +43,7 @@ for await(const line of read(rust)){
   counts[op]=(counts[op]??0)+1;
   const effect=effects.get(k);
   const amount=p.action?.Ingest?.qty??p.action?.Stow?.qty;
-  if(!firstAmount&&effect?.qty!=null&&Number(effect.qty)!==amount)firstAmount={at,id,p,effect};
+  if(!firstAmount&&effect?.qty!=null&&Number(effect.qty)!==amount)firstAmount={at,id,p,effect,detail:details.get(k),rsNeeds:d.needs,hand:d.hand,room:d.room,initial:c.residents[id].body.needs};
   const work=p.action?.Work;
   if(work){
     const src=c.sources[work.point].find(x=>x.stock===work.stock);

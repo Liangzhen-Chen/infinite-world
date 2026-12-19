@@ -23,6 +23,7 @@ pub struct Counts {
     pub with_job:u64,
     pub woke_early:u64,
     pub alarm:u64,
+    pub heard:u64,
     pub due:u64,
     pub idle:u64,
     pub walk:u64,

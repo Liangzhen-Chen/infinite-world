@@ -219,6 +219,17 @@ impl Game{
 }
 
 impl Recall{
+    pub fn market_evidence(&self,p:&Parameters,at:i64)->(bool,bool){
+        let Some(market)=self.market else{return (false,false)};
+        if self.deals.iter().any(|d|d.site==market&&at-d.minute<=p.history){return (true,true);}
+        self.markets.iter().find(|m|m.key==market&&m.time.fresh(p,at))
+            .map_or((false,false),|m|(!m.value.bids.is_empty(),!m.value.asks.is_empty()))
+    }
+
+    pub fn remembers_market(&self,p:&Parameters,at:i64)->bool{
+        self.market_evidence(p,at)!=(false,false)
+    }
+
     pub fn draw(&self,tap:Tap,p:&Parameters,at:i64)->Option<i128>{
         let k=self.stock.binary_search_by_key(&tap,|row|row.key).ok()?;
         let fact=&self.stock[k];

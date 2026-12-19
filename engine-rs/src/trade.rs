@@ -9,6 +9,7 @@ pub struct OfferIndex{
     place:BTreeMap<String,BTreeSet<String>>,
     own:BTreeMap<Person,BTreeSet<String>>,
     talk:BTreeMap<Person,BTreeSet<String>>,
+    hearing:BTreeMap<i64,BTreeSet<String>>,
     until:BTreeMap<i64,BTreeSet<String>>,
 }
 
@@ -19,6 +20,7 @@ impl OfferIndex{
         self.place.entry(o.place.clone()).or_default().insert(o.id.clone());
         self.until.entry(o.expires).or_default().insert(o.id.clone());
         if let Some(to)=&o.party{
+            self.hearing.entry(o.hear).or_default().insert(o.id.clone());
             self.talk.entry(maker).or_default().insert(o.id.clone());
             self.talk.entry(people.id(to)).or_default().insert(o.id.clone());
         }
@@ -35,6 +37,7 @@ impl OfferIndex{
         erase(&mut self.place,&o.place,&o.id);
         erase(&mut self.until,&o.expires,&o.id);
         if let Some(to)=&o.party{
+            erase(&mut self.hearing,&o.hear,&o.id);
             erase(&mut self.talk,&maker,&o.id);
             erase(&mut self.talk,&people.id(to),&o.id);
         }
@@ -100,6 +103,19 @@ impl Game {
     pub fn talks<'a>(&'a self,id:&str)->impl Iterator<Item=&'a Offer>+use<'a>{
         self.book.talk.get(&self.actors.id(id)).into_iter().flatten().map(|k|&self.offers[k])
     }
+    // nextHearing 是独立时钟。说话人离开或撤回时删索引，不能覆盖听者自己的闹钟。
+    pub fn next_hearing(&self)->Option<i64>{
+        self.book.hearing.range(self.minute+1..).next().map(|(&at,_)|at)
+    }
+
+    pub fn audible(&self)->BTreeSet<Person>{
+        self.book.hearing.range(..=self.minute).flat_map(|(_,ids)|ids).filter_map(|key|{
+            let o=&self.offers[key];
+            let to=self.actors.id(o.party.as_deref()?);
+            (self.actors[to].site==o.place&&self.actors[&o.maker].site==o.place).then_some(to)
+        }).collect()
+    }
+
     pub fn waiting(&self,id:&str)->Option<i64>{
         self.talks(id).filter(|o|o.maker==id&&o.expires>self.minute).map(|o|o.expires).min()
     }
@@ -209,6 +225,25 @@ impl Game {
             self.remove_offer(&key);
             self.metrics.away+=1;
         }
+    }
+
+    // 等还价期间只保护即将过期的原号，不用短暂的答话期限重新定价。
+    pub fn hold_listings(&mut self,c:&County,id:&str,by:i64)->Result<(),Refusal>{
+        let a=&self.actors[id];
+        let mark=a.body.alarm(c.day,false,true).map(|d|self.minute+d);
+        let market=a.recall.market.map(|_|c.parameters.market.hours(self.minute,c.day).0);
+        let Some(next)=mark.into_iter().chain(market).filter(|&at|at>by+1).min() else{return Ok(());};
+        let keys:Vec<_>=self.posted(self.actors.id(id)).filter(|o|
+            o.party.is_none()&&o.place==a.site&&o.expires<=by).map(|o|o.id.clone()).collect();
+        for key in keys{
+            let mut s=Selection::default();
+            s.targets.insert("offer".into(),key);
+            s.numbers.insert("minutes".into(),next+1-self.minute);
+            if let Err(reason)=self.trade(c,id,"offer.renew",&s){
+                if !crate::ledger::precondition(reason){return Err(reason);}
+            }
+        }
+        Ok(())
     }
 
     // 与 reconcileBids / reconcileAsks 一致，原地忙完或下一次决策时还可见旧单。
@@ -350,8 +385,6 @@ impl Game {
         self.offers.insert(tag,offer);
         self.metrics.peak_open=self.metrics.peak_open.max(self.offers.len());
         if party.is_some(){self.metrics.counter+=1;}else{self.metrics.post+=1;}
-        // 冻结版 nextHearing 只调度定向还价，公开挂单不会叫醒同地所有人。
-        if let Some(to)=party {self.wake(&to,hear);}
         Ok(json!({}))
     }
 }

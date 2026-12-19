@@ -115,6 +115,7 @@ impl Belief<'_>{
     fn evaluate(&self,intent:&mut work::Intent)->Option<Plan>{
         let v=&self.view;
         let mut choice=None;
+        let mut unmet=false;
         if !v.offers.is_empty(){
             if let Some(until)=v.offers.iter().filter(|o|o.mine&&o.reply).map(|o|o.expires-v.minute).min(){
                 return Some(Plan::Idle(Some(until)));
@@ -124,7 +125,19 @@ impl Belief<'_>{
         for (idx,n) in v.body.needs.iter().enumerate().filter(|(_,n)|n.severity>0&&n.feel.is_some_and(|s|s<=n.severity)){
             if let Some(step)=self.relief(idx,n){step.consider(&mut choice);}
             else if !self.routes_ready{return None;}
-            else if let Some(bid)=self.bid(idx,n){
+            else{
+                // 眼前能补但暂时吃不下、仍愿去试、或记得能白取时，不为此项求购。
+                let helps=|name:&str|self.items.get(name).is_some_and(|it|
+                    it.supply[&v.body.species].get(&n.id).is_some_and(|&q|q>0));
+                if v.lots.iter().any(|(_,l)|helps(&l.resource))||
+                    v.here.iter().any(|s|s.available>0&&helps(&s.row.product))||
+                    self.trips.iter().any(|t|!t.hidden&&(t.common&&t.products.iter().any(|r|helps(r))||
+                        self.memories.iter().any(|m|m.site==t.site&&m.need==idx&&m.seen.fresh(self.parameters,v.minute)&&
+                            m.stuck.is_none_or(|weight|v.body.gravity(idx)>weight)))){continue;}
+                let known=self.memories.iter().filter(|m|m.need==idx&&m.seen.fresh(self.parameters,v.minute)).min_by_key(|m|m.site);
+                if known.is_some_and(|m|self.trips.iter().any(|t|t.products.contains(&m.resource.as_str()))){continue;}
+                unmet=true;
+                let Some(bid)=self.bid(idx,n) else{continue;};
                 match bid{
                     Plan::Negotiate("offer.post",s)=>intent.list(s,self.deadly(n)),
                     other=>return Some(other),
@@ -145,7 +158,7 @@ impl Belief<'_>{
             return Some(step.plan);
         }
         let (_,close)=self.parameters.market.hours(v.minute,self.day);
-        if self.recall.job.is_some()||v.offers.iter().any(|o|!o.mine&&!o.reply)||close.is_some()||!self.recall.orders.is_empty(){
+        if self.recall.job.is_some()||v.offers.iter().any(|o|!o.mine&&!o.reply)||close.is_some()||!self.recall.orders.is_empty()||self.recall.remembers_market(self.parameters,v.minute){
             if !self.routes_ready{return None;}
             if !felt{
                 if let Some((step,job))=self.work_order(){
@@ -155,7 +168,7 @@ impl Belief<'_>{
                 intent.drop_job=true;
                 if let Some(step)=self.supply(){return Some(step);}
             }
-            if let Some(step)=self.market_trip(intent,felt,close){return Some(step);}
+            if let Some(step)=self.market_trip(intent,felt,unmet,close){return Some(step);}
         }
         if delivery.is_some(){
             if !self.routes_ready{return None;}
@@ -175,7 +188,7 @@ impl Game{
         let a=&self.actors[id];
         let v=self.local(c,id);
         let mut harvest=vec![];
-        let commerce=a.recall.job.is_some()||!a.recall.orders.is_empty()||!v.offers.is_empty()||
+        let commerce=a.recall.remembers_market(&c.parameters,self.minute)||a.recall.job.is_some()||!a.recall.orders.is_empty()||!v.offers.is_empty()||
             c.parameters.market.hours(self.minute,c.day).1.is_some();
         let mut pantry:Vec<(crate::index::Good,i128)>=Vec::new();
         let kin=if commerce||v.lots.iter().any(|(_,l)|l.place.is_none()&&l.loose&&
@@ -202,7 +215,7 @@ impl Game{
         }else{vec![]};
         let mut picking=vec![];
         let mut filled=vec![];
-        if commerce&&c.parameters.market.hours(self.minute,c.day).1.is_some(){
+        if commerce&&(c.parameters.market.hours(self.minute,c.day).1.is_some()||a.recall.remembers_market(&c.parameters,self.minute)){
             for (index,&(key,lot)) in v.lots.iter().enumerate(){
                 if lot.place.is_none()||!c.items.get(&lot.resource).is_some_and(|it|!it.fits.is_empty()){continue;}
                 for leg in self.ledger.contents(c,&lot.owner,key,1)?{
@@ -253,7 +266,7 @@ impl Game{
         let a=&self.actors[id];
         self.bearings(c,&mut belief.view);
         let v=&belief.view;
-        let commerce=!belief.craft.is_empty()||!v.offers.is_empty()||belief.recall.job.is_some()||
+        let commerce=belief.recall.remembers_market(&c.parameters,self.minute)||!belief.craft.is_empty()||!v.offers.is_empty()||belief.recall.job.is_some()||
             !belief.recall.orders.is_empty()||belief.parameters.market.hours(v.minute,belief.day).1.is_some();
         let felt=|i:usize|{
             let n=&v.body.needs[i];
@@ -359,6 +372,7 @@ impl Game{
                         Err(e) if crate::ledger::precondition(e)=>{},
                         Err(e)=>return Err(e)
                     }
+                    if let Some(by)=self.waiting(id){self.hold_listings(c,id,by)?;}
                     let wake=self.waiting(id)
                         .or_else(||self.actors[id].body.alarm(c.day,false,true).map(|t|self.minute+t));
                     if let Some(at)=wake{self.wake(id,at);}
@@ -366,7 +380,8 @@ impl Game{
                 Plan::Idle(delay)=>{
                     let next=delay.map(|dt|self.minute+dt);
                     if let Some(at)=next{self.wake(id,at);}
-                    if self.waiting(id).is_none(){self.reconcile(c,id,intent.listings,next)?;}
+                    if let Some(by)=self.waiting(id){self.hold_listings(c,id,by)?;}
+                    else{self.reconcile(c,id,intent.listings,next)?;}
                 }
             }
             return Ok(());

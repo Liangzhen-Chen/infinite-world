@@ -47,7 +47,13 @@ impl Game{
             let _span=crate::phases::Phase::Settlement.start();
             #[cfg(test)]
             let pending=self.actors[i].activity.clone();
+            #[cfg(test)]
+            let before=pending.as_ref().and_then(|a|crate::accounting::before(self,a));
             let result=self.settle(c,id);
+            #[cfg(test)]
+            if let Some(balances)=before{
+                crate::accounting::after(self,id,pending.as_ref().unwrap(),balances,result.as_ref().err().copied());
+            }
             #[cfg(test)]
             if let Err(reason)=&result{
                 eprintln!("SETTLE {} {id} {reason} {}",self.minute,json!(pending));
@@ -70,6 +76,8 @@ impl Game{
         while self.due.first_key_value().is_some_and(|(&t,_)|t<=now){
             order.append(&mut self.due.pop_first().unwrap().1);
         }
+        let hearing=self.audible();
+        order.extend(hearing.iter().copied());
         if order.len()>1{
             order.sort_unstable();
             order.dedup();
@@ -80,19 +88,21 @@ impl Game{
         }
         drop(sort);
         let mut faults=Vec::new();
-        let mut ended=Vec::new();
+        let mut ended=vec![false;order.len()];
         for phase in ["settle","decide"]{
-            for &i in &order{
+            for (k,&i) in order.iter().enumerate(){
                 let id=&names[i.0];
                 let a=&self.actors[i];
                 if phase=="settle"{
                     if !a.activity.as_ref().is_some_and(|x|x.due<=now){continue;}
-                    ended.push(i);
+                    ended[k]=true;
                 }else if a.activity.is_some() || a.lost || a.autonomous.is_none()
-                    || !(ended.contains(&i)||a.wake.is_some_and(|w|w<=now))
+                    || !(ended[k]||hearing.contains(&i)||a.wake.is_some_and(|w|w<=now))
                     || faults.iter().any(|(who,_)|who==id){continue;}
                 if phase=="decide"{
-                    if ended.contains(&i){self.metrics.due+=1;}else{self.metrics.alarm+=1;}
+                    if ended[k]{self.metrics.due+=1;}
+                    else if a.wake.is_some_and(|w|w<=now){self.metrics.alarm+=1;}
+                    else{self.metrics.heard+=1;}
                 }
                 let out=guarded(||self.individual(c,i,phase));
                 match out{
@@ -132,8 +142,7 @@ impl Game{
                 let now=self.minute;
                 let beat=|n:i64|now+n-now%n;
                 let next=self.due.keys().next().copied().unwrap_or(end).max(now+1);
-                let heard=watch.and_then(|id|self.talks(id).filter(|o|o.party.as_deref()==Some(id)&&o.hear>now)
-                    .map(|o|o.hear).min()).unwrap_or(end);
+                let heard=self.next_hearing().unwrap_or(end);
                 let at=end.min(heard).min(next).min(beat(tick)).min(beat(growth)).min(beat(c.day)).min(alarm.unwrap_or(end));
                 self.minute=at;
                 self.expire();

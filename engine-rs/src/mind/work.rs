@@ -379,14 +379,19 @@ impl Belief<'_>{
         None
     }
 
-    pub(super) fn market_trip(&self,intent:&mut Intent,felt:bool,close:Option<i64>)->Option<Plan>{
+    pub(super) fn market_trip(&self,intent:&mut Intent,felt:bool,unmet:bool,close:Option<i64>)->Option<Plan>{
         let market=self.recall.market?;
         let v=&self.view;
-        close?;
+        let (demand,supply)=self.recall.market_evidence(self.parameters,v.minute);
+        let open=close.is_some();
+        if !open&&!demand&&!supply{return None;}
         let coin=v.lots.iter().find(|(_,l)|l.place.is_none()&&l.loose&&self.items.get(&l.resource).is_some_and(|i|i.medium));
         let missing=self.recall.wants.iter().chain(self.kin.iter().flat_map(|k|&k.wants)).any(|(g,_)|self.lacks(*g)>0);
         let journey=self.trips.iter().find(|t|t.site==market);
-        if felt&&coin.is_some(){return self.depart(journey?,true);}
+        if felt&&coin.is_some(){
+            return if unmet&&(open||supply){self.depart(journey?,true)}else{None};
+        }
+        if !open&&!demand{return None;}
         let mut fetch=None;
         let mut home=false;
         if self.location==market||journey.is_some_and(|t|self.affords(t.minutes)){
@@ -395,7 +400,7 @@ impl Belief<'_>{
                 let it=&self.items[name];
                 if !it.trade||it.medium||self.feeling(name){continue;}
                 let food=!it.supply[&v.body.species].is_empty();
-                if !food&&!self.recall.orders.iter().any(|&(k,_,t)|k==g&&t.fresh(self.parameters,v.minute)){continue;}
+                if !food&&(!open||!self.recall.orders.iter().any(|&(k,_,t)|k==g&&t.fresh(self.parameters,v.minute))){continue;}
                 let spare=self.surplus(name);
                 if spare<=0||self.recall.stall.iter().chain(self.kin.iter().flat_map(|r|&r.stall)).any(|(k,n)|*k==g&&*n as i128>=spare){continue;}
                 let carried=v.lots.iter().any(|(_,l)|l.place.is_none()&&l.loose&&l.resource==name);
@@ -413,7 +418,7 @@ impl Belief<'_>{
         if !intent.stall.is_empty(){return None;}
         if home{return self.trips.iter().find(|t|t.place==self.home).map(Self::go);}
         if fetch.is_some(){return fetch;}
-        if felt{return None;}
+        if felt||!open{return None;}
         let trip=journey?;
         if coin.is_some()&&missing||self.visit(){return self.depart(trip,false);}
         None

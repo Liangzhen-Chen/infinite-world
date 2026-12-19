@@ -42,6 +42,11 @@ for(const source of [frozen,prior].filter(Boolean)){
   for(const key of ['slots','market','at','people','minutesPerDay'])assert.deepEqual(b[key],h[key]);
 }
 const totals=new Map();
+const fields=['decisions','work','craft','post','renew','counter','accept'];
+const sum=()=>Object.fromEntries(fields.map(k=>[k,0]));
+const sums={rust:sum(),js:sum()},firstDelta={};
+let offerSeq=0,tradeSeq=0;
+assert.equal(current.counts.size,current.periods.size);
 let over=0,peak=0,profileUs=0,county=0,local=0,wall=0;
 for(const [from,row] of current.periods){
   const f=frozen.periods.get(from),before=prior?.periods.get(from);
@@ -49,7 +54,15 @@ for(const [from,row] of current.periods){
   assert.equal(row.to,to);
   assert.equal(f.to,to);
   assert.equal(c.work,c.take_vessel+c.take_solid);
-  assert.equal(c.alarm+c.due,c.decisions);
+  assert.equal(c.alarm+c.due+c.heard,c.decisions);
+  assert.equal(f.work,f.actions.take??0);
+  assert.equal(f.craft,f.actions.craft??0);
+  assert.equal(f.decisions,f.traceRows);
+  assert.equal(f.decisions,Object.values(f.actions).reduce((a,b)=>a+b,0));
+  assert.equal(f.offerSeq-offerSeq,f.post+f.counter);
+  assert.equal(f.tradeSeq-tradeSeq,f.accept);
+  offerSeq=f.offerSeq;
+  tradeSeq=f.tradeSeq;
   assert.equal(c.decisions,c.walk+c.stow+c.sleep+c.ingest+c.ingest_stock+c.idle+c.work+c.craft);
   if(p){
     profileUs+=p.totalUs;
@@ -60,14 +73,17 @@ for(const [from,row] of current.periods){
   wall+=row.seconds;
   county+=c.county_rows;
   local+=c.local_rows;
-  const fields=['decisions','work','craft','post','renew','counter','accept'];
+  for(const k of fields){
+    sums.rust[k]+=c[k];sums.js[k]+=f[k];
+    if(c[k]!==f[k])firstDelta[k]??={date:row.date,rust:c[k],js:f[k]};
+  }
   const pairs=Object.fromEntries(fields.map(k=>[k,[c[k],f[k]]]));
   console.log(JSON.stringify({date:row.date,market:row.includesMarketOpen,seconds:row.seconds,previousSeconds:before?.seconds,
     worn:c.worn,broken:c.broken,spilled:c.spilled,vessel:c.take_vessel,solid:c.take_solid,takePosted:c.take_posted,craftPosted:c.craft_posted,
-    early:c.woke_early,due:c.due,alarm:c.alarm,county:c.county_rows,visible:c.local_rows,us:row.microsecondsPerPersonDay,rustThenJS:pairs,marketDecisions:[c.at_market,f.atMarket],
+    heard:c.heard,early:c.woke_early,due:c.due,alarm:c.alarm,county:c.county_rows,visible:c.local_rows,us:row.microsecondsPerPersonDay,rustThenJS:pairs,marketDecisions:[c.at_market,f.atMarket],
     withOrders:[c.with_orders,f.withOrders],withJob:[c.with_job,f.withJob],first:f.first,wanted:f.wanted}));
 }
 const parts=profileUs?Object.fromEntries([...totals].sort((a,b)=>b[1]-a[1]).map(([k,t])=>[k,t*100/profileUs])):null;
-console.log(JSON.stringify({over,peak,days:current.periods.size,meanUs:wall*1e6/current.periods.size/h.people,
+console.log(JSON.stringify({sums,firstDelta,over,peak,days:current.periods.size,meanUs:wall*1e6/current.periods.size/h.people,
   countyRowsOnSameDecisions:county,visibleRows:local,profilePct:parts,
   otherPct:parts?100-Object.values(parts).reduce((n,x)=>n+x,0):null}));

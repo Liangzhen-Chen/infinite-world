@@ -75,6 +75,49 @@ fn compare(a:&Actor,g:&Game,c:&County,stats:&mut Table<Portions>){
     stat.reserve+=new-down;
 }
 
+// 用动作前后的实际存量独立验证消耗账。只在本单测线程上采集，不改变调度或写者。
+thread_local!{
+    static DEBITS:std::cell::RefCell<Vec<serde_json::Value>>=const{std::cell::RefCell::new(Vec::new())};
+}
+
+fn balance(g:&Game,from:&Source)->i128{
+    match from{
+        Source::Lot(h,k)=>g.ledger.goods.get(h).and_then(|r|r.get(k)).map_or(0,|l|l.qty),
+        Source::Field(u,k)=>g.ledger.reserves[u][k],
+        Source::Craft=>unreachable!()
+    }
+}
+
+fn row(id:&str,a:&crate::game::Activity)->serde_json::Value{
+    let Action::Ingest{from,resource,qty}=&a.action else{unreachable!()};
+    let op=if matches!(from,Source::Lot(..)){"ingest"}else{"ingest.stock"};
+    json!({"id":id,"op":op,"start":a.started,"due":a.due,"resource":resource,"asked":qty,"actual":null,"code":null})
+}
+
+pub fn before(g:&Game,a:&crate::game::Activity)->Option<(i128,i128)>{
+    if std::thread::current().name()!=Some("accounting::county_day_accounting"){return None;}
+    let Action::Ingest{from,resource,..}=&a.action else{return None};
+    Some((balance(g,from),g.ledger.outflow.get(resource).copied().unwrap_or_default()))
+}
+
+pub fn after(g:&Game,id:&str,a:&crate::game::Activity,(have,out):(i128,i128),error:Option<&str>){
+    let Action::Ingest{from,resource,qty}=&a.action else{unreachable!()};
+    let actual=have-balance(g,from);
+    assert_eq!(actual,g.ledger.outflow.get(resource).copied().unwrap_or_default()-out);
+    let mut r=row(id,a);
+    if let Some(reason)=error{
+        assert_eq!(actual,0);
+        assert_eq!(have,0);
+        assert_eq!(reason,"why_not_enough");
+        r["code"]=json!(crate::ledger::DENIED);
+    }else{
+        assert!(actual>0);
+        assert_eq!(actual,have.min(*qty as i128));
+    }
+    r["actual"]=json!(actual);
+    DEBITS.with(|v|v.borrow_mut().push(r));
+}
+
 #[test]
 fn county_day_accounting(){
     let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
@@ -91,6 +134,13 @@ fn county_day_accounting(){
     let mut pending=Table::<usize>::new();
     let mut servings=Table::new();
     let mut consumed=Table::<i128>::new();
+    let mut planned=Table::<i128>::new();
+    let mut short=Table::<i128>::new();
+    let mut transit=Table::<i128>::new();
+    let mut meals=Vec::new();
+    let mut errors=Vec::new();
+    let mut expected_events=Vec::new();
+    let mut opened=Table::<i128>::new();
     let mut checks=0usize;
     let mut decisions=vec![0;c.agent_names.len()];
     let mut departure=0;
@@ -117,7 +167,7 @@ fn county_day_accounting(){
             if let Some(x)=done{
                 *completions.entry(tag(&x.action).into()).or_default()+=1;
                 if let Action::Ingest{resource,qty,..}=&x.action{
-                    *consumed.entry(resource.clone()).or_default()+=*qty as i128;
+                    *planned.entry(resource.clone()).or_default()+=*qty as i128;
                 }
             }
             if done.is_some()||a.wake.is_some_and(|t|t<=now){current_due.push((i,done.is_some()));}
@@ -125,7 +175,24 @@ fn county_day_accounting(){
         let outcome=g.step(&c,1);
         assert_eq!(outcome["result"],"ok","{outcome}");
         assert_eq!(g.minute,now);
+        let mut refused=std::collections::BTreeSet::new();
+        for r in DEBITS.with(|v|std::mem::take(&mut *v.borrow_mut())){
+            assert_eq!(r["due"],now);
+            let id=r["id"].as_str().unwrap();
+            let key=r["resource"].as_str().unwrap();
+            let actual=r["actual"].as_i64().unwrap() as i128;
+            *consumed.entry(key.into()).or_default()+=actual;
+            *short.entry(key.into()).or_default()+=r["asked"].as_i64().unwrap() as i128-actual;
+            if !r["code"].is_null(){
+                assert!(refused.insert(g.actors.id(id)));
+                errors.push(json!([id,r["start"],now,r["op"],key,r["asked"],r["code"]]));
+                expected_events.push(json!({"seq":g.seq(),"kind":"event","ok":false,"actor":id,"code":r["code"],"reason":"why_not_enough"}));
+            }
+            meals.push(r);
+        }
+        assert_eq!(g.events,expected_events,"unexpected, missing or repeated event at {now}");
         for &(i,was_active) in &current_due{
+            let was_active=was_active&&!refused.contains(&i);
             let a=&g.actors[i];
             decisions[i.0]+=1;
             if was_active{settled+=1;}
@@ -139,6 +206,7 @@ fn county_day_accounting(){
             };
             assert_eq!(x.started,now);
             *starts.entry(tag(&x.action).into()).or_default()+=1;
+            if let Action::Ingest{resource,qty,..}=&x.action{*opened.entry(resource.clone()).or_default()+=*qty as i128;}
             if matches!(x.action,Action::Walk{..}|Action::Sleep){
                 if was_active{overlap+=1;}else{departure+=1;}
             }
@@ -165,6 +233,13 @@ fn county_day_accounting(){
     for i in g.actors.ids(){
         let a=&g.actors[i];
         if let Some(x)=&a.activity{*pending.entry(tag(&x.action).into()).or_default()+=1;}
+        if let Some(x)=&a.activity{
+            if let Action::Ingest{resource,qty,..}=&x.action{
+                assert!(x.due>g.minute);
+                *transit.entry(resource.clone()).or_default()+=*qty as i128;
+                meals.push(row(g.actors.name(i),x));
+            }
+        }
         if a.wake.is_some(){future+=1;}
         observed+=a.observations.iter().map(|o|o.encounters as usize+1).sum::<usize>();
     }
@@ -180,9 +255,27 @@ fn county_day_accounting(){
     assert_eq!(observed,initial+settled+departure);
     assert_eq!(checks,c.residents.len()*c.day as usize);
     assert_eq!(participating,c.residents.len());
-    assert!(g.events.is_empty());
+    assert_eq!(meals.len(),starts["ingest"]);
+    assert_eq!(meals.iter().filter(|r|!r["actual"].is_null()).count(),completions["ingest"]);
+    assert_eq!(settled+errors.len(),completions.values().sum::<usize>());
+    for (resource,qty) in opened{
+        assert_eq!(qty,planned.get(&resource).unwrap_or(&0)+transit.get(&resource).unwrap_or(&0));
+        assert_eq!(planned[&resource],consumed[&resource]+short[&resource]);
+    }
+    println!("AUDIT planned={planned:?} shortage={short:?} in_transit={transit:?} rejected={errors:?}");
     assert_eq!(sum(&c,&g.ledger),before);
     for (resource,qty) in consumed{assert_eq!(g.ledger.outflow[&resource],qty);}
+    let path=std::env::var_os("COUNTY_JS_AUDIT").unwrap_or_else(||"target/day0/frozen-meals.json".into());
+    let reference:serde_json::Value=serde_json::from_slice(&std::fs::read(path).expect("run frozen-cloud with COUNTY_JS_AUDIT first")).unwrap();
+    assert_eq!(reference["errors"],json!(errors),"only independently observed JS refusals are permitted");
+    let order=|r:&serde_json::Value|(r["start"].as_i64().unwrap(),r["id"].as_str().unwrap().to_owned());
+    let mut expected=reference["meals"].as_array().unwrap().clone();
+    for rows in [&mut expected,&mut meals]{
+        rows.sort_by_cached_key(order);
+        assert!(rows.windows(2).all(|w|order(&w[0])!=order(&w[1])));
+    }
+    for (js,rs) in expected.iter().zip(&meals){assert_eq!(js,rs,"first unequal frozen JS / Rust intake");}
+    assert_eq!(expected.len(),meals.len());
     if let Some(path)=std::env::var_os("COUNTY_AUDIT_STATE"){
         std::fs::write(path,serde_json::to_vec(&g).unwrap()).unwrap();
     }
