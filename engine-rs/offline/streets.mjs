@@ -155,10 +155,18 @@ try{
     await walk(market[0]);
     const time=async minutes=>{const a=row('time');await form(a,{},{minutes:Math.min(minutes,a.numbers.minutes.max)});};
     await inspect();await shot('11-market');
-    for(let i=0;i<48&&!row('offer.accept');i++){
+    for(let i=0;i<150&&!row('offer.accept');i++){
       const m=v.scene.marketDay;
       note('market',v.now.minute,m,v.scene.people.length,v.offers.length,v.offers[0]);
-      await time(m.open?5:Math.min(120,m.opensIn||1));
+      if(!m.open&&v.now.minute>=c.parameters.market.periodDays*c.day+c.parameters.market.closeMinute)break;
+      const ingest=row('ingest');
+      const need=v.self.needs.filter(n=>v.spatial.urgent.includes(n.need)).sort((a,b)=>b.severity-a.severity)
+        .find(n=>ingest?.notes.goods.some(l=>l.carried&&l.supplies.includes(n.need)));
+      if(need){
+        const goods=ingest.notes.goods.findIndex(l=>l.carried&&l.supplies.includes(need.need));
+        await form(ingest,{goods});
+      }else if(row('sleep')&&!m.open&&m.opensIn>c.day/2&&v.spatial.urgent.length)await form(row('sleep'));
+      else await time(m.open?12:m.opensIn||1);
     }
     const a=row('offer.accept');
     assert.ok(a,'no executable offers');
@@ -178,7 +186,7 @@ try{
   await tryPlay('village',async()=>{
     const a=row('walk'),prior=v.spatial.settlement.id;
     const dest=v.spatial.county.towns.find(t=>a.slots.place.includes(t.id)&&t.id!==prior);
-    await level('county');
+    await level('county');await page.waitForTimeout(300);
     await page.locator('.town[data-place="'+dest.id+'"]').click();
     await waitFor(()=>v.spatial.county.travel);
     await page.locator('.journey button').first().click();

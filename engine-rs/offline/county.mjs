@@ -273,6 +273,28 @@ export function county(game, opening) {
       scheme: cell === null ? null : place(cell, 'seasonScheme'),
       cells: footprint.map(({ w, x, y }) => ({ w, x, y })), cell: cellOf(e, id) };
   }
+  // County relief samples only the public height field. Keep actual river cells,
+  // including narrow tributaries between adjacent samples.
+  const gates = slots.place.map(k=>places[k]?.anchor).filter(Boolean);
+  const xs=gates.map(p=>Math.floor(p.x/side)),ys=gates.map(p=>Math.floor(p.y/side));
+  const left=Math.min(...xs),right=Math.max(...xs),bottom=Math.min(...ys),top=Math.max(...ys);
+  const step=Math.max(1,Math.ceil(Math.max(right-left,top-bottom)/40));
+  const margin=step*3, relief=[], water=[];
+  for(let y=bottom-margin;y<=top+margin;y+=step)for(let x=left-margin;x<=right+margin;x+=step){
+    const p={...regionCellCenter(e,x,y),w:e.bake.heightfield.w};
+    const surface=surfaceAt(e,s,p);
+    if(surface)relief.push([p.x,p.y,surface.heightM]);
+  }
+  for(const id of tree.byLevel){
+    const line=e.bake.heightfield.orderedOf(id);
+    if(!line)continue;
+    for(let i=0;i<line.xs.length;i++){
+      const x=line.xs[i],y=line.ys[i];
+      if(x>=left-margin&&x<=right+margin&&y>=bottom-margin&&y<=top+margin)
+        water.push([x*side,y*side]);
+    }
+  }
+  const backdrop={relief,water,span:step*side};
   const speciesIds = new Set([...slots.species, ...Object.values(residents).map(x => x.body.species)]);
   // 开工估量按一件体积，真正摄入按整口质量逐材料除密度。两次截断不交换。
   function volumeParts(parts){
@@ -430,7 +452,7 @@ export function county(game, opening) {
     seat: rule('control', 'seatKind')
   };
   return {
-    at, scale: safe(fixedScale()), day: minutesPerDay(e), avatar, homes, templates, births, residents, inventory, abandoned, places, terrain,
+    at, scale: safe(fixedScale()), day: minutesPerDay(e), avatar, homes, templates, births, residents, inventory, abandoned, places, terrain, backdrop,
     items, sources, usage, growth:growth(e,s,residents), recipes, phases, measures: view.measures, parameters, environment, reshape, learning,
     actions: Object.assign({}, ...e.docData.actionDocs),
     effects: e.docData.effectsDoc, seasons: vocab('season'), errors: [...REGISTERED_CODES]

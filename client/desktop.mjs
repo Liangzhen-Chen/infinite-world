@@ -2,7 +2,7 @@ import { paintMap } from './landscape.mjs';
 
 // A module receives read-only presentation data and the same menu submitter
 // as every other panel. No module owns a clock, inventory or position.
-export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,perform}) {
+export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,perform,show}) {
   const spec=layout.atlas;
   const name=(key,fallback='')=>{
     const label=labels.labelOf(key);
@@ -98,7 +98,9 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
     const {self,now,here}=view, data=details();
     const weather=name(now.weather?.state,night()?t('moon'):t('sun'));
     const at=node('div','where');
-    at.append(node('b','',name(here?.place,t('continuing'))),node('small','',t('day',now.day+1)+'  ·  '+clock(now.minuteOfDay)+'  ·  '+weather));
+    const district=here?.chain.find(id=>data.settlement?.districts.some(d=>d.id===id));
+    const placeName=here?.place!==district&&district?t('position',name(district),name(here.place)):name(here?.place,t('continuing'));
+    at.append(node('b','',placeName),node('small','',t('day',now.day+1)+'  ·  '+clock(now.minuteOfDay)+'  ·  '+weather));
     bar.replaceChildren(at);
     const eat=row('ingest');
     const carried=eat?.notes.goods??[];
@@ -188,6 +190,7 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
   function switchTo(next){
     if(!details()||(!details().scene&&next!=='county'))return;
     destination=null;held.clear();level=next;focus=null;conversation();controls();draw();
+    if(next==='county'&&!details().county.backdrop)show();
   }
   function controls(){
     const s=details(), travel=s.county.travel;
@@ -204,7 +207,7 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
       nearby.append(button(t('inspect'),()=>{focus={};conversation();},'inspect'));
       for(const exit of s.scene.exits) {
         const glyph=exit.dx>0?'→':exit.dx<0?'←':exit.dy>0?'↑':'↓';
-        const b=button(glyph+' '+name(exit.id,t('out')),()=>go(exit),'exit');
+        const b=button(glyph+' '+(exit.id===s.settlement.id?t('out'):name(exit.id)),()=>go(exit),'exit');
         b.dataset.place=exit.id;nearby.append(b);
       }
       for(const p of view.scene.people.filter(p=>p.listings.length)){
@@ -232,9 +235,14 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
     const theme={...spec,name,night:night()}, dpr=Math.min(2,viewport.devicePixelRatio);
     cursor=paintMap(canvas,view,level,pose,theme,dpr);
     if(level==='street')paintMap(mini,view,'mini',pose,theme,dpr);
-    const markers=[];
+    const markers=[], spaced=[];
     for(const h of cursor.hits){
       const marker=button(h.caption,()=>go(h.target),'pin '+h.kind);
+      if(['seller','resident','door'].includes(h.kind)){
+        const size=Math.max(42,h.caption.length*15+17);
+        while(spaced.some(o=>Math.abs(o.x-h.x)<(o.size+size)/2&&Math.abs(o.y-h.y)<25))h.y-=26;
+        spaced.push({...h,size});
+      }
       marker.style.left=h.x+'px';marker.style.top=h.y+'px';
       const key=h.target.place??h.target.person;
       if(key)marker.dataset.place=key;
@@ -294,6 +302,10 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
         if(!next?.spatial?.scene){
           destination=null;held.clear();hint.textContent=t('unreachable');break;
         }
+        if(destination===goal&&next.spatial.scene.pos.x===pos.x&&next.spatial.scene.pos.y===pos.y){
+          destination=null;break;
+        }
+        if(destination===goal&&next.spatial.settlement.buildings.some(b=>!b.id&&goal.x>=b.x&&goal.x<b.x+b.width&&goal.y>=b.y&&goal.y<b.y+b.depth))destination=null;
         const segment=trail;
         if(segment)await delay(Math.max(0,segment.dt*(segment.points.length-1)-30));
       }
@@ -349,5 +361,5 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
     lastTown=details().county.from;lastSite=view.here?.place??null;
     status();controls();conversation();draw();
   }
-  return {update,receipt,register};
+  return {update,receipt,register,panel:()=>level==='county'?{panel:level}:{}};
 }

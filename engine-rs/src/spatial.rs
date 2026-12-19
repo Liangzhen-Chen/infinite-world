@@ -44,12 +44,20 @@ impl County {
         ->Result<(String,Vec<Cell>,i64),Refusal>{
         let town=self.places[v.site].town.as_deref().ok_or(DENIED)?;
         let start=[pos.x,pos.y];
-        let goal=[target["x"].as_i64().ok_or(DENIED)?,target["y"].as_i64().ok_or(DENIED)?];
+        let mut goal=[target["x"].as_i64().ok_or(DENIED)?,target["y"].as_i64().ok_or(DENIED)?];
         if v.speed<=0 || start==goal{return Err(DENIED);}
         let building=|[x,y]:Point|self.outdoors.footprints.get(&[pos.w,x,y]).copied();
         let origin=building(start);
+        if let Some(s)=building(goal).filter(|s|!v.known.contains(s)){
+            // A click on an anonymous roof can only lead to the public street.
+            // Never resolve its name, interior, or residents for the observer.
+            let p=&self.places[self.geo.name(s)];
+            if p.town.as_deref()!=Some(town) {return Err(DENIED);}
+            let edge=p.cells.iter().flat_map(|p|[[p.x+1,p.y],[p.x-1,p.y],[p.x,p.y+1],[p.x,p.y-1]]);
+            goal=edge.filter(|q|building(*q).is_none()&&self.outside(pos.w,*q).is_some())
+                .min_by_key(|[x,y]|((x-goal[0]).abs()+(y-goal[1]).abs(),(x-pos.x).abs()+(y-pos.y).abs())).ok_or(DENIED)?;
+        }
         let dest=building(goal);
-        if dest.is_some_and(|s|!v.known.contains(&s)){return Err(DENIED);}
         let site=|p| {
             let s=if let Some(b)=building(p) {
                 if Some(b)!=origin && Some(b)!=dest{return None;}
@@ -165,12 +173,13 @@ impl Game {
         let mut country=vec![];
         for t in &c.terrain {
             if t.w!=pos.w {continue;}
-            let home=t.origin.as_deref().or_else(||c.places.get(&t.owner)?.town.as_deref());
+            let home=c.places.get(&t.owner).and_then(|p|p.town.as_deref())
+                .or_else(||(!t.cover.is_empty()).then_some(t.origin.as_deref()).flatten());
             let nearby=(t.x-x).abs()<=n && (t.y-y).abs()<=n;
-            if !nearby && !home.is_some_and(available){continue;}
+            if !nearby && !home.is_some_and(available) && !t.wet {continue;}
             let tile=json!({"x":t.x,"y":t.y,"z":t.z,"wet":t.wet,"cover":t.cover});
             if travel.is_none()&&(home==Some(town)||nearby) {tiles.push(tile.clone());}
-            if home.is_some_and(available){country.push(tile);}
+            if home.is_some_and(available)&&!t.cover.is_empty(){country.push(tile);}
         }
         let journey=travel.map(|(dest,start,due)|json!({"to":dest,"elapsed":v.minute-start,"duration":due-start}));
         let local=travel.is_none().then(||json!({"pos":pos,"x":x,"y":y,"exits":exits}));

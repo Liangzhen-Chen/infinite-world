@@ -720,7 +720,7 @@ export async function mount(caps) {
 
   /** 重发 view，按 layout 整页重画（不缓存上一次的回复）。 */
   const refresh = async () => {
-    const raw = await send('menu', { payload: 'ui', command: 'view' });
+    const raw = await send('menu', { payload: 'ui', command: 'view', ...stage?.panel() });
     if (raw === null) return null;
     const view = json(raw);
     if (view.result !== 'ok') {
@@ -731,7 +731,7 @@ export async function mount(caps) {
     measures = new Map((Array.isArray(view.measures) ? view.measures : []).map((/** @type {any} */ m) => [m.resource, m]));
     for (const b of layout.blocks) draw[b.kind](b, view);
     if (dom.viewport && view.visual && !stage) {
-      stage=desktop({root,main,el,labels,amountNode,layout,viewport:dom.viewport,notice,
+      stage=desktop({root,main,el,labels,amountNode,layout,viewport:dom.viewport,notice,show:()=>exclusive(refresh),
         perform: (a,params) => exclusive(async () => {
           const raw=await send('menu',{payload:'act',act:a.act,actionId:a.actionId,stateSeq,...params});
           if(!raw)return null;

@@ -211,6 +211,7 @@ pub struct County {
     pub sources: Table<Vec<Source>>,
     pub places: Table<Place>,
     pub terrain: Vec<Tile>,
+    pub backdrop: Value,
     pub recipes: Table<Recipe>,
     pub phases: Table<Value>,
     pub environment: Value,
