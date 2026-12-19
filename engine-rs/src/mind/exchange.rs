@@ -9,10 +9,21 @@ pub(super) fn bid_total(wallet:i128,qty:i128,need:i128,reference:Option<i128>,se
     low+ceil((high-low)*severity.clamp(0,UNIT) as i128,UNIT.into())
 }
 
+#[derive(Clone,Copy)]
+struct Terms{qty:i128,purse:i128,count:i128,severity:i64,reference:Option<i128>}
+impl Terms{
+    fn willing(self,g:i128,t:i64)->i128{
+        let bid=|s|bid_total(self.purse,self.qty,self.count,self.reference,s);
+        if g>self.qty||self.reference.is_none(){return bid(t);}
+        let lo=bid(0);
+        let hi=bid(UNIT).max(self.reference.unwrap());
+        lo+ceil((hi-lo)*t.clamp(0,UNIT) as i128,UNIT.into())
+    }
+}
+
 impl Belief<'_>{
     pub(super) fn daily(&self,index:usize)->i64{
-        let others=self.kin.iter().map(|r|r.daily[index]);
-        self.view.body.needs[index].awake+others.sum::<i64>()
+        self.daily[index]
     }
 
     pub(super) fn buffer(&self,index:usize,piece:i64)->i128{
@@ -28,6 +39,47 @@ impl Belief<'_>{
 
     pub(super) fn has_money(&self)->bool{
         self.view.lots.iter().any(|(_,l)|l.place.is_none()&&l.loose&&self.items.get(&l.resource).is_some_and(|it|it.medium))
+    }
+
+    pub(super) fn known_item(&self,i:usize)->Option<&str>{
+        let v=&self.view;
+        let m=self.memories.iter().filter(|m|m.need==i&&m.seen.fresh(self.parameters,v.minute)).min_by_key(|m|m.site);
+        let other=self.trips.iter().take_while(|t|m.is_none_or(|r|t.site<r.site))
+            .find_map(|t|self.known_at(t,i));
+        other.or_else(||m.map(|r|r.resource.as_str()))
+    }
+
+    fn free_at_source(&self,name:&str)->bool{
+        self.products.drawn[self.products.id[name].0]&&(
+            self.view.here.iter().any(|x|x.available>0&&x.row.product==name)||
+            self.trips.iter().any(|t|t.products.contains(&name)))
+    }
+
+    // 同户代买只用本人听到的自报。按对方实际缺口向上取整，再折回本人单位。
+    pub(super) fn shopping(&self,mut needs:Vec<(usize,i64)>)->Vec<(usize,i64)>{
+        let b=&self.view.body;
+        if self.has_money(){
+            for k in self.kin.iter().filter(|k|!k.medium){
+                for (i,course) in k.courses.iter().enumerate().filter(|(_,n)|n.felt){
+                    let n=&b.needs[i];
+                    let piece=|name:&str,species:&str,reserve:i64|self.items[name].supply[species].get(&n.id)
+                        .map_or(0,|&q|ratio(q,UNIT,reserve));
+                    if self.pantry.iter().any(|&(g,q)|q>0&&piece(self.products.name(g),&k.species,course.reserve)>0){continue;}
+                    let Some(name)=self.known_item(i) else{continue};
+                    let each=piece(name,&k.species,course.reserve);
+                    let mine=piece(name,&b.species,n.reserve);
+                    if each<=0||mine<=0{continue;}
+                    let extra=super::ceiling(course.severity.into(),each)*mine;
+                    if let Some((_,s))=needs.iter_mut().find(|(idx,_)|*idx==i){*s+=extra;}
+                    else{
+                        let own=if n.severity>=n.feel.unwrap_or(0){n.severity}else{0};
+                        needs.push((i,own+extra));
+                    }
+                }
+            }
+        }
+        needs.retain(|&(i,_)|self.known_item(i).is_none_or(|name|!self.free_at_source(name)));
+        needs
     }
 
     pub(super) fn missing_goods(&self,intent:&mut super::work::Intent){
@@ -55,9 +107,9 @@ impl Belief<'_>{
         let v=&self.view;
         for (key,l) in &v.lots{
             if !l.loose||l.place.is_some()||l.owner!=v.id{continue;}
-            let Some(deal)=self.recall.deals.iter().rev().find(|d|d.site==self.location&&d.item==l.resource&&d.sold
-                &&v.minute-d.minute<=self.parameters.history) else{continue;};
-            if l.qty<deal.pieces.into()||self.surplus(&l.resource)<deal.pieces.into(){continue;}
+            let Some(deal)=self.recall.deals.iter().rev().find(|d|d.site==self.location&&d.item==l.resource&&self.recent(d)) else{continue;};
+            let committed=self.kin.iter().flat_map(|k|&k.asks).filter(|(g,_)|*g==self.products.id[&l.resource]).map(|(_,q)|*q as i128).sum::<i128>();
+            if l.qty<deal.pieces.into()||self.surplus(&l.resource)-committed<deal.pieces.into(){continue;}
             let mut s=Selection::default();
             s.lot=Some((v.id.into(),(*key).clone()));
             s.targets.insert("want".into(),deal.currency.clone());
@@ -75,10 +127,15 @@ impl Belief<'_>{
         local.chain(stored).sum()
     }
 
+    fn recent(&self,d:&crate::memory::Deal)->bool{
+        let age=self.view.minute-d.minute;
+        age<self.parameters.history&&age<=self.parameters.stability
+    }
+
     fn reference(&self,good:&str,coin:&str)->Option<(i128,i128)>{
-        self.recall.deals.iter().rev().find(|d|d.item==good&&d.currency==coin)
+        self.recall.deals.iter().rev().find(|d|d.item==good&&d.currency==coin&&self.recent(d))
             .map(|d|(d.amount as i128,d.pieces as i128)).or_else(||
-                self.view.offers.iter().filter(|o|!o.mine&&!o.reply&&o.give==good&&o.want==coin)
+                self.view.offers.iter().filter(|o|!o.mine&&!o.reply&&!o.busy&&o.give==good&&o.want==coin)
                     .map(|o|(o.want_qty as i128,o.qty as i128))
                     .min_by(|(a,b),(x,y)|(a*y).cmp(&(b*x))))
     }
@@ -131,12 +188,10 @@ impl Belief<'_>{
         let own=self.products.id[name];
         let mut basket=vec![(own,qty)];
         for (i,n) in b.needs.iter().enumerate().filter(|(_,n)|self.deadly(n)){
-            let Some(m)=self.memories.iter().filter(|m|m.need==i&&m.seen.fresh(self.parameters,self.view.minute))
-                .min_by_key(|m|m.site) else{continue};
-            let g=self.products.id[&m.resource];
-            if self.trips.iter().any(|t|t.products.contains(&m.resource.as_str()))||
-                self.view.here.iter().any(|x|x.available>0&&x.row.product==m.resource){continue;}
-            let Some(&unit)=self.items[&m.resource].supply[&b.species].get(&n.id) else{continue};
+            let Some(resource)=self.known_item(i) else{continue};
+            let g=self.products.id[resource];
+            if self.free_at_source(resource){continue;}
+            let Some(&unit)=self.items[resource].supply[&b.species].get(&n.id) else{continue};
             let piece=ratio(unit,UNIT,n.reserve);
             if piece<=0{continue;}
             let need=self.buffer(i,piece);
@@ -159,7 +214,7 @@ impl Belief<'_>{
         let wallet=self.wallet(coin);
         if wallet==0{
             return (self.recall.deals.iter().any(|d|d.currency==coin)||
-                self.view.offers.iter().any(|o|!o.mine&&!o.reply&&o.want==coin&&!self.items[o.give].medium)).then_some(1);
+                self.view.offers.iter().any(|o|!o.mine&&!o.reply&&!o.busy&&o.want==coin&&!self.items[o.give].medium)).then_some(1);
         }
         let b=&self.view.body;
         let highest=b.needs.iter().enumerate().filter_map(|(i,n)|{
@@ -181,7 +236,7 @@ impl Belief<'_>{
         let material=self.material_cost(name,coin,qty);
         let price=seen.or_else(||self.buy_back(name,coin,qty))?.max(material);
         let floor=if seen.is_some(){price}else{material.max(1)};
-        let open=self.recall.deals.iter().rev().find(|d|d.sold&&d.item==name&&d.currency==coin)
+        let open=self.recall.deals.iter().rev().find(|d|d.sold&&d.item==name&&d.currency==coin&&self.recent(d))
             .map_or(price,|d|ceil(d.amount as i128*qty,d.pieces.into())).max(floor);
         Some((price,open,floor))
     }
@@ -197,7 +252,7 @@ impl Belief<'_>{
         let mut money=0i128;
         let mut last=None;
         for d in &self.recall.deals{
-            if d.sold!=seller || d.item!=good || d.currency!=coin || v.minute-d.minute>self.parameters.history.min(self.parameters.stability){continue;}
+            if d.sold!=seller || d.item!=good || d.currency!=coin || !self.recent(d){continue;}
             units+=d.pieces as i128;
             money+=d.amount as i128;
             last=Some(d.minute);
@@ -206,7 +261,7 @@ impl Belief<'_>{
             let age=if seller{(v.minute-t)/self.day}else{0};
             ceil(qty*money,units*(1+age) as i128)
         });
-        v.offers.iter().filter(|o|!o.mine && !o.reply && o.give==good && o.want==coin)
+        v.offers.iter().filter(|o|!o.mine && !o.reply && !o.busy && o.give==good && o.want==coin)
             .map(|o|ceil(o.want_qty as i128*qty,o.qty.into())).chain(mine).min()
     }
 
@@ -214,7 +269,7 @@ impl Belief<'_>{
         let v=&self.view;
         let (_,close)=self.parameters.market.hours(v.minute,self.day);
         let horizon=v.body.alarm(self.day,false,true).map(|t|v.minute+t).into_iter().chain(close).min();
-        let start=if o.thread.is_none(){v.minute}else{o.start};
+        let start=o.start;
         let time=horizon.map_or(0,|t|if t<=v.minute{UNIT}else{ratio(v.minute-start,UNIT,t-start)});
         pressure.max(time).clamp(0,UNIT)
     }
@@ -222,7 +277,7 @@ impl Belief<'_>{
     fn can_reply(&self,o:&Quote<'_>)->bool{
         let v=&self.view;
         if o.mine||o.busy{return false;}
-        if o.reply{return true;}
+        if o.reply||o.paused{return true;}
         // evaluate 已经先处理本人未到期的还价。等待期间不会走到任何应单分支。
         !self.recall.haggle.iter().any(|m|m.site==self.location&&m.offered==o.give&&m.wanted==o.want &&
             v.minute-m.minute<=self.parameters.stability && (o.qty as i128*m.cost as i128)<=m.qty as i128*o.want_qty as i128)
@@ -239,10 +294,13 @@ impl Belief<'_>{
         }else{Plan::Negotiate("offer.accept",s)}
     }
 
-    pub(super) fn sell(&self)->Option<Plan>{
+    pub(super) fn sell(&self,talk:Option<(bool,i64)>)->Option<Plan>{
         let v=&self.view;
         let mut answer=None;
-        let mut offers:Vec<_>=v.offers.iter().filter(|o|!self.items[o.want].medium&&self.can_reply(o)).collect();
+        let mut offers:Vec<_>=v.offers.iter().filter(|o|!o.mine&&!o.busy&&!self.items[o.want].medium&&match talk{
+            None=>!o.reply,
+            Some((heard,_))=>o.reply==heard&&self.can_reply(o),
+        }).collect();
         let coin=offers.iter().filter(|o|self.items[o.give].medium).map(|o|self.products.id[o.give]).min();
         // 先按原全集选计价货币，再排除身上没有可交付数量的单，余下仍按原比较器稳定排序。
         offers.retain(|o|v.lots.iter().any(|(_,l)|l.owner==v.id&&l.place.is_none()&&l.resource==o.want&&l.loose&&l.qty>=o.want_qty as i128));
@@ -258,24 +316,25 @@ impl Belief<'_>{
             }
             if !self.keeps(order.want,&delta){continue;}
             let Some((reserve,opening,floor))=self.reserve(o.want,o.give,qty) else{continue;};
-            if !o.reply{
+            let Some((_,pressure))=talk else{
                 if o.qty as i128>=reserve&&o.cannot.is_none(){return Some(self.selection(o,None));}
-                if self.recall.market!=Some(self.location){continue;}
-            }
-            let wallet=self.wallet(o.give);
-            let pressure=if wallet>0{0}else{v.body.needs.iter().filter(|n|n.feel.is_some_and(|s|s<=n.severity)).map(|n|n.severity).max().unwrap_or(0)};
+                continue;
+            };
             let ask=opening-(opening-floor)*self.concede(o,pressure) as i128/UNIT as i128;
             let last=o.replied.map(|(goods,cost)|ceil(cost as i128*qty,goods.into()));
             let price=last.map_or(ask,|n|ask.min(n));
             let moved=last.is_none_or(|n|price<n);
             let they_moved=o.previous.is_none_or(|(coins,goods)|o.qty as i128*goods as i128>coins as i128*qty);
-            if o.cannot.is_none()&&(o.qty as i128>=price || (!moved||!they_moved)&&o.qty as i128>=floor){return Some(self.selection(o,None));}
+            if o.qty as i128>=price || (!moved||!they_moved)&&o.qty as i128>=floor{
+                if o.reply&&o.cannot.is_none(){return Some(self.selection(o,None));}
+                continue;
+            }
             if moved && o.answerable && answer.is_none(){answer=Some(self.selection(o,Some((key,qty,price))));}
         }
         answer
     }
 
-    fn purchase(&self,index:usize,name:&str,coin:&str,wallet:i128)->Option<(i128,i128,i128)>{
+    fn purchase(&self,index:usize,severity:i64,name:&str,coin:&str,wallet:i128)->Option<Terms>{
         let b=&self.view.body;
         let n=&b.needs[index];
         let piece=ratio(*self.items[name].supply[&b.species].get(&n.id)?,UNIT,n.reserve);
@@ -283,48 +342,76 @@ impl Belief<'_>{
         let count=self.buffer(index,piece);
         let purse=self.allowance(index,name,count,coin,wallet);
         let room=count-self.owned(name)-self.sought(self.products.id[name]);
-        let qty=ceil(n.severity.into(),piece.into()).max((count/purse).min(room));
-        Some((qty,purse,count))
+        let qty=ceil(severity.into(),piece.into()).max((count/purse).min(room));
+        Some(Terms{qty,purse,count,severity,reference:self.prior(name,coin,qty,false)})
     }
 
-    pub(super) fn bid(&self,index:usize,n:&Need)->Option<Plan>{
+    pub(super) fn bids(&self,needs:&[(usize,i64)],intent:&mut super::work::Intent){
+        if needs.is_empty(){return;}
         let v=&self.view;
+        let Some((key,pay))=v.lots.iter().filter(|(_,l)|l.place.is_none()&&l.owner==v.id&&l.loose&&self.items.get(&l.resource).is_some_and(|r|r.medium))
+            .max_by(|(ka,a),(kb,b)|a.qty.cmp(&b.qty).then(kb.cmp(ka))) else{return};
+        for &(i,severity) in needs{
+            let Some(good)=self.known_item(i) else{continue};
+            if !self.items[good].trade||good==pay.resource{continue;}
+            let Some(t)=self.purchase(i,severity,good,&pay.resource,pay.qty) else{continue};
+            let price=bid_total(t.purse,t.qty,t.count,t.reference,t.severity);
+            let mut s=Selection::default();
+            s.lot=Some((v.id.into(),(*key).clone()));
+            s.targets.insert("want".into(),good.into());
+            s.numbers.insert("qty".into(),price as i64);
+            s.numbers.insert("wantQty".into(),t.qty as i64);
+            intent.list(s,self.deadly(&v.body.needs[i]));
+        }
+    }
+
+    fn buy_terms(&self,needs:&[(usize,i64)],o:&Quote<'_>,wallet:i128)->Option<Terms>{
+        let mut best=None;
+        let g=o.qty as i128;
+        let mut consider=|t:Terms|{
+            if best.is_none_or(|b:Terms|t.willing(g,t.severity)*b.qty>b.willing(g,b.severity)*t.qty){best=Some(t);}
+        };
+        for &(i,severity) in needs{
+            if let Some(t)=self.purchase(i,severity,o.give,o.want,wallet){consider(t);}
+        }
+        if self.recall.market==Some(self.location){
+            let good=self.products.id[o.give];
+            let qty=self.lacks(good);
+            if qty>0{
+                let count=qty.max(ceil(self.recall.buffer.unwrap().into(),UNIT.into()));
+                let severity=(qty*UNIT as i128/self.wants(good)) as i64;
+                consider(Terms{qty,count,purse:wallet,severity,reference:self.prior(o.give,o.want,qty,false)});
+            }
+        }
+        best
+    }
+
+    pub(super) fn buy(&self,needs:&[(usize,i64)],heard:bool)->Option<Plan>{
+        let v=&self.view;
+        if needs.is_empty()&&self.recall.market!=Some(self.location){return None;}
         let mut answer=None;
-        let mut offers:Vec<_>=v.offers.iter().filter(|o|self.items[o.want].medium&&self.can_reply(o)).collect();
-        offers.sort_by(|a,b|b.reply.cmp(&a.reply).then((a.want_qty as i128*b.qty as i128).cmp(&(b.want_qty as i128*a.qty as i128))).then(a.seq.cmp(&b.seq)));
+        let mut offers:Vec<_>=v.offers.iter().filter(|o|!o.mine&&!o.busy&&self.items[o.want].medium&&!self.items[o.give].medium).collect();
+        offers.sort_by(|a,b|a.reply.cmp(&b.reply).then((a.want_qty as i128*b.qty as i128).cmp(&(b.want_qty as i128*a.qty as i128))).then(a.seq.cmp(&b.seq)));
         for o in offers{
-            let Some((key,lot))=v.lots.iter().filter(|(_,l)|l.owner==v.id && l.place.is_none() && l.loose && l.resource==o.want)
-                .max_by_key(|(_,l)|l.qty) else{continue;};
-            let Some((q,purse,count))=self.purchase(index,o.give,o.want,lot.qty) else{continue;};
-            let prior=self.prior(o.give,o.want,q,false);
+            let Some((key,lot))=v.lots.iter().filter(|(_,l)|l.owner==v.id&&l.place.is_none()&&l.loose&&l.resource==o.want)
+                .max_by(|(ka,a),(kb,b)|a.qty.cmp(&b.qty).then(kb.cmp(ka))) else{continue;};
+            let Some(t)=self.buy_terms(needs,o,lot.qty) else{continue;};
             let g=o.qty as i128;
-            let low=bid_total(purse,q,count,prior,0);
-            let high=bid_total(purse,q,count,prior,UNIT).max(if g<=q{prior.unwrap_or(0)}else{0});
-            let offer=(low+ceil((high-low)*self.concede(o,n.severity) as i128,UNIT.into()))*g/q;
-            let limit=high*g/q;
+            let x=o.want_qty as i128;
+            if !o.reply&&o.cannot.is_none()&&x*t.qty<=t.willing(g,t.severity)*g{return Some(self.selection(o,None));}
+            if o.reply!=heard||!self.can_reply(o){continue;}
+            let offer=t.willing(g,self.concede(o,t.severity))*g/t.qty;
+            let limit=t.willing(g,UNIT)*g/t.qty;
             let last=o.replied.map(|(coins,goods)|coins as i128*g/goods as i128);
             let price=last.map_or(offer,|p|offer.max(p));
             let moved=last.is_none_or(|p|price>p);
-            let they_moved=o.previous.is_none_or(|(goods,cost)|(o.want_qty as i128)*(goods as i128)<(cost as i128)*g);
-            if o.cannot.is_none()&&(price>=o.want_qty.into()||(!moved||!they_moved)&&limit>=o.want_qty.into())&&lot.qty>=o.want_qty.into(){
-                return Some(self.selection(o,None));
+            let they_moved=o.previous.is_none_or(|(goods,cost)|x*(goods as i128)<(cost as i128)*g);
+            if price>=x||(!moved||!they_moved)&&limit>=x{
+                if o.reply&&o.cannot.is_none(){return Some(self.selection(o,None));}
+                continue;
             }
             if moved&&o.answerable&&price>=1&&price<=lot.qty&&answer.is_none(){answer=Some(self.selection(o,Some((key,price,g))));}
         }
-        if answer.is_some(){return answer;}
-        let goal=self.memories.iter().filter(|m|m.need==index&&m.seen.fresh(self.parameters,v.minute)).min_by_key(|m|m.site)?;
-        let good=&goal.resource;
-        if !self.items[good].trade{return None;}
-        let (key,pay)=v.lots.iter().filter(|(_,l)|l.place.is_none()&&l.owner==v.id&&l.loose&&self.items.get(&l.resource).is_some_and(|r|r.medium))
-            .max_by_key(|(_,l)|l.qty)?;
-        let (qty,purse,count)=self.purchase(index,good,&pay.resource,pay.qty)?;
-        let price=bid_total(purse,qty,count,self.prior(good,&pay.resource,qty,false),n.severity);
-        let mut s=Selection::default();
-        s.lot=Some((v.id.into(),(*key).clone()));
-        s.targets.insert("want".into(),good.clone());
-        s.numbers.insert("qty".into(),price as i64);
-        s.numbers.insert("wantQty".into(),qty as i64);
-
-        Some(Plan::Negotiate("offer.post",s))
+        answer
     }
 }

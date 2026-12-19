@@ -45,8 +45,16 @@ impl OfferIndex{
 }
 use serde_json::{json, Value};
 
+// 根单仍在时，按参与者保存该人第一句的时刻和最后一句。根单收起时一起释放。
+#[derive(Clone,Serialize,serde::Deserialize)]
+pub struct Word{
+    pub speaker:Person,pub began:i64,pub qty:i64,pub want:i64,pub paused:bool,
+}
+
 #[derive(Clone,Serialize,serde::Deserialize)]
 pub struct Offer{
+    #[serde(default,skip_serializing_if="Vec::is_empty")]
+    pub words:Vec<Word>,
     pub seq:u64,
     pub id:String,
     pub place:String,
@@ -72,7 +80,7 @@ pub struct Quote<'a>{
     pub id:&'a str,pub place:&'a str,pub mine:bool,pub reply:bool,
     pub give:&'a str,pub want:&'a str,pub qty:i64,pub want_qty:i64,
     pub thread:Option<&'a str>,pub start:i64,pub replied:Option<(i64,i64)>,pub previous:Option<(i64,i64)>,
-    pub expires:i64,pub hear:i64,pub busy:bool,pub answerable:bool,
+    pub expires:i64,pub hear:i64,pub busy:bool,pub answerable:bool,pub paused:bool,
 }
 impl Offer{
     pub fn visible(&self,id:&str,site:&str,now:i64)->bool{
@@ -97,6 +105,16 @@ impl Game {
     fn remove_offer(&mut self,key:&str){
         if let Some(o)=self.offers.remove(key){self.book.remove(&self.actors,&o);}
     }
+    fn close_word(&mut self,key:&str){
+        if let Some(word)=self.offers.remove(key){
+            self.book.remove(&self.actors,&word);
+            let maker=self.actors.id(&word.maker);
+            if let Some(root)=word.thread.as_ref().and_then(|k|self.offers.get_mut(k)){
+                if let Some(last)=root.words.iter_mut().find(|w|w.speaker==maker){last.paused=true;}
+            }
+        }
+    }
+
     pub fn posted(&self,who:Person)->impl Iterator<Item=&Offer>{
         self.book.own.get(&who).into_iter().flatten().map(|k|&self.offers[k])
     }
@@ -141,13 +159,18 @@ impl Game {
     pub fn quotes<'a>(&'a self,id:&str,site:&str)->Vec<Quote<'a>>{
         let empty=BTreeSet::new();
         let local=self.book.place.get(site).unwrap_or(&empty);
-        let mine=self.book.own.get(&self.actors.id(id)).unwrap_or(&empty);
+        let me=self.actors.id(id);
+        let mine=self.book.own.get(&me).unwrap_or(&empty);
+        if local.is_empty()&&mine.is_empty(){return Vec::new();}
         let waiting=self.waiting(id).is_some();
         local.union(mine).map(|key|&self.offers[key]).filter(|o|o.visible(id,site,self.minute)).map(|o|{
             let busy=self.actors[&o.maker].busy();
+            let word=o.words.iter().find(|w|w.speaker==me);
             Quote{reason:busy.then_some("why_maker_busy"),cannot:None,seq:o.seq,id:&o.id,place:&o.place,mine:o.maker==id,reply:o.party.is_some(),give:&o.give,want:&o.want,
-                qty:o.qty,want_qty:o.want_qty,thread:o.thread.as_deref(),start:o.thread.as_ref().and_then(|key|self.offers.get(key)).filter(|r|r.maker==id).map_or(o.start,|r|r.start),
-                replied:o.replied,previous:o.previous,
+                qty:o.qty,want_qty:o.want_qty,thread:o.thread.as_deref(),start:if let Some(key)=&o.thread{
+                    self.offers.get(key).filter(|r|r.maker==id).map_or(o.start,|r|r.start)
+                }else{word.map_or(self.minute,|w|w.began)},
+                replied:o.replied.or_else(||word.map(|w|(w.qty,w.want))),previous:o.previous,paused:word.is_some_and(|w|w.paused),
                 expires:o.expires,hear:o.hear,busy,answerable:!waiting&&!busy&&self.face(id,&o.maker).is_ok()&&
                     !self.conversing_elsewhere(id,&o.maker)&&!self.conversing_elsewhere(&o.maker,id)}
         }).collect()
@@ -159,7 +182,7 @@ impl Game {
         let lot=self.ledger.goods.get(who).and_then(|r|r.get(key)).ok_or(missing)?;
         if lot.place.is_some(){return Err(if maker{"why_maker_put_down"}else{"why_already_put_down"});}
         if lot.qty<qty.into(){return Err(missing);}
-        if self.handover(c,who,key,qty).is_err(){
+        if self.give_lot(c,who,key,lot,qty).is_err(){
             return Err(if maker{"why_maker_vessel_not_empty"}else{"why_vessel_not_empty"});
         }
         if c.products.needs_vessel(take){
@@ -189,8 +212,8 @@ impl Game {
                 q.busy=q.reason.is_some();
             }
             if !q.mine&&!q.busy{
-                q.cannot=self.face(id,&o.maker).and_then(|_|self.payment(id,q.want,q.want_qty).ok_or("why_not_enough")
-                    .and_then(|k|self.side(c,id,&k,q.want_qty,q.give,q.qty,false))).err();
+                q.cannot=self.face(id,&o.maker).and_then(|_|self.paying(id,q.want,q.want_qty).ok_or("why_not_enough")
+                    .and_then(|k|self.side(c,id,k,q.want_qty,q.give,q.qty,false))).err();
             }
         }
         quotes
@@ -198,16 +221,23 @@ impl Game {
 
     pub fn handover(&self,c:&County,owner:&str,key:&str,amount:i64)->Result<(),Refusal>{
         let lot=self.ledger.goods.get(owner).and_then(|r|r.get(key)).ok_or("why_not_enough")?;
+        self.give_lot(c,owner,key,lot,amount)
+    }
+    fn give_lot(&self,c:&County,owner:&str,key:&str,lot:&crate::ledger::Lot,amount:i64)->Result<(),Refusal>{
         if amount<=0||lot.qty<i128::from(amount){return Err("why_not_enough");}
         if !lot.spendable{return Err("why_set_aside");}
         if lot.place.is_some(){return Err("why_already_put_down");}
         if !lot.loose{return Err("why_held_piece");}
-        if !c.items.get(&lot.resource).is_some_and(|r|r.trade){return Err(DENIED);}
-        if !self.ledger.contents(c,owner,key,amount.into())?.is_empty(){return Err("why_vessel_not_empty");}
+        let item=c.items.get(&lot.resource).filter(|r|r.trade).ok_or(DENIED)?;
+        if !item.fits.is_empty()&&!self.ledger.contents(c,owner,key,amount.into())?.is_empty(){return Err("why_vessel_not_empty");}
         Ok(())
     }
     pub fn payment(&self,id:&str,good:&str,amount:i64)->Option<String>{
-        self.ledger.held(id).find(|(_,l)|l.place.is_none()&&l.spendable&&l.loose&&l.resource==good&&l.qty>=i128::from(amount)).map(|(k,_)|k.clone())
+        self.paying(id,good,amount).cloned()
+    }
+    fn paying(&self,id:&str,good:&str,amount:i64)->Option<&String>{
+        self.ledger.held(id).filter(|(_,l)|l.place.is_none()&&l.spendable&&l.loose&&l.resource==good&&l.qty>=i128::from(amount))
+            .max_by(|(ka,a),(kb,b)|a.qty.cmp(&b.qty).then(kb.cmp(ka))).map(|(k,_)|k)
     }
 
     pub fn expire(&mut self){
@@ -222,7 +252,7 @@ impl Game {
         self.expire();
         let i=self.actors.id(id);
         while let Some(key)=self.book.own.get(&i).or_else(||self.book.talk.get(&i)).and_then(|v|v.first()).cloned(){
-            self.remove_offer(&key);
+            self.close_word(&key);
             self.metrics.away+=1;
         }
     }
@@ -252,11 +282,13 @@ impl Game {
         let actor=self.actors.id(id);
         if desired.is_empty()&&!self.book.own.contains_key(&actor){return Ok(());}
         let until=next.map_or(self.minute+c.parameters.expiry,|t|t+1);
+        let hold=self.talks(id).any(|o|o.party.as_deref()==Some(id)&&o.hear<=self.minute);
         let mut changes=Vec::new();
         for o in self.posted(actor).filter(|o|o.party.is_none()){
             let found=desired.iter().position(|(_,s)|o.place==self.actors[actor].site&&
-                s.lot.as_ref().is_some_and(|(_,k)|k==&o.from)&&s.targets["want"]==o.want&&
-                s.numbers["qty"]==o.qty&&s.numbers["wantQty"]==o.want_qty);
+                s.targets["want"]==o.want&&s.lot.as_ref().is_some_and(|(_,k)|
+                    hold&&c.items[&o.give].medium&&self.ledger.goods[id].get(k).is_some_and(|l|c.items[&l.resource].medium)||
+                    k==&o.from&&s.numbers["qty"]==o.qty&&s.numbers["wantQty"]==o.want_qty));
             if let Some(i)=found{
                 if o.expires>=until{desired.remove(i);continue;}
                 if self.handover(c,id,&o.from,o.qty).is_ok(){
@@ -302,7 +334,7 @@ impl Game {
                 let o=old.filter(|o|o.maker==id).ok_or(DENIED)?;
                 if op=="offer.cancel"{
                     self.metrics.cancelled+=1;
-                    self.remove_offer(&o.id);
+                    self.close_word(&o.id);
                 }else{
                     if o.party.is_some(){return Err("why_word_not_renewable");}
                     if o.place!=site{return Err("why_not_same_place");}
@@ -315,6 +347,7 @@ impl Game {
                     entry.expires=expiry;
                     self.book.add(&self.actors,entry);
                     self.metrics.renew+=1;
+                    if self.metrics.trace.is_some(){eprintln!("EXCHANGE {}",json!([now,id,op,o.id,o.expires,expiry]));}
                 }
                 return Ok(json!({}));
             }
@@ -333,6 +366,7 @@ impl Game {
                     self.ledger.post(c,&legs)?;
                     self.remove_offer(&o.id);
                     self.metrics.accept+=1;
+                    if self.metrics.trace.is_some(){eprintln!("EXCHANGE {}",json!([now,id,op,o.id,o.maker,o.give,o.qty,o.want,o.want_qty]));}
                     self.exchange_news(c,id,&o.maker);
                     for who in [id,o.maker.as_str()] {
                         let recall=&mut self.actors.get_mut(who).unwrap().recall;
@@ -352,7 +386,7 @@ impl Game {
                     return Ok(json!({"qty":o.qty,"wantQty":o.want_qty}));
                 }
                 if !self.can_answer(id,&o.maker){return Err(DENIED);}
-                start=if o.party.is_none(){now}else{o.start};
+                start=if o.party.is_none(){o.words.iter().find(|w|w.speaker==self.actors.id(id)).map_or(now,|w|w.began)}else{o.start};
                 replied=Some((o.qty,o.want_qty));
                 party=Some(o.maker.clone());
                 thread=Some(root);
@@ -369,10 +403,16 @@ impl Game {
         if want_qty<1 || lot.resource==want || !c.items.get(&want).is_some_and(|i|i.trade){return Err(DENIED);}
         if old.as_ref().is_some_and(|o|o.want!=lot.resource){return Err(DENIED);}
         let give=lot.resource.clone();
-        if let Some(o)=old.as_ref().filter(|o|o.party.as_deref()==Some(id)){self.remove_offer(&o.id);}
+        if let Some(o)=old.as_ref().filter(|o|o.party.as_deref()==Some(id)){self.close_word(&o.id);}
+        if let Some(root)=thread.as_ref().and_then(|k|self.offers.get_mut(k)).filter(|root|root.maker!=id){
+            let speaker=self.actors.id(id);
+            let word=Word{speaker,began:start,qty,want:want_qty,paused:false};
+            if let Some(w)=root.words.iter_mut().find(|w|w.speaker==speaker){*w=word;}
+            else{root.words.push(word);}
+        }
         self.offer_seq+=1;
         let tag=format!("offer_{}",self.offer_seq);
-        let offer=Offer{seq:self.offer_seq,id:tag.clone(),place:site.clone(),maker:id.into(),from:key.clone(),give,qty,
+        let offer=Offer{words:Vec::new(),seq:self.offer_seq,id:tag.clone(),place:site.clone(),maker:id.into(),from:key.clone(),give,qty,
             want,want_qty,party:party.clone(),thread,hear,start,replied,previous:old.as_ref().and_then(|o|o.replied),expires};
         if let Some(previous)=&old{
             if previous.party.is_none(){
@@ -380,6 +420,9 @@ impl Game {
                     site:c.geo.by_name[&site],offered:previous.give.clone(),wanted:previous.want.clone(),
                     qty:previous.qty,cost:previous.want_qty,minute:now});
             }
+        }
+        if self.metrics.trace.is_some(){
+            eprintln!("EXCHANGE {}",json!([now,id,op,offer.id,offer.party,offer.give,qty,offer.want,want_qty,hear,expires,offer.thread]));
         }
         self.book.add(&self.actors,&offer);
         self.offers.insert(tag,offer);

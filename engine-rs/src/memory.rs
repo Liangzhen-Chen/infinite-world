@@ -24,6 +24,39 @@ impl Trace{
 pub struct Deal{
     pub site:Site,pub minute:i64,pub sold:bool,pub item:String,pub pieces:i64,pub currency:String,pub amount:i64
 }
+#[derive(Clone,Copy,Default,Serialize,serde::Deserialize,PartialEq)]
+pub struct Reported{
+    pub severity:i64,pub reserve:i64,pub awake:i64,pub felt:bool,
+}
+
+struct Current<'a>{row:&'a crate::body::Need,values:Reported,asleep:i64}
+impl crate::body::Course for Current<'_>{
+    fn row(&self)->&crate::body::Need{self.row}
+    fn levels(&self)->(i64,i64,i64,i64){(self.values.severity,self.values.reserve,self.values.awake,self.asleep)}
+    fn set(&mut self,s:i64){self.values.severity=s;}
+}
+impl Actor{
+    fn reported(&self,c:&County,listener:&Body,at:i64)->Vec<Reported>{
+        let mut rows:Vec<_>=self.body.needs.iter().enumerate().map(|(i,row)|Current{
+            row,asleep:row.asleep,values:Reported{severity:self.anchor.as_ref().map_or(row.severity,|(_,s)|s[i]),
+                reserve:row.reserve,awake:row.awake,felt:false}
+        }).collect();
+        c.growth.rates(self.body.profile,at,Some(self.settled),c.scale,|i,_,reserve,rates|{
+            rows[i].values.reserve=reserve;
+            if let Some((awake,asleep))=rates{rows[i].values.awake=awake;rows[i].asleep=asleep;}
+        });
+        let start=self.anchor.as_ref().map_or(self.settled,|(t,_)|*t);
+        let asleep=self.activity.as_ref().is_some_and(|a|matches!(a.action,crate::game::Action::Sleep));
+        crate::body::settle_needs(&mut rows,at-start,c.day,asleep);
+        listener.needs.iter().enumerate().map(|(i,n)|{
+            let Some(r)=rows.get(i).filter(|r|r.row.id==n.id).or_else(||rows.iter().find(|r|r.row.id==n.id)) else{return Reported::default()};
+            let mut v=r.values;
+            v.felt=v.severity>0&&v.severity>=r.row.feel.unwrap_or(0);
+            v
+        }).collect()
+    }
+}
+
 #[derive(Clone,Serialize,serde::Deserialize)]
 pub struct Kin{
     pub carried:Vec<(Good,i128)>,
@@ -31,7 +64,7 @@ pub struct Kin{
     pub asks:Vec<(Good,i64)>,
     pub stall:Vec<(Good,i64)>,
     pub wants:Vec<(Good,i64)>,
-    pub id:Person,pub seen:Trace,pub daily:Vec<i64>,
+    pub id:Person,pub seen:Trace,pub courses:Vec<Reported>,pub medium:bool,pub species:String,
 }
 #[derive(Serialize,serde::Deserialize)]
 pub struct Bargain{
@@ -166,23 +199,21 @@ impl Game{
     fn report(&self,c:&County,listener:Person,speaker:Person)->Kin{
         let b=&self.actors[speaker];
         let name=self.actors.name(speaker);
-        let daily=self.actors[listener].body.needs.iter().map(|need|{
-            b.body.needs.iter().find(|n|n.id==need.id)
-                .map_or(0,|n|ratio(ratio(n.awake,n.reserve,UNIT),UNIT,need.reserve))
-        }).collect();
+        let courses=b.reported(c,&self.actors[listener].body,self.minute);
+        let medium=self.ledger.carried(name).any(|l|l.spendable&&l.qty>0&&c.items.get(&l.resource).is_some_and(|it|it.medium));
         let mut carried:Vec<_>=self.ledger.held(name).filter(|(_,l)|l.spendable&&l.place.as_ref().is_none_or(|p|p==&b.site))
             .filter_map(|(_,l)|Some((*c.products.id.get(&l.resource)?,l.qty))).collect();
         for o in &b.observations{
-            if o.site==b.location||!(Trace{minute:o.minute,repeats:o.encounters}).fresh(&c.parameters,self.minute){continue;}
+            if o.site==b.location||!o.goods_seen.fresh(&c.parameters,self.minute){continue;}
             carried.extend(o.stored.iter().filter(|l|l.spendable).filter_map(|l|Some((*c.products.id.get(&l.resource)?,l.balance))));
         }
         let mut bids=vec![];
         let mut asks=vec![];
-        for o in self.posted(speaker).filter(|o|o.expires>self.minute&&o.party.is_none()){
+        for o in self.posted(speaker).filter(|o|o.expires>self.minute){
             bids.push((c.products.id[&o.want],o.want_qty));
             asks.push((c.products.id[&o.give],o.qty));
         }
-        Kin{id:speaker,seen:Trace{minute:self.minute,repeats:0},daily,wants:b.recall.wants.clone(),
+        Kin{id:speaker,seen:Trace{minute:self.minute,repeats:0},courses,medium,species:b.body.species.clone(),wants:b.recall.wants.clone(),
             carried,bids,asks,stall:b.recall.stall.clone()}
     }
 
@@ -212,7 +243,7 @@ impl Game{
                 let next=self.report(c,listener,speaker);
                 let reports=&mut self.actors[listener].recall.kin;
                 if let Some(entry)=reports.iter_mut().find(|r|r.id==speaker){
-                    if !entry.seen.fresh(&c.parameters,self.minute)||entry.wants!=next.wants||entry.daily!=next.daily||
+                    if !entry.seen.fresh(&c.parameters,self.minute)||entry.wants!=next.wants||entry.courses!=next.courses||entry.medium!=next.medium||
                         entry.carried!=next.carried||entry.bids!=next.bids||entry.asks!=next.asks||entry.stall!=next.stall{
                         *entry=next;
                     }

@@ -1,0 +1,164 @@
+//! 真实开局的短程边界。只从表、家庭自报和实际成交前的账户推期望值。
+use super::*;
+use crate::day0::{Day0,rule};
+use serde_json::json;
+use std::{fs,path::Path};
+
+fn open()->(County,Game,Day0){
+    let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+    let c=County::take(&mut day).unwrap();
+    let mut game=Game::new(&c);
+    let opening=&day.initial.opening;
+    let row=&opening[0];
+    let town=row["slots"]["place"][0].as_str().unwrap();
+    let lodge=row["slots"]["lodge"].as_array().unwrap().iter().position(|v|v==&c.homes[town][0]).unwrap();
+    let created=game.act(&c,opening,&json!({"payload":"act","act":row["act"],
+        "slots":{"place":0,"species":0,"origin":0,"lodge":lodge}}));
+    assert_eq!(created["result"],"ok");
+    (c,game,day)
+}
+
+#[test]
+fn real_meals_wait_for_room_or_one_piece(){
+    let (c,mut game,day)=open();
+    let table=&rule(&day.rules,"body","stomach").unwrap()["emptying"];
+    let mut seen=std::collections::BTreeSet::new();
+    let mut checks=0;
+    while game.minute<c.day&&seen.len()<table.as_object().unwrap().len(){
+        let due=*game.due.keys().next().unwrap();
+        let who:Vec<_>=game.due[&due].iter().copied().filter(|&i|game.actors[i].activity.as_ref()
+            .is_some_and(|a|matches!(a.action,Action::Ingest{..})&&a.due==due)).collect();
+        game.advance(&c,due,None).unwrap();
+        for i in who{
+            let b=&game.actors[i].body;
+            let Some(meal)=b.meals.iter().find(|m|m.at==due) else{continue};
+            if !seen.insert(meal.matter.clone()){continue;}
+            let mut times=Vec::new();
+            for m in &b.meals{
+                for p in table[&m.matter].as_array().unwrap(){times.push(m.at+p[0].as_i64().unwrap());}
+            }
+            times.sort_unstable();
+            let idx=b.needs.iter().enumerate().find(|(i,n)|n.awake>0&&b.takes(*i)>0).unwrap().0;
+            let takes=b.takes(idx);
+            for &now in times.iter().filter(|&&t|t>=due){
+                let expected=times.iter().find(|&&t|t>now).map(|t|*t-now);
+                assert_eq!(b.usable_in(idx,takes,c.day,now,&c.parameters.emptying),expected);
+                let rate=b.needs[idx].awake;
+                assert_eq!(b.usable_in(idx,takes+rate,c.day,now,&c.parameters.emptying),Some(c.day));
+                checks+=1;
+            }
+        }
+    }
+    assert_eq!(seen.len(),table.as_object().unwrap().len());
+    assert!(checks>seen.len());
+    println!("USABLE all observed matter curves {seen:?} boundaries={checks}");
+}
+
+#[test]
+fn household_basis_survives_first_post_and_renewal(){
+    let (c,mut game,_)=open();
+    let (id,lot,good)=c.residents.keys().find_map(|id|{
+        let b=game.projected(&c,id).unwrap();
+        let (key,_)=b.view.lots.iter().find(|(_,l)|l.place.is_none()&&l.loose&&c.items[&l.resource].medium)?;
+        let good=b.memories.iter().find(|m|c.items[&m.resource].trade&&!c.items[&m.resource].medium)?;
+        (game.actors[id].body.household.len()>0&&game.occupants[&game.actors[id].site].iter().any(|other|
+            other!=id&&game.actors[other].body.household.iter().any(|h|game.actors[id].body.household.contains(h))))
+            .then(||(id.clone(),(*key).clone(),good.resource.clone()))
+    }).expect("同户有本人用钱求购的真实样本");
+    let basis=|g:&Game|{
+        let b=g.projected(&c,&id).unwrap();
+        let mut daily:Vec<_>=b.view.body.needs.iter().map(|n|n.awake).collect();
+        let mut stock=Vec::new();
+        for (_,l) in &b.view.lots{stock.push((c.products.id[&l.resource],l.qty));}
+        for other in &g.occupants[b.view.site]{
+            let peer=&g.actors[other];
+            if other==&id||!peer.body.household.iter().any(|h|b.view.body.household.contains(h)){continue;}
+            let body=peer.body_at(&c,g.minute);
+            for (i,n) in b.view.body.needs.iter().enumerate(){
+                if let Some(m)=body.needs.iter().find(|m|m.id==n.id&&n.reserve>0){
+                    daily[i]+=(((m.awake as i128*m.reserve as i128/UNIT as i128)*UNIT as i128)/n.reserve as i128) as i64;
+                }
+            }
+            for (_,l) in g.ledger.held(other).filter(|(_,l)|l.spendable&&l.place.as_ref().is_none_or(|p|*p==peer.site)){
+                stock.push((c.products.id[&l.resource],l.qty));
+            }
+        }
+        assert_eq!(daily,b.daily);
+        for &(item,_) in &stock{
+            assert_eq!(b.owned(c.products.name(item)),stock.iter().filter(|(k,_)|*k==item).map(|(_,q)|*q).sum::<i128>());
+        }
+        (daily,b.pantry)
+    };
+    let before=basis(&game);
+    let bid=||{
+        let mut s=Selection::default();
+        s.lot=Some((id.clone(),lot.clone()));
+        s.targets.insert("want".into(),good.clone());
+        s.numbers.insert("qty".into(),1);
+        s.numbers.insert("wantQty".into(),1);
+        vec![(false,s)]
+    };
+    let turn=c.parameters.turn;
+    game.reconcile(&c,&id,bid(),Some(game.minute+turn)).unwrap();
+    assert_eq!(before,basis(&game));
+    let seq=game.offer_seq;
+    game.reconcile(&c,&id,bid(),Some(game.minute+2*turn)).unwrap();
+    assert_eq!(before,basis(&game));
+    assert_eq!((game.offer_seq,game.metrics.post,game.metrics.renew),(seq,1,1));
+    println!("FAMILY {id} stock and daily consistent before post and renewal");
+}
+
+#[test]
+fn counter_hearing_interrupts_idle_without_replacing_the_clock(){
+    let (c,mut g,_)=open();
+    let [buyer,peer,good,other]:[String;4]=serde_json::from_slice(&fs::read("target/counter-sample.json").unwrap()).unwrap();
+    let pick=c.actions.keys().find_map(|k|c.primitive(k).filter(|p|c.direction(p)==Some(crate::data::Direction::Pick))).unwrap();
+    for (id,r) in [(&buyer,&good),(&peer,&other)]{
+        let v=g.local_goods(&c,id);
+        let (key,l)=v.lots.iter().find(|(_,l)|l.place.is_some()&&l.resource==*r&&l.loose&&l.qty>=2).unwrap();
+        let mut s=Selection::default();
+        s.lot=Some((l.owner.clone(),(*key).clone()));
+        s.numbers.insert("qty".into(),2);
+        let (action,time)=g.prepare(&c,id,pick,&s).unwrap();
+        let at=g.minute+time;
+        g.begin(&c,id,action,at).unwrap();
+        g.advance(&c,at,Some(id)).unwrap();
+    }
+    let mut post=Selection::default();
+    post.lot=Some((buyer.clone(),g.payment(&buyer,&good,1).unwrap()));
+    post.targets.insert("want".into(),other.clone());
+    post.numbers.insert("qty".into(),1);
+    post.numbers.insert("wantQty".into(),2);
+    post.numbers.insert("minutes".into(),c.parameters.expiry);
+    g.trade(&c,&buyer,"offer.post",&post).unwrap();
+    let root=g.posted(g.actors.id(&buyer)).next().unwrap().id.clone();
+    let wake=g.actors[&buyer].wake.unwrap();
+    let began=g.minute;
+    let at=began+c.parameters.turn;
+    assert!(at<wake);
+    let mut counter=Selection::default();
+    counter.lot=Some((peer.clone(),g.payment(&peer,&other,1).unwrap()));
+    counter.targets.insert("offer".into(),root.clone());
+    counter.numbers.insert("qty".into(),1);
+    counter.numbers.insert("wantQty".into(),2);
+    g.trade(&c,&peer,"offer.counter",&counter).unwrap();
+    assert_eq!(g.next_hearing(),Some(at));
+    assert!(g.audible().is_empty());
+    assert_eq!(g.actors[&buyer].wake,Some(wake));
+    let word=g.talks(&peer).next().unwrap().id.clone();
+    let mut cancel=Selection::default();
+    cancel.targets.insert("offer".into(),word);
+    g.trade(&c,&peer,"offer.cancel",&cancel).unwrap();
+    assert!(g.audible().is_empty());
+    assert_eq!(g.next_hearing(),None);
+    let q=g.quotes(&peer,&g.actors[&peer].site);
+    let known=q.iter().find(|o|o.id==root).unwrap();
+    assert_eq!((known.paused,known.start,known.replied),(true,began,Some((1,2))));
+    assert!(g.quotes(&buyer,&g.actors[&buyer].site).iter().all(|o|!o.paused&&o.replied.is_none()));
+    g.trade(&c,&peer,"offer.counter",&counter).unwrap();
+    let before=g.metrics.heard;
+    g.advance(&c,at,None).unwrap();
+    assert_eq!(g.metrics.heard,before+1);
+    assert_eq!(g.actors[&buyer].wake,Some(wake));
+    println!("EARLY {buyer} heard={at} clock={wake} no public wake");
+}

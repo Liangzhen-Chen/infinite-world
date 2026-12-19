@@ -38,25 +38,35 @@ impl Belief<'_>{
         lo
     }
 
+    fn memory_at(&self,site:Site,index:usize)->Option<&Experience>{
+        self.memories.iter().find(|m|m.site==site&&m.need==index&&m.seen.fresh(self.parameters,self.view.minute))
+    }
+    pub(super) fn known_at<'b>(&'b self,t:&'b Trip<'_>,index:usize)->Option<&'b str>{
+        let v=&self.view;
+        if let Some(m)=self.memory_at(t.site,index){
+            return m.stuck.is_none_or(|w|v.body.gravity(index)>w).then_some(m.resource.as_str());
+        }
+        let helps=|name:&str|self.items.get(name).is_some_and(|it|
+            it.supply[&v.body.species].get(&v.body.needs[index].id).is_some_and(|&n|n>0));
+        if self.residence==Some(t.place){
+            let own=v.lots.iter().filter(|(_,l)|l.owner==v.id).map(|(_,l)|l.resource.as_str());
+            let stored=v.recalled.iter().flat_map(|(_,o)|o.stored.iter().filter(|l|l.spendable).map(|l|l.resource.as_str()));
+            let house=v.recalled.iter().filter(|(_,o)|o.site==t.site).flat_map(|(_,o)|o.household.iter().map(|&(g,_)|self.products.name(g)));
+            if let Some(name)=own.chain(stored).chain(house).filter(|r|helps(r)).min(){return Some(name);}
+        }
+        t.products.iter().copied().find(|name|t.common&&helps(name))
+    }
+
     pub(super) fn journey(&self,idx:usize,n:&Need,left:i64)->Option<Choice>{
         let v=&self.view;
         let mut options=Vec::new();
         for t in &self.trips{
-            let seen=self.memories.iter().find(|e|e.site==t.site&&e.need==idx&&e.seen.fresh(self.parameters,v.minute));
-            if seen.and_then(|m|m.stuck).is_some_and(|weight|v.body.gravity(idx)<=weight){continue;}
+            let Some(name)=self.known_at(t,idx) else{continue;};
+            let seen=self.memory_at(t.site,idx);
             let won=seen.map_or(0,|e|e.won);
             let trials=won+seen.map_or(0,|e|e.lost);
             if t.hidden{continue;}
-            // knownSupplies 的覆盖顺序为共知取用点、住处已知物资、本人尚记得的成败。
-            let helps=|name:&str|self.items.get(name).is_some_and(|it|it.supply[&v.body.species].contains_key(&n.id));
-            let resource=seen.map(|e|e.resource.as_str()).or_else(||{
-                if self.residence!=Some(t.place){return None;}
-                let own=v.lots.iter().filter(|(_,l)|l.owner==v.id).map(|(_,l)|l.resource.as_str());
-                let stored=v.recalled.iter().flat_map(|(_,o)|o.stored.iter().filter(|l|l.spendable).map(|l|l.resource.as_str()));
-                let house=v.recalled.iter().filter(|(_,o)|o.site==t.site).flat_map(|(_,o)|o.household.iter().map(|&(g,_)|self.products.name(g)));
-                own.chain(stored).chain(house).filter(|r|helps(r)).min()
-            }).or_else(||t.products.iter().copied().find(|name|t.common&&helps(name)));
-            if let Some(name)=resource{
+            {
                 let Some(item)=self.items.get(name) else{continue};
                 let Some((_,meal,benefit))=self.portion(n,item,i128::MAX) else{continue};
                 let draw=t.products.contains(&name);
@@ -95,11 +105,20 @@ impl Belief<'_>{
         best
     }
 
-    pub(super) fn affords(&self,minutes:i64)->bool{self.round_trip(minutes,false)}
-    fn round_trip(&self,minutes:i64,buying:bool)->bool{
+    pub(super) fn affords(&self,minutes:i64)->bool{self.round_trip(minutes,&[])}
+    fn round_trip(&self,minutes:i64,shopping:&[(usize,i64)])->bool{
         self.view.body.needs.iter().all(|n|{
-            if buying&&n.severity>0&&n.feel.is_some_and(|f|n.severity>=f){return true;}
             let Some(end)=n.lethal else{return true};
+            for &(i,_) in shopping{
+                let Some(name)=self.known_item(i) else{continue};
+                let mut x=&self.view.body.needs[i];
+                if !self.items[name].trade||!self.items[name].supply[&self.view.body.species].get(&x.id).is_some_and(|&q|ratio(q,UNIT,x.reserve)>0){continue;}
+                loop{
+                    if n.id==x.id{return true;}
+                    let Some(next)=self.view.body.needs.iter().find(|t|Some(&t.id)==x.overflow.as_ref()) else{break};
+                    x=next;
+                }
+            }
             let worst=n.marks.iter().copied().filter(|&m|m<end).next_back().unwrap_or(end);
             n.severity<worst&&(n.awake<=0||ceiling((worst-n.severity) as i128*self.day as i128,n.awake)>2*minutes)
         })
@@ -112,9 +131,9 @@ impl Belief<'_>{
     }
 
     // 与 fillFirst 相同，只在往返途中会感到缺乏、且行囊撑不到回来时准备。
-    pub(super) fn depart(&self,market:&Trip<'_>,buying:bool)->Option<Plan>{
+    pub(super) fn depart(&self,market:&Trip<'_>,shopping:&[(usize,i64)])->Option<Plan>{
         let trip=market.minutes;
-        if !self.round_trip(trip,buying){return None;}
+        if !self.round_trip(trip,shopping){return None;}
         let v=&self.view;
         let go=|t:&Trip<'_>|Plan::Start(Action::Walk{place:t.place.into(),landing:t.landing.clone()},t.minutes);
         let pick=|i:usize|{
@@ -137,7 +156,8 @@ impl Belief<'_>{
             if let Some((a,time,_,_))=self.harvest.iter().find(|(_,_,r,_)|piece(r)>0){
                 return Some(Plan::Start(a.clone(),*time));
             }
-            let near=|t:&Trip<'_>|t.minutes<trip||self.local_town.is_some()&&t.town==self.local_town;
+            let near=|t:&Trip<'_>|(t.minutes<trip||self.local_town.is_some()&&t.town==self.local_town)&&
+                (t.common||self.memories.iter().any(|m|m.site==t.site&&v.body.needs[m.need].id==n.id&&m.seen.fresh(self.parameters,v.minute)));
             if let Some(t)=self.trips.iter().find(|t|near(t)&&t.products.iter().any(|&name|piece(name)>0&&self.spare(name)>0)){
                 return Some(go(t));
             }

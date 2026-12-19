@@ -37,6 +37,8 @@ pub struct Counts {
     pub peak_open:usize,
     #[serde(skip)]
     pub trace:Option<Vec<serde_json::Value>>,
+    #[serde(skip)]
+    pub focus:std::collections::BTreeSet<String>,
 }
 
 impl crate::game::Game {

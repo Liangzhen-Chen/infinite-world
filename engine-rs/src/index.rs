@@ -72,6 +72,9 @@ pub struct Geography{
     pub adjacent:Vec<Vec<Site>>,
     pub nearby:Vec<Vec<Tap>>,
     pub direct:Vec<Vec<Tap>>,
+    pub town:Vec<Option<Site>>,
+    pub equipped:Vec<bool>,
+    pub chain:Vec<Vec<Site>>,
     pub sources:Vec<(Site,Source)>,
 }
 
@@ -103,7 +106,10 @@ impl Geography{
             adjacent.push(access);
             nearby.push(p.points.iter().filter_map(|n|by_name.get(n)).flat_map(|site|direct[site.0].iter().copied()).collect());
         }
-        Self{names,by_name,adjacent,nearby,direct,sources}
+        let town=c.places.values().map(|p|p.town.as_ref().and_then(|k|by_name.get(k).copied())).collect();
+        let equipped=c.places.values().map(|p|!p.tools.is_empty()).collect();
+        let chain=c.places.values().map(|p|p.chain.iter().filter_map(|k|by_name.get(k).copied()).collect()).collect();
+        Self{names,by_name,adjacent,nearby,direct,sources,town,equipped,chain}
     }
 }
 impl<'de> serde::Deserialize<'de> for Population{

@@ -112,7 +112,12 @@ impl Session {
                 if self.metrics{
                     self.game.metrics=Default::default();
                     self.game.metrics.peak_open=self.game.offers.len();
-                    if tracing{self.game.metrics.trace=Some(vec![]);}
+                    if tracing{
+                        self.game.metrics.trace=Some(vec![]);
+                        if let Ok(ids)=std::env::var("COUNTY_FOCUS"){
+                            self.game.metrics.focus=ids.split(',').map(str::to_owned).collect();
+                        }
+                    }
                 }
                 let profile=crate::phases::begin(self.metrics&&std::env::var_os("COUNTY_PROFILE").is_some());
                 let before=self.game.minute;

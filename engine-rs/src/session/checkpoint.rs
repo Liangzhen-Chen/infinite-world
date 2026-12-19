@@ -111,7 +111,8 @@ impl Session {
                 ||a.recall.orders.iter().any(|(k,n,t)|k.0>=goods||*n<=0||t.minute>now)
                 ||a.recall.stall.iter().chain(&a.recall.wants).any(|(k,n)|k.0>=goods||*n<0)
                 ||a.recall.goal.is_some_and(|(site,need)|site.0>=site_count||need>=b.needs.len())
-                ||a.recall.kin.iter().any(|k|k.id.0>=point.names.len()||k.id==i||k.seen.minute>now||k.daily.len()!=b.needs.len()||
+                ||a.recall.kin.iter().any(|k|k.id.0>=point.names.len()||k.id==i||k.seen.minute>now||k.courses.len()!=b.needs.len()||
+                    k.species!=point.actors[k.id].body.species||k.courses.iter().any(|n|n.severity<0||n.reserve<0||n.awake<0||n.felt&&n.reserve==0)||
                     k.carried.iter().any(|(g,q)|g.0>=goods||*q<0)||
                     k.asks.iter().chain(&k.bids).chain(&k.stall).chain(&k.wants).any(|(g,q)|g.0>=goods||*q<0))
                 ||a.recall.deals.iter().any(|d|d.pieces<1||d.amount<1||d.minute>now||d.site.0>=site_count||!c.items.contains_key(&d.item)||!c.items.get(&d.currency).is_some_and(|r|r.medium))
@@ -164,6 +165,9 @@ impl Session {
                 ||!c.items.contains_key(&o.want)||point.names.binary_search(&o.maker).is_err()
                 ||o.party.as_ref().is_some_and(|x|point.names.binary_search(x).is_err())
                 ||o.replied.into_iter().chain(o.previous).any(|(q,r)|q<=0||r<=0)
+                ||o.words.len()>point.names.len()||o.words.iter().enumerate().any(|(i,w)|
+                    o.thread.is_some()||w.speaker.0>=point.names.len()||point.names[w.speaker.0]==o.maker||
+                    w.qty<=0||w.want<=0||w.began<o.start||w.began>now||o.words[..i].iter().any(|x|x.speaker==w.speaker))
                 ||o.party.is_some()!=o.thread.is_some()||o.party.is_some()!=o.replied.is_some()
                 ||!c.places.contains_key(&o.place)||o.start>now||o.expires<=now{return Err(CORRUPT);}
             point.book.add(&point.actors,o);

@@ -150,8 +150,9 @@ impl Game {
         v.speed=self.ledger.speed(c,v.id,&v.body);
         if !v.known.is_empty(){return;}
         let mut known=a.familiar.clone();
-        known.extend(c.places[&a.site].chain.iter().filter_map(|k|c.geo.by_name.get(k).copied()));
+        known.extend_from_slice(&c.geo.chain[a.location.0]);
         for site in v.recalled.iter().map(|(_,o)|o.site).chain(std::iter::once(a.location)){
+            if a.familiar.binary_search(&site).is_ok()&&c.geo.adjacent[site.0].len()==1{continue;}
             known.extend_from_slice(&c.geo.adjacent[site.0]);
         }
         known.sort_unstable();

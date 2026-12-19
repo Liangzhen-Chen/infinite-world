@@ -58,6 +58,7 @@ impl Line<'_>{
 impl County{
     pub fn arrive(&self,id:&str,place:&str,minute:i64)->Result<Cell,Refusal>{
         let candidates=&self.places.get(place).ok_or(UNKNOWN)?.targets;
+        if let [(cell,_)]=candidates.as_slice(){return Ok(cell.clone());}
         let seed=digest(format!("{}|travel|{id}|{minute}|pos_land",self.seed));
         let key=Sha256::new().chain_update(seed).chain_update("|");
         candidates.iter().min_by_key(|(_,part)|key.clone().chain_update(part).finalize())
@@ -124,14 +125,17 @@ impl County{
         })
     }
 
-    pub fn walk(&self,from:&str,pos:&Cell,to:&str,at:i64,speed:i64)->Result<(i64,Cell),Refusal>{
+    // 决策投影已持有地点索引。同镇步行仍用人物当前格和实际负重，跨镇共用当日路网。
+    pub fn journey(&self,from:Site,pos:&Cell,to:Site,at:i64,speed:i64)->Result<(i64,Cell),Refusal>{
         if from==to||speed<=0{return Err(DENIED);}
-        let (start,end)=(self.town(from)?,self.town(to)?);
-        if start==end{
-            if self.places[from].chain.iter().any(|s|s==to){return Ok((0,pos.clone()));}
-            let line=self.line(pos,to)?;
+        let origin=self.geo.town[from.0].ok_or(DENIED)?;
+        let end=self.geo.town[to.0].ok_or(DENIED)?;
+        if origin==end{
+            if self.geo.chain[from.0].contains(&to){return Ok((0,pos.clone()));}
+            let line=self.line(pos,self.geo.name(to))?;
             return Ok((line.duration(speed),line.to.clone()));
         }
+        let (start,end,to)=(self.geo.name(origin),self.geo.name(end),self.geo.name(to));
         let road=self.distance(start,end,at)?;
         let gate=self.places[end].anchor.as_ref().ok_or(UNKNOWN)?;
         let (into,landing)=if end==to{(0,gate.clone())}else{
@@ -139,6 +143,10 @@ impl County{
             (line.duration(speed),line.to.clone())
         };
         Ok((self.line(pos,start)?.duration(speed)+(road+speed-1)/speed+into,landing))
+    }
+
+    pub fn walk(&self,from:&str,pos:&Cell,to:&str,at:i64,speed:i64)->Result<(i64,Cell),Refusal>{
+        self.journey(*self.geo.by_name.get(from).ok_or(DENIED)?,pos,*self.geo.by_name.get(to).ok_or(DENIED)?,at,speed)
     }
 
     pub fn interrupted_walk(&self,id:&str,from:&str,pos:&Cell,to:&str,start:i64,now:i64,due:i64)

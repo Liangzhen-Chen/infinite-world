@@ -66,6 +66,13 @@ impl TryFrom<Table<Vec<[i64;2]>>> for Emptying {
 
 impl Emptying {
     pub fn knows(&self,matter:&str)->bool { self.0.contains_key(matter) }
+    pub fn next(&self,meals:&[Meal],now:i64)->Option<i64>{
+        meals.iter().filter_map(|meal|{
+            let points=&self.0[&meal.matter];
+            let i=points.partition_point(|p|p[0]<=now-meal.at);
+            points.get(i).map(|p|meal.at+p[0]-now)
+        }).min()
+    }
     fn remaining(&self, meal:&Meal, now:i64)->Option<i64> {
         let points=&self.0[&meal.matter];
         let age=now-meal.at;
@@ -112,6 +119,14 @@ impl crate::data::Item {
 }
 
 impl Body {
+    // 与 usableAt 相同，收不下一件等亏空增长，否则等胃排空曲线的下个节点。
+    pub fn usable_in(&self,index:usize,piece:i64,day:i64,now:i64,emptying:&Emptying)->Option<i64>{
+        let gap=piece-self.takes(index);
+        if gap<=0{return emptying.next(&self.meals,now);}
+        let rate=self.needs[index].awake;
+        (rate>0).then(||until(gap,rate,day))
+    }
+
     pub fn serving(&self,index:usize,item:&crate::data::Item,have:i128,room:i64)->Option<(i64,i64)>{
         let n=&self.needs[index];
         let supply=*item.supply[&self.species].get(&n.id)?;
@@ -127,25 +142,8 @@ impl Body {
         (self.stomach - remaining).max(0)
     }
 
-    fn pour(&mut self, idx: usize, amount: i64) {
-        let n = &mut self.needs[idx];
-        let raw = n.severity + amount;
-        n.severity = raw.clamp(0, n.lethal.unwrap_or(UNIT));
-        if raw <= UNIT { return; }
-        let excess = ratio(raw - UNIT, n.reserve, UNIT);
-        let Some(target) = &self.needs[idx].overflow else { return };
-        if let Some(j) = self.needs.iter().position(|q| &q.id == target) {
-            self.pour(j, ratio(excess, UNIT, self.needs[j].reserve));
-        }
-    }
-
-    pub fn settle(&mut self, elapsed: i64, day: i64, sleeping: bool) {
-        let dt = ratio(elapsed, UNIT, day);
-        for i in 0..self.needs.len() {
-            let n = &self.needs[i];
-            let rate = if sleeping { n.asleep } else { n.awake };
-            if rate != 0 { self.pour(i, ratio(dt, rate, UNIT)); }
-        }
+    pub fn settle(&mut self, elapsed:i64, day:i64, sleeping:bool){
+        settle_needs(&mut self.needs,elapsed,day,sleeping);
     }
 
     pub fn fatal(&self) -> bool {
@@ -187,6 +185,7 @@ impl Body {
                     alarm = Some(alarm.map_or(delay, |a: i64| a.min(delay)));
                     break;
                 }
+                if include_feeling{break;} // 自主 nextWake 只认本条的感知点与登记档。
                 let Some(next) = self.needs.iter().find(|v| Some(&v.id) == n.overflow.as_ref()) else { break };
                 lead += until(UNIT - n.severity, rate, day);
                 rate = ratio(ratio(rate, n.reserve, UNIT), UNIT, next.reserve);
@@ -200,5 +199,36 @@ impl Body {
         let rest = self.needs.iter().filter(|n| n.asleep < 0 && n.severity > 0)
             .map(|n| until(n.severity, -n.asleep, day)).max()?;
         Some(self.alarm(day, true, false).map_or(rest, |alarm| rest.min(alarm)))
+    }
+}
+
+// 现场自报与本人的结算共用溢出顺序。前者只复制会变化的数值，借用需要定义。
+pub trait Course{
+    fn row(&self)->&Need;
+    fn levels(&self)->(i64,i64,i64,i64);
+    fn set(&mut self,s:i64);
+}
+impl Course for Need{
+    fn row(&self)->&Need{self}
+    fn levels(&self)->(i64,i64,i64,i64){(self.severity,self.reserve,self.awake,self.asleep)}
+    fn set(&mut self,s:i64){self.severity=s;}
+}
+pub fn settle_needs<T:Course>(needs:&mut [T],elapsed:i64,day:i64,sleeping:bool){
+    let dt=ratio(elapsed,UNIT,day);
+    for start in 0..needs.len(){
+        let (_,_,awake,asleep)=needs[start].levels();
+        let mut delta=ratio(dt,if sleeping{asleep}else{awake},UNIT);
+        let mut i=start;
+        while delta!=0{
+            let (s,reserve,_,_)=needs[i].levels();
+            let raw=s+delta;
+            let cap=needs[i].row().lethal.unwrap_or(UNIT);
+            needs[i].set(raw.clamp(0,cap));
+            if raw<=UNIT{break;}
+            let Some(target)=needs[i].row().overflow.as_ref() else{break};
+            let Some(next)=needs.iter().position(|q|&q.row().id==target) else{break};
+            delta=ratio(ratio(raw-UNIT,reserve,UNIT),UNIT,needs[next].levels().1);
+            i=next;
+        }
     }
 }

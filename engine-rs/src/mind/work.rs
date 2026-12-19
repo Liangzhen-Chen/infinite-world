@@ -59,7 +59,7 @@ impl Game{
             if !heard.is_empty(){self.routes(c,id,&mut b);}
             if c.parameters.market.hours(now,c.day).1.is_some(){
                 for &(g,_,_) in &a.recall.orders{
-                    if heard.binary_search_by_key(&g,|e|e.0).is_err()&&b.surplus(c.products.name(g))>0{clear.push(g);}
+                    if heard.binary_search_by_key(&g,|e|e.0).is_err()&&b.goods_spare(g)>0{clear.push(g);}
                 }
             }
             let mut last:Option<(Good,bool)>=None;
@@ -120,9 +120,16 @@ impl Belief<'_>{
         let g=self.products.id[resource];
         let stock=self.owned(resource);
         self.margin(g).map(|(i,p)|stock.min(self.over(i).max(0)/p)).min()
-            .unwrap_or_else(||(stock-self.wants(g)).max(0))
+            .unwrap_or_else(||self.goods_spare(g))
     }
 
+    fn goods_spare(&self,g:Good)->i128{
+        let name=self.products.name(g);
+        let it=&self.items[name];
+        if it.medium||!it.supply[&self.view.body.species].is_empty(){return 0;}
+        let hand=self.view.lots.iter().filter(|(_,l)|l.owner==self.view.id&&l.loose&&l.resource==name).map(|(_,l)|l.qty).sum::<i128>();
+        hand.min((self.owned(name)-self.wants(g)).max(0))
+    }
     fn pledged(&self,g:Good)->i128{
         if self.items[self.products.name(g)].medium{return 0;}
         let family=self.kin.iter().flat_map(|r|&r.asks).filter(|(k,_)|*k==g).map(|(_,n)|*n as i128);
@@ -152,7 +159,7 @@ impl Belief<'_>{
     pub(super) fn sought(&self,g:Good)->i128{
         self.kin.iter().flat_map(|r|&r.bids).filter(|(k,_)|*k==g).map(|(_,n)|*n as i128).sum()
     }
-    fn lacks(&self,g:Good)->i128{
+    pub(super) fn lacks(&self,g:Good)->i128{
         (self.wants(g)-self.owned(self.products.name(g))-self.sought(g)).max(0)
     }
 
@@ -379,26 +386,27 @@ impl Belief<'_>{
         None
     }
 
-    pub(super) fn market_trip(&self,intent:&mut Intent,felt:bool,unmet:bool,close:Option<i64>)->Option<Plan>{
+    pub(super) fn market_trip(&self,intent:&mut Intent,felt:bool,broke:bool,shopping:&[(usize,i64)],close:Option<i64>)->Option<Plan>{
         let market=self.recall.market?;
         let v=&self.view;
         let (demand,supply)=self.recall.market_evidence(self.parameters,v.minute);
         let open=close.is_some();
         if !open&&!demand&&!supply{return None;}
-        let coin=v.lots.iter().find(|(_,l)|l.place.is_none()&&l.loose&&self.items.get(&l.resource).is_some_and(|i|i.medium));
-        let missing=self.recall.wants.iter().chain(self.kin.iter().flat_map(|k|&k.wants)).any(|(g,_)|self.lacks(*g)>0);
         let journey=self.trips.iter().find(|t|t.site==market);
-        if felt&&coin.is_some(){
-            return if unmet&&(open||supply){self.depart(journey?,true)}else{None};
-        }
-        if !open&&!demand{return None;}
+        let buy=||{
+            if !self.has_money(){return None;}
+            let missing=!felt&&open&&self.recall.wants.iter().chain(self.kin.iter().flat_map(|k|&k.wants)).any(|(g,_)|self.lacks(*g)>0);
+            if !missing&&(shopping.is_empty()||!open&&!supply){return None;}
+            self.depart(journey?,shopping)
+        };
+        if felt&&!broke||!open&&!demand{return buy();}
         let mut fetch=None;
         let mut home=false;
         if self.location==market||journey.is_some_and(|t|self.affords(t.minutes)){
             for &(g,_) in &self.pantry{
                 let name=self.products.name(g);
                 let it=&self.items[name];
-                if !it.trade||it.medium||self.feeling(name){continue;}
+                if !it.trade||it.medium{continue;}
                 let food=!it.supply[&v.body.species].is_empty();
                 if !food&&(!open||!self.recall.orders.iter().any(|&(k,_,t)|k==g&&t.fresh(self.parameters,v.minute))){continue;}
                 let spare=self.surplus(name);
@@ -406,7 +414,7 @@ impl Belief<'_>{
                 let carried=v.lots.iter().any(|(_,l)|l.place.is_none()&&l.loose&&l.resource==name);
                 if carried{
                     if self.location==market{intent.stall.push((g,spare as i64));}
-                    else{return self.depart(journey?,false);}
+                    else{return self.depart(journey?,&[]);}
                 }else if v.site==self.home{
                     if fetch.is_none(){fetch=self.pick(name,spare);}
                 }else if !home&&self.spare(name)>0{
@@ -418,9 +426,10 @@ impl Belief<'_>{
         if !intent.stall.is_empty(){return None;}
         if home{return self.trips.iter().find(|t|t.place==self.home).map(Self::go);}
         if fetch.is_some(){return fetch;}
-        if felt||!open{return None;}
+        if felt{return None;}
+        if let Some(step)=buy(){return Some(step);}
         let trip=journey?;
-        if coin.is_some()&&missing||self.visit(){return self.depart(trip,false);}
+        if open&&self.visit(){return self.depart(trip,&[]);}
         None
     }
 }

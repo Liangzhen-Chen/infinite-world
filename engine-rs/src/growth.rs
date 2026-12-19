@@ -41,7 +41,21 @@ pub struct Growth{
 
 impl Growth{
     pub fn apply(&self,b:&mut Body,minute:i64,prior:Option<i64>,scale:i64){
-        let Some(k)=b.profile else{return};
+        if let Some((mass,capacity,stomach))=self.rates(b.profile,minute,prior,scale,|idx,id,reserve,rates|{
+            let n=&mut b.needs[idx];
+            assert_eq!(id,n.id);
+            n.reserve=reserve;
+            if let Some((awake,asleep))=rates{n.awake=awake;n.asleep=asleep;}
+        }){
+            b.mass=mass;
+            b.capacity=capacity;
+            if let Some(n)=stomach{b.stomach=n;}
+        }
+    }
+
+    pub fn rates(&self,profile:Option<usize>,minute:i64,prior:Option<i64>,scale:i64,
+        mut write:impl FnMut(usize,&str,i64,Option<(i64,i64)>))->Option<(i64,i64,Option<i64>)>{
+        let k=profile?;
         let p=&self.people[k];
         let age=minute-p.birth;
         let relative=|[n,d]:[i64;2]|ratio(age,n,d);
@@ -51,19 +65,17 @@ impl Growth{
         if let Some(then)=prior{
             let old=|[n,d]:[i64;2]|ratio(then-p.birth,n,d);
             let m=old(p.maturity);
-            if (m==maturity||m>=self.curve.last().unwrap()[0].max(scale))&&m>=stage[0]&&old(p.lifespan)>=stage[1]{return;}
+            if (m==maturity||m>=self.curve.last().unwrap()[0].max(scale))&&m>=stage[0]&&old(p.lifespan)>=stage[1]{return None;}
         }
         let mul=|a,b|ratio(a,b,scale);
         let mass=mul(p.adult,curve(&self.curve,maturity));
-        b.mass=mass;
-        b.capacity=p.carry.iter().fold(curve(&self.carry,mass),|n,&f|mul(n,f));
+        let capacity=p.carry.iter().fold(curve(&self.carry,mass),|n,&f|mul(n,f));
         let fine=UNIT/scale;
-        if maturity>=scale{b.stomach=p.grown;}
+
         let daily=|v:&[[i64;2]]|mul(curve(v,mass),p.mult);
         let fat=mul(mass,p.fat);
-        for (n,&i) in b.needs.iter_mut().zip(&p.needs){
+        for (idx,&i) in p.needs.iter().enumerate(){
             let spec=&self.needs[i];
-            assert_eq!(spec.id,n.id);
             let base=match spec.rate{
                 Rate::Food=>mul(daily(&self.food),stage[2]),
                 Rate::Water=>daily(&self.water),
@@ -72,11 +84,9 @@ impl Growth{
             };
             let amount=ratio(base*fine,spec.ratio,UNIT);
             let days=spec.formula.value(scale,amount/fine,mass,fat);
-            n.reserve=ratio(amount,days,scale);
-            if spec.primary{
-                n.awake=ratio(amount,UNIT,n.reserve);
-                n.asleep=ratio(amount-spec.asleep,UNIT,n.reserve);
-            }
+            let reserve=ratio(amount,days,scale);
+            write(idx,&spec.id,reserve,spec.primary.then(||(ratio(amount,UNIT,reserve),ratio(amount-spec.asleep,UNIT,reserve))));
         }
+        Some((mass,capacity,(maturity>=scale).then_some(p.grown)))
     }
 }
