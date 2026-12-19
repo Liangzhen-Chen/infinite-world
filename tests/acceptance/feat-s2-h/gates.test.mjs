@@ -1,5 +1,5 @@
 // S2-H（最小持有）黑盒验收，第 4、5 条：互斥让出（exclusive）与持有边的门槛。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-s2h。
-// 依据与每条测的是什么见 docs/卡档案/feat-s2-h/出题.md。
+// 依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-h/出题.md。
 // 门槛一律按种类行的字段选种类（concluded、carriesRel、intimate、holdWhile、uniqueTriple、from/to、holderMax、incompatible），不点名 id。
 // 端点由种类行的 from/to 推出：agent 取化身或另建的 person，thing 取起始物实例，place 取地点行。
 import { test, after } from 'node:test';

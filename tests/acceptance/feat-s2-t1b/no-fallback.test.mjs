@@ -1,5 +1,5 @@
 // S2-T1b 黑盒验收：读不到就是 null 带 gap，不兜底（卷二十:691；勘误 S2-T1b 单元缺维度为 null 加 gaps；S2-T1 草案 §7 第 5、6 条口径）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-t1b。
-// 依据与每条测的是什么见 docs/卡档案/feat-s2-t1b/出题.md。
+// 依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-t1b/出题.md。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import * as S from './support.mjs';

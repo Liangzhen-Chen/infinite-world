@@ -1,5 +1,5 @@
 // S2-P 位置写者黑盒验收：规则层扫描（红线：不准硬编码；pos、facing 只由 position.mjs 写）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-s2p。
-// 依据与每条测的是什么见 docs/卡档案/feat-s2-p/出题.md。
+// 依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-p/出题.md。
 // 字符串字面量逐个比对；注释不计。门禁全绿、L0 15/15、tsc 零错不在本文件，由 CI 判定。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

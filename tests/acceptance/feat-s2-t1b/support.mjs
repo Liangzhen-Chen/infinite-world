@@ -1,5 +1,5 @@
 // S2-T1b 黑盒验收支撑（地区节律：季节与节气按所在天气单元的 seasonScheme、termScheme、phaseOffset 派生；卷二十勘误 S2-T1b）。
-// 出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-t1b。依据与每条测的是什么见 docs/卡档案/feat-s2-t1b/出题.md。
+// 出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-t1b。依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-t1b/出题.md。
 // 只提供：临时根与夹具副本、经 init 的开局与等待（world.menu、act、advance、save，loadSlot、replay_apply）、从 world/ 数据读期望值。
 // 不 mock 任何内核、规则或入口；前提全部由真实动作造；期望的代号与数值都从 world/ 读，不写死。
 import assert from 'node:assert/strict';

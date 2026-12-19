@@ -73,7 +73,7 @@ export function buildRegistry(dimensionDocs) {
       idIndex.set(id, kind);
     }
   }
-  // id → kind 的取值只经这两个冻结函数交给调用方（加载器外禁直查 idIndex.get；docs/gemini/kickoff-1125.md:64）。
+  // id → kind 的取值只经这两个冻结函数交给调用方（加载器外禁直查 idIndex.get；09de055ac:docs/gemini/kickoff-1125.md:64）。
   const kindOfLoaded = Object.freeze((id) => idIndex.get(id));
   const hasLoaded = Object.freeze((id) => idIndex.has(id));
   return Object.freeze({ idIndex, kindIds, tables, kindOfLoaded, hasLoaded });

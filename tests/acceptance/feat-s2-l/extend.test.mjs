@@ -1,5 +1,5 @@
 // S2-L（最小账本）黑盒验收，第 9 条：扩展性（A6-1.3 :403）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-s2l。
-// 依据与每条测的是什么见 docs/卡档案/feat-s2-l/出题.md。
+// 依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-l/出题.md。
 // 夹具只改数据：资源种类表加一行（克隆钱的行）、_vocab 资源族加一条、物品表加一行（资源须指向物品）、出身钱改指新资源。代码一行不改。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';

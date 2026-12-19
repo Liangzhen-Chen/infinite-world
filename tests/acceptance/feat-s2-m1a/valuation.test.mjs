@@ -1,5 +1,5 @@
 // S2-M1a（估值与价格路由）黑盒验收，第 1、2、3 条：开局起始物批次的 costBasis（中央估值链已拆，一律未知）、补材料或塞回旧曲线也不推价、守恒。
-// 出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-m1a。依据与每条测的是什么见 docs/卡档案/feat-s2-m1a/出题.md。
+// 出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-m1a。依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-m1a/出题.md。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import * as S from './support.mjs';

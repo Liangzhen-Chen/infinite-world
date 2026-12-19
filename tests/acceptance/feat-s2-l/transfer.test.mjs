@@ -1,5 +1,5 @@
 // S2-L（最小账本）黑盒验收，第 3、4、6 条：transfer 守恒；拒绝时 state 逐位不变；持有人限定。
-// 出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-s2l。依据与每条测的是什么见 docs/卡档案/feat-s2-l/出题.md。
+// 出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-s2l。依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-l/出题.md。
 // 转移只经 world.submitProposal 的 transfer 原语（卷九:629）。前提全部由真实动作造：选来历、第 0 日以来历模板建第二个 person。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';

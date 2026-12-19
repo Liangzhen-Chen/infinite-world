@@ -35,7 +35,7 @@ const REL_MATURITY_MIN = 'relMaturityMin';
 // categorical 的分布种类代号（卷二 §1.10）：物种的整数权重映射（如 sexes，卷四 :209）按它抽。
 const CATEGORICAL = 'categorical';
 const UNKNOWN_READ = 'E-DIM-UNKNOWN-READ';
-// 出身维度（卷四 §2.3 :226）与出身条目的技能小初值字段（设计册 docs/世界设计/14-历史传说与玩家来历.md:37；主会话 Q1 甲，亮圳 11-28 拍板；卷四勘误见卡档案 feat-s2-k1a 开发.md）。
+// 出身维度（卷四 §2.3 :226）与出身条目的技能小初值字段（设计册 docs/世界设计/14-历史传说与玩家来历.md:37；主会话 Q1 甲，亮圳 11-28 拍板；卷四勘误见09de055ac:docs/卡档案/feat-s2-k1a/开发.md）。
 const ORIGIN_DIM = 'origin';
 const STARTING_SKILLS = 'startingSkills';
 const OWN_SKILLS = 'skills';

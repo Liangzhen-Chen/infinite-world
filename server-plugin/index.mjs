@@ -1,4 +1,4 @@
-// 新骨架入口（S1-1 卡 A/B1/B2；docs/gemini/kickoff-1125.md:493 的入口形状；Gemini 裁定 msg_82485b7f7ab7）。
+// 新骨架入口（S1-1 卡 A/B1/B2；09de055ac:docs/gemini/kickoff-1125.md:493 的入口形状；Gemini 裁定 msg_82485b7f7ab7）。
 // 装配层：读世界维度表、命名 struct、state-owners、规则表登记 registry.json 及其登记的全部规则表、存档排除表，读源码清单、取摘要能力，
 // 交 mountKernel 组装、核对并建 engine 与 state、日志簿；再由宿主 router 取路由能力挂 menu 与存档两路（S1-3b），并挂浏览器菜单前端的静态路由（S1-4 mountClient）。本文件不写状态。
 // 读文件只在装配层（本文件），kernel 内的规则零件不读世界文件；不引任何归档文件。

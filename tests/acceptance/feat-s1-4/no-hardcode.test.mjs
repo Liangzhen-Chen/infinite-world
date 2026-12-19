@@ -1,5 +1,5 @@
 // S1-4 黑盒验收：卡文第 5 条（前端不写死）与显示名覆盖（draft §4 的一条核对）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-s14。
-// 依据与每条测什么，见 docs/卡档案/feat-s1-4/出题.md。
+// 依据与每条测什么，见 09de055ac:docs/卡档案/feat-s1-4/出题.md。
 // 口径：用 acorn 解析 client/ 下每个 .mjs，只看字符串字面量与模板文本（不看注释）。
 // id 全集取自 world/ontology/dimensions 下实体维度表的行键（下划线开头的词表、单位、分布等不计）。
 import { test } from 'node:test';

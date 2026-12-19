@@ -1,5 +1,5 @@
 // S2-G4a 存读档复演黑盒验收：复演一致（卷二:550），存档摘要与烘焙产物无关（卷二十七:570 R27-4.13）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-g4a。
-// 依据与每条测的是什么见 docs/卡档案/feat-s2-g4a/出题.md。
+// 依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-g4a/出题.md。
 // 流程：开局落在村里建筑 → 推进 60 分钟 → 存槽 → 读档 replay_apply。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';

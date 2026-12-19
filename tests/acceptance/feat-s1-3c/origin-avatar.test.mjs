@@ -1,5 +1,5 @@
 // S1-3c（开局化身建档派生）黑盒验收：卡文第 1、2、6 条。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-s13c。
-// 依据见 docs/卡档案/feat-s1-3c/出题.md（卷:行 为依据）。
+// 依据见 09de055ac:docs/卡档案/feat-s1-3c/出题.md（卷:行 为依据）。
 // 口径：只经 init 返回的产品入口（world.menu、world.act、world.views）与存档薄壳读写；state 只用于读化身的 props（与 S1-3a 同口径）。
 // 前提全由真实动作 act_choose_origin 造；期望值从 world/ 读：物种 bodyMassKg.clamp、来历模板行、成年阶段行、年与分钟的单位换算。
 // 不写死表名、id、数值：species id、来历行 id、阶段名都从数据推出；只有 act_choose_origin 与 act_wait 两个动作名取自卡文与 S1-3a 的动作目录。

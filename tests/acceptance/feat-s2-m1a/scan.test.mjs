@@ -1,5 +1,5 @@
 // S2-M1a（估值与价格路由）黑盒验收，第 5 条：扫描。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-m1a。
-// 依据与每条测的是什么见 docs/卡档案/feat-s2-m1a/出题.md。
+// 依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-m1a/出题.md。
 // 只扫"相对卡基线新增"的 .mjs（基线提交 c4ce35c4c 固定），内容一律从固定提交（HEAD）读出，不读工作区。
 // 扫的是规则层：rules/economy、rules/item 里不许出现物品 id、材料 id、用途代号（puse_*）字面量，也不许有价格常量。
 import { test } from 'node:test';

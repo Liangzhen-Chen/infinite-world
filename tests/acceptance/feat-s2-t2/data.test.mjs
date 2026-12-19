@@ -1,5 +1,5 @@
 // S2-T2 黑盒验收：分布来自数据（卷二十:641 权重 = 常见度 × 季节曲线；:637 递推）与当日量（卷二十:642、:287、:285）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-t2。
-// 依据与每条测的是什么见 docs/卡档案/feat-s2-t2/出题.md。数据改动只在临时副本里做（不造新单元，只改真实单元的真实行的值）。
+// 依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-t2/出题.md。数据改动只在临时副本里做（不造新单元，只改真实单元的真实行的值）。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import * as S from './support.mjs';

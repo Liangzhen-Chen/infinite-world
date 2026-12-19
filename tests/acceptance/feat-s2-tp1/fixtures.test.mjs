@@ -1,5 +1,5 @@
 // S2-TP1 黑盒验收：数据夹具（只改副本里的数据，不改仓库）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-tp1。
-// 依据与每条测的是什么见 docs/卡档案/feat-s2-tp1/出题.md。期望集合每次都从副本的数据重新推算。
+// 依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-tp1/出题.md。期望集合每次都从副本的数据重新推算。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import * as S from './support.mjs';

@@ -1,5 +1,5 @@
 // S2-TP1 黑盒验收：规则层不硬编码、不落解锁字段（AGENTS.md 红线；卷十五 A15-15.1）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-tp1。
-// 依据与每条测的是什么见 docs/卡档案/feat-s2-tp1/出题.md。扫描只看本卡新增的规则层文件（清单由存在性推出，缺文件即报错）。
+// 依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-tp1/出题.md。扫描只看本卡新增的规则层文件（清单由存在性推出，缺文件即报错）。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';

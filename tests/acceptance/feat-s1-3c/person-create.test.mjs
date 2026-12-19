@@ -1,5 +1,5 @@
 // S1-3c（开局化身建档派生）黑盒验收：卡文第 3、4、5 条。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-s13c。
-// 依据见 docs/卡档案/feat-s1-3c/出题.md（卷:行 为依据）。
+// 依据见 09de055ac:docs/卡档案/feat-s1-3c/出题.md（卷:行 为依据）。
 // 玩家入口：init 返回的 submitProposal，以 create 提案按人物模板建人（卷九 :640 建档用 create 的 template）。
 // 不 mock，不改 world/。S1-3d：species 由 facts 给（来历行不再带该列），第 5 条的缺 species 即由 facts 不给构造。
 // 不写死表名、id、数值：物种分布 clamp、精度、模板行 id 都从 world/ 读。

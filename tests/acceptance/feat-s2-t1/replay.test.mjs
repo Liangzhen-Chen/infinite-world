@@ -1,5 +1,5 @@
 // S2-T1 黑盒验收：存读档复演后 now 逐字节相同（草案 §5 第 4 条；卷二:550 与 S2-P 复演同口径）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-s2t1。
-// 依据与每条测的是什么见 docs/卡档案/feat-s2-t1/出题.md。流程：开局 → act_wait → view → 存槽 → 读档复演 → view。
+// 依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-t1/出题.md。流程：开局 → act_wait → view → 存槽 → 读档复演 → view。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import * as S from './support.mjs';

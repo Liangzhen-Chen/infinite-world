@@ -1,7 +1,7 @@
 // S1-1 卡 A（L0 底座与黑户）黑盒验收。出题方：Claude Haiku 5.5（API），标识 haiku-api-test-s1a。
 // 依据：卷二:121（实体行键带 idPrefix）、卷二:128（state.created[id].props 为偏离行）、卷二:131（偏离行覆盖实体行）、
 // 卷二:484（Fact = {known, applicable, value, ...}）、卷二:509（stateMemo(state, engine, key, build, inputs)）、
-// 卷二:541（事务内写入与拒写处置）、docs/gemini/kickoff-1125.md:64/:90/:91。
+// 卷二:541（事务内写入与拒写处置）、09de055ac:docs/gemini/kickoff-1125.md:64/:90/:91。
 // 新约定（主会话 11-23 裁定）：写只经 writeScope(engine, state, (tx) => ...) 作用域；writePath/createEntity 显式收 tx（放最后）。
 // 1p 对齐（卷二:535–536，主会话 11-26 裁定）：readPath(state, path)、writePath(state, path, value, tx)、
 // createEntity(state, id, kind, props, tx)；路径只经 engine.P 构造，不再手写数组路径。

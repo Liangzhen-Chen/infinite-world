@@ -1,5 +1,5 @@
 // S2-G4a 区域归属黑盒验收：村里的建筑上，「此刻」不因归属未知而缺季节与天气；我在哪的地点链含该村（卷五:499 规则 12 zoneAt 的区域回落）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-g4a。
-// 依据与每条测的是什么见 docs/卡档案/feat-s2-g4a/出题.md。
+// 依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-g4a/出题.md。
 // 只经 index.mjs#init 的世界、开局菜单、menu(化身) 的 here 与 now、move 提案取证，不调内部函数。
 // 注：站在建筑外、同一区格内的位置（草案 §5 G4a 第 4 条的主体）在 G4a 黑盒里取不到（落位只到建筑格，区域落格随 G4b），见出题.md 未取证节。
 import { test, after } from 'node:test';

@@ -1,5 +1,5 @@
 // S1-2 子卡 a（真实开局 + 烘焙层雏形）黑盒验收。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-s2a。
-// 依据与逐条对应见 docs/卡档案/feat-s1-2a/出题.md。
+// 依据与逐条对应见 09de055ac:docs/卡档案/feat-s1-2a/出题.md。
 // 不写死表名、id、起始分钟：起始分钟从 world/rules/tables/worldgen.json 的 genesisMinute 行读；郡级从 _vocab.json 的 juris 词条按 rank 取最低者；
 // 地点集合从 place.json 的 rows 读。期望 41 / 31 按卡文与产品原则一.2 写死（规模数字本身即验收内容）。
 // 新模块（rules/gen/worldgen-writeback.mjs、rules/bake/place-tree.mjs）未建时只有用到它们的用例红，其余用例照常跑（动态 import）。

@@ -1,5 +1,5 @@
 // S1-3d（来历与种族解耦）黑盒验收：卡文第 4 条。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-s13d。
-// 依据与每条测什么，见 docs/卡档案/feat-s1-3d/出题.md（卷:行 为依据）。
+// 依据与每条测什么，见 09de055ac:docs/卡档案/feat-s1-3d/出题.md（卷:行 为依据）。
 // 口径：来历候选经开局菜单 act_choose_origin 的 origin 槽读；建档经真实动作（选种族+来历）或 create 提案（facts 给 species）。
 // 不写死 id：来历行、开关、非人来历子集都从 world/ 推出（子集 = 出身条目 gate 非空的行，即受开关管的兽裔与怪物社会行）。
 import { test, after } from 'node:test';

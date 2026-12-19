@@ -1,5 +1,5 @@
 // S2-T1b 黑盒验收：地区差异机制（卷二十勘误 S2-T1b；卷二十:691）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-t1b。
-// 依据与每条测的是什么见 docs/卡档案/feat-s2-t1b/出题.md。
+// 依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-t1b/出题.md。
 // 注：开局的落脚处全在开局单元内，化身无法经真实动作到达另一单元；故「两地」取两个世界：真仓库（原单元偏移）与隔离副本（同一单元偏移改为相差 1/2）。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';

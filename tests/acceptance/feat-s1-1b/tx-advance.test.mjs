@@ -1,7 +1,7 @@
 // S1-1 卡 B1（事务与推进）黑盒验收。出题方：Claude Haiku 5.5（API），标识 haiku-api-test-s1b。
 // 依据：卷二:541（事务内拒写：整笔回滚、report、不重试）、卷二:539–545、卷二十七:742（外来输入入输入序列，条目先单独提交）、
 // 卷二十七:743（推进目标时刻 = 处理时的 clock.minute 加增量）、卷二十七:190（rules.host.heartbeatStepMinutes）、
-// docs/gemini/kickoff-1125.md:92（耗时动作经 resolve 返回 postCommit.advanceMinutes，提交后外层推进，无嵌套事务）。
+// 09de055ac:docs/gemini/kickoff-1125.md:92（耗时动作经 resolve 返回 postCommit.advanceMinutes，提交后外层推进，无嵌套事务）。
 // 不写死任何实体 id、维度名、kind、op：全部从 world/ontology/dimensions/*.json 与 world/ontology/primitives.json 运行时读取。
 import { express } from '../../support/express.mjs';
 import { test } from 'node:test';

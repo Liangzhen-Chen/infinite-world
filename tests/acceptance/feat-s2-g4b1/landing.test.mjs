@@ -1,5 +1,5 @@
 // S2-G4b1 区域落格与「此刻」黑盒验收：move 到村后 zoneAt 给该村、层号为区格地表层号（卷五:505、:501 规则 14）；此刻带出地形类与海拔，类型合卷文（卷五:670、:659）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-g4b1。
-// 依据与每条测的是什么见 docs/卡档案/feat-s2-g4b1/出题.md。
+// 依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-g4b1/出题.md。
 // 只经 index.mjs#init、menu 的 here 与 now、world.submitProposal 的 move 取证。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';

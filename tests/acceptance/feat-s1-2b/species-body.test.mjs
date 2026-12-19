@@ -2,7 +2,7 @@
 // 依据：卷四:410（bodyView 形状）、卷四:543（B-9 组织材料取值顺序）、卷四:874 与 卷四:882（carcassOf 签名与 D-4 公式）、
 // 卷四:144（species.tissues 键集 = 身体图 tissueFractions 键集）、卷四:197（tissueFractions 和为 1）、卷四:202（能力贡献和为 0 或 1）、
 // 卷四:584（扩展性式：新身体图只加数据）、卷二:263（§1.6 第 4 项：映射覆盖全族，缺键写 null）、契约 ctr_map_nonnull_view（world/ontology/contracts.json:225）。
-// 派卡约定（docs/卡档案/feat-s1-2b/派卡.md）：speciesView / bodyView / carcassOf 经 init 或 mountKernel 返回值的 views 暴露，已绑 engine、state，
+// 派卡约定（09de055ac:docs/卡档案/feat-s1-2b/派卡.md）：speciesView / bodyView / carcassOf 经 init 或 mountKernel 返回值的 views 暴露，已绑 engine、state，
 // 调用形状为 views.bodyView(subjectId)、views.carcassOf({speciesId, massKg})。
 // 不写死表名、id、数值：身体图表与物种表按维度名（tissueFractions；tissues 与 bodyPlan）识别；组织与能力族条目从 world/ontology/dimensions/_vocab.json 读；
 // 物种质量均值从物种行读；期望值按卷文公式从数据算。加载期坏数据与扩展性用例只在内存副本（镜像 index.mjs#readWorld 的 raw 形状）上改，不改 world/。

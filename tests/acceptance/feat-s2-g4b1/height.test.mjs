@@ -1,5 +1,5 @@
 // S2-G4b1 高度场与区格地形黑盒验收：同输入逐位相同（卷五:659 规则 8 纯函数）；控制点数据改了结果随之变；区格地形类取数据推出的条目（卷五:670 规则 9）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-g4b1。
-// 依据与每条测的是什么见 docs/卡档案/feat-s2-g4b1/出题.md。
+// 依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-g4b1/出题.md。
 // 只经 index.mjs#init、menu 的 here 与 now、world.submitProposal 的 move 取证；数据改动只落在隔离副本。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
