@@ -239,6 +239,12 @@ export function county(game, opening) {
   reshape.water = precise(rule('reshape', 'waterFraction'));
   reshape.root = tree.byLevel[0];
   reshape.records = rule('terminate', 'records');
+  const owners = e.docData.owners.stateKeys;
+  reshape.cognition = owners.knowing.subjectRecords['knowing.*'].recordClass;
+  if (owners.minds.subjectRecords['minds.*.since'].recordClass !== reshape.cognition) {
+    throw Error('自主起点和知情库的去留规则不一致');
+  }
+  reshape.activity = owners.minds.subjectRecords['minds.*.wake'].recordClass;
   const environment = { climate, weather, terms: vocab('solar_term'), dist: e.docData.distributionsDoc,
     tables: rule('detNumeric', 'fnTables'), tilt: fixed(rule('astro', 'axialTiltDeg')),
     polar: fixed(rule('astro', 'polarLatitudeCapDeg')), turn: fixed(rule('grid', 'fullTurnDeg')),

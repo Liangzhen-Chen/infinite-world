@@ -72,7 +72,7 @@ impl Game{
                 match out{
                     Err(cause) if cause!=DENIED=>{
                         self.event(id,phase,cause);
-                        if Some(id.as_str())==watch{return Err(cause);}
+                        // 玩家结算失败也要把同刻已完成的居民交给决策阶段，否则其到期记录已移走，后续不会再醒。
                         self.release(c,id);
                         faults.push((id.clone(),cause));
                     }
@@ -142,6 +142,7 @@ impl Game{
                 _=>{}
             }
             self.halt=Some(note);
+            self.events.push(json!({"seq":self.inputs.len(),"kind":"event","ok":false,"halt":true}));
             return Err("E-WIRE-REPLY");
         }
         settled.unwrap_or_else(||Ok(json!({})))

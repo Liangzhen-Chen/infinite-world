@@ -41,7 +41,10 @@ try {
   assert.deepEqual(balance(first.self.accounts),balance(view.self.accounts));
   assert.equal(first.now.season?.id,view.now.season?.id);
   assert.equal(first.now.weather?.state,view.now.weather?.state);
-  assert.equal((await menu({ payload:'ui',command:'view',extra:true })).result,'rejected');
+  const malformed = await menu({ payload:'ui',command:'view',extra:true });
+  assert.equal(malformed.result,'rejected');
+  assert.equal(malformed.code,'E-WIRE-ENVELOPE');
+  assert.equal(malformed.advancedMinutes,undefined);
   assert.equal((await menu({ payload:'act',save:'save',saveSlot:0 })).result,'ok');
   const bytes = Buffer.from(await (await post('save_export',{slot:0})).arrayBuffer());
   assert.ok(JSON.parse(bytes).manifest);

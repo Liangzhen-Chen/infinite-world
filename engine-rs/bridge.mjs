@@ -103,7 +103,10 @@ export async function initRust(router, saveRoot, client) {
           body.bytes = text;
         }
         const method = body.payload === 'ui' ? 'snapshot' : 'act';
-        const result = await rpc.call(method, { route, body });
+        // 连接丢失时无法断言时间或成果已经保留。只有引擎明确返回推进停机才附那条提示。
+        let result;
+        try { result = await rpc.call(method, { route, body }); }
+        catch { return replyCap.postReply(reply, { result: 'error' }); }
         if (route === routes.save_export && typeof result.bytes === 'string') {
           return replyCap.send(reply, Buffer.from(result.bytes), T.code_enum.wire_body.bytes);
         }

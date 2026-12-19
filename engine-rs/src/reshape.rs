@@ -71,9 +71,9 @@ impl Game{
     pub fn terminate(&mut self,c:&County,id:&str)->Result<(),Refusal>{
         let r=&c.reshape;
         let rules=&r["records"];
-        let cognition=&rules["rcls_cognition"];
+        let cognition=&rules[r["cognition"].as_str().ok_or(UNKNOWN)?];
         let disposition=cognition["atTerminate"].as_str().ok_or(UNKNOWN)?;
-        if rules["rcls_activity"]["atTerminate"]!="clear"{return Err(UNKNOWN);}
+        if rules[r["activity"].as_str().ok_or(UNKNOWN)?]["atTerminate"]!="clear"{return Err(UNKNOWN);}
         let core=&r["core"];
         let immortal=self.ledger.held(id).any(|(_,l)|l.resource==core["resource"] && l.purpose==core["purpose"] && l.qty>0);
         let actor=&self.actors[id];
@@ -168,7 +168,7 @@ impl Game{
         let owner=c.reshape["root"].as_str().ok_or(UNKNOWN)?;
         let purpose=matter["purpose"].as_str().ok_or(UNKNOWN)?;
         let revived=need==[0;2];
-        let rule=&c.reshape["records"]["rcls_cognition"];
+        let rule=&c.reshape["records"][c.reshape["cognition"].as_str().ok_or(UNKNOWN)?];
         if revived && rule["atTerminate"]=="hold" && rule["atRevive"].as_str().is_none(){return Err(UNKNOWN);}
         self.ledger.post(c,&legs)?;
         for (i,resource) in resources(c).into_iter().enumerate(){

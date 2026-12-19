@@ -79,3 +79,66 @@ fn unseen_balances_cannot_change_subjective_choices(){
     assert_eq!(g.actors[id].work_at(&c),g.actors[id].site);
     g.decide(&c,id).unwrap();
 }
+
+#[test]
+fn watched_fault_does_not_strand_earlier_resident(){
+    let (c,mut g,_)=opened();
+    let at=g.minute+1;
+    let rank=|id:&str|crate::day0::digest(format!("{}|activity|{id}|{at}|activity_tie",c.seed));
+    let peer=c.residents.keys().find(|id|rank(id)<rank(&c.avatar)).unwrap();
+    g.begin(&c,peer,Action::Wait,at).unwrap();
+    let source=c.sources.values().flatten().next().unwrap();
+    let missing=Action::Ingest{from:Source::Field(String::new(),source.stock.clone()),resource:source.product.clone(),qty:1};
+    g.begin(&c,&c.avatar,missing,at).unwrap();
+    assert_eq!(g.advance(&c,at,Some(&c.avatar)),Err("E-WIRE-REPLY"));
+    let a=&g.actors[peer];
+    let due=a.wake.or_else(||a.activity.as_ref().map(|x|x.due)).unwrap();
+    assert!(due>at && g.due[&due].contains(&g.actors.id(peer)));
+    assert_eq!(g.events.last().unwrap()["halt"],true);
+    assert_eq!(g.step(&c,1)["result"],"ok");
+}
+
+#[test]
+fn cognition_and_reshape_obey_registered_dispositions(){
+    let (c,mut g,opening)=opened();
+    let id=&c.avatar;
+    let home=&g.actors[id].site.clone();
+    let stored=g.snapshot(&c,&opening,&json!({}))["self"]["stored"].clone();
+    assert!(!stored.as_array().unwrap().is_empty());
+    let dest=c.landmarks(c.places[home].town.as_ref().unwrap()).into_iter()
+        .find(|site|c.walk(home,&g.actors[id].pos,site,g.minute,g.actors[id].body.speed).is_ok()).unwrap();
+    let go=|g:&mut Game,site:&str|{
+        let a=&g.actors[id];
+        let (dt,landing)=c.walk(&a.site,&a.pos,site,g.minute,a.body.speed).unwrap();
+        let due=g.minute+dt.max(1);
+        g.begin(&c,id,Action::Walk{place:site.into(),landing},due).unwrap();
+        g.advance(&c,due,Some(id)).unwrap();
+    };
+    let mass=g.actors[id].body.mass*c.reshape["matter"]["gramsPerKg"].as_i64().unwrap()/c.scale;
+    let floor=c.reshape["ambientGramsPerDay"]["dry"].as_i64().unwrap().min(c.reshape["ambientGramsPerDay"]["water"].as_i64().unwrap());
+    let limit=(1+mass/floor)*c.day;
+    let mut interval=c.parameters.stability;
+    while interval<limit+c.day{
+        go(&mut g,&dest);
+        go(&mut g,home);
+        interval=crate::body::ratio(interval,c.parameters.reinforce,crate::body::UNIT);
+    }
+    let last=g.minute;
+    go(&mut g,&dest);
+    g.terminate(&c,id).unwrap();
+    assert!(g.actors[id].reshape.is_some());
+    // 单独结算从身毁到天然聚拢上界的一段，不推进其余居民做多日模拟。
+    g.minute+=limit;
+    g.reshape_tick(&c,id).unwrap();
+    assert!(!g.actors[id].lost);
+    let after=g.snapshot(&c,&opening,&json!({}));
+    for entry in stored.as_array().unwrap(){
+        let mut expected=entry.clone();
+        expected["seenAgo"]=json!(g.minute-last);
+        assert!(after["self"]["stored"].as_array().unwrap().contains(&expected));
+    }
+    let other=c.residents.keys().next().unwrap();
+    g.terminate(&c,other).unwrap();
+    assert!(g.actors[other].autonomous.is_none());
+    assert!(g.actors[other].wake.is_none());
+}
