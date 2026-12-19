@@ -1,0 +1,146 @@
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+pub const UNIT: i64 = 100_000_000; // 与 fixedUnits8 相同的十进制定点表示
+pub type Table<T> = BTreeMap<String, T>;
+
+pub fn ratio(a: i64, b: i64, c: i64) -> i64 {
+    i64::try_from(i128::from(a) * i128::from(b) / i128::from(c)).expect("fixed point range")
+}
+
+pub fn curve(points: &[[i64; 2]], x: i64) -> i64 {
+    let mut prev = points[0];
+    if x <= prev[0] { return prev[1]; }
+    for &[end, y] in &points[1..] {
+        if x <= end { return prev[1] + ratio(y - prev[1], x - prev[0], end - prev[0]); }
+        prev = [end, y];
+    }
+    prev[1]
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Need {
+    pub id: String,
+    pub status: String,
+    pub awake: i64,
+    pub asleep: i64,
+    pub severity: i64,
+    pub reserve: i64,
+    pub marks: Vec<i64>,
+    pub feel: Option<i64>,
+    pub lethal: Option<i64>,
+    pub revive: Option<i64>,
+    pub overflow: Option<String>,
+    pub store: i64,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Meal {
+    pub at: i64,
+    pub matter: String,
+    pub liters: i64,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Body {
+    pub species: String,
+    pub mass: i64,
+    pub needs: Vec<Need>,
+    pub capacity: i64,
+    pub speed: i64,
+    pub stomach: i64,
+    pub household: Vec<String>,
+    pub holdings: Vec<Value>,
+    pub skills: Table<Value>,
+    #[serde(default)]
+    pub meals: Vec<Meal>,
+}
+
+fn until(gap: i64, rate: i64, day: i64) -> i64 {
+    let n = i128::from(gap) * i128::from(day);
+    ((n + i128::from(rate) - 1) / i128::from(rate)) as i64
+}
+
+impl Body {
+    pub fn room(&self, now: i64, emptying: &Table<Vec<[i64;2]>>) -> i64 {
+        let remaining = self.meals.iter().map(|m| {
+            ratio(m.liters, curve(&emptying[&m.matter], now - m.at), UNIT)
+        }).sum::<i64>();
+        (self.stomach - remaining).max(0)
+    }
+
+    fn pour(&mut self, idx: usize, amount: i64) {
+        let n = &mut self.needs[idx];
+        let raw = n.severity + amount;
+        n.severity = raw.clamp(0, n.lethal.unwrap_or(UNIT));
+        if raw <= UNIT { return; }
+        let Some(ref target) = n.overflow else { return };
+        let excess = ratio(raw - UNIT, n.reserve, UNIT);
+        if let Some(j) = self.needs.iter().position(|q| q.id == *target) {
+            self.pour(j, ratio(excess, UNIT, self.needs[j].reserve));
+        }
+    }
+
+    pub fn settle(&mut self, elapsed: i64, day: i64, sleeping: bool) {
+        let dt = ratio(elapsed, UNIT, day);
+        for i in 0..self.needs.len() {
+            let n = &self.needs[i];
+            let rate = if sleeping { n.asleep } else { n.awake };
+            if rate != 0 { self.pour(i, ratio(dt, rate, UNIT)); }
+        }
+    }
+
+    pub fn fatal(&self) -> bool {
+        self.needs.iter().any(|n| n.lethal.is_some_and(|m| n.severity >= m))
+    }
+
+    pub fn consume(&mut self, at: i64, qty: i64, supply: &Table<i64>, volumes: &Table<i64>, emptying: &Table<Vec<[i64;2]>>) {
+        self.meals.retain(|m| curve(&emptying[&m.matter], at - m.at) > 0);
+        for (matter, liters) in volumes {
+            self.meals.push(Meal { at, matter: matter.clone(), liters: liters * qty });
+        }
+        for (key, per) in supply {
+            let mut target = Some(key.clone());
+            let mut amount = per * qty;
+            while let Some(id) = target {
+                let Some(n) = self.needs.iter_mut().find(|q| q.id == id) else { break };
+                let cut = ratio(amount, UNIT, n.reserve);
+                if cut <= n.severity { n.severity -= cut; break; }
+                amount = ratio(amount - ratio(n.severity, n.reserve, UNIT), n.store, UNIT);
+                n.severity = 0;
+                if amount == 0 { break; }
+                target = n.overflow.clone();
+            }
+        }
+    }
+
+    // 一个需要达到上限以后才会驱动下一级，闹钟也要算上这段时间。
+    pub fn alarm(&self, day: i64, asleep: bool, include_feeling: bool) -> Option<i64> {
+        let mut alarm = None;
+        for start in &self.needs {
+            let mut n = start;
+            let mut rate = if asleep { n.asleep } else { n.awake };
+            let mut lead = 0;
+            while rate > 0 {
+                if let Some(mark) = n.marks.iter().copied().chain(n.feel.filter(|_| include_feeling))
+                    .filter(|&v| v > n.severity).min() {
+                    let delay = lead + until(mark - n.severity, rate, day);
+                    alarm = Some(alarm.map_or(delay, |a: i64| a.min(delay)));
+                    break;
+                }
+                let Some(next) = self.needs.iter().find(|v| Some(&v.id) == n.overflow.as_ref()) else { break };
+                lead += until(UNIT - n.severity, rate, day);
+                rate = ratio(ratio(rate, n.reserve, UNIT), UNIT, next.reserve);
+                n = next;
+            }
+        }
+        alarm
+    }
+
+    pub fn sleep(&self, day: i64) -> Option<i64> {
+        let rest = self.needs.iter().filter(|n| n.asleep < 0 && n.severity > 0)
+            .map(|n| until(n.severity, -n.asleep, day)).max()?;
+        Some(self.alarm(day, true, false).map_or(rest, |alarm| rest.min(alarm)))
+    }
+}

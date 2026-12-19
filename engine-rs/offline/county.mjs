@@ -5,13 +5,13 @@ import { fixedUnits, fixedUnits8, fixedScale } from '../../server-plugin/kernel/
 import { createLogBook } from '../../server-plugin/kernel/save.mjs';
 import { REGISTERED_CODES } from '../../server-plugin/kernel/errors.mjs';
 import { runTransaction, submitProposal } from '../../server-plugin/kernel/transaction.mjs';
-import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
+import { ruleValue, ruleRow } from '../../server-plugin/rules/load/registry.mjs';
 import { needCourses } from '../../server-plugin/rules/status/need.mjs';
 import { perceivedAt8, stageMarks8 } from '../../server-plugin/rules/status/urge.mjs';
 import { stomachRoom8 } from '../../server-plugin/rules/status/stomach.mjs';
 import { loadOf, moveSpeedOf } from '../../server-plugin/rules/body/load.mjs';
 import { supplyOfSpecies, intakeVolumes } from '../../server-plugin/rules/body/edible.mjs';
-import { bodyOf } from '../../server-plugin/rules/body/body.mjs';
+import { bodyOf, bodyView } from '../../server-plugin/rules/body/body.mjs';
 import { landCell, placeOf, zoneAt, needsGrant } from '../../server-plugin/rules/place/zone.mjs';
 import { landSeedKey } from '../../server-plugin/rules/travel/position.mjs';
 import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
@@ -70,14 +70,15 @@ export function county(game, opening) {
         id: row.id, status: row.status, awake: safe(awake), asleep: safe(asleep), reserve: safe(r),
         severity: safe(s), marks: stageMarks8(e, state, row).map(safe),
         feel: feel === null ? null : safe(feel), overflow: row.overflowTo, store: safe(row.store8),
-        lethal: row.lethal8 === null ? null : safe(row.lethal8)
+        lethal: row.lethal8 === null ? null : safe(row.lethal8), revive: row.revive8 === null ? null : safe(row.revive8)
       };
     });
     if (!load.loadCapacityKg.known || !speed.known || load.speedFactor.value !== 1) {
       throw Error('开局速度缺值或已受负重影响 ' + id + JSON.stringify({ load, speed }));
     }
     return {
-      species: body.speciesId, needs, capacity: fixed(load.loadCapacityKg.value), speed: fixed(speed.value),
+      species: body.speciesId, needs, mass: fixed(bodyView(e, state, id).massKg.value),
+      capacity: fixed(load.loadCapacityKg.value), speed: fixed(speed.value),
       stomach: safe(stomachRoom8(e, state, id, at)),
       household: edges.filter(x => household.includes(x.kind)).map(x => x.subject),
       holdings: edges.map(({ kind, subject }) => ({ kind, subject, template: state.created[subject]?.template ?? null })),
@@ -166,7 +167,10 @@ export function county(game, opening) {
     const classes = prop('item', item, 'classes') ?? [];
     const supply = map(speciesIds, species => Object.fromEntries([...supplyOfSpecies(e, s, species, item, mass)].map(([k, n]) => [k, precise(n)])));
     const food = Object.values(supply).some(x => Object.keys(x).length);
-    items[name] = { item, mass: fixed(mass), classes, supply, medium: isMedium(e, name),
+    const parts = prop('item', item, 'material');
+    const wet = parts?.every(p => typeof prop('material', p.materialRef, 'moisture') === 'number')
+      ? precise(parts.reduce((sum,p) => sum + p.share * prop('material', p.materialRef, 'moisture'), 0)) : null;
+    items[name] = { item, mass: fixed(mass), wet, classes, supply, medium: isMedium(e, name),
       trade: resourceRow(e, name).transferable === 'tr_free',
       volumes: food ? Object.fromEntries([...intakeVolumes(e, s, item, mass)].map(([k, n]) => [k, safe(n)])) : {},
       fits: classes.includes(outfit.containerClass) ? map(draws.keys(), k => {
@@ -185,6 +189,26 @@ export function county(game, opening) {
   const phases = map(slots.place, id => localPhase(e, s, id, at));
   const inventory = Object.keys(s.accounts).filter(id => id !== avatar).flatMap(id => lots(s, id));
   const curve = rows => rows.map(([x, y]) => [fixed(x), fixed(y)]);
+  const cells = new Set(Object.values(places).map(p => p.cell).filter(Boolean));
+  const climate = map(cells, id => {
+    const proto = place(id, 'climateProto');
+    const curves = proto && ruleRow(e.docData, 'climateProto', proto).seasonCurve;
+    return { common: place(id, 'weatherCommonality'), wind: place(id, 'prevailingWindDeg'),
+      term: place(id, 'termScheme'), lat: place(id, 'latitudeDeg'),
+      curves: curves && map(Object.keys(curves), k => curve(curves[k])) };
+  });
+  const weather = map(Object.keys(vocab('weather')), k => {
+    const row = vocab('weather')[k];
+    if (row.weightRX !== 'env.seasonCurve.' + k) throw Error('未识别的天气权重表达式 ' + k);
+    return row;
+  });
+  const reshape = map(['core', 'matter', 'stockGramsPerDay', 'ambientGramsPerDay', 'tickMinutes'], k => rule('reshape', k));
+  reshape.water = precise(rule('reshape', 'waterFraction'));
+  reshape.records = rule('terminate', 'records');
+  const environment = { climate, weather, terms: vocab('solar_term'), dist: e.docData.distributionsDoc,
+    tables: rule('detNumeric', 'fnTables'), tilt: fixed(rule('astro', 'axialTiltDeg')),
+    polar: fixed(rule('astro', 'polarLatitudeCapDeg')), turn: fixed(rule('grid', 'fullTurnDeg')),
+    ...map(['anchorDays', 'weightScale', 'persistBase'], k => rule('weather', k)) };
   const emptying = rule('body', 'stomach').emptying;
   const pace = rule('body', 'intake').paceKgPerMinute;
   const methods = e.docData.tableDocs.harvestMethods.rows;
@@ -207,7 +231,7 @@ export function county(game, opening) {
   };
   return {
     at, scale: safe(fixedScale()), day: minutesPerDay(e), avatar, homes, templates, residents, inventory, places,
-    items, sources, recipes, phases, measures: view.measures, parameters, initialLodge: homes[first][0],
+    items, sources, recipes, phases, measures: view.measures, parameters, environment, reshape,
     actions: Object.assign({}, ...e.docData.actionDocs),
     effects: e.docData.effectsDoc, seasons: vocab('season'), errors: [...REGISTERED_CODES]
   };

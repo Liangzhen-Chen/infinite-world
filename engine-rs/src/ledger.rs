@@ -1,0 +1,192 @@
+use crate::{body::{curve, ratio, Body, Table}, data::County};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+pub type Refusal = &'static str;
+pub const DENIED: Refusal = "E-ACT-PRECONDITION";
+pub const UNKNOWN: Refusal = "E-DIM-UNKNOWN-READ";
+pub const INVALID: Refusal = "E-EFF-PARAM";
+
+#[derive(Deserialize, Serialize, Clone)]
+pub struct Lot {
+    pub owner: String,
+    pub purpose: String,
+    pub resource: String,
+    pub key: String,
+    pub instance: Option<String>,
+    pub holding: Option<String>,
+    pub place: Option<String>,
+    pub spendable: bool,
+    pub loose: bool,
+    #[serde(with = "quantity")]
+    pub qty: i128,
+}
+
+mod quantity {
+    use serde::{Deserialize, Deserializer, Serializer};
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<i128, D::Error> {
+        let n = String::deserialize(deserializer)?.parse::<u128>().map_err(serde::de::Error::custom)?;
+        i128::try_from(n).map_err(serde::de::Error::custom)
+    }
+    pub fn serialize<S: Serializer>(n: &i128, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&n.to_string())
+    }
+}
+
+#[derive(Serialize, Default)]
+pub struct Ledger {
+    // 账户以持有人和批次索引。来源共用底层存量单元，多个取用点不复制余额。
+    pub goods: Table<Table<Lot>>,
+    pub reserves: Table<Table<i128>>,
+    pub outflow: Table<i128>,
+    pub production: Table<i128>,
+    next: u64,
+}
+
+impl Ledger {
+    pub fn open(c: &County, starting: &[Lot]) -> Result<Self, Refusal> {
+        let mut book = Self::default();
+        for lot in c.inventory.iter().chain(starting) {
+            let key = format!("{}/{}/{}", lot.purpose, lot.resource, lot.key);
+            let row = book.goods.entry(lot.owner.clone()).or_default();
+            if row.insert(key, lot.clone()).is_some() { return Err("E-LEDGER-UNBALANCED"); }
+        }
+        for src in c.sources.values().flatten() {
+            let qty = src.qty.parse::<i128>().map_err(|_| UNKNOWN)?;
+            let unit = book.reserves.entry(src.unit.clone()).or_default();
+            if unit.insert(src.stock.clone(), qty).is_some_and(|old| old != qty) { return Err("E-LEDGER-UNBALANCED"); }
+        }
+        Ok(book)
+    }
+
+    pub fn held(&self, owner: &str) -> impl Iterator<Item=(&String, &Lot)> {
+        self.goods.get(owner).into_iter().flat_map(|row| row.iter())
+    }
+
+    pub fn carried<'a>(&'a self, owner: &str) -> impl Iterator<Item=&'a Lot> {
+        self.held(owner).map(|(_,lot)| lot).filter(|lot| lot.place.is_none())
+    }
+
+    pub fn load(&self, c: &County, id: &str, body: &Body) -> (i64,i64) {
+        let mass: i128 = self.carried(id).filter_map(|lot| c.items.get(&lot.resource).map(|i| lot.qty * i.mass as i128)).sum();
+        let load = (mass * c.scale as i128 / body.capacity as i128).min(i64::MAX as i128) as i64;
+        (load, curve(&c.parameters.speed, load))
+    }
+
+    pub fn room(&self, c: &County, id: &str, product: &str, skip: Option<&str>) -> Result<i128, Refusal> {
+        let mut room = 0;
+        for (key,lot) in self.held(id).filter(|(k,l)| l.place.is_none() && Some(k.as_str()) != skip) {
+            let Some(item) = c.items.get(&lot.resource) else { continue };
+            if let Some(n) = item.fits.get(product) {
+                room += lot.qty * n.as_i64().ok_or(UNKNOWN)? as i128;
+            }
+            if lot.resource == product { room -= lot.qty; }
+            let _ = key;
+        }
+        Ok(room)
+    }
+
+    pub fn reachable(&self, actor: &str, body: &Body, place: &str) -> Vec<(&String, &Lot)> {
+        let mut out: Vec<_> = self.held(actor).filter(|(_,l)| l.spendable && l.place.as_deref().is_none_or(|p| p == place)).collect();
+        for holder in &body.household {
+            out.extend(self.held(holder).filter(|(_,l)| l.spendable && l.place.as_deref() == Some(place)));
+        }
+        out
+    }
+
+    pub fn speed(&self, c: &County, id: &str, body: &Body) -> i64 {
+        ratio(body.speed, self.load(c, id, body).1, c.scale)
+    }
+
+    // 先在受影响的账户副本上逐腿核验。任何一步失败都不会把部分结果写回账本。
+    pub fn post(&mut self, c: &County, legs: &[Leg]) -> Result<(), Refusal> {
+        let mut staged = Table::new();
+        let mut next = self.next;
+        let mut from_stock = Table::<Table<i128>>::new();
+        let mut out = Table::<i128>::new();
+        let mut made = Table::<i128>::new();
+        let mut check = BTreeSet::new();
+        for leg in legs {
+            if leg.qty <= 0 { return Err(INVALID); }
+            let good = &leg.resource;
+            let mut piece = match &leg.from {
+                Source::Lot(owner,key) => {
+                    let row = staged.entry(owner.clone()).or_insert_with(|| self.goods.get(owner).cloned().unwrap_or_default());
+                    let lot = row.get_mut(key).ok_or(DENIED)?;
+                    if !lot.spendable || lot.resource != *good || lot.qty < leg.qty || (!lot.loose && lot.qty != leg.qty) {
+                        return Err(DENIED);
+                    }
+                    let part = lot.clone();
+                    lot.qty -= leg.qty;
+                    if lot.qty == 0 { row.remove(key); }
+                    part
+                }
+                src => {
+                    match src {
+                        Source::Field(unit, stock) => {
+                            let available = self.reserves.get(unit).and_then(|r| r.get(stock)).ok_or(UNKNOWN)?;
+                            let delta = from_stock.entry(unit.clone()).or_default().entry(stock.clone()).or_default();
+                            *delta += leg.qty;
+                            if *delta > *available { return Err(DENIED); }
+                        }
+                        Source::Craft => *made.entry(good.clone()).or_default() += leg.qty,
+                        _ => unreachable!(),
+                    }
+                    Lot { owner: String::new(), purpose: c.parameters.outfit["purpose"].as_str().ok_or(UNKNOWN)?.into(),
+                        resource: good.clone(), key: String::new(), instance: None, holding: None, place: None,
+                        spendable: true, loose: true, qty: leg.qty }
+                }
+            };
+            if let Some((owner,place)) = &leg.to {
+                if piece.place.is_none() && !piece.owner.is_empty() { check.insert(piece.owner.clone()); }
+                if place.is_none() { check.insert(owner.clone()); }
+                piece.qty = leg.qty;
+                piece.owner.clone_from(owner);
+                piece.place.clone_from(place);
+                let row = staged.entry(owner.clone()).or_insert_with(|| self.goods.get(owner).cloned().unwrap_or_default());
+                if piece.loose {
+                    if let Some(lot) = row.values_mut().find(|l| l.loose && l.resource == *good && l.purpose == piece.purpose && l.place == *place) {
+                        lot.qty = lot.qty.checked_add(piece.qty).ok_or(INVALID)?;
+                        continue;
+                    }
+                    next += 1;
+                    piece.key = format!("batch_{next}");
+                }
+                let key = format!("{}/{}/{}", piece.purpose, piece.resource, piece.key);
+                if row.insert(key, piece).is_some() { return Err("E-LEDGER-UNBALANCED"); }
+            } else {
+                *out.entry(good.clone()).or_default() += leg.qty;
+            }
+        }
+        let changed = Ledger {goods: staged, ..Ledger::default()};
+        for holder in check {
+            for lot in changed.carried(&holder) {
+                if c.sources.values().flatten().any(|d| d.vessel && d.product == lot.resource)
+                    && changed.room(c, &holder, &lot.resource, None)? < 0 { return Err(DENIED); }
+            }
+        }
+        self.goods.extend(changed.goods);
+        self.next = next;
+        for (unit, stocks) in from_stock {
+            for (stock, qty) in stocks { *self.reserves.get_mut(&unit).unwrap().get_mut(&stock).unwrap() -= qty; }
+        }
+        for (id, qty) in out { *self.outflow.entry(id).or_default() += qty; }
+        for (id, qty) in made { *self.production.entry(id).or_default() += qty; }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Serialize)]
+pub enum Source {
+    Lot(String,String),
+    Field(String,String),
+    Craft,
+}
+
+#[derive(Clone, Serialize)]
+pub struct Leg {
+    pub from: Source,
+    pub resource: String,
+    pub qty: i128,
+    pub to: Option<(String,Option<String>)>,
+}

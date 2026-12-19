@@ -1,0 +1,180 @@
+use crate::{body::{Body, Table, UNIT}, day0::{digest, Day0}, ledger::Lot};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Cell {
+    pub w: i64,
+    pub x: i64,
+    pub y: i64,
+}
+
+#[derive(Deserialize)]
+pub struct Place {
+    pub chain: Vec<String>,
+    pub town: Option<String>,
+    pub points: Vec<String>,
+    pub landmark: bool,
+    pub facility: Option<String>,
+    pub tools: Vec<String>,
+    pub anchor: Option<Cell>,
+    pub landing: Option<Cell>,
+    pub scheme: Option<String>,
+    pub cell: Option<String>,
+    pub cells: Vec<Cell>,
+}
+
+#[derive(Clone, Deserialize)]
+pub struct Source {
+    pub unit: String,
+    pub kind: String,
+    pub stock: String,
+    pub product: String,
+    pub vessel: bool,
+    pub qty: String,
+}
+
+#[derive(Deserialize)]
+pub struct Item {
+    pub item: String,
+    pub mass: i64,
+    pub wet: Option<i64>,
+    pub supply: Table<Table<i64>>,
+    pub volumes: Table<i64>,
+    pub fits: Table<Value>,
+    pub classes: Vec<String>,
+    pub trade: bool,
+    pub medium: bool,
+}
+
+#[derive(Deserialize)]
+pub struct Resident {
+    pub body: Body,
+    pub place: String,
+    pub home: Option<String>,
+    pub pos: Cell,
+    pub known: Vec<String>,
+    pub memory: Value,
+    pub since: i64,
+    pub wake: Option<i64>,
+}
+
+#[derive(Deserialize)]
+pub struct Template {
+    pub body: Body,
+    pub lots: Vec<Lot>,
+    pub created: Value,
+}
+
+#[derive(Deserialize)]
+pub struct Method {
+    pub kinds: Vec<String>,
+    pub rate: i64,
+}
+
+#[derive(Deserialize)]
+pub struct Road {
+    pub from: String,
+    pub to: String,
+    pub length: i64,
+    pub closed: Vec<i64>,
+}
+
+#[derive(Deserialize)]
+pub struct Parameters {
+    pub roads: Vec<Road>,
+    pub metre: i64,
+    pub km: i64,
+    pub year: Value,
+    pub digits: usize,
+    pub stability: i64,
+    pub reinforce: i64,
+    pub emptying: Table<Vec<[i64;2]>>,
+    pub pace: Table<i64>,
+    pub speed: Vec<[i64;2]>,
+    pub mastery: Vec<[i64;2]>,
+    pub spill: Vec<[i64;2]>,
+    pub failure: Vec<[i64;2]>,
+    pub methods: Table<Method>,
+    pub max: Table<i64>,
+    pub stow: Value,
+    pub outfit: Value,
+    pub turn: i64,
+    pub market: Value,
+    pub expiry: i64,
+    pub tick: i64,
+    pub seat: String,
+}
+
+#[derive(Deserialize)]
+pub struct County {
+    pub at: i64,
+    pub day: i64,
+    pub avatar: String,
+    pub scale: i64,
+    pub templates: Table<Table<Template>>,
+    pub homes: Table<Vec<String>>,
+    pub residents: Table<Resident>,
+    pub inventory: Vec<Lot>,
+    pub items: Table<Item>,
+    pub sources: Table<Vec<Source>>,
+    pub places: Table<Place>,
+    pub recipes: Table<Value>,
+    pub phases: Table<Value>,
+    pub environment: Value,
+    pub reshape: Value,
+    pub parameters: Parameters,
+    pub measures: Value,
+    pub actions: Table<Value>,
+    pub effects: Table<Value>,
+    pub seasons: Table<Value>,
+    pub errors: Vec<String>,
+    #[serde(skip)]
+    pub seed: i64,
+}
+
+impl County {
+    pub fn take(day: &mut Day0) -> Result<Self, Box<dyn std::error::Error>> {
+        let mut c: Self = serde_json::from_value(day.initial.county.take())?;
+        c.seed = day.manifest.seed;
+        let p = &c.parameters;
+        if c.day <= 0 || p.tick <= 0 || c.scale.checked_mul(c.scale) != Some(UNIT)
+            || !(1..=16).contains(&p.digits) || p.stability <= 0 || p.reinforce < UNIT
+            || c.residents.is_empty() || c.residents.contains_key(&c.avatar)
+            || c.at != day.initial.state["clock"]["minute"].as_i64().ok_or("missing clock")?
+            || c.homes.values().flatten().any(|id| c.places.get(id).is_none_or(|x| x.landing.is_none()))
+            || c.residents.values().any(|r| !c.places.contains_key(&r.place))
+            || c.sources.values().flatten().any(|s| !c.items.contains_key(&s.product) || s.qty.parse::<u64>().is_err())
+            || p.methods.values().any(|m| m.rate <= 0) {
+            return Err("invalid county data".into());
+        }
+        for body in c.residents.values().map(|r| &r.body)
+            .chain(c.templates.values().flat_map(|by_origin| by_origin.values().map(|t| &t.body))) {
+            if body.capacity <= 0 || body.stomach <= 0 || body.needs.is_empty() {
+                return Err("invalid body".into());
+            }
+            for n in &body.needs {
+                let mut next = Some(n);
+                for _ in 0..body.needs.len() {
+                    let Some(row) = next else { break };
+                    if row.reserve <= 0 || !(0..=UNIT).contains(&row.severity) { return Err("invalid reserve".into()); }
+                    next = row.overflow.as_ref().and_then(|key| body.needs.iter().find(|m| &m.id == key));
+                }
+                if next.is_some() { return Err("need overflow cycle".into()); }
+            }
+        }
+        Ok(c)
+    }
+
+    pub fn draw(&self, stream: &str, subject: &str, at: i64, site: &str) -> (u128, u128) {
+        let key = digest(format!("{}|{stream}|{subject}|{at}|{site}", self.seed));
+        let raw = digest(format!("{key}|0"));
+        let size = self.parameters.digits;
+        (u128::from_str_radix(&raw[..size], 16).unwrap(), 1u128 << (4 * size))
+    }
+
+    pub fn primitive(&self, id: &str) -> Option<&Value> {
+        let family = self.actions.get(id)?["effects"]["success"][0]["family"].as_str()?;
+        self.effects.get(family)?["outputs"].get(0)
+    }
+}
