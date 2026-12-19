@@ -63,6 +63,6 @@ export function growth(e,s,residents){
   });
   return {people,curve:life.growth.map(pair=>pair.map(safe)),
     stages:life.stages.map(({maturity,age,row})=>[safe(maturity),safe(age),fixed(row.foodFactor),fixed(row.sleepFactor)]),
-    carry:curve(carry.allometry),food:curve(m.energyCurve),water:curve(m.waterCurve),salt:curve(m.saltCurve),
+    carry:curve(carry.allometry),food:curve(m.energyCurve),water:curve(m.waterCurve),salt:curve(rule('saltCurve')),
     needs:e.needs.rows.map(n=>({id:n.id,primary:n.primary,rate:n.rate,ratio:safe(n.ratio8),asleep:safe(n.asleep8),formula:compile(n.tree)}))};
 }

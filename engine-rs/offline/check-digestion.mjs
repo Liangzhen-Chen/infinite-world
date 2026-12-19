@@ -25,8 +25,12 @@ const end=m=>m.at+curves[m.matter].at(-1)[0];
 const nonzero=m=>curves[m.matter].at(-1)[1]!==0;
 function verify({at,id,meals,room}){
   const entries=meals.map(m=>({...m,liters:fixedToNumber8(BigInt(m.liters))}));
-  const written=runTransaction(e,s,tx=>writePath(s,e.P.stomach(id),entries,tx));
+  const written=runTransaction(e,s,tx=>{
+    writePath(s,e.P.clock_minute(),at,tx);
+    writePath(s,e.P.stomach(id),entries,tx);
+  });
   assert.ok(written.ok,written.code);
+  assert.equal(s.clock.minute,at);
   const expected=stomachRoom8(e,s,id,at);
   assert.equal(BigInt(room),expected,JSON.stringify({id,at,meals,room}));
   return expected;
@@ -53,6 +57,13 @@ let example;
 for await(const line of createInterface({input:createReadStream(process.env.COUNTY_DECISIONS)})){
   const d=JSON.parse(line);
   const {id,at,meals}=d;
+  const reset=runTransaction(e,s,tx=>{
+    writePath(s,e.P.clock_minute(),at,tx);
+    writePath(s,e.P.stomach(id),[],tx);
+  });
+  assert.ok(reset.ok,reset.code);
+  const capacity=stomachRoom8(e,s,id,at);
+  assert.equal(Number(capacity),d.stomach);
   const actual=verify(d);
   counts.decisions++;
   people.add(id);
@@ -68,7 +79,7 @@ for await(const line of createInterface({input:createReadStream(process.env.COUN
   // 两个只读对照，分别只换插值、以及连同已到期但还没到下次摄入清理的记录一起计算。
   const oldRoom=keep=>meals.reduce((r,m)=>!keep&&at>=end(m)?r:
     r-fixedMultiply8(BigInt(m.liters),fixedCurveAt(oldPoints[m.matter],BigInt(at-m.at))),
-    BigInt(c.residents[id].body.stomach));
+    capacity);
   const earlier=oldRoom(false);
   if(earlier!==actual)counts.precisionOnly++;
   const eat=d.actual.action?.Ingest;
@@ -78,7 +89,7 @@ for await(const line of createInterface({input:createReadStream(process.env.COUN
   const mass=Number(dim(e,s,'item',it,'massKg').value);
   const volume=[...intakeVolumes(e,s,it,mass).values()].reduce((v,n)=>v+n,0n);
   const stock=BigInt(d.hand.find(([from])=>JSON.stringify(from)===JSON.stringify(eat.from))[2]);
-  const courses=needCourses(e,s,id,c.at);
+  const courses=needCourses(e,s,id,at);
   const supported=d.needs.filter(n=>n.felt).flatMap(n=>{
     const piece=pieceRelief(e,s,id,it,courses.find(o=>o.row.id===n.id));
     if(!piece)return [];

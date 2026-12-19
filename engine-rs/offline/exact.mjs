@@ -7,6 +7,9 @@ import {init} from '../../server-plugin/index.mjs';
 import {fixedUnits,fixedUnits8,fixedToNumber,fixedMultiply8,fixedCurveAt} from '../../server-plugin/kernel/det-math.mjs';
 import {curvePoints} from '../../server-plugin/rules/body/body.mjs';
 import {pieceRelief} from '../../server-plugin/rules/status/ingest.mjs';
+import {runTransaction} from '../../server-plugin/kernel/transaction.mjs';
+import {writePath} from '../../server-plugin/kernel/storage.mjs';
+import {stomachRoom8} from '../../server-plugin/rules/status/stomach.mjs';
 import {needCourses} from '../../server-plugin/rules/status/need.mjs';
 import {ruleValue} from '../../server-plugin/rules/load/registry.mjs';
 import {c,opening} from './browser.mjs';
@@ -20,10 +23,14 @@ const curves=new Map(Object.entries(emptying).map(([k,v])=>[k,curvePoints(v)]));
 const counts={rows:0,meals:0,expiredRoom:0,expiredFits:0,room:0,fits:0};
 for await(const line of createInterface({input:createReadStream(process.env.COUNTY_DECISIONS)})){
   const d=JSON.parse(line);
-  const body=c.residents[d.id].body;
+  const result=runTransaction(e,s,tx=>writePath(s,e.P.clock_minute(),d.at,tx));
+  assert.ok(result.ok,result.code);
+  assert.equal(s.clock.minute,d.at);
+  const stomach=Number(stomachRoom8(e,s,d.id,d.at));
+  assert.equal(stomach,d.stomach);
   const used=m=>fixedMultiply8(BigInt(m.liters),fixedUnits8(fixedToNumber(fixedCurveAt(curves.get(m.matter),fixedUnits(d.at-m.at)))));
   const live=m=>d.at-m.at<emptying[m.matter].at(-1)[0];
-  const room=meals=>Math.max(0,body.stomach-Number(meals.reduce((sum,m)=>sum+used(m),0n)));
+  const room=meals=>Math.max(0,stomach-Number(meals.reduce((sum,m)=>sum+used(m),0n)));
   const exact=room(d.meals.filter(live)),stale=room(d.meals);
   counts.rows++;
   if(stale!==d.room)counts.expiredRoom++;
@@ -33,7 +40,7 @@ for await(const line of createInterface({input:createReadStream(process.env.COUN
   if(!meal)continue;
   counts.meals++;
   const it=c.items[meal.resource];
-  const courses=needCourses(e,s,d.id,c.at);
+  const courses=needCourses(e,s,d.id,d.at);
   const stock=BigInt(d.hand.find(([from])=>JSON.stringify(from)===JSON.stringify(meal.from))[2]);
   const volume=BigInt(Object.values(it.volumes).reduce((a,b)=>a+b));
   const fits=available=>d.needs.some(n=>{

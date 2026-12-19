@@ -6,7 +6,11 @@ import { isDeepStrictEqual as equal } from 'node:util';
 import { drawnAt,vesselHolds } from '../../server-plugin/rules/place/resource-field.mjs';
 import { Router } from 'express';
 import { init } from '../../server-plugin/index.mjs';
-import { activityOf } from '../../server-plugin/kernel/transaction.mjs';
+import {writePath} from '../../server-plugin/kernel/storage.mjs';
+import {clone} from '../../server-plugin/kernel/bytes.mjs';
+import {loadOf} from '../../server-plugin/rules/body/load.mjs';
+import {bodyView} from '../../server-plugin/rules/body/body.mjs';
+import { activityOf,runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { fixedUnits, fixedUnits8, fixedToNumber, fixedMultiply8, fixedCurveAt } from '../../server-plugin/kernel/det-math.mjs';
 import { pieceRelief, mealAhead } from '../../server-plugin/rules/status/ingest.mjs';
 import { needCourses, minutesToReach } from '../../server-plugin/rules/status/need.mjs';
@@ -21,6 +25,29 @@ const {engine:e,state:s}=js;
 const lodge=row.slots.lodge.indexOf(c.homes[row.slots.place[0]][0]);
 assert.ok(js.act({act:row.act,slots:{species:0,origin:0,place:0,lodge}}).ok);
 assert.equal(s.clock.minute,c.at);
+// 另用原版开局副本查询年龄，保留 js.advance 所用的开局时钟及状态。
+const clock=clone(s);
+function atDecision(d){
+  const set=runTransaction(e,clock,tx=>writePath(clock,e.P.clock_minute(),d.at,tx));
+  assert.ok(set.ok,set.code);
+  assert.equal(clock.clock.minute,d.at);
+  const {id,at}=d;
+  const courses=needCourses(e,clock,id,at);
+  const initial=c.residents[id].body;
+  const stomach=Number(stomachRoom8(e,clock,id,at));
+  const mass=Number(fixedUnits(bodyView(e,clock,id).massKg.value));
+  const capacity=Number(fixedUnits(loadOf(e,clock,id).loadCapacityKg.value));
+  assert.deepEqual([d.mass,d.capacity,d.stomach],[mass,capacity,stomach],JSON.stringify({id,at}));
+  assert.equal(courses.length,d.needs.length);
+  const needs=initial.needs.map((n,i)=>{
+    const x=courses.find(v=>v.row.id===n.id);
+    const awake=Number(x.awake),asleep=Number(x.asleep),reserve=Number(x.r);
+    const actual=d.needs[i];
+    assert.deepEqual([actual.id,actual.awake,actual.asleep,actual.r],[n.id,awake,asleep,reserve],JSON.stringify({id,at}));
+    return {...n,awake,asleep,reserve};
+  });
+  return {...initial,mass,capacity,stomach,needs};
+}
 const unit=fixedUnits8(1);
 const divUp=(n,d)=>(n+d-1n)/d;
 const curves=Object.fromEntries(Object.entries(ruleValue(e.docData,'body','stomach').emptying).map(([k,v])=>[k,curvePoints(v)]));
@@ -227,11 +254,11 @@ function checkFrozen(d,body,choice){
   totals.mealChecks++;
   const {resource,qty}=choice;
   const it=c.items[resource];
-  const key=JSON.stringify([d.id,choice.need,resource]);
+  const key=JSON.stringify([d.id,d.at,choice.need,resource]);
   if(!checked.has(key)){
     checked.add(key);
-    const course=needCourses(e,s,d.id,c.at).find(x=>x.row.id===choice.need);
-    const piece=pieceRelief(e,s,d.id,it.item,course);
+    const course=needCourses(e,clock,d.id,d.at).find(x=>x.row.id===choice.need);
+    const piece=pieceRelief(e,clock,d.id,it.item,course);
     if(piece*BigInt(qty)!==choice.benefit)totals.relief++;
   }
   const volume=Object.values(it.volumes).reduce((a,b)=>a+b,0);
@@ -243,7 +270,7 @@ function checkFrozen(d,body,choice){
 }
 
 for await(const line of createInterface({input:createReadStream(process.env.COUNTY_DECISIONS)})){
-  const d=JSON.parse(line), body=c.residents[d.id].body;
+  const d=JSON.parse(line), body=atDecision(d);
   totals.rows++;
   for(const l of d.lots){
     assert.ok(l.owner===d.id||body.household.includes(l.owner)&&l.place===d.site&&d.site===c.residents[d.id].home);
