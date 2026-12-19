@@ -299,7 +299,7 @@ impl Game{
         let itinerary=Phase::Itinerary.start();
         // 只有途中需要补给才会取出已经装好的器具。保留账户顺序和原有的分配错误。
         let market_time=a.recall.market.filter(|&m|visit&&m!=a.location&&v.lots.iter().any(|(_,l)|l.place.is_some())).and_then(|market|{
-            v.speed=self.ledger.speed(c,id,&v.body);
+            v.speed=v.motion.speed(&c.parameters.speed,c.scale,self.ledger.mass(c,id));
             c.journey(a.location,&a.pos,market,v.minute,v.speed).ok().map(|(dt,_)|dt.max(1))
         });
         drop(itinerary);
@@ -541,6 +541,21 @@ impl Game{
                     "offers":v.offers.iter().map(|o|(o.id,o.give,o.qty,o.want,o.want_qty,o.busy,o.answerable)).collect::<Vec<_>>() }));
             }
             if self.metrics.trace.is_some(){
+                if let Plan::Start(Action::Walk{place,..},duration)=&plan{
+                    let a=&self.actors[id];
+                    let v=&belief.view;
+                    if c.geo.town[a.location.0]!=c.geo.town[c.geo.by_name[place].0]{
+                        let held:Vec<_>=self.ledger.carried(id).map(|l|(&l.purpose,&l.resource,&l.key,l.qty)).collect();
+                        let levels:Vec<_>=a.body.needs.iter().enumerate().map(|(i,n)|
+                            (&n.status,a.anchor.as_ref().map_or(n.severity,|(_,s)|s[i]),v.body.needs[i].severity)).collect();
+                        let mass=self.ledger.mass(c,id);
+                        let speed=a.motion(c,&a.body).speed(&c.parameters.speed,c.scale,mass);
+                        eprintln!("DEPART {}",serde_json::json!({"at":self.minute,"id":id,"from":a.site,"pos":a.pos,
+                            "to":place,"minutes":duration,"settled":a.anchor.as_ref().map_or(a.settled,|(t,_)|*t),
+                            "held":held,"levels":levels,"mass":mass,"capacity":v.motion.capacity,"stride":v.motion.stride,
+                            "expectedSpeed":v.speed,"departureSpeed":speed,"base":[v.body.capacity,v.body.speed]}));
+                    }
+                }
                 if belief.residence==Some(belief.view.site)&&belief.view.lots.iter().any(|(_,l)|
                     work::for_home(&belief.view,l,&c.items,&c.products)){
                     let b=&belief;

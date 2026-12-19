@@ -143,6 +143,7 @@ pub struct Parameters {
     pub emptying: crate::body::Emptying,
     pub pace: Table<i64>,
     pub speed: Vec<[i64;2]>,
+    pub motion: Table<crate::motion::Profile>,
     pub mastery: Vec<[i64;2]>,
     pub spill: Vec<[i64;2]>,
     pub failure: Vec<[i64;2]>,
@@ -291,7 +292,8 @@ impl County {
         }
         for body in c.residents.values().map(|r| &r.body)
             .chain(c.births.values().flat_map(|h|h.values()).flat_map(|b|b.values()).flat_map(|o|o.values().map(|t|&t.body))) {
-            if body.capacity <= 0 || body.stomach <= 0 || body.needs.is_empty() {
+            if body.capacity <= 0 || body.stomach <= 0 || body.needs.is_empty()
+                || !p.motion.get(&body.species).is_some_and(|profile|profile.matches(body)) {
                 return Err("invalid body".into());
             }
             for n in &body.needs {

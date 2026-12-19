@@ -10,6 +10,7 @@ mod travel;
 pub mod session;
 mod game;
 mod growth;
+mod motion;
 mod metrics;
 mod menu;
 mod view;

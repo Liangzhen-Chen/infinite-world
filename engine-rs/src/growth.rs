@@ -31,7 +31,7 @@ struct Course{
 #[derive(Deserialize)]
 pub struct Profile{
     pub id:String,birth:i64,adult:i64,fat:i64,maturity:[i64;2],lifespan:[i64;2],
-    carry:[i64;3],grown:i64,mult:i64,sleep:i64,needs:Vec<usize>,
+    carry:[i64;2],grown:i64,mult:i64,sleep:i64,needs:Vec<usize>,
 }
 #[derive(Deserialize)]
 pub struct Growth{

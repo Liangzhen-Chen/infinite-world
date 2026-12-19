@@ -215,14 +215,7 @@ impl Belief<'_>{
         let mass=self.items[name].mass;
         if limit<=0||mass<=0{return 0;}
         let held=v.lots.iter().filter(|(_,l)|l.place.is_none()).filter_map(|(_,l)|self.items.get(&l.resource).map(|it|it.mass as i128*l.qty)).sum::<i128>();
-        let speed=|n:i128|curve(&self.parameters.speed,((held+n*mass as i128)*self.scale as i128/v.body.capacity as i128).min(i64::MAX as i128) as i64);
-        let base=speed(0);
-        let (mut lo,mut hi)=(0,limit);
-        while lo<hi{
-            let mid=(lo+hi+1)/2;
-            if speed(mid)>=base{lo=mid;}else{hi=mid-1;}
-        }
-        lo
+        v.motion.unslowed(&self.parameters.speed,self.scale,held,mass,limit)
     }
 
     fn pick(&self,name:&str,qty:i128)->Option<Plan>{

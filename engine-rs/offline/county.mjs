@@ -3,14 +3,15 @@ import {evaluateRX,rxChildren} from '../../server-plugin/kernel/rx.mjs';
 import {T,GRAMMAR_TOKENS} from '../../server-plugin/kernel/handles.mjs';
 import {readApplicable} from '../../server-plugin/rules/item/aggregate.mjs';
 import {growth} from './growth.mjs';
+import {carryInputs,motionProfile} from './motion.mjs';
 import { matchPaths, kindOfEntity } from '../../server-plugin/kernel/storage.mjs';
 import { clone } from '../../server-plugin/kernel/bytes.mjs';
-import { dim, dimOrNull, presentEntries } from '../../server-plugin/kernel/dimensions.mjs';
+import { dim, dimOrNull, presentEntries, lookupCurve } from '../../server-plugin/kernel/dimensions.mjs';
 import { parseNumberType } from '../../server-plugin/kernel/validate/types.mjs';
 import { workInputs } from '../../server-plugin/rules/body/work.mjs';
-import { headerOf } from '../../server-plugin/rules/body/body-plan.mjs';
+import { headerOf, SPECIES_KIND } from '../../server-plugin/rules/body/body-plan.mjs';
 import { membersOf } from '../../server-plugin/rules/skill/table.mjs';
-import { fixedUnits, fixedUnits8, fixedScale } from '../../server-plugin/kernel/det-math.mjs';
+import { fixedUnits, fixedUnits8, fixedScale, fixedMultiply } from '../../server-plugin/kernel/det-math.mjs';
 import { createLogBook } from '../../server-plugin/kernel/save.mjs';
 import { REGISTERED_CODES } from '../../server-plugin/kernel/errors.mjs';
 import { runTransaction, submitProposal } from '../../server-plugin/kernel/transaction.mjs';
@@ -72,6 +73,7 @@ export function county(game, opening) {
   const view = game.menu(null);
   const avatar = view.self.subject;
   const gait = rule('travel', 'localTripGait');
+  const motion = new Map(), carry = rule('body','carry');
   const household = ['householdHeadKind', 'householdMemberKind'].map(k => rule('gen', k));
   const instancePrefix = rule('economyLedger', 'account').instanceLotPrefix;
   const curve = rows => rows.map(([x, y]) => [fixed(x), fixed(y)]);
@@ -98,9 +100,24 @@ export function county(game, opening) {
     if (!load.loadCapacityKg.known || !speed.known || load.speedFactor.value !== 1) {
       throw Error('开局速度缺值或已受负重影响 ' + id + JSON.stringify({ load, speed }));
     }
+    if(!motion.has(body.speciesId))motion.set(body.speciesId,motionProfile(e,state,body,needs,gait,carry,safe));
+    const {axes,values}=motion.get(body.speciesId);
+    const index=axes.reduce((i,a)=>{
+      const n=needs[a.index];
+      if(n.status!==a.status)throw Error('行动能力的需要索引不匹配 '+id);
+      return i*(a.floors.length+1)+(n.severity>0?a.floors.findLastIndex(x=>x<=n.severity)+1:0);
+    },0);
+    const mass=fixedUnits(bodyView(e,state,id).massKg.value);
+    const capacity=carryInputs(e,state,id,body,carry).reduce((v,k)=>fixedMultiply(v,k),lookupCurve(carry.allometry,mass));
+    const species=k=>dim(e,state,SPECIES_KIND,body.speciesId,k).value;
+    const stride=fixedMultiply(fixedUnits(species('speedBase')),fixedUnits(species('gaits')[gait]));
+    const [haul,walk]=values[index].map(BigInt);
+    if(fixedMultiply(capacity,haul)!==fixedUnits(load.loadCapacityKg.value)||fixedMultiply(stride,walk)!==fixedUnits(speed.value)){
+      throw Error('开局行动能力对照失败 '+id);
+    }
     return {
-      species: body.speciesId, needs, mass: fixed(bodyView(e, state, id).massKg.value),
-      capacity: fixed(load.loadCapacityKg.value), speed: fixed(speed.value),
+      species: body.speciesId, needs, mass: safe(mass),
+      capacity: safe(capacity), speed: safe(stride),
       stomach: safe(stomachRoom8(e, state, id, at)),
       grants: holdersOf(e, state, id).filter(x => rule('social', 'stow').grantKinds.includes(x.kind)).map(x => x.holder),
       household: edges.filter(x => household.includes(x.kind)).map(x => x.subject),
@@ -369,7 +386,7 @@ export function county(game, opening) {
     stability: rule('knowing', 'stabilityMinutes'), reinforce: precise(rule('knowing', 'reinforce')),
     emptying: map(Object.keys(emptying), k => emptying[k].map(([minutes, y]) => [minutes, precise(y)])),
     pace: map(Object.keys(pace), k => fixed(pace[k])),
-    speed: curve(rule('body', 'carry').speedCurve),
+    speed: curve(carry.speedCurve), motion:Object.fromEntries(motion),
     mastery: curve(rule('crafting', 'masteryTimeCurve')), spill: curve(rule('crafting', 'skillYieldCurve')),
     failure: curve(rule('crafting', 'gapFailCurve')),
     methods: Object.fromEntries(methods.map(({key, value}) => [key, { kinds: value.stockKinds, rate: fixed(value.rateKgPerMinute) }])),

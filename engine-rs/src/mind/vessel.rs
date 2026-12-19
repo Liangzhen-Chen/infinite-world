@@ -28,14 +28,8 @@ impl Belief<'_>{
         let mass=self.items[name].mass;
         if mass<=0{return 0;}
         let carried=v.lots.iter().filter(|(_,l)|l.place.is_none()).filter_map(|(_,l)|self.items.get(&l.resource).map(|it|it.mass as i128*l.qty)).sum::<i128>();
-        let speed=|n:i128|crate::body::curve(&self.parameters.speed,((carried+n*mass as i128)*self.scale as i128/v.body.capacity as i128).min(i64::MAX as i128) as i64);
-        let (mut lo,mut hi)=(0,ceiling(v.body.capacity as i128,mass) as i128+1);
-        let base=speed(0);
-        while lo<hi{
-            let mid=(lo+hi+1)/2;
-            if speed(mid)>=base{lo=mid;}else{hi=mid-1;}
-        }
-        lo
+        let max=ceiling(v.motion.capacity as i128,mass) as i128+1;
+        v.motion.unslowed(&self.parameters.speed,self.scale,carried,mass,max)
     }
 
     fn memory_at(&self,site:Site,index:usize)->Option<&Experience>{

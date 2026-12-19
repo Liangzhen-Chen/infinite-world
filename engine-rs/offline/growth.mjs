@@ -1,10 +1,10 @@
 // 编译年龄比例、成长和代谢公式的输入。只读创世，不推进时钟或推演将来。
 import {T} from '../../server-plugin/kernel/handles.mjs';
-import {dim,modified,lookupCurve} from '../../server-plugin/kernel/dimensions.mjs';
+import {dim} from '../../server-plugin/kernel/dimensions.mjs';
 import {fixedUnits,fixedUnits8,fixedScale} from '../../server-plugin/kernel/det-math.mjs';
-import {bodyOf,capabilityFact,relativeAgesFrom,compileLife} from '../../server-plugin/rules/body/body.mjs';
+import {bodyOf,relativeAgesFrom,compileLife} from '../../server-plugin/rules/body/body.mjs';
 import {tableOf,DIM,headerOf,SPECIES_KIND} from '../../server-plugin/rules/body/body-plan.mjs';
-import {dimKeyOf} from '../../server-plugin/rules/body/load.mjs';
+import {carryInputs} from './motion.mjs';
 import {unitSi,ruleValue} from '../../server-plugin/rules/load/registry.mjs';
 
 const safe=n=>{
@@ -51,13 +51,11 @@ export function growth(e,s,residents){
     const family=tableOf(e,body.planKind).dimensions[DIM.tissueFractions].key.vocab;
     const fractions=e.vocab.families[family].entries;
     const fat=body.fractions.reduce((acc,[t,w])=>acc+(fractions[t].reserve===true?fixed(w):0),0);
-    const attr=modified(e,s,kind,id,'attributes').value[carry.attr];
-    const cap=capabilityFact(e,s,id,dimKeyOf(e,carry.cap));
     const ages=relativeAgesFrom(e,s,body,id);
     return {id,birth:safe(me('birthMinute')),adult:fixed(me('adultMassKg')),fat,
       maturity:years(SPECIES_KIND,'maturityYears',species('maturityYears')),
       lifespan:years(kind,'lifespanYears',ages.lifespan),
-      carry:[fixed(species('carryMult')),safe(lookupCurve(carry.attrCurve,fixedUnits(attr))),fixed(cap.value)],
+      carry:carryInputs(e,s,id,body,carry).map(safe),
       grown:safe(fixedUnits8(stomach.capacityL[String(me('sex'))])),mult:fixed(species('metabolismMult')),sleep:fixed(species('sleepHoursPerDay')),
       needs:resident.body.needs.map(n=>e.needs.rows.findIndex(x=>x.id===n.id))};
   });

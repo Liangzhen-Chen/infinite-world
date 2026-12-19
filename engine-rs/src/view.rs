@@ -14,6 +14,7 @@ pub struct SubjectiveView<'a> {
     pub id: &'a str,
     pub site: &'a str,
     pub body: std::borrow::Cow<'a,Body>,
+    pub motion:crate::motion::Motion,
     pub lots: Vec<(&'a String,&'a Lot)>,
     pub here: Vec<LocalStock<'a>>,
     pub known:Vec<Site>,
@@ -146,14 +147,14 @@ impl Game {
             if v.site==a.location{return false;}
             crate::memory::Trace{minute:v.minute,repeats:v.encounters}.fresh(&c.parameters,self.minute)
         }).map(|v|(c.geo.name(v.site),v)).collect();
-        SubjectiveView{id,site:&a.site,lots:self.ledger.reachable(id,&body,&a.site,a.home.as_deref()),here:self.sources(c,a.location).collect(),
+        SubjectiveView{id,site:&a.site,motion:a.motion(c,&body),lots:self.ledger.reachable(id,&body,&a.site,a.home.as_deref()),here:self.sources(c,a.location).collect(),
             known:Vec::new(),recalled,offers:vec![],speed:0,body,minute:self.minute}
     }
 
     // 当地满足需要时无需枚举地标、去重、称量行囊或查询路程。
     pub fn bearings(&self,c:&County,v:&mut SubjectiveView<'_>){
         let a=&self.actors[v.id];
-        if v.speed==0{v.speed=self.ledger.speed(c,v.id,&v.body);}
+        if v.speed==0{v.speed=v.motion.speed(&c.parameters.speed,c.scale,self.ledger.mass(c,v.id));}
         if !v.known.is_empty(){return;}
         let mut known=a.familiar.clone();
         known.extend_from_slice(&c.geo.chain[a.location.0]);
@@ -201,7 +202,7 @@ impl Game {
             let p=&c.places[v.site];
             if !a.lost {
                 out["here"]=json!({"place":v.site,"chain":p.chain});
-                out["now"]=c.now(v.site,self.minute,self.ledger.load(c,id,&a.body));
+                out["now"]=c.now(v.site,self.minute,v.motion.load(&c.parameters.speed,c.scale,self.ledger.mass(c,id)));
                 let people:Vec<_>=self.occupants.get(v.site).into_iter().flatten().filter(|other| *other!=id && !self.actors[*other].lost)
                     .map(|other|json!({"id":other,"kind":"person","template":null})).collect();
                 let mut ground=std::collections::BTreeMap::new();

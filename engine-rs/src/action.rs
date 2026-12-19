@@ -88,19 +88,11 @@ impl Game {
         if max<=0{return Err("why_source_dry");}
         let n=if point.vessel { self.ledger.room(c,id,&point.product,None)?.min(max) }
         else {
-            let body=&self.actors[id].body;
+            let a=&self.actors[id];
+            let motion=if a.settled==self.minute{a.motion(c,&a.body)}else{a.motion(c,&a.body_at(c,self.minute))};
             let piece=c.items[&point.product].mass;
             if piece<=0 {return Err(UNKNOWN);}
-            let carried:i128=self.ledger.carried(id).filter_map(|l|c.items.get(&l.resource).map(|r|l.qty*r.mass as i128)).sum();
-            let speed=self.ledger.load(c,id,body).1;
-            let mut lo=0;
-            let mut hi=max;
-            while lo<hi {
-                let n=(lo+hi+1)/2;
-                let ratio=((carried+n*piece as i128)*c.scale as i128/body.capacity as i128).min(i64::MAX as i128);
-                if curve(&c.parameters.speed,ratio as i64)>=speed {lo=n;} else {hi=n-1;}
-            }
-            lo
+            motion.unslowed(&c.parameters.speed,c.scale,self.ledger.mass(c,id),piece,max)
         };
         if n<=0 {return Err(if point.vessel{"why_no_container"}else{"why_too_heavy"});}
         Ok(n)

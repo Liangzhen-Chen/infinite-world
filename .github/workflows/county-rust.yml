@@ -123,6 +123,7 @@ jobs:
           grep -E '^(FOCUS|EXCHANGE|JOB|INTERRUPT|PROPOSAL) ' "$out/trace.log" > "$out/detail.log"
           gzip "$out/trace.log" "$out/detail.log"
           node offline/panic-cloud.mjs > "$out/panic-cloud.log" 2>&1
+          node offline/check-motion.mjs "$out/trace.log.gz" > "$out/motion.log" 2>&1
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && steps.evidence.outcome != 'skipped' }}
         with:

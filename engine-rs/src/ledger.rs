@@ -1,4 +1,4 @@
-use crate::{body::{curve, ratio, Body, Table}, data::{County,Fit}};
+use crate::{body::{Body, Table}, data::{County,Fit}};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -238,10 +238,8 @@ impl Ledger {
         self.held(owner).map(|(_,lot)| lot).filter(|lot| lot.place.is_none())
     }
 
-    pub fn load(&self, c: &County, id: &str, body: &Body) -> (i64,i64) {
-        let mass: i128 = self.carried(id).filter_map(|lot| Some(lot.qty * c.products.mass[lot.good?.0] as i128)).sum();
-        let load = (mass * c.scale as i128 / body.capacity as i128).min(i64::MAX as i128) as i64;
-        (load, curve(&c.parameters.speed, load))
+    pub fn mass(&self, c: &County, id: &str) -> i128 {
+        self.carried(id).filter_map(|lot| Some(lot.qty * c.products.mass[lot.good?.0] as i128)).sum()
     }
 
     pub fn room(&self, c: &County, id: &str, product: &str, skip: Option<&str>) -> Result<i128, Refusal> {
@@ -263,8 +261,9 @@ impl Ledger {
         out
     }
 
+    #[cfg(test)]
     pub fn speed(&self, c: &County, id: &str, body: &Body) -> i64 {
-        ratio(body.speed, self.load(c, id, body).1, c.scale)
+        body.motion(c,None).speed(&c.parameters.speed,c.scale,self.mass(c,id))
     }
 
     // 先在受影响的账户副本上逐腿核验。任何一步失败都不会把部分结果写回账本。
