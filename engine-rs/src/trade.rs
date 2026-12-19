@@ -1,6 +1,6 @@
 use crate::{data::County, game::Game, ledger::{Leg,Source,Refusal,DENIED,INVALID}, view::Selection};
 use serde::Serialize;
-use crate::index::{Person,Population};
+use crate::index::{Person,Population,Good};
 use std::collections::{BTreeMap,BTreeSet};
 
 // 只保存未结单据的键，顺序与权威表相同。地点看公开单，谈话只查双方，到期按时钟弹出。
@@ -16,6 +16,8 @@ pub struct OfferIndex{
 impl OfferIndex{
     pub fn add(&mut self,people:&Population,o:&Offer){
         let maker=people.id(&o.maker);
+        o.publisher.set(Some(maker));
+        o.checked.set(None);
         self.own.entry(maker).or_default().insert(o.id.clone());
         self.place.entry(o.place.clone()).or_default().insert(o.id.clone());
         self.until.entry(o.expires).or_default().insert(o.id.clone());
@@ -51,8 +53,24 @@ pub struct Word{
     pub speaker:Person,pub began:i64,pub qty:i64,pub want:i64,pub paused:bool,
 }
 
+// 在挂牌和读档时由已核实的品名解析。金额、数量、交付能力仍按此刻实况判。
+#[derive(Clone,Copy)]
+pub struct GoodsPair{
+    pub give:Good,pub want:Good,pub gives_money:bool,pub wants_money:bool,
+}
+impl GoodsPair{
+    fn new(c:&County,give:&str,want:&str)->Self{
+        Self{give:c.products.id[give],want:c.products.id[want],gives_money:c.items[give].medium,wants_money:c.items[want].medium}
+    }
+}
 #[derive(Clone,Serialize,serde::Deserialize)]
 pub struct Offer{
+    #[serde(skip)]
+    pair:Option<GoodsPair>,
+    #[serde(skip)]
+    publisher:std::cell::Cell<Option<Person>>,
+    #[serde(skip)]
+    checked:std::cell::Cell<Option<(usize,u64,Result<(),Refusal>)>>,
     #[serde(default,skip_serializing_if="Vec::is_empty")]
     pub words:Vec<Word>,
     pub seq:u64,
@@ -75,6 +93,7 @@ pub struct Offer{
 
 // 决策和网页只拿公开报价。出物账户和当事人标识留在交易写者内。
 pub struct Quote<'a>{
+    pub goods:GoodsPair,
     pub seq:u64,
     pub reason:Option<&'static str>,pub cannot:Option<&'static str>,
     pub id:&'a str,pub place:&'a str,pub mine:bool,pub reply:bool,
@@ -83,6 +102,10 @@ pub struct Quote<'a>{
     pub expires:i64,pub hear:i64,pub busy:bool,pub answerable:bool,pub paused:bool,
 }
 impl Offer{
+    pub(crate) fn restore_pair(&mut self,c:&County){
+        self.pair=Some(GoodsPair::new(c,&self.give,&self.want));
+    }
+    pub fn goods(&self)->GoodsPair{self.pair.expect("indexed goods")}
     pub fn visible(&self,id:&str,site:&str,now:i64)->bool{
         now<self.expires && (self.maker==id || (site==self.place && self.hear<=now && self.party.as_deref().is_none_or(|p|p==id)))
     }
@@ -172,7 +195,7 @@ impl Game {
         let waiting=talking&&self.waiting(id).is_some();
         let mut rows=Vec::with_capacity(local.len()+mine.len());
         for o in local.union(mine).map(|key|&self.offers[key]).filter(|o|o.visible(id,site,self.minute)){
-            let maker=self.actors.id(&o.maker);
+            let maker=o.publisher.get().expect("indexed offer");
             let busy=self.actors[maker].busy();
             let face=self.face_to_face(me,maker);
             let answerable=!waiting&&!busy&&face.is_ok()&&
@@ -181,7 +204,7 @@ impl Game {
             let mut reason=busy.then_some("why_maker_busy");
             let mut cannot=None;
             if let Some((c,lots))=terms.filter(|_|!busy){
-                reason=self.side(c,&o.maker,&o.from,o.qty,&o.want,o.want_qty,true).err();
+                reason=self.maker_side(c,o).err();
                 if maker!=me&&reason.is_none(){
                     cannot=face.and_then(|_|{
                         let (k,lot)=Self::pay_from(lots.iter().copied().filter(|(_,l)|l.owner==id),&o.want,o.want_qty)
@@ -191,7 +214,7 @@ impl Game {
                 }
             }
             let word=o.words.iter().find(|w|w.speaker==me);
-            rows.push(Quote{reason,cannot,seq:o.seq,id:&o.id,place:&o.place,mine:maker==me,reply:o.party.is_some(),give:&o.give,want:&o.want,
+            rows.push(Quote{goods:o.goods(),reason,cannot,seq:o.seq,id:&o.id,place:&o.place,mine:maker==me,reply:o.party.is_some(),give:&o.give,want:&o.want,
                 qty:o.qty,want_qty:o.want_qty,thread:o.thread.as_deref(),start:if let Some(key)=&o.thread{
                     self.offers.get(key).filter(|r|r.maker==id).map_or(o.start,|r|r.start)
                 }else{word.map_or(self.minute,|w|w.began)},
@@ -226,10 +249,29 @@ impl Game {
     }
 
     // 行情和备货只读脚下别人摆出的公开单。不必为每名旁观者试算其私人付款腿。
+    fn maker_side(&self,c:&County,o:&Offer)->Result<(),Refusal>{
+        let check=||self.side(c,&o.maker,&o.from,o.qty,&o.want,o.want_qty,true);
+        let slot=if let Some((slot,version,out))=o.checked.get(){
+            if version==self.ledger.version(slot){
+                #[cfg(test)]
+                assert_eq!(out,check(),"stale maker side {}",o.id);
+                return out;
+            }
+            slot
+        }else{
+            let Ok(i)=c.agent_names.binary_search(&o.maker) else{return check()};
+            i
+        };
+        let result=check();
+        o.checked.set(Some((slot,self.ledger.version(slot),result)));
+        result
+    }
+
+    // 地点、听见时刻、忙闲与谈判对象仍逐次读。付款腿不跨人共享，实际成交重验双方。
     pub fn standing<'a>(&'a self,c:&'a County,id:&'a str,site:&str)->impl Iterator<Item=&'a Offer>+use<'a>{
         self.book.place.get(site).into_iter().flatten().map(|k|&self.offers[k]).filter(move |o|
             o.party.is_none()&&o.maker!=id&&o.expires>self.minute&&o.hear<=self.minute&&
-            !self.actors[&o.maker].busy()&&self.side(c,&o.maker,&o.from,o.qty,&o.want,o.want_qty,true).is_ok())
+            !self.actors[o.publisher.get().expect("indexed offer")].busy()&&self.maker_side(c,o).is_ok())
     }
 
     pub fn visible_terms<'a>(&'a self,c:&County,id:&str,site:&str,lots:&[(&String,&crate::ledger::Lot)])->Vec<Quote<'a>>{
@@ -433,7 +475,8 @@ impl Game {
         }
         self.offer_seq+=1;
         let tag=format!("offer_{}",self.offer_seq);
-        let offer=Offer{words:Vec::new(),seq:self.offer_seq,id:tag.clone(),place:site.clone(),maker:id.into(),from:key.clone(),give,qty,
+        let offer=Offer{pair:Some(GoodsPair::new(c,&give,&want)),publisher:Default::default(),checked:Default::default(),
+            words:Vec::new(),seq:self.offer_seq,id:tag.clone(),place:site.clone(),maker:id.into(),from:key.clone(),give,qty,
             want,want_qty,party:party.clone(),thread,hear,start,replied,previous:old.as_ref().and_then(|o|o.replied),expires};
         if let Some(previous)=&old{
             if previous.party.is_none(){

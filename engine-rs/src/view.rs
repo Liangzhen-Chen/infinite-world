@@ -151,9 +151,18 @@ impl Game {
         if !v.known.is_empty(){return;}
         let mut known=a.familiar.clone();
         known.extend_from_slice(&c.geo.chain[a.location.0]);
+        let mut expanded=Vec::new();
         for site in v.recalled.iter().map(|(_,o)|o.site).chain(std::iter::once(a.location)){
-            if a.familiar.binary_search(&site).is_ok()&&c.geo.adjacent[site.0].len()==1{continue;}
-            known.extend_from_slice(&c.geo.adjacent[site.0]);
+            let near=&c.geo.adjacent[site.0];
+            if a.familiar.binary_search(&site).is_err(){known.push(site);}
+            // adjacent 首项是地点本身，后缀是所属聚落的同一份公共地标。
+            if near.len()>1{
+                let town=c.geo.town[site.0];
+                if town.is_none()||!expanded.contains(&town){
+                    expanded.push(town);
+                    known.extend_from_slice(&near[1..]);
+                }
+            }
         }
         known.sort_unstable();
         known.dedup();

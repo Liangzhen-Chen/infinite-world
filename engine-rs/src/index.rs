@@ -74,6 +74,7 @@ pub struct Geography{
     pub direct:Vec<Vec<Tap>>,
     pub town:Vec<Option<Site>>,
     pub equipped:Vec<bool>,
+    pub tools:Vec<Vec<String>>,
     pub chain:Vec<Vec<Site>>,
     pub sources:Vec<(Site,Source)>,
 }
@@ -108,8 +109,9 @@ impl Geography{
         }
         let town=c.places.values().map(|p|p.town.as_ref().and_then(|k|by_name.get(k).copied())).collect();
         let equipped=c.places.values().map(|p|!p.tools.is_empty()).collect();
+        let tools=c.places.values().map(|p|p.tools.clone()).collect();
         let chain=c.places.values().map(|p|p.chain.iter().filter_map(|k|by_name.get(k).copied()).collect()).collect();
-        Self{names,by_name,adjacent,nearby,direct,sources,town,equipped,chain}
+        Self{names,by_name,adjacent,nearby,direct,sources,town,equipped,tools,chain}
     }
 }
 impl<'de> serde::Deserialize<'de> for Population{
@@ -130,6 +132,9 @@ pub struct Products{
     pub drawn:Vec<bool>,
     pub made:Vec<bool>,
     pub solid:Vec<bool>,
+    pub medium:Vec<bool>,
+    // 原始补给量只由物种和物品决定。本人当刻储备仍参与每次定点除法。
+    pub supply:Table<Vec<(String,Vec<i64>)>>,
     vessel:Vec<bool>,
     pub physical:Table<Good>,
 }
@@ -152,7 +157,18 @@ impl Products{
             solid[g.0]|=!source.vessel;
         }
         let physical=names.iter().enumerate().map(|(k,n)|(c.items[n].item.clone(),Good(k))).collect();
-        Self{names,id,drawn,solid,made,vessel,physical}
+        let medium=c.items.values().map(|it|it.medium).collect();
+        let mut supply=Table::new();
+        for r in c.residents.values(){
+            let species=&r.body.species;
+            if supply.contains_key(species){continue;}
+            let rows=r.body.needs.iter().map(|n|{
+                let qty=c.items.values().map(|it|it.supply[species].get(&n.id).copied().unwrap_or(0)).collect();
+                (n.id.clone(),qty)
+            }).collect();
+            supply.insert(species.clone(),rows);
+        }
+        Self{names,id,drawn,solid,made,vessel,physical,medium,supply}
     }
     pub fn needs_vessel(&self,name:&str)->bool{
         self.id.get(name).is_some_and(|g|self.vessel[g.0])

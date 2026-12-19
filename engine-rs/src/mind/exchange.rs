@@ -38,7 +38,7 @@ impl Belief<'_>{
     }
 
     pub(super) fn has_money(&self)->bool{
-        self.view.lots.iter().any(|(_,l)|l.place.is_none()&&l.loose&&self.items.get(&l.resource).is_some_and(|it|it.medium))
+        self.payer
     }
 
     pub(super) fn known_item(&self,i:usize)->Option<&str>{
@@ -213,7 +213,7 @@ impl Belief<'_>{
         let wallet=self.wallet(coin);
         if wallet==0{
             return (self.recall.deals.iter().any(|d|d.currency==coin)||
-                self.view.offers.iter().any(|o|!o.mine&&!o.reply&&!o.busy&&o.want==coin&&!self.items[o.give].medium)).then_some(1);
+                self.view.offers.iter().any(|o|!o.mine&&!o.reply&&!o.busy&&o.want==coin&&!o.goods.gives_money)).then_some(1);
         }
         let b=&self.view.body;
         let highest=b.needs.iter().enumerate().filter_map(|(i,n)|{
@@ -296,11 +296,11 @@ impl Belief<'_>{
     pub(super) fn sell(&self,talk:Option<(bool,i64)>)->Option<Plan>{
         let v=&self.view;
         let mut answer=None;
-        let mut offers:Vec<_>=v.offers.iter().filter(|o|!o.mine&&!o.busy&&!self.items[o.want].medium&&match talk{
+        let mut offers:Vec<_>=v.offers.iter().filter(|o|!o.mine&&!o.busy&&!o.goods.wants_money&&match talk{
             None=>!o.reply,
             Some((heard,_))=>o.reply==heard&&self.can_reply(o),
         }).collect();
-        let coin=offers.iter().filter(|o|self.items[o.give].medium).map(|o|self.products.id[o.give]).min();
+        let coin=offers.iter().filter(|o|o.goods.gives_money).map(|o|o.goods.give).min();
         // 先按原全集选计价货币，再排除身上没有可交付数量的单，余下仍按原比较器稳定排序。
         offers.retain(|o|v.lots.iter().any(|(_,l)|l.owner==v.id&&l.place.is_none()&&l.resource==o.want&&l.loose&&l.qty>=o.want_qty as i128));
         offers.sort_by(|a,b|b.reply.cmp(&a.reply).then_with(||self.worth(coin,Order::seen(self,a),a.want_qty,Order::seen(self,b),b.want_qty)));
@@ -309,7 +309,7 @@ impl Belief<'_>{
             let Some((key,_))=v.lots.iter().find(|(_,l)|l.owner==v.id&&l.place.is_none()&&l.resource==o.want&&l.loose&&l.qty>=qty) else{continue;};
             let order=Order::seen(self,o);
             let delta=[(order.want,-qty)];
-            if !self.items[o.give].medium{
+            if !o.goods.gives_money{
                 if o.cannot.is_none()&&self.may_sell(order,&delta,0){return Some(self.selection(o,None));}
                 continue;
             }
@@ -374,7 +374,7 @@ impl Belief<'_>{
             if let Some(t)=self.purchase(i,severity,o.give,o.want,wallet){consider(t);}
         }
         if self.recall.market==Some(self.location){
-            let good=self.products.id[o.give];
+            let good=o.goods.give;
             let qty=self.lacks(good);
             if qty>0{
                 let count=qty.max(ceil(self.recall.buffer.unwrap().into(),UNIT.into()));
@@ -389,7 +389,7 @@ impl Belief<'_>{
         let v=&self.view;
         if needs.is_empty()&&self.recall.market!=Some(self.location){return None;}
         let mut answer=None;
-        let mut offers:Vec<_>=v.offers.iter().filter(|o|!o.mine&&!o.busy&&self.items[o.want].medium&&!self.items[o.give].medium).collect();
+        let mut offers:Vec<_>=v.offers.iter().filter(|o|!o.mine&&!o.busy&&o.goods.wants_money&&!o.goods.gives_money).collect();
         offers.sort_by(|a,b|a.reply.cmp(&b.reply).then((a.want_qty as i128*b.qty as i128).cmp(&(b.want_qty as i128*a.qty as i128))).then(a.seq.cmp(&b.seq)));
         for o in offers{
             let Some((key,lot))=v.lots.iter().filter(|(_,l)|l.owner==v.id&&l.place.is_none()&&l.loose&&l.resource==o.want)

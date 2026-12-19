@@ -22,8 +22,8 @@ impl Intent{
 
 impl Order{
     pub(super) fn seen(b:&Belief<'_>,o:&Quote<'_>)->Self{
-        Self{site:b.location,seq:o.seq,expires:o.expires,give:b.products.id[o.give],qty:o.qty,
-            want:b.products.id[o.want],count:o.want_qty}
+        Self{site:b.location,seq:o.seq,expires:o.expires,give:o.goods.give,qty:o.qty,
+            want:o.goods.want,count:o.want_qty}
     }
 }
 
@@ -41,8 +41,8 @@ impl Game{
         let mut expiry=None;
         for o in b.view.offers.iter().filter(|o|!o.mine&&!o.reply&&!o.busy){
             if job.is_some_and(|j|j.seq==o.seq){expiry=Some(o.expires);}
-            if !market||!c.items[o.give].medium||c.items[o.want].medium{continue;}
-            let g=c.products.id[o.want];
+            if !market||!o.goods.gives_money||o.goods.wants_money{continue;}
+            let g=o.goods.want;
             if !c.products.solid[g.0]&&!c.products.made[g.0]{continue;}
             match heard.binary_search_by_key(&g,|e|e.0){
                 Ok(k)=>heard[k].1+=o.want_qty,
@@ -61,11 +61,12 @@ impl Game{
             if !heard.is_empty(){
                 self.routes(c,id,b);
                 for (g,qty) in heard{
+                    let position=orders.binary_search_by_key(&g,|e|e.0);
+                    if position.is_ok_and(|k|orders[k].1==qty){continue;}
                     if !b.can_supply(g){continue;}
                     let entry=(g,qty,Trace{minute:now,repeats:0});
-                    match orders.binary_search_by_key(&g,|e|e.0){
-                        Ok(k) if orders[k].1!=qty=>orders[k]=entry,
-                        Ok(_)=>{},
+                    match position{
+                        Ok(k)=>orders[k]=entry,
                         Err(k)=>orders.insert(k,entry),
                     }
                 }
@@ -88,6 +89,10 @@ impl Belief<'_>{
     fn piece(&self,g:Good,i:usize)->i128{
         let b=&self.view.body;
         let need=&b.needs[i];
+        if let Some((_,units))=self.nutrition.get(i).filter(|(id,_)|*id==need.id){
+            let q=units[g.0];
+            return if q>0{ratio(q,UNIT,need.reserve).max(0) as i128}else{0};
+        }
         self.items[self.products.name(g)].supply[&b.species].get(&need.id)
             .map_or(0,|q|ratio(*q,UNIT,need.reserve).max(0) as i128)
     }
@@ -119,7 +124,7 @@ impl Belief<'_>{
         hand.min((self.owned(name)-self.wants(g)).max(0))
     }
     fn pledged(&self,g:Good)->i128{
-        if self.items[self.products.name(g)].medium{return 0;}
+        if self.products.medium[g.0]{return 0;}
         let family=self.kin.iter().flat_map(|r|&r.asks).filter(|(k,_)|*k==g).map(|(_,n)|*n as i128);
         let own=self.view.offers.iter().filter(|o|o.mine&&o.give==self.products.name(g)).map(|o|o.qty as i128);
         family.chain(own).sum()
@@ -317,7 +322,7 @@ impl Belief<'_>{
         if self.recall.job.is_none()&&self.craft.is_empty(){return None;}
         let v=&self.view;
         let orders=self.recall.job.into_iter().chain(v.offers.iter().filter(|o|
-            self.recall.job.is_none()&&!o.mine&&!o.reply&&!o.busy&&self.products.made[self.products.id[o.want].0])
+            self.recall.job.is_none()&&!o.mine&&!o.reply&&!o.busy&&self.products.made[o.goods.want.0])
             .map(|o|Order::seen(self,o)));
         let jobs:Vec<_>=orders.filter_map(|o|{
             let (step,dt)=self.work_step(o)?;

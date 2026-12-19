@@ -214,9 +214,13 @@ impl Game{
         let b=&self.actors[speaker];
         let name=self.actors.name(speaker);
         let courses=b.reported(c,&self.actors[listener].body,self.minute);
-        let medium=self.ledger.carried(name).any(|l|l.spendable&&l.qty>0&&c.items.get(&l.resource).is_some_and(|it|it.medium));
+        let mut medium=false;
         let mut carried:Vec<_>=self.ledger.held(name).filter(|(_,l)|l.spendable&&l.place.as_ref().is_none_or(|p|p==&b.site))
-            .filter_map(|(_,l)|Some((*c.products.id.get(&l.resource)?,l.qty))).collect();
+            .filter_map(|(_,l)|{
+                let &g=c.products.id.get(&l.resource)?;
+                medium|=l.place.is_none()&&l.qty>0&&c.products.medium[g.0];
+                Some((g,l.qty))
+            }).collect();
         for o in &b.observations{
             if o.site==b.location||!o.goods_seen.fresh(&c.parameters,self.minute){continue;}
             carried.extend(o.stored.iter().filter(|l|l.spendable).filter_map(|l|Some((*c.products.id.get(&l.resource)?,l.balance))));
@@ -224,8 +228,8 @@ impl Game{
         let mut bids=vec![];
         let mut asks=vec![];
         for o in self.posted(speaker).filter(|o|o.expires>self.minute){
-            bids.push((c.products.id[&o.want],o.want_qty));
-            asks.push((c.products.id[&o.give],o.qty));
+            bids.push((o.goods().want,o.want_qty));
+            asks.push((o.goods().give,o.qty));
         }
         Kin{id:speaker,seen:Trace{minute:self.minute,repeats:0},courses,medium,species:b.body.species.clone(),wants:b.recall.wants.clone(),
             carried,bids,asks,stall:b.recall.stall.clone()}
@@ -310,8 +314,9 @@ impl Game{
             }
         };
         for o in self.standing(c,id,c.geo.name(site)){
-            if c.items[&o.give].medium{sum(&mut tally.bids,c.products.id[&o.want],o.want_qty);}
-            if c.items[&o.want].medium{sum(&mut tally.asks,c.products.id[&o.give],o.qty);}
+            let pair=o.goods();
+            if pair.gives_money{sum(&mut tally.bids,pair.want,o.want_qty);}
+            if pair.wants_money{sum(&mut tally.asks,pair.give,o.qty);}
         }
         let r=&mut self.actors[i].recall;
         if tally==Tally::default()&&!r.markets.iter().any(|m|m.key==site&&m.value!=tally&&m.time.fresh(&c.parameters,now)){return;}

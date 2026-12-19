@@ -18,6 +18,8 @@ use crate::{game::Experience,index::Site};
 struct Belief<'a>{
     view:SubjectiveView<'a>,
     products:&'a crate::index::Products,
+    nutrition:&'a [(String,Vec<i64>)],
+    payer:bool,
     kin:Vec<std::borrow::Cow<'a,crate::memory::Kin>>,
     daily:Vec<i64>,
     pantry:Vec<(crate::index::Good,i128)>,
@@ -240,6 +242,8 @@ impl Game{
         let kin=if commerce||payer||v.lots.iter().any(|(_,l)|l.place.is_none()&&l.loose&&
             c.items.get(&l.resource).is_some_and(|it|!it.medium&&!it.supply[&v.body.species].is_empty()&&!c.products.drawn[c.products.id[&l.resource].0])){
             let kin=self.household(c,id);
+            pantry.reserve(v.lots.len()+kin.iter().map(|k|k.carried.len()).sum::<usize>()+
+                v.recalled.iter().map(|(_,o)|o.stored.len()+o.household.len()).sum::<usize>());
             let mut add=|g,q|pantry.push((g,q));
             for (_,l) in &v.lots{
                 if let Some(&g)=c.products.id.get(&l.resource){add(g,l.qty);}
@@ -277,7 +281,7 @@ impl Game{
             }
         }
         let mut craft=vec![];
-        let job_offer=v.offers.iter().any(|o|!o.mine&&!o.busy&&!o.reply&&c.products.made[c.products.id[o.want].0]);
+        let job_offer=v.offers.iter().any(|o|!o.mine&&!o.busy&&!o.reply&&c.products.made[o.goods.want.0]);
         if job_offer&&a.recall.market==Some(a.location)||
             (orders||open||job_offer)&&!v.body.needs.iter().any(|n|n.severity>0&&n.severity>=n.feel.unwrap_or(0)){
             for (name,recipe) in &c.recipes{
@@ -311,9 +315,14 @@ impl Game{
             }
         }
         let room=v.body.room(self.minute,&c.parameters.emptying);
-        let town=c.geo.town[c.geo.by_name[a.work_at(c)].0];
+        let town=c.geo.town[a.home.as_ref().and_then(|s|c.geo.by_name.get(s)).copied().unwrap_or(a.location).0];
         let local_town=c.geo.town[a.location.0];
-        Ok(Belief{view:v,daily,filled,local_town,kin,pantry,products:&c.products,scale:c.scale,recipes:&c.recipes,craft,tools:&c.places[&a.site].tools,town,picking,recall:&a.recall,location:a.location,room,memories:&a.trials,items:&c.items,parameters:&c.parameters,day:c.day,home:a.work_at(c),residence:a.home.as_deref(),trips:vec![],market_only:None,free:vec![],routes_ready:false,can_gather:false,harvest})
+        let nutrition=c.products.supply.get(&v.body.species).map_or(&[][..],Vec::as_slice);
+        Ok(Belief{view:v,daily,filled,local_town,kin,pantry,products:&c.products,nutrition,payer,
+            scale:c.scale,recipes:&c.recipes,craft,tools:&c.geo.tools[a.location.0],town,picking,recall:&a.recall,
+            location:a.location,room,memories:&a.trials,items:&c.items,parameters:&c.parameters,day:c.day,
+            home:a.work_at(c),residence:a.home.as_deref(),trips:vec![],market_only:None,free:vec![],
+            routes_ready:false,can_gather:false,harvest})
     }
 
     // 本地已能满足的需要不会使用异地方案。只在缺少本地选项时投影旅程。
@@ -369,7 +378,7 @@ impl Game{
                 let town=c.geo.town[site.0];
                 let common=a.familiar.binary_search(&site).is_ok();
                 let hidden=!c.geo.direct[site.0].is_empty()&&products.is_empty();
-                belief.trips.push(Trip{site,place,minutes:time.max(1),landing,products,common,hidden,town,tools:&c.places[place].tools});
+                belief.trips.push(Trip{site,place,minutes:time.max(1),landing,products,common,hidden,town,tools:&c.geo.tools[site.0]});
             }
         }
         // marketOf 沿组织归属找到的上级集市可以不在本村公共地标内。

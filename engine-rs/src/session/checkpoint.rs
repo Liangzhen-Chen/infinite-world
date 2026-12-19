@@ -57,6 +57,7 @@ impl Session {
         }
         point.names=point.actors.ids().map(|i|point.actors.name(i).to_owned()).collect();
         point.ledger.reindex();
+        point.ledger.reset_versions(c);
         if point.ledger.issued.iter().any(|(id,n)|point.actors.find(id).is_none()||*n>=(1u64<<53)){return Err(CORRUPT);}
         let mut pieces=std::collections::BTreeSet::new();
         for lot in point.ledger.goods.values().flat_map(|row|row.values()){
@@ -160,7 +161,7 @@ impl Session {
                 point.due.entry(at).or_default().push(i);
             }
         }
-        for (id,o) in &point.offers{
+        for (id,o) in &mut point.offers{
             if id!=&o.id||o.seq>point.offer_seq||o.seq==0||*id!=format!("offer_{}",o.seq)||o.qty<=0||o.want_qty<=0||o.give==o.want||!c.items.contains_key(&o.give)
                 ||!c.items.contains_key(&o.want)||point.names.binary_search(&o.maker).is_err()
                 ||o.party.as_ref().is_some_and(|x|point.names.binary_search(x).is_err())
@@ -170,6 +171,7 @@ impl Session {
                     w.qty<=0||w.want<=0||w.began<o.start||w.began>now||o.words[..i].iter().any(|x|x.speaker==w.speaker))
                 ||o.party.is_some()!=o.thread.is_some()||o.party.is_some()!=o.replied.is_some()
                 ||!c.places.contains_key(&o.place)||o.start>now||o.expires<=now{return Err(CORRUPT);}
+            o.restore_pair(c);
             point.book.add(&point.actors,o);
         }
         Ok(point)

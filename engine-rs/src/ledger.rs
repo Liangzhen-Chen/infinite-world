@@ -47,9 +47,24 @@ pub struct Ledger {
     pub issued:Table<u64>,
     #[serde(skip)]
     ground: Table<BTreeSet<(String,String)>>,
+    // 挂单的交货腿只依赖挂单人的账户。按县内稳定编号修订，不进入存档。
+    #[serde(skip)]
+    versions:Vec<u64>,
 }
 
 impl Ledger {
+    pub(crate) fn reset_versions(&mut self,c:&County){
+        self.versions=vec![0;c.agent_names.len()];
+    }
+    pub(crate) fn version(&self,slot:usize)->u64{
+        self.versions.get(slot).copied().unwrap_or(0)
+    }
+    fn changed(&mut self,c:&County,owner:&str){
+        if let Ok(slot)=c.agent_names.binary_search_by(|s|s.as_str().cmp(owner)){
+            if self.versions.is_empty(){self.versions.resize(c.agent_names.len(),0);}
+            self.versions[slot]+=1;
+        }
+    }
     pub fn ground_at<'a>(&'a self,site:&str)->impl Iterator<Item=(&'a String,&'a Lot)>+use<'a>{
         self.ground.get(site).into_iter().flatten().map(|(owner,key)|(key,&self.goods[owner][key]))
     }
@@ -66,6 +81,8 @@ impl Ledger {
     }
 
     pub fn index_owner(&mut self,owner:&str,add:bool){
+        // 终止和重塑会直接移交整批财物，旧交货判断全部失效。
+        if !add{for v in &mut self.versions{*v+=1;}}
         let Some(row)=self.goods.get(owner) else{return};
         for (key,l) in row{
             if let Some(site)=&l.place{
@@ -141,6 +158,7 @@ impl Ledger {
     }
     pub fn open(c: &County, starting: &[Lot]) -> Result<Self, Refusal> {
         let mut book = Self::default();
+        book.reset_versions(c);
         for lot in c.inventory.iter().chain(starting) {
             let key = format!("{}/{}/{}", lot.purpose, lot.resource, lot.key);
             let row = book.goods.entry(lot.owner.clone()).or_default();
@@ -212,6 +230,7 @@ impl Ledger {
                         }
                         row.remove(key);
                     }
+                    self.changed(c,owner);
                 }
                 Source::Field(unit,stock)=>{
                     let have=self.reserves.get_mut(unit).and_then(|r|r.get_mut(stock)).ok_or(UNKNOWN)?;
@@ -302,7 +321,10 @@ impl Ledger {
             if let Some(ids)=before.and_then(|site|self.ground.get_mut(site)){ids.remove(&pair);}
             if let Some(site)=after{self.ground.entry(site.clone()).or_default().insert(pair);}
         }
-        for (owner,row) in changed.goods {self.goods.insert(owner,row);}
+        for (owner,row) in changed.goods {
+            self.changed(c,&owner);
+            self.goods.insert(owner,row);
+        }
         self.next = next;
         for (unit, stocks) in from_stock {
             for (stock, qty) in stocks { *self.reserves.get_mut(&unit).unwrap().get_mut(&stock).unwrap() -= qty; }
