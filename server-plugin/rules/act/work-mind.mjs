@@ -29,7 +29,7 @@ import { governorOf, placesOf } from '../polity/govern.mjs';
 import { householdAccounts } from '../place/reach.mjs';
 import { advanceCeiling, drawnAt, gatherHere } from '../place/resource-field.mjs';
 import { placeOf } from '../place/zone.mjs';
-import { believedDraws, hereDrawn, homePlaceOf, knownPlaces, offersStanding, perceive, spotOf } from '../social/observer.mjs';
+import { believedDraws, hereDrawn, knownPlaces, offersStanding, perceive, spotOf } from '../social/observer.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { dim } from '../../kernel/dimensions.mjs';
 import { resourceOfItem } from '../social/outfit.mjs';
@@ -248,10 +248,10 @@ export function workStep(engine, state, id, job, courses, at) {
   return able.sort(byWorth(engine, state, id, at, able))[0]?.step ?? null;
 }
 
-/** 备料范围取常住聚落。无常住处就用落脚的聚落，仍只找本人认识的地方（knownIn）。 @param {WorkEngine} engine @param {object} state @param {string} id @returns {string | undefined} */
+/** 本人常住聚落的组织（常住的人知道本地的原料堆与作坊，同开局记得水源）。 @param {WorkEngine} engine @param {object} state @param {string} id @returns {string | undefined} */
 function homeTown(engine, state, id) {
-  const base = homePlaceOf(engine, state, id) ?? placeOf(engine, state, id);
-  return base === null ? undefined : governorOf(engine, state, base)?.org;
+  const home = dim(engine, state, 'person', id, 'homePlace').value;
+  return governorOf(engine, state, String(home))?.org;
 }
 
 /** 本人知道的本聚落地点（知情库里还记得的，见 social/observer.mjs#knownPlaces；开局先验含本聚落公共地标）。 @param {WorkEngine} engine @param {object} state @param {string} id @param {string} town @returns {string[]} */
@@ -261,7 +261,7 @@ function knownIn(engine, state, id, town) {
 }
 
 /**
- * 备料范围内本人知道、认为取得到这种物品的原料堆（走得到的，按路上分钟、地点代号排）。记得已取空（没熟、收光）且还没忘的不算（见文件头）。
+ * 本聚落里本人知道、认为取得到这种物品的原料堆（走得到的，按路上分钟、地点代号排）。只限本人常住聚落；记得已取空（没熟、收光）且还没忘的不算（见文件头）。
  * 堆是本人此刻的此处取用点之一（social/observer.mjs#hereDrawn，唯一判法：脚下所属的存量单元）即已经够得着，路上 0 分钟，不必先挪到那片地的某一格再取（与玩家的取用卡同一处判；李白 12-12 裁定）。
  * @param {WorkEngine} engine @param {object} state @param {string} id @param {string} town @param {string} item */
 function sourcesOf(engine, state, id, town, item) {
@@ -338,7 +338,7 @@ function gatherable(engine, state, id, resource) {
 }
 
 /**
- * 备料范围内有本人知道的、可直取的堆（有力气就能干的零活）。只说「干得了」，不看本人手上有没有钱：见到求购接不接（ordersSeen、workStep）从不按贫富拦人
+ * 本人常住聚落里有本人知道的、可直取的堆（有力气就能干的零活）。只说「干得了」，不看本人手上有没有钱：见到求购接不接（ordersSeen、workStep）从不按贫富拦人
  * （收口五，李白 12-13）。没有求购时值不值得专程去集上碰运气是另一回事，由 act/mind.mjs#craftVisit 分层判（李白 12-14 R4）。
  * @param {WorkEngine} engine @param {object} state @param {string} id @returns {boolean}
  */
@@ -410,8 +410,7 @@ export function supplyStep(engine, state, id, orders) {
 
 /** 做一批的下一步：缺的原料先拿起自家放着的，没有就去原料堆取；齐了到配齐器具的地点做。做不了为 null。 @param {WorkEngine} engine @param {object} state @param {string} id @param {string} recipe @returns {Array<Record<string, unknown>> | null} */
 function batchStep(engine, state, id, recipe) {
-  const town = homeTown(engine, state, id);
-  if (town === undefined) return null;
+  const town = String(homeTown(engine, state, id));
   const pool = reachable(engine, state, id);
   const carried = pool.filter((a) => lotSpot(engine, state, a.account) === null);
   const groups = inputGroups(engine, recipe);

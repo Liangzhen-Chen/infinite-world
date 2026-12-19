@@ -4,7 +4,7 @@
 // 事务与提案见下（卡 B1）；日志簿与存档在 save.mjs（卡 B2）。
 
 import { KernelError, reportError, factsOf } from './errors.mjs';
-import { noteHalt, requireScope, stateStamp, undoTouches } from './memo.mjs';
+import { noteHalt, requireScope, undoTouches } from './memo.mjs';
 import { clone } from './bytes.mjs';
 import { checkValue } from './validate/types.mjs';
 import { EVENT_KIND, appendEntry, nextRequestSeq, tickEnd } from './save.mjs';
@@ -461,7 +461,7 @@ function resolve(engine, state, proposal, seq, stage = admitNow(engine, state)) 
 
 /**
  * 外来输入的唯一处理管线（卷二十七 :742）：先把输入条目单独记进日志簿 → resolve → 单事务 execute → 事务提交后记结果事件
- * （正常拒绝保留输入，异常抛出时撤回本次输入）→ 事务外按 advanceMinutes 纯推进 → tickEnd（刻边界）。条目的 kind 只作标签留在日志，这里不按它分支；
+ * （日志簿不随事务回滚）→ 事务外按 advanceMinutes 纯推进 → tickEnd（刻边界）。条目的 kind 只作标签留在日志，这里不按它分支；
  * 玩家指令与推进请求都以效果原语提案 input.proposal 处理；带意图 input.intent 的条目（菜单动作，S1-3a）先经装配层注入的
  * engine.resolveIntent 收窄成提案（可另带一个停止判据 stopWhen，只读状态，复演时按同一状态重新得出），收窄被拒即记拒绝事件（卷二:545 被拒请求按请求编号留在输入序列，复演时同处同样被拒）。
  * 复演对每条输入条目也走这里，意图在复演时按同一目录重新收窄。
@@ -470,10 +470,7 @@ function resolve(engine, state, proposal, seq, stage = admitNow(engine, state)) 
  * @returns {{ok: boolean, code?: string, seq: number, advancedMinutes: number, stoppedByWatch?: boolean, facts?: Readonly<Record<string, unknown>>}}
  */
 export function processInput(engine, state, book, input) {
-  const start = book.entries.length;
-  const before = stateStamp(state);
   const seq = recordInput(engine, book, input);
-  let aborted;
   try {
     if (!Object.hasOwn(input, 'intent')) return processProposal(engine, state, book, input.proposal, seq);
     const plan = typeof engine.resolveIntent === 'function' ? engine.resolveIntent(state, input.intent) : { ok: false, code: 'E-ACT-UNKNOWN' };
@@ -483,11 +480,8 @@ export function processInput(engine, state, book, input) {
     }
     // 意图收窄另交回的停止判据（可没有）：只随没有行动者的提案交给推进，由 processProposal 核。
     return processProposal(engine, state, book, plan.proposal, seq, typeof plan.stopWhen === 'function' ? plan.stopWhen : undefined);
-  } catch (error) {
-    aborted = { start, changed: stateStamp(state) !== before };
-    throw error;
   } finally {
-    tickEnd(engine, state, book, aborted);
+    tickEnd(engine, state, book);
   }
 }
 

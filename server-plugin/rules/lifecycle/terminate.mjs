@@ -444,6 +444,5 @@ export function revive(state, entityId, cause, tx) {
   const values = recordValues(engine);
   const dropped = Object.keys(values).filter((rc) => values[rc].atRevive === T.code_enum.revive_record.clear);
   deleteRecords(engine, state, entityId, [T.code_enum.term_record.hold], tx, dropped);
-  Object(engine).agenda.wake(state, entityId, clockMinute(engine, state), tx);
   txEmit(tx, { verb: VERB_REVIVED, payload: { id: entityId, cause }, targets: [entityId] });
 }

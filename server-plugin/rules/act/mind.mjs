@@ -37,7 +37,7 @@ import { accountsOf, isPiece, isSpendable, lotSpot, parseAccount, physicalItemOf
 import { governorOf } from '../polity/govern.mjs';
 import { placeChainOf, placeOf } from '../place/zone.mjs';
 import { atHand, atOwnHome, withinReach } from '../place/reach.mjs';
-import { ASPECT, VIA, forgetAspect, learn, recall, recallAll, textsOf, witness } from '../social/knowing.mjs';
+import { ASPECT, VIA, forgetAspect, learn, recall, recallAll, sweep, textsOf, witness } from '../social/knowing.mjs';
 import { controlledByPlayer } from '../social/control.mjs';
 import { believedDraws, goodsKnownAt, homeKnown, homePlaceOf, knownSupplies, marketBelief, memoriesOf, perceive, supplies } from '../social/observer.mjs';
 import { canGather, canSupply, hasCraft, jobOf, jobRecord, jobStands, ordersSeen, pickDirection, pickingInPlace, putDirection, supplyStep, workStep } from './work-mind.mjs';
@@ -241,7 +241,7 @@ function decideOnce(engine, state, id, at, bank) {
   const market = marketOf(engine, state, id);
   const orders = market === null ? {} : noteOrders(engine, state, id, at, market, courses);
   const buyers = sellSurplus(engine, state, id, at, () => atHand(engine, state, id), courses, events);
-  wakeMinds(engine, state, buyers, at + 1);
+  heard(engine, state, buyers, at + 1);
   if (buyers.length > 0) forget(engine, state, id, at);
   const hand = atHand(engine, state, id);
   // 接下的单（接单时看见的快照）：人在挂单处看得见它撤了、成交了（含上面刚应掉的）即忘掉；不在场只按快照里的到期判，过期了即忘掉；吃喝睡打断时留着。
@@ -312,7 +312,7 @@ function decideOnce(engine, state, id, at, bank) {
   const horizon = marksAt === null ? closes : closes === null ? marksAt : Math.min(marksAt, closes);
   const press = broke ? unmet.reduce((most, c) => (c.s > most ? c.s : most), 0n) : 0n;
   const talk = haggle(engine, state, id, at, { courses, unmet: toBuy, lacks: lacksHere, known, pace: { press, horizon }, hand: () => atHand(engine, state, id), sellAt: mayEarn ? market : null }, events);
-  wakeMinds(engine, state, talk.sold, at + 1);
+  heard(engine, state, talk.sold, at + 1);
   if (talk.sold.length > 0) forget(engine, state, id, at);
   if (talk.bought) { bank.push(...events); return null; }
   if (talk.waiting !== null) {
@@ -333,7 +333,7 @@ function decideOnce(engine, state, id, at, bank) {
     const started = begin(engine, state, id, homing, at);
     if (started.ok) {
       remember(engine, state, id, stored, { known, goal: null, wake: null, job });
-      wakeMinds(engine, state, kinHere(engine, state, id, at), activityOf(engine, state, id)?.due ?? at);
+      heard(engine, state, kinHere(engine, state, id, at), activityOf(engine, state, id)?.due ?? at);
       settle(homing);
       return [...events, ...started.events];
     }
@@ -381,7 +381,10 @@ function decideOnce(engine, state, id, at, bank) {
       for (const [place, needs] of Object.entries(known)) for (const need of Object.keys(needs)) if (needs[need].stuck !== undefined) delete revise(place, need).stuck;
     }
     remember(engine, state, id, stored, { known, goal: o.goal, wake: null, job });
-    if (o.effects[0].op === 'sleep') forget(engine, state, id, at);
+    if (o.effects[0].op === 'sleep') {
+      forget(engine, state, id, at);
+      write(engine, state, id, (tx) => sweep(engine, state, id, at, tx));
+    }
     // 摆着的单只在本人还在这儿、醒着的时候作数：要走、要睡时已由原语收摊，不再对账；原地做的事做完会再想，续期或撤掉（settle）。
     settle(o.effects);
     return [...events, ...started.events];
@@ -802,18 +805,16 @@ function usableAt(engine, state, id, at, c, items) {
 }
 
 /**
- * 复生或听到新消息时，仍有自主心智且手上没事的人可提前到 at 拿主意。复生在原事务内重排，回滚时一起撤销。
- * @param {MindEngine} engine @param {object} state @param {readonly string[]} ids @param {number} at @param {unknown} [tx]
+ * 这些人此刻知道了一件和自己有关的事（如当面拿到了买的货）：有这份记录、手上没事、决策时刻在 at 之后的，把决策时刻提前到 at。
+ * @param {MindEngine} engine @param {object} state @param {readonly string[]} ids @param {number} at
  */
-export function wakeMinds(engine, state, ids, at, tx) {
+function heard(engine, state, ids, at) {
   const { P } = engine;
   const up = [...new Set(ids)].filter((x) => readPath(state, P.minds_since(x)) !== undefined && !isBusy(engine, state, x) && !(Number(readPath(state, P.minds_wake(x)) ?? Infinity) <= at));
   if (up.length === 0) return;
-  const schedule = (/** @type {unknown} */ t) => {
-    for (const x of up) if (!terminated(engine, state, x).ok) writePath(state, P.minds_wake(x), at, t);
-  };
-  if (tx !== undefined) return schedule(tx);
-  const r = runTransaction(engine, state, schedule);
+  const r = runTransaction(engine, state, (tx) => {
+    for (const x of up) if (!terminated(engine, state, x).ok) writePath(state, P.minds_wake(x), at, tx);
+  });
   if (!r.ok) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `wakes cannot be moved up: ${String(r.code)}`);
 }
 
@@ -920,7 +921,7 @@ export function decidersAt(engine, state, at, ended) {
     if (!r.ok) throw new KernelError('E-DIM-STRUCT-FIELD', {}, `busy wakes cannot be cleared: ${String(r.code)}`);
   }
   const done = ended.filter((id) => readPath(state, P.minds_since(id)) !== undefined);
-  // 听到了对自己的还价、手上没在忙的居民（同 wakeMinds 的口径：正忙的不打断，那句到期即算对方走开）。
+  // 听到了对自己的还价、手上没在忙的居民（同 heard 的口径：正忙的不打断，那句到期即算对方走开）。
   const spoken = counterHeard(engine, state, at).flatMap((o) => (o.counterparty !== null && readPath(state, P.minds_since(o.counterparty)) !== undefined && !isBusy(engine, state, o.counterparty) ? [o.counterparty] : []));
   return [...new Set([...up.filter((id) => !busy.includes(id)), ...done, ...spoken])].sort();
 }

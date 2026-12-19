@@ -3,8 +3,8 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { bootRaw, replayRaw, tableOfKind } from '../support/raw-boot.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
-import { advance, clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
-import { interruptActivity, runTransaction, startActivity, submitIntent } from '../../server-plugin/kernel/transaction.mjs';
+import { advance, advanceRequest, clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
+import { interruptActivity, PHASE, runTransaction, startActivity, submitIntent } from '../../server-plugin/kernel/transaction.mjs';
 import { kindOfEntity, writePath } from '../../server-plugin/kernel/storage.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
 import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
@@ -16,7 +16,7 @@ import { adjacentByRoad, roadBetween } from '../../server-plugin/rules/travel/ro
 import { walkTarget } from '../../server-plugin/rules/travel/walk.mjs';
 import { accountsOf, isMedium, isPiece, lotSpot, openAccount, physicalItemOf, post } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
-import { postOffer } from '../../server-plugin/rules/economy/offers.mjs';
+import { cancelOffersOnTerminate, postOffer } from '../../server-plugin/rules/economy/offers.mjs';
 import { marketOf } from '../../server-plugin/rules/economy/surplus.mjs';
 import { demandAt } from '../../server-plugin/rules/economy/trade-mind.mjs';
 import { homePlaceOf } from '../../server-plugin/rules/social/observer.mjs';
@@ -131,27 +131,94 @@ test('持核居民身毁中暂停决策，身体重塑后当拍重新拿主意',
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
 });
 
-test('推进钩子异常原样抛出，未走一步不留输入，半途已过的时间可保存并继续', () => {
+test('推进钩子异常原样抛出，原输入和已追加事件不改写，停机后能复演并继续', () => {
   const { g, root } = open();
   const error = new TypeError('advance hook');
   let stop = now(g);
-  const broken = { ...g.engine, advanceHooks: [...g.engine.advanceHooks, () => { if (now(g) >= stop) throw error; }] };
+  let prefix;
+  const broken = { ...g.engine, advanceHooks: [...g.engine.advanceHooks, () => {
+    if (now(g) < stop) return;
+    prefix = [...g.logBook.entries];
+    throw error;
+  }] };
   broken.advance = (st, book, m, watch, when) => advance(broken, st, book, m, watch, when);
   const intent = { act: 'act_wait', slots: {}, numbers: { minutes: 120 } };
-  const fail = () => assert.throws(() => submitIntent(broken, g.state, g.logBook, intent), (e) => e === error);
+  const fail = () => {
+    const count = g.logBook.inputs.length;
+    assert.throws(() => submitIntent(broken, g.state, g.logBook, intent), (e) => e === error);
+    const { inputs, entries, snapshots, base } = g.logBook;
+    assert.equal(inputs.length, count + 1);
+    assert.deepEqual(inputs.at(-1).intent, intent);
+    assert.equal(inputs.at(-1).seq, inputs.at(-2).seq + 1);
+    assert.ok(prefix.includes(inputs.at(-1)));
+    prefix.forEach((entry, i) => assert.equal(entries[i], entry));
+    assert.deepEqual(entries.at(-1), { kind: 'event', seq: inputs.at(-1).seq, ok: false, halt: true });
+    assert.equal(snapshots.at(-1).atEntry, base + entries.length);
+  };
   const from = now(g);
-  const count = g.logBook.inputs.length;
   fail();
   assert.equal(now(g), from);
-  assert.equal(g.logBook.inputs.length, count);
+  roundTrip(g, root);
   stop = from + 1;
   fail();
   assert.ok(now(g) > from && now(g) < from + intent.numbers.minutes);
-  for (const rows of [g.logBook.entries, g.logBook.inputs]) assert.ok(!rows.some((e) => e.intent?.act === intent.act));
   ok(g.advance(1));
   const back = roundTrip(g, root);
   ok(back.advance(1));
   assert.equal(now(back), now(g) + 1);
+});
+
+for (const phase of ['settle', 'decide']) test(`居民持续抛错 ${phase}，释放活动和唤醒，保留原错，连续推进和读档复演均不受阻`, () => {
+  const { g, root } = open();
+  ok(g.advance(100));
+  const id = Object.keys(g.state.minds).find((x) => !g.state.activities?.[x] && awake(g.engine, g.state, x).ok);
+  assert.ok(id && !controlledByPlayer(g.engine, g.state, id));
+  const since = g.state.minds[id].since;
+  const sleep = (game) => startActivity(game.engine, game.state, { effects: [{ op: 'sleep', actor: id }] }, id);
+  if (phase === 'settle') ok(sleep(g));
+  const at = phase === 'settle' ? g.state.activities[id].due : now(g) + 1;
+  tx(g, (t) => writePath(g.state, g.engine.P.minds_wake(id), at, t));
+  const error = new TypeError(phase);
+  let faults = 0;
+  // 只给同一个居民装上持续故障，读档后也不解除。决策先真实提交一笔开工，再抛错。
+  function inject(game) {
+    const { engine, state, logBook } = game;
+    const writers = new Map(engine.primitiveWriters);
+    const original = engine.primitiveWriters.get('sleep');
+    writers.set('sleep', (e, st, effect, ctx) => {
+      const plan = original(e, st, effect, ctx);
+      if (phase !== 'settle' || effect.actor !== id || ctx.phase !== PHASE.settle) return plan;
+      return { ...plan, write: (t) => { plan.write(t); faults++; throw error; } };
+    });
+    const agenda = { ...engine.agenda, decide(st, actor, minute) {
+      if (phase !== 'decide' || actor !== id) return engine.agenda.decide(st, actor, minute);
+      ok(sleep(game));
+      faults++;
+      throw error;
+    } };
+    const broken = { ...engine, primitiveWriters: writers, agenda };
+    broken.advance = (st, book, m, watch, when) => advance(broken, st, book, m, watch, when);
+    return (minutes) => advanceRequest(broken, state, logBook, minutes);
+  }
+  const run = inject(g);
+  assert.throws(() => run(at - now(g) + 1), (e) => e === error);
+  assert.equal(now(g), at);
+  assert.equal(g.state.activities?.[id], undefined);
+  assert.equal(g.state.minds[id].wake, undefined);
+  assert.equal(g.state.minds[id].since, since);
+  assert.ok(awake(g.engine, g.state, id).ok);
+  const events = g.logBook.entries.filter((row) => row.seq === g.logBook.inputs.at(-1).seq);
+  assert.ok(events.some((row) => row.actor === id && row.code === 'E-ACT-CAPACITY'));
+  assert.ok(events.some((row) => row.actor === id && row.phase === phase && row.cause === error.name));
+  assert.equal(events.at(-1).halt, true);
+  for (const minutes of [3, 5]) assert.equal(run(minutes).advancedMinutes, minutes);
+  assert.equal(now(g), at + 8);
+  const back = roundTrip(g, root);
+  assert.equal(inject(back)(7).advancedMinutes, 7);
+  assert.equal(run(7).advancedMinutes, 7);
+  assert.equal(now(back), at + 15);
+  assert.equal(back.save(0).saveDigest, g.save(0).saveDigest);
+  assert.equal(faults, 1);
 });
 
 // 取开局已有的交换媒介和可散装的实物，挂出求购。收货账户经正式开户。
@@ -173,7 +240,8 @@ function bid(g, who, duration, maker = who) {
   return offer;
 }
 
-test('没有常住处的外来者在集市看到求购，能自行决策并过夜', () => {
+// gen/residents.mjs 只给已有常住处的居民 openMinds。这里手动登记外来者，覆盖未来可能接入的防御路径。
+test('防御场景：没有常住处的外来者在集市看到求购，能自行决策并过夜', () => {
   const { g, who } = open();
   const market = marketOf(g.engine, g.state, who);
   assert.ok(market);
@@ -232,19 +300,43 @@ test('跨季步行中断按出发时的路落位，同一状态下新行程仍�
   assert.equal(walkTarget(g.engine, g.state, who, to), false);
 });
 
-test('挂单者身亡时两张已到期的单仍按到期分钟闭单，活单撤回，不多发号', () => {
+test('知情库增量写同一持有人的单个主体，拒绝把物品当作见闻主体', () => {
+  const { g, who, home } = open();
+  const item = accountsOf(g.engine, g.state, who).map((a) => physicalItemOf(g.engine, a.resource)).find((x) => x !== null);
+  assert.ok(item && kindOfEntity(g.engine, g.state, item) === 'item');
+  const see = (subject) => runTransaction(g.engine, g.state, (t) =>
+    witness(g.engine, g.state, who, subject, ASPECT.place, true, now(g), VIA.saw, true, t));
+  ok(see(home));
+  const book = g.state.knowing[who];
+  ok(see(home));
+  assert.equal(g.state.knowing[who], book);
+  assert.equal(see(item).code, 'E-KNOW-FACT-SHAPE');
+  assert.equal(book[item], undefined);
+});
+
+test('挂单者身亡与直接终止清理均按到期分钟结清两张过期单，只撤活单，不多发号', () => {
   const { g, who } = open();
   const expired = [bid(g, who, 1), bid(g, who, 2)];
   const active = bid(g, who, 4);
   const next = g.state.tradeOffers.next;
   ok(g.advance(3));
   assert.ok(expired.every((x) => g.state.tradeOffers.offers.some((o) => o.id === x.id)));
+  // 先单独核终止钩子，不让身亡时在它之前触发的离场收尾替它清账。试写撤回后再走完整身亡路径。
+  const rollback = new Error('rollback');
+  assert.throws(() => runTransaction(g.engine, g.state, (t) => {
+    cancelOffersOnTerminate(g.engine, g.state, { id: who }, t);
+    checkClosed();
+    throw rollback;
+  }), (e) => e === rollback);
   kill(g, who);
-  assert.equal(g.state.tradeOffers.next, next);
-  for (const o of [...expired, active]) {
-    const row = g.state.tradeOffersClosed[o.id];
-    assert.equal(row.status, o === active ? 'cancelled' : 'expired');
-    assert.equal(row.closedAtMinute, o === active ? now(g) : o.expiresAtMinute);
+  checkClosed();
+  function checkClosed() {
+    assert.equal(g.state.tradeOffers.next, next);
+    for (const o of [...expired, active]) {
+      const row = g.state.tradeOffersClosed[o.id];
+      assert.equal(row.status, o === active ? 'cancelled' : 'expired');
+      assert.equal(row.closedAtMinute, o === active ? now(g) : o.expiresAtMinute);
+    }
   }
 });
 

@@ -98,27 +98,19 @@ function bookOf(engine, state) {
 }
 
 /**
- * 换掉或追加一张要约。只有新挂单才能取号。encode 已复制两腿，不与调用方共用。
+ * 按此刻整理账簿后写回：到期仍 open 的标 expired（终结时刻取到期时刻）；终结已出观测窗口的清掉；patch 换掉或追加要约。
  * @param {OfferEngine} engine @param {object} state @param {OfferBook} book @param {Offer} changed @param {unknown} tx
  */
 function writeBook(engine, state, book, changed, tx) {
   const patch = encode(changed);
-  const replaced = book.offers.some((o) => o.id === patch.id);
-  if (!replaced && patch.status !== STATUS.open) throw param(`cannot close missing offer ${patch.id}`);
-  const offers = replaced ? book.offers.map((o) => (o.id === patch.id ? patch : o)) : [...book.offers, patch];
-  storeBook(engine, state, { next: replaced ? book.next : book.next + 1, offers }, tx);
-}
-
-/**
- * 单张变更和整批撤单都只整理一次。到期仍 open 的标 expired，终结时刻取到期时刻；已出观测窗口的清掉。
- * @param {OfferEngine} engine @param {object} state @param {OfferBook} book @param {unknown} tx
- */
-function storeBook(engine, state, book, tx) {
   const now = clockMinute(engine, state);
   const from = now - tradeWindow(engine);
-  const all = book.offers.map((o) => (o.status === STATUS.open && !isLive(o, now) ? { ...o, status: STATUS.expired, closedAtMinute: o.expiresAtMinute } : o));
+  const replaced = book.offers.some((o) => o.id === patch.id);
+  const all = (replaced ? book.offers.map((o) => (o.id === patch.id ? patch : o)) : [...book.offers, patch])
+    .map((o) => (o.status === STATUS.open && o.expiresAtMinute <= now ? { ...o, status: STATUS.expired, closedAtMinute: o.expiresAtMinute } : o));
+  // 账簿里的行只经本函数整行替换、从不原地改，没动过的行照原对象写回；只复制交回给调用方的这一张。
   const copy = (/** @type {Offer} */ o) => ({ ...o, give: { ...o.give }, want: { ...o.want } });
-  writePath(state, engine.P.tradeOffers(), { next: book.next, offers: all.filter((o) => o.status === STATUS.open) }, tx);
+  writePath(state, engine.P.tradeOffers(), { next: replaced ? book.next : book.next + 1, offers: all.filter((o) => o.status === STATUS.open).map((o) => (o.id === patch.id ? copy(o) : o)) }, tx);
   // 还价收场即清（李白 12-10）：一串的头一张已终结、串里也没有还作数的话，这一串没谈成的还价（过期、被还掉、撤回）再没有生产读者（priceBeliefs 不收还价；
   // lastSaid / lastWords / talkStart 只读头一张还摆着或还在谈的串），不留到观测窗口才清，免得长局存档与内存膨胀。
   // 谈成了的那句（filled）是成交凭据（与 tradeLog 的成交一一对应），同摆出来的单（头一张）一样留满观测窗口。
@@ -893,23 +885,25 @@ function requireOwn(engine, state, effect) {
  * @param {OfferEngine} e @param {object} state @param {{id: string}} info @param {unknown} tx
  */
 export function cancelOffersOnTerminate(e, state, info, tx) {
-  withdrawOffersAway(e, state, info.id, tx);
+  const said = liveIndex(e, state, clockMinute(e, state)).replies.filter((o) => o.counterparty === info.id && o.maker !== info.id);
+  withdraw(e, state, [...openBook(e, state).filter((x) => x.maker === info.id), ...said], tx);
+}
+
+/** 把这些要约逐张标成撤回（cancelled，此刻）。终止清理与离场收尾同用。 @param {OfferEngine} engine @param {object} state @param {readonly Offer[]} offers @param {unknown} tx */
+function withdraw(engine, state, offers, tx) {
+  for (const o of offers) writeBook(engine, state, bookOf(engine, state), { ...o, status: STATUS.cancelled, closedAtMinute: clockMinute(engine, state) }, tx);
 }
 
 /**
  * 离场收尾（李白 12-11 裁定 r6、12-13 收口五裁定；lifecycle/terminate.mjs#notifyAway：walk 启程、sleep 入睡的那一刻，与人失去自主行动能力——昏过去、失了清醒——的那一笔状况写入，
  * 都在同一事务里调，玩家与居民同一条路）：撤回 who 名下此刻还作数的全部要约（摆着的单与议价串里当面说出的话都算），并收掉别人冲他说出、他还没答的当面还价
  * （replyTo 非空、定向给他的，标 cancelled）——人走了、睡着了、昏过去了，应不了单也答不了话：他的单不该留在场上给人接，对方那句话也不该晾到过期、把对方占在「还在等答话」里。
- * 在同一份未结账簿上整批撤回。已到期的留给 storeBook 按到期处理，后续不再拿旧单改写已闭单。
+ * 不新挂。已经到期、只是还没被写入标出来的不动（下一次写入照实标成 expired）。
  * @param {OfferEngine} engine @param {object} state @param {string} who @param {unknown} tx
  */
 export function withdrawOffersAway(engine, state, who, tx) {
-  const book = bookOf(engine, state);
-  const involved = (/** @type {Offer} */ o) => o.maker === who || (o.replyTo !== null && o.counterparty === who);
-  if (!book.offers.some(involved)) return;
-  const now = clockMinute(engine, state);
-  const offers = book.offers.map((o) => involved(o) && isLive(o, now) ? { ...o, status: STATUS.cancelled, closedAtMinute: now } : o);
-  storeBook(engine, state, { next: book.next, offers }, tx);
+  const live = liveIndex(engine, state, clockMinute(engine, state));
+  withdraw(engine, state, [...(live.byMaker.get(who) ?? []), ...live.replies.filter((o) => o.counterparty === who && o.maker !== who)], tx);
 }
 
 /** @type {readonly Offer[]} */

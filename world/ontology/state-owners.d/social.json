@@ -3,8 +3,8 @@
   "holdings": {"writers": {"*": {"create": ["rules/social/holdings.mjs"], "rewrite": "rules/social/holdings.mjs", "rewriteRows": "all", "viaRelocate": false}}},
   "holdingCounters": {"writers": {"edgeNext": {"create": ["rules/social/holdings.mjs"], "rewrite": "rules/social/holdings.mjs", "rewriteRows": "all", "viaRelocate": false}}},
   "knowing": {
-   "writers": {"*": {"create": ["rules/social/knowing.mjs"], "rewrite": "rules/social/knowing.mjs", "rewriteRows": "all", "viaRelocate": false}},
-   "subjectRecords": {"knowing.*": {"recordClass": "rcls_cognition", "subjectSegments": [1]}}
+   "writers": {"*.*": {"create": ["rules/social/knowing.mjs"], "rewrite": "rules/social/knowing.mjs", "rewriteRows": "all", "viaRelocate": false}},
+   "subjectRecords": {"knowing.*.*": {"recordClass": "rcls_activity", "subjectSegments": [1, 2]}}
   }
  },
  "systems": {
@@ -18,11 +18,11 @@
  "pathTypes": {
   "holdings.*": "struct:holderHoldings",
   "holdingCounters.edgeNext": "integer:count",
-  "knowing.*": "opaque:本人知情库：记忆对象 → 面 → {v, at, got, via, n, from?}（rules/social/knowing.mjs 唯一写者；总纲 6.1 黄金原语五）"
+  "knowing.*.*": "opaque:主观知情库：谁 → 主体 → 面 → {v, at, got, via, n, from?}（rules/social/knowing.mjs 唯一写者；总纲 6.1 黄金原语五）"
  },
  "keyKinds": {
   "holdings.*": [["item", "org", "person", "place"]],
-  "knowing.*": [["person"]]
+  "knowing.*.*": [["person"], ["org", "person", "place"]]
  },
  "kernelApi": {
   "exports": [
