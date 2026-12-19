@@ -398,7 +398,7 @@ impl Belief<'_>{
         let (demand,supply)=self.recall.market_evidence(self.parameters,v.minute);
         let open=close.is_some();
         if !open&&!demand&&!supply{return None;}
-        let journey=self.trips.iter().find(|t|t.site==market);
+        let journey=self.market_only.as_ref().or_else(||self.trips.iter().find(|t|t.site==market));
         let buy=||{
             if !self.has_money(){return None;}
             let missing=!felt&&open&&self.recall.wants.iter().chain(self.kin.iter().flat_map(|k|&k.wants)).any(|(g,_)|self.lacks(*g)>0);

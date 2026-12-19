@@ -362,6 +362,9 @@ impl Game {
                         a.body.holdings.push(json!({"subject":instance,"kind":kind,"template":template}));
                     }
                 }
+                if let Some(house)=to.as_deref().filter(|&h|h!=id){
+                    self.handed(c,id,house);
+                }
                 if receipt{facts=json!({"qty":qty as i64,"asked":asked});}
             }
             Action::Craft{recipe,batches,skill}=>{

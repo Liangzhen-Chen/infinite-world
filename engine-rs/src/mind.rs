@@ -7,6 +7,8 @@ mod comparison;
 mod continuity;
 #[cfg(test)]
 mod sources;
+#[cfg(test)]
+mod market_day;
 use crate::{body::{ratio,Need,Table,UNIT},data::{County,Item,Cell,Parameters},game::{Game,Action},ledger::{Refusal,Source,UNKNOWN},view::{SubjectiveView,Selection}};
 use crate::{game::Experience,index::Site};
 
@@ -35,6 +37,7 @@ struct Belief<'a>{
     home:&'a str,
     residence:Option<&'a str>,
     trips:Vec<Trip<'a>>,
+    market_only:Option<Trip<'a>>,
     free:Vec<crate::index::Good>,
     routes_ready:bool,
     harvest:Vec<(Action,i64,String,i64)>,
@@ -307,7 +310,7 @@ impl Game{
         let room=v.body.room(self.minute,&c.parameters.emptying);
         let town=c.geo.town[c.geo.by_name[a.work_at(c)].0];
         let local_town=c.geo.town[a.location.0];
-        Ok(Belief{view:v,daily,filled,local_town,kin,pantry,products:&c.products,scale:c.scale,recipes:&c.recipes,craft,tools:&c.places[&a.site].tools,town,picking,recall:&a.recall,location:a.location,room,memories:&a.trials,items:&c.items,parameters:&c.parameters,day:c.day,home:a.work_at(c),residence:a.home.as_deref(),trips:vec![],free:vec![],routes_ready:false,harvest})
+        Ok(Belief{view:v,daily,filled,local_town,kin,pantry,products:&c.products,scale:c.scale,recipes:&c.recipes,craft,tools:&c.places[&a.site].tools,town,picking,recall:&a.recall,location:a.location,room,memories:&a.trials,items:&c.items,parameters:&c.parameters,day:c.day,home:a.work_at(c),residence:a.home.as_deref(),trips:vec![],market_only:None,free:vec![],routes_ready:false,harvest})
     }
 
     // 本地已能满足的需要不会使用异地方案。只在缺少本地选项时投影旅程。
@@ -359,6 +362,16 @@ impl Game{
                 let common=a.familiar.binary_search(&site).is_ok();
                 let hidden=!c.geo.direct[site.0].is_empty()&&products.is_empty();
                 belief.trips.push(Trip{site,place,minutes:time.max(1),landing,products,common,hidden,town,tools:&c.places[place].tools});
+            }
+        }
+        // marketOf 沿组织归属找到的上级集市可以不在本村公共地标内。
+        // 只让赶集使用这条路线，不能据此看见陌生地点的货物、取用点或工具。
+        if let Some(site)=a.recall.market.filter(|&m|m!=a.location&&v.known.binary_search(&m).is_err()){
+            if c.parameters.market.hours(v.minute,c.day).1.is_some()||a.recall.remembers_market(&c.parameters,v.minute){
+                if let Ok((time,landing))=c.journey(a.location,&a.pos,site,v.minute,v.speed){
+                    belief.market_only=Some(Trip{site,place:c.geo.name(site),minutes:time.max(1),landing,
+                        products:vec![],common:false,hidden:false,town:c.geo.town[site.0],tools:&[]});
+                }
             }
         }
         belief.routes_ready=true;
