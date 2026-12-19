@@ -140,15 +140,14 @@ jobs:
           node tools/ci/shard.mjs files full "$SHARD" > "$RUNNER_TEMP/files.txt"
           xargs -a "$RUNNER_TEMP/files.txt" -d '\n' node --test
 
-  # PR 并行跑完整端到端套件；全量维持原有单机端到端与拔线顺序。
-  e2e:
-    if: needs.route.outputs.run_tests != 'false'
+  # PR 在独立 runner 上并行跑完整端到端套件。
+  pr-e2e:
+    if: github.event_name == 'pull_request' && needs.route.outputs.run_tests != 'false'
     needs: route
-    name: ${{ github.event_name == 'pull_request' && format('e2e ({0})', matrix.shard) || 'e2e' }}
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(github.event_name == 'pull_request' && '["1/2", "2/2"]' || '["full"]') }}
+        shard: ['1/2', '2/2']
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -161,14 +160,29 @@ jobs:
       - run: npm ci
       - run: npm run test:e2e
         env:
-          NODE_OPTIONS: ${{ matrix.shard != 'full' && format('--test-shard={0}', matrix.shard) || '' }}
-      - if: github.event_name != 'pull_request'
-        run: node tools/guard/wire-cut.mjs
+          NODE_OPTIONS: --test-shard=${{ matrix.shard }}
+
+  # 全量维持原有单机端到端与拔线顺序。
+  e2e:
+    if: github.event_name != 'pull_request' && needs.route.outputs.run_tests != 'false'
+    needs: route
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run test:e2e
+      - run: node tools/guard/wire-cut.mjs
 
   # 路径判断和结构检查必须成功。端到端仅在分流明确跳过时允许 skipped。
   main:
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
-    needs: [route, checks, e2e]
+    needs: [route, checks, pr-e2e]
     runs-on: ubuntu-latest
     steps:
       - name: 核对 PR 检查结果
@@ -180,7 +194,7 @@ jobs:
           jq -r 'to_entries[] | "\(.key)\t\(.value.result)"' <<< "$NEEDS"
           if ! jq -e --arg run_tests "$RUN_TESTS" '
             .route.result == "success" and .checks.result == "success" and
-            (.e2e.result == (if $run_tests == "false" then "skipped" else "success" end))
+            (.["pr-e2e"].result == (if $run_tests == "false" then "skipped" else "success" end))
           ' <<< "$NEEDS" > /dev/null; then
             echo '::error::PR 检查未满足分流要求'
             exit 1
