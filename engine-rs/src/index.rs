@@ -127,6 +127,7 @@ pub struct Good(pub usize);
 
 #[derive(Default)]
 pub struct Products{
+    pub recipes:Vec<String>,
     pub names:Vec<String>,
     pub id:Table<Good>,
     pub drawn:Vec<bool>,
@@ -168,7 +169,7 @@ impl Products{
             }).collect();
             supply.insert(species.clone(),rows);
         }
-        Self{names,id,drawn,solid,made,vessel,physical,medium,supply}
+        Self{names,id,drawn,solid,made,vessel,physical,medium,supply,recipes:c.recipes.keys().cloned().collect()}
     }
     pub fn needs_vessel(&self,name:&str)->bool{
         self.id.get(name).is_some_and(|g|self.vessel[g.0])

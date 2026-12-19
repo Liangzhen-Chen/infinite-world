@@ -151,6 +151,7 @@ export function county(game, opening) {
   // 旧离线检查读取首组模板。常驻引擎只按完整选择查 births。
   const templates = births[first][homes[first][0]];
   const residents = map(Object.keys(s.minds), id => ({
+    currencies: [...new Set(accountsOf(e, s, id).map(a => a.resource).filter(r => isMedium(e, r)))].sort(),
     body: person(s, id), place: placeOf(e, s, id), home: homePlaceOf(e, s, id),
     wants: matchPaths(e, s, e.P.wants(id, id).pattern, { 0: id }).map(({keys,value}) => [keys[1], safe(value)]),
     buffer: safe(bufferDays8(e, s, id)), market: marketOf(e, s, id),

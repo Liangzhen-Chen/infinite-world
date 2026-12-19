@@ -108,6 +108,7 @@ impl Session {
                 ||a.trials.iter().any(|e|e.site.0>=site_count||e.need>=b.needs.len()||!c.items.contains_key(&e.resource))
                 ||a.recall.buffer!=resident.map(|r|r.buffer)&&a.autonomous.is_some()
                 ||a.recall.market.is_some_and(|k|k.0>=site_count)
+                ||a.recall.currencies.iter().any(|g|c.products.medium.get(g.0)!=Some(&true))
                 ||a.recall.job.is_some_and(|j|j.site.0>=site_count||j.give.0>=goods||j.want.0>=goods||j.count<=0||j.qty<=0||j.seq>point.offer_seq)
                 ||a.recall.orders.iter().any(|(k,n,t)|k.0>=goods||*n<=0||t.minute>now)
                 ||a.recall.stall.iter().chain(&a.recall.wants).any(|(k,n)|k.0>=goods||*n<0)
@@ -177,6 +178,7 @@ impl Session {
             o.restore_pair(c);
             point.book.add(&point.actors,o);
         }
+        point.index_families();
         Ok(point)
     }
 }

@@ -35,6 +35,11 @@ pub struct Actor {
     pub observations:Vec<Observation>,
     pub familiar:Vec<Site>,
     pub trials:Vec<Experience>,
+    // 索引只缩小同户候选范围。当前位置与当前持有关系仍逐次重验。
+    #[serde(skip)]
+    pub family:Vec<Person>,
+    #[serde(skip)]
+    pub skill_day:std::cell::RefCell<Option<(i64,Vec<(usize,i64)>)>>,
     pub location:Site,
     pub autonomous: Option<i64>,
     pub wake: Option<i64>,
@@ -222,9 +227,13 @@ impl Game {
     fn residents(c:&County)->Table<Actor>{
         c.residents.iter().map(|(id,r)| (id.clone(),Actor{
             body:r.body.clone(), site:r.place.clone(), pos:r.pos.clone(), home:r.home.clone(),
-            recall:crate::memory::Recall{wants:r.wants.iter().filter_map(|(key,qty)|c.items.iter().find(|(_,it)|it.item==*key).map(|(name,_)|(c.products.id[name],*qty))).collect(),buffer:Some(r.buffer),market:r.market.as_ref().and_then(|site|c.geo.by_name.get(site)).copied(),..Default::default()},
+            recall:crate::memory::Recall{
+                currencies:r.currencies.iter().map(|coin|c.products.id[coin]).collect(),
+                wants:r.wants.iter().filter_map(|(key,qty)|c.items.iter().find(|(_,it)|it.item==*key).map(|(name,_)|(c.products.id[name],*qty))).collect(),
+                buffer:Some(r.buffer),market:r.market.as_ref().and_then(|site|c.geo.by_name.get(site)).copied(),..Default::default()},
             known:r.known.iter().cloned().collect(), memory:r.memory.clone(), observations:vec![],familiar:vec![],trials:vec![],location:c.geo.by_name[&r.place],
-            autonomous:Some(r.since),wake:r.wake,settled:c.at,anchor:None,activity:None,lost:false,reshape:None
+            autonomous:Some(r.since),wake:r.wake,settled:c.at,anchor:None,activity:None,lost:false,reshape:None,
+            family:vec![],skill_day:Default::default()
         })).collect()
     }
 
@@ -258,7 +267,7 @@ impl Game {
         actors.insert(subject.clone(),Actor{body,site:home.clone(),pos:pos.clone(),home:Some(home.clone()),
             recall:Default::default(),
             known,memory:json!({}),observations:vec![],familiar:vec![],trials:vec![],location:c.geo.by_name[home],autonomous:None,wake:None,settled:c.at,anchor:None,
-            activity:None,lost:false,reshape:None});
+            activity:None,lost:false,reshape:None,family:vec![],skill_day:Default::default()});
         let mut created = template.created.clone();
         created[subject]["props"]["pos"]=json!(pos);
         self.install(c,actors,ledger,seats,created)?;
@@ -266,10 +275,32 @@ impl Game {
         Ok(json!({}))
     }
 
+    pub fn index_families(&mut self){
+        let mut members=Table::<Vec<Person>>::new();
+        for i in self.actors.ids(){
+            for house in &self.actors[i].body.household{members.entry(house.clone()).or_default().push(i);}
+        }
+        for i in self.actors.ids(){
+            let a=&mut self.actors[i];
+            a.family=a.body.household.iter().flat_map(|h|members[h].iter().copied()).collect();
+            a.family.sort_unstable();
+            a.family.dedup();
+        }
+    }
+
+    pub fn family_here(&self,i:Person)->impl Iterator<Item=Person>+'_{
+        let a=&self.actors[i];
+        a.family.iter().copied().filter(move |&other|{
+            let b=&self.actors[other];
+            b.location==a.location&&b.body.household.iter().any(|h|a.body.household.contains(h))
+        })
+    }
+
     fn install(&mut self,c:&County,mut actors:Table<Actor>,ledger:Ledger,seats:BTreeSet<String>,created:Value)->Result<(),Refusal>{
         self.names=actors.keys().cloned().collect();
         for a in actors.values_mut(){a.compile(c)?;}
         self.actors=actors.into();
+        self.index_families();
         for index in self.actors.ids(){
             let id=self.actors.name(index);
             let a=&self.actors[index];

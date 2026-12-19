@@ -130,37 +130,6 @@ jobs:
           path: ${{ runner.temp }}/evidence
           if-no-files-found: error
 
-  # 仅本轮退修取证，与常规验证分开。按原版开局连续推进至日期 15 结束。
-  frozen-16d:
-    if: ${{ github.event_name == 'pull_request' }}
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: engine-rs
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24.13.1'
-      - run: npm ci --prefix ..
-      - run: node offline/day0.mjs
-      - name: 冻结 JS 订单与交割明细
-        shell: bash
-        run: |
-          set -euo pipefail
-          out="$RUNNER_TEMP/frozen-16d"
-          mkdir -p "$out"
-          cp target/day0/manifest.json "$out/"
-          COUNTY_TRACE="$out/frozen-js.ndjson" COUNTY_ORDER_EVIDENCE="$out/orders.ndjson" \
-            node offline/frozen-cloud.mjs --days 16 > "$out/16.log" 2>&1
-          gzip "$out/frozen-js.ndjson" "$out/orders.ndjson"
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with:
-          name: county-frozen-16d
-          path: ${{ runner.temp }}/frozen-16d
-          if-no-files-found: error
-
   frozen-30d:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_frozen_30d }}
     runs-on: ubuntu-latest

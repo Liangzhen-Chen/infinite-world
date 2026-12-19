@@ -162,3 +162,59 @@ fn counter_hearing_interrupts_idle_without_replacing_the_clock(){
     assert_eq!(g.actors[&buyer].wake,Some(wake));
     println!("EARLY {buyer} heard={at} clock={wake} no public wake");
 }
+
+#[test]
+fn opening_a_payment_account_survives_withdrawal_without_a_zero_lot(){
+    let (c,g,_)=open();
+    let coin=c.items.iter().find(|(_,it)|it.trade&&it.medium).unwrap().0;
+    let currency=c.products.id[coin];
+    let (id,owner,key,item)=c.residents.keys().find_map(|id|{
+        let b=g.projected(&c,id).unwrap();
+        if b.recall.currencies.contains(&currency){return None;}
+        let (key,l)=b.view.lots.iter().find(|(_,l)|l.loose&&l.place.is_some()&&
+            c.items.get(&l.resource).is_some_and(|it|it.trade&&!it.medium&&it.fits.is_empty())&&
+            !c.products.needs_vessel(&l.resource)&&b.spare(&l.resource)>0)?;
+        Some((id.clone(),l.owner.clone(),(*key).clone(),l.resource.clone()))
+    }).expect("未开收款户、能取出散货的居民");
+    let mut g=Game::new(&c);
+    g.resident_start(&c,std::collections::BTreeSet::from([id.clone()])).unwrap();
+    let end=g.minute+c.parameters.stow_minutes;
+    g.begin(&c,&id,Action::Stow{direction:crate::data::Direction::Pick,owner,key,qty:1,to:None},end).unwrap();
+    g.advance(&c,end,Some(&id)).unwrap();
+    assert!(g.projected(&c,&id).unwrap().ask(&item,coin,1).is_none());
+    let mut order=Selection::default();
+    order.lot=Some((id.clone(),g.payment(&id,&item,1).unwrap()));
+    order.targets.insert("want".into(),coin.clone());
+    order.numbers.insert("qty".into(),1);
+    order.numbers.insert("wantQty".into(),1);
+    order.numbers.insert("minutes".into(),c.parameters.expiry);
+    let before=serde_json::to_vec(&g.ledger).unwrap();
+    g.trade(&c,&id,"offer.post",&order).unwrap();
+    g.withdraw(&id);
+    assert_eq!(before,serde_json::to_vec(&g.ledger).unwrap());
+    assert!(g.actors[&id].recall.currencies.contains(&currency));
+    assert!(g.posted(g.actors.id(&id)).next().is_none());
+    assert_eq!(g.projected(&c,&id).unwrap().ask(&item,coin,1),Some(1));
+}
+
+#[test]
+fn local_stock_without_carry_capacity_is_not_a_remote_trip(){
+    let (c,mut g,_)=open();
+    let at=c.parameters.market.hours(g.minute,c.day).0;
+    let close=c.parameters.market.hours(at,c.day).1.unwrap();
+    g.advance(&c,close-1,None).unwrap();
+    let mut covered=0;
+    for id in c.residents.keys(){
+        let mut b=g.projected(&c,id).unwrap();
+        if b.town.is_none()||b.local_town!=b.town{continue;}
+        g.routes(&c,id,&mut b);
+        for x in &b.view.here{
+            if x.available<=0||x.row.vessel||!b.trips.iter().any(|t|t.place==x.point&&t.products.contains(&x.row.product.as_str())){continue;}
+            if g.limit(&c,id,x.row)!=Err("why_too_heavy"){continue;}
+            assert!(b.gather(&x.row.product,1).is_none());
+            covered+=1;
+        }
+    }
+    assert!(covered>0);
+    println!("LOCAL refused loads={covered} no duplicate journey");
+}

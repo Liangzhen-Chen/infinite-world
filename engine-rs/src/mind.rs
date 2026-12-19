@@ -284,14 +284,28 @@ impl Game{
         let job_offer=v.offers.iter().any(|o|!o.mine&&!o.busy&&!o.reply&&c.products.made[o.goods.want.0]);
         if job_offer&&a.recall.market==Some(a.location)||
             (orders||open||job_offer)&&!v.body.needs.iter().any(|n|n.severity>0&&n.severity>=n.feel.unwrap_or(0)){
-            for (name,recipe) in &c.recipes{
-                if let Some(skill)=a.body.score(c,&recipe.skill,self.minute).1{craft.push((name.as_str(),recipe,skill));}
+            // 技能锈蚀按整日结算，练习写入时立即清缓存。这里只缓存本人读数和单批可行性，
+            // 原料、设备、欠货、交易条件与剩余工时仍从这一次的主观投影判定。
+            let day=self.minute/c.day;
+            let mut cache=a.skill_day.borrow_mut();
+            if cache.as_ref().is_none_or(|(at,_)|*at!=day){
+                let mut available=Vec::new();
+                for (k,r) in c.recipes.values().enumerate(){
+                    let Some(s)=a.body.score(c,&r.skill,self.minute).1 else{continue;};
+                    if r.outputs.iter().any(|o|work::yield_per_batch(&c.parameters,c.scale,r,s,o.qty)>0){
+                        available.push((k,s));
+                    }
+                }
+                *cache=Some((day,available));
+            }
+            for &(k,skill) in &cache.as_ref().unwrap().1{
+                let name=&c.products.recipes[k];
+                craft.push((name.as_str(),&c.recipes[name],skill));
             }
         }
         if v.lots.iter().any(|(_,l)|l.place.is_some()){
-            for other in &self.occupants[&a.site]{
+            for other in self.family_here(self.actors.id(id)){
                 let b=&self.actors[other];
-                if !b.body.household.iter().any(|h|a.body.household.contains(h)){continue;}
                 if let Some(crate::game::Activity{action:Action::Stow{
                     direction:crate::data::Direction::Pick,owner,key,qty,..},..})=&b.activity{
                     picking.push((owner.as_str(),key.as_str(),*qty as i128));
@@ -494,10 +508,10 @@ impl Game{
                         self.actors.get_mut(id).unwrap().activity.as_mut().unwrap().extra=intent.extra;
                     }
                     if household{
-                        let a=&self.actors[id];
-                        let kin:Vec<_>=self.occupants[&a.site].iter().filter(|other|other.as_str()!=id&&
-                            self.actors[*other].body.household.iter().any(|h|a.body.household.contains(h))).cloned().collect();
-                        for other in kin{self.wake(&other,self.minute+dt);}
+                        let me=self.actors.id(id);
+                        let kin:Vec<_>=self.family_here(me).filter(|&peer|peer!=me).collect();
+                        let names=self.names.clone();
+                        for other in kin{self.wake(&names[other.0],self.minute+dt);}
                     }
                     self.actors.get_mut(id).unwrap().recall.goal=intent.goal;
                     if staying{self.reconcile(c,id,intent.listings,Some(self.minute+dt))?;}

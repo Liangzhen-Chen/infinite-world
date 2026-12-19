@@ -393,7 +393,9 @@ impl Game {
                 let (name,record)=self.actors[id].body.practice(c,&recipe,done,self.minute)?;
                 self.ledger.post(c,&plan.legs)?;
                 self.metrics.craft_posted+=1;
-                self.actors.get_mut(id).unwrap().body.skills.insert(name,record);
+                let maker=self.actors.get_mut(id).unwrap();
+                maker.body.skills.insert(name,record);
+                *maker.skill_day.get_mut()=None;
                 facts=plan.facts;
                 facts["asked"]=json!(batches);
             }

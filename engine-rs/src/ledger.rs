@@ -140,12 +140,13 @@ impl Ledger {
 
     // 与容器分配的排序相同，先逐件物再散货。同批取最后几件，按账户顺序搬里面的货。
     pub fn contents(&self,c:&County,holder:&str,key:&str,count:i128)->Result<Vec<Leg>,Refusal>{
-        let lot=self.goods.get(holder).and_then(|row|row.get(key)).ok_or(DENIED)?;
+        let row=self.goods.get(holder).ok_or(DENIED)?;
+        let lot=row.get(key).ok_or(DENIED)?;
         let Some(item)=c.items.get(&lot.resource).filter(|it|!it.fits.is_empty()) else{return Ok(vec![])};
         if count<=0||count>lot.qty{return Err(DENIED);}
         let mut moves=vec![];
         for product in item.fits.keys(){
-            let here=||self.held(holder).filter(|(_,l)|l.place==lot.place);
+            let here=||row.iter().filter(|(_,l)|l.place==lot.place);
             let mut held=here().filter(|(_,l)|l.resource==*product).map(|(_,l)|l.qty).sum::<i128>();
             if held==0{continue;}
             let per=Self::capacity(c,lot,product)?;

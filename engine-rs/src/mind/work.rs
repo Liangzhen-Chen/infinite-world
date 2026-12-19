@@ -1,6 +1,13 @@
 use super::{Action,Belief,Game,County,Plan,Selection,Trip,UNIT,ratio,ceiling};
 use crate::{body::curve,data::{Direction,Recipe},index::{Good,Site},memory::{Order,Trace},trade::Quote};
 
+pub(super) fn yield_per_batch(p:&crate::data::Parameters,scale:i64,r:&Recipe,skill:i64,qty:i64)->i64{
+    let fail=curve(&p.failure,skill-r.minimum);
+    let spill=curve(&p.spill,skill);
+    let kept=qty-ratio(qty,spill,scale);
+    ratio(kept,scale-fail,scale)
+}
+
 #[derive(Default)]
 pub(super) struct Intent{
     pub goal:Option<(Site,usize)>,
@@ -229,9 +236,13 @@ impl Belief<'_>{
         self.view.lots.iter().filter(|(_,l)|l.place.is_none()&&l.resource==name).map(|(_,l)|l.qty).sum()
     }
 
-    fn gather(&self,name:&str,wanted:i128)->Option<Plan>{
+    pub(super) fn gather(&self,name:&str,wanted:i128)->Option<Plan>{
         if !self.products.solid[self.products.id[name].0]{return None;}
-        if let Some((action,_,_,max))=self.harvest.iter().find(|(_,_,product,_)|product==name){
+        // sourcesOf 先选最近的取用点。脚下能接触的存量单元路程为零，即使
+        // 本人背不动一件也不能改走一遍到同一堆的路。
+        if self.local_town==self.town&&self.town.is_some()&&self.view.here.iter().any(|x|
+            !x.row.vessel&&x.row.product==name&&x.available>0){
+            let (action,_,_,max)=self.harvest.iter().find(|(_,_,product,_)|product==name)?;
             let Action::Work{method,..}=action else{return None};
             let minutes=ceiling(wanted.min(*max as i128)*self.items[name].mass as i128,self.parameters.methods[method].rate);
             let mut work=action.clone();
@@ -252,7 +263,9 @@ impl Belief<'_>{
         if fail>=scale||spill>=scale{return None;}
         let factor=curve(&p.mastery,skill);
         let missing=job.map_or(1,|j|j.count as i128-self.carried(product));
-        if missing<=0||factor<=0||recipe.minutes<=0{return None;}
+        // stepFor 已排除单批能交割的现货。分成数批的总量够也不能跨批支付，
+        // 原版 craftStep 仍从一批起试做，合计数量只参与求最少批数。
+        if factor<=0||recipe.minutes<=0{return None;}
         let mut batches=1;
         let expected=|k:i64|{
             let made=output.qty as i128*k as i128;
@@ -351,10 +364,7 @@ impl Belief<'_>{
 
     fn expected(&self,r:&Recipe,skill:i64,product:Good)->bool{
         let Some(o)=r.outputs.iter().find(|o|self.products.name(product)==o.resource) else{return false;};
-        let fail=curve(&self.parameters.failure,skill-r.minimum);
-        let spill=curve(&self.parameters.spill,skill);
-        let kept=o.qty-ratio(o.qty,spill,self.scale);
-        ratio(kept,self.scale-fail,self.scale)>0
+        yield_per_batch(self.parameters,self.scale,r,skill,o.qty)>0
     }
 
     // 冻结版 recipeFor。只从已知的本聚落原料堆和工具中判断能否供货。
@@ -392,7 +402,7 @@ impl Belief<'_>{
             let name=self.products.name(key);
             let bulk=self.view.lots.iter().filter(|(_,l)|l.place.is_none()&&l.loose&&l.resource==name).map(|(_,l)|l.qty).sum::<i128>();
             let short=qty as i128-bulk.min(self.owned(name)-self.wants(key));
-            if short<=0||self.spare(name)<1{continue;}
+            if short<=0||self.unslowed(name,1)<1{continue;}
             if let Some((k,r,s))=self.craft.iter().find(|(_,r,s)|self.possible_recipe(r,*s,Some(key))){
                 if let Some((step,_))=self.produce(k,r,*s,name,None){return Some(step);}
             }else if let Some(step)=self.gather(name,short){return Some(step);}

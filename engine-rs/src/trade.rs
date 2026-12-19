@@ -447,6 +447,7 @@ impl Game {
                         let payment=c.items[&o.give].medium;
                         if payment!=c.items[&o.want].medium{
                             let (item,pieces,currency,amount)=if payment{(&o.want,o.want_qty,&o.give,o.qty)}else{(&o.give,o.qty,&o.want,o.want_qty)};
+                            recall.currencies.insert(c.products.id[currency]);
                             recall.deals.push(crate::memory::Deal{site:c.geo.by_name[&site],minute:now,sold:(who==o.maker)!=payment,
                                 item:item.clone(),pieces,currency:currency.clone(),amount});
                         }
@@ -495,6 +496,10 @@ impl Game {
         }
         if self.metrics.trace.is_some(){
             eprintln!("EXCHANGE {}",json!([now,id,op,offer.id,offer.party,offer.give,qty,offer.want,want_qty,hear,expires,offer.thread]));
+        }
+        // intoHand 在挂单或还价成功时就为本人开收款户，撤单或到期不销户。
+        if offer.goods().wants_money{
+            self.actors.get_mut(id).unwrap().recall.currencies.insert(offer.goods().want);
         }
         self.book.add(&self.actors,&offer);
         self.offers.insert(tag,offer);

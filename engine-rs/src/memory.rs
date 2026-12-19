@@ -97,6 +97,8 @@ pub struct Tally{pub bids:Vec<(Good,i128)>,pub asks:Vec<(Good,i128)>}
 
 #[derive(Serialize,Default,serde::Deserialize)]
 pub struct Recall{
+    // knowsCoin 只需知道本人名下开过这种账户。零余额仍保留这一事实，不生成空货批。
+    pub currencies:std::collections::BTreeSet<Good>,
     pub stock:Vec<Fact<Tap,i128>>,
     pub markets:Vec<Fact<Site,Tally>>,
     pub wants:Vec<(Good,i64)>,
@@ -247,10 +249,9 @@ impl Game{
     fn housemates(&self,me:Person)->Vec<Person>{
         let a=&self.actors[me];
         if a.home.as_ref()!=Some(&a.site)||a.body.household.is_empty(){return vec![];}
-        self.occupants[&a.site].iter().filter_map(|name|{
-            let other=self.actors.id(name);
+        self.family_here(me).filter(|&other|{
             let b=&self.actors[other];
-            (other!=me&&!b.lost&&b.home.as_ref()==Some(&a.site)&&a.body.household.iter().any(|h|b.body.household.contains(h))).then_some(other)
+            other!=me&&!b.lost&&b.home.as_ref()==Some(&a.site)
         }).collect()
     }
 

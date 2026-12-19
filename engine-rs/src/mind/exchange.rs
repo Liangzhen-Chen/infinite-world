@@ -212,7 +212,8 @@ impl Belief<'_>{
     fn buy_back(&self,name:&str,coin:&str,qty:i128)->Option<i128>{
         let wallet=self.wallet(coin);
         if wallet==0{
-            return (self.recall.deals.iter().any(|d|d.currency==coin)||
+            return (self.recall.currencies.contains(&self.products.id[coin])||
+                self.recall.deals.iter().any(|d|d.currency==coin&&self.recent(d))||
                 self.view.offers.iter().any(|o|!o.mine&&!o.reply&&!o.busy&&o.want==coin&&!o.goods.gives_money)).then_some(1);
         }
         let b=&self.view.body;
@@ -296,17 +297,21 @@ impl Belief<'_>{
     pub(super) fn sell(&self,talk:Option<(bool,i64)>)->Option<Plan>{
         let v=&self.view;
         let mut answer=None;
-        let mut offers:Vec<_>=v.offers.iter().filter(|o|!o.mine&&!o.busy&&!o.goods.wants_money&&match talk{
+        let mut offers=Vec::new();
+        let mut coin=None;
+        for o in v.offers.iter().filter(|o|!o.mine&&!o.busy&&!o.goods.wants_money&&match talk{
             None=>!o.reply,
             Some((heard,_))=>o.reply==heard&&self.can_reply(o),
-        }).collect();
-        let coin=offers.iter().filter(|o|o.goods.gives_money).map(|o|o.goods.give).min();
-        // 先按原全集选计价货币，再排除身上没有可交付数量的单，余下仍按原比较器稳定排序。
-        offers.retain(|o|v.lots.iter().any(|(_,l)|l.owner==v.id&&l.place.is_none()&&l.resource==o.want&&l.loose&&l.qty>=o.want_qty as i128));
-        offers.sort_by(|a,b|b.reply.cmp(&a.reply).then_with(||self.worth(coin,Order::seen(self,a),a.want_qty,Order::seen(self,b),b.want_qty)));
-        for o in offers{
+        }){
+            // 按完整候选集取最小计价货币，只为本人有可交割货批的候选分配排序空间。
+            if o.goods.gives_money&&coin.is_none_or(|g|o.goods.give<g){coin=Some(o.goods.give);}
+            if let Some((key,_))=v.lots.iter().find(|(_,l)|l.owner==v.id&&l.place.is_none()&&l.resource==o.want&&l.loose&&l.qty>=o.want_qty as i128){
+                offers.push((o,key));
+            }
+        }
+        offers.sort_by(|(a,_),(b,_)|b.reply.cmp(&a.reply).then_with(||self.worth(coin,Order::seen(self,a),a.want_qty,Order::seen(self,b),b.want_qty)));
+        for (o,key) in offers{
             let qty=o.want_qty as i128;
-            let Some((key,_))=v.lots.iter().find(|(_,l)|l.owner==v.id&&l.place.is_none()&&l.resource==o.want&&l.loose&&l.qty>=qty) else{continue;};
             let order=Order::seen(self,o);
             let delta=[(order.want,-qty)];
             if !o.goods.gives_money{
