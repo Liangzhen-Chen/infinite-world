@@ -215,6 +215,7 @@ impl Game {
         self.stopped=false;
         let result = (|| {
             let subject = self.subject()?.map(str::to_string);
+            if subject.as_deref().is_some_and(|who|self.actors[who].busy()){return Err("E-ACT-BUSY");}
             let menu = self.menu(c,opening,subject.as_deref());
             let selection = menu.choose(id,body)?;
             let op = primitive["op"].as_str().ok_or("E-ACT-UNKNOWN")?;

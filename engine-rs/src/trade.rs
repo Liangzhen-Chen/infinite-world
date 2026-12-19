@@ -43,6 +43,7 @@ impl Quote<'_>{
             "expiresAtMinute":self.expires,"expiresIn":self.expires-now});
         if self.mine&&self.reply{q["heardIn"]=json!((self.hear-now).max(0));}
         if let Some(reason)=self.reason{q["makerCannot"]=json!({"code":DENIED,"facts":{"reason":reason}});}
+        else if self.cannot==Some("E-ACT-BUSY"){q["cannot"]=json!({"code":"E-ACT-BUSY","facts":{}});}
         else if let Some(reason)=self.cannot{q["cannot"]=json!({"code":DENIED,"facts":{"reason":reason}});}
         q
     }
@@ -53,6 +54,16 @@ impl Game {
         self.offers.values().any(|o|o.expires>self.minute&&o.party.as_deref().is_some_and(|to|
             (o.maker==id&&to!=peer)||(to==id&&o.maker!=peer)))
     }
+    // 等待不占手。还价人与挂单人都必须当面、清醒且空闲，菜单和提交共用这一判断。
+    fn face(&self,id:&str,peer:&str)->Result<(),Refusal>{
+        let me=&self.actors[id];
+        let other=&self.actors[peer];
+        if id==peer||me.site!=other.site{return Err(DENIED);}
+        if me.busy(){return Err("E-ACT-BUSY");}
+        if me.lost||other.lost||other.busy(){return Err(DENIED);}
+        Ok(())
+    }
+
     fn can_answer(&self,id:&str,peer:&str)->bool{
         !self.offers.values().any(|o|o.expires>self.minute&&o.maker==id&&o.party.is_some())
             && !self.conversing_elsewhere(id,peer)&&!self.conversing_elsewhere(peer,id)
@@ -62,7 +73,7 @@ impl Game {
             let busy=self.actors[&o.maker].busy();
             Quote{reason:busy.then_some("why_maker_busy"),cannot:None,seq:o.seq,id:&o.id,place:&o.place,mine:o.maker==id,reply:o.party.is_some(),give:&o.give,want:&o.want,
                 qty:o.qty,want_qty:o.want_qty,thread:o.thread.as_deref(),start:o.start,replied:o.replied,
-                expires:o.expires,hear:o.hear,busy,answerable:!busy&&self.can_answer(id,&o.maker)}
+                expires:o.expires,hear:o.hear,busy,answerable:self.face(id,&o.maker).is_ok()&&self.can_answer(id,&o.maker)}
         }).collect()
     }
 
@@ -95,8 +106,8 @@ impl Game {
                 q.busy=q.reason.is_some();
             }
             if !q.mine&&!q.busy{
-                q.cannot=self.payment(id,q.want,q.want_qty).ok_or("why_not_enough")
-                    .and_then(|k|self.side(c,id,&k,q.want_qty,q.give,q.qty,false)).err();
+                q.cannot=self.face(id,&o.maker).and_then(|_|self.payment(id,q.want,q.want_qty).ok_or("why_not_enough")
+                    .and_then(|k|self.side(c,id,&k,q.want_qty,q.give,q.qty,false))).err();
             }
         }
         quotes
@@ -126,16 +137,7 @@ impl Game {
         self.expire();
         let now=self.minute;
         let actor=&self.actors[id];
-        #[cfg(test)]
-        if op=="offer.counter"{
-            if let Some(o)=s.targets.get("offer").and_then(|key|self.offers.get(key)){
-                for who in [o.maker.as_str(),id]{
-                    let a=&self.actors[who];
-                    eprintln!("RUST-COUNTER minute={now} actor={who} site={} busy={} activity={}",
-                        a.site,a.busy(),serde_json::to_string(&a.activity).unwrap());
-                }
-            }
-        }
+        if actor.busy()&&matches!(op,"offer.counter"|"offer.accept"){return Err("E-ACT-BUSY");}
         if actor.away() {return Err(DENIED);}
         let site=actor.site.clone();
         let old=s.targets.get("offer").and_then(|key|self.offers.get(key)).cloned();
@@ -163,13 +165,7 @@ impl Game {
             }
             "offer.accept"|"offer.counter"=>{
                 let o=old.as_ref().filter(|o|o.visible(id,&site,now) && o.maker!=id).ok_or(DENIED)?;
-                let maker=&self.actors[&o.maker];
-                if maker.lost || maker.busy() || maker.site!=site || actor.busy(){
-                    #[cfg(test)]
-                    eprintln!("TRADE {op} maker {} at {} busy={} receiver {} at {} busy={} minute={now}",
-                        o.maker,maker.site,maker.busy(),id,site,actor.busy());
-                    return Err(DENIED);
-                }
+                self.face(id,&o.maker)?;
                 let root=o.thread.clone().unwrap_or_else(||o.id.clone());
                 if op=="offer.accept"{
                     let pay=self.payment(id,&o.want,o.want_qty).ok_or(DENIED)?;
