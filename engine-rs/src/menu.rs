@@ -1,0 +1,220 @@
+use crate::{body::Table,data::County,game::Game,ledger::DENIED,view::{Menu,SubjectiveView}};
+use serde_json::{json,Value};
+use std::collections::BTreeSet;
+
+impl Game {
+    pub fn menu(&self,c:&County,opening:&[Value],subject:Option<&str>)->Menu {
+        let mut menu=Menu{causes:Table::new(),rows:vec![],unavailable:vec![],keys:Table::new()};
+        let Some(id)=subject else {menu.rows=opening.to_vec();return menu};
+        let actor=&self.actors[id];
+        let mut v=self.perceive(c,id);
+        for (key,lot) in self.ledger.ground_at(v.site){
+            let owner=&lot.owner;
+            if owner==id||actor.home.as_deref()==Some(v.site)&&v.body.household.contains(owner){continue;}
+            if lot.spendable&&self.may_take(id,owner){v.lots.push((key,lot));}
+        }
+        let mut rows:Vec<_>=c.actions.iter().collect();
+        rows.sort_by_key(|(_,r)|(r["menu"]["group"].as_str().unwrap_or_default(),r["menu"]["order"].as_i64()));
+        for (action,rule) in rows {
+            let Some(primitive)=c.primitive(action) else {continue};
+            let op=primitive["op"].as_str().unwrap();
+            if op=="create" || (op=="await")!=actor.lost || (actor.lost && actor.reshape.is_none()){continue;}
+            let mut r=json!({"act":action,"actionId":action,"group":rule["menu"]["group"],"slots":{},"numbers":{}});
+            let mut usable=true;
+            let mut why=None;
+            if rule["resumable"]==true {r["resumable"]=json!(true);}
+            for (key,def) in rule["slots"].as_object().unwrap() {
+                if def["kind"]=="number" {
+                    let max=if def["max"].is_string(){c.parameters.max[rule["class"].as_str().unwrap()]}else{def["max"].as_i64().unwrap()};
+                    let mut bounds=json!({"min":def["min"],"max":max,"unit":def["unit"]});
+                    if def.get("of").is_some(){bounds["of"]=def["of"].clone();}
+                    if def.get("default").is_some(){bounds["default"]=json!(c.parameters.expiry);}
+                    r["numbers"][key]=bounds;
+                    continue;
+                }
+                let list:Vec<String>=match key.as_str() {
+                    "place"=>v.known.iter().map(|&site|c.geo.name(site)).filter(|&place| {
+                        let Some(p)=c.places.get(place) else{return false;};
+                        let from=&c.places[v.site];
+                        if p.town!=from.town && p.town.as_deref()!=Some(place){return false;}
+                        c.walk(v.site,&actor.pos,place,self.minute,v.speed).is_ok()
+                    }).map(|s|s.to_string()).collect(),
+                    "goods"=>{
+                        let mut keys=Vec::new();
+                        let mut goods=Vec::new();
+                        let mut notes=Vec::new();
+                        for (k,l) in &v.lots{
+                            let Some(item)=c.items.get(&l.resource) else {continue};
+                            let hand=l.place.is_none() && l.owner==id;
+                            let ok=match op{
+                                "ingest"=>!item.supply[&v.body.species].is_empty() && match v.portion(c,&l.resource,1){
+                                    Ok(_)=>true, Err(e)=>{why=Some(e);false}
+                                },
+                                "stow"=>c.direction(primitive).is_some_and(|dir|c.can_stow(dir,l,id,v.site,self.may_take(id,&l.owner))),
+                                "offer.post"=>hand&&self.handover(c,id,k,1).is_ok(),
+                                "offer.counter"=>hand&&self.handover(c,id,k,1).is_ok()&&v.offers.iter().any(|o|!o.mine&&o.answerable&&o.want==l.resource),
+                                _=>false,
+                            };
+                            if ok {
+                                goods.push(l.resource.clone());
+                                keys.push((l.owner.clone(),(*k).clone()));
+                                notes.push(json!({"qty":l.qty.to_string(),"durability":null}));
+                            }
+                        }
+                        menu.keys.insert(action.clone(),keys);
+                        r["notes"]["goods"]=Value::Array(notes);
+                        goods
+                    }
+                    "point"|"stock"|"method"=>{
+                        let mut candidates=BTreeSet::new();
+                        for source in &v.here{
+                            let row=source.row;
+                            if source.available==0 {why=Some("why_source_dry");continue;}
+                            if op=="ingest.stock" {
+                                if let Err(reason)=v.portion(c,&row.product,1){why=Some(reason);continue;}
+                            }
+                            if op=="take" {
+                                if let Err(reason)=self.limit(c,id,row){why=Some(reason);continue;}
+                            }
+                            if key=="method" {
+                                candidates.extend(c.parameters.methods.iter().filter(|(_,m)|m.kinds.contains(&row.kind)).map(|(id,_)|id.clone()));
+                            } else {candidates.insert(if key=="point"{source.point.to_owned()}else{row.stock.clone()});}
+                        }
+                        candidates.into_iter().collect()
+                    }
+                    "recipe"=>{
+                        let mut notes=Vec::new();
+                        let mut choices=Vec::new();
+                        for name in c.recipes.keys(){
+                            match self.craft_plan(c,id,name,1,self.minute,None){
+                              Err(reason)=>{why.get_or_insert(reason);}
+                              Ok(plan)=>{
+                                let (_,label)=c.learning.bands.iter().find(|(up,_)|*up>=plan.failure).expect("craft band");
+                                notes.push(json!({"minutes":plan.minutes,"sure":label}));
+                                choices.push(name.clone());
+                              }
+                            }
+                        }
+                        r["notes"]["recipe"]=Value::Array(notes);
+                        choices
+                    },
+                    "want"=>{
+                        let mut notes=Vec::new();
+                        let mut choices=Vec::new();
+                        for (name,item) in &c.items{
+                            if !item.trade{continue;}
+                            let held=v.lots.iter().filter(|(_,l)|l.owner==id&&l.resource==*name).map(|(_,l)|l.qty).sum::<i128>()
+                                +v.recalled.iter().flat_map(|(_,o)|&o.stored).filter(|l|l.resource==*name).map(|l|l.balance).sum::<i128>();
+                            let pin=if held>0{Some("held")}else if v.offers.iter().any(|o|!o.mine&&o.give==*name){
+                                Some("offered")
+                            }else{None};
+                            notes.push(json!({"qty":held.to_string(),"durability":null,"pin":pin}));
+                            choices.push(name.clone());
+                        }
+                        r["notes"]["want"]=Value::Array(notes);
+                        choices
+                    },
+                    "offer"=>v.offers.iter().filter(|o|match op {
+                        "offer.cancel"=>o.mine,
+                        "offer.renew"=>o.mine&&o.thread.is_none(),
+                        "offer.accept"=>!o.mine&&!o.busy&&o.cannot.is_none(),
+                        "offer.counter"=>!o.mine&&o.answerable&&v.lots.iter().any(|(k,l)|l.owner==id&&l.resource==o.want&&self.handover(c,id,k,1).is_ok()),
+                        _=>false
+                    }).map(|o|o.id.to_owned()).collect(),
+                    _=>vec![],
+                };
+                if list.is_empty() {usable=false;}
+                r["slots"][key]=json!(list);
+            }
+            if op=="sleep" && v.body.sleep(c.day).is_none() {usable=false;why=Some("why_not_tired");}
+            if usable {
+                for (name,slot) in rule["slots"].as_object().unwrap(){
+                    if let Some(leg)=slot["ofLeg"].as_str(){
+                        let by=slot["of"].as_str().unwrap();
+                        let resources:Vec<_>=r["slots"][by].as_array().unwrap().iter().map(|which|{
+                            v.offers.iter().find(|o|which==o.id).map(|o|if leg=="give"{o.give}else{o.want})
+                        }).collect();
+                        r["numbers"][name]["ofResources"]=json!(resources);
+                    }
+                }
+                v.links(c,&mut r,op);
+                self.suggestions(c,&v,&menu,rule,&mut r);
+                menu.rows.push(r);
+            } else if let Some(reason)=why {
+                menu.causes.insert(action.clone(),reason);
+                let (code,facts)=if reason.starts_with("why_"){(DENIED,json!({"reason":reason}))}else{(reason,json!({}))};
+                menu.unavailable.push(json!({"act":action,"actionId":action,"group":rule["menu"]["group"],
+                    "slots":{},"code":code,"facts":facts}));
+            }
+        }
+        menu
+    }
+
+    fn suggestions(&self,c:&County,v:&SubjectiveView<'_>,menu:&Menu,rule:&Value,r:&mut Value){
+        for (name,def) in rule["slots"].as_object().unwrap(){
+            let Some(by)=def["suggest"]["from"].as_array() else{continue;};
+            let a=by[0].as_str().unwrap();
+            let b=by.get(1).and_then(Value::as_str);
+            let bounds=&r["numbers"][name];
+            let min=bounds["min"].as_i64().unwrap();
+            let max=bounds["max"].as_i64().unwrap();
+            let first=r["slots"][a].as_array().unwrap();
+            let second=b.map(|key|r["slots"][key].as_array().unwrap());
+            let mut needs:Vec<_>=v.body.needs.iter().enumerate().filter(|(_,n)|n.severity>0).collect();
+            needs.sort_by_key(|(_,n)|std::cmp::Reverse(n.severity));
+            let room=v.body.room(v.minute,&c.parameters.emptying);
+            let serving=|resource:&str,stock:i128|{
+                let item=c.items.get(resource)?;
+                needs.iter().find_map(|(i,_)|v.body.serving(*i,item,stock,room).map(|s|s.0))
+            };
+            let cell=|i:usize,j:usize|->Option<i64>{
+                let x=first[i].as_str()?;
+                let y=second.and_then(|list|list[j].as_str());
+                match def["suggest"]["kind"].as_str()?{
+                    "serving"=>if let Some(stock)=y{
+                        let source=v.here.iter().find(|s|s.point==x&&s.row.stock==stock)?;
+                        serving(&source.row.product,source.available)
+                    }else{
+                        let (holder,key)=&menu.keys[r["act"].as_str()?][i];
+                        let lot=&self.ledger.goods[holder][key];
+                        serving(&lot.resource,lot.qty)
+                    },
+                    "effort"=>v.here.iter().filter(|s|s.row.stock==x).find_map(|s|{
+                        let method=y?;
+                        let leg=self.harvest(c,v.id,s.point,x,method,max).ok()?;
+                        let rate=c.parameters.methods[method].rate as i128;
+                        Some(((leg.qty*c.items[&leg.resource].mass as i128+rate-1)/rate) as i64)
+                    }),
+                    _=>None
+                }
+            };
+            let values:Vec<Vec<_>>=(0..first.len()).map(|i|(0..second.map_or(1,Vec::len))
+                .map(|j|cell(i,j).map(|n|n.clamp(min,max))).collect()).collect();
+            r["suggest"][name]=json!({"by":by,"values":values});
+        }
+    }
+}
+
+impl SubjectiveView<'_> {
+    fn links(&self,c:&County,r:&mut Value,op:&str) {
+        let mut bind=|name:&str,by:&str,f:&dyn Fn(&str,&str)->bool| {
+            let a=r["slots"][by].as_array().unwrap();
+            let b=r["slots"][name].as_array().unwrap();
+            let allow:Vec<Vec<usize>>=a.iter().map(|key|b.iter().enumerate().filter_map(|(i,value)|
+                f(key.as_str().unwrap(),value.as_str().unwrap()).then_some(i)).collect()).collect();
+            r["cascade"][name]=json!({"by":by,"allow":allow});
+        };
+        match op {
+            "take"|"ingest.stock"=>{
+                bind("stock","point",&|point,stock|self.here.iter().any(|s|s.point==point&&s.row.stock==stock&&s.available>0));
+                if op=="take"{
+                    bind("method","stock",&|stock,method|self.here.iter().any(|s|s.row.stock==stock&&
+                        c.parameters.methods[method].kinds.contains(&s.row.kind)));
+                }
+            }
+            "offer.post"=>bind("want","goods",&|a,b|a!=b),
+            "offer.counter"=>bind("goods","offer",&|id,resource|self.offers.iter().any(|o|o.id==id && o.want==resource)),
+            _=>{}
+        }
+    }
+}

@@ -1,0 +1,193 @@
+use crate::index::Person;
+use crate::{data::County,game::{Action,Game},ledger::{Refusal,DENIED,UNKNOWN}};
+use sha2::{Digest,Sha256};
+use serde_json::{json,Value};
+use std::panic::{catch_unwind,AssertUnwindSafe};
+
+fn guarded<T>(f:impl FnOnce()->Result<T,Refusal>)->Result<T,Refusal>{
+    catch_unwind(AssertUnwindSafe(f)).unwrap_or(Err("Panic"))
+}
+
+impl Game{
+    fn metabolic(&mut self,c:&County,i:Person)->Result<(),Refusal>{
+        let a=&mut self.actors[i];
+        if a.lost || a.settled==self.minute{return Ok(());}
+        let sleeping=a.activity.as_ref().is_some_and(|x|matches!(x.action,Action::Sleep));
+        a.project_body(c,self.minute,sleeping,sleeping||self.minute%c.parameters.tick==0);
+        if a.body.fatal(){self.terminate(c,&self.names.clone()[i.0])?;}
+        Ok(())
+    }
+
+    fn event(&mut self,c:&County,id:&str,phase:&str,cause:Refusal){
+        self.log_event(c,json!({"seq":self.seq(),"kind":"event","ok":false,"actor":id,"phase":phase,"cause":cause}));
+    }
+
+    fn release(&mut self,c:&County,id:&str)->Option<Value>{
+        self.actors[id].activity.as_ref()?;
+        match guarded(||{
+            self.metabolic(c,self.actors.id(id))?;
+            self.interrupt(c,id)
+        }){
+            Ok(facts) if facts.as_object().is_some_and(|o|!o.is_empty())=>Some(facts),
+            Ok(_)=>None,
+            Err(cause)=>{
+                self.event(c,id,"interrupt",cause);
+                self.actors.get_mut(id).unwrap().activity=None;
+                None
+            }
+        }
+    }
+
+    fn individual(&mut self,c:&County,i:Person,phase:&str)->Result<Value,Refusal>{
+        self.metabolic(c,i)?;
+        let names=self.names.clone();
+        let id=&names[i.0];
+        if phase=="settle"{
+            if self.actors[i].activity.is_none(){return Ok(json!({}));}
+            let _span=crate::phases::Phase::Settlement.start();
+            #[cfg(test)]
+            let pending=self.actors[i].activity.clone();
+            #[cfg(test)]
+            let before=pending.as_ref().and_then(|a|crate::accounting::before(self,a));
+            let result=self.settle(c,id);
+            #[cfg(test)]
+            if let Some(balances)=before{
+                crate::accounting::after(self,id,pending.as_ref().unwrap(),balances,result.as_ref().err().copied());
+            }
+            #[cfg(test)]
+            if let Err(reason)=&result{
+                eprintln!("SETTLE {} {id} {reason} {}",self.minute,json!(pending));
+            }
+            result
+        }else{
+            self.actors[i].wake=None;
+            let seq=self.offer_seq;
+            self.decide(c,id)?;
+            self.count_choice(c,id,seq);
+            Ok(Value::Null)
+        }
+    }
+
+    fn round(&mut self,c:&County,watch:Option<&str>,settled:&mut Option<Result<Value,Refusal>>)->Result<(),Refusal>{
+        let now=self.minute;
+        let names=self.names.clone();
+        let sort=crate::phases::Phase::Order.start();
+        let mut order=Vec::new();
+        while self.due.first_key_value().is_some_and(|(&t,_)|t<=now){
+            order.append(&mut self.due.pop_first().unwrap().1);
+        }
+        let hearing=self.audible();
+        order.extend(hearing.iter().copied());
+        if order.len()>1{
+            order.sort_unstable();
+            order.dedup();
+            // 原始摘要字节与小写十六进制字符串排序一致。
+            let prefix=Sha256::new().chain_update(format!("{}|activity|",c.seed));
+            let tail=format!("|{now}|activity_tie");
+            order.sort_by_cached_key(|i|prefix.clone().chain_update(&names[i.0]).chain_update(&tail).finalize());
+        }
+        drop(sort);
+        let mut faults=Vec::new();
+        let mut ended=vec![false;order.len()];
+        for phase in ["settle","decide"]{
+            for (k,&i) in order.iter().enumerate(){
+                let id=&names[i.0];
+                let a=&self.actors[i];
+                if phase=="settle"{
+                    if !a.activity.as_ref().is_some_and(|x|x.due<=now){continue;}
+                    ended[k]=true;
+                }else if a.activity.is_some() || a.lost || a.autonomous.is_none()
+                    || !(ended[k]||hearing.contains(&i)||a.wake.is_some_and(|w|w<=now))
+                    || faults.iter().any(|(who,_)|who==id){continue;}
+                if phase=="decide"{
+                    if ended[k]{self.metrics.due+=1;}
+                    else if a.wake.is_some_and(|w|w<=now){self.metrics.alarm+=1;}
+                    else{self.metrics.heard+=1;}
+                }
+                let out=guarded(||self.individual(c,i,phase));
+                match out{
+                    Err(cause) if !crate::ledger::precondition(cause)=>{
+                        self.event(c,id,phase,cause);
+                        // 玩家结算失败也要把同刻已完成的居民交给决策阶段，否则其到期记录已移走，后续不会再醒。
+                        self.release(c,id);
+                        faults.push((id.clone(),cause));
+                    }
+                    _=>{
+                        if let Err(reason)=out{
+                            self.log_event(c,json!({"seq":self.seq(),"kind":"event","ok":false,"actor":id,"code":DENIED,"reason":reason}));
+                        }
+                        if Some(id.as_str())==watch{*settled=Some(out);}
+                    }
+                }
+            }
+        }
+        // 仅撤掉故障者当前唤醒。保留自主起点，之后仍能由交易、消息或复生唤醒，不安排定时重试。
+        for (id,_) in &faults {self.actors.get_mut(id).unwrap().wake=None;}
+        if let Some((_,cause))=faults.first(){return Err(*cause);}
+        Ok(())
+    }
+
+    pub fn advance(&mut self,c:&County,end:i64,watch:Option<&str>)->Result<Value,Refusal>{
+        let start=self.minute;
+        let mut settled=None;
+        let result=guarded(||{
+            let tick=c.parameters.tick;
+            let growth=c.reshape["tickMinutes"].as_i64().ok_or(UNKNOWN)?;
+            let mut previous=watch.and_then(|id|self.reshape_watch(c,id));
+            let alarm=watch.and_then(|id|{
+                let a=&self.actors[id];
+                matches!(a.activity.as_ref()?.action,Action::Wait).then(||a.body_at(c,start).alarm(c.day,false,false)).flatten().map(|t|start+t)
+            });
+            while self.minute<end{
+                let now=self.minute;
+                let beat=|n:i64|now+n-now%n;
+                let next=self.due.keys().next().copied().unwrap_or(end).max(now+1);
+                let heard=self.next_hearing().unwrap_or(end);
+                let at=end.min(heard).min(next).min(beat(tick)).min(beat(growth)).min(beat(c.day)).min(alarm.unwrap_or(end));
+                self.minute=at;
+                self.expire();
+                if at%tick==0 || at%growth==0{
+                    let _span=crate::phases::Phase::Tick.start();
+                    for i in self.actors.ids(){
+                        if at%tick==0{self.metabolic(c,i)?;}
+                        if at%growth==0 && self.actors[i].reshape.is_some(){self.reshape_tick(c,&self.names.clone()[i.0])?;}
+                    }
+                }
+                self.round(c,watch,&mut settled)?;
+                if settled.is_some(){break;}
+                if let Some(id)=watch{
+                    let mut stop=alarm==Some(at) || self.actors[id].activity.is_none()
+                        || self.talks(id).any(|o|o.party.as_deref()==Some(id)&&o.hear>start&&o.hear<=at);
+                    if let Some((have,stock))=previous {
+                        previous=self.reshape_watch(c,id);
+                        stop|=previous.is_none_or(|(after,current)|(0..2).any(|i|after[i]<have[i] ||
+                            (stock[i]&&!current[i]&&self.actors[id].reshape.as_ref().is_some_and(|r|r.short(i,after[i])))));
+                    }
+                    if stop{
+                        self.stopped=true;
+                        settled=self.release(c,id).map(Ok);
+                        break;
+                    }
+                }
+            }
+            Ok(())
+        });
+        if let Err(cause)=result{
+            if let Some(id)=watch{
+                if let Some(facts)=self.release(c,id){settled.get_or_insert(Ok(facts));}
+            }
+            let mut note=json!({"cause":cause,"advancedMinutes":self.minute-start});
+            match settled{
+                Some(Ok(facts))=>{note["settled"]=json!({"ok":true,"facts":facts});note["facts"]=facts;}
+                Some(Err(code))=>note["settled"]=json!({"ok":false,"code":code}),
+                None if watch.is_some()=>note["settled"]=json!({"ok":false,"code":cause}),
+                _=>{}
+            }
+            self.halt=Some(note);
+            self.log_event(c,json!({"seq":self.seq(),"kind":"event","ok":false,"halt":true}));
+            return Err("E-WIRE-REPLY");
+        }
+        #[cfg(test)] if self.minute==c.at+c.day{crate::phases::report();}
+        settled.unwrap_or_else(||Ok(json!({})))
+    }
+}

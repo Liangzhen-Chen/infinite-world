@@ -5,7 +5,6 @@
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { init } from '../../server-plugin/index.mjs';
 
 const REPO = new URL('../../', import.meta.url);
 const HOST = JSON.parse(readFileSync(new URL('tools/host/host.json', REPO), 'utf8'));
@@ -38,7 +37,12 @@ function wrapRes(raw) {
 }
 
 const saveRoot = process.env.IF_SAVE_ROOT ?? fileURLToPath(new URL(HOST.saveRoot, REPO));
-await init(router, { saveRoot });
+const engine = process.env.IF_ENGINE ?? 'js';
+if (engine !== 'js' && engine !== 'rust') throw Error('IF_ENGINE 只能取 js 或 rust');
+const rust = engine === 'rust'
+  ? await (await import('../../engine-rs/bridge.mjs')).initRust(router, saveRoot, CLIENT)
+  : null;
+if (rust === null) await (await import('../../server-plugin/index.mjs')).init(router, { saveRoot });
 
 const server = createServer((req, raw) => {
   const url = String(req.url);
@@ -56,6 +60,10 @@ const server = createServer((req, raw) => {
 });
 
 const port = process.env.PORT === undefined ? HOST.port : Number(process.env.PORT);
+if (rust !== null) {
+  server.once('close', () => rust.close());
+  server.once('error', () => rust.close());
+}
 server.listen(port, HOST.bind, () => {
   const addr = server.address();
   const bound = addr !== null && typeof addr === 'object' ? addr.port : port;

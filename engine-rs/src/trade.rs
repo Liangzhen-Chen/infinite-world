@@ -1,0 +1,497 @@
+use crate::{data::County, game::Game, ledger::{Leg,Source,Refusal,DENIED,INVALID}, view::Selection};
+use serde::Serialize;
+use crate::index::{Person,Population,Good};
+use std::collections::{BTreeMap,BTreeSet};
+
+// 只保存未结单据的键，顺序与权威表相同。地点看公开单，谈话只查双方，到期按时钟弹出。
+#[derive(Default,Debug,PartialEq)]
+pub struct OfferIndex{
+    place:BTreeMap<String,BTreeSet<String>>,
+    own:BTreeMap<Person,BTreeSet<String>>,
+    talk:BTreeMap<Person,BTreeSet<String>>,
+    hearing:BTreeMap<i64,BTreeSet<String>>,
+    until:BTreeMap<i64,BTreeSet<String>>,
+}
+
+impl OfferIndex{
+    pub fn add(&mut self,people:&Population,o:&Offer){
+        let maker=people.id(&o.maker);
+        o.publisher.set(Some(maker));
+        o.checked.set(None);
+        self.own.entry(maker).or_default().insert(o.id.clone());
+        self.place.entry(o.place.clone()).or_default().insert(o.id.clone());
+        self.until.entry(o.expires).or_default().insert(o.id.clone());
+        if let Some(to)=&o.party{
+            self.hearing.entry(o.hear).or_default().insert(o.id.clone());
+            self.talk.entry(maker).or_default().insert(o.id.clone());
+            self.talk.entry(people.id(to)).or_default().insert(o.id.clone());
+        }
+    }
+
+    fn remove(&mut self,people:&Population,o:&Offer){
+        fn erase<K:Ord>(map:&mut BTreeMap<K,BTreeSet<String>>,key:&K,id:&str){
+            let Some(ids)=map.get_mut(key) else{return;};
+            ids.remove(id);
+            if ids.is_empty(){map.remove(key);}
+        }
+        let maker=people.id(&o.maker);
+        erase(&mut self.own,&maker,&o.id);
+        erase(&mut self.place,&o.place,&o.id);
+        erase(&mut self.until,&o.expires,&o.id);
+        if let Some(to)=&o.party{
+            erase(&mut self.hearing,&o.hear,&o.id);
+            erase(&mut self.talk,&maker,&o.id);
+            erase(&mut self.talk,&people.id(to),&o.id);
+        }
+    }
+}
+use serde_json::{json, Value};
+
+// 根单仍在时，按参与者保存该人第一句的时刻和最后一句。根单收起时一起释放。
+#[derive(Clone,Serialize,serde::Deserialize)]
+pub struct Word{
+    pub speaker:Person,pub began:i64,pub qty:i64,pub want:i64,pub paused:bool,
+}
+
+// 在挂牌和读档时由已核实的品名解析。金额、数量、交付能力仍按此刻实况判。
+#[derive(Clone,Copy)]
+pub struct GoodsPair{
+    pub give:Good,pub want:Good,pub gives_money:bool,pub wants_money:bool,
+}
+impl GoodsPair{
+    fn new(c:&County,give:&str,want:&str)->Self{
+        Self{give:c.products.id[give],want:c.products.id[want],gives_money:c.items[give].medium,wants_money:c.items[want].medium}
+    }
+}
+#[derive(Clone,Serialize,serde::Deserialize)]
+pub struct Offer{
+    #[serde(skip)]
+    pair:Option<GoodsPair>,
+    #[serde(skip)]
+    publisher:std::cell::Cell<Option<Person>>,
+    #[serde(skip)]
+    checked:std::cell::Cell<Option<(usize,u64,Result<(),Refusal>)>>,
+    #[serde(default,skip_serializing_if="Vec::is_empty")]
+    pub words:Vec<Word>,
+    pub seq:u64,
+    pub id:String,
+    pub place:String,
+    pub maker:String,
+    pub from:String,
+    pub give:String,
+    pub qty:i64,
+    pub want:String,
+    pub want_qty:i64,
+    pub party:Option<String>,
+    pub thread:Option<String>,
+    pub hear:i64,
+    pub start:i64,
+    pub replied:Option<(i64,i64)>,
+    pub previous:Option<(i64,i64)>,
+    pub expires:i64,
+}
+
+// 决策和网页只拿公开报价。出物账户和当事人标识留在交易写者内。
+pub struct Quote<'a>{
+    pub goods:GoodsPair,
+    pub seq:u64,
+    pub reason:Option<&'static str>,pub cannot:Option<&'static str>,
+    pub id:&'a str,pub place:&'a str,pub mine:bool,pub reply:bool,
+    pub give:&'a str,pub want:&'a str,pub qty:i64,pub want_qty:i64,
+    pub thread:Option<&'a str>,pub start:i64,pub replied:Option<(i64,i64)>,pub previous:Option<(i64,i64)>,
+    pub expires:i64,pub hear:i64,pub busy:bool,pub answerable:bool,pub paused:bool,
+}
+impl Offer{
+    pub(crate) fn restore_pair(&mut self,c:&County){
+        self.pair=Some(GoodsPair::new(c,&self.give,&self.want));
+    }
+    pub fn goods(&self)->GoodsPair{self.pair.expect("indexed goods")}
+    pub fn visible(&self,id:&str,site:&str,now:i64)->bool{
+        now<self.expires && (self.maker==id || (site==self.place && self.hear<=now && self.party.as_deref().is_none_or(|p|p==id)))
+    }
+}
+
+impl Quote<'_>{
+    pub fn shown(&self,now:i64)->Value{
+        let mut q=json!({"id":self.id,"mine":self.mine,"place":self.place,"counter":self.reply,"thread":self.thread,
+            "give":{"resource":self.give,"qty":self.qty.to_string()},"want":{"resource":self.want,"qty":self.want_qty.to_string()},
+            "expiresAtMinute":self.expires,"expiresIn":self.expires-now});
+        if self.mine&&self.reply{q["heardIn"]=json!((self.hear-now).max(0));}
+        if let Some(reason)=self.reason{q["makerCannot"]=json!({"code":DENIED,"facts":{"reason":reason}});}
+        else if self.cannot==Some("E-ACT-BUSY"){q["cannot"]=json!({"code":"E-ACT-BUSY","facts":{}});}
+        else if let Some(reason)=self.cannot{q["cannot"]=json!({"code":DENIED,"facts":{"reason":reason}});}
+        q
+    }
+}
+
+impl Game {
+    fn remove_offer(&mut self,key:&str){
+        if let Some(o)=self.offers.remove(key){self.book.remove(&self.actors,&o);}
+    }
+    fn close_word(&mut self,key:&str){
+        if let Some(word)=self.offers.remove(key){
+            self.book.remove(&self.actors,&word);
+            let maker=self.actors.id(&word.maker);
+            if let Some(root)=word.thread.as_ref().and_then(|k|self.offers.get_mut(k)){
+                if let Some(last)=root.words.iter_mut().find(|w|w.speaker==maker){last.paused=true;}
+            }
+        }
+    }
+
+    pub fn posted(&self,who:Person)->impl Iterator<Item=&Offer>{
+        self.book.own.get(&who).into_iter().flatten().map(|k|&self.offers[k])
+    }
+    pub fn talks<'a>(&'a self,id:&str)->impl Iterator<Item=&'a Offer>+use<'a>{
+        self.book.talk.get(&self.actors.id(id)).into_iter().flatten().map(|k|&self.offers[k])
+    }
+    // nextHearing 是独立时钟。说话人离开或撤回时删索引，不能覆盖听者自己的闹钟。
+    pub fn next_hearing(&self)->Option<i64>{
+        self.book.hearing.range(self.minute+1..).next().map(|(&at,_)|at)
+    }
+
+    pub fn audible(&self)->BTreeSet<Person>{
+        self.book.hearing.range(..=self.minute).flat_map(|(_,ids)|ids).filter_map(|key|{
+            let o=&self.offers[key];
+            let to=self.actors.id(o.party.as_deref()?);
+            (self.actors[to].site==o.place&&self.actors[&o.maker].site==o.place).then_some(to)
+        }).collect()
+    }
+
+    pub fn waiting(&self,id:&str)->Option<i64>{
+        self.talks(id).filter(|o|o.maker==id&&o.expires>self.minute).map(|o|o.expires).min()
+    }
+    fn conversing_elsewhere(&self,id:&str,peer:&str)->bool{
+        self.talks(id).any(|o|o.expires>self.minute&&o.party.as_deref().is_some_and(|to|
+            (o.maker==id&&to!=peer)||(to==id&&o.maker!=peer)))
+    }
+    // 等待不占手。还价人与挂单人都必须当面、清醒且空闲，菜单和提交共用这一判断。
+    fn face(&self,id:&str,peer:&str)->Result<(),Refusal>{
+        self.face_to_face(self.actors.id(id),self.actors.id(peer))
+    }
+    fn face_to_face(&self,id:Person,peer:Person)->Result<(),Refusal>{
+        let me=&self.actors[id];
+        let other=&self.actors[peer];
+        if id==peer||me.site!=other.site{return Err("why_not_same_place");}
+        if me.busy(){return Err("E-ACT-BUSY");}
+        if me.lost||other.lost{return Err("why_maker_unable");}
+        if other.busy(){return Err("why_maker_busy");}
+        Ok(())
+    }
+
+    fn can_answer(&self,id:&str,peer:&str)->bool{
+        self.waiting(id).is_none()
+            && !self.conversing_elsewhere(id,peer)&&!self.conversing_elsewhere(peer,id)
+    }
+    pub fn quotes<'a>(&'a self,id:&str,site:&str)->Vec<Quote<'a>>{
+        self.project_quotes(None,id,site)
+    }
+    fn project_quotes<'a>(&'a self,terms:Option<(&County,&[(&String,&crate::ledger::Lot)])>,id:&str,site:&str)->Vec<Quote<'a>>{
+        let empty=BTreeSet::new();
+        let local=self.book.place.get(site).unwrap_or(&empty);
+        let me=self.actors.id(id);
+        let mine=self.book.own.get(&me).unwrap_or(&empty);
+        if local.is_empty()&&mine.is_empty(){return Vec::new();}
+        let talking=self.book.talk.contains_key(&me);
+        let waiting=talking&&self.waiting(id).is_some();
+        let mut rows=Vec::with_capacity(local.len()+mine.len());
+        for o in local.union(mine).map(|key|&self.offers[key]).filter(|o|o.visible(id,site,self.minute)){
+            let maker=o.publisher.get().expect("indexed offer");
+            let busy=self.actors[maker].busy();
+            let face=self.face_to_face(me,maker);
+            let answerable=!waiting&&!busy&&face.is_ok()&&
+                (!talking||!self.conversing_elsewhere(id,&o.maker))&&
+                (!self.book.talk.contains_key(&maker)||!self.conversing_elsewhere(&o.maker,id));
+            let mut reason=busy.then_some("why_maker_busy");
+            let mut cannot=None;
+            if let Some((c,lots))=terms.filter(|_|!busy){
+                reason=self.maker_side(c,o).err();
+                if maker!=me&&reason.is_none(){
+                    cannot=face.and_then(|_|{
+                        let (k,lot)=Self::pay_from(lots.iter().copied().filter(|(_,l)|l.owner==id),&o.want,o.want_qty)
+                            .ok_or("why_not_enough")?;
+                        self.side_lot(c,id,k,lot,o.want_qty,&o.give,o.qty,false)
+                    }).err();
+                }
+            }
+            let word=o.words.iter().find(|w|w.speaker==me);
+            rows.push(Quote{goods:o.goods(),reason,cannot,seq:o.seq,id:&o.id,place:&o.place,mine:maker==me,reply:o.party.is_some(),give:&o.give,want:&o.want,
+                qty:o.qty,want_qty:o.want_qty,thread:o.thread.as_deref(),start:if let Some(key)=&o.thread{
+                    self.offers.get(key).filter(|r|r.maker==id).map_or(o.start,|r|r.start)
+                }else{word.map_or(self.minute,|w|w.began)},
+                replied:o.replied.or_else(||word.map(|w|(w.qty,w.want))),previous:o.previous,paused:word.is_some_and(|w|w.paused),
+                expires:o.expires,hear:o.hear,busy:reason.is_some(),answerable});
+        }
+        rows
+    }
+
+    // 两腿都按交割后的容积核算。允许先挂出暂时收不下的单，界面和居民应单都看同一份拒因。
+    fn side(&self,c:&County,who:&str,key:&str,qty:i64,take:&str,n:i64,maker:bool)->Result<(),Refusal>{
+        let missing=if maker{"why_maker_not_enough"}else{"why_not_enough"};
+        let lot=self.ledger.goods.get(who).and_then(|r|r.get(key)).ok_or(missing)?;
+        self.side_lot(c,who,key,lot,qty,take,n,maker)
+    }
+    fn side_lot(&self,c:&County,who:&str,key:&str,lot:&crate::ledger::Lot,qty:i64,take:&str,n:i64,maker:bool)->Result<(),Refusal>{
+        let missing=if maker{"why_maker_not_enough"}else{"why_not_enough"};
+        if lot.place.is_some(){return Err(if maker{"why_maker_put_down"}else{"why_already_put_down"});}
+        if lot.qty<qty.into(){return Err(missing);}
+        if self.give_lot(c,who,key,lot,qty).is_err(){
+            return Err(if maker{"why_maker_vessel_not_empty"}else{"why_vessel_not_empty"});
+        }
+        if c.products.needs_vessel(take){
+            let need=if maker{"why_maker_no_container"}else{"why_no_container"};
+            let capacity=self.ledger.room(c,who,take,None).map_err(|_|need)?;
+            if capacity<n.into(){return Err(need);}
+            if capacity-qty as i128*crate::ledger::Ledger::capacity(c,lot,take).map_err(|_|need)?<n.into(){
+                return Err(if maker{"why_maker_container_given_away"}else{"why_container_given_away"});
+            }
+        }
+        Ok(())
+    }
+
+    // 行情和备货只读脚下别人摆出的公开单。不必为每名旁观者试算其私人付款腿。
+    fn maker_side(&self,c:&County,o:&Offer)->Result<(),Refusal>{
+        let check=||self.side(c,&o.maker,&o.from,o.qty,&o.want,o.want_qty,true);
+        let slot=if let Some((slot,version,out))=o.checked.get(){
+            if version==self.ledger.version(slot){
+                #[cfg(test)]
+                assert_eq!(out,check(),"stale maker side {}",o.id);
+                return out;
+            }
+            slot
+        }else{
+            let Ok(i)=c.agent_names.binary_search(&o.maker) else{return check()};
+            i
+        };
+        let result=check();
+        o.checked.set(Some((slot,self.ledger.version(slot),result)));
+        result
+    }
+
+    // 地点、听见时刻、忙闲与谈判对象仍逐次读。付款腿不跨人共享，实际成交重验双方。
+    pub fn standing<'a>(&'a self,c:&'a County,id:&'a str,site:&str)->impl Iterator<Item=&'a Offer>+use<'a>{
+        self.book.place.get(site).into_iter().flatten().map(|k|&self.offers[k]).filter(move |o|
+            o.party.is_none()&&o.maker!=id&&o.expires>self.minute&&o.hear<=self.minute&&
+            !self.actors[o.publisher.get().expect("indexed offer")].busy()&&self.maker_side(c,o).is_ok())
+    }
+
+    pub fn visible_terms<'a>(&'a self,c:&County,id:&str,site:&str,lots:&[(&String,&crate::ledger::Lot)])->Vec<Quote<'a>>{
+        self.project_quotes(Some((c,lots)),id,site)
+    }
+
+    pub fn handover(&self,c:&County,owner:&str,key:&str,amount:i64)->Result<(),Refusal>{
+        let lot=self.ledger.goods.get(owner).and_then(|r|r.get(key)).ok_or("why_not_enough")?;
+        self.give_lot(c,owner,key,lot,amount)
+    }
+    fn give_lot(&self,c:&County,owner:&str,key:&str,lot:&crate::ledger::Lot,amount:i64)->Result<(),Refusal>{
+        if amount<=0||lot.qty<i128::from(amount){return Err("why_not_enough");}
+        if !lot.spendable{return Err("why_set_aside");}
+        if lot.place.is_some(){return Err("why_already_put_down");}
+        if !lot.loose{return Err("why_held_piece");}
+        let item=c.items.get(&lot.resource).filter(|r|r.trade).ok_or(DENIED)?;
+        if !item.fits.is_empty()&&!self.ledger.contents(c,owner,key,amount.into())?.is_empty(){return Err("why_vessel_not_empty");}
+        Ok(())
+    }
+    pub fn payment(&self,id:&str,good:&str,amount:i64)->Option<String>{
+        self.paying(id,good,amount).cloned()
+    }
+    fn paying(&self,id:&str,good:&str,amount:i64)->Option<&String>{
+        Self::pay_from(self.ledger.held(id),good,amount).map(|(k,_)|k)
+    }
+    fn pay_from<'a>(lots:impl Iterator<Item=(&'a String,&'a crate::ledger::Lot)>,good:&str,amount:i64)
+        ->Option<(&'a String,&'a crate::ledger::Lot)>{
+        lots.filter(|(_,l)|l.place.is_none()&&l.spendable&&l.loose&&l.resource==good&&l.qty>=i128::from(amount))
+            .max_by(|(ka,a),(kb,b)|a.qty.cmp(&b.qty).then(kb.cmp(ka)))
+    }
+
+    pub fn expire(&mut self){
+        while self.book.until.first_key_value().is_some_and(|(&time,_)|time<=self.minute){
+            let (_,keys)=self.book.until.pop_first().unwrap();
+            self.metrics.expired+=keys.len() as u64;
+            for key in keys{self.remove_offer(&key);}
+        }
+    }
+
+    pub fn withdraw(&mut self,id:&str) {
+        self.expire();
+        let i=self.actors.id(id);
+        while let Some(key)=self.book.own.get(&i).or_else(||self.book.talk.get(&i)).and_then(|v|v.first()).cloned(){
+            self.close_word(&key);
+            self.metrics.away+=1;
+        }
+    }
+
+    // 等还价期间只保护即将过期的原号，不用短暂的答话期限重新定价。
+    pub fn hold_listings(&mut self,c:&County,id:&str,by:i64)->Result<(),Refusal>{
+        let a=&self.actors[id];
+        let mark=a.body.alarm(c.day,false,true).map(|d|self.minute+d);
+        let market=a.recall.market.map(|_|c.parameters.market.hours(self.minute,c.day).0);
+        let Some(next)=mark.into_iter().chain(market).filter(|&at|at>by+1).min() else{return Ok(());};
+        let keys:Vec<_>=self.posted(self.actors.id(id)).filter(|o|
+            o.party.is_none()&&o.place==a.site&&o.expires<=by).map(|o|o.id.clone()).collect();
+        for key in keys{
+            let mut s=Selection::default();
+            s.targets.insert("offer".into(),key);
+            s.numbers.insert("minutes".into(),next+1-self.minute);
+            if let Err(reason)=self.trade(c,id,"offer.renew",&s){
+                if !crate::ledger::precondition(reason){return Err(reason);}
+            }
+        }
+        Ok(())
+    }
+
+    // 与 reconcileBids / reconcileAsks 一致，原地忙完或下一次决策时还可见旧单。
+    // 相同条件只在必要时续到下一分钟，不把原号当重新挂单。
+    pub fn reconcile(&mut self,c:&County,id:&str,mut desired:Vec<(bool,Selection)>,next:Option<i64>)->Result<(),Refusal>{
+        let actor=self.actors.id(id);
+        if desired.is_empty()&&!self.book.own.contains_key(&actor){return Ok(());}
+        let until=next.map_or(self.minute+c.parameters.expiry,|t|t+1);
+        let hold=self.talks(id).any(|o|o.party.as_deref()==Some(id)&&o.hear<=self.minute);
+        let mut changes=Vec::new();
+        for o in self.posted(actor).filter(|o|o.party.is_none()){
+            let found=desired.iter().position(|(_,s)|o.place==self.actors[actor].site&&
+                s.targets["want"]==o.want&&s.lot.as_ref().is_some_and(|(_,k)|
+                    hold&&c.items[&o.give].medium&&self.ledger.goods[id].get(k).is_some_and(|l|c.items[&l.resource].medium)||
+                    k==&o.from&&s.numbers["qty"]==o.qty&&s.numbers["wantQty"]==o.want_qty));
+            if let Some(i)=found{
+                if o.expires>=until{desired.remove(i);continue;}
+                if self.handover(c,id,&o.from,o.qty).is_ok(){
+                    desired.remove(i);
+                    changes.push((o.id.clone(),"offer.renew"));
+                    continue;
+                }
+            }
+            changes.push((o.id.clone(),"offer.cancel"));
+        }
+        for (key,op) in changes{
+            let mut s=Selection::default();
+            s.targets.insert("offer".into(),key);
+            s.numbers.insert("minutes".into(),until-self.minute);
+            self.trade(c,id,op,&s)?;
+        }
+        for (_,mut s) in desired{
+            s.numbers.insert("minutes".into(),until-self.minute);
+            if let Err(reason)=self.trade(c,id,"offer.post",&s){
+                if !crate::ledger::precondition(reason){return Err(reason);}
+            }
+        }
+        Ok(())
+    }
+
+    pub fn trade(&mut self,c:&County,id:&str,op:&str,s:&Selection)->Result<Value,Refusal>{
+        self.expire();
+        let now=self.minute;
+        let actor=&self.actors[id];
+        if actor.busy()&&matches!(op,"offer.counter"|"offer.accept"){return Err("E-ACT-BUSY");}
+        if actor.away() {return Err("E-ACT-CAPACITY");}
+        let site=actor.site.clone();
+        let old=s.targets.get("offer").and_then(|key|self.offers.get(key)).cloned();
+        let add=|minutes:i64|now.checked_add(minutes).filter(|v|*v>now && *v<1i64<<53).ok_or(INVALID);
+        let mut party=None;
+        let mut thread=None;
+        let mut hear=now;
+        let mut start=now;
+        let mut replied=None;
+        let (want,expires)=match op {
+            "offer.post"=>(s.targets["want"].clone(),add(s.numbers["minutes"])?),
+            "offer.cancel"|"offer.renew"=>{
+                let o=old.filter(|o|o.maker==id).ok_or(DENIED)?;
+                if op=="offer.cancel"{
+                    self.metrics.cancelled+=1;
+                    self.close_word(&o.id);
+                }else{
+                    if o.party.is_some(){return Err("why_word_not_renewable");}
+                    if o.place!=site{return Err("why_not_same_place");}
+                    if !self.ledger.goods.get(id).and_then(|m|m.get(&o.from)).is_some_and(|lot|lot.resource==o.give){return Err("why_not_enough");}
+                    self.handover(c,id,&o.from,o.qty)?;
+                    let expiry=add(s.numbers["minutes"])?;
+                    if expiry<=o.expires{return Err(INVALID);}
+                    let entry=self.offers.get_mut(&o.id).unwrap();
+                    self.book.remove(&self.actors,entry);
+                    entry.expires=expiry;
+                    self.book.add(&self.actors,entry);
+                    self.metrics.renew+=1;
+                    if self.metrics.trace.is_some(){eprintln!("EXCHANGE {}",json!([now,id,op,o.id,o.expires,expiry]));}
+                }
+                return Ok(json!({}));
+            }
+            "offer.accept"|"offer.counter"=>{
+                let o=old.as_ref().filter(|o|o.visible(id,&site,now) && o.maker!=id).ok_or(DENIED)?;
+                self.face(id,&o.maker)?;
+                let root=o.thread.clone().unwrap_or_else(||o.id.clone());
+                if op=="offer.accept"{
+                    let pay=self.payment(id,&o.want,o.want_qty).ok_or("why_not_enough")?;
+                    self.side(c,id,&pay,o.want_qty,&o.give,o.qty,false)?;
+                    self.side(c,&o.maker,&o.from,o.qty,&o.want,o.want_qty,true)?;
+                    let legs=[
+                        Leg{from:Source::Lot(o.maker.clone(),o.from.clone()),resource:o.give.clone(),qty:o.qty.into(),to:Some((id.into(),None))},
+                        Leg{from:Source::Lot(id.into(),pay),resource:o.want.clone(),qty:o.want_qty.into(),to:Some((o.maker.clone(),None))},
+                    ];
+                    self.ledger.post(c,&legs)?;
+                    self.remove_offer(&o.id);
+                    self.metrics.accept+=1;
+                    if self.metrics.trace.is_some(){eprintln!("EXCHANGE {}",json!([now,id,op,o.id,o.maker,o.give,o.qty,o.want,o.want_qty]));}
+                    self.exchange_news(c,id,&o.maker);
+                    for who in [id,o.maker.as_str()] {
+                        let recall=&mut self.actors.get_mut(who).unwrap().recall;
+                        recall.haggle.clear();
+                        recall.stall.clear();
+                        if recall.job.is_some_and(|j|j.seq==o.seq){recall.job=None;}
+                        let payment=c.items[&o.give].medium;
+                        if payment!=c.items[&o.want].medium{
+                            let (item,pieces,currency,amount)=if payment{(&o.want,o.want_qty,&o.give,o.qty)}else{(&o.give,o.qty,&o.want,o.want_qty)};
+                            recall.deals.push(crate::memory::Deal{site:c.geo.by_name[&site],minute:now,sold:(who==o.maker)!=payment,
+                                item:item.clone(),pieces,currency:currency.clone(),amount});
+                        }
+                        if who==o.maker&&self.actors[id].autonomous.is_some()&&!c.items[&o.want].medium{
+                            self.wake(who,now+1);
+                        }
+                    }
+                    return Ok(json!({"qty":o.qty,"wantQty":o.want_qty}));
+                }
+                if !self.can_answer(id,&o.maker){return Err(DENIED);}
+                start=if o.party.is_none(){o.words.iter().find(|w|w.speaker==self.actors.id(id)).map_or(now,|w|w.began)}else{o.start};
+                replied=Some((o.qty,o.want_qty));
+                party=Some(o.maker.clone());
+                thread=Some(root);
+                hear=add(c.parameters.turn)?;
+                (o.give.clone(),add(2*c.parameters.turn)?)
+            }
+            _=>return Err(INVALID)
+        };
+        let (holder,key)=s.lot.as_ref().filter(|(holder,_)|holder==id).ok_or(DENIED)?;
+        let lot=self.ledger.goods.get(holder).and_then(|row|row.get(key)).ok_or(DENIED)?;
+        let qty=s.numbers["qty"];
+        let want_qty=s.numbers["wantQty"];
+        self.handover(c,holder,key,qty)?;
+        if want_qty<1 || lot.resource==want || !c.items.get(&want).is_some_and(|i|i.trade){return Err(DENIED);}
+        if old.as_ref().is_some_and(|o|o.want!=lot.resource){return Err(DENIED);}
+        let give=lot.resource.clone();
+        if let Some(o)=old.as_ref().filter(|o|o.party.as_deref()==Some(id)){self.close_word(&o.id);}
+        if let Some(root)=thread.as_ref().and_then(|k|self.offers.get_mut(k)).filter(|root|root.maker!=id){
+            let speaker=self.actors.id(id);
+            let word=Word{speaker,began:start,qty,want:want_qty,paused:false};
+            if let Some(w)=root.words.iter_mut().find(|w|w.speaker==speaker){*w=word;}
+            else{root.words.push(word);}
+        }
+        self.offer_seq+=1;
+        let tag=format!("offer_{}",self.offer_seq);
+        let offer=Offer{pair:Some(GoodsPair::new(c,&give,&want)),publisher:Default::default(),checked:Default::default(),
+            words:Vec::new(),seq:self.offer_seq,id:tag.clone(),place:site.clone(),maker:id.into(),from:key.clone(),give,qty,
+            want,want_qty,party:party.clone(),thread,hear,start,replied,previous:old.as_ref().and_then(|o|o.replied),expires};
+        if let Some(previous)=&old{
+            if previous.party.is_none(){
+                self.actors.get_mut(id).unwrap().recall.haggle.push(crate::memory::Bargain{
+                    site:c.geo.by_name[&site],offered:previous.give.clone(),wanted:previous.want.clone(),
+                    qty:previous.qty,cost:previous.want_qty,minute:now});
+            }
+        }
+        if self.metrics.trace.is_some(){
+            eprintln!("EXCHANGE {}",json!([now,id,op,offer.id,offer.party,offer.give,qty,offer.want,want_qty,hear,expires,offer.thread]));
+        }
+        self.book.add(&self.actors,&offer);
+        self.offers.insert(tag,offer);
+        self.metrics.peak_open=self.metrics.peak_open.max(self.offers.len());
+        if party.is_some(){self.metrics.counter+=1;}else{self.metrics.post+=1;}
+        Ok(json!({}))
+    }
+}

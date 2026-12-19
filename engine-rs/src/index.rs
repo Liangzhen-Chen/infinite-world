@@ -1,0 +1,177 @@
+use crate::{body::Table, data::{County,Source},game::Actor};
+use serde::{Serialize,Serializer};
+use std::ops::{Index,IndexMut};
+
+#[derive(Copy,Clone,PartialEq,Eq,PartialOrd,Ord,Serialize,Debug,serde::Deserialize)]
+pub struct Person(pub usize);
+#[derive(Copy,Clone,PartialEq,Eq,PartialOrd,Ord,Serialize,Debug,serde::Deserialize)]
+pub struct Site(pub usize);
+#[derive(Copy,Clone,PartialEq,Eq,PartialOrd,Ord,Serialize,Debug,serde::Deserialize)]
+pub struct Tap(pub usize);
+
+#[derive(Default)]
+pub struct Population{
+    rows:Vec<Actor>,
+    names:Vec<String>,
+    lookup:Table<Person>,
+    recent:std::cell::Cell<Option<Person>>,
+}
+impl Population{
+    pub fn ids(&self)->impl Iterator<Item=Person>+use<> {(0..self.rows.len()).map(Person)}
+    pub fn is_empty(&self)->bool{self.rows.is_empty()}
+    // 同一人结算和开工会连续穿过菜单、账本与观察入口。索引只做名称到行号的映射，不缓存任何可变状态。
+    fn locate(&self,name:&str)->Option<Person>{
+        if let Some(i)=self.recent.get(){
+            if self.names[i.0]==name{return Some(i);}
+        }
+        let i=*self.lookup.get(name)?;
+        self.recent.set(Some(i));
+        Some(i)
+    }
+    pub fn find(&self,id:&str)->Option<&Actor>{self.rows.get(self.locate(id)?.0)}
+    pub fn get_mut(&mut self,id:&str)->Option<&mut Actor>{
+        let p=self.locate(id)?;
+        self.rows.get_mut(p.0)
+    }
+    pub fn id(&self,id:&str)->Person{self.locate(id).expect("unknown actor")}
+    pub fn name(&self,id:Person)->&str{&self.names[id.0]}
+}
+impl From<Table<Actor>> for Population{
+    fn from(people:Table<Actor>)->Self{
+        let (names,rows):(Vec<_>,Vec<_>)=people.into_iter().unzip();
+        let lookup=names.iter().enumerate().map(|(i,n)|(n.clone(),Person(i))).collect();
+        Self{names,rows,lookup,recent:Default::default()}
+    }
+}
+impl Index<Person> for Population{
+    type Output=Actor;
+    fn index(&self,i:Person)->&Actor{&self.rows[i.0]}
+}
+impl IndexMut<Person> for Population{
+    fn index_mut(&mut self,i:Person)->&mut Actor{&mut self.rows[i.0]}
+}
+impl Index<&str> for Population{
+    type Output=Actor;
+    fn index(&self,id:&str)->&Actor{&self[self.id(id)]}
+}
+impl Index<&String> for Population{
+    type Output=Actor;
+    fn index(&self,id:&String)->&Actor{&self[id.as_str()]}
+}
+impl Serialize for Population{
+    fn serialize<S:Serializer>(&self,s:S)->Result<S::Ok,S::Error>{
+        s.collect_map(self.names.iter().zip(&self.rows))
+    }
+}
+
+// 静态拓扑只编译一次。这里只保存取用点与商品类型，余量必须在观察现场时从账本取得。
+#[derive(Default)]
+pub struct Geography{
+    pub names:Vec<String>,
+    pub by_name:Table<Site>,
+    pub adjacent:Vec<Vec<Site>>,
+    pub nearby:Vec<Vec<Tap>>,
+    pub direct:Vec<Vec<Tap>>,
+    pub town:Vec<Option<Site>>,
+    pub equipped:Vec<bool>,
+    pub tools:Vec<Vec<String>>,
+    pub chain:Vec<Vec<Site>>,
+    pub sources:Vec<(Site,Source)>,
+}
+
+impl Geography{
+    pub fn name(&self,site:Site)->&str{&self.names[site.0]}
+    pub fn source(&self,id:Tap)->(&str,&Source){
+        let (site,s)=&self.sources[id.0];
+        (self.name(*site),s)
+    }
+    pub fn compile(c:&County)->Self{
+        let names:Vec<_>=c.places.keys().cloned().collect();
+        let by_name:Table<_>=names.iter().enumerate().map(|(i,n)|(n.clone(),Site(i))).collect();
+        let mut direct=vec![vec![];names.len()];
+        let mut sources=Vec::new();
+        for (place,rows) in &c.sources{
+            let site=by_name[place];
+            for row in rows{
+                direct[site.0].push(Tap(sources.len()));
+                sources.push((site,row.clone()));
+            }
+        }
+        let mut adjacent=vec![];
+        let mut nearby=vec![];
+        for (k,p) in &c.places{
+            let mut access=vec![by_name[k]];
+            if let Some(town)=p.town.as_ref().filter(|t|p.landmark||*t==k){
+                access.extend(c.public[town].iter().filter_map(|n|by_name.get(n).copied()));
+            }
+            adjacent.push(access);
+            nearby.push(p.points.iter().filter_map(|n|by_name.get(n)).flat_map(|site|direct[site.0].iter().copied()).collect());
+        }
+        let town=c.places.values().map(|p|p.town.as_ref().and_then(|k|by_name.get(k).copied())).collect();
+        let equipped=c.places.values().map(|p|!p.tools.is_empty()).collect();
+        let tools=c.places.values().map(|p|p.tools.clone()).collect();
+        let chain=c.places.values().map(|p|p.chain.iter().filter_map(|k|by_name.get(k).copied()).collect()).collect();
+        Self{names,by_name,adjacent,nearby,direct,sources,town,equipped,tools,chain}
+    }
+}
+impl<'de> serde::Deserialize<'de> for Population{
+    fn deserialize<D:serde::Deserializer<'de>>(input:D)->Result<Self,D::Error>{
+        let people:Table<Actor>=serde::Deserialize::deserialize(input)?;
+        Ok(people.into())
+    }
+}
+
+
+#[derive(Copy,Clone,PartialEq,Eq,PartialOrd,Ord,Serialize,Debug,serde::Deserialize)]
+pub struct Good(pub usize);
+
+#[derive(Default)]
+pub struct Products{
+    pub names:Vec<String>,
+    pub id:Table<Good>,
+    pub drawn:Vec<bool>,
+    pub made:Vec<bool>,
+    pub solid:Vec<bool>,
+    pub medium:Vec<bool>,
+    // 原始补给量只由物种和物品决定。本人当刻储备仍参与每次定点除法。
+    pub supply:Table<Vec<(String,Vec<i64>)>>,
+    vessel:Vec<bool>,
+    pub physical:Table<Good>,
+}
+
+impl Products{
+    pub fn compile(c:&County)->Self{
+        let names:Vec<_>=c.items.keys().cloned().collect();
+        let id:Table<Good>=names.iter().enumerate().map(|(k,n)|(n.clone(),Good(k))).collect();
+        let mut drawn=vec![false;names.len()];
+        let mut vessel=drawn.clone();
+        let mut made=drawn.clone();
+        let mut solid=drawn.clone();
+        for out in c.recipes.values().flat_map(|r|&r.outputs){
+            if let Some(g)=id.get(&out.resource){made[g.0]=true;}
+        }
+        for source in c.sources.values().flatten(){
+            let Some(g)=id.get(&source.product) else{continue};
+            drawn[g.0]=true;
+            vessel[g.0]|=source.vessel;
+            solid[g.0]|=!source.vessel;
+        }
+        let physical=names.iter().enumerate().map(|(k,n)|(c.items[n].item.clone(),Good(k))).collect();
+        let medium=c.items.values().map(|it|it.medium).collect();
+        let mut supply=Table::new();
+        for r in c.residents.values(){
+            let species=&r.body.species;
+            if supply.contains_key(species){continue;}
+            let rows=r.body.needs.iter().map(|n|{
+                let qty=c.items.values().map(|it|it.supply[species].get(&n.id).copied().unwrap_or(0)).collect();
+                (n.id.clone(),qty)
+            }).collect();
+            supply.insert(species.clone(),rows);
+        }
+        Self{names,id,drawn,solid,made,vessel,physical,medium,supply}
+    }
+    pub fn needs_vessel(&self,name:&str)->bool{
+        self.id.get(name).is_some_and(|g|self.vessel[g.0])
+    }
+    pub fn name(&self,g:Good)->&str{&self.names[g.0]}
+}
