@@ -20,3 +20,5 @@ mod memory;
 mod practice;
 #[cfg(test)]
 mod regression;
+#[cfg(test)]
+mod accounting;

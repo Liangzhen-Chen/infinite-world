@@ -21,9 +21,19 @@ jobs:
           node-version: '24'
       - run: npm ci --prefix ..
       - run: node offline/day0.mjs
-      - run: cargo test --release --locked
+      - run: cargo test --release --locked -- --show-output
+        env:
+          COUNTY_AUDIT_STATE: ${{ runner.temp }}/minute-state.json
       - run: cargo build --release --locked
-      - run: node --test tests/protocol.mjs
+      - run: |
+          mkdir "$TMPDIR"
+          node --test tests/protocol.mjs
+        env:
+          TMPDIR: ${{ runner.temp }}/protocol
+      - run: node offline/check-day.mjs
+        env:
+          COUNTY_AUDIT_STATE: ${{ runner.temp }}/minute-state.json
+          COUNTY_PROTOCOL_TEMP: ${{ runner.temp }}/protocol
       - run: node offline/inspect.mjs
       - run: npm run typecheck --prefix ..
       - uses: actions/upload-artifact@v4
