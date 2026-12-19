@@ -1,0 +1,253 @@
+use crate::{data::County, day0::{Day0, digest, rule}, game::Game, wire::{rejected, valid}};
+use serde_json::{json, Value};
+#[cfg(test)]
+mod digestion;
+#[cfg(test)]
+mod negotiation;
+mod checkpoint;
+#[cfg(test)]
+mod review;
+#[cfg(test)]
+mod fault;
+#[cfg(test)]
+mod listings;
+use std::{fs, io::Write, path::PathBuf};
+
+const FORMAT: &str = "E-WIRE-ENVELOPE";
+const FAULT: &str = "E-ENGINE-FAULT";
+const CORRUPT: &str = "E-SAVE-SHARD-DIGEST";
+const MISMATCH: &str = "E-SAVE-RULES-MISMATCH";
+const SIZE: &str = "E-SAVE-IMPORT-SIZE";
+const SLOT: &str = "E-SAVE-SLOT-INVALID";
+const NO_SAVE: &str = "E-SAVE-EMPTY";
+type Rpc = Result<Value, (i32, &'static str)>;
+
+pub struct Session {
+    d: Day0,
+    data: County,
+    game: Game,
+    slots: i64,
+    limit: u64,
+    root: PathBuf,
+    controls:std::collections::BTreeSet<String>,
+    metrics:bool,
+    // 会话外的故障记录绝不进入存档。仅记录最后可信的请求边界。
+    fault:Option<(i64,usize)>,
+}
+
+impl Session {
+    pub fn open(mut d: Day0, root: PathBuf) -> Result<Self, Box<dyn std::error::Error>> {
+        let data = County::take(&mut d)?;
+        let slots = rule(&d.rules, "host", "saveSlotCount")?.as_i64().ok_or(SLOT)?;
+        let limit = rule(&d.rules, "host", "saveImportMaxBytes")?.as_u64().ok_or(SIZE)?;
+        if slots <= 0 || limit == 0 { return Err("invalid host limits".into()); }
+        Ok(Self {game: Game::new(&data), d, data, root, slots, limit,fault:None,controls:Default::default(),metrics:std::env::var_os("COUNTY_METRICS").is_some()})
+    }
+
+    // 仅本地宿主可指定席位。网页 wire-v1 请求不能自选主体。
+    pub fn configure(&mut self,params:&Value)->Result<(),(i32,&'static str)>{
+        let bad=(-32602,"Invalid session creation");
+        if params==&json!({}){return Ok(());}
+        if params.as_object().is_none_or(|o|o.len()!=1){return Err(bad);}
+        let ids=params["seats"].as_array().ok_or(bad)?;
+        let seats=ids.iter().map(|v|v.as_str().map(str::to_owned).ok_or(bad))
+            .collect::<Result<std::collections::BTreeSet<_>,_>>()?;
+        if seats.len()!=ids.len(){return Err(bad);}
+        self.game.resident_start(&self.data,seats.clone()).map_err(|_|bad)?;
+        self.controls=seats;
+        Ok(())
+    }
+
+    pub fn contract(&self) -> Value {
+        let kernel: Table = self.d.rules["kernelConstants"]["rows"].as_array().unwrap().iter()
+            .map(|row| (row["key"].as_str().unwrap().to_owned(), row["value"].clone())).collect();
+        let opening:Vec<_>=self.d.initial.opening.iter().filter_map(|row|row["act"].as_str()).collect();
+        json!({"wire":self.d.wire,"kernelConstants":kernel,"maxBodyBytes":self.limit,"opening":opening})
+    }
+
+    pub fn dispatch(&mut self, method: &str, params: Value) -> Rpc {
+        let body=&params["body"];
+        let load=method=="act" && params["route"]=="menu" && body["payload"]=="act" && body["save"]=="load";
+        let failed=||Ok(json!({"result":"error","code":FAULT}));
+        if self.fault.is_some() && !load{return failed();}
+        let boundary=(self.game.minute,self.game.seq());
+        let answer=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||self.request(method,params)));
+        match answer{
+            Ok(out) if !self.game.panicked=>{
+                if load && out.as_ref().is_ok_and(|v|v["result"]=="ok" && v["save"].is_object()){
+                    self.fault=None;
+                }
+                out
+            }
+            Err(_) if method=="snapshot"=>Ok(json!({"result":"error","code":FAULT,"stateSeq":boundary.1})),
+            _=>{
+                // 包括调度层已捕获的 panic。销毁整个可变世界，禁止把部分过账的状态用于查看或存盘。
+                self.fault.get_or_insert(boundary);
+                self.game=Game::new(&self.data);
+                eprintln!("session stopped after {method} fault, last trusted boundary {:?}",self.fault);
+                failed()
+            }
+        }
+    }
+
+    fn request(&mut self,method:&str,params:Value)->Rpc{
+        let bad = (-32602, "Invalid params");
+        let result = match method {
+            "snapshot" | "act" => {
+                let route = params["route"].as_str().ok_or(bad)?;
+                let body = &params["body"];
+                let seat=params.get("seat").map(|v|v.as_str().ok_or(bad)).transpose()?;
+                if seat.is_some_and(|id|!self.controls.contains(id)){return Ok(rejected("E-DISPLAY-SUBJECT"));}
+                let schema = match route {
+                    "menu" => "wire-up-menu-v1",
+                    "save_export" => "wire-up-save-v1",
+                    "save_import" => "wire-up-import-v1",
+                    _ => return Err(bad),
+                };
+                if !valid(&self.d.wire, schema, body) || (method == "snapshot") != (body["payload"] == "ui") {
+                    return Ok(rejected(FORMAT));
+                }
+                if route != "menu" || body.get("save").is_some() {
+                    match self.storage(route, body) {
+                        Ok(v) if route == "save_export" => return Ok(v),
+                        Ok(v) => v,
+                        Err(code) => rejected(code)
+                    }
+                } else if body["payload"] == "ui" {
+                    self.game.snapshot_as(&self.data, &self.d.initial.opening, body,seat)
+                } else if body["payload"] == "report" {
+                    if self.data.errors.iter().any(|id| body["code"] == *id) { json!({"result":"received"}) }
+                    else { rejected(FORMAT) }
+                } else if body.get("saveSlot").is_some() || (body.get("act").is_none() && body.get("actionId").is_none()) {
+                    rejected(FORMAT)
+                } else {
+                    self.game.act_as(&self.data, &self.d.initial.opening, body,seat)
+                }
+            }
+            "step" => {
+                let minutes = params["minutes"].as_i64().ok_or(bad)?;
+                if !(1..=self.data.day).contains(&minutes) || params.as_object().is_none_or(|o| o.len()!=1) {
+                    return Err(bad);
+                }
+                let tracing=self.metrics&&std::env::var_os("COUNTY_TRACE").is_some();
+                if self.metrics{
+                    self.game.metrics=Default::default();
+                    self.game.metrics.peak_open=self.game.offers.len();
+                    if tracing{
+                        self.game.metrics.trace=Some(vec![]);
+                        if let Ok(ids)=std::env::var("COUNTY_FOCUS"){
+                            self.game.metrics.focus=ids.split(',').map(str::to_owned).collect();
+                        }
+                    }
+                }
+                let profile=crate::phases::begin(self.metrics&&std::env::var_os("COUNTY_PROFILE").is_some());
+                if profile.is_some(){self.game.metrics.storage=Some(Vec::new());}
+                let before=self.game.minute;
+                let receipt=self.game.step(&self.data, minutes);
+                if self.metrics{
+                    let mut timing=crate::phases::finish(profile);
+                    if let Some(rows)=self.game.metrics.storage.take(){
+                        for row in rows{eprintln!("PICKUP {}",json!(row));}
+                    }
+                    if let Some(profile)=&mut timing{profile["size"]=self.game.footprint(&self.data);}
+                    eprintln!("COUNTY {}",json!({"from":before,"to":self.game.minute,"counts":self.game.metrics,"profile":timing}));
+                    if let Some(rows)=self.game.metrics.trace.take(){
+                        for row in rows{eprintln!("DECISION {row}");}
+                    }
+                }
+                receipt
+            }
+            _ => return Err((-32601, "Method not found")),
+        };
+        if !valid(&self.d.wire, "reply-result-v1", &result) {
+            eprintln!("wire-v1 reply validation failed for {method} at minute {}",self.game.minute);
+            for (key,v) in result.as_object().unwrap(){
+                let piece=json!({"result":result["result"],(key):v});
+                if !valid(&self.d.wire, "reply-result-v1",&piece){eprintln!("invalid field {key}");}
+            }
+            return Err((-32603, "Invalid reply"));
+        }
+        Ok(result)
+    }
+
+    fn encode(&self, game: &Game, slot: i64) -> Result<String, &'static str> {
+        let shard = serde_json::to_string(game).map_err(|_| CORRUPT)?;
+        let hash = digest(&shard);
+        let manifest = json!({"slot":slot, "clockMinute":game.minute, "version":env!("CARGO_PKG_VERSION"),
+            "world": self.d.manifest.world_digest, "day0":self.d.manifest.state_digest,
+            "seed":self.d.manifest.seed,"shardDigests":{"state":hash}});
+        let shards=json!({(hash):shard});
+        let package = json!({"format":self.d.wire["exportFormat"],"manifest":manifest,"shards":shards});
+        let text = package.to_string();
+        let overhead = json!({"slot":self.slots,"bytes":""}).to_string().len() as u64;
+        if (text.len() as u64).div_ceil(3) * 4 + overhead > self.limit { return Err(SIZE); }
+        Ok(text)
+    }
+
+    fn restore(&self, text: &str) -> Result<Game, &'static str> {
+        if text.len() as u64 > self.limit { return Err(SIZE); }
+        let pack: Value = serde_json::from_str(text).map_err(|_| CORRUPT)?;
+        let m = &pack["manifest"];
+        if pack["format"] != self.d.wire["exportFormat"] { return Err(CORRUPT); }
+        if m["version"] != env!("CARGO_PKG_VERSION") || m["world"] != self.d.manifest.world_digest
+            || m["day0"] != self.d.manifest.state_digest || m["seed"] != self.d.manifest.seed {
+            return Err(MISMATCH);
+        }
+        let slot = self.slot(&m["slot"])?;
+        let hash = m["shardDigests"]["state"].as_str().ok_or(CORRUPT)?;
+        let shard = pack["shards"][hash].as_str().ok_or(CORRUPT)?;
+        if digest(shard) != hash { return Err(CORRUPT); }
+        let persisted:Game=serde_json::from_str(shard).map_err(|_|CORRUPT)?;
+        let fresh=self.checked_state(persisted)?;
+        if fresh.birth.is_none()&&fresh.seats!=self.controls||fresh.birth.is_some()&&!self.controls.is_empty(){return Err(CORRUPT);}
+        if self.encode(&fresh, slot)? != text { return Err(CORRUPT); }
+        Ok(fresh)
+    }
+
+    fn slot(&self, v: &Value) -> Result<i64, &'static str> {
+        v.as_i64().filter(|n| (0..self.slots).contains(n)).ok_or(SLOT)
+    }
+
+    fn storage(&mut self, route: &str, body: &Value) -> Result<Value, &'static str> {
+        let op = if route == "menu" {
+            if body.as_object().is_none_or(|o| o.len() != 3) || body.get("saveSlot").is_none() { return Err(FORMAT); }
+            body["save"].as_str().ok_or(FORMAT)?
+        } else { route };
+        let slot = self.slot(&body[if route == "menu" { "saveSlot" } else { "slot" }])?;
+        let path = self.root.join(format!("{slot}.json"));
+        let clock = match op {
+            "save" | "save_import" => {
+                let loaded = if op == "save_import" {
+                    Some(self.restore(body["bytes"].as_str().ok_or(CORRUPT)?)?)
+                } else { None };
+                let source = loaded.as_ref().unwrap_or(&self.game);
+                let bytes = self.encode(source, slot)?;
+                const WRITE:&str="E-SAVE-WRITE-FAIL";
+                fs::create_dir_all(&self.root).map_err(|_| WRITE)?;
+                let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+                let mut file = fs::File::create_new(&tmp).map_err(|_| WRITE)?;
+                let write = file.write_all(bytes.as_bytes()).and_then(|_| file.sync_all());
+                drop(file);
+                if write.and_then(|_| fs::rename(&tmp, path)).is_err() {
+                    let _ = fs::remove_file(tmp);
+                    return Err(WRITE);
+                }
+                source.minute
+            }
+            "load" | "save_export" => {
+                let meta = fs::symlink_metadata(&path).map_err(|_| NO_SAVE)?;
+                if !meta.is_file() || meta.len() > self.limit { return Err(CORRUPT); }
+                let bytes = fs::read_to_string(path).map_err(|_| CORRUPT)?;
+                let restored = self.restore(&bytes)?;
+                if serde_json::from_str::<Value>(&bytes).map_err(|_|CORRUPT)?["manifest"]["slot"]!=slot{return Err(CORRUPT);}
+                if op == "save_export" { return Ok(json!({"bytes":bytes})); }
+                self.game = restored;
+                self.game.minute
+            }
+            _ => return Err(FORMAT),
+        };
+        Ok(json!({"result":"ok","save":{"slot":slot,"clockMinute":clock}}))
+    }
+}
+
+type Table = serde_json::Map<String, Value>;

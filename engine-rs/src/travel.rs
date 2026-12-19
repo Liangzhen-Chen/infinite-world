@@ -1,0 +1,244 @@
+use crate::{data::{County,Cell},day0::digest,index::Site,ledger::{Refusal,DENIED,UNKNOWN}};
+use std::{cmp::Reverse,collections::{BinaryHeap,BTreeMap,BTreeSet}};
+use sha2::{Digest,Sha256};
+
+#[derive(Default)]
+pub struct Ground {
+    regions:BTreeMap<[i64;3],Site>,
+    buildings:BTreeSet<[i64;3]>,
+    distances:std::cell::RefCell<Distances>,
+    // 每对地点只保留最近一个起点格的静态几何。步速和当日路况仍在每次估时读取。
+    segments:std::cell::RefCell<Vec<Vec<(Site,Segment)>>>,
+}
+
+struct Segment{start:[i64;3],landing:Cell,metres_before_end:Option<i64>}
+
+#[derive(Default)]
+struct Distances{
+    day:i64,
+    // 只存静态路网的当日里程。居民的起点格、负重、认知与实际落点不共享。
+    pairs:BTreeMap<(Site,Site),Result<i64,Refusal>>,
+}
+impl Ground {
+    pub(crate) fn segment_count(&self)->usize{self.segments.borrow().iter().map(Vec::len).sum()}
+    pub fn compile(c:&mut County)->Self {
+        let mut g=Self::default();
+        g.segments.get_mut().resize_with(c.geo.names.len(),Vec::new);
+        for (name,p) in &mut c.places{
+            for key in std::mem::take(&mut p.dry){g.regions.insert(key,c.geo.by_name[name]);}
+            for b in std::mem::take(&mut p.blocked){g.buildings.insert([b.w,b.x,b.y]);}
+        }
+        g
+    }
+}
+
+struct Line<'a>{from:&'a Cell,to:&'a Cell,squared:i128}
+impl Line<'_>{
+    fn metres(&self)->i128{self.squared.isqrt()}
+    fn spot(&self,c:&County,town:&str,dest:&str,walked:i128)->Option<(String,Cell)>{
+        let a=self.from;
+        let (dx,dy)=(self.to.x-a.x,self.to.y-a.y);
+        let steps=dx.abs().max(dy.abs());
+        let length=self.metres();
+        if steps==0||length==0{return None;}
+        let reached=steps as i128*walked.min(length)/length;
+        let region=|x:i64|(x*c.parameters.metre).div_euclid(c.parameters.region);
+        for k in (1..=reached).rev(){
+            let along=|d:i64|(d as i128*k/steps as i128) as i64;
+            let (x,y)=(a.x+along(dx),a.y+along(dy));
+            if c.outdoors.buildings.contains(&[a.w,x,y]){continue;}
+            let Some(&site)=c.outdoors.regions.get(&[a.w,region(x),region(y)]) else{continue};
+            let name=c.geo.name(site);
+            let p=&c.places[name];
+            if p.town.as_deref()==Some(town)&&!p.chain.iter().any(|s|s==dest){
+                return Some((name.into(),Cell{w:a.w,x,y}));
+            }
+        }
+        None
+    }
+}
+
+impl County{
+    pub fn arrive(&self,id:&str,place:&str,minute:i64)->Result<Cell,Refusal>{
+        let candidates=&self.places.get(place).ok_or(UNKNOWN)?.targets;
+        if let [(cell,_)]=candidates.as_slice(){return Ok(cell.clone());}
+        let seed=digest(format!("{}|travel|{id}|{minute}|pos_land",self.seed));
+        let key=Sha256::new().chain_update(seed).chain_update("|");
+        candidates.iter().min_by_key(|(_,part)|key.clone().chain_update(part).finalize())
+            .map(|(p,_)|p.clone()).ok_or("E-GRID-LAND-UNKNOWN")
+    }
+
+    fn line<'a>(&'a self,a:&'a Cell,dest:&str)->Result<Line<'a>,Refusal>{
+        let place=self.places.get(dest).ok_or(DENIED)?;
+        let square=|b:&Cell|i128::from(a.x-b.x).pow(2)+i128::from(a.y-b.y).pow(2);
+        let b=if place.cells.is_empty(){place.anchor.as_ref()}else{
+            place.cells.iter().filter(|b|b.w==a.w).min_by_key(|b|square(b))
+        }.filter(|b|b.w==a.w).ok_or(DENIED)?;
+        Ok(Line{from:a,to:b,squared:square(b)*i128::from(self.parameters.metre).pow(2)})
+    }
+
+    // 同长时先出队地点编号较小者，后来的等长候选不能覆盖前驱。里程沿路径累积再转定点米。
+    fn road<'a>(&'a self,start:&'a str,end:&str,at:i64)->Result<Vec<(&'a str,i128)>,Refusal>{
+        let mut best=BTreeMap::from([(start,(0i128,None))]);
+        let mut queue=BinaryHeap::from([Reverse((0i128,start))]);
+        while let Some(Reverse((length,here)))=queue.pop(){
+            if length!=best[here].0{continue;}
+            if here==end{
+                let mut path=vec![];
+                let mut node=Some(here);
+                while let Some(h)=node{
+                    let (n,parent)=best[h];
+                    path.push((h,n*self.parameters.km as i128/self.scale as i128));
+                    node=parent;
+                }
+                path.reverse();
+                return Ok(path);
+            }
+            for edge in &self.parameters.roads{
+                let to=if edge.from==here{edge.to.as_str()}else if edge.to==here{edge.from.as_str()}else{continue};
+                let next=length+edge.length as i128;
+                if best.get(to).is_some_and(|(d,_)|*d<=next){continue;}
+                if !edge.closed.is_empty(){
+                    let order=|site|self.season(site,at/self.day).and_then(|(_,row)|row["order"].as_i64());
+                    let (Some(a),Some(b))=(order(here),order(to)) else{continue};
+                    if edge.closed.contains(&a)||edge.closed.contains(&b){continue;}
+                }
+                best.insert(to,(next,Some(here)));
+                queue.push(Reverse((next,to)));
+            }
+        }
+        Err(DENIED)
+    }
+
+    fn town(&self,name:&str)->Result<&str,Refusal>{
+        self.places.get(name).and_then(|p|p.town.as_deref()).ok_or(DENIED)
+    }
+
+    fn segment(&self,from:Site,pos:&Cell,to:Site,speed:i64)->Result<(i64,Cell),Refusal>{
+        let start=[pos.w,pos.x,pos.y];
+        let mut segments=self.outdoors.segments.borrow_mut();
+        let row=&mut segments[from.0];
+        let build=||->Result<Segment,Refusal>{
+            let line=self.line(pos,self.geo.name(to))?;
+            let metres_before_end=(line.squared>0).then(||(line.squared-1).isqrt() as i64);
+            Ok(Segment{start,landing:line.to.clone(),metres_before_end})
+        };
+        let k=match row.binary_search_by_key(&to,|r|r.0){
+            Ok(k)=>{
+                if row[k].1.start!=start{row[k].1=build()?;}
+                k
+            }
+            Err(k)=>{row.insert(k,(to,build()?));k}
+        };
+        let s=&row[k].1;
+        let time=s.metres_before_end.map_or(0,|m|m/speed+1);
+        #[cfg(test)] {
+            let line=self.line(pos,self.geo.name(to))?;
+            assert_eq!(time,if line.squared==0{0}else{(line.squared-1).isqrt() as i64/speed+1});
+            assert_eq!([s.landing.w,s.landing.x,s.landing.y],[line.to.w,line.to.x,line.to.y]);
+        }
+        Ok((time,s.landing.clone()))
+    }
+
+    fn distance(&self,start:Site,end:Site,at:i64)->Result<i64,Refusal>{
+        let day=at/self.day;
+        let mut cache=self.outdoors.distances.borrow_mut();
+        if day!=cache.day{
+            cache.pairs.clear();
+            cache.day=day;
+        }
+        *cache.pairs.entry((start,end)).or_insert_with(||{
+            let path=self.road(self.geo.name(start),self.geo.name(end),at)?;
+            i64::try_from(path.last().ok_or(DENIED)?.1).map_err(|_|UNKNOWN)
+        })
+    }
+
+    // 决策投影已持有地点索引。同镇步行仍用人物当前格和实际负重，跨镇共用当日路网。
+    pub fn journey(&self,from:Site,pos:&Cell,to:Site,at:i64,speed:i64)->Result<(i64,Cell),Refusal>{
+        if from==to||speed<=0{return Err(DENIED);}
+        let origin=self.geo.town[from.0].ok_or(DENIED)?;
+        let end=self.geo.town[to.0].ok_or(DENIED)?;
+        if origin==end{
+            if self.geo.chain[from.0].contains(&to){return Ok((0,pos.clone()));}
+            return self.segment(from,pos,to,speed);
+        }
+        let road=self.distance(origin,end,at)?;
+        let gate=self.places[self.geo.name(end)].anchor.as_ref().ok_or(UNKNOWN)?;
+        let (into,landing)=if end==to{(0,gate.clone())}else{
+            self.segment(end,gate,to,speed)?
+        };
+        Ok((self.segment(from,pos,origin,speed)?.0+(road+speed-1)/speed+into,landing))
+    }
+
+    pub fn walk(&self,from:&str,pos:&Cell,to:&str,at:i64,speed:i64)->Result<(i64,Cell),Refusal>{
+        self.journey(*self.geo.by_name.get(from).ok_or(DENIED)?,pos,*self.geo.by_name.get(to).ok_or(DENIED)?,at,speed)
+    }
+
+    pub fn interrupted_walk(&self,id:&str,from:&str,pos:&Cell,to:&str,start:i64,now:i64,due:i64)
+        ->Result<Option<(String,Cell)>,Refusal>{
+        if now<=start||due<=start{return Ok(None);}
+        let arrived=|name:&str|self.arrive(id,name,now).map(|p|Some((name.into(),p)));
+        if now>=due{return arrived(to);}
+        let part=|n:i128|n*(now-start) as i128/(due-start) as i128;
+        let (home,far)=(self.town(from)?,self.town(to)?);
+        if home==far{
+            let local=self.line(pos,to)?;
+            return Ok(local.spot(self,home,to,part(local.metres())));
+        }
+        let path=self.road(home,far,start).map_err(|_|"E-DIM-STRUCT-FIELD")?;
+        let road=path.last().ok_or(UNKNOWN)?.1;
+        let out=self.line(pos,home)?;
+        let gate=self.places[far].anchor.as_ref().ok_or(UNKNOWN)?;
+        let into=if to==far{None}else{Some(self.line(gate,to)?)};
+        let walked=part(out.metres()+road+into.as_ref().map_or(0,Line::metres));
+        if walked<out.metres(){return Ok(out.spot(self,home,to,walked));}
+        let along=walked-out.metres();
+        if along>=road{
+            if let Some(p)=into.and_then(|line|line.spot(self,far,to,along-road)){return Ok(Some(p));}
+            return arrived(far);
+        }
+        let &(node,_)=path.iter().rev().find(|(name,d)|*d<=along&&(*name==home||self.town(name).is_ok())).ok_or(UNKNOWN)?;
+        arrived(node)
+    }
+}
+
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    use crate::day0::Day0;
+    use std::path::Path;
+
+    #[test]
+    fn road_closing_at_midnight_does_not_rewrite_departure(){
+        let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+        let mut c=County::take(&mut day).unwrap();
+        let edge=c.parameters.roads.iter().find(|edge|{
+            [&edge.from,&edge.to].iter().all(|&name|c.town(name)==Ok(name.as_str())
+                &&c.phases.contains_key(name)&&!c.places[name].targets.is_empty())
+        }).unwrap();
+        let (a,b)=(edge.from.clone(),edge.to.clone());
+        let year=&c.parameters.year;
+        let den=year["num"].as_i64().unwrap();
+        let num=den-year["den"].as_i64().unwrap();
+        for name in [&a,&b]{
+            c.phases.get_mut(name).unwrap()["value"]=serde_json::json!({"num":num,"den":den});
+        }
+        let closed=c.season(&a,1).unwrap().1["order"].as_i64().unwrap();
+        assert_ne!(c.season(&a,0).unwrap().1["order"],closed);
+        c.parameters.roads.retain(|r|(r.from==a&&r.to==b)||(r.from==b&&r.to==a));
+        for r in &mut c.parameters.roads{r.closed=vec![closed];}
+        let now=c.day;
+        let start=now-1;
+        let pos=c.arrive(&c.avatar,&a,start).unwrap();
+        let speed=c.residents.values().next().unwrap().body.speed;
+        let (duration,_)=c.walk(&a,&pos,&b,start,speed).unwrap();
+        assert!(duration>1);
+        assert!(c.walk(&a,&pos,&b,now,speed).is_err());
+        let spot=|at|c.interrupted_walk(&c.avatar,&a,&pos,&b,start,at,start+duration).unwrap();
+        assert!(spot(start).is_none());
+        assert_eq!(spot(now).unwrap().0,a);
+        assert_eq!(spot(start+duration).unwrap().0,b);
+        println!("ROAD {a} {b} departure={start} interruption={now} duration={duration} closed for new travel");
+    }
+}

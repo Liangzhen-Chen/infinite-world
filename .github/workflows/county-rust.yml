@@ -1,0 +1,164 @@
+name: County Rust
+on:
+  pull_request:
+    paths: ['engine-rs/**', 'tools/host/**', 'world/**', '.github/workflows/county-rust.yml']
+  workflow_dispatch:
+    inputs:
+      run_frozen_30d:
+        description: 另跑一次冻结 JS 的 30 天基准
+        type: boolean
+        required: false
+        default: false
+
+concurrency:
+  group: county-rust-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  county:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: engine-rs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --prefix ..
+      - run: node offline/day0.mjs
+      - run: node offline/opportunities.mjs
+      - run: node offline/order.mjs
+      - run: node offline/probe-order.mjs
+      - run: node offline/check-household.mjs
+      - run: node offline/compare-counter.mjs
+      - run: node offline/counter-sample.mjs
+      - run: node offline/cash-sale.mjs
+      # 冻结 JS 独立记录开工、摄入和拒绝，Rust 单测仅在整日模拟结束后读取预期。
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.13.1'
+      - run: node offline/frozen-cloud.mjs --days 1 2>&1 | tee "$RUNNER_TEMP/frozen-reports.log"
+        shell: bash
+        env:
+          COUNTY_TRACE: ${{ runner.temp }}/frozen-js.ndjson
+          COUNTY_JS_AUDIT: ${{ runner.temp }}/frozen-meals.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: cargo test --release --locked -- --show-output
+        env:
+          COUNTY_JS_AUDIT: ${{ runner.temp }}/frozen-meals.json
+          COUNTY_AUDIT_STATE: ${{ runner.temp }}/minute-state.json
+          COUNTY_DECISIONS: ${{ runner.temp }}/decisions.ndjson
+          COUNTY_DIGESTION: ${{ runner.temp }}/digestion.json
+      # check-day 还需要核对逐分钟核账原件。先在产出端封存文件摘要。
+      - run: sha256sum "$RUNNER_TEMP/minute-state.json" > "$RUNNER_TEMP/minute-state.json.sha256"
+      - run: cargo build --release --locked
+      - run: |
+          mkdir "$TMPDIR"
+          node --test tests/protocol.mjs
+        env:
+          TMPDIR: ${{ runner.temp }}/protocol
+      - run: node offline/check-day.mjs
+        env:
+          COUNTY_AUDIT_STATE: ${{ runner.temp }}/minute-state.json
+          COUNTY_PROTOCOL_TEMP: ${{ runner.temp }}/protocol
+      - run: node offline/inspect.mjs
+      - run: node offline/check-decisions.mjs | tee "$RUNNER_TEMP/choices.log"
+        shell: bash
+        env:
+          COUNTY_DECISIONS: ${{ runner.temp }}/decisions.ndjson
+      - run: node offline/check-digestion.mjs
+        env:
+          COUNTY_DECISIONS: ${{ runner.temp }}/decisions.ndjson
+          COUNTY_DIGESTION: ${{ runner.temp }}/digestion.json
+      - run: node offline/exact.mjs
+        env:
+          COUNTY_DECISIONS: ${{ runner.temp }}/decisions.ndjson
+          COUNTY_CHOICE: ${{ runner.temp }}/choices.log
+      - run: node offline/recovery.mjs
+      - run: node offline/craft-web.mjs
+      - run: node offline/birth.mjs
+      - run: node offline/play.mjs
+      - run: node offline/market.mjs
+      - run: node offline/limits.mjs
+      - run: node offline/transport.mjs
+      - run: npm run typecheck --prefix ..
+      - uses: actions/upload-artifact@v4
+        with:
+          name: county-lock
+          path: engine-rs/Cargo.lock
+      - run: node offline/first-difference.mjs "$RUNNER_TEMP/decisions.ndjson" "$RUNNER_TEMP/frozen-js.ndjson"
+        if: ${{ !cancelled() }}
+      - name: 复用当前开局和 release，分别采集计时、分段耗时和逐人轨迹
+        id: evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/evidence"
+          mkdir -p "$out"
+          {
+            lscpu
+            free -h
+            node -v
+            cargo --version
+            rustc --version
+            git rev-parse HEAD
+          } > "$out/00-sysinfo.log" 2>&1
+          cp target/day0/manifest.json "$out/"
+          gzip -c target/day0/state.json > "$out/state.json.gz"
+          unset COUNTY_PROFILE COUNTY_TRACE COUNTY_FOCUS
+          export IF_ENGINE=rust
+          node offline/cloud.mjs --through-day 10 > "$out/10.log" 2>&1
+          node offline/cloud.mjs --days 30 > "$out/30.log" 2>&1
+          node offline/cloud.mjs --days 90 > "$out/90.log" 2>&1
+          COUNTY_PROFILE=1 node offline/cloud.mjs --days 30 > "$out/profile-only.log" 2>&1
+          COUNTY_PROFILE=1 node offline/cloud.mjs --days 90 > "$out/profile-90.log" 2>&1
+          node offline/profile-growth.mjs "$out" > "$out/growth.log" 2>&1
+          members=$(node offline/check-provisions.mjs --members npc_bs_071_1 npc_bs_027_3)
+          COUNTY_TRACE=1 COUNTY_FOCUS=npc_bs_031_3,npc_bs_073_1,npc_bs_029_3,npc_bs_067_1,"$members" \
+            node offline/cloud.mjs --days 30 > "$out/trace.log" 2>&1
+          grep -E '^(FOCUS|EXCHANGE|JOB|INTERRUPT|PROPOSAL) ' "$out/trace.log" > "$out/detail.log"
+          gzip "$out/trace.log" "$out/detail.log"
+          node offline/panic-cloud.mjs > "$out/panic-cloud.log" 2>&1
+          node offline/check-motion.mjs "$out/trace.log.gz" > "$out/motion.log" 2>&1
+          node offline/check-provisions.mjs "$out/trace.log.gz" npc_bs_071_1 npc_bs_027_3 > "$out/provisions.log" 2>&1
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.evidence.outcome != 'skipped' }}
+        with:
+          name: county-30d-evidence
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: error
+
+  frozen-30d:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_frozen_30d }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: engine-rs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.13.1'
+      - run: npm ci --prefix ..
+      - run: node offline/day0.mjs
+      - name: 冻结 JS 30 天基准
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/frozen-30d"
+          mkdir -p "$out"
+          cp target/day0/manifest.json "$out/"
+          gzip -c target/day0/state.json > "$out/state.json.gz"
+          COUNTY_TRACE="$out/frozen-js.ndjson" node offline/frozen-cloud.mjs --days 30 > "$out/03-frozen-30d.log" 2>&1
+          gzip "$out/frozen-js.ndjson"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: county-frozen-js-30d
+          path: ${{ runner.temp }}/frozen-30d
+          if-no-files-found: error

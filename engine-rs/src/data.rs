@@ -1,0 +1,324 @@
+use crate::{body::{Body, Table, UNIT}, day0::{digest, Day0}, ledger::Lot};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Cell {
+    pub w: i64,
+    pub x: i64,
+    pub y: i64,
+}
+
+#[derive(Deserialize)]
+pub struct Place {
+    pub chain: Vec<String>,
+    pub town: Option<String>,
+    pub points: Vec<String>,
+    pub landmark: bool,
+    pub facility: Option<String>,
+    pub tools: Vec<String>,
+    pub anchor: Option<Cell>,
+    pub landing: Option<Cell>,
+    pub scheme: Option<String>,
+    pub cell: Option<String>,
+    pub cells: Vec<Cell>,
+    pub targets: Vec<(Cell,String)>,
+    pub dry: Vec<[i64;3]>,
+    pub blocked: Vec<Cell>,
+}
+
+#[derive(Clone, Deserialize)]
+pub struct Source {
+    pub unit: String,
+    pub kind: String,
+    pub stock: String,
+    pub product: String,
+    pub vessel: bool,
+    pub qty: String,
+}
+
+#[derive(Deserialize)]
+pub struct Item {
+    pub item: String,
+    pub mass: i64,
+    pub wet: Option<i64>,
+    pub supply: Table<Table<i64>>,
+    pub volumes: Table<i64>,
+    pub mass8:i64,
+    #[serde(rename="volumeParts")]
+    pub volume_parts:Table<Vec<[i64;2]>>,
+    pub fits: Table<Fit>,
+    pub classes: Vec<String>,
+    pub trade: bool,
+    pub medium: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub enum Fit { Count(i64), Missing(Unmeasured) }
+
+#[derive(Deserialize)]
+#[serde(rename_all="lowercase")]
+pub enum Unmeasured { Unknown }
+
+#[derive(Clone,Copy,PartialEq,Eq,Deserialize,Serialize)]
+#[serde(rename_all="lowercase")]
+pub enum Direction { Put, Pick, Wear, Doff, Takeout }
+
+#[derive(Deserialize)]
+pub struct Resident {
+    #[serde(default,rename="emptyCurrencies")]
+    pub empty_currencies:Vec<String>,
+    pub wants:Vec<(String,i64)>,
+    pub buffer:i64,
+    pub market:Option<String>,
+    pub body: Body,
+    pub place: String,
+    pub home: Option<String>,
+    pub pos: Cell,
+    pub known: Vec<String>,
+    pub memory: Value,
+    pub since: i64,
+    pub wake: Option<i64>,
+}
+
+#[derive(Deserialize)]
+pub struct Template {
+    pub subject:String,
+    pub spot:Cell,
+    pub body: Body,
+    pub lots: Vec<Lot>,
+    pub created: Value,
+}
+
+#[derive(Deserialize)]
+pub struct Method {
+    pub kinds: Vec<String>,
+    pub rate: i64,
+}
+
+#[derive(Deserialize)]
+pub struct Ingredient {
+    pub items: Vec<String>,
+    pub qty: i64,
+    pub consumed: bool,
+}
+
+#[derive(Deserialize)]
+pub struct Product {
+    pub resource: String,
+    pub qty: i64,
+    pub broken: Option<(String,i64)>,
+}
+
+#[derive(Deserialize)]
+pub struct Recipe {
+    pub inputs: Vec<Vec<Ingredient>>,
+    pub outputs: Vec<Product>,
+    pub skill: String,
+    pub minimum: i64,
+    pub minutes: i64,
+}
+
+#[derive(Deserialize)]
+pub struct Road {
+    pub from: String,
+    pub to: String,
+    pub length: i64,
+    pub closed: Vec<i64>,
+}
+
+#[derive(Deserialize)]
+pub struct Parameters {
+    pub history:i64,
+    pub directions:Table<Direction>,
+    pub roads: Vec<Road>,
+    pub metre: i64,
+    pub region: i64,
+    pub km: i64,
+    pub year: Value,
+    pub digits: usize,
+    pub stability: i64,
+    pub reinforce: i64,
+    pub emptying: crate::body::Emptying,
+    pub pace: Table<i64>,
+    pub speed: Vec<[i64;2]>,
+    pub motion: Table<crate::motion::Profile>,
+    pub mastery: Vec<[i64;2]>,
+    pub spill: Vec<[i64;2]>,
+    pub failure: Vec<[i64;2]>,
+    pub methods: Table<Method>,
+    pub max: Table<i64>,
+    pub stow: Value,
+    #[serde(skip)]
+    pub stow_minutes:i64,
+    pub outfit: Value,
+    pub turn: i64,
+    pub market: Market,
+    pub expiry: i64,
+    pub tick: i64,
+    pub seat: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all="camelCase")]
+pub struct Market{
+    pub period_days:i64,
+    pub open_minute:i64,
+    pub close_minute:i64,
+}
+impl Market{
+    pub fn hours(&self,minute:i64,day:i64)->(i64,Option<i64>){
+        let date=minute/day;
+        let held=date>=self.period_days && date%self.period_days==0;
+        let open=held && minute%day>=self.open_minute && minute%day<self.close_minute;
+        let next=if held&&minute%day<self.open_minute{date}else{(date/self.period_days+1)*self.period_days};
+        (next*day+self.open_minute,open.then_some(date*day+self.close_minute))
+    }
+}
+
+#[derive(Deserialize)]
+pub struct County {
+    pub growth:crate::growth::Growth,
+    pub learning:crate::practice::Learning,
+    pub at: i64,
+    pub day: i64,
+    // 仅兼容离线模板检查。运行时席位取自选定出身或宿主参数。
+    pub avatar: String,
+    pub births: Table<Table<Table<Table<Template>>>>,
+    pub scale: i64,
+    pub templates: Table<Table<Template>>,
+    pub homes: Table<Vec<String>>,
+    pub residents: Table<Resident>,
+    pub inventory: Vec<Lot>,
+    pub abandoned: std::collections::BTreeSet<String>,
+    pub items: Table<Item>,
+    pub sources: Table<Vec<Source>>,
+    pub places: Table<Place>,
+    pub recipes: Table<Recipe>,
+    pub phases: Table<Value>,
+    pub environment: Value,
+    pub reshape: Value,
+    pub parameters: Parameters,
+    pub usage:crate::wear::Usage,
+    pub measures: Value,
+    pub actions: Table<Value>,
+    pub effects: Table<Value>,
+    pub seasons: Table<Value>,
+    pub errors: Vec<String>,
+    #[serde(skip)]
+    pub seed: i64,
+    #[serde(skip)]
+    pub public:Table<std::collections::BTreeSet<String>>,
+    #[serde(skip)]
+    pub geo:crate::index::Geography,
+    #[serde(skip)]
+    pub products:crate::index::Products,
+    #[serde(skip)]
+    pub outdoors:crate::travel::Ground,
+    #[serde(skip)]
+    pub agent_names:std::collections::HashMap<String,usize>,
+}
+
+impl County {
+    pub fn birth(&self,choice:&Table<String>)->Option<&Template>{
+        self.births.get(choice.get("place")?)?.get(choice.get("lodge")?)?
+            .get(choice.get("species")?)?.get(choice.get("origin")?)
+    }
+
+    pub fn take(day: &mut Day0) -> Result<Self, Box<dyn std::error::Error>> {
+        let mut c: Self = serde_json::from_value(day.initial.county.take())?;
+        c.seed = day.manifest.seed;
+        // 与 graphOf 一致，地理表里还未落入地点树的端点不能作中转站。
+        c.parameters.roads.retain(|e|day.place_rows.contains(&e.from)&&day.place_rows.contains(&e.to));
+        if c.growth.people.len()!=c.residents.len(){return Err("growth profile coverage".into());}
+        for (index,p) in c.growth.people.iter().enumerate(){
+            let b=&mut c.residents.get_mut(&p.id).ok_or("unknown growth subject")?.body;
+            if b.profile.replace(index).is_some(){return Err("duplicate growth subject".into());}
+            let mut derived=b.clone();
+            c.growth.apply(&mut derived,c.at,None,c.scale);
+            if derived.mass!=b.mass||derived.capacity!=b.capacity||derived.stomach!=b.stomach||derived.needs!=b.needs{
+                return Err(format!("growth mismatch at opening {} mass={}/{} capacity={}/{} stomach={}/{} needs={:?} expected={:?}",
+                    p.id,derived.mass,b.mass,derived.capacity,b.capacity,derived.stomach,b.stomach,derived.needs,b.needs).into());
+            }
+        }
+        for (name,item) in &c.items{
+            if item.volume_parts.len()!=item.volumes.len()||item.volume_parts.values().flatten().any(|[w,d]|*w<0||*d<=0)
+                ||item.portion_volumes(1).any(|(key,n)|item.volumes.get(key).copied().map(i128::from)!=Some(n)){
+                return Err(format!("volume parts mismatch: {name}").into());
+            }
+        }
+        for (name,r) in &c.usage.rules{
+            if r.per<=0||r.qty<=0||c.items[name].mass as i128!=c.items[&r.into].mass as i128*r.qty as i128{
+                return Err("invalid wear or residue mass".into());
+            }
+        }
+        if c.usage.aged.values().any(|&(n,d)|n<=0||n>c.scale||d<0||d>c.at/c.day){return Err("invalid initial durability".into());}
+        for place in c.places.values(){
+            if let Some(town)=&place.town{
+                if !c.public.contains_key(town){c.public.insert(town.clone(),c.landmarks(town));}
+            }
+        }
+        c.geo=crate::index::Geography::compile(&c);
+        c.products=crate::index::Products::compile(&c);
+        c.outdoors=crate::travel::Ground::compile(&mut c);
+        let mut names:Vec<_>=c.residents.keys().cloned().chain(c.births.values().flat_map(|homes|homes.values())
+            .flat_map(|species|species.values()).flat_map(|origins|origins.values()).map(|t|t.subject.clone())).collect();
+        names.sort();
+        names.dedup();
+        c.agent_names=names.into_iter().enumerate().map(|(i,name)|(name,i)).collect();
+        c.parameters.stow_minutes=c.parameters.stow["minutes"].as_i64().filter(|t|*t>0).ok_or("missing stow duration")?;
+        let p = &c.parameters;
+        let records=&c.reshape["records"];
+        for key in ["cognition","activity"]{
+            let class=c.reshape[key].as_str().ok_or("missing record class")?;
+            let rule=&records[class];
+            if !matches!(rule["atTerminate"].as_str(),Some("hold"|"clear"|"keep"))
+                || (rule["atTerminate"]=="hold")!=rule.get("atRevive").is_some(){
+                return Err("invalid lifecycle record".into());
+            }
+        }
+        if c.reshape["records"]!=*crate::day0::rule(&day.rules,"terminate","records")? ||
+            c.reshape["cognition"]==c.reshape["activity"]{return Err("incompatible lifecycle rules".into());}
+        if c.day <= 0 || p.tick <= 0 || p.market.period_days<=0 || p.turn<=0 || p.expiry<=0 || c.scale.checked_mul(c.scale) != Some(UNIT)
+            || !(1..=16).contains(&p.digits) || p.stability <= 0 || p.reinforce < UNIT
+            || c.residents.is_empty()
+            || c.at != day.initial.state["clock"]["minute"].as_i64().ok_or("missing clock")?
+            || c.homes.values().flatten().any(|id| c.places.get(id).is_none_or(|x| x.landing.is_none()))
+            || c.residents.values().any(|r| !c.places.contains_key(&r.place)||
+                r.empty_currencies.iter().any(|k|!c.items.get(k).is_some_and(|it|it.medium)))
+            || c.sources.values().flatten().any(|s| !c.items.contains_key(&s.product) || s.qty.parse::<u64>().is_err())
+            || p.methods.values().any(|m| m.rate <= 0) {
+            return Err("invalid county data".into());
+        }
+        for body in c.residents.values().map(|r| &r.body)
+            .chain(c.births.values().flat_map(|h|h.values()).flat_map(|b|b.values()).flat_map(|o|o.values().map(|t|&t.body))) {
+            if body.capacity <= 0 || body.stomach <= 0 || body.needs.is_empty()
+                || !p.motion.get(&body.species).is_some_and(|profile|profile.matches(body)) {
+                return Err("invalid body".into());
+            }
+            for n in &body.needs {
+                let mut next = Some(n);
+                for _ in 0..body.needs.len() {
+                    let Some(row) = next else { break };
+                    if row.reserve <= 0 || !(0..=UNIT).contains(&row.severity) { return Err("invalid reserve".into()); }
+                    next = row.overflow.as_ref().and_then(|key| body.needs.iter().find(|m| &m.id == key));
+                }
+                if next.is_some() { return Err("need overflow cycle".into()); }
+            }
+        }
+        Ok(c)
+    }
+
+    pub fn draw(&self, stream: &str, subject: &str, at: i64, site: &str) -> (u128, u128) {
+        let key = digest(format!("{}|{stream}|{subject}|{at}|{site}", self.seed));
+        let raw = digest(format!("{key}|0"));
+        let size = self.parameters.digits;
+        (u128::from_str_radix(&raw[..size], 16).unwrap(), 1u128 << (4 * size))
+    }
+
+    pub fn primitive(&self, id: &str) -> Option<&Value> {
+        let family = self.actions.get(id)?["effects"]["success"][0]["family"].as_str()?;
+        self.effects.get(family)?["outputs"].get(0)
+    }
+}
