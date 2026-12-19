@@ -75,7 +75,7 @@ impl Game{
 }
 
 impl Belief<'_>{
-    fn wants(&self,g:Good)->i128{
+    pub(super) fn wants(&self,g:Good)->i128{
         self.recall.wants.iter().chain(self.kin.iter()
             .flat_map(|k|&k.wants)).filter(|(id,_)|*id==g).map(|(_,n)|*n as i128).max().unwrap_or(0)
     }
