@@ -28,62 +28,50 @@ impl Order{
 }
 
 impl Game{
-    // 离开挂单处以后不查该单是否还在，只按亲见的截止时间办事。
-    pub(super) fn note_orders(&mut self,c:&County,id:&str)->Result<(),crate::ledger::Refusal>{
-        let a=&self.actors[id];
-        let location=a.location;
-        let now=self.minute;
-        let market=a.recall.market==Some(location);
-        let mut job=a.recall.job;
-        if !market&&job.is_none(){return Ok(());}
-        let mut heard=vec![];
-        if !self.offers.is_empty()||job.is_some_and(|j|j.site==location){
-            if let Some(j)=job.as_mut().filter(|j|j.site==location){
-                if let Some(o)=self.standing(c,id,&a.site).find(|o|o.seq==j.seq){
-                    j.expires=o.expires;
-                }else{job=None;}
+    // 只读本次亲眼所见。与 standing 一样排除自己的单、私下还价、忙碌和不能交货的挂单。
+    // 是否付得起是听者的事，不能拿 cannot 当作挂单失效。
+    pub(super) fn order_update<'a>(&'a self,c:&'a County,id:&str,b:&mut Belief<'a>)
+        ->Option<(Option<Order>,Vec<(Good,i64,Trace)>)>{
+        let location=b.location;
+        let now=b.view.minute;
+        let market=b.recall.market==Some(location);
+        let mut job=b.recall.job;
+        if !market&&job.is_none(){return None;}
+        let mut heard=Vec::<(Good,i64)>::new();
+        let mut expiry=None;
+        for o in b.view.offers.iter().filter(|o|!o.mine&&!o.reply&&!o.busy){
+            if job.is_some_and(|j|j.seq==o.seq){expiry=Some(o.expires);}
+            if !market||!c.items[o.give].medium||c.items[o.want].medium{continue;}
+            let g=c.products.id[o.want];
+            if !c.products.solid[g.0]&&!c.products.made[g.0]{continue;}
+            match heard.binary_search_by_key(&g,|e|e.0){
+                Ok(k)=>heard[k].1+=o.want_qty,
+                Err(k)=>heard.insert(k,(g,o.want_qty)),
             }
-            if market{
-                for o in self.standing(c,id,&a.site).filter(|o|c.items[&o.give].medium&&!c.items[&o.want].medium){
-                    let good=c.products.id[&o.want];
-                    if c.products.solid[good.0]||c.products.made[good.0]{
-                        heard.push((good,o.want_qty));
+        }
+        if let Some(j)=job.as_mut().filter(|j|j.site==location){
+            if let Some(at)=expiry{j.expires=at;}else{job=None;}
+        }
+        job=job.filter(|j|j.expires>now);
+        let mut orders=b.recall.orders.clone();
+        if market{
+            let open=c.parameters.market.hours(now,c.day).1.is_some();
+            orders.retain(|(g,_,t)|t.fresh(&c.parameters,now)&&
+                (!open||heard.binary_search_by_key(g,|e|e.0).is_ok()||b.goods_spare(*g)<=0));
+            if !heard.is_empty(){
+                self.routes(c,id,b);
+                for (g,qty) in heard{
+                    if !b.can_supply(g){continue;}
+                    let entry=(g,qty,Trace{minute:now,repeats:0});
+                    match orders.binary_search_by_key(&g,|e|e.0){
+                        Ok(k) if orders[k].1!=qty=>orders[k]=entry,
+                        Ok(_)=>{},
+                        Err(k)=>orders.insert(k,entry),
                     }
                 }
             }
         }
-        let mut clear=Vec::new();
-        heard.sort_unstable();
-        if market&&(!heard.is_empty()||!a.recall.orders.is_empty()){
-            let mut b=self.projected(c,id)?;
-            if !heard.is_empty(){self.routes(c,id,&mut b);}
-            if c.parameters.market.hours(now,c.day).1.is_some(){
-                for &(g,_,_) in &a.recall.orders{
-                    if heard.binary_search_by_key(&g,|e|e.0).is_err()&&b.goods_spare(g)>0{clear.push(g);}
-                }
-            }
-            let mut last:Option<(Good,bool)>=None;
-            heard.retain(|&(g,_)|{
-                if last.is_none_or(|(k,_)|k!=g){last=Some((g,b.can_supply(g)));}
-                last.unwrap().1
-            });
-        }
-        let r=&mut self.actors.get_mut(id).unwrap().recall;
-        r.job=job.filter(|j|j.expires>now);
-        if !market{return Ok(());}
-        r.orders.retain(|(g,_,t)|t.fresh(&c.parameters,now)&&!clear.contains(g));
-        for group in heard.chunk_by(|a,b|a.0==b.0){
-            let key=group[0].0;
-            let qty=group.iter().map(|(_,q)|*q).sum::<i64>();
-            match r.orders.binary_search_by_key(&key,|e|e.0){
-                Ok(k)=>{
-                    let (_,q,t)=&mut r.orders[k];
-                    if *q!=qty{*q=qty;*t=Trace{minute:now,repeats:0};}
-                }
-                Err(k)=>r.orders.insert(k,(key,qty,Trace{minute:now,repeats:0})),
-            }
-        }
-        Ok(())
+        (job!=b.recall.job||orders!=b.recall.orders).then_some((job,orders))
     }
 }
 
@@ -326,9 +314,11 @@ impl Belief<'_>{
     }
 
     pub(super) fn work_order(&self)->Option<(Plan,Order)>{
+        if self.recall.job.is_none()&&self.craft.is_empty(){return None;}
         let v=&self.view;
         let orders=self.recall.job.into_iter().chain(v.offers.iter().filter(|o|
-            self.recall.job.is_none()&&!o.mine&&!o.reply&&!o.busy).map(|o|Order::seen(self,o)));
+            self.recall.job.is_none()&&!o.mine&&!o.reply&&!o.busy&&self.products.made[self.products.id[o.want].0])
+            .map(|o|Order::seen(self,o)));
         let jobs:Vec<_>=orders.filter_map(|o|{
             let (step,dt)=self.work_step(o)?;
             (o.expires-v.minute>dt).then_some((step,o,dt))
@@ -368,11 +358,10 @@ impl Belief<'_>{
         self.heap(g)||self.products.made[g.0]&&self.craft.iter().any(|(_,r,s)|self.possible_recipe(r,*s,Some(g)))
     }
 
-    fn visit(&self)->bool{
+    pub(super) fn visit(&self)->bool{
         let at=self.view.minute;
         self.recall.orders.iter().any(|(_,_,t)|t.fresh(self.parameters,at))||
-            !self.has_money()&&(self.view.here.iter().any(|s|!s.row.vessel)||
-                self.trips.iter().any(|t|t.town==self.town&&t.products.iter().any(|&p|self.products.solid[self.products.id[p].0])))||
+            !self.has_money()&&self.can_gather||
             self.recall.markets.iter().any(|m|Some(m.key)==self.recall.market&&m.time.fresh(self.parameters,at)&&
                 m.value.bids.iter().any(|&(g,n)|n>0&&self.can_supply(g)))||
             self.craft.iter().any(|(_,r,s)|self.possible_recipe(r,*s,None))

@@ -1,7 +1,7 @@
 use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{collections::{BTreeMap,BTreeSet}, fs, path::Path};
 
 pub fn digest(input: impl AsRef<[u8]>) -> String {
     format!("{:x}", Sha256::digest(input))
@@ -32,6 +32,7 @@ pub struct Day0 {
     pub manifest: Manifest,
     pub initial: Opening,
     pub rules: BTreeMap<String, Value>,
+    pub place_rows: BTreeSet<String>,
     pub wire: Value,
 }
 
@@ -95,7 +96,10 @@ impl Day0 {
             || initial.state["genesis"]["worldSeed"] != manifest.seed {
             return Err("invalid opening or world seed".into());
         }
-        Ok(Self { manifest, initial, rules, wire })
+        // bakePlaceTree 的 parentOf 包括根和全部地点行，范围大于本县可出生地点。
+        let places=json(&root.join("ontology/dimensions/place.json"))?;
+        let place_rows=places["rows"].as_object().ok_or("missing place rows")?.keys().cloned().collect();
+        Ok(Self { manifest, initial, rules, wire, place_rows })
     }
 }
 

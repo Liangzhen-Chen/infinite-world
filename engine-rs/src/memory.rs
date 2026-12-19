@@ -1,7 +1,7 @@
 use crate::{body::{Body,UNIT,ratio},data::{County,Parameters},game::{Game,Actor},index::{Site,Person,Good,Tap}};
 use serde::Serialize;
 
-#[derive(Serialize,Clone,Copy,Default,serde::Deserialize)]
+#[derive(Serialize,Clone,Copy,Default,serde::Deserialize,PartialEq)]
 pub struct Trace{pub minute:i64,pub repeats:u32}
 impl Trace{
     pub fn fresh(&self,p:&Parameters,now:i64)->bool{
@@ -70,7 +70,7 @@ pub struct Kin{
 pub struct Bargain{
     pub site:Site,pub offered:String,pub wanted:String,pub qty:i64,pub cost:i64,pub minute:i64,
 }
-#[derive(Serialize,Clone,Copy,serde::Deserialize)]
+#[derive(Serialize,Clone,Copy,serde::Deserialize,PartialEq)]
 pub struct Order{
     pub seq:u64,pub site:Site,pub expires:i64,pub give:Good,pub qty:i64,pub want:Good,pub count:i64,
 }

@@ -143,6 +143,9 @@ impl Game {
     }
     // 等待不占手。还价人与挂单人都必须当面、清醒且空闲，菜单和提交共用这一判断。
     fn face(&self,id:&str,peer:&str)->Result<(),Refusal>{
+        self.face_to_face(self.actors.id(id),self.actors.id(peer))
+    }
+    fn face_to_face(&self,id:Person,peer:Person)->Result<(),Refusal>{
         let me=&self.actors[id];
         let other=&self.actors[peer];
         if id==peer||me.site!=other.site{return Err("why_not_same_place");}
@@ -157,29 +160,55 @@ impl Game {
             && !self.conversing_elsewhere(id,peer)&&!self.conversing_elsewhere(peer,id)
     }
     pub fn quotes<'a>(&'a self,id:&str,site:&str)->Vec<Quote<'a>>{
+        self.project_quotes(None,id,site)
+    }
+    fn project_quotes<'a>(&'a self,terms:Option<(&County,&[(&String,&crate::ledger::Lot)])>,id:&str,site:&str)->Vec<Quote<'a>>{
         let empty=BTreeSet::new();
         let local=self.book.place.get(site).unwrap_or(&empty);
         let me=self.actors.id(id);
         let mine=self.book.own.get(&me).unwrap_or(&empty);
         if local.is_empty()&&mine.is_empty(){return Vec::new();}
-        let waiting=self.waiting(id).is_some();
-        local.union(mine).map(|key|&self.offers[key]).filter(|o|o.visible(id,site,self.minute)).map(|o|{
-            let busy=self.actors[&o.maker].busy();
+        let talking=self.book.talk.contains_key(&me);
+        let waiting=talking&&self.waiting(id).is_some();
+        let mut rows=Vec::with_capacity(local.len()+mine.len());
+        for o in local.union(mine).map(|key|&self.offers[key]).filter(|o|o.visible(id,site,self.minute)){
+            let maker=self.actors.id(&o.maker);
+            let busy=self.actors[maker].busy();
+            let face=self.face_to_face(me,maker);
+            let answerable=!waiting&&!busy&&face.is_ok()&&
+                (!talking||!self.conversing_elsewhere(id,&o.maker))&&
+                (!self.book.talk.contains_key(&maker)||!self.conversing_elsewhere(&o.maker,id));
+            let mut reason=busy.then_some("why_maker_busy");
+            let mut cannot=None;
+            if let Some((c,lots))=terms.filter(|_|!busy){
+                reason=self.side(c,&o.maker,&o.from,o.qty,&o.want,o.want_qty,true).err();
+                if maker!=me&&reason.is_none(){
+                    cannot=face.and_then(|_|{
+                        let (k,lot)=Self::pay_from(lots.iter().copied().filter(|(_,l)|l.owner==id),&o.want,o.want_qty)
+                            .ok_or("why_not_enough")?;
+                        self.side_lot(c,id,k,lot,o.want_qty,&o.give,o.qty,false)
+                    }).err();
+                }
+            }
             let word=o.words.iter().find(|w|w.speaker==me);
-            Quote{reason:busy.then_some("why_maker_busy"),cannot:None,seq:o.seq,id:&o.id,place:&o.place,mine:o.maker==id,reply:o.party.is_some(),give:&o.give,want:&o.want,
+            rows.push(Quote{reason,cannot,seq:o.seq,id:&o.id,place:&o.place,mine:maker==me,reply:o.party.is_some(),give:&o.give,want:&o.want,
                 qty:o.qty,want_qty:o.want_qty,thread:o.thread.as_deref(),start:if let Some(key)=&o.thread{
                     self.offers.get(key).filter(|r|r.maker==id).map_or(o.start,|r|r.start)
                 }else{word.map_or(self.minute,|w|w.began)},
                 replied:o.replied.or_else(||word.map(|w|(w.qty,w.want))),previous:o.previous,paused:word.is_some_and(|w|w.paused),
-                expires:o.expires,hear:o.hear,busy,answerable:!waiting&&!busy&&self.face(id,&o.maker).is_ok()&&
-                    !self.conversing_elsewhere(id,&o.maker)&&!self.conversing_elsewhere(&o.maker,id)}
-        }).collect()
+                expires:o.expires,hear:o.hear,busy:reason.is_some(),answerable});
+        }
+        rows
     }
 
     // 两腿都按交割后的容积核算。允许先挂出暂时收不下的单，界面和居民应单都看同一份拒因。
     fn side(&self,c:&County,who:&str,key:&str,qty:i64,take:&str,n:i64,maker:bool)->Result<(),Refusal>{
         let missing=if maker{"why_maker_not_enough"}else{"why_not_enough"};
         let lot=self.ledger.goods.get(who).and_then(|r|r.get(key)).ok_or(missing)?;
+        self.side_lot(c,who,key,lot,qty,take,n,maker)
+    }
+    fn side_lot(&self,c:&County,who:&str,key:&str,lot:&crate::ledger::Lot,qty:i64,take:&str,n:i64,maker:bool)->Result<(),Refusal>{
+        let missing=if maker{"why_maker_not_enough"}else{"why_not_enough"};
         if lot.place.is_some(){return Err(if maker{"why_maker_put_down"}else{"why_already_put_down"});}
         if lot.qty<qty.into(){return Err(missing);}
         if self.give_lot(c,who,key,lot,qty).is_err(){
@@ -203,20 +232,8 @@ impl Game {
             !self.actors[&o.maker].busy()&&self.side(c,&o.maker,&o.from,o.qty,&o.want,o.want_qty,true).is_ok())
     }
 
-    pub fn visible_terms<'a>(&'a self,c:&County,id:&str,site:&str)->Vec<Quote<'a>>{
-        let mut quotes=self.quotes(id,site);
-        for q in &mut quotes{
-            let o=&self.offers[q.id];
-            if !q.busy{
-                q.reason=self.side(c,&o.maker,&o.from,o.qty,&o.want,o.want_qty,true).err();
-                q.busy=q.reason.is_some();
-            }
-            if !q.mine&&!q.busy{
-                q.cannot=self.face(id,&o.maker).and_then(|_|self.paying(id,q.want,q.want_qty).ok_or("why_not_enough")
-                    .and_then(|k|self.side(c,id,k,q.want_qty,q.give,q.qty,false))).err();
-            }
-        }
-        quotes
+    pub fn visible_terms<'a>(&'a self,c:&County,id:&str,site:&str,lots:&[(&String,&crate::ledger::Lot)])->Vec<Quote<'a>>{
+        self.project_quotes(Some((c,lots)),id,site)
     }
 
     pub fn handover(&self,c:&County,owner:&str,key:&str,amount:i64)->Result<(),Refusal>{
@@ -236,8 +253,12 @@ impl Game {
         self.paying(id,good,amount).cloned()
     }
     fn paying(&self,id:&str,good:&str,amount:i64)->Option<&String>{
-        self.ledger.held(id).filter(|(_,l)|l.place.is_none()&&l.spendable&&l.loose&&l.resource==good&&l.qty>=i128::from(amount))
-            .max_by(|(ka,a),(kb,b)|a.qty.cmp(&b.qty).then(kb.cmp(ka))).map(|(k,_)|k)
+        Self::pay_from(self.ledger.held(id),good,amount).map(|(k,_)|k)
+    }
+    fn pay_from<'a>(lots:impl Iterator<Item=(&'a String,&'a crate::ledger::Lot)>,good:&str,amount:i64)
+        ->Option<(&'a String,&'a crate::ledger::Lot)>{
+        lots.filter(|(_,l)|l.place.is_none()&&l.spendable&&l.loose&&l.resource==good&&l.qty>=i128::from(amount))
+            .max_by(|(ka,a),(kb,b)|a.qty.cmp(&b.qty).then(kb.cmp(ka)))
     }
 
     pub fn expire(&mut self){

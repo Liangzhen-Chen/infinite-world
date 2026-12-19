@@ -129,7 +129,7 @@ impl Game {
 
     pub fn local<'a>(&'a self,c:&'a County,id:&'a str)->SubjectiveView<'a>{
         let mut v=self.local_goods(c,id);
-        v.offers=self.visible_terms(c,id,v.site);
+        v.offers=self.visible_terms(c,id,v.site,&v.lots);
         v
     }
 

@@ -226,6 +226,8 @@ impl County {
     pub fn take(day: &mut Day0) -> Result<Self, Box<dyn std::error::Error>> {
         let mut c: Self = serde_json::from_value(day.initial.county.take())?;
         c.seed = day.manifest.seed;
+        // 与 graphOf 一致，地理表里还未落入地点树的端点不能作中转站。
+        c.parameters.roads.retain(|e|day.place_rows.contains(&e.from)&&day.place_rows.contains(&e.to));
         if c.growth.people.len()!=c.residents.len(){return Err("growth profile coverage".into());}
         for (index,p) in c.growth.people.iter().enumerate(){
             let b=&mut c.residents.get_mut(&p.id).ok_or("unknown growth subject")?.body;

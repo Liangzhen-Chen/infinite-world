@@ -9,6 +9,8 @@ mod continuity;
 mod sources;
 #[cfg(test)]
 mod market_day;
+#[cfg(test)]
+mod market_roads;
 use crate::{body::{ratio,Need,Table,UNIT},data::{County,Item,Cell,Parameters},game::{Game,Action},ledger::{Refusal,Source,UNKNOWN},view::{SubjectiveView,Selection}};
 use crate::{game::Experience,index::Site};
 
@@ -40,6 +42,7 @@ struct Belief<'a>{
     market_only:Option<Trip<'a>>,
     free:Vec<crate::index::Good>,
     routes_ready:bool,
+    can_gather:bool,
     harvest:Vec<(Action,i64,String,i64)>,
 }
 
@@ -310,7 +313,7 @@ impl Game{
         let room=v.body.room(self.minute,&c.parameters.emptying);
         let town=c.geo.town[c.geo.by_name[a.work_at(c)].0];
         let local_town=c.geo.town[a.location.0];
-        Ok(Belief{view:v,daily,filled,local_town,kin,pantry,products:&c.products,scale:c.scale,recipes:&c.recipes,craft,tools:&c.places[&a.site].tools,town,picking,recall:&a.recall,location:a.location,room,memories:&a.trials,items:&c.items,parameters:&c.parameters,day:c.day,home:a.work_at(c),residence:a.home.as_deref(),trips:vec![],market_only:None,free:vec![],routes_ready:false,harvest})
+        Ok(Belief{view:v,daily,filled,local_town,kin,pantry,products:&c.products,scale:c.scale,recipes:&c.recipes,craft,tools:&c.places[&a.site].tools,town,picking,recall:&a.recall,location:a.location,room,memories:&a.trials,items:&c.items,parameters:&c.parameters,day:c.day,home:a.work_at(c),residence:a.home.as_deref(),trips:vec![],market_only:None,free:vec![],routes_ready:false,can_gather:false,harvest})
     }
 
     // 本地已能满足的需要不会使用异地方案。只在缺少本地选项时投影旅程。
@@ -330,14 +333,19 @@ impl Game{
             let mut products=vec![];
             for &tap in &c.geo.direct[site.0]{
                 let here=v.here.iter().find(|x|x.tap==tap);
-                if here.map_or_else(||belief.recall.draw(tap,&c.parameters,v.minute)!=Some(0),|x|x.available>0){
-                    let name=c.geo.source(tap).1.product.as_str();
+                let row=c.geo.source(tap).1;
+                let seen=belief.recall.draw(tap,&c.parameters,v.minute);
+                let known=here.is_some()||a.familiar.binary_search(&site).is_ok()||
+                    v.recalled.iter().any(|(_,o)|o.site==site)||
+                    a.trials.iter().any(|t|t.site==site&&t.seen.fresh(&c.parameters,v.minute))||seen.is_some();
+                // canGather 只问本聚落有没有本人知道的散装取用点，不要求记得有货或已算通路线。
+                if known&&!row.vessel&&belief.town.is_some()&&c.geo.town[site.0]==belief.town{
+                    belief.can_gather=true;
+                }
+                if here.map_or_else(||seen!=Some(0),|x|x.available>0){
+                    let name=row.product.as_str();
                     products.push(name);
                     let good=c.products.id[name];
-                    let known=here.is_some()||a.familiar.binary_search(&site).is_ok()||
-                        v.recalled.iter().any(|(_,o)|o.site==site)||
-                        a.trials.iter().any(|t|t.site==site&&t.seen.fresh(&c.parameters,v.minute))||
-                        belief.recall.draw(tap,&c.parameters,v.minute).is_some();
                     if known&&!belief.free.contains(&good){belief.free.push(good);}
                 }
             }
@@ -382,15 +390,27 @@ impl Game{
         if !c.places.contains_key(&self.actors[id].site){return Err(UNKNOWN);}
         let memory=crate::phases::Phase::Memory.start();
         self.check_goal(c,id);
-        self.note_orders(c,id)?;
         drop(memory);
+        let mut remember=true;
         loop{
             use crate::phases::Phase;
             let project=Phase::Projection.start();
             let mut intent=work::Intent::default();
             let mut belief=self.projected(c,id)?;
             drop(project);
-            if belief.view.offers.iter().any(|o|!o.mine){
+            // 记单与选择共用此人此刻的一份投影。订单变化会影响留用容器、手艺和路线，
+            // 成交则改变账本，两种情况都从实况重建，不跨人或跨决定复用。
+            if remember{
+                remember=false;
+                let _memory=Phase::Memory.start();
+                if let Some((job,orders))=self.order_update(c,id,&mut belief){
+                    let r=&mut self.actors.get_mut(id).unwrap().recall;
+                    r.job=job;
+                    r.orders=orders;
+                    continue;
+                }
+            }
+            if !belief.routes_ready&&belief.view.offers.iter().any(|o|!o.mine){
                 let _span=Phase::Travel.start();
                 self.routes(c,id,&mut belief);
             }
