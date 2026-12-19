@@ -26,6 +26,7 @@ jobs:
       - run: node offline/check-household.mjs
       - run: node offline/compare-counter.mjs
       - run: node offline/counter-sample.mjs
+      - run: node offline/cash-sale.mjs
       - run: cargo test --release --locked -- --show-output
         env:
           COUNTY_AUDIT_STATE: ${{ runner.temp }}/minute-state.json

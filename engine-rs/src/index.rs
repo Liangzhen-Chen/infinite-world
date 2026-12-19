@@ -14,20 +14,33 @@ pub struct Population{
     rows:Vec<Actor>,
     names:Vec<String>,
     lookup:Table<Person>,
+    recent:std::cell::Cell<Option<Person>>,
 }
 impl Population{
     pub fn ids(&self)->impl Iterator<Item=Person>+use<> {(0..self.rows.len()).map(Person)}
     pub fn is_empty(&self)->bool{self.rows.is_empty()}
-    pub fn find(&self,id:&str)->Option<&Actor>{self.rows.get(self.lookup.get(id)?.0)}
-    pub fn get_mut(&mut self,id:&str)->Option<&mut Actor>{self.rows.get_mut(self.lookup.get(id)?.0)}
-    pub fn id(&self,id:&str)->Person{self.lookup[id]}
+    // 同一人结算和开工会连续穿过菜单、账本与观察入口。索引只做名称到行号的映射，不缓存任何可变状态。
+    fn locate(&self,name:&str)->Option<Person>{
+        if let Some(i)=self.recent.get(){
+            if self.names[i.0]==name{return Some(i);}
+        }
+        let i=*self.lookup.get(name)?;
+        self.recent.set(Some(i));
+        Some(i)
+    }
+    pub fn find(&self,id:&str)->Option<&Actor>{self.rows.get(self.locate(id)?.0)}
+    pub fn get_mut(&mut self,id:&str)->Option<&mut Actor>{
+        let p=self.locate(id)?;
+        self.rows.get_mut(p.0)
+    }
+    pub fn id(&self,id:&str)->Person{self.locate(id).expect("unknown actor")}
     pub fn name(&self,id:Person)->&str{&self.names[id.0]}
 }
 impl From<Table<Actor>> for Population{
     fn from(people:Table<Actor>)->Self{
         let (names,rows):(Vec<_>,Vec<_>)=people.into_iter().unzip();
         let lookup=names.iter().enumerate().map(|(i,n)|(n.clone(),Person(i))).collect();
-        Self{names,rows,lookup}
+        Self{names,rows,lookup,recent:Default::default()}
     }
 }
 impl Index<Person> for Population{

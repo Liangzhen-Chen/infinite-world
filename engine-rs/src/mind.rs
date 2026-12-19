@@ -135,7 +135,12 @@ impl Belief<'_>{
     fn evaluate(&self,intent:&mut work::Intent)->Option<Plan>{
         let v=&self.view;
         let mut choice=None;
-        if let Some(plan)=self.sell(){return Some(plan);}
+        if !v.offers.is_empty(){
+            if let Some(until)=v.offers.iter().filter(|o|o.mine&&o.reply).map(|o|o.expires-v.minute).min(){
+                return Some(Plan::Idle(Some(until)));
+            }
+            if let Some(plan)=self.sell(){return Some(plan);}
+        }
         for (idx,n) in v.body.needs.iter().enumerate().filter(|(_,n)|n.severity>0&&n.feel.is_some_and(|s|s<=n.severity)){
             if let Some(step)=self.relief(idx,n){step.consider(&mut choice);}
             else if !self.routes_ready{return None;}
@@ -178,7 +183,7 @@ impl Game{
             c.parameters.market.hours(self.minute,c.day).1.is_some();
         let mut pantry:Vec<(crate::index::Good,i128)>=Vec::new();
         let kin=if commerce||v.lots.iter().any(|(_,l)|l.place.is_none()&&l.loose&&
-            c.items.get(&l.resource).is_some_and(|it|!it.medium&&!it.supply[&v.body.species].is_empty())){
+            c.items.get(&l.resource).is_some_and(|it|!it.medium&&!it.supply[&v.body.species].is_empty()&&!c.products.drawn[c.products.id[&l.resource].0])){
             let kin=self.household(c,id);
             let mut add=|g,q|pantry.push((g,q));
             for (_,l) in &v.lots{

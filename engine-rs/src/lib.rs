@@ -28,3 +28,6 @@ mod exchange_test;
 
 #[cfg(test)]
 mod phases;
+
+#[cfg(test)]
+mod cash_sale;
