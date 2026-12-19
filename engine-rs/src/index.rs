@@ -98,3 +98,24 @@ impl<'de> serde::Deserialize<'de> for Population{
         Ok(people.into())
     }
 }
+
+
+#[derive(Copy,Clone,PartialEq,Eq,PartialOrd,Ord,Serialize,Debug,serde::Deserialize)]
+pub struct Good(pub usize);
+
+#[derive(Default)]
+pub struct Products{
+    pub names:Vec<String>,
+    pub id:Table<Good>,
+    pub drawn:Vec<bool>,
+}
+
+impl Products{
+    pub fn compile(c:&County)->Self{
+        let names:Vec<_>=c.items.keys().cloned().collect();
+        let id=names.iter().enumerate().map(|(k,n)|(n.clone(),Good(k))).collect();
+        let drawn=names.iter().map(|n|c.sources.values().flatten().any(|s|s.product==*n)).collect();
+        Self{names,id,drawn}
+    }
+    pub fn name(&self,g:Good)->&str{&self.names[g.0]}
+}

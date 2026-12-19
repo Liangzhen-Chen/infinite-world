@@ -36,3 +36,18 @@ writeFileSync(new URL('state.json', out), payload);
 writeFileSync(new URL('manifest.json', out), canonical(manifest));
 console.error('Day-0', manifest);
 console.error('自主居民', Object.keys(data.residents).length, '地点', Object.keys(data.places).length);
+
+
+// 只统计离线测试的候选条件。此信息不进入菜单、引擎或居民投影。
+const stock = lot => lot.loose && lot.spendable && lot.qty !== '0' && lot.place === null && data.items[lot.resource]?.trade;
+const carriers = data.inventory.filter(lot => data.residents[lot.owner] && stock(lot));
+const profile = lots => [...new Set(lots.map(l => l.resource))].sort().map(k =>
+  [k, lots.filter(l => l.resource === k).length, data.items[k].medium]);
+const lodges = new Set(Object.values(data.homes).flat());
+console.error('TRADE-CANDIDATES', JSON.stringify({
+  live:profile(carriers), avatar:profile(Object.values(data.templates).flatMap(row => Object.values(row).flatMap(t => t.lots.filter(stock)))),
+  shared:Object.values(data.residents).filter(r => lodges.has(r.place)).length,
+  markets:[...new Set(Object.values(data.residents).map(r => r.market))],
+  wants:Object.values(data.residents).filter(r => r.wants.length).length,
+  common:profile(data.inventory.filter(l => l.loose && l.spendable && l.place !== null && data.items[l.resource]?.trade)),
+}));

@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 
 #[derive(Clone,Serialize,serde::Deserialize)]
 pub struct Offer{
+    pub seq:u64,
     pub id:String,
     pub place:String,
     pub maker:String,
@@ -22,6 +23,7 @@ pub struct Offer{
 
 // 决策和网页只拿公开报价。出物账户和当事人标识留在交易写者内。
 pub struct Quote<'a>{
+    pub seq:u64,
     pub id:&'a str,pub place:&'a str,pub mine:bool,pub reply:bool,
     pub give:&'a str,pub want:&'a str,pub qty:i64,pub want_qty:i64,
     pub thread:Option<&'a str>,pub start:i64,pub replied:Option<(i64,i64)>,
@@ -56,7 +58,7 @@ impl Game {
     pub fn quotes<'a>(&'a self,id:&str,site:&str)->Vec<Quote<'a>>{
         self.offers.values().filter(|o|o.visible(id,site,self.minute)).map(|o|{
             let busy=self.actors[&o.maker].activity.is_some();
-            Quote{id:&o.id,place:&o.place,mine:o.maker==id,reply:o.party.is_some(),give:&o.give,want:&o.want,
+            Quote{seq:o.seq,id:&o.id,place:&o.place,mine:o.maker==id,reply:o.party.is_some(),give:&o.give,want:&o.want,
                 qty:o.qty,want_qty:o.want_qty,thread:o.thread.as_deref(),start:o.start,replied:o.replied,
                 expires:o.expires,hear:o.hear,busy,answerable:!busy&&self.can_answer(id,&o.maker)}
         }).collect()
@@ -129,6 +131,8 @@ impl Game {
                     for who in [id,o.maker.as_str()] {
                         let recall=&mut self.actors.get_mut(who).unwrap().recall;
                         recall.haggle.clear();
+                        recall.stall.clear();
+                        if recall.job.is_some_and(|j|j.seq==o.seq){recall.job=None;}
                         let payment=c.items[&o.give].medium;
                         if payment!=c.items[&o.want].medium{
                             let (item,pieces,currency,amount)=if payment{(&o.want,o.want_qty,&o.give,o.qty)}else{(&o.give,o.qty,&o.want,o.want_qty)};
@@ -159,7 +163,7 @@ impl Game {
         if let Some(o)=old.as_ref().filter(|o|o.party.as_deref()==Some(id)){self.offers.remove(&o.id);}
         self.offer_seq+=1;
         let tag=format!("offer_{}",self.offer_seq);
-        let offer=Offer{id:tag.clone(),place:site.clone(),maker:id.into(),from:key.clone(),give:lot.resource.clone(),qty,
+        let offer=Offer{seq:self.offer_seq,id:tag.clone(),place:site.clone(),maker:id.into(),from:key.clone(),give:lot.resource.clone(),qty,
             want,want_qty,party:party.clone(),thread,hear,start,replied,expires};
         if let Some(previous)=&old{
             if previous.party.is_none(){

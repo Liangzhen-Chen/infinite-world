@@ -31,6 +31,7 @@ impl Session {
             return Err(CORRUPT);
         }
         let site_count=c.geo.names.len();
+        let goods=c.products.names.len();
         for i in point.actors.ids(){
             let id=point.actors.name(i);
             let a=&point.actors[i];
@@ -43,6 +44,10 @@ impl Session {
                 ||a.observations.iter().any(|o|o.site.0>=site_count||o.minute>now||
                     o.stocks.iter().any(|(tap,q)|tap.0>=c.geo.sources.len()||*q<0))
                 ||a.trials.iter().any(|e|e.site.0>=site_count||e.need>=b.needs.len()||!c.items.contains_key(&e.resource))
+                ||a.recall.job.is_some_and(|j|j.site.0>=site_count||j.give.0>=goods||j.want.0>=goods||j.count<=0||j.qty<=0||j.seq>point.offer_seq)
+                ||a.recall.orders.iter().any(|(k,n,t)|k.0>=goods||*n<=0||t.minute>now)
+                ||a.recall.stall.iter().chain(&a.recall.wants).any(|(k,n)|k.0>=goods||*n<0)
+                ||a.recall.goal.is_some_and(|(site,need)|site.0>=site_count||need>=b.needs.len())
                 ||a.recall.kin.iter().any(|k|k.id.0>=c.agent_names.len()||k.daily.len()!=b.needs.len())
                 ||a.recall.deals.iter().any(|d|d.pieces<1||d.amount<1||d.minute>now||d.site.0>=site_count)
                 ||b.species!=initial.species||b.speed!=initial.speed||b.mass!=initial.mass
@@ -79,7 +84,7 @@ impl Session {
             }
         }
         for (id,o) in &point.offers{
-            if id!=&o.id||o.qty<=0||o.want_qty<=0||o.give==o.want||!c.items.contains_key(&o.give)
+            if id!=&o.id||o.seq>point.offer_seq||o.seq==0||*id!=format!("offer_{}",o.seq)||o.qty<=0||o.want_qty<=0||o.give==o.want||!c.items.contains_key(&o.give)
                 ||!c.items.contains_key(&o.want)||c.agent_names.binary_search(&o.maker).is_err()
                 ||o.party.as_ref().is_some_and(|x|c.agent_names.binary_search(x).is_err())
                 ||!c.places.contains_key(&o.place)||o.start>now||o.expires<=now{return Err(CORRUPT);}

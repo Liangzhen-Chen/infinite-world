@@ -1,4 +1,5 @@
 mod exchange;
+mod work;
 #[cfg(test)]
 mod comparison;
 use crate::{body::{ratio,Need,Table,UNIT},data::{County,Item,Cell,Parameters},game::{Game,Action},ledger::{Refusal,Source,DENIED,UNKNOWN},view::{SubjectiveView,Selection}};
@@ -7,6 +8,12 @@ use crate::{game::Experience,index::Site};
 // 主观决策只接收自己的体验和规则。可走的地点由已知地标及尚记得的经历投影，不转交异地存量。
 struct Belief<'a>{
     view:SubjectiveView<'a>,
+    products:&'a crate::index::Products,
+    scale:i64,
+    tools:&'a [String],
+    craft:Vec<(&'a str,&'a crate::data::Recipe,i64)>,
+    town:Option<Site>,
+    picking:Vec<(&'a str,i128)>,
     recall:&'a crate::memory::Recall,
     location:Site,
     room:i64,
@@ -26,6 +33,8 @@ struct Trip<'a>{
     minutes:i64,
     landing:Cell,
     products:Vec<&'a str>,
+    town:Option<Site>,
+    tools:&'a [String],
 }
 
 enum Plan{
@@ -34,10 +43,10 @@ enum Plan{
     Idle(Option<i64>)
 }
 
-struct Choice{plan:Plan, benefit:i128,cost:i128}
+struct Choice{goal:Option<(Site,usize)>,plan:Plan, benefit:i128,cost:i128}
 impl Choice{
     fn new(action:Action,minutes:i64,relief:i64,left:i64)->Self{
-        Self{plan:Plan::Start(action,minutes),benefit:relief.into(),cost:minutes as i128*left as i128}
+        Self{goal:None,plan:Plan::Start(action,minutes),benefit:relief.into(),cost:minutes as i128*left as i128}
     }
     fn consider(self,best:&mut Option<Self>){
         if best.as_ref().is_none_or(|b|self.benefit*b.cost>b.benefit*self.cost){*best=Some(self);}
@@ -91,12 +100,14 @@ impl Belief<'_>{
         if best.is_some(){return best;}
         for trip in &self.trips{
             let seen=self.memories.iter().find(|e|e.site==trip.site&&e.need==idx&&e.seen.fresh(self.parameters,v.minute));
+            if seen.and_then(|m|m.stuck).is_some_and(|weight|v.body.gravity(idx)<=weight){continue;}
             let won=seen.map_or(0,|e|e.won);
             let trials=won+seen.map_or(0,|e|e.lost);
             let mut consider=|item:&Item|{
                 if let Some((_,meal,benefit))=self.portion(n,item,i128::MAX){
                     let action=Action::Walk{place:trip.place.into(),landing:trip.landing.clone()};
                     let mut choice=Choice::new(action,trip.minutes,benefit,left);
+                    choice.goal=Some((trip.site,idx));
                     choice.benefit*=(won+1) as i128;
                     choice.cost=(trip.minutes+meal) as i128*(trials+2) as i128*left as i128;
                     choice.consider(&mut best);
@@ -115,7 +126,10 @@ impl Belief<'_>{
         best
     }
 
-    fn plan(&self)->Option<Plan>{
+    #[cfg(test)]
+    fn plan(&self)->Option<Plan>{self.evaluate(&mut Default::default())}
+
+    fn evaluate(&self,intent:&mut work::Intent)->Option<Plan>{
         let v=&self.view;
         let mut choice=None;
         if let Some(plan)=self.sell(){return Some(plan);}
@@ -124,7 +138,22 @@ impl Belief<'_>{
             else if !self.routes_ready{return None;}
             else if let Some(bid)=self.bid(idx,n){return Some(bid);}
         }
-        if let Some(step)=choice{return Some(step.plan);}
+        if let Some(step)=self.deliver(){return Some(step);}
+        if let Some(step)=choice{intent.goal=step.goal;return Some(step.plan);}
+        let felt=v.body.needs.iter().any(|n|n.severity>0&&n.feel.is_some_and(|s|s<=n.severity));
+        let (_,close)=self.parameters.market.hours(v.minute,self.day);
+        if self.recall.job.is_some()||v.offers.iter().any(|o|!o.mine&&!o.reply)||close.is_some()||!self.recall.orders.is_empty(){
+            if !self.routes_ready{return None;}
+            if !felt{
+                if let Some((step,job))=self.work_order(){
+                    intent.job=Some(job);
+                    return Some(step);
+                }
+                intent.drop_job=true;
+                if let Some(step)=self.supply(){return Some(step);}
+            }
+            if let Some(step)=self.market_trip(intent,felt,close){return Some(step);}
+        }
         if v.site!=self.home && v.lots.iter().any(|(_,l)|l.place.is_none()&&self.items.get(&l.resource).is_some_and(|x|!x.supply[&v.body.species].is_empty())){
             if !self.routes_ready{return None;}
             if let Some(t)=self.trips.iter().find(|t|t.place==self.home){
@@ -142,9 +171,23 @@ impl Game{
         let a=&self.actors[id];
         let v=self.perceive(c,id);
         let mut harvest=vec![];
+        let commerce=a.recall.job.is_some()||!a.recall.orders.is_empty()||!v.offers.is_empty()||
+            c.parameters.market.hours(self.minute,c.day).1.is_some();
+        let mut picking=vec![];
+        let mut craft=vec![];
+        if commerce{
+            for (name,recipe) in &c.recipes{
+                if let Some(skill)=a.body.score(c,&recipe.skill,self.minute).1{craft.push((name.as_str(),recipe,skill));}
+            }
+            for other in &self.occupants[&a.site]{
+                if let Some(crate::game::Activity{action:Action::Stow{direction:crate::data::Direction::Pick,key,qty,..},..})=&self.actors[other].activity{
+                    picking.push((key.as_str(),*qty as i128));
+                }
+            }
+        }
         for s in &v.here{
             let row=s.row;
-            if s.available<=0 || c.items[&row.product].supply[&v.body.species].is_empty(){continue;}
+            if s.available<=0 || !commerce&&c.items[&row.product].supply[&v.body.species].is_empty(){continue;}
             let qty=match self.limit(c,id,row){Ok(n)=>n,Err(DENIED)=>continue,Err(e)=>return Err(e)};
             for (method,m) in &c.parameters.methods{
                 if !m.kinds.contains(&row.kind){continue;}
@@ -154,7 +197,8 @@ impl Game{
             }
         }
         let room=v.body.room(self.minute,&c.parameters.emptying);
-        Ok(Belief{view:v,recall:&a.recall,location:a.location,room,memories:&a.trials,items:&c.items,parameters:&c.parameters,day:c.day,home:a.work_at(c),trips:vec![],routes_ready:false,harvest})
+        let town=c.places[a.work_at(c)].town.as_ref().and_then(|n|c.geo.by_name.get(n)).copied();
+        Ok(Belief{view:v,products:&c.products,scale:c.scale,craft,tools:&c.places[&a.site].tools,town,picking,recall:&a.recall,location:a.location,room,memories:&a.trials,items:&c.items,parameters:&c.parameters,day:c.day,home:a.work_at(c),trips:vec![],routes_ready:false,harvest})
     }
 
     // 本地已能满足的需要不会使用异地方案。只在缺少本地选项时投影旅程。
@@ -170,10 +214,11 @@ impl Game{
                     products.push(c.geo.source(tap).1.product.as_str());
                 }
             }
-            if products.is_empty() && !a.trials.iter().any(|t|t.site==site) && a.home.as_deref()!=Some(place)
+            if belief.craft.is_empty()&&a.recall.market!=Some(site)&&products.is_empty() && !a.trials.iter().any(|t|t.site==site) && a.home.as_deref()!=Some(place)
                 && !v.recalled.iter().any(|(_,o)|o.site==site&&!o.stored.is_empty()){continue;}
             if let Ok((time,landing))=c.walk(v.site,&a.pos,place,v.minute,v.speed){
-                belief.trips.push(Trip{site,place,minutes:time.max(1),landing,products});
+                let town=c.places[place].town.as_ref().and_then(|n|c.geo.by_name.get(n)).copied();
+                belief.trips.push(Trip{site,place,minutes:time.max(1),landing,products,town,tools:&c.places[place].tools});
             }
         }
         belief.routes_ready=true;
@@ -182,19 +227,36 @@ impl Game{
     pub fn decide(&mut self,c:&County,id:&str)->Result<(),Refusal>{
         if self.actors[id].lost{return Ok(());}
         if !c.places.contains_key(&self.actors[id].site){return Err(UNKNOWN);}
+        self.check_goal(c,id);
+        self.note_orders(c,id);
         loop{
+            let mut intent=work::Intent::default();
             let mut belief=self.projected(c,id)?;
-            let plan=match belief.plan(){
+            let plan=match belief.evaluate(&mut intent){
                 Some(plan)=>plan,
                 None=>{
                     self.routes(c,id,&mut belief);
-                    belief.plan().ok_or(UNKNOWN)?
+                    belief.evaluate(&mut intent).ok_or(UNKNOWN)?
                 }
             };
             #[cfg(test)]
             comparison::record(self,c,id,&plan);
+            let r=&mut self.actors.get_mut(id).unwrap().recall;
+            if intent.drop_job||intent.job.is_some(){r.job=intent.job;}
+            if !intent.stall.is_empty(){r.stall=intent.stall;}
             match plan{
-                Plan::Start(action,dt)=>return self.begin(c,id,action,self.minute+dt),
+                Plan::Start(action,dt)=>{
+                    let household=matches!(&action,Action::Stow{to:Some(_),..});
+                    self.begin(c,id,action,self.minute+dt)?;
+                    if household{
+                        let a=&self.actors[id];
+                        let kin:Vec<_>=self.occupants[&a.site].iter().filter(|other|other.as_str()!=id&&
+                            self.actors[*other].body.household.iter().any(|h|a.body.household.contains(h))).cloned().collect();
+                        for other in kin{self.wake(&other,self.minute+dt);}
+                    }
+                    self.actors.get_mut(id).unwrap().recall.goal=intent.goal;
+                    return Ok(());
+                }
                 Plan::Negotiate(op,s)=>{
                     match self.trade(c,id,op,&s){
                         Ok(_) if op=="offer.accept"=>continue,

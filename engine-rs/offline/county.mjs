@@ -1,4 +1,5 @@
 // 用冻结引擎的装配结果编译静态索引，物化只做一次。所有数值在此保留原定点精度。
+import { matchPaths } from '../../server-plugin/kernel/storage.mjs';
 import { clone } from '../../server-plugin/kernel/bytes.mjs';
 import { dim, dimOrNull, presentEntries } from '../../server-plugin/kernel/dimensions.mjs';
 import { parseNumberType } from '../../server-plugin/kernel/validate/types.mjs';
@@ -136,6 +137,7 @@ export function county(game, opening) {
   }));
   const residents = map(Object.keys(s.minds), id => ({
     body: person(s, id), place: placeOf(e, s, id), home: homePlaceOf(e, s, id),
+    wants: matchPaths(e, s, e.P.wants(id, id).pattern, { 0: id }).map(({keys,value}) => [keys[1], safe(value)]),
     buffer: safe(bufferDays8(e, s, id)), market: marketOf(e, s, id),
     pos: dim(e, s, 'person', id, 'pos').value, known: commonKnowledge(e, s, id),
     memory: s.knowing?.[id] ?? {}, ...s.minds[id]

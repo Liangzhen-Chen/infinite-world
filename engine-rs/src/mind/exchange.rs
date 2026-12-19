@@ -2,7 +2,7 @@ use super::{Belief,Plan,Selection,Need,UNIT,ratio};
 use crate::trade::Quote;
 
 fn ceil(x:i128,y:i128)->i128{(x+y-1)/y}
-fn bid_total(wallet:i128,qty:i128,need:i128,reference:Option<i128>,severity:i64)->i128{
+pub(super) fn bid_total(wallet:i128,qty:i128,need:i128,reference:Option<i128>,severity:i64)->i128{
     let cap=wallet.min(ceil(wallet*qty,need));
     let low=cap.min(reference.unwrap_or(1)).max(1);
     let high=cap.max(wallet.min(reference.unwrap_or(cap)));
@@ -10,18 +10,18 @@ fn bid_total(wallet:i128,qty:i128,need:i128,reference:Option<i128>,severity:i64)
 }
 
 impl Belief<'_>{
-    fn daily(&self,index:usize)->i64{
+    pub(super) fn daily(&self,index:usize)->i64{
         let others=self.recall.kin.iter().filter(|r|r.seen.fresh(self.parameters,self.view.minute)).map(|r|r.daily[index]);
         self.view.body.needs[index].awake+others.sum::<i64>()
     }
 
-    fn buffer(&self,index:usize,piece:i64)->i128{
+    pub(super) fn buffer(&self,index:usize,piece:i64)->i128{
         let daily=self.daily(index);
         let days=self.recall.buffer.expect("resident sellBuffer");
         ceil(ratio(daily,days,UNIT).into(),piece.into()).max(1)
     }
 
-    fn owned(&self,resource:&str)->i128{
+    pub(super) fn owned(&self,resource:&str)->i128{
         let v=&self.view;
         let here=v.lots.iter().filter(|(_,l)|l.resource==resource).map(|(_,l)|l.qty).sum::<i128>();
         here+v.recalled.iter().flat_map(|(_,r)|&r.stored).filter(|l|l.resource==resource).map(|l|l.balance).sum::<i128>()
@@ -43,7 +43,7 @@ impl Belief<'_>{
         true
     }
 
-    fn prior(&self,good:&str,coin:&str,qty:i128,seller:bool)->Option<i128>{
+    pub(super) fn prior(&self,good:&str,coin:&str,qty:i128,seller:bool)->Option<i128>{
         let v=&self.view;
         let mut units=0i128;
         let mut money=0i128;
@@ -97,7 +97,7 @@ impl Belief<'_>{
         for o in v.offers.iter().filter(|o|self.can_reply(o)&&self.items[o.give].medium&&!self.items[o.want].medium){
             let qty=o.want_qty as i128;
             let Some((key,_))=v.lots.iter().find(|(_,l)|l.owner==v.id&&l.place.is_none()&&l.resource==o.want&&l.loose&&l.qty>=qty) else{continue;};
-            if !self.spare(&o.want,qty){continue;}
+            if !self.spare(&o.want,qty)||self.surplus(&o.want)<qty||self.feeling(o.want){continue;}
             let known=self.prior(&o.want,&o.give,qty,true);
             let wallet=self.owned(&o.give);
             if wallet==0 && known.is_none() && !self.recall.deals.iter().any(|d|d.currency==o.give){continue;}

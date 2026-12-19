@@ -64,6 +64,7 @@ pub enum Direction { Put, Pick, Wear, Doff, Takeout }
 
 #[derive(Deserialize)]
 pub struct Resident {
+    pub wants:Vec<(String,i64)>,
     pub buffer:i64,
     pub market:Option<String>,
     pub body: Body,
@@ -197,6 +198,8 @@ pub struct County {
     #[serde(skip)]
     pub geo:crate::index::Geography,
     #[serde(skip)]
+    pub products:crate::index::Products,
+    #[serde(skip)]
     pub outdoors:crate::travel::Ground,
     #[serde(skip)]
     pub agent_names:Vec<String>,
@@ -212,6 +215,7 @@ impl County {
             }
         }
         c.geo=crate::index::Geography::compile(&c);
+        c.products=crate::index::Products::compile(&c);
         c.outdoors=crate::travel::Ground::compile(&mut c);
         c.agent_names=c.residents.keys().cloned().chain(std::iter::once(c.avatar.clone())).collect();
         c.agent_names.sort();

@@ -57,6 +57,7 @@ pub struct Stored{
 #[derive(Serialize,serde::Deserialize)]
 pub struct Experience{
     pub seen:crate::memory::Trace,
+    pub stuck:Option<usize>,
     pub site:Site,pub need:usize,pub resource:String,pub won:i64,pub lost:i64,
 }
 impl Actor{
@@ -69,7 +70,7 @@ impl Actor{
                     for (need,t) in attempts{
                         if let Some(index)=self.body.needs.iter().position(|n|n.id==*need){
                             let resource=c.items.iter().find(|(_,row)|t["item"]==row.item).ok_or(crate::ledger::UNKNOWN)?.0.clone();
-                            self.trials.push(Experience{site,need:index,resource,
+                            self.trials.push(Experience{site,need:index,resource,stuck:t["stuck"].as_u64().map(|n|n as usize),
                                 seen:crate::memory::Trace{minute:m["tries"]["got"].as_i64().ok_or(crate::ledger::UNKNOWN)?,
                                 repeats:m["tries"]["n"].as_u64().unwrap_or(0) as u32},
                                 won:t["won"].as_i64().ok_or(crate::ledger::UNKNOWN)?,lost:t["lost"].as_i64().ok_or(crate::ledger::UNKNOWN)?});
@@ -170,7 +171,7 @@ impl Game {
         }
         let mut actors: Table<_> = c.residents.iter().map(|(id,r)| (id.clone(),Actor{
             body:r.body.clone(), site:r.place.clone(), pos:r.pos.clone(), home:r.home.clone(),
-            recall:crate::memory::Recall{buffer:Some(r.buffer),market:r.market.as_ref().and_then(|site|c.geo.by_name.get(site)).copied(),..Default::default()},
+            recall:crate::memory::Recall{wants:r.wants.iter().filter_map(|(key,qty)|c.items.iter().find(|(_,it)|it.item==*key).map(|(name,_)|(c.products.id[name],*qty))).collect(),buffer:Some(r.buffer),market:r.market.as_ref().and_then(|site|c.geo.by_name.get(site)).copied(),..Default::default()},
             known:r.known.iter().cloned().collect(), memory:r.memory.clone(), observations:vec![],familiar:vec![],trials:vec![],location:c.geo.by_name[&r.place],
             autonomous:Some(r.since),wake:r.wake,settled:c.at,activity:None,lost:false,reshape:None
         })).collect();
