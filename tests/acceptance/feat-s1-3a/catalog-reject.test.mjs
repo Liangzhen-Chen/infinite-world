@@ -1,5 +1,5 @@
 // S1-3a（动作目录与执行）黑盒验收，第 8–10 条：进程内拒收、动作表加一行即出现在菜单并可提交、动作表加载即拒。
-// 出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-s13a。依据见 docs/卡档案/feat-s1-3a/出题.md。
+// 出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-s13a。依据见 09de055ac:docs/卡档案/feat-s1-3a/出题.md。
 // 「不改任何 .mjs」的做法：把 server-plugin 与 world 整棵复制进临时根，只改临时根里的 world 数据（JSON），再从临时根的 index.mjs 装配。
 // 写临时根只经 writeUnderTempRoot（temp-root.mjs 登记写入口）；复制也经它逐文件写入。
 import { express } from '../../support/express.mjs';

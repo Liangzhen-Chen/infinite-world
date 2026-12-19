@@ -1,5 +1,5 @@
 // S2-G4a 装配参数黑盒验收：caps 缺 bakes.grid 时开局被拒（E-DIM-STRUCT-FIELD），抛错前不写任何存档文件（卷二十七:570 烘焙层是装配输入）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-g4a。
-// 依据与每条测的是什么见 docs/卡档案/feat-s2-g4a/出题.md。
+// 依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-g4a/出题.md。
 // 只在装配函数 mountKernel 的 caps 形状检查上取证（caps 检查先于读世界数据）；raw 用空对象，不读世界数据。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';

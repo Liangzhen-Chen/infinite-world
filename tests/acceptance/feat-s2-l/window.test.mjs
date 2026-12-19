@@ -1,5 +1,5 @@
 // S2-L（最小账本）黑盒验收，第 5 条：第 0 日窗口（卷六 :377 规则 6；budget 生效日窗口 [0,0]）。
-// 出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-s2l。依据与每条测的是什么见 docs/卡档案/feat-s2-l/出题.md。
+// 出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-s2l。依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-l/出题.md。
 // 同一来历模板：第 0 日建人并给钱成功（对照）；推进到第 1 日后再建，src_genesis 的那一笔被拒，整笔回滚，不建人、不入账。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';

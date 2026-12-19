@@ -1,5 +1,5 @@
 // S1-3c（开局化身建档派生）黑盒验收：卡文第 8 条。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-s13c。
-// 依据见 docs/卡档案/feat-s1-3c/出题.md（卷:行 为依据）。
+// 依据见 09de055ac:docs/卡档案/feat-s1-3c/出题.md（卷:行 为依据）。
 // 口径：选来历（真实动作）→ 推进 60 分钟（world.advance）→ 存槽 → 读档 → replay_apply；与 S1-3a 第 7 条同形。
 // 不 mock，不写死表名、id、数值。
 import { test, after } from 'node:test';

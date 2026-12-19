@@ -1,5 +1,5 @@
 // S2-TP1 黑盒验收：存读档复演一致（卷二:550、卷二十七:740）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-tp1。
-// 依据与每条测的是什么见 docs/卡档案/feat-s2-tp1/出题.md。流程：开局（有法阵的落脚处）→ 推进 60 分钟 → 存槽 → 读档 replay_apply。
+// 依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-tp1/出题.md。流程：开局（有法阵的落脚处）→ 推进 60 分钟 → 存槽 → 读档 replay_apply。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import * as S from './support.mjs';

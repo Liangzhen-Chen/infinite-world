@@ -1,5 +1,5 @@
 // S2-G4a 区域足迹黑盒验收：划分不变量（同父兄弟不相交、子含于父）、逐格归属唯一（固定种子抽样 + 游程端点）、面积与目标格数（卷五:490 规则 10、卷五:499 规则 12、卷五:500 规则 13、卷五:537）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-g4a。
-// 依据与每条测的是什么见 docs/卡档案/feat-s2-g4a/出题.md。
+// 依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-g4a/出题.md。
 // 读的是公开产物 world/bake/grid-w0.json（主会话定的格式，见 support.mjs 的注释）；产物在隔离副本里按一键重建生成，仓库本身不改。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';

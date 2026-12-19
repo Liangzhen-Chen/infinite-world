@@ -1,5 +1,5 @@
 // S2-G4b1 加载校验黑盒验收：地形类没有成立条目即加载校验错误（卷五:670 规则 9）；建筑锚点越出父区域足迹即加载拒（卷五:496、卷五:537）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-g4b1。
-// 依据与每条测的是什么见 docs/卡档案/feat-s2-g4b1/出题.md。
+// 依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-g4b1/出题.md。
 // 改数据只在隔离副本（tests/support/isolated-repo.mjs，HEAD 干净副本）里做；每例先跑未改的对照副本，证明拒绝来自所改的数据。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';

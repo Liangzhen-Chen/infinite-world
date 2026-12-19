@@ -1,5 +1,5 @@
 // S2-T1b 黑盒验收：规则层不写死地区代号，不导出纬度换算（卷二十勘误 S2-T1b；卷二十 T-4、T-8 口径）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-t1b。
-// 依据与每条测的是什么见 docs/卡档案/feat-s2-t1b/出题.md。注释不计；门禁与 tsc 本身由 CI 判定，不在本文件。
+// 依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-t1b/出题.md。注释不计；门禁与 tsc 本身由 CI 判定，不在本文件。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

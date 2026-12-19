@@ -1,5 +1,5 @@
 // S2-M1a（估值与价格路由）黑盒验收，第 4 条：存读档复演一致，costBasis 不变。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-m1a。
-// 依据与每条测的是什么见 docs/卡档案/feat-s2-m1a/出题.md。
+// 依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-m1a/出题.md。
 // 流程：开局 → 推进 60 分钟 → 存槽 → 读档 replay_apply。两条：数据原样（起始物未知）；补材料夹具（中央估值链已拆，起始物仍未知）。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';

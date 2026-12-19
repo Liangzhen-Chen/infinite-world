@@ -1,5 +1,5 @@
 // S1-3c（开局化身建档派生）黑盒验收：卡文第 7、9、10 条。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-s13c。
-// 依据见 docs/卡档案/feat-s1-3c/出题.md（卷:行 为依据）。
+// 依据见 09de055ac:docs/卡档案/feat-s1-3c/出题.md（卷:行 为依据）。
 // 第 7 条（S1-3d 改写为正向断言）：临时副本里改写来历模板行（删 species、指向不存在的物种行），候选仍与基线相同（门已删）。
 // 第 9 条：扫描式——规则层代码不出现物种与文化的 id 字面量；adultMassKg 只出现在 instantiatePerson 所在文件。
 // 第 10 条：kernel/files.json 仍为 15 个文件（门禁与闭包的其余部分由 CI 与 tsc 核，见出题.md 说明）。

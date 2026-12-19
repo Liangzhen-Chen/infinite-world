@@ -1,5 +1,5 @@
 // S2-T2 黑盒验收：规则层不写死代号、weatherAt 只由 env.mjs 引入、天气模块无顶层状态（卷二十:439 唯一环境入口；卷二十:462；门禁 pp_envat_import；禁顶层状态 WeakMap）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-t2。
-// 依据与每条测的是什么见 docs/卡档案/feat-s2-t2/出题.md。
+// 依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-t2/出题.md。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

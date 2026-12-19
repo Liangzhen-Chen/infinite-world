@@ -1,5 +1,5 @@
 // S1-3d（开局选种族）黑盒验收：卡文第 7 条（扫描式）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-s13d。
-// 依据与每条测什么，见 docs/卡档案/feat-s1-3d/出题.md（卷:行 为依据）。
+// 依据与每条测什么，见 09de055ac:docs/卡档案/feat-s1-3d/出题.md（卷:行 为依据）。
 // 扫描式只读源码与数据文件；不运行引擎。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

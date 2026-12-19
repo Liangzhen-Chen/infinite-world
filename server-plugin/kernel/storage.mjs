@@ -1,5 +1,5 @@
 // kernelApi 存储函数：运行期黑户判定 kindOfEntity、按路径读写 readPath/writePath（readPathIn 在路径值里按段再取，S2-L）、新建实体 createEntity
-// （卷二 §2.6"按路径读写" :493–497；docs/gemini/kickoff-1125.md:90"state.created 改走 kindOfEntity"）。
+// （卷二 §2.6"按路径读写" :493–497；09de055ac:docs/gemini/kickoff-1125.md:90"state.created 改走 kindOfEntity"）。
 // 本卡只做这四件（S1-1 卡 A）；事务、存档序列化等其余存储入口由卡 B 补。
 // "id 属于哪个 kind"的唯一判断处是 kindOfEntity：先经加载器交入的 kindOfLoaded 查加载期登记，查不到再看运行期新建的 state.created[id]，
 // 按各表 entity.idPrefix / entity.singletonIds 匹配（前缀各表互斥，由 rules/load/registry.mjs 建表时核）。别处一律调它。

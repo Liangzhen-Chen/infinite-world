@@ -2,7 +2,7 @@
 // 只经 index.mjs 的 init、loadSlot、replay_apply，以及 init 返回的 world 的 menu、act、save（宿主 menu 路由的同一入口）。
 // 不调内部函数（skillValue、skillsOf 等只经 world.menu(avatar).self.skills 取到）。
 // 期望值只从 world/ 数据读：卷十四:70 读数唯一、:72 生锈是读数链修正项、:73 前置封顶、:478 读入口、:739 SK-4、:740 SK-5。
-// 不抄卷文例子的数字，不抄仓库读数。口径见 docs/卡档案/feat-s2-k1a/出题.md。
+// 不抄卷文例子的数字，不抄仓库读数。口径见 09de055ac:docs/卡档案/feat-s2-k1a/出题.md。
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';

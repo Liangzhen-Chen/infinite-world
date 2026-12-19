@@ -232,7 +232,7 @@ const PARAM_TYPES = Object.freeze({
   map: { type: 'map', key: { type: 'string' }, value: { type: 'distribution' } },
 });
 
-// 原语参数不含 ref 型定义，checkValue 的引用环境用不到；每次现造一份空环境（模块顶层不放 Map/Set，docs/gemini/kickoff-1125.md:64）。
+// 原语参数不含 ref 型定义，checkValue 的引用环境用不到；每次现造一份空环境（模块顶层不放 Map/Set，09de055ac:docs/gemini/kickoff-1125.md:64）。
 const paramEnv = () => ({ vocab: { index: new Map(), families: new Set() }, kindOf: () => undefined, tableDims: new Map() });
 
 /** 原语参数核对：规格经 PARAM_TYPES 转成类型定义，交公共部件 checkValue 判；认不出的规格一律拒收。 @param {any} spec @param {any} v @returns {boolean} */

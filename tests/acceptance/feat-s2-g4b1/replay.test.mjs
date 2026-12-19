@@ -1,5 +1,5 @@
 // S2-G4b1 存读档复演黑盒验收：落到区域地点后存槽读档，saveDigest 逐字节一致、落点逐位相同（卷二:550；卷二十七 R27-4.13 :570 区格基底不进存档）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-g4b1。
-// 依据与每条测的是什么见 docs/卡档案/feat-s2-g4b1/出题.md。
+// 依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-g4b1/出题.md。
 // 流程：开局 → move 到村 → 推进 60 分钟 → 存槽 → replay_apply 读档复演。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';

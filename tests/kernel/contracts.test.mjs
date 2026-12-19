@@ -1,4 +1,4 @@
-// L-12 跨卷契约表校验的单测：覆盖 docs/gemini/contracts-spec-1125.md §5.3 的 14 条正负向矩阵。
+// L-12 跨卷契约表校验的单测：覆盖 09de055ac:docs/gemini/contracts-spec-1125.md §5.3 的 14 条正负向矩阵。
 // 所有负向用例都在真实文件的深拷贝或系统临时目录里改，不写仓库真实文件。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

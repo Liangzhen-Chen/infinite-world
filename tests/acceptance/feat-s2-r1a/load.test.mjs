@@ -1,5 +1,5 @@
 // S2-R1a 黑盒验收第 3 条：负重比随携带增加而不降（卷四:734–:736，A17-8.2 的读数部分）；改速度曲线数据，速度系数随之变（只改数据不改代码）。
-// 出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-r1a。依据与每条测的是什么见 docs/卡档案/feat-s2-r1a/出题.md。
+// 出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-r1a。依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-r1a/出题.md。
 // 携带量的增加走真实开局起始物（出身条目 startingItems，卷三乙 I-2 与 S2-H 已合的持有），不调内部函数。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';

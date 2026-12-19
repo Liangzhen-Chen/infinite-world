@@ -1,7 +1,7 @@
 // S1-1 卡 C（挂载与启动强断言）黑盒验收。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-s1c。
 // 依据：卷二十七:553（分片表用 part_by_unit 才须 unitOfPath，缺即 E-SAVE-SHARD-UNCOVERED）、卷二:2476（inputsOf 同一冻结对象）、
 // 卷二:512–513（dim:<kind> 依赖、加载期 uses 传递闭包、环 E-VIEW-DEPS-CYCLE）、卷二十七:543/:547（存档 doc_data 为世界数据副本）、
-// 卷二十七:742（读档续玩走同一输入序列）；派卡 docs/卡档案/feat-s1-1c/派卡.md 的设计约定。
+// 卷二十七:742（读档续玩走同一输入序列）；派卡 09de055ac:docs/卡档案/feat-s1-1c/派卡.md 的设计约定。
 // 不写死数值、表名、文件名：kind 与维度从 world/ontology/dimensions/*.json 读；步长从 world/rules/tables/host.json 读；
 // 登记表从 world/rules/registry.json 每行 file 读。files.json 长度 15 为卡文明确要求，照写。
 // raw 世界数据的形状镜像 server-plugin/index.mjs 的 readWorld（master f53db9880）；mountKernel 的 raw 取该形状。

@@ -1,5 +1,5 @@
 // S2-TP1 黑盒验收：菜单 view 的 here 带法阵与掌管者代号（验收要点第 7 条）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-tp1。
-// 依据与每条测的是什么见 docs/卡档案/feat-s2-tp1/出题.md。here 里法阵字段的形状由写码方定，本测试只认键名 circle（找不到即报错）。
+// 依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-tp1/出题.md。here 里法阵字段的形状由写码方定，本测试只认键名 circle（找不到即报错）。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import * as S from './support.mjs';

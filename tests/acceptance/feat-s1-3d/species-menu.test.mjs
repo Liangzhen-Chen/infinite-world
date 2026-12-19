@@ -1,5 +1,5 @@
 // S1-3d（开局选种族）黑盒验收：卡文第 1、2、3 条。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-s13d。
-// 依据与每条测什么，见 docs/卡档案/feat-s1-3d/出题.md（卷:行 为依据）。
+// 依据与每条测什么，见 09de055ac:docs/卡档案/feat-s1-3d/出题.md（卷:行 为依据）。
 // 口径：只经 init 返回的 world.menu、world.act、world.state、world.logBook 读写；前提全由真实动作 act_choose_origin 造。
 // 不写死 id：可扮演组件类取 world/rules/tables/chargen.json 的 playableClass 行；可扮演物种集合按物种表 classes 推出。
 import { test, after } from 'node:test';

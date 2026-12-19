@@ -1,5 +1,5 @@
 // S1-3d（种族与可扮演性解耦）黑盒验收：卡文第 5 条。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-s13d。
-// 依据与每条测什么，见 docs/卡档案/feat-s1-3d/出题.md（卷:行 为依据）。
+// 依据与每条测什么，见 09de055ac:docs/卡档案/feat-s1-3d/出题.md（卷:行 为依据）。
 // 口径：create 提案直调（玩家入口之一，submitProposal）；可扮演性只在菜单层核，create 不核。
 // 不写死 id：非可扮演物种 = 物种表中 classes 不含 chargen.playableClass 的行（数据推出）；来历模板取来历行第一条。
 import { test, after } from 'node:test';

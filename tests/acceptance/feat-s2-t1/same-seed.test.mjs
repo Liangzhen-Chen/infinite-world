@@ -1,5 +1,5 @@
 // S2-T1 黑盒验收：同种子同读数（草案 §7 第 3 条，本卡只核 now 逐字节相同；天气序列随种子变化待 S2-T2）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-s2t1。
-// 依据与每条测的是什么见 docs/卡档案/feat-s2-t1/出题.md。
+// 依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-t1/出题.md。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import * as S from './support.mjs';

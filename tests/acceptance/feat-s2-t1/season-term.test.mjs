@@ -1,5 +1,5 @@
 // S2-T1 黑盒验收：季节随相位走（卷二十:689、:691）；节气随相位按词表顺序变（Q3 甲，solar_term 族）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-s2t1。
-// 依据与每条测的是什么见 docs/卡档案/feat-s2-t1/出题.md。北半球：Q5 未落地前所有地点纬度为正，本文件只测北半球。
+// 依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-t1/出题.md。北半球：Q5 未落地前所有地点纬度为正，本文件只测北半球。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import * as S from './support.mjs';

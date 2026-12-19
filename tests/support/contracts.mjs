@@ -1,4 +1,4 @@
-// L-12 跨卷契约表 world/ontology/contracts.json 的离线校验（规格 docs/gemini/contracts-spec-1125.md §5）。
+// L-12 跨卷契约表 world/ontology/contracts.json 的离线校验（规格 09de055ac:docs/gemini/contracts-spec-1125.md §5）。
 // 分两层：结构校验 V1–V10 纯内存；仓库引用校验 V11–V14 读 docs/（离线门禁组，不占 server-plugin/kernel 白名单）。
 // 所有规则只读写文档自身字段与仓库文件，不按契约 id、卷名或场景特判。
 import { readFileSync } from 'node:fs';

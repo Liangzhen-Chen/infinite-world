@@ -1,5 +1,5 @@
 // S2-H（最小持有）黑盒验收，第 7 条：存读档复演一致（卷二十七:740）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-s2h。
-// 依据与每条测的是什么见 docs/卡档案/feat-s2-h/出题.md。
+// 依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-h/出题.md。
 // 流程：开局 → 选来历（带穿戴起始物）→ 关一条边、开一条边 → 推进 60 分钟 → 存槽 → 读档 replay_apply。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';

@@ -1,7 +1,7 @@
 {
   "version": 1,
   "source": "docs/审查/李白裁定-1117.md@e988249b8 与 CLAUDE.md@e988249b8",
-  "note": "只收至今仍生效、未被后文推翻的裁定；推翻即从本文件删除，不追加流水。K1–K4 文化尊重见世界设计与架构设计原文，不在本案卷流水内，故未收。按【重写令1124】与 rewrite-guide-1124.md 第四章 4.2 作废的旧条未收。亮圳原话更正1124 作废①②③",
+  "note": "只收至今仍生效、未被后文推翻的裁定；推翻即从本文件删除，不追加流水。K1–K4 文化尊重见世界设计与架构设计原文，不在本案卷流水内，故未收。按【重写令1124】与 09de055ac:docs/gemini/rewrite-guide-1124.md 第四章 4.2 作废的旧条未收。亮圳原话更正1124 作废①②③",
   "rulings": [
     {
       "id": "程序只读数值代号",
@@ -554,7 +554,7 @@
     {
       "id": "K1125-P3",
       "summary": "5 处待判卷文行按 literature/design_spec 分级落地。部分取代：交付口径半句（11-30 交最小可玩版）已被亮圳 11-26 19:33「MVP 改为阶段2收尾」、11-27 19:15「一个镇子下面几个村子」原话取代（见 K1126-MVP、K1127-MVPTOWN），分级半句仍有效。",
-      "source": "docs/gemini/kickoff-1125.md:450",
+      "source": "09de055ac:docs/gemini/kickoff-1125.md:450",
       "status": "active",
       "decidedBy": "亮圳",
       "quote": "P3 交付口径：同意 Gemini 建议，11-30 交最小可玩版（新 L0 极简骨架 + CI 保护 + 零 mock 最小闭环 + 浏览器能点开试玩），其余放 12 月。5 处卷文行分级按 Gemini 建议落地。",
@@ -586,7 +586,7 @@
     {
       "id": "K1126-S2FIRST",
       "summary": "阶段 2 首卡为 S2-0 终止协议与 NPC 死亡（die/settleBody/requestRevive）；S1-2 第二物种只验 bodyView 与 carcassOf，死亡移至该卡。",
-      "source": "docs/卡档案/chore-s2-gov2/开发.md:6",
+      "source": "09de055ac:docs/卡档案/chore-s2-gov2/开发.md:6",
       "status": "active",
       "decidedBy": "亮圳",
       "quote": "",
@@ -597,7 +597,7 @@
     {
       "id": "K1126-MVP",
       "summary": "MVP 改为阶段 2 收尾（不再以阶段 1 竖切片为 MVP）。",
-      "source": "docs/卡档案/chore-s2-gov2/开发.md:7",
+      "source": "09de055ac:docs/卡档案/chore-s2-gov2/开发.md:7",
       "status": "active",
       "decidedBy": "亮圳",
       "quote": "",
@@ -608,7 +608,7 @@
     {
       "id": "K1126-N1",
       "summary": "玩家死后（化身终止后的处置）整体挂在长生种设想之后做。",
-      "source": "docs/卡档案/chore-s2-gov2/开发.md:8",
+      "source": "09de055ac:docs/卡档案/chore-s2-gov2/开发.md:8",
       "status": "active",
       "decidedBy": "亮圳",
       "quote": "",
@@ -619,7 +619,7 @@
     {
       "id": "K1127-N2A",
       "summary": "修仙先只做前 3 个境界，行善积德和道门授箓留到阶段 3。",
-      "source": "docs/卡档案/chore-s2-gov2/开发.md:9",
+      "source": "09de055ac:docs/卡档案/chore-s2-gov2/开发.md:9",
       "status": "active",
       "decidedBy": "亮圳",
       "quote": "修仙先只做前3个境界，行善积德和道门授箓留到阶段3",
@@ -629,7 +629,7 @@
     {
       "id": "K1127-N2B",
       "summary": "第一批法术做火、风雷、水三类。",
-      "source": "docs/卡档案/chore-s2-gov2/开发.md:10",
+      "source": "09de055ac:docs/卡档案/chore-s2-gov2/开发.md:10",
       "status": "active",
       "decidedBy": "亮圳",
       "quote": "第一批法术做火、风雷、水三类",
@@ -639,7 +639,7 @@
     {
       "id": "K1127-PLAN4",
       "summary": "阶段 2 按主会话计划第四版推进（李白认可）；对外收尾日期以 docs/PLAN.md 阶段 2 标题所记重估区间为准，不再「待定」。",
-      "source": "docs/卡档案/chore-s2-gov2/开发.md:11",
+      "source": "09de055ac:docs/卡档案/chore-s2-gov2/开发.md:11",
       "status": "active",
       "decidedBy": "李白",
       "quote": "",
@@ -652,7 +652,7 @@
     {
       "id": "K1127-REGION",
       "summary": "各地的季节、历法、节气、农忙可以完全不同，不追求真实纬度；世界共用一个时钟与一个世界年（地区节律只差相位与方案）。",
-      "source": "docs/卡档案/chore-s2-gov2/开发.md:12",
+      "source": "09de055ac:docs/卡档案/chore-s2-gov2/开发.md:12",
       "status": "active",
       "decidedBy": "亮圳",
       "quote": "我总是觉得你们在过分地追求真实，一定要把所有地方都拎上一个真实的地理位置，但实际上一个魔法世界，它各个地方确实就是可以变差异很大的，它就是可以有不一样的季节和不一样的，完全不一样的历法，节气，农忙的。",
@@ -662,7 +662,7 @@
     {
       "id": "K1127-MVPTOWN",
       "summary": "MVP 为一个镇（白石镇）加下辖几个村：多数村有低阶传送法阵可互传，破落的村没有；法阵归当地权威掌管、向所有人开放、按次收费；全世界法阵网、世界放大、九省重排放 MVP 之后。",
-      "source": "docs/卡档案/chore-s2-gov2/开发.md:13",
+      "source": "09de055ac:docs/卡档案/chore-s2-gov2/开发.md:13",
       "status": "active",
       "decidedBy": "亮圳",
       "quote": "可以先设计好MVP，我期待看到的是一个镇子，下面有几个村子，这几个村子都有低阶的传送阵，可以相互传送。有些村子过于落败没有传送法阵等等，反正能让我大概体会到这个游戏的玩法，但不必把整个传送阵在全世界都做出来，地图不用太着急。",
@@ -672,7 +672,7 @@
     {
       "id": "K1127-CIRCLERULE",
       "summary": "法阵规矩分三层：政权公约、政体法律（随习俗信仰文化）、下级本地规矩（不违法即自定）；收费由各镇自己定；MVP 只做白石镇本地规矩加至少一种差异（镇向村抽成 20%、穷村无法阵）；村到村是否经镇中转不限。",
-      "source": "docs/卡档案/chore-s2-gov2/开发.md:14",
+      "source": "09de055ac:docs/卡档案/chore-s2-gov2/开发.md:14",
       "status": "active",
       "decidedBy": "亮圳",
       "quote": "这个也是各镇自己定",
@@ -682,7 +682,7 @@
     {
       "id": "K1127-TPDEFAULTS",
       "summary": "法阵小默认：河湾村归白石镇；无法典时本地规矩算合法；抽成每次收费直接分账且玩家可见；开放范围为白石镇与河湾、榆坡、苇汀、砾泉、桑坂 5 个人类村（loc_ms_* 六处为怪物社会，不参与）；砾泉村为穷村，开局资金 50 枚、无法阵。",
-      "source": "docs/卡档案/chore-s2-gov2/开发.md:15",
+      "source": "09de055ac:docs/卡档案/chore-s2-gov2/开发.md:15",
       "status": "active",
       "decidedBy": "李白",
       "quote": "收到。法阵 5 个小默认值（河湾归白石镇、无法典时本地规矩算合法、抽成每次收费直接分账且玩家可见、11 处聚落全开放、砾泉村为穷村开局 50 枚无法阵）同意按你的建议定",
@@ -692,7 +692,7 @@
     {
       "id": "K1127-TPTECH",
       "summary": "法阵收费由持有者定价、法律管上限；TP1 在 S2-GOV 合入后开，TP2 排在 TP1 与 S2-R1 之后；在途卡不超过两张。",
-      "source": "docs/卡档案/chore-s2-gov2/开发.md:16",
+      "source": "09de055ac:docs/卡档案/chore-s2-gov2/开发.md:16",
       "status": "active",
       "decidedBy": "李白",
       "quote": "收费由持有者定价、法律管上限、TP2 排在 S2-R1 之后，这几条技术安排也同意。照计划推进：S2-GOV 合入后开 TP1，在途不超过两张。",

@@ -1,5 +1,5 @@
 // S2-P 位置写者黑盒验收：建筑足迹的加载核对与开放范围的数据扩展（卷五:462 规则 3、卷五:495 规则 11、ctr_settlement_subzone）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-s2p。
-// 依据与每条测的是什么见 docs/卡档案/feat-s2-p/出题.md。
+// 依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-p/出题.md。
 // 两条都用夹具（副本里只改数据）：本卡不新造接口，全部经 index.mjs#init 装配。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';

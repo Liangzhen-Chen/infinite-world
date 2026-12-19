@@ -1,5 +1,5 @@
 // S2-T1 黑盒验收：now 是纯派生，不落状态、不发事件（卷二十:462、:652；草案 §7 第 1、2、8 条）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-s2t1。
-// 依据与每条测的是什么见 docs/卡档案/feat-s2-t1/出题.md。
+// 依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-t1/出题.md。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import * as S from './support.mjs';

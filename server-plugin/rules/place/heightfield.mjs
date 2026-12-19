@@ -5,7 +5,7 @@
 // 世界种子只读一处：rules.gen.worldSeed（开局写进 state.genesis.worldSeed 的唯一来源；建筑足迹在开局前烘焙要用它，S2-G4b1 修改轮二主会话定），
 // 开局与读档后由 checkWorldSeed 核 state 里的种子等于它；读入口保留 state 参数以固定接口；烘焙对象 engine.bake.heightfield 只存与种子无关的控制点、行信息与词表条目，
 // 与种子有关的河床求值器按（世界种子）挂在烘焙对象的备忘上（kernel/memo.mjs#stateMemo，以烘焙对象为键），不在模块顶层，不进 state 与 saveDigest。
-// 旧高度场零件（来历见卡档案开发.md）的控制面、起伏、地形类算法照搬，顶层 WeakMap 与非五段种子键重写（6 闸见卡档案开发.md）。
+// 旧高度场零件（来历及 6 闸见 09de055ac:docs/卡档案/feat-s2-g4b1/开发.md）的控制面、起伏、地形类算法照搬，顶层 WeakMap 与非五段种子键重写。
 // 常数只读 rules.grid；词表族经地点表维度登记取（terrain、waterKind），区格地形类族名 cellclass 是卷五 §2.2 的族代号；不认任何地点、地形或地形类 id。
 
 import { KernelError } from '../../kernel/errors.mjs';

@@ -1,5 +1,5 @@
 // 零 mock 端到端烟测（S1-3b；卷二 wire 路由与存档四路 :972–:1016；draft-s1-3 §3.2 六步；李白 11-26 条件：第 6 步必须是存槽→读档→验 saveDigest 逐字节一致）。
-// 出题方：Claude Haiku 5.5（haiku-orca-test-s13b）。改写依据与逐项理由见 docs/卡档案/feat-s1-3b/出题.md。
+// 出题方：Claude Haiku 5.5（haiku-orca-test-s13b）。改写依据与逐项理由见 09de055ac:docs/卡档案/feat-s1-3b/出题.md。
 // 全程经真 express 宿主路由 + fetch；结果只从 ReplyResult JSON 与 save_export 字节读，不读内存 state；不 mock、不 skip、不 todo。
 // 每步失败报「停在第 N/6 步」，tests/e2e/wire-cuts.json 与 tools/guard/wire-cut.mjs 依赖这串文字判定拔线停在哪一步。
 import { test } from 'node:test';
@@ -262,7 +262,7 @@ test('零 mock 端到端烟测：宿主路由 6 步闭环（存读档经 menu �
 });
 
 // S2-0c1（NPC 死后财物分流）零 mock 补充：线协议只有菜单动作、没有提案路由，所以 create 与 destroy 经真实 init 的 submitProposal 走。
-// 不并入上面六步（wire-cuts.json 依赖「第 N/6 步」）。依据见 docs/卡档案/feat-s2-0c1/出题.md。
+// 不并入上面六步（wire-cuts.json 依赖「第 N/6 步」）。依据见 09de055ac:docs/卡档案/feat-s2-0c1/出题.md。
 test('零 mock 补充：开局 → 以来历建 NPC → destroy → 每种资源世界总量不变，死者零残留', async (t) => {
   const root = testTempRoot('s2-0c1-e2e-');
   t.after(() => removeTempRoot(root));

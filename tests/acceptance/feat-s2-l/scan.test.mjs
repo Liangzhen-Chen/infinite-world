@@ -1,5 +1,5 @@
 // S2-L（最小账本）黑盒验收，第 10 条中的规则层扫描：规则层代码不出现资源种类、来历条目或来历行的 id 字面量（红线：不准硬编码）。
-// 出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-s2l。依据见 docs/卡档案/feat-s2-l/出题.md。
+// 出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-s2l。依据见 09de055ac:docs/卡档案/feat-s2-l/出题.md。
 // id 全部取自 world 数据；注释不计，字符串字面量逐个比对。门禁全绿、L0 15/15、tsc 等由 CI 判定，不在本文件。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

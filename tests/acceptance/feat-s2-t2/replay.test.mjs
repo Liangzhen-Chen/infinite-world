@@ -1,5 +1,5 @@
 // S2-T2 黑盒验收：跨日后 now.weather 按新日重算；存读档复演一致；天气不进 state（卷二十:462 无写者；草案 §5 第 6 条；卷二:550 复演口径）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-t2。
-// 依据与每条测的是什么见 docs/卡档案/feat-s2-t2/出题.md。
+// 依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-t2/出题.md。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import * as S from './support.mjs';

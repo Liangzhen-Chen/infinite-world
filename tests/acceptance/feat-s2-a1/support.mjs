@@ -1,7 +1,7 @@
 // S2-A1（NPC 物化与名册）黑盒验收支撑。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-a1。
 // 只提供：临时根与数据副本（夹具）、产品入口的薄包装（开局、选落脚处、存读档）、从 world/ 数据推算期望值的读法、状态读法。
 // 不 mock 任何内核、规则或入口；前提全部由真实开局动作 act_choose_origin 造；期望的 id、郡、人数都从 world/ 数据读出，不写死。
-// 口径见 docs/卡档案/feat-s2-a1/出题.md。
+// 口径见 09de055ac:docs/卡档案/feat-s2-a1/出题.md。
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';

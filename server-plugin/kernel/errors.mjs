@@ -9,7 +9,7 @@ import { errorCodeOf, HandleError, CODE_RE } from './handles.mjs';
 // 错误码登记（机读）：卷二 §4.3 错误码表，加各卷自己的错误码表（卷十二 R12-5.7）。
 // 卷二 §1.9 :282 error_code 是"代码内封闭枚举"；本文件是它的唯一来源，转录自卷文，运行时不解析 markdown。
 // 每项只含码与出处（来源卷与节）；说明文字留在卷文。同一码被多卷表列出时 sources 记全部出处，不裁定以哪处为准。
-// 不收：卷二 §4.3 :1555 与卷十一 §2.7 的 E-MIG-* 一组（块 2 体检 K2-49 作废，只服务迁移卡账）。
+// 不收：卷二 §4.3 :1555 与09de055ac:docs/统一底层设计/卷十一-迁移路线与卡清单.md §2.7 的 E-MIG-* 一组（块 2 体检 K2-49 作废，只服务迁移卡账）。
 // 卷三甲的七码登在卷二 §4.3（卷三甲 :982），卷二十有自己的"附 本卷错误码表"（李白 11-17 裁定，勘误 1117ec20）。
 // 不收：各卷已删的旧码与前缀写法（E-DEITY-CAP、E-ACT-AUTHORITY、E-ACT-DUPLICATE、E-EVT-NOEVENT、E-EVT-PACE、E-DIM-EXTEND-ON-INSTANCE、E-NAME-BLOCKLIST、E-PACK-PATCH-* 等缩写）。
 

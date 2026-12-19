@@ -1,4 +1,4 @@
-// 状态快照生成器单测（docs/gemini/kickoff-1125.md:485）：纯函数三段、行数上限、缺件标记、卡排序与 _template 跳过、--check 只比受检段。
+// 状态快照生成器单测（09de055ac:docs/gemini/kickoff-1125.md:485）：纯函数三段、行数上限、缺件标记、卡排序与 _template 跳过、--check 只比受检段。
 // 期望值都在用例里造好前提后按设计手算，不抄仓库当前计数。
 
 import { test } from 'node:test';

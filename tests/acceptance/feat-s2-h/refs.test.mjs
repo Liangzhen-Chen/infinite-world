@@ -1,5 +1,5 @@
 // S2-H（最小持有）黑盒验收，第 6 条：本提案产物引用（H-R6，卷九 R9-2.9 扩展）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-s2h。
-// 依据与每条测的是什么见 docs/卡档案/feat-s2-h/出题.md。
+// 依据与每条测的是什么见 09de055ac:docs/卡档案/feat-s2-h/出题.md。
 // 同一提案里先 create 出一个实体，再以 {produced:k} 指它（k 为本提案第 k 个产物）；k 越界报 E-EFF-PARAM，整笔回滚。
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';

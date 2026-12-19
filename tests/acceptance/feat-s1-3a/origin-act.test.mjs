@@ -1,5 +1,5 @@
 // S1-3a（动作目录与执行：开局选来历、等待、进程内提交）黑盒验收，第 1–8 条。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-s13a。
-// 依据与每条测的是什么，见 docs/卡档案/feat-s1-3a/出题.md（卷:行 为依据）。
+// 依据与每条测的是什么，见 09de055ac:docs/卡档案/feat-s1-3a/出题.md（卷:行 为依据）。
 // 口径：只经 init 返回的产品入口（world.menu、world.act、world.save）与存档薄壳（loadSlot、replay_apply）读写；
 //   state 只用于取「新建实体」与「时钟」两个读数，不用于造前提（前提全由真实动作造）。
 // 不写死数字：来历行数 = 文化数（cultures.json）× 设计册 14 §3.6 的 backgroundsPerCulture；等待上限经 act_wait 行的规则引用读 rules/tables/act.json。
