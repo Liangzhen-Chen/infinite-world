@@ -110,6 +110,8 @@ pub struct Game {
     pub offer_seq: u64,
     pub events: Vec<Value>,
     pub halt: Option<Value>,
+    #[serde(skip)]
+    pub checkpoint: Option<String>,
     pub stopped:bool,
     #[serde(skip)]
     pub occupants: Table<BTreeSet<String>>,
@@ -121,7 +123,7 @@ impl Game {
     pub fn new(c: &County) -> Self {
         Self {minute:c.at, inputs:vec![], actors:Population::default(), seats:BTreeSet::new(), created:Value::Null,
             ledger:Ledger::default(), offers:Table::new(), offer_seq:0, events:vec![], halt:None,
-            occupants:Table::new(), due:BTreeMap::new(),stopped:false}
+            occupants:Table::new(), due:BTreeMap::new(),stopped:false,checkpoint:None}
     }
 
     pub fn subject(&self) -> Result<Option<&str>, Refusal> {

@@ -143,6 +143,8 @@ impl Game{
             }
             self.halt=Some(note);
             self.events.push(json!({"seq":self.inputs.len(),"kind":"event","ok":false,"halt":true}));
+            // 当刻能完成的落账和决策已全部结束。保存该刻，之后的普通输入不覆盖它。
+            self.checkpoint=Some(serde_json::to_string(self).map_err(|_|UNKNOWN)?);
             return Err("E-WIRE-REPLY");
         }
         settled.unwrap_or_else(||Ok(json!({})))

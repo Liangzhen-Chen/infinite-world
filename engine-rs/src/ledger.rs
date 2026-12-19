@@ -44,6 +44,33 @@ pub struct Ledger {
 }
 
 impl Ledger {
+    // 从库存和来源去向重构初始余额，核对停机快照是否少记或多记了一腿。
+    pub fn opening_totals(&self,c:&County)->Option<Table<i128>>{
+        let mut totals=Table::<i128>::new();
+        let mut account=|r:&str,q:i128|{
+            let balance=totals.entry(r.into()).or_default();
+            *balance=balance.checked_add(q)?;
+            Some(())
+        };
+        for (owner,goods) in &self.goods{
+            for (k,l) in goods{
+                if l.qty<=0||owner!=&l.owner||*k!=format!("{}/{}/{}",l.purpose,l.resource,l.key)
+                    ||l.place.as_ref().is_some_and(|p|!c.places.contains_key(p)){return None;}
+                account(&l.resource,l.qty)?;
+            }
+        }
+        for (unit,stocks) in &self.reserves{
+            for (stock,n) in stocks{
+                let src=c.sources.values().flatten().find(|s|s.unit==*unit&&s.stock==*stock)?;
+                if *n<0||*n>src.qty.parse::<i128>().ok()?{return None;}
+                account(&src.product,*n)?;
+            }
+        }
+        for (k,n) in &self.production{if *n<0{return None;} account(k,-*n)?;}
+        for (k,n) in &self.outflow{if *n<0{return None;} account(k,*n)?;}
+        totals.retain(|_,n|*n!=0);
+        Some(totals)
+    }
     fn capacity(c:&County,lot:&Lot,product:&str)->Result<i128,Refusal>{
         match c.items.get(&lot.resource).and_then(|it|it.fits.get(product)){
             Some(Fit::Count(n))=>Ok((*n).into()),

@@ -19,7 +19,7 @@ pub fn curve(points: &[[i64; 2]], x: i64) -> i64 {
     prev[1]
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize,PartialEq)]
 pub struct Need {
     pub id: String,
     pub status: String,
@@ -65,6 +65,7 @@ impl TryFrom<Table<Vec<[i64;2]>>> for Emptying {
 }
 
 impl Emptying {
+    pub fn knows(&self,matter:&str)->bool { self.0.contains_key(matter) }
     fn remaining(&self, meal:&Meal, now:i64)->Option<i64> {
         let points=&self.0[&meal.matter];
         let age=now-meal.at;

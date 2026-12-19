@@ -2,6 +2,7 @@ use crate::{data::County, day0::{Day0, digest, rule}, game::Game, wire::{rejecte
 use serde_json::{json, Value};
 #[cfg(test)]
 mod digestion;
+mod checkpoint;
 use std::{fs, io::Write, path::PathBuf};
 
 const FORMAT: &str = "E-WIRE-ENVELOPE";
@@ -91,10 +92,16 @@ impl Session {
     fn encode(&self, game: &Game, slot: i64) -> Result<String, &'static str> {
         let shard = serde_json::to_string(game).map_err(|_| CORRUPT)?;
         let hash = digest(&shard);
-        let manifest = json!({"slot":slot, "clockMinute":game.minute, "version":env!("CARGO_PKG_VERSION"),
+        let mut manifest = json!({"slot":slot, "clockMinute":game.minute, "version":env!("CARGO_PKG_VERSION"),
             "world": self.d.manifest.world_digest, "day0":self.d.manifest.state_digest,
             "seed":self.d.manifest.seed,"shardDigests":{"state":hash}});
-        let package = json!({"format":self.d.wire["exportFormat"],"manifest":manifest,"shards":{(hash):shard}});
+        let mut shards=json!({(hash):shard});
+        if let Some(point)=&game.checkpoint{
+            let key=digest(point);
+            manifest["shardDigests"]["halt"]=json!(key);
+            shards[&key]=json!(point);
+        }
+        let package = json!({"format":self.d.wire["exportFormat"],"manifest":manifest,"shards":shards});
         let text = package.to_string();
         let overhead = json!({"slot":self.slots,"bytes":""}).to_string().len() as u64;
         if (text.len() as u64).div_ceil(3) * 4 + overhead > self.limit { return Err(SIZE); }
@@ -114,10 +121,16 @@ impl Session {
         let hash = m["shardDigests"]["state"].as_str().ok_or(CORRUPT)?;
         let shard = pack["shards"][hash].as_str().ok_or(CORRUPT)?;
         if digest(shard) != hash { return Err(CORRUPT); }
-        // 导入者可以自行重算摘要。由受信创世数据复演输入，核对含活动、记忆和故障回执的完整状态。
+        // 正常存档自创世复演。停机时先核停机刻的状态约束，再复演其后的输入。
         let persisted: Game = serde_json::from_str(shard).map_err(|_| CORRUPT)?;
-        let mut fresh = Game::new(&self.data);
-        for entry in &persisted.inputs {
+        let mut fresh=if let Some(key)=m["shardDigests"].get("halt"){
+            let name=key.as_str().ok_or(CORRUPT)?;
+            let point=pack["shards"][name].as_str().ok_or(CORRUPT)?;
+            if digest(point)!=name{return Err(CORRUPT);}
+            self.halted(point,&persisted)?
+        }else{Game::new(&self.data)};
+        let start=fresh.inputs.len();
+        for entry in &persisted.inputs[start..] {
             if let Some(n) = entry["step"].as_i64().filter(|n| (1..=self.data.day).contains(n)) {
                 fresh.step(&self.data, n);
             } else if entry["payload"] == "act" && entry.get("save").is_none() && entry.get("saveSlot").is_none()
