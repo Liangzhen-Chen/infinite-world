@@ -17,6 +17,8 @@ import { loadOf, moveSpeedOf } from '../../server-plugin/rules/body/load.mjs';
 import { supplyOfSpecies, intakeVolumes } from '../../server-plugin/rules/body/edible.mjs';
 import { bodyOf, bodyView } from '../../server-plugin/rules/body/body.mjs';
 import { landCell, placeOf, zoneAt, needsGrant } from '../../server-plugin/rules/place/zone.mjs';
+import { cellKey } from '../../server-plugin/rules/place/footprint.mjs';
+import { regionCellCenter, regionCellRep, onWaterAt, groundStoreyAt } from '../../server-plugin/rules/place/heightfield.mjs';
 import { landSeedKey } from '../../server-plugin/rules/travel/position.mjs';
 import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
 import { homePlaceOf, commonKnowledge } from '../../server-plugin/rules/social/observer.mjs';
@@ -170,9 +172,27 @@ export function county(game, opening) {
     } catch (err) {
       if (err.code !== 'E-GRID-LAND-UNKNOWN') throw err;
     }
+    // 旅程的距离取最近格，实际到达用人物与到达分钟在可落格里抽取。露天格按区格判水面。
+    const targets = footprint.filter(p => zoneAt(e, s, p) === id).map(p => [p, String(cellKey(p))]);
+    const dry = [];
+    const regions = e.bake.regions;
+    const geo = regions.geometryOf(id);
+    const w = regions.spaceOf(id);
+    if (!footprint.length && geo && w !== null) {
+      const [x0, y0, x1, y1] = geo.bbox;
+      for (let y = y0; y < y1; ++y) for (let x = x0; x < x1; ++x) {
+        const p = { ...regionCellCenter(e, x, y), w };
+        if (regions.ownerAt(p) !== id) continue;
+        const rep = regionCellRep(e, s, p);
+        if (rep === null) continue;
+        if (zoneAt(e, s, rep) === id) targets.push([rep, JSON.stringify([w, x, y])]);
+        if (onWaterAt(e, s, rep) === false) dry.push([w, x, y]);
+      }
+    }
+    const blocked = footprint.filter(p => groundStoreyAt(e, p) === p.z);
     const landing = slots.lodge.includes(id) ? landCell(e, s, { ...location, seedKey: landSeedKey(e, s, avatar, at) }) : null;
     const cell = cellOf(e, id);
-    places[id] = { chain, town: seat(id), points, landmark, facility, anchor, landing, tools: fixedToolsAt(e, s, id),
+    places[id] = { chain, town: seat(id), points, landmark, facility, anchor, landing, targets, dry, blocked, tools: fixedToolsAt(e, s, id),
       scheme: cell === null ? null : place(cell, 'seasonScheme'),
       cells: footprint.map(({ w, x, y }) => ({ w, x, y })), cell: cellOf(e, id) };
   }
@@ -263,7 +283,7 @@ export function county(game, opening) {
   const roads = e.docData.tableDocs.routes.filter(r => r.modes.includes(rule('travel', 'routeMode')))
     .map(r => ({ from: r.from, to: r.to, closed: r.closedSeasons, length: safe(fixedUnits(r.lengthKm) * fixedUnits(r.terrainMultiplier)) }));
   const parameters = {
-    roads, metre: fixed(rule('grid', 'cellM')), km: rule('travel', 'routeLengthUnitM'),
+    roads, region: safe(e.bake.heightfield.sideF), metre: fixed(rule('grid', 'cellM')), km: rule('travel', 'routeLengthUnitM'),
     year: rule('astro', 'yearDays'), digits: rule('kernelConstants', 'prngHexDigits'),
     stability: rule('knowing', 'stabilityMinutes'), reinforce: precise(rule('knowing', 'reinforce')),
     emptying: map(Object.keys(emptying), k => emptying[k].map(([minutes, y]) => [minutes, precise(y)])),

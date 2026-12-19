@@ -226,12 +226,34 @@ impl Game {
     }
 
     pub fn settle(&mut self,c:&County,id:&str)->Result<Value,Refusal>{
-        let Activity{started,action,..}=self.actors.get_mut(id).ok_or(UNKNOWN)?.activity.take().ok_or(UNKNOWN)?;
+        self.finish(c,id,false)
+    }
+
+    pub fn interrupt(&mut self,c:&County,id:&str)->Result<Value,Refusal>{
+        if self.actors[id].activity.is_none(){return Ok(Value::Null);}
+        match self.finish(c,id,true){
+            Err(DENIED)=>Ok(Value::Null),
+            result=>result,
+        }
+    }
+
+    fn finish(&mut self,c:&County,id:&str,interrupted:bool)->Result<Value,Refusal>{
+        let Activity{started,due,action}=self.actors.get_mut(id).ok_or(UNKNOWN)?.activity.take().ok_or(UNKNOWN)?;
+        let elapsed=self.minute.min(due)-started;
+        if elapsed<=0{return Ok(Value::Null);}
+        let whole=|qty:i64|((qty as i128*elapsed as i128)/(due-started) as i128) as i64;
         let receipt=self.seats.contains(id);
         let mut facts=Value::Null;
         match action {
-            Action::Walk{place,landing}=>{
+            Action::Walk{place,..}=>{
                 let a=self.actors.get_mut(id).unwrap();
+                let (place,landing)=if interrupted{
+                    let Some(p)=c.interrupted_walk(id,&a.site,&a.pos,&place,started,self.minute,due)? else{return Ok(Value::Null)};
+                    p
+                }else{
+                    let cell=c.arrive(id,&place,self.minute)?;
+                    (place,cell)
+                };
                 self.occupants.get_mut(&a.site).unwrap().remove(id);
                 a.location=c.geo.by_name[&place];
                 a.site=place;
@@ -239,7 +261,10 @@ impl Game {
                 self.occupants.entry(a.site.clone()).or_default().insert(id.into());
             }
             Action::Work{point,stock,method,asked}=>{
-                let leg=self.harvest(c,id,&point,&stock,&method,self.minute-started)?;
+                let done=whole(asked);
+                if done<1{return Ok(Value::Null);}
+                let mut leg=self.harvest(c,id,&point,&stock,&method,due-started)?;
+                leg.qty=leg.qty.min(done.into());
                 if receipt{facts=json!({"qty":leg.qty as i64,"asked":asked});}
                 self.ledger.post(c,&[leg])?;
             }
@@ -249,7 +274,8 @@ impl Game {
                     Source::Lot(owner,key)=>self.ledger.goods.get(owner).and_then(|r|r.get(key)).ok_or(DENIED)?.qty,
                     _=>return Err(INVALID)
                 };
-                let n=available.min(qty as i128) as i64;
+                let n=available.min(whole(qty) as i128) as i64;
+                if interrupted&&n==0{return Ok(Value::Null);}
                 self.actors[id].body.intake(c,&resource,n,self.minute)?;
                 self.ledger.post(c,&[Leg{from,resource:resource.clone(),qty:n as i128,to:None}])?;
                 let a=self.actors.get_mut(id).unwrap();
@@ -258,6 +284,7 @@ impl Game {
                 if receipt{facts=json!({"qty":n,"asked":qty});}
             }
             Action::Stow{direction,owner,key,qty:asked,to}=>{
+                if interrupted{return Ok(Value::Null);}
                 let a=&self.actors[id];
                 let lot=self.ledger.goods.get(&owner).and_then(|r|r.get(&key)).ok_or(DENIED)?;
                 if !c.can_stow(direction,lot,id,&a.site,&a.body){return Err(DENIED);}
@@ -296,10 +323,11 @@ impl Game {
             }
             Action::Craft{recipe,batches,skill}=>{
                 let achievable=|n|self.craft_plan(c,id,&recipe,n,started,Some(skill));
-                let mut done=batches;
-                let plan=match achievable(batches){
-                    Err(DENIED) if batches>1=>{
-                        let mut hi=batches;
+                let mut done=whole(batches);
+                if done==0{return Ok(Value::Null);}
+                let plan=match achievable(done){
+                    Err(DENIED) if done>1=>{
+                        let mut hi=done;
                         done=0;
                         while done+1<hi{
                             let mid=(done+hi)/2;

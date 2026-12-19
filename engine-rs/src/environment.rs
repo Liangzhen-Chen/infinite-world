@@ -1,6 +1,6 @@
-use crate::{body::{curve, ratio, UNIT}, data::{County, Cell}, ledger::{Refusal, DENIED, UNKNOWN}};
+use crate::{body::{curve, ratio, UNIT}, data::{County}};
 use serde_json::{json, Value};
-use std::{cmp::Reverse, collections::{BinaryHeap, BTreeMap}};
+
 
 fn number(v: &Value) -> i64 { v.as_i64().expect("integer rule") }
 fn fixed(v: &Value, scale: i64) -> i64 {
@@ -38,7 +38,7 @@ impl County {
         Some((n.rem_euclid(d),d))
     }
 
-    fn season(&self, site: &str, day: i64) -> Option<(&String,&Value)> {
+    pub(crate) fn season(&self, site: &str, day: i64) -> Option<(&String,&Value)> {
         let phase = self.phase(site, day)?;
         let scheme = self.places.get(site)?.scheme.as_deref()?;
         self.seasons.iter().find(|(_,s)| s["scheme"] == scheme && inside(s, phase))
@@ -143,47 +143,4 @@ impl County {
         now
     }
 
-    fn road(&self, start: &str, end: &str, at: i64) -> Result<i64,Refusal> {
-        let mut distances = BTreeMap::new();
-        let mut queue = BinaryHeap::from([Reverse((0i128,start))]);
-        while let Some(Reverse((length,here))) = queue.pop() {
-            if here == end {return Ok((length * self.parameters.km as i128 / (self.scale*self.scale) as i128) as i64);}
-            if distances.contains_key(here) {continue;}
-            distances.insert(here,length);
-            for edge in &self.parameters.roads {
-                let to = if edge.from==here {&edge.to} else if edge.to==here {&edge.from} else {continue};
-                if distances.contains_key(to.as_str()) {continue;}
-                if !edge.closed.is_empty() {
-                    let order = |site| self.season(site,at/self.day).and_then(|(_,row)| row["order"].as_i64());
-                    let (Some(a),Some(b)) = (order(here),order(to)) else {continue};
-                    if edge.closed.contains(&a) || edge.closed.contains(&b) {continue;}
-                }
-                queue.push(Reverse((length + edge.length as i128,to)));
-            }
-        }
-        Err(DENIED)
-    }
-
-    pub fn walk(&self, from: &str, pos: &Cell, to: &str, at: i64, speed: i64) -> Result<(i64,Cell),Refusal> {
-        if from == to || speed <= 0 { return Err(DENIED); }
-        let start = self.places.get(from).and_then(|p| p.town.as_deref()).ok_or(DENIED)?;
-        let end = self.places.get(to).and_then(|p| p.town.as_deref()).ok_or(DENIED)?;
-        let line = |a: &Cell, dest: &str| -> Result<(i64,Cell),Refusal> {
-            let place = &self.places[dest];
-            let square = |b: &Cell| (i128::from(a.x-b.x)).pow(2)+(i128::from(a.y-b.y)).pow(2);
-            let b = place.cells.iter().filter(|b| b.w == a.w).min_by_key(|b| square(b))
-                .or(place.anchor.as_ref()).filter(|b| b.w==a.w).ok_or(DENIED)?;
-            let n = square(b)*i128::from(self.parameters.metre).pow(2);
-            let minutes = if n == 0 {0} else {(n-1).isqrt() as i64 / speed + 1};
-            Ok((minutes,b.clone()))
-        };
-        if start==end {
-            if self.places[from].chain.iter().any(|x| x==to) {return Ok((0,pos.clone()));}
-            return line(pos,to);
-        }
-        let road = self.road(start,end,at)?;
-        let gate = self.places.get(end).and_then(|p| p.anchor.as_ref()).ok_or(UNKNOWN)?;
-        let (into,landing) = if end == to {(0,gate.clone())} else {line(gate,to)?};
-        Ok((line(pos,start)?.0 + (road*self.scale+speed-1)/speed + into,landing))
-    }
 }

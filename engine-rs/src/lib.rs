@@ -6,6 +6,7 @@ pub mod data;
 pub mod ledger;
 pub mod wire;
 mod environment;
+mod travel;
 pub mod session;
 mod game;
 mod menu;

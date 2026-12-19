@@ -22,6 +22,9 @@ pub struct Place {
     pub scheme: Option<String>,
     pub cell: Option<String>,
     pub cells: Vec<Cell>,
+    pub targets: Vec<(Cell,String)>,
+    pub dry: Vec<[i64;3]>,
+    pub blocked: Vec<Cell>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -123,6 +126,7 @@ pub struct Parameters {
     pub directions:Table<Direction>,
     pub roads: Vec<Road>,
     pub metre: i64,
+    pub region: i64,
     pub km: i64,
     pub year: Value,
     pub digits: usize,
@@ -193,6 +197,8 @@ pub struct County {
     #[serde(skip)]
     pub geo:crate::index::Geography,
     #[serde(skip)]
+    pub outdoors:crate::travel::Ground,
+    #[serde(skip)]
     pub agent_names:Vec<String>,
 }
 
@@ -206,6 +212,7 @@ impl County {
             }
         }
         c.geo=crate::index::Geography::compile(&c);
+        c.outdoors=crate::travel::Ground::compile(&mut c);
         c.agent_names=c.residents.keys().cloned().chain(std::iter::once(c.avatar.clone())).collect();
         c.agent_names.sort();
         let p = &c.parameters;

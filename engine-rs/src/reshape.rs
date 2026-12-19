@@ -76,6 +76,7 @@ impl Game{
         if rules[r["activity"].as_str().ok_or(UNKNOWN)?]["atTerminate"]!="clear"{return Err(UNKNOWN);}
         let core=&r["core"];
         let immortal=self.ledger.held(id).any(|(_,l)|l.resource==core["resource"] && l.purpose==core["purpose"] && l.qty>0);
+        self.interrupt(c,id)?;
         let actor=&self.actors[id];
         let corpse=format!("{}@{}",id,self.minute);
         let m=&r["matter"];

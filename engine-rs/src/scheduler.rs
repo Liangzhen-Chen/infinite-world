@@ -23,10 +23,20 @@ impl Game{
         self.events.push(json!({"seq":self.inputs.len(),"kind":"event","ok":false,"actor":id,"phase":phase,"cause":cause}));
     }
 
-    fn release(&mut self,c:&County,id:&str){
-        if self.actors[id].activity.is_none(){return;}
-        if let Err(cause)=guarded(||self.metabolic(c,self.actors.id(id))){self.event(id,"interrupt",cause);}
-        self.actors.get_mut(id).unwrap().activity=None;
+    fn release(&mut self,c:&County,id:&str)->Option<Value>{
+        self.actors[id].activity.as_ref()?;
+        match guarded(||{
+            self.metabolic(c,self.actors.id(id))?;
+            self.interrupt(c,id)
+        }){
+            Ok(facts) if facts.as_object().is_some_and(|o|!o.is_empty())=>Some(facts),
+            Ok(_)=>None,
+            Err(cause)=>{
+                self.event(id,"interrupt",cause);
+                self.actors.get_mut(id).unwrap().activity=None;
+                None
+            }
+        }
     }
 
     fn individual(&mut self,c:&County,i:Person,phase:&str)->Result<Value,Refusal>{
@@ -125,7 +135,7 @@ impl Game{
                     }
                     if stop{
                         self.stopped=true;
-                        self.release(c,id);
+                        settled=self.release(c,id).map(Ok);
                         break;
                     }
                 }
@@ -133,7 +143,9 @@ impl Game{
             Ok(())
         });
         if let Err(cause)=result{
-            if let Some(id)=watch{self.release(c,id);}
+            if let Some(id)=watch{
+                if let Some(facts)=self.release(c,id){settled.get_or_insert(Ok(facts));}
+            }
             let mut note=json!({"cause":cause,"advancedMinutes":self.minute-start});
             match settled{
                 Some(Ok(facts))=>{note["settled"]=json!({"ok":true,"facts":facts});note["facts"]=facts;}
