@@ -467,6 +467,8 @@ fn tool_loss(s:&mut Session,sample:&Value,place:&str,resource:&str,each:i64,dura
 // 两人用同一份户存，先做完的两批消耗原料，另一人此时只做完了三批中的两批。
 fn competing_batches(s:&mut Session,maker:&str,peer:&str,recipe:&str,resource:&str,each:i64,key:&str,duration:i64){
     let home=s.game.actors[maker].home.clone().unwrap();
+    let kitchen=s.game.actors[peer].site.clone();
+    assert_ne!(home,kitchen);
     assert_eq!(s.game.actors[peer].home.as_ref(),Some(&home));
     let house=s.game.actors[maker].body.household.iter().find(|h|s.game.actors[peer].body.household.contains(h)).unwrap().clone();
     let tool=s.game.ledger.goods[maker][key].resource.clone();
@@ -482,17 +484,43 @@ fn competing_batches(s:&mut Session,maker:&str,peer:&str,recipe:&str,resource:&s
         s.game.begin(&s.data,maker,action,end).unwrap();
         s.game.advance(&s.data,end,Some(maker)).unwrap();
     }
-    // 其余原料移到同户者个人手中。按正式扣料次序核实他会先用户存。
-    let stock:Vec<_>=s.game.ledger.held(&house).filter(|(_,l)|l.resource==resource&&l.place.as_ref()==Some(&home))
-        .map(|(k,l)|(k.clone(),i64::try_from(l.qty).unwrap())).collect();
-    let mut extra=stock.iter().map(|(_,n)|n).sum::<i64>()-each*4-each/2;
-    assert!(extra>=0);
-    for (k,n) in stock{
-        if extra==0{break;}
-        stow(s,peer,Direction::Pick,&house,&k,extra.min(n));
-        extra-=extra.min(n);
+    // 私货也会被选作原料。按当次负重分趟运回原厨房，回家时只剩两人共用的户存。
+    let before=s.game.ledger.opening_totals(&s.data).unwrap();
+    let stock=|g:&Game,owner:&str,place:&str|g.ledger.held(owner)
+        .filter(|(_,l)|l.resource==resource&&l.place.as_deref()==Some(place)).map(|(_,l)|l.qty).sum::<i128>();
+    let origin=stock(&s.game,peer,&kitchen);
+    let keep=i128::from(each*4+each/2);
+    let mut moved=0;
+    while stock(&s.game,&house,&home)>keep{
+        let extra=stock(&s.game,&house,&home)-keep;
+        let (key,lot)=s.game.ledger.held(&house).find(|(_,l)|l.resource==resource&&l.place.as_ref()==Some(&home)).unwrap();
+        let key=key.clone();
+        let c=&s.data;
+        let a=&s.game.actors[peer];
+        let n=a.motion(c,&a.body).unslowed(&c.parameters.speed,c.scale,s.game.ledger.mass(c,peer),
+            c.items[resource].mass,extra.min(lot.qty));
+        assert!(n>0);
+        let qty=i64::try_from(n).unwrap();
+        stow(s,peer,Direction::Pick,&house,&key,qty);
+        go(s,peer,&kitchen);
+        let key=s.game.payment(peer,resource,qty).unwrap();
+        stow(s,peer,Direction::Put,peer,&key,qty);
+        moved+=n;
+        go(s,peer,&home);
+        assert_eq!(stock(&s.game,peer,&kitchen),origin+moved);
+        assert!(!s.game.ledger.carried(peer).any(|l|l.resource==resource));
     }
     let c=&s.data;
+    assert!(moved>0);
+    assert_eq!(s.game.ledger.opening_totals(c).unwrap(),before);
+    let remaining=stock(&s.game,&house,&home);
+    assert!(remaining>=i128::from(each*4)&&remaining<=keep);
+    for id in [peer,maker]{
+        let a=&s.game.actors[id];
+        assert_eq!(a.site,home);
+        let accessible=s.game.ledger.reachable(id,&a.body,&a.site,a.home.as_deref());
+        assert_eq!(accessible.iter().filter(|(_,l)|l.resource==resource).map(|(_,l)|l.qty).sum::<i128>(),remaining);
+    }
     let at=s.game.minute;
     let first=s.game.craft_plan(c,peer,recipe,2,at,None).unwrap();
     let used=first.legs.iter().filter(|l|matches!(&l.from,crate::ledger::Source::Lot(o,_) if o==&house)).map(|l|l.qty).sum::<i128>();
@@ -504,12 +532,24 @@ fn competing_batches(s:&mut Session,maker:&str,peer:&str,recipe:&str,resource:&s
     s.game.advance(c,end-dt,None).unwrap();
     assert_eq!(s.game.craft_plan(c,maker,recipe,3,s.game.minute,None).unwrap().minutes,duration);
     web_case(s,&s.game,peer,"partial",dt);
+    let rule=&c.recipes[recipe];
+    let body=&s.game.actors[maker].body;
+    let base=body.skills[&rule.skill].stored;
+    let expected=body.practice(c,recipe,2,end).unwrap().1.stored;
+    assert!(expected>base);
+    let made=|g:&Game,res:&str|g.ledger.held(maker).filter(|(_,l)|l.resource==res).map(|(_,l)|l.qty).sum::<i128>();
+    let outputs:Vec<_>=rule.outputs.iter().map(|o|(o.resource.clone(),made(&s.game,&o.resource)+2*i128::from(o.qty))).collect();
+    fs::write("target/craft-expected.json",json!({"skill":rule.skill,"base":base,"expected":expected,"outputs":outputs}).to_string()).unwrap();
     let result=s.dispatch("act",json!({"seat":maker,"route":"menu","body":{"payload":"act","act":op(c,"craft"),
         "targets":{"recipe":recipe},"numbers":{"batches":3}}})).unwrap();
     assert_eq!(result["code"],"E-ACT-CRAFT-INPUT","{result}");
     assert_eq!(result["advancedMinutes"],dt);
     assert_eq!(result["facts"],json!({"reason":"why_missing_input","batches":2,"asked":3,"failed":0}));
-    println!("CRAFT-COMPETE {maker} {peer} {result}");
+    assert_eq!(s.game.actors[maker].body.skills[&s.data.recipes[recipe].skill].stored,expected);
+    for (res,qty) in &outputs{assert_eq!(made(&s.game,res),*qty);}
+    assert_eq!(stock(&s.game,peer,&kitchen),origin+moved);
+    assert_eq!(s.game.ledger.opening_totals(&s.data).unwrap(),before);
+    println!("CRAFT-COMPETE {maker} {peer} moved={moved} shared={remaining} skill={base}->{expected} {outputs:?} {result}");
 }
 
 #[test]

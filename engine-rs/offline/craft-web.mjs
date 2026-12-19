@@ -82,6 +82,22 @@ async function play(browser,tag,code,reason,batches,asked) {
     }
     assert.equal(await shown(layout.facts.failed).count(),0);
     console.log('CRAFT-DISPLAY',tag,code,text.replace(/\s+/g,' '));
+    if(tag==='partial'){
+      const expected = json('target/craft-expected.json');
+      const [saved] = await click(page.locator('button[data-code="'+save.buttons.save+'"]'));
+      assert.equal(saved.result,'ok');
+      const file = json(join(root,'county','1.json'));
+      const game = JSON.parse(file.shards[file.manifest.shardDigests.state]);
+      assert.equal(game.minute,at+dt);
+      const skill = game.actors[sample.maker].body.skills[expected.skill].stored;
+      assert.equal(skill,expected.expected);
+      assert.ok(skill>expected.base);
+      const goods = Object.values(game.ledger.goods[sample.maker]);
+      for(const [resource,qty] of expected.outputs){
+        assert.equal(goods.filter(l=>l.resource===resource).reduce((s,l)=>s+Number(l.qty),0),qty);
+      }
+      console.log('CRAFT-SAVED',skill,expected.outputs);
+    }
     await page.close();
   } finally { host.kill(); }
 }
