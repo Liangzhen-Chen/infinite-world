@@ -60,7 +60,7 @@ impl Belief<'_>{
             if t.hidden{continue;}
             {
                 let Some(item)=self.items.get(name) else{continue};
-                let Some((_,meal,benefit))=self.portion(n,item,i128::MAX) else{continue};
+                let Some((_,meal,benefit))=self.portion(idx,item,i128::MAX) else{continue};
                 let draw=t.products.contains(&name);
                 let room=if draw{self.spare(name)}else{0};
                 let piece=ratio(item.supply[&v.body.species][&n.id],UNIT,n.reserve);
@@ -88,8 +88,10 @@ impl Belief<'_>{
             }
         };
         compare(None);
+        if !options.iter().any(|o|o.6){return best;}
         for &(key,l) in &v.lots{
             if l.place.is_none(){continue;}
+            if !l.good.is_some_and(|g|self.products.container[g.0]){continue;}
             let Some(it)=self.items.get(&l.resource).filter(|it|!it.fits.is_empty()) else{continue};
             let taken=self.picking.iter().filter(|(owner,k,_)|*owner==l.owner&&*k==key.as_str()).map(|(_,_,q)|q).sum::<i128>();
             if taken<l.qty{compare(Some((key,l,it)));}

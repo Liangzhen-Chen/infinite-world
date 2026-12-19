@@ -163,20 +163,54 @@ impl Ledger {
         }
     }
 
+    // 同一持有人、同一落点的器具只排一次。分配按逐件物在前、散货在后，
+    // 拿一件取批尾。多批同货需逐批拆腿，或表中有未知容量时交给 contents 原路核算。
+    fn fill_at(&self,c:&County,lot:&Lot,cache:&mut Table<Vec<crate::index::Good>>){
+        let mut vessels=Vec::new();
+        let mut amounts=Vec::new();
+        for (key,l) in self.held(&lot.owner).filter(|(_,l)|l.place==lot.place){
+            let Some(g)=l.good else{continue};
+            if c.products.container[g.0]{vessels.push((key,l,g));}
+            if c.products.contents[g.0]{
+                if amounts.iter().any(|&(k,_)|k==g){return;}
+                amounts.push((g,l.qty));
+            }
+        }
+        if vessels.len()<2{return;}
+        if vessels.iter().any(|(_,_,g)|c.products.fits[g.0].iter().any(|(k,cap)|
+            cap.is_none()&&amounts.iter().any(|(name,_)|name==k))){return;}
+        vessels.sort_unstable_by_key(|&(key,l,_)|(l.instance.is_none(),l.instance.as_ref().unwrap_or(key)));
+        for (key,l,g) in vessels{
+            let mut goods=vec![];
+            for (product,capacity) in &c.products.fits[g.0]{
+                let Some((_,left))=amounts.iter_mut().find(|(k,_)|k==product) else{continue};
+                let per=i128::from(capacity.expect("measured vessel"));
+                if *left>per*(l.qty-1){goods.push(*product);}
+                *left-=per*l.qty;
+            }
+            cache.insert(key.clone(),goods);
+        }
+    }
+
     pub(crate) fn project_vessel(&self,c:&County,index:usize,key:&str,lot:&Lot,
         out:&mut Vec<(usize,crate::index::Good)>)->Result<(),Refusal>{
         debug_assert!(lot.place.is_some());
         let mut cache=self.packed.borrow_mut();
         let compute=||self.contents(c,&lot.owner,key,1).map(|legs|
             legs.iter().map(|leg|c.products.id[&leg.resource]).collect::<Vec<_>>());
-        if let Some(goods)=cache.get(&lot.owner).and_then(|m|m.get(key)){
+        if !cache.contains_key(&lot.owner){
+            let mut row=Table::new();
+            self.fill_at(c,lot,&mut row);
+            cache.insert(lot.owner.clone(),row);
+        }
+        if let Some(goods)=cache[&lot.owner].get(key){
             #[cfg(test)]
             assert_eq!(goods,&compute()?,"stale container {key}");
             out.extend(goods.iter().map(|&g|(index,g)));
         }else{
             let goods=compute()?;
             out.extend(goods.iter().map(|&g|(index,g)));
-            cache.entry(lot.owner.clone()).or_default().insert(key.into(),goods);
+            cache.get_mut(&lot.owner).unwrap().insert(key.into(),goods);
         }
         Ok(())
     }

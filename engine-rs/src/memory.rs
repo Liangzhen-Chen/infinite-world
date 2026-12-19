@@ -6,18 +6,25 @@ impl crate::view::SubjectiveView<'_>{
     // 有针对某需要的亲身尝试时，调用者仍优先读该条记录。
     pub(crate) fn home_supply<'a>(&'a self,items:&crate::body::Table<crate::data::Item>,
         products:&'a crate::index::Products,p:&Parameters,site:Site,need:usize)->(bool,Option<&'a str>){
-        let held=self.lots.iter().map(|(_,l)|l.resource.as_str());
+        let held=self.lots.iter().map(|(_,l)|(l.resource.as_str(),l.good));
         let stored=self.recalled.iter().filter(|(_,o)|o.goods_seen.fresh(p,self.minute))
-            .flat_map(|(_,o)|o.stored.iter().filter(|l|l.spendable).map(|l|l.resource.as_str()));
+            .flat_map(|(_,o)|o.stored.iter().filter(|l|l.spendable).map(|l|(l.resource.as_str(),products.id.get(&l.resource).copied())));
         let house=self.recalled.iter().filter(|(_,o)|o.site==site)
-            .flat_map(|(_,o)|o.household.iter().map(|&(g,_)|products.name(g)));
+            .flat_map(|(_,o)|o.household.iter().map(|&(g,_)|(products.name(g),Some(g))));
         let mut stocked=false;
-        let hit=held.chain(stored).chain(house).filter(|&name|{
+        let nutrition=products.supply.get(&self.body.species)
+            .and_then(|rows|rows.get(need)).filter(|(id,_)|*id==self.body.needs[need].id)
+            .zip(products.nourishing.get(&self.body.species));
+        let hit=held.chain(stored).chain(house).filter(|&(name,good)|{
+            if let Some((((_,units),any),g))=nutrition.zip(good){
+                stocked|=any[g.0];
+                return units[g.0]>0;
+            }
             let Some(it)=items.get(name) else{return false;};
             let supply=&it.supply[&self.body.species];
             stocked|=supply.values().any(|&q|q>0);
             supply.get(&self.body.needs[need].id).is_some_and(|&q|q>0)
-        }).min();
+        }).map(|(name,_)|name).min();
         (stocked,hit)
     }
 }

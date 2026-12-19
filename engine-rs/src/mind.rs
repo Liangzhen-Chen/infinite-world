@@ -87,9 +87,8 @@ impl Choice{
 fn ceiling(x:i128,d:i64)->i64{((x+d as i128-1)/d as i128) as i64}
 
 impl Belief<'_>{
-    fn portion(&self,n:&Need,item:&Item,have:i128)->Option<(i64,i64,i64)>{
+    fn portion(&self,idx:usize,item:&Item,have:i128)->Option<(i64,i64,i64)>{
         let v=&self.view;
-        let idx=v.body.needs.iter().position(|m|m.id==n.id)?;
         let (qty,benefit)=v.body.serving(idx,item,have,self.room)?;
         let pace=self.parameters.pace[item.volumes.keys().next()?];
         Some((qty,ceiling(item.mass as i128*qty as i128,pace),benefit))
@@ -112,8 +111,10 @@ impl Belief<'_>{
         let v=&self.view;
         let left=self.left(n);
         let mut best=None;
+        let supply=self.nutrition.get(idx).filter(|(id,_)|*id==n.id);
         for (k,l) in &v.lots{
-            if let Some((qty,time,benefit))=self.items.get(&l.resource).and_then(|it|self.portion(n,it,l.qty)){
+            if supply.zip(l.good).is_some_and(|((_,units),g)|units[g.0]<=0){continue;}
+            if let Some((qty,time,benefit))=self.items.get(&l.resource).and_then(|it|self.portion(idx,it,l.qty)){
                 let from=Source::Lot(l.owner.clone(),(*k).clone());
                 Choice::new(Action::Ingest{from,resource:l.resource.clone(),qty},time,benefit,left).consider(&mut best);
             }
@@ -121,7 +122,7 @@ impl Belief<'_>{
         if n.asleep<0{
             if let Some(time)=v.body.sleep(self.day){Choice::new(Action::Sleep,time,n.severity,left).consider(&mut best);}
         }
-        for s in &v.here{if let Some((qty,time,benefit))=self.portion(n,&self.items[&s.row.product],s.available){
+        for s in &v.here{if let Some((qty,time,benefit))=self.portion(idx,&self.items[&s.row.product],s.available){
             let from=Source::Field(s.row.unit.clone(),s.row.stock.clone());
             Choice::new(Action::Ingest{from,resource:s.row.product.clone(),qty},time,benefit,left).consider(&mut best);
         }}
@@ -147,7 +148,11 @@ impl Belief<'_>{
                     next=Some(next.map_or(dt,|old|old.min(dt)));
                 }
             };
-            for (_,l) in &v.lots{check(&l.resource);}
+            let supply=self.nutrition.get(i).filter(|(id,_)|*id==n.id);
+            for (_,l) in &v.lots{
+                if supply.zip(l.good).is_some_and(|((_,units),g)|units[g.0]<=0){continue;}
+                check(&l.resource);
+            }
             for stock in &v.here{if stock.available>0{check(&stock.row.product);}}
             let weight=v.body.gravity(i);
             for m in self.memories.iter().filter(|m|m.need==i&&m.seen.fresh(self.parameters,v.minute)){
@@ -177,7 +182,8 @@ impl Belief<'_>{
                 // 眼前能补但暂时吃不下、仍愿去试、或记得能白取时，不为此项求购。
                 let helps=|name:&str|self.items.get(name).is_some_and(|it|
                     it.supply[&v.body.species].get(&n.id).is_some_and(|&q|q>0));
-                if v.lots.iter().any(|(_,l)|helps(&l.resource))||
+                let supply=self.nutrition.get(idx).filter(|(id,_)|*id==n.id);
+                if v.lots.iter().any(|(_,l)|supply.zip(l.good).map_or_else(||helps(&l.resource),|((_,units),g)|units[g.0]>0))||
                     v.here.iter().any(|s|s.available>0&&helps(&s.row.product))||
                     self.trips.iter().any(|t|!t.hidden&&self.known_at(t,idx).is_some()){continue;}
                 unmet.push((idx,n.severity));
@@ -541,6 +547,22 @@ impl Game{
                     "offers":v.offers.iter().map(|o|(o.id,o.give,o.qty,o.want,o.want_qty,o.busy,o.answerable)).collect::<Vec<_>>() }));
             }
             if self.metrics.trace.is_some(){
+                // 仅记录本次感知和自述。离家后不能从真实家户账倒填此前记忆。
+                if let Plan::Start(Action::Sleep,_)=&plan{
+                    let v=&belief.view;
+                    let asks:Vec<_>=v.offers.iter().filter(|o|!o.mine&&o.goods.wants_money&&!o.goods.gives_money)
+                        .map(|o|(o.seq,o.give,o.qty,o.want_qty,o.reason,o.cannot,o.answerable)).collect();
+                    if !asks.is_empty()&&belief.has_money(){
+                        let stock:Vec<_>=belief.pantry.iter().map(|&(g,n)|(belief.products.name(g),n)).collect();
+                        let levels:Vec<_>=v.body.needs.iter().enumerate().map(|(i,n)|
+                            (&n.id,n.severity,n.feel,belief.known_item(i))).collect();
+                        let kin:Vec<_>=belief.kin.iter().map(|k|(self.actors.name(k.id),k.seen,k.medium,&k.courses)).collect();
+                        let home:Vec<_>=v.recalled.iter().filter(|(site,_)|Some(*site)==belief.residence)
+                            .map(|(_,o)|(o.minute,&o.household)).collect();
+                        eprintln!("REST {}",serde_json::json!([self.minute,id,asks,stock,levels,kin,home,
+                            belief.shopping(Vec::new()),belief.recall.haggle]));
+                    }
+                }
                 if let Plan::Start(Action::Walk{place,..},duration)=&plan{
                     let a=&self.actors[id];
                     let v=&belief.view;

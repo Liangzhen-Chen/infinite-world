@@ -137,8 +137,11 @@ pub struct Products{
     pub mass:Vec<i64>,
     pub container:Vec<bool>,
     pub packing_input:Vec<bool>,
+    pub fits:Vec<Vec<(Good,Option<i64>)>>,
+    pub contents:Vec<bool>,
     // 原始补给量只由物种和物品决定。本人当刻储备仍参与每次定点除法。
     pub supply:Table<Vec<(String,Vec<i64>)>>,
+    pub nourishing:Table<Vec<bool>>,
     pub vessel:Vec<bool>,
     pub physical:Table<Good>,
 }
@@ -163,16 +166,24 @@ impl Products{
         let mass=c.items.values().map(|it|it.mass).collect();
         let container:Vec<_>=c.items.values().map(|it|!it.fits.is_empty()).collect();
         // 任何一种容器或它可能盛的货变动，都使所属户的装载分配失效。未知容量也保留。
-        let mut packing_input=container.clone();
-        for (key,fit) in c.items.values().flat_map(|it|&it.fits){
-            if !matches!(fit,crate::data::Fit::Count(0)){
-                if let Some(g)=id.get(key){packing_input[g.0]=true;}
-            }
-        }
+        let mut contents=vec![false;names.len()];
+        let fits=c.items.values().map(|it|it.fits.iter().filter_map(|(key,fit)|{
+            let &g=id.get(key)?;
+            let capacity=match fit{
+                crate::data::Fit::Count(0)=>return None,
+                crate::data::Fit::Count(n)=>Some(*n),
+                crate::data::Fit::Missing(_)=>None,
+            };
+            contents[g.0]=true;
+            Some((g,capacity))
+        }).collect()).collect();
+        let packing_input=container.iter().zip(&contents).map(|(a,b)|*a||*b).collect();
         let mut supply=Table::new();
+        let mut nourishing=Table::new();
         for r in c.residents.values(){
             let species=&r.body.species;
             if supply.contains_key(species){continue;}
+            nourishing.insert(species.clone(),c.items.values().map(|it|it.supply[species].values().any(|&q|q>0)).collect());
             let rows=r.body.needs.iter().map(|n|{
                 let qty=c.items.values().map(|it|it.supply[species].get(&n.id).copied().unwrap_or(0)).collect();
                 (n.id.clone(),qty)
@@ -180,7 +191,7 @@ impl Products{
             supply.insert(species.clone(),rows);
         }
         let plain=c.items.values().map(|it|it.trade&&it.fits.is_empty()).collect();
-        Self{names,id,solid,made,vessel,physical,medium,mass,container,packing_input,supply,plain,recipes:c.recipes.keys().cloned().collect()}
+        Self{names,id,solid,made,vessel,physical,medium,mass,container,packing_input,contents,fits,supply,nourishing,plain,recipes:c.recipes.keys().cloned().collect()}
     }
     pub fn needs_vessel(&self,name:&str)->bool{
         self.id.get(name).is_some_and(|g|self.vessel[g.0])
