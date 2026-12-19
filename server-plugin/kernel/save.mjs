@@ -139,7 +139,8 @@ function sealUpTo(engine, book, at) {
 
 /**
  * 按窗口裁去旧段正文：末尾不晚于留着的最早快照点、且距日志末尾超出 logWindowEntries 条的已封段，从内存里删去条目（base 前移到段边界），只留段的摘要与链；段内输入仍在 inputs。
- * 留着的每份快照（keepSnapshots 份，最近的坏了回退上一份，卷二十七 R27-4.8）之后的条目一律留着，从哪一份起复演都能逐条核。
+ * 窗口内每份快照之后的条目都保留。正常输入可从窗口内任一快照起复演逐条核对。
+ * 异常停机时强制在停机刻拍快照，读档从最新快照之后继续复演，避免重新执行出错的输入。
  * @param {{saveLayout: {logWindowEntries: number}}} engine @param {LogBook} book
  */
 function trimLog(engine, book) {

@@ -248,7 +248,12 @@ export function workStep(engine, state, id, job, courses, at) {
   return able.sort(byWorth(engine, state, id, at, able))[0]?.step ?? null;
 }
 
-/** 备料范围取常住聚落。无常住处就用落脚的聚落，仍只找本人认识的地方（knownIn）。 @param {WorkEngine} engine @param {object} state @param {string} id @returns {string | undefined} */
+/**
+ * 备料范围取常住聚落。无常住处就用落脚的聚落，仍只找本人认识的地方（knownIn）。
+ * 总纲 §1.3.3，李白 #152 R3 裁定。gen/residents.mjs 目前仅给有住处的居民建心智，缺住处的分支用于防止读取空维度。
+ * 待流浪或外来居民接入自主决策时，将防御用例换成生产入口的全链路验证。
+ * @param {WorkEngine} engine @param {object} state @param {string} id @returns {string | undefined}
+ */
 function homeTown(engine, state, id) {
   const base = homePlaceOf(engine, state, id) ?? placeOf(engine, state, id);
   return base === null ? undefined : governorOf(engine, state, base)?.org;

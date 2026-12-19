@@ -1,9 +1,12 @@
 // 两次盲审的跨事务回归。除推进故障注入外均走真实规则，换季用内存世界副本调整路表与当地相位。
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
+import { loadSlot, replay_apply } from '../../server-plugin/index.mjs';
+import { openWorld, held } from '../support/alive1-world.mjs';
 import { bootRaw, replayRaw, tableOfKind } from '../support/raw-boot.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
-import { advance, advanceRequest, clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
+import { KernelError } from '../../server-plugin/kernel/errors.mjs';
+import { advance, advanceRequest, clockMinute, takeHalt } from '../../server-plugin/kernel/scheduler.mjs';
 import { interruptActivity, PHASE, runTransaction, startActivity, submitIntent } from '../../server-plugin/kernel/transaction.mjs';
 import { kindOfEntity, writePath } from '../../server-plugin/kernel/storage.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
@@ -11,6 +14,8 @@ import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
 import { astroView, minutesPerDay } from '../../server-plugin/rules/time_env/calendar.mjs';
 import { weatherCellOf } from '../../server-plugin/rules/time_env/env.mjs';
 import { placeOf } from '../../server-plugin/rules/place/zone.mjs';
+import { drawHere, drawnAt } from '../../server-plugin/rules/place/resource-field.mjs';
+import { handleAct } from '../../server-plugin/rules/transport/menu-entry.mjs';
 import { governorOf, isSettlementOrg, ORG_KIND } from '../../server-plugin/rules/polity/govern.mjs';
 import { adjacentByRoad, roadBetween } from '../../server-plugin/rules/travel/routes.mjs';
 import { walkTarget } from '../../server-plugin/rules/travel/walk.mjs';
@@ -225,6 +230,141 @@ for (const phase of ['settle', 'decide']) test(`居民持续抛错 ${phase}，�
   assert.equal(faults, 1);
 });
 
+// 只改指定居民的决策入口。故障期间其他人仍由原装配拿主意，时间推进走同一份状态和日志。
+function brokenDecision(g, id, error) {
+  const agenda = { ...g.engine.agenda, decide(st, actor, minute) {
+    if (actor === id) throw error;
+    return g.engine.agenda.decide(st, actor, minute);
+  } };
+  const engine = { ...g.engine, agenda };
+  engine.advance = (st, book, m, watch, stop) => advance(engine, st, book, m, watch, stop);
+  return engine;
+}
+
+function schedule(g, ids, at) {
+  tx(g, (t) => {
+    for (const id of ids) writePath(g.state, g.engine.P.minds_wake(id), at, t);
+  });
+}
+
+test('决策读取抛登记码时同刻后序居民照常行动，存读后故障不锁钟，收到新消息能恢复决策', () => {
+  const { g, root } = open();
+  const at = now(g) + 1;
+  const pair = Object.keys(g.state.minds).filter((id) => g.state.minds[id].wake > at && !g.state.activities?.[id]).slice(0, 2);
+  assert.equal(pair.length, 2);
+  const key = (id) => g.engine.tieOrder(g.state, id, at);
+  const [id, other] = pair.sort((a, b) => key(a) < key(b) ? -1 : 1);
+  assert.ok(key(id) < key(other));
+  const since = g.state.minds[id].since;
+  schedule(g, pair, at);
+  const error = new KernelError('E-DIM-UNKNOWN-READ', {}, 'decision read failed');
+  const run = (game, minutes) => advanceRequest(brokenDecision(game, id, error), game.state, game.logBook, minutes);
+  assert.throws(() => run(g, 5), (e) => e === error);
+  assert.equal(now(g), at);
+  assert.equal(g.state.minds[id].wake, undefined);
+  assert.equal(g.state.minds[id].since, since);
+  assert.ok(g.state.activities?.[other]?.due > at || g.state.minds[other].wake > at);
+  assert.ok(g.logBook.entries.some((row) => row.actor === id && row.phase === 'decide' && row.cause === error.code && row.ok === false));
+  assert.equal(run(g, 3).advancedMinutes, 3);
+  const back = roundTrip(g, root);
+  assert.equal(run(back, 5).advancedMinutes, 5);
+  assert.equal(now(back), at + 8);
+  assert.equal(back.state.minds[id].wake, undefined);
+  assert.equal(back.state.minds[id].since, since);
+  // 去掉故障装配，走复生和新消息共用的 wakeMinds 入口。新的决策必须消耗这一次唤醒。
+  const wake = now(back) + 1;
+  tx(back, (t) => back.engine.agenda.wake(back.state, id, wake, t));
+  assert.equal(back.state.minds[id].wake, wake);
+  ok(back.advance(1));
+  assert.equal(now(back), wake);
+  assert.ok(back.state.activities?.[id]?.due > wake || back.state.minds[id].wake > wake);
+});
+
+// 从菜单找实际可到的取用点，先站到跟前。按开工前能装下的数量与账本增量核对回执。
+function prepareTake(g, who) {
+  const places = g.menu(null).affordances.find((a) => a.act === 'act_walk').slots.place;
+  for (const point of places) {
+    const sources = drawnAt(g.engine, g.state, point).filter((d) => d.matter.needsContainer);
+    if (!sources.length) continue;
+    move(g, who, point);
+    for (const source of sources) {
+      const plan = drawHere(g.engine, g.state, who, point, source);
+      if (!plan || plan.qty < 1) continue;
+      const { stock, product } = source;
+      const intent = { act: 'act_take_stock', targets: { point, stock, method: String(plan.effect.method) }, numbers: { minutes: Number(plan.effect.effortMinutes) } };
+      return { intent, minutes: plan.minutes, qty: plan.qty, product };
+    }
+  }
+  return assert.fail('需要一处能往随身容器里取货的设施');
+}
+
+for (const via of ['takeHalt', 'handleAct']) test(`玩家取用已落账，同刻居民决策才出错，${via} 保留实得数量和经过分钟`, async () => {
+  const root = testTempRoot('blind-receipt-');
+  roots.push(root);
+  const { g: initial, who } = await openWorld(root);
+  const { intent, minutes, qty, product } = prepareTake(initial, who);
+  const loaded = loadSlot(initial.save(0), { saveRoot: root });
+  const g = replay_apply(loaded);
+  const before = held(g, who, product);
+  const at = now(g) + minutes;
+  const id = Object.keys(g.state.minds).find((x) => g.state.minds[x].wake > at && !g.state.activities?.[x]);
+  assert.ok(id && minutes > 0);
+  schedule(g, [id], at);
+  const error = new TypeError('decision after settlement');
+  const engine = brokenDecision(g, id, error);
+  const act = (input) => submitIntent(engine, g.state, g.logBook, input);
+  const facts = { qty, asked: qty };
+  if (via === 'takeHalt') {
+    assert.throws(() => act(intent), (e) => e === error);
+    const halt = takeHalt(g.state);
+    assert.equal(halt?.advancedMinutes, minutes);
+    assert.equal(Object(halt?.settled).ok, true);
+    assert.deepEqual(Object(halt?.settled).facts, facts);
+  } else {
+    const world = { ...g, engine, act };
+    const reply = handleAct({ world, caps: loaded.caps }, { payload: 'act', ...intent });
+    assert.equal(reply.result, 'error');
+    assert.equal(reply.code, 'E-WIRE-REPLY');
+    assert.equal(reply.advancedMinutes, minutes);
+    assert.deepEqual(reply.facts, facts);
+  }
+  assert.equal(takeHalt(g.state), null);
+  assert.equal(now(g), at);
+  assert.equal(g.state.activities?.[who], undefined);
+  assert.equal(held(g, who, product) - before, qty);
+  assert.deepEqual(conservationCheck(g.engine, g.state), []);
+});
+
+test('玩家本人到期落账抛错，记录故障，打断收尾只取一次并放开双手', () => {
+  const { g, who } = open();
+  const { intent, minutes, product, qty } = prepareTake(g, who);
+  const before = held(g, who, product);
+  const at = now(g) + minutes;
+  const error = new TypeError('watched settlement');
+  const writers = new Map(g.engine.primitiveWriters);
+  const take = writers.get('take');
+  writers.set('take', (e, st, effect, ctx) => {
+    const plan = take(e, st, effect, ctx);
+    if (effect.actor !== who || ctx.phase !== PHASE.settle) return plan;
+    return { ...plan, write(t) { plan.write(t); throw error; } };
+  });
+  const engine = { ...g.engine, primitiveWriters: writers };
+  engine.advance = (st, book, m, watch, stop) => advance(engine, st, book, m, watch, stop);
+  assert.throws(() => submitIntent(engine, g.state, g.logBook, intent), (e) => e === error);
+  const seq = g.logBook.inputs.at(-1).seq;
+  const events = g.logBook.entries.filter((row) => row.seq === seq && row.actor === who);
+  assert.ok(events.some((row) => row.phase === 'settle' && row.cause === error.name && row.ok === false));
+  assert.equal(events.filter((row) => row.code === 'E-ACT-CAPACITY').length, 1);
+  assert.equal(now(g), at);
+  assert.equal(g.state.activities?.[who], undefined);
+  assert.deepEqual(takeHalt(g.state), { advancedMinutes: minutes, settled: { ok: false, code: 'E-ACT-CAPACITY',
+    facts: { cause: error.name, elapsed: minutes, planned: minutes, qty, asked: qty } } });
+  assert.equal(held(g, who, product) - before, qty);
+  ok(g.act({ act: 'act_wait', numbers: { minutes: 1 } }));
+  assert.equal(now(g), at + 1);
+  assert.equal(held(g, who, product) - before, qty);
+});
+
 // 取开局已有的交换媒介和可散装的实物，挂出求购。收货账户经正式开户。
 function bid(g, who, duration, maker = who) {
   const lots = accountsOf(g.engine, g.state, who);
@@ -244,7 +384,8 @@ function bid(g, who, duration, maker = who) {
   return offer;
 }
 
-// gen/residents.mjs 只给已有常住处的居民 openMinds。这里手动登记外来者，覆盖未来可能接入的防御路径。
+// 总纲 §1.3.3，李白 #152 R3 裁定。gen/residents.mjs 只给有住处的居民 openMinds，暂手动登记外来者以防缺住处读取报错。
+// 流浪或外来居民的生产路径接入自主决策后，改从该入口验证全链路，撤去手动登记。
 test('防御场景：没有常住处的外来者在集市看到求购，能自行决策并过夜', () => {
   const { g, who } = open();
   const market = marketOf(g.engine, g.state, who);

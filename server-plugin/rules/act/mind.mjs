@@ -895,7 +895,12 @@ export function openMinds(engine, state, residents, at, tx) {
   for (const { id } of residents) meetAtHome(engine, state, id, at, true, tx);
 }
 
-/** 忙碌或决策中止时撤销已排的唤醒，保留自主资格和以后被唤醒的能力。 @param {MindEngine} engine @param {object} state @param {readonly string[]} ids */
+/**
+ * 忙碌时撤去过期唤醒。个体程序故障时也只撤当前唤醒，避免每分钟重入同一处错，不安排自动重试。
+ * 总纲 §1.3.3，李白 #152 R3 裁定。保留 minds_since，自主决策可由交易、消息或复生经 wakeMinds 恢复。
+ * 没有外部事件时可能一直等下去。对应规则缺陷修复后，其正常决策不再触发这项故障处置。
+ * @param {MindEngine} engine @param {object} state @param {readonly string[]} ids
+ */
 export function cancelWakes(engine, state, ids) {
   if (ids.length === 0) return;
   const r = runTransaction(engine, state, (tx) => {

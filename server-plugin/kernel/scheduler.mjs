@@ -174,24 +174,25 @@ export function advance(engine, state, book, minutes, watch, stopWhen) {
   const stepMax = checkAdvance(engine, minutes);
   noteHalt(state, null);
   const startAt = readPath(state, engine.P.clock_minute());
-  /** watch 的活动被放开时的结果（放开过才有）。 @type {{ok: boolean, code?: string, facts?: Readonly<Record<string, unknown>>} | undefined} */
-  let settled;
+  // 同刻后面的行动者可能抛错。正常返回与停机回执共用这一份结果，落账或打断时就记下。
+  /** @type {Pick<ReturnType<typeof advance>, 'settled'>} */
+  const progress = {};
   // 放开 watch 手上等着到期的那件活动（transaction.mjs#releaseActivity，与中途被打断同一口径、事件照样落簿，编号取当前请求的），交回它的结果；
-  // 没有 watch 或他手上没有活动为 undefined。收尾写入自己抛过无登记码的错时，先把结果记下再把那条错抛出：结果不因这一抛丢掉。
+  // 已经落账或被打断的保留原结果。收尾写入自己抛过无登记码的错时，先记下结果再抛错。
   const release = (/** @type {string} */ cause) => {
-    if (watch === undefined) return undefined;
+    if (watch === undefined || progress.settled !== undefined) return progress.settled;
     const out = releaseActivity(engine, state, book, nextRequestSeq(book) - 1, watch, cause);
-    if (out.ended !== null) settled = { ok: false, code: out.ended.code, facts: out.ended.facts };
+    if (out.ended !== null) progress.settled = { ok: false, code: out.ended.code, facts: out.ended.facts };
     if (out.broken !== null) throw out.broken.error;
-    return settled;
+    return progress.settled;
   };
   try {
-    return stepThrough(engine, state, book, minutes, stepMax, watch, stopWhen, release);
+    return stepThrough(engine, state, book, minutes, stepMax, watch, stopWhen, progress, release);
   } catch (e) {
     // 收尾里另出的错不盖过原来的错（releaseActivity 先删记录、落簿）：照抛的是让推进走不下去的这一条。
     try { release(causeOf(e)); } catch { /* 原来的错照抛 */ }
     const advancedMinutes = readPath(state, engine.P.clock_minute()) - startAt;
-    if (advancedMinutes > 0 || settled !== undefined) noteHalt(state, Object.freeze({ advancedMinutes, settled }));
+    if (advancedMinutes > 0 || progress.settled !== undefined) noteHalt(state, Object.freeze({ advancedMinutes, settled: progress.settled }));
     throw e;
   }
 }
@@ -199,22 +200,21 @@ export function advance(engine, state, book, minutes, watch, stopWhen) {
 export { takeHalt } from './memo.mjs';
 
 /** 抛出的错说得出的名字（收尾时记作原因）：内核拒写取它的登记码，别的错取错的名字（如 TypeError），不是错误对象即 unknown。 @param {unknown} e @returns {string} */
-const causeOf = (e) => (e instanceof KernelError ? String(e.code) : e instanceof Error ? e.name : 'unknown');
+const causeOf = (e) => codeOf(e) ?? (e instanceof Error ? e.name : 'unknown');
 
 /**
  * advance 的逐步推进本体（见 advance）；stepMax 是已核过的步长，release 是 advance 给的「放开 watch 的活动」（交回它的结果）。
  * @param {Parameters<typeof advance>[0]} engine @param {Parameters<typeof advance>[1]} state @param {import('./save.mjs').LogBook} book @param {number} minutes @param {number} stepMax @param {string | undefined} watch @param {import('./transaction.mjs').StopWhen | undefined} stopWhen
- * @param {(cause: string) => ({ok: boolean, code?: string, facts?: Readonly<Record<string, unknown>>} | undefined)} release
+ * @param {Pick<ReturnType<typeof advance>, 'settled'>} progress
+ * @param {(cause: string) => ReturnType<typeof advance>['settled']} release
  * @returns {ReturnType<typeof advance>}
  */
-function stepThrough(engine, state, book, minutes, stepMax, watch, stopWhen, release) {
+function stepThrough(engine, state, book, minutes, stepMax, watch, stopWhen, progress, release) {
   const { P } = engine;
   const tracked = Object.hasOwn(P, ACTIVITIES);
   /** @type {ReadonlyArray<{fn: Function, cadence: number, phaseOffset: number}>} */
   const beats = Array.isArray(engine.cadenceHooks) ? engine.cadenceHooks : [];
   let done = 0;
-  /** @type {{ok: boolean, code?: string, facts?: Readonly<Record<string, unknown>>} | undefined} */
-  let settled;
   while (done < minutes) {
     const now = readPath(state, P.clock_minute());
     const next = tracked ? firstDue(engine, state, P.activities_due) : null;
@@ -232,7 +232,7 @@ function stepThrough(engine, state, book, minutes, stepMax, watch, stopWhen, rel
       logOutcome(book, seq, out);
       for (const e of out.ended || []) {
         cut.push(e.actor);
-        if (e.actor === watch) settled = { ok: false, code: e.code, facts: e.facts };
+        if (e.actor === watch) progress.settled = { ok: false, code: e.code, facts: e.facts };
       }
     };
     // 这一步有事务被拒、推进走不下去：已走的时间照留，时钟停在这一分钟；watch 手上等着到期的那件活动就此收尾（release），
@@ -249,12 +249,12 @@ function stepThrough(engine, state, book, minutes, stepMax, watch, stopWhen, rel
     done += step;
     const stopAtBeat = stopWhen === undefined ? false : stopWhen(state, at);
     const ended = inTieOrder(engine, state, tracked ? dueBy(engine, state, P.activities_due, at) : [], at);
-    // 一人的写者抛错不能留下到期活动，也不能让同刻刚做完事的其他人漏掉决策。处理完这一刻再抛第一条原错。
+    // 总纲 §1.3.3，李白 #152 R3 裁定。仅隔离个体落账、决策抛出的异常，登记码不影响隔离。全局步进和节拍仍按事务停机。
+    // 为防同一故障每分钟重入，撤当前唤醒，不定时重试。自主资格保留，依赖后续事件重新唤醒，具体规则修复后不再触发。
     // watch 仍由 advance 收尾，确保 takeHalt 能带回它的事实。其余活动用同一打断写者，失败时同样退到只删记录。
     /** @type {Map<string, unknown>} */
     const faults = new Map();
     const interrupt = (/** @type {string} */ actor, /** @type {string} */ phase, /** @type {unknown} */ error) => {
-      if (codeOf(error) !== null) throw error;
       const cause = causeOf(error);
       appendEntry(book, { seq, kind: EVENT_KIND, ok: false, actor, phase, cause });
       if (actor === watch) throw error;
@@ -274,7 +274,7 @@ function stepThrough(engine, state, book, minutes, stepMax, watch, stopWhen, rel
       }
       note(out);
       if (!out.ok) appendEntry(book, { seq, kind: EVENT_KIND, ok: false, code: out.code, actor });
-      if (actor === watch) settled = out;
+      if (actor === watch) progress.settled = out;
     }
     // 落账都做完，再让此刻该拿主意的行动者（到了决策时刻的、活动刚结束的、活动被打断的）逐个决定：看到的都是同一刻落完账的世界。
     // 决定过程里又有人的活动被打断的，接着让他们拿主意（只问这几个人，直到没有新的）。
@@ -301,7 +301,7 @@ function stepThrough(engine, state, book, minutes, stepMax, watch, stopWhen, rel
       throw faults.values().next().value;
     }
     // 等着的那件活动有了结果（到期结算了，或中途被打断了）：停在这一分钟。
-    if (settled !== undefined) return { ok: true, advancedMinutes: done, settled };
+    if (progress.settled !== undefined) return { ok: true, advancedMinutes: done, settled: progress.settled };
     // 停止判据：节拍提交后问过一次（stopAtBeat），落账与决策后再问一次；先成立的那一次的答案算数。判据交回了事实（为什么停）就一并带回。
     const stopNow = stopWhen === undefined ? false : stopWhen(state, at);
     let hit = stopAtBeat || stopNow;
@@ -313,9 +313,9 @@ function stepThrough(engine, state, book, minutes, stepMax, watch, stopWhen, rel
       note(s);
       hit = stopWhen(state, at) || hit;
     }
-    if (hit) return { ok: true, advancedMinutes: done, settled, stoppedByWatch: true, ...(typeof hit === 'object' ? { stopFacts: hit } : {}) };
+    if (hit) return { ok: true, advancedMinutes: done, settled: progress.settled, stoppedByWatch: true, ...(typeof hit === 'object' ? { stopFacts: hit } : {}) };
   }
-  return { ok: true, advancedMinutes: done, settled };
+  return { ok: true, advancedMinutes: done, settled: progress.settled };
 }
 
 /**
