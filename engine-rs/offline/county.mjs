@@ -1,4 +1,7 @@
 // 用冻结引擎的装配结果编译静态索引，物化只做一次。所有数值在此保留原定点精度。
+import {evaluateRX,rxChildren} from '../../server-plugin/kernel/rx.mjs';
+import {T,GRAMMAR_TOKENS} from '../../server-plugin/kernel/handles.mjs';
+import {readApplicable} from '../../server-plugin/rules/item/aggregate.mjs';
 import {growth} from './growth.mjs';
 import { matchPaths, kindOfEntity } from '../../server-plugin/kernel/storage.mjs';
 import { clone } from '../../server-plugin/kernel/bytes.mjs';
@@ -211,6 +214,35 @@ export function county(game, opening) {
       cells: footprint.map(({ w, x, y }) => ({ w, x, y })), cell: cellOf(e, id) };
   }
   const speciesIds = new Set([...slots.species, ...Object.values(residents).map(x => x.body.species)]);
+  // 开工估量按一件体积，真正摄入按整口质量逐材料除密度。两次截断不交换。
+  function volumeParts(parts){
+    const byMatter={};
+    for(const {materialRef:mat,share} of parts){
+      const read=key=>readApplicable(e,s,kindOfEntity(e,s,mat),mat,key);
+      const matches=gate=>{
+        if(gate===null)return true;
+        const reads={};
+        function visit(n){
+          if(n.op===T.rx_op.ns){
+            const key=[n.ns,...(n.arg??[])].join(GRAMMAR_TOKENS.pathSep);
+            if(n.ns==='lot.spoilage')reads[key]=0;
+            if(n.ns==='material'){
+              const v=read(n.arg[0]);
+              if(v.state==='known')reads[key]=v.value;
+            }
+          }
+          for(const child of rxChildren(n))visit(child);
+        }
+        visit(gate);
+        try{return evaluateRX(gate,{},reads)===true;}
+        catch(error){if(error.code==='E-MOD-RX'&&error.key!==undefined)return false;throw error;}
+      };
+      const {matter}=e.intake.paces.find(row=>matches(row.gate));
+      const density=read('density').value[matter.slice(matter.indexOf('_')+1)];
+      (byMatter[matter]??=[]).push([precise(share),precise(density)]);
+    }
+    return byMatter;
+  }
   const items = {};
   const outfit = rule('social', 'outfit');
   for (const name of Object.keys(vocab('resource'))) {
@@ -223,7 +255,7 @@ export function county(game, opening) {
     const parts = prop('item', item, 'material');
     const wet = parts?.every(p => typeof prop('material', p.materialRef, 'moisture') === 'number')
       ? precise(parts.reduce((sum,p) => sum + p.share * prop('material', p.materialRef, 'moisture'), 0)) : null;
-    items[name] = { item, mass: fixed(mass), wet, classes, supply, medium: isMedium(e, name),
+    items[name] = { item, mass: fixed(mass), mass8:precise(mass), volumeParts:food?volumeParts(parts):{}, wet, classes, supply, medium: isMedium(e, name),
       trade: resourceRow(e, name).transferable === 'tr_free',
       volumes: food ? Object.fromEntries([...intakeVolumes(e, s, item, mass)].map(([k, n]) => [k, safe(n)])) : {},
       fits: classes.includes(outfit.containerClass) ? map(draws.keys(), k => {

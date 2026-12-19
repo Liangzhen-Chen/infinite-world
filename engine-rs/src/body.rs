@@ -100,6 +100,17 @@ fn until(gap: i64, rate: i64, day: i64) -> i64 {
     ((n + i128::from(rate) - 1) / i128::from(rate)) as i64
 }
 
+impl crate::data::Item {
+    pub fn portion_volumes(&self,qty:i64)->impl Iterator<Item=(&String,i128)>{
+        self.volume_parts.iter().map(move |(matter,parts)|{
+            let mass=self.mass8 as i128*qty as i128;
+            let liters=parts.iter().map(|&[share,density]|
+                (mass*share as i128/UNIT as i128)*UNIT as i128/density as i128).sum();
+            (matter,liters)
+        })
+    }
+}
+
 impl Body {
     pub fn serving(&self,index:usize,item:&crate::data::Item,have:i128,room:i64)->Option<(i64,i64)>{
         let n=&self.needs[index];
@@ -108,7 +119,7 @@ impl Body {
         let liters=item.volumes.values().sum::<i64>();
         if piece<=0||liters<=0{return None;}
         let count=have.min((room/liters).min(self.takes(index)/piece) as i128) as i64;
-        (count>0).then(||(count,count*piece))
+        (count>0&&item.portion_volumes(count).map(|(_,v)|v).sum::<i128>()<=room as i128).then(||(count,count*piece))
     }
 
     pub fn room(&self, now: i64, emptying: &Emptying) -> i64 {
@@ -141,11 +152,11 @@ impl Body {
         self.needs.iter().any(|n| n.lethal.is_some_and(|m| n.severity >= m))
     }
 
-    pub fn consume(&mut self, at: i64, qty: i64, supply: &Table<i64>, volumes: &Table<i64>, emptying: &Emptying) {
+    pub fn consume(&mut self, at: i64, qty: i64, supply: &Table<i64>, item: &crate::data::Item, emptying: &Emptying) {
         self.meals.retain(|m| emptying.remaining(m,at).is_some());
-        for (matter, liters) in volumes {
-            if *liters==0 {continue;}
-            self.meals.push(Meal { at, matter: matter.clone(), liters: liters * qty });
+        for (matter, liters) in item.portion_volumes(qty) {
+            if liters==0 {continue;}
+            self.meals.push(Meal { at, matter: matter.clone(), liters: liters as i64 });
         }
         for (key, per) in supply {
             let mut target = Some(key.clone());

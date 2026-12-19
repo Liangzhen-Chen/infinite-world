@@ -28,7 +28,7 @@ for(const source of [frozen,prior].filter(Boolean)){
   const b=source.header;
   assert.equal(b.manifest.seed,h.manifest.seed);
   if(b.manifest.stateDigest!==h.manifest.stateDigest){
-    // 南京首版没有导出磨损与成长投影。只从当前快照移除这两项后验原始摘要，不能跳过开局比对。
+    // 南京首版没有导出磨损、成长与整口体积投影。只从当前快照移除新增字段后验原始摘要，不能跳过开局比对。
     const bytes=readFileSync('target/day0/state.json');
     const hash=data=>createHash('sha256').update(data).digest('hex');
     assert.equal(hash(bytes),h.manifest.stateDigest);
@@ -36,9 +36,14 @@ for(const source of [frozen,prior].filter(Boolean)){
     assert.ok(day.county.usage);
     assert.ok(day.county.growth);
     delete day.county.growth;
+    for(const it of Object.values(day.county.items)){
+      assert.ok(Object.hasOwn(it,'mass8')&&Object.hasOwn(it,'volumeParts'));
+      delete it.mass8;
+      delete it.volumeParts;
+    }
     delete day.county.usage;
     assert.equal(hash(canonical(day)),b.manifest.stateDigest);
-    console.error('verified legacy Day-0 without growth and usage',b.manifest.stateDigest);
+    console.error('verified legacy Day-0 without growth, usage and portion volumes',b.manifest.stateDigest);
   }
   if(b.manifest.worldDigest!==h.manifest.worldDigest)console.error('worldDigest 不同，核对两个检出的 world 文件字节',b.manifest.worldDigest,h.manifest.worldDigest);
   for(const key of ['slots','market','at','people','minutesPerDay'])assert.deepEqual(b[key],h[key]);

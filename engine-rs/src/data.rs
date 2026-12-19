@@ -44,6 +44,9 @@ pub struct Item {
     pub wet: Option<i64>,
     pub supply: Table<Table<i64>>,
     pub volumes: Table<i64>,
+    pub mass8:i64,
+    #[serde(rename="volumeParts")]
+    pub volume_parts:Table<Vec<[i64;2]>>,
     pub fits: Table<Fit>,
     pub classes: Vec<String>,
     pub trade: bool,
@@ -232,6 +235,12 @@ impl County {
             if derived.mass!=b.mass||derived.capacity!=b.capacity||derived.stomach!=b.stomach||derived.needs!=b.needs{
                 return Err(format!("growth mismatch at opening {} mass={}/{} capacity={}/{} stomach={}/{} needs={:?} expected={:?}",
                     p.id,derived.mass,b.mass,derived.capacity,b.capacity,derived.stomach,b.stomach,derived.needs,b.needs).into());
+            }
+        }
+        for (name,item) in &c.items{
+            if item.volume_parts.len()!=item.volumes.len()||item.volume_parts.values().flatten().any(|[w,d]|*w<0||*d<=0)
+                ||item.portion_volumes(1).any(|(key,n)|item.volumes.get(key).copied().map(i128::from)!=Some(n)){
+                return Err(format!("volume parts mismatch: {name}").into());
             }
         }
         for (name,r) in &c.usage.rules{

@@ -42,8 +42,8 @@ impl Body{
         if qty<=0{return Err("why_not_enough");}
         if item.supply[&self.species].is_empty(){return Err("why_nothing_to_gain");}
         let room=self.room(minute,&c.parameters.emptying);
-        let volume=item.volumes.values().sum::<i64>().checked_mul(qty).ok_or(INVALID)?;
-        if volume>room || volume<=0 {return Err("why_stomach_full");}
+        let volume=item.portion_volumes(qty).map(|(_,v)|v).sum::<i128>();
+        if volume>room as i128 || volume<=0 {return Err("why_stomach_full");}
         let mass=item.mass.checked_mul(qty).ok_or(INVALID)?;
         let pace=c.parameters.pace.get(item.volumes.keys().next().ok_or(UNKNOWN)?).ok_or(UNKNOWN)?;
         Ok((mass-1)/pace+1)
@@ -310,7 +310,7 @@ impl Game {
                 let a=self.actors.get_mut(id).unwrap();
                 let item=&c.items[&resource];
                 a.project_body(c,self.minute,false,true);
-                a.body.consume(self.minute,n,&item.supply[&a.body.species],&item.volumes,&c.parameters.emptying);
+                a.body.consume(self.minute,n,&item.supply[&a.body.species],item,&c.parameters.emptying);
                 if receipt{facts=json!({"qty":n,"asked":qty});}
             }
             Action::Stow{direction,owner,key,qty:asked,to}=>{
