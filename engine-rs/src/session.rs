@@ -1,5 +1,7 @@
 use crate::{data::County, day0::{Day0, digest, rule}, game::Game, wire::{rejected, valid}};
 use serde_json::{json, Value};
+#[cfg(test)]
+mod digestion;
 use std::{fs, io::Write, path::PathBuf};
 
 const FORMAT: &str = "E-WIRE-ENVELOPE";

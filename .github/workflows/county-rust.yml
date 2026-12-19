@@ -25,6 +25,7 @@ jobs:
         env:
           COUNTY_AUDIT_STATE: ${{ runner.temp }}/minute-state.json
           COUNTY_DECISIONS: ${{ runner.temp }}/decisions.ndjson
+          COUNTY_DIGESTION: ${{ runner.temp }}/digestion.json
       - run: cargo build --release --locked
       - run: |
           mkdir "$TMPDIR"
@@ -39,6 +40,10 @@ jobs:
       - run: node offline/check-decisions.mjs
         env:
           COUNTY_DECISIONS: ${{ runner.temp }}/decisions.ndjson
+      - run: node offline/check-digestion.mjs
+        env:
+          COUNTY_DECISIONS: ${{ runner.temp }}/decisions.ndjson
+          COUNTY_DIGESTION: ${{ runner.temp }}/digestion.json
       - run: npm run typecheck --prefix ..
       - uses: actions/upload-artifact@v4
         with:

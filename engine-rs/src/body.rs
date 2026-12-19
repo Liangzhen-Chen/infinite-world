@@ -42,6 +42,39 @@ pub struct Meal {
     pub liters: i64,
 }
 
+// 快照里的比例是八位定点。冻结版 curvePoints 先截到基础标度，
+// fixedCurveAt 在该标度内插值，最后才换回八位与摄入升数相乘。
+#[derive(Deserialize)]
+#[serde(try_from="Table<Vec<[i64;2]>>")]
+pub struct Emptying(Table<Vec<[i64;2]>>);
+
+impl TryFrom<Table<Vec<[i64;2]>>> for Emptying {
+    type Error = &'static str;
+    fn try_from(mut entries: Table<Vec<[i64;2]>>) -> Result<Self, Self::Error> {
+        for points in entries.values_mut() {
+            if points.is_empty() || points.windows(2).any(|p| p[0][0]>=p[1][0]) {
+                return Err("invalid stomach curve");
+            }
+            for [minute,share] in points {
+                if *minute<0 || !(0..=UNIT).contains(share) {return Err("invalid stomach point");}
+                *share/=UNIT.isqrt();
+            }
+        }
+        Ok(Self(entries))
+    }
+}
+
+impl Emptying {
+    fn remaining(&self, meal:&Meal, now:i64)->Option<i64> {
+        let points=&self.0[&meal.matter];
+        let age=now-meal.at;
+        // mealsOf 按时间过滤，末点值即使非零也不再占胃。
+        if age>=points.last().unwrap()[0]{return None;}
+        let share=curve(points,age)*UNIT.isqrt();
+        Some(ratio(meal.liters,share,UNIT))
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Body {
     pub species: String,
@@ -64,10 +97,8 @@ fn until(gap: i64, rate: i64, day: i64) -> i64 {
 }
 
 impl Body {
-    pub fn room(&self, now: i64, emptying: &Table<Vec<[i64;2]>>) -> i64 {
-        let remaining = self.meals.iter().map(|m| {
-            ratio(m.liters, curve(&emptying[&m.matter], now - m.at), UNIT)
-        }).sum::<i64>();
+    pub fn room(&self, now: i64, emptying: &Emptying) -> i64 {
+        let remaining = self.meals.iter().filter_map(|m|emptying.remaining(m,now)).sum::<i64>();
         (self.stomach - remaining).max(0)
     }
 
@@ -96,9 +127,10 @@ impl Body {
         self.needs.iter().any(|n| n.lethal.is_some_and(|m| n.severity >= m))
     }
 
-    pub fn consume(&mut self, at: i64, qty: i64, supply: &Table<i64>, volumes: &Table<i64>, emptying: &Table<Vec<[i64;2]>>) {
-        self.meals.retain(|m| curve(&emptying[&m.matter], at - m.at) > 0);
+    pub fn consume(&mut self, at: i64, qty: i64, supply: &Table<i64>, volumes: &Table<i64>, emptying: &Emptying) {
+        self.meals.retain(|m| emptying.remaining(m,at).is_some());
         for (matter, liters) in volumes {
+            if *liters==0 {continue;}
             self.meals.push(Meal { at, matter: matter.clone(), liters: liters * qty });
         }
         for (key, per) in supply {

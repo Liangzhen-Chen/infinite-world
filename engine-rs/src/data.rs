@@ -93,7 +93,7 @@ pub struct Parameters {
     pub digits: usize,
     pub stability: i64,
     pub reinforce: i64,
-    pub emptying: Table<Vec<[i64;2]>>,
+    pub emptying: crate::body::Emptying,
     pub pace: Table<i64>,
     pub speed: Vec<[i64;2]>,
     pub mastery: Vec<[i64;2]>,
