@@ -360,6 +360,19 @@ impl Belief<'_>{
             if !self.items[good].trade||good==pay.resource{continue;}
             let Some(t)=self.purchase(i,severity,good,&pay.resource,pay.qty) else{continue};
             let price=bid_total(t.purse,t.qty,t.count,t.reference,t.severity);
+            if self.focus{
+                let n=&v.body.needs[i];
+                let g=self.products.id[good];
+                let family:Vec<_>=self.kin.iter().map(|k|{
+                    let a=k.courses[i];
+                    (a.awake,a.reserve,k.bids.iter().filter(|(id,_)|*id==g).map(|(_,q)|*q).sum::<i64>(),a.severity,a.felt,k.medium)
+                }).collect();
+                eprintln!("BID {}",serde_json::json!({"at":v.minute,"id":v.id,"good":good,"need":n.id,"species":v.body.species,
+                    "awake":n.awake,"reserve":n.reserve,"feel":n.feel,"severity":n.severity,"family":family,
+                    "days":self.recall.buffer,"stock":self.owned(good),"wallet":pay.qty,"deadly":self.deadly(n),
+                    "daily":self.daily(i),"count":t.count,"purse":t.purse,"reference":t.reference,
+                    "wanted":severity,"qty":t.qty,"price":price}));
+            }
             let mut s=Selection::default();
             s.lot=Some((v.id.into(),(*key).clone()));
             s.targets.insert("want".into(),good.into());

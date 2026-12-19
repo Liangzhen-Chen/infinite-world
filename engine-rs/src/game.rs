@@ -1,4 +1,5 @@
 use crate::index::{Person,Population,Site};
+use crate::scheduler::Rejection;
 use crate::{body::{Body, Table}, data::{Cell, County}, ledger::{Ledger, Refusal, DENIED}, trade::Offers, view::Selection, wire::rejected};
 use serde::Serialize;
 use serde_json::{json,Value};
@@ -344,11 +345,11 @@ impl Game {
         self.record(c,body.clone());
         let result = (|| {
             let menu=menu.ok_or("E-ACT-BUSY")?;
-            if let Some(&reason)=menu.causes.get(id){return Err(reason);}
+            if let Some(&reason)=menu.causes.get(id){return Err(reason.into());}
             let selection = menu.choose(id,body)?;
             let op = primitive["op"].as_str().ok_or("E-ACT-UNKNOWN")?;
             let Some(actor) = subject else {
-                if op != "create" {return Err(DENIED);}
+                if op != "create" {return Err(DENIED.into());}
                 let mut next=Self::new(c);
                 let facts=next.start(c,&selection)?;
                 next.inputs=std::mem::take(&mut self.inputs);
@@ -358,16 +359,16 @@ impl Game {
             };
             if op.starts_with("offer.") {
                 if op=="offer.counter"&&self.waiting(&actor).is_some(){
-                    return Err("why_awaiting_answer");
+                    return Err("why_awaiting_answer".into());
                 }
                 let result=self.trade(c,&actor,op,&selection);
                 self.check_dependencies(c,None,&mut None)?;
-                return result;
+                return result.map_err(Into::into);
             }
             let (action,duration) = self.prepare(c,&actor,primitive,&selection)?;
             let end = self.minute.checked_add(duration).ok_or(DENIED)?;
             self.begin(c,&actor,action,end)?;
-            self.advance(c,end,Some(&actor))
+            self.advance_outcome(c,end,Some(&actor))
         })();
         self.receipt(before,result)
     }
@@ -377,10 +378,10 @@ impl Game {
         self.record(c,json!({"step":minutes}));
         let before = self.minute;
         let result = self.advance(c,before+minutes,None);
-        self.receipt(before,result)
+        self.receipt(before,result.map_err(Into::into))
     }
 
-    fn receipt(&self,before:i64,result:Result<Value,Refusal>) -> Value {
+    fn receipt(&self,before:i64,result:Result<Value,Rejection>) -> Value {
         let seq=self.seq();
         let mut r = match result {
             Ok(facts) => {
@@ -388,8 +389,9 @@ impl Game {
                 if facts.as_object().is_some_and(|o| !o.is_empty()) {out["facts"] = facts;}
                 out
             }
-            Err(code) => {
+            Err(Rejection(code,details)) => {
                 let mut out = if code=="E-WIRE-REPLY" {json!({"result":"error","code":code})} else {rejected(code)};
+                if !details.is_null(){out["facts"]=details;}
                 if let Some(facts) = self.halt.as_ref().and_then(|h|h.get("facts")) {out["facts"]=facts.clone();}
                 out
             }

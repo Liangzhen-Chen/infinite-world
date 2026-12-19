@@ -56,6 +56,19 @@ pub struct Counts {
 }
 
 impl crate::game::Game {
+    // 只读云端对账。真实分户余额不参与居民感知、记忆或计划。
+    pub(crate) fn trace_balances(&self,id:&str){
+        let a=&self.actors[id];
+        let owners=a.body.household.iter().map(String::as_str).chain(a.family.iter().map(|&i|self.actors.name(i)));
+        let mut rows=Vec::new();
+        for owner in owners{
+            for (_,l) in self.ledger.held(owner).filter(|(_,l)|l.spendable&&l.qty>0){
+                rows.push((owner,&l.place,&l.resource,l.qty));
+            }
+        }
+        eprintln!("BALANCE {}",serde_json::json!([self.minute,id,rows]));
+    }
+
     pub(crate) fn pickup_snapshot(&self,c:&crate::data::County,id:&str,act:&crate::game::Action)->Option<Storage>{
         self.metrics.storage.as_ref()?;
         let crate::game::Action::Stow{direction:crate::data::Direction::Pick,owner,key,qty,..}=act else{return None};

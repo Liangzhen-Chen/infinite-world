@@ -20,6 +20,7 @@ struct Belief<'a>{
     products:&'a crate::index::Products,
     nutrition:&'a [(String,Vec<i64>)],
     payer:bool,
+    focus:bool,
     kin:Vec<std::borrow::Cow<'a,crate::memory::Kin>>,
     daily:Vec<i64>,
     pantry:Vec<(crate::index::Good,i128)>,
@@ -375,6 +376,7 @@ impl Game{
         let local_town=c.geo.town[a.location.0];
         let nutrition=c.products.supply.get(&v.body.species).map_or(&[][..],Vec::as_slice);
         Ok(Belief{view:v,daily,filled,local_town,kin,pantry,products:&c.products,nutrition,payer,
+            focus:self.metrics.focus.contains(id),
             scale:c.scale,recipes:&c.recipes,craft,tools:&c.geo.tools[a.location.0],town,picking,recall:&a.recall,
             location:a.location,room,memories:&a.trials,items:&c.items,parameters:&c.parameters,day:c.day,
             home:a.work_at(c),residence:a.home.as_deref(),trips:vec![],market_only:None,free:vec![],
@@ -528,7 +530,8 @@ impl Game{
                         self.minute,listing.numbers,belief.free_at_source(want),belief.owned(want),belief.kin.len());
                 }
             }
-            if !self.metrics.focus.is_empty()&&self.metrics.focus.contains(id){
+            if belief.focus{
+                self.trace_balances(id);
                 let b=&belief;
                 let v=&b.view;
                 let body=&v.body;
@@ -543,7 +546,7 @@ impl Game{
                 eprintln!("FOCUS {}",serde_json::json!({"at":self.minute,"id":id,"site":v.site,"action":action,
                     "tried":tried,"goal":intent.goal,"job":intent.job,"orders":b.recall.orders,
                     "marks":next,"gastric":gastric,"room":b.room,"pending":self.waiting(id),"lots":lots,"pantry":pantry,
-                    "courses":courses,"bids":bids,"observed":b.recall.market_evidence(&c.parameters,self.minute),
+                    "courses":courses,"days":b.recall.buffer,"bids":bids,"observed":b.recall.market_evidence(&c.parameters,self.minute),
                     "offers":v.offers.iter().map(|o|(o.id,o.give,o.qty,o.want,o.want_qty,o.busy,o.answerable)).collect::<Vec<_>>() }));
             }
             if self.metrics.trace.is_some(){

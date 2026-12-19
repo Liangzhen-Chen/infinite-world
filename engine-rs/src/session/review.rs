@@ -212,6 +212,116 @@ fn craft_input_eaten_while_working_and_menu_fault_recovery(){
 }
 
 #[test]
+fn shared_input_loss_pays_finished_batches_for_both_controls(){
+    let mut s=session();
+    let sample=order();
+    let maker=sample["seller"].as_str().unwrap();
+    let peer=sample["buyer"].as_str().unwrap();
+    let recipe=sample["recipe"].as_str().unwrap();
+    start(&mut s,&[maker,peer]);
+    let c=&s.data;
+    let r=&c.recipes[recipe];
+    let home=&s.game.actors[maker].site;
+    let place=c.places.iter().find(|(_,p)|p.town==c.places[home].town&&p.anchor.is_some()&&p.landmark&&
+        r.inputs.iter().filter(|g|g.iter().all(|o|!o.consumed)).all(|g|g.iter().any(|o|o.items.iter().any(|x|p.tools.contains(x))))).unwrap().0.clone();
+    let input=r.inputs.iter().flatten().find(|o|o.consumed).unwrap();
+    let each=input.qty;
+    let asked=3;
+    let total=each*asked;
+    let (key,lot)=s.game.ledger.reachable(maker,&s.game.actors[maker].body,home,Some(home)).into_iter()
+        .find(|(_,l)|l.place.is_some()&&l.loose&&l.qty>=i128::from(total)&&
+            c.items.get(&l.resource).is_some_and(|it|input.items.contains(&it.item))).expect("同户须有三批料");
+    let (owner,key,resource)=(lot.owner.clone(),key.clone(),lot.resource.clone());
+    stow(&mut s,maker,Direction::Pick,&owner,&key,total);
+    go(&mut s,maker,&place);
+    go(&mut s,peer,&place);
+    let key=s.game.payment(maker,&resource,total).unwrap();
+    stow(&mut s,maker,Direction::Put,maker,&key,total);
+    let c=&s.data;
+    let key=s.game.ledger.ground_at(&place).find(|(_,l)|l.owner==maker&&l.resource==resource&&l.qty==i128::from(total)).unwrap().0.clone();
+    // 开局新手一次做三批超过工时上限。仅为前置技能逐批应用正式练习曲线。
+    let at=s.game.minute;
+    for _ in 0..1024{
+        match s.game.craft_plan(c,maker,recipe,asked,at,None){
+            Ok(_)=>break,
+            Err("why_too_long")=>{
+                let actor=s.game.actors.get_mut(maker).unwrap();
+                let (skill,record)=actor.body.practice(c,recipe,1,at).unwrap();
+                actor.body.skills.insert(skill,record);
+                *actor.skill_day.get_mut()=None;
+            }
+            Err(reason)=>panic!("练习前置失败 {reason}"),
+        }
+    }
+    let rule=&c.recipes[recipe];
+    let act=op(c,"craft");
+    let plan=s.game.craft_plan(c,maker,recipe,asked,at,None).expect("逐批练习后必须有合法三批计划");
+    let duration=plan.minutes;
+    assert!(duration<=c.parameters.max[c.actions[&act]["class"].as_str().unwrap()]);
+    assert_eq!(plan.failure,0);
+    let dt=duration*3/4;
+    assert_eq!(dt*asked/duration,2);
+    let take=c.parameters.stow_minutes;
+    assert!(dt>take);
+    let saved=s.encode(&s.game,0).unwrap();
+    for resident in [false,true]{
+        let mut g=s.restore(&saved).unwrap();
+        let selection=g.menu(c,&[],Some(maker)).choose(&act,&json!({"targets":{"recipe":recipe},"numbers":{"batches":asked}})).unwrap();
+        let (action,time)=g.prepare(c,maker,c.primitive(&act).unwrap(),&selection).unwrap();
+        assert_eq!(time,duration);
+        if resident{
+            g.seats.remove(maker);
+            let actor=g.actors.get_mut(maker).unwrap();
+            actor.autonomous=Some(c.residents[maker].since);
+            actor.body.holdings.retain(|h|h["kind"]!=c.parameters.seat);
+        }
+        let before=g.ledger.opening_totals(c).unwrap();
+        let held=|g:&Game,id:&str,res:&str|g.ledger.held(id).filter(|(_,l)|l.resource==res).map(|(_,l)|l.qty).sum::<i128>();
+        let outputs:Vec<_>=rule.outputs.iter().map(|o|(&o.resource,held(&g,maker,&o.resource)+2*i128::from(o.qty))).collect();
+        let stock=held(&g,peer,&resource);
+        assert_eq!(held(&g,maker,&resource),i128::from(total));
+        let body=&g.actors[maker].body;
+        let base=body.skills[&rule.skill].stored;
+        let (_,expected)=body.practice(c,recipe,2,at+dt).unwrap();
+        assert!(expected.stored>base);
+        let watch=(!resident).then_some(maker);
+        g.begin(c,maker,action,at+duration).unwrap();
+        g.advance(c,at+dt-take,watch).unwrap();
+        assert_eq!(g.actors[maker].activity.as_ref().unwrap().due,at+duration);
+        g.begin(c,peer,Action::Stow{direction:Direction::Pick,owner:maker.into(),key:key.clone(),qty:each,to:None},at+dt).unwrap();
+        let out=g.advance_outcome(c,if resident{at+dt}else{at+duration},watch);
+        let event=g.events.iter().find(|x|x["actor"]==maker&&x["reason"]=="why_missing_input").unwrap();
+        assert_eq!(event["facts"],json!({"asked":3,"batches":2,"failed":0,"reason":"why_missing_input"}));
+        if resident{
+            assert!(out.is_ok());
+            assert_eq!(g.actors[maker].wake,Some(at+dt+1));
+        }else{
+            let crate::scheduler::Rejection(reason,facts)=out.unwrap_err();
+            assert_eq!(reason,"why_missing_input");
+            assert_eq!(facts,event["facts"]);
+        }
+        assert_eq!(g.minute,at+dt);
+        assert!(g.actors[maker].activity.is_none()&&g.actors[peer].activity.is_none());
+        assert!(!g.dependent.contains(&g.actors.id(maker)));
+        let verify=|g:&Game|{
+            assert_eq!(held(g,peer,&resource),stock+i128::from(each));
+            assert_eq!(held(g,maker,&resource),0);
+            for &(name,qty) in &outputs{assert_eq!(held(g,maker,name),qty);}
+            assert_eq!(g.actors[maker].body.skills[&rule.skill].stored,expected.stored);
+            assert_eq!(g.ledger.opening_totals(c).unwrap(),before);
+            assert_eq!(g.metrics.craft_interrupted,1);
+        };
+        verify(&g);
+        println!("CRAFT-PARTIAL {maker} autonomous={resident} duration={duration} dt={dt} skill={base}->{} {event}",expected.stored);
+        // 原到期记录仍在调度桶内。等过旧到期点，不能再结一次或提前结束新活动。
+        g.begin(c,maker,Action::Wait,at+duration+1).unwrap();
+        g.advance(c,at+duration,None).unwrap();
+        assert_eq!(g.actors[maker].activity.as_ref().unwrap().due,at+duration+1);
+        verify(&g);
+    }
+}
+
+#[test]
 fn no_home_local_work_and_full_load_refusal(){
     let mut s=session();
     let sample=order();

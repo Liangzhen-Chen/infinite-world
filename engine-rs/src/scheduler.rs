@@ -4,6 +4,13 @@ use sha2::{Digest,Sha256};
 use serde_json::{json,Value};
 use std::panic::{catch_unwind,AssertUnwindSafe};
 
+// 拒绝余下的工作时，已完成部分仍有回执。随本次调用返回，不借用停机档保存。
+pub(crate) struct Rejection(pub Refusal,pub Value);
+impl From<Refusal> for Rejection{
+    fn from(reason:Refusal)->Self{Self(reason,Value::Null)}
+}
+type Outcome=Result<Value,Rejection>;
+
 fn guarded<T>(f:impl FnOnce()->Result<T,Refusal>)->Result<T,Refusal>{
     catch_unwind(AssertUnwindSafe(f)).unwrap_or(Err("Panic"))
 }
@@ -11,10 +18,11 @@ fn guarded<T>(f:impl FnOnce()->Result<T,Refusal>)->Result<T,Refusal>{
 impl Game{
     // 只跟踪正在进行且依赖共享物资的活动。每次完整过账后按当前可达的所有替代原料重算，
     // 不占库存，也不把开工时看见的批号当作唯一来源。保留当前分钟其他人的结算和决策。
-    pub(crate) fn check_dependencies(&mut self,c:&County,watch:Option<&str>,settled:&mut Option<Result<Value,Refusal>>)->Result<(),Refusal>{
+    pub(crate) fn check_dependencies(&mut self,c:&County,watch:Option<&str>,settled:&mut Option<Outcome>)->Result<(),Refusal>{
         if self.dependent.is_empty(){return Ok(());}
         let names=self.names.clone();
-        for i in self.dependent.clone(){
+        let mut pending=self.dependent.clone();
+        while let Some(i)=pending.pop_first(){
             let id=&names[i.0];
             let Some(activity)=&self.actors[i].activity else{self.dependent.remove(&i);continue;};
             let Action::Craft{recipe,batches,..}=&activity.action else{continue;};
@@ -26,13 +34,19 @@ impl Game{
             if self.metrics.trace.is_some(){
                 eprintln!("INTERRUPT {}",json!([self.minute,id,recipe,activity.started,activity.due,reason]));
             }
+            let asked=*batches;
+            let version=self.ledger.revision;
             self.metabolic(c,i)?;
-            self.actors[i].activity=None;
-            self.dependent.remove(&i);
+            let mut facts=self.interrupt(c,id)?;
+            // 中断按已过工时和仍能取用的材料结算，零整批时不扣料也不练习。
+            if facts.is_null(){facts=json!({"batches":0,"asked":asked,"failed":0});}
+            facts["reason"]=json!(reason);
             self.metrics.craft_interrupted+=1;
-            self.log_event(c,json!({"seq":self.seq(),"kind":"event","ok":false,"actor":id,"code":DENIED,"reason":reason}));
-            if Some(id.as_str())==watch{*settled=Some(Err(reason));}
+            self.log_event(c,json!({"seq":self.seq(),"kind":"event","ok":false,"actor":id,"code":DENIED,"reason":reason,"facts":facts}));
+            if Some(id.as_str())==watch{*settled=Some(Err(Rejection(reason,facts)));}
             self.wake(id,self.minute+1);
+            // 这次交付也可能消耗另一位制作者已经检查过的公用材料。
+            if self.ledger.revision!=version{pending=self.dependent.clone();}
         }
         Ok(())
     }
@@ -104,7 +118,7 @@ impl Game{
         }
     }
 
-    fn round(&mut self,c:&County,watch:Option<&str>,settled:&mut Option<Result<Value,Refusal>>)->Result<(),Refusal>{
+    fn round(&mut self,c:&County,watch:Option<&str>,settled:&mut Option<Outcome>)->Result<(),Refusal>{
         let now=self.minute;
         let names=self.names.clone();
         let sort=crate::phases::Phase::Order.start();
@@ -153,7 +167,7 @@ impl Game{
                         if let Err(reason)=out{
                             self.log_event(c,json!({"seq":self.seq(),"kind":"event","ok":false,"actor":id,"code":DENIED,"reason":reason}));
                         }
-                        if Some(id.as_str())==watch{*settled=Some(out);}
+                        if Some(id.as_str())==watch{*settled=Some(out.map_err(Into::into));}
                     }
                 }
                 if self.ledger.revision!=version{self.check_dependencies(c,watch,settled)?;}
@@ -166,6 +180,10 @@ impl Game{
     }
 
     pub fn advance(&mut self,c:&County,end:i64,watch:Option<&str>)->Result<Value,Refusal>{
+        self.advance_outcome(c,end,watch).map_err(|Rejection(code,_)|code)
+    }
+
+    pub(crate) fn advance_outcome(&mut self,c:&County,end:i64,watch:Option<&str>)->Outcome{
         let start=self.minute;
         let mut settled=None;
         let result=guarded(||{
@@ -220,13 +238,16 @@ impl Game{
             let mut note=json!({"cause":cause,"advancedMinutes":self.minute-start});
             match settled{
                 Some(Ok(facts))=>{note["settled"]=json!({"ok":true,"facts":facts});note["facts"]=facts;}
-                Some(Err(code))=>note["settled"]=json!({"ok":false,"code":code}),
+                Some(Err(Rejection(code,facts)))=>{
+                    note["settled"]=json!({"ok":false,"code":code});
+                    if !facts.is_null(){note["settled"]["facts"]=facts.clone();note["facts"]=facts;}
+                }
                 None if watch.is_some()=>note["settled"]=json!({"ok":false,"code":cause}),
                 _=>{}
             }
             self.halt=Some(note);
             self.log_event(c,json!({"seq":self.seq(),"kind":"event","ok":false,"halt":true}));
-            return Err("E-WIRE-REPLY");
+            return Err("E-WIRE-REPLY".into());
         }
         #[cfg(test)] if self.minute==c.at+c.day{crate::phases::report();}
         settled.unwrap_or_else(||Ok(json!({})))

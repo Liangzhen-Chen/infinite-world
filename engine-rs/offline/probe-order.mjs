@@ -4,8 +4,12 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {init} from '../../server-plugin/index.mjs';
 import {runTransaction} from '../../server-plugin/kernel/transaction.mjs';
-import {accountsOf,lotSpot,isSpendable,isLoose} from '../../server-plugin/rules/economy/ledger.mjs';
-import {intoHand,postOffer} from '../../server-plugin/rules/economy/offers.mjs';
+import {accountsOf,lotSpot,isSpendable,isLoose,isMedium,physicalItemOf} from '../../server-plugin/rules/economy/ledger.mjs';
+import {intoHand,postOffer,tradable} from '../../server-plugin/rules/economy/offers.mjs';
+import {inputGroups,outputRows,fixedToolsAt,hasTool} from '../../server-plugin/rules/item/craft.mjs';
+import {resourceOfItem} from '../../server-plugin/rules/social/outfit.mjs';
+import {placeOf} from '../../server-plugin/rules/place/zone.mjs';
+import {householdOf} from '../../server-plugin/rules/economy/surplus.mjs';
 import {workStep} from '../../server-plugin/rules/act/work-mind.mjs';
 import {needCourses} from '../../server-plugin/rules/status/need.mjs';
 import {c,opening} from './browser.mjs';
@@ -43,7 +47,47 @@ for(const [place,town] of slots.place.entries())for(const home of c.homes[town])
 console.log('ORDER sites',candidates.length,JSON.stringify(candidates.slice(0,2)));
 console.log('ORDER lodging selection',stages);
 assert.ok(stages.lodges&&stages.people&&stages.payers&&stages.materials);
-assert.equal(stages.trade,candidates.length);
+// 从原版开局账户反查有料的住户。直接问设施和配方，不使用被核查的投影库存或工具表。
+const original=await init(Router());
+const {engine:e,state:s}=original;
+const first=slots.place.findIndex(town=>c.homes[town].length);
+assert.ok(original.act({act:opening.act,slots:{place:first,lodge:slots.lodge.indexOf(c.homes[slots.place[first]][0]),origin:0,species:0}}).ok);
+function eligible(id,home){
+  const {house}=householdOf(e,s,id);
+  const held=[id,...(house?[house]:[])].flatMap(holder=>accountsOf(e,s,holder).filter(a=>{
+    const spot=lotSpot(e,s,a.account);
+    return a.balance>0n&&isSpendable(e,a.purpose)&&(spot===home||holder===id&&spot===null);
+  }));
+  if(!held.some(a=>isMedium(e,a.resource)))return [];
+  const pool=held.map(a=>({item:physicalItemOf(e,a.resource),balance:a.balance}));
+  return Object.keys(e.registry.tables.get('recipe').rows).flatMap(recipe=>{
+    const groups=inputGroups(e,recipe);
+    if(!groups.every(g=>g.some(x=>!x.consumed||pool.some(a=>x.items.includes(a.item)&&a.balance>=x.qty))))return [];
+    const site=Object.keys(c.places).find(k=>{
+      const p=c.places[k];
+      if(k!==home&&(!p.anchor||!p.landmark||p.town!==c.places[home].town))return false;
+      const tools=fixedToolsAt(e,s,k);
+      return groups.every(g=>g.some(x=>x.items.some(item=>hasTool(pool,x.consumed?[]:tools,item,x.qty))));
+    });
+    const outputs=outputRows(e,recipe).map(o=>resourceOfItem(e,o.item)).filter(r=>tradable(e,r));
+    return [{recipe,site,outputs}];
+  });
+}
+const material=[],ready=[],expected=[];
+for(const id of Object.keys(s.minds)){
+  const home=placeOf(e,s,id);
+  if(!slots.lodge.includes(home))continue;
+  for(const {recipe,site,outputs} of eligible(id,home)){
+    material.push([id,home,recipe]);
+    if(!site)continue;
+    ready.push([id,home,recipe,site]);
+    for(const want of outputs)expected.push(JSON.stringify([id,home,recipe,site,want]));
+  }
+}
+assert.equal(stages.materials,material.length);
+assert.equal(stages.station,ready.length);
+assert.equal(stages.trade,expected.length);
+assert.deepEqual(candidates.map(x=>JSON.stringify([x.id,x.home,x.recipe,x.station,x.want])).sort(),expected.sort());
 // 与可选旅舍分开核实。order.mjs 从全县同住者中真实挂单，调用冻结 workStep 选出愿意接单者。
 const positive=JSON.parse(readFileSync('target/day0/order.json'));
 const {buyer,seller,home,recipe,coin,want,qty,pick,minutes}=positive;
@@ -56,6 +100,8 @@ const tools=c.recipes[recipe].inputs.filter(group=>group.every(x=>!x.consumed));
 const station=Object.entries(c.places).find(([,p])=>p.town===c.places[home].town&&p.anchor&&p.landmark&&
   tools.every(group=>group.some(x=>x.items.some(i=>p.tools.includes(i)))));
 assert.ok(station,'同住接单人必须有可用工坊');
+assert.ok(eligible(seller,home).some(x=>x.recipe===recipe&&x.site&&x.outputs.includes(want)),
+  '原版核验还必须能从真实接单人识别出可用工坊和目标成品');
 console.log('ORDER resident',positive,station[0]);
 if(candidates.length){
   const {place,lodge,coin,want}=candidates[0];

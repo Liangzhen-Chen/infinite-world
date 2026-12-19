@@ -325,6 +325,9 @@ impl Game {
                 if interrupted&&n==0{return Ok(Value::Null);}
                 self.actors[id].body.intake(c,&resource,n,self.minute)?;
                 self.ledger.post(c,&[Leg{from,resource:resource.clone(),qty:n as i128,to:None}])?;
+                if self.metrics.focus.contains(id){
+                    eprintln!("MEAL {}",json!([self.minute,id,resource,n,qty]));
+                }
                 let a=self.actors.get_mut(id).unwrap();
                 let item=&c.items[&resource];
                 a.project_body(c,self.minute,false,true);
