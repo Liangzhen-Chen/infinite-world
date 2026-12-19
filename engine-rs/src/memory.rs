@@ -110,7 +110,7 @@ impl Game{
         let Some((site,need))=a.recall.goal.take() else{return};
         if site!=a.location||!felt(&a.body.needs[need]){return;}
         let Some(k)=a.trials.iter().position(|t|t.site==site&&t.need==need&&t.seen.fresh(&c.parameters,self.minute)) else{return};
-        let view=self.perceive(c,id);
+        let view=self.local(c,id);
         let one=|name:&str|c.items.get(name).is_some_and(|it|it.supply[&view.body.species].get(&view.body.needs[need].id).is_some_and(|v|*v>0));
         let success=view.lots.iter().any(|(_,l)|l.qty>0&&one(&l.resource))||
             view.here.iter().any(|s|s.available>0&&one(&s.row.product));

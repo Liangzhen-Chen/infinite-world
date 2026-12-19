@@ -115,23 +115,37 @@ impl Game {
         }
     }
 
-    pub fn perceive<'a>(&'a self,c:&'a County,id:&'a str)->SubjectiveView<'a>{
+    pub fn local<'a>(&'a self,c:&'a County,id:&'a str)->SubjectiveView<'a>{
         let a=&self.actors[id];
         let body=if a.settled==self.minute{std::borrow::Cow::Borrowed(&a.body)}else{std::borrow::Cow::Owned(a.body_at(c,self.minute))};
         let recalled:Vec<_>=a.observations.iter().filter(|v|{
             if v.site==a.location{return false;}
             crate::memory::Trace{minute:v.minute,repeats:v.encounters}.fresh(&c.parameters,self.minute)
         }).map(|v|(c.geo.name(v.site),v)).collect();
+        let offers=self.visible_terms(c,id,&a.site);
+        SubjectiveView{id,site:&a.site,lots:self.ledger.reachable(id,&body,&a.site),here:self.sources(c,a.location).collect(),
+            known:Vec::new(),recalled,offers,speed:0,body,minute:self.minute}
+    }
+
+    // 当地满足需要时无需枚举地标、去重、称量行囊或查询路程。
+    pub fn bearings(&self,c:&County,v:&mut SubjectiveView<'_>){
+        let a=&self.actors[v.id];
+        v.speed=self.ledger.speed(c,v.id,&v.body);
+        if !v.known.is_empty(){return;}
         let mut known=a.familiar.clone();
         known.extend(c.places[&a.site].chain.iter().filter_map(|k|c.geo.by_name.get(k).copied()));
-        for site in recalled.iter().map(|(_,o)|o.site).chain(std::iter::once(a.location)){
+        for site in v.recalled.iter().map(|(_,o)|o.site).chain(std::iter::once(a.location)){
             known.extend_from_slice(&c.geo.adjacent[site.0]);
         }
         known.sort_unstable();
         known.dedup();
-        let offers=self.visible_terms(c,id,&a.site);
-        SubjectiveView{id,site:&a.site,lots:self.ledger.reachable(id,&body,&a.site),here:self.sources(c,a.location).collect(),known,recalled,
-            offers,speed:self.ledger.speed(c,id,&body),body,minute:self.minute}
+        v.known=known;
+    }
+
+    pub fn perceive<'a>(&'a self,c:&'a County,id:&'a str)->SubjectiveView<'a>{
+        let mut view=self.local(c,id);
+        self.bearings(c,&mut view);
+        view
     }
 
     pub fn snapshot(&self,c:&County,opening:&[Value],body:&Value)->Value{

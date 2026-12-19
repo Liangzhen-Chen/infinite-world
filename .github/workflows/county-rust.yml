@@ -22,6 +22,7 @@ jobs:
       - run: npm ci --prefix ..
       - run: node offline/day0.mjs
       - run: node offline/opportunities.mjs
+      - run: node offline/probe-order.mjs
       - run: node offline/check-household.mjs
       - run: node offline/compare-counter.mjs
       - run: node offline/counter-sample.mjs
@@ -50,6 +51,7 @@ jobs:
           COUNTY_DIGESTION: ${{ runner.temp }}/digestion.json
       - run: node offline/play.mjs
       - run: node offline/market.mjs
+      - run: node offline/limits.mjs
       - run: npm run typecheck --prefix ..
       - uses: actions/upload-artifact@v4
         with:

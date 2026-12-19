@@ -1,0 +1,54 @@
+// 只读投影选出具备开工条件的住处，再经冻结 JS 的真实开局、挂单与 workStep 核实。
+import {Router} from 'express';
+import {init} from '../../server-plugin/index.mjs';
+import {runTransaction} from '../../server-plugin/kernel/transaction.mjs';
+import {accountsOf,lotSpot,isSpendable,isLoose} from '../../server-plugin/rules/economy/ledger.mjs';
+import {intoHand,postOffer} from '../../server-plugin/rules/economy/offers.mjs';
+import {workStep} from '../../server-plugin/rules/act/work-mind.mjs';
+import {needCourses} from '../../server-plugin/rules/status/need.mjs';
+import {c,opening} from './browser.mjs';
+const {slots}=opening;
+const candidates=[];
+for(const [place,town] of slots.place.entries())for(const home of c.homes[town]){
+  const lodge=slots.lodge.indexOf(home);
+  if(lodge<0)continue;
+  for(const [id,r] of Object.entries(c.residents).filter(([,r])=>r.place===home)){
+    const goods=c.inventory.filter(l=>l.spendable&&BigInt(l.qty)>0n&&
+      (l.owner===id&&l.place===null||l.place===home&&(l.owner===id||r.body.household.includes(l.owner))));
+    const payment=goods.find(l=>c.items[l.resource]?.medium);
+    if(!payment)continue;
+    const coin=payment.resource;
+    for(const [recipe,rule] of Object.entries(c.recipes)){
+      const fixed=Object.entries(c.places).filter(([k,p])=>c.places[home].town===p.town&&(k===home||p.landmark&&p.anchor))
+        .find(([,p])=>rule.inputs.every(g=>g.some(x=>x.items.some(i=>!x.consumed&&p.tools.includes(i)||
+          goods.some(l=>c.items[l.resource]?.item===i&&BigInt(l.qty)>=x.qty)))));
+      if(!fixed)continue;
+      for(const output of rule.outputs.filter(x=>c.items[x.resource]?.trade)){
+        candidates.push({id,home,place,lodge,station:fixed[0],recipe,coin,want:output.resource});
+      }
+    }
+  }
+}
+console.log('ORDER sites',candidates.length,JSON.stringify(candidates.slice(0,2)));
+if(candidates.length){
+  const {place,lodge,coin,want}=candidates[0];
+  const starts=slots.species.flatMap((s,species)=>slots.origin.flatMap((o,origin)=>c.templates[s][o].lots
+    .filter(l=>l.spendable&&l.loose&&!l.place&&l.resource===coin).map(l=>({species,origin,qty:Number(l.qty)}))));
+  starts.sort((a,b)=>b.qty-a.qty);
+  if(starts.length){
+    const {species,origin,qty}=starts[0];
+    const game=await init(Router());
+    const {engine:e,state:s}=game;
+    const created=game.act({act:opening.act,slots:{species,origin,place,lodge}});
+    if(!created.ok)throw Error(created.code);
+    const pay=accountsOf(e,s,c.avatar).find(l=>l.resource===coin&&l.balance>0n&&lotSpot(e,s,l.account)===null&&isSpendable(e,l.purpose)&&isLoose(e,l.account));
+    const posted=runTransaction(e,s,tx=>postOffer(e,s,{from:pay.account,qty,
+      wantTo:intoHand(e,s,c.avatar,want,pay.purpose,tx),wantQty:1,expiresAtMinute:s.clock.minute+c.day},tx));
+    if(!posted.ok)throw Error(posted.code);
+    for(const entry of candidates.filter(x=>x.place===place&&x.lodge===lodge&&x.want===want)){
+      const {id}=entry;
+      const step=workStep(e,s,id,null,needCourses(e,s,id,s.clock.minute),s.clock.minute);
+      console.log('ORDER proposal',JSON.stringify({id,species,origin,qty,step},(_,v)=>typeof v==='bigint'?String(v):v));
+    }
+  }
+}

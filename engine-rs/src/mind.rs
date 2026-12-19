@@ -172,7 +172,7 @@ impl Belief<'_>{
 impl Game{
     fn projected<'a>(&'a self,c:&'a County,id:&'a str)->Result<Belief<'a>,Refusal>{
         let a=&self.actors[id];
-        let v=self.perceive(c,id);
+        let v=self.local(c,id);
         let mut harvest=vec![];
         let commerce=a.recall.job.is_some()||!a.recall.orders.is_empty()||!v.offers.is_empty()||
             c.parameters.market.hours(self.minute,c.day).1.is_some();
@@ -230,6 +230,7 @@ impl Game{
     // 本地已能满足的需要不会使用异地方案。只在缺少本地选项时投影旅程。
     fn routes<'a>(&'a self,c:&'a County,id:&str,belief:&mut Belief<'a>){
         let a=&self.actors[id];
+        self.bearings(c,&mut belief.view);
         let v=&belief.view;
         for &site in &v.known{
             if site==a.location{continue;}
@@ -258,6 +259,7 @@ impl Game{
         loop{
             let mut intent=work::Intent::default();
             let mut belief=self.projected(c,id)?;
+            if !belief.view.offers.is_empty(){self.routes(c,id,&mut belief);}
             let plan=match belief.evaluate(&mut intent){
                 Some(plan)=>plan,
                 None=>{
