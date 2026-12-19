@@ -232,11 +232,15 @@ impl Game {
         actor.wake=None;
         let leaving=matches!(action,Action::Sleep|Action::Walk{..});
         match &action {
-            Action::Work{..}=>self.metrics.work+=1,
+            Action::Work{point,stock,..}=>{
+                self.metrics.work+=1;
+                if c.sources[point].iter().any(|s|s.stock==*stock&&s.vessel){self.metrics.take_vessel+=1;}
+                else{self.metrics.take_solid+=1;}
+            }
             Action::Craft{..}=>self.metrics.craft+=1,
             _=>{}
         }
-        actor.activity=Some(Activity{started:self.minute,due:end,action});
+        actor.activity=Some(Activity{started:self.minute,due:end,action,extra:vec![]});
         if leaving {self.withdraw(id);}
         self.schedule(id,end);
         Ok(())
@@ -255,7 +259,7 @@ impl Game {
     }
 
     fn finish(&mut self,c:&County,id:&str,interrupted:bool)->Result<Value,Refusal>{
-        let Activity{started,due,action}=self.actors.get_mut(id).ok_or(UNKNOWN)?.activity.take().ok_or(UNKNOWN)?;
+        let Activity{started,due,action,extra}=self.actors.get_mut(id).ok_or(UNKNOWN)?.activity.take().ok_or(UNKNOWN)?;
         let elapsed=self.minute.min(due)-started;
         if elapsed<=0{return Ok(Value::Null);}
         let whole=|qty:i64|((qty as i128*elapsed as i128)/(due-started) as i128) as i64;
@@ -285,6 +289,7 @@ impl Game {
                 leg.qty=leg.qty.min(done.into());
                 if receipt{facts=json!({"qty":leg.qty as i64,"asked":asked});}
                 self.ledger.post(c,&[leg])?;
+                self.metrics.take_posted+=1;
             }
             Action::Ingest{from,resource,qty}=>{
                 let available=match &from {
@@ -319,12 +324,25 @@ impl Game {
                         let put=direction==Direction::Put;
                         let target=to.as_deref().unwrap_or(id);
                         if target!=id&&(!put||!a.body.household.iter().any(|h|h==target)||
-                            a.home.as_ref()!=Some(&a.site)||!c.items[&lot.resource].trade){return Err(DENIED);}
+                            a.home.as_ref()!=Some(&a.site)){return Err(DENIED);}
                         let dest=(target.into(),put.then(||a.site.clone()));
                         let mut legs=self.ledger.contents(c,&owner,&key,qty)?;
+                        let mut instances=vec![];
+                        for (other,n) in &extra{
+                            let l=self.ledger.goods[id].get(other).ok_or("why_not_enough")?;
+                            if !put||!c.can_stow(direction,l,id,&a.site,true)||c.items[&l.resource].fits.is_empty(){return Err(DENIED);}
+                            let count=l.qty.min(*n as i128);
+                            legs.extend(self.ledger.contents(c,id,other,count)?);
+                            legs.push(Leg{from:Source::Lot(id.into(),other.clone()),resource:l.resource.clone(),qty:count,to:None});
+                            if let Some(inst)=&l.instance{instances.push((other,inst.clone()));}
+                        }
+                        legs.push(Leg{from:Source::Lot(owner,key.clone()),resource:lot.resource.clone(),qty,to:None});
                         for leg in &mut legs{leg.to=Some(dest.clone());}
-                        legs.push(Leg{from:Source::Lot(owner,key.clone()),resource:lot.resource.clone(),qty,to:Some(dest)});
                         self.ledger.post(c,&legs)?;
+                        for (k,inst) in instances{
+                            self.ledger.goods.get_mut(target).unwrap().get_mut(k).unwrap().holding=None;
+                            self.actors.get_mut(id).unwrap().body.holdings.retain(|e|e["subject"]!=inst);
+                        }
                         (!put).then(||carry.to_owned())
                     }
                     Direction::Wear=>Some(c.wearable(lot).ok_or(DENIED)?.to_owned()),
@@ -367,6 +385,7 @@ impl Game {
                 };
                 let (name,record)=self.actors[id].body.practice(c,&recipe,done,self.minute)?;
                 self.ledger.post(c,&plan.legs)?;
+                self.metrics.craft_posted+=1;
                 self.actors.get_mut(id).unwrap().body.skills.insert(name,record);
                 facts=plan.facts;
                 facts["asked"]=json!(batches);

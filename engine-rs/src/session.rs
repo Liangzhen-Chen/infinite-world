@@ -7,6 +7,8 @@ mod negotiation;
 mod checkpoint;
 #[cfg(test)]
 mod review;
+#[cfg(test)]
+mod listings;
 use std::{fs, io::Write, path::PathBuf};
 
 const FORMAT: &str = "E-WIRE-ENVELOPE";
@@ -106,11 +108,21 @@ impl Session {
                 if !(1..=self.data.day).contains(&minutes) || params.as_object().is_none_or(|o| o.len()!=1) {
                     return Err(bad);
                 }
-                if self.metrics{self.game.metrics=Default::default();}
+                let tracing=self.metrics&&std::env::var_os("COUNTY_TRACE").is_some();
+                if self.metrics{
+                    self.game.metrics=Default::default();
+                    self.game.metrics.peak_open=self.game.offers.len();
+                    if tracing{self.game.metrics.trace=Some(vec![]);}
+                }
+                let profile=crate::phases::begin(self.metrics&&std::env::var_os("COUNTY_PROFILE").is_some());
                 let before=self.game.minute;
                 let receipt=self.game.step(&self.data, minutes);
                 if self.metrics{
-                    eprintln!("COUNTY {}",json!({"from":before,"to":self.game.minute,"counts":self.game.metrics}));
+                    let timing=crate::phases::finish(profile);
+                    eprintln!("COUNTY {}",json!({"from":before,"to":self.game.minute,"counts":self.game.metrics,"profile":timing}));
+                    if let Some(rows)=self.game.metrics.trace.take(){
+                        for row in rows{eprintln!("DECISION {row}");}
+                    }
                 }
                 receipt
             }

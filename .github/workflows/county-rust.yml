@@ -71,3 +71,4 @@ jobs:
       - run: node offline/frozen-cloud.mjs --days 1
         env:
           COUNTY_TRACE: ${{ runner.temp }}/frozen-js.ndjson
+      - run: node offline/first-difference.mjs "$RUNNER_TEMP/decisions.ndjson" "$RUNNER_TEMP/frozen-js.ndjson"

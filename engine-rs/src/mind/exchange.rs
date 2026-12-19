@@ -26,6 +26,47 @@ impl Belief<'_>{
         self.pantry.binary_search_by_key(&good,|p|p.0).map_or(0,|k|self.pantry[k].1)
     }
 
+    pub(super) fn has_money(&self)->bool{
+        self.view.lots.iter().any(|(_,l)|l.place.is_none()&&l.loose&&self.items.get(&l.resource).is_some_and(|it|it.medium))
+    }
+
+    pub(super) fn missing_goods(&self,intent:&mut super::work::Intent){
+        let v=&self.view;
+        let Some((key,pay))=v.lots.iter().filter(|(_,l)|l.place.is_none()&&l.loose&&self.items.get(&l.resource).is_some_and(|it|it.medium))
+            .max_by_key(|(_,l)|l.qty) else{return;};
+        for &(g,_) in self.recall.wants.iter().chain(self.kin.iter().flat_map(|k|&k.wants)){
+            let name=self.products.name(g);
+            let count=self.wants(g);
+            let qty=count-self.owned(name)-self.sought(g);
+            if qty<=0||intent.listings.iter().any(|(_,s)|s.targets["want"]==name){continue;}
+            let days=ceil(self.recall.buffer.unwrap().into(),UNIT.into());
+            let severity=(qty*UNIT as i128/count) as i64;
+            let price=bid_total(pay.qty,qty,qty.max(days),self.prior(name,&pay.resource,qty,false),severity);
+            let mut s=Selection::default();
+            s.lot=Some((v.id.into(),(*key).clone()));
+            s.targets.insert("want".into(),name.into());
+            s.numbers.insert("qty".into(),price as i64);
+            s.numbers.insert("wantQty".into(),qty as i64);
+            intent.list(s,false);
+        }
+    }
+
+    pub(super) fn ask_listings(&self,intent:&mut super::work::Intent){
+        let v=&self.view;
+        for (key,l) in &v.lots{
+            if !l.loose||l.place.is_some()||l.owner!=v.id{continue;}
+            let Some(deal)=self.recall.deals.iter().rev().find(|d|d.site==self.location&&d.item==l.resource&&d.sold
+                &&v.minute-d.minute<=self.parameters.history) else{continue;};
+            if l.qty<deal.pieces.into()||self.surplus(&l.resource)<deal.pieces.into(){continue;}
+            let mut s=Selection::default();
+            s.lot=Some((v.id.into(),(*key).clone()));
+            s.targets.insert("want".into(),deal.currency.clone());
+            s.numbers.insert("qty".into(),deal.pieces);
+            s.numbers.insert("wantQty".into(),deal.amount);
+            intent.listings.push((false,s));
+        }
+    }
+
     fn wallet(&self,coin:&str)->i128{
         let v=&self.view;
         let local=v.lots.iter().filter(|(_,l)|l.owner==v.id&&l.resource==coin).map(|(_,l)|l.qty);
@@ -79,7 +120,7 @@ impl Belief<'_>{
         }).min().unwrap_or(0)
     }
 
-    fn deadly(&self,n:&Need)->bool{
+    pub(super) fn deadly(&self,n:&Need)->bool{
         n.lethal.is_some()||n.overflow.as_ref().and_then(|k|self.view.body.needs.iter().find(|x|&x.id==k))
             .is_some_and(|x|self.deadly(x))
     }
@@ -182,7 +223,7 @@ impl Belief<'_>{
         let v=&self.view;
         if o.mine||o.busy{return false;}
         if o.reply{return true;}
-        !v.offers.iter().any(|other|other.mine&&other.thread==Some(o.id)) &&
+        // evaluate 已经先处理本人未到期的还价。等待期间不会走到任何应单分支。
         !self.recall.haggle.iter().any(|m|m.site==self.location&&m.offered==o.give&&m.wanted==o.want &&
             v.minute-m.minute<=self.parameters.stability && (o.qty as i128*m.cost as i128)<=m.qty as i128*o.want_qty as i128)
     }
@@ -201,8 +242,10 @@ impl Belief<'_>{
     pub(super) fn sell(&self)->Option<Plan>{
         let v=&self.view;
         let mut answer=None;
-        let mut offers:Vec<_>=v.offers.iter().filter(|o|self.can_reply(o)&&!self.items[o.want].medium).collect();
+        let mut offers:Vec<_>=v.offers.iter().filter(|o|!self.items[o.want].medium&&self.can_reply(o)).collect();
         let coin=offers.iter().filter(|o|self.items[o.give].medium).map(|o|self.products.id[o.give]).min();
+        // 先按原全集选计价货币，再排除身上没有可交付数量的单，余下仍按原比较器稳定排序。
+        offers.retain(|o|v.lots.iter().any(|(_,l)|l.owner==v.id&&l.place.is_none()&&l.resource==o.want&&l.loose&&l.qty>=o.want_qty as i128));
         offers.sort_by(|a,b|b.reply.cmp(&a.reply).then_with(||self.worth(coin,Order::seen(self,a),a.want_qty,Order::seen(self,b),b.want_qty)));
         for o in offers{
             let qty=o.want_qty as i128;
@@ -247,7 +290,7 @@ impl Belief<'_>{
     pub(super) fn bid(&self,index:usize,n:&Need)->Option<Plan>{
         let v=&self.view;
         let mut answer=None;
-        let mut offers:Vec<_>=v.offers.iter().filter(|o|self.can_reply(o)&&self.items[o.want].medium).collect();
+        let mut offers:Vec<_>=v.offers.iter().filter(|o|self.items[o.want].medium&&self.can_reply(o)).collect();
         offers.sort_by(|a,b|b.reply.cmp(&a.reply).then((a.want_qty as i128*b.qty as i128).cmp(&(b.want_qty as i128*a.qty as i128))).then(a.seq.cmp(&b.seq)));
         for o in offers{
             let Some((key,lot))=v.lots.iter().filter(|(_,l)|l.owner==v.id && l.place.is_none() && l.loose && l.resource==o.want)
@@ -269,9 +312,9 @@ impl Belief<'_>{
             if moved&&o.answerable&&price>=1&&price<=lot.qty&&answer.is_none(){answer=Some(self.selection(o,Some((key,price,g))));}
         }
         if answer.is_some(){return answer;}
-        let goal=self.memories.iter().find(|m|m.need==index&&m.seen.fresh(self.parameters,v.minute))?;
+        let goal=self.memories.iter().filter(|m|m.need==index&&m.seen.fresh(self.parameters,v.minute)).min_by_key(|m|m.site)?;
         let good=&goal.resource;
-        if !self.items[good].trade || v.offers.iter().any(|o|o.mine&&o.want==*good){return None;}
+        if !self.items[good].trade{return None;}
         let (key,pay)=v.lots.iter().filter(|(_,l)|l.place.is_none()&&l.owner==v.id&&l.loose&&self.items.get(&l.resource).is_some_and(|r|r.medium))
             .max_by_key(|(_,l)|l.qty)?;
         let (qty,purse,count)=self.purchase(index,good,&pay.resource,pay.qty)?;
@@ -281,7 +324,7 @@ impl Belief<'_>{
         s.targets.insert("want".into(),good.clone());
         s.numbers.insert("qty".into(),price as i64);
         s.numbers.insert("wantQty".into(),qty as i64);
-        s.numbers.insert("minutes".into(),self.parameters.expiry);
+
         Some(Plan::Negotiate("offer.post",s))
     }
 }

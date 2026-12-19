@@ -128,15 +128,20 @@ impl Game {
     }
 
     pub fn local<'a>(&'a self,c:&'a County,id:&'a str)->SubjectiveView<'a>{
+        let mut v=self.local_goods(c,id);
+        v.offers=self.visible_terms(c,id,v.site);
+        v
+    }
+
+    pub fn local_goods<'a>(&'a self,c:&'a County,id:&'a str)->SubjectiveView<'a>{
         let a=&self.actors[id];
         let body=if a.settled==self.minute{std::borrow::Cow::Borrowed(&a.body)}else{std::borrow::Cow::Owned(a.body_at(c,self.minute))};
         let recalled:Vec<_>=a.observations.iter().filter(|v|{
             if v.site==a.location{return false;}
             crate::memory::Trace{minute:v.minute,repeats:v.encounters}.fresh(&c.parameters,self.minute)
         }).map(|v|(c.geo.name(v.site),v)).collect();
-        let offers=self.visible_terms(c,id,&a.site);
         SubjectiveView{id,site:&a.site,lots:self.ledger.reachable(id,&body,&a.site,a.home.as_deref()),here:self.sources(c,a.location).collect(),
-            known:Vec::new(),recalled,offers,speed:0,body,minute:self.minute}
+            known:Vec::new(),recalled,offers:vec![],speed:0,body,minute:self.minute}
     }
 
     // 当地满足需要时无需枚举地标、去重、称量行囊或查询路程。

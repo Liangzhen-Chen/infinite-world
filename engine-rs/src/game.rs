@@ -9,6 +9,8 @@ pub struct Activity {
     pub started: i64,
     pub due: i64,
     pub action: Action,
+    #[serde(default,skip_serializing_if="Vec::is_empty")]
+    pub extra:Vec<(String,i64)>,
 }
 
 #[derive(Serialize,Clone,serde::Deserialize)]
@@ -120,6 +122,8 @@ pub struct Game {
     pub ledger: Ledger,
     pub abandoned:BTreeSet<String>,
     pub offers: Table<Offer>,
+    #[serde(skip)]
+    pub book:crate::trade::OfferIndex,
     pub offer_seq: u64,
     pub events: Vec<Value>,
     pub halt: Option<Value>,
@@ -136,7 +140,7 @@ pub struct Game {
 impl Game {
     pub fn new(c: &County) -> Self {
         Self {minute:c.at, inputs:Default::default(), offset:0, birth:None, names:Default::default(), metrics:Default::default(), actors:Population::default(), seats:BTreeSet::new(), created:Value::Null,
-            abandoned:c.abandoned.clone(),ledger:Ledger::default(), offers:Table::new(), offer_seq:0, events:vec![], halt:None,
+            abandoned:c.abandoned.clone(),ledger:Ledger::default(), offers:Table::new(), book:Default::default(), offer_seq:0, events:vec![], halt:None,
             occupants:Table::new(), due:BTreeMap::new(),stopped:false,#[cfg(test)] checkpoint:None}
     }
 
@@ -176,6 +180,7 @@ impl Game {
     pub fn wake(&mut self, id: &str, time: i64) {
         let Some(actor) = self.actors.get_mut(id) else {return};
         if actor.autonomous.is_none() || actor.lost || actor.activity.is_some() || actor.wake.is_some_and(|n|n<=time) {return;}
+        if actor.wake.is_some(){self.metrics.woke_early+=1;}
         actor.wake = Some(time);
         self.schedule(id,time);
     }
@@ -278,7 +283,7 @@ impl Game {
                 return Ok(facts);
             };
             if op.starts_with("offer.") {
-                if op=="offer.counter"&&self.offers.values().any(|o|o.maker==actor&&o.party.is_some()&&o.expires>self.minute){
+                if op=="offer.counter"&&self.waiting(&actor).is_some(){
                     return Err("why_awaiting_answer");
                 }
                 return self.trade(c,&actor,op,&selection);

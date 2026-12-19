@@ -45,11 +45,13 @@ impl Game{
         let id=&names[i.0];
         if phase=="settle"{
             if self.actors[i].activity.is_none(){return Ok(json!({}));}
-            #[cfg(test)] let _span=crate::phases::Phase::Settlement.start();
+            let _span=crate::phases::Phase::Settlement.start();
             self.settle(c,id)
         }else{
             self.actors[i].wake=None;
+            let seq=self.offer_seq;
             self.decide(c,id)?;
+            self.count_choice(c,id,seq);
             Ok(Value::Null)
         }
     }
@@ -57,7 +59,7 @@ impl Game{
     fn round(&mut self,c:&County,watch:Option<&str>,settled:&mut Option<Result<Value,Refusal>>)->Result<(),Refusal>{
         let now=self.minute;
         let names=self.names.clone();
-        #[cfg(test)] let sort=crate::phases::Phase::Order.start();
+        let sort=crate::phases::Phase::Order.start();
         let mut order=Vec::new();
         while self.due.first_key_value().is_some_and(|(&t,_)|t<=now){
             order.append(&mut self.due.pop_first().unwrap().1);
@@ -70,7 +72,7 @@ impl Game{
             let tail=format!("|{now}|activity_tie");
             order.sort_by_cached_key(|i|prefix.clone().chain_update(&names[i.0]).chain_update(&tail).finalize());
         }
-        #[cfg(test)] drop(sort);
+        drop(sort);
         let mut faults=Vec::new();
         let mut ended=Vec::new();
         for phase in ["settle","decide"]{
@@ -83,6 +85,9 @@ impl Game{
                 }else if a.activity.is_some() || a.lost || a.autonomous.is_none()
                     || !(ended.contains(&i)||a.wake.is_some_and(|w|w<=now))
                     || faults.iter().any(|(who,_)|who==id){continue;}
+                if phase=="decide"{
+                    if ended.contains(&i){self.metrics.due+=1;}else{self.metrics.alarm+=1;}
+                }
                 let out=guarded(||self.individual(c,i,phase));
                 match out{
                     Err(cause) if !crate::ledger::precondition(cause)=>{
@@ -121,13 +126,13 @@ impl Game{
                 let now=self.minute;
                 let beat=|n:i64|now+n-now%n;
                 let next=self.due.keys().next().copied().unwrap_or(end).max(now+1);
-                let heard=watch.and_then(|id|self.offers.values().filter(|o|o.party.as_deref()==Some(id)&&o.hear>now)
+                let heard=watch.and_then(|id|self.talks(id).filter(|o|o.party.as_deref()==Some(id)&&o.hear>now)
                     .map(|o|o.hear).min()).unwrap_or(end);
                 let at=end.min(heard).min(next).min(beat(tick)).min(beat(growth)).min(beat(c.day)).min(alarm.unwrap_or(end));
                 self.minute=at;
                 self.expire();
                 if at%tick==0 || at%growth==0{
-                    #[cfg(test)] let _span=crate::phases::Phase::Tick.start();
+                    let _span=crate::phases::Phase::Tick.start();
                     for i in self.actors.ids(){
                         if at%tick==0{self.metabolic(c,i)?;}
                         if at%growth==0 && self.actors[i].reshape.is_some(){self.reshape_tick(c,&self.names.clone()[i.0])?;}
@@ -137,7 +142,7 @@ impl Game{
                 if settled.is_some(){break;}
                 if let Some(id)=watch{
                     let mut stop=alarm==Some(at) || self.actors[id].activity.is_none()
-                        || self.offers.values().any(|o|o.party.as_deref()==Some(id)&&o.hear>start&&o.hear<=at);
+                        || self.talks(id).any(|o|o.party.as_deref()==Some(id)&&o.hear>start&&o.hear<=at);
                     if let Some((have,stock))=previous {
                         previous=self.reshape_watch(c,id);
                         stop|=previous.is_none_or(|(after,current)|(0..2).any(|i|after[i]<have[i] ||

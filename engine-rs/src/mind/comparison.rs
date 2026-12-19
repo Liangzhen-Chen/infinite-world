@@ -30,7 +30,8 @@ pub(super) fn record(g:&Game,c:&County,id:&str,actual:&Plan) {
     let a=&g.actors[id];
     let mut b=g.projected(c,id).unwrap();
     g.routes(c,id,&mut b);
-    let eager=describe(&b.plan().unwrap());
+    let mut intent=work::Intent::default();
+    let eager=describe(&b.evaluate(&mut intent).unwrap());
     assert_eq!(eager,describe(actual),"eager route selection differs for {id} at {}",g.minute);
     let v=&b.view;
     let current=trips(&b);
@@ -72,7 +73,13 @@ pub(super) fn record(g:&Game,c:&County,id:&str,actual:&Plan) {
         json!([e.site,e.need,e.resource,e.won,e.lost,e.seen.fresh(&c.parameters,g.minute)])).collect();
     let home=(v.site!=b.home&&v.lots.iter().any(|(_,l)|l.place.is_none()&&
         c.items.get(&l.resource).is_some_and(|it|!it.supply[&v.body.species].is_empty()))).then_some(b.home);
+    let pantry:Vec<_>=b.pantry.iter().map(|(g,q)|(c.products.name(*g),*q)).collect();
+    let daily:Vec<_>=(0..needs.len()).map(|i|b.daily(i)).collect();
+    let lots:Vec<_>=v.lots.iter().map(|(_,l)|*l).collect();
+    let orders:Vec<_>=a.recall.orders.iter().filter(|(_,_,t)|t.fresh(&c.parameters,g.minute)).map(|(k,_,_)|c.products.name(*k)).collect();
+    let job=a.recall.job.filter(|_|!intent.drop_job).map(|o|c.products.name(o.want));
     let row=json!({"id":id,"at":g.minute,"site":v.site,"actual":eager,"needs":needs,"hand":hand,"recall":recall,
+        "pantry":pantry,"daily":daily,"lots":lots,"picking":b.picking,"orders":orders,"job":job,"extra":intent.extra,
         "sleep":v.body.sleep(c.day),"offers":v.offers.len(),"home":home,"harvest":b.harvest,
         "idle":v.body.alarm(c.day,false,true),"market":a.recall.market.map(|_|c.parameters.market.hours(g.minute,c.day).0-g.minute),
         "room":b.room,"meals":v.body.meals,

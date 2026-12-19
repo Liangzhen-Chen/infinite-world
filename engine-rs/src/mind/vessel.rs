@@ -1,0 +1,117 @@
+//! 共用出行和拿容器的行程估计。只用随身和在手财物、同地家人正在拿的量及本人记得的取用点。
+use super::*;
+use crate::{data::{Direction,Fit},index::Products,memory::Recall};
+
+fn holds(it:&Item,product:&str)->i128{
+    match it.fits.get(product){Some(Fit::Count(n))=>*n as i128,_=>0}
+}
+
+// 记得求购某种器具，且另有同种逐件物时，未用过的散货留空。
+pub(super) fn free(v:&SubjectiveView<'_>,items:&Table<Item>,r:&Recall,goods:&Products,p:&Parameters,product:&str)->i128{
+    let mut room=0;
+    for (_,l) in v.lots.iter().filter(|(_,l)|l.place.is_none()){
+        if l.resource==product{room-=l.qty;}
+        let Some(it)=items.get(&l.resource) else{continue};
+        let per=holds(it,product);
+        if per<=0{continue;}
+        if l.loose&&r.orders.iter().any(|&(g,_,t)|goods.name(g)==l.resource&&t.fresh(p,v.minute))&&
+            v.lots.iter().any(|(_,k)|k.place.is_none()&&!k.loose&&k.resource==l.resource){continue;}
+        room+=per*l.qty;
+    }
+    room.max(0)
+}
+
+impl Belief<'_>{
+    fn spare(&self,name:&str)->i128{
+        let v=&self.view;
+        if self.products.needs_vessel(name){return free(v,self.items,self.recall,self.products,self.parameters,name);}
+        let mass=self.items[name].mass;
+        if mass<=0{return 0;}
+        let carried=v.lots.iter().filter(|(_,l)|l.place.is_none()).filter_map(|(_,l)|self.items.get(&l.resource).map(|it|it.mass as i128*l.qty)).sum::<i128>();
+        let speed=|n:i128|crate::body::curve(&self.parameters.speed,((carried+n*mass as i128)*self.scale as i128/v.body.capacity as i128).min(i64::MAX as i128) as i64);
+        let (mut lo,mut hi)=(0,ceiling(v.body.capacity as i128,mass) as i128+1);
+        let base=speed(0);
+        while lo<hi{
+            let mid=(lo+hi+1)/2;
+            if speed(mid)>=base{lo=mid;}else{hi=mid-1;}
+        }
+        lo
+    }
+
+    pub(super) fn journey(&self,idx:usize,n:&Need,left:i64)->Option<Choice>{
+        let v=&self.view;
+        let mut options=Vec::new();
+        for t in &self.trips{
+            let seen=self.memories.iter().find(|e|e.site==t.site&&e.need==idx&&e.seen.fresh(self.parameters,v.minute));
+            if seen.and_then(|m|m.stuck).is_some_and(|weight|v.body.gravity(idx)<=weight){continue;}
+            let won=seen.map_or(0,|e|e.won);
+            let trials=won+seen.map_or(0,|e|e.lost);
+            let stored=v.recalled.iter().find(|(_,o)|o.site==t.site).into_iter().flat_map(|(_,o)|&o.stored).map(|l|l.resource.as_str());
+            for name in t.products.iter().copied().chain(seen.map(|e|e.resource.as_str())).chain(stored){
+                let Some(item)=self.items.get(name) else{continue};
+                let Some((_,meal,benefit))=self.portion(n,item,i128::MAX) else{continue};
+                let draw=t.products.contains(&name);
+                let room=if draw{self.spare(name)}else{0};
+                let piece=ratio(item.supply[&v.body.species][&n.id],UNIT,n.reserve);
+                options.push((t,name,won,trials,meal,benefit,piece,draw,room));
+            }
+        }
+        if options.is_empty(){return None;}
+        let mut best=None;
+        let mut compare=|vessel:Option<(&String,&crate::ledger::Lot,&Item)>|{
+            for &(t,name,won,trials,meal,benefit,piece,draw,room) in &options{
+                let (action,minutes,goal,extra,spare)=if let Some((key,lot,it))=vessel{
+                    let more=holds(it,name);
+                    // 盛不了的带法比直接走多花一步，又不计随身余量，必输。
+                    if !draw||more<=0{continue;}
+                    let pick=Action::Stow{direction:Direction::Pick,owner:lot.owner.clone(),key:key.clone(),qty:1,to:None};
+                    let dt=self.parameters.stow_minutes;
+                    (pick,dt,None,dt,room+more)
+                }else{
+                    let go=Action::Walk{place:t.place.into(),landing:t.landing.clone()};
+                    (go,t.minutes,Some((t.site,idx)),0,room)
+                };
+                let cost=extra+t.minutes+meal+i64::from(spare>0);
+                Choice{goal,plan:Plan::Start(action,minutes),benefit:(benefit as i128+piece as i128*spare)*(won+1) as i128,
+                    cost:cost as i128*(trials+2) as i128*left as i128}.consider(&mut best);
+            }
+        };
+        compare(None);
+        for &(key,l) in &v.lots{
+            if l.place.is_none(){continue;}
+            let Some(it)=self.items.get(&l.resource).filter(|it|!it.fits.is_empty()) else{continue};
+            let taken=self.picking.iter().filter(|(owner,k,_)|*owner==l.owner&&*k==key.as_str()).map(|(_,_,q)|q).sum::<i128>();
+            if taken<l.qty{compare(Some((key,l,it)));}
+        }
+        best
+    }
+
+    pub(super) fn affords(&self,minutes:i64)->bool{
+        self.view.body.needs.iter().all(|n|{
+            let Some(end)=n.lethal else{return true};
+            let worst=n.marks.iter().copied().filter(|&m|m<end).next_back().unwrap_or(end);
+            n.severity<worst&&(n.awake<=0||ceiling((worst-n.severity) as i128*self.day as i128,n.awake)>2*minutes)
+        })
+    }
+
+    // 整批放下占一次活动，共同到期。安顿器具不会像归户散货那样提前叫醒家人。
+    pub(super) fn unload(&self,intent:&mut work::Intent)->Option<Plan>{
+        let v=&self.view;
+        if self.residence!=Some(v.site){return None;}
+        let mut lots=v.lots.iter().filter_map(|&(key,l)|{
+            if l.place.is_some()||l.owner!=v.id||self.items.get(&l.resource)?.fits.is_empty(){return None;}
+            if !l.loose&&l.holding.as_deref()!=self.parameters.stow["carryKind"].as_str(){return None;}
+            if l.loose{
+                let g=self.products.id[&l.resource];
+                if self.recall.orders.iter().any(|&(k,_,t)|k==g&&t.fresh(self.parameters,v.minute))||
+                    !intent.drop_job&&self.recall.job.is_some_and(|o|o.want==g){return None;}
+            }
+            Some((key.clone(),l.qty as i64))
+        });
+        let (key,qty)=lots.next()?;
+        intent.extra.extend(lots);
+        intent.tidying=true;
+        let put=Action::Stow{direction:Direction::Put,owner:v.id.into(),key,qty,to:v.body.household.first().cloned()};
+        Some(Plan::Start(put,self.parameters.stow_minutes*(1+intent.extra.len() as i64)))
+    }
+}

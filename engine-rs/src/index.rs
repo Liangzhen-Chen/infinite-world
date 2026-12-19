@@ -122,6 +122,8 @@ pub struct Products{
     pub names:Vec<String>,
     pub id:Table<Good>,
     pub drawn:Vec<bool>,
+    pub made:Vec<bool>,
+    pub solid:Vec<bool>,
     vessel:Vec<bool>,
     pub physical:Table<Good>,
 }
@@ -132,13 +134,19 @@ impl Products{
         let id:Table<Good>=names.iter().enumerate().map(|(k,n)|(n.clone(),Good(k))).collect();
         let mut drawn=vec![false;names.len()];
         let mut vessel=drawn.clone();
+        let mut made=drawn.clone();
+        let mut solid=drawn.clone();
+        for out in c.recipes.values().flat_map(|r|&r.outputs){
+            if let Some(g)=id.get(&out.resource){made[g.0]=true;}
+        }
         for source in c.sources.values().flatten(){
             let Some(g)=id.get(&source.product) else{continue};
             drawn[g.0]=true;
             vessel[g.0]|=source.vessel;
+            solid[g.0]|=!source.vessel;
         }
         let physical=names.iter().enumerate().map(|(k,n)|(c.items[n].item.clone(),Good(k))).collect();
-        Self{names,id,drawn,vessel,physical}
+        Self{names,id,drawn,solid,made,vessel,physical}
     }
     pub fn needs_vessel(&self,name:&str)->bool{
         self.id.get(name).is_some_and(|g|self.vessel[g.0])

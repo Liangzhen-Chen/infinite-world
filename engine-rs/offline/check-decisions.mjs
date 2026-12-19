@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createReadStream, readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { isDeepStrictEqual as equal } from 'node:util';
+import { drawnAt,vesselHolds } from '../../server-plugin/rules/place/resource-field.mjs';
 import { Router } from 'express';
 import { init } from '../../server-plugin/index.mjs';
 import { activityOf } from '../../server-plugin/kernel/transaction.mjs';
@@ -25,7 +26,7 @@ const divUp=(n,d)=>(n+d-1n)/d;
 const curves=Object.fromEntries(Object.entries(ruleValue(e.docData,'body','stomach').emptying).map(([k,v])=>[k,curvePoints(v)]));
 const kind=p=>p.action ? typeof p.action==='string'?p.action:Object.keys(p.action)[0] : p.trade?'Trade':'Idle';
 const simple=p=>kind(p)==='Walk'?{action:{Walk:{place:p.action.Walk.place}},time:p.time}:p;
-const stages=['586029053','departure','freshness','piecePrecision','floor','reserve','benefit','market'];
+const stages=['586029053','departure','freshness','piecePrecision','floor','reserve','benefit','market','vessel'];
 const changes={}, transitions={}, firstByPerson=new Map(), examples=[];
 const totals={rows:0,covered:0,routeSetsChanged:0,changes:0,duration:0,kind:0,room:0,fits:0,relief:0,minutes:0,alarm:0,mealChecks:0};
 const add=(o,k)=>{o[k]=(o[k]??0)+1;};
@@ -36,6 +37,88 @@ let first,firstSwitch,firstRoom;
 
 // 586029053 的取量与收益分别是 ceil(亏空/单件供给) 和 min(整份收益,严重度)。
 // 后续每一列只换一个因素。顺序有关，差额只适用于本次选择。
+const draws=new Map();
+for(const place of Object.keys(c.sources))for(const d of drawnAt(e,s,place))draws.set(d.product,d);
+const social=ruleValue(e.docData,'social','stow');
+const isVessel=l=>c.items[l.resource]?.classes.includes(c.parameters.outfit.containerClass);
+const keyOf=l=>[l.purpose,l.resource,l.key].join('/');
+const stow=(l,direction,to=null,count=1)=>({action:{Stow:{owner:l.owner,key:keyOf(l),qty:direction==='pick'?1:Number(l.qty),direction,to}},time:count*social.minutes});
+function available(d,l){
+  const used=d.picking.filter(([owner,key])=>owner===l.owner&&key===keyOf(l)).reduce((n,[,,q])=>n+q,0);
+  if(used)totals.contested=(totals.contested??0)+1;
+  return Number(l.qty)>used;
+}
+function holds(l,draw){
+  if(!isVessel(l))return 0;
+  const qty=vesselHolds(e,s,{kind:'item',id:c.items[l.resource].item},draw);
+  assert.equal(qty,c.items[l.resource].fits[draw.product]);
+  return qty;
+}
+function roomFor(d,body,draw){
+  const carried=d.lots.filter(l=>l.place===null);
+  if(!draw.matter.needsContainer){
+    const mass=BigInt(c.items[draw.product].mass);
+    const load=carried.reduce((a,l)=>a+BigInt(l.qty)*BigInt(c.items[l.resource]?.mass??0),0n);
+    const speed=q=>{
+      const x=(load+q*mass)*BigInt(c.scale)/BigInt(body.capacity);
+      let [a,b]=c.parameters.speed[0].map(BigInt);
+      if(x<=a)return b;
+      for(const p of c.parameters.speed.slice(1)){
+        const [u,v]=p.map(BigInt);
+        if(x<=u)return b+(v-b)*(x-a)/(u-a);
+        a=u;b=v;
+      }
+      return b;
+    };
+    let lo=0n,hi=divUp(BigInt(body.capacity),mass)+1n;
+    while(lo<hi){
+      const mid=(lo+hi+1n)/2n;
+      if(speed(mid)>=speed(0n))lo=mid;else hi=mid-1n;
+    }
+    return Number(lo);
+  }
+  const reserved=new Set(carried.filter(l=>l.instance&&d.orders.includes(l.resource)).map(l=>l.resource));
+  const room=carried.reduce((sum,l)=>sum+Number(l.qty)*(l.resource===draw.product?-1:
+    l.loose&&reserved.has(l.resource)?0:holds(l,draw)),0);
+  assert.ok(room>=0);
+  return room;
+}
+function tidy(d,body){
+  if(d.site!==c.residents[d.id].home)return;
+  const lots=d.lots.filter(l=>l.owner===d.id&&l.place===null&&isVessel(l)&&
+    (l.loose?!d.orders.includes(l.resource)&&d.job!==l.resource:l.holding===social.carryKind));
+  assert.deepEqual(d.extra,lots.slice(1).map(l=>[keyOf(l),Number(l.qty)]));
+  if(lots.length)return {p:stow(lots[0],'put',body.household[0]??null,lots.length)};
+}
+// forHome 只归户能补需要、不能从取用点直接取得的散货，先留出全户富余量。
+function homeCargo(d,body){
+  const holder=body.household[0];
+  if(!holder||!c.residents[d.id].home)return;
+  const piece=(r,n)=>BigInt(c.items[r]?.supply[body.species]?.[n.id]??0)*unit/BigInt(n.r);
+  const stock=new Map(d.pantry);
+  for(const l of d.lots){
+    const item=c.items[l.resource];
+    if(l.place!==null||!l.loose||l.owner!==d.id||!item?.trade||item.medium||draws.has(l.resource))continue;
+    const margins=d.needs.flatMap(n=>{
+      const p=piece(l.resource,n);
+      if(p<=0n||d.daily[n.i]<=0)return [];
+      const energy=d.pantry.reduce((a,[r,q])=>a+BigInt(q)*piece(r,n),0n);
+      const excess=energy-BigInt(d.daily[n.i])*BigInt(c.residents[d.id].buffer)/unit;
+      return [Number(excess>0n?excess/p:0n)];
+    });
+    if(!margins.length)continue;
+    const qty=Number(l.qty)-Math.min(stock.get(l.resource),...margins);
+    if(qty>0)return stow({...l,qty},'put',holder);
+  }
+}
+function safeReturn(d,body,time){
+  return body.needs.every((n,i)=>{
+    if(n.lethal===null)return true;
+    const mark=n.marks.filter(m=>m<n.lethal).at(-1)??n.lethal;
+    const left=minutesToReach(e,BigInt(d.needs[i].s),BigInt(mark),BigInt(n.awake));
+    return d.needs[i].s<mark&&(left===null||left>2*time);
+  });
+}
 function score(d,body,stage){
   let best=null;
   const routes=stage===0&&d.previous!==null?d.previous:d.trips;
@@ -64,7 +147,12 @@ function score(d,body,stage){
       const benefit=stage>=6?piece*BigInt(qty):batch<s?batch:s;
       if(trip){
         const {place,minutes,won,lost}=trip;
-        consider({action:{Walk:{place}},time:minutes},benefit*BigInt(won+1),(minutes+time)*(won+lost+2),resource,qty);
+        const draw=stage===8&&trip.products.includes(resource)?draws.get(resource):null;
+        const holdsExtra=trip.lot&&draw?holds(trip.lot,draw):0;
+        const spare=draw&&(!trip.lot||holdsExtra)?roomFor(d,body,draw)+holdsExtra:0;
+        const plan=trip.lot?stow(trip.lot,'pick'):{action:{Walk:{place}},time:minutes};
+        const cost=minutes+time+Number(spare>0)+(trip.lot?social.minutes:0);
+        consider(plan,(benefit+piece*BigInt(spare))*BigInt(won+1),cost*(won+lost+2),resource,qty);
       }else{
         consider({action:{Ingest:{from,resource,qty}},time},benefit,time,resource,qty);
       }
@@ -73,19 +161,39 @@ function score(d,body,stage){
     for(const [from,resource,have] of d.hand)meal(resource,from,have);
     for(const [action,time,resource,qty] of d.harvest){
       const supply=BigInt(c.items[resource].supply[body.species][n.id]??0);
-      if(supply>0n)consider({action,time},supply*BigInt(qty)*unit/r,time,resource,qty);
+      if(supply>0n){
+        const gain=stage===8?supply*unit/r*BigInt(qty):supply*BigInt(qty)*unit/r;
+        if(stage===8){
+          const w=action.Work, draw=draws.get(resource);
+          const src=c.sources[w.point].find(x=>x.stock===w.stock);
+          const have=d.hand.find(([f])=>equal(f.Field,[src.unit,src.stock]))[2];
+          const method=Object.keys(c.parameters.methods).sort().find(k=>c.parameters.methods[k].kinds.includes(src.kind));
+          assert.equal(w.method,method);
+          assert.equal(qty,Math.min(roomFor(d,body,draw),Number(have)));
+          assert.equal(w.asked,qty);
+          assert.equal(time,Number(divUp(BigInt(c.items[resource].mass)*BigInt(qty),BigInt(c.parameters.methods[method].rate))));
+        }
+        consider({action,time},gain,time,resource,qty);
+      }
     }
-    if(!pick)for(const [site,place,minutes,products,stored] of routes){
+    const vessels=!pick&&stage===8?d.lots.filter(l=>l.place!==null&&isVessel(l)&&available(d,l)):[];
+    if(!pick)for(const lot of [null,...vessels])for(const [site,place,minutes,products,stored] of routes){
       const seen=d.recall.find(([i,j,,,,fresh])=>i===site&&j===n.i&&(stage<2||fresh));
-      const trip={place,minutes,won:seen?.[3]??0,lost:seen?.[4]??0};
+      const trip={place,minutes,lot,products,won:seen?.[3]??0,lost:seen?.[4]??0};
       for(const resource of [...products,...(seen?[seen[2]]:[]),...stored])meal(resource,null,Infinity,trip);
     }
     if(pick&&(!best||pick.benefit*best.den>best.benefit*pick.den))best=pick;
   }
+  const cargo=stage===8&&homeCargo(d,body);
+  if(cargo&&d.site===c.residents[d.id].home)return {p:cargo};
+  if(stage===8&&(!best||kind(best.p)==='Sleep')){
+    const put=tidy(d,body);
+    if(put)return put;
+  }
   if(best)return best;
   const home=routes.find(([,place])=>place===d.home);
-  if(home)return {p:{action:{Walk:{place:d.home}},time:home[2]}};
-  const idle=stage===7&&d.market!==null?Math.min(d.idle??Infinity,d.market):d.idle;
+  if(home&&(stage!==8||cargo&&safeReturn(d,body,home[2])))return {p:{action:{Walk:{place:d.home}},time:home[2]}};
+  const idle=stage>=7&&d.market!==null?Math.min(d.idle??Infinity,d.market):d.idle;
   return {p:{idle}};
 }
 
@@ -129,6 +237,8 @@ for await(const line of createInterface({input:createReadStream(process.env.COUN
   const initial=variants[0],final=variants.at(-1);
   assert.deepEqual(final.p,simple(d.actual),JSON.stringify({at:d.at,id:d.id,computed:final.p,actual:d.actual}));
   totals.covered++;
+  if(kind(final.p)==='Stow')add(totals,final.p.action.Stow.direction);
+  if(kind(final.p)==='Work')add(totals,'take');
   checkFrozen(d,body,final);
   if(d.previous!==null)totals.routeSetsChanged++;
   const delta=stages.filter((_,i)=>i&&!equal(variants[i-1].p,variants[i].p));
@@ -148,6 +258,8 @@ for await(const line of createInterface({input:createReadStream(process.env.COUN
   if(first&&d.at===first.at)observations.set(d.id,final.p);
 }
 assert.ok(totals.covered>0);
+assert.equal(totals.covered,totals.rows);
+assert.ok(totals.take>0&&totals.pick>0&&totals.put>0);
 log('coverage',{...totals,pieceChecks:checked.size,peopleWithChanges:firstByPerson.size});
 log('stages',{changes,transitions});
 log('first',first);

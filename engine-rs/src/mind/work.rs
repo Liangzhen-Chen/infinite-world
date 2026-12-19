@@ -6,7 +6,18 @@ pub(super) struct Intent{
     pub goal:Option<(Site,usize)>,
     pub job:Option<Order>,
     pub drop_job:bool,
+    pub tidying:bool,
+    pub extra:Vec<(String,i64)>,
     pub stall:Vec<(Good,i64)>,
+    pub listings:Vec<(bool,Selection)>,
+}
+
+impl Intent{
+    pub(super) fn list(&mut self,s:Selection,deadly:bool){
+        if let Some((was,old))=self.listings.iter_mut().find(|(_,r)|r.targets["want"]==s.targets["want"]){
+            if (deadly,s.numbers["qty"])>(*was,old.numbers["qty"]){*was=deadly;*old=s;}
+        }else{self.listings.push((deadly,s));}
+    }
 }
 
 impl Order{
@@ -27,16 +38,15 @@ impl Game{
         if !market&&job.is_none(){return;}
         let mut heard=vec![];
         if !self.offers.is_empty()||job.is_some_and(|j|j.site==location){
-            let quotes=self.visible_terms(c,id,&a.site);
             if let Some(j)=job.as_mut().filter(|j|j.site==location){
-                if let Some(o)=quotes.iter().find(|o|o.seq==j.seq&&!o.mine&&!o.reply){
+                if let Some(o)=self.standing(c,id,&a.site).find(|o|o.seq==j.seq){
                     j.expires=o.expires;
                 }else{job=None;}
             }
             if market{
-                for o in quotes.iter().filter(|o|!o.mine&&!o.reply&&!o.busy&&!c.items[o.want].medium){
-                    let good=c.products.id[o.want];
-                    if c.products.drawn[good.0]||c.recipes.values().any(|r|r.outputs.iter().any(|out|out.resource==o.want)){
+                for o in self.standing(c,id,&a.site).filter(|o|c.items[&o.give].medium&&!c.items[&o.want].medium){
+                    let good=c.products.id[&o.want];
+                    if c.products.solid[good.0]||c.products.made[good.0]{
                         heard.push((good,o.want_qty));
                     }
                 }
@@ -151,7 +161,7 @@ impl Belief<'_>{
 
     pub(super) fn deliver(&self)->Option<Plan>{
         let v=&self.view;
-        if v.site!=self.home{return None;}
+        self.residence?;
         let house=v.body.household.first()?;
         for (key,l) in &v.lots{
             if !l.loose||l.owner!=v.id||l.place.is_some(){continue;}
@@ -175,7 +185,7 @@ impl Belief<'_>{
         let speed=|n:i128|curve(&self.parameters.speed,((held+n*mass as i128)*self.scale as i128/v.body.capacity as i128).min(i64::MAX as i128) as i64);
         for (key,l) in &v.lots{
             if l.place.is_none()||l.resource!=name||!l.loose{continue;}
-            let pending=self.picking.iter().filter(|(k,_)|*k==key.as_str()).map(|(_,q)|q).sum::<i128>();
+            let pending=self.picking.iter().filter(|(owner,k,_)|*owner==l.owner&&*k==key.as_str()).map(|(_,_,q)|q).sum::<i128>();
             let mut hi=qty.min(l.qty-pending);
             let mut lo=0;
             while lo<hi{
@@ -324,7 +334,7 @@ impl Belief<'_>{
         }
         if felt&&coin.is_some(){return None;}
         let mut fetch=None;
-        for (key,l) in &v.lots{
+        for (_,l) in &v.lots{
             let name=l.resource.as_str();
             let Some(it)=self.items.get(name) else{continue};
             if !it.trade||!l.loose||it.medium||self.feeling(name){continue;}
@@ -339,17 +349,7 @@ impl Belief<'_>{
             }
             if l.place.is_some()||l.owner!=v.id{continue;}
             intent.stall.push((good,spare as i64));
-            if v.offers.iter().any(|o|o.mine&&o.give==name){continue;}
-            let Some(pay)=coin.map(|(_,x)|x.resource.as_str()).or_else(||v.offers.iter().find(|o|self.items[o.want].medium).map(|o|o.want)) else{continue};
-            let qty=spare.min(l.qty);
-            let Some(price)=self.ask(name,pay,qty) else{continue};
-            let mut s=Selection::default();
-            s.lot=Some((v.id.into(),(*key).clone()));
-            s.targets.insert("want".into(),pay.into());
-            s.numbers.insert("qty".into(),qty as i64);
-            s.numbers.insert("wantQty".into(),price as i64);
-            s.numbers.insert("minutes".into(),until-v.minute);
-            return Some(Plan::Negotiate("offer.post",s));
+
         }
         fetch
     }

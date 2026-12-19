@@ -27,7 +27,6 @@ mod accounting;
 #[cfg(test)]
 mod exchange_test;
 
-#[cfg(test)]
 mod phases;
 
 #[cfg(test)]

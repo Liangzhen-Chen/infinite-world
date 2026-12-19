@@ -135,7 +135,7 @@ impl Game{
         let Some((site,need))=a.recall.goal.take() else{return};
         if site!=a.location||!felt(&a.body.needs[need]){return;}
         let Some(k)=a.trials.iter().position(|t|t.site==site&&t.need==need&&t.seen.fresh(&c.parameters,self.minute)) else{return};
-        let view=self.local(c,id);
+        let view=self.local_goods(c,id);
         let one=|name:&str|c.items.get(name).is_some_and(|it|it.supply[&view.body.species].get(&view.body.needs[need].id).is_some_and(|v|*v>0));
         let success=view.lots.iter().any(|(_,l)|l.qty>0&&one(&l.resource))||
             view.here.iter().any(|s|s.available>0&&one(&s.row.product));
@@ -162,7 +162,7 @@ impl Game{
         }
         let mut bids=vec![];
         let mut asks=vec![];
-        for o in self.offers.values().filter(|o|o.maker==name&&o.expires>self.minute&&o.party.is_none()){
+        for o in self.posted(speaker).filter(|o|o.expires>self.minute&&o.party.is_none()){
             bids.push((c.products.id[&o.want],o.want_qty));
             asks.push((c.products.id[&o.give],o.qty));
         }
@@ -237,9 +237,9 @@ impl Game{
                 Err(k)=>rows.insert(k,(g,n.into())),
             }
         };
-        for o in self.visible_terms(c,id,c.geo.name(site)).iter().filter(|o|!o.mine&&!o.busy&&!o.reply){
-            if c.items[o.give].medium{sum(&mut tally.bids,c.products.id[o.want],o.want_qty);}
-            if c.items[o.want].medium{sum(&mut tally.asks,c.products.id[o.give],o.qty);}
+        for o in self.standing(c,id,c.geo.name(site)){
+            if c.items[&o.give].medium{sum(&mut tally.bids,c.products.id[&o.want],o.want_qty);}
+            if c.items[&o.want].medium{sum(&mut tally.asks,c.products.id[&o.give],o.qty);}
         }
         let r=&mut self.actors[i].recall;
         if tally==Tally::default()&&!r.markets.iter().any(|m|m.key==site&&m.value!=tally&&m.time.fresh(&c.parameters,now)){return;}

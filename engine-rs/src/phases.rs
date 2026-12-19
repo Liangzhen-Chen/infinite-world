@@ -1,16 +1,19 @@
-//! 仅供单测中已有的逐分钟对账轨迹。正式进程不链接计时器，计时不进入任何决策或存档。
+//! 单测与南京可选分段计时。普通进程不读墙钟，计时不进入决策或存档。
 use std::{cell::RefCell,time::{Instant,Duration}};
 
 #[derive(Copy,Clone,Debug)]
-pub enum Phase{Tick,Order,Settlement,Projection,LocalChoice,Travel,FullChoice,Start}
+pub enum Phase{Tick,Order,Settlement,Projection,LocalChoice,Travel,FullChoice,Start,Memory}
+use Phase::*;
+const PARTS:[Phase;9]=[Tick,Order,Settlement,Projection,LocalChoice,Travel,FullChoice,Start,Memory];
 
 thread_local!{
-    static TOTALS:RefCell<[(u64,Duration);8]>=RefCell::new(Default::default());
+    static ON:std::cell::Cell<bool>=const {std::cell::Cell::new(cfg!(test))};
+    static TOTALS:RefCell<[(u64,Duration);PARTS.len()]>=RefCell::new(Default::default());
 }
 
 pub struct Span(Phase,Instant);
 impl Phase{
-    pub fn start(self)->Span{Span(self,Instant::now())}
+    pub fn start(self)->Option<Span>{ON.get().then(||Span(self,Instant::now()))}
 }
 impl Drop for Span{
     fn drop(&mut self){
@@ -23,11 +26,33 @@ impl Drop for Span{
         });
     }
 }
+pub fn begin(enabled:bool)->Option<Instant>{
+    ON.set(enabled||cfg!(test));
+    enabled.then(||{
+        TOTALS.with(|r|*r.borrow_mut()=Default::default());
+        Instant::now()
+    })
+}
+pub fn finish(start:Option<Instant>)->Option<serde_json::Value>{
+    let total=start?.elapsed();
+    let mut accounted=Duration::ZERO;
+    let mut parts=serde_json::Map::new();
+    let pct=|d:Duration|100.0*d.as_secs_f64()/total.as_secs_f64();
+    TOTALS.with(|rows|{
+        for phase in PARTS{
+            let (calls,t)=rows.borrow()[phase as usize];
+            accounted+=t;
+            parts.insert(format!("{phase:?}"),serde_json::json!({"calls":calls,"us":t.as_micros(),"pct":pct(t)}));
+        }
+    });
+    ON.set(cfg!(test));
+    Some(serde_json::json!({"totalUs":total.as_micros(),"otherPct":pct(total.saturating_sub(accounted)),"parts":parts}))
+}
+#[cfg(test)]
 pub fn report(){
     if std::thread::current().name()!=Some("accounting::county_day_accounting"){return;}
-    use Phase::*;
     TOTALS.with(|rows|{
-        for p in [Tick,Order,Settlement,Projection,LocalChoice,Travel,FullChoice,Start]{
+        for p in PARTS{
             let (n,t)=rows.borrow()[p as usize];
             println!("PHASE {p:?} count={n} micros={}",t.as_micros());
         }

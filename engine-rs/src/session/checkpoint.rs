@@ -110,6 +110,12 @@ impl Session {
             }
             if let Some(x)=&a.activity{
                 if x.started>now||x.started<c.at||x.due<=x.started||x.due>=(1i64<<53){return Err(CORRUPT);}
+                if !x.extra.is_empty(){
+                    let Action::Stow{direction:crate::data::Direction::Put,owner,key,..}=&x.action else{return Err(CORRUPT)};
+                    let mut keys=std::collections::BTreeSet::from([key]);
+                    if owner!=id||x.due-x.started!=(1+x.extra.len() as i64)*c.parameters.stow_minutes||
+                        x.extra.iter().any(|(k,n)|*n<=0||!keys.insert(k)){return Err(CORRUPT);}
+                }
                 let legal=match &x.action{
                     Action::Await=>a.reshape.is_some(),
                     Action::Sleep|Action::Wait=>!a.lost,
@@ -138,6 +144,7 @@ impl Session {
                 ||o.replied.into_iter().chain(o.previous).any(|(q,r)|q<=0||r<=0)
                 ||o.party.is_some()!=o.thread.is_some()||o.party.is_some()!=o.replied.is_some()
                 ||!c.places.contains_key(&o.place)||o.start>now||o.expires<=now{return Err(CORRUPT);}
+            point.book.add(&point.actors,o);
         }
         Ok(point)
     }
