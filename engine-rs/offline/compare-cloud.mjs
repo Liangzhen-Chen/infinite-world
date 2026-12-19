@@ -1,5 +1,7 @@
 // 仅读取李白保存的南京日志，不启动引擎。计时和逐决策跟踪应分别采集。
 import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {canonical} from '../../server-plugin/kernel/storage.mjs';
 import assert from 'node:assert/strict';
 const [rust,js,history,...extra]=process.argv.slice(2);
 assert.ok(rust&&js&&!extra.length,'node offline/compare-cloud.mjs rust.log frozen.log [baseline.log]');
@@ -25,7 +27,17 @@ const {header:h}=current;
 for(const source of [frozen,prior].filter(Boolean)){
   const b=source.header;
   assert.equal(b.manifest.seed,h.manifest.seed);
-  assert.equal(b.manifest.stateDigest,h.manifest.stateDigest);
+  if(b.manifest.stateDigest!==h.manifest.stateDigest){
+    // 南京首版没有导出磨损投影。只从当前快照移除此字段后验原始摘要，不能跳过开局比对。
+    const bytes=readFileSync('target/day0/state.json');
+    const hash=data=>createHash('sha256').update(data).digest('hex');
+    assert.equal(hash(bytes),h.manifest.stateDigest);
+    const day=JSON.parse(bytes);
+    assert.ok(day.county.usage);
+    delete day.county.usage;
+    assert.equal(hash(canonical(day)),b.manifest.stateDigest);
+    console.error('verified legacy Day-0 without usage',b.manifest.stateDigest);
+  }
   if(b.manifest.worldDigest!==h.manifest.worldDigest)console.error('worldDigest 不同，核对两个检出的 world 文件字节',b.manifest.worldDigest,h.manifest.worldDigest);
   for(const key of ['slots','market','at','people','minutesPerDay'])assert.deepEqual(b[key],h[key]);
 }
@@ -51,7 +63,7 @@ for(const [from,row] of current.periods){
   const fields=['decisions','work','craft','post','renew','counter','accept'];
   const pairs=Object.fromEntries(fields.map(k=>[k,[c[k],f[k]]]));
   console.log(JSON.stringify({date:row.date,market:row.includesMarketOpen,seconds:row.seconds,previousSeconds:before?.seconds,
-    vessel:c.take_vessel,solid:c.take_solid,takePosted:c.take_posted,craftPosted:c.craft_posted,
+    worn:c.worn,broken:c.broken,spilled:c.spilled,vessel:c.take_vessel,solid:c.take_solid,takePosted:c.take_posted,craftPosted:c.craft_posted,
     early:c.woke_early,due:c.due,alarm:c.alarm,county:c.county_rows,visible:c.local_rows,us:row.microsecondsPerPersonDay,rustThenJS:pairs,marketDecisions:[c.at_market,f.atMarket],
     withOrders:[c.with_orders,f.withOrders],withJob:[c.with_job,f.withJob],first:f.first,wanted:f.wanted}));
 }

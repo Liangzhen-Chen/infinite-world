@@ -13,6 +13,7 @@ mod metrics;
 mod menu;
 mod view;
 mod action;
+mod wear;
 mod trade;
 mod reshape;
 mod scheduler;

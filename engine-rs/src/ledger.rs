@@ -16,6 +16,8 @@ pub struct Lot {
     pub key: String,
     pub instance: Option<String>,
     pub holding: Option<String>,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub wear:Option<(i64,i64)>,
     pub place: Option<String>,
     pub spendable: bool,
     pub loose: bool,
@@ -42,6 +44,7 @@ pub struct Ledger {
     pub outflow: Table<i128>,
     pub production: Table<i128>,
     next: u64,
+    pub issued:Table<u64>,
     #[serde(skip)]
     ground: Table<BTreeSet<(String,String)>>,
 }
@@ -141,7 +144,9 @@ impl Ledger {
         for lot in c.inventory.iter().chain(starting) {
             let key = format!("{}/{}/{}", lot.purpose, lot.resource, lot.key);
             let row = book.goods.entry(lot.owner.clone()).or_default();
-            if row.insert(key, lot.clone()).is_some() { return Err("E-LEDGER-UNBALANCED"); }
+            let mut initial=lot.clone();
+            initial.wear=lot.instance.as_ref().and_then(|v|c.usage.aged.get(v)).copied();
+            if row.insert(key, initial).is_some() { return Err("E-LEDGER-UNBALANCED"); }
         }
         for src in c.sources.values().flatten() {
             let qty = src.qty.parse::<i128>().map_err(|_| UNKNOWN)?;
@@ -251,7 +256,7 @@ impl Ledger {
                         _ => unreachable!(),
                     }
                     Lot { owner: String::new(), purpose: c.parameters.outfit["purpose"].as_str().ok_or(UNKNOWN)?.into(),
-                        resource: good.clone(), key: String::new(), instance: None, holding: None, place: None,
+                        resource: good.clone(), key: String::new(), instance: None, holding: None, wear:None, place: None,
                         spendable: true, loose: true, qty: leg.qty }
                 }
             };

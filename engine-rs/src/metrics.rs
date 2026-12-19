@@ -2,6 +2,9 @@
 #[derive(Default, serde::Serialize)]
 pub struct Counts {
     pub work:u64,
+    pub worn:u64,
+    pub broken:u64,
+    pub spilled:u64,
     pub take_vessel:u64,
     pub take_solid:u64,
     pub take_posted:u64,

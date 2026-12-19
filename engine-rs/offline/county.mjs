@@ -29,6 +29,7 @@ import { provisionHome } from '../../server-plugin/rules/gen/provision.mjs';
 import { bufferDays8, marketOf } from '../../server-plugin/rules/economy/surplus.mjs';
 import { drawnAt, drawPointsAt, heapAvailable, vesselHolds } from '../../server-plugin/rules/place/resource-field.mjs';
 import { inputGroups, outputRows, fixedToolsAt } from '../../server-plugin/rules/item/craft.mjs';
+import { idStem } from '../../server-plugin/rules/lifecycle/terminate.mjs';
 import { breakPieces } from '../../server-plugin/rules/item/wear.mjs';
 import { resourceOfItem } from '../../server-plugin/rules/social/outfit.mjs';
 import { minutesPerDay } from '../../server-plugin/rules/time_env/calendar.mjs';
@@ -234,6 +235,21 @@ export function county(game, opening) {
       }) : {}
     };
   }
+  // 取用写者须沿用开局真实耐久和实例编号。新造散货第一次使用时才分出一件。
+  const usage={rules:{},aged:{},stems:{},prefix:instancePrefix,taken:[]};
+  for(const [resource,{item}] of Object.entries(items)){
+    const per=prop('item',item,'wearPerUse');
+    if(per===null)continue;
+    const broken=breakPieces(e,s,item);
+    if(!broken)continue;
+    const kind=e.registry.kindOfLoaded(item);
+    const prefix=e.registry.kindIds.get(kind).idPrefix[0];
+    usage.rules[resource]={per:fixed(per),into:resourceOfItem(e,broken.residue),qty:broken.qty,infix:prefix+outfit.idInfix};
+  }
+  for(const id of [...Object.keys(residents),avatar]){
+    usage.stems[id]=idStem(e,kindOfEntity(e,s,id),id);
+  }
+  usage.taken=Object.keys(s.created).filter(id=>Object.values(usage.rules).some(rule=>id.startsWith(rule.infix))).sort();
   const recipes = map(Object.keys(e.registry.tables.get('recipe').rows), id => {
     const {skill,skillMin,minutes}=e.registry.tables.get('recipe').rows[id];
     const outputs=outputRows(e,id).map(({item,qty})=>{
@@ -248,6 +264,12 @@ export function county(game, opening) {
   const ownerKinds = new Set([ends.agent, ends.collective].filter(Array.isArray).flat());
   const abandoned = Object.keys(s.accounts).filter(id => !ownerKinds.has(kindOfEntity(e, s, id)));
   const inventory = Object.keys(s.accounts).filter(id => id !== avatar).flatMap(id => lots(s, id));
+  for(const l of inventory){
+    if(!l.instance||!usage.rules[l.resource])continue;
+    const kind=kindOfEntity(e,s,l.instance);
+    const left=prop(kind,l.instance,'durability');
+    if(left!==null)usage.aged[l.instance]=[fixed(left),dim(e,s,kind,l.instance,'wearAnchorDay').value];
+  }
   const entry = vocab('learn_source')[rule('crafting','practiceSource')];
   const h = headerOf(e,'person','skills');
   const clock = parseNumberType(e.docData.owners.pathTypes[e.P.clock_minute().pattern]);
@@ -316,7 +338,7 @@ export function county(game, opening) {
   };
   return {
     at, scale: safe(fixedScale()), day: minutesPerDay(e), avatar, homes, templates, births, residents, inventory, abandoned, places,
-    items, sources, recipes, phases, measures: view.measures, parameters, environment, reshape, learning,
+    items, sources, usage, recipes, phases, measures: view.measures, parameters, environment, reshape, learning,
     actions: Object.assign({}, ...e.docData.actionDocs),
     effects: e.docData.effectsDoc, seasons: vocab('season'), errors: [...REGISTERED_CODES]
   };

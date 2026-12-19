@@ -188,7 +188,7 @@ impl Game{
                 batches.remove(&key);
             }else if balance>0 {
                 batches.insert(key,Lot{key:r.key.clone(),owner:owner.into(),purpose:purpose.into(),resource:resource.into(),
-                    qty:balance.into(),instance:None,holding:None,spendable:true,loose:true,place:Some(a.site.clone())});
+                    qty:balance.into(),instance:None,holding:None,wear:None,spendable:true,loose:true,place:Some(a.site.clone())});
             }
         }
         let a=self.actors.get_mut(id).unwrap();

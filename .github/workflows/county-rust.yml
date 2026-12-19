@@ -65,10 +65,14 @@ jobs:
         with:
           name: county-lock
           path: engine-rs/Cargo.lock
+      # 整日核账发现差异时仍保留双方轨迹和首差。上方任何一步失败，任务仍按失败上报。
       - uses: actions/setup-node@v4
+        if: ${{ !cancelled() }}
         with:
           node-version: '24.13.1'
       - run: node offline/frozen-cloud.mjs --days 1
+        if: ${{ !cancelled() }}
         env:
           COUNTY_TRACE: ${{ runner.temp }}/frozen-js.ndjson
       - run: node offline/first-difference.mjs "$RUNNER_TEMP/decisions.ndjson" "$RUNNER_TEMP/frozen-js.ndjson"
+        if: ${{ !cancelled() }}

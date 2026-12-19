@@ -46,7 +46,14 @@ impl Game{
         if phase=="settle"{
             if self.actors[i].activity.is_none(){return Ok(json!({}));}
             let _span=crate::phases::Phase::Settlement.start();
-            self.settle(c,id)
+            #[cfg(test)]
+            let pending=self.actors[i].activity.clone();
+            let result=self.settle(c,id);
+            #[cfg(test)]
+            if let Err(reason)=&result{
+                eprintln!("SETTLE {} {id} {reason} {}",self.minute,json!(pending));
+            }
+            result
         }else{
             self.actors[i].wake=None;
             let seq=self.offer_seq;

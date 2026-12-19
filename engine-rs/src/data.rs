@@ -193,6 +193,7 @@ pub struct County {
     pub environment: Value,
     pub reshape: Value,
     pub parameters: Parameters,
+    pub usage:crate::wear::Usage,
     pub measures: Value,
     pub actions: Table<Value>,
     pub effects: Table<Value>,
@@ -221,6 +222,12 @@ impl County {
     pub fn take(day: &mut Day0) -> Result<Self, Box<dyn std::error::Error>> {
         let mut c: Self = serde_json::from_value(day.initial.county.take())?;
         c.seed = day.manifest.seed;
+        for (name,r) in &c.usage.rules{
+            if r.per<=0||r.qty<=0||c.items[name].mass as i128!=c.items[&r.into].mass as i128*r.qty as i128{
+                return Err("invalid wear or residue mass".into());
+            }
+        }
+        if c.usage.aged.values().any(|&(n,d)|n<=0||n>c.scale||d<0||d>c.at/c.day){return Err("invalid initial durability".into());}
         for place in c.places.values(){
             if let Some(town)=&place.town{
                 if !c.public.contains_key(town){c.public.insert(town.clone(),c.landmarks(town));}

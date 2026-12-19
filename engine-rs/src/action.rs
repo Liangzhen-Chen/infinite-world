@@ -288,7 +288,7 @@ impl Game {
                 let mut leg=self.harvest(c,id,&point,&stock,&method,due-started)?;
                 leg.qty=leg.qty.min(done.into());
                 if receipt{facts=json!({"qty":leg.qty as i64,"asked":asked});}
-                self.ledger.post(c,&[leg])?;
+                self.write_take(c,id,leg)?;
                 self.metrics.take_posted+=1;
             }
             Action::Ingest{from,resource,qty}=>{
@@ -303,6 +303,8 @@ impl Game {
                     _=>return Err(INVALID)
                 };
                 let n=available.min(whole(qty) as i128) as i64;
+                #[cfg(test)]
+                if n!=qty&&!interrupted{eprintln!("PARTIAL {} {id} {resource} actual={n} asked={qty} {}",self.minute,json!(from));}
                 if interrupted&&n==0{return Ok(Value::Null);}
                 self.actors[id].body.intake(c,&resource,n,self.minute)?;
                 self.ledger.post(c,&[Leg{from,resource:resource.clone(),qty:n as i128,to:None}])?;
