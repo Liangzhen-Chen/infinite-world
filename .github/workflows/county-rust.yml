@@ -65,3 +65,9 @@ jobs:
         with:
           name: county-lock
           path: engine-rs/Cargo.lock
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.13.1'
+      - run: node offline/frozen-cloud.mjs --days 1
+        env:
+          COUNTY_TRACE: ${{ runner.temp }}/frozen-js.ndjson
