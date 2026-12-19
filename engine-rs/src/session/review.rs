@@ -202,34 +202,53 @@ fn no_home_local_work_and_full_load_refusal(){
     assert!(s.game.actors[id].wake.is_some()||s.game.actors[id].activity.is_some());
     let c=&s.data;
     let a=&s.game.actors[visitor];
-    let (point,source)=c.sources.iter().find_map(|(point,rows)|{
-        let p=&c.places[point];
-        if p.targets.is_empty()||c.geo.nearby[c.geo.by_name[point].0].len()!=1||!p.points.contains(point)||rows.len()!=1||
-            c.walk(&a.site,&a.pos,point,s.game.minute,a.body.speed).is_err(){return None;}
-        let row=&rows[0];
-        if row.vessel||row.qty.parse::<i128>().ok()?<=s.game.limit(c,visitor,row).ok()?{return None;}
-        Some((point.clone(),row.clone()))
+    // 同一地点可以有多堆。沿可走的落脚处查实际取用点，留出至少一件余货。
+    let site=c.places.iter().find_map(|(site,p)|{
+        if p.targets.is_empty()||c.walk(&a.site,&a.pos,site,s.game.minute,a.body.speed).is_err(){return None;}
+        let taps=&c.geo.nearby[c.geo.by_name[site].0];
+        if taps.is_empty()||!taps.iter().all(|&tap|{
+            let (_,row)=c.geo.source(tap);
+            !row.vessel&&s.game.limit(c,visitor,row).is_ok_and(|qty|s.game.ledger.reserves[&row.unit][&row.stock]>qty)
+        }){return None;}
+        Some(site.clone())
     }).expect("reachable stocked solid source");
-    go(&mut s,visitor,&point);
+    go(&mut s,visitor,&site);
     let c=&s.data;
-    let method=c.parameters.methods.iter().find(|(_,m)|m.kinds.contains(&source.kind)).unwrap().0;
+    let sources=&c.geo.nearby[s.game.actors[visitor].location.0];
+    let (point,source)=sources.iter().map(|&tap|c.geo.source(tap))
+        .min_by_key(|(_,r)|c.items[&r.product].mass).expect("solid stock at arrival");
+    let method_for=|source:&crate::data::Source|c.parameters.methods.iter()
+        .find(|(_,m)|m.kinds.contains(&source.kind)).unwrap().0;
     let mut selection=Selection::default();
-    selection.targets.insert("point".into(),point.clone());
+    selection.targets.insert("point".into(),point.to_owned());
     selection.targets.insert("stock".into(),source.stock.clone());
-    selection.targets.insert("method".into(),method.clone());
+    selection.targets.insert("method".into(),method_for(source).clone());
     let take=op(c,"take");
     let cap=c.parameters.max[c.actions[&take]["class"].as_str().unwrap()];
     selection.numbers.insert("minutes".into(),cap);
+    let before=s.game.ledger.reserves[&source.unit][&source.stock];
+    let fill=s.game.limit(c,visitor,source).unwrap();
     let (work,dt)=s.game.prepare(c,visitor,c.primitive(&take).unwrap(),&selection).unwrap();
     let end=s.game.minute+dt;
     s.game.begin(c,visitor,work,end).unwrap();
     s.game.advance(c,end,Some(visitor)).unwrap();
-    assert!(s.game.ledger.reserves[&source.unit][&source.stock]>0);
-    assert_eq!(s.game.limit(c,visitor,&source),Err("why_too_heavy"));
-    let menu=s.game.menu(c,&[],Some(visitor));
-    assert_eq!(menu.causes[&take],"why_too_heavy");
-    let reply=s.game.act(c,&[],&json!({"payload":"act","act":take}));
-    assert_eq!(reply["code"],"E-ACT-PRECONDITION");
-    assert_eq!(reply["facts"]["reason"],"why_too_heavy");
-    println!("HOMELESS {id} {here} {legal}, FULL-LOAD {point} {reply}");
+    assert_eq!(before-s.game.ledger.reserves[&source.unit][&source.stock],fill);
+    for &tap in sources{
+        let (point,source)=c.geo.source(tap);
+        let left=s.game.ledger.reserves[&source.unit][&source.stock];
+        assert!(left>0);
+        assert!(!source.vessel);
+        assert_eq!(s.game.limit(c,visitor,source),Err("why_too_heavy"));
+        let menu=s.game.menu(c,&[],Some(visitor));
+        assert_eq!(menu.causes[&take],"why_too_heavy");
+        assert!(menu.unavailable.iter().any(|r|r["act"]==take&&r["facts"]["reason"]=="why_too_heavy"));
+        let method=method_for(source);
+        assert_eq!(s.game.harvest(c,visitor,point,&source.stock,method,cap).err(),Some("why_too_heavy"));
+        let reply=s.game.act(c,&[],&json!({"payload":"act","act":take,
+            "targets":{"point":point,"stock":source.stock,"method":method},"numbers":{"minutes":cap}}));
+        assert_eq!(reply["code"],"E-ACT-PRECONDITION");
+        assert_eq!(reply["facts"]["reason"],"why_too_heavy");
+        assert_eq!(s.game.ledger.reserves[&source.unit][&source.stock],left);
+        println!("HOMELESS {id} {here} {legal}, FULL-LOAD {point} {} left={left} {reply}",source.product);
+    }
 }
