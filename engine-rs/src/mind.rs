@@ -296,7 +296,7 @@ impl Belief<'_>{
 impl Game{
     fn projected<'a>(&'a self,c:&'a County,id:&'a str)->Result<Belief<'a>,Refusal>{
         use crate::phases::Phase;
-        let a=&self.actors[id];
+        let a=&self.actors()[id];
         let mut v=self.local(c,id);
         let pantry_span=Phase::Household.start();
         let mut harvest=vec![];
@@ -304,7 +304,7 @@ impl Game{
         let open=hours.1.is_some();
         let visit=open||a.recall.remembers_market(&c.parameters,self.minute);
         let orders=a.recall.job.is_some()||a.recall.orders.iter().any(|(_,_,t)|t.fresh(&c.parameters,self.minute));
-        let commerce=visit||orders||!v.offers.is_empty()||a.recall.market==Some(a.location);
+        let commerce=visit||orders||!v.offers.is_empty()||a.recall.market==Some(a.location());
         let mut pantry:Vec<(crate::index::Good,i128)>=Vec::new();
         // 第一次求购也要看家人的报告，不能等自己挂过单才计全户日需。
         let payer=v.lots.iter().any(|(_,l)|l.place.is_none()&&l.loose&&l.good.is_some_and(|g|c.products.medium[g.0]));
@@ -344,20 +344,20 @@ impl Game{
         let mut filled=vec![];
         let itinerary=Phase::Itinerary.start();
         // 只有途中需要补给才会取出已经装好的器具。保留账户顺序和原有的分配错误。
-        let route=a.recall.market.filter(|&m|visit&&m!=a.location&&v.lots.iter().any(|(_,l)|l.place.is_some())).and_then(|market|{
-            v.speed=v.motion.speed(&c.parameters.speed,c.scale,self.ledger.mass(c,id));
-            c.journey(a.location,&a.pos,market,v.minute,v.speed).ok().map(|(dt,cell)|(market,dt.max(1),cell))
+        let route=a.recall.market.filter(|&m|visit&&m!=a.location()&&v.lots.iter().any(|(_,l)|l.place.is_some())).and_then(|market|{
+            v.speed=v.motion.speed(&c.parameters.speed,c.scale,self.ledger().mass(c,id));
+            c.journey(a.location(),a.pos(),market,v.minute,v.speed).ok().map(|(dt,cell)|(market,dt.max(1),cell))
         });
         drop(itinerary);
         let packing=Phase::Packing.start();
         if route.as_ref().is_some_and(|(_,dt,_)|v.body.needs.iter().any(|n|Belief::pack_for(n,*dt,c.day).is_some())){
-            filled=self.ledger.project_vessels(c,&v.lots)?;
+            filled=self.ledger().project_vessels(c,&v.lots)?;
         }
         drop(packing);
         let skills=Phase::Skills.start();
         let mut craft=vec![];
         let job_offer=v.offers.iter().any(|o|!o.mine&&!o.busy&&!o.reply&&c.products.made[o.goods.want.0]);
-        if job_offer&&a.recall.market==Some(a.location)||
+        if job_offer&&a.recall.market==Some(a.location())||
             (orders||open||job_offer)&&!v.body.needs.iter().any(|n|n.severity>0&&n.severity>=n.feel.unwrap_or(0)){
             // 技能锈蚀按整日结算，练习写入时立即清缓存。这里只缓存本人读数和单批可行性，
             // 原料、设备、欠货、交易条件与剩余工时仍从这一次的主观投影判定。
@@ -380,10 +380,10 @@ impl Game{
         }
         drop(skills);
         if v.lots.iter().any(|(_,l)|l.place.is_some()){
-            for other in self.family_here(self.actors.id(id)){
-                let b=&self.actors[other];
+            for other in self.family_here(self.actors().id(id)){
+                let b=&self.actors()[other];
                 if let Some(crate::game::Activity{action:Action::Stow{
-                    direction:crate::data::Direction::Pick,owner,key,qty,..},..})=&b.activity{
+                    direction:crate::data::Direction::Pick,owner,key,qty,..},..})=b.activity(){
                     picking.push((owner.as_str(),key.as_str(),*qty as i128));
                 }
             }
@@ -408,13 +408,13 @@ impl Game{
             }
         }
         let room=v.body.room(self.minute,&c.parameters.emptying);
-        let town=c.geo.town[a.home.as_ref().and_then(|s|c.geo.by_name.get(s)).copied().unwrap_or(a.location).0];
-        let local_town=c.geo.town[a.location.0];
+        let town=c.geo.town[a.home.as_ref().and_then(|s|c.geo.by_name.get(s)).copied().unwrap_or(a.location()).0];
+        let local_town=c.geo.town[a.location().0];
         let nutrition=c.products.supply.get(&v.body.species).map_or(&[][..],Vec::as_slice);
         Ok(Belief{view:v,daily,margins:Default::default(),filled,local_town,kin,pantry,products:&c.products,nutrition,payer,
             focus:self.metrics.focus.contains(id),
-            scale:c.scale,recipes:&c.recipes,craft,tools:&c.geo.tools[a.location.0],town,picking,recall:&a.recall,
-            location:a.location,room,memories:&a.trials,items:&c.items,parameters:&c.parameters,day:c.day,
+            scale:c.scale,recipes:&c.recipes,craft,tools:&c.geo.tools[a.location().0],town,picking,recall:&a.recall,
+            location:a.location(),room,memories:&a.trials,items:&c.items,parameters:&c.parameters,day:c.day,
             home:a.work_at(c),residence:a.home.as_deref(),trips:vec![],hours,market_active:visit,itinerary:route,market_only:None,free:vec![],
             routes_ready:false,can_gather:false,harvest})
     }
@@ -422,7 +422,7 @@ impl Game{
     // 本地已能满足的需要不会使用异地方案。只在缺少本地选项时投影旅程。
     fn routes<'a>(&'a self,c:&'a County,id:&str,belief:&mut Belief<'a>){
         if belief.routes_ready{return;}
-        let a=&self.actors[id];
+        let a=&self.actors()[id];
         self.bearings(c,&mut belief.view);
         let v=&belief.view;
         let commerce=belief.market_active||!belief.craft.is_empty()||!v.offers.is_empty()||belief.recall.job.is_some()||!belief.recall.orders.is_empty();
@@ -431,7 +431,7 @@ impl Game{
             if let Some((_,time,cell))=belief.itinerary.as_ref().filter(|p|p.0==site){
                 return Ok((*time,cell.clone()));
             }
-            c.journey(a.location,&a.pos,site,v.minute,v.speed)
+            c.journey(a.location(),a.pos(),site,v.minute,v.speed)
         };
         let felt=|i:usize|{
             let n=&v.body.needs[i];
@@ -472,7 +472,7 @@ impl Game{
                     if known&&!belief.free.contains(&good){belief.free.push(good);}
                 }
             }
-            if site==a.location{continue;}
+            if site==a.location(){continue;}
             let place=c.geo.name(site);
             // 对账和市集只需可能供货、落脚、交货或提供工具的地点。纯地标不生成路线。
             if !shop_site&&!(commerce&&!products.is_empty())&&Some(site)!=home{
@@ -490,7 +490,7 @@ impl Game{
         }
         // marketOf 沿组织归属找到的上级集市可以不在本村公共地标内。
         // 只让赶集使用这条路线，不能据此看见陌生地点的货物、取用点或工具。
-        if let Some(site)=a.recall.market.filter(|&m|m!=a.location&&v.known.binary_search(&m).is_err()){
+        if let Some(site)=a.recall.market.filter(|&m|m!=a.location()&&v.known.binary_search(&m).is_err()){
             if belief.market_active{
                 if let Ok((time,landing))=journey(site){
                     belief.market_only=Some(Trip{site,place:c.geo.name(site),minutes:time.max(1),landing,
@@ -502,8 +502,8 @@ impl Game{
     }
 
     pub fn decide(&mut self,c:&County,id:&str)->Result<(),Refusal>{
-        if self.actors[id].lost{return Ok(());}
-        if !c.places.contains_key(&self.actors[id].site){return Err(UNKNOWN);}
+        if self.actors()[id].lost{return Ok(());}
+        if !c.places.contains_key(self.actors()[id].site()){return Err(UNKNOWN);}
         let memory=crate::phases::Phase::Memory.start();
         self.check_goal(c,id);
         drop(memory);
@@ -521,7 +521,7 @@ impl Game{
                 remember=false;
                 let _memory=Phase::Memory.start();
                 if let Some((job,orders))=self.order_update(c,id,&mut belief){
-                    let r=&mut self.actors.get_mut(id).unwrap().recall;
+                    let r=self.recall_mut(id);
                     r.job=job;
                     r.orders=orders;
                     continue;
@@ -610,7 +610,7 @@ impl Game{
                         let stock:Vec<_>=belief.pantry.iter().map(|&(g,n)|(belief.products.name(g),n)).collect();
                         let levels:Vec<_>=v.body.needs.iter().enumerate().map(|(i,n)|
                             (&n.id,n.severity,n.feel,belief.known_item(i))).collect();
-                        let kin:Vec<_>=belief.kin.iter().map(|k|(self.actors.name(k.id),k.seen,k.medium,&k.courses)).collect();
+                        let kin:Vec<_>=belief.kin.iter().map(|k|(self.actors().name(k.id),k.seen,k.medium,&k.courses)).collect();
                         let home:Vec<_>=v.recalled.iter().filter(|(site,_)|Some(*site)==belief.residence)
                             .map(|(_,o)|(o.minute,&o.household)).collect();
                         eprintln!("REST {}",serde_json::json!([self.minute,id,asks,stock,levels,kin,home,
@@ -618,15 +618,15 @@ impl Game{
                     }
                 }
                 if let Plan::Start(Action::Walk{place,..},duration)=&plan{
-                    let a=&self.actors[id];
+                    let a=&self.actors()[id];
                     let v=&belief.view;
-                    if c.geo.town[a.location.0]!=c.geo.town[c.geo.by_name[place].0]{
-                        let held:Vec<_>=self.ledger.carried(id).map(|l|(&l.purpose,&l.resource,&l.key,l.qty)).collect();
+                    if c.geo.town[a.location().0]!=c.geo.town[c.geo.by_name[place].0]{
+                        let held:Vec<_>=self.ledger().carried(id).map(|l|(&l.purpose,&l.resource,&l.key,l.qty)).collect();
                         let levels:Vec<_>=a.body.needs.iter().enumerate().map(|(i,n)|
                             (&n.status,a.anchor.as_ref().map_or(n.severity,|(_,s)|s[i]),v.body.needs[i].severity)).collect();
-                        let mass=self.ledger.mass(c,id);
+                        let mass=self.ledger().mass(c,id);
                         let speed=a.motion(c,&a.body).speed(&c.parameters.speed,c.scale,mass);
-                        eprintln!("DEPART {}",serde_json::json!({"at":self.minute,"id":id,"from":a.site,"pos":a.pos,
+                        eprintln!("DEPART {}",serde_json::json!({"at":self.minute,"id":id,"from":a.site(),"pos":a.pos(),
                             "to":place,"minutes":duration,"settled":a.anchor.as_ref().map_or(a.settled,|(t,_)|*t),
                             "held":held,"levels":levels,"mass":mass,"capacity":v.motion.capacity,"stride":v.motion.stride,
                             "expectedSpeed":v.speed,"departureSpeed":speed,"base":[v.body.capacity,v.body.speed]}));
@@ -636,7 +636,7 @@ impl Game{
                     work::for_home(&belief.view,l,&c.items,&c.products)){
                     let b=&belief;
                     let stock:Vec<_>=b.pantry.iter().map(|&(g,n)|(b.products.name(g),n,b.surplus(b.products.name(g)))).collect();
-                    let reports:Vec<_>=b.kin.iter().map(|r|(self.actors.name(r.id),r.seen.minute,&r.carried)).collect();
+                    let reports:Vec<_>=b.kin.iter().map(|r|(self.actors().name(r.id),r.seen.minute,&r.carried)).collect();
                     let here:Vec<_>=b.view.lots.iter().map(|(_,l)|(&l.resource,l.qty,l.place.is_none())).collect();
                     eprintln!("HOME {}",serde_json::json!([self.minute,id,stock,here,reports,b.daily,b.recall.buffer]));
                 }
@@ -649,12 +649,12 @@ impl Game{
             let trips=belief.trips.len();
             self.metrics.local_rows+=local_rows as u64;
             // 假设遍查全县时的规模，len 不遍历。local_rows 才是本次最终投影可见的条目数。
-            self.metrics.county_rows+=self.offers.len() as u64;
+            self.metrics.county_rows+=self.offers().len() as u64;
             self.metrics.routes+=trips as u64;
             #[cfg(test)]
             comparison::record(self,c,id,&plan);
             let _span=Phase::Start.start();
-            let r=&mut self.actors.get_mut(id).unwrap().recall;
+            let r=self.recall_mut(id);
             if intent.drop_job||intent.job.is_some(){r.job=intent.job;}
             for (g,q) in intent.stall{
                 if let Some((_,n))=r.stall.iter_mut().find(|(k,_)|*k==g){*n=q;}else{r.stall.push((g,q));}
@@ -663,26 +663,23 @@ impl Game{
                 Plan::Start(action,dt)=>{
                     let staying=!matches!(action,Action::Walk{..}|Action::Sleep);
                     let household=!intent.tidying&&matches!(&action,Action::Stow{to:Some(_),..});
-                    self.begin(c,id,action,self.minute+dt)?;
-                    if !intent.extra.is_empty(){
-                        self.actors.get_mut(id).unwrap().activity.as_mut().unwrap().extra=intent.extra;
-                    }
+                    self.begin_with(c,id,action,self.minute+dt,intent.extra)?;
                     if household{
-                        let me=self.actors.id(id);
+                        let me=self.actors().id(id);
                         let kin:Vec<_>=self.family_here(me).filter(|&peer|peer!=me).collect();
-                        let names=self.names.clone();
+                        let names=self.names().clone();
                         for other in kin{self.wake(&names[other.0],self.minute+dt);}
                     }
-                    self.actors.get_mut(id).unwrap().recall.goal=intent.goal;
+                    self.recall_mut(id).goal=intent.goal;
                     if staying{self.reconcile_after(c,id,intent.listings,Some(self.minute+dt),spoke)?;}
                 }
                 Plan::Negotiate(op,s)=>{
                     // JS 在 sellSurplus 或 haggle 主动卖出后翻篇，挂单被动成交保留扑空记录。
-                    let selling=op=="offer.accept"&&!self.offers[&s.targets["offer"]].goods().wants_money;
+                    let selling=op=="offer.accept"&&!self.offers()[&s.targets["offer"]].goods().wants_money;
                     match self.trade(c,id,op,&s){
                         Ok(_) if op=="offer.accept"=>{
                             if selling{
-                                self.actors.get_mut(id).unwrap().recall.stall.clear();
+                                self.recall_mut(id).stall.clear();
                                 sold=intent.sold;
                             }else{
                                 // 买到后 decideOnce 从头重新察看订单。
@@ -696,7 +693,7 @@ impl Game{
                     }
                     if let Some(by)=self.waiting(id){self.hold_listings(c,id,by)?;}
                     let wake=self.waiting(id)
-                        .or_else(||self.actors[id].body.alarm(c.day,false,true).map(|t|self.minute+t));
+                        .or_else(||self.actors()[id].body.alarm(c.day,false,true).map(|t|self.minute+t));
                     if let Some(at)=wake{self.wake(id,at);}
                 }
                 Plan::Idle(delay)=>{
@@ -709,9 +706,9 @@ impl Game{
             if let Some((row,reason))=declined{
                 self.metrics.pick_declined+=1;
                 if let Some(mut row)=row{
-                    let a=&self.actors[id];
+                    let a=&self.actors()[id];
                     row.opening=true;
-                    row.next=a.activity.as_ref().map(|act|act.due).or(a.wake);
+                    row.next=a.activity().as_ref().map(|act|act.due).or(a.alarm_time());
                     self.record_pickup(row,Some(reason));
                 }
             }

@@ -20,13 +20,13 @@ fn known_draws_survive_trip_pruning(){
     for id in c.residents.keys(){
         let mut b=g.projected(&c,id).unwrap();
         g.routes(&c,id,&mut b);
-        let a=&g.actors[id];
+        let a=&g.actors()[id];
         for place in &a.known{
             let Some(rows)=c.sources.get(place) else{continue};
             for row in rows{
                 if b.view.here.iter().any(|x|x.point==place)||b.trips.iter().any(|t|t.place==place){continue;}
                 // 开局未亲见的共知取用点未被告知枯竭。
-                assert!(b.free_at_source(&row.product),"{id} at {} missing {}",a.site,row.product);
+                assert!(b.free_at_source(&row.product),"{id} at {} missing {}",a.site(),row.product);
                 pruned+=1;
                 if b.has_money()&&!b.kin.is_empty(){payers+=1;}
             }

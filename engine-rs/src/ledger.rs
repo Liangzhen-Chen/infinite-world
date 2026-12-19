@@ -50,17 +50,16 @@ impl<T> Default for Accounts<T>{
 }
 impl<T> Accounts<T>{
     pub fn get(&self,id:&str)->Option<&Table<T>>{self.0.get(id)}
-    pub fn get_mut(&mut self,id:&str)->Option<&mut Table<T>>{self.0.get_mut(id)}
-    pub fn insert(&mut self,id:String,row:Table<T>){self.0.insert(id,row);}
-    pub fn remove(&mut self,id:&str)->Option<Table<T>>{self.0.remove(id)}
-    pub fn entry(&mut self,id:String)->std::collections::hash_map::Entry<'_,String,Table<T>>{self.0.entry(id)}
+    fn get_mut(&mut self,id:&str)->Option<&mut Table<T>>{self.0.get_mut(id)}
+    fn insert(&mut self,id:String,row:Table<T>){self.0.insert(id,row);}
+    fn remove(&mut self,id:&str)->Option<Table<T>>{self.0.remove(id)}
+    fn entry(&mut self,id:String)->std::collections::hash_map::Entry<'_,String,Table<T>>{self.0.entry(id)}
     pub fn values(&self)->impl Iterator<Item=&Table<T>>{self.into_iter().map(|(_,row)|row)}
-    pub fn iter_mut(&mut self)->impl Iterator<Item=(&String,&mut Table<T>)>{
+    fn iter_mut(&mut self)->impl Iterator<Item=(&String,&mut Table<T>)>{
         let mut rows:Vec<_>=self.0.iter_mut().collect();
         rows.sort_unstable_by(|a,b|a.0.cmp(b.0));
         rows.into_iter()
     }
-    #[cfg(test)]
     pub fn is_empty(&self)->bool{self.0.is_empty()}
 }
 impl<'a,T> IntoIterator for &'a Accounts<T>{
@@ -83,19 +82,19 @@ impl<T:Serialize> Serialize for Accounts<T>{
 #[derive(Serialize, Default,serde::Deserialize)]
 pub struct Ledger {
     // 账户以持有人和批次索引。来源共用底层存量单元，多个取用点不复制余额。
-    pub goods: Accounts<Lot>,
-    pub reserves: Accounts<i128>,
-    pub outflow: Table<i128>,
-    pub production: Table<i128>,
+    goods: Accounts<Lot>,
+    reserves: Accounts<i128>,
+    outflow: Table<i128>,
+    production: Table<i128>,
     next: u64,
-    pub issued:Table<u64>,
+    issued:Table<u64>,
     #[serde(skip)]
     ground: Table<BTreeSet<(String,String)>>,
     // 挂单的交货腿只依赖挂单人的账户。按县内稳定编号修订，不进入存档。
     #[serde(skip)]
     versions:Vec<u64>,
     #[serde(skip)]
-    pub revision:u64,
+    revision:u64,
     // 仅缓存放在脚下的器具拿起一件时会带出的货种。器具和可盛物的每次变动都失效。
     #[serde(skip)]
     packed:std::cell::RefCell<std::collections::HashMap<String,Table<Vec<crate::index::Good>>>>,
@@ -112,12 +111,94 @@ fn stage<'a>(goods:&'a Accounts<Lot>,owner:&str)->Vec<Batch<'a>>{
 }
 
 impl Ledger {
+    pub(crate) fn post_take(&mut self,c:&County,id:&str,legs:&[Leg],day:i64,wear:crate::wear::Wear)->Result<(),Refusal>{
+        let (issued,updates,split)=wear.parts();
+        self.post(c,legs)?;
+        if updates.is_empty()&&split.is_empty(){return Ok(());}
+        let row=self.goods.get_mut(id).expect("worn vessels");
+        for (key,left) in updates{row.get_mut(&key).unwrap().wear=Some((left,day));}
+        if !split.is_empty(){self.issued.insert(id.into(),issued);}
+        for (key,dest,lot) in split{
+            let source=row.get_mut(&key).unwrap();
+            source.qty-=1;
+            if source.qty==0{row.remove(&key);}
+            row.insert(dest,lot);
+        }
+        self.changed(c,id,true);
+        Ok(())
+    }
+
+    pub(crate) fn is_pristine(&self)->bool{
+        self.goods.is_empty()&&self.reserves.is_empty()&&self.outflow.is_empty()&&self.production.is_empty()
+            &&self.next==0&&self.issued.is_empty()&&self.ground.is_empty()&&self.versions.is_empty()
+            &&self.revision==0&&self.packed.borrow().is_empty()
+    }
+
+    pub(crate) fn goods(&self)->&Accounts<Lot>{&self.goods}
+    pub(crate) fn reserves(&self)->&Accounts<i128>{&self.reserves}
+    pub(crate) fn issued(&self)->&Table<u64>{&self.issued}
+    pub(crate) fn revision(&self)->u64{self.revision}
+    #[cfg(test)]
+    pub(crate) fn outflow(&self)->&Table<i128>{&self.outflow}
+    #[cfg(test)]
+    pub(crate) fn production(&self)->&Table<i128>{&self.production}
+
+    pub(crate) fn restore_indexes(&mut self,c:&County){
+        self.reset_versions(c);
+        self.reindex();
+    }
+
+    // 开局侧直接按创世批次和唯一源单元加总，不用过账或重建索引推测初值。
+    // 每种资源分别核对，等重异物和不同币种不能抵销。
+    pub(crate) fn verify(&self,c:&County,starting:&[Lot])->Result<(),String>{
+        let mut expected=Table::<i128>::new();
+        let mut add=|r:&str,q:i128|->Result<(),String>{
+            let n=expected.entry(r.into()).or_default();
+            *n=n.checked_add(q).ok_or_else(||format!("opening overflow: {r}"))?;
+            Ok(())
+        };
+        for lot in c.inventory.iter().chain(starting){add(&lot.resource,lot.qty)?;}
+        let mut sources=BTreeSet::new();
+        for s in c.sources.values().flatten(){
+            if sources.insert((&s.unit,&s.stock)){
+                if self.reserves.get(&s.unit).is_none_or(|row|!row.contains_key(&s.stock)){
+                    return Err(format!("missing reserve: {}/{}",s.unit,s.stock));
+                }
+                add(&s.product,s.qty.parse().map_err(|_|"opening reserve")?)?;
+            }
+        }
+        expected.retain(|_,n|*n!=0);
+        let actual=self.opening_totals(c).ok_or("invalid ledger row")?;
+        if expected!=actual{
+            let name=expected.keys().chain(actual.keys()).find(|k|expected.get(*k)!=actual.get(*k)).unwrap();
+            return Err(format!("balance {name}: {:?} != {:?}",actual.get(name),expected.get(name)));
+        }
+        if self.versions.len()!=c.agent_names.len(){return Err("ledger versions".into());}
+        let mut placed=0;
+        for (owner,row) in &self.goods{
+            for (key,lot) in row{
+                if lot.good!=c.products.id.get(&lot.resource).copied(){return Err(format!("product {owner}/{key}"));}
+                if let Some(site)=&lot.place{
+                    placed+=1;
+                    if !self.ground.get(site).is_some_and(|set|set.contains(&(owner.clone(),key.clone()))){
+                        return Err(format!("ground {site}/{owner}/{key}"));
+                    }
+                }
+            }
+        }
+        let (_,empty,entries)=self.ground_counts();
+        if empty!=0||entries!=placed{return Err("extra ground entries".into());}
+        // 包装按需缓存，缺项允许，已有项一律绕开缓存重新拆腿。
+        if self.stale_packing(c)!=0{return Err("packed contents".into());}
+        Ok(())
+    }
+
     pub(crate) fn packed_count(&self)->usize{
         self.packed.borrow().values().map(|row|row.len()).sum()
     }
     pub(crate) fn stale_packing(&self,c:&County)->usize{
         self.packed.borrow().iter().map(|(owner,rows)|rows.iter().filter(|&(key,expected)|{
-            if !self.goods.get(owner).and_then(|row|row.get(key)).is_some_and(|l|l.place.is_some()){return true;}
+            if !self.goods.get(owner).and_then(|row|row.get(key)).is_some_and(|l|l.place.is_some()&&l.good.is_some_and(|g|c.products.container[g.0])){return true;}
             match self.contents(c,owner,key,1){
                 Ok(legs)=>legs.iter().map(|leg|c.products.id[&leg.resource]).ne(expected.iter().copied()),
                 Err(_)=>true
@@ -127,7 +208,7 @@ impl Ledger {
     pub(crate) fn ground_counts(&self)->(usize,usize,usize){
         (self.ground.len(),self.ground.values().filter(|s|s.is_empty()).count(),self.ground.values().map(BTreeSet::len).sum())
     }
-    pub(crate) fn reset_versions(&mut self,c:&County){
+    fn reset_versions(&mut self,c:&County){
         self.versions=vec![0;c.agent_names.len()];
         for l in self.goods.iter_mut().flat_map(|(_,row)|row.values_mut()){
             l.good=c.products.id.get(&l.resource).copied();
@@ -144,11 +225,62 @@ impl Ledger {
             self.versions[slot]+=1;
         }
     }
+    pub(crate) fn set_holding(&mut self,c:&County,owner:&str,key:&str,held:Option<String>)->Result<&Lot,Refusal>{
+        let lot=self.goods.get_mut(owner).and_then(|row|row.get_mut(key)).ok_or(UNKNOWN)?;
+        lot.holding=held;
+        self.changed(c,owner,false);
+        Ok(&self.goods[owner][key])
+    }
+
+    pub(crate) fn leave_estate(&mut self,c:&County,id:&str,corpse:&str,site:&str)->Result<(),Refusal>{
+        if self.goods.get(corpse).is_some(){return Err("E-LEDGER-UNBALANCED");}
+        self.index_owner(id,false);
+        let mut goods=self.goods.remove(id).unwrap_or_default();
+        let keep:Vec<_>=goods.iter().filter(|(_,l)|!c.items.contains_key(&l.resource)).map(|(k,_)|k.clone()).collect();
+        for k in keep {
+            self.goods.entry(id.into()).or_default().insert(k.clone(),goods.remove(&k).unwrap());
+        }
+        for lot in goods.values_mut(){
+            lot.owner=corpse.to_owned();
+            lot.holding=None;
+            lot.place.get_or_insert_with(||site.to_owned());
+        }
+        self.goods.insert(corpse.to_owned(),goods);
+        self.index_owner(id,true);
+        self.index_owner(corpse,true);
+        Ok(())
+    }
+
+    pub(crate) fn rebuild_body(&mut self,c:&County,site:&str,legs:&[Leg],batch:&str,balances:[i64;2],revived:bool)->Result<(),Refusal>{
+        let matter=&c.reshape["matter"];
+        let owner=c.reshape["root"].as_str().ok_or(UNKNOWN)?;
+        let purpose=matter["purpose"].as_str().ok_or(UNKNOWN)?;
+        self.post(c,legs)?;
+        self.index_owner(owner,false);
+        for (i,resource) in crate::reshape::resources(c).into_iter().enumerate(){
+            let balance=balances[i];
+            let key=format!("{purpose}/{resource}/{batch}");
+            let have=self.goods.get(owner).and_then(|row|row.get(&key)).map_or(0,|l|l.qty);
+            *self.production.entry(resource.into()).or_default()+=i128::from(balance)-have;
+            let batches=self.goods.entry(owner.into()).or_default();
+            if revived {
+                *self.outflow.entry(resource.into()).or_default()+=balance as i128;
+                batches.remove(&key);
+            }else if balance>0 {
+                batches.insert(key,Lot{key:batch.into(),owner:owner.into(),purpose:purpose.into(),resource:resource.into(),
+                    good:c.products.id.get(resource).copied(),
+                    qty:balance.into(),instance:None,holding:None,wear:None,spendable:true,loose:true,place:Some(site.into())});
+            }
+        }
+        self.index_owner(owner,true);
+        Ok(())
+    }
+
     pub fn ground_at<'a>(&'a self,site:&str)->impl Iterator<Item=(&'a String,&'a Lot)>+use<'a>{
         self.ground.get(site).into_iter().flatten().map(|(owner,key)|(key,&self.goods[owner][key]))
     }
 
-    pub fn reindex(&mut self){
+    fn reindex(&mut self){
         self.packed.get_mut().clear();
         self.ground.clear();
         for (owner,row) in &self.goods {
@@ -160,7 +292,7 @@ impl Ledger {
         }
     }
 
-    pub fn index_owner(&mut self,owner:&str,add:bool){
+    fn index_owner(&mut self,owner:&str,add:bool){
         self.revision+=1;
         self.packed.get_mut().remove(owner);
         // 终止和重塑会直接移交整批财物，旧交货判断全部失效。
@@ -319,8 +451,7 @@ impl Ledger {
             let unit = book.reserves.entry(src.unit.clone()).or_default();
             if unit.insert(src.stock.clone(), qty).is_some_and(|old| old != qty) { return Err("E-LEDGER-UNBALANCED"); }
         }
-        book.reset_versions(c);
-        book.reindex();
+        book.restore_indexes(c);
         Ok(book)
     }
 
@@ -405,6 +536,7 @@ impl Ledger {
                     let have=self.reserves.get_mut(unit).and_then(|r|r.get_mut(stock)).ok_or(UNKNOWN)?;
                     if *have<*qty{return Err(DENIED);}
                     *have-=*qty;
+                    self.revision+=1;
                 }
                 Source::Craft=>return Err(INVALID),
             }
@@ -528,6 +660,7 @@ impl Ledger {
             }
         }
         self.next = next;
+        if !from_stock.is_empty()||!made.is_empty()||!out.is_empty(){self.revision+=1;}
         for (unit, stocks) in from_stock {
             for (stock, qty) in stocks { *self.reserves.get_mut(&unit).unwrap().get_mut(&stock).unwrap() -= qty; }
         }
@@ -554,3 +687,45 @@ pub struct Leg {
 
 #[cfg(test)]
 mod settlement;
+
+#[cfg(test)]
+impl Ledger{
+    pub(crate) fn corrupt_reserve(&mut self,unit:&str,stock:&str){
+        *self.reserves.get_mut(unit).unwrap().get_mut(stock).unwrap()+=1;
+    }
+    pub(crate) fn corrupt_quantity(&mut self){
+        let (_,lots)=self.goods.iter_mut().find(|(_,r)|!r.is_empty()).unwrap();
+        lots.values_mut().next().unwrap().qty+=1;
+    }
+}
+
+#[cfg(test)]
+mod audit{
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn ground_packing_and_money_are_verified_against_source_rows(){
+        let mut d=crate::day0::Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+        let c=County::take(&mut d).unwrap();
+        let mut ledger=Ledger::open(&c,&[]).unwrap();
+        ledger.verify(&c,&[]).unwrap();
+        let old=std::mem::take(&mut ledger.ground);
+        assert!(ledger.verify(&c,&[]).unwrap_err().contains("ground"));
+        ledger.ground=old;
+        let (owner,key)=ledger.ground.values().flatten().find(|(owner,key)|{
+            let l=&ledger.goods[owner][key];
+            l.good.is_some_and(|g|c.products.container[g.0])&&ledger.contents(&c,owner,key,1).is_ok()
+        }).unwrap().clone();
+        let vessel=&ledger.goods[&owner][&key];
+        ledger.project_vessels(&c,&[(&key,vessel)]).unwrap();
+        ledger.verify(&c,&[]).unwrap();
+        ledger.packed.get_mut().get_mut(&owner).unwrap().get_mut(&key).unwrap().push(vessel.good.unwrap());
+        assert_eq!(ledger.verify(&c,&[]).unwrap_err(),"packed contents");
+        ledger.packed.get_mut().clear();
+        let coin=ledger.goods.iter_mut().flat_map(|(_,row)|row.values_mut())
+            .find(|lot|c.items.get(&lot.resource).is_some_and(|it|it.medium)).unwrap();
+        coin.qty+=1;
+        assert!(ledger.verify(&c,&[]).unwrap_err().contains("balance"));
+    }
+}

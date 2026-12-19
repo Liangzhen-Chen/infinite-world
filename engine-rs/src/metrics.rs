@@ -58,11 +58,11 @@ pub struct Counts {
 impl crate::game::Game {
     // 只读云端对账。真实分户余额不参与居民感知、记忆或计划。
     pub(crate) fn trace_balances(&self,id:&str){
-        let a=&self.actors[id];
-        let owners=a.body.household.iter().map(String::as_str).chain(a.family.iter().map(|&i|self.actors.name(i)));
+        let a=&self.actors()[id];
+        let owners=a.body.household.iter().map(String::as_str).chain(a.family.iter().map(|&i|self.actors().name(i)));
         let mut rows=Vec::new();
         for owner in owners{
-            for (_,l) in self.ledger.held(owner).filter(|(_,l)|l.spendable&&l.qty>0){
+            for (_,l) in self.ledger().held(owner).filter(|(_,l)|l.spendable&&l.qty>0){
                 rows.push((owner,&l.place,&l.resource,l.qty));
             }
         }
@@ -72,17 +72,17 @@ impl crate::game::Game {
     pub(crate) fn pickup_snapshot(&self,c:&crate::data::County,id:&str,act:&crate::game::Action)->Option<Storage>{
         self.metrics.storage.as_ref()?;
         let crate::game::Action::Stow{direction:crate::data::Direction::Pick,owner,key,qty,..}=act else{return None};
-        let l=self.ledger.goods.get(owner)?.get(key)?;
+        let l=self.ledger().goods().get(owner)?.get(key)?;
         if !c.products.needs_vessel(&l.resource){return None;}
         Some(Storage{minute:self.minute,actor:id.into(),owner:owner.clone(),key:key.clone(),resource:l.resource.clone(),
-            asked:*qty,before:l.qty,after:0,carried:self.ledger.carried(id).filter(|x|x.resource==l.resource).map(|x|x.qty).sum(),
-            received:0,room:self.ledger.room(c,id,&l.resource,None).ok(),reason:None,opening:false,next:None})
+            asked:*qty,before:l.qty,after:0,carried:self.ledger().carried(id).filter(|x|x.resource==l.resource).map(|x|x.qty).sum(),
+            received:0,room:self.ledger().room(c,id,&l.resource,None).ok(),reason:None,opening:false,next:None})
     }
 
     pub(crate) fn record_pickup(&mut self,mut row:Storage,reason:Option<crate::ledger::Refusal>){
         row.reason=reason;
-        row.after=self.ledger.goods.get(&row.owner).and_then(|m|m.get(&row.key)).map_or(0,|l|l.qty);
-        row.received=self.ledger.carried(&row.actor).filter(|x|x.resource==row.resource).map(|x|x.qty).sum::<i128>()-row.carried;
+        row.after=self.ledger().goods().get(&row.owner).and_then(|m|m.get(&row.key)).map_or(0,|l|l.qty);
+        row.received=self.ledger().carried(&row.actor).filter(|x|x.resource==row.resource).map(|x|x.qty).sum::<i128>()-row.carried;
         self.metrics.storage.as_mut().unwrap().push(row);
     }
 
@@ -90,7 +90,7 @@ impl crate::game::Game {
     pub(crate) fn footprint(&self,c:&crate::data::County)->serde_json::Value{
         let mut size=std::collections::BTreeMap::<&'static str,usize>::new();
         let mut add=|key:&'static str,n:usize|*size.entry(key).or_default()+=n;
-        for row in self.ledger.goods.values(){
+        for row in self.ledger().goods().values(){
             let mut groups=std::collections::BTreeSet::new();
             add("lots",row.len());
             add("emptyOwners",usize::from(row.is_empty()));
@@ -103,18 +103,18 @@ impl crate::game::Game {
                 add("looseDuplicates",usize::from(l.loose&&!groups.insert((&l.purpose,&l.resource,&l.place))));
             }
         }
-        let (sites,empty,entries)=self.ledger.ground_counts();
-        add("packedIndex",self.ledger.packed_count());
-        add("stalePacked",self.ledger.stale_packing(c));
+        let (sites,empty,entries)=self.ledger().ground_counts();
+        add("packedIndex",self.ledger().packed_count());
+        add("stalePacked",self.ledger().stale_packing(c));
         add("segments",c.outdoors.segment_count());
         add("groundSites",sites);add("emptyGround",empty);add("groundIndex",entries);
-        add("offers",self.offers.len());
-        for (key,n) in ["byPlace","byMaker","talk","hearing","until"].into_iter().zip(self.book.sizes()){add(key,n);}
-        add("due",self.due.values().map(Vec::len).sum());
+        add("offers",self.offers().len());
+        for (key,n) in ["byPlace","byMaker","talk","hearing","until"].into_iter().zip(self.book().sizes()){add(key,n);}
+        add("due",self.due().values().map(Vec::len).sum());
         add("eventWindow",self.events.len());
-        add("dependencies",self.dependent.len());
-        for i in self.actors.ids(){
-            let a=&self.actors[i];
+        add("dependencies",self.dependent().len());
+        for i in self.actors().ids(){
+            let a=&self.actors()[i];
             let r=&a.recall;
             add("trials",a.trials.len());add("observations",a.observations.len());
             add("stored",a.observations.iter().map(|o|o.stored.len()+o.household.len()).sum());
@@ -130,13 +130,14 @@ impl crate::game::Game {
 
     pub fn count_choice(&mut self,c:&crate::data::County,id:&str,seq:u64){
         use crate::game::Action;
-        let a=&self.actors[id];
-        let m=&mut self.metrics;
+        let minute=self.minute;
+        let posted=self.offer_seq()-seq;
+        let (a,m)=self.choice_metrics(id);
         m.decisions+=1;
-        m.at_market+=u64::from(a.recall.market==Some(a.location));
-        m.with_orders+=u64::from(a.recall.orders.iter().any(|(_,_,t)|t.fresh(&c.parameters,self.minute)));
+        m.at_market+=u64::from(a.recall.market==Some(a.location()));
+        m.with_orders+=u64::from(a.recall.orders.iter().any(|(_,_,t)|t.fresh(&c.parameters,minute)));
         m.with_job+=u64::from(a.recall.job.is_some());
-        let op=match a.activity.as_ref().map(|act|&act.action){
+        let op=match a.activity().as_ref().map(|act|&act.action){
             Some(Action::Work{..})=>"take",
             Some(Action::Craft{..})=>"craft",
             Some(Action::Walk{..})=>{m.walk+=1;"walk"}
@@ -149,11 +150,11 @@ impl crate::game::Game {
         };
         if let Some(log)=&mut m.trace{
             if let Some(job)=a.recall.job{
-                eprintln!("JOB {}",serde_json::json!([self.minute,id,a.site,op,job.seq,c.products.name(job.want),job.expires]));
+                eprintln!("JOB {}",serde_json::json!([minute,id,a.site(),op,job.seq,c.products.name(job.want),job.expires]));
             }
-            let orders:Vec<_>=a.recall.orders.iter().filter(|(_,_,t)|t.fresh(&c.parameters,self.minute))
+            let orders:Vec<_>=a.recall.orders.iter().filter(|(_,_,t)|t.fresh(&c.parameters,minute))
                 .map(|(g,_,_)|c.products.name(*g)).collect();
-            log.push(serde_json::json!([self.minute,id,a.site,op,a.activity.as_ref().map(|x|x.due).or(a.wake),self.offer_seq-seq,orders]));
+            log.push(serde_json::json!([minute,id,a.site(),op,a.activity().as_ref().map(|x|x.due).or(a.alarm_time()),posted,orders]));
         }
     }
 }

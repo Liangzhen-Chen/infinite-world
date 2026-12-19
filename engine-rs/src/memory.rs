@@ -74,7 +74,7 @@ impl Actor{
             if let Some((awake,asleep))=rates{rows[i].values.awake=awake;rows[i].asleep=asleep;}
         });
         let start=self.anchor.as_ref().map_or(self.settled,|(t,_)|*t);
-        let asleep=self.activity.as_ref().is_some_and(|a|matches!(a.action,crate::game::Action::Sleep));
+        let asleep=self.activity().as_ref().is_some_and(|a|matches!(a.action,crate::game::Action::Sleep));
         crate::body::settle_needs(&mut rows,at-start,c.day,asleep);
         listener.needs.iter().enumerate().map(|(i,n)|{
             let Some(r)=rows.get(i).filter(|r|r.row.id==n.id).or_else(||rows.iter().find(|r|r.row.id==n.id)) else{return Reported::default()};
@@ -107,7 +107,7 @@ pub struct Order{
 #[derive(Clone,Serialize,serde::Deserialize)]
 pub struct Fact<K,V>{pub key:K,pub value:V,pub time:Trace}
 
-fn witness<K:Copy+Ord,V:PartialEq>(book:&mut Vec<Fact<K,V>>,key:K,value:V,at:i64,p:&Parameters,arrived:bool){
+pub(crate) fn witness<K:Copy+Ord,V:PartialEq>(book:&mut Vec<Fact<K,V>>,key:K,value:V,at:i64,p:&Parameters,arrived:bool){
     let fresh=Trace{minute:at,repeats:0};
     match book.binary_search_by_key(&key,|row|row.key){
         Err(i)=>book.insert(i,Fact{key,value,time:fresh}),
@@ -188,86 +188,20 @@ impl Actor{
 }
 
 impl Game{
-    // 与 observer.onHanded 同步。归户真正落账后，在场家人忘掉此处扑空，
-    // 不刷新亲历时间、成败次数，也不强行更改已安排的醒点。
-    pub fn handed(&mut self,c:&County,giver:&str,house:&str){
-        let site=self.actors[giver].location;
-        for id in &self.occupants[c.geo.name(site)]{
-            if id==giver{continue;}
-            let a=self.actors.get_mut(id).unwrap();
-            if a.lost||!a.body.household.iter().any(|h|h==house){continue;}
-            for t in &mut a.trials{
-                if t.site==site&&t.stuck.is_some()&&t.seen.fresh(&c.parameters,self.minute){t.stuck=None;}
-            }
-        }
-    }
-
-    // 只在为特定需要到达目的地时修订亲历。已经忘掉的目的地不凭空重建记录。
-    pub fn check_goal(&mut self,c:&County,id:&str){
-        let index=self.actors.id(id);
-        let a=&mut self.actors[index];
-        let felt=|n:&crate::body::Need|n.severity>0&&n.feel.is_some_and(|f|f<=n.severity);
-        for t in &mut a.trials{
-            if t.stuck.is_some()&&!felt(&a.body.needs[t.need]){t.stuck=None;}
-        }
-        let Some((site,need))=a.recall.goal.take() else{return};
-        if site!=a.location||!felt(&a.body.needs[need]){return;}
-        a.trials.retain(|t|t.site!=site||t.seen.fresh(&c.parameters,self.minute));
-        let previous=a.trials.iter().position(|t|t.site==site&&t.need==need);
-        let view=self.local_goods(c,id);
-        let supplies=c.products.supply.get(&view.body.species);
-        let units=supplies.and_then(|rows|rows.get(need)).filter(|(key,_)|*key==view.body.needs[need].id);
-        let one=|name:&str,good:Option<Good>|{
-            if let Some(((_,values),g))=units.zip(good){return values[g.0]>0;}
-            c.items.get(name).is_some_and(|it|it.supply[&view.body.species].get(&view.body.needs[need].id).is_some_and(|v|*v>0))
-        };
-        let success=view.lots.iter().any(|(_,l)|l.qty>0&&one(&l.resource,l.good))||
-            view.here.iter().any(|s|s.available>0&&one(&s.row.product,c.products.id.get(&s.row.product).copied()));
-        // 冻结版 writeTries 以地点为单位重温。同一份记忆里的其他需要保留原来的成败次数。
-        let mut seen=self.actors[index].trials.iter().find(|t|t.site==site).map(|t|t.seen).unwrap_or(Trace{minute:self.minute,repeats:0});
-        seen.revisit(&c.parameters,self.minute);
-        // writeTries 写入这一地点的整份 knownSupplies。到家时自己带回的水也属于
-        // homeKnown；以后即便用光，仍记得它能解渴。只有为之而来的需要增加尝试次数。
-        let a=&self.actors[index];
-        let mut learned=Vec::new();
-        let familiar=a.familiar.binary_search(&site).is_ok();
-        for (k,n) in a.body.needs.iter().enumerate(){
-            if a.trials.iter().any(|t|t.site==site&&t.need==k){continue;}
-            // 物种表里没有任何物品能补这一项时，遍历家中库存和取用点也不会生成记录。
-            if supplies.and_then(|rows|rows.get(k)).is_some_and(|(id,values)|*id==n.id&&!values.iter().any(|&q|q>0)){continue;}
-            let helps=|r:&str|c.items.get(r).is_some_and(|it|it.supply[&a.body.species].get(&n.id).is_some_and(|&q|q>0));
-            let (stocked,home)=if a.home.as_ref()==Some(&a.site){
-                view.home_supply(&c.items,&c.products,&c.parameters,site,k)
-            }else{(false,None)};
-            let tap=||c.geo.direct[site.0].iter().map(|&i|c.geo.source(i).1.product.as_str())
-                .find(|r|familiar&&helps(r));
-            if let Some(resource)=if stocked{home}else{tap()}{
-                learned.push(crate::game::Experience{site,need:k,resource:resource.into(),seen,stuck:None,won:0,lost:0});
-            }
-        }
-        if previous.is_none()&&!learned.iter().any(|t|t.need==need){return;}
-        let a=&mut self.actors[index];
-        a.trials.extend(learned);
-        let trial=a.trials.iter_mut().find(|t|t.site==site&&t.need==need).unwrap();
-        if success{trial.won+=1;trial.stuck=None;}
-        else{trial.lost+=1;trial.stuck=Some(a.body.gravity(need));}
-        for t in a.trials.iter_mut().filter(|t|t.site==site){t.seen=seen;}
-    }
-
     // 当面沟通只投影家人自己知道的存货，不能查询放在别处的货堆。
     fn report(&self,c:&County,listener:Person,speaker:Person)->Kin{
-        let b=&self.actors[speaker];
-        let name=self.actors.name(speaker);
-        let courses=b.reported(c,&self.actors[listener].body,self.minute);
+        let b=&self.actors()[speaker];
+        let name=self.actors().name(speaker);
+        let courses=b.reported(c,&self.actors()[listener].body,self.minute);
         let mut medium=false;
-        let mut carried:Vec<_>=self.ledger.held(name).filter(|(_,l)|l.spendable&&l.place.as_ref().is_none_or(|p|p==&b.site))
+        let mut carried:Vec<_>=self.ledger().held(name).filter(|(_,l)|l.spendable&&l.place.as_ref().is_none_or(|p|p==b.site()))
             .filter_map(|(_,l)|{
                 let g=l.good?;
                 medium|=l.place.is_none()&&l.qty>0&&c.products.medium[g.0];
                 Some((g,l.qty))
             }).collect();
         for o in &b.observations{
-            if o.site==b.location||!o.goods_seen.fresh(&c.parameters,self.minute){continue;}
+            if o.site==b.location()||!o.goods_seen.fresh(&c.parameters,self.minute){continue;}
             carried.extend(o.stored.iter().filter(|l|l.spendable).filter_map(|l|Some((*c.products.id.get(&l.resource)?,l.balance))));
         }
         let mut bids=vec![];
@@ -281,20 +215,20 @@ impl Game{
     }
 
     fn housemates(&self,me:Person)->Vec<Person>{
-        let a=&self.actors[me];
-        if a.home.as_ref()!=Some(&a.site)||a.body.household.is_empty(){return vec![];}
+        let a=&self.actors()[me];
+        if a.home.as_ref()!=Some(a.site())||a.body.household.is_empty(){return vec![];}
         self.family_here(me).filter(|&other|{
-            let b=&self.actors[other];
-            other!=me&&!b.lost&&b.home.as_ref()==Some(&a.site)
+            let b=&self.actors()[other];
+            other!=me&&!b.lost&&b.home.as_ref()==Some(a.site())
         }).collect()
     }
 
     pub fn household<'a>(&'a self,c:&County,id:&str)->Vec<std::borrow::Cow<'a,Kin>>{
-        let me=self.actors.id(id);
+        let me=self.actors().id(id);
         let present=self.housemates(me);
-        let heard=self.actors[me].recall.kin.iter().filter(|r|!present.contains(&r.id)&&r.seen.fresh(&c.parameters,self.minute)&&
-            self.actors[r.id].body.household.iter().any(|h|self.actors[me].body.household.contains(h)));
-        let mut reports=Vec::with_capacity(self.actors[me].recall.kin.len()+present.len());
+        let heard=self.actors()[me].recall.kin.iter().filter(|r|!present.contains(&r.id)&&r.seen.fresh(&c.parameters,self.minute)&&
+            self.actors()[r.id].body.household.iter().any(|h|self.actors()[me].body.household.contains(h)));
+        let mut reports=Vec::with_capacity(self.actors()[me].recall.kin.len()+present.len());
         reports.extend(heard.map(std::borrow::Cow::Borrowed));
         reports.extend(present.into_iter().map(|peer|std::borrow::Cow::Owned(self.report(c,me,peer))));
         reports
@@ -302,13 +236,14 @@ impl Game{
 
     // 离家后只能凭分开时听到的自述。反复听到原话不延长记忆。
     pub fn meet(&mut self,c:&County,id:&str){
-        let me=self.actors.id(id);
+        let me=self.actors().id(id);
         for peer in self.housemates(me){
             for (listener,speaker) in [(me,peer),(peer,me)]{
                 let next=self.report(c,listener,speaker);
-                let reports=&mut self.actors[listener].recall.kin;
+                let now=self.minute;
+                let reports=&mut self.recall_at_mut(listener).kin;
                 if let Some(entry)=reports.iter_mut().find(|r|r.id==speaker){
-                    if !entry.direct||!entry.seen.fresh(&c.parameters,self.minute)||entry.wants!=next.wants||entry.courses!=next.courses||entry.medium!=next.medium||
+                    if !entry.direct||!entry.seen.fresh(&c.parameters,now)||entry.wants!=next.wants||entry.courses!=next.courses||entry.medium!=next.medium||
                         entry.carried!=next.carried||entry.bids!=next.bids||entry.asks!=next.asks||entry.stall!=next.stall{
                         *entry=next;
                     }
@@ -340,16 +275,11 @@ impl Recall{
 
 impl Game{
     pub fn public_facts(&mut self,c:&County,id:&str,arrived:bool){
-        let i=self.actors.id(id);
-        let site=self.actors[i].location;
+        let i=self.actors().id(id);
+        let site=self.actors()[i].location();
         let now=self.minute;
-        let r=&mut self.actors[i].recall;
-        for &tap in &c.geo.nearby[site.0]{
-            let row=c.geo.source(tap).1;
-            let qty=self.ledger.reserves[&row.unit][&row.stock];
-            witness(&mut r.stock,tap,qty,now,&c.parameters,arrived);
-        }
-        if self.offers.is_empty()&&r.markets.is_empty(){return;}
+        self.remember_stock(c,i,site,arrived);
+        if self.offers().is_empty()&&self.actors()[i].recall.markets.is_empty(){return;}
         let mut tally=Tally::default();
         let sum=|rows:&mut Vec<(Good,i128)>,g:Good,n:i64|{
             match rows.binary_search_by_key(&g,|r|r.0){
@@ -362,15 +292,15 @@ impl Game{
             if pair.gives_money{sum(&mut tally.bids,pair.want,o.want_qty);}
             if pair.wants_money{sum(&mut tally.asks,pair.give,o.qty);}
         }
-        let r=&mut self.actors[i].recall;
+        let r=self.recall_at_mut(i);
         if tally==Tally::default()&&!r.markets.iter().any(|m|m.key==site&&m.value!=tally&&m.time.fresh(&c.parameters,now)){return;}
         witness(&mut r.markets,site,tally,now,&c.parameters,arrived);
     }
 
     fn tell(&mut self,c:&County,from:Person,to:Person){
         let now=self.minute;
-        let a=&self.actors[from].recall;
-        let b=&self.actors[to].recall;
+        let a=&self.actors()[from].recall;
+        let b=&self.actors()[to].recall;
         let updates=|key:Tap,time:Trace|now-time.minute<=c.parameters.stability&&
             b.stock.binary_search_by_key(&key,|f|f.key).map_or(true,|k|b.stock[k].time.minute<time.minute);
         let stock:Vec<_>=a.stock.iter().filter(|f|updates(f.key,f.time)).map(|f|(f.key,f.value,f.time.minute)).collect();
@@ -381,7 +311,7 @@ impl Game{
                 Err(_)=>f.value!=Tally::default(),
             }
         }).cloned().collect();
-        let b=&mut self.actors[to].recall;
+        let b=self.recall_at_mut(to);
         for (key,value,minute) in stock{
             let fact=Fact{key,value,time:Trace{minute,repeats:0}};
             match b.stock.binary_search_by_key(&key,|r|r.key){
@@ -397,7 +327,7 @@ impl Game{
     }
 
     pub fn exchange_news(&mut self,c:&County,x:&str,y:&str){
-        let (a,b)=(self.actors.id(x),self.actors.id(y));
+        let (a,b)=(self.actors().id(x),self.actors().id(y));
         self.tell(c,a,b);
         self.tell(c,b,a);
     }
@@ -405,8 +335,8 @@ impl Game{
     // TALK.kin 允许家中碰面时转述其他家人先前的自述。按原事发时刻比新旧，
     // 传话不延长有效期，也不向交易对象传递。只转述已有消息，不查外出者实况。
     fn relay_kin(&mut self,c:&County,from:Person,to:Person){
-        let sender=&self.actors[from];
-        let listener=&self.actors[to];
+        let sender=&self.actors()[from];
+        let listener=&self.actors()[to];
         let mut changes=Vec::new();
         for report in &sender.recall.kin{
             if report.id==to||self.minute-report.seen.minute>c.parameters.stability||
@@ -420,14 +350,14 @@ impl Game{
                 .map_or(Reported::default(),|i|report.courses[i])).collect();
             changes.push((slot,next));
         }
-        let target=&mut self.actors[to].recall.kin;
+        let target=&mut self.recall_at_mut(to).kin;
         for (slot,next) in changes{
             if let Some(i)=slot{target[i]=next;}else{target.push(next);}
         }
     }
 
     pub fn welcome(&mut self,c:&County,id:&str){
-        let a=self.actors.id(id);
+        let a=self.actors().id(id);
         for b in self.housemates(a){
             self.tell(c,a,b);
             self.relay_kin(c,a,b);

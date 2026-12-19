@@ -15,7 +15,7 @@ cpSync('../tools/host',join(root,'tools/host'),{recursive:true});
 for(const name of ['world','client','server-plugin'])symlinkSync(resolve('..',name),join(root,name),'dir');
 const menu=join(crate,'src/menu.rs');
 const source=readFileSync(menu,'utf8');
-const marker='let actor=&self.actors[id];';
+const marker='let actor=&self.actors()[id];';
 assert.equal(source.split(marker).length,2);
 writeFileSync(menu,source.replace(marker,marker+`
         static ONCE:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(true);

@@ -6,9 +6,9 @@ impl Game {
     pub fn menu(&self,c:&County,opening:&[Value],subject:Option<&str>)->Menu {
         let mut menu=Menu{causes:Table::new(),rows:vec![],unavailable:vec![],keys:Table::new()};
         let Some(id)=subject else {menu.rows=opening.to_vec();return menu};
-        let actor=&self.actors[id];
+        let actor=&self.actors()[id];
         let mut v=self.perceive(c,id);
-        for (key,lot) in self.ledger.ground_at(v.site){
+        for (key,lot) in self.ledger().ground_at(v.site){
             let owner=&lot.owner;
             if owner==id||actor.home.as_deref()==Some(v.site)&&v.body.household.contains(owner){continue;}
             if lot.spendable&&self.may_take(id,owner){v.lots.push((key,lot));}
@@ -37,7 +37,7 @@ impl Game {
                         let Some(p)=c.places.get(place) else{return false;};
                         let from=&c.places[v.site];
                         if p.town!=from.town && p.town.as_deref()!=Some(place){return false;}
-                        c.walk(v.site,&actor.pos,place,self.minute,v.speed).is_ok()
+                        c.walk(v.site,actor.pos(),place,self.minute,v.speed).is_ok()
                     }).map(|s|s.to_string()).collect(),
                     "goods"=>{
                         let mut keys=Vec::new();
@@ -176,7 +176,7 @@ impl Game {
                         serving(&source.row.product,source.available)
                     }else{
                         let (holder,key)=&menu.keys[r["act"].as_str()?][i];
-                        let lot=&self.ledger.goods[holder][key];
+                        let lot=&self.ledger().goods()[holder][key];
                         serving(&lot.resource,lot.qty)
                     },
                     "effort"=>v.here.iter().filter(|s|s.row.stock==x).find_map(|s|{
