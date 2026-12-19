@@ -224,6 +224,8 @@ impl Ledger {
             return Ok(());
         }
         let mut staged = Table::new();
+        // 只记录可能改变落点的键，整笔核验后才提交。数量变化和随身换手都不改地面索引。
+        let mut moved = Vec::new();
         let mut next = self.next;
         let mut from_stock = Table::<Table<i128>>::new();
         let mut out = Table::<i128>::new();
@@ -241,7 +243,10 @@ impl Ledger {
                     }
                     let part = lot.clone();
                     lot.qty -= leg.qty;
-                    if lot.qty == 0 { row.remove(key); }
+                    if lot.qty == 0 {
+                        if lot.place.is_some(){moved.push((owner.clone(),key.clone()));}
+                        row.remove(key);
+                    }
                     part
                 }
                 src => {
@@ -276,6 +281,7 @@ impl Ledger {
                     piece.key = format!("batch_{next}");
                 }
                 let key = format!("{}/{}/{}", piece.purpose, piece.resource, piece.key);
+                if place.is_some(){moved.push((owner.clone(),key.clone()));}
                 if row.insert(key, piece).is_some() { return Err("E-LEDGER-UNBALANCED"); }
             } else {
                 *out.entry(good.clone()).or_default() += leg.qty;
@@ -288,11 +294,15 @@ impl Ledger {
                     && changed.room(c, &holder, &lot.resource, None)? < 0 { return Err(DENIED); }
             }
         }
-        for (owner,row) in changed.goods {
-            self.index_owner(&owner,false);
-            self.goods.insert(owner.clone(),row);
-            self.index_owner(&owner,true);
+        for pair in moved {
+            let (owner,key)=&pair;
+            let before=self.goods.get(owner).and_then(|row|row.get(key)).and_then(|l|l.place.as_ref());
+            let after=changed.goods[owner].get(key).and_then(|l|l.place.as_ref());
+            if before==after{continue;}
+            if let Some(ids)=before.and_then(|site|self.ground.get_mut(site)){ids.remove(&pair);}
+            if let Some(site)=after{self.ground.entry(site.clone()).or_default().insert(pair);}
         }
+        for (owner,row) in changed.goods {self.goods.insert(owner,row);}
         self.next = next;
         for (unit, stocks) in from_stock {
             for (stock, qty) in stocks { *self.reserves.get_mut(&unit).unwrap().get_mut(&stock).unwrap() -= qty; }
@@ -317,3 +327,6 @@ pub struct Leg {
     pub qty: i128,
     pub to: Option<(String,Option<String>)>,
 }
+
+#[cfg(test)]
+mod settlement;

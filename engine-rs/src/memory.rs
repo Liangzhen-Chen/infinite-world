@@ -137,7 +137,7 @@ impl Actor{
         self.recall.stock.retain(|e|e.time.fresh(p,now));
         self.recall.markets.retain(|e|e.time.fresh(p,now));
         self.recall.kin.retain(|e|e.seen.fresh(p,now));
-        self.recall.deals.retain(|e|now-e.minute<=p.history&&now-e.minute<=p.stability);
+        self.recall.deals.retain(|e|now-e.minute<p.history&&now-e.minute<=p.stability);
         self.recall.haggle.clear();
         self.recall.stall.clear();
         self.recall.orders.retain(|(_,_,t)|t.fresh(p,now));
@@ -256,7 +256,7 @@ impl Game{
 impl Recall{
     pub fn market_evidence(&self,p:&Parameters,at:i64)->(bool,bool){
         let Some(market)=self.market else{return (false,false)};
-        if self.deals.iter().any(|d|d.site==market&&at-d.minute<=p.history){return (true,true);}
+        if self.deals.iter().any(|d|d.site==market&&at-d.minute<p.history&&at-d.minute<=p.stability){return (true,true);}
         self.markets.iter().find(|m|m.key==market&&m.time.fresh(p,at))
             .map_or((false,false),|m|(!m.value.bids.is_empty(),!m.value.asks.is_empty()))
     }

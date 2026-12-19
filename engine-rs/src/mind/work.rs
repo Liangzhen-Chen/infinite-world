@@ -196,21 +196,28 @@ impl Belief<'_>{
         None
     }
 
-    fn pick(&self,name:&str,qty:i128)->Option<Plan>{
+    // sellTrip 在出发前和到家拿货时都只比较步速。容器余量由实际取用判定。
+    fn unslowed(&self,name:&str,limit:i128)->i128{
         let v=&self.view;
         let mass=self.items[name].mass;
-        if qty<=0||mass<=0{return None;}
+        if limit<=0||mass<=0{return 0;}
         let held=v.lots.iter().filter(|(_,l)|l.place.is_none()).filter_map(|(_,l)|self.items.get(&l.resource).map(|it|it.mass as i128*l.qty)).sum::<i128>();
         let speed=|n:i128|curve(&self.parameters.speed,((held+n*mass as i128)*self.scale as i128/v.body.capacity as i128).min(i64::MAX as i128) as i64);
+        let base=speed(0);
+        let (mut lo,mut hi)=(0,limit);
+        while lo<hi{
+            let mid=(lo+hi+1)/2;
+            if speed(mid)>=base{lo=mid;}else{hi=mid-1;}
+        }
+        lo
+    }
+
+    fn pick(&self,name:&str,qty:i128)->Option<Plan>{
+        let v=&self.view;
         for (key,l) in &v.lots{
             if l.place.is_none()||l.resource!=name||!l.loose{continue;}
             let pending=self.picking.iter().filter(|(owner,k,_)|*owner==l.owner&&*k==key.as_str()).map(|(_,_,q)|q).sum::<i128>();
-            let mut hi=qty.min(l.qty-pending);
-            let mut lo=0;
-            while lo<hi{
-                let mid=(lo+hi+1)/2;
-                if speed(mid)>=speed(0){lo=mid;}else{hi=mid-1;}
-            }
+            let lo=self.unslowed(name,qty.min(l.qty-pending));
             if lo>0{return Some(Plan::Start(Action::Stow{direction:Direction::Pick,owner:l.owner.clone(),
                 key:(*key).clone(),qty:lo as i64,to:None},self.minutes()));}
         }
@@ -416,7 +423,7 @@ impl Belief<'_>{
                     else{return self.depart(journey?,&[]);}
                 }else if v.site==self.home{
                     if fetch.is_none(){fetch=self.pick(name,spare);}
-                }else if !home&&self.spare(name)>0{
+                }else if !home&&self.unslowed(name,1)>0{
                     home=v.recalled.iter().any(|(place,o)|Some(*place)==self.residence&&
                         (o.stored.iter().any(|l|l.spendable&&l.resource==name)||o.household.iter().any(|(k,q)|*k==g&&*q>0)));
                 }
