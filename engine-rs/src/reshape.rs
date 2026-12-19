@@ -112,6 +112,8 @@ impl Game{
             a.observations.clear();
             a.memory=json!({});
             a.known.clear();
+            a.trials.clear();
+            a.familiar.clear();
         }
         self.withdraw(id);
         Ok(())
@@ -189,6 +191,8 @@ impl Game{
             a.observations.clear();
             a.memory=json!({});
             a.known.clear();
+            a.trials.clear();
+            a.familiar.clear();
         }
         a.reshape=None;
         a.lost=false;

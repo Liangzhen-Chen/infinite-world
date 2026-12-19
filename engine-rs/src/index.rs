@@ -1,0 +1,94 @@
+use crate::{body::Table, data::{County,Source},game::Actor};
+use serde::{Serialize,Serializer};
+use std::ops::{Index,IndexMut};
+
+#[derive(Copy,Clone,PartialEq,Eq,PartialOrd,Ord,Serialize,Debug)]
+pub struct Person(pub usize);
+#[derive(Copy,Clone,PartialEq,Eq,PartialOrd,Ord,Serialize,Debug)]
+pub struct Site(pub usize);
+#[derive(Copy,Clone,PartialEq,Eq,PartialOrd,Ord,Serialize,Debug)]
+pub struct Tap(pub usize);
+
+#[derive(Default)]
+pub struct Population{
+    rows:Vec<Actor>,
+    names:Vec<String>,
+    lookup:Table<Person>,
+}
+impl Population{
+    pub fn ids(&self)->impl Iterator<Item=Person>+use<> {(0..self.rows.len()).map(Person)}
+    pub fn is_empty(&self)->bool{self.rows.is_empty()}
+    pub fn get_mut(&mut self,id:&str)->Option<&mut Actor>{self.rows.get_mut(self.lookup.get(id)?.0)}
+    pub fn id(&self,id:&str)->Person{self.lookup[id]}
+    pub fn name(&self,id:Person)->&str{&self.names[id.0]}
+}
+impl From<Table<Actor>> for Population{
+    fn from(people:Table<Actor>)->Self{
+        let (names,rows):(Vec<_>,Vec<_>)=people.into_iter().unzip();
+        let lookup=names.iter().enumerate().map(|(i,n)|(n.clone(),Person(i))).collect();
+        Self{names,rows,lookup}
+    }
+}
+impl Index<Person> for Population{
+    type Output=Actor;
+    fn index(&self,i:Person)->&Actor{&self.rows[i.0]}
+}
+impl IndexMut<Person> for Population{
+    fn index_mut(&mut self,i:Person)->&mut Actor{&mut self.rows[i.0]}
+}
+impl Index<&str> for Population{
+    type Output=Actor;
+    fn index(&self,id:&str)->&Actor{&self[self.id(id)]}
+}
+impl Index<&String> for Population{
+    type Output=Actor;
+    fn index(&self,id:&String)->&Actor{&self[id.as_str()]}
+}
+impl Serialize for Population{
+    fn serialize<S:Serializer>(&self,s:S)->Result<S::Ok,S::Error>{
+        s.collect_map(self.names.iter().zip(&self.rows))
+    }
+}
+
+// 静态拓扑只编译一次。这里只保存取用点与商品类型，余量必须在观察现场时从账本取得。
+#[derive(Default)]
+pub struct Geography{
+    pub names:Vec<String>,
+    pub by_name:Table<Site>,
+    pub adjacent:Vec<Vec<Site>>,
+    pub nearby:Vec<Vec<Tap>>,
+    pub direct:Vec<Vec<Tap>>,
+    pub sources:Vec<(Site,Source)>,
+}
+
+impl Geography{
+    pub fn name(&self,site:Site)->&str{&self.names[site.0]}
+    pub fn source(&self,id:Tap)->(&str,&Source){
+        let (site,s)=&self.sources[id.0];
+        (self.name(*site),s)
+    }
+    pub fn compile(c:&County)->Self{
+        let names:Vec<_>=c.places.keys().cloned().collect();
+        let by_name:Table<_>=names.iter().enumerate().map(|(i,n)|(n.clone(),Site(i))).collect();
+        let mut direct=vec![vec![];names.len()];
+        let mut sources=Vec::new();
+        for (place,rows) in &c.sources{
+            let site=by_name[place];
+            for row in rows{
+                direct[site.0].push(Tap(sources.len()));
+                sources.push((site,row.clone()));
+            }
+        }
+        let mut adjacent=vec![];
+        let mut nearby=vec![];
+        for (k,p) in &c.places{
+            let mut access=vec![by_name[k]];
+            if let Some(town)=p.town.as_ref().filter(|t|p.landmark||*t==k){
+                access.extend(c.public[town].iter().filter_map(|n|by_name.get(n).copied()));
+            }
+            adjacent.push(access);
+            nearby.push(p.points.iter().filter_map(|n|by_name.get(n)).flat_map(|site|direct[site.0].iter().copied()).collect());
+        }
+        Self{names,by_name,adjacent,nearby,direct,sources}
+    }
+}

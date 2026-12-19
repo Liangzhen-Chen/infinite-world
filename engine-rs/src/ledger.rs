@@ -100,6 +100,28 @@ impl Ledger {
 
     // 先在受影响的账户副本上逐腿核验。任何一步失败都不会把部分结果写回账本。
     pub fn post(&mut self, c: &County, legs: &[Leg]) -> Result<(), Refusal> {
+        // 单笔消耗在写入前完成全部核验，不需要复制整户财物来回滚。
+        if let [Leg{from,resource,qty,to:None}]=legs{
+            if *qty<=0{return Err(INVALID);}
+            let total=self.outflow.get(resource).copied().unwrap_or(0).checked_add(*qty).ok_or(INVALID)?;
+            match from {
+                Source::Lot(owner,key)=>{
+                    let row=self.goods.get_mut(owner).ok_or(DENIED)?;
+                    let lot=row.get_mut(key).ok_or(DENIED)?;
+                    if !lot.spendable || lot.resource!=*resource || lot.qty<*qty || (!lot.loose&&lot.qty!=*qty){return Err(DENIED);}
+                    lot.qty-=*qty;
+                    if lot.qty==0{row.remove(key);}
+                }
+                Source::Field(unit,stock)=>{
+                    let have=self.reserves.get_mut(unit).and_then(|r|r.get_mut(stock)).ok_or(UNKNOWN)?;
+                    if *have<*qty{return Err(DENIED);}
+                    *have-=*qty;
+                }
+                Source::Craft=>return Err(INVALID),
+            }
+            self.outflow.insert(resource.clone(),total);
+            return Ok(());
+        }
         let mut staged = Table::new();
         let mut next = self.next;
         let mut from_stock = Table::<Table<i128>>::new();

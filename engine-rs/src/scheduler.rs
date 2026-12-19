@@ -1,19 +1,20 @@
+use crate::index::Person;
 use crate::{data::County,day0::digest,game::{Action,Game},ledger::{Refusal,DENIED,UNKNOWN}};
 use serde_json::{json,Value};
-use std::{collections::BTreeSet,panic::{catch_unwind,AssertUnwindSafe}};
+use std::panic::{catch_unwind,AssertUnwindSafe};
 
 fn guarded<T>(f:impl FnOnce()->Result<T,Refusal>)->Result<T,Refusal>{
     catch_unwind(AssertUnwindSafe(f)).unwrap_or(Err("Panic"))
 }
 
 impl Game{
-    fn metabolic(&mut self,c:&County,id:&str)->Result<(),Refusal>{
-        let a=self.actors.get_mut(id).ok_or(UNKNOWN)?;
+    fn metabolic(&mut self,c:&County,i:Person)->Result<(),Refusal>{
+        let a=&mut self.actors[i];
         if a.lost || a.settled==self.minute{return Ok(());}
         let sleeping=a.activity.as_ref().is_some_and(|x|matches!(x.action,Action::Sleep));
         a.body.settle(self.minute-a.settled,c.day,sleeping);
         a.settled=self.minute;
-        if a.body.fatal(){self.terminate(c,id)?;}
+        if a.body.fatal(){self.terminate(c,&c.agent_names[i.0])?;}
         Ok(())
     }
 
@@ -23,12 +24,13 @@ impl Game{
 
     fn release(&mut self,c:&County,id:&str){
         if self.actors[id].activity.is_none(){return;}
-        if let Err(cause)=guarded(||self.metabolic(c,id)){self.event(id,"interrupt",cause);}
+        if let Err(cause)=guarded(||self.metabolic(c,self.actors.id(id))){self.event(id,"interrupt",cause);}
         self.actors.get_mut(id).unwrap().activity=None;
     }
 
-    fn individual(&mut self,c:&County,id:&str,phase:&str)->Result<Value,Refusal>{
-        self.metabolic(c,id)?;
+    fn individual(&mut self,c:&County,i:Person,phase:&str)->Result<Value,Refusal>{
+        self.metabolic(c,i)?;
+        let id=&c.agent_names[i.0];
         if phase=="settle"{
             if self.actors[id].activity.is_none(){return Ok(json!({}));}
             let out=self.settle(c,id);
@@ -45,26 +47,28 @@ impl Game{
 
     fn round(&mut self,c:&County,watch:Option<&str>,settled:&mut Option<Result<Value,Refusal>>)->Result<(),Refusal>{
         let now=self.minute;
-        let mut ready=BTreeSet::new();
+        let mut order=Vec::new();
         while self.due.first_key_value().is_some_and(|(&t,_)|t<=now){
-            ready.extend(self.due.pop_first().unwrap().1);
+            order.append(&mut self.due.pop_first().unwrap().1);
         }
-        let mut order:Vec<_>=ready.into_iter().collect();
         if order.len()>1{
-            order.sort_by_cached_key(|id|digest(format!("{}|activity|{id}|{now}|activity_tie",c.seed)));
+            order.sort_unstable();
+            order.dedup();
+            order.sort_by_cached_key(|i|digest(format!("{}|activity|{}|{now}|activity_tie",c.seed,c.agent_names[i.0])));
         }
         let mut faults=Vec::new();
-        let mut ended=BTreeSet::new();
+        let mut ended=Vec::new();
         for phase in ["settle","decide"]{
-            for id in &order{
-                let a=&self.actors[id];
+            for &i in &order{
+                let id=&c.agent_names[i.0];
+                let a=&self.actors[i];
                 if phase=="settle"{
                     if !a.activity.as_ref().is_some_and(|x|x.due<=now){continue;}
-                    ended.insert(id.clone());
+                    ended.push(i);
                 }else if a.activity.is_some() || a.lost || a.autonomous.is_none()
-                    || !(ended.contains(id)||a.wake.is_some_and(|w|w<=now))
+                    || !(ended.contains(&i)||a.wake.is_some_and(|w|w<=now))
                     || faults.iter().any(|(who,_)|who==id){continue;}
-                let out=guarded(||self.individual(c,id,phase));
+                let out=guarded(||self.individual(c,i,phase));
                 match out{
                     Err(cause) if cause!=DENIED=>{
                         self.event(id,phase,cause);
@@ -104,10 +108,9 @@ impl Game{
                 self.minute=at;
                 self.expire();
                 if at%tick==0 || at%growth==0{
-                    let ids:Vec<_>=self.actors.keys().cloned().collect();
-                    for id in ids {
-                        if at%tick==0{self.metabolic(c,&id)?;}
-                        if at%growth==0{self.reshape_tick(c,&id)?;}
+                    for i in self.actors.ids(){
+                        if at%tick==0{self.metabolic(c,i)?;}
+                        if at%growth==0 && self.actors[i].reshape.is_some(){self.reshape_tick(c,&c.agent_names[i.0])?;}
                     }
                 }
                 self.round(c,watch,&mut settled)?;

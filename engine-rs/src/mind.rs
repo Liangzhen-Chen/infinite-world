@@ -1,17 +1,24 @@
 use crate::{body::{ratio,Need,Table,UNIT},data::{County,Item,Cell,Parameters},game::{Game,Action},ledger::{Refusal,Source,DENIED,UNKNOWN},view::{SubjectiveView,Selection}};
-use serde_json::Value;
+use crate::{game::Experience,index::Site};
 
 // 主观决策只接收自己的体验和规则。可走的地点由已知地标及尚记得的经历投影，不转交异地存量。
 struct Belief<'a>{
     view:SubjectiveView<'a>,
-    memories:&'a Value,
+    memories:&'a [Experience],
     items:&'a Table<Item>,
     parameters:&'a Parameters,
     day:i64,
     home:&'a str,
-    trips:Table<(i64,Cell)>,
-    draws:Table<Vec<&'a str>>,
+    trips:Vec<Trip<'a>>,
     harvest:Vec<(Action,i64,String,i64)>,
+}
+
+struct Trip<'a>{
+    place:&'a str,
+    site:Site,
+    minutes:i64,
+    landing:Cell,
+    products:Vec<&'a str>,
 }
 
 enum Plan{
@@ -60,7 +67,7 @@ impl Belief<'_>{
         time(UNIT,n.awake)
     }
 
-    fn relief(&self,n:&Need)->Option<Choice>{
+    fn relief(&self,idx:usize,n:&Need)->Option<Choice>{
         let v=&self.view;
         let left=self.left(n);
         let mut best=None;
@@ -80,25 +87,26 @@ impl Belief<'_>{
             }
         }
         if best.is_some(){return best;}
-        for (site,(walk,landing)) in &self.trips{
-            let seen=&self.memories[site]["tries"]["v"][&n.id];
-            let trials=seen["won"].as_i64().unwrap_or(0)+seen["lost"].as_i64().unwrap_or(0);
+        for trip in &self.trips{
+            let seen=self.memories.iter().find(|e|e.site==trip.site&&e.need==idx);
+            let won=seen.map_or(0,|e|e.won);
+            let trials=won+seen.map_or(0,|e|e.lost);
             let mut consider=|item:&Item|{
                 if let Some((_,meal,benefit))=self.portion(n,item,i128::MAX){
-                    let action=Action::Walk{place:site.clone(),landing:landing.clone()};
-                    let mut choice=Choice::new(action,*walk,benefit,left);
-                    choice.benefit*=(seen["won"].as_i64().unwrap_or(0)+1) as i128;
-                    choice.cost=(*walk+meal) as i128*(trials+2) as i128*left as i128;
+                    let action=Action::Walk{place:trip.place.into(),landing:trip.landing.clone()};
+                    let mut choice=Choice::new(action,trip.minutes,benefit,left);
+                    choice.benefit*=(won+1) as i128;
+                    choice.cost=(trip.minutes+meal) as i128*(trials+2) as i128*left as i128;
                     choice.consider(&mut best);
                 }
             };
-            if let Some(goods)=self.draws.get(site){for &name in goods{consider(&self.items[name]);}}
-            if let Some(it)=seen["item"].as_str().and_then(|it|self.items.values().find(|x|x.item==it)){
+            for &name in &trip.products{consider(&self.items[name]);}
+            if let Some(it)=seen.and_then(|e|self.items.values().find(|x|x.item==e.item)){
                 consider(it);
             }
-            if let Some((_,obs))=v.recalled.iter().find(|(p,_)|*p==site){
+            if let Some((_,obs))=v.recalled.iter().find(|(_,o)|o.site==trip.site){
                 for lot in &obs.stored{
-                    if let Some(item)=lot["resource"].as_str().and_then(|r|self.items.get(r)){consider(item);}
+                    if let Some(item)=self.items.get(&lot.resource){consider(item);}
                 }
             }
         }
@@ -137,14 +145,14 @@ impl Belief<'_>{
     fn plan(&self)->Plan{
         let v=&self.view;
         let mut choice=None;
-        for n in v.body.needs.iter().filter(|n|n.severity>0&&n.feel.is_some_and(|s|s<=n.severity)){
-            if let Some(step)=self.relief(n){step.consider(&mut choice);}
+        for (idx,n) in v.body.needs.iter().enumerate().filter(|(_,n)|n.severity>0&&n.feel.is_some_and(|s|s<=n.severity)){
+            if let Some(step)=self.relief(idx,n){step.consider(&mut choice);}
             else if let Some(bid)=self.bid(n){return bid;}
         }
         if let Some(step)=choice{return step.plan;}
         if v.site!=self.home && v.lots.iter().any(|(_,l)|l.place.is_none()&&self.items.get(&l.resource).is_some_and(|x|!x.supply[&v.body.species].is_empty())){
-            if let Some((time,landing))=self.trips.get(self.home){
-                return Plan::Start(Action::Walk{place:self.home.into(),landing:landing.clone()},*time);
+            if let Some(t)=self.trips.iter().find(|t|t.place==self.home){
+                return Plan::Start(Action::Walk{place:self.home.into(),landing:t.landing.clone()},t.minutes);
             }
         }
         Plan::Idle(v.body.alarm(self.day,false,true))
@@ -155,8 +163,7 @@ impl Game{
     fn projected<'a>(&'a self,c:&'a County,id:&'a str)->Result<Belief<'a>,Refusal>{
         let a=&self.actors[id];
         let v=self.perceive(c,id);
-        let mut trips=Table::new();
-        let mut draws=Table::new();
+        let mut trips=vec![];
         let mut harvest=vec![];
         for s in &v.here{
             let row=s.row;
@@ -170,19 +177,21 @@ impl Game{
             }
         }
         for &site in &v.known{
-            if site==v.site{continue;}
-            if let Some(rows)=c.sources.get(site){
-                for row in rows{
-                    if !v.recalled.iter().any(|(_,obs)|obs.stocks.iter().any(|s|s["place"]==site&&s["stock"]==row.stock&&s["qty"]=="0")){
-                        draws.entry(site.to_string()).or_insert_with(Vec::new).push(row.product.as_str());
-                    }
+            if site==a.location{continue;}
+            let place=c.geo.name(site);
+            let mut products=vec![];
+            for &tap in &c.geo.direct[site.0]{
+                if !v.recalled.iter().any(|(_,obs)|obs.stocks.iter().any(|&(which,qty)|which==tap&&qty==0)){
+                    products.push(c.geo.source(tap).1.product.as_str());
                 }
             }
-            if !draws.contains_key(site) && a.memory.get(site).is_none() && a.home.as_deref()!=Some(site)
-                && !v.recalled.iter().any(|(p,o)|*p==site&&!o.stored.is_empty()){continue;}
-            if let Ok((time,cell))=c.walk(v.site,&a.pos,site,v.minute,v.speed){trips.insert(site.to_string(),(time.max(1),cell));}
+            if products.is_empty() && !a.trials.iter().any(|t|t.site==site) && a.home.as_deref()!=Some(place)
+                && !v.recalled.iter().any(|(_,o)|o.site==site&&!o.stored.is_empty()){continue;}
+            if let Ok((time,landing))=c.walk(v.site,&a.pos,place,v.minute,v.speed){
+                trips.push(Trip{site,place,minutes:time.max(1),landing,products});
+            }
         }
-        Ok(Belief{view:v,memories:&a.memory,items:&c.items,parameters:&c.parameters,day:c.day,home:a.work_at(c),trips,draws,harvest})
+        Ok(Belief{view:v,memories:&a.trials,items:&c.items,parameters:&c.parameters,day:c.day,home:a.work_at(c),trips,harvest})
     }
 
     pub fn decide(&mut self,c:&County,id:&str)->Result<(),Refusal>{

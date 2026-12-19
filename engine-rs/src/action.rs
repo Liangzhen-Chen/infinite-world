@@ -1,4 +1,4 @@
-use crate::{body::{curve,ratio,UNIT},data::{County,Source as Point},game::{Action,Activity,Game},ledger::{Leg,Lot,Source,Refusal,DENIED,INVALID,UNKNOWN},view::{Selection,SubjectiveView}};
+use crate::{body::{curve,ratio,Body},data::{County,Source as Point},game::{Action,Activity,Game},ledger::{Leg,Lot,Source,Refusal,DENIED,INVALID,UNKNOWN},view::{Selection,SubjectiveView}};
 use serde_json::{json,Value};
 
 impl County {
@@ -12,9 +12,14 @@ impl County {
 
 impl SubjectiveView<'_> {
     pub fn portion(&self,c:&County,resource:&str,qty:i64)->Result<i64,Refusal>{
+        self.body.intake(c,resource,qty,self.minute)
+    }
+}
+impl Body{
+    fn intake(&self,c:&County,resource:&str,qty:i64,minute:i64)->Result<i64,Refusal>{
         let item=c.items.get(resource).ok_or(DENIED)?;
-        if qty<=0 || item.supply[&self.body.species].is_empty(){return Err(DENIED);}
-        let room=self.body.room(self.minute,&c.parameters.emptying);
+        if qty<=0 || item.supply[&self.species].is_empty(){return Err(DENIED);}
+        let room=self.room(minute,&c.parameters.emptying);
         let volume=item.volumes.values().sum::<i64>().checked_mul(qty).ok_or(INVALID)?;
         if volume>room || volume<=0 {return Err(DENIED);}
         let mass=item.mass.checked_mul(qty).ok_or(INVALID)?;
@@ -185,13 +190,13 @@ impl Game {
     }
 
     pub fn settle(&mut self,c:&County,id:&str)->Result<Value,Refusal>{
-        let started=self.actors[id].activity.as_ref().ok_or(UNKNOWN)?.started;
-        let action=self.actors[id].activity.as_ref().unwrap().action.clone();
+        let Activity{started,action,..}=self.actors.get_mut(id).ok_or(UNKNOWN)?.activity.take().ok_or(UNKNOWN)?;
         let mut facts=json!({});
         match action {
             Action::Walk{place,landing}=>{
                 let a=self.actors.get_mut(id).unwrap();
                 self.occupants.get_mut(&a.site).unwrap().remove(id);
+                a.location=c.geo.by_name[&place];
                 a.site=place;
                 a.pos=landing;
                 self.occupants.entry(a.site.clone()).or_default().insert(id.into());
@@ -208,7 +213,7 @@ impl Game {
                     _=>return Err(INVALID)
                 };
                 let n=available.min(qty as i128) as i64;
-                self.perceive(c,id).portion(c,&resource,n)?;
+                self.actors[id].body.intake(c,&resource,n,self.minute)?;
                 self.ledger.post(c,&[Leg{from,resource:resource.clone(),qty:n as i128,to:None}])?;
                 let a=self.actors.get_mut(id).unwrap();
                 let item=&c.items[&resource];

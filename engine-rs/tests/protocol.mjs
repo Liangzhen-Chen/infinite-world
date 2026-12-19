@@ -39,6 +39,8 @@ test('串行开局、完整一日推进与存档复演',async t=>{
   assert.equal(Object.keys(state.actors).length,people);
   assert.ok(Object.keys(state.ledger.outflow).length);
   console.log('consumption',state.ledger.outflow,'active',Object.values(state.actors).filter(a=>a.activity).length);
+  console.log('observations',Object.values(state.actors).flatMap(a=>Object.values(a.observations)).reduce((n,x)=>n+x.encounters+1,0),
+    'failures',state.events.length,'maxMeals',Math.max(...Object.values(state.actors).map(a=>a.body.meals.length)));
   const after=ok(await rpc.call('step',{minutes:1}));
   const seen=ok(await rpc.call('snapshot',view));
   ok(await save('load'));

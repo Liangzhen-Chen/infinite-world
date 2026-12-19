@@ -131,12 +131,26 @@ pub struct County {
     pub errors: Vec<String>,
     #[serde(skip)]
     pub seed: i64,
+    #[serde(skip)]
+    pub public:Table<std::collections::BTreeSet<String>>,
+    #[serde(skip)]
+    pub geo:crate::index::Geography,
+    #[serde(skip)]
+    pub agent_names:Vec<String>,
 }
 
 impl County {
     pub fn take(day: &mut Day0) -> Result<Self, Box<dyn std::error::Error>> {
         let mut c: Self = serde_json::from_value(day.initial.county.take())?;
         c.seed = day.manifest.seed;
+        for place in c.places.values(){
+            if let Some(town)=&place.town{
+                if !c.public.contains_key(town){c.public.insert(town.clone(),c.landmarks(town));}
+            }
+        }
+        c.geo=crate::index::Geography::compile(&c);
+        c.agent_names=c.residents.keys().cloned().chain(std::iter::once(c.avatar.clone())).collect();
+        c.agent_names.sort();
         let p = &c.parameters;
         if c.day <= 0 || p.tick <= 0 || c.scale.checked_mul(c.scale) != Some(UNIT)
             || !(1..=16).contains(&p.digits) || p.stability <= 0 || p.reinforce < UNIT

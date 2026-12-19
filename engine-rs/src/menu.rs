@@ -28,7 +28,7 @@ impl Game {
                     continue;
                 }
                 let list:Vec<String>=match key.as_str() {
-                    "place"=>v.known.iter().filter(|&&place| {
+                    "place"=>v.known.iter().map(|&site|c.geo.name(site)).filter(|&place| {
                         let Some(p)=c.places.get(place) else{return false;};
                         let from=&c.places[v.site];
                         if p.town!=from.town && p.town.as_deref()!=Some(place){return false;}

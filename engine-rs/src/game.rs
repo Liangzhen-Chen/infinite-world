@@ -1,3 +1,4 @@
+use crate::index::{Person,Population,Site,Tap};
 use crate::{body::{Body, Table}, data::{Cell, County}, ledger::{Ledger, Refusal, DENIED}, trade::Offer, view::Selection, wire::rejected};
 use serde::Serialize;
 use serde_json::{json,Value};
@@ -28,7 +29,10 @@ pub struct Actor {
     pub home: Option<String>,
     pub known: BTreeSet<String>,
     pub memory: Value,
-    pub observations: Table<Observation>,
+    pub observations:Vec<Observation>,
+    pub familiar:Vec<Site>,
+    pub trials:Vec<Experience>,
+    pub location:Site,
     pub autonomous: Option<i64>,
     pub wake: Option<i64>,
     pub settled: i64,
@@ -41,8 +45,35 @@ pub struct Actor {
 pub struct Observation {
     pub minute: i64,
     pub encounters: u32,
-    pub stocks: Vec<Value>,
-    pub stored: Vec<Value>,
+    pub site:Site,
+    pub stocks:Vec<(Tap,i128)>,
+    pub stored:Vec<Stored>,
+}
+#[derive(Clone,Serialize)]
+pub struct Stored{
+    pub resource:String,pub purpose:String,pub balance:i128
+}
+#[derive(Serialize)]
+pub struct Experience{
+    pub site:Site,pub need:usize,pub item:String,pub won:i64,pub lost:i64,
+}
+impl Actor{
+    fn compile(&mut self,c:&County){
+        self.familiar=self.known.iter().filter_map(|name|c.geo.by_name.get(name).copied()).collect();
+        if let Some(entries)=self.memory.as_object(){
+            for (site,m) in entries{
+                let Some(&site)=c.geo.by_name.get(site) else{continue};
+                if let Some(attempts)=m["tries"]["v"].as_object(){
+                    for (need,t) in attempts{
+                        if let Some(index)=self.body.needs.iter().position(|n|n.id==*need){
+                            self.trials.push(Experience{site,need:index,item:t["item"].as_str().unwrap().to_owned(),
+                                won:t["won"].as_i64().unwrap(),lost:t["lost"].as_i64().unwrap()});
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 impl Actor {
@@ -65,7 +96,7 @@ impl Actor {
 pub struct Game {
     pub minute: i64,
     pub inputs: Vec<Value>,
-    pub actors: Table<Actor>,
+    pub actors: Population,
     pub seats: BTreeSet<String>,
     pub created: Value,
     pub ledger: Ledger,
@@ -77,12 +108,12 @@ pub struct Game {
     #[serde(skip)]
     pub occupants: Table<BTreeSet<String>>,
     #[serde(skip)]
-    pub due: BTreeMap<i64,BTreeSet<String>>,
+    pub due: BTreeMap<i64,Vec<Person>>,
 }
 
 impl Game {
     pub fn new(c: &County) -> Self {
-        Self {minute:c.at, inputs:vec![], actors:Table::new(), seats:BTreeSet::new(), created:Value::Null,
+        Self {minute:c.at, inputs:vec![], actors:Population::default(), seats:BTreeSet::new(), created:Value::Null,
             ledger:Ledger::default(), offers:Table::new(), offer_seq:0, events:vec![], halt:None,
             occupants:Table::new(), due:BTreeMap::new(),stopped:false}
     }
@@ -96,7 +127,7 @@ impl Game {
     }
 
     pub fn schedule(&mut self, id: &str, time: i64) {
-        self.due.entry(time).or_default().insert(id.into());
+        self.due.entry(time).or_default().push(self.actors.id(id));
     }
 
     pub fn wake(&mut self, id: &str, time: i64) {
@@ -131,22 +162,25 @@ impl Game {
         }
         let mut actors: Table<_> = c.residents.iter().map(|(id,r)| (id.clone(),Actor{
             body:r.body.clone(), site:r.place.clone(), pos:r.pos.clone(), home:r.home.clone(),
-            known:r.known.iter().cloned().collect(), memory:r.memory.clone(), observations:Table::new(),
+            known:r.known.iter().cloned().collect(), memory:r.memory.clone(), observations:vec![],familiar:vec![],trials:vec![],location:c.geo.by_name[&r.place],
             autonomous:Some(r.since),wake:r.wake,settled:c.at,activity:None,lost:false,reshape:None
         })).collect();
         actors.insert(c.avatar.clone(),Actor{body,site:home.clone(),pos:pos.clone(),home:Some(home.clone()),
-            known,memory:json!({}),observations:Table::new(),autonomous:None,wake:None,settled:c.at,
+            known,memory:json!({}),observations:vec![],familiar:vec![],trials:vec![],location:c.geo.by_name[home],autonomous:None,wake:None,settled:c.at,
             activity:None,lost:false,reshape:None});
         let mut created = template.created.clone();
         created[&c.avatar]["props"]["birthplace"] = json!(choice["place"]);
         created[&c.avatar]["props"]["pos"] = json!(pos);
-        for (id, a) in &actors {
-            self.occupants.entry(a.site.clone()).or_default().insert(id.clone());
-            if let Some(wake) = a.wake {self.schedule(id,wake);}
+        for a in actors.values_mut(){a.compile(c);}
+        self.actors=actors.into();
+        for index in self.actors.ids(){
+            let id=self.actors.name(index);
+            let a=&self.actors[index];
+            self.occupants.entry(a.site.clone()).or_default().insert(id.to_owned());
+            if let Some(wake) = a.wake {self.due.entry(wake).or_default().push(index);}
         }
         self.ledger = ledger;
         self.seats = seats;
-        self.actors = actors;
         self.created = created;
         self.observe(c,&c.avatar);
         Ok(json!({}))
