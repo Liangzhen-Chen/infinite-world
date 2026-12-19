@@ -1,5 +1,5 @@
 use crate::index::{Person,Population,Site};
-use crate::{body::{Body, Table}, data::{Cell, County}, ledger::{Ledger, Refusal, DENIED}, trade::Offer, view::Selection, wire::rejected};
+use crate::{body::{Body, Table}, data::{Cell, County}, ledger::{Ledger, Refusal, DENIED}, trade::Offers, view::Selection, wire::rejected};
 use serde::Serialize;
 use serde_json::{json,Value};
 use std::collections::{BTreeSet,BTreeMap};
@@ -152,7 +152,7 @@ pub struct Game {
     pub created: Value,
     pub ledger: Ledger,
     pub abandoned:BTreeSet<String>,
-    pub offers: Table<Offer>,
+    pub offers: Offers,
     #[serde(skip)]
     pub book:crate::trade::OfferIndex,
     pub offer_seq: u64,
@@ -178,7 +178,7 @@ pub struct Game {
 impl Game {
     pub fn new(c: &County) -> Self {
         Self {minute:c.at, inputs:Default::default(), offset:0, birth:None, names:Default::default(), metrics:Default::default(), actors:Population::default(), seats:BTreeSet::new(), created:Value::Null,
-            abandoned:c.abandoned.clone(),ledger:Ledger::default(), offers:Table::new(), book:Default::default(), offer_seq:0, events:vec![], halt:None,
+            abandoned:c.abandoned.clone(),ledger:Ledger::default(), offers:Offers::default(), book:Default::default(), offer_seq:0, events:vec![], halt:None,
             occupants:Table::new(), due:BTreeMap::new(),dependent:BTreeSet::new(),stopped:false,panicked:false,
             #[cfg(test)] fail_exchange:false,#[cfg(test)] checkpoint:None}
     }

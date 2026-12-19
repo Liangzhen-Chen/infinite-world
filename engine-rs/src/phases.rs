@@ -3,10 +3,10 @@ use std::{cell::RefCell,time::{Instant,Duration}};
 
 #[derive(Copy,Clone,Debug)]
 pub enum Phase{Tick,Order,Settlement,Projection,LocalChoice,Travel,FullChoice,Start,Memory,
-    Perception,Household,Equipment,Draws,Quotes}
+    Perception,Household,Equipment,Draws,Quotes,Arrival,Storage,Observation,Welcome}
 use Phase::*;
-const PARTS:[Phase;14]=[Tick,Order,Settlement,Projection,LocalChoice,Travel,FullChoice,Start,Memory,
-    Perception,Household,Equipment,Draws,Quotes];
+const PARTS:[Phase;18]=[Tick,Order,Settlement,Projection,LocalChoice,Travel,FullChoice,Start,Memory,
+    Perception,Household,Equipment,Draws,Quotes,Arrival,Storage,Observation,Welcome];
 
 thread_local!{
     static ON:std::cell::Cell<bool>=const {std::cell::Cell::new(cfg!(test))};
@@ -40,6 +40,7 @@ pub fn finish(start:Option<Instant>)->Option<serde_json::Value>{
     let mut accounted=Duration::ZERO;
     let mut parts=serde_json::Map::new();
     let mut details=serde_json::Map::new();
+    let mut settlement=serde_json::Map::new();
     let pct=|d:Duration|100.0*d.as_secs_f64()/total.as_secs_f64();
     TOTALS.with(|rows|{
         for phase in PARTS{
@@ -47,12 +48,13 @@ pub fn finish(start:Option<Instant>)->Option<serde_json::Value>{
             let nested=phase as usize>=Perception as usize;
             if !nested{accounted+=t;}
             let mean_us=t.as_secs_f64()*1e6/calls.max(1) as f64;
-            let table=if nested{&mut details}else{&mut parts};
+            let table=if phase as usize>=Arrival as usize{&mut settlement}else if nested{&mut details}else{&mut parts};
             table.insert(format!("{phase:?}"),serde_json::json!({"calls":calls,"us":t.as_micros(),"meanUs":mean_us,"pct":pct(t)}));
         }
     });
     ON.set(cfg!(test));
-    Some(serde_json::json!({"totalUs":total.as_micros(),"otherPct":pct(total.saturating_sub(accounted)),"parts":parts,"projectionDetails":details}))
+    Some(serde_json::json!({"totalUs":total.as_micros(),"otherPct":pct(total.saturating_sub(accounted)),
+        "parts":parts,"projectionDetails":details,"settlementDetails":settlement}))
 }
 #[cfg(test)]
 pub fn report(){

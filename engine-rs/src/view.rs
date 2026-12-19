@@ -148,7 +148,7 @@ impl Game {
     // 当地满足需要时无需枚举地标、去重、称量行囊或查询路程。
     pub fn bearings(&self,c:&County,v:&mut SubjectiveView<'_>){
         let a=&self.actors[v.id];
-        v.speed=self.ledger.speed(c,v.id,&v.body);
+        if v.speed==0{v.speed=self.ledger.speed(c,v.id,&v.body);}
         if !v.known.is_empty(){return;}
         let mut known=a.familiar.clone();
         known.extend_from_slice(&c.geo.chain[a.location.0]);

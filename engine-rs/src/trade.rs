@@ -3,6 +3,46 @@ use serde::Serialize;
 use crate::index::{Person,Population,Good};
 use std::collections::{BTreeMap,BTreeSet};
 
+// 区域和谈话索引决定遍历次序。热路径只按单号取单，避免每次看单在全县树上反复比较共同前缀。
+// 快照和完整遍历仍按单号字典序，散列表的桶序不进入存档或决策。
+#[derive(Default,serde::Deserialize)]
+#[serde(transparent)]
+pub struct Offers(std::collections::HashMap<String,Offer>);
+
+impl Offers{
+    pub fn len(&self)->usize{self.0.len()}
+    pub fn is_empty(&self)->bool{self.0.is_empty()}
+    pub fn get(&self,k:&str)->Option<&Offer>{self.0.get(k)}
+    fn get_mut(&mut self,k:&str)->Option<&mut Offer>{self.0.get_mut(k)}
+    fn insert(&mut self,k:String,o:Offer){self.0.insert(k,o);}
+    fn remove(&mut self,k:&str)->Option<Offer>{self.0.remove(k)}
+    pub fn keys(&self)->impl Iterator<Item=&String>{
+        let mut keys:Vec<_>=self.0.keys().collect();
+        keys.sort_unstable();
+        keys.into_iter()
+    }
+    pub fn entries_mut(&mut self)->impl Iterator<Item=(&String,&mut Offer)>{
+        let mut rows:Vec<_>=self.0.iter_mut().collect();
+        rows.sort_unstable_by(|a,b|a.0.cmp(b.0));
+        rows.into_iter()
+    }
+    #[cfg(test)]
+    pub fn values(&self)->impl Iterator<Item=&Offer>{
+        self.keys().map(|k|&self.0[k])
+    }
+    #[cfg(test)]
+    pub fn contains_key(&self,k:&str)->bool{self.0.contains_key(k)}
+}
+impl std::ops::Index<&str> for Offers{
+    type Output=Offer;
+    fn index(&self,k:&str)->&Offer{&self.0[k]}
+}
+impl Serialize for Offers{
+    fn serialize<S:serde::Serializer>(&self,s:S)->Result<S::Ok,S::Error>{
+        s.collect_map(self.keys().map(|k|(k,&self.0[k])))
+    }
+}
+
 // 只保存未结单据的键，顺序与权威表相同。地点看公开单，谈话只查双方，到期按时钟弹出。
 #[derive(Default,Debug,PartialEq)]
 pub struct OfferIndex{

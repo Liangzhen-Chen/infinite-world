@@ -220,6 +220,35 @@ fn local_stock_without_carry_capacity_is_not_a_remote_trip(){
 }
 
 #[test]
+fn cross_town_packing_matches_the_actual_loaded_journey(){
+    let (c,mut g,_)=open();
+    let open=c.parameters.market.hours(g.minute,c.day).0;
+    g.advance(&c,open,None).unwrap();
+    let mut full=0;
+    for id in c.residents.keys(){
+        let a=&g.actors[id];
+        let Some(m)=a.recall.market else{continue;};
+        if a.lost||c.geo.town[m.0]==c.geo.town[a.location.0]{continue;}
+        let b=g.projected(&c,id).unwrap();
+        let speed=g.ledger.speed(&c,id,&b.view.body);
+        let Ok((minutes,_))=c.walk(&a.site,&a.pos,c.geo.name(m),open,speed) else{continue;};
+        let needs=b.view.body.needs.iter().any(|n|n.lethal.is_some()&&n.feel.is_some_and(|f|
+            n.severity>=f||n.awake>0&&(f-n.severity) as i128*c.day as i128<=2*minutes as i128*n.awake as i128));
+        if !needs{continue;}
+        let mut expected=vec![];
+        for (i,&(key,lot)) in b.view.lots.iter().enumerate(){
+            if lot.place.is_none(){continue;}
+            for leg in g.ledger.contents(&c,&lot.owner,key,1).unwrap(){
+                expected.push((i,c.products.id[&leg.resource]));
+            }
+        }
+        full+=expected.len();
+        assert_eq!(b.filled,expected,"{id} at {} loaded speed {speed}",a.site);
+    }
+    assert!(full>0);
+}
+
+#[test]
 fn passive_sale_keeps_the_makers_market_report(){
     let (c,_,_)=open();
     let [a,b,x,y]:[String;4]=serde_json::from_slice(&fs::read("target/counter-sample.json").unwrap()).unwrap();

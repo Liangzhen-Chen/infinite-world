@@ -276,6 +276,7 @@ impl Game {
         let mut facts=Value::Null;
         match action {
             Action::Walk{place,..}=>{
+                let _arrival=crate::phases::Phase::Arrival.start();
                 let a=self.actors.get_mut(id).unwrap();
                 let (place,landing)=if interrupted{
                     let Some(p)=c.interrupted_walk(id,&a.site,&a.pos,&place,started,self.minute,due)? else{return Ok(Value::Null)};
@@ -323,6 +324,7 @@ impl Game {
                 if receipt{facts=json!({"qty":n,"asked":qty});}
             }
             Action::Stow{direction,owner,key,qty:asked,to}=>{
+                let _storage=crate::phases::Phase::Storage.start();
                 if interrupted{return Ok(Value::Null);}
                 let a=&self.actors[id];
                 let lot=self.ledger.goods.get(&owner).and_then(|r|r.get(&key)).ok_or("why_not_enough")?;
@@ -408,8 +410,13 @@ impl Game {
             }
             Action::Wait|Action::Sleep|Action::Await=>{}
         }
+        let observation=crate::phases::Phase::Observation.start();
         self.observe(c,id,arrived);
-        if arrived{self.welcome(c,id);}
+        drop(observation);
+        if arrived{
+            let _welcome=crate::phases::Phase::Welcome.start();
+            self.welcome(c,id);
+        }
         Ok(if receipt && facts.is_null(){json!({})}else{facts})
     }
 }

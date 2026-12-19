@@ -231,7 +231,7 @@ impl Game{
     fn projected<'a>(&'a self,c:&'a County,id:&'a str)->Result<Belief<'a>,Refusal>{
         use crate::phases::Phase;
         let a=&self.actors[id];
-        let v=self.local(c,id);
+        let mut v=self.local(c,id);
         let pantry_span=Phase::Household.start();
         let mut harvest=vec![];
         let open=c.parameters.market.hours(self.minute,c.day).1.is_some();
@@ -278,6 +278,7 @@ impl Game{
         let mut filled=vec![];
         // 只有途中需要补给才会取出已经装好的器具。保留账户顺序和原有的分配错误。
         if let Some(market)=a.recall.market.filter(|&m|visit&&m!=a.location&&v.lots.iter().any(|(_,l)|l.place.is_some())){
+            v.speed=self.ledger.speed(c,id,&v.body);
             if let Ok((time,_))=c.journey(a.location,&a.pos,market,v.minute,v.speed){
                 if v.body.needs.iter().any(|n|Belief::pack_for(n,time.max(1),c.day).is_some()){
                     for (index,&(key,lot)) in v.lots.iter().enumerate(){

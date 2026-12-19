@@ -165,7 +165,7 @@ impl Session {
                 point.due.entry(at).or_default().push(i);
             }
         }
-        for (id,o) in &mut point.offers{
+        for (id,o) in point.offers.entries_mut(){
             if id!=&o.id||o.seq>point.offer_seq||o.seq==0||*id!=format!("offer_{}",o.seq)||o.qty<=0||o.want_qty<=0||o.give==o.want||!c.items.contains_key(&o.give)
                 ||!c.items.contains_key(&o.want)||point.names.binary_search(&o.maker).is_err()
                 ||o.party.as_ref().is_some_and(|x|point.names.binary_search(x).is_err())
