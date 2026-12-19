@@ -80,10 +80,13 @@ const empty=Object.freeze({next:0,offers:[]});
 const next=()=>(s.tradeOffers??empty).next;
 const book=()=>(s.tradeOffers??empty).offers;
 const trades=()=>(s.tradeLog??empty).next;
+const evidence=process.env.COUNTY_ORDER_EVIDENCE;
+const auditOrders=evidence?(await import('./order-evidence.mjs')).observeOrders(e,s,evidence):null;
 // 只替换外层调度回调，委托给原装配的闭包，保留同一状态、日志、处理次序和全部写者。
 const watched={...e,advance:(...args)=>advance(watched,...args),agenda:{...e.agenda,decide(state,id,at){
   observeEntries(at);
   const prior=book(),seq=next();
+  const beforeJob=state.minds[id]?.job,tradeSeq=trades();
   const result=e.agenda.decide(state,id,at);
   day.decisions++;
   seen.add(id);
@@ -97,6 +100,7 @@ const watched={...e,advance:(...args)=>advance(watched,...args),agenda:{...e.age
   if(orders.length)day.withOrders++;
   for(const k of orders)count(day.orders,k);
   if(state.minds[id]?.job)day.withJob++;
+  auditOrders?.decision({id,at,site,op,prior,seq,beforeJob,tradeSeq,orders,activity:a});
   if(prior!==book()){
     const now=new Map(book().map(o=>[o.id,o]));
     for(const o of prior){
@@ -156,6 +160,7 @@ for(let date=0;date<days+Number(mode==='--through-day');date++){
   assert.equal(trace.length,day.decisions);
   assert.equal(next()-seq,day.post+day.counter);
   assert.equal(trades()-sales,day.accept);
+  auditOrders?.finishDay(day);
   if(date===0){
     assert.deepEqual([...seen].sort(),residents);
     assert.ok(trace.length>0&&day.decisions>(day.actions.idle??0));
