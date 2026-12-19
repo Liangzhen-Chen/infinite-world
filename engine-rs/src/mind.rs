@@ -10,6 +10,7 @@ struct Belief<'a>{
     day:i64,
     home:&'a str,
     trips:Vec<Trip<'a>>,
+    routes_ready:bool,
     harvest:Vec<(Action,i64,String,i64)>,
 }
 
@@ -74,13 +75,14 @@ impl Belief<'_>{
         if n.asleep<0{
             if let Some(time)=v.body.sleep(self.day){Choice::new(Action::Sleep,time,n.severity,left).consider(&mut best);}
         }
-        let mut direct=|from:Source,name:&str,qty:i128|{
+        let mut direct=|from:&str,key:&str,field:bool,name:&str,qty:i128|{
             if let Some((qty,time,benefit))=self.items.get(name).and_then(|it|self.portion(n,it,qty)){
+                let from=if field{Source::Field(from.into(),key.into())}else{Source::Lot(from.into(),key.into())};
                 Choice::new(Action::Ingest{from,resource:name.into(),qty},time,benefit,left).consider(&mut best);
             }
         };
-        for (k,l) in &v.lots{direct(Source::Lot(l.owner.clone(),(*k).clone()),&l.resource,l.qty);}
-        for s in &v.here{direct(Source::Field(s.row.unit.clone(),s.row.stock.clone()),&s.row.product,s.available);}
+        for (k,l) in &v.lots{direct(&l.owner,k,false,&l.resource,l.qty);}
+        for s in &v.here{direct(&s.row.unit,&s.row.stock,true,&s.row.product,s.available);}
         for (action,time,product,qty) in &self.harvest{
             if let Some(unit)=self.items[product].supply[&v.body.species].get(&n.id).filter(|&&u|u>0){
                 Choice::new(action.clone(),*time,ratio(*unit*qty,UNIT,n.reserve),left).consider(&mut best);
@@ -101,7 +103,7 @@ impl Belief<'_>{
                 }
             };
             for &name in &trip.products{consider(&self.items[name]);}
-            if let Some(it)=seen.and_then(|e|self.items.values().find(|x|x.item==e.item)){
+            if let Some(it)=seen.and_then(|e|self.items.get(&e.resource)){
                 consider(it);
             }
             if let Some((_,obs))=v.recalled.iter().find(|(_,o)|o.site==trip.site){
@@ -142,20 +144,22 @@ impl Belief<'_>{
         None
     }
 
-    fn plan(&self)->Plan{
+    fn plan(&self)->Option<Plan>{
         let v=&self.view;
         let mut choice=None;
         for (idx,n) in v.body.needs.iter().enumerate().filter(|(_,n)|n.severity>0&&n.feel.is_some_and(|s|s<=n.severity)){
             if let Some(step)=self.relief(idx,n){step.consider(&mut choice);}
-            else if let Some(bid)=self.bid(n){return bid;}
+            else if !self.routes_ready{return None;}
+            else if let Some(bid)=self.bid(n){return Some(bid);}
         }
-        if let Some(step)=choice{return step.plan;}
+        if let Some(step)=choice{return Some(step.plan);}
         if v.site!=self.home && v.lots.iter().any(|(_,l)|l.place.is_none()&&self.items.get(&l.resource).is_some_and(|x|!x.supply[&v.body.species].is_empty())){
+            if !self.routes_ready{return None;}
             if let Some(t)=self.trips.iter().find(|t|t.place==self.home){
-                return Plan::Start(Action::Walk{place:self.home.into(),landing:t.landing.clone()},t.minutes);
+                return Some(Plan::Start(Action::Walk{place:self.home.into(),landing:t.landing.clone()},t.minutes));
             }
         }
-        Plan::Idle(v.body.alarm(self.day,false,true))
+        Some(Plan::Idle(v.body.alarm(self.day,false,true)))
     }
 }
 
@@ -163,7 +167,6 @@ impl Game{
     fn projected<'a>(&'a self,c:&'a County,id:&'a str)->Result<Belief<'a>,Refusal>{
         let a=&self.actors[id];
         let v=self.perceive(c,id);
-        let mut trips=vec![];
         let mut harvest=vec![];
         for s in &v.here{
             let row=s.row;
@@ -176,6 +179,13 @@ impl Game{
                 harvest.push((action,time,row.product.clone(),qty as i64));
             }
         }
+        Ok(Belief{view:v,memories:&a.trials,items:&c.items,parameters:&c.parameters,day:c.day,home:a.work_at(c),trips:vec![],routes_ready:false,harvest})
+    }
+
+    // 本地已能满足的需要不会使用异地方案。只在缺少本地选项时投影旅程。
+    fn routes<'a>(&'a self,c:&'a County,id:&str,belief:&mut Belief<'a>){
+        let a=&self.actors[id];
+        let v=&belief.view;
         for &site in &v.known{
             if site==a.location{continue;}
             let place=c.geo.name(site);
@@ -188,17 +198,24 @@ impl Game{
             if products.is_empty() && !a.trials.iter().any(|t|t.site==site) && a.home.as_deref()!=Some(place)
                 && !v.recalled.iter().any(|(_,o)|o.site==site&&!o.stored.is_empty()){continue;}
             if let Ok((time,landing))=c.walk(v.site,&a.pos,place,v.minute,v.speed){
-                trips.push(Trip{site,place,minutes:time.max(1),landing,products});
+                belief.trips.push(Trip{site,place,minutes:time.max(1),landing,products});
             }
         }
-        Ok(Belief{view:v,memories:&a.trials,items:&c.items,parameters:&c.parameters,day:c.day,home:a.work_at(c),trips,harvest})
+        belief.routes_ready=true;
     }
 
     pub fn decide(&mut self,c:&County,id:&str)->Result<(),Refusal>{
         if self.actors[id].lost{return Ok(());}
         if !c.places.contains_key(&self.actors[id].site){return Err(UNKNOWN);}
         loop{
-            let plan=self.projected(c,id)?.plan();
+            let mut belief=self.projected(c,id)?;
+            let plan=match belief.plan(){
+                Some(plan)=>plan,
+                None=>{
+                    self.routes(c,id,&mut belief);
+                    belief.plan().ok_or(UNKNOWN)?
+                }
+            };
             match plan{
                 Plan::Start(action,dt)=>return self.begin(c,id,action,self.minute+dt),
                 Plan::Negotiate(op,s)=>{

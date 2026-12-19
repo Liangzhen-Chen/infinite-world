@@ -191,7 +191,8 @@ impl Game {
 
     pub fn settle(&mut self,c:&County,id:&str)->Result<Value,Refusal>{
         let Activity{started,action,..}=self.actors.get_mut(id).ok_or(UNKNOWN)?.activity.take().ok_or(UNKNOWN)?;
-        let mut facts=json!({});
+        let receipt=self.seats.contains(id);
+        let mut facts=Value::Null;
         match action {
             Action::Walk{place,landing}=>{
                 let a=self.actors.get_mut(id).unwrap();
@@ -203,7 +204,7 @@ impl Game {
             }
             Action::Work{point,stock,method}=>{
                 let leg=self.harvest(c,id,&point,&stock,&method,self.minute-started)?;
-                facts=json!({"qty":leg.qty as i64,"asked":leg.qty as i64});
+                if receipt{facts=json!({"qty":leg.qty as i64,"asked":leg.qty as i64});}
                 self.ledger.post(c,&[leg])?;
             }
             Action::Ingest{from,resource,qty}=>{
@@ -218,7 +219,7 @@ impl Game {
                 let a=self.actors.get_mut(id).unwrap();
                 let item=&c.items[&resource];
                 a.body.consume(self.minute,n,&item.supply[&a.body.species],&item.volumes,&c.parameters.emptying);
-                facts=json!({"qty":n,"asked":qty});
+                if receipt{facts=json!({"qty":n,"asked":qty});}
             }
             Action::Stow{direction,key,qty}=>{
                 let a=self.actors.get_mut(id).unwrap();
@@ -243,7 +244,7 @@ impl Game {
                     a.body.holdings.retain(|e|e["subject"]!=instance);
                     if let Some(kind)=held{a.body.holdings.push(json!({"subject":instance,"kind":kind,"template":old}));}
                 }
-                facts=json!({"qty":qty});
+                if receipt{facts=json!({"qty":qty});}
             }
             Action::Craft{recipe,batches,skill}=>{
                 let plan=self.craft_plan(c,id,&recipe,batches,started,Some(skill))?;
@@ -253,6 +254,6 @@ impl Game {
             Action::Wait|Action::Sleep|Action::Await=>{}
         }
         self.observe(c,id);
-        Ok(facts)
+        Ok(if receipt && facts.is_null(){json!({})}else{facts})
     }
 }

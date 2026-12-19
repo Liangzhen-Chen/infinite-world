@@ -55,10 +55,10 @@ pub struct Stored{
 }
 #[derive(Serialize)]
 pub struct Experience{
-    pub site:Site,pub need:usize,pub item:String,pub won:i64,pub lost:i64,
+    pub site:Site,pub need:usize,pub resource:String,pub won:i64,pub lost:i64,
 }
 impl Actor{
-    fn compile(&mut self,c:&County){
+    fn compile(&mut self,c:&County)->Result<(),Refusal>{
         self.familiar=self.known.iter().filter_map(|name|c.geo.by_name.get(name).copied()).collect();
         if let Some(entries)=self.memory.as_object(){
             for (site,m) in entries{
@@ -66,13 +66,15 @@ impl Actor{
                 if let Some(attempts)=m["tries"]["v"].as_object(){
                     for (need,t) in attempts{
                         if let Some(index)=self.body.needs.iter().position(|n|n.id==*need){
-                            self.trials.push(Experience{site,need:index,item:t["item"].as_str().unwrap().to_owned(),
-                                won:t["won"].as_i64().unwrap(),lost:t["lost"].as_i64().unwrap()});
+                            let resource=c.items.iter().find(|(_,row)|t["item"]==row.item).ok_or(crate::ledger::UNKNOWN)?.0.clone();
+                            self.trials.push(Experience{site,need:index,resource,
+                                won:t["won"].as_i64().ok_or(crate::ledger::UNKNOWN)?,lost:t["lost"].as_i64().ok_or(crate::ledger::UNKNOWN)?});
                         }
                     }
                 }
             }
         }
+        Ok(())
     }
 }
 
@@ -171,7 +173,7 @@ impl Game {
         let mut created = template.created.clone();
         created[&c.avatar]["props"]["birthplace"] = json!(choice["place"]);
         created[&c.avatar]["props"]["pos"] = json!(pos);
-        for a in actors.values_mut(){a.compile(c);}
+        for a in actors.values_mut(){a.compile(c)?;}
         self.actors=actors.into();
         for index in self.actors.ids(){
             let id=self.actors.name(index);

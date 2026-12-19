@@ -1,5 +1,6 @@
 use crate::index::Person;
-use crate::{data::County,day0::digest,game::{Action,Game},ledger::{Refusal,DENIED,UNKNOWN}};
+use crate::{data::County,game::{Action,Game},ledger::{Refusal,DENIED,UNKNOWN}};
+use sha2::{Digest,Sha256};
 use serde_json::{json,Value};
 use std::panic::{catch_unwind,AssertUnwindSafe};
 
@@ -32,14 +33,10 @@ impl Game{
         self.metabolic(c,i)?;
         let id=&c.agent_names[i.0];
         if phase=="settle"{
-            if self.actors[id].activity.is_none(){return Ok(json!({}));}
-            let out=self.settle(c,id);
-            if out.is_ok() || matches!(out,Err(DENIED)){
-                self.actors.get_mut(id).unwrap().activity=None;
-            }
-            out
+            if self.actors[i].activity.is_none(){return Ok(json!({}));}
+            self.settle(c,id)
         }else{
-            self.actors.get_mut(id).unwrap().wake=None;
+            self.actors[i].wake=None;
             self.decide(c,id)?;
             Ok(Value::Null)
         }
@@ -54,7 +51,10 @@ impl Game{
         if order.len()>1{
             order.sort_unstable();
             order.dedup();
-            order.sort_by_cached_key(|i|digest(format!("{}|activity|{}|{now}|activity_tie",c.seed,c.agent_names[i.0])));
+            // 原始摘要字节与小写十六进制字符串排序一致。
+            let prefix=Sha256::new().chain_update(format!("{}|activity|",c.seed));
+            let tail=format!("|{now}|activity_tie");
+            order.sort_by_cached_key(|i|prefix.clone().chain_update(&c.agent_names[i.0]).chain_update(&tail).finalize());
         }
         let mut faults=Vec::new();
         let mut ended=Vec::new();
