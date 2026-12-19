@@ -150,8 +150,18 @@ export function county(game, opening) {
       slots.place.indexOf(townId),slots.lodge.indexOf(home),slots.species.indexOf(species),slots.origin.indexOf(origin))))));
   // 旧离线检查读取首组模板。常驻引擎只按完整选择查 births。
   const templates = births[first][homes[first][0]];
+  // 有余额的币种已在 inventory，额外导出只有零余额户的币种，避免重复存储。
+  const emptyAccounts = id => {
+    const known = new Set(), funded = new Set();
+    for (const a of accountsOf(e, s, id)) if (isMedium(e, a.resource)) {
+      known.add(a.resource);
+      if (a.balance > 0n) funded.add(a.resource);
+    }
+    const emptyCurrencies = [...known].filter(k => !funded.has(k)).sort();
+    return emptyCurrencies.length ? { emptyCurrencies } : {};
+  };
   const residents = map(Object.keys(s.minds), id => ({
-    currencies: [...new Set(accountsOf(e, s, id).map(a => a.resource).filter(r => isMedium(e, r)))].sort(),
+    ...emptyAccounts(id),
     body: person(s, id), place: placeOf(e, s, id), home: homePlaceOf(e, s, id),
     wants: matchPaths(e, s, e.P.wants(id, id).pattern, { 0: id }).map(({keys,value}) => [keys[1], safe(value)]),
     buffer: safe(bufferDays8(e, s, id)), market: marketOf(e, s, id),

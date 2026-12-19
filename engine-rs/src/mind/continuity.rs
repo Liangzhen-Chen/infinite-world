@@ -218,3 +218,38 @@ fn local_stock_without_carry_capacity_is_not_a_remote_trip(){
     assert!(covered>0);
     println!("LOCAL refused loads={covered} no duplicate journey");
 }
+
+#[test]
+fn only_family_at_home_relays_a_newer_report(){
+    let (c,mut g,_)=open();
+    let (listener,peer,subject,good,quantity)=g.actors.ids().find_map(|i|{
+        let who=&g.actors[i];
+        let mut kin=g.family_here(i).filter(|&j|j!=i&&g.actors[j].home==who.home);
+        let (peer,subject)=(kin.next()?,kin.next()?);
+        g.actors[peer].recall.kin.iter().find(|k|k.id==subject)?;
+        let (_,lot)=g.ledger.reachable(g.actors.name(i),&who.body,&who.site,who.home.as_deref()).into_iter()
+            .find(|(_,l)|l.loose&&l.qty>0&&c.items.get(&l.resource).is_some_and(|r|r.trade&&!r.medium))?;
+        Some((i,peer,subject,c.products.id[&lot.resource],lot.qty as i64))
+    }).expect("在家碰面的三名同户成员");
+    let id=g.actors.name(listener).to_owned();
+    let other=g.actors.name(peer).to_owned();
+    let at=g.minute;
+    let ordinal=g.actors[listener].recall.kin.iter().position(|k|k.id==subject).unwrap();
+    let original=g.actors[listener].recall.kin[ordinal].seen.minute;
+    g.minute=at+1;
+    let source=g.actors[peer].recall.kin.iter_mut().find(|k|k.id==subject).unwrap();
+    source.seen.minute=g.minute;
+    source.stall=vec![(good,quantity)];
+    g.exchange_news(&c,&id,&other);
+    assert_eq!(g.actors[listener].recall.kin[ordinal].seen.minute,original);
+    assert!(g.actors[listener].recall.kin[ordinal].stall.is_empty());
+    g.minute+=1;
+    g.welcome(&c,&id);
+    let heard=&g.actors[listener].recall.kin[ordinal];
+    assert_eq!(heard.stall,[(good,quantity)]);
+    assert_eq!(heard.seen.minute,at+1);
+    assert!(!heard.direct);
+    g.minute+=1;
+    g.welcome(&c,&id);
+    assert_eq!(g.actors[listener].recall.kin[ordinal].seen.minute,at+1);
+}

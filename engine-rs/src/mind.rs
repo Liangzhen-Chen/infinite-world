@@ -229,8 +229,10 @@ impl Belief<'_>{
 
 impl Game{
     fn projected<'a>(&'a self,c:&'a County,id:&'a str)->Result<Belief<'a>,Refusal>{
+        use crate::phases::Phase;
         let a=&self.actors[id];
         let v=self.local(c,id);
+        let pantry_span=Phase::Household.start();
         let mut harvest=vec![];
         let open=c.parameters.market.hours(self.minute,c.day).1.is_some();
         let visit=open||a.recall.remembers_market(&c.parameters,self.minute);
@@ -270,6 +272,8 @@ impl Game{
                 ratio(ratio(peer.awake,peer.reserve,UNIT),UNIT,n.reserve)
             }).sum::<i64>()
         }).collect();
+        drop(pantry_span);
+        let equipment=Phase::Equipment.start();
         let mut picking=vec![];
         let mut filled=vec![];
         if visit&&a.recall.market!=Some(a.location){
@@ -312,9 +316,12 @@ impl Game{
                 }
             }
         }
+        drop(equipment);
+        let _draws=Phase::Draws.start();
         for s in &v.here{
             let row=s.row;
-            if s.available<=0 || !commerce&&c.items[&row.product].supply[&v.body.species].is_empty(){continue;}
+            // 只有记着求购才会从堆中备料。新见求购会重建本人的投影，再核取量。
+            if s.available<=0 || !orders&&c.items[&row.product].supply[&v.body.species].is_empty(){continue;}
             let mut qty=match self.limit(c,id,row){Ok(n)=>n,Err(e) if crate::ledger::precondition(e)=>continue,Err(e)=>return Err(e)};
             if row.vessel&&!a.recall.orders.is_empty(){
                 qty=qty.min(vessel::free(&v,&c.items,&a.recall,&c.products,&c.parameters,&row.product));

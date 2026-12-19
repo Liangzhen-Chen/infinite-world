@@ -67,7 +67,8 @@ pub enum Direction { Put, Pick, Wear, Doff, Takeout }
 
 #[derive(Deserialize)]
 pub struct Resident {
-    pub currencies:Vec<String>,
+    #[serde(default,rename="emptyCurrencies")]
+    pub empty_currencies:Vec<String>,
     pub wants:Vec<(String,i64)>,
     pub buffer:i64,
     pub market:Option<String>,
@@ -283,7 +284,7 @@ impl County {
             || c.at != day.initial.state["clock"]["minute"].as_i64().ok_or("missing clock")?
             || c.homes.values().flatten().any(|id| c.places.get(id).is_none_or(|x| x.landing.is_none()))
             || c.residents.values().any(|r| !c.places.contains_key(&r.place)||
-                r.currencies.iter().any(|k|!c.items.get(k).is_some_and(|it|it.medium)))
+                r.empty_currencies.iter().any(|k|!c.items.get(k).is_some_and(|it|it.medium)))
             || c.sources.values().flatten().any(|s| !c.items.contains_key(&s.product) || s.qty.parse::<u64>().is_err())
             || p.methods.values().any(|m| m.rate <= 0) {
             return Err("invalid county data".into());

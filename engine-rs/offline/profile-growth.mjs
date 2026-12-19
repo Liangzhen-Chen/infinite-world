@@ -14,13 +14,18 @@ assert.equal(pure.days.length,90);
 assert.equal(profile.rows.length,pure.days.length);
 assert.equal(pure.save.digest,profile.save.digest);
 const days=pure.days.map((d,i)=>{
-  const {counts,from,to,profile:{parts,size}}=profile.rows[i];
+  const {counts,from,to,profile:{parts,size,projectionDetails}}=profile.rows[i];
   assert.deepEqual([from,to,counts],[d.from,d.to,pure.rows[i].counts]);
   if(i<short.rows.length)assert.deepEqual(counts,short.rows[i].counts);
   assert.equal(size.groundLots,size.groundIndex);
   for(const key of ['byPlace','byMaker','until'])assert.equal(size[key],size.offers);
   const cost={};
   for(const [name,row] of Object.entries(parts))cost[name]=row.meanUs;
+  // 投影分项嵌套在 Projection 里，不能再加进总时长。
+  for(const [name,row] of Object.entries(projectionDetails)){
+    assert.equal(row.calls,parts.Projection.calls);
+    cost[name]=row.meanUs;
+  }
   const item={date:d.date,market:d.includesMarketOpen,seconds:d.seconds,personUs:d.microsecondsPerPersonDay,
     ...cost,memoryPerDecision:parts.Memory.us/counts.decisions,rowsPerDecision:counts.local_rows/counts.decisions,
     marketDecisions:counts.at_market,projectionCalls:parts.Projection.calls,memoryCalls:parts.Memory.calls,

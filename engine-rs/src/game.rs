@@ -228,7 +228,7 @@ impl Game {
         c.residents.iter().map(|(id,r)| (id.clone(),Actor{
             body:r.body.clone(), site:r.place.clone(), pos:r.pos.clone(), home:r.home.clone(),
             recall:crate::memory::Recall{
-                currencies:r.currencies.iter().map(|coin|c.products.id[coin]).collect(),
+                currencies:r.empty_currencies.iter().map(|coin|c.products.id[coin]).collect(),
                 wants:r.wants.iter().filter_map(|(key,qty)|c.items.iter().find(|(_,it)|it.item==*key).map(|(name,_)|(c.products.id[name],*qty))).collect(),
                 buffer:Some(r.buffer),market:r.market.as_ref().and_then(|site|c.geo.by_name.get(site)).copied(),..Default::default()},
             known:r.known.iter().cloned().collect(), memory:r.memory.clone(), observations:vec![],familiar:vec![],trials:vec![],location:c.geo.by_name[&r.place],
@@ -298,7 +298,14 @@ impl Game {
 
     fn install(&mut self,c:&County,mut actors:Table<Actor>,ledger:Ledger,seats:BTreeSet<String>,created:Value)->Result<(),Refusal>{
         self.names=actors.keys().cloned().collect();
-        for a in actors.values_mut(){a.compile(c)?;}
+        for (id,a) in &mut actors{
+            a.compile(c)?;
+            for (_,l) in ledger.held(id){
+                if let Some(&g)=c.products.id.get(&l.resource).filter(|g|c.products.medium[g.0]){
+                    a.recall.currencies.insert(g);
+                }
+            }
+        }
         self.actors=actors.into();
         self.index_families();
         for index in self.actors.ids(){

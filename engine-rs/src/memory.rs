@@ -59,6 +59,7 @@ impl Actor{
 
 #[derive(Clone,Serialize,serde::Deserialize)]
 pub struct Kin{
+    pub direct:bool,
     pub carried:Vec<(Good,i128)>,
     pub bids:Vec<(Good,i64)>,
     pub asks:Vec<(Good,i64)>,
@@ -242,7 +243,7 @@ impl Game{
             bids.push((o.goods().want,o.want_qty));
             asks.push((o.goods().give,o.qty));
         }
-        Kin{id:speaker,seen:Trace{minute:self.minute,repeats:0},courses,medium,species:b.body.species.clone(),wants:b.recall.wants.clone(),
+        Kin{id:speaker,direct:true,seen:Trace{minute:self.minute,repeats:0},courses,medium,species:b.body.species.clone(),wants:b.recall.wants.clone(),
             carried,bids,asks,stall:b.recall.stall.clone()}
     }
 
@@ -258,7 +259,8 @@ impl Game{
     pub fn household<'a>(&'a self,c:&County,id:&str)->Vec<std::borrow::Cow<'a,Kin>>{
         let me=self.actors.id(id);
         let present=self.housemates(me);
-        let heard=self.actors[me].recall.kin.iter().filter(|r|!present.contains(&r.id)&&r.seen.fresh(&c.parameters,self.minute));
+        let heard=self.actors[me].recall.kin.iter().filter(|r|!present.contains(&r.id)&&r.seen.fresh(&c.parameters,self.minute)&&
+            self.actors[r.id].body.household.iter().any(|h|self.actors[me].body.household.contains(h)));
         heard.map(std::borrow::Cow::Borrowed).chain(present.iter().map(|&peer|
             std::borrow::Cow::Owned(self.report(c,me,peer)))).collect()
     }
@@ -271,7 +273,7 @@ impl Game{
                 let next=self.report(c,listener,speaker);
                 let reports=&mut self.actors[listener].recall.kin;
                 if let Some(entry)=reports.iter_mut().find(|r|r.id==speaker){
-                    if !entry.seen.fresh(&c.parameters,self.minute)||entry.wants!=next.wants||entry.courses!=next.courses||entry.medium!=next.medium||
+                    if !entry.direct||!entry.seen.fresh(&c.parameters,self.minute)||entry.wants!=next.wants||entry.courses!=next.courses||entry.medium!=next.medium||
                         entry.carried!=next.carried||entry.bids!=next.bids||entry.asks!=next.asks||entry.stall!=next.stall{
                         *entry=next;
                     }
@@ -365,11 +367,37 @@ impl Game{
         self.tell(c,b,a);
     }
 
+    // TALK.kin 允许家中碰面时转述其他家人先前的自述。按原事发时刻比新旧，
+    // 传话不延长有效期，也不向交易对象传递。只转述已有消息，不查外出者实况。
+    fn relay_kin(&mut self,c:&County,from:Person,to:Person){
+        let sender=&self.actors[from];
+        let listener=&self.actors[to];
+        let mut changes=Vec::new();
+        for report in &sender.recall.kin{
+            if report.id==to||self.minute-report.seen.minute>c.parameters.stability||
+                listener.family.binary_search(&report.id).is_err(){continue;}
+            let slot=listener.recall.kin.iter().position(|k|k.id==report.id);
+            if slot.is_some_and(|k|listener.recall.kin[k].seen.minute>=report.seen.minute){continue;}
+            let mut next=report.clone();
+            next.seen.repeats=0;
+            next.direct=false;
+            next.courses=listener.body.needs.iter().map(|n|sender.body.needs.iter().position(|v|v.id==n.id)
+                .map_or(Reported::default(),|i|report.courses[i])).collect();
+            changes.push((slot,next));
+        }
+        let target=&mut self.actors[to].recall.kin;
+        for (slot,next) in changes{
+            if let Some(i)=slot{target[i]=next;}else{target.push(next);}
+        }
+    }
+
     pub fn welcome(&mut self,c:&County,id:&str){
         let a=self.actors.id(id);
         for b in self.housemates(a){
             self.tell(c,a,b);
+            self.relay_kin(c,a,b);
             self.tell(c,b,a);
+            self.relay_kin(c,b,a);
         }
     }
 }

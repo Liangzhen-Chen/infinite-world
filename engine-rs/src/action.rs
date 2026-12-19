@@ -102,16 +102,9 @@ impl Game {
         Ok(Leg{from:Source::Field(row.unit.clone(),stock.into()),resource:row.product.clone(),qty,to:Some((id.into(),None))})
     }
 
-    pub fn craft_plan(&self,c:&County,id:&str,name:&str,batches:i64,start:i64,locked:Option<i64>)->Result<Craft,Refusal>{
+    // 开工、持续检查、到期共用替代品选择和扣料次序。持续检查只预核原料，不生成产出。
+    pub(crate) fn craft_inputs(&self,c:&County,id:&str,recipe:&crate::data::Recipe,batches:i64)->Result<Vec<Leg>,Refusal>{
         let actor=&self.actors[id];
-        let recipe=c.recipes.get(name).ok_or(DENIED)?;
-        let skill=locked.or_else(||actor.body.score(c,&recipe.skill,start).1).ok_or("E-ACT-CAPACITY")?;
-        let scaled=skill;
-        let time=curve(&c.parameters.mastery,scaled);
-        let duration=recipe.minutes as i128*batches as i128*time as i128;
-        let minutes=i64::try_from((duration-1)/c.scale as i128+1).map_err(|_| INVALID)?;
-        if batches<1 || minutes<=0 || !c.actions.iter().any(|(id,r)|c.primitive(id).is_some_and(|op|op["op"]=="craft") &&
-           c.parameters.max.get(r["class"].as_str().unwrap()).is_some_and(|&m|minutes<=m)){return Err("why_too_long");}
         let mut legs=Vec::new();
         let mut pool=self.ledger.reachable(id,&actor.body,&actor.site,actor.home.as_deref());
         pool.sort_by(|(k,a),(l,b)|(&a.owner,k).cmp(&(&b.owner,l)));
@@ -144,6 +137,20 @@ impl Game {
             }
             if !found{return Err(if group.first().is_some_and(|x|x.consumed){"why_missing_input"}else{"why_missing_tool"});}
         }
+        Ok(legs)
+    }
+
+    pub fn craft_plan(&self,c:&County,id:&str,name:&str,batches:i64,start:i64,locked:Option<i64>)->Result<Craft,Refusal>{
+        let actor=&self.actors[id];
+        let recipe=c.recipes.get(name).ok_or(DENIED)?;
+        let skill=locked.or_else(||actor.body.score(c,&recipe.skill,start).1).ok_or("E-ACT-CAPACITY")?;
+        let scaled=skill;
+        let time=curve(&c.parameters.mastery,scaled);
+        let duration=recipe.minutes as i128*batches as i128*time as i128;
+        let minutes=i64::try_from((duration-1)/c.scale as i128+1).map_err(|_| INVALID)?;
+        if batches<1 || minutes<=0 || !c.actions.iter().any(|(id,r)|c.primitive(id).is_some_and(|op|op["op"]=="craft") &&
+           c.parameters.max.get(r["class"].as_str().unwrap()).is_some_and(|&m|minutes<=m)){return Err("why_too_long");}
+        let mut legs=self.craft_inputs(c,id,recipe,batches)?;
         let failure=curve(&c.parameters.failure,scaled-recipe.minimum);
         let failed=(0..batches).filter(|i|{
             let (u,range)=c.draw("craft",&format!("{id}|{name}"),start+i,"craft_batch");

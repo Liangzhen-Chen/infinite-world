@@ -17,8 +17,8 @@ impl Game{
         for i in self.dependent.clone(){
             let id=&names[i.0];
             let Some(activity)=&self.actors[i].activity else{self.dependent.remove(&i);continue;};
-            let Action::Craft{recipe,batches,skill}=&activity.action else{continue;};
-            let reason=match self.craft_plan(c,id,recipe,*batches,activity.started,Some(*skill)){
+            let Action::Craft{recipe,batches,..}=&activity.action else{continue;};
+            let reason=match self.craft_inputs(c,id,&c.recipes[recipe],*batches){
                 Err(reason@"why_missing_input")=>reason,
                 Err(e) if !crate::ledger::precondition(e)=>return Err(e),
                 _=>continue,

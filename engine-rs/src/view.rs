@@ -128,8 +128,9 @@ impl Game {
     }
 
     pub fn local<'a>(&'a self,c:&'a County,id:&'a str)->SubjectiveView<'a>{
-        let mut v=self.local_goods(c,id);
-        v.offers=self.visible_terms(c,id,v.site,&v.lots);
+        use crate::phases::Phase;
+        let mut v={let _span=Phase::Perception.start();self.local_goods(c,id)};
+        v.offers={let _span=Phase::Quotes.start();self.visible_terms(c,id,v.site,&v.lots)};
         v
     }
 
