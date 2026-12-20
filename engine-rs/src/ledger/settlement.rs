@@ -8,6 +8,30 @@ fn county()->County{
     County::take(&mut day).unwrap()
 }
 
+#[test]
+fn estate_disappears_only_after_the_last_piece(){
+    let c=county();
+    for consume in [false,true]{
+        let mut b=Ledger::open(&c,&[]).unwrap();
+        let (id,r)=c.residents.iter().find(|(id,_)|b.held(id).any(|(_,l)|l.spendable&&l.loose&&l.qty>1&&c.items.get(&l.resource).is_some_and(|it|it.medium))
+            &&b.held(id).filter(|(_,l)|c.items.contains_key(&l.resource)).count()==1).unwrap();
+        let corpse=format!("{id}@{}",c.at);
+        b.leave_estate(&c,id,&corpse,&r.place).unwrap();
+        let (k,l)=b.held(&corpse).next().unwrap();
+        let (key,resource,n)=(k.clone(),l.resource.clone(),l.qty);
+        let leg=|qty|Leg{from:Source::Lot(corpse.clone(),key.clone()),resource:resource.clone(),qty,
+            to:(!consume).then(||(id.clone(),None))};
+        b.post(&c,&[leg(n-1)]).unwrap();
+        assert_eq!(b.goods[&corpse][&key].qty,1);
+        assert!(b.post(&c,&[leg(2)]).is_err());
+        assert_eq!(b.goods[&corpse][&key].qty,1);
+        b.post(&c,&[leg(1)]).unwrap();
+        assert!(b.goods.get(&corpse).is_none());
+        b.verify(&c,&[]).unwrap();
+        verify(&b);
+    }
+}
+
 fn verify(book:&Ledger){
     let mut built:Ledger=serde_json::from_slice(&serde_json::to_vec(book).unwrap()).unwrap();
     built.reindex();

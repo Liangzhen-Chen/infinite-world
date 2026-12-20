@@ -41,7 +41,7 @@ import { atHand, atOwnHome, withinReach } from '../place/reach.mjs';
 import { ASPECT, VIA, forgetAspect, learn, recall, recallAll, textsOf, witness } from '../social/knowing.mjs';
 import { controlledByPlayer } from '../social/control.mjs';
 import { believedDraws, goodsKnownAt, homeKnown, homePlaceOf, knownSupplies, marketBelief, memoriesOf, perceive, supplies } from '../social/observer.mjs';
-import { canGather, canSupply, hasCraft, jobOf, jobRecord, jobStands, ordersSeen, pickDirection, pickingInPlace, putDirection, supplyStep, workStep } from './work-mind.mjs';
+import { canGather, canSupply, hasCraft, jobOf, jobRecord, jobStands, jobUses, ordersSeen, pickDirection, pickingInPlace, putDirection, supplyStep, workStep } from './work-mind.mjs';
 import { drawHere, drawPointsAt, drawnAt, drawnRoom, vesselContents, vesselHolds, vesselOf } from '../place/resource-field.mjs';
 import { minutesToReach, needCourses } from '../status/need.mjs';
 import { ingestFor, ingestStockFor, mealAhead, pieceRelief } from '../status/ingest.mjs';
@@ -328,7 +328,7 @@ function decideOnce(engine, state, id, at, bank) {
   // 到了自己住处，身上该归户的散货交给家户放下：与玩家存放同一个耗时的 stow 原语（to 记到家户名下），占着人，工夫花完货才落户，放完再拿主意。
   // 排在应单与答话之后——那是当面一句话的事，占着手的人答不了话；排在吃喝、做工、出门之前——货先到家里，家里人才用得上。
   // 归户成功后的通知统一由 stow 发出，玩家放下的食物也能唤醒在场家人。
-  const homing = homeSteps(engine, state, id, at);
+  const homing = atOwnHome(engine, state, id) ? homeStows(engine, state, id, at, job) : [];
   if (homing.length > 0) {
     const started = begin(engine, state, id, homing, at);
     if (started.ok) {
@@ -338,9 +338,10 @@ function decideOnce(engine, state, id, at, bank) {
     }
     if (terminated(engine, state, id).ok) return [...events, ...started.events];
   }
-  // 一条需要都没感觉到：接着做接下的单，或看同地有没有可接的。做不下去即忘掉那张单。
-  const work = felt.length === 0 ? workStep(engine, state, id, job, courses, at) : null;
-  if (felt.length === 0) job = work?.job ?? null;
+  // 眼下没有能直接缓解需要的行动时，沿用卖货的准入接单。可行的吃喝、休息和寻源仍优先。
+  const earning = mayEarn && ranked.length === 0;
+  const work = earning ? workStep(engine, state, id, job, courses, at) : null;
+  if (earning) job = work?.job ?? null;
   if (work !== null) {
     const started = begin(engine, state, id, work.next, at);
     if (started.ok) {
@@ -387,10 +388,10 @@ function decideOnce(engine, state, id, at, bank) {
   }
   // 没别的可做：没感觉到需要的照记着的求购备货、挑余货上市、缺件赶集、有手艺的集日去看看；缺钱买不了所需的挑余粮上市；有补不了的需要、手上有钱的走去市集。
   const sell = () => sellTrip(engine, state, id, at, market, orders, courses, known, taps);
-  const errand = (felt.length === 0
+  const errand = (earning
     ? supplyStep(engine, state, id, orders) ?? sell() ?? buyTrip(engine, state, id, at, market, toBuy, courses, lacks, known, taps) ?? craftVisit(engine, state, id, at, market, orders, courses, known, taps)
     : broke ? sell() : buyTrip(engine, state, id, at, market, toBuy, courses, [], known, taps))
-    ?? homeTrip(engine, state, id, at, courses);
+    ?? homeTrip(engine, state, id, at, courses, job);
   if (errand !== null) {
     const started = begin(engine, state, id, errand, at);
     if (started.ok) {
@@ -452,21 +453,13 @@ function putDown(engine, state, stows) {
 }
 
 /**
- * 到了自己住处，该归户的货（forHome）交给家户放下这件事的原语：每批一条 stow（放下、to 记到家户名下，家里那一处已有同种的堆即并进去），末尾是存放的工夫。
- * 人不在自己住处、没有该归户的为空表。只读。
- * @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @returns {Array<Record<string, unknown>>}
- */
-function homeSteps(engine, state, id, at) {
-  return atOwnHome(engine, state, id) ? homeStows(engine, state, id, at) : [];
-}
-
-/**
  * 该归户的货（forHome）里此刻真放得下的那几件凑成的一件事（putDown：与存放写者同一份开工核对；放不放得下只看货与人，不看人此刻站在哪儿）；没有该归户的、一件都放不下为空表。
+ * @param {import('./work-mind.mjs').Job | null} job
  * 到家归户（homeSteps）做的就是它；人在外头要不要为归户专程回家（homeTrip）也先问它——带着的货到了家也放不下，就不为它白跑一趟。只读。
  * @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @returns {Array<Record<string, unknown>>}
  */
-function homeStows(engine, state, id, at) {
-  const goods = forHome(engine, state, id, at);
+function homeStows(engine, state, id, at, job) {
+  const goods = forHome(engine, state, id, at).filter((a) => !jobUses(engine, job, a.resource));
   if (goods.length === 0) return [];
   const { house } = householdOf(engine, state, id);
   const direction = putDirection(engine);
@@ -533,7 +526,7 @@ function begin(engine, state, id, effects, at) {
 
 
 /**
- * 在自己住处安顿下来这件事的原语：随身的容器（认物品的容器组件类，锅、罐、袋一视同仁）连里面盛的放在脚下，有家户的交给家户，家里人都用得上。
+ * 在住处安顿时，散货与容器连同内容物按原批次放下，有家户的交给家户。
  * 与玩家放下同一个 stow 原语（交给家户用它的 to 参数），每件一条，末尾是存放这几件的工夫（rules.social.stow.minutes × 件数）；
  * 放不了的不列（穿戴着的、装着逐件物的，place/stow.mjs#stowable 与写者同一份核对）；记着有人求购、留着卖或接了单要交的散货器具不放。
  * 人不在自己住处、没有可放的为空表。只读。
@@ -542,10 +535,19 @@ function begin(engine, state, id, effects, at) {
 function unloadSteps(engine, state, id, job) {
   if (!atOwnHome(engine, state, id)) return [];
   const owner = householdOf(engine, state, id).house ?? id;
-  const keep = new Set([...forSale(engine, state, id), ...(job === null ? [] : [job.want.resource])]);
+  const orders = new Set(forSale(engine, state, id));
+  const at = clockOf(engine, state);
+  const stalls = stallsOf(engine, state, id, at);
+  const pantry = pantryOf(engine, state, id, at);
+  const courses = needCourses(engine, state, id, at);
   const direction = putDirection(engine);
   const stows = accountsOf(engine, state, id).filter((a) => a.balance > 0n && isSpendable(engine, a.purpose) && lotSpot(engine, state, a.account) === null
-    && vesselOf(engine, state, a.account) !== null && (isPiece(engine, a.account) || !keep.has(a.resource)))
+    && !isMedium(engine, a.resource) && physicalItemOf(engine, a.resource) !== null && !jobUses(engine, job, a.resource))
+    .filter((a) => {
+      if (isPiece(engine, a.account)) return true;
+      const spare = pantry.spare(a.resource) || (orders.has(a.resource) ? goodsSpare(engine, state, id, a.resource, courses) : 0n);
+      return spare <= 0n || stalls.some((s) => Object.hasOwn(s, a.resource) && readQty(s[a.resource], `minds.stall.${a.resource}`) >= spare);
+    })
     .map((a) => ({ op: 'stow', actor: id, account: a.account, qty: countNumber(a.balance), direction, ...(owner === id ? {} : { to: String(owner) }) }));
   return putDown(engine, state, stows);
 }
@@ -553,10 +555,11 @@ function unloadSteps(engine, state, id, job) {
 /**
  * 身上带着该归户的货而人在外头、别的事都没有了：回家（买完东西的自然收尾）。只为到了家真放得下的货回（homeStows：与到家归户同一份核对）——
  * 带着的到了家也放不下（李白 12-14 R4），回去只会原样再出门，不跑这一趟。走不起或走不到即 null。
+ * @param {import('./work-mind.mjs').Job | null} job
  * @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @param {ReadonlyArray<Course>} courses @returns {Array<Record<string, unknown>> | null}
  */
-function homeTrip(engine, state, id, at, courses) {
-  if (atOwnHome(engine, state, id) || homeStows(engine, state, id, at).length === 0) return null;
+function homeTrip(engine, state, id, at, courses, job) {
+  if (atOwnHome(engine, state, id) || homeStows(engine, state, id, at, job).length === 0) return null;
   // 没有常住处（homePlace 缺省）的人没处可回，不当作出错。
   const home = homePlaceOf(engine, state, id);
   if (home === null) return null;

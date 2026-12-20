@@ -45,7 +45,7 @@ import { drawInputs } from '../place/resource-field.mjs';
 import { ASPECT, VIA, mayKnow, recall, recallAll, textsOf, witness } from '../social/knowing.mjs';
 import { FAM, accountsOf, inHand, isMedium, isPiece, isSpendable, lotSpot, parseAccount, physicalItemOf, minQty, countNumber, readQty } from './ledger.mjs';
 import { whereOf } from './trade.mjs';
-import { ownInReach } from '../place/reach.mjs';
+import { atHand } from '../place/reach.mjs';
 import { inputGroups, outputRows } from '../item/craft.mjs';
 import { minuteMemo, minutesPerDay } from '../time_env/calendar.mjs';
 import { bufferDays8, householdDaily, householdView, kinCourses, ownedCount, pantryOf } from './surplus.mjs';
@@ -309,14 +309,14 @@ export function lacksOf(engine, state, id) {
 }
 
 /**
- * 自家超出要留的非食用实物件数（能吃用的归 surplus.mjs#pantryOf；交换媒介与用过的器具不算）：本人伸手拿得到的散货里（place/reach.mjs#ownInReach：随身的与就放在脚下的，
+ * 自家超出要留的非食用实物件数（能吃用的归 surplus.mjs#pantryOf；交换媒介与用过的器具不算）：本人伸手拿得到的散货里（含在家能取的家户库存，
  * 与拿主意时的手边 atHand 同一处取；放在别处的此刻看不见也动不了，不读它的真值——白居易 12-13 退修 2），超出记着的原有件数的部分。只读。
  * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {string} resource @param {ReadonlyArray<Course>} courses @returns {bigint}
  */
 export function goodsSpare(engine, state, id, resource, courses) {
   const item = physicalItemOf(engine, resource);
   if (item === null || reliefOf(engine, state, id, resource, courses).length > 0 || isMedium(engine, resource)) return 0n;
-  const bulk = balancesOf(engine, state, ownInReach(engine, state, id)).filter((a) => parseAccount(engine, a.account).resource === resource && !isPiece(engine, a.account)).reduce((n, a) => n + a.balance, 0n);
+  const bulk = balancesOf(engine, state, atHand(engine, state, id)).filter((a) => parseAccount(engine, a.account).resource === resource && !isPiece(engine, a.account)).reduce((n, a) => n + a.balance, 0n);
   const over = ownedCount(engine, state, id, resource) - wantsOf(engine, state, id, item);
   return over <= 0n ? 0n : minQty(bulk, over);
 }

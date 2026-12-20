@@ -56,6 +56,9 @@ try{
     else assert.equal(await field.locator('[data-value]').getAttribute('data-value'),String(value),path);
   }
   const pick=v.menu.find(a=>a.direction==='pick');
+  const catalog=read('target/day0/catalog.json');
+  assert.deepEqual(pick.slots.goods.map((name,i)=>[name,pick.notes.goods[i].durability]),catalog);
+  console.log('CATALOG-DURABILITY',seller,catalog);
   const pieces=pick.slots.goods.map((name,i)=>({name,i,wear:pick.notes.goods[i].durability}))
     .filter(p=>typeof p.wear==='number'&&pick.slots.goods.some((name,i)=>name===p.name&&pick.notes.goods[i].durability!==p.wear));
   assert.ok(pieces.length>=2);

@@ -383,6 +383,17 @@ impl Game {
         if end==self.minute && precise.is_none(){return Err(DENIED);}
         if self.actors[id].lost||matches!(action,Action::Await){return Err(DENIED);}
         self.prepare_stow(c,id,&action)?;
+        if !extra.is_empty(){
+            let Action::Stow{direction:crate::data::Direction::Put,owner,key,..}=&action else{return Err(DENIED)};
+            if owner!=id{return Err(DENIED);}
+            let mut keys=BTreeSet::from([key]);
+            for (other,n) in &extra{
+                if !keys.insert(other)||*n<=0||!self.ledger.goods().get(id).and_then(|r|r.get(other))
+                    .is_some_and(|l|l.qty>=i128::from(*n)&&c.can_stow(crate::data::Direction::Put,l,id,self.actors[id].site(),true)){
+                    return Err(DENIED);
+                }
+            }
+        }
         let minutes=end-self.minute;
         match &action{
             Action::Craft{recipe,batches,skill}=>{
@@ -432,6 +443,15 @@ impl Game {
         match self.finish(c,id,true){
             Err(e) if crate::ledger::precondition(e)=>Ok(Value::Null),
             result=>result,
+        }
+    }
+
+    pub(crate) fn daily_memory(&mut self,c:&County){
+        for i in self.actors.ids(){
+            self.actors[i].expire_memories(&c.parameters,self.minute);
+            if !self.actors[i].lost&&!self.actors[i].recall.wants.is_empty(){
+                self.settle_wants(c,&self.names.clone()[i.0]);
+            }
         }
     }
 

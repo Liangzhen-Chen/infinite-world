@@ -145,6 +145,7 @@ impl Game{
             }
             Err(k)=>observations.insert(k,Observation{site,minute:self.minute,encounters:0,goods_seen:seen,stored,household})
         }
+        self.settle_wants(c,id);
     }
 
 }

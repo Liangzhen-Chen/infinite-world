@@ -176,7 +176,7 @@ impl<'a> Belief<'a>{
         let name=self.products.name(g);
         let it=&self.items[name];
         if it.medium||!it.supply[&self.view.body.species].is_empty(){return 0;}
-        let hand=self.view.lots.iter().filter(|(_,l)|l.owner==self.view.id&&l.loose&&l.resource==name).map(|(_,l)|l.qty).sum::<i128>();
+        let hand=self.view.lots.iter().filter(|(_,l)|l.loose&&l.resource==name).map(|(_,l)|l.qty).sum::<i128>();
         hand.min((self.stock(g)-self.wants(g)).max(0))
     }
     fn pledged(&self,g:Good)->i128{
@@ -236,12 +236,23 @@ impl<'a> Belief<'a>{
 
     fn minutes(&self)->i64{self.parameters.stow_minutes}
 
+    pub(super) fn job_uses(&self,g:Good)->bool{
+        let Some(j)=self.recall.job.filter(|j|j.expires>self.view.minute) else{return false};
+        j.want==g||self.recipes.values().any(|r|r.outputs.iter().any(|o|o.resource==self.products.name(j.want))
+            &&r.inputs.iter().flatten().any(|o|o.items.contains(&self.items[self.products.name(g)].item)))
+    }
+
+    pub(super) fn stalled(&self,g:Good,spare:i128)->bool{
+        self.recall.stall.iter().chain(self.kin.iter().flat_map(|r|&r.stall)).any(|(k,n)|*k==g&&*n as i128>=spare)
+    }
+
     pub(super) fn deliver(&self)->Option<Plan>{
         let v=&self.view;
         self.residence?;
         let house=v.body.household.first()?;
         for (index,(key,l)) in v.lots.iter().enumerate(){
             if !l.for_home(v.id,&v.body,self.items,self.products){continue;}
+            if l.good.is_some_and(|g|self.job_uses(g)){continue;}
             let kept=v.lots[..index].iter().filter(|(_,p)|p.resource==l.resource&&p.loose&&p.owner==v.id&&p.place.is_none())
                 .map(|(_,p)|p.qty).sum::<i128>();
             let qty=l.qty-(self.surplus(&l.resource)-kept).max(0);
@@ -435,6 +446,7 @@ impl<'a> Belief<'a>{
             let bulk=self.view.lots.iter().filter(|(_,l)|l.place.is_none()&&l.loose&&l.resource==name).map(|(_,l)|l.qty).sum::<i128>();
             let short=qty-bulk.min(self.stock(key)-self.wants(key));
             if short<=0||self.unslowed(name,1)<1{continue;}
+            if let Some((step,_))=self.pickups(name,short,false){return Some(step);}
             if let Some((k,r,s))=self.craft.iter().find(|(_,r,s)|self.possible_recipe(r,*s,Some(key))){
                 if let Some((step,_))=self.produce(k,r,*s,name,None){return Some(step);}
             }else if let Some(step)=self.gather(name,short){return Some(step);}
@@ -466,7 +478,7 @@ impl<'a> Belief<'a>{
                 let food=!it.supply[&v.body.species].is_empty();
                 if !food&&(!open||!self.recall.orders.iter().any(|&(k,_,t)|k==g&&t.fresh(self.parameters,v.minute))){continue;}
                 let spare=self.surplus_of(g);
-                if spare<=0||self.recall.stall.iter().chain(self.kin.iter().flat_map(|r|&r.stall)).any(|(k,n)|*k==g&&*n as i128>=spare){continue;}
+                if spare<=0||self.stalled(g,spare){continue;}
                 let carried=v.lots.iter().any(|(_,l)|l.place.is_none()&&l.loose&&l.resource==name);
                 if carried{
                     if self.location==market{intent.stall.push((g,spare as i64));}
@@ -482,7 +494,7 @@ impl<'a> Belief<'a>{
         if !intent.stall.is_empty(){return None;}
         if home{return self.trips.iter().find(|t|t.place==self.home).map(Self::go);}
         if fetch.is_some(){return fetch;}
-        if felt{return None;}
+        if felt&&!broke{return None;}
         if let Some(step)=buy(){return Some(step);}
         let trip=journey?;
         if open&&self.visit(){return self.depart(trip,&[]);}

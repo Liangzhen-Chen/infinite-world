@@ -7,6 +7,9 @@ import {accountsOf,lotSpot,takePairOfMaterial,postStockTake,stockTakeRule} from 
 import {unslowedPieces} from '../../server-plugin/rules/travel/trip.mjs';
 import {conservationCheck} from '../../server-plugin/rules/economy/ledger-check.mjs';
 import {c} from './browser.mjs';
+import {lotFor,post} from '../../server-plugin/rules/economy/ledger.mjs';
+import {ruleValue} from '../../server-plugin/rules/load/registry.mjs';
+import {settleWants} from '../../server-plugin/rules/item/wear.mjs';
 
 export function settlement(js,move,cut,grain,visible){
   const {engine:e,state:s}=js;
@@ -74,6 +77,27 @@ export function settlement(js,move,cut,grain,visible){
     if(i===uses){
       assert.deepEqual(receipt,{qty:1-uses,asked:1,broken:1,spill:uses});
       console.log('JS-BROKEN',id,place,JSON.stringify(receipt));
+      const item=c.items[source.resource].item;
+      const need=()=>s.wants?.[id]?.[item];
+      assert.ok(need()>0);
+      const house=c.residents[id].body.household[0];
+      const home=c.residents[id].home;
+      const spot=c.inventory.filter(l=>l.owner===house&&l.place===home).map(l=>accountsOf(e,s,house)
+        .find(a=>a.key===l.key&&a.balance>0n)).filter(Boolean).map(a=>lotSpot(e,s,a.account)).find(Boolean);
+      const donor=c.inventory.find(l=>l.instance&&l.place&&l.resource===source.resource&&l.owner!==house&&
+        accountsOf(e,s,l.owner).some(a=>a.key===l.key&&a.balance>0n));
+      const piece=accountsOf(e,s,donor.owner).find(a=>a.key===donor.key&&a.balance>0n);
+      // 实物从另一户转入住处。本人仍在水源，不能凭后台交割知道补齐了。
+      write(t=>{
+        const dest=lotFor(e,s,{holder:house,resource:piece.resource,purpose:piece.purpose,spot,from:piece.account},t);
+        post(e,s,{legs:[{account:piece.account,delta:-1},{account:dest.account,delta:1,lot:{splitFrom:piece.key,spot:dest.spot}}],
+          reason:ruleValue(e.docData,'social','stow').reason,refs:{holder:id}},t);
+        settleWants(e,s,id,t);
+      });
+      assert.ok(need()>0);
+      move(id,home);
+      assert.equal(need(),undefined);
+      console.log('JS-REPLACED',id,source.resource);
     }else assert.deepEqual(receipt,{qty:1,asked:1});
   }
 }

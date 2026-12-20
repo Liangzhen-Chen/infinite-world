@@ -31,16 +31,21 @@ impl Wear{
 }
 
 impl Game{
+    // 只据本人所知的实物销账。挂着的求购与未交货的工单均不能填补缺口。
+    pub(crate) fn settle_wants(&mut self,c:&County,id:&str){
+        if self.actors()[id].recall.wants.is_empty(){return;}
+        let mut wants=std::mem::take(&mut self.recall_mut(id).wants);
+        wants.retain(|&(g,n)|self.known_count(c,id,c.products.name(g))<i128::from(n));
+        self.recall_mut(id).wants=wants;
+    }
+
     // 器具碎裂前只问本人知道的数量，家中的旧观察和家人口述均可能失效。
     fn known_count(&self,c:&County,id:&str,resource:&str)->i128{
         let v=self.local_goods(c,id);
         let g=c.products.id[resource];
-        let own=v.lots.iter().filter(|(_,l)|l.resource==resource).map(|(_,l)|l.qty).sum::<i128>();
-        let stored=v.recalled.iter().map(|(_,o)|{
-            o.stored.iter().filter(|l|l.spendable&&l.resource==resource).map(|l|l.balance).sum::<i128>()+
-                o.household.iter().filter(|(k,_)|*k==g).map(|(_,q)|q).sum::<i128>()
-        }).sum::<i128>();
-        own+stored+self.household(c,id).iter().flat_map(|r|&r.carried).filter(|(k,_)|*k==g).map(|(_,q)|q).sum::<i128>()
+        let mut total=0;
+        v.inventory(c,&self.household(c,id),|k,q|if g==k{total+=q;});
+        total
     }
 
     pub fn write_take(&mut self,c:&County,id:&str,leg:Leg)->Result<(i128,usize),Refusal>{

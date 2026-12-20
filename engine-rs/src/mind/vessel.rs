@@ -192,12 +192,14 @@ impl Belief<'_>{
         let v=&self.view;
         if self.residence!=Some(v.site){return None;}
         let mut lots=v.lots.iter().filter_map(|&(key,l)|{
-            if l.place.is_some()||l.owner!=v.id||!self.products.container[l.good?.0]{return None;}
-            if !l.loose&&l.holding.as_deref()!=self.parameters.stow["carryKind"].as_str(){return None;}
-            if l.loose{
-                let g=l.good?;
-                if self.recall.orders.iter().any(|&(k,_,t)|k==g&&t.fresh(self.parameters,v.minute))||
-                    !intent.drop_job&&self.recall.job.is_some_and(|o|o.want==g){return None;}
+            let g=l.good?;
+            if self.products.medium[g.0]||!l.can_put(v.id,self.parameters,self.products)
+                ||!intent.drop_job&&self.job_uses(g){return None;}
+            if l.loose&&self.items[&l.resource].trade{
+                let spare=self.surplus(&l.resource);
+                if spare>0&&!self.stalled(g,spare)&&
+                    (l.for_home(v.id,&v.body,self.items,self.products)||
+                     self.recall.orders.iter().any(|&(k,_,t)|k==g&&t.fresh(self.parameters,v.minute))){return None;}
             }
             Some((key.clone(),l.qty as i64))
         });

@@ -298,7 +298,7 @@ impl Belief<'_>{
         let (_,close)=self.hours;
         if self.recall.job.is_some()||v.offers.iter().any(|o|!o.mine&&!o.reply)||self.market_active||!self.recall.orders.is_empty(){
             if !self.routes_ready{return None;}
-            if !felt{
+            if may_earn{
                 if let Some((step,job))=self.work_order(){
                     intent.job=Some(job);
                     return Some(step);
@@ -338,17 +338,7 @@ impl Game{
             let kin=self.household(c,id);
             pantry.reserve(v.lots.len()+kin.iter().map(|k|k.carried.len()).sum::<usize>()+
                 v.recalled.iter().map(|(_,o)|o.stored.len()+o.household.len()).sum::<usize>());
-            let mut add=|g,q|pantry.push((g,q));
-            for (_,l) in &v.lots{
-                if let Some(g)=l.good{add(g,l.qty);}
-            }
-            for (_,o) in &v.recalled{
-                for l in o.stored.iter().filter(|l|l.spendable){
-                    if let Some(&g)=c.products.id.get(&l.resource){add(g,l.balance);}
-                }
-                for &(g,q) in &o.household{add(g,q);}
-            }
-            for k in &kin{for &(g,q) in &k.carried{add(g,q);}}
+            v.inventory(c,&kin,|g,q|pantry.push((g,q)));
             pantry.sort_unstable_by_key(|(g,_)|*g);
             pantry.dedup_by(|b,a|{
                 if b.0!=a.0{return false;}
@@ -386,7 +376,7 @@ impl Game{
         let mut craft=vec![];
         let job_offer=v.offers.iter().any(|o|!o.mine&&!o.busy&&!o.reply&&c.products.made[o.goods.want.0]);
         if job_offer&&a.recall.market==Some(a.location())||
-            (orders||open||job_offer)&&!v.body.needs.iter().any(|n|n.severity>0&&n.severity>=n.feel.unwrap_or(0)){
+            (orders||open||job_offer)&&(!payer||!v.body.needs.iter().any(|n|n.severity>0&&n.severity>=n.feel.unwrap_or(0))){
             for (name,r) in &c.recipes{
                 let Some(skill)=a.score(c,&r.skill,self.minute).1 else{continue;};
                 if c.parameters.craft_minutes(c.scale,r,skill,1).is_ok()&&r.outputs.iter().any(|o|work::yield_per_batch(&c.parameters,c.scale,r,skill,o.qty)>0){

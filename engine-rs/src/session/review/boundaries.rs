@@ -364,4 +364,26 @@ fn last_fill_loses_both_old_and_new_water_after_restore(){
         println!("BROKEN {id} {point} {f}");
     }
     assert_eq!(s.encode(&s.game,0).unwrap(),s.encode(&resume,0).unwrap());
+    for g in [&mut s.game,&mut resume]{
+        let &(good,n)=g.actors()[&id].recall.wants.first().unwrap();
+        assert!(n>0);
+        let product=c.products.name(good);
+        let home=g.actors()[&id].home.clone().unwrap();
+        let donor=c.residents.values().flat_map(|r|&r.body.household).filter(|h|*h!=&house).find_map(|h|{
+            g.ledger().held(h).find(|(_,l)|l.resource==product&&l.instance.is_some()&&l.place.is_some())
+                .map(|(k,_)|crate::ledger::Source::Lot(h.clone(),k.clone()))
+        }).unwrap();
+        g.post(c,&[crate::ledger::Leg{from:donor,resource:product.into(),qty:1,to:Some((house.clone(),Some(home.clone())))}]).unwrap();
+        g.settle_wants(c,&id);
+        assert!(g.actors()[&id].recall.wants.contains(&(good,n)));
+        let a=&g.actors()[&id];
+        let (dt,landing)=c.walk(a.site(),a.pos(),&home,g.minute,g.ledger().speed(c,&id,&a.body)).unwrap();
+        let end=g.minute+dt.max(1);
+        g.begin(c,&id,Action::Walk{place:home,landing},end).unwrap();
+        g.advance(c,end,Some(&id)).unwrap();
+        assert!(!g.actors()[&id].recall.wants.iter().any(|(k,_)|*k==good));
+        assert_eq!(g.ledger().opening_totals(c).unwrap(),initial);
+        g.verify_invariants(c).unwrap();
+    }
+    assert_eq!(s.encode(&s.game,0).unwrap(),s.encode(&resume,0).unwrap());
 }

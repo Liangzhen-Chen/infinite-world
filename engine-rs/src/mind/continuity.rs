@@ -19,6 +19,72 @@ fn open()->(County,Game,Day0){
 }
 
 #[test]
+fn unused_material_returns_home_with_no_weight_drift(){
+    use crate::ledger::Leg;
+    let (c,mut g,_)=open();
+    let id=c.residents.keys().find(|id|{
+        let a=&g.actors()[*id];
+        a.home.as_ref()==Some(a.site())&&!a.body.household.is_empty()&&a.activity().is_none()&&
+            g.ledger().carried(id).any(|l|c.items.get(&l.resource).is_some_and(|it|it.medium))
+    }).unwrap();
+    let house=g.actors()[id].body.household[0].clone();
+    let site=g.actors()[id].site().clone();
+    let species=&g.actors()[id].body.species;
+    let raw=c.sources.values().flatten().find(|r|!r.vessel&&c.items[&r.product].fits.is_empty()&&
+        c.items[&r.product].supply[species].is_empty()&&g.ledger().reserves()[&r.unit][&r.stock]>=3).unwrap();
+    let stock=|g:&Game|g.ledger().held(&house).filter(|(_,l)|l.resource==raw.product&&l.place.as_ref()==Some(&site))
+        .map(|(_,l)|l.qty).sum::<i128>();
+    let start=stock(&g);
+    let mass=g.ledger().mass(&c,id);
+    let coin=|g:&Game|g.ledger().carried(id).filter(|l|c.items.get(&l.resource).is_some_and(|it|it.medium)).map(|l|l.qty).sum::<i128>();
+    let money=coin(&g);
+    let total=g.ledger().opening_totals(&c).unwrap();
+    for n in 1..=3{
+        g.post(&c,&[Leg{from:Source::Field(raw.unit.clone(),raw.stock.clone()),resource:raw.product.clone(),qty:1,to:Some((id.clone(),None))}]).unwrap();
+        let loaded=g.ledger().mass(&c,id);
+        assert!(loaded>mass);
+        for stop in [true,false]{
+            let mut intent=work::Intent::default();
+            let Some(Plan::Start(action,dt))=g.projected(&c,id).unwrap().unload(&mut intent) else{panic!("no unload")};
+            let end=g.minute+dt;
+            g.begin_with(&c,id,action,end,intent.extra).unwrap();
+            assert_eq!(g.ledger().mass(&c,id),loaded);
+            if stop{
+                g.interrupt(&c,id).unwrap();
+                assert_eq!(g.ledger().mass(&c,id),loaded);
+            }else{
+                g.minute=end;
+                g.settle(&c,id).unwrap();
+            }
+        }
+        assert_eq!(stock(&g),start+n);
+        assert_eq!(coin(&g),money);
+        assert_eq!(g.ledger().mass(&c,id),mass);
+        assert_eq!(g.ledger().opening_totals(&c).unwrap(),total);
+        g.verify_invariants(&c).unwrap();
+    }
+}
+
+#[test]
+fn awake_controlled_actor_forgets_expired_observations_at_day_boundary(){
+    let (c,mut g,_)=open();
+    let id=&c.avatar;
+    let seen=g.actors()[id].observations.iter().find(|x|x.encounters==0).unwrap();
+    let site=seen.site;
+    let expiry=seen.minute+c.parameters.stability;
+    let end=(expiry/c.day+1)*c.day;
+    let remembers=|g:&Game|g.actors()[id].observations.iter().any(|o|o.site==site);
+    // 单独给日界钩子送入时刻，不让角色在这段时间里因缺水身亡或因睡眠刷新见闻。
+    g.minute=end-c.day;
+    g.daily_memory(&c);
+    assert!(remembers(&g));
+    g.minute=end;
+    g.daily_memory(&c);
+    assert!(!remembers(&g));
+    assert!(g.actors()[id].activity().is_none()&&!g.actors()[id].lost);
+}
+
+#[test]
 fn real_meals_wait_for_room_or_one_piece(){
     let (c,mut game,day)=open();
     let table=&rule(&day.rules,"body","stomach").unwrap()["emptying"];

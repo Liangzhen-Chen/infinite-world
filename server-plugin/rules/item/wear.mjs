@@ -6,7 +6,8 @@
 // 记下"本来有几件"（wants.<使用者>.<物品>），缺几件由读者按此刻自家存量现算（economy/trade-mind.mjs）。
 import { KernelError } from '../../kernel/errors.mjs';
 import { dim, dimOrNull } from '../../kernel/dimensions.mjs';
-import { kindOfEntity, readPath, writePath, setEntityProp } from '../../kernel/storage.mjs';
+import { kindOfEntity, readPath, writePath, setEntityProp, matchPaths, deleteMatch } from '../../kernel/storage.mjs';
+import { ownedCount } from '../economy/surplus.mjs';
 import { fixedUnits, fixedScale, fixedToNumber } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { LEDGER, accountsOf, countNumber, lotFor, openAccount, parseAccount, post } from '../economy/ledger.mjs';
@@ -25,6 +26,17 @@ const read = (engine, state, id, key) => dimOrNull(engine, state, kindOfEntity(e
 
 /** 实例批次的账户键前缀。 @param {WearEngine} engine @returns {string} */
 const lotPrefix = (engine) => String(Object(ruleValue(engine.docData, LEDGER, 'account')).instanceLotPrefix);
+
+/** 按本人知道的实存销掉补齐的缺件。未交付的挂单不算。 @param {WearEngine} engine @param {object} state @param {string} id @param {unknown} tx */
+export function settleWants(engine, state, id, tx) {
+  const pattern = engine.P.wants(id, id).pattern;
+  for (const { keys, value } of matchPaths(engine, state, pattern, { 0: id })) {
+    const item = String(keys[1]);
+    if (ownedCount(Object(engine), state, id, resourceOfItem(engine, item)) >= BigInt(Number(value))) {
+      deleteMatch(engine, state, pattern, engine.P.wants(id, item).segs, tx);
+    }
+  }
+}
 
 /**
  * 散货账户里分一件出来建实例：同一持有人、同一用途与资源，账本一笔挪到实例批次，随身开持有边。返回实例 id 与它的账户。

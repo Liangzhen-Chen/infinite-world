@@ -250,7 +250,8 @@ impl Ledger {
             lot.holding=None;
             lot.place.get_or_insert_with(||site.to_owned());
         }
-        self.goods.insert(corpse.to_owned(),goods);
+        if !goods.is_empty(){self.goods.insert(corpse.to_owned(),goods);}
+        self.changed(c,id,true);
         self.index_owner(id,true);
         self.index_owner(corpse,true);
         Ok(())
@@ -567,6 +568,7 @@ impl Ledger {
                         }
                         row.remove(key);
                     }
+                    if row.is_empty(){self.goods.remove(owner);}
                     self.changed(c,owner,packing);
                 }
                 Source::Field(unit,stock)=>{
@@ -695,6 +697,7 @@ impl Ledger {
             for (key,change) in edits{
                 if let Some(l)=change{row.insert(key,l);}else{row.remove(&key);}
             }
+            if row.is_empty(){self.goods.remove(owner);}
         }
         self.next = next;
         if !from_stock.is_empty()||!made.is_empty()||!out.is_empty(){self.revision+=1;}
