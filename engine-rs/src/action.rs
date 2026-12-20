@@ -41,6 +41,18 @@ impl County {
     }
 }
 
+impl Lot {
+    // 归户给家人吃用的散货才通知同户。放回工具、容器不改变食物候选。
+    pub(crate) fn for_home(&self,id:&str,body:&Body,items:&crate::body::Table<crate::data::Item>,products:&crate::index::Products)->bool{
+        if !self.loose||self.place.is_some()||self.owner!=id{return false;}
+        if let (Some(g),Some(food))=(self.good,products.nourishing.get(&body.species)){
+            return !products.vessel[g.0]&&!products.medium[g.0]&&food[g.0];
+        }
+        !products.needs_vessel(&self.resource)&&items.get(&self.resource)
+            .is_some_and(|it|!it.medium&&it.supply[&body.species].values().any(|&n|n>0))
+    }
+}
+
 impl SubjectiveView<'_> {
     pub fn portion(&self,c:&County,resource:&str,qty:i64)->Result<i64,Refusal>{
         self.body.intake(c,resource,qty,self.minute)

@@ -198,7 +198,7 @@ impl Belief<'_>{
         (self.recall.job.is_some()||!self.recall.orders.is_empty()||self.market_active)
             && !v.offers.iter().any(|o|o.mine&&o.reply)
             && !v.body.needs.iter().any(|n|n.severity>0&&n.severity>=n.feel.unwrap_or(0))
-            && (v.site!=self.home||!v.lots.iter().any(|(_,l)|work::for_home(v,l,self.items,self.products)))
+            && (v.site!=self.home||!v.lots.iter().any(|(_,l)|l.for_home(v.id,&v.body,self.items,self.products)))
     }
 
     fn evaluate(&self,intent:&mut work::Intent)->Option<Plan>{
@@ -316,7 +316,7 @@ impl Game{
         let mut pantry:Vec<(crate::index::Good,i128)>=Vec::new();
         // 第一次求购也要看家人的报告，不能等自己挂过单才计全户日需。
         let payer=v.lots.iter().any(|(_,l)|l.place.is_none()&&l.loose&&l.good.is_some_and(|g|c.products.medium[g.0]));
-        let kin=if commerce||payer||v.lots.iter().any(|(_,l)|work::for_home(&v,l,&c.items,&c.products)){
+        let kin=if commerce||payer||v.lots.iter().any(|(_,l)|l.for_home(id,&v.body,&c.items,&c.products)){
             let kin=self.household(c,id);
             pantry.reserve(v.lots.len()+kin.iter().map(|k|k.carried.len()).sum::<usize>()+
                 v.recalled.iter().map(|(_,o)|o.stored.len()+o.household.len()).sum::<usize>());
@@ -635,7 +635,7 @@ impl Game{
                     }
                 }
                 if belief.residence==Some(belief.view.site)&&belief.view.lots.iter().any(|(_,l)|
-                    work::for_home(&belief.view,l,&c.items,&c.products)){
+                    l.for_home(id,&belief.view.body,&c.items,&c.products)){
                     let b=&belief;
                     let stock:Vec<_>=b.pantry.iter().map(|&(g,n)|(b.products.name(g),n,b.surplus(b.products.name(g)))).collect();
                     let reports:Vec<_>=b.kin.iter().map(|r|(self.actors().name(r.id),r.seen.minute,&r.carried)).collect();

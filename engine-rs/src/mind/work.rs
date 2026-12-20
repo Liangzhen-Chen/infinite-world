@@ -1,4 +1,4 @@
-use super::{Action,Belief,Game,County,Plan,Trip,UNIT,ratio,ceiling,SubjectiveView,Table,Item};
+use super::{Action,Belief,Game,County,Plan,Trip,UNIT,ratio,ceiling};
 use crate::trade::Listing;
 use crate::{body::curve,data::{Direction,Recipe},index::{Good,Site},memory::{Order,Trace},trade::Quote};
 
@@ -27,16 +27,6 @@ impl Intent{
             if (deadly,s.qty)>(*was,old.qty){*was=deadly;*old=s;}
         }else{self.listings.push((deadly,s));}
     }
-}
-
-// forHome 排除的是 takePairs 中需要容器的取用产物。散装固体即使也能直接采集，
-// 仍要按家中余量决定归户。候选来自本人手边的可支配批次。
-pub(super) fn for_home(v:&SubjectiveView<'_>,lot:&crate::ledger::Lot,items:&Table<Item>,products:&crate::index::Products)->bool{
-    if !lot.loose||lot.place.is_some()||lot.owner!=v.id{return false;}
-    if let (Some(g),Some(food))=(lot.good,products.nourishing.get(&v.body.species)){
-        return !products.vessel[g.0]&&!products.medium[g.0]&&food[g.0];
-    }
-    !products.needs_vessel(&lot.resource)&&items.get(&lot.resource).is_some_and(|it|!it.medium&&it.supply[&v.body.species].values().any(|&n|n>0))
 }
 
 impl Order{
@@ -203,7 +193,7 @@ impl<'a> Belief<'a>{
         self.residence?;
         let house=v.body.household.first()?;
         for (index,(key,l)) in v.lots.iter().enumerate(){
-            if !for_home(v,l,self.items,self.products){continue;}
+            if !l.for_home(v.id,&v.body,self.items,self.products){continue;}
             let kept=v.lots[..index].iter().filter(|(_,p)|p.resource==l.resource&&p.loose&&p.owner==v.id&&p.place.is_none())
                 .map(|(_,p)|p.qty).sum::<i128>();
             let qty=l.qty-(self.surplus(&l.resource)-kept).max(0);

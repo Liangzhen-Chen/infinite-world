@@ -64,6 +64,7 @@ jobs:
           node --test tests/acceptance/chore-ci-typecheck/ci.test.mjs
       - run: node offline/opportunities.mjs
       - run: node offline/order.mjs
+      - run: node offline/parity.mjs
       - run: node offline/probe-order.mjs
       - run: node offline/check-household.mjs
       - run: node offline/compare-counter.mjs
