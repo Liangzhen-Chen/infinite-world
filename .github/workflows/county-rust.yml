@@ -24,6 +24,7 @@ permissions:
 
 jobs:
   grain:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -35,8 +36,9 @@ jobs:
           node-version: '24'
       - run: npm ci --prefix ..
       - run: node offline/day0.mjs
-      - run: node offline/grain.mjs
+      - run: node offline/grain.mjs npc_bs_022_4
   sample:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -51,10 +53,26 @@ jobs:
         shell: bash
       - run: |
           lscpu
-          IF_ENGINE=rust COUNTY_CENSUS=30,90,116 node offline/cloud.mjs --days 140 2>&1 | tee "$RUNNER_TEMP/140.log"
-          IF_ENGINE=rust COUNTY_PROFILE=1 node offline/cloud.mjs --days 140 2>&1 | grep -E '^(COUNTY |\{"phase")'
-          IF_ENGINE=rust COUNTY_TRACE=1 node offline/cloud.mjs --days 140 2>&1 | grep -E '^EXCHANGE .*"offer.accept"|^HARVEST |^\{"days"'
+          export IF_ENGINE=rust COUNTY_CENSUS=30,65,70,71,90,116
+          out="$RUNNER_TEMP/calibration"
+          mkdir -p "$out"
+          node offline/cloud.mjs --days 140 > "$out/185.log" 2>&1
+          members=$(node offline/check-provisions.mjs --members npc_bs_022_4)
+          COUNTY_TRACE=1 COUNTY_FOCUS="$members" node offline/cloud.mjs --days 140 2>&1 | grep -E '^(ESTATE |BALANCE |CREDIT |HARVEST |EXCHANGE |FOCUS |BID |\{"days")' > "$out/flow.log"
+          node offline/flow.mjs "$out/flow.log"
+          gzip "$out/flow.log"
+          for n in 175 210 270; do
+            sed -i -E '/"key": "homeProvisionDays"/{n;s/"orgkind_village": [0-9]+/"orgkind_village": '"$n"'/;}' ../world/rules/tables/worldgen.json
+            node offline/day0.mjs
+            node offline/cloud.mjs --days 140 > "$out/$n.log" 2>&1
+            grep '"census":' "$out/$n.log" | cut -c 1-220
+          done
         shell: bash
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: grain-evidence
+          path: ${{ runner.temp }}/calibration
   browser:
     if: github.event_name == 'workflow_dispatch' && inputs.capture_browser
     runs-on: ubuntu-latest

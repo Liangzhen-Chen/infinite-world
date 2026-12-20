@@ -157,7 +157,13 @@ function census(state,day){
       credited:state.ledger.regrowth[c.regrowth.flow.source]?.[r.unit]??0,points:[]};
     plot.points.push(point);
   }
-  log({census:day,live:live.length,lost:deaths.length,active:active.length,busy:active.filter(([,a])=>a.activity!==null).length,
+  const byKind={};
+  for(const [id,a] of residents){
+    const kind=c.residents[id].settlement;
+    const totals=byKind[kind]??={live:0,lost:0};
+    totals[a.lost?'lost':'live']++;
+  }
+  log({census:day,byKind,live:live.length,lost:deaths.length,active:active.length,busy:active.filter(([,a])=>a.activity!==null).length,
     scheduled:active.filter(([,a])=>a.wake!==null).length,causes,firstDeath:deaths[0],lastDeath:deaths.at(-1),symptoms,initial,remaining,food,restricted,source});
   return {live:live.length,lost:deaths.length,causes};
 }

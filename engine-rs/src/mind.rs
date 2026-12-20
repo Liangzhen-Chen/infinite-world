@@ -613,7 +613,8 @@ impl Game{
                     "tried":tried,"goal":intent.goal,"job":intent.job,"orders":b.recall.orders,
                     "marks":next,"gastric":gastric,"room":b.room,"pending":self.waiting(id),"lots":lots,"pantry":pantry,
                     "courses":courses,"days":b.recall.buffer,"bids":bids,"observed":b.recall.market_evidence(&c.parameters,self.minute),
-                    "offers":v.offers.iter().map(|o|(o.id,o.give,o.qty,o.want,o.want_qty,o.busy,o.answerable)).collect::<Vec<_>>() }));
+                    "market":b.recall.market.map(|m|c.geo.name(m)),
+                    "offers":v.offers.iter().map(|o|(o.id,o.give,o.qty,o.want,o.want_qty,o.busy,o.answerable,o.reason,o.cannot)).collect::<Vec<_>>() }));
             }
             if self.metrics.trace.is_some(){
                 // 仅记录本次感知和自述。离家后不能从真实家户账倒填此前记忆。

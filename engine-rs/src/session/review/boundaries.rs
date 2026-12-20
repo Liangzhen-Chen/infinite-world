@@ -229,3 +229,75 @@ fn hearing_a_counter_settles_the_meal_before_saving_shared_work(){
         assert_eq!(s.game.step(&s.data,1)["result"],"ok");
     }
 }
+
+#[test]
+fn busy_maker_refuses_trade_and_heavier_pack_cannot_erase_finished_work(){
+    use crate::ledger::{Leg,Source};
+    let mut s=session();
+    let sample=order();
+    let buyer=sample["buyer"].as_str().unwrap();
+    let seller=sample["seller"].as_str().unwrap();
+    let coin=sample["coin"].as_str().unwrap();
+    s.configure(&json!({"seats":s.data.residents.keys().collect::<Vec<_>>()})).unwrap();
+    let c=&s.data;
+    let initial=s.game.ledger().opening_totals(c).unwrap();
+    let a=&s.game.actors()[buyer];
+    let site=c.places.iter().find(|(site,p)|!p.targets.is_empty()&&
+        c.walk(a.site(),a.pos(),site,s.game.minute,a.body.speed).is_ok()&&
+        c.geo.nearby[c.geo.by_name[*site].0].iter().any(|&t|{
+            let (_,r)=c.geo.source(t);
+            !r.vessel&&s.game.limit(c,buyer,r).is_ok_and(|q|q>1)
+        })).unwrap().0.clone();
+    // 先取走真实家中一批有分量的货物，与同户买主走到同一取用点。
+    let house=&s.game.actors()[seller].body.household[0];
+    let (key,lot)=s.game.ledger().held(house).filter(|(_,l)|l.loose&&l.spendable&&l.place.as_ref()==Some(a.site())&&
+        c.items.get(&l.resource).is_some_and(|i|i.trade&&i.mass>0&&!i.medium)&&!c.products.needs_vessel(&l.resource))
+        .max_by_key(|(_,l)|l.qty*c.items[&l.resource].mass as i128).unwrap();
+    let resource=lot.resource.clone();
+    let (holder,key)=(house.clone(),key.clone());
+    let mass=c.items[&resource].mass as i128;
+    let mut post=bid(&s,buyer,coin,&resource);
+    let qty=1+a.motion(c,&a.body).unslowed(&c.parameters.speed,c.scale,
+        s.game.ledger().mass(c,buyer),mass as i64,lot.qty) as i64;
+    stow(&mut s,seller,Direction::Pick,&holder,&key,qty);
+    for id in [seller,buyer]{go(&mut s,id,&site);}
+    let c=&s.data;
+    let (point,r)=c.geo.nearby[s.game.actors()[buyer].location().0].iter().map(|&t|c.geo.source(t))
+        .find(|(_,r)|!r.vessel&&s.game.limit(c,buyer,r).is_ok()).unwrap();
+    let method=c.parameters.methods.iter().find(|(_,m)|m.kinds.contains(&r.kind)).unwrap().0;
+    post.numbers.insert("wantQty".into(),qty);
+    s.game.trade(c,buyer,"offer.post",&post).unwrap();
+    let mut accept=Selection::default();
+    accept.targets.insert("offer".into(),s.game.offers().keys().next().unwrap().clone());
+    let duration=60;
+    let asked=s.game.harvest(c,buyer,point,&r.stock,method,duration).unwrap().qty as i64;
+    let end=s.game.minute+duration;
+    let work=Action::Work{point:point.into(),stock:r.stock.clone(),method:method.clone(),asked};
+    let field=|g:&Game|g.ledger().reserves()[&r.unit][&r.stock];
+    let ground=|g:&Game|g.ledger().held(buyer).filter(|(_,l)|l.resource==r.product&&l.place.as_ref()==Some(&site)).map(|(_,l)|l.qty).sum::<i128>();
+    let before=(field(&s.game),ground(&s.game));
+    let mut free=s.restore(&s.encode(&s.game,0).unwrap()).unwrap();
+    free.trade(c,seller,"offer.accept",&accept).unwrap();
+    s.game.begin(c,buyer,work,end).unwrap();
+    s.game.advance(c,end-duration/2,None).unwrap();
+    assert_eq!(s.game.trade(c,seller,"offer.accept",&accept),Err("why_maker_busy"));
+    // 忙时真实应单被拦。另以同一笔实物转账验证在途负重变化，不解除忙碌限制。
+    let goods=s.game.payment(seller,&resource,qty).unwrap();
+    s.game.post(c,&[Leg{from:Source::Lot(seller.into(),goods),resource,qty:qty.into(),to:Some((buyer.into(),None))}]).unwrap();
+    assert_eq!(s.game.limit(c,buyer,r),Err("why_too_heavy"));
+    let mut resume=s.restore(&s.encode(&s.game,0).unwrap()).unwrap();
+    let mut cut=s.restore(&s.encode(&s.game,0).unwrap()).unwrap();
+    let facts=cut.interrupt(c,buyer).unwrap();
+    assert_eq!(facts["ground"],asked/2);
+    assert_eq!(ground(&cut)-before.1,i128::from(asked/2));
+    for g in [&mut s.game,&mut resume]{
+        let facts=g.advance(c,end,Some(buyer)).unwrap();
+        assert_eq!(facts,json!({"asked":asked,"ground":asked,"qty":0}));
+        assert_eq!(before.0-field(g),i128::from(asked));
+        assert_eq!(ground(g)-before.1,i128::from(asked));
+        assert_eq!(g.ledger().opening_totals(c).unwrap(),initial);
+        g.verify_invariants(c).unwrap();
+    }
+    assert_eq!(s.encode(&s.game,0).unwrap(),s.encode(&resume,0).unwrap());
+    println!("GROUND {buyer} {site} {asked} in {duration} minutes");
+}

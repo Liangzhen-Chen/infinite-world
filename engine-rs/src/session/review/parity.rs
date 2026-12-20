@@ -378,3 +378,55 @@ fn local_calendar_and_terrain_match_js(){
         }
     }
 }
+
+#[test]
+fn returning_tools_and_containers_does_not_wake_kin_and_notes_follow_each_piece(){
+    let mut s=session();
+    let ex=order();
+    let maker=ex["seller"].as_str().unwrap();
+    let peer=ex["buyer"].as_str().unwrap();
+    let case=oracle();
+    let house=case["house"].as_str().unwrap();
+    start(&mut s,&[maker,peer]);
+    let menu=s.game.menu(&s.data,&[],Some(maker));
+    let pick=menu.rows.iter().find(|r|r["direction"]==json!(Direction::Pick)).unwrap();
+    let mut goods=Vec::new();
+    for (i,(owner,key)) in menu.keys[pick["act"].as_str().unwrap()].iter().enumerate(){
+        if owner!=house{continue;}
+        let l=&s.game.ledger().goods()[owner][key];
+        let item=&s.data.items[&l.resource];
+        if !item.trade||item.medium||!item.supply[&s.game.actors()[maker].body.species].is_empty(){continue;}
+        let wear=l.wear.map(|w|w.0 as f64/s.data.scale as f64);
+        assert_eq!(pick["notes"]["goods"][i]["durability"],json!(wear));
+        goods.push((key.clone(),l.resource.clone(),wear,!item.fits.is_empty()));
+    }
+    assert!(goods.iter().any(|g|!g.3));
+    assert!(goods.iter().any(|a|a.3&&a.2.is_some()&&goods.iter().any(|b|b.1==a.1&&b.2!=a.2)));
+    for (key,_,_,_) in &goods{stow(&mut s,maker,Direction::Pick,house,key,1);}
+    let c=&s.data;
+    let menu=s.game.menu(c,&[],Some(maker));
+    let mut put=Vec::new();
+    for row in &menu.rows{
+        let Some(keys)=menu.keys.get(row["act"].as_str().unwrap()) else{continue};
+        for (i,(holder,key)) in keys.iter().enumerate(){
+            let l=&s.game.ledger().goods()[holder][key];
+            if holder!=maker||!goods.iter().any(|g|g.1==l.resource){continue;}
+            assert_eq!(row["notes"]["goods"][i]["durability"],json!(l.wear.map(|w|w.0 as f64/c.scale as f64)));
+            if row["direction"]==json!(Direction::Put){put.push(key.clone());}
+        }
+    }
+    assert!(put.len()>=goods.len());
+    s.game.seats.remove(peer);
+    s.game.resume_resident(peer,c.residents[peer].since,&c.parameters.seat);
+    s.game.metrics.trace=Some(vec![]);
+    for key in put{
+        let end=s.game.minute+c.parameters.stow_minutes;
+        let give=Action::Stow{direction:Direction::Put,owner:maker.into(),key,qty:1,to:Some(house.into())};
+        s.game.begin(c,maker,give,end).unwrap();
+        s.game.advance(c,end,Some(maker)).unwrap();
+        assert_eq!(s.game.actors()[peer].alarm_time(),None);
+        assert!(s.game.actors()[peer].activity().is_none());
+        assert!(!s.game.metrics.trace.as_ref().unwrap().iter().any(|r|r[1]==peer));
+    }
+    s.game.verify_invariants(c).unwrap();
+}

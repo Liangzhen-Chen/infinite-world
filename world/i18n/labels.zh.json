@@ -1,8 +1,16 @@
 {
- "atlas_restart": {"label": "重新开局"},
- "atlas_backup": {"label": "导入备份存档"},
- "atlas_spill": {"label": "洒失"},
- "atlas_broken": {"label": "容器碎裂件数"},
+ "atlas_restart": {
+  "label": "重新开局"
+ },
+ "atlas_backup": {
+  "label": "导入备份存档"
+ },
+ "atlas_spill": {
+  "label": "洒失"
+ },
+ "atlas_broken": {
+  "label": "容器碎裂件数"
+ },
  "atlas_ground": {"label": "落在脚下"},
  "atlas_street": {
   "label": "街景"

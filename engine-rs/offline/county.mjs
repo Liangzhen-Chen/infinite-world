@@ -181,7 +181,7 @@ export function county(game, opening) {
     return emptyCurrencies.length ? { emptyCurrencies } : {};
   };
   const residents = map(Object.keys(s.minds), id => ({
-    ...emptyAccounts(id), calendar:calendarFrom(e,s,id),
+    ...emptyAccounts(id), settlement:e.registry.tables.get('org').rows[town(e.registry.tables.get('person').rows[id].homePlace)]?.orgKind, calendar:calendarFrom(e,s,id),
     body: person(s, id), place: placeOf(e, s, id), home: homePlaceOf(e, s, id),
     wants: matchPaths(e, s, e.P.wants(id, id).pattern, { 0: id }).map(({keys,value}) => [keys[1], safe(value)]),
     buffer: safe(bufferDays8(e, s, id)), market: marketOf(e, s, id),
