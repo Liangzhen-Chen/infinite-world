@@ -23,14 +23,28 @@ impl Game{
 
     // 与 observer.onHanded 同步。归户真正落账后，在场家人忘掉此处扑空，
     // 不刷新亲历时间、成败次数。只有食物入账才通知同户在场的空闲居民。
-    pub fn handed(&mut self,c:&County,giver:&str,house:&str,delivery:bool){
+    pub(super) fn delivery_audience(&self,c:&County,i:Person,action:&Action)->Vec<(Person,Option<i64>)>{
+        let Action::Stow{to:Some(house),owner,key,..}=action else{return Vec::new()};
+        let a=&self.actors[i];
+        if !a.body.household.contains(house)||!self.ledger.goods().get(owner).and_then(|r|r.get(key))
+            .is_some_and(|lot|lot.for_home(self.actors.name(i),&a.body,&c.items,&c.products)){return Vec::new();}
+        self.family_here(i).filter_map(|peer|{
+            let b=&self.actors[peer];
+            (peer!=i&&!b.lost&&b.autonomous.is_some()&&b.activity.is_none()
+                &&b.wake.is_none_or(|at|at>self.minute)&&b.body.household.contains(house))
+                .then_some((peer,b.wake))
+        }).collect()
+    }
+
+    pub(crate) fn handed(&mut self,c:&County,giver:&str,house:&str,audience:&[(Person,Option<i64>)]){
         let mut notified=Vec::new();
         let site=self.actors[giver].location;
         for id in &self.occupants[c.geo.name(site)]{
             if id==giver{continue;}
+            let peer=self.actors.id(id);
             let a=self.actors.get_mut(id).unwrap();
             if a.lost||!a.body.household.iter().any(|h|h==house){continue;}
-            if delivery{notified.push(id.clone());}
+            if audience.contains(&(peer,a.wake)){notified.push(id.clone());}
             for t in &mut a.trials{
                 if t.site==site&&t.stuck.is_some()&&t.seen.fresh(&c.parameters,self.minute){t.stuck=None;}
             }

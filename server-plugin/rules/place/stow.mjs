@@ -26,7 +26,7 @@ import { kindOfEntity } from '../../kernel/storage.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { PHASE } from '../../kernel/transaction.mjs';
 import { possible, registerPrimitiveWriter } from '../load/primitive-writers.mjs';
-import { notifyHanded } from '../lifecycle/terminate.mjs';
+import { notifyHanded, prepareHanded } from '../lifecycle/terminate.mjs';
 import { awake, can, terminated } from '../body/action-capacity.mjs';
 import { outfitRule } from '../social/outfit.mjs';
 import { SOCIAL, holdingsOf, holdersOf, openHolding, closeHolding, containingKinds } from '../social/holdings.mjs';
@@ -250,15 +250,18 @@ function moveLot(engine, state, p, lot, tx) {
   write(engine, state, { legs: [{ account: lot.account, delta: -lot.qty }, { account: landing.account, delta: lot.qty, lot: { splitFrom: lot.key, spot: landing.spot } }], reason: p.reason, refs }, tx);
 }
 
+/** @param {StowPlan} p */
+const delivery = (p) => ({ giver: p.actor, owner: p.owner, resource: p.resource, account: p.account });
+
 /**
  * 写入一份计划：先挪货（容器连同盛着的），再动持有边。
- * @param {StowEngine} engine @param {object} state @param {StowPlan} p @param {unknown} tx
+ * @param {StowEngine} engine @param {object} state @param {StowPlan} p @param {unknown} tx @param {unknown} held
  */
-function writePlan(engine, state, p, tx) {
+function writePlan(engine, state, p, tx, held) {
   // 穿脱只换持有边，批次不动。
   if (p.move) for (const lot of [p, ...p.contents]) moveLot(engine, state, p, lot, tx);
   // 货落到别人名下了：知会各域（如在场的那一户人当面看见，lifecycle/terminate.mjs#notifyHanded）。
-  if (p.move && p.owner !== p.actor) notifyHanded(engine, state, { giver: p.actor, owner: p.owner, resource: p.resource, account: p.account }, tx);
+  if (p.move && p.owner !== p.actor) notifyHanded(engine, state, delivery(p), tx, held);
   if (p.closeEdge !== null) closeHolding(engine, state, p.closeEdge, tx);
   if (p.openCarry !== null) openHolding(engine, state, { kind: p.openCarry.kind, holder: p.actor, subject: p.openCarry.subject, terms: {} }, tx);
 }
@@ -272,14 +275,16 @@ export function stowable(engine, state, effect) {
   return possible(() => planStow(engine, state, effect)) !== null;
 }
 
-/** stow 的写者（见文件头）。 @param {StowEngine} engine @param {object} state @param {Record<string, unknown>} effect @param {{phase: string}} ctx */
+/** stow 的写者（见文件头）。 @param {StowEngine} engine @param {object} state @param {Record<string, unknown>} effect @param {{phase: string, held?: unknown}} ctx */
 export function stowWriter(engine, state, effect, ctx) {
   const settling = ctx.phase === PHASE.settle;
-  planStow(engine, state, effect, settling);
+  const initial = planStow(engine, state, effect, settling);
+  const hold = !settling && initial.move && initial.owner !== initial.actor ? prepareHanded(engine, state, delivery(initial)) : ctx.held;
   return {
+    hold,
     write: (/** @type {unknown} */ tx) => {
       const p = planStow(engine, state, effect, settling);
-      writePlan(engine, state, p, tx);
+      writePlan(engine, state, p, tx, hold);
       return { qty: countNumber(p.qty), asked: countNumber(qtyOf(effect.qty) ?? p.qty) };
     },
   };

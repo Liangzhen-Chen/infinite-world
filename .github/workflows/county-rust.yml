@@ -23,65 +23,6 @@ permissions:
   contents: read
 
 jobs:
-  compare:
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        mode: [prior-wake, prior-work, split, split-prior-wake, prior-both]
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - run: npm ci
-      - name: 独立复盘前 45 日，隔离交付通知和接单方案
-        env:
-          MODE: ${{ matrix.mode }}
-        run: |
-          set -eu
-          cd server-plugin/rules
-          case "$MODE" in
-            prior-both|prior-wake|split-prior-wake)
-              git restore --source=02c8a2d00 act/mind.mjs load/domains.mjs
-              if [[ "$MODE" == split-* ]]; then sed -i 's/work\.effects/work.next/g' act/mind.mjs; fi ;;
-            prior-work) git restore --source=8345fe317 act/mind.mjs ;;
-          esac
-          case "$MODE" in
-            prior-both|prior-work) git restore --source=02c8a2d00 act/work-mind.mjs ;;
-            prior-wake) git restore --source=8345fe317 act/work-mind.mjs ;;
-          esac
-          cd ../..
-          node --input-type=module <<'JS'
-          import {openWorld,dead,severity} from './tests/support/alive1-world.mjs';
-          import {testTempRoot} from './tests/accept/temp-root.mjs';
-          import {lifeStageOf} from './server-plugin/rules/body/body.mjs';
-          import {vocabEntry} from './server-plugin/rules/economy/ledger.mjs';
-          import {conservationCheck} from './server-plugin/rules/economy/ledger-check.mjs';
-          import assert from 'node:assert/strict';
-          const {g,residents}=await openWorld(testTempRoot('compare-'));
-          const kids=new Set(residents.filter(id=>!vocabEntry(g.engine,'life_stage',lifeStageOf(g.engine,g.state,id)).adult));
-          let k=0,a=0;
-          for(let day=1;day<=45;day++){
-            assert.equal(g.advance(1440).ok,true);
-            assert.deepEqual(conservationCheck(g.engine,g.state),[]);
-            for(const id of residents)if(!dead(g,id)&&severity(g,id,'status_salt_deficit')>=.5){if(kids.has(id))k++;else a++;}
-            const broken=Object.values(g.state.created).filter(e=>e.template==='item_clay_pot'&&e.props?.durability===0).length;
-            console.log('DAILY',process.env.MODE,day,k,a,k/(kids.size*day),a/((residents.length-kids.size)*day),broken,g.state.tradeOffers?.offers?.length);
-          }
-          JS
-  targets:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - run: npm ci
-      - run: node --test tests/kernel/{s1-3a-act,play1-stable-wire,econ-pot-chain-rules}.test.mjs
-
   browser:
     if: github.event_name == 'workflow_dispatch' && inputs.capture_browser
     runs-on: ubuntu-latest

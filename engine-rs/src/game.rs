@@ -44,6 +44,9 @@ pub struct Activity {
     pub action: Action,
     #[serde(default,skip_serializing_if="Vec::is_empty")]
     pub extra:Vec<(String,i64)>,
+    // 开工当时在场且空闲的家人和原有决策时刻。中断时一起撤去。
+    #[serde(default,skip_serializing_if="Vec::is_empty")]
+    pub(crate) audience:Vec<(Person,Option<i64>)>,
     // 细格段只执行一个完整调度步，结算后不留路线副本。
     #[serde(skip)]
     pub(crate) precise:Option<WalkFraction>,
@@ -397,6 +400,7 @@ impl Game {
             if matches!(action,Action::Walk{..}){self.meet(c,id);}
         }
         let i=self.actors.id(id);
+        let audience=self.delivery_audience(c,i,&action);
         self.cancel_wake(i);
         let actor=&mut self.actors[i];
         if matches!(action,Action::Sleep) {
@@ -413,7 +417,7 @@ impl Game {
             Action::Craft{..}=>{self.metrics.craft+=1;}
             _=>{}
         }
-        actor.activity=Some(Activity{started:self.minute,due:end,action,extra,precise});
+        actor.activity=Some(Activity{started:self.minute,due:end,action,extra,precise,audience});
         self.track(i);
         if leaving {self.withdraw(id);}
         Ok(())

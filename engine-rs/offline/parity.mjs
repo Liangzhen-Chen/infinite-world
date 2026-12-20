@@ -4,23 +4,79 @@ import {readFileSync,writeFileSync} from 'node:fs';
 import {Router} from 'express';
 import {init} from '../../server-plugin/index.mjs';
 import {readPath} from '../../server-plugin/kernel/storage.mjs';
-import {admitProposal,runTransaction} from '../../server-plugin/kernel/transaction.mjs';
+import {admitProposal,runTransaction,PHASE} from '../../server-plugin/kernel/transaction.mjs';
 import {dim} from '../../server-plugin/kernel/dimensions.mjs';
 import {workInputs} from '../../server-plugin/rules/body/work.mjs';
 import {ruleValue} from '../../server-plugin/rules/load/registry.mjs';
-import {fixedUnits} from '../../server-plugin/kernel/det-math.mjs';
+import {fixedUnits,fixedScale} from '../../server-plugin/kernel/det-math.mjs';
 import {growthTick} from '../../server-plugin/rules/place/regrowth.mjs';
 import {advanceCeiling,drawHere,drawnAt,heapAvailable,sourceHere} from '../../server-plugin/rules/place/resource-field.mjs';
+import {cancelWakes} from '../../server-plugin/rules/act/mind.mjs';
+import {stowable} from '../../server-plugin/rules/place/stow.mjs';
 import {atHand} from '../../server-plugin/rules/place/reach.mjs';
-import {accountsOf,stockTakeRule,stockTakeAvailable,postStockTake,takePairOfMaterial,lotSpot} from '../../server-plugin/rules/economy/ledger.mjs';
+import {accountsOf,takePairs,stockTakeRule,stockTakeAvailable,postStockTake,takePairOfMaterial,lotSpot} from '../../server-plugin/rules/economy/ledger.mjs';
 import {conservationCheck} from '../../server-plugin/rules/economy/ledger-check.mjs';
 import {yearLengthDays} from '../../server-plugin/rules/time_env/calendar.mjs';
 import {addStatus,setSeverity,stageFloors8} from '../../server-plugin/rules/status/status.mjs';
 import {skillValue} from '../../server-plugin/rules/skill/skill.mjs';
-import {craftCost} from '../../server-plugin/rules/item/craft.mjs';
-import {pickDirection,putDirection} from '../../server-plugin/rules/act/work-mind.mjs';
+import {craftCost,craftWriter} from '../../server-plugin/rules/item/craft.mjs';
+import {postOffer,cancelOffer,intoHand} from '../../server-plugin/rules/economy/offers.mjs';
+import {sellSurplus} from '../../server-plugin/rules/economy/trade-mind.mjs';
+import {needCourses} from '../../server-plugin/rules/status/need.mjs';
+import {pickDirection,putDirection,workStep} from '../../server-plugin/rules/act/work-mind.mjs';
 import {resolveIntent} from '../../server-plugin/rules/act/resolve.mjs';
 import {c,opening} from './browser.mjs';
+
+// 开局住处抽真实家户，区分可补给的散货、容器和普通非食物。只对交付当刻在场的空闲家人排决策。
+async function checkDeliveries(){
+  const g=await init(Router());
+  const {engine:e,state:s}=g;
+  ok(g.act({act:opening.act,slots:{species:0,origin:0,place:0,lodge}}));
+  const cases=new Map();
+  const families=new Map();
+  for(const [id,r] of Object.entries(c.residents)){
+    for(const h of r.body.household){
+      if(!families.has(h))families.set(h,[]);
+      families.get(h).push(id);
+    }
+  }
+  for(const lot of c.inventory){
+    const item=c.items[lot.resource];
+    if(!item?.trade||!lot.spendable||cases.has(lot.resource)||takePairs(e).some(p=>p.product===lot.resource))continue;
+    const house=c.residents[lot.owner]?.body.household[0]??lot.owner;
+    const family=families.get(house);
+    if(!family||family.length<2)continue;
+    const actor=lot.owner===house?family[0]:lot.owner;
+    const site=c.residents[actor].place;
+    const peer=family.find(x=>x!==actor&&c.residents[x].place===site);
+    if(!peer||lot.place!==null&&lot.place!==site)continue;
+    const move=(direction,account,to)=>({op:'stow',actor,direction,account,qty:1,...(to?{to}:{})});
+    if(lot.place!==null){
+      const source=accountsOf(e,s,lot.owner).find(x=>x.key===lot.key&&x.resource===lot.resource&&x.balance>0n);
+      if(!source)continue;
+      const pick=move(pickDirection(e),source.account);
+      if(!stowable(e,s,pick))continue;
+      ok(g.submitProposal({effects:[pick]}));
+    }
+    const own=accountsOf(e,s,actor).find(x=>x.resource===lot.resource&&x.balance>0n&&lotSpot(e,s,x.account)===null&&stowable(e,s,move(putDirection(e),x.account,house)));
+    if(!own)continue;
+    const put=move(putDirection(e),own.account,house);
+    cancelWakes(e,s,[peer]);
+    const wake=()=>readPath(s,e.P.minds_wake(peer));
+    assert.equal(wake(),undefined);
+    admitProposal(e,s,{effects:[put]},actor);
+    assert.equal(wake(),undefined);
+    ok(g.submitProposal({effects:[put]}));
+    const expected=lot.loose&&!item.medium&&Object.values(item.supply[c.residents[actor].body.species]).some(x=>x>0);
+    assert.equal(wake(),expected?s.clock.minute:undefined,lot.resource);
+    cases.set(lot.resource,{expected,container:Object.keys(item.fits).length>0});
+  }
+  console.log('JS-DELIVERIES',JSON.stringify(Object.fromEntries(cases)));
+  assert.ok([...cases.values()].filter(x=>x.expected).length>=2);
+  assert.ok([...cases.values()].some(x=>!x.expected&&x.container));
+  assert.ok([...cases.values()].some(x=>!x.expected&&!x.container));
+  assert.deepEqual(conservationCheck(e,s),[]);
+}
 
 const js=await init(Router());
 const {engine:e,state:s}=js;
@@ -28,7 +84,8 @@ const lodge=opening.slots.lodge.indexOf(c.homes[opening.slots.place[0]][0]);
 const ok=r=>assert.equal(r.ok,true,JSON.stringify(r,(_,v)=>typeof v==='bigint'?String(v):v));
 ok(js.act({act:opening.act,slots:{species:0,origin:0,place:0,lodge}}));
 const tx=f=>ok(runTransaction(e,s,f));
-const {seller,buyer,recipe,home}=JSON.parse(readFileSync('target/day0/order.json'));
+await checkDeliveries();
+const {seller,buyer,recipe,home,want,coin,qty:payment}=JSON.parse(readFileSync('target/day0/order.json'));
 const cost=(id,name,n)=>craftCost(e,name,skillValue(e,s,id,c.recipes[name].skill).value,n);
 const limit=advanceCeiling(e,'craft');
 assert.equal(limit,advanceCeiling(e,'take'));
@@ -89,6 +146,59 @@ ok(js.submitProposal(meal));
 assert.equal(sum(),beforeMeal-1n);
 console.log('JS-HOUSE',seller,buyer,house,raw.resource,'shared, consumed, unauthorized refused');
 console.log('JS-WORK',limit,recipe,cost(seller,recipe,batches).minutes,point,method,'limits enforced');
+
+// 真挂单。整单大于单趟，单趟按上限开工。这里只隔离核对写者和接单决策，时钟推进另由 Rust 覆盖。
+move(seller,station);
+move(buyer,station);
+const pay=accountsOf(e,s,buyer).find(l=>l.resource===coin&&l.balance>=payment&&lotSpot(e,s,l.account)===null);
+const first=cost(seller,recipe,batches-1);
+const last=cost(seller,recipe,1);
+const wanted=Number(first.outputs.find(x=>x.item===c.items[want].item).expected/fixedScale())+1;
+const minutes=first.minutes+last.minutes;
+const demand=duration=>{
+  let offer;
+  tx(t=>{offer=postOffer(e,s,{from:pay.account,qty:payment,wantTo:intoHand(e,s,buyer,want,pay.purpose,t),
+    wantQty:wanted,expiresAtMinute:s.clock.minute+duration},t);});
+  return offer;
+};
+const courses=()=>needCourses(e,s,seller,s.clock.minute);
+const choose=job=>workStep(e,s,seller,job,courses(),s.clock.minute);
+const late=demand(minutes);
+assert.equal(choose(null),null);
+tx(t=>cancelOffer(e,s,{offer:late.id,by:buyer},t));
+const order=demand(minutes+1);
+const quote=choose(null);
+assert.equal(quote?.offer,order.id);
+assert.equal(quote.minutes,minutes);
+assert.equal(quote.effects[0].batches,batches);
+assert.throws(()=>admit(quote.effects[0]),error=>error.fields?.reason==='why_too_long'&&error.fields.limit===limit);
+const count=id=>accountsOf(e,s,id).filter(l=>l.resource===want&&lotSpot(e,s,l.account)===null).reduce((n,l)=>n+Number(l.balance),0);
+const received=count(buyer);
+const trips=[];
+for(let step=quote;count(seller)<wanted;step=choose(step.job)){
+  assert.equal(step?.offer,order.id);
+  assert.equal(step.job.want.qty,BigInt(wanted));
+  assert.equal(step.next.length,1);
+  const [effect]=step.next;
+  assert.equal(effect.op,'craft');
+  assert.equal(effect.maxMinutes,limit);
+  admit(effect);
+  const ctx={phase:PHASE.admit,start:s.clock.minute};
+  const plan=craftWriter(e,s,effect,ctx);
+  assert.ok(plan.advanceMinutes>0&&plan.advanceMinutes<=limit);
+  trips.push({batches:effect.batches,minutes:plan.advanceMinutes,skill:Number(fixedUnits(plan.hold)),missing:wanted-count(seller)});
+  const previous=count(seller);
+  tx(t=>craftWriter(e,s,effect,{...ctx,phase:PHASE.settle,held:plan.hold}).write(t));
+  assert.ok(count(seller)>previous);
+  if(count(seller)>=wanted)break;
+  assert.deepEqual(sellSurplus(e,s,seller,s.clock.minute,()=>atHand(e,s,seller),courses()),[]);
+}
+assert.deepEqual(trips.map(x=>x.batches),[batches-1,1]);
+assert.deepEqual(sellSurplus(e,s,seller,s.clock.minute,()=>atHand(e,s,seller),courses()),[buyer]);
+assert.equal(count(buyer)-received,wanted);
+assert.deepEqual(conservationCheck(e,s),[]);
+const split={wanted,minutes,trips};
+console.log('JS-ORDER',recipe,JSON.stringify(split),'short deadline refused, paid and delivered');
 
 // 选初始有技能的同一人，逐条跨过真实表的每道状态阈值，再解除该状态。
 const skills=[];
@@ -218,4 +328,4 @@ assert.equal(pocket(),previous+collected-1);
 assert.equal(visible(),full-collected);
 assert.deepEqual(conservationCheck(e,s),[]);
 console.log('JS-REAP',access,crop.stock,full,collected,visible(),'autonomous offer',offered.qty,offered.minutes);
-writeFileSync('target/day0/parity.json',JSON.stringify({ripeDay,access,reaper,collected,skills,cases,limit,point,stock:src.stock,method,station,recipe,batches,house,outsider,resource:raw.resource}));
+writeFileSync('target/day0/parity.json',JSON.stringify({split,ripeDay,access,reaper,collected,skills,cases,limit,point,stock:src.stock,method,station,recipe,batches,house,outsider,resource:raw.resource}));

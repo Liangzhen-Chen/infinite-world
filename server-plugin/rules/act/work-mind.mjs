@@ -160,75 +160,90 @@ function workplace(engine, state, id, town, tools, pool, carried) {
     .sort((a, b) => a.minutes - b.minutes || (a.place < b.place ? -1 : 1))[0] ?? null;
 }
 
+/**
+ * 整单报价。按每趟上限和实际工时取整，良品期望在各趟扣洒落后相加，最后折成整件。
+ * 只试一趟的批数，满趟次数按缺口除出，末趟做到刚够交货。
+ * @param {WorkEngine} engine @param {string} recipe @param {number} s @param {string} goods @param {bigint} missing
+ */
+function production(engine, recipe, s, goods, missing) {
+  const limit = advanceCeiling(engine, 'craft');
+  const need = (missing > 0n ? missing : 1n) * fixedScale();
+  const choices = [];
+  for (let n = 1; ; n += 1) {
+    const cost = craftCost(engine, recipe, s, n);
+    if (cost.minutes > limit) break;
+    const good = cost.outputs.find((x) => x.item === goods)?.expected ?? 0n;
+    if (good < fixedScale()) return null;
+    choices.push({ n, good, minutes: cost.minutes });
+    if (good >= need) break;
+  }
+  const full = choices.at(-1);
+  if (full === undefined) return null;
+  const trips = (need - 1n) / full.good;
+  const made = trips * full.good;
+  const last = choices.find((x) => made + x.good >= need);
+  if (last === undefined) return null;
+  const minutes = Number(trips) * full.minutes + last.minutes;
+  const batches = Number(trips) * full.n + last.n;
+  if (!Number.isSafeInteger(minutes) || !Number.isSafeInteger(batches)) return null;
+  return { batches, first: Math.min(full.n, batches), limit, minutes, kept: (made + last.good) / fixedScale() };
+}
+
 /** 按这张配方做这张单的下一步；做不成即 null。 @param {WorkEngine} engine @param {object} state @param {string} id @param {Job} o @param {string} recipe @param {ReadonlyArray<Course>} courses @param {number} at @returns {Step | null} */
 function craftStep(engine, state, id, o, recipe, courses, at) {
   const goods = String(physicalItemOf(engine, o.want.resource));
   const s = skillOf(engine, state, id, recipe);
-  if (s === null || goodPerBatch(engine, recipe, s, goods) <= 0n) return null;
+  if (s === null) return null;
   const pool = reachable(engine, state, id);
   const carried = pool.filter((a) => lotSpot(engine, state, a.account) === null);
   const groups = inputGroups(engine, recipe);
   const used = groups.filter((g) => g.every((x) => x.consumed));
   if (used.length === 0) return null;
-  // 先按整单算耗料、报价和交期。每趟独立取整工时与洒落，期望良品累加后才舍去不足一件的部分。
-  const limit = advanceCeiling(engine, 'craft');
-  let first = 0;
-  let spent = 0;
-  let expected = 0n;
-  let trip = 0;
-  let cost = craftCost(engine, recipe, s, 1);
-  if (cost.minutes > limit) return null;
-  const good = (/** @type {ReturnType<typeof craftCost>} */ run) => run.outputs.find((x) => x.item === goods)?.expected ?? 0n;
-  for (let batches = 1; ; batches += 1) {
-    const more = craftCost(engine, recipe, s, trip + 1);
-    if (more.minutes > limit) {
-      first ||= trip;
-      expected += good(cost);
-      spent += cost.minutes;
-      trip = 1;
-      cost = craftCost(engine, recipe, s, trip);
-    } else {
-      trip += 1;
-      cost = more;
-    }
-    const minutes = spent + cost.minutes;
-    if (minutes >= o.expiresAtMinute - at) return null;
-    /** @type {Array<{item: string, qty: number}>} */
-    const need = [];
-    for (const g of used) {
-      const hit = g.flatMap((x) => x.items.map((item) => ({ item, qty: x.qty * batches }))).find((x) => countOf(pool, x.item) >= x.qty);
-      if (hit === undefined) return null;
-      need.push(hit);
-    }
-    const kept = (expected + good(cost)) / fixedScale();
-    if (countOf(carried, goods) + kept < o.want.qty) continue;
-    /** 耗料、出货、交割合起来的增减。 @type {Map<string, bigint>} */
-    const change = new Map([[o.want.resource, kept - o.want.qty]]);
-    for (const { item, qty } of need) { const r = resourceOfItem(engine, item); change.set(r, (change.get(r) ?? 0n) - BigInt(qty)); }
-    if (!maySell(engine, state, id, o, change, courses, at, minutes)) return null;
-    const tools = groups.filter((g) => g.every((x) => !x.consumed));
-    const spot = workplace(engine, state, id, governorOf(engine, state, String(o.place))?.org, tools, pool, carried);
-    if (spot === null) return null;
-    const away = spot.minutes > 0;
-    // 返程：现在就在挂单处则照去程估；已经在做工处则从这儿现算。
-    const back = placeOf(engine, state, id) === o.place ? spot.minutes : minutesTo(engine, state, id, String(o.place));
-    if (back === null) return null;
-    const { minutes: stow } = Object(ruleValue(engine.docData, 'social', 'stow'));
-    const short = away ? need.find(({ item, qty }) => countOf(carried, item) < qty) : undefined;
-    const step = (/** @type {Array<Record<string, unknown>>} */ effects) => ({ offer: o.id, job: jobFrom(o), effects, next: effects, minutes: spot.minutes + minutes + back + (short === undefined ? 0 : Number(stow)), give: o.give, seq: o.seq });
-    if (short !== undefined) {
-      const lying = pool.filter((a) => a.item === short.item && lotSpot(engine, state, a.account) !== null);
-      const reached = lying.length === 0 ? new Map() : pickingInPlace(engine, state, id);
-      const from = lying.map((a) => ({ account: a.account, rem: a.balance - (reached.get(a.account) ?? 0n) })).find((a) => a.rem > 0n);
-      if (from === undefined) return null;
-      const qty = countNumber(minQty(from.rem, readQty(String(short.qty), 'recipe input qty') - countOf(carried, short.item)));
-      return step([{ op: 'stow', actor: id, account: from.account, qty, direction: pickDirection(engine) }, { op: 'time', minutes: Number(stow) }]);
-    }
-    if (away) return step([{ op: 'walk', actor: id, place: spot.place }]);
-    // 整单报价沿用通用提案的描述。只有 next 送去开工，下一趟按实际成品和当时的身体重新算。
-    const order = { op: 'craft', actor: id, recipe, batches, maxMinutes: advanceCeiling(engine) };
-    return { ...step([order]), next: [{ ...order, batches: first || batches, maxMinutes: limit }] };
+  const run = production(engine, recipe, s, goods, o.want.qty - countOf(carried, goods));
+  if (run === null || run.minutes >= o.expiresAtMinute - at) return null;
+  const { batches, first, limit, minutes, kept } = run;
+  /** @type {Array<{item: string, qty: number}>} */
+  const need = [];
+  for (const g of used) {
+    const hit = g.flatMap((x) => x.items.map((item) => ({ item, qty: x.qty * batches }))).find((x) => countOf(pool, x.item) >= x.qty);
+    if (hit === undefined) return null;
+    need.push(hit);
   }
+  /** 耗料、出货、交割合起来的增减。 @type {Map<string, bigint>} */
+  const change = new Map([[o.want.resource, kept - o.want.qty]]);
+  for (const { item, qty } of need) { const r = resourceOfItem(engine, item); change.set(r, (change.get(r) ?? 0n) - BigInt(qty)); }
+  if (!maySell(engine, state, id, o, change, courses, at, minutes)) return null;
+  const tools = groups.filter((g) => g.every((x) => !x.consumed));
+  const spot = workplace(engine, state, id, governorOf(engine, state, String(o.place))?.org, tools, pool, carried);
+  if (spot === null) return null;
+  const away = spot.minutes > 0;
+  // 返程：现在就在挂单处则照去程估；已经在做工处则从这儿现算。
+  const back = placeOf(engine, state, id) === o.place ? spot.minutes : minutesTo(engine, state, id, String(o.place));
+  if (back === null) return null;
+  const { minutes: stow } = Object(ruleValue(engine.docData, 'social', 'stow'));
+  // 每个待取的批次都要花时间。只取第一批，下一次决策再核实余额与别人正在拿的量。
+  const pickups = [];
+  if (away) {
+    const reached = pickingInPlace(engine, state, id);
+    for (const { item, qty } of need) {
+      let missing = BigInt(qty) - countOf(carried, item);
+      for (const a of pool) {
+        if (missing <= 0n) break;
+        if (a.item !== item || lotSpot(engine, state, a.account) === null) continue;
+        const take = minQty(missing, a.balance - (reached.get(a.account) ?? 0n));
+        if (take <= 0n) continue;
+        pickups.push({ account: a.account, qty: countNumber(take) });
+        missing -= take;
+      }
+      if (missing > 0n) return null;
+    }
+  }
+  const step = (/** @type {Array<Record<string, unknown>>} */ effects) => ({ offer: o.id, job: jobFrom(o), effects, next: effects, minutes: spot.minutes + minutes + back + pickups.length * Number(stow), give: o.give, seq: o.seq });
+  if (pickups.length > 0) return step([{ op: 'stow', actor: id, ...pickups[0], direction: pickDirection(engine) }, { op: 'time', minutes: Number(stow) }]);
+  if (away) return step([{ op: 'walk', actor: id, place: spot.place }]);
+  // 整单报价沿用通用提案的描述。只有 next 送去开工，下一趟按实际成品和当时的身体重新算。
+  const order = { op: 'craft', actor: id, recipe, batches, maxMinutes: advanceCeiling(engine) };
+  return { ...step([order]), next: [{ ...order, batches: first, maxMinutes: limit }] };
 }
 
 /** 这张单的下一步：手里已经交得出（随身一户够整张单的数，恰好够也算）就走回挂单处；否则按配方表找一张能做出所求之物的配方。做不下去即 null。 @param {WorkEngine} engine @param {object} state @param {string} id @param {Job} o @param {ReadonlyArray<Course>} courses @param {number} at @param {boolean} taken 已经接下的单（手里有现货时才走回去；没接的现货单归应单管） @returns {Step | null} */

@@ -416,7 +416,7 @@ export function requireContainerRoom(engine, state, holder, resource, qty, why =
 /** 容器键（装载规则按它认哪一件容器）。 @param {string} sort @param {number} idx @returns {string} */
 export const containerKey = (sort, idx) => JSON.stringify([sort, idx]);
 
-/** kernelApi advanceCeiling。提案能推进的最长分钟数：rules.act.advanceMaxMinutes 按目录原语取所属动作类上限。无类别的直接提案沿用全局上界。 @param {StockEngine} engine @param {string} [op] @returns {number} */
+/** kernelApi advanceCeiling。提案能推进的最长分钟数：rules.act.advanceMaxMinutes 按目录原语取所属动作类上限。无类别的直接提案沿用全局上界。 @param {Pick<StockEngine, 'docData'>} engine @param {string} [op] @returns {number} */
 export function advanceCeiling(engine, op) {
   if (op !== undefined) {
     const limit = Object(engine).actions.limits.get(op);

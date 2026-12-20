@@ -289,23 +289,41 @@ export function notifyAway(engine, state, subjectId, tx, cause) {
 
 /**
  * 交货通知函数的登记项（李白 12-13 R3；与离场通知同形）：由声明它的模块导出、在其域 manifest 的 handedHandlers 收齐、装配层收进 engine.handedHandlers，
- * 签名 handler(engine, state, {giver, owner, account, resource}, tx)。
- * @param {string} handlerRef @param {Function} handler @returns {Readonly<{handlerRef: string, handler: Function}>}
+ * prepare 在开工时只读取见证，handler 在实际交货的事务里收到该见证。
+ * @param {string} handlerRef @param {Function} handler @param {Function} [prepare]
  */
-export function registerHandedHandler(handlerRef, handler) {
-  return handlerEntry(handlerRef, handler);
+export function registerHandedHandler(handlerRef, handler, prepare) {
+  return Object.freeze({ ...handlerEntry(handlerRef, handler), prepare });
+}
+
+/** @param {object} engine */
+function handedHandlers(engine) {
+  const list = Object(engine).handedHandlers;
+  if (!Array.isArray(list)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'engine.handedHandlers must be an array (assembly incomplete)');
+  return list;
+}
+
+/** @typedef {{giver: string, owner: string, account: string, resource: string}} Handed */
+/** 只记本次交接的在场信息，随原语 hold 存读，提前中断即随活动一起撤去。
+ * @param {object} engine @param {object} state @param {Handed} handed
+ */
+export function prepareHanded(engine, state, handed) {
+  const held = {};
+  for (const entry of handedHandlers(engine)) {
+    const value = entry.prepare?.(engine, state, handed);
+    if (value !== undefined) held[entry.handlerRef] = value;
+  }
+  return Object.keys(held).length > 0 ? held : undefined;
 }
 
 /**
  * 交货通知：giver 把货放下、记到 owner 名下（place/stow.mjs 的 to）的那一笔写入里，货落了户，依次调各域登记的函数（如在场的这一户人当面看见有东西了）。
  * 玩家与居民同一条路（原语里调，不认是谁在放）。走登记而不直接 import，是让 place 域不认识知情与决策（免 stow → 知情 → 家户 → stow 成环）。
  * 没有 engine.handedHandlers 即装配不全，直接拒。
- * @param {object} engine @param {unknown} state @param {{giver: string, owner: string, account: string, resource: string}} handed @param {unknown} tx
+ * @param {object} engine @param {unknown} state @param {Handed} handed @param {unknown} tx @param {unknown} held
  */
-export function notifyHanded(engine, state, handed, tx) {
-  const list = Object(engine).handedHandlers;
-  if (!Array.isArray(list)) throw new KernelError('E-DIM-STRUCT-FIELD', {}, 'engine.handedHandlers must be an array (assembly incomplete)');
-  for (const entry of list) entry.handler(engine, state, handed, tx);
+export function notifyHanded(engine, state, handed, tx, held) {
+  for (const entry of handedHandlers(engine)) entry.handler(engine, state, handed, tx, Object(held)[entry.handlerRef]);
 }
 
 /**

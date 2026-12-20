@@ -108,9 +108,9 @@ impl Game {
 
     pub(crate) fn can_receive(&self,id:&str,direction:Direction,to:Option<&str>)->bool{
         let Some(target)=to else{return true};
-        let body=&self.actors()[id].body;
-        direction==Direction::Put&&(id==target||body.household.iter().chain(&body.grants).any(|h|h==target)
-            &&!self.abandoned.contains(target)&&!self.actors().find(target).is_some_and(|a|a.lost))
+        // 与 standingWith 一样，允许同户在世个人和授权方；能捡无主物不等于能交给无主账户。
+        direction==Direction::Put&&!self.abandoned.contains(target)
+            &&!self.actors().find(target).is_some_and(|a|a.lost)&&self.may_take(id,target)
     }
 
     pub(crate) fn prepare_stow(&self,c:&County,id:&str,action:&Action)->Result<(),Refusal>{
@@ -290,7 +290,7 @@ impl Game {
     }
 
     pub(crate) fn finish_activity(&mut self,c:&County,id:&str,pending:crate::game::Settlement,interrupted:bool)->Result<Value,Refusal>{
-        let Activity{started,due,action,extra,precise}=pending.into_activity();
+        let Activity{started,due,action,extra,precise,audience}=pending.into_activity();
         let elapsed=self.minute.min(due)-started;
         if elapsed<=0 && !(precise.is_some()&&started==due&&!interrupted){return Ok(Value::Null);}
         let whole=|qty:i64|((qty as i128*elapsed as i128)/(due-started) as i128) as i64;
@@ -357,8 +357,6 @@ impl Game {
                 if !c.can_stow(direction,lot,id,a.site(),self.may_take(id,&owner)){return Err("why_not_within_reach");}
                 let qty=lot.qty.min(asked.into());
                 if direction==Direction::Pick{self.pickup_room(c,id,lot,qty)?;}
-                let delivery=to.as_ref().is_some_and(|house|a.body.household.contains(house)
-                    &&lot.for_home(id,&a.body,&c.items,&c.products));
                 let individual=lot.instance.is_some();
                 let carry=c.parameters.stow["carryKind"].as_str().ok_or(UNKNOWN)?;
                 let held=match direction{
@@ -389,7 +387,7 @@ impl Game {
                 };
                 if individual{self.set_holding(c,id,to.as_deref().unwrap_or(id),&key,held)?;}
                 if let Some(house)=to.as_deref().filter(|&h|h!=id){
-                    self.handed(c,id,house,delivery);
+                    self.handed(c,id,house,&audience);
                 }
                 if receipt{facts=json!({"qty":qty as i64,"asked":asked});}
             }

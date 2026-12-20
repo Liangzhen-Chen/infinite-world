@@ -46,6 +46,7 @@ import { awake } from '../body/action-capacity.mjs';
 import { LEDGER, accountsOf, drawAcross, lotFor, parseAccount, physicalItemOf, post } from '../economy/ledger.mjs';
 import { distributionMax, drawByKey } from '../gen/sample.mjs';
 import { breakPieces } from './wear.mjs';
+import { advanceCeiling } from '../place/resource-field.mjs';
 import { atHand, inReach } from '../place/reach.mjs';
 import { placeOf } from '../place/zone.mjs';
 import { resourceOfItem } from '../social/outfit.mjs';
@@ -299,7 +300,11 @@ function planCraft(engine, state, effect, minute, locked) {
   if ('error' in pick) throw pick.error;
   const { draws, used, n } = pick;
   const { minutes, failRate } = craftCost(engine, recipe, s, batches);
-  if (locked === undefined && effect.maxMinutes !== undefined && minutes > Number(effect.maxMinutes)) throw refuse(`${recipe} × ${batches} takes ${minutes} minutes, more than ${Number(effect.maxMinutes)}`, { reason: 'why_too_long', minutes, limit: Number(effect.maxMinutes) });
+  if (locked === undefined && effect.maxMinutes !== undefined) {
+    // 整单报价可能跨趟，不能把报价的通用提案上限当成本趟工时。
+    const limit = Math.min(Number(effect.maxMinutes), advanceCeiling(engine, 'craft'));
+    if (minutes > limit) throw refuse(`${recipe} × ${batches} takes ${minutes} minutes, more than ${limit}`, { reason: 'why_too_long', minutes, limit });
+  }
   const failed = failedBatches(engine, state, actor, recipe, failRate, n, minute);
   const outputs = craftCost(engine, recipe, s, n, failed).outputs.map((o) => ({ resource: resourceOfItem(engine, o.item), made: o.made, spilled: o.spilled }));
   // 坏件碎成的残料：整批落在脚下（made = spilled）。

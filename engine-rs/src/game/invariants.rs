@@ -42,6 +42,15 @@ impl Game{
             if let Some(x)=&a.activity{
                 if a.wake.is_some()||matches!(x.action,Action::Await){return Err(format!("invalid activity {id}"));}
                 let duration=x.due.checked_sub(x.started).ok_or("invalid duration")?;
+                if !x.audience.is_empty(){
+                    let Action::Stow{direction:crate::data::Direction::Put,to:Some(h),owner,..}=&x.action
+                        else{return Err(format!("unexpected delivery audience {id}"));};
+                    if owner!=id||!a.body.household.contains(h)||!x.audience.windows(2).all(|w|w[0].0<w[1].0)
+                        ||x.audience.iter().any(|&(peer,wake)|peer==i||!a.family.contains(&peer)
+                            ||!self.initial_household(c,peer).contains(h)||wake.is_some_and(|t|t<x.started)){
+                        return Err(format!("invalid delivery audience {id}"));
+                    }
+                }
                 if let Action::Stow{direction,to,..}=&x.action{
                     if !self.can_receive(id,*direction,to.as_deref()){return Err(format!("invalid stow recipient {id}"));}
                 }

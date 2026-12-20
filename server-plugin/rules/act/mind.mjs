@@ -485,19 +485,35 @@ function nourishing(engine, state, id, resource, courses) {
   return courses.some((c) => pieceRelief(engine, state, id, item, c) > 0n);
 }
 
-/** 只对当面交给本户的食物响应。交货事务被打断时不提前叫醒家人。
- * @param {MindEngine} engine @param {object} state @param {{giver: string, owner: string, account: string, resource: string}} lot @param {unknown} tx */
-function wakeAtDelivery(engine, state, lot, tx) {
+/** 放下补给时在场的空闲家人，以及当时排定的决策。开工不改任何人的日程。
+ * @param {MindEngine} engine @param {object} state @param {import('../lifecycle/terminate.mjs').Handed} lot */
+function deliveryAudience(engine, state, lot) {
   if (!looseSupply(engine, lot)) return;
   const { giver, owner, resource } = lot;
   const { house, members } = householdOf(engine, state, giver);
   const at = clockOf(engine, state);
   if (house !== owner || !nourishing(engine, state, giver, resource, needCourses(engine, state, giver, at))) return;
   const here = perceive(engine, state, giver, at)?.people ?? [];
-  wakeMinds(engine, state, members.filter((m) => m !== giver && here.includes(m)), at, tx);
+  const peers = members.filter((m) => m !== giver && here.includes(m) && !isBusy(engine, state, m) && readPath(state, engine.P.minds_since(m)) !== undefined);
+  return peers.map((id) => ({ id, wake: readPath(state, engine.P.minds_wake(id)) ?? null }))
+    .filter(({ wake }) => wake === null || wake > at);
 }
 
-export const ON_DELIVERY = registerHandedHandler('rules/act/mind.mjs#wakeAtDelivery', wakeAtDelivery);
+/** 只有交付成功才提前决策。刚到场、已经重新拿过主意或已离开的家人不重排。
+ * @param {MindEngine} engine @param {object} state @param {import('../lifecycle/terminate.mjs').Handed} lot @param {unknown} tx
+ * @param {Array<{id: string, wake: number | null}> | undefined} audience */
+function wakeAtDelivery(engine, state, lot, tx, audience) {
+  if (!audience?.length) return;
+  const { house, members } = householdOf(engine, state, lot.giver);
+  if (house !== lot.owner) return;
+  const at = clockOf(engine, state);
+  const here = perceive(engine, state, lot.giver, at)?.people ?? [];
+  const waiting = audience.filter(({ id, wake }) => members.includes(id) && here.includes(id)
+    && (readPath(state, engine.P.minds_wake(id)) ?? null) === wake);
+  wakeMinds(engine, state, waiting.map((m) => m.id), at, tx);
+}
+
+export const ON_DELIVERY = registerHandedHandler('rules/act/mind.mjs#wakeAtDelivery', wakeAtDelivery, deliveryAudience);
 
 /** 在本人的事务里写知情库；写者拒绝即报错（知情写入不会被世界拒绝，拒即数据坏）。 @param {MindEngine} engine @param {object} state @param {string} id @param {(tx: unknown) => unknown} f */
 function write(engine, state, id, f) {

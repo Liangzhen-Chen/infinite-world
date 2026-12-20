@@ -2,11 +2,46 @@ use super::{Action,Belief,Game,County,Plan,Trip,UNIT,ratio,ceiling};
 use crate::trade::Listing;
 use crate::{body::curve,data::{Direction,Recipe},index::{Good,Site},memory::{Order,Trace},trade::Quote};
 
+// 每趟分别扣整件损耗，良品期望保留定点尾数，合计够交整件才算数。
+fn expected_units(p:&crate::data::Parameters,scale:i64,r:&Recipe,skill:i64,qty:i64,batches:i64)->i128{
+    let made=i128::from(qty)*i128::from(batches);
+    let kept=made-made*i128::from(curve(&p.spill,skill))/i128::from(scale);
+    kept*i128::from(scale-curve(&p.failure,skill-r.minimum))
+}
+
 pub(super) fn yield_per_batch(p:&crate::data::Parameters,scale:i64,r:&Recipe,skill:i64,qty:i64)->i64{
-    let fail=curve(&p.failure,skill-r.minimum);
-    let spill=curve(&p.spill,skill);
-    let kept=qty-ratio(qty,spill,scale);
-    ratio(kept,scale-fail,scale)
+    (expected_units(p,scale,r,skill,qty,1)/i128::from(scale)) as i64
+}
+
+pub(crate) struct Production{
+    pub batches:i64,
+    pub first:i64,
+    pub minutes:i64,
+    pub expected:i128,
+}
+
+impl crate::data::Parameters{
+    // 满趟数由交货缺口决定，末趟只做够交货的最少批次。下一次决策仍以眼前实物重新估算。
+    pub(crate) fn production(&self,scale:i64,r:&Recipe,skill:i64,qty:i64,missing:i128)->Option<Production>{
+        self.craft_minutes(scale,r,skill,1).ok()?;
+        let expected=|n|expected_units(self,scale,r,skill,qty,n);
+        if expected(1)<i128::from(scale){return None;}
+        let per=i128::from(curve(&self.mastery,skill))*i128::from(r.minutes);
+        let cap=i64::try_from(i128::from(self.work_limit)*i128::from(scale)/per).ok()?;
+        let need=missing.max(1).checked_mul(i128::from(scale))?;
+        let full=expected(cap);
+        let trips=i64::try_from((need-1)/full).ok()?;
+        let made=i128::from(trips)*full;
+        let (mut lo,mut hi)=(1,cap);
+        while lo<hi{
+            let mid=lo+(hi-lo)/2;
+            if made+expected(mid)>=need{hi=mid;}else{lo=mid+1;}
+        }
+        let batches=trips.checked_mul(cap)?.checked_add(lo)?;
+        let minutes=self.craft_minutes(scale,r,skill,cap).ok()?.checked_mul(trips)?
+            .checked_add(self.craft_minutes(scale,r,skill,lo).ok()?)?;
+        Some(Production{batches,first:batches.min(cap),minutes,expected:(made+expected(lo))/i128::from(scale)})
+    }
 }
 
 #[derive(Default)]
@@ -214,14 +249,20 @@ impl<'a> Belief<'a>{
         v.motion.unslowed(&self.parameters.speed,self.scale,self.carried_mass(),mass,limit)
     }
 
-    fn pick(&self,name:&str,qty:i128)->Option<Plan>{
+    fn pickups(&self,name:&str,mut qty:i128,whole:bool)->Option<(Plan,i64)>{
         let v=&self.view;
+        let mut first=None;
+        let mut time=0i64;
         for (key,l) in &v.lots{
             if l.place.is_none()||l.resource!=name||!l.loose{continue;}
             let pending=self.picking.iter().filter(|(owner,k,_)|*owner==l.owner&&*k==key.as_str()).map(|(_,_,q)|q).sum::<i128>();
             let lo=self.unslowed(name,qty.min(l.qty-pending));
-            if lo>0{return Some(Plan::Start(Action::Stow{direction:Direction::Pick,owner:l.owner.clone(),
-                key:(*key).clone(),qty:lo as i64,to:None},self.minutes()));}
+            if lo<=0{continue;}
+            first.get_or_insert_with(||Plan::Start(Action::Stow{direction:Direction::Pick,owner:l.owner.clone(),
+                key:(*key).clone(),qty:lo as i64,to:None},self.minutes()));
+            time=time.checked_add(self.minutes())?;
+            qty-=lo;
+            if !whole||qty<=0{return Some((first?,time));}
         }
         None
     }
@@ -255,29 +296,10 @@ impl<'a> Belief<'a>{
         let output=recipe.outputs.iter().find(|out|out.resource==product)?;
         let p=self.parameters;
         let scale=self.scale;
-        let fail=curve(&p.failure,skill-recipe.minimum);
-        let spill=curve(&p.spill,skill);
-        if fail>=scale||spill>=scale{return None;}
-        let factor=curve(&p.mastery,skill);
-        let missing=job.map_or(1,|j|j.count as i128-self.carried(product));
-        // stepFor 已排除单批能交割的现货。分成数批的总量够也不能跨批支付，
-        // 原版 craftStep 仍从一批起试做，合计数量只参与求最少批数。
-        if factor<=0||recipe.minutes<=0{return None;}
-        let mut batches=1;
-        let expected=|k:i64|{
-            let made=output.qty as i128*k as i128;
-            (made-made*spill as i128/scale as i128)*(scale-fail) as i128/scale as i128
-        };
-        if expected(1)<=0{return None;}
-        if job.is_some(){
-            let mut hi=p.work_limit*scale/(factor*recipe.minutes);
-            if expected(hi)<missing{return None;}
-            while batches<hi{
-                let mid=(hi+batches)/2;
-                if expected(mid)>=missing{hi=mid;}else{batches=mid+1;}
-            }
-        }
-        let duration=p.craft_minutes(scale,recipe,skill,batches).ok()?;
+        let missing=job.map_or(1,|j|i128::from(j.count)-self.carried(product));
+        let run=p.production(scale,recipe,skill,output.qty,missing)?;
+        let batches=run.batches;
+        let duration=p.craft_minutes(scale,recipe,skill,run.first).ok()?;
         let hand=|item:&str,carried:bool|self.view.lots.iter().filter(|(_,l)|(!carried||l.place.is_none())
             &&self.items.get(&l.resource).is_some_and(|it|it.item==item)).map(|(_,l)|l.qty).sum::<i128>();
         let fits=|tools:&[String],away:bool|recipe.inputs.iter().filter(|g|g.iter().all(|o|!o.consumed)).all(|g|
@@ -297,8 +319,9 @@ impl<'a> Belief<'a>{
             None=>0,
         };
         let mut first=None;
+        let mut pickup_minutes=0i64;
         let mut change=Vec::new();
-        if let Some(o)=job{change.push((o.want,expected(batches)-o.count as i128));}
+        if let Some(o)=job{change.push((o.want,run.expected-o.count as i128));}
         for group in recipe.inputs.iter().filter(|g|g.iter().all(|o|o.consumed)){
             let candidates=||group.iter().flat_map(|o|o.items.iter().map(move |it|(it,o.qty as i128*batches as i128)));
             let (it,qty)=candidates().find(|(it,q)|hand(it,false)>=*q).or_else(||candidates().next())?;
@@ -310,20 +333,20 @@ impl<'a> Belief<'a>{
                 else{change.push((g,-qty));}
             }
             let short=qty-hand(it,true);
-            if short>0&&(station.is_some()||job.is_none())&&first.is_none(){
-                first=self.pick(key,short);
-                if first.is_none(){
-                    if job.is_some(){return None;}
-                    return self.gather(key,short).map(|plan|(plan,duration));
-                }
+            if short>0&&(station.is_some()||job.is_none())&&(first.is_none()||job.is_some()){
+                if let Some((step,dt))=self.pickups(key,short,job.is_some()){
+                    first.get_or_insert(step);
+                    pickup_minutes=pickup_minutes.checked_add(dt)?;
+                }else if job.is_some(){return None;}
+                else{return self.gather(key,short).map(|plan|(plan,duration));}
             }
         }
         if let Some(o)=job{
-            if !recipe.inputs.iter().any(|g|g.iter().all(|i|i.consumed))||!self.may_sell(o,&change,duration){return None;}
+            if !recipe.inputs.iter().any(|g|g.iter().all(|i|i.consumed))||!self.may_sell(o,&change,run.minutes){return None;}
         }
-        let time=duration+out+back+if first.is_some(){self.minutes()}else{0};
+        let time=run.minutes.checked_add(out)?.checked_add(back)?.checked_add(pickup_minutes)?;
         let step=first.or_else(||station.map(Self::go)).unwrap_or_else(||Plan::Start(
-            Action::Craft{recipe:name.into(),batches,skill},duration));
+            Action::Craft{recipe:name.into(),batches:run.first,skill},duration));
         Some((step,time))
     }
 
@@ -438,7 +461,7 @@ impl<'a> Belief<'a>{
                     if self.location==market{intent.stall.push((g,spare as i64));}
                     else{return self.depart(journey?,&[]);}
                 }else if v.site==self.home{
-                    if fetch.is_none(){fetch=self.pick(name,spare);}
+                    if fetch.is_none(){fetch=self.pickups(name,spare,false).map(|(step,_)|step);}
                 }else if !home&&self.unslowed(name,1)>0{
                     home=v.recalled.iter().any(|(place,o)|Some(*place)==self.residence&&
                         (o.stored.iter().any(|l|l.spendable&&l.resource==name)||o.household.iter().any(|(k,q)|*k==g&&*q>0)));

@@ -77,6 +77,8 @@ fn shared_food_uses_menu_and_work_limits_reject_before_scheduling(){
     assert!(matches!(s.game.prepare(c,maker,c.primitive(put).unwrap(),&own),Ok((Action::Stow{to:None,..},_))));
     intent["targets"]=json!({"to":outsider});
     assert!(menu.choose(put,&intent).is_err());
+    assert!(s.game.can_receive(maker,Direction::Put,Some(peer)));
+    assert!(!s.game.can_receive(maker,Direction::Pick,Some(peer)));
     let mut denied=own;
     denied.targets.insert("to".into(),outsider.into());
     assert_eq!(s.game.prepare(c,maker,c.primitive(put).unwrap(),&denied).err(),Some("why_not_yours"));
@@ -88,6 +90,13 @@ fn shared_food_uses_menu_and_work_limits_reject_before_scheduling(){
     let (delivery,duration)=branch.prepare(c,maker,c.primitive(put).unwrap(),&menu.choose(put,&intent).unwrap()).unwrap();
     let end=branch.minute+duration;
     branch.begin(c,maker,delivery.clone(),end).unwrap();
+    s.controls.remove(peer);
+    let mut changed=s.restore(&s.encode(&branch,0).unwrap()).unwrap();
+    s.controls.insert(peer.to_string());
+    changed.wake(peer,end+duration);
+    changed.advance(c,end,Some(maker)).unwrap();
+    assert_eq!(balance(&changed),before);
+    assert_eq!(changed.actors()[peer].alarm_time(),Some(end+duration));
     branch.interrupt(c,maker).unwrap();
     assert_eq!(balance(&branch),before-1);
     assert_eq!(branch.actors()[peer].alarm_time(),None);
@@ -135,6 +144,95 @@ fn shared_food_uses_menu_and_work_limits_reject_before_scheduling(){
     }
     s.game.verify_invariants(c).unwrap();
     println!("HOUSE-WORK {maker} {peer} {house} {food} limit={limit}");
+}
+
+// 同一真单分别看自主接单与分趟写账。第二趟按现有成品和练习后的技能重算。
+#[test]
+fn paid_order_keeps_the_balance_across_work_limits(){
+    let mut s=session();
+    let ex=order();
+    let case=oracle();
+    let split=&case["split"];
+    let seller=ex["seller"].as_str().unwrap();
+    let buyer=ex["buyer"].as_str().unwrap();
+    let name=ex["recipe"].as_str().unwrap();
+    let product=ex["want"].as_str().unwrap();
+    let coin=ex["coin"].as_str().unwrap();
+    let want=split["wanted"].as_i64().unwrap();
+    let price=ex["qty"].as_i64().unwrap();
+    let station=case["station"].as_str().unwrap();
+    s.configure(&json!({"seats":s.data.residents.keys().collect::<Vec<_>>()})).unwrap();
+    let initial=s.game.ledger().opening_totals(&s.data).unwrap();
+    let source=case["house"].as_str().unwrap();
+    let raw=case["resource"].as_str().unwrap();
+    let qty=case["batches"].as_i64().unwrap()*ex["pick"].as_i64().unwrap();
+    let key=s.game.ledger().held(source).find(|(_,l)|l.resource==raw&&l.qty>=qty.into()&&l.place.is_some()).unwrap().0.clone();
+    stow(&mut s,seller,Direction::Pick,source,&key,qty);
+    for id in [seller,buyer]{go(&mut s,id,station);}
+    let c=&s.data;
+    let recipe=&c.recipes[name];
+    let output=recipe.outputs.iter().find(|p|p.resource==product).unwrap().qty;
+    let minutes=split["minutes"].as_i64().unwrap();
+    let pay=s.game.payment(buyer,coin,price).unwrap();
+    let post=|g:&mut Game,limit|{
+        let mut offer=Selection::default();
+        offer.lot=Some((buyer.into(),pay.clone()));
+        offer.targets.insert("want".into(),product.into());
+        offer.numbers.extend([("qty".into(),price),("wantQty".into(),want),("minutes".into(),limit)]);
+        g.trade(c,buyer,"offer.post",&offer).unwrap();
+        g.offers().values().find(|x|x.maker==buyer).unwrap().id.clone()
+    };
+    // 买家在场，其他席静置。仅交还卖家给决策器，交期恰等于工时不够，晚一分钟才接。
+    let packed=s.encode(&s.game,0).unwrap();
+    for deadline in [minutes,minutes+1]{
+        let mut branch=s.restore(&packed).unwrap();
+        post(&mut branch,deadline);
+        branch.seats.remove(seller);
+        branch.resume_resident(seller,c.residents[seller].since,&c.parameters.seat);
+        branch.decide(c,seller).unwrap();
+        let a=&branch.actors()[seller];
+        if deadline==minutes{
+            assert!(a.recall.job.is_none());
+        }else{
+            assert_eq!(a.recall.job.unwrap().count,want);
+            let x=a.activity().as_ref().unwrap();
+            let Action::Craft{batches,..}=&x.action else{panic!("expected work, got {}",json!(x.action))};
+            assert_eq!(split["trips"][0]["batches"],*batches);
+            assert_eq!(split["trips"][0]["minutes"],x.due-branch.minute);
+        }
+    }
+    let id=post(&mut s.game,c.day);
+    let mut accept=Selection::default();
+    accept.targets.insert("offer".into(),id);
+    let count=|g:&Game,who:&str|g.ledger().carried(who).filter(|l|l.resource==product).map(|l|l.qty).sum::<i128>();
+    let received=count(&s.game,buyer);
+    for (i,trip) in split["trips"].as_array().unwrap().iter().enumerate(){
+        let missing=i128::from(want)-count(&s.game,seller);
+        assert_eq!(missing,i128::from(trip["missing"].as_i64().unwrap()));
+        let skill=s.game.actors()[seller].score(c,&recipe.skill,s.game.minute).1.unwrap();
+        let run=c.parameters.production(c.scale,recipe,skill,output,missing).unwrap();
+        if i==0{
+            assert_eq!(run.minutes,minutes);
+            assert_eq!(case["batches"],run.batches);
+            assert!(run.minutes>c.parameters.work_limit);
+        }
+        assert_eq!(trip["batches"],run.first);
+        let plan=s.game.craft_plan(c,seller,name,run.first,s.game.minute,None).unwrap();
+        assert!(plan.minutes<=c.parameters.work_limit);
+        let due=s.game.minute+plan.minutes;
+        s.game.begin(c,seller,Action::Craft{recipe:name.into(),batches:run.first,skill},due).unwrap();
+        s.game.advance(c,due,Some(seller)).unwrap();
+        if i==0{
+            assert!(s.game.trade(c,seller,"offer.accept",&accept).is_err());
+            assert_eq!(count(&s.game,buyer),received);
+            s.game=s.restore(&s.encode(&s.game,0).unwrap()).unwrap();
+        }
+    }
+    s.game.trade(c,seller,"offer.accept",&accept).unwrap();
+    assert_eq!(count(&s.game,buyer)-received,i128::from(want));
+    assert_eq!(s.game.ledger().opening_totals(c).unwrap(),initial);
+    s.game.verify_invariants(c).unwrap();
+    println!("ORDER-SPLIT {seller} {buyer} {name} {minutes} minutes delivered={want}");
 }
 
 #[test]
