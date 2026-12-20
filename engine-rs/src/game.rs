@@ -413,14 +413,7 @@ impl Game {
             Action::Craft{..}=>{self.metrics.craft+=1;}
             _=>{}
         }
-        let delivery=matches!(&action,Action::Stow{key,to:Some(house),..}
-            if actor.body.household.contains(house)&&self.ledger.goods()[id][key].for_home(id,&actor.body,&c.items,&c.products));
         actor.activity=Some(Activity{started:self.minute,due:end,action,extra,precise});
-        if delivery{
-            let kin:Vec<_>=self.family_here(i).filter(|&peer|peer!=i).collect();
-            let names=self.names.clone();
-            for other in kin{self.wake(&names[other.0],end);}
-        }
         self.track(i);
         if leaving {self.withdraw(id);}
         Ok(())

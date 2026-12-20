@@ -22,17 +22,20 @@ impl Game{
     }
 
     // 与 observer.onHanded 同步。归户真正落账后，在场家人忘掉此处扑空，
-    // 不刷新亲历时间、成败次数，也不强行更改已安排的醒点。
-    pub fn handed(&mut self,c:&County,giver:&str,house:&str){
+    // 不刷新亲历时间、成败次数。只有食物入账才通知同户在场的空闲居民。
+    pub fn handed(&mut self,c:&County,giver:&str,house:&str,delivery:bool){
+        let mut notified=Vec::new();
         let site=self.actors[giver].location;
         for id in &self.occupants[c.geo.name(site)]{
             if id==giver{continue;}
             let a=self.actors.get_mut(id).unwrap();
             if a.lost||!a.body.household.iter().any(|h|h==house){continue;}
+            if delivery{notified.push(id.clone());}
             for t in &mut a.trials{
                 if t.site==site&&t.stuck.is_some()&&t.seen.fresh(&c.parameters,self.minute){t.stuck=None;}
             }
         }
+        for id in notified{self.wake(&id,self.minute);}
     }
 
     // 只在为特定需要到达目的地时修订亲历。已经忘掉的目的地不凭空重建记录。

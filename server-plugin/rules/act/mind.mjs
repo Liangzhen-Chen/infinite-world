@@ -31,6 +31,7 @@ import { KernelError } from '../../kernel/errors.mjs';
 import { dim, dimOrNull } from '../../kernel/dimensions.mjs';
 import { fixedDivide8, fixedMultiply8, fixedUnits8 } from '../../kernel/det-math.mjs';
 import { ruleValue } from '../load/registry.mjs';
+import { registerHandedHandler } from '../lifecycle/terminate.mjs';
 import { awake, terminated } from '../body/action-capacity.mjs';
 import { possible } from '../load/primitive-writers.mjs';
 import { accountsOf, isPiece, isSpendable, lotSpot, parseAccount, physicalItemOf, takePairs, countNumber, minQty, readQty } from '../economy/ledger.mjs';
@@ -326,14 +327,12 @@ function decideOnce(engine, state, id, at, bank) {
   }
   // 到了自己住处，身上该归户的散货交给家户放下：与玩家存放同一个耗时的 stow 原语（to 记到家户名下），占着人，工夫花完货才落户，放完再拿主意。
   // 排在应单与答话之后——那是当面一句话的事，占着手的人答不了话；排在吃喝、做工、出门之前——货先到家里，家里人才用得上。
-  // 在场的家里人在货落户的那一刻被叫起来看（决策时刻定在这件事到期的那一分钟，同刻先落账再拿主意）；他们对这一处的扑空由落户那一笔写入清
-  // （social/observer.mjs#onHanded，经 stow 原语的交货通知），不在动手放之前清。
+  // 归户成功后的通知统一由 stow 发出，玩家放下的食物也能唤醒在场家人。
   const homing = homeSteps(engine, state, id, at);
   if (homing.length > 0) {
     const started = begin(engine, state, id, homing, at);
     if (started.ok) {
       remember(engine, state, id, stored, { known, goal: null, wake: null, job });
-      wakeMinds(engine, state, kinHere(engine, state, id, at), activityOf(engine, state, id)?.due ?? at);
       settle(homing);
       return [...events, ...started.events];
     }
@@ -425,14 +424,14 @@ function decideOnce(engine, state, id, at, bank) {
  */
 function forHome(engine, state, id, at) {
   if (householdOf(engine, state, id).house === null) return [];
-  const carried = accountsOf(engine, state, id).filter((a) => a.balance > 0n && isSpendable(engine, a.purpose) && !isPiece(engine, a.account) && lotSpot(engine, state, a.account) === null
-    && !isMedium(engine, a.resource) && physicalItemOf(engine, a.resource) !== null && !takePairs(engine).some((t) => t.product === a.resource));
+  const carried = accountsOf(engine, state, id).filter((a) => a.balance > 0n && isSpendable(engine, a.purpose)
+    && lotSpot(engine, state, a.account) === null && looseSupply(engine, a));
   if (carried.length === 0) return [];
   const pantry = pantryOf(engine, state, id, at);
   const courses = needCourses(engine, state, id, at);
   /** @type {Map<string, bigint>} 每种货还要留在身上几件 */
   const keep = new Map();
-  return carried.filter((a) => courses.some((c) => pieceRelief(engine, state, id, String(physicalItemOf(engine, a.resource)), c) > 0n)).flatMap((a) => {
+  return carried.filter((a) => nourishing(engine, state, id, a.resource, courses)).flatMap((a) => {
     const left = keep.get(a.resource) ?? pantry.spare(a.resource);
     const held = minQty(a.balance, left);
     keep.set(a.resource, left - held);
@@ -474,11 +473,31 @@ function homeStows(engine, state, id, at) {
   return putDown(engine, state, goods.map((a) => ({ op: 'stow', actor: id, account: a.account, qty: countNumber(a.qty), direction, to: String(house) })));
 }
 
-/** 此刻同在这一处的家里人（眼前同处的人，此处投影 social/observer.mjs#perceive）。 @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @returns {string[]} */
-function kinHere(engine, state, id, at) {
-  const here = perceive(engine, state, id, at)?.people ?? [];
-  return householdOf(engine, state, id).members.filter((m) => m !== id && here.includes(m));
+/** @param {MindEngine} engine @param {{account: string, resource: string}} lot */
+function looseSupply(engine, { account, resource }) {
+  return !isPiece(engine, account) && !isMedium(engine, resource) && physicalItemOf(engine, resource) !== null
+    && !takePairs(engine).some((t) => t.product === resource);
 }
+
+/** @param {MindEngine} engine @param {object} state @param {string} id @param {string} resource @param {ReturnType<typeof needCourses>} courses */
+function nourishing(engine, state, id, resource, courses) {
+  const item = String(physicalItemOf(engine, resource));
+  return courses.some((c) => pieceRelief(engine, state, id, item, c) > 0n);
+}
+
+/** 只对当面交给本户的食物响应。交货事务被打断时不提前叫醒家人。
+ * @param {MindEngine} engine @param {object} state @param {{giver: string, owner: string, account: string, resource: string}} lot @param {unknown} tx */
+function wakeAtDelivery(engine, state, lot, tx) {
+  if (!looseSupply(engine, lot)) return;
+  const { giver, owner, resource } = lot;
+  const { house, members } = householdOf(engine, state, giver);
+  const at = clockOf(engine, state);
+  if (house !== owner || !nourishing(engine, state, giver, resource, needCourses(engine, state, giver, at))) return;
+  const here = perceive(engine, state, giver, at)?.people ?? [];
+  wakeMinds(engine, state, members.filter((m) => m !== giver && here.includes(m)), at, tx);
+}
+
+export const ON_DELIVERY = registerHandedHandler('rules/act/mind.mjs#wakeAtDelivery', wakeAtDelivery);
 
 /** 在本人的事务里写知情库；写者拒绝即报错（知情写入不会被世界拒绝，拒即数据坏）。 @param {MindEngine} engine @param {object} state @param {string} id @param {(tx: unknown) => unknown} f */
 function write(engine, state, id, f) {

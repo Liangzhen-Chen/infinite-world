@@ -11,7 +11,10 @@ fn every_stage_matches_js_and_recovers_without_a_day_change(){
     let c=&s.data;
     let mut slower=false;
     let mut affected=false;
-    for case in oracle()["skills"].as_array().unwrap(){
+    let reference=oracle();
+    let cases=reference["skills"].as_array().unwrap();
+    assert_eq!(cases.len(),c.learning.skills.len());
+    for case in cases{
         let id=case["id"].as_str().unwrap();
         let skill=case["skill"].as_str().unwrap();
         let mut body=c.residents[id].body.starting_body();
@@ -22,6 +25,8 @@ fn every_stage_matches_js_and_recovers_without_a_day_change(){
             let i=body.needs.iter().position(|n|row["status"]==n.status).unwrap();
             body.needs[i].severity=row["level"].as_i64().unwrap();
             let (stored,score)=body.score(c,skill,c.at,None);
+            let profile=&c.parameters.motion[&body.species];
+            assert_eq!(profile.factor(&body,None,skill,c.scale),row["factor"].as_i64(),"{id} {skill} {row}");
             assert_eq!(base.0,stored);
             assert_eq!(score,row["value"].as_i64(),"{id} {skill} {row}");
             for (j,cost) in row["costs"].as_array().unwrap().iter().enumerate(){
@@ -41,6 +46,7 @@ fn every_stage_matches_js_and_recovers_without_a_day_change(){
             }
             body.needs[i].severity=0;
             assert_eq!(body.score(c,skill,c.at,None),base);
+            assert_eq!(profile.factor(&body,None,skill,c.scale),case["base"]["factor"].as_i64());
         }
     }
     assert!(affected&&slower);
@@ -76,6 +82,19 @@ fn shared_food_uses_menu_and_work_limits_reject_before_scheduling(){
     assert_eq!(s.game.prepare(c,maker,c.primitive(put).unwrap(),&denied).err(),Some("why_not_yours"));
     assert_eq!(balance(&s.game),before-1);
     intent["targets"]=json!({"to":house});
+    let mut branch=s.restore(&s.encode(&s.game,0).unwrap()).unwrap();
+    branch.seats.remove(peer);
+    branch.resume_resident(peer,c.residents[peer].since,&c.parameters.seat);
+    let (delivery,duration)=branch.prepare(c,maker,c.primitive(put).unwrap(),&menu.choose(put,&intent).unwrap()).unwrap();
+    let end=branch.minute+duration;
+    branch.begin(c,maker,delivery.clone(),end).unwrap();
+    branch.interrupt(c,maker).unwrap();
+    assert_eq!(balance(&branch),before-1);
+    assert_eq!(branch.actors()[peer].alarm_time(),None);
+    branch.begin(c,maker,delivery,end).unwrap();
+    branch.advance(c,end,Some(maker)).unwrap();
+    assert_eq!(balance(&branch),before);
+    assert!(branch.actors()[peer].activity().is_some()||branch.actors()[peer].alarm_time().is_some_and(|at|at>end));
     let result=s.game.act_as(c,&[],&intent,Some(maker));
     assert_eq!(result["result"],"ok","{result}");
     assert_eq!(result["advancedMinutes"],c.parameters.stow_minutes);
@@ -139,6 +158,7 @@ fn split_midnight_load_and_corrupt_growth(){
     let crop=plots.iter().find(|(_,x)|x.get("stage").is_some()).unwrap().0;
     let wild=plots.iter().find(|(_,x)|x.get("rem").is_some()).unwrap().0;
     for (path,value) in [("/fields/day".to_owned(),json!(1)),(format!("/fields/plots/{crop}/milli"),json!(-1)),
+        (format!("/fields/plots/{crop}/milli"),json!(plots[crop]["milli"].as_i64().unwrap()+1)),
         (format!("/fields/plots/{wild}/rem"),json!("-1")),("/ledger/regrowth".into(),json!({(c.regrowth.source()):{(crop):1}}))]{
         let mut bad=state.clone();
         *bad.pointer_mut(&path).unwrap()=value;

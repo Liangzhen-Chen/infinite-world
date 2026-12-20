@@ -345,6 +345,8 @@ impl Game {
                 if !c.can_stow(direction,lot,id,a.site(),self.may_take(id,&owner)){return Err("why_not_within_reach");}
                 let qty=lot.qty.min(asked.into());
                 if direction==Direction::Pick{self.pickup_room(c,id,lot,qty)?;}
+                let delivery=to.as_ref().is_some_and(|house|a.body.household.contains(house)
+                    &&lot.for_home(id,&a.body,&c.items,&c.products));
                 let individual=lot.instance.is_some();
                 let carry=c.parameters.stow["carryKind"].as_str().ok_or(UNKNOWN)?;
                 let held=match direction{
@@ -375,7 +377,7 @@ impl Game {
                 };
                 if individual{self.set_holding(c,id,to.as_deref().unwrap_or(id),&key,held)?;}
                 if let Some(house)=to.as_deref().filter(|&h|h!=id){
-                    self.handed(c,id,house);
+                    self.handed(c,id,house,delivery);
                 }
                 if receipt{facts=json!({"qty":qty as i64,"asked":asked});}
             }

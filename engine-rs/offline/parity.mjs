@@ -5,6 +5,9 @@ import {Router} from 'express';
 import {init} from '../../server-plugin/index.mjs';
 import {readPath} from '../../server-plugin/kernel/storage.mjs';
 import {admitProposal,runTransaction} from '../../server-plugin/kernel/transaction.mjs';
+import {dim} from '../../server-plugin/kernel/dimensions.mjs';
+import {workInputs} from '../../server-plugin/rules/body/work.mjs';
+import {ruleValue} from '../../server-plugin/rules/load/registry.mjs';
 import {fixedUnits} from '../../server-plugin/kernel/det-math.mjs';
 import {growthTick} from '../../server-plugin/rules/place/regrowth.mjs';
 import {advanceCeiling} from '../../server-plugin/rules/place/resource-field.mjs';
@@ -56,6 +59,7 @@ assert.equal(back.proposal.effects[0].account,held.account);
 admitProposal(e,s,back.proposal,seller);
 ok(js.submitProposal({effects:[back.proposal.effects[0]]}));
 assert.equal(sum(),initial);
+assert.equal(readPath(s,e.P.minds_wake(buyer)),s.clock.minute);
 const food=atHand(e,s,buyer).find(a=>accountsOf(e,s,house).some(l=>l.account===a&&l.resource===raw.resource&&l.balance>0n));
 assert.ok(food);
 const meal={effects:[{op:'ingest',actor:buyer,account:food,qty:1}]};
@@ -91,8 +95,9 @@ const skills=[];
 for(const skill of Object.keys(c.learning.skills)){
   const entry=Object.entries(c.residents).filter(([,r])=>r.body.skills[skill]?.stored>0)
     .sort((a,b)=>b[1].body.skills[skill].stored-a[1].body.skills[skill].stored)[0];
-  if(!entry)continue;
-  const [id,{body}]=entry;
+  // 即使开局没人练过这门技能，零分也必须逐档核对折算前的能力系数。
+  const [id,{body}]=entry??[seller,c.residents[seller]];
+  const weights={capabilityWeights:dim(e,null,'skill',skill,'capabilityWeights').value,attrWeights:{}};
   const read=()=>{
     const score=skillValue(e,s,id,skill);
     assert.ok(score.known);
@@ -100,7 +105,10 @@ for(const skill of Object.keys(c.learning.skills)){
       const plan=craftCost(e,key,score.value,1);
       return {key,minutes:plan.minutes,fail:Number(plan.failRate),spilled:plan.outputs.map(o=>o.spilled)};
     });
-    return {value:Number(fixedUnits(score.value)),costs};
+    const f=workInputs(e,s,id,weights).capabilityFactor;
+    assert.ok(f.known);
+    const factor=Number(fixedUnits(Math.max(ruleValue(e.docData,'skill','bodyFloor'),f.value)));
+    return {value:Number(fixedUnits(score.value)),factor,costs};
   };
   const set=(status,n)=>tx(t=>{
     if(!s.statuses?.[id]?.[status])addStatus(e,s,id,status,status,t,s.clock.minute);
@@ -121,7 +129,10 @@ for(const skill of Object.keys(c.learning.skills)){
   skills.push({id,skill,base,rows});
 }
 assert.ok(skills.some(x=>x.rows.some(r=>r.value<x.base.value)));
-console.log('JS-SKILL',JSON.stringify(skills.map(({id,skill,base,rows})=>({id,skill,base,penalized:rows.filter(r=>r.value<base.value)}))));
+console.log('JS-SKILL',skills.length,'skills',skills.reduce((n,x)=>n+x.rows.length,0),'stage comparisons');
+for(const {id,skill,base,rows} of skills.filter(x=>x.base.value>0)){
+  console.log('JS-STATUS',id,skill,JSON.stringify({base,penalized:rows.filter(r=>r.value<base.value)}));
+}
 
 // 从野地取走部分整单位再多取一件，同时观测枯竭地块、未动过的地块和跨冬的田。
 const plots=Object.entries(c.regrowth.plots);

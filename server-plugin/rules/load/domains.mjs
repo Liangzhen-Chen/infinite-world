@@ -2,6 +2,7 @@
 // 只用静态 import：动态 import 不在门禁全局闭集内（tools/accept/detectors/import_edge.mjs），也不进入口可达图（tools/entry-registry.mjs）。
 // 加一个域：加一行 import、列表加一项。各域导出名为 <域>_MANIFEST（同名导出会被门禁 pp_dup_export 判重）。
 import { KernelError } from '../../kernel/errors.mjs';
+import { ACT_MANIFEST } from '../act/manifest.mjs';
 import { BODY_MANIFEST } from '../body/manifest.mjs';
 import { ECONOMY_MANIFEST } from '../economy/manifest.mjs';
 import { GEN_MANIFEST } from '../gen/manifest.mjs';
@@ -26,4 +27,4 @@ function orderedDomains(list) {
   return Object.freeze(list);
 }
 
-export const DOMAINS = orderedDomains([BODY_MANIFEST, ECONOMY_MANIFEST, GEN_MANIFEST, ITEM_MANIFEST, PLACE_MANIFEST, POLITY_MANIFEST, SOCIAL_MANIFEST, STATUS_MANIFEST, TRAVEL_MANIFEST]);
+export const DOMAINS = orderedDomains([ACT_MANIFEST, BODY_MANIFEST, ECONOMY_MANIFEST, GEN_MANIFEST, ITEM_MANIFEST, PLACE_MANIFEST, POLITY_MANIFEST, SOCIAL_MANIFEST, STATUS_MANIFEST, TRAVEL_MANIFEST]);

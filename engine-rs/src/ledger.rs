@@ -138,6 +138,9 @@ impl Ledger {
 
     pub(crate) fn goods(&self)->&Accounts<Lot>{&self.goods}
     pub(crate) fn reserves(&self)->&Accounts<i128>{&self.reserves}
+    pub(crate) fn credited(&self,c:&County,unit:&str)->i128{
+        self.regrowth.get(c.regrowth.source()).and_then(|r|r.get(unit)).copied().unwrap_or(0)
+    }
     pub(crate) fn issued(&self)->&Table<u64>{&self.issued}
     pub(crate) fn revision(&self)->u64{self.revision}
     #[cfg(test)]
@@ -322,7 +325,7 @@ impl Ledger {
             let src=c.sources.values().flatten().find(|s|s.unit==unit&&s.stock==stock).ok_or(UNKNOWN)?;
             let cap=c.regrowth.capacity(src).ok_or(INVALID)?;
             let balance=self.reserves[unit][stock].checked_add(qty).filter(|&n|n<=cap).ok_or(INVALID)?;
-            let prior=self.regrowth.get(source).and_then(|r|r.get(unit)).copied().unwrap_or(0);
+            let prior=self.credited(c,unit);
             let total=prior.checked_add(qty).ok_or(INVALID)?;
             if rows.insert(unit.to_owned(),(stock,balance,total)).is_some(){return Err(INVALID);}
         }
@@ -353,7 +356,8 @@ impl Ledger {
         for (unit,stocks) in &self.reserves{
             for (stock,n) in stocks{
                 let src=c.sources.values().flatten().find(|s|s.unit==*unit&&s.stock==*stock)?;
-                if *n<0||*n>c.regrowth.capacity(src)?{return None;}
+                let opening=src.qty.parse::<i128>().ok()?;
+                if *n<0||*n>c.regrowth.capacity(src)?||*n>opening.checked_add(self.credited(c,unit))?{return None;}
                 account(&src.product,*n)?;
             }
         }

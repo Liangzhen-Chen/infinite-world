@@ -114,6 +114,45 @@ impl Plot {
         }
     }
 
+    // 积温与采收无关。用同一日界函数从开局或最近一次确定的休眠点核验。
+    // 最多取上一个完整回归年和当年，避免读档耗时随世界年龄增长。
+    fn calendar(&self,c:&County,unit:&str,end:i64,state:&Progress,credit:i128)->Option<()>{
+        let start=c.at/c.day;
+        if self.daily.is_empty()||end==start{return (*state==self.initial&&credit==0).then_some(());}
+        let cap=i128::from(self.cap)*i128::from(self.ratio);
+        let elapsed=i128::from(end-start);
+        if credit<0||credit>elapsed*cap{return None;}
+        let Some(k)=&self.crop else{return Some(())};
+        let year=&c.parameters.year;
+        let period=(year["num"].as_i64().filter(|&n|n>0)?-1)/year["den"].as_i64().filter(|&n|n>0)?+1;
+        let from=start.max(end-period.checked_mul(2)?);
+        let dormant=Progress::Crop{stage:Stage::Dormant,milli:0};
+        let mut known=from==start;
+        let mut check=if known{self.initial.clone()}else{dormant.clone()};
+        let mut maximum=cap*i128::from(from-start);
+        for day in from..end{
+            let today=self.daily[c.season(unit,day)?.0];
+            if !known{
+                // 连续暖期足以使任何初值成熟，其后第一天低温一定休眠。
+                if today<k.floor{
+                    known=matches!(check,Progress::Crop{stage:Stage::Ripe,..});
+                    check=dormant.clone();
+                }
+                maximum+=cap;
+            }
+            let possible=self.advance(&mut check,today,0)?;
+            if known{maximum+=possible;}
+        }
+        if known&&check!=*state||credit>maximum{return None;}
+        if from==start&&maximum>0{
+            let src=c.sources.values().flatten().find(|s|s.unit==unit&&s.stock==self.stock)?;
+            let opening=src.qty.parse::<i128>().ok()?;
+            let ratio=i128::from(self.ratio);
+            if credit<cap-((opening+ratio-1)/ratio)*ratio{return None;}
+        }
+        Some(())
+    }
+
     fn advance(&self,state:&mut Progress,today:i64,pieces:i128)->Option<i128>{
         // JS 的可取件数 = 账户余额 × 换算比 − 已取零头。向上除才能还原账户余额。
         let ratio=self.ratio as i128;
@@ -171,7 +210,7 @@ impl Game {
         }
         for (unit,p) in &c.regrowth.plots{
             let state=fields.plots.get(unit).ok_or("missing growth state")?;
-            if !p.valid(state)||((fields.day==c.at/c.day||p.daily.is_empty())&&state!=&p.initial){
+            if !p.valid(state)||p.calendar(c,unit,fields.day,state,self.ledger.credited(c,unit)).is_none(){
                 return Err(format!("invalid growth state {unit}"));
             }
         }

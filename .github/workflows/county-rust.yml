@@ -117,6 +117,7 @@ jobs:
       - name: 默认 Rust 宿主桌面冒烟
         if: github.event_name == 'pull_request'
         run: node offline/streets.mjs --smoke
+      - run: node offline/share-web.mjs
       - run: node offline/craft-web.mjs
       - run: node offline/birth.mjs
       - run: node offline/play.mjs

@@ -258,7 +258,7 @@ function writePlan(engine, state, p, tx) {
   // 穿脱只换持有边，批次不动。
   if (p.move) for (const lot of [p, ...p.contents]) moveLot(engine, state, p, lot, tx);
   // 货落到别人名下了：知会各域（如在场的那一户人当面看见，lifecycle/terminate.mjs#notifyHanded）。
-  if (p.move && p.owner !== p.actor) notifyHanded(engine, state, { giver: p.actor, owner: p.owner }, tx);
+  if (p.move && p.owner !== p.actor) notifyHanded(engine, state, { giver: p.actor, owner: p.owner, resource: p.resource, account: p.account }, tx);
   if (p.closeEdge !== null) closeHolding(engine, state, p.closeEdge, tx);
   if (p.openCarry !== null) openHolding(engine, state, { kind: p.openCarry.kind, holder: p.actor, subject: p.openCarry.subject, terms: {} }, tx);
 }
