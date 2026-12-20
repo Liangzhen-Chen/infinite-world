@@ -36,7 +36,19 @@ try{
   };
   const carried=()=>v.self.carried.filter(x=>x.resource===resource).reduce((sum,x)=>sum+Number(x.balance),0);
   const initial=carried();
-  for(const path of ['calendar.id','dayPart','cellClass','elevationM']){
+  const js=read('target/day0/readings.json').find(r=>r.id===seller);
+  assert.equal(js.calendar,null);
+  assert.equal(js.dayPart,null);
+  assert.equal(v.now.calendar,null);
+  assert.equal(v.now.dayPart,null);
+  assert.ok(v.now.gaps.includes('calendar_from'));
+  for(const path of ['calendar.id','dayPart']){
+    assert.equal(await page.locator('dd[data-path="now.'+path+'"]').count(),0);
+  }
+  const gaps=await page.locator('dd[data-path="now.gaps"]').textContent();
+  assert.ok(gaps.includes(labels.calendar_from.label)&&!gaps.includes('calendar_from'));
+  for(const path of ['cellClass','elevationM']){
+    assert.equal(v.now[path],js[path]);
     const value=path.split('.').reduce((row,key)=>row[key],v.now);
     assert.ok(value!==null&&value!==undefined,path);
     const field=page.locator('dd[data-path="now.'+path+'"]');

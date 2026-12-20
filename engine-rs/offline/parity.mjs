@@ -88,7 +88,9 @@ const tx=f=>ok(runTransaction(e,s,f));
 // 分趟制作会得到练习经验。技能对照与 Rust 一样从开局读取，独立于后续订单。
 const skillState=structuredClone(s);
 const readings=Object.entries(c.residents).map(([id])=>{
-  const {calendar,dayPart,cellClass,elevationM}=nowOf(e,s,id);
+  const {calendar,dayPart,cellClass,elevationM,gaps}=nowOf(e,s,id);
+  assert.equal(gaps.includes('calendar_from'),calendar===null);
+  assert.ok(cellClass!==null&&elevationM!==null,id);
   return {id,calendar,dayPart,cellClass,elevationM};
 });
 writeFileSync('target/day0/readings.json',JSON.stringify(readings));

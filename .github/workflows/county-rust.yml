@@ -132,6 +132,7 @@ jobs:
         env:
           COUNTY_DECISIONS: ${{ runner.temp }}/decisions.ndjson
           COUNTY_CHOICE: ${{ runner.temp }}/choices.log
+      - run: node offline/culture-web.mjs
       - run: node offline/rescue.mjs
       - run: node offline/recovery.mjs
       - name: 默认 Rust 宿主桌面冒烟

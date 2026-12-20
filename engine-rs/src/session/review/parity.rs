@@ -381,6 +381,7 @@ fn local_calendar_and_terrain_match_js(){
     for row in rows{
         let resident=&s.data.residents[row["id"].as_str().unwrap()];
         let now=s.data.now(&resident.place,&resident.pos,resident.calendar.as_deref(),s.data.at,(0,s.data.scale));
+        assert_eq!(now["gaps"].as_array().unwrap().contains(&json!("calendar_from")),row["calendar"].is_null());
         for k in ["calendar","dayPart","cellClass","elevationM"]{
             if k=="elevationM"{assert_eq!(now[k].as_f64(),row[k].as_f64(),"{row}");}
             else{assert_eq!(now[k],row[k],"{row}");}
