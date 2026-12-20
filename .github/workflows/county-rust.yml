@@ -164,6 +164,8 @@ jobs:
           node offline/cloud.mjs --days 90 > "$out/90.log" 2>&1
           COUNTY_HARVEST=target/day0/parity.json node offline/cloud.mjs --days 140 > "$out/140.log" 2>&1
           tail -n 2 "$out/30.log" "$out/90.log" "$out/140.log"
+          node offline/harvest.mjs "$out/140.log" > "$out/harvest.log" 2>&1
+          tail -1 "$out/harvest.log"
           COUNTY_PROFILE=1 node offline/cloud.mjs --days 30 > "$out/profile-only.log" 2>&1
           COUNTY_PROFILE=1 node offline/cloud.mjs --days 90 > "$out/profile-90.log" 2>&1
           node offline/profile-growth.mjs "$out" > "$out/growth.log" 2>&1

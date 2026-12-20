@@ -35,7 +35,8 @@ try{
   // 取样日期从真实 JS 日界观察得出。存档在 RPC 计时之外，不回读、不推进时间。
   const sampleDays=new Set();
   if(process.env.COUNTY_HARVEST){
-    for(const {rows} of JSON.parse(readFileSync(process.env.COUNTY_HARVEST)).cases){
+    const {cases}=JSON.parse(readFileSync(process.env.COUNTY_HARVEST));
+    for(const {rows} of cases){
       const first=rows.findIndex(x=>x.progress.stage==='ripe')+1;
       if(first)for(const day of [first-1,first,first+1])sampleDays.add(day);
     }
@@ -65,6 +66,7 @@ try{
     if(sampleDays.has(i)){
       await act({save:'save',saveSlot:0});
       census(read(),i);
+      if(i===Math.min(...sampleDays))await act({save:'save',saveSlot:1});
     }
   }
   assert.equal(minute,calendar?(days+1)*c.day:c.at+days*c.day);
@@ -83,15 +85,7 @@ try{
   const state=JSON.parse(pack.shards[pack.manifest.shardDigests.state]);
   assert.equal(Object.keys(state.actors).length,people);
   assert.ok(state.inputs.length<=c.day+1 && state.events.length<=c.day);
-  census(state,days);
-  const population=Object.entries(state.actors).filter(([id])=>Object.hasOwn(c.residents,id));
-  const lost=population.filter(([,a])=>a.lost);
-  const causes={};
-  for(const [,a] of lost){
-    const cause=a.body.needs.filter(n=>n.lethal!==null&&n.severity>=n.lethal).map(n=>n.status).sort().join('+');
-    assert.ok(cause);
-    causes[cause]=(causes[cause]??0)+1;
-  }
+  const {live,lost,causes}=census(state,days);
   const plots=Object.entries(c.regrowth.plots).map(([unit,p])=>({
     unit,stock:p.stock,progress:state.fields.plots[unit],remaining:state.ledger.reserves[unit][p.stock],
     credited:state.ledger.regrowth[c.regrowth.flow.source]?.[unit]??0,capacity:p.cap*p.ratio
@@ -102,8 +96,7 @@ try{
     const slice=elapsedDays.slice(i,i+30);
     windows.push({from:i+1,through:i+slice.length,mean:slice.reduce((a,b)=>a+b)/slice.length,peak:Math.max(...slice)});
   }
-  log({days,peak,peakDay:elapsedDays.indexOf(peak)+1,windows,alive:population.length-lost.length,
-    lost:lost.length,causes,seatLost:state.actors[before.self.subject].lost,flow:c.regrowth.flow,plots});
+  log({days,peak,peakDay:elapsedDays.indexOf(peak)+1,windows,alive:live,lost,causes,seatLost:state.actors[before.self.subject].lost,flow:c.regrowth.flow,plots});
   log({minute,saveMs:written-start,loadMs:end-load,bytes,inputs:state.inputs.length,events:state.events.length,
     offset:state.offset,offerSeq:state.offer_seq,digest:pack.manifest.shardDigests.state,viewMatches:true});
 } finally {rpc.close();}
@@ -117,6 +110,12 @@ function census(state,day){
     assert.ok(state.abandoned.includes(id+'@'+a.settled));
     return {id,at:a.settled,place:a.site,cause:a.body.needs.filter(n=>n.lethal!==null&&n.severity>=n.lethal).map(n=>n.status)};
   }).sort((a,b)=>a.at-b.at);
+  const causes={};
+  for(const death of deaths){
+    const cause=death.cause.sort().join('+');
+    assert.ok(cause);
+    causes[cause]=(causes[cause]??0)+1;
+  }
   const symptoms={},foods=new Set();
   for(const [,a] of residents){
     for(const n of a.body.needs){
@@ -132,11 +131,19 @@ function census(state,day){
       }
     }
   }
-  const food={};
+  const food={},remaining={},initial={},restricted={};
+  for(const l of c.inventory)if(l.spendable&&foods.has(l.resource))initial[l.resource]=(initial[l.resource]??0)+Number(l.qty);
   for(const [owner,row] of Object.entries(state.ledger.goods)){
     for(const l of Object.values(row)){
       if(!foods.has(l.resource))continue;
       const site=l.place??state.actors[owner]?.site??owner;
+      if(!l.spendable){
+        const locked=restricted[l.resource]??={};
+        const row=locked[l.purpose]??={};
+        row[site]=(row[site]??0)+Number(l.qty);
+        continue;
+      }
+      remaining[l.resource]=(remaining[l.resource]??0)+Number(l.qty);
       const totals=food[l.resource]??={};
       totals[site]=(totals[site]??0)+Number(l.qty);
     }
@@ -149,5 +156,6 @@ function census(state,day){
     plot.points.push(point);
   }
   log({census:day,live:live.length,lost:deaths.length,active:active.length,busy:active.filter(([,a])=>a.activity!==null).length,
-    scheduled:active.filter(([,a])=>a.wake!==null).length,firstDeath:deaths[0],lastDeath:deaths.at(-1),symptoms,food,source});
+    scheduled:active.filter(([,a])=>a.wake!==null).length,firstDeath:deaths[0],lastDeath:deaths.at(-1),symptoms,initial,remaining,food,restricted,source});
+  return {live:live.length,lost:deaths.length,causes};
 }

@@ -150,7 +150,8 @@ impl Session {
                         for row in rows{eprintln!("PICKUP {}",json!(row));}
                     }
                     if let Some(profile)=&mut timing{profile["size"]=self.game.footprint(&self.data);}
-                    eprintln!("COUNTY {}",json!({"from":before,"to":self.game.minute,"counts":self.game.metrics,"profile":timing}));
+                    let last=self.game.metrics.last_completed.map(|(t,i,op)|(t,self.game.actors().name(i),op));
+                    eprintln!("COUNTY {}",json!({"from":before,"to":self.game.minute,"counts":self.game.metrics,"last":last,"profile":timing}));
                     if let Some(rows)=self.game.metrics.trace.take(){
                         for row in rows{eprintln!("DECISION {row}");}
                     }

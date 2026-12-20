@@ -82,3 +82,18 @@ for(const [label,sample] of [['all',days],['first30',days.slice(0,30)],['middle3
   report(label+'-ordinary',sample.filter(r=>!r.market));
 }
 console.log('SAVE',JSON.stringify({short:short.save,long:pure.save}));
+
+// 与 90 日复用同一窗口统计，死亡后没有行动的日子单列，防止把停活动误读作提速。
+const longRun=read('140.log');
+const timeline=longRun.days.map((d,i)=>{
+  const {counts,from,to}=longRun.rows[i];
+  assert.deepEqual([from,to],[d.from,d.to]);
+  if(i<pure.rows.length)assert.deepEqual(counts,pure.rows[i].counts);
+  return {date:d.date,seconds:d.seconds,decisions:counts.decisions};
+});
+report('all140',timeline);
+report('withDecisions140',timeline.filter(x=>x.decisions>0));
+const last=longRun.rows.findLast(row=>row.last);
+const lastChoice=longRun.rows.findLast(row=>row.counts.decisions>0);
+console.log('ACTIVITY',JSON.stringify({lastCompleted:last?.last,
+  lastDecisionWindow:lastChoice&&[lastChoice.from,lastChoice.to],lastCount:lastChoice?.counts.decisions}));
