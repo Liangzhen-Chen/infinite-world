@@ -9,7 +9,7 @@ import {accountsOf,lotSpot} from '../../server-plugin/rules/economy/ledger.mjs';
 import {conservationCheck} from '../../server-plugin/rules/economy/ledger-check.mjs';
 import {ruleValue} from '../../server-plugin/rules/load/registry.mjs';
 import {ASPECT} from '../../server-plugin/rules/social/knowing.mjs';
-import {needTick} from '../../server-plugin/rules/status/need.mjs';
+import {dailyMemory} from '../../server-plugin/rules/status/need.mjs';
 import {c,opening} from './browser.mjs';
 
 // 接单用的同一名居民。原料从真实存量取，回家时没有待交货的活。
@@ -55,10 +55,13 @@ export async function housekeeping(actor,home,lodge){
 
   const at=s.clock.minute;
   const span=Number(ruleValue(e.docData,'knowing','stabilityMinutes'));
-  const next=Math.ceil((at+span+1)/c.day)*c.day;
   const observed=()=>s.knowing?.[actor]?.[src.place]?.[ASPECT.stock];
   assert.ok(observed());
-  ok(runTransaction(e,s,t=>needTick(e,s,t,next)));
+  const duration=span*Number(ruleValue(e.docData,'knowing','reinforce'))**(observed().n??0);
+  const next=Math.ceil((observed().got+duration+1)/c.day)*c.day;
+  ok(runTransaction(e,s,t=>dailyMemory(e,s,actor,next-c.day,t)));
+  assert.ok(observed());
+  ok(runTransaction(e,s,t=>dailyMemory(e,s,actor,next,t)));
   assert.equal(observed(),undefined);
   console.log('JS-EXPIRY',actor,at,next);
 }

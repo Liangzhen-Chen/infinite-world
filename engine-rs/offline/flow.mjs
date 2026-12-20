@@ -14,7 +14,7 @@ const food='res_oats';
 const rural=id=>c.residents[id]?.settlement==='orgkind_village';
 const fresh=new Map(),daily=[],deaths=[],focus=new Map();
 const pairings=new Map(),receipts=new Map();
-const availability=new Map();
+const availability=new Map(),posted=new Map();
 let firstHarvest,ending;
 const asks=new Map();
 for await(const line of createInterface({input:createReadStream(process.argv[2])})){
@@ -44,6 +44,14 @@ for await(const line of createInterface({input:createReadStream(process.argv[2])
   if(tag==='JOB')note(id,'job/'+x[5]);
   if(tag==='HARVEST')note(id,'draw/'+x[3]);
   const r=daily[d]??={d,asks:0,villageAsks:0,bids:0,traded:0,toTown:0,cut:0,proven:0,old:0,mixed:0,observed:{},offered:0,accepted:0};
+  if(tag==='TERMS'){
+    for(const [key,maker,buyer] of x[2]){
+      const product=posted.get(key);
+      if(!product||maker)continue;
+      note(id,'buyer/'+product);
+      if(!buyer)note(id,'deliverable/'+product);
+    }
+  }
   if(tag==='TERMS'&&!rural(id)){
     for(const [key,maker,buyer] of x[2]){
       if(!asks.has(key))continue;
@@ -60,7 +68,9 @@ for await(const line of createInterface({input:createReadStream(process.argv[2])
     deaths.push({id,d,kind:c.residents[id].settlement,personal:res(l=>me(l)&&coin(l)),money:res(coin),
       familyCoin:res(l=>coin(l)&&!c.residents[l[0]]),grain:res(grain),personalGrain:res(l=>me(l)&&grain(l)),
       tools:res(containers),ownTools:res(l=>me(l)&&containers(l)),assets:res(l=>!coin(l)&&!grain(l)),
-      canGive:res(direct),ownGive:res(l=>me(l)&&direct(l))});
+      canGive:res(direct),ownGive:res(l=>me(l)&&direct(l)),
+      verified:x[2].reduce((n,l)=>n+l[5],0),personalVerified:x[2].reduce((n,l)=>n+(me(l)?l[5]:0),0),
+      householdStored:res(l=>containers(l)&&!c.residents[l[0]]&&l[1]!==null),looseTools:res(l=>containers(l)&&l[6])});
     for(const [owner,,name,qty,reason] of x[2]){
       const k=[name,reason??'ready',owner===id?'self':c.residents[owner]?'kin':'house'].join('/');
       availability.set(k,(availability.get(k)??0)+qty);
@@ -80,7 +90,14 @@ for await(const line of createInterface({input:createReadStream(process.argv[2])
   }
   if(tag==='EXCHANGE'){
     const [,,op,,peer,give,q,want,n]=x;
-    if(op==='offer.post')note(id,'post/'+give+'/'+want);
+    if(op==='offer.post'){
+      note(id,'post/'+give+'/'+want);
+      if(!c.items[want]?.medium)posted.set(x[3],want);
+    }
+    if(!c.items[give]?.medium&&!c.items[want]?.medium){
+      if(op==='offer.post')note(id,'barterPost');
+      if(op==='offer.accept'){note(id,'barter');note(peer,'barter');}
+    }
     if(op==='offer.accept'){
       note(peer,'sold/'+give+'/'+want);
       note(id,'sold/'+want+'/'+give);
@@ -117,6 +134,9 @@ for(const r of focus.values())if(r.d>=25&&r.d<=75)console.log('HOME',JSON.string
 for(const r of daily.filter(Boolean))console.log('MARKET',JSON.stringify(r));
 for(const day of [30,70,71,90,116,140]){
   const rows=daily.filter(r=>r?.d<day);
+  for(const [kind,people] of Map.groupBy(Object.values(c.residents),r=>r.settlement)){
+    console.log('LIVING',day,kind,people.length-deaths.filter(r=>r.kind===kind&&r.d<day).length);
+  }
   const totals=Object.fromEntries(['traded','toTown','cut','proven','old','mixed'].map(k=>[k,rows.reduce((n,r)=>n+r[k],0)]));
   assert.equal(totals.traded,totals.proven+totals.old+totals.mixed);
   console.log('TOTAL',day,JSON.stringify(totals));
@@ -124,7 +144,7 @@ for(const day of [30,70,71,90,116,140]){
 for(const [kind,group] of Map.groupBy(deaths,r=>r.kind)){
   const most=Math.max(...group.map(r=>r.tools));
   console.log('MOST',JSON.stringify(group.filter(r=>r.tools===most)));
-  for(const key of ['personal','money','familyCoin','grain','personalGrain','tools','ownTools','assets','canGive','ownGive']){
+  for(const key of ['personal','money','familyCoin','grain','personalGrain','tools','ownTools','assets','canGive','ownGive','verified','personalVerified','householdStored','looseTools']){
     const a=group.map(r=>r[key]).sort((a,b)=>a-b);
     console.log('LOSS',kind,key,a.length,a.filter(x=>!x).length,a[0],a[a.length>>1],a.at(-1),a.reduce((n,x)=>n+x,0));
   }

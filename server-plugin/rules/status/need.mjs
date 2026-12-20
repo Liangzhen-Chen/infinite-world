@@ -442,14 +442,20 @@ export function needTick(engine, state, tx, boundaryMinute) {
   const day = minutesPerDay(engine);
   const newDay = boundaryMinute % day < Number(ruleValue(engine.docData, HEALTH.table, HEALTH.tickMinutes));
   for (const id of needSubjects(engine, state)) {
-    if (newDay) sweep(Object(engine), Object(state), id, boundaryMinute, tx);
     if (terminated(engine, state, id).ok) continue;
-    if (newDay) settleWants(Object(engine), Object(state), id, tx);
+    if (newDay) dailyMemory(engine, state, id, boundaryMinute, tx);
     const minutes = boundaryMinute - settledAt(engine, state, id, boundaryMinute);
     const path = engine.P.needSettled(id);
     deleteMatch(engine, state, path.pattern, path.segs, tx);
     tickSubject(engine, state, tx, id, boundaryMinute, days8(engine, minutes));
   }
+}
+
+/** 日界只淘汰过期见闻。睡下翻篇的议价与扑空记录有自己的时机。
+ * @param {NeedEngine} engine @param {unknown} state @param {string} id @param {number} at @param {unknown} tx */
+export function dailyMemory(engine, state, id, at, tx) {
+  sweep(Object(engine), Object(state), id, at, tx);
+  settleWants(Object(engine), Object(state), id, tx);
 }
 
 /** 节拍钩子登记项（装配层收进 engine.cadenceHooks，handlerRef 与 state-owners systems.healthNeed.cadenceHook.handler 一致）。 */

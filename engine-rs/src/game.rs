@@ -448,8 +448,9 @@ impl Game {
 
     pub(crate) fn daily_memory(&mut self,c:&County){
         for i in self.actors.ids(){
+            if self.actors[i].lost{continue;}
             self.actors[i].expire_memories(&c.parameters,self.minute);
-            if !self.actors[i].lost&&!self.actors[i].recall.wants.is_empty(){
+            if !self.actors[i].recall.wants.is_empty(){
                 self.settle_wants(c,&self.names.clone()[i.0]);
             }
         }
