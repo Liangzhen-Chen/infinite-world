@@ -41,7 +41,17 @@ jobs:
           node-version: '24'
       - run: npm ci --prefix ..
       - run: node offline/day0.mjs
-      - run: node offline/grain.mjs npc_bs_022_4
+      - run: cargo build --release --locked
+      - name: 双端开局逐人轨迹与整局采收、交割、死者
+        shell: bash
+        env:
+          IF_ENGINE: rust
+          COUNTY_FOCUS: npc_lq_fuzhen,npc_bs_071_1,npc_bs_027_3,npc_bs_022_2
+        run: |
+          set -euo pipefail
+          COUNTY_TRACE=1 node offline/cloud.mjs --days 30 > "$RUNNER_TEMP/trace" 2>&1
+          COUNTY_FLOW=1 node offline/cloud.mjs --days 140 > "$RUNNER_TEMP/flow" 2>&1
+          node offline/grain.mjs npc_bs_022_4 "$RUNNER_TEMP/trace" "$RUNNER_TEMP/flow"
   browser:
     if: github.event_name == 'workflow_dispatch' && inputs.capture_browser
     runs-on: ubuntu-latest

@@ -1,5 +1,13 @@
 // 与 cloud.mjs 同一县、同一开局，累计 JS 真实成交与死亡原因。
 import assert from 'node:assert/strict';
+import {createReadStream} from 'node:fs';
+import {createInterface} from 'node:readline';
+import {advance,advanceRequest} from '../../server-plugin/kernel/scheduler.mjs';
+import {activityOf} from '../../server-plugin/kernel/transaction.mjs';
+import {placeOf} from '../../server-plugin/rules/place/zone.mjs';
+import {pantryOf,householdView} from '../../server-plugin/rules/economy/surplus.mjs';
+import {needCourses} from '../../server-plugin/rules/status/need.mjs';
+import {ASPECT,recallAll} from '../../server-plugin/rules/social/knowing.mjs';
 import {openWorld,dead,townOf,logTap} from '../../tests/support/alive1-world.mjs';
 import {parseAccount,takePairOfMaterial,stockTakeRule} from '../../server-plugin/rules/economy/ledger.mjs';
 import {tradeRecords,stockTakeAvailable} from '../../tests/support/ledger-num.mjs';
@@ -22,11 +30,72 @@ const losses={};
 const fields=Object.values(c.sources).flat().filter(r=>r.product==='res_oats');
 const stocks=()=>Object.fromEntries(fields.map(r=>[r.unit,Number(stockTakeAvailable(e,s,{unit:r.unit,stockResource:takePairOfMaterial(e,r.stock).stockResource,product:r.product}))]));
 const take=stockTakeRule(e);
-let seq=0,sold=0,received=0,harvest=0;
+let seq=0,sold=0,received=0,harvest=0,delivered=0;
+// 两条路径分别实跑。离线比较按人和分钟归并，不能用逐行错位来判分歧。
+const lines=file=>createInterface({input:createReadStream(file)});
+const key=(at,id)=>at+' '+id;
+const focus=new Set(process.env.COUNTY_FOCUS?.split(','));
+const rs=new Map(),detail=new Map(),estates=new Map(),deaths=new Set();
+const column=([at,id,site,op,due,created,orders])=>[at,id,site,op,due,created,[...orders].sort()];
+for await(const line of lines(process.argv[3])){
+  if(line.startsWith('DECISION ')){
+    const r=column(JSON.parse(line.slice(9)));
+    rs.set(key(r[0],r[1]),r);
+  }else if(line.startsWith('FOCUS ')){
+    const r=JSON.parse(line.slice(6));
+    detail.set(key(r.at,r.id),r);
+  }
+}
+for await(const line of lines(process.argv[4])){
+  if(line.startsWith('ESTATE ')){
+    const [at,id]=JSON.parse(line.slice(7));
+    estates.set(id,at);
+  }else if(line.startsWith('{"minute":'))console.log('RUST-END',line);
+}
+assert.ok(rs.size>0);
+let first,jsCount=0;
+const rustCount=rs.size;
+const encode=value=>JSON.stringify(value,(_,x)=>typeof x==='bigint'?String(x):x);
+const matched=[],previous=new Map();
+const difference=(at,id,actual,more={})=>{
+  if(!first||at<first.at){
+    const k=key(at,id);
+    first={at,id,prior:previous.get(id),rust:rs.get(k),js:actual,detail:detail.get(k),...more};
+  }
+};
+// 与 frozen-cloud 同一调度委托。只记录决定，不替换任何规则或交易。
+const watched={...e,advance:(...args)=>advance(watched,...args),agenda:{...e.agenda,decide(state,id,at){
+  const before=state.tradeOffers?.next??0;
+  const result=e.agenda.decide(state,id,at);
+  const a=activityOf(e,state,id);
+  const orders=recallAll(e,state,id,ASPECT.orders,at).flatMap(x=>Object.keys(x.fact.v));
+  const offers=state.tradeOffers;
+  const r=column([at,id,placeOf(e,state,id),a?.effects[0].op??'idle',
+    a?.due??state.minds[id]?.wake??null,(offers?.next??0)-before,orders]);
+  const k=key(at,id);
+  jsCount++;
+  if(JSON.stringify(rs.get(k))===JSON.stringify(r))matched.push(at);
+  else if(!first||at<first.at)difference(at,id,r,{
+    listed:offers?.offers.filter(o=>o.seq>=before),
+    courses:needCourses(e,state,id,at).map(n=>[n.row.id,n.s]),
+    kin:householdView(e,state,id,at).kin,
+    stock:[...pantryOf(e,state,id,at).stock].map(([g,q])=>[g,String(q)])
+  });
+  if(focus.has(id)&&r[5])console.log('JS-POST',encode([r,offers.offers.filter(o=>o.seq>=before)]));
+  previous.set(id,r);
+  rs.delete(k);
+  return result;
+}}};
 const units=new Set(fields.map(r=>r.unit));
 const causes={};
 for(let day=1;day<=140;day++){
-  const out=g.advance(c.day);
+  const out=day<=30?advanceRequest(watched,s,g.logBook,c.day):g.advance(c.day);
+  if(day===30){
+    for(const [at,id] of rs.values())difference(at,id,null);
+    console.log('BRANCH',encode({rustCount,jsCount,same:matched.length,before:matched.filter(at=>!first||at<first.at).length,first}));
+    rs.clear();
+  }
+  const transfers=[];
   assert.ok(out.ok,out.code);
   for(const {verb,payload:p} of tap()){
     for(const leg of Array.isArray(p?.legs)?p.legs:[]){
@@ -39,8 +108,11 @@ for(let day=1;day<=140;day++){
       if(delta>0){
         if(verb===take.reason&&units.has(p.refs?.unit)&&(prior===0||fresh.has(leg.account)))fresh.add(leg.account);
         else fresh.delete(leg.account);
-      }else if(fresh.has(leg.account)&&p.legs.some(l=>l.account&&Number(l.delta)>0&&kinds[parseAccount(e,l.account).holder]&&parseAccount(e,l.account).holder!==a.holder)){
-        console.log('NEW-DELIVERY',day,a.holder,-delta,verb,JSON.stringify(p.legs));
+      }else if(verb==='verb_transfer'&&kinds[a.holder]){
+        for(const l of p.legs)if(l.account&&Number(l.delta)>0){
+          const peer=parseAccount(e,l.account).holder;
+          if(peer!==a.holder&&kinds[peer])transfers.push([a.holder,peer,-delta,fresh.has(leg.account)]);
+        }
       }
       if(watch.includes(a.holder)||family.has(a.holder))console.log('WATCH',day,verb,leg.account,delta,prior+delta);
     }
@@ -51,6 +123,7 @@ for(let day=1;day<=140;day++){
       }
     }
     if(verb==='verb_entity_terminated'&&kinds[p.id]){
+      deaths.add(p.id);
       const kind=kinds[p.id];
       losses[kind]=(losses[kind]??0)+1;
       causes[p.source]=(causes[p.source]??0)+1;
@@ -61,13 +134,21 @@ for(let day=1;day<=140;day++){
     if(r.seq<seq)continue;
     assert.equal(r.seq,seq++);
     for(const l of r.legs)if(l.resource==='res_oats'){
+      if(!sold)console.log('JS-FIRST-SALE',encode(r));
       sold+=l.qty;
+      // 按账本顺序逐笔核对成交记录的双方和件数，再按转出批次判定是否纯新粮。
+      const leg=transfers.shift();
+      assert.deepEqual(leg?.slice(0,3),[l.giver,r.parties.find(id=>id!==l.giver),l.qty]);
+      if(leg[3]){delivered+=l.qty;console.log('JS-FIELD-SALE',JSON.stringify(r));}
       if(r.parties.some(id=>watch.includes(id)))console.log('JS-DEAL',JSON.stringify(r));
       if(kinds[l.giver]==='orgkind_village'&&r.parties.some(id=>kinds[id]==='orgkind_town'))received+=l.qty;
     }
   }
-  if(day%10===0||day>=115){
+  assert.equal(transfers.length,0);
+  if(day%10===0||day===68||day===69||day===71||day>=115){
     assert.deepEqual(conservationCheck(e,s),[]);
-    console.log(JSON.stringify({day,live:residents.filter(id=>!dead(g,id)).length,losses,causes,sold,received,harvest,stocks:stocks()}));
+    console.log(JSON.stringify({day,live:residents.filter(id=>!dead(g,id)).length,losses,causes,sold,received,harvest,delivered,stocks:stocks()}));
   }
 }
+console.log('DEATH-COMPARE',JSON.stringify({rust:estates.size,js:deaths.size,
+  onlyRust:[...estates].filter(([id])=>!deaths.has(id)),onlyJS:[...deaths].filter(id=>!estates.has(id))}));
