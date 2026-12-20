@@ -169,7 +169,7 @@ impl Belief<'_>{
                 return Some(pick(i));
             }
             if let Some((a,time,_,_))=self.harvest.iter().find(|(_,_,r,_)|piece(r)>0){
-                return Some(Plan::Start(a.clone(),*time));
+                return Some(Plan::Start((*a).into(),*time));
             }
             let near=|t:&Trip<'_>|(t.minutes<trip||self.local_town.is_some()&&t.town==self.local_town)&&
                 (t.common||self.memories.iter().any(|m|m.site==t.site&&v.body.needs[m.need].id==n.id&&m.seen.fresh(self.parameters,v.minute)));

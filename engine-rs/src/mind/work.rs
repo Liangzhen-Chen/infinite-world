@@ -163,7 +163,11 @@ impl<'a> Belief<'a>{
 
     pub(super) fn surplus(&self,resource:&str)->i128{
         let g=self.products.id[resource];
-        let stock=self.owned(resource);
+        self.surplus_of(g)
+    }
+
+    fn surplus_of(&self,g:Good)->i128{
+        let stock=self.stock(g);
         self.margin(g).map(|(i,p)|stock.min(self.over(i).max(0)/p)).min()
             .unwrap_or_else(||self.goods_spare(g))
     }
@@ -173,12 +177,12 @@ impl<'a> Belief<'a>{
         let it=&self.items[name];
         if it.medium||!it.supply[&self.view.body.species].is_empty(){return 0;}
         let hand=self.view.lots.iter().filter(|(_,l)|l.owner==self.view.id&&l.loose&&l.resource==name).map(|(_,l)|l.qty).sum::<i128>();
-        hand.min((self.owned(name)-self.wants(g)).max(0))
+        hand.min((self.stock(g)-self.wants(g)).max(0))
     }
     fn pledged(&self,g:Good)->i128{
         if self.products.medium[g.0]{return 0;}
         let family=self.kin.iter().flat_map(|r|&r.asks).filter(|(k,_)|*k==g).map(|(_,n)|*n as i128);
-        let own=self.view.offers.iter().filter(|o|o.mine&&o.give==self.products.name(g)).map(|o|o.qty as i128);
+        let own=self.view.offers.iter().filter(|o|o.mine&&o.goods.give==g).map(|o|o.qty as i128);
         family.chain(own).sum()
     }
 
@@ -187,12 +191,21 @@ impl<'a> Belief<'a>{
         let name=self.products.name(want);
         if self.products.medium[want.0]||self.feeling(name){return false;}
         let net=|g:Good,n:i128|if n<0{n-self.pledged(g)}else{n};
+        // 单一货品的交割只需清点一次已承诺数量。多种耗料和成品仍逐项合并再核边际。
+        if let &[(g,q)]=delta{
+            if g==want{
+                let change=net(g,q);
+                let mut margins=self.margin(g).peekable();
+                if margins.peek().is_none(){return self.stock(g)+change>=self.wants(g);}
+                return change>=0||margins.all(|(i,p)|self.over(i)+p*change>=0);
+            }
+        }
         if self.margin(want).next().is_none(){
             let change=delta.iter().find(|(g,_)|*g==want).map_or(0,|&(_,q)|net(want,q));
-            if self.owned(name)+change<self.wants(want){return false;}
+            if self.stock(want)+change<self.wants(want){return false;}
         }
         (0..self.view.body.needs.len()).filter(|&i|self.daily(i)>0).all(|i|{
-            let change=delta.iter().map(|&(g,q)|self.piece(g,i)*net(g,q)).sum::<i128>();
+            let change=delta.iter().map(|&(g,q)|{let p=self.piece(g,i);if p==0{0}else{p*net(g,q)}}).sum::<i128>();
             change>=0||self.over(i)+change>=0
         })
     }
@@ -205,7 +218,7 @@ impl<'a> Belief<'a>{
         self.kin.iter().flat_map(|r|&r.bids).filter(|(k,_)|*k==g).map(|(_,n)|*n as i128).sum()
     }
     pub(super) fn lacks(&self,g:Good)->i128{
-        (self.wants(g)-self.owned(self.products.name(g))-self.sought(g)).max(0)
+        (self.wants(g)-self.stock(g)-self.sought(g)).max(0)
     }
 
     pub(super) fn may_sell(&self,o:Order,delta:&[(Good,i128)],minutes:i64)->bool{
@@ -280,14 +293,12 @@ impl<'a> Belief<'a>{
         // 本人背不动一件也不能改走一遍到同一堆的路。
         if self.local_town==self.town&&self.town.is_some()&&self.view.here.iter().any(|x|
             !x.row.vessel&&x.row.product==name&&x.available>0){
-            let (action,_,_,max)=self.harvest.iter().find(|(_,_,product,_)|product==name)?;
-            let Action::Work{method,..}=action else{return None};
-            let minutes=ceiling(wanted.min(*max as i128)*self.items[name].mass as i128,self.parameters.methods[method].rate);
-            let mut work=action.clone();
-            if let Action::Work{asked,..}=&mut work{
-                *asked=(*asked).min(ratio(minutes,self.parameters.methods[method].rate,self.items[name].mass));
-            }
-            return Some(Plan::Start(work,minutes));
+            let &(mut draw,_,_,max)=self.harvest.iter().find(|(_,_,product,_)|*product==name)?;
+            let rate=self.parameters.methods[draw.method].rate;
+            let mass=self.items[name].mass;
+            let minutes=ceiling(wanted.min(max as i128)*mass as i128,rate);
+            draw.asked=draw.asked.min(ratio(minutes,rate,mass));
+            return Some(Plan::Start(draw.into(),minutes));
         }
         self.trips.iter().filter(|t|t.town==self.town&&t.products.contains(&name)).min_by_key(|t|t.minutes).map(Self::go)
     }
@@ -422,7 +433,7 @@ impl<'a> Belief<'a>{
             if !t.fresh(self.parameters,self.view.minute){continue;}
             let name=self.products.name(key);
             let bulk=self.view.lots.iter().filter(|(_,l)|l.place.is_none()&&l.loose&&l.resource==name).map(|(_,l)|l.qty).sum::<i128>();
-            let short=qty-bulk.min(self.owned(name)-self.wants(key));
+            let short=qty-bulk.min(self.stock(key)-self.wants(key));
             if short<=0||self.unslowed(name,1)<1{continue;}
             if let Some((k,r,s))=self.craft.iter().find(|(_,r,s)|self.possible_recipe(r,*s,Some(key))){
                 if let Some((step,_))=self.produce(k,r,*s,name,None){return Some(step);}
@@ -454,7 +465,7 @@ impl<'a> Belief<'a>{
                 if !it.trade||it.medium{continue;}
                 let food=!it.supply[&v.body.species].is_empty();
                 if !food&&(!open||!self.recall.orders.iter().any(|&(k,_,t)|k==g&&t.fresh(self.parameters,v.minute))){continue;}
-                let spare=self.surplus(name);
+                let spare=self.surplus_of(g);
                 if spare<=0||self.recall.stall.iter().chain(self.kin.iter().flat_map(|r|&r.stall)).any(|(k,n)|*k==g&&*n as i128>=spare){continue;}
                 let carried=v.lots.iter().any(|(_,l)|l.place.is_none()&&l.loose&&l.resource==name);
                 if carried{

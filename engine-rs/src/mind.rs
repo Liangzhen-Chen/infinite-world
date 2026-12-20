@@ -52,7 +52,18 @@ struct Belief<'a>{
     free:Vec<crate::index::Good>,
     routes_ready:bool,
     can_gather:bool,
-    harvest:Vec<(Action,i64,String,i64)>,
+    harvest:Vec<(Draw<'a>,i64,&'a str,i64)>,
+}
+
+// 候选只在本次感知中借用取用点和方法。选中开工或导出对照时才构造自有的动作。
+#[derive(Clone,Copy,serde::Serialize)]
+#[serde(into="Action")]
+struct Draw<'a>{point:&'a str,stock:&'a str,method:&'a str,asked:i64}
+
+impl From<Draw<'_>> for Action{
+    fn from(d:Draw<'_>)->Self{
+        Action::Work{point:d.point.into(),stock:d.stock.into(),method:d.method.into(),asked:d.asked}
+    }
 }
 
 struct Trip<'a>{
@@ -157,7 +168,7 @@ impl Belief<'_>{
         for (action,time,product,qty) in &self.harvest{
             let unit=self.nutrition_at(idx,product);
             if unit>0{
-                Choice::local(&mut best,*time,ratio(unit,UNIT,n.reserve)*qty,left,||action.clone());
+                Choice::local(&mut best,*time,ratio(unit,UNIT,n.reserve)*qty,left,||(*action).into());
             }
         }
         best
@@ -268,8 +279,10 @@ impl Belief<'_>{
             self.missing_goods(intent);
             if may_earn{self.ask_listings(intent);}
         }
-        let delivery=self.deliver();
-        if v.site==self.home&&delivery.is_some(){return delivery;}
+        // 在家先归户；在外已有更优先的去处时，不必清点要带回家的货。
+        if v.site==self.home{
+            if let Some(delivery)=self.deliver(){return Some(delivery);}
+        }
         if let Some(step)=choice{
             if matches!(step.plan,Plan::Start(Action::Sleep,_)){
                 if let Some(tidy)=self.unload(intent){return Some(tidy);}
@@ -290,7 +303,7 @@ impl Belief<'_>{
             }
             if let Some(step)=self.market_trip(intent,felt,broke,&shopping,close){return Some(step);}
         }
-        if delivery.is_some(){
+        if v.site!=self.home&&self.deliver().is_some(){
             if !self.routes_ready{return None;}
             if let Some(t)=self.trips.iter().find(|t|t.place==self.home&&self.affords(t.minutes)){
                 return Some(Plan::Start(Action::Walk{place:self.home.into(),landing:t.landing.clone()},t.minutes));
@@ -401,8 +414,8 @@ impl Game{
                 let qty=qty.min(c.parameters.work_limit as i128*m.rate as i128/mass as i128);
                 if qty<=0{continue;}
                 let time=ceiling(qty*mass as i128,m.rate);
-                let action=Action::Work{point:s.point.into(),stock:row.stock.clone(),method:method.clone(),asked:qty as i64};
-                harvest.push((action,time,row.product.clone(),qty as i64));
+                let action=Draw{point:s.point,stock:&row.stock,method,asked:qty as i64};
+                harvest.push((action,time,row.product.as_str(),qty as i64));
                 break;
             }
         }
