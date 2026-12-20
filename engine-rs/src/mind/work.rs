@@ -101,7 +101,7 @@ impl Game{
     }
 }
 
-impl Belief<'_>{
+impl<'a> Belief<'a>{
     pub(super) fn wants(&self,g:Good)->i128{
         self.recall.wants.iter().chain(self.kin.iter()
             .flat_map(|k|&k.wants)).filter(|(id,_)|*id==g).map(|(_,n)|*n as i128).max().unwrap_or(0)
@@ -130,7 +130,7 @@ impl Belief<'_>{
         })
     }
 
-    fn margin(&self,g:Good)->impl Iterator<Item=(usize,i128)>+'_{
+    fn margin<'b>(&'b self,g:Good)->impl Iterator<Item=(usize,i128)>+use<'a,'b>{
         (0..self.view.body.needs.len()).filter_map(move |i|{
             let piece=self.piece(g,i);
             (piece>0&&self.daily(i)>0).then_some((i,piece))
