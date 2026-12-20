@@ -42,6 +42,13 @@ const SLOT:&str="E-ACT-SLOT";
 impl Menu {
     pub fn choose(&self,id:&str,body:&Value)->Result<Selection,Refusal>{
         let row = self.rows.iter().find(|r|r["act"]==id).ok_or(DENIED)?;
+        if body.get("cell").is_some() {
+            if row["op"]!="walk" || ["slots","numbers","targets","leg","stop"].iter().any(|k|body.get(k).is_some()) {return Err(SLOT);}
+            return Ok(Selection::default());
+        }
+        if (body.get("leg").is_some()||body.get("stop").is_some()) && row["op"]!="walk" {return Err(SLOT);}
+        if body.get("leg").is_some_and(|n|n.as_i64().unwrap_or(0)<1) ||
+           body.get("stop").is_some_and(|b|b!=true||body.get("leg").is_some()) {return Err(SLOT);}
         let slots = row["slots"].as_object().ok_or(SLOT)?;
         let numbers = row["numbers"].as_object().ok_or(SLOT)?;
         for (field,map) in [("targets",slots),("slots",slots),("numbers",numbers)] {
@@ -156,7 +163,7 @@ impl Game {
         let id=match self.subject(seat){Ok(a)=>a,Err(code)=>return rejected(code)};
         let mut screen=json!({});
         for key in ["panel","subject"] {if let Some(v)=body.get(key){screen[key]=v.clone();}}
-        let mut out=json!({"result":"ok","screen":screen,"stateSeq":self.seq(),"measures":c.measures,
+        let mut out=json!({"result":"ok","visual":true,"screen":screen,"stateSeq":self.seq(),"measures":c.measures,
             "here":null,"self":null,"scene":null,"recalled":null,"offers":null,
             "now":{"minute":self.minute,"day":self.minute/c.day,"minuteOfDay":self.minute%c.day,"gaps":[]}});
         let unobserved = rejected("E-DISPLAY-SUBJECT");
@@ -165,19 +172,29 @@ impl Game {
             let v=self.perceive(c,id);
             if body["subject"].as_str().is_some_and(|who|who!=id && !c.geo.by_name.get(who).is_some_and(|i|v.known.contains(i))){return unobserved;}
             let p=&c.places[v.site];
-            if !a.lost {
+            let travelling=a.on_road().is_some();
+            if !a.lost && !travelling {
                 out["here"]=json!({"place":v.site,"chain":p.chain});
                 out["now"]=c.now(v.site,self.minute,v.motion.load(&c.parameters.speed,c.scale,self.ledger().mass(c,id)));
                 let people:Vec<_>=self.occupants().get(v.site).into_iter().flatten().filter(|other| *other!=id && !self.actors()[*other].lost)
-                    .map(|other|json!({"id":other,"kind":"person","template":null})).collect();
+                    .filter(|other|self.actors()[*other].on_road().is_none())
+                    .map(|other|self.visible_person(other,&v)).collect();
                 let mut ground=std::collections::BTreeMap::new();
                 for (_,lot) in self.ledger().ground_at(v.site).filter(|(_,l)|c.items.contains_key(&l.resource)) {
                     *ground.entry((&lot.resource,lot.owner==id)).or_insert(0i128)+=lot.qty;
                 }
                 let goods:Vec<_>=ground.iter().map(|((r,m),q)|json!({"resource":r,"mine":m,"qty":q.to_string()})).collect();
                 let sources:Vec<_>=v.here.iter().map(LocalStock::shown).collect();
+                out["spatial"]=self.spatial(c,&v);
                 out["scene"]=json!({"people":people,"goods":goods,"sources":sources,"facility":p.facility,"marketDay":c.market(self.minute)});
             }
+            if travelling && !a.lost {
+                out["spatial"]=self.spatial(c,&v);
+                out["now"]=c.now(v.site,self.minute,v.motion.load(&c.parameters.speed,c.scale,self.ledger().mass(c,id)));
+                out["now"].as_object_mut().unwrap().remove("weather");
+            }
+            // Send the larger public basemap only for the county map, including resumed trips.
+            if !a.lost && (travelling||body["panel"]=="county") {out["spatial"]["county"]["backdrop"]=c.backdrop.clone();}
             let mut accounts=vec![];
             let mut carried=vec![];
             let mut stored=vec![];
@@ -185,7 +202,7 @@ impl Game {
             for (_,lot) in self.ledger().held(id){
                 let mut row=account(lot);
                 if let Some(site)=&lot.place {
-                    if site!=v.site||a.lost||!c.items.contains_key(&lot.resource){continue;}
+                    if site!=v.site||a.lost||travelling||!c.items.contains_key(&lot.resource){continue;}
                     row["place"]=json!(site);
                     stored.push(row);
                 } else {
@@ -218,7 +235,9 @@ impl Game {
                 json!({"skill":key,"base":base as f64/c.scale as f64,"value":value.map(|n|n as f64/c.scale as f64),"band":null})
             }).collect();
             out["recalled"]=json!({"sources":remembered});
-            out["offers"]=json!(v.offers.iter().map(|o|o.shown(v.minute)).collect::<Vec<_>>());
+            if !a.lost && !travelling {
+                out["offers"]=json!(v.offers.iter().map(|o|o.shown(v.minute)).collect::<Vec<_>>());
+            }
             out["self"]=json!({"subject":id,"reshape":a.reshape.as_ref().map(|r|r.shown(c,self,a.site())),"accounts":accounts,
                 "carried":carried,"stored":stored,"needs":needs,"holdings":v.body.holdings,"skills":skills});
         } else if body["subject"].as_str().is_some_and(|site|!c.homes.contains_key(site)){return unobserved;}

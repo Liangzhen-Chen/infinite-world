@@ -32,7 +32,7 @@ const WAIT_MS = 120000;
 test('首片网页闭环：休息、移动、吃喝、挂单买卖、做工练艺、居民应单加工交割', async (t) => {
   const root = testTempRoot('play1-loop-web-');
   /** @type {Record<string, string | undefined>} */
-  const env = { ...process.env, PORT: '0', IF_SAVE_ROOT: root };
+  const env = { ...process.env, IF_ENGINE: 'js', PORT: '0', IF_SAVE_ROOT: root };
   delete env.NODE_TEST_CONTEXT;
   const child = spawn(process.execPath, ['tools/host/serve.mjs'], { cwd: fileURLToPath(REPO), env, stdio: ['ignore', 'pipe', 'pipe'] });
   /** @type {import('playwright-core').Browser | null} */

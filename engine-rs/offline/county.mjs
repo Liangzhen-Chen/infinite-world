@@ -1,4 +1,5 @@
 // 用冻结引擎的装配结果编译静态索引，物化只做一次。所有数值在此保留原定点精度。
+import { readFileSync } from 'node:fs';
 import {evaluateRX,rxChildren} from '../../server-plugin/kernel/rx.mjs';
 import {T,GRAMMAR_TOKENS} from '../../server-plugin/kernel/handles.mjs';
 import {readApplicable} from '../../server-plugin/rules/item/aggregate.mjs';
@@ -24,7 +25,7 @@ import { supplyOfSpecies, intakeVolumes } from '../../server-plugin/rules/body/e
 import { bodyOf, bodyView } from '../../server-plugin/rules/body/body.mjs';
 import { landCell, placeOf, zoneAt, needsGrant } from '../../server-plugin/rules/place/zone.mjs';
 import { cellKey } from '../../server-plugin/rules/place/footprint.mjs';
-import { regionCellCenter, regionCellRep, onWaterAt, groundStoreyAt } from '../../server-plugin/rules/place/heightfield.mjs';
+import { regionCellCenter, regionCellRep, surfaceAt, onWaterAt, groundStoreyAt } from '../../server-plugin/rules/place/heightfield.mjs';
 import { landSeedKey } from '../../server-plugin/rules/travel/position.mjs';
 import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
 import { homePlaceOf, commonKnowledge } from '../../server-plugin/rules/social/observer.mjs';
@@ -189,8 +190,34 @@ export function county(game, opening) {
   const sources = {};
   const draws = new Map();
   const places = {};
+  const biomes = JSON.parse(readFileSync(new URL('../../world/geo/biomes.json', import.meta.url))).locations;
+  const terrain = [];
+  const side = Number(e.bake.heightfield.sideF / e.bake.heightfield.cellF);
+  // 聚落、归属地块与外围一圈的同一份地表采样。标签仅作绘图，不参与通行判定。
+  const sampled = new Set();
+  function sampleTile(w, x, y) {
+    const key = [w,x,y].join(',');
+    if (sampled.has(key)) return;
+    sampled.add(key);
+    const p = { ...regionCellCenter(e,x,y), w };
+    const owner = e.bake.regions.ownerAt(p);
+    if (!owner) return;
+    const z = surfaceAt(e,s,p)?.heightM;
+    if (z == null) return;
+    terrain.push({ w, x:x*side, y:y*side, z, owner, wet:onWaterAt(e,s,p) === true,
+      cover:biomes[owner]?.biome ?? [], origin:place(owner,'originSite') });
+  }
   for (const id of tree.byLevel) {
-    if (!towns.has(town(id))) continue;
+    const included = towns.has(town(id));
+    const origin = place(id,'originSite');
+    if (!included && !slots.place.includes(origin)) continue;
+    const region = e.bake.regions.geometryOf(id);
+    const space = e.bake.regions.spaceOf(id);
+    if (region && space !== null) {
+      const [l,b,r,t] = region.bbox;
+      for (let y=b-1;y<=t;y++) for (let x=l-1;x<=r;x++) sampleTile(space,x,y);
+    }
+    if (!included) continue;
     const chain = [id, ...tree.ancestorsOf(id)];
     const footprint = e.bake.footprints.cellsOf(id);
     const points = drawPointsAt(e, s, id);
@@ -237,10 +264,37 @@ export function county(game, opening) {
     const blocked = footprint.filter(p => groundStoreyAt(e, p) === p.z);
     const landing = slots.lodge.includes(id) ? landCell(e, s, { ...location, seedKey: landSeedKey(e, s, avatar, at) }) : null;
     const cell = cellOf(e, id);
-    places[id] = { chain, town: seat(id), points, landmark, facility, anchor, landing, targets, dry, blocked, tools: fixedToolsAt(e, s, id),
+    const structure = footprint.length ? {
+      floors: new Set(footprint.map(p=>p.z)).size, facing: Math.floor(place(id,'facing') * 4 / rule('grid','facingDirections')),
+      walled: vocab('bform')[place(id,'form')]?.walled ?? true,
+      roofed: vocab('bform')[place(id,'form')]?.roofed ?? true,
+    } : null;
+    places[id] = { structure, chain, town: seat(id), points, landmark, facility, anchor, landing, targets, dry, blocked, tools: fixedToolsAt(e, s, id),
       scheme: cell === null ? null : place(cell, 'seasonScheme'),
       cells: footprint.map(({ w, x, y }) => ({ w, x, y })), cell: cellOf(e, id) };
   }
+  // County relief samples only the public height field. Keep actual river cells,
+  // including narrow tributaries between adjacent samples.
+  const gates = slots.place.map(k=>places[k]?.anchor).filter(Boolean);
+  const xs=gates.map(p=>Math.floor(p.x/side)),ys=gates.map(p=>Math.floor(p.y/side));
+  const left=Math.min(...xs),right=Math.max(...xs),bottom=Math.min(...ys),top=Math.max(...ys);
+  const step=Math.max(1,Math.ceil(Math.max(right-left,top-bottom)/40));
+  const margin=step*3, relief=[], water=[];
+  for(let y=bottom-margin;y<=top+margin;y+=step)for(let x=left-margin;x<=right+margin;x+=step){
+    const p={...regionCellCenter(e,x,y),w:e.bake.heightfield.w};
+    const surface=surfaceAt(e,s,p);
+    if(surface)relief.push([p.x,p.y,surface.heightM]);
+  }
+  for(const id of tree.byLevel){
+    const line=e.bake.heightfield.orderedOf(id);
+    if(!line)continue;
+    for(let i=0;i<line.xs.length;i++){
+      const x=line.xs[i],y=line.ys[i];
+      if(x>=left-margin&&x<=right+margin&&y>=bottom-margin&&y<=top+margin)
+        water.push([x*side,y*side]);
+    }
+  }
+  const backdrop={relief,water,span:step*side};
   const speciesIds = new Set([...slots.species, ...Object.values(residents).map(x => x.body.species)]);
   // 开工估量按一件体积，真正摄入按整口质量逐材料除密度。两次截断不交换。
   function volumeParts(parts){
@@ -398,7 +452,7 @@ export function county(game, opening) {
     seat: rule('control', 'seatKind')
   };
   return {
-    at, scale: safe(fixedScale()), day: minutesPerDay(e), avatar, homes, templates, births, residents, inventory, abandoned, places,
+    at, scale: safe(fixedScale()), day: minutesPerDay(e), avatar, homes, templates, births, residents, inventory, abandoned, places, terrain, backdrop,
     items, sources, usage, growth:growth(e,s,residents), recipes, phases, measures: view.measures, parameters, environment, reshape, learning,
     actions: Object.assign({}, ...e.docData.actionDocs),
     effects: e.docData.effectsDoc, seasons: vocab('season'), errors: [...REGISTERED_CODES]

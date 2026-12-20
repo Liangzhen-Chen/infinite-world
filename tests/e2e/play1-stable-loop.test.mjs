@@ -189,7 +189,7 @@ test('PLAY1 稳定线端到端：基础生存循环全程走 actionId + targets 
 test('PLAY1 操作台：快捷按钮由菜单组驱动、按 actionId 提交；身上分随身与存放；画面过期亮提示且不执行，再点即成', async (t) => {
   const root = testTempRoot('play1-quick-');
   /** @type {Record<string, string | undefined>} */
-  const env = { ...process.env, PORT: '0', IF_SAVE_ROOT: root };
+  const env = { ...process.env, IF_ENGINE: 'js', PORT: '0', IF_SAVE_ROOT: root };
   delete env.NODE_TEST_CONTEXT;
   const child = spawn(process.execPath, ['tools/host/serve.mjs'], { cwd: fileURLToPath(REPO), env, stdio: ['ignore', 'pipe', 'pipe'] });
   /** @type {import('playwright-core').Browser | null} */

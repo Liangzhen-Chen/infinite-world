@@ -37,7 +37,7 @@ function wrapRes(raw) {
 }
 
 const saveRoot = process.env.IF_SAVE_ROOT ?? fileURLToPath(new URL(HOST.saveRoot, REPO));
-const engine = process.env.IF_ENGINE ?? 'js';
+const engine = process.env.IF_ENGINE ?? 'rust';
 if (engine !== 'js' && engine !== 'rust') throw Error('IF_ENGINE 只能取 js 或 rust');
 const rust = engine === 'rust'
   ? await (await import('../../engine-rs/bridge.mjs')).initRust(router, saveRoot, CLIENT)

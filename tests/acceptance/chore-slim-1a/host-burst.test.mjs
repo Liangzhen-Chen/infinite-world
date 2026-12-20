@@ -17,7 +17,7 @@ const RESULTS = new Set(['ok', 'rejected']);
 
 function startHost(saveRoot) {
   /** @type {Record<string, string | undefined>} */
-  const env = { ...process.env, PORT: '0', IF_SAVE_ROOT: saveRoot };
+  const env = { ...process.env, IF_ENGINE: 'js', PORT: '0', IF_SAVE_ROOT: saveRoot };
   delete env.NODE_TEST_CONTEXT; // 否则子进程按父子协议跑（见 tests/acceptance/feat-s1-4/host-route.test.mjs）。
   const child = spawn(process.execPath, ['tools/host/serve.mjs'], { cwd: REPO, env, stdio: ['ignore', 'pipe', 'pipe'] });
   return new Promise((resolve, reject) => {

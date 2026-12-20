@@ -1,0 +1,359 @@
+// PR smoke and manual evidence share real Chrome and the default host. No request interception.
+import { chromium } from 'playwright-core';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdirSync, readFileSync, writeFileSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import assert from 'node:assert/strict';
+import { c,opening } from './browser.mjs';
+
+const smoke=process.argv.includes('--smoke');
+const output='target/street-play/';
+mkdirSync(output,{recursive:true});
+const labels=JSON.parse(readFileSync('../world/i18n/labels.zh.json'));
+const layout=JSON.parse(readFileSync('../client/layout.json'));
+const name=k=>labels[k]?.label??k;
+const env={...process.env,PORT:'0',IF_SAVE_ROOT:mkdtempSync(join(tmpdir(),'streets-'))};
+delete env.IF_ENGINE;
+const host=spawn(process.execPath,['../tools/host/serve.mjs'],{env,stdio:['ignore','pipe','inherit']});
+const errors=[], actions=[], notes=[];
+const note=(...message)=>{console.log(...message);notes.push(message);};
+const browser=await chromium.launch({channel:process.env.IF_BROWSER_CHANNEL||'chrome'});
+const page=await browser.newPage({viewport:{width:1500,height:920}});
+page.setDefaultTimeout(9500);
+page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
+page.on('pageerror',e=>{errors.push(e.stack);console.error(e.stack);});
+let v;
+const shot=async key=>{
+  if(!smoke){
+    await page.waitForTimeout(200);
+    await page.screenshot({path:output+key+'.png'});
+  }
+  const s=v?.spatial;
+  note(key,name(v?.here?.place),v?.now?.minute,s?.scene?.pos,name(s?.settlement?.id),s?.settlement?.buildings.length,
+    v?.scene?.people.length,v?.offers?.length,v?.now?.loadRatio,v?.self?.needs.map(n=>n.severity));
+};
+const response=payload=>page.waitForResponse(r=>r.url().endsWith('/menu')&&r.request().postDataJSON().payload===payload).then(r=>r.json());
+const row=(op,dir)=>v.menu.find(a=>a.op===op&&(!dir||a.direction===dir));
+const act=async run=>{
+  const [receipt,next]=await Promise.all([response('act'),response('ui'),run()]);
+  v=next;
+  await page.waitForTimeout(130);
+  assert.equal(receipt.result,'ok',JSON.stringify(receipt));
+  assert.equal(v.result,'ok');
+  return receipt;
+};
+const form=async(a,choices={},amounts={})=>{
+  assert.ok(a);
+  const f=page.locator('form[data-action="'+a.actionId+'"]');
+  for(const [slot,n] of Object.entries(choices)){
+    assert.ok(n>=0,slot);
+    await f.locator('select[data-code="'+slot+'"]').selectOption(String(n));
+  }
+  for(const [key,n] of Object.entries(amounts))await f.locator('input[data-code="'+key+'"]').fill(String(n));
+  const r=await act(()=>f.locator('button[type=submit]').click());
+  await page.evaluate(()=>scrollTo(0,0));
+  return r;
+};
+const walk=async site=>{const a=row('walk');await form(a,{place:a.slots.place.indexOf(site)});assert.equal(v.here.place,site);};
+const cash=r=>v.self.carried.filter(l=>l.resource===r).reduce((n,l)=>n+Number(l.balance),0);
+const level=k=>page.locator('[data-level="'+k+'"]').click();
+const inspect=()=>page.locator('.inspect').click();
+const save=async(op,slot=1)=>{
+  const block=layout.blocks.find(b=>b.kind==='save');
+  await page.locator('select[data-code="'+block.slotToken+'"]').selectOption(String(slot));
+  const code=block.buttons[op];
+  await act(()=>page.locator('button[data-code="'+code+'"]').click());
+  await page.evaluate(()=>scrollTo(0,0));
+};
+const waitFor=async(test,timeout=30000)=>{
+  const start=Date.now();
+  while(!test()){
+    assert.ok(Date.now()-start<timeout,'timed out '+String(test));
+    await page.waitForTimeout(100);
+  }
+};
+// Use measured one-metre edges in the server receipt. Endpoint distance
+// alone would miss a detour, and elapsed wall time isn't a game clock.
+const origin=()=>({pos:v.spatial.scene.pos,minute:v.now.minute,speed:v.spatial.speed,offset:actions.length});
+function measured(key,start){
+  const steps=actions.slice(start.offset);
+  let p=start.pos,metres=0,charged=0;
+  for(const r of steps){
+    assert.equal(r.result,'ok');
+    assert.ok(r.cells?.length);
+    for(const next of r.cells){
+      const d=Math.abs(next.x-p.x)+Math.abs(next.y-p.y);
+      assert.equal(d,1);
+      metres+=d;p=next;
+    }
+    charged+=r.elapsed;
+    assert.equal(charged,Math.floor(metres/start.speed),key+' at '+metres+'m');
+  }
+  const minutes=v.now.minute-start.minute;
+  note(key,{from:start.pos,to:v.spatial.scene.pos,at:start.minute,until:v.now.minute,metres,speed:start.speed,minutes,segments:steps.length});
+  assert.deepEqual(p,v.spatial.scene.pos);assert.equal(v.spatial.speed,start.speed);
+  assert.equal(minutes,charged);assert.ok(metres>0);
+  return {metres,minutes,end:p};
+}
+const problems=[];
+async function tryPlay(key,fn){
+  try{await fn();}catch(error){
+    console.error(key,error);problems.push(key+' '+error.stack);
+    await shot('failed-'+key);
+    await page.evaluate(()=>scrollTo(0,0));
+    await page.keyboard.press('Escape');
+  }
+}
+try{
+  const [line]=await Promise.race([once(host.stdout,'data'),once(host,'exit').then(()=>{throw Error('host');})]);
+  const {ready}=JSON.parse(line.toString());
+  page.on('response',async r=>{
+    if(!r.url().endsWith('/menu'))return;
+    const request=r.request().postDataJSON(),reply=await r.json();
+    if(request.payload==='ui')v=reply;
+    else actions.push({request,result:reply.result,reason:reply.code,elapsed:reply.advancedMinutes,facts:reply.facts,trail:reply.trail?.length,cells:reply.trail});
+  });
+  const initial=response('ui');
+  await page.goto(ready);
+  v=await initial;
+  assert.ok(v.visual);
+  await shot('00-birth');
+  const slots=opening.slots;
+  const town=slots.place.find(k=>name(k)==='白石镇');
+  const home=c.homes[town].find(k=>c.places[k].chain.some(i=>name(i).includes('南市')))??c.homes[town][0];
+  const near=Object.entries(c.places).filter(([,p])=>p.town===town&&p.landmark&&p.anchor);
+  const water=near.find(([k])=>c.sources[k]?.some(x=>x.vessel&&Number(x.qty)>0));
+  const drink=c.sources[water[0]].find(x=>x.vessel).product;
+  const market=near.find(([,p])=>layout.atlas.markets.includes(p.facility));
+  const start=slots.species.flatMap((s,species)=>slots.origin.map((o,origin)=>{
+    const lots=c.births[town][home][s][o].lots.filter(l=>!l.place);
+    return {species,origin,can:lots.some(l=>Number(c.items[l.resource]?.fits[drink])>0),money:lots.filter(l=>c.items[l.resource]?.medium).reduce((n,l)=>n+Number(l.qty),0)};
+  })).filter(x=>x.can).sort((a,b)=>b.money-a.money)[0];
+  note('start',town,home,water[0],market?.[0],start,c.parameters.market,near.map(([id,p])=>[name(id),p.facility]));
+  await form(opening,{place:slots.place.indexOf(town),lodge:slots.lodge.indexOf(home),species:start.species,origin:start.origin});
+  await page.locator('.world').waitFor();
+  await shot('01-home');
+  note('atlas',v.spatial.settlement.districts,v.spatial.scene.exits,v.spatial.county.towns,v.spatial.settlement.tiles.filter(t=>t.wet).length,v.self.carried);
+  assert.equal(v.spatial.settlement.buildings.length,Object.values(c.places).filter(p=>p.town===town&&p.cells.length).length);
+  const districts=v.spatial.settlement.districts.map(d=>d.id);
+  const townPlots=Object.entries(c.places).filter(([,p])=>p.town===town&&p.cells.length);
+  note('footprints',Object.fromEntries(districts.map(k=>[name(k),townPlots.filter(([,p])=>p.chain.includes(k)).length])),
+    townPlots.filter(([,p])=>!p.chain.some(k=>districts.includes(k))).map(([k,p])=>[name(k),p.facility]));
+  await tryPlay('resize',async()=>{
+    const before=await page.locator('.split').boundingBox();
+    await page.mouse.move(before.x+3,before.y+50);await page.mouse.down();
+    await page.mouse.move(before.x-122,before.y+50,{steps:14});await page.mouse.up();
+    const changed=await page.locator('.rail').boundingBox();
+    assert.ok(changed.width>1500-before.x+90);
+    await page.reload();await page.locator('.split').waitFor();
+    assert.equal((await page.locator('.rail').boundingBox()).width,changed.width);
+    await shot('02-drag');
+  });
+  await tryPlay('maps',async()=>{
+    await page.locator('.mini').click();await shot('03-town');
+    await level('county');await waitFor(()=>v.spatial.county.backdrop);
+    note('relief',v.spatial.county.backdrop.relief.length,v.spatial.county.backdrop.water.length);
+    await shot('04-roads');await level('street');
+  });
+  if(!smoke)await tryPlay('bank',async()=>{
+    const river=v.spatial.county.towns.find(t=>name(t.id)==='河湾村');
+    await save('save');
+    await walk(river.id);
+    const wet=v.spatial.settlement.tiles.filter(t=>t.wet);
+    note('bank',river.id,wet.length,v.spatial.settlement.tiles.filter(t=>t.cover.length).length);
+    const pos=v.spatial.scene.pos;
+    const bank=wet.find(t=>t.y<=pos.y&&pos.y<t.y+v.spatial.side&&Math.abs(t.x-pos.x)<2*v.spatial.side);
+    assert.ok(bank);
+    const key=bank.x<pos.x?'ArrowLeft':'ArrowRight';
+    await page.keyboard.down(key);
+    await waitFor(()=>Math.abs(v.spatial.scene.pos.x-pos.x)>=v.spatial.side/4);
+    await page.keyboard.up(key);await page.waitForTimeout(550);
+    await shot('17-river');
+    await page.locator('.mini').click();await shot('18-bank');
+    await save('load');
+    assert.equal(v.here.place,home);
+  });
+  await tryPlay('pace',async()=>{
+    await save('save');
+    const district=v.spatial.settlement.districts.find(d=>v.here.chain.includes(d.id));
+    await walk(district.id);
+    await save('save',2);
+    const start=origin();
+    await shot('05-corridor-start');
+    await page.keyboard.down('d');
+    try{
+      await waitFor(()=>v.spatial.scene.pos.x-start.pos.x>start.speed*(smoke?1:2),65000);
+    }finally{await page.keyboard.up('d');}
+    await page.waitForTimeout(600);
+    const held=measured('corridor-held',start);
+    assert.ok(held.minutes>=(smoke?1:2));
+    await shot('05-corridor-held');
+    assert.deepEqual(v.spatial.scene.pos,held.end,'motion after release');
+    await save('load',2);
+    assert.deepEqual(v.spatial.scene.pos,start.pos);
+    assert.equal(v.now.minute,start.minute);
+    if(!smoke){
+      const again=origin(),box=await page.locator('.world').boundingBox();
+      // Click the same straight stretch on the street canvas. Each target
+      // stays inside the viewport; the host still finds and settles the path.
+      while(v.spatial.scene.pos.x<held.end.x){
+        const x=v.spatial.scene.pos.x,step=Math.min(24,held.end.x-x);
+        await page.mouse.click(box.x+box.width/2+step*box.width/80,box.y+box.height/2);
+        await waitFor(()=>v.spatial.scene.pos.x===x+step,5000);
+        await page.waitForTimeout(800);
+      }
+      const clicked=measured('corridor-click',again);
+      assert.deepEqual(clicked,held);
+      await shot('05-corridor-click');
+    }
+    await save('load');
+    assert.equal(v.here.place,home);
+  });
+  await tryPlay('movement',async()=>{
+    const before=v.spatial.scene.pos;
+    const start=origin();
+    await shot('05-before');
+    await page.evaluate(()=>{
+      const frames=window.framesSeen=[];
+      const sample=now=>{frames.push(now);if(now-frames[0]<1400)requestAnimationFrame(sample);};
+      requestAnimationFrame(sample);
+    });
+    await page.keyboard.down('d');await page.waitForTimeout(1300);await page.keyboard.up('d');
+    await page.waitForTimeout(600);await shot('05-held');
+    measured('short-held',start);
+    const frames=await page.evaluate(()=>window.framesSeen);
+    note('movement-frames',frames.length,Math.max(...frames.slice(1).map((f,i)=>f-frames[i])));
+    note('steps',actions.slice(-7));assert.notDeepEqual(v.spatial.scene.pos,before);
+    await save('save',2);
+    const box=await page.locator('.world').boundingBox();
+    const p=v.spatial.scene.pos;
+    await act(()=>page.mouse.click(box.x+box.width/2+88,box.y+box.height/2+82));
+    await page.waitForTimeout(900);
+    assert.notDeepEqual(v.spatial.scene.pos,p);
+    await shot('06-click');
+    await save('load',2);
+    assert.deepEqual(v.spatial.scene.pos,p);
+    assert.equal(v.now.minute,start.minute);
+    await act(()=>page.mouse.click(box.x+box.width/2+88,box.y+box.height/2+82));
+    await page.waitForTimeout(900);
+  });
+  if(!smoke)await tryPlay('crossing',async()=>{
+    const exits=v.spatial.scene.exits;
+    assert.equal(exits.length,4);
+    await save('save');
+    for(const [i,target] of exits.entries()){
+      if(i)await save('load');
+      const before=v.now.minute;
+      await page.locator('.exit[data-place="'+target.id+'"]').first().click();
+      await waitFor(()=>v.spatial.scene?.pos.x===target.x&&v.spatial.scene?.pos.y===target.y);
+      assert.equal(v.here.place,target.id);
+      assert.ok(v.now.minute>before);
+      await page.waitForTimeout(800);await shot('07-neighbour-'+i);
+    }
+  });
+  await tryPlay('water',async()=>{
+    if(v.here.place!==water[0]){
+      await page.locator('.mini').click();
+      await page.locator('.plot[data-place="'+water[0]+'"]').click();
+      await page.locator('.choices [data-op="take"]').first().waitFor();
+    }
+    assert.equal(v.here.place,water[0]);
+    await shot('08-well');
+    const before=cash(drink);note('spring-before',v.scene.sources);
+    const taken=await act(()=>page.locator('.choices [data-op="take"]').first().click());
+    note('draw',drink,before,taken.facts,cash(drink),v.scene.sources);
+    assert.ok(cash(drink)>before);
+    await shot('09-filled');
+    const full=cash(drink);
+    const item=page.locator('.item').filter({hasText:name(drink)}).first();
+    await act(()=>item.locator('.use').first().click());
+    assert.ok(cash(drink)<full);
+    note('drink',full,cash(drink));await shot('10-drink');
+  });
+  await tryPlay('trade',async()=>{
+    await walk(market[0]);
+    const time=async minutes=>{const a=row('time');await form(a,{},{minutes:Math.min(minutes,a.numbers.minutes.max)});};
+    await inspect();await shot('11-market');
+    assert.ok((await page.locator('.speech').textContent()).includes(name('atlas_nightGreeting')));
+    const original=v.self.carried;
+    for(let i=0;i<150&&!row('offer.accept');i++){
+      const m=v.scene.marketDay;
+      note('market',v.now.minute,m,v.scene.people.length,v.offers.length,v.offers[0]);
+      if(!m.open&&v.now.minute>=c.parameters.market.periodDays*c.day+c.parameters.market.closeMinute)break;
+      const ingest=row('ingest');
+      const need=v.self.needs.filter(n=>v.spatial.urgent.includes(n.need)).sort((a,b)=>b.severity-a.severity)
+        .find(n=>ingest?.notes.goods.some(l=>l.carried&&l.supplies.includes(n.need)));
+      if(need){
+        const goods=ingest.notes.goods.findIndex(l=>l.carried&&l.supplies.includes(need.need));
+        await form(ingest,{goods});
+      }else if(row('sleep')&&!m.open&&m.opensIn>c.day/2&&v.spatial.urgent.length)await form(row('sleep'));
+      else await time(m.open?12:m.opensIn||1);
+    }
+    const a=row('offer.accept');
+    assert.ok(a,'no executable offers');
+    const o=v.offers.find(o=>o.id===a.slots.offer[0]);
+    const person=v.scene.people.find(p=>p.listings.includes(o.id));
+    note('offer',o,person);
+    note('depleted',original.filter(l=>cash(l.resource)===0));
+    await page.locator('.company').click();
+    const seller=page.locator('.stall[data-place="'+person.id+'"]').first();
+    await seller.click();await page.locator('.choices [data-op="offer.accept"]').first().waitFor();
+    assert.ok((await page.locator('.speech').textContent()).includes(name('atlas_dayGreeting')));
+    await shot('12-offer');
+    const before=[cash(o.give.resource),cash(o.want.resource)];
+    await act(()=>page.locator('.choices [data-op="offer.accept"]').first().click());
+    note('exchange',before,[cash(o.give.resource),cash(o.want.resource)]);
+    assert.ok(!v.offers.some(q=>q.id===o.id));
+    assert.deepEqual([cash(o.give.resource),cash(o.want.resource)],[before[0]+Number(o.give.qty),before[1]-Number(o.want.qty)]);
+    await shot('13-deal');
+    note('deal-speech',await page.locator('.speech').textContent());
+    if(smoke)return;
+    const post=row('offer.post');
+    await page.locator('.choices [data-op="offer.post"]').first().click();
+    await form(post,{goods:post.slots.goods.indexOf(o.give.resource),want:post.slots.want.indexOf(o.want.resource)},
+      {qty:Number(o.give.qty),wantQty:Number(o.want.qty)});
+    const listing=v.offers.find(q=>q.mine&&q.give.resource===o.give.resource);
+    assert.ok(listing);note('listed',listing);
+    await inspect();await shot('13-listed');
+    for(let i=0;i<8&&v.offers.some(q=>q.id===listing.id);i++)await time(Math.min(10,listing.expiresIn));
+    note('sale-check',v.now.minute,[cash(o.give.resource),cash(o.want.resource)],v.offers.some(q=>q.id===listing.id));
+    assert.deepEqual([cash(o.give.resource),cash(o.want.resource)],before);
+    assert.ok(!v.offers.some(q=>q.id===listing.id));
+    await shot('13-sold');
+  });
+  if(!smoke)await tryPlay('village',async()=>{
+    const a=row('walk'),prior=v.spatial.settlement.id;
+    const dest=v.spatial.county.towns.find(t=>a.slots.place.includes(t.id)&&t.id!==prior);
+    await level('county');await page.waitForTimeout(300);
+    await page.locator('.town[data-place="'+dest.id+'"]').click();
+    await waitFor(()=>v.spatial.county.travel);
+    await page.locator('.journey button').first().click();
+    assert.equal(v.scene,null);assert.equal(v.spatial.settlement,null);
+    assert.equal(v.offers,null);
+    const progress=v.spatial.county.travel;
+    assert.equal(typeof progress.marker,'number');
+    await shot('14-road');
+    await save('save');
+    await act(()=>page.locator('.journey button').last().click());
+    assert.equal(v.spatial.county.travel,null);
+    await shot('14-stop');
+    await save('load');
+    assert.deepEqual(v.spatial.county.travel,progress);
+    assert.equal(v.scene,null);
+    note('restored',progress,v.spatial.county.travel);
+    await shot('14-resume');
+    await page.locator('.journey button').first().click();
+    await waitFor(()=>v.spatial.settlement?.id===dest.id,65000);
+    await shot('15-arrival');await page.locator('.mini').click();await shot('16-village');
+    note('arrival-terrain',v.spatial.settlement.tiles.filter(t=>t.cover.length).length,v.spatial.settlement.tiles.filter(t=>t.wet).length);
+    assert.ok(v.scene.people.every(p=>!p.listings.some(id=>!v.offers.some(o=>o.id===id))));
+  });
+  assert.deepEqual(problems,[]);
+  assert.deepEqual(errors,[]);
+  note('desktop-pass',{smoke,commands:actions.length,errors,problems});
+}finally{
+  writeFileSync(output+'report.json',JSON.stringify({sha:process.env.GITHUB_SHA,errors,problems,notes,actions},null,2));
+  await browser.close();host.kill();
+}

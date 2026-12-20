@@ -98,6 +98,145 @@ fn watched_fault_does_not_strand_earlier_resident(){
 }
 
 #[test]
+fn short_steps_and_click_share_elapsed_time_across_turns_and_reload(){
+    let (c,mut clicked,opening)=opened();
+    let v=clicked.snapshot(&c,&opening,&json!({}));
+    let walk=v["menu"].as_array().unwrap().iter().find(|r|r["op"]=="walk").unwrap();
+    let origin=&v["spatial"]["scene"]["pos"];
+    let distance=|p:&Value,q:&Value|["x","y"].iter()
+        .map(|&k|(p[k].as_i64().unwrap()-q[k].as_i64().unwrap()).abs()).sum::<i64>();
+    let goal=v["spatial"]["scene"]["exits"].as_array().unwrap().iter()
+        .max_by_key(|p|distance(origin,p)).unwrap();
+    let send=|g:&mut Game,p:&Value|g.act(&c,&opening,&json!({"payload":"act","act":walk["act"],
+        "cell":{"x":p["x"],"y":p["y"]}}));
+    let restore=|g:&Game|{
+        let bytes=serde_json::to_vec(g).unwrap();
+        let mut loaded:Game=serde_json::from_slice(&bytes).unwrap();
+        loaded.restore_indexes(&c).unwrap();
+        loaded.verify_invariants(&c).unwrap();
+        assert_eq!(serde_json::to_vec(&loaded).unwrap(),bytes);
+        loaded
+    };
+    let mut held=restore(&clicked);
+    let id=&c.avatar;
+    let rate=clicked.perceive(&c,id).speed;
+    let mut path=Vec::new();
+    loop{
+        let reply=send(&mut clicked,goal);
+        assert_eq!(reply["result"],"ok");
+        path.extend(reply["trail"].as_array().unwrap().iter().cloned());
+        if reply["pathDone"]==true{break;}
+        assert_eq!(reply["advancedMinutes"],1);
+    }
+    assert!(clicked.minute-c.at>=2);
+    let mut prev=origin;
+    for (i,p) in path.iter().enumerate(){
+        assert_eq!(distance(prev,p),1);
+        let r=send(&mut held,p);
+        assert_eq!(r["result"],"ok");
+        assert_eq!(json!(held.actors()[id].pos()),*p);
+        assert!(held.actors()[id].activity().is_none());
+        assert_eq!(held.minute-c.at,(i as i64+1)*c.parameters.metre/rate);
+        if i==0{
+            assert_eq!(r["advancedMinutes"],0);
+            assert_eq!(send(&mut held,p)["result"],"rejected");
+            held=restore(&held);
+        }
+        prev=p;
+    }
+    assert_eq!(held.minute,clicked.minute);
+    assert_eq!(held.snapshot(&c,&opening,&json!({}))["self"]["needs"],
+        clicked.snapshot(&c,&opening,&json!({}))["self"]["needs"]);
+    held.verify_invariants(&c).unwrap();
+}
+
+#[test]
+fn public_door_and_resident_landing_cells_keep_their_venue(){
+    let (c,mut g,opening)=opened();
+    let v=g.snapshot(&c,&opening,&json!({}));
+    let walk=v["menu"].as_array().unwrap().iter().find(|r|r["op"]=="walk").unwrap();
+    let plots=v["spatial"]["settlement"]["buildings"].as_array().unwrap();
+    let pos=g.actors()[&c.avatar].pos();
+    for plot in plots{
+        let Some(id)=plot["id"].as_str() else {continue};
+        let door=&plot["door"];
+        let key=[pos.w,door["x"].as_i64().unwrap(),door["y"].as_i64().unwrap()];
+        assert_eq!(c.outdoors.footprints.get(&key),c.geo.by_name.get(id),"door of {id}");
+        for (cell,_) in &c.places[id].targets{
+            assert_eq!(c.outdoors.footprints.get(&[cell.w,cell.x,cell.y]),c.geo.by_name.get(id),"arrival at {id}");
+        }
+    }
+    let target=plots.iter().filter(|p|p["id"].is_string()&&p["id"]!=v["here"]["place"])
+        .min_by_key(|p|(p["door"]["x"].as_i64().unwrap()-pos.x).abs()+(p["door"]["y"].as_i64().unwrap()-pos.y).abs()).unwrap();
+    let mut seen=std::collections::BTreeSet::new();
+    let r=loop{
+        let at=g.actors()[&c.avatar].pos();
+        assert!(seen.insert((at.x,at.y)),"route did not progress");
+        let r=g.act(&c,&opening,&json!({"payload":"act","act":walk["act"],"cell":target["door"]}));
+        assert_eq!(r["result"],"ok");
+        if r["pathDone"]==true{break r;}
+    };
+    let next=g.snapshot(&c,&opening,&json!({}));
+    assert_eq!(next["here"]["place"],target["id"]);
+    assert_eq!(next["spatial"]["scene"]["pos"],*r["trail"].as_array().unwrap().last().unwrap());
+    g.verify_invariants(&c).unwrap();
+}
+
+#[test]
+fn walk_from_view_checks_the_observer_and_keeps_the_road_private(){
+    let (c,mut g,opening)=opened();
+    let snapshot=|g:&Game|g.snapshot(&c,&opening,&json!({}));
+    let v=snapshot(&g);
+    let walk=v["menu"].as_array().unwrap().iter().find(|r|r["op"]=="walk").unwrap();
+    let places=walk["slots"]["place"].as_array().unwrap();
+    let local=v["spatial"]["settlement"]["id"].as_str().unwrap();
+    let destination=places.iter().find(|x|c.places[x.as_str().unwrap()].town.as_deref()!=Some(local)).unwrap();
+    let there=c.places[destination.as_str().unwrap()].anchor.as_ref().unwrap();
+    let rejected=g.act(&c,&opening,&json!({"act":walk["act"],"cell":{"x":there.x,"y":there.y}}));
+    assert_eq!(rejected["result"],"rejected");
+    assert_eq!(g.minute,c.at);
+    for leg in [0,-1]{
+        let invalid=json!({"payload":"act","act":walk["act"],"targets":{"place":destination},"leg":leg});
+        assert_eq!(g.act(&c,&opening,&invalid)["result"],"rejected");
+        assert_eq!(g.minute,c.at);
+        assert!(!g.actors()[&c.avatar].busy());
+    }
+    let step=json!({"payload":"act","act":walk["act"],"targets":{"place":destination},"leg":1});
+    let result=g.act(&c,&opening,&step);
+    assert_eq!(result["advancedMinutes"],1);
+    let mid=snapshot(&g);
+    assert_eq!(mid["spatial"]["county"]["travel"]["to"],*destination);
+    assert!(mid["spatial"]["county"]["travel"]["marker"].as_f64().is_some_and(|f|f>=0.));
+    assert!(mid["scene"].is_null()&&mid["offers"].is_null()&&mid["spatial"]["settlement"].is_null());
+    assert_eq!(g.act(&c,&opening,&json!({"act":walk["act"],"targets":{"place":destination}}))["result"],"ok");
+    let next=snapshot(&g);
+    assert_eq!(next["spatial"]["settlement"]["id"],*destination);
+    assert_eq!(next["spatial"]["scene"]["pos"],json!(g.actors()[&c.avatar].pos()));
+    assert!(next["scene"]["people"].as_array().unwrap().iter().all(|p|
+        g.actors()[p["id"].as_str().unwrap()].site()==destination.as_str().unwrap()));
+    g.verify_invariants(&c).unwrap();
+}
+
+#[test]
+fn awaiting_reshape_advances_without_scheduling_a_lost_actor(){
+    let (c,mut g,opening)=opened();
+    let id=&c.avatar;
+    g.terminate(&c,id).unwrap();
+    let before=g.minute;
+    let view=g.snapshot(&c,&opening,&json!({}));
+    assert!(view.get("spatial").is_none());
+    let row=view["menu"].as_array().unwrap().iter().find(|r|
+        c.primitive(r["act"].as_str().unwrap()).unwrap()["op"]=="await").unwrap();
+    let result=g.act(&c,&opening,&json!({"payload":"act","act":row["act"],"stateSeq":view["stateSeq"]}));
+    assert_eq!(result["result"],"ok");
+    assert_eq!(result["advancedMinutes"],g.minute-before);
+    assert!(g.minute>before && g.minute-before<=c.day-before%c.day);
+    assert!(g.actors()[id].activity().is_none());
+    assert!(!g.due().values().any(|v|v.contains(&g.actors().id(id))));
+    g.verify_invariants(&c).unwrap();
+}
+
+#[test]
 fn cognition_and_reshape_obey_registered_dispositions(){
     let (c,mut g,opening)=opened();
     let id=&c.avatar;

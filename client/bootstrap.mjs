@@ -31,6 +31,7 @@ const net = {
 
 const dom = {
   root: () => document.body,
+  viewport: window,
   /** @param {string} tag */
   el: (tag) => document.createElement(tag),
   /** @param {string} text */

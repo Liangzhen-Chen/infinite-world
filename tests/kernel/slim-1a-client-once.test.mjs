@@ -10,7 +10,7 @@ import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 
 const REPO = fileURLToPath(new URL('../../', import.meta.url));
 /** @type {Record<string, string | undefined>} */
-const env = { ...process.env, PORT: '0' };
+const env = { ...process.env, IF_ENGINE: 'js', PORT: '0' };
 delete env.NODE_TEST_CONTEXT;
 const root = testTempRoot('slim1a-client');
 env.IF_SAVE_ROOT = root;

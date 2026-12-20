@@ -39,7 +39,7 @@ function startHost({ cwd = REPO, saveRoot } = {}) {
   return new Promise((resolve, reject) => {
     const t0 = Date.now();
     /** @type {Record<string, string>} */
-    const env = { ...CHILD_ENV, PORT: '0' };
+    const env = { ...CHILD_ENV, IF_ENGINE: 'js', PORT: '0' };
     if (saveRoot) env.IF_SAVE_ROOT = saveRoot;
     const child = spawn(process.execPath, ['tools/host/serve.mjs'], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
     children.push(child);
