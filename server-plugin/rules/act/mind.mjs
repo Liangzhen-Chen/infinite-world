@@ -342,10 +342,10 @@ function decideOnce(engine, state, id, at, bank) {
   const work = felt.length === 0 ? workStep(engine, state, id, job, courses, at) : null;
   if (felt.length === 0) job = work?.job ?? null;
   if (work !== null) {
-    const started = begin(engine, state, id, work.effects, at);
+    const started = begin(engine, state, id, work.next, at);
     if (started.ok) {
       remember(engine, state, id, stored, { known, goal: null, wake: null, job });
-      settle(work.effects);
+      settle(work.next);
       return [...events, ...started.events];
     }
     if (terminated(engine, state, id).ok) return [...events, ...started.events];

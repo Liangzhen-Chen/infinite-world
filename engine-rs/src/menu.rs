@@ -44,7 +44,7 @@ impl Game {
                 }
                 if def["required"]==false{menu.optional.entry(action.clone()).or_default().insert(key.clone());}
                 let list:Vec<String>=match key.as_str() {
-                    _ if def["entityKind"]=="holder"=>self.recipients(id),
+                    _ if def["recordKind"]=="holder"=>self.recipients(id),
                     "place"=>v.known.iter().map(|&site|c.geo.name(site)).filter(|&place| {
                         let Some(p)=c.places.get(place) else{return false;};
                         let from=&c.places[v.site];
@@ -137,7 +137,10 @@ impl Game {
                     }).map(|o|o.id.to_owned()).collect(),
                     _=>vec![],
                 };
-                if list.is_empty()&&def["required"]!=false {usable=false;}
+                if list.is_empty(){
+                    if def["required"]==false{continue;}
+                    usable=false;
+                }
                 r["slots"][key]=json!(list);
             }
             if op=="sleep" && v.body.sleep(c.day).is_none() {usable=false;why=Some("why_not_tired");}

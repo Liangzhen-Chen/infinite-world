@@ -45,7 +45,7 @@ import { unslowedPieces } from '../travel/trip.mjs';
  * 字段名同要约里的这几项，眼前的单（Offer）可以直接当它用；不带挂单人与账户串（做单用不着，也不该凭它去查别人）。
  * @typedef {Readonly<{id: string, seq: number, place: string | null, give: Readonly<{resource: string, qty: bigint}>, want: Readonly<{resource: string, qty: bigint}>, expiresAtMinute: number}>} Job
  */
-/** 一步：做哪张单（offer 单号，job 这张单此刻看见的快照——接下来记进 minds.<本人>.job）、原语、做完整张单预计还要几分钟、报价。 @typedef {{offer: string, job: Job, effects: Array<Record<string, unknown>>, minutes: number, give: {resource: string, qty: bigint}, seq: number}} Step */
+/** 一步：做哪张单（offer 单号，job 这张单此刻看见的快照——接下来记进 minds.<本人>.job）、整单估算 effects、此趟实际开工 next、预计剩余分钟、报价。 @typedef {{offer: string, job: Job, effects: Array<Record<string, unknown>>, next: Array<Record<string, unknown>>, minutes: number, give: {resource: string, qty: bigint}, seq: number}} Step */
 
 /** 眼前的一张单 → 接单快照（只留 Job 的几项）。 @param {Job} o @returns {Job} */
 const jobFrom = (o) => Object.freeze({ id: o.id, seq: o.seq, place: o.place, give: Object.freeze({ resource: o.give.resource, qty: o.give.qty }), want: Object.freeze({ resource: o.want.resource, qty: o.want.qty }), expiresAtMinute: o.expiresAtMinute });
@@ -170,11 +170,29 @@ function craftStep(engine, state, id, o, recipe, courses, at) {
   const groups = inputGroups(engine, recipe);
   const used = groups.filter((g) => g.every((x) => x.consumed));
   if (used.length === 0) return null;
-  // 从一批起往上找：手上随身的现货连同这几批的期望良品够交整张单（产出并进随身的那一批，一户够数）且守卫过的最少批数；原料不够或超过一次提案的时长上限即做不成。
-  // 不要求交完还剩：恰好够数就交得了，自家要不要留、耗的料赔不赔由守卫（maySell：耗料、出货、交割合起来之后自家仍够边际）判。
+  // 先按整单算耗料、报价和交期。每趟独立取整工时与洒落，期望良品累加后才舍去不足一件的部分。
+  const limit = advanceCeiling(engine, 'craft');
+  let first = 0;
+  let spent = 0;
+  let expected = 0n;
+  let trip = 0;
+  let cost = craftCost(engine, recipe, s, 1);
+  if (cost.minutes > limit) return null;
+  const good = (/** @type {ReturnType<typeof craftCost>} */ run) => run.outputs.find((x) => x.item === goods)?.expected ?? 0n;
   for (let batches = 1; ; batches += 1) {
-    const cost = craftCost(engine, recipe, s, batches);
-    if (cost.minutes > advanceCeiling(engine, 'craft')) return null;
+    const more = craftCost(engine, recipe, s, trip + 1);
+    if (more.minutes > limit) {
+      first ||= trip;
+      expected += good(cost);
+      spent += cost.minutes;
+      trip = 1;
+      cost = craftCost(engine, recipe, s, trip);
+    } else {
+      trip += 1;
+      cost = more;
+    }
+    const minutes = spent + cost.minutes;
+    if (minutes >= o.expiresAtMinute - at) return null;
     /** @type {Array<{item: string, qty: number}>} */
     const need = [];
     for (const g of used) {
@@ -182,13 +200,12 @@ function craftStep(engine, state, id, o, recipe, courses, at) {
       if (hit === undefined) return null;
       need.push(hit);
     }
-    const out = cost.outputs.find((x) => x.item === goods);
-    const kept = out === undefined ? 0n : out.expected / fixedScale();
+    const kept = (expected + good(cost)) / fixedScale();
     if (countOf(carried, goods) + kept < o.want.qty) continue;
     /** 耗料、出货、交割合起来的增减。 @type {Map<string, bigint>} */
     const change = new Map([[o.want.resource, kept - o.want.qty]]);
     for (const { item, qty } of need) { const r = resourceOfItem(engine, item); change.set(r, (change.get(r) ?? 0n) - BigInt(qty)); }
-    if (!maySell(engine, state, id, o, change, courses, at, cost.minutes)) return null;
+    if (!maySell(engine, state, id, o, change, courses, at, minutes)) return null;
     const tools = groups.filter((g) => g.every((x) => !x.consumed));
     const spot = workplace(engine, state, id, governorOf(engine, state, String(o.place))?.org, tools, pool, carried);
     if (spot === null) return null;
@@ -198,7 +215,7 @@ function craftStep(engine, state, id, o, recipe, courses, at) {
     if (back === null) return null;
     const { minutes: stow } = Object(ruleValue(engine.docData, 'social', 'stow'));
     const short = away ? need.find(({ item, qty }) => countOf(carried, item) < qty) : undefined;
-    const step = (/** @type {Array<Record<string, unknown>>} */ effects) => ({ offer: o.id, job: jobFrom(o), effects, minutes: spot.minutes + cost.minutes + back + (short === undefined ? 0 : Number(stow)), give: o.give, seq: o.seq });
+    const step = (/** @type {Array<Record<string, unknown>>} */ effects) => ({ offer: o.id, job: jobFrom(o), effects, next: effects, minutes: spot.minutes + minutes + back + (short === undefined ? 0 : Number(stow)), give: o.give, seq: o.seq });
     if (short !== undefined) {
       const lying = pool.filter((a) => a.item === short.item && lotSpot(engine, state, a.account) !== null);
       const reached = lying.length === 0 ? new Map() : pickingInPlace(engine, state, id);
@@ -208,7 +225,9 @@ function craftStep(engine, state, id, o, recipe, courses, at) {
       return step([{ op: 'stow', actor: id, account: from.account, qty, direction: pickDirection(engine) }, { op: 'time', minutes: Number(stow) }]);
     }
     if (away) return step([{ op: 'walk', actor: id, place: spot.place }]);
-    return step([{ op: 'craft', actor: id, recipe, batches, maxMinutes: advanceCeiling(engine, 'craft') }]);
+    // 整单报价沿用通用提案的描述。只有 next 送去开工，下一趟按实际成品和当时的身体重新算。
+    const order = { op: 'craft', actor: id, recipe, batches, maxMinutes: advanceCeiling(engine) };
+    return { ...step([order]), next: [{ ...order, batches: first || batches, maxMinutes: limit }] };
   }
 }
 
@@ -220,7 +239,8 @@ function stepFor(engine, state, id, o, courses, at, taken) {
   if (carried.some((a) => a.item === goods && a.balance >= o.want.qty)) {
     // 已在挂单处还没交割掉（买主不在等），不再守着。
     const minutes = taken && maySell(engine, state, id, o, new Map([[o.want.resource, -o.want.qty]]), courses, at) ? minutesTo(engine, state, id, o.place) : null;
-    return minutes === null || minutes === 0 ? null : { offer: o.id, job: jobFrom(o), effects: [{ op: 'walk', actor: id, place: o.place }], minutes, give: o.give, seq: o.seq };
+    const effects = [{ op: 'walk', actor: id, place: o.place }];
+    return minutes === null || minutes === 0 ? null : { offer: o.id, job: jobFrom(o), effects, next: effects, minutes, give: o.give, seq: o.seq };
   }
   const recipes = Object.keys(Object(Object(engine.registry.tables.get('recipe')).rows)).sort();
   for (const recipe of recipes) {

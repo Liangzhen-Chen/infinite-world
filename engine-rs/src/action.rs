@@ -102,6 +102,7 @@ impl Game {
                 if !list.contains(&owner)&&self.can_receive(id,Direction::Put,Some(&owner)){list.push(owner);}
             }
         }
+        if list.len()==1{list.clear();}
         list
     }
 
