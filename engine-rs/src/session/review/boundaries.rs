@@ -1,6 +1,6 @@
 use super::*;
 use crate::ledger::INVALID;
-    s.restore(&s.encode(&s.game,0).unwrap()).unwrap().check_replacement_offer(c,&id);
+
 #[test]
 fn every_origin_opens_with_its_skills_and_menu(){
     let mut s=session();
@@ -364,6 +364,7 @@ fn last_fill_loses_both_old_and_new_water_after_restore(){
         println!("BROKEN {id} {point} {f}");
     }
     assert_eq!(s.encode(&s.game,0).unwrap(),s.encode(&resume,0).unwrap());
+    s.restore(&s.encode(&s.game,0).unwrap()).unwrap().check_replacement_offer(c,&id);
     for g in [&mut s.game,&mut resume]{
         let &(good,n)=g.actors()[&id].recall.wants.first().unwrap();
         assert!(n>0);

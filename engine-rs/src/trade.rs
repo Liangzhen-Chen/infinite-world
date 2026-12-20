@@ -646,10 +646,9 @@ impl Game {
                         recall.haggle.clear();
                         if recall.job.is_some_and(|j|j.seq==o.seq){recall.job=None;}
                         let payment=c.items[&o.give].medium;
-                        if !payment||!c.items[&o.want].medium{
+                        if payment!=c.items[&o.want].medium{
                             let (item,pieces,currency,amount)=if payment{(&o.want,o.want_qty,&o.give,o.qty)}else{(&o.give,o.qty,&o.want,o.want_qty)};
-                            // 实物成交也保留双方亲历的交换比例，不能因此把支付物登记成货币。
-                            if c.items[currency].medium{recall.currencies.insert(c.products.id[currency]);}
+                            recall.currencies.insert(c.products.id[currency]);
                             recall.deals.push(crate::memory::Deal{site:c.geo.by_name[&site],minute:now,sold:(who==o.maker)!=payment,
                                 item:item.clone(),pieces,currency:currency.clone(),amount});
                         }

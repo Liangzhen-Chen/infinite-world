@@ -523,7 +523,8 @@ function weightedShare(engine, state, id, at, courses, own, n, coin, w, known) {
  */
 function referencePrice(engine, state, id, at, resource, coin) {
   const facts = priceBeliefs(engine, state, id, resource, coin, at);
-  const last = facts.trades[0] ?? facts.asks[0];
+  // 易物用在场实物报价，不把一次偶合的物物比例当成长期币价。
+  const last = (isMedium(engine, coin) ? facts.trades[0] : undefined) ?? facts.asks[0];
   return last === undefined ? null : { qty: last.qty, price: last.price };
 }
 

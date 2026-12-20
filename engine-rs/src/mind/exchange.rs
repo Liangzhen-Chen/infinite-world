@@ -138,7 +138,7 @@ impl Belief<'_>{
         let v=&self.view;
         for (key,l) in &v.lots{
             if !l.loose||l.place.is_some()||l.owner!=v.id||intent.listings.iter().any(|(_,s)|s.from==**key){continue;}
-            let Some(deal)=self.recall.deals.iter().rev().find(|d|d.site==self.location&&d.item==l.resource&&self.items[&d.currency].medium&&self.recent(d)) else{continue;};
+            let Some(deal)=self.recall.deals.iter().rev().find(|d|d.site==self.location&&d.item==l.resource&&self.recent(d)) else{continue;};
             let good=self.products.id[&l.resource];
             let committed=self.kin.iter().flat_map(|k|&k.asks).filter(|(g,_)|*g==good).map(|(_,q)|*q as i128).sum::<i128>();
             if l.qty<deal.pieces.into()||self.surplus(&l.resource)-committed<deal.pieces.into(){continue;}
@@ -173,11 +173,9 @@ impl Belief<'_>{
     }
 
     fn reference(&self,good:&str,coin:&str)->Option<(i128,i128)>{
-        self.recall.deals.iter().rev().filter(|d|self.recent(d)).find_map(|d|{
-            if d.item==good&&d.currency==coin{return Some((d.amount as i128,d.pieces as i128));}
-            if d.item==coin&&d.currency==good{return Some((d.pieces as i128,d.amount as i128));}
-            None
-        }).or_else(||self.public_price(good,coin))
+        if !self.items[coin].medium{return self.public_price(good,coin);}
+        self.recall.deals.iter().rev().find(|d|d.item==good&&d.currency==coin&&self.recent(d))
+            .map(|d|(d.amount as i128,d.pieces as i128)).or_else(||self.public_price(good,coin))
     }
 
     pub(super) fn worth(&self,coin:Option<crate::index::Good>,a:Order,x:i64,b:Order,y:i64)->std::cmp::Ordering{
