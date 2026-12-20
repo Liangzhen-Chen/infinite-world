@@ -65,7 +65,7 @@ impl Belief<'_>{
     // 同户代买只用本人听到的自报。按对方实际缺口向上取整，再折回本人单位。
     pub(super) fn shopping(&self,mut needs:Vec<(usize,i64)>)->Vec<(usize,i64)>{
         let b=&self.view.body;
-        if self.has_money(){
+        if self.has_money()||self.recall.market==Some(self.location){
             for k in self.kin.iter().filter(|k|!k.medium){
                 for (i,course) in k.courses.iter().enumerate().filter(|(_,n)|n.felt){
                     let n=&b.needs[i];
@@ -133,13 +133,14 @@ impl Belief<'_>{
         }
     }
 
-    pub(super) fn ask_listings(&self,intent:&mut super::work::Intent){
+    pub(super) fn ask_listings(&self,intent:&mut super::work::Intent,materials:&[(crate::index::Good,i128)]){
         if self.recall.deals.is_empty(){return;}
         let v=&self.view;
         for (key,l) in &v.lots{
             if !l.loose||l.place.is_some()||l.owner!=v.id||intent.listings.iter().any(|(_,s)|s.from==**key){continue;}
             let Some(deal)=self.recall.deals.iter().rev().find(|d|d.site==self.location&&d.item==l.resource&&self.recent(d)) else{continue;};
             let good=self.products.id[&l.resource];
+            if self.job_uses(good)||materials.iter().any(|(g,_)|*g==good){continue;}
             let committed=self.kin.iter().flat_map(|k|&k.asks).filter(|(g,_)|*g==good).map(|(_,q)|*q as i128).sum::<i128>();
             if l.qty<deal.pieces.into()||self.surplus(&l.resource)-committed<deal.pieces.into(){continue;}
             intent.listings.push((false,Listing::new(key,&deal.currency,deal.pieces,deal.amount)));
@@ -423,7 +424,7 @@ impl Belief<'_>{
         }
     }
 
-    fn buy_terms(&self,needs:&[(usize,i64)],o:&Quote<'_>,wallet:i128)->Option<Terms>{
+    fn buy_terms(&self,needs:&[(usize,i64)],o:&Quote<'_>,wallet:i128,materials:&[(crate::index::Good,i128)])->Option<Terms>{
         let mut best=None;
         let g=o.qty as i128;
         let mut consider=|t:Terms|{
@@ -434,7 +435,7 @@ impl Belief<'_>{
         }
         if self.recall.market==Some(self.location){
             let good=o.goods.give;
-            let count=self.wants(good)+self.materials().iter().filter(|(k,_)|*k==good).map(|(_,q)|*q).sum::<i128>();
+            let count=self.wants(good)+materials.iter().filter(|(k,_)|*k==good).map(|(_,q)|*q).sum::<i128>();
             let qty=count-self.stock(good)-self.sought(good);
             if qty>0{
                 let severity=(qty*UNIT as i128/count) as i64;
@@ -451,6 +452,9 @@ impl Belief<'_>{
         let mut answer=None;
         let mut offers:Vec<_>=v.offers.iter().filter(|o|!o.mine&&!o.busy&&o.goods.wants_money&&!o.goods.gives_money).collect();
         offers.sort_unstable_by(|a,b|a.reply.cmp(&b.reply).then((a.want_qty as i128*b.qty as i128).cmp(&(b.want_qty as i128*a.qty as i128))).then(a.seq.cmp(&b.seq)));
+        if offers.is_empty(){return None;}
+        // 同一次看单共用一次估料。成交后会重建投影，重新核对库存。
+        let materials=if self.recall.market==Some(self.location){self.materials()}else{vec![]};
         let mut payment=None;
         for o in offers{
             if !matches!(payment,Some((coin,_)) if coin==o.goods.want){
@@ -458,7 +462,7 @@ impl Belief<'_>{
                     .max_by(|(ka,a),(kb,b)|a.qty.cmp(&b.qty).then(kb.cmp(ka)))));
             }
             let Some((key,lot))=payment.unwrap().1 else{continue;};
-            let Some(t)=self.buy_terms(needs,o,lot.qty) else{continue;};
+            let Some(t)=self.buy_terms(needs,o,lot.qty,&materials) else{continue;};
             let g=o.qty as i128;
             let x=o.want_qty as i128;
             if !o.reply&&o.cannot.is_none()&&x*t.qty<=t.willing(g,t.severity)*g{return self.selection(o,None);}

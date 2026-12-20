@@ -17,7 +17,7 @@
 // 上市（economy/surplus.mjs）：见过有人要、没感觉到需要（或有补不了的需要而没钱）、又没工可做时，自家有超出边际的货就从住处拿起来挑到本聚落市集应单（或照亲历成交价挂卖单）；
 //   到了市集没卖出去，按带去的每样货记下当时的余量（知情库 stall 面：资源 → 件数），本人或本人知道的家人记着某样不低于此刻余量的扑空，那一样就先不挑去（那人下一次睡下即忘）。补不了需要、手上有钱又无事可做的，走去市集挂求购单。
 // 归户（李白 12-04）：回到自己住处，随身的吃用货（留下要挑去卖的富余）交给家户放在家里（homeSteps：与玩家存放同一个耗时的 stow 原语，to 记到家户名下；李白 12-13 R3：居民没有零耗时的卸货），否则买来的盐只有买主自己够得着；
-// 带着这样的货在外头又没别的事就回家（homeTrip）。家里没钱的人缺着、全户没有的，有钱的家里人算进自己要买的（withDependents）。
+// 带着这样的货在外头又没别的事就回家（homeTrip）。家里没钱的人缺着、全户没有的，家人有钱或在市集有余货可代买（withDependents）。
 // 安顿（李白线 11）：在自己住处、定下的是去睡或没事可做时，把随身的容器连盛着的东西放下（unload）；出门要用时照打水、做工、赶集前那几步再拿起。
 // 缺件与备货（李白 12-03 城乡回流①）：缺着器物（trade-mind.mjs#lacksOf）又没有感觉到的需要时，集日去市集挂求购单；集日没事的人值不值得空着手专程去市集看看分层判（craftVisit，李白 12-14 R4：
 //   手艺人、听说有人收自己供得上的货的、身无分文又有力气活可干的才去），
@@ -281,13 +281,13 @@ function decideOnce(engine, state, id, at, bank) {
   });
   // 缺着的器物只在市集上求购、应卖单。
   const atMarket = market !== null && atPlace === market;
-  const materials = atMarket && felt.length === 0 ? materialNeeds(engine, state, id, orders) : new Map();
+  const materials = atMarket && felt.length === 0 ? materialNeeds(engine, state, id, orders, courses) : new Map();
   const lacks = lacksOf(engine, state, id, materials);
   const lacksHere = atMarket ? lacks : [];
   // 补不了的：同地有合适的卖单就买下，买到了从头再想（手边有了就吃上）。求购单在选定这一刻做什么之后再对账（见下）。
   // 自己补不了的，加上家里没钱的人缺着、全户又没有的（同户代买）。
   // 记得哪儿能白取的（如没枯的井里的水）不花钱买、不挂求购，自己的与替家人的同一处筛（trade-mind.mjs#withoutFree）。
-  const toBuy = withoutFree(engine, state, id, at, withDependents(engine, state, id, at, courses, known, unmet), known);
+  const toBuy = withoutFree(engine, state, id, at, withDependents(engine, state, id, at, courses, known, unmet, atMarket), known);
   if (buyFromAsks(engine, state, id, at, toBuy, courses, known, events, lacksHere)) { bank.push(...events); return null; }
   ranked.sort((a, b) => better(a, b));
   // 缺钱：有补不了的需要而手上没有可出价的钱，这时也要拿余货换钱，不然永远感觉着、永远没钱（总纲 5.3 做工交换）。
@@ -298,7 +298,7 @@ function decideOnce(engine, state, id, at, bank) {
     const keep = atMarket ? new Set([...materials.keys()].map((item) => resourceOfItem(engine, item))) : null;
     if (keep && job) for (const a of accountsOf(engine, state, id)) if (jobUses(engine, job, a.resource)) keep.add(a.resource);
     reconcileBids(engine, state, id, at, toBuy, courses, known, expires, events, lacksHere, talk.spoke, keep);
-    reconcileAsks(engine, state, id, at, mayEarn ? market : null, courses, expires, events);
+    reconcileAsks(engine, state, id, at, mayEarn ? market : null, courses, expires, events, keep);
   };
   /**
    * 开始了一件事之后对账本人摆着的买卖单（李白 12-11 裁定 r4、r6）：这件事是动身走路（要离开此地）或躺下睡觉，就不对账——
@@ -587,13 +587,13 @@ function homeTrip(engine, state, id, at, courses, job) {
 }
 
 /**
- * 同户代买（李白 12-04）：手上没有可出价的钱的家里人，感觉到了某条需要而全户没有能补它的货，由有钱的家里人算进自己要买的里。
+ * 同户代买：没钱的家人感觉到了某条需要而全户缺货时，算进本人要买的里。到市集时也可拿余货出价，实际可交量由 bidFunds 核。
  * 缺口按“他要几件”折成本人这条需要的严重度（身体大小不同，一件顶的分量不同），同一条需要几个人的加起来、连本人自己补不了的那份。
  * 要什么货取本人记得的、能补这条需要的东西（与求购单同一处记忆）。返回并好的补不了清单。只读。
- * @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @param {ReadonlyArray<Course>} courses @param {Known} known @param {ReadonlyArray<Course>} own @returns {Course[]}
+ * @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @param {ReadonlyArray<Course>} courses @param {Known} known @param {ReadonlyArray<Course>} own @param {boolean} atMarket @returns {Course[]}
  */
-function withDependents(engine, state, id, at, courses, known, own) {
-  if (!hasMedium(engine, state, id)) return [...own];
+function withDependents(engine, state, id, at, courses, known, own, atMarket) {
+  if (!atMarket && !hasMedium(engine, state, id)) return [...own];
   // 家人有没有钱、缺什么，只凭本人知道的（同在家现读，否则上次在家碰面时说的；surplus.mjs#householdView）。
   const others = householdView(engine, state, id, at).kin.flatMap((k) => (k.report === null || k.report.medium ? [] : [{ m: k.id, courses: reportedCourses(engine, k.report) }]));
   if (others.length === 0) return [...own];

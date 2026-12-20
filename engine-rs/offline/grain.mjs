@@ -2,22 +2,26 @@
 import assert from 'node:assert/strict';
 import {createReadStream} from 'node:fs';
 import {createInterface} from 'node:readline';
+import {saveSlot,loadSlot,replay_apply} from '../../server-plugin/index.mjs';
+import {testTempRoot,removeTempRoot} from '../../tests/support/temp-root.mjs';
 import {advance,advanceRequest} from '../../server-plugin/kernel/scheduler.mjs';
 import {activityOf} from '../../server-plugin/kernel/transaction.mjs';
 import {placeOf} from '../../server-plugin/rules/place/zone.mjs';
-import {pantryOf,householdView} from '../../server-plugin/rules/economy/surplus.mjs';
+import {pantryOf,householdView,householdOf} from '../../server-plugin/rules/economy/surplus.mjs';
+import {lifeStageOf} from '../../server-plugin/rules/body/body.mjs';
 import {needCourses} from '../../server-plugin/rules/status/need.mjs';
 import {ASPECT,recallAll} from '../../server-plugin/rules/social/knowing.mjs';
-import {openWorld,dead,townOf,logTap} from '../../tests/support/alive1-world.mjs';
-import {parseAccount,takePairOfMaterial,stockTakeRule} from '../../server-plugin/rules/economy/ledger.mjs';
-import {tradeRecords,stockTakeAvailable} from '../../tests/support/ledger-num.mjs';
+import {openWorld,dead,townOf,logTap,severity} from '../../tests/support/alive1-world.mjs';
+import {parseAccount,takePairOfMaterial,stockTakeRule,vocabEntry} from '../../server-plugin/rules/economy/ledger.mjs';
+import {tradeRecords,stockTakeAvailable,accountsOf} from '../../tests/support/ledger-num.mjs';
 import {conservationCheck} from '../../server-plugin/rules/economy/ledger-check.mjs';
 import {c} from './browser.mjs';
 import {offersStanding} from '../../server-plugin/rules/social/observer.mjs';
 import {offersInView} from '../../server-plugin/rules/economy/offers.mjs';
 import {livelihood as classify} from './livelihood.mjs';
 
-const {g,residents}=await openWorld();
+const saveRoot=testTempRoot('county-grain-');
+const {g,residents}=await openWorld(saveRoot);
 const {engine:e,state:s}=g;
 assert.deepEqual(residents,Object.keys(c.residents).sort());
 const kinds=Object.fromEntries(residents.map(id=>[id,e.registry.tables.get('org').rows[townOf(g,id)].orgKind]));
@@ -47,8 +51,8 @@ for await(const line of lines(process.argv[3])){
   if(line.startsWith('DECISION ')){
     const r=column(JSON.parse(line.slice(9)));
     rs.set(key(r[0],r[1]),r);
-  }else if(line.startsWith('FOCUS ')){
-    const r=JSON.parse(line.slice(6));
+  }else if(line.startsWith('FOCUS ')||line.startsWith('BARTER-BASIS ')){
+    const r=JSON.parse(line.slice(line.indexOf(' ')+1));
     detail.set(key(r.at,r.id),r);
   }
 }
@@ -110,6 +114,9 @@ const watched={...e,advance:(...args)=>advance(watched,...args),agenda:{...e.age
 }}};
 const units=new Set(fields.map(r=>r.unit));
 const causes={};
+// 与城乡长局验收同一开局年龄分组，按户内是否还有支付手段拆分缺盐人日。只记日末实账。
+const adults=new Set(residents.filter(id=>vocabEntry(e,'life_stage',lifeStageOf(e,s,id)).adult===true));
+const saltDays={};
 for(let day=1;day<=140;day++){
   const out=advanceRequest(watched,s,g.logBook,c.day);
   if(day===30){
@@ -183,8 +190,22 @@ for(let day=1;day<=140;day++){
     }
   }
   assert.equal(transfers.length,0);
+  assert.deepEqual(conservationCheck(e,s),[]);
+  if(day<=45)for(const id of residents){
+    if(dead(g,id))continue;
+    const {house,members}=householdOf(e,s,id);
+    const goods=[house,...members].filter(Boolean).flatMap(h=>accountsOf(e,s,h));
+    const cash=goods.some(a=>c.items[a.resource]?.medium&&a.balance>0);
+    const key=[kinds[id],adults.has(id)?'adult':'child',cash?'cash':'empty'].join('/');
+    const row=saltDays[key]??={days:0,lacking:0,withStock:0};
+    row.days++;
+    if(severity(g,id,'status_salt_deficit')>=0.5){
+      row.lacking++;
+      if(goods.some(a=>a.resource==='res_salt'&&a.balance>0))row.withStock++;
+    }
+  }
+  if(day===45)console.log('JS-SALT-DAYS',JSON.stringify(saltDays));
   if(day%10===0||day===68||day===69||day===71||day>=115){
-    assert.deepEqual(conservationCheck(e,s),[]);
     console.log(JSON.stringify({day,live:residents.filter(id=>!dead(g,id)).length,losses,causes,sold,received,harvest,delivered,stocks:stocks()}));
   }
 }
@@ -194,6 +215,12 @@ for(const [kind,ids] of Map.groupBy(residents,id=>kinds[id]+'/'+(deaths.has(id)?
   console.log('JS-LIVELIHOOD',kind,JSON.stringify(totals));
 }
 console.log('JS-PAIRS',JSON.stringify(Object.fromEntries(products)));
+const saved=saveSlot(g,0);
+const restored=replay_apply(loadSlot(saved,{saveRoot}));
+assert.equal(restored.saveDigest,saved.saveDigest);
+assert.deepEqual(conservationCheck(restored.engine,restored.state),[]);
+console.log('JS-ROUNDTRIP',restored.state.clock.minute,saved.saveDigest);
+removeTempRoot(saveRoot);
 await classify(c,activity,[...deaths].map(id=>({id})),'res_oats');
 console.log('DEATH-COMPARE',JSON.stringify({rust:estates.size,js:deaths.size,
   onlyRust:[...estates].filter(([id])=>!deaths.has(id)),onlyJS:[...deaths].filter(id=>!estates.has(id))}));

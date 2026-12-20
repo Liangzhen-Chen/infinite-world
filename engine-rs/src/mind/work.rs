@@ -433,10 +433,10 @@ impl<'a> Belief<'a>{
         self.heap(g)||self.products.made[g.0]&&self.craft.iter().any(|(_,r,s)|self.possible_recipe(r,*s,Some(g)))
     }
 
-    // 只按一个确有销路且备货不足的配方核下一批材料。已有替代品的组不再求购。
+    // 只为本人愿意接、能按时交的第一张单估耗材。已有的替代品也留用，求购时再减库存。
     pub(super) fn materials(&self)->Vec<(Good,i128)>{
         let mut required=Vec::<(Good,i128)>::new();
-        if self.view.body.needs.iter().any(|n|n.severity>0&&n.severity>=n.feel.unwrap_or(0)){return required;}
+        if self.craft.is_empty()||self.recall.orders.is_empty()||self.view.body.needs.iter().any(|n|n.severity>0&&n.severity>=n.feel.unwrap_or(0)){return required;}
         for &(g,n,t) in &self.recall.orders{
             if !t.fresh(self.parameters,self.view.minute)||self.stock(g)>=n+self.wants(g){continue;}
             let Some((_,r,s))=self.craft.iter().find(|(_,r,s)|self.possible_recipe(r,*s,Some(g))) else{continue;};
@@ -445,14 +445,19 @@ impl<'a> Belief<'a>{
             let travel=station.map_or(0,|t|t.minutes as i128*2);
             let name=self.products.name(g);
             let Some(out)=r.outputs.iter().find(|o|o.resource==name) else{continue;};
-            if !self.view.offers.iter().any(|o|!o.mine&&!o.reply&&!o.busy&&o.goods.want==g&&
-                self.parameters.production(self.scale,r,*s,out.qty,o.want_qty as i128-self.carried(name))
-                    .is_some_and(|run|travel+i128::from(run.minutes)<i128::from(o.expires-self.view.minute))){continue;}
+            let have=self.carried(name);
+            let Some(batches)=self.view.offers.iter().find_map(|o|{
+                let qty=i128::from(o.want_qty);
+                if o.mine||o.reply||o.busy||o.goods.want!=g||qty<=have{return None;}
+                let run=self.parameters.production(self.scale,r,*s,out.qty,qty-have)?;
+                if travel+i128::from(run.minutes)>=i128::from(o.expires-self.view.minute){return None;}
+                self.may_sell(Order::seen(self,o),&[(g,run.expected-qty)],run.minutes).then_some(run.batches)
+            }) else{continue;};
             for group in r.inputs.iter().filter(|group|group.iter().all(|x|x.consumed)){
                 let mut options=group.iter().flat_map(|o|o.items.iter().filter_map(|item|
-                    self.products.physical.get(item).map(|&k|(k,i128::from(o.qty)))));
-                if options.clone().any(|(k,q)|self.stock(k)>=q){continue;}
-                if let Some((k,q))=options.find(|(k,_)|self.products.solid[k.0]){
+                    self.products.physical.get(item).map(|&k|(k,i128::from(o.qty)*i128::from(batches)))));
+                if let Some((k,q))=options.clone().find(|(k,q)|self.stock(*k)>=*q)
+                    .or_else(||options.find(|(k,_)|self.products.solid[k.0])){
                     if let Some((_,need))=required.iter_mut().find(|(id,_)|*id==k){*need+=q;}
                     else{required.push((k,q));}
                 }

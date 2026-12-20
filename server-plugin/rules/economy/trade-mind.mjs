@@ -752,8 +752,9 @@ const MEDIA_MEMO = 'rules/economy/trade-mind.mjs#mediaOf';
 /**
  * 对账本人的卖单（见文件头 ④）：站在市集上、随身有超出自家边际的货、且在这儿亲自成交过这种货，就照那一笔挂一张；其余本人的卖单撤掉。到期同求购单。
  * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {string | null} market @param {ReadonlyArray<Course>} courses @param {number | null} expires @param {TradeEvent[]} events
+ * @param {ReadonlySet<string> | null} [protect] 活单及即将制作的货要留用的物品
  */
-export function reconcileAsks(engine, state, id, at, market, courses, expires, events) {
+export function reconcileAsks(engine, state, id, at, market, courses, expires, events, protect = null) {
   const sales = ownOffers(engine, state, id, at).filter((o) => o.replyTo === null && !isMedium(engine, o.give.resource));
   const mine = sales.filter((o) => isMedium(engine, o.want.resource));
   const pledged = new Set(sales.filter((o) => !isMedium(engine, o.want.resource)).map((o) => o.give.resource));
@@ -764,7 +765,7 @@ export function reconcileAsks(engine, state, id, at, market, courses, expires, e
   const wanted = new Set();
   const until = lapse(engine, at, expires);
   for (const a of carried) {
-    if (pantry === null || wanted.has(a.resource) || pledged.has(a.resource)) continue;
+    if (pantry === null || wanted.has(a.resource) || pledged.has(a.resource) || protect?.has(a.resource)) continue;
     const seen = seenPrice(engine, state, id, String(market), a.resource, at);
     if (seen === null || a.balance < seen.qty || isPiece(engine, a.account) || (pantry.spare(a.resource) || goodsSpare(engine, state, id, a.resource, courses)) - committed(engine, state, id, a.resource, at, false) < seen.qty) continue;
     wanted.add(a.resource);

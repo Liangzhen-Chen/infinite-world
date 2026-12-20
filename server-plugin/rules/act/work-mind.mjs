@@ -440,10 +440,10 @@ export function ordersSeen(engine, state, id, market, at, courses, before) {
 }
 
 /**
- * 只为确有求购且库存交不够的货估下一批耗材。每组只取一种可用原料，已有任一替代品够用就不再求购。
- * @param {WorkEngine} engine @param {object} state @param {string} id @param {Readonly<Record<string,string>>} orders
+ * 只为本人愿意接、能按时交的第一张单估耗材。已有的替代品也留用，lacksOf 按库存扣减后才求购。
+ * @param {WorkEngine} engine @param {object} state @param {string} id @param {Readonly<Record<string,string>>} orders @param {ReadonlyArray<Course>} courses
  */
-export function materialNeeds(engine, state, id, orders) {
+export function materialNeeds(engine, state, id, orders, courses) {
   /** @type {Map<string,bigint>} */
   const required = new Map();
   for (const resource of Object.keys(orders).sort()) {
@@ -461,15 +461,22 @@ export function materialNeeds(engine, state, id, orders) {
     const spot = workplace(engine, state, id, governorOf(engine, state, String(placeOf(engine, state, id)))?.org,
       groups.filter((g) => g.every((x) => !x.consumed)), pool, carried);
     const goods = String(physicalItemOf(engine, resource));
-    if (spot === null || !offersStanding(engine, state, id, at).some((o) => {
-      if (o.want.resource !== resource) return false;
-      const run = production(engine, recipe, s, goods, o.want.qty - countOf(carried, goods));
-      return run !== null && run.minutes + spot.minutes * 2 < o.expiresAtMinute - at;
-    })) continue;
+    if (spot === null) continue;
+    const have = countOf(carried, goods);
+    let batches = 0;
+    for (const o of offersStanding(engine, state, id, at)) {
+      if (o.want.resource !== resource || o.want.qty <= have) continue;
+      const run = production(engine, recipe, s, goods, o.want.qty - have);
+      if (run === null || run.minutes + spot.minutes * 2 >= o.expiresAtMinute - at) continue;
+      if (!maySell(engine, state, id, o, new Map([[resource, run.kept - o.want.qty]]), courses, at, run.minutes)) continue;
+      batches = run.batches;
+      break;
+    }
+    if (batches === 0) continue;
     for (const group of groups.filter((g) => g.every((x) => x.consumed))) {
-      const options = group.flatMap((o) => o.items.map((item) => ({ item, qty: BigInt(o.qty) })));
-      if (options.some((o) => ownedCount(engine, state, id, resourceOfItem(engine, o.item)) >= o.qty)) continue;
-      const first = options.find((o) => isHeapProduct(engine, resourceOfItem(engine, o.item)));
+      const options = group.flatMap((o) => o.items.map((item) => ({ item, qty: BigInt(o.qty) * BigInt(batches) })));
+      const first = options.find((o) => ownedCount(engine, state, id, resourceOfItem(engine, o.item)) >= o.qty)
+        ?? options.find((o) => isHeapProduct(engine, resourceOfItem(engine, o.item)));
       if (first) required.set(first.item, (required.get(first.item) ?? 0n) + first.qty);
     }
     break;

@@ -283,7 +283,7 @@ impl Belief<'_>{
         self.bids(&shopping,intent,&materials);
         if at_market{
             self.missing_goods(intent,&materials);
-            if may_earn{self.ask_listings(intent);}
+            if may_earn{self.ask_listings(intent,&materials);}
         }
         // 在家先归户；在外已有更优先的去处时，不必清点要带回家的货。
         if v.site==self.home{
@@ -632,6 +632,19 @@ impl Game{
             }
             if self.metrics.trace.is_some(){
                 // 仅记录本次感知和自述。离家后不能从真实家户账倒填此前记忆。
+                if !belief.focus&&!belief.has_money()&&belief.recall.market==Some(belief.location){
+                    let b=&belief;
+                    let mut missing:Vec<_>=b.recall.wants.iter().chain(b.kin.iter().flat_map(|k|&k.wants)).map(|&(g,_)|g).collect();
+                    missing.sort_unstable();
+                    missing.dedup();
+                    if !missing.is_empty(){
+                        let needs:Vec<_>=missing.iter().map(|&g|(b.products.name(g),b.wants(g),b.stock(g),b.sought(g))).collect();
+                        let funds:Vec<_>=b.view.lots.iter().filter(|(_,l)|l.place.is_none()&&l.loose)
+                            .map(|(_,l)|(&l.resource,l.qty,b.surplus(&l.resource),b.feeling(&l.resource))).collect();
+                        let bids:Vec<_>=intent.listings.iter().map(|(_,s)|(&s.want,s.qty,s.want_qty)).collect();
+                        eprintln!("BARTER-BASIS {}",serde_json::json!({"at":self.minute,"id":id,"needs":needs,"funds":funds,"bids":bids}));
+                    }
+                }
                 if let Plan::Start(Action::Sleep,_)=&plan{
                     let v=&belief.view;
                     let asks:Vec<_>=v.offers.iter().filter(|o|!o.mine&&o.goods.wants_money&&!o.goods.gives_money)
