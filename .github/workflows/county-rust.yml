@@ -51,8 +51,7 @@ jobs:
         shell: bash
       - run: |
           lscpu
-          node offline/parity.mjs
-          IF_ENGINE=rust COUNTY_HARVEST=target/day0/parity.json node offline/cloud.mjs --days 140 2>&1 | tee "$RUNNER_TEMP/140.log"
+          IF_ENGINE=rust COUNTY_CENSUS=30,90,116 node offline/cloud.mjs --days 140 2>&1 | tee "$RUNNER_TEMP/140.log"
           IF_ENGINE=rust COUNTY_PROFILE=1 node offline/cloud.mjs --days 140 2>&1 | grep -E '^(COUNTY |\{"phase")'
           IF_ENGINE=rust COUNTY_TRACE=1 node offline/cloud.mjs --days 140 2>&1 | grep -E '^EXCHANGE .*"offer.accept"|^HARVEST |^\{"days"'
         shell: bash

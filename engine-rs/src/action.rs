@@ -147,6 +147,11 @@ impl Game {
     }
 
     pub fn harvest(&self,c:&County,id:&str,point:&str,stock:&str,method:&str,minutes:i64)->Result<Leg,Refusal>{
+        self.work_yield(c,id,point,stock,method,minutes,None)
+    }
+
+    // 只有已开工的整件劳动可落地。开工和菜单仍按当前随身余量，上限由开工时封存的件数决定。
+    fn work_yield(&self,c:&County,id:&str,point:&str,stock:&str,method:&str,minutes:i64,done:Option<i64>)->Result<Leg,Refusal>{
         let a=&self.actors()[id];
         if !(1..=c.parameters.work_limit).contains(&minutes){return Err("why_outing_too_long");}
         if !c.places[a.site()].points.iter().any(|p|p==point){return Err("why_not_same_place");}
@@ -154,9 +159,15 @@ impl Game {
         let method=c.parameters.methods.get(method).filter(|m|m.kinds.contains(&row.kind)).ok_or("why_method_unfit")?;
         let mass=c.items[&row.product].mass;
         if mass<=0{return Err(UNKNOWN);}
-        let qty=self.limit(c,id,row)?.min(minutes as i128*method.rate as i128/mass as i128);
+        let room=self.limit(c,id,row);
+        let effort=minutes as i128*method.rate as i128/mass as i128;
+        let (qty,place)=if let Some(n)=done.filter(|_|!row.vessel){
+            let capacity=match room{Ok(n)=>n,Err("why_too_heavy")=>0,Err(e)=>return Err(e)};
+            let made=effort.min(n.into()).min(self.ledger().reserves()[&row.unit][stock]);
+            (made,(capacity<made).then(||a.site().clone()))
+        }else{(room?.min(effort).min(done.map_or(effort,i128::from)),None)};
         if qty<=0{return Err("why_effort_too_small");}
-        Ok(Leg{from:Source::Field(row.unit.clone(),stock.into()),resource:row.product.clone(),qty,to:Some((id.into(),None))})
+        Ok(Leg{from:Source::Field(row.unit.clone(),stock.into()),resource:row.product.clone(),qty,to:Some((id.into(),place))})
     }
 
     // 开工、持续检查、到期共用替代品选择和扣料次序。持续检查只预核用料和工具。
@@ -316,10 +327,18 @@ impl Game {
             Action::Work{point,stock,method,asked}=>{
                 let done=whole(asked);
                 if done<1{return Ok(Value::Null);}
-                let mut leg=self.harvest(c,id,&point,&stock,&method,due-started)?;
-                leg.qty=leg.qty.min(done.into());
-                if receipt{facts=json!({"qty":leg.qty as i64,"asked":asked});}
-                self.write_take(c,id,leg)?;
+                let leg=self.work_yield(c,id,&point,&stock,&method,due-started,Some(done))?;
+                let made=leg.qty;
+                let ground=if matches!(leg.to,Some((_,Some(_)))){made}else{0};
+                let (spill,broken)=self.write_take(c,id,leg)?;
+                if receipt{
+                    facts=json!({"qty":made-ground-spill,"asked":asked});
+                    if ground>0{facts["ground"]=json!(ground);}
+                    if broken>0{
+                        facts["broken"]=json!(broken);
+                        facts["spill"]=json!(spill);
+                    }
+                }
                 self.metrics.take_posted+=1;
             }
             Action::Ingest{from,resource,qty}=>{

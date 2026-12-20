@@ -121,6 +121,13 @@ function yearOfDayIndex(row, dayIndex) {
   throw rangeError('calendar cycle walk fell through');
 }
 
+// 离线宿主复用同一置闰规则，按整周期导出，运行时只需整数取余查表。
+/** @param {CalendarEngine} engine @param {string} id */
+export function calendarCycle(engine, id) {
+  const row = calendarRow(engine, id);
+  return Array.from({ length: cycleYearsOf(row) }, (_, i) => segmentsOfYear(row, i + 1));
+}
+
 // ---------- 入口 ----------
 
 /**

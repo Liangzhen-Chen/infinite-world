@@ -33,7 +33,7 @@ try{
     return JSON.parse(pack.shards[pack.manifest.shardDigests.state]);
   };
   // 取样日期从真实 JS 日界观察得出。存档在 RPC 计时之外，不回读、不推进时间。
-  const sampleDays=new Set();
+  const sampleDays=new Set(process.env.COUNTY_CENSUS?.split(',').map(Number));
   if(process.env.COUNTY_HARVEST){
     const {cases}=JSON.parse(readFileSync(process.env.COUNTY_HARVEST));
     for(const {rows} of cases){

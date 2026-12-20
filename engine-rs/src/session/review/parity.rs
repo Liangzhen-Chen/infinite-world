@@ -100,10 +100,12 @@ fn shared_food_uses_menu_and_work_limits_reject_before_scheduling(){
     branch.interrupt(c,maker).unwrap();
     assert_eq!(balance(&branch),before-1);
     assert_eq!(branch.actors()[peer].alarm_time(),None);
+    branch.metrics.trace=Some(Vec::new());
     branch.begin(c,maker,delivery,end).unwrap();
     branch.advance(c,end,Some(maker)).unwrap();
     assert_eq!(balance(&branch),before);
     assert!(branch.actors()[peer].activity().is_some()||branch.actors()[peer].alarm_time().is_some_and(|at|at>end));
+    assert!(branch.metrics.trace.as_ref().unwrap().iter().any(|r|r[1]==peer&&r[0]==end));
     let result=s.game.act_as(c,&[],&intent,Some(maker));
     assert_eq!(result["result"],"ok","{result}");
     assert_eq!(result["advancedMinutes"],c.parameters.stow_minutes);
@@ -360,4 +362,19 @@ fn living_harvest_and_resume_at_the_real_boundary(){
     }
     assert!(s.encode(&npc,0).unwrap()==s.encode(&resumed,0).unwrap());
     println!("RIPE-HARVEST field={field} actor={id} at={end} opening={opening} player={qty} eaten=1 autonomous={n} due={due}");
+}
+
+#[test]
+fn local_calendar_and_terrain_match_js(){
+    let s=session();
+    let rows:Vec<Value>=serde_json::from_slice(&fs::read("target/day0/readings.json").unwrap()).unwrap();
+    assert_eq!(rows.len(),s.data.residents.len());
+    for row in rows{
+        let resident=&s.data.residents[row["id"].as_str().unwrap()];
+        let now=s.data.now(&resident.place,&resident.pos,resident.calendar.as_deref(),s.data.at,(0,s.data.scale));
+        for k in ["calendar","dayPart","cellClass","elevationM"]{
+            if k=="elevationM"{assert_eq!(now[k].as_f64(),row[k].as_f64(),"{row}");}
+            else{assert_eq!(now[k],row[k],"{row}");}
+        }
+    }
 }

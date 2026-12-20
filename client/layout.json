@@ -24,8 +24,9 @@
  "searchToken": "uitok_fld_search",
  "stop": "uitok_btn_stop",
  "shortfall": {"asked": ["qty", "batches"]},
- "positiveOnly": ["failed"],
- "facts": {"have": "uitok_fact_have", "want": "uitok_fact_want", "room_l": "uitok_fact_room_l", "want_l": "uitok_fact_want_l", "minutes": "uitok_fact_minutes", "limit": "uitok_fact_limit", "qty": "uitok_fact_qty", "asked": "uitok_fact_asked", "batches": "uitok_fact_batches", "failed": "uitok_fact_failed", "elapsed": "uitok_fact_elapsed", "planned": "uitok_fact_planned"},
+ "recovery": {"codes":["E-ENGINE-FAULT","E-ENGINE-LOST"],"restart":"atlas_restart","import":"atlas_backup"},
+ "positiveOnly": ["failed","spill","broken","ground"],
+ "facts": {"spill":"atlas_spill","broken":"atlas_broken","ground":"atlas_ground","have": "uitok_fact_have", "want": "uitok_fact_want", "room_l": "uitok_fact_room_l", "want_l": "uitok_fact_want_l", "minutes": "uitok_fact_minutes", "limit": "uitok_fact_limit", "qty": "uitok_fact_qty", "asked": "uitok_fact_asked", "batches": "uitok_fact_batches", "failed": "uitok_fact_failed", "elapsed": "uitok_fact_elapsed", "planned": "uitok_fact_planned"},
  "columns": [
   ["uitok_blk_now", "uitok_blk_here", "uitok_blk_scene", "uitok_blk_self"],
   ["uitok_blk_quick", "uitok_blk_offers", "uitok_blk_menu", "uitok_blk_unavailable"],
