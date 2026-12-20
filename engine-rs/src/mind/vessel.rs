@@ -197,9 +197,9 @@ impl Belief<'_>{
                 ||!intent.drop_job&&self.job_uses(g){return None;}
             if l.loose&&self.items[&l.resource].trade{
                 let spare=self.surplus(&l.resource);
-                if spare>0&&!self.stalled(g,spare)&&
-                    (l.for_home(v.id,&v.body,self.items,self.products)||
-                     self.recall.orders.iter().any(|&(k,_,t)|k==g&&t.fresh(self.parameters,v.minute))){return None;}
+                // deliver 已把家用和挑去卖的份额拆开，不能在第二次整理时再卸掉预留的余粮。
+                if spare>0&&(l.for_home(v.id,&v.body,self.items,self.products)||
+                    !self.stalled(g,spare)&&self.recall.orders.iter().any(|&(k,_,t)|k==g&&t.fresh(self.parameters,v.minute))){return None;}
             }
             Some((key.clone(),l.qty as i64))
         });

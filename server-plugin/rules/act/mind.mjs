@@ -563,7 +563,9 @@ function unloadSteps(engine, state, id, job) {
     && !isMedium(engine, a.resource) && physicalItemOf(engine, a.resource) !== null && !jobUses(engine, job, a.resource))
     .filter((a) => {
       if (isPiece(engine, a.account)) return true;
-      const spare = pantry.spare(a.resource) || (orders.has(a.resource) ? goodsSpare(engine, state, id, a.resource, courses) : 0n);
+      // forHome 已按户拆分家用和留售的份额，安顿散货时不能再卸掉预留的余粮。
+      if (pantry.spare(a.resource) > 0n) return false;
+      const spare = orders.has(a.resource) ? goodsSpare(engine, state, id, a.resource, courses) : 0n;
       return spare <= 0n || stalls.some((s) => Object.hasOwn(s, a.resource) && readQty(s[a.resource], `minds.stall.${a.resource}`) >= spare);
     })
     .map((a) => ({ op: 'stow', actor: id, account: a.account, qty: countNumber(a.balance), direction, ...(owner === id ? {} : { to: String(owner) }) }));
