@@ -83,11 +83,18 @@ struct AfterSale{
     broke:bool,
 }
 impl Choice{
-    fn new(action:Action,minutes:i64,relief:i64,left:i64)->Self{
-        Self{goal:None,plan:Plan::Start(action,minutes),benefit:relief.into(),cost:minutes as i128*left as i128}
+    // 候选按原顺序比较，严格胜出时才复制动作所需的账户名、批号或目的地。
+    fn select(best:&mut Option<Self>,benefit:i128,cost:i128,make:impl FnOnce()->(Option<(Site,usize)>,Plan)){
+        if best.as_ref().is_none_or(|b|benefit*b.cost>b.benefit*cost){
+            let (goal,plan)=make();
+            *best=Some(Self{goal,plan,benefit,cost});
+        }
     }
     fn consider(self,best:&mut Option<Self>){
-        if best.as_ref().is_none_or(|b|self.benefit*b.cost>b.benefit*self.cost){*best=Some(self);}
+        Self::select(best,self.benefit,self.cost,||(self.goal,self.plan));
+    }
+    fn local(best:&mut Option<Self>,minutes:i64,relief:i64,left:i64,action:impl FnOnce()->Action){
+        Self::select(best,relief.into(),minutes as i128*left as i128,||(None,Plan::Start(action(),minutes)));
     }
 }
 
@@ -136,21 +143,21 @@ impl Belief<'_>{
         for (k,l) in &v.lots{
             if supply.zip(l.good).is_some_and(|((_,units),g)|units[g.0]<=0){continue;}
             if let Some((qty,time,benefit))=self.items.get(&l.resource).and_then(|it|self.portion(idx,it,l.qty)){
-                let from=Source::Lot(l.owner.clone(),(*k).clone());
-                Choice::new(Action::Ingest{from,resource:l.resource.clone(),qty},time,benefit,left).consider(&mut best);
+                Choice::local(&mut best,time,benefit,left,||Action::Ingest{
+                    from:Source::Lot(l.owner.clone(),(*k).clone()),resource:l.resource.clone(),qty});
             }
         }
         if n.asleep<0{
-            if let Some(time)=v.body.sleep(self.day){Choice::new(Action::Sleep,time,n.severity,left).consider(&mut best);}
+            if let Some(time)=v.body.sleep(self.day){Choice::local(&mut best,time,n.severity,left,||Action::Sleep);}
         }
         for s in &v.here{if let Some((qty,time,benefit))=self.portion(idx,&self.items[&s.row.product],s.available){
-            let from=Source::Field(s.row.unit.clone(),s.row.stock.clone());
-            Choice::new(Action::Ingest{from,resource:s.row.product.clone(),qty},time,benefit,left).consider(&mut best);
+            Choice::local(&mut best,time,benefit,left,||Action::Ingest{
+                from:Source::Field(s.row.unit.clone(),s.row.stock.clone()),resource:s.row.product.clone(),qty});
         }}
         for (action,time,product,qty) in &self.harvest{
             let unit=self.nutrition_at(idx,product);
             if unit>0{
-                Choice::new(action.clone(),*time,ratio(unit,UNIT,n.reserve)*qty,left).consider(&mut best);
+                Choice::local(&mut best,*time,ratio(unit,UNIT,n.reserve)*qty,left,||action.clone());
             }
         }
         best
@@ -472,8 +479,10 @@ impl Game{
                 if here.map_or_else(||seen!=Some(0),|x|x.available>0){
                     let name=row.product.as_str();
                     products.push(name);
-                    let good=c.products.id[name];
-                    if known&&!belief.free.contains(&good){belief.free.push(good);}
+                    if known{
+                        let good=c.products.id[name];
+                        if !belief.free.contains(&good){belief.free.push(good);}
+                    }
                 }
             }
             if site==a.location(){continue;}
