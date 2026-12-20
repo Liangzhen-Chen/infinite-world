@@ -345,7 +345,10 @@ function decideOnce(engine, state, id, at, bank) {
   }
   // 眼下没有能直接缓解需要的行动时，沿用卖货的准入接单。可行的吃喝、休息和寻源仍优先。
   const earning = mayEarn && ranked.length === 0;
-  const work = earning ? workStep(engine, state, id, job, courses, at) : null;
+  /** 缺钱时同样要能撑过往返，工序自身的体力和负重仍由开工准入判定。 @param {ReadonlyArray<Record<string,unknown>>} effects */
+  const safe = (effects) => !broke || effects[0]?.op !== 'walk' || affordsTrip(engine, state, id, courses, String(effects[0].place));
+  const proposal = earning ? workStep(engine, state, id, job, courses, at) : null;
+  const work = proposal && safe(proposal.next) ? proposal : null;
   if (earning) job = work?.job ?? null;
   if (work !== null) {
     const started = begin(engine, state, id, work.next, at);
@@ -395,8 +398,9 @@ function decideOnce(engine, state, id, at, bank) {
   const sell = () => sellTrip(engine, state, id, at, market, orders, courses, known, taps);
   // 开集且付得起时，先给原料求购一次在场成交的机会。散集仍未买到就自己备料。
   const waiting = closes !== null && hasMedium(engine, state, id) && lacksHere.some((l) => materials.has(physicalItemOf(engine, l.resource)));
+  const supply = earning && !waiting ? supplyStep(engine, state, id, orders, courses) : null;
   const errand = (earning
-    ? (waiting ? null : supplyStep(engine, state, id, orders, courses)) ?? sell() ?? buyTrip(engine, state, id, at, market, toBuy, courses, lacks, known, taps) ?? craftVisit(engine, state, id, at, market, orders, courses, known, taps, broke)
+    ? (supply && safe(supply) ? supply : null) ?? sell() ?? buyTrip(engine, state, id, at, market, toBuy, courses, lacks, known, taps) ?? craftVisit(engine, state, id, at, market, orders, courses, known, taps, broke)
     : broke ? sell() : buyTrip(engine, state, id, at, market, toBuy, courses, [], known, taps))
     ?? homeTrip(engine, state, id, at, courses, job);
   if (errand !== null) {
@@ -674,7 +678,7 @@ function sellTrip(engine, state, id, at, market, orders, courses, known, taps) {
   const open = goods.filter((g) => !stalls.some((s) => Object.hasOwn(s, g.resource) && readQty(s[g.resource], `minds.stall.${g.resource}`) >= g.spare));
   if (open.length === 0) return null;
   const hand = atHand(engine, state, id).map((account) => ({ account, ...parseAccount(engine, account), spot: lotSpot(engine, state, account), balance: accountsOf(engine, state, parseAccount(engine, account).holder).find((a) => a.account === account)?.balance ?? 0n }));
-  const brought = open.filter((g) => hand.some((a) => a.holder === id && a.spot === null && a.balance > 0n && a.resource === g.resource));
+  const brought = open.filter((g) => hand.some((a) => a.holder === id && a.spot === null && a.balance > 0n && a.resource === g.resource && !isPiece(engine, a.account)));
   const carried = brought.length > 0;
   const there = placeOf(engine, state, id) === market;
   if (there && carried) {
@@ -699,7 +703,7 @@ function sellTrip(engine, state, id, at, market, orders, courses, known, taps) {
     return possible(() => walkMinutes(engine, state, id, home)) === null ? null : [{ op: 'walk', actor: id, place: home }];
   }
   for (const g of open) {
-    const lying = hand.filter((a) => a.resource === g.resource && a.spot !== null);
+    const lying = hand.filter((a) => a.resource === g.resource && a.spot !== null && !isPiece(engine, a.account));
     const reached = lying.length === 0 ? new Map() : pickingInPlace(engine, state, id);
     const stored = lying.map((a) => ({ account: a.account, rem: a.balance - (reached.get(a.account) ?? 0n) })).find((a) => a.rem > 0n);
     if (stored === undefined) continue;

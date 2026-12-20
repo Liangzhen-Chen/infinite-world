@@ -300,14 +300,17 @@ impl Belief<'_>{
         if self.recall.job.is_some()||v.offers.iter().any(|o|!o.mine&&!o.reply)||self.market_active||!self.recall.orders.is_empty(){
             if !self.routes_ready{return None;}
             if may_earn{
-                if let Some((step,job))=self.work_order(){
+                let safe=|step:&Plan|!broke||!matches!(step,Plan::Start(Action::Walk{..},dt) if !self.affords(*dt));
+                if let Some((step,job))=self.work_order().filter(|(step,_)|safe(step)){
                     intent.job=Some(job);
                     return Some(step);
                 }
                 intent.drop_job=true;
                 let waiting=close.is_some()&&self.has_money()&&materials.iter().any(|(g,_)|
                     intent.listings.iter().any(|(_,s)|s.want==self.products.name(*g)));
-                if !waiting{if let Some(step)=self.supply(){return Some(step);}}
+                if !waiting{
+                    if let Some(step)=self.supply().filter(safe){return Some(step);}
+                }
             }
             if let Some(step)=self.market_trip(intent,felt,broke,&shopping,close){return Some(step);}
         }

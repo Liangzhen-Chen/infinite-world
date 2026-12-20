@@ -65,11 +65,15 @@ export function settlement(js,move,cut,grain,visible){
     }
   }
   const {id,place,row,uses,source}=candidates.sort((a,b)=>a.uses-b.uses)[0];
+  const original=ownedCount(e,s,id,source.resource);
   const spot=lotSpot(e,s,source.account);
   assert.ok(spot);
   const picked=js.submitProposal({effects:[{op:'stow',actor:id,direction:pickDirection(e),account:source.account,qty:1}]});
   assert.ok(picked.ok,picked.code);
+  // move 只发落位通知。补齐真实出门时的观察，避免把刚取走的那件再算进家中。
+  write(t=>seeGoods(e,s,id,s.clock.minute,t));
   move(id,place);
+  assert.equal(ownedCount(e,s,id,source.resource),original);
   const method=Object.keys(c.parameters.methods).find(k=>c.parameters.methods[k].kinds.includes(row.kind));
   const draw={actor:id,op:'take',place,method,stock:row.stock,maxQty:'1',effortMinutes:1};
   for(let i=1;i<=uses;i++){
@@ -99,7 +103,6 @@ export function settlement(js,move,cut,grain,visible){
       });
       assert.ok(need()>0);
       move(id,home);
-      write(t=>seeGoods(e,s,id,s.clock.minute,t));
       assert.equal(ownedCount(e,s,id,source.resource),BigInt(wanted),JSON.stringify({house,home,id,item,wanted,actual:String(balance(house,source.resource,true))}));
       assert.equal(need(),undefined);
       console.log('JS-REPLACED',id,source.resource);
