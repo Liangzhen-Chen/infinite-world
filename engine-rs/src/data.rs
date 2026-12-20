@@ -19,6 +19,7 @@ pub struct Structure {
 
 #[derive(Deserialize)]
 pub struct Tile {
+    pub class:Option<String>,
     pub w:i64, pub x:i64, pub y:i64, pub z:f64, pub wet:bool,
     pub owner:String, pub cover:Vec<String>, pub origin:Option<String>,
 }
@@ -84,6 +85,7 @@ pub enum Direction { Put, Pick, Wear, Doff, Takeout }
 
 #[derive(Deserialize)]
 pub struct Resident {
+    pub calendar:Option<String>,
     #[serde(default,rename="emptyCurrencies")]
     pub empty_currencies:Vec<String>,
     pub wants:Vec<(String,i64)>,
@@ -101,6 +103,7 @@ pub struct Resident {
 
 #[derive(Deserialize)]
 pub struct Template {
+    pub calendar:Option<String>,
     pub subject:String,
     pub spot:Cell,
     pub body: Body,

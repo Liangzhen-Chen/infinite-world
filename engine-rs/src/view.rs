@@ -174,10 +174,14 @@ impl Game {
             let v=self.perceive(c,id);
             if body["subject"].as_str().is_some_and(|who|who!=id && !c.geo.by_name.get(who).is_some_and(|i|v.known.contains(i))){return unobserved;}
             let p=&c.places[v.site];
+            let calendar=match c.residents.get(id){
+                Some(r)=>r.calendar.as_deref(),
+                None=>self.birth.as_ref().and_then(|choice|c.birth(choice)).and_then(|t|t.calendar.as_deref()),
+            };
             let travelling=a.on_road().is_some();
             if !a.lost && !travelling {
                 out["here"]=json!({"place":v.site,"chain":p.chain});
-                out["now"]=c.now(v.site,self.minute,v.motion.load(&c.parameters.speed,c.scale,self.ledger().mass(c,id)));
+                out["now"]=c.now(v.site,a.pos(),calendar,self.minute,v.motion.load(&c.parameters.speed,c.scale,self.ledger().mass(c,id)));
                 let people:Vec<_>=self.occupants().get(v.site).into_iter().flatten().filter(|other| *other!=id && !self.actors()[*other].lost)
                     .filter(|other|self.actors()[*other].on_road().is_none())
                     .map(|other|self.visible_person(other,&v)).collect();
@@ -192,7 +196,7 @@ impl Game {
             }
             if travelling && !a.lost {
                 out["spatial"]=self.spatial(c,&v);
-                out["now"]=c.now(v.site,self.minute,v.motion.load(&c.parameters.speed,c.scale,self.ledger().mass(c,id)));
+                out["now"]=c.now(v.site,a.pos(),calendar,self.minute,v.motion.load(&c.parameters.speed,c.scale,self.ledger().mass(c,id)));
                 out["now"].as_object_mut().unwrap().remove("weather");
             }
             // Send the larger public basemap only for the county map, including resumed trips.

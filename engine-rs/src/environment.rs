@@ -124,11 +124,46 @@ impl County {
           "windMps":qty(&r["windMps"],"weather_windSpeed"),"windDirDeg":wind as f64/self.scale as f64}))
     }
 
-    pub fn now(&self, place: &str, minute: i64, load: (i64,i64)) -> Value {
+    fn date(&self,now:&mut Value,calendar:Option<&str>,minute:i64)->Option<&'static str>{
+        let Some(id)=calendar else{return Some("calendar_from")};
+        let rule=&self.environment["calendars"][id];
+        if rule["dayStart"]!="midnight"{return Some("day_start");}
+        let elapsed=minute-number(&rule["epochMinute"]);
+        let cycle=rule["cycle"].as_array().unwrap();
+        let length=number(&rule["length"]);
+        let mut rest=(elapsed/self.day)%length;
+        let first_year=(elapsed/self.day/length)*cycle.len() as i64+1;
+        for (index,months) in cycle.iter().enumerate(){
+            for m in months.as_array().unwrap(){
+                let days=number(&m["days"]);
+                if rest>=days{rest-=days;continue;}
+                now["calendar"]=json!({"id":id,"year":first_year+index as i64,"month":m["month"],
+                    "day":rest+1,"leap":m["leap"],"weekOfMonth":1+rest/number(&rule["weekDays"])});
+                let parts=&rule["dayParts"];
+                let (Some(count),Some(offset))=(parts["count"].as_i64().filter(|n|*n>0),parts["offsetMinutes"].as_i64())
+                    else{return Some("day_parts")};
+                now["dayPart"]=json!((elapsed-offset).rem_euclid(self.day)*count/self.day);
+                return None;
+            }
+        }
+        unreachable!("invalid calendar cycle")
+    }
+
+    pub fn now(&self, place: &str, pos:&crate::data::Cell, calendar:Option<&str>, minute: i64, load: (i64,i64)) -> Value {
         let p = &self.places[place];
         let day = minute / self.day;
-        let mut now = json!({"minute":minute,"day":day,"minuteOfDay":minute%self.day,"gaps":["calendar_from"],
+        let mut now = json!({"minute":minute,"day":day,"minuteOfDay":minute%self.day,"gaps":[] ,
             "calendar":null,"dayPart":null,"loadRatio":load.0 as f64/self.scale as f64,"speedFactor":load.1 as f64/self.scale as f64});
+        let mut gaps=Vec::new();
+        if let Some(gap)=self.date(&mut now,calendar,minute){gaps.push(gap);}
+        let side=self.side();
+        let tile=self.terrain.iter().find(|t|t.w==pos.w&&t.x==pos.x.div_euclid(side)*side&&t.y==pos.y.div_euclid(side)*side);
+        now["cellClass"]=json!(tile.and_then(|t|t.class.as_ref()));
+        now["elevationM"]=json!(tile.map(|t|t.z));
+        if now["cellClass"].is_null(){gaps.push("cellclass_unknown");}
+        if tile.is_none(){gaps.push("surface_unknown");}
+        gaps.sort_unstable();
+        now["gaps"]=json!(gaps);
         if let (Some(site), Some(cell)) = (&p.town, &p.cell) {
             let climate = &self.environment["climate"][cell];
             now["season"] = self.season(site,day).map(|(id,row)| json!({"id":id,"growth":row["growth"],

@@ -8,7 +8,7 @@ use std::{cmp::Reverse,collections::{BinaryHeap,BTreeSet,HashMap}};
 type Point=[i64;2];
 
 impl County {
-    fn side(&self)->i64 {self.parameters.region/self.parameters.metre}
+    pub(crate) fn side(&self)->i64 {self.parameters.region/self.parameters.metre}
 
     fn outside(&self,w:i64,[x,y]:Point)->Option<Site>{
         let n=self.side();

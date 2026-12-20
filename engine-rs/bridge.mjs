@@ -81,16 +81,30 @@ export async function initRust(router, saveRoot, client) {
   let rpc = connect(saveRoot);
   let stopped = false;
   const creation = process.env.IF_RESIDENT ? {seats:[process.env.IF_RESIDENT]} : {};
-  // 失联的连接一直保持关闭。只有显式读档或建人成功，才把新进程交给路由。
-  async function recover(route, body) {
+  // 失联进程不重放任何请求。新进程先独立校验，成功后再接管。
+  let fault = false;
+  let recovering = false;
+  async function recover(route, body, restart) {
+    if (recovering) return {result:'error',code:rpc.closed?'E-ENGINE-LOST':'E-ENGINE-FAULT'};
     const next = connect(saveRoot);
+    recovering = true;
     try {
       await next.call('createSession', creation);
-      const result = await next.call('act', {route,body});
+      let result = await next.call(restart?'snapshot':'act', {route,body});
+      if (route === 'save_import' && result.result === 'ok') {
+        result = await next.call('act',{route:'menu',body:{payload:'act',save:'load',saveSlot:body.slot}});
+      }
       if (stopped) throw Error('宿主已关闭');
-      if (result.result === 'ok') rpc = next;
+      if (result.result === 'ok') {
+        rpc.close();
+        rpc = next;
+        fault = false;
+      }
       return result;
-    } finally { if (rpc !== next) next.close(); }
+    } finally {
+      recovering = false;
+      if (rpc !== next) next.close();
+    }
   }
   try {
     const { wire, kernelConstants, maxBodyBytes, opening } = await rpc.call('createSession', creation);
@@ -120,13 +134,20 @@ export async function initRust(router, saveRoot, client) {
         // 连接丢失时无法断言时间或成果已经保留。只有引擎明确返回推进停机才附那条提示。
         let result;
         try {
-          if (rpc.closed) {
+          const restart = route === routes.menu && method === 'snapshot' && body.panel === 'restart';
+          if (recovering) return replyCap.postReply(reply, {result:'error',code:rpc.closed?'E-ENGINE-LOST':'E-ENGINE-FAULT'});
+          if (rpc.closed || (fault && restart)) {
             const create = !creation.seats && !Object.hasOwn(body,'save') && opening.includes(body.actionId ?? body.act);
-            if (stopped || route !== routes.menu || body.payload !== 'act' || !(body.save === 'load' || create)) {
+            const resume = route === routes.menu && body.payload === 'act' && (body.save === 'load' || create);
+            if (stopped || !(restart || resume || route === routes.save_import)) {
               return replyCap.postReply(reply, {result:'error',code:'E-ENGINE-LOST'});
             }
-            result = await recover(route,body);
-          } else result = await rpc.call(method, { route, body });
+            result = await recover(route,body,restart);
+          } else {
+            result = await rpc.call(method, { route, body });
+            if (result.code === 'E-ENGINE-FAULT' && result.stateSeq === undefined) fault = true;
+            if (result.result === 'ok') fault = false;
+          }
         } catch (error) {
           console.error('Rust RPC',method,error.message);
           const code = rpc.closed ? 'E-ENGINE-LOST' : 'E-ENGINE-FAULT';

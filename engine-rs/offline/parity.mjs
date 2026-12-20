@@ -16,7 +16,8 @@ import {stowable} from '../../server-plugin/rules/place/stow.mjs';
 import {atHand} from '../../server-plugin/rules/place/reach.mjs';
 import {accountsOf,takePairs,stockTakeRule,stockTakeAvailable,postStockTake,takePairOfMaterial,lotSpot} from '../../server-plugin/rules/economy/ledger.mjs';
 import {conservationCheck} from '../../server-plugin/rules/economy/ledger-check.mjs';
-import {yearLengthDays} from '../../server-plugin/rules/time_env/calendar.mjs';
+import {nowOf} from '../../server-plugin/rules/time_env/env.mjs';
+import {yearLengthDays,calendarDayIndex,calendarView,dayPartOf} from '../../server-plugin/rules/time_env/calendar.mjs';
 import {addStatus,setSeverity,stageFloors8} from '../../server-plugin/rules/status/status.mjs';
 import {skillValue} from '../../server-plugin/rules/skill/skill.mjs';
 import {craftCost,craftWriter} from '../../server-plugin/rules/item/craft.mjs';
@@ -86,6 +87,36 @@ ok(js.act({act:opening.act,slots:{species:0,origin:0,place:0,lodge}}));
 const tx=f=>ok(runTransaction(e,s,f));
 // 分趟制作会得到练习经验。技能对照与 Rust 一样从开局读取，独立于后续订单。
 const skillState=structuredClone(s);
+const readings=Object.entries(c.residents).map(([id])=>{
+  const {calendar,dayPart,cellClass,elevationM,gaps}=nowOf(e,s,id);
+  assert.equal(gaps.includes('calendar_from'),calendar===null);
+  assert.ok(cellClass!==null&&elevationM!==null,id);
+  return {id,calendar,dayPart,cellClass,elevationM};
+});
+writeFileSync('target/day0/readings.json',JSON.stringify(readings));
+const dates=[];
+for(const [id,rule] of Object.entries(c.environment.calendars)){
+  const {epochMinute,dayParts,cycle}=rule;
+  if(rule.dayStart!=='midnight')continue;
+  const times=new Set();
+  let day=0;
+  for(const {days} of cycle.flat()){
+    day+=days;
+    times.add(day*c.day-1);
+    times.add(day*c.day);
+  }
+  if(dayParts)for(let i=0;i<dayParts.count;i++){
+    const at=c.day+dayParts.offsetMinutes+Math.ceil(c.day*i/dayParts.count);
+    times.add(at-1);
+    times.add(at);
+  }
+  for(const dt of times){
+    const minute=epochMinute+dt;
+    const calendar={id,...calendarView(e,id,calendarDayIndex(e,id,minute))};
+    dates.push({minute,calendar,dayPart:dayPartOf(e,id,minute)});
+  }
+}
+writeFileSync('target/day0/dates.json',JSON.stringify(dates));
 await checkDeliveries();
 const {seller,buyer,recipe,home,want,coin,qty:payment}=JSON.parse(readFileSync('target/day0/order.json'));
 const cost=(id,name,n)=>craftCost(e,name,skillValue(e,s,id,c.recipes[name].skill).value,n);
@@ -341,3 +372,6 @@ assert.equal(visible(),full-collected);
 assert.deepEqual(conservationCheck(e,s),[]);
 console.log('JS-REAP',access,crop.stock,full,collected,visible(),'autonomous offer',offered.qty,offered.minutes);
 writeFileSync('target/day0/parity.json',JSON.stringify({split,ripeDay,access,reaper,collected,skills,cases,limit,point,stock:src.stock,method,station,recipe,batches,house,outsider,resource:raw.resource}));
+
+import {settlement} from './settlement.mjs';
+settlement(js,move,cut,grain,visible);

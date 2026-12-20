@@ -10,8 +10,8 @@ pub struct Ground {
     pub(crate) footprints:BTreeMap<[i64;3],Site>,
     buildings:BTreeSet<[i64;3]>,
     distances:std::cell::RefCell<Distances>,
-    // 每对地点只保留最近一个起点格的静态几何。步速和当日路况仍在每次估时读取。
-    segments:std::cell::RefCell<Vec<Vec<(Site,Segment)>>>,
+    // 按起点格、目的地点缓存直线段。不同居民到达同一建筑的落脚格不一定相同。
+    segments:std::cell::RefCell<Vec<Vec<(Site,Vec<Segment>)>>>,
 }
 
 struct Segment{start:[i64;3],landing:Cell,metres_before_end:Option<i64>}
@@ -23,7 +23,7 @@ struct Distances{
     pairs:BTreeMap<(Site,Site),Result<i64,Refusal>>,
 }
 impl Ground {
-    pub(crate) fn segment_count(&self)->usize{self.segments.borrow().iter().map(Vec::len).sum()}
+    pub(crate) fn segment_count(&self)->usize{self.segments.borrow().iter().flatten().map(|(_,v)|v.len()).sum()}
     pub fn compile(c:&mut County)->Self {
         let mut g=Self::default();
         g.segments.get_mut().resize_with(c.geo.names.len(),Vec::new);
@@ -130,13 +130,23 @@ impl County{
             Ok(Segment{start,landing:line.to.clone(),metres_before_end})
         };
         let k=match row.binary_search_by_key(&to,|r|r.0){
-            Ok(k)=>{
-                if row[k].1.start!=start{row[k].1=build()?;}
-                k
-            }
-            Err(k)=>{row.insert(k,(to,build()?));k}
+            Ok(k)=>k,
+            Err(k)=>{row.insert(k,(to,Vec::new()));k}
         };
-        let s=&row[k].1;
+        let starts=&mut row[k].1;
+        let i=match starts.binary_search_by_key(&start,|s|s.start){
+            Ok(i)=>i,
+            Err(i)=>{
+                let s=build()?;
+                // 路上中止可产生任意新格。每对地点至多保留起点可落脚格数加一个路口。
+                let cap=self.places[self.geo.name(from)].targets.len()+1;
+                if starts.len()==cap{starts.pop();}
+                let i=i.min(starts.len());
+                starts.insert(i,s);
+                i
+            }
+        };
+        let s=&starts[i];
         let time=s.metres_before_end.map_or(0,|m|m/speed+1);
         #[cfg(test)] {
             let line=self.line(pos,self.geo.name(to))?;

@@ -54,10 +54,24 @@ pub struct Counts {
     #[serde(skip)]
     pub trace:Option<Vec<serde_json::Value>>,
     #[serde(skip)]
+    pub flow:bool,
+    #[serde(skip)]
     pub focus:std::collections::BTreeSet<String>,
 }
 
 impl crate::game::Game {
+    // 在遗留财产转账前逐批核验交出一件的实际准入。家人名下的批次由各自持有人核验。
+    pub(crate) fn trace_estate(&self,c:&crate::data::County,id:&str){
+        let a=&self.actors()[id];
+        let mut rows=Vec::new();
+        for owner in a.body.household.iter().map(String::as_str).chain(a.family.iter().map(|&i|self.actors().name(i))){
+            for (key,l) in self.ledger().held(owner).filter(|(_,l)|l.spendable&&l.qty>0){
+                rows.push((owner,&l.place,&l.resource,l.qty,self.handover(c,owner,key,1).err()));
+            }
+        }
+        eprintln!("ESTATE {}",serde_json::json!([self.minute,id,rows]));
+    }
+
     // 只读云端对账。真实分户余额不参与居民感知、记忆或计划。
     pub(crate) fn trace_balances(&self,id:&str){
         let a=&self.actors()[id];

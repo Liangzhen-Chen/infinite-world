@@ -229,3 +229,139 @@ fn hearing_a_counter_settles_the_meal_before_saving_shared_work(){
         assert_eq!(s.game.step(&s.data,1)["result"],"ok");
     }
 }
+
+#[test]
+fn busy_maker_refuses_trade_and_heavier_pack_cannot_erase_finished_work(){
+    use crate::ledger::{Leg,Source};
+    let mut s=session();
+    let sample=order();
+    let buyer=sample["buyer"].as_str().unwrap();
+    let seller=sample["seller"].as_str().unwrap();
+    let coin=sample["coin"].as_str().unwrap();
+    s.configure(&json!({"seats":s.data.residents.keys().collect::<Vec<_>>()})).unwrap();
+    let c=&s.data;
+    let initial=s.game.ledger().opening_totals(c).unwrap();
+    let a=&s.game.actors()[buyer];
+    let site=c.places.iter().find(|(site,p)|!p.targets.is_empty()&&
+        c.walk(a.site(),a.pos(),site,s.game.minute,a.body.speed).is_ok()&&
+        c.geo.nearby[c.geo.by_name[*site].0].iter().any(|&t|{
+            let (_,r)=c.geo.source(t);
+            !r.vessel&&s.game.limit(c,buyer,r).is_ok_and(|q|q>1)
+        })).unwrap().0.clone();
+    // 先取走真实家中一批有分量的货物，与同户买主走到同一取用点。
+    let house=&s.game.actors()[seller].body.household[0];
+    let (key,lot)=s.game.ledger().held(house).filter(|(_,l)|l.loose&&l.spendable&&l.place.as_ref()==Some(a.site())&&
+        c.items.get(&l.resource).is_some_and(|i|i.trade&&i.mass>0&&!i.medium)&&!c.products.needs_vessel(&l.resource))
+        .max_by_key(|(_,l)|l.qty*c.items[&l.resource].mass as i128).unwrap();
+    let resource=lot.resource.clone();
+    let (holder,key)=(house.clone(),key.clone());
+    let mass=c.items[&resource].mass as i128;
+    let mut post=bid(&s,buyer,coin,&resource);
+    let qty=1+a.motion(c,&a.body).unslowed(&c.parameters.speed,c.scale,
+        s.game.ledger().mass(c,buyer),mass as i64,lot.qty) as i64;
+    stow(&mut s,seller,Direction::Pick,&holder,&key,qty);
+    for id in [seller,buyer]{go(&mut s,id,&site);}
+    let c=&s.data;
+    let (point,r)=c.geo.nearby[s.game.actors()[buyer].location().0].iter().map(|&t|c.geo.source(t))
+        .find(|(_,r)|!r.vessel&&s.game.limit(c,buyer,r).is_ok()).unwrap();
+    let method=c.parameters.methods.iter().find(|(_,m)|m.kinds.contains(&r.kind)).unwrap().0;
+    post.numbers.insert("wantQty".into(),qty);
+    s.game.trade(c,buyer,"offer.post",&post).unwrap();
+    let mut accept=Selection::default();
+    accept.targets.insert("offer".into(),s.game.offers().keys().next().unwrap().clone());
+    let duration=60;
+    let asked=s.game.harvest(c,buyer,point,&r.stock,method,duration).unwrap().qty as i64;
+    let end=s.game.minute+duration;
+    let work=Action::Work{point:point.into(),stock:r.stock.clone(),method:method.clone(),asked};
+    let field=|g:&Game|g.ledger().reserves()[&r.unit][&r.stock];
+    let ground=|g:&Game|g.ledger().held(buyer).filter(|(_,l)|l.resource==r.product&&l.place.as_ref()==Some(&site)).map(|(_,l)|l.qty).sum::<i128>();
+    let before=(field(&s.game),ground(&s.game));
+    let mut free=s.restore(&s.encode(&s.game,0).unwrap()).unwrap();
+    free.trade(c,seller,"offer.accept",&accept).unwrap();
+    s.game.begin(c,buyer,work,end).unwrap();
+    s.game.advance(c,end-duration/2,None).unwrap();
+    assert_eq!(s.game.trade(c,seller,"offer.accept",&accept),Err("why_maker_busy"));
+    // 忙时真实应单被拦。另以同一笔实物转账验证在途负重变化，不解除忙碌限制。
+    let goods=s.game.payment(seller,&resource,qty).unwrap();
+    s.game.post(c,&[Leg{from:Source::Lot(seller.into(),goods),resource,qty:qty.into(),to:Some((buyer.into(),None))}]).unwrap();
+    assert_eq!(s.game.limit(c,buyer,r),Err("why_too_heavy"));
+    let mut resume=s.restore(&s.encode(&s.game,0).unwrap()).unwrap();
+    let mut cut=s.restore(&s.encode(&s.game,0).unwrap()).unwrap();
+    let facts=cut.interrupt(c,buyer).unwrap();
+    assert_eq!(facts["ground"],asked/2);
+    assert_eq!(ground(&cut)-before.1,i128::from(asked/2));
+    for g in [&mut s.game,&mut resume]{
+        let facts=g.advance(c,end,Some(buyer)).unwrap();
+        assert_eq!(facts,json!({"asked":asked,"ground":asked,"qty":0}));
+        assert_eq!(before.0-field(g),i128::from(asked));
+        assert_eq!(ground(g)-before.1,i128::from(asked));
+        assert_eq!(g.ledger().opening_totals(c).unwrap(),initial);
+        g.verify_invariants(c).unwrap();
+    }
+    assert_eq!(s.encode(&s.game,0).unwrap(),s.encode(&resume,0).unwrap());
+    println!("GROUND {buyer} {site} {asked} in {duration} minutes");
+}
+
+#[test]
+fn last_fill_loses_both_old_and_new_water_after_restore(){
+    let mut s=session();
+    s.configure(&json!({"seats":s.data.residents.keys().collect::<Vec<_>>()})).unwrap();
+    let c=&s.data;
+    let initial=s.game.ledger().opening_totals(c).unwrap();
+    // 真档中只挑可步行到当地水源且尚能用的旧容器，逐次取一件直至磨尽。
+    let mut choices=Vec::new();
+    for (id,r) in &c.residents{
+        for h in &r.body.household{
+            for (key,l) in s.game.ledger().held(h){
+                let Some((left,_))=l.wear else{continue};
+                if l.place.as_deref()!=Some(&r.place){continue;}
+                let per=c.usage.rules[&l.resource].per;
+                let uses=(left+per-1)/per;
+                if uses<2{continue;}
+                for (site,p) in &c.places{
+                    if p.town!=c.places[&r.place].town||p.targets.is_empty(){continue;}
+                    for &tap in &c.geo.nearby[c.geo.by_name[site].0]{
+                        let (_,row)=c.geo.source(tap);
+                        if row.vessel&&crate::ledger::Ledger::capacity(c,l,&row.product).is_ok_and(|n|n>=uses.into())
+                            &&s.game.ledger().room(c,id,&row.product,None)==Ok(0)
+                            &&c.walk(&r.place,&r.pos,site,s.game.minute,r.body.speed).is_ok(){
+                            choices.push((uses,id.clone(),h.clone(),key.clone(),site.clone(),tap));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let (uses,id,house,key,site,tap)=choices.into_iter().min_by_key(|x|x.0).unwrap();
+    stow(&mut s,&id,Direction::Pick,&house,&key,1);
+    go(&mut s,&id,&site);
+    let c=&s.data;
+    let (point,row)=c.geo.source(tap);
+    let method=c.parameters.methods.iter().find(|(_,m)|m.kinds.contains(&row.kind)).unwrap().0;
+    let work=Action::Work{point:point.into(),stock:row.stock.clone(),method:method.clone(),asked:1};
+    let balance=|g:&Game|g.ledger().carried(&id).filter(|l|l.resource==row.product).map(|l|l.qty).sum::<i128>();
+    let stock=|g:&Game|g.ledger().reserves()[&row.unit][&row.stock];
+    let before=stock(&s.game);
+    for n in 1..uses{
+        let end=s.game.minute+1;
+        s.game.begin(c,&id,work.clone(),end).unwrap();
+        let f=s.game.advance(c,end,Some(&id)).unwrap();
+        assert_eq!(f["qty"],1);
+        assert_eq!(balance(&s.game),i128::from(n));
+    }
+    let end=s.game.minute+1;
+    s.game.begin(c,&id,work,end).unwrap();
+    let mut resume=s.restore(&s.encode(&s.game,0).unwrap()).unwrap();
+    for g in [&mut s.game,&mut resume]{
+        let old=balance(g);
+        let f=g.advance(c,end,Some(&id)).unwrap();
+        assert_eq!(f,json!({"asked":1,"qty":1-uses,"broken":1,"spill":uses}));
+        assert_eq!(balance(g)-old,i128::from(1-uses));
+        assert_eq!(balance(g),0);
+        assert_eq!(before-stock(g),i128::from(uses));
+        assert_eq!(g.ledger().opening_totals(c).unwrap(),initial);
+        g.verify_invariants(c).unwrap();
+        println!("BROKEN {id} {point} {f}");
+    }
+    assert_eq!(s.encode(&s.game,0).unwrap(),s.encode(&resume,0).unwrap());
+}

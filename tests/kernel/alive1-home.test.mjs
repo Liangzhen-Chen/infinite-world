@@ -156,16 +156,16 @@ test('4. 移交实物要当面：不在一处、对方没有位置都拒，状�
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
 });
 
-test('5. 开局口粮：每户件数 = ⌈天数（农庄 60、其余 30）× Σ 成员（基准日需 ÷ 每件供给）⌉，放在住处；1 锅 2 罐；化身同发主食、不重复发器具；第 0 日之后不能再发', async () => {
+test('5. 开局口粮：每户件数 = ⌈天数（农庄 185、其余 30）× Σ 成员（基准日需 ÷ 每件供给）⌉，放在住处；1 锅 2 罐；化身同发主食、不重复发器具；第 0 日之后不能再发', async () => {
   const { g, who } = await boot('home-food-');
   const perDay = (id) => g.views.metabolismOf(id).food.base / supplyOf(g.engine, g.state, id, 'item_oats', Object(g.engine.registry.tables.get('item').rows).item_oats.massKg).get('bneed_satiety');
   const rows = people(g);
   const here = Object.keys(rows).filter((id) => rows[id].homePlace && g.state.created[id]?.props?.pos);
   const homes = new Map();
   for (const id of here) { const k = rows[id].household ?? id; homes.set(k, [...(homes.get(k) ?? []), id]); }
-  // 天数按住处所归聚落组织的种类手推（李白 12-03：农庄 60 天，集镇与其余 30 天）。
-  const daysAt = (place) => (rowsOfOrg(g)[governorOf(g.engine, g.state, place)?.org]?.orgKind === 'orgkind_village' ? 60 : 30);
-  assert.ok([...homes.values()].some((m) => daysAt(rows[m[0]].homePlace) === 60) && [...homes.values()].some((m) => daysAt(rows[m[0]].homePlace) === 30), '前提：两种住处都有');
+  // 天数按住处所归聚落组织的种类手推（亮圳 12-09 #76 越冬余粮拍板，农庄 185 天，集镇与其余 30 天）。
+  const daysAt = (place) => (rowsOfOrg(g)[governorOf(g.engine, g.state, place)?.org]?.orgKind === 'orgkind_village' ? 185 : 30);
+  assert.ok([...homes.values()].some((m) => daysAt(rows[m[0]].homePlace) === 185) && [...homes.values()].some((m) => daysAt(rows[m[0]].homePlace) === 30), '前提：两种住处都有');
   for (const [holder, members] of homes) {
     const oats = heldBy(g, holder, OATS);
     const exact = daysAt(rows[members[0]].homePlace) * members.reduce((s, id) => s + perDay(id), 0);

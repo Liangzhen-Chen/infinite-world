@@ -24,6 +24,7 @@ struct Belief<'a>{
     kin:Vec<std::borrow::Cow<'a,crate::memory::Kin>>,
     // 只在同一份感知里复用每项需要的日用量和储备差。重做感知时全部丢弃。
     daily:Vec<i64>,
+    next_need:std::cell::OnceCell<Option<i64>>,
     margins:std::cell::OnceCell<Vec<std::cell::OnceCell<i128>>>,
     prices:std::cell::OnceCell<exchange::Prices<'a>>,
     pantry:Vec<(crate::index::Good,i128)>,
@@ -174,10 +175,14 @@ impl Belief<'_>{
         best
     }
 
+    fn next_need(&self)->Option<i64>{
+        *self.next_need.get_or_init(||self.view.body.alarm(self.day,false,true))
+    }
+
     fn idle_delay(&self)->Option<i64>{
         let v=&self.view;
         let market=self.recall.market.map(|_|self.hours.0-v.minute);
-        let mut next=v.body.alarm(self.day,false,true).into_iter().chain(market).min();
+        let mut next=self.next_need().into_iter().chain(market).min();
         for (i,n) in v.body.needs.iter().enumerate().filter(|(_,n)|n.severity>0&&n.severity>=n.feel.unwrap_or(0)){
             let mut check=|name:&str|{
                 let supply=self.nutrition_at(i,name);
@@ -364,9 +369,11 @@ impl Game{
         let mut picking=vec![];
         let mut filled=vec![];
         let itinerary=Phase::Itinerary.start();
+        let carried=std::cell::OnceCell::new();
+        let mass=||*carried.get_or_init(||self.ledger().mass(c,id));
         // 只有途中需要补给才会取出已经装好的器具。保留账户顺序和原有的分配错误。
         let route=a.recall.market.filter(|&m|visit&&m!=a.location()&&v.lots.iter().any(|(_,l)|l.place.is_some())).and_then(|market|{
-            v.speed=v.motion.speed(&c.parameters.speed,c.scale,self.ledger().mass(c,id));
+            v.speed=v.motion.speed(&c.parameters.speed,c.scale,mass());
             c.journey(a.location(),a.pos(),market,v.minute,v.speed).ok().map(|(dt,cell)|(market,dt.max(1),cell))
         });
         drop(itinerary);
@@ -403,7 +410,7 @@ impl Game{
             let row=s.row;
             // 只有记着求购才会从堆中备料。新见求购会重建本人的投影，再核取量。
             if s.available<=0 || !orders&&c.items[&row.product].supply[&v.body.species].is_empty(){continue;}
-            let mut qty=match self.limit(c,id,row){Ok(n)=>n,Err(e) if crate::ledger::precondition(e)=>continue,Err(e)=>return Err(e)};
+            let mut qty=match self.limit_at(c,id,row,s.available,||(v.motion,mass())){Ok(n)=>n,Err(e) if crate::ledger::precondition(e)=>continue,Err(e)=>return Err(e)};
             if row.vessel&&!a.recall.orders.is_empty(){
                 qty=qty.min(vessel::free(&v,&c.items,&a.recall,&c.products,&c.parameters,&row.product));
                 if qty<=0{continue;}
@@ -423,7 +430,7 @@ impl Game{
         let town=c.geo.town[a.home.as_ref().and_then(|s|c.geo.by_name.get(s)).copied().unwrap_or(a.location()).0];
         let local_town=c.geo.town[a.location().0];
         let nutrition=c.products.supply.get(&v.body.species).map_or(&[][..],Vec::as_slice);
-        Ok(Belief{view:v,daily,margins:Default::default(),prices:Default::default(),filled,local_town,kin,pantry,products:&c.products,nutrition,payer,
+        Ok(Belief{view:v,daily,next_need:Default::default(),margins:Default::default(),prices:Default::default(),filled,local_town,kin,pantry,products:&c.products,nutrition,payer,
             focus:self.metrics.focus.contains(id),
             scale:c.scale,recipes:&c.recipes,craft,tools:&c.geo.tools[a.location().0],town,picking,recall:&a.recall,
             location:a.location(),room,memories:&a.trials,items:&c.items,parameters:&c.parameters,day:c.day,
@@ -613,7 +620,14 @@ impl Game{
                     "tried":tried,"goal":intent.goal,"job":intent.job,"orders":b.recall.orders,
                     "marks":next,"gastric":gastric,"room":b.room,"pending":self.waiting(id),"lots":lots,"pantry":pantry,
                     "courses":courses,"days":b.recall.buffer,"bids":bids,"observed":b.recall.market_evidence(&c.parameters,self.minute),
-                    "offers":v.offers.iter().map(|o|(o.id,o.give,o.qty,o.want,o.want_qty,o.busy,o.answerable)).collect::<Vec<_>>() }));
+                    "market":b.recall.market.map(|m|c.geo.name(m)),
+                    "offers":v.offers.iter().map(|o|(o.id,o.give,o.qty,o.want,o.want_qty,o.busy,o.answerable,o.reason,o.cannot)).collect::<Vec<_>>() }));
+            }
+            if self.metrics.flow{
+                // 记实际看单时的两腿拒因，不把“没成交”推断为拒单。
+                let quotes:Vec<_>=belief.view.offers.iter().filter(|o|!o.mine&&!o.reply).map(|o|
+                    (o.id,o.reason,o.cannot)).collect();
+                if !quotes.is_empty(){eprintln!("TERMS {}",serde_json::json!([self.minute,id,quotes]));}
             }
             if self.metrics.trace.is_some(){
                 // 仅记录本次感知和自述。离家后不能从真实家户账倒填此前记忆。

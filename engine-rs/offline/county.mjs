@@ -27,7 +27,7 @@ import { supplyOfSpecies, intakeVolumes } from '../../server-plugin/rules/body/e
 import { bodyOf, bodyView } from '../../server-plugin/rules/body/body.mjs';
 import { landCell, placeOf, zoneAt, needsGrant } from '../../server-plugin/rules/place/zone.mjs';
 import { cellKey } from '../../server-plugin/rules/place/footprint.mjs';
-import { regionCellCenter, regionCellRep, surfaceAt, onWaterAt, groundStoreyAt } from '../../server-plugin/rules/place/heightfield.mjs';
+import { regionCellCenter, regionCellRep, surfaceAt, cellClassAt, onWaterAt, groundStoreyAt } from '../../server-plugin/rules/place/heightfield.mjs';
 import { landSeedKey } from '../../server-plugin/rules/travel/position.mjs';
 import { governorOf } from '../../server-plugin/rules/polity/govern.mjs';
 import { homePlaceOf, commonKnowledge } from '../../server-plugin/rules/social/observer.mjs';
@@ -40,7 +40,7 @@ import { inputGroups, outputRows, fixedToolsAt } from '../../server-plugin/rules
 import { idStem } from '../../server-plugin/rules/lifecycle/terminate.mjs';
 import { breakPieces } from '../../server-plugin/rules/item/wear.mjs';
 import { resourceOfItem } from '../../server-plugin/rules/social/outfit.mjs';
-import { minutesPerDay } from '../../server-plugin/rules/time_env/calendar.mjs';
+import { minutesPerDay, calendarFrom, calendarCycle } from '../../server-plugin/rules/time_env/calendar.mjs';
 import { cellOf, localPhase } from '../../server-plugin/rules/time_env/season.mjs';
 
 const map = (keys, fn) => Object.fromEntries(Array.from(keys, key => [key, fn(key)]));
@@ -163,7 +163,7 @@ export function county(game, opening) {
     if (zoneAt(e, s, spot) !== home) throw Error('落点与所选住处不符');
     const endowed = runTransaction(e, state, tx => provisionHome(e, state, { holder:subject, members:[subject], spot, withKit:false }, tx));
     if (!endowed.ok) throw Error(JSON.stringify(endowed));
-    return { subject, body:person(state,subject), lots:lots(state,subject), created:state.created, spot };
+    return { subject, calendar:calendarFrom(e,state,subject), body:person(state,subject), lots:lots(state,subject), created:state.created, spot };
   }
   const births = map(slots.place, townId => map(homes[townId], home =>
     map(slots.species, species => map(slots.origin, origin => birth(
@@ -181,7 +181,7 @@ export function county(game, opening) {
     return emptyCurrencies.length ? { emptyCurrencies } : {};
   };
   const residents = map(Object.keys(s.minds), id => ({
-    ...emptyAccounts(id),
+    ...emptyAccounts(id), settlement:e.registry.tables.get('org').rows[town(e.registry.tables.get('person').rows[id].homePlace)]?.orgKind, calendar:calendarFrom(e,s,id),
     body: person(s, id), place: placeOf(e, s, id), home: homePlaceOf(e, s, id),
     wants: matchPaths(e, s, e.P.wants(id, id).pattern, { 0: id }).map(({keys,value}) => [keys[1], safe(value)]),
     buffer: safe(bufferDays8(e, s, id)), market: marketOf(e, s, id),
@@ -206,7 +206,7 @@ export function county(game, opening) {
     if (!owner) return;
     const z = surfaceAt(e,s,p)?.heightM;
     if (z == null) return;
-    terrain.push({ w, x:x*side, y:y*side, z, owner, wet:onWaterAt(e,s,p) === true,
+    terrain.push({ w, x:x*side, y:y*side, z, owner, class:cellClassAt(e,s,p), wet:onWaterAt(e,s,p) === true,
       cover:biomes[owner]?.biome ?? [], origin:place(owner,'originSite') });
   }
   for (const id of tree.byLevel) {
@@ -222,6 +222,7 @@ export function county(game, opening) {
     if (!included) continue;
     const chain = [id, ...tree.ancestorsOf(id)];
     const footprint = e.bake.footprints.cellsOf(id);
+    for (const {w,x,y} of footprint) sampleTile(w,Math.floor(x/side),Math.floor(y/side));
     const points = drawPointsAt(e, s, id);
     for (const d of drawnAt(e, s, id)) {
       const access = place(id, 'accessStock');
@@ -439,7 +440,14 @@ export function county(game, opening) {
     throw Error('自主起点和知情库的去留规则不一致');
   }
   reshape.activity = owners.minds.subjectRecords['minds.*.wake'].recordClass;
-  const environment = { climate, weather, terms: vocab('solar_term'), dist: e.docData.distributionsDoc,
+  const calendars = map(Object.keys(vocab('calendar')), id => {
+    const {dayStart,epochMinute,dayParts,weekDays}=vocab('calendar')[id];
+    const cycle=calendarCycle(e,id);
+    const length=cycle.flat().reduce((n,m)=>n+m.days,0);
+    if(!length||!(weekDays>0))throw Error('无效历法 '+id);
+    return {dayStart,epochMinute,dayParts,weekDays,cycle,length};
+  });
+  const environment = { calendars, climate, weather, terms: vocab('solar_term'), dist: e.docData.distributionsDoc,
     tables: rule('detNumeric', 'fnTables'), tilt: fixed(rule('astro', 'axialTiltDeg')),
     polar: fixed(rule('astro', 'polarLatitudeCapDeg')), turn: fixed(rule('grid', 'fullTurnDeg')),
     ...map(['anchorDays', 'weightScale', 'persistBase'], k => rule('weather', k)) };

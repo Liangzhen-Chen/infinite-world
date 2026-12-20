@@ -76,7 +76,9 @@ impl Body {
 impl Motion {
     pub fn load(self,points:&[[i64;2]],scale:i64,mass:i128)->(i64,i64){
         let load=if self.capacity>0{
-            (mass*scale as i128/self.capacity as i128).min(i64::MAX as i128) as i64
+            let scaled=mass*scale as i128;
+            if let Ok(n)=i64::try_from(scaled){n/self.capacity}
+            else{(scaled/self.capacity as i128).min(i64::MAX as i128) as i64}
         }else{points.last().expect("load curve")[0]};
         (load,curve(points,load))
     }
@@ -88,6 +90,12 @@ impl Motion {
     pub fn unslowed(self,points:&[[i64;2]],scale:i64,held:i128,piece:i64,max:i128)->i128{
         let speed=|n:i128|self.speed(points,scale,held+n*piece as i128);
         let base=speed(0);
+        // 单调负重曲线可先判两端。已负重的人常常一件也加不了，轻物则能整批带走。
+        // 其它曲线保留原搜索顺序，所有步速照旧逐段取整。
+        if max>1&&self.stride>=0&&piece>0&&scale>0&&points.windows(2).all(|p|p[0][0]<p[1][0]&&p[0][1]>=p[1][1]){
+            if speed(1)<base{return 0;}
+            if speed(max)>=base{return max;}
+        }
         let (mut lo,mut hi)=(0,max);
         while lo<hi{
             let mid=(lo+hi+1)/2;

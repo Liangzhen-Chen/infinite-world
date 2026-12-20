@@ -100,10 +100,12 @@ fn shared_food_uses_menu_and_work_limits_reject_before_scheduling(){
     branch.interrupt(c,maker).unwrap();
     assert_eq!(balance(&branch),before-1);
     assert_eq!(branch.actors()[peer].alarm_time(),None);
+    branch.metrics.trace=Some(Vec::new());
     branch.begin(c,maker,delivery,end).unwrap();
     branch.advance(c,end,Some(maker)).unwrap();
     assert_eq!(balance(&branch),before);
     assert!(branch.actors()[peer].activity().is_some()||branch.actors()[peer].alarm_time().is_some_and(|at|at>end));
+    assert!(branch.metrics.trace.as_ref().unwrap().iter().any(|r|r[1]==peer&&r[0]==end));
     let result=s.game.act_as(c,&[],&intent,Some(maker));
     assert_eq!(result["result"],"ok","{result}");
     assert_eq!(result["advancedMinutes"],c.parameters.stow_minutes);
@@ -360,4 +362,88 @@ fn living_harvest_and_resume_at_the_real_boundary(){
     }
     assert!(s.encode(&npc,0).unwrap()==s.encode(&resumed,0).unwrap());
     println!("RIPE-HARVEST field={field} actor={id} at={end} opening={opening} player={qty} eaten=1 autonomous={n} due={due}");
+}
+
+#[test]
+fn local_calendar_and_terrain_match_js(){
+    let s=session();
+    let rows:Vec<Value>=serde_json::from_slice(&fs::read("target/day0/readings.json").unwrap()).unwrap();
+    assert_eq!(rows.len(),s.data.residents.len());
+    let dates:Vec<Value>=serde_json::from_slice(&fs::read("target/day0/dates.json").unwrap()).unwrap();
+    assert!(!dates.is_empty());
+    let r=s.data.residents.values().next().unwrap();
+    for row in dates{
+        let at=row["minute"].as_i64().unwrap();
+        let now=s.data.now(&r.place,&r.pos,row["calendar"]["id"].as_str(),at,(0,s.data.scale));
+        assert_eq!(row["calendar"],now["calendar"],"{at}");
+        assert_eq!(row["dayPart"],now["dayPart"],"{at}");
+    }
+    for row in rows{
+        let resident=&s.data.residents[row["id"].as_str().unwrap()];
+        let now=s.data.now(&resident.place,&resident.pos,resident.calendar.as_deref(),s.data.at,(0,s.data.scale));
+        assert_eq!(now["gaps"].as_array().unwrap().contains(&json!("calendar_from")),row["calendar"].is_null());
+        for k in ["calendar","dayPart","cellClass","elevationM"]{
+            if k=="elevationM"{assert_eq!(now[k].as_f64(),row[k].as_f64(),"{row}");}
+            else{assert_eq!(now[k],row[k],"{row}");}
+        }
+    }
+}
+
+#[test]
+fn returning_tools_and_containers_does_not_wake_kin_and_notes_follow_each_piece(){
+    let mut s=session();
+    let ex=order();
+    let maker=ex["buyer"].as_str().unwrap();
+    let peer=ex["seller"].as_str().unwrap();
+    let case=oracle();
+    let house=case["house"].as_str().unwrap();
+    start(&mut s,&[maker,peer]);
+    let menu=s.game.menu(&s.data,&[],Some(maker));
+    let pick=menu.rows.iter().find(|r|r["direction"]==json!(Direction::Pick)).unwrap();
+    let mut goods=Vec::new();
+    for (i,(owner,key)) in menu.keys[pick["act"].as_str().unwrap()].iter().enumerate(){
+        if owner!=house{continue;}
+        let l=&s.game.ledger().goods()[owner][key];
+        let item=&s.data.items[&l.resource];
+        if !item.trade||item.medium||!item.supply[&s.game.actors()[maker].body.species].is_empty(){continue;}
+        let wear=l.wear.map(|w|w.0 as f64/s.data.scale as f64);
+        assert_eq!(pick["notes"]["goods"][i]["durability"],json!(wear));
+        goods.push((key.clone(),l.resource.clone(),wear,!item.fits.is_empty()));
+    }
+
+    assert!(goods.iter().any(|a|a.3&&a.2.is_some()&&goods.iter().any(|b|b.1==a.1&&b.2!=a.2)));
+    for (key,_,_,_) in &goods{stow(&mut s,maker,Direction::Pick,house,key,1);}
+    let coin=ex["coin"].as_str().unwrap();
+    let key=s.game.payment(maker,coin,1).unwrap();
+    let l=&s.game.ledger().goods()[maker][&key];
+    assert!(s.data.items[coin].medium&&s.data.items[coin].fits.is_empty());
+    goods.push((key,l.resource.clone(),None,false));
+    assert!(goods.iter().any(|g|!g.3));
+    let c=&s.data;
+    let menu=s.game.menu(c,&[],Some(maker));
+    let mut put=Vec::new();
+    for row in &menu.rows{
+        let Some(keys)=menu.keys.get(row["act"].as_str().unwrap()) else{continue};
+        for (i,(holder,key)) in keys.iter().enumerate(){
+            let l=&s.game.ledger().goods()[holder][key];
+            if holder!=maker||!goods.iter().any(|g|g.1==l.resource){continue;}
+            assert_eq!(row["notes"]["goods"][i]["durability"],json!(l.wear.map(|w|w.0 as f64/c.scale as f64)));
+            if row["direction"]==json!(Direction::Put){put.push(key.clone());}
+        }
+    }
+    assert!(put.len()>=goods.len());
+    s.game.seats.remove(peer);
+    s.game.resume_resident(peer,c.residents[peer].since,&c.parameters.seat);
+    s.game.metrics.trace=Some(vec![]);
+    for key in put{
+        let end=s.game.minute+c.parameters.stow_minutes;
+        let give=Action::Stow{direction:Direction::Put,owner:maker.into(),key,qty:1,to:Some(house.into())};
+        s.game.begin(c,maker,give,end).unwrap();
+        s.game.advance(c,end,Some(maker)).unwrap();
+        assert_eq!(s.game.actors()[peer].alarm_time(),None);
+        assert!(s.game.actors()[peer].activity().is_none());
+        assert!(!s.game.metrics.trace.as_ref().unwrap().iter().any(|r|r[1]==peer));
+    }
+    s.game.decide(c,peer).unwrap();
+    s.game.verify_invariants(c).unwrap();
 }

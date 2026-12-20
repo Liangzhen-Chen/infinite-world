@@ -92,6 +92,13 @@ const timeline=longRun.days.map((d,i)=>{
   return {date:d.date,seconds:d.seconds,decisions:counts.decisions};
 });
 report('all140',timeline);
+for(const [name,rows] of [['90',pure.days],['140',longRun.days]]){
+  for(const [first,last] of [[1,70],[31,60],[31,70],[71,rows.length],[31,69],[70,rows.length],[31,rows.length]]){
+    const sample=rows.slice(first-1,last).map(({date,seconds,includesMarketOpen})=>({date,seconds,market:includesMarketOpen}));
+    report(name+' days '+first+'–'+last,sample);
+    report(name+' market '+first+'–'+last,sample.filter(d=>d.market));
+  }
+}
 report('withDecisions140',timeline.filter(x=>x.decisions>0));
 const last=longRun.rows.findLast(row=>row.last);
 const lastChoice=longRun.rows.findLast(row=>row.counts.decisions>0);

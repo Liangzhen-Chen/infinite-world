@@ -36,7 +36,34 @@ try{
   };
   const carried=()=>v.self.carried.filter(x=>x.resource===resource).reduce((sum,x)=>sum+Number(x.balance),0);
   const initial=carried();
+  const js=read('target/day0/readings.json').find(r=>r.id===seller);
+  assert.equal(js.calendar,null);
+  assert.equal(js.dayPart,null);
+  assert.equal(v.now.calendar,null);
+  assert.equal(v.now.dayPart,null);
+  assert.ok(v.now.gaps.includes('calendar_from'));
+  for(const path of ['calendar.id','dayPart']){
+    assert.equal(await page.locator('dd[data-path="now.'+path+'"]').count(),0);
+  }
+  const gaps=await page.locator('dd[data-path="now.gaps"]').textContent();
+  assert.ok(gaps.includes(labels.calendar_from.label)&&!gaps.includes('calendar_from'));
+  for(const path of ['cellClass','elevationM']){
+    assert.equal(v.now[path],js[path]);
+    const value=path.split('.').reduce((row,key)=>row[key],v.now);
+    assert.ok(value!==null&&value!==undefined,path);
+    const field=page.locator('dd[data-path="now.'+path+'"]');
+    if(typeof value==='string')assert.equal(await field.locator('[data-code]').getAttribute('data-code'),value);
+    else assert.equal(await field.locator('[data-value]').getAttribute('data-value'),String(value),path);
+  }
   const pick=v.menu.find(a=>a.direction==='pick');
+  const pieces=pick.slots.goods.map((name,i)=>({name,i,wear:pick.notes.goods[i].durability}))
+    .filter(p=>typeof p.wear==='number'&&pick.slots.goods.some((name,i)=>name===p.name&&pick.notes.goods[i].durability!==p.wear));
+  assert.ok(pieces.length>=2);
+  for(const {i,wear} of pieces){
+    const text=await card(pick).locator('select[data-code="goods"] option[value="'+i+'"]').textContent();
+    assert.ok(text.endsWith(Math.round(wear*100)+'%'),text);
+  }
+  console.log('WEB-READINGS',v.now.calendar,v.now.dayPart,v.now.cellClass,v.now.elevationM,pieces);
   await card(pick).locator('select[data-code="goods"]').selectOption(String(pick.slots.goods.indexOf(resource)));
   await submit(pick);
   assert.equal(carried(),initial+1);

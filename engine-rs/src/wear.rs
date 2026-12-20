@@ -43,8 +43,12 @@ impl Game{
         own+stored+self.household(c,id).iter().flat_map(|r|&r.carried).filter(|(k,_)|*k==g).map(|(_,q)|q).sum::<i128>()
     }
 
-    pub fn write_take(&mut self,c:&County,id:&str,leg:Leg)->Result<(),Refusal>{
-        if !c.products.needs_vessel(&leg.resource){return self.post(c,&[leg]);}
+    pub fn write_take(&mut self,c:&County,id:&str,leg:Leg)->Result<(i128,usize),Refusal>{
+        if !c.products.needs_vessel(&leg.resource){
+            self.post(c,std::slice::from_ref(&leg))?;
+            if self.metrics.trace.is_some()||self.metrics.flow{eprintln!("HARVEST {}",serde_json::json!([self.minute,id,leg.from,leg.resource,leg.qty]));}
+            return Ok((0,0));
+        }
         #[cfg(test)]
         let source=match &leg.from{
             Source::Field(unit,stock)=>(unit.clone(),stock.clone(),self.ledger().reserves()[unit][stock],leg.qty,leg.resource.clone()),
@@ -126,6 +130,7 @@ impl Game{
         self.metrics.worn+=worn as u64;
         self.metrics.broken+=losses.len() as u64;
         self.metrics.spilled+=spill as u64;
+        let pieces=losses.len();
         for (_,g,had) in losses{
             let recall=self.recall_mut(id);
             if let Some((_,n))=recall.wants.iter_mut().find(|(k,_)|*k==g){*n=(*n).max(had);}
@@ -138,6 +143,6 @@ impl Game{
             let held=self.ledger().carried(id).filter(|l|l.resource==name).map(|l|l.qty).sum::<i128>();
             assert_eq!(held+spill,before+qty);
         }
-        Ok(())
+        Ok((spill,pieces))
     }
 }

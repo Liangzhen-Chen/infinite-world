@@ -149,6 +149,12 @@ export async function mount(caps) {
   };
 
   // 最近一次操作的反馈（成败、原因、用时），样式上固定在窗口底部。
+  const recovery = el('section', { cls: 'recovery' });
+  recovery.hidden = true;
+  recovery.setAttribute('role', 'alert');
+  root.append(recovery);
+  /** @type {(code:string)=>void} */
+  let showRecovery;
   const feedback = el('div', { cls: 'feedback' });
   feedback.setAttribute('role', 'status');
   root.append(feedback);
@@ -249,6 +255,7 @@ export async function mount(caps) {
 
   /** 记一条回复（结果码、拒收码、事件区间、推进分钟数、存档）并重画记录栏。 @param {string} op 发起的动作或操作代号 @param {any} reply */
   const record = (op, reply) => {
+    if (layout.recovery.codes.includes(reply.code) && reply.stateSeq === undefined) showRecovery(reply.code);
     log.unshift({ op, ...reply });
     stage?.receipt(op,reply);
     // 只留最近的若干条（layout 记录块 keep）：长时间续跑时记录栏不无限变长。
@@ -673,11 +680,26 @@ export async function mount(caps) {
         await exclusive(async () => {
           const raw = await send('import', { slot: slot(), bytes });
           if (raw === null) return;
-          record(block.buttons.import, json(raw));
+          const result = json(raw);
+          record(block.buttons.import, result);
+          if (!recovery.hidden && result.result !== RESULT_OK) {
+            if (result.code) recovery.querySelector('p')?.replaceChildren(named('span', result.code, HINT));
+            return;
+          }
           await refresh();
         });
       };
       const b = block.buttons;
+      showRecovery = (code) => {
+        looping.clear();
+        const message = named('p', code, HINT);
+        const restart = button(layout.recovery.restart, async () => {
+          await exclusive(() => refresh(true));
+        });
+        recovery.replaceChildren(message, button(layout.recovery.import, doImport), restart, label, button(b.load, saveOp('load')));
+        recovery.hidden = false;
+        restart.scrollIntoView?.({block:'center'});
+      };
       bodies[block.block].replaceChildren(label, button(b.save, saveOp('save')), button(b.load, saveOp('load')), button(b.export, doExport), button(b.import, doImport));
     },
     /**
@@ -722,13 +744,20 @@ export async function mount(caps) {
   };
 
   /** 重发 view，按 layout 整页重画（不缓存上一次的回复）。 */
-  const refresh = async () => {
-    const raw = await send('menu', { payload: 'ui', command: 'view', ...stage?.panel() });
+  const refresh = async (restart = false) => {
+    const raw = await send('menu', { payload: 'ui', command: 'view', ...(restart ? {panel:'restart'} : stage?.panel()) });
     if (raw === null) return null;
     const view = json(raw);
     if (view.result !== 'ok') {
       record(layout.title, view);
       return null;
+    }
+    if (!recovery.hidden) {
+      const block = layout.blocks.find((/** @type {any} */ b) => b.kind === 'save');
+      bodies[block.block].prepend(recovery.querySelector('label'));
+      recovery.hidden = true;
+      recovery.replaceChildren();
+      intents.clear();
     }
     stateSeq = typeof view.stateSeq === 'number' ? view.stateSeq : undefined;
     measures = new Map((Array.isArray(view.measures) ? view.measures : []).map((/** @type {any} */ m) => [m.resource, m]));

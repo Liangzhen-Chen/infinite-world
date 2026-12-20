@@ -458,7 +458,16 @@ impl Game {
     }
 
     pub(crate) fn post(&mut self,c:&County,legs:&[Leg])->Result<(),Refusal>{
-        self.ledger.post(c,legs)
+        self.ledger.post(c,legs)?;
+        if self.metrics.flow{
+            for l in legs{
+                if let Some((holder,None))=&l.to{
+                    let balance=self.ledger.carried(holder).filter(|a|a.resource==l.resource).map(|a|a.qty).sum::<i128>();
+                    eprintln!("CREDIT {}",json!([self.minute,holder,l.resource,l.qty,balance,l.from]));
+                }
+            }
+        }
+        Ok(())
     }
     pub(crate) fn post_take(&mut self,c:&County,id:&str,legs:&[Leg],wear:crate::wear::Wear,
         added:Vec<Value>,lost:impl Iterator<Item=String>)->Result<(),Refusal>{
@@ -495,6 +504,7 @@ impl Game {
     pub(crate) fn mark_lost(&mut self,c:&County,id:&str,corpse:String,reshape:Option<Reshape>,clear:bool)->Result<(),Refusal>{
         if self.actors[id].lost{return Err(DENIED);}
         self.interrupt(c,id)?;
+        if self.metrics.flow&&c.residents.contains_key(id){self.trace_estate(c,id);}
         self.ledger.leave_estate(c,id,&corpse,&self.actors[id].site)?;
         self.cancel_wake(self.actors.id(id));
         self.abandoned.insert(corpse);

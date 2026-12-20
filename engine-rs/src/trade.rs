@@ -585,7 +585,7 @@ impl Game {
         if expiry<=prior||expiry>MAX_SAFE{return Err(INVALID);}
         self.apply_listing(Change(Edit::Extend{key,expires:expiry}));
         self.metrics.renew+=1;
-        if self.metrics.trace.is_some(){eprintln!("EXCHANGE {}",json!([now,id,"offer.renew",key,prior,expiry]));}
+        if self.metrics.trace.is_some()||self.metrics.flow{eprintln!("EXCHANGE {}",json!([now,id,"offer.renew",key,prior,expiry]));}
         Ok(())
     }
 
@@ -639,7 +639,7 @@ impl Game {
                     if self.fail_exchange {panic!("injected after payment before removing offer");}
                     self.apply_listing(Change(Edit::Remove{key:&o.id,pause:false}));
                     self.metrics.accept+=1;
-                    if self.metrics.trace.is_some(){eprintln!("EXCHANGE {}",json!([now,id,op,o.id,o.maker,o.give,o.qty,o.want,o.want_qty]));}
+                    if self.metrics.trace.is_some()||self.metrics.flow{eprintln!("EXCHANGE {}",json!([now,id,op,o.id,o.maker,o.give,o.qty,o.want,o.want_qty]));}
                     self.exchange_news(c,id,&o.maker);
                     for who in [id,o.maker.as_str()] {
                         let recall=self.recall_mut(who);
@@ -689,7 +689,7 @@ impl Game {
                     qty:previous.qty,cost:previous.want_qty,minute:now});
             }
         }
-        if self.metrics.trace.is_some(){
+        if self.metrics.trace.is_some()||self.metrics.flow{
             eprintln!("EXCHANGE {}",json!([now,id,op,offer.id,offer.party,offer.give,qty,offer.want,want_qty,hear,expires,offer.thread]));
         }
         // intoHand 在挂单或还价成功时就为本人开收款户，撤单或到期不销户。
