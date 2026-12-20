@@ -36,8 +36,11 @@ impl Belief<'_>{
         self.memories.iter().find(|m|m.site==site&&m.need==index&&m.seen.fresh(self.parameters,self.view.minute))
     }
     pub(super) fn known_at<'b>(&'b self,t:&'b Trip<'_>,index:usize)->Option<&'b str>{
+        self.supply_at(t,index,self.memory_at(t.site,index))
+    }
+    fn supply_at<'b>(&'b self,t:&'b Trip<'_>,index:usize,seen:Option<&'b Experience>)->Option<&'b str>{
         let v=&self.view;
-        if let Some(m)=self.memory_at(t.site,index){
+        if let Some(m)=seen{
             return m.stuck.is_none_or(|w|v.body.gravity(index)>w).then_some(m.resource.as_str());
         }
         let helps=|name:&str|self.nutrition_at(index,name)>0;
@@ -51,18 +54,27 @@ impl Belief<'_>{
     pub(super) fn journey(&self,idx:usize,n:&Need,left:i64)->Option<Choice>{
         let v=&self.view;
         let mut options=Vec::new();
+        // 同一次择路中，同种供给的摄入份量与本人空余容量不随取用点改变。
+        let mut previous=None;
         for t in &self.trips{
-            let Some(name)=self.known_at(t,idx) else{continue;};
+            if t.hidden{continue;}
             let seen=self.memory_at(t.site,idx);
+            let Some(name)=self.supply_at(t,idx,seen) else{continue;};
             let won=seen.map_or(0,|e|e.won);
             let trials=won+seen.map_or(0,|e|e.lost);
-            if t.hidden{continue;}
             {
-                let Some(item)=self.items.get(name) else{continue};
-                let Some((_,meal,benefit))=self.portion(idx,item,i128::MAX) else{continue};
                 let draw=t.products.contains(&name);
-                let room=if draw{self.spare(name)}else{0};
-                let piece=ratio(item.supply[&v.body.species][&n.id],UNIT,n.reserve);
+                let (meal,benefit,piece,room)=if let Some((_,_,value))=previous.filter(|&(old,d,_)|old==name&&d==draw){
+                    value
+                }else{
+                    let Some(item)=self.items.get(name) else{continue};
+                    let Some((_,meal,benefit))=self.portion(idx,item,i128::MAX) else{continue};
+                    let room=if draw{self.spare(name)}else{0};
+                    let piece=ratio(item.supply[&v.body.species][&n.id],UNIT,n.reserve);
+                    let value=(meal,benefit,piece,room);
+                    previous=Some((name,draw,value));
+                    value
+                };
                 options.push((t,name,won,trials,meal,benefit,piece,draw,room));
             }
         }
@@ -70,20 +82,23 @@ impl Belief<'_>{
         let mut best=None;
         let mut compare=|vessel:Option<(&String,&crate::ledger::Lot,&Item)>|{
             for &(t,name,won,trials,meal,benefit,piece,draw,room) in &options{
-                let (action,minutes,goal,extra,spare)=if let Some((key,lot,it))=vessel{
+                let (extra,spare)=if let Some((_,_,it))=vessel{
                     let more=holds(it,name);
                     // 盛不了的带法比直接走多花一步，又不计随身余量，必输。
                     if !draw||more<=0{continue;}
-                    let pick=Action::Stow{direction:Direction::Pick,owner:lot.owner.clone(),key:key.clone(),qty:1,to:None};
-                    let dt=self.parameters.stow_minutes;
-                    (pick,dt,None,dt,room+more)
-                }else{
-                    let go=Action::Walk{place:t.place.into(),landing:t.landing.clone()};
-                    (go,t.minutes,Some((t.site,idx)),0,room)
-                };
+                    (self.parameters.stow_minutes,room+more)
+                }else{(0,room)};
                 let cost=extra+t.minutes+meal+i64::from(spare>0);
-                Choice{goal,plan:Plan::Start(action,minutes),benefit:(benefit as i128+piece as i128*spare)*(won+1) as i128,
-                    cost:cost as i128*(trials+2) as i128*left as i128}.consider(&mut best);
+                Choice::select(&mut best,(benefit as i128+piece as i128*spare)*(won+1) as i128,
+                    cost as i128*(trials+2) as i128*left as i128,||{
+                        if let Some((key,lot,_))=vessel{
+                            let pick=Action::Stow{direction:Direction::Pick,owner:lot.owner.clone(),key:key.clone(),qty:1,to:None};
+                            (None,Plan::Start(pick,extra))
+                        }else{
+                            let go=Action::Walk{place:t.place.into(),landing:t.landing.clone()};
+                            (Some((t.site,idx)),Plan::Start(go,t.minutes))
+                        }
+                    });
             }
         };
         compare(None);

@@ -9,7 +9,7 @@ pub(crate) struct Rejection(pub Refusal,pub Value);
 impl From<Refusal> for Rejection{
     fn from(reason:Refusal)->Self{Self(reason,Value::Null)}
 }
-type Outcome=Result<Value,Rejection>;
+pub(crate) type Outcome=Result<Value,Rejection>;
 
 pub(crate) fn guarded<T>(f:impl FnOnce()->Result<T,Refusal>)->Result<T,Refusal>{
     catch_unwind(AssertUnwindSafe(f)).unwrap_or(Err("Panic"))
@@ -27,9 +27,9 @@ impl Game{
             let Some(activity)=self.actors()[i].activity() else{continue;};
             let Action::Craft{recipe,batches,..}=&activity.action else{continue;};
             let reason=match self.craft_inputs(c,id,&c.recipes[recipe],*batches){
-                Err(reason @ ("why_missing_input"|"why_missing_tool"))=>reason,
-                Err(e) if !crate::ledger::precondition(e)=>return Err(e),
-                _=>continue,
+                Err(reason) if crate::ledger::precondition(reason)=>reason,
+                Err(e)=>return Err(e),
+                Ok(_)=>continue,
             };
             if self.metrics.trace.is_some(){
                 eprintln!("INTERRUPT {}",json!([self.minute,id,recipe,activity.started,activity.due,reason]));
@@ -132,7 +132,7 @@ impl Game{
                     Err(cause) if !crate::ledger::precondition(cause)=>{
                         self.event(c,id,phase,cause);
                         // 玩家结算失败也要把同刻已完成的居民交给决策阶段，否则其到期记录已移走，后续不会再醒。
-                        self.release(c,id);
+                        self.release(c,id,watch,settled)?;
                         faults.push((id.clone(),cause));
                     }
                     _=>{
@@ -203,7 +203,7 @@ impl Game{
                     }
                     if stop{
                         self.stopped=true;
-                        settled=self.release(c,id).map(Ok);
+                        if let Some(facts)=self.release(c,id,watch,&mut settled)?{settled.get_or_insert(Ok(facts));}
                         break;
                     }
                 }
@@ -213,7 +213,11 @@ impl Game{
         if let Err(cause)=result{
             self.panicked|=cause=="Panic";
             if let Some(id)=watch{
-                if let Some(facts)=self.release(c,id){settled.get_or_insert(Ok(facts));}
+                match self.release(c,id,watch,&mut settled){
+                    Ok(Some(facts))=>{settled.get_or_insert(Ok(facts));}
+                    Ok(None)=>{}
+                    Err(reason)=>self.event(c,id,"dependencies",reason),
+                }
             }
             let mut note=json!({"cause":cause,"advancedMinutes":self.minute-start});
             match settled{

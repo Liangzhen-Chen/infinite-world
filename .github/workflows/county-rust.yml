@@ -1,7 +1,7 @@
 name: County Rust
 on:
   pull_request:
-    paths: ['engine-rs/**', 'tools/host/**', 'world/**', '.github/workflows/county-rust.yml']
+    paths: ['engine-rs/**', 'tools/host/**', 'client/**', 'world/**', '.github/workflows/county-rust.yml']
   workflow_dispatch:
     inputs:
       capture_browser:

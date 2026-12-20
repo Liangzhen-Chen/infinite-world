@@ -1,0 +1,231 @@
+use super::*;
+use crate::ledger::INVALID;
+
+#[test]
+fn every_origin_opens_with_its_skills_and_menu(){
+    let mut s=session();
+    let row=s.d.initial.opening[0].clone();
+    let slots=&row["slots"];
+    let town=slots["place"][0].as_str().unwrap();
+    let lodge=slots["lodge"].as_array().unwrap().iter().position(|v|v==&s.data.homes[town][0]).unwrap();
+    let origins=slots["origin"].as_array().unwrap();
+    assert!(!origins.is_empty());
+    for (index,origin) in origins.iter().enumerate(){
+        s.game=Game::new(&s.data);
+        let create=json!({"payload":"act","act":row["act"],"slots":{"place":0,"lodge":lodge,"species":0,"origin":index}});
+        let result=s.dispatch("act",json!({"route":"menu","body":create})).unwrap();
+        assert_eq!(result["result"],"ok","{origin} {result}");
+        let v=s.dispatch("snapshot",json!({"route":"menu","body":{"payload":"ui","command":"view"}})).unwrap();
+        assert_eq!(v["result"],"ok","{origin} {v}");
+        let choice=s.game.birth.as_ref().unwrap();
+        assert_eq!(origin,&choice["origin"]);
+        let t=s.data.birth(choice).unwrap();
+        let keys=v["self"]["skills"].as_array().unwrap().iter().map(|r|r["skill"].as_str().unwrap());
+        assert!(keys.eq(t.body.skills.keys().map(String::as_str)));
+        let menu=s.game.menu(&s.data,&s.d.initial.opening,Some(&t.subject));
+        assert!(!menu.rows.is_empty());
+        assert_eq!(v["menu"],json!(menu.rows));
+        s.restore(&s.encode(&s.game,0).unwrap()).unwrap();
+    }
+}
+
+#[test]
+fn incomplete_birth_skill_data_fails_at_mount(){
+    for rules in [false,true]{
+        let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+        let c=&mut day.initial.county;
+        let t=c["births"].as_object_mut().unwrap().values_mut().next().unwrap()
+            .as_object_mut().unwrap().values_mut().next().unwrap()
+            .as_object_mut().unwrap().values_mut().next().unwrap()
+            .as_object_mut().unwrap().values_mut().find(|t|!t["body"]["skills"].as_object().unwrap().is_empty()).unwrap();
+        let skill=t["body"]["skills"].as_object().unwrap().keys().next().unwrap().clone();
+        if rules{c["learning"]["skills"].as_object_mut().unwrap().remove(&skill).unwrap();}
+        else{t["body"]["factors"].as_object_mut().unwrap().remove(&skill).unwrap();}
+        assert!(County::take(&mut day).is_err());
+    }
+}
+
+fn bid(s:&Session,id:&str,coin:&str,want:&str)->Selection{
+    let mut offer=Selection::default();
+    offer.lot=Some((id.into(),s.game.payment(id,coin,1).unwrap()));
+    offer.targets.insert("want".into(),want.into());
+    offer.numbers.extend([("qty".into(),1),("wantQty".into(),1),("minutes".into(),s.data.parameters.expiry)]);
+    offer
+}
+
+#[test]
+fn menu_renewal_extends_the_original_deadline(){
+    let mut s=session();
+    let ex=order();
+    let buyer=ex["buyer"].as_str().unwrap();
+    start(&mut s,&[buyer]);
+    let mut post=bid(&s,buyer,ex["coin"].as_str().unwrap(),ex["want"].as_str().unwrap());
+    // 使其他居民无法在到期前完成交割，单独观察时钟和索引。
+    post.numbers.insert("wantQty".into(),s.data.actions[&op(&s.data,"offer.post")]["slots"]["wantQty"]["max"].as_i64().unwrap());
+    s.game.trade(&s.data,buyer,"offer.post",&post).unwrap();
+    let key=s.game.offers().keys().next().unwrap().clone();
+    let act=op(&s.data,"offer.renew");
+    let mut prior=s.game.offers()[&key].expires;
+    for field in ["default","min"]{
+        let v=view(&mut s,buyer);
+        let row=v["menu"].as_array().unwrap().iter().find(|a|a["act"]==act).unwrap();
+        let minutes=row["numbers"]["minutes"][field].as_i64().unwrap();
+        let slot=row["slots"]["offer"].as_array().unwrap().iter().position(|k|k==&key).unwrap();
+        let result=s.dispatch("act",json!({"route":"menu","seat":buyer,"body":{"payload":"act","act":act,
+            "slots":{"offer":slot},"numbers":{"minutes":minutes}}})).unwrap();
+        assert_eq!(result["result"],"ok","{result}");
+        assert_eq!(result["advancedMinutes"],0);
+        prior+=minutes;
+        assert_eq!(s.game.offers()[&key].expires,prior);
+        assert_eq!(view(&mut s,buyer)["offers"][0]["expiresAtMinute"],prior);
+    }
+    let mut invalid=Selection::default();
+    invalid.targets.insert("offer".into(),key.clone());
+    for minutes in [0,1i64<<53,i64::MAX]{
+        invalid.numbers.insert("minutes".into(),minutes);
+        assert_eq!(s.game.trade(&s.data,buyer,"offer.renew",&invalid),Err(INVALID));
+        assert_eq!(s.game.offers()[&key].expires,prior);
+    }
+    s.game.verify_invariants(&s.data).unwrap();
+    let mut restored=s.restore(&s.encode(&s.game,0).unwrap()).unwrap();
+    assert_eq!(restored.offers()[&key].expires,prior);
+    restored.advance(&s.data,prior-1,None).unwrap();
+    assert_eq!(restored.offers()[&key].expires-restored.minute,1);
+    restored.advance(&s.data,prior,None).unwrap();
+    assert!(!restored.offers().contains_key(&key));
+    restored.verify_invariants(&s.data).unwrap();
+}
+
+#[test]
+fn large_public_demand_reaches_a_real_market_decision(){
+    let mut s=session();
+    let ex=order();
+    let buyer=ex["buyer"].as_str().unwrap();
+    let seller=ex["seller"].as_str().unwrap();
+    start(&mut s,&[buyer,seller]);
+    let market=s.game.actors()[seller].recall.market.unwrap();
+    let place=s.data.geo.name(market).to_owned();
+    for id in [buyer,seller]{go(&mut s,id,&place);}
+    let want=ex["want"].as_str().unwrap();
+    let g=s.data.products.id[want];
+    assert!(s.data.products.made[g.0]||s.data.products.solid[g.0]);
+    let mut post=bid(&s,buyer,ex["coin"].as_str().unwrap(),want);
+    let seq=s.game.offer_seq();
+    let max=s.data.actions[&op(&s.data,"offer.post")]["slots"]["wantQty"]["max"].as_i64().unwrap();
+    for field in ["qty","wantQty"]{
+        for amount in [0,-1,max+1,i64::MAX]{
+            post.numbers.insert(field.into(),amount);
+            assert_eq!(s.game.trade(&s.data,buyer,"offer.post",&post),Err(INVALID));
+            assert_eq!(s.game.offer_seq(),seq);
+        }
+        post.numbers.insert(field.into(),1);
+    }
+    post.numbers.insert("wantQty".into(),max);
+    let count=i64::MAX/max+1;
+    for _ in 0..count{s.game.trade(&s.data,buyer,"offer.post",&post).unwrap();}
+    assert_eq!(s.game.local(&s.data,seller).offers.iter().filter(|o|!o.mine&&!o.busy&&o.want==want).count(),count as usize);
+    s.game.public_facts(&s.data,seller,false);
+    let tally=&s.game.actors()[seller].recall.markets.iter().find(|m|m.key==market).unwrap().value;
+    assert!(tally.bids.contains(&(g,i128::from(count)*i128::from(max))));
+    s.game.seats.remove(seller);
+    s.controls.remove(seller);
+    s.game.resume_resident(seller,s.data.residents[seller].since,&s.data.parameters.seat);
+    s.game.wake(seller,s.game.minute+1);
+    let before=s.game.metrics.at_market;
+    let result=s.dispatch("step",json!({"minutes":1})).unwrap();
+    assert_eq!(result["result"],"ok","{result}");
+    assert!(s.game.metrics.at_market>before);
+    assert_ne!(s.game.actors()[seller].alarm_time(),Some(s.game.minute));
+    s.game.verify_invariants(&s.data).unwrap();
+    s.restore(&s.encode(&s.game,0).unwrap()).unwrap();
+}
+
+#[test]
+fn hearing_a_counter_settles_the_meal_before_saving_shared_work(){
+    let mut s=session();
+    s.root.push("watch");
+    let ex=order();
+    let maker=ex["seller"].as_str().unwrap();
+    let peer=ex["buyer"].as_str().unwrap();
+    let recipe=ex["recipe"].as_str().unwrap();
+    start(&mut s,&[maker,peer]);
+    let home=s.game.actors()[maker].site();
+    let rule=&s.data.recipes[recipe];
+    let place=s.data.places.iter().find(|(_,p)|p.town==s.data.places[home].town&&p.anchor.is_some()&&p.landmark&&
+        rule.inputs.iter().filter(|g|g.iter().all(|o|!o.consumed)).all(|g|g.iter().any(|o|o.items.iter().any(|i|p.tools.contains(i))))).unwrap().0.clone();
+    let ingredient=rule.inputs.iter().flatten().find(|o|o.consumed).unwrap();
+    let lots=s.game.ledger().reachable(maker,&s.game.actors()[maker].body,home,Some(home));
+    let (key,raw)=lots.iter().copied().find(|(_,l)|l.loose&&l.place.is_some()&&l.qty>i128::from(ingredient.qty)
+        &&ingredient.items.contains(&s.data.items[&l.resource].item)).unwrap();
+    let (owner,key,resource,each)=(raw.owner.clone(),key.clone(),raw.resource.clone(),ingredient.qty);
+    let (key2,piece)=lots.into_iter().find(|(_,l)|l.owner==owner&&l.instance.is_some()&&l.place.is_some()).unwrap();
+    let (key2,item)=(key2.clone(),s.data.items[&piece.resource].item.clone());
+    stow(&mut s,maker,Direction::Pick,&owner,&key2,1);
+    stow(&mut s,maker,Direction::Pick,&owner,&key,each);
+    stow(&mut s,peer,Direction::Pick,&owner,&key,1);
+    go(&mut s,maker,&place);
+    go(&mut s,peer,&place);
+    let key=s.game.payment(maker,&resource,each).unwrap();
+    stow(&mut s,maker,Direction::Put,maker,&key,each);
+    // 先当面议价，双方空闲时合法发话。听到答复前同户两人都能开始使用地上的一批料。
+    let coin=ex["coin"].as_str().unwrap();
+    let post=bid(&s,peer,&resource,coin);
+    s.game.trade(&s.data,peer,"offer.post",&post).unwrap();
+    let root=s.game.posted(s.game.actors().id(peer)).next().unwrap().id.clone();
+    let mut reply=bid(&s,maker,coin,&resource);
+    reply.targets.clear();
+    reply.targets.insert("offer".into(),root);
+    reply.numbers.remove("minutes");
+    reply.numbers.insert("wantQty".into(),1i64<<53);
+    assert_eq!(s.game.trade(&s.data,maker,"offer.counter",&reply),Err(INVALID));
+    assert_eq!(s.game.talks(peer).count(),0);
+    reply.numbers.insert("wantQty".into(),1);
+    s.game.trade(&s.data,maker,"offer.counter",&reply).unwrap();
+    let now=s.game.minute;
+    let ingest=op(&s.data,"ingest");
+    let menu=s.game.menu(&s.data,&[],Some(peer));
+    let slot=menu.keys[&ingest].iter().position(|(who,k)|who==maker&&s.game.ledger().goods()[who][k].resource==resource).unwrap();
+    let meal=(1..=each).find_map(|qty|{
+        let sel=menu.choose(&ingest,&json!({"slots":{"goods":slot},"numbers":{"qty":qty}})).ok()?;
+        let (_,dt)=s.game.prepare(&s.data,peer,s.data.primitive(&ingest)?,&sel).ok()?;
+        (dt>s.data.parameters.turn&&qty>=dt).then_some(qty)
+    }).unwrap();
+    let plan=s.game.craft_plan(&s.data,maker,recipe,1,now,None).unwrap();
+    s.game.begin(&s.data,maker,Action::Craft{recipe:recipe.into(),batches:1,skill:plan.skill},now+plan.minutes).unwrap();
+    let before=s.encode(&s.game,0).unwrap();
+    // 模拟过账后遗漏中断的旧故障。守恒仍成立，缺掉的一份原料足以使写盘和恢复都拒绝。
+    let (holder,key)=menu.keys[&ingest][slot].clone();
+    s.game.post(&s.data,&[crate::ledger::Leg{from:crate::ledger::Source::Lot(holder,key),
+        resource:resource.clone(),qty:1,to:None}]).unwrap();
+    assert_eq!(s.game.craft_inputs(&s.data,maker,&s.data.recipes[recipe],1).err(),Some("why_missing_input"));
+    assert!(s.game.verify_invariants(&s.data).is_err());
+    assert_eq!(s.storage("menu",&json!({"payload":"act","save":"save","saveSlot":0})),Err(CORRUPT));
+    assert_eq!(s.restore(&s.encode(&s.game,0).unwrap()).err(),Some(CORRUPT));
+    for reason in ["why_missing_input","why_piece_input"]{
+        // 当前配方没有逐件原料。隔离本次试验，把同一户取来的实物列为散料之后的候选。
+        if reason=="why_piece_input"{
+            let group=s.data.recipes.get_mut(recipe).unwrap().inputs.iter_mut().find(|g|g[0].consumed).unwrap();
+            group.push(crate::data::Ingredient{items:vec![item.clone()],qty:1,consumed:true});
+        }
+        s.game=s.restore(&before).unwrap();
+        assert_eq!(s.game.dependent().len(),1);
+        let result=s.dispatch("act",json!({"seat":peer,"route":"menu","body":{"payload":"act","act":ingest,
+            "slots":{"goods":slot},"numbers":{"qty":meal}}})).unwrap();
+        assert_eq!(result["result"],"ok","{result}");
+        assert_eq!(result["stoppedByWatch"],true,"{result}");
+        assert_eq!(result["advancedMinutes"],s.data.parameters.turn);
+        let eaten=result["facts"]["qty"].as_i64().unwrap();
+        assert!(eaten>0&&eaten<meal);
+        assert_eq!(s.game.craft_inputs(&s.data,maker,&s.data.recipes[recipe],1).err(),Some(reason));
+        assert!(s.game.dependent().is_empty());
+        assert!(s.game.actors()[maker].activity().is_none());
+        assert!(s.game.events.iter().any(|e|e["actor"]==maker&&e["reason"]==reason&&e["facts"]["batches"]==0));
+        let bytes=s.encode(&s.game,0).unwrap();
+        for op in ["save","load"]{
+            let answer=s.dispatch("act",json!({"route":"menu","body":{"payload":"act","save":op,"saveSlot":0}})).unwrap();
+            assert_eq!(answer["result"],"ok","{answer}");
+        }
+        assert_eq!(s.encode(&s.game,0).unwrap(),bytes);
+        assert_eq!(s.game.step(&s.data,1)["result"],"ok");
+    }
+}

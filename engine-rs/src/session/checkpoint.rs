@@ -75,7 +75,7 @@ impl Session {
             let resident=c.residents.get(id);
             let initial=resident.map(|r|&r.body).or_else(||birth.filter(|t|t.subject==id).map(|t|&t.body)).ok_or(CORRUPT)?;
             if b.profile!=initial.profile{return Err(CORRUPT);}
-            let mut aged=initial.clone();
+            let mut aged=initial.starting_body(c);
             c.growth.apply(&mut aged,a.settled,None,c.scale);
             let initial=&aged;
             let seated=point.seats.contains(id);
@@ -142,9 +142,7 @@ impl Session {
                     Action::Stow{qty,..}=>*qty>0,
                     Action::Work{point,stock,method,asked}=>*asked>0&&c.parameters.methods.contains_key(method)
                         &&c.sources.get(point).is_some_and(|v|v.iter().any(|s|&s.stock==stock)),
-                    Action::Craft{recipe,batches,..}=>{
-                        *batches>0&&c.recipes.get(recipe).is_some_and(|r|point.craft_inputs(c,id,r,*batches).is_ok())
-                    }
+                    Action::Craft{..}=>true, // 批次、配方和当前用料由存读共用的 verify_invariants 核验。
                     Action::Ingest{from,resource,qty}=>*qty>0&&c.items.contains_key(resource)&&match from{
                         Source::Craft=>false, Source::Lot(_,_)=>true,
                         Source::Field(owner,k)=>point.ledger().reserves().get(owner).is_some_and(|r|r.contains_key(k))

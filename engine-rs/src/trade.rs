@@ -3,6 +3,13 @@ use serde::Serialize;
 use crate::index::{Person,Population,Good};
 use std::collections::{BTreeMap,BTreeSet};
 
+use crate::wire::MAX_SAFE;
+
+// wire-v1 的正安全整数范围。议价的中间积仍用 i128，只有最终报价才能下转换。
+pub(crate) fn quantity(value:i128)->Option<i64>{
+    i64::try_from(value).ok().filter(|q|(1..=MAX_SAFE).contains(q))
+}
+
 // 区域和谈话索引决定遍历次序。热路径只按单号取单，避免每次看单在全县树上反复比较共同前缀。
 // 快照和完整遍历仍按单号字典序，散列表的桶序不进入存档或决策。
 #[derive(Default,serde::Deserialize)]
@@ -84,13 +91,12 @@ impl Offers{
     pub(crate) fn restore(&mut self,c:&County,people:&Population,names:&[String],seq:u64,now:i64)->Result<(),Refusal>{
         self.book=OfferIndex::default();
         for (id,o) in &mut self.rows{
-            if id!=&o.id||o.seq>seq||o.seq==0||*id!=format!("offer_{}",o.seq)||o.qty<=0||o.want_qty<=0||o.give==o.want||!c.items.contains_key(&o.give)
+            if id!=&o.id||o.seq>seq||o.seq==0||*id!=format!("offer_{}",o.seq)||!o.valid_numbers()||o.give==o.want||!c.items.contains_key(&o.give)
                 ||!c.items.contains_key(&o.want)||names.binary_search(&o.maker).is_err()
                 ||o.party.as_ref().is_some_and(|x|names.binary_search(x).is_err())
-                ||o.replied.into_iter().chain(o.previous).any(|(q,r)|q<=0||r<=0)
                 ||o.words.len()>names.len()||o.words.iter().enumerate().any(|(i,w)|
                     o.thread.is_some()||w.speaker.0>=names.len()||names[w.speaker.0]==o.maker||
-                    w.qty<=0||w.want<=0||w.began<o.start||w.began>now||o.words[..i].iter().any(|x|x.speaker==w.speaker))
+                    w.began<o.start||w.began>now||o.words[..i].iter().any(|x|x.speaker==w.speaker))
                 ||o.party.is_some()!=o.thread.is_some()||o.party.is_some()!=o.replied.is_some()
                 ||!c.places.contains_key(&o.place)||o.start>now||o.expires<=now{return Err("invalid offer");}
             o.restore_pair(c);
@@ -109,7 +115,7 @@ impl Offers{
         let b=&self.book;
         let mut replies=0;
         for (id,o) in &self.rows{
-            if o.id!=*id||o.seq==0||o.seq>seq||*id!=format!("offer_{}",o.seq)||o.expires<=now
+            if o.id!=*id||o.seq==0||o.seq>seq||*id!=format!("offer_{}",o.seq)||o.expires<=now||!o.valid_numbers()
                 ||!c.items.contains_key(&o.give)||!c.items.contains_key(&o.want)
                 ||o.pair!=Some(GoodsPair::new(c,&o.give,&o.want)){
                 return Err(format!("invalid offer {id}"));
@@ -276,6 +282,11 @@ pub struct Quote<'a>{
     pub expires:i64,pub hear:i64,pub busy:bool,pub answerable:bool,pub paused:bool,
 }
 impl Offer{
+    fn valid_numbers(&self)->bool{
+        self.expires<=MAX_SAFE && std::iter::once((self.qty,self.want_qty)).chain(self.replied)
+            .chain(self.previous).chain(self.words.iter().map(|w|(w.qty,w.want)))
+            .all(|(q,w)|quantity(q.into()).is_some()&&quantity(w.into()).is_some())
+    }
     fn restore_pair(&mut self,c:&County){
         self.pair=Some(GoodsPair::new(c,&self.give,&self.want));
     }
@@ -332,7 +343,7 @@ impl Game {
     fn face_to_face(&self,id:Person,peer:Person)->Result<(),Refusal>{
         let me=&self.actors()[id];
         let other=&self.actors()[peer];
-        if id==peer||me.site()!=other.site(){return Err("why_not_same_place");}
+        if id==peer||me.location()!=other.location(){return Err("why_not_same_place");}
         if me.busy(){return Err("E-ACT-BUSY");}
         if me.lost||other.lost{return Err("why_maker_unable");}
         if other.busy(){return Err("why_maker_busy");}
@@ -365,7 +376,8 @@ impl Game {
             if !o.visible(id,site,self.minute){return;}
             let maker=o.publisher.expect("indexed offer");
             let busy=self.actors()[maker].busy();
-            let face=self.face_to_face(me,maker);
+            // 忙碌的挂单人已经无法交割和答话，无须再次核算双方接触条件。
+            let face=if busy{Err("why_maker_busy")}else{self.face_to_face(me,maker)};
             let answerable=!waiting&&!busy&&face.is_ok()&&
                 (!talking||!self.conversing_elsewhere(id,&o.maker))&&
                 (!any_talk||!self.book().talk.contains_key(&maker)||!self.conversing_elsewhere(&o.maker,id));
@@ -447,8 +459,9 @@ impl Game {
 
     // 地点、听见时刻、忙闲与谈判对象仍逐次读。付款腿不跨人共享，实际成交重验双方。
     pub fn standing<'a>(&'a self,c:&'a County,id:&'a str,site:&str)->impl Iterator<Item=&'a Offer>+use<'a>{
+        let me=self.actors().id(id);
         self.book().place.get(site).into_iter().flatten().map(|k|&self.offers()[k]).filter(move |o|
-            o.party.is_none()&&o.maker!=id&&o.expires>self.minute&&o.hear<=self.minute&&
+            o.party.is_none()&&o.publisher!=Some(me)&&o.expires>self.minute&&o.hear<=self.minute&&
             !self.actors()[o.publisher.expect("indexed offer")].busy()&&self.maker_side(c,o).is_ok())
     }
 
@@ -500,7 +513,7 @@ impl Game {
         let keys:Vec<_>=self.posted(self.actors().id(id)).filter(|o|
             o.party.is_none()&& &o.place==a.site()&&o.expires<=by).map(|o|o.id.clone()).collect();
         for key in keys{
-            if let Err(reason)=self.change_listing(c,id,Some(&key),Some(next+1-self.minute)){
+            if let Err(reason)=self.change_listing(c,id,&key,Some(deadline(next,1)?)){
                 if !crate::ledger::precondition(reason){return Err(reason);}
             }
         }
@@ -520,7 +533,7 @@ impl Game {
     pub(crate) fn reconcile_after(&mut self,c:&County,id:&str,mut desired:Vec<(bool,Listing)>,next:Option<i64>,spoke:bool)->Result<(),Refusal>{
         let actor=self.actors().id(id);
         if desired.is_empty()&&!self.book().own.contains_key(&actor){return Ok(());}
-        let until=next.map_or(self.minute+c.parameters.expiry,|t|t+1);
+        let until=match next{Some(t)=>deadline(t,1)?,None=>deadline(self.minute,c.parameters.expiry)?};
         let hold=spoke||self.talks(id).any(|o|o.party.as_deref()==Some(id)&&o.hear<=self.minute);
         let mut changes=Vec::new();
         for o in self.posted(actor).filter(|o|o.party.is_none()){
@@ -532,14 +545,14 @@ impl Game {
                 if o.expires>=until{desired.remove(i);continue;}
                 if self.handover(c,id,&o.from,o.qty).is_ok(){
                     desired.remove(i);
-                    changes.push((o.id.clone(),Some(until-self.minute)));
+                    changes.push((o.id.clone(),Some(until)));
                     continue;
                 }
             }
             changes.push((o.id.clone(),None));
         }
-        for (key,minutes) in changes{
-            self.change_listing(c,id,Some(&key),minutes)?;
+        for (key,target) in changes{
+            self.change_listing(c,id,&key,target)?;
         }
         for (_,listing) in desired{
             let request=TradeInput{offer:None,want:Some(&listing.want),minutes:Some(until-self.minute),
@@ -551,15 +564,14 @@ impl Game {
         Ok(())
     }
 
-    // 续期和撤单仍逐笔校验，居民已持有单号及时长，无须再构造菜单的两张字符串表。
-    fn change_listing(&mut self,c:&County,id:&str,key:Option<&str>,minutes:Option<i64>)->Result<(),Refusal>{
+    // 人和居民都提交绝对到期时刻，撤单没有目标时刻。
+    fn change_listing(&mut self,c:&County,id:&str,key:&str,until:Option<i64>)->Result<(),Refusal>{
         self.expire();
         let now=self.minute;
         let actor=&self.actors()[id];
         if actor.away() {return Err("E-ACT-CAPACITY");}
-        let key=key.ok_or(DENIED)?;
         let o=self.offers().get(key).filter(|o|o.maker==id).ok_or(DENIED)?;
-        let Some(minutes)=minutes else{
+        let Some(expiry)=until else{
             self.metrics.cancelled+=1;
             self.apply_listing(Change(Edit::Remove{key,pause:true}));
             return Ok(());
@@ -569,9 +581,8 @@ impl Game {
         let lot=self.ledger().goods().get(id).and_then(|m|m.get(&o.from))
             .filter(|lot|lot.resource==o.give).ok_or("why_not_enough")?;
         self.give_lot(c,id,&o.from,lot,o.qty)?;
-        let expiry=deadline(now,minutes)?;
         let prior=o.expires;
-        if expiry<=prior{return Err(INVALID);}
+        if expiry<=prior||expiry>MAX_SAFE{return Err(INVALID);}
         self.apply_listing(Change(Edit::Extend{key,expires:expiry}));
         self.metrics.renew+=1;
         if self.metrics.trace.is_some(){eprintln!("EXCHANGE {}",json!([now,id,"offer.renew",key,prior,expiry]));}
@@ -580,8 +591,12 @@ impl Game {
 
     pub fn trade(&mut self,c:&County,id:&str,op:&str,s:&Selection)->Result<Value,Refusal>{
         if matches!(op,"offer.cancel"|"offer.renew"){
-            let minutes=if op=="offer.renew"{Some(*s.numbers.get("minutes").ok_or(INVALID)?)}else{None};
-            self.change_listing(c,id,s.targets.get("offer").map(String::as_str),minutes)?;
+            let key=s.targets.get("offer").ok_or(DENIED)?;
+            let until=if op=="offer.renew"{
+                let o=self.offers().get(key).filter(|o|o.maker==id&&o.expires>self.minute).ok_or(DENIED)?;
+                Some(deadline(o.expires,*s.numbers.get("minutes").ok_or(INVALID)?)?)
+            }else{None};
+            self.change_listing(c,id,key,until)?;
             return Ok(json!({}));
         }
         self.submit_trade(c,id,op,TradeInput{
@@ -655,10 +670,10 @@ impl Game {
         };
         let (holder,key)=s.lot.filter(|(holder,_)|*holder==id).ok_or(DENIED)?;
         let lot=self.ledger().goods().get(holder).and_then(|row|row.get(key)).ok_or(DENIED)?;
-        let qty=s.qty.ok_or(INVALID)?;
-        let want_qty=s.want_qty.ok_or(INVALID)?;
+        let qty=quantity(s.qty.ok_or(INVALID)?.into()).ok_or(INVALID)?;
+        let want_qty=quantity(s.want_qty.ok_or(INVALID)?.into()).ok_or(INVALID)?;
         self.give_lot(c,holder,key,lot,qty)?;
-        if want_qty<1 || lot.resource==want || !c.items.get(&want).is_some_and(|i|i.trade){return Err(DENIED);}
+        if lot.resource==want || !c.items.get(&want).is_some_and(|i|i.trade){return Err(DENIED);}
         if old.as_ref().is_some_and(|o|o.want!=lot.resource){return Err(DENIED);}
         let give=lot.resource.clone();
         if let Some(o)=old.as_ref().filter(|o|o.party.as_deref()==Some(id)){self.apply_listing(Change(Edit::Remove{key:&o.id,pause:true}));}
@@ -689,5 +704,5 @@ impl Game {
 }
 
 fn deadline(now:i64,minutes:i64)->Result<i64,Refusal>{
-    now.checked_add(minutes).filter(|v|*v>now&&*v<1i64<<53).ok_or(INVALID)
+    now.checked_add(minutes).filter(|v|*v>now&&*v<=MAX_SAFE).ok_or(INVALID)
 }

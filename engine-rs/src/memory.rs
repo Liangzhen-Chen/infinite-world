@@ -132,7 +132,7 @@ pub struct Recall{
     pub markets:Vec<Fact<Site,Tally>>,
     pub wants:Vec<(Good,i64)>,
     pub job:Option<Order>,
-    pub orders:Vec<(Good,i64,Trace)>,
+    pub orders:Vec<(Good,i128,Trace)>,
     pub stall:Vec<(Good,i64)>,
     pub goal:Option<(Site,usize)>,
     pub deals:Vec<Deal>,

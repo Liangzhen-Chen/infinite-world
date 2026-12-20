@@ -1,4 +1,5 @@
 use serde_json::{json, Value};
+pub(crate) const MAX_SAFE:i64=(1i64<<53)-1;
 
 pub fn rejected(code: &str) -> Value {
     if code.starts_with("why_"){
@@ -44,7 +45,7 @@ fn check(wire: &Value, spec: &Value, value: &Value) -> bool {
         Some("string") => value.as_str().is_some_and(|s|
             spec["maxLength"].as_u64().is_none_or(|len| s.encode_utf16().count() as u64 <= len)),
         Some("boolean") => value.is_boolean(),
-        Some("integer") => value.as_i64().is_some_and(|n| n.unsigned_abs() <= (1u64 << 53) - 1 &&
+        Some("integer") => value.as_i64().is_some_and(|n| (-MAX_SAFE..=MAX_SAFE).contains(&n) &&
             spec["domain"][0].as_i64().is_none_or(|lo| n >= lo) &&
             spec["domain"][1].as_i64().is_none_or(|hi| n <= hi)),
         Some("number") => value.as_f64().is_some_and(f64::is_finite),

@@ -56,8 +56,9 @@ try{
   };
   const first=await post();
   const renew=action('offer.renew');
-  await act(renew,{offer:renew.slots.offer.indexOf(first.id)},{minutes:first.expiresIn+1});
-  assert.equal(v.offers.find(o=>o.id===first.id).expiresAtMinute,first.expiresAtMinute+1);
+  const minutes=first.expiresIn+1;
+  await act(renew,{offer:renew.slots.offer.indexOf(first.id)},{minutes});
+  assert.equal(v.offers.find(o=>o.id===first.id).expiresAtMinute,first.expiresAtMinute+minutes);
   const cancel=action('offer.cancel');
   await act(cancel,{offer:cancel.slots.offer.indexOf(first.id)});
   assert.ok(!v.offers.some(o=>o.id===first.id));

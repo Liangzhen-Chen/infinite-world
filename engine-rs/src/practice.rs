@@ -18,7 +18,19 @@ pub struct Learning{
     bounds:[i64;2],quantum:i64,skills:Table<Rule>,
     pub bands:Vec<(i64,String)>,
 }
+impl Learning{
+    pub(crate) fn covers(&self,body:&Body)->bool{
+        body.factors.keys().eq(self.skills.keys()) && body.skills.keys().all(|k|self.skills.contains_key(k))
+    }
+}
+
 impl Body{
+    // 完整系数表留在开局模板。活动角色只需已有技能和可通过配方练习的技能，保持存档投影稳定。
+    pub(crate) fn starting_body(&self,c:&County)->Self{
+        let mut body=self.clone();
+        body.factors.retain(|k,_|self.skills.contains_key(k)||c.recipes.values().any(|r|r.skill==*k));
+        body
+    }
     fn rusted(&self,c:&County,name:&str,minute:i64)->i64{
         let Some(record)=self.skills.get(name) else{return 0;};
         let Some([rate,grace,floor])=c.learning.skills[name].decay else{return record.stored;};

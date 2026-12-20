@@ -40,7 +40,12 @@ impl Game{
             }
             if let Some(x)=&a.activity{
                 if a.wake.is_some()||matches!(x.action,Action::Await){return Err(format!("invalid activity {id}"));}
-                if matches!(x.action,Action::Craft{..}){dependent.insert(i);}
+                if let Action::Craft{recipe,batches,..}=&x.action{
+                    if *batches<=0||!c.recipes.get(recipe).is_some_and(|r|self.craft_inputs(c,id,r,*batches).is_ok()){
+                        return Err(format!("invalid craft inputs {id}"));
+                    }
+                    dependent.insert(i);
+                }
                 agenda.insert(i,x.due);
             }else if let Some(t)=a.wake{
                 if a.autonomous.is_none(){return Err(format!("invalid wake {id}"));}
