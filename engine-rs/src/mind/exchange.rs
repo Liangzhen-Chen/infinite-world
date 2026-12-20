@@ -1,5 +1,5 @@
 use super::{Belief,Plan,Selection,Need,UNIT,ratio};
-use crate::{trade::{Listing,Quote},memory::Order};
+use crate::{trade::{Listing,Quote,quantity},memory::Order};
 
 fn ceil(x:i128,y:i128)->i128{(x+y-1)/y}
 pub(super) fn bid_total(wallet:i128,qty:i128,need:i128,reference:Option<i128>,severity:i64)->i128{
@@ -98,7 +98,9 @@ impl Belief<'_>{
             let days=ceil(self.recall.buffer.unwrap().into(),UNIT.into());
             let severity=(qty*UNIT as i128/count) as i64;
             let price=bid_total(pay.qty,qty,qty.max(days),self.prior(name,&pay.resource,qty,false),severity);
-            intent.list(Listing::new(key,name,price as i64,qty as i64),false);
+            if let (Some(price),Some(qty))=(quantity(price),quantity(qty)){
+                intent.list(Listing::new(key,name,price,qty),false);
+            }
         }
     }
 
@@ -281,15 +283,15 @@ impl Belief<'_>{
             v.minute-m.minute<=self.parameters.stability && (o.qty as i128*m.cost as i128)<=m.qty as i128*o.want_qty as i128)
     }
 
-    fn selection(&self,o:&Quote<'_>,reply:Option<(&str,i128,i128)>)->Plan{
+    fn selection(&self,o:&Quote<'_>,reply:Option<(&str,i128,i128)>)->Option<Plan>{
         let mut s=Selection::default();
         s.targets.insert("offer".into(),o.id.to_owned());
         if let Some((key,qty,want))=reply{
             s.lot=Some((self.view.id.into(),key.into()));
-            s.numbers.insert("qty".into(),qty as i64);
-            s.numbers.insert("wantQty".into(),want as i64);
-            Plan::Negotiate("offer.counter",s)
-        }else{Plan::Negotiate("offer.accept",s)}
+            s.numbers.insert("qty".into(),quantity(qty)?);
+            s.numbers.insert("wantQty".into(),quantity(want)?);
+            Some(Plan::Negotiate("offer.counter",s))
+        }else{Some(Plan::Negotiate("offer.accept",s))}
     }
 
     pub(super) fn sell(&self,talk:Option<(bool,i64)>)->Option<Plan>{
@@ -316,13 +318,13 @@ impl Belief<'_>{
             let order=Order::seen(self,o);
             let delta=[(order.want,-qty)];
             if !o.goods.gives_money{
-                if o.cannot.is_none()&&self.may_sell(order,&delta,0){return Some(self.selection(o,None));}
+                if o.cannot.is_none()&&self.may_sell(order,&delta,0){return self.selection(o,None);}
                 continue;
             }
             if !self.keeps(order.want,&delta){continue;}
             let Some((reserve,opening,floor))=self.reserve(o.want,o.give,qty) else{continue;};
             let Some((_,pressure))=talk else{
-                if o.qty as i128>=reserve&&o.cannot.is_none(){return Some(self.selection(o,None));}
+                if o.qty as i128>=reserve&&o.cannot.is_none(){return self.selection(o,None);}
                 continue;
             };
             let ask=opening-(opening-floor)*self.concede(o,pressure) as i128/UNIT as i128;
@@ -331,10 +333,10 @@ impl Belief<'_>{
             let moved=last.is_none_or(|n|price<n);
             let they_moved=o.previous.is_none_or(|(coins,goods)|o.qty as i128*goods as i128>coins as i128*qty);
             if o.qty as i128>=price || (!moved||!they_moved)&&o.qty as i128>=floor{
-                if o.reply&&o.cannot.is_none(){return Some(self.selection(o,None));}
+                if o.reply&&o.cannot.is_none(){return self.selection(o,None);}
                 continue;
             }
-            if moved && o.answerable && answer.is_none(){answer=Some(self.selection(o,Some((key,qty,price))));}
+            if moved && o.answerable && answer.is_none(){answer=self.selection(o,Some((key,qty,price)));}
         }
         answer
     }
@@ -366,7 +368,7 @@ impl Belief<'_>{
                 let g=self.products.id[good];
                 let family:Vec<_>=self.kin.iter().map(|k|{
                     let a=k.courses[i];
-                    (a.awake,a.reserve,k.bids.iter().filter(|(id,_)|*id==g).map(|(_,q)|*q).sum::<i64>(),a.severity,a.felt,k.medium,&k.species)
+                    (a.awake,a.reserve,k.bids.iter().filter(|(id,_)|*id==g).map(|(_,q)|i128::from(*q)).sum::<i128>(),a.severity,a.felt,k.medium,&k.species)
                 }).collect();
                 let pantry:Vec<_>=self.pantry.iter().map(|&(g,q)|(self.products.name(g),q)).collect();
                 eprintln!("BID {}",serde_json::json!({"at":v.minute,"id":v.id,"good":good,"need":n.id,"species":v.body.species,
@@ -375,7 +377,9 @@ impl Belief<'_>{
                     "daily":self.daily(i),"count":t.count,"purse":t.purse,"reference":t.reference,
                     "wanted":severity,"qty":t.qty,"price":price}));
             }
-            intent.list(Listing::new(key,good,price as i64,t.qty as i64),self.deadly(&v.body.needs[i]));
+            if let (Some(price),Some(qty))=(quantity(price),quantity(t.qty)){
+                intent.list(Listing::new(key,good,price,qty),self.deadly(&v.body.needs[i]));
+            }
         }
     }
 
@@ -416,7 +420,7 @@ impl Belief<'_>{
             let Some(t)=self.buy_terms(needs,o,lot.qty) else{continue;};
             let g=o.qty as i128;
             let x=o.want_qty as i128;
-            if !o.reply&&o.cannot.is_none()&&x*t.qty<=t.willing(g,t.severity)*g{return Some(self.selection(o,None));}
+            if !o.reply&&o.cannot.is_none()&&x*t.qty<=t.willing(g,t.severity)*g{return self.selection(o,None);}
             if o.reply!=heard||!self.can_reply(o){continue;}
             let offer=t.willing(g,self.concede(o,t.severity))*g/t.qty;
             let limit=t.willing(g,UNIT)*g/t.qty;
@@ -425,10 +429,10 @@ impl Belief<'_>{
             let moved=last.is_none_or(|p|price>p);
             let they_moved=o.previous.is_none_or(|(goods,cost)|x*(goods as i128)<(cost as i128)*g);
             if price>=x||(!moved||!they_moved)&&limit>=x{
-                if o.reply&&o.cannot.is_none(){return Some(self.selection(o,None));}
+                if o.reply&&o.cannot.is_none(){return self.selection(o,None);}
                 continue;
             }
-            if moved&&o.answerable&&price>=1&&price<=lot.qty&&answer.is_none(){answer=Some(self.selection(o,Some((key,price,g))));}
+            if moved&&o.answerable&&price>=1&&price<=lot.qty&&answer.is_none(){answer=self.selection(o,Some((key,price,g)));}
         }
         answer
     }

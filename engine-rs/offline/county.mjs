@@ -78,9 +78,9 @@ export function county(game, opening) {
   const household = ['householdHeadKind', 'householdMemberKind'].map(k => rule('gen', k));
   const instancePrefix = rule('economyLedger', 'account').instanceLotPrefix;
   const curve = rows => rows.map(([x, y]) => [fixed(x), fixed(y)]);
-  const recipeSkills = new Set(Object.values(e.registry.tables.get('recipe').rows).map(x=>x.skill));
+  const skillNames = Object.keys(e.registry.tables.get('skill').rows);
   const skill = (id,key) => dim(e,null,'skill',id,key).value;
-  const factors = (state,id,names) => map(names, name=>{
+  const factors = (state,id) => map(skillNames, name=>{
     const factor = workInputs(e,state,id,{capabilityWeights:skill(name,'capabilityWeights'),attrWeights:{}}).capabilityFactor;
     return factor.known ? fixed(Math.max(rule('skill','bodyFloor'),factor.value)) : null;
   });
@@ -123,7 +123,7 @@ export function county(game, opening) {
       grants: holdersOf(e, state, id).filter(x => rule('social', 'stow').grantKinds.includes(x.kind)).map(x => x.holder),
       household: edges.filter(x => household.includes(x.kind)).map(x => x.subject),
       holdings: edges.map(({ kind, subject }) => ({ kind, subject, template: state.created[subject]?.template ?? null })),
-      factors:factors(state,id,new Set([...recipeSkills,...Object.keys(state.skills?.[id] ?? {})])),
+      factors:factors(state,id),
       skills:map(Object.keys(state.skills?.[id] ?? {}), k=>{
         const rec=state.skills[id][k];
         return {...rec,stored:fixed(rec.stored),peak:fixed(rec.peak),dayGain:fixed(rec.dayGain)};
@@ -395,7 +395,7 @@ export function county(game, opening) {
     rate:fixed(entry.rate), gap:entry.challenge ? curve(entry.gapCurve) : null,
     bounds:h.bounds.map(fixed), quantum:fixed(10**-h.precision),
     bands:rule('crafting','confidenceBands').map(b=>[fixed(b.upTo),b.label]),
-    skills:map(new Set([...recipeSkills,...Object.values(residents).flatMap(r=>Object.keys(r.body.skills))]), name=>{
+    skills:map(skillNames, name=>{
       const perDay=skill(name,'rustPerDay');
       const transfer=presentEntries(skill(name,'transfer')).flatMap(([group,fraction])=>
         membersOf(e,group).filter(other=>other!==name).map(other=>[other,fixed(fraction)]));

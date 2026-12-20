@@ -6,6 +6,8 @@ pub const UNIT: i64 = 100_000_000; // 与 fixedUnits8 相同的十进制定点�
 pub type Table<T> = BTreeMap<String, T>;
 
 pub fn ratio(a: i64, b: i64, c: i64) -> i64 {
+    // 常见的定点乘积可直接做机器字长除法，超出时才走宽乘除。
+    if let Some(product)=a.checked_mul(b){return product/c;}
     i64::try_from(i128::from(a) * i128::from(b) / i128::from(c)).expect("fixed point range")
 }
 

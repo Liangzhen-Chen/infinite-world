@@ -373,7 +373,9 @@ impl Game{
                 }
                 *cache=Some((day,available));
             }
-            for &(k,skill) in &cache.as_ref().unwrap().1{
+            let available=&cache.as_ref().unwrap().1;
+            craft.reserve_exact(available.len());
+            for &(k,skill) in available{
                 let name=&c.products.recipes[k];
                 craft.push((name.as_str(),&c.recipes[name],skill));
             }
@@ -441,6 +443,7 @@ impl Game{
         let home=a.home.as_ref().and_then(|h|c.geo.by_name.get(h)).copied();
         let mut familiar=a.familiar.iter().copied().peekable();
         let mut recalled=v.recalled.iter().map(|(_,o)|*o).peekable();
+        belief.trips.reserve(v.known.len());
         for &site in &v.known{
             // 两侧均是升序的地点编号。每个地点只认一次，供它的全部取用点和路线共用。
             while familiar.peek().is_some_and(|p|*p<site){familiar.next();}

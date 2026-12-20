@@ -345,9 +345,10 @@ impl Game {
         self.finish_activity(c,id,Settlement(activity),interrupted)
     }
 
-    pub(crate) fn release(&mut self,c:&County,id:&str)->Option<Value>{
-        self.actors()[id].activity().as_ref()?;
-        match crate::scheduler::guarded(||{
+    pub(crate) fn release(&mut self,c:&County,id:&str,watch:Option<&str>,settled:&mut Option<crate::scheduler::Outcome>)->Result<Option<Value>,Refusal>{
+        if self.actors()[id].activity().is_none(){return Ok(None);}
+        let revision=self.ledger.revision();
+        let receipt=match crate::scheduler::guarded(||{
             self.metabolic(c,self.actors().id(id))?;
             self.interrupt(c,id)
         }){
@@ -358,7 +359,12 @@ impl Game {
                 self.take_activity(id);
                 None
             }
+        };
+        // 停表和故障释放都可能结算已完成的份额。返回前处理完共享原料的连锁中断。
+        if self.ledger.revision()!=revision{
+            crate::scheduler::guarded(||self.check_dependencies(c,watch,settled))?;
         }
+        Ok(receipt)
     }
 
     pub fn begin(&mut self,c:&County,id:&str,action:Action,end:i64)->Result<(),Refusal>{
@@ -526,7 +532,7 @@ impl Game {
 
     fn residents(c:&County)->Table<Actor>{
         c.residents.iter().map(|(id,r)| (id.clone(),Actor{
-            body:r.body.clone(), site:r.place.clone(), pos:r.pos.clone(), home:r.home.clone(),
+            body:r.body.starting_body(c), site:r.place.clone(), pos:r.pos.clone(), home:r.home.clone(),
             recall:crate::memory::Recall{
                 currencies:r.empty_currencies.iter().map(|coin|c.products.id[coin]).collect(),
                 wants:r.wants.iter().filter_map(|(key,qty)|c.items.iter().find(|(_,it)|it.item==*key).map(|(name,_)|(c.products.id[name],*qty))).collect(),
@@ -555,7 +561,7 @@ impl Game {
         let home=&choice["lodge"];
         let place=&c.places[home];
         let pos=template.spot.clone();
-        let body=template.body.clone();
+        let body=template.body.starting_body(c);
         let subject=&template.subject;
         if !body.holdings.iter().any(|h|h["kind"]==c.parameters.seat&&h["subject"]==*subject)
             || c.residents.contains_key(subject){return Err(DENIED);}

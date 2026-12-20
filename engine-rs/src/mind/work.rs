@@ -51,13 +51,13 @@ impl Game{
     // 只读本次亲眼所见。与 standing 一样排除自己的单、私下还价、忙碌和不能交货的挂单。
     // 是否付得起是听者的事，不能拿 cannot 当作挂单失效。
     pub(super) fn order_update<'a>(&'a self,c:&'a County,id:&str,b:&mut Belief<'a>)
-        ->Option<(Option<Order>,Vec<(Good,i64,Trace)>)>{
+        ->Option<(Option<Order>,Vec<(Good,i128,Trace)>)>{
         let location=b.location;
         let now=b.view.minute;
         let market=b.recall.market==Some(location);
         let mut job=b.recall.job;
         if !market&&job.is_none(){return None;}
-        let mut heard=Vec::<(Good,i64)>::new();
+        let mut heard=Vec::<(Good,i128)>::new();
         // jobSeen 查本人能看见的原单。挂单人暂时忙碌会阻止新接单，未撤的旧约仍在。
         if let Some(j)=job.as_mut().filter(|j|j.site==location){
             if let Some(o)=b.view.offers.iter().find(|o|!o.mine&&o.seq==j.seq){j.expires=o.expires;}
@@ -68,8 +68,8 @@ impl Game{
             let g=o.goods.want;
             if !c.products.solid[g.0]&&!c.products.made[g.0]{continue;}
             match heard.binary_search_by_key(&g,|e|e.0){
-                Ok(k)=>heard[k].1+=o.want_qty,
-                Err(k)=>heard.insert(k,(g,o.want_qty)),
+                Ok(k)=>heard[k].1+=i128::from(o.want_qty),
+                Err(k)=>heard.insert(k,(g,o.want_qty.into())),
             }
         }
         job=job.filter(|j|j.expires>now);
@@ -355,11 +355,13 @@ impl Belief<'_>{
         let orders=self.recall.job.into_iter().chain(v.offers.iter().filter(|o|
             self.recall.job.is_none()&&!o.mine&&!o.reply&&!o.busy&&self.products.made[o.goods.want.0])
             .map(|o|Order::seen(self,o)));
+        let mut coin=None;
         let jobs:Vec<_>=orders.filter_map(|o|{
             let (step,dt)=self.work_step(o)?;
-            (o.expires-v.minute>dt).then_some((step,o,dt))
+            if o.expires-v.minute<=dt{return None;}
+            if self.products.medium[o.give.0]&&coin.is_none_or(|g|o.give<g){coin=Some(o.give);}
+            Some((step,o,dt))
         }).collect();
-        let coin=jobs.iter().map(|(_,o,_)|o.give).filter(|g|self.products.medium[g.0]).min();
         jobs.into_iter().min_by(|(_,a,x),(_,b,y)|self.worth(coin,*a,*x,*b,*y)).map(|(step,o,_)|(step,o))
     }
 
@@ -409,7 +411,7 @@ impl Belief<'_>{
             if !t.fresh(self.parameters,self.view.minute){continue;}
             let name=self.products.name(key);
             let bulk=self.view.lots.iter().filter(|(_,l)|l.place.is_none()&&l.loose&&l.resource==name).map(|(_,l)|l.qty).sum::<i128>();
-            let short=qty as i128-bulk.min(self.owned(name)-self.wants(key));
+            let short=qty-bulk.min(self.owned(name)-self.wants(key));
             if short<=0||self.unslowed(name,1)<1{continue;}
             if let Some((k,r,s))=self.craft.iter().find(|(_,r,s)|self.possible_recipe(r,*s,Some(key))){
                 if let Some((step,_))=self.produce(k,r,*s,name,None){return Some(step);}

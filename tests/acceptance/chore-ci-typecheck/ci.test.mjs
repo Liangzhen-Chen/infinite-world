@@ -197,13 +197,25 @@ test('npm run typecheck 退出码为 0', { timeout: 360000 }, () => {
   assert.equal(r.status, 0, `npm run typecheck 退出码 ${r.status}，末段输出：\n${tail}`);
 });
 
-test('.github/workflows/ci.yml：跑 test:e2e 的 job 是主 job（main），且不带 continue-on-error（烟测必过）', () => {
+test('.github/workflows/ci.yml：所有 test:e2e 分流均须成功，分别由 main 和 full 拦断', () => {
   const jobs = parseJobs(read('.github/workflows/ci.yml'));
-  const e2eJobs = jobs.filter((j) => j.lines.some((l) => /test:e2e/.test(l)));
+  const e2eJobs = jobs.filter((j) => j.lines.some((l) => /\btest:e2e\b/.test(l.split('#')[0])));
   assert.ok(e2eJobs.length > 0, 'ci.yml 没有任何 job 跑 test:e2e');
-  assert.ok(e2eJobs.some((j) => j.name === 'main'), '跑 test:e2e 的 job 应为主 job（main）');
+  const routes = new Map([['pr-e2e', 'main'], ['e2e', 'full']]);
+  for (const id of routes.keys()) assert.ok(e2eJobs.some((j) => j.name === id), id + ' 未跑 test:e2e');
   for (const j of e2eJobs) {
     assert.ok(!j.lines.some((l) => /continue-on-error/.test(l)), `跑 test:e2e 的 job「${j.name}」不得带 continue-on-error`);
+    const name = routes.get(j.name);
+    const gate = jobs.find((g) => (g.lines.find((l) => /^    name:/.test(l))?.slice(9).trim() ?? g.name) === name);
+    assert.ok(gate, j.name + ' 缺少聚合门禁');
+    const needs = gate.lines.find((l) => /^    needs:/.test(l))?.match(/\[([^\]]*)\]/)?.[1].split(',').map((k) => k.trim());
+    assert.ok(needs?.includes(j.name), name + ' 必须直接依赖 ' + j.name);
+    const body = gate.lines.join('\n');
+    assert.doesNotMatch(body, /continue-on-error/);
+    assert.match(body, /if ! jq -e [\s\S]*?<<< "\$NEEDS" > \/dev\/null; then\s+echo [^\n]+\s+exit 1/);
+    assert.match(body, name === 'main'
+      ? /and\s+\(\.\["pr-e2e"\]\.result == \(if \$run_tests == "false" then "skipped" else "success" end\)\)/
+      : /and all\(\.\[\]; \.result == "success"\)/);
   }
 });
 

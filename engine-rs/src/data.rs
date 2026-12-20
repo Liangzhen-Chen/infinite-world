@@ -310,6 +310,9 @@ impl County {
         }
         for body in c.residents.values().map(|r| &r.body)
             .chain(c.births.values().flat_map(|h|h.values()).flat_map(|b|b.values()).flat_map(|o|o.values().map(|t|&t.body))) {
+            if !c.learning.covers(body)||c.recipes.values().any(|r|!body.factors.contains_key(&r.skill)){
+                return Err("incomplete skill definitions or body factors".into());
+            }
             if body.capacity <= 0 || body.stomach <= 0 || body.needs.is_empty()
                 || !p.motion.get(&body.species).is_some_and(|profile|profile.matches(body)) {
                 return Err("invalid body".into());
