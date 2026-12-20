@@ -468,7 +468,9 @@ export function county(game, opening) {
   return {
     at, scale: safe(fixedScale()), day: minutesPerDay(e), avatar, homes, templates, births, residents, inventory, abandoned, places, terrain, backdrop,
     items, sources, usage, regrowth, growth:growth(e,s,residents), recipes, phases, measures: view.measures, parameters, environment, reshape, learning,
-    actions: Object.assign({}, ...e.docData.actionDocs),
+    // 动作目录已检查可选目标与固定槽无重名。Rust 读同一份展开定义。
+    actions: Object.fromEntries(Object.entries(Object.assign({}, ...e.docData.actionDocs)).map(([id,{optionalSlots,...row}]) =>
+      [id,{...row,slots:e.actions.rows.get(id).slotDefs}])),
     effects: e.docData.effectsDoc, seasons: vocab('season'), errors: [...REGISTERED_CODES]
   };
 }

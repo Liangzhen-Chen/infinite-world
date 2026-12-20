@@ -44,7 +44,7 @@ import { fixedToNumber8 } from '../../kernel/det-math.mjs';
 
 // 卷九 §2.2 动作行全部字段 → S1 处置：use 本阶段实现；empty 本阶段未实现，行上必须写空（null、[] 或 {}），非空即 E-ACT-ROW（草案 §1 第 20 行）。
 const ROW_FIELDS = Object.freeze({
-  class: 'use', slots: 'use', whenRX: 'use', intimate: 'use', resumable: 'use', baseMinutes: 'use', effects: 'use', menu: 'use', basis: 'use',
+  class: 'use', slots: 'use', optionalSlots: 'optional', whenRX: 'use', intimate: 'use', resumable: 'use', baseMinutes: 'use', effects: 'use', menu: 'use', basis: 'use',
   capability: 'empty', requirement: 'empty', consent: 'empty', answer: 'empty', workFromEdge: 'empty', stages: 'empty', check: 'empty',
   backlash: 'empty', costRows: 'empty', skillGain: 'empty', decision: 'empty', shapeFrom: 'empty', sourceStrength: 'empty',
 });
@@ -327,6 +327,7 @@ function loadRow(ctx, id, row, entriesOf, effectFamilies) {
   if (!isObj(row)) throw rowErr(id, 'row must be an object');
   for (const k of Object.keys(row)) if (!Object.hasOwn(ROW_FIELDS, k)) throw rowErr(id, `unknown field ${k}`);
   for (const [k, use] of Object.entries(ROW_FIELDS)) {
+    if (use === 'optional') continue;
     if (!Object.hasOwn(row, k)) throw rowErr(id, `missing field ${k}`);
     if (use === EMPTY && !isEmpty(row[k])) throw rowErr(id, `field ${k} must be empty (not implemented in this stage)`);
   }
@@ -338,8 +339,18 @@ function loadRow(ctx, id, row, entriesOf, effectFamilies) {
   // 活动记录（R9-1.3）本阶段未建：baseMinutes 只收 0（瞬时，耗时由效果给）。
   if (row.baseMinutes !== 0) throw rowErr(id, 'baseMinutes > 0 needs activities, not implemented in this stage');
   if (!isObj(row.slots)) throw rowErr(id, 'slots must be a map');
-  const slots = Object.keys(row.slots).sort().map((name) => {
-    const s = row.slots[name];
+  // 固定槽是所有人都能操作的菜单形状。可选目标仅在有候选时列出，与固定槽共用编号、按 id 选择和准入。
+  const targets = row.optionalSlots === undefined ? {} : row.optionalSlots;
+  if (!isObj(targets)) throw rowErr(id, 'optionalSlots must be a map');
+  for (const name of Object.keys(targets)) {
+    const slot = targets[name];
+    if (Object.hasOwn(row.slots, name) || !isObj(slot) || slot.kind !== 'code' || slot.required !== false) {
+      throw rowErr(id, `optional target ${name} must be a distinct optional code slot`);
+    }
+  }
+  const slotDefs = Object.freeze({ ...row.slots, ...targets });
+  const slots = Object.keys(slotDefs).sort().map((name) => {
+    const s = slotDefs[name];
     const at = `action ${id} slot ${name}`;
     if (!isObj(s) || typeof s.required !== 'boolean' || s.multi !== false) throw rowErr(id, `slot ${name}: needs required boolean and multi false (multi not implemented in this stage)`);
     const handler = Object.hasOwn(SLOT_KINDS, s.kind) ? SLOT_KINDS[s.kind] : undefined;
@@ -375,7 +386,7 @@ function loadRow(ctx, id, row, entriesOf, effectFamilies) {
     }
     bindings[s.name] = outputs[0].op;
   }
-  return Object.freeze({ id, bindings: Object.freeze(bindings), cls: row.class, slots: Object.freeze(slots), when, calls: Object.freeze(calls), group: row.menu.group, order: row.menu.order, resumable: row.resumable });
+  return Object.freeze({ id, slotDefs, bindings: Object.freeze(bindings), cls: row.class, slots: Object.freeze(slots), when, calls: Object.freeze(calls), group: row.menu.group, order: row.menu.order, resumable: row.resumable });
 }
 
 /**
@@ -874,7 +885,7 @@ function affordances(engine, state, actor) {
     for (const s of row.slots) {
       const given = SLOT_KINDS[s.kind].offer(engine, state, row, s, actor);
       if (given.range) numbers[s.name] = given.range;
-      if (given.candidates) slots[s.name] = Object.freeze(given.candidates);
+      if (given.candidates && (s.required || given.candidates.length > 0)) slots[s.name] = Object.freeze(given.candidates);
     }
     const cascade = cascadeOf(engine, state, row, off, actor);
     const notes = notesOf(engine, state, row, actor, off.lists);

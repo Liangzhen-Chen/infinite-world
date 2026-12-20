@@ -109,7 +109,9 @@
   "class": "acls_work",
   "slots": {
    "goods": {"kind": "code", "multi": false, "ownAccount": true, "filter": ["tf_account_carried"], "required": true},
-   "qty": {"kind": "number", "multi": false, "min": 1, "max": 9007199254740991, "unit": "count", "required": true, "of": "goods"},
+   "qty": {"kind": "number", "multi": false, "min": 1, "max": 9007199254740991, "unit": "count", "required": true, "of": "goods"}
+  },
+  "optionalSlots": {
    "to": {"kind": "code", "multi": false, "recordKind": "holder", "required": false}
   },
   "capability": null, "requirement": null,

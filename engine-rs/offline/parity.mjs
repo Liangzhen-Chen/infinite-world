@@ -107,9 +107,17 @@ const held=accountsOf(e,s,seller).find(l=>l.resource===raw.resource&&lotSpot(e,s
 const outsider=Object.values(c.residents).flatMap(r=>r.body.household).find(h=>!c.residents[seller].body.household.includes(h));
 const put={actor:seller,act:act('stow',putDirection(e)),numbers:{qty:1}};
 const give=to=>resolveIntent(e,s,{...put,targets:{goods:raw.resource,...(to?{to}:{})}});
+// 无额外接收人时保留完整普通放下组合。有家户时同一可选槽可按候选号或持有人 id 选择。
+const ordinary=js.menu(null).affordances.find(a=>a.act===put.act);
+assert.ok(ordinary.slots.goods.length>0);
+assert.ok(!Object.hasOwn(ordinary.slots,'to'));
 const back=give(house);
 ok(back);
 assert.equal(back.proposal.effects[0].to,house);
+const ownIndex=resolveIntent(e,s,{...put,targets:{goods:raw.resource},slots:{to:0}});
+ok(ownIndex);
+assert.equal(ownIndex.proposal.effects[0].to,seller);
+assert.ok(!resolveIntent(e,s,{...put,targets:{goods:raw.resource,to:house},slots:{to:0}}).ok);
 assert.equal(give(outsider).ok,false);
 assert.equal(give().proposal.effects[0].to,undefined);
 assert.throws(()=>admitProposal(e,s,{effects:[{...back.proposal.effects[0],to:outsider}]},seller),{code:'E-ACT-PRECONDITION'});
