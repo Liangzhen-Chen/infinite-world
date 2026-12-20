@@ -9,9 +9,14 @@ import {knownPlaces} from '../../server-plugin/rules/social/observer.mjs';
 import {canSupply} from '../../server-plugin/rules/act/work-mind.mjs';
 import {lotSpot} from '../../server-plugin/rules/economy/ledger.mjs';
 import {walkMinutes} from '../../server-plugin/rules/travel/walk.mjs';
+import {opening} from './browser.mjs';
 
 export async function livelihood(c,activity,deaths,food){
-  const {engine:e,state:s}=await init(Router());
+  const game=await init(Router());
+  const {engine:e,state:s}=game;
+  const lodge=opening.slots.lodge.indexOf(c.homes[opening.slots.place[0]][0]);
+  const ready=game.act({act:opening.act,slots:{species:0,origin:0,place:0,lodge}});
+  if(!ready.ok)throw Error(ready.code);
   const lost=new Set(deaths.map(d=>d.id));
   const fields=Object.keys(c.sources).filter(k=>c.sources[k].some(x=>x.product===food));
   const groups=new Map();
