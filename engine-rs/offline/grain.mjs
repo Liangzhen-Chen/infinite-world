@@ -13,6 +13,9 @@ import {parseAccount,takePairOfMaterial,stockTakeRule} from '../../server-plugin
 import {tradeRecords,stockTakeAvailable} from '../../tests/support/ledger-num.mjs';
 import {conservationCheck} from '../../server-plugin/rules/economy/ledger-check.mjs';
 import {c} from './browser.mjs';
+import {offersStanding} from '../../server-plugin/rules/social/observer.mjs';
+import {offersInView} from '../../server-plugin/rules/economy/offers.mjs';
+import {livelihood as classify} from './livelihood.mjs';
 
 const {g,residents}=await openWorld();
 const {engine:e,state:s}=g;
@@ -33,6 +36,7 @@ const take=stockTakeRule(e);
 let seq=0,sold=0,received=0,harvest=0,delivered=0;
 const livelihood=new Map(residents.map(id=>[id,{income:0,barter:0,harvest:0}]));
 const products=new Map();
+const activity=new Map(residents.map(id=>[id,new Set()]));
 // 两条路径分别实跑。离线比较按人和分钟归并，不能用逐行错位来判分歧。
 const lines=file=>createInterface({input:createReadStream(file)});
 const key=(at,id)=>at+' '+id;
@@ -68,12 +72,23 @@ const difference=(at,id,actual,more={})=>{
 // 与 frozen-cloud 同一调度委托。只记录决定，不替换任何规则或交易。
 const watched={...e,advance:(...args)=>advance(watched,...args),agenda:{...e.agenda,decide(state,id,at){
   const before=state.tradeOffers?.next??0;
+  const facts=activity.get(id);
+  if(facts&&offersStanding(e,state,id,at).some(o=>!c.items[o.want.resource]?.medium&&!facts.has('deliverable/'+o.want.resource))){
+    for(const o of offersInView(e,state,id)){
+      if(o.mine||o.counter||o.makerAway||o.makerCannot||c.items[o.want.resource]?.medium)continue;
+      facts.add('buyer/'+o.want.resource);
+      if(!o.cannot)facts.add('deliverable/'+o.want.resource);
+    }
+  }
   let result;
   try{result=e.agenda.decide(state,id,at);}
   catch(error){
     console.error('JS-DECISION-ERROR',at,id,placeOf(e,state,id),error);
     throw error;
   }
+  const job=state.minds[id]?.job;
+  if(job)facts?.add('job/'+job.want.resource);
+  if(at>30*c.day)return result;
   const a=activityOf(e,state,id);
   const orders=recallAll(e,state,id,ASPECT.orders,at).flatMap(x=>Object.keys(x.fact.v));
   const offers=state.tradeOffers;
@@ -96,7 +111,7 @@ const watched={...e,advance:(...args)=>advance(watched,...args),agenda:{...e.age
 const units=new Set(fields.map(r=>r.unit));
 const causes={};
 for(let day=1;day<=140;day++){
-  const out=day<=30?advanceRequest(watched,s,g.logBook,c.day):g.advance(c.day);
+  const out=advanceRequest(watched,s,g.logBook,c.day);
   if(day===30){
     for(const [at,id] of rs.values())difference(at,id,null);
     console.log('BRANCH',encode({rustCount,jsCount,same:matched.length,before:matched.filter(at=>!first||at<first.at).length,first}));
@@ -126,6 +141,7 @@ for(let day=1;day<=140;day++){
     if(verb===take.reason&&units.has(p.refs?.unit)&&kinds[p.refs.holder]){
       for(const l of p.legs)if(l.source===take.source&&l.resource==='res_oats'){
         harvest+=Number(l.qty);
+        activity.get(p.refs.holder)?.add('draw/'+l.resource);
         if(livelihood.has(p.refs.holder))livelihood.get(p.refs.holder).harvest+=Number(l.qty);
         console.log('HARVEST',day,p.refs.holder,p.refs.unit,l.qty);
       }
@@ -149,6 +165,9 @@ for(let day=1;day<=140;day++){
       const row=livelihood.get(id);
       if(exchange)row.barter++;
       for(const l of r.legs)if(l.giver!==id&&c.items[l.resource]?.medium)row.income+=Number(l.qty);
+      if(row.barter)activity.get(id).add('barter');
+      if(row.income)activity.get(id).add('earned');
+      for(const l of r.legs)if(l.giver===id)activity.get(id).add('sold/'+l.resource+'/'+r.legs.find(t=>t.giver!==id).resource);
     }
     for(const l of r.legs)if(l.resource==='res_oats'){
       if(!sold)console.log('JS-FIRST-SALE',encode(r));
@@ -173,5 +192,6 @@ for(const [kind,ids] of Map.groupBy(residents,id=>kinds[id]+'/'+(deaths.has(id)?
   console.log('JS-LIVELIHOOD',kind,JSON.stringify(totals));
 }
 console.log('JS-PAIRS',JSON.stringify(Object.fromEntries(products)));
+await classify(c,activity,[...deaths].map(id=>({id})),'res_oats');
 console.log('DEATH-COMPARE',JSON.stringify({rust:estates.size,js:deaths.size,
   onlyRust:[...estates].filter(([id])=>!deaths.has(id)),onlyJS:[...deaths].filter(id=>!estates.has(id))}));

@@ -174,6 +174,10 @@ function census(state,day){
     totals[a.lost?'lost':'live']++;
   }
   log({stocksAtDay:day,classes});
+  const estates=state.abandoned.filter(owner=>Object.hasOwn(state.ledger.goods,owner));
+  const empty=estates.filter(owner=>!Object.keys(state.ledger.goods[owner]).length);
+  assert.deepEqual(empty,[]);
+  log({estatesAtDay:day,registered:state.abandoned.length,holding:estates.length,empty:empty.length});
   log({census:day,byKind,live:live.length,lost:deaths.length,active:active.length,busy:active.filter(([,a])=>a.activity!==null).length,
     scheduled:active.filter(([,a])=>a.wake!==null).length,causes,firstDeath:deaths[0],lastDeath:deaths.at(-1),symptoms,initial,remaining,food,restricted,source});
   return {live:live.length,lost:deaths.length,causes};

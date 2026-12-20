@@ -55,6 +55,40 @@ fn open()->(County,Game,Day0){
 }
 
 #[test]
+fn first_market_cash_history_has_both_sides_and_no_barter_prices(){
+    use std::collections::BTreeMap;
+    let (c,mut g,_)=open();
+    let start=c.parameters.market.hours(g.minute,c.day).0;
+    let close=c.parameters.market.hours(start,c.day).1.unwrap();
+    g.advance(&c,start,None).unwrap();
+    let mut last=0;
+    while g.minute<close{
+        let mut offers:Vec<_>=g.offers().values().filter(|o|o.seq>last).collect();
+        offers.sort_by_key(|o|o.seq);
+        for o in offers{
+            last=o.seq;
+            assert_ne!(o.give,o.want);
+            assert!(o.qty>0&&o.want_qty>0);
+            println!("MARKET-OFFER {}",json!([g.minute,o.seq,o.maker,o.party,o.give,o.qty,o.want,o.want_qty,o.expires]));
+        }
+        let at=g.next_hearing().unwrap_or(close).min(*g.due().keys().next().unwrap()).min(close).max(g.minute+1);
+        g.advance(&c,at,None).unwrap();
+    }
+    let mut sides=BTreeMap::new();
+    for id in c.residents.keys(){
+        for d in g.actors()[id].recall.deals.iter().filter(|d|d.minute>=start){
+            assert!(c.items[&d.currency].medium&&!c.items[&d.item].medium);
+            let key=(d.minute,c.geo.name(d.site),&d.item,d.pieces,&d.currency,d.amount);
+            println!("MARKET-DEAL {}",json!([key,id,d.sold]));
+            *sides.entry(key).or_insert(0)+=if d.sold{1}else{-1};
+        }
+    }
+    assert!(!sides.is_empty());
+    assert!(sides.values().all(|n|*n==0));
+    g.verify_invariants(&c).unwrap();
+}
+
+#[test]
 fn unused_material_returns_home_with_no_weight_drift(){
     use crate::ledger::Leg;
     let (c,mut g,_)=open();

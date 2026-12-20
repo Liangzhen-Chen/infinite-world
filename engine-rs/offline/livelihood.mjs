@@ -10,6 +10,7 @@ import {canSupply} from '../../server-plugin/rules/act/work-mind.mjs';
 import {lotSpot,isPiece,parseAccount} from '../../server-plugin/rules/economy/ledger.mjs';
 import {tradable} from '../../server-plugin/rules/economy/offers.mjs';
 import {goodsSpare} from '../../server-plugin/rules/economy/trade-mind.mjs';
+import {pantryOf} from '../../server-plugin/rules/economy/surplus.mjs';
 import {needCourses} from '../../server-plugin/rules/status/need.mjs';
 import {walkMinutes} from '../../server-plugin/rules/travel/walk.mjs';
 import {opening} from './browser.mjs';
@@ -43,16 +44,20 @@ export async function livelihood(c,activity,deaths,food){
     };
     if(fields.some(p=>known.includes(p)))count('knowsField');
     if(fields.some(walk))count('routeToField');
-    const home=c.places[r.home??r.place].town;
-    const stations=known.filter(p=>c.places[p]?.town===home&&c.places[p].tools.length&&walk(p));
+    const town=c.places[r.home??r.place].town;
+    const stations=known.filter(p=>c.places[p]?.town===town&&c.places[p].tools.length&&walk(p));
     const pool=reachable(e,s,id),hand=pool.filter(a=>lotSpot(e,s,a.account)===null);
     const provides=new Set(),courses=needCourses(e,s,id,s.clock.minute);
-    const spare=[];
-    for(const name of new Set(pool.filter(l=>!isPiece(e,l.account)).map(l=>parseAccount(e,l.account).resource))){
+    const pantry=pantryOf(e,s,id,s.clock.minute);
+    const spare=[],bulk=pool.filter(l=>!isPiece(e,l.account));
+    for(const name of new Set(bulk.map(l=>parseAccount(e,l.account).resource))){
       if(!name||!tradable(e,name))continue;
-      const q=goodsSpare(e,s,id,name,courses);
+      const lots=bulk.filter(l=>parseAccount(e,l.account).resource===name);
+      const total=lots.reduce((n,l)=>n+l.balance,0n);
+      const available=pantry.spare(name)||goodsSpare(e,s,id,name,courses);
+      const q=total<available?total:available;
       if(q<=0n)continue;
-      spare.push([name,String(q)]);
+      spare.push([name,String(q),lots.map(l=>[parseAccount(e,l.account).holder,lotSpot(e,s,l.account),String(l.balance)])]);
       provides.add(name);
       count('spare/'+name);
     }
@@ -82,11 +87,12 @@ export async function livelihood(c,activity,deaths,food){
     const buyers=[...provides].filter(r=>acts.has('buyer/'+r));
     const ready=buyers.filter(r=>acts.has('deliverable/'+r));
     const home=r.body.household[0]??id;
-    const row={id,home,capable,spare,provides:[...provides],buyers,ready,lost:lost.has(id),acts:[...acts]};
+    const other=spare.filter(([name])=>name!==food).map(([name])=>name);
+    const row={id,home,capable,spare,other,provides:[...provides],buyers,ready,lost:lost.has(id),acts:[...acts]};
     console.log('LIVELIHOOD',JSON.stringify(row));
     if(!families.has(home))families.set(home,[]);
     families.get(home).push(row);
-    const tag=[group,capable?'craft':'noCraft',spare.length?'spare':'noSpare',ready.length?'ready':buyers.length?'buyer':'none'].join('/');
+    const tag=[group,capable?'craft':'noCraft',other.length?'spare':'noSpare',ready.length?'ready':buyers.length?'buyer':'none'].join('/');
     const z=strata.get(tag)??{people:0,income:0,job:0,barter:0,draw:0};
     z.people++;
     if(acts.has('earned'))z.income++;
@@ -98,7 +104,7 @@ export async function livelihood(c,activity,deaths,food){
   const households=new Map();
   for(const [home,rows] of families){
     const any=key=>rows.some(x=>x[key]?.length);
-    const tag=[c.residents[rows[0].id].settlement,rows.some(x=>x.capable)?'craft':'noCraft',any('spare')?'spare':'noSpare',any('buyers')?'buyer':'none'].join('/');
+    const tag=[c.residents[rows[0].id].settlement,rows.some(x=>x.capable)?'craft':'noCraft',any('other')?'spare':'noSpare',any('buyers')?'buyer':'none'].join('/');
     const z=households.get(tag)??{homes:0,people:0,lost:0,allLost:0,income:0,barter:0};
     z.homes++;
     z.people+=rows.length;
