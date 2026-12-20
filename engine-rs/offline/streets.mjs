@@ -1,4 +1,4 @@
-// Manual Actions evidence. Real Chrome, default host, no request interception.
+// PR smoke and manual evidence share real Chrome and the default host. No request interception.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { c,opening } from './browser.mjs';
 
+const smoke=process.argv.includes('--smoke');
 const output='target/street-play/';
 mkdirSync(output,{recursive:true});
 const labels=JSON.parse(readFileSync('../world/i18n/labels.zh.json'));
@@ -25,8 +26,10 @@ page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
 page.on('pageerror',e=>{errors.push(e.stack);console.error(e.stack);});
 let v;
 const shot=async key=>{
-  await page.waitForTimeout(200);
-  await page.screenshot({path:output+key+'.png'});
+  if(!smoke){
+    await page.waitForTimeout(200);
+    await page.screenshot({path:output+key+'.png'});
+  }
   const s=v?.spatial;
   note(key,name(v?.here?.place),v?.now?.minute,s?.scene?.pos,name(s?.settlement?.id),s?.settlement?.buildings.length,
     v?.scene?.people.length,v?.offers?.length,v?.now?.loadRatio,v?.self?.needs.map(n=>n.severity));
@@ -57,8 +60,10 @@ const walk=async site=>{const a=row('walk');await form(a,{place:a.slots.place.in
 const cash=r=>v.self.carried.filter(l=>l.resource===r).reduce((n,l)=>n+Number(l.balance),0);
 const level=k=>page.locator('[data-level="'+k+'"]').click();
 const inspect=()=>page.locator('.inspect').click();
-const save=async op=>{
-  const code=layout.blocks.find(b=>b.kind==='save').buttons[op];
+const save=async(op,slot=1)=>{
+  const block=layout.blocks.find(b=>b.kind==='save');
+  await page.locator('select[data-code="'+block.slotToken+'"]').selectOption(String(slot));
+  const code=block.buttons[op];
   await act(()=>page.locator('button[data-code="'+code+'"]').click());
   await page.evaluate(()=>scrollTo(0,0));
 };
@@ -69,6 +74,29 @@ const waitFor=async(test,timeout=30000)=>{
     await page.waitForTimeout(100);
   }
 };
+// Use measured one-metre edges in the server receipt. Endpoint distance
+// alone would miss a detour, and elapsed wall time isn't a game clock.
+const origin=()=>({pos:v.spatial.scene.pos,minute:v.now.minute,speed:v.spatial.speed,offset:actions.length});
+function measured(key,start){
+  const steps=actions.slice(start.offset);
+  let p=start.pos,metres=0,charged=0;
+  for(const r of steps){
+    assert.equal(r.result,'ok');
+    assert.ok(r.cells?.length);
+    for(const next of r.cells){
+      const d=Math.abs(next.x-p.x)+Math.abs(next.y-p.y);
+      assert.equal(d,1);
+      metres+=d;p=next;
+    }
+    charged+=r.elapsed;
+    assert.equal(charged,Math.floor(metres/start.speed),key+' at '+metres+'m');
+  }
+  const minutes=v.now.minute-start.minute;
+  note(key,{from:start.pos,to:v.spatial.scene.pos,at:start.minute,until:v.now.minute,metres,speed:start.speed,minutes,segments:steps.length});
+  assert.deepEqual(p,v.spatial.scene.pos);assert.equal(v.spatial.speed,start.speed);
+  assert.equal(minutes,charged);assert.ok(metres>0);
+  return {metres,minutes,end:p};
+}
 const problems=[];
 async function tryPlay(key,fn){
   try{await fn();}catch(error){
@@ -85,7 +113,7 @@ try{
     if(!r.url().endsWith('/menu'))return;
     const request=r.request().postDataJSON(),reply=await r.json();
     if(request.payload==='ui')v=reply;
-    else actions.push({request,result:reply.result,reason:reply.code,elapsed:reply.advancedMinutes,facts:reply.facts,trail:reply.trail?.length});
+    else actions.push({request,result:reply.result,reason:reply.code,elapsed:reply.advancedMinutes,facts:reply.facts,trail:reply.trail?.length,cells:reply.trail});
   });
   const initial=response('ui');
   await page.goto(ready);
@@ -129,7 +157,7 @@ try{
     note('relief',v.spatial.county.backdrop.relief.length,v.spatial.county.backdrop.water.length);
     await shot('04-roads');await level('street');
   });
-  await tryPlay('bank',async()=>{
+  if(!smoke)await tryPlay('bank',async()=>{
     const river=v.spatial.county.towns.find(t=>name(t.id)==='河湾村');
     await save('save');
     await walk(river.id);
@@ -147,8 +175,46 @@ try{
     await save('load');
     assert.equal(v.here.place,home);
   });
+  await tryPlay('pace',async()=>{
+    await save('save');
+    const district=v.spatial.settlement.districts.find(d=>v.here.chain.includes(d.id));
+    await walk(district.id);
+    await save('save',2);
+    const start=origin();
+    await shot('05-corridor-start');
+    await page.keyboard.down('d');
+    try{
+      await waitFor(()=>v.spatial.scene.pos.x-start.pos.x>start.speed*(smoke?1:2),65000);
+    }finally{await page.keyboard.up('d');}
+    await page.waitForTimeout(600);
+    const held=measured('corridor-held',start);
+    assert.ok(held.minutes>=(smoke?1:2));
+    await shot('05-corridor-held');
+    assert.deepEqual(v.spatial.scene.pos,held.end,'motion after release');
+    await save('load',2);
+    assert.deepEqual(v.spatial.scene.pos,start.pos);
+    assert.equal(v.now.minute,start.minute);
+    if(!smoke){
+      const again=origin(),box=await page.locator('.world').boundingBox();
+      // Click the same straight stretch on the street canvas. Each target
+      // stays inside the viewport; the host still finds and settles the path.
+      while(v.spatial.scene.pos.x<held.end.x){
+        const x=v.spatial.scene.pos.x,step=Math.min(24,held.end.x-x);
+        await page.mouse.click(box.x+box.width/2+step*box.width/80,box.y+box.height/2);
+        await waitFor(()=>v.spatial.scene.pos.x===x+step,5000);
+        await page.waitForTimeout(800);
+      }
+      const clicked=measured('corridor-click',again);
+      assert.deepEqual(clicked,held);
+      await shot('05-corridor-click');
+    }
+    await save('load');
+    assert.equal(v.here.place,home);
+  });
   await tryPlay('movement',async()=>{
     const before=v.spatial.scene.pos;
+    const start=origin();
+    await shot('05-before');
     await page.evaluate(()=>{
       const frames=window.framesSeen=[];
       const sample=now=>{frames.push(now);if(now-frames[0]<1400)requestAnimationFrame(sample);};
@@ -156,17 +222,24 @@ try{
     });
     await page.keyboard.down('d');await page.waitForTimeout(1300);await page.keyboard.up('d');
     await page.waitForTimeout(600);await shot('05-held');
+    measured('short-held',start);
     const frames=await page.evaluate(()=>window.framesSeen);
     note('movement-frames',frames.length,Math.max(...frames.slice(1).map((f,i)=>f-frames[i])));
     note('steps',actions.slice(-7));assert.notDeepEqual(v.spatial.scene.pos,before);
+    await save('save',2);
     const box=await page.locator('.world').boundingBox();
     const p=v.spatial.scene.pos;
     await act(()=>page.mouse.click(box.x+box.width/2+88,box.y+box.height/2+82));
     await page.waitForTimeout(900);
     assert.notDeepEqual(v.spatial.scene.pos,p);
     await shot('06-click');
+    await save('load',2);
+    assert.deepEqual(v.spatial.scene.pos,p);
+    assert.equal(v.now.minute,start.minute);
+    await act(()=>page.mouse.click(box.x+box.width/2+88,box.y+box.height/2+82));
+    await page.waitForTimeout(900);
   });
-  await tryPlay('crossing',async()=>{
+  if(!smoke)await tryPlay('crossing',async()=>{
     const exits=v.spatial.scene.exits;
     assert.equal(exits.length,4);
     await save('save');
@@ -236,6 +309,7 @@ try{
     assert.deepEqual([cash(o.give.resource),cash(o.want.resource)],[before[0]+Number(o.give.qty),before[1]-Number(o.want.qty)]);
     await shot('13-deal');
     note('deal-speech',await page.locator('.speech').textContent());
+    if(smoke)return;
     const post=row('offer.post');
     await page.locator('.choices [data-op="offer.post"]').first().click();
     await form(post,{goods:post.slots.goods.indexOf(o.give.resource),want:post.slots.want.indexOf(o.want.resource)},
@@ -249,7 +323,7 @@ try{
     assert.ok(!v.offers.some(q=>q.id===listing.id));
     await shot('13-sold');
   });
-  await tryPlay('village',async()=>{
+  if(!smoke)await tryPlay('village',async()=>{
     const a=row('walk'),prior=v.spatial.settlement.id;
     const dest=v.spatial.county.towns.find(t=>a.slots.place.includes(t.id)&&t.id!==prior);
     await level('county');await page.waitForTimeout(300);
@@ -278,6 +352,7 @@ try{
   });
   assert.deepEqual(problems,[]);
   assert.deepEqual(errors,[]);
+  note('desktop-pass',{smoke,commands:actions.length,errors,problems});
 }finally{
   writeFileSync(output+'report.json',JSON.stringify({sha:process.env.GITHUB_SHA,errors,problems,notes,actions},null,2));
   await browser.close();host.kill();

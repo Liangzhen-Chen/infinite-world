@@ -166,6 +166,13 @@ impl Game{
                 let a=&self.actors()[id];
                 matches!(a.activity().as_ref()?.action,Action::Wait).then(||a.body_at(c,start).alarm(c.day,false,false)).flatten().map(|t|start+t)
             });
+            // 未满一分钟的步行也要结算落位，不重跑同刻的节拍与其他人决策。
+            if end==start{
+                if let Some(id)=watch.filter(|id|self.actors()[*id].activity().as_ref()
+                    .is_some_and(|x|x.due==start&&x.precise.is_some())){
+                    settled=Some(self.individual(c,self.actors().id(id),"settle").map_err(Into::into));
+                }
+            }
             while self.minute<end{
                 let now=self.minute;
                 let beat=|n:i64|now+n-now%n;

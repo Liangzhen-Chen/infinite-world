@@ -359,7 +359,7 @@ export function paintMap(canvas,view,level,pose,theme,dpr) {
         pin(at,{...p.pos,person:p.id},theme.name(p.id),p.listings.length?'seller':'resident',-44);
       }
       if(theme.night){
-        rect('#10274073',0,0,w,h);
+        rect('#0719319c',0,0,w,h);
         g.globalCompositeOperation='screen';
         for(const b of town.buildings.filter(b=>b.id)){
           const [x,y]=xy(b.door),r=z*5;

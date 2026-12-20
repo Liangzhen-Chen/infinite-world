@@ -98,6 +98,59 @@ fn watched_fault_does_not_strand_earlier_resident(){
 }
 
 #[test]
+fn short_steps_and_click_share_elapsed_time_across_turns_and_reload(){
+    let (c,mut clicked,opening)=opened();
+    let v=clicked.snapshot(&c,&opening,&json!({}));
+    let walk=v["menu"].as_array().unwrap().iter().find(|r|r["op"]=="walk").unwrap();
+    let origin=&v["spatial"]["scene"]["pos"];
+    let distance=|p:&Value,q:&Value|["x","y"].iter()
+        .map(|&k|(p[k].as_i64().unwrap()-q[k].as_i64().unwrap()).abs()).sum::<i64>();
+    let goal=v["spatial"]["scene"]["exits"].as_array().unwrap().iter()
+        .max_by_key(|p|distance(origin,p)).unwrap();
+    let send=|g:&mut Game,p:&Value|g.act(&c,&opening,&json!({"payload":"act","act":walk["act"],
+        "cell":{"x":p["x"],"y":p["y"]}}));
+    let restore=|g:&Game|{
+        let bytes=serde_json::to_vec(g).unwrap();
+        let mut loaded:Game=serde_json::from_slice(&bytes).unwrap();
+        loaded.restore_indexes(&c).unwrap();
+        loaded.verify_invariants(&c).unwrap();
+        assert_eq!(serde_json::to_vec(&loaded).unwrap(),bytes);
+        loaded
+    };
+    let mut held=restore(&clicked);
+    let id=&c.avatar;
+    let rate=clicked.perceive(&c,id).speed;
+    let mut path=Vec::new();
+    loop{
+        let reply=send(&mut clicked,goal);
+        assert_eq!(reply["result"],"ok");
+        path.extend(reply["trail"].as_array().unwrap().iter().cloned());
+        if reply["pathDone"]==true{break;}
+        assert_eq!(reply["advancedMinutes"],1);
+    }
+    assert!(clicked.minute-c.at>=2);
+    let mut prev=origin;
+    for (i,p) in path.iter().enumerate(){
+        assert_eq!(distance(prev,p),1);
+        let r=send(&mut held,p);
+        assert_eq!(r["result"],"ok");
+        assert_eq!(json!(held.actors()[id].pos()),*p);
+        assert!(held.actors()[id].activity().is_none());
+        assert_eq!(held.minute-c.at,(i as i64+1)*c.parameters.metre/rate);
+        if i==0{
+            assert_eq!(r["advancedMinutes"],0);
+            assert_eq!(send(&mut held,p)["result"],"rejected");
+            held=restore(&held);
+        }
+        prev=p;
+    }
+    assert_eq!(held.minute,clicked.minute);
+    assert_eq!(held.snapshot(&c,&opening,&json!({}))["self"]["needs"],
+        clicked.snapshot(&c,&opening,&json!({}))["self"]["needs"]);
+    held.verify_invariants(&c).unwrap();
+}
+
+#[test]
 fn public_door_and_resident_landing_cells_keep_their_venue(){
     let (c,mut g,opening)=opened();
     let v=g.snapshot(&c,&opening,&json!({}));

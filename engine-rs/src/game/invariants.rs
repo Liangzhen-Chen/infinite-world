@@ -29,6 +29,9 @@ impl Game{
             if self.names[i.0]!=id||c.geo.by_name.get(&a.site)!=Some(&a.location){
                 return Err(format!("location or identity {id}"));
             }
+            if a.walk_fraction.is_some_and(|f|a.lost||f.distance<=0||f.distance>=f.rate){
+                return Err(format!("invalid walk fraction {id}"));
+            }
             let family:BTreeSet<_>=self.initial_household(c,i).iter().flat_map(|h|families[h].iter().copied()).collect();
             if family.into_iter().ne(a.family.iter().copied()){return Err(format!("household index {id}"));}
             if !a.lost{occupants.entry(a.site.clone()).or_default().insert(id.to_owned());}
@@ -62,6 +65,64 @@ mod tests{
     use super::*;
     use crate::day0::Day0;
     use std::path::Path;
+
+    #[test]
+    fn changing_load_preserves_time_not_old_metres(){
+        let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+        let c=County::take(&mut day).unwrap();
+        let body=&c.residents.values().next().unwrap().body;
+        let motion=body.motion(&c,None);
+        let speed=|mass|motion.speed(&c.parameters.speed,c.scale,mass);
+        let fast=speed(0);
+        let slow=c.parameters.speed.iter().map(|p|speed((p[0] as i128*motion.capacity as i128)/c.scale as i128))
+            .find(|&v|v>0&&v<fast).unwrap();
+        let metre=c.parameters.metre;
+        let mut part=WalkFraction::at_rate(None,fast).unwrap();
+        let first=(fast/metre/2) as usize;
+        assert_eq!(part.charge(first,metre).unwrap(),0);
+        let mut loaded=WalkFraction::at_rate(Some(part),slow).unwrap();
+        let mut count=0;
+        while loaded.charge(1,metre).unwrap()==0{count+=1;}
+        // Independent comparison of elapsed time against one full minute.
+        let elapsed=|n:i128|metre as i128*(first as i128*slow as i128+n*fast as i128);
+        let minute=fast as i128*slow as i128;
+        assert!(elapsed(count)<minute&&elapsed(count+1)>=minute);
+        assert!(WalkFraction::at_rate(Some(part),0).is_err());
+    }
+
+    #[test]
+    fn walk_fraction_is_committed_only_on_landing(){
+        let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+        let c=County::take(&mut day).unwrap();
+        let mut game=Game::new(&c);
+        let id=c.residents.keys().find(|id|{
+            let person=&c.residents[*id];
+            c.places[&person.place].targets.iter().any(|(p,_)|
+                (p.x-person.pos.x).abs()+(p.y-person.pos.y).abs()==1)
+        }).unwrap();
+        game.resident_start(&c,BTreeSet::from([id.clone()])).unwrap();
+        let i=game.actors.id(id);
+        let a=&game.actors[i];
+        let original=serde_json::to_value(a).unwrap();
+        assert!(original.get("walk_fraction").is_none());
+        let landing=c.places[&a.site].targets.iter().map(|(p,_)|p)
+            .find(|p|(p.x-a.pos.x).abs()+(p.y-a.pos.y).abs()==1).unwrap();
+        let walk=Action::Walk{place:a.site.clone(),landing:landing.clone()};
+        let speed=game.perceive(&c,id).speed;
+        let mut f=WalkFraction::at_rate(None,speed).unwrap();
+        assert_eq!(f.charge(1,c.parameters.metre).unwrap(),0);
+        game.begin_route(&c,id,walk.clone(),game.minute,vec![],Some(f)).unwrap();
+        game.settle(&c,id).unwrap();
+        let before=serde_json::to_value(&game.actors[i]).unwrap();
+        assert_eq!(before["walk_fraction"]["distance"],c.parameters.metre);
+        let minutes=f.charge(f.cells_until_tick(c.parameters.metre),c.parameters.metre).unwrap();
+        game.begin_route(&c,id,walk,game.minute+minutes,vec![],Some(f)).unwrap();
+        game.interrupt(&c,id).unwrap();
+        assert_eq!(serde_json::to_value(&game.actors[i]).unwrap()["walk_fraction"],before["walk_fraction"]);
+        game.verify_invariants(&c).unwrap();
+        game.actors[i].walk_fraction=Some(WalkFraction{distance:speed,rate:speed});
+        assert!(game.verify_invariants(&c).unwrap_err().contains("invalid walk fraction"));
+    }
 
     #[test]
     fn world_audit_detects_divergence_without_repairing_it(){

@@ -108,12 +108,24 @@ jobs:
           COUNTY_DECISIONS: ${{ runner.temp }}/decisions.ndjson
           COUNTY_CHOICE: ${{ runner.temp }}/choices.log
       - run: node offline/recovery.mjs
+      - name: 默认 Rust 宿主桌面冒烟
+        if: github.event_name == 'pull_request'
+        run: node offline/streets.mjs --smoke
       - run: node offline/craft-web.mjs
       - run: node offline/birth.mjs
       - run: node offline/play.mjs
       - run: node offline/market.mjs
       - run: node offline/limits.mjs
       - run: node offline/transport.mjs
+      - name: 回退宿主与浏览器定向验收
+        if: github.event_name == 'workflow_dispatch' && inputs.capture_browser
+        working-directory: .
+        run: |
+          node --test --test-concurrency=1 \
+            tests/acceptance/chore-slim-1a/host-burst.test.mjs \
+            tests/acceptance/feat-s1-4/browser-round.test.mjs \
+            tests/acceptance/feat-s1-4/host-route.test.mjs \
+            tests/kernel/slim-1a-client-once.test.mjs
       - run: npm run typecheck --prefix ..
       - uses: actions/upload-artifact@v4
         with:

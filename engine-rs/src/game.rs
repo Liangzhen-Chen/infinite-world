@@ -9,6 +9,33 @@ use serde::Serialize;
 use serde_json::{json,Value};
 use std::collections::{BTreeSet,BTreeMap};
 
+// 已走但不足一分钟的时间 = distance / rate。分子与步速同用定点米，
+// 同速切段不丢精度。换负重或体能档时，保留已经走过的时间比例。
+#[derive(Serialize,Clone,Copy,serde::Deserialize)]
+pub(crate) struct WalkFraction {
+    distance:i64,
+    rate:i64,
+}
+
+impl WalkFraction {
+    fn at_rate(previous:Option<Self>,rate:i64)->Result<Self,Refusal>{
+        if rate<=0{return Err(DENIED);}
+        let distance=previous.map_or(0,|p|(p.distance as i128*rate as i128/p.rate as i128) as i64);
+        Ok(Self{distance,rate})
+    }
+
+    // 走到下一次整分钟时停下读取新的步速。最后一格跨过边界的部分也保留。
+    fn cells_until_tick(self,metre:i64)->usize{
+        ((self.rate-self.distance-1)/metre+1) as usize
+    }
+
+    fn charge(&mut self,cells:usize,metre:i64)->Result<i64,Refusal>{
+        let total=self.distance as i128+cells as i128*metre as i128;
+        self.distance=(total%self.rate as i128) as i64;
+        i64::try_from(total/self.rate as i128).map_err(|_|DENIED)
+    }
+}
+
 #[derive(Serialize,Clone,serde::Deserialize)]
 pub struct Activity {
     pub started: i64,
@@ -18,7 +45,7 @@ pub struct Activity {
     pub extra:Vec<(String,i64)>,
     // 细格段只执行一个完整调度步，结算后不留路线副本。
     #[serde(skip)]
-    pub precise:bool,
+    pub(crate) precise:Option<WalkFraction>,
 }
 
 pub(crate) struct Settlement(Activity);
@@ -41,6 +68,8 @@ pub struct Actor {
     pub body: Body,
     site: String,
     pos: Cell,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    walk_fraction:Option<WalkFraction>,
     pub home: Option<String>,
     pub known: BTreeSet<String>,
     pub memory: Value,
@@ -337,11 +366,12 @@ impl Game {
     }
 
     pub(crate) fn begin_with(&mut self,c:&County,id:&str,action:Action,end:i64,extra:Vec<(String,i64)>)->Result<(),Refusal>{
-        self.begin_route(c,id,action,end,extra,false)
+        self.begin_route(c,id,action,end,extra,None)
     }
 
-    fn begin_route(&mut self,c:&County,id:&str,action:Action,end:i64,extra:Vec<(String,i64)>,precise:bool)->Result<(),Refusal>{
-        if self.actors[id].activity.is_some() || end<=self.minute{return Err(DENIED);}
+    fn begin_route(&mut self,c:&County,id:&str,action:Action,end:i64,extra:Vec<(String,i64)>,precise:Option<WalkFraction>)->Result<(),Refusal>{
+        if self.actors[id].activity.is_some() || end<self.minute{return Err(DENIED);}
+        if end==self.minute && precise.is_none(){return Err(DENIED);}
         if self.actors[id].lost||matches!(action,Action::Await){return Err(DENIED);}
         self.check_pickup(c,id,&action)?;
         if let Action::Craft{recipe,batches,..}=&action{
@@ -395,7 +425,7 @@ impl Game {
         Ok(())
     }
 
-    pub(crate) fn land(&mut self,c:&County,id:&str,place:String,landing:Cell){
+    pub(crate) fn land(&mut self,c:&County,id:&str,place:String,landing:Cell,precise:Option<WalkFraction>){
         let location=c.geo.by_name[&place];
         let a=self.actors.get_mut(id).unwrap();
         let old=self.occupants.get_mut(&a.site).unwrap();
@@ -404,6 +434,7 @@ impl Game {
         a.location=location;
         a.site=place;
         a.pos=landing;
+        if let Some(f)=precise{a.walk_fraction=(f.distance>0).then_some(f);}
         self.occupants.entry(a.site.clone()).or_default().insert(id.into());
     }
 
@@ -451,6 +482,7 @@ impl Game {
         self.abandoned.insert(corpse);
         let a=self.actors.get_mut(id).unwrap();
         a.reshape=reshape;
+        a.walk_fraction=None;
         a.lost=true;
         let here=self.occupants.get_mut(&a.site).unwrap();
         here.remove(id);
@@ -500,7 +532,7 @@ impl Game {
                 wants:r.wants.iter().filter_map(|(key,qty)|c.items.iter().find(|(_,it)|it.item==*key).map(|(name,_)|(c.products.id[name],*qty))).collect(),
                 buffer:Some(r.buffer),market:r.market.as_ref().and_then(|site|c.geo.by_name.get(site)).copied(),..Default::default()},
             known:r.known.iter().cloned().collect(), memory:r.memory.clone(), observations:vec![],familiar:vec![],trials:vec![],location:c.geo.by_name[&r.place],
-            autonomous:Some(r.since),wake:r.wake,settled:c.at,anchor:None,activity:None,lost:false,reshape:None,
+            autonomous:Some(r.since),wake:r.wake,settled:c.at,anchor:None,activity:None,walk_fraction:None,lost:false,reshape:None,
             family:vec![],skill_day:Default::default()
         })).collect()
     }
@@ -535,7 +567,7 @@ impl Game {
         actors.insert(subject.clone(),Actor{body,site:home.clone(),pos:pos.clone(),home:Some(home.clone()),
             recall:Default::default(),
             known,memory:json!({}),observations:vec![],familiar:vec![],trials:vec![],location:c.geo.by_name[home],autonomous:None,wake:None,settled:c.at,anchor:None,
-            activity:None,lost:false,reshape:None,family:vec![],skill_day:Default::default()});
+            activity:None,walk_fraction:None,lost:false,reshape:None,family:vec![],skill_day:Default::default()});
         let mut created = template.created.clone();
         created[subject]["props"]["pos"]=json!(pos);
         self.birth=Some(choice.clone());
@@ -646,17 +678,23 @@ impl Game {
                 return self.advance_outcome(c,until(due,self.minute),Some(&actor));
             }
             if body.get("stop").is_some(){return Err(DENIED.into());}
+            let mut precise=None;
             let (action,duration) = if let Some(target)=body.get("cell") {
                 let v=self.perceive(c,&actor);
-                let (place,trail,duration,done)=c.footpath(&v,self.actors[&actor].pos(),target)?;
+                let a=&self.actors[&actor];
+                let mut fraction=WalkFraction::at_rate(a.walk_fraction,v.speed)?;
+                let stride=fraction.cells_until_tick(c.parameters.metre);
+                let (place,trail,done)=c.footpath(&v,a.pos(),target,stride)?;
                 let landing=trail.last().ok_or(DENIED)?.clone();
+                let duration=fraction.charge(trail.len(),c.parameters.metre)?;
+                precise=Some(fraction);
                 path=trail;
                 reached=done;
                 (Action::Walk{place,landing},duration)
             }else{self.prepare(c,&actor,primitive,&selection)?};
             let end = self.minute.checked_add(duration).ok_or(DENIED)?;
             // 重塑等待只是观察时钟，不给已经失去身体的角色登记活动。
-            if !matches!(action,Action::Await){self.begin_route(c,&actor,action,end,vec![],!path.is_empty())?;}
+            if !matches!(action,Action::Await){self.begin_route(c,&actor,action,end,vec![],precise)?;}
             self.advance_outcome(c,until(end,self.minute),Some(&actor))
         })();
         let mut receipt=self.receipt(before,result);
