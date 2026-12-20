@@ -10,7 +10,7 @@ import {workInputs} from '../../server-plugin/rules/body/work.mjs';
 import {ruleValue} from '../../server-plugin/rules/load/registry.mjs';
 import {fixedUnits} from '../../server-plugin/kernel/det-math.mjs';
 import {growthTick} from '../../server-plugin/rules/place/regrowth.mjs';
-import {advanceCeiling} from '../../server-plugin/rules/place/resource-field.mjs';
+import {advanceCeiling,heapAvailable,sourceHere} from '../../server-plugin/rules/place/resource-field.mjs';
 import {atHand} from '../../server-plugin/rules/place/reach.mjs';
 import {accountsOf,stockTakeRule,stockTakeAvailable,postStockTake,takePairOfMaterial,lotSpot} from '../../server-plugin/rules/economy/ledger.mjs';
 import {conservationCheck} from '../../server-plugin/rules/economy/ledger-check.mjs';
@@ -161,11 +161,12 @@ const run=(unit,p,qty,days)=>{
     const harvest=ripe&&mature===1?Math.min(remaining,p.ratio+1):0;
     rows.push({progress,remaining,harvest});
     if(harvest)remove(harvest);
+    if(!p.crop&&qty===p.ratio&&remaining===p.cap*p.ratio)break;
   }
   if(p.crop)assert.equal(mature,2);
   else if(qty===p.cap*p.ratio)assert.equal(available(),0);
   else assert.ok(available()>p.cap*p.ratio-qty);
-  console.log('JS-GROWTH',unit,days,qty,mature,available(),rows.findIndex(x=>x.progress.stage==='ripe')+1);
+  console.log('JS-GROWTH',unit,rows.length,qty,mature,available(),rows.findIndex(x=>x.progress.stage==='ripe')+1);
   assert.deepEqual(conservationCheck(e,s),[]);
   cases.push({unit,qty,rows});
 };
@@ -179,4 +180,35 @@ assert.deepEqual(conservationCheck(e,s),[]);
 for(const qty of [Math.floor(tree.cap/2)*tree.ratio+1,tree.cap*tree.ratio]){
   run(forest,tree,qty,year*3);
 }
-writeFileSync('target/day0/parity.json',JSON.stringify({skills,cases,limit,point,stock:src.stock,method,station,recipe,batches,house,outsider,resource:raw.resource}));
+// 只取走一个存量单位，按全年最小正增量推导宽松观测上界，到补足即停。
+const positive=Math.min(...Object.values(tree.daily).filter(x=>x>0));
+run(forest,tree,tree.ratio,year*Math.ceil(tree.cap*tree.scale/((tree.cap-1)*positive)));
+const ripeDay=cases[0].rows.findIndex(x=>x.progress.stage==='ripe')+1;
+const [access,rows]=Object.entries(c.sources).find(([site,list])=>site===field&&c.places[site].anchor&&list.some(r=>r.unit===field&&r.stock===crop.stock));
+const grain=rows.find(r=>r.unit===field&&r.stock===crop.stock);
+const reaper=Object.keys(c.parameters.methods).find(k=>c.parameters.methods[k].kinds.includes(grain.kind));
+move(seller,access);
+const visible=()=>Number(heapAvailable(e,s,access,grain));
+assert.equal(visible(),0);
+for(let d=1;d<=ripeDay;d++)tx(t=>growthTick(e,s,t,d*c.day));
+const full=visible();
+assert.equal(full,crop.cap*crop.ratio);
+const cut={op:'take',actor:seller,place:access,stock:crop.stock,method:reaper,effortMinutes:1,maxMinutes:limit};
+admit(cut);
+const pocket=()=>accountsOf(e,s,seller).filter(l=>l.resource===grain.product&&lotSpot(e,s,l.account)===null)
+  .reduce((n,l)=>n+Number(l.balance),0);
+const previous=pocket();
+ok(js.submitProposal({effects:[cut]}));
+const collected=pocket()-previous;
+assert.ok(collected>0);
+assert.equal(visible(),full-collected);
+assert.throws(()=>sourceHere(e,s,seller,access,crop.stock),{code:'E-ACT-PRECONDITION'});
+const harvested=accountsOf(e,s,seller).find(l=>l.resource===grain.product&&lotSpot(e,s,l.account)===null&&l.balance>0n);
+const bite={op:'ingest',actor:seller,account:harvested.account,qty:1};
+admit(bite);
+ok(js.submitProposal({effects:[bite]}));
+assert.equal(pocket(),previous+collected-1);
+assert.equal(visible(),full-collected);
+assert.deepEqual(conservationCheck(e,s),[]);
+console.log('JS-REAP',access,crop.stock,full,collected,visible());
+writeFileSync('target/day0/parity.json',JSON.stringify({ripeDay,access,reaper,collected,skills,cases,limit,point,stock:src.stock,method,station,recipe,batches,house,outsider,resource:raw.resource}));

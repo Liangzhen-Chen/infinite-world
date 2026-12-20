@@ -224,13 +224,14 @@ export function county(game, opening) {
     const footprint = e.bake.footprints.cellsOf(id);
     const points = drawPointsAt(e, s, id);
     for (const d of drawnAt(e, s, id)) {
-      const unit = place(id, 'accessStock') ?? id;
+      const access = place(id, 'accessStock');
+      const unit = access ?? id;
       const kind = Object.keys(vocab('stock_kind')).sort().find(k => {
         const f = vocab('stock_kind')[k].unitField;
         return typeof f === 'string' && place(unit, f) === d.stock;
       });
       if (!kind) throw Error('缺少存量类型 ' + id);
-      (sources[id] ??= []).push({ unit, kind, stock: d.stock, product: d.product,
+      (sources[id] ??= []).push({ unit, kind, facility: typeof access === "string", stock: d.stock, product: d.product,
         vessel: d.matter.needsContainer, qty: String(heapAvailable(e, s, id, d)) });
       draws.set(d.product, d);
     }

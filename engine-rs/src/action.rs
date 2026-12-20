@@ -233,6 +233,13 @@ impl Game {
         Ok(Craft{skill,failure,minutes,legs,facts:json!({"batches":batches,"asked":batches,"failed":failed})})
     }
 
+    pub(crate) fn directly_available(&self,c:&County,id:&str,unit:&str,stock:&str,resource:&str)->bool{
+        c.geo.nearby[self.actors()[id].location().0].iter().any(|&tap|{
+            let row=c.geo.source(tap).1;
+            row.facility&&row.unit==unit&&row.stock==stock&&row.product==resource
+        })
+    }
+
     pub fn prepare(&self,c:&County,id:&str,primitive:&Value,selection:&Selection)->Result<(Action,i64),Refusal>{
         let actor=&self.actors()[id];
         let v=self.perceive(c,id);
@@ -257,7 +264,7 @@ impl Game {
                     if !self.may_take(id,holder){return Err("why_not_yours");}
                     (Source::Lot(holder.clone(),key.clone()),lot.resource.clone(),lot.qty)
                 }else{
-                    let source=v.here.iter().find(|s|s.point==t["point"]&&s.row.stock==t["stock"]).ok_or("why_cannot_draw")?;
+                    let source=v.here.iter().find(|s|s.row.facility&&s.point==t["point"]&&s.row.stock==t["stock"]).ok_or("why_cannot_draw")?;
                     (Source::Field(source.row.unit.clone(),source.row.stock.clone()),source.row.product.clone(),source.available)
                 };
                 let qty=n["qty"];
@@ -316,7 +323,11 @@ impl Game {
             }
             Action::Ingest{from,resource,qty}=>{
                 let available=match &from {
-                    Source::Field(unit,stock)=>self.ledger().reserves()[unit][stock],
+                    Source::Field(unit,stock)=>{
+                        let balance=self.ledger().reserves()[unit][stock];
+                        if !self.directly_available(c,id,unit,stock,&resource){return Err("why_not_same_place");}
+                        balance
+                    }
                     Source::Lot(owner,key)=>{
                         let l=self.ledger().goods().get(owner).and_then(|r|r.get(key)).ok_or("why_not_enough")?;
                         if !self.may_take(id,owner){return Err("why_not_yours");}

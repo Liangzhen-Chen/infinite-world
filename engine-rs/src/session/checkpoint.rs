@@ -145,7 +145,7 @@ impl Session {
                     Action::Craft{..}=>true, // 批次、配方和当前用料由存读共用的 verify_invariants 核验。
                     Action::Ingest{from,resource,qty}=>*qty>0&&c.items.contains_key(resource)&&match from{
                         Source::Craft=>false, Source::Lot(_,_)=>true,
-                        Source::Field(owner,k)=>point.ledger().reserves().get(owner).is_some_and(|r|r.contains_key(k))
+                        Source::Field(owner,k)=>point.directly_available(c,id,owner,k,resource)
                     }
                 };
                 if !legal{return Err(CORRUPT);}

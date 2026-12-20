@@ -150,7 +150,7 @@ impl Belief<'_>{
         if n.asleep<0{
             if let Some(time)=v.body.sleep(self.day){Choice::local(&mut best,time,n.severity,left,||Action::Sleep);}
         }
-        for s in &v.here{if let Some((qty,time,benefit))=self.portion(idx,&self.items[&s.row.product],s.available){
+        for s in v.here.iter().filter(|s|s.row.facility){if let Some((qty,time,benefit))=self.portion(idx,&self.items[&s.row.product],s.available){
             Choice::local(&mut best,time,benefit,left,||Action::Ingest{
                 from:Source::Field(s.row.unit.clone(),s.row.stock.clone()),resource:s.row.product.clone(),qty});
         }}

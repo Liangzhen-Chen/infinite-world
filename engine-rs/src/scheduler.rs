@@ -70,7 +70,13 @@ impl Game{
             let action=&self.actors()[i].activity().as_ref().unwrap().action;
             let stow=matches!(action,crate::game::Action::Stow{..});
             let pickup=self.pickup_snapshot(c,id,action);
+            let kind=match action{
+                Action::Ingest{..}=>"ingest",Action::Work{..}=>"take",Action::Craft{..}=>"craft",
+                Action::Walk{..}=>"walk",Action::Wait=>"wait",Action::Sleep=>"sleep",
+                Action::Stow{..}=>"stow",Action::Await=>"await",
+            };
             let result=self.settle(c,id);
+            if result.is_ok(){self.metrics.last_completed=Some((self.minute,i.0,kind));}
             if stow{
                 if result.is_ok(){self.metrics.stow_settled+=1;}else{self.metrics.stow_refused+=1;}
             }

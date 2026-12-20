@@ -13,7 +13,7 @@ fn every_stage_matches_js_and_recovers_without_a_day_change(){
     let mut affected=false;
     let reference=oracle();
     let cases=reference["skills"].as_array().unwrap();
-    assert_eq!(cases.len(),c.learning.skills.len());
+    assert_eq!(cases.len(),c.residents.values().next().unwrap().body.opening_factors.len());
     for case in cases{
         let id=case["id"].as_str().unwrap();
         let skill=case["skill"].as_str().unwrap();
@@ -167,4 +167,99 @@ fn split_midnight_load_and_corrupt_growth(){
         assert!(g.verify_invariants(c).is_err());
         assert_eq!(s.restore(&s.encode(&g,0).unwrap()).err(),Some(CORRUPT));
     }
+}
+
+// 单独使用多席位开局，其余席位不操作。选有实物家粮的一户，仅由一人使用本户粮食。
+// 他的饮食、睡眠和行程由真实决策器安排，正常推进至首熟，从不修改日期、状态或存量。
+#[test]
+fn living_harvest_and_resume_at_the_real_boundary(){
+    let mut s=session();
+    s.configure(&json!({"seats":s.data.residents.keys().collect::<Vec<_>>()})).unwrap();
+    let case=oracle();
+    let field=case["access"].as_str().unwrap();
+    let c=&s.data;
+    let method=case["reaper"].as_str().unwrap();
+    let src=c.sources[field].iter().find(|r|c.parameters.methods[method].kinds.contains(&r.kind)).unwrap();
+    let product=&src.product;
+    let stock=&src.stock;
+    let id=c.residents.iter().filter(|(_,r)|c.places[&r.place].town==c.places[field].town)
+        .max_by_key(|(_,r)|r.body.household.iter().flat_map(|h|s.game.ledger().held(h))
+            .filter(|(_,l)|&l.resource==product).map(|(_,l)|l.qty).sum::<i128>()).unwrap().0.clone();
+    let end=case["ripeDay"].as_i64().unwrap()*c.day;
+    let original=s.game.ledger().opening_totals(c).unwrap();
+    let available=|g:&Game|g.ledger().reserves()[&src.unit][stock];
+    let pocket=|g:&Game|g.ledger().carried(&id).filter(|l|&l.resource==product).map(|l|l.qty).sum::<i128>();
+    while s.game.minute<end{
+        assert!(!s.game.actors()[&id].lost,"{id} lost at {}",s.game.minute);
+        if s.game.actors()[&id].activity().is_none(){s.game.decide(c,&id).unwrap();}
+        let next=s.game.actors()[&id].activity().as_ref().map_or(s.game.minute+c.parameters.tick,|x|x.due);
+        assert_eq!(available(&s.game),0);
+        s.game.advance(c,end.min(next),None).unwrap();
+    }
+    assert!(!s.game.actors()[&id].lost);
+    assert!(available(&s.game)>0);
+    if let Some(due)=s.game.actors()[&id].activity().as_ref().map(|x|x.due){s.game.advance(c,due,None).unwrap();}
+    if s.game.actors()[&id].site()!=field{
+        let a=&s.game.actors()[&id];
+        let (dt,landing)=c.walk(a.site(),a.pos(),field,s.game.minute,s.game.ledger().speed(c,&id,&a.body)).unwrap();
+        let at=s.game.minute+dt.max(1);
+        s.game.begin(c,&id,Action::Walk{place:field.into(),landing},at).unwrap();
+        s.game.advance(c,at,Some(&id)).unwrap();
+    }
+    let c=&s.data;
+    let opening=available(&s.game);
+    let held=pocket(&s.game);
+    let harvest=op(c,"take");
+    let intent=json!({"payload":"act","act":harvest,"targets":{"point":field,"stock":stock,"method":method},"numbers":{"minutes":1}});
+    let menu=s.game.menu(c,&[],Some(&id));
+    assert!(menu.choose(&harvest,&intent).is_ok());
+    assert!(!s.game.directly_available(c,&id,&src.unit,stock,product));
+    let saved=s.encode(&s.game,0).unwrap();
+    let mut human=s.restore(&saved).unwrap();
+    let result=human.act_as(c,&[],&intent,Some(&id));
+    assert_eq!(result["result"],"ok","{result}");
+    let qty=i128::from(case["collected"].as_i64().unwrap());
+    assert_eq!(opening-available(&human),qty);
+    assert_eq!(pocket(&human)-held,qty);
+    let eat=op(c,"ingest");
+    let menu=human.menu(c,&[],Some(&id));
+    let i=menu.keys[&eat].iter().position(|(owner,k)|owner==&id&&&human.ledger().goods()[owner][k].resource==product).unwrap();
+    let bite=json!({"payload":"act","act":eat,"slots":{"goods":i},"numbers":{"qty":1}});
+    let mut copy=s.restore(&s.encode(&human,0).unwrap()).unwrap();
+    let result=human.act_as(c,&[],&bite,Some(&id));
+    assert_eq!(result["result"],"ok","{result}");
+    assert_eq!(copy.act_as(c,&[],&bite,Some(&id)),result);
+    assert_eq!(pocket(&human),held+qty-1);
+    assert!(s.encode(&copy,0).unwrap()==s.encode(&human,0).unwrap());
+    assert_eq!(original,human.ledger().opening_totals(c).unwrap());
+
+    // 同一现场等到身体产生真实饥饿，再交还此席位让本人拿主意。
+    let mut npc=s.restore(&saved).unwrap();
+    let hungry=|g:&Game|{
+        let body=&g.actors()[&id].body;
+        body.needs.iter().any(|n|n.severity>0&&n.severity>=n.feel.unwrap_or(0)
+            &&c.items[product].supply[&body.species].get(&n.id).is_some_and(|&x|x>0)&&n.overflow.is_some())
+    };
+    while !hungry(&npc)&&npc.minute<end+c.day{npc.advance(c,npc.minute+c.parameters.tick,None).unwrap();}
+    assert!(hungry(&npc)&&!npc.actors()[&id].lost);
+    s.controls.remove(&id);
+    npc.seats.remove(&id);
+    npc.resume_resident(&id,c.residents[&id].since,&c.parameters.seat);
+    assert!(npc.perceive(c,&id).here.iter().any(|l|l.point==field&&l.available==opening&&&l.row.product==product));
+    npc.decide(c,&id).unwrap();
+    let action=npc.actors()[&id].activity().as_ref().expect("hungry resident");
+    let Action::Work{point,stock:chosen,asked,..}=&action.action else{panic!("{} chose {}",id,json!(action))};
+    assert_eq!((point.as_str(),chosen),(field,stock));
+    let (n,due)=(i128::from(*asked),action.due);
+    assert!(n>0&&due-npc.minute<=c.parameters.work_limit);
+    let mut resumed=s.restore(&s.encode(&npc,0).unwrap()).unwrap();
+    for g in [&mut npc,&mut resumed]{
+        g.advance(c,due,None).unwrap();
+        assert_eq!(opening-available(g),n);
+        assert_eq!(pocket(g)-held,n);
+        assert_eq!(original,g.ledger().opening_totals(c).unwrap());
+        g.verify_invariants(c).unwrap();
+    }
+    assert!(s.encode(&npc,0).unwrap()==s.encode(&resumed,0).unwrap());
+    println!("RIPE-HARVEST field={field} actor={id} at={end} opening={opening} player={qty} eaten=1 autonomous={n} due={due}");
 }

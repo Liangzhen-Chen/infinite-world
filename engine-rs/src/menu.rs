@@ -84,6 +84,7 @@ impl Game {
                             let row=source.row;
                             if source.available==0 {why=Some("why_source_dry");continue;}
                             if op=="ingest.stock" {
+                                if !row.facility{continue;}
                                 if let Err(reason)=v.portion(c,&row.product,1){why=Some(reason);continue;}
                             }
                             if op=="take" {
@@ -185,7 +186,7 @@ impl Game {
                 let y=second.and_then(|list|list[j].as_str());
                 match def["suggest"]["kind"].as_str()?{
                     "serving"=>if let Some(stock)=y{
-                        let source=v.here.iter().find(|s|s.point==x&&s.row.stock==stock)?;
+                        let source=v.here.iter().find(|s|s.row.facility&&s.point==x&&s.row.stock==stock)?;
                         serving(&source.row.product,source.available)
                     }else{
                         let (holder,key)=&menu.keys[r["act"].as_str()?][i];
@@ -219,7 +220,7 @@ impl SubjectiveView<'_> {
         };
         match op {
             "take"|"ingest.stock"=>{
-                bind("stock","point",&|point,stock|self.here.iter().any(|s|s.point==point&&s.row.stock==stock&&s.available>0));
+                bind("stock","point",&|point,stock|self.here.iter().any(|s|(op=="take"||s.row.facility)&&s.point==point&&s.row.stock==stock&&s.available>0));
                 if op=="take"{
                     bind("method","stock",&|stock,method|self.here.iter().any(|s|s.row.stock==stock&&
                         c.parameters.methods[method].kinds.contains(&s.row.kind)));

@@ -8,6 +8,7 @@ pub(crate) struct Storage{
 
 #[derive(Default, serde::Serialize)]
 pub struct Counts {
+    pub last_completed:Option<(i64,usize,&'static str)>,
     pub work:u64,
     pub worn:u64,
     pub broken:u64,
