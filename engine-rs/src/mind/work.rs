@@ -88,9 +88,9 @@ impl Game{
             else{job=None;}
         }
         for o in b.view.offers.iter().filter(|o|market&&!o.mine&&!o.reply&&!o.busy){
-            if !o.goods.gives_money||o.goods.wants_money{continue;}
+            if o.goods.wants_money{continue;}
             let g=o.goods.want;
-            if !c.products.solid[g.0]&&!c.products.made[g.0]{continue;}
+            if !c.products.solid[g.0]&&!c.products.made[g.0]&&b.goods_spare(g)<=0{continue;}
             match heard.binary_search_by_key(&g,|e|e.0){
                 Ok(k)=>heard[k].1+=i128::from(o.want_qty),
                 Err(k)=>heard.insert(k,(g,o.want_qty.into())),
@@ -106,9 +106,11 @@ impl Game{
                 for (g,qty) in heard{
                     let position=orders.binary_search_by_key(&g,|e|e.0);
                     if position.is_ok_and(|k|orders[k].1==qty){continue;}
-                    if !c.products.solid[g.0]&&!b.craft.iter().any(|(_,r,s)|b.expected(r,*s,g)){continue;}
-                    if !b.routes_ready{self.routes(c,id,b);}
-                    if !b.can_supply(g){continue;}
+                    if b.goods_spare(g)<=0{
+                        if !c.products.solid[g.0]&&!b.craft.iter().any(|(_,r,s)|b.expected(r,*s,g)){continue;}
+                        if !b.routes_ready{self.routes(c,id,b);}
+                        if !b.can_supply(g){continue;}
+                    }
                     let entry=(g,qty,Trace{minute:now,repeats:0});
                     match position{
                         Ok(k)=>orders[k]=entry,
@@ -430,13 +432,36 @@ impl<'a> Belief<'a>{
         self.heap(g)||self.products.made[g.0]&&self.craft.iter().any(|(_,r,s)|self.possible_recipe(r,*s,Some(g)))
     }
 
-    pub(super) fn visit(&self)->bool{
+    // 只按一个确有销路且备货不足的配方核下一批材料。已有替代品的组不再求购。
+    pub(super) fn materials(&self)->Vec<(Good,i128)>{
+        let mut required=Vec::<(Good,i128)>::new();
+        if self.view.body.needs.iter().any(|n|n.severity>0&&n.severity>=n.feel.unwrap_or(0)){return required;}
+        for &(g,n,t) in &self.recall.orders{
+            if !t.fresh(self.parameters,self.view.minute)||self.stock(g)>=n+self.wants(g){continue;}
+            let Some((_,r,_))=self.craft.iter().find(|(_,r,s)|self.possible_recipe(r,*s,Some(g))) else{continue;};
+            for group in r.inputs.iter().filter(|group|group.iter().all(|x|x.consumed)){
+                let mut options=group.iter().flat_map(|o|o.items.iter().filter_map(|item|
+                    self.products.physical.get(item).map(|&k|(k,i128::from(o.qty)))));
+                if options.clone().any(|(k,q)|self.stock(k)>=q){continue;}
+                if let Some((k,q))=options.find(|(k,_)|self.products.solid[k.0]){
+                    if let Some((_,need))=required.iter_mut().find(|(id,_)|*id==k){*need+=q;}
+                    else{required.push((k,q));}
+                }
+            }
+            break;
+        }
+        required
+    }
+
+    fn buyer(&self)->bool{
         let at=self.view.minute;
         self.recall.orders.iter().any(|(_,_,t)|t.fresh(self.parameters,at))||
-            !self.has_money()&&self.can_gather||
             self.recall.markets.iter().any(|m|Some(m.key)==self.recall.market&&m.time.fresh(self.parameters,at)&&
-                m.value.bids.iter().any(|&(g,n)|n>0&&self.can_supply(g)))||
-            self.craft.iter().any(|(_,r,s)|self.possible_recipe(r,*s,None))
+                m.value.bids.iter().any(|&(g,n)|n>0&&self.can_supply(g)))
+    }
+
+    pub(super) fn visit(&self)->bool{
+        !self.has_money()&&self.can_gather||self.buyer()||self.craft.iter().any(|(_,r,s)|self.possible_recipe(r,*s,None))
     }
 
     pub(super) fn supply(&self)->Option<Plan>{
@@ -446,6 +471,8 @@ impl<'a> Belief<'a>{
             let bulk=self.view.lots.iter().filter(|(_,l)|l.place.is_none()&&l.loose&&l.resource==name).map(|(_,l)|l.qty).sum::<i128>();
             let short=qty-bulk.min(self.stock(key)-self.wants(key));
             if short<=0||self.unslowed(name,1)<1{continue;}
+            let spare=self.goods_spare(key);
+            if spare>0&&self.stalled(key,spare){continue;}
             if let Some((step,_))=self.pickups(name,short,false){return Some(step);}
             if let Some((k,r,s))=self.craft.iter().find(|(_,r,s)|self.possible_recipe(r,*s,Some(key))){
                 if let Some((step,_))=self.produce(k,r,*s,name,None){return Some(step);}
@@ -494,10 +521,9 @@ impl<'a> Belief<'a>{
         if !intent.stall.is_empty(){return None;}
         if home{return self.trips.iter().find(|t|t.place==self.home).map(Self::go);}
         if fetch.is_some(){return fetch;}
-        if felt&&!broke{return None;}
         if let Some(step)=buy(){return Some(step);}
         let trip=journey?;
-        if open&&self.visit(){return self.depart(trip,&[]);}
+        if open&&(if broke{self.buyer()}else{self.visit()}){return self.depart(trip,&[]);}
         None
     }
 }

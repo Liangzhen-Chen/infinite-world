@@ -66,7 +66,13 @@ impl crate::game::Game {
         let mut rows=Vec::new();
         for owner in a.body.household.iter().map(String::as_str).chain(a.family.iter().map(|&i|self.actors().name(i))){
             for (key,l) in self.ledger().held(owner).filter(|(_,l)|l.spendable&&l.qty>0){
-                rows.push((owner,&l.place,&l.resource,l.qty,self.handover(c,owner,key,1).err()));
+                let mut last=i64::try_from(l.qty).unwrap_or(i64::MAX);
+                let mut ready=0;
+                while ready<last{
+                    let n=last-(last-ready)/2;
+                    if self.handover(c,owner,key,n).is_ok(){ready=n;}else{last=n-1;}
+                }
+                rows.push((owner,&l.place,&l.resource,l.qty,self.handover(c,owner,key,1).err(),ready,l.loose));
             }
         }
         eprintln!("ESTATE {}",serde_json::json!([self.minute,id,rows]));

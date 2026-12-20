@@ -41,7 +41,8 @@ import { atHand, atOwnHome, withinReach } from '../place/reach.mjs';
 import { ASPECT, VIA, forgetAspect, learn, recall, recallAll, textsOf, witness } from '../social/knowing.mjs';
 import { controlledByPlayer } from '../social/control.mjs';
 import { believedDraws, goodsKnownAt, homeKnown, homePlaceOf, knownSupplies, marketBelief, memoriesOf, perceive, supplies } from '../social/observer.mjs';
-import { canGather, canSupply, hasCraft, jobOf, jobRecord, jobStands, jobUses, ordersSeen, pickDirection, pickingInPlace, putDirection, supplyStep, workStep } from './work-mind.mjs';
+import { resourceOfItem } from '../social/outfit.mjs';
+import { materialNeeds, canGather, canSupply, hasCraft, jobOf, jobRecord, jobStands, jobUses, ordersSeen, pickDirection, pickingInPlace, putDirection, supplyStep, workStep } from './work-mind.mjs';
 import { drawHere, drawPointsAt, drawnAt, drawnRoom, vesselContents, vesselHolds, vesselOf } from '../place/resource-field.mjs';
 import { minutesToReach, needCourses } from '../status/need.mjs';
 import { ingestFor, ingestStockFor, mealAhead, pieceRelief } from '../status/ingest.mjs';
@@ -279,8 +280,10 @@ function decideOnce(engine, state, id, at, bank) {
     return steps.map((o) => ({ need: c.row.id, o, left }));
   });
   // 缺着的器物只在市集上求购、应卖单。
-  const lacks = lacksOf(engine, state, id);
-  const lacksHere = market !== null && atPlace === market ? lacks : [];
+  const atMarket = market !== null && atPlace === market;
+  const materials = atMarket && felt.length === 0 ? materialNeeds(engine, state, id, orders) : new Map();
+  const lacks = lacksOf(engine, state, id, materials);
+  const lacksHere = atMarket ? lacks : [];
   // 补不了的：同地有合适的卖单就买下，买到了从头再想（手边有了就吃上）。求购单在选定这一刻做什么之后再对账（见下）。
   // 自己补不了的，加上家里没钱的人缺着、全户又没有的（同户代买）。
   // 记得哪儿能白取的（如没枯的井里的水）不花钱买、不挂求购，自己的与替家人的同一处筛（trade-mind.mjs#withoutFree）。
@@ -292,7 +295,9 @@ function decideOnce(engine, state, id, at, bank) {
   const mayEarn = felt.length === 0 || broke;
   /** 对账本人在这儿的买卖单（下一次拿主意时刻传进去，到期见 trade-mind.mjs#lapse）。正在当面议价时（hold）求购单不为出价的微小漂移撤旧挂新（李白 12-10 性能裁定）。 @param {number | null} expires */
   const trade = (expires) => {
-    reconcileBids(engine, state, id, at, toBuy, courses, known, expires, events, lacksHere, talk.spoke);
+    const keep = atMarket ? new Set([...materials.keys()].map((item) => resourceOfItem(engine, item))) : null;
+    if (keep && job) for (const a of accountsOf(engine, state, id)) if (jobUses(engine, job, a.resource)) keep.add(a.resource);
+    reconcileBids(engine, state, id, at, toBuy, courses, known, expires, events, lacksHere, talk.spoke, keep);
     reconcileAsks(engine, state, id, at, mayEarn ? market : null, courses, expires, events);
   };
   /**
@@ -388,8 +393,10 @@ function decideOnce(engine, state, id, at, bank) {
   }
   // 没别的可做：没感觉到需要的照记着的求购备货、挑余货上市、缺件赶集、有手艺的集日去看看；缺钱买不了所需的挑余粮上市；有补不了的需要、手上有钱的走去市集。
   const sell = () => sellTrip(engine, state, id, at, market, orders, courses, known, taps);
+  // 开集且付得起时，先给原料求购一次在场成交的机会。散集仍未买到就自己备料。
+  const waiting = closes !== null && hasMedium(engine, state, id) && lacksHere.some((l) => materials.has(physicalItemOf(engine, l.resource)));
   const errand = (earning
-    ? supplyStep(engine, state, id, orders) ?? sell() ?? buyTrip(engine, state, id, at, market, toBuy, courses, lacks, known, taps) ?? craftVisit(engine, state, id, at, market, orders, courses, known, taps)
+    ? (waiting ? null : supplyStep(engine, state, id, orders, courses)) ?? sell() ?? buyTrip(engine, state, id, at, market, toBuy, courses, lacks, known, taps) ?? craftVisit(engine, state, id, at, market, orders, courses, known, taps, broke)
     : broke ? sell() : buyTrip(engine, state, id, at, market, toBuy, courses, [], known, taps))
     ?? homeTrip(engine, state, id, at, courses, job);
   if (errand !== null) {
@@ -625,11 +632,11 @@ function noteOrders(engine, state, id, at, market, courses) {
  * 人不会因此在家与市集之间空转：到了集上没有拿得到的余货不回家取（sellTrip）、带着的货到家放不下不回家（homeTrip），离开集市只为身体的需要。
  * @param {MindEngine} engine @param {object} state @param {string} id @param {number} at @param {string | null} market @param {Readonly<Record<string, string>>} orders @param {ReadonlyArray<Course>} courses @param {Known} known @param {readonly string[]} taps @returns {Array<Record<string, unknown>> | null}
  */
-function craftVisit(engine, state, id, at, market, orders, courses, known, taps) {
+function craftVisit(engine, state, id, at, market, orders, courses, known, taps, broke = false) {
   if (market === null || !marketDay(engine, at).open || placeOf(engine, state, id) === market) return null;
   const belief = marketBelief(engine, state, id, market, at);
   const called = () => belief !== null && [...belief.bids.keys()].some((resource) => canSupply(engine, state, id, resource));
-  if (!(Object.keys(orders).length > 0 || (!hasMedium(engine, state, id) && canGather(engine, state, id)) || called() || hasCraft(engine, state, id))) return null;
+  if (!(Object.keys(orders).length > 0 || called() || (!broke && ((!hasMedium(engine, state, id) && canGather(engine, state, id)) || hasCraft(engine, state, id))))) return null;
   return setOut(engine, state, id, known, courses, taps, market);
 }
 

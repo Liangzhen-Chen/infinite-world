@@ -308,8 +308,8 @@ impl Game{
         };
         for o in self.standing(c,id,c.geo.name(site)){
             let pair=o.goods();
-            if pair.gives_money{sum(&mut tally.bids,pair.want,o.want_qty);}
-            if pair.wants_money{sum(&mut tally.asks,pair.give,o.qty);}
+            if !pair.wants_money{sum(&mut tally.bids,pair.want,o.want_qty);}
+            if !pair.gives_money{sum(&mut tally.asks,pair.give,o.qty);}
         }
         let r=self.recall_at_mut(i);
         if tally==Tally::default()&&!r.markets.iter().any(|m|m.key==site&&m.value!=tally&&m.time.fresh(&c.parameters,now)){return;}

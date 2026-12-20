@@ -231,8 +231,8 @@ function marketTally(engine, open) {
   /** @type {Map<string, bigint>} */
   const asks = new Map();
   for (const o of open) {
-    if (isMedium(engine, o.give.resource)) bids.set(o.want.resource, (bids.get(o.want.resource) ?? 0n) + o.want.qty);
-    if (isMedium(engine, o.want.resource)) asks.set(o.give.resource, (asks.get(o.give.resource) ?? 0n) + o.give.qty);
+    if (!isMedium(engine, o.want.resource)) bids.set(o.want.resource, (bids.get(o.want.resource) ?? 0n) + o.want.qty);
+    if (!isMedium(engine, o.give.resource)) asks.set(o.give.resource, (asks.get(o.give.resource) ?? 0n) + o.give.qty);
   }
   return { bids, asks };
 }

@@ -279,9 +279,10 @@ impl Belief<'_>{
         let v=&self.view;
         let at_market=self.recall.market==Some(self.location);
         let may_earn=!felt||broke;
-        self.bids(&shopping,intent);
+        let materials=if at_market&&!felt{self.materials()}else{vec![]};
+        self.bids(&shopping,intent,&materials);
         if at_market{
-            self.missing_goods(intent);
+            self.missing_goods(intent,&materials);
             if may_earn{self.ask_listings(intent);}
         }
         // 在家先归户；在外已有更优先的去处时，不必清点要带回家的货。
@@ -304,7 +305,9 @@ impl Belief<'_>{
                     return Some(step);
                 }
                 intent.drop_job=true;
-                if let Some(step)=self.supply(){return Some(step);}
+                let waiting=close.is_some()&&self.has_money()&&materials.iter().any(|(g,_)|
+                    intent.listings.iter().any(|(_,s)|s.want==self.products.name(*g)));
+                if !waiting{if let Some(step)=self.supply(){return Some(step);}}
             }
             if let Some(step)=self.market_trip(intent,felt,broke,&shopping,close){return Some(step);}
         }

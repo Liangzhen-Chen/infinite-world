@@ -23,7 +23,7 @@ import { activityOf } from '../../kernel/transaction.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { craftCost, fixedToolsAt, hasTool, inputGroups, outputRows, reachable } from '../item/craft.mjs';
 import { accountsOf, isHeapProduct, isPiece, isSpendable, lotSpot, parseAccount, physicalItemOf, vocabEntry, countNumber, minQty, qtyOf, readQty } from '../economy/ledger.mjs';
-import { byWorth, demandAt, goodsSpare, maySell, wantsOf } from '../economy/trade-mind.mjs';
+import { byWorth, demandAt, goodsSpare, maySell, stallsOf, wantsOf } from '../economy/trade-mind.mjs';
 import { householdOf, marketDay, ownedCount } from '../economy/surplus.mjs';
 import { governorOf, placesOf } from '../polity/govern.mjs';
 import { householdAccounts } from '../place/reach.mjs';
@@ -33,6 +33,7 @@ import { believedDraws, hereDrawn, homePlaceOf, knownPlaces, offersStanding, per
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { dim } from '../../kernel/dimensions.mjs';
 import { resourceOfItem } from '../social/outfit.mjs';
+import { needCourses } from '../status/need.mjs';
 import { skillValue } from '../skill/skill.mjs';
 import { walkMinutes } from '../travel/walk.mjs';
 import { unslowedPieces } from '../travel/trip.mjs';
@@ -434,18 +435,43 @@ export function ordersSeen(engine, state, id, market, at, courses, before) {
   if (marketDay(engine, at).open) {
     for (const resource of Object.keys(before)) if (!seen.has(resource) && goodsSpare(engine, state, id, resource, courses) > 0n) delete next[resource];
   }
-  for (const [resource, qty] of seen) if (canSupply(engine, state, id, resource)) next[resource] = String(qty);
+  for (const [resource, qty] of seen) if (canSupply(engine, state, id, resource) || goodsSpare(engine, state, id, resource, courses) > 0n) next[resource] = String(qty);
   return next;
 }
 
 /**
- * 为记着的求购备货的下一步（见文件头）；够了、做不了或背不动为 null。
- * @param {WorkEngine} engine @param {object} state @param {string} id @param {Readonly<Record<string, string>>} orders @returns {Array<Record<string, unknown>> | null}
+ * 只为确有求购且库存交不够的货估下一批耗材。每组只取一种可用原料，已有任一替代品够用就不再求购。
+ * @param {WorkEngine} engine @param {object} state @param {string} id @param {Readonly<Record<string,string>>} orders
  */
-export function supplyStep(engine, state, id, orders) {
+export function materialNeeds(engine, state, id, orders) {
+  /** @type {Map<string,bigint>} */
+  const required = new Map();
+  for (const resource of Object.keys(orders).sort()) {
+    const keep = wantsOf(engine, state, id, String(physicalItemOf(engine, resource)));
+    if (ownedCount(engine, state, id, resource) >= keep + readQty(orders[resource], resource)) continue;
+    const recipe = recipeFor(engine, state, id, resource);
+    if (recipe === null) continue;
+    for (const group of inputGroups(engine, recipe).filter((g) => g.every((x) => x.consumed))) {
+      const options = group.flatMap((o) => o.items.map((item) => ({ item, qty: BigInt(o.qty) })));
+      if (options.some((o) => ownedCount(engine, state, id, resourceOfItem(engine, o.item)) >= o.qty)) continue;
+      const first = options.find((o) => isHeapProduct(engine, resourceOfItem(engine, o.item)));
+      if (first) required.set(first.item, (required.get(first.item) ?? 0n) + first.qty);
+    }
+    break;
+  }
+  return required;
+}
+
+/**
+ * 为记着的求购备货的下一步（见文件头）；够了、做不了或背不动为 null。
+ * @param {WorkEngine} engine @param {object} state @param {string} id @param {Readonly<Record<string, string>>} orders @param {ReadonlyArray<Course>} [courses] @returns {Array<Record<string, unknown>> | null}
+ */
+export function supplyStep(engine, state, id, orders, courses = needCourses(engine, state, id, clockMinute(engine, state))) {
   for (const resource of Object.keys(orders).sort()) {
     const short = shortOf(engine, state, id, resource, readQty(orders[resource], `minds.orders.${resource}`));
     if (short <= 0n) continue;
+    const spare = goodsSpare(engine, state, id, resource, courses);
+    if (spare > 0n && stallsOf(engine, state, id, clockMinute(engine, state)).some((s) => Object.hasOwn(s, resource) && readQty(s[resource], resource) >= spare)) continue;
     const goods = String(physicalItemOf(engine, resource));
     const mass = Number(dim(engine, null, 'item', goods, 'massKg').value);
     if (unslowedPieces(engine, state, id, mass, 1) < 1) continue;

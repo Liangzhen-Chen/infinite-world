@@ -94,18 +94,39 @@ impl Belief<'_>{
         needs
     }
 
-    pub(super) fn missing_goods(&self,intent:&mut super::work::Intent){
+    // 只出随身可交的余量。实物还要扣掉同户承诺，保留在手工单及下一批生产所需。
+    fn bid_funds(&self,want:&str,intent:&super::work::Intent,materials:&[(crate::index::Good,i128)])->Option<(&str,&str,i128)>{
         let v=&self.view;
-        let Some((key,pay))=v.lots.iter().filter(|(_,l)|l.place.is_none()&&l.loose&&l.good.is_some_and(|g|self.products.medium[g.0]))
-            .max_by_key(|(_,l)|l.qty) else{return;};
-        for &(g,_) in self.recall.wants.iter().chain(self.kin.iter().flat_map(|k|&k.wants)){
+        let cash=self.has_money();
+        if !cash&&self.recall.market!=Some(self.location){return None;}
+        v.lots.iter().filter_map(|(key,l)|{
+            let g=l.good?;
+            if l.place.is_some()||l.owner!=v.id||!l.loose||!l.spendable||l.resource==want||self.products.medium[g.0]!=cash{return None;}
+            let mut balance=l.qty;
+            if !cash{
+                if !self.items[&l.resource].trade||self.feeling(&l.resource)||self.job_uses(g)||materials.iter().any(|(k,_)|*k==g){return None;}
+                if intent.listings.iter().any(|(_,s)|s.want!=want&&v.lots.iter().any(|(k,a)|**k==s.from&&a.good==Some(g))){return None;}
+                let held=self.kin.iter().flat_map(|r|&r.asks).filter(|(k,_)|*k==g).map(|(_,q)|*q as i128).sum::<i128>();
+                balance=balance.min(self.surplus(&l.resource)-held);
+            }
+            (balance>0).then_some((key.as_str(),l.resource.as_str(),balance,l.qty))
+        }).max_by(|a,b|a.3.cmp(&b.3).then(b.0.cmp(a.0))).map(|(key,name,n,_)|(key,name,n))
+    }
+
+    pub(super) fn missing_goods(&self,intent:&mut super::work::Intent,materials:&[(crate::index::Good,i128)]){
+        let mut missing:Vec<_>=self.recall.wants.iter().chain(self.kin.iter().flat_map(|k|&k.wants)).map(|&(g,_)|g)
+            .chain(materials.iter().map(|&(g,_)|g)).collect();
+        missing.sort_unstable();
+        missing.dedup();
+        for g in missing{
             let name=self.products.name(g);
-            let count=self.wants(g);
+            let count=self.wants(g)+materials.iter().filter(|(k,_)|*k==g).map(|(_,q)|*q).sum::<i128>();
             let qty=count-self.stock(g)-self.sought(g);
             if qty<=0||intent.listings.iter().any(|(_,s)|s.want==name){continue;}
             let days=ceil(self.recall.buffer.unwrap().into(),UNIT.into());
             let severity=(qty*UNIT as i128/count) as i64;
-            let price=bid_total(pay.qty,qty,qty.max(days),self.prior(name,&pay.resource,qty,false),severity);
+            let Some((key,pay,balance))=self.bid_funds(name,intent,materials) else{continue;};
+            let price=bid_total(balance,qty,qty.max(days),self.prior(name,pay,qty,false),severity);
             if let (Some(price),Some(qty))=(quantity(price),quantity(qty)){
                 intent.list(Listing::new(key,name,price,qty),false);
             }
@@ -116,7 +137,7 @@ impl Belief<'_>{
         if self.recall.deals.is_empty(){return;}
         let v=&self.view;
         for (key,l) in &v.lots{
-            if !l.loose||l.place.is_some()||l.owner!=v.id{continue;}
+            if !l.loose||l.place.is_some()||l.owner!=v.id||intent.listings.iter().any(|(_,s)|s.from==**key){continue;}
             let Some(deal)=self.recall.deals.iter().rev().find(|d|d.site==self.location&&d.item==l.resource&&self.recent(d)) else{continue;};
             let good=self.products.id[&l.resource];
             let committed=self.kin.iter().flat_map(|k|&k.asks).filter(|(g,_)|*g==good).map(|(_,q)|*q as i128).sum::<i128>();
@@ -372,15 +393,14 @@ impl Belief<'_>{
         Some(Terms{qty,purse,count,severity,reference:self.prior(name,coin,qty,false)})
     }
 
-    pub(super) fn bids(&self,needs:&[(usize,i64)],intent:&mut super::work::Intent){
+    pub(super) fn bids(&self,needs:&[(usize,i64)],intent:&mut super::work::Intent,materials:&[(crate::index::Good,i128)]){
         if needs.is_empty(){return;}
         let v=&self.view;
-        let Some((key,pay))=v.lots.iter().filter(|(_,l)|l.place.is_none()&&l.owner==v.id&&l.loose&&l.good.is_some_and(|g|self.products.medium[g.0]))
-            .max_by(|(ka,a),(kb,b)|a.qty.cmp(&b.qty).then(kb.cmp(ka))) else{return};
         for &(i,severity) in needs{
             let Some(good)=self.known_item(i) else{continue};
-            if !self.items[good].trade||good==pay.resource{continue;}
-            let Some(t)=self.purchase(i,severity,good,&pay.resource,pay.qty) else{continue};
+            if !self.items[good].trade{continue;}
+            let Some((key,pay,balance))=self.bid_funds(good,intent,materials) else{continue;};
+            let Some(t)=self.purchase(i,severity,good,pay,balance) else{continue};
             let price=bid_total(t.purse,t.qty,t.count,t.reference,t.severity);
             if self.focus{
                 let n=&v.body.needs[i];
@@ -392,7 +412,7 @@ impl Belief<'_>{
                 let pantry:Vec<_>=self.pantry.iter().map(|&(g,q)|(self.products.name(g),q)).collect();
                 eprintln!("BID {}",serde_json::json!({"at":v.minute,"id":v.id,"good":good,"need":n.id,"species":v.body.species,
                     "awake":n.awake,"reserve":n.reserve,"feel":n.feel,"severity":n.severity,"family":family,"pantry":pantry,
-                    "days":self.recall.buffer,"stock":self.owned(good),"wallet":pay.qty,"deadly":self.deadly(n),
+                    "days":self.recall.buffer,"stock":self.owned(good),"wallet":balance,"deadly":self.deadly(n),
                     "daily":self.daily(i),"count":t.count,"purse":t.purse,"reference":t.reference,
                     "wanted":severity,"qty":t.qty,"price":price}));
             }
@@ -413,10 +433,11 @@ impl Belief<'_>{
         }
         if self.recall.market==Some(self.location){
             let good=o.goods.give;
-            let qty=self.lacks(good);
+            let count=self.wants(good)+self.materials().iter().filter(|(k,_)|*k==good).map(|(_,q)|*q).sum::<i128>();
+            let qty=count-self.stock(good)-self.sought(good);
             if qty>0{
+                let severity=(qty*UNIT as i128/count) as i64;
                 let count=qty.max(ceil(self.recall.buffer.unwrap().into(),UNIT.into()));
-                let severity=(qty*UNIT as i128/self.wants(good)) as i64;
                 consider(Terms{qty,count,purse:wallet,severity,reference:self.prior(o.give,o.want,qty,false)});
             }
         }
