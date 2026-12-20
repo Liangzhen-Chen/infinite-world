@@ -316,6 +316,15 @@ impl<'a> Belief<'a>{
         self.trips.iter().filter(|t|t.town==self.town&&t.products.contains(&name)).min_by_key(|t|t.minutes).map(Self::go)
     }
 
+    fn station(&self,recipe:&Recipe,workplace:Option<Site>)->Option<Option<&Trip<'a>>>{
+        let fits=|tools:&[String],away:bool|recipe.inputs.iter().filter(|g|g.iter().all(|o|!o.consumed)).all(|g|
+            g.iter().any(|o|o.items.iter().any(|it|o.qty==1&&tools.contains(it)||
+                self.view.lots.iter().filter(|(_,l)|(!away||l.place.is_none())&&self.items.get(&l.resource).is_some_and(|x|x.item==*it))
+                    .map(|(_,l)|l.qty).sum::<i128>()>=o.qty.into())));
+        if fits(self.tools,false){return Some(None);}
+        self.trips.iter().filter(|t|workplace.is_some()&&t.town==workplace&&fits(t.tools,true)).min_by_key(|t|t.minutes).map(Some)
+    }
+
     fn produce(&self,name:&str,recipe:&Recipe,skill:i64,product:&str,job:Option<Order>)->Option<(Plan,i64)>{
         let output=recipe.outputs.iter().find(|out|out.resource==product)?;
         let p=self.parameters;
@@ -326,16 +335,12 @@ impl<'a> Belief<'a>{
         let duration=p.craft_minutes(scale,recipe,skill,run.first).ok()?;
         let hand=|item:&str,carried:bool|self.view.lots.iter().filter(|(_,l)|(!carried||l.place.is_none())
             &&self.items.get(&l.resource).is_some_and(|it|it.item==item)).map(|(_,l)|l.qty).sum::<i128>();
-        let fits=|tools:&[String],away:bool|recipe.inputs.iter().filter(|g|g.iter().all(|o|!o.consumed)).all(|g|
-            g.iter().any(|o|o.items.iter().any(|it|o.qty==1&&tools.contains(it)||hand(it,away)>=o.qty.into())));
         let workplace=match job{
             Some(j) if j.site==self.location=>self.local_town,
             Some(j)=>self.trips.iter().find(|t|t.site==j.site).and_then(|t|t.town),
             None=>self.town,
         };
-        let station=if fits(self.tools,false){None}else{
-            Some(self.trips.iter().filter(|t|workplace.is_some()&&t.town==workplace&&fits(t.tools,true)).min_by_key(|t|t.minutes)?)
-        };
+        let station=self.station(recipe,workplace)?;
         let out=station.map_or(0,|t|t.minutes);
         let back=match job{
             Some(j) if j.site==self.location=>out,
@@ -421,11 +426,7 @@ impl<'a> Belief<'a>{
             used=true;
             if !group.iter().flat_map(|o|&o.items).any(|k|self.products.physical.get(k).is_some_and(|&g|self.heap(g))){return false;}
         }
-        let fits=|tools:&[String],away:bool|r.inputs.iter().filter(|g|g.iter().all(|o|!o.consumed)).all(|g|
-            g.iter().any(|o|o.items.iter().any(|it|o.qty==1&&tools.contains(it)||
-                self.view.lots.iter().filter(|(_,l)|(!away||l.place.is_none())&&self.items.get(&l.resource).is_some_and(|x|x.item==*it))
-                    .map(|(_,l)|l.qty).sum::<i128>()>=o.qty as i128)));
-        used&&(fits(self.tools,false)||self.trips.iter().any(|t|t.town==self.town&&fits(t.tools,true)))
+        used&&self.station(r,self.town).is_some()
     }
 
     fn can_supply(&self,g:Good)->bool{
@@ -438,7 +439,15 @@ impl<'a> Belief<'a>{
         if self.view.body.needs.iter().any(|n|n.severity>0&&n.severity>=n.feel.unwrap_or(0)){return required;}
         for &(g,n,t) in &self.recall.orders{
             if !t.fresh(self.parameters,self.view.minute)||self.stock(g)>=n+self.wants(g){continue;}
-            let Some((_,r,_))=self.craft.iter().find(|(_,r,s)|self.possible_recipe(r,*s,Some(g))) else{continue;};
+            let Some((_,r,s))=self.craft.iter().find(|(_,r,s)|self.possible_recipe(r,*s,Some(g))) else{continue;};
+            // 旧行情可以自己备货。花钱求料要有眼前来得及做完、送回的单。
+            let Some(station)=self.station(r,self.local_town) else{continue;};
+            let travel=station.map_or(0,|t|t.minutes as i128*2);
+            let name=self.products.name(g);
+            let Some(out)=r.outputs.iter().find(|o|o.resource==name) else{continue;};
+            if !self.view.offers.iter().any(|o|!o.mine&&!o.reply&&!o.busy&&o.goods.want==g&&
+                self.parameters.production(self.scale,r,*s,out.qty,o.want_qty as i128-self.carried(name))
+                    .is_some_and(|run|travel+i128::from(run.minutes)<i128::from(o.expires-self.view.minute))){continue;}
             for group in r.inputs.iter().filter(|group|group.iter().all(|x|x.consumed)){
                 let mut options=group.iter().flat_map(|o|o.items.iter().filter_map(|item|
                     self.products.physical.get(item).map(|&k|(k,i128::from(o.qty)))));

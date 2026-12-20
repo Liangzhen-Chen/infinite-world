@@ -451,7 +451,22 @@ export function materialNeeds(engine, state, id, orders) {
     if (ownedCount(engine, state, id, resource) >= keep + readQty(orders[resource], resource)) continue;
     const recipe = recipeFor(engine, state, id, resource);
     if (recipe === null) continue;
-    for (const group of inputGroups(engine, recipe).filter((g) => g.every((x) => x.consumed))) {
+    // 旧行情只支持自己备货。求料前先核眼前这张单能不能做完、送回。
+    const at = clockMinute(engine, state);
+    const s = skillOf(engine, state, id, recipe);
+    if (s === null) continue;
+    const groups = inputGroups(engine, recipe);
+    const pool = reachable(engine, state, id);
+    const carried = pool.filter((a) => lotSpot(engine, state, a.account) === null);
+    const spot = workplace(engine, state, id, governorOf(engine, state, String(placeOf(engine, state, id)))?.org,
+      groups.filter((g) => g.every((x) => !x.consumed)), pool, carried);
+    const goods = String(physicalItemOf(engine, resource));
+    if (spot === null || !offersStanding(engine, state, id, at).some((o) => {
+      if (o.want.resource !== resource) return false;
+      const run = production(engine, recipe, s, goods, o.want.qty - countOf(carried, goods));
+      return run !== null && run.minutes + spot.minutes * 2 < o.expiresAtMinute - at;
+    })) continue;
+    for (const group of groups.filter((g) => g.every((x) => x.consumed))) {
       const options = group.flatMap((o) => o.items.map((item) => ({ item, qty: BigInt(o.qty) })));
       if (options.some((o) => ownedCount(engine, state, id, resourceOfItem(engine, o.item)) >= o.qty)) continue;
       const first = options.find((o) => isHeapProduct(engine, resourceOfItem(engine, o.item)));
