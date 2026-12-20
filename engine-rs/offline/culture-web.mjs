@@ -7,6 +7,7 @@ import {tmpdir} from 'node:os';
 import {resolve,join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {Router} from 'express';
+import {c,opening} from './browser.mjs';
 import {chromium} from 'playwright-core';
 
 const root=mkdtempSync(join(tmpdir(),'county-culture-'));
@@ -39,10 +40,15 @@ writeFileSync(join(dir,kind+'.json'),JSON.stringify({
 const load=path=>import(pathToFileURL(join(root,'server-plugin',path)));
 const {init}=await load('index.mjs');
 const {nowOf}=await load('rules/time_env/env.mjs');
-const {engine,state}=await init(Router());
+const game=await init(Router());
+const {engine,state}=game;
+// 开局才实置居民坐标。与自然局逐人核对共用同一开局选择。
+const lodge=opening.slots.lodge.indexOf(c.homes[opening.slots.place[0]][0]);
+assert.ok(game.act({act:opening.act,slots:{species:0,origin:0,place:0,lodge}}).ok);
 const js=nowOf(engine,state,seller);
 assert.equal(js.calendar.id,calendar);
 assert.ok(Number.isInteger(js.dayPart));
+assert.ok(js.cellClass&&js.elevationM!==null);
 execFileSync(process.execPath,['offline/day0.mjs'],{cwd:crate,stdio:'inherit'});
 const host=spawn(process.execPath,['../tools/host/serve.mjs'],{cwd:crate,stdio:['ignore','pipe','inherit'],
   env:{...process.env,PORT:'0',IF_ENGINE:'rust',IF_RESIDENT:seller,IF_SAVE_ROOT:root}});
