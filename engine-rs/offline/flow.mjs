@@ -4,6 +4,12 @@ import assert from 'node:assert/strict';
 import {createReadStream,readFileSync} from 'node:fs';
 import {createInterface} from 'node:readline';
 import {c} from './browser.mjs';
+import {livelihood} from './livelihood.mjs';
+const activity=new Map();
+function note(id,fact){
+  if(!activity.has(id))activity.set(id,new Set());
+  activity.get(id).add(fact);
+}
 const food='res_oats';
 const rural=id=>c.residents[id]?.settlement==='orgkind_village';
 const fresh=new Map(),daily=[],deaths=[],focus=new Map();
@@ -16,7 +22,7 @@ for await(const line of createInterface({input:createReadStream(process.argv[2])
   const i=line.indexOf(' ');
   if(i<0)continue;
   const tag=line.slice(0,i);
-  if(!['ESTATE','EXCHANGE','CREDIT','FOCUS','HARVEST','TERMS'].includes(tag))continue;
+  if(!['ESTATE','EXCHANGE','CREDIT','FOCUS','HARVEST','TERMS','JOB'].includes(tag))continue;
   const x=JSON.parse(line.slice(i+1));
   if(tag==='FOCUS'){
     const {id,at,action,site,lots,market,offers,pantry}=x;
@@ -35,6 +41,8 @@ for await(const line of createInterface({input:createReadStream(process.argv[2])
   }
   if(!Array.isArray(x))continue;
   const [at,id]=x,d=Math.floor((at-1)/c.day);
+  if(tag==='JOB')note(id,'job/'+x[5]);
+  if(tag==='HARVEST')note(id,'draw/'+x[3]);
   const r=daily[d]??={d,asks:0,villageAsks:0,bids:0,traded:0,toTown:0,cut:0,proven:0,old:0,mixed:0,observed:{},offered:0,accepted:0};
   if(tag==='TERMS'&&!rural(id)){
     for(const [key,maker,buyer] of x[2]){
@@ -72,6 +80,13 @@ for await(const line of createInterface({input:createReadStream(process.argv[2])
   }
   if(tag==='EXCHANGE'){
     const [,,op,,peer,give,q,want,n]=x;
+    if(op==='offer.post')note(id,'post/'+give+'/'+want);
+    if(op==='offer.accept'){
+      note(peer,'sold/'+give+'/'+want);
+      note(id,'sold/'+want+'/'+give);
+      if(c.items[give]?.medium)note(id,'earned');
+      if(c.items[want]?.medium)note(peer,'earned');
+    }
     if((op==='offer.post'||op==='offer.accept')&&(give===food||want===food)){
       const k=[op,give,want].join('/');
       pairings.set(k,(pairings.get(k)??0)+1);
@@ -93,6 +108,7 @@ for await(const line of createInterface({input:createReadStream(process.argv[2])
   }
 }
 const pure=JSON.parse(readFileSync(process.argv[3],'utf8').trim().split('\n').at(-1));
+await livelihood(c,activity,deaths,food);
 assert.equal(ending.digest,pure.digest);
 console.log('FLOW-DIGEST',ending.digest);
 console.log('LEGS',JSON.stringify(Object.fromEntries(pairings)));

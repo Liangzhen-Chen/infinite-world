@@ -164,10 +164,12 @@ impl crate::game::Game {
             Some(_)=>"other",
             None=>{m.idle+=1;"idle"}
         };
-        if let Some(log)=&mut m.trace{
+        if m.trace.is_some()||m.flow{
             if let Some(job)=a.recall.job{
                 eprintln!("JOB {}",serde_json::json!([minute,id,a.site(),op,job.seq,c.products.name(job.want),job.expires]));
             }
+        }
+        if let Some(log)=&mut m.trace{
             let orders:Vec<_>=a.recall.orders.iter().filter(|(_,_,t)|t.fresh(&c.parameters,minute))
                 .map(|(g,_,_)|c.products.name(*g)).collect();
             log.push(serde_json::json!([minute,id,a.site(),op,a.activity().as_ref().map(|x|x.due).or(a.alarm_time()),posted,orders]));
