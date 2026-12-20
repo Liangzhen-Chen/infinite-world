@@ -3,6 +3,42 @@ use super::*;
 use crate::day0::{Day0,rule};
 use serde_json::json;
 use std::{fs,path::Path};
+impl Game{
+    // 只用碎罐后存档的副本。收起随身的钱，从原料堆取一件，分别核实留用与可支付两条路径。
+    pub(crate) fn check_replacement_offer(mut self,c:&County,id:&str){
+        use crate::ledger::Leg;
+        let a=&self.actors()[id];
+        let (good,_)=a.recall.wants[0];
+        let product=c.products.name(good);
+        let market=c.geo.name(a.recall.market.unwrap()).to_owned();
+        let raw=c.sources.values().flatten().find(|x|!x.vessel&&c.items[&x.product].trade&&
+            c.items[&x.product].supply[&a.body.species].is_empty()&&self.ledger().reserves()[&x.unit][&x.stock]>0).unwrap();
+        let pay=c.products.id[&raw.product];
+        let mut moves:Vec<_>=self.ledger().held(id).filter(|(_,l)|l.place.is_none()&&l.good.is_some_and(|g|c.products.medium[g.0]))
+            .map(|(k,l)|Leg{from:Source::Lot(id.into(),k.clone()),resource:l.resource.clone(),qty:l.qty,to:Some((id.into(),Some(a.site().clone())))}).collect();
+        moves.push(Leg{from:Source::Field(raw.unit.clone(),raw.stock.clone()),resource:raw.product.clone(),qty:1,to:Some((id.into(),None))});
+        self.post(c,&moves).unwrap();
+        let a=&self.actors()[id];
+        let (dt,landing)=c.walk(a.site(),a.pos(),&market,self.minute,self.ledger().speed(c,id,&a.body)).unwrap();
+        let end=self.minute+dt.max(1);
+        self.begin(c,id,Action::Walk{place:market,landing},end).unwrap();
+        self.advance(c,end,Some(id)).unwrap();
+        let b=self.projected(c,id).unwrap();
+        assert_eq!(b.lacks(good),1);
+        let mut protected=work::Intent::default();
+        b.missing_goods(&mut protected,&[(pay,1)]);
+        assert!(!protected.listings.iter().any(|(_,s)|s.want==product));
+        let mut intent=work::Intent::default();
+        b.missing_goods(&mut intent,&[]);
+        self.reconcile_after(c,id,intent.listings,None,false).unwrap();
+        let offer=self.offers().values().find(|o|o.maker==id&&o.want==product).unwrap();
+        assert_eq!((&offer.give,offer.qty,offer.want_qty),(&raw.product,1,1));
+        self.reconcile_after(c,id,protected.listings,None,false).unwrap();
+        assert!(self.offers().values().all(|o|o.maker!=id||o.want!=product));
+        self.verify_invariants(c).unwrap();
+        println!("RUST-BARTER {id} {} {product}",raw.product);
+    }
+}
 
 fn open()->(County,Game,Day0){
     let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();

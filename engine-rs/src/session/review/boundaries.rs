@@ -1,6 +1,6 @@
 use super::*;
 use crate::ledger::INVALID;
-
+    s.restore(&s.encode(&s.game,0).unwrap()).unwrap().check_replacement_offer(c,&id);
 #[test]
 fn every_origin_opens_with_its_skills_and_menu(){
     let mut s=session();

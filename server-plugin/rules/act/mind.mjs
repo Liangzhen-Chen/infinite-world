@@ -40,7 +40,7 @@ import { placeChainOf, placeOf } from '../place/zone.mjs';
 import { atHand, atOwnHome, withinReach } from '../place/reach.mjs';
 import { ASPECT, VIA, forgetAspect, learn, recall, recallAll, textsOf, witness } from '../social/knowing.mjs';
 import { controlledByPlayer } from '../social/control.mjs';
-import { believedDraws, goodsKnownAt, homeKnown, homePlaceOf, knownSupplies, marketBelief, memoriesOf, perceive, supplies } from '../social/observer.mjs';
+import { believedDraws, offersStanding, goodsKnownAt, homeKnown, homePlaceOf, knownSupplies, marketBelief, memoriesOf, perceive, supplies } from '../social/observer.mjs';
 import { resourceOfItem } from '../social/outfit.mjs';
 import { materialNeeds, canGather, canSupply, hasCraft, jobOf, jobRecord, jobStands, jobUses, ordersSeen, pickDirection, pickingInPlace, putDirection, supplyStep, workStep } from './work-mind.mjs';
 import { drawHere, drawPointsAt, drawnAt, drawnRoom, vesselContents, vesselHolds, vesselOf } from '../place/resource-field.mjs';
@@ -398,7 +398,14 @@ function decideOnce(engine, state, id, at, bank) {
   const sell = () => sellTrip(engine, state, id, at, market, orders, courses, known, taps);
   // 开集且付得起时，先给原料求购一次在场成交的机会。散集仍未买到就自己备料。
   const waiting = closes !== null && hasMedium(engine, state, id) && lacksHere.some((l) => materials.has(physicalItemOf(engine, l.resource)));
-  const supply = earning && !waiting ? supplyStep(engine, state, id, orders, courses) : null;
+  // 同场有人正要手里的货，先留在摊上交割，不为另一张备货单离场。
+  const serving = atMarket && closes !== null && Object.keys(orders).length > 0 && offersStanding(engine, state, id, at).some((o) => {
+    const r = o.want.resource;
+    return !isMedium(engine, r) && accountsOf(engine, state, id).some((a) => a.resource === r && a.balance >= o.want.qty
+      && isSpendable(engine, a.purpose) && !isPiece(engine, a.account) && lotSpot(engine, state, a.account) === null)
+      && (pantryOf(engine, state, id, at).spare(r) || goodsSpare(engine, state, id, r, courses)) >= o.want.qty;
+  });
+  const supply = earning && !waiting && !serving ? supplyStep(engine, state, id, orders, courses) : null;
   const errand = (earning
     ? (supply && safe(supply) ? supply : null) ?? sell() ?? buyTrip(engine, state, id, at, market, toBuy, courses, lacks, known, taps) ?? craftVisit(engine, state, id, at, market, orders, courses, known, taps, broke)
     : broke ? sell() : buyTrip(engine, state, id, at, market, toBuy, courses, [], known, taps))

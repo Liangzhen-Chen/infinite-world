@@ -472,7 +472,9 @@ function allowance(engine, state, id, at, courses, c, own, piece, pay, known) {
   const w = pay.balance;
   const q = ceilDiv(c.s, piece);
   const n = piecesToLast(engine, state, id, c, piece);
-  const purse = deadly(courses, c) ? w : weightedShare(engine, state, id, at, courses, own, n, parseAccount(engine, pay.account).resource, w, known);
+  // 实物出价只动预先扣除自用边际的余量，不再拿它给整篮必需品标价。
+  const medium = parseAccount(engine, pay.account).resource;
+  const purse = deadly(courses, c) || !isMedium(engine, medium) ? w : weightedShare(engine, state, id, at, courses, own, n, medium, w, known);
   // 一枚钱换几件向下取整：多要一件，按比例的上限就会进位成两枚。
   // 一枚钱换多件的那部分（一次备够全户撑过安全边际的量）先扣掉全户现有的与同户别人开着的求购量，免得同户几个人各买一整户的量。
   // 阶段性简化（总纲 1.3.3）：盐是开局零成本存货，没有耗材成本与机会成本，卖方保留价只能跟成交均价走，盐价随买方件数跌到约 9 铜/kg（#121 约 24）；

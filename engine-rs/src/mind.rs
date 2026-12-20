@@ -308,7 +308,12 @@ impl Belief<'_>{
                 intent.drop_job=true;
                 let waiting=close.is_some()&&self.has_money()&&materials.iter().any(|(g,_)|
                     intent.listings.iter().any(|(_,s)|s.want==self.products.name(*g)));
-                if !waiting{
+                // 眼前有人收手里的货，不为备别的货中途离场。
+                let serving=at_market&&close.is_some()&&!self.recall.orders.is_empty()&&v.offers.iter().any(|o|
+                    !o.mine&&!o.reply&&!o.busy&&!o.goods.wants_money&&
+                    v.lots.iter().any(|(_,l)|l.owner==v.id&&l.place.is_none()&&l.spendable&&l.loose&&l.good==Some(o.goods.want)&&l.qty>=o.want_qty.into())
+                    &&self.surplus(o.want)>=o.want_qty.into());
+                if !waiting&&!serving{
                     if let Some(step)=self.supply().filter(safe){return Some(step);}
                 }
             }

@@ -31,6 +31,8 @@ const fields=Object.values(c.sources).flat().filter(r=>r.product==='res_oats');
 const stocks=()=>Object.fromEntries(fields.map(r=>[r.unit,Number(stockTakeAvailable(e,s,{unit:r.unit,stockResource:takePairOfMaterial(e,r.stock).stockResource,product:r.product}))]));
 const take=stockTakeRule(e);
 let seq=0,sold=0,received=0,harvest=0,delivered=0;
+const livelihood=new Map(residents.map(id=>[id,{income:0,barter:0,harvest:0}]));
+const products=new Map();
 // 两条路径分别实跑。离线比较按人和分钟归并，不能用逐行错位来判分歧。
 const lines=file=>createInterface({input:createReadStream(file)});
 const key=(at,id)=>at+' '+id;
@@ -66,7 +68,12 @@ const difference=(at,id,actual,more={})=>{
 // 与 frozen-cloud 同一调度委托。只记录决定，不替换任何规则或交易。
 const watched={...e,advance:(...args)=>advance(watched,...args),agenda:{...e.agenda,decide(state,id,at){
   const before=state.tradeOffers?.next??0;
-  const result=e.agenda.decide(state,id,at);
+  let result;
+  try{result=e.agenda.decide(state,id,at);}
+  catch(error){
+    console.error('JS-DECISION-ERROR',at,id,placeOf(e,state,id),error);
+    throw error;
+  }
   const a=activityOf(e,state,id);
   const orders=recallAll(e,state,id,ASPECT.orders,at).flatMap(x=>Object.keys(x.fact.v));
   const offers=state.tradeOffers;
@@ -119,6 +126,7 @@ for(let day=1;day<=140;day++){
     if(verb===take.reason&&units.has(p.refs?.unit)&&kinds[p.refs.holder]){
       for(const l of p.legs)if(l.source===take.source&&l.resource==='res_oats'){
         harvest+=Number(l.qty);
+        if(livelihood.has(p.refs.holder))livelihood.get(p.refs.holder).harvest+=Number(l.qty);
         console.log('HARVEST',day,p.refs.holder,p.refs.unit,l.qty);
       }
     }
@@ -133,6 +141,15 @@ for(let day=1;day<=140;day++){
   for(const r of tradeRecords(e,s)){
     if(r.seq<seq)continue;
     assert.equal(r.seq,seq++);
+    const exchange=r.legs.every(l=>!c.items[l.resource]?.medium);
+    const key=r.legs.map(l=>l.resource).sort().join('/');
+    products.set(key,(products.get(key)??0)+1);
+    for(const id of r.parties){
+      if(!livelihood.has(id))continue;
+      const row=livelihood.get(id);
+      if(exchange)row.barter++;
+      for(const l of r.legs)if(l.giver!==id&&c.items[l.resource]?.medium)row.income+=Number(l.qty);
+    }
     for(const l of r.legs)if(l.resource==='res_oats'){
       if(!sold)console.log('JS-FIRST-SALE',encode(r));
       sold+=l.qty;
@@ -150,5 +167,11 @@ for(let day=1;day<=140;day++){
     console.log(JSON.stringify({day,live:residents.filter(id=>!dead(g,id)).length,losses,causes,sold,received,harvest,delivered,stocks:stocks()}));
   }
 }
+for(const [kind,ids] of Map.groupBy(residents,id=>kinds[id]+'/'+(deaths.has(id)?'lost':'alive'))){
+  const totals={people:ids.length};
+  for(const key of ['income','barter','harvest'])totals[key]=ids.filter(id=>livelihood.get(id)[key]>0).length;
+  console.log('JS-LIVELIHOOD',kind,JSON.stringify(totals));
+}
+console.log('JS-PAIRS',JSON.stringify(Object.fromEntries(products)));
 console.log('DEATH-COMPARE',JSON.stringify({rust:estates.size,js:deaths.size,
   onlyRust:[...estates].filter(([id])=>!deaths.has(id)),onlyJS:[...deaths].filter(id=>!estates.has(id))}));
