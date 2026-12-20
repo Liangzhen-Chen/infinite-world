@@ -27,7 +27,7 @@ import {pickDirection,putDirection,workStep} from '../../server-plugin/rules/act
 import {resolveIntent} from '../../server-plugin/rules/act/resolve.mjs';
 import {c,opening} from './browser.mjs';
 
-// 开局住处抽真实家户，区分可补给的散货、容器和普通非食物。只对交付当刻在场的空闲家人排决策。
+// 开局住处抽真实家户，区分可补给的散货、容器和普通非食物。只在交付成功时通知开工时在场且仍空闲的家人。
 async function checkDeliveries(){
   const g=await init(Router());
   const {engine:e,state:s}=g;
@@ -84,6 +84,8 @@ const lodge=opening.slots.lodge.indexOf(c.homes[opening.slots.place[0]][0]);
 const ok=r=>assert.equal(r.ok,true,JSON.stringify(r,(_,v)=>typeof v==='bigint'?String(v):v));
 ok(js.act({act:opening.act,slots:{species:0,origin:0,place:0,lodge}}));
 const tx=f=>ok(runTransaction(e,s,f));
+// 分趟制作会得到练习经验。技能对照与 Rust 一样从开局读取，独立于后续订单。
+const skillState=structuredClone(s);
 await checkDeliveries();
 const {seller,buyer,recipe,home,want,coin,qty:payment}=JSON.parse(readFileSync('target/day0/order.json'));
 const cost=(id,name,n)=>craftCost(e,name,skillValue(e,s,id,c.recipes[name].skill).value,n);
@@ -203,6 +205,8 @@ console.log('JS-ORDER',recipe,JSON.stringify(split),'short deadline refused, pai
 // 选初始有技能的同一人，逐条跨过真实表的每道状态阈值，再解除该状态。
 const skills=[];
 for(const skill of Object.keys(c.learning.skills)){
+  const s=skillState;
+  const tx=f=>ok(runTransaction(e,s,f));
   const entry=Object.entries(c.residents).filter(([,r])=>r.body.skills[skill]?.stored>0)
     .sort((a,b)=>b[1].body.skills[skill].stored-a[1].body.skills[skill].stored)[0];
   // 即使开局没人练过这门技能，零分也必须逐档核对折算前的能力系数。
