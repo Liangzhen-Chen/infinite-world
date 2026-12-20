@@ -70,7 +70,7 @@ impl Game {
                             if ok {
                                 goods.push(l.resource.clone());
                                 keys.push((l.owner.clone(),(*k).clone()));
-                                notes.push(json!({"qty":l.qty.to_string(),"durability":null,"carried":hand,
+                                notes.push(json!({"qty":l.qty.to_string(),"durability":l.wear.map(|(left,_)|left as f64/c.scale as f64),"carried":hand,
                                     "supplies":item.supply.get(&v.body.species).map(|s|s.keys().collect::<Vec<_>>()).unwrap_or_default()}));
                             }
                         }
@@ -122,7 +122,7 @@ impl Game {
                             let pin=if held>0{Some("held")}else if v.offers.iter().any(|o|!o.mine&&o.give==*name){
                                 Some("offered")
                             }else{None};
-                            notes.push(json!({"qty":held.to_string(),"durability":null,"pin":pin}));
+                            notes.push(json!({"qty":held.to_string(),"durability":l.wear.map(|(left,_)|left as f64/c.scale as f64),"pin":pin}));
                             choices.push(name.clone());
                         }
                         r["notes"]["want"]=Value::Array(notes);

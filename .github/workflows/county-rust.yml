@@ -23,6 +23,38 @@ permissions:
   contents: read
 
 jobs:
+  grain:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: engine-rs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --prefix ..
+      - run: node offline/day0.mjs
+      - run: node offline/grain.mjs
+  sample:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: engine-rs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --prefix ..
+      - run: node offline/day0.mjs & bake=$!; cargo build --release --locked && wait "$bake"
+        shell: bash
+      - run: |
+          lscpu
+          node offline/parity.mjs
+          IF_ENGINE=rust COUNTY_HARVEST=target/day0/parity.json node offline/cloud.mjs --days 140 2>&1 | tee "$RUNNER_TEMP/140.log"
+          IF_ENGINE=rust COUNTY_PROFILE=1 node offline/cloud.mjs --days 140 2>&1 | tee "$RUNNER_TEMP/profile.log"
+        shell: bash
   browser:
     if: github.event_name == 'workflow_dispatch' && inputs.capture_browser
     runs-on: ubuntu-latest

@@ -41,6 +41,8 @@ try{
       if(first)for(const day of [first-1,first,first+1])sampleDays.add(day);
     }
   }
+  const replayDay=Math.min(...sampleDays);
+  if(process.env.COUNTY_HARVEST)for(const i of [30,90])sampleDays.add(i);
   let minute=c.at;
   const elapsedDays=[];
   async function advance(minutes,phase){
@@ -66,7 +68,7 @@ try{
     if(sampleDays.has(i)){
       await act({save:'save',saveSlot:0});
       census(read(),i);
-      if(i===Math.min(...sampleDays))await act({save:'save',saveSlot:1});
+      if(i===replayDay)await act({save:'save',saveSlot:1});
     }
   }
   assert.equal(minute,calendar?(days+1)*c.day:c.at+days*c.day);
@@ -156,6 +158,6 @@ function census(state,day){
     plot.points.push(point);
   }
   log({census:day,live:live.length,lost:deaths.length,active:active.length,busy:active.filter(([,a])=>a.activity!==null).length,
-    scheduled:active.filter(([,a])=>a.wake!==null).length,firstDeath:deaths[0],lastDeath:deaths.at(-1),symptoms,initial,remaining,food,restricted,source});
+    scheduled:active.filter(([,a])=>a.wake!==null).length,causes,firstDeath:deaths[0],lastDeath:deaths.at(-1),symptoms,initial,remaining,food,restricted,source});
   return {live:live.length,lost:deaths.length,causes};
 }
