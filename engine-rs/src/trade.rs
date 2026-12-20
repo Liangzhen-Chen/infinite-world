@@ -3,8 +3,9 @@ use serde::Serialize;
 use crate::index::{Person,Population,Good};
 use std::collections::{BTreeMap,BTreeSet};
 
+use crate::wire::MAX_SAFE;
+
 // wire-v1 的正安全整数范围。议价的中间积仍用 i128，只有最终报价才能下转换。
-const MAX_SAFE:i64=(1i64<<53)-1;
 pub(crate) fn quantity(value:i128)->Option<i64>{
     i64::try_from(value).ok().filter(|q|(1..=MAX_SAFE).contains(q))
 }

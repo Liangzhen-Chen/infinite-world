@@ -2,6 +2,10 @@ use super::{Belief,Plan,Selection,Need,UNIT,ratio};
 use crate::{trade::{Listing,Quote,quantity},memory::Order};
 
 fn ceil(x:i128,y:i128)->i128{(x+y-1)/y}
+
+// 只在本轮感知里按支付物和交付物合并最低公开单价，保留同价时第一张单的分子分母。
+pub(super) type Prices<'a>=std::collections::BTreeMap<(&'a str,&'a str),(i128,i128)>;
+
 pub(super) fn bid_total(wallet:i128,qty:i128,need:i128,reference:Option<i128>,severity:i64)->i128{
     let cap=wallet.min(ceil(wallet*qty,need));
     let low=cap.min(reference.unwrap_or(1)).max(1);
@@ -130,12 +134,22 @@ impl Belief<'_>{
         age<self.parameters.history&&age<=self.parameters.stability
     }
 
+    fn public_price(&self,good:&str,coin:&str)->Option<(i128,i128)>{
+        if self.view.offers.is_empty(){return None;}
+        self.prices.get_or_init(||{
+            let mut prices=Prices::new();
+            for o in self.view.offers.iter().filter(|o|!o.mine&&!o.reply&&!o.busy){
+                let (p,q)=(o.want_qty as i128,o.qty as i128);
+                let old=prices.entry((o.give,o.want)).or_insert((p,q));
+                if p*old.1<q*old.0{*old=(p,q);}
+            }
+            prices
+        }).get(&(good,coin)).copied()
+    }
+
     fn reference(&self,good:&str,coin:&str)->Option<(i128,i128)>{
         self.recall.deals.iter().rev().find(|d|d.item==good&&d.currency==coin&&self.recent(d))
-            .map(|d|(d.amount as i128,d.pieces as i128)).or_else(||
-                self.view.offers.iter().filter(|o|!o.mine&&!o.reply&&!o.busy&&o.give==good&&o.want==coin)
-                    .map(|o|(o.want_qty as i128,o.qty as i128))
-                    .min_by(|(a,b),(x,y)|(a*y).cmp(&(b*x))))
+            .map(|d|(d.amount as i128,d.pieces as i128)).or_else(||self.public_price(good,coin))
     }
 
     pub(super) fn worth(&self,coin:Option<crate::index::Good>,a:Order,x:i64,b:Order,y:i64)->std::cmp::Ordering{
@@ -261,8 +275,8 @@ impl Belief<'_>{
             let age=if seller{(v.minute-t)/self.day}else{0};
             ceil(qty*money,units*(1+age) as i128)
         });
-        v.offers.iter().filter(|o|!o.mine && !o.reply && !o.busy && o.give==good && o.want==coin)
-            .map(|o|ceil(o.want_qty as i128*qty,o.qty.into())).chain(mine).min()
+        // 对正数量先取最低单价再整笔向上取整，与每单取整后取最低值相同。
+        self.public_price(good,coin).map(|(p,q)|ceil(p*qty,q)).into_iter().chain(mine).min()
     }
 
     fn concede(&self,o:&Quote<'_>,pressure:i64)->i64{
@@ -436,4 +450,48 @@ impl Belief<'_>{
         }
         answer
     }
+}
+
+#[test]
+fn seller_does_not_wrap_a_scaled_counteroffer(){
+    use crate::{day0::Day0,data::{County,Direction},game::{Game,Action}};
+    use std::path::Path;
+    let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+    let c=County::take(&mut day).unwrap();
+    let sample:serde_json::Value=serde_json::from_slice(&std::fs::read("target/day0/order.json").unwrap()).unwrap();
+    let buyer=sample["buyer"].as_str().unwrap();
+    let seller=sample["seller"].as_str().unwrap();
+    let coin=sample["coin"].as_str().unwrap();
+    let max=(1i64<<53)-1;
+    let large=i64::MAX/max+1;
+    let mut game=Game::new(&c);
+    game.resident_start(&c,[buyer.to_owned(),seller.to_owned()].into_iter().collect()).unwrap();
+    let (key,lot)=game.local_goods(&c,seller).lots.into_iter().find(|(_,l)|l.place.is_some()&&l.loose&&
+        l.qty>i128::from(large*2)&&c.items.get(&l.resource).is_some_and(|i|i.trade&&!i.medium)).unwrap();
+    let (owner,key,good)=(lot.owner.clone(),key.clone(),lot.resource.clone());
+    for (id,qty) in [(seller,large*2),(buyer,1)]{
+        let end=game.minute+c.parameters.stow_minutes;
+        game.begin(&c,id,Action::Stow{direction:Direction::Pick,owner:owner.clone(),key:key.clone(),qty,to:None},end).unwrap();
+        game.advance(&c,end,Some(id)).unwrap();
+    }
+    let post=|g:&mut Game,give:&str,want:&str,qty:i64|{
+        let mut s=Selection::default();
+        s.lot=Some((buyer.into(),g.payment(buyer,give,1).unwrap()));
+        s.targets.insert("want".into(),want.into());
+        s.numbers.extend([("qty".into(),1),("wantQty".into(),qty),("minutes".into(),c.parameters.expiry)]);
+        g.trade(&c,buyer,"offer.post",&s).unwrap();
+    };
+    post(&mut game,&good,coin,max);
+    // 同一现场用实际卖价折算。先越过安全整数，再越过 i64，最后校验边界内还价仍可提交。
+    for qty in [2,large,large*2,1]{
+        post(&mut game,coin,&good,qty);
+        let b=game.projected(&c,seller).unwrap();
+        assert_eq!(b.prior(&good,coin,qty.into(),true),Some(i128::from(max)*i128::from(qty)));
+        let reply=b.sell(Some((false,0)));
+        if qty>1{assert!(reply.is_none());continue;}
+        let Some(Plan::Negotiate("offer.counter",s))=reply else{panic!("missing safe counter")};
+        assert_eq!(s.numbers["wantQty"],max);
+        game.trade(&c,seller,"offer.counter",&s).unwrap();
+    }
+    game.verify_invariants(&c).unwrap();
 }

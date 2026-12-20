@@ -204,18 +204,25 @@ test('.github/workflows/ci.yml：所有 test:e2e 分流均须成功，分别由 
   const routes = new Map([['pr-e2e', 'main'], ['e2e', 'full']]);
   for (const id of routes.keys()) assert.ok(e2eJobs.some((j) => j.name === id), id + ' 未跑 test:e2e');
   for (const j of e2eJobs) {
+    assert.ok(j.lines.some((l) => /^\s*-\s+run:\s+npm run test:e2e\s*$/.test(l)), j.name + ' 须直接执行 test:e2e');
     assert.ok(!j.lines.some((l) => /continue-on-error/.test(l)), `跑 test:e2e 的 job「${j.name}」不得带 continue-on-error`);
     const name = routes.get(j.name);
     const gate = jobs.find((g) => (g.lines.find((l) => /^    name:/.test(l))?.slice(9).trim() ?? g.name) === name);
     assert.ok(gate, j.name + ' 缺少聚合门禁');
     const needs = gate.lines.find((l) => /^    needs:/.test(l))?.match(/\[([^\]]*)\]/)?.[1].split(',').map((k) => k.trim());
     assert.ok(needs?.includes(j.name), name + ' 必须直接依赖 ' + j.name);
-    const body = gate.lines.join('\n');
+    const body = gate.lines.filter((l) => !l.trimStart().startsWith('#')).join('\n');
     assert.doesNotMatch(body, /continue-on-error/);
-    assert.match(body, /if ! jq -e [\s\S]*?<<< "\$NEEDS" > \/dev\/null; then\s+echo [^\n]+\s+exit 1/);
-    assert.match(body, name === 'main'
-      ? /and\s+\(\.\["pr-e2e"\]\.result == \(if \$run_tests == "false" then "skipped" else "success" end\)\)/
-      : /and all\(\.\[\]; \.result == "success"\)/);
+    assert.match(body, /NEEDS:\s+\$\{\{\s*toJSON\(needs\)\s*\}\}/);
+    const guard = /if ! jq -e (?:--arg run_tests "\$RUN_TESTS" )?'([^']+)' <<< "\$NEEDS" > \/dev\/null; then\s+echo [^\n]+\s+exit 1\s+fi/.exec(body);
+    assert.ok(guard, name + ' 须在依赖检查失败时退出');
+    const condition = guard[1].trim().replace(/\s+/g, ' ');
+    if (name === 'main') {
+      assert.match(body, /RUN_TESTS:\s+\$\{\{\s*needs\.route\.outputs\.run_tests\s*\}\}/);
+      assert.equal(condition, '.route.result == "success" and .checks.result == "success" and (.["pr-e2e"].result == (if $run_tests == "false" then "skipped" else "success" end))');
+    } else {
+      assert.equal(condition, 'length > 0 and all(.[]; .result == "success")');
+    }
   }
 });
 

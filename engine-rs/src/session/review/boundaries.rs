@@ -59,7 +59,9 @@ fn menu_renewal_extends_the_original_deadline(){
     let ex=order();
     let buyer=ex["buyer"].as_str().unwrap();
     start(&mut s,&[buyer]);
-    let post=bid(&s,buyer,ex["coin"].as_str().unwrap(),ex["want"].as_str().unwrap());
+    let mut post=bid(&s,buyer,ex["coin"].as_str().unwrap(),ex["want"].as_str().unwrap());
+    // 使其他居民无法在到期前完成交割，单独观察时钟和索引。
+    post.numbers.insert("wantQty".into(),s.data.actions[&op(&s.data,"offer.post")]["slots"]["wantQty"]["max"].as_i64().unwrap());
     s.game.trade(&s.data,buyer,"offer.post",&post).unwrap();
     let key=s.game.offers().keys().next().unwrap().clone();
     let act=op(&s.data,"offer.renew");
@@ -85,7 +87,13 @@ fn menu_renewal_extends_the_original_deadline(){
         assert_eq!(s.game.offers()[&key].expires,prior);
     }
     s.game.verify_invariants(&s.data).unwrap();
-    assert_eq!(s.restore(&s.encode(&s.game,0).unwrap()).unwrap().offers()[&key].expires,prior);
+    let mut restored=s.restore(&s.encode(&s.game,0).unwrap()).unwrap();
+    assert_eq!(restored.offers()[&key].expires,prior);
+    restored.advance(&s.data,prior-1,None).unwrap();
+    assert_eq!(restored.offers()[&key].expires-restored.minute,1);
+    restored.advance(&s.data,prior,None).unwrap();
+    assert!(!restored.offers().contains_key(&key));
+    restored.verify_invariants(&s.data).unwrap();
 }
 
 #[test]
@@ -185,12 +193,14 @@ fn hearing_a_counter_settles_the_meal_before_saving_shared_work(){
     let plan=s.game.craft_plan(&s.data,maker,recipe,1,now,None).unwrap();
     s.game.begin(&s.data,maker,Action::Craft{recipe:recipe.into(),batches:1,skill:plan.skill},now+plan.minutes).unwrap();
     let before=s.encode(&s.game,0).unwrap();
-    // 保留同一开工快照，独立验证缺料时写盘与恢复都拒绝。
-    let original=s.data.recipes.remove(recipe).unwrap();
+    // 模拟过账后遗漏中断的旧故障。守恒仍成立，缺掉的一份原料足以使写盘和恢复都拒绝。
+    let (holder,key)=menu.keys[&ingest][slot].clone();
+    s.game.post(&s.data,&[crate::ledger::Leg{from:crate::ledger::Source::Lot(holder,key),
+        resource:resource.clone(),qty:1,to:None}]).unwrap();
+    assert_eq!(s.game.craft_inputs(&s.data,maker,&s.data.recipes[recipe],1).err(),Some("why_missing_input"));
     assert!(s.game.verify_invariants(&s.data).is_err());
     assert_eq!(s.storage("menu",&json!({"payload":"act","save":"save","saveSlot":0})),Err(CORRUPT));
-    assert_eq!(s.restore(&before).err(),Some(CORRUPT));
-    s.data.recipes.insert(recipe.into(),original);
+    assert_eq!(s.restore(&s.encode(&s.game,0).unwrap()).err(),Some(CORRUPT));
     for reason in ["why_missing_input","why_piece_input"]{
         // 当前配方没有逐件原料。隔离本次试验，把同一户取来的实物列为散料之后的候选。
         if reason=="why_piece_input"{

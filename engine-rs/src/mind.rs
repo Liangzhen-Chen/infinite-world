@@ -25,6 +25,7 @@ struct Belief<'a>{
     // 只在同一份感知里复用每项需要的日用量和储备差。重做感知时全部丢弃。
     daily:Vec<i64>,
     margins:std::cell::OnceCell<Vec<std::cell::OnceCell<i128>>>,
+    prices:std::cell::OnceCell<exchange::Prices<'a>>,
     pantry:Vec<(crate::index::Good,i128)>,
     scale:i64,
     tools:&'a [String],
@@ -413,7 +414,7 @@ impl Game{
         let town=c.geo.town[a.home.as_ref().and_then(|s|c.geo.by_name.get(s)).copied().unwrap_or(a.location()).0];
         let local_town=c.geo.town[a.location().0];
         let nutrition=c.products.supply.get(&v.body.species).map_or(&[][..],Vec::as_slice);
-        Ok(Belief{view:v,daily,margins:Default::default(),filled,local_town,kin,pantry,products:&c.products,nutrition,payer,
+        Ok(Belief{view:v,daily,margins:Default::default(),prices:Default::default(),filled,local_town,kin,pantry,products:&c.products,nutrition,payer,
             focus:self.metrics.focus.contains(id),
             scale:c.scale,recipes:&c.recipes,craft,tools:&c.geo.tools[a.location().0],town,picking,recall:&a.recall,
             location:a.location(),room,memories:&a.trials,items:&c.items,parameters:&c.parameters,day:c.day,
