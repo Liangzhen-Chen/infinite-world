@@ -54,6 +54,8 @@ pub struct Counts {
     #[serde(skip)]
     pub trace:Option<Vec<serde_json::Value>>,
     #[serde(skip)]
+    pub flow:bool,
+    #[serde(skip)]
     pub focus:std::collections::BTreeSet<String>,
 }
 

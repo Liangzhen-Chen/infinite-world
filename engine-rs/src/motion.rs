@@ -76,7 +76,9 @@ impl Body {
 impl Motion {
     pub fn load(self,points:&[[i64;2]],scale:i64,mass:i128)->(i64,i64){
         let load=if self.capacity>0{
-            (mass*scale as i128/self.capacity as i128).min(i64::MAX as i128) as i64
+            let scaled=mass*scale as i128;
+            if let Ok(n)=i64::try_from(scaled){n/self.capacity}
+            else{(scaled/self.capacity as i128).min(i64::MAX as i128) as i64}
         }else{points.last().expect("load curve")[0]};
         (load,curve(points,load))
     }

@@ -134,11 +134,21 @@ function census(state,day){
     }
   }
   const food={},remaining={},initial={},restricted={};
+  const classes={};
+  const owners=new Map();
+  for(const [id,a] of live){
+    const kind=c.residents[id].settlement;
+    owners.set(id,kind+'-personal');
+    for(const h of a.body.household)owners.set(h,kind+'-family');
+  }
   for(const l of c.inventory)if(l.spendable&&foods.has(l.resource))initial[l.resource]=(initial[l.resource]??0)+Number(l.qty);
   for(const [owner,row] of Object.entries(state.ledger.goods)){
     for(const l of Object.values(row)){
       if(!foods.has(l.resource))continue;
       const site=l.place??state.actors[owner]?.site??owner;
+      const classification=l.spendable?(owners.get(owner)??(state.abandoned.includes(owner)?'abandoned':'other')):l.purpose;
+      const group=classes[l.resource]??={};
+      group[classification]=(group[classification]??0)+Number(l.qty);
       if(!l.spendable){
         const locked=restricted[l.resource]??={};
         const row=locked[l.purpose]??={};
@@ -163,6 +173,7 @@ function census(state,day){
     const totals=byKind[kind]??={live:0,lost:0};
     totals[a.lost?'lost':'live']++;
   }
+  log({stocksAtDay:day,classes});
   log({census:day,byKind,live:live.length,lost:deaths.length,active:active.length,busy:active.filter(([,a])=>a.activity!==null).length,
     scheduled:active.filter(([,a])=>a.wake!==null).length,causes,firstDeath:deaths[0],lastDeath:deaths.at(-1),symptoms,initial,remaining,food,restricted,source});
   return {live:live.length,lost:deaths.length,causes};

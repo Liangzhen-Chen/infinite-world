@@ -134,8 +134,9 @@ impl Session {
                 if self.metrics{
                     self.game.metrics=Default::default();
                     self.game.metrics.peak_open=self.game.offers().len();
-                    if tracing{
-                        self.game.metrics.trace=Some(vec![]);
+                    self.game.metrics.flow=std::env::var_os("COUNTY_FLOW").is_some();
+                    if tracing{self.game.metrics.trace=Some(vec![]);}
+                    if tracing||self.game.metrics.flow{
                         if let Ok(ids)=std::env::var("COUNTY_FOCUS"){
                             self.game.metrics.focus=ids.split(',').map(str::to_owned).collect();
                         }

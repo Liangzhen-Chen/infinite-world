@@ -255,7 +255,7 @@ export async function mount(caps) {
 
   /** 记一条回复（结果码、拒收码、事件区间、推进分钟数、存档）并重画记录栏。 @param {string} op 发起的动作或操作代号 @param {any} reply */
   const record = (op, reply) => {
-    if (layout.recovery.codes.includes(reply.code)) showRecovery(reply.code);
+    if (layout.recovery.codes.includes(reply.code) && reply.stateSeq === undefined) showRecovery(reply.code);
     log.unshift({ op, ...reply });
     stage?.receipt(op,reply);
     // 只留最近的若干条（layout 记录块 keep）：长时间续跑时记录栏不无限变长。
@@ -680,7 +680,12 @@ export async function mount(caps) {
         await exclusive(async () => {
           const raw = await send('import', { slot: slot(), bytes });
           if (raw === null) return;
-          record(block.buttons.import, json(raw));
+          const result = json(raw);
+          record(block.buttons.import, result);
+          if (!recovery.hidden && result.result !== RESULT_OK) {
+            if (result.code) recovery.querySelector('p')?.replaceChildren(named('span', result.code, HINT));
+            return;
+          }
           await refresh();
         });
       };

@@ -383,8 +383,8 @@ fn local_calendar_and_terrain_match_js(){
 fn returning_tools_and_containers_does_not_wake_kin_and_notes_follow_each_piece(){
     let mut s=session();
     let ex=order();
-    let maker=ex["seller"].as_str().unwrap();
-    let peer=ex["buyer"].as_str().unwrap();
+    let maker=ex["buyer"].as_str().unwrap();
+    let peer=ex["seller"].as_str().unwrap();
     let case=oracle();
     let house=case["house"].as_str().unwrap();
     start(&mut s,&[maker,peer]);
@@ -400,9 +400,15 @@ fn returning_tools_and_containers_does_not_wake_kin_and_notes_follow_each_piece(
         assert_eq!(pick["notes"]["goods"][i]["durability"],json!(wear));
         goods.push((key.clone(),l.resource.clone(),wear,!item.fits.is_empty()));
     }
-    assert!(goods.iter().any(|g|!g.3));
+
     assert!(goods.iter().any(|a|a.3&&a.2.is_some()&&goods.iter().any(|b|b.1==a.1&&b.2!=a.2)));
     for (key,_,_,_) in &goods{stow(&mut s,maker,Direction::Pick,house,key,1);}
+    let coin=ex["coin"].as_str().unwrap();
+    let key=s.game.payment(maker,coin,1).unwrap();
+    let l=&s.game.ledger().goods()[maker][&key];
+    assert!(s.data.items[coin].medium&&s.data.items[coin].fits.is_empty());
+    goods.push((key,l.resource.clone(),None,false));
+    assert!(goods.iter().any(|g|!g.3));
     let c=&s.data;
     let menu=s.game.menu(c,&[],Some(maker));
     let mut put=Vec::new();
@@ -428,5 +434,6 @@ fn returning_tools_and_containers_does_not_wake_kin_and_notes_follow_each_piece(
         assert!(s.game.actors()[peer].activity().is_none());
         assert!(!s.game.metrics.trace.as_ref().unwrap().iter().any(|r|r[1]==peer));
     }
+    s.game.decide(c,peer).unwrap();
     s.game.verify_invariants(c).unwrap();
 }

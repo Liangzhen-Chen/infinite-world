@@ -616,6 +616,12 @@ impl Game{
                     "market":b.recall.market.map(|m|c.geo.name(m)),
                     "offers":v.offers.iter().map(|o|(o.id,o.give,o.qty,o.want,o.want_qty,o.busy,o.answerable,o.reason,o.cannot)).collect::<Vec<_>>() }));
             }
+            if self.metrics.flow{
+                // 记实际看单时的两腿拒因，不把“没成交”推断为拒单。
+                let quotes:Vec<_>=belief.view.offers.iter().filter(|o|!o.mine&&!o.reply).map(|o|
+                    (o.id,o.reason,o.cannot)).collect();
+                if !quotes.is_empty(){eprintln!("TERMS {}",serde_json::json!([self.minute,id,quotes]));}
+            }
             if self.metrics.trace.is_some(){
                 // 仅记录本次感知和自述。离家后不能从真实家户账倒填此前记忆。
                 if let Plan::Start(Action::Sleep,_)=&plan{

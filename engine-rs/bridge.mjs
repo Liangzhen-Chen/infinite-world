@@ -135,6 +135,7 @@ export async function initRust(router, saveRoot, client) {
         let result;
         try {
           const restart = route === routes.menu && method === 'snapshot' && body.panel === 'restart';
+          if (recovering) return replyCap.postReply(reply, {result:'error',code:rpc.closed?'E-ENGINE-LOST':'E-ENGINE-FAULT'});
           if (rpc.closed || (fault && restart)) {
             const create = !creation.seats && !Object.hasOwn(body,'save') && opening.includes(body.actionId ?? body.act);
             const resume = route === routes.menu && body.payload === 'act' && (body.save === 'load' || create);
@@ -144,7 +145,7 @@ export async function initRust(router, saveRoot, client) {
             result = await recover(route,body,restart);
           } else {
             result = await rpc.call(method, { route, body });
-            if (result.code === 'E-ENGINE-FAULT') fault = true;
+            if (result.code === 'E-ENGINE-FAULT' && result.stateSeq === undefined) fault = true;
             if (result.result === 'ok') fault = false;
           }
         } catch (error) {

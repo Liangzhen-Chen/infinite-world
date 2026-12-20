@@ -459,7 +459,7 @@ impl Game {
 
     pub(crate) fn post(&mut self,c:&County,legs:&[Leg])->Result<(),Refusal>{
         self.ledger.post(c,legs)?;
-        if self.metrics.trace.is_some(){
+        if self.metrics.flow{
             for l in legs{
                 if let Some((holder,None))=&l.to{
                     let balance=self.ledger.carried(holder).filter(|a|a.resource==l.resource).map(|a|a.qty).sum::<i128>();
@@ -504,7 +504,7 @@ impl Game {
     pub(crate) fn mark_lost(&mut self,c:&County,id:&str,corpse:String,reshape:Option<Reshape>,clear:bool)->Result<(),Refusal>{
         if self.actors[id].lost{return Err(DENIED);}
         self.interrupt(c,id)?;
-        if self.metrics.trace.is_some(){
+        if self.metrics.flow{
             eprintln!("ESTATE {id}");
             self.trace_balances(id);
         }

@@ -51,7 +51,10 @@ fn panic_discards_partial_payment_and_only_verified_saves_recover(){
         assert_eq!(s.dispatch(method,cmd).unwrap(),failure);
     }
     let import=|text:&str|json!({"route":"save_import","body":{"slot":0,"bytes":text}});
-    for broken in ["{}",bytes.trim_end_matches('}')]{
+    let mut wrong=s.restore(&bytes).unwrap();
+    wrong.corrupt_quantity();
+    let inconsistent=s.encode(&wrong,0).unwrap();
+    for broken in ["{}",bytes.trim_end_matches('}'),inconsistent.as_str()]{
         assert_eq!(s.dispatch("act",import(broken)).unwrap()["code"],CORRUPT);
         assert_eq!(s.fault,Some(boundary));
         assert_eq!(s.dispatch("step",step.clone()).unwrap(),failure);
