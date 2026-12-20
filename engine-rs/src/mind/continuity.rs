@@ -25,6 +25,23 @@ impl Game{
         self.advance(c,end,Some(id)).unwrap();
         let b=self.projected(c,id).unwrap();
         assert_eq!(b.lacks(good),1);
+        let provisions=|g:&Game|{
+            let mut b=g.projected(c,id).unwrap();
+            g.routes(c,id,&mut b);
+            let needs:Vec<_>=b.view.body.needs.iter().enumerate().map(|(i,n)|(i,n.severity)).collect();
+            let mut intent=work::Intent::default();
+            b.bids(&needs,&mut intent,&[]);
+            intent.listings
+        };
+        let first=provisions(&self);
+        let key=first.iter().find(|(_,s)|self.ledger().goods()[id][&s.from].resource==raw.product).unwrap().1.from.clone();
+        self.reconcile_after(c,id,first,None,false).unwrap();
+        self.recall_mut(id).stall.push((pay,1));
+        let renewed=provisions(&self);
+        assert!(renewed.iter().any(|(_,s)|s.from==key));
+        self.reconcile_after(c,id,vec![],None,false).unwrap();
+        assert!(!provisions(&self).iter().any(|(_,s)|s.from==key));
+        let b=self.projected(c,id).unwrap();
         let mut protected=work::Intent::default();
         b.missing_goods(&mut protected,&[(pay,1)]);
         assert!(!protected.listings.iter().any(|(_,s)|s.want==product));

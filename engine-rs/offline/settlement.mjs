@@ -15,7 +15,7 @@ import {c} from './browser.mjs';
 import {lotFor,post} from '../../server-plugin/rules/economy/ledger.mjs';
 import {ruleValue} from '../../server-plugin/rules/load/registry.mjs';
 import {ownedCount} from '../../server-plugin/rules/economy/surplus.mjs';
-import {seeGoods} from '../../server-plugin/rules/social/observer.mjs';
+import {knownSupplies,seeGoods} from '../../server-plugin/rules/social/observer.mjs';
 import {settleWants} from '../../server-plugin/rules/item/wear.mjs';
 
 export function settlement(js,move,cut,grain,visible){
@@ -131,8 +131,23 @@ function replacementOffer(e,s,id,want){
   tx(t=>placeSubject(e,s,id,{place:r.market},null,null,t));
   const missing=lacksOf(e,s,id);
   assert.equal(missing.find(l=>l.resource===want)?.q,1n);
+  // 在同一份现场单独核日常补给。只有一件付货，已扑空时不重复摆出，已有原单则续。
+  const courses=needCourses(e,s,id,at);
+  const known=knownSupplies(e,s,id,at);
+  const reserve=new Set(accountsOf(e,s,id).map(l=>l.resource).filter(g=>g!==raw.product));
+  const provisions=(needs,stalls)=>{
+    reconcileBids(e,s,id,at,needs,courses,known,null,[],[],false,reserve,stalls);
+    return ownOffers(e,s,id,at).find(o=>o.give.resource===raw.product);
+  };
+  const tried=[{[raw.product]:'1'}];
+  assert.equal(provisions(courses,tried),undefined);
+  const first=provisions(courses,[]);
+  assert.ok(first);
+  assert.equal(provisions(courses,tried)?.id,first.id);
+  assert.equal(provisions([],tried),undefined);
+  assert.equal(provisions(courses,tried),undefined);
   const bid=(protect,next=null)=>{
-    reconcileBids(e,s,id,at,[],needCourses(e,s,id,at),{},next,[],missing,false,protect);
+    reconcileBids(e,s,id,at,[],needCourses(e,s,id,at),{},next,[],missing,false,protect,tried);
     return ownOffers(e,s,id,at).find(o=>o.want.resource===want);
   };
   assert.equal(bid(new Set([raw.product])),undefined);

@@ -111,7 +111,10 @@ impl Belief<'_>{
                 balance=balance.min(spare-held);
                 // 只看本轮前已有的扑空。原单可续，新见所需供应可再试，缺件与生产备料另算。
                 if provisions&&balance>0&&self.stalled(g,spare)&&!v.offers.iter().any(|o|!o.reply&&
-                    (o.mine&&o.goods.give==g&&o.want==want||!o.mine&&!o.busy&&o.give==want)){return None;}
+                    (o.mine&&o.goods.give==g&&o.want==want||!o.mine&&!o.busy&&o.give==want)){
+                    if self.flow{eprintln!("STALLED-BID {}",serde_json::json!([v.minute,v.id,l.resource,want,spare]));}
+                    return None;
+                }
             }
             (balance>0).then_some((key.as_str(),l.resource.as_str(),balance,l.qty))
         }).max_by(|a,b|a.3.cmp(&b.3).then(b.0.cmp(a.0))).map(|(key,name,n,_)|(key,name,n))
