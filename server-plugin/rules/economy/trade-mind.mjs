@@ -43,14 +43,14 @@ import { believedDraws, hereDrawn, holdingsKnown, knownPlaces, knownSupplies, ma
 import { HOLDING_INPUTS } from '../social/holdings.mjs';
 import { drawInputs } from '../place/resource-field.mjs';
 import { ASPECT, VIA, mayKnow, recall, recallAll, textsOf, witness } from '../social/knowing.mjs';
-import { FAM, accountsOf, inHand, isMedium, isPiece, isSpendable, lotSpot, parseAccount, physicalItemOf, minQty, countNumber, readQty } from './ledger.mjs';
+import { FAM, accountsOf, inHand, isMedium, isPiece, isSpendable, lotSpot, parseAccount, physicalItemOf, minQty, countNumber, readQty, tradable } from './ledger.mjs';
 import { whereOf } from './trade.mjs';
 import { atHand } from '../place/reach.mjs';
 import { inputGroups, outputRows } from '../item/craft.mjs';
 import { minuteMemo, minutesPerDay } from '../time_env/calendar.mjs';
 import { bufferDays8, householdDaily, householdView, kinCourses, ownedCount, pantryOf } from './surplus.mjs';
 import { clockMinute } from '../../kernel/scheduler.mjs';
-import { tradable, postOffer, cancelOffer, renewOffer, acceptOffer, counterOffer, ownOffers, ownOffer, answeredBy, pendingCounter, lastSaid, talkBegan, talkPaused, giveLot, intoHand, defaultMinutes } from './offers.mjs';
+import { postOffer, cancelOffer, renewOffer, acceptOffer, counterOffer, ownOffers, ownOffer, answeredBy, pendingCounter, lastSaid, talkBegan, talkPaused, giveLot, intoHand, defaultMinutes } from './offers.mjs';
 
 /** @typedef {import('../act/mind.mjs').MindEngine & import('./offers.mjs').OfferEngine} TradeMindEngine */
 /** @typedef {import('../status/need.mjs').NeedCourse} Course */

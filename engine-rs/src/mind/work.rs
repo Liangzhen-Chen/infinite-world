@@ -482,7 +482,10 @@ impl<'a> Belief<'a>{
             if short<=0||self.unslowed(name,1)<1{continue;}
             let spare=self.goods_spare(key);
             if spare>0&&self.stalled(key,spare){continue;}
-            if let Some((step,_))=self.pickups(name,short,false){return Some(step);}
+            // 只取回卸下的非食用余货。家用口粮由 market_trip 另算。
+            if spare>0{
+                if let Some((step,_))=self.pickups(name,short.min(spare),false){return Some(step);}
+            }
             if let Some((k,r,s))=self.craft.iter().find(|(_,r,s)|self.possible_recipe(r,*s,Some(key))){
                 if let Some((step,_))=self.produce(k,r,*s,name,None){return Some(step);}
             }else if let Some(step)=self.gather(name,short){return Some(step);}

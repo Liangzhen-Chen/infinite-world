@@ -299,6 +299,18 @@ export function requireTradable(engine, resource) {
   rule(resource, row);
 }
 
+/** 菜单和出价共用转让性预核，不读要约簿。 @param {LedgerEngine} engine @param {string} resource @returns {boolean} */
+export function tradable(engine, resource) {
+  try {
+    requireTradable(engine, resource);
+    return true;
+  } catch (e) {
+    if (e instanceof KernelError && UNTRADABLE.includes(e.code)) return false;
+    throw e;
+  }
+}
+const UNTRADABLE = Object.freeze(['E-LEDGER-TRANSFER-RESTRICTED', 'E-ACT-WRITER-NOT-READY']);
+
 /**
  * 账户腿 lot 的规整（卷三乙 :287–:290）：只有入账腿可带（出账腿带即 E-DIM-STRUCT-FIELD）；须恰为 {attrs} 或 {splitFrom} 之一（别的形状、{splitFrom, project} 未建即 E-DIM-STRUCT-FIELD）；
  * attrs 须是对象、键只许本卡已建的批次属性（qty、lotSeq 与其余字段即 E-DIM-STRUCT-FIELD），costBasis 须是非负安全整数（E-DIM-DOMAIN-RANGE）；splitFrom 须是非空串（E-DIM-ID-FORMAT）。

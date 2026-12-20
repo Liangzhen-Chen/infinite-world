@@ -490,13 +490,14 @@ export function supplyStep(engine, state, id, orders, courses = needCourses(engi
     const goods = String(physicalItemOf(engine, resource));
     const mass = Number(dim(engine, null, 'item', goods, 'massKg').value);
     if (unslowedPieces(engine, state, id, mass, 1) < 1) continue;
-    const lying = reachable(engine, state, id).filter((a) => !a.instanced && a.item === goods && lotSpot(engine, state, a.account) !== null);
+    // 取回卸下的非食用余货。家用口粮由 sellTrip 按全户储备另算，不抵采集量。
+    const lying = spare > 0n ? reachable(engine, state, id).filter((a) => !a.instanced && a.item === goods && lotSpot(engine, state, a.account) !== null) : [];
     if (lying.length > 0) {
       const picking = pickingInPlace(engine, state, id);
       for (const a of lying) {
         const rem = a.balance - (picking.get(a.account) ?? 0n);
         if (rem <= 0n) continue;
-        const qty = unslowedPieces(engine, state, id, mass, countNumber(minQty(rem, short)));
+        const qty = unslowedPieces(engine, state, id, mass, countNumber(minQty(spare, minQty(rem, short))));
         if (qty > 0) return [{ op: 'stow', actor: id, account: a.account, qty, direction: pickDirection(engine) },
           { op: 'time', minutes: Number(Object(ruleValue(engine.docData, 'social', 'stow')).minutes) }];
       }

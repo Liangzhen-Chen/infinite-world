@@ -88,7 +88,16 @@ export async function livelihood(c,activity,deaths,food){
     const ready=buyers.filter(r=>acts.has('deliverable/'+r));
     const home=r.body.household[0]??id;
     const other=spare.filter(([name])=>name!==food).map(([name])=>name);
-    const row={id,home,capable,spare,other,provides:[...provides],buyers,ready,lost:lost.has(id),acts:[...acts]};
+    const raw=[...products].filter(g=>provides.has(g)&&!Object.keys(c.items[g].supply[r.body.species]).length);
+    const rawBuyers=raw.filter(g=>buyers.includes(g));
+    const rawSales=raw.filter(g=>[...acts].some(a=>a.startsWith('sold/'+g+'/')));
+    if(raw.length){
+      count(rawBuyers.length?'sawRawBuyer':'noRawBuyer');
+      if(raw.some(g=>ready.includes(g)))count('readyRaw');
+      if(rawSales.length)count('soldRaw');
+      if(raw.some(g=>acts.has('draw/'+g)))count('tookRaw');
+    }
+    const row={id,home,capable,spare,other,provides:[...provides],buyers,ready,rawBuyers,rawSales,lost:lost.has(id),acts:[...acts]};
     console.log('LIVELIHOOD',JSON.stringify(row));
     if(!families.has(home))families.set(home,[]);
     families.get(home).push(row);
@@ -105,13 +114,15 @@ export async function livelihood(c,activity,deaths,food){
   for(const [home,rows] of families){
     const any=key=>rows.some(x=>x[key]?.length);
     const tag=[c.residents[rows[0].id].settlement,rows.some(x=>x.capable)?'craft':'noCraft',any('other')?'spare':'noSpare',any('buyers')?'buyer':'none'].join('/');
-    const z=households.get(tag)??{homes:0,people:0,lost:0,allLost:0,income:0,barter:0};
+    const z=households.get(tag)??{homes:0,people:0,lost:0,allLost:0,income:0,barter:0,rawBuyer:0,rawSale:0};
     z.homes++;
     z.people+=rows.length;
     z.lost+=rows.filter(x=>x.lost).length;
     if(rows.every(x=>x.lost))z.allLost++;
     if(rows.some(x=>x.acts.includes('earned')))z.income++;
     if(rows.some(x=>x.acts.includes('barter')))z.barter++;
+    if(any('rawBuyers'))z.rawBuyer++;
+    if(any('rawSales'))z.rawSale++;
     households.set(tag,z);
   }
   for(const [group,data] of households)console.log('HOUSEHOLDS',group,JSON.stringify(data));

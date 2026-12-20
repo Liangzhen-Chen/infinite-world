@@ -120,6 +120,9 @@ for(let day=1;day<=140;day++){
   const transfers=[];
   assert.ok(out.ok,out.code);
   for(const {verb,payload:p} of tap()){
+    if(verb===take.reason&&kinds[p.refs?.holder]){
+      for(const l of p.legs)if(l.source===take.source)activity.get(p.refs.holder)?.add('draw/'+l.resource);
+    }
     for(const leg of Array.isArray(p?.legs)?p.legs:[]){
       if(!leg.account)continue;
       const a=parseAccount(e,leg.account);
@@ -141,7 +144,6 @@ for(let day=1;day<=140;day++){
     if(verb===take.reason&&units.has(p.refs?.unit)&&kinds[p.refs.holder]){
       for(const l of p.legs)if(l.source===take.source&&l.resource==='res_oats'){
         harvest+=Number(l.qty);
-        activity.get(p.refs.holder)?.add('draw/'+l.resource);
         if(livelihood.has(p.refs.holder))livelihood.get(p.refs.holder).harvest+=Number(l.qty);
         console.log('HARVEST',day,p.refs.holder,p.refs.unit,l.qty);
       }
