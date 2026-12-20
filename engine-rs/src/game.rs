@@ -504,10 +504,7 @@ impl Game {
     pub(crate) fn mark_lost(&mut self,c:&County,id:&str,corpse:String,reshape:Option<Reshape>,clear:bool)->Result<(),Refusal>{
         if self.actors[id].lost{return Err(DENIED);}
         self.interrupt(c,id)?;
-        if self.metrics.flow{
-            eprintln!("ESTATE {id}");
-            self.trace_balances(id);
-        }
+        if self.metrics.flow&&c.residents.contains_key(id){self.trace_estate(c,id);}
         self.ledger.leave_estate(c,id,&corpse,&self.actors[id].site)?;
         self.cancel_wake(self.actors.id(id));
         self.abandoned.insert(corpse);

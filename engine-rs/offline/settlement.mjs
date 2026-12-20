@@ -1,0 +1,79 @@
+// 同一份 JS 真账。先按开工时负重封存工量，再过账另一批实货。
+import assert from 'node:assert/strict';
+import {PHASE,runTransaction} from '../../server-plugin/kernel/transaction.mjs';
+import {takeWriter,takeInterrupted} from '../../server-plugin/rules/place/resource-field.mjs';
+import {pickDirection} from '../../server-plugin/rules/act/work-mind.mjs';
+import {accountsOf,lotSpot,takePairOfMaterial,postStockTake,stockTakeRule} from '../../server-plugin/rules/economy/ledger.mjs';
+import {unslowedPieces} from '../../server-plugin/rules/travel/trip.mjs';
+import {conservationCheck} from '../../server-plugin/rules/economy/ledger-check.mjs';
+import {c} from './browser.mjs';
+
+export function settlement(js,move,cut,grain,visible){
+  const {engine:e,state:s}=js;
+  function write(f){
+    let facts;
+    const r=runTransaction(e,s,t=>{facts=f(t);});
+    assert.ok(r.ok,r.code);
+    assert.deepEqual(conservationCheck(e,s),[]);
+    return facts;
+  }
+  const balance=(id,res,ground=false)=>accountsOf(e,s,id).filter(l=>l.resource===res&&
+    (lotSpot(e,s,l.account)!==null)===ground).reduce((n,l)=>n+Number(l.balance),0);
+  const effect={...cut,effortMinutes:60};
+  const {actor}=cut;
+  const {unit,stock,product}=grain;
+  const {hold}=takeWriter(e,s,effect,{});
+  assert.ok(hold>1);
+  const max=unslowedPieces(e,s,actor,c.items[product].mass/c.scale,visible());
+  write(t=>postStockTake(e,s,{holder:actor,unit,stockResource:takePairOfMaterial(e,stock).stockResource,
+    product,qty:max,reason:stockTakeRule(e).reason},t));
+  assert.throws(()=>takeWriter(e,s,effect,{}),err=>err.fields?.reason==='why_too_heavy');
+  const hand=balance(actor,product);
+  const ground=balance(actor,product,true);
+  const before=visible();
+  const facts=write(takeWriter(e,s,effect,{phase:PHASE.settle,held:hold}).write);
+  assert.deepEqual(facts,{asked:hold,qty:0,ground:hold});
+  assert.equal(balance(actor,product),hand);
+  assert.equal(balance(actor,product,true)-ground,hold);
+  assert.equal(before-visible(),hold);
+  const half=write(takeInterrupted(e,s,effect,{held:hold,elapsed:30,planned:60}));
+  assert.deepEqual(half,{asked:hold,qty:0,ground:Math.floor(hold/2)});
+  assert.equal(before-visible(),hold+half.ground);
+  assert.equal(balance(actor,product,true)-ground,hold+half.ground);
+  console.log('JS-GROUND',actor,JSON.stringify({facts,half}));
+
+  const candidates=[];
+  for(const l of c.inventory){
+    const wear=c.usage.aged[l.instance];
+    if(!wear||!l.place)continue;
+    const uses=Math.ceil(wear[0]/c.usage.rules[l.resource].per);
+    if(uses<2)continue;
+    for(const [id,r] of Object.entries(c.residents)){
+      if(id===actor||!r.body.household.includes(l.owner)||r.place!==l.place)continue;
+      const [place,rows]=Object.entries(c.sources).find(([p,rs])=>c.places[p].anchor&&
+        c.places[p].town===c.places[l.place].town&&rs.some(a=>a.vessel))??[];
+      if(!place)continue;
+      const row=rows.find(a=>a.vessel);
+      if(balance(id,row.product)>0)continue;
+      const source=accountsOf(e,s,l.owner).find(a=>a.key===l.key&&a.balance>0n);
+      if(source)candidates.push({id,place,row,uses,source});
+    }
+  }
+  const {id,place,row,uses,source}=candidates.sort((a,b)=>a.uses-b.uses)[0];
+  const picked=js.submitProposal({effects:[{op:'stow',actor:id,direction:pickDirection(e),account:source.account,qty:1}]});
+  assert.ok(picked.ok,picked.code);
+  move(id,place);
+  const method=Object.keys(c.parameters.methods).find(k=>c.parameters.methods[k].kinds.includes(row.kind));
+  const draw={actor:id,op:'take',place,method,stock:row.stock,maxQty:'1',effortMinutes:1};
+  for(let i=1;i<=uses;i++){
+    const {hold}=takeWriter(e,s,draw,{});
+    assert.equal(hold,1);
+    const old=balance(id,row.product);
+    const receipt=write(takeWriter(e,s,draw,{phase:PHASE.settle,held:hold}).write);
+    assert.equal(balance(id,row.product)-old,receipt.qty);
+    if(i===uses){
+      assert.deepEqual(receipt,{qty:1-uses,asked:1,broken:1,spill:uses});
+      console.log('JS-BROKEN',id,place,JSON.stringify(receipt));
+    }else assert.deepEqual(receipt,{qty:1,asked:1});
+  }
+}

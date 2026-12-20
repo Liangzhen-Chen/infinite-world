@@ -369,6 +369,15 @@ fn local_calendar_and_terrain_match_js(){
     let s=session();
     let rows:Vec<Value>=serde_json::from_slice(&fs::read("target/day0/readings.json").unwrap()).unwrap();
     assert_eq!(rows.len(),s.data.residents.len());
+    let dates:Vec<Value>=serde_json::from_slice(&fs::read("target/day0/dates.json").unwrap()).unwrap();
+    assert!(!dates.is_empty());
+    let r=s.data.residents.values().next().unwrap();
+    for row in dates{
+        let at=row["minute"].as_i64().unwrap();
+        let now=s.data.now(&r.place,&r.pos,row["calendar"]["id"].as_str(),at,(0,s.data.scale));
+        assert_eq!(row["calendar"],now["calendar"],"{at}");
+        assert_eq!(row["dayPart"],now["dayPart"],"{at}");
+    }
     for row in rows{
         let resident=&s.data.residents[row["id"].as_str().unwrap()];
         let now=s.data.now(&resident.place,&resident.pos,resident.calendar.as_deref(),s.data.at,(0,s.data.scale));

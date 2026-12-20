@@ -42,7 +42,7 @@ try{
     }
   }
   const replayDay=Math.min(...sampleDays);
-  if(process.env.COUNTY_HARVEST)for(const i of [30,90])sampleDays.add(i);
+  if(process.env.COUNTY_HARVEST)for(const i of [30,70,71,90])sampleDays.add(i);
   let minute=c.at;
   const elapsedDays=[];
   async function advance(minutes,phase){

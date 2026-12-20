@@ -61,6 +61,9 @@ jobs:
           COUNTY_FLOW=1 COUNTY_FOCUS="$members" node offline/cloud.mjs --days 140 > "$out/flow.log" 2>&1 || { grep -a -E 'panicked|error|Error|failed|fault' "$out/flow.log" | tail -16; exit 1; }
           node offline/flow.mjs "$out/flow.log"
           gzip "$out/flow.log"
+          COUNTY_PROFILE=1 node offline/cloud.mjs --days 70 > "$out/profile.log" 2>&1
+          grep -F '"from":46080,' "$out/profile.log" | grep ^COUNTY
+          COUNTY_TRACE=1 node offline/cloud.mjs --days 70 > "$RUNNER_TEMP/all.log" 2>&1 || { grep -a -E 'panicked|error|Error|failed|fault' "$RUNNER_TEMP/all.log" | tail -16; exit 1; }
         shell: bash
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
