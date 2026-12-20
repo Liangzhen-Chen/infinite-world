@@ -68,13 +68,14 @@ impl Session {
     pub fn dispatch(&mut self, method: &str, params: Value) -> Rpc {
         let body=&params["body"];
         let load=method=="act" && params["route"]=="menu" && body["payload"]=="act" && body["save"]=="load";
+        let recovery=load || method=="act" && params["route"]=="save_import";
         let failed=||Ok(json!({"result":"error","code":FAULT}));
-        if self.fault.is_some() && !load{return failed();}
+        if self.fault.is_some() && !recovery{return failed();}
         let boundary=(self.game.minute,self.game.seq());
         let answer=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||self.request(method,params)));
         match answer{
             Ok(out) if !self.game.panicked=>{
-                if load && out.as_ref().is_ok_and(|v|v["result"]=="ok" && v["save"].is_object()){
+                if recovery && out.as_ref().is_ok_and(|v|v["result"]=="ok" && v["save"].is_object()){
                     self.fault=None;
                 }
                 out
@@ -239,7 +240,12 @@ impl Session {
                     let _ = fs::remove_file(tmp);
                     return Err(WRITE);
                 }
-                source.minute
+                let minute=source.minute;
+                // 正常导入只写槽。隔离中须在落盘成功后才接管已核验的新盘。
+                if self.fault.is_some(){
+                    if let Some(restored)=loaded{self.game=restored;}
+                }
+                minute
             }
             "load" | "save_export" => {
                 let meta = fs::symlink_metadata(&path).map_err(|_| NO_SAVE)?;

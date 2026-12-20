@@ -44,7 +44,11 @@ impl Game{
     }
 
     pub fn write_take(&mut self,c:&County,id:&str,leg:Leg)->Result<(),Refusal>{
-        if !c.products.needs_vessel(&leg.resource){return self.post(c,&[leg]);}
+        if !c.products.needs_vessel(&leg.resource){
+            self.post(c,std::slice::from_ref(&leg))?;
+            if self.metrics.trace.is_some(){eprintln!("HARVEST {}",serde_json::json!([self.minute,id,leg.from,leg.resource,leg.qty]));}
+            return Ok(());
+        }
         #[cfg(test)]
         let source=match &leg.from{
             Source::Field(unit,stock)=>(unit.clone(),stock.clone(),self.ledger().reserves()[unit][stock],leg.qty,leg.resource.clone()),

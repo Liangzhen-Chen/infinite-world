@@ -16,7 +16,7 @@ fn command(s:&Session,id:&str,op:&str,targets:&[(&str,&str)],numbers:Value)->Val
 }
 
 #[test]
-fn panic_discards_partial_payment_and_only_verified_load_recovers(){
+fn panic_discards_partial_payment_and_only_verified_saves_recover(){
     let day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
     let mut s=Session::open(day,std::env::temp_dir().join(format!("county-fault-{}",std::process::id()))).unwrap();
     let [a,b,x,y]:[String;4]=serde_json::from_slice(&fs::read("target/counter-sample.json").unwrap()).unwrap();
@@ -47,9 +47,14 @@ fn panic_discards_partial_payment_and_only_verified_load_recovers(){
     assert_eq!(s.dispatch("act",accept.clone()).unwrap(),failure);
     assert_eq!(s.fault,Some(boundary));
     assert!(s.game.offers().is_empty()&&s.game.actors().is_empty()&&s.game.ledger().goods().is_empty());
-    for (method,cmd) in [("snapshot",snapshot),("step",step.clone()),("act",accept.clone()),("act",save),
-        ("act",json!({"route":"save_import","body":{"slot":0,"bytes":bytes}}))]{
+    for (method,cmd) in [("snapshot",snapshot),("step",step.clone()),("act",accept.clone()),("act",save)]{
         assert_eq!(s.dispatch(method,cmd).unwrap(),failure);
+    }
+    let import=|text:&str|json!({"route":"save_import","body":{"slot":0,"bytes":text}});
+    for broken in ["{}",bytes.trim_end_matches('}')]{
+        assert_eq!(s.dispatch("act",import(broken)).unwrap()["code"],CORRUPT);
+        assert_eq!(s.fault,Some(boundary));
+        assert_eq!(s.dispatch("step",step.clone()).unwrap(),failure);
     }
     assert_eq!(fs::read_to_string(s.root.join("0.json")).unwrap(),bytes);
     assert_eq!(s.dispatch("act",storage("load",s.slots)).unwrap()["code"],SLOT);
@@ -57,13 +62,18 @@ fn panic_discards_partial_payment_and_only_verified_load_recovers(){
     assert_eq!(s.dispatch("act",load.clone()).unwrap()["result"],"ok");
     assert_eq!(s.encode(&s.game,0).unwrap(),bytes);
     assert_eq!(s.dispatch("act",accept.clone()).unwrap()["result"],"ok");
-    assert_eq!(s.dispatch("act",accept).unwrap()["code"],"E-ACT-STALE");
+    assert_eq!(s.dispatch("act",accept.clone()).unwrap()["code"],"E-ACT-STALE");
     assert_eq!(s.encode(&s.game,0).unwrap(),paid);
     let src=s.data.sources.values().flatten().next().unwrap();
     let bad=Action::Ingest{from:Source::Field(String::new(),src.stock.clone()),resource:src.product.clone(),qty:1};
     s.game.begin(&s.data,&a,bad,s.game.minute+1).unwrap();
     assert_eq!(s.dispatch("step",step.clone()).unwrap(),failure);
     assert_eq!(s.dispatch("step",step).unwrap(),failure);
+    assert_eq!(s.dispatch("act",import(&bytes)).unwrap()["result"],"ok");
+    assert!(s.fault.is_none());
+    assert_eq!(s.encode(&s.game,0).unwrap(),bytes);
+    assert_eq!(s.dispatch("act",accept).unwrap()["result"],"ok");
+    assert_eq!(s.encode(&s.game,0).unwrap(),paid);
     assert_eq!(s.dispatch("act",load).unwrap()["result"],"ok");
     assert_eq!(s.encode(&s.game,0).unwrap(),bytes);
 }
