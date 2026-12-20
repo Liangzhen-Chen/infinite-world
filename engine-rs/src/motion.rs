@@ -90,6 +90,12 @@ impl Motion {
     pub fn unslowed(self,points:&[[i64;2]],scale:i64,held:i128,piece:i64,max:i128)->i128{
         let speed=|n:i128|self.speed(points,scale,held+n*piece as i128);
         let base=speed(0);
+        // 单调负重曲线可先判两端。已负重的人常常一件也加不了，轻物则能整批带走。
+        // 其它曲线保留原搜索顺序，所有步速照旧逐段取整。
+        if max>1&&self.stride>=0&&piece>0&&scale>0&&points.windows(2).all(|p|p[0][0]<p[1][0]&&p[0][1]>=p[1][1]){
+            if speed(1)<base{return 0;}
+            if speed(max)>=base{return max;}
+        }
         let (mut lo,mut hi)=(0,max);
         while lo<hi{
             let mid=(lo+hi+1)/2;

@@ -1,4 +1,7 @@
-import {createReadStream} from 'node:fs';
+// 完成交易只计成交腿。随身粮入手时若全为新收，此后没有异源入账，才给卖出的粮标新。
+// 首割后无燕麦入账的卖家只能交旧粮，其他来源和混批单列。
+import assert from 'node:assert/strict';
+import {createReadStream,readFileSync} from 'node:fs';
 import {createInterface} from 'node:readline';
 import {c} from './browser.mjs';
 const food='res_oats';
@@ -6,9 +9,10 @@ const rural=id=>c.residents[id]?.settlement==='orgkind_village';
 const fresh=new Map(),daily=[],deaths=[],focus=new Map();
 const pairings=new Map(),receipts=new Map();
 const availability=new Map();
-let firstHarvest;
+let firstHarvest,ending;
 const asks=new Map();
 for await(const line of createInterface({input:createReadStream(process.argv[2])})){
+  if(line.startsWith('{"minute":'))ending=JSON.parse(line);
   const i=line.indexOf(' ');
   if(i<0)continue;
   const tag=line.slice(0,i);
@@ -88,18 +92,22 @@ for await(const line of createInterface({input:createReadStream(process.argv[2])
     }
   }
 }
+const pure=JSON.parse(readFileSync(process.argv[3],'utf8').trim().split('\n').at(-1));
+assert.equal(ending.digest,pure.digest);
+console.log('FLOW-DIGEST',ending.digest);
 console.log('LEGS',JSON.stringify(Object.fromEntries(pairings)));
 console.log('HANDOVER',JSON.stringify(Object.fromEntries(availability)));
 for(const r of focus.values())if(r.d>=25&&r.d<=75)console.log('HOME',JSON.stringify({...r,sites:[...r.sites]}));
 for(const r of daily.filter(Boolean))console.log('MARKET',JSON.stringify(r));
-for(const day of [30,90,116,140]){
+for(const day of [30,70,71,90,116,140]){
   const rows=daily.filter(r=>r?.d<day);
   const totals=Object.fromEntries(['traded','toTown','cut','proven','old','mixed'].map(k=>[k,rows.reduce((n,r)=>n+r[k],0)]));
+  assert.equal(totals.traded,totals.proven+totals.old+totals.mixed);
   console.log('TOTAL',day,JSON.stringify(totals));
 }
 for(const [kind,group] of Map.groupBy(deaths,r=>r.kind)){
   const most=Math.max(...group.map(r=>r.tools));
-  console.log('MOST',group.filter(r=>r.tools===most));
+  console.log('MOST',JSON.stringify(group.filter(r=>r.tools===most)));
   for(const key of ['personal','money','familyCoin','grain','personalGrain','tools','ownTools','assets','canGive','ownGive']){
     const a=group.map(r=>r[key]).sort((a,b)=>a-b);
     console.log('LOSS',kind,key,a.length,a.filter(x=>!x).length,a[0],a[a.length>>1],a.at(-1),a.reduce((n,x)=>n+x,0));

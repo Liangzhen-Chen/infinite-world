@@ -133,14 +133,23 @@ impl Game {
 
     pub fn limit(&self,c:&County,id:&str,point:&Point)->Result<i128,Refusal>{
         let max=self.ledger().reserves()[&point.unit][&point.stock];
+        self.limit_at(c,id,point,max,||{
+            let a=&self.actors()[id];
+            let motion=if a.settled==self.minute{a.motion(c,&a.body)}else{a.motion(c,&a.body_at(c,self.minute))};
+            (motion,self.ledger().mass(c,id))
+        })
+    }
+
+    // 同一份只读感知已经取得当下余量和能力，开工、结算仍各自重新读取。
+    pub(crate) fn limit_at(&self,c:&County,id:&str,point:&Point,max:i128,
+        load:impl FnOnce()->(crate::motion::Motion,i128))->Result<i128,Refusal>{
         if max<=0{return Err("why_source_dry");}
         let n=if point.vessel { self.ledger().room(c,id,&point.product,None)?.min(max) }
         else {
-            let a=&self.actors()[id];
-            let motion=if a.settled==self.minute{a.motion(c,&a.body)}else{a.motion(c,&a.body_at(c,self.minute))};
             let piece=c.items[&point.product].mass;
             if piece<=0 {return Err(UNKNOWN);}
-            motion.unslowed(&c.parameters.speed,c.scale,self.ledger().mass(c,id),piece,max)
+            let (motion,mass)=load();
+            motion.unslowed(&c.parameters.speed,c.scale,mass,piece,max)
         };
         if n<=0 {return Err(if point.vessel{"why_no_container"}else{"why_too_heavy"});}
         Ok(n)

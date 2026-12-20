@@ -9,6 +9,11 @@ on:
         type: boolean
         required: false
         default: false
+      run_grain:
+        description: 另起 JS 同配置对照 140 天按户生存、收获与成交
+        type: boolean
+        required: false
+        default: false
       run_frozen_30d:
         description: 另跑一次冻结 JS 的 30 天基准
         type: boolean
@@ -24,7 +29,7 @@ permissions:
 
 jobs:
   grain:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.run_grain
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -37,39 +42,6 @@ jobs:
       - run: npm ci --prefix ..
       - run: node offline/day0.mjs
       - run: node offline/grain.mjs npc_bs_022_4
-  sample:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: engine-rs
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - run: npm ci --prefix ..
-      - run: node offline/day0.mjs & bake=$!; cargo build --release --locked && wait "$bake"
-        shell: bash
-      - run: |
-          lscpu
-          export IF_ENGINE=rust COUNTY_CENSUS=30,65,70,71,90,116
-          out="$RUNNER_TEMP/calibration"
-          mkdir -p "$out"
-          node offline/cloud.mjs --days 140 > "$out/185.log" 2>&1
-          members=$(node offline/check-provisions.mjs --members npc_bs_022_4)
-          COUNTY_FLOW=1 COUNTY_FOCUS="$members" node offline/cloud.mjs --days 140 > "$out/flow.log" 2>&1 || { grep -a -E 'panicked|error|Error|failed|fault' "$out/flow.log" | tail -16; exit 1; }
-          node offline/flow.mjs "$out/flow.log"
-          gzip "$out/flow.log"
-          COUNTY_PROFILE=1 node offline/cloud.mjs --days 70 > "$out/profile.log" 2>&1
-          grep -F '"from":46080,' "$out/profile.log" | grep ^COUNTY
-          COUNTY_TRACE=1 node offline/cloud.mjs --days 70 > "$RUNNER_TEMP/all.log" 2>&1 || { grep -a -E 'panicked|error|Error|failed|fault' "$RUNNER_TEMP/all.log" | tail -16; exit 1; }
-        shell: bash
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with:
-          name: grain-evidence
-          path: ${{ runner.temp }}/calibration
   browser:
     if: github.event_name == 'workflow_dispatch' && inputs.capture_browser
     runs-on: ubuntu-latest
@@ -205,7 +177,7 @@ jobs:
           } > "$out/00-sysinfo.log" 2>&1
           cp target/day0/manifest.json "$out/"
           gzip -c target/day0/state.json > "$out/state.json.gz"
-          unset COUNTY_PROFILE COUNTY_TRACE COUNTY_FOCUS
+          unset COUNTY_PROFILE COUNTY_TRACE COUNTY_FOCUS COUNTY_FLOW COUNTY_CENSUS
           export IF_ENGINE=rust
           node offline/cloud.mjs --through-day 10 > "$out/10.log" 2>&1
           node offline/cloud.mjs --days 30 > "$out/30.log" 2>&1
@@ -217,6 +189,16 @@ jobs:
           COUNTY_PROFILE=1 node offline/cloud.mjs --days 30 > "$out/profile-only.log" 2>&1
           COUNTY_PROFILE=1 node offline/cloud.mjs --days 90 > "$out/profile-90.log" 2>&1
           node offline/profile-growth.mjs "$out" > "$out/growth.log" 2>&1
+          grep 'Model name' "$out/00-sysinfo.log"
+          grep -E '^WINDOW .*"(90|140) (days|market)' "$out/growth.log"
+          # 交易逐笔对账另开进程，不混入纯计时。关注对象按完整长局首次死亡户取。
+          first=$(grep '^{"census":140,' "$out/140.log" | jq -r '.firstDeath.id // empty')
+          focus=""
+          if [ -n "$first" ]; then focus=$(node offline/check-provisions.mjs --members "$first"); fi
+          COUNTY_FLOW=1 COUNTY_FOCUS="$focus" node offline/cloud.mjs --days 140 > "$out/flow.log" 2>&1
+          node offline/flow.mjs "$out/flow.log" "$out/140.log" > "$out/flow-summary.log"
+          grep -E '^(TOTAL|LOSS|HANDOVER|LEGS|FIRST-HARVEST|MOST) ' "$out/flow-summary.log"
+          gzip "$out/flow.log"
           members=$(node offline/check-provisions.mjs --members npc_bs_071_1 npc_bs_027_3)
           COUNTY_TRACE=1 COUNTY_FOCUS=npc_bs_031_3,npc_bs_073_1,npc_bs_029_3,npc_bs_067_1,"$members" \
             node offline/cloud.mjs --days 30 > "$out/trace.log" 2>&1
