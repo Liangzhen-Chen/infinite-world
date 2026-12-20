@@ -174,7 +174,7 @@ function craftStep(engine, state, id, o, recipe, courses, at) {
   // 不要求交完还剩：恰好够数就交得了，自家要不要留、耗的料赔不赔由守卫（maySell：耗料、出货、交割合起来之后自家仍够边际）判。
   for (let batches = 1; ; batches += 1) {
     const cost = craftCost(engine, recipe, s, batches);
-    if (cost.minutes > advanceCeiling(engine)) return null;
+    if (cost.minutes > advanceCeiling(engine, 'craft')) return null;
     /** @type {Array<{item: string, qty: number}>} */
     const need = [];
     for (const g of used) {
@@ -208,7 +208,7 @@ function craftStep(engine, state, id, o, recipe, courses, at) {
       return step([{ op: 'stow', actor: id, account: from.account, qty, direction: pickDirection(engine) }, { op: 'time', minutes: Number(stow) }]);
     }
     if (away) return step([{ op: 'walk', actor: id, place: spot.place }]);
-    return step([{ op: 'craft', actor: id, recipe, batches, maxMinutes: advanceCeiling(engine) }]);
+    return step([{ op: 'craft', actor: id, recipe, batches, maxMinutes: advanceCeiling(engine, 'craft') }]);
   }
 }
 
@@ -315,7 +315,7 @@ const goodPerBatch = (engine, recipe, s, item) => (craftCost(engine, recipe, s, 
 /** 本人值不值得试这张配方（见文件头）：读得出技能，且做一批某样产物的期望良品为正。 @param {WorkEngine} engine @param {object} state @param {string} id @param {string} recipe @param {string} [item] 只看这种产物；缺省看任一产物 @returns {boolean} */
 function mayTry(engine, state, id, recipe, item) {
   const s = skillOf(engine, state, id, recipe);
-  return s !== null && outputRows(engine, recipe).some((x) => (item === undefined || x.item === item) && goodPerBatch(engine, recipe, s, x.item) > 0n);
+  return s !== null && craftCost(engine, recipe, s, 1).minutes <= advanceCeiling(engine, 'craft') && outputRows(engine, recipe).some((x) => (item === undefined || x.item === item) && goodPerBatch(engine, recipe, s, x.item) > 0n);
 }
 
 /** 本人值得试的配方（代号序）。 @param {WorkEngine} engine @param {object} state @param {string} id @returns {string[]} */
@@ -444,5 +444,5 @@ function batchStep(engine, state, id, recipe) {
   const spot = workplace(engine, state, id, town, groups.filter((g) => g.every((x) => !x.consumed)), pool, carried);
   if (spot === null) return null;
   if (spot.minutes > 0) return [{ op: 'walk', actor: id, place: spot.place }];
-  return [{ op: 'craft', actor: id, recipe, batches: 1, maxMinutes: advanceCeiling(engine) }];
+  return [{ op: 'craft', actor: id, recipe, batches: 1, maxMinutes: advanceCeiling(engine, 'craft') }];
 }

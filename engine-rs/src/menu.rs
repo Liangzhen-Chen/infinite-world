@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 impl Game {
     pub fn menu(&self,c:&County,opening:&[Value],subject:Option<&str>)->Menu {
-        let mut menu=Menu{causes:Table::new(),rows:vec![],unavailable:vec![],keys:Table::new()};
+        let mut menu=Menu{optional:Table::new(),causes:Table::new(),rows:vec![],unavailable:vec![],keys:Table::new()};
         let Some(id)=subject else {menu.rows=opening.to_vec();return menu};
         let actor=&self.actors()[id];
         if let Some((place,_,_))=actor.on_road() {
@@ -42,7 +42,9 @@ impl Game {
                     r["numbers"][key]=bounds;
                     continue;
                 }
+                if def["required"]==false{menu.optional.entry(action.clone()).or_default().insert(key.clone());}
                 let list:Vec<String>=match key.as_str() {
+                    _ if def["entityKind"]=="holder"=>self.recipients(id),
                     "place"=>v.known.iter().map(|&site|c.geo.name(site)).filter(|&place| {
                         let Some(p)=c.places.get(place) else{return false;};
                         let from=&c.places[v.site];
@@ -134,7 +136,7 @@ impl Game {
                     }).map(|o|o.id.to_owned()).collect(),
                     _=>vec![],
                 };
-                if list.is_empty() {usable=false;}
+                if list.is_empty()&&def["required"]!=false {usable=false;}
                 r["slots"][key]=json!(list);
             }
             if op=="sleep" && v.body.sleep(c.day).is_none() {usable=false;why=Some("why_not_tired");}

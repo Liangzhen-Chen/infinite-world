@@ -28,6 +28,7 @@ try{
   const market=c.parameters.market;
   log({manifest,root,slots,people,market,mode,days,at:c.at,minutesPerDay:c.day});
   let minute=c.at;
+  const elapsedDays=[];
   async function advance(minutes,phase){
     const from=minute;
     const start=performance.now();
@@ -35,6 +36,7 @@ try{
     const elapsed=performance.now()-start;
     assert.equal(ok(result).advancedMinutes,minutes);
     minute+=minutes;
+    if(phase==='day')elapsedDays.push(elapsed/1000);
     const date=Math.floor(from/c.day);
     const open=date*c.day+market.openMinute;
     log({phase,date,from,to:minute,minutes,people,
@@ -63,6 +65,26 @@ try{
   const state=JSON.parse(pack.shards[pack.manifest.shardDigests.state]);
   assert.equal(Object.keys(state.actors).length,people);
   assert.ok(state.inputs.length<=c.day+1 && state.events.length<=c.day);
+  const population=Object.entries(state.actors).filter(([id])=>Object.hasOwn(c.residents,id));
+  const lost=population.filter(([,a])=>a.lost);
+  const causes={};
+  for(const [,a] of lost){
+    const cause=a.body.needs.filter(n=>n.lethal!==null&&n.severity>=n.lethal).map(n=>n.status).sort().join('+');
+    assert.ok(cause);
+    causes[cause]=(causes[cause]??0)+1;
+  }
+  const plots=Object.entries(c.regrowth.plots).map(([unit,p])=>({
+    unit,stock:p.stock,progress:state.fields.plots[unit],remaining:state.ledger.reserves[unit][p.stock],
+    credited:state.ledger.regrowth[c.regrowth.flow.source]?.[unit]??0,capacity:p.cap*p.ratio
+  }));
+  const peak=Math.max(...elapsedDays);
+  const windows=[];
+  for(let i=0;i<days;i+=30){
+    const slice=elapsedDays.slice(i,i+30);
+    windows.push({from:i+1,through:i+slice.length,mean:slice.reduce((a,b)=>a+b)/slice.length,peak:Math.max(...slice)});
+  }
+  log({days,peak,peakDay:elapsedDays.indexOf(peak)+1,windows,alive:population.length-lost.length,
+    lost:lost.length,causes,seatLost:state.actors[before.self.subject].lost,flow:c.regrowth.flow,plots});
   log({minute,saveMs:written-start,loadMs:end-load,bytes,inputs:state.inputs.length,events:state.events.length,
     offset:state.offset,offerSeq:state.offer_seq,digest:pack.manifest.shardDigests.state,viewMatches:true});
 } finally {rpc.close();}

@@ -6231,6 +6231,18 @@
  "act_stow_pick": {
   "label": "拿起"
  },
+ "to": {
+  "label": "记在谁名下"
+ },
+ "uitok_keep_mine": {
+  "label": "自己"
+ },
+ "uitok_share_home": {
+  "label": "家户共用"
+ },
+ "uitok_authorized": {
+  "label": "授权人"
+ },
  "goods": {
   "label": "东西"
  },

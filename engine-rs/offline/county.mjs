@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import {evaluateRX,rxChildren} from '../../server-plugin/kernel/rx.mjs';
 import {T,GRAMMAR_TOKENS} from '../../server-plugin/kernel/handles.mjs';
 import {readApplicable} from '../../server-plugin/rules/item/aggregate.mjs';
+import {entitledHolders} from '../../server-plugin/rules/place/reach.mjs';
+import {growthProfiles} from '../../server-plugin/rules/place/regrowth.mjs';
 import {growth} from './growth.mjs';
 import {carryInputs,motionProfile} from './motion.mjs';
 import { matchPaths, kindOfEntity } from '../../server-plugin/kernel/storage.mjs';
@@ -75,13 +77,13 @@ export function county(game, opening) {
   const avatar = view.self.subject;
   const gait = rule('travel', 'localTripGait');
   const motion = new Map(), carry = rule('body','carry');
-  const household = ['householdHeadKind', 'householdMemberKind'].map(k => rule('gen', k));
   const instancePrefix = rule('economyLedger', 'account').instanceLotPrefix;
   const curve = rows => rows.map(([x, y]) => [fixed(x), fixed(y)]);
   const skillNames = Object.keys(e.registry.tables.get('skill').rows);
   const skill = (id,key) => dim(e,null,'skill',id,key).value;
+  const weights = map(skillNames, name=>skill(name,'capabilityWeights'));
   const factors = (state,id) => map(skillNames, name=>{
-    const factor = workInputs(e,state,id,{capabilityWeights:skill(name,'capabilityWeights'),attrWeights:{}}).capabilityFactor;
+    const factor = workInputs(e,state,id,{capabilityWeights:weights[name],attrWeights:{}}).capabilityFactor;
     return factor.known ? fixed(Math.max(rule('skill','bodyFloor'),factor.value)) : null;
   });
   const person = (state, id) => {
@@ -89,6 +91,7 @@ export function county(game, opening) {
     const load = loadOf(e, state, id);
     const speed = moveSpeedOf(e, state, id, gait);
     const edges = holdingsOf(e, state, id);
+    const {houses:household,grants} = entitledHolders(e,state,id);
     const needs = needCourses(e, state, id, at).map(({ row, awake, asleep, r, s }) => {
       const feel = perceivedAt8(e, state, id, row);
       return {
@@ -101,7 +104,7 @@ export function county(game, opening) {
     if (!load.loadCapacityKg.known || !speed.known || load.speedFactor.value !== 1) {
       throw Error('开局速度缺值或已受负重影响 ' + id + JSON.stringify({ load, speed }));
     }
-    if(!motion.has(body.speciesId))motion.set(body.speciesId,motionProfile(e,state,body,needs,gait,carry,safe));
+    if(!motion.has(body.speciesId))motion.set(body.speciesId,motionProfile(e,state,body,needs,gait,carry,safe,weights));
     const {axes,values}=motion.get(body.speciesId);
     const index=axes.reduce((i,a)=>{
       const n=needs[a.index];
@@ -120,8 +123,7 @@ export function county(game, opening) {
       species: body.speciesId, needs, mass: safe(mass),
       capacity: safe(capacity), speed: safe(stride),
       stomach: safe(stomachRoom8(e, state, id, at)),
-      grants: holdersOf(e, state, id).filter(x => rule('social', 'stow').grantKinds.includes(x.kind)).map(x => x.holder),
-      household: edges.filter(x => household.includes(x.kind)).map(x => x.subject),
+      grants, household,
       holdings: edges.map(({ kind, subject }) => ({ kind, subject, template: state.created[subject]?.template ?? null })),
       factors:factors(state,id),
       skills:map(Object.keys(state.skills?.[id] ?? {}), k=>{
@@ -374,7 +376,18 @@ export function county(game, opening) {
     });
     return {inputs:inputGroups(e,id),outputs,skill,minimum:fixed(skillMin),minutes};
   });
-  const phases = map(slots.place, id => localPhase(e, s, id, at));
+  const plots = {};
+  for(const {unit,...row} of growthProfiles(e,s)){
+    if(!places[unit])continue;
+    if(plots[unit] || !Object.values(sources).flat().some(x=>x.unit===unit&&x.stock===row.stock&&x.kind===row.kind)){
+      throw Error('存量地块与取用来源不一致 '+unit);
+    }
+    safe(row.cap);
+    safe(row.cap*row.ratio);
+    plots[unit]=row;
+  }
+  const regrowth = { plots, flow:rule('growth','flow'), tick:rule('growth','tickMinutes') };
+  const phases = map(new Set([...slots.place,...Object.keys(plots)]), id => localPhase(e, s, id, 0));
   const ends = rule('social', 'endKinds');
   const ownerKinds = new Set([ends.agent, ends.collective].filter(Array.isArray).flat());
   const abandoned = Object.keys(s.accounts).filter(id => !ownerKinds.has(kindOfEntity(e, s, id)));
@@ -453,7 +466,7 @@ export function county(game, opening) {
   };
   return {
     at, scale: safe(fixedScale()), day: minutesPerDay(e), avatar, homes, templates, births, residents, inventory, abandoned, places, terrain, backdrop,
-    items, sources, usage, growth:growth(e,s,residents), recipes, phases, measures: view.measures, parameters, environment, reshape, learning,
+    items, sources, usage, regrowth, growth:growth(e,s,residents), recipes, phases, measures: view.measures, parameters, environment, reshape, learning,
     actions: Object.assign({}, ...e.docData.actionDocs),
     effects: e.docData.effectsDoc, seasons: vocab('season'), errors: [...REGISTERED_CODES]
   };

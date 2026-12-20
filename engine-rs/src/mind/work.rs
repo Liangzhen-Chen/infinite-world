@@ -16,7 +16,6 @@ pub(super) struct Intent{
     pub goal:Option<(Site,usize)>,
     pub job:Option<Order>,
     pub drop_job:bool,
-    pub tidying:bool,
     pub extra:Vec<(String,i64)>,
     pub stall:Vec<(Good,i64)>,
     pub listings:Vec<(bool,Listing)>,
@@ -281,15 +280,14 @@ impl<'a> Belief<'a>{
         };
         if expected(1)<=0{return None;}
         if job.is_some(){
-            let mut hi=self.day*scale/(factor*recipe.minutes);
+            let mut hi=p.work_limit*scale/(factor*recipe.minutes);
             if expected(hi)<missing{return None;}
             while batches<hi{
                 let mid=(hi+batches)/2;
                 if expected(mid)>=missing{hi=mid;}else{batches=mid+1;}
             }
         }
-        let duration=ceiling(batches as i128*factor as i128*recipe.minutes as i128,scale);
-        if duration>self.day{return None;}
+        let duration=p.craft_minutes(scale,recipe,skill,batches).ok()?;
         let hand=|item:&str,carried:bool|self.view.lots.iter().filter(|(_,l)|(!carried||l.place.is_none())
             &&self.items.get(&l.resource).is_some_and(|it|it.item==item)).map(|(_,l)|l.qty).sum::<i128>();
         let fits=|tools:&[String],away:bool|recipe.inputs.iter().filter(|g|g.iter().all(|o|!o.consumed)).all(|g|

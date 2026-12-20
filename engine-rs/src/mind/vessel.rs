@@ -187,7 +187,7 @@ impl Belief<'_>{
         Some(go(market))
     }
 
-    // 整批放下占一次活动，共同到期。安顿器具不会像归户散货那样提前叫醒家人。
+    // 整批放下占一次活动，共同到期。
     pub(super) fn unload(&self,intent:&mut work::Intent)->Option<Plan>{
         let v=&self.view;
         if self.residence!=Some(v.site){return None;}
@@ -203,7 +203,6 @@ impl Belief<'_>{
         });
         let (key,qty)=lots.next()?;
         intent.extra.extend(lots);
-        intent.tidying=true;
         let put=Action::Stow{direction:Direction::Put,owner:v.id.into(),key,qty,to:v.body.household.first().cloned()};
         Some(Plan::Start(put,self.parameters.stow_minutes*(1+intent.extra.len() as i64)))
     }

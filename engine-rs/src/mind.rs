@@ -367,25 +367,11 @@ impl Game{
         let job_offer=v.offers.iter().any(|o|!o.mine&&!o.busy&&!o.reply&&c.products.made[o.goods.want.0]);
         if job_offer&&a.recall.market==Some(a.location())||
             (orders||open||job_offer)&&!v.body.needs.iter().any(|n|n.severity>0&&n.severity>=n.feel.unwrap_or(0)){
-            // 技能锈蚀按整日结算，练习写入时立即清缓存。这里只缓存本人读数和单批可行性，
-            // 原料、设备、欠货、交易条件与剩余工时仍从这一次的主观投影判定。
-            let day=self.minute/c.day;
-            let mut cache=a.skill_day.borrow_mut();
-            if cache.as_ref().is_none_or(|(at,_)|*at!=day){
-                let mut available=Vec::new();
-                for (k,r) in c.recipes.values().enumerate(){
-                    let Some(s)=a.body.score(c,&r.skill,self.minute).1 else{continue;};
-                    if r.outputs.iter().any(|o|work::yield_per_batch(&c.parameters,c.scale,r,s,o.qty)>0){
-                        available.push((k,s));
-                    }
+            for (name,r) in &c.recipes{
+                let Some(skill)=a.score(c,&r.skill,self.minute).1 else{continue;};
+                if c.parameters.craft_minutes(c.scale,r,skill,1).is_ok()&&r.outputs.iter().any(|o|work::yield_per_batch(&c.parameters,c.scale,r,skill,o.qty)>0){
+                    craft.push((name.as_str(),r,skill));
                 }
-                *cache=Some((day,available));
-            }
-            let available=&cache.as_ref().unwrap().1;
-            craft.reserve_exact(available.len());
-            for &(k,skill) in available{
-                let name=&c.products.recipes[k];
-                craft.push((name.as_str(),&c.recipes[name],skill));
             }
         }
         drop(skills);
@@ -411,7 +397,10 @@ impl Game{
             }
             for (method,m) in &c.parameters.methods{
                 if !m.kinds.contains(&row.kind){continue;}
-                let time=ceiling(qty*c.items[&row.product].mass as i128,m.rate);
+                let mass=c.items[&row.product].mass;
+                let qty=qty.min(c.parameters.work_limit as i128*m.rate as i128/mass as i128);
+                if qty<=0{continue;}
+                let time=ceiling(qty*mass as i128,m.rate);
                 let action=Action::Work{point:s.point.into(),stock:row.stock.clone(),method:method.clone(),asked:qty as i64};
                 harvest.push((action,time,row.product.clone(),qty as i64));
                 break;
@@ -568,7 +557,7 @@ impl Game{
             // 不把未通过的尝试挂成活动，也不在本刻重试。
             let mut declined=None;
             let plan=if let Plan::Start(action@Action::Stow{..},_)=&plan{
-                match self.check_pickup(c,id,action){
+                match self.prepare_stow(c,id,action){
                     Ok(())=>plan,
                     Err(reason) if crate::ledger::precondition(reason)=>{
                         declined=Some((self.pickup_snapshot(c,id,action),reason));
@@ -675,14 +664,7 @@ impl Game{
             match plan{
                 Plan::Start(action,dt)=>{
                     let staying=!matches!(action,Action::Walk{..}|Action::Sleep);
-                    let household=!intent.tidying&&matches!(&action,Action::Stow{to:Some(_),..});
                     self.begin_with(c,id,action,self.minute+dt,intent.extra)?;
-                    if household{
-                        let me=self.actors().id(id);
-                        let kin:Vec<_>=self.family_here(me).filter(|&peer|peer!=me).collect();
-                        let names=self.names().clone();
-                        for other in kin{self.wake(&names[other.0],self.minute+dt);}
-                    }
                     self.recall_mut(id).goal=intent.goal;
                     if staying{self.reconcile_after(c,id,intent.listings,Some(self.minute+dt),spoke)?;}
                 }

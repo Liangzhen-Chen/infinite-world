@@ -444,7 +444,10 @@ export async function mount(caps) {
           selects.set(slot, select);
           select.addEventListener('change', () => chose(slot));
           cands.forEach((/** @type {string} */ id, /** @type {number} */ i) => {
-            const text = described.get(id);
+            const own = view.self?.subject === id;
+            const related = view.self?.holdings?.some((/** @type {any} */ edge) => edge.subject === id);
+            const recipient = own ? 'uitok_keep_mine' : related ? 'uitok_share_home' : 'uitok_authorized';
+            const text = slot === 'to' ? labels.labelOf(recipient).text + (own ? '' : nameable(id) ? ' · ' + labels.labelOf(id).text : cands.length > 2 ? ' ' + i : '') : described.get(id);
             const opt = text === undefined ? named('option', id) : el('option', { code: id });
             if (text !== undefined) opt.textContent = text;
             // 同名的几批货、几件器物：加注件数与耐久，下拉里才分得清（服务端 notes 与候选逐项对应）。

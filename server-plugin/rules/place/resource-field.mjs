@@ -416,8 +416,13 @@ export function requireContainerRoom(engine, state, holder, resource, qty, why =
 /** 容器键（装载规则按它认哪一件容器）。 @param {string} sort @param {number} idx @returns {string} */
 export const containerKey = (sort, idx) => JSON.stringify([sort, idx]);
 
-/** kernelApi advanceCeiling。提案能推进的最长分钟数：rules.act.advanceMaxMinutes 各动作类别上限里最大的一个（直接提案没有动作类别可指；菜单走所属类别的上限）。 @param {StockEngine} engine @returns {number} */
-export function advanceCeiling(engine) {
+/** kernelApi advanceCeiling。提案能推进的最长分钟数：rules.act.advanceMaxMinutes 按目录原语取所属动作类上限。无类别的直接提案沿用全局上界。 @param {StockEngine} engine @param {string} [op] @returns {number} */
+export function advanceCeiling(engine, op) {
+  if (op !== undefined) {
+    const limit = Object(engine).actions.limits.get(op);
+    if (!Number.isSafeInteger(limit) || limit <= 0) throw new KernelError('E-ACT-ROW', {}, 'missing work limit for ' + op);
+    return limit;
+  }
   return Math.max(...Object.values(Object(ruleValue(engine.docData, ACT, ADVANCE_MAX))).map(Number));
 }
 
@@ -682,8 +687,9 @@ function takeHere(engine, state, actor, place, d, room, capped = false) {
   if (room < 1n || pair === null) return null;
   const piece = stockTakePiece(engine, pair.stockResource, d.product).massSi;
   for (const method of Object.keys(Object(Object(Object(engine.vocab).families).hmethod).entries).sort(cmp)) {
-    const effort = effortOf(engine, method, room, piece);
-    const effect = { op: 'take', actor, place, stock: d.stock, method, effortMinutes: effort, ...(capped ? { maxQty: String(room) } : {}) };
+    const maxMinutes = advanceCeiling(engine, 'take');
+    const effort = Math.min(maxMinutes, effortOf(engine, method, room, piece));
+    const effect = { op: 'take', actor, place, stock: d.stock, method, effortMinutes: effort, maxMinutes, ...(capped ? { maxQty: String(room) } : {}) };
     try {
       const plan = planTake(engine, state, effect);
       return Object.freeze({ effect, minutes: plan.advanceMinutes, qty: plan.qty });
@@ -734,7 +740,7 @@ export function effortFor(engine, state, actor, stock, method) {
   for (const place of pointsHere(engine, state, actor)) {
     if (!drawnAt(engine, state, place).some((d) => d.stock === stock)) continue;
     try {
-      const plan = planTake(engine, state, { op: 'take', actor, place, stock, method, effortMinutes: advanceCeiling(engine) });
+      const plan = planTake(engine, state, { op: 'take', actor, place, stock, method, effortMinutes: advanceCeiling(engine, 'take') });
       return effortOf(engine, method, BigInt(plan.qty), stockTakePiece(engine, plan.stockResource, plan.product).massSi);
     } catch (e) {
       if (!(e instanceof KernelError) || !DRAW_REFUSALS.includes(e.code)) throw e;

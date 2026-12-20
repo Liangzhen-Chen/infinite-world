@@ -1,6 +1,16 @@
 use crate::{body::{curve,ratio,Body},data::{County,Direction,Source as Point},game::{Action,Activity,Game},ledger::{Leg,Lot,Source,Refusal,DENIED,INVALID,UNKNOWN},view::{Selection,SubjectiveView}};
 use serde_json::{json,Value};
 
+impl crate::data::Parameters {
+    pub(crate) fn craft_minutes(&self,scale:i64,recipe:&crate::data::Recipe,skill:i64,batches:i64)->Result<i64,Refusal>{
+        let k=curve(&self.mastery,skill);
+        if k<=0||recipe.minutes<=0||batches<=0{return Err("why_too_long");}
+        let duration=(recipe.minutes as i128*batches as i128).checked_mul(k as i128).ok_or("why_too_long")?;
+        if duration>self.work_limit as i128*scale as i128{return Err("why_too_long");}
+        Ok(((duration-1)/scale as i128+1) as i64)
+    }
+}
+
 impl County {
     pub fn direction(&self,p:&Value)->Option<Direction>{
         self.parameters.directions.get(p["paramsRX"]["direction"].as_str()?).copied()
@@ -70,12 +80,34 @@ impl Game {
         Ok(())
     }
 
-    pub(crate) fn check_pickup(&self,c:&County,id:&str,action:&Action)->Result<(),Refusal>{
-        let Action::Stow{direction:Direction::Pick,owner,key,qty,..}=action else{return Ok(())};
+    pub(crate) fn recipients(&self,id:&str)->Vec<String>{
+        let b=&self.actors()[id].body;
+        let mut list=vec![id.to_owned()];
+        for group in [&b.household,&b.grants]{
+            let mut sorted=group.clone();
+            sorted.sort();
+            for owner in sorted{
+                if !list.contains(&owner)&&self.can_receive(id,Direction::Put,Some(&owner)){list.push(owner);}
+            }
+        }
+        list
+    }
+
+    pub(crate) fn can_receive(&self,id:&str,direction:Direction,to:Option<&str>)->bool{
+        let Some(target)=to else{return true};
+        let body=&self.actors()[id].body;
+        direction==Direction::Put&&(id==target||body.household.iter().chain(&body.grants).any(|h|h==target)
+            &&!self.abandoned.contains(target)&&!self.actors().find(target).is_some_and(|a|a.lost))
+    }
+
+    pub(crate) fn prepare_stow(&self,c:&County,id:&str,action:&Action)->Result<(),Refusal>{
+        let Action::Stow{direction,owner,key,qty,to}=action else{return Ok(())};
+        if !self.can_receive(id,*direction,to.as_deref()){return Err("why_not_yours");}
         let lot=self.ledger().goods().get(owner).and_then(|m|m.get(key)).ok_or("why_not_enough")?;
-        if lot.qty<i128::from(*qty){return Err("why_not_enough");}
-        if !c.can_stow(Direction::Pick,lot,id,self.actors()[id].site(),self.may_take(id,owner)){return Err("why_not_within_reach");}
-        self.pickup_room(c,id,lot,i128::from(*qty))
+        if *qty<=0||lot.qty<i128::from(*qty){return Err("why_not_enough");}
+        if !c.can_stow(*direction,lot,id,self.actors()[id].site(),self.may_take(id,owner)){return Err("why_not_within_reach");}
+        if *direction==Direction::Pick{self.pickup_room(c,id,lot,i128::from(*qty))?;}
+        Ok(())
     }
 
     // 通用动作允许行使授权、取同户放下的货或无主物。居民自己安排吃饭和备料只看本人以及在家能动的家户库存。
@@ -103,6 +135,7 @@ impl Game {
 
     pub fn harvest(&self,c:&County,id:&str,point:&str,stock:&str,method:&str,minutes:i64)->Result<Leg,Refusal>{
         let a=&self.actors()[id];
+        if !(1..=c.parameters.work_limit).contains(&minutes){return Err("why_outing_too_long");}
         if !c.places[a.site()].points.iter().any(|p|p==point){return Err("why_not_same_place");}
         let row=c.sources.get(point).and_then(|ss|ss.iter().find(|s|s.stock==stock)).ok_or("why_cannot_draw")?;
         let method=c.parameters.methods.get(method).filter(|m|m.kinds.contains(&row.kind)).ok_or("why_method_unfit")?;
@@ -164,13 +197,9 @@ impl Game {
     fn craft_for(&self,c:&County,id:&str,name:&str,batches:i64,start:i64,locked:Option<i64>,check:Tools)->Result<Craft,Refusal>{
         let actor=&self.actors()[id];
         let recipe=c.recipes.get(name).ok_or(DENIED)?;
-        let skill=locked.or_else(||actor.body.score(c,&recipe.skill,start).1).ok_or("E-ACT-CAPACITY")?;
+        let skill=locked.or_else(||actor.score(c,&recipe.skill,start).1).ok_or("E-ACT-CAPACITY")?;
         let scaled=skill;
-        let time=curve(&c.parameters.mastery,scaled);
-        let duration=recipe.minutes as i128*batches as i128*time as i128;
-        let minutes=i64::try_from((duration-1)/c.scale as i128+1).map_err(|_| INVALID)?;
-        if batches<1 || minutes<=0 || !c.actions.iter().any(|(id,r)|c.primitive(id).is_some_and(|op|op["op"]=="craft") &&
-           c.parameters.max.get(r["class"].as_str().unwrap()).is_some_and(|&m|minutes<=m)){return Err("why_too_long");}
+        let minutes=c.parameters.craft_minutes(c.scale,recipe,skill,batches)?;
         let mut legs=self.inputs_for(c,id,recipe,batches,check)?;
         let failure=curve(&c.parameters.failure,scaled-recipe.minimum);
         let failed=(0..batches).filter(|i|{
@@ -232,11 +261,9 @@ impl Game {
                 let (owner,key)=selection.lot.as_ref().ok_or(DENIED)?;
                 let qty=n.get("qty").copied().unwrap_or(1);
                 let direction=c.direction(primitive).ok_or(UNKNOWN)?;
-                let lot=&self.ledger().goods()[owner][key];
-                if lot.qty < qty as i128{return Err("why_not_enough");}
-                if !c.can_stow(direction,lot,id,v.site,self.may_take(id,owner)){return Err("why_not_within_reach");}
-                if direction==Direction::Pick{self.pickup_room(c,id,lot,qty.into())?;}
-                Ok((Action::Stow{direction,owner:owner.clone(),key:key.clone(),qty,to:None},c.parameters.stow_minutes))
+                let action=Action::Stow{direction,owner:owner.clone(),key:key.clone(),qty,to:t.get("to").cloned()};
+                self.prepare_stow(c,id,&action)?;
+                Ok((action,c.parameters.stow_minutes))
             }
             _=>Err(DENIED)
         }
@@ -312,8 +339,7 @@ impl Game {
                     Direction::Put|Direction::Pick=>{
                         let put=direction==Direction::Put;
                         let target=to.as_deref().unwrap_or(id);
-                        if target!=id&&(!put||!a.body.household.iter().any(|h|h==target)||
-                            a.home.as_ref()!=Some(a.site())){return Err(DENIED);}
+                        if !self.can_receive(id,direction,to.as_deref()){return Err("why_not_yours");}
                         let dest=(target.into(),put.then(||a.site().clone()));
                         let mut legs=if lot.good.is_some_and(|g|!c.products.container[g.0]){Vec::new()}
                             else{self.ledger().contents(c,&owner,&key,qty)?};

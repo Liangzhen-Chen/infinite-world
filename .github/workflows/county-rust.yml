@@ -57,6 +57,11 @@ jobs:
           node-version: '24'
       - run: npm ci --prefix ..
       - run: node offline/day0.mjs
+      - name: 核对人物导出和聚合条件
+        working-directory: .
+        run: |
+          node tools/convert-people.mjs --check
+          node --test tests/acceptance/chore-ci-typecheck/ci.test.mjs
       - run: node offline/opportunities.mjs
       - run: node offline/order.mjs
       - run: node offline/probe-order.mjs
@@ -155,6 +160,8 @@ jobs:
           node offline/cloud.mjs --through-day 10 > "$out/10.log" 2>&1
           node offline/cloud.mjs --days 30 > "$out/30.log" 2>&1
           node offline/cloud.mjs --days 90 > "$out/90.log" 2>&1
+          node offline/cloud.mjs --days 140 > "$out/140.log" 2>&1
+          tail -n 2 "$out/30.log" "$out/90.log" "$out/140.log"
           COUNTY_PROFILE=1 node offline/cloud.mjs --days 30 > "$out/profile-only.log" 2>&1
           COUNTY_PROFILE=1 node offline/cloud.mjs --days 90 > "$out/profile-90.log" 2>&1
           node offline/profile-growth.mjs "$out" > "$out/growth.log" 2>&1

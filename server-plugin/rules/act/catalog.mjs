@@ -24,7 +24,7 @@ import { nowOf } from '../time_env/env.mjs';
 import { LEDGER, accountsOf, balance, parseAccount, physicalItemOf, liquidStockOf, lotSpot, takeableMaterials, FAM as LEDGER_FAM } from '../economy/ledger.mjs';
 import { accessible, drawablePoint, drawnAt, effortFor, methodWorks } from '../place/resource-field.mjs';
 import { ingestFor, ingestStockFor } from '../status/ingest.mjs';
-import { graspable } from '../place/reach.mjs';
+import { entitledHolders, graspable } from '../place/reach.mjs';
 import { OFFER_RECORD, differs, looseLot, offerHere, offersInView, payingAccount, tradable } from '../economy/offers.mjs';
 import { hereDrawn, holdingsKnown, knownPlaces, offersKnown, sceneView, sourcesRecalled } from '../social/observer.mjs';
 import { walkTarget } from '../travel/walk.mjs';
@@ -57,6 +57,7 @@ const NO_CHECK_DEGREE = 'success';
 // ownAccount：候选是行动者自己名下余额为正、用途可支配（spendable，托管一类不列）的账户（卷二 §1.5 accounts 的首段是实体，不是 recordKind 的槽位来源，卷二 §1.9 排除，所以另立一种指向）。线上只给每个候选的资源代号
 // （按候选次序，可重复），不出账户串与批次键（同 selfOf）；意图里的值是候选下标，由 pick 换回账户串交效果族。
 const CODE_TARGETS = Object.freeze(['entityKind', 'vocab', 'recordKind', 'tableRow', 'ownAccount']);
+const ENTITY_KIND = 'entityKind';
 const TABLE_ROW = 'tableRow';
 const VOCAB = 'vocab';
 const OWN_ACCOUNT = 'ownAccount';
@@ -90,7 +91,7 @@ function recordOf(engine, state, kind, actor, id) {
   return source.known(engine, state, actor).find((x) => source.idOf(x) === id) ?? null;
 }
 /** 槽位是不是候选来自数据表、词表族或自己账户的 code 槽（三种指向都有候选，同一套筛选与下标）。 */
-const hasCandidates = (slot) => Object.hasOwn(slot, 'table') || Object.hasOwn(slot, VOCAB) || Object.hasOwn(slot, OWN_ACCOUNT) || Object.hasOwn(slot, RECORD_KIND);
+const hasCandidates = (slot) => Object.hasOwn(slot, ENTITY_KIND) || Object.hasOwn(slot, 'table') || Object.hasOwn(slot, VOCAB) || Object.hasOwn(slot, OWN_ACCOUNT) || Object.hasOwn(slot, RECORD_KIND);
 // 词表族名（卷九 §2.1；卷四 §2.4 origin 族）。
 const FAM = Object.freeze({ actClass: 'act_class', menuGroup: 'menu_group', filter: 'target_filter', origin: 'origin' });
 // 出身维度（卷四 §2.3 :226 person.origin）与出身条目的开关字段（设计册 14 §4.7；条目字段见 _vocab.json origin 族 basis）。
@@ -139,7 +140,7 @@ const SLOT_KINDS = Object.freeze({
     load(ctx, s, at) {
       const targets = CODE_TARGETS.filter((t) => s[t] !== undefined && s[t] !== null);
       if (targets.length !== 1) throw new KernelError('E-ACT-ROW', {}, `${at}: exactly one of ${CODE_TARGETS.join(', ')}`);
-      if (targets[0] !== TABLE_ROW && targets[0] !== VOCAB && targets[0] !== OWN_ACCOUNT && targets[0] !== RECORD_KIND) throw new KernelError('E-ACT-ROW', {}, `${at}: ${targets[0]} slots not implemented in this stage`);
+      if (targets[0] === ENTITY_KIND && s[ENTITY_KIND] !== 'holder') throw new KernelError('E-ACT-ROW', {}, `${at}: ${targets[0]} slots not implemented in this stage`);
       if (targets[0] === OWN_ACCOUNT && s[OWN_ACCOUNT] !== true) throw new KernelError('E-ACT-ROW', {}, `${at}: ${OWN_ACCOUNT} must be true`);
       if (targets[0] === RECORD_KIND && !Object.hasOwn(RECORD_SOURCES, s[RECORD_KIND])) throw new KernelError('E-ACT-ROW', {}, `${at}: record kind ${JSON.stringify(s[RECORD_KIND])} has no source`);
       // 候选来源：数据表的行（tableRow）或词表族的条目（vocab）；筛选同一套（词表条目没有维度，筛选只能读命名空间读数，求值缺读数即不算过）。
@@ -155,6 +156,7 @@ const SLOT_KINDS = Object.freeze({
       // alike（可选，design_spec）：本槽各候选对「此刻做不做得成」没有差别（如挂单想要哪种货），准入只取第一个合格候选作证，不逐个试（见 offered）。
       if (s.alike !== undefined && typeof s.alike !== 'boolean') throw new KernelError('E-ACT-ROW', {}, `${at}: alike must be a boolean`);
       const alike = s.alike === true;
+      if (targets[0] === ENTITY_KIND) return { [ENTITY_KIND]: source, filters: filterTrees, alike };
       if (targets[0] === OWN_ACCOUNT) return { [OWN_ACCOUNT]: true, filters: filterTrees, alike };
       if (targets[0] === RECORD_KIND) return { [RECORD_KIND]: source, filters: filterTrees, alike };
       return { [targets[0] === VOCAB ? VOCAB : 'table']: source, filters: filterTrees, alike };
@@ -297,7 +299,17 @@ export function loadActions(world) {
   const origins = loadOrigins(registry, docData, entriesOf(FAM.origin));
   const groupOrder = (g) => Number(entriesOf(FAM.menuGroup)[g].order);
   const order = [...rows.values()].sort((a, b) => groupOrder(a.group) - groupOrder(b.group) || a.order - b.order || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)).map((r) => r.id);
-  return Object.freeze({ rows, families: effectFamilies, order: Object.freeze(order), origins });
+  // 自主计划从目录里找出对应原语的动作类，避免用全局最长等待时间代替工时。
+  const limits = new Map();
+  for (const row of rows.values()) for (const call of row.calls) {
+    for (const { op } of effectFamilies.get(call.family).outputs) {
+      if (op !== 'craft' && op !== 'take') continue;
+      const limit = Number(Object(ruleValue(docData, ACT_RULES, ADVANCE_MAX))[row.cls]);
+      if (limits.has(op) && limits.get(op) !== limit) throw rowErr(row.id, 'ambiguous work limit for ' + op);
+      limits.set(op, limit);
+    }
+  }
+  return Object.freeze({ rows, families: effectFamilies, order: Object.freeze(order), origins, limits });
 }
 
 /** 一条动作行（卷九 §2.2 校验句的 S1 子集）。 */
@@ -343,7 +355,17 @@ function loadRow(ctx, id, row, entriesOf, effectFamilies) {
     for (const out of fam.outputs) if (!ctx.handled(out.op)) throw rowErr(id, `${call.family} outputs ${out.op}, which has no handler`);
     return Object.freeze({ family: call.family, params: Object.freeze({ ...call.params }) });
   });
-  return Object.freeze({ id, cls: row.class, slots: Object.freeze(slots), when, calls: Object.freeze(calls), group: row.menu.group, order: row.menu.order, resumable: row.resumable });
+  // 可选实体槽只绑定到唯一一个声明了同名可选 id 的原语。拒绝覆盖效果族的显式赋值。
+  const bindings = {};
+  for (const s of slots.filter((slot) => Object.hasOwn(slot, ENTITY_KIND))) {
+    const outputs = calls.flatMap((call) => effectFamilies.get(call.family).outputs)
+      .filter((out) => ctx.primitives.get(out.op).optional?.[s.name] === 'id');
+    if (s.required || outputs.length !== 1 || Object.hasOwn(outputs[0].idParams, s.name) || Object.hasOwn(outputs[0].paramsRX, s.name)) {
+      throw rowErr(id, 'ambiguous entity slot ' + s.name);
+    }
+    bindings[s.name] = outputs[0].op;
+  }
+  return Object.freeze({ id, bindings: Object.freeze(bindings), cls: row.class, slots: Object.freeze(slots), when, calls: Object.freeze(calls), group: row.menu.group, order: row.menu.order, resumable: row.resumable });
 }
 
 /**
@@ -631,6 +653,11 @@ function candidatesOf(engine, state, actId, slotName, actor) {
   const slot = row ? row.slots.find((s) => s.name === slotName && hasCandidates(s)) : undefined;
   if (!slot) throw new KernelError('E-ACT-SLOT', {}, `${actId}: no code slot ${slotName}`);
   // 自己账户：行动者此刻能上手的账户（place/reach.mjs#graspable：本人名下伸手拿得到的，后面接同放在这一处、有权拿的别人的；放在别处的不在内）；没有行动者即没有候选。
+  if (Object.hasOwn(slot, ENTITY_KIND)) {
+    if (actor === null) return [];
+    const { houses, grants } = entitledHolders(engine, state, actor);
+    return [...new Set([actor, ...houses.sort(), ...grants.sort()])].filter((id) => passes(engine, state, slot, id, actor));
+  }
   const ids = Object.hasOwn(slot, OWN_ACCOUNT)
     ? (actor === null ? [] : graspable(engine, state, actor))
     : Object.hasOwn(slot, RECORD_KIND) ? RECORD_SOURCES[slot[RECORD_KIND]].known(engine, state, actor).map(RECORD_SOURCES[slot[RECORD_KIND]].idOf)
@@ -786,6 +813,7 @@ function offered(engine, state, row, actor) {
       return;
     }
     const s = order[depth];
+    if (!s.required) descend(depth + 1, chosen);
     // 没有父槽的槽，范围已经筛过（candidatesOf），不必再筛一遍；有父槽的带着已选的父槽把筛选再过一遍。
     const fits = parentOf(s) === null ? scope[s.name] : scope[s.name].filter((id) => passes(engine, state, s, id, actor, chosen));
     for (const id of s.alike === true ? fits.slice(0, 1) : fits) descend(depth + 1, { ...chosen, [s.name]: id });
@@ -813,7 +841,7 @@ function toldOf(engine, row, slots, leaves) {
   }
   return [...groups.values()].map((ls) => {
     const [first] = ls;
-    const shared = slots.filter((s) => s.alike !== true && ls.every((l) => l.ids[s.name] === first.ids[s.name]));
+    const shared = slots.filter((s) => Object.hasOwn(first.ids, s.name) && s.alike !== true && ls.every((l) => l.ids[s.name] === first.ids[s.name]));
     const shown = Object.fromEntries(shared.map((s) => [s.name, Object.hasOwn(s, OWN_ACCOUNT) ? parseAccount(engine, first.ids[s.name]).resource : first.ids[s.name]]));
     return Object.freeze({ act: row.id, actionId: actionIdOf(row), group: row.group, slots: Object.freeze(shown), code: first.verdict.code, facts: first.verdict.facts });
   });

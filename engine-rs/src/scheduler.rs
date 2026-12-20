@@ -180,6 +180,7 @@ impl Game{
                 let heard=self.next_hearing().unwrap_or(end);
                 let at=end.min(heard).min(next).min(beat(tick)).min(beat(growth)).min(beat(c.day)).min(alarm.unwrap_or(end));
                 self.minute=at;
+                if at%c.day==0{self.grow_fields(c)?;}
                 self.expire();
                 if at%tick==0 || at%growth==0{
                     let _span=crate::phases::Phase::Tick.start();

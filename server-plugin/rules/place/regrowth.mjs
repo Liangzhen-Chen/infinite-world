@@ -129,6 +129,40 @@ function ripen(engine, state, plot, tx) {
   if (cap > a.balance) credit(engine, state, plot, a.account, cap - a.balance, tx);
 }
 
+/** @param {GrowthEngine} engine @param {number} yearFraction @param {number} growth @param {number} mean */
+function dailyRate(engine, yearFraction, growth, mean) {
+  return Math.round((yearFraction * growth / mean / yearLengthDays(engine)) * Number(SCALE));
+}
+
+/**
+ * 离线装配也从原来的地块、换算比、季节曲线和实际开局进度读。逐日增量预先折成与日界钩子相同的整数。
+ * @param {GrowthEngine} engine @param {object} state
+ */
+export function growthProfiles(engine, state) {
+  const crop = rule(engine, 'crop');
+  const wild = rule(engine, 'wild');
+  const seasons = Object(Object(Object(engine.vocab).families).season).entries;
+  return [...Object.keys(wild), String(crop.kind)].flatMap((kind) => plotsOf(engine, state, kind).map((plot) => {
+    const unit = plot.id;
+    const ratio = stockTakeRatio(engine, plot.stockResource, plot.product);
+    const initial = Object(readPath(state, engine.P.growth(unit)));
+    const configured = growthOn(engine, state, unit, 0) !== null;
+    const daily = (/** @type {(n:number) => number} */ convert) => configured
+      ? Object.fromEntries(Object.entries(seasons).map(([k, row]) => [k, convert(Number(Object(row).growth))])) : {};
+    const base = { unit, kind, stock: plot.material, ratio, initial };
+    if (kind === crop.kind) {
+      const p = cropParams(engine, plot);
+      return { ...base, cap: Number(seasonYield(engine, state, plot)), daily: daily((g) => milliGdd(p, g)),
+        crop: { floor: Number(p.activeMinGdd) * MILLI, ripe: Number(p.maturityGdd) * MILLI } };
+    }
+    const mean = climate(unit, yearMeanGrowth(engine, state, unit));
+    if (mean !== null && !(mean > 0)) throw new KernelError('E-DIM-DOMAIN-RANGE', {}, unit + ': invalid mean growth');
+    const fraction = Number(Object(wild[kind]).yearFraction);
+    return { ...base, cap: Number(heapQuantity(engine, state, unit, String(plot.amountField), plot.stockResource)),
+      daily: mean === null ? {} : daily((g) => dailyRate(engine, fraction, g, mean)), scale: Number(SCALE) };
+  }));
+}
+
 /**
  * 野生资源一天的再生（见文件头 ①）。
  * @param {GrowthEngine} engine @param {object} state @param {Plot} plot @param {number} dayStart @param {unknown} tx
@@ -146,7 +180,7 @@ function wildDay(engine, state, plot, dayStart, tx) {
   const growth = growthOn(engine, state, plot.id, dayStart);
   if (mean === null || growth === null) return; // 季节未知：当天不结算
   if (!(mean > 0)) throw new KernelError('E-DIM-DOMAIN-RANGE', {}, `${plot.id}: year mean growth ${mean} must be positive`);
-  const perDay = BigInt(Math.round((yearFraction * growth / mean / yearLengthDays(engine)) * Number(SCALE)));
+  const perDay = BigInt(dailyRate(engine, yearFraction, growth, mean));
   const den = cap * SCALE;
   const total = BigInt(String(rec.rem)) + a.balance * perDay * (cap - a.balance);
   const add = total / den;

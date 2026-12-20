@@ -164,6 +164,8 @@ pub struct Parameters {
     pub failure: Vec<[i64;2]>,
     pub methods: Table<Method>,
     pub max: Table<i64>,
+    #[serde(skip)]
+    pub work_limit:i64,
     pub stow: Value,
     #[serde(skip)]
     pub stow_minutes:i64,
@@ -195,6 +197,7 @@ impl Market{
 #[derive(Deserialize)]
 pub struct County {
     pub growth:crate::growth::Growth,
+    pub regrowth:crate::game::regrowth::Rules,
     pub learning:crate::practice::Learning,
     pub at: i64,
     pub day: i64,
@@ -285,6 +288,19 @@ impl County {
         names.dedup();
         c.agent_names=names.into_iter().enumerate().map(|(i,name)|(name,i)).collect();
         c.parameters.stow_minutes=c.parameters.stow["minutes"].as_i64().filter(|t|*t>0).ok_or("missing stow duration")?;
+        let mut limits=std::collections::BTreeSet::new();
+        for op in ["take","craft"]{
+            let mut found=false;
+            for (id,row) in &c.actions{
+                if !c.primitive(id).is_some_and(|p|p["op"]==op){continue;}
+                let class=row["class"].as_str().ok_or("missing work class")?;
+                limits.insert(*c.parameters.max.get(class).filter(|&&n|n>0).ok_or("invalid work limit")?);
+                found=true;
+            }
+            if !found{return Err(format!("missing {op} action").into());}
+        }
+        if limits.len()!=1{return Err("ambiguous work limit".into());}
+        c.parameters.work_limit=limits.pop_first().unwrap();
         let p = &c.parameters;
         let records=&c.reshape["records"];
         for key in ["cognition","activity"]{
@@ -308,13 +324,14 @@ impl County {
             || p.methods.values().any(|m| m.rate <= 0) {
             return Err("invalid county data".into());
         }
+        c.regrowth.validate(&c,day)?;
         for body in c.residents.values().map(|r| &r.body)
             .chain(c.births.values().flat_map(|h|h.values()).flat_map(|b|b.values()).flat_map(|o|o.values().map(|t|&t.body))) {
-            if !c.learning.covers(body)||c.recipes.values().any(|r|!body.factors.contains_key(&r.skill)){
+            if !c.learning.covers(body)||c.recipes.values().any(|r|!body.opening_factors.contains_key(&r.skill)){
                 return Err("incomplete skill definitions or body factors".into());
             }
             if body.capacity <= 0 || body.stomach <= 0 || body.needs.is_empty()
-                || !p.motion.get(&body.species).is_some_and(|profile|profile.matches(body)) {
+                || !p.motion.get(&body.species).is_some_and(|profile|profile.matches(body,c.scale)) {
                 return Err("invalid body".into());
             }
             for n in &body.needs {

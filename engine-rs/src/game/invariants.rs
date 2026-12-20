@@ -2,6 +2,7 @@ use super::*;
 
 impl Game{
     pub fn verify_invariants(&self,c:&County)->Result<(),String>{
+        self.verify_fields(c)?;
         if self.actors.is_empty(){
             if !self.names.is_empty()||self.birth.is_some()||!self.seats.is_empty()
                 ||!self.ledger.is_pristine(){
@@ -40,8 +41,16 @@ impl Game{
             }
             if let Some(x)=&a.activity{
                 if a.wake.is_some()||matches!(x.action,Action::Await){return Err(format!("invalid activity {id}"));}
-                if let Action::Craft{recipe,batches,..}=&x.action{
-                    if *batches<=0||!c.recipes.get(recipe).is_some_and(|r|self.craft_inputs(c,id,r,*batches).is_ok()){
+                let duration=x.due.checked_sub(x.started).ok_or("invalid duration")?;
+                if let Action::Stow{direction,to,..}=&x.action{
+                    if !self.can_receive(id,*direction,to.as_deref()){return Err(format!("invalid stow recipient {id}"));}
+                }
+                if let Action::Work{asked,..}=&x.action{
+                    if *asked<=0||!(1..=c.parameters.work_limit).contains(&duration){return Err(format!("invalid harvest {id}"));}
+                }
+                if let Action::Craft{recipe,batches,skill}=&x.action{
+                    if !c.recipes.get(recipe).is_some_and(|r|c.parameters.craft_minutes(c.scale,r,*skill,*batches)==Ok(duration)
+                        &&self.craft_inputs(c,id,r,*batches).is_ok()){
                         return Err(format!("invalid craft inputs {id}"));
                     }
                     dependent.insert(i);

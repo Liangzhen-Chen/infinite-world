@@ -1,5 +1,5 @@
 //! 负重在每次取用或出行时重新称量。路网只缓存距离，人物状态档与行囊均不进路线缓存。
-use crate::{body::{Body,curve,ratio},data::County,game::Actor};
+use crate::{body::{Body,Table,curve,ratio},data::County,game::Actor};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -12,13 +12,35 @@ struct Axis {
 #[derive(Deserialize)]
 pub struct Profile {
     axes:Vec<Axis>,
-    values:Vec<[i64;2]>,
+    values:Vec<Vec<i64>>,
+    skills:Table<Vec<(usize,i64)>>,
+    floor:i64,
 }
 
 impl Profile {
-    pub fn matches(&self,b:&Body)->bool{
+    pub fn matches(&self,b:&Body,scale:i64)->bool{
         self.axes.iter().all(|a|b.needs.get(a.index).is_some_and(|n|n.status==a.status))
             && self.axes.iter().try_fold(1usize,|n,a|n.checked_mul(a.floors.len()+1))==Some(self.values.len())
+            && self.values.iter().all(|v|v.len()>=2 && self.skills.values().flatten().all(|&(i,w)|i<v.len()&&w>0))
+            && (0..=scale).contains(&self.floor)
+            && self.skills.keys().eq(b.opening_factors.keys())
+            && b.opening_factors.iter().all(|(k,&v)|v==self.factor(b,None,k,scale))
+    }
+
+    fn readings(&self,b:&Body,anchor:Option<&[i64]>)->&[i64]{
+        let index=self.axes.iter().fold(0,|index,a|{
+            let level=anchor.map_or(b.needs[a.index].severity,|values|values[a.index]);
+            let stage=if level<=0{0}else{a.floors.iter().rposition(|&x|x<=level).map_or(0,|i|i+1)};
+            index*(a.floors.len()+1)+stage
+        });
+        &self.values[index]
+    }
+
+    pub(crate) fn factor(&self,b:&Body,anchor:Option<&[i64]>,name:&str,scale:i64)->Option<i64>{
+        let terms=self.skills.get(name)?;
+        if terms.is_empty(){return Some(scale);}
+        let values=self.readings(b,anchor);
+        Some(terms.iter().map(|&(i,w)|ratio(values[i],w,scale)).sum::<i64>().max(self.floor))
     }
 }
 
@@ -32,6 +54,10 @@ pub struct Motion {
 impl Actor {
     // statusStageModifiers 读取已经写回的状态实例。两拍之间 needCourses 预判的
     // 严重度用于饥渴和唤醒，只有结算后才进入能力管线。体重仍取出发当刻。
+    pub(crate) fn score(&self,c:&County,name:&str,minute:i64)->(i64,Option<i64>){
+        self.body.score(c,name,minute,self.anchor.as_ref().map(|(_,levels)|levels.as_slice()))
+    }
+
     pub fn motion(&self,c:&County,b:&Body)->Motion{
         b.motion(c,self.anchor.as_ref().map(|(_,levels)|levels.as_slice()))
     }
@@ -40,12 +66,8 @@ impl Actor {
 impl Body {
     pub fn motion(&self,c:&County,anchor:Option<&[i64]>)->Motion{
         let profile=&c.parameters.motion[&self.species];
-        let index=profile.axes.iter().fold(0,|index,a|{
-            let level=anchor.map_or(self.needs[a.index].severity,|values|values[a.index]);
-            let stage=if level<=0{0}else{a.floors.iter().rposition(|&x|x<=level).map_or(0,|i|i+1)};
-            index*(a.floors.len()+1)+stage
-        });
-        let [haul,walk]=profile.values[index];
+        let values=profile.readings(self,anchor);
+        let (haul,walk)=(values[0],values[1]);
         let apply=|base,k|if k==c.scale{base}else{ratio(base,k,c.scale)};
         Motion{capacity:apply(self.capacity,haul),stride:apply(self.speed,walk)}
     }

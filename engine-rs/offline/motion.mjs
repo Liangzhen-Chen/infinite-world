@@ -1,6 +1,6 @@
-// 只编译会改变步速或承载力的档位组合。索引顺序与 needCourses 一致。
+// 只编译会改变步速、承载力或技能投入的档位组合。索引顺序与 needCourses 一致。
 // 数值依照 statusStageModifiers 的全序，先加再乘，最后按身体图表头钳位。
-import {dim,modified,lookupCurve} from '../../server-plugin/kernel/dimensions.mjs';
+import {dim,modified,lookupCurve,presentEntries} from '../../server-plugin/kernel/dimensions.mjs';
 import {fixedUnits,fixedMultiply,fixedScale} from '../../server-plugin/kernel/det-math.mjs';
 import {kindOfEntity} from '../../server-plugin/kernel/storage.mjs';
 import {T,GRAMMAR_TOKENS} from '../../server-plugin/kernel/handles.mjs';
@@ -15,9 +15,15 @@ export function carryInputs(e,s,id,body,carry){
     lookupCurve(carry.attrCurve,fixedUnits(attr))];
 }
 
-export function motionProfile(e,s,body,needs,gait,carry,safe){
+export function motionProfile(e,s,body,needs,gait,carry,safe,weights){
   const frame=structuralBase(e,body.parts);
   const keys=[carry.cap,e.vocab.families.gait.entries[gait].drivenBy].map(cap=>dimKeyOf(e,cap));
+  const skills=Object.fromEntries(Object.entries(weights).map(([name,row])=>[name,
+    presentEntries(row).map(([cap,w])=>{
+      const key=dimKeyOf(e,cap);
+      if(!keys.includes(key))keys.push(key);
+      return [keys.indexOf(key),safe(fixedUnits(w))];
+    })]));
   const table=ruleValue(e.docData,'modifiers','stackingTable').map(n=>fixedUnits(n));
   const defs=keys.map(key=>({
     base:frame.get(key).base,def:tableOf(e,body.planKind).capabilities[key],
@@ -51,5 +57,5 @@ export function motionProfile(e,s,body,needs,gait,carry,safe){
     }
     return Math.min(safe(fixedUnits(def.bounds[1])),Math.max(safe(fixedUnits(def.bounds[0])),safe(v)));
   }));
-  return {axes,values};
+  return {axes,values,skills,floor:safe(fixedUnits(ruleValue(e.docData,"skill","bodyFloor")))};
 }
