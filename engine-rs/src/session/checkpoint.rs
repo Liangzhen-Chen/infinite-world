@@ -75,7 +75,7 @@ impl Session {
             let resident=c.residents.get(id);
             let initial=resident.map(|r|&r.body).or_else(||birth.filter(|t|t.subject==id).map(|t|&t.body)).ok_or(CORRUPT)?;
             if b.profile!=initial.profile{return Err(CORRUPT);}
-            let mut aged=initial.starting_body(c);
+            let mut aged=initial.starting_body();
             c.growth.apply(&mut aged,a.settled,None,c.scale);
             let initial=&aged;
             let seated=point.seats.contains(id);
@@ -114,9 +114,9 @@ impl Session {
                 ||a.recall.deals.iter().any(|d|d.pieces<1||d.amount<1||d.minute>now||d.site.0>=site_count||!c.items.contains_key(&d.item)||!c.items.get(&d.currency).is_some_and(|r|r.medium))
                 ||b.grants.iter().any(|h|!initial.grants.contains(h))||b.household.iter().any(|h|!initial.household.contains(h))
                 ||b.species!=initial.species||b.speed!=initial.speed||b.mass!=initial.mass
-                ||b.capacity!=initial.capacity||b.stomach!=initial.stomach||b.factors!=initial.factors
+                ||b.capacity!=initial.capacity||b.stomach!=initial.stomach||!b.opening_factors.is_empty()
                 ||b.meals.iter().any(|m|!c.parameters.emptying.knows(&m.matter)||m.liters<=0||m.liters>b.stomach||m.at<c.at||m.at>now)
-                ||b.skills.keys().any(|k|!b.factors.contains_key(k))
+                ||!c.learning.valid_skills(b)
                 ||b.needs.len()!=initial.needs.len(){return Err(CORRUPT);}
             for (need,base) in b.needs.iter().zip(&initial.needs){
                 let mut expected=base.clone();
@@ -145,7 +145,7 @@ impl Session {
                     Action::Craft{..}=>true, // 批次、配方和当前用料由存读共用的 verify_invariants 核验。
                     Action::Ingest{from,resource,qty}=>*qty>0&&c.items.contains_key(resource)&&match from{
                         Source::Craft=>false, Source::Lot(_,_)=>true,
-                        Source::Field(owner,k)=>point.ledger().reserves().get(owner).is_some_and(|r|r.contains_key(k))
+                        Source::Field(owner,k)=>point.directly_available(c,id,owner,k,resource)
                     }
                 };
                 if !legal{return Err(CORRUPT);}

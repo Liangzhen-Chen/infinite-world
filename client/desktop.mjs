@@ -130,9 +130,9 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
       const line=node('div','item');
       line.append(node('span','',name(item.resource)),amountNode(item.resource,item.balance));
       for(const a of view.menu){
-        if(!(a.op==='ingest'||a.direction==='wear'||a.direction==='doff'))continue;
+        if(!(a.op==='ingest'||a.direction==='wear'||a.direction==='doff'||a.direction==='put'))continue;
         const i=a.slots.goods.findIndex((r,j)=>r===item.resource&&a.notes.goods[j].carried);
-        if(i>=0)line.append(button(name(a.act),()=>submit(a,{goods:i}),'use'));
+        if(i>=0)line.append(button(name(a.act),()=>submit(a,{goods:i},a.direction==='put'),'use'));
       }
       list.append(line);
     }

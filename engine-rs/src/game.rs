@@ -1,4 +1,5 @@
 mod observation;
+pub(crate) mod regrowth;
 mod invariants;
 
 use crate::index::{Person,Population,Site};
@@ -43,6 +44,9 @@ pub struct Activity {
     pub action: Action,
     #[serde(default,skip_serializing_if="Vec::is_empty")]
     pub extra:Vec<(String,i64)>,
+    // 开工当时在场且空闲的家人和原有决策时刻。中断时一起撤去。
+    #[serde(default,skip_serializing_if="Vec::is_empty")]
+    pub(crate) audience:Vec<(Person,Option<i64>)>,
     // 细格段只执行一个完整调度步，结算后不留路线副本。
     #[serde(skip)]
     pub(crate) precise:Option<WalkFraction>,
@@ -80,8 +84,6 @@ pub struct Actor {
     // 索引只缩小同户候选范围。当前位置与当前持有关系仍逐次重验。
     #[serde(skip)]
     pub family:Vec<Person>,
-    #[serde(skip)]
-    pub skill_day:std::cell::RefCell<Option<(i64,Vec<(usize,i64)>)>>,
     location:Site,
     pub autonomous: Option<i64>,
     wake: Option<i64>,
@@ -213,6 +215,7 @@ pub struct Game {
     pub seats: BTreeSet<String>,
     pub created: Value,
     ledger: Ledger,
+    fields:regrowth::Fields,
     pub abandoned:BTreeSet<String>,
     offers: Offers,
     offer_seq: u64,
@@ -238,7 +241,7 @@ pub struct Game {
 impl Game {
     pub fn new(c: &County) -> Self {
         Self {minute:c.at, inputs:Default::default(), offset:0, birth:None, names:Default::default(), metrics:Default::default(), actors:Population::default(), seats:BTreeSet::new(), created:Value::Null,
-            abandoned:c.abandoned.clone(),ledger:Ledger::default(), offers:Offers::default(), offer_seq:0, events:vec![], halt:None,
+            abandoned:c.abandoned.clone(),ledger:Ledger::default(),fields:Default::default(), offers:Offers::default(), offer_seq:0, events:vec![], halt:None,
             occupants:Table::new(), due:BTreeMap::new(),dependent:BTreeSet::new(),stopped:false,panicked:false,
             #[cfg(test)] fail_exchange:false,#[cfg(test)] checkpoint:None}
     }
@@ -379,15 +382,25 @@ impl Game {
         if self.actors[id].activity.is_some() || end<self.minute{return Err(DENIED);}
         if end==self.minute && precise.is_none(){return Err(DENIED);}
         if self.actors[id].lost||matches!(action,Action::Await){return Err(DENIED);}
-        self.check_pickup(c,id,&action)?;
-        if let Action::Craft{recipe,batches,..}=&action{
-            self.craft_inputs(c,id,c.recipes.get(recipe).ok_or(DENIED)?,*batches)?;
+        self.prepare_stow(c,id,&action)?;
+        let minutes=end-self.minute;
+        match &action{
+            Action::Craft{recipe,batches,skill}=>{
+                let plan=self.craft_plan(c,id,recipe,*batches,self.minute,None)?;
+                if minutes!=plan.minutes||*skill!=plan.skill{return Err(DENIED);}
+            }
+            Action::Work{point,stock,method,asked}=>{
+                let leg=self.harvest(c,id,point,stock,method,minutes)?;
+                if *asked<=0||i128::from(*asked)>leg.qty{return Err(DENIED);}
+            }
+            _=>{}
         }
         if matches!(action,Action::Walk{..}|Action::Sleep){
             self.observe(c,id,false);
             if matches!(action,Action::Walk{..}){self.meet(c,id);}
         }
         let i=self.actors.id(id);
+        let audience=self.delivery_audience(c,i,&action);
         self.cancel_wake(i);
         let actor=&mut self.actors[i];
         if matches!(action,Action::Sleep) {
@@ -404,7 +417,7 @@ impl Game {
             Action::Craft{..}=>{self.metrics.craft+=1;}
             _=>{}
         }
-        actor.activity=Some(Activity{started:self.minute,due:end,action,extra,precise});
+        actor.activity=Some(Activity{started:self.minute,due:end,action,extra,precise,audience});
         self.track(i);
         if leaving {self.withdraw(id);}
         Ok(())
@@ -477,7 +490,6 @@ impl Game {
     pub(crate) fn record_practice(&mut self,id:&str,name:String,record:crate::practice::Record){
         let maker=self.actors.get_mut(id).unwrap();
         maker.body.skills.insert(name,record);
-        *maker.skill_day.get_mut()=None;
     }
 
     pub(crate) fn mark_lost(&mut self,c:&County,id:&str,corpse:String,reshape:Option<Reshape>,clear:bool)->Result<(),Refusal>{
@@ -532,14 +544,14 @@ impl Game {
 
     fn residents(c:&County)->Table<Actor>{
         c.residents.iter().map(|(id,r)| (id.clone(),Actor{
-            body:r.body.starting_body(c), site:r.place.clone(), pos:r.pos.clone(), home:r.home.clone(),
+            body:r.body.starting_body(), site:r.place.clone(), pos:r.pos.clone(), home:r.home.clone(),
             recall:crate::memory::Recall{
                 currencies:r.empty_currencies.iter().map(|coin|c.products.id[coin]).collect(),
                 wants:r.wants.iter().filter_map(|(key,qty)|c.items.iter().find(|(_,it)|it.item==*key).map(|(name,_)|(c.products.id[name],*qty))).collect(),
                 buffer:Some(r.buffer),market:r.market.as_ref().and_then(|site|c.geo.by_name.get(site)).copied(),..Default::default()},
             known:r.known.iter().cloned().collect(), memory:r.memory.clone(), observations:vec![],familiar:vec![],trials:vec![],location:c.geo.by_name[&r.place],
             autonomous:Some(r.since),wake:r.wake,settled:c.at,anchor:None,activity:None,walk_fraction:None,lost:false,reshape:None,
-            family:vec![],skill_day:Default::default()
+            family:vec![]
         })).collect()
     }
 
@@ -561,7 +573,7 @@ impl Game {
         let home=&choice["lodge"];
         let place=&c.places[home];
         let pos=template.spot.clone();
-        let body=template.body.starting_body(c);
+        let body=template.body.starting_body();
         let subject=&template.subject;
         if !body.holdings.iter().any(|h|h["kind"]==c.parameters.seat&&h["subject"]==*subject)
             || c.residents.contains_key(subject){return Err(DENIED);}
@@ -573,7 +585,7 @@ impl Game {
         actors.insert(subject.clone(),Actor{body,site:home.clone(),pos:pos.clone(),home:Some(home.clone()),
             recall:Default::default(),
             known,memory:json!({}),observations:vec![],familiar:vec![],trials:vec![],location:c.geo.by_name[home],autonomous:None,wake:None,settled:c.at,anchor:None,
-            activity:None,walk_fraction:None,lost:false,reshape:None,family:vec![],skill_day:Default::default()});
+            activity:None,walk_fraction:None,lost:false,reshape:None,family:vec![]});
         let mut created = template.created.clone();
         created[subject]["props"]["pos"]=json!(pos);
         self.birth=Some(choice.clone());
@@ -625,6 +637,7 @@ impl Game {
         self.actors=actors.into();
         self.index_actors(c);
         self.ledger = ledger;
+        self.fields=c.regrowth.open(c);
         // 冻结开局在登记自主资格之后让同住者互报近况。
         for id in c.residents.keys(){self.meet(c,id);}
         self.seats = seats;

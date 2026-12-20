@@ -70,7 +70,14 @@ impl Game{
             let action=&self.actors()[i].activity().as_ref().unwrap().action;
             let stow=matches!(action,crate::game::Action::Stow{..});
             let pickup=self.pickup_snapshot(c,id,action);
+            let kind=match action{
+                Action::Ingest{from:crate::ledger::Source::Field(..),..}=>"ingest.stock",
+                Action::Ingest{..}=>"ingest",Action::Work{..}=>"take",Action::Craft{..}=>"craft",
+                Action::Walk{..}=>"walk",Action::Wait=>"wait",Action::Sleep=>"sleep",
+                Action::Stow{..}=>"stow",Action::Await=>"await",
+            };
             let result=self.settle(c,id);
+            if result.is_ok(){self.metrics.last_completed=Some((self.minute,i,kind));}
             if stow{
                 if result.is_ok(){self.metrics.stow_settled+=1;}else{self.metrics.stow_refused+=1;}
             }
@@ -100,23 +107,27 @@ impl Game{
         let mut order:Vec<_>=self.due().range(..=now).flat_map(|(_,batch)|batch.iter().copied()).collect();
         let hearing=self.audible();
         order.extend(hearing.iter().copied());
-        if order.len()>1{
+        let sort_order=|order:&mut Vec<Person>|{
+            if order.len()<2{return;}
             order.sort_unstable();
             order.dedup();
             // 原始摘要字节与小写十六进制字符串排序一致。
             let prefix=Sha256::new().chain_update(format!("{}|activity|",c.seed));
             let tail=format!("|{now}|activity_tie");
             order.sort_by_cached_key(|i|prefix.clone().chain_update(&names[i.0]).chain_update(&tail).finalize());
-        }
+        };
+        sort_order(&mut order);
         drop(sort);
         let mut faults=Vec::new();
         let mut ended=vec![false;order.len()];
+        let mut handing=false;
         for phase in ["settle","decide"]{
             for (k,&i) in order.iter().enumerate(){
                 let id=&names[i.0];
                 let a=&self.actors()[i];
                 if phase=="settle"{
                     if !a.activity().as_ref().is_some_and(|x|x.due<=now){continue;}
+                    handing|=matches!(&a.activity().as_ref().unwrap().action,Action::Stow{to:Some(_),..});
                     ended[k]=true;
                 }else if a.activity().is_some() || a.lost || a.autonomous.is_none()
                     || !(ended[k]||hearing.contains(&i)||a.alarm_time().is_some_and(|w|w<=now))
@@ -143,6 +154,19 @@ impl Game{
                     }
                 }
                 if self.ledger().revision()!=version{self.check_dependencies(c,watch,settled)?;}
+            }
+            // 和 JS 一样，先落完同刻的账再决定谁能看到交货。新增醒者与原有到期者共用排序。
+            if phase=="settle"&&handing{
+                if let Some(due)=self.due().get(&now){
+                    let added:Vec<_>=due.iter().copied().filter(|i|!order.contains(i)).collect();
+                    if !added.is_empty(){
+                        let finished:std::collections::BTreeSet<_>=order.iter().copied().zip(ended)
+                            .filter_map(|(i,done)|done.then_some(i)).collect();
+                        order.extend(added);
+                        sort_order(&mut order);
+                        ended=order.iter().map(|i|finished.contains(i)).collect();
+                    }
+                }
             }
         }
         // 仅撤掉故障者当前唤醒。保留自主起点，之后仍能由交易、消息或复生唤醒，不安排定时重试。
@@ -180,6 +204,7 @@ impl Game{
                 let heard=self.next_hearing().unwrap_or(end);
                 let at=end.min(heard).min(next).min(beat(tick)).min(beat(growth)).min(beat(c.day)).min(alarm.unwrap_or(end));
                 self.minute=at;
+                if at%c.day==0{self.grow_fields(c)?;}
                 self.expire();
                 if at%tick==0 || at%growth==0{
                     let _span=crate::phases::Phase::Tick.start();

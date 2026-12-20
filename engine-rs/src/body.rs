@@ -99,7 +99,9 @@ pub struct Body {
     pub grants: Vec<String>,
     pub holdings: Vec<Value>,
     pub skills: Table<crate::practice::Record>,
-    pub factors: Table<Option<i64>>,
+    // 仅用于装载时对照 JS 的 workInputs。运行时和存档都不保留这份开局读数。
+    #[serde(rename="factors",default,skip_serializing)]
+    pub(crate) opening_factors: Table<Option<i64>>,
     #[serde(default)]
     pub meals: Vec<Meal>,
 }

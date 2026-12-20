@@ -57,6 +57,9 @@ export function effects(engine, state, familyId, ctx) {
   const reads = nsReadsFor(engine, state, { act: ctx.act, actor: ctx.actor, slots: ctx.slot });
   return Object.freeze(fam.outputs.map((out) => {
     const params = {};
+    for (const [slot, op] of Object.entries(engine.actions.rows.get(ctx.act)?.bindings ?? {})) {
+      if (op === out.op && Object.hasOwn(ctx.slot, slot)) setPath(params, slot, ctx.slot[slot]);
+    }
     for (const [p, src] of Object.entries(out.idParams)) setPath(params, p, src === ID_TARGET ? ctx.target : fromCtx(ctx, String(src)));
     for (const [p, tree] of Object.entries(out.paramsRX)) {
       try { setPath(params, p, evaluateRX(tree, {}, reads)); } catch (e) {

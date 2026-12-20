@@ -213,6 +213,8 @@ test('.github/workflows/ci.yml：所有 test:e2e 分流均须成功，分别由 
     assert.ok(needs?.includes(j.name), name + ' 必须直接依赖 ' + j.name);
     const body = gate.lines.filter((l) => !l.trimStart().startsWith('#')).join('\n');
     assert.doesNotMatch(body, /continue-on-error/);
+    assert.match(body, /^    if:\s*\$\{\{\s*!cancelled\(\)\s*&&\s*github\.event_name\s+[!=]=\s+'pull_request'[^|\n]*\}\}\s*$/m,
+      name + ' 须在上游跳过或失败时仍执行依赖检查');
     assert.match(body, /NEEDS:\s+\$\{\{\s*toJSON\(needs\)\s*\}\}/);
     const guard = /if ! jq -e (?:--arg run_tests "\$RUN_TESTS" )?'([^']+)' <<< "\$NEEDS" > \/dev\/null; then\s+echo [^\n]+\s+exit 1\s+fi/.exec(body);
     assert.ok(guard, name + ' 须在依赖检查失败时退出');

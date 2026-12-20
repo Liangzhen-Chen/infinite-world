@@ -1,0 +1,57 @@
+// 用开局真实同户席位操作默认宿主，验证背包入口会回填物品并保留可选接收方。
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {readFileSync,mkdtempSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {chromium} from 'playwright-core';
+
+const read=file=>JSON.parse(readFileSync(file,'utf8'));
+const {seller}=read('target/day0/order.json');
+const {house,outsider,resource}=read('target/day0/parity.json');
+const labels=read('../world/i18n/labels.zh.json');
+const env={...process.env,PORT:'0',IF_RESIDENT:seller,IF_SAVE_ROOT:mkdtempSync(join(tmpdir(),'county-share-'))};
+delete env.IF_ENGINE;
+const browser=await chromium.launch({channel:process.env.IF_BROWSER_CHANNEL||'chrome'});
+const host=spawn(process.execPath,['../tools/host/serve.mjs'],{env,stdio:['ignore','pipe','inherit']});
+try{
+  const [line]=await Promise.race([once(host.stdout,'data'),once(host,'exit').then(()=>{throw Error('宿主未就绪');})]);
+  const {ready}=JSON.parse(line.toString());
+  const page=await browser.newPage({viewport:{width:1500,height:920}});
+  page.setDefaultTimeout(10000);
+  const response=payload=>page.waitForResponse(r=>r.url().endsWith('/menu')&&r.request().postDataJSON().payload===payload);
+  const [first]=await Promise.all([response('ui'),page.goto(ready)]);
+  let v=await first.json();
+  assert.equal(v.self.subject,seller);
+  const card=a=>page.locator('form[data-action="'+a.actionId+'"]');
+  const submit=async a=>{
+    const f=card(a);
+    await f.locator('input[data-code="qty"]').fill('1');
+    const [reply,view]=await Promise.all([response('act'),response('ui'),f.locator('button[type=submit]').click()]);
+    const r=await reply.json();
+    assert.equal(r.result,'ok',JSON.stringify(r));
+    v=await view.json();
+    return reply.request().postDataJSON();
+  };
+  const carried=()=>v.self.carried.filter(x=>x.resource===resource).reduce((sum,x)=>sum+Number(x.balance),0);
+  const initial=carried();
+  const pick=v.menu.find(a=>a.direction==='pick');
+  await card(pick).locator('select[data-code="goods"]').selectOption(String(pick.slots.goods.indexOf(resource)));
+  await submit(pick);
+  assert.equal(carried(),initial+1);
+  const put=v.menu.find(a=>a.direction==='put');
+  const item=page.locator('.kit .item').filter({hasText:labels[resource].label}).first();
+  await item.getByRole('button',{name:labels[put.act].label,exact:true}).click();
+  const form=card(put);
+  assert.equal(put.slots.goods[Number(await form.locator('select[data-code="goods"]').inputValue())],resource);
+  const to=form.locator('select[data-code="to"]');
+  assert.equal(put.slots.to[Number(await to.inputValue())],seller);
+  assert.ok(put.slots.to.includes(house)&&!put.slots.to.includes(outsider));
+  await to.selectOption(String(put.slots.to.indexOf(house)));
+  assert.ok((await to.locator('option:checked').textContent()).includes(labels.uitok_share_home.label));
+  const sent=await submit(put);
+  assert.equal(sent.targets.to,house);
+  assert.equal(carried(),initial);
+  console.log('DESKTOP-HOUSE',seller,resource,house,'returned via bag');
+}finally{host.kill();await browser.close();}

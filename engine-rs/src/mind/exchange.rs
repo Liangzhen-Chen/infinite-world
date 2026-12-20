@@ -38,6 +38,10 @@ impl Belief<'_>{
 
     pub(super) fn owned(&self,resource:&str)->i128{
         let Some(&good)=self.products.id.get(resource) else{return 0};
+        self.stock(good)
+    }
+
+    pub(super) fn stock(&self,good:crate::index::Good)->i128{
         self.pantry.binary_search_by_key(&good,|p|p.0).map_or(0,|k|self.pantry[k].1)
     }
 
@@ -97,7 +101,7 @@ impl Belief<'_>{
         for &(g,_) in self.recall.wants.iter().chain(self.kin.iter().flat_map(|k|&k.wants)){
             let name=self.products.name(g);
             let count=self.wants(g);
-            let qty=count-self.owned(name)-self.sought(g);
+            let qty=count-self.stock(g)-self.sought(g);
             if qty<=0||intent.listings.iter().any(|(_,s)|s.want==name){continue;}
             let days=ceil(self.recall.buffer.unwrap().into(),UNIT.into());
             let severity=(qty*UNIT as i128/count) as i64;
@@ -362,7 +366,8 @@ impl Belief<'_>{
         if piece<=0{return None;}
         let count=self.buffer(index,piece);
         let purse=self.allowance(index,name,count,coin,wallet);
-        let room=count-self.owned(name)-self.sought(self.products.id[name]);
+        let good=self.products.id[name];
+        let room=count-self.stock(good)-self.sought(good);
         let qty=ceil(severity.into(),piece.into()).max((count/purse).min(room));
         Some(Terms{qty,purse,count,severity,reference:self.prior(name,coin,qty,false)})
     }

@@ -84,6 +84,8 @@ pub struct Ledger {
     // 账户以持有人和批次索引。来源共用底层存量单元，多个取用点不复制余额。
     goods: Accounts<Lot>,
     reserves: Accounts<i128>,
+    // 来源 → 存量单元 → 累计流入件数。产品由地块的取用配对确定。
+    regrowth: Table<Table<i128>>,
     outflow: Table<i128>,
     production: Table<i128>,
     next: u64,
@@ -129,13 +131,16 @@ impl Ledger {
     }
 
     pub(crate) fn is_pristine(&self)->bool{
-        self.goods.is_empty()&&self.reserves.is_empty()&&self.outflow.is_empty()&&self.production.is_empty()
+        self.goods.is_empty()&&self.reserves.is_empty()&&self.regrowth.is_empty()&&self.outflow.is_empty()&&self.production.is_empty()
             &&self.next==0&&self.issued.is_empty()&&self.ground.is_empty()&&self.versions.is_empty()
             &&self.revision==0&&self.packed.borrow().is_empty()
     }
 
     pub(crate) fn goods(&self)->&Accounts<Lot>{&self.goods}
     pub(crate) fn reserves(&self)->&Accounts<i128>{&self.reserves}
+    pub(crate) fn credited(&self,c:&County,unit:&str)->i128{
+        self.regrowth.get(c.regrowth.source()).and_then(|r|r.get(unit)).copied().unwrap_or(0)
+    }
     pub(crate) fn issued(&self)->&Table<u64>{&self.issued}
     pub(crate) fn revision(&self)->u64{self.revision}
     #[cfg(test)]
@@ -310,6 +315,29 @@ impl Ledger {
         }
     }
 
+    // 先核完整个日界，所有地块的库存腿与来源腿都能入账才一起提交。
+    pub(crate) fn credit_growth(&mut self,c:&County,credits:&[(&str,i128)])->Result<(),Refusal>{
+        if credits.is_empty(){return Ok(());}
+        let source=c.regrowth.source();
+        let mut rows=Table::new();
+        for &(unit,qty) in credits{
+            let stock=c.regrowth.credit_stock(unit,qty).ok_or(INVALID)?;
+            let src=c.sources.values().flatten().find(|s|s.unit==unit&&s.stock==stock).ok_or(UNKNOWN)?;
+            let cap=c.regrowth.capacity(src).ok_or(INVALID)?;
+            let balance=self.reserves[unit][stock].checked_add(qty).filter(|&n|n<=cap).ok_or(INVALID)?;
+            let prior=self.credited(c,unit);
+            let total=prior.checked_add(qty).ok_or(INVALID)?;
+            if rows.insert(unit.to_owned(),(stock,balance,total)).is_some(){return Err(INVALID);}
+        }
+        let flows=self.regrowth.entry(source.to_owned()).or_default();
+        for (unit,(stock,balance,total)) in rows{
+            *self.reserves.get_mut(&unit).unwrap().get_mut(stock).unwrap()=balance;
+            flows.insert(unit,total);
+        }
+        self.revision+=1;
+        Ok(())
+    }
+
     // 从库存和来源去向重构初始余额，核对停机快照是否少记或多记了一腿。
     pub fn opening_totals(&self,c:&County)->Option<Table<i128>>{
         let mut totals=Table::<i128>::new();
@@ -328,8 +356,17 @@ impl Ledger {
         for (unit,stocks) in &self.reserves{
             for (stock,n) in stocks{
                 let src=c.sources.values().flatten().find(|s|s.unit==*unit&&s.stock==*stock)?;
-                if *n<0||*n>src.qty.parse::<i128>().ok()?{return None;}
+                let opening=src.qty.parse::<i128>().ok()?;
+                if *n<0||*n>c.regrowth.capacity(src)?||*n>opening.checked_add(self.credited(c,unit))?{return None;}
                 account(&src.product,*n)?;
+            }
+        }
+        for (source,rows) in &self.regrowth{
+            if source!=c.regrowth.source()||rows.is_empty(){return None;}
+            for (unit,&n) in rows{
+                let stock=c.regrowth.credit_stock(unit,n)?;
+                let src=c.sources.values().flatten().find(|s|s.unit==*unit&&s.stock==stock)?;
+                account(&src.product,-n)?;
             }
         }
         for (k,n) in &self.production{if *n<0{return None;} account(k,-*n)?;}

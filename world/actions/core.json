@@ -111,6 +111,9 @@
    "goods": {"kind": "code", "multi": false, "ownAccount": true, "filter": ["tf_account_carried"], "required": true},
    "qty": {"kind": "number", "multi": false, "min": 1, "max": 9007199254740991, "unit": "count", "required": true, "of": "goods"}
   },
+  "optionalSlots": {
+   "to": {"kind": "code", "multi": false, "recordKind": "holder", "required": false}
+  },
   "capability": null, "requirement": null,
   "whenRX": "actor.present",
   "consent": [], "answer": null, "intimate": false, "baseMinutes": 0, "workFromEdge": null, "stages": [], "resumable": false, "check": null,
@@ -118,7 +121,7 @@
   "backlash": [], "costRows": [], "skillGain": null, "decision": null,
   "menu": {"group": "menu_work", "order": 1},
   "shapeFrom": null, "sourceStrength": {},
-  "basis": "放下：把随身的货放在自己的住处。候选是随身（落点为空）的实物账户；经 core.json + 效果族 + 通用原语 stow（原语第 22 条），不为任何物品、资源或地点写专属分支（亮圳 11-30 21:14 选丙，李白 E3 裁定，design_spec）。槽位 goods 是自己账户候选（code 槽新指向 ownAccount，线上只给资源代号）；qty 是件数，上限取 9007199254740991（账本的安全整数界，是技术上限，不是玩法上限；真正的限制是余额，由存放写者核，超出报 E-ACT-PRECONDITION）。耗时 1 分钟（rules.social.stow.minutes，design_spec，由效果族的 time 输出给）。可用条件只问行动者在不在世界里（actor.present：在世且有位置），玩家与居民一样（亮圳 2026-12-01 11:46 拆锁）；只给玩家看菜单由 menuOf 管；候选只取伸手拿得到的（随身的与就放在脚下的，place/reach.mjs#graspable），放在别处的不列；此刻放不下、拿不起的由准入试解析问存放写者，进「此刻做不了」并带原因（收口四，李白 12-13）。排在取用之后"
+  "basis": "放下：把随身的货放在脚下。to 缺省仍归本人，可选自己的家户或授权持有人。候选是随身（落点为空）的实物账户；经 core.json + 效果族 + 通用原语 stow（原语第 22 条），不为任何物品、资源或地点写专属分支（亮圳 11-30 21:14 选丙，李白 E3 裁定，design_spec）。槽位 goods 是自己账户候选（code 槽新指向 ownAccount，线上只给资源代号）；qty 是件数，上限取 9007199254740991（账本的安全整数界，是技术上限，不是玩法上限；真正的限制是余额，由存放写者核，超出报 E-ACT-PRECONDITION）。耗时 1 分钟（rules.social.stow.minutes，design_spec，由效果族的 time 输出给）。可用条件只问行动者在不在世界里（actor.present：在世且有位置），玩家与居民一样（亮圳 2026-12-01 11:46 拆锁）；只给玩家看菜单由 menuOf 管；候选只取伸手拿得到的（随身的与就放在脚下的，place/reach.mjs#graspable），放在别处的不列；此刻放不下、拿不起的由准入试解析问存放写者，进「此刻做不了」并带原因（收口四，李白 12-13）。排在取用之后"
  },
  "act_ingest": {
   "class": "acls_consume",

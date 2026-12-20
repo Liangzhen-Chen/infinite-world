@@ -1,6 +1,16 @@
 use crate::{body::{curve,ratio,Body},data::{County,Direction,Source as Point},game::{Action,Activity,Game},ledger::{Leg,Lot,Source,Refusal,DENIED,INVALID,UNKNOWN},view::{Selection,SubjectiveView}};
 use serde_json::{json,Value};
 
+impl crate::data::Parameters {
+    pub(crate) fn craft_minutes(&self,scale:i64,recipe:&crate::data::Recipe,skill:i64,batches:i64)->Result<i64,Refusal>{
+        let k=curve(&self.mastery,skill);
+        if k<=0||recipe.minutes<=0||batches<=0{return Err("why_too_long");}
+        let duration=(recipe.minutes as i128*batches as i128).checked_mul(k as i128).ok_or("why_too_long")?;
+        if duration>self.work_limit as i128*scale as i128{return Err("why_too_long");}
+        Ok(((duration-1)/scale as i128+1) as i64)
+    }
+}
+
 impl County {
     pub fn direction(&self,p:&Value)->Option<Direction>{
         self.parameters.directions.get(p["paramsRX"]["direction"].as_str()?).copied()
@@ -28,6 +38,18 @@ impl County {
                 .any(|row|row["holder"]=="worn_container"&&row["holdingKind"].as_str()==l.holding.as_deref()),
             Direction::Pick=>false
         }
+    }
+}
+
+impl Lot {
+    // 归户给家人吃用的散货才通知同户。放回工具、容器不改变食物候选。
+    pub(crate) fn for_home(&self,id:&str,body:&Body,items:&crate::body::Table<crate::data::Item>,products:&crate::index::Products)->bool{
+        if !self.loose||self.place.is_some()||self.owner!=id{return false;}
+        if let (Some(g),Some(food))=(self.good,products.nourishing.get(&body.species)){
+            return !products.vessel[g.0]&&!products.medium[g.0]&&food[g.0];
+        }
+        !products.needs_vessel(&self.resource)&&items.get(&self.resource)
+            .is_some_and(|it|!it.medium&&it.supply[&body.species].values().any(|&n|n>0))
     }
 }
 
@@ -70,12 +92,35 @@ impl Game {
         Ok(())
     }
 
-    pub(crate) fn check_pickup(&self,c:&County,id:&str,action:&Action)->Result<(),Refusal>{
-        let Action::Stow{direction:Direction::Pick,owner,key,qty,..}=action else{return Ok(())};
+    pub(crate) fn recipients(&self,id:&str)->Vec<String>{
+        let b=&self.actors()[id].body;
+        let mut list=vec![id.to_owned()];
+        for group in [&b.household,&b.grants]{
+            let mut sorted=group.clone();
+            sorted.sort();
+            for owner in sorted{
+                if !list.contains(&owner)&&self.can_receive(id,Direction::Put,Some(&owner)){list.push(owner);}
+            }
+        }
+        if list.len()==1{list.clear();}
+        list
+    }
+
+    pub(crate) fn can_receive(&self,id:&str,direction:Direction,to:Option<&str>)->bool{
+        let Some(target)=to else{return true};
+        // 与 standingWith 一样，允许同户在世个人和授权方；能捡无主物不等于能交给无主账户。
+        direction==Direction::Put&&!self.abandoned.contains(target)
+            &&!self.actors().find(target).is_some_and(|a|a.lost)&&self.may_take(id,target)
+    }
+
+    pub(crate) fn prepare_stow(&self,c:&County,id:&str,action:&Action)->Result<(),Refusal>{
+        let Action::Stow{direction,owner,key,qty,to}=action else{return Ok(())};
+        if !self.can_receive(id,*direction,to.as_deref()){return Err("why_not_yours");}
         let lot=self.ledger().goods().get(owner).and_then(|m|m.get(key)).ok_or("why_not_enough")?;
-        if lot.qty<i128::from(*qty){return Err("why_not_enough");}
-        if !c.can_stow(Direction::Pick,lot,id,self.actors()[id].site(),self.may_take(id,owner)){return Err("why_not_within_reach");}
-        self.pickup_room(c,id,lot,i128::from(*qty))
+        if *qty<=0||lot.qty<i128::from(*qty){return Err("why_not_enough");}
+        if !c.can_stow(*direction,lot,id,self.actors()[id].site(),self.may_take(id,owner)){return Err("why_not_within_reach");}
+        if *direction==Direction::Pick{self.pickup_room(c,id,lot,i128::from(*qty))?;}
+        Ok(())
     }
 
     // 通用动作允许行使授权、取同户放下的货或无主物。居民自己安排吃饭和备料只看本人以及在家能动的家户库存。
@@ -103,6 +148,7 @@ impl Game {
 
     pub fn harvest(&self,c:&County,id:&str,point:&str,stock:&str,method:&str,minutes:i64)->Result<Leg,Refusal>{
         let a=&self.actors()[id];
+        if !(1..=c.parameters.work_limit).contains(&minutes){return Err("why_outing_too_long");}
         if !c.places[a.site()].points.iter().any(|p|p==point){return Err("why_not_same_place");}
         let row=c.sources.get(point).and_then(|ss|ss.iter().find(|s|s.stock==stock)).ok_or("why_cannot_draw")?;
         let method=c.parameters.methods.get(method).filter(|m|m.kinds.contains(&row.kind)).ok_or("why_method_unfit")?;
@@ -164,13 +210,9 @@ impl Game {
     fn craft_for(&self,c:&County,id:&str,name:&str,batches:i64,start:i64,locked:Option<i64>,check:Tools)->Result<Craft,Refusal>{
         let actor=&self.actors()[id];
         let recipe=c.recipes.get(name).ok_or(DENIED)?;
-        let skill=locked.or_else(||actor.body.score(c,&recipe.skill,start).1).ok_or("E-ACT-CAPACITY")?;
+        let skill=locked.or_else(||actor.score(c,&recipe.skill,start).1).ok_or("E-ACT-CAPACITY")?;
         let scaled=skill;
-        let time=curve(&c.parameters.mastery,scaled);
-        let duration=recipe.minutes as i128*batches as i128*time as i128;
-        let minutes=i64::try_from((duration-1)/c.scale as i128+1).map_err(|_| INVALID)?;
-        if batches<1 || minutes<=0 || !c.actions.iter().any(|(id,r)|c.primitive(id).is_some_and(|op|op["op"]=="craft") &&
-           c.parameters.max.get(r["class"].as_str().unwrap()).is_some_and(|&m|minutes<=m)){return Err("why_too_long");}
+        let minutes=c.parameters.craft_minutes(c.scale,recipe,skill,batches)?;
         let mut legs=self.inputs_for(c,id,recipe,batches,check)?;
         let failure=curve(&c.parameters.failure,scaled-recipe.minimum);
         let failed=(0..batches).filter(|i|{
@@ -190,6 +232,13 @@ impl Game {
             if let Some((residue,n))=&out.broken{produce(residue,out.qty*failed*n,true);}
         }
         Ok(Craft{skill,failure,minutes,legs,facts:json!({"batches":batches,"asked":batches,"failed":failed})})
+    }
+
+    pub(crate) fn directly_available(&self,c:&County,id:&str,unit:&str,stock:&str,resource:&str)->bool{
+        c.geo.nearby[self.actors()[id].location().0].iter().any(|&tap|{
+            let row=c.geo.source(tap).1;
+            row.facility&&row.unit==unit&&row.stock==stock&&row.product==resource
+        })
     }
 
     pub fn prepare(&self,c:&County,id:&str,primitive:&Value,selection:&Selection)->Result<(Action,i64),Refusal>{
@@ -216,7 +265,7 @@ impl Game {
                     if !self.may_take(id,holder){return Err("why_not_yours");}
                     (Source::Lot(holder.clone(),key.clone()),lot.resource.clone(),lot.qty)
                 }else{
-                    let source=v.here.iter().find(|s|s.point==t["point"]&&s.row.stock==t["stock"]).ok_or("why_cannot_draw")?;
+                    let source=v.here.iter().find(|s|s.row.facility&&s.point==t["point"]&&s.row.stock==t["stock"]).ok_or("why_cannot_draw")?;
                     (Source::Field(source.row.unit.clone(),source.row.stock.clone()),source.row.product.clone(),source.available)
                 };
                 let qty=n["qty"];
@@ -232,18 +281,16 @@ impl Game {
                 let (owner,key)=selection.lot.as_ref().ok_or(DENIED)?;
                 let qty=n.get("qty").copied().unwrap_or(1);
                 let direction=c.direction(primitive).ok_or(UNKNOWN)?;
-                let lot=&self.ledger().goods()[owner][key];
-                if lot.qty < qty as i128{return Err("why_not_enough");}
-                if !c.can_stow(direction,lot,id,v.site,self.may_take(id,owner)){return Err("why_not_within_reach");}
-                if direction==Direction::Pick{self.pickup_room(c,id,lot,qty.into())?;}
-                Ok((Action::Stow{direction,owner:owner.clone(),key:key.clone(),qty,to:None},c.parameters.stow_minutes))
+                let action=Action::Stow{direction,owner:owner.clone(),key:key.clone(),qty,to:t.get("to").cloned()};
+                self.prepare_stow(c,id,&action)?;
+                Ok((action,c.parameters.stow_minutes))
             }
             _=>Err(DENIED)
         }
     }
 
     pub(crate) fn finish_activity(&mut self,c:&County,id:&str,pending:crate::game::Settlement,interrupted:bool)->Result<Value,Refusal>{
-        let Activity{started,due,action,extra,precise}=pending.into_activity();
+        let Activity{started,due,action,extra,precise,audience}=pending.into_activity();
         let elapsed=self.minute.min(due)-started;
         if elapsed<=0 && !(precise.is_some()&&started==due&&!interrupted){return Ok(Value::Null);}
         let whole=|qty:i64|((qty as i128*elapsed as i128)/(due-started) as i128) as i64;
@@ -277,7 +324,11 @@ impl Game {
             }
             Action::Ingest{from,resource,qty}=>{
                 let available=match &from {
-                    Source::Field(unit,stock)=>self.ledger().reserves()[unit][stock],
+                    Source::Field(unit,stock)=>{
+                        let balance=self.ledger().reserves()[unit][stock];
+                        if !self.directly_available(c,id,unit,stock,&resource){return Err("why_not_same_place");}
+                        balance
+                    }
                     Source::Lot(owner,key)=>{
                         let l=self.ledger().goods().get(owner).and_then(|r|r.get(key)).ok_or("why_not_enough")?;
                         if !self.may_take(id,owner){return Err("why_not_yours");}
@@ -312,8 +363,7 @@ impl Game {
                     Direction::Put|Direction::Pick=>{
                         let put=direction==Direction::Put;
                         let target=to.as_deref().unwrap_or(id);
-                        if target!=id&&(!put||!a.body.household.iter().any(|h|h==target)||
-                            a.home.as_ref()!=Some(a.site())){return Err(DENIED);}
+                        if !self.can_receive(id,direction,to.as_deref()){return Err("why_not_yours");}
                         let dest=(target.into(),put.then(||a.site().clone()));
                         let mut legs=if lot.good.is_some_and(|g|!c.products.container[g.0]){Vec::new()}
                             else{self.ledger().contents(c,&owner,&key,qty)?};
@@ -337,7 +387,7 @@ impl Game {
                 };
                 if individual{self.set_holding(c,id,to.as_deref().unwrap_or(id),&key,held)?;}
                 if let Some(house)=to.as_deref().filter(|&h|h!=id){
-                    self.handed(c,id,house);
+                    self.handed(c,id,house,&audience);
                 }
                 if receipt{facts=json!({"qty":qty as i64,"asked":asked});}
             }

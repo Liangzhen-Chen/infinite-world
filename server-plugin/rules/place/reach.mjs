@@ -127,8 +127,7 @@ export function atHand(engine, state, id) {
  * @param {Parameters<typeof holdingsOf>[0] & ReachEngine} engine @param {object} state @param {string} id @returns {string[]}
  */
 export function householdAccounts(engine, state, id) {
-  const kinds = [HOUSE.head, HOUSE.member].map((k) => String(ruleValue(engine.docData, 'gen', k)));
-  const houses = holdingsOf(engine, state, id).filter((e) => kinds.includes(e.kind)).map((e) => e.subject);
+  const houses = housesOf(engine, state, id);
   return houses.flatMap((house) => accountsOf(engine, state, house)).filter((a) => a.balance > 0 && isSpendable(engine, a.purpose)).map((a) => a.account);
 }
 
@@ -146,15 +145,25 @@ export function mayTakeFrom(engine, state, actor, holder) {
   return standingWith(engine, state, actor, holder) || ownerless;
 }
 
+/** @param {Parameters<typeof holdingsOf>[0] & ReachEngine} engine @param {object} state @param {string} id */
+function housesOf(engine, state, id) {
+  const kinds = [HOUSE.head, HOUSE.member].map((k) => String(ruleValue(engine.docData, 'gen', k)));
+  return holdingsOf(engine, state, id).filter((e) => kinds.includes(e.kind)).map((e) => e.subject);
+}
+
+/** 本人的家户和直接授权方。只投影关系，不查询异地账户或活动。 @param {Parameters<typeof holdingsOf>[0] & ReachEngine} engine @param {object} state @param {string} actor */
+export function entitledHolders(engine, state, actor) {
+  const kinds = Object(ruleValue(engine.docData, 'social', 'stow')).grantKinds;
+  const grants = holdersOf(engine, state, actor).filter((e) => kinds.includes(e.kind)).map((e) => e.holder);
+  return { houses: housesOf(engine, state, actor), grants };
+}
+
 /**
  * 行动者对 holder 有没有物上的名分：行动者是 holder 这一户的当家或成员（holder 本人是该户成员时同户亦然），或 holder 以授权类持有边（rules.social.stow.grantKinds）授权给了行动者。
  * 「同户、授权」只在这里判：拿对方放着的货（mayTakeFrom，另放行无主之物）与放下后记到对方名下（place/stow.mjs 的 to，无主的不算——东西不能记到死人、残骸、地点名下）同用。
  * @param {Parameters<typeof holdingsOf>[0] & ReachEngine} engine @param {object} state @param {string} actor @param {string} holder @returns {boolean}
  */
 export function standingWith(engine, state, actor, holder) {
-  const house = [HOUSE.head, HOUSE.member].map((k) => String(ruleValue(engine.docData, 'gen', k)));
-  const housesOf = (/** @type {string} */ id) => holdingsOf(engine, state, id).filter((e) => house.includes(e.kind)).map((e) => e.subject);
-  const mine = housesOf(actor).some((h) => h === holder || housesOf(holder).includes(h));
-  const granted = holdersOf(engine, state, actor).some((e) => e.holder === holder && Object(ruleValue(engine.docData, 'social', 'stow')).grantKinds.includes(e.kind));
-  return mine || granted;
+  const { houses, grants } = entitledHolders(engine, state, actor);
+  return grants.includes(holder) || houses.includes(holder) || housesOf(engine, state, holder).some((h) => houses.includes(h));
 }

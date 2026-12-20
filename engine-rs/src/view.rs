@@ -25,6 +25,7 @@ pub struct SubjectiveView<'a> {
 }
 
 pub struct Menu {
+    pub optional:Table<std::collections::BTreeSet<String>>,
     pub causes:Table<Refusal>,
     pub rows: Vec<Value>,
     pub unavailable: Vec<Value>,
@@ -59,6 +60,7 @@ impl Menu {
         for (name,choices) in slots {
             let list = choices.as_array().ok_or(SLOT)?;
             let wanted = body["targets"].get(name);
+            if wanted.is_none()&&body["slots"].get(name).is_none()&&self.optional.get(id).is_some_and(|s|s.contains(name)){continue;}
             let idx = if let Some(n)=body["slots"].get(name) {
                 n.as_u64().ok_or(SLOT)? as usize
             } else {
@@ -231,7 +233,7 @@ impl Game {
             for lot in &stored {accounts.push(json!({"resource":lot["resource"],"purpose":lot["purpose"],"balance":lot["balance"]}));}
             let needs:Vec<_>=v.body.needs.iter().filter(|_|!a.lost).map(|n|json!({"need":n.id,"status":n.status,"severity":n.severity as f64/UNIT as f64})).collect();
             let skills:Vec<_>=v.body.skills.keys().map(|key|{
-                let (base,value)=v.body.score(c,key,v.minute);
+                let (base,value)=a.score(c,key,v.minute);
                 json!({"skill":key,"base":base as f64/c.scale as f64,"value":value.map(|n|n as f64/c.scale as f64),"band":null})
             }).collect();
             out["recalled"]=json!({"sources":remembered});

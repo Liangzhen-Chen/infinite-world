@@ -20,15 +20,17 @@ pub struct Learning{
 }
 impl Learning{
     pub(crate) fn covers(&self,body:&Body)->bool{
-        body.factors.keys().eq(self.skills.keys()) && body.skills.keys().all(|k|self.skills.contains_key(k))
+        body.opening_factors.keys().eq(self.skills.keys()) && self.valid_skills(body)
+    }
+    pub(crate) fn valid_skills(&self,body:&Body)->bool{
+        body.skills.keys().all(|k|self.skills.contains_key(k))
     }
 }
 
 impl Body{
-    // 完整系数表留在开局模板。活动角色只需已有技能和可通过配方练习的技能，保持存档投影稳定。
-    pub(crate) fn starting_body(&self,c:&County)->Self{
+    pub(crate) fn starting_body(&self)->Self{
         let mut body=self.clone();
-        body.factors.retain(|k,_|self.skills.contains_key(k)||c.recipes.values().any(|r|r.skill==*k));
+        body.opening_factors.clear();
         body
     }
     fn rusted(&self,c:&County,name:&str,minute:i64)->i64{
@@ -40,13 +42,13 @@ impl Body{
         base+ratio(record.stored-base,keep,c.scale)
     }
 
-    pub fn score(&self,c:&County,name:&str,minute:i64)->(i64,Option<i64>){
+    pub fn score(&self,c:&County,name:&str,minute:i64,anchor:Option<&[i64]>)->(i64,Option<i64>){
         let rule=&c.learning.skills[name];
         let base=rule.transfer.iter().fold(self.rusted(c,name,minute),|best,(other,fraction)|
             best.max(ratio(self.rusted(c,other,minute),*fraction,c.scale)));
         let [lo,hi]=c.learning.bounds;
         let quantize=|x:i64|x.clamp(lo,hi)/c.learning.quantum*c.learning.quantum;
-        let factor=self.factors[name];
+        let factor=c.parameters.motion[&self.species].factor(self,anchor,name,c.scale);
         (quantize(base),factor.map(|k|quantize(ratio(base,k,c.scale))))
     }
 
