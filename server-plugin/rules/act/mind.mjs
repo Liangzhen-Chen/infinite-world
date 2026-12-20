@@ -293,11 +293,13 @@ function decideOnce(engine, state, id, at, bank) {
   // 缺钱：有补不了的需要而手上没有可出价的钱，这时也要拿余货换钱，不然永远感觉着、永远没钱（总纲 5.3 做工交换）。
   const broke = unmet.length > 0 && !hasMedium(engine, state, id);
   const mayEarn = felt.length === 0 || broke;
+  // sellTrip 会记下本次带到的余货。只用进场前已有的扑空，不能把第一次摆摊也拦掉。
+  const priorStalls = atMarket && toBuy.length && !hasMedium(engine, state, id) ? stallsOf(engine, state, id, at) : [];
   /** 对账本人在这儿的买卖单（下一次拿主意时刻传进去，到期见 trade-mind.mjs#lapse）。正在当面议价时（hold）求购单不为出价的微小漂移撤旧挂新（李白 12-10 性能裁定）。 @param {number | null} expires */
   const trade = (expires) => {
     const keep = atMarket ? new Set([...materials.keys()].map((item) => resourceOfItem(engine, item))) : null;
     if (keep && job) for (const a of accountsOf(engine, state, id)) if (jobUses(engine, job, a.resource)) keep.add(a.resource);
-    reconcileBids(engine, state, id, at, toBuy, courses, known, expires, events, lacksHere, talk.spoke, keep);
+    reconcileBids(engine, state, id, at, toBuy, courses, known, expires, events, lacksHere, talk.spoke, keep, priorStalls);
     reconcileAsks(engine, state, id, at, mayEarn ? market : null, courses, expires, events, keep);
   };
   /**

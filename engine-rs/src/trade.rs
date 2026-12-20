@@ -541,7 +541,9 @@ impl Game {
             let found=desired.iter().position(|(_,s)|&o.place==self.actors()[actor].site()&&
                 s.want==o.want&&(
                     hold&&o.goods().gives_money&&self.ledger().goods().get(id).and_then(|r|r.get(&s.from)).is_some_and(|l|c.items[&l.resource].medium)||
-                    s.from==o.from&&s.qty==o.qty&&s.want_qty==o.want_qty));
+                    // 同批易物换相同件数时，原价仍在本轮愿付量内就续期，不跟自己抬价。
+                    s.from==o.from&&s.want_qty==o.want_qty&&
+                        (s.qty==o.qty||!o.goods().gives_money&&!o.goods().wants_money&&o.qty<s.qty)));
             if let Some(i)=found{
                 if o.expires>=until{desired.remove(i);continue;}
                 if self.handover(c,id,&o.from,o.qty).is_ok(){

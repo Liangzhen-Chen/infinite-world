@@ -556,8 +556,9 @@ export function bidTotal(w, q, n, ref, s) {
  * 没钱时在市集用随身余货出价。留足自用、同户挂单和本次生产所需，每种实物只担保一张单。
  * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {ReadonlyArray<Course>} courses
  * @param {ReadonlySet<string> | null} protect @param {ReadonlyMap<string,Bid>} out @param {string} want
+ * @param {Array<Record<string,string>>} [stalls] 本轮之前的扑空，只用于日常补给
  */
-function bidFunds(engine, state, id, at, courses, protect, out, want) {
+function bidFunds(engine, state, id, at, courses, protect, out, want, stalls = []) {
   const coin = payingAccount(engine, state, id, want);
   if (coin || protect === null) return coin;
   const pantry = pantryOf(engine, state, id, at);
@@ -568,6 +569,10 @@ function bidFunds(engine, state, id, at, courses, protect, out, want) {
     if (reliefOf(engine, state, id, r, courses).some(({ c }) => c.s > 0n && c.s >= (perceivedAt8(engine, state, id, c.row) ?? 0n))) continue;
     const surplus = pantry.spare(r) || goodsSpare(engine, state, id, r, courses);
     const balance = minQty(a.balance, surplus - committed(engine, state, id, r, at, false));
+    // 同一份余货已试过。原单可续，看到有人能供所需也可重试，不因再次路过就重复摆摊。
+    if (balance > 0n && stalls.some((s) => Object.hasOwn(s, r) && readQty(s[r], r) >= surplus)
+      && !ownOffers(engine, state, id, at).some((o) => o.replyTo === null && o.give.resource === r && o.want.resource === want)
+      && !offersStanding(engine, state, id, at).some((o) => o.give.resource === want)) continue;
     if (balance > 0n) return { account: a.account, balance };
   }
   return null;
@@ -575,9 +580,10 @@ function bidFunds(engine, state, id, at, courses, protect, out, want) {
 
 /**
  * 补不了的需要各想挂的求购单（每种货一张，取各条里最重的严重度与最多的件数）：要的货取本人记得的、能补这条需要的东西（按地点代号序第一处）。
+ * @param {Array<Record<string,string>>} stalls 本轮之前的扑空
  * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {ReadonlyArray<Course>} unmet @param {ReadonlyArray<Course>} courses @param {Record<string, Record<string, {item: string}>>} known @param {ReadonlySet<string> | null} protect @returns {Map<string, Bid>}
  */
-function bidsFor(engine, state, id, at, unmet, courses, known, protect) {
+function bidsFor(engine, state, id, at, unmet, courses, known, protect, stalls) {
   /** @type {Map<string, {deadly: boolean, total: bigint}>} */
   const ranks = new Map();
   /** @type {Map<string, Bid>} */
@@ -589,7 +595,7 @@ function bidsFor(engine, state, id, at, unmet, courses, known, protect) {
     const resource = readable(() => resourceOfItem(engine, item));
     const piece = pieceRelief(engine, state, id, item, c);
     if (resource === null || piece <= 0n) continue;
-    const pay = bidFunds(engine, state, id, at, courses, protect, out, resource);
+    const pay = bidFunds(engine, state, id, at, courses, protect, out, resource, stalls);
     if (pay === null) continue;
     const { purse, q, n } = allowance(engine, state, id, at, courses, c, item, piece, pay, known);
     if (q < 1n) continue;
@@ -700,11 +706,12 @@ const keep = (engine, state, o, until, events) => covers(o.expiresAtMinute, unti
  * 已到期的旧单不撤（账簿下一次写入时自会标 expired）。hold 为真（本人此刻正在当面议价）时，还作数、还在这儿、还要这种货的旧单原号留着，不比出价与件数。
  * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {ReadonlyArray<Course>} unmet @param {ReadonlyArray<Course>} courses
  * @param {Record<string, Record<string, {item: string}>>} known @param {number | null} expires @param {TradeEvent[]} events @param {ReadonlyArray<Lack>} [lacks] @param {boolean} [hold] @param {ReadonlySet<string> | null} [protect] 在集市时传入本轮留用货种
+ * @param {Array<Record<string,string>>} [stalls] 本轮之前的扑空
  */
-export function reconcileBids(engine, state, id, at, unmet, courses, known, expires, events, lacks = [], hold = false, protect = null) {
+export function reconcileBids(engine, state, id, at, unmet, courses, known, expires, events, lacks = [], hold = false, protect = null, stalls = []) {
   const mine = ownOffers(engine, state, id, at).filter((o) => o.replyTo === null && !isMedium(engine, o.want.resource));
   if (unmet.length === 0 && lacks.length === 0 && mine.length === 0) return;
-  const wanted = withLacks(engine, state, id, bidsFor(engine, state, id, at, unmet, courses, known, protect), lacks, courses, protect);
+  const wanted = withLacks(engine, state, id, bidsFor(engine, state, id, at, unmet, courses, known, protect, stalls), lacks, courses, protect);
   const here = whereOf(engine, state, id)?.[0] ?? null;
   /** @type {Set<string>} */
   const kept = new Set();
@@ -717,7 +724,10 @@ export function reconcileBids(engine, state, id, at, unmet, courses, known, expi
     const b = wanted.get(o.want.resource);
     // 正在当面议价（hold）：这张单还作数、还在这儿、还要这种货，就原号留着，不为出价或件数的微小漂移撤旧挂新（换号会让别人把它当新单重新开谈）。
     // 单上的账户串用时解析到此刻随身的那一户（offers.mjs#giveLot）：合堆换了户不算条件变了。收货户不比：货到时进哪一批由唯一入账点现定，单上记的那一串不决定去向。
-    const same = (hold && isMedium(engine, o.give.resource)) || (b !== undefined && giveLot(engine, state, o) === b.pay.account && o.give.qty === priceOf(b) && o.want.qty === b.q);
+    // 易物时愿付量是上限。同一批货换同样的缺口，旧价仍付得起就原号续期，不跟自己抬价。
+    const money = isMedium(engine, o.give.resource);
+    const same = (hold && money) || (b !== undefined && giveLot(engine, state, o) === b.pay.account && o.want.qty === b.q
+      && (money ? o.give.qty === priceOf(b) : o.give.qty <= priceOf(b)));
     if (b !== undefined && !kept.has(b.resource) && o.place === here && same && keep(engine, state, o, until, events)) { kept.add(b.resource); continue; }
     attempt(engine, state, events, (tx) => { cancelOffer(engine, state, { offer: o.id, by: id }, tx); });
   }

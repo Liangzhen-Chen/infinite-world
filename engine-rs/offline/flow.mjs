@@ -55,13 +55,16 @@ function marketFlow(tag,x,d){
   }
 }
 function printTraffic(){
+  for(const row of listings.values()){
+    if(row.end>ending.minute){row.reason='open';row.end=ending.minute;}
+  }
   const summary=rows=>{
     const count=f=>rows.filter(f).length;
     const sum=f=>rows.reduce((s,r)=>s+f(r),0);
     const minutes=rows.map(r=>r.end-r.at).sort((a,b)=>a-b);
     return {posts:rows.length,makers:new Set(rows.map(r=>r.id)).size,renew:sum(r=>r.renews),
       replaced:count(r=>r.replace),sameWantQty:count(r=>r.same),sameBoth:count(r=>r.identical),
-      expired:count(r=>r.reason==='expired'),away:count(r=>r.reason==='offer.away'),
+      expired:count(r=>r.reason==='expired'),open:count(r=>r.reason==='open'),away:count(r=>r.reason==='offer.away'),
       cancel:count(r=>r.reason==='offer.cancel'),taken:count(r=>r.reason==='offer.accept'),
       originalMinutes:sum(r=>r.until-r.at),minutes:sum(r=>r.end-r.at),median:minutes[minutes.length>>1],
       views:sum(r=>r.views),makerBlocked:sum(r=>r.blocked),bothReady:sum(r=>r.ready),notSeen:count(r=>!r.views),
@@ -76,7 +79,10 @@ function printTraffic(){
     for(const [id,group] of [...Map.groupBy(rows,r=>r.id)].sort((a,b)=>b[1].length-a[1].length))
       console.log('MAKER-FLOW',pair,id,JSON.stringify(summary(group)));
   }
-  for(const day of traffic.filter(Boolean))console.log('QUOTE-DAY',JSON.stringify(day));
+  for(const day of traffic.filter(Boolean)){
+    assert.equal(day.public,Object.values(day.rows).reduce((n,x)=>n+x,0));
+    console.log('QUOTE-DAY',JSON.stringify(day));
+  }
 }
 for await(const line of createInterface({input:createReadStream(process.argv[2])})){
   if(line.startsWith('{"minute":'))ending=JSON.parse(line);
@@ -186,7 +192,12 @@ for await(const line of createInterface({input:createReadStream(process.argv[2])
     }
   }
 }
-const pure=JSON.parse(readFileSync(process.argv[3],'utf8').trim().split('\n').at(-1));
+const lines=readFileSync(process.argv[3],'utf8').trim().split('\n');
+const pure=JSON.parse(lines.at(-1));
+for(const line of lines.filter(s=>s.startsWith('COUNTY '))){
+  const {from,counts}=JSON.parse(line.slice(7)),day=traffic[from/c.day];
+  assert.equal(day?day.public+day.private+day.own:0,counts.local_rows,`local rows after ${from}`);
+}
 printTraffic();
 await livelihood(c,activity,deaths,food);
 assert.equal(ending.digest,pure.digest);

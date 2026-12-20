@@ -131,8 +131,8 @@ function replacementOffer(e,s,id,want){
   tx(t=>placeSubject(e,s,id,{place:r.market},null,null,t));
   const missing=lacksOf(e,s,id);
   assert.equal(missing.find(l=>l.resource===want)?.q,1n);
-  const bid=protect=>{
-    reconcileBids(e,s,id,at,[],needCourses(e,s,id,at),{},null,[],missing,false,protect);
+  const bid=(protect,next=null)=>{
+    reconcileBids(e,s,id,at,[],needCourses(e,s,id,at),{},next,[],missing,false,protect);
     return ownOffers(e,s,id,at).find(o=>o.want.resource===want);
   };
   assert.equal(bid(new Set([raw.product])),undefined);
@@ -140,6 +140,13 @@ function replacementOffer(e,s,id,want){
   assert.equal(offer?.give.resource,raw.product);
   assert.equal(offer.give.qty,1n);
   assert.equal(offer.want.qty,1n);
+  const until=offer.expiresAtMinute;
+  tx(t=>postStockTake(e,s,{holder:id,unit:raw.unit,stockResource:takePairOfMaterial(e,raw.stock).stockResource,
+    product:raw.product,qty:Number(missing.find(l=>l.resource===want).n),reason:stockTakeRule(e).reason},t));
+  const renewed=bid(new Set(),until);
+  assert.deepEqual([renewed.id,renewed.give.qty,renewed.want.qty,renewed.expiresAtMinute],[offer.id,1n,1n,until+1]);
+  assert.equal(bid(new Set([raw.product])),undefined);
+  assert.ok(bid(new Set()).give.qty>1n);
   assert.equal(bid(new Set([raw.product])),undefined);
   assert.deepEqual(conservationCheck(e,s),[]);
   console.log('JS-BARTER',id,raw.product,want);

@@ -39,6 +39,7 @@ const stocks=()=>Object.fromEntries(fields.map(r=>[r.unit,Number(stockTakeAvaila
 const take=stockTakeRule(e);
 let seq=0,sold=0,received=0,harvest=0,delivered=0;
 const livelihood=new Map(residents.map(id=>[id,{income:0,barter:0,harvest:0}]));
+const postedPairs=new Map();
 const products=new Map();
 const activity=new Map(residents.map(id=>[id,new Set()]));
 // 两条路径分别实跑。离线比较按人和分钟归并，不能用逐行错位来判分歧。
@@ -92,6 +93,11 @@ const watched={...e,advance:(...args)=>advance(watched,...args),agenda:{...e.age
   }
   const job=state.minds[id]?.job;
   if(job)facts?.add('job/'+job.want.resource);
+  if((state.tradeOffers?.next??0)>before)for(const o of state.tradeOffers.offers){
+    if(o.seq<before||o.counterparty!==null)continue;
+    const pair=o.give.resource+'/'+o.want.resource;
+    postedPairs.set(pair,(postedPairs.get(pair)??0)+1);
+  }
   if(at>30*c.day)return result;
   const a=activityOf(e,state,id);
   const orders=recallAll(e,state,id,ASPECT.orders,at).flatMap(x=>Object.keys(x.fact.v));
@@ -215,6 +221,7 @@ for(const [kind,ids] of Map.groupBy(residents,id=>kinds[id]+'/'+(deaths.has(id)?
   console.log('JS-LIVELIHOOD',kind,JSON.stringify(totals));
 }
 console.log('JS-PAIRS',JSON.stringify(Object.fromEntries(products)));
+console.log('JS-POST-PAIRS',JSON.stringify(Object.fromEntries(postedPairs)));
 const saved=saveSlot(g,0);
 const restored=replay_apply(loadSlot(saved,{saveRoot}));
 assert.equal(restored.saveDigest,saved.saveDigest);

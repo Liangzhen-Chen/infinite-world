@@ -95,7 +95,7 @@ impl Belief<'_>{
     }
 
     // 只出随身可交的余量。实物还要扣掉同户承诺，保留在手工单及下一批生产所需。
-    fn bid_funds(&self,want:&str,intent:&super::work::Intent,materials:&[(crate::index::Good,i128)])->Option<(&str,&str,i128)>{
+    fn bid_funds(&self,want:&str,intent:&super::work::Intent,materials:&[(crate::index::Good,i128)],provisions:bool)->Option<(&str,&str,i128)>{
         let v=&self.view;
         let cash=self.has_money();
         if !cash&&self.recall.market!=Some(self.location){return None;}
@@ -107,7 +107,11 @@ impl Belief<'_>{
                 if !self.items[&l.resource].trade||self.feeling(&l.resource)||self.job_uses(g)||materials.iter().any(|(k,_)|*k==g){return None;}
                 if intent.listings.iter().any(|(_,s)|s.want!=want&&v.lots.iter().any(|(k,a)|**k==s.from&&a.good==Some(g))){return None;}
                 let held=self.kin.iter().flat_map(|r|&r.asks).filter(|(k,_)|*k==g).map(|(_,q)|*q as i128).sum::<i128>();
-                balance=balance.min(self.surplus(&l.resource)-held);
+                let spare=self.surplus(&l.resource);
+                balance=balance.min(spare-held);
+                // 只看本轮前已有的扑空。原单可续，新见所需供应可再试，缺件与生产备料另算。
+                if provisions&&balance>0&&self.stalled(g,spare)&&!v.offers.iter().any(|o|!o.reply&&
+                    (o.mine&&o.goods.give==g&&o.want==want||!o.mine&&!o.busy&&o.give==want)){return None;}
             }
             (balance>0).then_some((key.as_str(),l.resource.as_str(),balance,l.qty))
         }).max_by(|a,b|a.3.cmp(&b.3).then(b.0.cmp(a.0))).map(|(key,name,n,_)|(key,name,n))
@@ -125,7 +129,7 @@ impl Belief<'_>{
             if qty<=0||intent.listings.iter().any(|(_,s)|s.want==name){continue;}
             let days=ceil(self.recall.buffer.unwrap().into(),UNIT.into());
             let severity=(qty*UNIT as i128/count) as i64;
-            let Some((key,pay,balance))=self.bid_funds(name,intent,materials) else{continue;};
+            let Some((key,pay,balance))=self.bid_funds(name,intent,materials,false) else{continue;};
             let price=bid_total(balance,qty,qty.max(days),self.prior(name,pay,qty,false),severity);
             if let (Some(price),Some(qty))=(quantity(price),quantity(qty)){
                 intent.list(Listing::new(key,name,price,qty),false);
@@ -349,6 +353,9 @@ impl Belief<'_>{
         }){
             // 按完整候选集取最小计价货币，只为本人有可交割货批的候选分配排序空间。
             if o.goods.gives_money&&coin.is_none_or(|g|o.goods.give<g){coin=Some(o.goods.give);}
+            // 交割已被本轮投影拒绝的单只可能走货币还价。实物公开单已在首次应卖时核过。
+            if o.cannot.is_some()&&(talk.is_none()||!o.goods.gives_money){continue;}
+            if talk.is_some()&&!o.reply&&!o.goods.gives_money{continue;}
             if let Some((key,_))=v.lots.iter().find(|(_,l)|l.good==Some(o.goods.want)&&l.place.is_none()&&l.loose&&l.qty>=o.want_qty as i128&&l.owner==v.id){
                 offers.push((o,key));
             }
@@ -401,7 +408,7 @@ impl Belief<'_>{
         for &(i,severity) in needs{
             let Some(good)=self.known_item(i) else{continue};
             if !self.items[good].trade{continue;}
-            let Some((key,pay,balance))=self.bid_funds(good,intent,materials) else{continue;};
+            let Some((key,pay,balance))=self.bid_funds(good,intent,materials,true) else{continue;};
             let Some(t)=self.purchase(i,severity,good,pay,balance) else{continue};
             let price=bid_total(t.purse,t.qty,t.count,t.reference,t.severity);
             if self.flow&&!self.has_money(){
@@ -430,14 +437,10 @@ impl Belief<'_>{
         }
     }
 
-    fn buy_terms(&self,needs:&[(usize,i64)],o:&Quote<'_>,wallet:i128,materials:&[(crate::index::Good,i128)])->Option<Terms>{
-        let mut best=None;
-        let g=o.qty as i128;
-        let mut consider=|t:Terms|{
-            if best.is_none_or(|b:Terms|t.willing(g,t.severity)*b.qty>b.willing(g,b.severity)*t.qty){best=Some(t);}
-        };
+    fn buy_terms(&self,needs:&[(usize,i64)],o:&Quote<'_>,wallet:i128,materials:&[(crate::index::Good,i128)])->Vec<Terms>{
+        let mut terms=Vec::new();
         for &(i,severity) in needs{
-            if let Some(t)=self.purchase(i,severity,o.give,o.want,wallet){consider(t);}
+            if let Some(t)=self.purchase(i,severity,o.give,o.want,wallet){terms.push(t);}
         }
         if self.recall.market==Some(self.location){
             let good=o.goods.give;
@@ -446,10 +449,10 @@ impl Belief<'_>{
             if qty>0{
                 let severity=(qty*UNIT as i128/count) as i64;
                 let count=qty.max(ceil(self.recall.buffer.unwrap().into(),UNIT.into()));
-                consider(Terms{qty,count,purse:wallet,severity,reference:self.prior(o.give,o.want,qty,false)});
+                terms.push(Terms{qty,count,purse:wallet,severity,reference:self.prior(o.give,o.want,qty,false)});
             }
         }
-        best
+        terms
     }
 
     pub(super) fn buy(&self,needs:&[(usize,i64)],heard:bool)->Option<Plan>{
@@ -461,6 +464,8 @@ impl Belief<'_>{
         if offers.is_empty(){return None;}
         // 同一次看单共用一次估料。成交后会重建投影，重新核对库存。
         let materials=if self.recall.market==Some(self.location){self.materials()}else{vec![]};
+        // 一次决策中同一货对的预算、缺口与参考价相同。最终比价仍按每张单的实际件数走。
+        let mut budgets:Vec<(crate::trade::GoodsPair,Vec<Terms>)>=Vec::new();
         let mut payment=None;
         for o in offers{
             if !matches!(payment,Some((coin,_)) if coin==o.goods.want){
@@ -468,8 +473,14 @@ impl Belief<'_>{
                     .max_by(|(ka,a),(kb,b)|a.qty.cmp(&b.qty).then(kb.cmp(ka)))));
             }
             let Some((key,lot))=payment.unwrap().1 else{continue;};
-            let Some(t)=self.buy_terms(needs,o,lot.qty,&materials) else{continue;};
+            let terms=if let Some((_,ts))=budgets.iter().find(|(pair,_)|*pair==o.goods){ts}else{
+                budgets.push((o.goods,self.buy_terms(needs,o,lot.qty,&materials)));
+                &budgets.last().unwrap().1
+            };
             let g=o.qty as i128;
+            let Some(t)=terms.iter().copied().reduce(|b,t|{
+                if t.willing(g,t.severity)*b.qty>b.willing(g,b.severity)*t.qty{t}else{b}
+            }) else{continue;};
             let x=o.want_qty as i128;
             if !o.reply&&o.cannot.is_none()&&x*t.qty<=t.willing(g,t.severity)*g{return self.selection(o,None);}
             if o.reply!=heard||!self.can_reply(o){continue;}

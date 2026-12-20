@@ -33,6 +33,15 @@ impl Game{
         self.reconcile_after(c,id,intent.listings,None,false).unwrap();
         let offer=self.offers().values().find(|o|o.maker==id&&o.want==product).unwrap();
         assert_eq!((&offer.give,offer.qty,offer.want_qty),(&raw.product,1,1));
+        let (key,until)=(offer.id.clone(),offer.expires);
+        let extra=i128::from((self.actors()[id].recall.buffer.unwrap()-1)/UNIT+1);
+        self.post(c,&[Leg{from:Source::Field(raw.unit.clone(),raw.stock.clone()),resource:raw.product.clone(),qty:extra,to:Some((id.into(),None))}]).unwrap();
+        let mut more=work::Intent::default();
+        self.projected(c,id).unwrap().missing_goods(&mut more,&[]);
+        assert!(more.listings.iter().any(|(_,s)|s.want==product&&s.qty>1));
+        self.reconcile_after(c,id,more.listings,Some(until),false).unwrap();
+        let renewed=&self.offers()[&key];
+        assert_eq!((renewed.qty,renewed.want_qty,renewed.expires),(1,1,until+1));
         self.reconcile_after(c,id,protected.listings,None,false).unwrap();
         assert!(self.offers().values().all(|o|o.maker!=id||o.want!=product));
         self.verify_invariants(c).unwrap();
@@ -387,6 +396,42 @@ fn local_quotes_are_visible_before_the_departure_memory_is_written(){
     let fact=g.actors()[&id].recall.markets.iter().find(|m|m.key==here).unwrap();
     assert_eq!(fact.time.minute,end);
     assert_eq!(fact.value.bids,[(c.products.id[want],1)]);
+}
+
+#[test]
+fn homecoming_reports_the_changed_house_stock_only(){
+    use crate::ledger::Leg;
+    let (c,mut g,_)=open();
+    let (listener,speaker,house,key,resource,good)=g.actors().ids().find_map(|i|{
+        let a=&g.actors()[i];
+        let house=a.body.household.first()?;
+        if a.home.as_ref()!=Some(a.site()){return None;}
+        let j=g.family_here(i).find(|&j|j!=i&&g.actors()[j].home==a.home&&g.actors()[j].body.household==a.body.household)?;
+        let (key,l)=g.ledger().held(house).find(|(_,l)|l.place.as_ref()==Some(a.site())&&l.loose&&l.spendable&&
+            l.qty>0&&!c.products.needs_vessel(&l.resource)&&c.items[&l.resource].fits.is_empty())?;
+        Some((i,j,house.clone(),key.clone(),l.resource.clone(),l.good?))
+    }).unwrap();
+    let id=g.actors().name(listener).to_owned();
+    let other=g.actors().name(speaker).to_owned();
+    let home=g.actors()[listener].location();
+    let remembered=|g:&Game|{
+        let o=g.actors()[listener].observations.iter().find(|o|o.site==home).unwrap();
+        (o.household.iter().filter(|(k,_)|*k==good).map(|(_,n)|*n).sum::<i128>(),
+            o.minute,o.encounters,o.goods_seen,o.stored.clone())
+    };
+    g.observe(&c,&id,true);
+    let mut expected=remembered(&g);
+    g.minute+=1;
+    g.post(&c,&[Leg{from:Source::Lot(house,key),resource,qty:1,to:Some((other.clone(),None))}]).unwrap();
+    g.observe(&c,&other,true);
+    g.exchange_news(&c,&other,&id);
+    assert!(remembered(&g)==expected,"成交不转述家货");
+    g.welcome(&c,&other);
+    expected.0-=1;
+    assert!(remembered(&g)==expected,"到家只更正家户货量，不改听者经历");
+    g.welcome(&c,&other);
+    assert!(remembered(&g)==expected);
+    g.verify_invariants(&c).unwrap();
 }
 
 #[test]

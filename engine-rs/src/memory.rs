@@ -378,6 +378,7 @@ impl Game{
     pub fn welcome(&mut self,c:&County,id:&str){
         let a=self.actors().id(id);
         for b in self.housemates(a){
+            self.share_home_goods(a,b);
             self.tell(c,a,b);
             self.relay_kin(c,a,b);
             self.tell(c,b,a);

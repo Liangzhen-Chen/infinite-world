@@ -90,7 +90,6 @@ impl Game{
         for o in b.view.offers.iter().filter(|o|market&&!o.mine&&!o.reply&&!o.busy){
             if o.goods.wants_money{continue;}
             let g=o.goods.want;
-            if !c.products.solid[g.0]&&!c.products.made[g.0]&&b.goods_spare(g)<=0{continue;}
             match heard.binary_search_by_key(&g,|e|e.0){
                 Ok(k)=>heard[k].1+=i128::from(o.want_qty),
                 Err(k)=>heard.insert(k,(g,o.want_qty.into())),
@@ -99,6 +98,8 @@ impl Game{
         job=job.filter(|j|j.expires>now);
         let mut orders=b.recall.orders.clone();
         if market{
+            // 同种求购共享同一份主观库存，只在归并后核一次余货。
+            heard.retain(|(g,_)|c.products.solid[g.0]||c.products.made[g.0]||b.goods_spare(*g)>0);
             let open=b.hours.1.is_some();
             orders.retain(|(g,_,t)|t.fresh(&c.parameters,now)&&
                 (!open||heard.binary_search_by_key(g,|e|e.0).is_ok()||b.goods_spare(*g)<=0));
