@@ -60,7 +60,7 @@ const food=atHand(e,s,buyer).find(a=>accountsOf(e,s,house).some(l=>l.account===a
 assert.ok(food);
 const meal={effects:[{op:'ingest',actor:buyer,account:food,qty:1}]};
 admitProposal(e,s,meal,buyer);
-console.log('JS-HOUSE',seller,buyer,house,raw.resource,'shared, ingest admitted, unauthorized refused');
+
 
 // 从同一户取足料到装有固定工具的作坊，只让工时成为拒因。
 let batches=1;
@@ -80,6 +80,10 @@ move(seller,point);
 const take=effortMinutes=>({actor:seller,op:'take',place:point,stock:src.stock,method,effortMinutes,maxMinutes:limit});
 admit(take(limit));
 assert.throws(()=>admit(take(limit+1)),error=>error.fields?.reason==='why_outing_too_long');
+const beforeMeal=sum();
+ok(js.submitProposal(meal));
+assert.equal(sum(),beforeMeal-1n);
+console.log('JS-HOUSE',seller,buyer,house,raw.resource,'shared, consumed, unauthorized refused');
 console.log('JS-WORK',limit,recipe,cost(seller,recipe,batches).minutes,point,method,'limits enforced');
 
 // 选初始有技能的同一人，逐条跨过真实表的每道状态阈值，再解除该状态。

@@ -178,3 +178,58 @@ impl Game {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    use crate::ledger::{Leg,Source as From};
+    use std::path::Path;
+
+    #[test]
+    fn daily_js_ledger_including_dormancy_depletion_and_partial_harvest(){
+        let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+        let c=County::take(&mut day).unwrap();
+        let oracle:Value=serde_json::from_slice(&std::fs::read("target/day0/parity.json").unwrap()).unwrap();
+        let mut replenished=0;
+        for case in oracle["cases"].as_array().unwrap(){
+            let mut g=Game::new(&c);
+            g.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+            let original=g.ledger.opening_totals(&c).unwrap();
+            let u=case["unit"].as_str().unwrap();
+            let p=&c.regrowth.plots[u];
+            let src=c.sources.values().flatten().find(|s|s.unit==u&&s.stock==p.stock).unwrap();
+            let take=|g:&mut Game,qty:i64|{
+                if qty>0{
+                    g.post(&c,&[Leg{from:From::Field(u.into(),p.stock.clone()),resource:src.product.clone(),
+                        qty:qty as i128,to:None}]).unwrap();
+                }
+            };
+            take(&mut g,case["qty"].as_i64().unwrap());
+            let mut previous=g.ledger.reserves()[u][&p.stock];
+            for (index,row) in case["rows"].as_array().unwrap().iter().enumerate(){
+                // 单独推进真实日界钩子，排除居民自行采集；调度器分段另测。
+                g.minute=(index as i64+1)*c.day;
+                g.grow_fields(&c).unwrap();
+                let balance=g.ledger.reserves()[u][&p.stock];
+                assert_eq!(balance,row["remaining"].as_i64().unwrap() as i128,"{u} day {}",index+1);
+                assert_eq!(serde_json::to_value(&g.fields.plots[u]).unwrap(),row["progress"],"{u} day {}",index+1);
+                let harvest=row["harvest"].as_i64().unwrap();
+                if balance>previous{
+                    if p.crop.is_none(){replenished+=1;}
+                    println!("GROWTH {u} day={} credit={} balance={balance}",index+1,balance-previous);
+                    assert_eq!(original,g.ledger.opening_totals(&c).unwrap());
+                    assert!(g.grow_fields(&c).is_err());
+                    let bytes=serde_json::to_vec(&g).unwrap();
+                    g=serde_json::from_slice(&bytes).unwrap();
+                    g.restore_indexes(&c).unwrap();
+                    g.verify_invariants(&c).unwrap();
+                    assert_eq!(serde_json::to_vec(&g).unwrap(),bytes);
+                }
+                take(&mut g,harvest);
+                previous=balance-i128::from(harvest);
+            }
+            assert_eq!(original,g.ledger.opening_totals(&c).unwrap());
+        }
+        assert!(replenished>0);
+    }
+}
