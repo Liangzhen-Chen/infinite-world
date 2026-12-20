@@ -404,6 +404,12 @@ impl Belief<'_>{
             let Some((key,pay,balance))=self.bid_funds(good,intent,materials) else{continue;};
             let Some(t)=self.purchase(i,severity,good,pay,balance) else{continue};
             let price=bid_total(t.purse,t.qty,t.count,t.reference,t.severity);
+            if self.flow&&!self.has_money(){
+                let n=&v.body.needs[i];
+                let g=self.products.id[good];
+                eprintln!("NEED-BID {}",serde_json::json!([v.minute,v.id,pay,good,n.id,n.severity,
+                    n.feel,severity,t.qty,price,t.purse,t.reference,self.stock(g),self.sought(g)]));
+            }
             if self.focus{
                 let n=&v.body.needs[i];
                 let g=self.products.id[good];

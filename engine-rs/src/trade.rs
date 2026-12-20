@@ -499,6 +499,7 @@ impl Game {
         self.expire();
         let i=self.actors().id(id);
         while let Some(key)=self.book().own.get(&i).or_else(||self.book().talk.get(&i)).and_then(|v|v.first()).cloned(){
+            if self.metrics.flow{eprintln!("EXCHANGE {}",json!([self.minute,id,"offer.away",key]));}
             self.apply_listing(Change(Edit::Remove{key:&key,pause:true}));
             self.metrics.away+=1;
         }
@@ -572,6 +573,7 @@ impl Game {
         if actor.away() {return Err("E-ACT-CAPACITY");}
         let o=self.offers().get(key).filter(|o|o.maker==id).ok_or(DENIED)?;
         let Some(expiry)=until else{
+            if self.metrics.flow{eprintln!("EXCHANGE {}",json!([now,id,"offer.cancel",key]));}
             self.metrics.cancelled+=1;
             self.apply_listing(Change(Edit::Remove{key,pause:true}));
             return Ok(());

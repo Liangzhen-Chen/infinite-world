@@ -21,6 +21,7 @@ struct Belief<'a>{
     nutrition:&'a [(String,Vec<i64>)],
     payer:bool,
     focus:bool,
+    flow:bool,
     kin:Vec<std::borrow::Cow<'a,crate::memory::Kin>>,
     // 只在同一份感知里复用每项需要的日用量和储备差。重做感知时全部丢弃。
     daily:Vec<i64>,
@@ -433,6 +434,7 @@ impl Game{
         let nutrition=c.products.supply.get(&v.body.species).map_or(&[][..],Vec::as_slice);
         Ok(Belief{view:v,daily,next_need:Default::default(),margins:Default::default(),prices:Default::default(),filled,local_town,kin,pantry,products:&c.products,nutrition,payer,
             focus:self.metrics.focus.contains(id),
+            flow:self.metrics.flow,
             scale:c.scale,recipes:&c.recipes,craft,tools:&c.geo.tools[a.location().0],town,picking,recall:&a.recall,
             location:a.location(),room,memories:&a.trials,items:&c.items,parameters:&c.parameters,day:c.day,
             home:a.work_at(c),residence:a.home.as_deref(),trips:vec![],hours,market_active:visit,itinerary:route,market_only:None,free:vec![],
@@ -628,7 +630,11 @@ impl Game{
                 // 记实际看单时的两腿拒因，不把“没成交”推断为拒单。
                 let quotes:Vec<_>=belief.view.offers.iter().filter(|o|!o.mine&&!o.reply).map(|o|
                     (o.id,o.reason,o.cannot)).collect();
-                if !quotes.is_empty(){eprintln!("TERMS {}",serde_json::json!([self.minute,id,quotes]));}
+                if !belief.view.offers.is_empty(){
+                    let private=belief.view.offers.iter().filter(|o|o.reply).count();
+                    let own=belief.view.offers.len()-private-quotes.len();
+                    eprintln!("TERMS {}",serde_json::json!([self.minute,id,quotes,own,private]));
+                }
             }
             if self.metrics.trace.is_some(){
                 // 仅记录本次感知和自述。离家后不能从真实家户账倒填此前记忆。

@@ -97,6 +97,8 @@ const firstLoss=longRun.census.firstDeath?.at??Infinity;
 const full=timeline.filter((_,i)=>longRun.days[i].to<firstLoss);
 report('full roster',full);
 report('full roster from 31',full.slice(30));
+report('first 65 full days',full.slice(0,65));
+report('days 31–65 full',full.slice(30,65));
 for(const [name,rows] of [['90',pure.days],['140',longRun.days]]){
   for(const [first,last] of [[1,70],[31,60],[31,70],[71,rows.length],[31,69],[70,rows.length],[31,rows.length]]){
     const sample=rows.slice(first-1,last).map(({date,seconds,includesMarketOpen})=>({date,seconds,market:includesMarketOpen}));

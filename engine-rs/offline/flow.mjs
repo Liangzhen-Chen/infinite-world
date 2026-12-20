@@ -17,12 +17,73 @@ const pairings=new Map(),receipts=new Map();
 const availability=new Map(),posted=new Map();
 let firstHarvest,ending;
 const asks=new Map();
+// 按原单号对账，按发单人及两个货种追踪下一次报价。续期不计新单。
+const listings=new Map(),lastPair=new Map(),drafts=new Map(),traffic=[];
+function marketFlow(tag,x,d){
+  const [at,id,op,key]=x;
+  const day=traffic[d]??={day:d+1,own:0,private:0,public:0,rows:{},posts:{},accepts:{}};
+  const add=(map,k)=>{map[k]=(map[k]??0)+1;};
+  if(tag==='TERMS'){
+    day.own+=x[3];day.private+=x[4];day.public+=x[2].length;
+    for(const [k,maker,buyer] of x[2]){
+      const row=listings.get(k);
+      if(!row)continue;
+      add(day.rows,row.pair);
+      row.views++;
+      if(!maker&&!buyer)row.ready++;
+      if(maker)row.blocked++;
+    }
+  }else if(tag==='NEED-BID'){
+    drafts.set([id,op,key].join('/'),x);
+  }else if(tag==='EXCHANGE'){
+    const [,,,,,give,q,want,n,,until]=x;
+    const pair=give+'/'+want;
+    const old=listings.get(key);
+    if(op==='offer.post'){
+      add(day.posts,pair);
+      const k=id+'/'+pair,prev=lastPair.get(k),basis=drafts.get(k);
+      const same=prev?.n===n;
+      const live=prev?.end===at&&prev.reason==='offer.cancel';
+      const row={id,key,pair,at,until,end:until,q,n,reason:'expired',views:0,ready:0,blocked:0,renews:0,
+        replace:live,same:live&&same,identical:live&&same&&prev.q===q,
+        basis:basis?.[0]===at&&basis[8]===n&&basis[9]===q?basis:null};
+      listings.set(key,row);lastPair.set(k,row);
+    }else if(op==='offer.accept')add(day.accepts,pair);
+    if(!old) return;
+    if(op==='offer.renew'){old.end=x[5];old.renews++;}
+    else{old.end=at;old.reason=op;}
+  }
+}
+function printTraffic(){
+  const summary=rows=>{
+    const count=f=>rows.filter(f).length;
+    const sum=f=>rows.reduce((s,r)=>s+f(r),0);
+    const minutes=rows.map(r=>r.end-r.at).sort((a,b)=>a-b);
+    return {posts:rows.length,makers:new Set(rows.map(r=>r.id)).size,renew:sum(r=>r.renews),
+      replaced:count(r=>r.replace),sameWantQty:count(r=>r.same),sameBoth:count(r=>r.identical),
+      expired:count(r=>r.reason==='expired'),away:count(r=>r.reason==='offer.away'),
+      cancel:count(r=>r.reason==='offer.cancel'),taken:count(r=>r.reason==='offer.accept'),
+      originalMinutes:sum(r=>r.until-r.at),minutes:sum(r=>r.end-r.at),median:minutes[minutes.length>>1],
+      views:sum(r=>r.views),makerBlocked:sum(r=>r.blocked),bothReady:sum(r=>r.ready),notSeen:count(r=>!r.views),
+      personal:count(r=>r.basis&&r.basis[5]>0&&r.basis[5]>=(r.basis[6]??0)),
+      withKin:count(r=>r.basis&&r.basis[7]>r.basis[5]),withStock:count(r=>r.basis?.[12]>0),
+      reference:count(r=>r.basis&&r.basis[11]!==null),alsoSought:count(r=>r.basis?.[13]>0)};
+  };
+  for(const [pair,rows] of Map.groupBy(listings.values(),r=>r.pair)){
+    console.log('PAIR-FLOW',pair,JSON.stringify(summary(rows)));
+    const [a,b]=pair.split('/');
+    if(c.items[a]?.medium||c.items[b]?.medium)continue;
+    for(const [id,group] of [...Map.groupBy(rows,r=>r.id)].sort((a,b)=>b[1].length-a[1].length))
+      console.log('MAKER-FLOW',pair,id,JSON.stringify(summary(group)));
+  }
+  for(const day of traffic.filter(Boolean))console.log('QUOTE-DAY',JSON.stringify(day));
+}
 for await(const line of createInterface({input:createReadStream(process.argv[2])})){
   if(line.startsWith('{"minute":'))ending=JSON.parse(line);
   const i=line.indexOf(' ');
   if(i<0)continue;
   const tag=line.slice(0,i);
-  if(!['ESTATE','EXCHANGE','CREDIT','FOCUS','HARVEST','TERMS','JOB'].includes(tag))continue;
+  if(!['ESTATE','EXCHANGE','CREDIT','FOCUS','HARVEST','TERMS','JOB','NEED-BID'].includes(tag))continue;
   const x=JSON.parse(line.slice(i+1));
   if(tag==='FOCUS'){
     const {id,at,action,site,lots,market,offers,pantry}=x;
@@ -41,6 +102,7 @@ for await(const line of createInterface({input:createReadStream(process.argv[2])
   }
   if(!Array.isArray(x))continue;
   const [at,id]=x,d=Math.floor((at-1)/c.day);
+  if(tag==='TERMS'||tag==='EXCHANGE'||tag==='NEED-BID')marketFlow(tag,x,d);
   if(tag==='JOB')note(id,'job/'+x[5]);
   if(tag==='HARVEST')note(id,'draw/'+x[3]);
   const r=daily[d]??={d,asks:0,villageAsks:0,bids:0,traded:0,toTown:0,cut:0,proven:0,old:0,mixed:0,observed:{},offered:0,accepted:0};
@@ -125,6 +187,7 @@ for await(const line of createInterface({input:createReadStream(process.argv[2])
   }
 }
 const pure=JSON.parse(readFileSync(process.argv[3],'utf8').trim().split('\n').at(-1));
+printTraffic();
 await livelihood(c,activity,deaths,food);
 assert.equal(ending.digest,pure.digest);
 console.log('FLOW-DIGEST',ending.digest);
