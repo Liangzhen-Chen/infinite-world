@@ -38,7 +38,7 @@ jobs:
       - run: node offline/day0.mjs
       - run: node offline/grain.mjs npc_bs_022_4
   sample:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -58,8 +58,11 @@ jobs:
           mkdir -p "$out"
           node offline/cloud.mjs --days 140 > "$out/185.log" 2>&1
           members=$(node offline/check-provisions.mjs --members npc_bs_022_4)
-          COUNTY_TRACE=1 COUNTY_FOCUS="$members" node offline/cloud.mjs --days 140 2>&1 | grep -E '^(ESTATE |BALANCE |CREDIT |HARVEST |EXCHANGE |FOCUS |BID |\{"days")' > "$out/flow.log"
+          set +e
+          COUNTY_TRACE=1 COUNTY_FOCUS="$members" node offline/cloud.mjs --days 140 2>&1 | tee "$RUNNER_TEMP/all.log" | grep -E '^(ESTATE |BALANCE |CREDIT |HARVEST |EXCHANGE |FOCUS |BID |\{"days")' > "$out/flow.log" || { tail -20 "$RUNNER_TEMP/all.log" | cut -c 1-500; echo see-trace; }
           node offline/flow.mjs "$out/flow.log"
+          status=$?
+          set -e
           gzip "$out/flow.log"
           for n in 175 210 270; do
             sed -i -E '/"key": "homeProvisionDays"/{n;s/"orgkind_village": [0-9]+/"orgkind_village": '"$n"'/;}' ../world/rules/tables/worldgen.json
@@ -67,6 +70,7 @@ jobs:
             node offline/cloud.mjs --days 140 > "$out/$n.log" 2>&1
             grep '"census":' "$out/$n.log" | cut -c 1-220
           done
+          exit "$status"
         shell: bash
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
