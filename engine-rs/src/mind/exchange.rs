@@ -411,7 +411,9 @@ impl Belief<'_>{
         for &(i,severity) in needs{
             let Some(good)=self.known_item(i) else{continue};
             if !self.items[good].trade{continue;}
-            let Some((key,pay,balance))=self.bid_funds(good,intent,materials,true) else{continue;};
+            // 记得带货扑空，不代表已经替家人求过货。自报改变缺口且没有同户在求，保留代买机会。
+            let delegated=severity!=v.body.needs[i].severity&&self.sought(self.products.id[good])==0;
+            let Some((key,pay,balance))=self.bid_funds(good,intent,materials,!delegated) else{continue;};
             let Some(t)=self.purchase(i,severity,good,pay,balance) else{continue};
             let price=bid_total(t.purse,t.qty,t.count,t.reference,t.severity);
             if self.flow&&!self.has_money(){

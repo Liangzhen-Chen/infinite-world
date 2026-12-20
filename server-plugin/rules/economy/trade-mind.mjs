@@ -595,7 +595,11 @@ function bidsFor(engine, state, id, at, unmet, courses, known, protect, stalls) 
     const resource = readable(() => resourceOfItem(engine, item));
     const piece = pieceRelief(engine, state, id, item, c);
     if (resource === null || piece <= 0n) continue;
-    const pay = bidFunds(engine, state, id, at, courses, protect, out, resource, stalls);
+    // 扑空只记哪种余货没卖掉，不能证明替家人求过货。家人自报改变了缺口、
+    // 同户又没有人在求这件货时，保留这次代买机会。付货仍核本人及全户留用。
+    const personal = courses.find((n) => n.row.id === c.row.id);
+    const delegated = stalls.length > 0 && personal !== undefined && c.s !== personal.s && sought(engine, state, id, resource) === 0n;
+    const pay = bidFunds(engine, state, id, at, courses, protect, out, resource, delegated ? [] : stalls);
     if (pay === null) continue;
     const { purse, q, n } = allowance(engine, state, id, at, courses, c, item, piece, pay, known);
     if (q < 1n) continue;
