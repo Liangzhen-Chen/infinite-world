@@ -231,7 +231,7 @@ impl World<'_>{
                 (sp,&ceilings[sp])
             }).collect();
             let mut max=self.stores(c,&holder,kind,&upper,true);
-            let mut kit=list(&self.home_kit()["items"]).clone();
+            let mut kit=list(&self.home_kit()["items"]).to_vec();
             let farms=active&&obj(&geo.sources).values().flat_map(list).any(|s|
                 s["kind"]==self.get("growth","crop")["kind"]&&geo.places[text(&s["unit"])]["town"]==geo.places[home]["town"]);
             if farms{kit.extend_from_slice(list(&c.usage["home"]["implements"]));}
