@@ -54,5 +54,5 @@ fn select(c:&County)->Option<Value>{
 #[test]
 fn browser_order(){
     let sample=order();
-    std::fs::write("target/day0/order.json",serde_json::to_vec(&sample).unwrap()).unwrap();
+    std::fs::write("target/order.json",serde_json::to_vec(&sample).unwrap()).unwrap();
 }

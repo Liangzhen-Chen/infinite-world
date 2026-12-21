@@ -121,7 +121,7 @@ impl Day0 {
             || initial.state["genesis"]["worldSeed"] != manifest.seed {
             return Err("invalid opening or world seed".into());
         }
-        // bakePlaceTree 的 parentOf 包括根和全部地点行，范围大于本县可出生地点。
+        // 全部地点行包括根和非出生地。
         let places=json(&root.join("ontology/dimensions/place.json"))?;
         let place_rows=places["rows"].as_object().ok_or("missing place rows")?.keys().cloned().collect();
         Ok(Self { manifest, initial, rules, wire, place_rows })
@@ -135,6 +135,9 @@ mod tests {
     #[test]
     fn real_genesis() -> Result<(), Error> {
         let d = Day0::load(Path::new("../world"), Path::new("target/day0"))?;
+        let rebuilt=Day0::read(Path::new("../world"),None)?;
+        assert_eq!(rebuilt.manifest.world_digest,d.manifest.world_digest);
+        assert_eq!(rebuilt.manifest.state_digest,d.manifest.state_digest);
         assert_eq!(d.initial.state["genesis"]["openingMinute"], d.initial.state["genesis"]["genesisMinute"]);
         assert!(d.initial.state["genesis"]["openingMinute"].is_i64());
         Ok(())

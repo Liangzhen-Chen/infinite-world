@@ -328,12 +328,13 @@ fn mobile_fixture(s:&mut Session,place:&str,tool:&str){
     tools.remove(index);
     s.data.geo.tools[k]=tools.clone();
     s.data.geo.equipped[k]=!tools.is_empty();
-    let mut opening:Value=serde_json::from_slice(&fs::read("target/day0/state.json").unwrap()).unwrap();
+    let day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+    let mut opening=serde_json::to_value(day.initial).unwrap();
     let fixed=opening["county"]["places"][place]["tools"].as_array_mut().unwrap();
     assert_eq!(fixed.remove(index),tool);
     assert_eq!(json!(fixed),json!(tools));
     let bytes=serde_json::to_vec(&opening).unwrap();
-    let mut manifest:Value=serde_json::from_slice(&fs::read("target/day0/manifest.json").unwrap()).unwrap();
+    let mut manifest=serde_json::to_value(day.manifest).unwrap();
     s.d.manifest.state_digest=digest(&bytes);
     manifest["stateDigest"]=json!(s.d.manifest.state_digest);
     fs::create_dir_all("target/craft-site").unwrap();

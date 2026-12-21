@@ -8,7 +8,7 @@ import {join} from 'node:path';
 import {chromium} from 'playwright-core';
 
 const read=file=>JSON.parse(readFileSync(file,'utf8'));
-const {seller,house,outsider,resource,home}=read('target/day0/order.json');
+const {seller,house,outsider,resource,home}=read('target/order.json');
 const {county:c}=read('target/day0/state.json');
 const labels=read('../world/i18n/labels.zh.json');
 const env={...process.env,PORT:'0',IF_RESIDENT:seller,IF_SAVE_ROOT:mkdtempSync(join(tmpdir(),'county-share-'))};
