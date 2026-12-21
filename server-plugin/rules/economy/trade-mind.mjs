@@ -321,7 +321,7 @@ export function goodsSpare(engine, state, id, resource, courses) {
   return over <= 0n ? 0n : minQty(bulk, over);
 }
 
-/** 已知库存不能替代眼下身上的最后一件补给容器。保留量来自使用需求及现存替代品。 */
+/** 自用留量按户计算。出门时有迫切需要，再保住最后一件随身补给容器。 */
 function keptForUse(engine, state, id, resource, item, courses) {
   let wanted = wantsOf(engine, state, id, item);
   const job = Object(readPath(state, engine.P.minds_job(id)));
@@ -345,7 +345,8 @@ function keptForUse(engine, state, id, resource, item, courses) {
       const other = a.resource === resource ? null : vesselOf(engine, state, a.account);
       return other && suppliesVessel(engine, state, other, product);
     })) continue;
-    const retain = mine.length ? ownedCount(engine, state, id, resource) - mine.reduce((n, a) => n + a.balance, 0n) + 1n : 1n;
+    const pressing = reliefOf(engine, state, id, product, courses).some(({ c }) => c.s > 0n && c.s >= (perceivedAt8(engine, state, id, c.row) ?? 0n));
+    const retain = pressing && mine.length ? ownedCount(engine, state, id, resource) - mine.reduce((n, a) => n + a.balance, 0n) + 1n : 1n;
     return retain > wanted ? retain : wanted;
   }
   return wanted;

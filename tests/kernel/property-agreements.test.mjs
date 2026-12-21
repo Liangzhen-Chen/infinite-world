@@ -1,3 +1,4 @@
+import { PHASE } from '../../server-plugin/kernel/transaction.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { isMedium } from '../../server-plugin/rules/economy/ledger.mjs';
@@ -57,7 +58,7 @@ test('公共取用独立于代采，约号只对本人本地本物限量生效�
   const trial = fork(baseWorld);
   moveTo(trial, trial.partner, place);
   const {effect} = gatherHere(trial.engine, trial.state, trial.partner, place, draw, 2);
-  const normal = (w) => takeWriter(w.engine, w.state, { ...effect, maxQty: '2' }, {}).hold;
+  const normal = (w) => takeWriter(w.engine, w.state, { ...effect, maxQty: '2' }, { phase: PHASE.admit }).hold;
   assert.equal(normal(trial), 2);
   ok(play(g, 'act_obligation_post', { targets:{ want:draw.product, source:place, goods:coin }, numbers:{qty:2, reward:1, minutes:30, duration:1440} }));
   const id = g.state.obligations.rows[0].id;
@@ -76,7 +77,7 @@ test('公共取用独立于代采，约号只对本人本地本物限量生效�
   ok(w.submitProposal({effects:[commissioned]}));
   assert.equal(total(w, draw.product, w.partner), before + 2);
   assert.throws(() => check(w.partner, place, draw.product, 1));
-  assert.throws(() => takeWriter(w.engine, w.state, commissioned, {}));
+  assert.throws(() => takeWriter(w.engine, w.state, commissioned, { phase: PHASE.admit }));
   assert.equal(takeInterrupted(w.engine, w.state, commissioned, {held:2, elapsed:1, planned:2}), undefined);
   assert.equal(normal(w), 2);
   moveTo(w, w.partner, home);
@@ -84,7 +85,7 @@ test('公共取用独立于代采，约号只对本人本地本物限量生效�
   const back = roundTrip(w, '代采履约');
   assert.equal(back.state.obligations.rows.find((r) => r.id === id).status, 'fulfilled');
   moveTo(back, back.partner, place);
-  assert.throws(() => takeWriter(back.engine, back.state, commissioned, {}));
+  assert.throws(() => takeWriter(back.engine, back.state, commissioned, { phase: PHASE.admit }));
   assert.equal(normal(back), 2);
   conserved(back, '代采');
   t.diagnostic(JSON.stringify({place, id, draw:draw.product, coin}));

@@ -57,7 +57,7 @@ export function conservationCheck(engine, state) {
     }
   }
   if (audit) for (const account of [...audit.invalid, ...audit.locks.keys()]) negatives.push({ account, balance: '0' });
-  if (Object.hasOwn(engine.P, 'holdings')) {
+  {
     const kind = Object(ruleValue(engine.docData, 'social', 'stow')).carryKind;
     for (const edge of holdingsOfKind(Object(engine), state, kind)) {
       if (pieces.get(edge.subject) !== edge.holder) negatives.push({ account: edge.id, balance: '0' });

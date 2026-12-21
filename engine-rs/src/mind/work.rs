@@ -199,7 +199,8 @@ impl<'a> Belief<'a>{
         });
         if !sole{return wanted;}
         let carried=held.filter(|(_,l)|l.resource==name).map(|(_,l)|l.qty).sum::<i128>();
-        if carried>0{wanted.max(self.stock(g)-carried+1)}else{wanted.max(1)}
+        let pressing=item.fits.keys().any(|r|super::vessel::holds(item,r)>0&&self.feeling(r));
+        if pressing&&carried>0{wanted.max(self.stock(g)-carried+1)}else{wanted.max(1)}
     }
 
     fn goods_spare(&self,g:Good)->i128{
