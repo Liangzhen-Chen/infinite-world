@@ -481,7 +481,7 @@ const matterFlags = (m) => ({ needsContainer: m.needsContainer !== false, needsH
 /**
  * take 的计划（解析阶段与写入阶段同一份纯读计算，见文件头）。settling 为真即到期结算：人清醒、做得了这种取法只在开工时核，到期只按此刻实有的（人还在取用点上、还剩多少、装得下多少）结算。
  * @param {StockEngine} engine @param {object} state @param {Record<string, unknown>} effect @param {boolean} [settling]
- * @returns {{unit: string, stockResource: string, product: string, qty: number, ground: number, advanceMinutes: number, actor: string, matter: ReturnType<typeof matterFlags>}}
+ * @returns {{place: string, obligation: unknown, unit: string, stockResource: string, product: string, qty: number, ground: number, advanceMinutes: number, actor: string, matter: ReturnType<typeof matterFlags>}}
  */
 function planTake(engine, state, effect, settling = false) {
   for (const k of ['intent', 'spot']) if (Object.hasOwn(effect, k)) throw new KernelError('E-EFF-PARAM', {}, `take.${k}: not supported yet (intent parts and cell taking are owed), not silently ignored`);
