@@ -744,7 +744,7 @@ impl Game{
                         Ok(_) if op=="offer.accept"=>{
                             if selling{
                                 self.recall_mut(id).stall.clear();
-                                sold=intent.sold;
+                                sold=None;
                             }else{
                                 // 买到后 decideOnce 从头重新察看订单。
                                 remember=true;
