@@ -392,6 +392,7 @@ impl Game {
     }
 
     fn begin_route(&mut self,c:&County,id:&str,action:Action,end:i64,extra:Vec<(String,i64)>,precise:Option<WalkFraction>)->Result<(),Refusal>{
+        if !matches!(action,Action::Wait)&&!self.actors[id].able(c){return Err("E-ACT-CAPACITY");}
         if self.actors[id].activity.is_some() || end<self.minute{return Err(DENIED);}
         if end==self.minute && precise.is_none(){return Err(DENIED);}
         if self.actors[id].lost||matches!(action,Action::Await){return Err(DENIED);}
@@ -485,6 +486,10 @@ impl Game {
         let sleeping=a.activity.as_ref().is_some_and(|x|matches!(x.action,Action::Sleep));
         a.project_body(c,self.minute,sleeping,sleeping||self.minute%c.parameters.tick==0);
         if a.body.fatal(){self.terminate(c,&self.names.clone()[i.0])?;}
+        else if a.activity.as_ref().is_some_and(|x|!matches!(x.action,Action::Wait|Action::Sleep))&&!a.able(c){
+            self.interrupt(c,&self.names.clone()[i.0])?;
+            if self.actors[i].autonomous.is_some(){self.wake(&self.names.clone()[i.0],self.minute);}
+        }
         Ok(())
     }
 
@@ -574,6 +579,8 @@ impl Game {
         let item=&c.items[resource];
         a.project_body(c,self.minute,false,true);
         a.body.consume(self.minute,n,&item.supply[&a.body.species],item,&c.parameters.emptying);
+        #[cfg(test)]
+        self.metrics.eaten.push((self.minute,id.into(),resource.into(),n));
     }
     pub(crate) fn record_practice(&mut self,id:&str,name:String,record:crate::practice::Record){
         let maker=self.actors.get_mut(id).unwrap();
@@ -728,7 +735,7 @@ impl Game {
         self.index_actors(c);
         self.ledger = ledger;
         self.fields=c.regrowth.open(c);
-        // 冻结开局在登记自主资格之后让同住者互报近况。
+        // 开局在登记自主资格之后让同住者互报近况。
         for id in c.residents.keys(){self.meet(c,id);}
         self.seats = seats;
         self.created = created;
@@ -748,7 +755,7 @@ impl Game {
         }
         let Some(id) = body.get("actionId").or(body.get("act")).and_then(Value::as_str) else {return rejected("E-WIRE-ENVELOPE")};
         if body.get("act").is_some_and(|v| v != id) {return rejected("E-WIRE-ENVELOPE");}
-        let Some(primitive) = c.primitive(id) else {return rejected("E-ACT-UNKNOWN")};
+        let Some(primitive)=c.primitive(id) else{return rejected("E-ACT-UNKNOWN")};
         let before = self.minute;
         let subject=match self.subject(seat){Ok(id)=>id.map(str::to_string),Err(e)=>return rejected(e)};
         let busy=subject.as_deref().is_some_and(|who|self.actors[who].busy());
@@ -767,6 +774,7 @@ impl Game {
                 let mut next=Self::new(c);
                 let facts=next.start(c,&selection)?;
                 next.inputs=std::mem::take(&mut self.inputs);
+                next.events=std::mem::take(&mut self.events);
                 next.offset=self.offset;
                 *self=next;
                 return Ok(facts);
@@ -805,7 +813,18 @@ impl Game {
                 path=trail;
                 reached=done;
                 (Action::Walk{place,landing},duration)
-            }else{self.prepare(c,&actor,primitive,&selection)?};
+            }else{
+                self.prepare(c,&actor,primitive,&selection).map_err(|why|{
+                    if why=="why_not_enough"{
+                        if let (Some((owner,key)),Some(want))=(&selection.lot,selection.numbers.get("qty")){
+                            if let Some(lot)=self.ledger().goods().get(owner).and_then(|lots|lots.get(key)){
+                                return Rejection(why,json!({"reason":why,"have":lot.qty,"want":want}));
+                            }
+                        }
+                    }
+                    why.into()
+                })?
+            };
             let end = self.minute.checked_add(duration).ok_or(DENIED)?;
             // 重塑等待只是观察时钟，不给已经失去身体的角色登记活动。
             if let Some(contract)=selection.targets.get("obligation"){
@@ -814,6 +833,9 @@ impl Game {
             self.advance_outcome(c,until(end,self.minute),Some(&actor))
         })();
         let mut receipt=self.receipt(before,result);
+        if receipt["result"]=="rejected" && self.events.last().is_none_or(|event|event["seq"]!=self.seq()){
+            self.log_event(c,json!({"seq":self.seq(),"kind":"event","ok":false,"code":receipt["code"]}));
+        }
         if !path.is_empty() && receipt["result"]=="ok" && !self.stopped {
             receipt["trail"]=json!(path);
             receipt["pathDone"]=json!(reached);

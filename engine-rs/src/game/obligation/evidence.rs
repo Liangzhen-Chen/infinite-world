@@ -80,7 +80,7 @@ fn actual_recalled_sources_and_completed_deliveries(){
         "slots":{"place":0,"species":0,"origin":0,"lodge":lodge}}))["result"],"ok");
     // 与开局生长表和 45 日缺盐观测共用成熟条件，年龄只用于事后分组。
     let children:BTreeSet<_>=c.residents.iter().filter_map(|(id,r)|{
-        let grown=c.growth.rates(r.body.profile,c.at,None,c.scale,|_,_,_,_|{}).unwrap().2;
+        let grown=c.growth.rates(r.body.profile,c.at,None,c.scale,|_,_,_,_,_|{}).unwrap().2;
         grown.is_none().then(||id.clone())
     }).collect();
     let mut days=[[0usize;2];3];

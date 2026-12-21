@@ -1,7 +1,7 @@
 // 浏览器菜单前端冒烟（S1-4 写码方单测；草案 §5 第 1、2 条；主会话裁定 Q5 甲、Q10 甲）。
 // 子进程起 npm start 同一入口 tools/host/serve.mjs（PORT=0、IF_SAVE_ROOT 指临时目录），读 stdout 的 ready 行；playwright-core 以系统浏览器
 // channel 启动（默认 chrome，环境变量 IF_BROWSER_CHANNEL 覆盖），不下载浏览器；没有浏览器即红，不 skip。
-// 断言只按 DOM 的 data-code / data-value，不比对显示文字。每步失败报「停在第 N/6 步」，tests/e2e/wire-cuts.json 的 index-mount-client 行按它判。
+// 断言只按 DOM 的 data-code / data-value，不比对显示文字。每步失败报「停在第 N/6 步」。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -24,7 +24,7 @@ const chainLength = (/** @type {string} */ id) => { let n = 0; for (let at = id;
 
 /** 起宿主子进程，等 ready 行（10 秒内）。 @param {string} saveRoot */
 async function startServe(saveRoot) {
-  const child = spawn(process.execPath, [SERVE], { env: { ...process.env, IF_ENGINE: 'js', PORT: '0', IF_SAVE_ROOT: saveRoot }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [SERVE], { env: { ...process.env, PORT: '0', IF_SAVE_ROOT: saveRoot }, stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '';
   let err = '';
   child.stderr.on('data', (c) => { err += String(c); });
@@ -90,7 +90,7 @@ test('浏览器菜单前端：开局 → 选来历 → 等待 → 存档 → 再
 
   await step(3, '等待 30 分钟，此刻日内分钟 0 → 30', async () => {
     assert.equal(await minuteOfDay(), 0);
-    const card = page.locator('[data-code="uitok_blk_menu"] form').first();
+    const card = page.locator('[data-code="uitok_blk_menu"] form[data-action="act_wait"]');
     await card.locator('input[type="number"]').fill('30');
     await submitCard(card);
     assert.equal(await minuteOfDay(), 30);
@@ -103,7 +103,7 @@ test('浏览器菜单前端：开局 → 选来历 → 等待 → 存档 → 再
   });
 
   await step(5, '再等 30 分钟后读档槽 1，此刻回到 30', async () => {
-    const card = page.locator('[data-code="uitok_blk_menu"] form').first();
+    const card = page.locator('[data-code="uitok_blk_menu"] form[data-action="act_wait"]');
     await card.locator('input[type="number"]').fill('30');
     await submitCard(card);
     assert.equal(await minuteOfDay(), 60);

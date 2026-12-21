@@ -30,7 +30,7 @@ test('做工练艺网页端到端：拿起原料、走到有工具的地方、�
   assert.ok(IN_RES && OUT_RES, '前提：原料与产物都有资源代号');
   const root = testTempRoot('play1-work-web-');
   /** @type {Record<string, string | undefined>} */
-  const env = { ...process.env, IF_ENGINE: 'js', PORT: '0', IF_SAVE_ROOT: root };
+  const env = { ...process.env, PORT: '0', IF_SAVE_ROOT: root };
   delete env.NODE_TEST_CONTEXT;
   const child = spawn(process.execPath, ['tools/host/serve.mjs'], { cwd: fileURLToPath(REPO), env, stdio: ['ignore', 'pipe', 'pipe'] });
   /** @type {import('playwright-core').Browser | null} */

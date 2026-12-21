@@ -67,11 +67,8 @@ impl Line<'_>{
 impl County{
     pub fn arrive(&self,id:&str,place:&str,minute:i64)->Result<Cell,Refusal>{
         let candidates=&self.places.get(place).ok_or(UNKNOWN)?.targets;
-        if let [(cell,_)]=candidates.as_slice(){return Ok(cell.clone());}
-        let seed=digest(format!("{}|travel|{id}|{minute}|pos_land",self.seed));
-        let key=Sha256::new().chain_update(seed).chain_update("|");
-        candidates.iter().min_by_key(|(_,part)|key.clone().chain_update(part).finalize())
-            .map(|(p,_)|p.clone()).ok_or("E-GRID-LAND-UNKNOWN")
+        landing(self.seed,id,minute,candidates.iter().map(|(cell,part)|(cell,part.as_str())))
+            .cloned().ok_or("E-GRID-LAND-UNKNOWN")
     }
 
     fn line<'a>(&'a self,a:&'a Cell,dest:&str)->Result<Line<'a>,Refusal>{
@@ -278,4 +275,10 @@ mod tests{
         assert_eq!(spot(start+duration).unwrap().0,b);
         println!("ROAD {a} {b} departure={start} interruption={now} duration={duration} closed for new travel");
     }
+}
+
+pub(crate) fn landing<'a,T:'a>(seed:i64,id:&str,minute:i64,candidates:impl Iterator<Item=(&'a T,&'a str)>)->Option<&'a T>{
+    let seed=digest(format!("{seed}|travel|{id}|{minute}|pos_land"));
+    let key=Sha256::new().chain_update(seed).chain_update("|");
+    candidates.min_by_key(|(_,part)|key.clone().chain_update(part).finalize()).map(|(p,_)|p)
 }

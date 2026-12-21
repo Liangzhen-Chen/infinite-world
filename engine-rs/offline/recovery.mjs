@@ -10,7 +10,7 @@ import {c,opening} from './browser.mjs';
 
 async function verify(resident){
 const root=mkdtempSync(join(tmpdir(),'county-recovery-'));
-const env={...process.env,PORT:'0',IF_ENGINE:'rust',IF_SAVE_ROOT:root};
+const env={...process.env,PORT:'0',IF_SAVE_ROOT:root};
 if(resident)env.IF_RESIDENT=resident;
 const host=spawn(process.execPath,['../tools/host/serve.mjs'],{env,stdio:['ignore','pipe','inherit']});
 const children=()=>readFileSync('/proc/'+host.pid+'/task/'+host.pid+'/children','utf8').trim().split(/\s+/).map(Number);
@@ -94,8 +94,7 @@ const sample=JSON.parse(readFileSync('target/craft-case.json'));
 const root=mkdtempSync(join(tmpdir(),'county-craft-'));
 mkdirSync(join(root,'county'));
 copyFileSync('target/craft-before.json',join(root,'county','0.json'));
-const host=spawn(process.execPath,['../tools/host/serve.mjs'],{env:{...process.env,PORT:'0',IF_ENGINE:'rust',
-  IF_SAVE_ROOT:root,IF_RESIDENT:sample.maker},stdio:['ignore','pipe','inherit']});
+const host=spawn(process.execPath,['../tools/host/serve.mjs'],{env:{...process.env,PORT:'0',IF_SAVE_ROOT:root,IF_RESIDENT:sample.maker},stdio:['ignore','pipe','inherit']});
 try{
   const [line]=await Promise.race([once(host.stdout,'data'),once(host,'exit').then(()=>{throw Error('网页宿主启动失败');})]);
   const url=new URL('../menu',JSON.parse(line.toString()).ready);

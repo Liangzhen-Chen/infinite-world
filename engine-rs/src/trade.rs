@@ -340,15 +340,15 @@ impl Game {
             (o.maker==id&&to!=peer)||(to==id&&o.maker!=peer)))
     }
     // 等待不占手。还价人与挂单人都必须当面、清醒且空闲，菜单和提交共用这一判断。
-    fn face(&self,id:&str,peer:&str)->Result<(),Refusal>{
-        self.face_to_face(self.actors().id(id),self.actors().id(peer))
+    fn face(&self,c:&County,id:&str,peer:&str)->Result<(),Refusal>{
+        self.face_to_face(Some(c),self.actors().id(id),self.actors().id(peer))
     }
-    fn face_to_face(&self,id:Person,peer:Person)->Result<(),Refusal>{
+    fn face_to_face(&self,c:Option<&County>,id:Person,peer:Person)->Result<(),Refusal>{
         let me=&self.actors()[id];
         let other=&self.actors()[peer];
         if id==peer||me.location()!=other.location(){return Err("why_not_same_place");}
         if me.busy(){return Err("E-ACT-BUSY");}
-        if me.lost||other.lost{return Err("why_maker_unable");}
+        if me.lost||other.lost||c.is_some_and(|c|!me.able(c)||!other.able(c)){return Err("why_maker_unable");}
         if other.busy(){return Err("why_maker_busy");}
         Ok(())
     }
@@ -390,7 +390,7 @@ impl Game {
             let maker=o.publisher.expect("indexed offer");
             let busy=self.actors()[maker].busy();
             // 忙碌的挂单人已经无法交割和答话，无须再次核算双方接触条件。
-            let face=if busy{Err("why_maker_busy")}else{self.face_to_face(me,maker)};
+            let face=if busy{Err("why_maker_busy")}else{self.face_to_face(terms.map(|t|t.0),me,maker)};
             let answerable=!waiting&&!busy&&face.is_ok()&&
                 !self.other_talk(incoming,id,&o.maker)&&!self.other_talk(talks.get(&maker),&o.maker,id);
             let mut reason=busy.then_some("why_maker_busy");
@@ -620,6 +620,7 @@ impl Game {
 
     // 人和居民都提交绝对到期时刻，撤单没有目标时刻。
     fn change_listing(&mut self,c:&County,id:&str,key:&str,until:Option<i64>)->Result<(),Refusal>{
+        if !self.actors()[id].able(c){return Err("E-ACT-CAPACITY");}
         self.expire();
         let now=self.minute;
         let actor=&self.actors()[id];
@@ -662,6 +663,7 @@ impl Game {
     }
 
     fn submit_trade(&mut self,c:&County,id:&str,op:&str,s:TradeInput<'_>)->Result<Value,Refusal>{
+        if !self.actors()[id].able(c){return Err("E-ACT-CAPACITY");}
         self.expire();
         let now=self.minute;
         let actor=&self.actors()[id];
@@ -679,7 +681,7 @@ impl Game {
             "offer.post"=>(s.want.ok_or(INVALID)?.to_owned(),add(s.minutes.ok_or(INVALID)?)?),
             "offer.accept"|"offer.counter"=>{
                 let o=old.as_ref().filter(|o|o.visible(id,&site,now) && o.maker!=id).ok_or(DENIED)?;
-                self.face(id,&o.maker)?;
+                self.face(c,id,&o.maker)?;
                 let root=o.thread.clone().unwrap_or_else(||o.id.clone());
                 if op=="offer.accept"{
                     let pay=Self::pay_from(self.ledger().held(id).filter(|(k,l)|l.resource==o.want&&self.can_pay(c,id,k,l)),&o.want,o.want_qty)
@@ -702,6 +704,18 @@ impl Game {
                     #[cfg(test)]
                     self.observe_vessel_sale(c,&legs,false);
                     self.metrics.accept+=1;
+                    #[cfg(test)]
+                    {
+                        // 以物易物有两条货物流，但只完成一笔交易。
+                        if [id,o.maker.as_str()].iter().any(|who|c.residents.get(*who).is_some_and(|r|r.market.as_ref()==Some(&site))){
+                            self.metrics.market_deals+=1;
+                        }
+                        for (seller,buyer,goods,n,pay) in [(o.maker.as_str(),id,&o.give,o.qty,&o.want),(id,o.maker.as_str(),&o.want,o.want_qty,&o.give)]{
+                            if !c.items[goods].medium{
+                                self.metrics.sales.push((seller.into(),buyer.into(),goods.clone(),n,c.items[pay].medium));
+                            }
+                        }
+                    }
                     if self.metrics.trace.is_some()||self.metrics.flow{eprintln!("EXCHANGE {}",json!([now,id,op,o.id,o.maker,o.give,o.qty,o.want,o.want_qty]));}
                     self.exchange_news(c,id,&o.maker);
                     for who in [id,o.maker.as_str()] {

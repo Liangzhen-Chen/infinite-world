@@ -73,7 +73,7 @@ impl Game{
         };
         let success=view.lots.iter().any(|(_,l)|l.qty>0&&one(&l.resource,l.good))||
             view.here.iter().any(|s|s.available>0&&one(&s.row.product,c.products.id.get(&s.row.product).copied()));
-        // 冻结版 writeTries 以地点为单位重温。同一份记忆里的其他需要保留原来的成败次数。
+        // 以地点为单位重温尝试记录。同一份记忆里的其他需要保留原来的成败次数。
         let mut seen=self.actors[index].trials.iter().find(|t|t.site==site).map(|t|t.seen).unwrap_or(Trace{minute:self.minute,repeats:0});
         seen.revisit(&c.parameters,self.minute);
         // writeTries 写入这一地点的整份 knownSupplies。到家时自己带回的水也属于

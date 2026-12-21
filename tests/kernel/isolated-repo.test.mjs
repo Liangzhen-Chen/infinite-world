@@ -27,7 +27,7 @@ test('withIsolatedRepo：副本停在 HEAD、依赖链接可达；探针只写�
     assert.equal(revIn(root), head(), '副本应停在调用方当前 HEAD');
     assert.ok(lstatSync(join(root, '.git')).isFile(), '副本应是独立 worktree（.git 为指针文件），不是原地副本');
     assert.ok(existsSync(join(root, 'node_modules/typescript/package.json')), '依赖应经 node_modules 目录联接可达');
-    assert.ok(existsSync(join(root, 'server-plugin/index.mjs')), '副本应含仓库文件');
+    assert.ok(existsSync(join(root, 'engine-rs/bridge.mjs')), '副本应含仓库文件');
     const probe = writeUnderTempRoot(dirname(root), 'repo/隔离探针.txt', 'probe');
     assert.equal(probe, join(root, '隔离探针.txt'));
     assert.equal(readFileSync(probe, 'utf8'), 'probe');

@@ -37,7 +37,7 @@ function choose(){
 }
 const plan=choose();
 assert.ok(plan,'真实开局应有可备料制作且能装水的来历和住处');
-const env={...process.env,PORT:'0',IF_ENGINE:'rust',IF_SAVE_ROOT:mkdtempSync(join(tmpdir(),'play-'))};
+const env={...process.env,PORT:'0',IF_SAVE_ROOT:mkdtempSync(join(tmpdir(),'play-'))};
 const host=spawn(process.execPath,['../tools/host/serve.mjs'],{env,stdio:['ignore','pipe','inherit']});
 try{
   const [line]=await Promise.race([once(host.stdout,'data'),once(host,'exit').then(()=>{throw Error('宿主启动失败');})]);

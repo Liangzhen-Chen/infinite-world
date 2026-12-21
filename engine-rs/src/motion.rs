@@ -15,6 +15,11 @@ pub struct Profile {
     values:Vec<Vec<i64>>,
     skills:Table<Vec<(usize,i64)>>,
     floor:i64,
+    consciousness:usize,
+    awake_min:i64,
+    all_awake:bool,
+    sleep_blocks:bool,
+    blocking:Vec<usize>,
 }
 
 impl Profile {
@@ -23,6 +28,10 @@ impl Profile {
             && self.axes.iter().try_fold(1usize,|n,a|n.checked_mul(a.floors.len()+1))==Some(self.values.len())
             && self.values.iter().all(|v|v.len()>=2 && self.skills.values().flatten().all(|&(i,w)|i<v.len()&&w>0))
             && (0..=scale).contains(&self.floor)
+            && (0..=scale).contains(&self.awake_min)
+            && self.values.iter().all(|row|self.consciousness<row.len())
+            && self.all_awake==self.values.iter().all(|v|v[self.consciousness]>=self.awake_min)
+            && self.blocking.iter().all(|&i|i<b.needs.len())
             && self.skills.keys().eq(b.opening_factors.keys())
             && b.opening_factors.iter().all(|(k,&v)|v==self.factor(b,None,k,scale))
     }
@@ -52,6 +61,16 @@ pub struct Motion {
 }
 
 impl Actor {
+    // 活动开工、交付和决策共用。睡眠状态随活动进入和退出，不在存档维护第二个标志。
+    pub(crate) fn able(&self,c:&County)->bool{
+        if self.lost{return false;}
+        let p=&c.parameters.motion[&self.body.species];
+        if p.sleep_blocks&&self.activity().as_ref().is_some_and(|x|matches!(x.action,crate::game::Action::Sleep)){return false;}
+        let committed=self.anchor.as_ref().map(|(_,levels)|levels.as_slice());
+        !p.blocking.iter().any(|&i|committed.map_or(self.body.needs[i].severity,|v|v[i])>0)
+            && (p.all_awake||p.readings(&self.body,committed)[p.consciousness]>=p.awake_min)
+    }
+
     // statusStageModifiers 读取已经写回的状态实例。两拍之间 needCourses 预判的
     // 严重度用于饥渴和唤醒，只有结算后才进入能力管线。体重仍取出发当刻。
     pub(crate) fn score(&self,c:&County,name:&str,minute:i64)->(i64,Option<i64>){

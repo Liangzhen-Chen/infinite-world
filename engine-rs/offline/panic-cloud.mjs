@@ -12,7 +12,7 @@ const crate=join(root,'engine-rs');
 mkdirSync(crate);
 for(const file of ['src','Cargo.toml','Cargo.lock','bridge.mjs'])cpSync(file,join(crate,file),{recursive:true});
 cpSync('../tools/host',join(root,'tools/host'),{recursive:true});
-for(const name of ['world','client','server-plugin'])symlinkSync(resolve('..',name),join(root,name),'dir');
+for(const name of ['world','client'])symlinkSync(resolve('..',name),join(root,name),'dir');
 const menu=join(crate,'src/menu.rs');
 const source=readFileSync(menu,'utf8');
 const marker='let actor=&self.actors()[id];';
@@ -24,7 +24,7 @@ writeFileSync(menu,source.replace(marker,marker+`
 execFileSync('cargo',['build','--release','--locked','--target-dir',join(crate,'target')],{cwd:crate,stdio:'inherit'});
 symlinkSync(resolve('target/day0'),join(crate,'target/day0'),'dir');
 const host=spawn(process.execPath,[join(root,'tools/host/serve.mjs')],{cwd:crate,
-  env:{...process.env,PORT:'0',IF_ENGINE:'rust',IF_SAVE_ROOT:root},stdio:['ignore','pipe','inherit']});
+  env:{...process.env,PORT:'0',IF_SAVE_ROOT:root},stdio:['ignore','pipe','inherit']});
 try{
   const [line]=await Promise.race([once(host.stdout,'data'),once(host,'exit').then(()=>{throw Error('宿主未启动');})]);
   const url=new URL('../menu',JSON.parse(line.toString()).ready);

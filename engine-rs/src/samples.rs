@@ -1,0 +1,58 @@
+//! 从本次构建的真实县域挑选有钱、同住、能加工自家主食的一对居民。
+use crate::{body::curve,data::County,day0::Day0};
+use serde_json::{json,Value};
+use std::{path::Path,sync::OnceLock};
+
+pub(crate) fn order()->Value{
+    static ORDER:OnceLock<Value>=OnceLock::new();
+    ORDER.get_or_init(||{
+        let mut d=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+        select(&County::take(&mut d).unwrap()).expect("no funded shared production order")
+    }).clone()
+}
+
+fn select(c:&County)->Option<Value>{
+    let money=|id:&str|c.inventory.iter().find(|l|l.owner==id&&l.qty>0&&l.loose&&l.spendable&&l.place.is_none()&&
+        c.items.get(&l.resource).is_some_and(|it|it.medium&&it.trade));
+    let p=&c.parameters;
+    for (seller,r) in &c.residents{
+        let home=&r.place;
+        if money(seller).is_none(){continue;}
+        let Some((buyer,other))=c.residents.iter().rev().find(|(id,b)|*id!=seller&&b.place==*home&&money(id).is_some()&&
+            b.body.household.iter().any(|h|r.body.household.contains(h))) else{continue};
+        let pay=money(buyer)?;
+        let house=r.body.household.iter().find(|h|other.body.household.contains(h))?;
+        for (name,recipe) in &c.recipes{
+            let Some(input)=recipe.inputs.iter().flatten().find(|x|x.consumed) else{continue};
+            let Some(raw)=c.inventory.iter().find(|l|l.owner==*house&&l.loose&&l.spendable&&l.place.as_ref()==Some(home)&&
+                c.items.get(&l.resource).is_some_and(|it|input.items.contains(&it.item)&&!it.supply[&r.body.species].is_empty())) else{continue};
+            let Some((station,_))=c.places.iter().find(|(_,v)|v.anchor.is_some()&&v.landmark&&v.town==c.places[home].town&&
+                recipe.inputs.iter().all(|g|g.iter().any(|x|x.consumed||x.items.iter().any(|it|v.tools.contains(it))))) else{continue};
+            let (point,src)=c.sources.iter().find_map(|(k,v)|v.first().filter(|s|!s.vessel&&s.qty!="0"&&c.places[k].anchor.is_some()).map(|v|(k,v)))?;
+            let method=p.methods.iter().find(|(_,v)|v.kinds.contains(&src.kind))?.0;
+            let outsider=c.residents.values().flat_map(|r|&r.body.household).find(|k|!r.body.household.contains(k))?;
+            let product=recipe.outputs.iter().find(|o|c.items[&o.resource].trade)?;
+            let skill=r.body.score(c,&recipe.skill,c.at,None).1?;
+            let per=curve(&p.mastery,skill)*recipe.minutes;
+            let cap=p.work_limit*c.scale/per;
+            if cap<1||raw.qty<i128::from(input.qty*(cap+1)){continue;}
+            let duration=|n:i64|(per*n+c.scale-1)/c.scale;
+            let made=cap*product.qty;
+            let net=made-made*curve(&p.spill,skill)/c.scale;
+            let wanted=net*(c.scale-curve(&p.failure,skill-recipe.minimum))/c.scale+1;
+            return Some(json!({"buyer":buyer,"seller":seller,"home":home,"recipe":name,"house":house,
+                "coin":pay.resource,"want":product.resource,"qty":i64::try_from(pay.qty).unwrap(),"minutes":p.stow_minutes,
+                "pick":input.qty,"resource":raw.resource,"station":station,"limit":p.work_limit,"batches":cap+1,
+                "method":method,"point":point,"stock":src.stock,"outsider":outsider,
+                "split":{"wanted":wanted,"minutes":duration(cap)+duration(1),"trips":[
+                    {"batches":cap,"minutes":duration(cap),"missing":wanted},{"batches":1,"minutes":duration(1),"missing":wanted-net}]}}));
+        }
+    }
+    None
+}
+
+#[test]
+fn browser_order(){
+    let sample=order();
+    std::fs::write("target/order.json",serde_json::to_vec(&sample).unwrap()).unwrap();
+}

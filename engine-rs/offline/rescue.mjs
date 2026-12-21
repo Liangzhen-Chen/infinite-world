@@ -13,7 +13,7 @@ const crate=join(root,'engine-rs');
 mkdirSync(crate);
 for(const file of ['src','Cargo.toml','Cargo.lock','bridge.mjs'])cpSync(file,join(crate,file),{recursive:true});
 cpSync('../tools/host',join(root,'tools/host'),{recursive:true});
-for(const name of ['world','client','server-plugin'])symlinkSync(resolve('..',name),join(root,name),'dir');
+for(const name of ['world','client'])symlinkSync(resolve('..',name),join(root,name),'dir');
 // 只在独立临时编译目录内注入写请求 panic。常规发布二进制另验进程失联。
 const session=join(crate,'src/session.rs');
 const marker='let result = match method {';
@@ -29,7 +29,7 @@ async function exercise(fault){
   const cwd=fault?crate:process.cwd();
   const save=mkdtempSync(join(tmpdir(),'county-restart-'));
   const host=spawn(process.execPath,['../tools/host/serve.mjs'],{cwd,
-    env:{...process.env,PORT:'0',IF_ENGINE:'rust',IF_SAVE_ROOT:save},stdio:['ignore','pipe','inherit']});
+    env:{...process.env,PORT:'0',IF_SAVE_ROOT:save},stdio:['ignore','pipe','inherit']});
   const page=await browser.newPage();
   const errors=[];
   page.on('pageerror',err=>{errors.push(err);console.error(err);});

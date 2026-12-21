@@ -31,7 +31,7 @@ const firstTargets = (entry) => Object.fromEntries(Object.entries(entry.slots).m
 
 test('PLAY1 稳定线端到端：基础生存循环全程走 actionId + targets + stateSeq，拒收带事实，存读档复演 saveDigest 一致', async (t) => {
   const root = testTempRoot('play1-loop-');
-  const { base, world, close } = await startHost({ saveRoot: root });
+  const { base, close } = await startHost({ saveRoot: root });
   t.after(async () => { await close(); removeTempRoot(root); });
   const V = async () => {
     const r = (await view(base)).json;
@@ -78,7 +78,7 @@ test('PLAY1 稳定线端到端：基础生存循环全程走 actionId + targets 
   const stored = v.self.stored[0].resource;
 
   // 3 等待（只有数值槽的那条）：时钟恰推进所填分钟，需要读数至少一项变大。
-  const waitOf = (/** @type {any} */ vv) => vv.menu.find((/** @type {any} */ m) => Object.keys(m.slots).length === 0 && Object.keys(m.numbers).length === 1);
+  const waitOf = (/** @type {any} */ vv) => vv.menu.find((/** @type {any} */ m) => m.op === 'time');
   const needSum = (/** @type {any} */ vv) => vv.self.needs.reduce((/** @type {number} */ s, /** @type {any} */ n) => s + n.severity, 0);
   const minutes = 360;
   const waited = await A(v, waitOf(v), {}, { [Object.keys(waitOf(v).numbers)[0]]: minutes });
@@ -90,7 +90,7 @@ test('PLAY1 稳定线端到端：基础生存循环全程走 actionId + targets 
 
   // 4 取水：取用必须到场（李白 12-11 收口三裁定 a）。人还在落脚处时，眼前看得到脚下这片地的柴、土还剩多少（脚下所属的存量单元，站在屋里就够得着；李白 12-12 裁定），
   //   看不到远处的水井；先走到井边（移动那条），到了眼前才多出井水的余量、取用卡才列出这口井。
-  const walkOf = (/** @type {any} */ vv) => vv.menu.find((/** @type {any} */ m) => Object.keys(m.slots).length === 1 && Object.keys(m.numbers).length === 0);
+  const walkOf = (/** @type {any} */ vv) => vv.menu.find((/** @type {any} */ m) => m.op === 'walk');
   const underfoot = v.scene.sources;
   assert.ok(underfoot.length > 0, '人还在落脚处：眼前有脚下这片地的柴、土余量');
   for (const s of underfoot) {
@@ -102,9 +102,9 @@ test('PLAY1 稳定线端到端：基础生存循环全程走 actionId + targets 
   assert.equal(v.here.place, WELL);
   assert.ok(v.scene.sources.some((/** @type {any} */ s) => s.place === WELL && BigInt(s.qty) > 0n), '到了井边：眼前多出井水的余量');
   assert.deepEqual(v.scene.sources.filter((/** @type {any} */ s) => s.place !== WELL).map((/** @type {any} */ s) => [s.place, s.stock, s.product]), underfoot.map((/** @type {any} */ s) => [s.place, s.stock, s.product]), '井就在这片地上：脚下的柴、土照旧看得见');
-  //   取用卡：code 槽最多的那条（取用点 × 存量 × 方法）；取用点逐个试，够不着的被拒并说明为什么，够得着的取到，随身多了东西。
-  const take = [...v.menu].sort((a, b) => Object.keys(b.slots).length - Object.keys(a.slots).length)[0];
-  const [pointSlot] = Object.keys(take.slots).filter((k) => take.slots[k].length > 1);
+  //   取用卡：按取用原语定位（取用点 × 存量 × 方法）；取用点逐个试，够不着的被拒并说明为什么，够得着的取到，随身多了东西。
+  const take = v.menu.find(m => m.op === 'take');
+  const pointSlot = 'point';
   const carriedBefore = v.self.carried;
   let drew = null;
   for (const p of take.slots[pointSlot]) {
@@ -119,7 +119,7 @@ test('PLAY1 稳定线端到端：基础生存循环全程走 actionId + targets 
   assert.ok(got, '取到的东西应在随身表里');
 
   // 5 喝：候选里有刚取到的东西、且不在取用那一组的那条（吃喝组）；喝一份后至少一项需要变小。
-  const ingest = v.menu.find((/** @type {any} */ m) => m.group !== take.group && Object.values(m.slots).some((c) => /** @type {string[]} */ (c).includes(got.resource)));
+  const ingest = v.menu.find((/** @type {any} */ m) => m.op === 'ingest' && m.group !== take.group && Object.values(m.slots).some((c) => /** @type {string[]} */ (c).includes(got.resource)));
   assert.ok(ingest, '取到的东西应能吃喝');
   const [goodsSlot] = Object.keys(ingest.slots);
   const [qtySlot] = Object.keys(ingest.numbers);
@@ -130,7 +130,7 @@ test('PLAY1 稳定线端到端：基础生存循环全程走 actionId + targets 
   assert.ok(v.self.needs.some((/** @type {any} */ n) => n.severity < thirsty.self.needs.find((/** @type {any} */ o) => o.need === n.need).severity), '喝了之后至少一项需要应变小');
 
   // 6 走开：只有一个 code 槽、没有数值槽的那条（移动）；到了即此刻所在换成目的地。
-  const walk = v.menu.find((/** @type {any} */ m) => Object.keys(m.slots).length === 1 && Object.keys(m.numbers).length === 0);
+  const walk = v.menu.find((/** @type {any} */ m) => m.op === 'walk');
   const [placeSlot] = Object.keys(walk.slots);
   const away = walk.slots[placeSlot].find((/** @type {string} */ p) => p !== home);
   assert.equal((await A(v, walk, { [placeSlot]: away })).result, 'ok');
@@ -139,7 +139,6 @@ test('PLAY1 稳定线端到端：基础生存循环全程走 actionId + targets 
 
   // 7 吃家里存放的东西：人不在那里。收口四（李白 12-13 批）：家里的货伸手拿不到，不在吃喝候选里（原先是列着、点了才被摄入写者以「不在同一处」拒）；
   //   线上只能按候选提交，照旧按它的 id 提交，服务端答「这一项此刻不在候选之列」（E-ACT-SLOT、why_target_gone）；被拒也进日志（序号加一），世界时刻不变。
-  //   摄入写者对「不在同一处」的原拒因由 tests/kernel/consol4-affordance.test.mjs 用例 3 直交写者核。
   const refusedAt = v;
   assert.equal((v.menu.find((/** @type {any} */ m) => m.actionId === ingest.actionId)?.slots[goodsSlot] ?? []).includes(stored), false, '人不在家：家里存放的不在吃喝候选里');
   const refused = await A(v, ingest, { [goodsSlot]: stored }, { [qtySlot]: 1 });
@@ -159,27 +158,32 @@ test('PLAY1 稳定线端到端：基础生存循环全程走 actionId + targets 
 
   // 9 休息（没有槽的那条）：睡得着就推进时间；不困即被拒并说明。
   v = await V();
-  const rest = v.menu.find((/** @type {any} */ m) => Object.keys(m.slots).length === 0 && Object.keys(m.numbers).length === 0);
+  const rest = v.menu.find((/** @type {any} */ m) => m.op === 'sleep');
   const slept = await A(v, rest);
   if (slept.result === 'ok') assert.ok(slept.advancedMinutes > 0);
   else factsReadable(slept);
 
   // 10 过期画面：拿旧 view 的 stateSeq 提交即 E-ACT-STALE，回包带此刻序号；整笔不执行、不进日志。
   v = await V();
-  const entries = world.logBook.entries.length;
+  const inputs=async()=>{
+    assert.equal((await saveAt(base,0)).json.result,'ok');
+    const pack=unpack((await exportAt(base,0)).buf);
+    return JSON.parse(pack.shards[pack.manifest.shardDigests.state]).inputs;
+  };
+  const entries = await inputs();
   const staleReply = await A({ ...v, stateSeq: v.stateSeq - 1 }, waitOf(v), {}, { [Object.keys(waitOf(v).numbers)[0]]: 5 });
   assert.deepEqual(staleReply, { result: 'rejected', code: 'E-ACT-STALE', stateSeq: v.stateSeq });
-  assert.equal(world.logBook.entries.length, entries, '过期拒单不进日志');
+  assert.deepEqual(await inputs(), entries, '过期拒单不进日志');
   assert.deepEqual((await V()).now, v.now);
 
   // 11 存档 → 再走几步 → 读档 → 立刻再存：两份 saveDigest 逐字节相同；读档后的 view（此刻、身上、序号）与存档时相同。
   const atSave = await V();
   assert.equal((await saveAt(base, 1)).json.result, 'ok');
-  const d1 = unpack((await exportAt(base, 1)).buf).manifest.saveDigest;
+  const d1 = unpack((await exportAt(base, 1)).buf).manifest.shardDigests.state;
   assert.equal((await A(atSave, waitOf(atSave), {}, { [Object.keys(waitOf(atSave).numbers)[0]]: 7 })).result, 'ok');
   assert.equal((await loadAt(base, 1)).json.result, 'ok');
   assert.equal((await saveAt(base, 2)).json.result, 'ok');
-  assert.equal(unpack((await exportAt(base, 2)).buf).manifest.saveDigest, d1);
+  assert.equal(unpack((await exportAt(base, 2)).buf).manifest.shardDigests.state, d1);
   const loaded = await V();
   assert.deepEqual({ now: loaded.now, self: loaded.self, here: loaded.here, stateSeq: loaded.stateSeq }, { now: atSave.now, self: atSave.self, here: atSave.here, stateSeq: atSave.stateSeq });
   // 读档后接着玩：旧页面的序号仍对得上（同一份日志），按 actionId 提交照样成。
@@ -189,7 +193,7 @@ test('PLAY1 稳定线端到端：基础生存循环全程走 actionId + targets 
 test('PLAY1 操作台：快捷按钮由菜单组驱动、按 actionId 提交；身上分随身与存放；画面过期亮提示且不执行，再点即成', async (t) => {
   const root = testTempRoot('play1-quick-');
   /** @type {Record<string, string | undefined>} */
-  const env = { ...process.env, IF_ENGINE: 'js', PORT: '0', IF_SAVE_ROOT: root };
+  const env = { ...process.env, PORT: '0', IF_SAVE_ROOT: root };
   delete env.NODE_TEST_CONTEXT;
   const child = spawn(process.execPath, ['tools/host/serve.mjs'], { cwd: fileURLToPath(REPO), env, stdio: ['ignore', 'pipe', 'pipe'] });
   /** @type {import('playwright-core').Browser | null} */
@@ -254,7 +258,7 @@ test('PLAY1 操作台：快捷按钮由菜单组驱动、按 actionId 提交；�
   for (const s of v.self.stored) assert.equal(await page.locator(`ul[data-code="${storedDef.token}"] li[data-code="${s.resource}"] [data-code="${s.place}"]`).count(), 1);
 
   // 快捷等待：上行带 actionId、stateSeq（此刻的）与卡片里填的数；时钟恰推进那么多。
-  const wait = want.find((/** @type {any} */ m) => Object.keys(m.slots).length === 0 && Object.keys(m.numbers).length === 1);
+  const wait = want.find((/** @type {any} */ m) => m.op === 'time');
   const numName = Object.keys(wait.numbers)[0];
   await page.locator(`form[data-action="${wait.actionId}"] input[data-code="${numName}"]`).fill('20');
   const ok = await press(wait.actionId);
@@ -271,7 +275,7 @@ test('PLAY1 操作台：快捷按钮由菜单组驱动、按 actionId 提交；�
   assert.equal(stale.reply.code, 'E-ACT-STALE');
   assert.equal(stale.reply.stateSeq, moved.stateSeq);
   assert.equal(await page.evaluate(() => document.body.dataset.state), 'stale');
-  assert.equal(await page.locator('header .notice').textContent(), LABELS[LAYOUT.notices.stale].label);
+  assert.equal(await page.locator('.notice').textContent(), LABELS[LAYOUT.notices.stale].label);
   assert.deepEqual((await V()).now, moved.now, '过期拒单世界不动');
   const retry = await press(wait.actionId);
   assert.equal(retry.reply.result, 'ok');

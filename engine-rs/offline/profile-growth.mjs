@@ -111,3 +111,15 @@ const last=longRun.rows.findLast(row=>row.last);
 const lastChoice=longRun.rows.findLast(row=>row.counts.decisions>0);
 console.log('ACTIVITY',JSON.stringify({lastCompleted:last?.last,
   lastDecisionWindow:lastChoice&&[lastChoice.from,lastChoice.to],lastCount:lastChoice?.counts.decisions}));
+
+// 单县常规推进上限与十万人规划的人日预算分别列出，剖析不计入墙钟样本。
+for(const {days} of [short,pure,longRun]){
+  for(let i=0;i+30<=days.length;i+=30){
+    const full=days.slice(i,i+30);
+    const mean=full.reduce((a,b)=>a+b.seconds,0)/full.length;
+    const us=mean*1e6/full[0].people;
+    console.log('FULL-ROSTER',JSON.stringify({days:days.length,first:i+1,last:i+30,mean,personDayUs:us,blueprintUs:[80,105],
+      overBlueprint:us>105,peak:Math.max(...full.map(d=>d.seconds))}));
+    assert.ok(mean<0.3,'regular county day exceeds 300 ms');
+  }
+}

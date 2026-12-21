@@ -3,7 +3,7 @@
   {
    "key": "rolesKinds",
    "value": {"governs": "hk_governs"},
-   "file": "server-plugin/kernel/title.mjs",
+   "file": "engine-rs/src/day0/places.rs",
    "grade": "referenced",
    "source": "卷八 §2.6 :326（polity.roles.kinds 的 governs 一项）、§4.5.1 :765（统治边种类取 rules.polity.roles.kinds.governs，即卷十八已登记的统治行，沿用不改）",
    "basis": "统治行 hk_governs 已登在 holding_kind 族（_vocab.json，卷十八 §4.1）；规则层不出现种类代号字面量，title.mjs 只读本键；该结构的其余句柄（member、officeHolder 等）由各自用到它的卡补"
@@ -11,7 +11,6 @@
   {
    "key": "holdForcibleCauses",
    "value": ["verb_conquer", "verb_usurp"],
-   "file": "server-plugin/kernel/title.mjs",
    "grade": "referenced",
    "source": "卷八 §2.6 :342（polity.hold.forcibleCauses）、R8-5.3 :775（征服、篡夺在集合里；封授、继承、买卖、议案划拨不在）、:401（篡夺、征服属 forcibleCauses）",
    "basis": "集合取征服 verb_conquer 与篡夺 verb_usurp 两项（两条动词行已登在 verb 族，kindOnly，卷八 :401）；polity.roles.verbs 结构本身没有读者，等发统治者变更事件的卡再建"
@@ -19,7 +18,6 @@
   {
    "key": "genSettlementKind",
    "value": "orgkind_village",
-   "file": "server-plugin/kernel/gen/polity.mjs",
    "grade": "designed",
    "source": "卷八 §2.6 :376（polity.gen.settlementKind：所指条目 settlement 须为真、internal 须为假）、R8-18.9 ② :1267；李白 11-23 G5b-H（村社组织由开局阶段给每个聚落生成）",
    "basis": "取村社（orgkind_village：settlement 真、internal 假，卷八 :267）；层级（村、镇）由 openTiers 与 tier 表达，不由本键分种类"
@@ -27,7 +25,6 @@
   {
    "key": "genIdSlots",
    "value": {"office": "idslot_genoffice", "realm": "idslot_realm", "settlement": "idslot_settlement"},
-   "file": "server-plugin/kernel/gen/polity.mjs",
    "grade": "referenced",
    "source": "卷八 R8-18.9 ⑤ :1267、§5.3 :1397（三条位次：开局主权组织 idslot_realm、开局聚落组织 idslot_settlement、开局职位 idslot_genoffice）",
    "basis": "三条位次已登在 idslot 族（_vocab.json）；规则层不出现代号字面量（S8-1），生成器读本键取句柄；键名 genIdSlots 是本卡自拟的规则表键（卷八 §2.6 没列），须李白认或改名"
@@ -35,7 +32,6 @@
   {
    "key": "genHoldCause",
    "value": "verb_opening",
-   "file": "server-plugin/kernel/gen/polity.mjs",
    "grade": "designed",
    "source": "卷八 §2.6 :378（polity.gen.holdCause：不得在 forcibleCauses 里）、R8-18.9 ③；李白 11-23 事件 b41e0801 ⑧（新登只作原因的开局动词，不沿用封授、不连带封建契约；卷八勘误 1123k42）",
    "basis": "取新登的 verb_opening（kindOnly，只作开局统治边的原因）；不在 holdForcibleCauses 里，加载校验核（kernel/validate/polity-tables.mjs）"
@@ -43,7 +39,7 @@
   {
    "key": "restrictedTenures",
    "value": ["hk_controls", "hk_fief", "hk_leases", "hk_operates"],
-   "file": "server-plugin/rules/economy/obligations.mjs",
+   "file": "engine-rs/src/day0/places.rs",
    "grade": "referenced",
    "source": "总纲 §2.5 与 §6.1 通用约定，持有边词表。",
    "basis": "公共场普通取用沿用原规则。已有控制、封地、租用或经营边的地点缺少允许代采的明确条款，不得凭此授予第三人作业权。"
@@ -51,7 +47,7 @@
   {
    "key": "rolesPurposes",
    "value": {"general": "purpose_general", "escrow": "purpose_escrow"},
-   "file": "server-plugin/kernel/gen/worldgen.mjs",
+   "file": "engine-rs/src/day0/compile.rs",
    "grade": "referenced",
    "source": "卷八 §2.6 :328（polity.roles.purposes：公库缺省分区与托管分区，两项都引卷六 purpose 族已登记的条目）、:1371（托管分区引卷六已登记的那条，不另登记）；前置卡 D 补（卷六勘误 1123k50 登了 purpose_general、purpose_escrow，原为未建）",
    "basis": "general 取 purpose_general（公库缺省分区，trackOutflow 假，卷八 :1371），escrow 取 purpose_escrow（卷六 §4.17.1 :1031）；规则层不出现分区代号字面量，开局组织阶段读 general 作新建组织行的 treasury（worldgen.mjs polityInputs）"
@@ -59,7 +55,6 @@
   {
    "key": "rolesVerbs",
    "value": {"dissolve": "verb_dissolve"},
-   "file": "server-plugin/rules/polity/org.mjs",
    "grade": "designed",
    "source": "卷八 §2.6 :330（polity.roles.verbs 的 dissolve 一项）、:399（解散动词行表 B：kindOnly 真、payload {}、只作 dissolveOrg 传给终止原语的 cause）、§3.3 :557（组织终止的原因代号取 rules.polity.roles.verbs.dissolve）、§4.1 :503（dissolveOrg）",
    "basis": "动词代号卷文未找到（卷八全卷不写 verb_ 代号），按 verb 族现有命名（verb_conquer、verb_usurp 同族 kindOnly 行）自拟 verb_dissolve，表 B 各栏照卷八 :399 原文（ALIVE-1B，主会话13 11-29 认可）。键名取驼峰 rolesVerbs 同 rolesKinds、rolesPurposes 先例；该 struct 其余 11 项（vacate、usurp、conquer、grant、drift、governorChanged、officeSeated、officeVacated、warDeclared、warStaged、warEnded）没有读者，随各自读者卡加。读者是 rules/polity/org.mjs#dissolveByDestroy"
@@ -67,7 +62,6 @@
   {
    "key": "unbuilt",
    "value": ["genOpenTiers", "genRealmRows", "settleDemoteDays", "settleReopenDays"],
-   "file": "server-plugin/kernel/gen/polity.mjs",
    "grade": "designed",
    "source": "卷八 §2.6 :375（polity.gen.realmRows）、:377（polity.gen.openTiers）、:373–:374（polity.settle.demoteDays、reopenDays）",
    "basis": "待调：卷文只给类型与判据，没给值，不自编：realmRows 与 openTiers 的 whenRX 内容、settletier 层级条目（order、requiresRX、grantsOffices）、两个天数都不在本卡；开局阶段缺这些输入时整段进 deferred 并列缺口，不建行（gen/polity.mjs，卷十缺输入口径）；公库缺省分区的用途行已由前置卡 D 登（polity.roles.purposes，见 rolesPurposes）"

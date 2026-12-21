@@ -27,7 +27,7 @@ test('导出成功：save_export 响应头 wire_body 为 bytes，字节可解为
   assert.equal(e.wireBody, 'bytes', '导出成功的响应头 wire_body 应为 bytes（卷二:981）');
   const pkg = unpack(e.buf);
   assert.equal(pkg.format, 'if-save-v1', '存档包 format 应为 if-save-v1（Q5）');
-  assert.equal(typeof pkg.manifest.saveDigest, 'string', '清单应含 saveDigest');
+  assert.equal(typeof pkg.manifest.shardDigests.state, 'string', '清单应含 saveDigest');
 });
 
 test('导出槽位越界：走 postReply 报 E-SAVE-SLOT-INVALID，响应头为 envelope，不发字节', async (t) => {
@@ -64,8 +64,9 @@ test('导入超限：字节超过 saveImportMaxBytes 报 E-SAVE-IMPORT-SIZE（�
 
   const h = await startHost({ repoDir: repo, saveRoot: join(root, 'save') });
   t.after(() => h.close());
-  await saveAt(h.base, 1);
-  const e = await exportAt(h.base, 1);
+  const { B }=await fresh(t,'s13b-save-source-');
+  await saveAt(B,1);
+  const e=await exportAt(B,1);
   assert.ok(e.buf.length > 64, '导出字节应超过 64 字节，用于触发超限');
   const imp = await importAt(h.base, 2, e.buf);
   assert.match(imp.text, /E-SAVE-IMPORT-SIZE/, '超过 saveImportMaxBytes 应报 E-SAVE-IMPORT-SIZE');
@@ -84,8 +85,8 @@ test('导入规则指纹不同：清单规则指纹被改即报 E-SAVE-RULES-MIS
   await saveAt(B, 1);
   const e = await exportAt(B, 1);
   const pkg = unpack(e.buf);
-  const key = Object.keys(pkg.manifest).find((k) => /rules/i.test(k) && /digest/i.test(k));
-  assert.ok(key, '清单中应有规则指纹字段（键名含 rules 与 digest）');
+  const key = Object.keys(pkg.manifest).find(k=>k==='world');
+  assert.ok(key, '清单中应有规则指纹字段（world）');
   pkg.manifest[key] = 'mismatch-s13b';
   const imp = await importAt(B, 2, Buffer.from(JSON.stringify(pkg), 'utf8'));
   assert.match(imp.text, /E-SAVE-RULES-MISMATCH/, '规则指纹不同应报 E-SAVE-RULES-MISMATCH');
@@ -96,10 +97,10 @@ test('导入不改当前 state：导入前后即时存档的 saveDigest 相同',
   await saveAt(B, 1);
   const src = await exportAt(B, 1);
   await saveAt(B, 4);
-  const before = unpack((await exportAt(B, 4)).buf).manifest.saveDigest;
+  const before = unpack((await exportAt(B, 4)).buf).manifest.shardDigests.state;
   const imp = await importAt(B, 3, src.buf);
   assert.equal(imp.json?.result, 'ok', `导入应 ok：${imp.text}`);
   await saveAt(B, 5);
-  const after = unpack((await exportAt(B, 5)).buf).manifest.saveDigest;
+  const after = unpack((await exportAt(B, 5)).buf).manifest.shardDigests.state;
   assert.equal(after, before, '导入不应改当前 state（导入前后 saveDigest 相同）');
 });

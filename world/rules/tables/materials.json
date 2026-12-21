@@ -104,7 +104,6 @@
   {
    "key": "substanceClass",
    "value": {"subst_bone": "class_bone", "subst_flesh": "class_flesh", "subst_glass": "class_glass", "subst_hide": "class_leather", "subst_metal": "class_metal", "subst_mineral": "class_mineral", "subst_plant": "class_plant", "subst_stone": "class_stone", "subst_wood": "class_wood"},
-   "file": "server-plugin/kernel/item.mjs",
    "source": "卷三乙 §2.5 :326（本源成分到类别的对应，放规则表、不挂词表条目）；首批九条 :566；类别派生表 :2175",
    "grade": "designed",
    "basis": "照 :566 九条；没有键的本源成分（纤维、动物制品、水）不给类别（:326）。物品材料类别 C-8 第 ① 条读它（kernel/item.mjs materialClassesOf）"

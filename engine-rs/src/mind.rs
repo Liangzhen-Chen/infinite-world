@@ -542,6 +542,10 @@ impl Game{
 
     pub fn decide(&mut self,c:&County,id:&str)->Result<(),Refusal>{
         if self.actors()[id].lost{return Ok(());}
+        if !self.actors()[id].able(c){
+            if let Some(dt)=self.actors()[id].body.alarm(c.day,false,true){self.wake(id,self.minute+dt);}
+            return Ok(());
+        }
         if !c.places.contains_key(self.actors()[id].site()){return Err(UNKNOWN);}
         let memory=crate::phases::Phase::Memory.start();
         self.check_goal(c,id);
@@ -776,7 +780,7 @@ impl Game{
                     if staying{self.reconcile_after(c,id,intent.listings,Some(self.minute+dt),spoke)?;}
                 }
                 Plan::Negotiate(op,s)=>{
-                    // JS 在 sellSurplus 或 haggle 主动卖出后翻篇，挂单被动成交保留扑空记录。
+                    // 主动卖出后翻篇，挂单被动成交保留扑空记录。
                     let selling=op=="offer.accept"&&!self.offers()[&s.targets["offer"]].goods().wants_money;
                     match self.trade(c,id,op,&s){
                         Ok(_) if op=="offer.accept"=>{

@@ -44,7 +44,7 @@ function stopChild(child) {
 function startHost({ cwd = REPO, saveRoot } = {}) {
   return new Promise((resolve, reject) => {
     /** @type {Record<string, string>} */
-    const env = { ...CHILD_ENV, IF_ENGINE: 'js', PORT: '0' };
+    const env = { ...CHILD_ENV, PORT: '0' };
     if (saveRoot) env.IF_SAVE_ROOT = saveRoot;
     const child = spawn(process.execPath, ['tools/host/serve.mjs'], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
     children.push(child);
@@ -70,7 +70,10 @@ function startHost({ cwd = REPO, saveRoot } = {}) {
 function copyRepo() {
   const root = testTempRoot('s14-copy-');
   roots.push(root);
-  cpSync(join(REPO, 'server-plugin'), join(root, 'repo', 'server-plugin'), { recursive: true });
+  const exe=process.platform==='win32'?'county.exe':'county';
+  for(const path of ['engine-rs/bridge.mjs','engine-rs/target/release/'+exe]){
+    cpSync(join(REPO,path),join(root,'repo',path));
+  }
   cpSync(join(REPO, 'world'), join(root, 'repo', 'world'), { recursive: true });
   cpSync(join(REPO, 'client'), join(root, 'repo', 'client'), { recursive: true });
   cpSync(join(REPO, 'assets'), join(root, 'repo', 'assets'), { recursive: true });
@@ -244,7 +247,7 @@ async function playRound(browser, ready, { layout, removedUrls = null }) {
     await eventually(checkPanels);
 
     // --- 等待：数字框取回复里的 min..max ---
-    const waitAct = v.menu.find((e) => Object.keys(e.numbers ?? {}).length > 0);
+    const waitAct = v.menu.find((e) => e.op === 'time' && Object.keys(e.numbers ?? {}).length > 0);
     assert.ok(waitAct, '开局后应出现带数字框的动作');
     const wcard = page.locator(cardSel(waitAct.act)).first();
     await wcard.waitFor();
@@ -393,12 +396,12 @@ test('6. 拔掉语言包仍可玩：临时副本里静态白名单去掉 i18n �
   }
 });
 
-test('7. 拔掉 mountClient 后浏览器冒烟必红：临时副本里把 index.mjs 的装配调用改名，宿主起不来或页面走不通，同一局必须失败', async () => {
+test('7. 拔掉 mountClient 后浏览器冒烟必红：临时副本里把 bridge.mjs 的装配调用改名，宿主起不来或页面走不通，同一局必须失败', async () => {
   const { root, dst } = copyRepo();
-  const ip = join(dst, 'server-plugin', 'index.mjs');
+  const ip = join(dst, 'engine-rs', 'bridge.mjs');
   const src = readFileSync(ip, 'utf8');
   assert.equal(src.split('mountClient(').length - 1, 1, 'index.mjs 中 mountClient( 应恰出现一次（装配调用）');
-  writeUnderTempRoot(root, 'repo/server-plugin/index.mjs', src.replace('mountClient(', 'mountClient_cut('));
+  writeUnderTempRoot(root, 'repo/engine-rs/bridge.mjs', src.replace('mountClient(', 'mountClient_cut('));
 
   const saveRoot = testTempRoot('s14-cut-');
   roots.push(saveRoot);

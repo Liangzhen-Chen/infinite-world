@@ -33,8 +33,7 @@ fn choose(c:&County,g:&Game,opening:&[Value],id:&str,op:&str,targets:&[(&str,&st
 #[test]
 fn face_to_face_counter_and_settlement(){
     let (c,mut g,opening)=opened();
-    let sample=std::fs::read("target/counter-sample.json").expect("先由冻结 JS 验证同户双方有余量且空闲");
-    let [a,b,x,y]:[String;4]=serde_json::from_slice(&sample).unwrap();
+    let [a,b,x,y]:[String;4]=crate::game::Game::trade_sample(false);
     assert_ne!(a,b);
     assert_ne!(x,y);
     assert_eq!(g.actors()[&a].site(),g.actors()[&b].site());

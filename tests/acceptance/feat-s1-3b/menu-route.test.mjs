@@ -3,30 +3,27 @@
 // 不写死表名、id、数值：动作行与槽位候选从菜单投影（ReplyResult.menu）读；数据改动只在临时副本上做。
 // 期望码取自卷文与 kernel/errors.mjs 已登记码：E-ACT-SLOT（数值或候选越界）、E-ACT-UNKNOWN（未知动作）、E-ACT-PRECONDITION（whenRX 不过）。
 // 拒收口径（草案 §6 第 6 条「日志只多输入条目」，同 S1-3a 验收 origin-act.test.mjs:86–:98）：除日志外世界状态不变；
-// 日志恰多一条输入条目与一条 ok:false 的拒绝事件，码与结果一致。世界对象取 init 返回值（startHost 的 world）。
+// 日志恰多一条输入条目与一条 ok:false 的拒绝事件，码与结果一致。从导出的状态分片核对输入与事件。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { startHost, copyRepo, view, act } from '../../support/wire-host.mjs';
+import { startHost, stateAt, copyRepo, view, act } from '../../support/wire-host.mjs';
 import { testTempRoot, removeTempRoot, writeUnderTempRoot } from '../../accept/temp-root.mjs';
 
 const stateJson = (s) => JSON.stringify(s, (_k, v) => (typeof v === 'bigint' ? `${v}n` : v));
-const isInput = (e) => e.kind === 'command' || e.kind === 'advance';
-
-// 提交前快照：除日志外的世界状态与日志长度（口径同 S1-3a 验收 origin-act.test.mjs:80–:82）。
-function beforeOf(h) {
-  return { json: stateJson(h.world.state), logLen: h.world.logBook.entries.length };
+async function beforeOf(h) {
+  const {inputs,events,...state}=await stateAt(h.base);
+  return { json:stateJson(state),inputs,events };
 }
 
-// 拒收断言（同 S1-3a 验收 origin-act.test.mjs:86–:98）。
-function assertRejectedInLog(h, b, r, code) {
-  assert.equal(r.json?.result, 'rejected', `应 rejected：${r.text}`);
-  assert.equal(r.json.code, code, `拒收码应为 ${code}`);
-  assert.equal(stateJson(h.world.state), b.json, '拒收时除日志外世界状态不变');
-  const added = h.world.logBook.entries.slice(b.logLen);
-  const inputs = added.filter(isInput);
-  const events = added.filter((e) => !isInput(e));
+async function assertRejectedInLog(h,b,r,code){
+  assert.equal(r.json?.result,'rejected',r.text);
+  assert.equal(r.json.code,code);
+  const after=await beforeOf(h);
+  assert.equal(after.json,b.json,'拒收时除日志外世界状态不变');
+  const inputs=after.inputs.slice(b.inputs.length);
+  const events=after.events.slice(b.events.length);
   assert.equal(inputs.length, 1, '拒收时日志恰多一条输入条目');
   assert.equal(events.length, 1, '拒收时日志恰多一条拒绝事件');
   assert.equal(events[0].kind, 'event', '拒绝记录应为事件条目');
@@ -46,9 +43,9 @@ test('数值槽越界：整数参数超出动作登记的 min..max 即 rejected�
   t.after(async () => { await h.close(); removeTempRoot(root); });
   await withAvatar(h.base);
   for (const minutes of [0, -1, 10 ** 12]) {
-    const b = beforeOf(h);
+    const b = await beforeOf(h);
     const r = await act(h.base, 'act_wait', {}, { minutes });
-    assertRejectedInLog(h, b, r, 'E-ACT-SLOT');
+    await assertRejectedInLog(h, b, r, 'E-ACT-SLOT');
   }
 });
 
@@ -56,35 +53,43 @@ test('候选编号越界：候选编号不在菜单候选内即 rejected，除�
   const root = testTempRoot('s13b-menu-cand-');
   const h = await startHost({ saveRoot: root });
   t.after(async () => { await h.close(); removeTempRoot(root); });
-  const b = beforeOf(h);
+  const b = await beforeOf(h);
   const r = await act(h.base, 'act_choose_origin', { species: 0, origin: 999999, place: 0, lodge: 0 });
-  assertRejectedInLog(h, b, r, 'E-ACT-SLOT');
+  await assertRejectedInLog(h, b, r, 'E-ACT-SLOT');
   const v = await view(h.base);
   const origin = (v.json.menu ?? []).find((m) => m.act === 'act_choose_origin');
   assert.ok(origin && !origin.blocked, '拒收后菜单仍应可选来历（化身未建）');
 });
 
-test('未知动作：动作代号不在动作表即 rejected，除日志外状态不变，日志只多输入与拒绝条目', async (t) => {
+test('未知动作：act 和 actionId 在执行前拒收，序号、输入、事件与世界状态均不变', async (t) => {
   const root = testTempRoot('s13b-menu-unknown-');
   const h = await startHost({ saveRoot: root });
   t.after(async () => { await h.close(); removeTempRoot(root); });
-  const b = beforeOf(h);
-  const r = await act(h.base, 'act_no_such_row_s13b', {}, {});
-  assertRejectedInLog(h, b, r, 'E-ACT-UNKNOWN');
+  const { menu } = await import('../../support/wire-host.mjs');
+  const b = await beforeOf(h);
+  const { stateSeq } = (await view(h.base)).json;
+  assert.ok(Number.isSafeInteger(stateSeq));
+  for (const field of ['act','actionId']) {
+    const result = await menu(h.base,{payload:'act',[field]:'act_no_such_row_s13b',slots:{},numbers:{}});
+    assert.equal(result.json.result,'rejected');
+    assert.equal(result.json.code,'E-ACT-UNKNOWN');
+    assert.equal((await view(h.base)).json.stateSeq,stateSeq);
+    assert.deepEqual(await beforeOf(h),b);
+  }
 });
 
 test('whenRX 不过：尚无化身时 act_wait 即 rejected（E-ACT-PRECONDITION），有化身后 act_choose_origin 同样拒收', async (t) => {
   const root = testTempRoot('s13b-menu-when-');
   const h = await startHost({ saveRoot: root });
   t.after(async () => { await h.close(); removeTempRoot(root); });
-  const b0 = beforeOf(h);
+  const b0 = await beforeOf(h);
   const early = await act(h.base, 'act_wait', {}, { minutes: 30 });
-  assertRejectedInLog(h, b0, early, 'E-ACT-PRECONDITION');
+  await assertRejectedInLog(h, b0, early, 'E-ACT-PRECONDITION');
 
   await withAvatar(h.base);
-  const b = beforeOf(h);
+  const b = await beforeOf(h);
   const late = await act(h.base, 'act_choose_origin', { species: 0, origin: 0, place: 0, lodge: 0 });
-  assertRejectedInLog(h, b, late, 'E-ACT-PRECONDITION');
+  await assertRejectedInLog(h, b, late, 'E-ACT-PRECONDITION');
 });
 
 // 在 JSON 树里找到 id 为 from 的动作行（数组元素或按键索引的对象），克隆一份改成 to。返回是否克隆到了。

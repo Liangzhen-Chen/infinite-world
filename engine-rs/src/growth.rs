@@ -1,4 +1,4 @@
-//! 与冻结版 individualMassKg、computeBase、solveAmounts 共用世界表导出的定点输入。
+//! 个体体重、基础生理需求和供给量共用世界表导出的定点输入。
 //! 年龄改变时只读当刻的身体，不在相邻决策之间补写亏空。
 use crate::body::{Body,UNIT,curve,ratio};
 use serde::Deserialize;
@@ -41,7 +41,7 @@ pub struct Growth{
 
 impl Growth{
     pub fn apply(&self,b:&mut Body,minute:i64,prior:Option<i64>,scale:i64){
-        if let Some((mass,capacity,stomach))=self.rates(b.profile,minute,prior,scale,|idx,id,reserve,rates|{
+        if let Some((mass,capacity,stomach))=self.rates(b.profile,minute,prior,scale,|idx,id,reserve,rates,_|{
             let n=&mut b.needs[idx];
             assert_eq!(id,n.id);
             n.reserve=reserve;
@@ -54,7 +54,7 @@ impl Growth{
     }
 
     pub fn rates(&self,profile:Option<usize>,minute:i64,prior:Option<i64>,scale:i64,
-        mut write:impl FnMut(usize,&str,i64,Option<(i64,i64)>))->Option<(i64,i64,Option<i64>)>{
+        mut write:impl FnMut(usize,&str,i64,Option<(i64,i64)>,i64))->Option<(i64,i64,Option<i64>)>{
         let k=profile?;
         let p=&self.people[k];
         let age=minute-p.birth;
@@ -85,7 +85,7 @@ impl Growth{
             let amount=ratio(base*fine,spec.ratio,UNIT);
             let days=spec.formula.value(scale,amount/fine,mass,fat);
             let reserve=ratio(amount,days,scale);
-            write(idx,&spec.id,reserve,spec.primary.then(||(ratio(amount,UNIT,reserve),ratio(amount-spec.asleep,UNIT,reserve))));
+            write(idx,&spec.id,reserve,spec.primary.then(||(ratio(amount,UNIT,reserve),ratio(amount-spec.asleep,UNIT,reserve))),base*fine);
         }
         Some((mass,capacity,(maturity>=scale).then_some(p.grown)))
     }

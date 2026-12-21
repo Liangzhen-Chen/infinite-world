@@ -22,7 +22,7 @@ fn verify(g:&Game){
 fn public_listings_keep_number_and_do_not_broadcast_wakes(){
     let d=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
     let mut s=Session::open(d,std::env::temp_dir()).unwrap();
-    let sample:Value=serde_json::from_slice(&fs::read("target/day0/order.json").unwrap()).unwrap();
+    let sample:Value=crate::samples::order();
     let buyer=sample["buyer"].as_str().unwrap();
     let seller=sample["seller"].as_str().unwrap();
     s.configure(&json!({"seats":[buyer]})).unwrap();

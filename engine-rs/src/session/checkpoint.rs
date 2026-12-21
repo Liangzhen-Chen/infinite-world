@@ -30,6 +30,7 @@ impl Session {
             point.verify_invariants(c).map_err(|_|CORRUPT)?;
             let mut empty=Game::new(c);
             empty.inputs=point.inputs;
+            empty.events=point.events;
             empty.offset=point.offset;
             return Ok(empty);
         }

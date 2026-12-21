@@ -5,20 +5,18 @@ import {once} from 'node:events';
 import {cpSync,readFileSync,writeFileSync,mkdtempSync,symlinkSync,mkdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve,join} from 'node:path';
-import {pathToFileURL} from 'node:url';
-import {Router} from 'express';
-import {c,opening} from './browser.mjs';
+import {c} from './browser.mjs';
 import {chromium} from 'playwright-core';
 
 const root=mkdtempSync(join(tmpdir(),'county-culture-'));
 const crate=join(root,'engine-rs');
 const read=p=>JSON.parse(readFileSync(p,'utf8'));
-const {seller}=read('target/day0/order.json');
+const {seller}=read('target/order.json');
 const labels=read('../world/i18n/labels.zh.json');
-for(const path of ['world','server-plugin','tools/host','engine-rs/offline','engine-rs/bridge.mjs']){
+for(const path of ['world','tools/host','engine-rs/bridge.mjs']){
   cpSync(resolve('..',path),join(root,path),{recursive:true});
 }
-for(const path of ['node_modules','client'])symlinkSync(resolve('..',path),join(root,path),'dir');
+for(const path of ['assets','client'])symlinkSync(resolve('..',path),join(root,path),'dir');
 mkdirSync(join(crate,'target','release'),{recursive:true});
 symlinkSync(resolve('target/release/county'),join(crate,'target/release/county'));
 const dir=join(root,'world/ontology/dimensions');
@@ -37,21 +35,21 @@ writeFileSync(join(dir,kind+'.json'),JSON.stringify({
   dimensions:{calendar:{type:'ref',vocab:'calendar',required:'never',onUnknown:'gap',modifiable:false,
     source:'卷二十 calendarFrom 有来源对拍',owner:'卷七'}},rows
 }));
-const load=path=>import(pathToFileURL(join(root,'server-plugin',path)));
-const {init}=await load('index.mjs');
-const {nowOf}=await load('rules/time_env/env.mjs');
-const game=await init(Router());
-const {engine,state}=game;
-// 开局才实置居民坐标。与自然局逐人核对共用同一开局选择。
-const lodge=opening.slots.lodge.indexOf(c.homes[opening.slots.place[0]][0]);
-assert.ok(game.act({act:opening.act,slots:{species:0,origin:0,place:0,lodge}}).ok);
-const js=nowOf(engine,state,seller);
-assert.equal(js.calendar.id,calendar);
-assert.ok(Number.isInteger(js.dayPart));
-assert.ok(js.cellClass&&js.elevationM!==null);
-execFileSync(process.execPath,['offline/day0.mjs'],{cwd:crate,stdio:'inherit'});
+const rule=read(join(dir,'_vocab.json')).families.calendar.entries[calendar];
+assert.equal(rule.epochMinute,c.at);
+assert.equal(rule.dayStart,'midnight');
+const {pos}=c.residents[seller];
+const side=c.parameters.region/c.parameters.metre;
+const tile=c.terrain.find(t=>t.w===pos.w&&t.x<=pos.x&&pos.x<t.x+side&&t.y<=pos.y&&pos.y<t.y+side);
+const expected={
+  calendar:{id:calendar,year:1,month:rule.months[0].ordinal,day:1,leap:false,weekOfMonth:1},
+  dayPart:Math.floor(((c.day-rule.dayParts.offsetMinutes%c.day)%c.day)*rule.dayParts.count/c.day),
+  cellClass:tile.class,elevationM:tile.z
+};
+assert.ok(Number.isInteger(expected.dayPart)&&expected.cellClass&&expected.elevationM!==null);
+execFileSync(join(crate,'target/release/county'),['--day0','../world','target/day0'],{cwd:crate,stdio:'inherit'});
 const host=spawn(process.execPath,['../tools/host/serve.mjs'],{cwd:crate,stdio:['ignore','pipe','inherit'],
-  env:{...process.env,PORT:'0',IF_ENGINE:'rust',IF_RESIDENT:seller,IF_SAVE_ROOT:root}});
+  env:{...process.env,PORT:'0',IF_RESIDENT:seller,IF_SAVE_ROOT:root}});
 try{
   const [line]=await Promise.race([once(host.stdout,'data'),once(host,'exit').then(()=>{throw Error('host');})]);
   const browser=await chromium.launch({channel:process.env.IF_BROWSER_CHANNEL||'chrome'});
@@ -61,10 +59,10 @@ try{
     await page.goto(JSON.parse(line.toString()).ready);
     const v=await (await reply).json();
     assert.equal(v.self.subject,seller);
-    for(const k of ['calendar','dayPart','cellClass','elevationM'])assert.deepEqual(v.now[k],js[k],k);
+    for(const k of ['calendar','dayPart','cellClass','elevationM'])assert.deepEqual(v.now[k],expected[k],k);
     assert.ok(!v.now.gaps.includes('calendar_from'));
     assert.equal(await page.locator('dd[data-path="now.calendar.id"]').textContent(),labels[calendar].label);
-    assert.equal(await page.locator('dd[data-path="now.dayPart"]').textContent(),String(js.dayPart));
-    console.log('WEB-CULTURE',seller,culture,js.calendar,js.dayPart);
+    assert.equal(await page.locator('dd[data-path="now.dayPart"]').textContent(),String(expected.dayPart));
+    console.log('WEB-CULTURE',seller,culture,expected.calendar,expected.dayPart);
   }finally{await browser.close();}
 }finally{host.kill();}

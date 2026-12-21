@@ -8,11 +8,10 @@ import {join} from 'node:path';
 import {chromium} from 'playwright-core';
 
 const read=file=>JSON.parse(readFileSync(file,'utf8'));
-const {seller}=read('target/day0/order.json');
-const {house,outsider,resource}=read('target/day0/parity.json');
+const {seller,house,outsider,resource,home}=read('target/order.json');
+const {county:c}=read('target/day0/state.json');
 const labels=read('../world/i18n/labels.zh.json');
 const env={...process.env,PORT:'0',IF_RESIDENT:seller,IF_SAVE_ROOT:mkdtempSync(join(tmpdir(),'county-share-'))};
-delete env.IF_ENGINE;
 const browser=await chromium.launch({channel:process.env.IF_BROWSER_CHANNEL||'chrome'});
 const host=spawn(process.execPath,['../tools/host/serve.mjs'],{env,stdio:['ignore','pipe','inherit']});
 try{
@@ -36,9 +35,10 @@ try{
   };
   const carried=()=>v.self.carried.filter(x=>x.resource===resource).reduce((sum,x)=>sum+Number(x.balance),0);
   const initial=carried();
-  const js=read('target/day0/readings.json').find(r=>r.id===seller);
-  assert.equal(js.calendar,null);
-  assert.equal(js.dayPart,null);
+  const {pos}=c.residents[seller];
+  const side=c.parameters.region/c.parameters.metre;
+  const tile=c.terrain.find(t=>t.w===pos.w&&t.x<=pos.x&&pos.x<t.x+side&&t.y<=pos.y&&pos.y<t.y+side);
+  const expected={cellClass:tile.class,elevationM:tile.z};
   assert.equal(v.now.calendar,null);
   assert.equal(v.now.dayPart,null);
   assert.ok(v.now.gaps.includes('calendar_from'));
@@ -48,7 +48,7 @@ try{
   const gaps=await page.locator('dd[data-path="now.gaps"]').textContent();
   assert.ok(gaps.includes(labels.calendar_from.label)&&!gaps.includes('calendar_from'));
   for(const path of ['cellClass','elevationM']){
-    assert.equal(v.now[path],js[path]);
+    assert.equal(v.now[path],expected[path]);
     const value=path.split('.').reduce((row,key)=>row[key],v.now);
     assert.ok(value!==null&&value!==undefined,path);
     const field=page.locator('dd[data-path="now.'+path+'"]');
@@ -56,7 +56,9 @@ try{
     else assert.equal(await field.locator('[data-value]').getAttribute('data-value'),String(value),path);
   }
   const pick=v.menu.find(a=>a.direction==='pick');
-  const catalog=read('target/day0/catalog.json');
+  const catalog=c.inventory.filter(l=>l.owner===house&&l.place===home&&l.spendable)
+    .sort((a,b)=>[a.purpose,a.resource,a.key].join('/')<[b.purpose,b.resource,b.key].join('/')?-1:1)
+    .map(l=>[l.resource,c.usage.aged[l.instance]?c.usage.aged[l.instance][0]/c.scale:null]);
   assert.deepEqual(pick.slots.goods.map((name,i)=>[name,pick.notes.goods[i].durability]),catalog);
   console.log('CATALOG-DURABILITY',seller,catalog);
   const pieces=pick.slots.goods.map((name,i)=>({name,i,wear:pick.notes.goods[i].durability}))

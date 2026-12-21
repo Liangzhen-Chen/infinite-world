@@ -137,6 +137,8 @@ impl Game{
         self.metrics.spilled+=spill as u64;
         let pieces=losses.len();
         for (_,g,had) in losses{
+            #[cfg(test)]
+            {*self.metrics.losses.entry(c.products.names[g.0].clone()).or_default()+=1;}
             let recall=self.recall_mut(id);
             if let Some((_,n))=recall.wants.iter_mut().find(|(k,_)|*k==g){*n=(*n).max(had);}
             else{recall.wants.push((g,had));}

@@ -3,7 +3,6 @@
   {
    "key": "baselineTier",
    "value": "quality_normal",
-   "file": "server-plugin/rules/economy/valuation.mjs",
    "grade": "designed",
    "source": "卷三乙 §4.5.1 :1070、Q-2、Q-6 :1090（baselineTier 所指那一档各列乘子为 0）；七档次序 :304（李白 11-19 20:3x ⑥）",
    "basis": "暂定·待试玩标定。卷文没指明哪一档是基准；取七档正中的 quality_normal（rank 3，“常”），没有出处；试玩中改此处一处"
@@ -11,7 +10,6 @@
   {
    "key": "tiers",
    "value": [],
-   "file": "server-plugin/rules/economy/valuation.mjs",
    "grade": "designed",
    "source": "统一底层设计总纲第 216 行（严禁离散品质档位固定倍率，如每档固定增减百分比；产物性能由用料物性、几何尺寸与操作精度连续导出）",
    "basis": "空表：原每档对物品价值的固定乘子没有出处，按总纲 216 行拆除（亮圳 2026-12-01 批准）；品质档位体系本身留待后卡"
@@ -19,7 +17,6 @@
   {
    "key": "unbuilt",
    "value": ["botchTier", "inputWeight", "marginWeight", "thresholds", "toolBonus"],
-   "file": "server-plugin/kernel/dimension-writers.mjs",
    "grade": "designed",
    "source": "卷三乙 §2.5 :343–:345；§4.5.1、Q-2；卷三乙 :303（七档：劣、次、常、良、优、精、绝）；卷二 :1475；卷十四 :961（quality_masterwork）",
    "basis": "缺口：botchTier、thresholds、inputWeight、toolBonus、marginWeight 的读者是 craftOutcome（§4.8，后卡，品质滚档只在那里做），卷文没给值，值定后登记并接读者。七档代号与次序已定（李白 11-19 20:3x ⑥，卷三乙 :304）：quality_awful 1、quality_poor 2、quality_normal 3、quality_good 4、quality_excellent 5、quality_masterwork 6、quality_legendary 7，登在 _vocab.json 的 quality 族（rank 字段）。baselineTier、tiers 本卡（块 6 第 6-9 张，估值首个读品质，6-3 复核第 2 轮登记③）已给暂定值，见上两行；tiers 其余修正键列与 Q-6 的 better 方向校验（物品表头尚无 better 属性，卷三乙 §2.5 末【请卷二回填】）随各列的读者卡补"

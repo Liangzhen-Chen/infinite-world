@@ -23,6 +23,18 @@ pub struct Counts {
     pub post:u64,
     pub counter:u64,
     pub accept:u64,
+    #[cfg(test)]
+    #[serde(skip)]
+    pub market_deals:u64,
+    #[cfg(test)]
+    #[serde(skip)]
+    pub sales:Vec<(String,String,String,i64,bool)>,
+    #[cfg(test)]
+    #[serde(skip)]
+    pub eaten:Vec<(i64,String,String,i64)>,
+    #[cfg(test)]
+    #[serde(skip)]
+    pub losses:crate::body::Table<usize>,
     pub expired:u64,
     pub renew:u64,
     pub away:u64,

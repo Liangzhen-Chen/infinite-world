@@ -3,7 +3,7 @@
   {
    "key": "rustCurve",
    "value": [[0, 1], [0.5, 0.6], [1, 0.35], [2, 0.1], [4, 0]],
-   "file": "server-plugin/rules/skill/skill.mjs",
+   "file": "engine-rs/src/day0/compile.rs",
    "grade": "designed",
    "basisKind": "design_spec",
    "specRef": "docs/统一底层设计/卷十四-职业技能与学艺.md",
@@ -13,17 +13,18 @@
   {
    "key": "bodyFloor",
    "value": 0.25,
-   "file": "server-plugin/rules/skill/skill.mjs",
+   "file": "engine-rs/src/day0/physiology.rs",
    "grade": "designed",
    "basisKind": "design_spec",
    "specRef": "docs/统一底层设计/卷十四-职业技能与学艺.md",
    "source": "卷十四 09de055ac:docs/统一底层设计/卷十四-职业技能与学艺.md:223（rules.skill.bodyFloor：身体折算的下限，对卷四 workInputs 的 capabilityFactor 取下限）、:745 SK-5 ⑤",
    "basis": "暂定·待试玩标定：卷十四与设计册未给值。取 0.25 = 伤病再重，技能读数也只折到四分之一（本事还在、只是使不出），不致归零；读者 rules/skill/skill.mjs 读数链 ⑤"
-  },
+  }
+,
   {
    "key": "practiceCurve",
    "value": [[0, 0], [10, 100], [50, 250], [200, 450], [1000, 800], [5000, 1400], [20000, 2100], [100000, 2700]],
-   "file": "server-plugin/rules/skill/learn.mjs",
+   "file": "engine-rs/src/day0/compile.rs",
    "grade": "designed",
    "basisKind": "design_spec",
    "source": "做工练艺 v1（李白 12-02 Q5：曲线初值按幂律形状写，design_spec，待试玩标定，零每日硬上限）",

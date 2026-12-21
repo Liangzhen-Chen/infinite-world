@@ -154,7 +154,7 @@ impl Plot {
     }
 
     fn advance(&self,state:&mut Progress,today:i64,pieces:i128)->Option<i128>{
-        // JS 的可取件数 = 账户余额 × 换算比 − 已取零头。向上除才能还原账户余额。
+        // 可取件数 = 账户余额 × 换算比 − 已取零头。向上除才能还原账户余额。
         let ratio=self.ratio as i128;
         let balance=(pieces+ratio-1)/ratio;
         let gap=self.cap as i128-balance;
@@ -224,17 +224,37 @@ mod tests{
     use crate::ledger::{Leg,Source as From};
     use std::path::Path;
 
+    fn year(c:&County)->i64{
+        let v=&c.parameters.year;
+        (v["num"].as_i64().unwrap()-1)/v["den"].as_i64().unwrap()+1
+    }
+    impl Rules{
+        pub(crate) fn first_harvest(&self,c:&County)->(&str,i64){
+            let (unit,p)=self.plots.iter().find(|(_,p)|p.crop.is_some()&&p.cap>0).unwrap();
+            let crop=p.crop.as_ref().unwrap();
+            let mut sum=0;
+            for day in 0..2*year(c){
+                let n=p.daily[c.season(unit,day).unwrap().0];
+                if n>=crop.floor{sum+=n;}
+                if sum>=crop.ripe{return (unit,day+1);}
+            }
+            panic!("no mature crop");
+        }
+    }
+
     #[test]
-    fn daily_js_ledger_including_dormancy_depletion_and_partial_harvest(){
+    fn daily_ledger_including_dormancy_depletion_and_partial_harvest(){
         let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
         let c=County::take(&mut day).unwrap();
-        let oracle:Value=serde_json::from_slice(&std::fs::read("target/day0/parity.json").unwrap()).unwrap();
+        let (field,_)=c.regrowth.first_harvest(&c);
+        let (forest,wild)=c.regrowth.plots.iter().find(|(_,p)|p.crop.is_none()&&p.cap>2).unwrap();
+        let positive=*wild.daily.values().filter(|&&n|n>0).min().unwrap();
+        let slow=(wild.cap*wild.scale.unwrap()-1)/((wild.cap-1)*positive)+1;
         let mut replenished=0;
-        for case in oracle["cases"].as_array().unwrap(){
+        for (u,qty,years) in [(field,0,2),(forest,wild.cap/2*wild.ratio+1,3),(forest,wild.cap*wild.ratio,3),(forest,wild.ratio,slow)]{
             let mut g=Game::new(&c);
             g.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
             let original=g.ledger.opening_totals(&c).unwrap();
-            let u=case["unit"].as_str().unwrap();
             let p=&c.regrowth.plots[u];
             let src=c.sources.values().flatten().find(|s|s.unit==u&&s.stock==p.stock).unwrap();
             let take=|g:&mut Game,qty:i64|{
@@ -243,16 +263,45 @@ mod tests{
                         qty:qty as i128,to:None}]).unwrap();
                 }
             };
-            take(&mut g,case["qty"].as_i64().unwrap());
+            take(&mut g,qty);
             let mut previous=g.ledger.reserves()[u][&p.stock];
-            for (index,row) in case["rows"].as_array().unwrap().iter().enumerate(){
-                // 单独推进真实日界钩子，排除居民自行采集；调度器分段另测。
-                g.minute=(index as i64+1)*c.day;
+            let mut expected=previous;
+            let mut progress=p.initial.clone();
+            let mut mature=0;
+            for index in 0..years*year(&c){
+                let n=p.daily[c.season(u,index).unwrap().0];
+                let ratio=i128::from(p.ratio);
+                let missing=(i128::from(p.cap)*ratio-expected)/ratio;
+                let mut harvest=0;
+                match &mut progress{
+                    Progress::Wild{rem}=>{
+                        let denom=i128::from(p.cap)*i128::from(p.scale.unwrap());
+                        let total=rem.parse::<i128>().unwrap()+missing*(i128::from(p.cap)-missing)*i128::from(n);
+                        expected+=total/denom*ratio;
+                        *rem=(total%denom).to_string();
+                    }
+                    Progress::Crop{stage,milli}=>{
+                        let crop=p.crop.as_ref().unwrap();
+                        if *stage==Stage::Ripe{
+                            if n<crop.floor{*stage=Stage::Dormant;*milli=0;}
+                        }else if n>=crop.floor{
+                            *milli+=n;
+                            *stage=Stage::Growing;
+                            if *milli>=crop.ripe{
+                                *stage=Stage::Ripe;
+                                expected+=missing*ratio;
+                                mature+=1;
+                                if mature==1{harvest=(p.ratio+1).min(expected as i64);}
+                            }
+                        }
+                    }
+                }
+                g.minute=(index+1)*c.day;
                 g.grow_fields(&c).unwrap();
                 let balance=g.ledger.reserves()[u][&p.stock];
-                assert_eq!(balance,row["remaining"].as_i64().unwrap() as i128,"{u} day {}",index+1);
-                assert_eq!(serde_json::to_value(&g.fields.plots[u]).unwrap(),row["progress"],"{u} day {}",index+1);
-                let harvest=row["harvest"].as_i64().unwrap();
+                assert_eq!(balance,expected,"{u} day {}",index+1);
+                assert_eq!(serde_json::to_value(&g.fields.plots[u]).unwrap(),serde_json::to_value(&progress).unwrap(),"{u} day {}",index+1);
+                expected-=i128::from(harvest);
                 if balance>previous{
                     if p.crop.is_none(){replenished+=1;}
                     println!("GROWTH {u} day={} credit={} balance={balance}",index+1,balance-previous);
@@ -266,7 +315,14 @@ mod tests{
                 }
                 take(&mut g,harvest);
                 previous=balance-i128::from(harvest);
+                // 一个单位补足即完成观测。按最小日增量估出的年数仅作失败上界。
+                if p.crop.is_none()&&qty==p.ratio&&previous==i128::from(p.cap)*ratio{break;}
             }
+            let cap=i128::from(p.cap)*i128::from(p.ratio);
+            if p.crop.is_some(){assert_eq!(mature,2);}
+            else if i128::from(qty)==cap{assert_eq!(previous,0);}
+            else if qty==p.ratio{assert_eq!(previous,cap);}
+            else{assert!(previous>cap-i128::from(qty));}
             assert_eq!(original,g.ledger.opening_totals(&c).unwrap());
         }
         assert!(replenished>0);

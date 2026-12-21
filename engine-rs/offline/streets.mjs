@@ -15,7 +15,6 @@ const labels=JSON.parse(readFileSync('../world/i18n/labels.zh.json'));
 const layout=JSON.parse(readFileSync('../client/layout.json'));
 const name=k=>labels[k]?.label??k;
 const env={...process.env,PORT:'0',IF_SAVE_ROOT:mkdtempSync(join(tmpdir(),'streets-'))};
-delete env.IF_ENGINE;
 const host=spawn(process.execPath,['../tools/host/serve.mjs'],{env,stdio:['ignore','pipe','inherit']});
 const errors=[], actions=[], notes=[];
 const note=(...message)=>{console.log(...message);notes.push(message);};

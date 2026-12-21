@@ -19,7 +19,7 @@ fn command(s:&Session,id:&str,op:&str,targets:&[(&str,&str)],numbers:Value)->Val
 fn panic_discards_partial_payment_and_only_verified_saves_recover(){
     let day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
     let mut s=Session::open(day,std::env::temp_dir().join(format!("county-fault-{}",std::process::id()))).unwrap();
-    let [a,b,x,y]:[String;4]=serde_json::from_slice(&fs::read("target/counter-sample.json").unwrap()).unwrap();
+    let [a,b,x,y]:[String;4]=crate::game::Game::trade_sample(false);
     s.configure(&json!({"seats":[a,b]})).unwrap();
     for (id,g) in [(&a,&x),(&b,&y)]{
         let cmd=command(&s,id,"stow",&[("goods",g)],json!({"qty":2}));

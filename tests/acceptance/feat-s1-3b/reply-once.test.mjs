@@ -10,7 +10,7 @@ import { once } from 'node:events';
 import { startHost, menu } from '../../support/wire-host.mjs';
 import { testTempRoot, removeTempRoot } from '../../accept/temp-root.mjs';
 
-const ROUTER_CAPS = new URL('../../../server-plugin/rules/transport/router-caps.mjs', import.meta.url);
+const ROUTER_CAPS = new URL('../../../tools/host/transport/router.mjs', import.meta.url);
 
 // 起一个只含探针 menu 路由的真 Router，handler 由各用例给出。返回 {base, close}。
 async function probeHost(handler) {

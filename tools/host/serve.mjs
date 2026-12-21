@@ -1,5 +1,5 @@
-// 本机最小宿主（S1-4 草案 §3.1；npm start）：node:http 实现插件入口要的那几个宿主方法（router.post / router.get、res.set().send()、res.status()、
-// 请求体读流），调 server-plugin/index.mjs#init，按挂载前缀分发。不依赖 express，不依赖 SillyTavern，只监听本机。它是宿主的替身，不算规则代码，没有导出。
+// 本机网页宿主。世界状态只由 Rust 子进程持有。
+import { initRust } from '../../engine-rs/bridge.mjs';
 // 参数取 tools/host/host.json；端口可由环境变量 PORT 覆盖（0 为系统分配），存档根可由环境变量 IF_SAVE_ROOT 覆盖（主会话补充约定）。
 // 启动后在 stdout 打一行 JSON {"ready": "<前端页面地址>"}。
 import { createServer } from 'node:http';
@@ -37,12 +37,7 @@ function wrapRes(raw) {
 }
 
 const saveRoot = process.env.IF_SAVE_ROOT ?? fileURLToPath(new URL(HOST.saveRoot, REPO));
-const engine = process.env.IF_ENGINE ?? 'rust';
-if (engine !== 'js' && engine !== 'rust') throw Error('IF_ENGINE 只能取 js 或 rust');
-const rust = engine === 'rust'
-  ? await (await import('../../engine-rs/bridge.mjs')).initRust(router, saveRoot, CLIENT)
-  : null;
-if (rust === null) await (await import('../../server-plugin/index.mjs')).init(router, { saveRoot });
+const rust = await initRust(router, saveRoot, CLIENT);
 
 const server = createServer((req, raw) => {
   const url = String(req.url);
@@ -60,10 +55,8 @@ const server = createServer((req, raw) => {
 });
 
 const port = process.env.PORT === undefined ? HOST.port : Number(process.env.PORT);
-if (rust !== null) {
-  server.once('close', () => rust.close());
-  server.once('error', () => rust.close());
-}
+server.once('close', () => rust.close());
+server.once('error', () => rust.close());
 server.listen(port, HOST.bind, () => {
   const addr = server.address();
   const bound = addr !== null && typeof addr === 'object' ? addr.port : port;

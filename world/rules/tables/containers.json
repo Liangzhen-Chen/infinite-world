@@ -3,7 +3,6 @@
   {
    "key": "unbuilt",
    "value": ["maxNesting"],
-   "file": "server-plugin/kernel/item-state.mjs",
    "grade": "designed",
    "source": "卷三乙 §2.5 :349；§4.4.3 K-2 :1036；§4.10 D-4；§5.4 :1930、:1951（穿戴、装备、装入三种持有种类行由本卷登记进卷十八 §4.1 种类表）",
    "basis": "三种持有种类行已登记（李白 11-19 20:3x ⑥，卷三乙 :1930）：装入 hk_containing、穿戴 hk_wearing、装备即现有 hk_wielding，见 _vocab.json 的 holding_kind 族，不再是本表缺口。无出处不编：maxNesting 的值卷文没给；值定后登记并接读者。未建期间嵌套不判"

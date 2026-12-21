@@ -1,0 +1,115 @@
+//! 用真实县域、合法出行和采收动作检验能力边界。变更只在各自的世界输入副本上生效。
+use super::{Day0,world::*};
+use crate::{data::County,game::{Game,Action},view::Selection};
+use serde_json::{Value,json};
+use std::{path::Path,collections::BTreeSet};
+
+#[test]
+fn awake_boundaries_and_suppression(){
+    let root=Path::new("../world");
+    let mut day=Day0::load(root,Path::new("target/day0")).unwrap();
+    let mut c=County::take(&mut day).unwrap();
+    let mut w=World::read(root,&day.rules).unwrap();
+    // 从已知地点选无主、无需容器的真实资源，不能假定任一商人家附近都有。
+    let mut g=Game::new(&c);
+    g.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+    let (worker,point)=c.residents.keys().find_map(|id|{
+        let v=g.perceive(&c,id);
+        v.known.iter().find_map(|&p|{
+            let name=c.geo.name(p);
+            c.sources.get(name)?.iter().find(|s|s.unit==name&&!s.vessel&&s.owners.is_empty()&&
+                s.qty.parse::<i128>().unwrap()>4&&c.items[&s.product].trade&&
+                c.parameters.methods.values().any(|m|m.kinds.contains(&s.kind)))?;
+            let a=&g.actors()[id];
+            c.walk(a.site(),a.pos(),name,g.minute,g.ledger().speed(&c,id,&a.body)).ok()?;
+            Some((id.clone(),name.to_owned()))
+        })
+    }).expect("known open source");
+    let id=worker.as_str();
+    let site=&point;
+    let opening=&day.initial.opening;
+    let name=|op:&str|c.actions.keys().find(|a|c.primitive(a).unwrap()["op"]==op).unwrap().clone();
+    let walk=name("walk");
+    let work=name("take");
+    let a=&g.actors()[id];
+    let species=a.body.species.clone();
+    let (dt,landing)=c.walk(a.site(),a.pos(),site,g.minute,g.ledger().speed(&c,id,&a.body)).unwrap();
+    let end=g.minute+dt.max(1);
+    g.begin(&c,id,Action::Walk{place:site.clone(),landing},end).unwrap();
+    g.advance(&c,end,Some(id)).unwrap();
+    let menu=g.menu(&c,opening,Some(id));
+    let mut jobs=vec![];
+    for key in [&walk,&work]{
+        let row=menu.rows.iter().find(|r|r["act"]==*key).expect("real candidate");
+        let mut pick=Selection::default();
+        for (slot,values) in obj(&row["slots"]){pick.targets.insert(slot.clone(),text(&values[0]).into());}
+        if key==&work{
+            let point=g.actors()[id].site();
+            let (src,method,minutes)=c.sources[point].iter().find_map(|s|c.parameters.methods.keys().find_map(|m|
+                (1..=c.parameters.work_limit).find(|&n|g.harvest(&c,id,point,&s.stock,m,n).is_ok()).map(|n|(s,m,n)))).unwrap();
+            pick.targets.extend([("point".into(),point.clone()),("stock".into(),src.stock.clone()),("method".into(),method.clone())]);
+            pick.numbers.insert("minutes".into(),minutes);
+        }
+        let (action,dt)=g.prepare(&c,id,c.primitive(key).unwrap(),&pick).unwrap();
+        jobs.push((key,pick,action,dt));
+    }
+    let cap=obj(w.vocab("capability")).iter().find(|(_,v)|v["dimKey"]=="consciousness").unwrap().0.clone();
+    let plan=text(&w.table("species")[&species]["bodyPlan"]).to_owned();
+    let original=fixed(w.get("capacity","awakeMin"));
+    let mut rules=day.rules.clone();
+    for min in [original,original+c.scale/10]{
+        let row=rules.get_mut("capacity").unwrap()["rows"].as_array_mut().unwrap().iter_mut().find(|r|r["key"]=="awakeMin").unwrap();
+        row["value"]=json!(min as f64/c.scale as f64);
+        let mut w=World::read(root,&rules).unwrap();
+        let growth=w.growth();
+        let profile=|w:&World|serde_json::from_value(w.motion(&species,&growth)).unwrap();
+        for (delta,allowed) in [(-1,false),(0,true),(1,true)]{
+            let parts=w.dims.get_mut("body_plan").unwrap()["rows"][&plan]["parts"].as_array_mut().unwrap();
+            let part=parts.iter_mut().find(|p|p["contributes"][&cap].is_number()).unwrap();
+            part["contributes"][&cap]=json!((min+delta) as f64/c.scale as f64);
+            c.parameters.motion.insert(species.clone(),profile(&w));
+            assert_eq!(g.actors()[id].able(&c),allowed);
+            let shown=g.menu(&c,opening,Some(id));
+            for (key,pick,action,dt) in &jobs{
+                assert_eq!(shown.rows.iter().any(|r|r["act"]==**key),allowed);
+                assert_eq!(g.prepare(&c,id,c.primitive(key).unwrap(),pick).is_ok(),allowed);
+                let begin=g.begin(&c,id,action.clone(),g.minute+dt);
+                if allowed{begin.unwrap();g.interrupt(&c,id).unwrap();}
+                else{
+                    assert_eq!(begin,Err("E-ACT-CAPACITY"));
+                    let reply=g.act_as(&c,opening,&json!({"payload":"act","act":key,"targets":pick.targets,"numbers":pick.numbers}),Some(id));
+                    assert_eq!(reply["code"],"E-ACT-CAPACITY");
+                }
+            }
+            if !allowed{
+                let control=c.residents.keys().find(|k|k.as_str()!=id).unwrap();
+                let mut ai=Game::new(&c);
+                ai.resident_start(&c,BTreeSet::from([control.clone()])).unwrap();
+                assert!(!ai.actors()[id].able(&c));
+                ai.decide(&c,id).unwrap();
+                assert!(ai.actors()[id].activity().is_none());
+            }
+            println!("AWAKE boundary={} min={min} allowed={allowed}",min+delta);
+        }
+    }
+    let profile=|w:&World|serde_json::from_value(w.motion(&species,&w.growth())).unwrap();
+    let status=text(&w.get("health","sleep")["status"]);
+    let family=text(&w.table("status")[status]["family"]).to_owned();
+    g.begin(&c,id,Action::Sleep,g.minute+c.parameters.tick).unwrap();
+    assert!(!g.actors()[id].able(&c));
+    let asleep=g.menu(&c,opening,Some(id));
+    for (key,pick,action,dt) in &jobs{
+        assert_eq!(asleep.causes.get(*key),Some(&"E-ACT-CAPACITY"));
+        assert!(matches!(g.prepare(&c,id,c.primitive(key).unwrap(),pick),Err("E-ACT-CAPACITY")));
+        assert_eq!(g.begin(&c,id,action.clone(),g.minute+dt),Err("E-ACT-CAPACITY"));
+    }
+    for (down,suppress) in [(false,true),(true,false),(false,false)]{
+        let f=&mut w.dims.get_mut("_vocab").unwrap()["families"]["status_family"]["entries"][&family];
+        f["incapacitating"]=Value::Bool(down);
+        f["suppressesAwake"]=Value::Bool(suppress);
+        c.parameters.motion.insert(species.clone(),profile(&w));
+        assert_eq!(g.actors()[id].able(&c),!(down||suppress));
+    }
+    g.interrupt(&c,id).unwrap();
+    assert!(g.actors()[id].able(&c));
+}

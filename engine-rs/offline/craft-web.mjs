@@ -17,7 +17,7 @@ assert.ok(save.slots.includes(1));
 // 不改工作树中的 Day-0。让相同的宿主、桥和 release 从隔离目录加载单测配套现场。
 const site = mkdtempSync(join(tmpdir(),'county-craft-site-'));
 for (const dir of ['tools/host','engine-rs/target']) mkdirSync(join(site,dir),{recursive:true});
-for (const dir of ['world','assets','client','server-plugin','engine-rs/target/release'])
+for (const dir of ['world','assets','client','tools/host/transport','engine-rs/target/release'])
   symlinkSync(resolve('..',dir),join(site,dir),'dir');
 symlinkSync(resolve('target/craft-site'),join(site,'engine-rs/target/day0'),'dir');
 for (const file of ['tools/host/serve.mjs','tools/host/host.json','engine-rs/bridge.mjs'])
@@ -30,7 +30,7 @@ async function play(browser,tag,code,reason,batches,asked) {
   mkdirSync(join(root,'county'));
   copyFileSync('target/craft-'+tag+'.json',join(root,'county','1.json'));
   const host = spawn(process.execPath,[join(original?'..':site,'tools/host/serve.mjs')],{
-    env:{...process.env,PORT:'0',IF_ENGINE:'rust',IF_RESIDENT:sample.maker,IF_SAVE_ROOT:root},
+    env:{...process.env,PORT:'0',IF_RESIDENT:sample.maker,IF_SAVE_ROOT:root},
     stdio:['ignore','pipe','inherit']
   });
   try {

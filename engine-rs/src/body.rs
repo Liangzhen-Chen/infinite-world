@@ -44,8 +44,8 @@ pub struct Meal {
     pub liters: i64,
 }
 
-// 快照里的比例是八位定点。冻结版 curvePoints 先截到基础标度，
-// fixedCurveAt 在该标度内插值，最后才换回八位与摄入升数相乘。
+// 快照里的比例是八位定点。曲线先截到基础标度，
+// 在该标度内插值，最后才换回八位与摄入升数相乘。
 #[derive(Deserialize)]
 #[serde(try_from="Table<Vec<[i64;2]>>")]
 pub struct Emptying(Table<Vec<[i64;2]>>);
@@ -99,7 +99,7 @@ pub struct Body {
     pub grants: Vec<String>,
     pub holdings: Vec<Value>,
     pub skills: Table<crate::practice::Record>,
-    // 仅用于装载时对照 JS 的 workInputs。运行时和存档都不保留这份开局读数。
+    // 仅用于装载时核对开局 workInputs。运行时和存档都不保留这份开局读数。
     #[serde(rename="factors",default,skip_serializing)]
     pub(crate) opening_factors: Table<Option<i64>>,
     #[serde(default)]
