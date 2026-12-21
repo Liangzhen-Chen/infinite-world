@@ -130,9 +130,23 @@ impl Day0 {
         let world=World::read(root,&self.rules).unwrap();
         let mut roster=BTreeSet::new();
         let mut children=BTreeSet::new();
+        let seats:BTreeSet<_>=obj(world.table("org")).values().filter_map(|org|{
+            let kind=org["orgKind"].as_str()?;
+            (world.vocab("orgkind")[kind]["settlement"]==true).then(||text(&org["seat"]))
+        }).collect();
+        let places=world.table("place");
         for (id,row) in obj(world.table("person")){
             let Some(home)=row["homePlace"].as_str() else{continue};
-            if !world.chain(home).iter().any(|&p|world.table("place")[p]["genOpen"]==true){continue;}
+            // 先追地点来源，再沿行政上级查最邻近的聚落。不能仅沿 parent 数人。
+            let seat=world.chain(home).into_iter().find_map(|mut p|{
+                let mut visited=BTreeSet::new();
+                while !seats.contains(p){
+                    assert!(visited.insert(p));
+                    p=places[p]["originSite"].as_str()?;
+                }
+                Some(p)
+            });
+            if !seat.is_some_and(|s|places[s]["genOpen"]==true){continue;}
             roster.insert(id.clone());
             if !world.adult(&world.instantiate(id,row,text(&row["species"]))){children.insert(id.clone());}
         }

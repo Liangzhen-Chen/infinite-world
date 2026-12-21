@@ -11,6 +11,7 @@ impl Game {
         if let Some((place,_,_))=actor.on_road() {
             for (key,rule) in &c.actions {
                 if c.primitive(key).is_some_and(|p|p["op"]=="walk") {
+                    if !able{menu.causes.insert(key.clone(),"E-ACT-CAPACITY");continue;}
                     menu.rows.push(json!({"act":key,"actionId":key,"op":"walk","group":rule["menu"]["group"],
                         "slots":{"place":[place]},"numbers":{}}));
                 }
