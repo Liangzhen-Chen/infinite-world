@@ -364,12 +364,22 @@ impl Game {
         let me=self.actors().id(id);
         let mine=self.book().own.get(&me).unwrap_or(&empty);
         if local.is_empty()&&mine.is_empty(){return Vec::new();}
-        let any_talk=!self.book().talk.is_empty();
-        let talking=any_talk&&self.book().talk.contains_key(&me);
-        let waiting=talking&&self.waiting(id).is_some();
+        let talks=&self.book().talk;
+        let incoming=talks.get(&me);
+        let waiting=incoming.is_some()&&self.waiting(id).is_some();
         let mut rows=Vec::with_capacity(local.len().max(mine.len()));
-        // 付款账户在同一份感知中不变。最大余额批不够时，别的批也不够。
-        let mut last_payment=None;
+        // 一次感知只清点自己的随身散货一次。最大余额批不够时，别的批也不够。
+        // 与 pay_from 同余额取最小账户键。成交仍由交易入口重新核算。
+        let mut payment=Vec::<Option<(&String,&crate::ledger::Lot)>>::new();
+        if let Some((c,lots))=terms{
+            payment.resize(c.products.medium.len(),None);
+            for &(k,l) in lots{
+                let Some(g)=l.good else{continue;};
+                if l.place.is_some()||!l.loose||!l.spendable||l.qty<1||l.owner!=id{continue;}
+                let slot=&mut payment[g.0];
+                if slot.is_none_or(|(key,b)|l.qty>b.qty||l.qty==b.qty&&k<key){*slot=Some((k,l));}
+            }
+        }
         // 本人的挂牌通常也在当地。只有确有异地单时才合并两个有序索引。
         let here=mine.is_subset(local);
         let mut append=|o:&'a Offer|{
@@ -379,22 +389,19 @@ impl Game {
             // 忙碌的挂单人已经无法交割和答话，无须再次核算双方接触条件。
             let face=if busy{Err("why_maker_busy")}else{self.face_to_face(me,maker)};
             let answerable=!waiting&&!busy&&face.is_ok()&&
-                (!talking||!self.conversing_elsewhere(id,&o.maker))&&
-                (!any_talk||!self.book().talk.contains_key(&maker)||!self.conversing_elsewhere(&o.maker,id));
+                (incoming.is_none()||!self.conversing_elsewhere(id,&o.maker))&&
+                (!talks.contains_key(&maker)||!self.conversing_elsewhere(&o.maker,id));
             let mut reason=busy.then_some("why_maker_busy");
             let mut cannot=None;
-            if let Some((c,lots))=terms.filter(|_|!busy){
+            if let Some((c,_lots))=terms.filter(|_|!busy){
                 reason=self.maker_side(c,o).err();
                 if maker!=me&&reason.is_none(){
                     cannot=face.and_then(|_|{
                         let goods=o.goods();
-                        if !matches!(last_payment,Some((want,_)) if want==goods.want){
-                            let pay=lots.iter().copied().filter(|(_,l)|l.good==Some(goods.want)&&
-                                l.place.is_none()&&l.loose&&l.spendable&&l.qty>=1&&l.owner==id)
-                                .max_by(|(ka,a),(kb,b)|a.qty.cmp(&b.qty).then(kb.cmp(ka)));
-                            last_payment=Some((goods.want,pay));
-                        }
-                        let (k,lot)=last_payment.unwrap().1.filter(|(_,l)|l.qty>=o.want_qty.into())
+                        #[cfg(test)]
+                        assert_eq!(payment[goods.want.0].map(|x|x.0),
+                            Self::pay_from(_lots.iter().copied().filter(|(_,l)|l.owner==id),&o.want,1).map(|x|x.0));
+                        let (k,lot)=payment[goods.want.0].filter(|(_,l)|l.qty>=o.want_qty.into())
                             .ok_or("why_not_enough")?;
                         if c.products.plain[goods.want.0]&&!c.products.vessel[goods.give.0]{return Ok(());}
                         self.side_lot(c,id,k,lot,o.want_qty,&o.give,o.qty,false)

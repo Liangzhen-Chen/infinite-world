@@ -27,6 +27,7 @@ struct Belief<'a>{
     daily:Vec<i64>,
     next_need:std::cell::OnceCell<Option<i64>>,
     margins:std::cell::OnceCell<Vec<std::cell::OnceCell<i128>>>,
+    sale_limit:std::cell::Cell<Option<(crate::index::Good,i128)>>,
     prices:std::cell::OnceCell<exchange::Prices<'a>>,
     pantry:Vec<(crate::index::Good,i128)>,
     scale:i64,
@@ -433,6 +434,7 @@ impl Game{
         let local_town=c.geo.town[a.location().0];
         let nutrition=c.products.supply.get(&v.body.species).map_or(&[][..],Vec::as_slice);
         Ok(Belief{view:v,daily,next_need:Default::default(),margins:Default::default(),prices:Default::default(),filled,local_town,kin,pantry,products:&c.products,nutrition,payer,
+            sale_limit:Default::default(),
             focus:self.metrics.focus.contains(id),
             flow:self.metrics.flow,
             scale:c.scale,recipes:&c.recipes,craft,tools:&c.geo.tools[a.location().0],town,picking,recall:&a.recall,

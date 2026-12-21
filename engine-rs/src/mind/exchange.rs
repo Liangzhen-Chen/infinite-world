@@ -353,6 +353,7 @@ impl Belief<'_>{
             if o.cannot.is_some()&&(talk.is_none()||!o.goods.gives_money){continue;}
             if talk.is_some()&&!o.reply&&!o.goods.gives_money{continue;}
             if let Some((key,_))=v.lots.iter().find(|(_,l)|l.good==Some(o.goods.want)&&l.place.is_none()&&l.loose&&l.qty>=o.want_qty as i128&&l.owner==v.id){
+                if o.goods.gives_money&&!self.can_sell_amount(o.goods.want,o.want_qty.into()){continue;}
                 offers.push((o,key));
             }
         }
@@ -365,7 +366,6 @@ impl Belief<'_>{
                 if o.cannot.is_none()&&self.may_sell(order,&delta,0){return self.selection(o,None);}
                 continue;
             }
-            if !self.keeps(order.want,&delta){continue;}
             let Some((reserve,opening,floor))=self.reserve(o.want,o.give,qty) else{continue;};
             let Some((_,pressure))=talk else{
                 if o.qty as i128>=reserve&&o.cannot.is_none(){return self.selection(o,None);}

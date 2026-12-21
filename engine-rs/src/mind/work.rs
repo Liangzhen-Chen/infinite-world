@@ -189,6 +189,26 @@ impl<'a> Belief<'a>{
         family.chain(own).sum()
     }
 
+    // 纯交出一项货时，把每条边际换成整件上限。所有同种求购共享本轮的自留和承诺。
+    pub(super) fn can_sell_amount(&self,g:Good,qty:i128)->bool{
+        debug_assert!(qty>0);
+        let limit=match self.sale_limit.get(){
+            Some((key,n)) if key==g=>n,
+            _=>{
+                let n=if self.products.medium[g.0]||self.feeling(self.products.name(g)){0}else{
+                    let left=self.margin(g).map(|(i,p)|self.over(i).max(0)/p).min()
+                        .unwrap_or_else(||self.stock(g)-self.wants(g));
+                    left-self.pledged(g)
+                };
+                self.sale_limit.set(Some((g,n)));
+                n
+            }
+        };
+        #[cfg(test)]
+        assert_eq!(qty<=limit,self.keeps(g,&[(g,-qty)]),"sale limit differs from combined settlement");
+        qty<=limit
+    }
+
     // 同一笔交割连同耗料和预计成品合并计算，只有净减少的需要才检查安全边际。
     pub(super) fn keeps(&self,want:Good,delta:&[(Good,i128)])->bool{
         let name=self.products.name(want);
