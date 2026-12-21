@@ -80,7 +80,7 @@ impl World<'_>{
         json!({"minutes":self.units[units]/self.units["minute"],"practice":points(self.get("skill","practiceCurve")),
             "rust":points(self.get("skill","rustCurve")),"rate":fixed(&practice["rate"]),
             "gap":(practice["challenge"]==true).then(||points(&practice["gapCurve"])),
-            "bounds":[0,1].map(|k|fixed(&header["bounds"][k])),"quantum":self.scale/10i64.pow(int(&header["precision"]) as u32),
+            "bounds":([0usize,1].map(|k|fixed(&header["bounds"][k]))),"quantum":self.scale/10i64.pow(int(&header["precision"]) as u32),
             "bands":bands,"skills":skills})
     }
 
