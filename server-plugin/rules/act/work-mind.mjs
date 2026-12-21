@@ -299,7 +299,9 @@ function homeTown(engine, state, id) {
 /** 本人知道的本聚落地点（知情库里还记得的，见 social/observer.mjs#knownPlaces；开局先验含本聚落公共地标）。 @param {WorkEngine} engine @param {object} state @param {string} id @param {string} town @returns {string[]} */
 function knownIn(engine, state, id, town) {
   const mine = new Set(placesOf(engine, state, town));
-  return knownPlaces(engine, state, id, clockMinute(engine, state)).filter((p) => mine.has(p));
+  const parent = Object(engine.registry.tables.get('org')).rows[town]?.parent;
+  const others = parent ? placesOf(engine,state,parent) : [];
+  return [...knownPlaces(engine, state, id, clockMinute(engine, state)).filter((p) => mine.has(p)), ...others];
 }
 
 /**
@@ -361,7 +363,7 @@ const goodPerBatch = (engine, recipe, s, item) => (craftCost(engine, recipe, s, 
 /** 本人值不值得试这张配方（见文件头）：读得出技能，且做一批某样产物的期望良品为正。 @param {WorkEngine} engine @param {object} state @param {string} id @param {string} recipe @param {string} [item] 只看这种产物；缺省看任一产物 @returns {boolean} */
 function mayTry(engine, state, id, recipe, item) {
   const s = skillOf(engine, state, id, recipe);
-  return s !== null && craftCost(engine, recipe, s, 1).minutes <= advanceCeiling(engine, 'craft') && outputRows(engine, recipe).some((x) => (item === undefined || x.item === item) && goodPerBatch(engine, recipe, s, x.item) > 0n);
+  return s !== null && craftCost(engine, recipe, s, 1).minutes <= advanceCeiling(engine, 'craft') && outputRows(engine, recipe).some((x) => (item === undefined || x.item === item) && goodPerBatch(engine, recipe, s, x.item) >= 0n);
 }
 
 /** 本人值得试的配方（代号序）。 @param {WorkEngine} engine @param {object} state @param {string} id @returns {string[]} */
@@ -497,7 +499,7 @@ export function supplyStep(engine, state, id, orders, courses = needCourses(engi
     if (spare > 0n && stallsOf(engine, state, id, clockMinute(engine, state)).some((s) => Object.hasOwn(s, resource) && readQty(s[resource], resource) >= spare)) continue;
     const goods = String(physicalItemOf(engine, resource));
     const mass = Number(dim(engine, null, 'item', goods, 'massKg').value);
-    if (unslowedPieces(engine, state, id, mass, 1) < 1) continue;
+    if (unslowedPieces(engine, state, id, mass, 1) < 0) continue;
     // 取回卸下的非食用余货。家用口粮由 sellTrip 按全户储备另算，不抵采集量。
     const lying = spare > 0n ? reachable(engine, state, id).filter((a) => a.item === goods && lotSpot(engine, state, a.account) !== null) : [];
     if (lying.length > 0) {
