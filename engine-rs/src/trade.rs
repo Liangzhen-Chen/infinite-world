@@ -92,8 +92,8 @@ impl Offers{
         self.book=OfferIndex::default();
         for (id,o) in &mut self.rows{
             if id!=&o.id||o.seq>seq||o.seq==0||*id!=format!("offer_{}",o.seq)||!o.valid_numbers()||o.give==o.want||!c.items.contains_key(&o.give)
-                ||!c.items.contains_key(&o.want)||names.binary_search(&o.maker).is_err()
-                ||o.party.as_ref().is_some_and(|x|names.binary_search(x).is_err())
+                ||!c.items.contains_key(&o.want)||people.find(&o.maker).is_none()
+                ||o.party.as_ref().is_some_and(|x|people.find(x).is_none())
                 ||o.words.len()>names.len()||o.words.iter().enumerate().any(|(i,w)|
                     o.thread.is_some()||w.speaker.0>=names.len()||names[w.speaker.0]==o.maker||
                     w.began<o.start||w.began>now||o.words[..i].iter().any(|x|x.speaker==w.speaker))
@@ -712,6 +712,14 @@ impl Game {
                         }
                         for (seller,buyer,goods,n,pay) in [(o.maker.as_str(),id,&o.give,o.qty,&o.want),(id,o.maker.as_str(),&o.want,o.want_qty,&o.give)]{
                             if !c.items[goods].medium{
+                                let price=if seller==id{o.qty}else{o.want_qty};
+                                if c.visitors.contains_key(seller)||c.visitors.contains_key(buyer){
+                                    assert!(c.items[pay].medium);
+                                    assert_ne!(c.visitors.contains_key(seller),c.visitors.contains_key(buyer));
+                                    let selling=c.visitors.contains_key(seller);
+                                    self.external_price(c,if selling{seller}else{buyer},goods,selling,n,price);
+                                    println!("EXTERNAL {now} {seller} {buyer} {goods} qty={n} payment={price}");
+                                }
                                 self.metrics.sales.push((seller.into(),buyer.into(),goods.clone(),n,c.items[pay].medium));
                             }
                         }

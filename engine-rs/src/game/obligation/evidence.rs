@@ -75,7 +75,8 @@ impl ReturnTrip{
 fn actual_recalled_sources_and_completed_deliveries(){
     let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
     let kind:BTreeMap<_,_>=day.initial.county["residents"].as_object().unwrap().iter()
-        .map(|(id,row)|(id.clone(),row["settlement"].as_str().unwrap().to_owned())).collect();
+        .map(|(id,row)|(id.clone(),row["settlement"].as_str().unwrap().to_owned()))
+        .chain(day.initial.county["visitors"].as_object().unwrap().keys().map(|id|(id.clone(),"external".to_owned()))).collect();
     let c=County::take(&mut day).unwrap();
     let mut g=Game::new(&c);
     let opening=&day.initial.opening;
@@ -150,6 +151,7 @@ fn actual_recalled_sources_and_completed_deliveries(){
         *status.entry(&r.status).or_insert(0)+=1;
         issuers.insert(&r.issuer);
         *places.entry(&r.place).or_insert(0)+=1;
+        if c.visitors.contains_key(&r.issuer){println!("CARAVAN-HIRE {}",r.shown());}
         let Some(id)=r.counterparty.as_deref() else{continue};
         let same=g.actors()[&r.issuer].shares_household(&g.actors()[id]);
         let key=format!("{}/{}/{}",if same{"same"}else{"outside"},kind[&r.issuer],kind[id]);

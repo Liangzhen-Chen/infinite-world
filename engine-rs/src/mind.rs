@@ -356,13 +356,14 @@ impl Game{
     fn projected<'a>(&'a self,c:&'a County,id:&'a str)->Result<Belief<'a>,Refusal>{
         use crate::phases::Phase;
         let a=&self.actors()[id];
-        let mut v=self.local(c,id);
+        let mut v={let _span=Phase::Perception.start();self.local_goods(c,id)};
+        v.offers={let _span=Phase::Quotes.start();self.visible_terms(c,id,v.site,&v.lots)};
         let pantry_span=Phase::Household.start();
         let mut harvest=vec![];
         let hours=c.parameters.market.hours(self.minute,c.day);
         let open=hours.1.is_some();
         let visit=open||a.recall.remembers_market(&c.parameters,self.minute);
-        let orders=a.recall.wants.iter().any(|&(g,_)|c.usage.home.fuels.contains_key(c.products.name(g)))||a.recall.job.is_some()||a.recall.orders.iter().any(|(_,_,t)|t.fresh(&c.parameters,self.minute));
+        let orders=a.recall.job.is_some()||a.recall.orders.iter().any(|(_,_,t)|t.fresh(&c.parameters,self.minute));
         let commerce=visit||orders||!v.offers.is_empty()||a.recall.market==Some(a.location());
         let mut pantry:Vec<(crate::index::Good,i128)>=Vec::new();
         // 第一次求购也要看家人的报告，不能等自己挂过单才计全户日需。
@@ -432,7 +433,8 @@ impl Game{
         for s in &v.here{
             let row=s.row;
             // 只有记着求购才会从堆中备料。新见求购会重建本人的投影，再核取量。
-            if s.available<=0 || !orders&&c.items[&row.product].supply[&v.body.species].is_empty(){continue;}
+            if s.available<=0 || !orders&&c.items[&row.product].supply[&v.body.species].is_empty()&&
+                !(c.usage.home.fuels.contains_key(&row.product)&&a.recall.wants.iter().any(|&(g,_)|g==c.products.id[&row.product])){continue;}
             let mut qty=match self.limit_at(c,id,row,s.available,||(v.motion,mass())){Ok(n)=>n,Err(e) if crate::ledger::precondition(e)=>continue,Err(e)=>return Err(e)};
             if row.vessel&&!a.recall.orders.is_empty(){
                 qty=qty.min(vessel::free(&v,&c.items,&a.recall,&c.products,&c.parameters,&row.product));
@@ -608,6 +610,11 @@ impl Game{
                         return Ok(());
                     }
                     agreements::Step::Go(action,time)=>{
+                        if let Action::Walk{place,..}=&action{
+                            if let Some(Plan::Start(pick,dt))=belief.pack_tool(c,place){
+                                if self.begin(c,id,pick,self.minute+dt).is_ok(){return Ok(());}
+                            }
+                        }
                         if self.begin(c,id,action,self.minute+time).is_ok(){return Ok(());}
                     }
                 }
@@ -649,6 +656,10 @@ impl Game{
                     belief.evaluate(&mut intent).ok_or(UNKNOWN)?
                 }
             };
+            // 出门前只拿目的地确能用的作业工具，取件仍需逐笔过账。
+            let plan=if let Plan::Start(Action::Walk{place,..},_)=&plan{
+                belief.pack_tool(c,place).unwrap_or(plan)
+            }else{plan};
             // errand 开工被拒时，原版接着安顿器具或等下一个需要、集日等唤醒点。
             // 不把未通过的尝试挂成活动，也不在本刻重试。
             let mut declined=None;

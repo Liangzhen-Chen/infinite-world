@@ -120,7 +120,11 @@ impl Belief<'_>{
         missing.dedup();
         for g in missing{
             let name=self.products.name(g);
-            if self.usage.home.fuels.contains_key(name)&&self.heap(g){continue;}
+            // 非当场必需的换装和生火集中在集期询价，闭集不反复占用家人手里的口粮钱。
+            let fuel=self.usage.home.fuels.contains_key(name);
+            if fuel&&self.heap(g){continue;}
+            if (fuel||self.usage.rules.get(name).is_some_and(|r|r.into.is_empty()))&&
+                (self.hours.1.is_none()||!self.recall.wants.iter().any(|&(k,_)|k==g)){continue;}
             let count=self.wants(g)+materials.iter().filter(|(k,_)|*k==g).map(|(_,q)|*q).sum::<i128>();
             let qty=count-self.stock(g)-self.sought(g);
             if qty<=0||intent.listings.iter().any(|(_,s)|s.want==name){continue;}

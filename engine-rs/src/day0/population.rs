@@ -147,7 +147,7 @@ impl World<'_>{
         }
         growth["people"]=json!(profiles);
         let g:Growth=serde_json::from_value(growth.clone()).unwrap();
-        growth["people"].as_array_mut().unwrap().truncate(people.len()+outsiders.len());
+        growth["people"].as_array_mut().unwrap().truncate(people.len());
         let mut book=Accounts::public(self,geo,c);
         let mut usage=c.usage.clone();
         usage["stems"][avatar]=json!(self.stem(avatar));
@@ -299,7 +299,7 @@ impl World<'_>{
                 let i=people.len()+outsiders.keys().position(|key|key==id).unwrap();
                 let (body,_,_)=self.anatomy(id,p,&g,i,&profiles[i],&motion[sp]);
                 usage["stems"][id]=json!(self.stem(id));
-                visitors[id]=json!({"route":k,"place":gate,"pos":land(self.seed,id,self.at,&geo.places[gate]),"body":body,
+                visitors[id]=json!({"profile":profiles[i],"route":k,"place":gate,"pos":land(self.seed,id,self.at,&geo.places[gate]),"body":body,
                     "market":market,"known":[gate,dest,market],"wants":[],"memory":{},"buffer":self.buffer(p),"since":self.at});
             }
         }

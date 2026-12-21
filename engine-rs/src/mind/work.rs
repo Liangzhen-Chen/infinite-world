@@ -389,6 +389,20 @@ impl<'a> Belief<'a>{
         self.view.lots.iter().filter(|(_,l)|l.place.is_none()&&l.resource==name).map(|(_,l)|l.qty).sum()
     }
 
+    pub(super) fn pack_tool(&self,c:&County,place:&str)->Option<Plan>{
+        if self.residence!=Some(self.view.site){return None;}
+        let rows=c.sources.get(place)?;
+        for &(key,l) in &self.view.lots{
+            if l.place.is_none()||l.instance.is_none()||!l.spendable{continue;}
+            let Some(rule)=self.usage.rules.get(&l.resource) else{continue};
+            if !rule.methods.iter().any(|m|rows.iter().any(|src|c.parameters.methods[m].kinds.contains(&src.kind))){continue;}
+            if self.view.lots.iter().any(|(_,p)|p.place.is_none()&&p.resource==l.resource)
+                ||self.picking.iter().any(|&(o,k,_)|o==l.owner&&k==key)||self.unslowed(&l.resource,1)<1{continue;}
+            return Some(Plan::Start(Action::Stow{direction:Direction::Pick,owner:l.owner.clone(),key:key.clone(),qty:1,to:None},self.minutes()));
+        }
+        None
+    }
+
     pub(super) fn replenish(&self)->Option<Plan>{
         let v=&self.view;
         for &(key,l) in &v.lots{
@@ -671,7 +685,12 @@ impl<'a> Belief<'a>{
         let journey=self.market_only.as_ref().or_else(||self.trips.iter().find(|t|t.site==market));
         let buy=||{
             if !self.has_money(){return None;}
-            let missing=!felt&&open&&self.recall.wants.iter().chain(self.kin.iter().flat_map(|k|&k.wants)).any(|(g,_)|self.lacks(*g)>0&&!(self.usage.home.fuels.contains_key(self.products.name(*g))&&self.heap(*g)));
+            let missing=!felt&&open&&self.recall.wants.iter().chain(self.kin.iter().flat_map(|k|&k.wants)).any(|&(g,_)|{
+                let name=self.products.name(g);
+                if self.usage.home.fuels.contains_key(name)&&self.heap(g){return false;}
+                if self.usage.rules.get(name).is_some_and(|r|r.into.is_empty())&&!self.recall.wants.iter().any(|&(k,_)|k==g){return false;}
+                self.lacks(g)>0
+            });
             if !missing&&(shopping.is_empty()||!open&&!supply){return None;}
             self.depart(journey?,shopping)
         };

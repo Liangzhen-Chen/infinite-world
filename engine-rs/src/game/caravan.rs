@@ -5,12 +5,12 @@ use crate::{ledger::Source,trade::Listing};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
-struct Member{id:String}
+pub(crate) struct Member{pub(crate) id:String}
 #[derive(Deserialize)]
 #[serde(rename_all="camelCase")]
 pub(crate) struct Route{
-    node:String,gate:String,currency:String,journey_days:i64,
-    warehouse:Table<i64>,equipment:Table<i64>,party:Vec<Member>,
+    node:String,gate:String,currency:String,pub(crate) journey_days:i64,
+    warehouse:Table<i64>,equipment:Table<i64>,pub(crate) party:Vec<Member>,
     supply:Table<[i64;2]>,demand:Table<[i64;2]>,
 }
 impl Route{
@@ -43,7 +43,7 @@ impl County{
 #[derive(Clone,Serialize,Deserialize)]
 pub(super) struct Visit{
     first:i64,entered:i64,departed:Option<i64>,
-    trips:i64,imports:Table<i64>,exports:Table<i64>,
+    hired:bool,trips:i64,imports:Table<i64>,exports:Table<i64>,
 }
 impl Actor{
     pub(crate) fn first_arrival(&self)->Option<i64>{self.visit.as_ref().map(|v|v.first)}
@@ -100,7 +100,7 @@ impl Game{
                 if self.minute<r.arrival(c,c.at){continue;}
                 let mut a=Self::from_entry(c,t);
                 a.compile(c)?;
-                a.visit=Some(Visit{first:self.minute,entered:self.minute,departed:None,trips:0,imports:Table::new(),exports:Table::new()});
+                a.visit=Some(Visit{first:self.minute,entered:self.minute,departed:None,hired:false,trips:0,imports:Table::new(),exports:Table::new()});
                 self.actors.append(id.clone(),a);
                 self.names=self.actors.ids().map(|i|self.actors.name(i).to_owned()).collect();
             }
@@ -110,6 +110,7 @@ impl Game{
             let v=a.visit.as_mut().unwrap();
             v.entered=self.minute;
             v.trips+=1;
+            v.hired=false;
             v.departed=None;
             self.border(c,id,r,true)?;
             self.occupants.entry(r.gate.clone()).or_default().insert(id.clone());
@@ -117,6 +118,30 @@ impl Game{
         }
         // 只有实际调度过境才要求到齐，独立推进作物不触发过境。读档另核完整名册。
         if c.visitors.keys().filter(|id|self.actors.find(id).is_some()).count()!=c.expected_visitors(self.minute){return Err(UNKNOWN);}
+        Ok(())
+    }
+
+    // 同一趟货只招一次工。雇价由外埠回售价扣最小币单位，现钱全额托管，
+    // 招约期和履行期各占剩余集时的一半，最迟散集退场前结清。
+    fn hire_porter(&mut self,c:&County,id:&str,r:&Route,close:i64)->Result<(),Refusal>{
+        let span=(close-self.minute)/2;
+        if span<=0||self.actors[id].visit.as_ref().unwrap().hired{return Ok(());}
+        let sources=self.commission_sources(c,&self.perceive(c,id));
+        for (point,items) in sources{
+            if &point==self.actors[id].site(){continue;}
+            for item in items{
+                let Some(&[price,qty])=r.demand.get(&item) else{continue};
+                if price<=1||!self.can_receive_share(c,id,&item,qty){continue;}
+                let Some(key)=self.payment(id,&r.currency,price-1) else{continue};
+                let mut s=Selection::default();
+                s.targets.extend([("source".into(),point.clone()),("want".into(),item)]);
+                s.numbers.extend([("qty".into(),qty),("reward".into(),price-1),("minutes".into(),span),("duration".into(),span)]);
+                s.lot=Some((id.into(),key));
+                self.mutate_obligation(c,id,"obligation.post",&s)?;
+                self.actors.get_mut(id).unwrap().visit.as_mut().unwrap().hired=true;
+                return Ok(());
+            }
+        }
         Ok(())
     }
 
@@ -166,8 +191,10 @@ impl Game{
                 s.targets.insert("offer".into(),key);
                 let _=self.trade(c,id,"offer.accept",&s);
             }
+            self.hire_porter(c,id,r,close)?;
             let mut offers=vec![];
             for (k,l) in self.ledger.held(id){
+                if !l.spendable{continue;}
                 if let Some(&[price,n])=r.supply.get(&l.resource){
                     if l.qty>=i128::from(n+r.equipment.get(&l.resource).copied().unwrap_or(0)){
                         offers.push((false,Listing::new(k,&r.currency,n,price+1)));
@@ -185,6 +212,37 @@ impl Game{
         let next=if now<open{open}else{close};
         self.wake(id,alarm.map_or(next,|dt|next.min(now+dt.max(1))));
         Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn caravan_audit(&self,c:&County)->(i64,i64){
+        let mut entries=0;
+        let mut exits=0;
+        for (id,t) in &c.visitors{
+            let r=&c.routes[t.route.unwrap()];
+            let first=r.arrival(c,c.at);
+            if self.minute<first{assert!(self.actors.find(id).is_none());continue;}
+            let a=&self.actors[id];
+            let v=a.visit.as_ref().unwrap();
+            assert!(!a.lost,"traveller died {id}");
+            entries+=v.trips;
+            exits+=v.trips-i64::from(v.departed.is_none());
+            if let Some(out)=v.departed{
+                assert!(out-v.entered<c.day&&self.minute<r.arrival(c,out),"delayed {id}");
+            }else{
+                assert!(self.minute-v.entered<c.day,"stranded {id} at {}",a.site());
+                assert!(a.activity.is_some()||a.wake.is_some());
+            }
+        }
+        (entries,exits)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn external_price(&self,c:&County,id:&str,good:&str,selling:bool,qty:i64,cash:i64){
+        let r=&c.routes[c.visitors[id].route.unwrap()];
+        let &[p,q]=if selling{&r.supply[good]}else{&r.demand[good]};
+        let margin=i128::from(cash)*i128::from(q)-i128::from(p)*i128::from(qty);
+        assert!(if selling{margin>0}else{margin<0},"{id} {good} {qty} for {cash}");
     }
 
     pub(super) fn verify_routes(&self,c:&County)->Result<(),String>{

@@ -97,6 +97,7 @@ fn awake_boundaries_and_suppression(){
     let family=text(&w.table("status")[status]["family"]).to_owned();
     g.begin(&c,id,Action::Sleep,g.minute+c.parameters.tick).unwrap();
     assert!(!g.actors()[id].able(&c));
+    assert_eq!(g.actors()[id].incapacity(&c),Some("why_asleep"));
     let asleep=g.menu(&c,opening,Some(id));
     for (key,pick,action,dt) in &jobs{
         assert_eq!(asleep.causes.get(*key),Some(&"E-ACT-CAPACITY"));

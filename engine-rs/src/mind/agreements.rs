@@ -138,7 +138,7 @@ impl Game{
             let dt=b.next_need().unwrap_or(due-v.minute).min(due-v.minute);
             return (v.site==r.place&&dt>0&&b.affords(dt)).then(||Step::Meet(v.minute+dt));
         }
-        if b.recall.job.is_some(){return None;}
+        if b.recall.job.is_some()||c.visitors.contains_key(id){return None;}
         if b.recall.market!=Some(b.location)&&v.body.needs.iter().enumerate().any(|(i,n)|
             n.severity>0&&n.severity>=n.feel.unwrap_or(0)&&b.relief(i,n,b.left(n)).is_some()){return None;}
         for r in self.known_agreements(id).filter(|r|r.status=="open"){

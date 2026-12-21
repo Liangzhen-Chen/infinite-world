@@ -87,6 +87,8 @@ try{
   const routes=JSON.parse(readFileSync(new URL('../../world/rules/tables/economy/ledger.json',import.meta.url))).rows
     .find(row=>row.key==='externalMarkets').value;
   const locals=[...Object.keys(c.residents),before.self.subject];
+  const manifestIds=[...locals,...routes.flatMap(r=>r.party.map(p=>p.id))];
+  assert.equal(new Set(manifestIds).size,manifestIds.length);
   const visitors=[];
   for(const route of routes){
     const first=Math.ceil((Math.floor(c.at/c.day)+route.journeyDays)/market.periodDays)*market.periodDays*c.day;

@@ -257,7 +257,12 @@ impl County {
     }
 
     pub fn take(day: &mut Day0) -> Result<Self, Box<dyn std::error::Error>> {
-        let mut c: Self = serde_json::from_value(day.initial.county.take())?;
+        let mut county=day.initial.county.take();
+        // 公开的开局生长名册只含在籍居民。入境模板与居民共用生长计算，编号接在居民之后。
+        let visiting:Vec<_>=county["visitors"].as_object_mut().ok_or("visitor templates")?.values_mut()
+            .map(|t|t["profile"].take()).collect();
+        county["growth"]["people"].as_array_mut().ok_or("growth profiles")?.extend(visiting);
+        let mut c: Self = serde_json::from_value(county)?;
         c.seed = day.manifest.seed;
         // 与 graphOf 一致，地理表里还未落入地点树的端点不能作中转站。
         c.parameters.roads.retain(|e|day.place_rows.contains(&e.from)&&day.place_rows.contains(&e.to));

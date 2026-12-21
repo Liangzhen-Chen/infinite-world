@@ -13,21 +13,21 @@ impl Session {
             ||point.events.iter().any(|e|e["kind"]!="event"||e["ok"]!=false
                 ||e["seq"].as_u64().is_none_or(|seq|seq>n as u64)
                 ||e.get("actor").is_some_and(|id|id.as_str().is_none_or(|name|point.actors().find(name).is_none())))
-            ||point.offers().len() as u64>point.offer_seq()||point.offer_seq()>=(1u64<<53){eprintln!("checkpoint {}",line!());return Err(CORRUPT);}
+            ||point.offers().len() as u64>point.offer_seq()||point.offer_seq()>=(1u64<<53){return Err(CORRUPT);}
         if let Some(note)=&point.halt{
             let last=point.events.last().ok_or(CORRUPT)?;
             if last["halt"]!=true||last["seq"]!=n
                 ||note["advancedMinutes"].as_i64().is_none_or(|t|t<0||t>now-c.at)
-                ||note["cause"].as_str().is_none_or(str::is_empty){eprintln!("checkpoint {}",line!());return Err(CORRUPT);}
+                ||note["cause"].as_str().is_none_or(str::is_empty){return Err(CORRUPT);}
         }
         for input in &point.inputs{
             if input["step"].as_i64().is_some_and(|m|(1..=c.day).contains(&m))
                 &&input.as_object().is_some_and(|o|o.len()==1)&&!point.actors().is_empty(){continue;}
             if input["payload"]!="act"||input.get("save").is_some()||input.get("saveSlot").is_some()
-                ||!valid(&self.d.wire,"wire-up-menu-v1",input){eprintln!("checkpoint {}",line!());return Err(CORRUPT);}
+                ||!valid(&self.d.wire,"wire-up-menu-v1",input){return Err(CORRUPT);}
         }
         if point.actors().is_empty(){
-            point.verify_invariants(c).map_err(|e|{eprintln!("checkpoint {} {e}",line!());CORRUPT})?;
+            point.verify_invariants(c).map_err(|_|CORRUPT)?;
             let mut empty=Game::new(c);
             empty.inputs=point.inputs;
             empty.events=point.events;
@@ -43,28 +43,28 @@ impl Session {
         if let Some(t)=birth{
             created=t.created.clone();
             created[&t.subject]["props"]["pos"]=json!(t.spot);
-            if point.seats.len()!=1||!point.seats.contains(&t.subject){eprintln!("checkpoint {}",line!());return Err(CORRUPT);}
+            if point.seats.len()!=1||!point.seats.contains(&t.subject){return Err(CORRUPT);}
         }
         if point.created!=created||point.seats.is_empty()||point.seats.iter().any(|id|point.actors().find(id).is_none())
             ||point.actors().ids().count()!=c.residents.len()+usize::from(birth.is_some())+c.expected_visitors(now)
-            ||c.residents.keys().any(|id|point.actors().find(id).is_none()){eprintln!("checkpoint {}",line!());return Err(CORRUPT);}
+            ||c.residents.keys().any(|id|point.actors().find(id).is_none()){return Err(CORRUPT);}
         if !c.abandoned.is_subset(&point.abandoned)||point.abandoned.difference(&c.abandoned).any(|holder|{
             !holder.rsplit_once('@').is_some_and(|(id,t)|point.actors().find(id).is_some()&&
                 t.parse::<i64>().is_ok_and(|at|(c.at..=now).contains(&at)))
-        }){eprintln!("checkpoint {}",line!());return Err(CORRUPT);}
-        point.restore_indexes(c).map_err(|e|{eprintln!("checkpoint {} {e}",line!());CORRUPT})?;
-        if point.ledger().issued().iter().any(|(id,n)|point.actors().find(id).is_none()||*n>=(1u64<<53)){eprintln!("checkpoint {}",line!());return Err(CORRUPT);}
+        }){return Err(CORRUPT);}
+        point.restore_indexes(c).map_err(|_|CORRUPT)?;
+        if point.ledger().issued().iter().any(|(id,n)|point.actors().find(id).is_none()||*n>=(1u64<<53)){return Err(CORRUPT);}
         let mut pieces=std::collections::BTreeSet::new();
         for lot in point.ledger().goods().values().flat_map(|row|row.values()){
             if let Some(instance)=&lot.instance{
-                if !pieces.insert(instance)||lot.loose||lot.qty!=1{eprintln!("checkpoint {}",line!());return Err(CORRUPT);}
-                if c.usage.aged.contains_key(instance)&&lot.wear.is_none(){eprintln!("checkpoint {}",line!());return Err(CORRUPT);}
+                if !pieces.insert(instance)||lot.loose||lot.qty!=1{return Err(CORRUPT);}
+                if c.usage.aged.contains_key(instance)&&lot.wear.is_none(){return Err(CORRUPT);}
             }
             if let Some((n,d))=lot.wear{
-                let Some(piece)=&lot.instance else{eprintln!("checkpoint {}",line!());return Err(CORRUPT)};
+                let Some(piece)=&lot.instance else{return Err(CORRUPT)};
                 let rule=c.usage.rules.get(&lot.resource).ok_or(CORRUPT)?;
                 let initial=c.usage.aged.get(piece).map_or(c.scale,|x|x.0);
-                if n<=0||n>initial||(initial-n)%rule.per!=0||d<0||d>now/c.day{eprintln!("checkpoint {}",line!());return Err(CORRUPT);}
+                if n<=0||n>initial||(initial-n)%rule.per!=0||d<0||d>now/c.day{return Err(CORRUPT);}
             }
         }
         let site_count=c.geo.names.len();
@@ -75,7 +75,7 @@ impl Session {
             let b=&a.body;
             let resident=c.residents.get(id).or_else(||c.visitors.get(id));
             let initial=resident.map(|r|&r.body).or_else(||birth.filter(|t|t.subject==id).map(|t|&t.body)).ok_or(CORRUPT)?;
-            if b.profile!=initial.profile{eprintln!("checkpoint {}",line!());return Err(CORRUPT);}
+            if b.profile!=initial.profile{return Err(CORRUPT);}
             let mut aged=initial.starting_body();
             c.growth.apply(&mut aged,a.settled,None,c.scale);
             let initial=&aged;
@@ -86,7 +86,7 @@ impl Session {
                 ||a.autonomous.is_some()&&a.autonomous!=resident.map(|r|r.since)
                 ||a.reshape.is_some()&&!a.lost
                 ||a.recall.haggle.iter().any(|h|h.site.0>=site_count||h.minute>now||h.cost<=0||h.qty<=0
-                    ||!c.items.contains_key(&h.offered)||!c.items.contains_key(&h.wanted)){eprintln!("checkpoint {}",line!());return Err(CORRUPT);}
+                    ||!c.items.contains_key(&h.offered)||!c.items.contains_key(&h.wanted)){return Err(CORRUPT);}
             if c.geo.by_name.get(a.site())!=Some(&a.location())||a.home.as_ref().is_some_and(|k|!c.places.contains_key(k))
                 ||a.settled<c.at||a.settled>now||a.alarm_time().is_some()&&a.activity().is_some()
                 ||a.alarm_time().is_some()&&(a.lost||a.autonomous.is_none())
@@ -118,23 +118,23 @@ impl Session {
                 ||b.capacity!=initial.capacity||b.stomach!=initial.stomach||!b.opening_factors.is_empty()
                 ||b.meals.iter().any(|m|!c.parameters.emptying.knows(&m.matter)||m.liters<=0||m.liters>b.stomach||m.at<c.at||m.at>now)
                 ||!c.learning.valid_skills(b)
-                ||b.needs.len()!=initial.needs.len(){eprintln!("checkpoint {}",line!());return Err(CORRUPT);}
+                ||b.needs.len()!=initial.needs.len(){return Err(CORRUPT);}
             for (need,base) in b.needs.iter().zip(&initial.needs){
                 let mut expected=base.clone();
                 expected.severity=need.severity;
-                if *need!=expected||!(0..=UNIT).contains(&need.severity){eprintln!("checkpoint {}",line!());return Err(CORRUPT);}
+                if *need!=expected||!(0..=UNIT).contains(&need.severity){return Err(CORRUPT);}
             }
             if let Some((start,values))=&a.anchor{
                 if *start<c.at||*start>=a.settled||a.lost||values.len()!=b.needs.len()||
-                    values.iter().any(|s|!(0..=UNIT).contains(s))||a.body_at(c,a.settled).needs!=b.needs{eprintln!("checkpoint {}",line!());return Err(CORRUPT);}
+                    values.iter().any(|s|!(0..=UNIT).contains(s))||a.body_at(c,a.settled).needs!=b.needs{return Err(CORRUPT);}
             }
             if let Some(x)=a.activity(){
-                if x.started>now||x.started<c.at||x.due<=x.started||x.due>=(1i64<<53){eprintln!("checkpoint {}",line!());return Err(CORRUPT);}
+                if x.started>now||x.started<c.at||x.due<=x.started||x.due>=(1i64<<53){return Err(CORRUPT);}
                 if !x.extra.is_empty(){
-                    let Action::Stow{direction:crate::data::Direction::Put,owner,key,..}=&x.action else{eprintln!("checkpoint {}",line!());return Err(CORRUPT)};
+                    let Action::Stow{direction:crate::data::Direction::Put,owner,key,..}=&x.action else{return Err(CORRUPT)};
                     let mut keys=std::collections::BTreeSet::from([key]);
                     if owner!=id||x.due-x.started!=(1+x.extra.len() as i64)*c.parameters.stow_minutes||
-                        x.extra.iter().any(|(k,n)|*n<=0||!keys.insert(k)){eprintln!("checkpoint {}",line!());return Err(CORRUPT);}
+                        x.extra.iter().any(|(k,n)|*n<=0||!keys.insert(k)){return Err(CORRUPT);}
                 }
                 let legal=match &x.action{
                     Action::Await=>false,
@@ -149,13 +149,13 @@ impl Session {
                         Source::Field(owner,k)=>point.directly_available(c,id,owner,k,resource)
                     }
                 };
-                if !legal{eprintln!("checkpoint {}",line!());return Err(CORRUPT);}
+                if !legal{return Err(CORRUPT);}
             }
             if let Some(at)=a.alarm_time().or_else(||a.activity().as_ref().map(|x|x.due)){
-                if at<c.at||at>=(1i64<<53){eprintln!("checkpoint {}",line!());return Err(CORRUPT);}
+                if at<c.at||at>=(1i64<<53){return Err(CORRUPT);}
             }
         }
-        point.verify_invariants(c).map_err(|e|{eprintln!("checkpoint {} {e}",line!());CORRUPT})?;
+        point.verify_invariants(c).map_err(|_|CORRUPT)?;
         Ok(point)
     }
 }
@@ -165,6 +165,50 @@ impl Session {
 mod tests{
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn arrivals_and_departures_are_real_accounts(){
+        let day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+        let mut s=Session::open(day,std::env::temp_dir().join(format!("border-{}",std::process::id()))).unwrap();
+        let row=&s.d.initial.opening[0];
+        let start=json!({"payload":"act","act":row["act"],"slots":{"place":0,"lodge":row["cascade"]["lodge"]["allow"][0][0],"origin":0,"species":0}});
+        assert_eq!(s.game.act(&s.data,&s.d.initial.opening,&start)["result"],"ok");
+        let c=&s.data;
+        let first=c.parameters.market.hours(c.at,c.day).0;
+        let opening=s.game.ledger().opening_totals(c).unwrap();
+        let id=c.visitors.keys().next().unwrap();
+        let home=c.residents.keys().next().unwrap();
+        let mut matched=0;
+        for date in 1..=first/c.day+1{
+            assert_eq!(s.game.step(c,c.day)["result"],"ok");
+            if date==1{assert!(c.visitors.keys().all(|id|s.game.actors().find(id).is_none()));}
+            if date<first/c.day{continue;}
+            let pack=s.encode(&s.game,0).unwrap();
+            let live=s.restore(&pack).unwrap();
+            assert_eq!(s.encode(&live,0).unwrap(),pack);
+            live.verify_invariants(c).unwrap();
+            assert_eq!(live.ledger().opening_totals(c).unwrap(),opening);
+            let gone=date>first/c.day;
+            assert_eq!(live.actors()[id].outside(),gone);
+            assert_eq!(live.ledger().held(id).next().is_none(),gone);
+            assert_eq!(live.occupants().values().any(|group|group.contains(id)),!gone);
+            let state=serde_json::to_value(&live).unwrap();
+            for fault in 0..5{
+                let mut bad=state.clone();
+                let actors=bad["actors"].as_object_mut().unwrap();
+                match fault{
+                    0=>{actors.remove(id);},
+                    1=>{actors.insert("unknown".into(),actors[id].clone());},
+                    2=>{actors.insert(home.clone(),actors[id].clone());},
+                    3=>{actors.get_mut(id).unwrap()["visit"]["imports"]=json!({});},
+                    _=>{actors.get_mut(id).unwrap()["visit"]["first"]=json!(c.at);},
+                }
+                assert!(s.checked_state(serde_json::from_value(bad).unwrap()).is_err(),"accepted fault {fault}");
+            }
+            matched+=1;
+        }
+        assert_eq!(matched,2);
+    }
 
     #[test]
     fn interrupted_save_uses_last_halt_and_rejects_tampered_balances(){
