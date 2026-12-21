@@ -2,6 +2,22 @@ use crate::{body::{Body,UNIT,ratio},data::{County,Parameters},game::{Game,Actor}
 use serde::Serialize;
 
 impl crate::view::SubjectiveView<'_>{
+    // 求购、留用、碎裂记缺和补足销账都按同一个知情范围清点。
+    pub(crate) fn inventory(&self,c:&County,kin:&[std::borrow::Cow<'_,Kin>],mut add:impl FnMut(Good,i128)){
+        for (_,l) in &self.lots{
+            if let Some(g)=l.good{add(g,l.qty);}
+        }
+        for (_,o) in &self.recalled{
+            if o.goods_seen.fresh(&c.parameters,self.minute){
+                for l in o.stored.iter().filter(|l|l.spendable){
+                    if let Some(&g)=c.products.id.get(&l.resource){add(g,l.balance);}
+                }
+            }
+            for &(g,q) in &o.household{add(g,q);}
+        }
+        for k in kin{for &(g,q) in &k.carried{add(g,q);}}
+    }
+
     // knownSupplies 先按地点展开 tapsKnown，再用非空 homeKnown 整处覆盖。
     // 有针对某需要的亲身尝试时，调用者仍优先读该条记录。
     pub(crate) fn home_supply<'a>(&'a self,items:&crate::body::Table<crate::data::Item>,
@@ -163,16 +179,19 @@ impl Body{
 }
 impl Actor{
     pub fn sweep(&mut self,p:&Parameters,now:i64){
+        self.expire_memories(p,now);
+        self.recall.haggle.clear();
+        self.recall.stall.clear();
+        for e in &mut self.trials{e.stuck=None;}
+    }
+    pub(crate) fn expire_memories(&mut self,p:&Parameters,now:i64){
         self.observations.retain(|o|Trace{minute:o.minute,repeats:o.encounters}.fresh(p,now));
         self.trials.retain(|e|e.seen.fresh(p,now));
         self.recall.stock.retain(|e|e.time.fresh(p,now));
         self.recall.markets.retain(|e|e.time.fresh(p,now));
         self.recall.kin.retain(|e|e.seen.fresh(p,now));
         self.recall.deals.retain(|e|now-e.minute<p.history&&now-e.minute<=p.stability);
-        self.recall.haggle.clear();
-        self.recall.stall.clear();
         self.recall.orders.retain(|(_,_,t)|t.fresh(p,now));
-        for e in &mut self.trials{e.stuck=None;}
         if let Some(book)=self.memory.as_object_mut(){
             book.retain(|_,facts|{
                 let Some(rows)=facts.as_object_mut() else{return false;};
@@ -289,8 +308,8 @@ impl Game{
         };
         for o in self.standing(c,id,c.geo.name(site)){
             let pair=o.goods();
-            if pair.gives_money{sum(&mut tally.bids,pair.want,o.want_qty);}
-            if pair.wants_money{sum(&mut tally.asks,pair.give,o.qty);}
+            if !pair.wants_money{sum(&mut tally.bids,pair.want,o.want_qty);}
+            if !pair.gives_money{sum(&mut tally.asks,pair.give,o.qty);}
         }
         let r=self.recall_at_mut(i);
         if tally==Tally::default()&&!r.markets.iter().any(|m|m.key==site&&m.value!=tally&&m.time.fresh(&c.parameters,now)){return;}
@@ -359,6 +378,7 @@ impl Game{
     pub fn welcome(&mut self,c:&County,id:&str){
         let a=self.actors().id(id);
         for b in self.housemates(a){
+            self.share_home_goods(a,b);
             self.tell(c,a,b);
             self.relay_kin(c,a,b);
             self.tell(c,b,a);

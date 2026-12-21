@@ -110,6 +110,24 @@ impl Game{
         self.observe_goods(c,id,arrived);
     }
 
+    // 到家碰面时，照 TALK.kin 转述刚看到的家户存货。只更正听者在同一住处记下的
+    // 公共部分，不延长其到访和个人存货的记忆，也不把别户或个人的存放批次带过去。
+    pub(crate) fn share_home_goods(&mut self,from:Person,to:Person){
+        let a=&self.actors[from];
+        let b=&self.actors[to];
+        let site=a.location();
+        if a.home.as_ref()!=Some(a.site())||a.home!=b.home||site!=b.location()||
+            a.body.household.is_empty()||a.body.household!=b.body.household{return;}
+        let Ok(i)=a.observations.binary_search_by_key(&site,|o|o.site) else{return;};
+        let seen=&a.observations[i];
+        if seen.minute!=self.minute{return;}
+        let Ok(j)=b.observations.binary_search_by_key(&site,|o|o.site) else{return;};
+        let old=&b.observations[j];
+        if old.minute>=seen.minute||old.household==seen.household{return;}
+        let reported=seen.household.clone();
+        self.actors[to].observations[j].household=reported;
+    }
+
     pub(crate) fn observe_goods(&mut self,c:&County,id:&str,arrived:bool){
         if self.actors[id].lost{return;}
         let i=self.actors.id(id);
@@ -145,6 +163,7 @@ impl Game{
             }
             Err(k)=>observations.insert(k,Observation{site,minute:self.minute,encounters:0,goods_seen:seen,stored,household})
         }
+        self.settle_wants(c,id);
     }
 
 }

@@ -15,6 +15,8 @@ import { fixedUnits8, fixedMultiply8, fixedDivide8, fixedToNumber8 } from '../..
 import { ruleValue } from '../load/registry.mjs';
 import { rxScopeOf, rulesViewOf, compileRuleRX } from '../load/rx-compile.mjs';
 import { minutesPerDay } from '../time_env/calendar.mjs';
+import { sweep } from '../social/knowing.mjs';
+import { settleWants } from '../item/wear.mjs';
 import { ratesOf, subjectFactOf, RATE_DIMS } from '../body/metabolism.mjs';
 import { asleepBy, terminated } from '../body/action-capacity.mjs';
 import { die } from '../body/death.mjs';
@@ -437,13 +439,23 @@ export function reviveNeeds(engine, state, id, tx, at) {
  */
 export function needTick(engine, state, tx, boundaryMinute) {
   if (engine.needs.rows.length === 0) return;
+  const day = minutesPerDay(engine);
+  const newDay = boundaryMinute % day < Number(ruleValue(engine.docData, HEALTH.table, HEALTH.tickMinutes));
   for (const id of needSubjects(engine, state)) {
     if (terminated(engine, state, id).ok) continue;
+    if (newDay) dailyMemory(engine, state, id, boundaryMinute, tx);
     const minutes = boundaryMinute - settledAt(engine, state, id, boundaryMinute);
     const path = engine.P.needSettled(id);
     deleteMatch(engine, state, path.pattern, path.segs, tx);
     tickSubject(engine, state, tx, id, boundaryMinute, days8(engine, minutes));
   }
+}
+
+/** 日界只淘汰过期见闻。睡下翻篇的议价与扑空记录有自己的时机。
+ * @param {NeedEngine} engine @param {unknown} state @param {string} id @param {number} at @param {unknown} tx */
+export function dailyMemory(engine, state, id, at, tx) {
+  sweep(Object(engine), Object(state), id, at, tx);
+  settleWants(Object(engine), Object(state), id, tx);
 }
 
 /** 节拍钩子登记项（装配层收进 engine.cadenceHooks，handlerRef 与 state-owners systems.healthNeed.cadenceHook.handler 一致）。 */

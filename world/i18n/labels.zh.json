@@ -8,6 +8,9 @@
  "atlas_spill": {
   "label": "洒失"
  },
+ "atlas_net_qty": {
+  "label": "扣除洒失后净变化"
+ },
  "atlas_broken": {
   "label": "容器碎裂件数"
  },

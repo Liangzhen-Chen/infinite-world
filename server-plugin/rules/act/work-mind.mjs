@@ -23,7 +23,7 @@ import { activityOf } from '../../kernel/transaction.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { craftCost, fixedToolsAt, hasTool, inputGroups, outputRows, reachable } from '../item/craft.mjs';
 import { accountsOf, isHeapProduct, isPiece, isSpendable, lotSpot, parseAccount, physicalItemOf, vocabEntry, countNumber, minQty, qtyOf, readQty } from '../economy/ledger.mjs';
-import { byWorth, demandAt, goodsSpare, maySell, wantsOf } from '../economy/trade-mind.mjs';
+import { byWorth, demandAt, goodsSpare, maySell, stallsOf, wantsOf } from '../economy/trade-mind.mjs';
 import { householdOf, marketDay, ownedCount } from '../economy/surplus.mjs';
 import { governorOf, placesOf } from '../polity/govern.mjs';
 import { householdAccounts } from '../place/reach.mjs';
@@ -33,6 +33,7 @@ import { believedDraws, hereDrawn, homePlaceOf, knownPlaces, offersStanding, per
 import { clockMinute } from '../../kernel/scheduler.mjs';
 import { dim } from '../../kernel/dimensions.mjs';
 import { resourceOfItem } from '../social/outfit.mjs';
+import { needCourses } from '../status/need.mjs';
 import { skillValue } from '../skill/skill.mjs';
 import { walkMinutes } from '../travel/walk.mjs';
 import { unslowedPieces } from '../travel/trip.mjs';
@@ -338,6 +339,15 @@ function recipeFor(engine, state, id, resource) {
 /** 全部配方代号（代号序）。 @param {WorkEngine} engine @returns {string[]} */
 const allRecipes = (engine) => Object.keys(Object(Object(engine.registry.tables.get('recipe')).rows)).sort();
 
+/** 活单要交的货和可用配方的工具、原料。只看本人记着的单。 @param {WorkEngine} engine @param {Job | null} job @param {string} resource */
+export function jobUses(engine, job, resource) {
+  if (job === null) return false;
+  const want = physicalItemOf(engine, job.want.resource);
+  const item = physicalItemOf(engine, resource);
+  return resource === job.want.resource || (item !== null && allRecipes(engine).some((recipe) =>
+    outputRows(engine, recipe).some((o) => o.item === want) && inputGroups(engine, recipe).some((g) => g.some((o) => o.items.includes(item)))));
+}
+
 /** 本人此刻在这张配方所要技能上的读数；读不出即 null。 @param {WorkEngine} engine @param {object} state @param {string} id @param {string} recipe @returns {number | null} */
 function skillOf(engine, state, id, recipe) {
   const read = skillValue(engine, state, id, String(dim(engine, null, 'recipe', recipe, 'skill').value));
@@ -413,9 +423,6 @@ function shortOf(engine, state, id, resource, qty) {
   return qty - bulk > own ? qty - bulk : own;
 }
 
-/** 随身的这种货够不够交这么多（见 shortOf）。 @param {WorkEngine} engine @param {object} state @param {string} id @param {string} resource @param {bigint} qty */
-const stocked = (engine, state, id, resource, qty) => shortOf(engine, state, id, resource, qty) <= 0n;
-
 /**
  * 看过市集之后本人记着的未满足求购（见文件头）。不在市集上原样返回。
  * @param {WorkEngine} engine @param {object} state @param {string} id @param {string} market @param {number} at @param {ReadonlyArray<Course>} courses @param {Readonly<Record<string, string>>} before @returns {Record<string, string>}
@@ -428,19 +435,80 @@ export function ordersSeen(engine, state, id, market, at, courses, before) {
   if (marketDay(engine, at).open) {
     for (const resource of Object.keys(before)) if (!seen.has(resource) && goodsSpare(engine, state, id, resource, courses) > 0n) delete next[resource];
   }
-  for (const [resource, qty] of seen) if (canSupply(engine, state, id, resource)) next[resource] = String(qty);
+  for (const [resource, qty] of seen) if (canSupply(engine, state, id, resource) || goodsSpare(engine, state, id, resource, courses) > 0n) next[resource] = String(qty);
   return next;
 }
 
 /**
- * 为记着的求购备货的下一步（见文件头）；够了、做不了或背不动为 null。
- * @param {WorkEngine} engine @param {object} state @param {string} id @param {Readonly<Record<string, string>>} orders @returns {Array<Record<string, unknown>> | null}
+ * 只为本人愿意接、能按时交的第一张单估耗材。已有的替代品也留用，lacksOf 按库存扣减后才求购。
+ * @param {WorkEngine} engine @param {object} state @param {string} id @param {Readonly<Record<string,string>>} orders @param {ReadonlyArray<Course>} courses
  */
-export function supplyStep(engine, state, id, orders) {
+export function materialNeeds(engine, state, id, orders, courses) {
+  /** @type {Map<string,bigint>} */
+  const required = new Map();
   for (const resource of Object.keys(orders).sort()) {
-    if (stocked(engine, state, id, resource, readQty(orders[resource], `minds.orders.${resource}`))) continue;
+    const keep = wantsOf(engine, state, id, String(physicalItemOf(engine, resource)));
+    if (ownedCount(engine, state, id, resource) >= keep + readQty(orders[resource], resource)) continue;
+    const recipe = recipeFor(engine, state, id, resource);
+    if (recipe === null) continue;
+    // 旧行情只支持自己备货。求料前先核眼前这张单能不能做完、送回。
+    const at = clockMinute(engine, state);
+    const s = skillOf(engine, state, id, recipe);
+    if (s === null) continue;
+    const groups = inputGroups(engine, recipe);
+    const pool = reachable(engine, state, id);
+    const carried = pool.filter((a) => lotSpot(engine, state, a.account) === null);
+    const spot = workplace(engine, state, id, governorOf(engine, state, String(placeOf(engine, state, id)))?.org,
+      groups.filter((g) => g.every((x) => !x.consumed)), pool, carried);
     const goods = String(physicalItemOf(engine, resource));
-    if (unslowedPieces(engine, state, id, Number(dim(engine, null, 'item', goods, 'massKg').value), 1) < 1) continue;
+    if (spot === null) continue;
+    const have = countOf(carried, goods);
+    let batches = 0;
+    for (const o of offersStanding(engine, state, id, at)) {
+      if (o.want.resource !== resource || o.want.qty <= have) continue;
+      const run = production(engine, recipe, s, goods, o.want.qty - have);
+      if (run === null || run.minutes + spot.minutes * 2 >= o.expiresAtMinute - at) continue;
+      if (!maySell(engine, state, id, o, new Map([[resource, run.kept - o.want.qty]]), courses, at, run.minutes)) continue;
+      batches = run.batches;
+      break;
+    }
+    if (batches === 0) continue;
+    for (const group of groups.filter((g) => g.every((x) => x.consumed))) {
+      const options = group.flatMap((o) => o.items.map((item) => ({ item, qty: BigInt(o.qty) * BigInt(batches) })));
+      const first = options.find((o) => ownedCount(engine, state, id, resourceOfItem(engine, o.item)) >= o.qty)
+        ?? options.find((o) => isHeapProduct(engine, resourceOfItem(engine, o.item)));
+      if (first) required.set(first.item, (required.get(first.item) ?? 0n) + first.qty);
+    }
+    break;
+  }
+  return required;
+}
+
+/**
+ * 为记着的求购备货的下一步（见文件头）；够了、做不了或背不动为 null。
+ * @param {WorkEngine} engine @param {object} state @param {string} id @param {Readonly<Record<string, string>>} orders @param {ReadonlyArray<Course>} [courses] @returns {Array<Record<string, unknown>> | null}
+ */
+export function supplyStep(engine, state, id, orders, courses = needCourses(engine, state, id, clockMinute(engine, state))) {
+  for (const resource of Object.keys(orders).sort()) {
+    const short = shortOf(engine, state, id, resource, readQty(orders[resource], `minds.orders.${resource}`));
+    if (short <= 0n) continue;
+    const spare = goodsSpare(engine, state, id, resource, courses);
+    if (spare > 0n && stallsOf(engine, state, id, clockMinute(engine, state)).some((s) => Object.hasOwn(s, resource) && readQty(s[resource], resource) >= spare)) continue;
+    const goods = String(physicalItemOf(engine, resource));
+    const mass = Number(dim(engine, null, 'item', goods, 'massKg').value);
+    if (unslowedPieces(engine, state, id, mass, 1) < 1) continue;
+    // 取回卸下的非食用余货。家用口粮由 sellTrip 按全户储备另算，不抵采集量。
+    const lying = spare > 0n ? reachable(engine, state, id).filter((a) => !a.instanced && a.item === goods && lotSpot(engine, state, a.account) !== null) : [];
+    if (lying.length > 0) {
+      const picking = pickingInPlace(engine, state, id);
+      for (const a of lying) {
+        const rem = a.balance - (picking.get(a.account) ?? 0n);
+        if (rem <= 0n) continue;
+        const qty = unslowedPieces(engine, state, id, mass, countNumber(minQty(spare, minQty(rem, short))));
+        if (qty > 0) return [{ op: 'stow', actor: id, account: a.account, qty, direction: pickDirection(engine) },
+          { op: 'time', minutes: Number(Object(ruleValue(engine.docData, 'social', 'stow')).minutes) }];
+      }
+    }
     const recipe = recipeFor(engine, state, id, resource);
     const effects = recipe === null ? gatherStep(engine, state, id, resource, readQty(orders[resource], `minds.orders.${resource}`)) : batchStep(engine, state, id, recipe);
     if (effects !== null) return effects;

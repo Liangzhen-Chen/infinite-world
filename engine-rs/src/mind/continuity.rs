@@ -3,6 +3,63 @@ use super::*;
 use crate::day0::{Day0,rule};
 use serde_json::json;
 use std::{fs,path::Path};
+impl Game{
+    // 只用碎罐后存档的副本。收起随身的钱，从原料堆取一件，分别核实留用与可支付两条路径。
+    pub(crate) fn check_replacement_offer(mut self,c:&County,id:&str){
+        use crate::ledger::Leg;
+        let a=&self.actors()[id];
+        let (good,_)=a.recall.wants[0];
+        let product=c.products.name(good);
+        let market=c.geo.name(a.recall.market.unwrap()).to_owned();
+        let raw=c.sources.values().flatten().find(|x|!x.vessel&&c.items[&x.product].trade&&
+            c.items[&x.product].supply[&a.body.species].is_empty()&&self.ledger().reserves()[&x.unit][&x.stock]>0).unwrap();
+        let pay=c.products.id[&raw.product];
+        let mut moves:Vec<_>=self.ledger().held(id).filter(|(_,l)|l.place.is_none()&&l.good.is_some_and(|g|c.products.medium[g.0]))
+            .map(|(k,l)|Leg{from:Source::Lot(id.into(),k.clone()),resource:l.resource.clone(),qty:l.qty,to:Some((id.into(),Some(a.site().clone())))}).collect();
+        moves.push(Leg{from:Source::Field(raw.unit.clone(),raw.stock.clone()),resource:raw.product.clone(),qty:1,to:Some((id.into(),None))});
+        self.post(c,&moves).unwrap();
+        let a=&self.actors()[id];
+        let (dt,landing)=c.walk(a.site(),a.pos(),&market,self.minute,self.ledger().speed(c,id,&a.body)).unwrap();
+        let end=self.minute+dt.max(1);
+        self.begin(c,id,Action::Walk{place:market,landing},end).unwrap();
+        self.advance(c,end,Some(id)).unwrap();
+        let b=self.projected(c,id).unwrap();
+        assert_eq!(b.lacks(good),1);
+        let mut protected=work::Intent::default();
+        b.missing_goods(&mut protected,&[(pay,1)]);
+        assert!(!protected.listings.iter().any(|(_,s)|s.want==product));
+        let mut intent=work::Intent::default();
+        b.missing_goods(&mut intent,&[]);
+        self.reconcile_after(c,id,intent.listings,None,false).unwrap();
+        let offer=self.offers().values().find(|o|o.maker==id&&o.want==product).unwrap();
+        assert_eq!((&offer.give,offer.qty,offer.want_qty),(&raw.product,1,1));
+        let (key,until)=(offer.id.clone(),offer.expires);
+        let extra=i128::from((self.actors()[id].recall.buffer.unwrap()-1)/UNIT+1);
+        self.post(c,&[Leg{from:Source::Field(raw.unit.clone(),raw.stock.clone()),resource:raw.product.clone(),qty:extra,to:Some((id.into(),None))}]).unwrap();
+        let mut more=work::Intent::default();
+        self.projected(c,id).unwrap().missing_goods(&mut more,&[]);
+        assert!(more.listings.iter().any(|(_,s)|s.want==product&&s.qty>1));
+        self.reconcile_after(c,id,more.listings,Some(until),false).unwrap();
+        let renewed=&self.offers()[&key];
+        assert_eq!((renewed.qty,renewed.want_qty,renewed.expires),(1,1,until+1));
+        self.reconcile_after(c,id,protected.listings,None,false).unwrap();
+        assert!(self.offers().values().all(|o|o.maker!=id||o.want!=product));
+        let mut pending=work::Intent::default();
+        self.projected(c,id).unwrap().missing_goods(&mut pending,&[]);
+        let key=pending.listings.iter().find(|(_,s)|s.want==product).unwrap().1.from.clone();
+        let due=self.minute+c.parameters.stow_minutes;
+        self.begin(c,id,Action::Stow{direction:crate::data::Direction::Put,owner:id.into(),key,qty:1,to:None},due).unwrap();
+        self.reconcile_after(c,id,pending.listings,Some(due),false).unwrap();
+        assert!(!self.offers().values().any(|o|o.maker==id&&o.want==product));
+        self.advance(c,due,Some(id)).unwrap();
+        let mut free=work::Intent::default();
+        self.projected(c,id).unwrap().missing_goods(&mut free,&[]);
+        self.reconcile_after(c,id,free.listings,None,false).unwrap();
+        assert!(self.offers().values().any(|o|o.maker==id&&o.want==product));
+        self.verify_invariants(c).unwrap();
+        println!("RUST-BARTER {id} {} {product}",raw.product);
+    }
+}
 
 fn open()->(County,Game,Day0){
     let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
@@ -16,6 +73,106 @@ fn open()->(County,Game,Day0){
         "slots":{"place":0,"species":0,"origin":0,"lodge":lodge}}));
     assert_eq!(created["result"],"ok");
     (c,game,day)
+}
+
+#[test]
+fn first_market_cash_history_has_both_sides_and_no_barter_prices(){
+    use std::collections::BTreeMap;
+    let (c,mut g,_)=open();
+    let start=c.parameters.market.hours(g.minute,c.day).0;
+    let close=c.parameters.market.hours(start,c.day).1.unwrap();
+    g.advance(&c,start,None).unwrap();
+    let mut last=0;
+    while g.minute<close{
+        let mut offers:Vec<_>=g.offers().values().filter(|o|o.seq>last).collect();
+        offers.sort_by_key(|o|o.seq);
+        for o in offers{
+            last=o.seq;
+            assert_ne!(o.give,o.want);
+            assert!(o.qty>0&&o.want_qty>0);
+            println!("MARKET-OFFER {}",json!([g.minute,o.seq,o.maker,o.party,o.give,o.qty,o.want,o.want_qty,o.expires]));
+        }
+        let at=g.next_hearing().unwrap_or(close).min(*g.due().keys().next().unwrap()).min(close).max(g.minute+1);
+        g.advance(&c,at,None).unwrap();
+    }
+    let mut sides=BTreeMap::new();
+    for id in c.residents.keys(){
+        for d in g.actors()[id].recall.deals.iter().filter(|d|d.minute>=start){
+            assert!(c.items[&d.currency].medium&&!c.items[&d.item].medium);
+            let key=(d.minute,c.geo.name(d.site),&d.item,d.pieces,&d.currency,d.amount);
+            println!("MARKET-DEAL {}",json!([key,id,d.sold]));
+            *sides.entry(key).or_insert(0)+=if d.sold{1}else{-1};
+        }
+    }
+    assert!(!sides.is_empty());
+    assert!(sides.values().all(|n|*n==0));
+    g.verify_invariants(&c).unwrap();
+}
+
+#[test]
+fn unused_material_returns_home_with_no_weight_drift(){
+    use crate::ledger::Leg;
+    let (c,mut g,_)=open();
+    let id=c.residents.keys().find(|id|{
+        let a=&g.actors()[*id];
+        a.home.as_ref()==Some(a.site())&&!a.body.household.is_empty()&&a.activity().is_none()&&
+            g.ledger().carried(id).any(|l|c.items.get(&l.resource).is_some_and(|it|it.medium))
+    }).unwrap();
+    let house=g.actors()[id].body.household[0].clone();
+    let site=g.actors()[id].site().clone();
+    let species=&g.actors()[id].body.species;
+    let raw=c.sources.values().flatten().find(|r|!r.vessel&&c.items[&r.product].fits.is_empty()&&
+        c.items[&r.product].supply[species].is_empty()&&g.ledger().reserves()[&r.unit][&r.stock]>=3).unwrap();
+    let stock=|g:&Game|g.ledger().held(&house).filter(|(_,l)|l.resource==raw.product&&l.place.as_ref()==Some(&site))
+        .map(|(_,l)|l.qty).sum::<i128>();
+    let start=stock(&g);
+    let mass=g.ledger().mass(&c,id);
+    let coin=|g:&Game|g.ledger().carried(id).filter(|l|c.items.get(&l.resource).is_some_and(|it|it.medium)).map(|l|l.qty).sum::<i128>();
+    let money=coin(&g);
+    let total=g.ledger().opening_totals(&c).unwrap();
+    for n in 1..=3{
+        g.post(&c,&[Leg{from:Source::Field(raw.unit.clone(),raw.stock.clone()),resource:raw.product.clone(),qty:1,to:Some((id.clone(),None))}]).unwrap();
+        let loaded=g.ledger().mass(&c,id);
+        assert!(loaded>mass);
+        for stop in [true,false]{
+            let mut intent=work::Intent::default();
+            let Some(Plan::Start(action,dt))=g.projected(&c,id).unwrap().unload(&mut intent) else{panic!("no unload")};
+            let end=g.minute+dt;
+            g.begin_with(&c,id,action,end,intent.extra).unwrap();
+            assert_eq!(g.ledger().mass(&c,id),loaded);
+            if stop{
+                g.interrupt(&c,id).unwrap();
+                assert_eq!(g.ledger().mass(&c,id),loaded);
+            }else{
+                g.minute=end;
+                g.settle(&c,id).unwrap();
+            }
+        }
+        assert_eq!(stock(&g),start+n);
+        assert_eq!(coin(&g),money);
+        assert_eq!(g.ledger().mass(&c,id),mass);
+        assert_eq!(g.ledger().opening_totals(&c).unwrap(),total);
+        g.verify_invariants(&c).unwrap();
+    }
+}
+
+#[test]
+fn awake_controlled_actor_forgets_expired_observations_at_day_boundary(){
+    let (c,mut g,_)=open();
+    let id=&c.avatar;
+    let seen=g.actors()[id].observations.iter().find(|x|x.encounters==0).unwrap();
+    let site=seen.site;
+    let expiry=seen.minute+c.parameters.stability;
+    let end=(expiry/c.day+1)*c.day;
+    let remembers=|g:&Game|g.actors()[id].observations.iter().any(|o|o.site==site);
+    // 单独给日界钩子送入时刻，不让角色在这段时间里因缺水身亡或因睡眠刷新见闻。
+    g.minute=end-c.day;
+    g.daily_memory(&c);
+    assert!(remembers(&g));
+    g.minute=end;
+    g.daily_memory(&c);
+    assert!(!remembers(&g));
+    assert!(g.actors()[id].activity().is_none()&&!g.actors()[id].lost);
 }
 
 #[test]
@@ -251,6 +408,42 @@ fn local_quotes_are_visible_before_the_departure_memory_is_written(){
     let fact=g.actors()[&id].recall.markets.iter().find(|m|m.key==here).unwrap();
     assert_eq!(fact.time.minute,end);
     assert_eq!(fact.value.bids,[(c.products.id[want],1)]);
+}
+
+#[test]
+fn homecoming_reports_the_changed_house_stock_only(){
+    use crate::ledger::Leg;
+    let (c,mut g,_)=open();
+    let (listener,speaker,house,key,resource,good)=g.actors().ids().find_map(|i|{
+        let a=&g.actors()[i];
+        let house=a.body.household.first()?;
+        if a.home.as_ref()!=Some(a.site()){return None;}
+        let j=g.family_here(i).find(|&j|j!=i&&g.actors()[j].home==a.home&&g.actors()[j].body.household==a.body.household)?;
+        let (key,l)=g.ledger().held(house).find(|(_,l)|l.place.as_ref()==Some(a.site())&&l.loose&&l.spendable&&
+            l.qty>0&&!c.products.needs_vessel(&l.resource)&&c.items[&l.resource].fits.is_empty())?;
+        Some((i,j,house.clone(),key.clone(),l.resource.clone(),l.good?))
+    }).unwrap();
+    let id=g.actors().name(listener).to_owned();
+    let other=g.actors().name(speaker).to_owned();
+    let home=g.actors()[listener].location();
+    let remembered=|g:&Game|{
+        let o=g.actors()[listener].observations.iter().find(|o|o.site==home).unwrap();
+        (o.household.iter().filter(|(k,_)|*k==good).map(|(_,n)|*n).sum::<i128>(),
+            o.minute,o.encounters,o.goods_seen,o.stored.clone())
+    };
+    g.observe(&c,&id,true);
+    let mut expected=remembered(&g);
+    g.minute+=1;
+    g.post(&c,&[Leg{from:Source::Lot(house,key),resource,qty:1,to:Some((other.clone(),None))}]).unwrap();
+    g.observe(&c,&other,true);
+    g.exchange_news(&c,&other,&id);
+    assert!(remembered(&g)==expected,"成交不转述家货");
+    g.welcome(&c,&other);
+    expected.0-=1;
+    assert!(remembered(&g)==expected,"到家只更正家户货量，不改听者经历");
+    g.welcome(&c,&other);
+    assert!(remembered(&g)==expected);
+    g.verify_invariants(&c).unwrap();
 }
 
 #[test]

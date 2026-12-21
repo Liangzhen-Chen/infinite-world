@@ -1,12 +1,22 @@
 // 同一份 JS 真账。先按开工时负重封存工量，再过账另一批实货。
 import assert from 'node:assert/strict';
-import {PHASE,runTransaction} from '../../server-plugin/kernel/transaction.mjs';
+import {PHASE,runTransaction,startActivity} from '../../server-plugin/kernel/transaction.mjs';
 import {takeWriter,takeInterrupted} from '../../server-plugin/rules/place/resource-field.mjs';
-import {pickDirection} from '../../server-plugin/rules/act/work-mind.mjs';
+import {pickDirection,putDirection} from '../../server-plugin/rules/act/work-mind.mjs';
+import {stowWriter} from '../../server-plugin/rules/place/stow.mjs';
+import {placeSubject} from '../../server-plugin/rules/travel/position.mjs';
+import {lacksOf,reconcileBids} from '../../server-plugin/rules/economy/trade-mind.mjs';
+import {ownOffers} from '../../server-plugin/rules/economy/offers.mjs';
+import {needCourses} from '../../server-plugin/rules/status/need.mjs';
 import {accountsOf,lotSpot,takePairOfMaterial,postStockTake,stockTakeRule} from '../../server-plugin/rules/economy/ledger.mjs';
 import {unslowedPieces} from '../../server-plugin/rules/travel/trip.mjs';
 import {conservationCheck} from '../../server-plugin/rules/economy/ledger-check.mjs';
 import {c} from './browser.mjs';
+import {lotFor,post} from '../../server-plugin/rules/economy/ledger.mjs';
+import {ruleValue} from '../../server-plugin/rules/load/registry.mjs';
+import {ownedCount} from '../../server-plugin/rules/economy/surplus.mjs';
+import {seeGoods} from '../../server-plugin/rules/social/observer.mjs';
+import {settleWants} from '../../server-plugin/rules/item/wear.mjs';
 
 export function settlement(js,move,cut,grain,visible){
   const {engine:e,state:s}=js;
@@ -60,9 +70,15 @@ export function settlement(js,move,cut,grain,visible){
     }
   }
   const {id,place,row,uses,source}=candidates.sort((a,b)=>a.uses-b.uses)[0];
+  const original=ownedCount(e,s,id,source.resource);
+  const spot=lotSpot(e,s,source.account);
+  assert.ok(spot);
   const picked=js.submitProposal({effects:[{op:'stow',actor:id,direction:pickDirection(e),account:source.account,qty:1}]});
   assert.ok(picked.ok,picked.code);
+  // move 只发落位通知。补齐真实出门时的观察，避免把刚取走的那件再算进家中。
+  write(t=>seeGoods(e,s,id,s.clock.minute,t));
   move(id,place);
+  assert.equal(ownedCount(e,s,id,source.resource),original);
   const method=Object.keys(c.parameters.methods).find(k=>c.parameters.methods[k].kinds.includes(row.kind));
   const draw={actor:id,op:'take',place,method,stock:row.stock,maxQty:'1',effortMinutes:1};
   for(let i=1;i<=uses;i++){
@@ -74,6 +90,74 @@ export function settlement(js,move,cut,grain,visible){
     if(i===uses){
       assert.deepEqual(receipt,{qty:1-uses,asked:1,broken:1,spill:uses});
       console.log('JS-BROKEN',id,place,JSON.stringify(receipt));
+      const item=c.items[source.resource].item;
+      const need=()=>s.wants?.[id]?.[item];
+      assert.ok(need()>0);
+      const house=c.residents[id].body.household[0];
+      const home=c.residents[id].home;
+      const wanted=need();
+      replacementOffer(e,structuredClone(s),id,source.resource);
+      const donor=c.inventory.find(l=>l.instance&&l.place&&l.resource===source.resource&&l.owner!==house&&
+        accountsOf(e,s,l.owner).some(a=>a.key===l.key&&a.balance>0n));
+      const piece=accountsOf(e,s,donor.owner).find(a=>a.key===donor.key&&a.balance>0n);
+      // 实物从另一户转入住处。本人仍在水源，不能凭后台交割知道补齐了。
+      write(t=>{
+        const dest=lotFor(e,s,{holder:house,resource:piece.resource,purpose:piece.purpose,spot,from:piece.account},t);
+        post(e,s,{legs:[{account:piece.account,delta:-1},{account:dest.account,delta:1,lot:{splitFrom:piece.key,spot:dest.spot}}],
+          reason:ruleValue(e.docData,'social','stow').reason,refs:{holder:id}},t);
+        settleWants(e,s,id,t);
+      });
+      assert.ok(need()>0);
+      move(id,home);
+      assert.equal(ownedCount(e,s,id,source.resource),BigInt(wanted),JSON.stringify({house,home,id,item,wanted,actual:String(balance(house,source.resource,true))}));
+      assert.equal(need(),undefined);
+      console.log('JS-REPLACED',id,source.resource);
     }else assert.deepEqual(receipt,{qty:1,asked:1});
   }
+}
+
+// 在碎罐后的独立副本里验证缺件求购，钱放下，实物从现有料堆取，挂单本身不动货。
+function replacementOffer(e,s,id,want){
+  const at=s.clock.minute;
+  const tx=f=>{const result=runTransaction(e,s,f);assert.ok(result.ok,result.code);};
+  const r=c.residents[id];
+  const raw=Object.values(c.sources).flat().find(x=>!x.vessel&&BigInt(x.qty)>0n&&c.items[x.product].trade&&
+    !Object.keys(c.items[x.product].supply[r.body.species]).length);
+  for(const lot of accountsOf(e,s,id).filter(l=>c.items[l.resource]?.medium&&l.balance>0n&&!lotSpot(e,s,l.account))){
+    tx(stowWriter(e,s,{actor:id,account:lot.account,qty:Number(lot.balance),direction:putDirection(e)},{}).write);
+  }
+  tx(t=>postStockTake(e,s,{holder:id,unit:raw.unit,stockResource:takePairOfMaterial(e,raw.stock).stockResource,
+    product:raw.product,qty:1,reason:stockTakeRule(e).reason},t));
+  tx(t=>placeSubject(e,s,id,{place:r.market},null,null,t));
+  const missing=lacksOf(e,s,id);
+  assert.equal(missing.find(l=>l.resource===want)?.q,1n);
+  const bid=(protect,next=null)=>{
+    reconcileBids(e,s,id,at,[],needCourses(e,s,id,at),{},next,[],missing,false,protect);
+    return ownOffers(e,s,id,at).find(o=>o.want.resource===want);
+  };
+  assert.equal(bid(new Set([raw.product])),undefined);
+  const offer=bid(new Set());
+  assert.equal(offer?.give.resource,raw.product);
+  assert.equal(offer.give.qty,1n);
+  assert.equal(offer.want.qty,1n);
+  const until=offer.expiresAtMinute;
+  tx(t=>postStockTake(e,s,{holder:id,unit:raw.unit,stockResource:takePairOfMaterial(e,raw.stock).stockResource,
+    product:raw.product,qty:Number(missing.find(l=>l.resource===want).n),reason:stockTakeRule(e).reason},t));
+  const renewed=bid(new Set(),until);
+  assert.deepEqual([renewed.id,renewed.give.qty,renewed.want.qty,renewed.expiresAtMinute],[offer.id,1n,1n,until+1]);
+  assert.equal(bid(new Set([raw.product])),undefined);
+  assert.ok(bid(new Set()).give.qty>1n);
+  assert.equal(bid(new Set([raw.product])),undefined);
+  const occupied=structuredClone(s);
+  const lot=accountsOf(e,occupied,id).find(l=>l.resource===raw.product&&l.balance>0n&&!lotSpot(e,occupied,l.account));
+  const started=startActivity(e,occupied,{actor:id,effects:[
+    {op:'stow',actor:id,account:lot.account,qty:1,direction:putDirection(e)},{op:'time',minutes:c.parameters.stow.minutes}
+  ]},id);
+  assert.ok(started.ok,started.code);
+  const deferred=reconcileBids(e,occupied,id,at,[],needCourses(e,occupied,id,at),{},at+started.minutes,[],missing,false,new Set());
+  assert.ok(deferred.includes(raw.product));
+  assert.ok(!ownOffers(e,occupied,id,at).some(o=>o.want.resource===want));
+  assert.ok(bid(new Set()));
+  assert.deepEqual(conservationCheck(e,s),[]);
+  console.log('JS-BARTER',id,raw.product,want);
 }

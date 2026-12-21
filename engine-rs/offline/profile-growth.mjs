@@ -6,6 +6,7 @@ import {join} from 'node:path';
 const read=file=>{
   const lines=readFileSync(join(process.argv[2],file),'utf8').trim().split('\n');
   return {days:lines.filter(l=>l.startsWith('{"phase":')).map(l=>JSON.parse(l)),
+    census:lines.filter(l=>l.startsWith('{"census":')).map(l=>JSON.parse(l)).at(-1),
     pickups:lines.filter(l=>l.startsWith('PICKUP ')).map(l=>JSON.parse(l.slice(7))),
     rows:lines.filter(l=>l.startsWith('COUNTY ')).map(l=>JSON.parse(l.slice(7))),
     save:JSON.parse(lines.at(-1))};
@@ -92,6 +93,12 @@ const timeline=longRun.days.map((d,i)=>{
   return {date:d.date,seconds:d.seconds,decisions:counts.decisions};
 });
 report('all140',timeline);
+const firstLoss=longRun.census.firstDeath?.at??Infinity;
+const full=timeline.filter((_,i)=>longRun.days[i].to<firstLoss);
+report('full roster',full);
+report('full roster from 31',full.slice(30));
+report('first 65 full days',full.slice(0,65));
+report('days 31–65 full',full.slice(30,65));
 for(const [name,rows] of [['90',pure.days],['140',longRun.days]]){
   for(const [first,last] of [[1,70],[31,60],[31,70],[71,rows.length],[31,69],[70,rows.length],[31,rows.length]]){
     const sample=rows.slice(first-1,last).map(({date,seconds,includesMarketOpen})=>({date,seconds,market:includesMarketOpen}));

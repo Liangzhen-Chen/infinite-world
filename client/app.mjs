@@ -209,7 +209,9 @@ export async function mount(caps) {
       if (typeof v === 'string' && nameable(v)) out.push(named('span', v));
       else if (isCount(v) && Object.hasOwn(layout.facts, k)) {
         const f = el('span');
-        f.append(named('span', layout.facts[k]), ' ', num('span', v));
+        const net = Object.entries(layout.netFacts).find(([loss, labels]) => Object.hasOwn(labels, k)
+          && isCount(Object(facts)[loss]) && fewer(0, Object(facts)[loss]));
+        f.append(named('span', net?.[1][k] ?? layout.facts[k]), ' ', num('span', v));
         out.push(f);
       }
     }

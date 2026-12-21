@@ -23,6 +23,7 @@ impl County {
     }
 
     pub fn can_stow(&self,dir:Direction,l:&Lot,id:&str,site:&str,authorized:bool)->bool{
+        if dir==Direction::Put{return l.can_put(id,&self.parameters,&self.products);}
         if !l.spendable||!self.items.contains_key(&l.resource){return false;}
         if dir==Direction::Pick{
             return l.place.as_deref()==Some(site)&&authorized;
@@ -31,7 +32,7 @@ impl County {
         let carry=self.parameters.stow["carryKind"].as_str();
         let simple=l.instance.is_none()||l.holding.as_deref()==carry;
         match dir{
-            Direction::Put=>simple&&!self.products.needs_vessel(&l.resource),
+            Direction::Put=>unreachable!(),
             Direction::Wear=>simple&&l.instance.is_some()&&self.wearable(l).is_some(),
             Direction::Doff=>l.instance.is_some()&&l.holding.is_some()&&l.holding.as_deref()==self.wearable(l),
             Direction::Takeout=>l.instance.is_some()&&self.parameters.outfit["placement"].as_array().unwrap().iter()
@@ -42,6 +43,10 @@ impl County {
 }
 
 impl Lot {
+    pub(crate) fn can_put(&self,id:&str,p:&crate::data::Parameters,products:&crate::index::Products)->bool{
+        self.spendable&&self.good.is_some()&&self.place.is_none()&&self.owner==id&&
+            (self.instance.is_none()||self.holding.as_deref()==p.stow["carryKind"].as_str())&&!products.needs_vessel(&self.resource)
+    }
     // 归户给家人吃用的散货才通知同户。放回工具、容器不改变食物候选。
     pub(crate) fn for_home(&self,id:&str,body:&Body,items:&crate::body::Table<crate::data::Item>,products:&crate::index::Products)->bool{
         if !self.loose||self.place.is_some()||self.owner!=id{return false;}
@@ -398,9 +403,11 @@ impl Game {
                         let mut instances=vec![];
                         for (other,n) in &extra{
                             let l=self.ledger().goods()[id].get(other).ok_or("why_not_enough")?;
-                            if !put||!c.can_stow(direction,l,id,a.site(),true)||c.items[&l.resource].fits.is_empty(){return Err(DENIED);}
+                            if !put||!c.can_stow(direction,l,id,a.site(),true){return Err(DENIED);}
                             let count=l.qty.min(*n as i128);
-                            legs.extend(self.ledger().contents(c,id,other,count)?);
+                            if l.good.is_some_and(|g|c.products.container[g.0]){
+                                legs.extend(self.ledger().contents(c,id,other,count)?);
+                            }
                             legs.push(Leg{from:Source::Lot(id.into(),other.clone()),resource:l.resource.clone(),qty:count,to:None});
                             if l.instance.is_some(){instances.push(other);}
                         }

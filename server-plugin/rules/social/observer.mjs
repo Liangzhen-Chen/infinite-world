@@ -33,6 +33,7 @@ import { homeGoods, householdOf, marketDay, meetAtHome } from '../economy/surplu
 import { lotsAt } from '../place/reach.mjs';
 import { terminated } from '../body/action-capacity.mjs';
 import { GRAMMAR_TOKENS } from '../../kernel/handles.mjs';
+import { settleWants } from '../item/wear.mjs';
 
 /** @typedef {import('./knowing.mjs').KnowingEngine & import('../place/resource-field.mjs').StockEngine & import('../economy/surplus.mjs').SurplusEngine} ObserverEngine */
 /** @typedef {import('./knowing.mjs').Fact} Fact */
@@ -230,8 +231,8 @@ function marketTally(engine, open) {
   /** @type {Map<string, bigint>} */
   const asks = new Map();
   for (const o of open) {
-    if (isMedium(engine, o.give.resource)) bids.set(o.want.resource, (bids.get(o.want.resource) ?? 0n) + o.want.qty);
-    if (isMedium(engine, o.want.resource)) asks.set(o.give.resource, (asks.get(o.give.resource) ?? 0n) + o.give.qty);
+    if (!isMedium(engine, o.want.resource)) bids.set(o.want.resource, (bids.get(o.want.resource) ?? 0n) + o.want.qty);
+    if (!isMedium(engine, o.give.resource)) asks.set(o.give.resource, (asks.get(o.give.resource) ?? 0n) + o.give.qty);
   }
   return { bids, asks };
 }
@@ -293,6 +294,7 @@ function noteGoods(engine, state, who, seen, at, encounter, tx) {
     const had = recall(engine, state, who, seen.spot, aspect, at);
     if (had !== null && Object.keys(Object(had.v)).length > 0) witness(engine, state, who, seen.spot, aspect, v, at, VIA.saw, false, tx);
   }
+  settleWants(Object(engine), state, who, tx);
 }
 
 /**

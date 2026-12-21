@@ -66,7 +66,13 @@ impl crate::game::Game {
         let mut rows=Vec::new();
         for owner in a.body.household.iter().map(String::as_str).chain(a.family.iter().map(|&i|self.actors().name(i))){
             for (key,l) in self.ledger().held(owner).filter(|(_,l)|l.spendable&&l.qty>0){
-                rows.push((owner,&l.place,&l.resource,l.qty,self.handover(c,owner,key,1).err()));
+                let mut last=i64::try_from(l.qty).unwrap_or(i64::MAX);
+                let mut ready=0;
+                while ready<last{
+                    let n=last-(last-ready)/2;
+                    if self.handover(c,owner,key,n).is_ok(){ready=n;}else{last=n-1;}
+                }
+                rows.push((owner,&l.place,&l.resource,l.qty,self.handover(c,owner,key,1).err(),ready,l.loose));
             }
         }
         eprintln!("ESTATE {}",serde_json::json!([self.minute,id,rows]));
@@ -164,10 +170,12 @@ impl crate::game::Game {
             Some(_)=>"other",
             None=>{m.idle+=1;"idle"}
         };
-        if let Some(log)=&mut m.trace{
+        if m.trace.is_some()||m.flow{
             if let Some(job)=a.recall.job{
                 eprintln!("JOB {}",serde_json::json!([minute,id,a.site(),op,job.seq,c.products.name(job.want),job.expires]));
             }
+        }
+        if let Some(log)=&mut m.trace{
             let orders:Vec<_>=a.recall.orders.iter().filter(|(_,_,t)|t.fresh(&c.parameters,minute))
                 .map(|(g,_,_)|c.products.name(*g)).collect();
             log.push(serde_json::json!([minute,id,a.site(),op,a.activity().as_ref().map(|x|x.due).or(a.alarm_time()),posted,orders]));

@@ -26,6 +26,8 @@ import {sellSurplus} from '../../server-plugin/rules/economy/trade-mind.mjs';
 import {needCourses} from '../../server-plugin/rules/status/need.mjs';
 import {pickDirection,putDirection,workStep} from '../../server-plugin/rules/act/work-mind.mjs';
 import {resolveIntent} from '../../server-plugin/rules/act/resolve.mjs';
+import {menuOf} from '../../server-plugin/rules/act/catalog.mjs';
+import {openHolding,seatKind} from '../../server-plugin/rules/social/holdings.mjs';
 import {c,opening} from './browser.mjs';
 
 // 开局住处抽真实家户，区分可补给的散货、容器和普通非食物。只在交付成功时通知开工时在场且仍空闲的家人。
@@ -119,6 +121,18 @@ for(const [id,rule] of Object.entries(c.environment.calendars)){
 writeFileSync('target/day0/dates.json',JSON.stringify(dates));
 await checkDeliveries();
 const {seller,buyer,recipe,home,want,coin,qty:payment}=JSON.parse(readFileSync('target/day0/order.json'));
+const act=(op,dir)=>Object.keys(c.actions).find(a=>{
+  const p=c.effects[c.actions[a].effects.success[0].family].outputs[0];
+  return p.op===op&&(!dir||p.paramsRX.direction===dir);
+});
+{
+  // 独立开局副本，给与 Rust 宿主同一位居民开控制席位，直接取 JS 菜单逐批读数。
+  const snapshot=structuredClone(s);
+  ok(runTransaction(e,snapshot,t=>openHolding(e,snapshot,{kind:seatKind(e),holder:seller,subject:seller},t)));
+  const pick=menuOf(e,snapshot,seller).affordances.find(a=>a.act===act('stow',pickDirection(e)));
+  assert.ok(pick);
+  writeFileSync('target/day0/catalog.json',JSON.stringify(pick.slots.goods.map((name,i)=>[name,pick.notes.goods[i].durability])));
+}
 const cost=(id,name,n)=>craftCost(e,name,skillValue(e,s,id,c.recipes[name].skill).value,n);
 const limit=advanceCeiling(e,'craft');
 assert.equal(limit,advanceCeiling(e,'take'));
@@ -127,10 +141,6 @@ const material=c.recipes[recipe].inputs.flat().find(o=>o.consumed);
 const raw=accountsOf(e,s,house).find(l=>l.balance>0n&&material.items.includes(c.items[l.resource]?.item));
 const sum=()=>accountsOf(e,s,house).filter(l=>l.resource===raw.resource).reduce((n,l)=>n+l.balance,0n);
 const initial=sum();
-const act=(op,dir)=>Object.keys(c.actions).find(a=>{
-  const p=c.effects[c.actions[a].effects.success[0].family].outputs[0];
-  return p.op===op&&(!dir||p.paramsRX.direction===dir);
-});
 const move=(actor,to)=>ok(js.submitProposal({effects:[{op:'move',subject:actor,to}]}));
 const pick=qty=>ok(js.submitProposal({effects:[{op:'stow',actor:seller,direction:pickDirection(e),account:raw.account,qty}]}));
 pick(1);
@@ -375,3 +385,5 @@ writeFileSync('target/day0/parity.json',JSON.stringify({split,ripeDay,access,rea
 
 import {settlement} from './settlement.mjs';
 settlement(js,move,cut,grain,visible);
+import {housekeeping} from './housekeeping.mjs';
+await housekeeping(seller,home,lodge);

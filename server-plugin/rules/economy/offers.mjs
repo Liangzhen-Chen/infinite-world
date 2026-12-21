@@ -305,21 +305,7 @@ const ROOT = Object.freeze({ replyTo: null, thread: null });
  */
 export const differs = (engine, account, resource) => parseAccount(engine, account).resource !== resource;
 
-/**
- * 这种资源能不能在持有人之间换主（ledger.mjs#requireTradable 的是非问法，同一张转让性表；挂单预核 requirePostable 核的就是它）。
- * 菜单里挂单想要的货候选据此不列换不了主的资源（绑定在发行者身上的、转让条件还没建的），免得列出来一点就被拒。
- * @param {OfferEngine} engine @param {string} resource @returns {boolean}
- */
-export function tradable(engine, resource) {
-  try {
-    requireTradable(engine, resource);
-    return true;
-  } catch (e) {
-    if (e instanceof KernelError && UNTRADABLE.includes(e.code)) return false;
-    throw e;
-  }
-}
-const UNTRADABLE = Object.freeze(['E-LEDGER-TRANSFER-RESTRICTED', 'E-ACT-WRITER-NOT-READY']);
+export { tradable } from './ledger.mjs';
 
 /**
  * 这一户里的货是不是不挂持有边、可以当面转手的（散货，或没有被随身、穿戴、装进容器的逐件物；trade.mjs#requireLooseLot 的是非问法，同一处判）。
