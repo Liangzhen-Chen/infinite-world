@@ -14,7 +14,8 @@ const repo = new URL('../../', import.meta.url);
 const read = path => JSON.parse(readFileSync(new URL(path, repo), 'utf8'));
 const route = read('world/display/client-route.json');
 const {county:c} = read('engine-rs/target/day0/state.json');
-const carried = (v, coin) => v.self.carried.filter(l => l.resource === coin).reduce((n,l) => n + Number(l.balance), 0);
+const purposes = read('world/ontology/dimensions/_vocab.json').families.purpose.entries;
+const carried = (v, resource) => v.self.carried.filter(l => l.resource === resource && purposes[l.purpose].spendable).reduce((n,l) => n + Number(l.balance), 0);
 const numbers = {qty:2, reward:1, duration:30, minutes:30};
 
 test('真实网页以开局实物锁款撤约，接约交割，再出售原件', async t => {
@@ -60,13 +61,20 @@ test('真实网页以开局实物锁款撤约，接约交割，再出售原件',
   const good = v.self.carried.find(l => !c.items[l.resource].medium && Number(l.balance) >= 2).resource;
   const before = carried(v,coin);
   await avatar.submit('act_obligation_post',{goods:coin,want:good},numbers);
-  assert.equal(carried(await avatar.V(),coin),before - 1);
+  const locked = await avatar.V();
+  assert.equal(carried(locked,coin),before - 1);
+  assert.equal(locked.self.carried.filter(l=>l.resource===coin && l.purpose===c.parameters.escrow)
+    .reduce((n,l)=>n+Number(l.balance),0),1);
   await avatar.submit('act_obligation_cancel');
   assert.equal(carried(await avatar.V(),coin),before);
   const held = (await avatar.V()).menu.find(m => m.direction === 'doff').slots.goods[0];
   await avatar.submit('act_stow_doff',{goods:held});
   await avatar.submit('act_offer_post',{goods:held,want:coin},{qty:1,wantQty:1,minutes:30});
-  assert.ok(await stateAt(base));
+  const st = await stateAt(base);
+  const listing = Object.values(st.offers).find(o=>o.maker===v.self.subject);
+  assert.equal(listing.give,held);
+  const worn = v.self.holdings.find(e=>e.template===c.items[held].item);
+  assert.equal(st.ledger.goods[v.self.subject][listing.from].instance,worn.subject);
 
   // 两个居民各自用一张真实网页。由宿主固定席位，浏览器不能在请求体切换主体。
   const paid = id => c.inventory.some(l => l.owner === id && l.resource === coin && l.spendable && Number(l.qty) >= 2);
@@ -85,6 +93,7 @@ test('真实网页以开局实物锁款撤约，接约交割，再出售原件',
     const router = express.Router();
     const {requestCap,replyCap} = createRouterCaps(router);
     requestCap.on(routes.menu,async (raw,reply) => {
+      /** @type {{payload:string}} */
       const body = requestCap.narrow(wire,'wire-up-menu-v1',raw);
       const result = await rpc.call(body.payload === 'ui' ? 'snapshot' : 'act', {route:'menu',body,seat});
       replyCap.postReply(reply,result);

@@ -102,9 +102,11 @@ test('零 mock 端到端烟测：宿主路由 6 步闭环（存读档经 menu �
     const lots = Object.values(st.ledger.goods[avatar]);
     const sum = rows => rows.reduce((n,l)=>n+Number(l.qty),0);
     assert.equal(sum(lots.filter(l=>l.resource===origin[endow.coinField] && l.purpose===endow.purpose)),origin[endow.moneyField]);
+    const core = rule('reshape','core');
+    assert.equal(sum(lots.filter(l=>l.resource===core.resource && l.purpose===core.purpose)),core.count);
     const items = [...origin[outfit.itemsField],...vocab('starter_kit')[outfit.baseKit].items];
     for(const item of new Set(items.map(x=>x.item))){
-      const owned=lots.filter(l=>!l.place && c.items[l.resource].item===item);
+      const owned=lots.filter(l=>!l.place && l.purpose===outfit.purpose && c.items[l.resource].item===item);
       assert.equal(sum(owned),items.filter(x=>x.item===item).reduce((n,x)=>n+x.n,0),item);
       for(const l of owned.filter(l=>l.instance)){
         assert.equal(st.created[l.instance].template,item);

@@ -1,7 +1,7 @@
 // 浏览器菜单前端冒烟（S1-4 写码方单测；草案 §5 第 1、2 条；主会话裁定 Q5 甲、Q10 甲）。
 // 子进程起 npm start 同一入口 tools/host/serve.mjs（PORT=0、IF_SAVE_ROOT 指临时目录），读 stdout 的 ready 行；playwright-core 以系统浏览器
 // channel 启动（默认 chrome，环境变量 IF_BROWSER_CHANNEL 覆盖），不下载浏览器；没有浏览器即红，不 skip。
-// 断言只按 DOM 的 data-code / data-value，不比对显示文字。每步失败报「停在第 N/6 步」，tests/e2e/wire-cuts.json 的 index-mount-client 行按它判。
+// 断言只按 DOM 的 data-code / data-value，不比对显示文字。每步失败报「停在第 N/6 步」。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
