@@ -90,7 +90,7 @@ test('浏览器菜单前端：开局 → 选来历 → 等待 → 存档 → 再
 
   await step(3, '等待 30 分钟，此刻日内分钟 0 → 30', async () => {
     assert.equal(await minuteOfDay(), 0);
-    const card = page.locator('[data-code="uitok_blk_menu"] form').first();
+    const card = page.locator('[data-code="uitok_blk_menu"] form[data-action="act_wait"]');
     await card.locator('input[type="number"]').fill('30');
     await submitCard(card);
     assert.equal(await minuteOfDay(), 30);
@@ -103,7 +103,7 @@ test('浏览器菜单前端：开局 → 选来历 → 等待 → 存档 → 再
   });
 
   await step(5, '再等 30 分钟后读档槽 1，此刻回到 30', async () => {
-    const card = page.locator('[data-code="uitok_blk_menu"] form').first();
+    const card = page.locator('[data-code="uitok_blk_menu"] form[data-action="act_wait"]');
     await card.locator('input[type="number"]').fill('30');
     await submitCard(card);
     assert.equal(await minuteOfDay(), 60);

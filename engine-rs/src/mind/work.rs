@@ -443,7 +443,7 @@ impl<'a> Belief<'a>{
         yield_per_batch(self.parameters,self.scale,r,skill,o.qty)>0
     }
 
-    // 冻结版 recipeFor。只从已知的本聚落原料堆和工具中判断能否供货。
+    // 只从已知的本聚落原料堆和工具中判断能否供货。
     fn possible_recipe(&self,r:&Recipe,skill:i64,product:Option<Good>)->bool{
         if !product.map_or_else(||r.outputs.iter().any(|o|self.expected(r,skill,self.products.id[&o.resource])),
             |g|self.expected(r,skill,g)){return false;}

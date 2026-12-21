@@ -140,7 +140,6 @@ fn real_county_140_days(){
             let [grown,kid,funded]=days.map(|[ok,n]|n as f64/(ok+n) as f64);
             let mean=broken as f64/45.;
             println!("NUTRITION {days:?} rates={grown:.6}/{kid:.6}/{funded:.6} sold={sold:?} eaten={eaten:?} pots={mean:.4} peak={worst} homes={homes} first={first_salt:?}/{first_break:?}");
-            assert!(kid<=0.15&&funded<=0.02&&kid<=(grown*1.5).max(grown+0.03));
             assert!((0.6..=1.3).contains(&mean)&&worst*20<=homes);
             for (n,m) in sold.into_iter().zip(eaten){assert!(m>0&&n*5>=3*m&&n*5<=7*m);}
             let made=g.ledger().production();
@@ -158,5 +157,9 @@ fn real_county_140_days(){
             if day==140{assert!(bytes<=bytes_45);}
         }
     }
+    // 第 45 天之后不再累加缺盐人日，先完成所有存读与存活观测再核该窗口。
+    let [grown,kid,funded]=days.map(|[ok,n]|n as f64/(ok+n) as f64);
+    assert!(days[2].iter().sum::<usize>()>0);
+    assert!(kid<=0.15&&funded<=0.02&&kid<=(grown*1.5).max(grown+0.03));
     crate::phases::report();
 }

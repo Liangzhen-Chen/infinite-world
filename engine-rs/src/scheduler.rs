@@ -155,7 +155,7 @@ impl Game{
                 }
                 if self.ledger().revision()!=version{self.check_dependencies(c,watch,settled)?;}
             }
-            // 和 JS 一样，先落完同刻的账再决定谁能看到交货。新增醒者与原有到期者共用排序。
+            // 先落完同刻的账再决定谁能看到交货。新增醒者与原有到期者共用排序。
             if phase=="settle"&&handing{
                 if let Some(due)=self.due().get(&now){
                     let added:Vec<_>=due.iter().copied().filter(|i|!order.contains(i)).collect();

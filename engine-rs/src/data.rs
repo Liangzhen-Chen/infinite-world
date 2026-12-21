@@ -45,7 +45,7 @@ pub struct Place {
 
 #[derive(Clone, Deserialize)]
 pub struct Source {
-    // 与 JS sourceHere 同义，只有设施可以直接就地摄入，地表散装存量须先采收。
+    // 只有设施可以直接就地摄入，地表散装存量须先采收。
     pub facility: bool,
     pub unit: String,
     pub kind: String,

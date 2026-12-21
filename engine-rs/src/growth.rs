@@ -1,4 +1,4 @@
-//! 与冻结版 individualMassKg、computeBase、solveAmounts 共用世界表导出的定点输入。
+//! 个体体重、基础生理需求和供给量共用世界表导出的定点输入。
 //! 年龄改变时只读当刻的身体，不在相邻决策之间补写亏空。
 use crate::body::{Body,UNIT,curve,ratio};
 use serde::Deserialize;

@@ -75,9 +75,9 @@ test('PLAY-1：环境读数、拒绝原因、填写保留、无名持有计数�
   const walk = v.menu.find((/** @type {any} */ a) => a.act === 'act_walk');
   await formOf(walk.act).locator('select[data-code="place"]').selectOption(String(walk.slots.place.indexOf('bld_well_bs')));
   assert.equal((await submit(walk.act)).result, 'ok');
-  // 取用类动作：view 里槽位最多的那张卡；投入一小时应能取到。
+  // 取用类动作：按取用原语选卡；投入一小时应能取到。
   v = await view();
-  const draw = [...v.menu].sort((a, b) => Object.keys(b.slots).length - Object.keys(a.slots).length)[0];
+  const draw = v.menu.find(m => m.op === 'take');
   // 取用对象与取用法现在还有土、柴（李白 12-06 批 G）：这条要的是打水，下拉里选水井、水与提水（取用点除了跟前的井还有脚下的镇地面，页面保留着先前的选择）。
   await formOf(draw.act).locator('select[data-code="point"]').selectOption(String(draw.slots.point.indexOf('bld_well_bs')));
   await formOf(draw.act).locator('select[data-code="stock"]').selectOption(String(draw.slots.stock.indexOf('mat_water')));
@@ -129,7 +129,7 @@ test('PLAY-1：环境读数、拒绝原因、填写保留、无名持有计数�
   for (const [kind, n] of unnamed) assert.equal(await page.locator(`li[data-code="${kind}"] [data-value]`).getAttribute('data-value'), String(n), kind);
 
   // 被拒：放下的件数超过手里所有；反馈区显示语言包里这个错误码的 hint，填写保留，世界不变。
-  const [goods] = v.menu.filter((/** @type {any} */ a) => a.act !== draw.act && Object.keys(a.slots).length > 0);
+  const [goods] = v.menu.filter((/** @type {any} */ a) => a.op === 'stow' && a.direction === 'put');
   const tooMany = v.self.accounts.reduce((/** @type {number} */ n, /** @type {any} */ a) => n + Number(a.balance), 1);
   await formOf(goods.act).locator('input').fill(String(tooMany));
   const refused = await submit(goods.act);
@@ -146,7 +146,7 @@ test('PLAY-1：环境读数、拒绝原因、填写保留、无名持有计数�
   // 在卡上改选一种随身不止两件的货、放下 2 件（真放得下，放完这种货还在候选里），再去做别的事（等待），回头看卡上还是亲手填的 2。
   const kept = '2';
   const again = (await view()).menu.find((/** @type {any} */ a) => a.act === goods.act);
-  const [slot] = Object.keys(again.slots);
+  const slot = 'goods';
   const [count] = Object.keys(again.numbers);
   assert.ok(again.suggest?.[count] === undefined && String(again.numbers[count].min) !== kept, '前提：这张卡的默认量（没有建议量即下限）不是要填的那个数');
   const carried = (await view()).self.carried;
@@ -156,7 +156,7 @@ test('PLAY-1：环境读数、拒绝原因、填写保留、无名持有计数�
   await formOf(goods.act).locator(`select[data-code="${slot}"]`).selectOption(String(several));
   await formOf(goods.act).locator('input').fill(kept);
   assert.equal((await submit(goods.act)).result, 'ok');
-  const wait = v.menu.find((/** @type {any} */ a) => Object.keys(a.slots).length === 0);
+  const wait = v.menu.find((/** @type {any} */ a) => a.op === 'time');
   await formOf(wait.act).locator('input').fill('30');
   assert.equal((await submit(wait.act)).advancedMinutes, 30);
   assert.equal(await formOf(goods.act).locator('input').inputValue(), kept, '做别的事后，卡上亲手填的数值仍保留（不是重画成默认量）');
