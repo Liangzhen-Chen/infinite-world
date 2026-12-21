@@ -871,3 +871,11 @@ export function directStock(engine, state, place) {
   return engine.bake.placeTree.parentOf.has(place) && isStockUnit(engine, state, place) &&
     typeof dimOrNull(engine, state, engine.bake.placeTree.kind, place, ACCESS_STOCK)?.value !== 'string';
 }
+
+/** 已知产物有无直接作业方法。不查询远处存量，也不代替到场后的开工核验。 */
+export function directMethod(engine, state, place, stock) {
+  if (!directStock(engine, state, place)) return false;
+  const kind = stockKindOf(engine, state, place, stock);
+  return kind !== null && Object.keys(Object(Object(Object(engine.vocab).families).hmethod).entries)
+    .some((method) => Object(ruleRow(engine.docData, METHODS, method)).stockKinds.includes(kind.id));
+}

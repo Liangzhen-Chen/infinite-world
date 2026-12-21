@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { startHost, view } from '../support/wire-host.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { addPartner, carried, conserved, edges, ok, play, total } from '../support/consol6-matrix.mjs';
+import { holdingsOf } from '../../server-plugin/rules/social/holdings.mjs';
 import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
 import { isLoose, isMedium, isSpendable } from '../../server-plugin/rules/economy/ledger.mjs';
 
@@ -53,9 +54,11 @@ test('真实网页以开局实物锁款撤约，接约交割，再出售脱下�
   assert.equal(money(), before);
   // 网页用默认行动者。对手在另一席立约，回到网页之前归还该席位。
   const partner = addPartner(g);
-  const seat = (op) => ok(g.submitProposal({ effects: [{ op, holdingKind: ruleValue(g.engine.docData, 'control', 'seatKind'), holder:partner, subject:partner }] }));
+  const seat = ruleValue(g.engine.docData, 'control', 'seatKind');
+  const edge = holdingsOf(g.engine, g.state, partner, seat).find((h) => h.subject === partner);
+  assert.ok(edge);
   ok(play(g, 'act_obligation_post', {targets,numbers}, partner));
-  seat('holding.close');
+  ok(g.submitProposal({ effects: [{ op:'holding.close', holding:edge.id }] }));
   assert.equal((await view(base)).json.self.subject, who);
   const initial = total(g, good);
   await page.reload();
@@ -68,7 +71,7 @@ test('真实网页以开局实物锁款撤约，接约交割，再出售脱下�
   await submit('act_offer_post', {goods:held,want:coin}, {qty:1,wantQty:1,minutes:30});
   const offer = g.state.tradeOffers.offers.find((o) => o.maker === who);
   const item = carried(g).find((l) => l.account === offer.give.account);
-  seat('holding.open');
+  ok(g.submitProposal({ effects: [{ op:'holding.open', holdingKind:seat, holder:partner, subject:partner }] }));
   ok(play(g, 'act_offer_accept', { targets:{offer:offer.id} }, partner));
   const received = carried(g, partner).find((l) => l.key === item.key);
   assert.deepEqual(edges(g, received.account, partner).map(([id]) => id), [partner]);

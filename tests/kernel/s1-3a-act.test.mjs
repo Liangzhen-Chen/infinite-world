@@ -216,11 +216,63 @@ function carriedGoods(raw) {
   if (origin.startingMoney > 0 && fam('resource')[origin.startingCoin].item) out.push(origin.startingCoin);
   return out.sort();
 }
-/** 开局随身货里当面转得了手的散货（不是逐件物：逐件物随身带着即挂着持有边，眼下转不了手，不进挂单、还价的出物候选；收口四）。 */
-function looseGoods(raw) {
+/** 只供 avatarMenu。按开局配装顺序独立分派，逐件分辨直接携带和穿戴、装包。 */
+function transferableAtStart(raw) {
+  const val = (table, key) => raw.tableDocs[table].rows.find((r) => r.key === key).value;
+  const outfit = val('social', 'outfit');
+  const carry = val('social', 'stow').carryKind;
+  const instanced = val('items', 'instancedComponents');
   const items = raw.dimensionDocs.find((d) => d.kind === 'item').rows;
-  const instanced = raw.tableDocs.items.rows.find((r) => r.key === 'instancedComponents').value;
-  return carriedGoods(raw).filter((r) => !(items[raw.vocabDoc.families.resource.entries[r].item].classes || []).some((c) => instanced.includes(c)));
+  const fam = (name) => raw.vocabDoc.families[name].entries;
+  const origin = fam('origin')[raw.dimensionDocs.find((d) => d.kind === 'person').rows[openTemplates(raw)[0]].origin];
+  const resources = fam('resource');
+  const pieces = [];
+  const bulk = [];
+  for (const { item, n } of [...origin.startingItems, ...fam('starter_kit')[outfit.baseKit].items]) {
+    const classes = items[item].classes ?? [];
+    const res = Object.keys(resources).find((r) => resources[r].item === item);
+    if (!classes.some((c) => instanced.includes(c))) bulk.push(res);
+    else for (let i = 0; i < n; i++) pieces.push({ res, classes, kind: null, holder: null });
+  }
+  for (const rule of outfit.placement) for (const x of pieces) {
+    if (x.kind || rule.whenClass !== null && !x.classes.includes(rule.whenClass)) continue;
+    const holder = rule.holder === 'self' ? 'self' : pieces.find((y) => y.holder === 'self' && y.classes.includes(outfit.containerClass));
+    if (holder && holder !== x) { x.holder = holder; x.kind = rule.holdingKind; }
+  }
+  if (origin.startingMoney > 0 && resources[origin.startingCoin].item) bulk.push(origin.startingCoin);
+  // 开局未执行取用。若发放需容器的散货，须重算占用，不能继续假定容器空着。
+  const take = val('economyLedger', 'stockTake');
+  const liquids = Object.values(fam('stock_kind')).filter((k) => fam('matter')[k.matter].needsContainer);
+  const places = raw.dimensionDocs.find((d) => d.kind === 'place');
+  const liquidMaterials = new Set(Object.keys(places.rows).flatMap((p) => liquids.map((k) =>
+    ({ ...places.rows[p], ...places.generated?.[p] })[k.unitField])).filter(Boolean));
+  for (const r of bulk) {
+    const parts = items[resources[r].item].material ?? [];
+    assert.ok(!val('economyResources', r).sources?.includes(take.source) || parts.length !== 1 ||
+      !liquidMaterials.has(parts[0].materialRef), '开局有需装载的取用物，须先独立分配容器');
+  }
+  const free = pieces.filter((x) => x.kind === carry && x.holder === 'self' && !pieces.some((y) => y.holder === x));
+  return [...bulk, ...free.map((x) => x.res)].filter((r) => val('economyResources', r).transferable === 'tr_free').sort();
+}
+
+/** 作业点须为已知的直接存量单元，有不需容器的可交割产物，且没有禁止转授的控制关系。 */
+function commissionSitesAtStart(raw, g) {
+  const known = new Set(knownAtLodge0(raw, g));
+  const restricted = raw.tableDocs.polity.rows.find((r) => r.key === 'restrictedTenures').value;
+  const held = Object.values(g.state.holdings ?? {}).flatMap((book) => Object.values(book));
+  const take = raw.tableDocs.economyLedger.rows.find((r) => r.key === 'stockTake').value;
+  const items = raw.dimensionDocs.find((d) => d.kind === 'item').rows;
+  const materials = new Set(takeableMaterials(raw));
+  const valid = new Set(raw.tableDocs.economyResources.rows.flatMap(({ key, value }) => {
+    if (!value.sources?.includes(take.source) || value.transferable !== 'tr_free') return [];
+    const item = raw.vocabDoc.families.resource.entries[key]?.item;
+    const parts = items[item]?.material ?? [];
+    return parts.length === 1 && parts[0].share === 1 ? [parts[0].materialRef] : [];
+  }));
+  return [...new Set(heldGround(raw).filter(({ unit, material, kind }) => known.has(unit) && !accessPlaces(raw).includes(unit)
+    && raw.tableDocs.harvestMethods.rows.some((r) => r.value.stockKinds.includes(kind))
+    && materials.has(material) && valid.has(material) && !held.some((h) => h.subject === unit && restricted.includes(h.kind)))
+    .map((h) => h.unit))].sort();
 }
 /** 开局随身货里能吃喝的（供给按材料份算，卷四 T-4）：任一份材料挂 comp_edible 或 comp_drinkable；没有材料构成就没有供给。 */
 function ingestibleGoods(raw) {
@@ -286,12 +338,18 @@ function avatarMenu(raw, g) {
   // PLAY1 买卖入口（李白 12-02 依亮圳 11-30 19:56 授权放行，只补推法）：实物资源 = 资源条目带 item；要约记录候选取自状态里仍 open 的要约，本文件各用例都不挂单，须为空（不空即报错，须先补推法）。
   const openOffers = (g.state.tradeOffers?.offers ?? []).filter((o) => o.status === 'open').map((o) => o.id);
   assert.deepEqual(openOffers, [], '测试没有推法的要约：本文件的世界里不应有人挂单');
+  const agreements = g.state.obligations?.rows ?? [];
+  assert.deepEqual(agreements, [], '开局尚无可接、可撤、待交割或代采的约定');
+  const sellable = transferableAtStart(raw);
+  const sources = commissionSitesAtStart(raw, g);
   const resources = raw.vocabDoc.families.resource.entries;
   const byRX = { ...candidatesByRX(raw), 'known(accessStock) && place.here': stockHerePlaces(raw, g), 'place.drawable': drawablePlaces(raw, g), 'stock.takeable && stock.drawnAt.point': accessStocks(raw, drawablePlaces(raw, g)), 'method.usable && method.worksOn.stock': usableMethods(raw, drawablePlaces(raw, g)),
     'account.physical && !account.putDown && !account.worn && !account.contained': carriedGoods(raw).filter((r) => !wearableGoods(raw).worn.includes(r) && !containedGoods(raw, g).includes(r)),
-    'account.physical && !account.putDown && account.loose': looseGoods(raw), 'account.physical && !account.putDown && account.loose && account.answers.offer': looseGoods(raw), 'account.physical && account.putDown': homeStaple(raw), 'account.wearable': wearableGoods(raw).unworn, 'account.worn': wearableGoods(raw).worn, 'account.contained': containedGoods(raw, g), 'account.ingestible': [...ingestibleGoods(raw), ...homeStaple(raw)], 'place.walkable': walkablePlaces(raw, g),
+    'account.physical && !account.putDown && account.loose': sellable, 'account.physical && !account.putDown && account.loose && account.answers.offer': sellable, 'account.physical && account.putDown': homeStaple(raw), 'account.wearable': wearableGoods(raw).unworn, 'account.worn': wearableGoods(raw).worn, 'account.contained': containedGoods(raw, g), 'account.ingestible': [...ingestibleGoods(raw), ...homeStaple(raw)], 'place.walkable': walkablePlaces(raw, g),
     'resource.physical && resource.tradable && resource.differs.goods': Object.keys(resources).filter((k) => typeof resources[k].item === 'string' && raw.tableDocs.economyResources.rows.find((r) => r.key === k)?.value.transferable === 'tr_free'), 'offer.here && !offer.mine': [], 'offer.mine': [], 'offer.mine && offer.listing && offer.here': [], 'recipe.station': equippedRecipes(raw) };
   const candidates = (slot) => {
+    if (slot.recordKind === 'commissionSource') return sources;
+    if (['obligation_accept', 'obligation_cancel', 'obligation_fulfill', 'commission'].includes(slot.recordKind)) return agreements;
     const all = slot.ownAccount ? [...carriedGoods(raw), ...homeStaple(raw)] : slot.recordKind ? openOffers : slot.vocab ? Object.keys(raw.vocabDoc.families[slot.vocab].entries) : Object.keys(raw.dimensionDocs.find((d) => d.kind === slot.tableRow).rows);
     return (slot.filter || []).reduce((left, f) => {
       const rx = raw.vocabDoc.families.target_filter.entries[f].whenRX;
@@ -304,7 +362,15 @@ function avatarMenu(raw, g) {
   return Object.keys(rows).filter((id) => {
     assert.ok(Object.hasOwn(WHEN_WITH_AVATAR, rows[id].whenRX), `测试没有推法的可用条件：${rows[id].whenRX}`);
     return WHEN_WITH_AVATAR[rows[id].whenRX] && !blocked.includes(id);
-  }).map((act) => ({ act, slots: Object.fromEntries(Object.entries(rows[act].slots).filter(([, s]) => s.kind === 'code').map(([n, s]) => [n, candidates(s)])) }))
+  }).map((act) => {
+    const slots = Object.fromEntries(Object.entries(rows[act].slots).filter(([, s]) => s.kind === 'code').map(([n, s]) => [n, candidates(s)]));
+    for (const [name, slot] of Object.entries(rows[act].optionalSlots ?? {})) {
+      if (slot.recordKind === 'holder') continue; // 开局没有其他受托收货人。
+      const values = candidates(slot);
+      if (values.length) slots[name] = values;
+    }
+    return { act, slots };
+  })
     .filter(({ act, slots }) => Object.entries(slots).every(([n, c]) => !rows[act].slots[n].required || c.length > 0))
     .sort((a, b) => groups[rows[a.act].menu.group].order - groups[rows[b.act].menu.group].order || rows[a.act].menu.order - rows[b.act].menu.order || (a.act < b.act ? -1 : 1));
 }

@@ -27,7 +27,8 @@ import { ingestFor, ingestStockFor } from '../status/ingest.mjs';
 import { entitledHolders, graspable } from '../place/reach.mjs';
 import { availablePiece } from '../economy/trade.mjs';
 import { OFFER_RECORD, differs, offerHere, offersInView, payingAccount, tradable } from '../economy/offers.mjs';
-import { believedDraws, obligationsKnown, hereDrawn, holdingsKnown, knownPlaces, offersKnown, sceneView, sourcesRecalled } from '../social/observer.mjs';
+import { commissionProducts } from '../economy/obligations.mjs';
+import { obligationsKnown, hereDrawn, holdingsKnown, knownPlaces, offersKnown, sceneView, sourcesRecalled } from '../social/observer.mjs';
 import { walkTarget } from '../travel/walk.mjs';
 import { effects } from './effects.mjs';
 import { ingestible } from '../status/ingest.mjs';
@@ -87,7 +88,7 @@ const RECORD_SOURCES = Object.freeze({
     known(e, state, who) {
       const at = clockMinute(e, state);
       return who === null ? [] : knownPlaces(e, state, who, at).filter((place) =>
-        believedDraws(e, state, who, place, at).some((d) => !d.matter.needsContainer)).map((id) => ({ id }));
+        commissionProducts(e, state, who, place, at).length > 0).map((id) => ({ id }));
     },
     idOf: (r) => r.id, legs: Object.freeze({}),
   }),
@@ -858,7 +859,7 @@ function offered(engine, state, row, actor) {
     // 没有父槽的槽，范围已经筛过（candidatesOf），不必再筛一遍；有父槽的带着已选的父槽把筛选再过一遍。
     const fits = parentOf(s) === null ? scope[s.name] : scope[s.name].filter((id) => passes(engine, state, s, id, actor, chosen));
     const allowed = chosen.source && s.name === 'want'
-      ? fits.filter((id) => believedDraws(engine, state, actor, chosen.source, clockMinute(engine, state)).some((d) => !d.matter.needsContainer && d.product === id))
+      ? commissionProducts(engine, state, actor, chosen.source, clockMinute(engine, state)).filter((id) => fits.includes(id))
       : fits;
     for (const id of s.alike === true ? allowed.slice(0, 1) : allowed) descend(depth + 1, { ...chosen, [s.name]: id });
   };
@@ -1048,6 +1049,13 @@ function cascadeOf(engine, state, row, off, actor) {
   const out = {};
   for (const s of row.slots) {
     if (!hasCandidates(s)) continue;
+    if (actor !== null && s.name === 'want' && off.lists.source?.length) {
+      out[s.name] = { by: 'source', allow: off.lists.source.map((p) => {
+        const goods = commissionProducts(engine, state, actor, p, clockMinute(engine, state));
+        return off.lists[s.name].flatMap((id, i) => goods.includes(id) ? [i] : []);
+      }) };
+      continue;
+    }
     const by = parentOf(s);
     if (by === null || off.lists[by] === undefined) continue;
     const parent = row.slots.find((x) => x.name === by);

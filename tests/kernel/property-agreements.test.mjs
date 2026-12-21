@@ -70,6 +70,12 @@ test('公共取用独立于代采，约号只对本人本地本物限量生效�
   });
   assert.ok(source);
   const {place, draw} = source;
+  const post = card(g, 'act_obligation_post');
+  const site = post.slots.source.indexOf(place);
+  assert.ok(site >= 0);
+  const products = post.cascade.want.allow[site].map((i) => post.slots.want[i]);
+  assert.ok(products.includes(draw.product));
+  assert.ok(post.slots.source.every((p) => knownPlaces(g.engine,g.state,g.who,now(g)).includes(p) && directStock(g.engine,g.state,p)));
   const coin = carried(g).find((l) => isMedium(g.engine, l.resource)).resource;
   const trial = fork(baseWorld);
   moveTo(trial, trial.partner, place);
@@ -94,6 +100,10 @@ test('公共取用独立于代采，约号只对本人本地本物限量生效�
   ok(tx(restricted, (t) => openHolding(restricted.engine, restricted.state, { kind, holder: restricted.partner, subject:place, terms:{} }, t)));
   assert.throws(() => commission(restricted.engine, restricted.state, id, restricted.partner, place, draw.product, 1));
   assert.equal(normal(restricted), 2);
+  assert.ok(!card(restricted, 'act_obligation_post').slots.source?.includes(place));
+  const old = snap(restricted);
+  assert.equal(play(restricted, 'act_obligation_post', { targets:{want:draw.product, source:place}, numbers:{qty:2,reward:1,minutes:30,duration:30} }).ok, false);
+  assert.equal(snap(restricted),old);
   for (const person of [w.who, w.partner]) {
     const dead = fork(copy);
     ok(tx(dead, (t) => die(dead.engine, dead.state, person, {cause:'verb_death_status',source:null}, t)));

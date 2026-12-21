@@ -69,7 +69,27 @@ impl Game{
     }
     fn grantable(&self,c:&County,id:&str,point:&str,resource:&str)->bool{
         self.actors.find(id).is_some()&&!self.actors[id].lost&&c.sources.get(point).is_some_and(|sources|sources.iter().any(|r|
-            !r.vessel&&r.unit==point&&r.product==resource&&r.owners.is_empty()))
+            !r.facility&&!r.vessel&&r.unit==point&&r.product==resource&&r.owners.is_empty()
+            &&c.parameters.methods.values().any(|m|m.kinds.contains(&r.kind))))
+    }
+
+    // 在条款披露的行路地点加入前，单独从本人所知、可直接作业的地点推导。
+    pub(crate) fn commission_sources(&self,c:&County,v:&crate::view::SubjectiveView<'_>)->Table<Vec<String>>{
+        let mut out=Table::new();
+        for &site in &v.known{
+            let point=c.geo.name(site);
+            let Some(rows)=c.sources.get(point) else{continue;};
+            let goods=rows.iter().filter(|r|{
+                if !self.grantable(c,v.id,point,&r.product)||!c.items[&r.product].trade{return false;}
+                if let Some(here)=v.here.iter().find(|s|s.point==point&&s.row.stock==r.stock){return here.available>0;}
+                !self.actors[v.id].recall.stock.iter().any(|f|{
+                    let (place,row)=c.geo.source(f.key);
+                    place==point&&row.stock==r.stock&&f.time.fresh(&c.parameters,v.minute)&&f.value<=0
+                })
+            }).map(|r|r.product.clone()).collect::<Vec<_>>();
+            if !goods.is_empty(){out.insert(point.to_owned(),goods);}
+        }
+        out
     }
     fn post_terms(&mut self,c:&County,id:&str,s:&Selection)->Result<Agreement,Refusal>{
         let pos=|key:&str|s.numbers.get(key).copied().filter(|&n|n>0).ok_or(REFUSED);
@@ -79,7 +99,7 @@ impl Game{
         let good=s.targets.get("want").filter(|name|c.items.get(*name).is_some_and(|it|it.trade)).ok_or(REFUSED)?;
         let source=s.targets.get("source").cloned();
         if let Some(point)=&source{
-            if !self.grantable(c,id,point,good)||!self.perceive(c,id).known.iter().any(|&p|c.geo.name(p)==point){return Err(REFUSED);}
+            if !self.commission_sources(c,&self.perceive(c,id)).get(point).is_some_and(|goods|goods.contains(good)){return Err(REFUSED);}
         }
         let seq=self.obligations.next.checked_add(1).ok_or(REFUSED)?;
         let mut pay=Reward{resource:good.clone(),qty:reward,purpose:None,account:None};

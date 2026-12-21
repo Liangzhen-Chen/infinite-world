@@ -79,6 +79,7 @@ impl Menu {
         if let Some(cascade)=row["cascade"].as_object(){
             for (slot,filter) in cascade {
                 let by = filter["by"].as_str().ok_or(SLOT)?;
+                if self.optional.get(id).is_some_and(|s|s.contains(by))&&!indexes.contains_key(by){continue;}
                 if !filter["allow"][indexes[by]].as_array().ok_or(SLOT)?.contains(&json!(indexes[slot])) {return Err(SLOT);}
             }
         }

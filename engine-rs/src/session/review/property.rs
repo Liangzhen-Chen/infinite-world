@@ -151,6 +151,9 @@ fn agreement_faces_escrow_scope_expiry_and_death(){
     // 控制或经营地点不等于可以代授采收。令地点存在控制边，不能由承约人再立一约。
     let r=s.data.sources.get_mut(&point).unwrap().iter_mut().find(|r|r.stock==src.stock).unwrap();
     r.owners.push(worker.clone());
+    let v=s.game.perceive(&s.data,&maker);
+    let candidates=s.game.commission_sources(&s.data,&v);
+    assert!(!candidates.get(&point).is_some_and(|list|list.contains(&src.product)));
     assert!(s.game.mutate_obligation(&s.data,&maker,"obligation.post",&terms).is_err());
     terms.lot=None;
     assert!(s.game.mutate_obligation(&s.data,&worker,"obligation.post",&terms).is_err());

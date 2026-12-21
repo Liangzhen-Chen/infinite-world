@@ -17,6 +17,7 @@ impl Game {
             return menu;
         }
         let mut v=self.perceive(c,id);
+        let sources=self.commission_sources(c,&v);
         // 本人已看到的条款明示了作业与交付地点，不能据此获知远处库存。
         let mut disclosed=BTreeSet::new();
         for row in self.known_agreements(id){
@@ -66,8 +67,7 @@ impl Game {
                         "take"=>r.counterparty.as_deref()==Some(id)&&r.deliver.source.is_some()&&r.remaining>0,
                         _=>false,
                     }).map(|r|r.id.clone()).collect(),
-                    "source"=>v.known.iter().map(|&i|c.geo.name(i)).filter(|p|c.sources.get(*p).is_some_and(|rows|
-                        rows.iter().any(|r|!r.vessel&&r.unit==*p&&r.owners.is_empty()))).map(str::to_owned).collect(),
+                    "source"=>sources.keys().cloned().collect(),
                     "goods"=>{
                         let mut keys=Vec::new();
                         let mut goods=Vec::new();
@@ -175,6 +175,12 @@ impl Game {
                     }
                 }
                 v.links(c,&mut r,op);
+                if op=="obligation.post"&&!sources.is_empty(){
+                    let choices=r["slots"]["want"].as_array().unwrap();
+                    let allow=sources.values().map(|goods|choices.iter().enumerate().filter_map(|(i,x)|
+                        goods.iter().any(|k|x==k).then_some(i)).collect::<Vec<_>>()).collect::<Vec<_>>();
+                    r["cascade"]["want"]=json!({"by":"source","allow":allow});
+                }
                 self.suggestions(c,&v,&menu,rule,&mut r);
                 menu.rows.push(r);
             } else if let Some(reason)=why {

@@ -10,8 +10,8 @@ import { awake, terminated } from '../body/action-capacity.mjs';
 import { controlledByPlayer } from '../social/control.mjs';
 import { holdersOf } from '../social/holdings.mjs';
 import { knownPlaces, believedDraws } from '../social/observer.mjs';
-import { directStock, drawnAt } from '../place/resource-field.mjs';
-import { requireTradable, physicalItemOf, isSpendable, parseAccount } from './ledger.mjs';
+import { directStock, directMethod, drawnAt } from '../place/resource-field.mjs';
+import { tradable, requireTradable, physicalItemOf, isSpendable, parseAccount } from './ledger.mjs';
 import { whereOf, walking, meetingPlace, requireHandOver, requireInHand, requireRoomToReceive, requireMobile, postDelivery, tradeWindow } from './trade.mjs';
 
 const purposes = (e) => Object(ruleValue(e.docData, 'polity', 'rolesPurposes'));
@@ -60,7 +60,13 @@ function grantable(e, s, issuer, source, resource) {
   // 现有地点权属都没有转授条款。只允许本人可直接取用的公共场，不读取任何委托链或库存许可。
   const interests = Object(ruleValue(e.docData, 'polity', 'restrictedTenures'));
   return !terminated(e, s, issuer).ok && !holdersOf(e, s, source).some((edge) => interests.includes(edge.kind)) &&
-    drawnAt(e, s, source).some((d) => d.product === resource && !d.matter.needsContainer);
+    drawnAt(e, s, source).some((d) => d.product === resource && !d.matter.needsContainer && directMethod(e, s, source, d.stock));
+}
+
+export function commissionProducts(e, s, issuer, source, at) {
+  if (!knownPlaces(e, s, issuer, at).includes(source)) return [];
+  return believedDraws(e, s, issuer, source, at).filter((d) => tradable(e, d.product) &&
+    grantable(e, s, issuer, source, d.product)).map((d) => d.product);
 }
 
 export function commission(e, s, id, actor, source, product, qty) {
@@ -90,8 +96,7 @@ function terms(e, s, q, at) {
   requireTradable(e, q.want);
   const source = q.source ?? null;
   if (source !== null) {
-    check(knownPlaces(e, s, issuer, at).includes(source) && believedDraws(e, s, issuer, source, at).some((d) => d.product === q.want));
-    check(grantable(e, s, issuer, source, q.want));
+    check(commissionProducts(e, s, issuer, source, at).includes(q.want));
   }
   const pay = q.goods === undefined ? null : hand(e, s, issuer, q.goods, amount);
   check(pay || amount < qty);
