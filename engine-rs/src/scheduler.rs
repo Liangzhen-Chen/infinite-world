@@ -207,6 +207,8 @@ impl Game{
                 if at%c.day==0{
                     self.grow_fields(c)?;
                     self.daily_memory(c);
+                    self.domestic(c)?;
+                    self.check_dependencies(c,watch,&mut settled)?;
                 }
                 self.expire();
                 self.expire_agreements(c)?;

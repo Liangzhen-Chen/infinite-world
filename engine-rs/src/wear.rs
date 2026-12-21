@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 #[derive(Deserialize)]
 pub struct Usage{
+    pub home:Household,
     pub rules:Table<Rule>,
     pub aged:Table<(i64,i64)>,
     stems:Table<String>,
@@ -13,8 +14,16 @@ pub struct Usage{
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all="camelCase")]
+pub struct Household{
+    pub fuels:Table<i64>,pub cooking_kj:i64,pub heat_kj:i64,pub comfort:f64,pub efficiency:f64,
+}
+
+#[derive(Deserialize)]
 pub struct Rule{
-    pub per:i64,pub into:String,pub qty:i64,infix:String,
+    pub per:i64,#[serde(default)] pub into:String,#[serde(default)] pub qty:i64,infix:String,
+    #[serde(default)] pub days:bool,
+    #[serde(default)] pub methods:Vec<String>,
 }
 
 // 拆批只由上述磨损规则产生。调用方不能构造任意批次交给账本。
@@ -40,7 +49,7 @@ impl Game{
     }
 
     // 器具碎裂前只问本人知道的数量，家中的旧观察和家人口述均可能失效。
-    fn known_count(&self,c:&County,id:&str,resource:&str)->i128{
+    pub(crate) fn known_count(&self,c:&County,id:&str,resource:&str)->i128{
         let v=self.local_goods(c,id);
         let g=c.products.id[resource];
         let mut total=0;
@@ -139,9 +148,7 @@ impl Game{
         for (_,g,had) in losses{
             #[cfg(test)]
             {*self.metrics.losses.entry(c.products.names[g.0].clone()).or_default()+=1;}
-            let recall=self.recall_mut(id);
-            if let Some((_,n))=recall.wants.iter_mut().find(|(k,_)|*k==g){*n=(*n).max(had);}
-            else{recall.wants.push((g,had));}
+            self.replacement(c,id,c.products.name(g),had.into());
         }
         #[cfg(test)]
         {
@@ -151,5 +158,79 @@ impl Game{
             assert_eq!(held+spill,before+qty);
         }
         Ok((spill,pieces))
+    }
+}
+
+impl Game{
+    pub(crate) fn replacement(&mut self,c:&County,id:&str,name:&str,count:i128){
+        let g=c.products.id[name];
+        let n=i64::try_from(count).expect("inventory quantity");
+        let wants=&mut self.recall_mut(id).wants;
+        if let Some((_,target))=wants.iter_mut().find(|(k,_)|*k==g){*target=(*target).max(n);}
+        else{wants.push((g,n));}
+    }
+    // 日界与调度器同步，按穿着边计日，家中同灶只点一次火。无人留守时不扣远处库存。
+    pub(crate) fn domestic(&mut self,c:&County)->Result<(),Refusal>{
+        let day=self.minute/c.day;
+        let names=self.names().clone();
+        let mut cooks=Table::new();
+        for i in self.actors().ids(){
+            let a=&self.actors()[i];
+            if a.lost{continue;}
+            let id=&names[i.0];
+            if a.home.as_ref()==Some(a.site())&&a.on_road().is_none(){
+                let owner=a.body.household.first().unwrap_or(id);
+                let ready=(a.motion(c,&a.body).capacity,i);
+                let best=cooks.entry(owner.clone()).or_insert(ready);
+                if ready>*best{*best=ready;}
+            }
+            let worn:Vec<_>=self.ledger().held(id).filter(|(_,l)|l.holding.is_some()&&l.place.is_none()&&
+                c.usage.rules.get(&l.resource).is_some_and(|r|r.days)&&l.holding.as_deref()==c.wearable(l)&&
+                l.wear.is_none_or(|(_,d)|d<day)).map(|(key,_)|(id.clone(),key.clone(),1)).collect();
+            if !worn.is_empty(){
+                self.use_pieces(c,id,vec![],&worn)?;
+                self.metrics.dressed+=worn.len() as u64;
+            }
+        }
+        let home=&c.usage.home;
+        let mut heat=Table::new();
+        for (owner,(_,i)) in cooks{
+            let id=&names[i.0];
+            let a=&self.actors()[i];
+            let Some(town)=c.places[a.site()].town.as_deref() else{continue};
+            let need=*heat.entry(town.to_owned()).or_insert_with(||{
+                let warmth=c.season(town,day).and_then(|(_,s)|s["warmth"].as_f64()).expect("seasonal warmth");
+                let cold=(1.-warmth/home.comfort).clamp(0.,1.);
+                ((home.cooking_kj as f64+cold*home.heat_kj as f64)/home.efficiency).ceil() as i128
+            });
+            let mut left=need;
+            let mut fire=Vec::new();
+            for (key,l) in self.ledger().held(&owner){
+                if !l.spendable||l.place.as_ref()!=Some(a.site()){continue;}
+                let Some(unit)=home.energy(c,&l.resource) else{continue};
+                let qty=l.qty.min((left+unit-1)/unit);
+                fire.push(Leg{from:Source::Lot(owner.clone(),key.clone()),resource:l.resource.clone(),qty,to:None});
+                left-=qty*unit;
+                if left<=0{break;}
+            }
+            if !fire.is_empty(){
+                self.post(c,&fire)?;
+                self.metrics.fires+=1;
+                #[cfg(test)]
+                for leg in &fire{self.metrics.combustion.push((day,owner.clone(),leg.resource.clone(),leg.qty));}
+            }
+            if left>0{
+                let name=home.fuels.keys().max_by_key(|k|home.fuels[*k]).ok_or(UNKNOWN)?;
+                let unit=home.energy(c,name).ok_or(UNKNOWN)?;
+                let target=(need*i128::from(c.parameters.market.period_days)+unit-1)/unit;
+                self.replacement(c,id,name,target);
+            }
+        }
+        Ok(())
+    }
+}
+impl Household{
+    fn energy(&self,c:&County,name:&str)->Option<i128>{
+        Some(i128::from(*self.fuels.get(name)?)*i128::from(c.items[name].mass)/i128::from(c.scale))
     }
 }

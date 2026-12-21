@@ -1,6 +1,23 @@
 {
  "rows": [
   {
+   "key": "householdUse",
+   "value": {
+    "fuels": {"res_wood": 16000},
+    "cookingKj": 7000, "heatKj": 24000, "comfort": 0.5, "efficiency": 0.22,
+    "apparel": [{"item":"item_clothes","n":1}],
+    "implements": [{"item":"item_sickle","n":1}],
+    "service": {
+     "item_clothes": {"wearDays": 300},
+     "item_sickle": {"uses": 2000, "methods": ["hmethod_reap"]},
+     "item_stone_mortar": {"uses": 1000, "methods": []}
+    }
+   },
+   "source": "FAO SFM Toolbox, Wood energy (https://www.fao.org/sustainable-forest-management-toolbox/modules/wood-energy/3/en)；亮圳 12-04 使用周期与 011 范围",
+   "grade": "designed",
+   "basis": "literature：风干木材低热值约 16 MJ/kg，家庭炊事有效热约 7 MJ/户日。design_spec：灶热效率 22%，严寒取暖另按至多 24 MJ 有效热，随季节温暖度线性减少。粗布衫按 300 个穿用日，镰按 2000 次有效采收，臼按 1000 批舂磨。按每日 5 次采收或 2 批舂磨折合 400、500 个作业日。只给有耕地使用权的农户配农具。"
+  },
+  {
    "key": "obligationReason",
    "value": "verb_obligation",
    "source": "总纲 §2.5 与 §6.1 约定交付、托管与退还",

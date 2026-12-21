@@ -18,6 +18,15 @@ pub struct Counts {
     pub take_solid:u64,
     pub take_posted:u64,
     pub craft_posted:u64,
+    #[cfg(test)]
+    #[serde(skip)]
+    pub combustion:Vec<(i64,String,String,i128)>,
+    #[cfg(test)]
+    #[serde(skip)]
+    pub transformed:Vec<(String,i128)>,
+    pub fires:u64,
+    pub dressed:u64,
+    pub used_tools:u64,
     pub craft_interrupted:u64,
     pub craft:u64,
     pub post:u64,

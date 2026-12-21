@@ -1,25 +1,11 @@
 {
  "rxNamespaces": [
-  {"ns": "recipe.station", "type": "boolean", "args": 0, "setFields": [], "entry": "被筛的配方候选要的工具此刻是否齐备：行动者及本户手边有，或此刻所在地点的设施类型固定配着（rules/item/craft.mjs#stationHere，与 craft 写者同一处判工具；rules/act/catalog.mjs 读数，对象筛选 tf_recipe_station 读它）；没有行动者为假", "shape": "boolean", "volume": "做工练艺 v1，李白 12-02 裁定 7"}
+  {"ns": "recipe.station", "type": "boolean", "args": 0, "setFields": [], "entry": "被筛的配方候选要的工具此刻是否齐备：行动者及本户手边有，或此刻所在地点的设施类型固定配着（engine-rs/src/action.rs，与 craft 写者同一处判工具；engine-rs/src/menu.rs 读数，对象筛选 tf_recipe_station 读它）；没有行动者为假", "shape": "boolean", "volume": "做工练艺 v1，李白 12-02 裁定 7"}
  ],
- "systems": {
-  "craft": {"primitiveWriter": {"ops": ["craft"], "handler": "rules/item/craft.mjs#craftWriter"}, "interruptWriter": {"ops": ["craft"], "handler": "rules/item/craft.mjs#craftInterrupted"}}
- },
- "kernelApi": {
-  "exports": [
-   {"export": "rules/item/craft.mjs#inputGroups", "callers": ["rules"], "acceptsState": false},
-   {"export": "rules/item/craft.mjs#craftCost", "callers": ["rules"], "acceptsState": false},
-   {"export": "rules/item/craft.mjs#reachable", "callers": ["rules"], "acceptsState": true},
-   {"export": "rules/item/craft.mjs#fixedToolsAt", "callers": ["rules"], "acceptsState": true},
-   {"export": "rules/item/craft.mjs#hasTool", "callers": ["rules"], "acceptsState": false},
-   {"export": "rules/item/craft.mjs#checkRecipeTable", "callerFiles": ["rules/load/mount.mjs"], "acceptsState": false},
-   {"export": "rules/item/craft.mjs#stationHere", "callerFiles": ["rules/act/catalog.mjs"], "acceptsState": true},
-   {"export": "rules/item/craft.mjs#craftHint", "callerFiles": ["rules/act/catalog.mjs"], "acceptsState": true}
-  ]
- },
+ "rustModules": ["engine-rs/src/wear.rs", "engine-rs/src/action.rs", "engine-rs/src/day0/catalog.rs"],
  "stateKeys": {
   "wants": {
-   "writers": {"*.*": {"create": ["rules/item/wear.mjs"], "rewrite": "rules/item/wear.mjs", "rewriteRows": "all", "viaRelocate": false}},
+   "writers": {"*.*": {"create": ["engine-rs/src/wear.rs"], "rewrite": "engine-rs/src/wear.rs", "rewriteRows": "all", "viaRelocate": false}},
    "subjectRecords": {"wants.*.*": {"recordClass": "rcls_activity", "subjectSegments": [1]}}
   }
  },

@@ -21,6 +21,7 @@ use crate::{game::Experience,index::Site};
 struct Belief<'a>{
     view:SubjectiveView<'a>,
     products:&'a crate::index::Products,
+    usage:&'a crate::wear::Usage,
     nutrition:&'a [(String,Vec<i64>)],
     payer:bool,
     focus:bool,
@@ -223,7 +224,7 @@ impl Belief<'_>{
 
     fn requires_route(&self)->bool{
         let v=&self.view;
-        (self.recall.job.is_some()||!self.recall.orders.is_empty()||self.market_active)
+        (self.recall.job.is_some()||!self.recall.wants.is_empty()||!self.recall.orders.is_empty()||self.market_active)
             && !v.offers.iter().any(|o|o.mine&&o.reply)
             && !v.body.needs.iter().any(|n|n.severity>0&&n.severity>=n.feel.unwrap_or(0))
             && (v.site!=self.home||!v.lots.iter().any(|(_,l)|l.for_home(v.id,&v.body,self.items,self.products)))
@@ -308,6 +309,9 @@ impl Belief<'_>{
             intent.goal=step.goal;
             return Some(step.plan);
         }
+        if !felt&&self.recall.job.is_none(){
+            if let Some(step)=self.replenish(){return Some(step);}
+        }
         let (_,close)=self.hours;
         if self.recall.job.is_some()||v.offers.iter().any(|o|!o.mine&&!o.reply)||self.market_active||!self.recall.orders.is_empty(){
             if !self.routes_ready{return None;}
@@ -352,7 +356,7 @@ impl Game{
         let hours=c.parameters.market.hours(self.minute,c.day);
         let open=hours.1.is_some();
         let visit=open||a.recall.remembers_market(&c.parameters,self.minute);
-        let orders=a.recall.job.is_some()||a.recall.orders.iter().any(|(_,_,t)|t.fresh(&c.parameters,self.minute));
+        let orders=a.recall.wants.iter().any(|&(g,_)|c.usage.home.fuels.contains_key(c.products.name(g)))||a.recall.job.is_some()||a.recall.orders.iter().any(|(_,_,t)|t.fresh(&c.parameters,self.minute));
         let commerce=visit||orders||!v.offers.is_empty()||a.recall.market==Some(a.location());
         let mut pantry:Vec<(crate::index::Good,i128)>=Vec::new();
         // 第一次求购也要看家人的报告，不能等自己挂过单才计全户日需。
@@ -445,7 +449,7 @@ impl Game{
         let nutrition=c.products.supply.get(&v.body.species).map_or(&[][..],Vec::as_slice);
         let unavailable=v.lots.iter().filter(|(k,l)|l.owner==id&&l.place.is_none()&&
             (!l.loose||l.good.is_some_and(|g|c.products.container[g.0]))&&!self.can_pay(c,id,k,l)).map(|(k,_)|k.as_str()).collect();
-        Ok(Belief{unavailable,view:v,daily,next_need:Default::default(),margins:Default::default(),prices:Default::default(),filled,local_town,kin,pantry,products:&c.products,nutrition,payer,
+        Ok(Belief{unavailable,view:v,daily,next_need:Default::default(),margins:Default::default(),prices:Default::default(),filled,local_town,kin,pantry,products:&c.products,usage:&c.usage,nutrition,payer,
             sale_limit:Default::default(),
             focus:self.metrics.focus.contains(id),
             flow:self.metrics.flow,
@@ -461,7 +465,7 @@ impl Game{
         let a=&self.actors()[id];
         self.bearings(c,&mut belief.view);
         let v=&belief.view;
-        let commerce=belief.market_active||!belief.craft.is_empty()||!v.offers.is_empty()||belief.recall.job.is_some()||!belief.recall.orders.is_empty();
+        let commerce=!belief.recall.wants.is_empty()||belief.market_active||!belief.craft.is_empty()||!v.offers.is_empty()||belief.recall.job.is_some()||!belief.recall.orders.is_empty();
         // 备粮已用此刻的出发格、负重和步速算过赶集路程，只在这次感知内使用。
         let journey=|site|{
             if let Some((_,time,cell))=belief.itinerary.as_ref().filter(|p|p.0==site){

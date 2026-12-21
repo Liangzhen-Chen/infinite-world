@@ -275,7 +275,16 @@ impl County {
                 return Err(format!("volume parts mismatch: {name}").into());
             }
         }
+        let h=&c.usage.home;
+        if h.fuels.is_empty()||h.fuels.iter().any(|(k,v)|*v<=0||c.items.get(k).is_none_or(|it|it.mass<=0||!it.trade))||
+            h.cooking_kj<=0||h.heat_kj<0||!(0.<h.efficiency&&h.efficiency<=1.&&0.<h.comfort&&h.comfort<=1.){
+            return Err("invalid household heating".into());
+        }
         for (name,r) in &c.usage.rules{
+            if r.into.is_empty(){
+                if r.per<=0||r.per>c.scale||r.methods.iter().any(|m|!c.parameters.methods.contains_key(m)){return Err("invalid service interval".into());}
+                continue;
+            }
             if r.per<=0||r.qty<=0||c.items[name].mass as i128!=c.items[&r.into].mass as i128*r.qty as i128{
                 return Err("invalid wear or residue mass".into());
             }

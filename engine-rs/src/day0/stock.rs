@@ -95,7 +95,8 @@ impl Accounts{
                         b["holdings"].as_array_mut().unwrap().push(json!({"kind":lot["holding"],"subject":id,"template":item}));
                         bag|=classes.contains(&rule["containerClass"]);
                     }
-                }else if let Some(wear)=c.usage["rules"].get(res){
+                }
+                if let Some(wear)=c.usage["rules"].get(res){
                     self.aged.insert(id.clone(),json!([w.uniform("provision",&id,"worn_durability",int(&wear["per"]),w.scale),w.at/w.day]));
                 }
             }

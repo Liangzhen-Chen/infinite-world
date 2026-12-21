@@ -107,7 +107,8 @@ impl World<'_>{
         let account=self.get("economyLedger","account");
         let outfit=self.get("social","outfit");
         let infix=format!("{}{}",text(&self.dims["item"]["entity"]["idPrefix"][0]),text(&outfit["idInfix"]));
-        let mut usage=json!({"rules":{},"aged":{},"stems":{},"prefix":account["instanceLotPrefix"],"taken":[]});
+        let home=self.get("economyLedger","householdUse");
+        let mut usage=json!({"home":home,"rules":{},"aged":{},"stems":{},"prefix":account["instanceLotPrefix"],"taken":[]});
         let mut measures=vec![];
         let mut items=json!({});
         let broken=|it:&Value|it["breaksInto"].as_str().map(|v|{
@@ -165,6 +166,12 @@ impl World<'_>{
             measures.push(json!({"resource":name,"kind":kind,"perUnit":per_unit,"per":per}));
             if let (Some(per),Some((into,qty)))=(it.get("wearPerUse"),broken(it)){
                 usage["rules"][name]=json!({"per":fixed(per),"into":into,"qty":qty,"infix":infix});
+            }else if let Some(life)=home["service"].get(item){
+                let days=life["wearDays"].is_number();
+                let uses=int(if days{&life["wearDays"]}else{&life["uses"]});
+                assert!(uses>0&&uses<=self.scale);
+                usage["rules"][name]=json!({"per":self.scale/uses,"days":days,
+                    "methods":life.get("methods").cloned().unwrap_or(json!([])),"infix":infix});
             }
         }
         let recipes=rows(self.table("recipe"),|_,r|{

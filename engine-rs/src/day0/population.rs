@@ -204,7 +204,9 @@ impl World<'_>{
             let home=text(&p["homePlace"]);
             let town=text(&geo.places[home]["town"]);
             let org=&self.table("org")[&geo.orgs[town]];
-            let (body,rates,wake)=self.anatomy(id,p,&g,i,&profiles[i],&motion[sp]);
+            let (mut body,rates,wake)=self.anatomy(id,p,&g,i,&profiles[i],&motion[sp]);
+            let clothing=list(&c.usage["home"]["apparel"]);
+            assert!(book.kit(self,c,id,clothing,None,Some(&mut body),&mut Value::Null).is_empty());
             daily.insert(id.clone(),rates);
             if let Some((coin,n))=self.money(org){
                 if self.adult(p){book.grant(self,id,&endow["purpose"],&coin,n,None,None);}
@@ -229,8 +231,11 @@ impl World<'_>{
                 (sp,&ceilings[sp])
             }).collect();
             let mut max=self.stores(c,&holder,kind,&upper,true);
-            let kit=list(&self.home_kit()["items"]);
-            for item in kit{add(&mut max,&c.resources[text(&item["item"])],int(&item["n"]));}
+            let mut kit=list(&self.home_kit()["items"]).clone();
+            let farms=active&&obj(&geo.sources).values().flat_map(list).any(|s|
+                s["kind"]==self.get("growth","crop")["kind"]&&geo.places[text(&s["unit"])]["town"]==geo.places[home]["town"]);
+            if farms{kit.extend_from_slice(list(&c.usage["home"]["implements"]));}
+            for item in &kit{add(&mut max,&c.resources[text(&item["item"])],int(&item["n"]));}
             let mut extra=Stock::new();
             for id in &members{
                 assert_eq!(active,people.contains_key(id),"household spanning active tier");
@@ -240,7 +245,7 @@ impl World<'_>{
             }
             if active{
                 let first=book.lots.len();
-                let mut stores=book.kit(self,c,&holder,kit,Some(home),None,&mut Value::Null);
+                let mut stores=book.kit(self,c,&holder,&kit,Some(home),None,&mut Value::Null);
                 let actual:Vec<_>=members.iter().map(|id|(text(&rows[id]["species"]),&daily[id])).collect();
                 for (res,n) in self.stores(c,&holder,kind,&actual,false).into_iter().chain(extra){add(&mut stores,&res,n);}
                 for (res,n) in stores{book.grant(self,&holder,&outfit["purpose"],&res,n,None,Some(home));}

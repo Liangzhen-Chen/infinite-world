@@ -118,7 +118,7 @@ impl Ledger {
         self.post(c,legs)?;
         if updates.is_empty()&&split.is_empty(){return Ok(());}
         let row=self.goods.get_mut(id).expect("worn vessels");
-        for (key,left) in updates{row.get_mut(&key).unwrap().wear=Some((left,day));}
+        for (key,left) in updates{Self::set_durability(row,key.as_str(),left,day);}
         if !split.is_empty(){self.issued.insert(id.into(),issued);}
         for (key,dest,lot) in split{
             let source=row.get_mut(&key).unwrap();
@@ -128,6 +128,35 @@ impl Ledger {
         }
         self.changed(c,id,true);
         Ok(())
+    }
+
+    fn set_durability(row:&mut Table<Lot>,key:&str,left:i64,day:i64){
+        row.get_mut(key).expect("verified piece").wear=Some((left,day));
+    }
+
+    // 用损与同次加工、采收的分录共同提交。任何一腿被拒，耐久与持有边均未写入。
+    pub(crate) fn post_use(&mut self,c:&County,mut legs:Vec<Leg>,day:i64,used:&[(String,String,i64)])
+        ->Result<Vec<(String,String,String)>,Refusal>{
+        let mut changes=Vec::new();
+        let mut losses=Vec::new();
+        for (owner,key,times) in used{
+            let l=self.goods.get(owner).and_then(|r|r.get(key)).ok_or(DENIED)?;
+            let id=l.instance.as_ref().ok_or(DENIED)?;
+            let rule=c.usage.rules.get(&l.resource).ok_or(UNKNOWN)?;
+            if *times<=0||!rule.into.is_empty()||!l.spendable||legs.iter().any(|leg|matches!(&leg.from,Source::Lot(o,k) if o==owner&&k==key)){return Err(DENIED);}
+            let left=l.wear.map_or(c.scale,|v|v.0)-times.checked_mul(rule.per).ok_or(INVALID)?;
+            if left>0{changes.push((owner,key,left));}
+            else{
+                losses.push((owner.clone(),id.clone(),l.resource.clone()));
+                legs.push(Leg{from:Source::Lot(owner.clone(),key.clone()),resource:l.resource.clone(),qty:1,to:None});
+            }
+        }
+        if !legs.is_empty(){self.post(c,&legs)?;}
+        for (owner,key,left) in changes{
+            Self::set_durability(self.goods.get_mut(owner).unwrap(),key,left,day);
+            self.changed(c,owner,false);
+        }
+        Ok(losses)
     }
 
     pub(crate) fn is_pristine(&self)->bool{

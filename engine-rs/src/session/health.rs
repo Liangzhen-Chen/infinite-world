@@ -64,6 +64,9 @@ fn real_county_140_days(){
     let mut eaten=[0i64;3];
     let mut broken=0;
     let mut worst=0;
+    let mut household=0;
+    let mut kiln=0;
+    let mut fires=BTreeSet::new();
     let mut pot_sales=0;
     let mut salt_sales=0;
     let mut market=0;
@@ -104,6 +107,12 @@ fn real_county_140_days(){
                 if child&&funded.contains(house){days[2][usize::from(lack)]+=1;}
             }
         }
+        for (date,owner,res,n) in &g.metrics.combustion{
+            assert!(c.usage.home.fuels.contains_key(res)&&*n>0);
+            assert!(fires.insert((*date,owner.clone(),res.clone())),"duplicate household charge");
+            if res=="res_wood"{household+=*n;}
+        }
+        kiln+=g.metrics.transformed.iter().filter(|(res,_)|res=="res_wood").map(|(_,n)|n).sum::<i128>();
         broken+=losses;
         deals+=g.metrics.accept;
         market+=g.metrics.market_deals;
@@ -150,7 +159,11 @@ fn real_county_140_days(){
             let used=g.ledger().outflow();
             assert!(made["res_potsherd"]>0&&made["res_potsherd"]%12==0);
             assert!(made[pot]>0);
-            assert_eq!([used["res_clay"],used["res_wood"]],[made[pot]/5*4,made[pot]/5]);
+            assert_eq!(used["res_clay"],made[pot]/5*4);
+            assert_eq!(kiln,made[pot]/5);
+            assert!(household>0);
+            assert_eq!(used["res_wood"],kiln+household);
+            println!("FUEL household={household} kiln={kiln} outflow={}",used["res_wood"]);
             assert!(pot_export);
         }
         if day==90{assert!(replacement&&salt_export&&market>0);}

@@ -128,7 +128,7 @@ fn suppressed_need_blocks_even_a_resident_with_a_valid_plan(){
         let Some(id)=c.residents.keys().find(|id|{
             let a=&g.actors()[*id];
             a.activity().as_ref().is_some_and(|x|x.started==g.minute&&matches!(x.action,Action::Walk{..}|Action::Work{..}|Action::Ingest{..}))
-                &&a.body.needs.iter().any(|n|n.severity>0)&&a.able(&c)
+                &&a.anchor.is_none()&&a.body.needs.iter().any(|n|n.severity>0)&&a.able(&c)
         }).cloned() else{continue};
         let mut ai:Game=serde_json::from_value(serde_json::to_value(&g).unwrap()).unwrap();
         ai.restore_indexes(&c).unwrap();
@@ -139,7 +139,7 @@ fn suppressed_need_blocks_even_a_resident_with_a_valid_plan(){
         if control.actors()[&id].activity().is_none(){continue;}
         let actor=&ai.actors()[&id];
         let species=actor.body.species.clone();
-        let Some(n)=actor.body.needs.iter().find(|n|n.severity>0) else{continue};
+        let Some((_,n))=actor.body.needs.iter().enumerate().find(|(i,n)|actor.anchor.as_ref().map_or(n.severity,|(_,v)|v[*i])>0) else{continue};
         let family=text(&w.table("status")[&n.status]["family"]).to_owned();
         w.dims.get_mut("_vocab").unwrap()["families"]["status_family"]["entries"][&family]["suppressesAwake"]=json!(true);
         c.parameters.motion.insert(species.clone(),serde_json::from_value(w.motion(&species,&w.growth())).unwrap());
