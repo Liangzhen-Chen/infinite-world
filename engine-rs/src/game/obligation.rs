@@ -12,6 +12,9 @@ pub(super) struct Book {
     #[serde(skip)]
     expiry:Option<i64>,
 }
+impl Book {
+    pub(super) fn has_assignment(&self,id:&str)->bool{self.live.values().any(|row|row.counterparty.as_deref()==Some(id))}
+}
 #[derive(Clone,Serialize,Deserialize)]
 #[serde(rename_all="camelCase")]
 pub(crate) struct Agreement {
@@ -40,14 +43,17 @@ impl Agreement {
 }
 
 // 分区凭据不序列化，只能由本文件在核约后建立。它只作用于指定来源的一腿。
-pub(crate) struct Partition { owner:String, key:String, purpose:String, lock:bool }
+pub(crate) struct Partition { owner:String, key:String, purpose:String, lock:Option<String> }
 impl Partition {
-    pub(crate) fn unlocks(&self,owner:&str,key:&str)->bool{!self.lock&&self.owner==owner&&self.key==key}
+    pub(crate) fn unlocks(&self,owner:&str,key:&str)->bool{self.lock.is_none()&&self.owner==owner&&self.key==key}
     pub(crate) fn apply(&self,c:&County,leg:&Leg,piece:&mut Lot)->bool{
         if !matches!(&leg.from,Source::Lot(owner,key) if *owner==self.owner&&*key==self.key){return false;}
-        piece.purpose=if self.lock{c.parameters.escrow.clone()}else{self.purpose.clone()};
-        piece.spendable=!self.lock;
-        self.lock
+        if let Some(k)=&self.lock{
+            piece.purpose=c.parameters.escrow.clone();
+            if piece.loose {piece.key.clone_from(k);}
+        }else{piece.purpose.clone_from(&self.purpose);}
+        piece.spendable=self.lock.is_none();
+        self.lock.is_some()
     }
 }
 
@@ -83,8 +89,9 @@ impl Game{
             let lot=&self.ledger.goods()[id][key];
             pay.resource=lot.resource.clone();
             pay.purpose=Some(lot.purpose.clone());
-            pay.account=Some(format!("{}/{}/{}",c.parameters.escrow,lot.resource,lot.key));
-            let lock=Partition{owner:id.into(),key:key.clone(),purpose:lot.purpose.clone(),lock:true};
+            let lot_key=if lot.loose{format!("obligation_{seq}")}else{lot.key.clone()};
+            pay.account=Some(format!("{}/{}/{}",c.parameters.escrow,lot.resource,lot_key));
+            let lock=Partition{owner:id.into(),key:key.clone(),purpose:lot.purpose.clone(),lock:Some(lot_key)};
             let leg=Leg{from:Source::Lot(id.into(),key.clone()),resource:pay.resource.clone(),qty:reward.into(),to:Some((id.into(),None))};
             self.ledger.post_partition(c,&[leg],Some(lock))?;
         }else if reward>=qty{return Err(REFUSED);}
@@ -95,7 +102,7 @@ impl Game{
     }
     fn release_reward(&self,r:&Agreement,to:&str)->Option<(Leg,Partition)>{
         let key=r.reward.account.clone()?;
-        let change=Partition{owner:r.issuer.clone(),key:key.clone(),lock:false,purpose:r.reward.purpose.clone()?};
+        let change=Partition{owner:r.issuer.clone(),key:key.clone(),lock:None,purpose:r.reward.purpose.clone()?};
         let leg=Leg{from:Source::Lot(r.issuer.clone(),key),resource:r.reward.resource.clone(),qty:r.reward.qty.into(),to:Some((to.into(),None))};
         Some((leg,change))
     }

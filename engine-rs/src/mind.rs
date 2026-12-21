@@ -348,7 +348,7 @@ impl Game{
         let commerce=visit||orders||!v.offers.is_empty()||a.recall.market==Some(a.location());
         let mut pantry:Vec<(crate::index::Good,i128)>=Vec::new();
         // 第一次求购也要看家人的报告，不能等自己挂过单才计全户日需。
-        let payer=v.lots.iter().any(|(_,l)|l.place.is_none()&&l.loose&&l.good.is_some_and(|g|c.products.medium[g.0]));
+        let payer=v.lots.iter().any(|(_,l)|l.place.is_none()&&l.spendable&&l.good.is_some_and(|g|c.products.medium[g.0]));
         let kin=if commerce||payer||v.lots.iter().any(|(_,l)|l.for_home(id,&v.body,&c.items,&c.products)){
             let kin=self.household(c,id);
             pantry.reserve(v.lots.len()+kin.iter().map(|k|k.carried.len()).sum::<usize>()+

@@ -559,6 +559,7 @@ export function nsReadsFor(engine, state, at) {
  * @param {string} actor @param {string} place @returns {boolean}
  */
 function listedDestination(engine, state, actor, place) {
+  if (obligationsKnown(engine, state, actor, clockMinute(engine, state)).some((r) => r.place === place || r.deliver.source === place)) return true;
   const there = governorOf(engine, state, place);
   if (there === null) return true;
   const pos = dim(engine, state, kindOfEntity(engine, state, actor), actor, POS_DIM).value;
@@ -842,7 +843,7 @@ function offered(engine, state, row, actor) {
   while (order.length < slots.length) {
     const ready = slots.filter((s) => !order.includes(s) && (parentOf(s) === null || !slots.some((x) => x.name === parentOf(s)) || order.some((x) => x.name === parentOf(s))));
     if (ready.length === 0) throw new KernelError('E-ACT-ROW', {}, `${row.id}: slot filters depend on each other in a cycle`);
-    order.push(...ready);
+    order.push(...ready.filter((s) => s[RECORD_KIND] === 'commissionSource'), ...ready.filter((s) => s[RECORD_KIND] !== 'commissionSource'));
   }
   const courses = once(() => pressing(engine, state, actor));
   /** @type {Leaf[]} */
@@ -856,7 +857,10 @@ function offered(engine, state, row, actor) {
     if (!s.required) descend(depth + 1, chosen);
     // 没有父槽的槽，范围已经筛过（candidatesOf），不必再筛一遍；有父槽的带着已选的父槽把筛选再过一遍。
     const fits = parentOf(s) === null ? scope[s.name] : scope[s.name].filter((id) => passes(engine, state, s, id, actor, chosen));
-    for (const id of s.alike === true && !chosen.source ? fits.slice(0, 1) : fits) descend(depth + 1, { ...chosen, [s.name]: id });
+    const allowed = chosen.source && s.name === 'want'
+      ? fits.filter((id) => believedDraws(engine, state, actor, chosen.source, clockMinute(engine, state)).some((d) => !d.matter.needsContainer && d.product === id))
+      : fits;
+    for (const id of s.alike === true ? allowed.slice(0, 1) : allowed) descend(depth + 1, { ...chosen, [s.name]: id });
   };
   descend(0, {});
   const admitted = leaves.filter((l) => l.verdict === null);

@@ -118,8 +118,8 @@ function exchange(e, s, row, goods, tx) {
   }
   // 分账时核整批实有，承约人留下约定份额，净交付其余。
   if (tx !== undefined) {
-    postDelivery(e, s, goods, issuer, purposes(e).general, qty, tx);
-    if (reward.account) postDelivery(e, s, reward.account, counterparty, purposes(e).general, pay, tx);
+    postDelivery(e, s, goods, issuer, purposes(e).general, qty, row.id, tx);
+    if (reward.account) postDelivery(e, s, reward.account, counterparty, purposes(e).general, pay, row.id, tx);
   }
 }
 
@@ -133,7 +133,7 @@ export function mutateObligation(e, s, q, tx) {
   if (op === 'obligation.post') {
     row = { ...terms(e, s, q, at), id: 'obligation_' + positive(before.next + 1) };
     if (tx !== undefined && q.goods !== undefined) {
-      row.reward.account = postDelivery(e, s, q.goods, actor, purposes(e).escrow, BigInt(row.reward.qty), tx);
+      row.reward.account = postDelivery(e, s, q.goods, actor, purposes(e).escrow, BigInt(row.reward.qty), row.id, tx);
     }
   } else {
     const old = index(e, s).byId.get(q.id);
@@ -157,7 +157,7 @@ export function mutateObligation(e, s, q, tx) {
       else if (op === 'terminate') check(actor === old.issuer || actor === old.counterparty);
       else check(op === 'obligation.cancel' && actor === old.issuer && old.status === 'open');
       row.status = op === 'expire' && old.status === 'active' ? 'breached' : 'cancelled';
-      if (old.reward.account && tx !== undefined) postDelivery(e, s, old.reward.account, old.issuer, old.reward.purpose, BigInt(old.reward.qty), tx);
+      if (old.reward.account && tx !== undefined) postDelivery(e, s, old.reward.account, old.issuer, old.reward.purpose, BigInt(old.reward.qty), row.id, tx);
     }
   }
   if (tx === undefined) return;

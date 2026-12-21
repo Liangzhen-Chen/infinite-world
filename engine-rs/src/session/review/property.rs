@@ -58,7 +58,7 @@ fn agreement_faces_escrow_scope_expiry_and_death(){
         v.known.iter().find_map(|&p|{
             let name=c.geo.name(p);
             let src=c.sources.get(name)?.iter().find(|r|r.unit==name&&!r.vessel&&r.owners.is_empty()&&
-                r.qty.parse::<i128>().unwrap()>1&&c.items[&r.product].trade)?;
+                r.qty.parse::<i128>().unwrap()>4&&c.items[&r.product].trade)?;
             Some((id.clone(),name.to_owned(),src.clone()))
         })
     }).unwrap();
@@ -108,5 +108,45 @@ fn agreement_faces_escrow_scope_expiry_and_death(){
         assert!(ended.ledger().held(&maker).all(|(_,l)|l.purpose!=c.parameters.escrow));
         ended.verify_invariants(c).unwrap();
     }
+    let duration=s.data.day;
+    let mut terms=Selection::default();
+    terms.targets.extend([("source".into(),point.clone()),("want".into(),src.product.clone())]);
+    terms.numbers.extend([("qty".into(),2),("reward".into(),1),("minutes".into(),duration),("duration".into(),duration)]);
+    terms.lot=Some((maker.clone(),s.game.payment(&maker,coin,1).unwrap()));
+    s.game=cancelled;
+    s.game.mutate_obligation(c,&maker,"obligation.post",&terms).unwrap();
+    let key=s.game.known_agreements(&worker).next().unwrap().id.clone();
+    which.targets.insert("id".into(),key.clone());
+    s.game.mutate_obligation(c,&worker,"obligation.accept",&which).unwrap();
+    go(&mut s,&worker,&point);
+    let c=&s.data;
+    let method=c.parameters.methods.iter().find(|(_,m)|m.kinds.contains(&src.kind)).unwrap().0;
+    let minutes=(1..=c.parameters.work_limit).find(|&t|s.game.harvest(c,&worker,&point,&src.stock,method,t).is_ok_and(|l|l.qty>=2)).unwrap().max(2);
+    let work=Action::Work{point:point.clone(),stock:src.stock.clone(),method:method.clone(),asked:2};
+    let end=s.game.minute+minutes;
+    let mut ordinary=s.restore(&s.encode(&s.game,0).unwrap()).unwrap();
+    ordinary.begin(c,&worker,work.clone(),end).unwrap();
+    ordinary.advance(c,end,None).unwrap();
+    assert_eq!(ordinary.ledger().reserves()[&src.unit][&src.stock],before-2);
+    assert!(ordinary.check_commission(c,&key,&worker,&point,&src.stock,2).is_ok());
+    assert!(s.game.begin_commission(c,&worker,work.clone(),end,&id).is_err());
+    s.game.begin_commission(c,&worker,work.clone(),end,&key).unwrap();
+    s.game=s.restore(&s.encode(&s.game,0).unwrap()).unwrap();
+    s.game.advance(c,end,None).unwrap();
+    assert!(s.game.check_commission(c,&key,&worker,&point,&src.stock,1).is_err());
+    assert_eq!(s.game.ledger().reserves()[&src.unit][&src.stock],before-2);
+    let mut retry=s.restore(&s.encode(&s.game,0).unwrap()).unwrap();
+    assert!(retry.begin_commission(c,&worker,work.clone(),end+minutes,&key).is_err());
+    retry.begin(c,&worker,work,end+minutes).unwrap();
+    go(&mut s,&worker,&site);
+    let c=&s.data;
+    let initial_pay=s.game.ledger().carried(&worker).filter(|l|l.resource==coin).map(|l|l.qty).sum::<i128>();
+    which.lot=Some((worker.clone(),s.game.payment(&worker,&src.product,2).unwrap()));
+    s.game.mutate_obligation(c,&worker,"obligation.fulfill",&which).unwrap();
+    let settled=s.restore(&s.encode(&s.game,0).unwrap()).unwrap();
+    assert_eq!(settled.ledger().carried(&worker).filter(|l|l.resource==coin).map(|l|l.qty).sum::<i128>(),initial_pay+1);
+    assert!(settled.check_commission(c,&key,&worker,&point,&src.stock,1).is_err());
+    assert_eq!(money(&settled),initial-1);
+    settled.verify_invariants(c).unwrap();
     eprintln!("AGREEMENT-SCOPE {maker} {worker} {point} {} {id}",src.product);
 }

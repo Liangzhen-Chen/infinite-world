@@ -182,8 +182,15 @@ impl<'a> Belief<'a>{
     // 仅凭随身实物判断是否还有别的器具能盛同一种必需补给。
     fn reserve_goods(&self,g:Good)->i128{
         let name=self.products.name(g);
-        let wanted=self.wants(g);
         let item=&self.items[name];
+        let mut wanted=self.wants(g);
+        if let Some(job)=self.recall.job.filter(|j|j.expires>self.view.minute&&j.want!=g){
+            for r in self.recipes.values().filter(|r|r.outputs.iter().any(|o|o.resource==self.products.name(job.want))){
+                for tool in r.inputs.iter().flatten().filter(|o|!o.consumed&&o.items.contains(&item.item)){
+                    wanted=wanted.max(i128::from(tool.qty));
+                }
+            }
+        }
         if item.fits.is_empty(){return wanted;}
         let held=self.view.lots.iter().filter(|(_,l)|l.place.is_none()&&l.owner==self.view.id);
         let sole=item.fits.keys().any(|r|{

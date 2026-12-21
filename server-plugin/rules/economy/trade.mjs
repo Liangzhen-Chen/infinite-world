@@ -137,17 +137,17 @@ function handoverEdge(engine, state, text, qty, why) {
 }
 
 /** 同一事务先过账，成功后移交原携带边。 */
-export function postDelivery(engine, state, from, holder, purpose, qty, tx) {
+export function postDelivery(engine, state, from, holder, purpose, qty, id, tx) {
   const source = parseAccount(engine, from);
   const edge = holder === source.holder ? null : handoverEdge(engine, state, from, qty, LEG_WHY.own);
   const { account } = lotFor(engine, state, { holder, resource: source.resource, purpose, spot: null, from }, tx);
-  post(engine, state, { legs: [{ account: from, delta: -qty }, { account, delta: qty }], reason: String(ruleValue(engine.docData, LEDGER, RULE.primitiveReason)) }, tx);
+  post(engine, state, { legs: [{ account: from, delta: -qty }, { account, delta: qty }], reason: String(ruleValue(engine.docData, LEDGER, 'obligationReason')), refs: { obligation: id } }, tx);
   if (edge) transferHolding(engine, state, edge.id, holder, tx);
   return account;
 }
 
 function handOver(engine, state, leg, tx) {
-  const edge = handoverEdge(engine, state, leg.from, leg.qty, LEG_WHY.own);
+  const edge = handoverEdge(engine, state, leg.from, qtyOf(leg.qty), LEG_WHY.own);
   const receiver = parseAccount(engine, leg.to).holder;
   const to = edge ? receivingAccount(engine, state, leg.from, receiver, tx) : leg.to;
   transfer(engine, state, { ...leg, to }, tx);

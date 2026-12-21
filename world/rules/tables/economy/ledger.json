@@ -1,6 +1,13 @@
 {
  "rows": [
   {
+   "key": "obligationReason",
+   "value": "verb_obligation",
+   "source": "总纲 §2.5 与 §6.1 约定交付、托管与退还",
+   "grade": "designed",
+   "basis": "按约号追溯交付与解锁，不混入即期买卖的转账。"
+  },
+  {
    "key": "primitiveReason",
    "value": "verb_transfer",
    "source": "卷九 :629 原语 transfer（账本转移）；卷六 §3.2 :290 transfer 的 reason 是 verb 代号",

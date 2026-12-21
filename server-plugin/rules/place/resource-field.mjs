@@ -21,7 +21,7 @@ import { unslowedPieces } from '../travel/trip.mjs';
 import { loadOf } from '../body/load.mjs';
 import { wearOnce } from '../item/wear.mjs';
 import { ownedCount } from '../economy/surplus.mjs';
-import { LEDGER, FAM, accountInputs, lotFor, openAccount, post, resourceRow, accountsOf, lotSpot, parseAccount, physicalItemOf, postStockTake, stockTakeAvailable, stockTakePiece, stockTakeRule, takeableMaterials, takePairOfMaterial, takePairs, vocabEntry, countNumber, minQty, qtyOf } from '../economy/ledger.mjs';
+import { LEDGER, FAM, isSpendable, accountInputs, lotFor, openAccount, post, resourceRow, accountsOf, lotSpot, parseAccount, physicalItemOf, postStockTake, stockTakeAvailable, stockTakePiece, stockTakeRule, takeableMaterials, takePairOfMaterial, takePairs, vocabEntry, countNumber, minQty, qtyOf } from '../economy/ledger.mjs';
 import { zoneAt } from './zone.mjs';
 import { heapQuantity, openGrowth } from './regrowth.mjs';
 
@@ -223,7 +223,7 @@ function containersOf(engine, state, holder, where) {
   /** @type {Array<{id: string, kind: string, sort: string, idx: number, resource: string, used: boolean}>} */
   const bulk = [];
   for (const a of accountsOf(engine, state, holder)) {
-    if (a.balance <= 0) continue; // 账户扣到 0 仍保留（ledger.mjs#post），已转走的容器不算
+    if (a.balance <= 0 || !isSpendable(engine, a.purpose)) continue; // 账户扣到 0 仍保留（ledger.mjs#post），已转走的容器不算
     if (!lotAt(engine, state, a.account, where)) continue; // 别处的容器装不了这一处的东西（ALIVE-1 PR-B0）
     const item = vocabEntry(engine, FAM.resource, a.resource)[String(o.resourceItemField)];
     if (typeof item !== 'string') continue;

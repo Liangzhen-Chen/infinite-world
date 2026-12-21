@@ -1,6 +1,10 @@
 // 与 cloud.mjs 同一县、同一开局，累计 JS 真实成交与死亡原因。
 import assert from 'node:assert/strict';
-import {createReadStream} from 'node:fs';
+import {evidence} from './agreements.mjs';
+import {slotPaths} from '../../server-plugin/kernel/save.mjs';
+import {ruleValue} from '../../server-plugin/rules/load/registry.mjs';
+import {isPiece} from '../../server-plugin/rules/economy/ledger.mjs';
+import {createReadStream,statSync} from 'node:fs';
 import {createInterface} from 'node:readline';
 import {saveSlot,loadSlot,replay_apply} from '../../server-plugin/index.mjs';
 import {testTempRoot,removeTempRoot} from '../../tests/support/temp-root.mjs';
@@ -57,12 +61,17 @@ for await(const line of lines(process.argv[3])){
     detail.set(key(r.at,r.id),r);
   }
 }
+const native=evidence(kinds), js=evidence(kinds);
+const primitive=ruleValue(e.docData,'economyLedger','primitiveReason');
+const elapsed=[];
 for await(const line of lines(process.argv[4])){
+  native.line(line);
   if(line.startsWith('ESTATE ')){
     const [at,id]=JSON.parse(line.slice(7));
     estates.set(id,at);
   }else if(line.startsWith('{"minute":'))console.log('RUST-END',line);
 }
+native.summarize('Rust');
 assert.ok(rs.size>0);
 let first,jsCount=0;
 const rustCount=rs.size;
@@ -98,6 +107,10 @@ const watched={...e,advance:(...args)=>advance(watched,...args),agenda:{...e.age
     const pair=o.give.resource+'/'+o.want.resource;
     postedPairs.set(pair,(postedPairs.get(pair)??0)+1);
   }
+  if(state.obligations?.rows.some(r=>r.status==='active'&&r.counterparty===id)){
+    const effect=activityOf(e,state,id)?.effects[0];
+    if(effect)js.step(at,id,effect.op,effect.place);
+  }
   if(at>30*c.day)return result;
   const a=activityOf(e,state,id);
   const orders=recallAll(e,state,id,ASPECT.orders,at).flatMap(x=>Object.keys(x.fact.v));
@@ -124,7 +137,10 @@ const causes={};
 const adults=new Set(residents.filter(id=>vocabEntry(e,'life_stage',lifeStageOf(e,s,id)).adult===true));
 const saltDays={};
 for(let day=1;day<=140;day++){
+  const start=performance.now();
   const out=advanceRequest(watched,s,g.logBook,c.day);
+  elapsed.push(performance.now()-start);
+  for(const r of s.obligations?.rows??[])js.agreement(r);
   if(day===30){
     for(const [at,id] of rs.values())difference(at,id,null);
     console.log('BRANCH',encode({rustCount,jsCount,same:matched.length,before:matched.filter(at=>!first||at<first.at).length,first}));
@@ -133,6 +149,16 @@ for(let day=1;day<=140;day++){
   const transfers=[];
   assert.ok(out.ok,out.code);
   for(const {verb,payload:p} of tap()){
+    if(verb===primitive&&p.legs?.length===2){
+      const debit=p.legs.find(l=>l.account&&Number(l.delta)<0);
+      if(debit&&isPiece(e,debit.account)){
+        const from=parseAccount(e,debit.account);
+        const to=parseAccount(e,p.legs.find(l=>l.account&&Number(l.delta)>0).account);
+        assert.equal(from.key,to.key);
+        if(kinds[from.holder]&&kinds[to.holder]&&from.holder!==to.holder)
+          js.piece([day,from.holder,to.holder,from.key,from.resource]);
+      }
+    }
     if(verb===take.reason&&kinds[p.refs?.holder]){
       for(const l of p.legs)if(l.source===take.source)activity.get(p.refs.holder)?.add('draw/'+l.resource);
     }
@@ -222,7 +248,15 @@ for(const [kind,ids] of Map.groupBy(residents,id=>kinds[id]+'/'+(deaths.has(id)?
 }
 console.log('JS-PAIRS',JSON.stringify(Object.fromEntries(products)));
 console.log('JS-POST-PAIRS',JSON.stringify(Object.fromEntries(postedPairs)));
+js.summarize('JS');
+const windows=[];
+for(let i=0;i<elapsed.length;i+=30){
+  const w=elapsed.slice(i,i+30);
+  windows.push([i+1,i+w.length,w.reduce((a,b)=>a+b)/w.length,Math.max(...w)]);
+}
 const saved=saveSlot(g,0);
+const paths=slotPaths(e,0);
+console.log('JS-WINDOWS',JSON.stringify({windows,stateBytes:statSync(paths.shard(saved.shardDigests.doc_state)).size}));
 const restored=replay_apply(loadSlot(saved,{saveRoot}));
 assert.equal(restored.saveDigest,saved.saveDigest);
 assert.deepEqual(conservationCheck(restored.engine,restored.state),[]);

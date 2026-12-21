@@ -435,6 +435,10 @@ impl Game {
             Action::Craft{..}=>{self.metrics.craft+=1;}
             _=>{}
         }
+        if self.metrics.flow && matches!(action,Action::Walk{..}|Action::Work{..}) &&
+            self.obligations.has_assignment(id){
+            eprintln!("ASSIGNMENT {}",json!([self.minute,id,&action,end]));
+        }
         actor.activity=Some(Activity{started:self.minute,due:end,action,extra,precise,audience,obligation:None});
         self.track(i);
         if leaving {self.withdraw(id);}
@@ -513,7 +517,10 @@ impl Game {
             let index=edges.iter().position(|e|e["subject"]==instance).expect("verified carry edge");
             let edge=edges.remove(index);
             self.actors.get_mut(to).unwrap().body.holdings.push(edge);
-            if self.metrics.flow{eprintln!("PIECE {}",json!([self.minute,from,to,instance]));}
+            if self.metrics.flow{
+                let lot=self.ledger.carried(to).find(|l|l.instance.as_ref()==Some(&instance)).expect("delivered instance");
+                eprintln!("PIECE {}",json!([self.minute,from,to,instance,lot.resource,lot.wear]));
+            }
         }
         Ok(())
     }

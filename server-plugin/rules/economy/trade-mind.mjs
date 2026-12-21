@@ -323,10 +323,21 @@ export function goodsSpare(engine, state, id, resource, courses) {
 
 /** 已知库存不能替代眼下身上的最后一件补给容器。保留量来自使用需求及现存替代品。 */
 function keptForUse(engine, state, id, resource, item, courses) {
-  const wanted = wantsOf(engine, state, id, item);
+  let wanted = wantsOf(engine, state, id, item);
+  const job = Object(readPath(state, engine.P.minds_job(id)));
+  if (job.expiresAtMinute > clockMinute(engine, state) && job.want.resource !== resource) {
+    const output = physicalItemOf(engine, job.want.resource);
+    for (const recipe of Object.keys(Object(engine.registry.tables.get('recipe')).rows)) {
+      if (!outputRows(engine, recipe).some((r) => r.item === output)) continue;
+      for (const g of inputGroups(engine, recipe)) for (const tool of g) {
+        if (!tool.consumed && tool.items.includes(item) && BigInt(tool.qty) > wanted) wanted = BigInt(tool.qty);
+      }
+    }
+  }
   const carried = inHand(engine, state, id);
   const mine = carried.filter((a) => a.resource === resource);
-  const vessel = mine.length ? vesselOf(engine, state, mine[0].account) : null;
+  const candidate = mine[0]?.account ?? atHand(engine, state, id).find((text) => parseAccount(engine, text).resource === resource);
+  const vessel = candidate ? vesselOf(engine, state, candidate) : null;
   if (!vessel) return wanted;
   for (const { product } of takePairs(engine)) {
     if (!suppliesVessel(engine, state, vessel, product) || !reliefOf(engine, state, id, product, courses).length) continue;
@@ -334,7 +345,7 @@ function keptForUse(engine, state, id, resource, item, courses) {
       const other = a.resource === resource ? null : vesselOf(engine, state, a.account);
       return other && suppliesVessel(engine, state, other, product);
     })) continue;
-    const retain = ownedCount(engine, state, id, resource) - mine.reduce((n, a) => n + a.balance, 0n) + 1n;
+    const retain = mine.length ? ownedCount(engine, state, id, resource) - mine.reduce((n, a) => n + a.balance, 0n) + 1n : 1n;
     return retain > wanted ? retain : wanted;
   }
   return wanted;

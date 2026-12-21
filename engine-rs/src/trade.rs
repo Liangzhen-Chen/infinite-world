@@ -404,6 +404,7 @@ impl Game {
                         assert_eq!(payment[goods.want.0].map(|x|x.0),
                             Self::pay_from(_lots.iter().copied().filter(|(k,l)|l.owner==id&&self.can_pay(c,id,k,l)),&o.want,1).map(|x|x.0));
                         let (k,lot)=payment[goods.want.0].filter(|(_,l)|l.qty>=o.want_qty.into())
+                            .or_else(||Self::pay_from(_lots.iter().copied().filter(|(_,l)|l.owner==id),&o.want,o.want_qty))
                             .ok_or("why_not_enough")?;
                         self.side_lot(c,id,k,lot,o.want_qty,&o.give,o.qty,false)
                     }).err();
@@ -467,8 +468,8 @@ impl Game {
     // 行情和备货只读脚下别人摆出的公开单。不必为每名旁观者试算其私人付款腿。
     fn maker_side(&self,c:&County,o:&Offer)->Result<(),Refusal>{
         let lot=self.ledger().goods().get(&o.maker).and_then(|m|m.get(&o.from)).ok_or("why_maker_not_enough")?;
-        // 体力与工具占用会在账本不变时变化。
-        if !lot.loose||self.net_mass(c,lot,o.qty,&o.want,o.want_qty)>0{
+        // 工具占用会在账本不变时变化。交割的净负重在成交前现核。
+        if !lot.loose{
             return self.side_lot(c,&o.maker,&o.from,lot,o.qty,&o.want,o.want_qty,true);
         }
         let check=||self.side(c,&o.maker,&o.from,o.qty,&o.want,o.want_qty,true);
@@ -529,7 +530,7 @@ impl Game {
         self.paying(id,good,amount).cloned()
     }
     fn paying(&self,id:&str,good:&str,amount:i64)->Option<&String>{
-        Self::pay_from(self.ledger().held(id).filter(|(_,l)|l.loose),good,amount).map(|(k,_)|k)
+        Self::pay_from(self.ledger().held(id),good,amount).map(|(k,_)|k)
     }
     fn pay_from<'a>(lots:impl Iterator<Item=(&'a String,&'a crate::ledger::Lot)>,good:&str,amount:i64)
         ->Option<(&'a String,&'a crate::ledger::Lot)>{
@@ -682,6 +683,7 @@ impl Game {
                 let root=o.thread.clone().unwrap_or_else(||o.id.clone());
                 if op=="offer.accept"{
                     let pay=Self::pay_from(self.ledger().held(id).filter(|(k,l)|l.resource==o.want&&self.can_pay(c,id,k,l)),&o.want,o.want_qty)
+                        .or_else(||Self::pay_from(self.ledger().held(id),&o.want,o.want_qty))
                         .ok_or("why_not_enough")?.0.clone();
                     self.side(c,id,&pay,o.want_qty,&o.give,o.qty,false)?;
                     self.side(c,&o.maker,&o.from,o.qty,&o.want,o.want_qty,true)?;
