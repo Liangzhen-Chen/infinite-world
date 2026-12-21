@@ -120,6 +120,7 @@ impl Belief<'_>{
         missing.dedup();
         for g in missing{
             let name=self.products.name(g);
+            if self.usage.home.fuels.contains_key(name)&&self.heap(g){continue;}
             let count=self.wants(g)+materials.iter().filter(|(k,_)|*k==g).map(|(_,q)|*q).sum::<i128>();
             let qty=count-self.stock(g)-self.sought(g);
             if qty<=0||intent.listings.iter().any(|(_,s)|s.want==name){continue;}

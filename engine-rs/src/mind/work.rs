@@ -340,11 +340,12 @@ impl<'a> Belief<'a>{
         self.residence?;
         let house=v.body.household.first()?;
         for (index,(key,l)) in v.lots.iter().enumerate(){
-            if !l.for_home(v.id,&v.body,self.items,self.products)&&!(self.usage.home.fuels.contains_key(&l.resource)&&l.can_put(v.id,self.parameters,self.products)&&self.wants(self.products.id[&l.resource])>0){continue;}
+            if !l.for_home(v.id,&v.body,self.items,self.products)&&!(self.usage.home.fuels.contains_key(&l.resource)&&l.can_put(v.id,self.parameters,self.products)){continue;}
             if l.good.is_some_and(|g|self.job_uses(g)){continue;}
             let kept=v.lots[..index].iter().filter(|(_,p)|p.resource==l.resource&&p.loose&&p.owner==v.id&&p.place.is_none())
                 .map(|(_,p)|p.qty).sum::<i128>();
-            let qty=l.qty-(self.surplus(&l.resource)-kept).max(0);
+            let qty=if self.usage.home.fuels.contains_key(&l.resource)&&self.order_qty(self.products.id[&l.resource])==0{l.qty}
+                else{l.qty-(self.surplus(&l.resource)-kept).max(0)};
             #[cfg(test)]
             if qty>0{eprintln!("HOME {} at {} {} carried {} household {} spare {} delivery {}",
                 v.id,v.minute,l.resource,l.qty,self.owned(&l.resource),self.surplus(&l.resource),qty);}
@@ -401,7 +402,7 @@ impl<'a> Belief<'a>{
             let name=self.products.name(g);
             if !self.usage.home.fuels.contains_key(name){continue;}
             let short=i128::from(n)-self.stock(g);
-            if short>0&&self.routes_ready{
+            if short>0&&self.routes_ready&&self.unslowed(name,1)>0{
                 if let Some(step)=self.gather(name,short){return Some(step);}
             }
         }
@@ -530,7 +531,7 @@ impl<'a> Belief<'a>{
         jobs.into_iter().min_by(|(_,a,x),(_,b,y)|self.worth(coin,*a,*x,*b,*y)).map(|(step,o,_)|(step,o))
     }
 
-    fn heap(&self,g:Good)->bool{
+    pub(super) fn heap(&self,g:Good)->bool{
         if !(self.products.solid[g.0]||self.products.vessel[g.0])||self.town.is_none(){return false;}
         let name=self.products.name(g);
         self.view.here.iter().any(|s|s.row.product==name&&s.available>0)||
@@ -670,7 +671,7 @@ impl<'a> Belief<'a>{
         let journey=self.market_only.as_ref().or_else(||self.trips.iter().find(|t|t.site==market));
         let buy=||{
             if !self.has_money(){return None;}
-            let missing=!felt&&open&&self.recall.wants.iter().chain(self.kin.iter().flat_map(|k|&k.wants)).any(|(g,_)|self.lacks(*g)>0);
+            let missing=!felt&&open&&self.recall.wants.iter().chain(self.kin.iter().flat_map(|k|&k.wants)).any(|(g,_)|self.lacks(*g)>0&&!(self.usage.home.fuels.contains_key(self.products.name(*g))&&self.heap(*g)));
             if !missing&&(shopping.is_empty()||!open&&!supply){return None;}
             self.depart(journey?,shopping)
         };

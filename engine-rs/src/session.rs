@@ -200,7 +200,7 @@ impl Session {
         let hash = m["shardDigests"]["state"].as_str().ok_or(CORRUPT)?;
         let shard = pack["shards"][hash].as_str().ok_or(CORRUPT)?;
         if digest(shard) != hash { return Err(CORRUPT); }
-        let persisted:Game=serde_json::from_str(shard).map_err(|_|CORRUPT)?;
+        let persisted:Game=serde_json::from_str(shard).map_err(|e|{eprintln!("state parse {e}");CORRUPT})?;
         let fresh=self.checked_state(persisted)?;
         if fresh.birth.is_none()&&fresh.seats!=self.controls||fresh.birth.is_some()&&!self.controls.is_empty(){return Err(CORRUPT);}
         if self.encode(&fresh, slot)? != text { return Err(CORRUPT); }
