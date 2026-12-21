@@ -37,6 +37,7 @@ struct Belief<'a>{
     town:Option<Site>,
     local_town:Option<Site>,
     filled:Vec<(usize,crate::index::Good)>,
+    unavailable:Vec<&'a str>,
     picking:Vec<(&'a str,&'a str,i128)>,
     recall:&'a crate::memory::Recall,
     location:Site,
@@ -313,7 +314,7 @@ impl Belief<'_>{
                 // 眼前有人收手里的货，不为备别的货中途离场。
                 let serving=at_market&&close.is_some()&&!self.recall.orders.is_empty()&&v.offers.iter().any(|o|
                     !o.mine&&!o.reply&&!o.busy&&!o.goods.wants_money&&
-                    v.lots.iter().any(|(_,l)|l.owner==v.id&&l.place.is_none()&&l.spendable&&l.loose&&l.good==Some(o.goods.want)&&l.qty>=o.want_qty.into())
+                    v.lots.iter().any(|(k,l)|self.sale_lot(k,l)&&l.good==Some(o.goods.want)&&l.qty>=o.want_qty.into())
                     &&self.surplus(o.want)>=o.want_qty.into());
                 if !waiting&&!serving{
                     if let Some(step)=self.supply().filter(safe){return Some(step);}
@@ -433,7 +434,9 @@ impl Game{
         let town=c.geo.town[a.home.as_ref().and_then(|s|c.geo.by_name.get(s)).copied().unwrap_or(a.location()).0];
         let local_town=c.geo.town[a.location().0];
         let nutrition=c.products.supply.get(&v.body.species).map_or(&[][..],Vec::as_slice);
-        Ok(Belief{view:v,daily,next_need:Default::default(),margins:Default::default(),prices:Default::default(),filled,local_town,kin,pantry,products:&c.products,nutrition,payer,
+        let unavailable=v.lots.iter().filter(|(k,l)|l.owner==id&&l.place.is_none()&&
+            (!l.loose||l.good.is_some_and(|g|c.products.container[g.0]))&&!self.can_pay(c,id,k,l)).map(|(k,_)|k.as_str()).collect();
+        Ok(Belief{unavailable,view:v,daily,next_need:Default::default(),margins:Default::default(),prices:Default::default(),filled,local_town,kin,pantry,products:&c.products,nutrition,payer,
             sale_limit:Default::default(),
             focus:self.metrics.focus.contains(id),
             flow:self.metrics.flow,

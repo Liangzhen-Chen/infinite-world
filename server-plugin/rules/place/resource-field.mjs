@@ -343,6 +343,11 @@ function drawnMatters(engine) {
   return [...matters.values()];
 }
 
+/** 依取用产物和容器的实际物性判断能否携带一件补给。 */
+export function suppliesVessel(engine, state, vessel, product) {
+  return drawnMatters(engine).some((matter) => vesselHolds(engine, state, vessel, { product, matter }) > 0);
+}
+
 /**
  * 持有人在 where 的容器里哪些装着东西、各装了什么（对每种取出物态各按装载规则装一遍，任一种装下了就算）。键 = 容器的 sort 与 idx（containersOf 的次序键；实例容器 sort 是实例 id，散货容器 sort 是账户串、idx 是第几件）。
  * @param {StockEngine} engine @param {object} state @param {string} holder @param {string | null} where @returns {Map<string, Map<string, bigint>>}

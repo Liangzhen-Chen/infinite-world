@@ -34,6 +34,7 @@ import { ruleValue } from '../load/registry.mjs';
 import { registerHandedHandler } from '../lifecycle/terminate.mjs';
 import { awake, terminated } from '../body/action-capacity.mjs';
 import { possible } from '../load/primitive-writers.mjs';
+import { availablePiece } from '../economy/trade.mjs';
 import { accountsOf, isPiece, isSpendable, lotSpot, parseAccount, physicalItemOf, takePairs, countNumber, minQty, readQty } from '../economy/ledger.mjs';
 import { governorOf } from '../polity/govern.mjs';
 import { placeChainOf, placeOf } from '../place/zone.mjs';
@@ -403,7 +404,7 @@ function decideOnce(engine, state, id, at, bank) {
   const serving = atMarket && closes !== null && Object.keys(orders).length > 0 && offersStanding(engine, state, id, at).some((o) => {
     const r = o.want.resource;
     return !isMedium(engine, r) && accountsOf(engine, state, id).some((a) => a.resource === r && a.balance >= o.want.qty
-      && isSpendable(engine, a.purpose) && !isPiece(engine, a.account) && lotSpot(engine, state, a.account) === null)
+      && isSpendable(engine, a.purpose) && availablePiece(engine, state, a.account) && lotSpot(engine, state, a.account) === null)
       && (pantryOf(engine, state, id, at).spare(r) || goodsSpare(engine, state, id, r, courses)) >= o.want.qty;
   });
   const supply = earning && !waiting && !serving ? supplyStep(engine, state, id, orders, courses) : null;
@@ -688,7 +689,7 @@ function sellTrip(engine, state, id, at, market, orders, courses, known, taps) {
   const open = goods.filter((g) => !stalls.some((s) => Object.hasOwn(s, g.resource) && readQty(s[g.resource], `minds.stall.${g.resource}`) >= g.spare));
   if (open.length === 0) return null;
   const hand = atHand(engine, state, id).map((account) => ({ account, ...parseAccount(engine, account), spot: lotSpot(engine, state, account), balance: accountsOf(engine, state, parseAccount(engine, account).holder).find((a) => a.account === account)?.balance ?? 0n }));
-  const brought = open.filter((g) => hand.some((a) => a.holder === id && a.spot === null && a.balance > 0n && a.resource === g.resource && !isPiece(engine, a.account)));
+  const brought = open.filter((g) => hand.some((a) => a.holder === id && a.spot === null && a.balance > 0n && a.resource === g.resource && availablePiece(engine, state, a.account)));
   const carried = brought.length > 0;
   const there = placeOf(engine, state, id) === market;
   if (there && carried) {
@@ -713,7 +714,7 @@ function sellTrip(engine, state, id, at, market, orders, courses, known, taps) {
     return possible(() => walkMinutes(engine, state, id, home)) === null ? null : [{ op: 'walk', actor: id, place: home }];
   }
   for (const g of open) {
-    const lying = hand.filter((a) => a.resource === g.resource && a.spot !== null && !isPiece(engine, a.account));
+    const lying = hand.filter((a) => a.resource === g.resource && a.spot !== null);
     const reached = lying.length === 0 ? new Map() : pickingInPlace(engine, state, id);
     const stored = lying.map((a) => ({ account: a.account, rem: a.balance - (reached.get(a.account) ?? 0n) })).find((a) => a.rem > 0n);
     if (stored === undefined) continue;

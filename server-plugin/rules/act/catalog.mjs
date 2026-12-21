@@ -25,7 +25,8 @@ import { LEDGER, accountsOf, balance, parseAccount, physicalItemOf, liquidStockO
 import { accessible, drawablePoint, drawnAt, effortFor, methodWorks } from '../place/resource-field.mjs';
 import { ingestFor, ingestStockFor } from '../status/ingest.mjs';
 import { entitledHolders, graspable } from '../place/reach.mjs';
-import { OFFER_RECORD, differs, looseLot, offerHere, offersInView, payingAccount, tradable } from '../economy/offers.mjs';
+import { availablePiece } from '../economy/trade.mjs';
+import { OFFER_RECORD, differs, offerHere, offersInView, payingAccount, tradable } from '../economy/offers.mjs';
 import { hereDrawn, holdingsKnown, knownPlaces, offersKnown, sceneView, sourcesRecalled } from '../social/observer.mjs';
 import { walkTarget } from '../travel/walk.mjs';
 import { effects } from './effects.mjs';
@@ -492,8 +493,8 @@ export function nsReadsFor(engine, state, at) {
     // 候选资源能不能在持有人之间换主（economy/offers.mjs#tradable，与挂单预核同一张转让性表）；不是资源条目即假。
     Object.defineProperty(reads, NS.tradable, { enumerable: true, get: () => Object.hasOwn(Object(Object(engine.vocab.families[LEDGER_FAM.resource]).entries), String(at.candidate)) && tradable(engine, String(at.candidate)) });
     Object.defineProperty(reads, NS.offerMine, { enumerable: true, get: () => typeof at.actor === 'string' && recordOf(engine, state, RECORD_SOURCES[OFFER_RECORD], at.actor, at.candidate)?.maker === at.actor });
-    // 候选账户里的货是不是不挂持有边、当面转得了手的（economy/offers.mjs#looseLot，与成交写者同一处判）：挂单、还价的出物候选读它。
-    Object.defineProperty(reads, NS.loose, { enumerable: true, get: () => looseLot(engine, state, String(at.candidate)) });
+    // 候选账户里的货能不能当面交出（economy/trade.mjs#availablePiece，与成交写者同一处判）：挂单、还价的出物候选读它。
+    Object.defineProperty(reads, NS.loose, { enumerable: true, get: () => availablePiece(engine, state, String(at.candidate)) });
   }
   for (const [name, v] of Object.entries(at.slots || {})) {
     reads[`${NS.slot}${PATH_SEP}${name}`] = v;

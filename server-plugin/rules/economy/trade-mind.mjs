@@ -41,10 +41,10 @@ import { perceivedAt8 } from '../status/urge.mjs';
 import { resourceOfItem } from '../social/outfit.mjs';
 import { believedDraws, hereDrawn, holdingsKnown, knownPlaces, knownSupplies, marketHere, offersStanding, perceive, priceBeliefs, spotOf, tradesRecalled, wordsHeard } from '../social/observer.mjs';
 import { HOLDING_INPUTS } from '../social/holdings.mjs';
-import { drawInputs } from '../place/resource-field.mjs';
+import { drawInputs, vesselOf, suppliesVessel } from '../place/resource-field.mjs';
 import { ASPECT, VIA, mayKnow, recall, recallAll, textsOf, witness } from '../social/knowing.mjs';
-import { FAM, accountsOf, inHand, isMedium, isPiece, isSpendable, lotSpot, parseAccount, physicalItemOf, minQty, countNumber, readQty, tradable } from './ledger.mjs';
-import { whereOf } from './trade.mjs';
+import { FAM, accountsOf, inHand, isMedium, takePairs, isSpendable, lotSpot, parseAccount, physicalItemOf, minQty, countNumber, readQty, tradable } from './ledger.mjs';
+import { whereOf, availablePiece } from './trade.mjs';
 import { atHand } from '../place/reach.mjs';
 import { inputGroups, outputRows } from '../item/craft.mjs';
 import { minuteMemo, minutesPerDay } from '../time_env/calendar.mjs';
@@ -268,7 +268,7 @@ function spareFor(engine, state, id, o, change, courses, at) {
     // 非食用实物（见文件头 ⑥）：卖后自家仍不缺。
     const item = physicalItemOf(engine, o.want.resource);
     if (item === null || isMedium(engine, o.want.resource)) return false;
-    if (ownedCount(engine, state, id, o.want.resource) + (net.get(o.want.resource) ?? 0n) < wantsOf(engine, state, id, item)) return false;
+    if (ownedCount(engine, state, id, o.want.resource) + (net.get(o.want.resource) ?? 0n) < keptForUse(engine, state, id, o.want.resource, item, courses)) return false;
   }
   return pantryOf(engine, state, id, at).keeps(net);
 }
@@ -316,9 +316,28 @@ export function lacksOf(engine, state, id, materials = new Map()) {
 export function goodsSpare(engine, state, id, resource, courses) {
   const item = physicalItemOf(engine, resource);
   if (item === null || reliefOf(engine, state, id, resource, courses).length > 0 || isMedium(engine, resource)) return 0n;
-  const bulk = balancesOf(engine, state, atHand(engine, state, id)).filter((a) => parseAccount(engine, a.account).resource === resource && !isPiece(engine, a.account)).reduce((n, a) => n + a.balance, 0n);
-  const over = ownedCount(engine, state, id, resource) - wantsOf(engine, state, id, item);
+  const bulk = balancesOf(engine, state, atHand(engine, state, id)).filter((a) => parseAccount(engine, a.account).resource === resource && (lotSpot(engine, state, a.account) !== null || availablePiece(engine, state, a.account))).reduce((n, a) => n + a.balance, 0n);
+  const over = ownedCount(engine, state, id, resource) - keptForUse(engine, state, id, resource, item, courses);
   return over <= 0n ? 0n : minQty(bulk, over);
+}
+
+/** 已知库存不能替代眼下身上的最后一件补给容器。保留量来自使用需求及现存替代品。 */
+function keptForUse(engine, state, id, resource, item, courses) {
+  const wanted = wantsOf(engine, state, id, item);
+  const carried = inHand(engine, state, id);
+  const mine = carried.filter((a) => a.resource === resource);
+  const vessel = mine.length ? vesselOf(engine, state, mine[0].account) : null;
+  if (!vessel) return wanted;
+  for (const { product } of takePairs(engine)) {
+    if (!suppliesVessel(engine, state, vessel, product) || !reliefOf(engine, state, id, product, courses).length) continue;
+    if (carried.some((a) => {
+      const other = a.resource === resource ? null : vesselOf(engine, state, a.account);
+      return other && suppliesVessel(engine, state, other, product);
+    })) continue;
+    const retain = ownedCount(engine, state, id, resource) - mine.reduce((n, a) => n + a.balance, 0n) + 1n;
+    return retain > wanted ? retain : wanted;
+  }
+  return wanted;
 }
 
 /** 余额。 @param {ReadonlyArray<{account: string, balance: bigint}>} xs @param {string} resource @param {TradeMindEngine} engine */
@@ -378,12 +397,12 @@ function payingAccount(engine, state, id, resource) {
 }
 
 /**
- * 本人当面交得出 qty 件 resource 的那一户（应单、议价时交货或付钱；同一挑户口 ledger.mjs#inHand）：这种货里余额够的头一户，逐件物不算（goods 为真时；交钱不必筛）。没有即 undefined。
- * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {string} resource @param {bigint} qty @param {boolean} [goods] 交的是货（逐件物暂不能当面转手，trade.mjs#requireHandOver）
+ * 本人当面交得出 qty 件 resource 的那一户（应单、议价时交货或付钱；同一挑户口 ledger.mjs#inHand）：这种货里余额够的头一户，逐件物按交割口核验。没有即 undefined。
+ * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {string} resource @param {bigint} qty @param {boolean} [goods] 交的是货（trade.mjs#requireHandOver）
  * @returns {{account: string, balance: bigint} | undefined}
  */
 function handing(engine, state, id, resource, qty, goods = true) {
-  const [from] = inHand(engine, state, id, (a) => a.resource === resource && a.balance >= qty && !(goods && isPiece(engine, a.account)));
+  const [from] = inHand(engine, state, id, (a) => a.resource === resource && a.balance >= qty && (!goods || availablePiece(engine, state, a.account)));
   return from === undefined ? undefined : { account: from.account, balance: from.balance };
 }
 
@@ -563,7 +582,7 @@ function bidFunds(engine, state, id, at, courses, protect, out, want) {
   const pantry = pantryOf(engine, state, id, at);
   for (const a of inHand(engine, state, id)) {
     const r = a.resource;
-    if (r === want || protect.has(r) || isPiece(engine, a.account) || isMedium(engine, r) || !tradable(engine, r)) continue;
+    if (r === want || protect.has(r) || !availablePiece(engine, state, a.account) || isMedium(engine, r) || !tradable(engine, r)) continue;
     if ([...out.values()].some((b) => b.resource !== want && parseAccount(engine, b.pay.account).resource === r)) continue;
     if (reliefOf(engine, state, id, r, courses).some(({ c }) => c.s > 0n && c.s >= (perceivedAt8(engine, state, id, c.row) ?? 0n))) continue;
     const surplus = pantry.spare(r) || goodsSpare(engine, state, id, r, courses);
@@ -779,7 +798,7 @@ export function reconcileAsks(engine, state, id, at, market, courses, expires, e
   for (const a of carried) {
     if (pantry === null || wanted.has(a.resource) || pledged.has(a.resource) || protect?.has(a.resource)) continue;
     const seen = seenPrice(engine, state, id, String(market), a.resource, at);
-    if (seen === null || a.balance < seen.qty || isPiece(engine, a.account) || (pantry.spare(a.resource) || goodsSpare(engine, state, id, a.resource, courses)) - committed(engine, state, id, a.resource, at, false) < seen.qty) continue;
+    if (seen === null || a.balance < seen.qty || !availablePiece(engine, state, a.account) || (pantry.spare(a.resource) || goodsSpare(engine, state, id, a.resource, courses)) - committed(engine, state, id, a.resource, at, false) < seen.qty) continue;
     wanted.add(a.resource);
     const old = mine.find((o) => giveLot(engine, state, o) === a.account && o.place === here && o.give.qty === seen.qty && o.want.resource === seen.coin && o.want.qty === seen.price);
     if (old !== undefined && keep(engine, state, old, until, events)) { mine.splice(mine.indexOf(old), 1); continue; }
@@ -1046,8 +1065,8 @@ function opening(engine, state, id, at, h) {
     }
   }
   if (spot === null || spot !== h.sellAt) return [];
-  // 手上随身有余额的散货种类（同 asSeller 取出货批次的口径）。
-  const carried = new Set(balancesOf(engine, state, h.hand()).filter((x) => !isPiece(engine, x.account) && lotSpot(engine, state, x.account) === null).map((x) => parseAccount(engine, x.account).resource));
+  // 手上随身有余额的货物种类（同 asSeller 取出货批次的口径）。
+  const carried = new Set(balancesOf(engine, state, h.hand()).filter((x) => availablePiece(engine, state, x.account) && lotSpot(engine, state, x.account) === null).map((x) => parseAccount(engine, x.account).resource));
   const bids = here.filter((o) => isMedium(engine, o.give.resource) && !isMedium(engine, o.want.resource) && carried.has(o.want.resource) && worthAsking(o)).map((o) => ({ o, give: o.give, per: o.want.qty, seq: o.seq }));
   for (const x of bids.sort(byWorth(engine, state, id, at, bids))) {
     const plan = asSeller(engine, state, id, at, x.o, h);

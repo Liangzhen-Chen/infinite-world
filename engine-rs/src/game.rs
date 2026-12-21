@@ -447,11 +447,12 @@ impl Game {
     }
 
     pub(crate) fn daily_memory(&mut self,c:&County){
+        let names=self.names.clone();
         for i in self.actors.ids(){
             if self.actors[i].lost{continue;}
             self.actors[i].expire_memories(&c.parameters,self.minute);
             if !self.actors[i].recall.wants.is_empty(){
-                self.settle_wants(c,&self.names.clone()[i.0]);
+                self.settle_wants(c,&names[i.0]);
             }
         }
     }
@@ -476,6 +477,29 @@ impl Game {
         a.pos=landing;
         if let Some(f)=precise{a.walk_fraction=(f.distance>0).then_some(f);}
         self.occupants.entry(a.site.clone()).or_default().insert(id.into());
+    }
+
+    // 账本暂存两腿，通过之后才移交携带边。边和实例在转移中均不重建。
+    pub(crate) fn hand_over(&mut self,c:&County,legs:&[Leg])->Result<(),Refusal>{
+        let mut moves=Vec::new();
+        for leg in legs {
+            let (crate::ledger::Source::Lot(from,key),Some((to,None)))=(&leg.from,&leg.to) else{return Err(DENIED)};
+            if self.actors.find(to).is_none()||from==to{return Err(DENIED);}
+            self.handover(c,from,key,i64::try_from(leg.qty).map_err(|_|DENIED)?)?;
+            if let Some(instance)=&self.ledger.goods()[from.as_str()][key].instance{
+                if self.actors[to.as_str()].body.holdings.iter().any(|e|e["subject"]==*instance){return Err(DENIED);}
+                moves.push((from,to,instance.clone()));
+            }
+        }
+        self.post(c,legs)?;
+        for (from,to,instance) in moves{
+            let edges=&mut self.actors.get_mut(from).unwrap().body.holdings;
+            let index=edges.iter().position(|e|e["subject"]==instance).expect("verified carry edge");
+            let edge=edges.remove(index);
+            self.actors.get_mut(to).unwrap().body.holdings.push(edge);
+            if self.metrics.flow{eprintln!("PIECE {}",json!([self.minute,from,to,instance]));}
+        }
+        Ok(())
     }
 
     pub(crate) fn post(&mut self,c:&County,legs:&[Leg])->Result<(),Refusal>{

@@ -4,6 +4,7 @@ import { KernelError } from '../../kernel/errors.mjs';
 import { readPath, matchPaths } from '../../kernel/storage.mjs';
 import { GRAMMAR_TOKENS } from '../../kernel/handles.mjs';
 import { ruleValue } from '../load/registry.mjs';
+import { holdingsOfKind } from '../social/holdings.mjs';
 import { LEDGER, FAM, CAPPED, WINDOW, vocabEntry, resourceRow, codesOf, allHolders, accountsOf, readQty, stockTakeRule, stockTakeTable, stockWithdrawnOf } from './ledger.mjs';
 
 // rules.economyLedger 的键与来源去处条目字段（同 ledger.mjs 口径）。
@@ -28,6 +29,8 @@ export function conservationCheck(engine, state) {
   const at = (/** @type {string} */ r) => sums.get(r) || sums.set(r, { balances: 0n, net: 0n }).get(r);
   /** @type {Array<Readonly<{account: string, balance: string}>>} */
   const negatives = [];
+  const pieces = new Map();
+  const prefix = String(Object(ruleValue(engine.docData, LEDGER, 'account')).instanceLotPrefix);
   for (const { holder, book } of allHolders(engine, state)) {
     for (const [purpose, byRes] of Object.entries(book)) {
       for (const [resource, byKey] of Object.entries(Object(byRes))) {
@@ -35,9 +38,21 @@ export function conservationCheck(engine, state) {
           const account = [holder, purpose, resource, key].join(' ');
           const n = readQty(v, account);
           Object(at(resource)).balances += n;
+          if (n > 0n && key.startsWith(prefix)) {
+            const instance = key.slice(prefix.length);
+            if (n !== 1n || pieces.has(instance)) negatives.push({ account, balance: String(n) });
+            pieces.set(instance, holder);
+          }
           if (n < 0n) negatives.push(Object.freeze({ account, balance: String(n) }));
         }
       }
+    }
+  }
+  if (Object.hasOwn(engine.P, 'holdings')) {
+    const kind = Object(ruleValue(engine.docData, 'social', 'stow')).carryKind;
+    for (const edge of holdingsOfKind(Object(engine), state, kind)) {
+      if (pieces.get(edge.subject) !== edge.holder) negatives.push({ account: edge.id, balance: '0' });
+      pieces.delete(edge.subject);
     }
   }
   // 声明表没登记 ledgerTotals 即无累计可写（同 allHolders），按空计。

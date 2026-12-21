@@ -516,7 +516,7 @@ export const PRIMITIVES = {
       const said = JSON.parse(readFileSync(new URL('../../world/i18n/labels.zh.json', import.meta.url), 'utf8')).why_on_road?.label;
       assert.ok(typeof said === 'string' && said.length > 0, '语言包登记了「走在路上」这条拒因的说法');
     }),
-    cell('穿在身上、带在身上的逐件物（挂着持有边）经移交转不走：交给对方已有的同种那一户、或照同一个键给他新开的一户，都被拒并说明「这一件还穿着 / 带着」、零变化——物主名下还是那一件、边还在、对方没多出来；被拒之后物主照样脱得下那件衣服', async () => {
+    cell('穿戴和包里的逐件物先取下。不同实例不能并账，同一实例交出后只剩收方携带边', async () => {
       const g = fork(await pair());
       // 化身身上挂着持有边的逐件物，从世界里现找：一件穿着的（边是穿戴那一种），一件不是穿着的（随身带着或装在包里）。
       const held = carried(g).filter((a) => edges(g, a.account).length > 0);
@@ -533,7 +533,14 @@ export const PRIMITIVES = {
         let fresh = '';
         ok(tx(g, (t) => { fresh = openAccount(g.engine, g.state, g.partner, { kind: lot.resource, key: lot.key }, lot.purpose, t); }));
         const before = [edges(g, lot.account), total(g, lot.resource), total(g, lot.resource, g.partner)];
+        const carry = Object(ruleValue(g.engine.docData, 'social', 'stow')).carryKind;
         for (const to of [theirs.account, fresh]) {
+          if (to === fresh && edges(g, lot.account).some(([holder, kind]) => holder === g.who && kind === carry)) {
+            ok(g.submitProposal({ effects: [{ op: 'transfer', from: lot.account, to, qty: 1 }] }));
+            assert.deepEqual(edges(g, fresh, g.partner), [[g.partner, carry]]);
+            assert.deepEqual([total(g, lot.resource), total(g, lot.resource, g.partner)], [Number(before[1]) - 1, Number(before[2]) + 1]);
+            continue;
+          }
           refusedClean(g, () => g.submitProposal({ effects: [{ op: 'transfer', from: lot.account, to, qty: 1 }] }), { code: 'E-ACT-PRECONDITION', reason: 'why_held_piece' }, `把${what}（${lot.resource}）移交到 ${to}`);
           assert.deepEqual([edges(g, lot.account), total(g, lot.resource), total(g, lot.resource, g.partner)], before, `${what}：边原样挂着，两边名下的件数都没变`);
         }
@@ -541,7 +548,12 @@ export const PRIMITIVES = {
       // 物与账没被拆开：穿着的那一件物主照样脱得下来（余额要是被转走了，这一步会因为名下没有这一件而被拒）。
       ok(stow(g, worn.account, 1, 'doff'), '被拒之后物主照样脱得下那件衣服');
       assert.deepEqual(edges(g, worn.account).map(([holder]) => holder), [g.who], '脱下的那一件还在物主身上（换成随身带着）');
-      conserved(g, '移交被拒、脱下之后');
+      const target = carried(g, g.partner).find((a) => a.key === worn.key);
+      assert.equal(target, undefined);
+      const transfer = { op: 'transfer', from: worn.account, to: worn.account.replace(g.who, g.partner), qty: 1 };
+      ok(g.submitProposal({ effects: [transfer] }));
+      assert.deepEqual(edges(g, transfer.to, g.partner), [[g.partner, Object(ruleValue(g.engine.docData, 'social', 'stow')).carryKind]]);
+      conserved(g, '脱下之后移交');
       whole(g, '移交被拒、脱下之后', [g.who, g.partner]);
       const said = JSON.parse(readFileSync(new URL('../../world/i18n/labels.zh.json', import.meta.url), 'utf8')).why_held_piece?.label;
       assert.ok(typeof said === 'string' && said.length > 0, '语言包登记了这条拒因的说法');

@@ -2,7 +2,7 @@
 use super::*;
 use crate::{data::{Direction,Fit},index::Products,memory::Recall};
 
-fn holds(it:&Item,product:&str)->i128{
+pub(super) fn holds(it:&Item,product:&str)->i128{
     match it.fits.get(product){Some(Fit::Count(n))=>*n as i128,_=>0}
 }
 

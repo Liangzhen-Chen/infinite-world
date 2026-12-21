@@ -8,7 +8,7 @@
   {"ns": "resource.tradable", "type": "boolean", "args": 0, "setFields": [], "entry": "被筛的资源候选能不能在持有人之间换主（rules/economy/offers.mjs#tradable，即 rules/economy/ledger.mjs#requireTradable 的是非问法，与挂单预核同一张转让性表；不是资源条目为假；rules/act/catalog.mjs 读数，对象筛选 tf_resource_physical 读它）", "shape": "boolean", "volume": "卷六 §2.1 transferable、§4.1 规则 7；收口四，李白 12-13 裁定"},
   {"ns": "offer.listing", "type": "boolean", "args": 0, "setFields": [], "entry": "被筛的要约候选是不是摆着的单（replyTo 为空；议价串里当面说的话为假；行动者看不见这张单为假）。续期只列摆着的单（rules/economy/offers.mjs#requireRenewable：当面说的话不能续）；rules/act/catalog.mjs 读数，对象筛选 tf_offer_mine_listing 读它", "shape": "boolean", "volume": "统一底层设计总纲 6.3；收口五，李白 12-13 定稿规格一.1"},
   {"ns": "account.answers", "type": "boolean", "args": 1, "setFields": [], "entry": "被筛的账户候选里的货与本意图 <槽位> 槽所选要约交出的是不是两样东西（还价拿出来的不能就是对方卖的那种；rules/economy/offers.mjs#differs；该槽选的不是要约为假）。读数依赖该槽已选值（同 resource.differs；对象筛选 tf_account_answer 读它）", "shape": "<槽位>", "volume": "统一底层设计总纲 6.3；收口四，李白 12-13 裁定"},
-  {"ns": "account.loose", "type": "boolean", "args": 0, "setFields": [], "entry": "被筛的账户候选里的货是不是不挂持有边、当面转得了手的（散货，或没有被随身、穿戴、装进容器的逐件物；rules/economy/offers.mjs#looseLot，即 rules/economy/trade.mjs#requireLooseLot 的是非问法，与成交写者同一处判；rules/act/catalog.mjs 读数，对象筛选 tf_account_offerable、tf_account_answer 读它）", "shape": "boolean", "volume": "统一底层设计总纲 6.3；李白 12-08 裁定（挂着持有边的逐件物暂不能转手）；收口四，李白 12-13 裁定"},
+  {"ns": "account.loose", "type": "boolean", "args": 0, "setFields": [], "entry": "当面交物，逐件物须仅由本人携带且能交出。与 trade.mjs#requireHandOver 共用预核", "shape": "boolean", "volume": "统一底层设计总纲 6.3；逐件交割 009"},
   {"ns": "account.physical", "type": "boolean", "args": 0, "setFields": [], "entry": "被筛的账户候选是不是实物：账户的资源条目有 outfit.resourceItemField 指向的物品（份额、债权不是；铜钱有物品字段，算实物；rules/economy/ledger.mjs#physicalItemOf，存放原语 stow 同用这一处判；rules/act/catalog.mjs 读数，对象筛选 tf_account_carried 读它）", "shape": "boolean", "volume": "卷六 §2.1（资源条目 item 字段）；ALIVE-1 PR-B0，主会话定读数"},
   {"ns": "account.putDown", "type": "boolean", "args": 0, "setFields": [], "entry": "被筛的账户候选是不是放在某处（批次落点 spot 有值，rules/economy/ledger.mjs#lotSpot；rules/act/catalog.mjs 读数，对象筛选 tf_account_carried、tf_account_put_down 读它）", "shape": "boolean", "volume": "卷三乙 §2.3 :285（批次落点 spot）、K-3；ALIVE-1 PR-B0，主会话定读数"},
   {"ns": "account.wearable", "type": "boolean", "args": 0, "setFields": [], "entry": "被筛的账户候选里那一件行动者此刻能不能穿上（随身的穿戴类逐件物；rules/place/stow.mjs#wearSwap，与 stow 写者同一处判；对象筛选 tf_account_wearable 读它）", "shape": "boolean", "volume": "卷十八 R18-1.1 hk_wearing；李白 12-04 批穿脱"},
@@ -86,7 +86,8 @@
    {"export": "rules/economy/offers.mjs#deliverable", "callerFiles": ["rules/social/observer.mjs"], "acceptsState": true},
    {"export": "rules/economy/trade.mjs#onTheRoad", "callerFiles": ["rules/economy/offers.mjs"], "acceptsState": true},
    {"export": "rules/economy/trade.mjs#requireHandOver", "callerFiles": ["rules/economy/offers.mjs"], "acceptsState": true},
-   {"export": "rules/economy/trade.mjs#requireLooseLot", "callerFiles": ["rules/economy/offers.mjs"], "acceptsState": true},
+   {"export": "rules/economy/trade.mjs#availablePiece", "callers": ["rules"], "acceptsState": true},
+   {"export": "rules/economy/trade.mjs#requireMobile", "callerFiles": ["rules/economy/offers.mjs"], "acceptsState": true},
    {"export": "rules/economy/trade.mjs#requireRoomToReceive", "callerFiles": ["rules/economy/offers.mjs"], "acceptsState": true},
    {"export": "rules/economy/trade.mjs#meetingPlace", "callerFiles": ["rules/economy/offers.mjs"], "acceptsState": true},
    {"export": "rules/economy/offers.mjs#acceptOffer", "callers": ["rules"], "acceptsState": true}

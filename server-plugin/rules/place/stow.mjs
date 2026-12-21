@@ -54,6 +54,12 @@ const refuse = (/** @type {string} */ why, /** @type {Record<string, string | nu
 /** rules.social.stow。 @param {StowEngine} engine @returns {{homeKinds: string[], grantKinds: string[], lodgeKind: string, carryKind: string, capabilities: string[], reason: string, minutes: number}} */
 const stowRule = (engine) => Object(ruleValue(engine.docData, SOCIAL, STOW));
 
+/** 随身一件必须只有一条直接携带边。放下和当面交割同用。 */
+export function carryEdge(engine, state, actor, instance) {
+  const held = holdersOf(engine, state, instance);
+  return held.length === 1 && held[0].holder === actor && held[0].kind === stowRule(engine).carryKind ? held[0] : null;
+}
+
 /** 行动者此刻的位置值（struct:pos；写入时由账本按登记的字段表核）；读不到即 null。 @param {StowEngine} engine @param {object} state @param {string} actor */
 function posOf(engine, state, actor) {
   const v = dimOrNull(engine, state, kindOfEntity(engine, state, actor), actor, POS)?.value;
@@ -143,17 +149,15 @@ const swapHandler = (worn, reason) => (/** @type {StowEngine} */ engine, /** @ty
 const HANDLERS = {
   put: (engine, state, p, here) => {
     if (lotSpot(engine, state, p.account) !== null) throw refuse(`${p.account} is already put down somewhere`, { reason: 'why_already_put_down' });
-    const rule = stowRule(engine);
     const item = String(physicalItemOf(engine, p.resource));
     if (takePairs(engine).some((t) => t.product === p.resource)) throw refuse(`${p.resource} was drawn from a source, it cannot be set down loose yet`, { reason: 'why_drawn_goods_loose' });
     const prefix = String(Object(ruleValue(engine.docData, LEDGER, ACCOUNT))[INSTANCE_LOT]);
     const instance = p.key.startsWith(prefix) ? p.key.slice(prefix.length) : null;
     let closeEdge = null;
     if (instance !== null) {
-      const held = holdersOf(engine, state, instance);
-      const mine = held.filter((e) => e.holder === p.actor && e.kind === rule.carryKind);
-      if (mine.length !== 1 || held.length !== 1) throw refuse(`${instance} is not simply carried (worn, or inside something), there is no way to take it off or out yet`, { reason: 'why_not_simply_carried' });
-      closeEdge = mine[0].id;
+      const edge = carryEdge(engine, state, p.actor, instance);
+      if (edge === null) throw refuse(`${instance} is not simply carried (worn, or inside something), there is no way to take it off or out yet`, { reason: 'why_not_simply_carried' });
+      closeEdge = edge.id;
     }
     const container = isContainer(engine, state, item);
     if (container && instance !== null && holdingsOf(engine, state, instance).length > 0) throw refuse(`${instance} still has things inside it, empty it before putting it down`, { reason: 'why_container_not_empty' });

@@ -175,12 +175,32 @@ impl<'a> Belief<'a>{
             .unwrap_or_else(||self.goods_spare(g))
     }
 
+    pub(super) fn sale_lot(&self,key:&str,l:&crate::ledger::Lot)->bool{
+        l.owner==self.view.id&&l.place.is_none()&&l.spendable&&!self.unavailable.contains(&key)
+    }
+
+    // 仅凭随身实物判断是否还有别的器具能盛同一种必需补给。
+    fn reserve_goods(&self,g:Good)->i128{
+        let name=self.products.name(g);
+        let wanted=self.wants(g);
+        let item=&self.items[name];
+        if item.fits.is_empty(){return wanted;}
+        let held=self.view.lots.iter().filter(|(_,l)|l.place.is_none()&&l.owner==self.view.id);
+        let sole=item.fits.keys().any(|r|{
+            super::vessel::holds(item,r)>0&&self.items[r].supply[&self.view.body.species].iter().any(|(_,v)|*v>0)
+                &&!held.clone().any(|(_,l)|l.resource!=name&&self.items.get(&l.resource).is_some_and(|it|super::vessel::holds(it,r)>0))
+        });
+        if !sole{return wanted;}
+        let carried=held.filter(|(_,l)|l.resource==name).map(|(_,l)|l.qty).sum::<i128>();
+        if carried>0{wanted.max(self.stock(g)-carried+1)}else{wanted.max(1)}
+    }
+
     fn goods_spare(&self,g:Good)->i128{
         let name=self.products.name(g);
         let it=&self.items[name];
         if it.medium||!it.supply[&self.view.body.species].is_empty(){return 0;}
-        let hand=self.view.lots.iter().filter(|(_,l)|l.loose&&l.resource==name).map(|(_,l)|l.qty).sum::<i128>();
-        hand.min((self.stock(g)-self.wants(g)).max(0))
+        let hand=self.view.lots.iter().filter(|(k,l)|l.resource==name&&(l.place.is_some()||self.sale_lot(k,l))).map(|(_,l)|l.qty).sum::<i128>();
+        hand.min((self.stock(g)-self.reserve_goods(g)).max(0))
     }
     fn pledged(&self,g:Good)->i128{
         if self.products.medium[g.0]{return 0;}
@@ -197,7 +217,7 @@ impl<'a> Belief<'a>{
             _=>{
                 let n=if self.products.medium[g.0]||self.feeling(self.products.name(g)){0}else{
                     let left=self.margin(g).map(|(i,p)|self.over(i).max(0)/p).min()
-                        .unwrap_or_else(||self.stock(g)-self.wants(g));
+                        .unwrap_or_else(||self.stock(g)-self.reserve_goods(g));
                     left-self.pledged(g)
                 };
                 self.sale_limit.set(Some((g,n)));
@@ -219,13 +239,13 @@ impl<'a> Belief<'a>{
             if g==want{
                 let change=net(g,q);
                 let mut margins=self.margin(g).peekable();
-                if margins.peek().is_none(){return self.stock(g)+change>=self.wants(g);}
+                if margins.peek().is_none(){return self.stock(g)+change>=self.reserve_goods(g);}
                 return change>=0||margins.all(|(i,p)|self.over(i)+p*change>=0);
             }
         }
         if self.margin(want).next().is_none(){
             let change=delta.iter().find(|(g,_)|*g==want).map_or(0,|&(_,q)|net(want,q));
-            if self.stock(want)+change<self.wants(want){return false;}
+            if self.stock(want)+change<self.reserve_goods(want){return false;}
         }
         (0..self.view.body.needs.len()).filter(|&i|self.daily(i)>0).all(|i|{
             let change=delta.iter().map(|&(g,q)|{let p=self.piece(g,i);if p==0{0}else{p*net(g,q)}}).sum::<i128>();
@@ -306,7 +326,7 @@ impl<'a> Belief<'a>{
         let mut first=None;
         let mut time=0i64;
         for (key,l) in &v.lots{
-            if l.place.is_none()||l.resource!=name||!l.loose{continue;}
+            if l.place.is_none()||l.resource!=name||!l.loose&&whole{continue;}
             let pending=self.picking.iter().filter(|(owner,k,_)|*owner==l.owner&&*k==key.as_str()).map(|(_,_,q)|q).sum::<i128>();
             let lo=self.unslowed(name,qty.min(l.qty-pending));
             if lo<=0{continue;}
@@ -508,7 +528,7 @@ impl<'a> Belief<'a>{
         for &(key,qty,t) in &self.recall.orders{
             if !t.fresh(self.parameters,self.view.minute){continue;}
             let name=self.products.name(key);
-            let bulk=self.view.lots.iter().filter(|(_,l)|l.place.is_none()&&l.loose&&l.resource==name).map(|(_,l)|l.qty).sum::<i128>();
+            let bulk=self.view.lots.iter().filter(|(k,l)|l.resource==name&&self.sale_lot(k,l)).map(|(_,l)|l.qty).sum::<i128>();
             let short=qty-bulk.min(self.stock(key)-self.wants(key));
             if short<=0||self.unslowed(name,1)<1{continue;}
             let spare=self.goods_spare(key);
@@ -549,7 +569,7 @@ impl<'a> Belief<'a>{
                 if !food&&(!open||!self.recall.orders.iter().any(|&(k,_,t)|k==g&&t.fresh(self.parameters,v.minute))){continue;}
                 let spare=self.surplus_of(g);
                 if spare<=0||self.stalled(g,spare){continue;}
-                let carried=v.lots.iter().any(|(_,l)|l.place.is_none()&&l.loose&&l.resource==name);
+                let carried=v.lots.iter().any(|(k,l)|l.resource==name&&self.sale_lot(k,l));
                 if carried{
                     if self.location==market{intent.stall.push((g,spare as i64));}
                     else{return self.depart(journey?,&[]);}

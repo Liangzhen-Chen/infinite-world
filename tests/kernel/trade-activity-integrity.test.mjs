@@ -7,6 +7,7 @@ import { collectEvents, runTransaction, startActivity } from '../../server-plugi
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
 import { dim } from '../../server-plugin/kernel/dimensions.mjs';
 import { writePath } from '../../server-plugin/kernel/storage.mjs';
+import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
 import { isPiece, lotSpot, openAccount, parseAccount, post } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { deliverable, offerOrNull, postOffer, renewOffer } from '../../server-plugin/rules/economy/offers.mjs';
@@ -101,7 +102,7 @@ test('2. 空罐挂了单又装了水：交不了手；装着水的罐也挂不�
   refusedFor(offerFrom(g, jar, coin, now(g) + 600), 'why_vessel_not_empty');
 });
 
-test('3. 挂着持有边的单件器物挂不出单（出物、收货两端都核）', async () => {
+test('3. 随身实例可作出物，收货不能并入另一件实例', async () => {
   const probe = await init(express.Router(), { saveRoot: root('trade-piece-probe-') });
   const origins = probe.menu(null).affordances.find((x) => x.act === 'act_choose_origin').slots.origin.length;
   let found;
@@ -117,9 +118,14 @@ test('3. 挂着持有边的单件器物挂不出单（出物、收货两端都�
   assert.ok(found, '前提：有一个来历带着挂持有边的单件器物');
   const { g, who, piece } = found;
   const coin = give(g, who, COIN, 5);
-  refusedFor(offerFrom(g, piece, coin, now(g) + 600), 'why_held_piece');
+  const stow = Object(ruleValue(g.engine.docData, 'social', 'stow'));
+  const edge = holdersOf(g.engine, g.state, parseAccount(g.engine, piece).key.slice('lot_i_'.length))[0];
+  const simple = edge.kind === stow.carryKind && edge.holder === who;
+  const result = offerFrom(g, piece, coin, now(g) + 600);
+  if (simple) ok(result);
+  else refusedFor(result, 'why_held_piece');
   refusedFor(offerFrom(g, coin, piece, now(g) + 600), 'why_held_piece');
-  assert.equal((g.state.tradeOffers?.offers ?? []).filter((o) => o.maker === who).length, 0);
+  assert.equal((g.state.tradeOffers?.offers ?? []).filter((o) => o.maker === who).length, Number(simple));
 });
 
 test('4. 居民到家安顿：调度里拿主意时搬动的每一件货都进事件日志（一件不丢、一件不重记）', async () => {
