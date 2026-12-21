@@ -94,7 +94,13 @@ jobs:
       - run: chmod +x engine-rs/target/release/county
       - id: deps
         run: npm ci
-      - run: npm test
+      - name: 原生网格逐字节复烤
+        run: node tools/bake/build-grid.mjs --check
+      - name: 动作与效果数据拔线
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: node tools/guard/wire-cut.mjs
+      - if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: npm test
       - if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         run: npm run test:e2e
       - name: 真实宿主与浏览器

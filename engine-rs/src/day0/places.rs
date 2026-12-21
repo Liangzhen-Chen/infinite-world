@@ -149,7 +149,7 @@ impl World<'_>{
                 if public&&form["roofed"]==true&&chain.iter().skip(1).any(|&k|p[k]["genOpen"]==true){
                     homes.get_mut(town).unwrap().push(id.clone());
                 }
-                let plan=grid.plan(id);
+                let plan=self.plan(id);
                 let base=grid.ground(plan[0])+int(&r["groundOffsetStoreys"])+int(&form["storeyBase"])+1;
                 for [x,y] in plan{
                     cells.insert([x.div_euclid(side),y.div_euclid(side)]);

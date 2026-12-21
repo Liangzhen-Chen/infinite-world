@@ -91,44 +91,9 @@ impl<'a> Grid<'a>{
 
     fn validate(&self,doc:&Value,space:&Value){
         let world=self.world;
-        let p=world.table("place");
-        let mut children:Table<Vec<&str>>=Table::new();
-        let mut occupied:Table<BTreeSet<[i64;3]>>=Table::new();
-        for (id,r) in obj(p){
-            let Some(parent)=r["parent"].as_str() else{continue};
-            if world.has(id,"roleFacility"){
-                for [x,y] in self.plan(id){
-                    occupied.entry(parent.to_owned()).or_default().insert([int(&r["anchor"]["w"]),x.div_euclid(self.side),y.div_euclid(self.side)]);
-                }
-            }else if !world.has(id,"roleVolume"){children.entry(parent.to_owned()).or_default().push(id);}
-        }
-        let mut stack=vec![text(&space["root"])];
-        let mut rows=vec![];
-        while let Some(id)=stack.pop(){
-            let r=&p[id];
-            let flowing=r["waterKind"].as_str().is_some_and(|k|world.vocab("water")[k]["flowing"]==true);
-            rows.push(json!({"id":id,"parent":r["parent"],"coord":r["coord"],"targetAreaM2":r["targetAreaM2"],
-                "boundary":r["boundary"],"flowing":flowing,"occupied":occupied.remove(id).unwrap_or_default()}));
-            if let Some(cs)=children.get(id){stack.extend(cs.iter().rev().copied());}
-        }
-        let input=json!({"algoVersion":2,"regionCellM":world.get("grid","regionCellM"),"spaces":[space],"rows":rows});
-        assert_eq!(doc["header"]["inputDigest"],digest(serde_json::to_vec(&input).unwrap()),"stale grid");
-        let b=&space["box"];
-        let (left,low)=(int(&b["x0"]),int(&b["y0"]));
-        let right=left+int(&b["cellsX"]);
-        let (mut x,mut y)=(left,low);
-        let mut sums:Table<[i64;7]>=Table::new();
-        for &[ry,rx,len,i] in &self.runs{
-            assert!(len>0&&rx==x&&ry==y&&rx+len<=right);
-            for k in world.chain(&self.names[i as usize]){
-                let t=sums.entry(k.to_owned()).or_insert([0,0,0,x,y,x,y]);
-                t[0]+=len;t[1]+=len*(2*x+len);t[2]+=len*(2*y+1);
-                t[3]=t[3].min(x);t[4]=t[4].min(y);t[5]=t[5].max(x+len);t[6]=t[6].max(y+1);
-            }
-            x+=len;
-            if x==right{x=left;y+=1;}
-        }
-        assert_eq!((x,y),(left,low+int(&b["cellsY"])));
+        let input=world.grid_input(space);
+        assert_eq!(doc["header"]["inputDigest"],digest(serde_json::to_vec(&input).unwrap()),"stale grid：请在云端仓库根目录运行 node tools/bake/build-grid.mjs，再执行 npm run day0");
+        let sums=world.geometry(space,&self.runs,&self.names);
         assert_eq!(sums.len(),obj(self.regions).len());
         for (id,[n,sx,sy,l,b,r,t]) in sums{
             let row=&self.regions[id];
@@ -137,21 +102,6 @@ impl<'a> Grid<'a>{
             assert_eq!(int(&row["areaM2"]),n*(self.span/world.scale).pow(2));
             for (i,s) in [sx,sy].into_iter().enumerate(){assert_eq!(fixed(&row["centroid"][i]),ratio(s,self.span,2*n));}
         }
-    }
-    pub fn plan(&self,id:&str)->Vec<XY>{
-        let r=&self.world.table("place")[id];
-        let a=&r["anchor"];
-        let steps=int(self.world.get("facility","blueprintRotationSteps"));
-        let turns=int(&r["facing"])*steps/int(self.world.get("grid","facingDirections"));
-        let mut cells=vec![];
-        for u in 0..int(&r["planCells"]["widthCells"]){
-            for v in 0..int(&r["planCells"]["depthCells"]){
-                let (mut x,mut y)=(u,-v);
-                for _ in 0..turns{(x,y)=(y,-x);}
-                cells.push([int(&a["x"])+x,int(&a["y"])+y]);
-            }
-        }
-        cells
     }
     pub fn owner(&self,[x,y]:XY)->Option<&str>{
         let i=self.runs.partition_point(|r|(r[0],r[1])<=(y,x)).checked_sub(1)?;
@@ -267,5 +217,69 @@ impl Grid<'_>{
             }
             self.beds.insert(id,bed);
         }
+    }
+}
+
+impl World<'_>{
+    pub(super) fn grid_input(&self,space:&Value)->Value{
+        let world=self;
+        let side=fixed(self.get("grid","regionCellM"))/fixed(self.get("grid","cellM"));
+        let p=world.table("place");
+        let mut children:Table<Vec<&str>>=Table::new();
+        let mut occupied:Table<BTreeSet<[i64;3]>>=Table::new();
+        for (id,r) in obj(p){
+            let Some(parent)=r["parent"].as_str() else{continue};
+            if world.has(id,"roleFacility"){
+                for [x,y] in self.plan(id){
+                    occupied.entry(parent.to_owned()).or_default().insert([int(&r["anchor"]["w"]),x.div_euclid(side),y.div_euclid(side)]);
+                }
+            }else if !world.has(id,"roleVolume"){children.entry(parent.to_owned()).or_default().push(id);}
+        }
+        let mut stack=vec![text(&space["root"])];
+        let mut rows=vec![];
+        while let Some(id)=stack.pop(){
+            let r=&p[id];
+            let flowing=r["waterKind"].as_str().is_some_and(|k|world.vocab("water")[k]["flowing"]==true);
+            rows.push(json!({"id":id,"parent":r["parent"],"coord":r["coord"],"targetAreaM2":r["targetAreaM2"],
+                "boundary":r["boundary"],"flowing":flowing,"occupied":occupied.remove(id).unwrap_or_default()}));
+            if let Some(cs)=children.get(id){stack.extend(cs.iter().rev().copied());}
+        }
+        let input=json!({"algoVersion":2,"regionCellM":world.get("grid","regionCellM"),"spaces":[space],"rows":rows});
+        input
+    }
+    pub(super) fn geometry(&self,space:&Value,runs:&[[i64;4]],names:&[String])->Table<[i64;7]>{
+        let world=self;
+        let b=&space["box"];
+        let (left,low)=(int(&b["x0"]),int(&b["y0"]));
+        let right=left+int(&b["cellsX"]);
+        let (mut x,mut y)=(left,low);
+        let mut sums:Table<[i64;7]>=Table::new();
+        for &[ry,rx,len,i] in runs{
+            assert!(len>0&&rx==x&&ry==y&&rx+len<=right);
+            for k in world.chain(&names[i as usize]){
+                let t=sums.entry(k.to_owned()).or_insert([0,0,0,x,y,x,y]);
+                t[0]+=len;t[1]+=len*(2*x+len);t[2]+=len*(2*y+1);
+                t[3]=t[3].min(x);t[4]=t[4].min(y);t[5]=t[5].max(x+len);t[6]=t[6].max(y+1);
+            }
+            x+=len;
+            if x==right{x=left;y+=1;}
+        }
+        assert_eq!((x,y),(left,low+int(&b["cellsY"])));
+        sums
+    }
+    pub fn plan(&self,id:&str)->Vec<XY>{
+        let r=&self.table("place")[id];
+        let a=&r["anchor"];
+        let steps=int(self.get("facility","blueprintRotationSteps"));
+        let turns=int(&r["facing"])*steps/int(self.get("grid","facingDirections"));
+        let mut cells=vec![];
+        for u in 0..int(&r["planCells"]["widthCells"]){
+            for v in 0..int(&r["planCells"]["depthCells"]){
+                let (mut x,mut y)=(u,-v);
+                for _ in 0..turns{(x,y)=(y,-x);}
+                cells.push([int(&a["x"])+x,int(&a["y"])+y]);
+            }
+        }
+        cells
     }
 }

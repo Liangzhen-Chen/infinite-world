@@ -98,6 +98,22 @@ impl World<'_>{
     }
     pub fn compile(&self,root:&Path,registry:&Value)->Result<Opening,Error>{
         let actions=actions(root)?;
+        for (id,action) in obj(&actions){
+            for effect in list(&action["effects"]["success"]){
+                let family=text(&effect["family"]);
+                let outputs=self.dims["_effects"][family]["outputs"].as_array().filter(|a|!a.is_empty())
+                    .ok_or_else(||format!("missing effect output {id}.{family}"))?;
+                for primitive in outputs{
+                    match text(&primitive["op"]){
+                        "time"|"await"|"sleep"|"create"|"walk"|"ingest"|"ingest.stock"|"move"|"stow"|
+                        "holding.open"|"take"|"provision"|"craft"|"offer.accept"|"offer.cancel"|
+                        "offer.counter"|"offer.post"|"offer.renew"|"obligation.post"|"obligation.accept"|
+                        "obligation.fulfill"|"obligation.cancel"=>{},
+                        op=>return Err(format!("unknown primitive {op} in {id}.{family}").into()),
+                    }
+                }
+            }
+        }
         let avatar=self.avatar();
         let mut species=self.playable();
         species.extend(obj(self.table("person")).values().filter_map(|p|p["species"].as_str()));

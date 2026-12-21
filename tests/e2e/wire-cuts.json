@@ -1,0 +1,21 @@
+{
+  "说明": "在临时 world 副本破坏真实入口，六步烟测须在指定步骤因目标错误失败。",
+  "rows": [
+    {
+      "id": "act-wait-row",
+      "file": "world/actions/core.json",
+      "find": "\"act_wait\"",
+      "replace": "\"act_wait_cut\"",
+      "step": 3,
+      "note": "动作表 act_wait 行被拔后：菜单不列 act_wait 合法（S1-3a 合同），第 1 步通过，第 3 步 act_wait 提交失败（E-ACT-UNKNOWN）"
+    },
+    {
+      "id": "eff-pass-time-output",
+      "file": "world/ontology/dimensions/_effects.json",
+      "find": "\"op\": \"time\", \"paramsRX\": {\"minutes\": \"slot.minutes\"}",
+      "replace": "\"op\": \"time_cut\", \"paramsRX\": {\"minutes\": \"slot.minutes\"}",
+      "step": 1,
+      "note": "eff_pass_time 的 time 输出改名：3a 加载期即拒（act 目录核对可达原语），开局即抛，停在第 1 步（审卡修订：加载期核对更早拦住）"
+    }
+  ]
+}

@@ -1,3 +1,4 @@
+mod bake;
 mod compile;
 #[cfg(test)]
 mod capacity;
@@ -95,15 +96,7 @@ impl Day0 {
         collect(root, root, &mut files)?;
         let listing: String = files.iter().map(|(path, hash)| format!("{hash}  {path}\n")).collect();
         let world_digest=digest(listing);
-        let mut rules = BTreeMap::new();
-        let registry = json(&root.join("rules/registry.json"))?;
-        for row in registry["rows"].as_array().ok_or("missing registry")? {
-            let code = row["code"].as_str().ok_or("missing code")?;
-            let path = root.join("rules").join(row["file"].as_str().ok_or("missing file")?);
-            if rules.insert(code.to_owned(), json(&path)?).is_some() {
-                return Err("duplicate rule table".into());
-            }
-        }
+        let (registry,rules)=load_rules(root)?;
         let (manifest,initial)=if let Some(snapshot)=snapshot{
             let manifest:Manifest=serde_json::from_slice(&fs::read(snapshot.join("manifest.json"))?)?;
             if manifest.world_digest!=world_digest{return Err("world digest mismatch：世界数据已变更，请在仓库根目录执行 npm run day0，再运行 npm start".into());}
@@ -168,4 +161,17 @@ pub(crate) fn draw(seed:i64,digits:usize,stream:&str,subject:&str,at:i64,site:&s
     let raw = digest(format!("{key}|0"));
     let size = digits;
     (u128::from_str_radix(&raw[..size], 16).unwrap(), 1u128 << (4 * size))
+}
+
+fn load_rules(root:&Path)->Result<(Value,BTreeMap<String,Value>),Error>{
+        let mut rules = BTreeMap::new();
+        let registry = json(&root.join("rules/registry.json"))?;
+        for row in registry["rows"].as_array().ok_or("missing registry")? {
+            let code = row["code"].as_str().ok_or("missing code")?;
+            let path = root.join("rules").join(row["file"].as_str().ok_or("missing file")?);
+            if rules.insert(code.to_owned(), json(&path)?).is_some() {
+                return Err("duplicate rule table".into());
+            }
+        }
+        Ok((registry,rules))
 }
