@@ -45,6 +45,7 @@ pub struct Place {
 
 #[derive(Clone, Deserialize)]
 pub struct Source {
+    #[serde(default)] pub owners:Vec<String>,
     // 与 JS sourceHere 同义，只有设施可以直接就地摄入，地表散装存量须先采收。
     pub facility: bool,
     pub unit: String,
@@ -151,6 +152,7 @@ pub struct Road {
 #[derive(Deserialize)]
 pub struct Parameters {
     pub history:i64,
+    pub escrow:String,
     pub directions:Table<Direction>,
     pub roads: Vec<Road>,
     pub metre: i64,

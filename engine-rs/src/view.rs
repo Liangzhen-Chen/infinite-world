@@ -242,6 +242,8 @@ impl Game {
             }).collect();
             out["recalled"]=json!({"sources":remembered});
             if !a.lost && !travelling {
+                let terms:Vec<_>=self.known_agreements(id).map(|r|r.shown()).collect();
+                if !terms.is_empty(){out["obligations"]=json!(terms);}
                 out["offers"]=json!(v.offers.iter().map(|o|o.shown(v.minute)).collect::<Vec<_>>());
             }
             out["self"]=json!({"subject":id,"reshape":a.reshape.as_ref().map(|r|r.shown(c,self,a.site())),"accounts":accounts,

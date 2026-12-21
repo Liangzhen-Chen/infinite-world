@@ -51,6 +51,15 @@ impl Game {
                         if p.town!=from.town && p.town.as_deref()!=Some(place){return false;}
                         c.walk(v.site,actor.pos(),place,self.minute,v.speed).is_ok()
                     }).map(|s|s.to_string()).collect(),
+                    "id"|"obligation"=>self.known_agreements(id).filter(|r|match op{
+                        "obligation.accept"=>r.status=="open"&&r.issuer!=id,
+                        "obligation.cancel"=>r.status=="open"&&r.issuer==id,
+                        "obligation.fulfill"=>r.counterparty.as_deref()==Some(id),
+                        "take"=>r.counterparty.as_deref()==Some(id)&&r.deliver.source.is_some()&&r.remaining>0,
+                        _=>false,
+                    }).map(|r|r.id.clone()).collect(),
+                    "source"=>v.known.iter().map(|&i|c.geo.name(i)).filter(|p|c.sources.get(*p).is_some_and(|rows|
+                        rows.iter().any(|r|!r.vessel&&r.unit==*p&&r.owners.iter().all(|o|o==id)))).map(str::to_owned).collect(),
                     "goods"=>{
                         let mut keys=Vec::new();
                         let mut goods=Vec::new();
@@ -63,7 +72,7 @@ impl Game {
                                     Ok(_)=>true, Err(e)=>{why=Some(e);false}
                                 },
                                 "stow"=>c.direction(primitive).is_some_and(|dir|c.can_stow(dir,l,id,v.site,self.may_take(id,&l.owner))),
-                                "offer.post"=>hand&&self.handover(c,id,k,1).is_ok(),
+                                "obligation.post"|"obligation.fulfill"|"offer.post"=>hand&&self.handover(c,id,k,1).is_ok(),
                                 "offer.counter"=>hand&&self.handover(c,id,k,1).is_ok()&&v.offers.iter().any(|o|!o.mine&&o.answerable&&o.want==l.resource),
                                 _=>false,
                             };

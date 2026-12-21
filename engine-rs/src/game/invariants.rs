@@ -3,6 +3,7 @@ use super::*;
 impl Game{
     pub fn verify_invariants(&self,c:&County)->Result<(),String>{
         self.verify_fields(c)?;
+        self.verify_agreements(c)?;
         if self.actors.is_empty(){
             if !self.names.is_empty()||self.birth.is_some()||!self.seats.is_empty()
                 ||!self.ledger.is_pristine(){

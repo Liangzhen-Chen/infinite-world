@@ -1,3 +1,5 @@
+mod obligation;
+pub(crate) use obligation::Partition;
 mod observation;
 pub(crate) mod regrowth;
 mod invariants;
@@ -42,6 +44,8 @@ pub struct Activity {
     pub started: i64,
     pub due: i64,
     pub action: Action,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub(crate) obligation:Option<String>,
     #[serde(default,skip_serializing_if="Vec::is_empty")]
     pub extra:Vec<(String,i64)>,
     // 开工当时在场且空闲的家人和原有决策时刻。中断时一起撤去。
@@ -217,6 +221,8 @@ pub struct Game {
     ledger: Ledger,
     fields:regrowth::Fields,
     pub abandoned:BTreeSet<String>,
+    #[serde(default)]
+    obligations:obligation::Book,
     offers: Offers,
     offer_seq: u64,
     pub events: Vec<Value>,
@@ -241,7 +247,7 @@ pub struct Game {
 impl Game {
     pub fn new(c: &County) -> Self {
         Self {minute:c.at, inputs:Default::default(), offset:0, birth:None, names:Default::default(), metrics:Default::default(), actors:Population::default(), seats:BTreeSet::new(), created:Value::Null,
-            abandoned:c.abandoned.clone(),ledger:Ledger::default(),fields:Default::default(), offers:Offers::default(), offer_seq:0, events:vec![], halt:None,
+            abandoned:c.abandoned.clone(),ledger:Ledger::default(),fields:Default::default(), obligations:Default::default(), offers:Offers::default(), offer_seq:0, events:vec![], halt:None,
             occupants:Table::new(), due:BTreeMap::new(),dependent:BTreeSet::new(),stopped:false,panicked:false,
             #[cfg(test)] fail_exchange:false,#[cfg(test)] checkpoint:None}
     }
@@ -295,6 +301,7 @@ impl Game {
     pub(crate) fn restore_indexes(&mut self,c:&County)->Result<(),Refusal>{
         self.names=self.actors.ids().map(|i|self.actors.name(i).to_owned()).collect();
         self.ledger.restore_indexes(c);
+        self.restore_agreements();
         self.index_actors(c);
         self.offers.restore(c,&self.actors,&self.names,self.offer_seq,self.minute)
     }
@@ -428,7 +435,7 @@ impl Game {
             Action::Craft{..}=>{self.metrics.craft+=1;}
             _=>{}
         }
-        actor.activity=Some(Activity{started:self.minute,due:end,action,extra,precise,audience});
+        actor.activity=Some(Activity{started:self.minute,due:end,action,extra,precise,audience,obligation:None});
         self.track(i);
         if leaving {self.withdraw(id);}
         Ok(())
@@ -481,17 +488,26 @@ impl Game {
 
     // 账本暂存两腿，通过之后才移交携带边。边和实例在转移中均不重建。
     pub(crate) fn hand_over(&mut self,c:&County,legs:&[Leg])->Result<(),Refusal>{
+        self.deliver(c,legs,None)
+    }
+    fn deliver(&mut self,c:&County,legs:&[Leg],partition:Option<Partition>)->Result<(),Refusal>{
         let mut moves=Vec::new();
         for leg in legs {
             let (crate::ledger::Source::Lot(from,key),Some((to,None)))=(&leg.from,&leg.to) else{return Err(DENIED)};
             if self.actors.find(to).is_none()||from==to{return Err(DENIED);}
-            self.handover(c,from,key,i64::try_from(leg.qty).map_err(|_|DENIED)?)?;
+            let n=i64::try_from(leg.qty).map_err(|_|DENIED)?;
+            if partition.as_ref().is_some_and(|p|p.unlocks(from,key)){
+                let mut released=self.ledger.goods()[from.as_str()][key].clone();
+                released.spendable=true;
+                self.give_lot(c,from,key,&released,n)?;
+            }else{self.handover(c,from,key,n)?;}
             if let Some(instance)=&self.ledger.goods()[from.as_str()][key].instance{
                 if self.actors[to.as_str()].body.holdings.iter().any(|e|e["subject"]==*instance){return Err(DENIED);}
                 moves.push((from,to,instance.clone()));
             }
         }
-        self.post(c,legs)?;
+        if let Some(change)=partition {self.ledger.post_partition(c,legs,Some(change))?;}
+        else{self.post(c,legs)?;}
         for (from,to,instance) in moves{
             let edges=&mut self.actors.get_mut(from).unwrap().body.holdings;
             let index=edges.iter().position(|e|e["subject"]==instance).expect("verified carry edge");
@@ -550,6 +566,7 @@ impl Game {
         if self.actors[id].lost{return Err(DENIED);}
         self.interrupt(c,id)?;
         if self.metrics.flow&&c.residents.contains_key(id){self.trace_estate(c,id);}
+        self.terminate_agreements(c,id)?;
         self.ledger.leave_estate(c,id,&corpse,&self.actors[id].site)?;
         self.cancel_wake(self.actors.id(id));
         self.abandoned.insert(corpse);
@@ -736,6 +753,11 @@ impl Game {
                 *self=next;
                 return Ok(facts);
             };
+            if op.starts_with("obligation.") {
+                let result=self.mutate_obligation(c,&actor,op,&selection)?;
+                self.check_dependencies(c,None,&mut None)?;
+                return Ok(result);
+            }
             if op.starts_with("offer.") {
                 if op=="offer.counter"&&self.waiting(&actor).is_some(){
                     return Err("why_awaiting_answer".into());
@@ -768,7 +790,9 @@ impl Game {
             }else{self.prepare(c,&actor,primitive,&selection)?};
             let end = self.minute.checked_add(duration).ok_or(DENIED)?;
             // 重塑等待只是观察时钟，不给已经失去身体的角色登记活动。
-            if !matches!(action,Action::Await){self.begin_route(c,&actor,action,end,vec![],precise)?;}
+            if let Some(contract)=selection.targets.get("obligation"){
+                self.begin_commission(c,&actor,action,end,contract)?;
+            }else if !matches!(action,Action::Await){self.begin_route(c,&actor,action,end,vec![],precise)?;}
             self.advance_outcome(c,until(end,self.minute),Some(&actor))
         })();
         let mut receipt=self.receipt(before,result);

@@ -202,13 +202,14 @@ impl Game{
                 let beat=|n:i64|now+n-now%n;
                 let next=self.due().keys().next().copied().unwrap_or(end).max(now+1);
                 let heard=self.next_hearing().unwrap_or(end);
-                let at=end.min(heard).min(next).min(beat(tick)).min(beat(growth)).min(beat(c.day)).min(alarm.unwrap_or(end));
+                let at=end.min(self.next_agreement().unwrap_or(end)).min(heard).min(next).min(beat(tick)).min(beat(growth)).min(beat(c.day)).min(alarm.unwrap_or(end));
                 self.minute=at;
                 if at%c.day==0{
                     self.grow_fields(c)?;
                     self.daily_memory(c);
                 }
                 self.expire();
+                self.expire_agreements(c)?;
                 if at%tick==0 || at%growth==0{
                     let _span=crate::phases::Phase::Tick.start();
                     for i in self.actors().ids(){

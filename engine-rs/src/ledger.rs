@@ -548,6 +548,11 @@ impl Ledger {
 
     // 先在受影响的账户副本上逐腿核验。任何一步失败都不会把部分结果写回账本。
     pub fn post(&mut self, c: &County, legs: &[Leg]) -> Result<(), Refusal> {
+        self.post_partition(c,legs,None)
+    }
+
+    // 分区指令只能由约定写者签发。锁、退和交付均沿用同一份暂存及守恒检查。
+    pub(crate) fn post_partition(&mut self,c:&County,legs:&[Leg],partition:Option<crate::game::Partition>)->Result<(),Refusal>{
         // 单笔消耗在写入前完成全部核验，不需要复制整户财物来回滚。
         if let [Leg{from,resource,qty,to:None}]=legs{
             if *qty<=0{return Err(INVALID);}
@@ -600,7 +605,7 @@ impl Ledger {
                     let i=row.binary_search_by(|b|b.key.as_ref().cmp(key)).map_err(|_|DENIED)?;
                     let slot=&mut row[i].lot;
                     let lot=slot.as_deref().ok_or(DENIED)?;
-                    if !lot.spendable || lot.resource != *good || lot.qty < leg.qty || (!lot.loose && lot.qty != leg.qty) {
+                    if !(lot.spendable || partition.as_ref().is_some_and(|p|p.unlocks(owner,key)&&lot.purpose==c.parameters.escrow)) || lot.resource != *good || lot.qty < leg.qty || (!lot.loose && lot.qty != leg.qty) {
                         return Err(DENIED);
                     }
                     if lot.qty==leg.qty{
@@ -637,7 +642,8 @@ impl Ledger {
                 piece.owner.clone_from(owner);
                 piece.place.clone_from(place);
                 let row=staged.entry(owner.as_str()).or_insert_with(||stage(&self.goods,owner));
-                if piece.loose {
+                let locked=partition.as_ref().is_some_and(|change|change.apply(c,leg,&mut piece));
+                if piece.loose && !locked {
                     if let Some(lot)=row.iter_mut().filter_map(|b|b.lot.as_mut()).find(|l|l.loose&&l.resource==*good&&l.purpose==piece.purpose&&l.place==*place){
                         let lot=lot.to_mut();
                         lot.qty = lot.qty.checked_add(piece.qty).ok_or(INVALID)?;

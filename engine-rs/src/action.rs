@@ -315,7 +315,7 @@ impl Game {
     }
 
     pub(crate) fn finish_activity(&mut self,c:&County,id:&str,pending:crate::game::Settlement,interrupted:bool)->Result<Value,Refusal>{
-        let Activity{started,due,action,extra,precise,audience}=pending.into_activity();
+        let Activity{started,due,action,extra,precise,audience,obligation}=pending.into_activity();
         let elapsed=self.minute.min(due)-started;
         if elapsed<=0 && !(precise.is_some()&&started==due&&!interrupted){return Ok(Value::Null);}
         let whole=|qty:i64|((qty as i128*elapsed as i128)/(due-started) as i128) as i64;
@@ -343,8 +343,12 @@ impl Game {
                 if done<1{return Ok(Value::Null);}
                 let leg=self.work_yield(c,id,&point,&stock,&method,due-started,Some(done))?;
                 let made=leg.qty;
+                if let Some(key)=&obligation{
+                    self.check_commission(c,key,id,&point,&stock,made)?;
+                }
                 let ground=if matches!(leg.to,Some((_,Some(_)))){made}else{0};
                 let (spill,broken)=self.write_take(c,id,leg)?;
+                if let Some(key)=obligation{self.record_draw(key,made as i64);}
                 if receipt{
                     facts=json!({"qty":made-ground-spill,"asked":asked});
                     if ground>0{facts["ground"]=json!(ground);}

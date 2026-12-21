@@ -504,7 +504,7 @@ impl Game {
         let lot=self.ledger().goods().get(owner).and_then(|r|r.get(key)).ok_or("why_not_enough")?;
         self.give_lot(c,owner,key,lot,amount)
     }
-    fn give_lot(&self,c:&County,owner:&str,key:&str,lot:&crate::ledger::Lot,amount:i64)->Result<(),Refusal>{
+    pub(crate) fn give_lot(&self,c:&County,owner:&str,key:&str,lot:&crate::ledger::Lot,amount:i64)->Result<(),Refusal>{
         if amount<=0||lot.qty<i128::from(amount){return Err("why_not_enough");}
         if !lot.spendable{return Err("why_set_aside");}
         if lot.place.is_some(){return Err("why_already_put_down");}
