@@ -154,7 +154,7 @@ impl Plot {
     }
 
     fn advance(&self,state:&mut Progress,today:i64,pieces:i128)->Option<i128>{
-        // JS 的可取件数 = 账户余额 × 换算比 − 已取零头。向上除才能还原账户余额。
+        // 可取件数 = 账户余额 × 换算比 − 已取零头。向上除才能还原账户余额。
         let ratio=self.ratio as i128;
         let balance=(pieces+ratio-1)/ratio;
         let gap=self.cap as i128-balance;

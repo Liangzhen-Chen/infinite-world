@@ -730,7 +730,7 @@ impl Game {
         self.index_actors(c);
         self.ledger = ledger;
         self.fields=c.regrowth.open(c);
-        // 冻结开局在登记自主资格之后让同住者互报近况。
+        // 开局在登记自主资格之后让同住者互报近况。
         for id in c.residents.keys(){self.meet(c,id);}
         self.seats = seats;
         self.created = created;

@@ -99,13 +99,14 @@ impl Game {
                         let mut candidates=BTreeSet::new();
                         for source in &v.here{
                             let row=source.row;
-                            if source.available==0 {why=Some("why_source_dry");continue;}
+                            // 以最近取用点的拒因为准，避免上级地块覆盖眼前设施。
+                            if source.available==0 {why.get_or_insert("why_source_dry");continue;}
                             if op=="ingest.stock" {
                                 if !row.facility{continue;}
                                 if let Err(reason)=v.portion(c,&row.product,1){why=Some(reason);continue;}
                             }
                             if op=="take" {
-                                if let Err(reason)=self.limit(c,id,row){why=Some(reason);continue;}
+                                if let Err(reason)=self.limit(c,id,row){why.get_or_insert(reason);continue;}
                             }
                             if key=="method" {
                                 candidates.extend(c.parameters.methods.iter().filter(|(_,m)|m.kinds.contains(&row.kind)).map(|(id,_)|id.clone()));

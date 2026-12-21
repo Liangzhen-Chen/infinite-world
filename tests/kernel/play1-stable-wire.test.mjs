@@ -60,6 +60,18 @@ test('targets：不在候选之列、与编号对不上即 E-ACT-SLOT why_target
   const h = await opened('play1-wire-targets-');
   try {
     let v = await h.V();
+    // 成对的器具开局装在身上的容器内。取出后两件才都在放下候选中。
+    const unpack = () => v.menu.find(m => m.direction === 'takeout');
+    const pair = unpack().slots.goods.find((r, i, all) => all.indexOf(r) !== i);
+    assert.ok(pair);
+    for (let i = 0; i < 2; i++) {
+      const card = unpack();
+      const idx = card.slots.goods.indexOf(pair);
+      assert.ok(idx >= 0);
+      const taken = await h.send({ actionId: card.actionId, stateSeq: v.stateSeq, slots: { goods: idx }, targets: { goods: pair } });
+      assert.equal(taken.result, 'ok', JSON.stringify(taken));
+      v = await h.V();
+    }
     const put = putEntry(v);
     assert.ok(put, '应有放下随身货物的那条');
     const slot = 'goods';

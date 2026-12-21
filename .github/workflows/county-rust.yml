@@ -61,13 +61,16 @@ jobs:
       - name: 原生单测与县域 45、90、140 日体检
         run: cargo test --release --locked -- --show-output
       - name: 逐分钟与整日推进、存读一致性
+        if: ${{ !cancelled() }}
         run: |
           sha256sum "$COUNTY_AUDIT_STATE" > "$COUNTY_AUDIT_STATE.sha256"
           mkdir "$COUNTY_PROTOCOL_TEMP"
           TMPDIR="$COUNTY_PROTOCOL_TEMP" node --test tests/protocol.mjs
           node offline/check-day.mjs
-      - run: node offline/recovery.mjs
-      - run: node offline/share-web.mjs
+      - if: ${{ !cancelled() }}
+        run: node offline/recovery.mjs
+      - if: ${{ !cancelled() }}
+        run: node offline/share-web.mjs
 
   host:
     needs: county
