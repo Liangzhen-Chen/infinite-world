@@ -95,7 +95,7 @@ impl Belief<'_>{
     }
 
     // 只出随身可交的余量。实物还要扣掉同户承诺，保留在手工单及下一批生产所需。
-    fn bid_funds(&self,want:&str,intent:&super::work::Intent,materials:&[(crate::index::Good,i128)],provisions:bool)->Option<(&str,&str,i128)>{
+    fn bid_funds(&self,want:&str,intent:&super::work::Intent,materials:&[(crate::index::Good,i128)])->Option<(&str,&str,i128)>{
         let v=&self.view;
         let cash=self.has_money();
         if !cash&&self.recall.market!=Some(self.location){return None;}
@@ -107,14 +107,7 @@ impl Belief<'_>{
                 if !self.items[&l.resource].trade||self.feeling(&l.resource)||self.job_uses(g)||materials.iter().any(|(k,_)|*k==g){return None;}
                 if intent.listings.iter().any(|(_,s)|s.want!=want&&v.lots.iter().any(|(k,a)|**k==s.from&&a.good==Some(g))){return None;}
                 let held=self.kin.iter().flat_map(|r|&r.asks).filter(|(k,_)|*k==g).map(|(_,q)|*q as i128).sum::<i128>();
-                let spare=self.surplus(&l.resource);
-                balance=balance.min(spare-held);
-                // 只看本轮前已有的扑空。原单可续，新见所需供应可再试，缺件与生产备料另算。
-                if provisions&&balance>0&&self.stalled(g,spare)&&!v.offers.iter().any(|o|!o.reply&&
-                    (o.mine&&o.goods.give==g&&o.want==want||!o.mine&&!o.busy&&o.give==want)){
-                    if self.flow{eprintln!("STALLED-BID {}",serde_json::json!([v.minute,v.id,l.resource,want,spare]));}
-                    return None;
-                }
+                balance=balance.min(self.surplus(&l.resource)-held);
             }
             (balance>0).then_some((key.as_str(),l.resource.as_str(),balance,l.qty))
         }).max_by(|a,b|a.3.cmp(&b.3).then(b.0.cmp(a.0))).map(|(key,name,n,_)|(key,name,n))
@@ -132,7 +125,7 @@ impl Belief<'_>{
             if qty<=0||intent.listings.iter().any(|(_,s)|s.want==name){continue;}
             let days=ceil(self.recall.buffer.unwrap().into(),UNIT.into());
             let severity=(qty*UNIT as i128/count) as i64;
-            let Some((key,pay,balance))=self.bid_funds(name,intent,materials,false) else{continue;};
+            let Some((key,pay,balance))=self.bid_funds(name,intent,materials) else{continue;};
             let price=bid_total(balance,qty,qty.max(days),self.prior(name,pay,qty,false),severity);
             if let (Some(price),Some(qty))=(quantity(price),quantity(qty)){
                 intent.list(Listing::new(key,name,price,qty),false);
@@ -411,9 +404,7 @@ impl Belief<'_>{
         for &(i,severity) in needs{
             let Some(good)=self.known_item(i) else{continue};
             if !self.items[good].trade{continue;}
-            // 记得带货扑空，不代表已经替家人求过货。自报改变缺口且没有同户在求，保留代买机会。
-            let delegated=severity!=v.body.needs[i].severity&&self.sought(self.products.id[good])==0;
-            let Some((key,pay,balance))=self.bid_funds(good,intent,materials,!delegated) else{continue;};
+            let Some((key,pay,balance))=self.bid_funds(good,intent,materials) else{continue;};
             let Some(t)=self.purchase(i,severity,good,pay,balance) else{continue};
             let price=bid_total(t.purse,t.qty,t.count,t.reference,t.severity);
             if self.flow&&!self.has_money(){

@@ -558,6 +558,14 @@ impl Game {
             self.change_listing(c,id,&key,target)?;
         }
         for (_,listing) in desired{
+            // 原单已对账。易物不能在本人忙碌时交割，下一次决定再按当时缺口和可付量开新单。
+            if self.actors()[actor].busy()&&!c.items[&listing.want].medium{
+                if let Some(l)=self.ledger().goods().get(id).and_then(|r|r.get(&listing.from))
+                    .filter(|l|!c.items[&l.resource].medium){
+                    if self.metrics.flow{eprintln!("DEFERRED-BID {}",json!([self.minute,id,l.resource,listing.want]));}
+                    continue;
+                }
+            }
             let request=TradeInput{offer:None,want:Some(&listing.want),minutes:Some(until-self.minute),
                 lot:Some((id,&listing.from)),qty:Some(listing.qty),want_qty:Some(listing.want_qty)};
             if let Err(reason)=self.submit_trade(c,id,"offer.post",request){

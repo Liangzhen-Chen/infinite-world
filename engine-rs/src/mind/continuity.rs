@@ -25,23 +25,6 @@ impl Game{
         self.advance(c,end,Some(id)).unwrap();
         let b=self.projected(c,id).unwrap();
         assert_eq!(b.lacks(good),1);
-        let provisions=|g:&Game|{
-            let mut b=g.projected(c,id).unwrap();
-            g.routes(c,id,&mut b);
-            let needs:Vec<_>=b.view.body.needs.iter().enumerate().map(|(i,n)|(i,n.severity)).collect();
-            let mut intent=work::Intent::default();
-            b.bids(&needs,&mut intent,&[]);
-            intent.listings
-        };
-        let first=provisions(&self);
-        let key=first.iter().find(|(_,s)|self.ledger().goods()[id][&s.from].resource==raw.product).unwrap().1.from.clone();
-        self.reconcile_after(c,id,first,None,false).unwrap();
-        self.recall_mut(id).stall.push((pay,1));
-        let renewed=provisions(&self);
-        assert!(renewed.iter().any(|(_,s)|s.from==key));
-        self.reconcile_after(c,id,vec![],None,false).unwrap();
-        assert!(!provisions(&self).iter().any(|(_,s)|s.from==key));
-        let b=self.projected(c,id).unwrap();
         let mut protected=work::Intent::default();
         b.missing_goods(&mut protected,&[(pay,1)]);
         assert!(!protected.listings.iter().any(|(_,s)|s.want==product));
@@ -61,6 +44,18 @@ impl Game{
         assert_eq!((renewed.qty,renewed.want_qty,renewed.expires),(1,1,until+1));
         self.reconcile_after(c,id,protected.listings,None,false).unwrap();
         assert!(self.offers().values().all(|o|o.maker!=id||o.want!=product));
+        let mut pending=work::Intent::default();
+        self.projected(c,id).unwrap().missing_goods(&mut pending,&[]);
+        let key=pending.listings.iter().find(|(_,s)|s.want==product).unwrap().1.from.clone();
+        let due=self.minute+c.parameters.stow_minutes;
+        self.begin(c,id,Action::Stow{direction:crate::data::Direction::Put,owner:id.into(),key,qty:1,to:None},due).unwrap();
+        self.reconcile_after(c,id,pending.listings,Some(due),false).unwrap();
+        assert!(!self.offers().values().any(|o|o.maker==id&&o.want==product));
+        self.advance(c,due,Some(id)).unwrap();
+        let mut free=work::Intent::default();
+        self.projected(c,id).unwrap().missing_goods(&mut free,&[]);
+        self.reconcile_after(c,id,free.listings,None,false).unwrap();
+        assert!(self.offers().values().any(|o|o.maker==id&&o.want==product));
         self.verify_invariants(c).unwrap();
         println!("RUST-BARTER {id} {} {product}",raw.product);
     }

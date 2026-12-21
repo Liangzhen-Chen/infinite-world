@@ -33,7 +33,7 @@
 import { KernelError } from '../../kernel/errors.mjs';
 import { readPath, kindOfEntity, matchPaths } from '../../kernel/storage.mjs';
 import { dimOrNull } from '../../kernel/dimensions.mjs';
-import { runTransaction } from '../../kernel/transaction.mjs';
+import { isBusy, runTransaction } from '../../kernel/transaction.mjs';
 import { fixedDivide8, fixedMultiply8, fixedUnits8 } from '../../kernel/det-math.mjs';
 import { ruleValue, worldMemo } from '../load/registry.mjs';
 import { pieceRelief } from '../status/ingest.mjs';
@@ -556,9 +556,8 @@ export function bidTotal(w, q, n, ref, s) {
  * 没钱时在市集用随身余货出价。留足自用、同户挂单和本次生产所需，每种实物只担保一张单。
  * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {ReadonlyArray<Course>} courses
  * @param {ReadonlySet<string> | null} protect @param {ReadonlyMap<string,Bid>} out @param {string} want
- * @param {Array<Record<string,string>>} [stalls] 本轮之前的扑空，只用于日常补给
  */
-function bidFunds(engine, state, id, at, courses, protect, out, want, stalls = []) {
+function bidFunds(engine, state, id, at, courses, protect, out, want) {
   const coin = payingAccount(engine, state, id, want);
   if (coin || protect === null) return coin;
   const pantry = pantryOf(engine, state, id, at);
@@ -569,10 +568,6 @@ function bidFunds(engine, state, id, at, courses, protect, out, want, stalls = [
     if (reliefOf(engine, state, id, r, courses).some(({ c }) => c.s > 0n && c.s >= (perceivedAt8(engine, state, id, c.row) ?? 0n))) continue;
     const surplus = pantry.spare(r) || goodsSpare(engine, state, id, r, courses);
     const balance = minQty(a.balance, surplus - committed(engine, state, id, r, at, false));
-    // 同一份余货已试过。原单可续，看到有人能供所需也可重试，不因再次路过就重复摆摊。
-    if (balance > 0n && stalls.some((s) => Object.hasOwn(s, r) && readQty(s[r], r) >= surplus)
-      && !ownOffers(engine, state, id, at).some((o) => o.replyTo === null && o.give.resource === r && o.want.resource === want)
-      && !offersStanding(engine, state, id, at).some((o) => o.give.resource === want)) continue;
     if (balance > 0n) return { account: a.account, balance };
   }
   return null;
@@ -580,10 +575,9 @@ function bidFunds(engine, state, id, at, courses, protect, out, want, stalls = [
 
 /**
  * 补不了的需要各想挂的求购单（每种货一张，取各条里最重的严重度与最多的件数）：要的货取本人记得的、能补这条需要的东西（按地点代号序第一处）。
- * @param {Array<Record<string,string>>} stalls 本轮之前的扑空
  * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {ReadonlyArray<Course>} unmet @param {ReadonlyArray<Course>} courses @param {Record<string, Record<string, {item: string}>>} known @param {ReadonlySet<string> | null} protect @returns {Map<string, Bid>}
  */
-function bidsFor(engine, state, id, at, unmet, courses, known, protect, stalls) {
+function bidsFor(engine, state, id, at, unmet, courses, known, protect) {
   /** @type {Map<string, {deadly: boolean, total: bigint}>} */
   const ranks = new Map();
   /** @type {Map<string, Bid>} */
@@ -595,11 +589,7 @@ function bidsFor(engine, state, id, at, unmet, courses, known, protect, stalls) 
     const resource = readable(() => resourceOfItem(engine, item));
     const piece = pieceRelief(engine, state, id, item, c);
     if (resource === null || piece <= 0n) continue;
-    // 扑空只记哪种余货没卖掉，不能证明替家人求过货。家人自报改变了缺口、
-    // 同户又没有人在求这件货时，保留这次代买机会。付货仍核本人及全户留用。
-    const personal = courses.find((n) => n.row.id === c.row.id);
-    const delegated = stalls.length > 0 && personal !== undefined && c.s !== personal.s && sought(engine, state, id, resource) === 0n;
-    const pay = bidFunds(engine, state, id, at, courses, protect, out, resource, delegated ? [] : stalls);
+    const pay = bidFunds(engine, state, id, at, courses, protect, out, resource);
     if (pay === null) continue;
     const { purse, q, n } = allowance(engine, state, id, at, courses, c, item, piece, pay, known);
     if (q < 1n) continue;
@@ -710,12 +700,11 @@ const keep = (engine, state, o, until, events) => covers(o.expiresAtMinute, unti
  * 已到期的旧单不撤（账簿下一次写入时自会标 expired）。hold 为真（本人此刻正在当面议价）时，还作数、还在这儿、还要这种货的旧单原号留着，不比出价与件数。
  * @param {TradeMindEngine} engine @param {object} state @param {string} id @param {number} at @param {ReadonlyArray<Course>} unmet @param {ReadonlyArray<Course>} courses
  * @param {Record<string, Record<string, {item: string}>>} known @param {number | null} expires @param {TradeEvent[]} events @param {ReadonlyArray<Lack>} [lacks] @param {boolean} [hold] @param {ReadonlySet<string> | null} [protect] 在集市时传入本轮留用货种
- * @param {Array<Record<string,string>>} [stalls] 本轮之前的扑空
  */
-export function reconcileBids(engine, state, id, at, unmet, courses, known, expires, events, lacks = [], hold = false, protect = null, stalls = []) {
+export function reconcileBids(engine, state, id, at, unmet, courses, known, expires, events, lacks = [], hold = false, protect = null) {
   const mine = ownOffers(engine, state, id, at).filter((o) => o.replyTo === null && !isMedium(engine, o.want.resource));
-  if (unmet.length === 0 && lacks.length === 0 && mine.length === 0) return;
-  const wanted = withLacks(engine, state, id, bidsFor(engine, state, id, at, unmet, courses, known, protect, stalls), lacks, courses, protect);
+  if (unmet.length === 0 && lacks.length === 0 && mine.length === 0) return [];
+  const wanted = withLacks(engine, state, id, bidsFor(engine, state, id, at, unmet, courses, known, protect), lacks, courses, protect);
   const here = whereOf(engine, state, id)?.[0] ?? null;
   /** @type {Set<string>} */
   const kept = new Set();
@@ -735,13 +724,22 @@ export function reconcileBids(engine, state, id, at, unmet, courses, known, expi
     if (b !== undefined && !kept.has(b.resource) && o.place === here && same && keep(engine, state, o, until, events)) { kept.add(b.resource); continue; }
     attempt(engine, state, events, (tx) => { cancelOffer(engine, state, { offer: o.id, by: id }, tx); });
   }
+  /** @type {string[]} */
+  const deferred = [];
   for (const b of wanted.values()) {
     if (kept.has(b.resource) || (expires !== null && expires <= at)) continue;
-    const purpose = parseAccount(engine, b.pay.account).purpose;
+    const { purpose, resource } = parseAccount(engine, b.pay.account);
+    // 易物须双方当场交割。正忙时不新开一张到下次决定前都接不了的单，
+    // 也不把为这笔求购留的货改挂现金卖单。原单仍照常续期或撤回。
+    if (!isMedium(engine, resource) && isBusy(engine, state, id)) {
+      deferred.push(resource);
+      continue;
+    }
     attempt(engine, state, events, (tx) => {
       postOffer(engine, state, { from: b.pay.account, qty: priceOf(b), wantTo: intoHand(engine, state, id, b.resource, purpose, tx), wantQty: b.q, expiresAtMinute: until }, tx);
     });
   }
+  return deferred;
 }
 
 /**

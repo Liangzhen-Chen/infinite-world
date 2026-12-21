@@ -19,7 +19,7 @@ let firstHarvest,ending;
 const asks=new Map();
 // 按原单号对账，按发单人及两个货种追踪下一次报价。续期不计新单。
 const listings=new Map(),lastPair=new Map(),drafts=new Map(),traffic=[];
-const stalled=new Map();
+const deferred=new Map();
 function marketFlow(tag,x,d){
   const [at,id,op,key]=x;
   const day=traffic[d]??={day:d+1,own:0,private:0,public:0,rows:{},posts:{},accepts:{}};
@@ -56,7 +56,7 @@ function marketFlow(tag,x,d){
   }
 }
 function printTraffic(){
-  for(const [pair,makers] of stalled)console.log('STALLED-BID',pair,JSON.stringify({
+  for(const [pair,makers] of deferred)console.log('DEFERRED-BID',pair,JSON.stringify({
     makers:makers.size,decisions:[...makers.values()].reduce((n,times)=>n+times.size,0)
   }));
   for(const row of listings.values()){
@@ -93,11 +93,11 @@ for await(const line of createInterface({input:createReadStream(process.argv[2])
   const i=line.indexOf(' ');
   if(i<0)continue;
   const tag=line.slice(0,i);
-  if(tag==='STALLED-BID'){
-    // 拒绝的候选按人、分钟、货对去重。一次决定可以放弃一批货后改用另一批。
+  if(tag==='DEFERRED-BID'){
+    // 正忙时未发出的报价按人、分钟、货对去重。下一次决定会重新核对。
     const [at,id,pay,want]=JSON.parse(line.slice(i+1)),pair=pay+'/'+want;
-    if(!stalled.has(pair))stalled.set(pair,new Map());
-    const makers=stalled.get(pair);
+    if(!deferred.has(pair))deferred.set(pair,new Map());
+    const makers=deferred.get(pair);
     if(!makers.has(id))makers.set(id,new Set());
     makers.get(id).add(at);
     continue;
