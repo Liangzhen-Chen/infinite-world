@@ -1,4 +1,4 @@
-use super::{world::*,grid::{Grid,XY},catalog::Catalog};
+use super::{world::*,grid::Grid,catalog::Catalog};
 use crate::body::{Table,ratio};
 use serde_json::{json,Value};
 use std::collections::{BTreeSet,BTreeMap};

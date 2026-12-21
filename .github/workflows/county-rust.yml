@@ -84,10 +84,13 @@ jobs:
           name: native-host
           path: engine-rs/target
       - run: chmod +x engine-rs/target/release/county
-      - run: npm ci
+      - id: deps
+        run: npm ci
       - run: npm test
-      - run: npm run test:e2e
+      - if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: npm run test:e2e
       - name: 真实宿主与浏览器
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         working-directory: engine-rs
         run: |
           node offline/transport.mjs

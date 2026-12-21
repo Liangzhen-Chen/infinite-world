@@ -25,8 +25,9 @@ async function opened(name) {
  */
 const putEntry = (v) => {
   const carried = new Set(v.self.carried.map((/** @type {any} */ a) => a.resource));
-  const hits = v.menu.filter((/** @type {any} */ m) => Object.keys(m.numbers).length === 1 && Object.keys(m.slots).length === 1
-    && Object.values(m.slots).every((/** @type {any} */ c) => c.length > 0 && c.every((/** @type {string} */ r) => carried.has(r))));
+  const hits = v.menu.filter((/** @type {any} */ m) => m.op === 'stow' && m.direction === 'put'
+    && Object.keys(m.numbers).length === 1 && m.slots.goods.length > 0
+    && m.slots.goods.every((/** @type {string} */ r) => carried.has(r)));
   return hits.length === 1 ? hits[0] : undefined;
 };
 
@@ -61,7 +62,7 @@ test('targets：不在候选之列、与编号对不上即 E-ACT-SLOT why_target
     let v = await h.V();
     const put = putEntry(v);
     assert.ok(put, '应有放下随身货物的那条');
-    const [slot] = Object.keys(put.slots);
+    const slot = 'goods';
     const [qty] = Object.keys(put.numbers);
     /** @type {string[]} */
     const cands = put.slots[slot];
@@ -92,11 +93,11 @@ test('拒收事实：放下比手里多一件即 why_not_enough，现有与要�
   try {
     const v = await h.V();
     const put = putEntry(v);
-    const [slot] = Object.keys(put.slots);
+    const slot = 'goods';
     const [qty] = Object.keys(put.numbers);
-    const acc = v.self.carried.find((/** @type {any} */ a) => v.self.carried.filter((/** @type {any} */ b) => b.resource === a.resource).length === 1);
+    const acc = v.self.carried.find((/** @type {any} */ a) => put.slots.goods.includes(a.resource) && v.self.carried.filter((/** @type {any} */ b) => b.resource === a.resource).length === 1);
     const r = await h.send({ actionId: put.actionId, stateSeq: v.stateSeq, targets: { [slot]: acc.resource }, numbers: { [qty]: Number(acc.balance) + 1 } });
-    assert.deepEqual(r, { result: 'rejected', code: 'E-ACT-PRECONDITION', facts: { reason: 'why_not_enough', have: Number(acc.balance), want: Number(acc.balance) + 1 }, stateSeq: v.stateSeq + 1 });
+    assert.deepEqual(r, { result: 'rejected', advancedMinutes: 0, code: 'E-ACT-PRECONDITION', facts: { reason: 'why_not_enough', have: Number(acc.balance), want: Number(acc.balance) + 1 }, stateSeq: v.stateSeq + 1 });
     const rejected = (await stateAt(h.base)).events.filter((/** @type {any} */ e) => e.seq === r.stateSeq && e.ok === false);
     assert.equal(rejected.length, 1);
     assert.deepEqual(Object.keys(rejected[0]).sort(), ['code', 'kind', 'ok', 'seq'], '日志里被拒的那条只记码，不记事实');
