@@ -184,7 +184,13 @@ impl Game{
                     r.status="active".into();
                 }
                 "obligation.fulfill" if r.status=="active"=>{
-                    self.fulfill(c,id,s,&r)?;
+                    let result=self.fulfill(c,id,s,&r);
+                    #[cfg(test)]
+                    if let Err(reason)=&result{
+                        let a=&self.actors[&r.issuer];
+                        eprintln!("FULFILL-REFUSAL {}",json!([self.minute,r.id,id,self.actors[id].site(),r.place,a.site(),a.away(),a.busy(),a.activity().as_ref().map(|act|&act.action),reason]));
+                    }
+                    result?;
                     self.wake(&r.issuer,self.minute+1);
                     r.status="fulfilled".into();
                 }
