@@ -103,9 +103,10 @@ fn real_county_140_days(){
         }
         broken+=losses;
         deals+=g.metrics.accept;
-        for (_,seller,buyer,res,n,cash,at_market) in &g.metrics.sales{
+        market+=g.metrics.market_deals;
+        assert!(market<=deals);
+        for (seller,buyer,res,n,cash) in &g.metrics.sales{
             let export=*cash&&towns.get(buyer).zip(towns.get(seller)).is_some_and(|(v,t)|orgs["rows"][v]["parent"]==*t);
-            if *at_market{market+=1;}
             if res==salt{
                 first_salt.get_or_insert(day);
                 salt_sales+=1;

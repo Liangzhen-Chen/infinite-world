@@ -661,10 +661,15 @@ impl Game {
                     self.apply_listing(Change(Edit::Remove{key:&o.id,pause:false}));
                     self.metrics.accept+=1;
                     #[cfg(test)]
-                    for (seller,buyer,goods,n,pay) in [(o.maker.as_str(),id,&o.give,o.qty,&o.want),(id,o.maker.as_str(),&o.want,o.want_qty,&o.give)]{
-                        if !c.items[goods].medium{
-                            let market=c.residents.get(seller).is_some_and(|r|r.market.as_ref()==Some(&site));
-                            self.metrics.sales.push((now,seller.into(),buyer.into(),goods.clone(),n,c.items[pay].medium,market));
+                    {
+                        // 以物易物有两条货物流，但只完成一笔交易。
+                        if [id,o.maker.as_str()].iter().any(|who|c.residents.get(*who).is_some_and(|r|r.market.as_ref()==Some(&site))){
+                            self.metrics.market_deals+=1;
+                        }
+                        for (seller,buyer,goods,n,pay) in [(o.maker.as_str(),id,&o.give,o.qty,&o.want),(id,o.maker.as_str(),&o.want,o.want_qty,&o.give)]{
+                            if !c.items[goods].medium{
+                                self.metrics.sales.push((seller.into(),buyer.into(),goods.clone(),n,c.items[pay].medium));
+                            }
                         }
                     }
                     if self.metrics.trace.is_some()||self.metrics.flow{eprintln!("EXCHANGE {}",json!([now,id,op,o.id,o.maker,o.give,o.qty,o.want,o.want_qty]));}
