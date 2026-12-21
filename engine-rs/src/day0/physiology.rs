@@ -136,8 +136,11 @@ impl World<'_>{
             }
             v.clamp(fixed(&def["bounds"][0]),fixed(&def["bounds"][1]))
         }).collect()).collect();
+        // 所有可达档都过线时省去每拍状态组合寻址。睡眠与压制族仍须逐次判定。
+        let awake=fixed(self.get("capacity","awakeMin"));
+        let all_awake=values.iter().all(|v|v[consciousness]>=awake);
         json!({"axes":axes,"values":values,"skills":skills,
-            "consciousness":consciousness,"awake_min":fixed(self.get("capacity","awakeMin")),
+            "consciousness":consciousness,"awake_min":awake,"all_awake":all_awake,
             "sleep_blocks":sleep_blocks,"blocking":blocking,"floor":fixed(self.get("skill","bodyFloor"))})
     }
     pub fn anatomy(&self,id:&str,p:&Value,g:&Growth,i:usize,profile:&Value,motion:&Value)->(Value,Table<i64>,Option<i64>){

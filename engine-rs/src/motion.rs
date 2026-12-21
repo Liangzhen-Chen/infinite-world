@@ -17,6 +17,7 @@ pub struct Profile {
     floor:i64,
     consciousness:usize,
     awake_min:i64,
+    all_awake:bool,
     sleep_blocks:bool,
     blocking:Vec<usize>,
 }
@@ -29,6 +30,7 @@ impl Profile {
             && (0..=scale).contains(&self.floor)
             && (0..=scale).contains(&self.awake_min)
             && self.values.iter().all(|row|self.consciousness<row.len())
+            && self.all_awake==self.values.iter().all(|v|v[self.consciousness]>=self.awake_min)
             && self.blocking.iter().all(|&i|i<b.needs.len())
             && self.skills.keys().eq(b.opening_factors.keys())
             && b.opening_factors.iter().all(|(k,&v)|v==self.factor(b,None,k,scale))
@@ -66,7 +68,7 @@ impl Actor {
         if p.sleep_blocks&&self.activity().as_ref().is_some_and(|x|matches!(x.action,crate::game::Action::Sleep)){return false;}
         let committed=self.anchor.as_ref().map(|(_,levels)|levels.as_slice());
         !p.blocking.iter().any(|&i|committed.map_or(self.body.needs[i].severity,|v|v[i])>0)
-            && p.readings(&self.body,committed)[p.consciousness]>=p.awake_min
+            && (p.all_awake||p.readings(&self.body,committed)[p.consciousness]>=p.awake_min)
     }
 
     // statusStageModifiers 读取已经写回的状态实例。两拍之间 needCourses 预判的

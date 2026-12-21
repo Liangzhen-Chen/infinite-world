@@ -10,21 +10,29 @@ fn awake_boundaries_and_suppression(){
     let mut day=Day0::load(root,Path::new("target/day0")).unwrap();
     let mut c=County::take(&mut day).unwrap();
     let mut w=World::read(root,&day.rules).unwrap();
-    let sample=crate::samples::order();
-    let id=text(&sample["seller"]);
+    // 从已知地点选无主、无需容器的真实资源，不能假定任一商人家附近都有。
     let mut g=Game::new(&c);
-    g.resident_start(&c,BTreeSet::from([id.to_owned()])).unwrap();
+    g.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+    let (worker,point)=c.residents.keys().find_map(|id|{
+        let v=g.perceive(&c,id);
+        v.known.iter().find_map(|&p|{
+            let name=c.geo.name(p);
+            c.sources.get(name)?.iter().find(|s|s.unit==name&&!s.vessel&&s.owners.is_empty()&&
+                s.qty.parse::<i128>().unwrap()>4&&c.items[&s.product].trade&&
+                c.parameters.methods.values().any(|m|m.kinds.contains(&s.kind)))?;
+            let a=&g.actors()[id];
+            c.walk(a.site(),a.pos(),name,g.minute,g.ledger().speed(&c,id,&a.body)).ok()?;
+            Some((id.clone(),name.to_owned()))
+        })
+    }).expect("known open source");
+    let id=worker.as_str();
+    let site=&point;
     let opening=&day.initial.opening;
     let name=|op:&str|c.actions.keys().find(|a|c.primitive(a).unwrap()["op"]==op).unwrap().clone();
     let walk=name("walk");
     let work=name("take");
     let a=&g.actors()[id];
     let species=a.body.species.clone();
-    // 到达同一聚落可工作的一处真实取用点。
-    let site=c.sources.iter().find(|(k,sources)|c.places[*k].town==c.places[a.site()].town&&
-        sources.iter().any(|s|s.unit.as_str()==k.as_str()&&s.owners.is_empty()&&!s.vessel&&s.qty.parse::<i128>().unwrap()>4&&
-            c.parameters.methods.values().any(|m|m.kinds.contains(&s.kind)))&&
-        c.walk(a.site(),a.pos(),k,g.minute,g.ledger().speed(&c,id,&a.body)).is_ok()).expect("open local source").0;
     let (dt,landing)=c.walk(a.site(),a.pos(),site,g.minute,g.ledger().speed(&c,id,&a.body)).unwrap();
     let end=g.minute+dt.max(1);
     g.begin(&c,id,Action::Walk{place:site.clone(),landing},end).unwrap();
@@ -74,10 +82,12 @@ fn awake_boundaries_and_suppression(){
                 }
             }
             if !allowed{
-                let peer=text(&sample["buyer"]);
-                assert!(!g.actors()[peer].able(&c));
-                g.decide(&c,peer).unwrap();
-                assert!(g.actors()[peer].activity().is_none());
+                let control=c.residents.keys().find(|k|k.as_str()!=id).unwrap();
+                let mut ai=Game::new(&c);
+                ai.resident_start(&c,BTreeSet::from([control.clone()])).unwrap();
+                assert!(!ai.actors()[id].able(&c));
+                ai.decide(&c,id).unwrap();
+                assert!(ai.actors()[id].activity().is_none());
             }
             println!("AWAKE boundary={} min={min} allowed={allowed}",min+delta);
         }
@@ -87,6 +97,12 @@ fn awake_boundaries_and_suppression(){
     let family=text(&w.table("status")[status]["family"]).to_owned();
     g.begin(&c,id,Action::Sleep,g.minute+c.parameters.tick).unwrap();
     assert!(!g.actors()[id].able(&c));
+    let asleep=g.menu(&c,opening,Some(id));
+    for (key,pick,action,dt) in &jobs{
+        assert_eq!(asleep.causes.get(*key),Some(&"E-ACT-CAPACITY"));
+        assert!(matches!(g.prepare(&c,id,c.primitive(key).unwrap(),pick),Err("E-ACT-CAPACITY")));
+        assert_eq!(g.begin(&c,id,action.clone(),g.minute+dt),Err("E-ACT-CAPACITY"));
+    }
     for (down,suppress) in [(false,true),(true,false),(false,false)]{
         let f=&mut w.dims.get_mut("_vocab").unwrap()["families"]["status_family"]["entries"][&family];
         f["incapacitating"]=Value::Bool(down);

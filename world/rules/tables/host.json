@@ -19,7 +19,6 @@
   {
    "key": "heartbeatStepMinutes",
    "value": 10,
-   "file": "engine-rs/src/scheduler.rs",
    "grade": "designed",
    "source": "卷二十七 §2.2 :190（rules.host.heartbeatStepMinutes，integer，分钟，≥1，加载失败；首值 10）",
    "basis": "首值未核（无出处，待标定），阶段 0 实测后改，定值人李白；暂定·待试玩标定"

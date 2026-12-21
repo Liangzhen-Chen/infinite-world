@@ -3,6 +3,10 @@ on:
   workflow_call:
   workflow_dispatch:
     inputs:
+      compare_release:
+        description: 仅手动在同一台机器复核迁移前后的县域日耗时
+        type: boolean
+        default: false
       capture_browser:
         description: 保留完整桌面行走截图
         type: boolean
@@ -12,6 +16,7 @@ permissions:
 
 jobs:
   county:
+    if: github.event_name != 'workflow_dispatch' || !inputs.compare_release
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -188,3 +193,108 @@ jobs:
         run: |
           chmod +x target/release/county
           node offline/${{ matrix.scenario }}.mjs
+
+  comparison:
+    if: github.event_name == 'workflow_dispatch' && inputs.compare_release
+    runs-on: ubuntu-latest
+    env:
+      BASE_SHA: b173478fa123064bfd73bfa1a322595102b2b83b
+      IF_ENGINE: rust
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BASE_SHA }}
+          path: base
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: candidate
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: 分目录核对两版提交、独立构建与输入
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir proof
+          { uname -a; lscpu; rustc -Vv; node -v; } | tee proof/machine.txt
+          for side in base candidate; do
+            sha=$(git -C "$side" rev-parse HEAD)
+            echo "$side $sha" | tee -a proof/inputs.txt
+            if [[ "$side" == base ]]; then test "$sha" = "$BASE_SHA"; else test "$sha" = "$GITHUB_SHA"; fi
+            (
+              cd "$side/engine-rs"
+              npm ci --prefix ..
+              test ! -e target
+              cargo build --locked --release
+              if [[ "$side" == base ]]; then
+                node offline/day0.mjs
+              else
+                target/release/county --day0 ../world target/day0
+              fi
+              git diff --exit-code
+              sha256sum Cargo.lock target/release/county offline/cloud.mjs target/day0/{state,manifest}.json
+              cat target/day0/manifest.json
+              echo
+            ) | tee -a proof/inputs.txt
+          done
+      - name: 同机交替三轮纯计时，另取一次剖析拆分 RPC 与引擎
+        shell: bash
+        run: |
+          set -euo pipefail
+          for run in 1 2 3 profile; do
+            for side in base candidate; do
+              log="$PWD/proof/$side-$run.log"
+              echo "$side $run $(date -u +%FT%TZ)" | tee -a proof/order.txt
+              (
+                cd "$side"
+                if [[ "$run" == profile ]]; then export COUNTY_PROFILE=1; fi
+                cd engine-rs
+                node offline/cloud.mjs --days 90
+              ) > "$log" 2>&1 || { tail -12 "$log"; exit 1; }
+              tail -2 "$log"
+            done
+          done
+          python - <<'PY' | tee proof/results.txt
+          from pathlib import Path
+          from statistics import mean
+          import json
+          inputs = set()
+          def windows(v):
+              assert len(v)==90
+              return [mean(v[i:i+30]) for i in (0,30,60)]
+          def report(label,v):
+              print(label, "means", *windows(v), "peak", max(v), "day", 1+v.index(max(v)))
+          grouped = {}
+          for side in ['base','candidate']:
+              stamps, endings, series = set(), set(), []
+              for run in [1,2,3,'profile']:
+                  lines=Path(f'proof/{side}-{run}.log').read_text().splitlines()
+                  start=next(json.loads(l) for l in lines if l.startswith('{"manifest":'))
+                  inputs.add(json.dumps([start[k] for k in ['slots','people','at','minutesPerDay','days','market']]+[start['manifest']['seed']],sort_keys=True))
+                  stamps.add(start['manifest']['stateDigest'])
+                  endings.add(json.loads(lines[-1])['digest'])
+                  days=[json.loads(l) for l in lines if l.startswith('{"phase":')]
+                  rpc=[d['seconds'] for d in days]
+                  report(f'{side}-{run} RPC',rpc)
+                  if run!='profile':
+                      series.append(rpc)
+                      continue
+                  rows=[json.loads(l[7:]) for l in lines if l.startswith('COUNTY ')]
+                  assert len(rows)==len(days) and all((r['from'],r['to'])==(d['from'],d['to']) for r,d in zip(rows,days))
+                  engine=[r['profile']['totalUs']/1e6 for r in rows]
+                  report(side+' profiled engine',engine)
+                  report(side+' profiled RPC overhead',[a-b for a,b in zip(rpc,engine)])
+              assert len(stamps)==len(endings)==1
+              grouped[side]=windows(list(map(mean,zip(*series))))
+              print(side,'3-run means',*grouped[side],'peak',max(map(max,series)))
+          print('inputs',inputs)
+          assert len(inputs)==1
+          print('change %',*[100*(n/b-1) for n,b in zip(grouped['candidate'],grouped['base'])])
+          PY
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: comparison
+          path: proof/
+          if-no-files-found: error
