@@ -467,25 +467,19 @@ impl Game {
 
     // 行情和备货只读脚下别人摆出的公开单。不必为每名旁观者试算其私人付款腿。
     fn maker_side(&self,c:&County,o:&Offer)->Result<(),Refusal>{
-        let lot=self.ledger().goods().get(&o.maker).and_then(|m|m.get(&o.from)).ok_or("why_maker_not_enough")?;
-        // 工具占用会在账本不变时变化。交割的净负重在成交前现核。
-        if !lot.loose{
-            return self.side_lot(c,&o.maker,&o.from,lot,o.qty,&o.want,o.want_qty,true);
-        }
-        let check=||self.side(c,&o.maker,&o.from,o.qty,&o.want,o.want_qty,true);
-        let slot=if let Some((slot,version,out))=o.checked.get(){
+        // 缓存只为散货建立。先验持有人版本，再查可能已经移走的批次。
+        if let Some((slot,version,out))=o.checked.get(){
             if version==self.ledger().version(slot){
                 #[cfg(test)]
-                assert_eq!(out,check(),"stale maker side {}",o.id);
+                assert_eq!(out,self.side(c,&o.maker,&o.from,o.qty,&o.want,o.want_qty,true),"stale maker side {}",o.id);
                 return out;
             }
-            slot
-        }else{
-            let Some(&i)=c.agent_names.get(&o.maker) else{return check()};
-            i
-        };
-        let result=check();
-        o.checked.set(Some((slot,self.ledger().version(slot),result)));
+        }
+        let lot=self.ledger().goods().get(&o.maker).and_then(|m|m.get(&o.from)).ok_or("why_maker_not_enough")?;
+        let result=self.side_lot(c,&o.maker,&o.from,lot,o.qty,&o.want,o.want_qty,true);
+        if let Some(&slot)=c.agent_names.get(&o.maker).filter(|_|lot.loose){
+            o.checked.set(Some((slot,self.ledger().version(slot),result)));
+        }
         result
     }
 

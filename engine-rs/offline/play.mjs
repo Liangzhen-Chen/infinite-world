@@ -139,11 +139,12 @@ try{
   const raw=c.recipes[plan.recipe].outputs[0].resource;
   const input=(r,k)=>r.inputs.flat().find(i=>i.consumed&&i.items.includes(c.items[k].item));
   const [wet,r]=Object.entries(c.recipes).find(([,r])=>input(r,raw)&&input(r,plan.draw.product));
-  const required=[raw,plan.draw.product].map(k=>[k,carried(k),input(r,k).qty]);
+  const reachable=k=>carried(k)+v.scene.goods.filter(x=>x.mine&&x.resource===k).reduce((n,l)=>n+Number(l.qty),0);
+  const required=[raw,plan.draw.product].map(k=>[k,reachable(k),input(r,k).qty]);
   const batch=find('craft');
   const wetResult=await act(batch,{recipe:batch.slots.recipe.indexOf(wet)},{batches:1});
   assert.equal(wetResult.facts.batches,1);
-  for(const [k,before,n] of required)assert.equal(carried(k),before-n);
+  for(const [k,before,n] of required)assert.equal(reachable(k),before-n);
   for(const out of r.outputs){
     const floor=v.scene.goods.filter(x=>x.mine&&x.resource===out.resource).reduce((n,l)=>n+Number(l.qty),0);
     assert.equal(carried(out.resource)+floor,out.qty*(1-wetResult.facts.failed));

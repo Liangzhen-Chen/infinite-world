@@ -353,6 +353,16 @@ impl Belief<'_>{
 }
 
 impl Game{
+    fn available_crafts<'a>(&self,c:&'a County,id:&str)->Vec<(&'a str,&'a crate::data::Recipe,i64)>{
+        let a=&self.actors()[id];
+        c.recipes.iter().filter_map(|(name,r)|{
+            let skill=a.score(c,&r.skill,self.minute).1?;
+            c.parameters.craft_minutes(c.scale,r,skill,1).ok()?;
+            r.outputs.iter().any(|o|work::yield_per_batch(&c.parameters,c.scale,r,skill,o.qty)>0)
+                .then_some((name.as_str(),r,skill))
+        }).collect()
+    }
+
     fn projected<'a>(&'a self,c:&'a County,id:&'a str)->Result<Belief<'a>,Refusal>{
         use crate::phases::Phase;
         let a=&self.actors()[id];
@@ -411,12 +421,7 @@ impl Game{
         let job_offer=v.offers.iter().any(|o|!o.mine&&!o.busy&&!o.reply&&c.products.made[o.goods.want.0]);
         if job_offer&&a.recall.market==Some(a.location())||
             (orders||open||job_offer)&&(!payer||!v.body.needs.iter().any(|n|n.severity>0&&n.severity>=n.feel.unwrap_or(0))){
-            for (name,r) in &c.recipes{
-                let Some(skill)=a.score(c,&r.skill,self.minute).1 else{continue;};
-                if c.parameters.craft_minutes(c.scale,r,skill,1).is_ok()&&r.outputs.iter().any(|o|work::yield_per_batch(&c.parameters,c.scale,r,skill,o.qty)>0){
-                    craft.push((name.as_str(),r,skill));
-                }
-            }
+            craft=self.available_crafts(c,id);
         }
         drop(skills);
         if v.lots.iter().any(|(_,l)|l.place.is_some()){
@@ -434,7 +439,8 @@ impl Game{
             let row=s.row;
             // 只有记着求购才会从堆中备料。新见求购会重建本人的投影，再核取量。
             if s.available<=0 || !orders&&c.items[&row.product].supply[&v.body.species].is_empty()&&
-                !(c.usage.home.fuels.contains_key(&row.product)&&a.recall.wants.iter().any(|&(g,_)|g==c.products.id[&row.product])){continue;}
+                !(c.usage.home.fuels.contains_key(&row.product)&&a.recall.wants.iter().any(|&(g,_)|g==c.products.id[&row.product]))
+                &&!self.has_assignment(id){continue;}
             let mut qty=match self.limit_at(c,id,row,s.available,||(v.motion,mass())){Ok(n)=>n,Err(e) if crate::ledger::precondition(e)=>continue,Err(e)=>return Err(e)};
             if row.vessel&&!a.recall.orders.is_empty(){
                 qty=qty.min(vessel::free(&v,&c.items,&a.recall,&c.products,&c.parameters,&row.product));

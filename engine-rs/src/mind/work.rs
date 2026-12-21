@@ -483,6 +483,23 @@ impl<'a> Belief<'a>{
             Some(j)=>self.trips.iter().find(|t|t.site==j.site)?.minutes,
             None=>0,
         };
+        // 先在家取够盛器。到了上游作坊才发现没有罐子，会让下一道工序断在井边。
+        if job.is_none(){
+            for group in &recipe.inputs{
+                if group.iter().any(|o|!o.consumed||o.items.iter().any(|it|hand(it,true)>=i128::from(o.qty)*i128::from(batches))){continue;}
+                for o in group{
+                    for item in &o.items{
+                        let Some(&g)=self.products.physical.get(item) else{continue};
+                        let key=self.products.name(g);
+                        if !self.products.vessel[g.0]||self.spare(key)+hand(item,true)>=i128::from(o.qty)*i128::from(batches){continue;}
+                        if let Some((k,l))=self.view.lots.iter().find(|(_,l)|l.place.is_some()&&
+                            super::vessel::holds(&self.items[&l.resource],key)>0&&self.unslowed(&l.resource,1)>0){
+                            return Some((Plan::Start(Action::Stow{direction:Direction::Pick,owner:l.owner.clone(),key:(*k).clone(),qty:1,to:None},self.minutes()),duration));
+                        }
+                    }
+                }
+            }
+        }
         let mut first=None;
         let mut pickup_minutes=0i64;
         let mut change=Vec::new();
@@ -559,6 +576,9 @@ impl<'a> Belief<'a>{
 
     // 只从已知的本聚落原料堆和工具中判断能否供货。
     fn possible_recipe(&self,r:&Recipe,skill:i64,product:Option<Good>)->bool{
+        // 没有明确收购消息时，家中的口粮不作为专程去外地找买家的依据。
+        if product.is_none()&&r.inputs.iter().filter(|group|group.iter().all(|o|o.consumed)).any(|group|
+            !group.iter().flat_map(|o|&o.items).any(|it|self.products.physical.get(it).is_some_and(|&g|self.heap(g)))){return false;}
         r.outputs.iter().any(|o|{
             let g=self.products.id[&o.resource];
             product.is_none_or(|p|p==g)&&self.expected(r,skill,g)&&self.ingredients(r,&mut vec![g])
@@ -727,4 +747,63 @@ impl<'a> Belief<'a>{
         if open&&(if broke{self.buyer()}else{self.visit()}){return self.depart(trip,&[]);}
         None
     }
+}
+
+#[cfg(test)]
+#[test]
+fn wet_chain_prepares_vessel_intermediate_and_liquid(){
+    use crate::day0::Day0;
+    use std::path::Path;
+    let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+    let c=County::take(&mut day).unwrap();
+    let mut g=Game::new(&c);
+    g.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+    let (recipe,r,intermediate,water)=c.recipes.iter().find_map(|(name,r)|{
+        let goods:Vec<_>=r.inputs.iter().flatten().filter(|o|o.consumed).flat_map(|o|o.items.iter())
+            .filter_map(|k|c.products.physical.get(k)).copied().collect();
+        let mid=goods.iter().find(|k|c.products.made[k.0]&&!c.products.vessel[k.0])?;
+        let wet=goods.iter().find(|k|c.products.vessel[k.0])?;
+        Some((name,r,c.products.name(*mid),c.products.name(*wet)))
+    }).unwrap();
+    let product=&r.outputs[0].resource;
+    let plan=|g:&Game,id:&str|{
+        let mut b=g.projected(&c,id).ok()?;
+        b.craft=g.available_crafts(&c,id);
+        g.routes(&c,id,&mut b);
+        let skill=b.craft.iter().find(|(name,_,_)|*name==recipe.as_str())?.2;
+        let (Plan::Start(action,dt),_)=b.produce(recipe,r,skill,product,None)? else{return None};
+        Some((action,dt))
+    };
+    let id=c.residents.keys().filter(|id|g.actors()[*id].able(&c)&&plan(&g,id).is_some())
+        .max_by_key(|id|g.actors()[*id].body.capacity).unwrap();
+    let initial=g.ledger().opening_totals(&c).unwrap();
+    let mut draw=false;
+    for _ in 0..20{
+        let (action,dt)=plan(&g,id).expect("known chain must have a next action");
+        println!("WET-PLAN {id} {}",serde_json::to_value(&action).unwrap());
+        let final_step=matches!(&action,Action::Craft{recipe:name,..} if name==recipe);
+        if let Action::Work{stock,point,..}=&action{
+            draw|=c.sources[point].iter().any(|row|row.stock==*stock&&row.product==water);
+        }
+        let due=g.minute+dt;
+        if final_step{
+            assert!(draw);
+            assert!(g.ledger().production().get(intermediate).copied().unwrap_or_default()>0);
+            let before=serde_json::to_value(g.ledger()).unwrap();
+            let Action::Craft{recipe,batches,skill}=&action else{unreachable!()};
+            g.begin(&c,id,Action::Craft{recipe:recipe.clone(),batches:*batches,skill:*skill},due).unwrap();
+            g.interrupt(&c,id).unwrap();
+            assert_eq!(serde_json::to_value(g.ledger()).unwrap(),before);
+        }
+        g.begin(&c,id,action,due).unwrap();
+        g.advance(&c,due,Some(id)).unwrap();
+        g.verify_invariants(&c).unwrap();
+        assert_eq!(g.ledger().opening_totals(&c).unwrap(),initial);
+        if final_step{
+            for name in [water,intermediate]{assert!(g.metrics.transformed.iter().any(|(k,n)|k==name&&*n>0));}
+            assert!(g.ledger().production().get(product).copied().unwrap_or_default()>0);
+            return;
+        }
+    }
+    panic!("cyclic preparation")
 }

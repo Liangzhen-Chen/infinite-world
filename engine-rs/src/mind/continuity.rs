@@ -821,6 +821,7 @@ fn expected_traders(c:&County,at:i64)->Vec<String>{
 
 #[test]
 fn foreign_deals_require_both_sides(){
+    use std::collections::BTreeMap;
     let (c,mut g,_)=open();
     let (open,_)=c.parameters.market.hours(g.minute,c.day);
     let close=c.parameters.market.hours(open,c.day).1.unwrap();
