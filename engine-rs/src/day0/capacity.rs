@@ -113,3 +113,40 @@ fn awake_boundaries_and_suppression(){
     g.interrupt(&c,id).unwrap();
     assert!(g.actors()[id].able(&c));
 }
+
+#[test]
+fn suppressed_need_blocks_even_a_resident_with_a_valid_plan(){
+    let root=Path::new("../world");
+    let mut day=Day0::load(root,Path::new("target/day0")).unwrap();
+    let mut c=County::take(&mut day).unwrap();
+    let mut w=World::read(root,&day.rules).unwrap();
+    let mut g=Game::new(&c);
+    g.resident_start(&c,BTreeSet::from([c.residents.keys().next().unwrap().clone()])).unwrap();
+    // 等到居民确实开始一项清醒活动。中断后以同一存档副本确认正常决策能重新开工。
+    for _ in 0..c.day {
+        g.advance(&c,g.minute+1,None).unwrap();
+        let Some(id)=c.residents.keys().find(|id|{
+            let a=&g.actors()[*id];
+            a.activity().as_ref().is_some_and(|x|x.started==g.minute&&matches!(x.action,Action::Walk{..}|Action::Work{..}|Action::Ingest{..}))
+                &&a.body.needs.iter().any(|n|n.severity>0)&&a.able(&c)
+        }).cloned() else{continue};
+        let mut ai:Game=serde_json::from_value(serde_json::to_value(&g).unwrap()).unwrap();
+        ai.restore_indexes(&c).unwrap();
+        ai.interrupt(&c,&id).unwrap();
+        let mut control:Game=serde_json::from_value(serde_json::to_value(&ai).unwrap()).unwrap();
+        control.restore_indexes(&c).unwrap();
+        control.decide(&c,&id).unwrap();
+        if control.actors()[&id].activity().is_none(){continue;}
+        let actor=&ai.actors()[&id];
+        let species=actor.body.species.clone();
+        let Some(n)=actor.body.needs.iter().find(|n|n.severity>0) else{continue};
+        let family=text(&w.table("status")[&n.status]["family"]).to_owned();
+        w.dims.get_mut("_vocab").unwrap()["families"]["status_family"]["entries"][&family]["suppressesAwake"]=json!(true);
+        c.parameters.motion.insert(species.clone(),serde_json::from_value(w.motion(&species,&w.growth())).unwrap());
+        assert_eq!(actor.incapacity(&c),Some("why_unconscious"));
+        ai.decide(&c,&id).unwrap();
+        assert!(ai.actors()[&id].activity().is_none());
+        return;
+    }
+    panic!("no active resident with a positive committed need");
+}

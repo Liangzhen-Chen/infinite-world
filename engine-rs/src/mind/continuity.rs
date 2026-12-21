@@ -24,7 +24,7 @@ impl Game{
             if available.is_empty(){continue;}
             for (b,peer) in &c.residents{
                 if a==b||peer.place!=resident.place||g.actors()[b].busy()||
-                    !resident.body.household.iter().any(|h|peer.body.household.contains(h)){continue;}
+                    !first.shares_household(&g.actors()[b]){continue;}
                 if cash{
                     if coin(a)==coin(b)&&g.actors()[b].alarm_time().is_none_or(|t|t>c.at+c.parameters.stow_minutes){
                         return [a.clone(),b.clone(),coin(a).unwrap(),available[0].clone()];
@@ -257,7 +257,7 @@ fn household_basis_survives_first_post_and_renewal(){
         let (key,_)=b.view.lots.iter().find(|(_,l)|l.place.is_none()&&l.loose&&c.items[&l.resource].medium)?;
         let good=b.memories.iter().find(|m|c.items[&m.resource].trade&&!c.items[&m.resource].medium)?;
         (game.actors()[id].body.household.len()>0&&game.occupants()[game.actors()[id].site()].iter().any(|other|
-            other!=id&&game.actors()[other].body.household.iter().any(|h|game.actors()[id].body.household.contains(h))))
+            other!=id&&game.actors()[other].shares_household(&game.actors()[id])))
             .then(||(id.clone(),(*key).clone(),good.resource.clone()))
     }).expect("同户有本人用钱求购的真实样本");
     let basis=|g:&Game|{
@@ -267,7 +267,7 @@ fn household_basis_survives_first_post_and_renewal(){
         for (_,l) in &b.view.lots{stock.push((c.products.id[&l.resource],l.qty));}
         for other in &g.occupants()[b.view.site]{
             let peer=&g.actors()[other];
-            if other==&id||!peer.body.household.iter().any(|h|b.view.body.household.contains(h)){continue;}
+            if other==&id||!peer.shares_household(&g.actors()[&id]){continue;}
             let body=peer.body_at(&c,g.minute);
             for (i,n) in b.view.body.needs.iter().enumerate(){
                 if let Some(m)=body.needs.iter().find(|m|m.id==n.id&&n.reserve>0){

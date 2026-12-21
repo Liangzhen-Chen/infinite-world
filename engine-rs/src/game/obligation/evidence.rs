@@ -29,6 +29,7 @@ impl Income{
 // 不给居民安排动作，也不把仅仅走到供给点当成已喝水。
 #[derive(Default)]
 struct ReturnTrip{
+    segments:usize,
     intake_due:Option<i64>,
     drank:Option<i64>,
     returned:Option<i64>,
@@ -44,6 +45,11 @@ impl ReturnTrip{
             self.drank=Some(now);
         }
         let Some(act)=a.activity().as_ref().filter(|act|act.started==now) else{return};
+        if matches!(act.action,Action::Walk{..}){
+            self.segments+=1;
+            // 采满后返场，允许途中与等候时各往返一次补给点，另留一次改道。
+            assert!(self.segments<=6,"{} {worker} {} segments after collection at {now}",r.id,self.segments);
+        }
         match &act.action{
             Action::Ingest{from:Source::Field(..),resource,..} if a.site()!=&r.place&&c.products.needs_vessel(resource)=>{
                 self.intake_due=Some(act.due);
@@ -145,9 +151,7 @@ fn actual_recalled_sources_and_completed_deliveries(){
         issuers.insert(&r.issuer);
         *places.entry(&r.place).or_insert(0)+=1;
         let Some(id)=r.counterparty.as_deref() else{continue};
-        let maker=&c.residents[&r.issuer];
-        let worker=&c.residents[id];
-        let same=maker.body.household.iter().any(|h|worker.body.household.contains(h));
+        let same=g.actors()[&r.issuer].shares_household(&g.actors()[id]);
         let key=format!("{}/{}/{}",if same{"same"}else{"outside"},kind[&r.issuer],kind[id]);
         groups.entry(key).or_default().record(r,id);
         assert!(!same,"resident accepted own household contract {}",r.id);

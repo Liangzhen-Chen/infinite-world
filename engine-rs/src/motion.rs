@@ -60,15 +60,28 @@ pub struct Motion {
     pub stride:i64,
 }
 
+use crate::game::Action;
+pub(crate) enum Phase<'a>{Menu(&'a str),Start(&'a Action),Running(&'a Action)}
+impl Phase<'_>{
+    pub(crate) fn needs_awake(self)->bool{
+        !matches!(self,Self::Menu("time"|"await")|Self::Start(Action::Wait|Action::Await)|
+            Self::Running(Action::Wait|Action::Await|Action::Sleep))
+    }
+}
+
 impl Actor {
     // 活动开工、交付和决策共用。睡眠状态随活动进入和退出，不在存档维护第二个标志。
     pub(crate) fn able(&self,c:&County)->bool{
-        if self.lost{return false;}
+        self.incapacity(c).is_none()
+    }
+    pub(crate) fn incapacity(&self,c:&County)->Option<&'static str>{
+        if self.lost{return Some("why_unconscious");}
         let p=&c.parameters.motion[&self.body.species];
-        if p.sleep_blocks&&self.activity().as_ref().is_some_and(|x|matches!(x.action,crate::game::Action::Sleep)){return false;}
+        if p.sleep_blocks&&self.activity().as_ref().is_some_and(|x|matches!(x.action,Action::Sleep)){return Some("why_asleep");}
         let committed=self.anchor.as_ref().map(|(_,levels)|levels.as_slice());
-        !p.blocking.iter().any(|&i|committed.map_or(self.body.needs[i].severity,|v|v[i])>0)
-            && (p.all_awake||p.readings(&self.body,committed)[p.consciousness]>=p.awake_min)
+        let able=!p.blocking.iter().any(|&i|committed.map_or(self.body.needs[i].severity,|v|v[i])>0)
+            && (p.all_awake||p.readings(&self.body,committed)[p.consciousness]>=p.awake_min);
+        (!able).then_some("why_unconscious")
     }
 
     // statusStageModifiers 读取已经写回的状态实例。两拍之间 needCourses 预判的

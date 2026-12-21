@@ -65,6 +65,18 @@ jobs:
       - run: chmod +x target/release/county
       - name: 原生单测与县域 45、90、140 日体检
         run: cargo test --release --locked -- --show-output
+      - name: 手动复核失能拦截的反证
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          set -eu
+          cargo test --release --locked suppressed_need_blocks_even_a_resident_with_a_valid_plan
+          sed -i '/if !self.actors()\[id\].able(c){/,/^        }/d' src/mind.rs
+          if cargo test --release --locked suppressed_need_blocks_even_a_resident_with_a_valid_plan > target/negative.log 2>&1; then
+            cat target/negative.log
+            exit 1
+          fi
+          grep 'suppressed_need_blocks_even_a_resident_with_a_valid_plan .* FAILED' target/negative.log
+          git restore src/mind.rs
       - name: 逐分钟与整日推进、存读一致性
         if: ${{ !cancelled() }}
         run: |
@@ -198,7 +210,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.compare_release
     runs-on: ubuntu-latest
     env:
-      BASE_SHA: b173478fa123064bfd73bfa1a322595102b2b83b
+      BASE_SHA: c5c82f110162d895c50aba402c55b3eee83d24f8
       IF_ENGINE: rust
     steps:
       - uses: actions/checkout@v4
@@ -227,11 +239,7 @@ jobs:
               npm ci --prefix ..
               test ! -e target
               cargo build --locked --release
-              if [[ "$side" == base ]]; then
-                node offline/day0.mjs
-              else
-                target/release/county --day0 ../world target/day0
-              fi
+              target/release/county --day0 ../world target/day0
               git diff --exit-code
               sha256sum Cargo.lock target/release/county offline/cloud.mjs target/day0/{state,manifest}.json
               cat target/day0/manifest.json

@@ -691,6 +691,12 @@
   "label": "正忙",
   "hint": "手头的事还没做完，先等它结束。"
  },
+ "why_asleep": {
+  "label": "正在睡觉，等睡醒后再做。"
+ },
+ "why_unconscious": {
+  "label": "眼下昏迷或精力不支，等恢复清醒后再做。"
+ },
  "E-ACT-CAPACITY": {
   "label": "行动能力不足",
   "hint": "现在的身体状况做不了这件事。"

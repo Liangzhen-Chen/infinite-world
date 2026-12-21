@@ -98,7 +98,7 @@ impl Game{
                 let mut s=Selection::default();
                 s.targets.insert("id".into(),r.id.clone());
                 s.lot=Some((id.to_owned(),(*key).clone()));
-                return Some(Step::Submit(s,retry));
+                return b.affords(retry-v.minute).then_some(Step::Submit(s,retry));
             }
             let point=d.source.as_deref()?;
             if !v.here.iter().any(|x|x.point==point){
