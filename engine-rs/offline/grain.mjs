@@ -94,6 +94,9 @@ const watched={...e,advance:(...args)=>advance(watched,...args),agenda:{...e.age
       if(!o.cannot)facts.add('deliverable/'+o.want.resource);
     }
   }
+  // 交割会把剩余授权归零。决定前按未结约的差额留证，不把销约当成采收。
+  const commission=state.obligations?.rows.find(r=>r.status==='active'&&r.counterparty===id&&r.deliver.source);
+  if(commission)js.progress(at,commission);
   let result;
   try{result=e.agenda.decide(state,id,at);}
   catch(error){
@@ -146,7 +149,7 @@ for(let day=1;day<=140;day++){
     console.log('BRANCH',encode({rustCount,jsCount,same:matched.length,before:matched.filter(at=>!first||at<first.at).length,first}));
     rs.clear();
   }
-  const transfers=[];
+  const transfers=[],instances=[];
   assert.ok(out.ok,out.code);
   for(const {verb,payload:p} of tap()){
     if(verb===primitive&&p.legs?.length===2){
@@ -156,7 +159,7 @@ for(let day=1;day<=140;day++){
         const to=parseAccount(e,p.legs.find(l=>l.account&&Number(l.delta)>0).account);
         assert.equal(from.key,to.key);
         if(kinds[from.holder]&&kinds[to.holder]&&from.holder!==to.holder)
-          js.piece([day,from.holder,to.holder,from.key,from.resource]);
+          instances.push([day,from.holder,to.holder,from.key,from.resource]);
       }
     }
     if(verb===take.reason&&kinds[p.refs?.holder]){
@@ -198,6 +201,10 @@ for(let day=1;day<=140;day++){
   for(const r of tradeRecords(e,s)){
     if(r.seq<seq)continue;
     assert.equal(r.seq,seq++);
+    for(const l of r.legs){
+      const i=instances.findIndex(([,from,to,,good])=>l.giver===from&&l.resource===good&&r.parties.includes(to));
+      if(i>=0)js.piece(instances.splice(i,1)[0]);
+    }
     const exchange=r.legs.every(l=>!c.items[l.resource]?.medium);
     const key=r.legs.map(l=>l.resource).sort().join('/');
     products.set(key,(products.get(key)??0)+1);
@@ -222,6 +229,7 @@ for(let day=1;day<=140;day++){
     }
   }
   assert.equal(transfers.length,0);
+  assert.deepEqual(instances,[]);
   assert.deepEqual(conservationCheck(e,s),[]);
   if(day<=45)for(const id of residents){
     if(dead(g,id))continue;

@@ -423,7 +423,7 @@
   "label": "时间"
  },
  "menu_work": {
-  "label": "劳作"
+  "label": "劳作与约定"
  },
  "menu_consume": {
   "label": "吃喝"
@@ -6413,9 +6413,6 @@
  },
  "tf_offer_mine_listing": {
   "label": "自己摆着的单"
- },
- "menu_agreement": {
-  "label": "约定"
  },
  "menu_trade": {
   "label": "买卖"

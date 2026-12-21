@@ -20,7 +20,6 @@
    "menu_chargen": {"order": 0, "basis": "卷九 §2.1 menu_group 各卷可加；卷四 §4.12.2 建档菜单（chargenOptions 供菜单生成）、卷二十九 §4.7 创建菜单；S1-3a 选来历用"},
    "menu_time": {"order": 1, "basis": "卷九 §2.1 menu_group 各卷可加；卷二 :1024–:1028 等待/推进走 menu；S1-3a 等待用"},
    "menu_consume": {"order": 3, "basis": "卷九 §2.1 menu_group 各卷可加；吃喝放这一组，排在日常活计之后（李白 11-30 裁定 D3，design_spec）"},
-   "menu_agreement": {"order": 5, "basis": "卷九 §2.1 菜单分组，总纲 §2.5 与 §6.1 的通用约定。"},
    "menu_trade": {"order": 4, "basis": "买卖（挂单、应单、撤单）放这一组，排在吃喝之后（PLAY1 买卖入口，李白 12-02 批，design_spec）"},
    "menu_work": {"order": 2, "basis": "卷九 §2.1 menu_group 各卷可加；取用（take）一类要花工时的日常活计放这一组，排在等待之后（ALIVE-1 PR-A，李白 11-30 批准）"}
   }, "prefix": "menu_"},

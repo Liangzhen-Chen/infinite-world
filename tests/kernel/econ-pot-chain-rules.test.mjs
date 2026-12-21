@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runTransaction } from '../../server-plugin/kernel/transaction.mjs';
 import { clockMinute } from '../../server-plugin/kernel/scheduler.mjs';
-import { openAccount, post, physicalItemOf } from '../../server-plugin/rules/economy/ledger.mjs';
+import { openAccount, post, physicalItemOf, parseAccount } from '../../server-plugin/rules/economy/ledger.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { acceptOffer, cancelOffer, postOffer } from '../../server-plugin/rules/economy/offers.mjs';
 import { marketOf, meetAtHome, ownedCount } from '../../server-plugin/rules/economy/surplus.mjs';
@@ -14,7 +14,9 @@ import { demandAt, lacksOf, reconcileBids } from '../../server-plugin/rules/econ
 import { ordersSeen, pickDirection, supplyStep, workStep } from '../../server-plugin/rules/act/work-mind.mjs';
 import { decide } from '../../server-plugin/rules/act/mind.mjs';
 import { wearOnce } from '../../server-plugin/rules/item/wear.mjs';
-import { atHand } from '../../server-plugin/rules/place/reach.mjs';
+import { craftCost } from '../../server-plugin/rules/item/craft.mjs';
+import { advanceCeiling } from '../../server-plugin/rules/place/resource-field.mjs';
+import { atOwnHome, atHand } from '../../server-plugin/rules/place/reach.mjs';
 import { needCourses } from '../../server-plugin/rules/status/need.mjs';
 import { unslowedPieces } from '../../server-plugin/rules/travel/trip.mjs';
 import { walkMinutes } from '../../server-plugin/rules/travel/walk.mjs';
@@ -115,6 +117,47 @@ test('原料堆有限：挖一件扣一件、挖空即拒、没料烧不成；�
   assert.deepEqual(conservationCheck(g.engine, g.state), []);
 });
 
+// 在家有现货时先取。让同一个人真实走到本聚落驻地，再测没有现货时的生产选择。
+// 三例传入的都是确定的需求件数，未挂带期限的要约。步行只改变眼前可取的货。
+function leaveFinishedStock(g, actor, orders) {
+  const { engine:e, state:s } = g;
+  const town = townOf(g,actor);
+  const seat = String(dim(e,s,'org',town,'seat').value);
+  const pots = () => atHand(e,s,actor).filter((a) => parseAccount(e,a).resource === POTS);
+  const skill = () => Number(skillValue(e,s,actor,POT_RECIPE.skill).value);
+  const initial = skill();
+  const hand = () => [CLAY,WOOD].map((x) => total(g,actor,x.product));
+  const before = hand();
+  idle(g,actor);
+  assert.ok(atOwnHome(e,s,actor));
+  const pick = supplyStep(e,s,actor,orders)?.[0];
+  assert.equal(pick?.op,'stow');
+  assert.equal(pick.direction,pickDirection(e));
+  assert.ok(pots().includes(pick.account));
+  assert.equal(pick.qty,1);
+  assert.notEqual(seat,WORKSHOP);
+  assert.equal(governorOf(e,s,seat).org,town);
+  const start = now(g), travel = walkMinutes(e,s,actor,seat);
+  walk(g,actor,seat);
+  assert.equal(now(g)-start,travel);
+  idle(g,actor);
+  assert.equal(atOwnHome(e,s,actor),false);
+  assert.deepEqual(pots(),[]);
+  assert.deepEqual(hand(),before);
+  assert.equal(skill(),initial);
+  const mass = Number(dim(e,null,'item',physicalItemOf(e,POTS),'massKg').value);
+  const room = unslowedPieces(e,s,actor,mass,1);
+  assert.equal(room,1);
+  const workshop = walkMinutes(e,s,actor,WORKSHOP);
+  assert.ok(workshop > 0);
+  const clay = seat === CLAY.unit ? 0 : walkMinutes(e,s,actor,CLAY.unit);
+  assert.ok(clay >= 0);
+  const cost = craftCost(e,'recipe_fire_clay_pot',initial,1).minutes;
+  const limit = advanceCeiling(e,'craft');
+  assert.ok(cost <= limit);
+  console.log('SUPPLY-SETUP',JSON.stringify({actor,seat,orders,stock:pick.account,travel,workshop,clay,room,before,initial,cost,limit}));
+}
+
 test('备货受负重约束：料已齐、人还走得动，但再背一只成品步速就变慢，不接着做', async () => {
   const { g, residents } = await openWorld(root('load-'));
   const potter = potterOf(g, residents);
@@ -123,6 +166,7 @@ test('备货受负重约束：料已齐、人还走得动，但再背一只成�
   assert.notEqual(supplyStep(g.engine, g.state, potter, orders), null, '前提：空手时有下一步');
   give(CLAY, 4);
   give(WOOD, 1);
+  leaveFinishedStock(g, potter, orders);
   assert.equal(supplyStep(g.engine, g.state, potter, orders)[0].op, 'walk', '料齐、背得动：去作坊');
   // 一公斤一公斤地加，加到再背一只 0.6 kg 的罐步速就变慢为止（此时人还走得动）。
   let added = 0;
@@ -139,6 +183,9 @@ test('只认本人常住聚落的原料堆：村里人有手艺也不跨聚落�
   const { g, residents } = await openWorld(root('town-'));
   const villager = residents.find((r) => townOf(g, r) !== 'org_town_bs' && g.state.activities?.[r]?.due === undefined);
   tx(g, (t) => recordPractice(g.engine, g.state, villager, 'skill_craft_pottery', 600, t));
+  leaveFinishedStock(g, villager, { [POTS]: '2' });
+  assert.notEqual(townOf(g,villager),governorOf(g.engine,g.state,CLAY.unit).org);
+  assert.ok(goodPots(Number(skillValue(g.engine,g.state,villager,POT_RECIPE.skill).value)) >= 1);
   assert.equal(supplyStep(g.engine, g.state, villager, { [POTS]: '2' }), null);
 });
 
@@ -283,6 +330,7 @@ test('线 9：没到门槛也能试做，但一批期望良品不足一件的不
   const villager = residents.find((r) => townOf(g, r) === 'org_town_bs' && g.state.skills?.[r]?.skill_craft_pottery === undefined && g.state.activities?.[r]?.due === undefined);
   assert.ok(villager !== undefined, '前提：镇上有个不会烧陶、手上没事的人');
   const read = () => Number(skillValue(g.engine, g.state, villager, POT_RECIPE.skill).value);
+  leaveFinishedStock(g, villager, { [POTS]: '2' });
   assert.equal(goodPots(read()), 0, `前提：读数 ${read()} 一批期望不足一件`);
   assert.equal(supplyStep(g.engine, g.state, villager, { [POTS]: '2' }), null, '不试');
   tx(g, (t) => recordPractice(g.engine, g.state, villager, POT_RECIPE.skill, POT_RECIPE.skillMin / 2, t));

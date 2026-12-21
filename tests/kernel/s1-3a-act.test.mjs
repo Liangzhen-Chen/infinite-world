@@ -371,7 +371,7 @@ function avatarMenu(raw, g) {
     }
     return { act, slots };
   })
-    .filter(({ act, slots }) => Object.entries(slots).every(([n, c]) => !rows[act].slots[n].required || c.length > 0))
+    .filter(({ act, slots }) => Object.entries(slots).every(([n, c]) => !(rows[act].slots[n] ?? rows[act].optionalSlots[n]).required || c.length > 0))
     .sort((a, b) => groups[rows[a.act].menu.group].order - groups[rows[b.act].menu.group].order || rows[a.act].menu.order - rows[b.act].menu.order || (a.act < b.act ? -1 : 1));
 }
 /**

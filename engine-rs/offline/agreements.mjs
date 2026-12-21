@@ -5,6 +5,10 @@ export function evidence(kinds) {
     if (!journeys.has(actor)) journeys.set(actor, []);
     journeys.get(actor).push([minute, op, place]);
   };
+  const progress = (at,r) => {
+    const n=r.deliver.qty-r.remaining;
+    if(n>(draws.get(r.id)?.[1]??0))draws.set(r.id,[at,n,r.remaining]);
+  };
   const agreement = (r) => rows.set(r.id, r);
   const piece = ([at, from, to, instance, product, wear]) => {
     const p = pieces.get(product) ?? { trades: 0, example: [at, from, to, instance, wear] };
@@ -37,20 +41,26 @@ export function evidence(kinds) {
     const complete = [];
     for (const r of paid) {
       const at = r.deadlineMinute - r.duration;
-      const path = (journeys.get(r.counterparty) ?? []).filter(([m]) => m >= at && m < r.deadlineMinute);
+      const path = (journeys.get(r.counterparty) ?? []).filter(([m]) => m >= at && m < r.closedAtMinute);
       const gather = path.findIndex(([,op,p]) => op === 'take' && p === r.deliver.source);
-      if (gather > 0 && path.slice(0, gather).some(([,op,p]) => op === 'walk' && p === r.deliver.source) &&
+      if (draws.get(r.id)?.[1] === r.deliver.qty && gather > 0 && path.slice(0, gather).some(([,op,p]) => op === 'walk' && p === r.deliver.source) &&
           path.slice(gather + 1).some(([,op,p]) => op === 'walk' && p === r.place)) {
         complete.push({r, path, draw: draws.get(r.id)});
       }
     }
     const byKind = (list) => Object.fromEntries([...Map.groupBy(list, ({r}) => kinds[r.counterparty])].map(([k, a]) =>
       [k, {count:a.length, people:new Set(a.map(({r}) => r.counterparty)).size}]));
+    const routes = Map.groupBy(complete, ({r}) => [kinds[r.issuer],kinds[r.counterparty],r.deliver.resource,r.reward.resource].join('/'));
+    const breakdown = Object.fromEntries([...routes].map(([k,a]) => [k,{
+      count:a.length, people:new Set(a.map(({r}) => r.counterparty)).size,
+      harvest:a.reduce((q,{r}) => q+r.deliver.qty,0), reward:a.reduce((q,{r}) => q+r.reward.qty,0),
+      example:a[0],
+    }]));
     console.log('AGREEMENTS',engine,JSON.stringify({post:entries.length, accept:entries.filter(r=>r.counterparty).length,
       fulfilled:paid.length, breached:count('breached'), cancelled:count('cancelled'), active:count('active'), open:count('open'),
       locked:entries.filter(r=>r.reward.account).length, refunded:entries.filter(r=>r.reward.account&&['cancelled','breached'].includes(r.status)).length,
       visits:journeys.size, paid:byKind(paid.map(r=>({r}))), complete:byKind(complete),
-      examples:complete.slice(0,3), sample:entries.slice(0,2), pieces:Object.fromEntries(pieces)}));
+      breakdown, pieces:Object.fromEntries(pieces)}));
   };
-  return { step, agreement, piece, line, summarize };
+  return { step, progress, agreement, piece, line, summarize };
 }

@@ -3,6 +3,7 @@ use super::*;
 pub(super) enum Step{
     Commit(&'static str,Selection),
     Go(Action,i64),
+    Meet(i64),
     Work(Action,i64,String),
 }
 
@@ -40,7 +41,12 @@ impl Game{
             let dt=ceiling(i128::from(draw.asked)*i128::from(c.items[&d.resource].mass),rate);
             return (v.minute+dt<r.deadline_minute?).then(||Step::Work(draw.into(),dt,r.id.clone()));
         }
-        if b.recall.job.is_some()||self.known_agreements(id).any(|r|r.issuer==id){return None;}
+        if let Some(r)=self.known_agreements(id).find(|r|r.issuer==id){
+            let due=r.deadline_minute.unwrap_or(r.expires_at_minute);
+            let dt=b.next_need().unwrap_or(due-v.minute).min(due-v.minute);
+            return (v.site==r.place&&dt>0&&b.affords(dt)).then(||Step::Meet(v.minute+dt));
+        }
+        if b.recall.job.is_some(){return None;}
         if b.recall.market!=Some(b.location)&&v.body.needs.iter().enumerate().any(|(i,n)|
             n.severity>0&&n.severity>=n.feel.unwrap_or(0)&&b.relief(i,n,b.left(n)).is_some()){return None;}
         for r in self.known_agreements(id).filter(|r|r.status=="open"){

@@ -208,11 +208,13 @@ export function decide(engine, state, id, at) {
   /** @type {import('../economy/trade-mind.mjs').TradeEvent[]} 前几轮买成的事务发出的事件 */
   const bank = [];
   const offers = perceive(engine, state, id, at)?.offers.length ?? 0;
-  for (let round = 0; round <= offers; round += 1) {
+  // 买成、承约与交付都会要求同刻重看一遍。每次必须消耗一张可见单或一份当事人条款。
+  const terms = obligationsKnown(engine, state, id, at).length;
+  for (let round = 0; round <= offers + terms; round += 1) {
     const out = decideOnce(engine, state, id, at, bank);
     if (out !== null) return [...bank, ...out];
   }
-  throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${id} kept buying past the ${offers} offer(s) standing before them`);
+  throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${id} kept trading past ${offers} offers and ${terms} agreements`);
 }
 
 /**
@@ -248,6 +250,16 @@ function decideOnce(engine, state, id, at, bank) {
   // 先履行已承诺的交付，避免回程货物被卖掉或归户。
   const agreements = obligationsKnown(engine, state, id, at);
   const active = agreements.find((r) => r.counterparty === id);
+  // 向人约好当面收货，留在交割处到下次身体提醒或期限。危险临近仍先自救。
+  const awaitDelivery = (/** @type {number} */ until) => {
+    const wake = Math.min(until, nextWake(engine, state, id, at, courses) ?? until);
+    if (wake <= at || !affordsDelay(engine, state, courses, wake - at)) return false;
+    remember(engine, state, id, stored, { known, goal: null, wake, job: jobOf(readPath(state, P.minds_job(id))) });
+    return true;
+  };
+  const receiving = agreements.find((r) => r.issuer === id);
+  if (!active && receiving && placeOf(engine, state, id) === receiving.place &&
+      awaitDelivery(receiving.deadlineMinute ?? receiving.expiresAtMinute)) return events;
   if (active) {
     const next = promisedStep(engine, state, id, at, active, courses, events);
     if (next?.length) {
@@ -351,6 +363,7 @@ function decideOnce(engine, state, id, at, bank) {
     const business = deliveryChoice(engine, state, id, at, courses, agreements, market);
     if (business && agree(engine, state, business, events)) {
       if (business.op === 'obligation.accept') { bank.push(...events); return null; }
+      if (awaitDelivery(at + Number(business.minutes))) return events;
     }
   }
   const homing = atOwnHome(engine, state, id) ? homeStows(engine, state, id, at, job) : [];
@@ -768,7 +781,11 @@ function pieceMass(engine, state, resource) {
  */
 function affordsTrip(engine, state, id, courses, place, saving) {
   const minutes = possible(() => walkMinutes(engine, state, id, place));
-  if (minutes === null) return false;
+  return minutes !== null && affordsDelay(engine, state, courses, minutes, saving);
+}
+
+/** @param {MindEngine} engine @param {object} state @param {ReadonlyArray<Course>} courses @param {number} minutes @param {ReadonlySet<string>} [saving] */
+function affordsDelay(engine, state, courses, minutes, saving) {
   return courses.every((c) => {
     const lethal = c.row.lethal8;
     if (lethal === null || saving?.has(c.row.id)) return true;

@@ -568,6 +568,10 @@ impl Game{
                     agreements::Step::Work(action,time,key)=>{
                         if self.begin_commission(c,id,action,self.minute+time,&key).is_ok(){return Ok(());}
                     }
+                    agreements::Step::Meet(until)=>{
+                        self.wake(id,until);
+                        return Ok(());
+                    }
                     agreements::Step::Go(action,time)=>{
                         if self.begin(c,id,action,self.minute+time).is_ok(){return Ok(());}
                     }

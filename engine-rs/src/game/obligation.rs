@@ -181,6 +181,7 @@ impl Game{
                 }
                 "obligation.fulfill" if r.status=="active"=>{
                     self.fulfill(c,id,s,&r)?;
+                    self.wake(&r.issuer,self.minute+1);
                     r.status="fulfilled".into();
                 }
                 "obligation.cancel" if r.status=="open"&&r.issuer==id=>{self.refund(c,&r)?;r.status="cancelled".into();}

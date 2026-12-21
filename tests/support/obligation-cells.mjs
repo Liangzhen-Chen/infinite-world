@@ -1,10 +1,26 @@
 import assert from 'node:assert/strict';
 import { die } from '../../server-plugin/rules/body/death.mjs';
-import { isSpendable } from '../../server-plugin/rules/economy/ledger.mjs';
+import { isSpendable, isMedium, isLoose } from '../../server-plugin/rules/economy/ledger.mjs';
 import { commission } from '../../server-plugin/rules/economy/obligations.mjs';
-import { carried, cell, card, conserved, foreignPlace, fork, moveTo, ok, play, roundTrip, snap, total, tx, whole } from './consol6-matrix.mjs';
+import { addPartner, once, rebase, carried, cell, card, conserved, foreignPlace, fork, moveTo, ok, play, roundTrip, snap, total, tx, whole } from './consol6-matrix.mjs';
 
-export function obligationCells(pair, purse, wares) {
+export function obligationCells(home) {
+  const pair = once(async () => {
+    const g = fork(await home());
+    return rebase(g, { partner: addPartner(g) });
+  });
+  const purse = (g) => {
+    const cash = carried(g).find((a) => isMedium(g.engine,a.resource) && isLoose(g.engine,a.account) && a.balance >= 6);
+    assert.ok(cash);
+    return cash;
+  };
+  const wares = (g,who) => {
+    const goods = card(g,'act_offer_post',who)?.slots.goods ?? [];
+    const lot = carried(g,who).find((a) => !isMedium(g.engine,a.resource) && isLoose(g.engine,a.account)
+      && goods.includes(a.resource) && a.balance >= 2 && total(g,a.resource,who) === a.balance);
+    assert.ok(lot);
+    return lot;
+  };
   const start = async () => fork(await pair());
   const rows = (g) => g.state.obligations?.rows ?? [];
   const row = (g) => rows(g).find((r) => r.issuer === g.who);

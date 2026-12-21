@@ -4,9 +4,8 @@ import { chromium } from 'playwright-core';
 import { readFileSync } from 'node:fs';
 import { startHost, view } from '../support/wire-host.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
-import { addPartner, carried, conserved, edges, ok, play, total } from '../support/consol6-matrix.mjs';
-import { holdingsOf } from '../../server-plugin/rules/social/holdings.mjs';
-import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
+import { addPartner, carried, conserved, edges, instancePrefix, moveTo, ok, play, spot, total, tx, wornKind } from '../support/consol6-matrix.mjs';
+import { mutateObligation } from '../../server-plugin/rules/economy/obligations.mjs';
 import { isLoose, isMedium, isSpendable } from '../../server-plugin/rules/economy/ledger.mjs';
 
 test('真实网页以开局实物锁款撤约，接约交割，再出售脱下的原件', async (t) => {
@@ -52,30 +51,41 @@ test('真实网页以开局实物锁款撤约，接约交割，再出售脱下�
   assert.equal(money(), before - 1);
   await submit('act_obligation_cancel');
   assert.equal(money(), before);
-  // 网页用默认行动者。对手在另一席立约，回到网页之前归还该席位。
-  const partner = addPartner(g);
-  const seat = String(ruleValue(g.engine.docData, 'control', 'seatKind'));
-  const edge = holdingsOf(g.engine, g.state, partner, seat).find((h) => h.subject === partner);
-  assert.ok(edge);
-  ok(play(g, 'act_obligation_post', {targets,numbers}, partner));
-  ok(g.submitProposal({ effects: [{ op:'holding.close', holding:edge.id }] }));
+  // 网页只有一个玩家。让当地居民用自己的钱立约，交割后再由第二位玩家应单。
+  const funds = (id) => carried(g,id).find((l) => l.resource === coin && isSpendable(g.engine,l.purpose) && l.balance >= numbers.reward);
+  const here = spot(g);
+  const located = Object.keys(g.state.minds).filter((id) => funds(id) && spot(g,id) !== 'null');
+  const issuer = located.find((id) => spot(g,id) === here) ?? located[0];
+  assert.ok(issuer);
+  if (spot(g,issuer) !== here) moveTo(g,issuer,here);
+  const paid = total(g,coin,issuer);
+  ok(tx(g,(t) => { mutateObligation(g.engine,g.state,{op:'obligation.post',actor:issuer,want:good,goods:funds(issuer).account,...numbers},t); }));
+  t.diagnostic(JSON.stringify({issuer,here,good,coin,paid}));
   assert.equal((await view(base)).json.self.subject, who);
   const initial = total(g, good);
   await page.reload();
   await submit('act_obligation_accept');
   await submit('act_obligation_fulfill', {goods:good});
   assert.equal(money(), before + 1);
+  assert.equal(total(g,coin,issuer), paid - 1);
   assert.equal(total(g, good), initial - 2);
-  const held = (await view(base)).json.menu.find((a) => a.act === 'act_stow_doff').slots.goods[0];
+  const pieces = carried(g).filter((a) => a.key.startsWith(instancePrefix(g)));
+  const containers = new Set(pieces.flatMap((a) => edges(g,a.account).map(([owner]) => owner)));
+  const garment = pieces.find((a) => edges(g,a.account).some(([,kind]) => kind === wornKind(g))
+    && !containers.has(a.key.slice(instancePrefix(g).length)));
+  assert.ok(garment);
+  const held = garment.resource;
   await submit('act_stow_doff', {goods:held});
   await submit('act_offer_post', {goods:held,want:coin}, {qty:1,wantQty:1,minutes:30});
   const offer = g.state.tradeOffers.offers.find((o) => o.maker === who);
   const item = carried(g).find((l) => l.account === offer.give.account);
-  ok(g.submitProposal({ effects: [{ op:'holding.open', holdingKind:seat, holder:partner, subject:partner }] }));
+  assert.equal(item.key,garment.key);
+  const partner = addPartner(g);
   ok(play(g, 'act_offer_accept', { targets:{offer:offer.id} }, partner));
   const received = carried(g, partner).find((l) => l.key === item.key);
   assert.deepEqual(edges(g, received.account, partner).map(([id]) => id), [partner]);
   assert.equal(money(), before + 2);
+  t.diagnostic(JSON.stringify({who,partner,held,key:item.key,before,after:money(),initial,left:total(g,good)}));
   conserved(g, '网页');
   assert.deepEqual(errors, []);
 });

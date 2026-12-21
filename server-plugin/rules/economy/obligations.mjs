@@ -7,6 +7,7 @@ import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { registerTerminationCleanup } from '../lifecycle/terminate.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { awake, terminated } from '../body/action-capacity.mjs';
+import { wakeMinds } from '../act/mind.mjs';
 import { controlledByPlayer } from '../social/control.mjs';
 import { holdersOf } from '../social/holdings.mjs';
 import { knownPlaces, believedDraws } from '../social/observer.mjs';
@@ -157,6 +158,7 @@ export function mutateObligation(e, s, q, tx) {
     } else if (op === 'obligation.fulfill') {
       check(old.status === 'active' && actor === old.counterparty);
       exchange(e, s, old, q.goods, tx);
+      if (tx !== undefined) wakeMinds(e, s, [old.issuer], at + 1, tx);
       row.status = 'fulfilled';
     } else {
       if (op === 'expire') check(at >= due(old));

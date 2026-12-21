@@ -5,6 +5,7 @@
 // 每格都核具体后果（件数、落点、持有边、时刻、拒因与事实）。改动库存的格末了另核「同处同种的散货恒为一堆」。
 // 存读档的格只用进输入日志的入口造前提；玩家自己的耗时动作在一次请求里走到到期，「进行中」取世界里别人的活动正在途的时刻存档（见支撑文件与李白 12-14 裁定）。
 import test from 'node:test';
+import { obligationCells } from '../support/obligation-cells.mjs';
 import assert from 'node:assert/strict';
 import { dim, dimOrNull } from '../../server-plugin/kernel/dimensions.mjs';
 import { isBusy, startActivity } from '../../server-plugin/kernel/transaction.mjs';
@@ -170,6 +171,7 @@ function craftScene(g, batches) {
 const crafting = (/** @type {any} */ g, /** @type {string} */ recipe, /** @type {number} */ batches) => play(g, CRAFT, { targets: { recipe }, numbers: { batches } });
 
 export const CELLS = {
+  ...obligationCells(home),
   [WALK]: {
     depletion: cell('走到了就是到了：人恰落在目的地，时钟恰走路上的分钟；剩下的路为零——目的地不再是候选，再走被拒（已经在那儿）、零变化', async (act) => {
       const g = fork(await home());
