@@ -1,10 +1,12 @@
 // 只读离线轨迹。分开列实账与本人记忆，不能把另一人的实物当作当事人已知。
+import {ASPECT,recallAll} from '../../server-plugin/rules/social/knowing.mjs';
+import {unloadSteps} from '../../server-plugin/rules/act/mind.mjs';
 import {matchPaths} from '../../server-plugin/kernel/storage.mjs';
 import {ruleValue} from '../../server-plugin/rules/load/registry.mjs';
 import {accountsOf,isPiece,physicalItemOf} from '../../server-plugin/rules/economy/ledger.mjs';
 import {householdOf,ownedCount} from '../../server-plugin/rules/economy/surplus.mjs';
 import {availablePiece} from '../../server-plugin/rules/economy/trade.mjs';
-import {goodsSpare,keptForUse,readyToSell,wantsOf} from '../../server-plugin/rules/economy/trade-mind.mjs';
+import {stallsOf,goodsSpare,keptForUse,readyToSell,wantsOf} from '../../server-plugin/rules/economy/trade-mind.mjs';
 import {vesselContents} from '../../server-plugin/rules/place/resource-field.mjs';
 import {needCourses} from '../../server-plugin/rules/status/need.mjs';
 
@@ -15,6 +17,7 @@ export function householdAudit(e,s,c,residents,adults,focus,salt,encode){
   const memory=new Map();
   const watch=new Set([...focus].flatMap(id=>householdOf(e,s,id).members));
   for(const id of residents){
+    if(!c.residents[id].body.household.length)watch.add(id);
     if(adults.has(id))continue;
     const {house,members}=householdOf(e,s,id);
     if(homes.has(house??id))continue;
@@ -54,7 +57,10 @@ export function householdAudit(e,s,c,residents,adults,focus,salt,encode){
           goodsSpare(e,state,id,r,courses),readyToSell(e,state,id,r,courses)];
       });
       const rows=trace.get(id)??[];
-      rows.push({at,id,own,pieces,stock});
+      const orders=Object.assign({},...recallAll(e,state,id,ASPECT.orders,at).map(x=>x.fact.v));
+      const job=state.minds[id]?.job??null;
+      const unloading=unloadSteps(e,state,id,job,orders);
+      rows.push({at,id,own,pieces,stock,orders,job,unloading,stalls:stallsOf(e,state,id,at)});
       if(!first&&rows.length>12)rows.shift();
       trace.set(id,rows);
     },
@@ -63,7 +69,7 @@ export function householdAudit(e,s,c,residents,adults,focus,salt,encode){
       for(const r of trace.get(first.id)??[]){
         console.log('JS-AT',encode(r));
         const rust=detail.get(r.at+' '+r.id);
-        if(rust)console.log('RS-AT',encode([r.at,r.id,rust.own,rust.pieces,rust.stock]));
+        if(rust)console.log('RS-AT',encode([r.at,r.id,rust.own,rust.pieces,rust.stock,rust.action,rust.orders,rust.stall,rust.job]));
       }
     },
     post(o){

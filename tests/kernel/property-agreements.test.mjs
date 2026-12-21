@@ -205,12 +205,12 @@ test('补回原件数量后原地等候保留记忆，主动离场、落位、�
   ok(g.advance(1));
   assert.equal(wanted(g),had);
   assert.equal(readyToSell(e,s,id,a.resource,needCourses(e,s,id,now(g))),0n);
-  for (const [label,observe] of [
-    ['离场',(w,t) => onAway(e,w.state,id,t,AWAY.leaving)],
-    ['落位',(w,t) => onPlaced(e,w.state,id,t)],
-    ['会面看货',(w,t) => seeGoods(e,w.state,id,now(w),t)],
-    ['日结',(w,t) => dailyMemory(e,w.state,id,now(w),t)],
-  ]) {
+  for (const [label,observe] of Object.entries({
+    离场: (w,t) => onAway(e,w.state,id,t,AWAY.leaving),
+    落位: (w,t) => onPlaced(e,w.state,id,t),
+    会面看货: (w,t) => seeGoods(e,w.state,id,now(w),t),
+    日结: (w,t) => dailyMemory(e,w.state,id,now(w),t),
+  })) {
     const w = fork(rebase(g));
     ok(tx(w,t => observe(w,t)));
     assert.equal(wanted(w),0n,label);

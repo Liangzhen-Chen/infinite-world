@@ -18,7 +18,7 @@ export function output(label,data){
 
 export function windowOf(g,residents,label){
   const {engine:e,state:s}=g;
-  const homes={},people={},offers=[];
+  const homes={},people={},offers=[],trades=[];
   for(const id of residents){
     const {house,members}=householdOf(e,s,id);
     const key=house??id;
@@ -39,7 +39,13 @@ export function windowOf(g,residents,label){
       }
       h.days.push([money,stock,h.members.filter(id=>!dead(g,id)&&severity(g,id,'status_salt_deficit')>=0.5)]);
     }
-    if(day===45)output(label,{seed,people,homes,offers,trades:tradeRecords(e,s).map(r=>[r.atMinute,r.place,...r.legs.map(l=>[l.giver,l.resource,l.qty])])});
+    // tradeLog 有记忆窗口，逐日按连续序号留全量。
+    for(const r of tradeRecords(e,s)){
+      if(r.seq<trades.length)continue;
+      assert.equal(r.seq,trades.length);
+      trades.push([r.atMinute,r.place,...r.legs.map(l=>[l.giver,l.resource,l.qty])]);
+    }
+    if(day===45)output(label,{seed,people,homes,offers,trades});
   }
   function posted(state,at,start){
     if((state.tradeOffers?.next??0)<=start)return;
