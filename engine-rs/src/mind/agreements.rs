@@ -50,6 +50,9 @@ impl Game{
         if b.recall.market!=Some(b.location)&&v.body.needs.iter().enumerate().any(|(i,n)|
             n.severity>0&&n.severity>=n.feel.unwrap_or(0)&&b.relief(i,n,b.left(n)).is_some()){return None;}
         for r in self.known_agreements(id).filter(|r|r.status=="open"){
+            // 同一份家粮在户内分账不会补上家户缺口。只约束居民主动求酬，
+            // 不改变公开招约的可见性或当事人自愿订立约定的资格。
+            if self.actors()[id].shares_household(&self.actors()[&r.issuer]){continue;}
             let Some(point)=&r.deliver.source else{continue};
             let reward=c.products.id[&r.reward.resource];
             if point==v.site||!(b.needed_share(reward)>0||c.products.medium[reward.0]&&!b.payer){continue;}
@@ -63,7 +66,8 @@ impl Game{
         for fact in &b.recall.stock{
             if fact.value<=0||!fact.time.fresh(&c.parameters,v.minute){continue;}
             let (point,row)=c.geo.source(fact.key);
-            if row.vessel||point!=row.unit||v.here.iter().any(|x|x.point==point){continue;}
+            if v.here.iter().any(|x|x.point==point)||!c.items.get(&row.product).is_some_and(|it|it.trade)||
+                !self.grantable(c,id,point,&row.product){continue;}
             let daily=b.needed_share(c.products.id[&row.product]);
             if daily<=0{continue;}
             let cap=b.unslowed(&row.product,fact.value);

@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(test)]
+mod evidence;
 use crate::ledger::{Lot,Source};
 use serde::Deserialize;
 
@@ -67,7 +69,9 @@ impl Game{
         self.obligations.live.values().filter(move |r|r.due()>self.minute&&
             (r.party(id)||r.status=="open"&&!actor.away()&&r.place==actor.site))
     }
-    fn grantable(&self,c:&County,id:&str,point:&str,resource:&str)->bool{
+    // 公共场约定只追踪交付份额，不产生排他权。私田须先有可核验的地块使用权、
+    // 转授范围及失效回收机制，才能以该依据取代无主条件。约号不能解锁私人库存。
+    pub(crate) fn grantable(&self,c:&County,id:&str,point:&str,resource:&str)->bool{
         self.actors.find(id).is_some()&&!self.actors[id].lost&&c.sources.get(point).is_some_and(|sources|sources.iter().any(|r|
             !r.facility&&!r.vessel&&r.unit==point&&r.product==resource&&r.owners.is_empty()
             &&c.parameters.methods.values().any(|m|m.kinds.contains(&r.kind))))

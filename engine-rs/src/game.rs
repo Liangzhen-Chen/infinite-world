@@ -121,6 +121,10 @@ pub struct Experience{
 }
 impl Actor{
     pub fn site(&self)->&String{&self.site}
+    // 只比较仍有效的成员关系。独居且无户的两人没有共同家户。
+    pub(crate) fn shares_household(&self,other:&Self)->bool{
+        self.body.household.iter().any(|h|other.body.household.contains(h))
+    }
     pub fn pos(&self)->&Cell{&self.pos}
     pub fn location(&self)->Site{self.location}
     pub fn activity(&self)->&Option<Activity>{&self.activity}
@@ -699,7 +703,7 @@ impl Game {
         let a=&self.actors[i];
         a.family.iter().copied().filter(move |&other|{
             let b=&self.actors[other];
-            b.location==a.location&&b.body.household.iter().any(|h|a.body.household.contains(h))
+            b.location==a.location&&b.shares_household(a)
         })
     }
 

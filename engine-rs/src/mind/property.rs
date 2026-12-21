@@ -109,7 +109,7 @@ impl Game{
     }
 }
 
-pub(super) fn opening()->(County,Game){
+fn opening()->(County,Game){
     use serde_json::json;
     let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
     let c=County::take(&mut day).unwrap();
@@ -220,4 +220,46 @@ fn stocked_vessels_on_the_ground_are_not_sale_inventory(){
         }
     }
     assert!(count>0);
+}
+
+#[test]
+fn household_offer_is_public_but_not_outside_income(){
+    let (c,mut g)=opening();
+    // 一人持有真币，一名同户成员身无现金。按真实路线、承载和需要筛选，
+    // 确保没有其他理由挡住承约，最后再由当事人自愿接下同一张约。
+    let (maker,worker,source,want,key)=g.actors().ids().find_map(|i|{
+        let maker=g.actors().name(i);
+        let (key,_)=g.ledger().held(maker).find(|(_,l)|l.spendable&&l.place.is_none()&&l.qty>0&&c.items.get(&l.resource).is_some_and(|it|it.medium))?;
+        let v=g.perceive(&c,maker);
+        let sources=g.commission_sources(&c,&v);
+        g.family_here(i).filter(|&p|p!=i).find_map(|p|{
+            let worker=g.actors().name(p);
+            let b=g.projected(&c,worker).ok()?;
+            if b.payer||b.recall.job.is_some()||b.view.body.needs.iter().enumerate().any(|(n,t)|
+                t.severity>0&&t.severity>=t.feel.unwrap_or(0)&&b.relief(n,t,b.left(t)).is_some()){return None;}
+            let a=&g.actors()[p];
+            let speed=b.view.motion.speed(&c.parameters.speed,c.scale,b.carried_mass());
+            sources.iter().find_map(|(point,goods)|{
+                if point==a.site(){return None;}
+                let (dt,_)=c.walk(a.site(),a.pos(),point,g.minute,speed).ok()?;
+                if !b.affords(dt.max(1))||dt.max(1)*2>=c.day{return None;}
+                let product=goods.iter().find(|good|b.unslowed(good,1)>0)?;
+                Some((maker.to_owned(),worker.to_owned(),point.clone(),product.clone(),key.clone()))
+            })
+        })
+    }).expect("same household, funded issuer and feasible journey");
+    let mut offer=Selection::default();
+    offer.lot=Some((maker.clone(),key));
+    offer.targets.extend([("source".into(),source),("want".into(),want)]);
+    offer.numbers.extend([("qty".into(),1),("reward".into(),1),("minutes".into(),c.day),("duration".into(),c.day)]);
+    let row=g.mutate_obligation(&c,&maker,"obligation.post",&offer).unwrap();
+    let id=row["id"].as_str().unwrap();
+    assert!(g.known_agreements(&worker).any(|r|r.id==id));
+    let b=g.projected(&c,&worker).unwrap();
+    assert!(!matches!(g.agreement_step(&c,&worker,&b),Some(agreements::Step::Commit("obligation.accept",_))));
+    let mut accept=Selection::default();
+    accept.targets.insert("id".into(),id.into());
+    g.mutate_obligation(&c,&worker,"obligation.accept",&accept).unwrap();
+    g.verify_invariants(&c).unwrap();
+    println!("VOLUNTARY {maker} {worker} {id}");
 }

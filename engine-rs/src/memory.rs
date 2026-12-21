@@ -332,8 +332,6 @@ impl Game{
         }).cloned().collect();
         let b=self.recall_at_mut(to);
         for (key,value,minute) in stock{
-            #[cfg(test)]
-            crate::mind::delivery_probe::news(c,from,to,key,value,minute,now);
             let fact=Fact{key,value,time:Trace{minute,repeats:0}};
             match b.stock.binary_search_by_key(&key,|r|r.key){
                 Ok(i)=>b.stock[i]=fact,Err(i)=>b.stock.insert(i,fact),
