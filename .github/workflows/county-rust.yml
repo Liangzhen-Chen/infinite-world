@@ -66,6 +66,7 @@ jobs:
           mkdir "$COUNTY_PROTOCOL_TEMP"
           TMPDIR="$COUNTY_PROTOCOL_TEMP" node --test tests/protocol.mjs
           node offline/check-day.mjs
+      - run: node offline/recovery.mjs
       - run: node offline/share-web.mjs
 
   host:
@@ -97,7 +98,6 @@ jobs:
           node offline/play.mjs
           node offline/market.mjs
           node offline/limits.mjs
-          node offline/recovery.mjs
           node offline/streets.mjs --smoke
       - if: inputs.capture_browser
         working-directory: engine-rs
