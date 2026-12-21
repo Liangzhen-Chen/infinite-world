@@ -14,6 +14,8 @@ import {activityOf} from '../../server-plugin/kernel/transaction.mjs';
 import {placeOf} from '../../server-plugin/rules/place/zone.mjs';
 import {pantryOf,householdView,householdOf} from '../../server-plugin/rules/economy/surplus.mjs';
 import {lifeStageOf} from '../../server-plugin/rules/body/body.mjs';
+import {materialNeeds,supplyStep} from '../../server-plugin/rules/act/work-mind.mjs';
+import {lacksOf} from '../../server-plugin/rules/economy/trade-mind.mjs';
 import {needCourses} from '../../server-plugin/rules/status/need.mjs';
 import {ASPECT,recallAll} from '../../server-plugin/rules/social/knowing.mjs';
 import {openWorld,dead,townOf,logTap,severity} from '../../tests/support/alive1-world.mjs';
@@ -126,12 +128,22 @@ const watched={...e,advance:(...args)=>advance(watched,...args),agenda:{...e.age
   const k=key(at,id);
   jsCount++;
   if(JSON.stringify(rs.get(k))===JSON.stringify(r))matched.push(at);
-  else if(!first||at<first.at)difference(at,id,r,{
-    listed:offers?.offers.filter(o=>o.seq>=before),
-    courses:needCourses(e,state,id,at).map(n=>[n.row.id,n.s]),
-    kin:householdView(e,state,id,at).kin,
-    stock:[...pantryOf(e,state,id,at).stock].map(([g,q])=>[g,String(q)])
-  });
+  else if(!first||at<first.at){
+    // 决策后的只读快照。候选按本人记着的每处订单分别推算，不把多处订单合成一处。
+    const courses=needCourses(e,state,id,at);
+    const supply=recallAll(e,state,id,ASPECT.orders,at).map(({fact})=>{
+      const materials=materialNeeds(e,state,id,fact.v,courses);
+      return {order:fact.v,materials:[...materials],lacks:lacksOf(e,state,id,materials),
+        next:supplyStep(e,state,id,fact.v,courses)};
+    });
+    difference(at,id,r,{
+      supply,lots:accountsOf(e,state,id),stalls:recallAll(e,state,id,ASPECT.stall,at),
+      listed:offers?.offers.filter(o=>o.seq>=before),
+      courses:courses.map(n=>[n.row.id,n.s]),
+      kin:householdView(e,state,id,at).kin,
+      stock:[...pantryOf(e,state,id,at).stock].map(([g,q])=>[g,String(q)])
+    });
+  }
   if(focus.has(id)&&r[5])console.log('JS-POST',encode([r,offers.offers.filter(o=>o.seq>=before)]));
   previous.set(id,r);
   rs.delete(k);

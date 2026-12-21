@@ -197,7 +197,9 @@ test('补回原件数量后原地等候保留记忆，主动离场、落位、�
   ok(tx(g,t => onPlaced(e,s,id,t)));
   assert.equal(wanted(g),had,'未补足时观察不清除');
   const coin = carried(g).find(l => isMedium(e,l.resource)).resource;
-  ok(play(g,'act_offer_post',{targets:{goods:a.resource,want:coin},numbers:{qty:1,wantQty:1,minutes:30}},g.partner));
+  const goods = card(g,'act_offer_post',g.partner).slots.goods.indexOf(a.resource);
+  assert.ok(goods>=0);
+  ok(play(g,'act_offer_post',{slots:{goods},targets:{goods:a.resource,want:coin},numbers:{qty:1,wantQty:1,minutes:30}},g.partner));
   const offer = s.tradeOffers.offers.find(o => o.maker === g.partner);
   ok(play(g,'act_offer_accept',{targets:{offer:offer.id}}));
   assert.equal(ownedCount(e,s,id,a.resource),had);
