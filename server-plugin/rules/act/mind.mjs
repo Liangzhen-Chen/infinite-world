@@ -1,3 +1,4 @@
+import { expireObligations, nextExpiry } from '../economy/obligations.mjs';
 // 居民自己拿主意（ALIVE-1；总纲 5.2、5.3 的 v1 最小骨架；李白 12-01 批方案）。
 // 三层：① 身体信号（status/need.mjs#needCourses）与自己身上、自己住处的东西；② 本人的感知点、记得的地方与成败；③ 同一套原语，经 startActivity 执行（与玩家同一入口）。
 // 什么时候想：有一条需要走到本人的感知点或下一个登记的档，或手上的事刚做完（成没成都算）。没有时间表，时刻由身体算出，记在 minds.<本人>.wake。
@@ -978,7 +979,8 @@ export function nextDecisionAt(engine, state) {
   // 有人对拿主意的居民还了价：那句说完、他听到的那一刻他也要想（offers.mjs#nextHearing；不另记状态）。
   // 对玩家控制的角色还的价同样算（李白 12-11 裁定 r6）：他不由这里拿主意，但推进须停在他听到的那一分钟，等着的玩家才来得及在这句到期前看到、答话（等待的提前收住见 act/resolve.mjs）。
   const hear = nextHearing(engine, state, clockMinute(engine, state), (who) => readPath(state, engine.P.minds_since(who)) !== undefined || controlledByPlayer(engine, state, who));
-  return wake === null ? hear : hear === null ? wake : Math.min(wake, hear);
+  const next = Math.min(wake ?? Infinity, hear ?? Infinity, nextExpiry(engine, state));
+  return Number.isFinite(next) ? next : null;
 }
 
 /**
@@ -987,6 +989,10 @@ export function nextDecisionAt(engine, state) {
  * @param {MindEngine} engine @param {object} state @param {number} at @param {ReadonlyArray<string>} ended @returns {string[]}
  */
 export function decidersAt(engine, state, at, ended) {
+  if (nextExpiry(engine, state) <= at) {
+    const result = runTransaction(engine, state, (tx) => expireObligations(engine, state, tx));
+    if (!result.ok) throw new KernelError('E-DIM-STRUCT-FIELD', {}, String(result.code));
+  }
   const { P } = engine;
   const up = dueBy(engine, state, engine.P.minds_wake, at);
   const busy = up.filter((id) => isBusy(engine, state, id));

@@ -27,7 +27,7 @@ import { ingestFor, ingestStockFor } from '../status/ingest.mjs';
 import { entitledHolders, graspable } from '../place/reach.mjs';
 import { availablePiece } from '../economy/trade.mjs';
 import { OFFER_RECORD, differs, offerHere, offersInView, payingAccount, tradable } from '../economy/offers.mjs';
-import { hereDrawn, holdingsKnown, knownPlaces, offersKnown, sceneView, sourcesRecalled } from '../social/observer.mjs';
+import { believedDraws, obligationsKnown, hereDrawn, holdingsKnown, knownPlaces, offersKnown, sceneView, sourcesRecalled } from '../social/observer.mjs';
 import { walkTarget } from '../travel/walk.mjs';
 import { effects } from './effects.mjs';
 import { ingestible } from '../status/ingest.mjs';
@@ -71,7 +71,26 @@ const RECORD_KIND = 'recordKind';
  * 本文件凡读一张要约都从这份里按 id 找（recordOf），不按 id 直查账簿：行动者看不见的单，筛选读数与槽位读数一概读不到（G-08；收口五）。
  * idOf：记录的 id。legs：记录上带资源的几条腿（腿名 → 那条腿的资源代号）；数值槽声明 of + ofLeg 时，界面按所选记录那条腿的资源显示计量。
  */
+function agreementSource(accept) {
+  return Object.freeze({
+    known(e, state, who) { return obligationsKnown(e, state, who, clockMinute(e, state)).filter((r) => accept(r, who)); },
+    idOf: (r) => r.id,
+    legs: Object.freeze({}),
+  });
+}
 const RECORD_SOURCES = Object.freeze({
+  obligation_accept: agreementSource((r, who) => r.status === 'open' && r.issuer !== who),
+  obligation_cancel: agreementSource((r, who) => r.status === 'open' && r.issuer === who),
+  obligation_fulfill: agreementSource((r, who) => r.status === 'active' && r.counterparty === who),
+  commission: agreementSource((r, who) => r.status === 'active' && r.counterparty === who && r.deliver.source && r.remaining > 0),
+  commissionSource: Object.freeze({
+    known(e, state, who) {
+      const at = clockMinute(e, state);
+      return who === null ? [] : knownPlaces(e, state, who, at).filter((place) =>
+        believedDraws(e, state, who, place, at).some((d) => !d.matter.needsContainer)).map((id) => ({ id }));
+    },
+    idOf: (r) => r.id, legs: Object.freeze({}),
+  }),
   // 接收人来自本人持有关系。无其他可选持有人时省略选择，放下仍归本人。
   [HOLDER_RECORD]: Object.freeze({
     known(/** @type {Parameters<typeof entitledHolders>[0]} */ engine, /** @type {object} */ state, /** @type {string | null} */ actor) {
@@ -379,9 +398,9 @@ function loadRow(ctx, id, row, entriesOf, effectFamilies) {
   });
   // 可选接收人记录槽只绑定到唯一一个声明了同名可选 id 的原语。拒绝覆盖效果族的显式赋值。
   const bindings = {};
-  for (const s of slots.filter((slot) => slot[RECORD_KIND] === HOLDER_RECORD)) {
+  for (const s of slots.filter((slot) => !slot.required || slot[RECORD_KIND] === HOLDER_RECORD)) {
     const outputs = calls.flatMap((call) => effectFamilies.get(call.family).outputs)
-      .filter((out) => ctx.primitives.get(out.op).optional?.[s.name] === 'id');
+      .filter((out) => ctx.primitives.get(out.op).optional?.[s.name] === (s[OWN_ACCOUNT] ? 'account' : 'id'));
     if (s.required || outputs.length !== 1 || Object.hasOwn(outputs[0].idParams, s.name) || Object.hasOwn(outputs[0].paramsRX, s.name)) {
       throw rowErr(id, 'ambiguous recipient slot ' + s.name);
     }
@@ -1106,7 +1125,7 @@ export function menuOf(engine, state, subjectId) {
   const recalled = subject === null ? null : Object.freeze({ sources: sourcesRecalled(engine, state, subject, at) });
   // 可执行的清单与「此刻做不了」的清单出自同一趟准入（affordances）：前者按默认量提交必成，后者带写者的原拒因，只读、不可点。
   const can = affordances(engine, state, subject);
-  return Object.freeze({ affordances: can.list, unavailable: can.unavailable, visible: Object.freeze(visible), here, now: nowOf(engine, state, subject), self: selfOf(engine, state, subject), offers: offersInView(engine, state, subject), scene: subject === null ? null : sceneView(engine, state, subject, at), recalled, measures: measuresOf(engine) });
+  return Object.freeze({ affordances: can.list, unavailable: can.unavailable, visible: Object.freeze(visible), here, now: nowOf(engine, state, subject), self: selfOf(engine, state, subject), obligations: obligationsKnown(engine, state, subject, at), offers: offersInView(engine, state, subject), scene: subject === null ? null : sceneView(engine, state, subject, at), recalled, measures: measuresOf(engine) });
 }
 
 /**

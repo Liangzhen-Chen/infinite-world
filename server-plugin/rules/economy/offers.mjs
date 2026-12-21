@@ -29,7 +29,7 @@ import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { registerTerminationCleanup, registerAwayHandler } from '../lifecycle/terminate.mjs';
 import { awake } from '../body/action-capacity.mjs';
 import { LEDGER, parseAccount, isSpendable, isPiece, lotFor, inHand, vocabEntry, FAM, requireTradable, carriedNow, physicalItemOf, qtyOf, readQty } from './ledger.mjs';
-import { bilateralTrade, meetingPlace, tradeWindow, whereOf, requireCommandable, receivingAccount, onTheRoad, requireHandOver, requireInHand, requireMobile, requireRoomToReceive, hasBody, LEG_WHY } from './trade.mjs';
+import { bilateralTrade, meetingPlace, tradeWindow, whereOf, requireCommandable, receivingAccount, onTheRoad, requireHandOver, requireInHand, requireRoomToReceive, hasBody, LEG_WHY } from './trade.mjs';
 import { offersKnown } from '../social/observer.mjs';
 
 const STATUS = Object.freeze({ open: 'open', filled: 'filled', cancelled: 'cancelled', expired: 'expired', countered: 'countered' });
@@ -622,7 +622,7 @@ function requireSide(engine, state, { give, giveQty, takeResource, takeQty }, wh
   const holder = parseAccount(engine, give).holder;
   const leaving = { account: give, qty: giveQty };
   requireRoomToReceive(engine, state, holder, takeResource, takeQty, why, leaving);
-  requireMobile(engine, state, holder, takeResource, takeQty, leaving, why);
+
 }
 
 /**

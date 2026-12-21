@@ -1,4 +1,19 @@
 {
+ "why_obligation": {
+  "label": "请核对约定的双方、地点、期限、交付量及报酬"
+ },
+ "act_obligation_cancel": {
+  "label": "撤约"
+ },
+ "act_obligation_fulfill": {
+  "label": "履约"
+ },
+ "act_obligation_accept": {
+  "label": "接约"
+ },
+ "act_obligation_post": {
+  "label": "立约"
+ },
  "atlas_restart": {
   "label": "重新开局"
  },

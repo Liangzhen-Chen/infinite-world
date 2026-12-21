@@ -1,3 +1,4 @@
+import { visibleTerms } from '../economy/obligations.mjs';
 // 看见什么、记成什么（observer 主观过滤投影的唯一出口、写入侧与读口；总纲 6.1 黄金原语五、阶段三、G-08；李白 12-07 线 6 裁定、12-11 收口三裁定）。
 // 此处投影 perceive(谁, 此刻)：本人此刻站着的那一处（trade.mjs#whereOf 的最具体地点）眼前的六样——同处的人、地上放着的货（带真实持有人）、此处取用点各存量现有几件
 //   （取用点按 place/resource-field.mjs#drawPointsAt 唯一判法：人在其中的取用设施，加脚下所属的存量单元——站在屋里也看得见这片地上的柴、土还剩多少；与取用写者、菜单候选同一处判，李白 12-12 裁定）、
@@ -779,4 +780,9 @@ export function sourcesRecalled(engine, state, who, at) {
       return d === undefined ? [] : [Object.freeze({ place: subject, stock, product: d.product, qty: String(readQty(Object(fact.v)[stock], `knowing.${who}.${subject}.stock`)), seenAgo: at - fact.at })];
     });
   }));
+}
+
+/** 只投影当事人的约定和本人所在地点仍在招约的条款。 */
+export function obligationsKnown(engine, state, who, at) {
+  return who === null ? [] : visibleTerms(engine, state, who, at);
 }

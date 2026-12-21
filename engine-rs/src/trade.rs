@@ -445,6 +445,10 @@ impl Game {
                 return Err(if maker{"why_maker_container_given_away"}else{"why_container_given_away"});
             }
         }
+        Ok(())
+    }
+    pub(crate) fn mobile_exchange(&self,c:&County,who:&str,key:&str,qty:i64,take:&str,n:i64,maker:bool)->Result<(),Refusal>{
+        let lot=self.ledger().goods().get(who).and_then(|r|r.get(key)).ok_or(INVALID)?;
         let extra=self.net_mass(c,lot,qty,take,n);
         if extra>0{
             let actor=&self.actors()[who];
@@ -681,6 +685,8 @@ impl Game {
                         .ok_or("why_not_enough")?.0.clone();
                     self.side(c,id,&pay,o.want_qty,&o.give,o.qty,false)?;
                     self.side(c,&o.maker,&o.from,o.qty,&o.want,o.want_qty,true)?;
+                    self.mobile_exchange(c,id,&pay,o.want_qty,&o.give,o.qty,false)?;
+                    self.mobile_exchange(c,&o.maker,&o.from,o.qty,&o.want,o.want_qty,true)?;
                     let legs=[
                         Leg{from:Source::Lot(o.maker.clone(),o.from.clone()),resource:o.give.clone(),qty:o.qty.into(),to:Some((id.into(),None))},
                         Leg{from:Source::Lot(id.into(),pay),resource:o.want.clone(),qty:o.want_qty.into(),to:Some((o.maker.clone(),None))},

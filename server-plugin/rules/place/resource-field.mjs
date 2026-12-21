@@ -1,3 +1,4 @@
+import { commission, mutateObligation } from '../economy/obligations.mjs';
 // 存量单元：开局入账 openStocks 与取用原语 take 的写者 takeWriter（文件后半段）。
 // 存量单元开局入账（ALIVE-1 PR-A 接口稿 §2；卷五 §4.7 规则 1 存量单元开账；卷六 §4.22 规则 3 开局 src_genesis 只在第 0 日；李白依亮圳 2026-11-30 11:05 授权批复 Q2 开局装满）。
 // openStocks 在开局一步同一笔事务里调（rules/load/mount.mjs#openWorld）：遍历挂存量单元组件类（rules.gen.roleTract）与水体组件类（rules.gen.roleWaterbody）、
@@ -524,7 +525,10 @@ function planTake(engine, state, effect, settling = false) {
     if (t.room < 1n) throw refuse(`${actor} has no container with room left for ${t.product}`, { reason: 'why_no_container' });
     throw refuse(`${effort} minute(s) of effort draws less than one piece`, { reason: 'why_effort_too_small', minutes: effort });
   }
-  return { unit, stockResource: t.stockResource, product: t.product, qty: countNumber(qty), ground: qty > t.room ? countNumber(qty) : 0, advanceMinutes: effort, actor, matter: matterFlags(matter) };
+  if (effect.obligation !== undefined) {
+    commission(engine, state, effect.obligation, actor, place, t.product, countNumber(qty));
+  }
+  return { obligation: effect.obligation, place, unit, stockResource: t.stockResource, product: t.product, qty: countNumber(qty), ground: qty > t.room ? countNumber(qty) : 0, advanceMinutes: effort, actor, matter: matterFlags(matter) };
 }
 
 /**
@@ -792,6 +796,9 @@ function spill(engine, state, actor, product, matter, tx) {
  * @param {StockEngine} engine @param {object} state @param {ReturnType<typeof planTake>} plan @param {unknown} tx
  */
 function writeTake(engine, state, plan, tx) {
+  if (plan.obligation !== undefined) mutateObligation(engine, state, {
+    op: 'draw', id: plan.obligation, actor: plan.actor, source: plan.place, product: plan.product, qty: plan.qty,
+  }, tx);
   const { matter } = plan;
   const before = new Map(loadedSpace(engine, state, plan.actor, matter, null).map((s) => [containerKey(s.c.sort, s.c.idx), loadedPieces(s)]));
   const rule = stockTakeRule(engine);

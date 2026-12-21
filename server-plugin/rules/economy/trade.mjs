@@ -21,7 +21,7 @@ import { controlledByPlayer } from '../social/control.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { recordTrade, tradeTalk } from '../social/knowing.mjs';
 import { withinReach } from '../place/reach.mjs';
-import { LEDGER, accountsOf, openAccount, parseAccount, isSpendable, lotFor, lotSpot, physicalItemOf, resourceRow, transfer, qtyOf, readQty, factQty, carriedBulk, isPiece, isLoose } from './ledger.mjs';
+import { LEDGER, post, accountsOf, openAccount, parseAccount, isSpendable, lotFor, lotSpot, physicalItemOf, resourceRow, transfer, qtyOf, readQty, factQty, carriedBulk, isPiece, isLoose } from './ledger.mjs';
 
 // 规则表键：观测窗口在 rules.valuation；交割事由与实例批次前缀在 rules.economyLedger。
 const VALUATION = 'valuation';
@@ -137,6 +137,15 @@ function handoverEdge(engine, state, text, qty, why) {
 }
 
 /** 同一事务先过账，成功后移交原携带边。 */
+export function postDelivery(engine, state, from, holder, purpose, qty, tx) {
+  const source = parseAccount(engine, from);
+  const edge = holder === source.holder ? null : handoverEdge(engine, state, from, qty, LEG_WHY.own);
+  const { account } = lotFor(engine, state, { holder, resource: source.resource, purpose, spot: null, from }, tx);
+  post(engine, state, { legs: [{ account: from, delta: -qty }, { account, delta: qty }], reason: String(ruleValue(engine.docData, LEDGER, RULE.primitiveReason)) }, tx);
+  if (edge) transferHolding(engine, state, edge.id, holder, tx);
+  return account;
+}
+
 function handOver(engine, state, leg, tx) {
   const edge = handoverEdge(engine, state, leg.from, leg.qty, LEG_WHY.own);
   const receiver = parseAccount(engine, leg.to).holder;

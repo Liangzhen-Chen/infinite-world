@@ -24,6 +24,7 @@
    "subjectRecords": {"outflowTotals.*": {"recordClass": "rcls_outflow_history", "subjectSegments": [1]}}
   },
   "tradeLog": {"writers": {"": {"create": ["rules/economy/trade.mjs"], "rewrite": "rules/economy/trade.mjs", "rewriteRows": "all", "viaRelocate": false}}},
+  "obligations": {"writers": {"": {"create": ["rules/economy/obligations.mjs"], "rewrite": "rules/economy/obligations.mjs", "rewriteRows": "all", "viaRelocate": false}}},
   "tradeOffers": {"writers": {"": {"create": ["rules/economy/offers.mjs"], "rewrite": "rules/economy/offers.mjs", "rewriteRows": "all", "viaRelocate": false}}},
   "tradeOffersClosed": {"writers": {"*": {"create": ["rules/economy/offers.mjs"], "rewrite": "rules/economy/offers.mjs", "rewriteRows": "all", "viaRelocate": false}}},
     "stockLots": {"writers": {"*": {"create": ["rules/economy/ledger.mjs"], "rewrite": "rules/economy/ledger.mjs", "rewriteRows": "all", "viaRelocate": false}}},
@@ -36,7 +37,9 @@
   "endow": {"instantiate": {"kinds": ["person"], "handler": "rules/economy/endow.mjs#endowFromOrigin", "sortKey": 1}},
   "ledger": {"primitiveWriter": {"ops": ["transfer"], "handler": "rules/economy/trade.mjs#transferWriter"}},
   "trade": {"primitiveWriter": {"ops": ["trade"], "handler": "rules/economy/trade.mjs#tradeWriter"}},
+  "obligations": {"primitiveWriter": {"ops": ["obligation.post", "obligation.accept", "obligation.fulfill", "obligation.cancel"], "handler": "rules/economy/obligations.mjs#obligationWriter"}},
   "offers": {"primitiveWriter": {"ops": ["offer.post", "offer.counter", "offer.cancel", "offer.accept", "offer.renew"], "handler": "rules/economy/offers.mjs#offerWriter"}},
+  "obligationsTerminate": {"terminationCleanup": {"kinds": ["org", "person"], "handler": "rules/economy/obligations.mjs#closeObligations", "sortKey": 1}},
   "offersTerminate": {"terminationCleanup": {"kinds": ["org", "person"], "handler": "rules/economy/offers.mjs#cancelOffersOnTerminate", "sortKey": 1}},
   "ledgerTerminate": {"terminationCleanup": {"kinds": ["org", "person"], "handler": "rules/economy/ledger.mjs#settleAccountsOnTerminate", "sortKey": 2}}
  },
@@ -48,6 +51,7 @@
   "ledgerCounters.lotNext": "integer:count",
   "stockRemainders.*.*": "string",
   "tradeLog": "struct:tradeLog",
+  "obligations": "opaque:通用约定及托管批次，授权仅由生效行派生，终结按成交观测窗清理",
   "tradeOffers": "struct:tradeOffers",
     "tradeOffersClosed.*": "opaque:已终结（filled / cancelled / expired / countered）的要约，行同 struct:tradeOffers 的 offers；按要约代号分键，超出观测窗口即删"
  },
@@ -87,7 +91,11 @@
    {"export": "rules/economy/trade.mjs#onTheRoad", "callerFiles": ["rules/economy/offers.mjs"], "acceptsState": true},
    {"export": "rules/economy/trade.mjs#requireHandOver", "callerFiles": ["rules/economy/offers.mjs"], "acceptsState": true},
    {"export": "rules/economy/trade.mjs#availablePiece", "callers": ["rules"], "acceptsState": true},
-   {"export": "rules/economy/trade.mjs#requireMobile", "callerFiles": ["rules/economy/offers.mjs"], "acceptsState": true},
+   {"export": "rules/economy/obligations.mjs#visibleTerms", "callers": ["rules"], "acceptsState": true},
+   {"export": "rules/economy/obligations.mjs#commission", "callers": ["rules"], "acceptsState": true},
+   {"export": "rules/economy/obligations.mjs#mutateObligation", "callers": ["rules"], "acceptsState": true},
+   {"export": "rules/economy/obligations.mjs#nextExpiry", "callers": ["rules"], "acceptsState": true},
+   {"export": "rules/economy/obligations.mjs#expireObligations", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/economy/trade.mjs#requireRoomToReceive", "callerFiles": ["rules/economy/offers.mjs"], "acceptsState": true},
    {"export": "rules/economy/trade.mjs#meetingPlace", "callerFiles": ["rules/economy/offers.mjs"], "acceptsState": true},
    {"export": "rules/economy/offers.mjs#acceptOffer", "callers": ["rules"], "acceptsState": true}

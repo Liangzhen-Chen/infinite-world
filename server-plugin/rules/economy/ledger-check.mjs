@@ -1,3 +1,4 @@
+import { obligationAudit } from './obligations.mjs';
 // 账本核对（S2-L 草案 §4）：守恒核对 conservationCheck（卷六 §4.1 规则 4、A6-1.2；纯读，读档复演后由装配层调）与
 // 加载期表核对 checkLedgerTables（资源种类行、budget 窗口、出身起始钱可解析；坏数据开局即拒，不等到选来历才失败）。同一判断只在本文件。
 import { KernelError } from '../../kernel/errors.mjs';
@@ -30,6 +31,8 @@ export function conservationCheck(engine, state) {
   /** @type {Array<Readonly<{account: string, balance: string}>>} */
   const negatives = [];
   const pieces = new Map();
+  const audit = Object.hasOwn(engine.P, 'obligations') ? obligationAudit(engine, state) : null;
+  const sep = String(Object(ruleValue(engine.docData, LEDGER, 'account')).sep);
   const prefix = String(Object(ruleValue(engine.docData, LEDGER, 'account')).instanceLotPrefix);
   for (const { holder, book } of allHolders(engine, state)) {
     for (const [purpose, byRes] of Object.entries(book)) {
@@ -38,6 +41,11 @@ export function conservationCheck(engine, state) {
           const account = [holder, purpose, resource, key].join(' ');
           const n = readQty(v, account);
           Object(at(resource)).balances += n;
+          if (audit && purpose === audit.escrow && n !== 0n) {
+            const text = [holder, purpose, resource, key].join(sep);
+            if (audit.locks.get(text) !== n) audit.invalid.add(text);
+            audit.locks.delete(text);
+          }
           if (n > 0n && key.startsWith(prefix)) {
             const instance = key.slice(prefix.length);
             if (n !== 1n || pieces.has(instance)) negatives.push({ account, balance: String(n) });
@@ -48,6 +56,7 @@ export function conservationCheck(engine, state) {
       }
     }
   }
+  if (audit) for (const account of [...audit.invalid, ...audit.locks.keys()]) negatives.push({ account, balance: '0' });
   if (Object.hasOwn(engine.P, 'holdings')) {
     const kind = Object(ruleValue(engine.docData, 'social', 'stow')).carryKind;
     for (const edge of holdingsOfKind(Object(engine), state, kind)) {
