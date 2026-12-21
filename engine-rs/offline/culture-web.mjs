@@ -11,7 +11,7 @@ import {chromium} from 'playwright-core';
 const root=mkdtempSync(join(tmpdir(),'county-culture-'));
 const crate=join(root,'engine-rs');
 const read=p=>JSON.parse(readFileSync(p,'utf8'));
-const {seller}=read('target/day0/order.json');
+const {seller}=read('target/order.json');
 const labels=read('../world/i18n/labels.zh.json');
 for(const path of ['world','tools/host','engine-rs/bridge.mjs']){
   cpSync(resolve('..',path),join(root,path),{recursive:true});
