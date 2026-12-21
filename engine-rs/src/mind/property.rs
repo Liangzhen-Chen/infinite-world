@@ -58,3 +58,94 @@ fn ordered_piece_stays_in_hand_and_urgent_supply_survives_sale(){
     g.verify_invariants(&c).unwrap();
     eprintln!("ORDER-PIECES {id} {house} {name} {keys:?} spare={before}");
 }
+
+// 只在下列实跑开启。逐腿现场采样，事后投影无法还原已交割的容器内容和出价上限。
+thread_local!{
+    static SALES:std::cell::RefCell<Option<std::collections::BTreeSet<String>>>=const{std::cell::RefCell::new(None)};
+}
+
+impl Game{
+    pub(crate) fn observe_vessel_sale(&self,c:&County,legs:&[crate::ledger::Leg],before:bool){
+        use serde_json::json;
+        SALES.with_borrow_mut(|watch|{
+            let Some(watch)=watch else{return;};
+            for leg in legs{
+                let Source::Lot(id,key)=&leg.from else{continue;};
+                let name=&leg.resource;
+                if c.items[name].fits.is_empty(){continue;}
+                let actor=&self.actors()[id];
+                let b=self.projected(c,id).unwrap();
+                let Some(home)=actor.home.as_deref() else{continue;};
+                let good=c.products.id[name];
+                let mut owners=actor.body.household.clone();
+                for member in self.actors().ids(){
+                    let peer=&self.actors()[member];
+                    if self.actors().name(member)==id||peer.body.household.iter().any(|h|actor.body.household.contains(h)){
+                        owners.push(self.actors().name(member).to_string());
+                    }
+                }
+                let mut held=vec![];
+                let mut count=0;
+                for owner in owners{
+                    for (_,l) in self.ledger().held(&owner).filter(|(_,l)|l.spendable&&l.qty>0&&
+                        c.items.get(&l.resource).is_some_and(|item|!item.fits.is_empty())){
+                        if l.resource==*name{count+=l.qty;}
+                        held.push(json!([owner,l.resource,l.place,l.instance,l.qty,l.wear]));
+                    }
+                }
+                let carried=self.ledger().carried(id).map(|l|(&l.resource,l.qty)).collect::<Vec<_>>();
+                let needs=b.view.body.needs.iter().map(|n|(&n.id,n.severity,n.feel,n.lethal,n.awake)).collect::<Vec<_>>();
+                let speed=b.view.motion.speed(&c.parameters.speed,c.scale,self.ledger().mass(c,id));
+                let route=c.walk(actor.site(),actor.pos(),home,self.minute,speed).map(|(dt,_)|(dt,b.affords(dt)));
+                let contents=before.then(||self.ledger().contents(c,id,key,leg.qty).unwrap());
+                eprintln!("VESSEL-SALE {}",json!({"minute":self.minute,"before":before,"who":id,"key":key,"to":leg.to,
+                    "site":actor.site(),"home":home,"contents":contents,"held":held,"count":count,"known":b.stock(good),
+                    "carried":carried,"spare":b.surplus(name),"ready":b.ready_to_sell(good),"wants":b.wants(good),
+                    "canSell":b.can_sell_amount(good,leg.qty),"needs":needs,"return":route,"speed":speed}));
+                if let Some(lots)=contents{assert!(lots.is_empty());}
+                if !before&&actor.site()!=home{watch.insert(id.clone());}
+            }
+        });
+    }
+}
+
+#[test]
+fn observe_market_vessel_handover_and_homeward_journey(){
+    use serde_json::json;
+    let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+    let c=County::take(&mut day).unwrap();
+    let mut g=Game::new(&c);
+    let opening=&day.initial.opening;
+    let row=&opening[0];
+    let town=row["slots"]["place"][0].as_str().unwrap();
+    let lodge=row["slots"]["lodge"].as_array().unwrap().iter().position(|v|v==&c.homes[town][0]).unwrap();
+    assert_eq!(g.act(&c,opening,&json!({"payload":"act","act":row["act"],
+        "slots":{"place":0,"species":0,"origin":0,"lodge":lodge}}))["result"],"ok");
+    let open=c.parameters.market.hours(g.minute,c.day).0;
+    let close=c.parameters.market.hours(open,c.day).1.unwrap();
+    g.advance(&c,open,None).unwrap();
+    SALES.set(Some(Default::default()));
+    while g.minute<close+c.day{
+        let end=if g.minute<close{close}else{close+c.day};
+        let at=g.next_hearing().unwrap_or(end).min(*g.due().keys().next().unwrap()).min(end).max(g.minute+1);
+        g.advance(&c,at,None).unwrap();
+        let done=SALES.with_borrow_mut(|watch|{
+            let watch=watch.as_mut().unwrap();
+            watch.retain(|id|{
+                let a=&g.actors()[id];
+                let home=a.home.as_deref()==Some(a.site());
+                let act=a.activity().as_ref().filter(|x|x.started==at);
+                if home||a.lost||act.is_some(){
+                    let body=a.body_at(&c,at);
+                    let needs=body.needs.iter().filter(|n|n.lethal.is_some()).map(|n|(&n.id,n.severity,n.lethal)).collect::<Vec<_>>();
+                    eprintln!("VESSEL-RETURN {}",json!([at,id,a.site(),home,a.lost,act.map(|x|(&x.action,x.due)),needs]));
+                }
+                !home&&!a.lost
+            });
+            watch.is_empty()
+        });
+        if done&&at>=close{break;}
+    }
+    SALES.set(None);
+    g.verify_invariants(&c).unwrap();
+}

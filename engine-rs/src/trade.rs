@@ -693,10 +693,14 @@ impl Game {
                         Leg{from:Source::Lot(o.maker.clone(),o.from.clone()),resource:o.give.clone(),qty:o.qty.into(),to:Some((id.into(),None))},
                         Leg{from:Source::Lot(id.into(),pay),resource:o.want.clone(),qty:o.want_qty.into(),to:Some((o.maker.clone(),None))},
                     ];
+                    #[cfg(test)]
+                    self.observe_vessel_sale(c,&legs,true);
                     self.hand_over(c,&legs)?;
                     #[cfg(test)]
                     if self.fail_exchange {panic!("injected after payment before removing offer");}
                     self.apply_listing(Change(Edit::Remove{key:&o.id,pause:false}));
+                    #[cfg(test)]
+                    self.observe_vessel_sale(c,&legs,false);
                     self.metrics.accept+=1;
                     if self.metrics.trace.is_some()||self.metrics.flow{eprintln!("EXCHANGE {}",json!([now,id,op,o.id,o.maker,o.give,o.qty,o.want,o.want_qty]));}
                     self.exchange_news(c,id,&o.maker);

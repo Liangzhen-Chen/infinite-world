@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { startHost, view } from '../support/wire-host.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { addPartner, carried, conserved, edges, ok, play, total } from '../support/consol6-matrix.mjs';
+import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
 import { isLoose, isMedium, isSpendable } from '../../server-plugin/rules/economy/ledger.mjs';
 
 test('真实网页以开局实物锁款撤约，接约交割，再出售脱下的原件', async (t) => {
@@ -39,7 +40,6 @@ test('真实网页以开局实物锁款撤约，接约交割，再出售脱下�
   await submit('act_choose_origin');
   const who = (await view(base)).json.self.subject;
   const g = { ...world, who };
-  const partner = addPartner(g);
   const coin = carried(g).find((l) => isMedium(g.engine, l.resource)).resource;
   const good = carried(g).find((l) => !isMedium(g.engine, l.resource) && isLoose(g.engine, l.account) && l.balance >= 2).resource;
   const money = () => carried(g).filter((l) => l.resource === coin && isSpendable(g.engine, l.purpose)).reduce((n, l) => n + l.balance, 0);
@@ -51,7 +51,12 @@ test('真实网页以开局实物锁款撤约，接约交割，再出售脱下�
   assert.equal(money(), before - 1);
   await submit('act_obligation_cancel');
   assert.equal(money(), before);
+  // 网页用默认行动者。对手在另一席立约，回到网页之前归还该席位。
+  const partner = addPartner(g);
+  const seat = (op) => ok(g.submitProposal({ effects: [{ op, holdingKind: ruleValue(g.engine.docData, 'control', 'seatKind'), holder:partner, subject:partner }] }));
   ok(play(g, 'act_obligation_post', {targets,numbers}, partner));
+  seat('holding.close');
+  assert.equal((await view(base)).json.self.subject, who);
   const initial = total(g, good);
   await page.reload();
   await submit('act_obligation_accept');
@@ -63,6 +68,7 @@ test('真实网页以开局实物锁款撤约，接约交割，再出售脱下�
   await submit('act_offer_post', {goods:held,want:coin}, {qty:1,wantQty:1,minutes:30});
   const offer = g.state.tradeOffers.offers.find((o) => o.maker === who);
   const item = carried(g).find((l) => l.account === offer.give.account);
+  seat('holding.open');
   ok(play(g, 'act_offer_accept', { targets:{offer:offer.id} }, partner));
   const received = carried(g, partner).find((l) => l.key === item.key);
   assert.deepEqual(edges(g, received.account, partner).map(([id]) => id), [partner]);
