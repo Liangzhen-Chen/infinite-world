@@ -5,14 +5,20 @@ use std::path::Path;
 use std::collections::BTreeSet;
 
 pub(super) type Object=Map<String,Value>;
+#[track_caller]
 pub(super) fn obj(v:&Value)->&Object {v.as_object().expect("expected world object")}
+#[track_caller]
 pub(super) fn list(v:&Value)->&[Value]{v.as_array().expect("expected world array")}
+#[track_caller]
 pub(super) fn text(v:&Value)->&str{v.as_str().expect("expected world identifier")}
+#[track_caller]
 pub(super) fn int(v:&Value)->i64{v.as_i64().expect("expected world integer")}
 pub(super) fn rows(v:&Value,mut map:impl FnMut(&str,&Value)->Value)->Value {
     Value::Object(obj(v).iter().map(|(k,r)|(k.clone(),map(k,r))).collect())
 }
+#[track_caller]
 pub(super) fn fixed(v:&Value)->i64{crate::environment::fixed(v, UNIT.isqrt())}
+#[track_caller]
 pub(super) fn fine(v:&Value)->i64{crate::environment::fixed(v, UNIT)}
 pub(super) fn points(v:&Value)->Vec<[i64;2]>{list(v).iter().map(|p|[fixed(&p[0]),fixed(&p[1])]).collect()}
 pub(super) fn mul(a:i64,b:i64)->i64{ratio(a,b,UNIT.isqrt())}
