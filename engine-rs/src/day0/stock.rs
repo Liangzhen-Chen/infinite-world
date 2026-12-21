@@ -78,9 +78,12 @@ impl Accounts{
                 continue;
             }
             for _ in 0..n{
-                let id=format!("{prefix}{}{}_{serial}",text(&rule["idInfix"]),w.stem(holder));
-                serial+=1;
-                assert!(self.taken.insert(id.clone()),"duplicate item {id}");
+                // 同一个人可能既有穿戴物，也以自己为户主分到落地器物。
+                let id=loop{
+                    let key=format!("{prefix}{}{}_{serial}",text(&rule["idInfix"]),w.stem(holder));
+                    serial+=1;
+                    if self.taken.insert(key.clone()){break key;}
+                };
                 let key=format!("{}{id}",text(&c.usage["prefix"]));
                 self.grant(w,holder,&rule["purpose"],res,1,Some(key),place);
                 let lot=self.lots.last_mut().unwrap();
