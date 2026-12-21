@@ -17,8 +17,9 @@ import { householdOf, ownedCount } from '../../server-plugin/rules/economy/surpl
 import { goodsSpare, readyToSell, wantsOf } from '../../server-plugin/rules/economy/trade-mind.mjs';
 import { stowWriter } from '../../server-plugin/rules/place/stow.mjs';
 import { atOwnHome } from '../../server-plugin/rules/place/reach.mjs';
-import { suppliesVessel, directStock, gatherHere, takeWriter, takeInterrupted } from '../../server-plugin/rules/place/resource-field.mjs';
-import { addPartner, card, carried, direction, laid, chooseOrigin, conserved, edges, fork, instancePrefix, moveTo, now, ok, once, openBare, play, rebase, roundTrip, snap, spot, stow, total, tx, wornKind } from '../support/consol6-matrix.mjs';
+import { saleStock } from '../../server-plugin/rules/economy/trade.mjs';
+import { suppliesVessel, drawHere, vesselOf, directStock, gatherHere, takeWriter, takeInterrupted } from '../../server-plugin/rules/place/resource-field.mjs';
+import { addPartner, card, carried, direction, laid, chooseOrigin, conserved, edges, facilityOf, liquidAt, walkTo, fork, instancePrefix, moveTo, now, ok, once, openBare, play, rebase, roundTrip, snap, spot, stow, total, tx, wornKind } from '../support/consol6-matrix.mjs';
 
 const base = once(async () => {
   const g = chooseOrigin(fork(await openBare('property-')));
@@ -216,4 +217,36 @@ test('补回原件数量后原地等候保留记忆，主动离场、落位、�
     assert.equal(wanted(w),0n,label);
     conserved(w,label);
   }
+});
+
+test('地上有同种空器与盛物器时，备货只挑空器；盛物仍能正常拿取', async () => {
+  const g = fork(await base());
+  const {engine:e,state:s,who:id} = g;
+  const well = facilityOf(g);
+  const draw = liquidAt(g,well);
+  const vessels = carried(g).filter(a => vesselOf(e,s,a.account));
+  const pair = vessels.filter(a => suppliesVessel(e,s,a.resource,draw.product) && vessels.some(b => b!==a && b.resource===a.resource));
+  assert.equal(pair.length,2);
+  for(const other of vessels.filter(a => !pair.includes(a))) ok(stow(g,other.account,1,'put'));
+  walkTo(g,well);
+  const fill = drawHere(e,s,id,well,draw);
+  assert.ok(fill && fill.qty>=1);
+  ok(g.submitProposal({effects:[{op:'take',actor:id,place:well,stock:draw.stock,method:fill.effect.method,effortMinutes:1,maxQty:1}]}));
+  const resource = pair[0].resource;
+  for(const a of carried(g).filter(a=>a.resource===resource)) ok(stow(g,a.account,1,'put'));
+  const floor = laid(g).filter(a=>a.zone===well && a.resource===resource);
+  assert.equal(floor.length,2);
+  const full = floor.find(a=>!saleStock(e,s,a.account));
+  const empty = floor.find(a=>saleStock(e,s,a.account));
+  assert.ok(full && empty);
+  const courses = needCourses(e,s,id,now(g));
+  const order = {[resource]:'2'};
+  assert.equal(goodsSpare(e,s,id,resource,courses),1n);
+  const next = () => supplyStep(e,s,id,order,courses)?.[0];
+  assert.equal(next()?.account,empty.account);
+  ok(stow(g,empty.account,1,'pick'));
+  assert.notEqual(next()?.account,full.account);
+  ok(stow(g,full.account,1,'pick'));
+  assert.equal(carried(g).find(a=>a.resource===draw.product)?.balance,1);
+  conserved(g,'盛物器拿回');
 });

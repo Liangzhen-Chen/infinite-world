@@ -44,7 +44,7 @@ import { HOLDING_INPUTS } from '../social/holdings.mjs';
 import { drawInputs, vesselOf, suppliesVessel } from '../place/resource-field.mjs';
 import { ASPECT, VIA, mayKnow, recall, recallAll, textsOf, witness } from '../social/knowing.mjs';
 import { FAM, accountsOf, inHand, isMedium, takePairs, isSpendable, lotSpot, parseAccount, physicalItemOf, minQty, countNumber, readQty, tradable } from './ledger.mjs';
-import { whereOf, availablePiece } from './trade.mjs';
+import { whereOf, availablePiece, saleStock } from './trade.mjs';
 import { atHand } from '../place/reach.mjs';
 import { inputGroups, outputRows } from '../item/craft.mjs';
 import { minuteMemo, minutesPerDay } from '../time_env/calendar.mjs';
@@ -317,7 +317,7 @@ export function lacksOf(engine, state, id, materials = new Map()) {
 export function goodsSpare(engine, state, id, resource, courses) {
   const item = physicalItemOf(engine, resource);
   if (item === null || reliefOf(engine, state, id, resource, courses).length > 0 || isMedium(engine, resource)) return 0n;
-  const bulk = balancesOf(engine, state, atHand(engine, state, id)).filter((a) => parseAccount(engine, a.account).resource === resource && (lotSpot(engine, state, a.account) !== null || availablePiece(engine, state, a.account))).reduce((n, a) => n + a.balance, 0n);
+  const bulk = balancesOf(engine, state, atHand(engine, state, id)).filter((a) => parseAccount(engine, a.account).resource === resource && saleStock(engine, state, a.account)).reduce((n, a) => n + a.balance, 0n);
   const over = ownedCount(engine, state, id, resource) - keptForUse(engine, state, id, resource, item, courses);
   return over <= 0n ? 0n : minQty(bulk, over);
 }

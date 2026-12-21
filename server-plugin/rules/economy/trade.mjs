@@ -185,12 +185,24 @@ export const hasBody = (engine, state, id) => kindOfEntity(engine, state, id) ==
  * @param {TradeEngine} engine @param {object} state @param {ReturnType<typeof parseAccount>} from @param {string} text @param {bigint} qty @param {LegWhy} why
  */
 function requireNoDrawnInside(engine, state, from, text, qty, why) {
-  if (vesselOf(engine, state, text) === null) return;
+  if (containsDraw(engine, state, from, text, qty)) throw refuse(`trade: ${text} still holds what was drawn into it, empty it before handing the vessel over`, { reason: why.vessel });
+}
+
+/** 待售备货与交割同读实际装载。地上的货还要先拿起，这里不授予过户权。
+ * @param {TradeEngine} engine @param {object} state @param {string} text */
+export function saleStock(engine, state, text) {
+  if (isPiece(engine, text) && lotSpot(engine, state, text) === null) return availablePiece(engine, state, text);
+  return !containsDraw(engine, state, parseAccount(engine, text), text, 1n);
+}
+
+/** @param {TradeEngine} engine @param {object} state @param {ReturnType<typeof parseAccount>} from @param {string} text @param {bigint} qty */
+function containsDraw(engine, state, from, text, qty) {
+  if (vesselOf(engine, state, text) === null) return false;
   const row = accountsOf(engine, state, from.holder).find((e) => e.account === text);
-  if (row === undefined) return;
+  if (row === undefined) return false;
   const prefix = String(Object(ruleValue(engine.docData, LEDGER, RULE.account))[RULE.instanceLotPrefix]);
   const instance = from.key.startsWith(prefix) ? from.key.slice(prefix.length) : null;
-  if (vesselHoldsDrawn(engine, state, { holder: from.holder, account: text, balance: row.balance, qty, instance })) throw refuse(`trade: ${text} still holds what was drawn into it, empty it before handing the vessel over`, { reason: why.vessel });
+  return vesselHoldsDrawn(engine, state, { holder: from.holder, account: text, balance: row.balance, qty, instance });
 }
 
 /**

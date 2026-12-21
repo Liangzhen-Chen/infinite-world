@@ -2,6 +2,8 @@ use super::{Action,Belief,Game,County,Plan,Trip,UNIT,ratio,ceiling};
 use crate::trade::Listing;
 use crate::{body::curve,data::{Direction,Recipe},index::{Good,Site},memory::{Order,Trace},trade::Quote};
 
+enum Pickup { Ingredient, FullBatch, ForSale }
+
 // 每趟分别扣整件损耗，良品期望保留定点尾数，合计够交整件才算数。
 fn expected_units(p:&crate::data::Parameters,scale:i64,r:&Recipe,skill:i64,qty:i64,batches:i64)->i128{
     let made=i128::from(qty)*i128::from(batches);
@@ -220,11 +222,17 @@ impl<'a> Belief<'a>{
         self.recall.orders.iter().find(|&&(k,_,t)|k==g&&t.fresh(self.parameters,self.view.minute)).map_or(0,|&(_,qty,_)|qty)
     }
 
+    pub(super) fn sale_stock(&self,index:usize)->bool{
+        let (key,l)=self.view.lots[index];
+        if l.place.is_none(){return self.sale_lot(key,l);}
+        l.spendable&&!self.filled.iter().any(|&(i,_)|i==index)
+    }
+
     fn goods_spare(&self,g:Good)->i128{
         let name=self.products.name(g);
         let it=&self.items[name];
         if it.medium||!it.supply[&self.view.body.species].is_empty(){return 0;}
-        let hand=self.view.lots.iter().filter(|(k,l)|l.resource==name&&(l.place.is_some()||self.sale_lot(k,l))).map(|(_,l)|l.qty).sum::<i128>();
+        let hand=self.view.lots.iter().enumerate().filter(|(i,(_,l))|l.resource==name&&self.sale_stock(*i)).map(|(_,(_,l))|l.qty).sum::<i128>();
         hand.min((self.stock(g)-self.reserve_goods(g)).max(0))
     }
     fn pledged(&self,g:Good)->i128{
@@ -354,12 +362,13 @@ impl<'a> Belief<'a>{
         v.motion.unslowed(&self.parameters.speed,self.scale,self.carried_mass(),mass,limit)
     }
 
-    fn pickups(&self,name:&str,mut qty:i128,whole:bool)->Option<(Plan,i64)>{
+    fn pickups(&self,name:&str,mut qty:i128,purpose:Pickup)->Option<(Plan,i64)>{
+        let whole=matches!(purpose,Pickup::FullBatch);
         let v=&self.view;
         let mut first=None;
         let mut time=0i64;
-        for (key,l) in &v.lots{
-            if l.place.is_none()||l.resource!=name||!l.loose&&whole{continue;}
+        for (i,(key,l)) in v.lots.iter().enumerate(){
+            if l.place.is_none()||l.resource!=name||!l.loose&&whole||matches!(purpose,Pickup::ForSale)&&!self.sale_stock(i){continue;}
             let pending=self.picking.iter().filter(|(owner,k,_)|*owner==l.owner&&*k==key.as_str()).map(|(_,_,q)|q).sum::<i128>();
             let lo=self.unslowed(name,qty.min(l.qty-pending));
             if lo<=0{continue;}
@@ -442,7 +451,7 @@ impl<'a> Belief<'a>{
             }
             let short=qty-hand(it,true);
             if short>0&&(station.is_some()||job.is_none())&&(first.is_none()||job.is_some()){
-                if let Some((step,dt))=self.pickups(key,short,job.is_some()){
+                if let Some((step,dt))=self.pickups(key,short,if job.is_some(){Pickup::FullBatch}else{Pickup::Ingredient}){
                     first.get_or_insert(step);
                     pickup_minutes=pickup_minutes.checked_add(dt)?;
                 }else if job.is_some(){return None;}
@@ -567,8 +576,8 @@ impl<'a> Belief<'a>{
             let spare=self.goods_spare(key);
             if spare>0&&self.stalled(key,spare){continue;}
             // 只取回卸下的非食用余货。家用口粮由 market_trip 另算。
-            if spare>0{
-                if let Some((step,_))=self.pickups(name,short.min(spare),false){return Some(step);}
+            if spare>bulk{
+                if let Some((step,_))=self.pickups(name,short.min(spare-bulk),Pickup::ForSale){return Some(step);}
             }
             if let Some((k,r,s))=self.craft.iter().find(|(_,r,s)|self.possible_recipe(r,*s,Some(key))){
                 if let Some((step,_))=self.produce(k,r,*s,name,None){return Some(step);}
@@ -608,7 +617,7 @@ impl<'a> Belief<'a>{
                     else{return self.depart(journey?,&[]);}
                 }else if v.site==self.home{
                     let qty=if food{spare}else{spare.min(self.order_qty(g))};
-                    if fetch.is_none(){fetch=self.pickups(name,qty,false).map(|(step,_)|step);}
+                    if fetch.is_none(){fetch=self.pickups(name,qty,Pickup::ForSale).map(|(step,_)|step);}
                 }else if !home&&self.unslowed(name,1)>0{
                     home=v.recalled.iter().any(|(place,o)|Some(*place)==self.residence&&
                         (o.stored.iter().any(|l|l.spendable&&l.resource==name)||o.household.iter().any(|(k,q)|*k==g&&*q>0)));

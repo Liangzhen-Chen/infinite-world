@@ -36,7 +36,7 @@ import { ruleValue } from '../load/registry.mjs';
 import { registerHandedHandler } from '../lifecycle/terminate.mjs';
 import { awake, terminated } from '../body/action-capacity.mjs';
 import { possible } from '../load/primitive-writers.mjs';
-import { availablePiece } from '../economy/trade.mjs';
+import { availablePiece, saleStock } from '../economy/trade.mjs';
 import { accountsOf, isPiece, isSpendable, lotSpot, parseAccount, physicalItemOf, takePairs, countNumber, minQty, readQty } from '../economy/ledger.mjs';
 import { governorOf } from '../polity/govern.mjs';
 import { placeChainOf, placeOf } from '../place/zone.mjs';
@@ -756,7 +756,7 @@ function sellTrip(engine, state, id, at, market, orders, courses, known, taps) {
     return possible(() => walkMinutes(engine, state, id, home)) === null ? null : [{ op: 'walk', actor: id, place: home }];
   }
   for (const g of open) {
-    const lying = hand.filter((a) => a.resource === g.resource && a.spot !== null);
+    const lying = hand.filter((a) => a.resource === g.resource && a.spot !== null && saleStock(engine, state, a.account));
     const reached = lying.length === 0 ? new Map() : pickingInPlace(engine, state, id);
     const stored = lying.map((a) => ({ account: a.account, rem: a.balance - (reached.get(a.account) ?? 0n) })).find((a) => a.rem > 0n);
     if (stored === undefined) continue;

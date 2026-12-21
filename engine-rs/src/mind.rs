@@ -378,14 +378,14 @@ impl Game{
         let itinerary=Phase::Itinerary.start();
         let carried=std::cell::OnceCell::new();
         let mass=||*carried.get_or_init(||self.ledger().mass(c,id));
-        // 只有途中需要补给才会取出已经装好的器具。保留账户顺序和原有的分配错误。
+        // 备货与途中补给共用脚下器具装载投影。补给可取盛物器具，待售不可。
         let route=a.recall.market.filter(|&m|visit&&m!=a.location()&&v.lots.iter().any(|(_,l)|l.place.is_some())).and_then(|market|{
             v.speed=v.motion.speed(&c.parameters.speed,c.scale,mass());
             c.journey(a.location(),a.pos(),market,v.minute,v.speed).ok().map(|(dt,cell)|(market,dt.max(1),cell))
         });
         drop(itinerary);
         let packing=Phase::Packing.start();
-        if route.as_ref().is_some_and(|(_,dt,_)|v.body.needs.iter().any(|n|Belief::pack_for(n,*dt,c.day).is_some())){
+        if commerce||route.as_ref().is_some_and(|(_,dt,_)|v.body.needs.iter().any(|n|Belief::pack_for(n,*dt,c.day).is_some())){
             filled=self.ledger().project_vessels(c,&v.lots)?;
         }
         drop(packing);

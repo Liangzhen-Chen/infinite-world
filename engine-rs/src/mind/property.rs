@@ -197,3 +197,27 @@ fn observe_market_vessel_handover_and_homeward_journey(){
     SALES.set(None);
     g.verify_invariants(&c).unwrap();
 }
+
+#[test]
+fn stocked_vessels_on_the_ground_are_not_sale_inventory(){
+    let (c,mut g)=opening();
+    let at=c.parameters.market.hours(g.minute,c.day).0;
+    g.advance(&c,at,None).unwrap();
+    let mut count=0;
+    for id in c.residents.keys(){
+        if g.actors()[id].lost{continue;}
+        let b=g.projected(&c,id).unwrap();
+        for (i,&(key,l)) in b.view.lots.iter().enumerate(){
+            if l.place.is_none()||!l.spendable||l.instance.is_none()||!l.good.is_some_and(|k|c.products.container[k.0]){continue;}
+            let full=!g.ledger().contents(&c,&l.owner,key,1).unwrap().is_empty();
+            assert_eq!(b.sale_stock(i),!full,"{id} {key}");
+            if full{
+                count+=1;
+                let stock=b.view.lots.iter().enumerate().filter(|(j,(_,other))|
+                    other.resource==l.resource&&b.sale_stock(*j)).map(|(_,(_,other))|other.qty).sum::<i128>();
+                assert!(b.surplus(&l.resource)<=stock);
+            }
+        }
+    }
+    assert!(count>0);
+}

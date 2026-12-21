@@ -22,7 +22,7 @@ import { fixedScale } from '../../kernel/det-math.mjs';
 import { activityOf } from '../../kernel/transaction.mjs';
 import { ruleValue } from '../load/registry.mjs';
 import { craftCost, fixedToolsAt, hasTool, inputGroups, outputRows, reachable } from '../item/craft.mjs';
-import { availablePiece } from '../economy/trade.mjs';
+import { saleStock } from '../economy/trade.mjs';
 import { accountsOf, isHeapProduct, isSpendable, lotSpot, parseAccount, physicalItemOf, vocabEntry, countNumber, minQty, qtyOf, readQty } from '../economy/ledger.mjs';
 import { byWorth, demandAt, goodsSpare, maySell, stallsOf, keptForUse } from '../economy/trade-mind.mjs';
 import { householdOf, marketDay, ownedCount } from '../economy/surplus.mjs';
@@ -417,9 +417,14 @@ function gatherStep(engine, state, id, resource, qty, courses) {
   return take === null ? null : [take.effect];
 }
 
+function carriedForSale(engine, state, id, resource) {
+  return accountsOf(engine, state, id).filter((a) => a.resource === resource && a.balance > 0n && isSpendable(engine, a.purpose)
+    && lotSpot(engine, state, a.account) === null && saleStock(engine, state, a.account)).reduce((n, a) => n + a.balance, 0n);
+}
+
 /** 要交 qty 件这种货还差几件：随身的散货够数、自家仍不缺（交出后不少于记着的原有件数）两条各差多少里大的一个；不大于 0 即够。恰好够数就是够，不另多备一件。 @param {WorkEngine} engine @param {object} state @param {string} id @param {string} resource @param {bigint} qty @returns {bigint} */
 function shortOf(engine, state, id, resource, qty, courses) {
-  const bulk = accountsOf(engine, state, id).filter((a) => a.resource === resource && a.balance > 0n && isSpendable(engine, a.purpose) && lotSpot(engine, state, a.account) === null && availablePiece(engine, state, a.account)).reduce((n, a) => n + a.balance, 0n);
+  const bulk = carriedForSale(engine, state, id, resource);
   const own = qty + keptForUse(engine, state, id, resource, String(physicalItemOf(engine, resource)), courses) - ownedCount(engine, state, id, resource);
   return qty - bulk > own ? qty - bulk : own;
 }
@@ -499,13 +504,15 @@ export function supplyStep(engine, state, id, orders, courses = needCourses(engi
     const mass = Number(dim(engine, null, 'item', goods, 'massKg').value);
     if (unslowedPieces(engine, state, id, mass, 1) < 1) continue;
     // 取回卸下的非食用余货。家用口粮由 sellTrip 按全户储备另算，不抵采集量。
-    const lying = spare > 0n ? reachable(engine, state, id).filter((a) => a.item === goods && lotSpot(engine, state, a.account) !== null) : [];
+    // 余量含已在手的待售件。只取还差的份额，不能靠取放反复占用同一份余量。
+    const left = spare > 0n ? spare - carriedForSale(engine, state, id, resource) : 0n;
+    const lying = left > 0n ? reachable(engine, state, id).filter((a) => a.item === goods && lotSpot(engine, state, a.account) !== null && saleStock(engine, state, a.account)) : [];
     if (lying.length > 0) {
       const picking = pickingInPlace(engine, state, id);
       for (const a of lying) {
         const rem = a.balance - (picking.get(a.account) ?? 0n);
         if (rem <= 0n) continue;
-        const qty = unslowedPieces(engine, state, id, mass, countNumber(minQty(spare, minQty(rem, short))));
+        const qty = unslowedPieces(engine, state, id, mass, countNumber(minQty(left, minQty(rem, short))));
         if (qty > 0) return [{ op: 'stow', actor: id, account: a.account, qty, direction: pickDirection(engine) },
           { op: 'time', minutes: Number(Object(ruleValue(engine.docData, 'social', 'stow')).minutes) }];
       }
