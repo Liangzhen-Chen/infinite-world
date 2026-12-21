@@ -109,7 +109,7 @@ impl Game{
     }
 }
 
-fn opening()->(County,Game){
+pub(super) fn opening()->(County,Game){
     use serde_json::json;
     let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
     let c=County::take(&mut day).unwrap();

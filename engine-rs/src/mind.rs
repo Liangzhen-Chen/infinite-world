@@ -9,6 +9,8 @@ mod continuity;
 #[cfg(test)]
 mod property;
 #[cfg(test)]
+pub(crate) mod delivery_probe;
+#[cfg(test)]
 mod sources;
 #[cfg(test)]
 mod market_day;
@@ -560,7 +562,10 @@ impl Game{
                     continue;
                 }
             }
-            if let Some(step)=self.agreement_step(c,id,&belief){
+            let next=self.agreement_step(c,id,&belief);
+            #[cfg(test)]
+            delivery_probe::watch(self,c,id,&belief,&next);
+            if let Some(step)=next{
                 match step{
                     agreements::Step::Commit(op,selection)=>{
                         if self.mutate_obligation(c,id,op,&selection).is_ok(){continue;}
