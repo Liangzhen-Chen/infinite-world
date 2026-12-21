@@ -750,7 +750,9 @@ impl Game {
         }
         let Some(id) = body.get("actionId").or(body.get("act")).and_then(Value::as_str) else {return rejected("E-WIRE-ENVELOPE")};
         if body.get("act").is_some_and(|v| v != id) {return rejected("E-WIRE-ENVELOPE");}
-        let Some(primitive) = c.primitive(id) else {return rejected("E-ACT-UNKNOWN")};
+        let primitive=c.primitive(id);
+        // actionId 由线协议解析，未知标识不入账。旧式 act 是一笔动作输入。
+        if primitive.is_none()&&body.get("actionId").is_some(){return rejected("E-ACT-UNKNOWN");}
         let before = self.minute;
         let subject=match self.subject(seat){Ok(id)=>id.map(str::to_string),Err(e)=>return rejected(e)};
         let busy=subject.as_deref().is_some_and(|who|self.actors[who].busy());
@@ -760,6 +762,7 @@ impl Game {
         let mut path=Vec::new();
         let mut reached=false;
         let result = (|| {
+            let primitive=primitive.ok_or("E-ACT-UNKNOWN")?;
             let menu=menu.ok_or("E-ACT-BUSY")?;
             if let Some(&reason)=menu.causes.get(id){return Err(reason.into());}
             let selection = menu.choose(id,body)?;
@@ -769,6 +772,7 @@ impl Game {
                 let mut next=Self::new(c);
                 let facts=next.start(c,&selection)?;
                 next.inputs=std::mem::take(&mut self.inputs);
+                next.events=std::mem::take(&mut self.events);
                 next.offset=self.offset;
                 *self=next;
                 return Ok(facts);
@@ -807,7 +811,18 @@ impl Game {
                 path=trail;
                 reached=done;
                 (Action::Walk{place,landing},duration)
-            }else{self.prepare(c,&actor,primitive,&selection)?};
+            }else{
+                self.prepare(c,&actor,primitive,&selection).map_err(|why|{
+                    if why=="why_not_enough"{
+                        if let (Some((owner,key)),Some(want))=(&selection.lot,selection.numbers.get("qty")){
+                            if let Some(lot)=self.ledger().goods().get(owner).and_then(|lots|lots.get(key)){
+                                return Rejection(why,json!({"reason":why,"have":lot.qty,"want":want}));
+                            }
+                        }
+                    }
+                    why.into()
+                })?
+            };
             let end = self.minute.checked_add(duration).ok_or(DENIED)?;
             // 重塑等待只是观察时钟，不给已经失去身体的角色登记活动。
             if let Some(contract)=selection.targets.get("obligation"){
@@ -816,6 +831,9 @@ impl Game {
             self.advance_outcome(c,until(end,self.minute),Some(&actor))
         })();
         let mut receipt=self.receipt(before,result);
+        if receipt["result"]=="rejected" && self.events.last().is_none_or(|event|event["seq"]!=self.seq()){
+            self.log_event(c,json!({"seq":self.seq(),"kind":"event","ok":false,"code":receipt["code"]}));
+        }
         if !path.is_empty() && receipt["result"]=="ok" && !self.stopped {
             receipt["trail"]=json!(path);
             receipt["pathDone"]=json!(reached);

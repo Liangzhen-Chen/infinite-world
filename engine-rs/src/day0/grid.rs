@@ -83,7 +83,7 @@ impl<'a> Grid<'a>{
                 water.insert(id.clone(),k.to_owned());
             }
         }
-        let mut grid=Self{w,side:span/cell,world,runs,names,regions,controls,base,span,cell,water,
+        let grid=Self{w,side:span/cell,world,runs,names,regions,controls,base,span,cell,water,
             beds:Table::new(),columns:RefCell::new(HashMap::new())};
         grid.validate(doc,space);
         grid

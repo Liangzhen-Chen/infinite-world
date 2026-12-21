@@ -247,7 +247,7 @@ async function playRound(browser, ready, { layout, removedUrls = null }) {
     await eventually(checkPanels);
 
     // --- 等待：数字框取回复里的 min..max ---
-    const waitAct = v.menu.find((e) => Object.keys(e.numbers ?? {}).length > 0);
+    const waitAct = v.menu.find((e) => e.op === 'time' && Object.keys(e.numbers ?? {}).length > 0);
     assert.ok(waitAct, '开局后应出现带数字框的动作');
     const wcard = page.locator(cardSel(waitAct.act)).first();
     await wcard.waitFor();
