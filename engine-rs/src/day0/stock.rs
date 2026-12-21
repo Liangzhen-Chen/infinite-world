@@ -99,7 +99,7 @@ impl Accounts{
                         bag|=classes.contains(&rule["containerClass"]);
                     }
                 }
-                if let Some(wear)=c.usage["rules"].get(res){
+                if let Some(wear)=c.usage["rules"].get(res).filter(|_|place.is_some()||body.is_some()){
                     self.aged.insert(id.clone(),json!([w.uniform("provision",&id,"worn_durability",int(&wear["per"]),w.scale),w.at/w.day]));
                 }
             }

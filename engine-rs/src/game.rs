@@ -1,4 +1,5 @@
 mod obligation;
+pub(crate) mod caravan;
 pub(crate) use obligation::Partition;
 mod observation;
 pub(crate) mod regrowth;
@@ -96,6 +97,8 @@ pub struct Actor {
     #[serde(default,skip_serializing_if="Option::is_none")]
     pub anchor:Option<(i64,Vec<i64>)>,
     activity: Option<Activity>,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    visit:Option<caravan::Visit>,
     pub lost: bool,
     pub reshape: Option<crate::reshape::Reshape>,
 }
@@ -172,7 +175,7 @@ impl Actor {
     }
 
     pub fn away(&self) -> bool {
-        self.lost || self.activity.as_ref().is_some_and(|a| matches!(a.action, Action::Sleep | Action::Walk {..}))
+        self.lost || self.outside() || self.activity.as_ref().is_some_and(|a| matches!(a.action, Action::Sleep | Action::Walk {..}))
     }
     fn rewind(body:&mut Body,at:i64,anchor:&Option<(i64,Vec<i64>)>)->i64{
         if let Some((start,values))=anchor{
@@ -338,7 +341,7 @@ impl Game {
 
     pub fn wake(&mut self,id:&str,time:i64){
         let Some(actor)=self.actors.find(id) else{return};
-        if actor.autonomous.is_none()||actor.lost||actor.activity.is_some()||actor.wake.is_some_and(|n|n<=time){return;}
+        if actor.autonomous.is_none()||actor.lost||actor.outside()||actor.activity.is_some()||actor.wake.is_some_and(|n|n<=time){return;}
         let i=self.actors.id(id);
         if actor.wake.is_some(){self.metrics.woke_early+=1;self.cancel_wake(i);}
         self.actors[i].wake=Some(time);
@@ -482,7 +485,7 @@ impl Game {
 
     pub(crate) fn metabolic(&mut self,c:&County,i:Person)->Result<(),Refusal>{
         let a=&mut self.actors[i];
-        if a.lost || a.settled==self.minute{return Ok(());}
+        if a.lost || a.outside() || a.settled==self.minute{return Ok(());}
         let sleeping=a.activity.as_ref().is_some_and(|x|matches!(x.action,Action::Sleep));
         a.project_body(c,self.minute,sleeping,sleeping||self.minute%c.parameters.tick==0);
         if a.body.fatal(){self.terminate(c,&self.names.clone()[i.0])?;}
@@ -649,14 +652,17 @@ impl Game {
         self.dependent.clear();
         for i in self.actors.ids(){
             let a=&self.actors[i];
-            if !a.lost{self.occupants.entry(a.site.clone()).or_default().insert(self.actors.name(i).to_owned());}
+            if !a.lost&&!a.outside(){self.occupants.entry(a.site.clone()).or_default().insert(self.actors.name(i).to_owned());}
             self.track(i);
         }
     }
 
     fn residents(c:&County)->Table<Actor>{
-        c.residents.iter().map(|(id,r)| (id.clone(),Actor{
-            body:r.body.starting_body(), site:r.place.clone(), pos:r.pos.clone(), home:r.home.clone(),
+        c.residents.iter().map(|(id,r)| (id.clone(),Self::from_entry(c,r))).collect()
+    }
+    fn from_entry(c:&County,r:&crate::data::Resident)->Actor{
+        Actor{
+            visit:None,body:r.body.starting_body(), site:r.place.clone(), pos:r.pos.clone(), home:r.home.clone(),
             recall:crate::memory::Recall{
                 currencies:r.empty_currencies.iter().map(|coin|c.products.id[coin]).collect(),
                 wants:r.wants.iter().filter_map(|(key,qty)|c.items.iter().find(|(_,it)|it.item==*key).map(|(name,_)|(c.products.id[name],*qty))).collect(),
@@ -664,7 +670,7 @@ impl Game {
             known:r.known.iter().cloned().collect(), memory:r.memory.clone(), observations:vec![],familiar:vec![],trials:vec![],location:c.geo.by_name[&r.place],
             autonomous:Some(r.since),wake:r.wake,settled:c.at,anchor:None,activity:None,walk_fraction:None,lost:false,reshape:None,
             family:vec![]
-        })).collect()
+        }
     }
 
     pub fn resident_start(&mut self,c:&County,seats:BTreeSet<String>)->Result<(),Refusal>{
@@ -694,7 +700,7 @@ impl Game {
         let mut known=BTreeSet::from([home.clone()]);
         if let Some(town)=&place.town {known.extend(c.landmarks(town));}
         let mut actors=Self::residents(c);
-        actors.insert(subject.clone(),Actor{body,site:home.clone(),pos:pos.clone(),home:Some(home.clone()),
+        actors.insert(subject.clone(),Actor{visit:None,body,site:home.clone(),pos:pos.clone(),home:Some(home.clone()),
             recall:Default::default(),
             known,memory:json!({}),observations:vec![],familiar:vec![],trials:vec![],location:c.geo.by_name[home],autonomous:None,wake:None,settled:c.at,anchor:None,
             activity:None,walk_fraction:None,lost:false,reshape:None,family:vec![]});

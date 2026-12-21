@@ -607,6 +607,18 @@ impl Game{
                 }
                 belief=self.projected(c,id)?;
             }
+            if self.actors()[id].first_arrival().is_some(){
+                let mut best=None;
+                for (i,n) in belief.view.body.needs.iter().enumerate(){
+                    if n.severity>0&&n.severity>=n.feel.unwrap_or(0){
+                        if let Some(step)=belief.relief(i,n,belief.left(n)){step.consider(&mut best);}
+                    }
+                }
+                if let Some(Choice{plan:Plan::Start(action,dt),..})=best{
+                    return self.begin(c,id,action,self.minute+dt);
+                }
+                return self.caravan_step(c,id,belief.idle_delay());
+            }
             let spoke=sold.is_some();
             // 没有本地急需、本人待答还价或到家交货时，赶集分支必定要求路线。
             // 在第一遍估价前准备它，避免先生成一份随即丢弃的挂单计划。

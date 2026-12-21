@@ -176,7 +176,7 @@ impl Game{
         let mut cooks=Table::new();
         for i in self.actors().ids(){
             let a=&self.actors()[i];
-            if a.lost{continue;}
+            if a.lost||a.outside(){continue;}
             let id=&names[i.0];
             if a.home.as_ref()==Some(a.site())&&a.on_road().is_none(){
                 let owner=a.body.household.first().unwrap_or(id);

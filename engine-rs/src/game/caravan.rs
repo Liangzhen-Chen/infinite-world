@@ -1,0 +1,216 @@
+//! 过境节点与县内使用同一本实物账。铺开九省三十一郡后，用相邻县郡的仓户
+//! 代替开局外仓，过界交接、行脚、挂牌、约定与成交仍然走这里的接口。
+use super::*;
+use crate::{ledger::Source,trade::Listing};
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+struct Member{id:String}
+#[derive(Deserialize)]
+#[serde(rename_all="camelCase")]
+pub(crate) struct Route{
+    node:String,gate:String,currency:String,journey_days:i64,
+    warehouse:Table<i64>,equipment:Table<i64>,party:Vec<Member>,
+    supply:Table<[i64;2]>,demand:Table<[i64;2]>,
+}
+impl Route{
+    fn arrival(&self,c:&County,start:i64)->i64{
+        // 走完县外路程后赶下一集。集日从子夜入境，余下县内路程按负重实走。
+        let day=start/c.day+self.journey_days;
+        let period=c.parameters.market.period_days;
+        (day+period-1)/period*period*c.day
+    }
+}
+impl County{
+    pub(crate) fn validate_routes(&self)->Result<(),Box<dyn std::error::Error>>{
+        let mut nodes=BTreeSet::new();
+        for (i,r) in self.routes.iter().enumerate(){
+            if !nodes.insert(&r.node)||!self.places.contains_key(&r.gate)||r.journey_days<=0
+                ||!self.items.get(&r.currency).is_some_and(|it|it.medium)||r.party.is_empty()
+                ||r.party.iter().any(|p|self.visitors.get(&p.id).and_then(|v|v.route)!=Some(i))
+                ||r.supply.iter().chain(&r.demand).any(|(n,[p,q])|*p<=0||*q<=0||!self.items.contains_key(n))
+                ||r.equipment.iter().any(|(n,q)|*q<=0||!r.warehouse.contains_key(n))
+                ||r.supply.keys().any(|n|r.demand.contains_key(n)||!r.warehouse.contains_key(n)){
+                return Err("invalid external market".into());
+            }
+        }
+        Ok(())
+    }
+    pub(crate) fn expected_visitors(&self,now:i64)->usize{
+        self.routes.iter().filter(|r|now>=r.arrival(self,self.at)).map(|r|r.party.len()).sum()
+    }
+}
+#[derive(Clone,Serialize,Deserialize)]
+pub(super) struct Visit{
+    first:i64,entered:i64,departed:Option<i64>,
+    trips:i64,imports:Table<i64>,exports:Table<i64>,
+}
+impl Actor{
+    pub(crate) fn first_arrival(&self)->Option<i64>{self.visit.as_ref().map(|v|v.first)}
+    pub(crate) fn outside(&self)->bool{self.visit.as_ref().is_some_and(|v|v.departed.is_some())}
+}
+
+impl Game{
+    // 每一腿都有来源和收方。节点不是资源生成器，县内流出统计只包括真实消耗。
+    fn border(&mut self,c:&County,id:&str,r:&Route,enter:bool)->Result<(),Refusal>{
+        let (from,to)=if enter{(r.node.as_str(),id)}else{(id,r.node.as_str())};
+        let mut wanted=r.equipment.clone();
+        if enter{
+            // 带够每类一笔收购的周转金，货样按外埠报价单位装载。
+            wanted.insert(r.currency.clone(),r.demand.values().map(|[p,_]|*p).sum());
+            for (name,[_,n]) in &r.supply{*wanted.entry(name.clone()).or_default()+=n;}
+        }
+        let mut legs=vec![];
+        let mut pieces=vec![];
+        let a=&self.actors[id];
+        let mut room=i128::from(a.motion(c,&a.body).capacity);
+        for (key,l) in self.ledger.held(from){
+            let qty=if enter{
+                let Some(n)=wanted.get_mut(&l.resource) else{continue};
+                let take=l.qty.min(i128::from(*n));
+                *n-=take as i64;
+                take
+            }else{l.qty};
+            if qty<=0{continue;}
+            room-=i128::from(c.items[&l.resource].mass)*qty;
+            if enter&&room<0{return Err(DENIED);}
+            if l.instance.is_some(){pieces.push(key.clone());}
+            legs.push(Leg{from:Source::Lot(from.into(),key.clone()),resource:l.resource.clone(),qty,to:Some((to.into(),None))});
+        }
+        let carry=c.parameters.stow["carryKind"].as_str().ok_or(UNKNOWN)?;
+        self.post(c,&legs)?;
+        for key in pieces{self.set_holding(c,id,to,&key,enter.then(||carry.into()))?;}
+        let visit=self.actors.get_mut(id).unwrap().visit.as_mut().unwrap();
+        let register=if enter{&mut visit.imports}else{&mut visit.exports};
+        for leg in &legs{
+            *register.entry(leg.resource.clone()).or_default()+=leg.qty as i64;
+        }
+        if self.metrics.flow{eprintln!("BORDER {}",json!([self.minute,from,to,legs]));}
+        Ok(())
+    }
+
+    pub(crate) fn crossings(&mut self,c:&County)->Result<(),Refusal>{
+        for (id,t) in &c.visitors{
+            let r=&c.routes[t.route.ok_or(UNKNOWN)?];
+            if let Some(a)=self.actors.find(id){
+                if a.lost{continue;}
+                let Some(out)=a.visit.as_ref().and_then(|v|v.departed) else{continue};
+                if self.minute<r.arrival(c,out){continue;}
+            }else{
+                if self.minute<r.arrival(c,c.at){continue;}
+                let mut a=Self::from_entry(c,t);
+                a.compile(c)?;
+                a.visit=Some(Visit{first:self.minute,entered:self.minute,departed:None,trips:0,imports:Table::new(),exports:Table::new()});
+                self.actors.append(id.clone(),a);
+                self.names=self.actors.ids().map(|i|self.actors.name(i).to_owned()).collect();
+            }
+            let a=self.actors.get_mut(id).unwrap();
+            c.growth.apply(&mut a.body,self.minute,Some(a.settled),c.scale);
+            a.settled=self.minute;
+            let v=a.visit.as_mut().unwrap();
+            v.entered=self.minute;
+            v.trips+=1;
+            v.departed=None;
+            self.border(c,id,r,true)?;
+            self.occupants.entry(r.gate.clone()).or_default().insert(id.clone());
+            self.wake(id,self.minute);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn caravan_step(&mut self,c:&County,id:&str,alarm:Option<i64>)->Result<(),Refusal>{
+        let t=&c.visitors[id];
+        let r=&c.routes[t.route.ok_or(UNKNOWN)?];
+        let a=&self.actors[id];
+        let now=self.minute;
+        let date=a.visit.as_ref().unwrap().entered;
+        let open=date+c.parameters.market.open_minute;
+        let close=date+c.parameters.market.close_minute;
+        let returning=now>=close;
+        let dest=if returning{&r.gate}else{t.market.as_ref().ok_or(UNKNOWN)?};
+        if a.site()!=dest{
+            let speed=a.motion(c,&a.body).speed(&c.parameters.speed,c.scale,self.ledger.mass(c,id));
+            if let Ok((dt,landing))=c.walk(a.site(),a.pos(),dest,now,speed){
+                return self.begin(c,id,Action::Walk{place:dest.clone(),landing},now+dt.max(1));
+            }
+            self.wake(id,now+alarm.unwrap_or(c.day));
+            return Ok(());
+        }
+        if returning{
+            self.withdraw(id);
+            self.border(c,id,r,false)?;
+            let i=self.actors.id(id);
+            self.cancel_wake(i);
+            let a=&mut self.actors[i];
+            a.visit.as_mut().unwrap().departed=Some(now);
+            a.anchor=None;
+            let occupants=self.occupants.get_mut(dest).unwrap();
+            occupants.remove(id);
+            if occupants.is_empty(){self.occupants.remove(dest);}
+            return Ok(());
+        }
+        if now>=open{
+            // 只吃当面可兑现、扣除外埠成本仍有盈余的单。成交复查双方实物和负重。
+            let bids:Vec<_>=self.perceive(c,id).offers.iter().filter(|o|!o.mine&&!o.busy&&o.cannot.is_none()&&(
+                o.give==r.currency&&r.supply.get(o.want).is_some_and(|[p,q]|
+                    o.qty as i128*(*q as i128)>o.want_qty as i128*(*p as i128)&&
+                    self.ledger.carried(id).filter(|l|l.resource==o.want).map(|l|l.qty).sum::<i128>()>=
+                        i128::from(o.want_qty+r.equipment.get(o.want).copied().unwrap_or(0)))||
+                o.want==r.currency&&r.demand.get(o.give).is_some_and(|[p,q]|
+                    o.qty as i128*(*p as i128)>o.want_qty as i128*(*q as i128))
+            )).map(|o|o.id.to_owned()).collect();
+            for key in bids{
+                let mut s=Selection::default();
+                s.targets.insert("offer".into(),key);
+                let _=self.trade(c,id,"offer.accept",&s);
+            }
+            let mut offers=vec![];
+            for (k,l) in self.ledger.held(id){
+                if let Some(&[price,n])=r.supply.get(&l.resource){
+                    if l.qty>=i128::from(n+r.equipment.get(&l.resource).copied().unwrap_or(0)){
+                        offers.push((false,Listing::new(k,&r.currency,n,price+1)));
+                    }
+                }else if l.resource==r.currency{
+                    for (good,&[price,n]) in &r.demand{
+                        if price>1&&l.qty>=i128::from(price-1){
+                            offers.push((true,Listing::new(k,good,price-1,n)));
+                        }
+                    }
+                }
+            }
+            self.reconcile_after(c,id,offers,Some(close),false)?;
+        }
+        let next=if now<open{open}else{close};
+        self.wake(id,alarm.map_or(next,|dt|next.min(now+dt.max(1))));
+        Ok(())
+    }
+
+    pub(super) fn verify_routes(&self,c:&County)->Result<(),String>{
+        if self.actors.is_empty(){return Ok(());}
+        for i in self.actors.ids(){
+            if self.actors[i].visit.is_some()!=c.visitors.contains_key(self.actors.name(i)){return Err("visitor identity".into());}
+        }
+        for r in &c.routes{
+            let mut remaining:Table<i128>=r.warehouse.iter().map(|(k,n)|(k.clone(),i128::from(*n))).collect();
+            let first=r.arrival(c,c.at);
+            for m in &r.party{
+                let id=&m.id;
+                let Some(a)=self.actors.find(id) else{if first<=self.minute{return Err("missing visitor".into());}continue};
+                let v=a.visit.as_ref().ok_or("missing visit")?;
+                if v.first!=first||v.entered<first||v.entered>self.minute||v.trips<1
+                    ||v.departed.is_some_and(|at|at<v.entered||at>self.minute||a.site()!=&r.gate
+                        ||a.activity.is_some()||a.wake.is_some()||self.ledger.held(id).next().is_some()
+                        ||self.posted(self.actors.id(id)).next().is_some()){return Err(format!("invalid crossing {id}"));}
+                for (table,sign) in [(&v.imports,-1),(&v.exports,1)]{
+                    for (k,q) in table{
+                        if *q<=0||!c.items.contains_key(k){return Err("invalid manifest".into());}
+                        *remaining.entry(k.clone()).or_default()+=i128::from(*q)*sign;
+                    }
+                }
+            }
+            for l in self.ledger.carried(&r.node){*remaining.entry(l.resource.clone()).or_default()-=l.qty;}
+            if remaining.values().any(|n|*n!=0){return Err(format!("unbalanced node {}",r.node));}
+        }
+        Ok(())
+    }
+}

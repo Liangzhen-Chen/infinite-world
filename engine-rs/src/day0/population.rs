@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 pub(super) struct Population{
     pub births:Value,pub residents:Value,pub growth:Value,pub motion:Value,
-    pub usage:Value,pub book:Accounts,pub menu:Value,pub templates:Value,
+    pub usage:Value,pub visitors:Value,pub book:Accounts,pub menu:Value,pub templates:Value,
 }
 impl World<'_>{
     pub fn avatar(&self)->String{
@@ -126,6 +126,17 @@ impl World<'_>{
             profiles.push(self.profile(id,&p,&growth));
             people.insert(id.clone(),p);
         }
+        let routes=list(self.get("economyLedger","externalMarkets"));
+        let mut outsiders=Table::new();
+        for route in routes{
+            for passenger in list(&route["party"]){
+                let id=text(&passenger["id"]);
+                let p=self.instantiate(id,passenger,text(&passenger["species"]));
+                assert!(self.table("person").get(id).is_none()&&id!=avatar&&self.adult(&p));
+                assert!(outsiders.insert(id.to_owned(),p).is_none(),"duplicate traveller");
+            }
+        }
+        for (id,p) in &outsiders{profiles.push(self.profile(id,p,&growth));}
         let mut candidates=vec![];
         for &sp in &playable{
             for &id in &origins{
@@ -136,7 +147,7 @@ impl World<'_>{
         }
         growth["people"]=json!(profiles);
         let g:Growth=serde_json::from_value(growth.clone()).unwrap();
-        growth["people"].as_array_mut().unwrap().truncate(people.len());
+        growth["people"].as_array_mut().unwrap().truncate(people.len()+outsiders.len());
         let mut book=Accounts::public(self,geo,c);
         let mut usage=c.usage.clone();
         usage["stems"][avatar]=json!(self.stem(avatar));
@@ -147,7 +158,7 @@ impl World<'_>{
         let core=self.get("reshape","core");
         let mut next=book.serial;
         for (i,(sp,id,p)) in candidates.into_iter().enumerate(){
-            let index=people.len()+i;
+            let index=people.len()+outsiders.len()+i;
             let (mut body,daily,_)=self.anatomy(avatar,&p,&g,index,&profiles[index],&motion[sp]);
             let mut props=json!({});
             for k in ["attributes","sex","birthMinute","species","lifespanYears","adultMassKg"]{props[k]=p[k].clone();}
@@ -266,8 +277,34 @@ impl World<'_>{
             for (res,n) in max{assert!(n>=0,"underfunded household {holder} {res}");add(pool,&res,n);}
         }
         for (unit,stock) in reserve{book.reserve(self,&unit,text(&unissued["residentLot"]),stock);}
+        let mut visitors=json!({});
+        for (k,route) in routes.iter().enumerate(){
+            let node=text(&route["node"]);
+            assert!(self.table("org").get(node).is_none()&&self.table("person").get(node).is_none()&&book.lots.iter().all(|l|l["owner"]!=node));
+            let cargo:Vec<_>=obj(&route["warehouse"]).iter().map(|(name,n)|{
+                assert!(int(n)>0);
+                json!({"item":c.items[name]["item"],"n":n})
+            }).collect();
+            for (name,qty) in book.kit(self,c,node,&cargo,None,None,&mut Value::Null){
+                book.grant(self,node,&outfit["purpose"],&name,qty,None,None);
+            }
+            let gate=text(&route["gate"]);
+            let dest=text(&route["destination"]);
+            let market=self.market(geo,dest).expect("unknown destination market");
+            assert_eq!(geo.places[market]["town"],dest);
+            for passenger in list(&route["party"]){
+                let id=text(&passenger["id"]);
+                let p=&outsiders[id];
+                let sp=text(&p["species"]);
+                let i=people.len()+outsiders.keys().position(|key|key==id).unwrap();
+                let (body,_,_)=self.anatomy(id,p,&g,i,&profiles[i],&motion[sp]);
+                usage["stems"][id]=json!(self.stem(id));
+                visitors[id]=json!({"route":k,"place":gate,"pos":land(self.seed,id,self.at,&geo.places[gate]),"body":body,
+                    "market":market,"known":[gate,dest,market],"wants":[],"memory":{},"buffer":self.buffer(p),"since":self.at});
+            }
+        }
         usage["aged"]=Value::Object(std::mem::take(&mut book.aged));
         usage["taken"]=json!(book.taken);
-        Population{residents,growth,book,menu,motion,usage,templates,births}
+        Population{residents,visitors,growth,book,menu,motion,usage,templates,births}
     }
 }

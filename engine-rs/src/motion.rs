@@ -75,7 +75,7 @@ impl Actor {
         self.incapacity(c).is_none()
     }
     pub(crate) fn incapacity(&self,c:&County)->Option<&'static str>{
-        if self.lost{return Some("why_unconscious");}
+        if self.lost||self.outside(){return Some("why_unconscious");}
         let p=&c.parameters.motion[&self.body.species];
         if p.sleep_blocks&&self.activity().as_ref().is_some_and(|x|matches!(x.action,Action::Sleep)){return Some("why_asleep");}
         let committed=self.anchor.as_ref().map(|(_,levels)|levels.as_slice());

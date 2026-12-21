@@ -84,7 +84,31 @@ try{
   assert.deepEqual(before,await view());
   const pack=JSON.parse(readFileSync(path));
   const state=JSON.parse(pack.shards[pack.manifest.shardDigests.state]);
-  assert.equal(Object.keys(state.actors).length,people);
+  const routes=JSON.parse(readFileSync(new URL('../../world/rules/tables/economy/ledger.json',import.meta.url))).rows
+    .find(row=>row.key==='externalMarkets').value;
+  const locals=[...Object.keys(c.residents),before.self.subject];
+  const visitors=[];
+  for(const route of routes){
+    const first=Math.ceil((Math.floor(c.at/c.day)+route.journeyDays)/market.periodDays)*market.periodDays*c.day;
+    assert.ok(first>=c.day);
+    for(const {id} of route.party){
+      assert.ok(!locals.includes(id)&&!visitors.includes(id));
+      if(minute<first){assert.ok(!Object.hasOwn(state.actors,id));continue;}
+      visitors.push(id);
+      const v=state.actors[id].visit;
+      assert.equal(v.first,first);
+      assert.ok(v.entered>=first&&v.entered<=minute);
+      if(v.departed!==null){
+        assert.ok(v.departed>=v.entered&&v.departed<=minute);
+        assert.equal(state.actors[id].site,route.gate);
+        assert.ok(!Object.hasOwn(state.ledger.goods,id));
+      }
+    }
+  }
+  assert.equal(locals.length,people);
+  assert.equal(new Set(locals).size,locals.length);
+  for(const id of locals)assert.equal(state.actors[id].visit,undefined);
+  assert.deepEqual(Object.keys(state.actors).sort(),[...locals,...visitors].sort());
   assert.ok(state.inputs.length<=c.day+1 && state.events.length<=c.day);
   const {live,lost,causes}=census(state,days);
   const plots=Object.entries(c.regrowth.plots).map(([unit,p])=>({

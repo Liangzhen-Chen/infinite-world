@@ -86,6 +86,7 @@ pub enum Direction { Put, Pick, Wear, Doff, Takeout }
 
 #[derive(Deserialize)]
 pub struct Resident {
+    pub(crate) route:Option<usize>,
     pub calendar:Option<String>,
     #[serde(default,rename="emptyCurrencies")]
     pub empty_currencies:Vec<String>,
@@ -215,6 +216,8 @@ pub struct County {
     pub templates: Table<Table<Template>>,
     pub homes: Table<Vec<String>>,
     pub residents: Table<Resident>,
+    pub(crate) visitors: Table<Resident>,
+    pub(crate) routes: Vec<crate::game::caravan::Route>,
     pub inventory: Vec<Lot>,
     pub abandoned: std::collections::BTreeSet<String>,
     pub items: Table<Item>,
@@ -258,9 +261,9 @@ impl County {
         c.seed = day.manifest.seed;
         // 与 graphOf 一致，地理表里还未落入地点树的端点不能作中转站。
         c.parameters.roads.retain(|e|day.place_rows.contains(&e.from)&&day.place_rows.contains(&e.to));
-        if c.growth.people.len()!=c.residents.len(){return Err("growth profile coverage".into());}
+        if c.growth.people.len()!=c.residents.len()+c.visitors.len(){return Err("growth profile coverage".into());}
         for (index,p) in c.growth.people.iter().enumerate(){
-            let b=&mut c.residents.get_mut(&p.id).ok_or("unknown growth subject")?.body;
+            let b=&mut c.residents.get_mut(&p.id).or_else(||c.visitors.get_mut(&p.id)).ok_or("unknown growth subject")?.body;
             if b.profile.replace(index).is_some(){return Err("duplicate growth subject".into());}
             let mut derived=b.clone();
             c.growth.apply(&mut derived,c.at,None,c.scale);
@@ -298,7 +301,8 @@ impl County {
         c.geo=crate::index::Geography::compile(&c);
         c.products=crate::index::Products::compile(&c);
         c.outdoors=crate::travel::Ground::compile(&mut c);
-        let mut names:Vec<_>=c.residents.keys().cloned().chain(c.births.values().flat_map(|homes|homes.values())
+        c.validate_routes()?;
+        let mut names:Vec<_>=c.residents.keys().chain(c.visitors.keys()).cloned().chain(c.births.values().flat_map(|homes|homes.values())
             .flat_map(|species|species.values()).flat_map(|origins|origins.values()).map(|t|t.subject.clone())).collect();
         names.sort();
         names.dedup();
@@ -341,7 +345,7 @@ impl County {
             return Err("invalid county data".into());
         }
         c.regrowth.validate(&c,day)?;
-        for body in c.residents.values().map(|r| &r.body)
+        for body in c.residents.values().chain(c.visitors.values()).map(|r| &r.body)
             .chain(c.births.values().flat_map(|h|h.values()).flat_map(|b|b.values()).flat_map(|o|o.values().map(|t|&t.body))) {
             if !c.learning.covers(body)||c.recipes.values().any(|r|!body.opening_factors.contains_key(&r.skill)){
                 return Err("incomplete skill definitions or body factors".into());

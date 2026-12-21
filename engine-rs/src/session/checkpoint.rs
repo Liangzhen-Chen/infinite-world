@@ -46,7 +46,7 @@ impl Session {
             if point.seats.len()!=1||!point.seats.contains(&t.subject){return Err(CORRUPT);}
         }
         if point.created!=created||point.seats.is_empty()||point.seats.iter().any(|id|point.actors().find(id).is_none())
-            ||point.actors().ids().count()!=c.residents.len()+usize::from(birth.is_some())
+            ||point.actors().ids().count()!=c.residents.len()+usize::from(birth.is_some())+c.expected_visitors(now)
             ||c.residents.keys().any(|id|point.actors().find(id).is_none()){return Err(CORRUPT);}
         if !c.abandoned.is_subset(&point.abandoned)||point.abandoned.difference(&c.abandoned).any(|holder|{
             !holder.rsplit_once('@').is_some_and(|(id,t)|point.actors().find(id).is_some()&&
@@ -73,7 +73,7 @@ impl Session {
             let id=point.actors().name(i);
             let a=&point.actors()[i];
             let b=&a.body;
-            let resident=c.residents.get(id);
+            let resident=c.residents.get(id).or_else(||c.visitors.get(id));
             let initial=resident.map(|r|&r.body).or_else(||birth.filter(|t|t.subject==id).map(|t|&t.body)).ok_or(CORRUPT)?;
             if b.profile!=initial.profile{return Err(CORRUPT);}
             let mut aged=initial.starting_body();
