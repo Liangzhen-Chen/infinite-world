@@ -860,3 +860,9 @@ export function takeInterrupted(engine, state, effect, ctx) {
 export const TAKE_WRITER = registerPrimitiveWriter('rules/place/resource-field.mjs#takeWriter', takeWriter);
 /** take 打断写者的登记项（systems.take.interruptWriter；place 域 manifest 收齐）。 */
 export const TAKE_INTERRUPTED = registerInterruptWriter('rules/place/resource-field.mjs#takeInterrupted', takeInterrupted);
+
+/** 直接资源场，排除借设施间接取用的别处存量。 */
+export function directStock(engine, state, place) {
+  return engine.bake.placeTree.parentOf.has(place) && isStockUnit(engine, state, place) &&
+    typeof dimOrNull(engine, state, engine.bake.placeTree.kind, place, ACCESS_STOCK)?.value !== 'string';
+}

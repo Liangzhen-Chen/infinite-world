@@ -10,7 +10,7 @@ import { awake } from '../body/action-capacity.mjs';
 import { controlledByPlayer } from '../social/control.mjs';
 import { holdersOf } from '../social/holdings.mjs';
 import { knownPlaces, believedDraws } from '../social/observer.mjs';
-import { drawnAt } from '../place/resource-field.mjs';
+import { directStock, drawnAt } from '../place/resource-field.mjs';
 import { requireTradable, physicalItemOf, isSpendable, parseAccount } from './ledger.mjs';
 import { whereOf, walking, meetingPlace, requireHandOver, requireInHand, requireRoomToReceive, requireMobile, postDelivery, tradeWindow } from './trade.mjs';
 
@@ -56,7 +56,7 @@ export function visibleTerms(e, s, actor, at) {
 }
 
 function grantable(e, s, issuer, source, resource) {
-  if (!e.bake.placeTree.parentOf.has(source)) return false;
+  if (!directStock(e, s, source)) return false;
   const owners = holdersOf(e, s, source, String(ruleValue(e.docData, 'polity', 'commissionTitle')));
   return (!owners.length || owners.every((o) => o.holder === issuer)) &&
     drawnAt(e, s, source).some((d) => d.product === resource && !d.matter.needsContainer);
