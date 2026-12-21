@@ -598,7 +598,7 @@ export function vesselOf(engine, state, account) {
 
 /**
  * 一件空容器（vesselOf 给的）能装几件取用产物（与 loadedSpace 同一组条件与容积、承重算法）；盛不住为 0。只读。
- * @param {StockEngine} engine @param {object} state @param {{id: string, kind: string}} vessel @param {ReturnType<typeof drawnAt>[number]} d @returns {number}
+ * @param {StockEngine} engine @param {object} state @param {{id: string, kind: string}} vessel @param {Pick<ReturnType<typeof drawnAt>[number], 'matter'|'product'>} d @returns {number}
  */
 export function vesselHolds(engine, state, { id, kind }, d) {
   if (!d.matter.needsContainer) return 0; // 散装固体（柴、陶土、熟粮）不装容器，背着走（computeRoom）

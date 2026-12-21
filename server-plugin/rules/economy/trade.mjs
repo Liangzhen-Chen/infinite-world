@@ -250,7 +250,7 @@ export function requireRoomToReceive(engine, state, holder, resource, qty, why =
   requireContainerRoom(engine, state, holder, resource, qty, { reason: why.room, leaving, reasonIfLeaving: why.roomAfter });
 }
 
-/** 交割后净增的重量不能让收方寸步难行，卸货减重始终允许。 */
+/** 交割后净增的重量不能让收方寸步难行，卸货减重始终允许。 @param {LegWhy} [why]  */
 export function requireMobile(engine, state, holder, resource, qty, leaving = null, why = LEG_WHY.own) {
   if (!hasBody(engine, state, holder)) return;
   const mass = (r, /** @type {bigint} */ n) => {
@@ -263,7 +263,7 @@ export function requireMobile(engine, state, holder, resource, qty, leaving = nu
   const net = mass(resource, qty) - (leaving ? mass(parseAccount(engine, leaving.account).resource, leaving.qty) : 0n);
   if (net <= 0n) return;
   const { speedFactor } = loadOf(engine, state, holder, { extraKg: fixedToNumber(net) });
-  if (!speedFactor.known || !speedFactor.value) throw refuse('trade: cannot move with load', { reason: why === LEG_WHY.maker ? 'why_maker_too_heavy' : 'why_too_heavy' });
+  if (!speedFactor.known || !speedFactor.value) throw refuse('trade: cannot move with load', { reason: why.short === LEG_WHY.maker.short ? 'why_maker_too_heavy' : 'why_too_heavy' });
 }
 
 /**

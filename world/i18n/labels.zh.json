@@ -531,7 +531,9 @@
  "why_maker_vessel_not_empty": {
   "label": "这张单挂出的容器里还盛着东西，倒空了才交得出"
  },
- "why_maker_too_heavy": {"label": "摊主接下这批货就走不动了"},
+ "why_maker_too_heavy": {
+  "label": "摊主接下这批货就走不动了"
+ },
  "why_maker_held_piece": {
   "label": "摊主还没把这件东西腾出来，暂时交不了货"
  },
