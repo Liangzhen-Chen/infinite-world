@@ -25,7 +25,7 @@ pub struct Counts {
     pub accept:u64,
     #[cfg(test)]
     #[serde(skip)]
-    pub sales:Vec<(i64,String,String,String,i64,bool)>,
+    pub sales:Vec<(i64,String,String,String,i64,bool,bool)>,
     #[cfg(test)]
     #[serde(skip)]
     pub eaten:Vec<(i64,String,String,i64)>,

@@ -663,7 +663,8 @@ impl Game {
                     #[cfg(test)]
                     for (seller,buyer,goods,n,pay) in [(o.maker.as_str(),id,&o.give,o.qty,&o.want),(id,o.maker.as_str(),&o.want,o.want_qty,&o.give)]{
                         if !c.items[goods].medium{
-                            self.metrics.sales.push((now,seller.into(),buyer.into(),goods.clone(),n,c.items[pay].medium));
+                            let market=c.residents.get(seller).is_some_and(|r|r.market.as_ref()==Some(&site));
+                            self.metrics.sales.push((now,seller.into(),buyer.into(),goods.clone(),n,c.items[pay].medium,market));
                         }
                     }
                     if self.metrics.trace.is_some()||self.metrics.flow{eprintln!("EXCHANGE {}",json!([now,id,op,o.id,o.maker,o.give,o.qty,o.want,o.want_qty]));}

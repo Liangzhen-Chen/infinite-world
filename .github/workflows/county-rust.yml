@@ -19,17 +19,8 @@ jobs:
         shell: bash
     env:
       RUST_BACKTRACE: '1'
-      COUNTY_AUDIT_STATE: ${{ github.workspace }}/engine-rs/target/minute-state.json
-      COUNTY_PROTOCOL_TEMP: ${{ github.workspace }}/engine-rs/target/protocol
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: npm
-      - run: npm ci --prefix ..
       - name: 构建 Rust 宿主与校验真实创世
         run: |
           cargo build --release --locked
@@ -43,6 +34,30 @@ jobs:
             engine-rs/target/day0/
           if-no-files-found: error
           retention-days: 2
+
+  native:
+    needs: county
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: engine-rs
+        shell: bash
+    env:
+      RUST_BACKTRACE: '1'
+      COUNTY_AUDIT_STATE: ${{ github.workspace }}/engine-rs/target/minute-state.json
+      COUNTY_PROTOCOL_TEMP: ${{ github.workspace }}/engine-rs/target/protocol
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --prefix ..
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-host
+          path: engine-rs/target
+      - run: chmod +x target/release/county
       - name: 原生单测与县域 45、90、140 日体检
         run: cargo test --release --locked -- --show-output
       - name: 逐分钟与整日推进、存读一致性
@@ -55,7 +70,6 @@ jobs:
 
   host:
     needs: county
-    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -94,7 +108,6 @@ jobs:
 
   performance:
     needs: county
-    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     defaults:
       run:

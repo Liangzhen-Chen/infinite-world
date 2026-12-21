@@ -174,13 +174,13 @@ test('jsconfig.json 或 tsconfig.json：exclude 含 archive 与 SillyTavern，in
 
 test('源码：engine-rs/、tools/、tests/ 下 .mjs/.js 无 @ts-nocheck / @ts-ignore / @ts-expect-error 指令', () => {
   const hits = [];
-  for (const dir of ['engine-rs/offline/', 'engine-rs/tests/', 'tools/', 'tests/']) {
-    for (const fileUrl of walkSource(dir)) {
+  const sources = ['engine-rs/offline/', 'engine-rs/tests/', 'tools/', 'tests/'].flatMap(dir => [...walkSource(dir)]);
+  sources.push(new URL('engine-rs/bridge.mjs', ROOT));
+  for (const fileUrl of sources) {
       const lines = readFileSync(fileUrl, 'utf8').split(/\r?\n/);
       lines.forEach((line, idx) => {
         if (DIRECTIVE.test(line)) hits.push(`${fileURLToPath(fileUrl)}:${idx + 1}`);
       });
-    }
   }
   assert.deepEqual(hits, [], `发现类型检查指令：\n${hits.join('\n')}`);
 });
