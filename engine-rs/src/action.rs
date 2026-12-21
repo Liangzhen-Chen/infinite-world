@@ -268,6 +268,7 @@ impl Game {
 
     pub fn prepare(&self,c:&County,id:&str,primitive:&Value,selection:&Selection)->Result<(Action,i64),Refusal>{
         let actor=&self.actors()[id];
+        if !matches!(primitive["op"].as_str(),Some("time"|"await"))&&!actor.able(c){return Err("E-ACT-CAPACITY");}
         let v=self.perceive(c,id);
         let t=&selection.targets;
         let n=&selection.numbers;

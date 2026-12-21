@@ -7,6 +7,7 @@ impl Game {
         let mut menu=Menu{optional:Table::new(),causes:Table::new(),rows:vec![],unavailable:vec![],keys:Table::new()};
         let Some(id)=subject else {menu.rows=opening.to_vec();return menu};
         let actor=&self.actors()[id];
+        let able=actor.able(c);
         if let Some((place,_,_))=actor.on_road() {
             for (key,rule) in &c.actions {
                 if c.primitive(key).is_some_and(|p|p["op"]=="walk") {
@@ -37,6 +38,12 @@ impl Game {
             let Some(primitive)=c.primitive(action) else {continue};
             let op=primitive["op"].as_str().unwrap();
             if op=="create" || (op=="await")!=actor.lost || (actor.lost && actor.reshape.is_none()){continue;}
+            if !able&&!matches!(op,"time"|"await"){
+                menu.causes.insert(action.clone(),"E-ACT-CAPACITY");
+                menu.unavailable.push(json!({"act":action,"actionId":action,"group":rule["menu"]["group"],
+                    "slots":{},"code":"E-ACT-CAPACITY","facts":{}}));
+                continue;
+            }
             let mut r=json!({"act":action,"actionId":action,"op":op,"group":rule["menu"]["group"],"slots":{},"numbers":{}});
             if let Some(direction)=c.direction(primitive) {r["direction"]=json!(direction);}
             let mut usable=true;
@@ -103,7 +110,7 @@ impl Game {
                             if source.available==0 {why.get_or_insert("why_source_dry");continue;}
                             if op=="ingest.stock" {
                                 if !row.facility{continue;}
-                                if let Err(reason)=v.portion(c,&row.product,1){why=Some(reason);continue;}
+                                if let Err(reason)=v.portion(c,&row.product,1){why.get_or_insert(reason);continue;}
                             }
                             if op=="take" {
                                 if let Err(reason)=self.limit(c,id,row){why.get_or_insert(reason);continue;}

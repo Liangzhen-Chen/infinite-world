@@ -73,7 +73,7 @@ impl World<'_>{
         }
         known
     }
-    fn adult(&self,p:&Value)->bool{
+    pub(super) fn adult(&self,p:&Value)->bool{
         let rel=|years:&Value|{
             let [n,d]=self.ages(fixed(years));
             ratio(self.at-int(&p["birthMinute"]),n,d)

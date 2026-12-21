@@ -1,4 +1,6 @@
 mod compile;
+#[cfg(test)]
+mod capacity;
 mod stock;
 mod population;
 mod grid;
@@ -104,9 +106,9 @@ impl Day0 {
         }
         let (manifest,initial)=if let Some(snapshot)=snapshot{
             let manifest:Manifest=serde_json::from_slice(&fs::read(snapshot.join("manifest.json"))?)?;
-            if manifest.world_digest!=world_digest{return Err("world digest mismatch".into());}
+            if manifest.world_digest!=world_digest{return Err("world digest mismatch：世界数据已变更，请在仓库根目录执行 npm run day0，再运行 npm start".into());}
             let bytes=fs::read(snapshot.join("state.json"))?;
-            if digest(&bytes)!=manifest.state_digest{return Err("Day-0 state digest mismatch".into());}
+            if digest(&bytes)!=manifest.state_digest{return Err("Day-0 state digest mismatch：开局缓存已损坏，请在仓库根目录执行 npm run day0".into());}
             (manifest,serde_json::from_slice(&bytes)?)
         }else{
             let world=world::World::read(root,&rules)?;
@@ -125,6 +127,23 @@ impl Day0 {
         let places=json(&root.join("ontology/dimensions/place.json"))?;
         let place_rows=places["rows"].as_object().ok_or("missing place rows")?.keys().cloned().collect();
         Ok(Self { manifest, initial, rules, wire, place_rows })
+    }
+}
+
+#[cfg(test)]
+impl Day0 {
+    pub(crate) fn opening_roster(&self,root:&Path)->(BTreeSet<String>,BTreeSet<String>){
+        use world::*;
+        let world=World::read(root,&self.rules).unwrap();
+        let mut roster=BTreeSet::new();
+        let mut children=BTreeSet::new();
+        for (id,row) in obj(world.table("person")){
+            let Some(home)=row["homePlace"].as_str() else{continue};
+            if !world.chain(home).iter().any(|&p|world.table("place")[p]["genOpen"]==true){continue;}
+            roster.insert(id.clone());
+            if !world.adult(&world.instantiate(id,row,text(&row["species"]))){children.insert(id.clone());}
+        }
+        (roster,children)
     }
 }
 

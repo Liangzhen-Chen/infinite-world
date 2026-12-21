@@ -82,6 +82,17 @@ impl World<'_>{
             }).collect();
             json!(weights)
         });
+        // 意识与步速、负重沿用同一部位贡献和状态档修正，不能依赖某门技能恰好引用了意识。
+        let mind=obj(self.vocab("capability")).iter().find(|(_,v)|v["dimKey"]=="consciousness").unwrap().0;
+        if !caps.contains(mind){caps.push(mind.clone());}
+        let consciousness=caps.iter().position(|k|k==mind).unwrap();
+        let blocks=|status:&str|{
+            let row=&self.table("status")[status];
+            let family=&self.vocab("status_family")[text(&row["family"])];
+            ["suppressesAwake","incapacitating","terminal"].iter().any(|k|family[*k]==true)
+        };
+        let sleep_blocks=blocks(text(&self.get("health","sleep")["status"]));
+        let mut blocking=vec![];
         let defs:Vec<_>=caps.iter().map(|cap|{
             let key=text(&self.vocab("capability")[cap]["dimKey"]);
             let base:i64=list(&plan["parts"]).iter().filter_map(|p|p["contributes"][cap].is_number().then(||fixed(&p["contributes"][cap]))).sum();
@@ -93,6 +104,7 @@ impl World<'_>{
             matches!(scope,"body"|"body_plan")&&key==name);
         for (index,i) in self.order(growth).into_iter().enumerate(){
             let status=text(&self.vocab("body_need")[text(&growth["needs"][i]["id"])]["status"]);
+            if blocks(status){blocking.push(index);}
             let stages=list(&self.table("status")[status]["stages"]);
             let modifiers:Vec<Vec<_>>=stages.iter().map(|s|s["modifiers"].as_array().into_iter().flatten()
                 .filter(|m|defs.iter().any(|(k,_,_)|applies(m,k))).map(|m|(status,m)).collect()).collect();
@@ -124,7 +136,9 @@ impl World<'_>{
             }
             v.clamp(fixed(&def["bounds"][0]),fixed(&def["bounds"][1]))
         }).collect()).collect();
-        json!({"axes":axes,"values":values,"skills":skills,"floor":fixed(self.get("skill","bodyFloor"))})
+        json!({"axes":axes,"values":values,"skills":skills,
+            "consciousness":consciousness,"awake_min":fixed(self.get("capacity","awakeMin")),
+            "sleep_blocks":sleep_blocks,"blocking":blocking,"floor":fixed(self.get("skill","bodyFloor"))})
     }
     pub fn anatomy(&self,id:&str,p:&Value,g:&Growth,i:usize,profile:&Value,motion:&Value)->(Value,Table<i64>,Option<i64>){
         let species=text(&p["species"]);

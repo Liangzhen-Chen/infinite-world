@@ -159,7 +159,7 @@ impl Game{
         let maker=&r.issuer;
         let (owner,key)=s.lot.as_ref().ok_or(REFUSED)?;
         if owner!=id||r.counterparty.as_deref()!=Some(id)||self.actors[id].site!=r.place||
-            self.actors[maker].site!=r.place||self.actors[maker].away(){return Err(REFUSED);}
+            self.actors[maker].site!=r.place||self.actors[maker].away()||!self.actors[maker].able(c){return Err(REFUSED);}
         self.handover(c,id,key,r.deliver.qty)?;
         let good=&r.deliver.resource;
         if self.ledger.goods()[id][key].resource!=*good{return Err(REFUSED);}
@@ -205,6 +205,7 @@ impl Game{
         self.restore_agreements();
     }
     pub(crate) fn mutate_obligation(&mut self,c:&County,id:&str,op:&str,s:&Selection)->Result<Value,Refusal>{
+        if !self.actors[id].able(c){return Err("E-ACT-CAPACITY");}
         if self.actors[id].away(){return Err(REFUSED);}
         let row=if op=="obligation.post"{self.post_terms(c,id,s)?}else{
             let mut r=self.obligations.live.get(s.targets.get("id").ok_or(REFUSED)?).filter(|r|self.minute<r.due()).cloned().ok_or(REFUSED)?;

@@ -141,6 +141,8 @@ impl World<'_>{
         assert_eq!(errors.len(),errors.iter().collect::<BTreeSet<_>>().len());
         let state=json!({"genesis":{"genesisMinute":self.at,"worldSeed":self.seed,"openingMinute":self.at},
             "clock":{"minute":self.at},"growth":rows(&geo.plots,|_,v|v["initial"].clone())});
+        // play、opportunities 仍按模板采样，原生回归仍读 avatar。待其迁到完整 births
+        // 与受控席位，并逐项验清所有合法开局后一起撤去这两个兼容字段。
         let county=json!({"at":self.at,"scale":self.scale,"day":self.day,"avatar":avatar,"homes":geo.homes,"templates":pop.templates,
             "births":pop.births,"residents":pop.residents,"inventory":pop.book.lots,"abandoned":pop.book.abandoned,
             "places":geo.places,"terrain":geo.terrain,"backdrop":geo.backdrop,"items":catalog.items,"sources":geo.sources,

@@ -91,7 +91,7 @@ impl Game{
                 }
                 let maker=&self.actors()[&r.issuer];
                 let retry=b.revisit_at(due);
-                if maker.site()!=&r.place||maker.away()||maker.busy(){
+                if maker.site()!=&r.place||maker.away()||maker.busy()||!maker.able(c){
                     if let Some(step)=b.meeting_break(c,&r.place,due){return Some(step);}
                     return b.affords(retry-v.minute).then_some(Step::Meet(retry));
                 }

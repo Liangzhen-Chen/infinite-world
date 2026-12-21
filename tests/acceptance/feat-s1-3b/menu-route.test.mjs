@@ -61,13 +61,21 @@ test('候选编号越界：候选编号不在菜单候选内即 rejected，除�
   assert.ok(origin && !origin.blocked, '拒收后菜单仍应可选来历（化身未建）');
 });
 
-test('未知动作：动作代号不在动作表即 rejected，除日志外状态不变，日志只多输入与拒绝条目', async (t) => {
+test('未知动作：act 和 actionId 在执行前拒收，序号、输入、事件与世界状态均不变', async (t) => {
   const root = testTempRoot('s13b-menu-unknown-');
   const h = await startHost({ saveRoot: root });
   t.after(async () => { await h.close(); removeTempRoot(root); });
+  const { menu } = await import('../../support/wire-host.mjs');
   const b = await beforeOf(h);
-  const r = await act(h.base, 'act_no_such_row_s13b', {}, {});
-  await assertRejectedInLog(h, b, r, 'E-ACT-UNKNOWN');
+  const { stateSeq } = (await view(h.base)).json;
+  assert.ok(Number.isSafeInteger(stateSeq));
+  for (const field of ['act','actionId']) {
+    const result = await menu(h.base,{payload:'act',[field]:'act_no_such_row_s13b',slots:{},numbers:{}});
+    assert.equal(result.json.result,'rejected');
+    assert.equal(result.json.code,'E-ACT-UNKNOWN');
+    assert.equal((await view(h.base)).json.stateSeq,stateSeq);
+    assert.deepEqual(await beforeOf(h),b);
+  }
 });
 
 test('whenRX 不过：尚无化身时 act_wait 即 rejected（E-ACT-PRECONDITION），有化身后 act_choose_origin 同样拒收', async (t) => {

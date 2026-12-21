@@ -392,6 +392,7 @@ impl Game {
     }
 
     fn begin_route(&mut self,c:&County,id:&str,action:Action,end:i64,extra:Vec<(String,i64)>,precise:Option<WalkFraction>)->Result<(),Refusal>{
+        if !matches!(action,Action::Wait)&&!self.actors[id].able(c){return Err("E-ACT-CAPACITY");}
         if self.actors[id].activity.is_some() || end<self.minute{return Err(DENIED);}
         if end==self.minute && precise.is_none(){return Err(DENIED);}
         if self.actors[id].lost||matches!(action,Action::Await){return Err(DENIED);}
@@ -485,6 +486,10 @@ impl Game {
         let sleeping=a.activity.as_ref().is_some_and(|x|matches!(x.action,Action::Sleep));
         a.project_body(c,self.minute,sleeping,sleeping||self.minute%c.parameters.tick==0);
         if a.body.fatal(){self.terminate(c,&self.names.clone()[i.0])?;}
+        else if a.activity.as_ref().is_some_and(|x|!matches!(x.action,Action::Wait|Action::Sleep))&&!a.able(c){
+            self.interrupt(c,&self.names.clone()[i.0])?;
+            if self.actors[i].autonomous.is_some(){self.wake(&self.names.clone()[i.0],self.minute);}
+        }
         Ok(())
     }
 
@@ -750,9 +755,7 @@ impl Game {
         }
         let Some(id) = body.get("actionId").or(body.get("act")).and_then(Value::as_str) else {return rejected("E-WIRE-ENVELOPE")};
         if body.get("act").is_some_and(|v| v != id) {return rejected("E-WIRE-ENVELOPE");}
-        let primitive=c.primitive(id);
-        // actionId 由线协议解析，未知标识不入账。旧式 act 是一笔动作输入。
-        if primitive.is_none()&&body.get("actionId").is_some(){return rejected("E-ACT-UNKNOWN");}
+        let Some(primitive)=c.primitive(id) else{return rejected("E-ACT-UNKNOWN")};
         let before = self.minute;
         let subject=match self.subject(seat){Ok(id)=>id.map(str::to_string),Err(e)=>return rejected(e)};
         let busy=subject.as_deref().is_some_and(|who|self.actors[who].busy());
@@ -762,7 +765,6 @@ impl Game {
         let mut path=Vec::new();
         let mut reached=false;
         let result = (|| {
-            let primitive=primitive.ok_or("E-ACT-UNKNOWN")?;
             let menu=menu.ok_or("E-ACT-BUSY")?;
             if let Some(&reason)=menu.causes.get(id){return Err(reason.into());}
             let selection = menu.choose(id,body)?;

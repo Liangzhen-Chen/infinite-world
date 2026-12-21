@@ -42,7 +42,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             }
                             Err(e) => {
                                 eprintln!("Day-0: {e}");
-                                Err((-32000, "Day-0 load failed"))
+                                Err((-32000, "开局加载失败。请检查世界数据，在仓库根目录执行 npm run day0 后重新启动"))
                             }
                         }
                     }

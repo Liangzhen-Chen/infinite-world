@@ -52,9 +52,12 @@ fn real_county_140_days(){
     }).collect();
     let children:BTreeSet<_>=c.residents.iter().filter_map(|(id,r)|
         c.growth.rates(r.body.profile,c.at,None,c.scale,|_,_,_,_,_|{}).unwrap().2.is_none().then(||id.clone())).collect();
-    let count=c.residents.len();
-    assert_eq!(count,752);
-    assert_eq!(children.len(),183);
+    // 从权威人员表和开放聚落独立核对开局名单，不能只数成功生成者。
+    let (roster,minors)=s.d.opening_roster(Path::new("../world"));
+    assert_eq!(c.residents.keys().cloned().collect::<BTreeSet<_>>(),roster);
+    assert_eq!(children,minors);
+    let count=roster.len();
+    assert!(!children.is_empty()&&children.len()<count);
     let before=s.game.ledger().opening_totals(c).unwrap();
     let mut days=[[0usize;2];3];
     let mut sold=[0i64;3];
@@ -151,7 +154,8 @@ fn real_county_140_days(){
             assert!(pot_export);
         }
         if day==90{assert!(replacement&&salt_export&&market>0);}
-        if day==140{assert!(alive>=465);}
+        // #162 实证下限：保留绝对人数并防止扩县时存活比例低于 465/752。
+        if day==140{assert!(alive>=465&&alive*752>=count*465);}
         if day%35==0||matches!(day,45|90){
             let bytes=snapshot(&mut s,day);
             if day==45{bytes_45=bytes;}
