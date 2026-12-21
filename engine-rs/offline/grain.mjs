@@ -1,5 +1,8 @@
 // 与 cloud.mjs 同一县、同一开局，累计 JS 真实成交与死亡原因。
 import assert from 'node:assert/strict';
+import {windowOf} from './market-window.mjs';
+import {baseline} from './paired-window.mjs';
+import {barterWindow} from './barter-window.mjs';
 import {householdAudit} from './household-audit.mjs';
 import {evidence} from './agreements.mjs';
 import {slotPaths} from '../../server-plugin/kernel/save.mjs';
@@ -86,6 +89,7 @@ const difference=(at,id,actual,more={})=>{
 };
 // 与 frozen-cloud 同一调度委托。只记录决定，不替换任何规则或交易。
 const watched={...e,advance:(...args)=>advance(watched,...args),agenda:{...e.agenda,decide(state,id,at){
+  const walk=at<=45*c.day?barter.before(state,id,at):null;
   if(at<=45*c.day)audit.before(state,id,at,first);
   const before=state.tradeOffers?.next??0;
   const facts=activity.get(id);
@@ -104,6 +108,10 @@ const watched={...e,advance:(...args)=>advance(watched,...args),agenda:{...e.age
   catch(error){
     console.error('JS-DECISION-ERROR',at,id,placeOf(e,state,id),error);
     throw error;
+  }
+  if(at<=45*c.day){
+    marketWindow.posted(state,at,before);
+    barter.after(state,id,walk);
   }
   const job=state.minds[id]?.job;
   if(job)facts?.add('job/'+job.want.resource);
@@ -143,6 +151,9 @@ const causes={};
 const adults=new Set(residents.filter(id=>vocabEntry(e,'life_stage',lifeStageOf(e,s,id)).adult===true));
 const salt='res_salt';
 const audit=householdAudit(e,s,c,residents,adults,focus,salt,encode);
+const counterpart=baseline(c.day);
+const marketWindow=windowOf(g,residents,'PR');
+const barter=barterWindow(e,c,kinds,salt,fields[0].product,kinds[watch[0]]);
 const saltDays={};
 for(let day=1;day<=140;day++){
   const start=performance.now();
@@ -254,7 +265,11 @@ for(let day=1;day<=140;day++){
       if(goods.some(a=>a.resource===salt&&a.balance>0))row.withStock++;
     }
   }
-  if(day===45)audit.report();
+  if(day<=45)marketWindow.close(day);
+  if(day===45){
+    barter.report();
+    audit.report();
+  }
   if(day===45)console.log('JS-SALT-DAYS',JSON.stringify(saltDays));
   if(day%10===0||day===68||day===69||day===71||day>=115){
     console.log(JSON.stringify({day,live:residents.filter(id=>!dead(g,id)).length,losses,causes,sold,received,harvest,delivered,stocks:stocks()}));
@@ -284,3 +299,5 @@ removeTempRoot(saveRoot);
 await classify(c,activity,[...deaths].map(id=>({id})),'res_oats');
 console.log('DEATH-COMPARE',JSON.stringify({rust:estates.size,js:deaths.size,
   onlyRust:[...estates].filter(([id])=>!deaths.has(id)),onlyJS:[...deaths].filter(id=>!estates.has(id))}));
+
+assert.deepEqual(await counterpart,[0,null]);

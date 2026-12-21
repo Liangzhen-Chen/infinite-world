@@ -108,6 +108,9 @@ impl Game{
         if self.actors[id].lost{return;}
         self.public_facts(c,id,arrived);
         self.observe_goods(c,id,arrived);
+        // 与 JS noteGoods 同刻：到场和主动离场才销缺。原地动作收尾
+        // 只刷新脚下存放，不因进食或等待提前放弃补回来的器物。
+        self.settle_wants(c,id);
     }
 
     // 到家碰面时，照 TALK.kin 转述刚看到的家户存货。只更正听者在同一住处记下的
@@ -163,7 +166,6 @@ impl Game{
             }
             Err(k)=>observations.insert(k,Observation{site,minute:self.minute,encounters:0,goods_seen:seen,stored,household})
         }
-        self.settle_wants(c,id);
     }
 
 }

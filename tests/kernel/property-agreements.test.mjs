@@ -1,18 +1,20 @@
-import { PHASE } from '../../server-plugin/kernel/transaction.mjs';
+import { PHASE, startActivity } from '../../server-plugin/kernel/transaction.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isMedium, takePairs } from '../../server-plugin/rules/economy/ledger.mjs';
+import { isMedium, takePairs, physicalItemOf } from '../../server-plugin/rules/economy/ledger.mjs';
 import { holdersOf, openHolding, transferHolding } from '../../server-plugin/rules/social/holdings.mjs';
 import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
 import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
 import { die } from '../../server-plugin/rules/body/death.mjs';
 import { commission } from '../../server-plugin/rules/economy/obligations.mjs';
-import { believedDraws, knownPlaces } from '../../server-plugin/rules/social/observer.mjs';
+import { AWAY } from '../../server-plugin/rules/lifecycle/terminate.mjs';
+import { wearOnce } from '../../server-plugin/rules/item/wear.mjs';
+import { believedDraws, knownPlaces, onAway, onPlaced, seeGoods } from '../../server-plugin/rules/social/observer.mjs';
 import { unloadSteps } from '../../server-plugin/rules/act/mind.mjs';
 import { supplyStep } from '../../server-plugin/rules/act/work-mind.mjs';
-import { needCourses } from '../../server-plugin/rules/status/need.mjs';
-import { householdOf } from '../../server-plugin/rules/economy/surplus.mjs';
-import { goodsSpare, readyToSell } from '../../server-plugin/rules/economy/trade-mind.mjs';
+import { needCourses, dailyMemory } from '../../server-plugin/rules/status/need.mjs';
+import { householdOf, ownedCount } from '../../server-plugin/rules/economy/surplus.mjs';
+import { goodsSpare, readyToSell, wantsOf } from '../../server-plugin/rules/economy/trade-mind.mjs';
 import { stowWriter } from '../../server-plugin/rules/place/stow.mjs';
 import { atOwnHome } from '../../server-plugin/rules/place/reach.mjs';
 import { suppliesVessel, directStock, gatherHere, takeWriter, takeInterrupted } from '../../server-plugin/rules/place/resource-field.mjs';
@@ -170,4 +172,48 @@ test('同户空器取放不改余量，有单不卸待售件，急需时保住�
     return;
   }
   assert.fail('没有找到同户可取放的两件容器');
+});
+
+test('补回原件数量后原地等候保留记忆，主动离场、落位、见货或日结才销缺', async () => {
+  const g = fork(await base());
+  const { engine:e, state:s, who:id } = g;
+  const items = e.registry.tables.get('item').rows;
+  const a = carried(g).find(({resource, key}) => {
+    const row = items[physicalItemOf(e,resource)];
+    return key.startsWith(instancePrefix(g)) && row?.wearPerUse > 0 && row.breaksInto && carried(g,g.partner).some(b => b.resource === resource);
+  });
+  assert.ok(a);
+  const item = physicalItemOf(e,a.resource);
+  const had = ownedCount(e,s,id,a.resource);
+  const wanted = w => wantsOf(w.engine,w.state,id,item);
+  const uses = Math.ceil(1/items[item].wearPerUse);
+  let broken = false;
+  for (let i=0; i<uses && !broken; i++) {
+    ok(tx(g,t => { broken = wearOnce(e,s,{holder:id,account:a.account,item,had},t); }));
+  }
+  assert.ok(broken);
+  assert.equal(ownedCount(e,s,id,a.resource),had-1n);
+  ok(tx(g,t => onPlaced(e,s,id,t)));
+  assert.equal(wanted(g),had,'未补足时观察不清除');
+  const coin = carried(g).find(l => isMedium(e,l.resource)).resource;
+  ok(play(g,'act_offer_post',{targets:{goods:a.resource,want:coin},numbers:{qty:1,wantQty:1,minutes:30}},g.partner));
+  const offer = s.tradeOffers.offers.find(o => o.maker === g.partner);
+  ok(play(g,'act_offer_accept',{targets:{offer:offer.id}}));
+  assert.equal(ownedCount(e,s,id,a.resource),had);
+  assert.equal(wanted(g),had);
+  ok(startActivity(e,s,{actor:id,effects:[{op:'time',minutes:1}]},id));
+  ok(g.advance(1));
+  assert.equal(wanted(g),had);
+  assert.equal(readyToSell(e,s,id,a.resource,needCourses(e,s,id,now(g))),0n);
+  for (const [label,observe] of [
+    ['离场',(w,t) => onAway(e,w.state,id,t,AWAY.leaving)],
+    ['落位',(w,t) => onPlaced(e,w.state,id,t)],
+    ['会面看货',(w,t) => seeGoods(e,w.state,id,now(w),t)],
+    ['日结',(w,t) => dailyMemory(e,w.state,id,now(w),t)],
+  ]) {
+    const w = fork(rebase(g));
+    ok(tx(w,t => observe(w,t)));
+    assert.equal(wanted(w),0n,label);
+    conserved(w,label);
+  }
 });

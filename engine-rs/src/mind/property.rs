@@ -109,8 +109,7 @@ impl Game{
     }
 }
 
-#[test]
-fn observe_market_vessel_handover_and_homeward_journey(){
+fn opening()->(County,Game){
     use serde_json::json;
     let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
     let c=County::take(&mut day).unwrap();
@@ -121,6 +120,55 @@ fn observe_market_vessel_handover_and_homeward_journey(){
     let lodge=row["slots"]["lodge"].as_array().unwrap().iter().position(|v|v==&c.homes[town][0]).unwrap();
     assert_eq!(g.act(&c,opening,&json!({"payload":"act","act":row["act"],
         "slots":{"place":0,"species":0,"origin":0,"lodge":lodge}}))["result"],"ok");
+    (c,g)
+}
+
+#[test]
+fn stationary_meal_preserves_replacement_until_observation_or_day_boundary(){
+    let (c,mut g)=opening();
+    let open=c.parameters.market.hours(g.minute,c.day).0;
+    let close=c.parameters.market.hours(open,c.day).1.unwrap();
+    g.advance(&c,open,None).unwrap();
+    // 只取开集时自然发生的样本。补齐了本人记得的数量，原地开始进食，
+    // 不得把这个动作的结算误当成到离场。
+    while g.minute<close{
+        let at=g.next_hearing().unwrap_or(close).min(*g.due().keys().next().unwrap()).min(close).max(g.minute+1);
+        g.advance(&c,at,None).unwrap();
+        let candidate=g.actors().ids().find_map(|i|{
+            let a=&g.actors()[i];
+            let act=a.activity().as_ref()?;
+            if act.started!=at||!matches!(act.action,Action::Ingest{..})||a.recall.wants.is_empty()||
+                act.due/c.day!=at/c.day{return None;}
+            let id=g.actors().name(i);
+            let b=g.projected(&c,id).unwrap();
+            let &(good,n)=a.recall.wants.iter().find(|&&(good,n)|b.stock(good)==i128::from(n))?;
+            Some((id.to_owned(),act.due,good,n))
+        });
+        let Some((id,end,good,n))=candidate else{continue;};
+        g.advance(&c,end,Some(&id)).unwrap();
+        assert_eq!(g.minute,end);
+        assert!(g.actors()[&id].recall.wants.contains(&(good,n)));
+        let b=g.projected(&c,&id).unwrap();
+        assert_eq!(b.stock(good),i128::from(n));
+        assert_eq!(b.ready_to_sell(good),0);
+        let bytes=serde_json::to_vec(&g).unwrap();
+        for arrived in [Some(true),Some(false),None]{
+            let mut loaded:Game=serde_json::from_slice(&bytes).unwrap();
+            loaded.restore_indexes(&c).unwrap();
+            assert!(loaded.actors()[&id].recall.wants.contains(&(good,n)));
+            if let Some(value)=arrived{loaded.observe(&c,&id,value);}else{loaded.daily_memory(&c);}
+            assert!(!loaded.actors()[&id].recall.wants.contains(&(good,n)));
+        }
+        eprintln!("REPLACEMENT {id} {at} {end} {} {n}",c.products.name(good));
+        return;
+    }
+    panic!("没有遇到补齐器物后原地进食的样本");
+}
+
+#[test]
+fn observe_market_vessel_handover_and_homeward_journey(){
+    use serde_json::json;
+    let (c,mut g)=opening();
     let open=c.parameters.market.hours(g.minute,c.day).0;
     let close=c.parameters.market.hours(open,c.day).1.unwrap();
     g.advance(&c,open,None).unwrap();
