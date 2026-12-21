@@ -232,7 +232,7 @@ export function county(game, opening) {
         return typeof f === 'string' && place(unit, f) === d.stock;
       });
       if (!kind) throw Error('缺少存量类型 ' + id);
-      (sources[id] ??= []).push({ unit, kind, owners: holdersOf(e, s, unit, rule('polity', 'commissionTitle')).map(x => x.holder), facility: typeof access === "string", stock: d.stock, product: d.product,
+      (sources[id] ??= []).push({ unit, kind, owners: holdersOf(e, s, unit).filter(x => rule('polity', 'restrictedTenures').includes(x.kind)).map(x => x.holder), facility: typeof access === "string", stock: d.stock, product: d.product,
         vessel: d.matter.needsContainer, qty: String(heapAvailable(e, s, id, d)) });
       draws.set(d.product, d);
     }

@@ -41,12 +41,12 @@
    "basis": "取新登的 verb_opening（kindOnly，只作开局统治边的原因）；不在 holdForcibleCauses 里，加载校验核（kernel/validate/polity-tables.mjs）"
   },
   {
-   "key": "commissionTitle",
-   "value": "hk_owns",
+   "key": "restrictedTenures",
+   "value": ["hk_controls", "hk_fief", "hk_leases", "hk_operates"],
    "file": "server-plugin/rules/economy/obligations.mjs",
    "grade": "referenced",
    "source": "总纲 §2.5 与 §6.1 通用约定，持有边词表。",
-   "basis": "只认直接产权，接约得到的限时作业资格不可转授。"
+   "basis": "公共场普通取用沿用原规则。已有控制、封地、租用或经营边的地点缺少允许代采的明确条款，不得凭此授予第三人作业权。"
   },
   {
    "key": "rolesPurposes",

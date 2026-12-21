@@ -6,7 +6,7 @@ import { stateMemo } from '../../kernel/memo.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { registerTerminationCleanup } from '../lifecycle/terminate.mjs';
 import { ruleValue } from '../load/registry.mjs';
-import { awake } from '../body/action-capacity.mjs';
+import { awake, terminated } from '../body/action-capacity.mjs';
 import { controlledByPlayer } from '../social/control.mjs';
 import { holdersOf } from '../social/holdings.mjs';
 import { knownPlaces, believedDraws } from '../social/observer.mjs';
@@ -57,8 +57,9 @@ export function visibleTerms(e, s, actor, at) {
 
 function grantable(e, s, issuer, source, resource) {
   if (!directStock(e, s, source)) return false;
-  const owners = holdersOf(e, s, source, String(ruleValue(e.docData, 'polity', 'commissionTitle')));
-  return (!owners.length || owners.every((o) => o.holder === issuer)) &&
+  // 现有地点权属都没有转授条款。只允许本人可直接取用的公共场，不读取任何委托链或库存许可。
+  const interests = Object(ruleValue(e.docData, 'polity', 'restrictedTenures'));
+  return !terminated(e, s, issuer).ok && !holdersOf(e, s, source).some((edge) => interests.includes(edge.kind)) &&
     drawnAt(e, s, source).some((d) => d.product === resource && !d.matter.needsContainer);
 }
 
@@ -194,11 +195,15 @@ export function obligationAudit(e, s) {
   const seen = new Set();
   const escrow = purposes(e).escrow;
   for (const row of book(e, s).rows) {
-    if (seen.has(row.id) || row.issuer === row.counterparty || row.deliver.receiver !== row.issuer ||
+    if (!['open', 'active', 'cancelled', 'fulfilled', 'breached'].includes(row.status) ||
+        ![row.reward.qty, row.deliver.qty, row.duration].every((n) => Number.isSafeInteger(n) && n > 0) ||
+        !Number.isSafeInteger(row.remaining) || (!row.deliver.source && row.remaining !== 0) ||
+        seen.has(row.id) || row.issuer === row.counterparty || row.deliver.receiver !== row.issuer ||
         row.remaining < 0 || row.remaining > row.deliver.qty || (!live(row) && row.remaining !== 0)) invalid.add(row.id);
     seen.add(row.id);
     if (!live(row)) continue;
-    if ((row.status === 'open') !== (row.counterparty === null) || due(row) <= clockMinute(e, s) ||
+    if (terminated(e, s, row.issuer).ok || (row.counterparty && terminated(e, s, row.counterparty).ok) ||
+        (row.status === 'open') !== (row.counterparty === null) || due(row) <= clockMinute(e, s) ||
         (row.deliver.source && !grantable(e, s, row.issuer, row.deliver.source, row.deliver.resource))) invalid.add(row.id);
     const key = row.reward.account;
     if (key) {

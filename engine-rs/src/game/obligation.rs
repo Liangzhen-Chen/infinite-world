@@ -67,9 +67,9 @@ impl Game{
         self.obligations.live.values().filter(move |r|r.due()>self.minute&&
             (r.party(id)||r.status=="open"&&!actor.away()&&r.place==actor.site))
     }
-    fn grantable(c:&County,id:&str,point:&str,resource:&str)->bool{
-        c.sources.get(point).is_some_and(|sources|sources.iter().any(|r|
-            !r.vessel&&r.unit==point&&r.product==resource&&r.owners.iter().all(|o|o==id)))
+    fn grantable(&self,c:&County,id:&str,point:&str,resource:&str)->bool{
+        self.actors.find(id).is_some()&&!self.actors[id].lost&&c.sources.get(point).is_some_and(|sources|sources.iter().any(|r|
+            !r.vessel&&r.unit==point&&r.product==resource&&r.owners.is_empty()))
     }
     fn post_terms(&mut self,c:&County,id:&str,s:&Selection)->Result<Agreement,Refusal>{
         let pos=|key:&str|s.numbers.get(key).copied().filter(|&n|n>0).ok_or(REFUSED);
@@ -79,7 +79,7 @@ impl Game{
         let good=s.targets.get("want").filter(|name|c.items.get(*name).is_some_and(|it|it.trade)).ok_or(REFUSED)?;
         let source=s.targets.get("source").cloned();
         if let Some(point)=&source{
-            if !Self::grantable(c,id,point,good)||!self.perceive(c,id).known.iter().any(|&p|c.geo.name(p)==point){return Err(REFUSED);}
+            if !self.grantable(c,id,point,good)||!self.perceive(c,id).known.iter().any(|&p|c.geo.name(p)==point){return Err(REFUSED);}
         }
         let seq=self.obligations.next.checked_add(1).ok_or(REFUSED)?;
         let mut pay=Reward{resource:good.clone(),qty:reward,purpose:None,account:None};
@@ -133,13 +133,16 @@ impl Game{
     }
     fn store_agreement(&mut self,c:&County,mut row:Agreement){
         let book=&mut self.obligations;
+        let live=matches!(row.status.as_str(),"open"|"active");
+        if !live{
+            row.remaining=0;
+            row.closed_at_minute=Some(self.minute);
+        }
         if self.metrics.flow{eprintln!("OBLIGATION {}",json!([self.minute,&row]));}
-        if matches!(row.status.as_str(),"open"|"active"){
+        if live{
             book.live.insert(row.id.clone(),row);
         }else{
             book.live.remove(&row.id);
-            row.remaining=0;
-            row.closed_at_minute=Some(self.minute);
             book.history.push_back(row);
         }
         while book.history.front().is_some_and(|r|r.closed_at_minute.is_some_and(|m|m<self.minute-c.parameters.history)){book.history.pop_front();}
@@ -151,7 +154,7 @@ impl Game{
             let mut r=self.obligations.live.get(s.targets.get("id").ok_or(REFUSED)?).filter(|r|self.minute<r.due()).cloned().ok_or(REFUSED)?;
             match op{
                 "obligation.accept" if r.status=="open"&&r.issuer!=id&&self.actors[id].site==r.place=>{
-                    if r.deliver.source.as_ref().is_some_and(|p|!Self::grantable(c,&r.issuer,p,&r.deliver.resource)){return Err(REFUSED);}
+                    if r.deliver.source.as_ref().is_some_and(|p|!self.grantable(c,&r.issuer,p,&r.deliver.resource)){return Err(REFUSED);}
                     r.counterparty=Some(id.into());
                     r.deadline_minute=Some(self.minute.checked_add(r.duration).ok_or(REFUSED)?);
                     r.status="active".into();
@@ -193,7 +196,7 @@ impl Game{
         let resource=&r.deliver.resource;
         if r.status!="active"||r.counterparty.as_deref()!=Some(id)||r.issuer==id||r.due()<=self.minute||
             r.deliver.source.as_deref()!=Some(point)||n<=0||n>i128::from(r.remaining)||
-            !Self::grantable(c,&r.issuer,point,resource)||!c.sources[point].iter().any(|p|p.stock==stock&&p.product==*resource){
+            !self.grantable(c,&r.issuer,point,resource)||!c.sources[point].iter().any(|p|p.stock==stock&&p.product==*resource){
             return Err(REFUSED);
         }
         Ok(())
@@ -219,7 +222,7 @@ impl Game{
                 r.counterparty.as_ref().is_some_and(|p|!valid(p)||p==&r.issuer)||
                 r.status!=if r.counterparty.is_some(){"active"}else{"open"}||
                 r.deadline_minute.is_some()!=r.counterparty.is_some()||r.reward.qty<=0||r.deliver.qty<=0||
-                !(0..=r.deliver.qty).contains(&r.remaining)||r.deliver.source.as_ref().is_some_and(|p|!Self::grantable(c,&r.issuer,p,&r.deliver.resource)){
+                !(0..=r.deliver.qty).contains(&r.remaining)||r.deliver.source.is_none()&&r.remaining!=0||r.deliver.source.as_ref().is_some_and(|p|!self.grantable(c,&r.issuer,p,&r.deliver.resource)){
                 return Err(format!("invalid obligation {id}"));
             }
             if let Some(key)=&r.reward.account{

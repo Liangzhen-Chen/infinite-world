@@ -7,6 +7,8 @@ mod comparison;
 #[cfg(test)]
 mod continuity;
 #[cfg(test)]
+mod property;
+#[cfg(test)]
 mod sources;
 #[cfg(test)]
 mod market_day;
@@ -316,7 +318,7 @@ impl Belief<'_>{
                 let serving=at_market&&close.is_some()&&!self.recall.orders.is_empty()&&v.offers.iter().any(|o|
                     !o.mine&&!o.reply&&!o.busy&&!o.goods.wants_money&&
                     v.lots.iter().any(|(k,l)|self.sale_lot(k,l)&&l.good==Some(o.goods.want)&&l.qty>=o.want_qty.into())
-                    &&self.surplus(o.want)>=o.want_qty.into());
+                    &&self.ready_to_sell(o.goods.want)>=o.want_qty.into());
                 if !waiting&&!serving{
                     if let Some(step)=self.supply().filter(safe){return Some(step);}
                 }

@@ -283,8 +283,8 @@
   "skillGain": null,
   "decision": null,
   "menu": {
-   "group": "menu_trade",
-   "order": 5
+   "group": "menu_agreement",
+   "order": 0
   },
   "shapeFrom": null,
   "sourceStrength": {},
@@ -336,8 +336,8 @@
   "skillGain": null,
   "decision": null,
   "menu": {
-   "group": "menu_trade",
-   "order": 6
+   "group": "menu_agreement",
+   "order": 1
   },
   "shapeFrom": null,
   "sourceStrength": {},
@@ -390,8 +390,8 @@
   "skillGain": null,
   "decision": null,
   "menu": {
-   "group": "menu_trade",
-   "order": 7
+   "group": "menu_agreement",
+   "order": 2
   },
   "shapeFrom": null,
   "sourceStrength": {},
@@ -435,8 +435,8 @@
   "skillGain": null,
   "decision": null,
   "menu": {
-   "group": "menu_trade",
-   "order": 8
+   "group": "menu_agreement",
+   "order": 3
   },
   "shapeFrom": null,
   "sourceStrength": {},

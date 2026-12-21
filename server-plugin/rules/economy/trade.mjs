@@ -141,7 +141,7 @@ export function postDelivery(engine, state, from, holder, purpose, qty, id, tx) 
   const source = parseAccount(engine, from);
   const edge = holder === source.holder ? null : handoverEdge(engine, state, from, qty, LEG_WHY.own);
   const { account } = lotFor(engine, state, { holder, resource: source.resource, purpose, spot: null, from }, tx);
-  post(engine, state, { legs: [{ account: from, delta: -qty }, { account, delta: qty }], reason: String(ruleValue(engine.docData, LEDGER, 'obligationReason')), refs: { obligation: id } }, tx);
+  post(engine, state, { legs: [{ account: from, delta: -qty }, { account, delta: qty, lot: { splitFrom: source.key } }], reason: String(ruleValue(engine.docData, LEDGER, 'obligationReason')), refs: { obligation: id } }, tx);
   if (edge) transferHolding(engine, state, edge.id, holder, tx);
   return account;
 }

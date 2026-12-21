@@ -179,7 +179,7 @@ impl<'a> Belief<'a>{
         l.owner==self.view.id&&l.place.is_none()&&l.spendable&&!self.unavailable.contains(&key)
     }
 
-    // 仅凭随身实物判断是否还有别的器具能盛同一种必需补给。
+    // 家户自留量只由全户的补给与工具需要决定。
     fn reserve_goods(&self,g:Good)->i128{
         let name=self.products.name(g);
         let item=&self.items[name];
@@ -192,15 +192,32 @@ impl<'a> Belief<'a>{
             }
         }
         if item.fits.is_empty(){return wanted;}
-        let held=self.view.lots.iter().filter(|(_,l)|l.place.is_none()&&l.owner==self.view.id);
         let sole=item.fits.keys().any(|r|{
             super::vessel::holds(item,r)>0&&self.items[r].supply[&self.view.body.species].iter().any(|(_,v)|*v>0)
-                &&!held.clone().any(|(_,l)|l.resource!=name&&self.items.get(&l.resource).is_some_and(|it|super::vessel::holds(it,r)>0))
+                &&!self.pantry.iter().any(|&(k,n)|n>0&&k!=g&&super::vessel::holds(&self.items[self.products.name(k)],r)>0)
         });
-        if !sole{return wanted;}
+        if sole{wanted.max(1)}else{wanted}
+    }
+
+    // 实际成交和报价再扣除本人此刻在路上离不开的一件，家里的器物不能替代。
+    fn hand_limit(&self,g:Good,limit:i128)->i128{
+        let name=self.products.name(g);
+        let item=&self.items[name];
+        if limit<=0||item.fits.is_empty(){return limit;}
+        let held=self.view.lots.iter().filter(|(_,l)|l.place.is_none()&&l.spendable&&l.owner==self.view.id);
+        let last=item.fits.keys().any(|r|super::vessel::holds(item,r)>0&&self.feeling(r)&&
+            !held.clone().any(|(_,l)|l.resource!=name&&self.items.get(&l.resource).is_some_and(|it|super::vessel::holds(it,r)>0)));
+        if !last{return limit;}
         let carried=held.filter(|(_,l)|l.resource==name).map(|(_,l)|l.qty).sum::<i128>();
-        let pressing=item.fits.keys().any(|r|super::vessel::holds(item,r)>0&&self.feeling(r));
-        if pressing&&carried>0{wanted.max(self.stock(g)-carried+1)}else{wanted.max(1)}
+        limit.min((carried-1).max(0))
+    }
+
+    pub(super) fn ready_to_sell(&self,g:Good)->i128{
+        self.hand_limit(g,self.surplus_of(g))
+    }
+
+    pub(super) fn order_qty(&self,g:Good)->i128{
+        self.recall.orders.iter().find(|&&(k,_,t)|k==g&&t.fresh(self.parameters,self.view.minute)).map_or(0,|&(_,qty,_)|qty)
     }
 
     fn goods_spare(&self,g:Good)->i128{
@@ -226,7 +243,7 @@ impl<'a> Belief<'a>{
                 let n=if self.products.medium[g.0]||self.feeling(self.products.name(g)){0}else{
                     let left=self.margin(g).map(|(i,p)|self.over(i).max(0)/p).min()
                         .unwrap_or_else(||self.stock(g)-self.reserve_goods(g));
-                    left-self.pledged(g)
+                    self.hand_limit(g,left)-self.pledged(g)
                 };
                 self.sale_limit.set(Some((g,n)));
                 n
@@ -247,13 +264,13 @@ impl<'a> Belief<'a>{
             if g==want{
                 let change=net(g,q);
                 let mut margins=self.margin(g).peekable();
-                if margins.peek().is_none(){return self.stock(g)+change>=self.reserve_goods(g);}
+                if margins.peek().is_none(){return self.hand_limit(g,self.stock(g)-self.reserve_goods(g))+change>=0;}
                 return change>=0||margins.all(|(i,p)|self.over(i)+p*change>=0);
             }
         }
         if self.margin(want).next().is_none(){
             let change=delta.iter().find(|(g,_)|*g==want).map_or(0,|&(_,q)|net(want,q));
-            if self.stock(want)+change<self.reserve_goods(want){return false;}
+            if self.hand_limit(want,self.stock(want)-self.reserve_goods(want))+change<0{return false;}
         }
         (0..self.view.body.needs.len()).filter(|&i|self.daily(i)>0).all(|i|{
             let change=delta.iter().map(|&(g,q)|{let p=self.piece(g,i);if p==0{0}else{p*net(g,q)}}).sum::<i128>();
@@ -500,7 +517,7 @@ impl<'a> Belief<'a>{
         let mut required=Vec::<(Good,i128)>::new();
         if self.craft.is_empty()||self.recall.orders.is_empty()||self.view.body.needs.iter().any(|n|n.severity>0&&n.severity>=n.feel.unwrap_or(0)){return required;}
         for &(g,n,t) in &self.recall.orders{
-            if !t.fresh(self.parameters,self.view.minute)||self.stock(g)>=n+self.wants(g){continue;}
+            if !t.fresh(self.parameters,self.view.minute)||self.stock(g)>=n+self.reserve_goods(g){continue;}
             let Some((_,r,s))=self.craft.iter().find(|(_,r,s)|self.possible_recipe(r,*s,Some(g))) else{continue;};
             // 旧行情可以自己备货。花钱求料要有眼前来得及做完、送回的单。
             let Some(station)=self.station(r,self.local_town) else{continue;};
@@ -545,7 +562,7 @@ impl<'a> Belief<'a>{
             if !t.fresh(self.parameters,self.view.minute){continue;}
             let name=self.products.name(key);
             let bulk=self.view.lots.iter().filter(|(k,l)|l.resource==name&&self.sale_lot(k,l)).map(|(_,l)|l.qty).sum::<i128>();
-            let short=qty-bulk.min(self.stock(key)-self.wants(key));
+            let short=qty-bulk.min(self.stock(key)-self.reserve_goods(key));
             if short<=0||self.unslowed(name,1)<1{continue;}
             let spare=self.goods_spare(key);
             if spare>0&&self.stalled(key,spare){continue;}
@@ -590,7 +607,8 @@ impl<'a> Belief<'a>{
                     if self.location==market{intent.stall.push((g,spare as i64));}
                     else{return self.depart(journey?,&[]);}
                 }else if v.site==self.home{
-                    if fetch.is_none(){fetch=self.pickups(name,spare,false).map(|(step,_)|step);}
+                    let qty=if food{spare}else{spare.min(self.order_qty(g))};
+                    if fetch.is_none(){fetch=self.pickups(name,qty,false).map(|(step,_)|step);}
                 }else if !home&&self.unslowed(name,1)>0{
                     home=v.recalled.iter().any(|(place,o)|Some(*place)==self.residence&&
                         (o.stored.iter().any(|l|l.spendable&&l.resource==name)||o.household.iter().any(|(k,q)|*k==g&&*q>0)));

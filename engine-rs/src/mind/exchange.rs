@@ -107,7 +107,7 @@ impl Belief<'_>{
                 if !self.items[&l.resource].trade||self.feeling(&l.resource)||self.job_uses(g)||materials.iter().any(|(k,_)|*k==g){return None;}
                 if intent.listings.iter().any(|(_,s)|s.want!=want&&v.lots.iter().any(|(k,a)|**k==s.from&&a.good==Some(g))){return None;}
                 let held=self.kin.iter().flat_map(|r|&r.asks).filter(|(k,_)|*k==g).map(|(_,q)|*q as i128).sum::<i128>();
-                balance=balance.min(self.surplus(&l.resource)-held);
+                balance=balance.min(self.ready_to_sell(g)-held);
             }
             (balance>0).then_some((key.as_str(),l.resource.as_str(),balance,l.qty))
         }).max_by(|a,b|a.3.cmp(&b.3).then(b.0.cmp(a.0))).map(|(key,name,n,_)|(key,name,n))
@@ -142,7 +142,7 @@ impl Belief<'_>{
             let good=self.products.id[&l.resource];
             if self.job_uses(good)||materials.iter().any(|(g,_)|*g==good){continue;}
             let committed=self.kin.iter().flat_map(|k|&k.asks).filter(|(g,_)|*g==good).map(|(_,q)|*q as i128).sum::<i128>();
-            if l.qty<deal.pieces.into()||self.surplus(&l.resource)-committed<deal.pieces.into(){continue;}
+            if l.qty<deal.pieces.into()||self.ready_to_sell(good)-committed<deal.pieces.into(){continue;}
             intent.listings.push((false,Listing::new(key,&deal.currency,deal.pieces,deal.amount)));
         }
     }

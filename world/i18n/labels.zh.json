@@ -6414,6 +6414,9 @@
  "tf_offer_mine_listing": {
   "label": "自己摆着的单"
  },
+ "menu_agreement": {
+  "label": "约定"
+ },
  "menu_trade": {
   "label": "买卖"
  },

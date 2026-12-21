@@ -1,11 +1,22 @@
 import { PHASE } from '../../server-plugin/kernel/transaction.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isMedium } from '../../server-plugin/rules/economy/ledger.mjs';
+import { isMedium, takePairs } from '../../server-plugin/rules/economy/ledger.mjs';
+import { holdersOf, openHolding, transferHolding } from '../../server-plugin/rules/social/holdings.mjs';
+import { conservationCheck } from '../../server-plugin/rules/economy/ledger-check.mjs';
+import { ruleValue } from '../../server-plugin/rules/load/registry.mjs';
+import { die } from '../../server-plugin/rules/body/death.mjs';
 import { commission } from '../../server-plugin/rules/economy/obligations.mjs';
 import { believedDraws, knownPlaces } from '../../server-plugin/rules/social/observer.mjs';
-import { directStock, gatherHere, takeWriter, takeInterrupted } from '../../server-plugin/rules/place/resource-field.mjs';
-import { addPartner, card, carried, chooseOrigin, conserved, edges, fork, instancePrefix, moveTo, now, ok, once, openBare, play, rebase, roundTrip, snap, spot, stow, total, wornKind } from '../support/consol6-matrix.mjs';
+import { unloadSteps } from '../../server-plugin/rules/act/mind.mjs';
+import { supplyStep } from '../../server-plugin/rules/act/work-mind.mjs';
+import { needCourses } from '../../server-plugin/rules/status/need.mjs';
+import { householdOf } from '../../server-plugin/rules/economy/surplus.mjs';
+import { goodsSpare, readyToSell } from '../../server-plugin/rules/economy/trade-mind.mjs';
+import { stowWriter } from '../../server-plugin/rules/place/stow.mjs';
+import { atOwnHome } from '../../server-plugin/rules/place/reach.mjs';
+import { suppliesVessel, directStock, gatherHere, takeWriter, takeInterrupted } from '../../server-plugin/rules/place/resource-field.mjs';
+import { addPartner, card, carried, direction, laid, chooseOrigin, conserved, edges, fork, instancePrefix, moveTo, now, ok, once, openBare, play, rebase, roundTrip, snap, spot, stow, total, tx, wornKind } from '../support/consol6-matrix.mjs';
 
 const base = once(async () => {
   const g = chooseOrigin(fork(await openBare('property-')));
@@ -38,6 +49,11 @@ test('两个玩家菜单交易同一件器物，存档复演后原件仍随买�
     assert.equal(total(w, coin), before + 1);
     conserved(w, '交割后');
   }
+  const mutant = fork(rebase(g));
+  const edge = holdersOf(mutant.engine, mutant.state, item.key.slice(instancePrefix(g).length))[0];
+  let wrong = '';
+  ok(tx(mutant, (t) => { wrong = transferHolding(mutant.engine, mutant.state, edge.id, mutant.who, t); }));
+  assert.ok(conservationCheck(mutant.engine, mutant.state).some((v) => 'account' in v && v.account === wrong), '回拨携带边必须检出');
   t.diagnostic(JSON.stringify({ item, id, seller:g.who, buyer:g.partner, coin }));
 });
 
@@ -71,6 +87,19 @@ test('公共取用独立于代采，约号只对本人本地本物限量生效�
   assert.throws(() => check(w.partner, home, draw.product, 1));
   assert.throws(() => check(w.partner, place, coin, 1));
   assert.throws(() => check(w.partner, place, draw.product, 3));
+  // 对照分支只变更持有边或终止当事人，不改变普通取用或补充余额。
+  const copy = rebase(w);
+  const restricted = fork(copy);
+  const kind = Object(ruleValue(g.engine.docData, 'polity', 'restrictedTenures'))[0];
+  ok(tx(restricted, (t) => openHolding(restricted.engine, restricted.state, { kind, holder: restricted.partner, subject:place, terms:{} }, t)));
+  assert.throws(() => commission(restricted.engine, restricted.state, id, restricted.partner, place, draw.product, 1));
+  assert.equal(normal(restricted), 2);
+  for (const person of [w.who, w.partner]) {
+    const dead = fork(copy);
+    ok(tx(dead, (t) => die(dead.engine, dead.state, person, {cause:'verb_death_status',source:null}, t)));
+    assert.throws(() => commission(dead.engine, dead.state, id, dead.partner, place, draw.product, 1));
+    conserved(dead, '去世');
+  }
   const commissioned = { ...effect, obligation:id, maxQty:'2' };
   assert.equal(normal(w), 2);
   const before = total(w, draw.product, w.partner);
@@ -89,4 +118,46 @@ test('公共取用独立于代采，约号只对本人本地本物限量生效�
   assert.equal(normal(back), 2);
   conserved(back, '代采');
   t.diagnostic(JSON.stringify({place, id, draw:draw.product, coin}));
+});
+
+test('同户空器取放不改余量，有单不卸待售件，急需时保住最后一件随身容器', async (t) => {
+  const g = fork(await base());
+  const { engine:e, state:s } = g;
+  for (const id of Object.keys(s.minds).sort()) {
+    const house = householdOf(e,s,id).house;
+    if (!house || !atOwnHome(e,s,id)) continue;
+    const stock = laid(g,house).filter((a) => a.zone === spot(g,id) && a.key.startsWith(instancePrefix(g)));
+    const pair = stock.filter((a) => stock.some((b) => a !== b && b.resource === a.resource)
+      && takePairs(e).some(({ product }) => suppliesVessel(e,s,a.resource,product)));
+    if (pair.length < 2) continue;
+    const r = pair[0].resource;
+    const courses = needCourses(e,s,id,now(g));
+    const urgent = courses.map((c) => ({ ...c, s: 100000000n }));
+    const spare = () => goodsSpare(e,s,id,r,urgent);
+    const before = spare();
+    if (!before) continue;
+    const orders = { [r]: '1' };
+    const change = (effect) => ok(tx(g, (t) => { stowWriter(e,s,effect,{phase:PHASE.admit}).write(t); }));
+    const pick = (a) => change({op:'stow',actor:id,account:a.account,qty:1,direction:direction(g,'pick')});
+    const unload = (want) => unloadSteps(e,s,id,null,want).filter((step) =>
+      carried(g,id).some((a) => a.resource === r && a.account === step.account));
+    pick(pair[0]);
+    assert.equal(spare(),before);
+    assert.equal(unload(orders).length,0);
+    assert.equal(supplyStep(e,s,id,orders,urgent),null);
+    assert.equal(readyToSell(e,s,id,r,urgent),0n);
+    const [put] = unload({});
+    assert.ok(put);
+    change(put);
+    assert.equal(spare(),before);
+    pick(pair[0]);
+    pick(pair[1]);
+    assert.equal(readyToSell(e,s,id,r,urgent),1n);
+    assert.equal(unload(orders).length,1);
+    assert.equal(unload({}).length,2);
+    conserved(g,'取放前后');
+    t.diagnostic([id,house,r,...pair.map((a) => a.key),String(before)].join(' '));
+    return;
+  }
+  assert.fail('没有找到同户可取放的两件容器');
 });

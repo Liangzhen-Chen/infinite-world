@@ -67,7 +67,7 @@ impl Game {
                         _=>false,
                     }).map(|r|r.id.clone()).collect(),
                     "source"=>v.known.iter().map(|&i|c.geo.name(i)).filter(|p|c.sources.get(*p).is_some_and(|rows|
-                        rows.iter().any(|r|!r.vessel&&r.unit==*p&&r.owners.iter().all(|o|o==id)))).map(str::to_owned).collect(),
+                        rows.iter().any(|r|!r.vessel&&r.unit==*p&&r.owners.is_empty()))).map(str::to_owned).collect(),
                     "goods"=>{
                         let mut keys=Vec::new();
                         let mut goods=Vec::new();

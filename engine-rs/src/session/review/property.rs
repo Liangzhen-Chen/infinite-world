@@ -148,5 +148,11 @@ fn agreement_faces_escrow_scope_expiry_and_death(){
     assert!(settled.check_commission(c,&key,&worker,&point,&src.stock,1).is_err());
     assert_eq!(money(&settled),initial-1);
     settled.verify_invariants(c).unwrap();
+    // 控制或经营地点不等于可以代授采收。令地点存在控制边，不能由承约人再立一约。
+    let r=s.data.sources.get_mut(&point).unwrap().iter_mut().find(|r|r.stock==src.stock).unwrap();
+    r.owners.push(worker.clone());
+    assert!(s.game.mutate_obligation(&s.data,&maker,"obligation.post",&terms).is_err());
+    terms.lot=None;
+    assert!(s.game.mutate_obligation(&s.data,&worker,"obligation.post",&terms).is_err());
     eprintln!("AGREEMENT-SCOPE {maker} {worker} {point} {} {id}",src.product);
 }

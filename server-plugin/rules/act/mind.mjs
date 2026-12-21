@@ -56,7 +56,7 @@ import { walkMinutes } from '../travel/walk.mjs';
 import { unslowedPieces } from '../travel/trip.mjs';
 import { counterHeard, nextHearing } from '../economy/offers.mjs';
 import { stowable } from '../place/stow.mjs';
-import { buyFromAsks, goodsSpare, haggle, hasMedium, holdListings, isMedium, lacksOf, needsToBuy, reconcileAsks, reconcileBids, sellSurplus, stallsOf, tradedAt, withoutFree } from '../economy/trade-mind.mjs';
+import { buyFromAsks, goodsSpare, readyToSell, haggle, hasMedium, holdListings, isMedium, lacksOf, needsToBuy, reconcileAsks, reconcileBids, sellSurplus, stallsOf, tradedAt, withoutFree } from '../economy/trade-mind.mjs';
 import { householdOf, householdView, marketDay, marketOf, meetAtHome, pantryOf, reportedCourses } from '../economy/surplus.mjs';
 
 /** @typedef {import('../status/ingest.mjs').IngestEngine & import('../status/sleep.mjs').SleepEngine & import('../travel/walk.mjs').WalkEngine} MindEngine */
@@ -385,7 +385,7 @@ function decideOnce(engine, state, id, at, bank) {
    * @returns {import('../economy/trade-mind.mjs').TradeEvent[] | null}
    */
   const tidy = () => {
-    const effects = unloadSteps(engine, state, id, job);
+    const effects = unloadSteps(engine, state, id, job, orders);
     if (effects.length === 0) return null;
     const started = begin(engine, state, id, effects, at);
     if (!started.ok) return terminated(engine, state, id).ok ? [...events, ...started.events] : null;
@@ -423,7 +423,7 @@ function decideOnce(engine, state, id, at, bank) {
     const r = o.want.resource;
     return !isMedium(engine, r) && accountsOf(engine, state, id).some((a) => a.resource === r && a.balance >= o.want.qty
       && isSpendable(engine, a.purpose) && availablePiece(engine, state, a.account) && lotSpot(engine, state, a.account) === null)
-      && (pantryOf(engine, state, id, at).spare(r) || goodsSpare(engine, state, id, r, courses)) >= o.want.qty;
+      && (pantryOf(engine, state, id, at).spare(r) || readyToSell(engine, state, id, r, courses)) >= o.want.qty;
   });
   const supply = earning && !waiting && !serving ? supplyStep(engine, state, id, orders, courses) : null;
   const errand = (earning
@@ -568,12 +568,12 @@ function begin(engine, state, id, effects, at) {
  * 与玩家放下同一个 stow 原语（交给家户用它的 to 参数），每件一条，末尾是存放这几件的工夫（rules.social.stow.minutes × 件数）；
  * 放不了的不列（穿戴着的、装着逐件物的，place/stow.mjs#stowable 与写者同一份核对）；记着有人求购、留着卖或接了单要交的散货器具不放。
  * 人不在自己住处、没有可放的为空表。只读。
- * @param {MindEngine} engine @param {object} state @param {string} id @param {import('./work-mind.mjs').Job | null} job 接下的单的快照（要交的货照它记的，不翻账簿） @returns {Array<Record<string, unknown>>}
+ * @param {MindEngine} engine @param {object} state @param {string} id @param {import('./work-mind.mjs').Job | null} job 接下的单的快照（要交的货照它记的，不翻账簿） @param {Readonly<Record<string, string>>} orders @returns {Array<Record<string, unknown>>}
  */
-function unloadSteps(engine, state, id, job) {
+export function unloadSteps(engine, state, id, job, orders) {
   if (!atOwnHome(engine, state, id)) return [];
   const owner = householdOf(engine, state, id).house ?? id;
-  const orders = new Set(forSale(engine, state, id));
+  const left = new Map();
   const at = clockOf(engine, state);
   const stalls = stallsOf(engine, state, id, at);
   const pantry = pantryOf(engine, state, id, at);
@@ -581,14 +581,25 @@ function unloadSteps(engine, state, id, job) {
   const direction = putDirection(engine);
   const stows = accountsOf(engine, state, id).filter((a) => a.balance > 0n && isSpendable(engine, a.purpose) && lotSpot(engine, state, a.account) === null
     && !isMedium(engine, a.resource) && physicalItemOf(engine, a.resource) !== null && !jobUses(engine, job, a.resource))
-    .filter((a) => {
-      if (isPiece(engine, a.account)) return true;
-      // forHome 已按户拆分家用和留售的份额，安顿散货时不能再卸掉预留的余粮。
-      if (pantry.spare(a.resource) > 0n) return false;
-      const spare = orders.has(a.resource) ? goodsSpare(engine, state, id, a.resource, courses) : 0n;
-      return spare <= 0n || stalls.some((s) => Object.hasOwn(s, a.resource) && readQty(s[a.resource], `minds.stall.${a.resource}`) >= spare);
-    })
-    .map((a) => ({ op: 'stow', actor: id, account: a.account, qty: countNumber(a.balance), direction, ...(owner === id ? {} : { to: String(owner) }) }));
+    .flatMap((a) => {
+      const r = a.resource;
+      // 家用口粮已由 forHome 拆分。器物按同一张有效订单共用余量，不能每个批次各留一份。
+      if (!isPiece(engine, a.account) && pantry.spare(r) > 0n) return [];
+      let keep = 0n;
+      if (orders[r] !== undefined && availablePiece(engine, state, a.account)) {
+        if (!left.has(r)) {
+          const spare = goodsSpare(engine, state, id, r, courses);
+          const missed = stalls.some((s) => Object.hasOwn(s, r) && readQty(s[r], r) >= spare);
+          left.set(r, missed ? 0n : minQty(spare, readQty(orders[r], r)));
+        }
+        const vessel = vesselOf(engine, state, a.account);
+        const loaded = vessel && vesselContents(engine, state, { holder: id, account: a.account, balance: a.balance,
+          qty: a.balance, instance: isPiece(engine, a.account) ? vessel.id : null }).size > 0;
+        if (!loaded) keep = minQty(a.balance, left.get(r));
+        left.set(r, left.get(r) - keep);
+      }
+      return a.balance <= keep ? [] : [{ op: 'stow', actor: id, account: a.account, qty: countNumber(a.balance - keep), direction, ...(owner === id ? {} : { to: String(owner) }) }];
+    });
   return putDown(engine, state, stows);
 }
 
@@ -737,7 +748,8 @@ function sellTrip(engine, state, id, at, market, orders, courses, known, taps) {
     const stored = lying.map((a) => ({ account: a.account, rem: a.balance - (reached.get(a.account) ?? 0n) })).find((a) => a.rem > 0n);
     if (stored === undefined) continue;
     const { minutes } = Object(ruleValue(engine.docData, 'social', 'stow'));
-    const qty = unslowedPieces(engine, state, id, pieceMass(engine, state, g.resource), countNumber(minQty(g.spare, stored.rem)));
+    const ordered = orders[g.resource] === undefined ? g.spare : minQty(g.spare, readQty(orders[g.resource], g.resource));
+    const qty = unslowedPieces(engine, state, id, pieceMass(engine, state, g.resource), countNumber(minQty(ordered, stored.rem)));
     if (qty < 1) continue;
     return [{ op: 'stow', actor: id, account: stored.account, qty, direction: pickDirection(engine) }, { op: 'time', minutes: Number(minutes) }];
   }

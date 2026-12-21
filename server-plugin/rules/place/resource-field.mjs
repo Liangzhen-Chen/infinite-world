@@ -346,7 +346,8 @@ function drawnMatters(engine) {
 
 /** 依取用产物和容器的实际物性判断能否携带一件补给。 */
 export function suppliesVessel(engine, state, vessel, product) {
-  return drawnMatters(engine).some((matter) => vesselHolds(engine, state, vessel, { product, matter }) > 0);
+  const unit = typeof vessel === 'string' ? vesselFor(engine, state, vessel, '') : vessel;
+  return unit !== null && drawnMatters(engine).some((matter) => vesselHolds(engine, state, unit, { product, matter }) > 0);
 }
 
 /**
@@ -590,6 +591,10 @@ function listDrawn(engine, state, unit) {
  */
 export function vesselOf(engine, state, account) {
   const { resource, key } = parseAccount(engine, account);
+  return vesselFor(engine, state, resource, key);
+}
+
+function vesselFor(engine, state, resource, key) {
   const o = outfitRule(engine);
   const item = vocabEntry(engine, FAM.resource, resource)[String(o.resourceItemField)];
   if (typeof item !== 'string') return null;

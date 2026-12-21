@@ -268,7 +268,8 @@ function spareFor(engine, state, id, o, change, courses, at) {
     // 非食用实物（见文件头 ⑥）：卖后自家仍不缺。
     const item = physicalItemOf(engine, o.want.resource);
     if (item === null || isMedium(engine, o.want.resource)) return false;
-    if (ownedCount(engine, state, id, o.want.resource) + (net.get(o.want.resource) ?? 0n) < keptForUse(engine, state, id, o.want.resource, item, courses)) return false;
+    const spare = ownedCount(engine, state, id, o.want.resource) - keptForUse(engine, state, id, o.want.resource, item, courses);
+    if (handLimit(engine, state, id, o.want.resource, courses, spare) + (net.get(o.want.resource) ?? 0n) < 0n) return false;
   }
   return pantryOf(engine, state, id, at).keeps(net);
 }
@@ -321,8 +322,8 @@ export function goodsSpare(engine, state, id, resource, courses) {
   return over <= 0n ? 0n : minQty(bulk, over);
 }
 
-/** 自用留量按户计算。出门时有迫切需要，再保住最后一件随身补给容器。 */
-function keptForUse(engine, state, id, resource, item, courses) {
+/** 自用留量只取全户库存和要用的工具，不随同户器物放下、拿起而改变。 */
+export function keptForUse(engine, state, id, resource, item, courses) {
   let wanted = wantsOf(engine, state, id, item);
   const job = Object(readPath(state, engine.P.minds_job(id)));
   if (job.expiresAtMinute > clockMinute(engine, state) && job.want.resource !== resource) {
@@ -334,22 +335,33 @@ function keptForUse(engine, state, id, resource, item, courses) {
       }
     }
   }
-  const carried = inHand(engine, state, id);
-  const mine = carried.filter((a) => a.resource === resource);
-  const candidate = mine[0]?.account ?? atHand(engine, state, id).find((text) => parseAccount(engine, text).resource === resource);
-  const vessel = candidate ? vesselOf(engine, state, candidate) : null;
-  if (!vessel) return wanted;
   for (const { product } of takePairs(engine)) {
-    if (!suppliesVessel(engine, state, vessel, product) || !reliefOf(engine, state, id, product, courses).length) continue;
+    if (!suppliesVessel(engine, state, resource, product) || !reliefOf(engine, state, id, product, courses).length) continue;
+    const stock = pantryOf(engine, state, id, clockMinute(engine, state)).stock;
+    if (![...stock].some(([r, n]) => n > 0n && r !== resource && suppliesVessel(engine, state, r, product))) return wanted > 0n ? wanted : 1n;
+  }
+  return wanted;
+}
+
+// 随身交付还要看当前需要。别处的库存不能替代路上最后一件补给容器。
+function handLimit(engine, state, id, resource, courses, limit) {
+  if (limit <= 0n) return limit;
+  for (const { product } of takePairs(engine)) {
+    if (!suppliesVessel(engine, state, resource, product) ||
+        !reliefOf(engine, state, id, product, courses).some(({ c }) => c.s > 0n && c.s >= (perceivedAt8(engine, state, id, c.row) ?? 0n))) continue;
+    const carried = inHand(engine, state, id);
     if (carried.some((a) => {
       const other = a.resource === resource ? null : vesselOf(engine, state, a.account);
       return other && suppliesVessel(engine, state, other, product);
     })) continue;
-    const pressing = reliefOf(engine, state, id, product, courses).some(({ c }) => c.s > 0n && c.s >= (perceivedAt8(engine, state, id, c.row) ?? 0n));
-    const retain = pressing && mine.length ? ownedCount(engine, state, id, resource) - mine.reduce((n, a) => n + a.balance, 0n) + 1n : 1n;
-    return retain > wanted ? retain : wanted;
+    const total = carried.filter((a) => a.resource === resource).reduce((n, a) => n + a.balance, 0n);
+    return minQty(limit, total > 0n ? total - 1n : 0n);
   }
-  return wanted;
+  return limit;
+}
+
+export function readyToSell(engine, state, id, resource, courses) {
+  return handLimit(engine, state, id, resource, courses, goodsSpare(engine, state, id, resource, courses));
 }
 
 /** 余额。 @param {ReadonlyArray<{account: string, balance: bigint}>} xs @param {string} resource @param {TradeMindEngine} engine */
@@ -597,7 +609,7 @@ function bidFunds(engine, state, id, at, courses, protect, out, want) {
     if (r === want || protect.has(r) || !availablePiece(engine, state, a.account) || isMedium(engine, r) || !tradable(engine, r)) continue;
     if ([...out.values()].some((b) => b.resource !== want && parseAccount(engine, b.pay.account).resource === r)) continue;
     if (reliefOf(engine, state, id, r, courses).some(({ c }) => c.s > 0n && c.s >= (perceivedAt8(engine, state, id, c.row) ?? 0n))) continue;
-    const surplus = pantry.spare(r) || goodsSpare(engine, state, id, r, courses);
+    const surplus = pantry.spare(r) || readyToSell(engine, state, id, r, courses);
     const balance = minQty(a.balance, surplus - committed(engine, state, id, r, at, false));
     if (balance > 0n) return { account: a.account, balance };
   }
@@ -810,7 +822,7 @@ export function reconcileAsks(engine, state, id, at, market, courses, expires, e
   for (const a of carried) {
     if (pantry === null || wanted.has(a.resource) || pledged.has(a.resource) || protect?.has(a.resource)) continue;
     const seen = seenPrice(engine, state, id, String(market), a.resource, at);
-    if (seen === null || a.balance < seen.qty || !availablePiece(engine, state, a.account) || (pantry.spare(a.resource) || goodsSpare(engine, state, id, a.resource, courses)) - committed(engine, state, id, a.resource, at, false) < seen.qty) continue;
+    if (seen === null || a.balance < seen.qty || !availablePiece(engine, state, a.account) || (pantry.spare(a.resource) || readyToSell(engine, state, id, a.resource, courses)) - committed(engine, state, id, a.resource, at, false) < seen.qty) continue;
     wanted.add(a.resource);
     const old = mine.find((o) => giveLot(engine, state, o) === a.account && o.place === here && o.give.qty === seen.qty && o.want.resource === seen.coin && o.want.qty === seen.price);
     if (old !== undefined && keep(engine, state, old, until, events)) { mine.splice(mine.indexOf(old), 1); continue; }
