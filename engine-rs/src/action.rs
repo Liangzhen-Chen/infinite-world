@@ -133,7 +133,7 @@ impl Game {
         if id==owner||self.abandoned.contains(owner){return true;}
         let body=&self.actors()[id].body;
         if body.grants.iter().chain(&body.household).any(|h|h==owner){return true;}
-        self.actors().find(owner).is_some_and(|a|a.lost||a.body.household.iter().any(|h|body.household.contains(h)))
+        self.actors().find(owner).is_some_and(|a|a.lost||a.shares_household(&self.actors()[id]))
     }
 
     pub fn limit(&self,c:&County,id:&str,point:&Point)->Result<i128,Refusal>{
@@ -384,6 +384,9 @@ impl Game {
                     eprintln!("MEAL {}",json!([self.minute,id,resource,n,qty]));
                 }
                 self.consume(c,id,&resource,n);
+                if self.metrics.flow&&self.has_assignment(id){
+                    eprintln!("ASSIGNMENT-MEAL {}",json!([self.minute,id,self.actors()[id].site(),resource,n,started]));
+                }
                 if receipt{facts=json!({"qty":n,"asked":qty});}
             }
             Action::Stow{direction,owner,key,qty:asked,to}=>{

@@ -25,6 +25,46 @@ impl Income{
     }
 }
 
+// 关闭时会撤销剩余额度，因此只认活动期间确实耗尽的来源约。逐分钟旁观真实调度，
+// 不给居民安排动作，也不把仅仅走到供给点当成已喝水。
+#[derive(Default)]
+struct ReturnTrip{
+    intake_due:Option<i64>,
+    drank:Option<i64>,
+    returned:Option<i64>,
+    outbound:Option<(String,i64)>,
+    empty_return:Option<(String,i64)>,
+}
+
+impl ReturnTrip{
+    fn watch(&mut self,c:&County,g:&Game,r:&Agreement,worker:&str){
+        let a=&g.actors()[worker];
+        let now=g.minute;
+        if self.intake_due==Some(now)&&a.body.meals.iter().any(|m|m.at==now&&m.liters>0){
+            self.drank=Some(now);
+        }
+        let Some(act)=a.activity().as_ref().filter(|act|act.started==now) else{return};
+        match &act.action{
+            Action::Ingest{from:Source::Field(..),resource,..} if a.site()!=&r.place&&c.products.needs_vessel(resource)=>{
+                self.intake_due=Some(act.due);
+            }
+            Action::Walk{place,..} if place==&r.place=>{
+                if self.drank.is_some(){self.returned=Some(now);}
+                if self.outbound.take().is_some_and(|(dest,at)|dest==*a.site()&&at==now){
+                    self.empty_return=Some((a.site().clone(),act.due));
+                }
+            }
+            Action::Walk{place,..} if a.site()==&r.place=>{
+                // 离场后到点立即折返，再一到交割地立刻原路出发，构成无间隔空转。
+                assert!(!self.empty_return.take().is_some_and(|(dest,at)|dest==*place&&at==now),
+                    "{} {worker} empty round trip to {place} at {now}",r.id);
+                self.outbound=Some((place.clone(),act.due));
+            }
+            _=>{}
+        }
+    }
+}
+
 #[test]
 fn actual_recalled_sources_and_completed_deliveries(){
     let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
@@ -46,8 +86,17 @@ fn actual_recalled_sources_and_completed_deliveries(){
     let mut days=[[0usize;2];3];
     let mut rows=BTreeMap::new();
     let mut heard=0;
+    let mut returns=BTreeMap::<String,ReturnTrip>::new();
     for d in 1..=140{
-        g.advance(&c,g.minute+c.day,None).unwrap();
+        for _ in 0..c.day{
+            g.advance(&c,g.minute+1,None).unwrap();
+            for r in g.obligations.live.values(){
+                if r.remaining!=0||r.deliver.source.is_none(){continue;}
+                if let Some(worker)=r.counterparty.as_deref(){
+                    returns.entry(r.id.clone()).or_default().watch(&c,&g,r,worker);
+                }
+            }
+        }
         for r in g.obligations.live.values().chain(&g.obligations.history){rows.insert(r.id.clone(),r.clone());}
         if d<=45{
             let cash=|owner:&str|g.ledger().held(owner).any(|(_,l)|l.qty>0&&c.items.get(&l.resource).is_some_and(|i|i.medium));
@@ -90,6 +139,7 @@ fn actual_recalled_sources_and_completed_deliveries(){
     let mut issuers=BTreeSet::new();
     let mut places=BTreeMap::new();
     let mut outside=Income::default();
+    let (mut closed,mut overdue,mut drank)=(0,0,0);
     for r in rows.values(){
         *status.entry(&r.status).or_insert(0)+=1;
         issuers.insert(&r.issuer);
@@ -102,8 +152,20 @@ fn actual_recalled_sources_and_completed_deliveries(){
         groups.entry(key).or_default().record(r,id);
         assert!(!same,"resident accepted own household contract {}",r.id);
         outside.record(r,id);
+        if let Some(trip)=returns.get(&r.id){
+            if matches!(r.status.as_str(),"fulfilled"|"breached"){closed+=1;}
+            if r.status=="breached"{overdue+=1;}
+            if r.status=="fulfilled"&&trip.returned.is_some(){
+                if drank==0{println!("DRANK-RETURNED {}",json!([r.id,id,trip.drank,trip.returned,r.closed_at_minute]));}
+                drank+=1;
+            }
+        }
     }
     assert_eq!(rows.len() as u64,g.obligations.next);
     assert!(outside.fulfilled>0);
+    println!("COLLECTED {}",json!({"closed":closed,"overdue":overdue,"drankReturnedFulfilled":drank}));
+    // 分母只含采满且已履约或逾期的跨户约。未到期的在途货不能稀释逾期率。
+    assert!(closed>0&&20*overdue<closed,"fully harvested overdue {overdue}/{closed}");
+    assert!(drank>0,"no actual drink followed by return and handover");
     println!("DELIVERIES {}",json!({"posts":rows.len(),"issuers":issuers.len(),"status":status,"groups":groups,"outside":outside,"places":places}));
 }

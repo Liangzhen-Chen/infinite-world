@@ -356,7 +356,9 @@ impl Game {
 
     fn finish(&mut self,c:&County,id:&str,interrupted:bool)->Result<Value,Refusal>{
         let activity=self.take_activity(id).ok_or(UNKNOWN)?;
-        self.finish_activity(c,id,Settlement(activity),interrupted)
+        let result=self.finish_activity(c,id,Settlement(activity),interrupted)?;
+        self.notify_delivery(id);
+        Ok(result)
     }
 
     pub(crate) fn release(&mut self,c:&County,id:&str,watch:Option<&str>,settled:&mut Option<crate::scheduler::Outcome>)->Result<Option<Value>,Refusal>{
@@ -442,6 +444,11 @@ impl Game {
         if self.metrics.flow && matches!(action,Action::Walk{..}|Action::Work{..}) &&
             self.obligations.has_assignment(id){
             eprintln!("ASSIGNMENT {}",json!([self.minute,id,&action,end]));
+        }
+        if self.metrics.flow{
+            for r in self.obligations.receiving(id){
+                eprintln!("MAKER-ACT {}",json!([self.minute,r.id,id,actor.site(),&action,end]));
+            }
         }
         actor.activity=Some(Activity{started:self.minute,due:end,action,extra,precise,audience,obligation:None});
         self.track(i);

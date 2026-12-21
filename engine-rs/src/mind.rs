@@ -155,23 +155,29 @@ impl Belief<'_>{
     }
 
     fn relief(&self,idx:usize,n:&Need,left:i64)->Option<Choice>{
+        self.local_relief(idx,n,left,false,None)
+    }
+
+    fn local_relief(&self,idx:usize,n:&Need,left:i64,intake_only:bool,held:Option<(&str,i64)>)->Option<Choice>{
         let v=&self.view;
         let mut best=None;
         let supply=self.nutrition.get(idx).filter(|(id,_)|*id==n.id);
         for (k,l) in &v.lots{
             if supply.zip(l.good).is_some_and(|((_,units),g)|units[g.0]<=0){continue;}
-            if let Some((qty,time,benefit))=self.items.get(&l.resource).and_then(|it|self.portion(idx,it,l.qty)){
+            let reserved=held.filter(|(key,_)|l.owner==v.id&&l.place.is_none()&&*key==k.as_str()).map_or(0,|(_,q)|i128::from(q));
+            if let Some((qty,time,benefit))=self.items.get(&l.resource).and_then(|it|self.portion(idx,it,l.qty-reserved)){
                 Choice::local(&mut best,time,benefit,left,||Action::Ingest{
                     from:Source::Lot(l.owner.clone(),(*k).clone()),resource:l.resource.clone(),qty});
             }
         }
-        if n.asleep<0{
+        if !intake_only&&n.asleep<0{
             if let Some(time)=v.body.sleep(self.day){Choice::local(&mut best,time,n.severity,left,||Action::Sleep);}
         }
         for s in v.here.iter().filter(|s|s.row.facility){if let Some((qty,time,benefit))=self.portion(idx,&self.items[&s.row.product],s.available){
             Choice::local(&mut best,time,benefit,left,||Action::Ingest{
                 from:Source::Field(s.row.unit.clone(),s.row.stock.clone()),resource:s.row.product.clone(),qty});
         }}
+        if intake_only{return best;}
         for (action,time,product,qty) in &self.harvest{
             let unit=self.nutrition_at(idx,product);
             if unit>0{
@@ -560,10 +566,25 @@ impl Game{
                     continue;
                 }
             }
+            if self.known_agreements(id).any(|r|r.status=="active"){
+                self.routes(c,id,&mut belief);
+            }
             if let Some(step)=self.agreement_step(c,id,&belief){
                 match step{
                     agreements::Step::Commit(op,selection)=>{
                         if self.mutate_obligation(c,id,op,&selection).is_ok(){continue;}
+                    }
+                    agreements::Step::Submit(selection,retry)=>{
+                        if self.mutate_obligation(c,id,"obligation.fulfill",&selection).is_ok(){continue;}
+                        // 对方接不动等拒因只在写口获知。仍在约定地点等下次会面或身体提醒。
+                        self.wake(id,retry);
+                        return Ok(());
+                    }
+                    agreements::Step::Seek(action,time,goal)=>{
+                        if self.begin(c,id,action,self.minute+time).is_ok(){
+                            self.recall_mut(id).goal=Some(goal);
+                            return Ok(());
+                        }
                     }
                     agreements::Step::Work(action,time,key)=>{
                         if self.begin_commission(c,id,action,self.minute+time,&key).is_ok(){return Ok(());}

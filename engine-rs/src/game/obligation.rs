@@ -16,6 +16,9 @@ pub(super) struct Book {
 }
 impl Book {
     pub(super) fn has_assignment(&self,id:&str)->bool{self.live.values().any(|row|row.counterparty.as_deref()==Some(id))}
+    pub(super) fn receiving<'a>(&'a self,id:&'a str)->impl Iterator<Item=&'a Agreement>{
+        self.live.values().filter(move |row|row.issuer==id&&row.status=="active")
+    }
 }
 #[derive(Clone,Serialize,Deserialize)]
 #[serde(rename_all="camelCase")]
@@ -34,6 +37,9 @@ pub(crate) struct Reward {
     pub resource:String,pub qty:i64,account:Option<String>,purpose:Option<String>,
 }
 impl Agreement {
+    pub(crate) fn share_due(&self)->Option<i64>{
+        self.reward.account.is_none().then(||self.deliver.qty-self.reward.qty)
+    }
     fn due(&self)->i64{self.deadline_minute.unwrap_or(self.expires_at_minute)}
     pub fn shown(&self)->Value{
         let mut v=json!(self);
@@ -130,6 +136,25 @@ impl Game{
         let leg=Leg{from:Source::Lot(r.issuer.clone(),key),resource:r.reward.resource.clone(),qty:r.reward.qty.into(),to:Some((to.into(),None))};
         Some((leg,change))
     }
+    pub(crate) fn has_assignment(&self,id:&str)->bool{self.obligations.has_assignment(id)}
+
+    // 收货人回到现场、睡醒或做完手头的事，已经等在当地的承约人才能看见。
+    pub(super) fn notify_delivery(&mut self,id:&str){
+        if self.obligations.live.is_empty(){return;}
+        let waiting:Vec<_>=self.obligations.receiving(id).filter_map(|r|{
+            if r.place!=*self.actors[id].site()||r.remaining!=0{return None;}
+            let who=r.counterparty.as_deref()?;
+            (self.actors[who].site()==&r.place).then(||who.to_owned())
+        }).collect();
+        for peer in waiting{self.wake(&peer,self.minute+1);}
+    }
+
+    pub(crate) fn can_receive_share(&self,c:&County,id:&str,good:&str,qty:i64)->bool{
+        let extra=i128::from(c.items[good].mass)*i128::from(qty);
+        let a=&self.actors[id];
+        a.motion(c,&a.body_at(c,self.minute)).load(&c.parameters.speed,c.scale,self.ledger.mass(c,id)+extra).1>0
+    }
+
     fn fulfill(&mut self,c:&County,id:&str,s:&Selection,r:&Agreement)->Result<(),Refusal>{
         let maker=&r.issuer;
         let (owner,key)=s.lot.as_ref().ok_or(REFUSED)?;
@@ -147,13 +172,20 @@ impl Game{
             legs.push(payment);
             partition=Some(change);
         }else{
-            n-=r.reward.qty;
-            let extra=i128::from(c.items[good].mass)*i128::from(n);
-            let a=&self.actors[maker];
-            if a.motion(c,&a.body_at(c,self.minute)).load(&c.parameters.speed,c.scale,self.ledger.mass(c,maker)+extra).1<=0{return Err("why_maker_too_heavy");}
+            n=r.share_due().ok_or(REFUSED)?;
+            if !self.can_receive_share(c,maker,good,n){return Err("why_maker_too_heavy");}
         }
         legs.push(Leg{from:Source::Lot(id.into(),key.clone()),resource:good.clone(),qty:n.into(),to:Some((maker.clone(),None))});
-        self.deliver(c,&legs,partition)
+        let balances=|g:&Game|{
+            let hand=|who:&str|g.ledger.carried(who).filter(|l|l.resource==*good).map(|l|l.qty).sum::<i128>();
+            (hand(id),hand(maker))
+        };
+        let before=(self.metrics.flow&&partition.is_none()).then(||balances(self));
+        self.deliver(c,&legs,partition)?;
+        if let Some(start)=before{
+            eprintln!("SHARE-PAID {}",json!([self.minute,r.id,id,maker,good,start,balances(self),n,r.reward.qty]));
+        }
+        Ok(())
     }
     fn store_agreement(&mut self,c:&County,mut row:Agreement){
         let book=&mut self.obligations;
@@ -182,15 +214,10 @@ impl Game{
                     r.counterparty=Some(id.into());
                     r.deadline_minute=Some(self.minute.checked_add(r.duration).ok_or(REFUSED)?);
                     r.status="active".into();
+                    self.wake(&r.issuer,self.minute+1);
                 }
                 "obligation.fulfill" if r.status=="active"=>{
-                    let result=self.fulfill(c,id,s,&r);
-                    #[cfg(test)]
-                    if let Err(reason)=&result{
-                        let a=&self.actors[&r.issuer];
-                        eprintln!("FULFILL-REFUSAL {}",json!([self.minute,r.id,id,self.actors[id].site(),r.place,a.site(),a.away(),a.busy(),a.activity().as_ref().map(|act|&act.action),reason]));
-                    }
-                    result?;
+                    self.fulfill(c,id,s,&r)?;
                     self.wake(&r.issuer,self.minute+1);
                     r.status="fulfilled".into();
                 }

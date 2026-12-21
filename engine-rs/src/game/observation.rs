@@ -120,7 +120,8 @@ impl Game{
         let b=&self.actors[to];
         let site=a.location();
         if a.home.as_ref()!=Some(a.site())||a.home!=b.home||site!=b.location()||
-            a.body.household.is_empty()||a.body.household!=b.body.household{return;}
+            !a.shares_household(b)||a.body.household!=b.body.household{return;}
+        // 此处转述的是合并后的全户存量。仅部分同户不能外传其他户的合计。
         let Ok(i)=a.observations.binary_search_by_key(&site,|o|o.site) else{return;};
         let seen=&a.observations[i];
         if seen.minute!=self.minute{return;}
