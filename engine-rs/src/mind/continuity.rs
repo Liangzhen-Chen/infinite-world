@@ -14,7 +14,7 @@ impl Game{
             let b=g.projected(&c,id).unwrap();
             b.view.lots.iter().filter(|(_,l)|l.loose&&l.spendable&&l.place.is_some()&&l.qty>=qty&&
                 c.items.get(&l.resource).is_some_and(|it|it.trade&&!it.medium)&&
-                !c.sources.values().flatten().any(|s|s.product==l.resource)&&b.surplus(&l.resource)>=qty)
+                !c.products.needs_vessel(&l.resource)&&b.surplus(&l.resource)>=qty)
                 .map(|(_,l)|l.resource.clone()).collect::<Vec<_>>()
         };
         for (a,resident) in &c.residents{
