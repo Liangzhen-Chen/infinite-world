@@ -1,4 +1,4 @@
-//! 对照冻结程序实际成交的双方及商品，不向卖方提交应单动作。
+//! 取开局有钱和余货的双方，不向卖方提交应单动作。
 use crate::{data::{County,Direction},day0::Day0,game::Game};
 use serde_json::json;
 use std::path::Path;
@@ -14,7 +14,7 @@ fn resident_accepts_bid_after_picking_up_surplus(){
     let mut g=Game::new(&c);
     let create=json!({"payload":"act","act":start["act"],"slots":{"species":0,"origin":0,"place":0,"lodge":lodge}});
     assert_eq!(g.act(&c,opening,&create)["result"],"ok");
-    let [seller,buyer,coin,item]:[String;4]=serde_json::from_slice(&std::fs::read("target/cash-sale.json").unwrap()).unwrap();
+    let [seller,buyer,coin,item]:[String;4]=crate::game::Game::trade_sample(true);
     let count=|g:&Game,id:&str,r:&str|g.ledger().carried(id).filter(|l|l.resource==r).map(|l|l.qty).sum::<i128>();
     let balances=|g:&Game|[count(g,&seller,&coin),count(g,&buyer,&coin),count(g,&seller,&item),count(g,&buyer,&item)];
     let [a,b,x,y]=balances(&g);

@@ -2,8 +2,46 @@
 use super::*;
 use crate::day0::{Day0,rule};
 use serde_json::json;
-use std::{fs,path::Path};
+use std::path::Path;
 impl Game{
+    // 取真实同户居民与手边有余量的散货。买方须在提货结束后才醒来。
+    pub(crate) fn trade_sample(cash:bool)->[String;4]{
+        let (c,g,_)=open();
+        let coin=|id:&str|g.ledger().carried(id).find(|l|l.loose&&l.spendable&&l.qty>0&&
+            c.items.get(&l.resource).is_some_and(|it|it.trade&&it.medium)).map(|l|l.resource.clone());
+        let qty=if cash{1}else{2};
+        let goods=|id:&str|{
+            let b=g.projected(&c,id).unwrap();
+            b.view.lots.iter().filter(|(_,l)|l.loose&&l.spendable&&l.place.is_some()&&l.qty>=qty&&
+                c.items.get(&l.resource).is_some_and(|it|it.trade&&!it.medium)&&
+                !c.sources.values().flatten().any(|s|s.product==l.resource)&&b.surplus(&l.resource)>=qty)
+                .map(|(_,l)|l.resource.clone()).collect::<Vec<_>>()
+        };
+        for (a,resident) in &c.residents{
+            let first=&g.actors()[a];
+            if first.busy()||cash&&coin(a).is_none(){continue;}
+            let available=goods(a);
+            if available.is_empty(){continue;}
+            for (b,peer) in &c.residents{
+                if a==b||peer.place!=resident.place||g.actors()[b].busy()||
+                    !resident.body.household.iter().any(|h|peer.body.household.contains(h)){continue;}
+                if cash{
+                    if coin(a)==coin(b)&&g.actors()[b].alarm_time().is_none_or(|t|t>c.at+c.parameters.stow_minutes){
+                        return [a.clone(),b.clone(),coin(a).unwrap(),available[0].clone()];
+                    }
+                }else{
+                    let other=goods(b);
+                    for x in &available{
+                        if let Some(y)=other.iter().find(|y|*y!=x){
+                            return [a.clone(),b.clone(),x.clone(),y.clone()];
+                        }
+                    }
+                }
+            }
+        }
+        panic!("no available trading pair, cash={cash}")
+    }
+
     // 只用碎罐后存档的副本。收起随身的钱，从原料堆取一件，分别核实留用与可支付两条路径。
     pub(crate) fn check_replacement_offer(mut self,c:&County,id:&str){
         use crate::ledger::Leg;
@@ -268,7 +306,7 @@ fn household_basis_survives_first_post_and_renewal(){
 #[test]
 fn counter_hearing_interrupts_idle_without_replacing_the_clock(){
     let (c,mut g,_)=open();
-    let [buyer,peer,good,other]:[String;4]=serde_json::from_slice(&fs::read("target/counter-sample.json").unwrap()).unwrap();
+    let [buyer,peer,good,other]:[String;4]=crate::game::Game::trade_sample(false);
     let pick=c.actions.keys().find_map(|k|c.primitive(k).filter(|p|c.direction(p)==Some(crate::data::Direction::Pick))).unwrap();
     for (id,r) in [(&buyer,&good),(&peer,&other)]{
         let v=g.local_goods(&c,id);
@@ -657,7 +695,7 @@ fn cross_town_packing_matches_the_actual_loaded_journey(){
 #[test]
 fn passive_sale_keeps_the_makers_market_report(){
     let (c,_,_)=open();
-    let [a,b,x,y]:[String;4]=serde_json::from_slice(&fs::read("target/counter-sample.json").unwrap()).unwrap();
+    let [a,b,x,y]:[String;4]=crate::game::Game::trade_sample(false);
     let mut g=Game::new(&c);
     g.resident_start(&c,std::collections::BTreeSet::from([a.clone(),b.clone()])).unwrap();
     for (id,resource) in [(&a,&x),(&b,&y)]{

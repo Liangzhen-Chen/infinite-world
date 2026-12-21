@@ -267,7 +267,7 @@ mod tests{
             let mut previous=g.ledger.reserves()[u][&p.stock];
             let mut expected=previous;
             let mut progress=p.initial.clone();
-            let mut harvested=false;
+            let mut mature=0;
             for index in 0..years*year(&c){
                 let n=p.daily[c.season(u,index).unwrap().0];
                 let ratio=i128::from(p.ratio);
@@ -290,7 +290,8 @@ mod tests{
                             if *milli>=crop.ripe{
                                 *stage=Stage::Ripe;
                                 expected+=missing*ratio;
-                                if !harvested{harvested=true;harvest=(p.ratio+1).min(expected as i64);}
+                                mature+=1;
+                                if mature==1{harvest=(p.ratio+1).min(expected as i64);}
                             }
                         }
                     }
@@ -314,7 +315,14 @@ mod tests{
                 }
                 take(&mut g,harvest);
                 previous=balance-i128::from(harvest);
+                // 一个单位补足即完成观测。按最小日增量估出的年数仅作失败上界。
+                if p.crop.is_none()&&qty==p.ratio&&previous==i128::from(p.cap)*ratio{break;}
             }
+            let cap=i128::from(p.cap)*i128::from(p.ratio);
+            if p.crop.is_some(){assert_eq!(mature,2);}
+            else if i128::from(qty)==cap{assert_eq!(previous,0);}
+            else if qty==p.ratio{assert_eq!(previous,cap);}
+            else{assert!(previous>cap-i128::from(qty));}
             assert_eq!(original,g.ledger.opening_totals(&c).unwrap());
         }
         assert!(replenished>0);
