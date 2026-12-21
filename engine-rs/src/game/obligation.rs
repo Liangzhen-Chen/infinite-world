@@ -93,7 +93,7 @@ impl Game{
             remaining:if source.is_some(){qty}else{0},deliver:Delivery{resource:good.clone(),qty,source,receiver:id.into()},reward:pay,
             created_at_minute:self.minute,expires_at_minute:expires,duration,deadline_minute:None,status:"open".into(),closed_at_minute:None})
     }
-    fn release(&self,r:&Agreement,to:&str)->Option<(Leg,Partition)>{
+    fn release_reward(&self,r:&Agreement,to:&str)->Option<(Leg,Partition)>{
         let key=r.reward.account.clone()?;
         let change=Partition{owner:r.issuer.clone(),key:key.clone(),lock:false,purpose:r.reward.purpose.clone()?};
         let leg=Leg{from:Source::Lot(r.issuer.clone(),key),resource:r.reward.resource.clone(),qty:r.reward.qty.into(),to:Some((to.into(),None))};
@@ -110,7 +110,7 @@ impl Game{
         let mut n=r.deliver.qty;
         let mut legs=Vec::new();
         let mut partition=None;
-        if let Some((payment,change))=self.release(r,id){
+        if let Some((payment,change))=self.release_reward(r,id){
             self.mobile_exchange(c,id,key,n,&r.reward.resource,r.reward.qty,false)?;
             self.mobile_exchange(c,maker,&change.key,r.reward.qty,good,n,true)?;
             legs.push(payment);
@@ -163,7 +163,7 @@ impl Game{
         Ok(facts)
     }
     fn refund(&mut self,c:&County,r:&Agreement)->Result<(),Refusal>{
-        if let Some((leg,change))=self.release(r,&r.issuer){self.ledger.post_partition(c,&[leg],Some(change))?;}
+        if let Some((leg,change))=self.release_reward(r,&r.issuer){self.ledger.post_partition(c,&[leg],Some(change))?;}
         Ok(())
     }
     fn close_agreements(&mut self,c:&County,party:Option<&str>)->Result<(),Refusal>{

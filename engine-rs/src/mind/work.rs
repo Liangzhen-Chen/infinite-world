@@ -253,6 +253,14 @@ impl<'a> Belief<'a>{
         })
     }
 
+    // 只用本人记得的储备及日耗估算一次往返值得分取的数量。
+    pub(super) fn needed_share(&self,g:Good)->i64{
+        if self.recall.buffer.is_none(){return 0;}
+        self.margin(g).filter(|(i,_)|self.over(*i)<0)
+            .map(|(i,p)|((i128::from(self.view.body.needs[i].awake)+p-1)/p) as i64)
+            .max().unwrap_or(0)
+    }
+
     fn lasts(&self,g:Good,n:i128)->i128{
         self.margin(g).map(|(i,p)|p*n*UNIT as i128/self.daily(i) as i128).max().unwrap_or(0)
     }
@@ -314,7 +322,7 @@ impl<'a> Belief<'a>{
     }
 
     // sellTrip 在出发前和到家拿货时都只比较步速。容器余量由实际取用判定。
-    fn unslowed(&self,name:&str,limit:i128)->i128{
+    pub(super) fn unslowed(&self,name:&str,limit:i128)->i128{
         let v=&self.view;
         let mass=self.items[name].mass;
         if limit<=0||mass<=0{return 0;}

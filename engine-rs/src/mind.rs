@@ -1,5 +1,6 @@
 mod exchange;
 mod work;
+mod agreements;
 mod vessel;
 #[cfg(test)]
 mod comparison;
@@ -556,6 +557,20 @@ impl Game{
                     r.orders=orders;
                     continue;
                 }
+            }
+            if let Some(step)=self.agreement_step(c,id,&belief){
+                match step{
+                    agreements::Step::Commit(op,selection)=>{
+                        if self.mutate_obligation(c,id,op,&selection).is_ok(){continue;}
+                    }
+                    agreements::Step::Work(action,time,key)=>{
+                        if self.begin_commission(c,id,action,self.minute+time,&key).is_ok(){return Ok(());}
+                    }
+                    agreements::Step::Go(action,time)=>{
+                        if self.begin(c,id,action,self.minute+time).is_ok(){return Ok(());}
+                    }
+                }
+                belief=self.projected(c,id)?;
             }
             let spoke=sold.is_some();
             // 没有本地急需、本人待答还价或到家交货时，赶集分支必定要求路线。
