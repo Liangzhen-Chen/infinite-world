@@ -28,7 +28,7 @@ struct Belief<'a>{
     next_need:std::cell::OnceCell<Option<i64>>,
     margins:std::cell::OnceCell<Vec<std::cell::OnceCell<i128>>>,
     sale_limit:std::cell::Cell<Option<(crate::index::Good,i128)>>,
-    prices:std::cell::OnceCell<exchange::Prices<'a>>,
+    prices:std::cell::OnceCell<exchange::Prices>,
     pantry:Vec<(crate::index::Good,i128)>,
     scale:i64,
     tools:&'a [String],

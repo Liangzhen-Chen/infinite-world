@@ -245,7 +245,12 @@ impl<'a> Belief<'a>{
     }
 
     pub(super) fn may_sell(&self,o:Order,delta:&[(Good,i128)],minutes:i64)->bool{
-        if !self.keeps(o.want,delta){return false;}
+        // 直接应单的净支出只有交给对方的货，和现金应卖复用同一上限。加工仍合并整批物料后核算。
+        let allowed=match delta{
+            &[(g,q)] if g==o.want&&q<0=>self.can_sell_amount(g,-q),
+            _=>self.keeps(o.want,delta),
+        };
+        if !allowed{return false;}
         let pay=self.products.name(o.give);
         if self.products.medium[o.give.0]{
             return self.ask(self.products.name(o.want),pay,o.count.into()).is_some_and(|n|n<=o.qty as i128);

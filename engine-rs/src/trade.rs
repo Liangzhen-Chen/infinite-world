@@ -333,7 +333,10 @@ impl Game {
         self.talks(id).filter(|o|o.maker==id&&o.expires>self.minute).map(|o|o.expires).min()
     }
     fn conversing_elsewhere(&self,id:&str,peer:&str)->bool{
-        self.talks(id).any(|o|o.expires>self.minute&&o.party.as_deref().is_some_and(|to|
+        self.other_talk(self.book().talk.get(&self.actors().id(id)),id,peer)
+    }
+    fn other_talk(&self,keys:Option<&BTreeSet<String>>,id:&str,peer:&str)->bool{
+        keys.into_iter().flatten().map(|k|&self.offers()[k]).any(|o|o.expires>self.minute&&o.party.as_deref().is_some_and(|to|
             (o.maker==id&&to!=peer)||(to==id&&o.maker!=peer)))
     }
     // 等待不占手。还价人与挂单人都必须当面、清醒且空闲，菜单和提交共用这一判断。
@@ -389,8 +392,7 @@ impl Game {
             // 忙碌的挂单人已经无法交割和答话，无须再次核算双方接触条件。
             let face=if busy{Err("why_maker_busy")}else{self.face_to_face(me,maker)};
             let answerable=!waiting&&!busy&&face.is_ok()&&
-                (incoming.is_none()||!self.conversing_elsewhere(id,&o.maker))&&
-                (!talks.contains_key(&maker)||!self.conversing_elsewhere(&o.maker,id));
+                !self.other_talk(incoming,id,&o.maker)&&!self.other_talk(talks.get(&maker),&o.maker,id);
             let mut reason=busy.then_some("why_maker_busy");
             let mut cannot=None;
             if let Some((c,_lots))=terms.filter(|_|!busy){

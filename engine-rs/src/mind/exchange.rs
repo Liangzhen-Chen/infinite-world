@@ -4,7 +4,7 @@ use crate::{trade::{Listing,Quote,quantity},memory::Order};
 fn ceil(x:i128,y:i128)->i128{(x+y-1)/y}
 
 // 只在本轮感知里按支付物和交付物合并最低公开单价，保留同价时第一张单的分子分母。
-pub(super) type Prices<'a>=std::collections::BTreeMap<(&'a str,&'a str),(i128,i128)>;
+pub(super) type Prices=std::collections::BTreeMap<(crate::index::Good,crate::index::Good),(i128,i128)>;
 
 pub(super) fn bid_total(wallet:i128,qty:i128,need:i128,reference:Option<i128>,severity:i64)->i128{
     let cap=wallet.min(ceil(wallet*qty,need));
@@ -166,11 +166,11 @@ impl Belief<'_>{
             let mut prices=Prices::new();
             for o in self.view.offers.iter().filter(|o|!o.mine&&!o.reply&&!o.busy){
                 let (p,q)=(o.want_qty as i128,o.qty as i128);
-                let old=prices.entry((o.give,o.want)).or_insert((p,q));
+                let old=prices.entry((o.goods.give,o.goods.want)).or_insert((p,q));
                 if p*old.1<q*old.0{*old=(p,q);}
             }
             prices
-        }).get(&(good,coin)).copied()
+        }).get(&(*self.products.id.get(good)?,*self.products.id.get(coin)?)).copied()
     }
 
     fn reference(&self,good:&str,coin:&str)->Option<(i128,i128)>{
@@ -345,13 +345,13 @@ impl Belief<'_>{
         let mut coin=None;
         for o in v.offers.iter().filter(|o|!o.mine&&!o.busy&&!o.goods.wants_money&&match talk{
             None=>!o.reply,
-            Some((heard,_))=>o.reply==heard&&self.can_reply(o),
+            // 未还过价的公开易物单已在首次应卖时核过，不参与现金还价。
+            Some((heard,_))=>o.reply==heard&&(o.reply||o.goods.gives_money)&&self.can_reply(o),
         }){
             // 按完整候选集取最小计价货币，只为本人有可交割货批的候选分配排序空间。
             if o.goods.gives_money&&coin.is_none_or(|g|o.goods.give<g){coin=Some(o.goods.give);}
             // 交割已被本轮投影拒绝的单只可能走货币还价。实物公开单已在首次应卖时核过。
             if o.cannot.is_some()&&(talk.is_none()||!o.goods.gives_money){continue;}
-            if talk.is_some()&&!o.reply&&!o.goods.gives_money{continue;}
             if let Some((key,_))=v.lots.iter().find(|(_,l)|l.good==Some(o.goods.want)&&l.place.is_none()&&l.loose&&l.qty>=o.want_qty as i128&&l.owner==v.id){
                 if o.goods.gives_money&&!self.can_sell_amount(o.goods.want,o.want_qty.into()){continue;}
                 offers.push((o,key));
@@ -455,24 +455,33 @@ impl Belief<'_>{
         let v=&self.view;
         if !self.has_money()||needs.is_empty()&&self.recall.market!=Some(self.location){return None;}
         let mut answer=None;
-        let mut offers:Vec<_>=v.offers.iter().filter(|o|!o.mine&&!o.busy&&o.goods.wants_money&&!o.goods.gives_money).collect();
-        offers.sort_unstable_by(|a,b|a.reply.cmp(&b.reply).then((a.want_qty as i128*b.qty as i128).cmp(&(b.want_qty as i128*a.qty as i128))).then(a.seq.cmp(&b.seq)));
-        if offers.is_empty(){return None;}
+        let mut asks=v.offers.iter().filter(|o|!o.mine&&!o.busy&&o.goods.wants_money&&!o.goods.gives_money).peekable();
+        asks.peek()?;
         // 同一次看单共用一次估料。成交后会重建投影，重新核对库存。
         let materials=if self.recall.market==Some(self.location){self.materials()}else{vec![]};
+        if needs.is_empty()&&materials.is_empty()&&self.recall.wants.is_empty()&&self.kin.iter().all(|k|k.wants.is_empty()){
+            return None;
+        }
         // 一次决策中同一货对的预算、缺口与参考价相同。最终比价仍按每张单的实际件数走。
         let mut budgets:Vec<(crate::trade::GoodsPair,Vec<Terms>)>=Vec::new();
+        let mut offers=Vec::new();
         let mut payment=None;
-        for o in offers{
+        for o in asks{
             if !matches!(payment,Some((coin,_)) if coin==o.goods.want){
                 payment=Some((o.goods.want,v.lots.iter().filter(|(_,l)|l.good==Some(o.goods.want)&&l.place.is_none()&&l.loose&&l.owner==v.id)
                     .max_by(|(ka,a),(kb,b)|a.qty.cmp(&b.qty).then(kb.cmp(ka)))));
             }
             let Some((key,lot))=payment.unwrap().1 else{continue;};
-            let terms=if let Some((_,ts))=budgets.iter().find(|(pair,_)|*pair==o.goods){ts}else{
+            let budget=budgets.iter().position(|(pair,_)|*pair==o.goods).unwrap_or_else(||{
                 budgets.push((o.goods,self.buy_terms(needs,o,lot.qty,&materials)));
-                &budgets.last().unwrap().1
-            };
+                budgets.len()-1
+            });
+            if !budgets[budget].1.is_empty(){offers.push((o,key,lot,budget));}
+        }
+        // 只排序实际能补本人或同户缺口的卖单。仍先比较公开单，再按单价和原序号。
+        offers.sort_unstable_by(|(a,..),(b,..)|a.reply.cmp(&b.reply).then((a.want_qty as i128*b.qty as i128).cmp(&(b.want_qty as i128*a.qty as i128))).then(a.seq.cmp(&b.seq)));
+        for (o,key,lot,budget) in offers{
+            let terms=&budgets[budget].1;
             let g=o.qty as i128;
             let Some(t)=terms.iter().copied().reduce(|b,t|{
                 if t.willing(g,t.severity)*b.qty>b.willing(g,b.severity)*t.qty{t}else{b}
