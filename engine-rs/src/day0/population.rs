@@ -12,6 +12,12 @@ impl World<'_>{
         let prefix=text(&self.dims["person"]["entity"]["idPrefix"][0]);
         (1..).map(|i|format!("{prefix}{i}")).find(|k|self.table("person").get(k).is_none()).unwrap()
     }
+    fn calendar(&self,person:&Value)->Option<&str>{
+        let kind=self.dims["person"]["dimensions"]["culture"]["kind"].as_str()?;
+        let row=&self.dims.get(kind)?["rows"][person["culture"].as_str()?];
+        let id=row["calendar"].as_str()?;
+        self.vocab("calendar").get(id).map(|_|id)
+    }
     fn market<'a>(&'a self,geo:&'a Geography,seat:&str)->Option<&'a str>{
         let mut org=geo.orgs.get(seat)?.as_str();
         let mut seen=BTreeSet::new();
@@ -178,7 +184,7 @@ impl World<'_>{
             own.reserve(self,root,&format!("{}{avatar}",text(&unissued["claimPrefix"])),remaining);
             for (seat,homes) in &geo.homes{
                 for home in homes{
-                    let mut t=json!({"body":body,"created":created,"subject":avatar,"calendar":null,
+                    let mut t=json!({"body":body,"created":created,"subject":avatar,"calendar":self.calendar(&self.table("person")[id]),
                         "spot":geo.places[home]["landing"],"lots":own.lots});
                     t["body"]["holdings"].as_array_mut().unwrap().push(json!({"kind":self.get("social","stow")["lodgeKind"],"subject":home,"template":null}));
                     t["created"][avatar]["props"]["birthplace"]=json!(seat);
@@ -206,7 +212,7 @@ impl World<'_>{
             }
             usage["stems"][id]=json!(self.stem(id));
             residents[id]=json!({"home":home,"place":home,"pos":land(self.seed,id,self.at,&geo.places[home]),
-                "calendar":null,"body":body,"market":self.market(geo,town),"known":self.knowledge(geo,town,home),
+                "calendar":self.calendar(p),"body":body,"market":self.market(geo,town),"known":self.knowledge(geo,town,home),
                 "wants":[],"memory":{},"settlement":org["orgKind"],"buffer":self.buffer(p),"since":self.at,"wake":wake});
         }
         let rows=self.table("person");
