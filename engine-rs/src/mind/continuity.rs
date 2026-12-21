@@ -581,8 +581,50 @@ fn accepting_a_buyers_counter_finishes_this_turn_of_talk(){
     let open=c.parameters.market.hours(g.minute,c.day).0;
     let close=c.parameters.market.hours(open,c.day).1.unwrap();
     g.advance(&c,open,None).unwrap();
+    // 从首集已在卖货的人中取有余货、面前仍有低价求购的一位。
+    // 单卖一件，买家按卖家的保留价还价。听到、接单与之后的动作全部由原调度执行。
+    let mut arranged=std::collections::BTreeSet::new();
+    let mut exercised=0;
     let mut covered=0;
     while g.minute<close{
+        if exercised==0&&g.minute+c.parameters.turn<close{
+            let mut listings=g.offers().values().filter(|o|o.party.is_none()&&c.items[&o.want].medium&&
+                !c.items[&o.give].medium&&o.expires>g.minute+c.parameters.turn).collect::<Vec<_>>();
+            listings.sort_by_key(|o|o.seq);
+            let pair=listings.into_iter().find_map(|o|{
+                let seller=&o.maker;
+                let a=&g.actors()[seller];
+                if a.busy()||a.site()!=&o.place||g.talks(seller).next().is_some(){return None;}
+                let b=g.projected(&c,seller).unwrap();
+                if b.recall.market!=Some(b.location){return None;}
+                let one=i64::try_from(b.ask(&o.give,&o.want,1)?).ok()?;
+                let good=c.products.id[&o.give];
+                let lot=g.ledger().goods().get(seller)?.get(&o.from)?;
+                let bid=g.standing(&c,seller,&o.place).filter(|q|q.give==o.want&&q.want==o.give
+                    &&q.expires>g.minute+c.parameters.turn&&g.talks(&q.maker).next().is_none()
+                    &&g.payment(&q.maker,&o.want,one).is_some()
+                    &&i128::from(q.qty)<i128::from(one)*i128::from(q.want_qty)
+                    &&lot.qty>i128::from(q.want_qty)&&b.can_sell_amount(good,2+i128::from(q.want_qty)))
+                    .min_by_key(|q|q.seq)?;
+                Some((seller.clone(),o.from.clone(),o.want.clone(),bid.maker.clone(),one,bid.id.clone()))
+            });
+            if let Some((seller,key,coin,buyer,price,other))=pair{
+                let mut post=Selection::default();
+                post.lot=Some((seller.clone(),key));
+                post.targets.insert("want".into(),coin.clone());
+                post.numbers.extend([("qty".into(),1),("wantQty".into(),price+1),("minutes".into(),c.parameters.expiry)]);
+                g.trade(&c,&seller,"offer.post",&post).unwrap();
+                let root=g.posted(g.actors().id(&seller)).max_by_key(|o|o.seq).unwrap().id.clone();
+                let mut counter=Selection::default();
+                counter.lot=Some((buyer.clone(),g.payment(&buyer,&coin,price).unwrap()));
+                counter.targets.insert("offer".into(),root.clone());
+                counter.numbers.extend([("qty".into(),price),("wantQty".into(),1)]);
+                g.trade(&c,&buyer,"offer.counter",&counter).unwrap();
+                let word=g.talks(&buyer).find(|o|o.thread.as_ref()==Some(&root)).unwrap();
+                eprintln!("BUYER-COUNTER {} {seller} {buyer} {root} {} {} {price} other={other}",g.minute,word.id,word.want);
+                arranged.insert(word.id.clone());
+            }
+        }
         let at=g.next_hearing().unwrap_or(close).min(*g.due().keys().next().unwrap()).min(close).max(g.minute+1);
         let incoming:Vec<_>=g.offers().values().filter(|o|o.hear==at&&o.party.is_some()
             &&c.items[&o.give].medium&&!c.items[&o.want].medium).cloned().collect();
@@ -594,9 +636,14 @@ fn accepting_a_buyers_counter_finishes_this_turn_of_talk(){
             if g.offers().contains_key(&o.id)||!paid(seller,true)||!paid(&o.maker,false){continue;}
             assert!(!g.posted(g.actors().id(seller)).any(|q|q.party.is_some()&&q.hear==at+c.parameters.turn),
                 "{seller} sold at {at} and immediately countered again");
+            if arranged.contains(&o.id){
+                eprintln!("COUNTER-PAID {at} {seller} {} {}",o.maker,o.id);
+                exercised+=1;
+            }
             covered+=1;
         }
     }
+    assert!(exercised>0,"实物开价后构造的买家还价必须实际交割");
     assert!(covered>0,"开集后必须找到还价被卖家接下且双方已交割的样本");
 }
 
