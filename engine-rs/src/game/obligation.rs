@@ -1,0 +1,298 @@
+use super::*;
+#[cfg(test)]
+mod evidence;
+use crate::ledger::{Lot,Source};
+use serde::Deserialize;
+
+const REFUSED:Refusal="why_obligation";
+
+#[derive(Default,Serialize,Deserialize)]
+pub(super) struct Book {
+    next:u64,
+    live:Table<Agreement>,
+    history:std::collections::VecDeque<Agreement>,
+    #[serde(skip)]
+    expiry:Option<i64>,
+}
+impl Book {
+    pub(super) fn has_assignment(&self,id:&str)->bool{self.live.values().any(|row|row.counterparty.as_deref()==Some(id))}
+    pub(super) fn receiving<'a>(&'a self,id:&'a str)->impl Iterator<Item=&'a Agreement>{
+        self.live.values().filter(move |row|row.issuer==id&&row.status=="active")
+    }
+}
+#[derive(Clone,Serialize,Deserialize)]
+#[serde(rename_all="camelCase")]
+pub(crate) struct Agreement {
+    pub id:String, pub issuer:String, pub counterparty:Option<String>, pub place:String,
+    pub deliver:Delivery, pub reward:Reward, pub remaining:i64,
+    pub created_at_minute:i64,pub expires_at_minute:i64,pub duration:i64,pub deadline_minute:Option<i64>,
+    pub status:String,closed_at_minute:Option<i64>,
+}
+#[derive(Clone,Serialize,Deserialize)]
+pub(crate) struct Delivery {
+    pub resource:String,pub qty:i64,pub source:Option<String>,receiver:String,
+}
+#[derive(Clone,Serialize,Deserialize)]
+pub(crate) struct Reward {
+    pub resource:String,pub qty:i64,account:Option<String>,purpose:Option<String>,
+}
+impl Agreement {
+    pub(crate) fn share_due(&self)->Option<i64>{
+        self.reward.account.is_none().then(||self.deliver.qty-self.reward.qty)
+    }
+    fn due(&self)->i64{self.deadline_minute.unwrap_or(self.expires_at_minute)}
+    pub fn shown(&self)->Value{
+        let mut v=json!(self);
+        v["reward"]=json!({"resource":self.reward.resource,"qty":self.reward.qty,"locked":self.reward.account.is_some()});
+        v.as_object_mut().unwrap().remove("closedAtMinute");
+        v
+    }
+    fn party(&self,id:&str)->bool{self.issuer==id||self.counterparty.as_deref()==Some(id)}
+}
+
+// 分区凭据不序列化，只能由本文件在核约后建立。它只作用于指定来源的一腿。
+pub(crate) struct Partition { owner:String, key:String, purpose:String, lock:Option<String> }
+impl Partition {
+    pub(crate) fn unlocks(&self,owner:&str,key:&str)->bool{self.lock.is_none()&&self.owner==owner&&self.key==key}
+    pub(crate) fn apply(&self,c:&County,leg:&Leg,piece:&mut Lot)->bool{
+        if !matches!(&leg.from,Source::Lot(owner,key) if *owner==self.owner&&*key==self.key){return false;}
+        if let Some(k)=&self.lock{
+            piece.purpose=c.parameters.escrow.clone();
+            if piece.loose {piece.key.clone_from(k);}
+        }else{piece.purpose.clone_from(&self.purpose);}
+        piece.spendable=self.lock.is_none();
+        self.lock.is_some()
+    }
+}
+
+impl Game{
+    pub(super) fn restore_agreements(&mut self){
+        self.obligations.expiry=self.obligations.live.values().map(Agreement::due).min();
+    }
+    pub(crate) fn next_agreement(&self)->Option<i64>{self.obligations.expiry}
+    pub(crate) fn known_agreements<'a>(&'a self,id:&'a str)->impl Iterator<Item=&'a Agreement>{
+        let actor=&self.actors[id];
+        self.obligations.live.values().filter(move |r|r.due()>self.minute&&
+            (r.party(id)||r.status=="open"&&!actor.away()&&r.place==actor.site))
+    }
+    // 公共场约定只追踪交付份额，不产生排他权。私田须先有可核验的地块使用权、
+    // 转授范围及失效回收机制，才能以该依据取代无主条件。约号不能解锁私人库存。
+    pub(crate) fn grantable(&self,c:&County,id:&str,point:&str,resource:&str)->bool{
+        self.actors.find(id).is_some()&&!self.actors[id].lost&&c.sources.get(point).is_some_and(|sources|sources.iter().any(|r|
+            !r.facility&&!r.vessel&&r.unit==point&&r.product==resource&&r.owners.is_empty()
+            &&c.parameters.methods.values().any(|m|m.kinds.contains(&r.kind))))
+    }
+
+    // 在条款披露的行路地点加入前，单独从本人所知、可直接作业的地点推导。
+    pub(crate) fn commission_sources(&self,c:&County,v:&crate::view::SubjectiveView<'_>)->Table<Vec<String>>{
+        let mut out=Table::new();
+        for &site in &v.known{
+            let point=c.geo.name(site);
+            let Some(rows)=c.sources.get(point) else{continue;};
+            let goods=rows.iter().filter(|r|{
+                if !self.grantable(c,v.id,point,&r.product)||!c.items[&r.product].trade{return false;}
+                if let Some(here)=v.here.iter().find(|s|s.point==point&&s.row.stock==r.stock){return here.available>0;}
+                !self.actors[v.id].recall.stock.iter().any(|f|{
+                    let (place,row)=c.geo.source(f.key);
+                    place==point&&row.stock==r.stock&&f.time.fresh(&c.parameters,v.minute)&&f.value<=0
+                })
+            }).map(|r|r.product.clone()).collect::<Vec<_>>();
+            if !goods.is_empty(){out.insert(point.to_owned(),goods);}
+        }
+        out
+    }
+    fn post_terms(&mut self,c:&County,id:&str,s:&Selection)->Result<Agreement,Refusal>{
+        let pos=|key:&str|s.numbers.get(key).copied().filter(|&n|n>0).ok_or(REFUSED);
+        let (qty,reward,minutes,duration)=(pos("qty")?,pos("reward")?,pos("minutes")?,pos("duration")?);
+        let expires=self.minute.checked_add(minutes).ok_or(REFUSED)?;
+        expires.checked_add(duration).ok_or(REFUSED)?;
+        let good=s.targets.get("want").filter(|name|c.items.get(*name).is_some_and(|it|it.trade)).ok_or(REFUSED)?;
+        let source=s.targets.get("source").cloned();
+        if let Some(point)=&source{
+            if !self.commission_sources(c,&self.perceive(c,id)).get(point).is_some_and(|goods|goods.contains(good)){return Err(REFUSED);}
+        }
+        let seq=self.obligations.next.checked_add(1).ok_or(REFUSED)?;
+        let mut pay=Reward{resource:good.clone(),qty:reward,purpose:None,account:None};
+        if let Some((owner,key))=&s.lot{
+            if owner!=id{return Err(REFUSED);}
+            self.handover(c,id,key,reward)?;
+            let lot=&self.ledger.goods()[id][key];
+            pay.resource=lot.resource.clone();
+            pay.purpose=Some(lot.purpose.clone());
+            let lot_key=if lot.loose{format!("obligation_{seq}")}else{lot.key.clone()};
+            pay.account=Some(format!("{}/{}/{}",c.parameters.escrow,lot.resource,lot_key));
+            let lock=Partition{owner:id.into(),key:key.clone(),purpose:lot.purpose.clone(),lock:Some(lot_key)};
+            let leg=Leg{from:Source::Lot(id.into(),key.clone()),resource:pay.resource.clone(),qty:reward.into(),to:Some((id.into(),None))};
+            self.ledger.post_partition(c,&[leg],Some(lock))?;
+        }else if reward>=qty{return Err(REFUSED);}
+        self.obligations.next=seq;
+        Ok(Agreement{id:format!("obligation_{seq}"),issuer:id.into(),counterparty:None,place:self.actors[id].site.clone(),
+            remaining:if source.is_some(){qty}else{0},deliver:Delivery{resource:good.clone(),qty,source,receiver:id.into()},reward:pay,
+            created_at_minute:self.minute,expires_at_minute:expires,duration,deadline_minute:None,status:"open".into(),closed_at_minute:None})
+    }
+    fn release_reward(&self,r:&Agreement,to:&str)->Option<(Leg,Partition)>{
+        let key=r.reward.account.clone()?;
+        let change=Partition{owner:r.issuer.clone(),key:key.clone(),lock:None,purpose:r.reward.purpose.clone()?};
+        let leg=Leg{from:Source::Lot(r.issuer.clone(),key),resource:r.reward.resource.clone(),qty:r.reward.qty.into(),to:Some((to.into(),None))};
+        Some((leg,change))
+    }
+    pub(crate) fn has_assignment(&self,id:&str)->bool{self.obligations.has_assignment(id)}
+
+    // 收货人回到现场、睡醒或做完手头的事，已经等在当地的承约人才能看见。
+    pub(super) fn notify_delivery(&mut self,id:&str){
+        if self.obligations.live.is_empty(){return;}
+        let waiting:Vec<_>=self.obligations.receiving(id).filter_map(|r|{
+            if r.place!=*self.actors[id].site()||r.remaining!=0{return None;}
+            let who=r.counterparty.as_deref()?;
+            (self.actors[who].site()==&r.place).then(||who.to_owned())
+        }).collect();
+        for peer in waiting{self.wake(&peer,self.minute+1);}
+    }
+
+    pub(crate) fn can_receive_share(&self,c:&County,id:&str,good:&str,qty:i64)->bool{
+        let extra=i128::from(c.items[good].mass)*i128::from(qty);
+        let a=&self.actors[id];
+        a.motion(c,&a.body_at(c,self.minute)).load(&c.parameters.speed,c.scale,self.ledger.mass(c,id)+extra).1>0
+    }
+
+    fn fulfill(&mut self,c:&County,id:&str,s:&Selection,r:&Agreement)->Result<(),Refusal>{
+        let maker=&r.issuer;
+        let (owner,key)=s.lot.as_ref().ok_or(REFUSED)?;
+        if owner!=id||r.counterparty.as_deref()!=Some(id)||self.actors[id].site!=r.place||
+            self.actors[maker].site!=r.place||self.actors[maker].away(){return Err(REFUSED);}
+        self.handover(c,id,key,r.deliver.qty)?;
+        let good=&r.deliver.resource;
+        if self.ledger.goods()[id][key].resource!=*good{return Err(REFUSED);}
+        let mut n=r.deliver.qty;
+        let mut legs=Vec::new();
+        let mut partition=None;
+        if let Some((payment,change))=self.release_reward(r,id){
+            self.mobile_exchange(c,id,key,n,&r.reward.resource,r.reward.qty,false)?;
+            self.mobile_exchange(c,maker,&change.key,r.reward.qty,good,n,true)?;
+            legs.push(payment);
+            partition=Some(change);
+        }else{
+            n=r.share_due().ok_or(REFUSED)?;
+            if !self.can_receive_share(c,maker,good,n){return Err("why_maker_too_heavy");}
+        }
+        legs.push(Leg{from:Source::Lot(id.into(),key.clone()),resource:good.clone(),qty:n.into(),to:Some((maker.clone(),None))});
+        let balances=|g:&Game|{
+            let hand=|who:&str|g.ledger.carried(who).filter(|l|l.resource==*good).map(|l|l.qty).sum::<i128>();
+            (hand(id),hand(maker))
+        };
+        let before=(self.metrics.flow&&partition.is_none()).then(||balances(self));
+        self.deliver(c,&legs,partition)?;
+        if let Some(start)=before{
+            eprintln!("SHARE-PAID {}",json!([self.minute,r.id,id,maker,good,start,balances(self),n,r.reward.qty]));
+        }
+        Ok(())
+    }
+    fn store_agreement(&mut self,c:&County,mut row:Agreement){
+        let book=&mut self.obligations;
+        let live=matches!(row.status.as_str(),"open"|"active");
+        if !live{
+            row.remaining=0;
+            row.closed_at_minute=Some(self.minute);
+        }
+        if self.metrics.flow{eprintln!("OBLIGATION {}",json!([self.minute,&row]));}
+        if live{
+            book.live.insert(row.id.clone(),row);
+        }else{
+            book.live.remove(&row.id);
+            book.history.push_back(row);
+        }
+        while book.history.front().is_some_and(|r|r.closed_at_minute.is_some_and(|m|m<self.minute-c.parameters.history)){book.history.pop_front();}
+        self.restore_agreements();
+    }
+    pub(crate) fn mutate_obligation(&mut self,c:&County,id:&str,op:&str,s:&Selection)->Result<Value,Refusal>{
+        if self.actors[id].away(){return Err(REFUSED);}
+        let row=if op=="obligation.post"{self.post_terms(c,id,s)?}else{
+            let mut r=self.obligations.live.get(s.targets.get("id").ok_or(REFUSED)?).filter(|r|self.minute<r.due()).cloned().ok_or(REFUSED)?;
+            match op{
+                "obligation.accept" if r.status=="open"&&r.issuer!=id&&self.actors[id].site==r.place=>{
+                    if r.deliver.source.as_ref().is_some_and(|p|!self.grantable(c,&r.issuer,p,&r.deliver.resource)){return Err(REFUSED);}
+                    r.counterparty=Some(id.into());
+                    r.deadline_minute=Some(self.minute.checked_add(r.duration).ok_or(REFUSED)?);
+                    r.status="active".into();
+                    self.wake(&r.issuer,self.minute+1);
+                }
+                "obligation.fulfill" if r.status=="active"=>{
+                    self.fulfill(c,id,s,&r)?;
+                    self.wake(&r.issuer,self.minute+1);
+                    r.status="fulfilled".into();
+                }
+                "obligation.cancel" if r.status=="open"&&r.issuer==id=>{self.refund(c,&r)?;r.status="cancelled".into();}
+                _=>return Err(REFUSED),
+            }
+            r
+        };
+        let facts=json!({"id":row.id,"status":row.status});
+        self.store_agreement(c,row);
+        Ok(facts)
+    }
+    fn refund(&mut self,c:&County,r:&Agreement)->Result<(),Refusal>{
+        if let Some((leg,change))=self.release_reward(r,&r.issuer){self.ledger.post_partition(c,&[leg],Some(change))?;}
+        Ok(())
+    }
+    fn close_agreements(&mut self,c:&County,party:Option<&str>)->Result<(),Refusal>{
+        let rows:Vec<_>=self.obligations.live.values().filter(|r|party.map_or(r.due()<=self.minute,|id|r.party(id))).cloned().collect();
+        for mut r in rows{
+            self.refund(c,&r)?;
+            r.status=if party.is_none()&&r.status=="active"{"breached"}else{"cancelled"}.into();
+            self.store_agreement(c,r);
+        }
+        Ok(())
+    }
+    pub(crate) fn expire_agreements(&mut self,c:&County)->Result<(),Refusal>{
+        if self.next_agreement().is_some_and(|t|t<=self.minute){self.close_agreements(c,None)?;}
+        Ok(())
+    }
+    pub(super) fn terminate_agreements(&mut self,c:&County,id:&str)->Result<(),Refusal>{self.close_agreements(c,Some(id))}
+
+    pub(crate) fn check_commission(&self,c:&County,key:&str,id:&str,point:&str,stock:&str,n:i128)->Result<(),Refusal>{
+        let r=self.obligations.live.get(key).ok_or(REFUSED)?;
+        let resource=&r.deliver.resource;
+        if r.status!="active"||r.counterparty.as_deref()!=Some(id)||r.issuer==id||r.due()<=self.minute||
+            r.deliver.source.as_deref()!=Some(point)||n<=0||n>i128::from(r.remaining)||
+            !self.grantable(c,&r.issuer,point,resource)||!c.sources[point].iter().any(|p|p.stock==stock&&p.product==*resource){
+            return Err(REFUSED);
+        }
+        Ok(())
+    }
+    pub(crate) fn begin_commission(&mut self,c:&County,id:&str,action:Action,end:i64,key:&str)->Result<(),Refusal>{
+        let Action::Work{point,stock,asked,..}=&action else{return Err(REFUSED)};
+        self.check_commission(c,key,id,point,stock,i128::from(*asked))?;
+        self.begin(c,id,action,end)?;
+        self.actors.get_mut(id).unwrap().activity.as_mut().unwrap().obligation=Some(key.to_owned());
+        Ok(())
+    }
+    pub(crate) fn record_draw(&mut self,key:String,n:i64){
+        let row=self.obligations.live.get_mut(&key).expect("checked commission");
+        row.remaining-=n;
+        if self.metrics.flow{eprintln!("DRAW {}",json!([self.minute,key,n,row.remaining]));}
+    }
+    pub(super) fn verify_agreements(&self,c:&County)->Result<(),String>{
+        let mut locks=BTreeMap::new();
+        if self.next_agreement()!=self.obligations.live.values().map(Agreement::due).min(){return Err("agreement clock".into());}
+        for (id,r) in &self.obligations.live{
+            let valid=|who:&str|self.actors.find(who).is_some()&&!self.actors[who].lost;
+            if id!=&r.id||!valid(&r.issuer)||r.deliver.receiver!=r.issuer||r.due()<=self.minute||
+                r.counterparty.as_ref().is_some_and(|p|!valid(p)||p==&r.issuer)||
+                r.status!=if r.counterparty.is_some(){"active"}else{"open"}||
+                r.deadline_minute.is_some()!=r.counterparty.is_some()||r.reward.qty<=0||r.deliver.qty<=0||
+                !(0..=r.deliver.qty).contains(&r.remaining)||r.deliver.source.is_none()&&r.remaining!=0||r.deliver.source.as_ref().is_some_and(|p|!self.grantable(c,&r.issuer,p,&r.deliver.resource)){
+                return Err(format!("invalid obligation {id}"));
+            }
+            if let Some(key)=&r.reward.account{
+                if r.reward.purpose.is_none()||locks.insert((&r.issuer,key),(&r.reward.resource,i128::from(r.reward.qty))).is_some(){return Err("duplicate escrow".into());}
+            }else if r.reward.qty>=r.deliver.qty||r.reward.resource!=r.deliver.resource{return Err("invalid share".into());}
+        }
+        for (holder,rows) in self.ledger.goods(){
+            for (key,lot) in rows{
+                if lot.purpose==c.parameters.escrow&&(lot.spendable||locks.remove(&(holder,key))!=Some((&lot.resource,lot.qty))){return Err("orphan escrow".into());}
+            }
+        }
+        if !locks.is_empty()||self.obligations.history.iter().any(|r|r.remaining!=0||r.closed_at_minute.is_none()){return Err("missing escrow or outstanding grant".into());}
+        Ok(())
+    }
+}

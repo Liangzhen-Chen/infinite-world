@@ -25,6 +25,9 @@
   "exports": [
    {"export": "rules/place/reach.mjs#householdAccounts", "callers": ["rules"], "acceptsState": true},
    {"export": "rules/place/resource-field.mjs#advanceCeiling", "callers": ["rules"], "acceptsState": false},
+   {"export": "rules/place/stow.mjs#carryEdge", "callerFiles": ["rules/economy/trade.mjs"], "acceptsState": true},
+   {"export": "rules/place/resource-field.mjs#directStock", "callers": ["rules"], "acceptsState": true},
+   {"export": "rules/place/resource-field.mjs#suppliesVessel", "callerFiles": ["rules/economy/trade-mind.mjs"], "acceptsState": true},
    {"export": "rules/place/stow.mjs#stowable", "callerFiles": ["rules/act/mind.mjs"], "acceptsState": true},
    {"export": "rules/place/stow.mjs#wearSwap", "callerFiles": ["rules/act/catalog.mjs"], "acceptsState": true},
    {"export": "rules/place/resource-field.mjs#vesselHoldsDrawn", "callerFiles": ["rules/economy/trade.mjs"], "acceptsState": true},

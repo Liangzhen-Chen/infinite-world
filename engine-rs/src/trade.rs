@@ -378,7 +378,7 @@ impl Game {
             payment.resize(c.products.medium.len(),None);
             for &(k,l) in lots{
                 let Some(g)=l.good else{continue;};
-                if l.place.is_some()||!l.loose||!l.spendable||l.qty<1||l.owner!=id{continue;}
+                if l.owner!=id||!self.can_pay(c,id,k,l){continue;}
                 let slot=&mut payment[g.0];
                 if slot.is_none_or(|(key,b)|l.qty>b.qty||l.qty==b.qty&&k<key){*slot=Some((k,l));}
             }
@@ -402,10 +402,10 @@ impl Game {
                         let goods=o.goods();
                         #[cfg(test)]
                         assert_eq!(payment[goods.want.0].map(|x|x.0),
-                            Self::pay_from(_lots.iter().copied().filter(|(_,l)|l.owner==id),&o.want,1).map(|x|x.0));
+                            Self::pay_from(_lots.iter().copied().filter(|(k,l)|l.owner==id&&self.can_pay(c,id,k,l)),&o.want,1).map(|x|x.0));
                         let (k,lot)=payment[goods.want.0].filter(|(_,l)|l.qty>=o.want_qty.into())
+                            .or_else(||Self::pay_from(_lots.iter().copied().filter(|(_,l)|l.owner==id),&o.want,o.want_qty))
                             .ok_or("why_not_enough")?;
-                        if c.products.plain[goods.want.0]&&!c.products.vessel[goods.give.0]{return Ok(());}
                         self.side_lot(c,id,k,lot,o.want_qty,&o.give,o.qty,false)
                     }).err();
                 }
@@ -433,9 +433,11 @@ impl Game {
         let missing=if maker{"why_maker_not_enough"}else{"why_not_enough"};
         if lot.place.is_some(){return Err(if maker{"why_maker_put_down"}else{"why_already_put_down"});}
         if lot.qty<qty.into(){return Err(missing);}
-        if self.give_lot(c,who,key,lot,qty).is_err(){
-            return Err(if maker{"why_maker_vessel_not_empty"}else{"why_vessel_not_empty"});
-        }
+        self.give_lot(c,who,key,lot,qty).map_err(|why|match (maker,why){
+            (true,"why_held_piece")=>"why_maker_held_piece",
+            (true,"why_vessel_not_empty")=>"why_maker_vessel_not_empty",
+            _=>why,
+        })?;
         if c.products.needs_vessel(take){
             let need=if maker{"why_maker_no_container"}else{"why_no_container"};
             let capacity=self.ledger().room(c,who,take,None).map_err(|_|need)?;
@@ -446,9 +448,30 @@ impl Game {
         }
         Ok(())
     }
+    pub(crate) fn mobile_exchange(&self,c:&County,who:&str,key:&str,qty:i64,take:&str,n:i64,maker:bool)->Result<(),Refusal>{
+        let lot=self.ledger().goods().get(who).and_then(|r|r.get(key)).ok_or(INVALID)?;
+        let extra=self.net_mass(c,lot,qty,take,n);
+        if extra>0{
+            let actor=&self.actors()[who];
+            let motion=if actor.settled==self.minute{actor.motion(c,&actor.body)}else{actor.motion(c,&actor.body_at(c,self.minute))};
+            if motion.load(&c.parameters.speed,c.scale,self.ledger().mass(c,who)+extra).1<=0{
+                return Err(if maker{"why_maker_too_heavy"}else{"why_too_heavy"});
+            }
+        }
+        Ok(())
+    }
+    fn net_mass(&self,c:&County,lot:&crate::ledger::Lot,qty:i64,take:&str,n:i64)->i128{
+        let mass=|name:&str|c.items.get(name).map_or(0,|it|i128::from(it.mass));
+        mass(take)*i128::from(n)-mass(&lot.resource)*i128::from(qty)
+    }
 
     // 行情和备货只读脚下别人摆出的公开单。不必为每名旁观者试算其私人付款腿。
     fn maker_side(&self,c:&County,o:&Offer)->Result<(),Refusal>{
+        let lot=self.ledger().goods().get(&o.maker).and_then(|m|m.get(&o.from)).ok_or("why_maker_not_enough")?;
+        // 工具占用会在账本不变时变化。交割的净负重在成交前现核。
+        if !lot.loose{
+            return self.side_lot(c,&o.maker,&o.from,lot,o.qty,&o.want,o.want_qty,true);
+        }
         let check=||self.side(c,&o.maker,&o.from,o.qty,&o.want,o.want_qty,true);
         let slot=if let Some((slot,version,out))=o.checked.get(){
             if version==self.ledger().version(slot){
@@ -482,15 +505,26 @@ impl Game {
         let lot=self.ledger().goods().get(owner).and_then(|r|r.get(key)).ok_or("why_not_enough")?;
         self.give_lot(c,owner,key,lot,amount)
     }
-    fn give_lot(&self,c:&County,owner:&str,key:&str,lot:&crate::ledger::Lot,amount:i64)->Result<(),Refusal>{
+    pub(crate) fn give_lot(&self,c:&County,owner:&str,key:&str,lot:&crate::ledger::Lot,amount:i64)->Result<(),Refusal>{
         if amount<=0||lot.qty<i128::from(amount){return Err("why_not_enough");}
         if !lot.spendable{return Err("why_set_aside");}
         if lot.place.is_some(){return Err("why_already_put_down");}
-        if !lot.loose{return Err("why_held_piece");}
+        if !lot.loose{
+            let instance=lot.instance.as_ref().ok_or("why_held_piece")?;
+            let actor=&self.actors()[owner];
+            let carry=c.parameters.stow["carryKind"].as_str().ok_or(INVALID)?;
+            let mut edges=actor.body.holdings.iter().filter(|e|e["subject"]==*instance);
+            if lot.qty!=1||lot.holding.as_deref()!=Some(carry)||actor.activity().is_some()
+                ||edges.next().is_none_or(|e|e["kind"]!=carry)||edges.next().is_some(){return Err("why_held_piece");}
+        }
         if lot.good.is_some_and(|g|c.products.plain[g.0]){return Ok(());}
         let item=c.items.get(&lot.resource).filter(|r|r.trade).ok_or(DENIED)?;
         if !item.fits.is_empty()&&!self.ledger().contents(c,owner,key,amount.into())?.is_empty(){return Err("why_vessel_not_empty");}
         Ok(())
+    }
+    pub(crate) fn can_pay(&self,c:&County,id:&str,k:&str,l:&crate::ledger::Lot)->bool{
+        l.place.is_none()&&l.spendable&&l.qty>0&&
+            (l.loose&&l.good.is_some_and(|g|c.products.plain[g.0])||self.give_lot(c,id,k,l,1).is_ok())
     }
     pub fn payment(&self,id:&str,good:&str,amount:i64)->Option<String>{
         self.paying(id,good,amount).cloned()
@@ -500,7 +534,7 @@ impl Game {
     }
     fn pay_from<'a>(lots:impl Iterator<Item=(&'a String,&'a crate::ledger::Lot)>,good:&str,amount:i64)
         ->Option<(&'a String,&'a crate::ledger::Lot)>{
-        lots.filter(|(_,l)|l.place.is_none()&&l.spendable&&l.loose&&l.resource==good&&l.qty>=i128::from(amount))
+        lots.filter(|(_,l)|l.place.is_none()&&l.spendable&&l.resource==good&&l.qty>=i128::from(amount))
             .max_by(|(ka,a),(kb,b)|a.qty.cmp(&b.qty).then(kb.cmp(ka)))
     }
 
@@ -648,17 +682,25 @@ impl Game {
                 self.face(id,&o.maker)?;
                 let root=o.thread.clone().unwrap_or_else(||o.id.clone());
                 if op=="offer.accept"{
-                    let pay=self.payment(id,&o.want,o.want_qty).ok_or("why_not_enough")?;
+                    let pay=Self::pay_from(self.ledger().held(id).filter(|(k,l)|l.resource==o.want&&self.can_pay(c,id,k,l)),&o.want,o.want_qty)
+                        .or_else(||Self::pay_from(self.ledger().held(id),&o.want,o.want_qty))
+                        .ok_or("why_not_enough")?.0.clone();
                     self.side(c,id,&pay,o.want_qty,&o.give,o.qty,false)?;
                     self.side(c,&o.maker,&o.from,o.qty,&o.want,o.want_qty,true)?;
+                    self.mobile_exchange(c,id,&pay,o.want_qty,&o.give,o.qty,false)?;
+                    self.mobile_exchange(c,&o.maker,&o.from,o.qty,&o.want,o.want_qty,true)?;
                     let legs=[
                         Leg{from:Source::Lot(o.maker.clone(),o.from.clone()),resource:o.give.clone(),qty:o.qty.into(),to:Some((id.into(),None))},
                         Leg{from:Source::Lot(id.into(),pay),resource:o.want.clone(),qty:o.want_qty.into(),to:Some((o.maker.clone(),None))},
                     ];
-                    self.post(c,&legs)?;
+                    #[cfg(test)]
+                    self.observe_vessel_sale(c,&legs,true);
+                    self.hand_over(c,&legs)?;
                     #[cfg(test)]
                     if self.fail_exchange {panic!("injected after payment before removing offer");}
                     self.apply_listing(Change(Edit::Remove{key:&o.id,pause:false}));
+                    #[cfg(test)]
+                    self.observe_vessel_sale(c,&legs,false);
                     self.metrics.accept+=1;
                     if self.metrics.trace.is_some()||self.metrics.flow{eprintln!("EXCHANGE {}",json!([now,id,op,o.id,o.maker,o.give,o.qty,o.want,o.want_qty]));}
                     self.exchange_news(c,id,&o.maker);

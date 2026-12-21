@@ -3,6 +3,7 @@ use super::*;
 impl Game{
     pub fn verify_invariants(&self,c:&County)->Result<(),String>{
         self.verify_fields(c)?;
+        self.verify_agreements(c)?;
         if self.actors.is_empty(){
             if !self.names.is_empty()||self.birth.is_some()||!self.seats.is_empty()
                 ||!self.ledger.is_pristine(){
@@ -14,6 +15,24 @@ impl Game{
                 None=>&[],
             };
             self.ledger.verify(c,starting)?;
+            let mut instances=BTreeSet::new();
+            let carry=c.parameters.stow["carryKind"].as_str().ok_or("missing carry kind")?;
+            let mut edges=BTreeSet::new();
+            for i in self.actors.ids(){
+                for edge in &self.actors[i].body.holdings{
+                    if edge["kind"]==carry&&!edges.insert((self.actors.name(i),edge["subject"].as_str().ok_or("carry target")?)){
+                        return Err("duplicate carry edge".into());
+                    }
+                }
+            }
+            for lot in self.ledger.goods().values().flat_map(|row|row.values()){
+                let Some(instance)=&lot.instance else{continue};
+                if lot.loose||lot.qty!=1||!instances.insert(instance){return Err(format!("duplicate instance {instance}"));}
+                if lot.holding.as_deref()==Some(carry)&&(lot.place.is_some()||!edges.remove(&(lot.owner.as_str(),instance.as_str()))){
+                    return Err(format!("missing carry edge {instance}"));
+                }
+            }
+            if !edges.is_empty(){return Err("orphan carry edge".into());}
         }
 
         let mut occupants=Table::<BTreeSet<String>>::new();

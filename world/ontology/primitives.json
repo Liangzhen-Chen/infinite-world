@@ -87,10 +87,47 @@
    }
   },
   {
+   "op": "obligation.post",
+   "family": "obligation",
+   "channel": "ledger",
+   "required": {
+    "actor": "id",
+    "want": "ref",
+    "qty": "quantity",
+    "reward": "quantity",
+    "minutes": "integer",
+    "duration": "integer"
+   },
+   "optional": {
+    "goods": "account",
+    "source": "id"
+   }
+  },
+  {
+   "op": "obligation.accept",
+   "family": "obligation",
+   "channel": "ledger",
+   "required": {
+    "actor": "id",
+    "id": "id"
+   }
+  },
+  {
+   "op": "obligation.fulfill",
+   "family": "obligation",
+   "channel": "ledger",
+   "required": {
+    "actor": "id",
+    "id": "id",
+    "goods": "account"
+   }
+  },
+  {
    "op": "obligation.cancel",
    "family": "obligation",
-   "channel": "declared",
+   "channel": "ledger",
    "required": {
+    "actor": "id",
     "id": "id"
    }
   },
@@ -257,6 +294,7 @@
     "effortMinutes": "integer"
    },
    "optional": {
+    "obligation": "id",
     "intent": "map",
     "maxMinutes": "integer",
     "maxQty": "quantity",

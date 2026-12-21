@@ -79,6 +79,7 @@ impl Menu {
         if let Some(cascade)=row["cascade"].as_object(){
             for (slot,filter) in cascade {
                 let by = filter["by"].as_str().ok_or(SLOT)?;
+                if self.optional.get(id).is_some_and(|s|s.contains(by))&&!indexes.contains_key(by){continue;}
                 if !filter["allow"][indexes[by]].as_array().ok_or(SLOT)?.contains(&json!(indexes[slot])) {return Err(SLOT);}
             }
         }
@@ -128,6 +129,11 @@ impl Game {
         let mut bits=vec![0u64;c.geo.names.len().div_ceil(u64::BITS as usize)];
         let mut include=|s:Site|bits[s.0/64]|=1u64<<(s.0%64);
         for &site in a.familiar.iter().chain(chain){include(site);}
+        // 亲见或当面听来的存量也指明了取用点。原事发时刻到期后不再据此指路。
+        // 这里仅加入该点，不把转述当成到访，不展开周围地标或读取远处实存。
+        for fact in &a.recall.stock{
+            if fact.time.fresh(&c.parameters,v.minute){include(c.geo.sources[fact.key.0].0);}
+        }
         let mut expanded=None;
         for site in v.recalled.iter().map(|(_,o)|o.site).chain(std::iter::once(a.location())){
             let near=&c.geo.adjacent[site.0];
@@ -242,6 +248,8 @@ impl Game {
             }).collect();
             out["recalled"]=json!({"sources":remembered});
             if !a.lost && !travelling {
+                let terms:Vec<_>=self.known_agreements(id).map(|r|r.shown()).collect();
+                if !terms.is_empty(){out["obligations"]=json!(terms);}
                 out["offers"]=json!(v.offers.iter().map(|o|o.shown(v.minute)).collect::<Vec<_>>());
             }
             out["self"]=json!({"subject":id,"reshape":a.reshape.as_ref().map(|r|r.shown(c,self,a.site())),"accounts":accounts,

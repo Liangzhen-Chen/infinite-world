@@ -1,10 +1,13 @@
 mod exchange;
 mod work;
+mod agreements;
 mod vessel;
 #[cfg(test)]
 mod comparison;
 #[cfg(test)]
 mod continuity;
+#[cfg(test)]
+mod property;
 #[cfg(test)]
 mod sources;
 #[cfg(test)]
@@ -37,6 +40,7 @@ struct Belief<'a>{
     town:Option<Site>,
     local_town:Option<Site>,
     filled:Vec<(usize,crate::index::Good)>,
+    unavailable:Vec<&'a str>,
     picking:Vec<(&'a str,&'a str,i128)>,
     recall:&'a crate::memory::Recall,
     location:Site,
@@ -151,23 +155,29 @@ impl Belief<'_>{
     }
 
     fn relief(&self,idx:usize,n:&Need,left:i64)->Option<Choice>{
+        self.local_relief(idx,n,left,false,None)
+    }
+
+    fn local_relief(&self,idx:usize,n:&Need,left:i64,intake_only:bool,held:Option<(&str,i64)>)->Option<Choice>{
         let v=&self.view;
         let mut best=None;
         let supply=self.nutrition.get(idx).filter(|(id,_)|*id==n.id);
         for (k,l) in &v.lots{
             if supply.zip(l.good).is_some_and(|((_,units),g)|units[g.0]<=0){continue;}
-            if let Some((qty,time,benefit))=self.items.get(&l.resource).and_then(|it|self.portion(idx,it,l.qty)){
+            let reserved=held.filter(|(key,_)|l.owner==v.id&&l.place.is_none()&&*key==k.as_str()).map_or(0,|(_,q)|i128::from(q));
+            if let Some((qty,time,benefit))=self.items.get(&l.resource).and_then(|it|self.portion(idx,it,l.qty-reserved)){
                 Choice::local(&mut best,time,benefit,left,||Action::Ingest{
                     from:Source::Lot(l.owner.clone(),(*k).clone()),resource:l.resource.clone(),qty});
             }
         }
-        if n.asleep<0{
+        if !intake_only&&n.asleep<0{
             if let Some(time)=v.body.sleep(self.day){Choice::local(&mut best,time,n.severity,left,||Action::Sleep);}
         }
         for s in v.here.iter().filter(|s|s.row.facility){if let Some((qty,time,benefit))=self.portion(idx,&self.items[&s.row.product],s.available){
             Choice::local(&mut best,time,benefit,left,||Action::Ingest{
                 from:Source::Field(s.row.unit.clone(),s.row.stock.clone()),resource:s.row.product.clone(),qty});
         }}
+        if intake_only{return best;}
         for (action,time,product,qty) in &self.harvest{
             let unit=self.nutrition_at(idx,product);
             if unit>0{
@@ -313,8 +323,8 @@ impl Belief<'_>{
                 // 眼前有人收手里的货，不为备别的货中途离场。
                 let serving=at_market&&close.is_some()&&!self.recall.orders.is_empty()&&v.offers.iter().any(|o|
                     !o.mine&&!o.reply&&!o.busy&&!o.goods.wants_money&&
-                    v.lots.iter().any(|(_,l)|l.owner==v.id&&l.place.is_none()&&l.spendable&&l.loose&&l.good==Some(o.goods.want)&&l.qty>=o.want_qty.into())
-                    &&self.surplus(o.want)>=o.want_qty.into());
+                    v.lots.iter().any(|(k,l)|self.sale_lot(k,l)&&l.good==Some(o.goods.want)&&l.qty>=o.want_qty.into())
+                    &&self.ready_to_sell(o.goods.want)>=o.want_qty.into());
                 if !waiting&&!serving{
                     if let Some(step)=self.supply().filter(safe){return Some(step);}
                 }
@@ -346,7 +356,7 @@ impl Game{
         let commerce=visit||orders||!v.offers.is_empty()||a.recall.market==Some(a.location());
         let mut pantry:Vec<(crate::index::Good,i128)>=Vec::new();
         // 第一次求购也要看家人的报告，不能等自己挂过单才计全户日需。
-        let payer=v.lots.iter().any(|(_,l)|l.place.is_none()&&l.loose&&l.good.is_some_and(|g|c.products.medium[g.0]));
+        let payer=v.lots.iter().any(|(_,l)|l.place.is_none()&&l.spendable&&l.good.is_some_and(|g|c.products.medium[g.0]));
         let kin=if commerce||payer||v.lots.iter().any(|(_,l)|l.for_home(id,&v.body,&c.items,&c.products)){
             let kin=self.household(c,id);
             pantry.reserve(v.lots.len()+kin.iter().map(|k|k.carried.len()).sum::<usize>()+
@@ -374,14 +384,14 @@ impl Game{
         let itinerary=Phase::Itinerary.start();
         let carried=std::cell::OnceCell::new();
         let mass=||*carried.get_or_init(||self.ledger().mass(c,id));
-        // 只有途中需要补给才会取出已经装好的器具。保留账户顺序和原有的分配错误。
+        // 备货与途中补给共用脚下器具装载投影。补给可取盛物器具，待售不可。
         let route=a.recall.market.filter(|&m|visit&&m!=a.location()&&v.lots.iter().any(|(_,l)|l.place.is_some())).and_then(|market|{
             v.speed=v.motion.speed(&c.parameters.speed,c.scale,mass());
             c.journey(a.location(),a.pos(),market,v.minute,v.speed).ok().map(|(dt,cell)|(market,dt.max(1),cell))
         });
         drop(itinerary);
         let packing=Phase::Packing.start();
-        if route.as_ref().is_some_and(|(_,dt,_)|v.body.needs.iter().any(|n|Belief::pack_for(n,*dt,c.day).is_some())){
+        if commerce||route.as_ref().is_some_and(|(_,dt,_)|v.body.needs.iter().any(|n|Belief::pack_for(n,*dt,c.day).is_some())){
             filled=self.ledger().project_vessels(c,&v.lots)?;
         }
         drop(packing);
@@ -433,7 +443,9 @@ impl Game{
         let town=c.geo.town[a.home.as_ref().and_then(|s|c.geo.by_name.get(s)).copied().unwrap_or(a.location()).0];
         let local_town=c.geo.town[a.location().0];
         let nutrition=c.products.supply.get(&v.body.species).map_or(&[][..],Vec::as_slice);
-        Ok(Belief{view:v,daily,next_need:Default::default(),margins:Default::default(),prices:Default::default(),filled,local_town,kin,pantry,products:&c.products,nutrition,payer,
+        let unavailable=v.lots.iter().filter(|(k,l)|l.owner==id&&l.place.is_none()&&
+            (!l.loose||l.good.is_some_and(|g|c.products.container[g.0]))&&!self.can_pay(c,id,k,l)).map(|(k,_)|k.as_str()).collect();
+        Ok(Belief{unavailable,view:v,daily,next_need:Default::default(),margins:Default::default(),prices:Default::default(),filled,local_town,kin,pantry,products:&c.products,nutrition,payer,
             sale_limit:Default::default(),
             focus:self.metrics.focus.contains(id),
             flow:self.metrics.flow,
@@ -554,6 +566,39 @@ impl Game{
                     continue;
                 }
             }
+            if self.known_agreements(id).any(|r|r.status=="active"){
+                self.routes(c,id,&mut belief);
+            }
+            if let Some(step)=self.agreement_step(c,id,&belief){
+                match step{
+                    agreements::Step::Commit(op,selection)=>{
+                        if self.mutate_obligation(c,id,op,&selection).is_ok(){continue;}
+                    }
+                    agreements::Step::Submit(selection,retry)=>{
+                        if self.mutate_obligation(c,id,"obligation.fulfill",&selection).is_ok(){continue;}
+                        // 对方接不动等拒因只在写口获知。仍在约定地点等下次会面或身体提醒。
+                        self.wake(id,retry);
+                        return Ok(());
+                    }
+                    agreements::Step::Seek(action,time,goal)=>{
+                        if self.begin(c,id,action,self.minute+time).is_ok(){
+                            self.recall_mut(id).goal=Some(goal);
+                            return Ok(());
+                        }
+                    }
+                    agreements::Step::Work(action,time,key)=>{
+                        if self.begin_commission(c,id,action,self.minute+time,&key).is_ok(){return Ok(());}
+                    }
+                    agreements::Step::Meet(until)=>{
+                        self.wake(id,until);
+                        return Ok(());
+                    }
+                    agreements::Step::Go(action,time)=>{
+                        if self.begin(c,id,action,self.minute+time).is_ok(){return Ok(());}
+                    }
+                }
+                belief=self.projected(c,id)?;
+            }
             let spoke=sold.is_some();
             // 没有本地急需、本人待答还价或到家交货时，赶集分支必定要求路线。
             // 在第一遍估价前准备它，避免先生成一份随即丢弃的挂单计划。
@@ -621,7 +666,20 @@ impl Game{
                 let gastric=c.parameters.emptying.next(&body.meals,self.minute).map(|dt|self.minute+dt);
                 let action=match &plan{Plan::Start(a,_)=>Some(a),_=>None};
                 let tried:Vec<_>=b.memories.iter().map(|t|(c.geo.name(t.site),t.need,&t.resource,t.won,t.lost,t.stuck,t.seen)).collect();
+                let own:Vec<_>=b.recall.wants.iter().map(|&(g,n)|(b.products.name(g),n)).collect();
+                let mut pieces=Vec::new();
+                let mut stock=Vec::new();
+                if self.metrics.trace.is_some(){
+                    for &(key,l) in &v.lots{
+                        if l.owner!=id||!c.items.get(&l.resource).is_some_and(|it|!it.fits.is_empty()){continue;}
+                        let load=self.ledger().contents(c,id,key,1).ok().map(|legs|legs.into_iter().map(|a|(a.resource,a.qty)).collect::<Vec<_>>());
+                        pieces.push((&l.resource,key,l.qty,load,b.sale_lot(key,l)));
+                        let g=b.products.id[&l.resource];
+                        stock.push((&l.resource,b.owned(&l.resource),b.wants(g),b.reserve_goods(g),b.surplus(&l.resource),b.ready_to_sell(g)));
+                    }
+                }
                 eprintln!("FOCUS {}",serde_json::json!({"at":self.minute,"id":id,"site":v.site,"action":action,
+                    "own":own,"pieces":pieces,"stock":stock,"stall":b.recall.stall,
                     "tried":tried,"goal":intent.goal,"job":intent.job,"orders":b.recall.orders,
                     "marks":next,"gastric":gastric,"room":b.room,"pending":self.waiting(id),"lots":lots,"pantry":pantry,
                     "courses":courses,"days":b.recall.buffer,"bids":bids,"observed":b.recall.market_evidence(&c.parameters,self.minute),

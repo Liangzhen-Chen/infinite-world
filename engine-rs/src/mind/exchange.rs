@@ -101,13 +101,13 @@ impl Belief<'_>{
         if !cash&&self.recall.market!=Some(self.location){return None;}
         v.lots.iter().filter_map(|(key,l)|{
             let g=l.good?;
-            if l.place.is_some()||l.owner!=v.id||!l.loose||!l.spendable||l.resource==want||self.products.medium[g.0]!=cash{return None;}
+            if !self.sale_lot(key,l)||l.resource==want||self.products.medium[g.0]!=cash{return None;}
             let mut balance=l.qty;
             if !cash{
                 if !self.items[&l.resource].trade||self.feeling(&l.resource)||self.job_uses(g)||materials.iter().any(|(k,_)|*k==g){return None;}
                 if intent.listings.iter().any(|(_,s)|s.want!=want&&v.lots.iter().any(|(k,a)|**k==s.from&&a.good==Some(g))){return None;}
                 let held=self.kin.iter().flat_map(|r|&r.asks).filter(|(k,_)|*k==g).map(|(_,q)|*q as i128).sum::<i128>();
-                balance=balance.min(self.surplus(&l.resource)-held);
+                balance=balance.min(self.ready_to_sell(g)-held);
             }
             (balance>0).then_some((key.as_str(),l.resource.as_str(),balance,l.qty))
         }).max_by(|a,b|a.3.cmp(&b.3).then(b.0.cmp(a.0))).map(|(key,name,n,_)|(key,name,n))
@@ -137,12 +137,12 @@ impl Belief<'_>{
         if self.recall.deals.is_empty(){return;}
         let v=&self.view;
         for (key,l) in &v.lots{
-            if !l.loose||l.place.is_some()||l.owner!=v.id||intent.listings.iter().any(|(_,s)|s.from==**key){continue;}
+            if !self.sale_lot(key,l)||intent.listings.iter().any(|(_,s)|s.from==**key||v.lots.iter().any(|(k,a)|**k==s.from&&a.resource==l.resource)){continue;}
             let Some(deal)=self.recall.deals.iter().rev().find(|d|d.site==self.location&&d.item==l.resource&&self.recent(d)) else{continue;};
             let good=self.products.id[&l.resource];
             if self.job_uses(good)||materials.iter().any(|(g,_)|*g==good){continue;}
             let committed=self.kin.iter().flat_map(|k|&k.asks).filter(|(g,_)|*g==good).map(|(_,q)|*q as i128).sum::<i128>();
-            if l.qty<deal.pieces.into()||self.surplus(&l.resource)-committed<deal.pieces.into(){continue;}
+            if l.qty<deal.pieces.into()||self.ready_to_sell(good)-committed<deal.pieces.into(){continue;}
             intent.listings.push((false,Listing::new(key,&deal.currency,deal.pieces,deal.amount)));
         }
     }
@@ -338,7 +338,7 @@ impl Belief<'_>{
     pub(super) fn sell(&self,talk:Option<(bool,i64)>)->Option<Plan>{
         let v=&self.view;
         // 应卖只接求物单，且必须从本人手上的散货中交割。
-        if !v.lots.iter().any(|(_,l)|l.place.is_none()&&l.loose&&l.owner==v.id&&
+        if !v.lots.iter().any(|(k,l)|self.sale_lot(k,l)&&
             l.good.is_some_and(|g|!self.products.medium[g.0])){return None;}
         let mut answer=None;
         let mut offers=Vec::new();
@@ -352,7 +352,9 @@ impl Belief<'_>{
             if o.goods.gives_money&&coin.is_none_or(|g|o.goods.give<g){coin=Some(o.goods.give);}
             // 交割已被本轮投影拒绝的单只可能走货币还价。实物公开单已在首次应卖时核过。
             if o.cannot.is_some()&&(talk.is_none()||!o.goods.gives_money){continue;}
-            if let Some((key,_))=v.lots.iter().find(|(_,l)|l.good==Some(o.goods.want)&&l.place.is_none()&&l.loose&&l.qty>=o.want_qty as i128&&l.owner==v.id){
+            if self.recall.job.is_some_and(|j|j.want!=o.goods.want&&self.job_uses(o.goods.want)){continue;}
+            if let Some((key,_))=v.lots.iter().filter(|(k,l)|l.good==Some(o.goods.want)&&self.sale_lot(k,l)&&l.qty>=o.want_qty as i128)
+                .max_by(|(ka,a),(kb,b)|a.qty.cmp(&b.qty).then(kb.cmp(ka))){
                 if o.goods.gives_money&&!self.can_sell_amount(o.goods.want,o.want_qty.into()){continue;}
                 offers.push((o,key));
             }
@@ -468,7 +470,7 @@ impl Belief<'_>{
         let mut payment=None;
         for o in asks{
             if !matches!(payment,Some((coin,_)) if coin==o.goods.want){
-                payment=Some((o.goods.want,v.lots.iter().filter(|(_,l)|l.good==Some(o.goods.want)&&l.place.is_none()&&l.loose&&l.owner==v.id)
+                payment=Some((o.goods.want,v.lots.iter().filter(|(k,l)|l.good==Some(o.goods.want)&&self.sale_lot(k,l))
                     .max_by(|(ka,a),(kb,b)|a.qty.cmp(&b.qty).then(kb.cmp(ka)))));
             }
             let Some((key,lot))=payment.unwrap().1 else{continue;};

@@ -175,6 +175,18 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
     const add=(a,selected,caption,edit=false)=>{
       const b=button(caption,()=>submit(a,selected,edit));b.dataset.op=a.op;choices.append(b);
     };
+    for(const r of view.obligations??[]){
+      if(person&&person.id!==r.issuer&&person.id!==r.counterparty)continue;
+      const source=r.deliver.source?name(r.deliver.source)+' · ':'';
+      facts.append(node('p','',source+name('uitok_delivery')+' '+lot(r.deliver)+' · '+
+        name(r.reward.locked?'uitok_locked':'uitok_split')+' '+lot(r.reward)+' · '+name(r.place)));
+      for(const a of view.menu){
+        const i=a.slots.id?.indexOf(r.id)??-1;
+        if(i>=0)add(a,{id:i},name(a.act)+' · '+name(r.deliver.resource),true);
+        const n=a.slots.obligation?.indexOf(r.id)??-1;
+        if(n>=0)add(a,{obligation:n},name('obligation')+' · '+name(r.deliver.resource),true);
+      }
+    }
     for(const o of offers){
       const text=t('offer',lot(o.give),lot(o.want));
       facts.append(node('p','',text));
@@ -195,7 +207,7 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
     for(const r of view.scene.goods)facts.append(node('p','',t('groundNote',lot(r))));
     if(!offers.length&&person)facts.append(node('p','',t('none')));
     for(const a of view.menu){
-      if(['time','sleep','offer.post','craft'].includes(a.op)||a.direction==='pick')
+      if(['time','sleep','offer.post','obligation.post','craft'].includes(a.op)||a.direction==='pick')
         add(a,{},name(a.act),Object.keys(a.numbers).length>0);
     }
     dialogue.replaceChildren(button('×',()=>{focus=null;conversation();},'close'),

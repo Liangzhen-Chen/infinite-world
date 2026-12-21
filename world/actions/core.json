@@ -74,6 +74,7 @@
   "basis": "步行到同一聚落里的地点：经效果族 eff_walk 展开成通用原语 walk（ALIVE-1，李白 12-01 批 L3d）。走到了才写位置，耗时按距离、步态与负重算；跨聚落的路没建，不列。可用条件只问行动者在不在世界里，玩家与居民一样；排在拿起之后"
  },
  "act_take_stock": {
+  "optionalSlots": {"obligation": {"kind":"code","multi":false,"recordKind":"commission","required":false}},
   "class": "acls_work",
   "slots": {
    "point": {"kind": "code", "multi": false, "tableRow": "place", "filter": ["tf_take_point"], "required": true},
@@ -194,6 +195,252 @@
   "menu": {"group": "menu_work", "order": 7},
   "shapeFrom": null, "sourceStrength": {},
   "basis": "取出（12-04 盲审 Q1-8，李白 12-06 批，design_spec）：把装在随身容器里的逐件物取出来放在身上：经 core.json + 效果族 + 通用原语 stow，玩家与居民同一条规则，不为任何物品或持有种类写专属分支；能不能穿由 rules.social.outfit.placement 与物品组件类决定。耗时 rules.social.stow.minutes"
+ },
+ "act_obligation_post": {
+  "class": "acls_work",
+  "slots": {
+   "want": {
+    "kind": "code",
+    "multi": false,
+    "vocab": "resource",
+    "filter": [
+     "tf_resource_physical"
+    ],
+    "required": true,
+    "alike": true
+   },
+   "qty": {
+    "kind": "number",
+    "multi": false,
+    "min": 1,
+    "default": 2,
+    "max": 9007199254740991,
+    "unit": "count",
+    "required": true,
+    "of": "want"
+   },
+   "reward": {
+    "kind": "number",
+    "multi": false,
+    "min": 1,
+    "max": 9007199254740991,
+    "unit": "count",
+    "required": true
+   },
+   "minutes": {
+    "kind": "number",
+    "multi": false,
+    "min": 1,
+    "max": 9007199254740991,
+    "unit": "minute",
+    "required": true,
+    "default": "rules.economyLedger.offerDefaultMinutes"
+   },
+   "duration": {
+    "kind": "number",
+    "multi": false,
+    "min": 1,
+    "max": 9007199254740991,
+    "unit": "minute",
+    "required": true,
+    "default": "rules.economyLedger.offerDefaultMinutes"
+   },
+   "goods": {
+    "kind": "code",
+    "multi": false,
+    "ownAccount": true,
+    "filter": [
+     "tf_account_offerable"
+    ],
+    "required": false
+   }
+  },
+  "capability": null,
+  "requirement": null,
+  "whenRX": "actor.present",
+  "consent": [],
+  "answer": null,
+  "intimate": false,
+  "baseMinutes": 0,
+  "workFromEdge": null,
+  "stages": [],
+  "resumable": false,
+  "check": null,
+  "effects": {
+   "critical_failure": null,
+   "failure": null,
+   "partial": null,
+   "success": [
+    {
+     "family": "eff_obligation_post",
+     "params": {}
+    }
+   ],
+   "critical_success": null
+  },
+  "backlash": [],
+  "costRows": [],
+  "skillGain": null,
+  "decision": null,
+  "menu": {
+   "group": "menu_work",
+   "order": 8
+  },
+  "shapeFrom": null,
+  "sourceStrength": {},
+  "basis": "立约。通用交付约定，总纲 §2.5 与 §6.1。交付量和报酬按整件，招约期和接约后的履约期按分钟。",
+  "optionalSlots": {
+   "source": {
+    "kind": "code",
+    "multi": false,
+    "recordKind": "commissionSource",
+    "required": false
+   }
+  }
+ },
+ "act_obligation_accept": {
+  "class": "acls_work",
+  "slots": {
+   "id": {
+    "kind": "code",
+    "multi": false,
+    "recordKind": "obligation_accept",
+    "required": true
+   }
+  },
+  "capability": null,
+  "requirement": null,
+  "whenRX": "actor.present",
+  "consent": [],
+  "answer": null,
+  "intimate": false,
+  "baseMinutes": 0,
+  "workFromEdge": null,
+  "stages": [],
+  "resumable": false,
+  "check": null,
+  "effects": {
+   "critical_failure": null,
+   "failure": null,
+   "partial": null,
+   "success": [
+    {
+     "family": "eff_obligation_accept",
+     "params": {}
+    }
+   ],
+   "critical_success": null
+  },
+  "backlash": [],
+  "costRows": [],
+  "skillGain": null,
+  "decision": null,
+  "menu": {
+   "group": "menu_work",
+   "order": 9
+  },
+  "shapeFrom": null,
+  "sourceStrength": {},
+  "basis": "接约。通用交付约定，总纲 §2.5 与 §6.1。交付量和报酬按整件，招约期和接约后的履约期按分钟。"
+ },
+ "act_obligation_fulfill": {
+  "class": "acls_work",
+  "slots": {
+   "id": {
+    "kind": "code",
+    "multi": false,
+    "recordKind": "obligation_fulfill",
+    "required": true
+   },
+   "goods": {
+    "kind": "code",
+    "multi": false,
+    "ownAccount": true,
+    "filter": [
+     "tf_account_offerable"
+    ],
+    "required": true
+   }
+  },
+  "capability": null,
+  "requirement": null,
+  "whenRX": "actor.present",
+  "consent": [],
+  "answer": null,
+  "intimate": false,
+  "baseMinutes": 0,
+  "workFromEdge": null,
+  "stages": [],
+  "resumable": false,
+  "check": null,
+  "effects": {
+   "critical_failure": null,
+   "failure": null,
+   "partial": null,
+   "success": [
+    {
+     "family": "eff_obligation_fulfill",
+     "params": {}
+    }
+   ],
+   "critical_success": null
+  },
+  "backlash": [],
+  "costRows": [],
+  "skillGain": null,
+  "decision": null,
+  "menu": {
+   "group": "menu_work",
+   "order": 10
+  },
+  "shapeFrom": null,
+  "sourceStrength": {},
+  "basis": "履约。通用交付约定，总纲 §2.5 与 §6.1。交付量和报酬按整件，招约期和接约后的履约期按分钟。"
+ },
+ "act_obligation_cancel": {
+  "class": "acls_work",
+  "slots": {
+   "id": {
+    "kind": "code",
+    "multi": false,
+    "recordKind": "obligation_cancel",
+    "required": true
+   }
+  },
+  "capability": null,
+  "requirement": null,
+  "whenRX": "actor.present",
+  "consent": [],
+  "answer": null,
+  "intimate": false,
+  "baseMinutes": 0,
+  "workFromEdge": null,
+  "stages": [],
+  "resumable": false,
+  "check": null,
+  "effects": {
+   "critical_failure": null,
+   "failure": null,
+   "partial": null,
+   "success": [
+    {
+     "family": "eff_obligation_cancel",
+     "params": {}
+    }
+   ],
+   "critical_success": null
+  },
+  "backlash": [],
+  "costRows": [],
+  "skillGain": null,
+  "decision": null,
+  "menu": {
+   "group": "menu_work",
+   "order": 11
+  },
+  "shapeFrom": null,
+  "sourceStrength": {},
+  "basis": "撤约。通用交付约定，总纲 §2.5 与 §6.1。交付量和报酬按整件，招约期和接约后的履约期按分钟。"
  },
  "act_offer_post": {
   "class": "acls_work",

@@ -1,4 +1,67 @@
 {
+ "source": {
+  "label": "作业地点"
+ },
+ "id": {
+  "label": "约定"
+ },
+ "obligation": {
+  "label": "依约取用"
+ },
+ "duration": {
+  "label": "接约后期限"
+ },
+ "reward": {
+  "label": "报酬件数"
+ },
+ "uitok_no_source": {
+  "label": "只约交货"
+ },
+ "uitok_no_goods": {
+  "label": "交付时分成"
+ },
+ "uitok_no_obligation": {
+  "label": "自行取用"
+ },
+ "uitok_delivery": {
+  "label": "交付"
+ },
+ "uitok_split": {
+  "label": "分成"
+ },
+ "uitok_locked": {
+  "label": "已托管"
+ },
+ "uitok_deadline": {
+  "label": "截止时刻"
+ },
+ "uitok_expiry": {
+  "label": "招约至"
+ },
+ "uitok_take_left": {
+  "label": "可代采余量"
+ },
+ "uitok_post_goods": {
+  "label": "托管报酬"
+ },
+ "uitok_gross": {
+  "label": "交付总件数"
+ },
+ "why_obligation": {
+  "label": "请核对约定的双方、地点、期限、交付量及报酬"
+ },
+ "act_obligation_cancel": {
+  "label": "撤约"
+ },
+ "act_obligation_fulfill": {
+  "label": "履约"
+ },
+ "act_obligation_accept": {
+  "label": "接约"
+ },
+ "act_obligation_post": {
+  "label": "立约"
+ },
  "atlas_restart": {
   "label": "重新开局"
  },
@@ -360,7 +423,7 @@
   "label": "时间"
  },
  "menu_work": {
-  "label": "劳作"
+  "label": "劳作与约定"
  },
  "menu_consume": {
   "label": "吃喝"
@@ -493,7 +556,7 @@
   "label": "不在你随身带的容器里，取不出"
  },
  "why_held_piece": {
-  "label": "单件东西带在身上或装着，眼下还没法当面转手"
+  "label": "这件东西要先脱下、取出或腾空，交接时须单独记账"
  },
  "why_not_enough": {
   "label": "数量不够"
@@ -531,8 +594,11 @@
  "why_maker_vessel_not_empty": {
   "label": "这张单挂出的容器里还盛着东西，倒空了才交得出"
  },
+ "why_maker_too_heavy": {
+  "label": "摊主接下这批货就走不动了"
+ },
  "why_maker_held_piece": {
-  "label": "这张单挂出的那件东西带在身上或装着，眼下还没法当面转手"
+  "label": "摊主还没把这件东西腾出来，暂时交不了货"
  },
  "why_maker_no_container": {
   "label": "挂单人身上没有还装得下的容器，眼下收不下这些东西"

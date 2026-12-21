@@ -376,7 +376,7 @@ impl Ledger {
         Some(totals)
     }
     pub(crate) fn capacity(c:&County,lot:&Lot,product:&str)->Result<i128,Refusal>{
-        if lot.good.is_some_and(|g|!c.products.container[g.0]){return Ok(0);}
+        if !lot.spendable||lot.good.is_some_and(|g|!c.products.container[g.0]){return Ok(0);}
         match c.items.get(&lot.resource).and_then(|it|it.fits.get(product)){
             Some(Fit::Count(n))=>Ok((*n).into()),
             Some(Fit::Missing(_))=>Err(UNKNOWN),
@@ -391,7 +391,7 @@ impl Ledger {
         let mut amounts=Vec::new();
         for (key,l) in self.held(&lot.owner).filter(|(_,l)|l.place==lot.place){
             let Some(g)=l.good else{continue};
-            if c.products.container[g.0]{vessels.push((key,l,g));}
+            if l.spendable&&c.products.container[g.0]{vessels.push((key,l,g));}
             if c.products.contents[g.0]{
                 if amounts.iter().any(|&(k,_)|k==g){return;}
                 amounts.push((g,l.qty));
@@ -449,6 +449,7 @@ impl Ledger {
     pub fn contents(&self,c:&County,holder:&str,key:&str,count:i128)->Result<Vec<Leg>,Refusal>{
         let row=self.goods.get(holder).ok_or(DENIED)?;
         let lot=row.get(key).ok_or(DENIED)?;
+        if !lot.spendable{return Ok(vec![]);}
         let Some(item)=c.items.get(&lot.resource).filter(|it|!it.fits.is_empty()) else{return Ok(vec![])};
         if count<=0||count>lot.qty{return Err(DENIED);}
         let mut moves=vec![];
@@ -513,7 +514,7 @@ impl Ledger {
         let good=c.products.id.get(product).copied();
         for lot in lots.filter(|l|l.place.is_none()) {
             if let (Some(g),Some(want))=(lot.good,good){
-                if let Some((_,capacity))=c.products.fits[g.0].iter().find(|(k,_)|*k==want){
+                if let Some((_,capacity))=c.products.fits[g.0].iter().filter(|_|lot.spendable).find(|(k,_)|*k==want){
                     room+=lot.qty*i128::from(capacity.ok_or(UNKNOWN)?);
                 }
                 if g==want{room-=lot.qty;}
@@ -548,6 +549,11 @@ impl Ledger {
 
     // 先在受影响的账户副本上逐腿核验。任何一步失败都不会把部分结果写回账本。
     pub fn post(&mut self, c: &County, legs: &[Leg]) -> Result<(), Refusal> {
+        self.post_partition(c,legs,None)
+    }
+
+    // 分区指令只能由约定写者签发。锁、退和交付均沿用同一份暂存及守恒检查。
+    pub(crate) fn post_partition(&mut self,c:&County,legs:&[Leg],partition:Option<crate::game::Partition>)->Result<(),Refusal>{
         // 单笔消耗在写入前完成全部核验，不需要复制整户财物来回滚。
         if let [Leg{from,resource,qty,to:None}]=legs{
             if *qty<=0{return Err(INVALID);}
@@ -600,7 +606,7 @@ impl Ledger {
                     let i=row.binary_search_by(|b|b.key.as_ref().cmp(key)).map_err(|_|DENIED)?;
                     let slot=&mut row[i].lot;
                     let lot=slot.as_deref().ok_or(DENIED)?;
-                    if !lot.spendable || lot.resource != *good || lot.qty < leg.qty || (!lot.loose && lot.qty != leg.qty) {
+                    if !(lot.spendable || partition.as_ref().is_some_and(|p|p.unlocks(owner,key)&&lot.purpose==c.parameters.escrow)) || lot.resource != *good || lot.qty < leg.qty || (!lot.loose && lot.qty != leg.qty) {
                         return Err(DENIED);
                     }
                     if lot.qty==leg.qty{
@@ -637,7 +643,8 @@ impl Ledger {
                 piece.owner.clone_from(owner);
                 piece.place.clone_from(place);
                 let row=staged.entry(owner.as_str()).or_insert_with(||stage(&self.goods,owner));
-                if piece.loose {
+                let locked=partition.as_ref().is_some_and(|change|change.apply(c,leg,&mut piece));
+                if piece.loose && !locked {
                     if let Some(lot)=row.iter_mut().filter_map(|b|b.lot.as_mut()).find(|l|l.loose&&l.resource==*good&&l.purpose==piece.purpose&&l.place==*place){
                         let lot=lot.to_mut();
                         lot.qty = lot.qty.checked_add(piece.qty).ok_or(INVALID)?;

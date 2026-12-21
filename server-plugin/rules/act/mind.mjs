@@ -1,3 +1,5 @@
+import { minutesPerDay } from '../time_env/calendar.mjs';
+import { expireObligations, mutateObligation, nextExpiry } from '../economy/obligations.mjs';
 // 居民自己拿主意（ALIVE-1；总纲 5.2、5.3 的 v1 最小骨架；李白 12-01 批方案）。
 // 三层：① 身体信号（status/need.mjs#needCourses）与自己身上、自己住处的东西；② 本人的感知点、记得的地方与成败；③ 同一套原语，经 startActivity 执行（与玩家同一入口）。
 // 什么时候想：有一条需要走到本人的感知点或下一个登记的档，或手上的事刚做完（成没成都算）。没有时间表，时刻由身体算出，记在 minds.<本人>.wake。
@@ -34,16 +36,17 @@ import { ruleValue } from '../load/registry.mjs';
 import { registerHandedHandler } from '../lifecycle/terminate.mjs';
 import { awake, terminated } from '../body/action-capacity.mjs';
 import { possible } from '../load/primitive-writers.mjs';
+import { availablePiece, saleStock } from '../economy/trade.mjs';
 import { accountsOf, isPiece, isSpendable, lotSpot, parseAccount, physicalItemOf, takePairs, countNumber, minQty, readQty } from '../economy/ledger.mjs';
 import { governorOf } from '../polity/govern.mjs';
 import { placeChainOf, placeOf } from '../place/zone.mjs';
 import { atHand, atOwnHome, withinReach } from '../place/reach.mjs';
 import { ASPECT, VIA, forgetAspect, learn, recall, recallAll, textsOf, witness } from '../social/knowing.mjs';
 import { controlledByPlayer } from '../social/control.mjs';
-import { believedDraws, offersStanding, goodsKnownAt, homeKnown, homePlaceOf, knownSupplies, marketBelief, memoriesOf, perceive, supplies } from '../social/observer.mjs';
+import { obligationsKnown, hereDrawn, sourcesRecalled, believedDraws, offersStanding, goodsKnownAt, homeKnown, homePlaceOf, knownSupplies, marketBelief, memoriesOf, perceive, supplies } from '../social/observer.mjs';
 import { resourceOfItem } from '../social/outfit.mjs';
 import { materialNeeds, canGather, canSupply, hasCraft, jobOf, jobRecord, jobStands, jobUses, ordersSeen, pickDirection, pickingInPlace, putDirection, supplyStep, workStep } from './work-mind.mjs';
-import { drawHere, drawPointsAt, drawnAt, drawnRoom, vesselContents, vesselHolds, vesselOf } from '../place/resource-field.mjs';
+import { gatherHere, drawHere, drawPointsAt, drawnAt, drawnRoom, vesselContents, vesselHolds, vesselOf } from '../place/resource-field.mjs';
 import { minutesToReach, needCourses } from '../status/need.mjs';
 import { ingestFor, ingestStockFor, mealAhead, pieceRelief } from '../status/ingest.mjs';
 import { sleepMinutes } from '../status/sleep.mjs';
@@ -53,7 +56,7 @@ import { walkMinutes } from '../travel/walk.mjs';
 import { unslowedPieces } from '../travel/trip.mjs';
 import { counterHeard, nextHearing } from '../economy/offers.mjs';
 import { stowable } from '../place/stow.mjs';
-import { buyFromAsks, goodsSpare, haggle, hasMedium, holdListings, isMedium, lacksOf, needsToBuy, reconcileAsks, reconcileBids, sellSurplus, stallsOf, tradedAt, withoutFree } from '../economy/trade-mind.mjs';
+import { buyFromAsks, goodsSpare, readyToSell, haggle, hasMedium, holdListings, isMedium, lacksOf, needsToBuy, reconcileAsks, reconcileBids, sellSurplus, stallsOf, tradedAt, withoutFree } from '../economy/trade-mind.mjs';
 import { householdOf, householdView, marketDay, marketOf, meetAtHome, pantryOf, reportedCourses } from '../economy/surplus.mjs';
 
 /** @typedef {import('../status/ingest.mjs').IngestEngine & import('../status/sleep.mjs').SleepEngine & import('../travel/walk.mjs').WalkEngine} MindEngine */
@@ -205,11 +208,13 @@ export function decide(engine, state, id, at) {
   /** @type {import('../economy/trade-mind.mjs').TradeEvent[]} 前几轮买成的事务发出的事件 */
   const bank = [];
   const offers = perceive(engine, state, id, at)?.offers.length ?? 0;
-  for (let round = 0; round <= offers; round += 1) {
+  // 买成、承约与交付都会要求同刻重看一遍。每次必须消耗一张可见单或一份当事人条款。
+  const terms = obligationsKnown(engine, state, id, at).length;
+  for (let round = 0; round <= offers + terms; round += 1) {
     const out = decideOnce(engine, state, id, at, bank);
     if (out !== null) return [...bank, ...out];
   }
-  throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${id} kept buying past the ${offers} offer(s) standing before them`);
+  throw new KernelError('E-DIM-STRUCT-FIELD', {}, `${id} kept trading past ${offers} offers and ${terms} agreements`);
 }
 
 /**
@@ -242,6 +247,26 @@ function decideOnce(engine, state, id, at, bank) {
   const events = [];
   const market = marketOf(engine, state, id);
   const orders = market === null ? {} : noteOrders(engine, state, id, at, market, courses);
+  // 先履行已承诺的交付，避免回程货物被卖掉或归户。
+  const agreements = obligationsKnown(engine, state, id, at);
+  const active = agreements.find((r) => r.counterparty === id);
+  // 向人约好当面收货，留在交割处到下次身体提醒或期限。危险临近仍先自救。
+  const awaitDelivery = (/** @type {number} */ until) => {
+    const wake = Math.min(until, nextWake(engine, state, id, at, courses) ?? until);
+    if (wake <= at || !affordsDelay(engine, state, courses, wake - at)) return false;
+    remember(engine, state, id, stored, { known, goal: null, wake, job: jobOf(readPath(state, P.minds_job(id))) });
+    return true;
+  };
+  const receiving = agreements.find((r) => r.issuer === id);
+  if (!active && receiving && placeOf(engine, state, id) === receiving.place &&
+      awaitDelivery(receiving.deadlineMinute ?? receiving.expiresAtMinute)) return events;
+  if (active) {
+    const next = promisedStep(engine, state, id, at, active, courses, events);
+    if (next?.length) {
+      const started = begin(engine, state, id, next, at);
+      if (started.ok) return [...events, ...started.events];
+    } else if (next) { bank.push(...events); return null; }
+  }
   const buyers = sellSurplus(engine, state, id, at, () => atHand(engine, state, id), courses, events);
   wakeMinds(engine, state, buyers, at + 1);
   if (buyers.length > 0) forget(engine, state, id, at);
@@ -334,6 +359,13 @@ function decideOnce(engine, state, id, at, bank) {
   // 到了自己住处，身上该归户的散货交给家户放下：与玩家存放同一个耗时的 stow 原语（to 记到家户名下），占着人，工夫花完货才落户，放完再拿主意。
   // 排在应单与答话之后——那是当面一句话的事，占着手的人答不了话；排在吃喝、做工、出门之前——货先到家里，家里人才用得上。
   // 归户成功后的通知统一由 stow 发出，玩家放下的食物也能唤醒在场家人。
+  if (!active && job === null && !agreements.some((r) => r.issuer === id) && (ranked.length === 0 || atMarket)) {
+    const business = deliveryChoice(engine, state, id, at, courses, agreements, market);
+    if (business && agree(engine, state, business, events)) {
+      if (business.op === 'obligation.accept') { bank.push(...events); return null; }
+      if (awaitDelivery(at + Number(business.minutes))) return events;
+    }
+  }
   const homing = atOwnHome(engine, state, id) ? homeStows(engine, state, id, at, job) : [];
   if (homing.length > 0) {
     const started = begin(engine, state, id, homing, at);
@@ -366,7 +398,7 @@ function decideOnce(engine, state, id, at, bank) {
    * @returns {import('../economy/trade-mind.mjs').TradeEvent[] | null}
    */
   const tidy = () => {
-    const effects = unloadSteps(engine, state, id, job);
+    const effects = unloadSteps(engine, state, id, job, orders);
     if (effects.length === 0) return null;
     const started = begin(engine, state, id, effects, at);
     if (!started.ok) return terminated(engine, state, id).ok ? [...events, ...started.events] : null;
@@ -403,8 +435,8 @@ function decideOnce(engine, state, id, at, bank) {
   const serving = atMarket && closes !== null && Object.keys(orders).length > 0 && offersStanding(engine, state, id, at).some((o) => {
     const r = o.want.resource;
     return !isMedium(engine, r) && accountsOf(engine, state, id).some((a) => a.resource === r && a.balance >= o.want.qty
-      && isSpendable(engine, a.purpose) && !isPiece(engine, a.account) && lotSpot(engine, state, a.account) === null)
-      && (pantryOf(engine, state, id, at).spare(r) || goodsSpare(engine, state, id, r, courses)) >= o.want.qty;
+      && isSpendable(engine, a.purpose) && availablePiece(engine, state, a.account) && lotSpot(engine, state, a.account) === null)
+      && (pantryOf(engine, state, id, at).spare(r) || readyToSell(engine, state, id, r, courses)) >= o.want.qty;
   });
   const supply = earning && !waiting && !serving ? supplyStep(engine, state, id, orders, courses) : null;
   const errand = (earning
@@ -549,12 +581,12 @@ function begin(engine, state, id, effects, at) {
  * 与玩家放下同一个 stow 原语（交给家户用它的 to 参数），每件一条，末尾是存放这几件的工夫（rules.social.stow.minutes × 件数）；
  * 放不了的不列（穿戴着的、装着逐件物的，place/stow.mjs#stowable 与写者同一份核对）；记着有人求购、留着卖或接了单要交的散货器具不放。
  * 人不在自己住处、没有可放的为空表。只读。
- * @param {MindEngine} engine @param {object} state @param {string} id @param {import('./work-mind.mjs').Job | null} job 接下的单的快照（要交的货照它记的，不翻账簿） @returns {Array<Record<string, unknown>>}
+ * @param {MindEngine} engine @param {object} state @param {string} id @param {import('./work-mind.mjs').Job | null} job 接下的单的快照（要交的货照它记的，不翻账簿） @param {Readonly<Record<string, string>>} orders @returns {Array<Record<string, unknown>>}
  */
-function unloadSteps(engine, state, id, job) {
+export function unloadSteps(engine, state, id, job, orders) {
   if (!atOwnHome(engine, state, id)) return [];
   const owner = householdOf(engine, state, id).house ?? id;
-  const orders = new Set(forSale(engine, state, id));
+  const left = new Map();
   const at = clockOf(engine, state);
   const stalls = stallsOf(engine, state, id, at);
   const pantry = pantryOf(engine, state, id, at);
@@ -562,14 +594,25 @@ function unloadSteps(engine, state, id, job) {
   const direction = putDirection(engine);
   const stows = accountsOf(engine, state, id).filter((a) => a.balance > 0n && isSpendable(engine, a.purpose) && lotSpot(engine, state, a.account) === null
     && !isMedium(engine, a.resource) && physicalItemOf(engine, a.resource) !== null && !jobUses(engine, job, a.resource))
-    .filter((a) => {
-      if (isPiece(engine, a.account)) return true;
-      // forHome 已按户拆分家用和留售的份额，安顿散货时不能再卸掉预留的余粮。
-      if (pantry.spare(a.resource) > 0n) return false;
-      const spare = orders.has(a.resource) ? goodsSpare(engine, state, id, a.resource, courses) : 0n;
-      return spare <= 0n || stalls.some((s) => Object.hasOwn(s, a.resource) && readQty(s[a.resource], `minds.stall.${a.resource}`) >= spare);
-    })
-    .map((a) => ({ op: 'stow', actor: id, account: a.account, qty: countNumber(a.balance), direction, ...(owner === id ? {} : { to: String(owner) }) }));
+    .flatMap((a) => {
+      const r = a.resource;
+      // 家用口粮已由 forHome 拆分。器物按同一张有效订单共用余量，不能每个批次各留一份。
+      if (!isPiece(engine, a.account) && pantry.spare(r) > 0n) return [];
+      let keep = 0n;
+      if (orders[r] !== undefined && availablePiece(engine, state, a.account)) {
+        if (!left.has(r)) {
+          const spare = goodsSpare(engine, state, id, r, courses);
+          const missed = stalls.some((s) => Object.hasOwn(s, r) && readQty(s[r], r) >= spare);
+          left.set(r, missed ? 0n : minQty(spare, readQty(orders[r], r)));
+        }
+        const vessel = vesselOf(engine, state, a.account);
+        const loaded = vessel && vesselContents(engine, state, { holder: id, account: a.account, balance: a.balance,
+          qty: a.balance, instance: isPiece(engine, a.account) ? vessel.id : null }).size > 0;
+        if (!loaded) keep = minQty(a.balance, left.get(r));
+        left.set(r, left.get(r) - keep);
+      }
+      return a.balance <= keep ? [] : [{ op: 'stow', actor: id, account: a.account, qty: countNumber(a.balance - keep), direction, ...(owner === id ? {} : { to: String(owner) }) }];
+    });
   return putDown(engine, state, stows);
 }
 
@@ -688,7 +731,7 @@ function sellTrip(engine, state, id, at, market, orders, courses, known, taps) {
   const open = goods.filter((g) => !stalls.some((s) => Object.hasOwn(s, g.resource) && readQty(s[g.resource], `minds.stall.${g.resource}`) >= g.spare));
   if (open.length === 0) return null;
   const hand = atHand(engine, state, id).map((account) => ({ account, ...parseAccount(engine, account), spot: lotSpot(engine, state, account), balance: accountsOf(engine, state, parseAccount(engine, account).holder).find((a) => a.account === account)?.balance ?? 0n }));
-  const brought = open.filter((g) => hand.some((a) => a.holder === id && a.spot === null && a.balance > 0n && a.resource === g.resource && !isPiece(engine, a.account)));
+  const brought = open.filter((g) => hand.some((a) => a.holder === id && a.spot === null && a.balance > 0n && a.resource === g.resource && availablePiece(engine, state, a.account)));
   const carried = brought.length > 0;
   const there = placeOf(engine, state, id) === market;
   if (there && carried) {
@@ -713,12 +756,13 @@ function sellTrip(engine, state, id, at, market, orders, courses, known, taps) {
     return possible(() => walkMinutes(engine, state, id, home)) === null ? null : [{ op: 'walk', actor: id, place: home }];
   }
   for (const g of open) {
-    const lying = hand.filter((a) => a.resource === g.resource && a.spot !== null && !isPiece(engine, a.account));
+    const lying = hand.filter((a) => a.resource === g.resource && a.spot !== null && saleStock(engine, state, a.account));
     const reached = lying.length === 0 ? new Map() : pickingInPlace(engine, state, id);
     const stored = lying.map((a) => ({ account: a.account, rem: a.balance - (reached.get(a.account) ?? 0n) })).find((a) => a.rem > 0n);
     if (stored === undefined) continue;
     const { minutes } = Object(ruleValue(engine.docData, 'social', 'stow'));
-    const qty = unslowedPieces(engine, state, id, pieceMass(engine, state, g.resource), countNumber(minQty(g.spare, stored.rem)));
+    const ordered = orders[g.resource] === undefined ? g.spare : minQty(g.spare, readQty(orders[g.resource], g.resource));
+    const qty = unslowedPieces(engine, state, id, pieceMass(engine, state, g.resource), countNumber(minQty(ordered, stored.rem)));
     if (qty < 1) continue;
     return [{ op: 'stow', actor: id, account: stored.account, qty, direction: pickDirection(engine) }, { op: 'time', minutes: Number(minutes) }];
   }
@@ -737,7 +781,11 @@ function pieceMass(engine, state, resource) {
  */
 function affordsTrip(engine, state, id, courses, place, saving) {
   const minutes = possible(() => walkMinutes(engine, state, id, place));
-  if (minutes === null) return false;
+  return minutes !== null && affordsDelay(engine, state, courses, minutes, saving);
+}
+
+/** @param {MindEngine} engine @param {object} state @param {ReadonlyArray<Course>} courses @param {number} minutes @param {ReadonlySet<string>} [saving] */
+function affordsDelay(engine, state, courses, minutes, saving) {
   return courses.every((c) => {
     const lethal = c.row.lethal8;
     if (lethal === null || saving?.has(c.row.id)) return true;
@@ -977,7 +1025,8 @@ export function nextDecisionAt(engine, state) {
   // 有人对拿主意的居民还了价：那句说完、他听到的那一刻他也要想（offers.mjs#nextHearing；不另记状态）。
   // 对玩家控制的角色还的价同样算（李白 12-11 裁定 r6）：他不由这里拿主意，但推进须停在他听到的那一分钟，等着的玩家才来得及在这句到期前看到、答话（等待的提前收住见 act/resolve.mjs）。
   const hear = nextHearing(engine, state, clockMinute(engine, state), (who) => readPath(state, engine.P.minds_since(who)) !== undefined || controlledByPlayer(engine, state, who));
-  return wake === null ? hear : hear === null ? wake : Math.min(wake, hear);
+  const next = Math.min(wake ?? Infinity, hear ?? Infinity, nextExpiry(engine, state));
+  return Number.isFinite(next) ? next : null;
 }
 
 /**
@@ -986,6 +1035,10 @@ export function nextDecisionAt(engine, state) {
  * @param {MindEngine} engine @param {object} state @param {number} at @param {ReadonlyArray<string>} ended @returns {string[]}
  */
 export function decidersAt(engine, state, at, ended) {
+  if (nextExpiry(engine, state) <= at) {
+    const result = runTransaction(engine, state, (tx) => expireObligations(engine, state, tx));
+    if (!result.ok) throw new KernelError('E-DIM-STRUCT-FIELD', {}, String(result.code));
+  }
   const { P } = engine;
   const up = dueBy(engine, state, engine.P.minds_wake, at);
   const busy = up.filter((id) => isBusy(engine, state, id));
@@ -994,4 +1047,60 @@ export function decidersAt(engine, state, at, ended) {
   // 听到了对自己的还价、手上没在忙的居民（同 wakeMinds 的口径：正忙的不打断，那句到期即算对方走开）。
   const spoken = counterHeard(engine, state, at).flatMap((o) => (o.counterparty !== null && readPath(state, P.minds_since(o.counterparty)) !== undefined && !isBusy(engine, state, o.counterparty) ? [o.counterparty] : []));
   return [...new Set([...up.filter((id) => !busy.includes(id)), ...done, ...spoken])].sort();
+}
+
+function agree(engine, state, command, events) {
+  const result = runTransaction(engine, state, (tx) => mutateObligation(engine, state, command, tx));
+  if (result.ok) events.push(...(result.events ?? []));
+  return result.ok;
+}
+
+// 只认在场的招约、本人还记得的实见余量和家户缺口。分成以双方各一日自用量估价。
+function deliveryChoice(e, s, actor, at, courses, agreements, market) {
+  const here = placeOf(e, s, actor);
+  if (here === null) return null;
+  const pantry = () => pantryOf(e, s, actor, at);
+  const cap = (resource, max) => unslowedPieces(e, s, actor, pieceMass(e, s, resource), max);
+  for (const row of agreements) {
+    const { resource, source, qty } = row.deliver;
+    if (row.status !== 'open' || !source || source === here || row.issuer === actor ||
+        !(pantry().short(row.reward.resource) || (isMedium(e, row.reward.resource) && !hasMedium(e, s, actor)))) continue;
+    const minutes = possible(() => walkMinutes(e, s, actor, source));
+    if (minutes === null || minutes * 2 >= row.duration || !affordsTrip(e, s, actor, courses, source) || cap(resource, qty) < qty) continue;
+    return { op: 'obligation.accept', actor, id: row.id };
+  }
+  if (here !== market && here !== homePlaceOf(e, s, actor)) return null;
+  for (const seen of sourcesRecalled(e, s, actor, at)) {
+    const { product, place } = seen;
+    if (BigInt(seen.qty) <= 0n || !believedDraws(e, s, actor, place, at).some((d) => d.product === product && !d.matter.needsContainer)) continue;
+    const item = physicalItemOf(e, product);
+    if (!item || !pantry().short(product)) continue;
+    const daily = courses.reduce((n, c) => {
+      const piece = pieceRelief(e, s, actor, item, c);
+      return piece > 0n ? Math.max(n, Number((c.awake + piece - 1n) / piece)) : n;
+    }, 0);
+    const available = countNumber(minQty(BigInt(seen.qty), BigInt(Number.MAX_SAFE_INTEGER)));
+    const self = cap(product, available);
+    const reward = Math.min(daily, Math.floor(self / 2));
+    if (reward < 1 || available <= self) continue;
+    const day = minutesPerDay(e);
+    return { op: 'obligation.post', actor, source: place, want: product, qty: reward * 2, reward, minutes: day, duration: day };
+  }
+  return null;
+}
+
+function promisedStep(e, s, actor, at, row, courses, events) {
+  const { resource, source, qty } = row.deliver;
+  const go = (place) => affordsTrip(e, s, actor, courses, place) ? [{ op: 'walk', actor, place }] : null;
+  const held = accountsOf(e, s, actor).find((a) => a.resource === resource && isSpendable(e, a.purpose) && lotSpot(e, s, a.account) === null && a.balance >= BigInt(qty));
+  if (held && (!source || row.remaining === 0)) {
+    if (placeOf(e, s, actor) !== row.place) return go(row.place);
+    return agree(e, s, { op: 'obligation.fulfill', actor, id: row.id, goods: held.account }, events) ? [] : null;
+  }
+  if (!source || row.remaining < 1) return null;
+  if (!hereDrawn(e, s, actor).includes(source)) return go(source);
+  const draw = believedDraws(e, s, actor, source, at).find((d) => d.product === resource);
+  const plan = draw && gatherHere(e, s, actor, source, draw, row.remaining);
+  return plan && at + plan.minutes < row.deadlineMinute
+    ? [{ ...plan.effect, maxQty: String(row.remaining), obligation: row.id }] : null;
 }

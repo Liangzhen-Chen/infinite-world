@@ -232,7 +232,7 @@ export function county(game, opening) {
         return typeof f === 'string' && place(unit, f) === d.stock;
       });
       if (!kind) throw Error('缺少存量类型 ' + id);
-      (sources[id] ??= []).push({ unit, kind, facility: typeof access === "string", stock: d.stock, product: d.product,
+      (sources[id] ??= []).push({ unit, kind, owners: holdersOf(e, s, unit).filter(x => rule('polity', 'restrictedTenures').includes(x.kind)).map(x => x.holder), facility: typeof access === "string", stock: d.stock, product: d.product,
         vessel: d.matter.needsContainer, qty: String(heapAvailable(e, s, id, d)) });
       draws.set(d.product, d);
     }
@@ -468,7 +468,7 @@ export function county(game, opening) {
     methods: Object.fromEntries(methods.map(({key, value}) => [key, { kinds: value.stockKinds, rate: fixed(value.rateKgPerMinute) }])),
     max: rule('act', 'advanceMaxMinutes'), stow: rule('social', 'stow'), outfit,
     turn: rule('economyLedger', 'bargainTurnMinutes'), market: rule('economyLedger', 'marketDay'),
-    history: rule('valuation', 'tradeWindowMinutes'),
+    history: rule('valuation', 'tradeWindowMinutes'), escrow: rule('polity', 'rolesPurposes').escrow,
     directions: map(Object.keys(vocab('stow_direction')), name => vocab('stow_direction')[name].handler),
     expiry: rule('economyLedger', 'offerDefaultMinutes'), tick: rule('health', 'tickMinutes'),
     seat: rule('control', 'seatKind')

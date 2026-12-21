@@ -13,12 +13,15 @@ import { ruleValue } from '../load/registry.mjs';
 import { zoneAt } from '../place/zone.mjs';
 import { vesselOf, vesselHoldsDrawn, requireContainerRoom } from '../place/resource-field.mjs';
 import { simUnitOf } from '../sim/sim-tiers.mjs';
-import { holdersOf } from '../social/holdings.mjs';
+import { carryEdge } from '../place/stow.mjs';
+import { loadOf } from '../body/load.mjs';
+import { fixedUnits, fixedToNumber } from '../../kernel/det-math.mjs';
+import { holdingsOf, transferHolding } from '../social/holdings.mjs';
 import { controlledByPlayer } from '../social/control.mjs';
 import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { recordTrade, tradeTalk } from '../social/knowing.mjs';
 import { withinReach } from '../place/reach.mjs';
-import { LEDGER, accountsOf, openAccount, parseAccount, isSpendable, lotFor, lotSpot, physicalItemOf, resourceRow, transfer, qtyOf, readQty, factQty, carriedBulk, isPiece, isLoose } from './ledger.mjs';
+import { LEDGER, post, accountsOf, openAccount, parseAccount, isSpendable, lotFor, lotSpot, physicalItemOf, resourceRow, transfer, qtyOf, readQty, factQty, carriedBulk, isPiece, isLoose } from './ledger.mjs';
 
 // 规则表键：观测窗口在 rules.valuation；交割事由与实例批次前缀在 rules.economyLedger。
 const VALUATION = 'valuation';
@@ -120,14 +123,47 @@ export const LEG_WHY = Object.freeze({
 });
 /** 一套拒因键（LEG_WHY 的一项）。 @typedef {Readonly<{short: string, putDown: string, vessel: string, piece: string, room: string, roomAfter: string}>} LegWhy */
 
-/**
- * 逐件物批次（键带实例批次前缀）的实例若有持有边（随身、穿戴、装在容器里），所有权随边走；边的转手不在本入口，先拒（缺口：持有边随成交转手未建）。
- * @param {TradeEngine} engine @param {object} state @param {{key: string}} a @param {string} text @param {LegWhy} [why]
- */
-export function requireLooseLot(engine, state, a, text, why = LEG_WHY.own) {
+/** 实例的账户键就是身份。穿着、嵌套、装有别的物件或仍在使用时，不能连带转手。 */
+function handoverEdge(engine, state, text, qty, why) {
+  if (!isPiece(engine, text)) return null;
+  const { holder, key } = parseAccount(engine, text);
   const prefix = String(Object(ruleValue(engine.docData, LEDGER, RULE.account))[RULE.instanceLotPrefix]);
-  if (!a.key.startsWith(prefix)) return;
-  if (holdersOf(engine, state, a.key.slice(prefix.length)).length > 0) throw refuse(`trade: ${text} is a single item held by holding edges, handing it over with the edges is not built yet`, { reason: why.piece });
+  const instance = key.slice(prefix.length);
+  const edge = carryEdge(engine, state, holder, instance);
+  if (!edge || qty !== 1n || holdingsOf(engine, state, instance).length || activityOf(engine, state, holder)) {
+    throw refuse(`trade: cannot release ${instance}`, { reason: why.piece });
+  }
+  return edge;
+}
+
+/** 同一事务先过账，成功后移交原携带边。 */
+export function postDelivery(engine, state, from, holder, purpose, qty, id, tx) {
+  const source = parseAccount(engine, from);
+  const edge = holder === source.holder ? null : handoverEdge(engine, state, from, qty, LEG_WHY.own);
+  const { account } = lotFor(engine, state, { holder, resource: source.resource, purpose, spot: null, from }, tx);
+  post(engine, state, { legs: [{ account: from, delta: -qty }, { account, delta: qty, lot: { splitFrom: source.key } }], reason: String(ruleValue(engine.docData, LEDGER, 'obligationReason')), refs: { obligation: id } }, tx);
+  if (edge) transferHolding(engine, state, edge.id, holder, tx);
+  return account;
+}
+
+function handOver(engine, state, leg, tx) {
+  const edge = handoverEdge(engine, state, leg.from, qtyOf(leg.qty), LEG_WHY.own);
+  const receiver = parseAccount(engine, leg.to).holder;
+  const to = edge ? receivingAccount(engine, state, leg.from, receiver, tx) : leg.to;
+  transfer(engine, state, { ...leg, to }, tx);
+  if (edge) transferHolding(engine, state, edge.id, receiver, tx);
+}
+
+/** 可交付的一件。散货的具体数量在提交时核验。 */
+export function availablePiece(engine, state, account) {
+  if (!isPiece(engine, account)) return true;
+  try {
+    requireHandOver(engine, state, account, 1n);
+    return true;
+  } catch (error) {
+    if (error instanceof KernelError && error.code === 'E-ACT-PRECONDITION') return false;
+    throw error;
+  }
 }
 
 /** 这个人手上正做着的活动是不是步行（在途）。 @param {TradeEngine} engine @param {object} state @param {string} id @returns {boolean} */
@@ -144,30 +180,41 @@ export function walking(engine, state, id) {
 export const hasBody = (engine, state, id) => kindOfEntity(engine, state, id) === PERSON;
 
 /**
- * 转出的是容器时，里面不能还装着取来的东西（水、散装固体）：容器一走，东西没了容器就浮在空中（物理上无处安放）。显式守卫，不靠 requireLooseLot 顺带拦；
+ * 转出的是容器时，里面不能还装着取来的东西（水、散装固体）：容器一走，东西没了容器就浮在空中（物理上无处安放）。
  * 与 stow 放下同一判（resource-field.mjs#vesselHoldsDrawn）。
  * @param {TradeEngine} engine @param {object} state @param {ReturnType<typeof parseAccount>} from @param {string} text @param {bigint} qty @param {LegWhy} why
  */
 function requireNoDrawnInside(engine, state, from, text, qty, why) {
-  if (vesselOf(engine, state, text) === null) return;
+  if (containsDraw(engine, state, from, text, qty)) throw refuse(`trade: ${text} still holds what was drawn into it, empty it before handing the vessel over`, { reason: why.vessel });
+}
+
+/** 待售备货与交割同读实际装载。地上的货还要先拿起，这里不授予过户权。
+ * @param {TradeEngine} engine @param {object} state @param {string} text */
+export function saleStock(engine, state, text) {
+  if (isPiece(engine, text) && lotSpot(engine, state, text) === null) return availablePiece(engine, state, text);
+  return !containsDraw(engine, state, parseAccount(engine, text), text, 1n);
+}
+
+/** @param {TradeEngine} engine @param {object} state @param {ReturnType<typeof parseAccount>} from @param {string} text @param {bigint} qty */
+function containsDraw(engine, state, from, text, qty) {
+  if (vesselOf(engine, state, text) === null) return false;
   const row = accountsOf(engine, state, from.holder).find((e) => e.account === text);
-  if (row === undefined) return;
+  if (row === undefined) return false;
   const prefix = String(Object(ruleValue(engine.docData, LEDGER, RULE.account))[RULE.instanceLotPrefix]);
   const instance = from.key.startsWith(prefix) ? from.key.slice(prefix.length) : null;
-  if (vesselHoldsDrawn(engine, state, { holder: from.holder, account: text, balance: row.balance, qty, instance })) throw refuse(`trade: ${text} still holds what was drawn into it, empty it before handing the vessel over`, { reason: why.vessel });
+  return vesselHoldsDrawn(engine, state, { holder: from.holder, account: text, balance: row.balance, qty, instance });
 }
 
 /**
- * 这个账户里的 qty 件此刻能不能当面交出手（不能即 E-ACT-PRECONDITION，带拒因）：没放在某处、逐件物不挂着持有边、容器里没装着取来的东西。
+ * 这个账户里的 qty 件此刻能不能当面交出手（不能即 E-ACT-PRECONDITION，带拒因）：没放在某处、逐件物只挂本人携带边、容器里没装着取来的东西。
  * 成交（bilateralTrade）、挂单与续期、应单前预判（offers.mjs 的 postOffer / renewOffer / deliverable）同用这一处，挂得出的单就交得了货。
- * 阶段性简化（总纲 1.3.3；李白 12-08 裁定）：挂着持有边的逐件物暂不能挂单、不能转手；原因与前置依赖：持有边随成交一并转手的机制未建；退场里程碑：12-17 单县可玩版交付后，一期 MVP 交互升级首批小单（或二期引擎交割同构）落地「逐件物持有边随成交 / 转让原子转手」时退场，届时拆掉 requireLooseLot。
  * 拒因键按这是谁的腿取（LEG_WHY：缺省是本人自己的腿）。
  * @param {TradeEngine} engine @param {object} state @param {string} text @param {bigint} qty @param {LegWhy} [why]
  */
 export function requireHandOver(engine, state, text, qty, why = LEG_WHY.own) {
   const a = parseAccount(engine, text);
   if (lotSpot(engine, state, text) !== null) throw refuse(`trade: ${text} is put down somewhere, pick it up before handing it over`, { reason: why.putDown });
-  requireLooseLot(engine, state, a, text, why);
+  handoverEdge(engine, state, text, qty, why);
   requireNoDrawnInside(engine, state, a, text, qty, why);
 }
 
@@ -220,19 +267,41 @@ function requireOffRoad(engine, state, resources, ids, what) {
  * @param {Readonly<{account: string, qty: bigint}> | null} [leaving]
  */
 export function requireRoomToReceive(engine, state, holder, resource, qty, why = LEG_WHY.own, leaving = null) {
-  if (hasBody(engine, state, holder)) requireContainerRoom(engine, state, holder, resource, qty, { reason: why.room, leaving, reasonIfLeaving: why.roomAfter });
+  if (!hasBody(engine, state, holder)) return;
+  requireContainerRoom(engine, state, holder, resource, qty, { reason: why.room, leaving, reasonIfLeaving: why.roomAfter });
+}
+
+/** 交割后净增的重量不能让收方寸步难行，卸货减重始终允许。 @param {LegWhy} [why]  */
+export function requireMobile(engine, state, holder, resource, qty, leaving = null, why = LEG_WHY.own) {
+  if (!hasBody(engine, state, holder)) return;
+  const mass = (r, /** @type {bigint} */ n) => {
+    const item = physicalItemOf(engine, r);
+    if (item === null) return 0n;
+    const weight = dimOrNull(engine, state, kindOfEntity(engine, state, item), item, 'massKg')?.value;
+    if (typeof weight !== 'number') throw refuse('trade: unknown mass', { reason: 'why_too_heavy' });
+    return fixedUnits(weight) * n;
+  };
+  const net = mass(resource, qty) - (leaving ? mass(parseAccount(engine, leaving.account).resource, leaving.qty) : 0n);
+  if (net <= 0n) return;
+  const { speedFactor } = loadOf(engine, state, holder, { extraKg: fixedToNumber(net) });
+  if (!speedFactor.known || !speedFactor.value) throw refuse('trade: cannot move with load', { reason: why.short === LEG_WHY.maker.short ? 'why_maker_too_heavy' : 'why_too_heavy' });
 }
 
 /**
  * 一腿货当面交到对方手里的前置守卫——全书唯一一处，双边成交（bilateralTrade）的每一腿与转让原语（transferWriter）同调（应单 offers.mjs#acceptOffer 经 bilateralTrade 同走）：
- * 转出那一户的 qty 件交得了手（requireHandOver：没放在某处、逐件物不挂着持有边、容器里没盛着取来的东西），收货那一户不是挂着持有边的逐件物（requireLooseLot），
+ * 转出那一户的 qty 件交得了手（requireHandOver：没放在某处、逐件物只挂本人携带边、容器里没盛着取来的东西），收货户的实例键须与来货相同，
  * 收货的人把货收到随身时装得下（requireRoomOnLeg → requireRoomToReceive：要容器装的东西须随身容器还有余量；收进放在某处的户不问——那样的户本入口本来就不收）。
- * 挂着随身、穿戴边的逐件物因此哪条路都转不走（只动余额不动边会把物与账拆成两半；阶段性简化见 requireHandOver）；没容器的人哪条路都收不下水。
  * @param {TradeEngine} engine @param {object} state @param {{fromText: string, toText: string, qty: bigint}} leg
  */
 function requireLegHandOver(engine, state, { fromText, toText, qty }) {
   requireHandOver(engine, state, fromText, qty);
-  requireLooseLot(engine, state, parseAccount(engine, toText), toText);
+  if (isPiece(engine, fromText) || isPiece(engine, toText)) {
+    const from = parseAccount(engine, fromText), to = parseAccount(engine, toText);
+    if (from.key !== to.key || from.holder === to.holder || from.purpose !== to.purpose || from.resource !== to.resource
+        || !hasBody(engine, state, to.holder) || accountsOf(engine, state, to.holder).some((a) => a.key === to.key && a.balance > 0n)) {
+      throw refuse('trade: wrong destination for this instance', { reason: LEG_WHY.own.piece });
+    }
+  }
   requireRoomOnLeg(engine, state, toText, qty);
 }
 
@@ -282,6 +351,9 @@ export function bilateralTrade(engine, state, deal, tx) {
   // 步行在途的人位置还记在出发处（rules/travel/walk.mjs），实物不能与他隔空交割（requireOffRoad：与转让原语同一处判、同一条拒因）。
   requireOffRoad(engine, state, parsed.map((l) => l.from.resource), [a, b], 'trade');
   const place = meetingPlace(engine, state, a, b, physical);
+  for (const [send, receive] of [[x, y], [y, x]]) {
+    requireMobile(engine, state, send.from.holder, receive.from.resource, receive.qty, { account: send.fromText, qty: send.qty });
+  }
   const reason = String(ruleValue(engine.docData, LEDGER, RULE.primitiveReason));
   for (const l of parsed) {
     if (!accountsOf(engine, state, l.to.holder).some((e) => e.account === l.toText)) openAccount(engine, state, l.to.holder, { kind: l.to.resource, key: l.to.key }, l.to.purpose, tx);
@@ -293,7 +365,7 @@ export function bilateralTrade(engine, state, deal, tx) {
   const vesselFirst = [...parsed].sort((p, q) => Number(vesselOf(engine, state, q.fromText) !== null) - Number(vesselOf(engine, state, p.fromText) !== null));
   for (const l of vesselFirst) {
     requireRoomOnLeg(engine, state, l.toText, l.qty, true);
-    transfer(engine, state, { from: l.fromText, to: l.toText, resource: l.from.resource, qty: l.qty, reason }, tx);
+    handOver(engine, state, { from: l.fromText, to: l.toText, resource: l.from.resource, qty: l.qty, reason }, tx);
   }
   const ua = simUnitOf(engine, state, a);
   const ub = simUnitOf(engine, state, b);
@@ -424,7 +496,9 @@ export function transferWriter(engine, state, effect) {
       requireCommandable(engine, state, effect.from);
       const qty = qtyOf(effect.qty);
       if (qty !== null && qty > 0n) requireLegHandOver(engine, state, { fromText: effect.from, toText: effect.to, qty });
-      transfer(engine, state, { from: effect.from, to: namedLanding(engine, state, effect.to, tx), resource: from.resource, qty: effect.qty, reason }, tx);
+      const target = parseAccount(engine, effect.to);
+      if (qty !== null && qty > 0n && target.holder !== from.holder && isPiece(engine, effect.from)) requireMobile(engine, state, target.holder, from.resource, qty);
+      handOver(engine, state, { from: effect.from, to: namedLanding(engine, state, effect.to, tx), resource: from.resource, qty: effect.qty, reason }, tx);
       requireFaceToFace(engine, state, effect.from, effect.to);
     },
   };

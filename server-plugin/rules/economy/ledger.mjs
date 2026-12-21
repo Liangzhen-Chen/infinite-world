@@ -882,10 +882,14 @@ export function transfer(engine, state, t, tx) {
   const qty = qtyOf(t.qty);
   if (qty === null || qty <= 0n) throw new KernelError('E-EFF-PARAM', {}, 'transfer: qty must be a positive integer');
   requireSpendable(engine, from, t.from);
+  if (to.purpose === Object(ruleValue(engine.docData, 'polity', 'rolesPurposes')).escrow) {
+    throw new KernelError('E-LEDGER-TRANSFER-RESTRICTED', {}, 'transfer: an escrow credit requires an agreement');
+  }
   for (const end of [t.from, t.to]) {
     if (lotSpot(engine, state, end) !== null) throw new KernelError('E-ACT-PRECONDITION', {}, `transfer: ${end} is put down somewhere, it cannot be handed over from here`);
   }
-  post(engine, state, { legs: [{ account: t.from, delta: -qty }, { account: t.to, delta: qty }], reason: t.reason }, tx);
+  const credit = isPiece(engine, t.from) ? { account: t.to, delta: qty, lot: { splitFrom: from.key } } : { account: t.to, delta: qty };
+  post(engine, state, { legs: [{ account: t.from, delta: -qty }, credit], reason: t.reason }, tx);
 }
 
 /** 转出账户的用途分区不可支配即 E-LEDGER-TRANSFER-RESTRICTED（transfer 用；转让原语的写者 trade.mjs#transferWriter 另经 trade.mjs#requireCommandable 先核一遍，同一个码）。 @param {LedgerEngine} engine @param {Account} from @param {string} text */

@@ -108,6 +108,9 @@ impl Game{
         if self.actors[id].lost{return;}
         self.public_facts(c,id,arrived);
         self.observe_goods(c,id,arrived);
+        // 与 JS noteGoods 同刻：到场和主动离场才销缺。原地动作收尾
+        // 只刷新脚下存放，不因进食或等待提前放弃补回来的器物。
+        self.settle_wants(c,id);
     }
 
     // 到家碰面时，照 TALK.kin 转述刚看到的家户存货。只更正听者在同一住处记下的
@@ -117,7 +120,8 @@ impl Game{
         let b=&self.actors[to];
         let site=a.location();
         if a.home.as_ref()!=Some(a.site())||a.home!=b.home||site!=b.location()||
-            a.body.household.is_empty()||a.body.household!=b.body.household{return;}
+            !a.shares_household(b)||a.body.household!=b.body.household{return;}
+        // 此处转述的是合并后的全户存量。仅部分同户不能外传其他户的合计。
         let Ok(i)=a.observations.binary_search_by_key(&site,|o|o.site) else{return;};
         let seen=&a.observations[i];
         if seen.minute!=self.minute{return;}
@@ -163,7 +167,6 @@ impl Game{
             }
             Err(k)=>observations.insert(k,Observation{site,minute:self.minute,encounters:0,goods_seen:seen,stored,household})
         }
-        self.settle_wants(c,id);
     }
 
 }

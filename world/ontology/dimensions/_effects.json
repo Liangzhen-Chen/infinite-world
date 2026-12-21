@@ -186,6 +186,123 @@
   "cooldownDays": 0,
   "basis": "从随身容器里取出一件逐件物：输出原语 stow 与 time，同拿起一族；件数恒 1（逐件物账户只有那一件）。数值参数为空，显式声明 {}。李白 12-04 批，design_spec"
  },
+ "eff_obligation_post": {
+  "family": "eff_obligation_post",
+  "targetSelector": {
+   "scope": "self"
+  },
+  "requirement": null,
+  "magnitudeRX": null,
+  "outputs": [
+   {
+    "kind": "primitive",
+    "op": "obligation.post",
+    "idParams": {
+     "actor": "target"
+    },
+    "paramsRX": {
+     "want": "slot.want",
+     "qty": "slot.qty",
+     "reward": "slot.reward",
+     "minutes": "slot.minutes",
+     "duration": "slot.duration"
+    }
+   }
+  ],
+  "consent": {
+   "mode": "none",
+   "power": null
+  },
+  "cost": null,
+  "params": {},
+  "cooldownDays": 0,
+  "basis": "立约。通用交付约定，总纲 §2.5 与 §6.1。交付量和报酬按整件，招约期和接约后的履约期按分钟。"
+ },
+ "eff_obligation_accept": {
+  "family": "eff_obligation_accept",
+  "targetSelector": {
+   "scope": "self"
+  },
+  "requirement": null,
+  "magnitudeRX": null,
+  "outputs": [
+   {
+    "kind": "primitive",
+    "op": "obligation.accept",
+    "idParams": {
+     "actor": "target"
+    },
+    "paramsRX": {
+     "id": "slot.id"
+    }
+   }
+  ],
+  "consent": {
+   "mode": "none",
+   "power": null
+  },
+  "cost": null,
+  "params": {},
+  "cooldownDays": 0,
+  "basis": "接约。通用交付约定，总纲 §2.5 与 §6.1。交付量和报酬按整件，招约期和接约后的履约期按分钟。"
+ },
+ "eff_obligation_fulfill": {
+  "family": "eff_obligation_fulfill",
+  "targetSelector": {
+   "scope": "self"
+  },
+  "requirement": null,
+  "magnitudeRX": null,
+  "outputs": [
+   {
+    "kind": "primitive",
+    "op": "obligation.fulfill",
+    "idParams": {
+     "actor": "target"
+    },
+    "paramsRX": {
+     "id": "slot.id",
+     "goods": "slot.goods"
+    }
+   }
+  ],
+  "consent": {
+   "mode": "none",
+   "power": null
+  },
+  "cost": null,
+  "params": {},
+  "cooldownDays": 0,
+  "basis": "履约。通用交付约定，总纲 §2.5 与 §6.1。交付量和报酬按整件，招约期和接约后的履约期按分钟。"
+ },
+ "eff_obligation_cancel": {
+  "family": "eff_obligation_cancel",
+  "targetSelector": {
+   "scope": "self"
+  },
+  "requirement": null,
+  "magnitudeRX": null,
+  "outputs": [
+   {
+    "kind": "primitive",
+    "op": "obligation.cancel",
+    "idParams": {
+     "actor": "target"
+    },
+    "paramsRX": {
+     "id": "slot.id"
+    }
+   }
+  ],
+  "consent": {
+   "mode": "none",
+   "power": null
+  },
+  "cost": null,
+  "params": {},
+  "cooldownDays": 0,
+  "basis": "撤约。通用交付约定，总纲 §2.5 与 §6.1。交付量和报酬按整件，招约期和接约后的履约期按分钟。"
+ },
  "eff_offer_post": {
   "family": "eff_offer_post",
   "targetSelector": {"scope": "self"},

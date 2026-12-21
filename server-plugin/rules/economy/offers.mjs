@@ -29,7 +29,7 @@ import { registerPrimitiveWriter } from '../load/primitive-writers.mjs';
 import { registerTerminationCleanup, registerAwayHandler } from '../lifecycle/terminate.mjs';
 import { awake } from '../body/action-capacity.mjs';
 import { LEDGER, parseAccount, isSpendable, isPiece, lotFor, inHand, vocabEntry, FAM, requireTradable, carriedNow, physicalItemOf, qtyOf, readQty } from './ledger.mjs';
-import { bilateralTrade, meetingPlace, tradeWindow, whereOf, requireCommandable, receivingAccount, onTheRoad, requireHandOver, requireInHand, requireLooseLot, requireRoomToReceive, hasBody, LEG_WHY } from './trade.mjs';
+import { bilateralTrade, meetingPlace, tradeWindow, whereOf, requireCommandable, receivingAccount, onTheRoad, requireHandOver, requireInHand, requireRoomToReceive, hasBody, LEG_WHY } from './trade.mjs';
 import { offersKnown } from '../social/observer.mjs';
 
 const STATUS = Object.freeze({ open: 'open', filled: 'filled', cancelled: 'cancelled', expired: 'expired', countered: 'countered' });
@@ -308,15 +308,6 @@ export const differs = (engine, account, resource) => parseAccount(engine, accou
 export { tradable } from './ledger.mjs';
 
 /**
- * 这一户里的货是不是不挂持有边、可以当面转手的（散货，或没有被随身、穿戴、装进容器的逐件物；trade.mjs#requireLooseLot 的是非问法，同一处判）。
- * 菜单的挂单、还价出物候选据此不列眼下根本转不了手的逐件物（阶段性简化见 trade.mjs#requireHandOver）。
- * @param {OfferEngine} engine @param {object} state @param {string} account @returns {boolean}
- */
-export function looseLot(engine, state, account) {
-  return refusalOf(() => requireLooseLot(engine, state, parseAccount(engine, account), account)) === null;
-}
-
-/**
  * 跑一遍纯读预核，把「此刻做不了」（E-ACT-PRECONDITION）答成拒收的码与事实，过了即 null；别的错照抛。
  * 挂单视野的不可成交原因、居民应单前的是非预判（deliverable）、候选筛选的是非问法同用这一处，不各接各的。
  * @param {() => void} check @returns {Readonly<{code: string, facts: Readonly<Record<string, null | boolean | number | string>>}> | null}
@@ -365,7 +356,7 @@ function postRow(engine, state, args, link, tx) {
   const maker = give.holder;
   if (!isSpendable(engine, want.purpose)) throw new KernelError('E-LEDGER-TRANSFER-RESTRICTED', {}, `postOffer: ${wantText} is set aside (${want.purpose})`);
   if (want.holder !== maker) throw param(`postOffer: ${wantText} must belong to the maker ${maker}`);
-  requireLooseLot(engine, state, want, wantText);
+  if (isPiece(engine, wantText)) throw refuse('postOffer: cannot deposit into another instance', { reason: LEG_WHY.own.piece });
   const counterparty = args.counterparty === undefined || args.counterparty === null ? null : String(args.counterparty);
   if (counterparty !== null) {
     kindOfEntity(engine, state, counterparty);
@@ -628,7 +619,10 @@ function requireLeg(engine, state, text, qty, why = LEG_WHY.own) {
  */
 function requireSide(engine, state, { give, giveQty, takeResource, takeQty }, why = LEG_WHY.own) {
   requireLeg(engine, state, give, giveQty, why);
-  requireRoomToReceive(engine, state, parseAccount(engine, give).holder, takeResource, takeQty, why, { account: give, qty: giveQty });
+  const holder = parseAccount(engine, give).holder;
+  const leaving = { account: give, qty: giveQty };
+  requireRoomToReceive(engine, state, holder, takeResource, takeQty, why, leaving);
+
 }
 
 /**
@@ -702,7 +696,7 @@ export function acceptOffer(engine, state, args, tx) {
   // 单上的两个账户串用时解析：出物从挂单方此刻随身的那一户交（giveLot）；收货照单上记的用途进他随身的那一批（唯一入账点；逐件物的键就是那一件）。
   const give = giveLot(engine, state, o);
   const want = parseAccount(engine, o.want.toAccount);
-  const wantTo = isPiece(engine, o.want.toAccount) ? o.want.toAccount : lotFor(engine, state, { holder: o.maker, resource: want.resource, purpose: want.purpose, spot: null, into: wantLot(engine, state, o) }, tx).account;
+  const wantTo = isPiece(engine, fromText) ? receivingAccount(engine, state, fromText, o.maker, tx) : lotFor(engine, state, { holder: o.maker, resource: want.resource, purpose: want.purpose, spot: null, into: wantLot(engine, state, o) }, tx).account;
   const record = bilateralTrade(engine, state, { legs: [
     { from: give, to: receivingAccount(engine, state, give, taker, tx), qty: o.give.qty },
     { from: fromText, to: wantTo, qty: o.want.qty },
@@ -774,7 +768,8 @@ export function offerOrNull(engine, state, id) {
  * @param {OfferEngine} engine @param {object} state @param {string} taker @param {Offer} o @returns {string}
  */
 export function payingAccount(engine, state, taker, o) {
-  const [pick] = inHand(engine, state, taker, (a) => a.resource === o.want.resource);
+  const candidates = inHand(engine, state, taker, (a) => a.resource === o.want.resource);
+  const pick = candidates.find((a) => a.balance >= o.want.qty && refusalOf(() => requireHandOver(engine, state, a.account, o.want.qty)) === null) ?? candidates[0];
   return pick === undefined ? receivingAccount(engine, state, o.want.toAccount, taker) : pick.account;
 }
 

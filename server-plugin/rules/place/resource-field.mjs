@@ -1,3 +1,4 @@
+import { commission, mutateObligation } from '../economy/obligations.mjs';
 // 存量单元：开局入账 openStocks 与取用原语 take 的写者 takeWriter（文件后半段）。
 // 存量单元开局入账（ALIVE-1 PR-A 接口稿 §2；卷五 §4.7 规则 1 存量单元开账；卷六 §4.22 规则 3 开局 src_genesis 只在第 0 日；李白依亮圳 2026-11-30 11:05 授权批复 Q2 开局装满）。
 // openStocks 在开局一步同一笔事务里调（rules/load/mount.mjs#openWorld）：遍历挂存量单元组件类（rules.gen.roleTract）与水体组件类（rules.gen.roleWaterbody）、
@@ -20,7 +21,7 @@ import { unslowedPieces } from '../travel/trip.mjs';
 import { loadOf } from '../body/load.mjs';
 import { wearOnce } from '../item/wear.mjs';
 import { ownedCount } from '../economy/surplus.mjs';
-import { LEDGER, FAM, accountInputs, lotFor, openAccount, post, resourceRow, accountsOf, lotSpot, parseAccount, physicalItemOf, postStockTake, stockTakeAvailable, stockTakePiece, stockTakeRule, takeableMaterials, takePairOfMaterial, takePairs, vocabEntry, countNumber, minQty, qtyOf } from '../economy/ledger.mjs';
+import { LEDGER, FAM, isSpendable, accountInputs, lotFor, openAccount, post, resourceRow, accountsOf, lotSpot, parseAccount, physicalItemOf, postStockTake, stockTakeAvailable, stockTakePiece, stockTakeRule, takeableMaterials, takePairOfMaterial, takePairs, vocabEntry, countNumber, minQty, qtyOf } from '../economy/ledger.mjs';
 import { zoneAt } from './zone.mjs';
 import { heapQuantity, openGrowth } from './regrowth.mjs';
 
@@ -222,7 +223,7 @@ function containersOf(engine, state, holder, where) {
   /** @type {Array<{id: string, kind: string, sort: string, idx: number, resource: string, used: boolean}>} */
   const bulk = [];
   for (const a of accountsOf(engine, state, holder)) {
-    if (a.balance <= 0) continue; // 账户扣到 0 仍保留（ledger.mjs#post），已转走的容器不算
+    if (a.balance <= 0 || !isSpendable(engine, a.purpose)) continue; // 账户扣到 0 仍保留（ledger.mjs#post），已转走的容器不算
     if (!lotAt(engine, state, a.account, where)) continue; // 别处的容器装不了这一处的东西（ALIVE-1 PR-B0）
     const item = vocabEntry(engine, FAM.resource, a.resource)[String(o.resourceItemField)];
     if (typeof item !== 'string') continue;
@@ -341,6 +342,12 @@ function drawnMatters(engine) {
     matters.set(`${matter.needsHolds}/${matter.needsSealed}`, matter);
   }
   return [...matters.values()];
+}
+
+/** 依取用产物和容器的实际物性判断能否携带一件补给。 */
+export function suppliesVessel(engine, state, vessel, product) {
+  const unit = typeof vessel === 'string' ? vesselFor(engine, state, vessel, '') : vessel;
+  return unit !== null && drawnMatters(engine).some((matter) => vesselHolds(engine, state, unit, { product, matter }) > 0);
 }
 
 /**
@@ -475,7 +482,7 @@ const matterFlags = (m) => ({ needsContainer: m.needsContainer !== false, needsH
 /**
  * take 的计划（解析阶段与写入阶段同一份纯读计算，见文件头）。settling 为真即到期结算：人清醒、做得了这种取法只在开工时核，到期只按此刻实有的（人还在取用点上、还剩多少、装得下多少）结算。
  * @param {StockEngine} engine @param {object} state @param {Record<string, unknown>} effect @param {boolean} [settling]
- * @returns {{unit: string, stockResource: string, product: string, qty: number, ground: number, advanceMinutes: number, actor: string, matter: ReturnType<typeof matterFlags>}}
+ * @returns {{place: string, obligation: unknown, unit: string, stockResource: string, product: string, qty: number, ground: number, advanceMinutes: number, actor: string, matter: ReturnType<typeof matterFlags>}}
  */
 function planTake(engine, state, effect, settling = false) {
   for (const k of ['intent', 'spot']) if (Object.hasOwn(effect, k)) throw new KernelError('E-EFF-PARAM', {}, `take.${k}: not supported yet (intent parts and cell taking are owed), not silently ignored`);
@@ -519,7 +526,10 @@ function planTake(engine, state, effect, settling = false) {
     if (t.room < 1n) throw refuse(`${actor} has no container with room left for ${t.product}`, { reason: 'why_no_container' });
     throw refuse(`${effort} minute(s) of effort draws less than one piece`, { reason: 'why_effort_too_small', minutes: effort });
   }
-  return { unit, stockResource: t.stockResource, product: t.product, qty: countNumber(qty), ground: qty > t.room ? countNumber(qty) : 0, advanceMinutes: effort, actor, matter: matterFlags(matter) };
+  if (effect.obligation !== undefined) {
+    commission(engine, state, effect.obligation, actor, place, t.product, countNumber(qty));
+  }
+  return { obligation: effect.obligation, place, unit, stockResource: t.stockResource, product: t.product, qty: countNumber(qty), ground: qty > t.room ? countNumber(qty) : 0, advanceMinutes: effort, actor, matter: matterFlags(matter) };
 }
 
 /**
@@ -581,6 +591,10 @@ function listDrawn(engine, state, unit) {
  */
 export function vesselOf(engine, state, account) {
   const { resource, key } = parseAccount(engine, account);
+  return vesselFor(engine, state, resource, key);
+}
+
+function vesselFor(engine, state, resource, key) {
   const o = outfitRule(engine);
   const item = vocabEntry(engine, FAM.resource, resource)[String(o.resourceItemField)];
   if (typeof item !== 'string') return null;
@@ -593,7 +607,7 @@ export function vesselOf(engine, state, account) {
 
 /**
  * 一件空容器（vesselOf 给的）能装几件取用产物（与 loadedSpace 同一组条件与容积、承重算法）；盛不住为 0。只读。
- * @param {StockEngine} engine @param {object} state @param {{id: string, kind: string}} vessel @param {ReturnType<typeof drawnAt>[number]} d @returns {number}
+ * @param {StockEngine} engine @param {object} state @param {{id: string, kind: string}} vessel @param {Pick<ReturnType<typeof drawnAt>[number], 'matter'|'product'>} d @returns {number}
  */
 export function vesselHolds(engine, state, { id, kind }, d) {
   if (!d.matter.needsContainer) return 0; // 散装固体（柴、陶土、熟粮）不装容器，背着走（computeRoom）
@@ -787,6 +801,9 @@ function spill(engine, state, actor, product, matter, tx) {
  * @param {StockEngine} engine @param {object} state @param {ReturnType<typeof planTake>} plan @param {unknown} tx
  */
 function writeTake(engine, state, plan, tx) {
+  if (plan.obligation !== undefined) mutateObligation(engine, state, {
+    op: 'draw', id: plan.obligation, actor: plan.actor, source: plan.place, product: plan.product, qty: plan.qty,
+  }, tx);
   const { matter } = plan;
   const before = new Map(loadedSpace(engine, state, plan.actor, matter, null).map((s) => [containerKey(s.c.sort, s.c.idx), loadedPieces(s)]));
   const rule = stockTakeRule(engine);
@@ -848,3 +865,17 @@ export function takeInterrupted(engine, state, effect, ctx) {
 export const TAKE_WRITER = registerPrimitiveWriter('rules/place/resource-field.mjs#takeWriter', takeWriter);
 /** take 打断写者的登记项（systems.take.interruptWriter；place 域 manifest 收齐）。 */
 export const TAKE_INTERRUPTED = registerInterruptWriter('rules/place/resource-field.mjs#takeInterrupted', takeInterrupted);
+
+/** 直接资源场，排除借设施间接取用的别处存量。 */
+export function directStock(engine, state, place) {
+  return engine.bake.placeTree.parentOf.has(place) && isStockUnit(engine, state, place) &&
+    typeof dimOrNull(engine, state, engine.bake.placeTree.kind, place, ACCESS_STOCK)?.value !== 'string';
+}
+
+/** 已知产物有无直接作业方法。不查询远处存量，也不代替到场后的开工核验。 */
+export function directMethod(engine, state, place, stock) {
+  if (!directStock(engine, state, place)) return false;
+  const kind = stockKindOf(engine, state, place, stock);
+  return kind !== null && Object.keys(Object(Object(Object(engine.vocab).families).hmethod).entries)
+    .some((method) => Object(ruleRow(engine.docData, METHODS, method)).stockKinds.includes(kind.id));
+}

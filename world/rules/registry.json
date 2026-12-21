@@ -150,6 +150,7 @@
      "purpose": {"type": "ref", "vocab": "purpose"},
      "reason": {"type": "ref", "vocab": "verb"}
     }},
+    "obligationReason": {"type": "ref", "vocab": "verb"},
     "primitiveReason": {"type": "ref", "vocab": "verb"},
     "terminateReason": {"type": "ref", "vocab": "verb"},
     "endowment": {"type": "struct", "required": ["source", "purpose", "reason", "originDimension", "moneyField", "coinField"], "fields": {
@@ -219,7 +220,7 @@
    },
    "volume": "卷六 §2.5 :224（budget、alert）；生效日窗口 activeFromDay/activeToDay 照李白 11-18 02:20 K3-40（卷六勘误另卡）；primitiveReason（卷九 :629）、endowment（卷四 G-5）、orgEndowment（S2-TP1 组织开局公库，卷六 §4.22 规则 3）、account（卷六 :103–:104）为 S2-L 新键；窗口与通道种类的跨字段校验在 rules/economy/ledger-check.mjs checkLedgerTables。阶段性简化 E：集日时段固定 06:00–18:00，按昼夜均值标定；原因：本地日出日落与光照感知未接入居民集市作息（前置依赖）；退场里程碑：接入后拆除 openMinute / closeMinute 固定锚点，改由真实日照窗口与人流自然集散驱动。阶段性简化 G：本聚落无交易点时沿 org.parent 找市集；原因：居民无跨聚落社会记忆、口碑传闻与集市信誉认知（前置依赖；纯按距离会误连妖鬼营地致零成交）；退场里程碑：社会认知、传闻传播与跨聚落集市记忆落地后拆除归属路由，改由居民按主观已知安全活跃集市自选",
    "multiSourceMerge": "own_key_only",
-   "packOverridable": {"budget": false, "alert": false, "primitiveReason": false, "terminateReason": false, "endowment": false, "unmaterialized": false, "orgEndowment": false, "stockOpening": false, "stockTake": false, "account": false, "sellBuffer": false, "marketFacilityTypes": false, "residentMoney": false, "marketDay": false, "bargainTurnMinutes": false, "offerDefaultMinutes": false}
+   "packOverridable": {"budget": false, "alert": false, "obligationReason": false, "primitiveReason": false, "terminateReason": false, "endowment": false, "unmaterialized": false, "orgEndowment": false, "stockOpening": false, "stockTake": false, "account": false, "sellBuffer": false, "marketFacilityTypes": false, "residentMoney": false, "marketDay": false, "bargainTurnMinutes": false, "offerDefaultMinutes": false}
   },
   {
    "code": "terminate",
@@ -833,14 +834,15 @@
     "genSettlementKind": {"type": "ref", "vocab": "orgkind"},
     "genHoldCause": {"type": "ref", "vocab": "verb"},
     "genIdSlots": {"type": "struct", "required": ["office", "realm", "settlement"], "fields": {"realm": {"type": "ref", "vocab": "idslot"}, "settlement": {"type": "ref", "vocab": "idslot"}, "office": {"type": "ref", "vocab": "idslot"}}},
+    "restrictedTenures": {"type": "set", "of": {"type": "ref", "vocab": "holding_kind"}, "domain": {}},
     "rolesPurposes": {"type": "struct", "required": ["escrow", "general"], "fields": {"general": {"type": "ref", "vocab": "purpose"}, "escrow": {"type": "ref", "vocab": "purpose"}}},
     "rolesVerbs": {"type": "struct", "required": ["dissolve"], "fields": {"dissolve": {"type": "ref", "vocab": "verb"}}},
     "unbuilt": {"type": "set", "of": {"type": "string"}}
    },
-   "domain": {"rolesKinds": {}, "holdForcibleCauses": {}, "genSettlementKind": {}, "genHoldCause": {}, "genIdSlots": {}, "rolesPurposes": {}, "rolesVerbs": {}, "unbuilt": {}},
+   "domain": {"rolesKinds": {}, "holdForcibleCauses": {}, "genSettlementKind": {}, "genHoldCause": {}, "genIdSlots": {}, "restrictedTenures": {}, "rolesPurposes": {}, "rolesVerbs": {}, "unbuilt": {}},
    "volume": "卷八 §2.6（polity.roles.kinds 的 governs、polity.roles.purposes、polity.hold.forcibleCauses、polity.gen.settlementKind；读点 kernel/title.mjs、kernel/gen/polity.mjs、kernel/gen/worldgen.mjs）；其余键卷文没给值，登在 unbuilt",
    "multiSourceMerge": "own_key_only",
-   "packOverridable": {"rolesKinds": false, "holdForcibleCauses": false, "genSettlementKind": false, "genHoldCause": false, "genIdSlots": false, "rolesPurposes": false, "rolesVerbs": false, "unbuilt": false}
+   "packOverridable": {"rolesKinds": false, "holdForcibleCauses": false, "genSettlementKind": false, "genHoldCause": false, "genIdSlots": false, "restrictedTenures": false, "rolesPurposes": false, "rolesVerbs": false, "unbuilt": false}
   },
   {
    "code": "social",

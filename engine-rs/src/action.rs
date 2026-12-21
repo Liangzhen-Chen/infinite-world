@@ -133,7 +133,7 @@ impl Game {
         if id==owner||self.abandoned.contains(owner){return true;}
         let body=&self.actors()[id].body;
         if body.grants.iter().chain(&body.household).any(|h|h==owner){return true;}
-        self.actors().find(owner).is_some_and(|a|a.lost||a.body.household.iter().any(|h|body.household.contains(h)))
+        self.actors().find(owner).is_some_and(|a|a.lost||a.shares_household(&self.actors()[id]))
     }
 
     pub fn limit(&self,c:&County,id:&str,point:&Point)->Result<i128,Refusal>{
@@ -315,7 +315,7 @@ impl Game {
     }
 
     pub(crate) fn finish_activity(&mut self,c:&County,id:&str,pending:crate::game::Settlement,interrupted:bool)->Result<Value,Refusal>{
-        let Activity{started,due,action,extra,precise,audience}=pending.into_activity();
+        let Activity{started,due,action,extra,precise,audience,obligation}=pending.into_activity();
         let elapsed=self.minute.min(due)-started;
         if elapsed<=0 && !(precise.is_some()&&started==due&&!interrupted){return Ok(Value::Null);}
         let whole=|qty:i64|((qty as i128*elapsed as i128)/(due-started) as i128) as i64;
@@ -343,8 +343,12 @@ impl Game {
                 if done<1{return Ok(Value::Null);}
                 let leg=self.work_yield(c,id,&point,&stock,&method,due-started,Some(done))?;
                 let made=leg.qty;
+                if let Some(key)=&obligation{
+                    self.check_commission(c,key,id,&point,&stock,made)?;
+                }
                 let ground=if matches!(leg.to,Some((_,Some(_)))){made}else{0};
                 let (spill,broken)=self.write_take(c,id,leg)?;
+                if let Some(key)=obligation{self.record_draw(key,made as i64);}
                 if receipt{
                     facts=json!({"qty":made-ground-spill,"asked":asked});
                     if ground>0{facts["ground"]=json!(ground);}
@@ -380,6 +384,9 @@ impl Game {
                     eprintln!("MEAL {}",json!([self.minute,id,resource,n,qty]));
                 }
                 self.consume(c,id,&resource,n);
+                if self.metrics.flow&&self.has_assignment(id){
+                    eprintln!("ASSIGNMENT-MEAL {}",json!([self.minute,id,self.actors()[id].site(),resource,n,started]));
+                }
                 if receipt{facts=json!({"qty":n,"asked":qty});}
             }
             Action::Stow{direction,owner,key,qty:asked,to}=>{

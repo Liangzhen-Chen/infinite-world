@@ -2,7 +2,7 @@
 use super::*;
 use crate::{data::{Direction,Fit},index::Products,memory::Recall};
 
-fn holds(it:&Item,product:&str)->i128{
+pub(super) fn holds(it:&Item,product:&str)->i128{
     match it.fits.get(product){Some(Fit::Count(n))=>*n as i128,_=>0}
 }
 
@@ -191,17 +191,23 @@ impl Belief<'_>{
     pub(super) fn unload(&self,intent:&mut work::Intent)->Option<Plan>{
         let v=&self.view;
         if self.residence!=Some(v.site){return None;}
+        let mut left=std::collections::BTreeMap::new();
         let mut lots=v.lots.iter().filter_map(|&(key,l)|{
             let g=l.good?;
             if self.products.medium[g.0]||!l.can_put(v.id,self.parameters,self.products)
                 ||!intent.drop_job&&self.job_uses(g){return None;}
-            if l.loose&&self.items[&l.resource].trade{
+            let mut keep=0;
+            if self.items[&l.resource].trade{
                 let spare=self.surplus(&l.resource);
-                // deliver 已把家用和挑去卖的份额拆开，不能在第二次整理时再卸掉预留的余粮。
-                if spare>0&&(l.for_home(v.id,&v.body,self.items,self.products)||
-                    !self.stalled(g,spare)&&self.recall.orders.iter().any(|&(k,_,t)|k==g&&t.fresh(self.parameters,v.minute))){return None;}
+                if spare>0&&l.for_home(v.id,&v.body,self.items,self.products){return None;}
+                let order=self.order_qty(g);
+                if order>0&&spare>0&&!self.stalled(g,spare)&&self.sale_lot(key,l){
+                    let remaining=left.entry(g).or_insert(order.min(spare));
+                    keep=l.qty.min(*remaining);
+                    *remaining-=keep;
+                }
             }
-            Some((key.clone(),l.qty as i64))
+            (l.qty>keep).then(||(key.clone(),(l.qty-keep) as i64))
         });
         let (key,qty)=lots.next()?;
         intent.extra.extend(lots);
