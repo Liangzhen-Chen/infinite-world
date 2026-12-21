@@ -13,6 +13,13 @@ assert.ok(!extra.length && Number.isSafeInteger(days) && days>0 && ['--through-d
 const calendar=mode==='--through-day';
 const root=mkdtempSync(join(tmpdir(),'county-cloud-'));
 process.env.COUNTY_METRICS='1';
+// 轨迹按既有关注者的同户展开，保留家属各自的主观库存。
+if(process.env.COUNTY_TRACE&&process.env.COUNTY_FOCUS){
+  const focus=process.env.COUNTY_FOCUS.split(',');
+  const family=new Set(focus.flatMap(id=>c.residents[id]?.body.household??[]));
+  const kin=Object.keys(c.residents).filter(id=>c.residents[id].body.household.some(h=>family.has(h)));
+  process.env.COUNTY_FOCUS=[...new Set([...focus,...kin])].join(',');
+}
 const rpc=connect(root);
 const ok=r=>{assert.equal(r.result,'ok',JSON.stringify({code:r.code,facts:r.facts,elapsed:r.advancedMinutes}));return r;};
 const act=async body=>ok(await rpc.call('act',{route:'menu',body:{payload:'act',...body}}));

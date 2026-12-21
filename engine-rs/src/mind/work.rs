@@ -180,7 +180,7 @@ impl<'a> Belief<'a>{
     }
 
     // 家户自留量只由全户的补给与工具需要决定。
-    fn reserve_goods(&self,g:Good)->i128{
+    pub(super) fn reserve_goods(&self,g:Good)->i128{
         let name=self.products.name(g);
         let item=&self.items[name];
         let mut wanted=self.wants(g);

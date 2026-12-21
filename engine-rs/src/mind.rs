@@ -645,7 +645,20 @@ impl Game{
                 let gastric=c.parameters.emptying.next(&body.meals,self.minute).map(|dt|self.minute+dt);
                 let action=match &plan{Plan::Start(a,_)=>Some(a),_=>None};
                 let tried:Vec<_>=b.memories.iter().map(|t|(c.geo.name(t.site),t.need,&t.resource,t.won,t.lost,t.stuck,t.seen)).collect();
+                let own:Vec<_>=b.recall.wants.iter().map(|&(g,n)|(b.products.name(g),n)).collect();
+                let mut pieces=Vec::new();
+                let mut stock=Vec::new();
+                if self.metrics.trace.is_some(){
+                    for &(key,l) in &v.lots{
+                        if l.owner!=id||!c.items.get(&l.resource).is_some_and(|it|!it.fits.is_empty()){continue;}
+                        let load=self.ledger().contents(c,id,key,1).ok().map(|legs|legs.into_iter().map(|a|(a.resource,a.qty)).collect::<Vec<_>>());
+                        pieces.push((&l.resource,key,l.qty,load,b.sale_lot(key,l)));
+                        let g=b.products.id[&l.resource];
+                        stock.push((&l.resource,b.owned(&l.resource),b.wants(g),b.reserve_goods(g),b.surplus(&l.resource),b.ready_to_sell(g)));
+                    }
+                }
                 eprintln!("FOCUS {}",serde_json::json!({"at":self.minute,"id":id,"site":v.site,"action":action,
+                    "own":own,"pieces":pieces,"stock":stock,
                     "tried":tried,"goal":intent.goal,"job":intent.job,"orders":b.recall.orders,
                     "marks":next,"gastric":gastric,"room":b.room,"pending":self.waiting(id),"lots":lots,"pantry":pantry,
                     "courses":courses,"days":b.recall.buffer,"bids":bids,"observed":b.recall.market_evidence(&c.parameters,self.minute),

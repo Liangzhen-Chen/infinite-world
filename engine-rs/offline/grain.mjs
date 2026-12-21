@@ -1,5 +1,6 @@
 // 与 cloud.mjs 同一县、同一开局，累计 JS 真实成交与死亡原因。
 import assert from 'node:assert/strict';
+import {householdAudit} from './household-audit.mjs';
 import {evidence} from './agreements.mjs';
 import {slotPaths} from '../../server-plugin/kernel/save.mjs';
 import {ruleValue} from '../../server-plugin/rules/load/registry.mjs';
@@ -85,6 +86,7 @@ const difference=(at,id,actual,more={})=>{
 };
 // 与 frozen-cloud 同一调度委托。只记录决定，不替换任何规则或交易。
 const watched={...e,advance:(...args)=>advance(watched,...args),agenda:{...e.agenda,decide(state,id,at){
+  if(at<=45*c.day)audit.before(state,id,at,first);
   const before=state.tradeOffers?.next??0;
   const facts=activity.get(id);
   if(facts&&offersStanding(e,state,id,at).some(o=>!c.items[o.want.resource]?.medium&&!facts.has('deliverable/'+o.want.resource))){
@@ -107,6 +109,7 @@ const watched={...e,advance:(...args)=>advance(watched,...args),agenda:{...e.age
   if(job)facts?.add('job/'+job.want.resource);
   if((state.tradeOffers?.next??0)>before)for(const o of state.tradeOffers.offers){
     if(o.seq<before||o.counterparty!==null)continue;
+    if(at<=45*c.day)audit.post(o);
     const pair=o.give.resource+'/'+o.want.resource;
     postedPairs.set(pair,(postedPairs.get(pair)??0)+1);
   }
@@ -138,6 +141,8 @@ const units=new Set(fields.map(r=>r.unit));
 const causes={};
 // 与城乡长局验收同一开局年龄分组，按户内是否还有支付手段拆分缺盐人日。只记日末实账。
 const adults=new Set(residents.filter(id=>vocabEntry(e,'life_stage',lifeStageOf(e,s,id)).adult===true));
+const salt='res_salt';
+const audit=householdAudit(e,s,c,residents,adults,focus,salt,encode);
 const saltDays={};
 for(let day=1;day<=140;day++){
   const start=performance.now();
@@ -147,6 +152,7 @@ for(let day=1;day<=140;day++){
   if(day===30){
     for(const [at,id] of rs.values())difference(at,id,null);
     console.log('BRANCH',encode({rustCount,jsCount,same:matched.length,before:matched.filter(at=>!first||at<first.at).length,first}));
+    audit.branch(first,detail);
     rs.clear();
   }
   const transfers=[],instances=[];
@@ -168,6 +174,7 @@ for(let day=1;day<=140;day++){
     for(const leg of Array.isArray(p?.legs)?p.legs:[]){
       if(!leg.account)continue;
       const a=parseAccount(e,leg.account);
+      if(day<=45)audit.flow(day,verb,a,leg.delta);
       if(a.resource!=='res_oats')continue;
       const prior=balances.get(leg.account)??0;
       const delta=Number(leg.delta);
@@ -201,6 +208,7 @@ for(let day=1;day<=140;day++){
   for(const r of tradeRecords(e,s)){
     if(r.seq<seq)continue;
     assert.equal(r.seq,seq++);
+    if(day<=45)audit.trade(r);
     for(const l of r.legs){
       const i=instances.findIndex(([,from,to,,good])=>l.giver===from&&l.resource===good&&r.parties.includes(to));
       if(i>=0)js.piece(instances.splice(i,1)[0]);
@@ -239,11 +247,14 @@ for(let day=1;day<=140;day++){
     const key=[kinds[id],adults.has(id)?'adult':'child',cash?'cash':'empty'].join('/');
     const row=saltDays[key]??={days:0,lacking:0,withStock:0};
     row.days++;
-    if(severity(g,id,'status_salt_deficit')>=0.5){
+    const lacking=severity(g,id,'status_salt_deficit')>=0.5;
+    audit.close(day,id,goods,cash,lacking);
+    if(lacking){
       row.lacking++;
-      if(goods.some(a=>a.resource==='res_salt'&&a.balance>0))row.withStock++;
+      if(goods.some(a=>a.resource===salt&&a.balance>0))row.withStock++;
     }
   }
+  if(day===45)audit.report();
   if(day===45)console.log('JS-SALT-DAYS',JSON.stringify(saltDays));
   if(day%10===0||day===68||day===69||day===71||day>=115){
     console.log(JSON.stringify({day,live:residents.filter(id=>!dead(g,id)).length,losses,causes,sold,received,harvest,delivered,stocks:stocks()}));
