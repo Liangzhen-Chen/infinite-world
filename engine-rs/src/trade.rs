@@ -660,6 +660,12 @@ impl Game {
                     if self.fail_exchange {panic!("injected after payment before removing offer");}
                     self.apply_listing(Change(Edit::Remove{key:&o.id,pause:false}));
                     self.metrics.accept+=1;
+                    #[cfg(test)]
+                    for (seller,buyer,goods,n,pay) in [(o.maker.as_str(),id,&o.give,o.qty,&o.want),(id,o.maker.as_str(),&o.want,o.want_qty,&o.give)]{
+                        if !c.items[goods].medium{
+                            self.metrics.sales.push((now,seller.into(),buyer.into(),goods.clone(),n,c.items[pay].medium));
+                        }
+                    }
                     if self.metrics.trace.is_some()||self.metrics.flow{eprintln!("EXCHANGE {}",json!([now,id,op,o.id,o.maker,o.give,o.qty,o.want,o.want_qty]));}
                     self.exchange_news(c,id,&o.maker);
                     for who in [id,o.maker.as_str()] {

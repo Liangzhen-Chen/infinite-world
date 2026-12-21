@@ -85,7 +85,7 @@ impl Actor{
             row,asleep:row.asleep,values:Reported{severity:self.anchor.as_ref().map_or(row.severity,|(_,s)|s[i]),
                 reserve:row.reserve,awake:row.awake,felt:false}
         }).collect();
-        c.growth.rates(self.body.profile,at,Some(self.settled),c.scale,|i,_,reserve,rates|{
+        c.growth.rates(self.body.profile,at,Some(self.settled),c.scale,|i,_,reserve,rates,_|{
             rows[i].values.reserve=reserve;
             if let Some((awake,asleep))=rates{rows[i].values.awake=awake;rows[i].asleep=asleep;}
         });

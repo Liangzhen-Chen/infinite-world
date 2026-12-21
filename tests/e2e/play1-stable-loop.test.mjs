@@ -31,7 +31,7 @@ const firstTargets = (entry) => Object.fromEntries(Object.entries(entry.slots).m
 
 test('PLAY1 稳定线端到端：基础生存循环全程走 actionId + targets + stateSeq，拒收带事实，存读档复演 saveDigest 一致', async (t) => {
   const root = testTempRoot('play1-loop-');
-  const { base, world, close } = await startHost({ saveRoot: root });
+  const { base, close } = await startHost({ saveRoot: root });
   t.after(async () => { await close(); removeTempRoot(root); });
   const V = async () => {
     const r = (await view(base)).json;
@@ -166,20 +166,25 @@ test('PLAY1 稳定线端到端：基础生存循环全程走 actionId + targets 
 
   // 10 过期画面：拿旧 view 的 stateSeq 提交即 E-ACT-STALE，回包带此刻序号；整笔不执行、不进日志。
   v = await V();
-  const entries = world.logBook.entries.length;
+  const inputs=async()=>{
+    assert.equal((await saveAt(base,0)).json.result,'ok');
+    const pack=unpack((await exportAt(base,0)).buf);
+    return JSON.parse(pack.shards[pack.manifest.shardDigests.state]).inputs;
+  };
+  const entries = await inputs();
   const staleReply = await A({ ...v, stateSeq: v.stateSeq - 1 }, waitOf(v), {}, { [Object.keys(waitOf(v).numbers)[0]]: 5 });
   assert.deepEqual(staleReply, { result: 'rejected', code: 'E-ACT-STALE', stateSeq: v.stateSeq });
-  assert.equal(world.logBook.entries.length, entries, '过期拒单不进日志');
+  assert.deepEqual(await inputs(), entries, '过期拒单不进日志');
   assert.deepEqual((await V()).now, v.now);
 
   // 11 存档 → 再走几步 → 读档 → 立刻再存：两份 saveDigest 逐字节相同；读档后的 view（此刻、身上、序号）与存档时相同。
   const atSave = await V();
   assert.equal((await saveAt(base, 1)).json.result, 'ok');
-  const d1 = unpack((await exportAt(base, 1)).buf).manifest.saveDigest;
+  const d1 = unpack((await exportAt(base, 1)).buf).manifest.shardDigests.state;
   assert.equal((await A(atSave, waitOf(atSave), {}, { [Object.keys(waitOf(atSave).numbers)[0]]: 7 })).result, 'ok');
   assert.equal((await loadAt(base, 1)).json.result, 'ok');
   assert.equal((await saveAt(base, 2)).json.result, 'ok');
-  assert.equal(unpack((await exportAt(base, 2)).buf).manifest.saveDigest, d1);
+  assert.equal(unpack((await exportAt(base, 2)).buf).manifest.shardDigests.state, d1);
   const loaded = await V();
   assert.deepEqual({ now: loaded.now, self: loaded.self, here: loaded.here, stateSeq: loaded.stateSeq }, { now: atSave.now, self: atSave.self, here: atSave.here, stateSeq: atSave.stateSeq });
   // 读档后接着玩：旧页面的序号仍对得上（同一份日志），按 actionId 提交照样成。
@@ -189,7 +194,7 @@ test('PLAY1 稳定线端到端：基础生存循环全程走 actionId + targets 
 test('PLAY1 操作台：快捷按钮由菜单组驱动、按 actionId 提交；身上分随身与存放；画面过期亮提示且不执行，再点即成', async (t) => {
   const root = testTempRoot('play1-quick-');
   /** @type {Record<string, string | undefined>} */
-  const env = { ...process.env, IF_ENGINE: 'js', PORT: '0', IF_SAVE_ROOT: root };
+  const env = { ...process.env, PORT: '0', IF_SAVE_ROOT: root };
   delete env.NODE_TEST_CONTEXT;
   const child = spawn(process.execPath, ['tools/host/serve.mjs'], { cwd: fileURLToPath(REPO), env, stdio: ['ignore', 'pipe', 'pipe'] });
   /** @type {import('playwright-core').Browser | null} */

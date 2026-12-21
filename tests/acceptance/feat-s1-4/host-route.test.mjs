@@ -39,7 +39,7 @@ function startHost({ cwd = REPO, saveRoot } = {}) {
   return new Promise((resolve, reject) => {
     const t0 = Date.now();
     /** @type {Record<string, string>} */
-    const env = { ...CHILD_ENV, IF_ENGINE: 'js', PORT: '0' };
+    const env = { ...CHILD_ENV, PORT: '0' };
     if (saveRoot) env.IF_SAVE_ROOT = saveRoot;
     const child = spawn(process.execPath, ['tools/host/serve.mjs'], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
     children.push(child);
@@ -130,7 +130,7 @@ test('4a. 静态路由拒绝越界：`..`、%2e%2e 编码、编码斜杠、双�
     ['双斜杠绝对路径', `${MOUNT}/client//world/ontology/state-owners.json`],
     ['编码绝对路径', `${MOUNT}/client/%2Fworld%2Fontology%2Fstate-owners.json`],
     ['反斜杠越界', `${MOUNT}/client/..%5Cworld%5Contology%5Cstate-owners.json`],
-    ['越出到 server-plugin 源码', `${MOUNT}/client/../server-plugin/index.mjs`],
+    ['越出到 engine-rs 源码', `${MOUNT}/client/../engine-rs/bridge.mjs`],
   ];
   for (const [why, path] of cases) {
     const r = await rawGet(origin, path);

@@ -6,7 +6,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { loadSlot, replay_apply } from '../../../server-plugin/index.mjs';
 import { unpack } from '../../support/wire-host.mjs';
 import { testTempRoot, removeTempRoot } from '../../accept/temp-root.mjs';
 
@@ -17,7 +16,7 @@ const RESULTS = new Set(['ok', 'rejected']);
 
 function startHost(saveRoot) {
   /** @type {Record<string, string | undefined>} */
-  const env = { ...process.env, IF_ENGINE: 'js', PORT: '0', IF_SAVE_ROOT: saveRoot };
+  const env = { ...process.env, PORT: '0', IF_SAVE_ROOT: saveRoot };
   delete env.NODE_TEST_CONTEXT; // 否则子进程按父子协议跑（见 tests/acceptance/feat-s1-4/host-route.test.mjs）。
   const child = spawn(process.execPath, ['tools/host/serve.mjs'], { cwd: REPO, env, stdio: ['ignore', 'pipe', 'pipe'] });
   return new Promise((resolve, reject) => {
@@ -84,12 +83,17 @@ test('3. 宿主连发 20 个提案不崩、每个都有回应；存档、读档�
     const exp = await fetch(routeOf(started.ready, 'save_export'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ slot: 0 }) });
     assert.equal(exp.status, 200, 'save_export 应为 200');
     const buf = Buffer.from(await exp.arrayBuffer());
-    const savedDigest = unpack(buf).manifest.saveDigest;
+    const savedDigest = unpack(buf).manifest.shardDigests.state;
     assert.equal(typeof savedDigest, 'string', '清单应带 saveDigest');
 
     // 读档复演（产品入口，同一存档根）：复演得到的 saveDigest 须与存盘时逐字节相同。
-    const replayed = replay_apply(loadSlot({ slot: 0 }, { saveRoot: root }));
-    assert.equal(replayed.saveDigest, savedDigest, '读档复演的 saveDigest 应与存盘时逐字节相同');
+    const load=await postJson(menu,{payload:'act',save:'load',saveSlot:0});
+    assert.equal(load.json.result,'ok');
+    assert.equal((await postJson(menu,{payload:'act',save:'save',saveSlot:0})).json.result,'ok');
+    const again=await fetch(routeOf(started.ready,'save_export'),{method:'POST',body:JSON.stringify({slot:0})});
+    const replayed=Buffer.from(await again.arrayBuffer());
+    assert.equal(unpack(replayed).manifest.shardDigests.state,savedDigest);
+    assert.deepEqual(replayed,buf);
   } finally {
     if (child) await stopChild(child);
     removeTempRoot(root);

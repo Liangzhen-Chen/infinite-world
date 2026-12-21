@@ -41,7 +41,7 @@ console.log('TRANSPORT invalid schema, versions, seed and both digests refused, 
 
 const routes=JSON.parse(readFileSync('../client/layout.json')).routes;
 async function visit(run){
-  const env={...process.env,PORT:'0',IF_ENGINE:'rust',IF_SAVE_ROOT:mkdtempSync(join(tmpdir(),'import-'))};
+  const env={...process.env,PORT:'0',IF_SAVE_ROOT:mkdtempSync(join(tmpdir(),'import-'))};
   const host=spawn(process.execPath,['../tools/host/serve.mjs'],{env,stdio:['ignore','pipe','inherit']});
   try{
     const [line]=await Promise.race([once(host.stdout,'data'),once(host,'exit').then(()=>{throw Error('宿主启动失败');})]);

@@ -19,7 +19,7 @@ const GRAMS = 6000;
 test('静待重塑中途现场断料：页面停止续发并提示，再点才继续', async (t) => {
   const root = testTempRoot('reshape-interrupt-web-');
   /** @type {Record<string, string | undefined>} */
-  const env = { ...process.env, IF_ENGINE: 'js', PORT: '0', IF_SAVE_ROOT: root };
+  const env = { ...process.env, PORT: '0', IF_SAVE_ROOT: root };
   delete env.NODE_TEST_CONTEXT;
   const child = spawn(process.execPath, ['tools/host/serve.mjs'], { cwd: fileURLToPath(REPO), env, stdio: ['ignore', 'pipe', 'pipe'] });
   /** @type {import('playwright-core').Browser | null} */

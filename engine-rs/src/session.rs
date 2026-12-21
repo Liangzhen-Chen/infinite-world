@@ -265,3 +265,6 @@ impl Session {
 }
 
 type Table = serde_json::Map<String, Value>;
+
+#[cfg(test)]
+mod health;

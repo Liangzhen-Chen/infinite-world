@@ -1,6 +1,6 @@
 // 提交与 CI 共用的 5 条底线：没有豁免名单、没有基线、没有跳过开关，任一命中即退出码 1。
 // 用法：node tools/guard/check.mjs
-//  1 内核边界：kernel/ 实际文件与 files.json 逐一对应且不超过 15 个；只引用内核自己的文件与 Node 内置模块
+//  1 内核边界：tools/host/transport/ 实际文件与 files.json 逐一对应且不超过 15 个；只引用内核自己的文件与 Node 内置模块
 //  2 内核循环：内核文件之间没有循环引用
 //  3 归档隔离：生产代码、世界数据、工具、核心测试与 CI 配置不引用归档仓
 //  4 中文判断：运行代码不拿写死的中文做判断（正则、比较、case、字串匹配方法的实参）
@@ -12,19 +12,19 @@ import { fileURLToPath } from 'node:url';
 import { parse } from 'acorn';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const KERNEL = 'server-plugin/kernel/';
+const KERNEL = 'tools/host/transport/';
 const KERNEL_LIST = `${KERNEL}files.json`;
 const KERNEL_MAX = 15;
-const RUNTIME_ROOTS = ['server-plugin', 'client', 'tools/host'];
-const ISOLATED_ROOTS = [...RUNTIME_ROOTS, 'world', 'tools', 'tests/kernel', 'tests/e2e', 'tests/support', '.github', '.githooks'];
-const TEXT = /\.(mjs|js|json|ts|html|css|ya?ml|sh|py|md)$|\/pre-commit$/;
+const RUNTIME_ROOTS = ['engine-rs/bridge.mjs', 'client', 'tools/host'];
+const ISOLATED_ROOTS = [...RUNTIME_ROOTS, 'world', 'tools', 'tests/kernel', 'tests/e2e', 'tests/support', 'engine-rs/src', 'engine-rs/tests', 'engine-rs/offline', '.github', '.githooks'];
+const TEXT = /\.(mjs|rs|js|json|ts|html|css|ya?ml|sh|py|md)$|\/pre-commit$/;
 const ARCHIVE = /\barchive[\\/]/;
 const HAN = /\p{Script=Han}/u;
 const COMPARE = new Set(['==', '===', '!=', '!==']);
 const MATCHERS = new Set(['includes', 'startsWith', 'endsWith', 'indexOf', 'lastIndexOf', 'match', 'matchAll', 'search', 'split', 'replace', 'replaceAll', 'test']);
 
 const read = (file) => readFileSync(join(ROOT, file), 'utf8');
-const walk = (dir) => readdirSync(join(ROOT, dir), { withFileTypes: true })
+const walk = (dir) => /\.mjs$/.test(dir) ? [dir] : readdirSync(join(ROOT, dir), { withFileTypes: true })
   .flatMap((e) => (e.isDirectory() ? walk(`${dir}/${e.name}`) : [`${dir}/${e.name}`]));
 
 /** 逐个访问语法树节点。 */

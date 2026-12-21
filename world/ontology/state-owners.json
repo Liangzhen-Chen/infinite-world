@@ -28,18 +28,18 @@
   {"ns": "origin.open","type": "boolean", "args": 0, "setFields": [], "entry": "被筛的来历模板候选是否开放：该行的出身（person.origin）是 origin 族条目，且条目 gate 为空或所指 rules.playerOrigins 开关为真（对象筛选 tf_player_origin 读它）", "shape": "boolean", "volume": "设计册 docs/世界设计/14-历史传说与玩家来历.md §4.7 :218–:220、§3.6 :98–:99"},
   {"ns": "species.playable","type": "boolean", "args": 0, "setFields": [], "entry": "被筛的物种候选是否可扮演：该物种行 classes 含 rules.chargen.playableClass 所指组件类（rules/act/catalog.mjs 读数；对象筛选 tf_playable_species 读它）", "shape": "boolean", "volume": "卷四 docs/统一底层设计/卷四-生物身体与人物.md G-2 :1085、:320、:323；设计册 docs/世界设计/14-历史传说与玩家来历.md §4.7 :217（S1-3d）"}
  ],
- "inputEdge": {"modules": ["server-plugin/input/**/*.mjs"], "process": "server", "outputSchema": "schema:input-edge-v1"},
+ "inputEdge": {"modules": [], "process": "server", "outputSchema": "schema:input-edge-v1"},
  "display": {"modules": ["extension/**/*.mjs", "!extension/host/**", "!extension/textcore/**"], "process": "client"},
- "gate": {"modules": ["server-plugin/gate/**/*.mjs"], "process": "server"},
- "outputGate": {"modules": ["server-plugin/output-gate/**/*.mjs"], "process": "server"},
- "aiGate": {"modules": ["server-plugin/ai-gate/**/*.mjs"], "process": "server"},
+ "gate": {"modules": [], "process": "server"},
+ "outputGate": {"modules": [], "process": "server"},
+ "aiGate": {"modules": [], "process": "server"},
  "host": {"modules": ["extension/host/**/*.mjs"], "process": "client"},
- "textcore": {"modules": ["server-plugin/textcore/**/*.mjs"], "process": "server"},
+ "textcore": {"modules": [], "process": "server"},
  "clientTextcore": {"modules": ["extension/textcore/**/*.mjs"], "process": "client"},
- "kernel": {"modules": ["server-plugin/kernel/**/*.mjs"], "process": "server", "filesList": "server-plugin/kernel/files.json",
+ "kernel": {"modules": ["tools/host/transport/*.mjs"], "process": "server", "filesList": "tools/host/transport/files.json",
   "emits": ["verb_due_elapsed", "verb_entity_revived", "verb_entity_terminated", "verb_holding_changed", "verb_domicile_changed"]},
- "assembly": {"files": ["server-plugin/index.mjs"], "process": "server", "calls": ["createRouterCaps", "createDigestCap", "createWallTimer", "mountKernel", "registerSystems", "mountOutput", "mountAi", "mountMenuEntry", "mountSaveRoutes", "mountNarration", "mountInput", "mountClient"]},
- "retired": ["server-plugin/legacy/**", "server-plugin/compat/**", "server-plugin/migrations/**"],
+ "assembly": {"files": ["engine-rs/bridge.mjs", "tools/host/serve.mjs"], "process": "server", "calls": ["initRust", "createRouterCaps", "mountClient"]},
+ "retired": [],
  "kernelApi": {"exports": [
   {"export": "kernel/dimensions.mjs#dim", "callers": ["rules"], "acceptsState": true},
   {"export": "kernel/dimensions.mjs#templateOf", "callerFiles": ["rules/act/catalog.mjs"], "acceptsState": true},
@@ -326,10 +326,10 @@
   {"export": "rules/act/resolve.mjs#resolveIntent", "callerFiles": ["rules/load/mount.mjs"]}
  ]},
  "importMatrix": {
-  "codeExtensions": [".mjs", ".js", ".cjs", ".ts", ".mts", ".cts"],
+  "codeExtensions": [".rs", ".mjs", ".js", ".cjs", ".ts", ".mts", ".cts"],
   "processes": {
-   "server": {"root": "server-plugin/", "remainderGroup": "rules"},
-   "client": {"root": "extension/"}
+   "server": {"root": "engine-rs/", "remainderGroup": "rules"},
+   "client": {"root": "client/"}
   },
   "offline": {"modules": ["tools/**", "tests/**"]},
   "defaultCode": "E-VIEW-INPUT-IMPORT",
@@ -340,29 +340,11 @@
   "dataLoaders": [],
   "cols": {"textcore": {"code": "E-TEXTCORE-IMPORT"}},
   "rows": {
-   "kernel": {"code": "E-KERNEL-UPWARD-IMPORT", "groups": ["kernel"],
-    "builtins": {
-     "node:fs": ["server-plugin/kernel/load/*", "server-plugin/kernel/save.mjs", "server-plugin/kernel/errors.mjs"],
-     "node:path": ["server-plugin/kernel/load/*", "server-plugin/kernel/save.mjs", "server-plugin/kernel/errors.mjs"],
-     "node:url": ["server-plugin/kernel/load/*", "server-plugin/kernel/save.mjs", "server-plugin/kernel/errors.mjs"]
-    },
-    "packages": {"ajv": ["server-plugin/kernel/validate/narrow.mjs"]}},
+   "kernel": {"code": "E-KERNEL-UPWARD-IMPORT", "groups": ["kernel"]},
    "rules": {"groups": ["kernel", "rules"]},
-   "textcore": {"groups": ["kernel", "textcore"],
-    "builtins": {
-     "node:fs": ["server-plugin/textcore/labels.mjs"],
-     "node:path": ["server-plugin/textcore/labels.mjs"],
-     "node:crypto": ["server-plugin/textcore/digest.mjs"]
-    }},
-   "inputEdge": {"groups": ["kernel", "rules", "textcore", "inputEdge", "aiGate"]},
-   "gate": {"groups": ["kernel", "textcore", "gate"],
-    "builtins": {"node:fs": ["server-plugin/gate/load-blocklist.mjs"], "node:path": ["server-plugin/gate/load-blocklist.mjs"]}},
-   "outputGate": {"groups": ["kernel", "rules", "textcore", "gate", "outputGate"],
-    "builtins": {"node:fs": ["server-plugin/output-gate/display-load.mjs"]}},
-   "aiGate": {"groups": ["kernel", "rules", "textcore", "gate", "aiGate"],
-    "builtins": {"node:fs": ["server-plugin/ai-gate/recorder.mjs"]}},
-   "assembly": {"groups": ["kernel", "rules", "textcore", "inputEdge", "outputGate", "aiGate"],
-    "builtins": {"node:fs": ["server-plugin/index.mjs"], "node:url": ["server-plugin/index.mjs"]}},
+   "assembly": {"groups": ["kernel", "rules"],
+    "builtins": {"node:fs": ["engine-rs/bridge.mjs", "tools/host/serve.mjs"], "node:url": ["engine-rs/bridge.mjs", "tools/host/serve.mjs"],
+     "node:child_process": ["engine-rs/bridge.mjs"], "node:http": ["tools/host/serve.mjs"]}},
    "host": {"groups": ["host", "display", "clientTextcore"],
     "external": {"../../../extensions.js": ["extension/host/bootstrap.mjs"]}},
    "display": {"groups": ["display", "clientTextcore"]},

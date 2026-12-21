@@ -8,7 +8,7 @@ import {join} from 'node:path';
 
 const {county:c,opening:[opening]}=JSON.parse(readFileSync(new URL('../target/day0/state.json',import.meta.url)));
 const effect=a=>c.effects[c.actions[a.act].effects.success[0].family].outputs[0];
-const env={...process.env,PORT:'0',IF_ENGINE:'rust',IF_SAVE_ROOT:mkdtempSync(join(tmpdir(),'trade-'))};
+const env={...process.env,PORT:'0',IF_SAVE_ROOT:mkdtempSync(join(tmpdir(),'trade-'))};
 const host=spawn(process.execPath,['../tools/host/serve.mjs'],{env,stdio:['ignore','pipe','inherit']});
 try{
   const [line]=await Promise.race([once(host.stdout,'data'),once(host,'exit').then(()=>{throw Error('网页宿主未启动');})]);

@@ -1,3 +1,4 @@
+#![recursion_limit="256"]
 #![forbid(unsafe_code)]
 
 pub mod day0;
@@ -35,3 +36,6 @@ mod phases;
 
 #[cfg(test)]
 mod cash_sale;
+
+#[cfg(test)]
+mod samples;

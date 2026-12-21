@@ -3,11 +3,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { mountClient } from '../../server-plugin/rules/transport/client-route.mjs';
-import { init } from '../../server-plugin/index.mjs';
-import { holdingsOf } from '../../server-plugin/rules/social/holdings.mjs';
+import { mountClient } from '../../tools/host/transport/client-route.mjs';
+import { initRust } from '../../engine-rs/bridge.mjs';
+import { startHost, view, menu } from '../support/wire-host.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
-import { accountsOf } from '../support/ledger-num.mjs';
 
 const REPO = new URL('../../', import.meta.url);
 const json = (/** @type {string} */ rel) => JSON.parse(readFileSync(new URL(rel, REPO), 'utf8'));
@@ -78,12 +77,13 @@ test('mountClient：穿越、编码绕过、反斜杠、绝对路径、白名单
 
 test('真实 init 装配的读能力：请求路径中段是文件（Linux 上读盘 ENOTDIR）回 notFound，宿主不崩，之后 view 仍 ok', async () => {
   const root = testTempRoot('s14-enotdir-');
+  let live;
   try {
     /** @type {Array<{path: RegExp, fn: Function}>} */
     const gets = [];
     /** @type {Map<string, Function>} */
     const posts = new Map();
-    await init({ get: (/** @type {RegExp} */ path, /** @type {Function} */ fn) => { gets.push({ path, fn }); }, post: (/** @type {string} */ path, /** @type {Function} */ fn) => { posts.set(path, fn); } }, { saveRoot: root });
+    live=await initRust({ get: (/** @type {RegExp} */ path, /** @type {Function} */ fn) => { gets.push({ path, fn }); }, post: (/** @type {string} */ path, /** @type {Function} */ fn) => { posts.set(path, fn); } }, root, ROUTE);
     /** @param {string} url */
     const get = (url) => {
       const out = { status: 200, body: /** @type {unknown} */ (null) };
@@ -105,6 +105,7 @@ test('真实 init 装配的读能力：请求路径中段是文件（Linux 上�
     });
     assert.equal(/** @type {any} */ (viewed).result, 'ok');
   } finally {
+    live?.close();
     removeTempRoot(root);
   }
 });
@@ -112,22 +113,25 @@ test('真实 init 装配的读能力：请求路径中段是文件（Linux 上�
 test('menuOf 的 self：无化身为 null；有化身时账户与持有取自公共读入口，template 只给持有的物品', async () => {
   const root = testTempRoot('s14-self-');
   try {
-    const w = await init({ post() {}, get() {} }, { saveRoot: root });
-    assert.equal(w.menu(null).self, null);
-    const opening = w.menu(null).affordances[0];
-    const slots = Object.fromEntries(Object.keys(opening.slots).map((k) => [k, 0]));
-    assert.equal(w.act({ act: opening.act, slots, numbers: {} }).ok, true);
-    const self = w.menu(null).self;
-    assert.ok(self !== null && typeof self.subject === 'string');
-    const want = accountsOf(w.engine, w.state, self.subject).map((a) => ({ resource: a.resource, purpose: a.purpose, balance: String(a.balance) }));
-    assert.deepEqual(self.accounts.map((/** @type {any} */ a) => ({ ...a })), want);
-    assert.ok(want.length > 0, 'endowment should open at least one account');
-    const edges = holdingsOf(w.engine, w.state, self.subject).map((e) => ({ kind: e.kind, subject: e.subject, template: w.state.created[e.subject]?.kind === 'item' ? w.state.created[e.subject].template : null }));
-    assert.deepEqual(self.holdings.map((/** @type {any} */ h) => ({ ...h })), edges);
-    for (const a of self.accounts) assert.deepEqual(Object.keys(a).sort(), ['balance', 'purpose', 'resource']);
-  } finally {
-    removeTempRoot(root);
-  }
+    const live = await startHost({saveRoot:root});
+    try {
+      const before = (await view(live.base)).json;
+      assert.equal(before.self, null);
+      const opening = before.menu[0];
+      const slots = Object.fromEntries(Object.keys(opening.slots).map(k=>[k,0]));
+      assert.equal((await menu(live.base,{payload:'act',act:opening.act,slots,numbers:{}})).json.result,'ok');
+      const self = (await view(live.base)).json.self;
+      assert.ok(self !== null && typeof self.subject === 'string');
+      const data=json('engine-rs/target/day0/state.json').county;
+      const choice=data.templates[opening.slots.species[0]][opening.slots.origin[0]];
+      const want=choice.lots.filter(a=>a.owner===self.subject).map(a=>({resource:a.resource,purpose:a.purpose,balance:a.qty}));
+      const byAccount=(a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b));
+      assert.deepEqual(self.accounts.map(({resource,purpose,balance})=>({resource,purpose,balance})).sort(byAccount),want.sort(byAccount));
+      assert.ok(want.length>0);
+      assert.deepEqual(self.holdings,choice.body.holdings);
+      for(const a of self.accounts)assert.deepEqual(Object.keys(a).sort(),['balance','purpose','resource']);
+    } finally { await live.close(); }
+  } finally { removeTempRoot(root); }
 });
 
 test('labels 覆盖：layout.json 用到的 ui_token 代号与 ui_token 族全部条目在 labels.zh 都有，且两者一致', () => {

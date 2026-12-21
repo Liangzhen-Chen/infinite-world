@@ -24,7 +24,7 @@ const chainLength = (/** @type {string} */ id) => { let n = 0; for (let at = id;
 
 /** 起宿主子进程，等 ready 行（10 秒内）。 @param {string} saveRoot */
 async function startServe(saveRoot) {
-  const child = spawn(process.execPath, [SERVE], { env: { ...process.env, IF_ENGINE: 'js', PORT: '0', IF_SAVE_ROOT: saveRoot }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [SERVE], { env: { ...process.env, PORT: '0', IF_SAVE_ROOT: saveRoot }, stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '';
   let err = '';
   child.stderr.on('data', (c) => { err += String(c); });

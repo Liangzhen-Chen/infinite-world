@@ -1,4 +1,4 @@
-//! 退修的真实世界回归。接单样本由冻结 JS workStep 从开局候选中选出。
+//! 退修的真实世界回归。从真实开局选取同住居民和可执行订单。
 use super::*;
 use crate::{game::Action,data::Direction,view::Selection};
 use std::path::Path;
@@ -10,7 +10,7 @@ fn session()->Session {
     Session::open(day,std::env::temp_dir().join(format!("county-review-{}",std::process::id()))).unwrap()
 }
 fn order()->Value {
-    serde_json::from_slice(&fs::read("target/day0/order.json").expect("run offline/order.mjs")).unwrap()
+    crate::samples::order()
 }
 fn start(s:&mut Session,ids:&[&str]){
     s.configure(&json!({"seats":ids})).unwrap();

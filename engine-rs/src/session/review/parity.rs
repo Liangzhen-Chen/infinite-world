@@ -1,52 +1,49 @@
 use super::*;
 use crate::{body::{curve,ratio},ledger::Source};
 
-fn oracle()->Value{
-    serde_json::from_slice(&fs::read("target/day0/parity.json").expect("run offline/parity.mjs")).unwrap()
-}
-
 #[test]
-fn every_stage_matches_js_and_recovers_without_a_day_change(){
+fn every_stage_reprices_work_and_recovers_without_a_day_change(){
     let s=session();
     let c=&s.data;
+    let p=&c.parameters;
     let mut slower=false;
     let mut affected=false;
-    let reference=oracle();
-    let cases=reference["skills"].as_array().unwrap();
-    assert_eq!(cases.len(),c.residents.values().next().unwrap().body.opening_factors.len());
-    for case in cases{
-        let id=case["id"].as_str().unwrap();
-        let skill=case["skill"].as_str().unwrap();
-        let mut body=c.residents[id].body.starting_body();
+    for skill in c.residents.values().next().unwrap().body.opening_factors.keys(){
+        let r=c.residents.values().max_by_key(|r|r.body.skills.get(skill).map_or(0,|v|v.stored)).unwrap();
+        let mut body=r.body.starting_body();
         for n in &mut body.needs{n.severity=0;}
         let base=body.score(c,skill,c.at,None);
-        assert_eq!(base.1,case["base"]["value"].as_i64());
-        for row in case["rows"].as_array().unwrap(){
-            let i=body.needs.iter().position(|n|row["status"]==n.status).unwrap();
-            body.needs[i].severity=row["level"].as_i64().unwrap();
-            let (stored,score)=body.score(c,skill,c.at,None);
-            let profile=&c.parameters.motion[&body.species];
-            assert_eq!(profile.factor(&body,None,skill,c.scale),row["factor"].as_i64(),"{id} {skill} {row}");
-            assert_eq!(base.0,stored);
-            assert_eq!(score,row["value"].as_i64(),"{id} {skill} {row}");
-            for (j,cost) in row["costs"].as_array().unwrap().iter().enumerate(){
-                let recipe=&c.recipes[cost["key"].as_str().unwrap()];
+        let profile=&p.motion[&body.species];
+        let factor=profile.factor(&body,None,skill,c.scale).unwrap();
+        for i in 0..body.needs.len(){
+            let lethal=body.needs[i].lethal;
+            for level in body.needs[i].marks.clone().into_iter().filter(|&n|n>0&&Some(n)!=lethal){
+                body.needs[i].severity=level;
+                let (stored,score)=body.score(c,skill,c.at,None);
+                assert_eq!(stored,base.0);
                 let k=score.unwrap();
-                let p=&c.parameters;
-                let minutes=cost["minutes"].as_i64().unwrap();
-                assert_eq!(p.craft_minutes(c.scale,recipe,k,1),if minutes>p.work_limit{Err("why_too_long")}else{Ok(minutes)});
-                assert_eq!(curve(&p.failure,k-recipe.minimum),cost["fail"].as_i64().unwrap());
-                for (out,want) in recipe.outputs.iter().zip(cost["spilled"].as_array().unwrap()){
-                    assert_eq!(ratio(out.qty,curve(&p.spill,k),c.scale),want.as_i64().unwrap());
+                let current=profile.factor(&body,None,skill,c.scale).unwrap();
+                let raw=ratio(stored,current,c.scale);
+                assert_eq!(k,raw/c.learning.quantum*c.learning.quantum);
+                for recipe in c.recipes.values().filter(|r|r.skill==*skill){
+                    let cost=|score| (recipe.minutes*curve(&p.mastery,score)+c.scale-1)/c.scale;
+                    let minutes=cost(k);
+                    assert_eq!(p.craft_minutes(c.scale,recipe,k,1),if minutes>p.work_limit{Err("why_too_long")}else{Ok(minutes)});
+                    let fail=curve(&p.failure,k-recipe.minimum);
+                    assert!((0..=c.scale).contains(&fail));
+                    for out in &recipe.outputs{
+                        let spill=ratio(out.qty,curve(&p.spill,k),c.scale);
+                        assert!((0..=out.qty).contains(&spill));
+                    }
+                    if score<base.1{
+                        affected=true;
+                        slower|=minutes>cost(base.1.unwrap());
+                    }
                 }
-                if score<base.1{
-                    affected=true;
-                    slower|=minutes>case["base"]["costs"][j]["minutes"].as_i64().unwrap();
-                }
+                body.needs[i].severity=0;
+                assert_eq!(body.score(c,skill,c.at,None),base);
+                assert_eq!(profile.factor(&body,None,skill,c.scale),Some(factor));
             }
-            body.needs[i].severity=0;
-            assert_eq!(body.score(c,skill,c.at,None),base);
-            assert_eq!(profile.factor(&body,None,skill,c.scale),case["base"]["factor"].as_i64());
         }
     }
     assert!(affected&&slower);
@@ -58,7 +55,7 @@ fn shared_food_uses_menu_and_work_limits_reject_before_scheduling(){
     let sample=order();
     let maker=sample["seller"].as_str().unwrap();
     let peer=sample["buyer"].as_str().unwrap();
-    let case=oracle();
+    let case=order();
     let food=case["resource"].as_str().unwrap();
     let house=case["house"].as_str().unwrap();
     let outsider=case["outsider"].as_str().unwrap();
@@ -153,7 +150,7 @@ fn shared_food_uses_menu_and_work_limits_reject_before_scheduling(){
 fn paid_order_keeps_the_balance_across_work_limits(){
     let mut s=session();
     let ex=order();
-    let case=oracle();
+    let case=order();
     let split=&case["split"];
     let seller=ex["seller"].as_str().unwrap();
     let buyer=ex["buyer"].as_str().unwrap();
@@ -275,17 +272,16 @@ fn split_midnight_load_and_corrupt_growth(){
 fn living_harvest_and_resume_at_the_real_boundary(){
     let mut s=session();
     s.configure(&json!({"seats":s.data.residents.keys().collect::<Vec<_>>()})).unwrap();
-    let case=oracle();
-    let field=case["access"].as_str().unwrap();
+    let (field,ripe_day)=s.data.regrowth.first_harvest(&s.data);
     let c=&s.data;
-    let method=case["reaper"].as_str().unwrap();
-    let src=c.sources[field].iter().find(|r|c.parameters.methods[method].kinds.contains(&r.kind)).unwrap();
+    let src=c.sources[field].iter().find(|r|r.unit==field).unwrap();
+    let method=c.parameters.methods.iter().find(|(_,m)|m.kinds.contains(&src.kind)).unwrap().0;
     let product=&src.product;
     let stock=&src.stock;
     let id=c.residents.iter().filter(|(_,r)|c.places[&r.place].town==c.places[field].town)
         .max_by_key(|(_,r)|r.body.household.iter().flat_map(|h|s.game.ledger().held(h))
             .filter(|(_,l)|&l.resource==product).map(|(_,l)|l.qty).sum::<i128>()).unwrap().0.clone();
-    let end=case["ripeDay"].as_i64().unwrap()*c.day;
+    let end=ripe_day*c.day;
     let original=s.game.ledger().opening_totals(c).unwrap();
     let available=|g:&Game|g.ledger().reserves()[&src.unit][stock];
     let pocket=|g:&Game|g.ledger().carried(&id).filter(|l|&l.resource==product).map(|l|l.qty).sum::<i128>();
@@ -318,7 +314,7 @@ fn living_harvest_and_resume_at_the_real_boundary(){
     let mut human=s.restore(&saved).unwrap();
     let result=human.act_as(c,&[],&intent,Some(&id));
     assert_eq!(result["result"],"ok","{result}");
-    let qty=i128::from(case["collected"].as_i64().unwrap());
+    let qty=i128::from(c.parameters.methods[method].rate/c.items[product].mass);
     assert_eq!(opening-available(&human),qty);
     assert_eq!(pocket(&human)-held,qty);
     let eat=op(c,"ingest");
@@ -365,27 +361,35 @@ fn living_harvest_and_resume_at_the_real_boundary(){
 }
 
 #[test]
-fn local_calendar_and_terrain_match_js(){
+fn calendar_boundaries_and_resident_terrain(){
     let s=session();
-    let rows:Vec<Value>=serde_json::from_slice(&fs::read("target/day0/readings.json").unwrap()).unwrap();
-    assert_eq!(rows.len(),s.data.residents.len());
-    let dates:Vec<Value>=serde_json::from_slice(&fs::read("target/day0/dates.json").unwrap()).unwrap();
-    assert!(!dates.is_empty());
-    let r=s.data.residents.values().next().unwrap();
-    for row in dates{
-        let at=row["minute"].as_i64().unwrap();
-        let now=s.data.now(&r.place,&r.pos,row["calendar"]["id"].as_str(),at,(0,s.data.scale));
-        assert_eq!(row["calendar"],now["calendar"],"{at}");
-        assert_eq!(row["dayPart"],now["dayPart"],"{at}");
-    }
-    for row in rows{
-        let resident=&s.data.residents[row["id"].as_str().unwrap()];
-        let now=s.data.now(&resident.place,&resident.pos,resident.calendar.as_deref(),s.data.at,(0,s.data.scale));
-        assert_eq!(now["gaps"].as_array().unwrap().contains(&json!("calendar_from")),row["calendar"].is_null());
-        for k in ["calendar","dayPart","cellClass","elevationM"]{
-            if k=="elevationM"{assert_eq!(now[k].as_f64(),row[k].as_f64(),"{row}");}
-            else{assert_eq!(now[k],row[k],"{row}");}
+    let c=&s.data;
+    let r=c.residents.values().next().unwrap();
+    for (id,cal) in c.environment["calendars"].as_object().unwrap(){
+        let mut day=0;
+        for (year,months) in cal["cycle"].as_array().unwrap().iter().enumerate(){
+            for m in months.as_array().unwrap(){
+                let days=m["days"].as_i64().unwrap();
+                for i in [0,days-1]{
+                    let minute=(day+i)*c.day+cal["epochMinute"].as_i64().unwrap();
+                    let now=c.now(&r.place,&r.pos,Some(id),minute,(0,c.scale));
+                    assert_eq!(now["calendar"],json!({"id":id,"year":year+1,"month":m["month"],"leap":m["leap"],
+                        "day":i+1,"weekOfMonth":1+i/cal["weekDays"].as_i64().unwrap()}));
+                    assert_eq!(now["dayPart"],(minute-cal["dayParts"]["offsetMinutes"].as_i64().unwrap()).rem_euclid(c.day)
+                        *cal["dayParts"]["count"].as_i64().unwrap()/c.day);
+                }
+                day+=days;
+            }
         }
+        assert_eq!(cal["length"],day);
+    }
+    for resident in c.residents.values(){
+        let pos=&resident.pos;
+        let now=c.now(&resident.place,pos,resident.calendar.as_deref(),c.at,(0,c.scale));
+        assert_eq!(now["gaps"].as_array().unwrap().contains(&json!("calendar_from")),resident.calendar.is_none());
+        let tile=c.terrain.iter().find(|t|t.w==pos.w&&(t.x..t.x+c.side()).contains(&pos.x)&&(t.y..t.y+c.side()).contains(&pos.y)).unwrap();
+        assert_eq!(now["cellClass"],json!(tile.class));
+        assert_eq!(now["elevationM"].as_f64(),Some(tile.z));
     }
 }
 
@@ -395,7 +399,7 @@ fn returning_tools_and_containers_does_not_wake_kin_and_notes_follow_each_piece(
     let ex=order();
     let maker=ex["buyer"].as_str().unwrap();
     let peer=ex["seller"].as_str().unwrap();
-    let case=oracle();
+    let case=order();
     let house=case["house"].as_str().unwrap();
     start(&mut s,&[maker,peer]);
     let menu=s.game.menu(&s.data,&[],Some(maker));

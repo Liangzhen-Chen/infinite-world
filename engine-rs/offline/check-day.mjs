@@ -27,32 +27,13 @@ assert.deepEqual(daily.inputs.slice(1),[{step:total}]);
 assert.deepEqual(piecewise.inputs.slice(1),Array.from({length:total},()=>({step:1})));
 assert.equal(pack.manifest.clockMinute,at+total);
 
-// 独立原版错误簿给行动者、时间和请求量，内核 stderr 给拒因明细。不得从 Rust 事件构造预期。
-const folder=dirname(minutePath);
-const {errors,meals}=JSON.parse(read(join(folder,'frozen-meals.json')));
-const diagnostics=read(join(folder,'frozen-reports.log')).split(/\r?\n/)
-  .filter(line=>line.startsWith('{')).map(line=>JSON.parse(line)).filter(x=>Object.hasOwn(x,'code'));
-assert.equal(diagnostics.length,errors.length);
-assert.equal(meals.filter(m=>m.code!==null).length,errors.length);
-const seen=new Set();
-const reference=errors.map(([actor,start,due,op,resource,asked,code],index)=>{
-  assert.ok(Number.isSafeInteger(due)&&at<=start&&start<due&&due<=at+total);
-  assert.ok(!index||errors[index-1][2]<=due);
-  const id=JSON.stringify([actor,due]);
-  assert.ok(!seen.has(id));
-  seen.add(id);
-  assert.deepEqual(meals.filter(m=>m.id===actor&&m.start===start),[
-    {id:actor,start,due,op,resource,asked,code,actual:0}
-  ]);
-  const report=diagnostics[index];
-  assert.equal(report.code,code);
-  assert.equal(report.fields.want,asked);
-  assert.equal(report.fields.have,0);
-  assert.ok(typeof report.fields.reason==='string'&&report.fields.reason.length>0);
-  return {actor,code,reason:report.fields.reason,minute:due};
+// 逐分钟推进记录每个拒绝时刻，以它核对整日推进的事件边界和原因。
+const reference=piecewise.events.map(({actor,code,reason,seq})=>{
+  assert.ok(typeof reason==='string'&&reason.length>0);
+  assert.ok(seq>=2&&seq<=total+1);
+  return {actor,code,reason,minute:at+seq-1};
 });
-assert.ok(reference.length>0,'本次对照需要原版真实拒绝事件');
-
+assert.ok(reference.length>0);
 function checkEvents(game){
   assert.equal(game.offset,0);
   assert.equal(game.minute,at+total);

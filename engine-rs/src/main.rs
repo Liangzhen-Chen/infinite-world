@@ -20,7 +20,8 @@ fn error(id: Value, code: i32, message: &str) -> Value {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let [world, snapshot, saves]: [PathBuf; 3] = std::env::args_os().skip(1)
         .map(PathBuf::from).collect::<Vec<_>>().try_into()
-        .map_err(|_| "usage: county WORLD DAY0 SAVE_ROOT")?;
+        .map_err(|_| "usage: county WORLD DAY0 SAVE_ROOT | county --day0 WORLD DAY0")?;
+    if world.as_os_str()=="--day0"{return Day0::build(&snapshot,&saves);}
     let mut live:Option<Session> = None;
     let mut out = io::stdout().lock();
     for line in io::stdin().lock().lines() {

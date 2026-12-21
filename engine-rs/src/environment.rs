@@ -3,17 +3,25 @@ use serde_json::{json, Value};
 
 
 fn number(v: &Value) -> i64 { v.as_i64().expect("integer rule") }
-fn fixed(v: &Value, scale: i64) -> i64 {
-    let text = v.to_string();
-    let (whole, frac) = text.trim_start_matches('-').split_once('.').unwrap_or((text.trim_start_matches('-'), ""));
-    let mut n = whole.parse::<i64>().unwrap() * scale;
-    let mut digit = scale;
-    for b in frac.bytes() {
-        digit /= 10;
-        n += (b - b'0') as i64 * digit;
-    }
-    if text.starts_with('-') { -n } else { n }
+pub(crate) fn fixed(v: &Value, scale: i64) -> i64 {
+    let raw=v.to_string();
+    let (mantissa,exponent)=raw.split_once(['e','E']).map_or((raw.as_str(),0),|(m,e)|(m,e.parse::<i32>().unwrap()));
+    let (whole,frac)=mantissa.trim_start_matches('-').split_once('.').unwrap_or((mantissa.trim_start_matches('-'),""));
+    let n=format!("{whole}{frac}").parse::<i128>().expect("numeric world data")*scale as i128;
+    let places=frac.len() as i32-exponent;
+    let magnitude=if places<0{n*10i128.pow((-places) as u32)}else{n/10i128.pow(places as u32)};
+    i64::try_from(if raw.starts_with('-'){-magnitude}else{magnitude}).unwrap()
 }
+pub(crate) fn quantile(dist:&Value,u:u128,range:u128,scale:i64)->Option<i64>{
+    let q = &dist["normalQuantile"];
+    let values = q["values"].as_array()?;
+    let pos = u * (values.len()-1) as u128;
+    let i = (pos / range) as usize;
+    let a = number(&values[i]);
+    let z = a + ((number(&values[i+1])-a) as i128 * (pos % range) as i128 / range as i128) as i64;
+    Some(ratio(z,scale,number(&q["scale"])))
+}
+
 fn inside(row: &Value, phase: (i128,i128)) -> bool {
     let below = |k: &str| (phase.0 * number(&row[k]["den"]) as i128) < phase.1 * number(&row[k]["num"]) as i128;
     !below("phaseFrom") && below("phaseTo")
@@ -96,13 +104,7 @@ impl County {
         let qty = |dist: &Value, key: &str| -> Option<f64> {
             if dist.is_null() {return None;}
             let (u,range) = self.draw("weather",cell,day*self.day,key);
-            let q = &e["dist"]["normalQuantile"];
-            let values = q["values"].as_array()?;
-            let pos = u * (values.len()-1) as u128;
-            let i = (pos / range) as usize;
-            let a = number(&values[i]);
-            let z = a + ((number(&values[i+1])-a) as i128 * (pos % range) as i128 / range as i128) as i64;
-            let z = ratio(z,self.scale,number(&q["scale"]));
+            let z = quantile(&e["dist"],u,range,self.scale)?;
             let x = fixed(&dist["mu"],self.scale) + ratio(fixed(&dist["sigma"],self.scale),z,self.scale);
             let table = &e["dist"]["expTable"];
             let whole = &table["expInt"]["values"][(x.div_euclid(self.scale)-number(&table["expInt"]["kMin"])) as usize];

@@ -15,7 +15,7 @@ struct Rule{
 #[derive(Deserialize)]
 pub struct Learning{
     minutes:i64,practice:Vec<[i64;2]>,rust:Vec<[i64;2]>,rate:i64,gap:Option<Vec<[i64;2]>>,
-    bounds:[i64;2],quantum:i64,skills:Table<Rule>,
+    bounds:[i64;2],pub(crate) quantum:i64,skills:Table<Rule>,
     pub bands:Vec<(i64,String)>,
 }
 impl Learning{

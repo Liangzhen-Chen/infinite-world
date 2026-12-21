@@ -3,7 +3,7 @@
 // 候选与数量一律取自 view 回复，不写死动作代号、物品或地点。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { startHost, view, menu, saveAt } from '../support/wire-host.mjs';
+import { startHost, view, menu, saveAt, stateAt } from '../support/wire-host.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 
 /** 起宿主并选好来历（各槽第一个候选），返回发请求的小工具。 @param {string} name */
@@ -97,7 +97,7 @@ test('拒收事实：放下比手里多一件即 why_not_enough，现有与要�
     const acc = v.self.carried.find((/** @type {any} */ a) => v.self.carried.filter((/** @type {any} */ b) => b.resource === a.resource).length === 1);
     const r = await h.send({ actionId: put.actionId, stateSeq: v.stateSeq, targets: { [slot]: acc.resource }, numbers: { [qty]: Number(acc.balance) + 1 } });
     assert.deepEqual(r, { result: 'rejected', code: 'E-ACT-PRECONDITION', facts: { reason: 'why_not_enough', have: Number(acc.balance), want: Number(acc.balance) + 1 }, stateSeq: v.stateSeq + 1 });
-    const rejected = h.world.logBook.entries.filter((/** @type {any} */ e) => e.seq === r.stateSeq && e.ok === false);
+    const rejected = (await stateAt(h.base)).events.filter((/** @type {any} */ e) => e.seq === r.stateSeq && e.ok === false);
     assert.equal(rejected.length, 1);
     assert.deepEqual(Object.keys(rejected[0]).sort(), ['code', 'kind', 'ok', 'seq'], '日志里被拒的那条只记码，不记事实');
     assert.equal((await saveAt(h.base, 1)).json.result, 'ok');

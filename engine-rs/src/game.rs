@@ -516,6 +516,8 @@ impl Game {
         let item=&c.items[resource];
         a.project_body(c,self.minute,false,true);
         a.body.consume(self.minute,n,&item.supply[&a.body.species],item,&c.parameters.emptying);
+        #[cfg(test)]
+        self.metrics.eaten.push((self.minute,id.into(),resource.into(),n));
     }
     pub(crate) fn record_practice(&mut self,id:&str,name:String,record:crate::practice::Record){
         let maker=self.actors.get_mut(id).unwrap();
