@@ -19,8 +19,8 @@ jobs:
         shell: bash
     env:
       RUST_BACKTRACE: '1'
-      COUNTY_AUDIT_STATE: ${{ runner.temp }}/minute-state.json
-      COUNTY_PROTOCOL_TEMP: ${{ runner.temp }}/protocol
+      COUNTY_AUDIT_STATE: ${{ github.workspace }}/engine-rs/target/minute-state.json
+      COUNTY_PROTOCOL_TEMP: ${{ github.workspace }}/engine-rs/target/protocol
     steps:
       - uses: actions/checkout@v4
         with:
