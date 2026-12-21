@@ -84,18 +84,22 @@ impl World<'_>{
         let mut cells=BTreeSet::new();
         let mut footprints=BTreeMap::new();
         let mut bounds=BTreeSet::new();
+        // 聚落席位由相应组织管辖，其余地点沿 originSite 追溯。行政父级
+        // 仅用于寻找所属的镇，不能据此向下授予地点的经营权。
+        let governor=|name:&str|{
+            let mut site=Some(name);
+            let mut seen=BTreeSet::new();
+            while let Some(s)=site{
+                assert!(seen.insert(s),"origin site cycle");
+                if let Some((seat,_))=orgs.get_key_value(s){return Some(seat.as_str());}
+                site=p[s]["originSite"].as_str();
+            }
+            None
+        };
+        let restricted=list(self.get("polity","restrictedTenures")).contains(&self.get("polity","rolesKinds")["governs"]);
         for (id,r) in obj(p){
             let chain=self.chain(id);
-            let town=chain.iter().find_map(|&name|{
-                let mut site=Some(name);
-                let mut seen=BTreeSet::new();
-                while let Some(s)=site{
-                    assert!(seen.insert(s),"origin site cycle");
-                    if orgs.contains_key(s){return Some(s);}
-                    site=p[s]["originSite"].as_str();
-                }
-                None
-            });
+            let town=chain.iter().find_map(|&name|governor(name));
             let Some(town)=town.filter(|s|homes.contains_key(*s)) else{continue};
             let cell=chain.iter().copied().find(|&v|p[v]["seasonScheme"].is_string()).expect("missing climate");
             let local=&p[cell];
@@ -123,7 +127,8 @@ impl World<'_>{
                     ratio(int(&p[unit][key]),self.si(unit_from),self.si(&pair.unit))
                 });
                 if let Some(plot)=self.growth_plot(kind,stock,&p[unit],&local["seasonScheme"],catalog,amount){plots[unit]=plot;}
-                products.push(json!({"unit":unit,"kind":kind,"owners":[],"facility":access.is_some(),"stock":stock,
+                let owners:Vec<_>=governor(unit).filter(|_|restricted).map(|s|&orgs[s]).into_iter().collect();
+                products.push(json!({"unit":unit,"kind":kind,"owners":owners,"facility":access.is_some(),"stock":stock,
                     "product":pair.product,"vessel":vessel,"qty":(amount*pair.count).to_string()}));
             }
             products.sort_by(|a,b|text(&a["stock"]).cmp(text(&b["stock"])));

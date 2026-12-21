@@ -43,7 +43,7 @@
   {
    "key": "restrictedTenures",
    "value": ["hk_controls", "hk_fief", "hk_leases", "hk_operates"],
-   "file": "server-plugin/rules/economy/obligations.mjs",
+   "file": "engine-rs/src/game/obligation.rs",
    "grade": "referenced",
    "source": "总纲 §2.5 与 §6.1 通用约定，持有边词表。",
    "basis": "公共场普通取用沿用原规则。已有控制、封地、租用或经营边的地点缺少允许代采的明确条款，不得凭此授予第三人作业权。"

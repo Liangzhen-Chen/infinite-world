@@ -4,9 +4,8 @@ use super::*;
 fn used_container_follows_payment_and_checkpoint(){
     let mut s=session();
     let sample=order();
-    let case:Value=serde_json::from_slice(&fs::read("target/day0/parity.json").unwrap()).unwrap();
     let seller=sample["buyer"].as_str().unwrap();
-    let house=case["house"].as_str().unwrap();
+    let house=sample["house"].as_str().unwrap();
     let coin=sample["coin"].as_str().unwrap();
     s.configure(&json!({"seats":s.data.residents.keys().collect::<Vec<_>>()})).unwrap();
     let place=s.game.actors()[seller].site().clone();
