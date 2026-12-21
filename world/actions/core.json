@@ -212,7 +212,8 @@
    "qty": {
     "kind": "number",
     "multi": false,
-    "min": 2,
+    "min": 1,
+    "default": 2,
     "max": 9007199254740991,
     "unit": "count",
     "required": true,

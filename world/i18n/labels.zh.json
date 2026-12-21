@@ -1,4 +1,52 @@
 {
+ "source": {
+  "label": "作业地点"
+ },
+ "id": {
+  "label": "约定"
+ },
+ "obligation": {
+  "label": "依约取用"
+ },
+ "duration": {
+  "label": "接约后期限"
+ },
+ "reward": {
+  "label": "报酬件数"
+ },
+ "uitok_no_source": {
+  "label": "只约交货"
+ },
+ "uitok_no_goods": {
+  "label": "交付时分成"
+ },
+ "uitok_no_obligation": {
+  "label": "自行取用"
+ },
+ "uitok_delivery": {
+  "label": "交付"
+ },
+ "uitok_split": {
+  "label": "分成"
+ },
+ "uitok_locked": {
+  "label": "已托管"
+ },
+ "uitok_deadline": {
+  "label": "截止时刻"
+ },
+ "uitok_expiry": {
+  "label": "招约至"
+ },
+ "uitok_take_left": {
+  "label": "可代采余量"
+ },
+ "uitok_post_goods": {
+  "label": "托管报酬"
+ },
+ "uitok_gross": {
+  "label": "交付总件数"
+ },
  "why_obligation": {
   "label": "请核对约定的双方、地点、期限、交付量及报酬"
  },

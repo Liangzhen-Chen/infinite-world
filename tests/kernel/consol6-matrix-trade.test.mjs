@@ -130,7 +130,9 @@ const holdings = (/** @type {any} */ g, /** @type {string} */ coin, /** @type {s
 /** 菜单的挂单视野里的一张单。 */
 const seen = (/** @type {any} */ g, /** @type {string} */ id, /** @type {string} */ who = g.who) => g.menu(who).offers.find((/** @type {any} */ o) => o.id === id);
 
+import { obligationCells } from '../support/obligation-cells.mjs';
 export const CELLS = {
+  ...obligationCells(pair, purse, wares),
   [POST]: {
     depletion: cell('手上有几件就至多挂几件：多挂 1 件被拒（带实有与所需）；全数挂出、对方应单后，货恰归零、钱恰多出单上写的数', async (act) => {
       const g = fork(await pair());

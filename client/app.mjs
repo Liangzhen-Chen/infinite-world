@@ -319,6 +319,16 @@ export async function mount(caps) {
   const describedOf = (block, view) => {
     /** @type {Map<string, string>} */
     const out = new Map();
+    for (const row of view.obligations ?? []) {
+      const title = (id) => labels.labelOf(id).text;
+      const term = row.deadlineMinute ?? row.expiresAtMinute;
+      const goods = (leg) => title(leg.resource) + ' ×' + leg.qty;
+      out.set(row.id, [title(row.issuer), title(row.place), title('uitok_delivery') + ' ' + goods(row.deliver),
+        title(row.reward.locked ? 'uitok_locked' : 'uitok_split') + ' ' + goods(row.reward),
+        ...(row.deliver.source ? [title(row.deliver.source), title('uitok_take_left') + ' ' + row.remaining] : []),
+        title(row.deadlineMinute ? 'uitok_deadline' : 'uitok_expiry') + ' ' + term,
+        title('duration') + ' ' + row.duration + title(layout.timeUnit)].join(' · '));
+    }
     for (const d of block.describe ?? []) {
       const t = blockOf[d.block].tables.find((/** @type {any} */ x) => x.token === d.table);
       const rows = at(view, t.path);
@@ -428,6 +438,11 @@ export async function mount(caps) {
         const card = el('form', { cls: 'card', code: a.act });
         card.dataset.action = a.actionId;
         card.append(named('h3', a.act));
+        if (a.optional?.goods) for (const row of view.obligations ?? []) {
+          const detail = el('p');
+          detail.textContent = described.get(row.id) ?? '';
+          card.append(detail);
+        }
         /** @type {Array<() => [string, string]>} 槽 → 所选候选的 id（服务端核编号所指正是它，菜单变了不会点错） */
         const slotReads = [];
         /** @type {Array<() => [string, number]>} 槽 → 所选编号（同样的东西有几份时 id 不唯一，靠编号区分） */
@@ -483,8 +498,14 @@ export async function mount(caps) {
             });
             select.prepend(...grouped);
           }
+          if (a.optional?.[slot]) {
+            const empty = named('option', 'uitok_no_' + slot);
+            empty.value = '';
+            select.prepend(empty);
+            select.value = '';
+          }
           restoreChoice(select, drafts.get(a.act)?.get(slot));
-          label.append(named('span', slot));
+          label.append(named('span', slot === 'goods' && a.optional?.goods ? 'uitok_post_goods' : slot));
           if (cands.length >= (layout.searchFrom ?? Infinity)) {
             const search = el('input', { code: layout.searchToken });
             search.type = 'search';
@@ -508,7 +529,7 @@ export async function mount(caps) {
           if (parent === undefined || target === undefined) continue;
           const apply = () => {
             const ok = new Set(allow[Number(parent.value)] ?? []);
-            for (const opt of Array.from(target.options)) { const off = !ok.has(Number(opt.value)); opt.hidden = off; opt.disabled = off; }
+            for (const opt of Array.from(target.options)) { const off = parent.value !== '' && !ok.has(Number(opt.value)); opt.hidden = off; opt.disabled = off; }
             // 原来选着的不合格了（或原来就没得选）：换成第一个合格的；一个合格的也没有就空着。
             if (target.selectedOptions[0]?.disabled !== false) target.selectedIndex = Array.from(target.options).findIndex((o) => !o.disabled);
           };
@@ -580,7 +601,7 @@ export async function mount(caps) {
         const gate = () => { submit.disabled = blocked(); };
         picked.push(gate);
         gate();
-        intents.set(a.actionId, () => blocked() ? undefined : ({ payload: 'act', act: a.act, actionId: a.actionId, ...(stateSeq === undefined ? {} : { stateSeq }), targets: Object.fromEntries(slotReads.map((f) => f())), slots: Object.fromEntries(indexReads.map((f) => f())), numbers: Object.fromEntries(numReads.map((f) => f())) }));
+        intents.set(a.actionId, () => blocked() ? undefined : ({ payload: 'act', act: a.act, actionId: a.actionId, ...(stateSeq === undefined ? {} : { stateSeq }), targets: Object.fromEntries(slotReads.map((f) => f()).filter(([k]) => selects.get(k)?.value !== '')), slots: Object.fromEntries(indexReads.map((f) => f()).filter(([k]) => selects.get(k)?.value !== '')), numbers: Object.fromEntries(numReads.map((f) => f())) }));
         // 续跑中的动作（a.resumable，如静待重塑）：一次请求只推进一段，界面在还没完时自己接着再发，玩家点一次即可；旁边给「停止」，每段之间都能打断、看记录栏。
         if (looping.has(a.actionId)) addStop(card, a.actionId);
         card.addEventListener('submit', async (/** @type {any} */ ev) => {

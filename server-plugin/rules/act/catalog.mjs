@@ -578,7 +578,9 @@ function listedDestination(engine, state, actor, place) {
 function sightOf(engine, state, actor) {
   const pos = dimOrNull(engine, state, kindOfEntity(engine, state, actor), actor, POS_DIM)?.value;
   const chain = pos === undefined || pos === null ? [] : placeChainOf(engine, state, pos);
-  return [...new Set([...knownPlaces(engine, state, actor, clockMinute(engine, state)), ...chain])];
+  const at = clockMinute(engine, state);
+  const disclosed = obligationsKnown(engine, state, actor, at).flatMap((r) => [r.place, ...(r.deliver.source ? [r.deliver.source] : [])]);
+  return [...new Set([...knownPlaces(engine, state, actor, at), ...disclosed, ...chain])];
 }
 
 /**
@@ -675,6 +677,8 @@ function passes(engine, state, slot, id, actor, chosen) {
         const key = missingKey(e);
         if (key === undefined) throw e;
         if (chosen === undefined && slotDependent(key)) return true;
+        // 分成时没有托管账户，差异筛选没有对照物。已选了账户时仍须核对。
+        if (chosen && key.startsWith(NS.differs + PATH_SEP) && !Object.hasOwn(chosen, key.slice(NS.differs.length + 1))) return true;
         if (Object.hasOwn(bound, key) || !f.dims.has(key)) return false;
         const fact = dimOrNull(engine, state, slot.table, id, key);
         if (fact === null) return false;
@@ -852,7 +856,7 @@ function offered(engine, state, row, actor) {
     if (!s.required) descend(depth + 1, chosen);
     // 没有父槽的槽，范围已经筛过（candidatesOf），不必再筛一遍；有父槽的带着已选的父槽把筛选再过一遍。
     const fits = parentOf(s) === null ? scope[s.name] : scope[s.name].filter((id) => passes(engine, state, s, id, actor, chosen));
-    for (const id of s.alike === true ? fits.slice(0, 1) : fits) descend(depth + 1, { ...chosen, [s.name]: id });
+    for (const id of s.alike === true && !chosen.source ? fits.slice(0, 1) : fits) descend(depth + 1, { ...chosen, [s.name]: id });
   };
   descend(0, {});
   const admitted = leaves.filter((l) => l.verdict === null);
@@ -910,7 +914,8 @@ function affordances(engine, state, actor) {
     const cascade = cascadeOf(engine, state, row, off, actor);
     const notes = notesOf(engine, state, row, actor, off.lists);
     const suggest = suggestOf(engine, state, row, actor, off.lists);
-    out.push(Object.freeze({ act: id, actionId: actionIdOf(row), group: row.group, slots: Object.freeze(slots), numbers: Object.freeze(numbers), ...(cascade === null ? {} : { cascade }), ...(notes === null ? {} : { notes }), ...(suggest === null ? {} : { suggest }), ...(row.resumable === true ? { resumable: true } : {}) }));
+    const optional = Object.fromEntries(row.slots.filter((x) => !x.required && x[RECORD_KIND] !== HOLDER_RECORD && Object.hasOwn(slots, x.name)).map((x) => [x.name, true]));
+    out.push(Object.freeze({ act: id, actionId: actionIdOf(row), group: row.group, ...(Object.keys(optional).length ? { optional } : {}), slots: Object.freeze(slots), numbers: Object.freeze(numbers), ...(cascade === null ? {} : { cascade }), ...(notes === null ? {} : { notes }), ...(suggest === null ? {} : { suggest }), ...(row.resumable === true ? { resumable: true } : {}) }));
   }
   return { list: Object.freeze(out), unavailable: Object.freeze(unavailable) };
 }

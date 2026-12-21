@@ -17,6 +17,14 @@ impl Game {
             return menu;
         }
         let mut v=self.perceive(c,id);
+        // 本人已看到的条款明示了作业与交付地点，不能据此获知远处库存。
+        let mut disclosed=BTreeSet::new();
+        for row in self.known_agreements(id){
+            for place in std::iter::once(&row.place).chain(&row.deliver.source){
+                if let Some(&site)=c.geo.by_name.get(place){v.known.push(site);disclosed.insert(site);}
+            }
+        }
+        if !disclosed.is_empty(){v.known.sort();v.known.dedup();}
         for (key,lot) in self.ledger().ground_at(v.site){
             let owner=&lot.owner;
             if owner==id||actor.home.as_deref()==Some(v.site)&&v.body.household.contains(owner){continue;}
@@ -38,7 +46,7 @@ impl Game {
                     let max=if def["max"].is_string(){c.parameters.max[rule["class"].as_str().unwrap()]}else{def["max"].as_i64().unwrap()};
                     let mut bounds=json!({"min":def["min"],"max":max,"unit":def["unit"]});
                     if def.get("of").is_some(){bounds["of"]=def["of"].clone();}
-                    if def.get("default").is_some(){bounds["default"]=json!(c.parameters.expiry);}
+                    if def.get("default").is_some(){bounds["default"]=json!(def["default"].as_i64().unwrap_or(c.parameters.expiry));}
                     r["numbers"][key]=bounds;
                     continue;
                 }
@@ -48,7 +56,7 @@ impl Game {
                     "place"=>v.known.iter().map(|&site|c.geo.name(site)).filter(|&place| {
                         let Some(p)=c.places.get(place) else{return false;};
                         let from=&c.places[v.site];
-                        if p.town!=from.town && p.town.as_deref()!=Some(place){return false;}
+                        if p.town!=from.town && p.town.as_deref()!=Some(place)&&!disclosed.contains(&c.geo.by_name[place]){return false;}
                         c.walk(v.site,actor.pos(),place,self.minute,v.speed).is_ok()
                     }).map(|s|s.to_string()).collect(),
                     "id"|"obligation"=>self.known_agreements(id).filter(|r|match op{
@@ -149,6 +157,9 @@ impl Game {
                 if list.is_empty(){
                     if def["required"]==false{continue;}
                     usable=false;
+                }
+                if def["required"]==false&&key!="to"{
+                    r["optional"][key]=json!(true);
                 }
                 r["slots"][key]=json!(list);
             }
