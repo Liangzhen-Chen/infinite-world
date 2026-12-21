@@ -130,7 +130,6 @@ function handoverEdge(engine, state, text, qty, why) {
   const prefix = String(Object(ruleValue(engine.docData, LEDGER, RULE.account))[RULE.instanceLotPrefix]);
   const instance = key.slice(prefix.length);
   const edge = carryEdge(engine, state, holder, instance);
-  if (edge) throw refuse('mutation: no carried piece', {reason:why.piece});
   if (!edge || qty !== 1n || holdingsOf(engine, state, instance).length || activityOf(engine, state, holder)) {
     throw refuse(`trade: cannot release ${instance}`, { reason: why.piece });
   }

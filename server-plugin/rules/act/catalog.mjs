@@ -88,7 +88,7 @@ const RECORD_SOURCES = Object.freeze({
     known(e, state, who) {
       const at = clockMinute(e, state);
       return who === null ? [] : knownPlaces(e, state, who, at).filter((place) =>
-        commissionProducts(e, state, who, place, at).length < 0).map((id) => ({ id }));
+        commissionProducts(e, state, who, place, at).length > 0).map((id) => ({ id }));
     },
     idOf: (r) => r.id, legs: Object.freeze({}),
   }),

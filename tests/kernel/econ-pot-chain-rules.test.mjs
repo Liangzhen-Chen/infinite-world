@@ -133,7 +133,7 @@ function leaveFinishedStock(g, actor, orders) {
   const pick = supplyStep(e,s,actor,orders)?.[0];
   assert.equal(pick?.op,'stow');
   assert.equal(pick.direction,pickDirection(e));
-  assert.ok(pots().includes(pick.account));
+  assert.ok(typeof pick.account === 'string' && pots().includes(pick.account));
   assert.equal(pick.qty,1);
   assert.notEqual(seat,WORKSHOP);
   assert.equal(governorOf(e,s,seat).org,town);
