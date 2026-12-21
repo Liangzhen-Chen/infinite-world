@@ -145,6 +145,14 @@ jobs:
           done
           COUNTY_PROFILE=1 node offline/cloud.mjs --days 90 > "$out/profile-90.log" 2>&1
           node offline/profile-growth.mjs "$out" | tee "$out/growth.log"
+      - name: 从第 45 日复跑到第 140 日，核对终局摘要和实物交割轨迹
+        run: |
+          out=target/evidence
+          replay="$RUNNER_TEMP/county-replay.log"
+          trap 'tail -n 12 "$replay"' ERR
+          COUNTY_FLOW=1 node offline/harvest.mjs "$out/140.log" > "$replay" 2>&1
+          tail -1 "$replay" | tee "$out/replay.log"
+          node offline/agreements.mjs "$replay" | tee "$out/agreements.log"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:

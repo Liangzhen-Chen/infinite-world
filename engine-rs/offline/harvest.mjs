@@ -1,4 +1,4 @@
-// 从首熟前的真档复跑，记录存活居民的实际见闻、动作与进食。放在纯计时进程之外。
+// 从首个抽样日的真档复跑至末日，状态摘要必须与不间断的独立计时进程一致。
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -13,8 +13,11 @@ const pack=read();
 const state=JSON.parse(pack.shards[pack.manifest.shardDigests.state]);
 const live=Object.keys(c.residents).filter(id=>!state.actors[id].lost);
 process.env.COUNTY_METRICS='1';
-process.env.COUNTY_TRACE='1';
-process.env.COUNTY_FOCUS=live.join(',');
+if (!process.env.COUNTY_FLOW) {
+  process.env.COUNTY_TRACE='1';
+  process.env.COUNTY_FOCUS=live.join(',');
+}
+assert.ok(state.minute < target.minute);
 const rpc=connect(root);
 const save=async op=>{
   const r=await rpc.call('act',{route:'menu',body:{payload:'act',save:op,saveSlot:1}});

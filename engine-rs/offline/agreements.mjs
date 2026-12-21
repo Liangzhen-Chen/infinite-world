@@ -1,13 +1,14 @@
 // 只读云端实证。约号、活动和账本三处对照，不能以走到地块推定有交付。
-export function evidence(kinds) {
+import assert from 'node:assert/strict';
+import { createReadStream } from 'node:fs';
+import { createInterface } from 'node:readline';
+import { c } from './browser.mjs';
+
+function evidence(kinds) {
   const rows = new Map(), pieces = new Map(), journeys = new Map(), draws = new Map();
   const step = (minute, actor, op, place) => {
     if (!journeys.has(actor)) journeys.set(actor, []);
     journeys.get(actor).push([minute, op, place]);
-  };
-  const progress = (at,r) => {
-    const n=r.deliver.qty-r.remaining;
-    if(n>(draws.get(r.id)?.[1]??0))draws.set(r.id,[at,n,r.remaining]);
   };
   const agreement = (r) => rows.set(r.id, r);
   const piece = ([at, from, to, instance, product, wear]) => {
@@ -38,6 +39,8 @@ export function evidence(kinds) {
     const entries = [...rows.values()];
     const count = (status) => entries.filter((r) => r.status === status).length;
     const paid = entries.filter((r) => r.status === 'fulfilled');
+    assert.ok(paid.length > 0, '复跑没有真实履约记录');
+    assert.ok(pieces.size > 0, '复跑没有原件交割记录');
     const complete = [];
     for (const r of paid) {
       const at = r.deadlineMinute - r.duration;
@@ -56,11 +59,19 @@ export function evidence(kinds) {
       harvest:a.reduce((q,{r}) => q+r.deliver.qty,0), reward:a.reduce((q,{r}) => q+r.reward.qty,0),
       example:a[0],
     }]));
-    console.log('AGREEMENTS',engine,JSON.stringify({post:entries.length, accept:entries.filter(r=>r.counterparty).length,
+    console.log('AGREEMENTS',engine,JSON.stringify({observed:entries.length, accept:entries.filter(r=>r.counterparty).length,
       fulfilled:paid.length, breached:count('breached'), cancelled:count('cancelled'), active:count('active'), open:count('open'),
       locked:entries.filter(r=>r.reward.account).length, refunded:entries.filter(r=>r.reward.account&&['cancelled','breached'].includes(r.status)).length,
       visits:journeys.size, paid:byKind(paid.map(r=>({r}))), complete:byKind(complete),
       breakdown, pieces:Object.fromEntries(pieces)}));
   };
-  return { step, progress, agreement, piece, line, summarize };
+  return { line, summarize };
 }
+
+// 只处理 Rust 复跑进程实际写出的交割事件。全程约定计数及返场断言由原生 evidence 测试负责。
+const kinds = Object.fromEntries(Object.entries(c.residents).map(([id,r])=>[id,r.settlement]));
+const trace = evidence(kinds);
+for await (const text of createInterface({input:createReadStream(process.argv[2]),crlfDelay:Infinity})) {
+  trace.line(text);
+}
+trace.summarize('Rust');
