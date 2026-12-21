@@ -167,10 +167,8 @@ impl World<'_>{
             if let (Some(per),Some((into,qty)))=(it.get("wearPerUse"),broken(it)){
                 usage["rules"][name]=json!({"per":fixed(per),"into":into,"qty":qty,"infix":infix});
             }else if let Some(life)=home["service"].get(item){
-                let days=life["wearDays"].is_number();
-                let uses=int(if days{&life["wearDays"]}else{&life["uses"]});
-                assert!(uses>0&&uses<=self.scale);
-                usage["rules"][name]=json!({"per":self.scale/uses,"days":days,
+                let days=life["daily"]==true;
+                usage["rules"][name]=json!({"per":fixed(&it["wearPerUse"]),"days":days,
                     "methods":life.get("methods").cloned().unwrap_or(json!([])),"infix":infix});
             }
         }

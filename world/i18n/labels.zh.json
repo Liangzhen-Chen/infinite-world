@@ -519,7 +519,15 @@
  "batches": {
   "label": "批数"
  },
- "recipe_pan_oat_flatbread": {"label": "和面烙燕麦饼"},
+ "recipe_pan_oat_flatbread": {
+  "label": "和面烙燕麦饼"
+ },
+ "npc_road_luo": {
+  "label": "骆行商"
+ },
+ "npc_road_qiu": {
+  "label": "邱行商"
+ },
  "recipe_pound_oat_meal": {
   "label": "舂燕麦全麦粉"
  },

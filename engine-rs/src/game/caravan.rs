@@ -115,6 +115,8 @@ impl Game{
             self.occupants.entry(r.gate.clone()).or_default().insert(id.clone());
             self.wake(id,self.minute);
         }
+        // 只有实际调度过境才要求到齐，独立推进作物不触发过境。读档另核完整名册。
+        if c.visitors.keys().filter(|id|self.actors.find(id).is_some()).count()!=c.expected_visitors(self.minute){return Err(UNKNOWN);}
         Ok(())
     }
 
@@ -195,7 +197,7 @@ impl Game{
             let first=r.arrival(c,c.at);
             for m in &r.party{
                 let id=&m.id;
-                let Some(a)=self.actors.find(id) else{if first<=self.minute{return Err("missing visitor".into());}continue};
+                let Some(a)=self.actors.find(id) else{continue};
                 let v=a.visit.as_ref().ok_or("missing visit")?;
                 if v.first!=first||v.entered<first||v.entered>self.minute||v.trips<1
                     ||v.departed.is_some_and(|at|at<v.entered||at>self.minute||a.site()!=&r.gate

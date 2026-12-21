@@ -26,9 +26,9 @@
     "apparel": [{"item":"item_clothes","n":1}],
     "implements": [{"item":"item_sickle","n":1}],
     "service": {
-     "item_clothes": {"wearDays": 300},
-     "item_sickle": {"uses": 2000, "methods": ["hmethod_reap"]},
-     "item_stone_mortar": {"uses": 1000, "methods": []}
+     "item_clothes": {"daily": true},
+     "item_sickle": {"methods": ["hmethod_reap"]},
+     "item_stone_mortar": {"methods": []}
     }
    },
    "source": "FAO SFM Toolbox, Wood energy (https://www.fao.org/sustainable-forest-management-toolbox/modules/wood-energy/3/en)；亮圳 12-04 使用周期与 011 范围",
