@@ -513,7 +513,7 @@ fn seller_does_not_wrap_a_scaled_counteroffer(){
     use std::path::Path;
     let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
     let c=County::take(&mut day).unwrap();
-    let sample:serde_json::Value=serde_json::from_slice(&std::fs::read("target/day0/order.json").unwrap()).unwrap();
+    let sample:serde_json::Value=crate::samples::order();
     let buyer=sample["buyer"].as_str().unwrap();
     let seller=sample["seller"].as_str().unwrap();
     let coin=sample["coin"].as_str().unwrap();

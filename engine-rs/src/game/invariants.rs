@@ -171,7 +171,7 @@ mod tests{
         let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
         let c=County::take(&mut day).unwrap();
         let mut game=Game::new(&c);
-        let sample:Value=serde_json::from_slice(&std::fs::read("target/day0/order.json").unwrap()).unwrap();
+        let sample:Value=crate::samples::order();
         let buyer=sample["buyer"].as_str().unwrap();
         game.resident_start(&c,BTreeSet::from([buyer.to_owned()])).unwrap();
         let i=game.actors.id(buyer);

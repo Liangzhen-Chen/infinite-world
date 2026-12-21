@@ -6,7 +6,6 @@ import {join} from 'node:path';
 import {connect} from '../bridge.mjs';
 import {c,opening} from './browser.mjs';
 
-assert.equal(process.env.IF_ENGINE,'rust');
 const [mode,arg,...extra]=process.argv.slice(2);
 const days=Number(arg);
 assert.ok(!extra.length && Number.isSafeInteger(days) && days>0 && ['--through-day','--days'].includes(mode));
@@ -39,17 +38,10 @@ try{
     const pack=JSON.parse(readFileSync(path));
     return JSON.parse(pack.shards[pack.manifest.shardDigests.state]);
   };
-  // 取样日期从真实 JS 日界观察得出。存档在 RPC 计时之外，不回读、不推进时间。
+  // 取样按运行参数给出的日界。存档在 RPC 计时之外，不回读、不推进时间。
   const sampleDays=new Set(process.env.COUNTY_CENSUS?.split(',').map(Number));
-  if(process.env.COUNTY_HARVEST){
-    const {cases}=JSON.parse(readFileSync(process.env.COUNTY_HARVEST));
-    for(const {rows} of cases){
-      const first=rows.findIndex(x=>x.progress.stage==='ripe')+1;
-      if(first)for(const day of [first-1,first,first+1])sampleDays.add(day);
-    }
-  }
   const replayDay=Math.min(...sampleDays);
-  if(process.env.COUNTY_HARVEST)for(const i of [30,70,71,90])sampleDays.add(i);
+
   let minute=c.at;
   const elapsedDays=[];
   async function advance(minutes,phase){

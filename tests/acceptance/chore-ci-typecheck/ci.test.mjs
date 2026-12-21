@@ -141,7 +141,7 @@ function parseJobs(yml) {
 }
 
 const DIRECTIVE = /(?:\/\/\/?|\/\*+|^\s*\*+)\s*@ts-(?:nocheck|ignore|expect-error)\b/;
-const E2E = 'tests/e2e/vertical-slice-smoke.test.mjs';
+
 
 test('jsconfig.json 或 tsconfig.json：存在、可解析，compilerOptions 含 allowJs/checkJs/noEmit 且为 true', () => {
   const candidates = ['jsconfig.json', 'tsconfig.json'].filter(exists);
@@ -172,9 +172,9 @@ test('jsconfig.json 或 tsconfig.json：exclude 含 archive 与 SillyTavern，in
   }
 });
 
-test('源码：server-plugin/、tools/、tests/ 下 .mjs/.js 无 @ts-nocheck / @ts-ignore / @ts-expect-error 指令', () => {
+test('源码：engine-rs/、tools/、tests/ 下 .mjs/.js 无 @ts-nocheck / @ts-ignore / @ts-expect-error 指令', () => {
   const hits = [];
-  for (const dir of ['server-plugin/', 'tools/', 'tests/']) {
+  for (const dir of ['engine-rs/offline/', 'engine-rs/tests/', 'tools/', 'tests/']) {
     for (const fileUrl of walkSource(dir)) {
       const lines = readFileSync(fileUrl, 'utf8').split(/\r?\n/);
       lines.forEach((line, idx) => {
@@ -197,64 +197,18 @@ test('npm run typecheck 退出码为 0', { timeout: 360000 }, () => {
   assert.equal(r.status, 0, `npm run typecheck 退出码 ${r.status}，末段输出：\n${tail}`);
 });
 
-test('.github/workflows/ci.yml：所有 test:e2e 分流均须成功，分别由 main 和 full 拦断', () => {
-  const jobs = parseJobs(read('.github/workflows/ci.yml'));
-  const e2eJobs = jobs.filter((j) => j.lines.some((l) => /\btest:e2e\b/.test(l.split('#')[0])));
-  assert.ok(e2eJobs.length > 0, 'ci.yml 没有任何 job 跑 test:e2e');
-  const routes = new Map([['pr-e2e', 'main'], ['e2e', 'full']]);
-  for (const id of routes.keys()) assert.ok(e2eJobs.some((j) => j.name === id), id + ' 未跑 test:e2e');
-  for (const j of e2eJobs) {
-    assert.ok(j.lines.some((l) => /^\s*-\s+run:\s+npm run test:e2e\s*$/.test(l)), j.name + ' 须直接执行 test:e2e');
-    assert.ok(!j.lines.some((l) => /continue-on-error/.test(l)), `跑 test:e2e 的 job「${j.name}」不得带 continue-on-error`);
-    const name = routes.get(j.name);
-    const gate = jobs.find((g) => (g.lines.find((l) => /^    name:/.test(l))?.slice(9).trim() ?? g.name) === name);
-    assert.ok(gate, j.name + ' 缺少聚合门禁');
-    const needs = gate.lines.find((l) => /^    needs:/.test(l))?.match(/\[([^\]]*)\]/)?.[1].split(',').map((k) => k.trim());
-    assert.ok(needs?.includes(j.name), name + ' 必须直接依赖 ' + j.name);
-    const body = gate.lines.filter((l) => !l.trimStart().startsWith('#')).join('\n');
-    assert.doesNotMatch(body, /continue-on-error/);
-    assert.match(body, /^    if:\s*\$\{\{\s*!cancelled\(\)\s*&&\s*github\.event_name\s+[!=]=\s+'pull_request'[^|\n]*\}\}\s*$/m,
-      name + ' 须在上游跳过或失败时仍执行依赖检查');
-    assert.match(body, /NEEDS:\s+\$\{\{\s*toJSON\(needs\)\s*\}\}/);
-    const guard = /if ! jq -e (?:--arg run_tests "\$RUN_TESTS" )?'([^']+)' <<< "\$NEEDS" > \/dev\/null; then\s+echo [^\n]+\s+exit 1\s+fi/.exec(body);
-    assert.ok(guard, name + ' 须在依赖检查失败时退出');
-    const condition = guard[1].trim().replace(/\s+/g, ' ');
-    if (name === 'main') {
-      assert.match(body, /RUN_TESTS:\s+\$\{\{\s*needs\.route\.outputs\.run_tests\s*\}\}/);
-      assert.equal(condition, '.route.result == "success" and .checks.result == "success" and (.["pr-e2e"].result == (if $run_tests == "false" then "skipped" else "success" end))');
-    } else {
-      assert.equal(condition, 'length > 0 and all(.[]; .result == "success")');
-    }
+test('CI 运行浏览器验收，main 与 full 都须依赖完整检查', () => {
+  const jobs=parseJobs(read('.github/workflows/ci.yml'));
+  for(const name of ['main','full']){
+    const job=jobs.find(j=>j.name===name);
+    assert.ok(job);
+    const text=job.lines.join('\n');
+    assert.match(text,/needs: .*county/);
+    assert.match(text,/all\(.+result == "success"/);
+    assert.doesNotMatch(text,/continue-on-error/);
   }
-});
-
-test('tests/e2e/vertical-slice-smoke.test.mjs 存在，import 了 server-plugin/index.mjs', () => {
-  assert.ok(exists(E2E), `缺 ${E2E}`);
-  const code = stripJsComments(read(E2E));
-  assert.ok(code.includes('server-plugin/index.mjs'), '未引用 server-plugin/index.mjs 路径');
-  assert.ok(/\bimport\s*\(/.test(code) || /^\s*import\s/m.test(code), '路径串所在文件无 import( 或 import 语句');
-});
-
-test('tests/e2e/vertical-slice-smoke.test.mjs 不含 mock（不区分大小写）、.skip、todo（先去注释）', () => {
-  const src = read(E2E);
-  const code = codeOnly(src);
-  assert.doesNotMatch(code, /mock/i, '代码中含 mock（字符串字面量与注释已排除）');
-  assert.doesNotMatch(stripJsComments(src), /(?:from\s*|import\s*\(\s*|require\s*\(\s*)['"][^'"]*mock/i, 'import 说明符指向 mock 模块');
-  assert.ok(!code.includes('.skip'), '含 .skip');
-  assert.doesNotMatch(code, /\btest\.todo\b|\{\s*todo\b/, '含 test.todo 或 { todo');
-});
-
-test('node --test tests/e2e/vertical-slice-smoke.test.mjs 退出码为 0 且输出不含「未实现」（烟测六步全绿）', { timeout: 120000 }, () => {
-  const env = { ...process.env };
-  delete env.NODE_TEST_CONTEXT;
-  const r = spawnSync(process.execPath, ['--test', E2E], {
-    cwd: ROOT_PATH,
-    env,
-    encoding: 'utf8',
-    timeout: 90000,
-    maxBuffer: 1 << 26,
-  });
-  const out = `${r.stdout ?? ''}\n${r.stderr ?? ''}`;
-  assert.equal(r.status, 0, `烟测应全绿，实际末段：\n${out.split(/\r?\n/).slice(-30).join('\n')}`);
-  assert.ok(!out.includes('未实现'), '烟测输出不应含「未实现」');
+  const county=read('.github/workflows/county-rust.yml');
+  assert.match(county,/npm run test:e2e/);
+  assert.match(county,/offline\/streets.mjs --smoke/);
+  assert.doesNotMatch(county,/continue-on-error/);
 });

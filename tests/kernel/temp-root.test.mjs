@@ -42,7 +42,7 @@ test('writeUnderTempRoot（裁定四）：`..`、绝对路径时抛错；合规�
 });
 
 test('writeUnderTempRoot（只核第 2 条）：root 在仓库内（仓库根、仓库内子目录）时抛错，且不落盘', () => {
-  for (const root of [ROOT, join(ROOT, 'server-plugin'), join(ROOT, 'tests')]) {
+  for (const root of [ROOT, join(ROOT, 'engine-rs'), join(ROOT, 'tests')]) {
     assert.throws(() => writeUnderTempRoot(root, 'wutr-should-not-exist.mjs', 'x'), /outside the repository/, root);
     assert.ok(!existsSync(join(root, 'wutr-should-not-exist.mjs')), root);
   }

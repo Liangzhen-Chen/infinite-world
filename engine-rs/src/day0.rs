@@ -1,4 +1,12 @@
-use serde::Deserialize;
+mod compile;
+mod stock;
+mod population;
+mod grid;
+mod catalog;
+mod places;
+mod world;
+mod physiology;
+use serde::{Deserialize,Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{collections::{BTreeMap,BTreeSet}, fs, path::Path};
@@ -9,7 +17,7 @@ pub fn digest(input: impl AsRef<[u8]>) -> String {
 
 type Error = Box<dyn std::error::Error>;
 
-#[derive(Deserialize)]
+#[derive(Deserialize,Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Manifest {
     schema: String,
@@ -20,7 +28,7 @@ pub struct Manifest {
     pub state_digest: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Opening {
     pub opening: Vec<Value>,
@@ -36,7 +44,7 @@ pub struct Day0 {
     pub wire: Value,
 }
 
-// 与离线器共用路径顺序和原始字节口径，包含未列入规则表的显示与烘焙数据。
+// 按路径顺序校验原始字节，包含未列入规则表的显示与烘焙数据。
 fn collect(root: &Path, dir: &Path, files: &mut BTreeMap<String, String>) -> Result<(), Error> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
@@ -65,19 +73,26 @@ pub fn rule<'a>(rules: &'a BTreeMap<String, Value>, table: &str, key: &str) -> R
 }
 
 impl Day0 {
-    pub fn load(root: &Path, snapshot: &Path) -> Result<Self, Error> {
-        let manifest: Manifest = serde_json::from_slice(&fs::read(snapshot.join("manifest.json"))?)?;
+    pub fn build(root:&Path,snapshot:&Path)->Result<(),Error>{
+        let mut day=Self::read(root,None)?;
+        let bytes=serde_json::to_vec(&day.initial)?;
+        crate::data::County::take(&mut day)?;
+        fs::create_dir_all(snapshot)?;
+        fs::write(snapshot.join("state.json"),bytes)?;
+        fs::write(snapshot.join("manifest.json"),serde_json::to_vec(&day.manifest)?)?;
+        Ok(())
+    }
+
+    pub fn load(root:&Path,snapshot:&Path)->Result<Self,Error>{
+        Self::read(root,snapshot.try_exists()?.then_some(snapshot))
+    }
+
+    fn read(root:&Path,snapshot:Option<&Path>)->Result<Self,Error>{
         let wire = json(&root.join("schema/wire-v1.json"))?;
-        if manifest.schema != "county-day0" || manifest.version != 1 || manifest.wire_version != 1
-            || wire["version"] != manifest.wire_version {
-            return Err("unsupported Day-0 or wire schema".into());
-        }
         let mut files = BTreeMap::new();
         collect(root, root, &mut files)?;
         let listing: String = files.iter().map(|(path, hash)| format!("{hash}  {path}\n")).collect();
-        if digest(listing) != manifest.world_digest {
-            return Err("world digest mismatch".into());
-        }
+        let world_digest=digest(listing);
         let mut rules = BTreeMap::new();
         let registry = json(&root.join("rules/registry.json"))?;
         for row in registry["rows"].as_array().ok_or("missing registry")? {
@@ -87,11 +102,21 @@ impl Day0 {
                 return Err("duplicate rule table".into());
             }
         }
-        let bytes = fs::read(snapshot.join("state.json"))?;
-        if digest(&bytes) != manifest.state_digest {
-            return Err("Day-0 state digest mismatch".into());
+        let (manifest,initial)=if let Some(snapshot)=snapshot{
+            let manifest:Manifest=serde_json::from_slice(&fs::read(snapshot.join("manifest.json"))?)?;
+            if manifest.world_digest!=world_digest{return Err("world digest mismatch".into());}
+            let bytes=fs::read(snapshot.join("state.json"))?;
+            if digest(&bytes)!=manifest.state_digest{return Err("Day-0 state digest mismatch".into());}
+            (manifest,serde_json::from_slice(&bytes)?)
+        }else{
+            let world=world::World::read(root,&rules)?;
+            let initial=world.compile(root,&registry)?;
+            let state_digest=digest(serde_json::to_vec(&initial)?);
+            (Manifest{schema:"county-day0".into(),version:1,wire_version:1,world_digest,state_digest,seed:world.seed},initial)
+        };
+        if manifest.schema!="county-day0"||manifest.version!=1||manifest.wire_version!=1||wire["version"]!=manifest.wire_version{
+            return Err("unsupported Day-0 or wire schema".into());
         }
-        let initial: Opening = serde_json::from_slice(&bytes)?;
         if initial.opening.is_empty() || rule(&rules, "gen", "worldSeed")? != &manifest.seed
             || initial.state["genesis"]["worldSeed"] != manifest.seed {
             return Err("invalid opening or world seed".into());
@@ -114,4 +139,11 @@ mod tests {
         assert!(d.initial.state["genesis"]["openingMinute"].is_i64());
         Ok(())
     }
+}
+
+pub(crate) fn draw(seed:i64,digits:usize,stream:&str,subject:&str,at:i64,site:&str)->(u128,u128){
+    let key = digest(format!("{}|{stream}|{subject}|{at}|{site}", seed));
+    let raw = digest(format!("{key}|0"));
+    let size = digits;
+    (u128::from_str_radix(&raw[..size], 16).unwrap(), 1u128 << (4 * size))
 }

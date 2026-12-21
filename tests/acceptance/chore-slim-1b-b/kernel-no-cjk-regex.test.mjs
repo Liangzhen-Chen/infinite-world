@@ -1,6 +1,6 @@
 // 验收：卡 chore/slim-1b-b（SLIM-1B-B 内核零中文正则，黑盒验收）。出题方：Claude Haiku 5.5（Orca 会员会话），标识 haiku-orca-test-slim-1b-b；未参与写码与审卡，未看写码分支 chore/slim-1b-b。
 // 依据：卷二:1256（七列封闭，形状列只作说明）、卷二:3429（勘误 1129b1：内核不再解析形状里的中文标注）。
-// 黑盒：扫 server-plugin/ 下全部 .mjs 源码。用 acorn（仓库已声明的 devDependency）的词法器取出每个正则字面量（只看真正的正则字面量，不看注释与普通字符串），
+// 黑盒：扫 tools/host/ 下全部 .mjs 源码。用 acorn（仓库已声明的 devDependency）的词法器取出每个正则字面量（只看真正的正则字面量，不看注释与普通字符串），
 // 字面量文本含中文字符（CJK 统一汉字及扩展 A、兼容汉字）或 \uXXXX / \u{…} 转义落在这些区段，即判违例。
 // 不写死文件名或行号：文件清单由目录遍历得出；另断言扫到的源码文件数大于 0，防止空跑。
 import { test } from 'node:test';
@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import * as acorn from 'acorn';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
-const SRC = join(ROOT, 'server-plugin');
+const SRC = join(ROOT, 'tools/host');
 
 /** @param {string} dir @returns {string[]} */
 function mjsFiles(dir) {
@@ -48,9 +48,9 @@ function cjkRegexSites(file) {
   return hits;
 }
 
-test('2 server-plugin 下 .mjs 源码零个含中文字符的正则字面量', () => {
-  const files = mjsFiles(SRC);
-  assert.ok(files.length > 0, 'server-plugin 下应有 .mjs 源码（空跑即失败）');
+test('2 tools/host 下 .mjs 源码零个含中文字符的正则字面量', () => {
+  const files = [...mjsFiles(SRC), join(ROOT,'engine-rs/bridge.mjs')];
+  assert.ok(files.length > 0, 'tools/host 下应有 .mjs 源码（空跑即失败）');
   const offenders = [];
   for (const f of files) {
     for (const h of cjkRegexSites(f)) offenders.push(`${relative(ROOT, f).replaceAll('\\', '/')}:${h.line} ${h.text}`);

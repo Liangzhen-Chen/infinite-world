@@ -69,7 +69,7 @@
     "unbuilt": {"type": "set", "of": {"type": "string"}}
    },
    "domain": {"expectWindowDays": [1, null], "minTradesForHabit": [1, null], "unbuilt": {}},
-   "volume": "卷六 §2.5 :230（rules.demand 各键，expectWindowDays、minTradesForHabit 取值域 [1, null]）；§4.4.3 规则 4 :499；块 6 第 6-11 张只登惯常价与惯常成交量要读的两键，卷文没给值，暂定值（见 demand.json basis，标“暂定·待试玩标定”）；其余四键的缺口登在 demand.json 的 unbuilt 行；读者是 server-plugin/demand.mjs",
+   "volume": "卷六 §2.5 :230（rules.demand 各键，expectWindowDays、minTradesForHabit 取值域 [1, null]）；§4.4.3 规则 4 :499；块 6 第 6-11 张只登惯常价与惯常成交量要读的两键，卷文没给值，暂定值（见 demand.json basis，标“暂定·待试玩标定”）；其余四键的缺口登在 demand.json 的 unbuilt 行；读者是 旧引擎模块 demand.mjs",
    "multiSourceMerge": "own_key_only",
    "packOverridable": {"expectWindowDays": false, "minTradesForHabit": false, "unbuilt": false}
   },
@@ -407,7 +407,7 @@
     "unbuilt": {"type": "set", "of": {"type": "string"}}
    },
    "domain": {"stages": {}, "growthCurve": {}, "unbuilt": {}},
-   "volume": "卷四 §2.5 :306（rules.life.stages：有序 list<struct{stage, relMaturityMin, relAgeMin, foodFactor, sleepFactor, modifiers}>，只有两个数值下界）、§4.4 L-1 :639（阶段判定）、E-LIFE-STAGES :374；卷文 §4.4.5 :654 的数值标明为示例（:65；李白 13:3x ③），不作数据：stages 与 §2.5 :307 growthCurve（relMaturity → 成年体重比例）已按李白 11-19 22:0x 第六批 ① 用 WHO 等真实资料建成（出处在 tables/life.json 各行，读者 server-plugin/life.mjs，6-6）；其余键（背景死亡、生育、妊娠、出生地）读者 lifeTick 块 6 不建，登 unbuilt",
+   "volume": "卷四 §2.5 :306（rules.life.stages：有序 list<struct{stage, relMaturityMin, relAgeMin, foodFactor, sleepFactor, modifiers}>，只有两个数值下界）、§4.4 L-1 :639（阶段判定）、E-LIFE-STAGES :374；卷文 §4.4.5 :654 的数值标明为示例（:65；李白 13:3x ③），不作数据：stages 与 §2.5 :307 growthCurve（relMaturity → 成年体重比例）已按李白 11-19 22:0x 第六批 ① 用 WHO 等真实资料建成（出处在 tables/life.json 各行，读者 旧引擎模块 life.mjs，6-6）；其余键（背景死亡、生育、妊娠、出生地）读者 lifeTick 块 6 不建，登 unbuilt",
    "multiSourceMerge": "own_key_only",
    "packOverridable": {"stages": false, "growthCurve": false, "unbuilt": false}
   },
@@ -425,7 +425,7 @@
     "unbuilt": {"type": "set", "of": {"type": "string"}}
    },
    "domain": {"terminalStatus": {}, "lostPartsExcluded": {}, "corpseClass": {}, "destroyCause": {}, "corpseMaterialGroup": {}, "unbuilt": {}},
-   "volume": "卷四 §2.5 :318（rules.death：terminalStatus、vitalLossCause、lostPartsExcluded、corpseClass）、§4.8；terminalStatus 指状态表一行（李白 11-19 22:0x ④：与卷六 S6-2 不冲突，状态行代号不计实例名）；vitalLossCause 的读者是 §4.2 B-8 致命部位反应规则（块 6 不建）登 unbuilt；corpsePurpose（卷文没给的尸体账户用途，读者 death.mjs）登 unbuilt；读者 server-plugin/death.mjs（6-6）；S2-0b 加 destroyCause（卷二十五:579，裁定 R4）、corpseMaterialGroup（卷三乙:931、:2134，裁定 G2）",
+   "volume": "卷四 §2.5 :318（rules.death：terminalStatus、vitalLossCause、lostPartsExcluded、corpseClass）、§4.8；terminalStatus 指状态表一行（李白 11-19 22:0x ④：与卷六 S6-2 不冲突，状态行代号不计实例名）；vitalLossCause 的读者是 §4.2 B-8 致命部位反应规则（块 6 不建）登 unbuilt；corpsePurpose（卷文没给的尸体账户用途，读者 death.mjs）登 unbuilt；读者 旧引擎模块 death.mjs（6-6）；S2-0b 加 destroyCause（卷二十五:579，裁定 R4）、corpseMaterialGroup（卷三乙:931、:2134，裁定 G2）",
    "multiSourceMerge": "own_key_only",
    "packOverridable": {"terminalStatus": false, "lostPartsExcluded": false, "corpseClass": false, "destroyCause": false, "corpseMaterialGroup": false, "unbuilt": false}
   },
@@ -525,7 +525,7 @@
     "roadPaceFactor": [0, null], "longCostCap": [1, null], "landSearchRadiusCells": [3, null],
     "farSightStepRegionCells": [1, null], "farSightMaxSamples": [1, null]
    },
-   "volume": "卷五 §2.3 :271（格的尺度与格世界的常数，grid.json 键表；只登有运行期消费者的键，landSearchRadiusCells/bubbleCostCap 随其消费者卡登；farSightStepRegionCells、farSightMaxSamples（G13 起读：server-plugin/sight.mjs，卷五 §4.2 规则 15；暂定·待试玩标定））；cellM（G3 起读：区格序号换算、直线距离）；fullTurnDeg、facingDirections 取卷五 §4.2 规则 12–13（方位角整圈度数、八向朝向档数；G3 bearingView 读）；surfaceElevationMinM/MaxM 取卷五 §4.1.1 :425 海拔取值域；heightCtrlK/reliefOctaves 卷文无数值，暂定·待试玩标定；roadPaceFactor、longCostCap（G4 起读：kernel/route-grid.mjs、kernel/route-edges.mjs，卷五 §4.1 规则 4、5；暂定·待试玩标定）；读者 kernel/grid.mjs（G2 起）、kernel/footprint.mjs（G3 起）、kernel/handles/keys.mjs（G6 起，chunkRegionCells）",
+   "volume": "卷五 §2.3 :271（格的尺度与格世界的常数，grid.json 键表；只登有运行期消费者的键，landSearchRadiusCells/bubbleCostCap 随其消费者卡登；farSightStepRegionCells、farSightMaxSamples（G13 起读：旧引擎模块 sight.mjs，卷五 §4.2 规则 15；暂定·待试玩标定））；cellM（G3 起读：区格序号换算、直线距离）；fullTurnDeg、facingDirections 取卷五 §4.2 规则 12–13（方位角整圈度数、八向朝向档数；G3 bearingView 读）；surfaceElevationMinM/MaxM 取卷五 §4.1.1 :425 海拔取值域；heightCtrlK/reliefOctaves 卷文无数值，暂定·待试玩标定；roadPaceFactor、longCostCap（G4 起读：kernel/route-grid.mjs、kernel/route-edges.mjs，卷五 §4.1 规则 4、5；暂定·待试玩标定）；读者 kernel/grid.mjs（G2 起）、kernel/footprint.mjs（G3 起）、kernel/handles/keys.mjs（G6 起，chunkRegionCells）",
    "multiSourceMerge": "own_key_only",
    "packOverridable": {"storeyM": false, "cellM": false, "regionCellM": false, "chunkRegionCells": false, "fullTurnDeg": false, "facingDirections": false, "heightCtrlK": false, "reliefOctaves": false, "surfaceElevationMinM": false, "surfaceElevationMaxM": false, "roadPaceFactor": false, "longCostCap": false, "landSearchRadiusCells": false, "farSightStepRegionCells": false, "farSightMaxSamples": false}
   },
@@ -820,7 +820,7 @@
     "candidateRadiusM": {"type": "map", "key": {"type": "ref", "vocab": "sense"}, "value": {"type": "number", "unit": "m", "domain": [0, null], "precision": 4}}
    },
    "domain": {"marginBase": {}, "candidateRadiusM": {}},
-   "volume": "卷五 §4.2.3 规则 3、9（marginBase、candidateRadiusM；读点 server-plugin/perceive.mjs）",
+   "volume": "卷五 §4.2.3 规则 3、9（marginBase、candidateRadiusM；读点 旧引擎模块 perceive.mjs）",
    "multiSourceMerge": "own_key_only",
    "packOverridable": {"marginBase": false, "candidateRadiusM": false}
   },

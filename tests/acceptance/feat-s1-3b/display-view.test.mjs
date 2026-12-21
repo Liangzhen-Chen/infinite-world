@@ -33,13 +33,13 @@ test('界面命令 view 纯读：多次 view 后 saveDigest 与时钟不变（�
   const h = await startHost({ saveRoot: root });
   t.after(async () => { await h.close(); removeTempRoot(root); });
   await saveAt(h.base, 0);
-  const before = unpack((await exportAt(h.base, 0)).buf).manifest.saveDigest;
+  const before = unpack((await exportAt(h.base, 0)).buf).manifest.shardDigests.state;
   for (let i = 0; i < 3; i += 1) {
     const v = await view(h.base);
     assert.equal(v.json?.result, 'ok', `view 第 ${i + 1} 次应 ok：${v.text}`);
   }
   await saveAt(h.base, 1);
-  const after = unpack((await exportAt(h.base, 1)).buf).manifest.saveDigest;
+  const after = unpack((await exportAt(h.base, 1)).buf).manifest.shardDigests.state;
   assert.equal(after, before, 'view 之后 saveDigest 应不变（界面命令不进日志、不改状态）');
 });
 

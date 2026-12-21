@@ -1,4 +1,4 @@
-use crate::{body::{Body, Table, UNIT}, day0::{digest, Day0}, ledger::Lot};
+use crate::{body::{Body, Table, UNIT}, day0::Day0, ledger::Lot};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -355,10 +355,7 @@ impl County {
     }
 
     pub fn draw(&self, stream: &str, subject: &str, at: i64, site: &str) -> (u128, u128) {
-        let key = digest(format!("{}|{stream}|{subject}|{at}|{site}", self.seed));
-        let raw = digest(format!("{key}|0"));
-        let size = self.parameters.digits;
-        (u128::from_str_radix(&raw[..size], 16).unwrap(), 1u128 << (4 * size))
+        crate::day0::draw(self.seed,self.parameters.digits,stream,subject,at,site)
     }
 
     pub fn primitive(&self, id: &str) -> Option<&Value> {

@@ -32,7 +32,7 @@ const WAIT_MS = 120000;
 test('首片网页闭环：休息、移动、吃喝、挂单买卖、做工练艺、居民应单加工交割', async (t) => {
   const root = testTempRoot('play1-loop-web-');
   /** @type {Record<string, string | undefined>} */
-  const env = { ...process.env, IF_ENGINE: 'js', PORT: '0', IF_SAVE_ROOT: root };
+  const env = { ...process.env, PORT: '0', IF_SAVE_ROOT: root };
   delete env.NODE_TEST_CONTEXT;
   const child = spawn(process.execPath, ['tools/host/serve.mjs'], { cwd: fileURLToPath(REPO), env, stdio: ['ignore', 'pipe', 'pipe'] });
   /** @type {import('playwright-core').Browser | null} */
@@ -152,11 +152,11 @@ test('首片网页闭环：休息、移动、吃喝、挂单买卖、做工练�
     const saved = await saveAt(base, slot);
     assert.equal(saved.json?.result, 'ok', saved.text);
     const pkg = unpack((await exportAt(base, slot)).buf);
-    const [st] = findInShards(pkg, (/** @type {any} */ o) => o.accounts !== undefined && o.ledgerTotals !== undefined && o.clock?.minute === pkg.manifest.clockMinute);
+    const [st] = findInShards(pkg, (/** @type {any} */ o) => o.ledger?.goods !== undefined && o.minute === pkg.manifest.clockMinute);
     assert.ok(st, '导出包应有带账本键的状态');
     return st;
   };
-  const coinsOf = (/** @type {any} */ st, /** @type {string} */ who) => Object.values(st.accounts[who] ?? {}).reduce((/** @type {number} */ s, /** @type {any} */ byRes) => s + Object.values(byRes[money] ?? {}).reduce((/** @type {number} */ t, /** @type {any} */ n) => t + Number(n), 0), 0);
+  const coinsOf = (/** @type {any} */ st, /** @type {string} */ who) => Object.values(st.ledger.goods[who] ?? {}).filter(l=>l.resource===money).reduce((sum,l)=>sum+Number(l.qty),0);
   const unpaid = await ledger(1);
   await bid();
 
@@ -170,9 +170,11 @@ test('首片网页闭环：休息、移动、吃喝、挂单买卖、做工练�
   assert.equal(total(v, money), total(before, money) - 2);
   assert.deepEqual(v.offers.filter((/** @type {any} */ o) => o.mine), []);
   const paid = await ledger(2);
-  const deals = findInShards({ shards: { s: JSON.stringify(paid.tradeLog) } }, (/** @type {any} */ o) => Array.isArray(o.parties) && o.parties[0] === v.self.subject);
-  assert.equal(deals.length, 1, JSON.stringify(deals));
-  const resident = deals[0].parties[1];
+  const deals=paid.actors[v.self.subject].recall.deals.filter(d=>!d.sold&&d.item===OUT_RES&&d.currency===money&&d.amount===2&&d.minute>=unpaid.minute);
+  assert.equal(deals.length,1,JSON.stringify(deals));
+  const sellers=Object.keys(paid.actors).filter(id=>paid.actors[id].recall.deals.some(d=>d.sold&&d.item===OUT_RES&&d.currency===money&&d.amount===2&&d.minute===deals[0].minute));
+  assert.equal(sellers.length,1);
+  const resident=sellers[0];
   assert.equal(coinsOf(paid, resident), coinsOf(unpaid, resident) + 2, '居民收到这笔货款');
 
   // 做工练艺：回落脚处拿燕麦，走到灶房自己舂一批。

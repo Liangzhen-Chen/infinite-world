@@ -1,11 +1,9 @@
 import { spawn } from 'node:child_process';
 import { readFileSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { createRouterCaps } from '../server-plugin/rules/transport/router-caps.mjs';
-import { mountClient } from '../server-plugin/rules/transport/client-route.mjs';
-import { installByteConstants, base64ToBytes, utf8ToText } from '../server-plugin/kernel/bytes.mjs';
-import { T } from '../server-plugin/kernel/handles.mjs';
-import { codeOf } from '../server-plugin/kernel/errors.mjs';
+import { createRouterCaps, codeOf, routes } from '../tools/host/transport/router.mjs';
+import { mountClient } from '../tools/host/transport/client-route.mjs';
+import { installByteConstants, base64ToBytes, utf8ToText } from '../tools/host/transport/bytes.mjs';
 
 const repo = new URL('../', import.meta.url);
 const file = path => fileURLToPath(new URL(path, repo));
@@ -111,7 +109,6 @@ export async function initRust(router, saveRoot, client) {
     installByteConstants(kernelConstants);
     const { requestCap, replyCap } = createRouterCaps(router);
     const contract = () => ({ wire, maxBodyBytes });
-    const routes = T.code_enum.wire_route;
     for (const [route, schema] of [
       [routes.menu, 'wire-up-menu-v1'],
       [routes.save_export, 'wire-up-save-v1'],
@@ -154,7 +151,7 @@ export async function initRust(router, saveRoot, client) {
           return replyCap.postReply(reply, { result:'error', code });
         }
         if (route === routes.save_export && typeof result.bytes === 'string') {
-          return replyCap.send(reply, Buffer.from(result.bytes), T.code_enum.wire_body.bytes);
+          return replyCap.send(reply, Buffer.from(result.bytes), 'bytes');
         }
         replyCap.postReply(reply, result);
       }, contract);
