@@ -54,7 +54,7 @@ test('真实网页以开局实物锁款撤约，接约交割，再出售脱下�
   assert.equal(money(), before);
   // 网页用默认行动者。对手在另一席立约，回到网页之前归还该席位。
   const partner = addPartner(g);
-  const seat = ruleValue(g.engine.docData, 'control', 'seatKind');
+  const seat = String(ruleValue(g.engine.docData, 'control', 'seatKind'));
   const edge = holdingsOf(g.engine, g.state, partner, seat).find((h) => h.subject === partner);
   assert.ok(edge);
   ok(play(g, 'act_obligation_post', {targets,numbers}, partner));
