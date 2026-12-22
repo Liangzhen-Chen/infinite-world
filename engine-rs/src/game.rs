@@ -594,7 +594,11 @@ impl Game {
         let a=&self.actors[id];
         let home=a.home.as_deref().filter(|&p|p==a.site()&&a.on_road().is_none())
             .map(|p|(a.body.household.first().map_or(id,String::as_str),p));
+        // post_use 会取走分录。只有追踪时暂存地块出账，拒绝或回滚不记采收。
+        let draws=(self.metrics.flow||self.metrics.trace.is_some()).then(||legs.iter()
+            .filter(|leg|matches!(leg.from,crate::ledger::Source::Field(..))).cloned().collect::<Vec<_>>());
         let (losses,added)=self.ledger.post_use(c,legs,self.minute/c.day,used,home,id,&self.created)?;
+        if let Some(draws)=draws{for leg in draws{self.trace_harvest(id,&leg);}}
         if !added.is_empty(){self.actors.get_mut(id).unwrap().body.holdings.extend(added);}
         self.metrics.worn+=used.len() as u64;
         self.metrics.broken+=losses.len() as u64;

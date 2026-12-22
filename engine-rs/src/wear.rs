@@ -86,10 +86,14 @@ impl Game{
         total
     }
 
+    pub(crate) fn trace_harvest(&self,id:&str,leg:&Leg){
+        eprintln!("HARVEST {}",serde_json::json!([self.minute,id,leg.from,leg.resource,leg.qty]));
+    }
+
     pub fn write_take(&mut self,c:&County,id:&str,leg:Leg)->Result<(i128,usize),Refusal>{
         if !c.products.needs_vessel(&leg.resource){
             self.post(c,std::slice::from_ref(&leg))?;
-            if self.metrics.trace.is_some()||self.metrics.flow{eprintln!("HARVEST {}",serde_json::json!([self.minute,id,leg.from,leg.resource,leg.qty]));}
+            if self.metrics.trace.is_some()||self.metrics.flow{self.trace_harvest(id,&leg);}
             return Ok((0,0));
         }
         #[cfg(test)]
