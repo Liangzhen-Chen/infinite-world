@@ -419,6 +419,17 @@ impl Game{
         }).collect()
     }
 
+    // 只与本人眼前同户共享器物比对，不重算其他人的配方或读取其随身物。
+    fn repairing_here(&self,v:&crate::view::SubjectiveView<'_>,plan:&crate::action::Craft)->bool{
+        let Some((owner,instance))=plan.repair_target(self) else{return false};
+        v.body.household.iter().any(|h|h==owner)
+            &&v.lots.iter().any(|(_,l)|l.owner==owner&&l.instance.as_deref()==Some(instance))
+            &&self.family_here(self.actors().id(v.id)).any(|p|{
+                self.actors()[p].activity().as_ref().and_then(|a|a.mend_instance.as_ref())
+                    .is_some_and(|(h,i)|h==owner&&i==instance)
+            })
+    }
+
     fn projected<'a>(&'a self,c:&'a County,id:&'a str)->Result<Belief<'a>,Refusal>{
         use crate::phases::Phase;
         let a=&self.actors()[id];
@@ -729,7 +740,7 @@ impl Game{
                 let mut missing=Vec::new();
                 for (key,r) in c.recipes.iter().filter(|(_,r)|r.mend.is_some()){
                     match self.craft_plan(c,id,key,1,self.minute,None){
-                        Ok(plan) if belief.affords(plan.minutes)=>{
+                        Ok(plan) if belief.affords(plan.minutes)&&!self.repairing_here(&belief.view,&plan)=>{
                             return self.begin(c,id,Action::Craft{recipe:key.clone(),batches:1,skill:plan.skill},self.minute+plan.minutes);
                         }
                         Err(reason)=>if let Some((material,n))=r.repair_shortage(c,reason){
@@ -969,4 +980,79 @@ impl Game{
             return Ok(());
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn shared_mending_tracks_the_original_piece_across_save_cancel_and_transfer(){
+    use crate::ledger::{Leg,Source};
+    use std::path::Path;
+    let mut d=crate::day0::Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+    let c=County::take(&mut d).unwrap();
+    let mut g=Game::new(&c);
+    g.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+    let (good,rule)=c.usage.rules.iter().find(|(_,r)|r.mend.is_some()&&!r.days).unwrap();
+    let recipe=rule.mend.as_ref().unwrap();
+    let input=c.recipes[recipe].inputs.iter().flatten().find(|i|i.consumed).unwrap();
+    let material=c.products.name(c.products.physical[&input.items[0]]);
+    let mut pieces=vec![];
+    for (owner,rows) in g.ledger().goods(){
+        for (key,l) in rows{
+            if l.resource==*good&&l.place.is_some()&&l.wear.is_some_and(|w|w.0<=rule.threshold){
+                pieces.push((key.clone(),owner.clone(),l.place.clone().unwrap(),l.instance.clone().unwrap()));
+            }
+        }
+    }
+    pieces.sort();
+    let [a,b,..]=pieces.as_slice() else{panic!("two worn household implements")};
+    let (first,second,home,house)=c.residents.iter().find_map(|(id,r)|{
+        let h=r.body.household.first()?;
+        if !g.actors()[id].able(&c)||g.ledger().held(h).any(|(_,l)|l.resource==*good&&l.wear.is_some_and(|w|w.0<=rule.threshold))
+            ||g.known_count(&c,id,material)<i128::from(input.qty)*2{return None;}
+        let other=g.family_here(g.actors().id(id)).find(|&i|g.actors()[i].able(&c))?;
+        Some((id,g.actors().name(other).to_owned(),r.place.clone(),h.clone()))
+    }).unwrap();
+    let transfer=|key:&str,from:&str,to:&str,place:&str|Leg{from:Source::Lot(from.into(),key.into()),
+        resource:good.clone(),qty:1,to:Some((to.into(),Some(place.into())))};
+    g.post(&c,&[transfer(&b.0,&b.1,&house,&home)]).unwrap();
+    let start=|g:&mut Game,id:&str|{
+        let plan=g.craft_plan(&c,id,recipe,1,g.minute,None).unwrap();
+        g.begin(&c,id,Action::Craft{recipe:recipe.clone(),skill:plan.skill,batches:1},g.minute+plan.minutes).unwrap();
+    };
+    let busy=|g:&Game|{
+        let plan=g.craft_plan(&c,&second,recipe,1,g.minute,None).unwrap();
+        g.repairing_here(&g.perceive(&c,&second),&plan)
+    };
+    start(&mut g,first);
+    assert!(busy(&g));
+    g.interrupt(&c,first).unwrap();
+    assert!(!busy(&g));
+    start(&mut g,first);
+    let saved=serde_json::to_vec(&g).unwrap();
+    let mut restored:Game=serde_json::from_slice(&saved).unwrap();
+    restored.restore_indexes(&c).unwrap();
+    restored.verify_invariants(&c).unwrap();
+    assert!(busy(&restored));
+    let target=|g:&Game,id:&str|g.actors()[id].activity().as_ref().unwrap().mend_instance.clone().unwrap();
+    assert_eq!(target(&restored,first),(house.clone(),b.3.clone()));
+    let earlier=transfer(&a.0,&a.1,&house,&home);
+    g.post(&c,std::slice::from_ref(&earlier)).unwrap();
+    assert!(!busy(&g));
+    start(&mut g,&second);
+    assert_eq!(target(&g,&second),(house.clone(),a.3.clone()));
+    assert_eq!(target(&g,first),(house.clone(),b.3.clone()));
+    let due=g.actors()[first].activity().as_ref().unwrap().due;
+    let before=g.ledger().goods()[&house][&a.0].wear;
+    let old=g.ledger().goods()[&house][&b.0].wear.unwrap().0;
+    g.minute=due;
+    let result=g.settle(&c,first).unwrap();
+    assert_eq!(g.ledger().goods()[&house][&a.0].wear,before);
+    let restored_amount=if result["failed"]==0{c.recipes[recipe].mend.unwrap()}else{0};
+    assert_eq!(g.ledger().goods()[&house][&b.0].wear.unwrap().0,old+restored_amount);
+    restored.post(&c,&[earlier,transfer(&b.0,&house,&b.1,&b.2)]).unwrap();
+    let balance=serde_json::to_vec(restored.ledger()).unwrap();
+    assert_eq!(restored.craft_inputs(&c,first,&c.recipes[recipe],1).err(),Some("why_durable"));
+    restored.minute=due;
+    assert_eq!(restored.settle(&c,first),Err("why_durable"));
+    assert_eq!(serde_json::to_vec(restored.ledger()).unwrap(),balance);
 }

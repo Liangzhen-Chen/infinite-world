@@ -48,6 +48,9 @@ pub struct Activity {
     pub action: Action,
     #[serde(default,skip_serializing_if="Option::is_none")]
     pub(crate) obligation:Option<String>,
+    // 开工时亲手选中的修补原件。持有人也必须相同，防止换手后继续扣料。
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub(crate) mend_instance:Option<(String,String)>,
     #[serde(default,skip_serializing_if="Vec::is_empty")]
     pub extra:Vec<(String,i64)>,
     // 开工当时在场且空闲的家人和原有决策时刻。中断时一起撤去。
@@ -436,10 +439,15 @@ impl Game {
             }
         }
         let minutes=end-self.minute;
+        let mut mend_instance=None;
         match &action{
             Action::Craft{recipe,batches,skill}=>{
                 let plan=self.craft_plan(c,id,recipe,*batches,self.minute,None)?;
                 if minutes!=plan.minutes||*skill!=plan.skill{return Err(DENIED);}
+                if c.recipes[recipe].mend.is_some(){
+                    let (owner,instance)=plan.repair_target(self).ok_or(DENIED)?;
+                    mend_instance=Some((owner.into(),instance.into()));
+                }
             }
             Action::Work{point,stock,method,asked}=>{
                 let leg=self.harvest(c,id,point,stock,method,minutes)?;
@@ -478,7 +486,7 @@ impl Game {
                 eprintln!("MAKER-ACT {}",json!([self.minute,r.id,id,actor.site(),&action,end]));
             }
         }
-        actor.activity=Some(Activity{started:self.minute,due:end,action,extra,precise,audience,obligation:None});
+        actor.activity=Some(Activity{started:self.minute,due:end,action,extra,precise,audience,mend_instance,obligation:None});
         self.track(i);
         if leaving {self.withdraw(id);}
         Ok(())
