@@ -480,7 +480,7 @@ jobs:
         run: |
           set -euo pipefail
           # 上轮账本中的个人样本。只筛日志，既不指定动作也不改变初始条件。
-          ids=npc_wt_lvxin,npc_sb_heyang,npc_bs_047_2,npc_bs_061_2,npc_lq_minghe,npc_bs_024_1,npc_wt_duke,npc_hw_hedi,npc_hw_zhengshuisheng,npc_yp_caozhen,npc_bs_051_2,npc_bs_065_2,npc_bs_071_2,npc_bs_065_1,npc_yp_qinwei,npc_bs_086_1,npc_bs_052_1,npc_bs_005_1,npc_bs_026_3,npc_wt_liuchan
+          ids=npc_wt_lvxin,npc_sb_heyang,npc_bs_047_2,npc_bs_061_2,npc_lq_minghe,npc_bs_024_1,npc_wt_duke,npc_hw_hedi,npc_hw_zhengshuisheng,npc_yp_caozhen,npc_bs_051_2,npc_bs_065_2,npc_bs_071_2,npc_bs_065_1,npc_yp_qinwei,npc_bs_086_1,npc_bs_052_1,npc_bs_005_1,npc_bs_026_3,npc_wt_liuchan,npc_yp_jiangna
           # TRACE 由 cloud.mjs 追加同户和无户者。FLOW 只含显式样本，分文件保存且不覆盖失败。
           record_focus() {
             local mode=$1 output=$2
