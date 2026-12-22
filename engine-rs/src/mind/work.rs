@@ -370,6 +370,28 @@ impl<'a> Belief<'a>{
             .max().unwrap_or(0)
     }
 
+    // 非食品工钱只抵本人已经登记的缺额、可核实的当批缺料，或近期卖过的货。
+    // 同地有现钱可赚时，以同种钱的实收比较，不给没有行情的余货虚拟价格。
+    pub(super) fn takes_goods_wage(&self,reward:Good,n:i64,deliver:Good,qty:i64,minutes:i64)->bool{
+        let name=self.products.name(reward);
+        if n<=0||self.products.medium[reward.0]||self.margin(reward).next().is_some()
+            ||self.unslowed(name,n.into())<i128::from(n)||!self.affords(minutes)
+            ||self.view.body.needs.iter().any(|need|need.feel.is_some_and(|f|need.severity>=f)){return false;}
+        if self.recall.wants.iter().any(|&(k,q)|k==reward&&i128::from(q)>self.stock(k)+self.sought(k)){return true;}
+        if self.materials().iter().any(|&(k,q)|k==reward&&self.batch_gap(k,q)>0){return true;}
+        self.recall.deals.iter().rev().filter(|d|d.site==self.location&&d.sold&&d.item==name&&self.recent(d)).any(|d|{
+            let coin=self.products.id[&d.currency];
+            let gross=i128::from(n)*i128::from(d.amount)/i128::from(d.pieces);
+            let alternative=self.view.offers.iter().filter(|q|!q.mine&&!q.reply&&!q.busy&&q.goods.give==coin
+                &&q.goods.want==deliver&&q.want_qty<=qty&&q.expires-self.view.minute>minutes)
+                .map(|q|i128::from(q.qty)*i128::from(qty)/i128::from(q.want_qty)).max().unwrap_or(0);
+            let work=self.agreements.iter().filter(|r|r.status=="open"&&r.reward.resource==d.currency
+                &&r.deliver.resource==self.products.name(deliver)&&r.deliver.qty<=qty&&r.duration>minutes)
+                .map(|r|i128::from(r.reward.qty)).max().unwrap_or(0);
+            gross>alternative.max(work)
+        })
+    }
+
     fn lasts(&self,g:Good,n:i128)->i128{
         self.margin(g).map(|(i,p)|p*n*UNIT as i128/self.daily(i) as i128).max().unwrap_or(0)
     }
@@ -1324,4 +1346,33 @@ fn cash_batch_requires_known_inputs_even_after_equal_renewal(){
     recall.cash_orders=cash;
     let (_,orders,cash)=test(&game,false,false,true).unwrap();
     assert!(orders.is_empty()&&cash.is_empty());
+}
+
+#[test]
+fn goods_wage_requires_a_personal_gap_or_a_real_recent_sale(){
+    use crate::{day0::Day0,memory::Deal};
+    let mut day=Day0::load(std::path::Path::new("../world"),std::path::Path::new("target/day0")).unwrap();
+    let c=County::take(&mut day).unwrap();
+    let mut game=Game::new(&c);
+    game.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+    let coin=c.items.iter().find(|(_,it)|it.medium).unwrap().0;
+    let (id,reward)=c.residents.keys().find_map(|id|{
+        let b=game.projected(&c,id).ok()?;
+        if !b.affords(5)||b.view.body.needs.iter().any(|n|n.feel.is_some_and(|f|n.severity>=f)){return None;}
+        let g=c.products.id.values().copied().find(|&g|!c.products.medium[g.0]&&b.stock(g)==0&&b.wants(g)==0
+            &&b.margin(g).next().is_none()&&b.unslowed(c.products.name(g),1)==1&&c.items[c.products.name(g)].trade)?;
+        Some((id,g))
+    }).unwrap();
+    let site=game.actors()[id].location();
+    let now=game.minute;
+    let test=|game:&Game|game.projected(&c,id).unwrap().takes_goods_wage(reward,1,reward,1,5);
+    assert!(!test(&game));
+    game.recall_mut(id).wants.push((reward,1));
+    assert!(test(&game));
+    let r=game.recall_mut(id);
+    r.wants.pop();
+    r.deals.push(Deal{site,minute:now,sold:true,item:c.products.name(reward).into(),pieces:1,currency:coin.clone(),amount:2});
+    assert!(test(&game));
+    game.minute+=c.parameters.stability+1;
+    assert!(!test(&game));
 }

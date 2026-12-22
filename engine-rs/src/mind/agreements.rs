@@ -229,9 +229,20 @@ impl Game{
             let Some(point)=&r.deliver.source else{continue};
             if b.known_short(c,point,&r.deliver.resource,r.deliver.qty){continue;}
             let reward=c.products.id[&r.reward.resource];
-            if point==v.site||!(b.needed_share(reward)>0||c.products.medium[reward.0]&&!b.payer){continue;}
+            if point==v.site{continue;}
+            let ordinary=b.needed_share(reward)>0||c.products.medium[reward.0]&&!b.payer;
+            if !ordinary&&(c.products.medium[reward.0]||r.share_due().is_some()){continue;}
             let Some((_,dt))=trip(point) else{continue};
             if dt*2>=r.duration||b.unslowed(&r.deliver.resource,r.deliver.qty.into())<i128::from(r.deliver.qty){continue;}
+            if !ordinary{
+                let good=c.products.id[&r.deliver.resource];
+                let mass=i128::from(r.deliver.qty)*i128::from(c.products.mass[good.0]);
+                let Some(work)=c.sources[point].iter().filter(|s|s.product==r.deliver.resource)
+                    .filter_map(|s|c.parameters.methods.values().find(|m|m.kinds.contains(&s.kind)))
+                    .map(|m|ceiling(mass,m.rate)).min()else{continue;};
+                let minutes=dt*2+work;
+                if minutes>=r.duration||!b.takes_goods_wage(reward,r.reward.qty,good,r.deliver.qty,minutes){continue;}
+            }
             let mut s=Selection::default();
             s.targets.insert("id".into(),r.id.clone());
             return Some(Step::Commit("obligation.accept",s));
