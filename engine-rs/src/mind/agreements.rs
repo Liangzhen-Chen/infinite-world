@@ -579,31 +579,6 @@ fn drink_pause_needs_an_actual_drink_and_time_before_delivery(){
     assert!(b.drink_pause(&c,&landing,&home,now+c.day).is_none());
 }
 
-#[cfg(test)]
-fn goods_fee(n:i128,buy:&crate::memory::Deal,sale:&crate::memory::Deal,effort:i64,day:i64,hand:i128)->Option<i64>{
-    if n<=0||effort<=0||buy.currency!=sale.currency||!sale.sold||buy.sold||buy.amount<=0||sale.amount<=0{return None;}
-    let cost=n.checked_mul(buy.amount.into())?.checked_mul(sale.pieces.into())?
-        .checked_mul(day.checked_add(effort)?.into())?;
-    let rate=i128::from(buy.pieces).checked_mul(sale.amount.into())?.checked_mul(day.into())?;
-    if rate<=0{return None;}
-    let amount=cost.checked_sub(1)?.checked_div(rate)?.checked_add(1)?;
-    i64::try_from(amount).ok().filter(|&q|q>0&&amount<=hand)
-}
-
-#[test]
-fn noncash_commission_requires_matching_trades_and_a_payable_lot(){
-    let deal=|sold,amount,pieces|crate::memory::Deal{site:crate::index::Site(0),minute:0,sold,item:String::new(),
-        pieces,currency:String::new(),amount};
-    let ask=deal(false,2,1);
-    let sale=deal(true,1,100);
-    assert_eq!(goods_fee(1,&ask,&sale,30,120,250),Some(250));
-    assert_eq!(goods_fee(1,&ask,&sale,30,120,249),None);
-    assert_eq!(goods_fee(0,&ask,&sale,30,120,250),None);
-    assert_eq!(goods_fee(1,&ask,&deal(true,0,1),30,120,250),None);
-    assert_eq!(goods_fee(1,&ask,&deal(false,1,1),30,120,250),None);
-    assert_eq!(goods_fee(1,&ask,&sale,0,120,250),None);
-}
-
 #[test]
 fn meeting_detour_requires_room_and_a_return_strictly_before_due(){
     let mut day=crate::day0::Day0::load(std::path::Path::new("../world"),std::path::Path::new("target/day0")).unwrap();
