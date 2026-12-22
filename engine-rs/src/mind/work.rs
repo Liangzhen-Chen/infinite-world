@@ -175,8 +175,11 @@ impl Game{
                 cash.clone_from(&b.recall.cash_orders);
             }
             // 熟食收购离场时已从本集订单中删除，不随其他挂牌重新生效。
-            if orders!=b.recall.orders{
-                for (_,_,seen) in &mut orders{*seen=Trace{minute:now,repeats:0};}
+            let orders_changed=orders!=b.recall.orders;
+            if orders_changed||cash!=b.recall.cash_orders{
+                for (g,_,seen) in &mut orders{
+                    if orders_changed||cash.iter().any(|(o,_)|o.want==*g){*seen=Trace{minute:now,repeats:0};}
+                }
             }
         }else{cash.clone_from(&b.recall.cash_orders);}
         (job!=b.recall.job||orders!=b.recall.orders||cash!=b.recall.cash_orders).then_some((job,orders,cash))
@@ -796,7 +799,8 @@ impl<'a> Belief<'a>{
         if self.craft.is_empty()||!self.order_active||self.view.body.needs.iter().any(|n|n.severity>0&&n.severity>=n.feel.unwrap_or(0)){return required;}
         if let Some(batch)=self.restock(){return batch;}
         for &(g,n,t) in &self.recall.orders{
-            if !self.actionable(g,t)||self.stock(g)>=n+self.reserve_goods(g){continue;}
+            let n=self.recall.remaining_orders(g,n,self.parameters,self.view.minute);
+            if n<=0||!self.actionable(g,t)||self.stock(g)>=n+self.reserve_goods(g){continue;}
             let Some((_,r,s))=self.craft.iter().find(|(_,r,s)|self.possible_recipe(r,*s,Some(g))) else{continue;};
             // 旧行情可以自己备货。花钱求料要有眼前来得及做完、送回的单。
             let Some(station)=self.station(r,self.local_town) else{continue;};
@@ -1161,4 +1165,53 @@ fn duplicate_local_orders_still_compete_by_deadline_value_and_sequence(){
         }
     }
     panic!("开局未找到能交付的同地工单");
+}
+
+#[test]
+fn renewals_and_cancellations_are_only_seen_at_the_market(){
+    use crate::{day0::Day0,trade::GoodsPair};
+    let mut day=Day0::load(std::path::Path::new("../world"),std::path::Path::new("target/day0")).unwrap();
+    let c=County::take(&mut day).unwrap();
+    let mut game=Game::new(&c);
+    game.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+    let (id,market,want)=c.residents.keys().find_map(|id|{
+        let b=game.projected(&c,id).ok()?;
+        let market=b.recall.market?;
+        if b.location==market{return None;}
+        let g=game.available_crafts(&c,id).iter().find_map(|(_,r,skill)|r.outputs.iter().find_map(|o|{
+            let g=c.products.id[&o.resource];
+            (!prepared_food(b.products,&b.view,g)&&b.expected(r,*skill,g)).then_some(g)
+        }))?;
+        Some((id,market,g))
+    }).unwrap();
+    let give=Good(c.products.medium.iter().position(|q|*q).unwrap());
+    let now=game.minute;
+    let see=|game:&Game,at_market:bool,until:Option<i64>|{
+        let mut b=game.projected(&c,id).unwrap();
+        if at_market{b.location=market;}
+        b.craft=game.available_crafts(&c,id);
+        if let Some(expires)=until{
+            b.view.offers.push(Quote{goods:GoodsPair{give,want,gives_money:true,wants_money:false},seq:1,
+                reason:None,cannot:Some("why_not_enough"),id:"offer",place:c.geo.name(market),mine:false,reply:false,
+                give:c.products.name(give),want:c.products.name(want),qty:1,want_qty:1,
+                thread:None,start:now,replied:None,previous:None,expires,hear:now,busy:false,answerable:true,paused:false});
+        }
+        game.order_update(&c,id,&mut b)
+    };
+    let (_,orders,cash)=see(&game,true,Some(now+2)).unwrap();
+    assert_eq!(cash.len(),1);
+    let r=game.recall_mut(id);
+    r.orders=orders;
+    r.cash_orders=cash;
+    assert!(see(&game,false,None).is_none());
+    assert_eq!(game.actors()[id].recall.remaining_orders(want,1,&c.parameters,now+2),0);
+    game.minute+=1;
+    let (_,orders,cash)=see(&game,true,Some(now+4)).unwrap();
+    assert_eq!((orders[0].1,cash.len(),cash[0].0.expires,cash[0].1.minute),(1,1,now+4,now+1));
+    let r=game.recall_mut(id);
+    r.orders=orders;
+    r.cash_orders=cash;
+    assert_eq!(r.remaining_orders(want,1,&c.parameters,now+2),1);
+    let (_,orders,cash)=see(&game,true,None).unwrap();
+    assert!(cash.is_empty()&&orders.is_empty());
 }

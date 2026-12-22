@@ -517,7 +517,8 @@ impl Game{
         let hours=c.parameters.market.hours(self.minute,c.day);
         let open=hours.1.is_some();
         let visit=open||a.recall.remembers_market(&c.parameters,self.minute);
-        let order_active=a.recall.orders.iter().any(|&(g,_,t)|t.fresh(&c.parameters,self.minute)&&work::current(&c.products,&v,c.day,hours.1,g,t));
+        let order_active=a.recall.orders.iter().any(|&(g,n,t)|t.fresh(&c.parameters,self.minute)
+            &&work::current(&c.products,&v,c.day,hours.1,g,t)&&a.recall.remaining_orders(g,n,&c.parameters,self.minute)>0);
         let orders=a.recall.job.is_some()||order_active;
         let commerce=visit||orders||!v.offers.is_empty()||a.recall.market==Some(a.location());
         let mut pantry:Vec<(crate::index::Good,i128)>=Vec::new();
@@ -758,6 +759,10 @@ impl Game{
         if !c.places.contains_key(self.actors()[id].site()){return Err(UNKNOWN);}
         let memory=crate::phases::Phase::Memory.start();
         self.check_goal(c,id);
+        let now=self.minute;
+        if self.actors()[id].recall.cash_orders.iter().any(|(o,t)|o.expires<=now||!t.fresh(&c.parameters,now)){
+            self.recall_mut(id).prune_orders(&c.parameters,now);
+        }
         drop(memory);
         let mut remember=true;
         let mut sold=None;

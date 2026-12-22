@@ -15,7 +15,8 @@ pub(super) fn free(v:&SubjectiveView<'_>,items:&Table<Item>,r:&Recall,goods:&Pro
         let Some(it)=items.get(&l.resource) else{continue};
         let per=holds(it,product);
         if per<=0{continue;}
-        if l.loose&&r.orders.iter().any(|&(g,_,t)|goods.name(g)==l.resource&&t.fresh(p,v.minute))&&
+        if l.loose&&r.orders.iter().any(|&(g,n,t)|goods.name(g)==l.resource&&t.fresh(p,v.minute)
+            &&r.remaining_orders(g,n,p,v.minute)>0)&&
             v.lots.iter().any(|(_,k)|k.place.is_none()&&!k.loose&&k.resource==l.resource){continue;}
         room+=per*l.qty;
     }

@@ -182,9 +182,9 @@ impl Recall{
             .map(|(o,_)|i128::from(o.count)).sum::<i128>()
     }
 
-    fn prune_orders(&mut self,p:&Parameters,now:i64){
+    pub(crate) fn prune_orders(&mut self,p:&Parameters,now:i64){
         self.cash_orders.retain(|(o,t)|{
-            if o.expires>now&&t.fresh(p,now){return true;}
+            if o.expires>now&&t.fresh(p,now)&&self.orders.iter().any(|(g,_,at)|*g==o.want&&at.fresh(p,now)){return true;}
             if let Some((_,n,_))=self.orders.iter_mut().find(|(g,_,_)|*g==o.want){*n-=i128::from(o.count);}
             false
         });
