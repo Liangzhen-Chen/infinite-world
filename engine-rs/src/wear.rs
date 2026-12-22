@@ -239,20 +239,26 @@ impl Game{
         let prior=(from.min(end)-start).max(0);
         let mut left=elapsed-shared-prior;
         let mut fire=Vec::new();
+        let mut coverage=Vec::new();
         for (key,l) in self.ledger().held(&owner){
             if left<=0{break;}
             if !l.spendable||l.place.as_ref()!=Some(a.site()){continue;}
             let Some(unit)=h.minutes(c,&l.resource) else{continue};
             let qty=l.qty.min(i128::from((left+unit-1)/unit));
             fire.push(Leg{from:Source::Lot(owner.clone(),key.clone()),resource:l.resource.clone(),qty,to:None});
-            left-=qty as i64*unit;
+            let span=qty as i64*unit;
+            coverage.push((end-left,span.min(left)));
+            left-=span;
             if left<=0{break;}
         }
         if !fire.is_empty(){
             self.burn(c,&owner,&fire)?;
             let origin=if shared>0{from}else{start};
             self.heated(owner,(origin,end-left));
-            for l in fire{self.notice(c,id,"notice_heating",&l.resource,l.qty);}
+            // 本次补烧接在原有余火之后。结算时刻与每批柴实际覆盖的休息时段分开记录。
+            for (l,interval) in fire.into_iter().zip(coverage){
+                self.notice_during(c,id,"notice_heating",&l.resource,l.qty,Some(interval));
+            }
         }
         left=prior+left.max(0);
         if left>0{
