@@ -111,7 +111,7 @@ impl Belief<'_>{
             if l.place.is_none()||l.resource!=name||l.qty<qty||!self.sale_stock(i){continue;}
             let dt=pick.checked_add(self.return_time(c,v.site,pos,place,pick,mass)?)?;
             if sale(dt){
-                let action=Action::Stow{direction:Direction::Pick,owner:l.owner.clone(),key:(*key).clone(),qty:o.count,to:None};
+                let action=Action::Stow{direction:crate::data::Direction::Pick,owner:l.owner.clone(),key:(*key).clone(),qty:o.count,to:None};
                 return Some((Some(Step::Go(action,pick)),dt));
             }
         }
