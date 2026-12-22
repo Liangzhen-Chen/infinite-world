@@ -63,7 +63,7 @@ struct Belief<'a>{
     free:Vec<crate::index::Good>,
     routes_ready:bool,
     can_gather:bool,
-    known_liquid:Vec<(Site,crate::index::Good,i128,i64)>,
+    known_liquid:Vec<(Site,crate::index::Good,Option<i128>,i64)>,
     harvest:Vec<(Draw<'a>,i64,&'a str,i64)>,
 }
 
@@ -568,14 +568,13 @@ impl Game{
                 let here=v.here.iter().find(|x|x.tap==tap);
                 let row=c.geo.source(tap).1;
                 let seen=if here.is_some(){None}else{belief.recall.draw(tap,&c.parameters,v.minute)};
-                if row.vessel{
-                    if let Some(amount)=seen.filter(|&q|q>0){
-                        if let Some(rate)=c.parameters.methods.values().filter(|m|m.kinds.contains(&row.kind)).map(|m|m.rate).max(){
-                            belief.known_liquid.push((site,c.products.tap_good[tap.0],amount,rate));
-                        }
+                let known=here.is_some()||remembered||seen.is_some();
+                if row.vessel&&known{
+                    if let Some(rate)=c.parameters.methods.values().filter(|m|m.kinds.contains(&row.kind)).map(|m|m.rate).max(){
+                        let amount=here.map(|s|s.available).or(seen);
+                        belief.known_liquid.push((site,c.products.tap_good[tap.0],amount,rate));
                     }
                 }
-                let known=here.is_some()||remembered||seen.is_some();
                 // canGather 只问本聚落有没有本人知道的散装取用点，不要求记得有货或已算通路线。
                 if known&&!row.vessel&&belief.town.is_some()&&c.geo.town[site.0]==belief.town{
                     belief.can_gather=true;

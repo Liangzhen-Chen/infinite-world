@@ -495,11 +495,22 @@ impl<'a> Belief<'a>{
         }
         let mass=count.checked_mul(self.items[name].mass.into())?;
         self.trips.iter().filter(|t|t.town==self.town&&!t.hidden&&t.products.contains(&name)).filter_map(|t|{
-            let rate=self.known_liquid.iter().filter(|&&(site,k,have,_)|site==t.site&&g==k&&have>=count).map(|p|p.3).max()?;
+            let rate=self.known_liquid.iter().filter(|&&(site,k,have,_)|site==t.site&&g==k&&have.is_some_and(|n|n>=count)).map(|p|p.3).max()?;
             let draw=ceiling(mass,rate);
             if draw>self.parameters.work_limit{return None;}
             Some((Self::go(t),t.minutes.checked_mul(2)?.checked_add(draw)?))
         }).min_by_key(|p|p.1)
+    }
+
+    // 数量未知只安排到场观察，不预记整批可得量或制作完成时间。
+    fn inspect_liquid(&self,g:Good,count:i128)->Option<(Plan,i64)>{
+        let name=self.products.name(g);
+        if !self.products.vessel[g.0]||count<=0||self.spare(name)<count||self.unslowed(name,count)<count{return None;}
+        let mass=count.checked_mul(self.items[name].mass.into())?;
+        let trip=self.trips.iter().filter(|t|t.town==self.town&&!t.hidden&&t.products.contains(&name)&&
+            self.known_liquid.iter().any(|&(site,k,have,rate)|site==t.site&&g==k&&have.is_none()&&
+                ceiling(mass,rate)<=self.parameters.work_limit)).min_by_key(|t|t.minutes)?;
+        Some((Self::go(trip),trip.minutes))
     }
 
     fn station(&self,recipe:&Recipe,workplace:Option<Site>)->Option<Option<&Trip<'a>>>{
@@ -601,8 +612,9 @@ impl<'a> Belief<'a>{
                     pickup_minutes=pickup_minutes.checked_add(dt)?;
                 }else if job.is_some(){return None;}
                 else if self.products.vessel[g.0]{
-                    let (plan,trip)=self.liquid_trip(g,short)?;
-                    return Some((plan,duration.checked_add(trip)?));
+                    return if let Some((plan,trip))=self.liquid_trip(g,short){
+                        Some((plan,duration.checked_add(trip)?))
+                    }else{self.inspect_liquid(g,short)};
                 }
                 else if let Some(plan)=self.gather(key,short){return Some((plan,duration));}
                 else{
@@ -929,3 +941,6 @@ fn wet_chain_prepares_vessel_intermediate_and_liquid(){
 
 #[cfg(test)]
 mod engine_hardening_013a;
+
+#[cfg(test)]
+mod wet_chain_regression_013a;
