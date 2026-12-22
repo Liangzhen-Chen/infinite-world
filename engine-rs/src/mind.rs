@@ -383,7 +383,7 @@ impl Game{
         let a=&self.actors()[id];
         let market=c.visitors.get(id).or_else(||c.residents.get(id)).and_then(|r|r.market.as_deref());
         if a.busy()||a.outside()||market!=Some(a.site())||c.parameters.market.hours(self.minute,c.day).1.is_none(){return false;}
-        if c.visitors.contains_key(id){return true;}
+        if a.departure(c).is_some(){return self.caravan_continuation(c,id);}
         let Ok(b)=self.projected(c,id) else{return false};
         let g=c.products.id[good];
         if b.ready_to_sell(g)>=i128::from(qty)&&b.view.lots.iter().any(|(k,l)|l.good==Some(g)&&l.qty>=i128::from(qty)&&b.sale_lot(k,l)){

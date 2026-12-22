@@ -1,10 +1,10 @@
 // 相同创世、相同开局。核过原始摘要和每笔拒绝的请求边界后才比较分段。
 import {readFileSync,readdirSync} from 'node:fs';
-import {join,dirname} from 'node:path';
+import {join,dirname,sep} from 'node:path';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 const root=process.env.COUNTY_PROTOCOL_TEMP;
-const files=readdirSync(root,{recursive:true}).filter(n=>n.endsWith('/county/0.json'));
+const files=readdirSync(root,{recursive:true}).filter(n=>n.endsWith(sep+'county'+sep+'0.json'));
 assert.equal(files.length,1);
 const read=path=>readFileSync(path,'utf8');
 const checksum=text=>createHash('sha256').update(text).digest('hex');
@@ -28,10 +28,11 @@ assert.deepEqual(piecewise.inputs.slice(1),Array.from({length:total},()=>({step:
 assert.equal(pack.manifest.clockMinute,at+total);
 
 // 逐分钟推进记录每个拒绝时刻，以它核对整日推进的事件边界和原因。
-const reference=piecewise.events.map(({actor,code,reason,seq})=>{
+const reference=piecewise.events.map(event=>{
+  const {reason,seq}=event;
   assert.ok(typeof reason==='string'&&reason.length>0);
   assert.ok(seq>=2&&seq<=total+1);
-  return {actor,code,reason,minute:at+seq-1};
+  return {event,minute:at+seq-1};
 });
 assert.ok(reference.length>0);
 function checkEvents(game){
@@ -46,10 +47,10 @@ function checkEvents(game){
   });
   assert.equal(from,game.minute);
   assert.equal(game.events.length,reference.length);
-  for(const [i,{actor,code,reason,minute}] of reference.entries()){
+  for(const [i,{event,minute}] of reference.entries()){
     const span=bounds.find(b=>b.from<minute&&minute<=b.until);
     assert.ok(span);
-    assert.deepEqual(game.events[i],{kind:'event',ok:false,actor,code,reason,seq:span.seq});
+    assert.deepEqual(game.events[i],{...event,seq:span.seq});
   }
 }
 
@@ -57,7 +58,7 @@ function comparison(text,game){
   checkEvents(game);
   const [first,...tail]=game.events;
   for(const events of [[{...first,seq:first.seq+1},...tail],tail,[first,...game.events],
-      [{...first,reason:''},...tail]]){
+      [{...first,reason:''},...tail],[{...first,facts:{...first.facts,tampered:true}},...tail]]){
     assert.throws(()=>checkEvents({...game,events}),assert.AssertionError);
   }
   // 只在副本中换序号，先要求事件原文能逐字节复现。其他字段不经 JS 数值再序列化。

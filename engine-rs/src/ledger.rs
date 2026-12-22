@@ -652,8 +652,16 @@ impl Ledger {
 
     // 分区指令只能由约定写者签发。锁、退和交付均沿用同一份暂存及守恒检查。
     pub(crate) fn post_partition(&mut self,c:&County,legs:&[Leg],partition:Option<crate::game::Partition>)->Result<(),Refusal>{
+        self.post_checked(c,legs,partition,true)
+    }
+
+    pub(crate) fn check_post(&mut self,c:&County,legs:&[Leg])->Result<(),Refusal>{
+        self.post_checked(c,legs,None,false)
+    }
+
+    fn post_checked(&mut self,c:&County,legs:&[Leg],partition:Option<crate::game::Partition>,commit:bool)->Result<(),Refusal>{
         // 单笔消耗在写入前完成全部核验，不需要复制整户财物来回滚。
-        if let [Leg{from,resource,qty,to:None}]=legs{
+        if let (true,[Leg{from,resource,qty,to:None}])=(commit,legs){
             if *qty<=0{return Err(INVALID);}
             let total=self.outflow.get(resource).copied().unwrap_or(0).checked_add(*qty).ok_or(INVALID)?;
             match from {
@@ -788,6 +796,7 @@ impl Ledger {
                     && Self::space(c,&lot.resource,lots())? < 0 { return Err(DENIED); }
             }
         }
+        if !commit{return Ok(());}
         for pair in moved {
             let (owner,key)=&pair;
             let before=self.goods.get(owner).and_then(|row|row.get(key)).and_then(|l|l.place.as_ref());
