@@ -23,6 +23,7 @@ struct Belief<'a>{
     products:&'a crate::index::Products,
     nutrition:&'a [(String,Vec<i64>)],
     payer:bool,
+    supply_contract:bool,
     focus:bool,
     flow:bool,
     kin:Vec<std::borrow::Cow<'a,crate::memory::Kin>>,
@@ -352,7 +353,8 @@ impl Game{
         let hours=c.parameters.market.hours(self.minute,c.day);
         let open=hours.1.is_some();
         let visit=open||a.recall.remembers_market(&c.parameters,self.minute);
-        let orders=a.recall.job.is_some()||a.recall.orders.iter().any(|(_,_,t)|t.fresh(&c.parameters,self.minute));
+        let supply=self.known_agreements(id).any(|r|r.issuer!=id&&r.deliver.source.is_none());
+        let orders=supply||a.recall.job.is_some()||a.recall.orders.iter().any(|(_,_,t)|t.fresh(&c.parameters,self.minute));
         let commerce=visit||orders||!v.offers.is_empty()||a.recall.market==Some(a.location());
         let mut pantry:Vec<(crate::index::Good,i128)>=Vec::new();
         // 第一次求购也要看家人的报告，不能等自己挂过单才计全户日需。
@@ -445,7 +447,7 @@ impl Game{
         let nutrition=c.products.supply.get(&v.body.species).map_or(&[][..],Vec::as_slice);
         let unavailable=v.lots.iter().filter(|(k,l)|l.owner==id&&l.place.is_none()&&
             (!l.loose||l.good.is_some_and(|g|c.products.container[g.0]))&&!self.can_pay(c,id,k,l)).map(|(k,_)|k.as_str()).collect();
-        Ok(Belief{unavailable,view:v,daily,next_need:Default::default(),margins:Default::default(),prices:Default::default(),filled,local_town,kin,pantry,products:&c.products,nutrition,payer,
+        Ok(Belief{unavailable,view:v,supply_contract:supply,daily,next_need:Default::default(),margins:Default::default(),prices:Default::default(),filled,local_town,kin,pantry,products:&c.products,nutrition,payer,
             sale_limit:Default::default(),
             focus:self.metrics.focus.contains(id),
             flow:self.metrics.flow,
@@ -461,7 +463,10 @@ impl Game{
         let a=&self.actors()[id];
         self.bearings(c,&mut belief.view);
         let v=&belief.view;
-        let commerce=belief.market_active||!belief.craft.is_empty()||!v.offers.is_empty()||belief.recall.job.is_some()||!belief.recall.orders.is_empty();
+        let delivery=self.known_agreements(id).find(|r|r.counterparty.as_deref()==Some(id))
+            .map(|r|r.place.as_str());
+        let commerce=delivery.is_some()||belief.supply_contract||
+            belief.market_active||!belief.craft.is_empty()||!v.offers.is_empty()||belief.recall.job.is_some()||!belief.recall.orders.is_empty();
         // 备粮已用此刻的出发格、负重和步速算过赶集路程，只在这次感知内使用。
         let journey=|site|{
             if let Some((_,time,cell))=belief.itinerary.as_ref().filter(|p|p.0==site){
@@ -485,7 +490,7 @@ impl Game{
             while recalled.peek().is_some_and(|o|o.site<site){recalled.next();}
             let memory=recalled.peek().copied().filter(|o|o.site==site);
             let taps=&c.geo.direct[site.0];
-            let shop_site=commerce&&(Some(site)==belief.recall.market||
+            let shop_site=delivery==Some(c.geo.name(site))||commerce&&(Some(site)==belief.recall.market||
                 belief.recall.job.is_some_and(|j|j.site==site)||!belief.craft.is_empty()&&c.geo.equipped[site.0]);
             if taps.is_empty()&&!shop_site&&!any_felt&&Some(site)!=home{continue;}
             // freeFor 取本人知道的所有地点。为家人代买时，本人可能没觉得渴，
@@ -570,7 +575,7 @@ impl Game{
                     continue;
                 }
             }
-            if self.known_agreements(id).any(|r|r.status=="active"){
+            if belief.supply_contract||self.known_agreements(id).any(|r|r.status=="active"){
                 self.routes(c,id,&mut belief);
             }
             if let Some(step)=self.agreement_step(c,id,&belief){

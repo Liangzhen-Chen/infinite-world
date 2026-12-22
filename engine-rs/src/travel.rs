@@ -9,6 +9,9 @@ pub struct Ground {
     // Only ground-storey obstructions exclude an outdoor interruption spot.
     pub(crate) footprints:BTreeMap<[i64;3],Site>,
     buildings:BTreeSet<[i64;3]>,
+    components:std::collections::HashMap<[i64;3],Vec<u32>>,
+    entrances:BTreeMap<Site,BTreeSet<u32>>,
+    adjacent:BTreeSet<(Site,Site)>,
     distances:std::cell::RefCell<Distances>,
     // 按起点格、目的地点缓存直线段。不同居民到达同一建筑的落脚格不一定相同。
     segments:std::cell::RefCell<Vec<Vec<(Site,Vec<Segment>)>>>,
@@ -34,7 +37,94 @@ impl Ground {
             for b in std::mem::take(&mut p.blocked){g.buildings.insert([b.w,b.x,b.y]);}
             for key in std::mem::take(&mut p.dry){g.regions.insert(key,c.geo.by_name[name]);}
         }
+        g.index_paths(c);
         g
+    }
+
+    // 无建筑的整块干地只存一个编号。有建筑时才逐格标注，屋顶不连通两侧街道。
+    fn index_paths(&mut self,c:&County){
+        let n=c.side();
+        let area=(n*n) as usize;
+        let walls=u32::MAX;
+        for &key in self.regions.keys(){self.components.insert(key,vec![0]);}
+        for &[w,x,y] in self.footprints.keys(){
+            if let Some(tile)=self.components.get_mut(&[w,x.div_euclid(n),y.div_euclid(n)]){
+                tile.resize(area,0);
+                tile[(y.rem_euclid(n)*n+x.rem_euclid(n)) as usize]=walls;
+            }
+        }
+        // 先在每个区域内部按行合并，再只比较相邻区域的公共边。
+        // 干地内部不必为每一个细格做四次跨表查询。
+        fn root(parent:&mut [u32],mut k:u32)->u32{
+            while parent[k as usize]!=k{
+                let next=parent[k as usize];
+                parent[k as usize]=parent[next as usize];
+                k=parent[k as usize];
+            }
+            k
+        }
+        fn join(parent:&mut [u32],a:u32,b:u32){
+            if a==u32::MAX||b==u32::MAX||a==b{return;}
+            let (x,y)=(root(parent,a),root(parent,b));
+            parent[x.max(y) as usize]=x.min(y);
+        }
+        let mut parent=Vec::new();
+        let side=n as usize;
+        for ids in self.components.values_mut(){
+            for k in 0..ids.len(){
+                if ids[k]==walls{continue;}
+                let left=if k%side>0{ids[k-1]}else{walls};
+                let above=if k>=side{ids[k-side]}else{walls};
+                ids[k]=if left==walls&&above==walls{
+                    let id=parent.len() as u32;
+                    parent.push(id);
+                    id
+                }else{
+                    join(&mut parent,left,above);
+                    left.min(above)
+                };
+            }
+        }
+        for (&key,site) in &self.regions{
+            let [w,x,y]=key;
+            let here=&self.components[&key];
+            for (other,across) in [([w,x-1,y],true),([w,x,y-1],false)]{
+                let Some(&peer)=self.regions.get(&other) else{continue};
+                if c.places[c.geo.name(*site)].town!=c.places[c.geo.name(peer)].town{continue;}
+                let there=&self.components[&other];
+                if here.len()==1&&there.len()==1{join(&mut parent,here[0],there[0]);continue;}
+                for j in 0..side{
+                    let (a,b)=if across{(j*side,j*side+side-1)}else{(j,area-side+j)};
+                    join(&mut parent,here[a.min(here.len()-1)],there[b.min(there.len()-1)]);
+                }
+            }
+        }
+        for ids in self.components.values_mut(){
+            for id in ids.iter_mut().filter(|k|**k!=walls){*id=root(&mut parent,*id);}
+        }
+        for (&[w,x,y],&site) in &self.footprints{
+            for [a,b] in [[x-1,y],[x+1,y],[x,y-1],[x,y+1]]{
+                if let Some(&other)=self.footprints.get(&[w,a,b]){
+                    self.adjacent.insert((site,other));
+                }else if let Some(id)=self.component(n,w,[a,b]){
+                    self.entrances.entry(site).or_default().insert(id);
+                }
+            }
+        }
+    }
+    fn component(&self,n:i64,w:i64,[x,y]:[i64;2])->Option<u32>{
+        let ids=self.components.get(&[w,x.div_euclid(n),y.div_euclid(n)])?;
+        Some(if ids.len()==1{ids[0]}else{ids[(y.rem_euclid(n)*n+x.rem_euclid(n)) as usize]})
+    }
+    pub(crate) fn connected(&self,n:i64,w:i64,start:[i64;2],goal:[i64;2],origin:Option<Site>,dest:Option<Site>)->bool{
+        let touches=|s,p|self.component(n,w,p).is_some_and(|id|self.entrances.get(&s).is_some_and(|set|set.contains(&id)));
+        match (origin,dest){
+            (None,None)=>self.component(n,w,start).is_some_and(|id|Some(id)==self.component(n,w,goal)),
+            (Some(s),None)=>touches(s,goal),
+            (None,Some(s))=>touches(s,start),
+            (Some(a),Some(b))=>a==b||self.adjacent.contains(&(a,b))||
+                self.entrances.get(&a).zip(self.entrances.get(&b)).is_some_and(|(x,y)|!x.is_disjoint(y)),
+        }
     }
 }
 

@@ -20,6 +20,8 @@ impl Game {
         }
         let mut v=self.perceive(c,id);
         let sources=self.commission_sources(c,&v);
+        let carried:std::collections::BTreeMap<_,_>=self.ledger().held(id).filter(|(_,l)|l.place.is_none()&&c.items.contains_key(&l.resource))
+            .enumerate().map(|(i,(key,_))|(key,i)).collect();
         // 本人已看到的条款明示了作业与交付地点，不能据此获知远处库存。
         let mut disclosed=BTreeSet::new();
         for row in self.known_agreements(id){
@@ -71,7 +73,8 @@ impl Game {
                     "id"|"obligation"=>self.known_agreements(id).filter(|r|match op{
                         "obligation.accept"=>r.status=="open"&&r.issuer!=id,
                         "obligation.cancel"=>r.status=="open"&&r.issuer==id,
-                        "obligation.fulfill"=>r.counterparty.as_deref()==Some(id),
+                        "obligation.fulfill"=>self.delivery_ready(c,id,r)&&v.lots.iter().any(|(k,l)|
+                            l.owner==id&&l.place.is_none()&&self.delivery_lot(c,id,k,r).is_ok()),
                         "take"=>r.counterparty.as_deref()==Some(id)&&r.deliver.source.is_some()&&r.remaining>0,
                         _=>false,
                     }).map(|r|r.id.clone()).collect(),
@@ -88,14 +91,16 @@ impl Game {
                                     Ok(_)=>true, Err(e)=>{why=Some(e);false}
                                 },
                                 "stow"=>c.direction(primitive).is_some_and(|dir|c.can_stow(dir,l,id,v.site,self.may_take(id,&l.owner))),
-                                "obligation.post"|"obligation.fulfill"|"offer.post"=>hand&&self.handover(c,id,k,1).is_ok(),
+                                "obligation.fulfill"=>hand&&self.known_agreements(id).any(|r|
+                                    self.delivery_ready(c,id,r)&&self.delivery_lot(c,id,k,r).is_ok()),
+                                "obligation.post"|"offer.post"=>hand&&self.handover(c,id,k,1).is_ok(),
                                 "offer.counter"=>hand&&self.handover(c,id,k,1).is_ok()&&v.offers.iter().any(|o|!o.mine&&o.answerable&&o.want==l.resource),
                                 _=>false,
                             };
                             if ok {
                                 goods.push(l.resource.clone());
                                 keys.push((l.owner.clone(),(*k).clone()));
-                                notes.push(json!({"qty":l.qty.to_string(),"durability":l.wear.map(|(left,_)|left as f64/c.scale as f64),"carried":hand,
+                                notes.push(json!({"qty":l.qty.to_string(),"durability":l.wear.map(|(left,_)|left as f64/c.scale as f64),"carried":hand,"carriedIndex":if hand{carried.get(*k)}else{None},
                                     "supplies":item.supply.get(&v.body.species).map(|s|s.keys().collect::<Vec<_>>()).unwrap_or_default()}));
                             }
                         }
@@ -184,6 +189,14 @@ impl Game {
                     }
                 }
                 v.links(c,&mut r,op);
+                if op=="obligation.fulfill"{
+                    let allow=r["slots"]["id"].as_array().unwrap().iter().map(|which|{
+                        menu.keys[action].iter().enumerate().filter_map(|(i,(_,k))|
+                            self.known_agreements(id).any(|a|which==&a.id&&self.delivery_lot(c,id,k,a).is_ok()).then_some(i)
+                        ).collect::<Vec<_>>()
+                    }).collect::<Vec<_>>();
+                    r["cascade"]["goods"]=json!({"by":"id","allow":allow});
+                }
                 if op=="obligation.post"&&!sources.is_empty(){
                     let choices=r["slots"]["want"].as_array().unwrap();
                     let allow=sources.values().map(|goods|choices.iter().enumerate().filter_map(|(i,x)|

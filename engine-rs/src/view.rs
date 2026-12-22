@@ -80,7 +80,9 @@ impl Menu {
             for (slot,filter) in cascade {
                 let by = filter["by"].as_str().ok_or(SLOT)?;
                 if self.optional.get(id).is_some_and(|s|s.contains(by))&&!indexes.contains_key(by){continue;}
-                if !filter["allow"][indexes[by]].as_array().ok_or(SLOT)?.contains(&json!(indexes[slot])) {return Err(SLOT);}
+                let Some(&child)=indexes.get(slot) else{continue};
+                let parent=*indexes.get(by).ok_or(SLOT)?;
+                if !filter["allow"][parent].as_array().ok_or(SLOT)?.contains(&json!(child)){return Err(SLOT);}
             }
         }
         for (key,bounds) in numbers {
@@ -244,7 +246,7 @@ impl Game {
             let needs:Vec<_>=v.body.needs.iter().filter(|_|!a.lost).map(|n|json!({"need":n.id,"status":n.status,"severity":n.severity as f64/UNIT as f64})).collect();
             let skills:Vec<_>=v.body.skills.keys().map(|key|{
                 let (base,value)=a.score(c,key,v.minute);
-                json!({"skill":key,"base":base as f64/c.scale as f64,"value":value.map(|n|n as f64/c.scale as f64),"band":null})
+                json!({"skill":key,"base":base as f64/c.scale as f64,"value":value.map(|n|n as f64/c.scale as f64),"band":c.learning.band(value.unwrap_or(base))})
             }).collect();
             out["recalled"]=json!({"sources":remembered});
             if !a.lost && !travelling {

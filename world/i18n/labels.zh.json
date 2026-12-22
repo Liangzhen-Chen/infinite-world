@@ -6277,13 +6277,13 @@
   "label": "有内容被丢弃"
  },
  "uitok_notice_interrupted": {
-  "label": "现场有变，已停下"
+  "label": "身体状况或现场有变化，已停下。请查看身体提醒和还价消息。"
  },
  "uitok_notice_offline": {
   "label": "连不上"
  },
  "uitok_notice_stale": {
-  "label": "画面可能已过期"
+  "label": "刚才的画面已经过期，请看清当前位置后再操作。"
  },
  "uitok_notice_waiting": {
   "label": "等待中"

@@ -447,31 +447,43 @@ impl Ledger {
 
     // 与容器分配的排序相同，先逐件物再散货。同批取最后几件，按账户顺序搬里面的货。
     pub fn contents(&self,c:&County,holder:&str,key:&str,count:i128)->Result<Vec<Leg>,Refusal>{
+        self.contents_batch(c,holder,&[(key,count)])
+    }
+
+    // 盛量仍按原始容器顺序计算。各容器从同一张扣余表取货，不能重复使用前批。
+    pub(crate) fn contents_batch(&self,c:&County,holder:&str,containers:&[(&str,i128)])->Result<Vec<Leg>,Refusal>{
         let row=self.goods.get(holder).ok_or(DENIED)?;
-        let lot=row.get(key).ok_or(DENIED)?;
-        if !lot.spendable{return Ok(vec![]);}
-        let Some(item)=c.items.get(&lot.resource).filter(|it|!it.fits.is_empty()) else{return Ok(vec![])};
-        if count<=0||count>lot.qty{return Err(DENIED);}
         let mut moves=vec![];
-        for (product,fit) in &item.fits{
-            if matches!(fit,Fit::Count(0)){continue;}
-            let here=||row.iter().filter(|(_,l)|l.place==lot.place);
-            let mut held=here().filter(|(_,l)|l.resource==*product).map(|(_,l)|l.qty).sum::<i128>();
-            if held==0{continue;}
-            let Fit::Count(per)=*fit else{return Err(UNKNOWN);};
-            let per=i128::from(per);
-            let rank=(lot.instance.is_none(),lot.instance.as_deref().unwrap_or(key));
-            for (k,l) in here(){
-                if (l.instance.is_none(),l.instance.as_deref().unwrap_or(k.as_str()))<rank{
-                    held-=Self::capacity(c,l,product)?*l.qty;
+        let mut remaining=std::collections::BTreeMap::new();
+        for &(key,count) in containers{
+            let lot=row.get(key).ok_or(DENIED)?;
+            if !lot.spendable{continue;}
+            let Some(item)=c.items.get(&lot.resource).filter(|it|!it.fits.is_empty()) else{continue};
+            if count<=0||count>lot.qty{return Err(DENIED);}
+            for (product,fit) in &item.fits{
+                if matches!(fit,Fit::Count(0)){continue;}
+                let here=||row.iter().filter(|(_,l)|l.place==lot.place);
+                let mut held=here().filter(|(_,l)|l.resource==*product).map(|(_,l)|l.qty).sum::<i128>();
+                if held==0{continue;}
+                let Fit::Count(per)=*fit else{return Err(UNKNOWN);};
+                let per=i128::from(per);
+                let rank=(lot.instance.is_none(),lot.instance.as_deref().unwrap_or(key));
+                for (k,l) in here(){
+                    if (l.instance.is_none(),l.instance.as_deref().unwrap_or(k.as_str()))<rank{
+                        held-=Self::capacity(c,l,product)?*l.qty;
+                    }
                 }
-            }
-            let mut left=(held-per*(lot.qty-count)).min(per*count);
-            for (k,l) in here().filter(|(_,l)|l.resource==*product){
-                if left<=0{break;}
-                let qty=left.min(l.qty);
-                moves.push(Leg{from:Source::Lot(holder.into(),k.clone()),resource:product.clone(),qty,to:None});
-                left-=qty;
+                let mut left=(held-per*(lot.qty-count)).min(per*count);
+                for (k,l) in here().filter(|(_,l)|l.resource==*product){
+                    if left<=0{break;}
+                    let balance=remaining.entry(k).or_insert(l.qty);
+                    let qty=left.min(*balance);
+                    if qty==0{continue;}
+                    *balance-=qty;
+                    moves.push(Leg{from:Source::Lot(holder.into(),k.clone()),resource:product.clone(),qty,to:None});
+                    left-=qty;
+                }
+                if left>0{return Err(DENIED);}
             }
         }
         Ok(moves)

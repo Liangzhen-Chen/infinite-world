@@ -15,7 +15,7 @@ const net = {
   /** @param {string} route @param {unknown} body */
   async post(route, body) {
     const r = await fetch(route, { method: 'POST', headers: { 'content-type': JSON_TYPE }, body: JSON.stringify(body) });
-    return { wireBody: r.headers.get(WIRE_BODY), bytes: new Uint8Array(await r.arrayBuffer()) };
+    return { saveSlotCount: Number(r.headers.get('Save-Slot-Count')), wireBody: r.headers.get(WIRE_BODY), bytes: new Uint8Array(await r.arrayBuffer()) };
   },
   /** @param {string} path */
   async getJson(path) {

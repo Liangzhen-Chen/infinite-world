@@ -55,8 +55,7 @@ impl Growth{
 
     pub fn rates(&self,profile:Option<usize>,minute:i64,prior:Option<i64>,scale:i64,
         mut write:impl FnMut(usize,&str,i64,Option<(i64,i64)>,i64))->Option<(i64,i64,Option<i64>)>{
-        let k=profile?;
-        let p=&self.people[k];
+        let p=self.people.get(profile?)?;
         let age=minute-p.birth;
         let relative=|[n,d]:[i64;2]|ratio(age,n,d);
         let maturity=relative(p.maturity);

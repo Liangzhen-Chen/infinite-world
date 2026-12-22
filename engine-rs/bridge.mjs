@@ -88,10 +88,9 @@ export async function initRust(router, saveRoot, client) {
     recovering = true;
     try {
       await next.call('createSession', creation);
-      let result = await next.call(restart?'snapshot':'act', {route,body});
-      if (route === 'save_import' && result.result === 'ok') {
-        result = await next.call('act',{route:'menu',body:{payload:'act',save:'load',saveSlot:body.slot}});
-      }
+      const result = await next.call(restart?'snapshot':'act', {route,body});
+      // 导入只写目标槽。没有健康会话时，仍须明确读档或建人才能接管。
+      if (route === routes.save_import) return result;
       if (stopped) throw Error('宿主已关闭');
       if (result.result === 'ok') {
         rpc.close();
@@ -105,7 +104,7 @@ export async function initRust(router, saveRoot, client) {
     }
   }
   try {
-    const { wire, kernelConstants, maxBodyBytes, opening } = await rpc.call('createSession', creation);
+    const { wire, kernelConstants, maxBodyBytes, opening, saveSlotCount } = await rpc.call('createSession', creation);
     installByteConstants(kernelConstants);
     const { requestCap, replyCap } = createRouterCaps(router);
     const contract = () => ({ wire, maxBodyBytes });
@@ -133,11 +132,11 @@ export async function initRust(router, saveRoot, client) {
         try {
           const restart = route === routes.menu && method === 'snapshot' && body.panel === 'restart';
           if (recovering) return replyCap.postReply(reply, {result:'error',code:rpc.closed?'E-ENGINE-LOST':'E-ENGINE-FAULT'});
-          if (rpc.closed || (fault && restart)) {
+          if (rpc.closed || fault) {
             const create = !creation.seats && !Object.hasOwn(body,'save') && opening.includes(body.actionId ?? body.act);
             const resume = route === routes.menu && body.payload === 'act' && (body.save === 'load' || create);
             if (stopped || !(restart || resume || route === routes.save_import)) {
-              return replyCap.postReply(reply, {result:'error',code:'E-ENGINE-LOST'});
+              return replyCap.postReply(reply, {result:'error',code:rpc.closed?'E-ENGINE-LOST':'E-ENGINE-FAULT'});
             }
             result = await recover(route,body,restart);
           } else {
@@ -162,6 +161,6 @@ export async function initRust(router, saveRoot, client) {
       try { return statSync(url).isFile() ? readFileSync(url) : null; }
       catch { return null; }
     });
-    return { close() { stopped = true; rpc.close(); } };
+    return { saveSlotCount, close() { stopped = true; rpc.close(); } };
   } catch (error) { rpc.close(); throw error; }
 }

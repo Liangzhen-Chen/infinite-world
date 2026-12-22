@@ -8,7 +8,7 @@
 import { desktop } from './desktop.mjs';
 import { loadLabels } from './labels.mjs';
 
-/** @typedef {{wireBody: string | null, bytes: Uint8Array}} RawReply */
+/** @typedef {{wireBody: string | null, bytes: Uint8Array, saveSlotCount?: number}} RawReply */
 /** @typedef {{post: (route: string, body: unknown) => Promise<RawReply>, getJson: (path: string) => Promise<any>, decode: (bytes: Uint8Array) => string}} Net */
 /** @typedef {{root: () => any, el: (tag: string) => any, setTitle: (text: string) => void, viewport?: Window}} Dom */
 /** @typedef {{download: (name: string, bytes: Uint8Array) => void, pick: () => Promise<string | null>}} Files */
@@ -166,8 +166,12 @@ export async function mount(caps) {
   };
 
   /** 发一条上行并解出回复；连不上返回 null 并亮「连不上」。 @param {string} route @param {unknown} body */
-  // 一次只做一件事（SLIM-1A 防连点）：一次操作从发请求到整页重画完才算完，其间再点任何按钮即忽略（返回 null，同未发出）。
+  // 从发请求到整页重画期间锁住重复操作。只有在途停步可等到本次刷新后再核对目标。
   let inFlight = false;
+  /** @type {(() => void) | undefined} */
+  let pendingStop;
+  /** @type {string | undefined} */
+  let travellingTo;
   /** @template T @param {() => Promise<T>} work @returns {Promise<T | null>} */
   const exclusive = async (work) => {
     if (inFlight) return null;
@@ -176,6 +180,9 @@ export async function mount(caps) {
       return await work();
     } finally {
       inFlight = false;
+      const stop = pendingStop;
+      pendingStop = undefined;
+      stop?.();
     }
   };
   const send = async (route, body) => {
@@ -662,11 +669,11 @@ export async function mount(caps) {
       }
       bodies[block.block].replaceChildren(...buttons);
     },
-    save(block) {
+    save(block, view) {
       if (bodies[block.block].childElementCount > 0) return;
       const label = el('label', { code: block.slotToken });
       const select = el('select', { code: block.slotToken });
-      for (const n of block.slots) {
+      for (let n = 0; n < view.saveSlotCount; n++) {
         const opt = el('option', { value: n });
         opt.value = String(n);
         opt.textContent = String(n);
@@ -701,13 +708,23 @@ export async function mount(caps) {
         const bytes = await files.pick();
         if (bytes === null) return;
         await exclusive(async () => {
-          const raw = await send('import', { slot: slot(), bytes });
+          const target = slot();
+          const raw = await send('import', { slot: target, bytes });
           if (raw === null) return;
           const result = json(raw);
           record(block.buttons.import, result);
-          if (!recovery.hidden && result.result !== RESULT_OK) {
-            if (result.code) recovery.querySelector('p')?.replaceChildren(named('span', result.code, HINT));
-            return;
+          if (!recovery.hidden) {
+            let restored = result;
+            if (result.result === RESULT_OK) {
+              const load = await send('menu', { payload: 'act', save: 'load', saveSlot: target });
+              if (!load) return;
+              restored = json(load);
+              record(enumCode('save', 'load'), restored);
+            }
+            if (restored.result !== RESULT_OK) {
+              if (restored.code) recovery.querySelector('p')?.replaceChildren(named('span', restored.code, HINT));
+              return;
+            }
           }
           await refresh();
         });
@@ -771,6 +788,8 @@ export async function mount(caps) {
     const raw = await send('menu', { payload: 'ui', command: 'view', ...(restart ? {panel:'restart'} : stage?.panel()) });
     if (raw === null) return null;
     const view = json(raw);
+    travellingTo = view.spatial?.county?.travel?.to;
+    for (const b of layout.blocks) if (b.kind === 'save') draw.save(b, raw);
     if (view.result !== 'ok') {
       record(layout.title, view);
       return null;
@@ -787,15 +806,22 @@ export async function mount(caps) {
     for (const b of layout.blocks) draw[b.kind](b, view);
     if (dom.viewport && view.visual && !stage) {
       stage=desktop({root,main,el,labels,amountNode,layout,viewport:dom.viewport,notice,show:()=>exclusive(refresh),
-        perform: (a,params) => exclusive(async () => {
-          const raw=await send('menu',{payload:'act',act:a.act,actionId:a.actionId,stateSeq,...params});
-          if(!raw)return null;
-          const reply=json(raw);
-          record(a.act,reply);
-          const next=await refresh();
-          if(reply.code===STALE)setNotice('stale');
-          return next && reply.result===RESULT_OK && !reply.stoppedByWatch ? next : null;
-        })
+        perform: async (a,params) => {
+          if(params.stop&&inFlight){
+            if(pendingStop)return null;
+            await new Promise(resolve=>{pendingStop=()=>resolve(undefined);});
+            if(travellingTo!==params.targets.place)return null;
+          }
+          return exclusive(async () => {
+            const raw=await send('menu',{payload:'act',act:a.act,actionId:a.actionId,stateSeq,...params});
+            if(!raw)return null;
+            const reply=json(raw);
+            record(a.act,reply);
+            const next=await refresh();
+            if(reply.code===STALE)setNotice('stale');
+            return { view: next, reply };
+          });
+        }
       });
       for(const mod of caps.modules??[])stage.register(mod.key,mod.open,mod.render);
     }
@@ -803,6 +829,5 @@ export async function mount(caps) {
     return view;
   };
 
-  for (const b of layout.blocks) if (b.kind === 'save') draw.save(b, null);
   await exclusive(refresh);
 }

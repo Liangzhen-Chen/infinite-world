@@ -98,12 +98,18 @@ impl County {
             (self.places[self.geo.name(s)].town.as_deref()==Some(town)).then_some(s)
         };
         site(goal).ok_or(DENIED)?;
+        let side=self.side();
+        if !self.outdoors.connected(side,pos.w,start,goal,origin,dest){return Err(DENIED);}
+        // 单次点击最多展开一个区域格的细格数。长直路只按实际访问的节点计费。
+        let mut budget=(side*side) as usize;
         let distance=|[x,y]:Point|(x-goal[0]).abs()+(y-goal[1]).abs();
         let mut queue=BinaryHeap::from([Reverse((distance(start),distance(start),start))]);
         let mut best=HashMap::from([(start,(0i64,start))]);
         while let Some(Reverse((f,h,here)))=queue.pop(){
             let cost=best[&here].0;
             if cost+h!=f {continue;}
+            if budget==0{return Err(DENIED);}
+            budget-=1;
             #[cfg(test)] EXPANDED.set(EXPANDED.get()+1);
             if here==goal {
                 let mut path=Vec::new();

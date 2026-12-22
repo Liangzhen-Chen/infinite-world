@@ -136,7 +136,6 @@ impl World<'_>{
         }
         growth["people"]=json!(profiles);
         let g:Growth=serde_json::from_value(growth.clone()).unwrap();
-        growth["people"].as_array_mut().unwrap().truncate(people.len());
         let mut book=Accounts::public(self,geo,c);
         let mut usage=c.usage.clone();
         usage["stems"][avatar]=json!(self.stem(avatar));
@@ -149,6 +148,7 @@ impl World<'_>{
         for (i,(sp,id,p)) in candidates.into_iter().enumerate(){
             let index=people.len()+i;
             let (mut body,daily,_)=self.anatomy(avatar,&p,&g,index,&profiles[index],&motion[sp]);
+            body["profile"]=json!(index);
             let mut props=json!({});
             for k in ["attributes","sex","birthMinute","species","lifespanYears","adultMassKg"]{props[k]=p[k].clone();}
             let mut created=json!({(avatar):{"kind":"person","template":id,"props":props}});

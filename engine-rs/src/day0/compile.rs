@@ -81,7 +81,7 @@ impl World<'_>{
             "rust":points(self.get("skill","rustCurve")),"rate":fixed(&practice["rate"]),
             "gap":(practice["challenge"]==true).then(||points(&practice["gapCurve"])),
             "bounds":([0usize,1].map(|k|fixed(&header["bounds"][k]))),"quantum":self.scale/10i64.pow(int(&header["precision"]) as u32),
-            "bands":bands,"skills":skills})
+            "bands":bands,"skills":skills,"ranks":rows(self.vocab("sband"),|_,r|json!(fixed(&r["minScore"])))})
     }
 
     fn reshape(&self,root:&Path)->Result<Value,Error>{

@@ -117,6 +117,7 @@ for(const reason of ['watch','stale','batch']){
         form.append(select);main.append(form);
         stage.update(v);
         return Array.from(root.querySelectorAll('.kit .item button'),button=>{
+          if(!(button instanceof HTMLButtonElement))throw Error('invalid shortcut');
           select.selectedIndex=-1;
           button.click();
           return select.value;

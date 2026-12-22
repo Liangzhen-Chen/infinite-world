@@ -52,7 +52,7 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
   grip.onkeydown=e=>{if(e.key.startsWith('Arrow'))remember(sidebar.clientWidth+(e.key==='ArrowLeft'?24:-24));};
 
   let view, level='street', cursor, focus, lastReply, trail, moving=false, destination;
-  let arrivals,running=false, rendering=false, lastSite, lastTown, traded, pendingTrade;
+  let arrivals,running=false,travelling=false,stopRequested=false, rendering=false, lastSite, lastTown, traded, pendingTrade;
   const held=new Map(), addOns=new Map();
   const panel=code=>main.querySelector('#uitok_blk_'+code);
   const scroll=el=>el?.scrollIntoView({block:'start'});
@@ -126,12 +126,12 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
     const coins=self.carried.filter(l=>data.currencies.includes(l.resource));
     bar.append(load,node('strong','coins',coins.map(l=>name(l.resource)+' '+l.balance).join(' · ')||t('money')+' 0'),notice);
     list.replaceChildren();
-    for(const item of self.carried){
+    for(const [index,item] of self.carried.entries()){
       const line=node('div','item');
       line.append(node('span','',name(item.resource)),amountNode(item.resource,item.balance));
       for(const a of view.menu){
         if(!(a.op==='ingest'||a.direction==='wear'||a.direction==='doff'||a.direction==='put'))continue;
-        const i=a.slots.goods.findIndex((r,j)=>r===item.resource&&a.notes.goods[j].carried);
+        const i=a.slots.goods.findIndex((r,j)=>r===item.resource&&a.notes.goods[j].carriedIndex===index);
         if(i>=0)line.append(button(name(a.act),()=>submit(a,{goods:i},a.direction==='put'),'use'));
       }
       list.append(line);
@@ -246,7 +246,7 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
       road.replaceChildren(node('b','',t('onRoad',name(travel.to))),progress,
         node('small','',t('roadTime',travel.elapsed,travel.duration)),
         button(t(running?'pause':'resume'),()=>{if(running){running=false;controls();}else journey(travel.to);}),
-        button(t('stop'),()=>{running=false;advance(travel.to,true);}),node('small','',t('travelNote')));
+        button(t('stop'),()=>{running=false;if(travelling)stopRequested=true;else advance(travel.to,true);}),node('small','',t('travelNote')));
     }
   }
   function draw(){
@@ -305,15 +305,23 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
     return perform(a,{targets:{place},...(stop?{stop:true}:{leg:15})});
   }
   async function journey(place){
-    if(running)return;
-    running=true;
+    if(travelling)return;
+    travelling=running=true;
     try{
       do{
         const next=await advance(place);
-        if(!next?.spatial?.county.travel)break;
+        if(!running||next?.reply.result!=='ok'||next.reply.stoppedByWatch||!next.view?.spatial?.county.travel)break;
         await delay(310);
       }while(running);
-    }finally{running=false;if(details())controls();}
+    }finally{
+      running=false;
+      try{
+        if(stopRequested&&details()?.county.travel?.to===place)await advance(place,true);
+      }finally{
+        stopRequested=travelling=false;
+        if(details())controls();
+      }
+    }
   }
   async function move(){
     if(moving)return;
@@ -329,9 +337,13 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
         }
         const action=row('walk');
         if(!action)break;
-        const next=await perform(action,{cell:{x:goal.x,y:goal.y}});
-        if(!next?.spatial?.scene){
-          destination=null;held.clear();hint.textContent=t('unreachable');break;
+        const {view:next,reply}=await perform(action,{cell:{x:goal.x,y:goal.y}})??{};
+        if(!next?.spatial?.scene||reply?.result!=='ok'||reply.stoppedByWatch){
+          destination=null;held.clear();
+          if(reply?.stoppedByWatch)hint.textContent=name(layout.notices.interrupted);
+          else if(reply?.code==='E-ACT-STALE')hint.textContent=name(layout.notices.stale);
+          else if(reply?.result==='rejected'&&reply.code==='E-ACT-PRECONDITION')hint.textContent=t('unreachable');
+          break;
         }
         if(destination===goal&&next.spatial.scene.pos.x===pos.x&&next.spatial.scene.pos.y===pos.y){
           destination=null;break;

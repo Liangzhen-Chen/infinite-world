@@ -1,4 +1,5 @@
 use super::*;
+use crate::memory::Order;
 
 pub(super) enum Step{
     Commit(&'static str,Selection),
@@ -68,30 +69,122 @@ impl Belief<'_>{
     }
 }
 
+impl Belief<'_>{
+    fn draw_time(&self,c:&County,point:&str,name:&str,n:i64)->Option<i64>{
+        let row=c.sources.get(point)?.iter().find(|s|s.product==name&&!s.vessel&&!s.facility)?;
+        let rate=c.parameters.methods.values().find(|m|m.kinds.contains(&row.kind))?.rate;
+        Some(ceiling(i128::from(n)*i128::from(self.items[name].mass),rate))
+    }
+
+    // 回程时间按交割地、出发时刻和携货速度核算，不假定两程等长。
+    fn return_time(&self,c:&County,from:&str,cell:&Cell,place:&str,after:i64,extra:i128)->Option<i64>{
+        if from==place{return Some(0);}
+        let speed=self.view.motion.speed(&c.parameters.speed,c.scale,self.carried_mass()+extra);
+        let (time,_)=c.walk(from,cell,place,self.view.minute.checked_add(after)?,speed).ok()?;
+        Some(time.max(1))
+    }
+
+    fn assignment_time(&self,c:&County,pos:&Cell,point:&str,name:&str,n:i64)->Option<i64>{
+        let v=&self.view;
+        let speed=v.motion.speed(&c.parameters.speed,c.scale,self.carried_mass());
+        let (out,landing)=c.walk(v.site,pos,point,v.minute,speed).ok()?;
+        let dt=out.max(1).checked_add(self.draw_time(c,point,name,n)?)?;
+        dt.checked_add(self.return_time(c,point,&landing,v.site,dt,i128::from(n)*i128::from(self.items[name].mass))?)
+    }
+
+    // 未指定来源的委托和市场求购共用库存底线、加工耗料和保留价。
+    // 返回第一步及预计交付总时间。到下一地点时只用重新观察到的批次。
+    fn provision(&self,c:&County,pos:&Cell,o:Order)->Option<(Option<Step>,i64)>{
+        let v=&self.view;
+        let place=c.geo.name(o.site);
+        let name=self.products.name(o.want);
+        let qty=i128::from(o.count);
+        let mass=qty*i128::from(c.items[name].mass);
+        let fits=|time:i64|time<o.expires-v.minute&&self.affords(time);
+        let sale=|dt|fits(dt)&&self.may_sell(o,&[(o.want,-qty)],dt);
+        if v.lots.iter().any(|(k,l)|l.resource==name&&l.qty>=qty&&self.sale_lot(k,l))&&sale(0){
+            return Some((None,0));
+        }
+        if self.unslowed(name,qty)<qty{return None;}
+        let pick=c.parameters.stow_minutes;
+        for (i,(key,l)) in v.lots.iter().enumerate(){
+            if l.place.is_none()||l.resource!=name||l.qty<qty||!self.sale_stock(i){continue;}
+            let dt=pick.checked_add(self.return_time(c,v.site,pos,place,pick,mass)?)?;
+            if sale(dt){
+                let action=Action::Stow{direction:Direction::Pick,owner:l.owner.clone(),key:(*key).clone(),qty:o.count,to:None};
+                return Some((Some(Step::Go(action,pick)),dt));
+            }
+        }
+        for &(home,obs) in &v.recalled{
+            if Some(home)!=self.residence||!obs.goods_seen.fresh(self.parameters,v.minute){continue;}
+            if !obs.stored.iter().any(|l|l.spendable&&l.resource==name&&l.balance>=qty)&&
+                !obs.household.iter().any(|&(g,n)|g==o.want&&n>=qty){continue;}
+            let Some(t)=self.trips.iter().find(|t|t.place==home) else{continue};
+            let out=t.minutes+pick;
+            let Some(back)=self.return_time(c,home,&t.landing,place,out,mass) else{continue};
+            if sale(out+back){
+                let action=Action::Walk{place:home.into(),landing:t.landing.clone()};
+                return Some((Some(Step::Go(action,t.minutes)),out+back));
+            }
+        }
+        if let Some((Plan::Start(step,dt),total))=self.work_step(o){
+            if fits(total){return Some((Some(Step::Go(step,dt)),total));}
+        }
+        let Plan::Start(step,dt)=self.gather(name,qty)? else{return None};
+        let total=match &step{
+            Action::Walk{place:point,landing}=>{
+                let out=dt.checked_add(self.draw_time(c,point,name,o.count)?)?;
+                out.checked_add(self.return_time(c,point,landing,place,out,mass)?)?
+            }
+            Action::Work{asked,..} if *asked>=o.count=>dt.checked_add(self.return_time(c,v.site,pos,place,dt,mass)?)?,
+            _=>return None,
+        };
+        (fits(total)&&self.may_sell(o,&[],total)).then_some((Some(Step::Go(step,dt)),total))
+    }
+
+    fn terms(&self,c:&County,r:&crate::game::Agreement,seq:usize)->Option<Order>{
+        let expires=match r.deadline_minute{Some(t)=>t,None=>self.view.minute.checked_add(r.duration)?};
+        Some(Order{seq:seq as u64,site:c.geo.by_name[&r.place],expires,
+            want:self.products.id[&r.deliver.resource],count:r.transfer_qty(),
+            give:self.products.id[&r.reward.resource],qty:r.reward.qty})
+    }
+
+    // 工时折算为按当前保留价补回同样备货所需的日用成本。
+    fn pays_for_time(&self,o:Order,dt:i64)->bool{
+        if !self.products.medium[o.give.0]{return true;}
+        let Some(cost)=self.ask(self.products.name(o.want),self.products.name(o.give),o.count.into()) else{return false};
+        let budget=i128::from(o.qty)*i128::from(self.day);
+        cost.checked_mul(i128::from(self.day)+i128::from(dt)).is_some_and(|price|price<=budget)
+    }
+}
+
 impl Game{
     pub(super) fn agreement_step(&self,c:&County,id:&str,b:&Belief<'_>)->Option<Step>{
         let v=&b.view;
-        let mut terms=self.known_agreements(id);
+        let terms=self.known_agreements(id);
         let trip=|dest:&str|{
             let speed=v.motion.speed(&c.parameters.speed,c.scale,b.carried_mass());
             let (duration,landing)=c.walk(v.site,self.actors()[id].pos(),dest,v.minute,speed).ok()?;
             let dt=duration.max(1);
             b.affords(dt).then(||(Action::Walk{place:dest.to_owned(),landing},dt))
         };
-        if let Some(r)=terms.find(|r|r.counterparty.as_deref()==Some(id)){
+        if let Some((seq,r))=terms.enumerate().find(|(_,r)|r.counterparty.as_deref()==Some(id)){
             let d=&r.deliver;
             if r.remaining==0{
-                let (key,_)=v.lots.iter().find(|(k,l)|l.resource==d.resource&&l.qty>=i128::from(d.qty)&&b.sale_lot(k,l))?;
+                let Some((key,_))=v.lots.iter().find(|(k,l)|b.sale_lot(k,l)&&self.delivery_lot(c,id,k,r).is_ok()) else{
+                    if d.source.is_some(){return None;}
+                    let order=b.terms(c,r,seq)?;
+                    return b.provision(c,self.actors()[id].pos(),order)?.0;
+                };
                 let due=r.deadline_minute?;
-                if let Some(meal)=b.meal_before_return(Some((key,d.qty))){return Some(meal);}
+                if let Some(meal)=b.meal_before_return(Some((key,r.transfer_qty()))){return Some(meal);}
                 if v.site!=r.place{
                     if let Some(step)=b.meeting_break(c,&r.place,due){return Some(step);}
                     let (a,t)=trip(&r.place)?;
                     return (v.minute+t<due).then_some(Step::Go(a,t));
                 }
-                let maker=&self.actors()[&r.issuer];
                 let retry=b.revisit_at(due);
-                if maker.site()!=&r.place||maker.away()||maker.busy()||!maker.able(c){
+                if !self.delivery_ready(c,id,r){
                     if let Some(step)=b.meeting_break(c,&r.place,due){return Some(step);}
                     return b.affords(retry-v.minute).then_some(Step::Meet(retry));
                 }
@@ -141,15 +234,30 @@ impl Game{
         if b.recall.job.is_some(){return None;}
         if b.recall.market!=Some(b.location)&&v.body.needs.iter().enumerate().any(|(i,n)|
             n.severity>0&&n.severity>=n.feel.unwrap_or(0)&&b.relief(i,n,b.left(n)).is_some()){return None;}
-        for r in self.known_agreements(id).filter(|r|r.status=="open"){
-            // 同一份家粮在户内分账不会补上家户缺口。只约束居民主动求酬，
-            // 不改变公开招约的可见性或当事人自愿订立约定的资格。
-            if self.actors()[id].shares_household(&self.actors()[&r.issuer]){continue;}
-            let Some(point)=&r.deliver.source else{continue};
-            let reward=c.products.id[&r.reward.resource];
-            if point==v.site||!(b.needed_share(reward)>0||c.products.medium[reward.0]&&!b.payer){continue;}
-            let Some((_,dt))=trip(point) else{continue};
-            if dt*2>=r.duration||b.unslowed(&r.deliver.resource,r.deliver.qty.into())<i128::from(r.deliver.qty){continue;}
+        let pos=self.actors()[id].pos();
+        let mut candidates=Vec::new();
+        let mut coin=None;
+        for (seq,r) in self.known_agreements(id).filter(|r|r.status=="open"&&r.issuer!=id).enumerate(){
+            // 户内分账不能补家户缺口。已锁定的酬金仍按公开条款估价。
+            if r.share_due().is_some()&&self.actors()[id].shares_household(&self.actors()[&r.issuer]){continue;}
+            let Some(o)=b.terms(c,r,seq) else{continue};
+            let dt=if let Some(point)=&r.deliver.source{
+                if point==v.site||b.unslowed(&r.deliver.resource,r.deliver.qty.into())<i128::from(r.deliver.qty){continue;}
+                let Some(dt)=b.assignment_time(c,pos,point,&r.deliver.resource,r.deliver.qty) else{continue};
+                if dt>=r.duration||!b.affords(dt){continue;}
+                if r.share_due().is_some(){
+                    if b.needed_share(o.give)<=0||b.lasts(o.give,o.qty.into())*i128::from(c.day)<i128::from(dt)*i128::from(UNIT){continue;}
+                }else if !b.may_sell(o,&[],dt){continue;}
+                dt
+            }else{
+                let Some((_,dt))=b.provision(c,pos,o) else{continue};
+                dt
+            };
+            if !b.pays_for_time(o,dt){continue;}
+            if c.products.medium[o.give.0]&&coin.is_none_or(|g|o.give<g){coin=Some(o.give);}
+            candidates.push((r,o,dt.max(1)));
+        }
+        if let Some((r,_,_))=candidates.into_iter().min_by(|(_,a,x),(_,bids,y)|b.worth(coin,*a,*x,*bids,*y)){
             let mut s=Selection::default();
             s.targets.insert("id".into(),r.id.clone());
             return Some(Step::Commit("obligation.accept",s));
@@ -160,14 +268,46 @@ impl Game{
             let (point,row)=c.geo.source(fact.key);
             if v.here.iter().any(|x|x.point==point)||!c.items.get(&row.product).is_some_and(|it|it.trade)||
                 !self.grantable(c,id,point,&row.product){continue;}
-            let daily=b.needed_share(c.products.id[&row.product]);
-            if daily<=0{continue;}
+            let good=c.products.id[&row.product];
+            let Some((missing,urgency))=b.shortage(good) else{continue};
+            let daily=i128::from(b.needed_share(good));
             let cap=b.unslowed(&row.product,fact.value);
-            let reward=i128::from(daily).min(cap/2) as i64;
-            if reward<1||fact.value<=cap{continue;}
+            if daily<=0||fact.value<=cap{continue;}
+            let target=missing.min(daily);
+            let Ok(qty)=i64::try_from(cap.min(target+daily)) else{continue};
+            if qty<=1{continue;}
+            let Some(dt)=b.assignment_time(c,pos,point,&row.product,qty) else{continue};
             let mut s=Selection::default();
             s.targets.extend([("source".into(),point.into()),("want".into(),row.product.clone())]);
-            s.numbers.extend([("qty".into(),reward*2),("reward".into(),reward),("minutes".into(),c.day),("duration".into(),c.day)]);
+            // 铜钱先扣本人挂单已承诺的份额。按本地行情与缺口紧迫度报价，不动最后的周转金。
+            let cash=v.lots.iter().find_map(|(key,l)|{
+                if !b.sale_lot(key,l)||!c.products.medium[l.good?.0]{return None;}
+                let held=v.offers.iter().filter(|o|o.mine&&o.give==l.resource).map(|o|i128::from(o.qty)).sum::<i128>();
+                let wallet=l.qty-held;
+                if wallet<=1{return None;}
+                let price=b.prior(&row.product,&l.resource,qty.into(),false);
+                let amount=exchange::bid_total(wallet,qty.into(),missing.max(qty.into()),price,urgency);
+                (amount>0&&amount<wallet&&price.is_none_or(|p|amount>=p)).then_some(((*key).clone(),i64::try_from(amount).ok()?))
+            });
+            let reward=if let Some((key,pay))=cash{
+                s.lot=Some((id.into(),key));
+                pay
+            }else{
+                // 净留份额随缺口增加，劳务份额随搬运耗时、紧迫度和本地价差增加。
+                let premium=b.recall.currencies.iter().filter_map(|&currency|{
+                    let coin=b.products.name(currency);
+                    let bid=b.prior(&row.product,coin,qty.into(),false)?;
+                    let ask=b.ask(&row.product,coin,qty.into())?;
+                    Some((ask-bid).max(0)*daily/ask.max(1))
+                }).max().unwrap_or(0);
+                let effort=daily*i128::from(dt)/i128::from(c.day);
+                let fee=effort+daily*i128::from(urgency)/i128::from(UNIT)+premium;
+                ((i128::from(qty)*fee/(target+fee)) as i64).clamp(1,qty-1)
+            };
+            let expiry=c.parameters.expiry;
+            let minutes=dt+ratio(expiry,UNIT-urgency,UNIT);
+            let duration=dt+expiry+ceiling(i128::from(qty)*i128::from(expiry),daily as i64);
+            s.numbers.extend([("qty".into(),qty),("reward".into(),reward),("minutes".into(),minutes),("duration".into(),duration)]);
             return Some(Step::Commit("obligation.post",s));
         }
         None

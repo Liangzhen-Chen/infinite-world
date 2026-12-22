@@ -1,5 +1,5 @@
 mod obligation;
-pub(crate) use obligation::Partition;
+pub(crate) use obligation::{Agreement,Partition};
 mod observation;
 pub(crate) mod regrowth;
 mod invariants;
@@ -356,9 +356,9 @@ impl Game {
 
     fn finish(&mut self,c:&County,id:&str,interrupted:bool)->Result<Value,Refusal>{
         let activity=self.take_activity(id).ok_or(UNKNOWN)?;
-        let result=self.finish_activity(c,id,Settlement(activity),interrupted)?;
-        self.notify_delivery(id);
-        Ok(result)
+        let result=self.finish_activity(c,id,Settlement(activity),interrupted);
+        self.notify_delivery(c,id);
+        result
     }
 
     pub(crate) fn release(&mut self,c:&County,id:&str,watch:Option<&str>,settled:&mut Option<crate::scheduler::Outcome>)->Result<Option<Value>,Refusal>{
@@ -371,6 +371,7 @@ impl Game {
             Ok(facts) if facts.as_object().is_some_and(|o|!o.is_empty())=>Some(facts),
             Ok(_)=>None,
             Err(cause)=>{
+                if cause=="Panic"{self.panicked=true;return Err(cause);}
                 self.event(c,id,"interrupt",cause);
                 self.take_activity(id);
                 None
