@@ -118,9 +118,7 @@ impl Game{
         let hearing=self.audible();
         for peer in &hearing{
             let id=&names[peer.0];
-            if self.seats.contains(id)&&self.talks(id).any(|o|o.hear==now&&o.party.as_ref()==Some(id)){
-                self.witness_scene(c,id);
-            }
+            if self.seats.contains(id){self.remember_replies(c,id);}
         }
         order.extend(hearing.iter().copied());
         let sort_order=|order:&mut Vec<Person>|{

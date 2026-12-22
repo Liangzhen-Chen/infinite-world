@@ -3,7 +3,7 @@ pub(crate) use obligation::Agreement;
 pub(crate) mod caravan;
 pub(crate) use obligation::Partition;
 mod observation;
-pub(crate) use observation::chronicle::{Journal,Event,Use,Change};
+pub(crate) use observation::chronicle::{Journal,Event,Use,Change,Seen,PriceKey,Stamp};
 pub(crate) mod regrowth;
 mod invariants;
 
@@ -109,6 +109,10 @@ pub struct Actor {
 pub struct Observation {
     pub minute: i64,
     pub encounters: u32,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub(crate) sequence:Option<u64>,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub(crate) opening:Option<u64>,
     pub site:Site,
     pub goods_seen:crate::memory::Trace,
     pub stored:Vec<Stored>,
@@ -145,9 +149,9 @@ impl Actor{
         self.memory=json!({});
         self.known.clear();
         self.trials.clear();
-        let journal=self.recall.journal.cleared();
+        let serial=self.recall.serial.cleared();
         self.recall=Default::default();
-        self.recall.journal=journal;
+        self.recall.serial=serial;
         self.familiar.clear();
     }
 
@@ -290,11 +294,16 @@ impl Game {
     }
 
     pub(crate) fn notice(&mut self,c:&County,id:&str,code:&str,name:&str,n:i128){
+        self.notice_during(c,id,code,name,n,None);
+    }
+    pub(crate) fn notice_during(&mut self,c:&County,id:&str,code:&str,name:&str,n:i128,heat:Option<(i64,i64)>){
         if self.metrics.flow{eprintln!("USE {} {id} {code} {name} {n}",self.minute);}
         let audience=self.notice_audience(id,code);
         if !audience.is_empty(){
-            self.log_event(c,json!({"seq":self.seq(),"kind":"event","ok":true,"actor":id,"minute":self.minute,"code":code,"resource":name,"qty":n,
-                "place":self.actors[id].site(),"audience":audience}));
+            let mut row=json!({"seq":self.seq(),"kind":"event","ok":true,"actor":id,"minute":self.minute,"code":code,"resource":name,"qty":n,
+                "place":self.actors[id].site(),"audience":audience});
+            if let Some(interval)=heat{row["heat"]=json!(interval);}
+            self.log_event(c,row);
         }
     }
     pub fn log_event(&mut self,c:&County,event:Value){
@@ -395,8 +404,9 @@ impl Game {
 
     fn finish(&mut self,c:&County,id:&str,interrupted:bool)->Result<Value,Refusal>{
         let activity=self.take_activity(id).ok_or(UNKNOWN)?;
+        let stop=interrupted&&!matches!(activity.action,Action::Sleep|Action::Wait);
         let result=self.finish_activity(c,id,Settlement(activity),interrupted);
-        if interrupted{self.remember(id,Event::Stop);}
+        if stop{self.remember(c,id,Event::Stop);}
         self.notify_delivery(c,id);
         result
     }
@@ -492,7 +502,9 @@ impl Game {
                 eprintln!("MAKER-ACT {}",json!([self.minute,r.id,id,actor.site(),&action,end]));
             }
         }
+        let sleep=matches!(action,Action::Sleep);
         actor.activity=Some(Activity{started:self.minute,due:end,action,extra,precise,audience,obligation:None});
+        if sleep{self.remember(c,id,Event::Sleep);}
         self.track(i);
         if leaving {self.withdraw(id);}
         Ok(())
@@ -511,6 +523,7 @@ impl Game {
     }
 
     pub(crate) fn daily_memory(&mut self,c:&County){
+        self.events.retain(|row|row["ok"]!=true||Stamp::recent(row,&c.parameters,self.minute));
         let names=self.names.clone();
         for i in self.actors.ids(){
             if self.actors[i].lost{continue;}
@@ -546,7 +559,7 @@ impl Game {
         a.pos=landing;
         if let Some(f)=precise{a.walk_fraction=(f.distance>0).then_some(f);}
         self.occupants.entry(a.site.clone()).or_default().insert(id.into());
-        if moved&&self.seats.contains(id){self.remember(id,Event::Move);}
+        if moved&&self.seats.contains(id){self.remember(c,id,Event::Move);}
     }
 
     // 账本暂存两腿，通过之后才移交携带边。边和实例在转移中均不重建。
@@ -706,7 +719,7 @@ impl Game {
         a.settled=self.minute;
         for n in &mut a.body.needs{n.severity=n.revive.unwrap_or(0);}
         if clear{self.clear_audience(id);}
-        self.remember(id,Event::Reshape);
+        self.remember(c,id,Event::Reshape);
         self.wake(id,self.minute);
         Ok(())
     }
@@ -829,8 +842,8 @@ impl Game {
         self.created = created;
         for id in self.seats.clone(){
             self.observe(c,&id,true);
-            self.remember(&id,Event::Arrive);
-            self.witness_scene(c,&id);
+            let actor=self.actors.get_mut(&id).unwrap();
+            if let Some(o)=actor.observations.iter_mut().find(|o|o.site==actor.location){o.opening=o.sequence;}
         }
         Ok(())
     }
@@ -862,13 +875,8 @@ impl Game {
                     return Err(Rejection("E-ACT-CAPACITY",json!({"reason":reason})));
                 }
             }
-            let menu=menu.ok_or(if primitive["op"].as_str().is_some_and(|op|op.starts_with("obligation.")){"why_obligation_busy"}else{"E-ACT-BUSY"})?;
+            let menu=menu.ok_or("E-ACT-BUSY")?;
             if let Some(&reason)=menu.causes.get(id){return Err(reason.into());}
-            if primitive["op"]=="obligation.fulfill"{
-                if let (Some(who),Some(key))=(subject.as_deref(),body["targets"]["id"].as_str()){
-                    self.check_delivery_time(who,key)?;
-                }
-            }
             let selection = menu.choose(id,body)?;
             let op = primitive["op"].as_str().ok_or("E-ACT-UNKNOWN")?;
             let Some(actor) = subject else {
@@ -935,7 +943,9 @@ impl Game {
             self.advance_outcome(c,until(end,self.minute),Some(&actor))
         })();
         if !self.panicked&&self.halt.is_none()&&(result.is_ok()||self.minute>before){
-            for who in self.seats.clone(){self.witness_scene(c,&who);}
+            for who in self.seats.clone(){
+                if !self.actors[&who].away(){self.public_facts(c,&who,false);}
+            }
         }
         let mut receipt=self.receipt(before,result);
         if receipt["result"]=="rejected" && self.events.last().is_none_or(|event|event["seq"]!=self.seq()){

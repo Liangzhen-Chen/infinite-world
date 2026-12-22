@@ -391,7 +391,7 @@ impl Game {
                 if receipt{
                     let item=product.unwrap();
                     for (kind,n) in [(Use::Gather,made-ground-spill),(Use::Ground,ground),(Use::Spill,spill)]{
-                        if n>0{self.remember(id,Event::Goods(kind,item.clone(),n));}
+                        if n>0{self.remember(c,id,Event::Goods(kind,item.clone(),n));}
                     }
                     facts=json!({"qty":made-ground-spill,"asked":asked});
                     if ground>0{facts["ground"]=json!(ground);}
@@ -431,7 +431,7 @@ impl Game {
                     eprintln!("ASSIGNMENT-MEAL {}",json!([self.minute,id,self.actors()[id].site(),resource,n,started]));
                 }
                 if receipt{
-                    self.remember(id,Event::Goods(Use::Ingest,resource,n.into()));
+                    self.remember(c,id,Event::Goods(Use::Ingest,resource,n.into()));
                     facts=json!({"qty":n,"asked":qty});
                 }
             }
@@ -489,7 +489,7 @@ impl Game {
                 if let Some(item)=item{
                     let kind=match direction{Direction::Put=>Use::Put,Direction::Pick=>Use::Pick,Direction::Wear=>Use::WearClothes,
                         Direction::Doff=>Use::Doff,Direction::Takeout=>Use::Takeout};
-                    self.remember(id,Event::Goods(kind,item,qty));
+                    self.remember(c,id,Event::Goods(kind,item,qty));
                     facts=json!({"qty":qty as i64,"asked":asked});
                 }
             }
@@ -530,9 +530,9 @@ impl Game {
                 for (resource,n) in fuel{self.notice(c,id,"notice_firing",&resource,n);}
                 if let Some(output)=output{
                     for (item,n,ground) in output{
-                        self.remember(id,Event::Goods(if ground{Use::Ground}else{Use::Craft},item,n));
+                        self.remember(c,id,Event::Goods(if ground{Use::Ground}else{Use::Craft},item,n));
                     }
-                    if plan.facts["failed"]!=0{self.remember(id,Event::Failed(recipe));}
+                    if plan.facts["failed"]!=0{self.remember(c,id,Event::Failed(recipe));}
                 }
                 self.metrics.used_tools+=plan.tools.len() as u64;
                 #[cfg(test)]
@@ -544,9 +544,9 @@ impl Game {
             }
             Action::Sleep=>{
                 self.warm_rest(c,id,started,elapsed)?;
-                if receipt{self.remember(id,Event::Sleep);}
+                if receipt&&interrupted{self.remember(c,id,Event::Awaken(elapsed));}
             }
-            Action::Wait=>if receipt{self.remember(id,Event::Wait);},
+            Action::Wait=>if receipt{self.remember(c,id,Event::Wait{elapsed,interrupted});},
             Action::Await=>{}
         }
         let observation=crate::phases::Phase::Observation.start();
